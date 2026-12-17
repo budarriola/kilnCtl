@@ -3041,7 +3041,7 @@ bool zones_config_set_autotune_baseline_k_dc_no_save(uint8_t zone_index, float k
     }
     /* 0 is always legal (the "no baseline recorded" sentinel); any other
      * value must be finite, non-negative, and inside ZONE_AUTOTUNE_K_DC_MAX
-     * -- see that constant's own comment for the physical justification.
+     * -- see that constant's own comment (a garbage filter, not a physical limit).
      * Same reject-nothing-half-applied discipline as every other setter in
      * this file, though there is only one field here to half-apply. */
     if (!isfinite(k_dc) || k_dc < 0.0f || k_dc > ZONE_AUTOTUNE_K_DC_MAX) {

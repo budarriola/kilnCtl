@@ -1165,6 +1165,9 @@ typedef enum { AZ_P_RAMP = 0, AZ_P_HOLD, AZ_P_CLIMB, AZ_P_SETTLE, AZ_P_DWELL, AZ
 #define AZ_RL_DRIVE 3u
 #define AZ_RELAY_MAX_S 7200u /* E3s: the longest a relay is predicted to need (the 2 h sample store ends it) */
 #define AZ_RELAY_MIN_S 2700u /* E3s: the shortest relay the 20-seed E3q sweep finished (four settled cycles from the hand-over) is 2720 s; with less than this left under the 16 h cap it is not started */
+#if defined(ESP_PLATFORM) && defined(AZ_RELAY_ENABLED)
+#error "AZ_RELAY_ENABLED is a host-test hook and must never be defined in a target build"
+#endif
 #ifndef AZ_RELAY_ENABLED                   /* test hook: host cases that predate the relay keep ending at the dwell */
 #define AZ_RELAY_ENABLED() true
 #endif

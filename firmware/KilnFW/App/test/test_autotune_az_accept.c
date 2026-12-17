@@ -222,6 +222,8 @@ int main(void)
                    "MED1: an out-of-bound value refuses the whole set in pass 1, naming zone and quantity, zones 1 and 2 untouched");
         TEST_CHECK(v != 0 || info.value == 6000.0f, "the refused value is reported");
     }
+    seed(); p = plan(0x07u); p.res[2].k = 3000.0f; /* E3x: an overpowered small kiln's extrapolated K (above the old 2500 bound) is accepted and stored */
+    TEST_CHECK(autotune_az_accept_commit(&p, &n, &info) == AZ_ACC_OK && s_flash[2].model_k == 3000.0f, "E3x: K 3000 (over the old 2500 bound, inside ZONE_MODEL_K_MAX) is accepted and stored");
     seed(); s_journal = 1; p = plan(0x07u);
     TEST_CHECK(autotune_az_accept_commit(&p, &n, &info) == AZ_ACC_JOURNAL && s_save_calls == 0 && zone_untouched(0), "LOW5: a pending rollback journal refuses before any write");
     seed(); s_save_written_but_failed = 1; p = plan(0x07u);

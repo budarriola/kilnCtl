@@ -216,12 +216,12 @@ bool adaptive_tune_plan_zone_locked(uint8_t zi, uint8_t profile_id, adaptive_tun
                     (double)(ADAPTIVE_TUNE_K_RATIO_FREEZE * 100.0f));
         return false;
     }
-    // Absolute physical ceiling -- see ADAPTIVE_TUNE_K_DC_ABS_MAX's own
-    // comment. Independent of, and checked in addition to, the
-    // baseline-relative envelope just above: that envelope bounds DRIFT from
-    // this zone's own history, this bound catches a baseline itself that was
-    // bootstrapped from (or an autotune Accept that wrote) an implausible
-    // measurement in the first place.
+    // Absolute garbage-filter ceiling (K is an extrapolated rise, not a reachable
+    // temperature) -- see ADAPTIVE_TUNE_K_DC_ABS_MAX's own comment. Independent of, and
+    // checked in addition to, the baseline-relative envelope just above: that
+    // envelope bounds DRIFT from this zone's own history, this bound catches a
+    // baseline itself that was bootstrapped from (or an autotune Accept that wrote)
+    // an implausible measurement in the first place.
     if (k_blended > ADAPTIVE_TUNE_K_DC_ABS_MAX) {
         adaptive_tune_set_refusal(z, "blended gain %.4f exceeds the absolute K_dc ceiling %.1f", (double)k_blended,
                     (double)ADAPTIVE_TUNE_K_DC_ABS_MAX);

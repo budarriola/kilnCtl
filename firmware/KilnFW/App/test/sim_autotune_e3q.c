@@ -740,6 +740,11 @@ static void e3q_run_preset(const e3q_preset_t *ps, int nseeds, bool fire, bool t
             if (s_bu_ctx.trips > 0 && s_bu_ctx.first_reason >= 0 && s_bu_ctx.first_reason < E3Q_REASONS) P->bu_trip[s_bu_ctx.first_reason]++;
         }
         if (!fire || o.state != AUTOTUNE_ENGINE_DONE || !(o.flags & AUTOTUNE_AZ_FLAG_DWELL_DONE) || !isfinite(o.t_test_c)) continue;
+        { /* E3x LOW-3: Accept judges the tuned zones only (tuned_mask); every zone of a finished run is tuned (checked before any result filter), so the sim's loop over all zones is the same set */
+            bool all_tuned = true;
+            for (int z = 0; z < s_nz; z++) all_tuned = all_tuned && o.res[z].kind != AUTOTUNE_AZ_RES_NONE;
+            TEST_CHECK(all_tuned, "E3x LOW-3: every zone of the preset carries a result (the sim loops all zones as Accept loops tuned_mask)");
+        }
         bool res_ok = true;
         for (int z = 0; z < s_nz; z++) res_ok = res_ok && isfinite(o.res[z].kp) && isfinite(o.res[z].ti_s) && o.res[z].ti_s > 0.0f;
         if (!res_ok || !e3q_plant(ps->name, &plant)) continue;
@@ -762,11 +767,6 @@ static void e3q_run_preset(const e3q_preset_t *ps, int nseeds, bool fire, bool t
         /* E3w MED-1: the sim carries exactly the run flags production would: with the relay off, az_relay_begin has set RELAY_SKIPPED before any skip return. */
         const uint32_t run_flags = o.flags | (s_stress ? AUTOTUNE_AZ_FLAG_RELAY_SKIPPED : 0u);
         bool acc_ok = (run_flags & AUTOTUNE_AZ_ACCEPT_BLOCK_FLAGS) == 0u;
-        { /* E3x LOW-3: Accept judges the tuned zones only (tuned_mask); every zone of the preset is tuned here, so the sim's loop over all zones is the same set */
-            bool all_tuned = true;
-            for (int z = 0; z < s_nz; z++) all_tuned = all_tuned && o.res[z].kind != AUTOTUNE_AZ_RES_NONE;
-            TEST_CHECK(all_tuned, "E3x LOW-3: every zone of the preset carries a result (the sim loops all zones as Accept loops tuned_mask)");
-        }
         for (int z = 0; z < s_nz; z++) acc_ok = acc_ok && autotune_az_result_storable_inl(&o.res[z]);
         if (!acc_ok && !bud) {
             P->n_unacc_fired++;

@@ -631,6 +631,7 @@ void run_test_adaptive_tune(void)
     test_adaptive_apply_keeps_accepted_rule_ratios();
     test_adaptive_apply_refuses_zero_kp();
     test_repeated_accepted_refinements_stay_within_baseline_envelope();
+    test_k_dc_above_old_2500_bound_refines_and_abs_max_refuses();
     test_adversarial_refinement_sequences_stay_within_baseline_envelope();
 
     TEST_SECTION("adaptive_tune: coupled identification -- pure fit");

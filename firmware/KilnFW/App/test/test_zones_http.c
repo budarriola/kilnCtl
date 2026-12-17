@@ -8108,6 +8108,26 @@ static void test_get_and_diag_emit_matching_generation(void)
               "GET /api/zones_diag reflects the SAME bumped generation");
 }
 
+// E3x: autotune_baseline_k_dc up to ZONE_MODEL_K_MAX (5000) is legal (K is extrapolated, an overpowered small kiln exceeds 2500): the setter stores 3000 and a config blob
+// holding it decodes back; a value past 5000 is refused by both.
+static void test_e3x_baseline_k_dc_above_2500_round_trip(void)
+{
+    TEST_SECTION("E3x: autotune_baseline_k_dc 3000 -- setter and blob load accept it, 5001 refused by both");
+    seed_two_zone_pid_baseline();
+    TEST_CHECK(zones_config_set_autotune_baseline_k_dc_no_save(0, 3000.0f), "setter accepts 3000");
+    TEST_CHECK(!zones_config_set_autotune_baseline_k_dc_no_save(0, 5001.0f), "setter refuses 5001");
+    zones_cfg_t blob;
+    memcpy(&blob, &s_zones.cfg, sizeof(blob));
+    TEST_CHECK(blob.zones[0].autotune_baseline_k_dc == 3000.0f, "the stored baseline is 3000");
+    blob.crc32 = zones_config_json_compute_crc(&blob);
+    zones_cfg_t out;
+    const char *why = "unset";
+    TEST_CHECK(zones_config_json_decode_blob(&blob, sizeof(blob), &out, &why) == ZONES_DECODE_OK && out.zones[0].autotune_baseline_k_dc == 3000.0f, "a blob holding 3000 loads back at 3000");
+    blob.zones[0].autotune_baseline_k_dc = 5001.0f;
+    blob.crc32 = zones_config_json_compute_crc(&blob);
+    TEST_CHECK(zones_config_json_decode_blob(&blob, sizeof(blob), &out, &why) != ZONES_DECODE_OK, "a blob holding 5001 is refused on load");
+}
+
 // docs/audits/zones_get_autotune_baseline_exposure_2026-09-13.md: GET /api/
 // zones never emitted autotune_baseline_k_dc even though POST accepts it
 // (preserved-only, no z%u_ key of its own -- adaptive_tune.c is its sole
@@ -17895,6 +17915,7 @@ void run_test_zones_http(void)
     test_post_then_get_round_trips_model_across_an_omitting_save();
     test_zones_diag_get_handler_round_trips_moved_fields();
     test_get_emits_autotune_baseline_k_dc();
+    test_e3x_baseline_k_dc_above_2500_round_trip();
     test_get_emits_fuzzy_model_valid();
     test_get_fuzzy_model_valid_single_sourced_past_thermo_count();
     test_get_and_diag_emit_matching_generation();

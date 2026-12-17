@@ -457,6 +457,33 @@ static void test_repeated_accepted_refinements_stay_within_baseline_envelope(voi
                "full autotune Accept (autotune_engine_guard.c) may do that");
 }
 
+// E3x: ADAPTIVE_TUNE_K_DC_ABS_MAX is a garbage filter (K is an extrapolated rise), equal to ZONE_MODEL_K_MAX: a refinement of a K above the old 2500 bound is applied,
+// and one whose blend would pass the ceiling is refused naming it (never written above it).
+static void test_k_dc_above_old_2500_bound_refines_and_abs_max_refuses(void)
+{
+    TEST_SECTION("E3x: K 3000 refines (was refused over 2500); a blend past ADAPTIVE_TUNE_K_DC_ABS_MAX is refused");
+    TEST_CHECK(ADAPTIVE_TUNE_K_DC_ABS_MAX == ZONE_MODEL_K_MAX && ADAPTIVE_TUNE_K_DC_ABS_MAX > 2500.0f, "the ceiling is the 5000 garbage filter");
+    for (int pass = 0; pass < 2; pass++) {
+        reset_module_state();
+        adaptive_tune_zones[1].enabled = true;
+        const float prior = pass == 0 ? 3000.0f : 4950.0f;
+        const float truth = pass == 0 ? 3400.0f : 6000.0f;
+        s_fake_zone_cfg[1].k_dc = prior;
+        s_fake_zone_cfg[1].autotune_baseline_k_dc = prior;
+        const float duties[4] = {0.20f, 0.40f, 0.60f, 0.80f};
+        for (int i = 0; i < 4; i++) feed_settled_dwell(1, 22.0f + truth * duties[i], 22.0f, duties[i], SETTLE_TICKS, DT_S);
+        profile_firing_run_record_t rec = make_clean_record(40u + (uint32_t)pass, 1, 900);
+        adaptive_tune_run_end(&rec, true);
+        if (pass == 0) {
+            TEST_CHECK(s_fake_zone_cfg[1].k_dc > 3000.0f && s_fake_zone_cfg[1].k_dc <= 3600.0f + 1e-3f, "K 3000 prior: the refinement is applied (no refusal at the old 2500 bound)");
+        } else {
+            TEST_CHECK(s_fake_zone_cfg[1].k_dc <= ADAPTIVE_TUNE_K_DC_ABS_MAX, "a blend never lands above ADAPTIVE_TUNE_K_DC_ABS_MAX");
+            TEST_CHECK(s_fake_zone_cfg[1].k_dc == prior && strstr(adaptive_tune_zones[1].last_refusal_reason, "absolute K_dc ceiling") != NULL,
+                       "K 4950 prior, truth 6000: the blend past the ceiling is refused naming it");
+        }
+    }
+}
+
 // ADVERSARIAL review 2026-09-11 (opus): the commit that introduced the
 // baseline anchor above rests on an induction argument -- that anchoring ONLY
 // the plausibility ratio test to a fixed baseline bounds K_dc for all time,

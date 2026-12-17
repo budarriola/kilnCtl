@@ -692,10 +692,10 @@ static bool zones_config_json_validate_impl(const zones_cfg_t *cand, const char 
          * (the documented "no baseline recorded yet" sentinel, same
          * convention model_k_dc itself already uses); anything else must be
          * finite, non-negative, and no larger than ZONE_AUTOTUNE_K_DC_MAX --
-         * the same physically-derived ceiling adaptive_tune_model.c's
-         * blend/plausibility path enforces before ever writing this field,
-         * kept in sync deliberately, same reasoning as coil_power_w's own
-         * comment just above. */
+         * a garbage filter (K is an extrapolated rise, not a reachable
+         * temperature), the same bound adaptive_tune_model.c's blend path
+         * enforces before ever writing this field, kept in sync deliberately,
+         * same reasoning as coil_power_w's own comment just above. */
         if (z->autotune_baseline_k_dc != 0.0f &&
             (!isfinite(z->autotune_baseline_k_dc) || z->autotune_baseline_k_dc < 0.0f ||
              z->autotune_baseline_k_dc > ZONE_AUTOTUNE_K_DC_MAX)) {
