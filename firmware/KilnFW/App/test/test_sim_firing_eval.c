@@ -990,9 +990,8 @@ static void test_adaptation(void)
 }
 
 // Candidate table (plan sec 10/11), only with KILN_SIM_BOOT_TABLE=<set>. A measurement, not a pass/fail check.
-static void test_boot_table(void)
+static void bt_run_set(int set, int dry)
 {
-    int set = atoi(getenv("KILN_SIM_BOOT_TABLE"));
     int rows = getenv("KILN_SIM_BOOT_ROWS") ? 1 : 0;
     static const bt_cand_t set1[] = {
         { "d",        0u,                                              BT_KP_D, 0, 0, 0 },
@@ -1091,8 +1090,21 @@ static void test_boot_table(void)
     if (set == 8) { cs = set8; nc = (int)(sizeof(set8) / sizeof(set8[0])); }
     TEST_CHECK(set >= 1 && set <= 8, "KILN_SIM_BOOT_TABLE names a defined candidate set (1..8)");
     TEST_CHECK(cs != NULL && nc > 0, "the selected candidate set has at least one candidate");
+    if (dry) return; /* selection checked above; the table itself is a long measurement */
     printf("== bootstrap candidate table, set %d\n", set);
     bt_table(cs, nc, rows);
+}
+
+static void test_boot_table(void)
+{
+    bt_run_set(atoi(getenv("KILN_SIM_BOOT_TABLE")), 0);
+}
+
+// Always-on cheap case: every set 1..8 resolves to a non-empty candidate table (no simulation run).
+static void test_boot_table_sets_resolve(void)
+{
+    TEST_SECTION("boot table -- every candidate set 1..8 selects a non-empty table");
+    for (int set = 1; set <= 8; set++) bt_run_set(set, 1);
 }
 
 
@@ -1662,6 +1674,7 @@ int main(void)
     test_c3_refresh_precedes_taper_and_zone_pass();
     test_stepwise_api();
     test_e3u_derived_pid_range();
+    test_boot_table_sets_resolve();
     if (getenv("KILN_SIM_BOOT_TABLE")) test_boot_table();
     printf("sim_firing_eval: %d/%d checks passed\n", g_test_count - g_test_failures, g_test_count);
     return g_test_failures == 0 ? 0 : 1;
