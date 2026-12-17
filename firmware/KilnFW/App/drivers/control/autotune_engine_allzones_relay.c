@@ -841,7 +841,7 @@ static AZ_NOINLINE void az_rl_sample(az_ws_t *w)
     for (uint8_t k = 0; k < w->nz; k++) {
         w->s_t[k] = w->rl_acc_t[k] * inv;
         w->rl_raw[k][w->rl_raw_pos] = w->rl_acc_on[k] * inv;
-        w->s_on[k] = az_clamp01(w->rl_acc_on[k] * inv); /* E6b: the trace's raw delivered fraction */
+        w->s_on[k] = fminf(1.0f, fmaxf(0.0f, w->rl_acc_on[k] * inv)); /* E6b: the trace's raw delivered fraction */
         float m = 0.0f;
         const uint8_t bn = w->rl_bn[k] != 0u ? w->rl_bn[k] : (uint8_t)AZ_DELIVERED_WIN_SAMPLES;
         const uint8_t n = (uint8_t)(w->rl_raw_n + 1u > bn ? bn : w->rl_raw_n + 1u);
