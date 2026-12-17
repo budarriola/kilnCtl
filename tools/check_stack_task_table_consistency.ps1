@@ -171,7 +171,11 @@ foreach ($name in $ceilingNameSet) {
 # absent from $requiredNames means check_stack_margin_registration.ps1 would
 # never notice that task LOSING its stack_margin_register() call site --
 # exactly the failure mode this pass's own "backlight_pwm" finding was. ------
+# Virtual TASKS rows: another entry point of an already-registered task, so no stack_margin_register()
+# call of its own (and it must stay out of $requiredNames: task_liveness.py would report it absent).
+$virtualTaskRows = @("ct_gcal_commission")  # ct_commission_http.c runs the same "ct_gcal" task (registered as "ct_gcal")
 foreach ($name in $taskNameSet) {
+    if ($virtualTaskRows -contains $name) { continue }
     if (-not $requiredNameSet.Contains($name)) {
         $failures += "TASKS row '$name' ($budgetsPyPath) is not in `$requiredNames ($registrationPs1Path) -- its stack_margin_register() call site could be lost with nothing catching it."
     }

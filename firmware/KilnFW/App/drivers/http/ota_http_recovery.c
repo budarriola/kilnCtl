@@ -177,7 +177,7 @@ esp_err_t ota_recovery_exit_post_handler(httpd_req_t *req)
     /* Registered unconditionally, success or not -- stack_margin_register()
      * reads *task_handle_slot fresh at report time, so a creation failure
      * just reads back alive=false rather than needing a second branch here.
-     * 2048 must match the xTaskCreate() literal above. Label shortened to
+     * 3072 must match the xTaskCreate() literal above. Label shortened to
      * "recovery_exit" (not the full "recovery_exit_reboot" FreeRTOS task
      * name, unchanged above) -- the full name is 20 chars and
      * STACK_MARGIN_NAME_MAX (20) leaves only 19 usable, which would

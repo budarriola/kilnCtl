@@ -19,6 +19,7 @@
 #include "system_mode_gate_http.h" /* system_mode_gate_http_send_refusal() -- 409 */
 #include "zones_config_accessors.h"
 #include "profile_trim_zones.h"
+#include "persist_scratch.h"
 
 /* profiles_http_json_escape() now lives in profiles_http_internal.h (Opus review of
  * 5dd23944, finding 3) -- see that header's doc comment. Needed here
@@ -658,10 +659,7 @@ esp_err_t profile_post_handler(httpd_req_t *req)
      * commit near the end). Heap (PSRAM preferred), freed on every return
      * path below -- same convention as `body`/`warn_json`/`json` in this
      * same function. */
-    profile_t *tmp = heap_caps_malloc(sizeof(*tmp), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-    if (tmp == NULL) {
-        tmp = malloc(sizeof(*tmp));
-    }
+    profile_t *tmp = persist_scratch_alloc(sizeof(*tmp));
     if (tmp == NULL) {
         free(body);
         ESP_LOGE(PROFILES_TAG, "POST /api/profile: malloc(%u) failed for the profile_t scratch",
@@ -681,10 +679,7 @@ esp_err_t profile_post_handler(httpd_req_t *req)
     bool carry_rev_set = false;
     uint32_t carry_rev = 0;
     if (requested_id >= 0 && requested_id < PROFILES_MAX_COUNT) {
-        carry = heap_caps_malloc(sizeof(*carry), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-        if (carry == NULL) {
-            carry = malloc(sizeof(*carry));
-        }
+        carry = persist_scratch_alloc(sizeof(*carry));
         if (carry == NULL) {
             free(tmp);
             httpd_resp_set_status(req, "500 Internal Server Error");

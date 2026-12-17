@@ -29,7 +29,6 @@ $allow = [ordered]@{
 'drivers/http/ct_guided_cal_common.c' = @(1, 'ct_gcal commissioning task stack (8192 B) stays internal: task commits CT calibration through cfg_fs/flash writes (cache-disabled windows); task stack stays internal: task writes NVS/flash')
 'drivers/http/http_async_job.c' = @(1, 'async job task writes NVS/flash; task stack stays internal: task writes NVS/flash (cache-disabled windows)')
 'drivers/http/ota_http_recovery.c' = @(2, 'recovery OTA/apply tasks write flash; task stack stays internal: task writes NVS/flash (cache-disabled windows)')
-'drivers/http/profiles_edit_http.c' = @(2, 'profile_t scratch in save path; transient request/boot-time buffer, freed on exit; follow-up candidate for persist_scratch_alloc (see INTERNAL_RAM_DRIFT_2026-10-13.md)')
 'drivers/http/profiles_http.c' = @(1, 'explicit MALLOC_CAP_INTERNAL heap (status-struct-sized) on a path that reads NVS/flash or runs beside cache-disabled windows; heap not stack, so independent of task-stack placement; follow-up candidate for persist_scratch_alloc (AUDIT_INTERNAL_RAM_XIP.md section 4)')
 'drivers/http/safety_cfg_http.c' = @(1, 'explicit MALLOC_CAP_INTERNAL heap (status-struct-sized) on a path that reads NVS/flash or runs beside cache-disabled windows; heap not stack, so independent of task-stack placement; follow-up candidate for persist_scratch_alloc (AUDIT_INTERNAL_RAM_XIP.md section 4)')
 'drivers/http/sw_reset_http.c' = @(1, 'reboot handler body; task stack stays internal: early boot or reboot-path task, PSRAM may not be up/safe')
