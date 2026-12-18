@@ -1385,13 +1385,23 @@ bool kiln_cfg_store_get_name(int32_t id, char *out, size_t out_cap)
  * refresh can never clear a divergence on an id it did not commit. All fields guarded by
  * s_pico_half_dirty_lock (leaf lock; never held across a save). Zero-init bss, RAM only: a pending refresh is
  * lost on reboot (the standing warning then reappears until the operator saves; docs/KNOWN_ISSUES.md). */
-#define KCFG_REFRESH_MAX_IDS 24u
+#define KCFG_REFRESH_MAX_IDS SAFETY_CFG_PARAM_COUNT
+_Static_assert(KCFG_REFRESH_MAX_IDS >= SAFETY_CFG_PARAM_COUNT, "the refresh table must hold every Pico param");
 EXT_RAM_BSS_ATTR static uint16_t s_rf_ids[KCFG_REFRESH_MAX_IDS];
 EXT_RAM_BSS_ATTR static uint32_t s_rf_bits[KCFG_REFRESH_MAX_IDS];
 EXT_RAM_BSS_ATTR static uint8_t s_rf_flags[KCFG_REFRESH_MAX_IDS];
 static uint8_t s_rf_n;
 static uint32_t s_rf_seq;   /* bumped on every record; compare-and-clear token for the service */
 static int32_t s_rf_slot;
+static bool s_rf_overflow;  /* defensive: latched for the rest of the batch, never refilled; dropped by the service */
+static uint8_t s_rf_cap_override; /* test seam only (kiln_cfg_store_test_set_refresh_cap); 0 = full table */
+/* Pre-commit live values of the Pico-derived dependents (kiln_cfg_store_refresh_snapshot_dependents). A dependent
+ * is owed a refresh only if the commit changed it, i.e. its post-confirm value differs from this snapshot. */
+#define KCFG_DEP_COUNT 5u
+static const uint16_t s_dep_ids[KCFG_DEP_COUNT] = { 0x031Fu, 0x031Au, 0x031Bu, 0x031Cu, 0x0301u };
+EXT_RAM_BSS_ATTR static uint32_t s_dep_pre_bits[KCFG_DEP_COUNT];
+EXT_RAM_BSS_ATTR static uint8_t s_dep_pre_flags[KCFG_DEP_COUNT];
+static bool s_dep_pre_valid;
 
 /* merge set for the one in-flight refresh save (flash-worker job only; read by populate_pico_half_and_hash) */
 EXT_RAM_BSS_ATTR static uint16_t s_merge_ids_job[KCFG_REFRESH_MAX_IDS];
@@ -1427,8 +1437,8 @@ static void populate_pico_half_and_hash(kiln_cfg_entry_t *e, const zones_cfg_t *
     }
     if (!recapture_pico_half) {
         if (s_merge_n != 0 && e->pico_populated) {
-            kiln_pkg_pico_source_t msrc = kiln_pkg_pico_source_default();
-            (void)kiln_package_merge_pico_ids(&msrc, &e->pico, s_merge_ids_job, s_merge_n);
+            (void)kiln_package_merge_pico_values(&e->pico, s_merge_ids_job, s_merge_flags_job, s_merge_bits_job,
+                                                 s_merge_n);
         }
         if (!e->pico_populated) {
             /* Nothing captured yet to keep (a brand-new slot, or one already
@@ -1650,6 +1660,7 @@ static bool kiln_cfg_store_save_current_ex(const char *name, int32_t id_or_negat
     free(scratch);
     free(scratch_cfg);
 
+    bool drop_owner_after_save = false;
     if (id_or_negative < 0) {
         /* A config just saved FROM the running kiln is, by construction,
          * exactly what's live right now -- marking it active is recording a
@@ -1661,9 +1672,9 @@ static bool kiln_cfg_store_save_current_ex(const char *name, int32_t id_or_negat
          * have set a fresh pending flag against the NEW slot `id`, and
          * drop_if_owned_by() only clears a flag whose owner matches, so the
          * new one survives. */
-        if (s_store.active_id != id) {
-            pico_half_dirty_drop_if_owned_by(s_store.active_id);
-        }
+        /* KCFG-STALE LOW-6: the drop itself is deferred until nvs_save_store() succeeded (below), so a failed
+         * save-as-new keeps the refresh owed to the slot that stays active. */
+        drop_owner_after_save = (s_store.active_id != id);
         s_store.active_id = id;
     }
 
@@ -1675,6 +1686,9 @@ static bool kiln_cfg_store_save_current_ex(const char *name, int32_t id_or_negat
         return fail_persist(reason_out, reason_cap, "kiln config", err, " -- not saved");
     }
     free(prev_entry);
+    if (drop_owner_after_save) {
+        pico_half_dirty_drop_if_owned_by(prev_active);
+    }
     if (out_id) {
         *out_id = id;
     }
@@ -3202,6 +3216,12 @@ void kiln_cfg_store_set_autosave_target_override(int32_t id_or_none_sentinel)
  * doesn't need it) reads as "no swap pending", matching every other
  * off-by-default seam in this file. */
 static bool (*s_swap_pending_fn)(void) = NULL;
+static bool (*s_restore_in_flight_fn)(void) = NULL;
+
+void kiln_cfg_store_set_restore_in_flight_source(bool (*fn)(void))
+{
+    s_restore_in_flight_fn = fn;
+}
 
 void kiln_cfg_store_set_swap_pending_source(bool (*fn)(void))
 {
@@ -3378,30 +3398,65 @@ bool kiln_cfg_store_pico_half_recapture_pending(void)
     return pico_half_dirty_get(NULL);
 }
 
-/* Params the Pico derives as a side effect of committing `id` (config_params.c finalize_i_present_a /
- * finalize_i_normal_a_invalidation / finalize_ct_channel_map / finalize_zone_ct_channel):
- *   i_normal_a[0..2] (0x031A-C)            -> i_present_a (0x0301)
- *   ct_channel_map (0x0106-8) / zone_ct_channel (0x0320-2) -> ct_topology (0x031F), i_normal_a[0..2], i_present_a */
-static size_t refresh_dependents(uint16_t id, uint16_t out[5])
+/* Params the Pico derives as a side effect of committing `id` (SaftyFW link_task.c COMMIT_CONFIG finalize
+ * chain, config_params.c finalize_zone_ct_channel / finalize_i_normal_a_invalidation / finalize_i_present_a):
+ *   ct_topology (0x031F) and zone_ct_channel (0x0320-2) -> ct_topology, i_normal_a[0..2], i_present_a
+ *   i_normal_a[0..2] (0x031A-C)                         -> i_present_a (0x0301)
+ *   ct_channel_map (0x0106-8)                           -> nothing derived. */
+static size_t refresh_dependents(uint16_t id, uint16_t out[KCFG_DEP_COUNT])
 {
     size_t n = 0;
-    if ((id >= 0x0106u && id <= 0x0108u) || (id >= 0x0320u && id <= 0x0322u)) {
-        out[n++] = 0x031Fu;
-        out[n++] = 0x031Au;
-        out[n++] = 0x031Bu;
-        out[n++] = 0x031Cu;
-        out[n++] = 0x0301u;
+    if (id == 0x031Fu || (id >= 0x0320u && id <= 0x0322u)) {
+        for (size_t k = 0; k < KCFG_DEP_COUNT; k++) {
+            out[n++] = s_dep_ids[k];
+        }
     } else if (id >= 0x031Au && id <= 0x031Cu) {
         out[n++] = 0x0301u;
     }
     return n;
 }
 
+static uint8_t refresh_cap(void)
+{
+    return (s_rf_cap_override != 0 && s_rf_cap_override < KCFG_REFRESH_MAX_IDS) ? s_rf_cap_override
+                                                                               : (uint8_t)KCFG_REFRESH_MAX_IDS;
+}
+
+void kiln_cfg_store_test_set_refresh_cap(uint8_t cap)
+{
+    s_rf_cap_override = cap;
+}
+
+void kiln_cfg_store_refresh_snapshot_dependents(void)
+{
+    kiln_pkg_pico_source_t src = kiln_pkg_pico_source_default();
+    uint8_t fl[KCFG_DEP_COUNT];
+    uint32_t bt[KCFG_DEP_COUNT];
+    bool ok = true;
+    for (size_t k = 0; k < KCFG_DEP_COUNT; k++) {
+        if (!kiln_package_live_param_bits(&src, s_dep_ids[k], &fl[k], &bt[k])) {
+            ok = false;
+        }
+    }
+    pico_half_dirty_lock_take();
+    s_dep_pre_valid = ok;
+    if (ok) {
+        memcpy(s_dep_pre_flags, fl, sizeof fl);
+        memcpy(s_dep_pre_bits, bt, sizeof bt);
+    }
+    pico_half_dirty_lock_give();
+}
+
 /* KCFG-STALE: see kiln_cfg_store.h. Records only (a few table writes under the leaf lock; the live value of
  * each id is read from safety_cfg_store BEFORE taking it, so no lock is held across that producer). Safe from
- * any task; ~70 B of stack (the table lives in bss), because the httpd worker's honest free is only ~1.8 KB. */
-static void refresh_record_one(uint16_t id, const kiln_pkg_pico_source_t *src, int32_t active)
+ * any task; ~70 B of stack (the table lives in bss), because the httpd worker's honest free is only ~1.8 KB.
+ * `dep_idx` >= 0 marks a Pico-derived dependent: recorded only if its value changed since the pre-commit
+ * snapshot (an unchanged dependent may already diverge for another reason and is not ours to absorb). */
+static void refresh_record_one(uint16_t id, const kiln_pkg_pico_source_t *src, int32_t active, int dep_idx)
 {
+    if (id == 0x0104u) {
+        return; /* abs_max_temp_c is the safety ceiling: never refreshed from a record, only by an operator save */
+    }
     uint8_t flags = 0;
     uint32_t bits = 0;
     if (!kiln_package_live_param_bits(src, id, &flags, &bits)) {
@@ -3409,32 +3464,38 @@ static void refresh_record_one(uint16_t id, const kiln_pkg_pico_source_t *src, i
     }
     bool overflow = false;
     pico_half_dirty_lock_take();
+    if (dep_idx >= 0 && (!s_dep_pre_valid || (s_dep_pre_flags[dep_idx] == flags && s_dep_pre_bits[dep_idx] == bits))) {
+        pico_half_dirty_lock_give();
+        return;
+    }
     if (s_rf_n != 0 && s_rf_slot != active) {
         s_rf_n = 0; /* owed to a previous slot: drop, never re-target */
+        s_rf_overflow = false;
     }
     s_rf_slot = active;
-    uint8_t i = 0;
-    for (; i < s_rf_n && s_rf_ids[i] != id; i++) {
-    }
-    if (i == s_rf_n) {
-        if (s_rf_n >= KCFG_REFRESH_MAX_IDS) {
-            overflow = true;
-            s_rf_n = 0; /* too many ids to track exactly: refuse, never absorb a guessed set */
-        } else {
-            s_rf_n++;
-            s_rf_ids[i] = id;
+    if (!s_rf_overflow) {
+        uint8_t i = 0;
+        for (; i < s_rf_n && s_rf_ids[i] != id; i++) {
         }
-    }
-    if (!overflow) {
-        s_rf_flags[i] = flags;
-        s_rf_bits[i] = bits;
+        if (i == s_rf_n) {
+            if (s_rf_n >= refresh_cap()) {
+                overflow = true;
+                s_rf_overflow = true; /* latched: the service drops the whole batch, nothing refills it */
+            } else {
+                s_rf_n++;
+                s_rf_ids[i] = id;
+            }
+        }
+        if (!overflow) {
+            s_rf_flags[i] = flags;
+            s_rf_bits[i] = bits;
+        }
     }
     s_rf_seq++;
     pico_half_dirty_lock_give();
     if (overflow) {
-        ESP_LOGW(TAG, "kiln_cfg_store: Pico-half refresh dropped (more than %u ids); the standing warning stays "
-                      "until the operator saves over the slot",
-                 (unsigned)KCFG_REFRESH_MAX_IDS);
+        ESP_LOGW(TAG, "kiln_cfg_store: Pico-half refresh batch dropped (more distinct ids than the table holds); the "
+                      "standing warning stays until the operator saves over the slot");
     }
 }
 
@@ -3446,11 +3507,25 @@ void kiln_cfg_store_refresh_active_pico_half(const uint16_t *ids, size_t n)
     }
     kiln_pkg_pico_source_t src = kiln_pkg_pico_source_default();
     for (size_t k = 0; k < n; k++) {
-        uint16_t dep[5];
-        refresh_record_one(ids[k], &src, active);
+        refresh_record_one(ids[k], &src, active, -1);
+    }
+    for (size_t k = 0; k < n; k++) {
+        uint16_t dep[KCFG_DEP_COUNT];
         size_t nd = refresh_dependents(ids[k], dep);
         for (size_t d = 0; d < nd; d++) {
-            refresh_record_one(dep[d], &src, active);
+            bool committed = false;
+            for (size_t m = 0; m < n && !committed; m++) {
+                committed = ids[m] == dep[d];
+            }
+            int di = -1;
+            for (size_t m = 0; m < KCFG_DEP_COUNT; m++) {
+                if (s_dep_ids[m] == dep[d]) {
+                    di = (int)m;
+                }
+            }
+            if (!committed && di >= 0) {
+                refresh_record_one(dep[d], &src, active, di);
+            }
         }
     }
 }
@@ -3468,13 +3543,20 @@ bool kiln_cfg_store_service_pico_half_refresh(char *reason_out, size_t reason_ca
     if (reason_out && reason_cap > 0) {
         reason_out[0] = '\0';
     }
-    if (autosave_blocked_by_swap_pending()) {
-        return true; /* stays pending */
+    if (autosave_blocked_by_swap_pending() || (s_restore_in_flight_fn && s_restore_in_flight_fn())) {
+        return true; /* stays pending: a swap or a backup restore is mid-flight */
     }
     int32_t active = kiln_cfg_store_get_active_id();
     pico_half_dirty_lock_take();
-    if (s_rf_n == 0) {
+    if (s_rf_n == 0 && !s_rf_overflow) {
         pico_half_dirty_lock_give();
+        return true;
+    }
+    if (s_rf_overflow) {
+        s_rf_n = 0;
+        s_rf_overflow = false;
+        pico_half_dirty_lock_give();
+        ESP_LOGW(TAG, "kiln_cfg_store: Pico-half refresh batch dropped (overflow)");
         return true;
     }
     if (s_rf_slot != active) {
@@ -3510,6 +3592,12 @@ bool kiln_cfg_store_service_pico_half_refresh(char *reason_out, size_t reason_ca
     }
     char name[KILN_CFG_NAME_MAX_LEN + 1];
     if (!kiln_cfg_store_get_name(active, name, sizeof(name))) {
+        pico_half_dirty_lock_take();
+        if (s_rf_seq == seq0) {
+            s_rf_n = 0;
+        }
+        pico_half_dirty_lock_give();
+        ESP_LOGW(TAG, "kiln_cfg_store: Pico-half refresh dropped, the active slot has no readable name");
         return true;
     }
     s_merge_n = n;

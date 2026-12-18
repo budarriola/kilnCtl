@@ -790,34 +790,15 @@ void profile_executor_get_status(profile_exec_status_t *out)
 {
     if (out) memset(out, 0, sizeof(*out));
 }
-/* 2026-09-15 review (review_divergence_rework_c1d2c526_2026-09-15.md,
- * MEDIUM 3 / HIGH 3 race): safety_cfg_http.c's commissioning_post_handler()
- * calls kiln_cfg_store_recapture_pico_half_confirmed() (NOT the ordinary
- * kiln_cfg_store_autosave_from_live() -- that path is divergence-gated and
- * would deadlock exactly this caller, see that function's own doc comment)
- * after a confirmed commit, to keep the active kiln-config slot's captured
- * Pico half in sync. This file never links the real kiln_cfg_store.c (that
- * pulls in NVS/cfg-filesystem machinery this executable has no fakes for),
- * so a controllable stub satisfies the link -- test_kiln_cfg_store.c's own
- * executable covers the REAL function's behavior; this stub only lets this
- * file's tests confirm the handler calls it (and checks/logs the result)
- * at the right point, via s_stub_recapture_calls/s_stub_recapture_result. */
-static int s_stub_recapture_calls = 0;
-static bool s_stub_recapture_result = true;
-static const char *s_stub_recapture_reason = NULL;
-bool kiln_cfg_store_recapture_pico_half_confirmed(char *reason_out, size_t reason_cap)
-{
-    s_stub_recapture_calls++;
-    if (reason_out && reason_cap > 0) {
-        snprintf(reason_out, reason_cap, "%s", s_stub_recapture_reason ? s_stub_recapture_reason : "");
-    }
-    return s_stub_recapture_result;
-}
-
 // KCFG-STALE: the seam (safety_cfg_write.c apply_pairs_core) owes the active slot a Pico-half refresh
 // after every CONFIRMED persistent commit; this counts those calls.
 static int s_stub_refresh_calls = 0;
 static uint16_t s_stub_refresh_last_id = 0;
+int g_stub_snapshot_calls = 0;
+void kiln_cfg_store_refresh_snapshot_dependents(void)
+{
+    g_stub_snapshot_calls++;
+}
 void kiln_cfg_store_refresh_active_pico_half(const uint16_t *ids, size_t n)
 {
     for (size_t i = 0; i < n; i++) {
@@ -943,10 +924,7 @@ static void reset_all(void)
     s_stub_diag_count = 5u;
     s_stub_diag_count_step = 1u;
     s_stub_commit_drain_diags = 0u;
-    s_stub_recapture_calls = 0;
     s_stub_refresh_calls = 0;
-    s_stub_recapture_result = true;
-    s_stub_recapture_reason = NULL;
     s_stub_req_body = NULL;
     s_stub_req_body_sent = 0;
     memset(s_stub_last_httpd_resp, 0, sizeof(s_stub_last_httpd_resp));
@@ -3274,21 +3252,14 @@ static void test_rate_guard_auto_get_handler_never_writes(void)
     TEST_CHECK(s_stub_rate_guard_meta_set_calls == 0, "GET never tags provenance");
 }
 
-// 2026-09-15 review (review_divergence_rework_c1d2c526_2026-09-15.md,
-// MEDIUM 3 / MEDIUM 4): commissioning_post_handler() must call
-// kiln_cfg_store_recapture_pico_half_confirmed() -- NOT the divergence-gated
-// kiln_cfg_store_autosave_from_live() -- exactly once after a committed AND
-// confirmed write, and must never discard its result: a failure there is
-// logged (ESP_LOGW), never silently swallowed the way the original `(void)`
-// cast did. This is the negative-test-shaped proof: breaking the fix by hand
-// (reverting to `(void)kiln_cfg_store_autosave_from_live(...)`, or calling
-// the recapture function but discarding its result again) makes
-// s_stub_recapture_calls read 0, the exact inversion of what this asserts.
-static void test_commissioning_post_confirmed_commit_calls_recapture(void)
+// KCFG-STALE: commissioning_post_handler() does NO whole-table slot recapture any more (this executable does
+// not even link kiln_cfg_store_recapture_pico_half_confirmed(), so a regression is a link error). A committed and
+// confirmed write records exactly the committed id for the selective refresh through the shared seam; a
+// stage-only submission records nothing.
+static void test_commissioning_post_confirmed_commit_records_selective_refresh(void)
 {
-    TEST_SECTION("commissioning_post_handler -- a committed and confirmed write recaptures the active "
-                 "slot's Pico half via kiln_cfg_store_recapture_pico_half_confirmed(), never the "
-                 "divergence-gated autosave path, and checks the result rather than discarding it");
+    TEST_SECTION("commissioning_post_handler -- a committed and confirmed write records exactly its id for the "
+                 "selective slot refresh (no whole-table recapture)");
     reset_all();
     s_stub_lookup_type = KILNLINK_PARAM_TYPE_F32;
     s_stub_lookup_name = "stub_field";
@@ -3311,14 +3282,13 @@ static void test_commissioning_post_confirmed_commit_calls_recapture(void)
 
     TEST_CHECK(err == ESP_OK, "handler returns ESP_OK");
     TEST_CHECK(strstr(s_stub_last_httpd_resp, "\"ok\":true") != NULL, "reports success");
-    TEST_CHECK(s_stub_recapture_calls == 1,
-               "exactly one confirmed-push Pico-half recapture was performed after the committed write");
+    TEST_CHECK(s_stub_refresh_calls == 1 && s_stub_refresh_last_id == 260,
+               "exactly the committed id was recorded for the selective refresh");
 }
 
-static void test_commissioning_post_stage_only_does_not_recapture(void)
+static void test_commissioning_post_stage_only_records_nothing(void)
 {
-    TEST_SECTION("commissioning_post_handler -- a stage-only submission (no commit=1) changes nothing "
-                 "on the Pico, so it must NOT trigger a Pico-half recapture either");
+    TEST_SECTION("commissioning_post_handler -- a stage-only submission (no commit=1) records no refresh");
     reset_all();
     s_stub_lookup_type = KILNLINK_PARAM_TYPE_F32;
     s_stub_lookup_name = "stub_field";
@@ -3336,40 +3306,7 @@ static void test_commissioning_post_stage_only_does_not_recapture(void)
     s_link = NULL;
 
     TEST_CHECK(err == ESP_OK, "handler returns ESP_OK");
-    TEST_CHECK(s_stub_recapture_calls == 0, "no recapture for a stage-only (uncommitted) submission");
-}
-
-static void test_commissioning_post_failed_recapture_still_reports_ok(void)
-{
-    TEST_SECTION("commissioning_post_handler -- a failed Pico-half recapture is logged (ESP_LOGW), never "
-                 "swallowed, but must not fail the HTTP response -- the Pico write itself already landed "
-                 "and confirmed by the time the recapture is attempted");
-    reset_all();
-    s_stub_lookup_type = KILNLINK_PARAM_TYPE_F32;
-    s_stub_lookup_name = "stub_field";
-    s_stub_params[0].param_id = 0x0104u;
-    s_stub_params[0].type = KILNLINK_PARAM_TYPE_F32;
-    s_stub_params[0].set = true;
-    s_stub_params[0].value.f32_val = 120.0f;
-    s_stub_recapture_result = false;
-    s_stub_recapture_reason = "simulated recapture failure";
-
-    SafetyLinkClass fake_link;
-    memset(&fake_link, 0, sizeof(fake_link));
-    s_link = &fake_link;
-
-    static char body[128];
-    snprintf(body, sizeof(body), "id=260&value=120.0&commit=1");
-    s_stub_req_body = body;
-    s_stub_req_body_sent = 0;
-    httpd_req_t req = { .content_len = (int)strlen(body) };
-    esp_err_t err = commissioning_post_handler(&req);
-    s_link = NULL;
-
-    TEST_CHECK(err == ESP_OK, "handler returns ESP_OK even though the recapture failed");
-    TEST_CHECK(strstr(s_stub_last_httpd_resp, "\"ok\":true") != NULL,
-               "the Pico write itself succeeded and confirmed -- the HTTP response still reports success");
-    TEST_CHECK(s_stub_recapture_calls == 1, "the recapture was still attempted and its result observed");
+    TEST_CHECK(s_stub_refresh_calls == 0, "no refresh recorded for a stage-only (uncommitted) submission");
 }
 
 /* ---- Per-channel gain (0x030B-0x030D) entry-range gate -------------------
@@ -3970,9 +3907,8 @@ int main(void)
     test_ct_auto_zero_counts_to_mv_at_two_probe_ratings();
     test_ct_auto_zero_100mv_refusal_uses_quantized_counts();
 
-    test_commissioning_post_confirmed_commit_calls_recapture();
-    test_commissioning_post_stage_only_does_not_recapture();
-    test_commissioning_post_failed_recapture_still_reports_ok();
+    test_commissioning_post_confirmed_commit_records_selective_refresh();
+    test_commissioning_post_stage_only_records_nothing();
 
     test_commissioning_post_deprecated_tc_params_forced_to_zero();
     test_commissioning_post_gain_zero_is_refused();

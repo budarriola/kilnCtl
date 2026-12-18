@@ -137,10 +137,11 @@ bool kiln_package_capture_pico_half(const kiln_pkg_pico_source_t *source, kiln_p
 bool kiln_package_live_param_bits(const kiln_pkg_pico_source_t *source, uint16_t param_id, uint8_t *out_flags,
                                   uint32_t *out_bits);
 
-/* KCFG-STALE: overwrite ONLY the entries of `pico` named in ids[0..n_ids) with their live value from `source`;
- * every other entry is left exactly as it was. Ids absent from `pico` are skipped. Returns how many were merged. */
-size_t kiln_package_merge_pico_ids(const kiln_pkg_pico_source_t *source, kiln_pkg_safety_t *pico,
-                                   const uint16_t *ids, size_t n_ids);
+/* KCFG-STALE: overwrite ONLY the entries of `pico` named in ids[0..n_ids) with the given (flags, value bits)
+ * (the values the caller recorded and verified, never re-read here); every other entry is left exactly as it
+ * was. Ids absent from `pico` are skipped. Returns how many were merged. */
+size_t kiln_package_merge_pico_values(kiln_pkg_safety_t *pico, const uint16_t *ids, const uint8_t *flags,
+                                      const uint32_t *bits, size_t n_ids);
 
 /* Current package format identity (section 3.1.1/5.1's `pkg_schema`).
  * Versioned independently of KILN_CFG_STORE_VERICATION and ZONES_CFG_VERSION

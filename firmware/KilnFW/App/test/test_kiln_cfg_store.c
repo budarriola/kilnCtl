@@ -586,6 +586,10 @@ static void reset_state(void)
     s_quarantined = false;
     s_quarantine_reason[0] = '\0';
     s_rf_n = 0; // KCFG-STALE pending refresh table
+    s_rf_overflow = false;
+    s_rf_cap_override = 0;
+    s_dep_pre_valid = false;
+    s_restore_in_flight_fn = NULL;
     s_merge_n = 0;
     s_stub_export_hook = NULL;
 
@@ -5176,11 +5180,14 @@ static float kcfg_val(uint16_t id)
 static void test_refresh_derived_dependents(void)
 {
     TEST_SECTION("KCFG-STALE: Pico-derived dependents (config_params.c finalize_*) are added to a recorded commit");
-    uint16_t d[5];
+    uint16_t d[KCFG_DEP_COUNT];
     TEST_CHECK(refresh_dependents(0x031Au, d) == 1 && d[0] == 0x0301u, "i_normal_a -> i_present_a");
     TEST_CHECK(refresh_dependents(0x031Cu, d) == 1 && d[0] == 0x0301u, "i_normal_a[2] -> i_present_a");
-    TEST_CHECK(refresh_dependents(0x0107u, d) == 5, "ct_channel_map -> ct_topology, i_normal_a[0..2], i_present_a");
-    TEST_CHECK(refresh_dependents(0x0321u, d) == 5, "zone_ct_channel -> same set");
+    TEST_CHECK(refresh_dependents(0x0107u, d) == 0, "ct_channel_map derives nothing");
+    TEST_CHECK(refresh_dependents(0x0108u, d) == 0, "ct_channel_map[2] derives nothing");
+    TEST_CHECK(refresh_dependents(0x0321u, d) == 5 && d[0] == 0x031Fu && d[4] == 0x0301u,
+               "zone_ct_channel -> ct_topology, i_normal_a[0..2], i_present_a");
+    TEST_CHECK(refresh_dependents(0x031Fu, d) == 5, "ct_topology -> the same set");
     TEST_CHECK(refresh_dependents(0x0203u, d) == 0, "an ordinary param has no dependents");
 }
 
@@ -5275,6 +5282,199 @@ static void test_refresh_commit_during_job_is_not_lost(void)
     TEST_CHECK(kiln_cfg_store_service_pico_half_refresh(reason, sizeof(reason)), "job B completes");
     TEST_CHECK(kcfg_val(0x0205u) == 77.0f, "commit B landed");
     TEST_CHECK(!kiln_cfg_store_pico_half_refresh_owed(), "everything cleared");
+}
+
+static bool kcfg_rf_has(uint16_t id)
+{
+    for (uint8_t i = 0; i < s_rf_n; i++) {
+        if (s_rf_ids[i] == id) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static void kcfg_restage_hook(void)
+{
+    uint16_t ids[] = { 0x0203u };
+    uint16_t v[] = { 60u };
+    SafetyLinkClass fl;
+    memset(&fl, 0, sizeof(fl));
+    test_safety_cfg_store_stage_page_for_kiln_cfg_store_test(0, false, ids, v, 1);
+    (void)safety_cfg_store_refetch(&fl, 0x00D0);
+}
+
+static void test_refresh_merges_the_verified_value_not_a_reread(void)
+{
+    TEST_SECTION("KCFG-STALE MED-3: the slot receives the value recorded and verified before the save, even if the "
+                 "live cache moves again while the save is in flight");
+    kcfg_seed_slot();
+    uint16_t ids[] = { 0x0203u };
+    uint16_t v45[] = { 45u };
+    kcfg_stage(ids, v45, 1, 0x00CD);
+    kiln_cfg_store_refresh_active_pico_half(ids, 1);
+    s_stub_export_hook = kcfg_restage_hook; // live becomes 60 mid-save
+    char reason[96] = {0};
+    TEST_CHECK(kiln_cfg_store_service_pico_half_refresh(reason, sizeof(reason)), "service completes");
+    TEST_CHECK(kcfg_val(0x0203u) == 45.0f, "slot holds the verified 45, not the re-read 60");
+}
+
+static void test_refresh_overflow_latches_and_drops_the_batch(void)
+{
+    TEST_SECTION("KCFG-STALE MED-4: a (defensive) overflow latches for the rest of the batch and drops it; it never "
+                 "refills from zero");
+    kcfg_seed_slot();
+    uint16_t ids[] = { 0x0203u, 0x0205u, 0x0206u };
+    uint16_t v[] = { 45u, 99u, 88u };
+    kcfg_stage(ids, v, 3, 0x00CD);
+    kiln_cfg_store_test_set_refresh_cap(2);
+    for (int k = 0; k < 3; k++) {
+        kiln_cfg_store_refresh_active_pico_half(&ids[k], 1); // third id overflows
+    }
+    uint16_t again = 0x0203u;
+    kiln_cfg_store_refresh_active_pico_half(&again, 1);
+    TEST_CHECK(s_rf_overflow && s_rf_n == 2, "overflow latched; the table was not cleared and refilled");
+    char reason[96] = {0};
+    TEST_CHECK(kiln_cfg_store_service_pico_half_refresh(reason, sizeof(reason)), "service returns");
+    TEST_CHECK(kcfg_val(0x0203u) == 30.0f && kcfg_val(0x0205u) == 10.0f, "nothing absorbed from a dropped batch");
+    TEST_CHECK(!kiln_cfg_store_pico_half_refresh_owed() && !s_rf_overflow, "the batch is gone and the latch reset");
+    kiln_cfg_store_test_set_refresh_cap(0);
+}
+
+static void test_refresh_table_holds_every_pico_param(void)
+{
+    TEST_SECTION("KCFG-STALE MED-4: overflow is unreachable -- the table holds every Pico param");
+    kcfg_seed_slot();
+    size_t count = safety_cfg_store_param_count();
+    size_t recorded = 0;
+    for (size_t i = 0; i < count; i++) {
+        safety_cfg_param_t row;
+        memset(&row, 0, sizeof(row));
+        if (safety_cfg_store_get_by_index(i, &row) && row.param_id != 0x0104u) {
+            uint16_t id = row.param_id;
+            kiln_cfg_store_refresh_active_pico_half(&id, 1);
+            kiln_cfg_store_refresh_active_pico_half(&id, 1); // duplicate must dedup
+            recorded++;
+        }
+    }
+    TEST_CHECK(!s_rf_overflow && s_rf_n == recorded && recorded == count - 1,
+               "every param id (but the skipped ceiling) is held exactly once, no overflow");
+}
+
+static void test_refresh_never_records_abs_max(void)
+{
+    TEST_SECTION("KCFG-STALE LOW-2: abs_max_temp_c (0x0104) is never recorded for refresh");
+    kcfg_seed_slot();
+    uint16_t id = 0x0104u;
+    kiln_cfg_store_refresh_active_pico_half(&id, 1);
+    TEST_CHECK(!kiln_cfg_store_pico_half_refresh_owed(), "the safety ceiling is not refreshable from a record");
+}
+
+static void test_refresh_dependents_only_if_changed_by_the_commit(void)
+{
+    TEST_SECTION("KCFG-STALE LOW-1: a dependent is recorded only if its value changed since the pre-commit snapshot");
+    kcfg_seed_slot();
+    uint16_t seed_ids[] = { 0x031Au, 0x0301u };
+    uint16_t seed_v[] = { 3u, 2u };
+    kcfg_stage(seed_ids, seed_v, 2, 0x00D1);
+    kiln_cfg_store_refresh_snapshot_dependents();
+    // commit i_normal_a: the Pico also derives i_present_a -> both change
+    uint16_t cv[] = { 8u, 4u };
+    kcfg_stage(seed_ids, cv, 2, 0x00D2);
+    uint16_t committed = 0x031Au;
+    kiln_cfg_store_refresh_active_pico_half(&committed, 1);
+    TEST_CHECK(kcfg_rf_has(0x031Au) && kcfg_rf_has(0x0301u), "committed id and the dependent that changed are recorded");
+
+    s_rf_n = 0;
+    kiln_cfg_store_refresh_snapshot_dependents(); // snapshot now equals live
+    kiln_cfg_store_refresh_active_pico_half(&committed, 1);
+    TEST_CHECK(kcfg_rf_has(0x031Au) && !kcfg_rf_has(0x0301u), "an UNCHANGED dependent is not recorded");
+
+    s_rf_n = 0;
+    s_dep_pre_valid = false; // no snapshot taken
+    kiln_cfg_store_refresh_active_pico_half(&committed, 1);
+    TEST_CHECK(kcfg_rf_has(0x031Au) && !kcfg_rf_has(0x0301u), "without a snapshot no dependent is recorded");
+}
+
+static bool s_kcfg_restore_flag;
+static bool kcfg_restore_in_flight(void)
+{
+    return s_kcfg_restore_flag;
+}
+
+static void test_refresh_service_holds_during_restore(void)
+{
+    TEST_SECTION("KCFG-STALE LOW-4: the refresh service leaves a pending refresh alone while a restore is in flight");
+    kcfg_seed_slot();
+    uint16_t ids[] = { 0x0203u };
+    uint16_t v45[] = { 45u };
+    kcfg_stage(ids, v45, 1, 0x00CD);
+    kiln_cfg_store_refresh_active_pico_half(ids, 1);
+    kiln_cfg_store_set_restore_in_flight_source(kcfg_restore_in_flight);
+    s_kcfg_restore_flag = true;
+    char reason[96] = {0};
+    TEST_CHECK(kiln_cfg_store_service_pico_half_refresh(reason, sizeof(reason)), "service returns");
+    TEST_CHECK(kcfg_val(0x0203u) == 30.0f && kiln_cfg_store_pico_half_refresh_owed(), "held: nothing written, still owed");
+    s_kcfg_restore_flag = false;
+    TEST_CHECK(kiln_cfg_store_service_pico_half_refresh(reason, sizeof(reason)), "service returns");
+    TEST_CHECK(kcfg_val(0x0203u) == 45.0f && !kiln_cfg_store_pico_half_refresh_owed(), "performed once the restore ends");
+    kiln_cfg_store_set_restore_in_flight_source(NULL);
+}
+
+static void test_refresh_service_drops_when_slot_vanished_or_changed(void)
+{
+    TEST_SECTION("KCFG-STALE: the SERVICE refuses a refresh whose slot is no longer active, and drops one whose slot "
+                 "has no readable name; a record for a new active slot starts a fresh batch");
+    int32_t id1 = kcfg_seed_slot();
+    int32_t id2 = -1;
+    char reason[96] = {0};
+    TEST_CHECK(kiln_cfg_store_save_current("Other", -1, &id2, reason, sizeof(reason)), "second slot");
+    TEST_CHECK(kiln_cfg_store_set_active_id_raw(id1, reason, sizeof(reason)), "A active");
+    uint16_t ids[] = { 0x0203u, 0x0205u };
+    uint16_t v[] = { 45u, 46u };
+    kcfg_stage(ids, v, 2, 0x00CD);
+    kiln_cfg_store_refresh_active_pico_half(&ids[0], 1);
+    // the active id moves WITHOUT the switch hooks running: only the service-level check can catch it
+    s_store.active_id = id2;
+    TEST_CHECK(kiln_cfg_store_service_pico_half_refresh(reason, sizeof(reason)), "service returns");
+    TEST_CHECK(!kiln_cfg_store_pico_half_refresh_owed(), "dropped: recorded slot is no longer active");
+    TEST_CHECK(kcfg_val(0x0203u) == 30.0f, "nothing merged into either slot");
+
+    // record-level re-target: pending for B, then the active slot becomes A and another id is recorded
+    s_store.active_id = id2;
+    kiln_cfg_store_refresh_active_pico_half(&ids[0], 1);
+    s_store.active_id = id1;
+    kiln_cfg_store_refresh_active_pico_half(&ids[1], 1);
+    TEST_CHECK(s_rf_n == 1 && s_rf_ids[0] == 0x0205u && s_rf_slot == id1,
+               "a record for a different active slot drops the old batch instead of mixing the two");
+
+    // name lookup failure: the refresh is dropped, not owed forever
+    s_rf_n = 0;
+    kiln_cfg_store_refresh_active_pico_half(&ids[0], 1);
+    s_store.active_id = 12345; // a slot id that does not exist
+    s_rf_slot = 12345;
+    TEST_CHECK(kiln_cfg_store_service_pico_half_refresh(reason, sizeof(reason)), "service returns");
+    TEST_CHECK(!kiln_cfg_store_pico_half_refresh_owed(), "an unreadable slot name drops the refresh (not owed forever)");
+    s_store.active_id = id1;
+}
+
+static void test_refresh_kept_when_save_as_new_fails(void)
+{
+    TEST_SECTION("KCFG-STALE LOW-6: a failed save-as-new keeps the refresh owed to the slot that stays active");
+    reset_state_cfg_fs();
+    TEST_CHECK(cfg_fs_init(KCFG_SCRATCH_BASE, NULL) == ESP_OK, "cfg_fs mounts");
+    int32_t id1 = -1;
+    char reason[96] = {0};
+    TEST_CHECK(kiln_cfg_store_save_current("Live Kiln", -1, &id1, reason, sizeof(reason)), "save succeeds");
+    uint16_t id = 0x0203u;
+    kiln_cfg_store_refresh_active_pico_half(&id, 1);
+    TEST_CHECK(kiln_cfg_store_pico_half_refresh_owed(), "owed to A");
+    kiln_cfg_store_cfg_fs_set_write_fn(ps02_failing_write);
+    int32_t id2 = -1;
+    TEST_CHECK(!kiln_cfg_store_save_current("Failing New", -1, &id2, reason, sizeof(reason)), "save-as-new fails");
+    kiln_cfg_store_cfg_fs_set_write_fn(NULL);
+    TEST_CHECK(kiln_cfg_store_get_active_id() == id1, "A is still active");
+    TEST_CHECK(kiln_cfg_store_pico_half_refresh_owed(), "the refresh owed to A survives the failed save");
 }
 
 static void test_unsanctioned_divergence_still_blocks_autosave_recapture(void)
@@ -5532,6 +5732,14 @@ void run_test_kiln_cfg_store(void)
     test_refresh_no_active_slot_is_noop();
     test_refresh_dropped_on_slot_switch();
     test_refresh_commit_during_job_is_not_lost();
+    test_refresh_merges_the_verified_value_not_a_reread();
+    test_refresh_overflow_latches_and_drops_the_batch();
+    test_refresh_table_holds_every_pico_param();
+    test_refresh_never_records_abs_max();
+    test_refresh_dependents_only_if_changed_by_the_commit();
+    test_refresh_service_holds_during_restore();
+    test_refresh_service_drops_when_slot_vanished_or_changed();
+    test_refresh_kept_when_save_as_new_fails();
     test_unsanctioned_divergence_still_blocks_autosave_recapture();
     test_recapture_pico_half_confirmed_suppressed_while_swap_pending();
     test_apply_autosave_targets_incoming_slot_via_real_override();

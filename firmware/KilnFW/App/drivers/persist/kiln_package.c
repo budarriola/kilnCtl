@@ -113,20 +113,15 @@ bool kiln_package_live_param_bits(const kiln_pkg_pico_source_t *source, uint16_t
     return false;
 }
 
-size_t kiln_package_merge_pico_ids(const kiln_pkg_pico_source_t *source, kiln_pkg_safety_t *pico,
-                                   const uint16_t *ids, size_t n_ids)
+size_t kiln_package_merge_pico_values(kiln_pkg_safety_t *pico, const uint16_t *ids, const uint8_t *flags,
+                                      const uint32_t *bits, size_t n_ids)
 {
     size_t merged = 0;
     for (size_t k = 0; k < n_ids; k++) {
-        uint8_t flags = 0;
-        uint32_t bits = 0;
-        if (!kiln_package_live_param_bits(source, ids[k], &flags, &bits)) {
-            continue;
-        }
         for (uint16_t i = 0; i < pico->count; i++) {
             if (pico->entries[i].param_id == ids[k]) {
-                pico->entries[i].flags = flags;
-                pico->entries[i].value_bits = bits;
+                pico->entries[i].flags = flags[k];
+                pico->entries[i].value_bits = bits[k];
                 merged++;
                 break;
             }

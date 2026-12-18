@@ -74,8 +74,10 @@ void safety_cfg_write_ct_staged_latch_set(SafetyLinkClass *link);
 void safety_cfg_write_ct_staged_latch_clear(void);
 bool safety_cfg_write_ct_staged_latched(void);
 
-/* KCFG-STALE: cached DIAG reports the Pico config persisted (not RAM-only). */
-bool safety_cfg_write_cached_diag_persisted(SafetyLinkClass *link);
+/* KCFG-STALE: sample the DIAG apply counter before a COMMIT_CONFIG; _persisted_since() then waits (blocking, up to
+ * SAFETY_CFG_PERSIST_WAIT_MS) for a DIAG applied AFTER the mark and reports whether it says persisted. */
+uint32_t safety_cfg_write_diag_mark(SafetyLinkClass *link);
+bool safety_cfg_write_diag_persisted_since(SafetyLinkClass *link, uint32_t mark);
 const char *safety_cfg_write_ct_staged_latch_text(void);
 
 /* Stages, commits, and CONFIRMS-BY-READBACK a single f32 safety-cfg

@@ -25,6 +25,7 @@
                               * 2026-09-15.md Defect 2 */
 #include "kiln_cfg_swap.h" /* kiln_cfg_swap_is_pending() -- kiln_cfg_store_autosave_from_live()'s
                              * swap-pending seam, review_autosave_rework_5bc9afb5_2026-09-15.md MEDIUM */
+#include "backup_restore_state.h" /* backup_import_restore_in_flight(): refresh-service hold (KCFG-STALE) */
 #include "kiln_io_owner.h"
 #include "pico_auto_update_boot.h" /* docs/PICO_AUTO_UPDATE.md G3 -- the boot-time
                                       * safety-processor firmware check started below */
@@ -215,6 +216,7 @@ void main_control_bringup(main_boot_ctx_t *ctx)
     /* review_autosave_rework_5bc9afb5_2026-09-15.md MEDIUM: see kiln_cfg_
      * store_set_swap_pending_source()'s doc comment (kiln_cfg_store.h). */
     kiln_cfg_store_set_swap_pending_source(kiln_cfg_swap_is_pending);
+    kiln_cfg_store_set_restore_in_flight_source(backup_import_restore_in_flight);
 
     /* docs/KILN_PROFILES_PLAN.md item 5. kiln_cfg_swap.c holds the safety
      * link as a module pointer handed to it once at bring-up -- the same

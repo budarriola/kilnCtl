@@ -693,9 +693,17 @@ static void zone_sweep_unstage_ct_channels(uint8_t staged_mask, char *note, size
 /* KCFG-STALE: after a sweep landed-confirm, owe the active kiln-config slot a SELECTIVE refresh of the ids in
  * `mask` (first_id + bit), but only when the cached DIAG says the commit PERSISTED (a RAM-only apply must not
  * refresh). Records only; safety_poll_task's service performs it. */
+static uint32_t s_sweep_diag_mark;
+static void zone_sweep_diag_mark(void)
+{
+    kiln_cfg_store_refresh_snapshot_dependents(); /* pre-commit values of the Pico-derived dependents */
+    s_sweep_diag_mark = safety_cfg_write_diag_mark(s_hw_safety);
+}
+
 static void zone_sweep_refresh_slot(uint16_t first_id, uint8_t mask)
 {
-    if (!safety_cfg_write_cached_diag_persisted(s_hw_safety)) {
+    /* Only a DIAG applied AFTER this sweep's COMMIT_CONFIG may vouch for persistence (a stale one could not). */
+    if (!safety_cfg_write_diag_persisted_since(s_hw_safety, s_sweep_diag_mark)) {
         return;
     }
     for (uint8_t c = 0; c < 8u; c++) {
@@ -748,10 +756,6 @@ static bool zone_sweep_confirm_ct_map_landed(uint8_t mask, char *reason, size_t 
                 return false;
             }
         }
-    }
-    zone_sweep_refresh_slot(0x0106u, mask);
-    if (s_zone_ct_plan_needed) {
-        zone_sweep_refresh_slot(0x0320u, 0x07u);
     }
     return true;
 }
@@ -881,7 +885,8 @@ static void zone_sweep_push_ct_channel_map(void)
         uint16_t reject_param_id = 0;
         uint8_t reject_reason = 0;
         bool rejected = false;
-        esp_err_t err = safety_link_send_commit_config(s_hw_safety, &reject_param_id, &reject_reason,
+        zone_sweep_diag_mark();
+esp_err_t err = safety_link_send_commit_config(s_hw_safety, &reject_param_id, &reject_reason,
                                                         &rejected);
         if (err != ESP_OK) {
             snprintf(note, sizeof(note), "CT map staged but the commit was not "
@@ -920,6 +925,10 @@ static void zone_sweep_push_ct_channel_map(void)
             s_ct_derive.derived_mask = 0;
             s_ct_derive.map_push_failed = true;
         } else {
+            zone_sweep_refresh_slot(0x0106u, s_ct_derive.derived_mask);
+            if (s_zone_ct_plan_needed) {
+                zone_sweep_refresh_slot(0x0320u, 0x07u);
+            }
             for (uint8_t c = 0; c < ZONE_CT_CHANNEL_COUNT; c++) {
                 if ((s_ct_derive.derived_mask & (1u << c)) != 0) {
                     if (!zone_ct_map_set(c, s_ct_derive.relay_for_ch[c])) {
@@ -1070,7 +1079,8 @@ static bool zone_sweep_unstage_k_ct(uint8_t staged_mask, const float *prior, boo
     uint16_t reject_param_id = 0;
     uint8_t reject_reason = 0;
     bool rejected = false;
-    esp_err_t err = safety_link_send_commit_config(s_hw_safety, &reject_param_id, &reject_reason,
+    zone_sweep_diag_mark();
+esp_err_t err = safety_link_send_commit_config(s_hw_safety, &reject_param_id, &reject_reason,
                                                     &rejected);
     if (err != ESP_OK || rejected) {
         snprintf(note, note_cap,
@@ -1113,7 +1123,6 @@ static bool zone_sweep_confirm_k_ct_landed(uint8_t mask, const float *k_new, cha
             return false;
         }
     }
-    zone_sweep_refresh_slot(0x0308u, mask);
     return true;
 }
 
@@ -1416,7 +1425,8 @@ static void zone_sweep_push_k_ct_v_per_a(void)
         uint16_t reject_param_id = 0;
         uint8_t reject_reason = 0;
         bool rejected = false;
-        esp_err_t err = safety_link_send_commit_config(s_hw_safety, &reject_param_id, &reject_reason,
+        zone_sweep_diag_mark();
+esp_err_t err = safety_link_send_commit_config(s_hw_safety, &reject_param_id, &reject_reason,
                                                         &rejected);
         if (err != ESP_OK) {
             snprintf(note, sizeof(note), "CT scale staged but the commit was not "
@@ -1438,6 +1448,7 @@ static void zone_sweep_push_k_ct_v_per_a(void)
             (void)zone_sweep_unstage_k_ct(staged_mask, prior_k, true, note, sizeof(note));
             plan_mask = 0;
         } else {
+            zone_sweep_refresh_slot(0x0308u, plan_mask);
             /* 2026-09-10 opus review (superseding the same day's earlier
              * "invalidate on a confirmed k_ct change" fix): invalidating the
              * ESP's own normal_current_a[] here fixed this function's own
@@ -1589,7 +1600,8 @@ static bool zone_sweep_unstage_i_normal(uint8_t staged_mask, const float *prior,
     uint16_t reject_param_id = 0;
     uint8_t reject_reason = 0;
     bool rejected = false;
-    esp_err_t err = safety_link_send_commit_config(s_hw_safety, &reject_param_id, &reject_reason,
+    zone_sweep_diag_mark();
+esp_err_t err = safety_link_send_commit_config(s_hw_safety, &reject_param_id, &reject_reason,
                                                     &rejected);
     if (err != ESP_OK || rejected) {
         snprintf(note, note_cap,
@@ -1640,7 +1652,6 @@ static bool zone_sweep_confirm_i_normal_landed(uint8_t mask, const float *planne
             return false;
         }
     }
-    zone_sweep_refresh_slot(0x031Au, mask);
     return true;
 }
 
@@ -1698,7 +1709,8 @@ static void zone_sweep_push_i_normal_a(void)
         uint16_t reject_param_id = 0;
         uint8_t reject_reason = 0;
         bool rejected = false;
-        esp_err_t err = safety_link_send_commit_config(s_hw_safety, &reject_param_id, &reject_reason,
+        zone_sweep_diag_mark();
+esp_err_t err = safety_link_send_commit_config(s_hw_safety, &reject_param_id, &reject_reason,
                                                         &rejected);
         if (err != ESP_OK) {
             snprintf(note, sizeof(note), "i_normal_a staged but the commit was not "
@@ -1717,6 +1729,7 @@ static void zone_sweep_push_i_normal_a(void)
             (void)zone_sweep_unstage_i_normal(staged_mask, prior_a, true, note, sizeof(note));
             plan_mask = 0;
         } else {
+            zone_sweep_refresh_slot(0x031Au, plan_mask);
             note[0] = '\0';
         }
     }
@@ -1876,7 +1889,8 @@ static void zone_sweep_push_kct_and_inormal(void)
         uint16_t reject_param_id = 0;
         uint8_t reject_reason = 0;
         bool rejected = false;
-        esp_err_t err = safety_link_send_commit_config(s_hw_safety, &reject_param_id, &reject_reason,
+        zone_sweep_diag_mark();
+esp_err_t err = safety_link_send_commit_config(s_hw_safety, &reject_param_id, &reject_reason,
                                                         &rejected);
         if (err != ESP_OK) {
             snprintf(kct_note, sizeof(kct_note),
@@ -1918,6 +1932,8 @@ static void zone_sweep_push_kct_and_inormal(void)
         kct_plan_mask = 0;
         inorm_plan_mask = 0;
     } else {
+        zone_sweep_refresh_slot(0x0308u, kct_plan_mask);
+        zone_sweep_refresh_slot(0x031Au, inorm_plan_mask);
         for (uint8_t c = 0; c < ZONE_CT_CHANNEL_COUNT; c++) {
             if (kct_plan_mask & (1u << c)) {
                 if (!zone_k_ct_set(c, k_new[c])) {

@@ -141,10 +141,29 @@ bool kiln_cfg_store_autosave_from_live_for_dispatcher(void *dispatcher_task, cha
 // can prove a confirmed commit refreshes and an unconfirmed one does not.
 int g_stub_kcfg_refresh_calls = 0;
 bool g_stub_diag_persisted = true; // safety_cfg_write_cached_diag_persisted(): false models a RAM-only apply
+int g_stub_snapshot_calls = 0;
+void kiln_cfg_store_refresh_snapshot_dependents(void)
+{
+    g_stub_snapshot_calls++;
+}
+uint16_t g_stub_kcfg_ids[32];
 void kiln_cfg_store_refresh_active_pico_half(const uint16_t *ids, size_t n)
 {
-    (void)ids;
+    for (size_t i = 0; i < n; i++) {
+        if (g_stub_kcfg_refresh_calls + (int)i < 32) {
+            g_stub_kcfg_ids[g_stub_kcfg_refresh_calls + (int)i] = ids[i];
+        }
+    }
     g_stub_kcfg_refresh_calls += (int)n;
+}
+static bool kcfg_ids_have(uint16_t id)
+{
+    for (int i = 0; i < g_stub_kcfg_refresh_calls && i < 32; i++) {
+        if (g_stub_kcfg_ids[i] == id) {
+            return true;
+        }
+    }
+    return false;
 }
 
 
@@ -961,10 +980,17 @@ esp_err_t safety_link_send_set_param(SafetyLinkClass *link, uint16_t param_id, u
     s_setparam_count++;
     return fail ? ESP_FAIL : ESP_OK;
 }
-bool safety_cfg_write_cached_diag_persisted(SafetyLinkClass *link)
+uint32_t safety_cfg_write_diag_mark(SafetyLinkClass *link)
 {
     (void)link;
-    return g_stub_diag_persisted;
+    return 0u;
+}
+bool g_stub_diag_fresh = true; // false models a DIAG that predates the commit (never believed)
+bool safety_cfg_write_diag_persisted_since(SafetyLinkClass *link, uint32_t mark)
+{
+    (void)link;
+    (void)mark;
+    return g_stub_diag_fresh && g_stub_diag_persisted;
 }
 esp_err_t safety_link_send_commit_config(SafetyLinkClass *link, uint16_t *out_param_id,
                                           uint8_t *out_reason, bool *out_rejected)
@@ -16664,8 +16690,9 @@ static void test_zone_sweep_push_kct_and_inormal_calibrating_sweep_arms_the_guar
 
     zone_sweep_push_kct_and_inormal();
 
-    TEST_CHECK(g_stub_kcfg_refresh_calls >= 1,
-               "KCFG-STALE: a confirmed sweep commit owes the active kiln-config slot a Pico-half refresh");
+    TEST_CHECK((kcfg_ids_have(0x0308u) || kcfg_ids_have(0x0309u) || kcfg_ids_have(0x030Au)) &&
+                   (kcfg_ids_have(0x031Au) || kcfg_ids_have(0x031Bu) || kcfg_ids_have(0x031Cu)),
+               "KCFG-STALE: a confirmed combined sweep commit records both k_ct and i_normal_a ids");
     // k_new = k_old * ratio = 0.0333 * (15.0/30.0) = 0.01665.
     TEST_CHECK(s_sweep.k_ct_derived_mask != 0, "the k_ct change is confirmed and derived");
     TEST_CHECK(s_sweep.k_ct_reason[0] == '\0', "a confirmed k_ct write says nothing");
@@ -16712,60 +16739,81 @@ static void test_zone_sweep_push_kct_and_inormal_calibrating_sweep_arms_the_guar
     nvs_test_clear();
 }
 
-static void test_zone_sweep_each_confirm_refreshes_slot_on_its_own(void)
+static void test_zone_sweep_forward_success_refreshes_and_backout_does_not(void)
 {
-    TEST_SECTION("KCFG-STALE: each sweep landed-confirm (ct_map, k_ct, i_normal) refreshes the active slot "
-                 "exactly once when its read-back matches, and not when it does not -- driven one at a time");
-    s_hw_safety = (SafetyLinkClass *)1;
-    s_cfg_refetch_ok = true;
-    s_cfg_refetch_applies_staged = false;
-    char reason[96];
+    TEST_SECTION("KCFG-STALE: a sweep push refreshes the slot only on its FORWARD success (confirmed + a DIAG "
+                 "applied after the commit says persisted); the back-out/unstage paths record nothing");
 
-    // ct_map: channel 0 read back as relay 2.
-    memset(&s_ct_derive, 0, sizeof(s_ct_derive));
-    s_zone_ct_plan_needed = false;
-    s_ct_derive.relay_for_ch[0] = 2;
-    test_cfg_set_u8(0x0106u, 2u, true);
+    // ct_map (remap, so zone_ct_channel is committed too) -- confirmed.
+    ct_push_setup(3);
+    s_ct_derive.derived_mask = 0x07;
+    s_ct_derive.relay_for_ch[0] = 1; s_ct_derive.zone_for_ch[0] = 1;
+    s_ct_derive.relay_for_ch[1] = 0; s_ct_derive.zone_for_ch[1] = 0;
+    s_ct_derive.relay_for_ch[2] = 2; s_ct_derive.zone_for_ch[2] = 2;
+    s_cfg_refetch_applies_staged = true;
     g_stub_kcfg_refresh_calls = 0;
-    TEST_CHECK(zone_sweep_confirm_ct_map_landed(1u, reason, sizeof(reason)), "ct_map confirm succeeds");
-    TEST_CHECK(g_stub_kcfg_refresh_calls == 1, "ct_map confirm refreshes exactly once");
-    test_cfg_set_u8(0x0106u, 1u, true);
+    zone_sweep_push_ct_channel_map();
+    TEST_CHECK(s_sweep.ct_map_derived_mask == 0x07, "ct_map push confirms");
+    TEST_CHECK(kcfg_ids_have(0x0106u) && kcfg_ids_have(0x0108u) && kcfg_ids_have(0x0320u) &&
+                   kcfg_ids_have(0x0322u) && g_stub_kcfg_refresh_calls == 6,
+               "ct_map forward success records the three map ids and the three zone_ct_channel ids");
+
+    // ct_map -- read-back disagrees, staged buffer is backed out: nothing recorded.
+    ct_push_setup(3);
+    s_ct_derive.derived_mask = 0x07;
+    s_ct_derive.relay_for_ch[0] = 1; s_ct_derive.zone_for_ch[0] = 1;
+    s_ct_derive.relay_for_ch[1] = 0; s_ct_derive.zone_for_ch[1] = 0;
+    s_ct_derive.relay_for_ch[2] = 2; s_ct_derive.zone_for_ch[2] = 2;
+    s_cfg_refetch_applies_staged = false;
     g_stub_kcfg_refresh_calls = 0;
-    TEST_CHECK(!zone_sweep_confirm_ct_map_landed(1u, reason, sizeof(reason)), "ct_map mismatch fails");
-    TEST_CHECK(g_stub_kcfg_refresh_calls == 0, "ct_map mismatch does not refresh");
-    // a RAM-only apply (DIAG still volatile-dirty) must not refresh even when the read-back matches
-    test_cfg_set_u8(0x0106u, 2u, true);
+    zone_sweep_push_ct_channel_map();
+    TEST_CHECK(s_sweep.ct_map_derived_mask == 0, "ct_map unconfirmed derives nothing");
+    TEST_CHECK(g_stub_kcfg_refresh_calls == 0, "ct_map back-out records nothing");
+    s_hw_safety = NULL;
+    zone_ct_map_clear();
+    test_cfg_rows_reset();
+
+    // k_ct -- confirmed.
+    kct_setup_clean_run();
+    s_ct_derive.measured_total_a = 60.0f;
+    s_cfg_refetch_applies_staged = true;
+    s_hw_safety = (SafetyLinkClass *)1;
+    g_stub_kcfg_refresh_calls = 0;
+    zone_sweep_push_k_ct_v_per_a();
+    TEST_CHECK(g_stub_kcfg_refresh_calls == 3 && kcfg_ids_have(0x0308u) && kcfg_ids_have(0x030Au),
+               "k_ct forward success records exactly the three k_ct ids");
+
+    // k_ct -- unconfirmed read-back (back-out path calls the confirm again with the prior values): nothing.
+    kct_setup_clean_run();
+    s_ct_derive.measured_total_a = 60.0f;
+    s_cfg_refetch_applies_staged = false;
+    g_stub_kcfg_refresh_calls = 0;
+    zone_sweep_push_k_ct_v_per_a();
+    TEST_CHECK(g_stub_kcfg_refresh_calls == 0, "k_ct back-out (its own landed-confirm of the restored values) records nothing");
+
+    // k_ct -- RAM-only apply (DIAG still volatile-dirty).
+    kct_setup_clean_run();
+    s_ct_derive.measured_total_a = 60.0f;
+    s_cfg_refetch_applies_staged = true;
     g_stub_diag_persisted = false;
     g_stub_kcfg_refresh_calls = 0;
-    TEST_CHECK(zone_sweep_confirm_ct_map_landed(1u, reason, sizeof(reason)), "ct_map confirm still succeeds");
-    TEST_CHECK(g_stub_kcfg_refresh_calls == 0, "but a RAM-only apply does not refresh");
+    zone_sweep_push_k_ct_v_per_a();
+    TEST_CHECK(s_sweep.k_ct_derived_mask == 0x07 && g_stub_kcfg_refresh_calls == 0, "a RAM-only apply records nothing");
     g_stub_diag_persisted = true;
 
-    // k_ct: channel 0 read back as 0.25.
-    float k_new[ZONE_CT_CHANNEL_COUNT] = { 0.25f, 0.0f, 0.0f };
-    test_cfg_set_f32(0x0308u, 0.25f, true);
+    // k_ct -- only a DIAG that predates the commit is available: never believed.
+    kct_setup_clean_run();
+    s_ct_derive.measured_total_a = 60.0f;
+    s_cfg_refetch_applies_staged = true;
+    g_stub_diag_fresh = false;
     g_stub_kcfg_refresh_calls = 0;
-    TEST_CHECK(zone_sweep_confirm_k_ct_landed(1u, k_new, reason, sizeof(reason)), "k_ct confirm succeeds");
-    TEST_CHECK(g_stub_kcfg_refresh_calls == 1, "k_ct confirm refreshes exactly once");
-    test_cfg_set_f32(0x0308u, 0.5f, true);
-    g_stub_kcfg_refresh_calls = 0;
-    TEST_CHECK(!zone_sweep_confirm_k_ct_landed(1u, k_new, reason, sizeof(reason)), "k_ct mismatch fails");
-    TEST_CHECK(g_stub_kcfg_refresh_calls == 0, "k_ct mismatch does not refresh");
-
-    // i_normal: zone 0 read back as 3.5 A.
-    float planned[MAX31856_CHANNEL_COUNT] = { 3.5f };
-    test_cfg_set_f32(0x031Au, 3.5f, true);
-    g_stub_kcfg_refresh_calls = 0;
-    TEST_CHECK(zone_sweep_confirm_i_normal_landed(1u, planned, reason, sizeof(reason)), "i_normal confirm succeeds");
-    TEST_CHECK(g_stub_kcfg_refresh_calls == 1, "i_normal confirm refreshes exactly once");
-    test_cfg_set_f32(0x031Au, 4.0f, true);
-    g_stub_kcfg_refresh_calls = 0;
-    TEST_CHECK(!zone_sweep_confirm_i_normal_landed(1u, planned, reason, sizeof(reason)), "i_normal mismatch fails");
-    TEST_CHECK(g_stub_kcfg_refresh_calls == 0, "i_normal mismatch does not refresh");
+    zone_sweep_push_k_ct_v_per_a();
+    TEST_CHECK(s_sweep.k_ct_derived_mask == 0x07, "stale-DIAG case: the push still confirmed");
+    TEST_CHECK(g_stub_kcfg_refresh_calls == 0, "a stale (pre-commit) DIAG records nothing");
+    g_stub_diag_fresh = true;
 
     s_hw_safety = NULL;
-    s_cfg_refetch_applies_staged = true;
-    memset(&s_ct_derive, 0, sizeof(s_ct_derive));
+    s_cfg_refetch_applies_staged = false;
 }
 
 static void test_zone_sweep_unconfirmed_commit_does_not_refresh_slot(void)
@@ -18396,7 +18444,7 @@ void run_test_zones_http(void)
     test_zone_sweep_push_k_ct_backout_restores_the_uncommissioned_zero();
     test_zone_sweep_push_kct_and_inormal_calibrating_sweep_arms_the_guard();
     test_zone_sweep_unconfirmed_commit_does_not_refresh_slot();
-    test_zone_sweep_each_confirm_refreshes_slot_on_its_own();
+    test_zone_sweep_forward_success_refreshes_and_backout_does_not();
     test_zone_sweep_push_kct_and_inormal_no_kct_change_falls_back_unchanged();
 
     test_zone_sweep_plan_i_normal_nothing_measured_yet();

@@ -515,17 +515,35 @@ void safety_cfg_write_ct_staged_latch_clear(void)
     s_ct_latch_link = NULL;
 }
 
-/* KCFG-STALE: true when the latest cached DIAG says the Pico's RAM config equals its flash (a persisted
- * commit, not a RAM-only apply). Shared by the sweep confirms so only a persisted verdict refreshes the slot. */
-bool safety_cfg_write_cached_diag_persisted(SafetyLinkClass *link)
+/* KCFG-STALE: sample the DIAG apply counter BEFORE a COMMIT_CONFIG, then ask whether a DIAG applied after it
+ * reports the config persisted. A cached DIAG that predates the commit is never believed. Blocking: waits up to
+ * SAFETY_CFG_PERSIST_WAIT_MS for the next DIAG (sweep task context only, never the poll task). */
+uint32_t safety_cfg_write_diag_mark(SafetyLinkClass *link)
 {
     bool ever = false;
     uint8_t flags = 0u;
     uint32_t count = 0u;
-    if (!link || safety_link_get_diag_flags(link, &ever, &flags, &count) != ESP_OK) {
-        return false;
+    if (link) {
+        (void)safety_link_get_diag_flags(link, &ever, &flags, &count);
     }
-    return safety_cfg_persist_verdict(ever, flags) == SAFETY_CFG_PERSIST_VERDICT_PERSISTED;
+    return count;
+}
+
+bool safety_cfg_write_diag_persisted_since(SafetyLinkClass *link, uint32_t mark)
+{
+    for (int waited = 0; link; waited += SAFETY_CFG_PERSIST_POLL_MS) {
+        bool ever = false;
+        uint8_t flags = 0u;
+        uint32_t count = 0u;
+        if (safety_link_get_diag_flags(link, &ever, &flags, &count) == ESP_OK && (int32_t)(count - mark) > 0) {
+            return safety_cfg_persist_verdict(ever, flags) == SAFETY_CFG_PERSIST_VERDICT_PERSISTED;
+        }
+        if (waited >= SAFETY_CFG_PERSIST_WAIT_MS) {
+            break;
+        }
+        vTaskDelay(pdMS_TO_TICKS(SAFETY_CFG_PERSIST_POLL_MS));
+    }
+    return false;
 }
 
 bool safety_cfg_write_ct_staged_latched(void)
@@ -643,6 +661,9 @@ static bool apply_pairs_core(SafetyLinkClass *link, const safety_cfg_post_pair_t
         uint8_t reject_reason = 0;
         bool rejected = false;
         uint32_t diag_applied_before_commit = 0u;
+        if ((opts & APPLY_OPT_REFRESH_SLOT) != 0u && !volatile_install) {
+            kiln_cfg_store_refresh_snapshot_dependents(); /* pre-commit values of the Pico-derived dependents */
+        }
         esp_err_t err = volatile_install
                             ? safety_link_send_apply_config_volatile(link, &reject_param_id, &reject_reason, &rejected)
                             : safety_link_send_commit_config(link, &reject_param_id, &reject_reason, &rejected);

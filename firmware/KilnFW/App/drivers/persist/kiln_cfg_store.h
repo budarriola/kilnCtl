@@ -584,8 +584,7 @@ bool kiln_cfg_store_recapture_pico_half_confirmed(char *reason_out, size_t reaso
  * (i_present_a from i_normal_a, ct_topology / i_normal_a from the CT maps) are added here, and the live
  * value of each is recorded. The service below later merges ONLY those ids into the ACTIVE slot's Pico
  * half, and only if each live value is still the one recorded -- so a refresh can never absorb or clear a
- * divergence on an id it did not commit. Records only (no write). No active slot, or n == 0: no-op. More
- * than 24 distinct ids: dropped (logged). The pending refresh is RAM only (lost on reboot). */
+ * divergence on an id it did not commit. Records only (no write). No active slot, or n == 0: no-op. The table holds every Pico param, so it cannot overflow. The pending refresh is RAM only (lost on reboot). */
 void kiln_cfg_store_refresh_active_pico_half(const uint16_t *ids, size_t n);
 
 /* True while a refresh recorded above has not yet been performed or dropped. */
@@ -595,6 +594,19 @@ bool kiln_cfg_store_pico_half_refresh_owed(void);
  * recorded while it ran stays pending. Pending (kept) on swap-pending or save failure; dropped with a WARN when
  * the active slot changed or a recorded value changed. Returns false only on a failed save. */
 bool kiln_cfg_store_service_pico_half_refresh(char *reason_out, size_t reason_cap);
+
+/* Snapshot the live values of the Pico-derived dependents (ct_topology, i_normal_a[0..2], i_present_a). A writer
+ * calls this BEFORE its COMMIT_CONFIG; a dependent is then recorded by the refresh only if its post-commit value
+ * differs from the snapshot. Without a snapshot no dependent is recorded (committed ids still are). The safety
+ * ceiling (abs_max_temp_c, 0x0104) is never recorded. */
+void kiln_cfg_store_refresh_snapshot_dependents(void);
+
+/* Seam like kiln_cfg_store_set_swap_pending_source(): while fn() is true (a backup restore is in flight) the
+ * refresh service leaves the pending refresh untouched. */
+void kiln_cfg_store_set_restore_in_flight_source(bool (*fn)(void));
+
+/* Test seam: cap the refresh table (0 = full table) to exercise the defensive overflow latch. */
+void kiln_cfg_store_test_set_refresh_cap(uint8_t cap);
 
 /* docs/audits/kiln_profiles_feature_review_2026-09-15.md Defect 1: during a
  * kiln swap (kiln_cfg_swap.c), the ESP half of the INCOMING package is
