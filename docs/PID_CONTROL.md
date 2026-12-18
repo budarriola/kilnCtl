@@ -35,10 +35,8 @@ A zone without identified gains starts on `autotune_boot_pi` (pure per-zone stat
   0 until seen; reported in the status (`az_l_meas_s`) and the result. Not a pure dead time. A relay-on throttle was tried
   and dropped (big-kiln cost, AUZ-01).
 
-## Ramp-to-hold unwind and the F2c skip
-At the ramp-to-hold change the bootstrap integral drops by `0.3 r/k'` (`boot_pi_unwind`, `at_bp_wire_unwind`), so the
-rate part of the ramp duty does not overshoot the hold. E3z-F2c (landing): the unwind is skipped while a zone is still
-behind the arrival band at the ramp end (measured: hold_1p10_6h guard 1 aborts 8 to 0, small_tau60_pwr0p7 10 to 2).
+## Ramp-to-hold unwind
+At every ramp-to-hold change the bootstrap integral drops by `0.3 r/k'` (`boot_pi_unwind`, `at_bp_wire_unwind`), unconditionally, so the rate part of the ramp duty does not overshoot the hold. A variant that skipped it while a zone was behind the arrival band (E3z-F2c) removed false guard-1 aborts but cost over-fire, unsoaked runs or g2 trips, and was not landed. Known limit: with no ramp feed-forward the slow integral recovers only about 0.001 duty/min after the unwind, so underpowered or aged-element kilns can get false g1 aborts after a ramp end (KNOWN_ISSUES AUZ-02).
 
 ## F3 integral freeze during the arrival wait
 While the dwell-arrival wait holds the schedule (not an autotune run, never the ramp lock) and the error is positive,
