@@ -84,6 +84,7 @@ void profile_executor_note_external_app_hold(void) {}
 void dashboard_prime_flash_facts(void) {}
 size_t heap_caps_get_largest_free_block(uint32_t caps) { (void)caps; return 100000; }
 size_t heap_caps_get_free_size(uint32_t caps) { (void)caps; return 100000; }
+uint32_t hal_sysinfo_cpu_mhz(void) { return 240u; }
 
 static void test_app_main_installs_all_four_hooks(void)
 {
