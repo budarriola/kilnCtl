@@ -551,7 +551,12 @@ const char *safety_cfg_write_ct_staged_latch_text(void)
 #define APPLY_OPT_REFRESH_SLOT 0x2u
 
 /* KCFG-STALE: kept out of apply_pairs_core's own frame (its stack ceilings in check_all_task_stack_budgets are tight). */
-static __attribute__((noinline)) void record_slot_refresh(const safety_cfg_post_pair_t *pairs, int n_pairs)
+#if defined(__GNUC__)
+#define KCFG_NOINLINE __attribute__((noinline))
+#else
+#define KCFG_NOINLINE
+#endif
+static KCFG_NOINLINE void record_slot_refresh(const safety_cfg_post_pair_t *pairs, int n_pairs)
 {
     for (int i = 0; i < n_pairs; i++) {
         const uint16_t id = pairs[i].param_id;
