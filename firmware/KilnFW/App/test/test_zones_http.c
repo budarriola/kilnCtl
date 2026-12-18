@@ -16704,6 +16704,55 @@ static void test_zone_sweep_push_kct_and_inormal_calibrating_sweep_arms_the_guar
     nvs_test_clear();
 }
 
+static void test_zone_sweep_each_confirm_refreshes_slot_on_its_own(void)
+{
+    TEST_SECTION("KCFG-STALE: each sweep landed-confirm (ct_map, k_ct, i_normal) refreshes the active slot "
+                 "exactly once when its read-back matches, and not when it does not -- driven one at a time");
+    s_hw_safety = (SafetyLinkClass *)1;
+    s_cfg_refetch_ok = true;
+    s_cfg_refetch_applies_staged = false;
+    char reason[96];
+
+    // ct_map: channel 0 read back as relay 2.
+    memset(&s_ct_derive, 0, sizeof(s_ct_derive));
+    s_zone_ct_plan_needed = false;
+    s_ct_derive.relay_for_ch[0] = 2;
+    test_cfg_set_u8(0x0106u, 2u, true);
+    g_stub_kcfg_refresh_calls = 0;
+    TEST_CHECK(zone_sweep_confirm_ct_map_landed(1u, reason, sizeof(reason)), "ct_map confirm succeeds");
+    TEST_CHECK(g_stub_kcfg_refresh_calls == 1, "ct_map confirm refreshes exactly once");
+    test_cfg_set_u8(0x0106u, 1u, true);
+    g_stub_kcfg_refresh_calls = 0;
+    TEST_CHECK(!zone_sweep_confirm_ct_map_landed(1u, reason, sizeof(reason)), "ct_map mismatch fails");
+    TEST_CHECK(g_stub_kcfg_refresh_calls == 0, "ct_map mismatch does not refresh");
+
+    // k_ct: channel 0 read back as 0.25.
+    float k_new[ZONE_CT_CHANNEL_COUNT] = { 0.25f, 0.0f, 0.0f };
+    test_cfg_set_f32(0x0308u, 0.25f, true);
+    g_stub_kcfg_refresh_calls = 0;
+    TEST_CHECK(zone_sweep_confirm_k_ct_landed(1u, k_new, reason, sizeof(reason)), "k_ct confirm succeeds");
+    TEST_CHECK(g_stub_kcfg_refresh_calls == 1, "k_ct confirm refreshes exactly once");
+    test_cfg_set_f32(0x0308u, 0.5f, true);
+    g_stub_kcfg_refresh_calls = 0;
+    TEST_CHECK(!zone_sweep_confirm_k_ct_landed(1u, k_new, reason, sizeof(reason)), "k_ct mismatch fails");
+    TEST_CHECK(g_stub_kcfg_refresh_calls == 0, "k_ct mismatch does not refresh");
+
+    // i_normal: zone 0 read back as 3.5 A.
+    float planned[MAX31856_CHANNEL_COUNT] = { 3.5f };
+    test_cfg_set_f32(0x031Au, 3.5f, true);
+    g_stub_kcfg_refresh_calls = 0;
+    TEST_CHECK(zone_sweep_confirm_i_normal_landed(1u, planned, reason, sizeof(reason)), "i_normal confirm succeeds");
+    TEST_CHECK(g_stub_kcfg_refresh_calls == 1, "i_normal confirm refreshes exactly once");
+    test_cfg_set_f32(0x031Au, 4.0f, true);
+    g_stub_kcfg_refresh_calls = 0;
+    TEST_CHECK(!zone_sweep_confirm_i_normal_landed(1u, planned, reason, sizeof(reason)), "i_normal mismatch fails");
+    TEST_CHECK(g_stub_kcfg_refresh_calls == 0, "i_normal mismatch does not refresh");
+
+    s_hw_safety = NULL;
+    s_cfg_refetch_applies_staged = true;
+    memset(&s_ct_derive, 0, sizeof(s_ct_derive));
+}
+
 static void test_zone_sweep_unconfirmed_commit_does_not_refresh_slot(void)
 {
     TEST_SECTION("KCFG-STALE: a sweep commit whose read-back does NOT show the values landed must not refresh "
@@ -18332,6 +18381,7 @@ void run_test_zones_http(void)
     test_zone_sweep_push_k_ct_backout_restores_the_uncommissioned_zero();
     test_zone_sweep_push_kct_and_inormal_calibrating_sweep_arms_the_guard();
     test_zone_sweep_unconfirmed_commit_does_not_refresh_slot();
+    test_zone_sweep_each_confirm_refreshes_slot_on_its_own();
     test_zone_sweep_push_kct_and_inormal_no_kct_change_falls_back_unchanged();
 
     test_zone_sweep_plan_i_normal_nothing_measured_yet();
