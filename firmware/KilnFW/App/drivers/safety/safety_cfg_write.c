@@ -546,6 +546,19 @@ const char *safety_cfg_write_ct_staged_latch_text(void)
            "discard them.";
 }
 
+/* apply_pairs_core option bits (one word, not two bools: its frame is on a tight stack ceiling). */
+#define APPLY_OPT_CT_SETUP 0x1u
+#define APPLY_OPT_REFRESH_SLOT 0x2u
+
+/* KCFG-STALE: kept out of apply_pairs_core's own frame (its stack ceilings in check_all_task_stack_budgets are tight). */
+static __attribute__((noinline)) void record_slot_refresh(const safety_cfg_post_pair_t *pairs, int n_pairs)
+{
+    for (int i = 0; i < n_pairs; i++) {
+        const uint16_t id = pairs[i].param_id;
+        kiln_cfg_store_refresh_active_pico_half(&id, 1);
+    }
+}
+
 /* `out_class` (may be NULL) receives the machine-readable refusal
  * classification whenever this returns false -- 2026-09-10 opus review
  * finding, same contract as confirm_commit_landed()'s own out_class.
@@ -577,8 +590,8 @@ const char *safety_cfg_write_ct_staged_latch_text(void)
  * pass true. */
 static bool apply_pairs_core(SafetyLinkClass *link, const safety_cfg_post_pair_t *pairs, int n_pairs,
                               bool commit, bool volatile_install, char *reason_out, size_t reason_cap,
-                              safety_ceiling_refusal_class_t *out_class, bool nonblocking_refetch, bool ct_setup,
-                              bool *acked_out, bool refresh_slot)
+                              safety_ceiling_refusal_class_t *out_class, bool nonblocking_refetch, unsigned opts,
+                              bool *acked_out)
 {
     if (out_class) {
         *out_class = SAFETY_CEILING_REFUSAL_OTHER;
@@ -590,7 +603,7 @@ static bool apply_pairs_core(SafetyLinkClass *link, const safety_cfg_post_pair_t
         snprintf(reason_out, reason_cap, "safety link not available on this board");
         return false;
     }
-    if (commit && !ct_setup && safety_cfg_write_ct_staged_latched()) {
+    if (commit && (opts & APPLY_OPT_CT_SETUP) == 0u && safety_cfg_write_ct_staged_latched()) {
         /* Nothing is staged by this call: a commit now would also commit the CT values left staged. */
         snprintf(reason_out, reason_cap, "%s", safety_cfg_write_ct_staged_latch_text());
         return false;
@@ -701,15 +714,12 @@ static bool apply_pairs_core(SafetyLinkClass *link, const safety_cfg_post_pair_t
                                    /*require_persisted=*/!volatile_install, diag_applied_before_commit)) {
             return false;
         }
-        if (refresh_slot && !volatile_install) {
+        if ((opts & APPLY_OPT_REFRESH_SLOT) != 0u && !volatile_install) {
             /* KCFG-STALE: an OPERATOR-INTENT persistent commit by the ESP was confirmed by read-back and
              * persisted (confirm_commit_landed above, require_persisted). Owe the active kiln-config slot a
              * SELECTIVE refresh of exactly these ids (plus Pico-derived dependents). Records only. The
              * automatic ceiling reconcile, the swap and bench_preset pass refresh_slot=false. */
-            for (int i = 0; i < n_pairs; i++) {
-                const uint16_t id = pairs[i].param_id;
-                kiln_cfg_store_refresh_active_pico_half(&id, 1);
-            }
+            record_slot_refresh(pairs, n_pairs);
         }
     }
     if (out_class) {
@@ -727,7 +737,7 @@ static bool apply_pairs_ex(SafetyLinkClass *link, const safety_cfg_post_pair_t *
                             safety_ceiling_refusal_class_t *out_class, bool nonblocking_refetch)
 {
     return apply_pairs_core(link, pairs, n_pairs, commit, volatile_install, reason_out, reason_cap, out_class,
-                            nonblocking_refetch, /*ct_setup=*/false, NULL, /*refresh_slot=*/false);
+                            nonblocking_refetch, /*opts=*/0u, NULL);
 }
 
 bool safety_cfg_write_apply_pairs_ct_setup(SafetyLinkClass *link, const safety_cfg_post_pair_t *pairs, int n_pairs,
@@ -735,8 +745,7 @@ bool safety_cfg_write_apply_pairs_ct_setup(SafetyLinkClass *link, const safety_c
                                            safety_ceiling_refusal_class_t *out_class, bool *acked_out)
 {
     return apply_pairs_core(link, pairs, n_pairs, /*commit=*/true, /*volatile_install=*/false, reason_out, reason_cap,
-                            out_class, /*nonblocking_refetch=*/false, /*ct_setup=*/true, acked_out,
-                            /*refresh_slot=*/true);
+                            out_class, /*nonblocking_refetch=*/false, /*opts=*/APPLY_OPT_CT_SETUP | APPLY_OPT_REFRESH_SLOT, acked_out);
 }
 
 /* Every httpd-worker call site in this file calls THIS wrapper, unchanged --
@@ -747,8 +756,7 @@ bool safety_cfg_write_apply_pairs(SafetyLinkClass *link, const safety_cfg_post_p
                          safety_ceiling_refusal_class_t *out_class)
 {
     return apply_pairs_core(link, pairs, n_pairs, commit, /*volatile_install=*/false, reason_out, reason_cap,
-                            out_class, /*nonblocking_refetch=*/false, /*ct_setup=*/false, NULL,
-                            /*refresh_slot=*/true);
+                            out_class, /*nonblocking_refetch=*/false, /*opts=*/APPLY_OPT_REFRESH_SLOT, NULL);
 }
 
 /* Public single-field stage+commit+confirm wrapper -- owner request

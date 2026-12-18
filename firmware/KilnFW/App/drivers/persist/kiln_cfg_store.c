@@ -1386,17 +1386,17 @@ bool kiln_cfg_store_get_name(int32_t id, char *out, size_t out_cap)
  * s_pico_half_dirty_lock (leaf lock; never held across a save). Zero-init bss, RAM only: a pending refresh is
  * lost on reboot (the standing warning then reappears until the operator saves; docs/KNOWN_ISSUES.md). */
 #define KCFG_REFRESH_MAX_IDS 24u
-static uint16_t s_rf_ids[KCFG_REFRESH_MAX_IDS];
-static uint32_t s_rf_bits[KCFG_REFRESH_MAX_IDS];
-static uint8_t s_rf_flags[KCFG_REFRESH_MAX_IDS];
+EXT_RAM_BSS_ATTR static uint16_t s_rf_ids[KCFG_REFRESH_MAX_IDS];
+EXT_RAM_BSS_ATTR static uint32_t s_rf_bits[KCFG_REFRESH_MAX_IDS];
+EXT_RAM_BSS_ATTR static uint8_t s_rf_flags[KCFG_REFRESH_MAX_IDS];
 static uint8_t s_rf_n;
 static uint32_t s_rf_seq;   /* bumped on every record; compare-and-clear token for the service */
 static int32_t s_rf_slot;
 
 /* merge set for the one in-flight refresh save (flash-worker job only; read by populate_pico_half_and_hash) */
-static uint16_t s_merge_ids_job[KCFG_REFRESH_MAX_IDS];
-static uint32_t s_merge_bits_job[KCFG_REFRESH_MAX_IDS];
-static uint8_t s_merge_flags_job[KCFG_REFRESH_MAX_IDS];
+EXT_RAM_BSS_ATTR static uint16_t s_merge_ids_job[KCFG_REFRESH_MAX_IDS];
+EXT_RAM_BSS_ATTR static uint32_t s_merge_bits_job[KCFG_REFRESH_MAX_IDS];
+EXT_RAM_BSS_ATTR static uint8_t s_merge_flags_job[KCFG_REFRESH_MAX_IDS];
 static uint8_t s_merge_n;
 
 /* 2026-09-15 review (review_divergence_rework_c1d2c526_2026-09-15.md, finding
