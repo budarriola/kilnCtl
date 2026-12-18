@@ -137,6 +137,7 @@ if ($missingFromDefaults.Count -gt 0) {
 $mustBe = @{
     'CONFIG_SPIRAM_XIP_FROM_PSRAM' = 'y'          # off (with the UART ISR not in IRAM) brings back the 14/8/12/28 link errors during a fetch (LINK_CRC_DURING_FETCH.md)
     'CONFIG_UART_ISR_IN_IRAM' = '(not set)'       # on costs ~12 KB internal RAM (rings move from PSRAM) and starves the fetch admission
+    'CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240' = 'y'    # 2026-12-18 LCD-B: 240 MHz CPU clock; 160 (IDF default) halves LCD render speed
 }
 $wrongValue = @()
 foreach ($key in $mustBe.Keys) {
