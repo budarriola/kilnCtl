@@ -34,6 +34,7 @@
 // of the OTHER ota_http.h functions (ota_http_start(), the update-mutex
 // functions), so only ota_http_check_interlocks() needs a body -- the rest
 // are declarations only, never referenced, and need none.
+#define KILNCTL_KCFG_TEST_ONLY_RECAPTURE 1 /* the whole-table recapture seam is compiled only for host tests */
 #include <stdbool.h>
 #include <string.h>
 #include <stdlib.h>
@@ -590,7 +591,6 @@ static void reset_state(void)
     s_rf_cap_override = 0;
     s_dep_pre_valid = false;
     s_restore_in_flight_fn = NULL;
-    s_merge_n = 0;
     s_stub_export_hook = NULL;
 
     s_stub_blob_size = 16;
@@ -4966,7 +4966,7 @@ static void test_autosave_from_live_suppressed_while_swap_pending(void)
 
 static void test_recapture_pico_half_confirmed_bypasses_divergence_gate(void)
 {
-    TEST_SECTION("kiln_cfg_store_recapture_pico_half_confirmed -- MEDIUM 3 fix (review_divergence_rework_"
+    TEST_SECTION("kiln_cfg_store_test_recapture_pico_half_confirmed -- MEDIUM 3 fix (review_divergence_rework_"
                  "c1d2c526_2026-09-15.md, HIGH3 race in safety_cfg_http.c's commissioning handler): a "
                  "caller that has just confirmed its OWN push to the Pico must be able to recapture the "
                  "active slot's Pico half immediately, even while the standing-diverged latch still reads "
@@ -4989,7 +4989,7 @@ static void test_recapture_pico_half_confirmed_bypasses_divergence_gate(void)
     s_stub_ceiling_diverged = false;
     s_stub_standing_diverged = true;
     reason[0] = '\0';
-    TEST_CHECK(kiln_cfg_store_recapture_pico_half_confirmed(reason, sizeof(reason)),
+    TEST_CHECK(kiln_cfg_store_test_recapture_pico_half_confirmed(reason, sizeof(reason)),
                "confirmed-push recapture succeeds despite the standing-diverged latch reading true");
     uint32_t hash_after = 0;
     kiln_cfg_store_get_package_identity(id1, NULL, NULL, &hash_after);
@@ -5005,7 +5005,7 @@ static void test_recapture_pico_half_confirmed_bypasses_divergence_gate(void)
 
 static void test_recapture_pico_half_confirmed_suppressed_while_swap_pending(void)
 {
-    TEST_SECTION("kiln_cfg_store_recapture_pico_half_confirmed -- still honors the swap-pending gate, "
+    TEST_SECTION("kiln_cfg_store_test_recapture_pico_half_confirmed -- still honors the swap-pending gate, "
                  "which is an unrelated reason to defer (a kiln_cfg_swap.c transaction mid-flight), not "
                  "the divergence latch this function is deliberately built to bypass");
     reset_state();
@@ -5022,7 +5022,7 @@ static void test_recapture_pico_half_confirmed_suppressed_while_swap_pending(voi
     kiln_cfg_store_set_swap_pending_source(stub_swap_is_pending);
     s_stub_swap_pending = true;
     reason[0] = '\0';
-    TEST_CHECK(kiln_cfg_store_recapture_pico_half_confirmed(reason, sizeof(reason)),
+    TEST_CHECK(kiln_cfg_store_test_recapture_pico_half_confirmed(reason, sizeof(reason)),
                "reports success (a suppressed recapture is not an error) while a swap is pending");
     uint32_t hash_after = 0;
     kiln_cfg_store_get_package_identity(id1, NULL, NULL, &hash_after);
@@ -5123,7 +5123,7 @@ static void test_capture_expected_pico_fields_excludes_abs_max_and_tc_type(void)
     memset(&fake_link, 0, sizeof(fake_link));
     TEST_CHECK(safety_cfg_store_refetch(&fake_link, 0x00CC), "seeding refetch succeeds");
 
-    TEST_CHECK(kiln_cfg_store_recapture_pico_half_confirmed(reason, sizeof(reason)), "recapture succeeds");
+    TEST_CHECK(kiln_cfg_store_test_recapture_pico_half_confirmed(reason, sizeof(reason)), "recapture succeeds");
 
     safety_ceiling_expected_param_t out[SAFETY_CEILING_SYNC_MAX_STANDING_FIELDS];
     size_t n = kiln_cfg_store_capture_expected_pico_fields(out, sizeof(out) / sizeof(out[0]));
@@ -5166,7 +5166,7 @@ static int32_t kcfg_seed_slot(void)
     uint16_t ids[] = { 0x0203u, 0x0205u, 0x0206u };
     uint16_t v[] = { 30u, 10u, 20u };
     kcfg_stage(ids, v, 3, 0x00CC);
-    TEST_CHECK(kiln_cfg_store_recapture_pico_half_confirmed(reason, sizeof(reason)), "slot captures the seed");
+    TEST_CHECK(kiln_cfg_store_test_recapture_pico_half_confirmed(reason, sizeof(reason)), "slot captures the seed");
     return id1;
 }
 
@@ -5378,6 +5378,7 @@ static void test_refresh_dependents_only_if_changed_by_the_commit(void)
     uint16_t seed_v[] = { 3u, 2u };
     kcfg_stage(seed_ids, seed_v, 2, 0x00D1);
     kiln_cfg_store_refresh_snapshot_dependents();
+    kiln_cfg_store_refresh_note_commit_send(); // no refetch since the snapshot: it is still the pre-commit state
     // commit i_normal_a: the Pico also derives i_present_a -> both change
     uint16_t cv[] = { 8u, 4u };
     kcfg_stage(seed_ids, cv, 2, 0x00D2);
@@ -5394,6 +5395,29 @@ static void test_refresh_dependents_only_if_changed_by_the_commit(void)
     s_dep_pre_valid = false; // no snapshot taken
     kiln_cfg_store_refresh_active_pico_half(&committed, 1);
     TEST_CHECK(kcfg_rf_has(0x031Au) && !kcfg_rf_has(0x0301u), "without a snapshot no dependent is recorded");
+}
+
+static void test_refresh_snapshot_dropped_when_a_refetch_landed_before_the_send(void)
+{
+    TEST_SECTION("KCFG-STALE LOW-3: a cache refetch that lands between the dependents snapshot and the commit send "
+                 "invalidates the snapshot, so no derived param is recorded (committed ids still are)");
+    kcfg_seed_slot();
+    uint16_t seed_ids[] = { 0x031Au, 0x0301u };
+    uint16_t seed_v[] = { 3u, 2u };
+    kcfg_stage(seed_ids, seed_v, 2, 0x00D1);
+    kiln_cfg_store_refresh_snapshot_dependents();
+    // a poll refetch lands BEFORE our commit is sent (cache moves on; the snapshot is no longer the pre-commit state)
+    uint16_t lag_v[] = { 3u, 6u };
+    kcfg_stage(seed_ids, lag_v, 2, 0x00D2);
+    kiln_cfg_store_refresh_note_commit_send();
+    TEST_CHECK(!s_dep_pre_valid, "the snapshot was invalidated by the intervening refetch");
+    // our commit then lands and its confirm refetch shows the new values
+    uint16_t cv[] = { 8u, 4u };
+    kcfg_stage(seed_ids, cv, 2, 0x00D3);
+    uint16_t committed = 0x031Au;
+    kiln_cfg_store_refresh_active_pico_half(&committed, 1);
+    TEST_CHECK(kcfg_rf_has(0x031Au) && !kcfg_rf_has(0x0301u),
+               "the committed id is recorded but the derived i_present_a is not (its pre-commit value is unproven)");
 }
 
 static bool s_kcfg_restore_flag;
@@ -5737,6 +5761,7 @@ void run_test_kiln_cfg_store(void)
     test_refresh_table_holds_every_pico_param();
     test_refresh_never_records_abs_max();
     test_refresh_dependents_only_if_changed_by_the_commit();
+    test_refresh_snapshot_dropped_when_a_refetch_landed_before_the_send();
     test_refresh_service_holds_during_restore();
     test_refresh_service_drops_when_slot_vanished_or_changed();
     test_refresh_kept_when_save_as_new_fails();

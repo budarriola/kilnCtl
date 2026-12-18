@@ -576,7 +576,9 @@ bool kiln_cfg_store_pico_half_recapture_pending(void);
  * flag above on success. Returns false only on an actual failed re-save
  * (the same failure modes kiln_cfg_store_save_current() itself can hit);
  * callers should check and log the result rather than discard it. */
-bool kiln_cfg_store_recapture_pico_half_confirmed(char *reason_out, size_t reason_cap);
+#ifdef KILNCTL_KCFG_TEST_ONLY_RECAPTURE /* host tests only: no production caller, compiled out of the firmware */
+bool kiln_cfg_store_test_recapture_pico_half_confirmed(char *reason_out, size_t reason_cap);
+#endif
 
 /* KCFG-STALE (2026-12-18): call after the ESP ITSELF committed Pico params through an OPERATOR-INTENT path
  * and the commit was confirmed by read-back AND persisted (never for the automatic ceiling reconcile, the
@@ -600,6 +602,10 @@ bool kiln_cfg_store_service_pico_half_refresh(char *reason_out, size_t reason_ca
  * differs from the snapshot. Without a snapshot no dependent is recorded (committed ids still are). The safety
  * ceiling (abs_max_temp_c, 0x0104) is never recorded. */
 void kiln_cfg_store_refresh_snapshot_dependents(void);
+
+/* Call immediately BEFORE sending COMMIT_CONFIG. Invalidates the snapshot above if a cache refetch landed since it
+ * was taken (it would then no longer be the Pico's pre-commit state); see the definition for the boundary. */
+void kiln_cfg_store_refresh_note_commit_send(void);
 
 /* Seam like kiln_cfg_store_set_swap_pending_source(): while fn() is true (a backup restore is in flight) the
  * refresh service leaves the pending refresh untouched. */
@@ -681,8 +687,10 @@ void kiln_cfg_store_set_autosave_target_override(int32_t id_or_none_sentinel);
  * some other task's in-flight import. */
 bool kiln_cfg_store_autosave_from_live_for_dispatcher(void *dispatcher_task, char *reason_out,
                                                       size_t reason_cap);
-bool kiln_cfg_store_recapture_pico_half_confirmed_for_dispatcher(void *dispatcher_task, char *reason_out,
-                                                                 size_t reason_cap);
+#ifdef KILNCTL_KCFG_TEST_ONLY_RECAPTURE
+bool kiln_cfg_store_test_recapture_pico_half_confirmed_for_dispatcher(void *dispatcher_task, char *reason_out,
+                                                                      size_t reason_cap);
+#endif
 
 /* 2026-09-15 review (review_autosave_rework_5bc9afb5_2026-09-15.md, MEDIUM):
  * kiln_cfg_swap.c moves active_id to target_id right after content is

@@ -1402,12 +1402,20 @@ static const uint16_t s_dep_ids[KCFG_DEP_COUNT] = { 0x031Fu, 0x031Au, 0x031Bu, 0
 EXT_RAM_BSS_ATTR static uint32_t s_dep_pre_bits[KCFG_DEP_COUNT];
 EXT_RAM_BSS_ATTR static uint8_t s_dep_pre_flags[KCFG_DEP_COUNT];
 static bool s_dep_pre_valid;
+static uint32_t s_dep_snap_gen; /* safety_cfg_store cache generation the snapshot was taken at */
 
-/* merge set for the one in-flight refresh save (flash-worker job only; read by populate_pico_half_and_hash) */
+/* Merge set for the one in-flight refresh save (flash-worker job only). The arrays are static (PSRAM bss, too big
+ * for a stack) but are reached ONLY through a kcfg_merge_t handed to the save by the refresh service, never
+ * through a global the save could find on its own, so an unrelated autosave can never pick them up. */
 EXT_RAM_BSS_ATTR static uint16_t s_merge_ids_job[KCFG_REFRESH_MAX_IDS];
 EXT_RAM_BSS_ATTR static uint32_t s_merge_bits_job[KCFG_REFRESH_MAX_IDS];
 EXT_RAM_BSS_ATTR static uint8_t s_merge_flags_job[KCFG_REFRESH_MAX_IDS];
-static uint8_t s_merge_n;
+typedef struct {
+    const uint16_t *ids;
+    const uint8_t *flags;
+    const uint32_t *bits;
+    uint8_t n;
+} kcfg_merge_t;
 
 /* 2026-09-15 review (review_divergence_rework_c1d2c526_2026-09-15.md, finding
  * 1): `recapture_pico_half` lets a caller (kiln_cfg_store_autosave_from_live()
@@ -1424,7 +1432,8 @@ static uint8_t s_merge_n;
  * held) and only recomputes e->pkg_hash over the (possibly changed) ESP
  * canonical bytes plus that UNCHANGED Pico half -- the hash must still track
  * the ESP-side edit even when the Pico half is deliberately held back. */
-static void populate_pico_half_and_hash(kiln_cfg_entry_t *e, const zones_cfg_t *cfg, bool recapture_pico_half)
+static void populate_pico_half_and_hash(kiln_cfg_entry_t *e, const zones_cfg_t *cfg, bool recapture_pico_half,
+                                        const kcfg_merge_t *merge)
 {
     /* An unfetched safety_cfg_store cache reads set=false for every param and
      * capture would succeed on it, storing an all-unset half as populated (or
@@ -1436,9 +1445,8 @@ static void populate_pico_half_and_hash(kiln_cfg_entry_t *e, const zones_cfg_t *
         recapture_pico_half = false;
     }
     if (!recapture_pico_half) {
-        if (s_merge_n != 0 && e->pico_populated) {
-            (void)kiln_package_merge_pico_values(&e->pico, s_merge_ids_job, s_merge_flags_job, s_merge_bits_job,
-                                                 s_merge_n);
+        if (merge && merge->n != 0 && e->pico_populated) {
+            (void)kiln_package_merge_pico_values(&e->pico, merge->ids, merge->flags, merge->bits, merge->n);
         }
         if (!e->pico_populated) {
             /* Nothing captured yet to keep (a brand-new slot, or one already
@@ -1547,8 +1555,19 @@ static void populate_pico_half_and_hash(kiln_cfg_entry_t *e, const zones_cfg_t *
  * "snapshot everything live right now" action) and the autosave paths below
  * that may need to hold the Pico half back (see populate_pico_half_and_hash()'s
  * own doc comment on `recapture_pico_half`). */
+static bool kiln_cfg_store_save_current_merge(const char *name, int32_t id_or_negative, int32_t *out_id,
+                                               bool recapture_pico_half, const kcfg_merge_t *merge, char *reason_out,
+                                               size_t reason_cap);
 static bool kiln_cfg_store_save_current_ex(const char *name, int32_t id_or_negative, int32_t *out_id,
                                             bool recapture_pico_half, char *reason_out, size_t reason_cap)
+{
+    return kiln_cfg_store_save_current_merge(name, id_or_negative, out_id, recapture_pico_half, NULL, reason_out,
+                                              reason_cap);
+}
+
+static bool kiln_cfg_store_save_current_merge(const char *name, int32_t id_or_negative, int32_t *out_id,
+                                               bool recapture_pico_half, const kcfg_merge_t *merge, char *reason_out,
+                                               size_t reason_cap)
 {
     if (refuse_if_quarantined(reason_out, reason_cap)) {
         return false;
@@ -1656,7 +1675,7 @@ static bool kiln_cfg_store_save_current_ex(const char *name, int32_t id_or_negat
      * cheap insurance against that changing. */
     memset(scratch_cfg, 0, sizeof(*scratch_cfg));
     memcpy(scratch_cfg, scratch, blob_size);
-    populate_pico_half_and_hash(e, scratch_cfg, recapture_pico_half);
+    populate_pico_half_and_hash(e, scratch_cfg, recapture_pico_half, merge);
     free(scratch);
     free(scratch_cfg);
 
@@ -3427,24 +3446,51 @@ void kiln_cfg_store_test_set_refresh_cap(uint8_t cap)
     s_rf_cap_override = cap;
 }
 
+/* The snapshot is only a valid "before" if the cache it read was the Pico's PRE-commit state. A cache refetch that
+ * lands between the snapshot and the commit send would already hold values the Pico had before our commit but
+ * not before the snapshot -- the snapshot would then be stale and an unchanged dependent could look changed.
+ * The boundary: the cache generation must be identical when the snapshot is taken (before AND after reading the
+ * values) and at the instant just before COMMIT_CONFIG is sent (kiln_cfg_store_refresh_note_commit_send()). Any
+ * move means a refetch landed in between, and no dependent is recorded for this commit (the committed ids still
+ * are; a skipped dependent merely leaves its standing warning for the operator). Refetches after the send,
+ * including the confirm's own, are expected and allowed. */
 void kiln_cfg_store_refresh_snapshot_dependents(void)
 {
     kiln_pkg_pico_source_t src = kiln_pkg_pico_source_default();
     uint8_t fl[KCFG_DEP_COUNT];
     uint32_t bt[KCFG_DEP_COUNT];
+    const uint32_t gen0 = safety_cfg_store_cache_generation();
     bool ok = true;
     for (size_t k = 0; k < KCFG_DEP_COUNT; k++) {
         if (!kiln_package_live_param_bits(&src, s_dep_ids[k], &fl[k], &bt[k])) {
             ok = false;
         }
     }
+    ok = ok && safety_cfg_store_cache_generation() == gen0;
     pico_half_dirty_lock_take();
     s_dep_pre_valid = ok;
+    s_dep_snap_gen = gen0;
     if (ok) {
         memcpy(s_dep_pre_flags, fl, sizeof fl);
         memcpy(s_dep_pre_bits, bt, sizeof bt);
     }
     pico_half_dirty_lock_give();
+}
+
+void kiln_cfg_store_refresh_note_commit_send(void)
+{
+    const uint32_t gen = safety_cfg_store_cache_generation();
+    bool dropped = false;
+    pico_half_dirty_lock_take();
+    if (s_dep_pre_valid && gen != s_dep_snap_gen) {
+        s_dep_pre_valid = false;
+        dropped = true;
+    }
+    pico_half_dirty_lock_give();
+    if (dropped) {
+        ESP_LOGW(TAG, "kiln_cfg_store: a cache refetch landed between the dependents snapshot and the commit send; "
+                      "no derived param will be refreshed for this commit");
+    }
 }
 
 /* KCFG-STALE: see kiln_cfg_store.h. Records only (a few table writes under the leaf lock; the live value of
@@ -3600,9 +3646,9 @@ bool kiln_cfg_store_service_pico_half_refresh(char *reason_out, size_t reason_ca
         ESP_LOGW(TAG, "kiln_cfg_store: Pico-half refresh dropped, the active slot has no readable name");
         return true;
     }
-    s_merge_n = n;
-    bool ok = kiln_cfg_store_save_current_ex(name, active, NULL, /*recapture_pico_half=*/false, reason_out, reason_cap);
-    s_merge_n = 0;
+    const kcfg_merge_t merge = { s_merge_ids_job, s_merge_flags_job, s_merge_bits_job, n };
+    bool ok = kiln_cfg_store_save_current_merge(name, active, NULL, /*recapture_pico_half=*/false, &merge, reason_out,
+                                                 reason_cap);
     if (!ok) {
         static int64_t s_last_warn_us = 0;
         int64_t now_us = (int64_t)hal_time_now_us();
@@ -3620,8 +3666,13 @@ bool kiln_cfg_store_service_pico_half_refresh(char *reason_out, size_t reason_ca
     return true;
 }
 
-bool kiln_cfg_store_recapture_pico_half_confirmed_for_dispatcher(void *dispatcher_task, char *reason_out,
-                                                                 size_t reason_cap)
+#ifdef KILNCTL_KCFG_TEST_ONLY_RECAPTURE
+/* TEST SEAM ONLY (host tests define KILNCTL_KCFG_TEST_ONLY_RECAPTURE): a whole-table, divergence-gate-bypassing
+ * recapture that tests use to seed a slot. It has no production caller and is compiled out of the firmware: the
+ * only sanctioned refresh of a slot's Pico half after an ESP-side commit is the SELECTIVE one
+ * (kiln_cfg_store_refresh_active_pico_half), because a whole-table recapture launders unrelated divergences. */
+bool kiln_cfg_store_test_recapture_pico_half_confirmed_for_dispatcher(void *dispatcher_task, char *reason_out,
+                                                                      size_t reason_cap)
 {
     /* 2026-09-15 review (review_divergence_rework_c1d2c526_2026-09-15.md,
      * MEDIUM 3 / HIGH3 race): callers of this function have JUST performed
@@ -3660,6 +3711,8 @@ bool kiln_cfg_store_recapture_pico_half_confirmed_for_dispatcher(void *dispatche
     return ok;
 }
 
+#endif /* KILNCTL_KCFG_TEST_ONLY_RECAPTURE (the _for_dispatcher seam above) */
+
 /* Plain entry points: no dispatcher identity, so the autosave-target
  * override is never honored (kiln_cfg_store.h explains why that default is
  * the safe one). Every caller that is NOT an in-flight import's own
@@ -3670,10 +3723,12 @@ bool kiln_cfg_store_autosave_from_live(char *reason_out, size_t reason_cap)
     return kiln_cfg_store_autosave_from_live_for_dispatcher(NULL, reason_out, reason_cap);
 }
 
-bool kiln_cfg_store_recapture_pico_half_confirmed(char *reason_out, size_t reason_cap)
+#ifdef KILNCTL_KCFG_TEST_ONLY_RECAPTURE
+bool kiln_cfg_store_test_recapture_pico_half_confirmed(char *reason_out, size_t reason_cap)
 {
-    return kiln_cfg_store_recapture_pico_half_confirmed_for_dispatcher(NULL, reason_out, reason_cap);
+    return kiln_cfg_store_test_recapture_pico_half_confirmed_for_dispatcher(NULL, reason_out, reason_cap);
 }
+#endif
 
 uint32_t kiln_cfg_store_generation(void)
 {

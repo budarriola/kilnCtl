@@ -795,6 +795,11 @@ void profile_executor_get_status(profile_exec_status_t *out)
 static int s_stub_refresh_calls = 0;
 static uint16_t s_stub_refresh_last_id = 0;
 int g_stub_snapshot_calls = 0;
+int g_stub_note_send_calls = 0;
+void kiln_cfg_store_refresh_note_commit_send(void)
+{
+    g_stub_note_send_calls++;
+}
 void kiln_cfg_store_refresh_snapshot_dependents(void)
 {
     g_stub_snapshot_calls++;
@@ -1879,12 +1884,14 @@ static void test_ct_setup_wrapper_records_committed_ids(void)
     };
     kcfg_seed_two_u16();
     g_stub_snapshot_calls = 0;
+    g_stub_note_send_calls = 0;
     char reason[160];
     safety_ceiling_refusal_class_t cls = SAFETY_CEILING_REFUSAL_OTHER;
     bool acked = false;
     bool ok = safety_cfg_write_apply_pairs_ct_setup(&fake_link, pairs, 2, reason, sizeof(reason), &cls, &acked);
     TEST_CHECK(ok == true && acked, "the ct_setup commit was confirmed");
-    TEST_CHECK(g_stub_snapshot_calls == 1, "the pre-commit dependents snapshot was taken once");
+    TEST_CHECK(g_stub_snapshot_calls == 1 && g_stub_note_send_calls == 1,
+               "the pre-commit dependents snapshot was taken once and the commit send noted once");
     TEST_CHECK(s_stub_refresh_calls == 2 && s_stub_refresh_last_id == 514, "exactly the two committed ids were recorded");
 }
 
@@ -1909,6 +1916,37 @@ static void test_backup_import_i_normal_writer_records_committed_ids(void)
     TEST_CHECK(ok == true, "the i_normal_a commit was confirmed");
     TEST_CHECK(g_stub_snapshot_calls == 1, "snapshot taken before the commit");
     TEST_CHECK(s_stub_refresh_calls == 1 && s_stub_refresh_last_id == 0x031Au, "exactly 0x031A recorded");
+}
+
+static void test_diag_mark_and_persisted_since_real(void)
+{
+    TEST_SECTION("KCFG-STALE LOW-6: the real safety_cfg_write_diag_mark / _persisted_since believe only a DIAG "
+                 "applied after the mark, across 32-bit wraparound");
+    reset_all();
+    SafetyLinkClass fake_link;
+    memset(&fake_link, 0, sizeof(fake_link));
+    s_stub_diag_ever = true;
+    s_stub_diag_flags = 0u;
+    s_stub_diag_count_step = 0u;
+
+    // the mark is the count at the time of the call (sampled AFTER the commit send by the sweep, so a DIAG the
+    // send drained is already inside it)
+    s_stub_diag_count = 5u;
+    uint32_t mark = safety_cfg_write_diag_mark(&fake_link);
+    TEST_CHECK(mark == 5u, "the mark is the current DIAG apply count");
+    TEST_CHECK(!safety_cfg_write_diag_persisted_since(&fake_link, mark),
+               "no DIAG after the mark (a DIAG drained during the send is inside it): not persisted, after waiting");
+    s_stub_diag_count = 6u;
+    TEST_CHECK(safety_cfg_write_diag_persisted_since(&fake_link, mark), "a DIAG applied after the mark counts");
+    s_stub_diag_flags = SAFETY_LINK_DIAG_FLAG_CONFIG_VOLATILE_DIRTY;
+    TEST_CHECK(!safety_cfg_write_diag_persisted_since(&fake_link, mark), "a fresh DIAG that says volatile-dirty is not persisted");
+    s_stub_diag_flags = 0u;
+
+    // wraparound: the count wrapped from 0xFFFFFFFF to 0, which is one DIAG after the mark
+    s_stub_diag_count = 0u;
+    TEST_CHECK(safety_cfg_write_diag_persisted_since(&fake_link, 0xFFFFFFFFu),
+               "a count that wrapped past the mark still counts as newer");
+    TEST_CHECK(!safety_cfg_write_diag_persisted_since(&fake_link, 0u), "an equal count never counts");
 }
 
 static void test_apply_package_and_confirm_does_not_refresh_slot(void)
@@ -3343,7 +3381,7 @@ static void test_commissioning_post_confirmed_commit_records_selective_refresh(v
     reset_all();
     s_stub_lookup_type = KILNLINK_PARAM_TYPE_F32;
     s_stub_lookup_name = "stub_field";
-    s_stub_params[0].param_id = 0x0104u;
+    s_stub_params[0].param_id = 0x0308u;
     s_stub_params[0].type = KILNLINK_PARAM_TYPE_F32;
     s_stub_params[0].set = true;
     s_stub_params[0].value.f32_val = 120.0f; // read-back value confirm_commit_landed() will see
@@ -3353,7 +3391,7 @@ static void test_commissioning_post_confirmed_commit_records_selective_refresh(v
     s_link = &fake_link;
 
     static char body[128];
-    snprintf(body, sizeof(body), "id=260&value=120.0&commit=1"); // 0x0104 == 260
+    snprintf(body, sizeof(body), "id=776&value=120.0&commit=1"); // 0x0308 == 776 (an ordinary id, not the ceiling)
     s_stub_req_body = body;
     s_stub_req_body_sent = 0;
     httpd_req_t req = { .content_len = (int)strlen(body) };
@@ -3362,7 +3400,7 @@ static void test_commissioning_post_confirmed_commit_records_selective_refresh(v
 
     TEST_CHECK(err == ESP_OK, "handler returns ESP_OK");
     TEST_CHECK(strstr(s_stub_last_httpd_resp, "\"ok\":true") != NULL, "reports success");
-    TEST_CHECK(s_stub_refresh_calls == 1 && s_stub_refresh_last_id == 260,
+    TEST_CHECK(s_stub_refresh_calls == 1 && s_stub_refresh_last_id == 776,
                "exactly the committed id was recorded for the selective refresh");
 }
 
@@ -3972,6 +4010,7 @@ int main(void)
     test_blocking_step13_writer_records_nothing();
     test_ct_setup_wrapper_records_committed_ids();
     test_backup_import_i_normal_writer_records_committed_ids();
+    test_diag_mark_and_persisted_since_real();
     test_estop_polarity_unconfirmed_persist_still_clears_verification();
     test_nonblocking_persist_check_never_sleeps();
     test_blocking_persist_needs_post_commit_diag();

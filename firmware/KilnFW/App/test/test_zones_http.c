@@ -140,8 +140,13 @@ bool kiln_cfg_store_autosave_from_live_for_dispatcher(void *dispatcher_task, cha
 // KCFG-STALE: the sweep's landed-confirms owe the active slot a Pico-half refresh; counted so the sweep tests
 // can prove a confirmed commit refreshes and an unconfirmed one does not.
 int g_stub_kcfg_refresh_calls = 0;
-bool g_stub_diag_persisted = true; // safety_cfg_write_cached_diag_persisted(): false models a RAM-only apply
+bool g_stub_diag_persisted = true; // safety_cfg_write_diag_persisted_since(): false models a RAM-only apply
 int g_stub_snapshot_calls = 0;
+int g_stub_note_send_calls = 0;
+void kiln_cfg_store_refresh_note_commit_send(void)
+{
+    g_stub_note_send_calls++;
+}
 void kiln_cfg_store_refresh_snapshot_dependents(void)
 {
     g_stub_snapshot_calls++;
@@ -980,23 +985,32 @@ esp_err_t safety_link_send_set_param(SafetyLinkClass *link, uint16_t param_id, u
     s_setparam_count++;
     return fail ? ESP_FAIL : ESP_OK;
 }
+// DIAG apply counter model: safety_link_send_commit_config() bumps it by g_stub_diag_during_send (a DIAG the
+// send drained), and safety_cfg_write_diag_persisted_since() bumps it once more per call when
+// g_stub_diag_later is set (a fresh DIAG that arrives after the confirm), then believes only an advance past `mark`.
+uint32_t g_stub_diag_count = 0u;
+int g_stub_diag_during_send = 0;
+bool g_stub_diag_later = true;
 uint32_t safety_cfg_write_diag_mark(SafetyLinkClass *link)
 {
     (void)link;
-    return 0u;
+    return g_stub_diag_count;
 }
 bool g_stub_diag_fresh = true; // false models a DIAG that predates the commit (never believed)
 bool safety_cfg_write_diag_persisted_since(SafetyLinkClass *link, uint32_t mark)
 {
     (void)link;
-    (void)mark;
-    return g_stub_diag_fresh && g_stub_diag_persisted;
+    if (g_stub_diag_later) {
+        g_stub_diag_count++;
+    }
+    return g_stub_diag_fresh && g_stub_diag_persisted && (int32_t)(g_stub_diag_count - mark) > 0;
 }
 esp_err_t safety_link_send_commit_config(SafetyLinkClass *link, uint16_t *out_param_id,
                                           uint8_t *out_reason, bool *out_rejected)
 {
     (void)link;
     s_commit_count++;
+    g_stub_diag_count += (uint32_t)g_stub_diag_during_send;
     if (out_param_id) *out_param_id = 0x0308;
     if (out_reason) *out_reason = 3;
     if (out_rejected) *out_rejected = s_commit_rejected;
@@ -16779,9 +16793,13 @@ static void test_zone_sweep_forward_success_refreshes_and_backout_does_not(void)
     s_cfg_refetch_applies_staged = true;
     s_hw_safety = (SafetyLinkClass *)1;
     g_stub_kcfg_refresh_calls = 0;
+    g_stub_snapshot_calls = 0;
+    g_stub_note_send_calls = 0;
     zone_sweep_push_k_ct_v_per_a();
     TEST_CHECK(g_stub_kcfg_refresh_calls == 3 && kcfg_ids_have(0x0308u) && kcfg_ids_have(0x030Au),
                "k_ct forward success records exactly the three k_ct ids");
+    TEST_CHECK(g_stub_snapshot_calls >= 1 && g_stub_note_send_calls == g_stub_snapshot_calls,
+               "the sweep takes the dependents snapshot and notes the commit send before COMMIT_CONFIG");
 
     // k_ct -- unconfirmed read-back (back-out path calls the confirm again with the prior values): nothing.
     kct_setup_clean_run();
@@ -16800,6 +16818,20 @@ static void test_zone_sweep_forward_success_refreshes_and_backout_does_not(void)
     zone_sweep_push_k_ct_v_per_a();
     TEST_CHECK(s_sweep.k_ct_derived_mask == 0x07 && g_stub_kcfg_refresh_calls == 0, "a RAM-only apply records nothing");
     g_stub_diag_persisted = true;
+
+    // k_ct -- a DIAG drained INSIDE the commit send must not count (the mark is sampled after the send); no
+    // later DIAG arrives, so there is nothing to believe.
+    kct_setup_clean_run();
+    s_ct_derive.measured_total_a = 60.0f;
+    s_cfg_refetch_applies_staged = true;
+    g_stub_diag_during_send = 1;
+    g_stub_diag_later = false;
+    g_stub_kcfg_refresh_calls = 0;
+    zone_sweep_push_k_ct_v_per_a();
+    TEST_CHECK(s_sweep.k_ct_derived_mask == 0x07, "drained-DIAG case: the push still confirmed");
+    TEST_CHECK(g_stub_kcfg_refresh_calls == 0, "a DIAG drained during the commit send is not post-commit proof");
+    g_stub_diag_during_send = 0;
+    g_stub_diag_later = true;
 
     // k_ct -- only a DIAG that predates the commit is available: never believed.
     kct_setup_clean_run();

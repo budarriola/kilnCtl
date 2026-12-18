@@ -582,6 +582,15 @@ static KCFG_NOINLINE void record_slot_refresh(const safety_cfg_post_pair_t *pair
     }
 }
 
+/* Just before COMMIT_CONFIG is sent: lets the store prove its dependents snapshot is still the pre-commit state
+ * (see kiln_cfg_store_refresh_note_commit_send()). Out of apply_pairs_core's own frame like record_slot_refresh. */
+static KCFG_NOINLINE void note_commit_send(unsigned opts, bool volatile_install)
+{
+    if ((opts & APPLY_OPT_REFRESH_SLOT) != 0u && !volatile_install) {
+        kiln_cfg_store_refresh_note_commit_send();
+    }
+}
+
 /* `out_class` (may be NULL) receives the machine-readable refusal
  * classification whenever this returns false -- 2026-09-10 opus review
  * finding, same contract as confirm_commit_landed()'s own out_class.
@@ -661,6 +670,7 @@ static bool apply_pairs_core(SafetyLinkClass *link, const safety_cfg_post_pair_t
         uint8_t reject_reason = 0;
         bool rejected = false;
         uint32_t diag_applied_before_commit = 0u;
+        note_commit_send(opts, volatile_install);
         esp_err_t err = volatile_install
                             ? safety_link_send_apply_config_volatile(link, &reject_param_id, &reject_reason, &rejected)
                             : safety_link_send_commit_config(link, &reject_param_id, &reject_reason, &rejected);
@@ -742,6 +752,9 @@ static bool apply_pairs_core(SafetyLinkClass *link, const safety_cfg_post_pair_t
              * persisted (confirm_commit_landed above, require_persisted). Owe the active kiln-config slot a
              * SELECTIVE refresh of exactly these ids (plus Pico-derived dependents). Records only. The
              * automatic ceiling reconcile, the swap and bench_preset pass refresh_slot=false. */
+            /* The recorded value of each id was already proven equal to the value SENT: confirm_commit_landed()
+             * above fails the write unless every pair reads back set to exactly the submitted value, so a cache
+             * that differs from what was sent never reaches this line. */
             record_slot_refresh(pairs, n_pairs);
         }
     }

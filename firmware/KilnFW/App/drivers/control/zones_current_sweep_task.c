@@ -15,7 +15,7 @@
                                     * follow-up B; see zones_current_sweep_start()'s commit-point
                                     * check below */
 #include "kiln_cfg_store.h" /* kiln_cfg_store_refresh_active_pico_half() -- KCFG-STALE */
-#include "safety_cfg_write.h" /* safety_cfg_write_cached_diag_persisted() -- KCFG-STALE */
+#include "safety_cfg_write.h" /* safety_cfg_write_diag_mark()/_persisted_since() -- KCFG-STALE */
 #include "kiln_io.h"
 #include "profile_executor.h"
 #include "safety_trip_words.h"
@@ -694,9 +694,17 @@ static void zone_sweep_unstage_ct_channels(uint8_t staged_mask, char *note, size
  * `mask` (first_id + bit), but only when the cached DIAG says the commit PERSISTED (a RAM-only apply must not
  * refresh). Records only; safety_poll_task's service performs it. */
 static uint32_t s_sweep_diag_mark;
-static void zone_sweep_diag_mark(void)
+/* Immediately BEFORE COMMIT_CONFIG: the Pico-derived dependents' pre-commit values (and the cache-generation
+ * check that proves they are pre-commit). */
+static void zone_sweep_pre_commit(void)
 {
-    kiln_cfg_store_refresh_snapshot_dependents(); /* pre-commit values of the Pico-derived dependents */
+    kiln_cfg_store_refresh_snapshot_dependents();
+    kiln_cfg_store_refresh_note_commit_send();
+}
+/* Immediately AFTER the COMMIT_CONFIG send returned (the send drains DIAGs, so sampling before it would let a
+ * DIAG that arrived during the send count as post-commit); mirrors safety_cfg_write.c's diag_applied_before_commit. */
+static void zone_sweep_post_commit(void)
+{
     s_sweep_diag_mark = safety_cfg_write_diag_mark(s_hw_safety);
 }
 
@@ -885,9 +893,10 @@ static void zone_sweep_push_ct_channel_map(void)
         uint16_t reject_param_id = 0;
         uint8_t reject_reason = 0;
         bool rejected = false;
-        zone_sweep_diag_mark();
-esp_err_t err = safety_link_send_commit_config(s_hw_safety, &reject_param_id, &reject_reason,
+        zone_sweep_pre_commit();
+        esp_err_t err = safety_link_send_commit_config(s_hw_safety, &reject_param_id, &reject_reason,
                                                         &rejected);
+        zone_sweep_post_commit();
         if (err != ESP_OK) {
             snprintf(note, sizeof(note), "CT map staged but the commit was not "
                                           "acknowledged (%.24s)", esp_err_to_name(err));
@@ -1079,9 +1088,10 @@ static bool zone_sweep_unstage_k_ct(uint8_t staged_mask, const float *prior, boo
     uint16_t reject_param_id = 0;
     uint8_t reject_reason = 0;
     bool rejected = false;
-    zone_sweep_diag_mark();
-esp_err_t err = safety_link_send_commit_config(s_hw_safety, &reject_param_id, &reject_reason,
+    zone_sweep_pre_commit();
+    esp_err_t err = safety_link_send_commit_config(s_hw_safety, &reject_param_id, &reject_reason,
                                                     &rejected);
+    zone_sweep_post_commit();
     if (err != ESP_OK || rejected) {
         snprintf(note, note_cap,
                  "CT scale backout commit failed -- UNKNOWN state, re-run the sweep");
@@ -1425,9 +1435,10 @@ static void zone_sweep_push_k_ct_v_per_a(void)
         uint16_t reject_param_id = 0;
         uint8_t reject_reason = 0;
         bool rejected = false;
-        zone_sweep_diag_mark();
-esp_err_t err = safety_link_send_commit_config(s_hw_safety, &reject_param_id, &reject_reason,
+        zone_sweep_pre_commit();
+        esp_err_t err = safety_link_send_commit_config(s_hw_safety, &reject_param_id, &reject_reason,
                                                         &rejected);
+        zone_sweep_post_commit();
         if (err != ESP_OK) {
             snprintf(note, sizeof(note), "CT scale staged but the commit was not "
                                           "acknowledged (%.24s)", esp_err_to_name(err));
@@ -1600,9 +1611,10 @@ static bool zone_sweep_unstage_i_normal(uint8_t staged_mask, const float *prior,
     uint16_t reject_param_id = 0;
     uint8_t reject_reason = 0;
     bool rejected = false;
-    zone_sweep_diag_mark();
-esp_err_t err = safety_link_send_commit_config(s_hw_safety, &reject_param_id, &reject_reason,
+    zone_sweep_pre_commit();
+    esp_err_t err = safety_link_send_commit_config(s_hw_safety, &reject_param_id, &reject_reason,
                                                     &rejected);
+    zone_sweep_post_commit();
     if (err != ESP_OK || rejected) {
         snprintf(note, note_cap,
                  "i_normal_a backout commit failed -- UNKNOWN state, re-run the sweep");
@@ -1709,9 +1721,10 @@ static void zone_sweep_push_i_normal_a(void)
         uint16_t reject_param_id = 0;
         uint8_t reject_reason = 0;
         bool rejected = false;
-        zone_sweep_diag_mark();
-esp_err_t err = safety_link_send_commit_config(s_hw_safety, &reject_param_id, &reject_reason,
+        zone_sweep_pre_commit();
+        esp_err_t err = safety_link_send_commit_config(s_hw_safety, &reject_param_id, &reject_reason,
                                                         &rejected);
+        zone_sweep_post_commit();
         if (err != ESP_OK) {
             snprintf(note, sizeof(note), "i_normal_a staged but the commit was not "
                                           "acknowledged (%.24s)", esp_err_to_name(err));
@@ -1889,9 +1902,10 @@ static void zone_sweep_push_kct_and_inormal(void)
         uint16_t reject_param_id = 0;
         uint8_t reject_reason = 0;
         bool rejected = false;
-        zone_sweep_diag_mark();
-esp_err_t err = safety_link_send_commit_config(s_hw_safety, &reject_param_id, &reject_reason,
+        zone_sweep_pre_commit();
+        esp_err_t err = safety_link_send_commit_config(s_hw_safety, &reject_param_id, &reject_reason,
                                                         &rejected);
+        zone_sweep_post_commit();
         if (err != ESP_OK) {
             snprintf(kct_note, sizeof(kct_note),
                      "CT scale + i_normal_a staged but the commit was not acknowledged (%.24s)",
