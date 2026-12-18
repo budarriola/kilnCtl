@@ -1378,6 +1378,27 @@ bool kiln_cfg_store_get_name(int32_t id, char *out, size_t out_cap)
  * must treat as "no Pico half to push" -- never a silently wrong or stale
  * one. Losing the ESP-side save over a Pico-cache read glitch would be a
  * worse failure than the one this guards against. */
+/* KCFG-STALE (2026-12-18): SELECTIVE refresh owed after an ESP-sanctioned, confirmed, persisted Pico commit
+ * (kiln_cfg_store_refresh_active_pico_half() below). Holds only the committed param ids (plus the ids the Pico
+ * derives from them) and the live value recorded for each right after the confirm read-back. The service merges
+ * ONLY those ids into the slot's Pico half and only if the live value still equals the recorded one, so a
+ * refresh can never clear a divergence on an id it did not commit. All fields guarded by
+ * s_pico_half_dirty_lock (leaf lock; never held across a save). Zero-init bss, RAM only: a pending refresh is
+ * lost on reboot (the standing warning then reappears until the operator saves; docs/KNOWN_ISSUES.md). */
+#define KCFG_REFRESH_MAX_IDS 24u
+static uint16_t s_rf_ids[KCFG_REFRESH_MAX_IDS];
+static uint32_t s_rf_bits[KCFG_REFRESH_MAX_IDS];
+static uint8_t s_rf_flags[KCFG_REFRESH_MAX_IDS];
+static uint8_t s_rf_n;
+static uint32_t s_rf_seq;   /* bumped on every record; compare-and-clear token for the service */
+static int32_t s_rf_slot;
+
+/* merge set for the one in-flight refresh save (flash-worker job only; read by populate_pico_half_and_hash) */
+static uint16_t s_merge_ids_job[KCFG_REFRESH_MAX_IDS];
+static uint32_t s_merge_bits_job[KCFG_REFRESH_MAX_IDS];
+static uint8_t s_merge_flags_job[KCFG_REFRESH_MAX_IDS];
+static uint8_t s_merge_n;
+
 /* 2026-09-15 review (review_divergence_rework_c1d2c526_2026-09-15.md, finding
  * 1): `recapture_pico_half` lets a caller (kiln_cfg_store_autosave_from_live()
  * while a standing divergence is latched) recompute this slot's package
@@ -1405,6 +1426,10 @@ static void populate_pico_half_and_hash(kiln_cfg_entry_t *e, const zones_cfg_t *
         recapture_pico_half = false;
     }
     if (!recapture_pico_half) {
+        if (s_merge_n != 0 && e->pico_populated) {
+            kiln_pkg_pico_source_t msrc = kiln_pkg_pico_source_default();
+            (void)kiln_package_merge_pico_ids(&msrc, &e->pico, s_merge_ids_job, s_merge_n);
+        }
         if (!e->pico_populated) {
             /* Nothing captured yet to keep (a brand-new slot, or one already
              * downgraded to "not yet captured") -- there is no honest hash to
@@ -3105,13 +3130,6 @@ static void pico_half_dirty_lock_give(void)
     }
 }
 
-/* KCFG-STALE (2026-12-18): an ESP-sanctioned Pico commit just landed and was
- * read back (kiln_cfg_store_refresh_active_pico_half() below) -- the active
- * slot's Pico half is owed a recapture that bypasses the standing-divergence
- * gate. Guarded by s_pico_half_dirty_lock like the pair above; zero-init bss. */
-static bool s_pico_half_refresh_owed;
-static int32_t s_pico_half_refresh_slot;
-
 static void pico_half_dirty_set(int32_t slot)
 {
     pico_half_dirty_lock_take();
@@ -3128,7 +3146,6 @@ static void pico_half_dirty_set(int32_t slot)
 static void pico_half_dirty_clear(void)
 {
     pico_half_dirty_lock_take();
-    s_pico_half_refresh_owed = false;
     s_pico_half_dirty = false;
     s_pico_half_dirty_slot = KILN_CFG_NO_ACTIVE_ID;
     pico_half_dirty_lock_give();
@@ -3158,8 +3175,8 @@ static bool pico_half_dirty_get(int32_t *out_slot)
 static void pico_half_dirty_drop_if_owned_by(int32_t slot)
 {
     pico_half_dirty_lock_take();
-    if (s_pico_half_refresh_owed && s_pico_half_refresh_slot == slot) {
-        s_pico_half_refresh_owed = false;
+    if (s_rf_n != 0 && s_rf_slot == slot) {
+        s_rf_n = 0; /* a slot switch drops the refresh owed to the old slot */
     }
     if (s_pico_half_dirty && s_pico_half_dirty_slot == slot) {
         s_pico_half_dirty = false;
@@ -3361,28 +3378,158 @@ bool kiln_cfg_store_pico_half_recapture_pending(void)
     return pico_half_dirty_get(NULL);
 }
 
-/* KCFG-STALE: see kiln_cfg_store.h. Records only (no NVS/file write, no lock
- * beyond the tiny flag mutex, ~no stack), so it is safe from any caller task
- * (httpd, sweep task, safety_poll_task); safety_poll_task's service posts the
- * actual recapture to bx_flash_worker. */
-void kiln_cfg_store_refresh_active_pico_half(void)
+/* Params the Pico derives as a side effect of committing `id` (config_params.c finalize_i_present_a /
+ * finalize_i_normal_a_invalidation / finalize_ct_channel_map / finalize_zone_ct_channel):
+ *   i_normal_a[0..2] (0x031A-C)            -> i_present_a (0x0301)
+ *   ct_channel_map (0x0106-8) / zone_ct_channel (0x0320-2) -> ct_topology (0x031F), i_normal_a[0..2], i_present_a */
+static size_t refresh_dependents(uint16_t id, uint16_t out[5])
+{
+    size_t n = 0;
+    if ((id >= 0x0106u && id <= 0x0108u) || (id >= 0x0320u && id <= 0x0322u)) {
+        out[n++] = 0x031Fu;
+        out[n++] = 0x031Au;
+        out[n++] = 0x031Bu;
+        out[n++] = 0x031Cu;
+        out[n++] = 0x0301u;
+    } else if (id >= 0x031Au && id <= 0x031Cu) {
+        out[n++] = 0x0301u;
+    }
+    return n;
+}
+
+/* KCFG-STALE: see kiln_cfg_store.h. Records only (a few table writes under the leaf lock; the live value of
+ * each id is read from safety_cfg_store BEFORE taking it, so no lock is held across that producer). Safe from
+ * any task; ~70 B of stack (the table lives in bss), because the httpd worker's honest free is only ~1.8 KB. */
+static void refresh_record_one(uint16_t id, const kiln_pkg_pico_source_t *src, int32_t active)
+{
+    uint8_t flags = 0;
+    uint32_t bits = 0;
+    if (!kiln_package_live_param_bits(src, id, &flags, &bits)) {
+        return; /* not in this build's table: nothing to refresh */
+    }
+    bool overflow = false;
+    pico_half_dirty_lock_take();
+    if (s_rf_n != 0 && s_rf_slot != active) {
+        s_rf_n = 0; /* owed to a previous slot: drop, never re-target */
+    }
+    s_rf_slot = active;
+    uint8_t i = 0;
+    for (; i < s_rf_n && s_rf_ids[i] != id; i++) {
+    }
+    if (i == s_rf_n) {
+        if (s_rf_n >= KCFG_REFRESH_MAX_IDS) {
+            overflow = true;
+            s_rf_n = 0; /* too many ids to track exactly: refuse, never absorb a guessed set */
+        } else {
+            s_rf_n++;
+            s_rf_ids[i] = id;
+        }
+    }
+    if (!overflow) {
+        s_rf_flags[i] = flags;
+        s_rf_bits[i] = bits;
+    }
+    s_rf_seq++;
+    pico_half_dirty_lock_give();
+    if (overflow) {
+        ESP_LOGW(TAG, "kiln_cfg_store: Pico-half refresh dropped (more than %u ids); the standing warning stays "
+                      "until the operator saves over the slot",
+                 (unsigned)KCFG_REFRESH_MAX_IDS);
+    }
+}
+
+void kiln_cfg_store_refresh_active_pico_half(const uint16_t *ids, size_t n)
 {
     int32_t active = kiln_cfg_store_get_active_id();
-    if (active == KILN_CFG_NO_ACTIVE_ID) {
+    if (active == KILN_CFG_NO_ACTIVE_ID || !ids) {
         return;
     }
-    pico_half_dirty_lock_take();
-    s_pico_half_refresh_owed = true;
-    s_pico_half_refresh_slot = active;
-    pico_half_dirty_lock_give();
+    kiln_pkg_pico_source_t src = kiln_pkg_pico_source_default();
+    for (size_t k = 0; k < n; k++) {
+        uint16_t dep[5];
+        refresh_record_one(ids[k], &src, active);
+        size_t nd = refresh_dependents(ids[k], dep);
+        for (size_t d = 0; d < nd; d++) {
+            refresh_record_one(dep[d], &src, active);
+        }
+    }
 }
 
 bool kiln_cfg_store_pico_half_refresh_owed(void)
 {
     pico_half_dirty_lock_take();
-    bool owed = s_pico_half_refresh_owed;
+    bool owed = s_rf_n != 0;
     pico_half_dirty_lock_give();
     return owed;
+}
+
+bool kiln_cfg_store_service_pico_half_refresh(char *reason_out, size_t reason_cap)
+{
+    if (reason_out && reason_cap > 0) {
+        reason_out[0] = '\0';
+    }
+    if (autosave_blocked_by_swap_pending()) {
+        return true; /* stays pending */
+    }
+    int32_t active = kiln_cfg_store_get_active_id();
+    pico_half_dirty_lock_take();
+    if (s_rf_n == 0) {
+        pico_half_dirty_lock_give();
+        return true;
+    }
+    if (s_rf_slot != active) {
+        s_rf_n = 0; /* LOW: recorded slot is no longer the active one -- refuse */
+        pico_half_dirty_lock_give();
+        ESP_LOGW(TAG, "kiln_cfg_store: Pico-half refresh dropped, the active slot changed since it was recorded");
+        return true;
+    }
+    uint8_t n = s_rf_n;
+    uint32_t seq0 = s_rf_seq;
+    memcpy(s_merge_ids_job, s_rf_ids, sizeof(uint16_t) * n);
+    memcpy(s_merge_bits_job, s_rf_bits, sizeof(uint32_t) * n);
+    memcpy(s_merge_flags_job, s_rf_flags, n);
+    pico_half_dirty_lock_give();
+
+    /* A live value that no longer equals what the confirmed commit read back means something else changed
+     * it since: not ours to absorb. Drop the refresh and leave the warning to the operator. */
+    kiln_pkg_pico_source_t src = kiln_pkg_pico_source_default();
+    for (uint8_t i = 0; i < n; i++) {
+        uint8_t fl = 0;
+        uint32_t bt = 0;
+        if (!kiln_package_live_param_bits(&src, s_merge_ids_job[i], &fl, &bt) || fl != s_merge_flags_job[i] ||
+            bt != s_merge_bits_job[i]) {
+            pico_half_dirty_lock_take();
+            if (s_rf_seq == seq0) {
+                s_rf_n = 0;
+            }
+            pico_half_dirty_lock_give();
+            ESP_LOGW(TAG, "kiln_cfg_store: Pico-half refresh dropped, param 0x%04X changed since the commit",
+                     (unsigned)s_merge_ids_job[i]);
+            return true;
+        }
+    }
+    char name[KILN_CFG_NAME_MAX_LEN + 1];
+    if (!kiln_cfg_store_get_name(active, name, sizeof(name))) {
+        return true;
+    }
+    s_merge_n = n;
+    bool ok = kiln_cfg_store_save_current_ex(name, active, NULL, /*recapture_pico_half=*/false, reason_out, reason_cap);
+    s_merge_n = 0;
+    if (!ok) {
+        static int64_t s_last_warn_us = 0;
+        int64_t now_us = (int64_t)hal_time_now_us();
+        if (now_us - s_last_warn_us >= 60000000LL) {
+            ESP_LOGW(TAG, "kiln_cfg_store: Pico-half refresh save failed: %s", reason_out ? reason_out : "");
+            s_last_warn_us = now_us;
+        }
+        return false;
+    }
+    pico_half_dirty_lock_take();
+    if (s_rf_seq == seq0) {
+        s_rf_n = 0; /* compare-and-clear: a commit recorded while we saved keeps its own ids pending */
+    }
+    pico_half_dirty_lock_give();
+    return true;
 }
 
 bool kiln_cfg_store_recapture_pico_half_confirmed_for_dispatcher(void *dispatcher_task, char *reason_out,

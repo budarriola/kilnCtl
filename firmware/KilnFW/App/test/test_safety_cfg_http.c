@@ -817,9 +817,13 @@ bool kiln_cfg_store_recapture_pico_half_confirmed(char *reason_out, size_t reaso
 // KCFG-STALE: the seam (safety_cfg_write.c apply_pairs_core) owes the active slot a Pico-half refresh
 // after every CONFIRMED persistent commit; this counts those calls.
 static int s_stub_refresh_calls = 0;
-void kiln_cfg_store_refresh_active_pico_half(void)
+static uint16_t s_stub_refresh_last_id = 0;
+void kiln_cfg_store_refresh_active_pico_half(const uint16_t *ids, size_t n)
 {
-    s_stub_refresh_calls++;
+    for (size_t i = 0; i < n; i++) {
+        s_stub_refresh_calls++;
+        s_stub_refresh_last_id = ids[i];
+    }
 }
 
 esp_err_t safety_link_get_peer_build_status(SafetyLinkClass *link, bool *out_known, bool *out_dirty,
@@ -1845,7 +1849,33 @@ static void test_apply_pairs_all_succeed_with_commit(void)
     TEST_CHECK(s_stub_set_param_calls == 2, "both pairs were staged");
     TEST_CHECK(s_stub_commit_calls == 1, "commit was sent exactly once");
     TEST_CHECK(s_stub_refetch_calls == 1, "a live read-back was forced after the commit ACKed");
-    TEST_CHECK(s_stub_refresh_calls == 1, "KCFG-STALE: a confirmed commit owes the active slot exactly one refresh");
+    TEST_CHECK(s_stub_refresh_calls == 2 && s_stub_refresh_last_id == 514,
+               "KCFG-STALE: a confirmed operator-intent commit records exactly the two committed ids");
+}
+
+static void test_apply_package_and_confirm_does_not_refresh_slot(void)
+{
+    TEST_SECTION("KCFG-STALE: the swap's package push (incl. its step-13 flash fallback) must NOT refresh the slot");
+    reset_all();
+    SafetyLinkClass fake_link;
+    memset(&fake_link, 0, sizeof(fake_link));
+    s_stub_params[0].param_id = 513;
+    s_stub_params[0].type = KILNLINK_PARAM_TYPE_U16;
+    s_stub_params[0].set = true;
+    s_stub_params[0].value.u16_val = 100;
+    static kiln_pkg_safety_t pkg;
+    memset(&pkg, 0, sizeof(pkg));
+    pkg.count = 1;
+    pkg.entries[0].param_id = 513;
+    pkg.entries[0].type = KILNLINK_PARAM_TYPE_U16;
+    pkg.entries[0].flags = KILN_PKG_PARAM_FLAG_SET;
+    pkg.entries[0].value_bits = 100;
+    char reason[160];
+    bool ok = safety_cfg_write_apply_package_and_confirm(&fake_link, &pkg, /*volatile_install=*/false, reason,
+                                                         sizeof(reason), NULL);
+    TEST_CHECK(ok, "the package push itself succeeds (so the zero below is not a failed-commit artifact)");
+    TEST_CHECK(s_stub_commit_calls == 1, "it committed");
+    TEST_CHECK(s_stub_refresh_calls == 0, "and recorded no refresh");
 }
 
 static void test_apply_pairs_stage_only_does_not_refresh_slot(void)
@@ -2024,7 +2054,7 @@ static void test_set_and_confirm_f32_uses_nonblocking_refetch(void)
                "the BLOCKING refetch (portMAX_DELAY) must NEVER be reached from this call path -- "
                "safety_poll_task, the only caller of this function, may not block behind an httpd "
                "commissioning POST holding s_store_lock");
-    TEST_CHECK(s_stub_refresh_calls == 1, "KCFG-STALE: the ceiling writer's confirmed commit refreshes the slot too");
+    TEST_CHECK(s_stub_refresh_calls == 0, "KCFG-STALE: the automatic ceiling writer must NOT refresh the slot");
 }
 
 // Safety-link fix batch 2, MED-3 / LOW-8-3.
@@ -3906,6 +3936,7 @@ int main(void)
     test_stale_flag_reflects_crc_mismatch();
     test_apply_pairs_all_succeed_with_commit();
     test_apply_pairs_stage_only_does_not_refresh_slot();
+    test_apply_package_and_confirm_does_not_refresh_slot();
     test_ct_gain_write_rescales_i_normal_in_same_transaction();
     test_ct_param_unstage_every_id_even_after_failure();
     test_ct_gain_write_build_pairs_moved_zone();

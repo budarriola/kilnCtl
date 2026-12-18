@@ -73,6 +73,9 @@ bool safety_cfg_write_apply_pairs_ct_setup(SafetyLinkClass *link, const safety_c
 void safety_cfg_write_ct_staged_latch_set(SafetyLinkClass *link);
 void safety_cfg_write_ct_staged_latch_clear(void);
 bool safety_cfg_write_ct_staged_latched(void);
+
+/* KCFG-STALE: cached DIAG reports the Pico config persisted (not RAM-only). */
+bool safety_cfg_write_cached_diag_persisted(SafetyLinkClass *link);
 const char *safety_cfg_write_ct_staged_latch_text(void);
 
 /* Stages, commits, and CONFIRMS-BY-READBACK a single f32 safety-cfg

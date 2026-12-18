@@ -95,6 +95,46 @@ bool kiln_package_capture_pico_half(const kiln_pkg_pico_source_t *source, kiln_p
     return true;
 }
 
+bool kiln_package_live_param_bits(const kiln_pkg_pico_source_t *source, uint16_t param_id, uint8_t *out_flags,
+                                  uint32_t *out_bits)
+{
+    size_t n = source->param_count();
+    for (size_t i = 0; i < n; i++) {
+        safety_cfg_param_t row;
+        if (!source->get_by_index(i, &row)) {
+            return false;
+        }
+        if (row.param_id == param_id) {
+            *out_flags = row.set ? KILN_PKG_PARAM_FLAG_SET : 0;
+            *out_bits = row.set ? value_to_bits(row.type, &row.value) : 0;
+            return true;
+        }
+    }
+    return false;
+}
+
+size_t kiln_package_merge_pico_ids(const kiln_pkg_pico_source_t *source, kiln_pkg_safety_t *pico,
+                                   const uint16_t *ids, size_t n_ids)
+{
+    size_t merged = 0;
+    for (size_t k = 0; k < n_ids; k++) {
+        uint8_t flags = 0;
+        uint32_t bits = 0;
+        if (!kiln_package_live_param_bits(source, ids[k], &flags, &bits)) {
+            continue;
+        }
+        for (uint16_t i = 0; i < pico->count; i++) {
+            if (pico->entries[i].param_id == ids[k]) {
+                pico->entries[i].flags = flags;
+                pico->entries[i].value_bits = bits;
+                merged++;
+                break;
+            }
+        }
+    }
+    return merged;
+}
+
 /* Scratch buffer ceiling for kiln_package_compute_hash()'s canonical
  * serialization: 2 (pkg_schema) + 2 (esp_blob_len) + ZONES_CONFIG_BLOB_MAX_
  * SIZE-worst-case (bounded by the uint16_t param itself, so use its full

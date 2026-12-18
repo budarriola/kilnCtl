@@ -15,6 +15,7 @@
                                     * follow-up B; see zones_current_sweep_start()'s commit-point
                                     * check below */
 #include "kiln_cfg_store.h" /* kiln_cfg_store_refresh_active_pico_half() -- KCFG-STALE */
+#include "safety_cfg_write.h" /* safety_cfg_write_cached_diag_persisted() -- KCFG-STALE */
 #include "kiln_io.h"
 #include "profile_executor.h"
 #include "safety_trip_words.h"
@@ -689,6 +690,22 @@ static void zone_sweep_unstage_ct_channels(uint8_t staged_mask, char *note, size
  * set to something different) is reported as unconfirmed, and the caller
  * then reports the map as NOT derived, so the field falls back to manual
  * entry exactly as it does when no sweep has run. */
+/* KCFG-STALE: after a sweep landed-confirm, owe the active kiln-config slot a SELECTIVE refresh of the ids in
+ * `mask` (first_id + bit), but only when the cached DIAG says the commit PERSISTED (a RAM-only apply must not
+ * refresh). Records only; safety_poll_task's service performs it. */
+static void zone_sweep_refresh_slot(uint16_t first_id, uint8_t mask)
+{
+    if (!safety_cfg_write_cached_diag_persisted(s_hw_safety)) {
+        return;
+    }
+    for (uint8_t c = 0; c < 8u; c++) {
+        if ((mask & (1u << c)) != 0) {
+            const uint16_t id = (uint16_t)(first_id + c);
+            kiln_cfg_store_refresh_active_pico_half(&id, 1);
+        }
+    }
+}
+
 static bool zone_sweep_confirm_ct_map_landed(uint8_t mask, char *reason, size_t reason_cap)
 {
     uint16_t best_known_crc = 0;
@@ -732,9 +749,10 @@ static bool zone_sweep_confirm_ct_map_landed(uint8_t mask, char *reason, size_t 
             }
         }
     }
-    /* KCFG-STALE: the read-back above confirmed the ESP's own commit landed -- the active kiln-config slot's
-     * Pico half (and Pico-derived values such as i_present_a) is now stale by a sanctioned change. */
-    kiln_cfg_store_refresh_active_pico_half();
+    zone_sweep_refresh_slot(0x0106u, mask);
+    if (s_zone_ct_plan_needed) {
+        zone_sweep_refresh_slot(0x0320u, 0x07u);
+    }
     return true;
 }
 
@@ -1095,9 +1113,7 @@ static bool zone_sweep_confirm_k_ct_landed(uint8_t mask, const float *k_new, cha
             return false;
         }
     }
-    /* KCFG-STALE: the read-back above confirmed the ESP's own commit landed -- the active kiln-config slot's
-     * Pico half (and Pico-derived values such as i_present_a) is now stale by a sanctioned change. */
-    kiln_cfg_store_refresh_active_pico_half();
+    zone_sweep_refresh_slot(0x0308u, mask);
     return true;
 }
 
@@ -1624,9 +1640,7 @@ static bool zone_sweep_confirm_i_normal_landed(uint8_t mask, const float *planne
             return false;
         }
     }
-    /* KCFG-STALE: the read-back above confirmed the ESP's own commit landed -- the active kiln-config slot's
-     * Pico half (and Pico-derived values such as i_present_a) is now stale by a sanctioned change. */
-    kiln_cfg_store_refresh_active_pico_half();
+    zone_sweep_refresh_slot(0x031Au, mask);
     return true;
 }
 

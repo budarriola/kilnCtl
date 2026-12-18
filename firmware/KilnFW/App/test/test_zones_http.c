@@ -140,10 +140,13 @@ bool kiln_cfg_store_autosave_from_live_for_dispatcher(void *dispatcher_task, cha
 // KCFG-STALE: the sweep's landed-confirms owe the active slot a Pico-half refresh; counted so the sweep tests
 // can prove a confirmed commit refreshes and an unconfirmed one does not.
 int g_stub_kcfg_refresh_calls = 0;
-void kiln_cfg_store_refresh_active_pico_half(void)
+bool g_stub_diag_persisted = true; // safety_cfg_write_cached_diag_persisted(): false models a RAM-only apply
+void kiln_cfg_store_refresh_active_pico_half(const uint16_t *ids, size_t n)
 {
-    g_stub_kcfg_refresh_calls++;
+    (void)ids;
+    g_stub_kcfg_refresh_calls += (int)n;
 }
+
 
 // nvs_save() dispatches the autosave call above through this (see
 // zones_config_store.c's own comment on why it is dispatched rather than
@@ -957,6 +960,11 @@ esp_err_t safety_link_send_set_param(SafetyLinkClass *link, uint16_t param_id, u
     }
     s_setparam_count++;
     return fail ? ESP_FAIL : ESP_OK;
+}
+bool safety_cfg_write_cached_diag_persisted(SafetyLinkClass *link)
+{
+    (void)link;
+    return g_stub_diag_persisted;
 }
 esp_err_t safety_link_send_commit_config(SafetyLinkClass *link, uint16_t *out_param_id,
                                           uint8_t *out_reason, bool *out_rejected)
@@ -16725,6 +16733,13 @@ static void test_zone_sweep_each_confirm_refreshes_slot_on_its_own(void)
     g_stub_kcfg_refresh_calls = 0;
     TEST_CHECK(!zone_sweep_confirm_ct_map_landed(1u, reason, sizeof(reason)), "ct_map mismatch fails");
     TEST_CHECK(g_stub_kcfg_refresh_calls == 0, "ct_map mismatch does not refresh");
+    // a RAM-only apply (DIAG still volatile-dirty) must not refresh even when the read-back matches
+    test_cfg_set_u8(0x0106u, 2u, true);
+    g_stub_diag_persisted = false;
+    g_stub_kcfg_refresh_calls = 0;
+    TEST_CHECK(zone_sweep_confirm_ct_map_landed(1u, reason, sizeof(reason)), "ct_map confirm still succeeds");
+    TEST_CHECK(g_stub_kcfg_refresh_calls == 0, "but a RAM-only apply does not refresh");
+    g_stub_diag_persisted = true;
 
     // k_ct: channel 0 read back as 0.25.
     float k_new[ZONE_CT_CHANNEL_COUNT] = { 0.25f, 0.0f, 0.0f };

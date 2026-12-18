@@ -219,19 +219,20 @@ static int s_stub_autosave_calls = 0;
 #define STUB_SLOW_FLASH_JOB_US 11987003ull
 
 bool kiln_cfg_store_pico_half_recapture_pending(void) { return s_stub_recapture_pending; }
-/* KCFG-STALE: refresh owed by an ESP-sanctioned commit; serviced by the same job, bypassing the divergence gate. */
+/* KCFG-STALE: selective refresh owed after an operator-intent commit; serviced by the same job, bypassing the
+ * divergence gate. */
 static bool s_stub_refresh_owed = false;
-static int s_stub_confirmed_recapture_calls = 0;
+static int s_stub_refresh_service_calls = 0;
+static bool s_stub_restore_in_flight = false;
 bool kiln_cfg_store_pico_half_refresh_owed(void) { return s_stub_refresh_owed; }
-bool kiln_cfg_store_recapture_pico_half_confirmed_for_dispatcher(void *dispatcher_task, char *reason_out,
-                                                                 size_t reason_cap)
+bool kiln_cfg_store_service_pico_half_refresh(char *reason_out, size_t reason_cap)
 {
-    (void)dispatcher_task;
     if (reason_out && reason_cap > 0) { reason_out[0] = 0; }
-    s_stub_confirmed_recapture_calls++;
+    s_stub_refresh_service_calls++;
     s_stub_refresh_owed = false;
     return true;
 }
+bool backup_import_restore_in_flight(void) { return s_stub_restore_in_flight; }
 void *g_stub_autosave_dispatcher = (void *)-1;
 bool kiln_cfg_store_autosave_from_live_for_dispatcher(void *dispatcher_task, char *reason_out,
                                                       size_t reason_cap)
@@ -3262,7 +3263,7 @@ static void test_refresh_owed_posts_despite_standing_divergence(void)
     s_stub_refresh_owed = false;
     s_stub_posted_fn = NULL;
     s_stub_autosave_calls = 0;
-    s_stub_confirmed_recapture_calls = 0;
+    s_stub_refresh_service_calls = 0;
 
     s_fake_tick_count += 6000u;
     safety_poll_service_pico_half_recapture();
@@ -3273,9 +3274,20 @@ static void test_refresh_owed_posts_despite_standing_divergence(void)
     safety_poll_service_pico_half_recapture();
     TEST_CHECK(s_stub_posted_fn != NULL, "an owed refresh posts a job despite the latched divergence");
     stub_run_posted_job_as_the_worker_would();
-    TEST_CHECK(s_stub_confirmed_recapture_calls == 1, "the job uses the confirmed recapture");
+    TEST_CHECK(s_stub_refresh_service_calls == 1, "the job uses the selective refresh service");
     TEST_CHECK(s_stub_autosave_calls == 0, "and not the divergence-gated autosave");
 
+
+    // KCFG-STALE: a backup restore in flight holds the refresh off (it stays pending)
+    s_stub_refresh_owed = true;
+    s_stub_restore_in_flight = true;
+    s_stub_posted_fn = NULL;
+    s_fake_tick_count += 6000u;
+    safety_poll_service_pico_half_recapture();
+    TEST_CHECK(s_stub_posted_fn == NULL, "restore in flight: no job posted");
+    TEST_CHECK(s_stub_refresh_owed, "restore in flight: the refresh stays pending");
+    s_stub_restore_in_flight = false;
+    s_stub_refresh_owed = false;
     s_stub_standing_diverged_latched = false;
     s_fake_tick_count = 0;
 }

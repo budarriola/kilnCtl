@@ -215,8 +215,14 @@ size_t zones_config_blob_size(void)
     return s_stub_blob_size;
 }
 
+static void (*s_stub_export_hook)(void) = NULL; // KCFG-STALE: lets a test act while a save is in flight
 bool zones_config_export_blob(void *out, size_t out_cap)
 {
+    if (s_stub_export_hook) {
+        void (*h)(void) = s_stub_export_hook;
+        s_stub_export_hook = NULL;
+        h();
+    }
     if (!out || out_cap < s_stub_blob_size) {
         return false;
     }
@@ -579,6 +585,9 @@ static void reset_state(void)
     // in the suite would leave every later test's writes refused.
     s_quarantined = false;
     s_quarantine_reason[0] = '\0';
+    s_rf_n = 0; // KCFG-STALE pending refresh table
+    s_merge_n = 0;
+    s_stub_export_hook = NULL;
 
     s_stub_blob_size = 16;
     s_stub_export_ok = true;
@@ -5134,73 +5143,152 @@ static float kcfg_expected_value(uint16_t id, bool *found)
     return 0.0f;
 }
 
-static void test_refresh_active_pico_half_after_sanctioned_commit(void)
+static void kcfg_stage(const uint16_t *ids, const uint16_t *vals, size_t n, uint16_t crc)
 {
-    TEST_SECTION("KCFG-STALE: an ESP-sanctioned Pico commit (CT sweep / commissioning / CT cal -- one seam) "
-                 "refreshes the ACTIVE slot's Pico half even while the standing divergence is latched, "
-                 "carrying a Pico-derived param (stand-in for i_present_a derived from i_normal_a)");
+    SafetyLinkClass fake_link;
+    memset(&fake_link, 0, sizeof(fake_link));
+    test_safety_cfg_store_stage_page_for_kiln_cfg_store_test(0, false, ids, vals, n);
+    TEST_CHECK(safety_cfg_store_refetch(&fake_link, crc), "refetch installs the staged page");
+}
+
+// Seeds slot + cache with U16 params only (the stage helper encodes every value as U16):
+// 0x0203=30 (committed later), 0x0205=10 and 0x0206=20 (bystanders).
+static int32_t kcfg_seed_slot(void)
+{
     reset_state();
     int32_t id1 = -1;
     char reason[96] = {0};
     TEST_CHECK(kiln_cfg_store_save_current("Live Kiln", -1, &id1, reason, sizeof(reason)), "save succeeds");
-    SafetyLinkClass fake_link;
-    memset(&fake_link, 0, sizeof(fake_link));
-    uint16_t ids[] = { 0x0203u };
-    uint16_t v30[] = { 30u };
-    uint16_t v45[] = { 45u };
-    test_safety_cfg_store_stage_page_for_kiln_cfg_store_test(0, false, ids, v30, 1);
-    TEST_CHECK(safety_cfg_store_refetch(&fake_link, 0x00CC), "seed refetch");
-    TEST_CHECK(kiln_cfg_store_recapture_pico_half_confirmed(reason, sizeof(reason)), "slot captures value 30");
-    bool found = false;
-    TEST_CHECK(kcfg_expected_value(0x0203u, &found) == 30.0f && found, "slot holds 30");
+    uint16_t ids[] = { 0x0203u, 0x0205u, 0x0206u };
+    uint16_t v[] = { 30u, 10u, 20u };
+    kcfg_stage(ids, v, 3, 0x00CC);
+    TEST_CHECK(kiln_cfg_store_recapture_pico_half_confirmed(reason, sizeof(reason)), "slot captures the seed");
+    return id1;
+}
 
-    // The sanctioned commit lands: live cache now reads 45 (slot stale), standing divergence latched.
-    test_safety_cfg_store_stage_page_for_kiln_cfg_store_test(0, false, ids, v45, 1);
-    TEST_CHECK(safety_cfg_store_refetch(&fake_link, 0x00CD), "post-commit read-back");
+static float kcfg_val(uint16_t id)
+{
+    bool f = false;
+    float v = kcfg_expected_value(id, &f);
+    return f ? v : -1.0f;
+}
+
+static void test_refresh_derived_dependents(void)
+{
+    TEST_SECTION("KCFG-STALE: Pico-derived dependents (config_params.c finalize_*) are added to a recorded commit");
+    uint16_t d[5];
+    TEST_CHECK(refresh_dependents(0x031Au, d) == 1 && d[0] == 0x0301u, "i_normal_a -> i_present_a");
+    TEST_CHECK(refresh_dependents(0x031Cu, d) == 1 && d[0] == 0x0301u, "i_normal_a[2] -> i_present_a");
+    TEST_CHECK(refresh_dependents(0x0107u, d) == 5, "ct_channel_map -> ct_topology, i_normal_a[0..2], i_present_a");
+    TEST_CHECK(refresh_dependents(0x0321u, d) == 5, "zone_ct_channel -> same set");
+    TEST_CHECK(refresh_dependents(0x0203u, d) == 0, "an ordinary param has no dependents");
+}
+
+static void test_refresh_selective_merge_leaves_other_divergence(void)
+{
+    TEST_SECTION("KCFG-STALE: an operator-intent commit refreshes ONLY the committed id; bystander params that "
+                 "diverged on their own stay divergent");
+    kcfg_seed_slot();
+    uint16_t ids[] = { 0x0203u, 0x0205u, 0x0206u };
+    uint16_t v[] = { 45u, 99u, 88u }; // 0x0203 committed; 0x0205 and 0x0206 moved by themselves
+    kcfg_stage(ids, v, 3, 0x00CD);
     s_stub_standing_diverged = true;
-    TEST_CHECK(!kiln_cfg_store_pico_half_refresh_owed(), "nothing owed before the commit seam fires");
-    kiln_cfg_store_refresh_active_pico_half();
-    TEST_CHECK(kiln_cfg_store_pico_half_refresh_owed(), "the seam marks the refresh owed");
-    TEST_CHECK(kcfg_expected_value(0x0203u, &found) == 30.0f, "record only: slot not yet rewritten by the call itself");
-    TEST_CHECK(kiln_cfg_store_recapture_pico_half_confirmed(reason, sizeof(reason)), "service performs the recapture");
-    TEST_CHECK(kcfg_expected_value(0x0203u, &found) == 45.0f && found, "slot now holds the live (derived) value 45");
-    TEST_CHECK(!kiln_cfg_store_pico_half_refresh_owed(), "owed flag cleared once performed");
+    uint16_t committed = 0x0203u;
+    kiln_cfg_store_refresh_active_pico_half(&committed, 1);
+    TEST_CHECK(kiln_cfg_store_pico_half_refresh_owed(), "refresh recorded");
+    TEST_CHECK(kcfg_val(0x0203u) == 30.0f, "recording alone writes nothing");
+    char reason[96] = {0};
+    TEST_CHECK(kiln_cfg_store_service_pico_half_refresh(reason, sizeof(reason)), "service succeeds");
+    TEST_CHECK(kcfg_val(0x0203u) == 45.0f, "committed id merged");
+    TEST_CHECK(kcfg_val(0x0205u) == 10.0f, "unrelated diverged id NOT absorbed");
+    TEST_CHECK(kcfg_val(0x0206u) == 20.0f, "unrelated diverged id NOT absorbed (2)");
+    TEST_CHECK(!kiln_cfg_store_pico_half_refresh_owed(), "refresh cleared once performed");
     s_stub_standing_diverged = false;
 }
 
-static void test_refresh_active_pico_half_no_active_slot_is_noop(void)
+static void test_refresh_dropped_when_committed_value_changes_again(void)
 {
-    TEST_SECTION("KCFG-STALE: no active slot -- refresh is a no-op and owes nothing");
+    TEST_SECTION("KCFG-STALE: a recorded id whose live value changed again before the job runs is not absorbed");
+    kcfg_seed_slot();
+    uint16_t ids[] = { 0x0203u };
+    uint16_t v45[] = { 45u };
+    uint16_t v50[] = { 50u };
+    kcfg_stage(ids, v45, 1, 0x00CD);
+    kiln_cfg_store_refresh_active_pico_half(ids, 1);
+    kcfg_stage(ids, v50, 1, 0x00CE); // changed behind the ESP's back after the commit
+    char reason[96] = {0};
+    TEST_CHECK(kiln_cfg_store_service_pico_half_refresh(reason, sizeof(reason)), "service returns");
+    TEST_CHECK(kcfg_val(0x0203u) == 30.0f, "neither 45 nor 50 absorbed");
+    TEST_CHECK(!kiln_cfg_store_pico_half_refresh_owed(), "the stale refresh was dropped");
+}
+
+static void test_refresh_no_active_slot_is_noop(void)
+{
+    TEST_SECTION("KCFG-STALE: no active slot -- refresh is a no-op");
     reset_state();
-    TEST_CHECK(kiln_cfg_store_get_active_id() == KILN_CFG_NO_ACTIVE_ID, "precondition: no active slot");
-    kiln_cfg_store_refresh_active_pico_half();
+    uint16_t id = 0x0203u;
+    kiln_cfg_store_refresh_active_pico_half(&id, 1);
     TEST_CHECK(!kiln_cfg_store_pico_half_refresh_owed(), "nothing owed");
+}
+
+static void test_refresh_dropped_on_slot_switch(void)
+{
+    TEST_SECTION("KCFG-STALE: switching the active slot drops a refresh owed to the old one");
+    int32_t id1 = kcfg_seed_slot();
+    int32_t id2 = -1;
+    char reason[96] = {0};
+    TEST_CHECK(kiln_cfg_store_save_current("Other", -1, &id2, reason, sizeof(reason)), "second slot");
+    TEST_CHECK(kiln_cfg_store_set_active_id_raw(id1, reason, sizeof(reason)), "A active");
+    uint16_t id = 0x0203u;
+    kiln_cfg_store_refresh_active_pico_half(&id, 1);
+    TEST_CHECK(kiln_cfg_store_pico_half_refresh_owed(), "owed to A");
+    TEST_CHECK(kiln_cfg_store_set_active_id_raw(id2, reason, sizeof(reason)), "B active");
+    TEST_CHECK(!kiln_cfg_store_pico_half_refresh_owed(), "dropped on the switch");
+}
+
+static void kcfg_commit_b_hook(void)
+{
+    uint16_t ids[] = { 0x0203u, 0x0205u };
+    uint16_t v[] = { 45u, 77u };
+    SafetyLinkClass fl;
+    memset(&fl, 0, sizeof(fl));
+    test_safety_cfg_store_stage_page_for_kiln_cfg_store_test(0, false, ids, v, 2);
+    (void)safety_cfg_store_refetch(&fl, 0x00CF);
+    uint16_t b = 0x0205u;
+    kiln_cfg_store_refresh_active_pico_half(&b, 1);
+}
+
+static void test_refresh_commit_during_job_is_not_lost(void)
+{
+    TEST_SECTION("KCFG-STALE: a second commit recorded while the job is saving stays pending (compare-and-clear)");
+    kcfg_seed_slot();
+    uint16_t a[] = { 0x0203u, 0x0205u };
+    uint16_t va[] = { 45u, 10u };
+    kcfg_stage(a, va, 2, 0x00CD);
+    kiln_cfg_store_refresh_active_pico_half(a, 1);
+    // while the save runs (zones export is called inside it), another commit lands for 0x0205
+    s_stub_export_hook = kcfg_commit_b_hook;
+    char reason[96] = {0};
+    TEST_CHECK(kiln_cfg_store_service_pico_half_refresh(reason, sizeof(reason)), "job A completes");
+    TEST_CHECK(kcfg_val(0x0203u) == 45.0f, "commit A landed");
+    TEST_CHECK(kiln_cfg_store_pico_half_refresh_owed(), "commit B recorded during the job is still pending");
+    TEST_CHECK(kiln_cfg_store_service_pico_half_refresh(reason, sizeof(reason)), "job B completes");
+    TEST_CHECK(kcfg_val(0x0205u) == 77.0f, "commit B landed");
+    TEST_CHECK(!kiln_cfg_store_pico_half_refresh_owed(), "everything cleared");
 }
 
 static void test_unsanctioned_divergence_still_blocks_autosave_recapture(void)
 {
-    TEST_SECTION("KCFG-STALE: a divergence NOT announced by an ESP-sanctioned commit (Pico changed on its "
-                 "own / other Pico / SWD edit) still defers the autosave Pico-half recapture and leaves the "
-                 "slot's expected value untouched, with no refresh owed");
-    reset_state();
-    int32_t id1 = -1;
-    char reason[96] = {0};
-    TEST_CHECK(kiln_cfg_store_save_current("Live Kiln", -1, &id1, reason, sizeof(reason)), "save succeeds");
-    SafetyLinkClass fake_link;
-    memset(&fake_link, 0, sizeof(fake_link));
+    TEST_SECTION("KCFG-STALE: a divergence NOT announced by an operator-intent commit still defers the autosave "
+                 "Pico-half recapture, leaves the slot untouched and owes no refresh");
+    kcfg_seed_slot();
     uint16_t ids[] = { 0x0203u };
-    uint16_t v30[] = { 30u };
     uint16_t v45[] = { 45u };
-    test_safety_cfg_store_stage_page_for_kiln_cfg_store_test(0, false, ids, v30, 1);
-    TEST_CHECK(safety_cfg_store_refetch(&fake_link, 0x00CC), "seed refetch");
-    TEST_CHECK(kiln_cfg_store_recapture_pico_half_confirmed(reason, sizeof(reason)), "slot captures 30");
-    test_safety_cfg_store_stage_page_for_kiln_cfg_store_test(0, false, ids, v45, 1);
-    TEST_CHECK(safety_cfg_store_refetch(&fake_link, 0x00CD), "Pico value changed behind the ESP's back");
+    kcfg_stage(ids, v45, 1, 0x00CD);
     s_stub_standing_diverged = true;
-    reason[0] = '\0';
+    char reason[96] = {0};
     TEST_CHECK(kiln_cfg_store_autosave_from_live(reason, sizeof(reason)), "autosave reports no failure");
-    bool found = false;
-    TEST_CHECK(kcfg_expected_value(0x0203u, &found) == 30.0f, "slot value NOT laundered to the Pico's 45");
+    TEST_CHECK(kcfg_val(0x0203u) == 30.0f, "slot value NOT laundered to the Pico's 45");
     TEST_CHECK(kiln_cfg_store_pico_half_recapture_pending(), "recapture stays deferred");
     TEST_CHECK(!kiln_cfg_store_pico_half_refresh_owed(), "no sanctioned-commit refresh is owed");
     s_stub_standing_diverged = false;
@@ -5438,8 +5526,12 @@ void run_test_kiln_cfg_store(void)
     test_autosave_from_live_suppressed_while_diverged();
     test_autosave_from_live_suppressed_while_swap_pending();
     test_recapture_pico_half_confirmed_bypasses_divergence_gate();
-    test_refresh_active_pico_half_after_sanctioned_commit();
-    test_refresh_active_pico_half_no_active_slot_is_noop();
+    test_refresh_derived_dependents();
+    test_refresh_selective_merge_leaves_other_divergence();
+    test_refresh_dropped_when_committed_value_changes_again();
+    test_refresh_no_active_slot_is_noop();
+    test_refresh_dropped_on_slot_switch();
+    test_refresh_commit_during_job_is_not_lost();
     test_unsanctioned_divergence_still_blocks_autosave_recapture();
     test_recapture_pico_half_confirmed_suppressed_while_swap_pending();
     test_apply_autosave_targets_incoming_slot_via_real_override();

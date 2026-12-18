@@ -578,20 +578,23 @@ bool kiln_cfg_store_pico_half_recapture_pending(void);
  * callers should check and log the result rather than discard it. */
 bool kiln_cfg_store_recapture_pico_half_confirmed(char *reason_out, size_t reason_cap);
 
-/* KCFG-STALE (2026-12-18): call after the ESP ITSELF committed a Pico config
- * change through a sanctioned path AND read it back (safety_cfg_write.c's
- * apply_pairs seam, the CT sweep's landed-confirms). Marks the active slot's
- * Pico half as owed a recapture from the live cache that bypasses the
- * standing-divergence gate (the slot is stale BECAUSE of this write, incl.
- * Pico-derived side effects such as i_present_a from i_normal_a). Records
- * only: no write happens here. safety_poll_task's recapture service performs
- * it on bx_flash_worker. No active slot: no-op. Never call for an
- * unconfirmed/failed commit. Divergences not caused by an ESP commit never
- * go through this and still latch the warning and block autosave. */
-void kiln_cfg_store_refresh_active_pico_half(void);
+/* KCFG-STALE (2026-12-18): call after the ESP ITSELF committed Pico params through an OPERATOR-INTENT path
+ * and the commit was confirmed by read-back AND persisted (never for the automatic ceiling reconcile, the
+ * swap, bench_preset, or a RAM-only apply). `ids` are the committed param ids; the Pico-derived dependents
+ * (i_present_a from i_normal_a, ct_topology / i_normal_a from the CT maps) are added here, and the live
+ * value of each is recorded. The service below later merges ONLY those ids into the ACTIVE slot's Pico
+ * half, and only if each live value is still the one recorded -- so a refresh can never absorb or clear a
+ * divergence on an id it did not commit. Records only (no write). No active slot, or n == 0: no-op. More
+ * than 24 distinct ids: dropped (logged). The pending refresh is RAM only (lost on reboot). */
+void kiln_cfg_store_refresh_active_pico_half(const uint16_t *ids, size_t n);
 
-/* True while a refresh requested above has not yet been performed. */
+/* True while a refresh recorded above has not yet been performed or dropped. */
 bool kiln_cfg_store_pico_half_refresh_owed(void);
+
+/* Performs the pending refresh (one NVS/file save: flash-worker context only). Compare-and-clears, so a commit
+ * recorded while it ran stays pending. Pending (kept) on swap-pending or save failure; dropped with a WARN when
+ * the active slot changed or a recorded value changed. Returns false only on a failed save. */
+bool kiln_cfg_store_service_pico_half_refresh(char *reason_out, size_t reason_cap);
 
 /* docs/audits/kiln_profiles_feature_review_2026-09-15.md Defect 1: during a
  * kiln swap (kiln_cfg_swap.c), the ESP half of the INCOMING package is

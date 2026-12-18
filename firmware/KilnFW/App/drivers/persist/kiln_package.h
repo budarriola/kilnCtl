@@ -132,6 +132,16 @@ kiln_pkg_pico_source_t kiln_pkg_pico_source_default(void);
  * pointers must not be NULL. */
 bool kiln_package_capture_pico_half(const kiln_pkg_pico_source_t *source, kiln_pkg_safety_t *out);
 
+/* KCFG-STALE: the live (flags, value bits) of ONE param via `source`, encoded exactly as capture does.
+ * False if the id is not in the table. */
+bool kiln_package_live_param_bits(const kiln_pkg_pico_source_t *source, uint16_t param_id, uint8_t *out_flags,
+                                  uint32_t *out_bits);
+
+/* KCFG-STALE: overwrite ONLY the entries of `pico` named in ids[0..n_ids) with their live value from `source`;
+ * every other entry is left exactly as it was. Ids absent from `pico` are skipped. Returns how many were merged. */
+size_t kiln_package_merge_pico_ids(const kiln_pkg_pico_source_t *source, kiln_pkg_safety_t *pico,
+                                   const uint16_t *ids, size_t n_ids);
+
 /* Current package format identity (section 3.1.1/5.1's `pkg_schema`).
  * Versioned independently of KILN_CFG_STORE_VERICATION and ZONES_CFG_VERSION
  * -- this is the identity of the PACKAGE CONTENTS this module knows how to

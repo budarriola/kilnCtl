@@ -35,6 +35,7 @@
 #include "settings.h"
 #include "uart_task_ids.h"
 #include "kiln_cfg_store.h"
+#include "backup_restore_state.h" /* backup_import_restore_in_flight() -- KCFG-STALE */
 #include "config_divergence.h" /* CONFIG_DIVERGENCE_REASON_MAX */
 #include "safety_ceiling_sync.h"
 
@@ -375,11 +376,9 @@ static void safety_poll_pico_half_recapture_job(void *arg)
     char reason[CONFIG_DIVERGENCE_REASON_MAX];
     reason[0] = '\0';
     if (kiln_cfg_store_pico_half_refresh_owed()) {
-        /* KCFG-STALE: an ESP-sanctioned commit landed; recapture without the divergence gate. */
-        if (!kiln_cfg_store_recapture_pico_half_confirmed_for_dispatcher(NULL, reason, sizeof(reason))) {
-            ESP_LOGW("safety_poll", "Pico-half refresh after sanctioned commit failed: %s",
-                     reason[0] ? reason : "(no reason given)");
-        }
+        /* KCFG-STALE: selective merge of the ids an operator-intent commit changed. While a refresh is pending
+         * this job never runs the whole-table autosave (it would be a second, un-selective recapture). */
+        (void)kiln_cfg_store_service_pico_half_refresh(reason, sizeof(reason));
         return;
     }
     if (!kiln_cfg_store_autosave_from_live_for_dispatcher(NULL, reason, sizeof(reason))) {
@@ -406,7 +405,10 @@ static void safety_poll_service_pico_half_recapture(void)
      * was deferred BECAUSE of a divergence, once that divergence is gone.
      * KCFG-STALE: except a refresh owed by an ESP-sanctioned commit, which
      * is the very thing that caused the divergence and bypasses that gate. */
-    const bool refresh_owed = kiln_cfg_store_pico_half_refresh_owed();
+    const bool refresh_owed = kiln_cfg_store_pico_half_refresh_owed() && !backup_import_restore_in_flight();
+    if (kiln_cfg_store_pico_half_refresh_owed() && !refresh_owed) {
+        return; /* restore in flight: keep the refresh pending, do not run the autosave path either */
+    }
     if (!refresh_owed && safety_ceiling_sync_is_standing_diverged(NULL, 0)) {
         return;
     }
