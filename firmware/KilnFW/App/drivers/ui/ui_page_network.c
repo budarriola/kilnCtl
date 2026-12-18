@@ -14,6 +14,7 @@
 #include "ui_confirm.h"
 #include "ui_lcd_lock.h"
 #include "ui_theme.h"
+#include "ui_label_util.h"
 #include "ui_topbar.h"
 #include "ui_worker.h"
 #include "wifi_prov.h"
@@ -493,7 +494,7 @@ static void refresh_cb(lv_timer_t *timer)
      * always shown in STA mode (not just once connected) now, since it is
      * the only way to reach Scan/Saved/Connect at all any more. */
     lv_obj_remove_flag(s_manage_btn, LV_OBJ_FLAG_HIDDEN);
-    lv_label_set_text(s_manage_btn_label, "Manage networks");
+    ui_label_set_text_if_changed(s_manage_btn_label, "Manage networks");
 
     if (sta_connected) {
         int8_t rssi = wifi_prov_get_sta_rssi();
@@ -508,7 +509,7 @@ static void refresh_cb(lv_timer_t *timer)
             snprintf(dashboard_url, sizeof(dashboard_url), "http://kilnctl.local");
         }
         update_qr_if_changed(s_dashboard_qr, s_dashboard_qr_last, sizeof(s_dashboard_qr_last), dashboard_url);
-        lv_label_set_text(s_dashboard_qr_caption, dashboard_url);
+        ui_label_set_text_if_changed(s_dashboard_qr_caption, dashboard_url);
     } else if (mode == WIFI_PROV_MODE_AP) {
         uint8_t clients = wifi_prov_get_ap_client_count();
         snprintf(detail_buf, sizeof(detail_buf), "Clients: %u", (unsigned)clients);
@@ -538,24 +539,24 @@ static void refresh_cb(lv_timer_t *timer)
     } else {
         snprintf(combined_buf, sizeof(combined_buf), "%.*s", (int)sizeof(status_buf) - 1, status_buf);
     }
-    lv_label_set_text(s_status_label, combined_buf);
+    ui_label_set_text_if_changed(s_status_label, combined_buf);
 
     if (ap_active) {
         const char *ap_ssid = wifi_prov_get_ap_ssid();
         const char *ap_password = wifi_prov_get_ap_password();
-        lv_label_set_text(s_ap_ssid_label, ap_ssid);
+        ui_label_set_text_if_changed(s_ap_ssid_label, ap_ssid);
         /* L6: the AP password (and the QR code, which encodes it) is shown
          * only to an admin session (or with LCD auth off). */
         bool show_secret = ui_lcd_lock_has_role(LCD_PIN_ROLE_ADMIN);
         if (!show_secret) {
-            lv_label_set_text(s_ap_password_label, ap_password[0] ? "******** (admin)" : "(open network)");
+            ui_label_set_text_if_changed(s_ap_password_label, ap_password[0] ? "******** (admin)" : "(open network)");
             lv_obj_add_flag(s_ap_qr, LV_OBJ_FLAG_HIDDEN);
             ui_page_network_secret_wipe(s_ap_qr_uri, sizeof(s_ap_qr_uri), s_ap_qr_last, sizeof(s_ap_qr_last));
             lv_qrcode_update(s_ap_qr, UI_PAGE_NETWORK_AP_QR_BLANK, sizeof(UI_PAGE_NETWORK_AP_QR_BLANK) - 1);
             return;
         }
         lv_obj_remove_flag(s_ap_qr, LV_OBJ_FLAG_HIDDEN);
-        lv_label_set_text(s_ap_password_label, ap_password[0] ? ap_password : "(open network)");
+        ui_label_set_text_if_changed(s_ap_password_label, ap_password[0] ? ap_password : "(open network)");
 
         build_wifi_qr_uri(s_ap_qr_uri, sizeof(s_ap_qr_uri), ap_ssid, ap_password);
         update_qr_if_changed(s_ap_qr, s_ap_qr_last, sizeof(s_ap_qr_last), s_ap_qr_uri);

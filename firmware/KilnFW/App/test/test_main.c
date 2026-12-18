@@ -132,6 +132,7 @@ void run_test_ui_e8_lcd_regressions(void);
 void run_test_ui_page_profile_picker_format(void);
 void run_test_max31856_codec(void);
 void run_test_panel_codec(void);
+void run_test_ui_lcd_redraw(void);
 void run_test_st7796_panel(void);
 void run_test_panel_detect(void);
 void run_test_owner_slot_pool(void);
@@ -296,6 +297,7 @@ int main(void)
     run_test_ui_page_profile_picker_format();
     run_test_max31856_codec();
     run_test_panel_codec();
+    run_test_ui_lcd_redraw();
     run_test_st7796_panel();
     run_test_panel_detect();
     run_test_owner_slot_pool();

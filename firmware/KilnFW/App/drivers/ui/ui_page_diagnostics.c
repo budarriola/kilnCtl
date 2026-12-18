@@ -32,6 +32,7 @@
 #include "kiln_ui.h"
 #include "ui_lcd_lock.h"
 #include "ui_theme.h"
+#include "ui_label_util.h"
 #include "ui_topbar.h"
 
 // TODO.md "Diagnostics / System info page" -- "One place to look before
@@ -769,7 +770,7 @@ static void refresh_cb(lv_timer_t *timer)
 
     /* Uptime -- Firmware page's one live value. */
     format_uptime(buf, sizeof(buf));
-    lv_label_set_text(s_uptime_label, buf);
+    ui_label_set_text_if_changed(s_uptime_label, buf);
 
     /* Internal RAM page -- the resource that actually matters on this
      * board (see this file's header comment). */
@@ -779,10 +780,10 @@ static void refresh_cb(lv_timer_t *timer)
     size_t int_total = heap_caps_get_total_size(MALLOC_CAP_INTERNAL);
 
     snprintf(buf, sizeof(buf), "%lu B", (unsigned long)int_free);
-    lv_label_set_text(s_int_free_label, buf);
+    ui_label_set_text_if_changed(s_int_free_label, buf);
 
     snprintf(buf, sizeof(buf), "%lu B", (unsigned long)int_largest);
-    lv_label_set_text(s_int_largest_label, buf);
+    ui_label_set_text_if_changed(s_int_largest_label, buf);
     /* 8192 = LVGL's own task stack size (lvgl_port.c's xTaskCreate call for
      * the LVGL task) -- the number a fragmented-but-large-looking total free
      * heap can hide behind. Red below that line, same accent this page uses
@@ -794,21 +795,21 @@ static void refresh_cb(lv_timer_t *timer)
     }
 
     snprintf(buf, sizeof(buf), "%lu B", (unsigned long)int_min);
-    lv_label_set_text(s_int_min_label, buf);
+    ui_label_set_text_if_changed(s_int_min_label, buf);
 
     snprintf(buf, sizeof(buf), "%lu B", (unsigned long)int_total);
-    lv_label_set_text(s_int_total_label, buf);
+    ui_label_set_text_if_changed(s_int_total_label, buf);
 
     size_t dma_free = heap_caps_get_free_size(MALLOC_CAP_DMA);
     size_t dma_largest = heap_caps_get_largest_free_block(MALLOC_CAP_DMA);
     size_t dma_min = heap_caps_get_minimum_free_size(MALLOC_CAP_DMA);
 
     snprintf(buf, sizeof(buf), "%lu B", (unsigned long)dma_free);
-    lv_label_set_text(s_dma_free_label, buf);
+    ui_label_set_text_if_changed(s_dma_free_label, buf);
     snprintf(buf, sizeof(buf), "%lu B", (unsigned long)dma_largest);
-    lv_label_set_text(s_dma_largest_label, buf);
+    ui_label_set_text_if_changed(s_dma_largest_label, buf);
     snprintf(buf, sizeof(buf), "%lu B", (unsigned long)dma_min);
-    lv_label_set_text(s_dma_min_label, buf);
+    ui_label_set_text_if_changed(s_dma_min_label, buf);
 
     /* PSRAM & storage page. MALLOC_CAP_SPIRAM is 0 free on a board with no
      * PSRAM populated/enabled rather than an error -- heap_caps_get_free_
@@ -824,13 +825,13 @@ static void refresh_cb(lv_timer_t *timer)
     size_t psram_total = heap_caps_get_total_size(MALLOC_CAP_SPIRAM);
 
     snprintf(buf, sizeof(buf), "%lu KB", (unsigned long)(psram_free / 1024));
-    lv_label_set_text(s_psram_free_label, buf);
+    ui_label_set_text_if_changed(s_psram_free_label, buf);
     snprintf(buf, sizeof(buf), "%lu KB", (unsigned long)(psram_largest / 1024));
-    lv_label_set_text(s_psram_largest_label, buf);
+    ui_label_set_text_if_changed(s_psram_largest_label, buf);
     snprintf(buf, sizeof(buf), "%lu KB", (unsigned long)(psram_min / 1024));
-    lv_label_set_text(s_psram_min_label, buf);
+    ui_label_set_text_if_changed(s_psram_min_label, buf);
     snprintf(buf, sizeof(buf), "%lu KB", (unsigned long)(psram_total / 1024));
-    lv_label_set_text(s_psram_total_label, buf);
+    ui_label_set_text_if_changed(s_psram_total_label, buf);
 
     board_temps_t bt;
     board_temps_get_live(&bt);
@@ -846,7 +847,7 @@ static void refresh_cb(lv_timer_t *timer)
         snprintf(buf, sizeof(buf), "n/a");
         lv_obj_set_style_text_color(s_esp32_temp_label, UI_THEME_COLOR_TEXT_SECONDARY, 0);
     }
-    lv_label_set_text(s_esp32_temp_label, buf);
+    ui_label_set_text_if_changed(s_esp32_temp_label, buf);
 
     /* ---- Safety Processor (folded from ui_page_safety.c) ---------------- */
     /* ROADMAP.md "Safety TC display audit, 2026-09-05": show this reading as
@@ -861,11 +862,11 @@ static void refresh_cb(lv_timer_t *timer)
         snprintf(buf, sizeof(buf), "Safety temp: %.1f %s",
                  (double)unit_pref_convert(ds.safety_temp_c, ds.temp_unit, UNIT_PREF_KIND_ABSOLUTE),
                  unit_pref_suffix(ds.temp_unit));
-        lv_label_set_text(s_safety_temp_label, buf);
+        ui_label_set_text_if_changed(s_safety_temp_label, buf);
     } else if (ds.safety_temp_valid) {
-        lv_label_set_text(s_safety_temp_label, "Safety temp: (confirmed borrowed from a zone probe)");
+        ui_label_set_text_if_changed(s_safety_temp_label, "Safety temp: (confirmed borrowed from a zone probe)");
     } else {
-        lv_label_set_text(s_safety_temp_label, "Safety temp: ---");
+        ui_label_set_text_if_changed(s_safety_temp_label, "Safety temp: ---");
     }
     /* TODO.md:107 -- "commissioned yes/no", read the same way
      * safety_link.h's own peer_build_known/config_crc comment documents:
@@ -875,11 +876,11 @@ static void refresh_cb(lv_timer_t *timer)
      * stale/zero value as real" rule every other safety_build_* consumer on
      * this page already follows. */
     if (!ds.safety_build_known) {
-        lv_label_set_text(s_commissioned_label, "Commissioned: unknown (no build reply yet)");
+        ui_label_set_text_if_changed(s_commissioned_label, "Commissioned: unknown (no build reply yet)");
     } else if (ds.safety_config_crc != 0u) {
-        lv_label_set_text(s_commissioned_label, "Commissioned: Yes");
+        ui_label_set_text_if_changed(s_commissioned_label, "Commissioned: Yes");
     } else {
-        lv_label_set_text(s_commissioned_label, "Commissioned: No (running defaults)");
+        ui_label_set_text_if_changed(s_commissioned_label, "Commissioned: No (running defaults)");
     }
     /* CT_COMMISSIONING_PLAN.md step 4 -- real-amps display. Appended to the
      * existing Power row (no new row -- ui_page_diagnostics.c's own budget
@@ -923,7 +924,7 @@ static void refresh_cb(lv_timer_t *timer)
         }
         strncat(power_buf, amps_tail, sizeof(power_buf) - strlen(power_buf) - 1);
     }
-    lv_label_set_text(s_safety_power_label, power_buf);
+    ui_label_set_text_if_changed(s_safety_power_label, power_buf);
     /* 2026-09-04 consolidation: shortened to a compact "ESP99/Pico99" form
      * (no spaces around the slash, no "is older" clause -- the remedy is
      * always "update ESP" regardless of which side is older, so naming the
@@ -937,18 +938,18 @@ static void refresh_cb(lv_timer_t *timer)
      * reports, not a re-derivation of it from link_version_known, which only
      * ever latches true/sticky and would show UP forever after one frame. */
     if (!ds.safety_ready) {
-        lv_label_set_text(s_link_version_label, "Link: DOWN");
+        ui_label_set_text_if_changed(s_link_version_label, "Link: DOWN");
     } else if (!ds.link_version_known) {
-        lv_label_set_text(s_link_version_label, "Link: UP (version unknown)");
+        ui_label_set_text_if_changed(s_link_version_label, "Link: UP (version unknown)");
     } else if (ds.link_version_compatible) {
         snprintf(buf, sizeof(buf), "Link: UP -- ESP%u/Pico%u (OK)",
                  (unsigned)ds.self_protocol_version, (unsigned)ds.peer_protocol_version);
-        lv_label_set_text(s_link_version_label, buf);
+        ui_label_set_text_if_changed(s_link_version_label, buf);
     } else {
         char vbuf[80];
         snprintf(vbuf, sizeof(vbuf), "Link: UP -- ESP%u/Pico%u INCOMPATIBLE, update ESP",
                  (unsigned)ds.self_protocol_version, (unsigned)ds.peer_protocol_version);
-        lv_label_set_text(s_link_version_label, vbuf);
+        ui_label_set_text_if_changed(s_link_version_label, vbuf);
     }
     /* 2026-09-04 consolidation: drops the "last <reason>, <age>s ago" tail
      * the standalone Safety Processor page used to append to every state
@@ -973,7 +974,7 @@ static void refresh_cb(lv_timer_t *timer)
         default: snprintf(trip_buf, sizeof(trip_buf), "State: unrecognised"); break;
         }
     }
-    lv_label_set_text(s_trip_label, trip_buf);
+    ui_label_set_text_if_changed(s_trip_label, trip_buf);
 
     /* ---- Trip Detail (new, 2026-08-27) -----------------------------------
      * Shows the LATCHED trip's cause/remedy/source, not the live diag state
@@ -985,11 +986,11 @@ static void refresh_cb(lv_timer_t *timer)
      * currently tripped; the State row on the Safety & Board Health page is
      * the live truth for that. */
     if (!ds.trip_event_ever_received) {
-        lv_label_set_text(s_td_reason_label, "Reason: no trip recorded");
-        lv_label_set_text(s_td_cause_label, "Detected: --");
-        lv_label_set_text(s_td_remedy_label, "To clear: --");
-        lv_label_set_text(s_td_source_label, "Fault source: --");
-        lv_label_set_text(s_td_latch_label, ""); /* N5 fix: no claim of a latch with no trip on record */
+        ui_label_set_text_if_changed(s_td_reason_label, "Reason: no trip recorded");
+        ui_label_set_text_if_changed(s_td_cause_label, "Detected: --");
+        ui_label_set_text_if_changed(s_td_remedy_label, "To clear: --");
+        ui_label_set_text_if_changed(s_td_source_label, "Fault source: --");
+        ui_label_set_text_if_changed(s_td_latch_label, ""); /* N5 fix: no claim of a latch with no trip on record */
     } else {
         /* Worst case measured against lv_font_montserrat_14.c's adv_w table
          * (P2 fix, 2026-09-04): longest safety_trip_words_short() string
@@ -1001,7 +1002,7 @@ static void refresh_cb(lv_timer_t *timer)
         format_trip_age(ds.trip_event_age_ms, age_buf, sizeof(age_buf));
         char td_buf[96];
         snprintf(td_buf, sizeof(td_buf), "Reason: %s (%s)", safety_trip_words_short(ds.trip_reason), age_buf);
-        lv_label_set_text(s_td_reason_label, td_buf);
+        ui_label_set_text_if_changed(s_td_reason_label, td_buf);
 
         /* 2026-08-28: numbered cause (safety_trip_words_cause_numbered()) --
          * inner buffer is 320, not 200: the S3/S9 sentence prose is ~130
@@ -1021,7 +1022,7 @@ static void refresh_cb(lv_timer_t *timer)
                                                    ds.trip_deciding_threshold,
                                                    ds.trip_current_a, ds.trip_context_age_100ms,
                                                    td_cause_num_buf, sizeof(td_cause_num_buf)));
-        lv_label_set_text(s_td_cause_label, td_cause_buf);
+        ui_label_set_text_if_changed(s_td_cause_label, td_cause_buf);
 
         /* 160, not 144: 9abc5c4e's new case-15 (S16) remedy sentence in
          * safety_trip_words.h is 149 bytes, the longest of either table
@@ -1058,7 +1059,7 @@ static void refresh_cb(lv_timer_t *timer)
             snprintf(td_remedy_buf, sizeof(td_remedy_buf), "To clear: %s",
                      safety_trip_words_remedy(ds.trip_reason));
         }
-        lv_label_set_text(s_td_remedy_label, td_remedy_buf);
+        ui_label_set_text_if_changed(s_td_remedy_label, td_remedy_buf);
 
         /* S6a only -- every other guard's cause IS the reason text above;
          * safety_link.h's trip_fault_sources field comment explains why only
@@ -1090,9 +1091,9 @@ static void refresh_cb(lv_timer_t *timer)
                          "Fault source (at trip): not captured -- the source cleared before "
                          "the trip was reported");
             }
-            lv_label_set_text(s_td_source_label, td_src_buf);
+            ui_label_set_text_if_changed(s_td_source_label, td_src_buf);
         } else {
-            lv_label_set_text(s_td_source_label, "Fault source: n/a for this guard");
+            ui_label_set_text_if_changed(s_td_source_label, "Fault source: n/a for this guard");
         }
 
         /* 2026-08-28 audit fix (N5): this used to be set OUTSIDE this
@@ -1100,7 +1101,7 @@ static void refresh_cb(lv_timer_t *timer)
          * above -- claiming a latched trip on a board that has never
          * reported one this boot. Only meaningful once a trip is actually
          * on record. */
-        lv_label_set_text(s_td_latch_label,
+        ui_label_set_text_if_changed(s_td_latch_label,
                            "LATCHED: a new firing will not clear it. Only Clear Trip does, "
                            "once the cause is gone.");
     }
@@ -1122,7 +1123,7 @@ static void refresh_cb(lv_timer_t *timer)
             snprintf(buf, sizeof(buf), "n/a");
             lv_obj_set_style_text_color(s_bh_cj_label[ch], UI_THEME_COLOR_TEXT_SECONDARY, 0);
         }
-        lv_label_set_text(s_bh_cj_label[ch], buf);
+        ui_label_set_text_if_changed(s_bh_cj_label[ch], buf);
     }
 
     /* ---- Thermocouple Faults (folded from ui_page_thermo_faults.c) -----
@@ -1185,7 +1186,7 @@ static void refresh_cb(lv_timer_t *timer)
             }
         }
         bool faulted = (fs != 0) || readings[i].spi_failed;
-        lv_label_set_text(s_tf_fault_label[ch], fault_buf);
+        ui_label_set_text_if_changed(s_tf_fault_label[ch], fault_buf);
         lv_obj_set_style_text_color(s_tf_fault_label[ch],
                                      faulted ? UI_THEME_ACCENT_5 : UI_THEME_COLOR_TEXT_PRIMARY, 0);
 
@@ -1215,15 +1216,15 @@ static void refresh_cb(lv_timer_t *timer)
             snprintf(status_buf, sizeof(status_buf), "FAULT pin: %s  SPI: ok",
                      readings[i].fault_pin_asserted ? "yes" : "no");
         }
-        lv_label_set_text(s_tf_status_label[ch], status_buf);
+        ui_label_set_text_if_changed(s_tf_status_label[ch], status_buf);
         lv_obj_set_style_text_color(s_tf_status_label[ch],
                                      readings[i].spi_failed ? UI_THEME_ACCENT_5 : UI_THEME_COLOR_TEXT_SECONDARY, 0);
     }
     for (uint8_t ch = 0; ch < MAX31856_CHANNEL_COUNT; ch++) {
         if (!seen[ch]) {
-            lv_label_set_text(s_tf_fault_label[ch], "no data");
+            ui_label_set_text_if_changed(s_tf_fault_label[ch], "no data");
             lv_obj_set_style_text_color(s_tf_fault_label[ch], UI_THEME_COLOR_TEXT_SECONDARY, 0);
-            lv_label_set_text(s_tf_status_label[ch], "channel not initialized");
+            ui_label_set_text_if_changed(s_tf_status_label[ch], "channel not initialized");
             lv_obj_set_style_text_color(s_tf_status_label[ch], UI_THEME_COLOR_TEXT_SECONDARY, 0);
         }
     }
@@ -1256,7 +1257,7 @@ static void refresh_cb(lv_timer_t *timer)
              * null. */
             snprintf(rl_buf, sizeof(rl_buf), "%c  %lu cyc  --", rl_type_letter, (unsigned long)rl_b.cycles);
         }
-        lv_label_set_text(s_rl_value_label[r], rl_buf);
+        ui_label_set_text_if_changed(s_rl_value_label[r], rl_buf);
         lv_obj_set_style_text_color(s_rl_value_label[r],
                                      rl_b.tier == RELAY_BUDGET_TIER_ERROR ? UI_THEME_ACCENT_5 :
                                      rl_b.tier == RELAY_BUDGET_TIER_WARN  ? UI_THEME_ACCENT_1 :
@@ -1282,7 +1283,7 @@ static void refresh_cb(lv_timer_t *timer)
     int64_t cr_now = (int64_t)hal_time_now_us();
     if (s_cr_ack_deadline_us != 0 && cr_now >= s_cr_ack_deadline_us) {
         s_cr_ack_deadline_us = 0;
-        lv_label_set_text(s_cr_ack_label, "Acknowledge");
+        ui_label_set_text_if_changed(s_cr_ack_label, "Acknowledge");
     }
     bool cr_unacked = crash_report_has_unacknowledged();
     if (s_page_index == UI_PAGE_DIAGNOSTICS_PAGE_CRASH_REPORT) {
@@ -1300,7 +1301,7 @@ static void refresh_cb(lv_timer_t *timer)
                      "manual relay-ON",
                      cr_rec.exc_cause_str, cr_rec.exc_task, cr_rec.reset_reason);
         }
-        lv_label_set_text(s_cr_summary_label, cr_buf);
+        ui_label_set_text_if_changed(s_cr_summary_label, cr_buf);
         lv_obj_set_style_text_color(s_cr_summary_label,
                                      cr_unacked ? UI_THEME_ACCENT_5 : UI_THEME_COLOR_TEXT_SECONDARY, 0);
     }
@@ -1326,7 +1327,7 @@ static void refresh_cb(lv_timer_t *timer)
             }
             bo += (size_t)w;
         }
-        lv_label_set_text(s_cr_resets_label, bh_buf);
+        ui_label_set_text_if_changed(s_cr_resets_label, bh_buf);
     }
     /* LOW-5 fix: hide the WHOLE row (name label + button) as a unit once
      * there's no unacknowledged record any more, not just the button --
@@ -1346,7 +1347,7 @@ static void refresh_cb(lv_timer_t *timer)
         lv_obj_add_flag(s_cr_ack_btn, LV_OBJ_FLAG_HIDDEN);
         if (s_cr_ack_deadline_us != 0) {
             s_cr_ack_deadline_us = 0;
-            lv_label_set_text(s_cr_ack_label, "Acknowledge");
+            ui_label_set_text_if_changed(s_cr_ack_label, "Acknowledge");
         }
     }
 }

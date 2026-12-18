@@ -14,6 +14,7 @@
 #include "ui_lcd_lock.h"
 #include "ui_page_profile_picker_format.h"
 #include "ui_theme.h"
+#include "ui_label_util.h"
 #include "ui_topbar.h"
 #include "ui_worker.h"
 #include "wifi_prov.h"
@@ -638,7 +639,7 @@ static void update_pager(void)
     uint8_t pages = ui_page_profile_picker_format_page_count((uint8_t)count, UI_PAGE_NETWORK_MANAGE_ROWS_PER_PAGE);
     char buf[16];
     snprintf(buf, sizeof(buf), "%u / %u", (unsigned)page + 1u, (unsigned)pages);
-    lv_label_set_text(s_pager_label, buf);
+    ui_label_set_text_if_changed(s_pager_label, buf);
     if (page == 0) lv_obj_add_state(s_pager_prev_btn, LV_STATE_DISABLED);
     else lv_obj_remove_state(s_pager_prev_btn, LV_STATE_DISABLED);
     if ((uint8_t)(page + 1u) >= pages) lv_obj_add_state(s_pager_next_btn, LV_STATE_DISABLED);

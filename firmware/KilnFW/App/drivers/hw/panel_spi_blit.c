@@ -197,11 +197,7 @@ esp_err_t ILI9488_blit_data(ILI9488Class *disp, const uint8_t *data, size_t len)
              * widening), just a mandatory byte swap -- one loop, not a
              * memcpy, but still the cheap bpp==2 path relative to the
              * RGB666 widening in the `else` branch below. */
-            for (size_t i = 0; i < n; ++i) {
-                const uint8_t *src = &data[(sent + i) * 2];
-                disp->scratch[i * 2] = src[1];
-                disp->scratch[i * 2 + 1] = src[0];
-            }
+            panel_codec_swap16_buf(disp->scratch, &data[sent * 2], n);
         } else {
             for (size_t i = 0; i < n; ++i) {
                 const uint8_t *src = &data[(sent + i) * 2];
@@ -383,11 +379,7 @@ esp_err_t ILI9488_blit_data_async(ILI9488Class *disp, const uint8_t *data, size_
         } else if (bpp == 2) {
             /* Same 2026-09-04 byte-swap fix as ILI9488_blit_data()'s sync
              * path above -- was a straight memcpy(), wrong wire order. */
-            for (size_t i = 0; i < n; ++i) {
-                const uint8_t *src = &data[(sent + i) * 2];
-                disp->scratch[i * 2] = src[1];
-                disp->scratch[i * 2 + 1] = src[0];
-            }
+            panel_codec_swap16_buf(disp->scratch, &data[sent * 2], n);
             tx_ptr = disp->scratch;
         } else {
             for (size_t i = 0; i < n; ++i) {

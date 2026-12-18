@@ -1,6 +1,8 @@
 // panel_codec.c -- see panel_codec.h for what this is and why it exists.
 #include "panel_codec.h"
 
+#include <string.h>
+
 void panel_codec_rgb565_to_rgb666(uint16_t color, uint8_t out[3])
 {
     uint8_t r5 = (uint8_t)((color >> 11) & 0x1F);
@@ -106,4 +108,22 @@ bool panel_codec_blit_overruns(uint32_t pixels, uint32_t pixels_total, uint32_t 
     if (pixels_done >= pixels_total) return pixels > 0;
     uint32_t remaining = pixels_total - pixels_done;
     return pixels > remaining;
+}
+
+void panel_codec_swap16_buf(uint8_t *dst, const uint8_t *src, size_t n_pixels)
+{
+    /* Two pixels per iteration as one 32-bit word. memcpy in/out keeps it
+     * alignment-safe; the lane mask swap exchanges the two bytes of each
+     * 16-bit lane identically on any host endianness. */
+    size_t i = 0;
+    for (; i + 2 <= n_pixels; i += 2) {
+        uint32_t w;
+        memcpy(&w, &src[i * 2], 4);
+        w = ((w & 0x00FF00FFu) << 8) | ((w >> 8) & 0x00FF00FFu);
+        memcpy(&dst[i * 2], &w, 4);
+    }
+    if (i < n_pixels) {
+        dst[i * 2] = src[i * 2 + 1];
+        dst[i * 2 + 1] = src[i * 2];
+    }
 }

@@ -53,11 +53,11 @@ void run_test_ui_e8_lcd_regressions(void)
         if (h) {
             TEST_CHECK(strstr(h, "bool bar_running = (st->state == PROFILE_EXEC_RUNNING || st->state == PROFILE_EXEC_PAUSED ||") != NULL,
                        "the progress bar is keyed on the executor state (RUNNING/PAUSED/...)");
-            const char *f = strstr(h, "if (st->state == PROFILE_EXEC_RUNNING || st->state == PROFILE_EXEC_PAUSED) {\n        lv_label_set_text(s_ui_home_fire_btn_label, \"Stop\")");
-            if (!f) f = strstr(h, "if (st->state == PROFILE_EXEC_RUNNING || st->state == PROFILE_EXEC_PAUSED) {\r\n        lv_label_set_text(s_ui_home_fire_btn_label, \"Stop\")");
+            const char *f = strstr(h, "if (st->state == PROFILE_EXEC_RUNNING || st->state == PROFILE_EXEC_PAUSED) {\n        ui_label_set_text_if_changed(s_ui_home_fire_btn_label, \"Stop\")");
+            if (!f) f = strstr(h, "if (st->state == PROFILE_EXEC_RUNNING || st->state == PROFILE_EXEC_PAUSED) {\r\n        ui_label_set_text_if_changed(s_ui_home_fire_btn_label, \"Stop\")");
             TEST_CHECK(f != NULL, "RUNNING/PAUSED shows Stop (a bring-up run can be stopped from the LCD)");
-            TEST_CHECK(strstr(h, "if (st->state == PROFILE_EXEC_RUNNING) {\n        lv_label_set_text(s_ui_home_pause_btn_label, \"Pause\")") != NULL ||
-                           strstr(h, "if (st->state == PROFILE_EXEC_RUNNING) {\r\n        lv_label_set_text(s_ui_home_pause_btn_label, \"Pause\")") != NULL,
+            TEST_CHECK(strstr(h, "if (st->state == PROFILE_EXEC_RUNNING) {\n        ui_label_set_text_if_changed(s_ui_home_pause_btn_label, \"Pause\")") != NULL ||
+                           strstr(h, "if (st->state == PROFILE_EXEC_RUNNING) {\r\n        ui_label_set_text_if_changed(s_ui_home_pause_btn_label, \"Pause\")") != NULL,
                        "RUNNING shows Pause");
             TEST_CHECK(strstr(h, "autotune") == NULL && strstr(h, "AUTOTUNE") == NULL && strstr(h, "Autotune") == NULL,
                        "no autotune token anywhere in the Home refresh: the bring-up state comes from the executor like a firing");

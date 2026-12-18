@@ -209,6 +209,7 @@ try {
         (Join-Path $testDir "test_ui_page_profile_picker_format.c"),
         (Join-Path $testDir "test_max31856_codec.c"),
         (Join-Path $testDir "test_panel_codec.c"),
+        (Join-Path $testDir "test_ui_lcd_redraw.c"),
         (Join-Path $testDir "test_st7796_panel.c"),
         (Join-Path $testDir "test_panel_detect.c"),
         (Join-Path $testDir "test_owner_slot_pool.c"),

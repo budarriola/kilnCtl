@@ -51,6 +51,29 @@
  * actually used for the "cancel" ESP_LOGE, not a true button-press hook. */
 static bool s_ui_home_auth_reset_was_armed_live = false;
 
+static uint32_t s_chart_sig;
+static bool s_chart_sig_valid;
+
+void ui_home_chart_sig_reset(void)
+{
+    s_chart_sig_valid = false;
+}
+
+/* lv_chart_refresh() invalidates the whole chart (~22 ms flush on the
+ * ST7796); skip it when no point in either series changed. Axis-range
+ * changes invalidate on their own via lv_chart_set_axis_range(). */
+static void ui_home_chart_refresh_if_changed(void)
+{
+    uint32_t sig = ui_page_home_chart_signature(s_ui_home_chart_actual_pts, s_ui_home_chart_planned_pts,
+                                                UI_PAGE_HOME_CHART_POINTS);
+    if (s_chart_sig_valid && sig == s_chart_sig) {
+        return;
+    }
+    s_chart_sig = sig;
+    s_chart_sig_valid = true;
+    lv_chart_refresh(s_ui_home_chart);
+}
+
 void ui_home_refresh_cb(lv_timer_t *timer)
 {
     (void)timer;
@@ -118,7 +141,7 @@ void ui_home_refresh_cb(lv_timer_t *timer)
             snprintf(status_buf + used, sizeof(status_buf) - used, "  Kiln: (none)");
         }
     }
-    lv_label_set_text(s_ui_home_status_label, status_buf);
+    ui_label_set_text_if_changed(s_ui_home_status_label, status_buf);
 
     /* Same plain-C getters dashboard_http.c's GET /api/status and
      * GET /api/profile_exec handlers call -- TODO.md 10.1a's shared-backend
@@ -203,7 +226,7 @@ void ui_home_refresh_cb(lv_timer_t *timer)
                 snprintf(label_buf, sizeof(label_buf), "Elapsed %s -- %s left%s", elapsed_buf, remaining_buf,
                          remaining_is_estimate ? " (estimate)" : "");
             }
-            lv_label_set_text(s_ui_home_progress_label, label_buf);
+            ui_label_set_text_if_changed(s_ui_home_progress_label, label_buf);
         }
     }
 
@@ -255,14 +278,14 @@ void ui_home_refresh_cb(lv_timer_t *timer)
             char trip_buf[96];
             snprintf(trip_buf, sizeof(trip_buf), "SAFETY TRIP -- %s",
                      safety_trip_words_short(ds.diag_trip_reason));
-            lv_label_set_text(s_ui_home_trip_strip, trip_buf);
+            ui_label_set_text_if_changed(s_ui_home_trip_strip, trip_buf);
             lv_obj_remove_flag(s_ui_home_trip_strip, LV_OBJ_FLAG_HIDDEN);
         } else if (ct_leak_alarm_is_active()) {
             /* H9 CT alarm (owner decision 2026-10-04): CT current with every
              * relay commanded off. Ranked just below a live safety trip and
              * above everything informational. Short: 96-char strip, 480x320,
              * no scrolling; the channel and peak are on the web dashboard. */
-            lv_label_set_text(s_ui_home_trip_strip, "CT CURRENT WITH ALL RELAYS OFF -- see dashboard");
+            ui_label_set_text_if_changed(s_ui_home_trip_strip, "CT CURRENT WITH ALL RELAYS OFF -- see dashboard");
             lv_obj_remove_flag(s_ui_home_trip_strip, LV_OBJ_FLAG_HIDDEN);
         } else if (auth_reset_gesture_is_armed_and_live(auth_reset_gesture_singleton(),
                                                           (uint32_t)(hal_time_now_us() / 1000))) {
@@ -275,20 +298,20 @@ void ui_home_refresh_cb(lv_timer_t *timer)
              * time-boxed operator action in progress and deserves more
              * visibility than an informational config warning. Reused
              * verbatim -- same widget, same styling, no new LCD color. */
-            lv_label_set_text(s_ui_home_trip_strip, "AUTH RESET ARMED -- confirm within 30 s");
+            ui_label_set_text_if_changed(s_ui_home_trip_strip, "AUTH RESET ARMED -- confirm within 30 s");
             lv_obj_remove_flag(s_ui_home_trip_strip, LV_OBJ_FLAG_HIDDEN);
         } else if (web_auth_store_storage_reset_latched()) {
             /* FS-02: nvs auth data was lost on a board that was set up before;
              * auth is failed closed until an admin is set again. */
-            lv_label_set_text(s_ui_home_trip_strip, web_auth_store_storage_reset_banner_text());
+            ui_label_set_text_if_changed(s_ui_home_trip_strip, web_auth_store_storage_reset_banner_text());
             lv_obj_remove_flag(s_ui_home_trip_strip, LV_OBJ_FLAG_HIDDEN);
         } else if (web_auth_store_policy_lost()) {
             /* RV-04: login policy record lost; web is dashboards only and the LCD lock is on. */
-            lv_label_set_text(s_ui_home_trip_strip, web_auth_store_policy_lost_banner_text());
+            ui_label_set_text_if_changed(s_ui_home_trip_strip, web_auth_store_policy_lost_banner_text());
             lv_obj_remove_flag(s_ui_home_trip_strip, LV_OBJ_FLAG_HIDDEN);
         } else if (web_auth_store_lcd_pin_pending()) {
             /* F2-01: recovered board keeps the LCD lock on with no admin PIN. */
-            lv_label_set_text(s_ui_home_trip_strip, web_auth_store_lcd_pin_pending_banner_text());
+            ui_label_set_text_if_changed(s_ui_home_trip_strip, web_auth_store_lcd_pin_pending_banner_text());
             lv_obj_remove_flag(s_ui_home_trip_strip, LV_OBJ_FLAG_HIDDEN);
         } else {
             /* Config-load-fault quarantine: the board could not decode its
@@ -323,7 +346,7 @@ void ui_home_refresh_cb(lv_timer_t *timer)
                     size_t fl = strlen(fault_buf);
                     snprintf(fault_buf + fl, sizeof(fault_buf) - fl, " | +CFG SWAP FAULT");
                 }
-                lv_label_set_text(s_ui_home_trip_strip, fault_buf);
+                ui_label_set_text_if_changed(s_ui_home_trip_strip, fault_buf);
                 lv_obj_remove_flag(s_ui_home_trip_strip, LV_OBJ_FLAG_HIDDEN);
             } else if (kiln_cfg_swap_get_boot_fault_kind() != KILN_CFG_SWAP_BOOT_FAULT_NONE) {
                 /* M13 fix: an interrupted two-processor kiln-config swap
@@ -345,7 +368,7 @@ void ui_home_refresh_cb(lv_timer_t *timer)
                  * of its 200-byte reason lands on this stack (ds already
                  * carries one). */
                 kiln_cfg_swap_boot_fault_kind_t swap_kind = kiln_cfg_swap_get_boot_fault_kind();
-                lv_label_set_text(s_ui_home_trip_strip,
+                ui_label_set_text_if_changed(s_ui_home_trip_strip,
                                    swap_kind == KILN_CFG_SWAP_BOOT_FAULT_ACTIVE_ID_UNSAVED
                                        ? "KILN APPLIED -- active kiln not saved, retried at boot"
                                    : swap_kind == KILN_CFG_SWAP_BOOT_FAULT_ROLLBACK_ACTIVE_ID_UNSAVED
@@ -367,7 +390,7 @@ void ui_home_refresh_cb(lv_timer_t *timer)
                     snprintf(mfault_buf, sizeof(mfault_buf),
                              "CONFIG MIGRATION v%u->v%u NOT CONFIRMED SAVED -- re-save zones",
                              (unsigned)mfault.on_disk_version, (unsigned)mfault.fw_version);
-                    lv_label_set_text(s_ui_home_trip_strip, mfault_buf);
+                    ui_label_set_text_if_changed(s_ui_home_trip_strip, mfault_buf);
                     lv_obj_remove_flag(s_ui_home_trip_strip, LV_OBJ_FLAG_HIDDEN);
                 } else if (ds.cfg_fs_format_pending) {
                     /* cfg_fs ask-first format refusal (docs/CONFIG_FILESYSTEM.md):
@@ -379,7 +402,7 @@ void ui_home_refresh_cb(lv_timer_t *timer)
                      * dashboard/Settings page. Same strip, same 96-char/
                      * no-scroll constraint. Hides itself once the format
                      * completes (the flag clears). */
-                    lv_label_set_text(s_ui_home_trip_strip,
+                    ui_label_set_text_if_changed(s_ui_home_trip_strip,
                                        "SAVES REFUSED: CONFIG FS NEEDS FORMAT CONFIRM -- see web Settings");
                     lv_obj_remove_flag(s_ui_home_trip_strip, LV_OBJ_FLAG_HIDDEN);
                 } else {
@@ -430,7 +453,7 @@ void ui_home_refresh_cb(lv_timer_t *timer)
              * that hint applies (REVIEW_ZPRECFX6 LOW-B); the full text stays on web/readiness. */
             char notice_buf[CONFIG_DIVERGENCE_REASON_MAX + 32];
             config_divergence_lcd_notice(diverge_reason, notice_buf, sizeof(notice_buf));
-            lv_label_set_text(s_ui_home_lag_notice, notice_buf);
+            ui_label_set_text_if_changed(s_ui_home_lag_notice, notice_buf);
             lv_obj_remove_flag(s_ui_home_lag_notice, LV_OBJ_FLAG_HIDDEN);
             s_ui_home_lag_notice_ticks = ui_page_home_lag_notice_tick(st->ramp_lock_held, s_ui_home_lag_notice_ticks);
             goto lag_notice_done;
@@ -441,7 +464,7 @@ void ui_home_refresh_cb(lv_timer_t *timer)
         {
             char pause_buf[96];
             if (ui_page_home_pause_reason_text(st->pause_reason, pause_buf, sizeof(pause_buf)) > 0) {
-                lv_label_set_text(s_ui_home_lag_notice, pause_buf);
+                ui_label_set_text_if_changed(s_ui_home_lag_notice, pause_buf);
                 lv_obj_remove_flag(s_ui_home_lag_notice, LV_OBJ_FLAG_HIDDEN);
                 s_ui_home_lag_notice_ticks = ui_page_home_lag_notice_tick(st->ramp_lock_held, s_ui_home_lag_notice_ticks);
                 goto lag_notice_done;
@@ -525,7 +548,7 @@ void ui_home_refresh_cb(lv_timer_t *timer)
                 snprintf(notice_buf, sizeof(notice_buf), "Waiting on %s to catch up -- setpoint paused",
                          zones_buf[0] ? zones_buf : "a zone");
             }
-            lv_label_set_text(s_ui_home_lag_notice, notice_buf);
+            ui_label_set_text_if_changed(s_ui_home_lag_notice, notice_buf);
             lv_obj_remove_flag(s_ui_home_lag_notice, LV_OBJ_FLAG_HIDDEN);
         }
 lag_notice_done:;
@@ -627,7 +650,7 @@ lag_notice_done:;
              * stale number. */
             ui_home_chart_hide_y_ticks();
         }
-        lv_chart_refresh(s_ui_home_chart);
+        ui_home_chart_refresh_if_changed();
     } else {
         /* This branch is entered whenever NOT (idle && history_count==0) --
          * that includes RUNNING/PAUSED/DONE/FAULTED, but ALSO plain IDLE with
@@ -967,7 +990,7 @@ lag_notice_done:;
              * false), so only the now-dot needs hiding here. */
             lv_obj_add_flag(s_ui_home_chart_now_dot, LV_OBJ_FLAG_HIDDEN);
         }
-        lv_chart_refresh(s_ui_home_chart);
+        ui_home_chart_refresh_if_changed();
     }
 
     /* 2026-08-22 owner request: "remove whatever it is between the graph and
@@ -993,10 +1016,10 @@ lag_notice_done:;
      * danger accent; everything else (Idle/Done/Faulted) reads "Start" in
      * the start-ish accent. */
     if (st->state == PROFILE_EXEC_RUNNING || st->state == PROFILE_EXEC_PAUSED) {
-        lv_label_set_text(s_ui_home_fire_btn_label, "Stop");
+        ui_label_set_text_if_changed(s_ui_home_fire_btn_label, "Stop");
         lv_obj_set_style_bg_color(s_ui_home_fire_btn, UI_THEME_ACCENT_5, 0);
     } else {
-        lv_label_set_text(s_ui_home_fire_btn_label, "Start");
+        ui_label_set_text_if_changed(s_ui_home_fire_btn_label, "Start");
         lv_obj_set_style_bg_color(s_ui_home_fire_btn, UI_THEME_ACCENT_4, 0);
     }
 
@@ -1009,10 +1032,10 @@ lag_notice_done:;
      * No confirmation dialog, matching the web button exactly (only
      * Start/Stop confirm on either surface). */
     if (st->state == PROFILE_EXEC_RUNNING) {
-        lv_label_set_text(s_ui_home_pause_btn_label, "Pause");
+        ui_label_set_text_if_changed(s_ui_home_pause_btn_label, "Pause");
         lv_obj_remove_flag(s_ui_home_pause_btn, LV_OBJ_FLAG_HIDDEN);
     } else if (st->state == PROFILE_EXEC_PAUSED) {
-        lv_label_set_text(s_ui_home_pause_btn_label, "Resume");
+        ui_label_set_text_if_changed(s_ui_home_pause_btn_label, "Resume");
         lv_obj_remove_flag(s_ui_home_pause_btn, LV_OBJ_FLAG_HIDDEN);
     } else {
         lv_obj_add_flag(s_ui_home_pause_btn, LV_OBJ_FLAG_HIDDEN);
@@ -1021,14 +1044,14 @@ lag_notice_done:;
     /* Owner request 2026-09-28 -- Edit visible exactly when there is a
      * firing to edit, same RUNNING/PAUSED condition as Pause/Resume above. */
     if (st->state == PROFILE_EXEC_RUNNING || st->state == PROFILE_EXEC_PAUSED) {
-        lv_label_set_text(s_ui_home_edit_btn_label, "Edit");
+        ui_label_set_text_if_changed(s_ui_home_edit_btn_label, "Edit");
         lv_obj_remove_flag(s_ui_home_edit_btn, LV_OBJ_FLAG_HIDDEN);
     } else if (st->state != PROFILE_EXEC_FAULTED && ui_home_live_edit_decision_owed()) {
         /* A live-edited working copy is waiting for Discard / Save as /
          * Overwrite (same condition as GET /api/profile/live's
          * pending_decision). The Edit slot is reused, relabeled; its tap is
          * the same PIN-gated callback and routes to the decision page. */
-        lv_label_set_text(s_ui_home_edit_btn_label, "Keep?");
+        ui_label_set_text_if_changed(s_ui_home_edit_btn_label, "Keep?");
         lv_obj_remove_flag(s_ui_home_edit_btn, LV_OBJ_FLAG_HIDDEN);
     } else {
         lv_obj_add_flag(s_ui_home_edit_btn, LV_OBJ_FLAG_HIDDEN);
@@ -1088,16 +1111,16 @@ void ui_home_profile_label_refresh(const profile_exec_status_t *st)
         uint8_t id = 0;
         char name[PROFILE_NAME_MAX_LEN + 1];
         if (ui_home_resolve_profile_id(st, &id) && ui_home_profile_name_for_id(id, name, sizeof(name))) {
-            lv_label_set_text(s_ui_home_profile_label, name);
+            ui_label_set_text_if_changed(s_ui_home_profile_label, name);
         } else {
-            lv_label_set_text(s_ui_home_profile_label, "--");
+            ui_label_set_text_if_changed(s_ui_home_profile_label, "--");
         }
         return;
     }
 
     lv_obj_remove_flag(s_ui_home_profile_btn, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_set_style_text_color(s_ui_home_profile_label, UI_THEME_COLOR_TEXT_SECONDARY, 0);
-    lv_label_set_text(s_ui_home_profile_label, st->profile_name[0] ? st->profile_name : "--");
+    ui_label_set_text_if_changed(s_ui_home_profile_label, st->profile_name[0] ? st->profile_name : "--");
 }
 
 /* UI_PLAN.md 6.5 -- fills the right-quarter rail. Called once per tick from
@@ -1122,7 +1145,7 @@ void ui_home_rail_refresh(const dashboard_status_t *ds, const profile_exec_statu
         lv_obj_t *cap_lbl = lv_obj_get_child(s_ui_home_rail_relay_pill[i], 0);
         const char *cap_txt = ui_page_home_rail_aux_caption(ds->aux_enabled_mask, i);
         if (cap_lbl != NULL && strcmp(lv_label_get_text(cap_lbl), cap_txt) != 0) {
-            lv_label_set_text(cap_lbl, cap_txt);
+            ui_label_set_text_if_changed(cap_lbl, cap_txt);
         }
     }
 
@@ -1138,7 +1161,7 @@ void ui_home_rail_refresh(const dashboard_status_t *ds, const profile_exec_statu
             snprintf(name_buf, sizeof(name_buf), "Zone %u", (unsigned)(i + 1));
         }
         if (ui_page_home_rail_text_changed(lv_label_get_text(s_ui_home_rail_zone_name[i]), name_buf)) {
-            lv_label_set_text(s_ui_home_rail_zone_name[i], name_buf);
+            ui_label_set_text_if_changed(s_ui_home_rail_zone_name[i], name_buf);
         }
 
         /* A6: the sensor shown is what the zone's thermo_mask names (a channel in any order, or
@@ -1178,7 +1201,7 @@ void ui_home_rail_refresh(const dashboard_status_t *ds, const profile_exec_statu
         ui_page_home_rail_format_zone_temp(valid, valid && stale, zone_temp_c, ds->temp_unit,
                                            temp_buf, sizeof(temp_buf));
         if (ui_page_home_rail_text_changed(lv_label_get_text(s_ui_home_rail_zone_temp[i]), temp_buf)) {
-            lv_label_set_text(s_ui_home_rail_zone_temp[i], temp_buf);
+            ui_label_set_text_if_changed(s_ui_home_rail_zone_temp[i], temp_buf);
         }
 
         int pct = st->zones[i].active ? ui_page_home_rail_duty_pct(st->zones[i].duty) : 0;
@@ -1191,6 +1214,6 @@ void ui_home_rail_refresh(const dashboard_status_t *ds, const profile_exec_statu
         lv_obj_add_flag(s_ui_home_rail_watts_label, LV_OBJ_FLAG_HIDDEN);
     } else {
         lv_obj_remove_flag(s_ui_home_rail_watts_label, LV_OBJ_FLAG_HIDDEN);
-        lv_label_set_text(s_ui_home_rail_watts_label, watts_buf);
+        ui_label_set_text_if_changed(s_ui_home_rail_watts_label, watts_buf);
     }
 }

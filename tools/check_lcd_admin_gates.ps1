@@ -619,7 +619,7 @@ else {
         for ($ci = 0; $ci -lt $mbBlank.Length; $ci++) { if ($mbBlank[$ci] -eq ';') { [void]$stmtsRaw.Add(($mbRaw.Substring($st, $ci - $st) -replace '\s+', ' ').Trim()); $st = $ci + 1 } }
         $tail = ($mbRaw.Substring($st) -replace '\s+', ' ').Trim()
         $wantStmts = @(
-            ('lv_label_set_text(s_ap_password_label, ' + $pwNames[0] + '[0] ? "******** (admin)" : "(open network)")'),
+            ('ui_label_set_text_if_changed(s_ap_password_label, ' + $pwNames[0] + '[0] ? "******** (admin)" : "(open network)")'),
             'lv_obj_add_flag(s_ap_qr, LV_OBJ_FLAG_HIDDEN)',
             'ui_page_network_secret_wipe(s_ap_qr_uri, sizeof(s_ap_qr_uri), s_ap_qr_last, sizeof(s_ap_qr_last))',
             'lv_qrcode_update(s_ap_qr, UI_PAGE_NETWORK_AP_QR_BLANK, sizeof(UI_PAGE_NETWORK_AP_QR_BLANK) - 1)',

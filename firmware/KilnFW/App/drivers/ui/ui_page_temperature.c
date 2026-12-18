@@ -15,6 +15,7 @@
 #include "ui_page_temperature_safety.h" /* UI_PLAN.md 6.3: the K4 safety-relay label text, pure
                                           * and host-testable -- see that file's header comment. */
 #include "ui_theme.h"
+#include "ui_label_util.h"
 #include "ui_topbar.h"
 #include "zones_config_accessors.h"
 
@@ -271,7 +272,7 @@ static void refresh_cb(lv_timer_t *timer)
         } else {
             snprintf(buf, sizeof(buf), "-- %s", unit_pref_suffix(ds.temp_unit));
         }
-        lv_label_set_text(s_zone[zi].temp_label, buf);
+        ui_label_set_text_if_changed(s_zone[zi].temp_label, buf);
     }
 
     for (uint8_t r = 0; r < KILN_IO_RELAY_COUNT; r++) {
@@ -311,7 +312,7 @@ static void refresh_cb(lv_timer_t *timer)
                 snprintf(label_buf, sizeof(label_buf), "Relay %u\n%s", (unsigned)r, on ? "ON" : "OFF");
             }
         }
-        lv_label_set_text(s_relay_label[r], label_buf);
+        ui_label_set_text_if_changed(s_relay_label[r], label_buf);
 
         if (zone_owned) {
             /* LV_STATE_DISABLED -- LVGL does not deliver LV_EVENT_CLICKED to
@@ -338,7 +339,7 @@ static void refresh_cb(lv_timer_t *timer)
         char safety_buf[24];
         ui_page_temperature_safety_text(ds.safety_relay_known, ds.safety_relay_energized, safety_buf,
                                          sizeof(safety_buf));
-        lv_label_set_text(s_safety_label, safety_buf);
+        ui_label_set_text_if_changed(s_safety_label, safety_buf);
         lv_obj_set_style_text_color(s_safety_label,
                                      (ds.safety_relay_known && ds.safety_relay_energized)
                                          ? UI_THEME_ACCENT_4

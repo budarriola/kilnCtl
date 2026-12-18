@@ -14,6 +14,7 @@
 #include "ui_lcd_lock.h"
 #include "ui_page_safety_logic.h"
 #include "ui_theme.h"
+#include "ui_label_util.h"
 #include "ui_topbar.h"
 
 // LCD Safety / Alarm page, TODO.md sec 0.5.
@@ -160,19 +161,19 @@ static void refresh_cb(lv_timer_t *t)
         default:                           snprintf(buf, buf_len, "State: unrecognised"); break;
         }
     }
-    lv_label_set_text(s_state_label, buf);
+    ui_label_set_text_if_changed(s_state_label, buf);
     lv_obj_set_style_border_color(lv_obj_get_parent(s_state_label),
                                   view.tripped_live ? UI_THEME_ACCENT_5 : UI_THEME_ACCENT_4, 0);
 
     if (!ds.trip_event_ever_received) {
-        lv_label_set_text(s_last_label, "Last trip: none recorded");
-        lv_label_set_text(s_cause_label, "Detected: --");
-        lv_label_set_text(s_remedy_label, "To clear: --");
+        ui_label_set_text_if_changed(s_last_label, "Last trip: none recorded");
+        ui_label_set_text_if_changed(s_cause_label, "Detected: --");
+        ui_label_set_text_if_changed(s_remedy_label, "To clear: --");
     } else {
         char age[24];
         ui_safety_format_age(ds.trip_event_age_ms, age, sizeof(age));
         snprintf(buf, buf_len, "Last trip: %s (%s)", safety_trip_words_short(ds.trip_reason), age);
-        lv_label_set_text(s_last_label, buf);
+        ui_label_set_text_if_changed(s_last_label, buf);
 
         /* Prefix written in place, numbered cause rendered straight after it
          * (cause_numbered() always writes into the buffer it is given and
@@ -183,10 +184,10 @@ static void refresh_cb(lv_timer_t *t)
                                                ds.trip_deciding_threshold, ds.trip_current_a,
                                                ds.trip_context_age_100ms, buf + (sizeof(k_detected) - 1u),
                                                buf_len - (sizeof(k_detected) - 1u));
-        lv_label_set_text(s_cause_label, buf);
+        ui_label_set_text_if_changed(s_cause_label, buf);
 
         snprintf(buf, buf_len, "To clear: %s", safety_trip_words_remedy(ds.trip_reason));
-        lv_label_set_text(s_remedy_label, buf);
+        ui_label_set_text_if_changed(s_remedy_label, buf);
     }
 
     /* Offered only while the live state says tripped; the admin gate runs on
@@ -194,7 +195,7 @@ static void refresh_cb(lv_timer_t *t)
     set_button_enabled(view.tripped_live);
     if (!view.tripped_live) {
         /* Stale "Cleared"/"Refused" text must not outlive its trip. */
-        lv_label_set_text(s_feedback_label, "");
+        ui_label_set_text_if_changed(s_feedback_label, "");
     }
 }
 

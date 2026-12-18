@@ -898,6 +898,7 @@ lv_obj_t *ui_page_home_build(void)
         s_ui_home_chart_actual_pts[i] = LV_CHART_POINT_NONE;
         s_ui_home_chart_planned_pts[i] = LV_CHART_POINT_NONE;
     }
+    ui_home_chart_sig_reset();
     lv_chart_set_series_ext_y_array(s_ui_home_chart, s_ui_home_chart_actual_series, s_ui_home_chart_actual_pts);
     lv_chart_set_series_ext_y_array(s_ui_home_chart, s_ui_home_chart_planned_series, s_ui_home_chart_planned_pts);
     lv_chart_set_axis_range(s_ui_home_chart, LV_CHART_AXIS_PRIMARY_Y, 0, 100);

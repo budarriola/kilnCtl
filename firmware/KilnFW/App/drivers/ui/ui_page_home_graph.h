@@ -380,6 +380,11 @@ float ui_page_home_active_horizon_s(float plan_horizon_s, float elapsed_s);
  * half a bucket, never under one sample period. */
 float ui_page_home_history_tolerance_s(float horizon_s, size_t point_count, float sample_period_s);
 
+/* FNV-1a signature over the chart's two point arrays. ui_home_refresh_cb()
+ * skips lv_chart_refresh() when it equals the previous one (no series point
+ * changed); each refresh invalidates the whole chart. */
+uint32_t ui_page_home_chart_signature(const int32_t *actual, const int32_t *planned, size_t n);
+
 #ifdef __cplusplus
 }
 #endif

@@ -63,6 +63,9 @@
 #include "ui_page_home_rail.h"
 #include "run_state.h"
 #include "ui_theme.h"
+#include "ui_label_util.h"
+
+void ui_home_chart_sig_reset(void);
 #include "ui_topbar.h"
 #include "wifi_status_ui.h"
 #include "zones_config_accessors.h"

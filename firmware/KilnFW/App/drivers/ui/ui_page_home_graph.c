@@ -319,3 +319,19 @@ size_t ui_page_home_pause_reason_text(const char *reason, char *out, size_t out_
     }
     return strlen(out);
 }
+
+uint32_t ui_page_home_chart_signature(const int32_t *actual, const int32_t *planned, size_t n)
+{
+    uint32_t h = 2166136261u;
+    for (size_t i = 0; i < n; i++) {
+        uint32_t a = actual ? (uint32_t)actual[i] : 0u;
+        uint32_t p = planned ? (uint32_t)planned[i] : 0u;
+        for (int b = 0; b < 4; b++) {
+            h = (h ^ ((a >> (8 * b)) & 0xFFu)) * 16777619u;
+        }
+        for (int b = 0; b < 4; b++) {
+            h = (h ^ ((p >> (8 * b)) & 0xFFu)) * 16777619u;
+        }
+    }
+    return h;
+}
