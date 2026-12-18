@@ -197,7 +197,7 @@ NVS_KEY_LEN_CHECK(PROFILES_NVS_PARTITION);
  * v3 gets its own migration case (convert_profile_v3()) rather than being
  * folded into convert_profile_v2()'s path.
  *
- * 4 -> 5 (docs/WITNESS_CONE_PLAN.md sec 4.8, WP5a): profile_t grew a trailing zone_trim_c[]/trim_seg pair; segment and
+ * 4 -> 5 (docs/WITNESS_CONE.md sec 4.8, WP5a): profile_t grew a trailing zone_trim_c[]/trim_seg pair; segment and
  * rule shapes are unchanged, so convert_profile_v4() copies them by value and defaults the tail to all-zero trims with
  * trim_seg PROFILE_TRIM_SEG_NONE (today's behaviour exactly). profile_t_v4/profile_persisted_v4_t freeze the old shape.
  *
@@ -476,7 +476,7 @@ _Static_assert(sizeof(profile_persisted_v3_t) == 268,
 _Static_assert(offsetof(profile_persisted_v3_t, profile) == 4, "profile_t_v3 must start right after the padded version byte");
 _Static_assert(offsetof(profile_persisted_v3_t, crc32) == 264, "crc32 must sit at the true tail of profile_persisted_v3_t");
 
-/* EXACT snapshot of profile_t as it was BEFORE PROFILE_VERSION 4 -> 5 (docs/WITNESS_CONE_PLAN.md sec 4.8, WP5a)
+/* EXACT snapshot of profile_t as it was BEFORE PROFILE_VERSION 4 -> 5 (docs/WITNESS_CONE.md sec 4.8, WP5a)
  * appended zone_trim_c[]/trim_seg: the on/off-rule shape, no trims. Same discipline as profile_t_v3 above: never
  * grown or reused, frozen the moment PROFILE_VERSION moved past it. Every v4 blob on a real board is exactly this
  * shape. Field-for-field copy of the pre-v5 profile_t. */

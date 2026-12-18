@@ -1,4 +1,4 @@
-/* E3g: executor autotune run entry points (AUTOTUNE_ALL_ZONES_PLAN.md "E3 split"). The start body is
+/* E3g: executor autotune run entry points (AUTOTUNE_ALL_ZONES.md "E3 split"). The start body is
  * profile_executor_run() itself (reserved id PROFILE_EXEC_AT_PROFILE_ID plus a request posted here), so every refusal
  * and claim is the same code; this file owns the autotune-specific API and the board-wide lock accessors. */
 

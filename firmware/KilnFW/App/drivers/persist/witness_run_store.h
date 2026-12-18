@@ -1,4 +1,4 @@
-// witness_run_store -- the finished-run summary of the witness cones' thermocouple check (WP10, docs/WITNESS_CONE_PLAN.md sec 7.2): the run's `tc_run`
+// witness_run_store -- the finished-run summary of the witness cones' thermocouple check (WP10, docs/WITNESS_CONE.md sec 7.2): the run's `tc_run`
 // (the OR of the flagged reasons and the largest excess per zone and direction) kept for the last 8 firings, because the witness record is RAM only
 // and a finished-run read has no other source.
 //

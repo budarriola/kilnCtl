@@ -1,4 +1,4 @@
-// E3e (docs/AUTOTUNE_ALL_ZONES_PLAN.md): the production bootstrap PI for an all-zones autotune run that starts without
+// E3e (docs/AUTOTUNE_ALL_ZONES.md): the production bootstrap PI for an all-zones autotune run that starts without
 // identified gains. Pure per-zone state, no globals, no I/O: the caller (sim_firing_eval.c now, the executor PID tick in
 // E3i later) owns the zone's pid_cfg and applies the gains this module reports.
 //

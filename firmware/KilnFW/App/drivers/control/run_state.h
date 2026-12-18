@@ -174,7 +174,7 @@ bool run_state_get_boot_record(run_state_record_t *out);
  * Purely informational for the operator breadcrumb: control must not branch on THIS one (acknowledging clears it). */
 bool run_state_boot_record_interrupted(void);
 
-/* WP7a (witness-cone hot start, docs/WITNESS_CONE_PLAN.md sec 3.6): the ONE sanctioned control input from the boot record. Latched
+/* WP7a (witness-cone hot start, docs/WITNESS_CONE.md sec 3.6): the ONE sanctioned control input from the boot record. Latched
  * at run_state_init() from the loaded record (interrupted phase, acknowledged or not) and cleared only by
  * run_state_boot_interrupted_consume(): acknowledging the banner does not clear it, because the kiln may still be hot. It only
  * ever makes the witness estimate more cautious (every set unanchored); it never starts, stops or energizes anything. Lock-free

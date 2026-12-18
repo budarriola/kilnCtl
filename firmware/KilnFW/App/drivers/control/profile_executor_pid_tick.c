@@ -48,7 +48,7 @@ float zone_base_setpoint_c(const zone_runtime_t *z, uint8_t zi)
     return (cap_c_per_hr > 0.0f) ? z->effective_target_c : s_exec.target_c;
 }
 
-/* WP6a resolver (docs/WITNESS_CONE_PLAN.md sec 4.8): the zone's own setpoint = today's value + its applied peak
+/* WP6a resolver (docs/WITNESS_CONE.md sec 4.8): the zone's own setpoint = today's value + its applied peak
  * trim. trim_applied_c is 0.0f for every zone without a trim, so this is exactly zone_base_setpoint_c() then. */
 float zone_commanded_setpoint_c(const zone_runtime_t *z, uint8_t zi)
 {

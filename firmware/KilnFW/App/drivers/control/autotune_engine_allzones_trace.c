@@ -1,6 +1,6 @@
 #include "autotune_engine_internal.h"
 
-/* All-zones (M1) trace, E3n (docs/AUTOTUNE_ALL_ZONES_PLAN.md): the engine's 10 s samples decimated by AZ_TRACE_STRIDE into the 1440-sample
+/* All-zones (M1) trace, E3n (docs/AUTOTUNE_ALL_ZONES.md): the engine's 10 s samples decimated by AZ_TRACE_STRIDE into the 1440-sample
  * trace of s_at, so a 16 h run fits (stride 4 = one stored sample per 40 s, 540 per 6 h tau). Per stored sample: every tuned zone's mean
  * reading (zone_trace, 0.1 C, what autotune_engine_get_trace reads), its mean delivered duty as one byte (az_trace_duty), and a segment
  * marker byte (az_trace_seg: phase, executor segment, a CHANGE bit when a phase or segment change fell inside the sample, a HOLD_NOW bit).

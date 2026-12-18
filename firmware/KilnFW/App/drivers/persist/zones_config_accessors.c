@@ -105,7 +105,7 @@ bool zones_config_set_coil_power_w(uint8_t zone_index, float power_w)
     return nvs_save() == ESP_OK;
 }
 
-/* WITNESS_CONE_PLAN WP8: the LIVE meaning stamp of a zone's learned cone offset, read from the RAM config under the
+/* WITNESS_CONE WP8: the LIVE meaning stamp of a zone's learned cone offset, read from the RAM config under the
  * zones lock (witness_offsets_get() compares it with the stamp the offset was learned under).
  * WP8b: a zone with no thermocouple (mask 0) has no meaning: *out_meaning = 0 (unknown). A J7 (safety-TC) zone reads the
  * PICO's tc_type and tc_offset_c (the zone's own tc_type/cal_offset_c are dead for J7; the J7 reading uses the Pico's

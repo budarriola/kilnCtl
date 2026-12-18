@@ -1,4 +1,4 @@
-// profile_executor_weak_release -- weak-zone "equal miss" release (docs/WITNESS_CONE_PLAN.md, "Weak-zone
+// profile_executor_weak_release -- weak-zone "equal miss" release (docs/WITNESS_CONE.md, "Weak-zone
 // release: implementation (WP-WZ)"). Pure: no FreeRTOS, no I/O, no globals.
 //
 // Keep-together holds the healthy zones at the ramp lock / arrival gate while a weak zone lags. This

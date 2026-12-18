@@ -186,7 +186,7 @@ static profile_seg_verdict_t segment_verdict(uint8_t zone_index, uint8_t zone_ma
 #define EFFECTIVE_K_FLOOR_FRACTION 0.5f
 static float effective_k_dc(uint8_t zone_index, uint8_t zone_mask, float k_dc, float t_c)
 {
-    /* C1 (docs/AUTOTUNE_ALL_ZONES_PLAN.md sec 5): only an ISOLATED single-zone fit needs the
+    /* C1 (docs/AUTOTUNE_ALL_ZONES.md sec 5): only an ISOLATED single-zone fit needs the
      * neighbours' coupling row added. An EFFECTIVE model (adaptive_tune, all-zones autotune)
      * already contains it, and an unknown provenance is not guessed at: no row, k_dc as stored. */
     uint8_t model_source = ZONE_MODEL_SOURCE_NONE;

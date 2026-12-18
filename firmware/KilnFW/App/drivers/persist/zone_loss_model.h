@@ -1,5 +1,5 @@
 #pragma once
-/* Two-term zone loss model (docs/AUTOTUNE_ALL_ZONES_PLAN.md sec 2.1 / C3). Header-only, plain floats,
+/* Two-term zone loss model (docs/AUTOTUNE_ALL_ZONES.md sec 2.1 / C3). Header-only, plain floats,
  * no config or RTOS dependency, so the control tick, feasibility, the config validator and the host
  * tests all share one definition.
  *

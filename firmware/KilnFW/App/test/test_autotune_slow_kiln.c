@@ -1,4 +1,4 @@
-// A0a (docs/AUTOTUNE_ALL_ZONES_PLAN.md sec 1.2): the slow-kiln stop and the target-mode checkpoint on S1/S1b sim
+// A0a (docs/AUTOTUNE_ALL_ZONES.md sec 1.2): the slow-kiln stop and the target-mode checkpoint on S1/S1b sim
 // traces. A single-zone cold-start duty step (zone 0 at duty u, the other zones idle) is sampled every 10 s, 0.3 C
 // gaussian noise, 0.1 C quantisation, then fed sample by sample to the same pure functions the engine calls
 // (pid_autotune_slow_kiln_update(), pid_autotune_project_t_inf_lower(), the margin). Big presets must be stopped by

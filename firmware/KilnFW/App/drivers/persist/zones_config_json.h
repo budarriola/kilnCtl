@@ -826,7 +826,7 @@ typedef struct {
      * memset, which is already today's real, correct answer for every
      * existing board's heater relays. */
     uint8_t relay_type;
-    /* ZONES_CFG_VERSION 27->28 (docs/AUTOTUNE_ALL_ZONES_PLAN.md sec 5, C1): provenance of
+    /* ZONES_CFG_VERSION 27->28 (docs/AUTOTUNE_ALL_ZONES.md sec 5, C1): provenance of
      * model_k_dc/tau/dead_time. ZONE_MODEL_SOURCE_NONE (0) unknown, _ISOLATED (1) a single-zone
      * step test (coupling row must be added on top for the effective gain), _EFFECTIVE (2) an
      * all-zones / adaptive_tune fit that already includes the neighbours' coupling. Consumers
@@ -993,7 +993,7 @@ typedef struct {
      * comparing against a live Ki that this K_dc reset just made stale, or
      * vice versa -- see project_reset_one_side_bug_class. */
     float autotune_baseline_k_dc;
-    /* ZONES_CFG_VERSION 28->29 (docs/AUTOTUNE_ALL_ZONES_PLAN.md sec 2.1 / C3): the per-zone two-term
+    /* ZONES_CFG_VERSION 28->29 (docs/AUTOTUNE_ALL_ZONES.md sec 2.1 / C3): the per-zone two-term
      * LOSS MODEL. Steady hold duty at reading T is
      *     u_hold(T) = loss_alpha * (T - loss_t_amb_c) + loss_beta * (T_K^4 - T_amb_K^4)
      * (alpha: duty per K, linear/convective; beta: duty per K^4, radiative). zone_model_at(T_c)

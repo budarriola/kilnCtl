@@ -23,7 +23,7 @@
 #include "cfg_save_lock.h" /* s_zcfg_save_mutex */
 #include "safety_cfg_store.h" /* safety_cfg_store_set_refetch_listener() -- WP8b H1 */
 #include "tc_suspect_store.h" /* decision 70: suspect-thermocouple latch hook */
-#include "witness_offsets_store.h" /* WITNESS_CONE_PLAN WP8: learned-offset invalidation hook */
+#include "witness_offsets_store.h" /* WITNESS_CONE WP8: learned-offset invalidation hook */
 #include "freertos/task.h" /* xTaskGetCurrentTaskHandle() -- autosave dispatcher identity, 2026-09-16 */
 #include "kiln_cfg_swap.h" /* kiln_cfg_swap_zone_edits_at_risk() -- review 12 LOW-1 */
 #include "kiln_cfg_store.h" /* kiln_cfg_store_autosave_from_live() -- docs/KILN_PROFILES_PLAN.md
@@ -599,7 +599,7 @@ static bool zones_config_persist_migrated_blob_verified(uint8_t on_disk_version_
     return false;
 }
 
-/* WITNESS_CONE_PLAN sec 7.1 invalidation: reports every zone's LIVE meaning stamp (thermocouple assignment, TC type,
+/* WITNESS_CONE sec 7.1 invalidation: reports every zone's LIVE meaning stamp (thermocouple assignment, TC type,
  * calibration offset, sheath lag tau, read from the RAM config) to the learned-offset store, which clears the zones
  * whose stamp changed (RAM only; the persist is witness_offsets_flush()). Called after every save ATTEMPT whatever
  * its result, on the refused-save paths, and at load, so a RAM change that never reached flash still clears. */

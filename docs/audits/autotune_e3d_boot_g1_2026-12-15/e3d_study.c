@@ -1,4 +1,4 @@
-// e3d_study.c -- E3d of docs/AUTOTUNE_ALL_ZONES_PLAN.md: guard-1 trips in the bootstrap-only (BOOT) arm.
+// e3d_study.c -- E3d of docs/AUTOTUNE_ALL_ZONES.md: guard-1 trips in the bootstrap-only (BOOT) arm.
 // Measurement only, host only, no firmware change. Includes sim_autotune_ab.c (its statics: presets, thermal_guard mirror
 // trace_cb/tctx_t, truth_build) and the S2a harness it includes (the (b') detector, loss-curve / dwell fits).
 //

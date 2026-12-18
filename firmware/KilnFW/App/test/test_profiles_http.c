@@ -4091,7 +4091,7 @@ static void test_v3_blob_migrates_with_no_rules(void)
 }
 
 // ---------------------------------------------------------------------------
-// WP5a (docs/WITNESS_CONE_PLAN.md sec 9.2 "profile v5") -- PROFILE_VERSION 4 -> 5.
+// WP5a (docs/WITNESS_CONE.md sec 9.2 "profile v5") -- PROFILE_VERSION 4 -> 5.
 // A real v4 blob (on/off rules, no trims) migrates with every trim 0 and trim_seg PROFILE_TRIM_SEG_NONE, and its
 // segments/rules survive field for field.
 // ---------------------------------------------------------------------------
@@ -4350,7 +4350,7 @@ static void test_validate_trims_review_items(void)
     }
 }
 
-/* WP5b (docs/WITNESS_CONE_PLAN.md sec 4.8, Q1 (a)): the parser never reads trims from the form; it carries them from
+/* WP5b (docs/WITNESS_CONE.md sec 4.8, Q1 (a)): the parser never reads trims from the form; it carries them from
  * the stored copy, clears them on clear_trims=1 or when the edit moved the peak, and sets EVERY field even over poison. */
 static void test_wp5b_parser_trims(void)
 {

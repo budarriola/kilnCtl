@@ -11,7 +11,7 @@ try {
     $lines = Get-Content (Join-Path $out 'build.log') | Where-Object { $_ -match 'BUILTIN_ROW\|' }
     if (-not $lines) { throw 'no BUILTIN_ROW lines printed' }
     $md = @('# Builtin profiles: rated cone vs computed witness firing cone', '',
-        "Pure data for the owner (docs/WITNESS_CONE_PLAN.md sec 3.4, 9.1). The computed cone is the witness firing cone: the cone whose heat-work forecast F at the end of the planned schedule is closest to 1 (dT 0, no trims, from 20 C, rising rate-0 segments climbing at 60 C/hr). The rated cone is the catalogue's own ``.cone`` field, which the witness ignores. Peak = the highest-target segment: its target, the ramp rate that reaches it (0 = no limit) and its hold.",
+        "Pure data for the owner (docs/WITNESS_CONE.md sec 3.4, 9.1). The computed cone is the witness firing cone: the cone whose heat-work forecast F at the end of the planned schedule is closest to 1 (dT 0, no trims, from 20 C, rising rate-0 segments climbing at 60 C/hr). The rated cone is the catalogue's own ``.cone`` field, which the witness ignores. Peak = the highest-target segment: its target, the ramp rate that reaches it (0 = no limit) and its hold.",
         '', 'Regenerate with ``tools/gen_witness_builtins.ps1`` (runs the host test and takes its ``BUILTIN_ROW`` lines).', '',
         '| Code | Rated cone | Computed firing cone | Peak C | Peak ramp C/hr | Peak hold min |', '|---|---|---|---|---|---|')
     $match = 0; $tot = 0

@@ -909,7 +909,7 @@ static void test_coupling_raises_ceiling_in_mask(void)
                "a cooling segment's verdict is identical with and without coupling");
 }
 
-// C1 (docs/AUTOTUNE_ALL_ZONES_PLAN.md sec 5): the coupling row is added to k_dc ONLY for an
+// C1 (docs/AUTOTUNE_ALL_ZONES.md sec 5): the coupling row is added to k_dc ONLY for an
 // ISOLATED single-zone fit. An EFFECTIVE model (adaptive_tune / all-zones autotune) already holds
 // the neighbours' contribution, so adding the row again double counts; unknown (NONE) is not
 // guessed at. MUST GO RED if effective_k_dc() ignores model_source (the plan's negtest target).

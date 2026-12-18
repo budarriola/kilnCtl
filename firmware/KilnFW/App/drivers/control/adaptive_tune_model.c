@@ -75,7 +75,7 @@ bool adaptive_tune_plan_zone_locked(uint8_t zi, uint8_t profile_id, adaptive_tun
         return false;
     }
 
-    // C3 (docs/AUTOTUNE_ALL_ZONES_PLAN.md sec 5): dwell harvests happen at different temperatures, and a single
+    // C3 (docs/AUTOTUNE_ALL_ZONES.md sec 5): dwell harvests happen at different temperatures, and a single
     // effective K is temperature dependent, so rise/duty at 900 C and at 500 C are not the same gain. With a loss
     // model each observation's rise is carried to the stored model's reference temperature (its fit temperature)
     // by the shape ratio S(T_ref)/S(T_i), S(T) = (T - T_amb)/u_hold(T). The fit then measures the gain at T_ref,

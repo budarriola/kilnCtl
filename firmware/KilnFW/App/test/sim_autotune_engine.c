@@ -1,4 +1,4 @@
-// sim_autotune_engine -- E2 of docs/AUTOTUNE_ALL_ZONES_PLAN.md (sec 7.5): the engine-in-the-loop harness.
+// sim_autotune_engine -- E2 of docs/AUTOTUNE_ALL_ZONES.md (sec 7.5): the engine-in-the-loop harness.
 //
 // The REAL autotune_engine*.c (all five files, #included into this one translation unit like
 // test_autotune_engine_prestart.c does) runs against the S1 plant (sim_kiln, sim_kiln_presets.c) at 1 s ticks:

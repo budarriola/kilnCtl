@@ -408,7 +408,7 @@ typedef struct {
      * See zone_taper_climb_rate()'s doc comment. */
     float ff_dead_time_s;
     bool  ff_enabled;
-    /* C3 (docs/AUTOTUNE_ALL_ZONES_PLAN.md): the zone has a two-term loss model, so ff_k_dc/ff_tau_s are
+    /* C3 (docs/AUTOTUNE_ALL_ZONES.md): the zone has a two-term loss model, so ff_k_dc/ff_tau_s are
      * re-derived at the commanded setpoint every tick (zone_refresh_ff_model_at). false -> the model cached
      * by zone_load_model() is used untouched, exactly as before v29. */
     bool  ff_loss_active;
@@ -570,7 +570,7 @@ typedef struct {
      * an actual sentinel value produced anywhere today. */
     float effective_target_c;
 
-    /* WP6a (docs/WITNESS_CONE_PLAN.md sec 4.8): this zone's applied peak trim, degC added to the zone's commanded
+    /* WP6a (docs/WITNESS_CONE.md sec 4.8): this zone's applied peak trim, degC added to the zone's commanded
      * setpoint (zone_commanded_setpoint_c()). Moved by zone_trim_applied_tick() only: towards the profile's
      * zone_trim_c[z] while dwelling in trim_seg, back to 0 after leaving it, slewed (never stepped). 0 for every
      * firing without trims (the memset at run start), so the helper then returns exactly today's value. */
@@ -726,7 +726,7 @@ typedef struct {
     /* EA C3 stall detector (arrival_settle_tick): ring of ten 30 s average temperatures; stalled when
      * the signed slope across the full 300 s is under EXEC_ARRIVAL_STALL_RATE_C_PER_MIN. */
     float    settle_ring[10];
-    /* WP7a (docs/WITNESS_CONE_PLAN.md sec 7): 300 s duty mean, ten 30 s buckets like settle_ring (ticked in arrival_settle_tick(), valid-reading
+    /* WP7a (docs/WITNESS_CONE.md sec 7): 300 s duty mean, ten 30 s buckets like settle_ring (ticked in arrival_settle_tick(), valid-reading
      * ticks only). NOT cleared by arrival_settle_reset(): the mean must survive dwell entry and segment changes. Cleared at run start with the zone. */
     float    duty_ring[10];
     float    duty_acc;
@@ -925,7 +925,7 @@ typedef struct {
      * firing, or skip that firing's record entirely. */
     bool run_end_busy;
 
-    /* E3g (AUTOTUNE_ALL_ZONES_PLAN.md "E3 split"): executor autotune run. at_run marks the CURRENT run (set at
+    /* E3g (AUTOTUNE_ALL_ZONES.md "E3 split"): executor autotune run. at_run marks the CURRENT run (set at
      * start, rewritten by every start, so a normal start clears it): RAM-only profile (profile_id
      * PROFILE_EXEC_AT_PROFILE_ID, never in the store, no live-profile pickup, no warm start), per-zone gain and
      * range overrides in at_zone[], FF and coupling off (Q3), no firing-stats record, no adaptive_tune harvest
@@ -1202,7 +1202,7 @@ typedef struct {
     uint8_t trim_drop_mask;
     uint8_t trim_drop_why;
     uint8_t trim_drop_zone;
-    /* WP7a (docs/WITNESS_CONE_PLAN.md sec 4.6, 7): the witness record of this firing (pure module witness_record.c; PSRAM like the rest of
+    /* WP7a (docs/WITNESS_CONE.md sec 4.6, 7): the witness record of this firing (pure module witness_record.c; PSRAM like the rest of
      * s_exec) and the credit-suppression segment. witness_seg is 0xFF (WITNESS_REC_SEG_NONE) until witness_setup names the peak
      * segment, is cleared at run start and kept for the run; on that segment the dwell-credit spend is forced to 0. Both are written
      * under s_exec.lock. Never initialise to a non-zero value in the definition (.data is full): profile_executor_start() sets 0xFF. */

@@ -514,7 +514,7 @@ bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap);
  * faulted zone thermocouple, "tc_suspect" for the cone latch); NULL for every other refusal. */
 const char *profile_executor_start_refusal_item(void);
 
-/* E3g: executor autotune run (AUTOTUNE_ALL_ZONES_PLAN.md "E3 split"). `prof` is a RAM-only schedule the caller
+/* E3g: executor autotune run (AUTOTUNE_ALL_ZONES.md "E3 split"). `prof` is a RAM-only schedule the caller
  * built (never in the store, no live-profile pickup, no warm start, profile_id PROFILE_EXEC_AT_PROFILE_ID); it
  * is copied, the caller keeps ownership. Per zone of prof->zone_mask the run uses cfg->zone[] gains and
  * pid_range_c instead of the stored ones (kp > 0, pid_range_c > 0 required for every heater zone); nothing is
@@ -729,7 +729,7 @@ void profile_executor_get_live_status(profile_executor_live_status_t *out);
  * Any out pointer may be NULL. Returns false (outputs zeroed) before profile_executor_start(). */
 bool profile_executor_get_trim_drop(uint8_t *mask, uint8_t *why, uint8_t *zone);
 
-/* ---- WP7a witness record (docs/WITNESS_CONE_PLAN.md sec 7; witness_record.h documents the caller duties). Every call copies under
+/* ---- WP7a witness record (docs/WITNESS_CONE.md sec 7; witness_record.h documents the caller duties). Every call copies under
  * s_exec.lock; never call with a lock held. Mutators need a RUNNING/PAUSED run and return false otherwise. ---- */
 /* Copy of the record (no intervals); readable after the run until the next start. False before profile_executor_start(). */
 bool profile_executor_witness_snapshot(witness_rec_snap_t *out);

@@ -91,7 +91,7 @@ typedef enum {
     EVENT_CODE_FIRING_RAMP_LAG_STARTED = 5,
     EVENT_CODE_FIRING_RAMP_LAG_CLEARED = 6,
 
-    /* WITNESS_CONE_PLAN.md sec 7 (WP7b; the emitters are WP9's apply route). note is at most 15 characters
+    /* WITNESS_CONE.md sec 7 (WP7b; the emitters are WP9's apply route). note is at most 15 characters
      * (witness_record.h's witness_rec_note_* formatters build them):
      *   WITNESS (7): one per observed set per apply (record-only and anchoring included), zone = the set's zone,
      *     arg = (new_dwell_min << 16) | old_dwell_min, note "<cone> <g><f><u> <dT>[r]" or "<cone> <g><f><u> a<t_x>".

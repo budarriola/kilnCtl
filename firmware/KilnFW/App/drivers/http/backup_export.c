@@ -276,7 +276,7 @@ static BACKUP_EXPORT_NOINLINE void backup_export_relay_cycles(backup_stream_t *s
 
 /* Top-level "witness_offsets": the learned witness-cone offset of each zone, in zone order, {"l":degC,"n":firings}
  * (n 0 = nothing learned), "m" the zone-meaning stamp the offset was learned under (import keeps the offset only
- * when it equals the restored zone's meaning). docs/WITNESS_CONE_PLAN.md sec 7.1/9.5. Optional on import (absent = preserve), so no
+ * when it equals the restored zone's meaning). docs/WITNESS_CONE.md sec 7.1/9.5. Optional on import (absent = preserve), so no
  * BACKUP_FORMAT_VERSION bump. */
 static BACKUP_EXPORT_NOINLINE void backup_export_witness_offsets(backup_stream_t *s)
 {

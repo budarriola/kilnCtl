@@ -1,4 +1,4 @@
-// Host tests for witness_run_store.c (WP10, docs/WITNESS_CONE_PLAN.md sec 7.2): ring validator, insert / find, ring wrap, the file round trip, a corrupt
+// Host tests for witness_run_store.c (WP10, docs/WITNESS_CONE.md sec 7.2): ring validator, insert / find, ring wrap, the file round trip, a corrupt
 // or foreign file reading as empty (and being replaced by the next write), and a run id that does not match. The driver is #included (static state,
 // same convention as test_witness_offsets_store.c).
 #ifdef _WIN32

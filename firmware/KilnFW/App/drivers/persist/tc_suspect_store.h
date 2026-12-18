@@ -1,4 +1,4 @@
-// tc_suspect_store -- per-zone "thermocouple suspect" latch (docs/WITNESS_CONE_PLAN.md decision 70).
+// tc_suspect_store -- per-zone "thermocouple suspect" latch (docs/WITNESS_CONE.md decision 70).
 //
 // When a firing ends with a zone whose cones read GROSSLY behind its neighbours on repeated looks (witness_tc BEHIND /
 // UPRIGHT_LB, excess >= WITNESS_TC_BLOCK_EXCESS_C beyond the learned offset, on >= WITNESS_TC_BLOCK_LOOKS accepted looks of

@@ -1,4 +1,4 @@
-// test_sim_firing_eval.c -- S3 (docs/AUTOTUNE_ALL_ZONES_PLAN.md sec 7.3 / 9): the closed-loop firing evaluator.
+// test_sim_firing_eval.c -- S3 (docs/AUTOTUNE_ALL_ZONES.md sec 7.3 / 9): the closed-loop firing evaluator.
 //
 // Own executable (build_host_tests.ps1 "sim_firing_eval"): sim_firing_eval.c defines s_exec and the zones_config_*
 // fakes the production feedforward code needs, which would multiply-define against the main test executable.

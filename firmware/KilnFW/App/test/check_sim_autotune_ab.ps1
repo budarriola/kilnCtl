@@ -1,5 +1,5 @@
 # checkcache: ok
-# check_sim_autotune_ab.ps1 -- S4 of docs/AUTOTUNE_ALL_ZONES_PLAN.md (sec 7.4): the A/B decision gate, fixed 5-scenario subset (the coupled asymmetric preset plus its uncoupled twin: the negative-control pair).
+# check_sim_autotune_ab.ps1 -- S4 of docs/AUTOTUNE_ALL_ZONES.md (sec 7.4): the A/B decision gate, fixed 5-scenario subset (the coupled asymmetric preset plus its uncoupled twin: the negative-control pair).
 #
 # The gate runs ramp_assist ON (RA=1, the firmware default; since the 2026-12-14 stretch cap). RA=0 (freeze-only) is run too and only reported.
 # Builds sim_autotune_ab.c (own object dir, /O2) and runs KILN_SIM_AB_SET=check (big_uncoupled = negative control,

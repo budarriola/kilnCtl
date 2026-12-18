@@ -1,4 +1,4 @@
-// WP2d tests (docs/WITNESS_CONE_PLAN.md sec 9.1 "hot start", sec 3.6): hot_start decision, unanchored
+// WP2d tests (docs/WITNESS_CONE.md sec 9.1 "hot start", sec 3.6): hot_start decision, unanchored
 // state, t_x anchoring against a real estimator run that missed history, anchoring-only apply, caps for
 // unanchored zones.
 #include "test_common.h"

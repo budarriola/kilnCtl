@@ -5,7 +5,7 @@
 #include "thermo_combine.h"
 #include "unit_pref.h"
 
-/* All-zones (M1) autotune, E3f skeleton (docs/AUTOTUNE_ALL_ZONES_PLAN.md, "E3 split"): the tuned set, the start estimate
+/* All-zones (M1) autotune, E3f skeleton (docs/AUTOTUNE_ALL_ZONES.md, "E3 split"): the tuned set, the start estimate
  * and the refusals decided before any heat. There is no heat path yet; a start that passes every refusal returns "not
  * available". Everything here runs on the caller's stack and takes no lock except a brief s_at.lock peek; every helper is
  * its own noinline frame so the entry's own locals stay small. See autotune_engine_internal.h for the five-way split. */

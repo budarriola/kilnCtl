@@ -1,4 +1,4 @@
-// E3e (docs/AUTOTUNE_ALL_ZONES_PLAN.md): unit tests of the production bootstrap PI (drivers/control/autotune_boot_pi.c),
+// E3e (docs/AUTOTUNE_ALL_ZONES.md): unit tests of the production bootstrap PI (drivers/control/autotune_boot_pi.c),
 // one per rule. Own executable (pure module, no stubs). The S3 bootstrap tests (test_sim_firing_eval.c) pin the same rules
 // end to end through the evaluator.
 #include <math.h>

@@ -1,4 +1,4 @@
-// profiles_live_witness_http -- POST /api/profile/live/witness (docs/WITNESS_CONE_PLAN.md sec 5.2, WP9). See the header.
+// profiles_live_witness_http -- POST /api/profile/live/witness (docs/WITNESS_CONE.md sec 5.2, WP9). See the header.
 //
 // Call order of one look (plan "WP9 call order"): infer per requested zone -> refusals -> tc eval (token) -> per zone witness_rec_zone_input, THEN the
 // tc zone fill (it rewrites the zone input) -> solve_fill -> witness_trim_solve. A PREVIEW stops there and mutates nothing (the infer, eval, fill and

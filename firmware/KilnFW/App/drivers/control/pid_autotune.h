@@ -462,7 +462,7 @@ typedef struct {
  * as a firing that will not hold a cone. */
 autotune_rga_t pid_autotune_rga(const float *k, const bool *k_valid, int n);
 
-/* ---- A0a (docs/AUTOTUNE_ALL_ZONES_PLAN.md sec 1.2): slow-kiln tau estimator ----
+/* ---- A0a (docs/AUTOTUNE_ALL_ZONES.md sec 1.2): slow-kiln tau estimator ----
  * Pure, no allocation. Works directly on the engine's packed trace (0.1 degC int16, one sample per
  * period_s). After response onset it waits out the fast path (15 min), then every 5 min takes the LS
  * slope of two adjacent windows of W = max(10 min, 60 samples): tau_est = W / ln(s_old / s_new). The

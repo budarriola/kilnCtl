@@ -1,4 +1,4 @@
-// profile_trims_json.h -- the outward JSON form of profile_t::zone_trim_c / trim_seg (docs/WITNESS_CONE_PLAN.md
+// profile_trims_json.h -- the outward JSON form of profile_t::zone_trim_c / trim_seg (docs/WITNESS_CONE.md
 // sec 9.2 "Outward codecs", WP5c). One definition shared by the profile export/import and the backup profiles
 // section (emit and both importer passes) so the shape cannot drift.
 //

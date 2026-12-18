@@ -638,7 +638,7 @@ _ZONE_MODEL_FIT_READONLY_KEYS = {"model_fit_temp_c", "model_fit_ambient_c",
 #: model_k_dc/hyst_c/coil_power_w) and is emitted raw. Same read-only class
 #: as the tuning_*/model_fit_* records above.
 _ZONE_AUTOTUNE_BASELINE_READONLY_KEYS = {"autotune_baseline_k_dc"}
-#: ZONES_CFG_VERSION 27->28 (docs/AUTOTUNE_ALL_ZONES_PLAN.md C1): who produced model_k_dc/tau/
+#: ZONES_CFG_VERSION 27->28 (docs/AUTOTUNE_ALL_ZONES.md C1): who produced model_k_dc/tau/
 #: dead_time (0 none, 1 isolated step fit, 2 effective/all-zones). Emitted by GET /api/zones, never
 #: posted: zones_http_post_parse.c derives it (unchanged model keeps it, a typed model is isolated).
 _ZONE_MODEL_SOURCE_READONLY_KEYS = {"model_source"}

@@ -2868,7 +2868,7 @@ static void test_rate_guard_gather_measured_offdiag_with_diag_k_dc_is_proven(voi
                "-- if it does, board_coupling_provenance_ok is not actually distinguishing the two");
 }
 
-// C1 (docs/AUTOTUNE_ALL_ZONES_PLAN.md sec 5): the S8 basis adds the other zones' coupling row to
+// C1 (docs/AUTOTUNE_ALL_ZONES.md sec 5): the S8 basis adds the other zones' coupling row to
 // k_dc ONLY for an ISOLATED single-zone fit; an EFFECTIVE (adaptive / all-zones) model already
 // contains it and must not be counted twice, and unknown provenance is not guessed at. MUST GO RED
 // if rate_guard_gather_and_estimate() adds the row regardless of model_source.

@@ -1,6 +1,6 @@
 # E3d: guard-1 trips in the bootstrap-only (BOOT) arm (2026-12-15)
 
-Package E3d of `docs/AUTOTUNE_ALL_ZONES_PLAN.md` ("E3 split", Q4, Q5, Q13). Measurement only, host sim only, no firmware
+Package E3d of `docs/AUTOTUNE_ALL_ZONES.md` ("E3 split", Q4, Q5, Q13). Measurement only, host sim only, no firmware
 change, no guard margin touched. The coordinator decides the fix (Q13). Harness, scripts and the per-trip CSV:
 `docs/audits/autotune_e3d_boot_g1_2026-12-15/` (builds with its own `build.ps1`; not part of the host suite).
 

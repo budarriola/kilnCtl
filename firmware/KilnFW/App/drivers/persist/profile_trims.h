@@ -1,4 +1,4 @@
-// profile_trims.h -- the pure rules for profile_t::zone_trim_c / trim_seg (docs/WITNESS_CONE_PLAN.md sec 4.8,
+// profile_trims.h -- the pure rules for profile_t::zone_trim_c / trim_seg (docs/WITNESS_CONE.md sec 4.8,
 // WP5a). Header-only and dependency-free (beyond profiles_types.h) so the HARD validator, the live-edit window
 // check, the run-start filter and the host tests share ONE definition and cannot drift.
 //
@@ -176,7 +176,7 @@ static inline bool profile_trims_peak_moved(const profile_t *p, uint8_t ref_seg,
     return !(fabsf(p->segments[idx].target_c - ref_target) <= PROFILE_TRIM_PEAK_TARGET_TOL_C);
 }
 
-/* WP5b (docs/WITNESS_CONE_PLAN.md sec 4.8, Q1 (a)): a text writer (the edit-page POST, the live-edit POST) never
+/* WP5b (docs/WITNESS_CONE.md sec 4.8, Q1 (a)): a text writer (the edit-page POST, the live-edit POST) never
  * parses trims; it CARRIES them from the stored copy so an edit that does not mention them cannot drop or invent
  * them. `p` is the freshly parsed candidate (segments already set), `carry` the stored copy (NULL: nothing to carry),
  * `clear` the request's clear_trims=1. Trims and trim_seg are always set explicitly (p may be poison-filled).

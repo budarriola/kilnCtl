@@ -1,4 +1,4 @@
-// witness_learn -- pure learned-offset update rule (docs/WITNESS_CONE_PLAN.md sec 7.1).
+// witness_learn -- pure learned-offset update rule (docs/WITNESS_CONE.md sec 7.1).
 //
 // No state, no I/O, no allocation. The caller owns L_z, L_z0 (value at run start), n_z and the
 // undo value; this computes one step from L_z0, never from the current L_z, so repeated identical

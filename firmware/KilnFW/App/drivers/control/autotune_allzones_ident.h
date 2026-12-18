@@ -1,4 +1,4 @@
-// autotune_allzones_ident.h -- S2a of docs/AUTOTUNE_ALL_ZONES_PLAN.md (sections 2.1, 2.2, 7.2): the identification
+// autotune_allzones_ident.h -- S2a of docs/AUTOTUNE_ALL_ZONES.md (sections 2.1, 2.2, 7.2): the identification
 // arithmetic of the all-zones autotune as PURE functions. No engine wiring, no persistence, no HTTP, no globals, no
 // allocation: every function reads caller arrays and writes caller structs. Everything is double.
 //

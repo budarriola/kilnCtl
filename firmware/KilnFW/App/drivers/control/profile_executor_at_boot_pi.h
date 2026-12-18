@@ -1,4 +1,4 @@
-/* E3i (AUTOTUNE_ALL_ZONES_PLAN.md): executor wiring of the production bootstrap PI (autotune_boot_pi.c) for an
+/* E3i (AUTOTUNE_ALL_ZONES.md): executor wiring of the production bootstrap PI (autotune_boot_pi.c) for an
  * autotune run's bootstrap zones. Everything here is gated on s_exec.at_bp[zi].enabled, which is false for every zone of
  * every normal run (profile_executor_run.c clears it at each start), so a normal profile run never reaches the module.
  * The hooks are small noinline functions so the PID-tick edits stay one line each and the stack cost is one frame.

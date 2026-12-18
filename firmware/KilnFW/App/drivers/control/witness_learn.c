@@ -1,4 +1,4 @@
-// witness_learn -- see witness_learn.h (docs/WITNESS_CONE_PLAN.md sec 7.1).
+// witness_learn -- see witness_learn.h (docs/WITNESS_CONE.md sec 7.1).
 #include "witness_learn.h"
 #include "witness_cone.h"
 

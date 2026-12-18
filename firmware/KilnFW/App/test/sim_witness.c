@@ -1,4 +1,4 @@
-// sim_witness -- WP3 of docs/WITNESS_CONE_PLAN.md (sec 9.3): whole-firing simulations of the witness-cone
+// sim_witness -- WP3 of docs/WITNESS_CONE.md (sec 9.3): whole-firing simulations of the witness-cone
 // correction logic (witness_cone / witness_trim / witness_learn / witness_hotstart / heatwork_estimator) on the S1
 // big-kiln plant. Host only; no firmware behaviour is touched.
 //
@@ -3304,7 +3304,7 @@ int main(void)
 {
     if (getenv("WP3_ORACLE")) { diag_oracle(); return 0; }
     const clock_t t0 = clock();
-    printf("sim_witness: witness-cone whole-firing simulations (docs/WITNESS_CONE_PLAN.md sec 9.3)%s\n", full_run() ? " [KILN_SIM_FULL]" : "");
+    printf("sim_witness: witness-cone whole-firing simulations (docs/WITNESS_CONE.md sec 9.3)%s\n", full_run() ? " [KILN_SIM_FULL]" : "");
     if (getenv("WP3_ONLY") && strstr(getenv("WP3_ONLY"), "T5")) { // developer switch: the T5 sweep alone, both observer nodes
         for (g_obs_node = 0; g_obs_node < 2; g_obs_node++) {
             g_id_sfx = g_obs_node ? "@L" : "@C";

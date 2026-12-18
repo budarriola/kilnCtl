@@ -934,7 +934,7 @@ esp_err_t profiles_live_http_start(void)
         }
     }
 
-    /* WP9: POST /api/profile/live/witness (docs/WITNESS_CONE_PLAN.md sec 5.2) rides with the live-edit routes. */
+    /* WP9: POST /api/profile/live/witness (docs/WITNESS_CONE.md sec 5.2) rides with the live-edit routes. */
     esp_err_t werr = profiles_live_witness_http_register(server);
     if (werr != ESP_OK) {
         return werr;

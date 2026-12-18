@@ -752,7 +752,7 @@ try {
         New-Item -ItemType Directory -Force -Path $script:hostScratchCwd | Out-Null
         Push-Location $script:hostScratchCwd
         try {
-            # sim_witness (WITNESS_CONE_PLAN sec 9.3) runs ~3-5 min alone (full W7 grid, denser-look variants, LRISK) and longer on a loaded host: its own bound.
+            # sim_witness (WITNESS_CONE sec 9.3) runs ~3-5 min alone (full W7 grid, denser-look variants, LRISK) and longer on a loaded host: its own bound.
             $runTimeout = if ($Name -eq "sim_witness") { [Math]::Max($TestTimeoutSec, 900) } elseif ($Name -eq "main") { [Math]::Max($TestTimeoutSec, 600) } else { $TestTimeoutSec }
             $exeExit = Invoke-HostTestProcess -Name $Name -ExePath $ExePath -TimeoutSec $runTimeout
         } finally {
@@ -1051,7 +1051,7 @@ try {
             # test_zones_http.c's fingerprint/round-trip tests drive it
             # through its public header like any other linked module.
             "`"$(Join-Path $driversDir 'persist/ct_verify_store.c')`" " +
-            # WITNESS_CONE_PLAN WP8: zones_config_store.c's nvs_save()/nvs_load() report the zones' meaning
+            # WITNESS_CONE WP8: zones_config_store.c's nvs_save()/nvs_load() report the zones' meaning
             # stamps to the learned-offset store, and cfgfs_file_validate.c names its validator.
             "`"$(Join-Path $driversDir 'persist/witness_offsets_store.c')`" " +
             "`"$(Join-Path $driversDir 'persist/tc_suspect_store.c')`" " +
@@ -2264,7 +2264,7 @@ try {
     Invoke-HostTestExe -Name "zone_coupling_solve" -ExePath $exe20 -BuildCmd $cmd20
 
     # ---- test_sim_firing_eval.c: its own separate executable ---------------
-    # AUTOTUNE_ALL_ZONES_PLAN.md S3 (sec 7.3): the closed-loop firing evaluator
+    # AUTOTUNE_ALL_ZONES.md S3 (sec 7.3): the closed-loop firing evaluator
     # (sim_firing_eval.c). Own executable: it defines s_exec and the
     # zones_config_*/zone_model_at/coupling_at fakes the real
     # profile_executor_feedforward.c needs, which would multiply-define
@@ -2295,7 +2295,7 @@ try {
     Invoke-HostTestExe -Name "autotune_boot_pi" -ExePath $exeBpi -BuildCmd $cmdBpi
 
     # ---- sim_autotune_ab.c: its own separate executable -------------------
-    # AUTOTUNE_ALL_ZONES_PLAN.md S4 (sec 7.4): the A/B decision gate. #includes
+    # AUTOTUNE_ALL_ZONES.md S4 (sec 7.4): the A/B decision gate. #includes
     # test_autotune_allzones_ident.c (the S2a harness: its statics run the
     # identification) and drives the S3 evaluator (sim_firing_eval.c, which
     # defines s_exec and the zones_config_* fakes: hence its own executable).
@@ -2319,7 +2319,7 @@ try {
     Invoke-HostTestExe -Name "sim_autotune_ab" -ExePath $exeAb -BuildCmd $cmdAb
 
     # ---- sim_autotune_engine.c: its own separate executable ---------------
-    # AUTOTUNE_ALL_ZONES_PLAN.md E2 (sec 7.5): the engine-in-the-loop harness. #includes the five
+    # AUTOTUNE_ALL_ZONES.md E2 (sec 7.5): the engine-in-the-loop harness. #includes the five
     # autotune_engine*.c files plus autotune_engine_host_stubs.h (shared with test_autotune_engine_prestart.c)
     # and drives them against the S1 sim_kiln plant at 1 s ticks. Same link set as the prestart executable
     # (real thermal_guard/heater_output/pid_autotune/...) minus unit_pref_fake.c plus nothing else.
@@ -2338,7 +2338,7 @@ try {
     Invoke-HostTestExe -Name "sim_autotune_engine" -ExePath $exeAe2 -BuildCmd $cmdAe2
 
     # ---- test_sim_autotune_fake_exec.c: its own separate executable (E3j) -------
-    # AUTOTUNE_ALL_ZONES_PLAN.md E3j: the fake executor (sim_autotune_fake_exec.c) implementing the E3g/E3h
+    # AUTOTUNE_ALL_ZONES.md E3j: the fake executor (sim_autotune_fake_exec.c) implementing the E3g/E3h
     # profile_executor_at_* API over the E3c stepwise session; self-test only. Same link set as sim_firing_eval.
     $exeFx = Join-Path $outDir "kilnctl_host_tests_sim_at_fake_exec.exe"
     $fxObjDir = Join-Path $outDir "fx"
@@ -2353,7 +2353,7 @@ try {
     Invoke-HostTestExe -Name "sim_at_fake_exec" -ExePath $exeFx -BuildCmd $cmdFx
 
     # ---- sim_autotune_m1.c: its own separate executable (E3k) ----------------------
-    # AUTOTUNE_ALL_ZONES_PLAN.md E3k: the REAL all-zones engine (autotune_engine*.c incl. _allzones.c / _allzones_fit.c, #included
+    # AUTOTUNE_ALL_ZONES.md E3k: the REAL all-zones engine (autotune_engine*.c incl. _allzones.c / _allzones_fit.c, #included
     # like sim_autotune_engine.c) driving the FAKE executor (sim_autotune_fake_exec.c over the E3c stepwise session) on the S1 plants:
     # bring-up, checkpoint, abort paths. The link set is the union of sim_autotune_engine and sim_at_fake_exec.
     $exeM1 = Join-Path $outDir "kilnctl_host_tests_sim_at_m1.exe"
@@ -2374,7 +2374,7 @@ try {
     Invoke-HostTestExe -Name "sim_at_m1" -ExePath $exeM1 -BuildCmd $cmdM1
 
     # ---- sim_autotune_e3q.c: its own separate executable (E3q) ----------------------
-    # AUTOTUNE_ALL_ZONES_PLAN.md E3q: the end-to-end acceptance sweep. #includes sim_autotune_m1.c (main renamed) and adds the S4-preset x seeds
+    # AUTOTUNE_ALL_ZONES.md E3q: the end-to-end acceptance sweep. #includes sim_autotune_m1.c (main renamed) and adds the S4-preset x seeds
     # gates, the guard Fisher rule against ORACLE, closed-loop firings of the engine gains, unit F and aux. Default subset runs inside the host
     # budget; KILN_E3Q_SET=full / KILN_E3Q_SEEDS=20 are opt-in. Same link set as sim_at_m1.
     $exeE3q = Join-Path $outDir "kilnctl_host_tests_sim_at_e3q.exe"
@@ -3753,7 +3753,7 @@ try {
             "`"$(Join-Path $driversDir 'control/pid.c')`" `"$(Join-Path $driversDir 'control/pid_fuzzy.c')`""
     Invoke-HostTestExe -Name "sim_fuzzy_closedloop" -ExePath $exeFuzzyCl -BuildCmd $cmdFuzzyCl
 
-    # ---- sim_witness.exe: docs/WITNESS_CONE_PLAN.md sec 9.3 (WP3): whole-firing witness-cone simulations on the S1 big-kiln plant.
+    # ---- sim_witness.exe: docs/WITNESS_CONE.md sec 9.3 (WP3): whole-firing witness-cone simulations on the S1 big-kiln plant.
     # Runs automatically and gates the build: it exits non-zero on any failed criterion (a printed verdict alone is not a pass).
     # The default run is complete (all grids, both observer nodes @C/@L, about 10 min); KILN_SIM_FULL=1 only lengthens the learning sweeps.
     $exeSimWitness = Join-Path $outDir "kilnctl_sim_witness.exe"
@@ -4289,7 +4289,7 @@ try {
     # 109 -> 110: diag_bundle_http (FD-01 DB-09)
     # 110 -> 111: sim_firing_eval (AUTOTUNE_ALL_ZONES S3)
     # 111 -> 112: sim_autotune_ab (AUTOTUNE_ALL_ZONES S4)
-    # 112 -> 113: sim_witness (WITNESS_CONE_PLAN WP3)
+    # 112 -> 113: sim_witness (WITNESS_CONE WP3)
     # 113 -> 114: sim_autotune_engine (AUTOTUNE_ALL_ZONES E2)
     # 114 -> 115: autotune_boot_pi (AUTOTUNE_ALL_ZONES E3e)
     # 115 -> 116: sim_at_fake_exec (AUTOTUNE_ALL_ZONES E3j)

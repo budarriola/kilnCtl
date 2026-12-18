@@ -148,7 +148,7 @@ static void test_decode_refuses_bad_magic(void)
     TEST_CHECK(!event_log_decode(zeros, &out), "all-zero bytes are refused, not decoded as a valid event");
 }
 
-// WP7b: the witness codes 7-9 (WITNESS_CONE_PLAN.md sec 7) round-trip; arg packing (new_dwell_min << 16) | old_dwell_min.
+// WP7b: the witness codes 7-9 (WITNESS_CONE.md sec 7) round-trip; arg packing (new_dwell_min << 16) | old_dwell_min.
 static void test_witness_codes(void)
 {
     TEST_SECTION("event_log: witness codes 7, 8, 9 round-trip with their args and 15-character notes");

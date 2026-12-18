@@ -363,7 +363,7 @@ bool live_edit_check_window(const profile_t *running, const profile_t *candidate
             return true;
         }
     }
-    /* WP5a (docs/WITNESS_CONE_PLAN.md sec 4.8): per-zone peak trims may change only while the running profile's
+    /* WP5a (docs/WITNESS_CONE.md sec 4.8): per-zone peak trims may change only while the running profile's
      * peak segment is running or still to come. Once it is behind us they are frozen like every other finished
      * segment (the peak segment itself is already frozen above, so the running peak index is stable). */
     {

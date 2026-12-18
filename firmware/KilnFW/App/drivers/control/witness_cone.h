@@ -1,4 +1,4 @@
-// witness_cone -- pure witness-cone model (docs/WITNESS_CONE_PLAN.md sec 3, 4).
+// witness_cone -- pure witness-cone model (docs/WITNESS_CONE.md sec 3, 4).
 //
 // No FreeRTOS, no I/O, no globals, no allocation. WP1a part: the sec 4 constants, the offset
 // sensitivity mapping, the cone state table, bend, and the monotone clamp across a set's adjacent

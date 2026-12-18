@@ -127,7 +127,7 @@ def build_post_fields(
     on_off_rules()), not checked here -- this module does not duplicate
     firmware-side range validation, same convention as zones_http_client.py.
 
-    Profile v5 per-zone peak trims (docs/WITNESS_CONE_PLAN.md sec 4.8/9.2): trims are never created here (only the
+    Profile v5 per-zone peak trims (docs/WITNESS_CONE.md sec 4.8/9.2): trims are never created here (only the
     witness apply sets them). A save that carries no trim field keeps the stored profile's trims on the board, so a
     read-modify-write cannot drop or invent them (the board itself clears them when the peak segment index changes or
     the peak target_c moves by more than 0.5 C); ``clear_trims=True`` sends ``clear_trims=1`` and zeroes them

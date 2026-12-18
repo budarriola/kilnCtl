@@ -344,7 +344,7 @@ float zone_coupling_solve_hold(bool z_qualifies, float z_ff_k_dc, uint8_t zi, bo
                                coupling_solve_reason_t *out_reason, bool *out_membership_changed,
                                zone_coupling_hold_cache_t *cache_row, uint16_t *prev_membership_sig);
 
-/* WP6a (docs/WITNESS_CONE_PLAN.md sec 4.8): the same coupled hold solve with ONE SETPOINT PER ZONE. `setpoint_c_by_zone`
+/* WP6a (docs/WITNESS_CONE.md sec 4.8): the same coupled hold solve with ONE SETPOINT PER ZONE. `setpoint_c_by_zone`
  * is indexed by zone number (at least `zone_count` entries; only qualifying members and zi are read): row r of the
  * system has dT = setpoint_c_by_zone[members[r]] - ambient_c, so a trimmed neighbour is solved at its own setpoint and
  * the matrix is never fed zi's setpoint for every row. zone_coupling_solve_hold() above is this with every entry

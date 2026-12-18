@@ -1,4 +1,4 @@
-// witness_tc -- "zone far from its neighbours: check its thermocouple" detection (docs/WITNESS_CONE_PLAN.md sec 7.2).
+// witness_tc -- "zone far from its neighbours: check its thermocouple" detection (docs/WITNESS_CONE.md sec 7.2).
 //
 // Pure: no FreeRTOS, no I/O, no globals, no sentence text (the page builds the sentence, with the selected C/F unit, from the
 // output). A zone whose thermocouple reads high (Type K ageing, sheath) shows cones far BEHIND its neighbours (under-fired); one that

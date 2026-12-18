@@ -76,7 +76,7 @@ extern "C" {
 #define ZONE_MODEL_K_MAX 5000.0f
 #define ZONE_MODEL_TIME_MAX_S 86400.0f
 
-/* zone_cfg_t::model_source (ZONES_CFG_VERSION 27->28, docs/AUTOTUNE_ALL_ZONES_PLAN.md C1): who produced
+/* zone_cfg_t::model_source (ZONES_CFG_VERSION 27->28, docs/AUTOTUNE_ALL_ZONES.md C1): who produced
  * model_k_dc/tau/dead_time. Consumers add the coupling row to k_dc only for ISOLATED. */
 #define ZONE_MODEL_SOURCE_NONE 0u      /* no model / unknown */
 #define ZONE_MODEL_SOURCE_ISOLATED 1u  /* single-zone step test: coupling row NOT included */
@@ -1812,7 +1812,7 @@ float zones_config_apply_cal(uint8_t zone_index, float raw_c);
  * kiln_cfg_store.c entries already on a board's flash keep their old
  * (smaller) blob size until re-saved, same discipline as every prior
  * ZONES_CFG_VERSION migration. */
-/* 896 -> 1152 (ZONES_CFG_VERSION 28->29, docs/AUTOTUNE_ALL_ZONES_PLAN.md C3): the per-zone loss model
+/* 896 -> 1152 (ZONES_CFG_VERSION 28->29, docs/AUTOTUNE_ALL_ZONES.md C3): the per-zone loss model
  * (five floats + one byte, 24 bytes with alignment) appended to zone_cfg_t adds 24 bytes per zone across
  * MAX31856_CHANNEL_COUNT (3) zones = 72 bytes -> 968 bytes; the cap is 1152 (owner/coordinator 2026-12-14) to leave headroom for E3/E5. Existing
  * kiln_cfg_store.c entries on a board's flash keep their old (smaller) blob size until re-saved. */

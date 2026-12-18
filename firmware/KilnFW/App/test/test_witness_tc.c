@@ -1,4 +1,4 @@
-// witness_tc tests (docs/WITNESS_CONE_PLAN.md sec 7.2): the "check its thermocouple" detection.
+// witness_tc tests (docs/WITNESS_CONE.md sec 7.2): the "check its thermocouple" detection.
 #include "test_common.h"
 #include <math.h>
 #include <string.h>

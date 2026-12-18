@@ -36,7 +36,7 @@
  * where the formatting code is DEFINED changed, and (2026-09-23) where the
  * buffer itself lives -- see the handler's own comment below. */
 
-/* ---- E6: the all-zones (M1) additions (docs/AUTOTUNE_ALL_ZONES_PLAN.md "E6 as built") ------------------------------------
+/* ---- E6: the all-zones (M1) additions (docs/AUTOTUNE_ALL_ZONES.md "E6 as built") ------------------------------------
  * The JSON stays Celsius throughout (one unit per document, like every other route); `temp_unit` says the user's selected
  * unit and the front end converts. NaN prints as null. The trace.csv download is the exception: a user-facing file, so it is
  * in the selected unit with the unit in the column names. */

@@ -1,4 +1,4 @@
-// sim_autotune_m1 -- E3k of docs/AUTOTUNE_ALL_ZONES_PLAN.md (sec 7.5, case M1): the REAL all-zones engine (autotune_engine*.c
+// sim_autotune_m1 -- E3k of docs/AUTOTUNE_ALL_ZONES.md (sec 7.5, case M1): the REAL all-zones engine (autotune_engine*.c
 // #included into this translation unit like sim_autotune_engine.c does) run end to end against the E3j FAKE EXECUTOR
 // (sim_autotune_fake_exec.c over the E3c stepwise S3 session) on the S1 plants. The engine builds its own bring-up
 // schedule, starts it through profile_executor_run_autotune() (the fake's version builds the S3 session from it, with the

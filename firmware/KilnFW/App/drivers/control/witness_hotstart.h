@@ -1,4 +1,4 @@
-// witness_hotstart -- pure hot-start logic of the witness cone (docs/WITNESS_CONE_PLAN.md sec 3.6, 4.4).
+// witness_hotstart -- pure hot-start logic of the witness cone (docs/WITNESS_CONE.md sec 3.6, 4.4).
 //
 // No state, no globals, no allocation, no large stack: safe on the 8 KB httpd stack. The caller owns the
 // run-level hot_start flag, each set's anchored flag and t_x (the witness record, WP7).

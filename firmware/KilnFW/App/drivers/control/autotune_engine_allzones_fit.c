@@ -1,7 +1,7 @@
 #include "autotune_engine_internal.h"
 #include "autotune_boot_pi.h"
 
-/* All-zones (M1) autotune, E3k: the fits and stores behind the bring-up and checkpoint (docs/AUTOTUNE_ALL_ZONES_PLAN.md
+/* All-zones (M1) autotune, E3k: the fits and stores behind the bring-up and checkpoint (docs/AUTOTUNE_ALL_ZONES.md
  * "E3 split", Q4, Q6, Q10-Q12, Q17). Pure functions on the PSRAM workspace az_ws_t: no s_at, no locks, no executor. The
  * orchestration (autotune_engine_allzones.c) calls them from the engine task with s_at.lock NOT held (AZ_OUTSIDE_LOCK).
  * Float stores, double scratch per fit (Q11); every fit frame is small, the arrays live in the workspace. */

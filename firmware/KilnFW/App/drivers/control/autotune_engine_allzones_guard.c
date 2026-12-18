@@ -1,6 +1,6 @@
 #include "autotune_engine_internal.h"
 
-/* All-zones (M1) autotune, E3m: the weak / dead element aborts (docs/AUTOTUNE_ALL_ZONES_PLAN.md section 2.2, "Weak or dead element").
+/* All-zones (M1) autotune, E3m: the weak / dead element aborts (docs/AUTOTUNE_ALL_ZONES.md section 2.2, "Weak or dead element").
  * Pure functions on the PSRAM workspace az_ws_t, called once per completed 10 s sample from the engine tick (autotune_engine_allzones.c),
  * engine task, no lock held. Everything reads the rolling 10 min window cw_* (az_ws_win_push); the state added to the workspace is the guard counters
  * gd_* (per zone: 4 x uint16 judgment runs, an uint32 anchor time and a float anchor reading; a few scalars: about 80 B in all). Locals are scalars only.

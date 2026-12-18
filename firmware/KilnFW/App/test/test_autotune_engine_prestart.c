@@ -5335,7 +5335,7 @@ static void test_probe_done_computes_identify_duty_and_rewinds_to_settling(void)
 }
 
 // ---------------------------------------------------------------------------
-// A0a (docs/AUTOTUNE_ALL_ZONES_PLAN.md sec 1.2): slow-kiln stop, target-mode 75% checkpoint, overrun abort,
+// A0a (docs/AUTOTUNE_ALL_ZONES.md sec 1.2): slow-kiln stop, target-mode 75% checkpoint, overrun abort,
 // target-mode guard setpoint, scale clamp, probe fast-path test. Part one feeds synthetic exponential traces to
 // the per-sample seam; part two drives the REAL tick (autotune_engine_tick_locked_impl) one sample per tick.
 // ---------------------------------------------------------------------------

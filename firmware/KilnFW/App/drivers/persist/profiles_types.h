@@ -197,7 +197,7 @@ typedef struct {
      * existed). */
     uint8_t on_off_rule_count;
     profile_on_off_rule_t on_off_rules[PROFILE_MAX_ON_OFF_RULES];
-    /* Tail-append, PROFILE_VERSION 4 -> 5 (docs/WITNESS_CONE_PLAN.md sec 4.8).
+    /* Tail-append, PROFILE_VERSION 4 -> 5 (docs/WITNESS_CONE.md sec 4.8).
      * Per-zone peak trim: a DELTA in C on the shared schedule's setpoint for
      * that zone, applied only while dwelling in segment trim_seg (the executor
      * side is WP6a; until then these fields are stored and validated but never

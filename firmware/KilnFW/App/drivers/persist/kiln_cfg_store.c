@@ -114,7 +114,7 @@ NVS_KEY_LEN_CHECK(NVS_KEY_STORE_REV);
 #define KILN_CFG_STORE_V3_COUNT 10u
 
 /* v2 and v3 blob ceiling: 896. ZONES_CONFIG_BLOB_MAX_SIZE was widened 896 -> 1152 at ZONES_CFG_VERSION 28->29 (the
- * per-zone loss model, docs/AUTOTUNE_ALL_ZONES_PLAN.md C3) and, exactly as the 512 -> 640 widening above did, that
+ * per-zone loss model, docs/AUTOTUNE_ALL_ZONES.md C3) and, exactly as the 512 -> 640 widening above did, that
  * macro sizes a member of the PERSISTED struct, so the kiln-config store went v3 -> v4 with it. The frozen v2 and v3
  * layouts hardcode the 896 they were written with; they must never track the live macro again. */
 #define KILN_CFG_STORE_BLOB_MAX_SIZE_V2 896u
@@ -279,7 +279,7 @@ static void migrate_store_v2_to_v3(const kiln_cfg_store_blob_v2_t *src, kiln_cfg
     }
 }
 
-/* Migrates a v3 store into the current (v4) layout (ZONES_CFG_VERSION 28->29, docs/AUTOTUNE_ALL_ZONES_PLAN.md C3: the
+/* Migrates a v3 store into the current (v4) layout (ZONES_CFG_VERSION 28->29, docs/AUTOTUNE_ALL_ZONES.md C3: the
  * zones blob grew to 968 bytes, so every entry's blob array widened 896 -> 1152). Every field copied by name, the
  * shorter blob copied into the wider array and the remainder left zeroed (blob_len still says how much is real, and
  * the zones decoder migrates the 896-byte v28 bytes inside it when the slot is applied). Lossless. */

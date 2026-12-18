@@ -1,4 +1,4 @@
-// Host tests for tc_suspect_store.c (docs/WITNESS_CONE_PLAN.md decision 70): the per-zone suspect-thermocouple latch. Set (run-end note), persist
+// Host tests for tc_suspect_store.c (docs/WITNESS_CONE.md decision 70): the per-zone suspect-thermocouple latch. Set (run-end note), persist
 // (one atomic write, reboot round trip), block (start refusal names the zone), clear (a) "repaired / checked OK", clear (b) a changed
 // thermocouple, mode of failure (power loss mid-write leaves the old file), backup import/snapshot, factory erase, fail-open.
 // The driver is #included so the static state is reachable (same convention as test_witness_offsets_store.c).

@@ -271,7 +271,7 @@ typedef enum {
  * is independent of fault[], so it coexists with (and survives) any fault
  * injection, e.g. a later TC fault. See sim_kiln_inject_element_weak(). */
 
-/* S1 (docs/AUTOTUNE_ALL_ZONES_PLAN.md sec 7.1). SOURCE (0) is the default and
+/* S1 (docs/AUTOTUNE_ALL_ZONES.md sec 7.1). SOURCE (0) is the default and
  * the ORIGINAL model, bit-identical to before S1: coupling_w_per_c[i][j] is W
  * into zone i per unit of zone j's duty. EXCHANGE reads exchange_w_per_c[i][j]
  * as a conductance on (T_j - T_i): power into zone i's element is

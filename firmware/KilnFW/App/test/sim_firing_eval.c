@@ -1,4 +1,4 @@
-// sim_firing_eval.c -- see sim_firing_eval.h (S3, docs/AUTOTUNE_ALL_ZONES_PLAN.md sec 7.3).
+// sim_firing_eval.c -- see sim_firing_eval.h (S3, docs/AUTOTUNE_ALL_ZONES.md sec 7.3).
 //
 // Links the production pid.c, heater_output.c, zone_coupling_solve.c, firing_score.c and
 // profile_executor_feedforward.c. The zone_runtime_t / s_exec the FF code reads are the REAL ones

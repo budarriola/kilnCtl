@@ -1,4 +1,4 @@
-/* E3i parity (docs/AUTOTUNE_ALL_ZONES_PLAN.md): the scripted plant and the pinned Kp / Ti / duty sequence shared by
+/* E3i parity (docs/AUTOTUNE_ALL_ZONES.md): the scripted plant and the pinned Kp / Ti / duty sequence shared by
  * test_sim_firing_eval.c (a real sfe_run session, SFE_BOOT_ADAPT_DEC, on a one-zone legacy plant of these constants) and
  * test_profile_executor_prestart.c (the real executor tick, bootstrap zone of an autotune run, on the same first-order
  * plant with the same reading quantisation). The two executables cannot link together (each defines s_exec); the golden

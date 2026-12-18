@@ -341,7 +341,7 @@ bool profiles_parse_profile_fields(const char *body, profile_t *p, const profile
     return true;
 }
 
-/* WP5a (docs/WITNESS_CONE_PLAN.md sec 4.8): the per-zone peak trim rules. Values (finite, +-25 C, 0.5 C steps)
+/* WP5a (docs/WITNESS_CONE.md sec 4.8): the per-zone peak trim rules. Values (finite, +-25 C, 0.5 C steps)
  * are data sanity and are checked in EVERY mode. The rules that depend on the CURRENT zone config -- trim_seg is the
  * peak, the zone is in the mask and drives the run, peak target + trim <= ceiling - 10 C -- are HARD only: a saved
  * profile is portable between kilns (and a later zone change must not lock it out of saving, Q1), so ADVISORY never

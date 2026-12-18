@@ -1,4 +1,4 @@
-/* main_page.html: witness-cone icon, dialog, sentences and request bodies (docs/WITNESS_CONE_PLAN.md sec 2, 6, 9.4; WP10).
+/* main_page.html: witness-cone icon, dialog, sentences and request bodies (docs/WITNESS_CONE.md sec 2, 6, 9.4; WP10).
  * The page's real functions are extracted (the test_main_heatwork.js pattern); kcUnit and kcEscapeHtml are app.js's real ones.
  * Run: node firmware/KilnFW/App/test/test_main_witness.js */
 'use strict';

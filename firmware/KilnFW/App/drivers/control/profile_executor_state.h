@@ -388,7 +388,7 @@ typedef struct {
      * changed something" shape. See s_exec_state_t.dwell_credit_applied_s
      * (profile_executor_internal.h) for the exact accumulation/reset rule. */
     float    ramp_dwell_credit_applied_s;
-    /* WP7a (docs/WITNESS_CONE_PLAN.md sec 7): the witness record's run-level fields. witness_seg 0xFF = no witness segment (credit not suppressed). */
+    /* WP7a (docs/WITNESS_CONE.md sec 7): the witness record's run-level fields. witness_seg 0xFF = no witness segment (credit not suppressed). */
     uint8_t  witness_seg;
     bool     witness_hot_start;
     bool     witness_pre_done;     /* the single learned-start solve of the firing has been taken */

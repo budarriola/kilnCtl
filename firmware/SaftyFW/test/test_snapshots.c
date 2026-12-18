@@ -87,7 +87,7 @@ static void test_reduce_zones_non_finite_floats_ineligible(void)
     TEST_CHECK(count == 0u, "all zones non-finite -> zone_count 0");
 }
 
-// WP6b (docs/WITNESS_CONE_PLAN.md sec 8): the ESP now sends each zone's own setpoint, so S2's threshold input is the MAX of
+// WP6b (docs/WITNESS_CONE.md sec 8): the ESP now sends each zone's own setpoint, so S2's threshold input is the MAX of
 // unequal zone setpoints, and a +25 C trimmed zone moves it by exactly 25 C.
 static void test_reduce_zones_unequal_setpoints_take_max_wp6b(void)
 {

@@ -3,7 +3,7 @@
 #include "pid_range_model.h" /* the shared range formula (E3u) */
 #include "danger_mode.h"          /* danger_mode_blocks_start() */
 
-/* All-zones (M1) hand-over and relay drive, E3o (docs/AUTOTUNE_ALL_ZONES_PLAN.md "E3 split", plan section 2.1 step 4).
+/* All-zones (M1) hand-over and relay drive, E3o (docs/AUTOTUNE_ALL_ZONES.md "E3 split", plan section 2.1 step 4).
  *
  * After the dwell the executor is stopped (profile_executor_at_stop_for_handover: relays off, no fault, the board lock stays set) and the engine
  * claims every tuned zone within AZ_HANDOVER_MAX_S, the same claims a single-zone run takes (per-zone and whole-board heat claims, the relay
@@ -1014,7 +1014,7 @@ void az_relay_tick(az_ws_t *w)
     az_rl_finish(w);
 }
 
-/* ==== E3p: relay fit and result (docs/AUTOTUNE_ALL_ZONES_PLAN.md "E3p") =========================================================================
+/* ==== E3p: relay fit and result (docs/AUTOTUNE_ALL_ZONES.md "E3p") =========================================================================
  * Called once by the exit funnel (az_finish), engine task, no lock held, before the workspace is freed; the result lands in w->rs and az_finish copies it,
  * zone-indexed, into s_at.az_res. Every helper is its own noinline frame (the engine task's stack ceiling); the relay fit's arrays are one transient PSRAM
  * block (8 x n doubles, about 46 kB at the 2 h store), the fit struct and the matched FOPDT live in the workspace.
@@ -1398,7 +1398,7 @@ static AZ_NOINLINE void az_res_full(az_ws_t *w, bool secant)
          * 30 s; scaled by w_i like TL) and the relay point itself (Ku = 1 / |G_c| with the boxcar correction). Kp is the MIDDLE of the available candidates
          * (the lower of two) and at most the relay point's, Ti is the Tyreus-Luyben 2.2 Tu of the matched point (floored at the measured relay period). E3t measured the old rule (lowest Kp, longest Ti) at Kp 0.56-0.6 and
          * Ti 1.3-1.4x the oracle: guard 4 trips on the small kilns, guard 1 slow approaches; the middle Kp with the TL Ti was the closest of three
-         * constructions to the scalar Kp x1.5 / Ti x0.5 result (docs/AUTOTUNE_ALL_ZONES_PLAN.md, E3u as built). */
+         * constructions to the scalar Kp x1.5 / Ti x0.5 result (docs/AUTOTUNE_ALL_ZONES.md, E3u as built). */
         double kp_s = 0.0, kp_d = 0.0, kp_cmin, kp_cmax;
         if (w->rs_fc.ok && w->rs_fc.k > 0.0 && w->rs_fc.tau_s > 0.0) {
             const double le = w->rs_fc.l_s < AZ_RES_L_FLOOR_S ? AZ_RES_L_FLOOR_S : w->rs_fc.l_s;

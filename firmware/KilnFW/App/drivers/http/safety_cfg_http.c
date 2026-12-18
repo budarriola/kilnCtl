@@ -2228,7 +2228,7 @@ static s8_rate_guard_estimate_reason_t rate_guard_gather_and_estimate(float *out
          * estimate.c's isfinite() check on the summed total). */
         float coupling_row[MAX31856_CHANNEL_COUNT] = {0};
         float coupling_sum = 0.0f;
-        /* C1 (docs/AUTOTUNE_ALL_ZONES_PLAN.md sec 5): the coupling row is added ONLY on top of an
+        /* C1 (docs/AUTOTUNE_ALL_ZONES.md sec 5): the coupling row is added ONLY on top of an
          * isolated single-zone fit. An effective (adaptive/all-zones) model's k_dc already carries
          * the neighbours' contribution, so adding the row would count it twice; unknown provenance
          * is not guessed at (no row). */

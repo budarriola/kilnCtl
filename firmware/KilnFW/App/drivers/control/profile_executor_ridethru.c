@@ -7,7 +7,7 @@
  * The ride-through zone's own guards (they need its TC) and its own PID are off; it leaves the ramp lock / lagging logic; the working zones
  * keep every guard and the Pico keeps watching every working TC (SaftyFW untouched). Recovery: the TC reads valid for RT_RECOVER_DEBOUNCE_S
  * continuously, then a bumpless re-seed of the zone's PID at its last ride-through duty. A TC that flaps (more than RT_MAX_FAULTS entries in
- * one firing) stays in ride-through to the end. Study: docs/WITNESS_CONE_PLAN.md "Thermocouple ride-through and PID-required start".
+ * one firing) stays in ride-through to the end. Study: docs/WITNESS_CONE.md "Thermocouple ride-through and PID-required start".
  * All functions with s_exec.lock held; no heavy math per tick (the ratio is cached per setpoint and neighbour). */
 #include "profile_executor_internal.h"
 #include "thermo_channel_read.h"

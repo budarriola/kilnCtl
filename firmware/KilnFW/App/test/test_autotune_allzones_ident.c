@@ -1,4 +1,4 @@
-// S2a (docs/AUTOTUNE_ALL_ZONES_PLAN.md sec 7.2): the all-zones identification functions of
+// S2a (docs/AUTOTUNE_ALL_ZONES.md sec 7.2): the all-zones identification functions of
 // drivers/control/autotune_allzones_ident.c scored against the S1 ground truth on scripted sim_kiln runs.
 //
 // The script (one run = one preset, one seed): rest, a duty step (tangent L), a PI-driven ramp to the checkpoint T_cp,

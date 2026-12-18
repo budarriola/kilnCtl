@@ -1,4 +1,4 @@
-// Host tests for witness_offsets_store.c (docs/WITNESS_CONE_PLAN.md WP8, sec 7.1 / 9.5): validator, file
+// Host tests for witness_offsets_store.c (docs/WITNESS_CONE.md WP8, sec 7.1 / 9.5): validator, file
 // round trip, one write per change, write failure keeps RAM, bad file left alone, invalidation by meaning
 // stamp (calibration / TC type / assignment / lag tau), backup-import entry point, kiln-scope list.
 // The driver is #included so the static state is reachable, same convention as test_iter_tune_store.c.

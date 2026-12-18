@@ -1,5 +1,5 @@
 // Host stubs for App/drivers/control/autotune_engine*.c, shared by test_autotune_engine_prestart.c and
-// sim_autotune_engine.c (AUTOTUNE_ALL_ZONES_PLAN.md E2; extracted verbatim from the prestart test, which
+// sim_autotune_engine.c (AUTOTUNE_ALL_ZONES.md E2; extracted verbatim from the prestart test, which
 // keeps its own tests). Include AFTER the five engine .c files (they define s_at/TAG) in ONE translation unit.
 // A includer that supplies its own MAX31856_read_all / relay-mask write defines AT_HOST_STUBS_OWN_THERMO_READ /
 // AT_HOST_STUBS_OWN_RELAY_WRITE first. Needs test_common.h's g_test_stub_lock_depth.

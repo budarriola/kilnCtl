@@ -1,4 +1,4 @@
-// witness_hotstart -- see witness_hotstart.h (docs/WITNESS_CONE_PLAN.md sec 3.6).
+// witness_hotstart -- see witness_hotstart.h (docs/WITNESS_CONE.md sec 3.6).
 #include "witness_hotstart.h"
 
 #include <math.h>

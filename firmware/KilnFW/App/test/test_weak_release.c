@@ -1,5 +1,5 @@
 // Weak-zone equal-miss release (profile_executor_weak_release.c): decision function, offset precedence, cadence, forecast.
-// docs/WITNESS_CONE_PLAN.md "Weak-zone release: implementation (WP-WZ)". The executor integration is in
+// docs/WITNESS_CONE.md "Weak-zone release: implementation (WP-WZ)". The executor integration is in
 // test_profile_executor_prestart.c (test_wzr_executor).
 #include "test_common.h"
 #include "../drivers/control/profile_executor_weak_release.h"

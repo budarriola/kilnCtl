@@ -436,7 +436,7 @@ static void exec_credit_zone_tick(uint8_t zi, bool credit_ramping_now, float seg
     ramp_assist_dwell_credit_tick(&s_exec.zones[zi], credit_ramping_now, behind_schedule_now, seg_target_c, dt_s);
 }
 
-/* WP7a (docs/WITNESS_CONE_PLAN.md sec 4.6): ramp-assist dwell credit is never spent on the witness segment (it would count approach heat
+/* WP7a (docs/WITNESS_CONE.md sec 4.6): ramp-assist dwell credit is never spent on the witness segment (it would count approach heat
  * work twice, and a record-only "no change" says the scheduled hold is right). Banking is unaffected; only the SPEND is forced to 0.
  * Caller holds s_exec.lock. seg_idx is a segment index of the running profile. */
 static bool exec_credit_suppressed(uint8_t seg_idx)

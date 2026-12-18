@@ -1,4 +1,4 @@
-// sim_kiln_presets -- S1 (docs/AUTOTUNE_ALL_ZONES_PLAN.md sec 7.1) plant
+// sim_kiln_presets -- S1 (docs/AUTOTUNE_ALL_ZONES.md sec 7.1) plant
 // presets for the all-zones autotune simulations. TEST FIXTURE constants only:
 // never shipped, never written into zones_config or a firmware default.
 //

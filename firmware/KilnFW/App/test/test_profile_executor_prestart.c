@@ -6393,7 +6393,7 @@ static void test_feedforward_hot_neighbor_subtracts_duty(void)
 }
 
 // ---------------------------------------------------------------------------
-// WP6a (docs/WITNESS_CONE_PLAN.md sec 4.8 / 9.2): per-zone setpoint, control side. zone_trim_applied_tick() and
+// WP6a (docs/WITNESS_CONE.md sec 4.8 / 9.2): per-zone setpoint, control side. zone_trim_applied_tick() and
 // zone_commanded_setpoint_c() are the production functions (this file #includes profile_executor.c).
 
 static void wp6a_setup_trim_run(float ramp_c_per_hr, float trim_c)
@@ -7166,7 +7166,7 @@ static void test_wp6b_too_hot_credit_stats_and_status(void)
 }
 
 
-/* ---- WP7a (docs/WITNESS_CONE_PLAN.md sec 4.6, 7): witness record in s_exec, credit suppression, 300 s duty mean, snapshot ---- */
+/* ---- WP7a (docs/WITNESS_CONE.md sec 4.6, 7): witness record in s_exec, credit suppression, 300 s duty mean, snapshot ---- */
 static char *pe_read_control_source(const char *file)
 {
     char rel[96];
@@ -18078,7 +18078,7 @@ static void test_heat_acquire_result_not_discarded(void)
     }
 }
 
-/* ---- E3g: executor autotune run (AUTOTUNE_ALL_ZONES_PLAN.md "E3 split", 7.5 cases 10, 13, 16) --------------- */
+/* ---- E3g: executor autotune run (AUTOTUNE_ALL_ZONES.md "E3 split", 7.5 cases 10, 13, 16) --------------- */
 static void e3g_profile(profile_t *p)
 {
     memset(p, 0, sizeof(*p));
@@ -18344,7 +18344,7 @@ static void test_e3g_pause_resume_refused_normal_unchanged(void)
     profile_executor_halt();
 }
 
-/* ---- E3h: executor autotune API (AUTOTUNE_ALL_ZONES_PLAN.md "E3 split"); the real task tick is driven ------- */
+/* ---- E3h: executor autotune API (AUTOTUNE_ALL_ZONES.md "E3 split"); the real task tick is driven ------- */
 /* Two-zone autotune run. zone 1 reads 25 C against a ~100 C setpoint, so the ramp lock (25 C band) holds. */
 static void e3h_tick_start(void)
 {

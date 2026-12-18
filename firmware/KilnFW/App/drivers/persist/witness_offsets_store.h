@@ -1,5 +1,5 @@
 // witness_offsets_store -- persisted per-zone learned cone offset L_z and its count n_z
-// (docs/WITNESS_CONE_PLAN.md sec 7.1 "Store", 9.5).
+// (docs/WITNESS_CONE.md sec 7.1 "Store", 9.5).
 //
 // One small versioned cfg-LittleFS file (WITNESS_OFFSETS_FILE_PATH, pref_cfg_fs rev-prefixed record,
 // cfg only, no NVS twin: the feature is new). Same shape as ct_verify_store.c: pure validator, RAM truth,

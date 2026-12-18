@@ -1,4 +1,4 @@
-// witness_trim -- pure per-zone peak trim solve (docs/WITNESS_CONE_PLAN.md sec 4.8, WP2c).
+// witness_trim -- pure per-zone peak trim solve (docs/WITNESS_CONE.md sec 4.8, WP2c).
 //
 // No FreeRTOS, no I/O, no globals, no allocation. Builds on witness_cone.h: the trim bounds, the coupling
 // gain, the cross-zone spread, the Hold / Trim / Trim + hold plans, the recommendation, trim-before-shorten

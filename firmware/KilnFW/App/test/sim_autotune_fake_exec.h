@@ -1,4 +1,4 @@
-// sim_autotune_fake_exec -- E3j of docs/AUTOTUNE_ALL_ZONES_PLAN.md: a host-only FAKE executor behind the E3g/E3h
+// sim_autotune_fake_exec -- E3j of docs/AUTOTUNE_ALL_ZONES.md: a host-only FAKE executor behind the E3g/E3h
 // autotune API of profile_executor.h (profile_executor_at_hold_now / _end_hold / _set_rate / _snapshot /
 // _stop_for_handover / _board_lock), driven over the E3c stepwise S3 session (sfe_open/step/hold_now/end_hold/set_rate/
 // close). The control loop is the real pid.c, heater_output.c, ramp_assist and thermal-guard inputs that sim_firing_eval.c

@@ -901,7 +901,7 @@ this section is verified beyond compiling.
 
 ## As built (2026-12): all-zones autotune bring-up, loss model, unwind, guards
 
-Written 2026-12-17 from the code. Plan and measurements: `docs/AUTOTUNE_ALL_ZONES_PLAN.md`; known limits:
+Written 2026-12-17 from the code. Plan and measurements: `docs/AUTOTUNE_ALL_ZONES.md`; known limits:
 `docs/KNOWN_ISSUES.md` (AUZ-01, AUZ-02). Where this section and an older section above disagree, this one follows the
 current code.
 

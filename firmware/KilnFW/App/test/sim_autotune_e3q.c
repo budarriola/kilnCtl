@@ -1,4 +1,4 @@
-// sim_autotune_e3q -- E3q of docs/AUTOTUNE_ALL_ZONES_PLAN.md: end-to-end acceptance of the all-zones autotune.
+// sim_autotune_e3q -- E3q of docs/AUTOTUNE_ALL_ZONES.md: end-to-end acceptance of the all-zones autotune.
 //
 // The REAL engine (autotune_engine*.c) against the E3j FAKE executor, on the S4 presets, several seeds per preset. This file
 // #includes sim_autotune_m1.c (its harness: m1_run, m1_out_t, the plant truth) with that file's main renamed, so the E3k..E3p

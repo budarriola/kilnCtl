@@ -1,4 +1,4 @@
-// sim_autotune_ab.c -- S4 of docs/AUTOTUNE_ALL_ZONES_PLAN.md (sec 7.4): the A/B decision gate.
+// sim_autotune_ab.c -- S4 of docs/AUTOTUNE_ALL_ZONES.md (sec 7.4): the A/B decision gate.
 //
 // Scores the all-zones autotune result (M1) against an oracle by FIRING each arm's gains through the S3 evaluator
 // (sim_firing_eval.c: real pid.c, heater_output.c, zone_coupling_solve.c, profile_executor_feedforward.c) with the real

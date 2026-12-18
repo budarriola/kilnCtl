@@ -563,7 +563,7 @@ void autotune_finalize_fit(void)
              (double)s_at.proposed_gains.kp, (double)s_at.proposed_gains.ki, (double)s_at.proposed_gains.kd);
 }
 
-/* ---- A0a: slow-kiln stop, target-mode checkpoint and overrun (AUTOTUNE_ALL_ZONES_PLAN.md sec 1.2) ----
+/* ---- A0a: slow-kiln stop, target-mode checkpoint and overrun (AUTOTUNE_ALL_ZONES.md sec 1.2) ----
  * On the 2960 B stack ceiling: the helpers below keep scalars only and never inline into the tick. */
 #if defined(_MSC_VER)
 #define AUTOTUNE_STEP_NOINLINE /* cl.exe host tests: no GCC attribute syntax */

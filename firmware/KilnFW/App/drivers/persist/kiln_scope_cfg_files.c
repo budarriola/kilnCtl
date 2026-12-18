@@ -42,8 +42,8 @@ static const char *const kKilnScopeFiles[] = {
     UPDATE_SETTINGS_FILE_PATH,       /* update repo preference */
     CT_VERIFY_CFG_FILE_PATH,         /* CT verify store (cfg only since 2026-10-07) */
     SETUP_WIZARD_PROGRESS_FILE_PATH, /* setup wizard progress (cfg only since 2026-10-07) */
-    WITNESS_OFFSETS_FILE_PATH,       /* witness-cone learned offsets (cfg only, WITNESS_CONE_PLAN WP8) */
-    TC_SUSPECT_FILE_PATH,            /* suspect-thermocouple latch (cfg only, WITNESS_CONE_PLAN decision 70) */
+    WITNESS_OFFSETS_FILE_PATH,       /* witness-cone learned offsets (cfg only, WITNESS_CONE WP8) */
+    TC_SUSPECT_FILE_PATH,            /* suspect-thermocouple latch (cfg only, WITNESS_CONE decision 70) */
     WITNESS_OFFSETS_BAD_FILE_PATH,   /* kept copy of an unusable witness_off.bin (WP8b); never exported by backup */
     TC_SUSPECT_BAD_FILE_PATH,        /* kept copy of an unusable tc_suspect.bin (WP8b); never exported by backup */
 };

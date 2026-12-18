@@ -1,4 +1,4 @@
-// E5 (docs/AUTOTUNE_ALL_ZONES_PLAN.md 7.5 cases 18-19): the atomic all-zones Accept commit (autotune_az_accept.c) against an in-memory zones store whose
+// E5 (docs/AUTOTUNE_ALL_ZONES.md 7.5 cases 18-19): the atomic all-zones Accept commit (autotune_az_accept.c) against an in-memory zones store whose
 // setters, snapshot, restore and save mirror the real ones (validation, claim check, one flash image). The store keeps a RAM image and a FLASH image:
 // the save copies RAM to flash, a failure leaves flash alone, and the snapshot/restore pair is the one the real commit uses.
 #include <math.h>

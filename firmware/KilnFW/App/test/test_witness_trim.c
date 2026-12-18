@@ -1,4 +1,4 @@
-// WP2c tests (docs/WITNESS_CONE_PLAN.md sec 9.1, trim solve and diff-check trim items).
+// WP2c tests (docs/WITNESS_CONE.md sec 9.1, trim solve and diff-check trim items).
 //
 // Pins are derived independently of witness_trim.c: the model rate at 1222 C is measured by 1 s re-integration
 // of heatwork_accumulate (linear in the hold), and a trim t changes it by the Arrhenius ratio

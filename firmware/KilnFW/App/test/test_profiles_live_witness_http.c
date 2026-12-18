@@ -1,4 +1,4 @@
-// Host tests for App/drivers/http/profiles_live_witness_http.c (docs/WITNESS_CONE_PLAN.md sec 5.2, 9.2 "Route", WP9). Its own executable, the
+// Host tests for App/drivers/http/profiles_live_witness_http.c (docs/WITNESS_CONE.md sec 5.2, 9.2 "Route", WP9). Its own executable, the
 // same "#include the .c directly" convention as test_live_edit_apply.c: the REAL route, the REAL live_profile.c / live_edit_apply.c (so the fork,
 // the generation and the HARD validation are exercised for real), the REAL pure witness cores and the REAL witness record (witness_record.c).
 // Faked: the executor wrappers (they call the real record directly, without s_exec.lock), the executor's look inputs (heat-work integrals come

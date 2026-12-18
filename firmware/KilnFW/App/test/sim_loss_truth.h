@@ -1,4 +1,4 @@
-// sim_loss_truth.h -- C3 (docs/AUTOTUNE_ALL_ZONES_PLAN.md): ground truth and the two-point fit of the per-zone loss model
+// sim_loss_truth.h -- C3 (docs/AUTOTUNE_ALL_ZONES.md): ground truth and the two-point fit of the per-zone loss model
 //   u_hold(T) = alpha (T - Tamb) + beta (T_K^4 - Tamb_K^4)
 // from the S1 plant's own steady state (sim_kiln_steady_state, the exact linearisation the plant integrates).
 // Shared by test_sim_firing_eval.c (feedforward hold duty) and test_profile_feasibility.c (verdict boundary).

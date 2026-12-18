@@ -1,4 +1,4 @@
-# check_e3q_shift_bounds.ps1 -- E3y MED-5 of docs/AUTOTUNE_ALL_ZONES_PLAN.md: a regeneration of the sim_autotune_e3q acceptance tables may not LOOSEN a bound
+# check_e3q_shift_bounds.ps1 -- E3y MED-5 of docs/AUTOTUNE_ALL_ZONES.md: a regeneration of the sim_autotune_e3q acceptance tables may not LOOSEN a bound
 # without a coordinator ruling. Compares the working copy of sim_autotune_e3q.c with the committed file at -Base (default origin/main; pass -Base origin/dev to
 # compare against the dev tip). What is compared:
 #   * k_shift[] (preset, metric, bound, note): a raised bound needs a value-bound ruling in its note; a removed key is a failure unless its preset no longer exists

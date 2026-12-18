@@ -1042,7 +1042,7 @@ bool zones_config_get_ct_mask(uint8_t zone_index, uint8_t *out_mask)
     return true;
 }
 
-/* WITNESS_CONE_PLAN WP8: the live meaning stamp of a zone (the real one hashes the zones config in RAM). The stub
+/* WITNESS_CONE WP8: the live meaning stamp of a zone (the real one hashes the zones config in RAM). The stub
  * returns what a test put in g_bi_live_meaning; 0 = unknown. */
 uint32_t g_bi_live_meaning[3];
 bool zones_config_witness_meaning(uint8_t zone, uint32_t *out_meaning)
@@ -9372,7 +9372,7 @@ static void test_relay_cycles_bad_input_refuses_whole_restore(void)
     }
 }
 
-// ---- witness_offsets (WITNESS_CONE_PLAN WP8): learned cone offsets, export + import ----
+// ---- witness_offsets (WITNESS_CONE WP8): learned cone offsets, export + import ----
 /* Live stamps (what the restored zones mean) + the zones hook report. */
 static esp_err_t bi_stamps(const uint32_t m[3])
 {

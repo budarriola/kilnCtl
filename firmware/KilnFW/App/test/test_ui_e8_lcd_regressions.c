@@ -1,4 +1,4 @@
-// E8 (docs/AUTOTUNE_ALL_ZONES_PLAN.md section 6, "LCD regressions"): the all-zones autotune adds no LCD screen, so these
+// E8 (docs/AUTOTUNE_ALL_ZONES.md section 6, "LCD regressions"): the all-zones autotune adds no LCD screen, so these
 // pin that the EXISTING LCD behaviour is not broken by it.
 //   (a) the Temperature page's relay-refusal text for DASHBOARD_RELAY_ERR_RUNNING and the owner -> dashboard mapping that
 //       produces it (the three causes, a firing, an autotune run and a backup restore, are covered at the gate by

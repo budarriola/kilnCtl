@@ -1,4 +1,4 @@
-// sim_firing_eval -- S3 of docs/AUTOTUNE_ALL_ZONES_PLAN.md (sec 7.3).
+// sim_firing_eval -- S3 of docs/AUTOTUNE_ALL_ZONES.md (sec 7.3).
 //
 // Closed-loop firing evaluator: an N-zone (1..3) loop around the S1 `sim_kiln`
 // plant using the REAL pid.c, heater_output.c, zone_coupling_solve.c and
@@ -332,7 +332,7 @@ void sfe_bootstrap_zone(float max_temp_c, sfe_zone_t *out);
  * sim_wide_temp_sweep.c's run_firing2() does). */
 void sfe_cfg_sweep_compat(sfe_cfg_t *cfg);
 
-/* C3 (docs/AUTOTUNE_ALL_ZONES_PLAN.md): the fake zone record behind the harness's zone_model_at() /
+/* C3 (docs/AUTOTUNE_ALL_ZONES.md): the fake zone record behind the harness's zone_model_at() /
  * zones_config_get_loss_model(). Tests set model_k_dc, model_tau_s, model_dead_time_s, model_fit_temp_c and the
  * loss_* fields; the production zone_cfg_model_at() and zone_refresh_ff_model_at() then run unchanged.
  * Default (never set / cleared): no model. */
@@ -342,7 +342,7 @@ void sfe_fake_zone_cfg_clear(void);
 /* Runs the firing. Returns false on a bad cfg (zone_count, segments). Not re-entrant. */
 bool sfe_run(const sfe_cfg_t *cfg, sfe_result_t *out);
 
-/* Stepwise form (E3c, docs/AUTOTUNE_ALL_ZONES_PLAN.md "E3 split"); sfe_run() is open + step-until-false + close, so the
+/* Stepwise form (E3c, docs/AUTOTUNE_ALL_ZONES.md "E3 split"); sfe_run() is open + step-until-false + close, so the
  * two give the same result. One session at a time (shares sfe_run's file-static state); `out` must outlive the session.
  *   sfe_open      NULL on a bad cfg, an out-of-memory, or while another session/run is active.
  *   sfe_step      one tick; true while a tick ran, false once the schedule is finished or timed out (then call sfe_close).

@@ -517,7 +517,7 @@
      proceed/cancel gate from #runBtn when the selected profile has a
      non-OK feasibility verdict. Content filled in by openFeasInfoPopup()/
      openFeasStartPopup(). -->
-<!-- Witness-cone dialog (docs/WITNESS_CONE_PLAN.md sec 6): same .pid-popup pattern as the feasibility popup, own overlay so the two never share state. -->
+<!-- Witness-cone dialog (docs/WITNESS_CONE.md sec 6): same .pid-popup pattern as the feasibility popup, own overlay so the two never share state. -->
 <div id="witnessPopupOverlay" hidden>
   <div class="pid-popup" id="witnessPopupBox" role="dialog" aria-modal="true"></div>
 </div>
@@ -3157,7 +3157,7 @@ function openFeasStartPopup(name, summary, onProceed) {
   });
 }
 
-// ---- Witness cones (docs/WITNESS_CONE_PLAN.md sec 2 and 6, WP10). The server sends degrees C and codes only; every sentence is built here in the
+// ---- Witness cones (docs/WITNESS_CONE.md sec 2 and 6, WP10). The server sends degrees C and codes only; every sentence is built here in the
 // selected unit (kcUnit: 'abs' for a temperature, 'delta' for an offset or trim). Setup and record controls are admin-only (the ADMIN route
 // tier is the real gate). ----
 var witnessWit = null;      // the last st.witness

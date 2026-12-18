@@ -1,4 +1,4 @@
-// WP7a tests (docs/WITNESS_CONE_PLAN.md sec 7, decisions 46, 49, 52, 55, 56, 62): the executor-side witness record
+// WP7a tests (docs/WITNESS_CONE.md sec 7, decisions 46, 49, 52, 55, 56, 62): the executor-side witness record
 // (witness_record.c). One test per caller duty the witness_cone.c core expects (the WP3 reading, mirrored by sim_witness.c).
 #include "test_common.h"
 #include "../drivers/control/cone_table.h"

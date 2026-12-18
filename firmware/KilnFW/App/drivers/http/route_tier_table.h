@@ -478,7 +478,7 @@ static const route_tier_entry_t kRouteTierTable[] = {
     ROUTE_TIER("/api/profile/live/fork", HTTP_POST, ROUTE_TIER_ADMIN),
     ROUTE_TIER("/api/profile/live", HTTP_POST, ROUTE_TIER_ADMIN),
     ROUTE_TIER("/api/profile/live/decide", HTTP_POST, ROUTE_TIER_ADMIN),
-    /* WP9 (docs/WITNESS_CONE_PLAN.md sec 5.2): one ADMIN route for every witness action; the page viewers see the read-only witness object in GET /api/profile_exec. */
+    /* WP9 (docs/WITNESS_CONE.md sec 5.2): one ADMIN route for every witness action; the page viewers see the read-only witness object in GET /api/profile_exec. */
     ROUTE_TIER("/api/profile/live/witness", HTTP_POST, ROUTE_TIER_ADMIN),
     ROUTE_TIER("/diagnostics", HTTP_GET, ROUTE_TIER_ADMIN),
     ROUTE_TIER("/readiness", HTTP_GET, ROUTE_TIER_ADMIN),

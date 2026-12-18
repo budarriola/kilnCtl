@@ -709,7 +709,7 @@ static void test_hold_no_measured_off_diagonals_is_not_refused(void)
     TEST_CHECK_NEAR(u0, 0.7644, 0.001, "a diagonal-only G solves to exactly the uncoupled formula");
 }
 
-// ---- WP6a: one setpoint per zone (docs/WITNESS_CONE_PLAN.md sec 4.8) ----------------------------------------
+// ---- WP6a: one setpoint per zone (docs/WITNESS_CONE.md sec 4.8) ----------------------------------------
 // The system is linear in dT, so solving at {sp0+2, sp1, sp2} + {sp0, sp1+2, sp2} + {sp0, sp1, sp2+2} less twice
 // the base must equal solving at {sp0+2, sp1+2, sp2+2}: each row's right-hand side is its OWN zone's setpoint.
 static float solve_hold_sp3(uint8_t zi, const float sp[3])

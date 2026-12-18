@@ -2592,7 +2592,7 @@ static void test_zones_post_refused_while_load_undecided_keeps_fault(void)
     s_zones_config_valid = true;
 }
 
-/* WITNESS_CONE_PLAN WP8: a zone write that changes what a learned cone offset is a statement about (calibration,
+/* WITNESS_CONE WP8: a zone write that changes what a learned cone offset is a statement about (calibration,
  * TC type, thermocouple assignment, sheath lag tau) clears THAT zone's offset through the single nvs_save()
  * choke point; a write that does not (PID gains) keeps every offset. */
 static void test_witness_offsets_cleared_on_zone_meaning_change(void)
@@ -2622,7 +2622,7 @@ static void test_witness_offsets_cleared_on_zone_meaning_change(void)
     witness_offsets_reset_for_test();
 }
 
-/* WITNESS_CONE_PLAN WP8 review: the offset must not outlive a RAM meaning change whose save failed or was refused,
+/* WITNESS_CONE WP8 review: the offset must not outlive a RAM meaning change whose save failed or was refused,
  * and the clear must reach the file through the autosave job's flush. */
 static void test_witness_offsets_refused_when_zone_save_fails(void)
 {
@@ -3237,7 +3237,7 @@ static void test_zones_model_source_setters(void)
 static void make_minimal_valid_cfg(zones_cfg_t *cfg);
 static void make_fully_populated_cfg(zones_cfg_t *cfg);
 
-/* ---- C3: two-term loss model (docs/AUTOTUNE_ALL_ZONES_PLAN.md C3) ------------------------------------------- */
+/* ---- C3: two-term loss model (docs/AUTOTUNE_ALL_ZONES.md C3) ------------------------------------------- */
 
 /* Independent reference for the model, in double (powf-free of the firmware's float path). */
 static double c3_ref_u_hold(double alpha, double beta, double t_amb, double t)

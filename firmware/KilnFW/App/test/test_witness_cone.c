@@ -1,4 +1,4 @@
-// WP1a/WP1b tests (docs/WITNESS_CONE_PLAN.md sec 9.1): sensitivity S_c, states, hot-start threshold,
+// WP1a/WP1b tests (docs/WITNESS_CONE.md sec 9.1): sensitivity S_c, states, hot-start threshold,
 // hold-rate record, forecast, cone set, inference. Pins are computed by re-integration of the model, not by the code under test.
 //
 // Sensitivity: |ln err| of F_c(dT) (effective-isothermal mapping, witness_f_at_offset) against exact

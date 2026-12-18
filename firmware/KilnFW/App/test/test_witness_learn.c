@@ -1,4 +1,4 @@
-// WP2b tests (docs/WITNESS_CONE_PLAN.md sec 9.1 learning): the sec 7.1 update rule.
+// WP2b tests (docs/WITNESS_CONE.md sec 9.1 learning): the sec 7.1 update rule.
 #include "test_common.h"
 #include <math.h>
 #include "../drivers/control/witness_cone.h"

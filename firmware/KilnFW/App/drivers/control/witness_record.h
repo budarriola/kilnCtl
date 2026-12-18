@@ -1,4 +1,4 @@
-// witness_record -- the executor-side witness record of one firing (docs/WITNESS_CONE_PLAN.md sec 7, WP7a).
+// witness_record -- the executor-side witness record of one firing (docs/WITNESS_CONE.md sec 7, WP7a).
 //
 // Pure: no FreeRTOS, no I/O, no globals, no allocation. The executor keeps one witness_record_t in s_exec (PSRAM) and
 // calls these under s_exec.lock. The functions implement the CALLER DUTIES the witness_cone.c core expects (decisions 46, 49,
@@ -261,7 +261,7 @@ bool witness_rec_set_lz0(witness_record_t *r, int zone, double lz0);
 enum { WITNESS_FREEZE_OK = 0, WITNESS_FREEZE_NO_SETUP = 1, WITNESS_FREEZE_BAD_CONE = 2, WITNESS_FREEZE_NO_RUN = 3 /* executor wrapper */ };
 int witness_rec_freeze_cone_set(witness_record_t *r, const int cones[WITNESS_SET_CONES], uint32_t live_gen);
 
-// ---- WP7c: decision 68 caller duties (docs/WITNESS_CONE_PLAN.md decision 68, sec 7.2; sim_witness.c is the reference) ----
+// ---- WP7c: decision 68 caller duties (docs/WITNESS_CONE.md decision 68, sec 7.2; sim_witness.c is the reference) ----
 // inf[z] = this apply's inference of zone z, NULL when the zone is not in this request. A zone is marked in witness_tc ONLY when it was
 // observed at THIS apply (kind per set): BENT (dt_new, also an IMPLAUSIBLE refusal: its dt_new, else the finite end of its interval),
 // UPRIGHT_LB (look_again, finite dt_lo), else NONE. Other refusals mark nothing.
@@ -321,7 +321,7 @@ int32_t witness_rec_event_arg_dwell(int new_dwell_min, int old_dwell_min);
 // Net minutes of an accepted apply: net_min += new_dwell_min - old_dwell_min (signed, saturating at int16). Bumps seq when it changes.
 void witness_rec_note_net(witness_record_t *r, int old_dwell_min, int new_dwell_min);
 
-// Event-log note formatters (docs/WITNESS_CONE_PLAN.md sec 7; the note field is 16 bytes: at most 15 characters). Each writes a
+// Event-log note formatters (docs/WITNESS_CONE.md sec 7; the note field is 16 bytes: at most 15 characters). Each writes a
 // NUL-terminated string into buf (cap >= 16) and returns its length.
 //   obs:    "<cone> <g><f><u> <dT>[r]"   e.g. "6 310 +14.3", "05H 320 -4.0r"  (05HALF -> 05H, 5HALF -> 5H)
 //   anchor: "<cone> <g><f><u> a<tx>"     e.g. "6 310 a34"

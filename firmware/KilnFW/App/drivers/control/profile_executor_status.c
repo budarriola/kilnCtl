@@ -551,7 +551,7 @@ bool profile_executor_resume_refusal(char *out, size_t cap)
     return out[0] != '\0';
 }
 
-/* WP11 (docs/WITNESS_CONE_PLAN.md decisions 67 / WP11): the live inputs of the ramp / late look trigger. Caller holds s_exec.lock. The peak is the
+/* WP11 (docs/WITNESS_CONE.md decisions 67 / WP11): the live inputs of the ramp / late look trigger. Caller holds s_exec.lock. The peak is the
  * frozen witness segment once sets are placed, else the live profile's peak (the LAST segment of an equal-target plateau); the look window opens on the
  * plateau's FIRST segment (the climb: 1222 hold 10 then 1222 hold 0 climbs in the first), whose rate counts. A step peak (rate 0) has no setpoint to follow:
  * the arrival gate's own zones decide, via the shared arrival_gate_zone predicate (weak-released zones skipped, stalled zones arrived, each zone against its
@@ -859,7 +859,7 @@ bool profile_executor_get_trim_drop(uint8_t *mask, uint8_t *why, uint8_t *zone)
     return started;
 }
 
-/* ---- WP7a witness record API (docs/WITNESS_CONE_PLAN.md sec 7). All copy under s_exec.lock and never call out while holding it. The
+/* ---- WP7a witness record API (docs/WITNESS_CONE.md sec 7). All copy under s_exec.lock and never call out while holding it. The
  * mutators need a run (RUNNING or PAUSED); the snapshot is readable after the run until the next start. ---- */
 static bool witness_run_active_locked(void)
 {

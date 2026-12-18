@@ -250,7 +250,7 @@ void json_escape(const char *src, char *out, size_t out_cap);
 size_t append_zone_status_json(char *json, size_t cap, size_t o, const profile_exec_status_t *st,
                                bool control_fields);
 
-/* WP7b (docs/WITNESS_CONE_PLAN.md sec 5.1, 7): the run-level `witness` object of GET /api/profile_exec, appended as `"witness":{...},`
+/* WP7b (docs/WITNESS_CONE.md sec 5.1, 7): the run-level `witness` object of GET /api/profile_exec, appended as `"witness":{...},`
  * (with the trailing comma, before the "zones" array) from the snapshot fields already in `st` -- no copy of any status on the
  * caller's stack. Omitted entirely (returns `o` unchanged) while st->state is IDLE (no firing has run since boot). Temperatures are
  * CELSIUS (the front end converts with temp_unit); a NaN/inf or unknown value is `null`. `limited_by` strings are the

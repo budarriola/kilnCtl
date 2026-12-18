@@ -43,7 +43,7 @@ extern "C" {
 typedef struct {
     double f[HEATWORK_KINETICS_COUNT]; // per-cone heat-work integral, >= 1 means down
     // Per-cone offset sensitivity S_c = integral of k_c(T)*E_c/(R*T^2) dt_h = -dF_c/d(dT) at dT = 0
-    // (docs/WITNESS_CONE_PLAN.md sec 3.1). Offset mapping: witness_f_at_offset() (effective isothermal
+    // (docs/WITNESS_CONE.md sec 3.1). Offset mapping: witness_f_at_offset() (effective isothermal
     // T_e = sqrt(E*F/(R*S)), then F*exp(-(E/R)*(1/(T_e-dT) - 1/T_e)); dT > 0 = cones colder than the TC).
     double s[HEATWORK_KINETICS_COUNT];
     float  peak_c;                     // hottest valid sample this firing

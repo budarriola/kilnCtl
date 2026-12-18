@@ -8,7 +8,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-/* E5: the atomic Accept of an all-zones result (docs/AUTOTUNE_ALL_ZONES_PLAN.md section 5). One pass writes every tuned zone's model, gains, fit
+/* E5: the atomic Accept of an all-zones result (docs/AUTOTUNE_ALL_ZONES.md section 5). One pass writes every tuned zone's model, gains, fit
  * context, adaptive baseline K and loss model, and CLEARS that zone's coupling row and diagonal (stale STEP-coupling data would override the new
  * effective K in the hold solve), all through the _no_save setters, then ONE zones_config_save_now(). Any failure restores the whole zones config
  * from a snapshot taken first and writes nothing, so the set is all zones or nothing; the single save is the config commit/backup machinery's

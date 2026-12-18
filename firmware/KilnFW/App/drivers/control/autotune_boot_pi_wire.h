@@ -1,4 +1,4 @@
-// E3i (docs/AUTOTUNE_ALL_ZONES_PLAN.md): the one place the production bootstrap PI (autotune_boot_pi.c) is applied to a
+// E3i (docs/AUTOTUNE_ALL_ZONES.md): the one place the production bootstrap PI (autotune_boot_pi.c) is applied to a
 // zone_runtime_t. Both the executor PID tick (profile_executor_at_boot_pi.c) and the S3 evaluator (sim_firing_eval.c) call
 // these, so the gain apply, the bumpless re-seed and the ramp-to-hold unwind are one body. Pure apart from
 // seed_bumpless_with_ff() (profile_executor_feedforward.c). No zones_config_set_* here, by design: the gains are RAM only.

@@ -97,7 +97,7 @@ class FiringCode(IntEnum):
     FAULTED = 4
     RAMP_LAG_STARTED = 5
     RAMP_LAG_CLEARED = 6
-    # WP7b (docs/WITNESS_CONE_PLAN.md sec 7): cone witness. arg: WITNESS = (new_dwell_min << 16) | old_dwell_min; WITNESS_LEARN =
+    # WP7b (docs/WITNESS_CONE.md sec 7): cone witness. arg: WITNESS = (new_dwell_min << 16) | old_dwell_min; WITNESS_LEARN =
     # new learned offset in 0.1 C; WITNESS_TRIM = new trim in 0.1 C (see decode_witness_arg).
     WITNESS = 7
     WITNESS_LEARN = 8

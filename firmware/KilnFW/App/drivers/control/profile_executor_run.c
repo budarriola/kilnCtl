@@ -258,7 +258,7 @@ static uint8_t exec_witness_boot_seed(void) { return 0x5A; }
 #include "hal_sysinfo.h"
 static uint8_t exec_witness_boot_seed(void) { return (uint8_t)hal_sysinfo_random_u32(); }
 #endif
-/* WP7a (docs/WITNESS_CONE_PLAN.md sec 3.6, 7): out-of-line so profile_executor_run()'s frame (bx_flash_worker budget) does not grow.
+/* WP7a (docs/WITNESS_CONE.md sec 3.6, 7): out-of-line so profile_executor_run()'s frame (bx_flash_worker budget) does not grow.
  * Caller holds s_exec.lock and has passed EVERY refusal: it runs at the RUNNING commit, so a refused start neither wipes the previous
  * record (L7) nor spends the boot-interrupted latch. A fresh witness record; no segment named, so credit is not suppressed until witness
  * setup. hot_start: a warm start, a live-edit copy (a pending working copy of this profile), the previous boot's firing never cleanly
@@ -772,7 +772,7 @@ bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap)
         }
     }
 
-    /* WP5a, docs/WITNESS_CONE_PLAN.md sec 11 Q1 (a): per-zone peak trims that no longer validate against the CURRENT
+    /* WP5a, docs/WITNESS_CONE.md sec 11 Q1 (a): per-zone peak trims that no longer validate against the CURRENT
      * zone config (a ceiling lowered, a zone made monitor-only, ...) are NOT applied for this firing -- the executor's
      * copy runs with zero trims and the schedule is the plain, valid one. The saved profile is untouched, so nothing
      * is ever blocked; the drop is recorded in s_exec (read it with

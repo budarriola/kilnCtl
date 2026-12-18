@@ -271,7 +271,7 @@ static void test_kiln_scope_deletes_every_listed_file(void)
                 has_witness = true;
             }
         }
-        TEST_CHECK(has_witness, "the list names the witness learned-offset file (WITNESS_CONE_PLAN WP8)");
+        TEST_CHECK(has_witness, "the list names the witness learned-offset file (WITNESS_CONE WP8)");
         bool has_wbad = false, has_tbad = false;
         for (size_t i = 0; i < n; i++) {
             has_wbad = has_wbad || strcmp(paths[i], WITNESS_OFFSETS_BAD_FILE_PATH) == 0;

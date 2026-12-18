@@ -1,6 +1,6 @@
 # Autotune all zones: S4 A/B simulation gate (2026-12-14, fix round)
 
-Source: `firmware/KilnFW/App/test/sim_autotune_ab.c` (host test `sim_autotune_ab`, 112th executable), `check_sim_autotune_ab.ps1` (5-scenario subset, baseline `test/baselines/sim_autotune_ab_check.txt`). Plan: `docs/AUTOTUNE_ALL_ZONES_PLAN.md` section 7.4 and "S4 result". Host simulation only.
+Source: `firmware/KilnFW/App/test/sim_autotune_ab.c` (host test `sim_autotune_ab`, 112th executable), `check_sim_autotune_ab.ps1` (5-scenario subset, baseline `test/baselines/sim_autotune_ab_check.txt`). Plan: `docs/AUTOTUNE_ALL_ZONES.md` section 7.4 and "S4 result". Host simulation only.
 
 ## What is run
 

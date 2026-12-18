@@ -695,7 +695,7 @@ typedef struct {
     uint8_t fail_count;
 } coupling_persist_job_t;
 
-/* E1 (AUTOTUNE_ALL_ZONES_PLAN.md sec 3, "Per-zone runtime"): the heater, guard, element-proof, death-check, onset,
+/* E1 (AUTOTUNE_ALL_ZONES.md sec 3, "Per-zone runtime"): the heater, guard, element-proof, death-check, onset,
  * blocked-during-measure and relay-cycle fields of one tuned zone. s_at.zr[] is indexed by zone; today a run touches
  * only zr[s_at.zone_index] (AT_ZR()). Each member's comment below carries its semantics. */
 typedef struct {
@@ -955,7 +955,7 @@ typedef struct {
      * zone_baseline_c, is the right reference for "can this zone reach
      * max_temp_c at all". */
     float    step_ambient_c;
-    /* A0a (AUTOTUNE_ALL_ZONES_PLAN.md sec 1.2): slow-kiln tau estimator state and the target-mode 75%
+    /* A0a (AUTOTUNE_ALL_ZONES.md sec 1.2): slow-kiln tau estimator state and the target-mode 75%
      * checkpoint latch. Reset at every SETTLING->STEPPING transition (s_at lives in PSRAM). */
     slow_kiln_state_t slow_kiln;
     bool     step_checkpoint_done;
@@ -1055,7 +1055,7 @@ float autotune_slow_kiln_threshold_s(void);
 void autotune_abort_slow_kiln_locked(float tau_s, bool fast_pole);
 bool autotune_slow_kiln_check_locked(void);   /* per recorded STEPPING sample; true = aborted */
 /* Lowest identify duty a STEP / target-mode tune accepts: below it a big kiln's slow mode is too weak against sensor
- * noise for the slow-kiln estimator to rule it out (docs/AUTOTUNE_ALL_ZONES_PLAN.md, A0a settle gate). */
+ * noise for the slow-kiln estimator to rule it out (docs/AUTOTUNE_ALL_ZONES.md, A0a settle gate). */
 #define AUTOTUNE_STEP_MIN_DUTY 0.2f
 bool autotune_engine_run_unfloored(uint8_t zone_index, float step_duty, autotune_rule_t rule, char *err_msg, size_t err_cap);
 bool autotune_slow_kiln_hold_locked(void);          /* identify step must not settle/finalize yet */

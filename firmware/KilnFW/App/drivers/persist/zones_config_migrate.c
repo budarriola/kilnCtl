@@ -16,7 +16,7 @@
  * vN_t copy each case decodes from; heap, not stack, because this runs on the
  * shared httpd stack via nvs_load (check_httpd_task_stack_budget). */
 /* The one D1 step (docs/CONFIG_MIGRATION_CHAIN.md sec 0.2, 4.1): v28 -> v29
- * (docs/AUTOTUNE_ALL_ZONES_PLAN.md C3). The per-zone loss model (loss_alpha, loss_beta,
+ * (docs/AUTOTUNE_ALL_ZONES.md C3). The per-zone loss model (loss_alpha, loss_beta,
  * loss_t_amb_c, loss_t_lo_c, loss_t_hi_c, loss_source) is appended at the tail of the zone
  * element (248 -> 272 bytes). Every v28 zone is copied whole, then the new fields are set
  * EXPLICITLY to "no loss model" (all zero, loss_source NONE): every consumer then behaves exactly

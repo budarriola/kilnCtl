@@ -631,7 +631,7 @@ idf_component_register(SRCS "hw/MAX31856.c"
                        # docs/LIVE_PROFILE_EDIT.md pass 2: the five-route
                        # HTTP surface over pass 1's live_profile.c backend.
                        "http/profiles_live_http.c"
-                       # WP9 (docs/WITNESS_CONE_PLAN.md sec 5.2): POST /api/profile/live/witness, every action on the live-edit core.
+                       # WP9 (docs/WITNESS_CONE.md sec 5.2): POST /api/profile/live/witness, every action on the live-edit core.
                        "http/profiles_live_witness_http.c"
                        # profiles_builtin.c is hand-written and #includes the
                        # machine-generated profiles_builtin_table.inc, which is

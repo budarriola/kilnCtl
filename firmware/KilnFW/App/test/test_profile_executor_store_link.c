@@ -197,7 +197,7 @@ static void test_store_to_executor_highest_slot_max_segments(void)
     pex_store_then_run(PROFILES_MAX_COUNT - 1, &p, "last slot");
 }
 
-// WP5a, docs/WITNESS_CONE_PLAN.md sec 11 Q1 (a): trims that validate at start reach the executor; trims that no
+// WP5a, docs/WITNESS_CONE.md sec 11 Q1 (a): trims that validate at start reach the executor; trims that no
 // longer validate (a zone ceiling lowered after the save) are dropped for that firing while the SAVED profile keeps
 // them; zero trims run exactly as before.
 static void test_trims_at_start(void)

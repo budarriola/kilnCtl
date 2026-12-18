@@ -1,4 +1,4 @@
-# target_c audit (WITNESS_CONE_PLAN.md sec 4.8, WP6a)
+# target_c audit (WITNESS_CONE.md sec 4.8, WP6a)
 
 Every read of the shared `s_exec.target_c` / `ex->target_c` / `snap->target_c` in `firmware/KilnFW/App/drivers/`
 (writes listed for completeness), each classified. Line numbers are at the WP6a commit.
