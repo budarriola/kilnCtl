@@ -20,6 +20,10 @@ int main(void) {
 
     /* --- defaults --- */
     CHECK(hal_sysinfo_reset_reason() == HAL_RESET_POWERON);
+    CHECK(hal_sysinfo_cpu_mhz() == 240u);
+    fake_sysinfo_set_cpu_mhz(160u);
+    CHECK(hal_sysinfo_cpu_mhz() == 160u);
+    fake_sysinfo_reset_all();
     {
         hal_sysinfo_partition_info_t p;
         memset(&p, 0xAA, sizeof(p));
