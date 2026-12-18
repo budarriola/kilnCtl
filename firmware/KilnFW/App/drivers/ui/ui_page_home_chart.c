@@ -156,7 +156,7 @@ void ui_home_chart_set_y_ticks(int32_t axis_lo, int32_t axis_hi, unit_pref_t uni
         if (y_pos < -pad_top) {
             y_pos = -pad_top; /* keep the top label's first pixel row inside the chart */
         }
-        ui_obj_set_pos_if_changed(label, 0, y_pos);
+        lv_obj_set_pos(label, 0, y_pos);
     }
 }
 
@@ -240,7 +240,7 @@ void ui_home_chart_set_x_ticks(float horizon_s, bool has_span)
         if (x_local + label_w > right_bound) {
             x_local = right_bound - label_w;
         }
-        ui_obj_set_pos_if_changed(label, x_local, content_bottom_local - label_h);
+        lv_obj_set_pos(label, x_local, content_bottom_local - label_h);
     }
 }
 

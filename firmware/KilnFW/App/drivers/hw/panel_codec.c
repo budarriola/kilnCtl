@@ -123,7 +123,7 @@ void panel_codec_swap16_buf(uint8_t *dst, const uint8_t *src, size_t n_pixels)
 {
     size_t i = 0;
     /* Aligned fast path: two pixels per 32-bit word, lane swap by shifts and
-     * masks (no memcpy/__bswapsi2 calls -- on Xtensa at -Os those are ROM
+     * masks (no library calls -- on Xtensa at -Os those become ROM
      * callx8 calls and made the old word version slower than the byte loop).
      * Endian-independent: each 16-bit lane's two bytes are exchanged. */
     if ((((uintptr_t)src | (uintptr_t)dst) & 3u) == 0u) {

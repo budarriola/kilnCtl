@@ -21,10 +21,8 @@ typedef struct lv_obj_t lv_obj_t;
 const char *lv_label_get_text(const lv_obj_t *obj);
 void lv_label_set_text(lv_obj_t *obj, const char *text);
 void *lv_obj_get_user_data(const lv_obj_t *obj);
-int32_t lv_obj_get_x(const lv_obj_t *obj);
-int32_t lv_obj_get_y(const lv_obj_t *obj);
-void lv_obj_set_pos(lv_obj_t *obj, int32_t x, int32_t y);
 void lv_obj_set_user_data(lv_obj_t *obj, void *user_data);
+extern uint32_t ui_label_test_hash_mask;
 #else
 #include "lvgl.h"
 #endif
@@ -61,7 +59,22 @@ static inline uint32_t ui_label_text_hash(const char *text)
     for (; *text != '\0'; text++) {
         h = (h ^ (uint8_t)*text) * 16777619u;
     }
+#ifdef UI_LABEL_UTIL_HOST
+    h &= ui_label_test_hash_mask; /* test-only: force collisions */
+#endif
     return h;
+}
+
+/* A 32-bit hash can collide on a fixed-text banner; also require that the
+ * label's visible text (LONG_DOT leaves up to 3 trailing dots) is a prefix of
+ * the new text, so a collision cannot stick. */
+static inline bool ui_label_visible_prefix_matches(const char *cur, const char *text)
+{
+    size_t n = strlen(cur);
+    for (int d = 0; d < 3 && n > 0 && cur[n - 1] == '.'; d++) {
+        n--;
+    }
+    return strncmp(cur, text, n) == 0;
 }
 
 static inline void ui_label_set_text_if_changed_dots(lv_obj_t *label, const char *text)
@@ -74,23 +87,11 @@ static inline void ui_label_set_text_if_changed_dots(lv_obj_t *label, const char
         return;
     }
     uint32_t h = ui_label_text_hash(text);
-    if ((uintptr_t)lv_obj_get_user_data(label) == (uintptr_t)h) {
+    if ((uintptr_t)lv_obj_get_user_data(label) == (uintptr_t)h && ui_label_visible_prefix_matches(lv_label_get_text(label), text)) {
         return;
     }
     lv_obj_set_user_data(label, (void *)(uintptr_t)h);
     lv_label_set_text(label, text);
-}
-
-/* Move only when the coordinates differ (a same-position set_pos still
- * invalidates the object). */
-static inline void ui_obj_set_pos_if_changed(lv_obj_t *obj, int32_t x, int32_t y)
-{
-    if (obj == NULL) {
-        return;
-    }
-    if (lv_obj_get_x(obj) != x || lv_obj_get_y(obj) != y) {
-        lv_obj_set_pos(obj, x, y);
-    }
 }
 
 #endif

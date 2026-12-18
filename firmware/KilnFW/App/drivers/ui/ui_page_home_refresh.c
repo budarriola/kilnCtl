@@ -970,7 +970,7 @@ lag_notice_done:;
                  * doc comment (lv_chart.h) -- s_ui_home_chart_now_dot is a CHILD of
                  * s_ui_home_chart, so lv_obj_set_pos() (parent-relative) is the right
                  * call here, not lv_obj_align() or an absolute coordinate. */
-                ui_obj_set_pos_if_changed(s_ui_home_chart_now_dot, dot_pos.x - 3, dot_pos.y - 3);
+                lv_obj_set_pos(s_ui_home_chart_now_dot, dot_pos.x - 3, dot_pos.y - 3);
                 lv_obj_remove_flag(s_ui_home_chart_now_dot, LV_OBJ_FLAG_HIDDEN);
             } else {
                 lv_obj_add_flag(s_ui_home_chart_now_dot, LV_OBJ_FLAG_HIDDEN);
@@ -1158,7 +1158,7 @@ void ui_home_rail_refresh(const dashboard_status_t *ds, const profile_exec_statu
         if (!zones_config_get_name((uint8_t)i, name_buf, sizeof(name_buf)) || name_buf[0] == '\0') {
             snprintf(name_buf, sizeof(name_buf), "Zone %u", (unsigned)(i + 1));
         }
-        ui_label_set_text_if_changed(s_ui_home_rail_zone_name[i], name_buf);
+        ui_label_set_text_if_changed_dots(s_ui_home_rail_zone_name[i], name_buf);
 
         /* A6: the sensor shown is what the zone's thermo_mask names (a channel in any order, or
          * the J7 safety thermocouple), not channel == zone index. An unreadable mask falls back to legacy; mask 0 shows --. */

@@ -33,6 +33,21 @@
  * race-free across the two writer tasks. */
 static volatile bool s_flush_failed;
 
+/* Failure WARNs and the redraw heal are each limited to about 1 per second so a
+ * persistent fast failure cannot flood the log or spin lvgl_port_task (when
+ * frames exceed 33 ms lv_timer_handler returns ~0 and the task would never block). */
+#define LVGL_PORT_FLUSH_FAIL_RATE_MS 1000u
+static uint32_t s_flush_warn_ms;
+static bool flush_warn_ok(void)
+{
+    uint32_t now = (uint32_t)((int64_t)hal_time_now_us() / 1000);
+    if (s_flush_warn_ms != 0 && (uint32_t)(now - s_flush_warn_ms) < LVGL_PORT_FLUSH_FAIL_RATE_MS) {
+        return false;
+    }
+    s_flush_warn_ms = now ? now : 1;
+    return true;
+}
+
 static const char *TAG = "lvgl_port";
 
 /* LVGL is not thread-safe: every lv_* call below (flush callback, indev
@@ -222,7 +237,7 @@ static void ili9488_flush_async_done(void *ctx, esp_err_t result)
     async_flush_ctx_t *actx = (async_flush_ctx_t *)ctx;
 
     if (result != ESP_OK) {
-        ESP_LOGW(TAG, "async flush failed: %s", esp_err_to_name(result));
+        if (flush_warn_ok()) ESP_LOGW(TAG, "async flush failed: %s", esp_err_to_name(result));
         s_flush_failed = true;
     }
 
@@ -303,7 +318,7 @@ static void ili9488_flush_cb(lv_display_t *disp, const lv_area_t *area, uint8_t 
             err = ILI9488_blit_data_async(p->display, px_map, (size_t)w * (size_t)h * bytes_per_pixel,
                                            ili9488_flush_async_done, &s_async_flush_ctx);
             if (err != ESP_OK) {
-                ESP_LOGW(TAG, "flush [%u,%u %ux%u] failed: %s", x, y, w, h, esp_err_to_name(err));
+                if (flush_warn_ok()) ESP_LOGW(TAG, "flush [%u,%u %ux%u] failed: %s", x, y, w, h, esp_err_to_name(err));
                 s_flush_failed = true;
             }
             /* ili9488_flush_async_done() -- called either just now,
@@ -316,7 +331,7 @@ static void ili9488_flush_cb(lv_display_t *disp, const lv_area_t *area, uint8_t 
          * never called, so nothing will invoke ili9488_flush_async_done()
          * for this flush -- finish the bookkeeping and flush_ready here,
          * exactly as the synchronous path below does on any failure. */
-        ESP_LOGW(TAG, "flush [%u,%u %ux%u] failed: %s", x, y, w, h, esp_err_to_name(err));
+        if (flush_warn_ok()) ESP_LOGW(TAG, "flush [%u,%u %ux%u] failed: %s", x, y, w, h, esp_err_to_name(err));
         s_flush_failed = true;
         uint32_t flush_us = (uint32_t)((int64_t)hal_time_now_us() - flush_start_us);
         flush_stats_record(flush_us);
@@ -338,7 +353,7 @@ static void ili9488_flush_cb(lv_display_t *disp, const lv_area_t *area, uint8_t 
             if (err == ESP_OK) err = end_err;
         }
         if (err != ESP_OK) {
-            ESP_LOGW(TAG, "flush [%u,%u %ux%u] failed: %s", x, y, w, h, esp_err_to_name(err));
+            if (flush_warn_ok()) ESP_LOGW(TAG, "flush [%u,%u %ux%u] failed: %s", x, y, w, h, esp_err_to_name(err));
             s_flush_failed = true;
         }
 
@@ -928,10 +943,15 @@ static void lvgl_port_service_idle_wake(void)
     }
 }
 
+static uint32_t s_flush_heal_ms;
+
 static void lvgl_port_service_flush_failed(void)
 {
     if (!s_flush_failed) return;
+    uint32_t now = (uint32_t)((int64_t)hal_time_now_us() / 1000);
+    if (s_flush_heal_ms != 0 && (uint32_t)(now - s_flush_heal_ms) < LVGL_PORT_FLUSH_FAIL_RATE_MS) return;
     s_flush_failed = false;
+    s_flush_heal_ms = now ? now : 1;
     ESP_LOGW(TAG, "a flush failed -- forcing a full redraw");
     lv_obj_invalidate(lv_screen_active());
     lv_obj_t *top = lv_layer_top();
