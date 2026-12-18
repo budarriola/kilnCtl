@@ -316,6 +316,12 @@ if (Test-Path -LiteralPath $builtSdk) {
         elseif ($v -is [string]) { $lines.Add("CONFIG_$($prop.Name)=`"$v`"") }
         else { $lines.Add("CONFIG_$($prop.Name)=$v") }
     }
+    # IDF renames some options (e.g. APP_ROLLBACK_ENABLE -> BOOTLOADER_APP_ROLLBACK_ENABLE) and sdkconfig.json holds only the
+    # new name; a pin on a key the json does not carry at all cannot be judged here, so it echoes the defaults line (agrees).
+    $jsonNames = @{}; foreach ($prop in $j.PSObject.Properties) { $jsonNames[$prop.Name] = $true }
+    foreach ($dl in (Get-Content -LiteralPath (Join-Path $repoRoot "firmware\KilnFW\sdkconfig.defaults"))) {
+        if ($dl -match '^(?:# )?CONFIG_([A-Za-z0-9_]+)(?:=| is not set)' -and -not $jsonNames.ContainsKey($Matches[1])) { $lines.Add($dl) }
+    }
     $tmpSdk = Join-Path ([System.IO.Path]::GetTempPath()) ("relsdk_" + [guid]::NewGuid().ToString("N") + ".txt")
     try {
         Set-Content -LiteralPath $tmpSdk -Value $lines -Encoding ascii

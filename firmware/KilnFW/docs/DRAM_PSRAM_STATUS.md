@@ -1027,3 +1027,21 @@ only, not a relocation, so it needed no soak to land in source, but it is
 still unflashed (the board is mid-firing) -- the next boot's `stack_margin`
 read should confirm the new worst case and can be pulled in the same pass
 that captures section 7's cap-raise numbers.
+
+## 240 MHz CPU clock soak checklist (2026-12-18, package LCD-B)
+
+`CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240=y` is pinned in `sdkconfig.defaults` (was the IDF default 160). Goal: faster LCD
+rendering; at best 1.5x CPU, less in practice because code runs XIP from 40 MHz PSRAM (cache misses unchanged). The
+generated `sdkconfig` is gitignored and wins over the defaults: regenerate it before building, or the clock stays 160.
+Record the following in the bench log after the owner updates the kiln, against a 160 MHz baseline taken first:
+
+1. Confirm 240 MHz is live: `cpu_mhz` in `GET /api/board_temps` (and the "CPU clock N MHz" boot log line) reads 240.
+2. Reset reasons and crash records: no brownout (level 7), task/int WDT or panic over an idle soak and a full firing.
+3. `safety_get_link_stats` against the 160 baseline, including the stress cases (flash write, HTTPS update fetch /
+   LINK_CRC_DURING_FETCH, Pico update through the ESP); no S6a/S6b trips.
+4. MAX31856 fault, stale and SPI-timeout counters during sustained LCD animation (shared bus).
+5. SX1509 I2C errors and relay readback; no ghost or missed touch taps.
+6. ESP die temperature (`esp32_c`) and MAX31856 cold-junction temperatures against the 160 baseline (expect < 0.5 C bias).
+7. Heap, PSRAM and task stack low-water marks.
+8. LCD render and flush time (`display_flush_us`) before and after.
+9. One update cycle that ends ready to use, and a rollback to the previous 160 image that still boots.
