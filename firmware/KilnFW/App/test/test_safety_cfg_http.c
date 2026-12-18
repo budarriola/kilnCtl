@@ -814,6 +814,14 @@ bool kiln_cfg_store_recapture_pico_half_confirmed(char *reason_out, size_t reaso
     return s_stub_recapture_result;
 }
 
+// KCFG-STALE: the seam (safety_cfg_write.c apply_pairs_core) owes the active slot a Pico-half refresh
+// after every CONFIRMED persistent commit; this counts those calls.
+static int s_stub_refresh_calls = 0;
+void kiln_cfg_store_refresh_active_pico_half(void)
+{
+    s_stub_refresh_calls++;
+}
+
 esp_err_t safety_link_get_peer_build_status(SafetyLinkClass *link, bool *out_known, bool *out_dirty,
                                              uint8_t *commit_buf, uint8_t *out_commit_len,
                                              uint8_t *datetime_buf, uint8_t *out_datetime_len,
@@ -932,6 +940,7 @@ static void reset_all(void)
     s_stub_diag_count_step = 1u;
     s_stub_commit_drain_diags = 0u;
     s_stub_recapture_calls = 0;
+    s_stub_refresh_calls = 0;
     s_stub_recapture_result = true;
     s_stub_recapture_reason = NULL;
     s_stub_req_body = NULL;
@@ -1836,6 +1845,19 @@ static void test_apply_pairs_all_succeed_with_commit(void)
     TEST_CHECK(s_stub_set_param_calls == 2, "both pairs were staged");
     TEST_CHECK(s_stub_commit_calls == 1, "commit was sent exactly once");
     TEST_CHECK(s_stub_refetch_calls == 1, "a live read-back was forced after the commit ACKed");
+    TEST_CHECK(s_stub_refresh_calls == 1, "KCFG-STALE: a confirmed commit owes the active slot exactly one refresh");
+}
+
+static void test_apply_pairs_stage_only_does_not_refresh_slot(void)
+{
+    TEST_SECTION("KCFG-STALE: apply_pairs stage-only (no commit) must NOT refresh the active slot");
+    reset_all();
+    SafetyLinkClass fake_link;
+    memset(&fake_link, 0, sizeof(fake_link));
+    safety_cfg_post_pair_t pairs[1] = { { .param_id = 513, .value_text = "100" } };
+    char reason[160];
+    (void)safety_cfg_write_apply_pairs(&fake_link, pairs, 1, false, reason, sizeof(reason), NULL);
+    TEST_CHECK(s_stub_refresh_calls == 0, "stage-only changes nothing on the Pico, so no refresh");
 }
 
 // 2026-09-08 E-stop bench-verification pass: a successful commit of param
@@ -1923,6 +1945,7 @@ static void test_apply_pairs_readback_mismatch_fails_even_when_acked_and_not_rej
     TEST_CHECK(strstr(reason, "does not read back") != NULL || strstr(reason, "FAILED") != NULL,
                "the reason explains this is an unconfirmed/failed write, not a generic error");
     TEST_CHECK(s_stub_refetch_calls == 1, "a live read-back was attempted");
+    TEST_CHECK(s_stub_refresh_calls == 0, "KCFG-STALE: an unconfirmed commit must NOT refresh the active slot");
 }
 
 // Owner request 2026-09-08 ("I should be able to set the safety thermocouple
@@ -2001,6 +2024,7 @@ static void test_set_and_confirm_f32_uses_nonblocking_refetch(void)
                "the BLOCKING refetch (portMAX_DELAY) must NEVER be reached from this call path -- "
                "safety_poll_task, the only caller of this function, may not block behind an httpd "
                "commissioning POST holding s_store_lock");
+    TEST_CHECK(s_stub_refresh_calls == 1, "KCFG-STALE: the ceiling writer's confirmed commit refreshes the slot too");
 }
 
 // Safety-link fix batch 2, MED-3 / LOW-8-3.
@@ -3881,6 +3905,7 @@ int main(void)
     test_build_json_still_reports_set_when_peer_reliable();
     test_stale_flag_reflects_crc_mismatch();
     test_apply_pairs_all_succeed_with_commit();
+    test_apply_pairs_stage_only_does_not_refresh_slot();
     test_ct_gain_write_rescales_i_normal_in_same_transaction();
     test_ct_param_unstage_every_id_even_after_failure();
     test_ct_gain_write_build_pairs_moved_zone();

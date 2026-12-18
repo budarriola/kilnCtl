@@ -5120,6 +5120,92 @@ static void test_capture_expected_pico_fields_excludes_abs_max_and_tc_type(void)
     }
 }
 
+static float kcfg_expected_value(uint16_t id, bool *found)
+{
+    safety_ceiling_expected_param_t out[SAFETY_CEILING_SYNC_MAX_STANDING_FIELDS];
+    size_t n = kiln_cfg_store_capture_expected_pico_fields(out, sizeof(out) / sizeof(out[0]));
+    for (size_t i = 0; i < n; i++) {
+        if (out[i].param_id == id) {
+            *found = true;
+            return out[i].value;
+        }
+    }
+    *found = false;
+    return 0.0f;
+}
+
+static void test_refresh_active_pico_half_after_sanctioned_commit(void)
+{
+    TEST_SECTION("KCFG-STALE: an ESP-sanctioned Pico commit (CT sweep / commissioning / CT cal -- one seam) "
+                 "refreshes the ACTIVE slot's Pico half even while the standing divergence is latched, "
+                 "carrying a Pico-derived param (stand-in for i_present_a derived from i_normal_a)");
+    reset_state();
+    int32_t id1 = -1;
+    char reason[96] = {0};
+    TEST_CHECK(kiln_cfg_store_save_current("Live Kiln", -1, &id1, reason, sizeof(reason)), "save succeeds");
+    SafetyLinkClass fake_link;
+    memset(&fake_link, 0, sizeof(fake_link));
+    uint16_t ids[] = { 0x0203u };
+    uint16_t v30[] = { 30u };
+    uint16_t v45[] = { 45u };
+    test_safety_cfg_store_stage_page_for_kiln_cfg_store_test(0, false, ids, v30, 1);
+    TEST_CHECK(safety_cfg_store_refetch(&fake_link, 0x00CC), "seed refetch");
+    TEST_CHECK(kiln_cfg_store_recapture_pico_half_confirmed(reason, sizeof(reason)), "slot captures value 30");
+    bool found = false;
+    TEST_CHECK(kcfg_expected_value(0x0203u, &found) == 30.0f && found, "slot holds 30");
+
+    // The sanctioned commit lands: live cache now reads 45 (slot stale), standing divergence latched.
+    test_safety_cfg_store_stage_page_for_kiln_cfg_store_test(0, false, ids, v45, 1);
+    TEST_CHECK(safety_cfg_store_refetch(&fake_link, 0x00CD), "post-commit read-back");
+    s_stub_standing_diverged = true;
+    TEST_CHECK(!kiln_cfg_store_pico_half_refresh_owed(), "nothing owed before the commit seam fires");
+    kiln_cfg_store_refresh_active_pico_half();
+    TEST_CHECK(kiln_cfg_store_pico_half_refresh_owed(), "the seam marks the refresh owed");
+    TEST_CHECK(kcfg_expected_value(0x0203u, &found) == 30.0f, "record only: slot not yet rewritten by the call itself");
+    TEST_CHECK(kiln_cfg_store_recapture_pico_half_confirmed(reason, sizeof(reason)), "service performs the recapture");
+    TEST_CHECK(kcfg_expected_value(0x0203u, &found) == 45.0f && found, "slot now holds the live (derived) value 45");
+    TEST_CHECK(!kiln_cfg_store_pico_half_refresh_owed(), "owed flag cleared once performed");
+    s_stub_standing_diverged = false;
+}
+
+static void test_refresh_active_pico_half_no_active_slot_is_noop(void)
+{
+    TEST_SECTION("KCFG-STALE: no active slot -- refresh is a no-op and owes nothing");
+    reset_state();
+    TEST_CHECK(kiln_cfg_store_get_active_id() == KILN_CFG_NO_ACTIVE_ID, "precondition: no active slot");
+    kiln_cfg_store_refresh_active_pico_half();
+    TEST_CHECK(!kiln_cfg_store_pico_half_refresh_owed(), "nothing owed");
+}
+
+static void test_unsanctioned_divergence_still_blocks_autosave_recapture(void)
+{
+    TEST_SECTION("KCFG-STALE: a divergence NOT announced by an ESP-sanctioned commit (Pico changed on its "
+                 "own / other Pico / SWD edit) still defers the autosave Pico-half recapture and leaves the "
+                 "slot's expected value untouched, with no refresh owed");
+    reset_state();
+    int32_t id1 = -1;
+    char reason[96] = {0};
+    TEST_CHECK(kiln_cfg_store_save_current("Live Kiln", -1, &id1, reason, sizeof(reason)), "save succeeds");
+    SafetyLinkClass fake_link;
+    memset(&fake_link, 0, sizeof(fake_link));
+    uint16_t ids[] = { 0x0203u };
+    uint16_t v30[] = { 30u };
+    uint16_t v45[] = { 45u };
+    test_safety_cfg_store_stage_page_for_kiln_cfg_store_test(0, false, ids, v30, 1);
+    TEST_CHECK(safety_cfg_store_refetch(&fake_link, 0x00CC), "seed refetch");
+    TEST_CHECK(kiln_cfg_store_recapture_pico_half_confirmed(reason, sizeof(reason)), "slot captures 30");
+    test_safety_cfg_store_stage_page_for_kiln_cfg_store_test(0, false, ids, v45, 1);
+    TEST_CHECK(safety_cfg_store_refetch(&fake_link, 0x00CD), "Pico value changed behind the ESP's back");
+    s_stub_standing_diverged = true;
+    reason[0] = '\0';
+    TEST_CHECK(kiln_cfg_store_autosave_from_live(reason, sizeof(reason)), "autosave reports no failure");
+    bool found = false;
+    TEST_CHECK(kcfg_expected_value(0x0203u, &found) == 30.0f, "slot value NOT laundered to the Pico's 45");
+    TEST_CHECK(kiln_cfg_store_pico_half_recapture_pending(), "recapture stays deferred");
+    TEST_CHECK(!kiln_cfg_store_pico_half_refresh_owed(), "no sanctioned-commit refresh is owed");
+    s_stub_standing_diverged = false;
+}
+
 static void test_set_active_id_raw_drops_pending_flag_owned_by_old_slot(void)
 {
     TEST_SECTION("kiln_cfg_store_set_active_id_raw -- LOW 7 fix (review_divergence_fixes_b2e7017f_"
@@ -5352,6 +5438,9 @@ void run_test_kiln_cfg_store(void)
     test_autosave_from_live_suppressed_while_diverged();
     test_autosave_from_live_suppressed_while_swap_pending();
     test_recapture_pico_half_confirmed_bypasses_divergence_gate();
+    test_refresh_active_pico_half_after_sanctioned_commit();
+    test_refresh_active_pico_half_no_active_slot_is_noop();
+    test_unsanctioned_divergence_still_blocks_autosave_recapture();
     test_recapture_pico_half_confirmed_suppressed_while_swap_pending();
     test_apply_autosave_targets_incoming_slot_via_real_override();
     test_autosave_defers_when_cache_generation_moved_since_latch_evaluated();

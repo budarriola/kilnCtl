@@ -137,6 +137,14 @@ bool kiln_cfg_store_autosave_from_live_for_dispatcher(void *dispatcher_task, cha
     return g_stub_autosave_result;
 }
 
+// KCFG-STALE: the sweep's landed-confirms owe the active slot a Pico-half refresh; counted so the sweep tests
+// can prove a confirmed commit refreshes and an unconfirmed one does not.
+int g_stub_kcfg_refresh_calls = 0;
+void kiln_cfg_store_refresh_active_pico_half(void)
+{
+    g_stub_kcfg_refresh_calls++;
+}
+
 // nvs_save() dispatches the autosave call above through this (see
 // zones_config_store.c's own comment on why it is dispatched rather than
 // called directly -- the stack-budget fix). Host-test fake runs the job
@@ -16644,9 +16652,12 @@ static void test_zone_sweep_push_kct_and_inormal_calibrating_sweep_arms_the_guar
     TEST_CHECK(zone_normals_set(1, 3.0f), "zone 1 has a measured normal under the OLD scale");
     s_cfg_refetch_applies_staged = true; // a Pico that genuinely applies every commit
     s_hw_safety = (SafetyLinkClass *)1;
+    g_stub_kcfg_refresh_calls = 0;
 
     zone_sweep_push_kct_and_inormal();
 
+    TEST_CHECK(g_stub_kcfg_refresh_calls >= 1,
+               "KCFG-STALE: a confirmed sweep commit owes the active kiln-config slot a Pico-half refresh");
     // k_new = k_old * ratio = 0.0333 * (15.0/30.0) = 0.01665.
     TEST_CHECK(s_sweep.k_ct_derived_mask != 0, "the k_ct change is confirmed and derived");
     TEST_CHECK(s_sweep.k_ct_reason[0] == '\0', "a confirmed k_ct write says nothing");
@@ -16688,6 +16699,34 @@ static void test_zone_sweep_push_kct_and_inormal_calibrating_sweep_arms_the_guar
 
     s_hw_safety = NULL;
     s_ct_topology_summed = false;
+    memset(&s_zone_normals.cfg, 0, sizeof(s_zone_normals.cfg));
+    nvs_test_enable(false);
+    nvs_test_clear();
+}
+
+static void test_zone_sweep_unconfirmed_commit_does_not_refresh_slot(void)
+{
+    TEST_SECTION("KCFG-STALE: a sweep commit whose read-back does NOT show the values landed must not refresh "
+                 "the active slot's Pico half");
+    kct_setup_clean_summed_run();
+    s_ct_topology_summed = true;
+    s_ct_derive.measured_total_a = 15.0f;
+    s_zones.cfg.thermo_count = 3;
+    nvs_test_enable(true);
+    nvs_test_clear();
+    memset(&s_zone_normals.cfg, 0, sizeof(s_zone_normals.cfg));
+    TEST_CHECK(zone_normals_set(1, 3.0f), "zone 1 has a measured normal");
+    s_cfg_refetch_ok = false; // the read-back cannot confirm the commit landed
+    s_hw_safety = (SafetyLinkClass *)1;
+    g_stub_kcfg_refresh_calls = 0;
+
+    zone_sweep_push_kct_and_inormal();
+
+    TEST_CHECK(g_stub_kcfg_refresh_calls == 0, "no refresh for an unconfirmed sweep commit");
+
+    s_hw_safety = NULL;
+    s_ct_topology_summed = false;
+    s_cfg_refetch_ok = true;
     memset(&s_zone_normals.cfg, 0, sizeof(s_zone_normals.cfg));
     nvs_test_enable(false);
     nvs_test_clear();
@@ -18292,6 +18331,7 @@ void run_test_zones_http(void)
     test_zone_sweep_push_k_ct_partial_staging_failure_backs_out_what_staged();
     test_zone_sweep_push_k_ct_backout_restores_the_uncommissioned_zero();
     test_zone_sweep_push_kct_and_inormal_calibrating_sweep_arms_the_guard();
+    test_zone_sweep_unconfirmed_commit_does_not_refresh_slot();
     test_zone_sweep_push_kct_and_inormal_no_kct_change_falls_back_unchanged();
 
     test_zone_sweep_plan_i_normal_nothing_measured_yet();

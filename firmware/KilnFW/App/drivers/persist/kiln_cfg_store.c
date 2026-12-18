@@ -3105,6 +3105,13 @@ static void pico_half_dirty_lock_give(void)
     }
 }
 
+/* KCFG-STALE (2026-12-18): an ESP-sanctioned Pico commit just landed and was
+ * read back (kiln_cfg_store_refresh_active_pico_half() below) -- the active
+ * slot's Pico half is owed a recapture that bypasses the standing-divergence
+ * gate. Guarded by s_pico_half_dirty_lock like the pair above; zero-init bss. */
+static bool s_pico_half_refresh_owed;
+static int32_t s_pico_half_refresh_slot;
+
 static void pico_half_dirty_set(int32_t slot)
 {
     pico_half_dirty_lock_take();
@@ -3121,6 +3128,7 @@ static void pico_half_dirty_set(int32_t slot)
 static void pico_half_dirty_clear(void)
 {
     pico_half_dirty_lock_take();
+    s_pico_half_refresh_owed = false;
     s_pico_half_dirty = false;
     s_pico_half_dirty_slot = KILN_CFG_NO_ACTIVE_ID;
     pico_half_dirty_lock_give();
@@ -3150,6 +3158,9 @@ static bool pico_half_dirty_get(int32_t *out_slot)
 static void pico_half_dirty_drop_if_owned_by(int32_t slot)
 {
     pico_half_dirty_lock_take();
+    if (s_pico_half_refresh_owed && s_pico_half_refresh_slot == slot) {
+        s_pico_half_refresh_owed = false;
+    }
     if (s_pico_half_dirty && s_pico_half_dirty_slot == slot) {
         s_pico_half_dirty = false;
         s_pico_half_dirty_slot = KILN_CFG_NO_ACTIVE_ID;
@@ -3348,6 +3359,30 @@ bool kiln_cfg_store_autosave_from_live_for_dispatcher(void *dispatcher_task, cha
 bool kiln_cfg_store_pico_half_recapture_pending(void)
 {
     return pico_half_dirty_get(NULL);
+}
+
+/* KCFG-STALE: see kiln_cfg_store.h. Records only (no NVS/file write, no lock
+ * beyond the tiny flag mutex, ~no stack), so it is safe from any caller task
+ * (httpd, sweep task, safety_poll_task); safety_poll_task's service posts the
+ * actual recapture to bx_flash_worker. */
+void kiln_cfg_store_refresh_active_pico_half(void)
+{
+    int32_t active = kiln_cfg_store_get_active_id();
+    if (active == KILN_CFG_NO_ACTIVE_ID) {
+        return;
+    }
+    pico_half_dirty_lock_take();
+    s_pico_half_refresh_owed = true;
+    s_pico_half_refresh_slot = active;
+    pico_half_dirty_lock_give();
+}
+
+bool kiln_cfg_store_pico_half_refresh_owed(void)
+{
+    pico_half_dirty_lock_take();
+    bool owed = s_pico_half_refresh_owed;
+    pico_half_dirty_lock_give();
+    return owed;
 }
 
 bool kiln_cfg_store_recapture_pico_half_confirmed_for_dispatcher(void *dispatcher_task, char *reason_out,

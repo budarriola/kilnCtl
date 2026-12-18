@@ -14,6 +14,7 @@
 #include "backup_restore_state.h" /* backup_import_restore_in_flight() -- 2026-09-28 A4 review
                                     * follow-up B; see zones_current_sweep_start()'s commit-point
                                     * check below */
+#include "kiln_cfg_store.h" /* kiln_cfg_store_refresh_active_pico_half() -- KCFG-STALE */
 #include "kiln_io.h"
 #include "profile_executor.h"
 #include "safety_trip_words.h"
@@ -731,6 +732,9 @@ static bool zone_sweep_confirm_ct_map_landed(uint8_t mask, char *reason, size_t 
             }
         }
     }
+    /* KCFG-STALE: the read-back above confirmed the ESP's own commit landed -- the active kiln-config slot's
+     * Pico half (and Pico-derived values such as i_present_a) is now stale by a sanctioned change. */
+    kiln_cfg_store_refresh_active_pico_half();
     return true;
 }
 
@@ -1091,6 +1095,9 @@ static bool zone_sweep_confirm_k_ct_landed(uint8_t mask, const float *k_new, cha
             return false;
         }
     }
+    /* KCFG-STALE: the read-back above confirmed the ESP's own commit landed -- the active kiln-config slot's
+     * Pico half (and Pico-derived values such as i_present_a) is now stale by a sanctioned change. */
+    kiln_cfg_store_refresh_active_pico_half();
     return true;
 }
 
@@ -1617,6 +1624,9 @@ static bool zone_sweep_confirm_i_normal_landed(uint8_t mask, const float *planne
             return false;
         }
     }
+    /* KCFG-STALE: the read-back above confirmed the ESP's own commit landed -- the active kiln-config slot's
+     * Pico half (and Pico-derived values such as i_present_a) is now stale by a sanctioned change. */
+    kiln_cfg_store_refresh_active_pico_half();
     return true;
 }
 

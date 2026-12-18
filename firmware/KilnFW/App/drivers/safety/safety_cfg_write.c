@@ -46,6 +46,7 @@
                                     * header includes only safety_ceiling_
                                     * policy.h/safety_link.h, never this one. */
 #include "safety_cfg_persist_verdict.h"
+#include "kiln_cfg_store.h" /* kiln_cfg_store_refresh_active_pico_half() -- KCFG-STALE */
 #include "safety_cfg_store.h"
 #include "safety_link.h"
 
@@ -686,6 +687,14 @@ static bool apply_pairs_core(SafetyLinkClass *link, const safety_cfg_post_pair_t
         if (!confirm_commit_landed(link, pairs, n_pairs, reason_out, reason_cap, out_class, nonblocking_refetch,
                                    /*require_persisted=*/!volatile_install, diag_applied_before_commit)) {
             return false;
+        }
+        if (!volatile_install) {
+            /* KCFG-STALE: a CONFIRMED persistent commit by the ESP itself (the read-back above passed)
+             * changed the Pico's config, including Pico-derived params (i_present_a from i_normal_a).
+             * Owe the active kiln-config slot's Pico half a recapture so the standing divergence check
+             * does not flag this sanctioned change. Records only; the poll task performs it. A volatile
+             * install is the swap transaction's own, which manages both halves itself. */
+            kiln_cfg_store_refresh_active_pico_half();
         }
     }
     if (out_class) {

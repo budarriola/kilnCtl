@@ -194,10 +194,11 @@ void safety_ceiling_sync_reconcile_on_link_up_nonblocking(SafetyLinkClass *link)
  * this compile-check executable links -- same "everything else is faked"
  * convention as the stubs above. The poll's real behaviour is not tested
  * here; this file only needs safety_poll_task() to link. */
+static bool s_stub_standing_diverged_latched = false;
 bool safety_ceiling_sync_is_standing_diverged(char *reason_out, size_t reason_cap)
 {
     if (reason_out && reason_cap > 0) { reason_out[0] = 0; }
-    return false;
+    return s_stub_standing_diverged_latched;
 }
 /* 2026-09-16 (HIGH 1 of the adversarial review of 60d6552f): these three
  * stubs are no longer inert. safety_poll_task is the SOLE sender of the
@@ -218,6 +219,19 @@ static int s_stub_autosave_calls = 0;
 #define STUB_SLOW_FLASH_JOB_US 11987003ull
 
 bool kiln_cfg_store_pico_half_recapture_pending(void) { return s_stub_recapture_pending; }
+/* KCFG-STALE: refresh owed by an ESP-sanctioned commit; serviced by the same job, bypassing the divergence gate. */
+static bool s_stub_refresh_owed = false;
+static int s_stub_confirmed_recapture_calls = 0;
+bool kiln_cfg_store_pico_half_refresh_owed(void) { return s_stub_refresh_owed; }
+bool kiln_cfg_store_recapture_pico_half_confirmed_for_dispatcher(void *dispatcher_task, char *reason_out,
+                                                                 size_t reason_cap)
+{
+    (void)dispatcher_task;
+    if (reason_out && reason_cap > 0) { reason_out[0] = 0; }
+    s_stub_confirmed_recapture_calls++;
+    s_stub_refresh_owed = false;
+    return true;
+}
 void *g_stub_autosave_dispatcher = (void *)-1;
 bool kiln_cfg_store_autosave_from_live_for_dispatcher(void *dispatcher_task, char *reason_out,
                                                       size_t reason_cap)
@@ -3236,6 +3250,36 @@ static void test_recapture_not_posted_while_cache_unfetched(void)
     s_fake_tick_count = 0;
 }
 
+// KCFG-STALE: a refresh owed by an ESP-sanctioned commit is posted and performed even while the standing
+// divergence is latched (it is what caused it); a bare standing divergence with no refresh owed still is not.
+static void test_refresh_owed_posts_despite_standing_divergence(void)
+{
+    TEST_SECTION("safety_poll: KCFG-STALE refresh runs through the confirmed (gate-bypassing) recapture");
+    fake_time_reset_all();
+    s_stub_standing_diverged_latched = true;
+    s_stub_cfg_store_has_data = true;
+    s_stub_recapture_pending = false;
+    s_stub_refresh_owed = false;
+    s_stub_posted_fn = NULL;
+    s_stub_autosave_calls = 0;
+    s_stub_confirmed_recapture_calls = 0;
+
+    s_fake_tick_count += 6000u;
+    safety_poll_service_pico_half_recapture();
+    TEST_CHECK(s_stub_posted_fn == NULL, "standing divergence with nothing owed posts nothing");
+
+    s_stub_refresh_owed = true;
+    s_fake_tick_count += 6000u;
+    safety_poll_service_pico_half_recapture();
+    TEST_CHECK(s_stub_posted_fn != NULL, "an owed refresh posts a job despite the latched divergence");
+    stub_run_posted_job_as_the_worker_would();
+    TEST_CHECK(s_stub_confirmed_recapture_calls == 1, "the job uses the confirmed recapture");
+    TEST_CHECK(s_stub_autosave_calls == 0, "and not the divergence-gated autosave");
+
+    s_stub_standing_diverged_latched = false;
+    s_fake_tick_count = 0;
+}
+
 // --------------------------------------------------------------------------
 // 2026-09-24 fault-edge instrumentation (safety_link.h's safety_fault_edge_t
 // comment): the ring/counters that let a latched S6a mainFault be traced
@@ -4639,6 +4683,7 @@ int main(void)
     test_exchange_timeout_is_reported_even_when_link_reads_up();
     test_recapture_cannot_stall_the_heartbeat_task();
     test_recapture_not_posted_while_cache_unfetched();
+    test_refresh_owed_posts_despite_standing_divergence();
 
     test_fault_edge_records_a_single_transition();
     test_fault_edge_no_op_set_does_not_record();

@@ -374,6 +374,14 @@ static void safety_poll_pico_half_recapture_job(void *arg)
     (void)arg;
     char reason[CONFIG_DIVERGENCE_REASON_MAX];
     reason[0] = '\0';
+    if (kiln_cfg_store_pico_half_refresh_owed()) {
+        /* KCFG-STALE: an ESP-sanctioned commit landed; recapture without the divergence gate. */
+        if (!kiln_cfg_store_recapture_pico_half_confirmed_for_dispatcher(NULL, reason, sizeof(reason))) {
+            ESP_LOGW("safety_poll", "Pico-half refresh after sanctioned commit failed: %s",
+                     reason[0] ? reason : "(no reason given)");
+        }
+        return;
+    }
     if (!kiln_cfg_store_autosave_from_live_for_dispatcher(NULL, reason, sizeof(reason))) {
         ESP_LOGW("safety_poll", "deferred Pico-half recapture autosave failed: %s",
                  reason[0] ? reason : "(no reason given)");
@@ -395,11 +403,14 @@ static void safety_poll_service_pico_half_recapture(void)
 
     /* Never recapture while still diverged -- autosave_from_live() would
      * just re-defer and re-log. The recapture exists to clear a flag that
-     * was deferred BECAUSE of a divergence, once that divergence is gone. */
-    if (safety_ceiling_sync_is_standing_diverged(NULL, 0)) {
+     * was deferred BECAUSE of a divergence, once that divergence is gone.
+     * KCFG-STALE: except a refresh owed by an ESP-sanctioned commit, which
+     * is the very thing that caused the divergence and bypasses that gate. */
+    const bool refresh_owed = kiln_cfg_store_pico_half_refresh_owed();
+    if (!refresh_owed && safety_ceiling_sync_is_standing_diverged(NULL, 0)) {
         return;
     }
-    if (!kiln_cfg_store_pico_half_recapture_pending()) {
+    if (!refresh_owed && !kiln_cfg_store_pico_half_recapture_pending()) {
         return;
     }
     /* Second-review MEDIUM: while the safety_cfg_store cache has never been

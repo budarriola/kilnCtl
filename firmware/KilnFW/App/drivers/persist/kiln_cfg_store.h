@@ -578,6 +578,21 @@ bool kiln_cfg_store_pico_half_recapture_pending(void);
  * callers should check and log the result rather than discard it. */
 bool kiln_cfg_store_recapture_pico_half_confirmed(char *reason_out, size_t reason_cap);
 
+/* KCFG-STALE (2026-12-18): call after the ESP ITSELF committed a Pico config
+ * change through a sanctioned path AND read it back (safety_cfg_write.c's
+ * apply_pairs seam, the CT sweep's landed-confirms). Marks the active slot's
+ * Pico half as owed a recapture from the live cache that bypasses the
+ * standing-divergence gate (the slot is stale BECAUSE of this write, incl.
+ * Pico-derived side effects such as i_present_a from i_normal_a). Records
+ * only: no write happens here. safety_poll_task's recapture service performs
+ * it on bx_flash_worker. No active slot: no-op. Never call for an
+ * unconfirmed/failed commit. Divergences not caused by an ESP commit never
+ * go through this and still latch the warning and block autosave. */
+void kiln_cfg_store_refresh_active_pico_half(void);
+
+/* True while a refresh requested above has not yet been performed. */
+bool kiln_cfg_store_pico_half_refresh_owed(void);
+
 /* docs/audits/kiln_profiles_feature_review_2026-09-15.md Defect 1: during a
  * kiln swap (kiln_cfg_swap.c), the ESP half of the INCOMING package is
  * committed via zones_config_import_blob() -> nvs_save() -> this module's
