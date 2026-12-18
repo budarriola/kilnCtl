@@ -167,8 +167,8 @@ static void refresh_cb(lv_timer_t *t)
 
     if (!ds.trip_event_ever_received) {
         ui_label_set_text_if_changed(s_last_label, "Last trip: none recorded");
-        ui_label_set_text_if_changed(s_cause_label, "Detected: --");
-        ui_label_set_text_if_changed(s_remedy_label, "To clear: --");
+        ui_label_set_text_if_changed_dots(s_cause_label, "Detected: --");
+        ui_label_set_text_if_changed_dots(s_remedy_label, "To clear: --");
     } else {
         char age[24];
         ui_safety_format_age(ds.trip_event_age_ms, age, sizeof(age));
@@ -184,10 +184,10 @@ static void refresh_cb(lv_timer_t *t)
                                                ds.trip_deciding_threshold, ds.trip_current_a,
                                                ds.trip_context_age_100ms, buf + (sizeof(k_detected) - 1u),
                                                buf_len - (sizeof(k_detected) - 1u));
-        ui_label_set_text_if_changed(s_cause_label, buf);
+        ui_label_set_text_if_changed_dots(s_cause_label, buf);
 
         snprintf(buf, buf_len, "To clear: %s", safety_trip_words_remedy(ds.trip_reason));
-        ui_label_set_text_if_changed(s_remedy_label, buf);
+        ui_label_set_text_if_changed_dots(s_remedy_label, buf);
     }
 
     /* Offered only while the live state says tripped; the admin gate runs on

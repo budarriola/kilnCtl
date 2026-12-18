@@ -1,6 +1,7 @@
 // panel_codec.c -- see panel_codec.h for what this is and why it exists.
 #include "panel_codec.h"
 
+#include <stdint.h>
 #include <string.h>
 
 void panel_codec_rgb565_to_rgb666(uint16_t color, uint8_t out[3])
@@ -110,19 +111,39 @@ bool panel_codec_blit_overruns(uint32_t pixels, uint32_t pixels_total, uint32_t 
     return pixels > remaining;
 }
 
+/* may_alias so the 32-bit access of a byte buffer is not a strict-aliasing
+ * violation (GCC/Clang attribute; MSVC host build has no aliasing opts). */
+#if defined(__GNUC__)
+typedef uint32_t __attribute__((may_alias)) swap16_word_t;
+#else
+typedef uint32_t swap16_word_t;
+#endif
+
 void panel_codec_swap16_buf(uint8_t *dst, const uint8_t *src, size_t n_pixels)
 {
-    /* Two pixels per iteration as one 32-bit word. memcpy in/out keeps it
-     * alignment-safe; the lane mask swap exchanges the two bytes of each
-     * 16-bit lane identically on any host endianness. */
     size_t i = 0;
-    for (; i + 2 <= n_pixels; i += 2) {
-        uint32_t w;
-        memcpy(&w, &src[i * 2], 4);
-        w = ((w & 0x00FF00FFu) << 8) | ((w >> 8) & 0x00FF00FFu);
-        memcpy(&dst[i * 2], &w, 4);
+    /* Aligned fast path: two pixels per 32-bit word, lane swap by shifts and
+     * masks (no memcpy/__bswapsi2 calls -- on Xtensa at -Os those are ROM
+     * callx8 calls and made the old word version slower than the byte loop).
+     * Endian-independent: each 16-bit lane's two bytes are exchanged. */
+    if ((((uintptr_t)src | (uintptr_t)dst) & 3u) == 0u) {
+        const swap16_word_t *s = (const swap16_word_t *)src;
+        swap16_word_t *d = (swap16_word_t *)dst;
+        for (size_t w = 0; w < n_pixels / 2; w++) {
+            uint32_t v = s[w];
+            uint32_t lo = v & 0x00FF00FFu;
+            uint32_t hi = (v >> 8) & 0x00FF00FFu;
+#if defined(__GNUC__)
+            /* Empty asm keeps GCC's bswap pass from fusing this into a
+             * __bswapsi2 ROM call (verified in the Xtensa disassembly). */
+            __asm__("" : "+r"(lo), "+r"(hi));
+#endif
+            d[w] = (lo << 8) | hi;
+        }
+        i = (n_pixels / 2) * 2;
     }
-    if (i < n_pixels) {
+    /* Fallback: unaligned buffers, and the odd tail pixel. */
+    for (; i < n_pixels; ++i) {
         dst[i * 2] = src[i * 2 + 1];
         dst[i * 2 + 1] = src[i * 2];
     }

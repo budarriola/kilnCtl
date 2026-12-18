@@ -12,6 +12,7 @@
 
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdint.h>
 #include <string.h>
 
 #ifdef UI_LABEL_UTIL_HOST
@@ -19,6 +20,11 @@
 typedef struct lv_obj_t lv_obj_t;
 const char *lv_label_get_text(const lv_obj_t *obj);
 void lv_label_set_text(lv_obj_t *obj, const char *text);
+void *lv_obj_get_user_data(const lv_obj_t *obj);
+int32_t lv_obj_get_x(const lv_obj_t *obj);
+int32_t lv_obj_get_y(const lv_obj_t *obj);
+void lv_obj_set_pos(lv_obj_t *obj, int32_t x, int32_t y);
+void lv_obj_set_user_data(lv_obj_t *obj, void *user_data);
 #else
 #include "lvgl.h"
 #endif
@@ -39,6 +45,51 @@ static inline void ui_label_set_text_if_changed(lv_obj_t *label, const char *tex
     }
     if (ui_label_text_needs_set(lv_label_get_text(label), text)) {
         lv_label_set_text(label, text);
+    }
+}
+
+
+/* LV_LABEL_LONG_DOT labels: LVGL truncates label->text in place, so
+ * lv_label_get_text() never equals the text last set and the plain guard
+ * never skips. Compare a 32-bit FNV-1a hash of the last-set text kept in
+ * the label's own user_data instead (no bss). Only for LONG_DOT labels that
+ * are written solely through this helper after build and whose user_data is
+ * otherwise unused (kiln_ui.c reads user_data only on lv_button_class). */
+static inline uint32_t ui_label_text_hash(const char *text)
+{
+    uint32_t h = 2166136261u;
+    for (; *text != '\0'; text++) {
+        h = (h ^ (uint8_t)*text) * 16777619u;
+    }
+    return h;
+}
+
+static inline void ui_label_set_text_if_changed_dots(lv_obj_t *label, const char *text)
+{
+    if (label == NULL) {
+        return;
+    }
+    if (text == NULL) {
+        lv_label_set_text(label, text);
+        return;
+    }
+    uint32_t h = ui_label_text_hash(text);
+    if ((uintptr_t)lv_obj_get_user_data(label) == (uintptr_t)h) {
+        return;
+    }
+    lv_obj_set_user_data(label, (void *)(uintptr_t)h);
+    lv_label_set_text(label, text);
+}
+
+/* Move only when the coordinates differ (a same-position set_pos still
+ * invalidates the object). */
+static inline void ui_obj_set_pos_if_changed(lv_obj_t *obj, int32_t x, int32_t y)
+{
+    if (obj == NULL) {
+        return;
+    }
+    if (lv_obj_get_x(obj) != x || lv_obj_get_y(obj) != y) {
+        lv_obj_set_pos(obj, x, y);
     }
 }
 

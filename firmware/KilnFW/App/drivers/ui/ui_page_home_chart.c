@@ -142,7 +142,7 @@ void ui_home_chart_set_y_ticks(int32_t axis_lo, int32_t axis_hi, unit_pref_t uni
         char buf[16];
         snprintf(buf, sizeof(buf), "%d%s", (int)value, unit_pref_suffix(unit));
         lv_obj_t *label = s_ui_home_chart_y_tick_labels[k];
-        lv_label_set_text(label, buf);
+        ui_label_set_text_if_changed(label, buf);
         lv_obj_remove_flag(label, LV_OBJ_FLAG_HIDDEN);
 
         /* k=0 is the BOTTOM tick (axis_lo), k=10 the TOP (axis_hi) -- same
@@ -156,7 +156,7 @@ void ui_home_chart_set_y_ticks(int32_t axis_lo, int32_t axis_hi, unit_pref_t uni
         if (y_pos < -pad_top) {
             y_pos = -pad_top; /* keep the top label's first pixel row inside the chart */
         }
-        lv_obj_set_pos(label, 0, y_pos);
+        ui_obj_set_pos_if_changed(label, 0, y_pos);
     }
 }
 
@@ -225,7 +225,7 @@ void ui_home_chart_set_x_ticks(float horizon_s, bool has_span)
         char buf[16];
         ui_page_home_format_mmss((uint32_t)lroundf(ticks[k]), buf, sizeof(buf));
         lv_obj_t *label = s_ui_home_chart_x_tick_labels[k];
-        lv_label_set_text(label, buf);
+        ui_label_set_text_if_changed(label, buf);
         lv_obj_remove_flag(label, LV_OBJ_FLAG_HIDDEN);
         lv_obj_update_layout(label);
         int32_t label_w = lv_obj_get_width(label);
@@ -240,7 +240,7 @@ void ui_home_chart_set_x_ticks(float horizon_s, bool has_span)
         if (x_local + label_w > right_bound) {
             x_local = right_bound - label_w;
         }
-        lv_obj_set_pos(label, x_local, content_bottom_local - label_h);
+        ui_obj_set_pos_if_changed(label, x_local, content_bottom_local - label_h);
     }
 }
 

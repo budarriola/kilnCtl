@@ -55,8 +55,10 @@ void panel_codec_rgb565_to_rgb666(uint16_t color, uint8_t out[3]);
  * select between; unused until then. */
 void panel_codec_rgb565_passthrough(uint16_t color, uint8_t out[2]);
 
-/* Byte-swap n_pixels RGB565 pixels src->dst (2 bytes each), 2 pixels per
- * 32-bit word; any alignment, any n (odd ok). Bit-exact with the per-pixel
+/* Byte-swap n_pixels RGB565 pixels src->dst (2 bytes each); 4-byte aligned
+ * buffers take a 32-bit-word path (2 pixels per iteration), anything else the
+ * byte loop. Any alignment, any n (odd ok).
+ * Bit-exact with the per-pixel
  * loop dst[2i]=src[2i+1], dst[2i+1]=src[2i]. dst must not overlap src. */
 void panel_codec_swap16_buf(uint8_t *dst, const uint8_t *src, size_t n_pixels);
 

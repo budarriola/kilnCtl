@@ -24,6 +24,15 @@
 #include "touch_dev.h"
 #include "ui_theme.h"
 
+/* Set when a panel flush fails (any task); serviced by lvgl_port_task before
+ * lv_timer_handler() (never from the flush callback, which must not call lv_*
+ * mutators): the failed region is stale on the glass now that identical
+ * redraws are skipped, so the whole screen and overlay layers are
+ * invalidated once. Whole-screen rather than the failed area because the
+ * async completion callback does not know the area and a single bool is
+ * race-free across the two writer tasks. */
+static volatile bool s_flush_failed;
+
 static const char *TAG = "lvgl_port";
 
 /* LVGL is not thread-safe: every lv_* call below (flush callback, indev
@@ -214,6 +223,7 @@ static void ili9488_flush_async_done(void *ctx, esp_err_t result)
 
     if (result != ESP_OK) {
         ESP_LOGW(TAG, "async flush failed: %s", esp_err_to_name(result));
+        s_flush_failed = true;
     }
 
     uint32_t flush_us = (uint32_t)((int64_t)hal_time_now_us() - actx->flush_start_us);
@@ -294,6 +304,7 @@ static void ili9488_flush_cb(lv_display_t *disp, const lv_area_t *area, uint8_t 
                                            ili9488_flush_async_done, &s_async_flush_ctx);
             if (err != ESP_OK) {
                 ESP_LOGW(TAG, "flush [%u,%u %ux%u] failed: %s", x, y, w, h, esp_err_to_name(err));
+                s_flush_failed = true;
             }
             /* ili9488_flush_async_done() -- called either just now,
              * synchronously, or later from the owner task -- owns both the
@@ -306,6 +317,7 @@ static void ili9488_flush_cb(lv_display_t *disp, const lv_area_t *area, uint8_t 
          * for this flush -- finish the bookkeeping and flush_ready here,
          * exactly as the synchronous path below does on any failure. */
         ESP_LOGW(TAG, "flush [%u,%u %ux%u] failed: %s", x, y, w, h, esp_err_to_name(err));
+        s_flush_failed = true;
         uint32_t flush_us = (uint32_t)((int64_t)hal_time_now_us() - flush_start_us);
         flush_stats_record(flush_us);
         lv_display_flush_ready(disp);
@@ -327,6 +339,7 @@ static void ili9488_flush_cb(lv_display_t *disp, const lv_area_t *area, uint8_t 
         }
         if (err != ESP_OK) {
             ESP_LOGW(TAG, "flush [%u,%u %ux%u] failed: %s", x, y, w, h, esp_err_to_name(err));
+            s_flush_failed = true;
         }
 
         uint32_t flush_us = (uint32_t)((int64_t)hal_time_now_us() - flush_start_us);
@@ -915,6 +928,18 @@ static void lvgl_port_service_idle_wake(void)
     }
 }
 
+static void lvgl_port_service_flush_failed(void)
+{
+    if (!s_flush_failed) return;
+    s_flush_failed = false;
+    ESP_LOGW(TAG, "a flush failed -- forcing a full redraw");
+    lv_obj_invalidate(lv_screen_active());
+    lv_obj_t *top = lv_layer_top();
+    if (top) lv_obj_invalidate(top);
+    lv_obj_t *sys = lv_layer_sys();
+    if (sys) lv_obj_invalidate(sys);
+}
+
 /* Set by lvgl_port_request_tap_dump() (any task), cleared here once
  * serviced. A plain bool is enough: the only write from outside this task
  * is "set true", this task only ever reads it and (on that one path) writes
@@ -1123,6 +1148,7 @@ static void lvgl_port_task(void *arg)
     while (true) {
         lvgl_port_service_idle_blank();
         lvgl_port_service_idle_wake();
+        lvgl_port_service_flush_failed();
         if (s_tap_dump_requested) {
             /* Cleared BEFORE the call, not after: a second request arriving
              * while the dump is running is picked up on the NEXT loop

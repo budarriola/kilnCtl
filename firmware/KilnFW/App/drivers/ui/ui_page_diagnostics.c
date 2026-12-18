@@ -986,11 +986,11 @@ static void refresh_cb(lv_timer_t *timer)
      * currently tripped; the State row on the Safety & Board Health page is
      * the live truth for that. */
     if (!ds.trip_event_ever_received) {
-        ui_label_set_text_if_changed(s_td_reason_label, "Reason: no trip recorded");
-        ui_label_set_text_if_changed(s_td_cause_label, "Detected: --");
-        ui_label_set_text_if_changed(s_td_remedy_label, "To clear: --");
-        ui_label_set_text_if_changed(s_td_source_label, "Fault source: --");
-        ui_label_set_text_if_changed(s_td_latch_label, ""); /* N5 fix: no claim of a latch with no trip on record */
+        ui_label_set_text_if_changed_dots(s_td_reason_label, "Reason: no trip recorded");
+        ui_label_set_text_if_changed_dots(s_td_cause_label, "Detected: --");
+        ui_label_set_text_if_changed_dots(s_td_remedy_label, "To clear: --");
+        ui_label_set_text_if_changed_dots(s_td_source_label, "Fault source: --");
+        ui_label_set_text_if_changed_dots(s_td_latch_label, ""); /* N5 fix: no claim of a latch with no trip on record */
     } else {
         /* Worst case measured against lv_font_montserrat_14.c's adv_w table
          * (P2 fix, 2026-09-04): longest safety_trip_words_short() string
@@ -1002,7 +1002,7 @@ static void refresh_cb(lv_timer_t *timer)
         format_trip_age(ds.trip_event_age_ms, age_buf, sizeof(age_buf));
         char td_buf[96];
         snprintf(td_buf, sizeof(td_buf), "Reason: %s (%s)", safety_trip_words_short(ds.trip_reason), age_buf);
-        ui_label_set_text_if_changed(s_td_reason_label, td_buf);
+        ui_label_set_text_if_changed_dots(s_td_reason_label, td_buf);
 
         /* 2026-08-28: numbered cause (safety_trip_words_cause_numbered()) --
          * inner buffer is 320, not 200: the S3/S9 sentence prose is ~130
@@ -1022,7 +1022,7 @@ static void refresh_cb(lv_timer_t *timer)
                                                    ds.trip_deciding_threshold,
                                                    ds.trip_current_a, ds.trip_context_age_100ms,
                                                    td_cause_num_buf, sizeof(td_cause_num_buf)));
-        ui_label_set_text_if_changed(s_td_cause_label, td_cause_buf);
+        ui_label_set_text_if_changed_dots(s_td_cause_label, td_cause_buf);
 
         /* 160, not 144: 9abc5c4e's new case-15 (S16) remedy sentence in
          * safety_trip_words.h is 149 bytes, the longest of either table
@@ -1059,7 +1059,7 @@ static void refresh_cb(lv_timer_t *timer)
             snprintf(td_remedy_buf, sizeof(td_remedy_buf), "To clear: %s",
                      safety_trip_words_remedy(ds.trip_reason));
         }
-        ui_label_set_text_if_changed(s_td_remedy_label, td_remedy_buf);
+        ui_label_set_text_if_changed_dots(s_td_remedy_label, td_remedy_buf);
 
         /* S6a only -- every other guard's cause IS the reason text above;
          * safety_link.h's trip_fault_sources field comment explains why only
@@ -1091,9 +1091,9 @@ static void refresh_cb(lv_timer_t *timer)
                          "Fault source (at trip): not captured -- the source cleared before "
                          "the trip was reported");
             }
-            ui_label_set_text_if_changed(s_td_source_label, td_src_buf);
+            ui_label_set_text_if_changed_dots(s_td_source_label, td_src_buf);
         } else {
-            ui_label_set_text_if_changed(s_td_source_label, "Fault source: n/a for this guard");
+            ui_label_set_text_if_changed_dots(s_td_source_label, "Fault source: n/a for this guard");
         }
 
         /* 2026-08-28 audit fix (N5): this used to be set OUTSIDE this
@@ -1101,7 +1101,7 @@ static void refresh_cb(lv_timer_t *timer)
          * above -- claiming a latched trip on a board that has never
          * reported one this boot. Only meaningful once a trip is actually
          * on record. */
-        ui_label_set_text_if_changed(s_td_latch_label,
+        ui_label_set_text_if_changed_dots(s_td_latch_label,
                            "LATCHED: a new firing will not clear it. Only Clear Trip does, "
                            "once the cause is gone.");
     }
