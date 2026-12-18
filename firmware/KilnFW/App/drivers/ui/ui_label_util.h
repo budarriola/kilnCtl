@@ -60,7 +60,7 @@ static inline uint32_t ui_label_text_hash(const char *text)
         h = (h ^ (uint8_t)*text) * 16777619u;
     }
 #ifdef UI_LABEL_UTIL_HOST
-    h &= ui_label_test_hash_mask; /* test-only: force collisions */
+    h = (h & ui_label_test_hash_mask) | ~ui_label_test_hash_mask; /* test-only: mask 0 forces every hash equal (and nonzero) */
 #endif
     return h;
 }
