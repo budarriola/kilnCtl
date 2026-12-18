@@ -1831,6 +1831,86 @@ static void test_apply_pairs_all_succeed_with_commit(void)
                "KCFG-STALE: a confirmed operator-intent commit records exactly the two committed ids");
 }
 
+static void kcfg_seed_two_u16(void)
+{
+    s_stub_params[0].param_id = 513;
+    s_stub_params[0].type = KILNLINK_PARAM_TYPE_U16;
+    s_stub_params[0].set = true;
+    s_stub_params[0].value.u16_val = 100;
+    s_stub_params[1].param_id = 514;
+    s_stub_params[1].type = KILNLINK_PARAM_TYPE_U16;
+    s_stub_params[1].set = true;
+    s_stub_params[1].value.u16_val = 75;
+}
+
+static void test_blocking_step13_writer_records_nothing(void)
+{
+    TEST_SECTION("KCFG-STALE: the swap step-13 writer (safety_cfg_write_set_and_confirm_f32_blocking) confirms a "
+                 "persistent commit but records NO slot refresh and takes no dependents snapshot");
+    reset_all();
+    s_stub_lookup_type = KILNLINK_PARAM_TYPE_F32;
+    s_stub_lookup_name = "abs_max_temp_c";
+    SafetyLinkClass fake_link;
+    memset(&fake_link, 0, sizeof(fake_link));
+    s_stub_params[0].param_id = 0x0104u;
+    s_stub_params[0].type = KILNLINK_PARAM_TYPE_F32;
+    s_stub_params[0].set = true;
+    s_stub_params[0].value.f32_val = 120.0f;
+    s_stub_diag_flags = 0u;
+    s_stub_diag_count_step = 1u; /* a post-commit DIAG arrives: the persisted check passes */
+    g_stub_snapshot_calls = 0;
+    char reason[200];
+    bool ok = safety_cfg_write_set_and_confirm_f32_blocking(&fake_link, 0x0104u, 120.0f, reason, sizeof(reason), NULL);
+    TEST_CHECK(ok == true, "the blocking writer confirmed the persistent commit (so the check below is not vacuous)");
+    TEST_CHECK(s_stub_refresh_calls == 0, "and recorded no refresh");
+    TEST_CHECK(g_stub_snapshot_calls == 0, "and took no dependents snapshot");
+}
+
+static void test_ct_setup_wrapper_records_committed_ids(void)
+{
+    TEST_SECTION("KCFG-STALE: safety_cfg_write_apply_pairs_ct_setup (ct_commission_commit's path) takes the "
+                 "dependents snapshot and records exactly its committed ids after a confirmed commit");
+    reset_all();
+    SafetyLinkClass fake_link;
+    memset(&fake_link, 0, sizeof(fake_link));
+    safety_cfg_post_pair_t pairs[2] = {
+        { .param_id = 513, .value_text = "100" },
+        { .param_id = 514, .value_text = "75" },
+    };
+    kcfg_seed_two_u16();
+    g_stub_snapshot_calls = 0;
+    char reason[160];
+    safety_ceiling_refusal_class_t cls = SAFETY_CEILING_REFUSAL_OTHER;
+    bool acked = false;
+    bool ok = safety_cfg_write_apply_pairs_ct_setup(&fake_link, pairs, 2, reason, sizeof(reason), &cls, &acked);
+    TEST_CHECK(ok == true && acked, "the ct_setup commit was confirmed");
+    TEST_CHECK(g_stub_snapshot_calls == 1, "the pre-commit dependents snapshot was taken once");
+    TEST_CHECK(s_stub_refresh_calls == 2 && s_stub_refresh_last_id == 514, "exactly the two committed ids were recorded");
+}
+
+static void test_backup_import_i_normal_writer_records_committed_ids(void)
+{
+    TEST_SECTION("KCFG-STALE: the writer backup_import.c:3011 uses (safety_cfg_write_apply_pairs) for i_normal_a "
+                 "takes the snapshot and records its committed id (dependent filtering is covered in "
+                 "test_kiln_cfg_store.c)");
+    reset_all();
+    s_stub_lookup_type = KILNLINK_PARAM_TYPE_F32;
+    s_stub_lookup_name = "i_normal_a[0]";
+    SafetyLinkClass fake_link;
+    memset(&fake_link, 0, sizeof(fake_link));
+    safety_cfg_post_pair_t pairs[1] = { { .param_id = 0x031Au, .value_text = "4.5" } };
+    s_stub_params[0].param_id = 0x031Au;
+    s_stub_params[0].type = KILNLINK_PARAM_TYPE_F32;
+    s_stub_params[0].set = true;
+    s_stub_params[0].value.f32_val = 4.5f;
+    g_stub_snapshot_calls = 0;
+    char reason[160];
+    bool ok = safety_cfg_write_apply_pairs(&fake_link, pairs, 1, true, reason, sizeof(reason), NULL);
+    TEST_CHECK(ok == true, "the i_normal_a commit was confirmed");
+    TEST_CHECK(g_stub_snapshot_calls == 1, "snapshot taken before the commit");
+    TEST_CHECK(s_stub_refresh_calls == 1 && s_stub_refresh_last_id == 0x031Au, "exactly 0x031A recorded");
+}
+
 static void test_apply_package_and_confirm_does_not_refresh_slot(void)
 {
     TEST_SECTION("KCFG-STALE: the swap's package push (incl. its step-13 flash fallback) must NOT refresh the slot");
@@ -3889,6 +3969,9 @@ int main(void)
     test_ct_topology_pairs_map();
     test_package_push_ct_topology_pairing();
     test_set_and_confirm_f32_uses_nonblocking_refetch();
+    test_blocking_step13_writer_records_nothing();
+    test_ct_setup_wrapper_records_committed_ids();
+    test_backup_import_i_normal_writer_records_committed_ids();
     test_estop_polarity_unconfirmed_persist_still_clears_verification();
     test_nonblocking_persist_check_never_sleeps();
     test_blocking_persist_needs_post_commit_diag();
