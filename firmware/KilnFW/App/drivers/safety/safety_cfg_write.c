@@ -661,9 +661,6 @@ static bool apply_pairs_core(SafetyLinkClass *link, const safety_cfg_post_pair_t
         uint8_t reject_reason = 0;
         bool rejected = false;
         uint32_t diag_applied_before_commit = 0u;
-        if ((opts & APPLY_OPT_REFRESH_SLOT) != 0u && !volatile_install) {
-            kiln_cfg_store_refresh_snapshot_dependents(); /* pre-commit values of the Pico-derived dependents */
-        }
         esp_err_t err = volatile_install
                             ? safety_link_send_apply_config_volatile(link, &reject_param_id, &reject_reason, &rejected)
                             : safety_link_send_commit_config(link, &reject_param_id, &reject_reason, &rejected);
@@ -770,6 +767,7 @@ bool safety_cfg_write_apply_pairs_ct_setup(SafetyLinkClass *link, const safety_c
                                            char *reason_out, size_t reason_cap,
                                            safety_ceiling_refusal_class_t *out_class, bool *acked_out)
 {
+    kiln_cfg_store_refresh_snapshot_dependents(); /* pre-commit dependents (kept out of apply_pairs_core's frame) */
     return apply_pairs_core(link, pairs, n_pairs, /*commit=*/true, /*volatile_install=*/false, reason_out, reason_cap,
                             out_class, /*nonblocking_refetch=*/false, /*opts=*/APPLY_OPT_CT_SETUP | APPLY_OPT_REFRESH_SLOT, acked_out);
 }
@@ -781,6 +779,9 @@ bool safety_cfg_write_apply_pairs(SafetyLinkClass *link, const safety_cfg_post_p
                          bool commit, char *reason_out, size_t reason_cap,
                          safety_ceiling_refusal_class_t *out_class)
 {
+    if (commit) {
+        kiln_cfg_store_refresh_snapshot_dependents(); /* pre-commit dependents (kept out of apply_pairs_core's frame) */
+    }
     return apply_pairs_core(link, pairs, n_pairs, commit, /*volatile_install=*/false, reason_out, reason_cap,
                             out_class, /*nonblocking_refetch=*/false, /*opts=*/APPLY_OPT_REFRESH_SLOT, NULL);
 }
