@@ -136,6 +136,7 @@ void run_test_ui_lcd_redraw(void)
         static uint32_t src_w[(2 * 481 + 16) / 4 + 1], got_w[(2 * 481 + 16) / 4 + 1], want_w[(2 * 481 + 16) / 4 + 1];
         uint8_t *src = (uint8_t *)src_w, *got = (uint8_t *)got_w, *want = (uint8_t *)want_w;
         for (size_t i = 0; i < sizeof(src_w); i++) src[i] = (uint8_t)(i * 37u + 11u);
+        int bad = 0;
         for (size_t li = 0; li < sizeof(lens) / sizeof(lens[0]); li++) {
             for (size_t so = 0; so < 4; so++) {
                 for (size_t doff = 0; doff < 4; doff++) {
