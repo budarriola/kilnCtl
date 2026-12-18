@@ -899,6 +899,82 @@ the default) and a sim-enabled build in a separate build directory. **Nothing
 was flashed.** The sim path has never been run on the board, so nothing in
 this section is verified beyond compiling.
 
+## As built (2026-12): all-zones autotune bring-up, loss model, unwind, guards
+
+Written 2026-12-17 from the code. Plan and measurements: `docs/AUTOTUNE_ALL_ZONES_PLAN.md`; known limits:
+`docs/KNOWN_ISSUES.md` (AUZ-01, AUZ-02). Where this section and an older section above disagree, this one follows the
+current code.
+
+### PID functional range and the hard switch (`pid.c`)
+- `pid_range_c` is the zone's PID functional range: the error band inside which the PID runs. It is a hard switch, not
+  a blend. When `|error| > pid_range_c` the tick skips the PID math, clears the integral, `d_filtered`, `close_rate_f`
+  and the freeze latch (CL-04), and outputs full on (error > 0) or full off, with no feed-forward.
+- Inside the range: P + I + D + FF with conditional integration, a hold-only integral floor (`ki*I >= -ff_hold`, never
+  any of the climb term; no floor without a model), and `Ki*I <= 1`.
+- With an identified model the range is derived (`pid_range_from_model`, `pid_range_model.h`, shared by the all-zones
+  result and the executor): `range = max(25 C, 2 k' (1 - u) (Lff - window/2))` with `k' = K/tau`, `u` the FF hold duty at
+  the setpoint, `Lff` the stored FF dead time (measured L plus one heater window), `window` the zone's heater window.
+  25 C floor, 2500 C ceiling, an invalid model keeps the floor. The bootstrap PI uses `boot_pi_range_c = 10 span`, span
+  = `max_temp_c - 20`.
+
+### Feed-forward and the loss model
+- Per-zone fallback: `u_ff = (T_sp - T_amb)/K + (dT_sp/dt) tau/K`. When the coupling matrix qualifies, hold and climb come
+  from `solve_hold_for_zone` / `solve_climb_for_zone` (the coupled solve) instead. A zone with no valid model
+  (K, tau, L finite and > 0) gets no feed-forward (`zone_load_model`); FF and coupling are off for an executor
+  autotune run.
+- Loss model (`zone_loss_model.h`, sources NONE, CHECKPOINT, DWELL), `u_hold(T) = alpha (T - T_amb) + beta (T_K^4 - T_amb_K^4)`.
+  The effective gain is `K(T) = K_stored * S(T)/S(T_fit)` with `S(T) = (T - T_amb)/u_hold(T)`, T clamped into
+  `[T_amb + 5 C, zone_loss_eval_cap]` (extrapolated up to the zone's max temperature); tau scales by the same ratio
+  (`zone_cfg_model_at`). Without a loss model, or without a valid fit temperature, the stored triple is used unchanged.
+
+### Bootstrap PI (`autotune_boot_pi.c`, all-zones bring-up)
+- Start: `Kp = 1/(0.04 span)`, PID range `10 span` (`boot_pi_range_c`), `Ti` 3600 s.
+- k' (C/s per unit duty): 60 s blocks. From the 5th block on, every block adds one 300 s sliding window (slope of the
+  block means over the window, `ubar` = its mean relay duty) to a cumulative least-squares fit through the origin,
+  `k' = sum(ubar*r)/sum(ubar^2)`. A window is accepted only if no block in the ring is saturated (mean duty >= 0.98) or
+  flagged locked, `ubar > 0.004` and the block mean is under 100 C above ambient. k' is recomputed every 5th block once
+  at least 4 windows are in, and the phase ends (`done`) once the reading is 100 C above ambient with a k'.
+- Then `Kp = min(Kp_d, 1/(450 k'))` (floor `Kp_d/30`, one step up at most 1.5x), `Ti = 3600 min(1, 0.15/k')`, floor 600 s.
+  Cold cap: duty <= 0.17 while no k' exists.
+- F1 `l_meas_s` (measurement only): time from the zone's own first relay-on to the first 1 C rise; 0 until seen; in
+  the status (`az_l_meas_s`) and the result. A relay-on throttle was tried and dropped (AUZ-01).
+
+### Ramp-to-hold unwind
+At ramp-to-hold the bootstrap integral drops by `0.3 r/k'` (`boot_pi_unwind`, `at_bp_wire_unwind`) and is floored at 0. It
+runs only when k' > 0 and ki > 0, only when the dwell segment is a real hold (`dwell_min > 0`; a 0 min dwell between two
+ramps is a pass-through), and once per dwell. Within those gates it is unconditional. Skipping it while a zone was behind the
+band (E3z-F2c) removed false guard-1 aborts but cost over-fire, unsoaked runs or g2 trips and was not landed. Known limit
+(AUZ-02): with no ramp feed-forward the slow integral recovers only about 0.001 duty/min (`ki*error`, at a 4 C gap on
+`small_tau60_pwr0p7`) after the unwind, so underpowered or aged-element kilns can get false g1 aborts after a ramp end.
+
+### F3 integral freeze during the arrival wait
+While the dwell-arrival wait holds the schedule (never an autotune run, never the ramp lock) and the error is positive,
+the integral is frozen (not cleared) only while the gap is closing: the 60 s low-passed closing rate (measurement rise
+minus setpoint rate) engages at >= 1.5 x need and holds until it falls below 1.25 x need, `need = max(floor, error/60 min)`,
+`floor` = the zone guard's slow-climb requirement (`thermal_guard_climb_floor_rate_c_per_min()`, 0.5 C/min unset).
+
+### Ramp lock
+Multi-zone ramps are governed by the slowest zone: the shared setpoint does not advance while a not-faulted zone is more
+than `PROFILE_EXECUTOR_RAMP_LOCK_BAND_C` (25 C) behind. A zone's own per-zone setpoint (witness trim) is compared as
+`min(shared, own)`; a positive trim never holds the lock.
+
+### Thermal guards, as built (`thermal_guard.c`, defaults in the `.c`)
+- g1 heating failed: heat commanded (duty >= 0.5), zone more than 3 C below setpoint, rise below the climb floor over a
+  300 s window. The floor is the sanity rate (0.5 C/min unset); the executor narrows it to the ramp's own rate when the
+  ramp is slower (`profile_executor_guard_sanity_rate_ex`), except for a stretched rate. A climbing-branch window floor
+  (120..900 s) and an arrival band avoid false trips on healthy dwells.
+  - Relief A (owner 2026-12-15, E3z-G2b): a window whose minimum commanded duty is >= 0.6 (was 0.95) and whose average
+    climb is >= 0.2 C/min does not trip.
+  - Relief C (EA C7): with ramp assist on (the kiln-wide ramp-assist setting, `exec_guard_wire`), duty >= 0.95, reading
+    >= 900 C and the ramp lock, a stretch, the arrival wait or a weak-released zone active, the floor is 0.15 C/min.
+- g2 wrong direction: a two-window rule. A first window (120 s) in which the reading falls faster than 1 C/min while
+  heating is expected only arms a second 120 s check from its own start reading; the trip comes from that second
+  check. While the schedule ramps (`g2_ramp_defer`) the second check defers for a zone more than the arrival band below
+  setpoint (g1 owns it).
+- g3 runaway with heat off: after a 120 s settle, a rise over 1 C/min or 20 C above the off-time reading.
+- g4 drift: more than 25 C from setpoint (hysteresis, widened by the executor to the lock band plus offset) for 600 s.
+- g8 cross-zone plausibility: shipped disabled (`cross_zone_max_delta_c` = 0).
+
 ## What's still open
 
 See TODO.md section 6A for the itemized, dated checklist. In rough

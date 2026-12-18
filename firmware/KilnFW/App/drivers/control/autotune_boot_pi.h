@@ -3,16 +3,19 @@
 // E3i later) owns the zone's pid_cfg and applies the gains this module reports.
 //
 // Rules (the SFE_BOOT_ADAPT_DEC variant, exactly as the S3 evaluator measured them):
-//   start    Kp_d = 1/(0.04 span), integral range 10 span (boot_pi_start_kp / boot_pi_range_c), Ti 3600 s
-//   k'       60 s blocks; every 5th block, a slope over the last 5 blocks (a 300 s window) divided by the mean relay
-//            duty gives k' (C/s per unit duty), from blocks until the reading is BOOT_PI_K_DONE_C above ambient.
-//            Blocks that are saturated (mean duty >= 0.98) or flagged locked are never used.
+//   start    Kp_d = 1/(0.04 span), PID functional range (pid_range_c, the error band inside which the PID runs; outside it the output is full on/off) 10 span (boot_pi_start_kp / boot_pi_range_c), Ti 3600 s
+//   k'       60 s blocks. From the 5th block on, every block adds one 300 s sliding window (slope of the block means,
+//            ubar = the window's mean relay duty) to a cumulative least-squares fit through the origin,
+//            k' = sum(ubar*r) / sum(ubar^2) (C/s per unit duty). A window is accepted only when no block in the ring is
+//            saturated (mean duty >= 0.98) or flagged locked, ubar > 0.004 and the block mean is under
+//            BOOT_PI_K_DONE_C above ambient. k' is recomputed every 5th block once at least 4 windows are in.
 //   Kp       min(Kp_d, 1/(450 k')), bounded below by Kp_d/30, a single step up at most 1.5x
 //   Ti       3600 min(1, 0.15/k'), floor 600 s
 //   cold cap duty <= 0.17 while no k' exists
 //   l_meas   (E3z, measurement only) first-response time: from this zone's own first relay-on to the first rise of BOOT_PI_RESP_RISE_C
 //            above the reading then (0 until seen). Not a pure dead time. Heat before the zone's own relay was on never counts.
-//   unwind   at ramp-to-hold the integral drops by 0.3 r/k' (divided by ki)
+//   unwind   at ramp-to-hold the integral drops by 0.3 r/k' (divided by ki), floored at 0; only when k' > 0 and ki > 0, on a real
+//            hold (dwell_min > 0), once per dwell (profile_executor_at_boot_pi.c, autotune_boot_pi_wire.c)
 #ifndef AUTOTUNE_BOOT_PI_H
 #define AUTOTUNE_BOOT_PI_H
 

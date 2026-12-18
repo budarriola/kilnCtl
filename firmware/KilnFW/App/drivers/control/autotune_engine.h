@@ -16,7 +16,7 @@
 //     fits, the guards and the result. Sources: autotune_engine_allzones*.c,
 //     autotune_boot_pi.c. Accept is atomic (autotune_engine_allzones_accept.c).
 //     Design, measurements and as-built notes: docs/AUTOTUNE_ALL_ZONES_PLAN.md;
-//     control behaviour: docs/PID_CONTROL.md.
+//     control behaviour: firmware/KilnFW/docs/PID_CONTROL.md.
 //
 // Validation is the host simulation (test/sim_autotune_engine.c and the e3q
 // sweep over the S4 presets); the 4 W bench fixture is gone, so no method has
