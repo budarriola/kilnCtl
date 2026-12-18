@@ -2361,7 +2361,10 @@ function gStartWriteWindowRetry(reason) {
 
 gGoto(0);
 
-loadCurrent();
+/* Deferred: app.js is <script defer>, so window.kc* helpers do not exist while this inline script runs. */
+function bootPage() { loadCurrent(); }
+if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', bootPage);
+else bootPage();
 // Refetch periodically so a `stale` flag that clears on its own (the ESP's
 // own cache refetch, COMMISSIONING.md section 3) is reflected here without
 // a manual reload -- same cadence class as zones_page.html's autotune poll.

@@ -4478,8 +4478,10 @@ function pollCtCurrents() {
   }).catch(function () {});
 }
 setInterval(pollCtCurrents, 3000);
-pollCtCurrents();
-pollAutotune();
+/* Deferred: app.js is <script defer>, so window.kc* helpers do not exist while this inline script runs. */
+function bootPollsA() { pollCtCurrents(); pollAutotune(); }
+if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', bootPollsA);
+else bootPollsA();
 
 // ROADMAP M12: the mismatch warning above (renderCtWarnings) was previously
 // only ever re-evaluated at page load -- accurate for an operator who just
@@ -4892,9 +4894,10 @@ function pollCouplingMatrix() {
   }).catch(function () {});
 }
 setInterval(pollCouplingMatrix, 5000);
-pollCouplingMatrix();
 setInterval(pollFiringStatsCurrent, 5000);
-pollFiringStatsCurrent();
+function bootPollsB() { pollCouplingMatrix(); pollFiringStatsCurrent(); }
+if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', bootPollsB);
+else bootPollsB();
 
 // Continuous/adaptive tuning (adaptive_tune.c via adaptive_tune_http.c) --
 // GET /api/adaptive_tune reports every zone's opt-in + observation count +

@@ -139,7 +139,7 @@ by later unrelated edits to the file; the underlying finding -- that
 restore was byte-exact -- is unchanged, so the citation is refreshed to
 blob 3a6af7bfd of firmware/KilnFW/App/drivers/http/dashboard_json.c (superseded by later edits, not backtick-quoted) (citation
 refreshed 2026-09-24, again 2026-09-28 after HP-02, again 2026-10-05 after
-spare-relay WP-6, again 2026-10-08 after the /api/status ETag helpers, again 2026-10-09, again 2026-10-16)) matched HEAD. Re-run: PASS.
+spare-relay WP-6, again 2026-10-08 after the /api/status ETag helpers, again 2026-10-09, again 2026-10-16)) matched HEAD at the time of that audit run; later edits to the file superseded it, so it no longer matches HEAD's blob. Re-run: PASS.
 
 **Verdict: load-bearing.**
 

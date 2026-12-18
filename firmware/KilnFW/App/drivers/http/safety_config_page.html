@@ -204,8 +204,10 @@ var PASSTHROUGH = [
 // is being parsed, and a plain alias would capture `undefined` -- every
 // esc() call would then throw and the page would render nothing but
 // "Could not load the current settings". Resolving window.kcEscapeHtml at
-// CALL time is what makes this safe: every caller runs from a fetch
-// callback or an event handler, i.e. after the deferred app.js has run.
+// CALL time is what makes this safe, provided every caller runs after the
+// deferred app.js has run: the initial loadCurrent() is therefore started
+// from bootPage() on DOMContentLoaded (deferred scripts execute before it),
+// not at parse time, because its /api/zones fetch can answer first.
 // Same pattern as live_profile_page.html's escapeHtml().
 function esc(s) {
   return window.kcEscapeHtml(s);
@@ -462,7 +464,10 @@ document.getElementById('save').addEventListener('click', function () {
   });
 });
 
-loadCurrent();
+/* Deferred: app.js is <script defer>, so window.kc* helpers do not exist while this inline script runs. */
+function bootPage() { loadCurrent(); }
+if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', bootPage);
+else bootPage();
 </script>
 </body>
 </html>
