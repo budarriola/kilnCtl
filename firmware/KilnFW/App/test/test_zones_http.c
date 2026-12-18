@@ -997,9 +997,15 @@ uint32_t safety_cfg_write_diag_mark(SafetyLinkClass *link)
     return g_stub_diag_count;
 }
 bool g_stub_diag_fresh = true; // false models a DIAG that predates the commit (never believed)
+void (*g_stub_since_hook)(void) = NULL; // runs once inside the persisted-DIAG wait (another writer moves the cache)
 bool safety_cfg_write_diag_persisted_since(SafetyLinkClass *link, uint32_t mark)
 {
     (void)link;
+    if (g_stub_since_hook) {
+        void (*h)(void) = g_stub_since_hook;
+        g_stub_since_hook = NULL;
+        h();
+    }
     if (g_stub_diag_later) {
         g_stub_diag_count++;
     }
@@ -16753,6 +16759,11 @@ static void test_zone_sweep_push_kct_and_inormal_calibrating_sweep_arms_the_guar
     nvs_test_clear();
 }
 
+static void sweep_cache_moves_hook(void)
+{
+    test_cfg_set_f32(0x0309u, 0.5f, true); // channel 1's committed k_ct changes under us
+}
+
 static void test_zone_sweep_forward_success_refreshes_and_backout_does_not(void)
 {
     TEST_SECTION("KCFG-STALE: a sweep push refreshes the slot only on its FORWARD success (confirmed + a DIAG "
@@ -16818,6 +16829,17 @@ static void test_zone_sweep_forward_success_refreshes_and_backout_does_not(void)
     zone_sweep_push_k_ct_v_per_a();
     TEST_CHECK(s_sweep.k_ct_derived_mask == 0x07 && g_stub_kcfg_refresh_calls == 0, "a RAM-only apply records nothing");
     g_stub_diag_persisted = true;
+
+    // k_ct -- another writer moves the cache inside the persisted-DIAG wait: not ours any more, record nothing.
+    kct_setup_clean_run();
+    s_ct_derive.measured_total_a = 60.0f;
+    s_cfg_refetch_applies_staged = true;
+    g_stub_since_hook = sweep_cache_moves_hook;
+    g_stub_kcfg_refresh_calls = 0;
+    zone_sweep_push_k_ct_v_per_a();
+    TEST_CHECK(s_sweep.k_ct_derived_mask == 0x07, "cache-moved case: the push itself confirmed");
+    TEST_CHECK(g_stub_kcfg_refresh_calls == 0, "a cache value that changed after the confirm is not recorded");
+    g_stub_since_hook = NULL;
 
     // k_ct -- a DIAG drained INSIDE the commit send must not count (the mark is sampled after the send); no
     // later DIAG arrives, so there is nothing to believe.

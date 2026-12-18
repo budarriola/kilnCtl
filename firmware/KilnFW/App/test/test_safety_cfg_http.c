@@ -708,6 +708,8 @@ esp_err_t safety_link_get_status(SafetyLinkClass *link, safety_link_status_t *ou
 static uint8_t s_stub_diag_flags = 0u;
 static bool s_stub_diag_ever = true;
 static int s_stub_diag_calls = 0;
+static void (*s_stub_diag_hook)(void) = NULL;
+static int s_stub_diag_hook_at = 2; /* 1st read is the post-send baseline; 2nd is the persisted-wait read */
 /* Item 5: stats.diag_applied. Each call advances it by s_stub_diag_count_step AFTER
  * reporting, so step 0 models "only the pre-commit DIAG ever cached". */
 esp_err_t safety_link_get_diag_flags(SafetyLinkClass *link, bool *out_ever_received, uint8_t *out_flags,
@@ -715,6 +717,11 @@ esp_err_t safety_link_get_diag_flags(SafetyLinkClass *link, bool *out_ever_recei
 {
     (void)link;
     s_stub_diag_calls++;
+    if (s_stub_diag_hook && s_stub_diag_calls >= s_stub_diag_hook_at) { /* another writer changes the cache during the persisted-DIAG wait */
+        void (*h)(void) = s_stub_diag_hook;
+        s_stub_diag_hook = NULL;
+        h();
+    }
     if (out_diag_applied) *out_diag_applied = s_stub_diag_count;
     s_stub_diag_count += s_stub_diag_count_step;
     if (out_ever_received) *out_ever_received = s_stub_diag_ever;
@@ -1947,6 +1954,32 @@ static void test_diag_mark_and_persisted_since_real(void)
     TEST_CHECK(safety_cfg_write_diag_persisted_since(&fake_link, 0xFFFFFFFFu),
                "a count that wrapped past the mark still counts as newer");
     TEST_CHECK(!safety_cfg_write_diag_persisted_since(&fake_link, 0u), "an equal count never counts");
+}
+
+static void kcfg_cache_moves_hook(void)
+{
+    s_stub_params[0].value.u16_val = 999; /* a PC-bridge SET_CONFIG lands in the persisted-DIAG wait window */
+}
+
+static void test_record_skipped_when_cache_changes_after_the_confirm(void)
+{
+    TEST_SECTION("KCFG-STALE LOW-2: a committed id whose cache value changes between the confirm and the record "
+                 "(inside the persisted-DIAG wait) is NOT recorded");
+    reset_all();
+    SafetyLinkClass fake_link;
+    memset(&fake_link, 0, sizeof(fake_link));
+    safety_cfg_post_pair_t pairs[2] = {
+        { .param_id = 513, .value_text = "100" },
+        { .param_id = 514, .value_text = "75" },
+    };
+    kcfg_seed_two_u16();
+    s_stub_diag_count_step = 1u;
+    s_stub_diag_hook = kcfg_cache_moves_hook; /* fires once, from the first DIAG read after the commit */
+    char reason[160];
+    bool ok = safety_cfg_write_apply_pairs(&fake_link, pairs, 2, true, reason, sizeof(reason), NULL);
+    TEST_CHECK(ok == true, "the commit itself confirmed (the change slipped in after the read-back)");
+    TEST_CHECK(s_stub_refresh_calls == 0, "nothing is recorded for the whole commit");
+    s_stub_diag_hook = NULL;
 }
 
 static void test_apply_package_and_confirm_does_not_refresh_slot(void)
@@ -4011,6 +4044,7 @@ int main(void)
     test_ct_setup_wrapper_records_committed_ids();
     test_backup_import_i_normal_writer_records_committed_ids();
     test_diag_mark_and_persisted_since_real();
+    test_record_skipped_when_cache_changes_after_the_confirm();
     test_estop_polarity_unconfirmed_persist_still_clears_verification();
     test_nonblocking_persist_check_never_sleeps();
     test_blocking_persist_needs_post_commit_diag();

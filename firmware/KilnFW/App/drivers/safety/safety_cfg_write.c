@@ -574,8 +574,46 @@ const char *safety_cfg_write_ct_staged_latch_text(void)
 #else
 #define KCFG_NOINLINE
 #endif
+/* LOW-2: true only if EVERY committed id still reads back set to exactly the value SUBMITTED. The same
+ * comparator confirm_commit_landed() used (param_value_equal), re-run at record time, because the persisted-DIAG
+ * wait between the confirm and the record leaves a window (up to SAFETY_CFG_PERSIST_WAIT_MS) in which another
+ * writer could move the cache; the service's live == recorded compare would then accept a value that is not ours. */
+static KCFG_NOINLINE bool pairs_still_match_cache(const safety_cfg_post_pair_t *pairs, int n_pairs)
+{
+    for (int i = 0; i < n_pairs; i++) {
+        uint8_t type = 0;
+        const char *name = NULL;
+        kilnlink_param_value_t sent;
+        bool ok = safety_cfg_store_lookup(pairs[i].param_id, &type, &name) &&
+                  safety_cfg_write_parse_value_for_type(pairs[i].value_text, type, &sent);
+        if (ok) {
+            ok = false;
+            const size_t count = safety_cfg_store_param_count();
+            for (size_t j = 0; j < count; j++) {
+                safety_cfg_param_t row;
+                if (safety_cfg_store_get_by_index(j, &row) && row.param_id == pairs[i].param_id) {
+                    ok = row.set && param_value_equal(type, &row.value, &sent);
+                    break;
+                }
+            }
+        }
+        if (!ok) {
+            static uint32_t s_warned;
+            if ((s_warned++ & 0xFu) == 0u) { /* rate-limited: first, then every 16th */
+                ESP_LOGW("safety_cfg_write", "slot refresh skipped: param 0x%04X changed after the confirm",
+                         (unsigned)pairs[i].param_id);
+            }
+            return false;
+        }
+    }
+    return true;
+}
+
 static KCFG_NOINLINE void record_slot_refresh(const safety_cfg_post_pair_t *pairs, int n_pairs)
 {
+    if (!pairs_still_match_cache(pairs, n_pairs)) {
+        return; /* record nothing for this commit */
+    }
     for (int i = 0; i < n_pairs; i++) {
         const uint16_t id = pairs[i].param_id;
         kiln_cfg_store_refresh_active_pico_half(&id, 1);

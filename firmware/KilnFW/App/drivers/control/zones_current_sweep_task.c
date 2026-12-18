@@ -708,12 +708,57 @@ static void zone_sweep_post_commit(void)
     s_sweep_diag_mark = safety_cfg_write_diag_mark(s_hw_safety);
 }
 
+/* LOW-2: just before recording, re-compare each committed id's CACHE value with the value this sweep SENT.
+ * The landed-confirm proved it once, but the persisted-DIAG wait (and the time to the record site) leaves a
+ * window in which another writer (a PC-bridge SET_CONFIG, a SET_CT_CAL, a Pico-side change) can move the cache; a
+ * value that is no longer ours must not be recorded (the service would otherwise accept it, live == recorded).
+ * `vals` is k_new / planned_a for 0x0308 / 0x031A; the CT-map ids compare against relay_for_ch and
+ * s_zone_ct_plan. Reads the already-fetched cache only (no refetch). */
+static bool zone_sweep_cache_matches(uint16_t first_id, uint8_t mask, const float *vals)
+{
+    for (uint8_t c = 0; c < 8u; c++) {
+        if ((mask & (1u << c)) == 0) {
+            continue;
+        }
+        bool ok = false;
+        if (first_id == 0x0106u) {
+            uint8_t v = 0;
+            ok = zone_ct_map_committed_value(c, &v) && v == s_ct_derive.relay_for_ch[c];
+        } else if (first_id == 0x0320u) {
+            size_t count = safety_cfg_store_param_count();
+            for (size_t i = 0; i < count; i++) {
+                safety_cfg_param_t row;
+                memset(&row, 0, sizeof(row));
+                if (safety_cfg_store_get_by_index(i, &row) && row.param_id == ZONE_CT_CHANNEL_PARAM_ID(c)) {
+                    ok = row.set && row.value.u8_val == s_zone_ct_plan[c];
+                    break;
+                }
+            }
+        } else {
+            float v = 0.0f;
+            ok = vals != NULL && zone_cfg_committed_f32((uint16_t)(first_id + c), &v) && v == vals[c];
+        }
+        if (!ok) {
+            static uint32_t s_warned;
+            if ((s_warned++ & 0xFu) == 0u) { /* rate-limited: first, then every 16th */
+                ESP_LOGW("zone_sweep", "slot refresh skipped: param 0x%04X no longer holds the value this sweep sent",
+                         (unsigned)(first_id + c));
+            }
+            return false;
+        }
+    }
+    return true;
+}
+
+/* Only a DIAG applied AFTER this sweep's COMMIT_CONFIG may vouch for persistence (a stale one could not). Blocking
+ * wait: the cache compare above must run AFTER it, since this is where another writer's change can slip in. */
+static bool zone_sweep_persisted_ok(void)
+{
+    return safety_cfg_write_diag_persisted_since(s_hw_safety, s_sweep_diag_mark);
+}
+
 static void zone_sweep_refresh_slot(uint16_t first_id, uint8_t mask)
 {
-    /* Only a DIAG applied AFTER this sweep's COMMIT_CONFIG may vouch for persistence (a stale one could not). */
-    if (!safety_cfg_write_diag_persisted_since(s_hw_safety, s_sweep_diag_mark)) {
-        return;
-    }
     for (uint8_t c = 0; c < 8u; c++) {
         if ((mask & (1u << c)) != 0) {
             const uint16_t id = (uint16_t)(first_id + c);
@@ -934,9 +979,12 @@ static void zone_sweep_push_ct_channel_map(void)
             s_ct_derive.derived_mask = 0;
             s_ct_derive.map_push_failed = true;
         } else {
-            zone_sweep_refresh_slot(0x0106u, s_ct_derive.derived_mask);
-            if (s_zone_ct_plan_needed) {
-                zone_sweep_refresh_slot(0x0320u, 0x07u);
+            if (zone_sweep_persisted_ok() && zone_sweep_cache_matches(0x0106u, s_ct_derive.derived_mask, NULL) &&
+                (!s_zone_ct_plan_needed || zone_sweep_cache_matches(0x0320u, 0x07u, NULL))) {
+                zone_sweep_refresh_slot(0x0106u, s_ct_derive.derived_mask);
+                if (s_zone_ct_plan_needed) {
+                    zone_sweep_refresh_slot(0x0320u, 0x07u);
+                }
             }
             for (uint8_t c = 0; c < ZONE_CT_CHANNEL_COUNT; c++) {
                 if ((s_ct_derive.derived_mask & (1u << c)) != 0) {
@@ -1459,7 +1507,9 @@ static void zone_sweep_push_k_ct_v_per_a(void)
             (void)zone_sweep_unstage_k_ct(staged_mask, prior_k, true, note, sizeof(note));
             plan_mask = 0;
         } else {
-            zone_sweep_refresh_slot(0x0308u, plan_mask);
+            if (zone_sweep_persisted_ok() && zone_sweep_cache_matches(0x0308u, plan_mask, k_new)) {
+                zone_sweep_refresh_slot(0x0308u, plan_mask);
+            }
             /* 2026-09-10 opus review (superseding the same day's earlier
              * "invalidate on a confirmed k_ct change" fix): invalidating the
              * ESP's own normal_current_a[] here fixed this function's own
@@ -1742,7 +1792,9 @@ static void zone_sweep_push_i_normal_a(void)
             (void)zone_sweep_unstage_i_normal(staged_mask, prior_a, true, note, sizeof(note));
             plan_mask = 0;
         } else {
-            zone_sweep_refresh_slot(0x031Au, plan_mask);
+            if (zone_sweep_persisted_ok() && zone_sweep_cache_matches(0x031Au, plan_mask, planned_a)) {
+                zone_sweep_refresh_slot(0x031Au, plan_mask);
+            }
             note[0] = '\0';
         }
     }
@@ -1946,8 +1998,11 @@ static void zone_sweep_push_kct_and_inormal(void)
         kct_plan_mask = 0;
         inorm_plan_mask = 0;
     } else {
-        zone_sweep_refresh_slot(0x0308u, kct_plan_mask);
-        zone_sweep_refresh_slot(0x031Au, inorm_plan_mask);
+        if (zone_sweep_persisted_ok() && zone_sweep_cache_matches(0x0308u, kct_plan_mask, k_new) &&
+            zone_sweep_cache_matches(0x031Au, inorm_plan_mask, planned_a)) {
+            zone_sweep_refresh_slot(0x0308u, kct_plan_mask);
+            zone_sweep_refresh_slot(0x031Au, inorm_plan_mask);
+        }
         for (uint8_t c = 0; c < ZONE_CT_CHANNEL_COUNT; c++) {
             if (kct_plan_mask & (1u << c)) {
                 if (!zone_k_ct_set(c, k_new[c])) {
