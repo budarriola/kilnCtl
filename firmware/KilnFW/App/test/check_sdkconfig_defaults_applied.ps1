@@ -75,7 +75,8 @@ $watchedKeys = @(
     'CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC',    # 2026-10-05 WP8: TLS option D; a stale sdkconfig keeps option B (does not fit)
     'CONFIG_MBEDTLS_DYNAMIC_BUFFER',        # 2026-10-05 WP8: TLS option D, same reason
     'CONFIG_UART_ISR_IN_IRAM',              # 2026-10-14: stays OFF; XIP keeps the cache on during flash erase/write (XIP_PSRAM_INVESTIGATION.md)
-    'CONFIG_SPIRAM_XIP_FROM_PSRAM'          # 2026-10-14: kilnlink RX survives flash erase/write without internal RAM
+    'CONFIG_SPIRAM_XIP_FROM_PSRAM',         # 2026-10-14: kilnlink RX survives flash erase/write without internal RAM
+    'CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240'   # 2026-12-18 LCD-B: 240 MHz CPU clock (was IDF default 160)
 )
 
 function Get-ConfigValue {

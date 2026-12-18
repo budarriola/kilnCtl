@@ -641,3 +641,8 @@ CONFIG_MBEDTLS_DYNAMIC_FREE_CA_CERT=y
 # 2026-10-14 (BENCH_TEST_LOG.md). Do not turn the ISR flag back on without turning XIP off, and vice versa.
 CONFIG_SPIRAM_XIP_FROM_PSRAM=y
 # CONFIG_UART_ISR_IN_IRAM is not set
+
+# CPU clock 240 MHz (owner 2026-12-18, package LCD-B): faster LCD rendering for XIP-from-PSRAM code. ESP32-S3 has no
+# IDF constraint against 240 MHz with octal PSRAM at 40 MHz. No app code assumes 160 MHz (audited). Recovery image keeps its own
+# defaults (separate project, IDF default 160) on purpose. Pinned by check_sdkconfig_defaults_applied.ps1 (watched key).
+CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240=y
