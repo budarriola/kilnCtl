@@ -84,7 +84,9 @@ $iCopy = $c00.IndexOf("Copy-Item -LiteralPath `$MainSdkconfig")
 Expect "check_00 runs the pin check on `$MainSdkconfig before copying it" ($iPin -ge 0 -and $iCopy -gt $iPin -and $c00 -match '-SdkconfigPath \$MainSdkconfig')
 $rel = Get-Content -Raw -LiteralPath (Join-Path $repo "tools\make_release.ps1")
 Expect "make_release verifies the pins before the build" ($rel -match 'if \(Test-Path -LiteralPath \$preSdk\) \{ Assert-SdkconfigPins \$preSdk')
-Expect "make_release verifies the pins on the published build/sdkconfig" ($rel -match 'if \(Test-Path -LiteralPath \$builtSdk\) \{ Assert-SdkconfigPins \$builtSdk')
+Expect "make_release verifies the pins on the published build/sdkconfig" ($rel -match 'Assert-SdkconfigPins \$builtSdk')
+Expect "make_release falls back to build/config/sdkconfig.json when build/sdkconfig is absent" ($rel -match 'elseif \(Test-Path -LiteralPath \$builtJson\)')
+Expect "make_release fails when no built sdkconfig can be found" ($rel -match 'no built sdkconfig found under')
 
 if ($failures.Count -gt 0) { Write-Host "CHECK FAILED: $($failures.Count) case(s)" -ForegroundColor Red; exit 1 }
 Write-Host "sdkconfig pin guards check passed"

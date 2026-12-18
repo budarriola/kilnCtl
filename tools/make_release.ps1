@@ -302,7 +302,28 @@ foreach ($p in @($appBin, $elf, $RecoveryBin)) {
     if (-not (Test-Path -LiteralPath $p)) { Fail "missing build artifact: $p" }
 }
 $builtSdk = Join-Path $BuildDir "sdkconfig"
-if (Test-Path -LiteralPath $builtSdk) { Assert-SdkconfigPins $builtSdk "the sdkconfig the build published" }
+# A plain idf.py build, -SkipBuild or -BuildDir may not publish build\sdkconfig; fall back to the config IDF always writes
+# (config\sdkconfig.json, converted to sdkconfig text for the pin check) and fail if the built config cannot be found at all.
+$builtJson = Join-Path $BuildDir "config\sdkconfig.json"
+if (Test-Path -LiteralPath $builtSdk) {
+    Assert-SdkconfigPins $builtSdk "the sdkconfig the build published"
+} elseif (Test-Path -LiteralPath $builtJson) {
+    $lines = New-Object System.Collections.Generic.List[string]
+    $j = Get-Content -Raw -LiteralPath $builtJson | ConvertFrom-Json
+    foreach ($prop in $j.PSObject.Properties) {
+        $v = $prop.Value
+        if ($v -is [bool]) { if ($v) { $lines.Add("CONFIG_$($prop.Name)=y") } else { $lines.Add("# CONFIG_$($prop.Name) is not set") } }
+        elseif ($v -is [string]) { $lines.Add("CONFIG_$($prop.Name)=`"$v`"") }
+        else { $lines.Add("CONFIG_$($prop.Name)=$v") }
+    }
+    $tmpSdk = Join-Path ([System.IO.Path]::GetTempPath()) ("relsdk_" + [guid]::NewGuid().ToString("N") + ".txt")
+    try {
+        Set-Content -LiteralPath $tmpSdk -Value $lines -Encoding ascii
+        Assert-SdkconfigPins $tmpSdk "the config the build published ($builtJson)"
+    } finally { Remove-Item -LiteralPath $tmpSdk -ErrorAction SilentlyContinue }
+} else {
+    Fail "no built sdkconfig found under $BuildDir (looked for sdkconfig and config\sdkconfig.json): cannot prove the pinned settings (e.g. 240 MHz CPU) are in this image."
+}
 $appSize = (Get-Item -LiteralPath $appBin).Length
 if ($appSize -gt $MaxAppSize) { Fail "KilnCtrl.bin is $appSize bytes, over the $MaxAppSize (0x400000) gate (planned post-split app size, GITHUB_RELEASE_UPDATE_PLAN.md WP2)." }
 Test-DramBssBudget $python $elf $DramCeilingBytes

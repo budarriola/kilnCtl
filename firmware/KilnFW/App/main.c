@@ -38,6 +38,7 @@
 #include "esp_err.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
+#include "hal_sysinfo.h"
 
 #include "dashboard_http.h"
 #include "dram_margin.h"
@@ -233,6 +234,8 @@ void app_main(void)
     // see uart_log_bridge_start() (main_bridges_bringup.c) for when the
     // backlog actually flushes.
     uart_log_bridge_early_init();
+
+    ESP_LOGI("cpu", "CPU clock %lu MHz (240 expected)", (unsigned long)hal_sysinfo_cpu_mhz());
 
     // Before any other task can write flash: every SPI1 op from here on holds the
     // flash_xip_lock, so mmap readers bracketed with flash_xip_reader_enter() never

@@ -7,6 +7,7 @@
 #define FAKE_SYSINFO_RANDOM_FALLBACK 0xA5A5A5A5u
 
 static hal_reset_reason_t           s_reset_reason;
+static uint32_t                     s_cpu_mhz;
 static bool                         s_partition_set;
 static hal_sysinfo_partition_info_t s_partition;
 static hal_sysinfo_build_info_t     s_build_info;
@@ -26,6 +27,7 @@ static bool s_coredump_present;
 
 void fake_sysinfo_reset_all(void) {
     s_reset_reason = HAL_RESET_POWERON;
+    s_cpu_mhz = 240u;
 
     s_partition_set = false;
     memset(&s_partition, 0, sizeof(s_partition));
@@ -116,6 +118,10 @@ void fake_sysinfo_set_coredump_present(bool present) {
 }
 
 /* --- hal_sysinfo.h implementation --- */
+
+void fake_sysinfo_set_cpu_mhz(uint32_t mhz) { s_cpu_mhz = mhz; }
+
+uint32_t hal_sysinfo_cpu_mhz(void) { return s_cpu_mhz; }
 
 hal_reset_reason_t hal_sysinfo_reset_reason(void) {
     return s_reset_reason;

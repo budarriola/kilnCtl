@@ -48,6 +48,7 @@ esp_err_t board_temps_get(board_temps_t *out, const MAX31856Reading *readings, s
         return ESP_ERR_INVALID_ARG;
     }
     memset(out, 0, sizeof(*out));
+    out->cpu_mhz = hal_sysinfo_cpu_mhz();
 
     {
         float c = 0.0f;
