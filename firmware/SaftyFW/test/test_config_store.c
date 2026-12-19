@@ -3557,7 +3557,11 @@ static void test_sr04_05_06_physical_ranges(void)
         { 0x0305u, KILNLINK_PARAM_TYPE_U16, 0, 3600, 3601, "correlation_window_s" },
         { 0x030Fu, KILNLINK_PARAM_TYPE_U16, 0, 3600, 65535, "power_window_s" },
         { 0x030Eu, KILNLINK_PARAM_TYPE_F32, 90, 264, 1.0e9, "mains_voltage_v" },
-        { 0x0301u, KILNLINK_PARAM_TYPE_F32, 0, 1000, 1.0e6, "i_present_a" },
+        { 0x0301u, KILNLINK_PARAM_TYPE_F32, 0, 20, 21, "i_present_a (L3: at most 20 A)" },
+        { 0x0501u, KILNLINK_PARAM_TYPE_U16, 0, 600, 601, "startup_grace_s (L2)" },
+        { 0x0502u, KILNLINK_PARAM_TYPE_U16, 0, 1000, 1001, "estop_debounce_ms (L2)" },
+        { 0x0503u, KILNLINK_PARAM_TYPE_U16, 0, 10000, 10001, "watchdog_timeout_ms (L2)" },
+        { 0x0504u, KILNLINK_PARAM_TYPE_U16, 1, 3600, 3601, "config_check_period_s (L2: 1..3600)" },
         { 0x031Au, KILNLINK_PARAM_TYPE_F32, 0, 1000, 1.0e6, "i_normal_a[0]" },
         { 0x0319u, KILNLINK_PARAM_TYPE_F32, 0, 1.0e6, 1.0e9, "max_expected_power_w" },
         { 0x020Bu, KILNLINK_PARAM_TYPE_F32, 60, 150, 1.0e6, "cj_warn_c" },
@@ -3590,6 +3594,19 @@ static void test_sr04_05_06_physical_ranges(void)
         TEST_CHECK(config_params_set(&rec, 0x031Du, KILNLINK_PARAM_TYPE_U16, v), "overcurrent_pct 0 (default sentinel) accepted");
         memset(&v, 0, sizeof v); v.f32_val = 0.0f;
         TEST_CHECK(config_params_set(&rec, 0x030Eu, KILNLINK_PARAM_TYPE_F32, v), "mains_voltage_v 0 (unset) accepted");
+        memset(&v, 0, sizeof v);
+        TEST_CHECK(!config_params_set(&rec, 0x0504u, KILNLINK_PARAM_TYPE_U16, v), "L2: config_check_period_s 0 refused");
+        memset(&v, 0, sizeof v); v.f32_val = 1000.0f;
+        TEST_CHECK(!config_params_set(&rec, 0x0301u, KILNLINK_PARAM_TYPE_F32, v), "L3: i_present_a 1000 A refused");
+        v.f32_val = 3.8f;
+        TEST_CHECK(config_params_set(&rec, 0x0301u, KILNLINK_PARAM_TYPE_F32, v), "L3: the owner's 3.8 A kiln value accepted");
+        config_store_record_t big; config_store_default(&big);
+        big.i_present_a = 500.0f;
+        const char *f = NULL, *r = NULL; config_params_reject_reason_t why;
+        TEST_CHECK(!config_params_validate_ranges(&big, &f, &r, &why), "L3: a whole record with i_present_a 500 A fails validate_ranges");
+        big.i_present_a = 0.0f; big.fields_set |= CONFIG_STORE_SET_I_NORMAL_A_0; big.i_normal_a[0] = 900.0f;
+        config_params_finalize_i_present_a(&big);
+        TEST_CHECK(big.i_present_a == CONFIG_PARAMS_I_PRESENT_A_MAX, "L3: a derived i_present_a is clamped to the bound");
     }
 }
 

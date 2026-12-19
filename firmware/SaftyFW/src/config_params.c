@@ -540,7 +540,7 @@ bool config_params_set(config_store_record_t *rec, uint16_t id, uint8_t type,
     // never overwrite this operator-supplied value with the auto-derived
     // half-of-smallest-normal figure, even on a later commit that also
     // changes i_normal_a.
-    case 0x0301u: CHECK_TYPE(KILNLINK_PARAM_TYPE_F32); CHECK_F32_NONNEG(); CHECK_F32_MAX(CONFIG_PARAMS_CURRENT_A_MAX); rec->i_present_a = value.f32_val; rec->i_present_a_manual = true; return true;
+    case 0x0301u: CHECK_TYPE(KILNLINK_PARAM_TYPE_F32); CHECK_F32_NONNEG(); CHECK_F32_MAX(CONFIG_PARAMS_I_PRESENT_A_MAX); rec->i_present_a = value.f32_val; rec->i_present_a_manual = true; return true;
     case 0x0302u: CHECK_TYPE(KILNLINK_PARAM_TYPE_U16); CHECK_U16_MAX(CONFIG_PARAMS_ZERO_COUNTS_MAX); rec->zero_counts[0] = value.u16_val; return true;
     case 0x0303u: CHECK_TYPE(KILNLINK_PARAM_TYPE_U16); CHECK_U16_MAX(CONFIG_PARAMS_ZERO_COUNTS_MAX); rec->zero_counts[1] = value.u16_val; return true;
     case 0x0304u: CHECK_TYPE(KILNLINK_PARAM_TYPE_U16); CHECK_U16_MAX(CONFIG_PARAMS_ZERO_COUNTS_MAX); rec->zero_counts[2] = value.u16_val; return true;
@@ -610,10 +610,10 @@ bool config_params_set(config_store_record_t *rec, uint16_t id, uint8_t type,
     case 0x0402u: CHECK_TYPE(KILNLINK_PARAM_TYPE_U16); CHECK_U16_MAX(CONFIG_PARAMS_LINK_TIMEOUT_MAX_S); rec->link_timeout_s = value.u16_val; return true;
     case 0x0403u: CHECK_TYPE(KILNLINK_PARAM_TYPE_U16); CHECK_U16_MAX(CONFIG_PARAMS_LINK_DEAD_HARD_MAX_S); rec->link_dead_hard_s = value.u16_val; return true;
 
-    case 0x0501u: CHECK_TYPE(KILNLINK_PARAM_TYPE_U16); rec->startup_grace_s = value.u16_val; return true;
-    case 0x0502u: CHECK_TYPE(KILNLINK_PARAM_TYPE_U16); rec->estop_debounce_ms = value.u16_val; return true;
-    case 0x0503u: CHECK_TYPE(KILNLINK_PARAM_TYPE_U16); rec->watchdog_timeout_ms = value.u16_val; return true;
-    case 0x0504u: CHECK_TYPE(KILNLINK_PARAM_TYPE_U16); rec->config_check_period_s = value.u16_val; return true;
+    case 0x0501u: CHECK_TYPE(KILNLINK_PARAM_TYPE_U16); CHECK_U16_MAX(CONFIG_PARAMS_STARTUP_GRACE_MAX_S); rec->startup_grace_s = value.u16_val; return true;
+    case 0x0502u: CHECK_TYPE(KILNLINK_PARAM_TYPE_U16); CHECK_U16_MAX(CONFIG_PARAMS_ESTOP_DEBOUNCE_MAX_MS); rec->estop_debounce_ms = value.u16_val; return true;
+    case 0x0503u: CHECK_TYPE(KILNLINK_PARAM_TYPE_U16); CHECK_U16_MAX(CONFIG_PARAMS_WATCHDOG_TIMEOUT_MAX_MS); rec->watchdog_timeout_ms = value.u16_val; return true;
+    case 0x0504u: CHECK_TYPE(KILNLINK_PARAM_TYPE_U16); if (value.u16_val < CONFIG_PARAMS_CONFIG_CHECK_PERIOD_MIN_S || value.u16_val > CONFIG_PARAMS_CONFIG_CHECK_PERIOD_MAX_S) { return false; } rec->config_check_period_s = value.u16_val; return true;
 
     default:
         return false; // unknown/removed/future id -- rec left untouched
@@ -733,6 +733,9 @@ bool config_params_validate_ranges(const config_store_record_t *rec,
         RANGE_F32_POS(rec->abs_max_temp_c, "abs_max_temp_c");
     }
     RANGE_F32_NONNEG(rec->i_present_a, "i_present_a");
+    if (rec->i_present_a > CONFIG_PARAMS_I_PRESENT_A_MAX) {
+        RANGE_FAIL("i_present_a", "L3: i_present_a above CONFIG_PARAMS_I_PRESENT_A_MAX would blind the current-present guards");
+    }
     // Guarded the same way abs_max_temp_c is just above, but for a DIFFERENT
     // reason: max_expected_power_w's wire bytes were carved out of the FRONT
     // of the former reserved block (config_store.c's REC_OFF_MAX_EXPECTED_
@@ -1179,6 +1182,9 @@ void config_params_finalize_i_present_a(config_store_record_t *rec)
     }
     if (have_any) {
         rec->i_present_a = smallest * 0.5f;
+        if (rec->i_present_a > CONFIG_PARAMS_I_PRESENT_A_MAX) {
+            rec->i_present_a = CONFIG_PARAMS_I_PRESENT_A_MAX; // L3: never let a derived threshold blind the guards
+        }
     }
 }
 

@@ -181,7 +181,18 @@ bool config_params_set(config_store_record_t *rec, uint16_t id, uint8_t type,
 #define CONFIG_PARAMS_OVERCURRENT_PCT_MAX 300u
 #define CONFIG_PARAMS_MAINS_VOLTAGE_MIN_V 50.0f      /* 0 = unset */
 #define CONFIG_PARAMS_MAINS_VOLTAGE_MAX_V 500.0f
-#define CONFIG_PARAMS_CURRENT_A_MAX 1000.0f          /* i_present_a, i_normal_a[] */
+#define CONFIG_PARAMS_CURRENT_A_MAX 1000.0f          /* i_normal_a[] */
+/* L3: i_present_a is the "load active" threshold. A large value blinds any_current_present (S3/S9). Real kilns
+   sit at a few A (owner's about 3.8 A); no commissioning or CT code sets more than the 2 A default or half the
+   smallest zone normal, so 20 A is generous. config_params_finalize_i_present_a clamps its derived value too. */
+#define CONFIG_PARAMS_I_PRESENT_A_MAX 20.0f
+/* L2: 0x0501-0x0504 bounds. The Pico does not read 0x0501-0x0503 (fixed 60 s grace, fixed debounce, fixed
+   watchdog), but the ESP still mirrors/pushes them (defaults 60/50/1000), so they are bounded, not retired. */
+#define CONFIG_PARAMS_STARTUP_GRACE_MAX_S 600u
+#define CONFIG_PARAMS_ESTOP_DEBOUNCE_MAX_MS 1000u
+#define CONFIG_PARAMS_WATCHDOG_TIMEOUT_MAX_MS 10000u
+#define CONFIG_PARAMS_CONFIG_CHECK_PERIOD_MIN_S 1u
+#define CONFIG_PARAMS_CONFIG_CHECK_PERIOD_MAX_S 3600u
 #define CONFIG_PARAMS_MAX_POWER_W_MAX 1.0e6f         /* max_expected_power_w */
 #define CONFIG_PARAMS_CJ_WARN_ABS_MAX_C 150.0f       /* |cj_warn_c| */
 #define CONFIG_PARAMS_TC_EXPECTED_OFFSET_ABS_MAX_C 500.0f
