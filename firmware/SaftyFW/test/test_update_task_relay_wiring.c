@@ -180,10 +180,38 @@ static void test_update_task_only_reads_status_never_relay_owner_writes(void)
     free(text);
 }
 
+// OTA review LOW-B: the producer-side transfer check (safety_core_request_enable) can be stale by the time the
+// queued ENERGIZE is applied on core 1, so relay_owner_task() must repeat it where GPIO6 is actually written.
+static void test_relay_owner_rechecks_transfer_when_applying_energize(void)
+{
+    TEST_SECTION("relay_owner.c re-checks update_task_transfer_active() when applying an ENERGIZE (LOW-B)");
+    char *text = read_file_any(RELAY_OWNER_CANDIDATES,
+                                sizeof(RELAY_OWNER_CANDIDATES) / sizeof(RELAY_OWNER_CANDIDATES[0]));
+    if (!text) {
+        TEST_CHECK(false, "could not locate src/tasks/relay_owner.c");
+        return;
+    }
+    const char *case_at = strstr(text, "case RELAY_OWNER_CMD_ENERGIZE:");
+    const char *set_at = case_at ? strstr(case_at, "hal_gpio_set(SAFTYFW_PIN_RELAY, cmd.energize)") : NULL;
+    TEST_CHECK(case_at != NULL && set_at != NULL, "the ENERGIZE case and its GPIO6 write are found");
+    if (case_at && set_at) {
+        size_t span = (size_t)(set_at - case_at);
+        char *head = (char *)malloc(span + 1);
+        memcpy(head, case_at, span);
+        head[span] = '\0';
+        TEST_CHECK(strstr(head, "relay_energize_allowed_during_update(update_task_transfer_active())") != NULL,
+                   "the transfer/erase check sits in the ENERGIZE case ahead of the GPIO6 write");
+        TEST_CHECK(strstr(head, "!cmd.energize") != NULL, "de-energize is never gated by the transfer check");
+        free(head);
+    }
+    free(text);
+}
+
 void run_test_update_task_relay_wiring(void)
 {
     test_relay_owner_command_energize_exists_where_expected();
     test_update_task_never_calls_relay_owner_command_energize();
     test_update_task_never_writes_the_relay_gpio_directly();
     test_update_task_only_reads_status_never_relay_owner_writes();
+    test_relay_owner_rechecks_transfer_when_applying_energize();
 }

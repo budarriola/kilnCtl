@@ -83,10 +83,11 @@ uint8_t update_confirm_missing(const update_confirm_checklist_t *c);
 // MED-1 (OTA-B review): the thermocouple item of the checklist. BEGIN no longer checks J7, so an image
 // may install with the safety TC open or absent; confirmation must not require a VALID reading either, or
 // that image could never confirm. Passes when the safety TC is declared not installed, OR the thermo task is
-// alive and its snapshot fresh with the MAX31856 answering (spi_failed false; a fault code such as OPEN is
-// fine). A dead/stale thermo task or a silent MAX31856 does not pass.
+// alive and its snapshot fresh with the MAX31856 answering (spi_failed false AND cj_valid true -- a chip that stopped converting
+// (DRDY silence) stamps the snapshot with spi_failed=false, valid=false, cj_valid=false; a TC fault code such as
+// OPEN is fine because the cold junction still reads). A dead/stale thermo task or a silent MAX31856 does not pass.
 bool update_confirm_thermo_ok(bool tc_declared_installed, bool snapshot_present, uint32_t snapshot_ts_ms,
-                              bool spi_failed, uint32_t now_ms, uint32_t fresh_ms);
+                              bool spi_failed, bool cj_valid, uint32_t now_ms, uint32_t fresh_ms);
 
 #ifdef __cplusplus
 }

@@ -1542,7 +1542,7 @@ static void update_task_confirm_tick(void)
     // MED-1: no validity flag here -- BEGIN no longer checks J7, so an image with J7 open must still confirm.
     c.thermocouple_plausible = update_confirm_thermo_ok(cfg_rec.safety_tc_installed != 0u, th_present,
                                                          th_present ? th.timestamp_ms : 0u,
-                                                         th_present && th.spi_failed, now_ms,
+                                                         th_present && th.spi_failed, th_present && th.cj_valid, now_ms,
                                                          UPDATE_TASK_THERMO_FRESH_MS);
 
     current_snapshot_t cur;

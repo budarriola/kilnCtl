@@ -30,6 +30,7 @@
                        // contract (latch-before-direction) this relies on.
 
 #include "board_pins.h"
+#include "update_task.h" // update_task_transfer_active(): core 1 re-check at apply time (OTA review LOW-B)
 #include "relay_grace.h" // pure GRACE-timeout/TRIP-latch decisions, host-tested separately
 #include "task_priorities.h"
 #include "watchdog_task.h"
@@ -88,7 +89,12 @@ static void relay_owner_task(void *arg)
         if (xQueueReceive(s_cmd_queue, &cmd, pdMS_TO_TICKS(RELAY_OWNER_QUEUE_WAIT_MS)) == pdTRUE) {
             switch (cmd.type) {
             case RELAY_OWNER_CMD_ENERGIZE:
-                if (s_state == RELAY_OWNER_STATE_ARMED) {
+                if (s_state == RELAY_OWNER_STATE_ARMED &&
+                    (!cmd.energize || relay_energize_allowed_during_update(update_task_transfer_active()))) {
+                    // The transfer/erase check is repeated HERE, on the applying core, because the producer's own
+                    // check (safety_core_request_enable) can be stale by the time the queue is drained: an energize
+                    // queued just before UPDATE_BEGIN must not apply during the erase (GPIO6 low is the update's
+                    // relay-forced-off invariant). De-energize is never gated.
                     // GPIO6 high = energized (docs/HARDWARE.md Pico I/O
                     // map). This is the single line in the whole build that
                     // is allowed to do this with a caller-requested "true".

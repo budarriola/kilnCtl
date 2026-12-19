@@ -118,3 +118,10 @@ void watchdog_task_checkin(watchdog_checkin_id_t id)
 {
     (void)id; // never called: relay_owner_task()'s loop never runs on host
 }
+
+// relay_owner.c re-checks the transfer/erase flag when applying an ENERGIZE (OTA review LOW-B); the loop never runs
+// on host, so the value is irrelevant here (real behavior is pinned by test_update_task_relay_wiring.c's scan).
+bool update_task_transfer_active(void)
+{
+    return false;
+}
