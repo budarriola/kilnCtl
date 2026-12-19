@@ -300,6 +300,10 @@ if (-not $PSBoundParameters.ContainsKey('CsvPath')) {
         # header block for the fit arithmetic.
         @('app',         0x210000,   0x400000),   # halved 2026-10-04 (GITHUB_RELEASE_UPDATE_PLAN.md section 3)
         @('stage',       0x610000,   0x400000),   # new 2026-10-04: staged-update image
+        # L1 compat pin: the recovery row is deliberately SMALLER than KilnCtrl.bin (the recovery image is a separate,
+        # smaller project; ESP-IDF's "recovery app partition too small for KilnCtrl.bin" build warning is expected and
+        # harmless, docs/OTA_SINGLE_SLOT.md section 'Expected recovery-partition overflow warning'). Changing this row
+        # moves coredump/logs/cfg and breaks every recovery-flash tool: do it only deliberately, with this pin updated.
         @('recovery',    0xA10000,   0x1E0000),
         @('coredump',    0xBF0000,   0x100000),
         @('logs',        0xCF0000,   0xC0000),
