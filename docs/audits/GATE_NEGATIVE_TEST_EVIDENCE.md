@@ -1,5 +1,6 @@
 # Gate to negative-test evidence
 | `tools/check_commit_guard.ps1` | NEGATIVE-TESTED | 10-09 | `tools\negtest.ps1 -Preset check`, three mutations in `commit_guard.ps1`: (1) the `git fetch` of the target branch (F8) -> `$LASTEXITCODE = 0`; (2) binary numstat detection (F17) `if ($fields[0] -eq '-' ...` -> `if ($false)` | (1) CAUGHT (exit 1, `FAIL: stale working copy of b.txt is flagged, not UNCHANGED`, `FAIL: unfetchable branch -> exit 1`); (2) CAUGHT (`FAIL: binary change with a declared budget refused`); baseline PASS; real tree unchanged |
+| `tools/check_gen_build_info_stale_ver.ps1` | NEGATIVE-TESTED | 12-19 | stale-hash comparison replaced by FALSE; the whole PROJECT_VER check disabled in gen_build_info.cmake | both RED ("stale ... was not refused"); a PROJECT_VER naming HEAD, with or without -dirty or a bare hash, passes |
 | `tools/check_push_verify.ps1` | NEGATIVE-TESTED | 10-09 | `tools\negtest.ps1 -Preset check`: `refs/remotes/$remote/$branchName` -> `$branchName` in `push_verify.ps1` (F7: verdict taken against a bare, possibly local, ref) | CAUGHT (exit 1, 4 FAILs incl. `a local branch named origin/dev cannot shadow the remote ref`); baseline PASS; real tree unchanged. 10-12 (toolfx17, K1-K13 kill-surface asserts): stamped mutants (pin + doc bumped) B1 lowercase stop-process, B2 spps, B3 lowercase [pvjob]::kill, B4 ForEach-Object Kill, B5 GetProcessById().Kill(), B6 $script:gitExe, B7 here-string + iex, M2 Stop-Process, M11 C# OpenProcess, and check-source mutants M3/M4 pin-vs-itself, D1 compare under if($false), D2 reassigned $pvHash, D3 commented-out compare, E2 pin bumped without doc: all CAUGHT on a real `FAIL: K<n>` line; B8/B9 (comment mentions) and E1 (hash in an unrelated doc, by design) pass |
 
 Consolidated table for `docs/RELEASE_HARDENING.md` section 3, acceptance step 4.
@@ -25,11 +26,11 @@ Not exercisable via a plain local mutation, by design: `check_01_kilnfw_pushed_b
 
 ## Counts
 
-Gate rows: 219.
+Gate rows: 220.
 
 | Status | Rows |
 |---|---|
-| NEGATIVE-TESTED | 207 |
+| NEGATIVE-TESTED | 208 |
 | PARTIAL | 0 |
 | REVIEWED, NOT MUTATED | 12 |
 | NOT AUDITED | 0 |
