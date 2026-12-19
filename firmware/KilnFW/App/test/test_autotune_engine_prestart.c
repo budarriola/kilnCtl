@@ -12299,7 +12299,7 @@ static void test_az_persist_review_fixes(void)
     s_azp_file.layout_fp ^= 0x1u;
     az_persist_seal(&s_azp_file);
     s_azp_file.layout_fp ^= 0x1u; /* seal sets the current fingerprint: flip it after sealing so only the fingerprint (not the CRC body) differs... */
-    s_azp_file.crc = az_persist_crc32((const uint8_t *)&s_azp_file + AZ_PERSIST_HDR_LEN, sizeof(s_azp_file) - AZ_PERSIST_HDR_LEN);
+    s_azp_file.crc = kiln_crc32_le(0u, (const uint8_t *)&s_azp_file + AZ_PERSIST_HDR_LEN, sizeof(s_azp_file) - AZ_PERSIST_HDR_LEN);
     azp_reboot();
     s_azp_erases = 0;
     azp_restore();

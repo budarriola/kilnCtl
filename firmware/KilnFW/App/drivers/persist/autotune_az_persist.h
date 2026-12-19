@@ -11,6 +11,7 @@
 #include <string.h>
 #include "esp_err.h"
 #include "autotune_engine.h"
+#include "kiln/kiln_crc32.h"
 
 #define AZ_PERSIST_FILE_PATH "at_az_res.bin" /* 13 chars, inside CFG_FS_MAX_NAME */
 #define AZ_PERSIST_MAGIC 0x315A5041u         /* "APZ1" little endian */
@@ -52,16 +53,7 @@ typedef struct {
 _Static_assert(sizeof(az_result_t) == 92u, "az_result_t layout changed: bump AZ_PERSIST_VERSION (persisted records embed it)");
 _Static_assert(offsetof(az_result_t, shadow_ti_s) == 88u, "az_result_t layout changed: bump AZ_PERSIST_VERSION (persisted records embed it)");
 
-static inline uint32_t az_persist_crc32(const void *p, size_t n)
-{
-    const uint8_t *b = (const uint8_t *)p;
-    uint32_t c = 0xFFFFFFFFu;
-    for (size_t i = 0; i < n; i++) {
-        c ^= b[i];
-        for (int k = 0; k < 8; k++) c = (c >> 1) ^ (0xEDB88320u & (0u - (c & 1u)));
-    }
-    return ~c;
-}
+/* Record CRC: the shared CommonFW CRC-32 (kiln_crc32_le, seed 0 = a fresh standard CRC-32) over the body. */
 
 /* Fills the header of a record whose body is complete. */
 static inline void az_persist_seal(az_persist_rec_t *r)
@@ -70,7 +62,7 @@ static inline void az_persist_seal(az_persist_rec_t *r)
     r->magic = AZ_PERSIST_MAGIC;
     r->version = (uint16_t)AZ_PERSIST_VERSION;
     r->body_len = (uint16_t)(sizeof(*r) - AZ_PERSIST_HDR_LEN);
-    r->crc = az_persist_crc32((const uint8_t *)r + AZ_PERSIST_HDR_LEN, sizeof(*r) - AZ_PERSIST_HDR_LEN);
+    r->crc = kiln_crc32_le(0u, (const uint8_t *)r + AZ_PERSIST_HDR_LEN, sizeof(*r) - AZ_PERSIST_HDR_LEN);
 }
 
 /* Structure only (no live-config comparison): size, magic, version, length, CRC, a non-empty tuned set. */
@@ -80,7 +72,7 @@ static inline bool az_persist_valid(const az_persist_rec_t *r, size_t len)
     if (r->magic != AZ_PERSIST_MAGIC || r->version != AZ_PERSIST_VERSION) return false;
     if (r->body_len != sizeof(*r) - AZ_PERSIST_HDR_LEN) return false;
     if (r->layout_fp != AZ_PERSIST_LAYOUT_FP) return false;
-    if (r->crc != az_persist_crc32((const uint8_t *)r + AZ_PERSIST_HDR_LEN, sizeof(*r) - AZ_PERSIST_HDR_LEN)) return false;
+    if (r->crc != kiln_crc32_le(0u, (const uint8_t *)r + AZ_PERSIST_HDR_LEN, sizeof(*r) - AZ_PERSIST_HDR_LEN)) return false;
     return r->tuned_mask != 0u && (r->tuned_mask & ~0x07u) == 0u;
 }
 

@@ -1360,7 +1360,7 @@ try {
     New-Item -ItemType Directory -Force -Path $aeObjDir | Out-Null
     $cmd5 = "cl @`"$hostTestsRsp`" /std:c11 " +
             "/Fo:`"$aeObjDir\\`" /Fe:`"$exe5`" " +
-            "`"$(Join-Path $testDir 'test_autotune_engine_prestart.c')`" " +
+            "`"$(Join-Path $testDir 'test_autotune_engine_prestart.c')`" `"$(Join-Path $testDir '..\..\..\CommonFW\src\kiln_crc32.c')`" " +
             "`"$(Join-Path $testDir 'unit_pref_fake.c')`" `"$(Join-Path $testDir 'sim_plant.c')`" `"$(Join-Path $testDir 'sim_kiln_presets.c')`" " +
             "`"$(Join-Path $driversDir 'control/thermal_guard.c')`" `"$(Join-Path $driversDir 'control/tc_lag_comp.c')`" `"$(Join-Path $driversDir 'control/heater_output.c')`" " +
             "`"$(Join-Path $driversDir 'control/thermo_combine.c')`" `"$(Join-Path $driversDir 'control/pid_autotune.c')`" " +
@@ -1533,7 +1533,7 @@ try {
     $azpObjDir = Join-Path $outDir "azpersist_obj"
     New-Item -ItemType Directory -Force -Path $azpObjDir | Out-Null
     $cmdAzp = "cl @`"$hostTestsRsp`" /std:c11 " +
-            "/Fo:`"$azpObjDir\\`" /Fe:`"$exeAzp`" `"$(Join-Path $testDir 'test_autotune_az_persist.c')`" " +
+            "/Fo:`"$azpObjDir\\`" /Fe:`"$exeAzp`" `"$(Join-Path $testDir 'test_autotune_az_persist.c')`" `"$(Join-Path $testDir '..\..\..\CommonFW\src\kiln_crc32.c')`" " +
             "`"$(Join-Path $driversDir 'persist/autotune_az_persist.c')`" " +
             $hopStubFull +
             "`"$(Join-Path $driversDir 'persist/cfg_fs.c')`" `"$(Join-Path $driversDir 'persist/pref_cfg_fs.c')`" " +
@@ -2342,7 +2342,7 @@ try {
     $ae2ObjDir = Join-Path $outDir "ae2"
     New-Item -ItemType Directory -Force -Path $ae2ObjDir | Out-Null
     $cmdAe2 = "cl @`"$hostTestsRsp`" /std:c11 /O2 " +
-            "/Fo:`"$ae2ObjDir\\`" /Fe:`"$exeAe2`" `"$(Join-Path $testDir 'sim_autotune_engine.c')`" " +
+            "/Fo:`"$ae2ObjDir\\`" /Fe:`"$exeAe2`" `"$(Join-Path $testDir 'sim_autotune_engine.c')`" `"$(Join-Path $testDir '..\..\..\CommonFW\src\kiln_crc32.c')`" " +
             "`"$(Join-Path $testDir 'unit_pref_fake.c')`" `"$(Join-Path $testDir 'sim_plant.c')`" `"$(Join-Path $testDir 'sim_kiln_presets.c')`" " +
             "`"$(Join-Path $driversDir 'control/thermal_guard.c')`" `"$(Join-Path $driversDir 'control/tc_lag_comp.c')`" `"$(Join-Path $driversDir 'control/heater_output.c')`" " +
             "`"$(Join-Path $driversDir 'control/thermo_combine.c')`" `"$(Join-Path $driversDir 'control/pid_autotune.c')`" " +
@@ -2375,7 +2375,7 @@ try {
     $m1ObjDir = Join-Path $outDir "m1"
     New-Item -ItemType Directory -Force -Path $m1ObjDir | Out-Null
     $cmdM1 = "cl @`"$hostTestsRsp`" /std:c11 /O2 " +
-            "/Fo:`"$m1ObjDir\\`" /Fe:`"$exeM1`" `"$(Join-Path $testDir 'sim_autotune_m1.c')`" `"$(Join-Path $testDir 'sim_autotune_fake_exec.c')`" " +
+            "/Fo:`"$m1ObjDir\\`" /Fe:`"$exeM1`" `"$(Join-Path $testDir 'sim_autotune_m1.c')`" `"$(Join-Path $testDir '..\..\..\CommonFW\src\kiln_crc32.c')`" `"$(Join-Path $testDir 'sim_autotune_fake_exec.c')`" " +
             "`"$(Join-Path $testDir 'sim_firing_eval.c')`" `"$(Join-Path $testDir 'unit_pref_fake.c')`" `"$(Join-Path $testDir 'sim_plant.c')`" `"$(Join-Path $testDir 'sim_kiln_presets.c')`" " +
             "`"$(Join-Path $driversDir 'control/pid.c')`" `"$(Join-Path $driversDir 'control/heater_output.c')`" " +
             "`"$(Join-Path $driversDir 'control/zone_coupling_solve.c')`" `"$(Join-Path $driversDir 'control/profile_executor_feedforward.c')`" " +
@@ -2396,7 +2396,7 @@ try {
     $e3qObjDir = Join-Path $outDir "e3q"
     New-Item -ItemType Directory -Force -Path $e3qObjDir | Out-Null
     $cmdE3q = "cl @`"$hostTestsRsp`" /std:c11 /O2 " +
-            "/Fo:`"$e3qObjDir\\`" /Fe:`"$exeE3q`" `"$(Join-Path $testDir 'sim_autotune_e3q.c')`" `"$(Join-Path $testDir 'sim_autotune_fake_exec.c')`" " +
+            "/Fo:`"$e3qObjDir\\`" /Fe:`"$exeE3q`" `"$(Join-Path $testDir 'sim_autotune_e3q.c')`" `"$(Join-Path $testDir '..\..\..\CommonFW\src\kiln_crc32.c')`" `"$(Join-Path $testDir 'sim_autotune_fake_exec.c')`" " +
             "`"$(Join-Path $testDir 'sim_firing_eval.c')`" `"$(Join-Path $testDir 'unit_pref_fake.c')`" `"$(Join-Path $testDir 'sim_plant.c')`" `"$(Join-Path $testDir 'sim_kiln_presets.c')`" " +
             "`"$(Join-Path $driversDir 'control/pid.c')`" `"$(Join-Path $driversDir 'control/heater_output.c')`" " +
             "`"$(Join-Path $driversDir 'control/zone_coupling_solve.c')`" `"$(Join-Path $driversDir 'control/profile_executor_feedforward.c')`" " +

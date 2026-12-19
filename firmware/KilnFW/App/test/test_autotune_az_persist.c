@@ -79,7 +79,7 @@ static void test_record_header(void)
     TEST_CHECK(!az_persist_valid(&b, sizeof(b)), "a CRC change is invalid");
     b = r;
     b.layout_fp ^= 1u;
-    b.crc = az_persist_crc32((const uint8_t *)&b + AZ_PERSIST_HDR_LEN, sizeof(b) - AZ_PERSIST_HDR_LEN);
+    b.crc = kiln_crc32_le(0u, (const uint8_t *)&b + AZ_PERSIST_HDR_LEN, sizeof(b) - AZ_PERSIST_HDR_LEN);
     TEST_CHECK(!az_persist_valid(&b, sizeof(b)), "B-M3: another layout fingerprint is invalid even with a correct CRC");
     b = r;
     b.version = 99u;
