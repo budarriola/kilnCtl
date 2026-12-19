@@ -1033,15 +1033,22 @@ that captures section 7's cap-raise numbers.
 `CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240=y` is pinned in `sdkconfig.defaults` (was the IDF default 160). Goal: faster LCD
 rendering; at best 1.5x CPU, less in practice because code runs XIP from 40 MHz PSRAM (cache misses unchanged). The
 generated `sdkconfig` is gitignored and wins over the defaults: regenerate it before building, or the clock stays 160.
-Record the following in the bench log after the owner updates the kiln, against a 160 MHz baseline taken first:
+**No 160 MHz baseline was taken before the kiln went to 240 MHz (skipped 2026-12-18), so nothing below compares against one.**
+Every item is an absolute pass limit. Record the readings in the bench log after the owner updates the kiln; any failure
+means: go back to the 160 MHz image (item 9) and report it.
 
-1. Confirm 240 MHz is live: `cpu_mhz` in `GET /api/board_temps` (and the "CPU clock N MHz" boot log line) reads 240.
-2. Reset reasons and crash records: no brownout (level 7), task/int WDT or panic over an idle soak and a full firing.
-3. `safety_get_link_stats` against the 160 baseline, including the stress cases (flash write, HTTPS update fetch /
-   LINK_CRC_DURING_FETCH, Pico update through the ESP); no S6a/S6b trips.
-4. MAX31856 fault, stale and SPI-timeout counters during sustained LCD animation (shared bus).
-5. SX1509 I2C errors and relay readback; no ghost or missed touch taps.
-6. ESP die temperature (`esp32_c`) and MAX31856 cold-junction temperatures against the 160 baseline (expect < 0.5 C bias).
-7. Heap, PSRAM and task stack low-water marks.
-8. LCD render and flush time (`display_flush_us`) before and after.
-9. One update cycle that ends ready to use, and a rollback to the previous 160 image that still boots.
+1. 240 MHz is live: `cpu_mhz` in `GET /api/board_temps` (and the "CPU clock N MHz" boot log line) reads 240.
+2. Die temperature: `esp32_c` below 70 C at kiln-room ambient, both idle (30 min after boot) and at the end of a full firing.
+3. Resets: zero brownout (level 7) resets, zero task-watchdog or interrupt-watchdog resets, zero panics, over an idle soak
+   (at least 2 h) and a full firing; check `reset_reason` and the crash records.
+4. Safety link: `safety_get_link_stats` shows no S6a or S6b trip, and the CRC/timeout counters do not grow during an idle
+   soak. Repeat during a flash write and an HTTPS update fetch (LINK_CRC_DURING_FETCH) and a Pico update through the ESP.
+5. MAX31856 fault, stale and SPI-timeout counters stay at zero during sustained LCD animation (shared bus); every zone
+   reading stays fresh. Cold-junction temperatures read sane (within the room range, no step at the clock change).
+6. SX1509 I2C error count stays zero; relay readback matches the commanded state; no ghost or missed touch taps over a
+   5 minute tap test.
+7. Heap, PSRAM and task stack low-water marks stay at or above their tripwire floors (`check_all_task_stack_budgets`,
+   `check_kilnfw_dram_bss_budget`, the DRAM largest-free-block alarm); none is lower than the value in section 7.3.
+8. LCD flush stats: `display_flush_us` mean at most 40 ms and worst case at most 150 ms (one 320x480 full-screen flush on
+   the shared SPI bus), with zero dropped flushes.
+9. One update cycle that ends ready to use, and a rollback to the previous 160 MHz image that still boots.

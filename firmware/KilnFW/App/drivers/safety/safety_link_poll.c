@@ -393,7 +393,10 @@ static void safety_poll_service_pico_half_recapture(void)
     static bool s_checked_once = false;
 
     TickType_t now = xTaskGetTickCount();
-    if (s_checked_once &&
+    /* FWSLOT-L1: an owed KCFG-STALE refresh is serviced on the very next tick, not after the 5 s housekeeping interval:
+     * until it lands the slot trails the Pico by the operator's own commit. */
+    const bool owed_now = kiln_cfg_store_pico_half_refresh_owed();
+    if (s_checked_once && !owed_now &&
         (now - s_last_check_ticks) < pdMS_TO_TICKS(SAFETY_POLL_RECAPTURE_INTERVAL_MS)) {
         return;
     }

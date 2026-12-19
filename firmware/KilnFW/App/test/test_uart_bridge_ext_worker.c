@@ -579,6 +579,36 @@ static void test_witness_slot_independent_of_recapture_slot(void)
     check_lock_quiescent();
 }
 
+// FWSLOT-L5: lvgl_port.c's task loop must never vTaskDelay(0) (pdMS_TO_TICKS(1..9) is 0 at 100 Hz). Source pin.
+#include <stdio.h>
+static void test_lvgl_task_delay_never_zero_ticks(void)
+{
+    char path[600];
+    snprintf(path, sizeof(path), "%s", __FILE__);
+    char *slash = strrchr(path, '/');
+    char *bslash = strrchr(path, '\\');
+    if (bslash && (!slash || bslash > slash)) {
+        slash = bslash;
+    }
+    CHECK(slash != NULL);
+    if (!slash) {
+        return;
+    }
+    snprintf(slash + 1, sizeof(path) - (size_t)(slash + 1 - path), "%s", "../drivers/ui/lvgl_port.c");
+    FILE *f = fopen(path, "rb");
+    CHECK(f != NULL);
+    if (!f) {
+        return;
+    }
+    static char src[400000];
+    size_t n = fread(src, 1, sizeof(src) - 1, f);
+    fclose(f);
+    src[n] = 0;
+    CHECK(strstr(src, "vTaskDelay(pdMS_TO_TICKS(sleep_ms))") == NULL);
+    CHECK(strstr(src, "if (delay_ticks < 1) delay_ticks = 1;") != NULL);
+    CHECK(strstr(src, "vTaskDelay(delay_ticks);") != NULL);
+}
+
 int main(void)
 {
     test_reservation_before_worker_start();
@@ -588,6 +618,7 @@ int main(void)
     test_posted_job_delayed_not_dropped();
     test_trace_slot_independent_of_recapture_slot();
     test_witness_slot_independent_of_recapture_slot();
+    test_lvgl_task_delay_never_zero_ticks();
     CHECK(g_task_create_calls == 1);
     CHECK(g_q.send_while_full == 0);
 

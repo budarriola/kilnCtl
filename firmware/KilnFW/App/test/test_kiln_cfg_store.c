@@ -5170,11 +5170,28 @@ static int32_t kcfg_seed_slot(void)
     return id1;
 }
 
+// The value the ACTIVE SLOT holds for `id`, read straight from the stored Pico half. Not through the divergence
+// evaluation (kcfg_expected_value), which since FWSLOT-L1 deliberately omits ids pending in the refresh table.
 static float kcfg_val(uint16_t id)
 {
-    bool f = false;
-    float v = kcfg_expected_value(id, &f);
-    return f ? v : -1.0f;
+    int idx = find_index_by_id(kiln_cfg_store_get_active_id());
+    if (idx < 0) {
+        return -1.0f;
+    }
+    const kiln_pkg_safety_t *pico = &s_store.entries[idx].pico;
+    for (uint16_t i = 0; i < pico->count; i++) {
+        const kiln_pkg_pico_param_t *p = &pico->entries[i];
+        if (p->param_id == id && (p->flags & KILN_PKG_PARAM_FLAG_SET)) {
+            if (p->type == KILNLINK_PARAM_TYPE_F32) {
+                float v;
+                uint32_t b = p->value_bits;
+                memcpy(&v, &b, sizeof(v));
+                return v;
+            }
+            return (float)(uint16_t)(p->value_bits & 0xFFFFu);
+        }
+    }
+    return -1.0f;
 }
 
 static void test_refresh_derived_dependents(void)
@@ -5501,6 +5518,133 @@ static void test_refresh_kept_when_save_as_new_fails(void)
     TEST_CHECK(kiln_cfg_store_pico_half_refresh_owed(), "the refresh owed to A survives the failed save");
 }
 
+// ---- FWSLOT-L1..L4 ------------------------------------------------------------------------------------------------
+
+static bool kcfg_expected_has(uint16_t id)
+{
+    bool f = false;
+    (void)kcfg_expected_value(id, &f);
+    return f;
+}
+
+static void test_fwslot_l1_pending_ids_not_compared_until_dropped(void)
+{
+    TEST_SECTION("FWSLOT-L1: ids pending in the refresh table are left out of the divergence evaluation; they return when dropped");
+    kcfg_seed_slot();
+    uint16_t ids[] = { 0x0203u };
+    uint16_t v45[] = { 45u };
+    kcfg_stage(ids, v45, 1, 0x00CD); // the Pico now holds the operator's value; the slot still holds 30
+    TEST_CHECK(kcfg_expected_has(0x0203u), "before the commit is recorded the id is compared (and would diverge)");
+    kiln_cfg_store_refresh_active_pico_half(ids, 1);
+    TEST_CHECK(kiln_cfg_store_pico_half_refresh_owed(), "refresh owed");
+    TEST_CHECK(!kcfg_expected_has(0x0203u), "owed: the pending id is skipped, no false warning");
+    TEST_CHECK(kcfg_expected_has(0x0205u), "bystander ids are still compared");
+    uint16_t v50[] = { 50u };
+    kcfg_stage(ids, v50, 1, 0x00CE); // changed behind the ESP's back: the service drops the refresh
+    char reason[96] = {0};
+    TEST_CHECK(kiln_cfg_store_service_pico_half_refresh(reason, sizeof(reason)), "service returns");
+    TEST_CHECK(!kiln_cfg_store_pico_half_refresh_owed(), "refresh dropped");
+    TEST_CHECK(kcfg_expected_has(0x0203u), "dropped: the id is compared again, so the warning returns");
+}
+
+static void test_fwslot_l2_hash_failure_with_pending_merge_fails_the_save(void)
+{
+    TEST_SECTION("FWSLOT-L2: a hash/alloc failure while a merge is pending fails the save and keeps the refresh owed");
+    kcfg_seed_slot();
+    int32_t active = kiln_cfg_store_get_active_id();
+    uint32_t hash0 = 0;
+    TEST_CHECK(kiln_cfg_store_get_package_identity(active, NULL, NULL, &hash0) && hash0 != 0, "baseline hash");
+    uint16_t ids[] = { 0x0203u };
+    uint16_t v45[] = { 45u };
+    kcfg_stage(ids, v45, 1, 0x00CD);
+    kiln_cfg_store_refresh_active_pico_half(ids, 1);
+    // The 2nd ZONES_CONFIG_BLOB_MAX_SIZE scratch of the save is populate's canonical buffer (the 1st is the export scratch).
+    s_ps_fail_size = ZONES_CONFIG_BLOB_MAX_SIZE;
+    s_ps_seen = 0;
+    s_ps_fail_nth = 2;
+    char reason[160] = {0};
+    TEST_CHECK(!kiln_cfg_store_service_pico_half_refresh(reason, sizeof(reason)), "the refresh save FAILS");
+    s_ps_fail_nth = 0;
+    TEST_CHECK(kiln_cfg_store_pico_half_refresh_owed(), "refresh stays owed");
+    TEST_CHECK(kcfg_val(0x0203u) == 30.0f, "e->pico restored: the merged value was not kept");
+    uint32_t hash1 = 0;
+    TEST_CHECK(kiln_cfg_store_get_package_identity(active, NULL, NULL, &hash1) && hash1 == hash0, "hash unchanged");
+    TEST_CHECK(kiln_cfg_store_service_pico_half_refresh(reason, sizeof(reason)), "retry succeeds");
+    TEST_CHECK(kcfg_val(0x0203u) == 45.0f && !kiln_cfg_store_pico_half_refresh_owed(), "merged once the failure clears");
+    uint32_t hash2 = 0;
+    TEST_CHECK(kiln_cfg_store_get_package_identity(active, NULL, NULL, &hash2) && hash2 != hash0, "hash tracks the merge");
+}
+
+static void test_fwslot_l3_unsaveable_refresh_is_dropped(void)
+{
+    TEST_SECTION("FWSLOT-L3: 5 consecutive refresh save failures, or a quarantined store, drop the refresh");
+    reset_state_cfg_fs();
+    TEST_CHECK(cfg_fs_init(KCFG_SCRATCH_BASE, NULL) == ESP_OK, "cfg_fs mounts");
+    int32_t id1 = -1;
+    char reason[96] = {0};
+    TEST_CHECK(kiln_cfg_store_save_current("Live Kiln", -1, &id1, reason, sizeof(reason)), "save succeeds");
+    uint16_t ids[] = { 0x0203u, 0x0205u, 0x0206u };
+    uint16_t v[] = { 30u, 10u, 20u };
+    kcfg_stage(ids, v, 3, 0x00CC);
+    TEST_CHECK(kiln_cfg_store_test_recapture_pico_half_confirmed(reason, sizeof(reason)), "seed capture");
+    uint16_t v45[] = { 45u };
+    kcfg_stage(ids, v45, 1, 0x00CD);
+    kiln_cfg_store_refresh_active_pico_half(ids, 1);
+    kiln_cfg_store_cfg_fs_set_write_fn(ps02_failing_write);
+    for (int i = 1; i <= 4; i++) {
+        TEST_CHECK(!kiln_cfg_store_service_pico_half_refresh(reason, sizeof(reason)), "failure reported");
+        TEST_CHECK(kiln_cfg_store_pico_half_refresh_owed(), "still owed before the 5th failure");
+    }
+    TEST_CHECK(kiln_cfg_store_service_pico_half_refresh(reason, sizeof(reason)), "5th failure gives up");
+    TEST_CHECK(!kiln_cfg_store_pico_half_refresh_owed(), "refresh dropped: the normal recapture path is unblocked");
+    kiln_cfg_store_refresh_active_pico_half(ids, 1);
+    TEST_CHECK(kiln_cfg_store_pico_half_refresh_owed(), "re-recorded");
+    s_quarantined = true;
+    TEST_CHECK(kiln_cfg_store_service_pico_half_refresh(reason, sizeof(reason)), "quarantined: handled");
+    s_quarantined = false;
+    TEST_CHECK(!kiln_cfg_store_pico_half_refresh_owed(), "quarantined store drops the refresh at once");
+    kiln_cfg_store_cfg_fs_set_write_fn(NULL);
+}
+
+extern unsigned g_main_exe_worker_dispatches;
+extern bool g_flash_hop_stub_on_worker;
+static bool s_l4_write_on_worker = false;
+static esp_err_t l4_failing_write_on_worker(const char *path, const void *data, size_t len)
+{
+    (void)path; (void)data; (void)len;
+    s_l4_write_on_worker = uart_bridge_ext_is_on_flash_worker();
+    return ESP_FAIL;
+}
+
+static void test_fwslot_l4_http_save_runs_on_the_flash_worker(void)
+{
+    TEST_SECTION("FWSLOT-L4: kiln_cfg_store_save_current() runs on the flash worker (serialized with autosave); a failed save "
+                 "rolls back and a later writer's result survives");
+    reset_state_cfg_fs();
+    TEST_CHECK(cfg_fs_init(KCFG_SCRATCH_BASE, NULL) == ESP_OK, "cfg_fs mounts");
+    int32_t id1 = -1;
+    char reason[96] = {0};
+    unsigned d0 = g_main_exe_worker_dispatches;
+    TEST_CHECK(kiln_cfg_store_save_current("Alpha", -1, &id1, reason, sizeof(reason)), "first save");
+    TEST_CHECK(g_main_exe_worker_dispatches > d0, "the save was dispatched onto the flash worker");
+    // Writer A fails while on the worker; its rollback must not survive writer B's later save.
+    s_l4_write_on_worker = false;
+    kiln_cfg_store_cfg_fs_set_write_fn(l4_failing_write_on_worker);
+    TEST_CHECK(!kiln_cfg_store_save_current("Writer A", id1, NULL, reason, sizeof(reason)), "A fails");
+    kiln_cfg_store_cfg_fs_set_write_fn(NULL);
+    TEST_CHECK(s_l4_write_on_worker, "A's cfg write executed on the flash worker, not on the caller's task");
+    char name[KILN_CFG_NAME_MAX_LEN + 1];
+    TEST_CHECK(kiln_cfg_store_get_name(id1, name, sizeof(name)) && strcmp(name, "Alpha") == 0, "A rolled back");
+    TEST_CHECK(kiln_cfg_store_save_current("Writer B", id1, NULL, reason, sizeof(reason)), "B succeeds");
+    TEST_CHECK(kiln_cfg_store_get_name(id1, name, sizeof(name)) && strcmp(name, "Writer B") == 0, "B's result survives");
+    // Already on the worker (an autosave job calling in): inline, no nested dispatch.
+    unsigned d1 = g_main_exe_worker_dispatches;
+    g_flash_hop_stub_on_worker = true;
+    TEST_CHECK(kiln_cfg_store_save_current("Writer C", id1, NULL, reason, sizeof(reason)), "C on the worker succeeds");
+    g_flash_hop_stub_on_worker = false;
+    TEST_CHECK(g_main_exe_worker_dispatches == d1, "no nested dispatch from the worker");
+}
+
 static void test_unsanctioned_divergence_still_blocks_autosave_recapture(void)
 {
     TEST_SECTION("KCFG-STALE: a divergence NOT announced by an operator-intent commit still defers the autosave "
@@ -5765,6 +5909,10 @@ void run_test_kiln_cfg_store(void)
     test_refresh_service_holds_during_restore();
     test_refresh_service_drops_when_slot_vanished_or_changed();
     test_refresh_kept_when_save_as_new_fails();
+    test_fwslot_l1_pending_ids_not_compared_until_dropped();
+    test_fwslot_l2_hash_failure_with_pending_merge_fails_the_save();
+    test_fwslot_l3_unsaveable_refresh_is_dropped();
+    test_fwslot_l4_http_save_runs_on_the_flash_worker();
     test_unsanctioned_divergence_still_blocks_autosave_recapture();
     test_recapture_pico_half_confirmed_suppressed_while_swap_pending();
     test_apply_autosave_targets_incoming_slot_via_real_override();

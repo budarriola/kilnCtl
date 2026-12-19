@@ -1393,6 +1393,8 @@ EXT_RAM_BSS_ATTR static uint8_t s_rf_flags[KCFG_REFRESH_MAX_IDS];
 static uint8_t s_rf_n;
 static uint32_t s_rf_seq;   /* bumped on every record; compare-and-clear token for the service */
 static int32_t s_rf_slot;
+#define KCFG_REFRESH_MAX_SAVE_FAILURES 5 /* FWSLOT-L3: consecutive failed refresh saves before the refresh is dropped */
+static uint8_t s_rf_fail_n;
 static bool s_rf_overflow;  /* defensive: latched for the rest of the batch, never refilled; dropped by the service */
 static uint8_t s_rf_cap_override; /* test seam only (kiln_cfg_store_test_set_refresh_cap); 0 = full table */
 /* Pre-commit live values of the Pico-derived dependents (kiln_cfg_store_refresh_snapshot_dependents). A dependent
@@ -1432,9 +1434,14 @@ typedef struct {
  * held) and only recomputes e->pkg_hash over the (possibly changed) ESP
  * canonical bytes plus that UNCHANGED Pico half -- the hash must still track
  * the ESP-side edit even when the Pico half is deliberately held back. */
-static void populate_pico_half_and_hash(kiln_cfg_entry_t *e, const zones_cfg_t *cfg, bool recapture_pico_half,
+static bool populate_pico_half_and_hash(kiln_cfg_entry_t *e, const zones_cfg_t *cfg, bool recapture_pico_half,
                                         const kcfg_merge_t *merge)
 {
+    /* FWSLOT-L2: returns false ONLY when a selective merge is pending and the package hash over the merged half could not
+     * be recomputed (scratch alloc, canonical encode, or hash failure). Saving then would persist the merged Pico half
+     * under the OLD pkg_hash, a slot that disagrees with itself; the caller restores the entry and fails the save so the
+     * refresh stays owed. Every other path keeps its documented leave-unchanged behaviour and returns true. */
+    const bool merge_pending = merge && merge->n != 0 && !recapture_pico_half;
     /* An unfetched safety_cfg_store cache reads set=false for every param and
      * capture would succeed on it, storing an all-unset half as populated (or
      * overwriting a good existing half with one). Hold the existing half
@@ -1455,7 +1462,7 @@ static void populate_pico_half_and_hash(kiln_cfg_entry_t *e, const zones_cfg_t *
              * that: not yet captured. Never silently invent a Pico half here. */
             e->pkg_hash = 0;
             e->pkg_schema = 0;
-            return;
+            return true;
         }
         /* Heap, not stack: this runs on the shared 8 KB httpd stack
          * (check_httpd_task_stack_budget); an alloc failure is the same
@@ -1467,7 +1474,7 @@ static void populate_pico_half_and_hash(kiln_cfg_entry_t *e, const zones_cfg_t *
             ESP_LOGW(TAG, "kiln_cfg_store: canonical ESP-half encoding failed for '%s' while keeping "
                           "the existing Pico half -- package hash left unchanged",
                      e->name);
-            return;
+            return !(merge_pending && e->pico_populated);
         }
         uint32_t hash = 0;
         bool hash_ok =
@@ -1480,8 +1487,11 @@ static void populate_pico_half_and_hash(kiln_cfg_entry_t *e, const zones_cfg_t *
             ESP_LOGW(TAG, "kiln_cfg_store: package hash recomputation failed (kept existing Pico half) "
                           "for '%s' -- package hash left unchanged",
                      e->name);
+            if (merge_pending) {
+                return false;
+            }
         }
-        return;
+        return true;
     }
 
     kiln_pkg_pico_source_t source = kiln_pkg_pico_source_default();
@@ -1493,7 +1503,7 @@ static void populate_pico_half_and_hash(kiln_cfg_entry_t *e, const zones_cfg_t *
         ESP_LOGW(TAG, "kiln_cfg_store: Pico-half capture failed for '%s' -- this slot's package "
                       "identity reads as not-yet-captured, ESP half saved regardless",
                  e->name);
-        return;
+        return true;
     }
     /* H1 fix (docs/audits/kiln_profiles_robustness_2026-09-14.md,
      * docs/audits/kiln_package_canonical_serializer_2026-09-14.md): the ESP
@@ -1518,7 +1528,7 @@ static void populate_pico_half_and_hash(kiln_cfg_entry_t *e, const zones_cfg_t *
         ESP_LOGW(TAG, "kiln_cfg_store: canonical ESP-half encoding failed for '%s' -- this slot's "
                       "package identity reads as not-yet-captured, ESP half saved regardless",
                  e->name);
-        return;
+        return true;
     }
     /* H2 fix (docs/audits/kiln_profiles_robustness_2026-09-14.md): pkg_hash
      * == 0 is the documented "never computed" sentinel
@@ -1548,6 +1558,7 @@ static void populate_pico_half_and_hash(kiln_cfg_entry_t *e, const zones_cfg_t *
                       "ESP half saved regardless",
                  e->name);
     }
+    return true;
 }
 
 /* Shared body for kiln_cfg_store_save_current() (public, always recaptures
@@ -1675,9 +1686,16 @@ static bool kiln_cfg_store_save_current_merge(const char *name, int32_t id_or_ne
      * cheap insurance against that changing. */
     memset(scratch_cfg, 0, sizeof(*scratch_cfg));
     memcpy(scratch_cfg, scratch, blob_size);
-    populate_pico_half_and_hash(e, scratch_cfg, recapture_pico_half, merge);
+    const bool populate_ok = populate_pico_half_and_hash(e, scratch_cfg, recapture_pico_half, merge);
     free(scratch);
     free(scratch_cfg);
+    if (!populate_ok) {
+        /* FWSLOT-L2: a pending merge whose hash could not be recomputed is a FAILED save, never a save with a stale hash. */
+        memcpy(e, prev_entry, sizeof(*e));
+        free(prev_entry);
+        return set_reason(reason_out, reason_cap,
+                          "package hash could not be recomputed for the merged Pico half -- not saved, refresh stays owed");
+    }
 
     bool drop_owner_after_save = false;
     if (id_or_negative < 0) {
@@ -1714,6 +1732,22 @@ static bool kiln_cfg_store_save_current_merge(const char *name, int32_t id_or_ne
     return true;
 }
 
+typedef struct {
+    const char *name;
+    int32_t id_or_negative;
+    int32_t *out_id;
+    char *reason_out;
+    size_t reason_cap;
+    bool ok;
+} kcfg_save_ctx_t;
+
+static void kcfg_save_job(void *arg)
+{
+    kcfg_save_ctx_t *c = (kcfg_save_ctx_t *)arg;
+    c->ok = kiln_cfg_store_save_current_ex(c->name, c->id_or_negative, c->out_id, /*recapture_pico_half=*/true,
+                                           c->reason_out, c->reason_cap);
+}
+
 bool kiln_cfg_store_save_current(const char *name, int32_t id_or_negative, int32_t *out_id,
                                   char *reason_out, size_t reason_cap)
 {
@@ -1721,8 +1755,20 @@ bool kiln_cfg_store_save_current(const char *name, int32_t id_or_negative, int32
      * store_save_current_ex()'s own doc comment above for why an explicit
      * operator save/clone-from-live is exempt from the autosave paths'
      * divergence hold-back. */
-    return kiln_cfg_store_save_current_ex(name, id_or_negative, out_id, /*recapture_pico_half=*/true, reason_out,
-                                           reason_cap);
+    /* FWSLOT-L4: serialize with the flash-worker saves (autosave, KCFG refresh). A slot save mutates the table in place and a
+     * failed write rolls the entry back from a copy; an httpd save interleaved with a worker save could roll back over the
+     * other writer's result. A mutex across the write is NOT safe here (the write itself hops onto the worker, and the worker's
+     * own saves would then block on a lock held by a task waiting for the worker: deadlock). So the whole save runs ON the
+     * single-threaded flash worker: no new lock, the worker serializes it against every other save by construction. */
+    kcfg_save_ctx_t ctx = { name, id_or_negative, out_id, reason_out, reason_cap, false };
+    if (uart_bridge_ext_is_on_flash_worker()) {
+        kcfg_save_job(&ctx);
+        return ctx.ok;
+    }
+    if (uart_bridge_ext_run_on_flash_worker(kcfg_save_job, &ctx) != ESP_OK) {
+        return set_reason(reason_out, reason_cap, "flash worker unavailable -- kiln config not saved");
+    }
+    return ctx.ok;
 }
 
 bool kiln_cfg_store_clone(int32_t src_id, const char *name, int32_t *out_id, char *reason_out,
@@ -3124,16 +3170,15 @@ static int32_t autosave_active_target(void *dispatcher_task)
  * kiln_cfg_store_autosave_from_live()'s own comment. Cleared the next time
  * either that function or kiln_cfg_store_recapture_pico_half_confirmed()
  * successfully performs the deferred recapture. Exposed read-only via
- * kiln_cfg_store_pico_half_recapture_pending() for a non-PSRAM-stacked,
- * NVS-capable caller to poll and retry -- wired up to ui_page_home_refresh.c's
- * LVGL tick (2026-09-15 review HIGH 1 fix); this module itself still has no
- * polling task of its own.
+ * kiln_cfg_store_pico_half_recapture_pending(). 2026-12-18: the ONE servicer is safety_link_poll.c's
+ * safety_poll_service_pico_half_recapture() on safety_poll_task, which posts safety_poll_pico_half_recapture_job to the flash
+ * worker. That job runs the KCFG-STALE selective refresh (kiln_cfg_store_service_pico_half_refresh()) while one is owed, and
+ * otherwise the divergence-gated whole-table autosave. The old httpd recapture_pico_half_confirmed() path and the LVGL poller
+ * no longer exist; this module still has no polling task of its own.
  *
  * 2026-09-15 review (review_divergence_fixes_b2e7017f_2026-09-15.md,
- * LOW 7/8): now three tasks can touch this pair (the flash worker via
- * kiln_cfg_store_autosave_from_live(), the httpd task via kiln_cfg_store_
- * recapture_pico_half_confirmed(), and the LVGL task via the new poller
- * above) -- s_pico_half_dirty_lock (a lazily-created mutex, same convention
+ * LOW 7/8): the tasks that can touch this pair are the flash worker (autosave, and the posted refresh job) and the
+ * safety_poll_task reader above -- s_pico_half_dirty_lock (a lazily-created mutex, same convention
  * as s_swap_lock just below) serializes every read/write of both fields so
  * no update can be lost. s_pico_half_dirty_slot records WHICH slot the
  * pending recapture belongs to ("reset one side of a pair" -- CLAUDE.md):
@@ -3595,7 +3640,18 @@ bool kiln_cfg_store_service_pico_half_refresh(char *reason_out, size_t reason_ca
     int32_t active = kiln_cfg_store_get_active_id();
     pico_half_dirty_lock_take();
     if (s_rf_n == 0 && !s_rf_overflow) {
+        s_rf_fail_n = 0;
         pico_half_dirty_lock_give();
+        return true;
+    }
+    if (s_quarantined) {
+        /* FWSLOT-L3: a quarantined store refuses every save for good; the refresh could never land and would block the
+         * deferred whole-table recapture forever. Drop it and let the normal path run. */
+        s_rf_n = 0;
+        s_rf_overflow = false;
+        s_rf_fail_n = 0;
+        pico_half_dirty_lock_give();
+        ESP_LOGW(TAG, "kiln_cfg_store: Pico-half refresh dropped, the kiln config store is quarantined");
         return true;
     }
     if (s_rf_overflow) {
@@ -3656,9 +3712,27 @@ bool kiln_cfg_store_service_pico_half_refresh(char *reason_out, size_t reason_ca
             ESP_LOGW(TAG, "kiln_cfg_store: Pico-half refresh save failed: %s", reason_out ? reason_out : "");
             s_last_warn_us = now_us;
         }
+        /* FWSLOT-L3: a refresh that can never save must not block the deferred recapture forever. */
+        pico_half_dirty_lock_take();
+        s_rf_fail_n++;
+        const bool give_up = s_rf_fail_n >= KCFG_REFRESH_MAX_SAVE_FAILURES;
+        if (give_up) {
+            if (s_rf_seq == seq0) {
+                s_rf_n = 0;
+            }
+            s_rf_fail_n = 0;
+        }
+        pico_half_dirty_lock_give();
+        if (give_up) {
+            ESP_LOGW(TAG, "kiln_cfg_store: Pico-half refresh dropped after %d consecutive save failures (%s); the "
+                          "deferred recapture path takes over",
+                     KCFG_REFRESH_MAX_SAVE_FAILURES, reason_out ? reason_out : "");
+            return true;
+        }
         return false;
     }
     pico_half_dirty_lock_take();
+    s_rf_fail_n = 0;
     if (s_rf_seq == seq0) {
         s_rf_n = 0; /* compare-and-clear: a commit recorded while we saved keeps its own ids pending */
     }
@@ -3769,11 +3843,31 @@ size_t kiln_cfg_store_capture_expected_pico_fields(safety_ceiling_expected_param
     if (!kiln_cfg_store_get_full_package(active, NULL, 0, NULL, &pico, NULL, 0)) {
         return 0;
     }
+    /* FWSLOT-L1: while a selective refresh is owed for THIS slot, its pending ids are in flight (the Pico already holds the
+     * operator's value; the slot catches up asynchronously on the poll task). Comparing them now would raise a false
+     * divergence warning for the few seconds until the refresh lands. They are skipped on the expected side (and so on the
+     * live side too: the comparator walks this list). If the refresh is later dropped the ids leave the table, the next
+     * evaluation includes them again and the real divergence warning returns. */
+    uint16_t pending_ids[KCFG_REFRESH_MAX_IDS];
+    uint8_t pending_n = 0;
+    pico_half_dirty_lock_take();
+    if (s_rf_n != 0 && !s_rf_overflow && s_rf_slot == active) {
+        pending_n = s_rf_n;
+        memcpy(pending_ids, s_rf_ids, sizeof(uint16_t) * pending_n);
+    }
+    pico_half_dirty_lock_give();
     size_t n = 0;
     for (uint16_t i = 0; i < pico.count && n < cap; i++) {
         const kiln_pkg_pico_param_t *p = &pico.entries[i];
         if (!(p->flags & KILN_PKG_PARAM_FLAG_SET)) {
             continue; /* never fabricate a value for a param this slot never captured */
+        }
+        bool in_flight = false;
+        for (uint8_t q = 0; q < pending_n && !in_flight; q++) {
+            in_flight = pending_ids[q] == p->param_id;
+        }
+        if (in_flight) {
+            continue;
         }
         if (p->param_id == SAFETY_PARAM_ID_ABS_MAX_TEMP_C) {
             continue; /* stays the existing dedicated field in safety_ceiling_sync.c, never duplicated */

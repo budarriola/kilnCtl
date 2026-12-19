@@ -3277,6 +3277,23 @@ static void test_refresh_owed_posts_despite_standing_divergence(void)
     TEST_CHECK(s_stub_refresh_service_calls == 1, "the job uses the selective refresh service");
     TEST_CHECK(s_stub_autosave_calls == 0, "and not the divergence-gated autosave");
 
+    // FWSLOT-L1: an owed refresh is serviced on the very NEXT tick (~0.5 s later), not after the 5 s housekeeping interval.
+    s_stub_refresh_owed = true;
+    s_stub_posted_fn = NULL;
+    s_fake_tick_count += 500u;
+    safety_poll_service_pico_half_recapture();
+    TEST_CHECK(s_stub_posted_fn != NULL, "an owed refresh is posted again within one poll tick, not after 5 s");
+    stub_run_posted_job_as_the_worker_would();
+    // ...whereas with nothing owed the 5 s throttle still applies.
+    s_stub_refresh_owed = false;
+    s_stub_recapture_pending = true;
+    s_stub_standing_diverged_latched = false;
+    s_stub_posted_fn = NULL;
+    s_fake_tick_count += 500u;
+    safety_poll_service_pico_half_recapture();
+    TEST_CHECK(s_stub_posted_fn == NULL, "nothing owed: the 5 s interval still throttles the normal recapture");
+    s_stub_recapture_pending = false;
+    s_stub_standing_diverged_latched = true;
 
     // KCFG-STALE: a backup restore in flight holds the refresh off (it stays pending)
     s_stub_refresh_owed = true;

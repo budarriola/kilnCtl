@@ -1208,7 +1208,11 @@ static void lvgl_port_task(void *arg)
         uint32_t sleep_ms = lv_timer_handler();
         if (sleep_ms == LV_NO_TIMER_READY) sleep_ms = 50;
         if (sleep_ms < 1) sleep_ms = 1;
-        vTaskDelay(pdMS_TO_TICKS(sleep_ms));
+        /* FWSLOT-L5: this task must always yield at least one tick. At CONFIG_FREERTOS_HZ=100 pdMS_TO_TICKS(1..9) is 0, and
+         * vTaskDelay(0) does not block, so a short lv_timer_handler() hint would spin the LVGL task and starve lower priorities. */
+        TickType_t delay_ticks = pdMS_TO_TICKS(sleep_ms);
+        if (delay_ticks < 1) delay_ticks = 1;
+        vTaskDelay(delay_ticks);
     }
 }
 
