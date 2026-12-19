@@ -1554,6 +1554,13 @@ esp_err_t safety_link_send_set_param(SafetyLinkClass *link, uint16_t param_id, u
     }
 
     kilnlink_set_param_t msg = { .param_id = param_id, .type = type, .value = value };
+    {
+        const float before = value.f32_val;
+        if (kilnlink_set_param_clamp_i_present(&msg)) {
+            ESP_LOGW(TAG, "set_param: i_present_a %.1f A is above the Pico ceiling, clamped to %.1f A",
+                     (double)before, (double)msg.value.f32_val);
+        }
+    }
     uint8_t payload[KILNLINK_SET_PARAM_MAX_LEN];
     kilnlink_set_param_status_t status = KILNLINK_SET_PARAM_OK;
     size_t len = kilnlink_set_param_encode(&msg, payload, sizeof(payload), &status);

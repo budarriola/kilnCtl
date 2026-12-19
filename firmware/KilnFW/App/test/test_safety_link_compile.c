@@ -4348,6 +4348,20 @@ static void test_boot_clear_persistent_refusal_gives_up_after_bound(void)
                "attempt count never exceeds the bound");
 }
 
+/* M-b: an i_present_a above the Pico ceiling is clamped before every push. */
+static void test_set_param_clamps_i_present_a(void)
+{
+    TEST_SECTION("M-b -- ESP clamps i_present_a (0x0301) to 20 A before pushing to the Pico");
+    kilnlink_set_param_t m = { .param_id = 0x0301u, .type = KILNLINK_PARAM_TYPE_F32 };
+    m.value.f32_val = 35.0f;
+    TEST_CHECK(kilnlink_set_param_clamp_i_present(&m) && m.value.f32_val == 20.0f, "35 A clamps to 20 A");
+    m.value.f32_val = 5.0f;
+    TEST_CHECK(!kilnlink_set_param_clamp_i_present(&m) && m.value.f32_val == 5.0f, "5 A untouched");
+    m.value.f32_val = 35.0f;
+    m.param_id = 0x0302u;
+    TEST_CHECK(!kilnlink_set_param_clamp_i_present(&m) && m.value.f32_val == 35.0f, "other ids untouched");
+}
+
 static void test_boot_clear_never_fires_for_a_non_s6a_trip(void)
 {
     TEST_SECTION("safety_link_service_boot_clear_if_pending -- a trip reason other than "
@@ -4756,6 +4770,7 @@ int main(void)
     test_long_outage_repeat_boot_id_reboot_detected();
     test_boot_clear_persistent_refusal_gives_up_after_bound();
     test_boot_clear_never_fires_for_a_non_s6a_trip();
+    test_set_param_clamps_i_present_a();
     run_golden_payload_tests();
 
     printf("\n%d/%d checks passed\n", g_test_count - g_test_failures, g_test_count);

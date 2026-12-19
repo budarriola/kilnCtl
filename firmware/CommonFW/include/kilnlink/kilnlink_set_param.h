@@ -1,6 +1,7 @@
 #ifndef KILNLINK_SET_PARAM_H
 #define KILNLINK_SET_PARAM_H
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -73,6 +74,16 @@ size_t kilnlink_set_param_encode(const kilnlink_set_param_t *msg, uint8_t *out, 
  * across an isolated link (CommonFW/README.md rule 6). */
 kilnlink_set_param_status_t kilnlink_set_param_decode(const uint8_t *payload, size_t len,
                                                        kilnlink_set_param_t *out);
+
+/* M-b: the Pico refuses an i_present_a (id 0x0301) above this ceiling (config_params.h
+ * CONFIG_PARAMS_I_PRESENT_A_MAX). */
+#define KILNLINK_I_PRESENT_A_MAX 20.0f
+
+/* If `msg` is an F32 i_present_a (0x0301) finite and above KILNLINK_I_PRESENT_A_MAX, lowers it
+ * to the ceiling and returns true (the caller logs it). Any other message is left alone. Used
+ * before every ESP -> Pico push so a stored value from older firmware never makes a swap,
+ * restore or SET_PARAM fail. */
+bool kilnlink_set_param_clamp_i_present(kilnlink_set_param_t *msg);
 
 #ifdef __cplusplus
 }
