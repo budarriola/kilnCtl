@@ -44,7 +44,7 @@ extern "C" {
 #endif
 
 #define UPDATE_STAGE_ERASE_UNIT 65536u   // erase-ahead granularity (multiple of the 4 KB sector)
-#define UPDATE_STAGE_HEAD_LEN 344u       // image bytes buffered before the first flash write (through app_desc and the identity record after it)
+#define UPDATE_STAGE_HEAD_LEN 380u       // image bytes buffered before the first flash write (through app_desc and the identity record after it)
 #define UPDATE_STAGE_APP_DESC_SIZE 256u
 #define UPDATE_STAGE_IMAGE_ID_FROM (UPDATE_STAGE_APP_DESC_OFFSET + UPDATE_STAGE_APP_DESC_SIZE) // identity record scan start
 #define UPDATE_STAGE_ESP32S3_CHIP_ID 9u
@@ -185,6 +185,10 @@ update_stage_err_t update_stage_upload_begin(update_stage_t *st, uint8_t *scratc
 // declared version. Install with update_stage_set_gate(st, update_stage_manifest_gate, &identity).
 update_stage_err_t update_stage_manifest_gate(void *ctx, const char *semver, const char *commit,
                                               const update_image_id_t *id, bool dirty);
+// M6: re-run `gate` for the image already staged (idle stage only): re-reads the head from flash for the
+// descriptor dirty bit and the identity record. semver/commit are the staged header's. Returns the gate's result.
+update_stage_err_t update_stage_regate(update_stage_t *st, const char *semver, const char *commit,
+                                       update_stage_gate_fn gate, void *gate_ctx);
 // Install a gate for the upload just begun (call after a successful update_stage_upload_begin).
 void update_stage_set_gate(update_stage_t *st, update_stage_gate_fn gate, void *ctx);
 update_stage_err_t update_stage_upload_write(update_stage_t *st, const uint8_t *data, size_t len);

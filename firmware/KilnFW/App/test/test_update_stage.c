@@ -1313,6 +1313,56 @@ static void test_v1_record(void)
                "R7 L4: a v2 record still gets the commit check");
 }
 
+// M2/M6: the v3 identity record's dirty bit reaches the gate; update_stage_regate re-runs a gate on an
+// already staged image (idle stage) and fails closed on bad args / a busy stage.
+static void test_v3_dirty_and_regate(void)
+{
+    TEST_SECTION("update_stage -- v3 identity dirty bit (M2) and install-time regate (M6)");
+    gate_rec_t r;
+    memset(&r, 0, sizeof(r));
+    r.verdict = UPDATE_STAGE_OK;
+    reset_board();
+    make_image(30000, "v1.2.3");
+    update_image_id_v3_encode(g_img + UPDATE_STAGE_IMAGE_ID_FROM, 24, 16, 13, "abc1234", true);
+    TEST_CHECK(upload_gated(30000, 4096, NULL, rec_gate, &r) == UPDATE_STAGE_OK && r.calls == 1 && r.have_id &&
+                   r.id.magic == UPDATE_IMAGE_ID_MAGIC_V3 && r.dirty,
+               "M2: a clean descriptor but a v3 record with the dirty bit: the gate sees dirty");
+    memset(&r, 0, sizeof(r));
+    reset_board();
+    make_image(30000, "v1.2.3");
+    update_image_id_v3_encode(g_img + UPDATE_STAGE_IMAGE_ID_FROM, 24, 16, 13, "abc1234", false);
+    TEST_CHECK(upload_gated(30000, 4096, NULL, rec_gate, &r) == UPDATE_STAGE_OK && r.have_id && !r.dirty &&
+                   strcmp(r.id.commit, "abc1234") == 0,
+               "M2: a clean v3 record: not dirty, commit carried");
+
+    // M6: regate on the staged image above.
+    memset(&r, 0, sizeof(r));
+    r.verdict = UPDATE_STAGE_OK;
+    TEST_CHECK(update_stage_regate(&g_st, "1.2.3", "abc1234", rec_gate, &r) == UPDATE_STAGE_OK && r.calls == 1 &&
+                   r.have_id && r.id.zones_cfg_version == 24 && !r.dirty && strcmp(r.semver, "1.2.3") == 0,
+               "M6: regate re-reads the staged head and calls the gate with its identity");
+    r.verdict = UPDATE_STAGE_ERR_POLICY;
+    TEST_CHECK(update_stage_regate(&g_st, "1.2.3", "abc1234", rec_gate, &r) == UPDATE_STAGE_ERR_POLICY,
+               "M6: a refusing gate refuses the regate");
+    TEST_CHECK(update_stage_regate(&g_st, "1.2.3", "abc1234", NULL, &r) == UPDATE_STAGE_ERR_ARG &&
+                   update_stage_regate(NULL, "1.2.3", "abc1234", rec_gate, &r) == UPDATE_STAGE_ERR_ARG,
+               "M6: regate without a gate or stage is an argument error, never a pass");
+    // Dirty descriptor on the staged image.
+    memset(&r, 0, sizeof(r));
+    reset_board();
+    make_image(30000, "v1.2.3-dirty");
+    update_image_id_v3_encode(g_img + UPDATE_STAGE_IMAGE_ID_FROM, 24, 16, 13, "abc1234", false);
+    (void)update_stage_upload_begin(&g_st, g_scratch, sizeof(g_scratch), 30000, "1.2.3", NULL, STAGE_SOURCE_UPLOAD);
+    for (size_t off = 0; off < 30000; off += 4096) {
+        size_t n = 30000 - off < 4096 ? 30000 - off : 4096;
+        (void)update_stage_upload_write(&g_st, g_img + off, n);
+    }
+    (void)update_stage_upload_finish(&g_st);
+    r.verdict = UPDATE_STAGE_OK;
+    TEST_CHECK(update_stage_regate(&g_st, "1.2.3", "", rec_gate, &r) == UPDATE_STAGE_OK && r.dirty,
+               "M6: regate sees the descriptor dirty suffix too");
+}
+
 static void test_manifest_gate(void)
 {
     TEST_SECTION("update_stage -- fetch manifest cross-check gate");
@@ -1509,6 +1559,7 @@ void run_test_update_stage(void)
 {
     test_v1_record();
     test_manifest_gate();
+    test_v3_dirty_and_regate();
     test_wr_arb();
     test_status_reason();
     test_abort_owned();

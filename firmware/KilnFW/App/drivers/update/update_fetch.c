@@ -534,11 +534,23 @@ static void json_safe_copy(char *dst, size_t cap, const char *src)
 // v1 record (20 bytes, no commit) FIRST at offset 288, then the v2 record at 308 (ends 344 =
 // UPDATE_STAGE_HEAD_LEN): boards running the v1-only gate (735875b6..dcd67f54) scan for the v1 magic in
 // their 320-byte head and would refuse every image without one (review 7 L4).
+// M2: the v3 record follows (same 36 bytes, ends 380 = UPDATE_STAGE_HEAD_LEN): commit[12] + a flags word whose bit0
+// is "built from a dirty tree". The v1/v2 records stay first so a board running an older gate (344-byte head) still
+// finds them.
+typedef struct {
+    uint32_t magic, zones, kilnlink, uart;
+    char commit[UPDATE_IMAGE_ID_V3_COMMIT_LEN];
+    uint32_t flags, check;
+} image_id_v3_t;
 typedef struct {
     uint32_t v1_magic, v1_zones, v1_kilnlink, v1_uart, v1_check;
     update_image_id_t v2;
+    image_id_v3_t v3;
 } image_id_pair_t;
-_Static_assert(sizeof(image_id_pair_t) == UPDATE_IMAGE_ID_V1_SIZE + UPDATE_IMAGE_ID_SIZE, "no padding");
+_Static_assert(sizeof(image_id_v3_t) == UPDATE_IMAGE_ID_SIZE, "v3 wire size");
+_Static_assert(sizeof(image_id_pair_t) == UPDATE_IMAGE_ID_V1_SIZE + 2u * UPDATE_IMAGE_ID_SIZE, "no padding");
+_Static_assert(UPDATE_STAGE_IMAGE_ID_FROM + sizeof(image_id_pair_t) == UPDATE_STAGE_HEAD_LEN, "head covers all records");
+_Static_assert(sizeof(FW_GIT_COMMIT) <= UPDATE_IMAGE_ID_V3_COMMIT_LEN, "FW_GIT_COMMIT fits the v3 commit field with a NUL");
 
 __attribute__((section(".rodata_custom_desc"), used, aligned(4)))
 const image_id_pair_t g_update_image_id = {
@@ -554,6 +566,16 @@ const image_id_pair_t g_update_image_id = {
         .uart_version = UART_PROTOCOL_VERSION,
         .commit = FW_GIT_COMMIT,
         .check = UPDATE_IMAGE_ID_MAGIC ^ ZONES_CFG_VERSION ^ KILNLINK_PROTOCOL_VERSION ^ UART_PROTOCOL_VERSION ^ 0xA5A5A5A5u,
+    },
+    .v3 = {
+        .magic = UPDATE_IMAGE_ID_MAGIC_V3,
+        .zones = ZONES_CFG_VERSION,
+        .kilnlink = KILNLINK_PROTOCOL_VERSION,
+        .uart = UART_PROTOCOL_VERSION,
+        .commit = FW_GIT_COMMIT,
+        .flags = FW_GIT_DIRTY != 0 ? UPDATE_IMAGE_ID_V3_FLAG_DIRTY : 0u,
+        .check = UPDATE_IMAGE_ID_MAGIC_V3 ^ ZONES_CFG_VERSION ^ KILNLINK_PROTOCOL_VERSION ^ UART_PROTOCOL_VERSION ^
+                 (FW_GIT_DIRTY != 0 ? UPDATE_IMAGE_ID_V3_FLAG_DIRTY : 0u) ^ 0xA5A5A5A5u,
     },
 };
 

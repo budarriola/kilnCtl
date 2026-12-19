@@ -232,6 +232,8 @@ void update_image_id_make(update_image_id_t *id, uint32_t zones, uint32_t kl, ui
     id->check = update_image_id_check(id);
 }
 
+static bool find_v2_v1(const uint8_t *head, size_t len, size_t from, update_image_id_t *out);
+
 static uint32_t rd32le(const uint8_t *p)
 {
     return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
@@ -243,7 +245,74 @@ static bool id_valid(const update_image_id_t *id)
            id->uart_version != 0;
 }
 
+static uint32_t wr32le(uint8_t *p, uint32_t v)
+{
+    p[0] = (uint8_t)v;
+    p[1] = (uint8_t)(v >> 8);
+    p[2] = (uint8_t)(v >> 16);
+    p[3] = (uint8_t)(v >> 24);
+    return v;
+}
+
+static uint32_t v3_check(uint32_t z, uint32_t kl, uint32_t u, uint32_t flags)
+{
+    return UPDATE_IMAGE_ID_MAGIC_V3 ^ z ^ kl ^ u ^ flags ^ 0xA5A5A5A5u;
+}
+
+void update_image_id_v3_encode(uint8_t out[UPDATE_IMAGE_ID_SIZE], uint32_t zones, uint32_t kl, uint32_t uart,
+                               const char *commit, bool dirty)
+{
+    memset(out, 0, UPDATE_IMAGE_ID_SIZE);
+    const uint32_t flags = dirty ? UPDATE_IMAGE_ID_V3_FLAG_DIRTY : 0u;
+    wr32le(out, UPDATE_IMAGE_ID_MAGIC_V3);
+    wr32le(out + 4, zones);
+    wr32le(out + 8, kl);
+    wr32le(out + 12, uart);
+    if (commit != NULL) {
+        memcpy(out + 16, commit, strnlen(commit, UPDATE_IMAGE_ID_V3_COMMIT_LEN - 1u));
+    }
+    wr32le(out + 28, flags);
+    wr32le(out + 32, v3_check(zones, kl, uart, flags));
+}
+
 bool update_image_id_find(const uint8_t *head, size_t len, size_t from, update_image_id_t *out)
+{
+    return update_image_id_find_ex(head, len, from, out, NULL);
+}
+
+bool update_image_id_find_ex(const uint8_t *head, size_t len, size_t from, update_image_id_t *out, bool *dirty)
+{
+    if (dirty != NULL) {
+        *dirty = false;
+    }
+    if (head != NULL && out != NULL) {
+        for (size_t o = from; o + UPDATE_IMAGE_ID_SIZE <= len; o += 4) {
+            if (rd32le(head + o) != UPDATE_IMAGE_ID_MAGIC_V3) {
+                continue;
+            }
+            const uint32_t z = rd32le(head + o + 4), k = rd32le(head + o + 8), u = rd32le(head + o + 12);
+            const uint32_t fl = rd32le(head + o + 28);
+            if (rd32le(head + o + 32) != v3_check(z, k, u, fl) || z == 0 || k == 0 || u == 0) {
+                continue;
+            }
+            memset(out, 0, sizeof(*out));
+            out->magic = UPDATE_IMAGE_ID_MAGIC_V3;
+            out->zones_cfg_version = z;
+            out->kilnlink_version = k;
+            out->uart_version = u;
+            memcpy(out->commit, head + o + 16, UPDATE_IMAGE_ID_V3_COMMIT_LEN);
+            out->commit[UPDATE_IMAGE_ID_V3_COMMIT_LEN - 1u] = '\0';
+            out->check = rd32le(head + o + 32);
+            if (dirty != NULL) {
+                *dirty = (fl & UPDATE_IMAGE_ID_V3_FLAG_DIRTY) != 0;
+            }
+            return true;
+        }
+    }
+    return find_v2_v1(head, len, from, out);
+}
+
+static bool find_v2_v1(const uint8_t *head, size_t len, size_t from, update_image_id_t *out)
 {
     if (head == NULL || out == NULL) {
         return false;
@@ -320,6 +389,54 @@ bool update_policy_parse_hdr_u32(const char *text, uint32_t *out)
     return true;
 }
 
+// Case-insensitive hex prefix agreement of two commit strings over the shorter length (both at least 7).
+static bool commit_prefix_agrees(const char *a, size_t an, const char *b, size_t bn)
+{
+    size_t n = an < bn ? an : bn;
+    if (n < 7u) {
+        return false;
+    }
+    for (size_t i = 0; i < n; i++) {
+        char x = a[i], y = b[i];
+        x = (x >= 'A' && x <= 'F') ? (char)(x + 32) : x;
+        y = (y >= 'A' && y <= 'F') ? (char)(y + 32) : y;
+        if (x != y) {
+            return false;
+        }
+    }
+    return true;
+}
+
+// M2: the image's own identity commit (v2/v3 record) must agree with the declared X-Stage-Commit and with the
+// "-g<hash>" a describe-shaped version carries. A record with no usable commit (v1, empty) cannot be checked and
+// is left to the existing rules.
+static bool identity_agrees(const update_upload_request_t *req)
+{
+    if (!req->have_image_id || req->image_id.magic == UPDATE_IMAGE_ID_MAGIC_V1) {
+        return true;
+    }
+    const char *ic = req->image_id.commit;
+    const size_t in = strnlen(ic, UPDATE_IMAGE_ID_COMMIT_LEN);
+    if (in < 7u) {
+        return true;
+    }
+    if (req->commit != NULL && req->commit[0] != '\0' && update_policy_commit_valid(req->commit) &&
+        !commit_prefix_agrees(ic, in, req->commit, strlen(req->commit))) {
+        return false;
+    }
+    const char *v = req->version;
+    const size_t vn = strnlen(v, UPDATE_VERSION_STR_MAX);
+    // trailing "-g<hex>" (the -dirty suffix is already gone: the stager strips it)
+    size_t g = vn;
+    while (g > 0 && ((v[g - 1] >= '0' && v[g - 1] <= '9') || (v[g - 1] >= 'a' && v[g - 1] <= 'f'))) {
+        g--;
+    }
+    if (g >= 2 && vn - g >= 7u && v[g - 1] == 'g' && v[g - 2] == '-') {
+        return commit_prefix_agrees(ic, in, v + g, vn - g);
+    }
+    return true;
+}
+
 update_decision_t update_policy_decide_upload(const update_identity_t *running, const update_upload_request_t *req)
 {
     if (running == NULL || req == NULL || req->version == NULL || req->version[0] == '\0') {
@@ -336,8 +453,19 @@ update_decision_t update_policy_decide_upload(const update_identity_t *running, 
     memset(&cand_s, 0, sizeof(cand_s));
     cpy_field(run_s.partitions_sha256, placeholder_psha, sizeof(run_s.partitions_sha256));
     cpy_field(cand_s.partitions_sha256, placeholder_psha, sizeof(cand_s.partitions_sha256));
-    cpy_field(cand_s.version, ver, sizeof(cand_s.version));
+    // M1: a dev build's version is `git describe` ("v1.0.0-pre.3-5-gabc1234"). Parsed as plain semver its prerelease
+    // is "3-5-gabc1234", an alphanumeric identifier that outranks every numeric one: it would sort ABOVE
+    // v1.0.0-pre.10, and "v1.0.0-12-gabc" would sort BELOW v1.0.0. Order it through the describe mapping instead
+    // (pre.3.5 / the base release); anything that is not describe-shaped keeps its own text. The typed confirm
+    // stays keyed to the version as declared.
+    if (!update_semver_from_describe(ver, cand_s.version, sizeof(cand_s.version))) {
+        cpy_field(cand_s.version, ver, sizeof(cand_s.version));
+    }
     cand_s.dirty = req->dirty;
+    if (!identity_agrees(req)) {
+        return make(UPDATE_VERDICT_REFUSE_MALFORMED, false,
+                    "declared commit or version hash disagrees with the image's embedded identity commit");
+    }
     if (req->commit != NULL && update_policy_commit_valid(req->commit)) {
         cpy_field(cand_s.commit, req->commit, sizeof(cand_s.commit));
     }

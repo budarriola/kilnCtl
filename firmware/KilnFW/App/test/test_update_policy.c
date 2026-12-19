@@ -268,6 +268,14 @@ static void test_unknown_running_force_needs_typed(void)
     TEST_CHECK(update_policy_decide_typed(NULL, &c, &f, false).verdict == UPDATE_VERDICT_REFUSE_MALFORMED, "NULL running");
 }
 
+static const char *commit_short(const char *c)
+{
+    static char b[8];
+    memcpy(b, c, 7);
+    b[7] = '\0';
+    return b;
+}
+
 // zones == 0: the image's record carries the running board's schema; else its zones_cfg is `zones`.
 static update_decision_t up_ex(const update_identity_t *r, const char *ver, const char *commit, uint32_t zones,
                                bool have_id, uint32_t hdr_zones, bool force, bool down, const char *confirm)
@@ -278,7 +286,8 @@ static update_decision_t up_ex(const update_identity_t *r, const char *ver, cons
     q.commit = commit;
     q.have_image_id = have_id;
     if (r != NULL) {
-        update_image_id_make(&q.image_id, zones ? zones : r->zones_cfg_version, r->kilnlink_version, r->uart_version, "abc1234");
+        update_image_id_make(&q.image_id, zones ? zones : r->zones_cfg_version, r->kilnlink_version, r->uart_version,
+                             commit != NULL ? commit_short(commit) : "abc1234");
     }
     q.zones_cfg_version = hdr_zones;
     q.force = force;
@@ -306,7 +315,7 @@ static void test_upload_gate(void)
         q.version = "1.0.0-pre.3";
         q.commit = COMMIT_B;
         q.have_image_id = true;
-        update_image_id_make(&q.image_id, rn.zones_cfg_version, rn.kilnlink_version, rn.uart_version, "abc1234");
+        update_image_id_make(&q.image_id, rn.zones_cfg_version, rn.kilnlink_version, rn.uart_version, "bbbbbbb");
         q.dirty = true;
         q.force = true;
         q.allow_downgrade = true;
@@ -475,6 +484,88 @@ static void test_upload_identity_record(void)
     TEST_CHECK(!update_policy_typed_confirm_ok("1.2.4", "1.2.3"), "typed: different");
 }
 
+// M1: a `git describe` upload version must be ordered through the describe mapping, not as a raw prerelease.
+// M2: identity commit vs declared commit vs the version's -g<hash>, and the v3 record's dirty bit.
+static update_decision_t up_id(const update_identity_t *r, const char *ver, const char *commit, const char *id_commit,
+                               bool dirty)
+{
+    update_upload_request_t q;
+    memset(&q, 0, sizeof(q));
+    q.version = ver;
+    q.commit = commit;
+    q.dirty = dirty;
+    q.have_image_id = true;
+    update_image_id_make(&q.image_id, r->zones_cfg_version, r->kilnlink_version, r->uart_version, id_commit);
+    return update_policy_decide_upload(r, &q);
+}
+
+static void test_upload_describe_and_identity(void)
+{
+    TEST_SECTION("update_policy -- M1 describe ordering, M2 identity agreement, v3 record");
+    update_identity_t pre10 = ident("v1.0.0-pre.10", COMMIT_A);
+    update_identity_t pre3 = ident("v1.0.0-pre.3", COMMIT_A);
+    update_identity_t rel = ident("v1.0.0", COMMIT_A);
+    update_decision_t d;
+    // M1: raw semver would rank "pre.3-5-gabc1234" ("3-5-gabc1234" is alphanumeric) ABOVE pre.10.
+    d = up_id(&pre10, "v1.0.0-pre.3-5-gabc1234", NULL, "abc1234", false);
+    TEST_CHECK(d.verdict == UPDATE_VERDICT_REFUSE_DOWNGRADE && !d.allowed,
+               "M1: describe of pre.3 + 5 commits is OLDER than release pre.10 (downgrade refused)");
+    d = up_id(&pre3, "v1.0.0-pre.3-5-gabc1234", NULL, "abc1234", false);
+    TEST_CHECK(d.verdict == UPDATE_VERDICT_ALLOW_UPGRADE, "M1: describe past a tag is newer than that tag");
+    d = up_id(&pre3, "v1.0.0-pre.3", NULL, "abc1234", false);
+    TEST_CHECK(d.verdict == UPDATE_VERDICT_REFUSE_NEEDS_FORCE || d.verdict == UPDATE_VERDICT_UP_TO_DATE,
+               "M1: the release tag equal to the running version is not an upgrade");
+    d = up_id(&rel, "v1.0.0-pre.3-5-gabc1234", NULL, "abc1234", false);
+    TEST_CHECK(d.verdict == UPDATE_VERDICT_REFUSE_DOWNGRADE, "M1: describe past a pre-release is older than the release");
+    d = up_id(&pre10, "v1.0.0-pre.11-2-gabc1234", NULL, "abc1234", false);
+    TEST_CHECK(d.verdict == UPDATE_VERDICT_ALLOW_UPGRADE, "M1: describe past pre.11 is newer than pre.10");
+    d = up_id(&pre3, "v1.0.0-pre.3-5-gabc1234", NULL, "abc1234", true);
+    TEST_CHECK(d.verdict == UPDATE_VERDICT_REFUSE_DIRTY, "M1: a dirty describe build is refused");
+
+    // M2: identity agreement.
+    d = up_id(&pre3, "v1.0.0-pre.4", COMMIT_B, "bbbbbbb", false);
+    TEST_CHECK(d.allowed, "M2: declared commit with the image's commit as its prefix is accepted");
+    d = up_id(&pre3, "v1.0.0-pre.4", COMMIT_B, "ccccccc", false);
+    TEST_CHECK(d.verdict == UPDATE_VERDICT_REFUSE_MALFORMED && !d.allowed &&
+                   strstr(d.reason, "disagrees") != NULL,
+               "M2: declared commit that does not match the image identity commit is refused");
+    d = up_id(&pre3, "v1.0.0-pre.4-3-gabc1234", NULL, "abc1234", false);
+    TEST_CHECK(d.allowed, "M2: version -g<hash> equal to the identity commit is accepted");
+    d = up_id(&pre3, "v1.0.0-pre.4-3-gabc1234", NULL, "ddddddd", false);
+    TEST_CHECK(d.verdict == UPDATE_VERDICT_REFUSE_MALFORMED && !d.allowed,
+               "M2: version -g<hash> that disagrees with the identity commit is refused (stale PROJECT_VER)");
+    d = up_id(&pre3, "v1.0.0-pre.4-3-gabc12345678", NULL, "abc1234", false);
+    TEST_CHECK(d.allowed, "M2: a longer -g hash is compared over the shorter length");
+
+    // v3 record.
+    uint8_t buf[96];
+    update_image_id_t got;
+    bool dirty = true;
+    memset(buf, 0xEE, sizeof(buf));
+    update_image_id_v3_encode(buf + 8, 26, 16, 13, "abc1234", false);
+    TEST_CHECK(update_image_id_find_ex(buf, sizeof(buf), 0, &got, &dirty) && got.magic == UPDATE_IMAGE_ID_MAGIC_V3 &&
+                   got.zones_cfg_version == 26 && strcmp(got.commit, "abc1234") == 0 && !dirty,
+               "v3: a clean record is found, with its commit and a clear dirty bit");
+    update_image_id_v3_encode(buf + 8, 26, 16, 13, "abc1234", true);
+    TEST_CHECK(update_image_id_find_ex(buf, sizeof(buf), 0, &got, &dirty) && dirty, "v3: the dirty bit is reported");
+    buf[8 + 28] ^= 1; // flip the dirty flag without fixing the check word
+    TEST_CHECK(!update_image_id_find_ex(buf, sizeof(buf), 0, &got, &dirty), "v3: the flags word is covered by the check");
+    buf[8 + 28] ^= 1;
+    // v2 still read; v3 preferred when both are present.
+    update_image_id_t v2;
+    update_image_id_make(&v2, 24, 16, 13, "0123456");
+    memset(buf, 0xEE, sizeof(buf));
+    memcpy(buf + 8, &v2, sizeof(v2));
+    TEST_CHECK(update_image_id_find_ex(buf, sizeof(buf), 0, &got, &dirty) && got.magic == UPDATE_IMAGE_ID_MAGIC &&
+                   !dirty && strcmp(got.commit, "0123456") == 0,
+               "v3: a v2-only image is still read (dirty reported false)");
+    update_image_id_v3_encode(buf + 8 + 36, 24, 16, 13, "0123456", true);
+    TEST_CHECK(update_image_id_find_ex(buf, sizeof(buf), 0, &got, &dirty) && got.magic == UPDATE_IMAGE_ID_MAGIC_V3 && dirty,
+               "v3: preferred over v2 when both are present");
+    TEST_CHECK(update_image_id_find(buf, sizeof(buf), 0, &got) && got.magic == UPDATE_IMAGE_ID_MAGIC_V3,
+               "v3: the plain finder returns the v3 record too");
+}
+
 void run_test_update_policy(void)
 {
     test_upgrade();
@@ -486,4 +577,5 @@ void run_test_update_policy(void)
     test_unknown_running_force_needs_typed();
     test_upload_gate();
     test_upload_identity_record();
+    test_upload_describe_and_identity();
 }
