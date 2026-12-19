@@ -99,6 +99,47 @@ if(EXISTS "${THIS_PROJECT_DIR}/partitions.csv")
     string(SHA256 partitions_sha "${_praw}")
 endif()
 
+# M2: the dev PROJECT_VER (esp_app_desc_t.version, the semver an upload declares) is composed at CONFIGURE time
+# from `git describe`; a reused build dir whose configure predates HEAD (a stale CMakeCache, 2026-12-18) bakes a
+# semver naming another commit while FW_GIT_COMMIT (this script, every build) names HEAD. Fail the build then.
+# Only a dev build (no release tag) is checked; CONFIGURED_PROJECT_VER is passed by the component CMakeLists.
+if(DEFINED CONFIGURED_PROJECT_VER AND NOT "${CONFIGURED_PROJECT_VER}" STREQUAL "" AND "${release_version}" STREQUAL ""
+   AND GIT_EXECUTABLE AND NOT "${commit}" STREQUAL "unknown")
+    set(_pv "${CONFIGURED_PROJECT_VER}")
+    string(REGEX REPLACE "-dirty$" "" _pv "${_pv}")
+    set(_pv_hash "")
+    if(_pv MATCHES "-g([0-9a-f]+)$")
+        set(_pv_hash "${CMAKE_MATCH_1}")
+    elseif(_pv MATCHES "^[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]+$")
+        set(_pv_hash "${_pv}")
+    endif()
+    if(NOT "${_pv_hash}" STREQUAL "")
+        string(LENGTH "${_pv_hash}" _pvh_len)
+        string(LENGTH "${commit}" _c_len)
+        if(_pvh_len GREATER _c_len)
+            string(SUBSTRING "${_pv_hash}" 0 ${_c_len} _pv_cmp)
+            set(_c_cmp "${commit}")
+        else()
+            set(_pv_cmp "${_pv_hash}")
+            string(SUBSTRING "${commit}" 0 ${_pvh_len} _c_cmp)
+        endif()
+        if(NOT "${_pv_cmp}" STREQUAL "${_c_cmp}")
+            message(FATAL_ERROR "stale PROJECT_VER: configured '${CONFIGURED_PROJECT_VER}' names commit '${_pv_hash}' but HEAD is "
+                                "'${commit}'. The configure step is older than HEAD (stale CMakeCache); re-run "
+                                "cmake/idf.py reconfigure so the image's semver names the commit it is built from.")
+        endif()
+    else()
+        # Exactly on a tag: the configured version must be the tag HEAD carries.
+        execute_process(COMMAND ${GIT_EXECUTABLE} describe --tags --exact-match HEAD
+                        WORKING_DIRECTORY ${PROJECT_ROOT} OUTPUT_VARIABLE _exact
+                        OUTPUT_STRIP_TRAILING_WHITESPACE RESULT_VARIABLE _exact_rc ERROR_QUIET)
+        if(NOT _exact_rc EQUAL 0 OR NOT "${_exact}" STREQUAL "${_pv}")
+            message(FATAL_ERROR "stale PROJECT_VER: configured '${CONFIGURED_PROJECT_VER}' names no commit hash and HEAD "
+                                "'${commit}' is not exactly that tag; re-run cmake/idf.py reconfigure.")
+        endif()
+    endif()
+endif()
+
 string(TIMESTAMP build_date "%Y-%m-%d" UTC)
 string(TIMESTAMP build_time "%H:%M:%SZ" UTC)
 

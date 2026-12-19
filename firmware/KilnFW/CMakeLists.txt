@@ -73,6 +73,13 @@ endif()
 # not trigger a reconfigure by itself, so gen_build_info.cmake (run every build) compares the env
 # against this value and fails the build on a mismatch in either direction.
 set(KILN_CONFIGURED_RELEASE_VERSION "${KILN_CONFIGURED_RELEASE_VERSION}" CACHE INTERNAL "KILNCTL_RELEASE_VERSION at configure time" FORCE)
+# M2: the dev PROJECT_VER composed above (empty when ESP-IDF composes it: no git / no describe), checked by
+# gen_build_info.cmake against HEAD on every build.
+set(_kiln_cfg_pv "")
+if(DEFINED PROJECT_VER)
+    set(_kiln_cfg_pv "${PROJECT_VER}")
+endif()
+set(KILN_CONFIGURED_PROJECT_VER "${_kiln_cfg_pv}" CACHE INTERNAL "dev PROJECT_VER at configure time" FORCE)
 
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 
