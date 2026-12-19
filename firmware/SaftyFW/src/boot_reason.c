@@ -105,3 +105,9 @@ bool boot_reason_estop_latched_at_reboot(const saftyfw_boot_reason_t *b)
     return b != NULL && b->trip_reason_valid &&
            b->trip_reason == (BOOT_REASON_TRIP_ESTOP_VALUE | BOOT_REASON_REBOOT_LATCHED_FLAG);
 }
+
+bool boot_reason_s9_latched_at_watchdog(const saftyfw_boot_reason_t *b)
+{
+    return b != NULL && b->watchdog_caused_reboot && b->trip_reason_valid &&
+           (b->trip_reason & ~BOOT_REASON_REBOOT_LATCHED_FLAG) == BOOT_REASON_TRIP_S9_VALUE;
+}

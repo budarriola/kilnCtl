@@ -89,6 +89,12 @@ void boot_reason_clear_trip(void);
 #define BOOT_REASON_TRIP_ESTOP_VALUE    8u // safety_trip_t SAFETY_TRIP_ESTOP
 void boot_reason_mark_deliberate_reboot(uint32_t latched_reason);
 
+// L1: a watchdog reset must not erase a latched S9 (K4 welded / ineffective, safety_trip_t 10). True when this
+// boot followed a watchdog timeout and scratch held a valid S9 reason; main.c then calls
+// safety_core_restore_s9_latch() so the trip re-latches on the first tick (same operator-clear rule as any S9).
+#define BOOT_REASON_TRIP_S9_VALUE 10u // safety_trip_t SAFETY_TRIP_INEFFECTIVE
+bool boot_reason_s9_latched_at_watchdog(const saftyfw_boot_reason_t *b);
+
 // While held (S7 restore pending, S7 not yet latched), latch_trip/clear_trip/mark keep flagged S7 in scratch.
 void boot_reason_hold_estop(bool hold);
 

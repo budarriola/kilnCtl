@@ -37,6 +37,8 @@ bool safety_core_start(void);
 // was latched at the previous deliberate reboot). Call before the scheduler starts. Normal trip path, so the
 // latch clears only through the usual CLEAR_TRIP with the E-stop released.
 void safety_core_restore_estop_latch(void);
+// L1: S9 was latched before a watchdog reset; re-latch it on the first tick.
+void safety_core_restore_s9_latch(void);
 
 // True while S9 evidence is still building on a latched trip (same condition safety_guards_try_clear refuses on).
 // The update reboot/rollback gate refuses while true: a reboot would reset the S9 verify timer. Any task.

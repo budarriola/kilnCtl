@@ -355,6 +355,20 @@ static void test_s7_latch_persists_across_deliberate_reboot(void)
     boot_reason_latch_trip(1u | BOOT_REASON_REBOOT_LATCHED_FLAG);
     b = boot_reason_read(false, false);
     TEST_CHECK(!boot_reason_estop_latched_at_reboot(&b), "flagged non-ESTOP reason never restores");
+    // L1: S9 (K4 welded) survives a watchdog reset the same way.
+    fake_scratch_reset_all();
+    boot_reason_latch_trip(BOOT_REASON_TRIP_S9_VALUE);
+    b = boot_reason_read(true, false);
+    TEST_CHECK(boot_reason_s9_latched_at_watchdog(&b), "L1: watchdog boot with scratch S9 -> restore");
+    b = boot_reason_read(false, false);
+    TEST_CHECK(!boot_reason_s9_latched_at_watchdog(&b), "L1: non-watchdog boot does not restore S9");
+    fake_scratch_reset_all();
+    boot_reason_latch_trip(6u);
+    b = boot_reason_read(true, false);
+    TEST_CHECK(!boot_reason_s9_latched_at_watchdog(&b), "L1: another latched reason does not restore S9");
+    fake_scratch_reset_all();
+    b = boot_reason_read(true, false);
+    TEST_CHECK(!boot_reason_s9_latched_at_watchdog(&b), "L1: invalid scratch does not restore S9");
     // Restore pending (S7 not yet latched): S6a latching first must not displace the persisted S7.
     fake_scratch_reset_all();
     boot_reason_latch_trip(BOOT_REASON_TRIP_ESTOP_VALUE);

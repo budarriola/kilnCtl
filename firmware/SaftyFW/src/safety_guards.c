@@ -137,6 +137,15 @@ static void trip(safety_guard_state_t *state, safety_trip_t reason, const char *
     va_end(ap);
 }
 
+bool safety_guards_restore_trip(safety_guard_state_t *state, safety_trip_t reason)
+{
+    if (state->is_tripped) {
+        return false;
+    }
+    trip(state, reason, "restored after watchdog reset (latched before the reset)");
+    return true;
+}
+
 /* Generic "0 means not configured" substitution, same convention
  * thermal_guard.c's effective_f() uses. */
 static float effective_f(float cfg_val, float fallback)

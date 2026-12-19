@@ -322,6 +322,7 @@ static safety_guard_state_t s_guard_state;
 // trip path regardless of GPIO9; kept ORed on every tick until S7 has actually latched once (an earlier-evaluated
 // trip such as CONFIG_CORRUPT or S6a may take the single reason first). Adds no stack: a static and a conditional.
 static volatile bool s_estop_restore_pending;
+static volatile bool s_s9_restore_pending; // L1: S9 latched before a watchdog reset
 static inline void safety_core_restore_consume_if_latched(void)
 {
     if (s_estop_restore_pending && s_guard_state.is_tripped && s_guard_state.reason == SAFETY_TRIP_ESTOP) {
@@ -1529,7 +1530,12 @@ static void safety_core_task(void *arg)
         s_last_any_current_present = input.any_current_present;
         s_last_current_sensing_commissioned = input.current_sensing_commissioned;
 
-        bool newly_tripped = safety_guards_tick(&s_guard_state, &s_guard_cfg, &input);
+        bool s9_restored = false;
+        if (s_s9_restore_pending) {
+            s_s9_restore_pending = false;
+            s9_restored = safety_guards_restore_trip(&s_guard_state, SAFETY_TRIP_INEFFECTIVE);
+        }
+        bool newly_tripped = safety_guards_tick(&s_guard_state, &s_guard_cfg, &input) || s9_restored;
         safety_core_restore_consume_if_latched();
         if (s_guard_state.s5_own_ok_in_run && own_ok_persisted) {
             own_ok_persist_write(true); // AT-23: idempotent re-assert; a recovered 0xD9 mark clears slot 5
@@ -1786,6 +1792,11 @@ void safety_core_restore_estop_latch(void)
 {
     s_estop_restore_pending = true;
     boot_reason_hold_estop(true);
+}
+
+void safety_core_restore_s9_latch(void)
+{
+    s_s9_restore_pending = true;
 }
 
 bool safety_core_s9_evidence_building(void)

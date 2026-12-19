@@ -848,6 +848,10 @@ void safety_guards_reset(safety_guard_state_t *state);
 #define SAFETY_GUARD_RESUME_WAIT_S 120.0f
 void safety_guards_restore_ride_through(safety_guard_state_t *state);
 
+/* L1: re-latch a trip that was persisted across a watchdog reset (S9 only today). No-op when a trip is
+ * already latched; returns true when it latched, so the caller runs the normal newly-tripped path. */
+bool safety_guards_restore_trip(safety_guard_state_t *state, safety_trip_t reason);
+
 /* AT-16: true when the own TC has been bad for both S5 bars (count and time), i.e. persistently,
  * not one glitch. Used by the enable refusal. */
 bool safety_guards_s5_persistently_bad(const safety_guard_state_t *state, const safety_guard_cfg_t *cfg);

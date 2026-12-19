@@ -460,6 +460,9 @@ static void test_estop_update_gates_pass_live_level(void)
         const char *els = rest ? strstr(rest, "else") : NULL;
         TEST_CHECK(els != NULL && clr != NULL && els < clr && clr - els < 32,
                    "main.c clears the scratch only in the NOT-restoring branch (a restored latch stays persisted)");
+        const char *s9c = strstr(m, "boot_reason_s9_latched_at_watchdog(");
+        const char *s9r = s9c ? strstr(s9c, "safety_core_restore_s9_latch()") : NULL;
+        TEST_CHECK(s9c && s9r && s9r < clr, "main.c restores the S9 latch (L1) before boot_reason_clear_trip()");
         free(m);
     }
 }

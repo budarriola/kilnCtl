@@ -351,6 +351,11 @@ int main(void)
     // reason, clear it so an unrelated future reset does not re-report a
     // stale one. Safe to do unconditionally: boot_reason above already holds
     // whatever this boot needs.
+    // L1: a watchdog reset must not erase a latched S9 (K4 welded); safety_core re-latches it on its first
+    // tick, which rewrites scratch via boot_reason_latch_trip().
+    if (boot_reason_s9_latched_at_watchdog(&boot_reason)) {
+        safety_core_restore_s9_latch();
+    }
     // Owner 2026-11-29: S7 latched at a deliberate (update/rollback) reboot survives it, whatever GPIO9 says now.
     if (boot_reason_estop_latched_at_reboot(&boot_reason)) {
         safety_core_restore_estop_latch(); // scratch stays flagged until an operator clear wipes it

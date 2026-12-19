@@ -587,6 +587,19 @@ static void test_estop_restore_waits_for_s7(void)
     TEST_CHECK(!is_tripped(), "no S7 re-latch after the clear");
 }
 
+static void test_s9_restore_after_watchdog(void)
+{
+    TEST_SECTION("L1: a latched S9 survives a watchdog reset (restored like S7)");
+    world_reset_keep_clock();
+    safety_core_restore_s9_latch(); // main.c, after boot_reason_s9_latched_at_watchdog()
+    core_start();
+    TEST_CHECK(steps_until_trip(5) > 0, "S9 re-latches on the first ticks with no live evidence");
+    TEST_CHECK(trip_reason() == SAFETY_TRIP_INEFFECTIVE, "the restored reason is S9 (INEFFECTIVE)");
+    TEST_CHECK(W.last_latched_reason == (uint32_t)SAFETY_TRIP_INEFFECTIVE, "restored S9 is written back to scratch");
+    clear_bound_and_settle();
+    TEST_CHECK(!is_tripped(), "an operator clear is accepted (restore consumed)");
+}
+
 static void test_clear_retrip_with_different_reason_republishes(void)
 {
     TEST_SECTION("A10: a refused clear whose retest re-trips under a different reason republishes the event");
@@ -1543,6 +1556,7 @@ int main(void)
     test_at_stale_own_snapshot_no_tolerance();
     test_at_own_open_hot_zone_trips_s1();
     test_at_hottest_of_three_zones();
+    test_s9_restore_after_watchdog();
     test_at_zone_tcrange_near_ceiling();
     test_at_zone_rate_trip();
     test_at_no_working_tc_trips();
