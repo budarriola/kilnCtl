@@ -21,6 +21,7 @@
 #include "cfg_fs_mount.h"
 #include "crash_report.h"
 #include "ct_verify_store.h"
+#include "esp_timer.h"
 #include "dashboard_http.h"
 #include "estop_verification.h"
 #include "nvs_report.h"
@@ -1018,6 +1019,30 @@ static esp_err_t api_readiness_get_handler(httpd_req_t *req)
         }
         size_t before_o = o;
         o = append_item(json, item_cap, o, first, "safety_context", "Safety link command delivery", st, detail,
+                        "/safety", &dropped);
+        if (o != before_o) {
+            first = false;
+        }
+    }
+
+    /* 15-bis. L7: the safety processor has never answered since boot (warning; not in the firing gate). */
+    {
+        bool link_up = false, ever_heard = false;
+        dashboard_http_get_safety_link_heard(&link_up, &ever_heard);
+        const uint32_t uptime_s = (uint32_t)(esp_timer_get_time() / 1000000);
+        readiness_status_t st = readiness_safety_link_never_up_status(link_up, ever_heard, uptime_s);
+        char detail[READINESS_DETAIL_MAX];
+        if (st == READY_NOT_DONE) {
+            snprintf(detail, sizeof(detail),
+                     "no frame from the safety processor since boot (%us up) -- check the Pico, its wiring and the link",
+                     (unsigned)uptime_s);
+        } else if (st == READY_CANNOT_YET) {
+            snprintf(detail, sizeof(detail), "waiting for the first frame from the safety processor after boot");
+        } else {
+            snprintf(detail, sizeof(detail), "safety processor has answered since boot");
+        }
+        size_t before_o = o;
+        o = append_item(json, item_cap, o, first, "safety_link_never_up", "Safety link up since boot", st, detail,
                         "/safety", &dropped);
         if (o != before_o) {
             first = false;

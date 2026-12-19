@@ -738,6 +738,10 @@ void dashboard_http_get_hw_ready(bool *out_io_ready, bool *out_thermo_ready, boo
  * reads 0). */
 void dashboard_http_get_safety_trip(bool *out_link_up, uint16_t *out_diag_trip_mask);
 
+/* OTA review L7: live link state and whether ANY safety status has arrived since boot (false if no safety link
+ * is registered). Either out pointer may be NULL. */
+void dashboard_http_get_safety_link_heard(bool *out_link_up, bool *out_ever_heard);
+
 /* Read-only accessor for readiness_http.c's "Safety link command delivery"
  * item (2026-09-08, the fourth blind spot in that pass): a Pico that keeps
  * answering GET_STATUS while its PUSH_CONTEXT handling has wedged reads

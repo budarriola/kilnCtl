@@ -734,6 +734,25 @@ void dashboard_http_get_safety_trip(bool *out_link_up, uint16_t *out_diag_trip_m
  * dashboard_http_get_safety_trip() above, additionally surfacing
  * diag_ever_received and diag_context_age_100ms so readiness_http.c can
  * tell "commands landing" from "merely answering status polls." */
+void dashboard_http_get_safety_link_heard(bool *out_link_up, bool *out_ever_heard)
+{
+    bool link_up = false;
+    bool ever = false;
+    if (s_dash.safety) {
+        safety_link_status_t sl;
+        if (safety_link_get_status(s_dash.safety, &sl) == ESP_OK) {
+            link_up = sl.link_up;
+            ever = sl.age_ms != SAFETY_LINK_AGE_NEVER;
+        }
+    }
+    if (out_link_up) {
+        *out_link_up = link_up;
+    }
+    if (out_ever_heard) {
+        *out_ever_heard = ever;
+    }
+}
+
 void dashboard_http_get_safety_context_health(bool *out_link_up, bool *out_diag_ever_received,
                                               uint8_t *out_diag_context_age_100ms)
 {

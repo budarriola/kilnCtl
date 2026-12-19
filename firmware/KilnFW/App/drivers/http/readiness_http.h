@@ -583,6 +583,22 @@ static inline readiness_status_t readiness_safety_context_status(bool link_up, b
     return (diag_context_age_100ms >= READINESS_CONTEXT_STALE_100MS) ? READY_NOT_DONE : READY_OK;
 }
 
+/* Pure decision for the "safety_link_never_up" item (OTA review L7, 2026-12-18): the safety processor has not
+ * been heard from AT ALL since this boot, past a startup grace. `link_up` is the live link, `ever_heard` is
+ * "any status ever arrived since boot" (safety_link_status_t::age_ms != SAFETY_LINK_AGE_NEVER). A link that was up
+ * and later dropped is NOT this item (safety_trip/safety_context already read it as cannot-yet); this one names the
+ * stuck-at-boot case an operator would otherwise read as a plain "link down". WARNING only: the firing gate
+ * already refuses through safety_trip (link down is not a clean read) and safety_ceiling_match, and this item is
+ * not in readiness_gate.h's blocking set. */
+#define READINESS_LINK_NEVER_UP_GRACE_S 30u
+static inline readiness_status_t readiness_safety_link_never_up_status(bool link_up, bool ever_heard, uint32_t uptime_s)
+{
+    if (link_up || ever_heard) {
+        return READY_OK;
+    }
+    return uptime_s < READINESS_LINK_NEVER_UP_GRACE_S ? READY_CANNOT_YET : READY_NOT_DONE;
+}
+
 /* Pure decision for the "startup" item (ROADMAP.md M13 sweep, 2026-10-03):
  * `fault_count` is startup_fault_count() -- how many tasks/init steps an
  * operator depends on failed to start this boot (startup_faults.h). Any is

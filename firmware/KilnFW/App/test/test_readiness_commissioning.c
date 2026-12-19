@@ -377,6 +377,20 @@ void run_test_readiness_zones_storage_status(void)
     TEST_CHECK(readiness_zones_storage_status(true, false, false) == READY_NOT_DONE, "an unmounted section is not ready");
 }
 
+/* L7 (OTA review 2026-12-18): the "safety link never up since boot" warning item. */
+void run_test_readiness_safety_link_never_up(void)
+{
+    TEST_SECTION("readiness safety_link_never_up item -- silent Pico since boot warns after the grace");
+    TEST_CHECK(readiness_safety_link_never_up_status(false, false, READINESS_LINK_NEVER_UP_GRACE_S) == READY_NOT_DONE,
+               "never heard, grace elapsed: warning");
+    TEST_CHECK(readiness_safety_link_never_up_status(false, false, READINESS_LINK_NEVER_UP_GRACE_S - 1u) == READY_CANNOT_YET,
+               "never heard, still inside the startup grace: cannot yet");
+    TEST_CHECK(readiness_safety_link_never_up_status(false, true, 9999u) == READY_OK,
+               "heard once and dropped: not this item (a drop is read by safety_trip/safety_context)");
+    TEST_CHECK(readiness_safety_link_never_up_status(true, false, 9999u) == READY_OK, "link up: ok");
+    TEST_CHECK(readiness_safety_link_never_up_status(true, true, 0u) == READY_OK, "link up and heard: ok");
+}
+
 void run_test_readiness_safety_context(void)
 {
     TEST_SECTION("readiness safety_context item -- wedged command delivery must block completeness");

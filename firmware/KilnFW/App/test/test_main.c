@@ -91,6 +91,7 @@ void run_test_readiness_cfg_fs(void);
 void run_test_readiness_zones_storage_detail(void);
 void run_test_readiness_zones_storage_status(void);
 void run_test_readiness_safety_context(void);
+void run_test_readiness_safety_link_never_up(void);
 void run_test_readiness_estop_verification(void);
 void run_test_readiness_uncalibrated_ct(void);
 void run_test_kiln_cfg_store(void);
@@ -259,6 +260,7 @@ int main(void)
     run_test_readiness_zones_storage_detail();
     run_test_readiness_zones_storage_status();
     run_test_readiness_safety_context();
+    run_test_readiness_safety_link_never_up();
     run_test_readiness_estop_verification();
     run_test_readiness_uncalibrated_ct();
     run_test_kiln_cfg_store();
