@@ -324,15 +324,17 @@ const noopFetch = makeFetch(() => ({ ok: true, status: 200, body: { items: [] } 
   const readinessWithCrash = readinessOf(stepKeyItems.concat([
     item('recovery_mode', 'ok'),
     item('safety_trip', 'ok'),
-    item('crash_report', 'not_done', 'unacknowledged crash on record (IllegalInstruction, task profile_executo)'),
+    Object.assign(item('crash_report', 'not_done', 'unacknowledged crash on record (IllegalInstruction, task profile_executo)'),
+      { class: 'runtime', fix_url: '/diagnostics' }),
     item('estop_verified', 'not_done', 'never confirmed'),
   ]));
   const merged = ctx.mergeAllSteps(allDoneProgress, readinessWithCrash);
   const gate = ctx.computeCompleteness(merged, readinessWithCrash);
   assert(gate.complete === false,
     'an unmapped not_done firing-gate item (crash_report) blocks "Setup complete" even with all 13 steps done');
-  assert(gate.reasons.some((r) => /crash_report|Unacknowledged crash report/.test(r.text)),
-    'the refusal names the crash_report item, not a generic message');
+  assert(!gate.reasons.some((r) => /crash_report/.test(r.text)) && gate.runtime.some((r) => r.key === 'crash_report'),
+    'crash_report is runtime state (owner 2026-12-18): a runtime notice, not a setup reason');
+  assert(/href="\/diagnostics"/.test(ctx.runtimeNoticeHtml(gate.runtime)), 'crash_report notice links /diagnostics');
   assert(gate.reasons.some((r) => /estop_verified|E-stop interlock verified/.test(r.text)),
     'the refusal also names estop_verified independently -- both real gate blockers surface, not just the first');
 

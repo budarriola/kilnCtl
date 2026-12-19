@@ -338,6 +338,8 @@ static void test_item_class_trip_is_runtime_and_gate_still_refuses(void)
     TEST_SECTION("readiness_item_class: trip is runtime, setup items are setup, gate still refuses a trip");
     TEST_CHECK(strcmp(readiness_item_class("safety_trip"), "runtime") == 0, "safety_trip is runtime");
     TEST_CHECK(strcmp(readiness_item_class("network"), "setup") == 0, "network is setup");
+    TEST_CHECK(strcmp(readiness_item_class("crash_report"), "runtime") == 0 && strcmp(readiness_item_class("recovery_mode"), "runtime") == 0 &&
+               strcmp(readiness_item_class("cfg_fs"), "runtime") == 0, "crash_report, recovery_mode, cfg_fs are runtime");
     TEST_CHECK(strcmp(readiness_item_class("estop_verified"), "setup") == 0, "estop_verified is setup");
     TEST_CHECK(strcmp(readiness_item_class("brand_new_item"), "setup") == 0, "unknown key fails closed to setup");
     set_fully_ready();

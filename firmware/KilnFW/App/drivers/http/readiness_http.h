@@ -320,6 +320,7 @@ static inline const char *readiness_item_class(const char *key)
 {
     static const char *const runtime_keys[] = {
         "safety_trip", "hardware", "safety_context", "ct_leak_alarm", "startup", "startup_guard9",
+        "crash_report", "recovery_mode", "cfg_fs",
     };
     if (key) {
         for (unsigned i = 0; i < sizeof(runtime_keys) / sizeof(runtime_keys[0]); i++) {
