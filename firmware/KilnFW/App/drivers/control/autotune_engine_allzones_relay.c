@@ -202,7 +202,7 @@ uint32_t az_relay_need_s(const az_ws_t *w)
  * (it is a warning, never a refusal). With no stored model on any tuned zone it is the flat AUTOTUNE_AZ_RELAY_EXPECTED_S the estimate already carries. */
 uint32_t az_relay_need_start_s(uint8_t tuned_mask)
 {
-    double tau = 0.0, win = 0.0;
+    double tau = 0.0, win = 0.0, dmax = 0.0;
     uint8_t n = 0u;
     for (uint8_t z = 0; z < MAX31856_CHANNEL_COUNT && z < AAZ_MAX_ZONES; z++) {
         if (!(tuned_mask & (1u << z))) continue;
@@ -212,12 +212,13 @@ uint32_t az_relay_need_start_s(uint8_t tuned_mask)
         if (ws > win) win = ws;
         float k = 0.0f, t = 0.0f, d = 0.0f;
         if (zones_config_get_model(z, &k, &t, &d) && k > 0.0f && t > 0.0f && isfinite(t)) {
+            if (isfinite(d) && d > 0.0f && (double)d > dmax) dmax = (double)d; /* L2: a long stored dead time lengthens the prediction */
             tau += (double)t;
             n++;
         }
     }
     if (n == 0u) return (uint32_t)AUTOTUNE_AZ_RELAY_EXPECTED_S;
-    const double tu = az_rl_predict_tu(tau / (double)n, (double)AZ_RL_PRED_L_S + 0.5 * win);
+    const double tu = az_rl_predict_tu(tau / (double)n, (dmax > (double)AZ_RL_PRED_L_S ? dmax : (double)AZ_RL_PRED_L_S) + 0.5 * win);
     double need = tu * (double)(AZ_RELAY_CYCLES + 2u) + (double)AZ_HANDOVER_MAX_S;
     if (!isfinite(need) || need < (double)AZ_RELAY_MIN_S) need = (double)AZ_RELAY_MIN_S;
     if (need > (double)AZ_RELAY_MAX_S) need = (double)AZ_RELAY_MAX_S;

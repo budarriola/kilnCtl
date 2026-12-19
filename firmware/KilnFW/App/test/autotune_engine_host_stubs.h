@@ -172,6 +172,7 @@ void adaptive_tune_clear_ki_baseline(uint8_t zone_index)
 /* ELEMENT_AGING C6: autotune_engine_accept() switches adaptive tune on for a zone's FIRST accepted STEP
  * model. Prior-model stub (k_dc 0 = no model) plus enable-flag fakes with a call counter. */
 static float s_stub_prior_model_k_dc = 0.0f;
+static float s_stub_model_dead_s = 5.0f; /* L2: the stored dead time */
 static float s_stub_model_tau_s = 100.0f; /* A0a: the stored model tau the probe fast-path test reads (0 = none) */
 /* C1: provenance stub (default ISOLATED = pre-C1 behaviour); the *_and_pid_checked stub records what was written. */
 static uint8_t s_c1_model_source[8] = {1, 1, 1, 1, 1, 1, 1, 1};
@@ -186,7 +187,7 @@ bool zones_config_get_model(uint8_t zone_index, float *out_k_dc, float *out_tau_
     (void)zone_index;
     if (out_k_dc) *out_k_dc = s_stub_prior_model_k_dc;
     if (out_tau_s) *out_tau_s = s_stub_model_tau_s;
-    if (out_dead_time_s) *out_dead_time_s = 5.0f;
+    if (out_dead_time_s) *out_dead_time_s = s_stub_model_dead_s;
     return true;
 }
 static bool s_stub_adaptive_enabled[MAX31856_CHANNEL_COUNT];

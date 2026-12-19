@@ -10992,6 +10992,21 @@ static void test_atfit(void)
         s_stub_heater_window_ms = win0;
         TEST_CHECK(n_none == (uint32_t)AUTOTUNE_AZ_RELAY_EXPECTED_S && n_win > n_fast, "AT-FIT a: no stored model: the flat allowance; a longer heater window (more dead time) lengthens the prediction");
         TEST_CHECK(n_fast >= AZ_RELAY_MIN_S && n_slow > n_fast && n_slow <= AZ_RELAY_MAX_S, "AT-FIT a: the start-time relay prediction follows the stored tau, inside [AZ_RELAY_MIN_S, AZ_RELAY_MAX_S]");
+        {   /* L2: a stored dead time over the 100 s default raises the prediction; a short one changes nothing */
+            const float d0 = s_stub_model_dead_s;
+            s_stub_prior_model_k_dc = 1.0f;
+            s_stub_heater_window_ms = 0.0f;
+            s_stub_model_tau_s = 500.0f;
+            s_stub_model_dead_s = 5.0f;
+            const uint32_t d_short = az_relay_need_start_s(0x07u);
+            s_stub_model_dead_s = 600.0f;
+            const uint32_t d_long = az_relay_need_start_s(0x07u);
+            s_stub_model_dead_s = d0;
+            s_stub_model_tau_s = tau0;
+            s_stub_prior_model_k_dc = k0;
+            s_stub_heater_window_ms = win0;
+            TEST_CHECK(d_short == n_fast && d_long > d_short, "AT-FIT a (L2): a long stored dead time (600 s) raises the predicted relay time; 5 s leaves the 100 s default");
+        }
         TEST_CHECK(az_relay_need_start_s(0u) == (uint32_t)AUTOTUNE_AZ_RELAY_EXPECTED_S, "AT-FIT a: no tuned zone with a model: the flat allowance");
     }
     /* (a) end to end: a slower ramp limit lengthens the run; a started run over 85 % of the cap leaves the warning in the caller's text slot, a short one leaves it empty */
@@ -11142,6 +11157,18 @@ static void test_atfit(void)
         TEST_CHECK(!az_ws_pinned_low_above_band(w, 1105.0f, NULL), "AT-FIT c: falling at 0.5 C/min (coasting into the band): not pinned");
         m_fill(w, 1112.0f, 0.03f, 0.0f, 0.0f, -1, 0.0f); /* rising slowly */
         TEST_CHECK(az_ws_pinned_low_above_band(w, 1105.0f, NULL), "AT-FIT c: rising slowly above the band at duty 0: pinned");
+        /* L1: slope boundaries (m_fill rise is C/min over the window): -0.03 is inside -AZ_PIN_SLOPE_C_MIN (0.05), -0.08 is not */
+        m_fill(w, 1112.0f, -0.03f, 0.0f, 0.0f, -1, 0.0f);
+        TEST_CHECK(az_ws_pinned_low_above_band(w, 1105.0f, NULL), "AT-FIT c (L1): falling 0.03 C/min at duty 0 above the band: still pinned");
+        m_fill(w, 1112.0f, -0.08f, 0.0f, 0.0f, -1, 0.0f);
+        TEST_CHECK(!az_ws_pinned_low_above_band(w, 1105.0f, NULL), "AT-FIT c (L1): falling 0.08 C/min: not pinned");
+        /* M1: zone 0 above the band at duty 0, zone 1 still below the band: not pinned; every other zone in band or above: pinned */
+        m_fill(w, 1112.0f, 0.0f, 0.0f, 0.0f, -1, 0.0f);
+        for (int j = 0; j < (int)AZ_WIN_N; j++) { w->cw_t[1][j] = 1090.0f; w->cw_c[1][j] = 1.0f; }
+        TEST_CHECK(!az_ws_pinned_low_above_band(w, 1105.0f, NULL), "AT-FIT c (M1): a neighbour still below the band at full duty: the hot zone is not judged pinned");
+        for (int j = 0; j < (int)AZ_WIN_N; j++) { w->cw_t[1][j] = 1105.0f; w->cw_c[1][j] = 0.5f; }
+        for (int j = 0; j < (int)AZ_WIN_N; j++) { w->cw_t[2][j] = 1104.0f; w->cw_c[2][j] = 0.5f; }
+        TEST_CHECK(az_ws_pinned_low_above_band(w, 1105.0f, NULL), "AT-FIT c (M1): every neighbour in band: pinned");
         free(w);
     }
     {
@@ -11156,6 +11183,19 @@ static void test_atfit(void)
         TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_DONE && (s_at.az_flags & AUTOTUNE_AZ_FLAG_PINNED_LOW) != 0 && (s_at.az_flags & AUTOTUNE_AZ_FLAG_TEST_STOP) == 0 && (s_at.az_flags & AUTOTUNE_AZ_FLAG_DWELL_DONE) == 0 &&
                        s_at.az_dwell_s == 0u && s_stub_at_stop_calls >= 1 && strstr(s_at.abort_reason, "zone 3") != NULL,
                    "AT-FIT c: 30 min pinned low above the band ends the run DONE: flagged PINNED_LOW (not a trip, not test_stop), no dwell, relays off, zone 3 named");
+        /* M1 end to end: zone 3 hot at duty 0 while zone 2 is still arriving below the band at full duty: no stop within 30 min plus */
+        l_climb_run(err, sizeof(err));
+        k_feed(2, true, 1105.0f, 0.55f, 0.55f);
+        {
+            const float cm[3] = {0.55f, 1.0f, 0.0f}, dm[3] = {0.55f, 1.0f, 0.0f};
+            for (int i = 0; i < (int)(AZ_PIN_SAMPLES + AZ_LOW_PIN_SAMPLES) + 60 && k_running(); i++) {
+                const float tm[3] = {1105.0f, 1085.0f + 0.1f * (float)i * 10.0f / 60.0f, 1112.0f}; /* the neighbour climbs 0.1 C/min at full power: still arriving, under the band */
+                k_feed3(2, true, tm, cm, dm);
+            }
+            TEST_CHECK(k_running() && (s_at.az_flags & AUTOTUNE_AZ_FLAG_PINNED_LOW) == 0u, "AT-FIT c (M1): a hot zone at duty 0 while a neighbour is still below the band at duty 1: no PINNED_LOW within 40 min");
+        }
+        l_climb_run(err, sizeof(err));
+        k_feed(2, true, 1105.0f, 0.55f, 0.55f);
         /* a duty of 0.02 keeps settling (the 4 h limit bounds it) */
         l_climb_run(err, sizeof(err));
         k_feed(2, true, 1105.0f, 0.55f, 0.55f);

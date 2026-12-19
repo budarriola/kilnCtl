@@ -580,6 +580,12 @@ bool az_ws_pinned_low_above_band(const az_ws_t *w, float t_c, uint8_t *zone_out)
         const double n = (double)AZ_PIN_SAMPLES, den = n * (n * (n - 1.0) * (2.0 * n - 1.0) / 6.0) - sx * sx;
         const double slope_c_min = (n * sxy - sx * sy) / den * 60.0 / (double)AAZ_GB_SAMPLE_S;
         if (isfinite(slope_c_min) && slope_c_min >= -(double)AZ_PIN_SLOPE_C_MIN) {
+            /* M1: only once every other tuned zone has arrived (5 min mean at or over the band's lower edge); neighbours still climbing at full power are what heats it */
+            bool arrived = true;
+            for (uint8_t o = 0; o < w->nz; o++) {
+                if (o != k && !(az_cw_mean_t(w, o) >= t_c - AZ_BAND_C)) arrived = false;
+            }
+            if (!arrived) continue;
             if (zone_out) *zone_out = w->zi[k];
             return true;
         }
