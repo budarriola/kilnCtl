@@ -362,7 +362,7 @@ static void test_trip_message_names_the_latched_reasons(void)
     s_fake_facts.safety_trip_mask = 0x00A0u; /* S6a + S7 */
     msg[0] = '\0';
     TEST_CHECK(readiness_gate_refuses_start(msg, sizeof(msg), NULL), "0x00A0 refuses");
-    TEST_CHECK(strstr(msg, "S6a") != NULL && strstr(msg, "S7") != NULL, "multi-bit text lists S6a and S7");
+    TEST_CHECK(strstr(msg, "S6a main ctrl fault, S7 E-stop") != NULL, "multi-bit text lists S6a and S7, comma-joined");
     TEST_CHECK(strchr(msg, '"') == NULL && strchr(msg, '\\') == NULL, "trip text is JSON-safe");
 }
 
