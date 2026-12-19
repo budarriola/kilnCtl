@@ -305,9 +305,9 @@ apply and they are not optional here:
   which both cores are effectively stopped. The watchdog must be fed around it,
   and the guards are not running. This is a second, independent reason the
   relay must already be open before an update starts.
-- [ ] Decide whether to erase the whole staging slot up front or block-by-block
-      as data arrives. Up front is simpler and keeps the stalls out of the
-      streaming path; it also means a longer window before the first byte lands.
+- [x] Whole-slot vs per-block erase: decided. The bootloader erases the whole
+      slot with GPIO6 held low (the relay forced off) for the whole life of the
+      update, so the full erase costs time only, never a heat window.
 
 ---
 
