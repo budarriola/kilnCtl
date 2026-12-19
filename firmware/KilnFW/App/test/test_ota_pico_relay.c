@@ -77,6 +77,15 @@ esp_err_t esp_partition_read(const esp_partition_t *partition, size_t src_offset
     return ESP_OK;
 }
 
+// pico_image_source.c (linked for pico_image_source_staged_caps(), the S7_PERSIST scan) calls this from
+// pico_image_source_describe(); the relay never calls describe.
+bool pico_image_manifest_load(uint32_t *length, uint32_t *crc)
+{
+    (void)length;
+    (void)crc;
+    return false;
+}
+
 // Never called by this module, but esp_partition.h declares them --
 // definitions needed to link.
 esp_err_t esp_partition_write(const esp_partition_t *partition, size_t dst_offset, const void *src, size_t size)
@@ -714,6 +723,7 @@ static void test_s7_persist_image_sends_reboot_with_estop_released(void)
     CHECK(!st.deferred);
 
     test_reset_relay_state(); // v3 record straddling a 1 KB scan-chunk boundary is still found
+    put_identity(100, false, 0u);
     put_identity(1024 - 32, true, SAFTYFW_IMAGE_CAP_S7_PERSIST);
     s7_released_status();
     ota_pico_relay_status_t st2;
@@ -733,6 +743,7 @@ static void test_s7_persist_image_sends_reboot_with_estop_released(void)
     CHECK(st.deferred);
 
     test_reset_relay_state(); // v3 without the bit: deferral
+    put_identity(100, false, 0u);
     put_identity(200, true, 0u);
     s7_released_status();
     run_happy_relay();
@@ -741,6 +752,7 @@ static void test_s7_persist_image_sends_reboot_with_estop_released(void)
     CHECK(st.deferred);
 
     test_reset_relay_state(); // an unrelated capability bit alone is not S7_PERSIST: deferral
+    put_identity(100, false, 0u);
     put_identity(200, true, 0x2u);
     s7_released_status();
     run_happy_relay();
@@ -748,7 +760,26 @@ static void test_s7_persist_image_sends_reboot_with_estop_released(void)
     CHECK(g_fake_reboot_calls == 0);
     CHECK(st.deferred);
 
+    test_reset_relay_state(); // review L1: a v3 record whose commit differs from the v2 record grants nothing
+    put_identity(100, false, 0u);
+    put_identity(200, true, SAFTYFW_IMAGE_CAP_S7_PERSIST);
+    g_fake_flash[200 + offsetof(saftyfw_image_identity_v3_t, commit)] = 'x';
+    s7_released_status();
+    run_happy_relay();
+    ota_pico_relay_get_status(&st);
+    CHECK(g_fake_reboot_calls == 0);
+    CHECK(st.deferred);
+
+    test_reset_relay_state(); // review L1: a v3 record with no v2 record in the image grants nothing
+    put_identity(200, true, SAFTYFW_IMAGE_CAP_S7_PERSIST);
+    s7_released_status();
+    run_happy_relay();
+    ota_pico_relay_get_status(&st);
+    CHECK(g_fake_reboot_calls == 0);
+    CHECK(st.deferred);
+
     test_reset_relay_state(); // old Pico firmware still refuses ESTOP_RELEASED: stays a deferral
+    put_identity(100, false, 0u);
     put_identity(200, true, SAFTYFW_IMAGE_CAP_S7_PERSIST);
     s7_released_status();
     g_fake_reboot_outcome = SAFETY_LINK_REBOOT_OUTCOME_REFUSED;

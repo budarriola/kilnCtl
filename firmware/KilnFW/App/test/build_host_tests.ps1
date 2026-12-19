@@ -1834,6 +1834,10 @@ try {
             "/Fo:`"$otaPicoRelayObjDir\\`" /Fe:`"$exeOtaPicoRelay`" " +
             "`"$(Join-Path $testDir 'test_ota_pico_relay.c')`" " +
             "`"$(Join-Path $testDir '..\..\..\CommonFW\src\saftyfw_image_identity.c')`" " +
+            # The S7_PERSIST capability scan lives in pico_image_source.c (shared PSRAM scan buffers); the CRC helper
+            # it folds in comes with it. test_ota_pico_relay.c supplies the pico_image_manifest_load() stub.
+            "`"$(Join-Path $driversDir 'net/pico_image_source.c')`" " +
+            "`"$(Join-Path $driversDir 'http/ota_image_crc.c')`" " +
             "`"$(Join-Path $hwAbsDir 'host/fake_time.c')`""
 
     Invoke-HostTestExe -Name "ota_pico_relay" -ExePath $exeOtaPicoRelay -BuildCmd $cmdOtaPicoRelay

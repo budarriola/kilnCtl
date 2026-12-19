@@ -30,7 +30,12 @@ static const saftyfw_image_identity_t k_identity = {
     .magic_end = SAFTYFW_IMAGE_IDENTITY_MAGIC_END,
 };
 
-/* record_version 3: the same identity plus capability flags (see saftyfw_image_identity.h). Emitted IN ADDITION
+/* SCRATCH LAYOUT RULE: SAFTYFW_IMAGE_CAP_S7_PERSIST promises the watchdog-scratch S7 restore format (boot_reason.c:
+ * regs 0/1, 'SAFT' magic, boot_reason.h REBOOT_LATCHED_FLAG 0x100, restored in main.c before the scheduler). Any change
+ * to that layout needs a NEW capability bit (images with the old layout must not claim the new one, and older images
+ * must not be trusted to read it). test/check_saftyfw_s7_cap_wiring.ps1 pins the current layout.
+ *
+ * record_version 3: the same identity plus capability flags (see saftyfw_image_identity.h). Emitted IN ADDITION
  * to the v2 record above so ESP firmware that only knows v2 keeps finding what it expects.
  *
  * SAFTYFW_IMAGE_CAP_S7_PERSIST: this image restores a latched S7 across a software reboot. Verified in this tree:
