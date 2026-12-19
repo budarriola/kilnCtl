@@ -23,6 +23,9 @@ void unit_pref_fake_set(unit_pref_t pref);
 static autotune_engine_status_t f_status;
 void autotune_engine_get_status(autotune_engine_status_t *out) { *out = f_status; }
 void autotune_engine_abort_operator(const char *reason) { (void)reason; }
+/* The POST handlers in the included source reference these; the GET tests never refuse a start. */
+const char *profile_executor_start_refusal_item(void) { return NULL; }
+void profile_executor_start_refusal_clear(void) { }
 static autotune_coupling_matrix_t f_matrix;
 void autotune_engine_get_coupling_matrix(autotune_coupling_matrix_t *out) { *out = f_matrix; }
 static autotune_rga_t f_rga;
