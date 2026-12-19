@@ -707,6 +707,7 @@ bool autotune_engine_run_all(float t_test_c, char *err_msg, size_t err_cap);
 #define AUTOTUNE_AZ_FLAG_RELAY_SHORT    0x80000u
 #define AUTOTUNE_AZ_FLAG_RELAY_TIME    0x400000u /* E3s: the relay was skipped up front: less than AZ_RELAY_MIN_S of the 16 h cap is left, a relay started now could not finish (Quick result) */
 #define AUTOTUNE_AZ_FLAG_T_TEST_BUDGET 0x800000u /* E3v: the climb was still short of the nominal T_test at cap - (30 min settle + 90 min dwell): the hold was taken at the lagging zone's reading and a dwell measured there (lowered T_test, flagged, relay skipped for time) */
+#define AUTOTUNE_AZ_FLAG_PINNED_LOW   0x1000000u /* AT-FIT (c): in the settle a zone stayed above the band with its duty at 0 for 30 min (heated by its neighbours): it cannot be identified, the run ends there flagged, no dwell (not a trip) */
 #define AUTOTUNE_AZ_FLAG_RELAY_WINDOW  0x200000u /* the relay was skipped up front: its predicted period is under 2.4 heater windows (SKIPPED, no-relay gains) */
 
 /* E3p: the per-zone result of an all-zones run (zone-indexed like az_k_i, an untuned zone is kind NONE), written once by the exit funnel and kept
@@ -778,7 +779,7 @@ az_accept_status_t autotune_az_accept_commit(const az_accept_plan_t *p, uint8_t 
  * and the zones page's AZ_FLAGGED mirrors it (test_autotune_all_zones_ui.js compares the two). A NOT_ACCEPTABLE answer names the flags in blocked_flags. */
 #define AUTOTUNE_AZ_ACCEPT_BLOCK_FLAGS (AUTOTUNE_AZ_FLAG_REACH_STOP | AUTOTUNE_AZ_FLAG_TEST_STOP | AUTOTUNE_AZ_FLAG_DWELL_NONE | AUTOTUNE_AZ_FLAG_CP_STOP | \
     AUTOTUNE_AZ_FLAG_HOLD_REFUSED | AUTOTUNE_AZ_FLAG_RELAY_SKIPPED | AUTOTUNE_AZ_FLAG_RELAY_BLOCKED | AUTOTUNE_AZ_FLAG_RELAY_SHORT | AUTOTUNE_AZ_FLAG_RELAY_LIMIT | \
-    AUTOTUNE_AZ_FLAG_RELAY_WINDOW | AUTOTUNE_AZ_FLAG_RELAY_TIME | AUTOTUNE_AZ_FLAG_T_TEST_BUDGET)
+    AUTOTUNE_AZ_FLAG_RELAY_WINDOW | AUTOTUNE_AZ_FLAG_RELAY_TIME | AUTOTUNE_AZ_FLAG_T_TEST_BUDGET | AUTOTUNE_AZ_FLAG_PINNED_LOW)
 typedef struct {
     az_accept_status_t status;
     uint8_t zones_written;

@@ -9,7 +9,7 @@ let failed = 0;
 function assert(c, l) { if (c) console.log('PASS: ' + l); else { failed++; console.log('FAIL: ' + l); } }
 const m = Z.match(/\/\/ AZ_PURE_BEGIN\r?\n([\s\S]*?)\/\/ AZ_PURE_END/);
 assert(!!m, 'found AZ_PURE block');
-const az = new Function(m[1] + '; return {parse:azParseStatus,text:azTempText,flagLine:azFlagLine,note:azNoteLine,isFlagged:azIsFlagged,accEn:azAcceptEnabled,FLAGGED:AZ_FLAGGED,FLAGTEXT:AZ_FLAG_TEXT,NOTE:AZ_NOTE_TEXT,flagged:azFlaggedNames,body:azStartBody,err:azErrorText,html:azResultsHtml,line:azStatusLine,acc:azAcceptedText,nextMsg:azNextAcceptedMsg,shown:azShownStatus,relayWarn:azRelayStopWarn,nar:azNotAcceptableReason};')();
+const az = new Function(m[1] + '; return {parse:azParseStatus,text:azTempText,flagLine:azFlagLine,note:azNoteLine,isFlagged:azIsFlagged,accEn:azAcceptEnabled,FLAGGED:AZ_FLAGGED,FLAGTEXT:AZ_FLAG_TEXT,NOTE:AZ_NOTE_TEXT,flagged:azFlaggedNames,body:azStartBody,err:azErrorText,html:azResultsHtml,line:azStatusLine,acc:azAcceptedText,nextMsg:azNextAcceptedMsg,shown:azShownStatus,relayWarn:azRelayStopWarn,startWarn:azStartWarning,nar:azNotAcceptableReason};')();
 const esc = function (s) { return s; };
 const st = { state: 'done', method: 'allzones', az_phase: 7, az_phase_name: 'DWELL', az_flags: 0, az_flag_names: [], est_remaining_s: 600,
   trace_period_s: 40, az_dwell_s: 900, temp_unit: 'F', t_test_c: 100, az_tuned_zones: [0, 2], az_k_i: [1.5, null], az_w_i: [0.5, 0.25], az_kprime_dwell: [null, 2] };
@@ -96,7 +96,7 @@ for (const f of az.FLAGGED) {
   const q = az.parse(Object.assign({}, st, { az_flags: 1, az_flag_names: [f] }));
   assert(!/undefined|: \.$|; \./.test(az.flagLine(q)) && az.flagLine(q).indexOf(az.FLAGTEXT[f]) > 0, f + ': the flag line carries its reason, never an empty one');
 }
-for (const f of ['reach_stop', 'test_stop', 'dwell_none', 'cp_stop', 'hold_refused', 'relay_skipped', 'relay_blocked', 'relay_short', 'relay_limit', 'relay_window', 'relay_time', 't_test_budget']) {
+for (const f of ['reach_stop', 'test_stop', 'dwell_none', 'cp_stop', 'hold_refused', 'relay_skipped', 'relay_blocked', 'relay_short', 'relay_limit', 'relay_window', 'relay_time', 't_test_budget', 'pinned_low']) {
   const q = az.parse(Object.assign({}, st, { az_flags: 1, az_flag_names: [f] }));
   assert(az.flagged(q).length === 1 && /flagged, not a normal success/.test(az.flagLine(q)) && !az.accEn(q, false, false), f + ' shown as flagged and blocks Accept');
 }
@@ -178,4 +178,6 @@ assert(/Recommended: <a href="\/settings\/zones#azAutotuneCard">/.test(W), 'wiza
 }
 assert(/id="azDiscardBtn"/.test(Z) && /getElementById\('azDiscardBtn'\)\.addEventListener\('click'[\s\S]{0,200}fetch\('\/api\/autotune\/abort', \{ method: 'POST' \}\)/.test(Z), 'L6: the Discard result button posts the existing abort route (no new URI)');
 assert(/azDiscardBtn'\)\.disabled = !\(fin && !azBusy\)/.test(Z), 'L6: Discard is enabled only for a finished (done / aborted) result');
+assert(az.startWarn('{"ok":true,"scope":"all","warning":"predicted run 14.2 h"}') === 'predicted run 14.2 h' && az.startWarn('{"ok":true,"scope":"all"}') === '' && az.startWarn('not json') === '', 'AT-FIT: the start response warning is read, absent or unreadable gives none');
+assert(/azStartWarn = azStartWarning\(t\); pollAutotune\(\)/.test(Z) && /' Warning: ' \+ azStartWarn/.test(Z), 'AT-FIT: the start warning is kept and shown on the status line while the run is active');
 process.exit(failed ? 1 : 0);

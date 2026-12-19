@@ -54,6 +54,7 @@ static const struct { uint32_t mask; const char *name; } k_az_flag_names[] = {
     {AUTOTUNE_AZ_FLAG_RELAY_LIMIT, "relay_limit"},
     {AUTOTUNE_AZ_FLAG_RELAY_WINDOW, "relay_window"},
     {AUTOTUNE_AZ_FLAG_RELAY_TIME, "relay_time"},
+    {AUTOTUNE_AZ_FLAG_PINNED_LOW, "pinned_low"},
     {AUTOTUNE_AZ_FLAG_T_TEST_BUDGET, "t_test_budget"},
 };
 /* E3p: the per-zone result block. Names of AUTOTUNE_AZ_RF_* and the result kinds. */
@@ -696,7 +697,15 @@ esp_err_t autotune_start_post_handler(httpd_req_t *req)
         } else if ((err_msg[0] = '\0'), !autotune_engine_run_all(t_test_c, err_msg, READINESS_GATE_MSG_CAP)) {
             out = autotune_send_run_failure(req, err_msg);
         } else {
-            out = httpd_resp_sendstr(req, "{\"ok\":true,\"scope\":\"all\"}");
+            if (err_msg[0] == '\0') {
+                out = httpd_resp_sendstr(req, "{\"ok\":true,\"scope\":\"all\"}");
+            } else { /* AT-FIT (a): a long predicted run: the engine left its warning text (no quotes, plain ASCII) in the scratch slot; chunked so this frame holds no buffer */
+                httpd_resp_set_type(req, "application/json");
+                (void)httpd_resp_sendstr_chunk(req, "{\"ok\":true,\"scope\":\"all\",\"warning\":\"");
+                (void)httpd_resp_sendstr_chunk(req, err_msg);
+                (void)httpd_resp_sendstr_chunk(req, "\"}");
+                out = httpd_resp_sendstr_chunk(req, NULL);
+            }
         }
     } else {
         out = autotune_start_single(req, body);

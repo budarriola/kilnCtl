@@ -1132,6 +1132,11 @@ bool autotune_prestart_zone_checks(uint8_t zone_index, char *err_msg, size_t err
 /* Expected total run time before heat (Q9): candle, ramp to T_cp, expected checkpoint hold, ramp to T_test, 90 min dwell,
  * 1 h relay. start_c is the coldest tuned reading; max_ramp_c_per_hr the smallest configured max_ramp (0 = none set). */
 float autotune_az_estimate_s(float start_c, float t_test_c, float max_ramp_c_per_hr);
+#define AUTOTUNE_AZ_WARN_FRAC 0.85f /* AT-FIT (a): the start response warns when the predicted run time is at or over this fraction of the 16 h cap */
+/* AT-FIT (a): the predicted total run time: the estimate with its flat relay allowance replaced by the predicted relay time. Never a refusal. */
+float autotune_az_predicted_total_s(float est_s, uint32_t relay_need_s);
+/* AT-FIT (a): writes the start warning (no quotes or backslashes: it goes into JSON as is) and returns true when total_s is at or over AUTOTUNE_AZ_WARN_FRAC x the cap; else out is empty. */
+bool autotune_az_start_warning(float total_s, char *out, size_t cap);
 /* The ramp rate the schedule commands: min(150, max_ramp) when a max_ramp is set. */
 float autotune_az_ramp_rate_c_per_hr(float max_ramp_c_per_hr);
 
@@ -1170,6 +1175,8 @@ float autotune_az_ramp_rate_c_per_hr(float max_ramp_c_per_hr);
 #define AZ_SETTLE_MAX_SAMPLES 1440u          /* 4 h to get into band, else no dwell result (flagged) */
 #define AZ_PIN_DUTY 0.99f                    /* test_stop: mean commanded duty at or over this ... */
 #define AZ_PIN_SAMPLES 60u                   /* ... over 10 min while out of band ... */
+#define AZ_LOW_PIN_DUTY 0.01f                /* AT-FIT (c): pinned low: the 10 min mean commanded duty at or under this while the zone reads above the band ... */
+#define AZ_LOW_PIN_SAMPLES 180u              /* ... for 30 min in a row (3 x the 10 min window and over any heater window, 600 s at most; a zone that is only coasting down into the band falls at the slope below) */
 #define AZ_PIN_SLOPE_C_MIN 0.05f             /* ... and the zone's 10 min least-squares slope is at or under this (a lagging zone still rising can get there) */
 #define AZ_HOLD_REFUSE_MAX 30u               /* consecutive hold_now refusals that abort the run */
 #define AZ_DWELL_MIN_SAMPLES 540u            /* 90 min minimum dwell (never shortened, plan) */
@@ -1188,7 +1195,9 @@ typedef enum { AZ_P_RAMP = 0, AZ_P_HOLD, AZ_P_CLIMB, AZ_P_SETTLE, AZ_P_DWELL, AZ
 #define AZ_HANDOVER_MAX_S 5u               /* the claim of every tuned zone must land within this many seconds of the executor stop */
 #endif
 #define AZ_TAN_N 90u                       /* E3p: the first 15 min of readings per zone, kept for the cold-start tangent L (relay skipped) */
-#define AZ_RELAY_N 720u                    /* relay store: 720 x 10 s = 2 h */
+#define AZ_RELAY_N 720u                    /* relay store: the floor, 720 x 10 s = 2 h */
+#define AZ_RELAY_N_MAX 1440u               /* AT-FIT: the store's capacity, 1440 x 10 s = 4 h; the run's limit w->rl_ncap is scaled with the predicted Tu between AZ_RELAY_N and this */
+#define AZ_RL_STORE_MARGIN 2.0             /* AT-FIT: the limit is this x the predicted relay time (the prediction runs short on a loop slower than its dead-time guess: 100 s, or a tangent that tracks a longer L only weakly) */
 #define AZ_RELAY_COLS 9u                   /* mean reading, common delivered duty, 3 zone readings, 3 zone delivered duties, the commanded high fraction of the sample */
 #define AZ_RL_RAW_MAX 60u                  /* the raw on-fraction ring: the longest delivered boxcar, one heater window of up to 600 s in 10 s samples */
 #define AZ_RELAY_CYCLES 4u                 /* settled whole cycles (5 rising edges) before the relay is done */
@@ -1200,7 +1209,7 @@ typedef enum { AZ_P_RAMP = 0, AZ_P_HOLD, AZ_P_CLIMB, AZ_P_SETTLE, AZ_P_DWELL, AZ
 #define AZ_RL_STOP 1u                      /* the executor stop is being (re)tried */
 #define AZ_RL_CLAIM 2u                     /* stopped; claiming the zones, deadline AZ_HANDOVER_MAX_S */
 #define AZ_RL_DRIVE 3u
-#define AZ_RELAY_MAX_S 7200u /* E3s: the longest a relay is predicted to need (the 2 h sample store ends it) */
+#define AZ_RELAY_MAX_S (AZ_RELAY_N_MAX * 10u) /* E3s / AT-FIT: the longest a relay is predicted to need (the 4 h sample store ends it) */
 #define AZ_RELAY_MIN_S 2700u /* E3s: the shortest relay the 20-seed E3q sweep finished (four settled cycles from the hand-over) is 2720 s; with less than this left under the 16 h cap it is not started */
 #if defined(ESP_PLATFORM) && defined(AZ_RELAY_ENABLED)
 #error "AZ_RELAY_ENABLED is a host-test hook and must never be defined in a target build"
@@ -1301,6 +1310,7 @@ typedef struct az_ws {
     bool     fire_pending;                 /* the detector fired: hold_now(t_fire_c) is retried each tick until the executor takes it */
     float    t_fire_c;
     uint16_t settle_n, band_run;
+    uint16_t low_run;                     /* AT-FIT (c): consecutive settle samples with a zone pinned low above the band */
     float    hold_tau_s;                   /* the longest checkpoint hold tau: the dwell stationarity window floor */
     float    dwell_u[AAZ_MAX_ZONES][AZ_DWELL_N];
     uint16_t dwell_n;
@@ -1366,7 +1376,9 @@ typedef struct az_ws {
     float    tan_t[AAZ_MAX_ZONES][AZ_TAN_N];
     ThermoChannelSnapshot rl_snap;
     thermal_guard_input_t rl_gin;
-    float    rl_store[AZ_RELAY_N][AZ_RELAY_COLS]; /* 26 kB, PSRAM with the rest of the workspace */
+    uint16_t rl_ncap;                      /* AT-FIT: the stored-sample limit of this relay (AZ_RELAY_N .. AZ_RELAY_N_MAX, scaled with the predicted Tu at the start); 0 = AZ_RELAY_N */
+    float    rl_lpred;                     /* AT-FIT: the dead time the up-front period prediction used (s) */
+    float    rl_store[AZ_RELAY_N_MAX][AZ_RELAY_COLS]; /* 52 kB, PSRAM with the rest of the workspace (never in .dram0) */
     profile_t prof;
     profile_exec_at_cfg_t cfg;
     profile_exec_at_snapshot_t snap;
@@ -1415,7 +1427,9 @@ void  az_ws_freeze_kw(az_ws_t *w);
  * with that stretch and dwell_n = AZ_BAND_SAMPLES. */
 bool  az_ws_band_step(az_ws_t *w, float t_c);
 /* test_stop: some zone's mean commanded duty over the last 10 min is at or over AZ_PIN_DUTY while it reads out of band. */
-bool  az_ws_pinned_out_of_band(const az_ws_t *w, float t_c, uint8_t *zone_out); /* zone_out (may be NULL): the zone that is pinned */
+bool  az_ws_pinned_out_of_band(const az_ws_t *w, float t_c, uint8_t *zone_out);
+/* AT-FIT (c): some zone's 10 min mean commanded duty is at or under AZ_LOW_PIN_DUTY while it reads above the band of t_c and is not falling by more than AZ_PIN_SLOPE_C_MIN. */
+bool  az_ws_pinned_low_above_band(const az_ws_t *w, float t_c, uint8_t *zone_out); /* zone_out (may be NULL): the zone that is pinned */
 void  az_ws_dwell_add(az_ws_t *w);
 /* One zone's dwell fit (aaz_dwell_balance on that zone alone, stationarity with the checkpoint tau floor, u_inf convergence). */
 void  az_ws_dwell_fit_one(az_ws_t *w, uint8_t slot);
@@ -1450,6 +1464,9 @@ bool az_relay_begin(az_ws_t *w);
 /* E3s: true when a relay started at elapsed_s could not finish under the whole-run cap (pure, for the host tests; need_s from az_relay_need_s). */
 bool az_relay_time_short(uint32_t elapsed_s, uint32_t need_s);
 uint32_t az_relay_need_s(const az_ws_t *w);
+uint16_t az_relay_ncap_for(uint32_t need_s); /* AT-FIT: the relay store limit for a predicted relay time */
+/* AT-FIT (a): the start-time prediction of the relay time from the zones' STORED models (no dwell yet): mean tau of the tuned zones with a model, L = AZ_RL_PRED_L_S + half the longest heater window; AZ_RELAY_MIN_S .. AZ_RELAY_MAX_S, AUTOTUNE_AZ_RELAY_EXPECTED_S when no zone has a model. */
+uint32_t az_relay_need_start_s(uint8_t tuned_mask);
 void az_relay_tick(az_ws_t *w);
 void az_relay_release(az_ws_t *w);
 #ifndef ESP_PLATFORM /* E3r host-test seam only: not in the target build */

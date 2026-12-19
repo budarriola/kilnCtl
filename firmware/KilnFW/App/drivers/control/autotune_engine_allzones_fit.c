@@ -560,6 +560,32 @@ bool az_ws_pinned_out_of_band(const az_ws_t *w, float t_c, uint8_t *zone_out)
     }
     return false;
 }
+/* AT-FIT (c): the mirror of az_ws_pinned_out_of_band for a zone ABOVE the band: its 10 min mean commanded duty is at or under AZ_LOW_PIN_DUTY and its reading is
+ * flat or rising (a zone that is only coasting down into the band falls faster than AZ_PIN_SLOPE_C_MIN C/min and will arrive). NaN slope: cannot tell, not pinned
+ * (the run is not ended on an unreadable window; the 4 h settle limit still bounds it). */
+bool az_ws_pinned_low_above_band(const az_ws_t *w, float t_c, uint8_t *zone_out)
+{
+    _Static_assert(AZ_PIN_SAMPLES == AZ_WIN_N, "the pin test reads the whole 10 min ring (cw_c from index 0, cw_t oldest at cw_pos)");
+    if (w->cw_n < AZ_PIN_SAMPLES) return false;
+    for (uint8_t k = 0; k < w->nz; k++) {
+        float m = 0.0f;
+        for (uint16_t j = 0; j < AZ_PIN_SAMPLES; j++) m += w->cw_c[k][j];
+        m /= (float)AZ_PIN_SAMPLES;
+        if (!(m <= AZ_LOW_PIN_DUTY) || !(az_cw_mean_t(w, k) - t_c > AZ_BAND_C)) continue;
+        double sx = 0.0, sxy = 0.0, sy = 0.0;
+        for (uint16_t j = 0; j < AZ_PIN_SAMPLES; j++) {
+            const double y = (double)w->cw_t[k][(w->cw_pos + j) % AZ_WIN_N];
+            sx += (double)j, sxy += (double)j * y, sy += y;
+        }
+        const double n = (double)AZ_PIN_SAMPLES, den = n * (n * (n - 1.0) * (2.0 * n - 1.0) / 6.0) - sx * sx;
+        const double slope_c_min = (n * sxy - sx * sy) / den * 60.0 / (double)AAZ_GB_SAMPLE_S;
+        if (isfinite(slope_c_min) && slope_c_min >= -(double)AZ_PIN_SLOPE_C_MIN) {
+            if (zone_out) *zone_out = w->zi[k];
+            return true;
+        }
+    }
+    return false;
+}
 void az_ws_dwell_add(az_ws_t *w)
 {
     if (w->dwell_n >= AZ_DWELL_N) return;

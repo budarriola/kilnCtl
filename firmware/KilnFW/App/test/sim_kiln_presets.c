@@ -379,6 +379,8 @@ bool sim_kiln_preset_by_name(const char *name, sim_kiln_cfg_t *out)
     else if (strcmp(name, "big_uneven_power70") == 0) { p.zone_power_frac[0] = 0.7f; }
     else if (strcmp(name, "big_top_loss_x1p5") == 0) { p.top_loss_mult = 1.5f; }
     else if (strcmp(name, "big_dead_time_x2") == 0 || strcmp(name, "big_dead_time_x3") == 0 /* old name */) { p.dead_time_mult[1] = 2.0f; }
+    else if (strcmp(name, "big_slowL_x2") == 0) { for (int z = 0; z < SIM_KILN_MAX_ZONES; z++) p.dead_time_mult[z] = 2.0f; } /* AT-FIT: every zone's sensor delay x2 (240 s): a slow loop, Tu about 1000 s */
+    else if (strcmp(name, "big_slowL_x3") == 0) { for (int z = 0; z < SIM_KILN_MAX_ZONES; z++) p.dead_time_mult[z] = 3.0f; } /* AT-FIT: every zone's sensor delay x3 (360 s, the plant ring's limit): Tu about 1500 s */
     else if (strcmp(name, "big_load_1x") == 0) { p.load_mass_mult = 1.0f; }
     else if (strcmp(name, "big_load_1p5x") == 0) { p.load_mass_mult = 1.5f; }
     else if (strcmp(name, "big_load_3x") == 0) { p.load_mass_mult = 3.0f; }

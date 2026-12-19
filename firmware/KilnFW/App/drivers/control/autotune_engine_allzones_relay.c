@@ -118,35 +118,32 @@ static AZ_NOINLINE double az_rl_predict_tu(double tau, double l)
     return 2.0 * 3.14159265358979 / (0.5 * (lo + hi));
 }
 
-/* True when the relay would end under AZ_RL_PERIOD_MULT (3) heater windows and its fit would be refused: the period predicted from the dwell FOPDT (mean tau of
- * the zones with a k', L = AZ_RL_PRED_L_S + half the window: no dead time is measured) under AZ_RL_PERIOD_MULT x the longest zone window, or a window over
- * AZ_RL_WINDOW_MAX_S (230 s). When the load cap really limits the levels (they stretch the period) only the looser AZ_RL_WINDOW_MAX_CAP_S (400 s) applies and the
- * backstop in az_rl_edge covers the rest. */
-static AZ_NOINLINE bool az_rl_window_too_long(const az_ws_t *w)
+/* AT-FIT: the dead time the up-front period prediction uses: AZ_RL_PRED_L_S (100 s) unless the cold-start tangent of the run measured a clearly longer one.
+ * The tangent runs 3.4-3.8x the true L on the sim plants and the result code scales it by 0.25 (AZ_RES_TANGENT_SCALE); the same scale is used here, and only a
+ * value over 1.5 x the default replaces it, so every kiln whose L is near the sim plants' (110-190 s) predicts exactly as before. */
+#define AZ_RL_PRED_TAN_SCALE 0.25
+#define AZ_RL_PRED_TAN_MIN_FACTOR 1.5
+static AZ_NOINLINE double az_res_tangent_l(az_ws_t *w, uint8_t k);
+static AZ_NOINLINE void az_rl_set_lpred(az_ws_t *w)
 {
-    double tau = 0.0, win = 0.0;
+    w->rl_lpred = (float)AZ_RL_PRED_L_S;
+    double sum = 0.0;
     uint8_t n = 0u;
     for (uint8_t k = 0; k < w->nz; k++) {
-        float window_ms = 0.0f, min_on_ms = 0.0f, min_off_ms = 0.0f;
-        zones_config_get_heater_cfg(w->zi[k], &window_ms, &min_on_ms, &min_off_ms);
-        const double ws = (window_ms > 0.0f ? (double)window_ms : (double)HEATER_WINDOW_MS) / 1000.0;
-        if (ws > win) win = ws;
-        const double kp = az_res_kprime(w, k);
-        if (kp > 0.0 && isfinite(w->dw_k[k]) && w->dw_k[k] > 0.0) {
-            tau += w->dw_k[k] / kp;
+        const double l = az_res_tangent_l(w, k);
+        if (l > 0.0 && isfinite(l)) {
+            sum += l;
             n++;
         }
     }
-    if (w->rl_cap_lim) return win > (double)AZ_RL_WINDOW_MAX_CAP_S;
-    if (win > (double)AZ_RL_WINDOW_MAX_S) return true;
-    if (n == 0u) return false;
-    /* L = the assumed dead time plus the window's own delay (half a heater window) */
-    return az_rl_predict_tu(tau / (double)n, (double)AZ_RL_PRED_L_S + 0.5 * win) < AZ_RL_PERIOD_MULT * win;
+    if (n == 0u) return;
+    const double m = AZ_RL_PRED_TAN_SCALE * sum / (double)n;
+    if (m > AZ_RL_PRED_TAN_MIN_FACTOR * (double)AZ_RL_PRED_L_S) w->rl_lpred = (float)m;
 }
 
-/* E3s: the time a relay needs: the predicted ultimate period (mean tau of the zones with a k', L as in az_rl_window_too_long) x (AZ_RELAY_CYCLES + 2: the
- * approach and one warm-up cycle) + the hand-over, never under AZ_RELAY_MIN_S (the shortest relay the 20-seed sweep finished). */
-uint32_t az_relay_need_s(const az_ws_t *w)
+/* AT-FIT: the mean tau of the zones with a k', the longest zone heater window and the predicted ultimate period (L = rl_lpred + half the window: no dead time is
+ * measured up front). False when no zone has a usable k' (win is still set). */
+static AZ_NOINLINE bool az_rl_pred_tu(const az_ws_t *w, double *win_out, double *tu_out)
 {
     double tau = 0.0, win = 0.0;
     uint8_t n = 0u;
@@ -161,15 +158,83 @@ uint32_t az_relay_need_s(const az_ws_t *w)
             n++;
         }
     }
+    *win_out = win;
+    if (n == 0u) return false;
+    const double l = w->rl_lpred > 0.0f ? (double)w->rl_lpred : (double)AZ_RL_PRED_L_S;
+    *tu_out = az_rl_predict_tu(tau / (double)n, l + 0.5 * win);
+    return true;
+}
+
+/* True when the relay would end under AZ_RL_PERIOD_MULT (3) heater windows and its fit would be refused: the predicted period (az_rl_pred_tu) under
+ * AZ_RL_PERIOD_MULT x the longest zone window, or a window over the window cap. The cap is AZ_RL_WINDOW_MAX_S (230 s) or, when the predicted period is long
+ * (a slow kiln), AZ_RL_WINDOW_TU_DIV (4) windows per predicted period: max(230 s, Tu / 4), so a 600 s window is not refused on a loop whose period is 2400 s or more.
+ * When the load cap really limits the levels (they stretch the period) the looser AZ_RL_WINDOW_MAX_CAP_S (400 s, same scaling) applies and the backstop in
+ * az_rl_edge covers the rest. */
+#define AZ_RL_WINDOW_TU_DIV 4.0
+static AZ_NOINLINE bool az_rl_window_too_long(const az_ws_t *w)
+{
+    double win = 0.0, tu = 0.0;
+    const bool have = az_rl_pred_tu(w, &win, &tu);
+    const double scaled = (have && isfinite(tu)) ? tu / AZ_RL_WINDOW_TU_DIV : 0.0;
+    double lim = w->rl_cap_lim ? (double)AZ_RL_WINDOW_MAX_CAP_S : (double)AZ_RL_WINDOW_MAX_S;
+    if (scaled > lim) lim = scaled;
+    if (win > lim) return true;
+    if (w->rl_cap_lim || !have) return false;
+    return tu < AZ_RL_PERIOD_MULT * win;
+}
+
+/* E3s: the time a relay needs: the predicted ultimate period x (AZ_RELAY_CYCLES + 2: the approach and one warm-up cycle) + the hand-over, never under
+ * AZ_RELAY_MIN_S (the shortest relay the 20-seed sweep finished), never over AZ_RELAY_MAX_S (the 4 h sample store ends it). */
+uint32_t az_relay_need_s(const az_ws_t *w)
+{
+    double win = 0.0, tu = 0.0;
     double need = (double)AZ_RELAY_MIN_S;
-    if (n > 0u) {
-        const double tu = az_rl_predict_tu(tau / (double)n, (double)AZ_RL_PRED_L_S + 0.5 * win);
+    if (az_rl_pred_tu(w, &win, &tu)) {
         const double p = tu * (double)(AZ_RELAY_CYCLES + 2u) + (double)AZ_HANDOVER_MAX_S;
         if (isfinite(p) && p > need) need = p;
-        if (need > (double)AZ_RELAY_MAX_S) need = (double)AZ_RELAY_MAX_S; /* the relay ends at its 2 h sample store whatever the period */
+        if (need > (double)AZ_RELAY_MAX_S) need = (double)AZ_RELAY_MAX_S;
     }
     return need > (double)AUTOTUNE_AZ_RUN_CAP_S ? (uint32_t)AUTOTUNE_AZ_RUN_CAP_S : (uint32_t)need;
 }
+
+/* AT-FIT (a): the relay time predicted at the START of a run, before any dwell exists: the same prediction as az_relay_need_s, but from the tuned zones' STORED models
+ * (tau = model_tau_s of every zone with a model). L is the 100 s default (no cold tangent exists yet), so on a kiln whose true L is far longer the prediction runs short
+ * (it is a warning, never a refusal). With no stored model on any tuned zone it is the flat AUTOTUNE_AZ_RELAY_EXPECTED_S the estimate already carries. */
+uint32_t az_relay_need_start_s(uint8_t tuned_mask)
+{
+    double tau = 0.0, win = 0.0;
+    uint8_t n = 0u;
+    for (uint8_t z = 0; z < MAX31856_CHANNEL_COUNT && z < AAZ_MAX_ZONES; z++) {
+        if (!(tuned_mask & (1u << z))) continue;
+        float window_ms = 0.0f, min_on_ms = 0.0f, min_off_ms = 0.0f;
+        zones_config_get_heater_cfg(z, &window_ms, &min_on_ms, &min_off_ms);
+        const double ws = (window_ms > 0.0f ? (double)window_ms : (double)HEATER_WINDOW_MS) / 1000.0;
+        if (ws > win) win = ws;
+        float k = 0.0f, t = 0.0f, d = 0.0f;
+        if (zones_config_get_model(z, &k, &t, &d) && k > 0.0f && t > 0.0f && isfinite(t)) {
+            tau += (double)t;
+            n++;
+        }
+    }
+    if (n == 0u) return (uint32_t)AUTOTUNE_AZ_RELAY_EXPECTED_S;
+    const double tu = az_rl_predict_tu(tau / (double)n, (double)AZ_RL_PRED_L_S + 0.5 * win);
+    double need = tu * (double)(AZ_RELAY_CYCLES + 2u) + (double)AZ_HANDOVER_MAX_S;
+    if (!isfinite(need) || need < (double)AZ_RELAY_MIN_S) need = (double)AZ_RELAY_MIN_S;
+    if (need > (double)AZ_RELAY_MAX_S) need = (double)AZ_RELAY_MAX_S;
+    return (uint32_t)need;
+}
+
+/* AT-FIT: the stored-sample limit of the relay: AZ_RL_STORE_MARGIN x the predicted time, between the 2 h floor (AZ_RELAY_N, unchanged for every kiln whose
+ * relay needs under 96 min) and the 4 h store. */
+uint16_t az_relay_ncap_for(uint32_t need_s)
+{
+    double n = ceil(AZ_RL_STORE_MARGIN * (double)need_s / (double)AAZ_GB_SAMPLE_S);
+    if (n < (double)AZ_RELAY_N) n = (double)AZ_RELAY_N;
+    if (n > (double)AZ_RELAY_N_MAX) n = (double)AZ_RELAY_N_MAX;
+    return (uint16_t)n;
+}
+
+static inline uint16_t az_rl_ncap(const az_ws_t *w) { return w->rl_ncap != 0u ? w->rl_ncap : (uint16_t)AZ_RELAY_N; }
 
 bool az_relay_time_short(uint32_t elapsed_s, uint32_t need_s)
 {
@@ -186,6 +251,7 @@ bool az_relay_begin(az_ws_t *w)
     if (AZ_RELAY_MARGIN_SPAN_FRAC * span < margin) margin = AZ_RELAY_MARGIN_SPAN_FRAC * span; /* small spans: 0.25 of the span */
     if (!(w->kiln_max_c > 0.0f) || !(w->t_test_c <= w->kiln_max_c - margin)) return false;
     if (!az_rl_size(w) || !az_rl_noise(w)) return false;
+    az_rl_set_lpred(w);
     if (az_rl_window_too_long(w)) { /* the period would be under two windows: no relay, no two hours of heating for nothing */
         w->flags |= AUTOTUNE_AZ_FLAG_RELAY_WINDOW;
         return false;
@@ -194,6 +260,7 @@ bool az_relay_begin(az_ws_t *w)
         w->flags |= AUTOTUNE_AZ_FLAG_RELAY_TIME;
         return false;
     }
+    w->rl_ncap = az_relay_ncap_for(az_relay_need_s(w));
     w->flags &= ~AUTOTUNE_AZ_FLAG_RELAY_SKIPPED;
     w->rl_margin_c = margin;
     w->rl_a = 0.0f;
@@ -857,7 +924,7 @@ static AZ_NOINLINE void az_rl_sample(az_ws_t *w)
     const float hi_frac = (float)w->rl_hi_n * inv;
     w->rl_hi_n = 0u;
     w->rl_acc_n = 0u;
-    if (w->rl_n < AZ_RELAY_N) {
+    if (w->rl_n < az_rl_ncap(w)) {
         float *row = w->rl_store[w->rl_n];
         row[0] = mean_t / (float)w->nz;
         row[1] = uc / (float)w->nz;
@@ -930,7 +997,7 @@ static AZ_NOINLINE void az_rl_status(az_ws_t *w)
     mean_c /= (float)w->nz;
     mean_u /= (float)w->nz;
     const uint32_t el = at_ticks_to_s(xTaskGetTickCount() - w->start_tick);
-    const float left = (float)(AZ_RELAY_N * AAZ_GB_SAMPLE_S) - (float)w->rl_s;
+    const float left = (float)(az_rl_ncap(w) * AAZ_GB_SAMPLE_S) - (float)w->rl_s;
     xSemaphoreTake(s_at.lock, portMAX_DELAY);
     s_at.az_phase = AUTOTUNE_AZ_RELAY;
     s_at.est_remaining_s = left > 0.0f ? left : 0.0f;
@@ -972,9 +1039,9 @@ static AZ_NOINLINE void az_rl_drive(az_ws_t *w)
     if (w->rl_acc_n >= (uint8_t)AZ_SAMPLE_TICKS) {
         az_rl_sample(w);
         if (az_rl_done_check(w)) return;
-        if (w->rl_n >= AZ_RELAY_N) {
+        if (w->rl_n >= az_rl_ncap(w)) {
             w->flags |= AUTOTUNE_AZ_FLAG_RELAY_SHORT;
-            snprintf(w->msg, sizeof(w->msg), "the relay did not settle in 2 h (store full): Quick result");
+            snprintf(w->msg, sizeof(w->msg), "the relay did not settle in %u h (store full): Quick result", (unsigned)(az_rl_ncap(w) * AAZ_GB_SAMPLE_S / 3600u));
             az_rl_end_run(w, true);
             return;
         }

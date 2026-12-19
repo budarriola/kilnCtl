@@ -121,6 +121,22 @@ float autotune_az_estimate_s(float start_c, float t_test_c, float max_ramp_c_per
     return t + AUTOTUNE_AZ_DWELL_EXPECTED_S + AUTOTUNE_AZ_RELAY_EXPECTED_S;
 }
 
+float autotune_az_predicted_total_s(float est_s, uint32_t relay_need_s)
+{
+    const float base = est_s - AUTOTUNE_AZ_RELAY_EXPECTED_S;
+    return (base > 0.0f ? base : 0.0f) + (float)relay_need_s;
+}
+
+bool autotune_az_start_warning(float total_s, char *out, size_t cap)
+{
+    if (!out || cap == 0u) return false;
+    out[0] = '\0';
+    if (!(total_s >= AUTOTUNE_AZ_WARN_FRAC * AUTOTUNE_AZ_RUN_CAP_S)) return false;
+    snprintf(out, cap, "predicted run time %.1f h is %.0f%% or more of the %.0f h limit: a slow kiln may run out of time, and the relay or the result may then be flagged",
+             (double)(total_s / 3600.0f), (double)(AUTOTUNE_AZ_WARN_FRAC * 100.0f), (double)(AUTOTUNE_AZ_RUN_CAP_S / 3600.0f));
+    return true;
+}
+
 /* ---- refusal helpers (each its own frame) -------------------------------------------------------------------- */
 
 static AZ_NOINLINE void az_refuse_no_zone(const autotune_az_set_t *set, char *err_msg, size_t err_cap)
@@ -889,6 +905,7 @@ static AZ_NOINLINE void az_enter_settle(az_ws_t *w, float t_c, bool fired)
     w->ph = AZ_P_SETTLE;
     w->settle_n = 0u;
     w->band_run = 0u;
+    w->low_run = 0u;
     w->flags |= fired ? AUTOTUNE_AZ_FLAG_HR_FIRED : AUTOTUNE_AZ_FLAG_CLIMB_DONE;
     az_ws_freeze_kw(w); /* k' at dwell entry is read on the last window of the ramp */
 }
@@ -909,6 +926,16 @@ static AZ_NOINLINE bool az_settle_sample(az_ws_t *w)
         snprintf(w->msg, sizeof(w->msg), "zone %u: element weak or dead, or at its reachable maximum, out of band at T_test, no dwell", (unsigned)pz + 1u);
         az_finish(w, true, w->msg);
         return false;
+    }
+    if (az_ws_pinned_low_above_band(w, w->t_test_c, &pz)) { /* AT-FIT (c): a zone above the band with its heater off, flat or rising: its neighbours hold it there */
+        if (++w->low_run >= AZ_LOW_PIN_SAMPLES) {
+            w->flags |= AUTOTUNE_AZ_FLAG_PINNED_LOW;
+            snprintf(w->msg, sizeof(w->msg), "zone %u stayed above the band at T_test with its heater off for 30 min (heated by its neighbours): it cannot be identified, no dwell", (unsigned)pz + 1u);
+            az_finish(w, true, w->msg);
+            return false;
+        }
+    } else {
+        w->low_run = 0u;
     }
     if (w->settle_n >= AZ_SETTLE_MAX_SAMPLES) {
         w->flags |= AUTOTUNE_AZ_FLAG_DWELL_NONE;
@@ -1232,5 +1259,8 @@ bool autotune_engine_run_all(float t_test_c, char *err_msg, size_t err_cap)
     if (!az_check_feasibility(set.tuned_mask, start_c, t_test_c, max_ramp, err_msg, err_cap)) return false;
     if (!az_check_rate(start_c, t_test_c, max_ramp, err_msg, err_cap)) return false;
 
-    return az_launch(set.tuned_mask, start_c, amb_c, t_test_c, max_ramp, kiln_max, zones_gen, err_msg, err_cap);
+    const float total_s = autotune_az_predicted_total_s(est_s, az_relay_need_start_s(set.tuned_mask));
+    if (!az_launch(set.tuned_mask, start_c, amb_c, t_test_c, max_ramp, kiln_max, zones_gen, err_msg, err_cap)) return false;
+    if (err_msg && err_cap > 0u) (void)autotune_az_start_warning(total_s, err_msg, err_cap); /* AT-FIT (a): a started run's text slot carries the warning (empty when none) */
+    return true;
 }

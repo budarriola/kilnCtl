@@ -3860,7 +3860,7 @@ function atRelayModelSentence(s) {
 /* E7: autotune all zones. The AZ_PURE block is DOM-free so test_autotune_all_zones_ui.js can run it. */
 // AZ_PURE_BEGIN
 /* Flag names are the server's own lowercase strings (dashboard_autotune_http.c k_az_flag_names; the test checks this list against it). */
-var AZ_FLAGGED = ['reach_stop', 'test_stop', 'dwell_none', 'cp_stop', 'hold_refused', 'relay_skipped', 'relay_blocked', 'relay_short', 'relay_limit', 'relay_window', 'relay_time', 't_test_budget'];
+var AZ_FLAGGED = ['reach_stop', 'test_stop', 'dwell_none', 'cp_stop', 'hold_refused', 'relay_skipped', 'relay_blocked', 'relay_short', 'relay_limit', 'relay_window', 'relay_time', 't_test_budget', 'pinned_low'];
 var AZ_FLAG_TEXT = {
   reach_stop: 'a zone stopped short of the test temperature (reach stop), so its result is partial',
   test_stop: 'a zone pinned at full power could not reach the test temperature (test stop), so there is no dwell',
@@ -3873,6 +3873,7 @@ var AZ_FLAG_TEXT = {
   relay_limit: 'a zone ran over the relay limit (relay limit), so the result is the dwell measurement only',
   relay_window: 'the heater windows are too long for a relay test (relay window), so the relay was not run or was ended early and the result is the dwell measurement only',
   relay_time: 'too little of the 16 hour limit was left for a relay (relay time), so the relay was not run and the result is the dwell measurement only',
+  pinned_low: 'a zone stayed above the test band with its heater off for 30 minutes (pinned low: the other zones keep it hot), so it cannot be identified; the run ended there with no dwell and the result is not accepted',
   t_test_budget: 'the test temperature was lowered to the slowest zone\'s reading because the climb was too slow for the 16 hour limit (test temperature budget); a dwell was measured there if time allowed, otherwise the run ended without one, and the result is not accepted'
 };
 var AZ_NOTE_TEXT = {
@@ -3922,12 +3923,14 @@ function azNoteLine(p) {
   if (!n.length) return '';
   return 'Notes: ' + n.map(function (x) { return AZ_NOTE_TEXT[x] || x; }).join(', ') + '.';
 }
+var azStartWarn = ''; /* AT-FIT: the start response's warning (a predicted run time near the 16 hour limit), shown with the status until the next start */
 function azStatusLine(p) {
   var t = 'All zones: ' + (p.phaseName || ('phase ' + (p.phase === null ? '?' : p.phase))) + ' (' + p.state + ')';
   if (p.tTestC !== null) t += ', test ' + azTempText(p.tTestC, p.unit);
   if (p.estRemainingS !== null && p.estRemainingS > 0) t += ', about ' + Math.round(p.estRemainingS / 60) + ' min left';
   t += '.';
   if (p.state === 'aborted' && p.abortReason) t += ' Aborted: ' + p.abortReason; /* shown through textContent (never innerHTML) */
+  if (azStartWarn && p.state !== 'done' && p.state !== 'aborted') t += ' Warning: ' + azStartWarn;
   if (p.restored) t += ' This result is from before the restart' + (p.savedAtS > 0 ? ' (finished ' + new Date(p.savedAtS * 1000).toLocaleString() + ')' : '') + '.';
   return t;
 }
@@ -3941,6 +3944,11 @@ function azStartBody(inputText, unit) {
   var c = unit === 'f' ? (n - 32) * 5 / 9 : n;
   if (!(c > 0) || c > 1400 || !(Number(c.toFixed(1)) > 0)) return null;
   return body + '&t_test_c=' + c.toFixed(1);
+}
+/* The start response's optional warning text (a long predicted run), or ''. */
+function azStartWarning(text) {
+  var j = null; try { j = JSON.parse(text); } catch (e) { j = null; }
+  return j && typeof j.warning === 'string' ? j.warning : '';
 }
 function azErrorText(status, text, what) {
   var j = null; try { j = JSON.parse(text); } catch (e) { j = null; }
@@ -4085,7 +4093,7 @@ document.getElementById('azStartBtn').addEventListener('click', function () {
   var st = document.getElementById('azStatus');
   if (body === null) { st.textContent = 'Test temperature must be a number above ' + azTempText(0, unit) + ' and at most ' + azTempText(1400, unit) + '.'; return; }
   fetch('/api/autotune/start', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: body })
-    .then(function (r) { return r.text().then(function (t) { if (r.ok) { pollAutotune(); return; } st.textContent = azErrorText(r.status, t, 'Start'); }); })
+    .then(function (r) { return r.text().then(function (t) { if (r.ok) { azStartWarn = azStartWarning(t); pollAutotune(); return; } azStartWarn = ''; st.textContent = azErrorText(r.status, t, 'Start'); }); })
     .catch(function (err) { if (window.kcIsAuthCancelled && window.kcIsAuthCancelled(err)) return; st.textContent = 'Start failed: could not reach the board.'; });
 });
 document.getElementById('azAbortBtn').addEventListener('click', function () {

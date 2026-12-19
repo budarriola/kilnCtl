@@ -85,7 +85,7 @@ bool sim_kiln_size_point(int idx, const char **name, sim_kiln_size_params_t *p);
 /* Named presets (zero-initialises *out first). Names: "big_uncoupled" (control, rad 30%), "big_rad30", "big_rad60",
  * "big_coupling_weak", "big_coupling_medium", "big_coupling_strong", "big_coupling_vstrong",
  * "big_underpowered_top", "big_uneven_power70", "big_top_loss_x1p5",
- * "big_dead_time_x2" (zone delays 120/240/120 s; "big_dead_time_x3" kept as an alias), "big_load_1x", "big_load_1p5x", "big_load_3x",
+ * "big_slowL_x2" / "big_slowL_x3" (every zone delay x2 / x3: 240 / 360 s, slow loops for the AT-FIT relay-store sweep), "big_dead_time_x2" (zone delays 120/240/120 s; "big_dead_time_x3" kept as an alias), "big_load_1x", "big_load_1p5x", "big_load_3x",
  * "bench_source" (small-kiln sanity case only, logged data). Returns false for
  * an unknown name. */
 bool sim_kiln_preset_by_name(const char *name, sim_kiln_cfg_t *out);

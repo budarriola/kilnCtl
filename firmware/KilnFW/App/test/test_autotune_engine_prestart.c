@@ -8178,6 +8178,7 @@ static void test_e3o_excluded_case8(void);
 static void test_e3o_loadcap_case15(void);
 static void test_e3o_relay_skip_rules(void);
 static void test_e3o_relay_growth_and_budget(void);
+static void test_atfit(void);
 static void test_e3o_review_cases(void);
 static void test_e3p_refusals_and_bounds(void);
 static void test_e3p_result(void);
@@ -8369,6 +8370,7 @@ void run_test_autotune_engine_prestart(void)
     test_e3o_loadcap_case15();
     test_e3o_relay_skip_rules();
     test_e3o_relay_growth_and_budget();
+    test_atfit();
     test_e3o_review_cases();
     test_e3p_refusals_and_bounds();
     test_e3p_result();
@@ -10955,6 +10957,166 @@ static void test_e3o_relay_growth_and_budget(void)
 }
 
 
+/* AT-FIT: (a) the start warning, (b) the relay store and window caps scale with the predicted Tu, (c) the pinned-low early exit. */
+static void test_atfit(void)
+{
+    TEST_SECTION("AT-FIT: start warning near the 16 h cap; relay store and window caps scaled with Tu; pinned-low early exit");
+    /* (a) the warning: at or over 85 % of the cap, never below, no quote or backslash (it goes into JSON as is) */
+    {
+        char out[192];
+        const float edge = AUTOTUNE_AZ_WARN_FRAC * AUTOTUNE_AZ_RUN_CAP_S;
+        TEST_CHECK(!autotune_az_start_warning(edge - 1.0f, out, sizeof(out)) && out[0] == '\0', "AT-FIT a: one second under 85 % of the 16 h cap: no warning, empty text");
+        TEST_CHECK(autotune_az_start_warning(edge, out, sizeof(out)) && strstr(out, "predicted run time") != NULL && strstr(out, "16 h") != NULL && strchr(out, '"') == NULL && strchr(out, '\\') == NULL,
+                   "AT-FIT a: at 85 % of the cap the warning names the predicted time and the limit, JSON-safe");
+        TEST_CHECK(autotune_az_start_warning(AUTOTUNE_AZ_RUN_CAP_S * 1.2f, out, sizeof(out)), "AT-FIT a: over the cap still warns (the refusal is the estimate's own)");
+        TEST_CHECK(!autotune_az_start_warning(edge + 1.0f, NULL, 0u) , "AT-FIT a: no buffer, no warning written");
+        /* the total replaces the estimate's flat 1 h relay allowance with the predicted relay time */
+        const float est = 10.0f * 3600.0f + AUTOTUNE_AZ_RELAY_EXPECTED_S;
+        TEST_CHECK(fabsf(autotune_az_predicted_total_s(est, 7200u) - 12.0f * 3600.0f) < 1.0f, "AT-FIT a: total = estimate - flat relay allowance + predicted relay time");
+        /* the start-time prediction from the stored models: a slower stored tau gives a longer relay, between the floor and the 4 h store; no model = the flat allowance */
+        const float tau0 = s_stub_model_tau_s, k0 = s_stub_prior_model_k_dc, win0 = s_stub_heater_window_ms;
+        s_stub_prior_model_k_dc = 1.0f;
+        s_stub_heater_window_ms = 0.0f;
+        s_stub_model_tau_s = 500.0f;
+        const uint32_t n_fast = az_relay_need_start_s(0x07u);
+        s_stub_heater_window_ms = 300000.0f; /* 300 s against the 60 s default: half the window is part of the dead time */
+        const uint32_t n_win = az_relay_need_start_s(0x07u);
+        s_stub_heater_window_ms = 0.0f;
+        s_stub_model_tau_s = 40000.0f;
+        const uint32_t n_slow = az_relay_need_start_s(0x07u);
+        const uint32_t n_none = (s_stub_prior_model_k_dc = 0.0f, az_relay_need_start_s(0x07u));
+        s_stub_model_tau_s = tau0;
+        s_stub_prior_model_k_dc = k0;
+        s_stub_heater_window_ms = win0;
+        TEST_CHECK(n_none == (uint32_t)AUTOTUNE_AZ_RELAY_EXPECTED_S && n_win > n_fast, "AT-FIT a: no stored model: the flat allowance; a longer heater window (more dead time) lengthens the prediction");
+        TEST_CHECK(n_fast >= AZ_RELAY_MIN_S && n_slow > n_fast && n_slow <= AZ_RELAY_MAX_S, "AT-FIT a: the start-time relay prediction follows the stored tau, inside [AZ_RELAY_MIN_S, AZ_RELAY_MAX_S]");
+        TEST_CHECK(az_relay_need_start_s(0u) == (uint32_t)AUTOTUNE_AZ_RELAY_EXPECTED_S, "AT-FIT a: no tuned zone with a model: the flat allowance");
+    }
+    /* (b) the store limit follows the predicted relay time: 2 h up to 60 min of need, then 2 x need, never over 4 h */
+    {
+        TEST_CHECK(az_relay_ncap_for(AZ_RELAY_MIN_S) == AZ_RELAY_N && az_relay_ncap_for(3600u) == AZ_RELAY_N, "AT-FIT b: a relay needing up to 1 h keeps the 2 h store (nothing changes for today's kilns)");
+        TEST_CHECK(az_relay_ncap_for(3601u) > AZ_RELAY_N && az_relay_ncap_for(5400u) == 1080u, "AT-FIT b: over 1 h the limit is 2 x the predicted time (5400 s -> 1080 samples)");
+        TEST_CHECK(az_relay_ncap_for(7200u) == AZ_RELAY_N_MAX && az_relay_ncap_for(AZ_RELAY_MAX_S) == AZ_RELAY_N_MAX && az_relay_ncap_for(100000u) == AZ_RELAY_N_MAX, "AT-FIT b: capped at the 4 h store");
+        TEST_CHECK(AZ_RELAY_MAX_S == 14400u && sizeof(((az_ws_t *)0)->rl_store) == (size_t)AZ_RELAY_N_MAX * AZ_RELAY_COLS * sizeof(float), "AT-FIT b: the store holds 1440 rows (52 kB, the workspace is PSRAM)");
+    }
+    /* (b) the relay ends at its own limit, not at 720: a store limit of 1440 runs on past 720 samples and ends flagged short at 1440 with the 4 h text */
+    {
+        const float u3[3] = {0.55f, 0.55f, 0.55f};
+        TEST_CHECK(o_to_relay(u3), "AT-FIT b: to the relay");
+        az_ws_t *w = s_at.az_ws;
+        TEST_CHECK(w->rl_ncap >= AZ_RELAY_N && w->rl_ncap <= AZ_RELAY_N_MAX, "AT-FIT b: the relay start set its store limit inside [AZ_RELAY_N, AZ_RELAY_N_MAX]");
+        o_tick(); /* the hand-over completes (as the 2 h store test does) */
+        w->rl_ncap = (uint16_t)AZ_RELAY_N_MAX;
+        w->rl_n = AZ_RELAY_N - 1u; /* the existing 2 h test ends the relay within 40 ticks from here */
+        w->rl_acc_n = (uint8_t)(AZ_SAMPLE_TICKS - 1u);
+        s_o_k[0] = s_o_k[1] = s_o_k[2] = 0.0f; /* flat plant: no cycles */
+        for (int i = 0; i < 40 && k_running(); i++) o_tick();
+        TEST_CHECK(k_running() && (s_at.az_flags & AUTOTUNE_AZ_FLAG_RELAY_SHORT) == 0u && w->rl_n >= AZ_RELAY_N, "AT-FIT b: past 720 samples with a 1440 limit the relay is still running");
+        w->rl_n = AZ_RELAY_N_MAX - 1u;
+        w->rl_acc_n = (uint8_t)(AZ_SAMPLE_TICKS - 1u);
+        for (int i = 0; i < 40 && k_running(); i++) o_tick();
+        TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_DONE && (s_at.az_flags & AUTOTUNE_AZ_FLAG_RELAY_SHORT) != 0 && strstr(s_at.abort_reason, "4 h") != NULL,
+                   "AT-FIT b: a full 4 h store without four settled cycles: DONE flagged RELAY_SHORT, the text names 4 h");
+        az_reset();
+        g_test_stub_tick = 0;
+        reset_at_exec_stub();
+        o_reset_stubs();
+    }
+    /* (b) the window cap and the time need follow the predicted Tu: a 300 s window is refused on a fast loop (Tu 1000 s), allowed on a slow one (Tu over 4 x 300 s) */
+    {
+        const float u3[3] = {0.55f, 0.55f, 0.55f};
+        TEST_CHECK(o_to_relay(u3), "AT-FIT b: to the relay (window caps)");
+        az_ws_t *w = s_at.az_ws;
+        s_stub_heater_window_ms = 300000.0f;
+        double dk[3];
+        for (int z = 0; z < 3; z++) { dk[z] = w->dw_k[z]; w->kp_use[z] = 0.1; }
+        w->rl_cap_lim = false;
+        w->rl_lpred = 0.0f; /* the 100 s default */
+        for (int z = 0; z < 3; z++) w->dw_k[z] = 2000.0; /* tau 20000 s */
+        const uint32_t need_fast = az_relay_need_s(w);
+        TEST_CHECK(az_rl_window_too_long(w), "AT-FIT b: a 300 s window with the default 100 s dead time (Tu about 1000 s, Tu / 4 = 250 s) is refused");
+        w->rl_lpred = 400.0f; /* a slow kiln: the cold tangent measured a long dead time (L = 400 + 150 s, Tu about 2150 s, Tu / 4 = 540 s over the window) */
+        const uint32_t need_slow = az_relay_need_s(w);
+        TEST_CHECK(!az_rl_window_too_long(w), "AT-FIT b: the same window on a slow loop is not refused up front (the cap follows Tu / 4)");
+        TEST_CHECK(need_slow > need_fast && need_slow > 7200u && need_slow <= AZ_RELAY_MAX_S, "AT-FIT b: the predicted relay time on a slow loop passes the old 2 h cap (a longer dead time lengthens it), bounded by the 4 h store");
+        w->rl_cap_lim = true;
+        w->rl_lpred = 0.0f;
+        TEST_CHECK(az_rl_window_too_long(w) == false, "AT-FIT b: under a binding load cap the 400 s limit still applies (300 s allowed)");
+        w->rl_cap_lim = false;
+        { /* the dead time of the prediction: the default 100 s, or the cold tangent x 0.25 when that is over 1.5 x the default */
+            const double tan0 = s_e3u_tan_ovr;
+            s_e3u_tan_ovr = 800.0;
+            az_rl_set_lpred(w);
+            TEST_CHECK(fabsf(w->rl_lpred - 200.0f) < 0.01f, "AT-FIT b: a cold tangent L of 800 s predicts with 0.25 x 800 = 200 s");
+            s_e3u_tan_ovr = 500.0;
+            az_rl_set_lpred(w);
+            TEST_CHECK(fabsf(w->rl_lpred - 100.0f) < 0.01f, "AT-FIT b: a tangent giving 125 s (under 1.5 x the 100 s default) keeps the default: every sim-like kiln predicts as before");
+            s_e3u_tan_ovr = 0.0;
+            az_rl_set_lpred(w);
+            TEST_CHECK(fabsf(w->rl_lpred - 100.0f) < 0.01f, "AT-FIT b: no tangent: the default");
+            s_e3u_tan_ovr = tan0;
+        }
+        for (int z = 0; z < 3; z++) w->dw_k[z] = dk[z];
+        az_reset();
+        g_test_stub_tick = 0;
+        reset_at_exec_stub();
+        o_reset_stubs();
+    }
+    /* (c) pinned low above the band: unit, then through the settle */
+    {
+        az_ws_t *w = m_ws_new(AZ_P_SETTLE);
+        uint8_t zone = 99u;
+        m_fill(w, 1112.0f, 0.0f, 0.0f, 0.0f, -1, 0.0f); /* flat 7 C above the 1105 test temperature, heater off */
+        TEST_CHECK(az_ws_pinned_low_above_band(w, 1105.0f, &zone) && zone == 0u, "AT-FIT c: 10 min at duty 0, flat, above the band: pinned low (zone named)");
+        w->cw_n = AZ_WIN_N - 1u;
+        TEST_CHECK(!az_ws_pinned_low_above_band(w, 1105.0f, NULL), "AT-FIT c: fewer than 10 min of samples: nothing is judged");
+        w->cw_n = AZ_WIN_N;
+        m_fill(w, 1112.0f, 0.0f, 0.02f, 0.02f, -1, 0.02f);
+        TEST_CHECK(!az_ws_pinned_low_above_band(w, 1105.0f, NULL), "AT-FIT c: a mean duty of 0.02 (over 0.01) is not pinned");
+        m_fill(w, 1112.0f, 0.0f, 0.0f, 0.0f, -1, 0.0f);
+        TEST_CHECK(az_ws_pinned_low_above_band(w, 1105.0f, NULL), "AT-FIT c: restored: pinned again (duty 0)");
+        m_fill(w, 1106.0f, 0.0f, 0.0f, 0.0f, -1, 0.0f);
+        TEST_CHECK(!az_ws_pinned_low_above_band(w, 1105.0f, NULL), "AT-FIT c: inside the 1.5 C band (1106 C against 1105 C): not above it");
+        m_fill(w, 1118.0f, -0.5f, 0.0f, 0.0f, -1, 0.0f); /* falling 0.5 C/min over the window: it is coasting into the band */
+        TEST_CHECK(!az_ws_pinned_low_above_band(w, 1105.0f, NULL), "AT-FIT c: falling at 0.5 C/min (coasting into the band): not pinned");
+        m_fill(w, 1112.0f, 0.03f, 0.0f, 0.0f, -1, 0.0f); /* rising slowly */
+        TEST_CHECK(az_ws_pinned_low_above_band(w, 1105.0f, NULL), "AT-FIT c: rising slowly above the band at duty 0: pinned");
+        free(w);
+    }
+    {
+        char err[200] = {0};
+        l_climb_run(err, sizeof(err));
+        k_feed(2, true, 1105.0f, 0.55f, 0.55f);
+        TEST_CHECK(s_at.az_ws && s_at.az_ws->ph == AZ_P_SETTLE, "AT-FIT c: settle");
+        const float t[3] = {1105.0f, 1105.0f, 1112.0f}, c[3] = {0.55f, 0.55f, 0.0f}, d[3] = {0.55f, 0.55f, 0.0f};
+        for (int i = 0; i < (int)(AZ_PIN_SAMPLES + AZ_LOW_PIN_SAMPLES) - 20 && k_running(); i++) k_feed3(2, true, t, c, d);
+        TEST_CHECK(k_running() && (s_at.az_flags & AUTOTUNE_AZ_FLAG_PINNED_LOW) == 0u, "AT-FIT c: 10 min plus under 30 min pinned low: the settle waits");
+        for (int i = 0; i < 40 && k_running(); i++) k_feed3(2, true, t, c, d);
+        TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_DONE && (s_at.az_flags & AUTOTUNE_AZ_FLAG_PINNED_LOW) != 0 && (s_at.az_flags & AUTOTUNE_AZ_FLAG_TEST_STOP) == 0 && (s_at.az_flags & AUTOTUNE_AZ_FLAG_DWELL_DONE) == 0 &&
+                       s_at.az_dwell_s == 0u && s_stub_at_stop_calls >= 1 && strstr(s_at.abort_reason, "zone 3") != NULL,
+                   "AT-FIT c: 30 min pinned low above the band ends the run DONE: flagged PINNED_LOW (not a trip, not test_stop), no dwell, relays off, zone 3 named");
+        /* a duty of 0.02 keeps settling (the 4 h limit bounds it) */
+        l_climb_run(err, sizeof(err));
+        k_feed(2, true, 1105.0f, 0.55f, 0.55f);
+        const float c2[3] = {0.55f, 0.55f, 0.02f};
+        for (int i = 0; i < 400 && k_running(); i++) k_feed3(2, true, t, c2, c2);
+        TEST_CHECK(k_running() && (s_at.az_flags & AUTOTUNE_AZ_FLAG_PINNED_LOW) == 0u, "AT-FIT c: the same zone at duty 0.02: not pinned, the settle goes on");
+        /* a stretch broken by the heater coming on restarts the count: 4 x (120 samples off, 60 on) would sum to 4 x 60 = 240 counted samples (over 180) if it did not restart */
+        l_climb_run(err, sizeof(err));
+        k_feed(2, true, 1105.0f, 0.55f, 0.55f);
+        const float c3[3] = {0.55f, 0.55f, 0.30f}, d3[3] = {0.55f, 0.55f, 0.30f};
+        for (int r = 0; r < 4 && k_running(); r++) {
+            for (int i = 0; i < 120 && k_running(); i++) k_feed3(2, true, t, c, d);
+            for (int i = 0; i < 60 && k_running(); i++) k_feed3(2, true, t, c3, d3);
+        }
+        TEST_CHECK(k_running() && (s_at.az_flags & AUTOTUNE_AZ_FLAG_PINNED_LOW) == 0u, "AT-FIT c: pinned stretches under 30 min broken by the heater coming on never add up to a pinned-low stop");
+    }
+    az_reset();
+    g_test_stub_tick = 0;
+    reset_at_exec_stub();
+    o_reset_stubs();
+}
+
 /* E3o review: relay-phase cases for the operator Stop (H1), the heartbeat and the zones reported to the Pico (M1, M4), the off-epoch race (M2),
  * the limits (M4), the hand-over latch (M6) and the guards (M7: global block, invalid TC, max_temp). */
 static void o_cleanup(void)
@@ -12367,7 +12529,8 @@ static void test_e5_accept_wrapper(void)
             {AUTOTUNE_AZ_FLAG_REACH_STOP, "reach_stop"}, {AUTOTUNE_AZ_FLAG_TEST_STOP, "test_stop"}, {AUTOTUNE_AZ_FLAG_DWELL_NONE, "dwell_none"},
             {AUTOTUNE_AZ_FLAG_CP_STOP, "cp_stop"}, {AUTOTUNE_AZ_FLAG_HOLD_REFUSED, "hold_refused"}, {AUTOTUNE_AZ_FLAG_RELAY_SKIPPED, "relay_skipped"},
             {AUTOTUNE_AZ_FLAG_RELAY_BLOCKED, "relay_blocked"}, {AUTOTUNE_AZ_FLAG_RELAY_SHORT, "relay_short"}, {AUTOTUNE_AZ_FLAG_RELAY_LIMIT, "relay_limit"},
-            {AUTOTUNE_AZ_FLAG_RELAY_WINDOW, "relay_window"}, {AUTOTUNE_AZ_FLAG_RELAY_TIME, "relay_time"}, {AUTOTUNE_AZ_FLAG_T_TEST_BUDGET, "t_test_budget"}};
+            {AUTOTUNE_AZ_FLAG_RELAY_WINDOW, "relay_window"}, {AUTOTUNE_AZ_FLAG_RELAY_TIME, "relay_time"}, {AUTOTUNE_AZ_FLAG_T_TEST_BUDGET, "t_test_budget"},
+            {AUTOTUNE_AZ_FLAG_PINNED_LOW, "pinned_low"}};
         uint32_t all = 0u;
         for (size_t i = 0; i < sizeof(blk) / sizeof(blk[0]); i++) {
             char m[120];
@@ -12378,7 +12541,7 @@ static void test_e5_accept_wrapper(void)
             TEST_CHECK(!autotune_engine_accept_allzones(&r) && r.status == AZ_ACC_NOT_ACCEPTABLE && r.info.zone == 0xFFu && r.blocked_flags == blk[i].f && s_e5_commit_calls == 0 &&
                            s_at.state == AUTOTUNE_ENGINE_DONE && !r.refused_by_mode_gate, m);
         }
-        TEST_CHECK(all == AUTOTUNE_AZ_ACCEPT_BLOCK_FLAGS, "E3v: the blocking list is exactly these twelve flags");
+        TEST_CHECK(all == AUTOTUNE_AZ_ACCEPT_BLOCK_FLAGS, "E3v: the blocking list is exactly these thirteen flags");
         e5_make_done();
         s_at.az_flags = AUTOTUNE_AZ_FLAG_DWELL_DONE | AUTOTUNE_AZ_FLAG_CLIMB_DONE | AUTOTUNE_AZ_FLAG_HR_FIRED | AUTOTUNE_AZ_FLAG_NOT_SOAKED | AUTOTUNE_AZ_FLAG_RELAY_DONE;
         TEST_CHECK(autotune_engine_accept_allzones(&r) && r.status == AZ_ACC_OK && s_e5_commit_calls == 1, "E3v: the neutral note flags do not block the Accept");

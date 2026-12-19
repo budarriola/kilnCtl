@@ -1153,6 +1153,43 @@ static void case_window_sweep(void)
     s_m1_relay = relay0;
 }
 
+/* AT-FIT (b): slow-loop big kilns (every sensor delay x2 / x3, predicted Tu about 1000 / 1500 s). A relay of (AZ_RELAY_CYCLES + 2) such periods does not fit the
+ * old 2 h store; the store and the window caps scale with the predicted Tu. Prints one ATFIT row per run (kind, relay time, gain ratios against the oracle, Ku / Tu
+ * errors) for the before / after table; the first rows are FULL before and after; the 150 s row ran into the old 2 h store (7199 s) and now runs on until the 16 h cap. */
+static void case_atfit_slow_loops(void)
+{
+    TEST_SECTION("AT-FIT: slow-loop big kilns: relay store and window caps scale with the predicted Tu");
+    static const char *k_p[] = {"big_slowL_x2", "big_slowL_x3"};
+    static const float k_w[] = {0, 150, 200};
+    const bool relay0 = s_m1_relay;
+    s_m1_relay = true;
+    int full = 0, runs = 0;
+    for (unsigned p = 0; p < sizeof(k_p) / sizeof(k_p[0]); p++) {
+        for (unsigned wi = 0; wi < 3; wi++) {
+            m1_out_t o;
+            s_m1_window_ms = k_w[wi] * 1000.0f;
+            m1_run(k_p[p], NULL, 16 * 3600 + 600, &o);
+            double kpm = 0.0, tim = 1e9;
+            for (int z = 0; z < s_nz; z++) {
+                if (isfinite(o.kp_ratio[z]) && o.kp_ratio[z] > kpm) kpm = o.kp_ratio[z];
+                if (isfinite(o.ti_ratio[z]) && o.ti_ratio[z] < tim) tim = o.ti_ratio[z];
+            }
+            const unsigned kind = (unsigned)o.res[0].kind;
+            printf("  ATFIT %s W %.0f kind %u flags 0x%X relay_ticks %d Kp_ratio_max %.2f Ti_ratio_min %.2f ku_err %.3f tu_err %.3f hours %.1f\n", k_p[p], (double)k_w[wi], kind,
+                   (unsigned)o.flags, o.relay_ticks, kpm, tim, o.ku_err, o.tu_err, (double)o.ticks / 3600.0);
+            runs++;
+            if (p == 1 && wi == 1) TEST_CHECK(o.relay_ticks > 7200, "AT-FIT: the 150 s window on the 360 s loop runs past the old 2 h store (it ended at 7199 s there before the store scaled with Tu)");
+            if (kind == (unsigned)AUTOTUNE_AZ_RES_FULL) full++;
+            TEST_CHECK(o.state == AUTOTUNE_ENGINE_DONE, "AT-FIT: the run ends DONE inside the cap");
+            if (kind == (unsigned)AUTOTUNE_AZ_RES_FULL) TEST_CHECK(kpm <= 1.50 && tim >= 0.50, "AT-FIT: a FULL result is inside the static sanity cap");
+        }
+    }
+    printf("  ATFIT FULL %d of %d runs\n", full, runs);
+    TEST_CHECK(full >= 2, "AT-FIT: the two default-window slow loops stay FULL (the 150 / 200 s windows are the report-only rows: the 16 h cap binds, not the store)");
+    s_m1_window_ms = 0.0f;
+    s_m1_relay = relay0;
+}
+
 /* E3o: the relay phase on the real engine against a harness-owned plant (plan cases 3, 6, 8, 15). */
 static void case_e3o_relay(void)
 {
@@ -1282,6 +1319,11 @@ static void case_e3o_relay(void)
 
 int main(void)
 {
+    if (getenv("KILN_M1_ONLY") && strstr(getenv("KILN_M1_ONLY"), "atfit")) { /* AT-FIT iteration: only the slow-loop sweep */
+        case_atfit_slow_loops();
+        printf("\n%d/%d checks passed\n", g_test_count - g_test_failures, g_test_count);
+        return g_test_failures == 0 ? 0 : 1;
+    }
     case_trace_edges();
     case_trace_16h();
     case_big_uncoupled();
@@ -1296,6 +1338,7 @@ int main(void)
     case_e3m_healthy();
     case_simc_l_sweep();
     case_window_sweep();
+    case_atfit_slow_loops();
     case_e3o_relay();
     printf("\n%d/%d checks passed\n", g_test_count - g_test_failures, g_test_count);
     return g_test_failures == 0 ? 0 : 1;
