@@ -35,8 +35,16 @@ class AppImageSizeGate(unittest.TestCase):
     def test_fits(self) -> None:
         self.assertEqual(self._run("0x400000", 2_600_000), 0)
 
-    def test_exactly_full_passes(self) -> None:
-        self.assertEqual(self._run("0x400000", 0x400000), 0)
+    def test_exactly_full_fails_headroom(self) -> None:
+        self.assertEqual(self._run("0x400000", 0x400000), 1)
+
+    def test_headroom_boundary(self) -> None:
+        limit = int(0x400000 * gate.HEADROOM_MAX_USED_FRACTION)
+        self.assertEqual(self._run("0x400000", limit), 0)
+        self.assertEqual(self._run("0x400000", limit + 0x1000), 1)
+
+    def test_current_image_size_passes(self) -> None:
+        self.assertEqual(self._run("0x400000", int(0x400000 * 0.875)), 0)
 
     def test_one_byte_over_fails(self) -> None:
         self.assertEqual(self._run("0x400000", 0x400001), 1)
@@ -46,6 +54,7 @@ class AppImageSizeGate(unittest.TestCase):
 
     def test_shrunken_row_is_the_bound(self) -> None:
         self.assertEqual(self._run("0x200000", 0x200001), 1)
+        self.assertEqual(self._run("0x200000", 0x200000 - 0x1000), 1)
 
     def test_missing_image_skips(self) -> None:
         self.assertEqual(self._run("0x400000", None), 3)
