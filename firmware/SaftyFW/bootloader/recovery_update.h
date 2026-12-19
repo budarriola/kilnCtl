@@ -41,8 +41,7 @@
 //    contract (update_receiver.h) is "the caller's own evidence, gathered
 //    from safety_core/thermo_task" -- a struct of plain bools with no
 //    built-in notion of "not applicable". This file passes an
-//    all-satisfied struct (relay_open=true, no_trip_pending=true,
-//    temp_known_and_low=true), which is the only value that means "this
+//    all-satisfied struct (relay_open=true, no_trip_pending=true), which is the only value that means "this
 //    check does not apply here" given that contract, and is safe precisely
 //    BECAUSE recovery mode implies GPIO6 is already latched low by main.c's
 //    first statement and stays that way for the process's entire lifetime

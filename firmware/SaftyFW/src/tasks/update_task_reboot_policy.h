@@ -37,24 +37,16 @@ extern "C" {
 #define UPDATE_TASK_TRIP_MASK_S6A       0x0020u // wire trip_mask bit for S6a MAIN_FAULT (1 << (6-1))
 #define UPDATE_TASK_TRIP_MASK_S7_ESTOP  0x0080u // wire trip_mask bit for S7 ESTOP (1 << (8-1))
 
-// Owner 2026-11-29: an update must complete with the E-stop pressed. A deliberate reboot now also persists an
-// S7 latch across itself (boot_reason_mark_deliberate_reboot), but these gates still require the E-stop to be
-// pressed (conservative). True iff S7 is among the latched bits, every latched bit is within {S7, S6a}, and the
-// E-stop is still pressed. The Pico only ever reports ONE trip reason (single-bit mask), so the S7|S6a
-// combination is DEFENSIVE tolerance, not a reachable scenario. Any other bit, or a released E-stop, is false.
-bool update_task_estop_latch_updatable(uint16_t latched_trip_mask, bool estop_pressed);
+// Owner 2026-11-29: an update must complete with the E-stop pressed OR released, and never erase the S7 latch.
+// A deliberate reboot persists the S7 latch across itself (boot_reason_mark_deliberate_reboot, restored by main.c
+// from the watchdog scratch whatever GPIO9 reads), so the gate does not look at the live E-stop level. True iff S7
+// is among the latched bits and every latched bit is within {S7, S6a}. The Pico only ever reports ONE trip reason
+// (single-bit mask), so the S7|S6a combination is DEFENSIVE tolerance, not a reachable scenario. Any other bit
+// is false (a reboot would erase a real trip).
+bool update_task_estop_latch_updatable(uint16_t latched_trip_mask);
 
-// UPDATE_BEGIN's trip precondition: no trip latched, or the E-stop latch per the rule above.
-bool update_task_begin_trip_gate_ok(uint16_t latched_trip_mask, bool estop_pressed);
-
-// Same as update_task_reboot_policy_decide()/update_task_rollback_gate_decide() below (which pass
-// estop_pressed=false), plus the live E-stop level. update_task.c uses these.
-bool update_task_reboot_policy_decide_estop(bool relay_energized, bool transfer_active, bool trip_ineffective,
-                                             uint16_t latched_trip_mask, bool estop_pressed,
-                                             const char **out_reason, uint8_t *out_reason_code);
-bool update_task_rollback_gate_decide_estop(bool relay_energized, bool trip_ineffective,
-                                             uint16_t latched_trip_mask, bool estop_pressed,
-                                             const char **out_reason, uint8_t *out_reason_code);
+// UPDATE_BEGIN's trip precondition: no trip latched, or the S7 latch per the rule above.
+bool update_task_begin_trip_gate_ok(uint16_t latched_trip_mask);
 
 // The whole of update_task_reboot_allowed()'s decision, as a pure function
 // of its two live inputs:

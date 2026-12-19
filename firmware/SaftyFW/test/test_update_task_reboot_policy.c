@@ -224,70 +224,70 @@ static void test_latched_trip_mask_gate(void)
 
 static void test_estop_update_gates(void)
 {
-    TEST_SECTION("E-stop update (owner 2026-11-29): S7 latch accepted only while pressed, never other bits");
+    TEST_SECTION("S7 latch (owner 2026-11-29 + review M5): S7-only (optionally S6a) never blocks BEGIN/REBOOT/rollback, any E-stop level; other bits always refuse");
     const char *reason = NULL;
     uint8_t code = 0xFF;
 
-    TEST_CHECK(update_task_estop_latch_updatable(0x0080, true), "S7 alone + pressed -> updatable");
-    TEST_CHECK(update_task_estop_latch_updatable(0x00A0, true), "DEFENSIVE only (the Pico never sends a multi-bit mask): S7|S6a + pressed -> tolerated");
-    TEST_CHECK(!update_task_estop_latch_updatable(0x0080, false),
-               "S7 latched but E-stop released -> NOT updatable (refused conservatively even though the latch is now persisted across a deliberate reboot)");
-    TEST_CHECK(!update_task_estop_latch_updatable(0x0020, true), "S6a alone is not an S7 latch");
-    TEST_CHECK(!update_task_estop_latch_updatable(0x0000, true), "no trip is not an S7 latch");
-    TEST_CHECK(!update_task_estop_latch_updatable(0x0081, true), "S7|S1 refused");
-    TEST_CHECK(!update_task_estop_latch_updatable(0x0880, true), "S7|S12 refused");
+    TEST_CHECK(update_task_estop_latch_updatable(0x0080), "S7 alone -> updatable (E-stop level is not an input)");
+    TEST_CHECK(update_task_estop_latch_updatable(0x00A0), "DEFENSIVE only (the Pico never sends a multi-bit mask): S7|S6a tolerated");
+    TEST_CHECK(!update_task_estop_latch_updatable(0x0020), "S6a alone is not an S7 latch");
+    TEST_CHECK(!update_task_estop_latch_updatable(0x0000), "no trip is not an S7 latch");
+    TEST_CHECK(!update_task_estop_latch_updatable(0x0081), "S7|S1 refused");
+    TEST_CHECK(!update_task_estop_latch_updatable(0x0880), "S7|S12 refused");
 
-    TEST_CHECK(update_task_begin_trip_gate_ok(0x0000, false), "BEGIN: nothing latched ok");
-    TEST_CHECK(update_task_begin_trip_gate_ok(0x0080, true), "BEGIN: S7 + pressed ok");
-    TEST_CHECK(update_task_begin_trip_gate_ok(0x00A0, true), "BEGIN: DEFENSIVE only, not a reachable scenario: S7|S6a + pressed tolerated");
-    TEST_CHECK(!update_task_begin_trip_gate_ok(0x0080, false), "BEGIN: S7 + released refused");
-    TEST_CHECK(!update_task_begin_trip_gate_ok(0x0020, true), "BEGIN: S6a alone still refused (unchanged)");
-    TEST_CHECK(!update_task_begin_trip_gate_ok(0x0001, true), "BEGIN: S1 refused even with E-stop pressed");
-    TEST_CHECK(!update_task_begin_trip_gate_ok(0x0800, true), "BEGIN: S12 refused even with E-stop pressed");
+    TEST_CHECK(update_task_begin_trip_gate_ok(0x0000), "BEGIN: nothing latched ok");
+    TEST_CHECK(update_task_begin_trip_gate_ok(0x0080), "BEGIN: S7-only latch ok (E-stop released or pressed alike)");
+    TEST_CHECK(update_task_begin_trip_gate_ok(0x00A0), "BEGIN: DEFENSIVE only, not a reachable scenario: S7|S6a tolerated");
+    TEST_CHECK(!update_task_begin_trip_gate_ok(0x0020), "BEGIN: S6a alone still refused (unchanged)");
+    TEST_CHECK(!update_task_begin_trip_gate_ok(0x0001), "BEGIN: S1 refused");
+    TEST_CHECK(!update_task_begin_trip_gate_ok(0x0800), "BEGIN: S12 refused");
+    TEST_CHECK(!update_task_begin_trip_gate_ok(0x0081), "BEGIN: S7|S1 refused");
 
-    TEST_CHECK(update_task_reboot_policy_decide_estop(false, false, false, 0x0080, true, &reason, &code) &&
+    TEST_CHECK(update_task_reboot_policy_decide(false, false, false, 0x0080, &reason, &code) &&
                    code == (uint8_t)KILNLINK_REBOOT_RESULT_REASON_NONE,
-               "reboot: S7 + pressed allowed");
-    TEST_CHECK(update_task_reboot_policy_decide_estop(false, false, false, 0x00A0, true, NULL, NULL),
-               "reboot: DEFENSIVE only, not a reachable scenario: S7|S6a + pressed tolerated");
-    TEST_CHECK(!update_task_reboot_policy_decide_estop(false, false, false, 0x0080, false, &reason, &code) &&
-                   code == (uint8_t)KILNLINK_REBOOT_RESULT_REASON_UNKNOWN,
-               "reboot: S7 + released refused (would erase the latch)");
-    TEST_CHECK(!update_task_reboot_policy_decide_estop(false, false, false, 0x0081, true, NULL, NULL),
-               "reboot: S7|S1 refused");
-    TEST_CHECK(!update_task_reboot_policy_decide_estop(false, false, false, 0x0880, true, NULL, NULL),
-               "reboot: S7|S12 refused");
-    TEST_CHECK(!update_task_reboot_policy_decide_estop(false, false, false, 0x0001, true, NULL, NULL),
-               "reboot: S1 refused with E-stop pressed");
-    TEST_CHECK(!update_task_reboot_policy_decide_estop(true, false, false, 0x0080, true, NULL, &code) &&
+               "reboot: S7-only allowed");
+    TEST_CHECK(update_task_reboot_policy_decide(false, false, false, 0x00A0, NULL, NULL),
+               "reboot: DEFENSIVE only, not a reachable scenario: S7|S6a tolerated");
+    TEST_CHECK(!update_task_reboot_policy_decide(false, false, false, 0x0081, NULL, NULL), "reboot: S7|S1 refused");
+    TEST_CHECK(!update_task_reboot_policy_decide(false, false, false, 0x0880, NULL, NULL), "reboot: S7|S12 refused");
+    TEST_CHECK(!update_task_reboot_policy_decide(false, false, false, 0x0001, NULL, NULL), "reboot: S1 refused");
+    TEST_CHECK(!update_task_reboot_policy_decide(true, false, false, 0x0080, NULL, &code) &&
                    code == (uint8_t)KILNLINK_REBOOT_RESULT_REASON_ARMED,
                "reboot: ARMED still refuses with S7");
-    TEST_CHECK(!update_task_reboot_policy_decide_estop(false, true, false, 0x0080, true, NULL, &code) &&
+    TEST_CHECK(!update_task_reboot_policy_decide(false, true, false, 0x0080, NULL, &code) &&
                    code == (uint8_t)KILNLINK_REBOOT_RESULT_REASON_TRANSFER_ACTIVE,
                "reboot: transfer still refuses with S7");
-    TEST_CHECK(!update_task_reboot_policy_decide(false, false, false, 0x0080, NULL, NULL),
-               "legacy reboot entry point (estop_pressed=false) refuses S7");
 
     code = 0xFF;
-    TEST_CHECK(update_task_rollback_gate_decide_estop(false, false, 0x0080, true, &reason, &code),
-               "rollback: S7 + pressed allowed");
-    TEST_CHECK(update_task_rollback_gate_decide_estop(false, false, 0x00A0, true, NULL, NULL),
-               "rollback: DEFENSIVE only, not a reachable scenario: S7|S6a + pressed tolerated");
-    TEST_CHECK(!update_task_rollback_gate_decide_estop(false, false, 0x0080, false, &reason, &code) &&
-                   code == (uint8_t)KILNLINK_ROLLBACK_RESULT_REASON_UNKNOWN,
-               "rollback: S7 + released refused");
-    TEST_CHECK(!update_task_rollback_gate_decide_estop(false, false, 0x0081, true, NULL, NULL),
-               "rollback: S7|S1 refused");
-    TEST_CHECK(!update_task_rollback_gate_decide_estop(false, false, 0x0880, true, NULL, NULL),
-               "rollback: S7|S12 refused");
-    TEST_CHECK(!update_task_rollback_gate_decide_estop(true, false, 0x0080, true, NULL, &code) &&
+    TEST_CHECK(update_task_rollback_gate_decide(false, false, 0x0080, &reason, &code), "rollback: S7-only allowed");
+    TEST_CHECK(update_task_rollback_gate_decide(false, false, 0x00A0, NULL, NULL),
+               "rollback: DEFENSIVE only, not a reachable scenario: S7|S6a tolerated");
+    TEST_CHECK(!update_task_rollback_gate_decide(false, false, 0x0081, NULL, NULL), "rollback: S7|S1 refused");
+    TEST_CHECK(!update_task_rollback_gate_decide(false, false, 0x0880, NULL, NULL), "rollback: S7|S12 refused");
+    TEST_CHECK(!update_task_rollback_gate_decide(true, false, 0x0080, NULL, &code) &&
                    code == (uint8_t)KILNLINK_ROLLBACK_RESULT_REASON_ARMED,
                "rollback: ARMED still refuses with S7");
-    TEST_CHECK(!update_task_rollback_gate_decide_estop(false, true, 0x0080, true, NULL, &code) &&
+    TEST_CHECK(!update_task_rollback_gate_decide(false, true, 0x0080, NULL, &code) &&
                    code == (uint8_t)KILNLINK_ROLLBACK_RESULT_REASON_TRIP_INEFFECTIVE,
                "rollback: S9 still refuses with S7");
 }
 
+static void test_s7_only_update_reboot_keeps_latch(void)
+{
+    TEST_SECTION("review M5: S7 latched + E-stop RELEASED -> gate allows the update reboot, latch persisted, restored after boot, and still set after a second reboot");
+    fake_scratch_reset_all();
+    // The latch as safety_core writes it in-run (flagged), then the deliberate update reboot marks it again.
+    boot_reason_latch_trip(BOOT_REASON_TRIP_ESTOP_VALUE);
+    TEST_CHECK(update_task_begin_trip_gate_ok(0x0080) &&
+                   update_task_reboot_policy_decide(false, false, false, 0x0080, NULL, NULL),
+               "S7-only gates open with the E-stop released (no estop input exists)");
+    boot_reason_mark_deliberate_reboot(BOOT_REASON_TRIP_ESTOP_VALUE);
+    saftyfw_boot_reason_t b = boot_reason_read(false, false);
+    TEST_CHECK(boot_reason_estop_latched_at_reboot(&b), "latch restored after the update reboot");
+    // main.c restores without clearing; a further (rollback/crash) reboot restores it again.
+    b = boot_reason_read(true, true);
+    TEST_CHECK(boot_reason_estop_latched_at_reboot(&b), "latch still set after a later reboot (never erased by the update)");
+}
 
 static void test_s7_latch_persists_across_deliberate_reboot(void)
 {
@@ -370,16 +370,17 @@ static void test_s9_evidence_gate(void)
     TEST_CHECK(safety_guards_s9_evidence_building(&st, false, false, false), "streak started -> building");
     TEST_CHECK(!safety_guards_s9_evidence_building(NULL, false, true, true), "NULL tolerated");
     uint8_t code = 0;
-    TEST_CHECK(!update_task_reboot_policy_decide_estop(false, false, true, 0x0080, true, NULL, &code) &&
+    TEST_CHECK(!update_task_reboot_policy_decide(false, false, true, 0x0080, NULL, &code) &&
                    code == (uint8_t)KILNLINK_REBOOT_RESULT_REASON_TRIP_INEFFECTIVE,
                "reboot refused when the S9-evidence flag is passed");
-    TEST_CHECK(!update_task_rollback_gate_decide_estop(false, true, 0x0080, true, NULL, &code) &&
+    TEST_CHECK(!update_task_rollback_gate_decide(false, true, 0x0080, NULL, &code) &&
                    code == (uint8_t)KILNLINK_ROLLBACK_RESULT_REASON_TRIP_INEFFECTIVE,
                "rollback refused when the S9-evidence flag is passed");
 }
 
 void run_test_update_task_reboot_policy(void)
 {
+    test_s7_only_update_reboot_keeps_latch();
     test_s7_latch_persists_across_deliberate_reboot();
     test_s9_evidence_gate();
     test_estop_update_gates();

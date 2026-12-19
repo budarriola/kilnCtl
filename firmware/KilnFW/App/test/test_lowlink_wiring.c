@@ -212,7 +212,7 @@ static void check_estop_update_standdown(void)
     TEST_CHECK(po != NULL, "could not locate publish_relay_outcome body");
     if (po) {
         const char *cmp = strstr(po, "rs.run_seq != my_run_seq");
-        const char *cmp_ret = cmp ? strstr(cmp, "return;") : NULL;
+        const char *cmp_ret = cmp ? strstr(cmp, "return RELAY_OUTCOME_UNKNOWN;") : NULL;
         TEST_CHECK(cmp != NULL && cmp_ret != NULL && cmp_ret - cmp < 200,
                    "the outcome is tied to this attempt's relay run: a changed run_seq abandons the publish");
         TEST_CHECK(strstr(po, "set_last_decision(text, true)") == NULL,
@@ -220,8 +220,37 @@ static void check_estop_update_standdown(void)
         free(po);
     }
     if (t) {
+        /* OTA review M3 (2026-12-18): the decision is re-evaluated instead of once per boot. */
+        const char *loop = strstr(t, "uint32_t retry_ms = 0;");
+        const char *dec = strstr(t, "pico_auto_update_decide(&in");
+        const char *brk = strstr(t, "if (retry_ms == 0u)");
+        const char *slp = brk ? strstr(brk, "vTaskDelay(pdMS_TO_TICKS(1000u))") : NULL;
+        TEST_CHECK(loop != NULL && dec != NULL && brk != NULL && loop < dec && dec < brk,
+                   "M3: the decision runs inside a retry loop that ends only when retry_ms stays 0");
+        TEST_CHECK(slp != NULL, "M3: the loop sleeps between passes (no busy loop)");
+        TEST_CHECK(strstr(t, "case PICO_AUTO_UPDATE_DEFER_FIRING:") != NULL &&
+                       strstr(strstr(t, "case PICO_AUTO_UPDATE_DEFER_FIRING:"), "retry_ms = RETRY_PERIOD_MS") != NULL,
+                   "M3: a firing deferral re-checks every RETRY_PERIOD_MS (30 s)");
+        const char *ld = strstr(t, "case PICO_AUTO_UPDATE_LINK_DOWN:");
+        const char *ld_retry = ld ? strstr(ld, "retry_ms = RETRY_PERIOD_MS") : NULL;
+        const char *ld_next = ld ? strstr(ld, "case PICO_AUTO_UPDATE_DEFER_FIRING:") : NULL;
+        TEST_CHECK(ld_retry != NULL && ld_next != NULL && ld_retry < ld_next, "M3: LINK_DOWN re-checks every 30 s");
+        const char *def = strstr(t, "outcome == RELAY_OUTCOME_DEFERRED");
+        TEST_CHECK(def != NULL && strstr(def, "pico_update_attempts_refund_attempt(pair_hash)") != NULL,
+                   "M3: a deferred relay gives its attempt-budget unit back");
+        TEST_CHECK(strstr(t, "pending_warning(") != NULL, "M3: pending states surface the 'Safety processor update pending' warning");
+        TEST_CHECK(strstr(t, "hold_begin_if_post_install(esp_image_pending_verify())") != NULL,
+                   "M3: the post-install hold starts only for an unconfirmed fresh ESP install");
+        TEST_CHECK(strstr(t, "if (d != PICO_AUTO_UPDATE_LINK_DOWN) {") != NULL,
+                   "M3: LINK_DOWN is not a Pico decision: the hold stays through it");
         free(t);
     }
+    char *hs = body_of("net/pico_auto_update_boot.c", "static void hold_service(void)");
+    TEST_CHECK(hs != NULL && strstr(hs, "POST_INSTALL_HOLD_MAX_MS") != NULL &&
+                   strstr(hs, "pico_auto_update_state_set_post_install_hold(false, NULL)") != NULL &&
+                   strstr(hs, "pending_warning(") != NULL,
+               "M3: the post-install hold is bounded and falls back to the warning");
+    free(hs);
 }
 
 static void check_gcal_live_conflict_and_heater_watch(void)

@@ -400,7 +400,7 @@ static void test_pending_restore_holds_scratch(void)
 
 static void test_estop_update_gates_pass_live_level(void)
 {
-    TEST_SECTION("update gates take discrete_task_estop_pressed() (not a constant), S9 evidence, S7 persistence");
+    TEST_SECTION("update gates do not depend on the live E-stop level, S9 evidence, S7 persistence");
     char *text = read_file_any(UPDATE_TASK_CANDIDATES, 3);
     TEST_CHECK(text != NULL, "update_task.c readable");
     if (!text) {
@@ -414,14 +414,15 @@ static void test_estop_update_gates_pass_live_level(void)
     TEST_CHECK(pre && rb && ra && rn, "all four update_task functions extracted");
     if (pre && rb && ra && rn) {
         TEST_CHECK(strstr(pre, "update_task_begin_trip_gate_ok(") != NULL &&
-                       strstr(pre, "discrete_task_estop_pressed()") != NULL,
-                   "BEGIN gate passes discrete_task_estop_pressed()");
-        TEST_CHECK(strstr(rb, "update_task_rollback_gate_decide_estop(") != NULL &&
-                       strstr(rb, "discrete_task_estop_pressed()") != NULL,
-                   "rollback gate passes discrete_task_estop_pressed()");
-        TEST_CHECK(strstr(ra, "update_task_reboot_policy_decide_estop(") != NULL &&
-                       strstr(ra, "discrete_task_estop_pressed()") != NULL,
-                   "reboot gate passes discrete_task_estop_pressed()");
+                       strstr(pre, "discrete_task_estop_pressed") == NULL &&
+                       strstr(pre, "thermo_task_get_snapshot") == NULL,
+                   "BEGIN gate does not consult the live E-stop level (M5) or the temperature (M4)");
+        TEST_CHECK(strstr(rb, "update_task_rollback_gate_decide(") != NULL &&
+                       strstr(rb, "discrete_task_estop_pressed") == NULL,
+                   "rollback gate uses the S7-persisting decision, no live E-stop level");
+        TEST_CHECK(strstr(ra, "update_task_reboot_policy_decide(") != NULL &&
+                       strstr(ra, "discrete_task_estop_pressed") == NULL,
+                   "reboot gate uses the S7-persisting decision, no live E-stop level");
         TEST_CHECK(strstr(rb, "safety_core_s9_evidence_building()") != NULL,
                    "rollback gate refuses while S9 verification is active");
         TEST_CHECK(strstr(ra, "safety_core_s9_evidence_building()") != NULL,

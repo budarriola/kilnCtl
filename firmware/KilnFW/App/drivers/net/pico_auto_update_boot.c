@@ -55,6 +55,75 @@ static const char *TAG = "pico_auto_update";
 static SafetyLinkClass *s_link;
 static TaskHandle_t s_task; /* stack_margin_register() target; also the "already running" guard */
 
+/* OTA review M3 (2026-12-18): the Pico decision is retried while the kiln is idle, so a deferral or a link outage no
+ * longer leaves the Pico on the old image until the next ESP reboot. While the Pico's commit differs from the
+ * embedded pair and an attempt is pending or possible, /api/readiness shows a warning "Safety processor update
+ * pending: <reason>" (non-blocking: the protocols are compatible). Only a SHORT post-install hold (an ESP image that
+ * is still unconfirmed when this task starts) blocks profile/autotune starts, until the first Pico decision, and
+ * never longer than POST_INSTALL_HOLD_MAX_MS: then it falls back to the warning. */
+#define POST_INSTALL_HOLD_MAX_MS 180000u
+#define RETRY_PERIOD_MS          30000u  /* DEFER / LINK_DOWN / stand-down re-check cadence (owner ruling) */
+#define RETRY_PERIOD_NO_SLOT_MS  60000u  /* the Pico reports no slot: nothing to attempt, just re-ask */
+#define RETRY_PERIOD_AFTER_FAIL_MS 60000u /* between real attempts; PICO_AUTO_UPDATE_ATTEMPT_BUDGET bounds them */
+#define POST_INSTALL_HOLD_TEXT   "Safety processor update check in progress after the firmware install"
+
+static bool s_hold_active;
+static uint32_t s_hold_t0_ms;
+
+static uint32_t task_now_ms(void)
+{
+    return (uint32_t)(xTaskGetTickCount() * portTICK_PERIOD_MS);
+}
+
+static void hold_begin_if_post_install(bool esp_pending_verify)
+{
+    if (esp_pending_verify) {
+        s_hold_t0_ms = task_now_ms();
+        s_hold_active = true;
+        pico_auto_update_state_set_post_install_hold(true, POST_INSTALL_HOLD_TEXT);
+    }
+}
+
+static void pending_warning(const char *reason)
+{
+    char text[PICO_AUTO_UPDATE_STATE_REASON_MAX];
+    snprintf(text, sizeof(text), "Safety processor update pending: %.64s", reason);
+    pico_auto_update_state_set_warning(text);
+}
+
+/* Called from every wait loop that can run before the first decision. Past the bound the hold is released and the
+ * warning shown instead (bounded, never a permanent block). */
+static void hold_service(void)
+{
+    if (s_hold_active && (uint32_t)(task_now_ms() - s_hold_t0_ms) >= POST_INSTALL_HOLD_MAX_MS) {
+        s_hold_active = false;
+        pico_auto_update_state_set_post_install_hold(false, NULL);
+        pending_warning("still checking after the firmware install");
+        ESP_LOGW(TAG, "post-install hold released after %u s without a Pico decision; falling back to a warning",
+                 (unsigned)(POST_INSTALL_HOLD_MAX_MS / 1000u));
+    }
+}
+
+/* The first Pico decision was reached: the hold's job is done (each decision's own state calls below supersede it). */
+static void hold_end(void)
+{
+    s_hold_active = false;
+}
+
+/* True while the running ESP partition is an unconfirmed (PENDING_VERIFY) fresh install. Factory counts as confirmed. */
+static bool esp_image_pending_verify(void)
+{
+    const esp_partition_t *run = esp_ota_get_running_partition();
+    if (run == NULL || run->subtype == ESP_PARTITION_SUBTYPE_APP_FACTORY) {
+        return false;
+    }
+    esp_ota_img_states_t state = ESP_OTA_IMG_UNDEFINED;
+    flash_xip_reader_enter();
+    esp_err_t err = esp_ota_get_state_partition(run, &state);
+    flash_xip_reader_exit();
+    return err == ESP_OK && state == ESP_OTA_IMG_PENDING_VERIFY;
+}
+
 /* The Pico's own reported active slot (Frame A V3 flags2). The Pico only
  * sends a V3 Frame A once it has confirmed this ESP via ANNOUNCE_VERSION, and
  * its FW_VERSION burst (what wait_for_peer_identity() waits for) can land
@@ -100,6 +169,7 @@ static bool wait_for_peer_identity(uint8_t *commit_buf, uint8_t *out_commit_len,
             *out_dirty = dirty;
             return true;
         }
+        hold_service();
         vTaskDelay(pdMS_TO_TICKS(FW_VERSION_POLL_MS));
     }
     return false;
@@ -145,7 +215,14 @@ static bool wait_for_trip_allows_begin(void)
 
 /* Review 6: after a started relay, publish its outcome to GET /api/readiness (pico_update), replacing the
  * "in progress" decision set when the attempt began. */
-static void publish_relay_outcome(void)
+typedef enum {
+    RELAY_OUTCOME_UNKNOWN = 0, /* no verdict (another relay started, or the wait timed out) */
+    RELAY_OUTCOME_DONE,        /* installed and the Pico rebooted into the new slot */
+    RELAY_OUTCOME_FAILED,      /* a real attempt that failed: its budget unit stays spent */
+    RELAY_OUTCOME_DEFERRED,    /* ended without a real attempt (Pico said "not now"): refund the budget unit */
+} relay_outcome_t;
+
+static relay_outcome_t publish_relay_outcome(void)
 {
     uint32_t waited_ms = 0;
     uint32_t my_run_seq = 0;
@@ -161,13 +238,13 @@ static void publish_relay_outcome(void)
             have_seq = true;
         } else if (rs.run_seq != my_run_seq) {
             /* Another relay (e.g. a web Pico OTA) started after ours ended: its status is not ours. */
-            return;
+            return RELAY_OUTCOME_UNKNOWN;
         }
         if (rs.phase == OTA_PICO_RELAY_PHASE_DONE || rs.phase == OTA_PICO_RELAY_PHASE_FAILED) {
             break;
         }
         if (waited_ms >= RELAY_WAIT_TIMEOUT_MS) {
-            return; /* leave the "in progress" text rather than guess */
+            return RELAY_OUTCOME_UNKNOWN; /* leave the "in progress" text rather than guess */
         }
         vTaskDelay(pdMS_TO_TICKS(RELAY_WAIT_POLL_MS));
         waited_ms += RELAY_WAIT_POLL_MS;
@@ -179,10 +256,16 @@ static void publish_relay_outcome(void)
          * "firmware version matches" sentence. The next boot's decide() MATCH sets it for real. */
         snprintf(text, sizeof(text), "Pico update ok: %.79s", rs.last_error);
         pico_auto_update_state_set_last_decision(text, false);
-    } else {
-        snprintf(text, sizeof(text), "Pico update failed: %.70s", rs.last_error);
-        pico_auto_update_state_set_last_decision(text, false);
+        return RELAY_OUTCOME_DONE;
     }
+    if (rs.deferred) {
+        snprintf(text, sizeof(text), "Pico update deferred (will retry when idle): %.50s", rs.last_error);
+        pico_auto_update_state_set_last_decision(text, false);
+        return RELAY_OUTCOME_DEFERRED;
+    }
+    snprintf(text, sizeof(text), "Pico update failed: %.70s", rs.last_error);
+    pico_auto_update_state_set_last_decision(text, false);
+    return RELAY_OUTCOME_FAILED;
 }
 
 /* Acquire half of attempt_update_staged() (review finding F1): re-checks the
@@ -455,6 +538,7 @@ static void wait_for_esp_image_confirmed(void)
         if (err == ESP_OK && state == ESP_OTA_IMG_VALID) {
             return;
         }
+        hold_service();
         vTaskDelay(pdMS_TO_TICKS(ESP_CONFIRM_POLL_MS));
     }
 }
@@ -475,6 +559,7 @@ static void pico_auto_update_task(void *arg)
     goto done;
 #endif
 
+    hold_begin_if_post_install(esp_image_pending_verify()); /* M3: short post-install hold until the first decision */
     wait_for_esp_image_confirmed(); /* OA-02: after the compiled-off gate, before any image/decision work */
 
     /* Owner decision 2026-09-20: the embedded pair (baked into THIS build, see
@@ -563,195 +648,240 @@ static void pico_auto_update_task(void *arg)
         }
     }
 
-    pico_auto_update_inputs_t in;
-    memset(&in, 0, sizeof(in));
-    if (use_embedded) {
-        in.expected_commit = emb.commit;
-        in.image_available = true;
-    } else {
-        in.expected_commit = img.usable ? img.commit : "";
-        in.image_available = img.usable;
-    }
-
-    uint8_t commit_buf[PICO_AUTO_UPDATE_MAX_COMMIT_LEN];
-    memset(commit_buf, 0, sizeof(commit_buf));
-    uint8_t commit_len = 0;
-    bool dirty = false;
-    if (wait_for_peer_identity(commit_buf, &commit_len, &dirty)) {
-        in.fw_version_known = true;
-        if (commit_len > (uint8_t)sizeof(in.observed_commit)) {
-            commit_len = (uint8_t)sizeof(in.observed_commit);
+    /* OTA review M3: re-evaluate until the Pico matches or a terminal cause is reached, instead of one decision per
+     * ESP boot. retry_ms == 0 ends the task; anything else sleeps that long (never a busy loop) and decides again.
+     * Deferrals and stand-downs spend no attempt budget (only a real relay attempt does, and a relay that ended as
+     * a deferral gives its unit back). */
+    for (;;) {
+        uint32_t retry_ms = 0;
+        pico_auto_update_inputs_t in;
+        memset(&in, 0, sizeof(in));
+        if (use_embedded) {
+            in.expected_commit = emb.commit;
+            in.image_available = true;
+        } else {
+            in.expected_commit = img.usable ? img.commit : "";
+            in.image_available = img.usable;
         }
-        memcpy(in.observed_commit, commit_buf, commit_len);
-        in.observed_commit_len = commit_len;
-        in.observed_dirty = dirty;
-    }
 
-    /* FIRING/HEAT: taken from ota_http_check_interlocks(), the existing
-     * seven-check update interlock, rather than from a second rule of this
-     * module's own -- the standing instruction for this path. Every refusal
-     * it can return (a firing running/paused/resumable, heat granted, a hot
-     * kiln, an update already in progress, ...) is a reason to DEFER, never
-     * to abandon: decide() checks firing_active before any unrecoverable
-     * cause precisely so a busy board cannot burn its budget. */
-    char gate_reason[OTA_INTERLOCK_REASON_MAX];
-    gate_reason[0] = '\0';
-    ota_interlock_result_t gate = ota_http_check_update_interlocks(false, gate_reason, sizeof(gate_reason));
-    in.firing_active = (gate != OTA_INTERLOCK_OK);
-
-    /* CONFIG CHAIN GAP (plan sec 6/8): false today, and that is a statement
-     * of fact rather than a stub. The gap the plan describes would exist if a
-     * staged image's CONFIG_STORE_FORMAT_VERSION were more than one step
-     * ahead of what the Pico is holding, so a migration step is missing. The
-     * only format versions that exist are 1 and 2 (config_store.h), the Pico
-     * reports a config RECORD version over the link and not a FORMAT version,
-     * and so no gap is currently expressible or detectable. The image's own
-     * declared config_format_version is carried through
-     * saftyfw_image_identity_t for exactly this check, so when a v3 lands
-     * this is the one line that needs the comparison -- and the plan's sec 6
-     * work (the ct-normals carry) is what makes that comparison meaningful. */
-    in.config_chain_gap = false;
-
-    uint32_t pair_hash = pico_update_attempts_pair_hash(in.expected_commit, in.observed_commit,
-                                                         in.observed_commit_len);
-    (void)pico_update_attempts_load(pair_hash, &in.attempt_count, &in.prior_attempt_failed);
-    bool wire_known = false;
-    if (use_embedded) {
-        /* The Pico's reported active slot wins; the persisted alternation
-         * guess is used only while it is unknown (a fresh pair defaults to
-         * slot 0/A) -- see pico_update_attempts_next_slot(). Only read once
-         * the peer identity is known (link handshake + ANNOUNCE_VERSION done),
-         * else treated as unknown. A Pico without slot metadata (plain dev
-         * target) never reports it, so it costs the full ACTIVE_SLOT_WAIT_MS
-         * (3 s) every boot while use_embedded. */
-        bool wire_is_b = false;
-        wire_known = in.fw_version_known && wait_for_wire_active_slot(&wire_is_b);
-        (void)pico_update_attempts_next_slot(pair_hash, wire_known, wire_is_b, &use_slot);
-    }
-
-    const char *why = NULL;
-    pico_auto_update_decision_t d = pico_auto_update_decide(&in, &why);
-
-    switch (d) {
-    case PICO_AUTO_UPDATE_MATCH:
-        ESP_LOGI(TAG, "%s", why);
-        /* Plan sec 7: "the counter clears only on a verified success." This
-         * IS that verified success -- the Pico is reporting the expected
-         * identity, from its own running image. */
-        if (!pico_update_attempts_clear()) {
-            ESP_LOGW(TAG, "identity matches but the attempt counter could not be cleared -- a "
-                          "future mismatch may start with a partly-spent budget");
+        uint8_t commit_buf[PICO_AUTO_UPDATE_MAX_COMMIT_LEN];
+        memset(commit_buf, 0, sizeof(commit_buf));
+        uint8_t commit_len = 0;
+        bool dirty = false;
+        if (wait_for_peer_identity(commit_buf, &commit_len, &dirty)) {
+            in.fw_version_known = true;
+            if (commit_len > (uint8_t)sizeof(in.observed_commit)) {
+                commit_len = (uint8_t)sizeof(in.observed_commit);
+            }
+            memcpy(in.observed_commit, commit_buf, commit_len);
+            in.observed_commit_len = commit_len;
+            in.observed_dirty = dirty;
         }
-        pico_auto_update_state_set_blocking(false, NULL);
-        pico_auto_update_state_set_warning(NULL);
-        pico_auto_update_state_set_last_decision(why, true);
-        break;
 
-    case PICO_AUTO_UPDATE_LINK_DOWN:
-        ESP_LOGW(TAG, "%s", why);
-        pico_auto_update_state_set_blocking(false, NULL);
-        pico_auto_update_state_set_warning(NULL);
-        pico_auto_update_state_set_last_decision(why, false);
-        break;
+        /* FIRING/HEAT: taken from ota_http_check_interlocks(), the existing
+         * seven-check update interlock, rather than from a second rule of this
+         * module's own -- the standing instruction for this path. Every refusal
+         * it can return (a firing running/paused/resumable, heat granted, a hot
+         * kiln, an update already in progress, ...) is a reason to DEFER, never
+         * to abandon: decide() checks firing_active before any unrecoverable
+         * cause precisely so a busy board cannot burn its budget. */
+        char gate_reason[OTA_INTERLOCK_REASON_MAX];
+        gate_reason[0] = '\0';
+        ota_interlock_result_t gate = ota_http_check_update_interlocks(false, gate_reason, sizeof(gate_reason));
+        in.firing_active = (gate != OTA_INTERLOCK_OK);
 
-    case PICO_AUTO_UPDATE_DEFER_FIRING:
-        ESP_LOGW(TAG, "%s (%s)", why, gate_reason[0] != '\0' ? gate_reason : "interlock");
-        pico_auto_update_state_set_blocking(false, NULL);
-        pico_auto_update_state_set_warning(NULL);
-        pico_auto_update_state_set_last_decision(why, false);
-        break;
+        /* CONFIG CHAIN GAP (plan sec 6/8): false today, and that is a statement
+         * of fact rather than a stub. The gap the plan describes would exist if a
+         * staged image's CONFIG_STORE_FORMAT_VERSION were more than one step
+         * ahead of what the Pico is holding, so a migration step is missing. The
+         * only format versions that exist are 1 and 2 (config_store.h), the Pico
+         * reports a config RECORD version over the link and not a FORMAT version,
+         * and so no gap is currently expressible or detectable. The image's own
+         * declared config_format_version is carried through
+         * saftyfw_image_identity_t for exactly this check, so when a v3 lands
+         * this is the one line that needs the comparison -- and the plan's sec 6
+         * work (the ct-normals carry) is what makes that comparison meaningful. */
+        in.config_chain_gap = false;
 
-    case PICO_AUTO_UPDATE_NEEDED: {
-        ESP_LOGW(TAG, "%s", why);
-        if (pico_auto_update_push_action(d, use_embedded, wire_known) != PICO_AUTO_UPDATE_ACTION_PUSH) {
-            ESP_LOGW(TAG, "the Pico does not report an active slot (no two-slot bootloader, or its "
-                          "ANNOUNCE handshake never completed) -- not pushing a slot image to it");
+        uint32_t pair_hash = pico_update_attempts_pair_hash(in.expected_commit, in.observed_commit,
+                                                             in.observed_commit_len);
+        (void)pico_update_attempts_load(pair_hash, &in.attempt_count, &in.prior_attempt_failed);
+        bool wire_known = false;
+        if (use_embedded) {
+            /* The Pico's reported active slot wins; the persisted alternation
+             * guess is used only while it is unknown (a fresh pair defaults to
+             * slot 0/A) -- see pico_update_attempts_next_slot(). Only read once
+             * the peer identity is known (link handshake + ANNOUNCE_VERSION done),
+             * else treated as unknown. A Pico without slot metadata (plain dev
+             * target) never reports it, so it costs the full ACTIVE_SLOT_WAIT_MS
+             * (3 s) every boot while use_embedded. */
+            bool wire_is_b = false;
+            wire_known = in.fw_version_known && wait_for_wire_active_slot(&wire_is_b);
+            (void)pico_update_attempts_next_slot(pair_hash, wire_known, wire_is_b, &use_slot);
+        }
+
+        const char *why = NULL;
+        pico_auto_update_decision_t d = pico_auto_update_decide(&in, &why);
+
+        if (d != PICO_AUTO_UPDATE_LINK_DOWN) {
+            hold_end(); /* the first real Pico decision is reached: the hold ends (each case sets its own state) */
+        }
+        switch (d) {
+        case PICO_AUTO_UPDATE_MATCH:
+            ESP_LOGI(TAG, "%s", why);
+            /* Plan sec 7: "the counter clears only on a verified success." This
+             * IS that verified success -- the Pico is reporting the expected
+             * identity, from its own running image. */
+            if (!pico_update_attempts_clear()) {
+                ESP_LOGW(TAG, "identity matches but the attempt counter could not be cleared -- a "
+                              "future mismatch may start with a partly-spent budget");
+            }
             pico_auto_update_state_set_blocking(false, NULL);
             pico_auto_update_state_set_warning(NULL);
-            pico_auto_update_state_set_last_decision(
-                "update needed but the Pico reports no active slot (no two-slot bootloader?) -- not attempted",
-                false);
+            pico_auto_update_state_set_last_decision(why, true);
+            break; /* retry_ms stays 0: done */
+
+        case PICO_AUTO_UPDATE_LINK_DOWN:
+            ESP_LOGW(TAG, "%s", why);
+            if (!s_hold_active) { /* a post-install hold stays until the first real decision (or its bound) */
+                pico_auto_update_state_set_blocking(false, NULL);
+            }
+            /* Identity unknown, so nothing is claimed to differ: no warning. Re-check while the link comes up. */
+            pico_auto_update_state_set_warning(NULL);
+            pico_auto_update_state_set_last_decision(why, false);
+            retry_ms = RETRY_PERIOD_MS;
+            break;
+
+        case PICO_AUTO_UPDATE_DEFER_FIRING:
+            ESP_LOGW(TAG, "%s (%s)", why, gate_reason[0] != '\0' ? gate_reason : "interlock");
+            pico_auto_update_state_set_blocking(false, NULL);
+            pending_warning(gate_reason[0] != '\0' ? gate_reason : "the kiln is not idle");
+            pico_auto_update_state_set_last_decision(why, false);
+            retry_ms = RETRY_PERIOD_MS; /* re-check while the kiln stays busy; no budget spent */
+            break;
+
+        case PICO_AUTO_UPDATE_NEEDED: {
+            ESP_LOGW(TAG, "%s", why);
+            if (pico_auto_update_push_action(d, use_embedded, wire_known) != PICO_AUTO_UPDATE_ACTION_PUSH) {
+                ESP_LOGW(TAG, "the Pico does not report an active slot (no two-slot bootloader, or its "
+                              "ANNOUNCE handshake never completed) -- not pushing a slot image to it");
+                pico_auto_update_state_set_blocking(false, NULL);
+                pico_auto_update_state_set_warning(NULL); /* no attempt is possible: nothing to claim pending */
+                pico_auto_update_state_set_last_decision(
+                    "update needed but the Pico reports no active slot (no two-slot bootloader?) -- not attempted",
+                    false);
+                retry_ms = RETRY_PERIOD_NO_SLOT_MS; /* its ANNOUNCE handshake may simply not have completed yet */
+                break;
+            }
+            (void)wait_for_trip_allows_begin();
+            bool started = use_embedded ? attempt_update_embedded(&emb, use_slot, pair_hash)
+                                        : attempt_update(&img, pair_hash);
+            if (!started) {
+                /* Standing down is not abandonment: the budget is intact unless
+                 * the attempt actually began, and the next boot re-evaluates. */
+                pico_auto_update_state_set_blocking(false, NULL);
+                pending_warning("an attempt stood down (kiln not idle or an update is busy); retrying");
+                pico_auto_update_state_set_last_decision(
+                    "an update attempt stood down before it could start (see log) -- not a match", false);
+                retry_ms = RETRY_PERIOD_MS;
+            } else {
+                pico_auto_update_state_set_blocking(false, NULL);
+                pending_warning("update in progress");
+                pico_auto_update_state_set_last_decision(
+                    "a Pico update is in progress this boot -- not yet confirmed matching", false);
+                relay_outcome_t outcome = publish_relay_outcome();
+                if (outcome == RELAY_OUTCOME_DEFERRED) {
+                    /* Not a real attempt: give its budget unit back and retry when idle. */
+                    if (!pico_update_attempts_refund_attempt(pair_hash)) {
+                        ESP_LOGW(TAG, "deferred attempt could not be refunded -- one budget unit stays spent");
+                    }
+                    pending_warning("deferred by the Pico or the kiln state; retrying when idle");
+                    retry_ms = RETRY_PERIOD_MS;
+                } else if (outcome == RELAY_OUTCOME_DONE) {
+                    retry_ms = RETRY_PERIOD_MS; /* re-read the Pico's identity: MATCH confirms and clears the counter */
+                } else {
+                    pending_warning("last attempt failed; retrying");
+                    retry_ms = RETRY_PERIOD_AFTER_FAIL_MS; /* the 3-attempt budget bounds real attempts */
+                }
+            }
             break;
         }
-        (void)wait_for_trip_allows_begin();
-        bool started = use_embedded ? attempt_update_embedded(&emb, use_slot, pair_hash)
-                                    : attempt_update(&img, pair_hash);
-        if (!started) {
-            /* Standing down is not abandonment: the budget is intact unless
-             * the attempt actually began, and the next boot re-evaluates. */
+
+        case PICO_AUTO_UPDATE_ABANDONED_BUDGET_SPENT: {
+            /* Review finding F2, owner decision (option c), 2026-09-20: budget-
+             * spent must NOT block firing. Unlike ABANDONED_NO_IMAGE/CHAIN_GAP/
+             * PRIOR_FAILED, this cause can be produced entirely by uncooperative
+             * hardware around an otherwise-good image (a bad cable, a wedged
+             * Pico bootloader) -- latching a permanent, un-escapable firing
+             * refusal for that is worse than the status quo before this feature
+             * existed. Logged at WARN, not ERROR, and surfaced as a non-blocking
+             * /readiness warning (pico_auto_update_state_set_warning()) naming
+             * the attempt count and the embedded/expected commit, rather than
+             * pico_auto_update_state_set_blocking(true). The board keeps firing
+             * on whatever SaftyFW it already has. */
+            char warn_reason[PICO_AUTO_UPDATE_STATE_REASON_MAX];
+            snprintf(warn_reason, sizeof(warn_reason),
+                    "Pico update budget spent (%lu/%u attempts) against %.24s",
+                    (unsigned long)in.attempt_count, (unsigned)PICO_AUTO_UPDATE_ATTEMPT_BUDGET,
+                    in.expected_commit != NULL ? in.expected_commit : "");
+            ESP_LOGW(TAG, "%s -- %s", why, warn_reason);
             pico_auto_update_state_set_blocking(false, NULL);
-            pico_auto_update_state_set_warning(NULL);
-            pico_auto_update_state_set_last_decision(
-                "an update attempt stood down before it could start (see log) -- not a match", false);
-        } else {
-            pico_auto_update_state_set_last_decision(
-                "a Pico update is in progress this boot -- not yet confirmed matching", false);
-            publish_relay_outcome();
+            pico_auto_update_state_set_warning(warn_reason);
+            pico_auto_update_state_set_last_decision(why, false);
+            break;
         }
-        break;
-    }
 
-    case PICO_AUTO_UPDATE_ABANDONED_BUDGET_SPENT: {
-        /* Review finding F2, owner decision (option c), 2026-09-20: budget-
-         * spent must NOT block firing. Unlike ABANDONED_NO_IMAGE/CHAIN_GAP/
-         * PRIOR_FAILED, this cause can be produced entirely by uncooperative
-         * hardware around an otherwise-good image (a bad cable, a wedged
-         * Pico bootloader) -- latching a permanent, un-escapable firing
-         * refusal for that is worse than the status quo before this feature
-         * existed. Logged at WARN, not ERROR, and surfaced as a non-blocking
-         * /readiness warning (pico_auto_update_state_set_warning()) naming
-         * the attempt count and the embedded/expected commit, rather than
-         * pico_auto_update_state_set_blocking(true). The board keeps firing
-         * on whatever SaftyFW it already has. */
-        char warn_reason[PICO_AUTO_UPDATE_STATE_REASON_MAX];
-        snprintf(warn_reason, sizeof(warn_reason),
-                "Pico update budget spent (%lu/%u attempts) against %.24s",
-                (unsigned long)in.attempt_count, (unsigned)PICO_AUTO_UPDATE_ATTEMPT_BUDGET,
-                in.expected_commit != NULL ? in.expected_commit : "");
-        ESP_LOGW(TAG, "%s -- %s", why, warn_reason);
-        pico_auto_update_state_set_blocking(false, NULL);
-        pico_auto_update_state_set_warning(warn_reason);
-        pico_auto_update_state_set_last_decision(why, false);
-        break;
-    }
+        case PICO_AUTO_UPDATE_ABANDONED_PRIOR_FAILED: {
+            /* Review finding (Opus, 2026-09-20), fix part (a): this used to fall
+             * into the default: branch and set_blocking(true) -- a PERMANENT
+             * firing refusal with no operator escape, since the only clear is a
+             * verified MATCH (pico_update_attempts_clear() above), and an
+             * abandoned pair never attempts again to reach one. That was made
+             * worse by fix part (b) above still leaving a stale
+             * prior_attempt_failed=true possibly already persisted on a board
+             * flashed with 67ae5a08-era firmware (the record_failure() call this
+             * commit removes from attempt_update_staged_locked()) -- even a
+             * clean rebuild of THIS fix cannot un-persist that old NVS record by
+             * itself. Treat it the same as BUDGET_SPENT: non-blocking, surfaced
+             * as a /readiness warning naming the pair, so a stale flag can never
+             * latch a permanent refusal either. The attempt budget above still
+             * bounds any real retry storm independently of this flag. */
+            char warn_reason[PICO_AUTO_UPDATE_STATE_REASON_MAX];
+            snprintf(warn_reason, sizeof(warn_reason),
+                    "Pico update: prior attempt for this pair reported a terminal failure "
+                    "(against %.24s)",
+                    in.expected_commit != NULL ? in.expected_commit : "");
+            ESP_LOGW(TAG, "%s -- %s", why, warn_reason);
+            pico_auto_update_state_set_blocking(false, NULL);
+            pico_auto_update_state_set_warning(warn_reason);
+            pico_auto_update_state_set_last_decision(why, false);
+            break;
+        }
 
-    case PICO_AUTO_UPDATE_ABANDONED_PRIOR_FAILED: {
-        /* Review finding (Opus, 2026-09-20), fix part (a): this used to fall
-         * into the default: branch and set_blocking(true) -- a PERMANENT
-         * firing refusal with no operator escape, since the only clear is a
-         * verified MATCH (pico_update_attempts_clear() above), and an
-         * abandoned pair never attempts again to reach one. That was made
-         * worse by fix part (b) above still leaving a stale
-         * prior_attempt_failed=true possibly already persisted on a board
-         * flashed with 67ae5a08-era firmware (the record_failure() call this
-         * commit removes from attempt_update_staged_locked()) -- even a
-         * clean rebuild of THIS fix cannot un-persist that old NVS record by
-         * itself. Treat it the same as BUDGET_SPENT: non-blocking, surfaced
-         * as a /readiness warning naming the pair, so a stale flag can never
-         * latch a permanent refusal either. The attempt budget above still
-         * bounds any real retry storm independently of this flag. */
-        char warn_reason[PICO_AUTO_UPDATE_STATE_REASON_MAX];
-        snprintf(warn_reason, sizeof(warn_reason),
-                "Pico update: prior attempt for this pair reported a terminal failure "
-                "(against %.24s)",
-                in.expected_commit != NULL ? in.expected_commit : "");
-        ESP_LOGW(TAG, "%s -- %s", why, warn_reason);
-        pico_auto_update_state_set_blocking(false, NULL);
-        pico_auto_update_state_set_warning(warn_reason);
-        pico_auto_update_state_set_last_decision(why, false);
-        break;
-    }
+        default: /* the remaining ABANDONED_* causes: NO_IMAGE, CHAIN_GAP */
+            ESP_LOGE(TAG, "automatic Pico update abandoned: %s%s%s", why,
+                     (use_embedded ? emb.reason[0] : img.reason[0]) != '\0' ? " -- " : "",
+                     use_embedded ? emb.reason : img.reason);
+            pico_auto_update_state_set_blocking(true, why);
+            pico_auto_update_state_set_last_decision(why, false);
+            break;
+        }
 
-    default: /* the remaining ABANDONED_* causes: NO_IMAGE, CHAIN_GAP */
-        ESP_LOGE(TAG, "automatic Pico update abandoned: %s%s%s", why,
-                 (use_embedded ? emb.reason[0] : img.reason[0]) != '\0' ? " -- " : "",
-                 use_embedded ? emb.reason : img.reason);
-        pico_auto_update_state_set_blocking(true, why);
-        pico_auto_update_state_set_last_decision(why, false);
-        break;
+        if (retry_ms == 0u) {
+            break;
+        }
+        /* Sleep in 1 s steps so the post-install hold's bound is still enforced while waiting (LINK_DOWN keeps it). */
+        for (uint32_t waited = 0; waited < retry_ms; waited += 1000u) {
+            vTaskDelay(pdMS_TO_TICKS(1000u));
+            hold_service();
+        }
     }
 
 done:
+    /* M3: whichever way the task ends, a post-install hold still in force is released here (a terminal ABANDONED_*
+     * verdict set its own blocking state, which this does not touch: set_blocking() cleared the hold flag). */
+    hold_end();
+    pico_auto_update_state_set_post_install_hold(false, NULL);
     stack_margin_task_exit(&s_task); /* UB-01 */
     vTaskDelete(NULL);
 }

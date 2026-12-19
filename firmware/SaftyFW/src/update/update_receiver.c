@@ -10,9 +10,6 @@ uint8_t update_preconditions_check(const update_preconditions_t *p)
     if (!p->no_trip_pending) {
         flags |= (uint8_t)UPDATE_PRECOND_TRIP_PENDING;
     }
-    if (!p->temp_known_and_low) {
-        flags |= (uint8_t)UPDATE_PRECOND_TOO_HOT;
-    }
     return flags;
 }
 
@@ -44,16 +41,10 @@ update_begin_decision_t update_receiver_handle_begin(const update_image_header_t
         return d;
     }
 
-    // Note: protocol_version/min_compatible COMPATIBILITY is deliberately
-    // not checked here -- src/tasks/link_frame.c's already-built,
-    // already-host-tested link_frame_versions_compatible() is the single
-    // source of truth for that formula, and this module does not duplicate
-    // it. A caller that wants UPDATE_BEGIN_REFUSED_VERSION_INCOMPATIBLE
-    // reported should call that function itself and short-circuit before
-    // even reaching this one, or this function's return value simply never
-    // becomes that variant in the current call graph -- the enum value
-    // exists for that caller-side check to report through the same result
-    // type, not because this function produces it.
+    // Note: protocol_version/min_compatible COMPATIBILITY is deliberately not checked here or anywhere on the
+    // BEGIN path: link_frame_versions_compatible() already gates the link itself (an incompatible ESP never
+    // gets this far), and the former UPDATE_BEGIN_REFUSED_VERSION_INCOMPATIBLE outcome was dead (nothing ever
+    // produced it) so it was removed 2026-12-18 (review L4). The wire bit stays reserved.
 
     uint8_t target = (active_slot == 0u) ? 1u : 0u; // BOOTLOADER_SLOT_A/_B are 0/1 -- see header comment
     d.target_slot = target;

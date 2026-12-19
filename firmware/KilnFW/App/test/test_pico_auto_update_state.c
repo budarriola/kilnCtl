@@ -171,6 +171,31 @@ static void test_set_last_decision_null_reason_clears_string(void)
     TEST_CHECK(!pico_auto_update_state_decision_is_match(), "NULL reason: is_match reads false");
 }
 
+static void test_post_install_hold_blocks_then_releases(void)
+{
+    TEST_SECTION("post-install hold (OTA review M3): blocks, words itself, is superseded by any explicit verdict");
+    pico_auto_update_state_reset_for_test();
+    pico_auto_update_state_set_post_install_hold(true, "checking");
+    TEST_CHECK(pico_auto_update_state_is_blocking() && pico_auto_update_state_is_post_install_hold(), "hold blocks");
+    TEST_CHECK(strcmp(pico_auto_update_state_reason(), "checking") == 0, "hold carries its reason");
+    pico_auto_update_state_set_post_install_hold(false, NULL);
+    TEST_CHECK(!pico_auto_update_state_is_blocking() && !pico_auto_update_state_is_post_install_hold(), "release unblocks");
+
+    pico_auto_update_state_set_post_install_hold(true, "checking");
+    pico_auto_update_state_set_blocking(false, NULL);
+    TEST_CHECK(!pico_auto_update_state_is_blocking() && !pico_auto_update_state_is_post_install_hold(),
+               "a decision's set_blocking(false) supersedes the hold");
+
+    // A terminal block must survive a late hold release (the task's done: path calls release unconditionally).
+    pico_auto_update_state_set_post_install_hold(true, "checking");
+    pico_auto_update_state_set_blocking(true, "no image");
+    TEST_CHECK(pico_auto_update_state_is_blocking() && !pico_auto_update_state_is_post_install_hold(),
+               "a terminal block clears the hold flag but keeps blocking");
+    pico_auto_update_state_set_post_install_hold(false, NULL);
+    TEST_CHECK(pico_auto_update_state_is_blocking(), "releasing a hold never clears a terminal block");
+    pico_auto_update_state_reset_for_test(); // leave the module in its default state for any later test
+}
+
 void run_test_pico_auto_update_state(void)
 {
     test_default_state_is_neither_blocking_nor_warning();
@@ -190,4 +215,5 @@ void run_test_pico_auto_update_state(void)
     test_set_last_decision_non_match_reads_back_false();
     test_set_last_decision_overwrites_previous();
     test_set_last_decision_null_reason_clears_string();
+    test_post_install_hold_blocks_then_releases();
 }

@@ -324,6 +324,104 @@ static void test_slot_size_constant_matches_flash_layout(void)
     free(text);
 }
 
+// --- 2026-12-18 OTA review: partial erase (L2), erase flag (L6), BEGIN gates (M4/L4/L5), complete status (L3) ---
+
+// Copies the body of the function whose definition starts with `head`, up to the next top-level "\nstatic ".
+static char *update_task_fn_body(const char *text, const char *head)
+{
+    const char *fn = strstr(text, head);
+    if (!fn) {
+        return NULL;
+    }
+    const char *next_fn = strstr(fn + 1, "\nstatic ");
+    size_t body_len = next_fn ? (size_t)(next_fn - fn) : strlen(fn);
+    char *body = (char *)malloc(body_len + 1u);
+    if (body) {
+        memcpy(body, fn, body_len);
+        body[body_len] = '\0';
+    }
+    return body;
+}
+
+static void test_partial_erase_walk_covers_image_sectors_only(void)
+{
+    TEST_SECTION("L2: erasing ceil(image_len/4K) sectors walks exactly the image's sectors, never past them");
+    const uint32_t lens[] = { 1u, 4096u, 4097u, 131072u, 131073u, 700000u, TEST_SLOT_FLASH_SIZE };
+    for (size_t k = 0; k < sizeof(lens) / sizeof(lens[0]); k++) {
+        uint32_t erase_len = ((lens[k] + TEST_ERASE_CHUNK_SIZE - 1u) / TEST_ERASE_CHUNK_SIZE) * TEST_ERASE_CHUNK_SIZE;
+        uint32_t n = update_erase_plan_chunk_count(erase_len, TEST_ERASE_CHUNK_SIZE);
+        TEST_CHECK(n == (lens[k] + TEST_ERASE_CHUNK_SIZE - 1u) / TEST_ERASE_CHUNK_SIZE, "sector count is ceil(len/4K)");
+        uint32_t covered = 0;
+        for (uint32_t i = 0; i < n; i++) {
+            uint32_t off = 0, len = 0;
+            TEST_CHECK(update_erase_plan_chunk(0x1000u, erase_len, TEST_ERASE_CHUNK_SIZE, i, &off, &len) &&
+                           off == 0x1000u + covered && len == TEST_ERASE_CHUNK_SIZE,
+                       "each sector is contiguous and whole");
+            covered += len;
+        }
+        TEST_CHECK(covered == erase_len && erase_len >= lens[k] && erase_len - lens[k] < TEST_ERASE_CHUNK_SIZE,
+                   "coverage includes the image's last byte and ends within one sector of it");
+    }
+}
+
+static void test_update_task_begin_erase_wiring(void)
+{
+    TEST_SECTION("update_task.c: partial erase, erase flag before the erase, confirm-pending refusal, no temperature gate, complete status");
+    char *text = read_file_any(UPDATE_TASK_CANDIDATES,
+                                sizeof(UPDATE_TASK_CANDIDATES) / sizeof(UPDATE_TASK_CANDIDATES[0]));
+    TEST_CHECK(text != NULL, "update_task.c must be readable");
+    if (!text) {
+        return;
+    }
+    char *er = update_task_fn_body(text, "static bool update_task_erase_slot(");
+    char *pb = update_task_fn_body(text, "static void update_task_process_begin(");
+    char *ps = update_task_fn_body(text, "static void update_task_periodic_status(");
+    char *gp = update_task_fn_body(text, "static void update_task_gather_preconditions(");
+    TEST_CHECK(er && pb && ps && gp, "all four functions extracted");
+    if (er && pb && ps && gp) {
+        TEST_CHECK(strstr(er, "update_erase_plan_chunk_count(erase_len") != NULL &&
+                       strstr(er, "update_erase_plan_chunk_count(BOOTLOADER_SLOT_FLASH_SIZE") == NULL,
+                   "L2: the erase loop covers erase_len (image sectors), not the whole slot");
+        TEST_CHECK(strstr(er, "update_task_send_status_now(UPDATE_TASK_STATE_ERASING") != NULL &&
+                       strstr(er, "s_erase_done_sectors") != NULL,
+                   "L2: the erase loop reports progress through ERASING statuses");
+
+        const char *flag_on = strstr(pb, "s_erase_active = true");
+        const char *erase_call = strstr(pb, "!update_task_erase_slot(");
+        TEST_CHECK(flag_on != NULL && erase_call != NULL && flag_on < erase_call,
+                   "L6: the erase flag is set BEFORE the first sector is erased");
+        size_t off_count = 0;
+        for (const char *q = pb; (q = strstr(q, "s_erase_active = false")) != NULL; q++) {
+            off_count++;
+        }
+        TEST_CHECK(off_count >= 3, "L6: the erase flag is cleared on the erase failure, metadata failure and success paths");
+
+        const char *conf = strstr(pb, "if (s_confirm_pending)");
+        TEST_CHECK(conf != NULL && strstr(pb, "UPDATE_TASK_STATE_REFUSED_CONFIRM_PENDING") != NULL &&
+                       conf < flag_on,
+                   "L5: BEGIN is refused with a distinct state while the running slot is unconfirmed, before any erase");
+
+        TEST_CHECK(strstr(gp, "thermo_task_get_snapshot") == NULL && strstr(gp, "temp_known_and_low") == NULL,
+                   "M4: the BEGIN preconditions gather no temperature");
+
+        const char *comp = strstr(ps, "update_received_ranges_is_complete");
+        const char *send = comp ? strstr(comp, "update_task_pack_and_send(UPDATE_TASK_STATE_RECEIVING, 0, NULL, 0)") : NULL;
+        const char *gaps = strstr(ps, "update_received_ranges_find_gaps");
+        TEST_CHECK(send != NULL && gaps != NULL && send < gaps,
+                   "L3: a complete transfer sends a 'complete, gap_count 0' status while waiting for END");
+    }
+    TEST_CHECK(strstr(text, "UPDATE_TASK_TEMP_CEILING_C 100") == NULL && strstr(text, "UPDATE_BEGIN_REFUSED_VERSION_INCOMPATIBLE") == NULL,
+               "M4/L4: the temperature ceiling and the dead version-incompatible path are gone");
+    const char *getter = strstr(text, "bool update_task_transfer_active(void)");
+    TEST_CHECK(getter != NULL && strstr(getter, "s_erase_active") != NULL && strstr(getter, "s_erase_active") < getter + 120,
+               "L6: update_task_transfer_active() (energize refusal, reboot gate) includes the erase window");
+    free(er);
+    free(pb);
+    free(ps);
+    free(gp);
+    free(text);
+}
+
 void run_test_update_task_erase_plan(void)
 {
     test_slot_is_exactly_208_chunks();
@@ -334,4 +432,6 @@ void run_test_update_task_erase_plan(void)
     test_update_task_uses_4k_erase_chunks();
     test_erase_loop_feeds_through_the_shared_gate();
     test_slot_size_constant_matches_flash_layout();
+    test_partial_erase_walk_covers_image_sectors_only();
+    test_update_task_begin_erase_wiring();
 }

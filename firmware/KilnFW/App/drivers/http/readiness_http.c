@@ -760,7 +760,10 @@ static esp_err_t api_readiness_get_handler(httpd_req_t *req)
             st = READY_CANNOT_YET;
         }
         char detail[READINESS_DETAIL_MAX];
-        if (blocked) {
+        if (blocked && pico_auto_update_state_is_post_install_hold()) {
+            /* OTA review M3: the short post-install hold (bounded ~3 min), not a failed update. */
+            snprintf(detail, sizeof(detail), "%.190s", pico_auto_update_state_reason());
+        } else if (blocked) {
             snprintf(detail, sizeof(detail), "%s",
                      "safety processor firmware VERSION MISMATCH could not be auto-updated");
         } else if (warning) {

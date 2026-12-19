@@ -178,6 +178,7 @@ static ota_pico_relay_phase_t s_phase = OTA_PICO_RELAY_PHASE_IDLE;
 static uint32_t s_run_seq; // guarded by s_status_mux; see ota_pico_relay_status_t.run_seq
 static uint8_t s_percent = 0;
 static char s_last_error[OTA_PICO_RELAY_ERROR_MAX] = "";
+static bool s_deferred = false; // guarded by s_status_mux; see ota_pico_relay_status_t.deferred
 static bool s_relay_running = false;
 static TaskHandle_t s_relay_task = NULL;
 
@@ -200,6 +201,13 @@ static void relay_set_percent(uint8_t percent)
 {
     taskENTER_CRITICAL(&s_status_mux);
     s_percent = percent;
+    taskEXIT_CRITICAL(&s_status_mux);
+}
+
+static void relay_set_deferred(bool deferred)
+{
+    taskENTER_CRITICAL(&s_status_mux);
+    s_deferred = deferred;
     taskEXIT_CRITICAL(&s_status_mux);
 }
 
@@ -239,6 +247,7 @@ void ota_pico_relay_get_status(ota_pico_relay_status_t *out)
     out->phase = s_phase;
     out->run_seq = s_run_seq;
     out->percent = s_percent;
+    out->deferred = s_deferred;
     strncpy(out->last_error, s_last_error, sizeof(out->last_error) - 1);
     out->last_error[sizeof(out->last_error) - 1] = '\0';
     taskEXIT_CRITICAL(&s_status_mux);
@@ -322,8 +331,13 @@ static void format_update_error(uint8_t err, char *out, size_t cap)
 // Returns true iff a matching frame was observed before the deadline
 // (`*out` is filled; caller inspects out->state to see which case fired).
 // Returns false on timeout (`*out` is NOT touched).
-static bool relay_wait_for_states(SafetyLinkClass *link, uint32_t since_ms, uint32_t timeout_ms,
-                                   uint32_t accept_state_mask, safety_link_update_status_t *out)
+typedef void (*relay_status_cb_t)(const safety_link_update_status_t *st);
+
+// Same as relay_wait_for_states(), plus `on_fresh`: called with every FRESH (post-since_ms) status that does NOT end
+// the wait, so a long phase (the Pico's erase) can report its progress while it is waited out.
+static bool relay_wait_for_states_ex(SafetyLinkClass *link, uint32_t since_ms, uint32_t timeout_ms,
+                                      uint32_t accept_state_mask, safety_link_update_status_t *out,
+                                      relay_status_cb_t on_fresh)
 {
     for (;;) {
         safety_link_update_status_t st;
@@ -336,10 +350,14 @@ static bool relay_wait_for_states(SafetyLinkClass *link, uint32_t since_ms, uint
                                  (st.state == SAFETY_LINK_UPDATE_STATE_FAILED) ||
                                  (st.state == SAFETY_LINK_UPDATE_STATE_ABORTED) ||
                                  (st.state == SAFETY_LINK_UPDATE_STATE_REJECTED_SLOT_LINKAGE) ||
-                                 (st.state == SAFETY_LINK_UPDATE_STATE_REFUSED_RUNNING_IMAGE_OVERLAP);
+                                 (st.state == SAFETY_LINK_UPDATE_STATE_REFUSED_RUNNING_IMAGE_OVERLAP) ||
+                                 (st.state == SAFETY_LINK_UPDATE_STATE_REFUSED_CONFIRM_PENDING);
                 if ((bit & accept_state_mask) || terminal) {
                     *out = st;
                     return true;
+                }
+                if (on_fresh != NULL) {
+                    on_fresh(&st);
                 }
             }
         }
@@ -349,6 +367,24 @@ static bool relay_wait_for_states(SafetyLinkClass *link, uint32_t since_ms, uint
             return false;
         }
         vTaskDelay(pdMS_TO_TICKS(RELAY_STATUS_POLL_MS));
+    }
+}
+
+static bool relay_wait_for_states(SafetyLinkClass *link, uint32_t since_ms, uint32_t timeout_ms,
+                                   uint32_t accept_state_mask, safety_link_update_status_t *out)
+{
+    return relay_wait_for_states_ex(link, since_ms, timeout_ms, accept_state_mask, out, NULL);
+}
+
+// Erase progress (OTA review L2): the Pico reports sectors done/total in the ERASING status's received/total
+// fields. Maps to 0..RELAY_ERASE_PCT_END so the bar moves during the erase instead of sitting at 0 %. An older
+// Pico reports total 0: nothing to show, the bar just stays where it was.
+#define RELAY_ERASE_PCT_END 10u
+static void relay_erase_progress_cb(const safety_link_update_status_t *st)
+{
+    if (st->state == SAFETY_LINK_UPDATE_STATE_ERASING && st->total_chunks > 0u &&
+        st->received_chunks <= st->total_chunks) {
+        relay_set_percent((uint8_t)(((uint64_t)st->received_chunks * RELAY_ERASE_PCT_END) / st->total_chunks));
     }
 }
 
@@ -433,9 +469,9 @@ static void relay_send_abort(SafetyLinkClass *link)
 #define RELAY_S6A_ONLY_MASK     0x0020u
 #define RELAY_S7_ONLY_MASK      0x0080u // E-stop pressed (owner 2026-11-29: an update completes with it pressed)
 
-// Pico trip masks an update may run over: none, S6a alone (the update's own reboot leftover) or S7 alone (E-stop
-// pressed; the Pico persists the S7 latch across its deliberate reboot and still refuses the reboot if the E-stop
-// was released). The Pico sends a single-bit mask from one trip reason, so S7|S6a is DEFENSIVE tolerance only,
+// Pico trip masks an update may run over: none, S6a alone (the update's own reboot leftover) or S7 alone (the Pico
+// persists the S7 latch across its deliberate reboot and restores it whatever the live E-stop level, so it neither
+// blocks the update nor is erased by it; OTA review M5, 2026-12-18). The Pico sends a single-bit mask from one trip reason, so S7|S6a is DEFENSIVE tolerance only,
 // not a reachable scenario. Any other bit is a real trip a reboot would erase.
 static bool relay_trip_mask_updatable(uint16_t mask)
 {
@@ -455,6 +491,7 @@ static void relay_reboot_into_new_slot(SafetyLinkClass *link, bool *ok, char *re
     relay_authority_heat_run_active(&profile_running, &autotune_running);
     if (profile_running || autotune_running) {
         *ok = false;
+        relay_set_deferred(true); // the install is done; only the reboot waits for idle (re-evaluated, no budget)
         format_reason(reason, cap,
                       "image installed but the Pico was NOT rebooted (a firing or autotune is active); the "
                       "update is not finished: retry when idle");
@@ -689,8 +726,20 @@ static void relay_task_fn(void *arg)
                      "Pico refused: update would overwrite its running flat image; reflash via SWD");
             goto abort_and_fail;
         }
+        if (st.state == SAFETY_LINK_UPDATE_STATE_REFUSED_CONFIRM_PENDING) {
+            // OTA review L5: the Pico's running slot is not confirmed yet. A deferral: retry later, no budget.
+            relay_set_deferred(true);
+            format_reason(reason, sizeof(reason),
+                          "Pico deferred UPDATE_BEGIN: its running image is not confirmed yet (retry later)");
+            goto abort_and_fail;
+        }
         if (st.state == SAFETY_LINK_UPDATE_STATE_REFUSED) {
             format_update_error(st.last_error, err_str, sizeof(err_str));
+            // Relay closed / trip pending alone: the kiln is not idle (or a trip is latched), not the update's fault.
+            const uint8_t deferral_bits = SAFETY_LINK_UPDATE_ERR_RELAY_CLOSED | SAFETY_LINK_UPDATE_ERR_TRIP_PENDING;
+            if (st.last_error != 0u && (st.last_error & (uint8_t)~deferral_bits) == 0u) {
+                relay_set_deferred(true);
+            }
             format_reason(reason, sizeof(reason), "Pico refused UPDATE_BEGIN: %s", err_str);
             goto abort_and_fail;
         }
@@ -703,8 +752,9 @@ static void relay_task_fn(void *arg)
 
         if (st.state == SAFETY_LINK_UPDATE_STATE_ERASING) {
             relay_set_phase(OTA_PICO_RELAY_PHASE_ERASING);
-            bool got_recv = relay_wait_for_states(args.link, t0, RELAY_ERASE_TIMEOUT_MS,
-                                                    (1u << SAFETY_LINK_UPDATE_STATE_RECEIVING), &st);
+            bool got_recv = relay_wait_for_states_ex(args.link, t0, RELAY_ERASE_TIMEOUT_MS,
+                                                       (1u << SAFETY_LINK_UPDATE_STATE_RECEIVING), &st,
+                                                       relay_erase_progress_cb);
             if (!got_recv) {
                 format_reason(reason, sizeof(reason), "Pico did not confirm RECEIVING within %u ms of erase",
                          (unsigned)RELAY_ERASE_TIMEOUT_MS);
@@ -759,7 +809,8 @@ static void relay_task_fn(void *arg)
             // verification/finalization below -- the first pass alone is
             // not "done", so it should not report 100%.
             if ((idx % 32u) == 0u || idx + 1u == total_chunks) {
-                relay_set_percent((uint8_t)(((uint64_t)(idx + 1u) * 60u) / total_chunks));
+                relay_set_percent((uint8_t)(RELAY_ERASE_PCT_END +
+                                            ((uint64_t)(idx + 1u) * (60u - RELAY_ERASE_PCT_END)) / total_chunks));
             }
         }
     }
@@ -986,6 +1037,7 @@ bool ota_pico_relay_start(SafetyLinkClass *link, uint32_t image_length, uint32_t
     relay_set_percent(0);
     taskENTER_CRITICAL(&s_status_mux);
     s_run_seq++;
+    s_deferred = false;
     s_last_error[0] = '\0';
     taskEXIT_CRITICAL(&s_status_mux);
 

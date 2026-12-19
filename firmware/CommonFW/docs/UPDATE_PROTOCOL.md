@@ -90,8 +90,8 @@ must therefore be refused unless all of the following hold:
 | No profile running, no autotune running | ESP | An update mid-firing abandons a hot kiln |
 | No heater commanded on, all SSRs off | ESP | Same, without a profile. Firmware updates check every relay, zone-owned or not |
 | `run_state` shows the kiln idle | ESP | Catches a firing that survived a reboot |
-| Safety relay K4 open, no trip pending | Pico | The safety processor's own veto |
-| Measured temperature below a configured ceiling | Pico (ESP: non-update callers only) | A cooling kiln is still a hot kiln. Default 100 °C |
+| Safety relay K4 open, no trip pending | Pico | The safety processor's own veto. An S7-only E-stop latch (optionally plus S6a) is not "a trip pending", whatever the live E-stop level: the Pico persists it across its reboot and restores it (owner 2026-11-29) |
+| Running Pico slot confirmed (not PENDING_VERIFY) | Pico | Erasing the other slot would destroy the last VALID fallback. Refused with state 10, a deferral the ESP retries later |
 | Link healthy and versions exchanged | ESP | Do not start a transfer over a link that is already marginal |
 
 **ESP side, owner decision 2026-11-27:** a firmware update is allowed whenever
@@ -102,7 +102,12 @@ unplugged thermocouple no longer blocks one
 Other callers of the same gate (config writes, backup restore, factory reset,
 `sw_reset`) still check temperatures.
 
-The Pico enforces the last three **itself**. It does not take the ESP's word for
+**No temperature precondition anywhere on an update (owner 2026-11-27, Pico side
+removed 2026-12-18):** the Pico no longer refuses UPDATE_BEGIN for a hot kiln or an
+invalid J7 reading. `last_error` bits 2 (TOO_HOT) and 4 (VERSION_INCOMPATIBLE) are
+reserved and never emitted; protocol compatibility is the link handshake's job.
+
+The Pico enforces its own preconditions **itself**. It does not take the ESP's word for
 it, for the same reason the whole safety processor exists: the ESP is the thing
 that might be wrong.
 
@@ -437,7 +442,12 @@ Additive to `LINK_PROTOCOL.md`. All are ESP→Pico except the responses.
 4 VERIFYING, 5 COMPLETE, 6 ABORTED, 7 FAILED, 8 REJECTED_SLOT_LINKAGE (a
 CRC-good image whose initial SP or reset vector does not belong to the target
 slot; it reuses the CRC_MISMATCH error bit, so only `state == 8` tells it apart),
-9 REFUSED_RUNNING_IMAGE_OVERLAP (application receiver only). The Pico
+9 REFUSED_RUNNING_IMAGE_OVERLAP (application receiver only),
+10 REFUSED_CONFIRM_PENDING (UPDATE_BEGIN deferred: the running slot is still
+unconfirmed; `last_error` 0). While ERASING, `total_chunks`/`received_chunks`
+carry the 4K sector erase progress; the Pico erases only `ceil(image_len/4K)`
+sectors. When every chunk has arrived the periodic RECEIVING status carries
+`gap_count` 0, so the ESP can send UPDATE_END at once. The Pico
 bootloader's recovery receiver (`firmware/SaftyFW/bootloader/recovery_update.c`)
 also appends a 2-byte slot trailer `[active_slot][target_slot]` after the gap
 list (0/1 = slot A/B, 0xFF = unknown). A parser that reads only the header plus

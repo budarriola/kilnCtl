@@ -312,7 +312,6 @@ static void recovery_process_begin(const uint8_t *payload, uint8_t length)
     update_preconditions_t precond = {
         .relay_open = true,
         .no_trip_pending = true,
-        .temp_known_and_low = true,
     };
 
     update_image_header_t hdr;
@@ -340,9 +339,6 @@ static void recovery_process_begin(const uint8_t *payload, uint8_t length)
         return;
     case UPDATE_BEGIN_REFUSED_HEADER_INVALID:
         recovery_send_status_now(R_STATE_REFUSED, STATUS_ERR_HEADER_INVALID);
-        return;
-    case UPDATE_BEGIN_REFUSED_VERSION_INCOMPATIBLE:
-        recovery_send_status_now(R_STATE_REFUSED, STATUS_ERR_VERSION_INCOMPATIBLE);
         return;
     case UPDATE_BEGIN_ACCEPTED:
         break;

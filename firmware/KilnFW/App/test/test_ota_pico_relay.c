@@ -939,6 +939,73 @@ static void test_begin_staged_pending_back_on_old_slot_fails(void)
     CHECK(st.phase == OTA_PICO_RELAY_PHASE_FAILED);
 }
 
+static void test_begin_deferrals_are_flagged(void)
+{
+    ota_pico_relay_status_t st;
+    // OTA review L5: the Pico's running slot is unconfirmed -> a deferral (no attempt budget), not a failure.
+    test_reset_relay_state();
+    fake_status_push(SAFETY_LINK_UPDATE_STATE_REFUSED_CONFIRM_PENDING, 0, 0, NULL);
+    run_relay(500);
+    ota_pico_relay_get_status(&st);
+    CHECK(st.phase == OTA_PICO_RELAY_PHASE_FAILED);
+    CHECK(st.deferred);
+    CHECK(strstr(st.last_error, "not confirmed yet") != NULL);
+    CHECK(g_ota_http_update_end_calls == 1);
+
+    // Relay closed / trip pending alone: the kiln is not idle -> deferral.
+    test_reset_relay_state();
+    fake_status_push(SAFETY_LINK_UPDATE_STATE_REFUSED, SAFETY_LINK_UPDATE_ERR_RELAY_CLOSED, 0, NULL);
+    run_relay(500);
+    ota_pico_relay_get_status(&st);
+    CHECK(st.phase == OTA_PICO_RELAY_PHASE_FAILED && st.deferred);
+    test_reset_relay_state();
+    fake_status_push(SAFETY_LINK_UPDATE_STATE_REFUSED, SAFETY_LINK_UPDATE_ERR_TRIP_PENDING, 0, NULL);
+    run_relay(500);
+    ota_pico_relay_get_status(&st);
+    CHECK(st.phase == OTA_PICO_RELAY_PHASE_FAILED && st.deferred);
+
+    // A real refusal (header rejected) is a failure that spends budget.
+    test_reset_relay_state();
+    fake_status_push(SAFETY_LINK_UPDATE_STATE_REFUSED, SAFETY_LINK_UPDATE_ERR_HEADER_INVALID, 0, NULL);
+    run_relay(500);
+    ota_pico_relay_get_status(&st);
+    CHECK(st.phase == OTA_PICO_RELAY_PHASE_FAILED && !st.deferred);
+    // Relay closed together with a real error is not purely a deferral.
+    test_reset_relay_state();
+    fake_status_push(SAFETY_LINK_UPDATE_STATE_REFUSED,
+                     SAFETY_LINK_UPDATE_ERR_RELAY_CLOSED | SAFETY_LINK_UPDATE_ERR_HEADER_INVALID, 0, NULL);
+    run_relay(500);
+    ota_pico_relay_get_status(&st);
+    CHECK(st.phase == OTA_PICO_RELAY_PHASE_FAILED && !st.deferred);
+}
+
+static void test_post_install_reboot_gated_while_firing_is_deferral(void)
+{
+    // The install finished but a firing started: only the reboot waits for idle -> a deferral (re-evaluated, no budget).
+    test_reset_relay_state();
+    g_fake_profile_running = true;
+    run_staged_relay();
+    ota_pico_relay_status_t st;
+    ota_pico_relay_get_status(&st);
+    CHECK(st.phase == OTA_PICO_RELAY_PHASE_FAILED && st.deferred);
+}
+
+static void test_erase_progress_moves_the_bar(void)
+{
+    // OTA review L2: the Pico reports sectors done/total while erasing; the bar must not sit at 0 %.
+    test_reset_relay_state();
+    fake_status_push(SAFETY_LINK_UPDATE_STATE_ERASING, 0, 0, NULL); // BEGIN reply
+    fake_status_push(SAFETY_LINK_UPDATE_STATE_ERASING, 0, 0, NULL);
+    g_status_queue[g_status_queue_len - 1].total_chunks = 32;
+    g_status_queue[g_status_queue_len - 1].received_chunks = 16;
+    // queue then exhausted: the RECEIVING wait times out, leaving the last progress value behind
+    run_relay(500);
+    ota_pico_relay_status_t st;
+    ota_pico_relay_get_status(&st);
+    CHECK(st.phase == OTA_PICO_RELAY_PHASE_FAILED);
+    CHECK(st.percent == 5); // 16/32 of the 10 % erase span
+}
+
 static void test_begin_overlap(void)
 {
     test_reset_relay_state();
@@ -1356,6 +1423,9 @@ int main(void)
     test_begin_failed();
     test_begin_aborted();
     test_begin_overlap();
+    test_begin_deferrals_are_flagged();
+    test_post_install_reboot_gated_while_firing_is_deferral();
+    test_erase_progress_moves_the_bar();
     test_begin_staged_pending_reboots_without_push();
     test_begin_staged_reboot_covers_stale_slot_and_s6a();
     test_begin_staged_pending_gated_while_firing();

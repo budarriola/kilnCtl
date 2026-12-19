@@ -79,6 +79,13 @@ bool pico_update_attempts_load(uint32_t pair_hash, uint32_t *out_count, bool *ou
  * same wrong guess for the whole budget. */
 bool pico_update_attempts_record_attempt(uint32_t pair_hash, int slot_tried, uint32_t *out_new_count);
 
+/* Takes back ONE attempt for `pair_hash` (count-1, floor 0), preserving the failed flag and last_slot. For a relay
+ * that ended as a DEFERRAL (the Pico said "not now": running slot unconfirmed, relay closed, trip pending, a firing
+ * started): record_attempt() runs before the relay is handed off, so a deferral must give the unit back or a busy
+ * kiln would burn the whole 3-attempt budget without a real attempt (OTA review M3, 2026-12-18). Returns true iff
+ * the lowered count is confirmed (or there was nothing to take back for this pair). */
+bool pico_update_attempts_refund_attempt(uint32_t pair_hash);
+
 /* Pure slot selection (no I/O). If `wire_known`, the Pico's report wins: the
  * result is the opposite of the reported active slot (`wire_active_is_b`).
  * Otherwise the result alternates from `last_slot` (0=A,1=B) when

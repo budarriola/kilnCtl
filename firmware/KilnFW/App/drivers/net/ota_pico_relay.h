@@ -130,7 +130,10 @@ typedef enum {
 typedef struct {
     ota_pico_relay_phase_t phase;
     uint32_t run_seq; // incremented by every ota_pico_relay_start() that launches a run; ties an outcome to ITS run
-    uint8_t percent; // 0-100; meaningful from SENDING onward, otherwise the last value reached
+    uint8_t percent; // 0-100; ERASING reports 0..10 from the Pico's sector progress, SENDING 10..60
+    bool deferred;   // the run ended without a real attempt: the Pico (or the kiln state) asked to retry later
+                     // (running slot unconfirmed, relay closed, trip pending, firing started). The caller
+                     // must not spend attempt budget on it and retries when idle.
     char    last_error[OTA_PICO_RELAY_ERROR_MAX]; // "" while IDLE, "ok" on success, a specific
                                                     // reason otherwise -- never a generic string,
                                                     // same convention as ota_interlock.h/ota_record.h
@@ -183,8 +186,9 @@ bool ota_pico_relay_start(SafetyLinkClass *link, uint32_t image_length, uint32_t
 // uses instead.
 void ota_pico_relay_get_status(ota_pico_relay_status_t *out);
 
-// True when the Pico's UPDATE_BEGIN would not refuse for a latched trip: no trip, or S7 (E-stop pressed; owner
-// 2026-11-29, update with the E-stop pressed) alone (S7|S6a is tolerated defensively, never sent by the Pico). Any other latched bit refuses TRIP_PENDING,
+// True when the Pico's UPDATE_BEGIN would not refuse for a latched trip: no trip, or an S7-only latch whatever the
+// live E-stop level (owner 2026-11-29: the S7 latch never blocks an update and is never erased by it; the Pico
+// persists it across its reboot; S7|S6a is tolerated defensively, never sent by the Pico). Any other latched bit refuses TRIP_PENDING,
 // and the auto-update path must stand down BEFORE it records an attempt (a refusal for a trip that is not the
 // update's own must not spend pico_update_attempts budget). Pure.
 bool ota_pico_relay_trip_mask_allows_begin(uint16_t trip_mask);

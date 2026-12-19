@@ -99,6 +99,15 @@ const char *pico_auto_update_state_last_decision(void);
  * pico_auto_update_state_set_last_decision() was a genuine identity match. */
 bool pico_auto_update_state_decision_is_match(void);
 
+/* OTA review M3 (2026-12-18): a SHORT blocking hold for the window right after an ESP firmware install, until the
+ * boot task reaches its first Pico decision (bounded by the task to ~3 min, after which it falls back to the
+ * non-blocking warning). While held, is_blocking() is true (profile and autotune starts get the readiness 409) and
+ * is_post_install_hold() is true so /api/readiness can word it as "checking", not as a version mismatch. Any
+ * explicit set_blocking() call (a decision, or a terminal ABANDONED_*) supersedes and clears the hold flag.
+ * set_post_install_hold(false) releases only a hold still in force; it never clears a terminal block. */
+bool pico_auto_update_state_is_post_install_hold(void);
+void pico_auto_update_state_set_post_install_hold(bool on, const char *reason);
+
 /* TEST ONLY. Resets every static in this module back to its zero-init
  * default (not blocking, not warning, no decision recorded). Never called
  * from firmware -- this module's real "reset" is a fresh boot, which

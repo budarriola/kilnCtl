@@ -787,15 +787,19 @@ typedef enum {
      * it as terminal and would sit out the full RELAY_ERASE_TIMEOUT_MS
      * (120 s) waiting for a RECEIVING that will never come. */
     SAFETY_LINK_UPDATE_STATE_REFUSED_RUNNING_IMAGE_OVERLAP = 9,
+    /* 2026-12-18 (SaftyFW update_task.c, OTA review L5): UPDATE_BEGIN refused because the Pico's running slot is
+     * still PENDING_VERIFY (unconfirmed); erasing the other slot would destroy the last VALID fallback. A
+     * DEFERRAL, not a failure: last_error is 0 and the caller retries later without spending attempt budget. */
+    SAFETY_LINK_UPDATE_STATE_REFUSED_CONFIRM_PENDING = 10,
 } safety_link_update_state_t;
 
 /* UPDATE_STATUS_ERR_* bitmask, SaftyFW src/tasks/update_task.c -- mirrored,
  * same reasoning as above. */
 #define SAFETY_LINK_UPDATE_ERR_RELAY_CLOSED         (1u << 0)
 #define SAFETY_LINK_UPDATE_ERR_TRIP_PENDING         (1u << 1)
-#define SAFETY_LINK_UPDATE_ERR_TOO_HOT              (1u << 2)
+#define SAFETY_LINK_UPDATE_ERR_TOO_HOT              (1u << 2) /* legacy: current SaftyFW never emits it (no temperature gate) */
 #define SAFETY_LINK_UPDATE_ERR_HEADER_INVALID       (1u << 3)
-#define SAFETY_LINK_UPDATE_ERR_VERSION_INCOMPATIBLE (1u << 4)
+#define SAFETY_LINK_UPDATE_ERR_VERSION_INCOMPATIBLE (1u << 4) /* legacy: never emitted (dead path removed 2026-12-18) */
 #define SAFETY_LINK_UPDATE_ERR_RETRANSMIT_CAP       (1u << 5)
 #define SAFETY_LINK_UPDATE_ERR_CRC_MISMATCH         (1u << 6)
 #define SAFETY_LINK_UPDATE_ERR_INTERNAL             (1u << 7)
