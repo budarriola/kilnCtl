@@ -9,9 +9,17 @@ $guard = Join-Path $saftyDir "tools\refuse_bench_only_image.cmake"
 $tmp = Join-Path ([IO.Path]::GetTempPath()) ("benchmarker_" + [guid]::NewGuid().ToString("N"))
 New-Item -ItemType Directory -Path $tmp | Out-Null
 function Fail([string]$m) { Write-Host "FAILED: $m" -ForegroundColor Red; Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue; exit 1 }
+# A clean throwaway git repo as PROJECT_ROOT so the dirty flag is 0 unless the bench marker forces it.
+$repo = Join-Path $tmp "repo"; New-Item -ItemType Directory -Path $repo | Out-Null
+$ErrorActionPreference = "Continue"
+& git -C $repo init -q 2>&1 | Out-Null
+"x" | Set-Content (Join-Path $repo "f.txt")
+& git -C $repo add f.txt 2>&1 | Out-Null
+& git -C $repo -c user.name=t -c user.email=t@t commit -qm init 2>&1 | Out-Null
+$ErrorActionPreference = "Stop"
 function Gen([string]$on, [string]$name) {
     $out = Join-Path $tmp $name
-    $a = @("-DOUT=$out", "-DPROJECT_ROOT=$saftyDir", "-DTHIS_PROJECT_DIR=$saftyDir")
+    $a = @("-DOUT=$out", "-DPROJECT_ROOT=$repo", "-DTHIS_PROJECT_DIR=$repo")
     if ($on -ne "") { $a += "-DBENCH_ONLY_ON=$on" }
     $a += @("-P", $gen)
     & cmake @a | Out-Null
@@ -35,6 +43,7 @@ foreach ($o in "SAFTYFW_ENABLE_USB_STDIO", "SAFTYFW_HONOR_SIM_PLANT", "SAFTYFW_T
     if ((Get-Content -Raw $h) -notmatch '#define SAFTYFW_GIT_DIRTY 1') { Fail "$o alone did not report dirty=1" }
     if ((Guard $h) -eq 0) { Fail "guard accepted a header built with only $o" }
 }
+if ((Get-Content -Raw $clean) -notmatch '#define SAFTYFW_GIT_DIRTY 0') { Fail "clean header in a clean repo must report dirty=0" }
 if ((Guard $clean) -ne 0) { Fail "guard rejected a clean header" }
 if ((Guard $bench) -eq 0) { Fail "guard accepted a bench-only header" }
 $nomark = Join-Path $tmp "nomark.h"; "#define SAFTYFW_GIT_COMMIT `"x`"" | Set-Content $nomark
