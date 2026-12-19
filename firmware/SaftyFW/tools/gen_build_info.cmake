@@ -24,6 +24,18 @@ if(NOT DEFINED SIM_PLANT_HONORED)
     set(SIM_PLANT_HONORED 0)
 endif()
 
+# BENCH_ONLY_ON: comma list of bench-only CMake options that are ON (empty when
+# none). Emitted as SAFTYFW_BENCH_ONLY_OPTIONS 0/1 plus the names, so the KilnFW
+# embed step and a check can refuse a bench image.
+if(NOT DEFINED BENCH_ONLY_ON)
+    set(BENCH_ONLY_ON "")
+endif()
+if(BENCH_ONLY_ON STREQUAL "")
+    set(BENCH_ONLY_FLAG 0)
+else()
+    set(BENCH_ONLY_FLAG 1)
+endif()
+
 find_package(Git QUIET)
 
 set(commit "unknown")
@@ -130,6 +142,10 @@ string(APPEND _content "// runtime state -- this is the compile-time fact, so a 
 string(APPEND _content "// identified from this header alone and never mistaken for a production one.\n")
 string(APPEND _content "// See CMakeLists.txt's SAFTYFW_HONOR_SIM_PLANT comment.\n")
 string(APPEND _content "#define SAFTYFW_BUILD_SIM_PLANT_HONORED ${SIM_PLANT_HONORED}\n")
+string(APPEND _content "// 1 if ANY bench-only option (USB_STDIO, THERMO_ASSUME_DRDY, HONOR_SIM_PLANT) is ON.\n")
+string(APPEND _content "// Such an image must never be embedded in KilnFW or shipped.\n")
+string(APPEND _content "#define SAFTYFW_BENCH_ONLY_OPTIONS ${BENCH_ONLY_FLAG}\n")
+string(APPEND _content "#define SAFTYFW_BENCH_ONLY_OPTION_NAMES \"${BENCH_ONLY_ON}\"\n")
 string(APPEND _content "\n#endif // SAFTYFW_BUILD_INFO_H\n")
 
 string(RANDOM LENGTH 8 _nonce)

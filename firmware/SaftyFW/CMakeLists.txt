@@ -479,6 +479,19 @@ else()
     set(_saftyfw_sim_plant_honored 0)
 endif()
 
+# Every bench-only option, as a ;-list of the names that are ON in this
+# configure. gen_build_info.cmake bakes it into saftyfw_build_info.h as
+# SAFTYFW_BENCH_ONLY_OPTIONS (0/1) + SAFTYFW_BENCH_ONLY_OPTION_NAMES, and
+# KilnFW's App/drivers/CMakeLists.txt refuses to embed slot bins whose header
+# says 1. Add any new bench-only option to this list.
+set(_saftyfw_bench_on "")
+foreach(_opt SAFTYFW_ENABLE_USB_STDIO SAFTYFW_THERMO_ASSUME_DRDY SAFTYFW_HONOR_SIM_PLANT)
+    if(${_opt})
+        list(APPEND _saftyfw_bench_on ${_opt})
+    endif()
+endforeach()
+string(REPLACE ";" "," _saftyfw_bench_on_csv "${_saftyfw_bench_on}")
+
 set(SAFTYFW_BUILD_INFO_HEADER "${CMAKE_CURRENT_BINARY_DIR}/saftyfw_build_info.h")
 add_custom_target(saftyfw_build_info ALL
     COMMAND ${CMAKE_COMMAND}
@@ -486,6 +499,7 @@ add_custom_target(saftyfw_build_info ALL
         -DPROJECT_ROOT=${SAFTYFW_GIT_TOPLEVEL}
         -DTHIS_PROJECT_DIR=${CMAKE_CURRENT_SOURCE_DIR}
         -DSIM_PLANT_HONORED=${_saftyfw_sim_plant_honored}
+        -DBENCH_ONLY_ON=${_saftyfw_bench_on_csv}
         -P ${CMAKE_CURRENT_LIST_DIR}/tools/gen_build_info.cmake
     BYPRODUCTS ${SAFTYFW_BUILD_INFO_HEADER}
     COMMENT "Regenerating saftyfw_build_info.h (git commit/dirty/build time/SIM_PLANT-honored)"

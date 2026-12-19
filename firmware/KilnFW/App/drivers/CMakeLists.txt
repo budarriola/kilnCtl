@@ -151,6 +151,13 @@ if(NOT CMAKE_BUILD_EARLY_EXPANSION)
                              "arm-none-eabi-objcopy -O binary firmware/SaftyFW/build/SaftyFW_slotB.elf "
                              "${KILNCTL_SAFTYFW_SLOTB_BIN}")
     endif()
+    # Refuse to embed a bench-only SaftyFW image (SAFTYFW_THERMO_ASSUME_DRDY,
+    # SAFTYFW_HONOR_SIM_PLANT, SAFTYFW_ENABLE_USB_STDIO). The header sits next to
+    # the bins; a missing header or marker means the build cannot be proven clean.
+    set(KILNCTL_SAFTYFW_BUILD_INFO "${KILNCTL_REPO_ROOT}/firmware/SaftyFW/build/saftyfw_build_info.h")
+    include("${KILNCTL_REPO_ROOT}/firmware/SaftyFW/tools/refuse_bench_only_image.cmake")
+    kilnctl_refuse_bench_only_saftyfw("${KILNCTL_SAFTYFW_BUILD_INFO}")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${KILNCTL_SAFTYFW_BUILD_INFO}")
 endif()
 
 # esp_driver_tsens (driver/temperature_sensor.h, used by board_temps.c for
