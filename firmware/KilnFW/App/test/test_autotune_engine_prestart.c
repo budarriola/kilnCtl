@@ -12195,7 +12195,7 @@ static void test_az_persist_review_fixes(void)
     s_stub_swap_pending = true;
     az_persist_restore_tick();
     TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_IDLE && s_azp_have && s_azp_erases == 0, "B-H1: a kiln-config swap pending: record kept");
-    s_stub_swap_asks = 0;
+    s_at.az_swap_cached = false; s_stub_swap_asks = 0;
     for (int i = 0; i < 5; i++) az_persist_restore_tick();
     TEST_CHECK(s_stub_swap_asks == 1, "L4: a swap that stays pending is asked about once, not every tick");
     s_stub_swap_pending = false;

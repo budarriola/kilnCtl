@@ -26,6 +26,8 @@ void autotune_engine_abort_operator(const char *reason) { (void)reason; }
 /* The POST handlers in the included source reference these; the GET tests never refuse a start. */
 const char *profile_executor_start_refusal_item(void) { return NULL; }
 void profile_executor_start_refusal_clear(void) { }
+bool autotune_engine_is_active(void) { return false; }
+bool autotune_engine_az_dismiss(void) { return false; }
 static autotune_coupling_matrix_t f_matrix;
 void autotune_engine_get_coupling_matrix(autotune_coupling_matrix_t *out) { *out = f_matrix; }
 static autotune_rga_t f_rga;
