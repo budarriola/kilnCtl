@@ -740,6 +740,14 @@ static void test_s7_persist_image_sends_reboot_with_estop_released(void)
     CHECK(g_fake_reboot_calls == 0);
     CHECK(st.deferred);
 
+    test_reset_relay_state(); // an unrelated capability bit alone is not S7_PERSIST: deferral
+    put_identity(200, true, 0x2u);
+    s7_released_status();
+    run_happy_relay();
+    ota_pico_relay_get_status(&st);
+    CHECK(g_fake_reboot_calls == 0);
+    CHECK(st.deferred);
+
     test_reset_relay_state(); // old Pico firmware still refuses ESTOP_RELEASED: stays a deferral
     put_identity(200, true, SAFTYFW_IMAGE_CAP_S7_PERSIST);
     s7_released_status();
