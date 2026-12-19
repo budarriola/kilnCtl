@@ -10992,6 +10992,26 @@ static void test_atfit(void)
         TEST_CHECK(n_fast >= AZ_RELAY_MIN_S && n_slow > n_fast && n_slow <= AZ_RELAY_MAX_S, "AT-FIT a: the start-time relay prediction follows the stored tau, inside [AZ_RELAY_MIN_S, AZ_RELAY_MAX_S]");
         TEST_CHECK(az_relay_need_start_s(0u) == (uint32_t)AUTOTUNE_AZ_RELAY_EXPECTED_S, "AT-FIT a: no tuned zone with a model: the flat allowance");
     }
+    /* (a) end to end: a slower ramp limit lengthens the run; a started run over 85 % of the cap leaves the warning in the caller's text slot, a short one leaves it empty */
+    {
+        char err[200] = {0};
+        const float ramp0 = s_stub_get_max_ramp_value;
+        k_start();
+        TEST_CHECK(k_run_all(0.0f, err, sizeof(err)) && err[0] == '\0', "AT-FIT a: a normal start leaves the text slot empty (no warning)");
+        int found = 0;
+        float warn_ramp = 0.0f;
+        for (float r = 90.0f; r >= 30.0f && !found; r -= 2.0f) {
+            k_start();
+            s_stub_get_max_ramp_value = r;
+            err[0] = '\0';
+            const bool ok = k_run_all(0.0f, err, sizeof(err));
+            if (ok && strstr(err, "predicted run time") != NULL) { found = 1; warn_ramp = r; }
+        }
+        s_stub_get_max_ramp_value = ramp0;
+        TEST_CHECK(found, "AT-FIT a: some ramp limit gives a started run whose predicted time is near the cap: the start succeeds and the text slot carries the warning");
+        (void)warn_ramp;
+        k_start();
+    }
     /* (b) the store limit follows the predicted relay time: 2 h up to 60 min of need, then 2 x need, never over 4 h */
     {
         TEST_CHECK(az_relay_ncap_for(AZ_RELAY_MIN_S) == AZ_RELAY_N && az_relay_ncap_for(3600u) == AZ_RELAY_N, "AT-FIT b: a relay needing up to 1 h keeps the 2 h store (nothing changes for today's kilns)");

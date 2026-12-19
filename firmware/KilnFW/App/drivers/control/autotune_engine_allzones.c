@@ -930,7 +930,7 @@ static AZ_NOINLINE bool az_settle_sample(az_ws_t *w)
     if (az_ws_pinned_low_above_band(w, w->t_test_c, &pz)) { /* AT-FIT (c): a zone above the band with its heater off, flat or rising: its neighbours hold it there */
         if (++w->low_run >= AZ_LOW_PIN_SAMPLES) {
             w->flags |= AUTOTUNE_AZ_FLAG_PINNED_LOW;
-            snprintf(w->msg, sizeof(w->msg), "zone %u stayed above the band at T_test with its heater off for 30 min (heated by its neighbours): it cannot be identified, no dwell", (unsigned)pz + 1u);
+            snprintf(w->msg, sizeof(w->msg), "zone %u above the band, heater off for 30 min (neighbours heat it): cannot identify, no dwell", (unsigned)pz + 1u);
             az_finish(w, true, w->msg);
             return false;
         }
