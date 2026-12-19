@@ -507,10 +507,17 @@ bool ota_pico_relay_trip_mask_allows_begin(uint16_t trip_mask)
 // E-stop level. A v2-only (older) image, an unreadable partition or a missing record answers false, which keeps
 // the deferral. Window = overlap carry + chunk, both multiples of 4, so every scan starts 4-byte aligned in the
 // image (saftyfw_image_identity_find_v3()'s precondition). PSRAM static: relay task only, no DRAM bss.
+// noinline keeps the helper's 64 B record local off relay_reboot_into_new_slot's deep send_reboot path (stack
+// budget). cl.exe (host tests include this file) rejects the GCC attribute, so it is guarded.
+#if defined(_MSC_VER)
+#define RELAY_NOINLINE
+#else
+#define RELAY_NOINLINE __attribute__((noinline))
+#endif
 #define RELAY_CAPS_CHUNK 1024u
 static EXT_RAM_BSS_ATTR uint8_t s_caps_buf[SAFTYFW_IMAGE_IDENTITY_SCAN_OVERLAP + RELAY_CAPS_CHUNK];
 
-static bool relay_staged_image_s7_persist(void)
+static RELAY_NOINLINE bool relay_staged_image_s7_persist(void)
 {
     const esp_partition_t *part = ota_pico_img_partition();
     const uint32_t length = s_relay_args.image_length;
