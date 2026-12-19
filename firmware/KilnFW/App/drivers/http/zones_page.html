@@ -540,6 +540,7 @@ firing or autotune runs).</p>
 <button id="azStartBtn" type="button">Start all-zones autotune</button>
 <button id="azAbortBtn" type="button">Abort</button>
 <button id="azAcceptBtn" type="button" disabled>Accept all</button>
+<button id="azDiscardBtn" type="button" disabled>Discard result</button>
 <p id="azRelayStopWarn" class="verdict-bad" style="display:none;"></p>
 <p id="azStatus" class="hint kc-live-value">Idle.</p>
 <p id="azFlags" class="verdict-bad" style="display:none;"></p>
@@ -4039,6 +4040,7 @@ function azReset() {
   document.getElementById('azResults').innerHTML = '';
   document.getElementById('azTraceLink').style.display = 'none';
   document.getElementById('azAcceptBtn').disabled = true;
+  document.getElementById('azDiscardBtn').disabled = true;
 }
 function azRender() {
   var s = azLastS;
@@ -4058,6 +4060,7 @@ function azRender() {
   document.getElementById('azResults').innerHTML = azResultsHtml(p, window.kcEscapeHtml);
   document.getElementById('azTraceLink').style.display = (p.state !== 'idle' && s.sample_count > 0) ? '' : 'none';
   document.getElementById('azAcceptBtn').disabled = !azAcceptEnabled(p, azBusy, azAccepted);
+  document.getElementById('azDiscardBtn').disabled = !(fin && !azBusy);
 }
 /* Returns true when s is an all-zones status (the single-zone UI then stands down). */
 function azUpdate(s) {
@@ -4090,6 +4093,13 @@ document.getElementById('azAbortBtn').addEventListener('click', function () {
   fetch('/api/autotune/abort', { method: 'POST' })
     .then(function (r) { if (!r.ok) return r.text().then(function (t) { st.textContent = azErrorText(r.status, t, 'Abort'); }); pollAutotune(); })
     .catch(function () { st.textContent = 'Abort failed: could not reach the board.'; });
+});
+/* L6: with no run active the existing abort POST discards a finished all-zones result (no new route). */
+document.getElementById('azDiscardBtn').addEventListener('click', function () {
+  var st = document.getElementById('azStatus');
+  fetch('/api/autotune/abort', { method: 'POST' })
+    .then(function (r) { if (!r.ok) return r.text().then(function (t) { st.textContent = azErrorText(r.status, t, 'Discard'); }); azAcceptMsg = 'Result discarded.'; pollAutotune(); })
+    .catch(function () { st.textContent = 'Discard failed: could not reach the board.'; });
 });
 document.getElementById('azAcceptBtn').addEventListener('click', function () {
   var st = document.getElementById('azStatus');

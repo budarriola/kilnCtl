@@ -62,6 +62,9 @@ bool autotune_engine_run_relay(uint8_t zone, float sp, float d, float h, autotun
 }
 void autotune_engine_abort(const char *reason) { (void)reason; f_abort_calls++; }
 void autotune_engine_abort_operator(const char *reason) { (void)reason; f_abort_calls++; }
+static bool f_active; static int f_dismiss_calls;
+bool autotune_engine_is_active(void) { return f_active; }
+bool autotune_engine_az_dismiss(void) { f_dismiss_calls++; return true; }
 static bool f_accept_result, f_acc_ack, f_acc_adopt, f_acc_warm;
 static autotune_accept_result_t f_acc_out;
 bool autotune_engine_accept(const autotune_accept_opts_t *o, autotune_accept_result_t *out)
@@ -312,6 +315,12 @@ static void test_abort_accept(void)
     f_facts.recovery_mode = true;
     f_danger = true;
     TEST_CHECK(post_ok(autotune_abort_post_handler, "") == 200 && f_abort_calls == 2, "abort never gated");
+    reset();
+    f_dismiss_calls = 0; f_active = false;
+    TEST_CHECK(post_ok(autotune_abort_post_handler, "") == 200 && f_dismiss_calls == 1, "L6: abort with no run active discards an all-zones result");
+    f_active = true;
+    TEST_CHECK(post_ok(autotune_abort_post_handler, "") == 200 && f_dismiss_calls == 1, "L6: abort while a run is active discards nothing");
+    f_active = false;
     reset();
     f_accept_result = false;
     TEST_CHECK(post(autotune_accept_post_handler, "", 0, (size_t)-1, 0) == 400 && f_accept_calls == 1, "accept refused by engine -> 400");

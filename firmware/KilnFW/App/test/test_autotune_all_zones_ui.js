@@ -176,4 +176,6 @@ assert(/Recommended: <a href="\/settings\/zones#azAutotuneCard">/.test(W), 'wiza
   const noloss = az.html(az.parse(Object.assign({}, st2, { az_result: [Object.assign({}, st2.az_result[0], { kind: 'full', flag_names: [] }), Object.assign({}, st2.az_result[1], { kind: 'full', flag_names: ['two_point'] })] })), esc);
   assert(/no loss model for zone 1 /.test(noloss) && !/no loss model for zone 1, 2/.test(noloss) && !/no loss model for zone 2/.test(noloss), 'E5: a tuned zone without the two_point flag gets the no-loss-model note, one with it does not');
 }
+assert(/id="azDiscardBtn"/.test(Z) && /getElementById\('azDiscardBtn'\)\.addEventListener\('click'[\s\S]{0,200}fetch\('\/api\/autotune\/abort', \{ method: 'POST' \}\)/.test(Z), 'L6: the Discard result button posts the existing abort route (no new URI)');
+assert(/azDiscardBtn'\)\.disabled = !\(fin && !azBusy\)/.test(Z), 'L6: Discard is enabled only for a finished (done / aborted) result');
 process.exit(failed ? 1 : 0);

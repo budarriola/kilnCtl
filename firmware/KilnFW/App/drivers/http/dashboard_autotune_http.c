@@ -708,6 +708,9 @@ esp_err_t autotune_start_post_handler(httpd_req_t *req)
 esp_err_t autotune_abort_post_handler(httpd_req_t *req)
 {
     autotune_engine_abort_operator("aborted from web UI");
+    /* L6: with no run active this is the operator's "Discard result" for an all-zones DONE / ABORTED result (no new URI): it goes idle and the
+     * stored copy is erased. While a run is active the abort above only requests the stop, nothing is discarded. */
+    if (!autotune_engine_is_active()) (void)autotune_engine_az_dismiss();
     return httpd_resp_sendstr(req, "ok");
 }
 
@@ -749,7 +752,7 @@ static __attribute__((noinline)) esp_err_t autotune_az_accept_respond(httpd_req_
                  (double)r.info.value);
         break;
     case AZ_ACC_ZONES_CHANGED:
-        snprintf(msg, sizeof(msg), "zones changed since the run: a tuned zone was rewired, run the autotune again; nothing was written");
+        snprintf(msg, sizeof(msg), "zones changed since the run: a tuned zone was rewired, or its thermocouple type, offset, gains or model changed; run the autotune again; nothing was written");
         status = "409 Conflict";
         break;
     case AZ_ACC_NOMEM: snprintf(msg, sizeof(msg), "out of memory; nothing was written"); status = "500 Internal Server Error"; break;
