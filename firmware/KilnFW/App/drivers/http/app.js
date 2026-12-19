@@ -1985,7 +1985,7 @@
       })
       .then(function (body) {
         var items = (body && body.items) || [];
-        var incomplete = items.some(function (it) { return it && it.status === 'not_done'; });
+        var incomplete = items.some(function (it) { return it && it.status === 'not_done' && it.class !== 'runtime'; });
         setSetupBanner(incomplete);
       })
       .catch(function () {

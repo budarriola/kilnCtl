@@ -561,10 +561,9 @@ function runtimeNoticeHtml(runtime) {
   return '<div class="gate gate-runtime"><strong>Runtime state (not a setup item):</strong><ul>' +
     runtime.map(function (r) {
       var text;
-      if (r.key === 'safety_trip') {
-        text = 'A safety trip is latched -- firing will be refused. Once the cause is resolved ' +
-          '(for an E-stop, release the E-stop first), clear it with Clear Trip on the safety page. (' +
-          window.kcEscapeHtml(r.detail || '') + ')';
+      if (r.key === 'safety_trip' && r.status === 'not_done') {
+        // The detail (from the board) names the latched guards and the remedy.
+        text = 'A safety trip is latched -- firing will be refused. ' + window.kcEscapeHtml(r.detail || '');
       } else {
         text = window.kcEscapeHtml(r.label + ' is ' + r.status + ' -- ' + (r.detail || ''));
       }
@@ -1633,7 +1632,7 @@ function renderStep9() {
   return fetchJsonOr('/api/profiles', null).then(function (profiles) {
     var gate = computeCompleteness(latestMerged, latestReadiness);
     var html = gate.complete
-      ? '<div class="gate gate-complete">Setup complete -- every readiness item is ok or deliberately off, ' +
+      ? '<div class="gate gate-complete">Setup complete -- every setup item is ok or deliberately off, ' +
         'and no safety-relevant step was skipped.</div>'
       : ('<div class="gate gate-incomplete">Not complete yet:<ul>' +
         gateReasonsHtml(gate.reasons) + '</ul></div>');
@@ -1982,7 +1981,7 @@ function gRenderOverview() {
   var gate = computeCompleteness(latestMerged, latestReadiness);
   var gateEl = document.getElementById('gateBanner');
   if (gate.complete) {
-    gateEl.innerHTML = '<div class="gate gate-complete">Setup complete -- every readiness item is ' +
+    gateEl.innerHTML = '<div class="gate gate-complete">Setup complete -- every setup item is ' +
       'ok or deliberately off, and no safety-relevant step was skipped.</div>';
   } else {
     gateEl.innerHTML = '<div class="gate gate-incomplete">Setup NOT complete. Outstanding before this ' +

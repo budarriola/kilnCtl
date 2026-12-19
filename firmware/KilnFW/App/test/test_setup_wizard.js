@@ -1916,7 +1916,7 @@ const ctLeaveTest = (function testLeavingCtSetupAsks() {
   };
   const stepKeyItems = ctx.WIZARD_STEPS.reduce((acc, s) => acc.concat(s.readinessKeys.map((k) => item(k, 'ok'))), []);
   const trip = { key: 'safety_trip', label: 'Safety processor trip status', status: 'not_done', class: 'runtime',
-    detail: 'safety processor has an ACTIVE trip latched (diag_trip_mask 0x0080) -- firing will be refused', fix_url: '/safety' };
+    detail: 'safety processor has an ACTIVE trip latched (diag_trip_mask 0x0080): S7 E-stop -- release the E-stop, then Clear Trip on the Safety page', fix_url: '/safety' };
   const r = readinessOf(stepKeyItems.concat([trip]));
   const merged = ctx.mergeAllSteps(allDoneProgress, r);
   const gate = ctx.computeCompleteness(merged, r);
