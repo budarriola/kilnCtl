@@ -127,15 +127,39 @@ float autotune_az_predicted_total_s(float est_s, uint32_t relay_need_s)
     return (base > 0.0f ? base : 0.0f) + (float)relay_need_s;
 }
 
+/* Append text / an unsigned number without libc: a snprintf call here is visited first by the httpd call-graph walker and
+ * re-orders its memoised cycle cuts, adding ~450 B to autotune_start_post_handler (measured 5008 vs 4560 B). */
+static size_t az_w_str(char *o, size_t cap, size_t n, const char *s)
+{
+    while (*s && n + 1u < cap) o[n++] = *s++;
+    o[n] = '\0';
+    return n;
+}
+static size_t az_w_uint(char *o, size_t cap, size_t n, unsigned v)
+{
+    char t[12];
+    size_t k = 0;
+    do { t[k++] = (char)('0' + v % 10u); v /= 10u; } while (v && k < sizeof t);
+    while (k && n + 1u < cap) o[n++] = t[--k];
+    o[n] = '\0';
+    return n;
+}
+
 bool autotune_az_start_warning(float total_s, char *out, size_t cap)
 {
     if (!out || cap == 0u) return false;
     out[0] = '\0';
     if (!(total_s >= AUTOTUNE_AZ_WARN_FRAC * AUTOTUNE_AZ_RUN_CAP_S)) return false;
-    /* integers only: a %f conversion pulls the float printf path into the httpd start path, 448 B over the httpd stack ceiling (measured) */
     const unsigned tenths = (unsigned)(total_s / 360.0f + 0.5f);
-    snprintf(out, cap, "predicted run time %u.%u h is %u%% or more of the %u h limit: a slow kiln may run out of time, and the relay or the result may then be flagged",
-             tenths / 10u, tenths % 10u, (unsigned)(AUTOTUNE_AZ_WARN_FRAC * 100.0f + 0.5f), (unsigned)(AUTOTUNE_AZ_RUN_CAP_S / 3600.0f));
+    size_t n = az_w_str(out, cap, 0u, "predicted run time ");
+    n = az_w_uint(out, cap, n, tenths / 10u);
+    n = az_w_str(out, cap, n, ".");
+    n = az_w_uint(out, cap, n, tenths % 10u);
+    n = az_w_str(out, cap, n, " h is ");
+    n = az_w_uint(out, cap, n, (unsigned)(AUTOTUNE_AZ_WARN_FRAC * 100.0f + 0.5f));
+    n = az_w_str(out, cap, n, "% or more of the ");
+    n = az_w_uint(out, cap, n, (unsigned)(AUTOTUNE_AZ_RUN_CAP_S / 3600.0f));
+    (void)az_w_str(out, cap, n, " h limit: a slow kiln may run out of time, and the relay or the result may then be flagged");
     return true;
 }
 
