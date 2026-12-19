@@ -341,12 +341,12 @@ static void test_item_class_trip_is_runtime_and_gate_still_refuses(void)
     {
         static const char *const rt[] = {"safety_trip", "hardware", "safety_context", "ct_leak_alarm", "startup",
                                          "startup_guard9", "crash_report", "recovery_mode", "cfg_fs",
-                                         "pico_update", "zone_aux_conversion"};
+                                         "pico_update", "zone_aux_conversion", "safety_link_never_up"};
         bool all_rt = true;
         for (size_t i = 0; i < sizeof(rt) / sizeof(rt[0]); i++) {
             all_rt = all_rt && strcmp(readiness_item_class(rt[i]), "runtime") == 0;
         }
-        TEST_CHECK(all_rt, "all 11 runtime keys classify as runtime");
+        TEST_CHECK(all_rt, "all 12 runtime keys classify as runtime");
         TEST_CHECK(strcmp(readiness_item_class_json("network"), "") == 0 &&
                    strcmp(readiness_item_class_json("cfg_fs"), ",\"class\":\"runtime\"") == 0,
                    "class JSON emitted only for runtime items");

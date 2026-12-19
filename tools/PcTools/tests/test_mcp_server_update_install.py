@@ -83,6 +83,42 @@ class InstallTests(_Base):
                 self.assertTrue(msu.update_install_staged(confirm=v).startswith("REFUSED"))
             post.assert_not_called()
 
+    def test_body_carries_stage_overrides(self):
+        # M6: the board re-runs the policy at install time, so the overrides the stage used must be sent again.
+        self.assertEqual(uhc.install_body(), b"confirm=1")
+        self.assertEqual(uhc.install_body(force=True), b"confirm=1&force=1")
+        self.assertEqual(uhc.install_body(True, True, "v1.0.0-pre.3"),
+                         b"confirm=1&force=1&allow_downgrade=1&confirm_downgrade=v1.0.0-pre.3")
+        self.assertEqual(uhc.install_body(allow_downgrade=True, confirm_downgrade="1.0.0"),
+                         b"confirm=1&allow_downgrade=1&confirm_downgrade=1.0.0")
+
+    def test_start_install_posts_the_overrides(self):
+        sent = {}
+
+        def fake_request(req, path, timeout):
+            sent["data"] = req.data
+            return {}
+
+        with mock.patch.object(uhc, "_request", side_effect=fake_request):
+            uhc.start_install("h", force=True, allow_downgrade=True, confirm_downgrade="1.0.0")
+        self.assertEqual(sent["data"], b"confirm=1&force=1&allow_downgrade=1&confirm_downgrade=1.0.0")
+        with mock.patch.object(uhc, "_request", side_effect=fake_request):
+            uhc.start_install("h")
+        self.assertEqual(sent["data"], b"confirm=1")
+
+    def test_tool_passes_overrides_to_post(self):
+        with mock.patch.object(uhc, "get_install_status", return_value=_st()), \
+             mock.patch.object(uhc, "start_install", return_value={}) as post:
+            msu.update_install_staged(confirm=True, wait_s=0, force=True, allow_downgrade=True,
+                                      confirm_downgrade="1.0.0")
+        _, kw = post.call_args
+        self.assertEqual((kw["force"], kw["allow_downgrade"], kw["confirm_downgrade"]), (True, True, "1.0.0"))
+        with mock.patch.object(uhc, "get_install_status", return_value=_st()), \
+             mock.patch.object(uhc, "start_install", return_value={}) as post:
+            msu.update_install_staged(confirm=True, wait_s=0)
+        _, kw = post.call_args
+        self.assertEqual((kw["force"], kw["allow_downgrade"], kw["confirm_downgrade"]), (False, False, ""))
+
     def test_no_stage_refused(self):
         with mock.patch.object(uhc, "get_install_status", return_value=_st(staged=False)), \
              mock.patch.object(uhc, "start_install") as post:

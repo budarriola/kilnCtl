@@ -5,6 +5,7 @@
 #include <string.h>
 
 #include "esp_app_desc.h"
+#include "esp_attr.h" /* EXT_RAM_BSS_ATTR */
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_ota_ops.h"
@@ -263,8 +264,8 @@ static bool app_running_unconfirmed(void *ctx)
 
 // Overrides carried by the current install request (set by install_post_handler before the recovery boot
 // select; static: the httpd stack has no room, and install requests are handled one at a time).
-static update_install_flags_t s_inst_flags;
-static char s_inst_confirm[33];
+static EXT_RAM_BSS_ATTR update_install_flags_t s_inst_flags; /* PSRAM: DRAM bss budget */
+static EXT_RAM_BSS_ATTR char s_inst_confirm[33];
 
 static bool app_policy_recheck(void *ctx, char *msg, size_t cap)
 {
@@ -446,7 +447,7 @@ static esp_err_t install_post_handler(httpd_req_t *req)
         httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "body missing or too large");
         return ESP_OK;
     }
-    static char body[INSTALL_BODY_MAX + 1]; // static: keeps the httpd stack flat (M6 added fields)
+    static EXT_RAM_BSS_ATTR char body[INSTALL_BODY_MAX + 1]; // static in PSRAM: flat httpd stack, no DRAM bss
     size_t received = 0;
     while (received < (size_t)req->content_len) {
         int ret = httpd_req_recv(req, body + received, req->content_len - received);

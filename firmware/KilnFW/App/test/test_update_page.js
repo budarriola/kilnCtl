@@ -26,8 +26,16 @@ const m = SRC.match(/UPDATE_CARD_PURE_BEGIN[\s\S]*?\*\/\r?\n([\s\S]*?)\/\* UPDAT
 assert(!!m, 'sanity: found the pure block in ota_page.html');
 const api = new Function(m[1] +
   '; return { GH_ERRORS: GH_ERRORS, GH_VERDICTS: GH_VERDICTS, ghErrorText: ghErrorText,' +
-  ' ghVerdictText: ghVerdictText, ghDownloadQuery: ghDownloadQuery, ghCheckQuery: ghCheckQuery, ghCanDownload: ghCanDownload,' +
+  ' ghVerdictText: ghVerdictText, ghDownloadQuery: ghDownloadQuery, installBody: installBody, ghCheckQuery: ghCheckQuery, ghCanDownload: ghCanDownload,' +
   ' stageInstallable: stageInstallable, ghRefusalText: ghRefusalText, stageWedgeNote: stageWedgeNote };')();
+
+// M6: Install re-sends the stage's overrides (the board re-runs the policy at install time).
+assert(api.installBody(null) === 'confirm=1' && api.installBody({}) === 'confirm=1', 'install body: plain stage sends only confirm=1');
+assert(api.installBody({ force: true }) === 'confirm=1&force=1', 'install body: force');
+assert(api.installBody({ force: true, down: true, typed: 'v1.0.0-pre.3' }) === 'confirm=1&force=1&allow_downgrade=1&confirm_downgrade=v1.0.0-pre.3', 'install body: force + downgrade + typed confirm');
+assert(api.installBody({ typed: '1.0.0' }) === 'confirm=1', 'install body: a typed confirm alone (no override ticked) is not sent');
+assert(/body: installBody\(lastStageOv \|\| stageFormOv\(\)\)/.test(SRC), 'install click posts installBody(lastStageOv)');
+assert(/lastStageOv = ov;/.test(SRC) && /lastStageOv = \{ force: opts\.force/.test(SRC), 'a hand upload and a GitHub download both record their overrides');
 
 // Every verdict name the firmware can emit has a sentence.
 const verdicts = Array.from(POLICY_C.matchAll(/return "([a-z_]+)";/g)).map(x => x[1])

@@ -12,6 +12,7 @@
 // depends on heap fragmentation for them.
 #include "update_fetch.h"
 
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -550,6 +551,11 @@ typedef struct {
 _Static_assert(sizeof(image_id_v3_t) == UPDATE_IMAGE_ID_SIZE, "v3 wire size");
 _Static_assert(sizeof(image_id_pair_t) == UPDATE_IMAGE_ID_V1_SIZE + 2u * UPDATE_IMAGE_ID_SIZE, "no padding");
 _Static_assert(UPDATE_STAGE_IMAGE_ID_FROM + sizeof(image_id_pair_t) == UPDATE_STAGE_HEAD_LEN, "head covers all records");
+// Compat with the fielded gate (v1.0.0-pre.1-3221-g43b7a95 and earlier): its 344-byte head must still contain the
+// whole v1 and v2 records (it knows no v3), so v3 may only come AFTER them.
+_Static_assert(offsetof(image_id_pair_t, v2) == UPDATE_IMAGE_ID_V1_SIZE &&
+                   UPDATE_STAGE_IMAGE_ID_FROM + offsetof(image_id_pair_t, v3) == 344u,
+               "v1+v2 end exactly at the old 344-byte head; v3 follows");
 _Static_assert(sizeof(FW_GIT_COMMIT) <= UPDATE_IMAGE_ID_V3_COMMIT_LEN, "FW_GIT_COMMIT fits the v3 commit field with a NUL");
 
 __attribute__((section(".rodata_custom_desc"), used, aligned(4)))

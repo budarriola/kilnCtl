@@ -1370,6 +1370,73 @@ static void test_v3_dirty_and_regate(void)
                "M6: regate sees the descriptor dirty suffix too");
 }
 
+// Compat with the fielded firmware (v1.0.0-pre.1-3221-g43b7a95): a faithful copy of its identity scan -- a 344-byte
+// head, the v2 magic searched at 4-byte steps from the app-desc end, check = magic ^ 3 versions ^ 0xA5A5A5A5 -- run
+// over the bytes this firmware emits (v1 at 288, v2 at 308, v3 at 344: the layout of g_update_image_id in
+// update_fetch.c, whose _Static_assert pins the offsets).
+static bool old_gate_find_v2(const uint8_t *img, uint32_t out[4], char commit[16])
+{
+    const size_t old_head = 344;
+    for (size_t o = UPDATE_STAGE_IMAGE_ID_FROM; o + 36 <= old_head; o += 4) {
+        uint32_t w[9];
+        memcpy(w, img + o, 36);
+        if (w[0] != UPDATE_IMAGE_ID_MAGIC) {
+            continue;
+        }
+        if (w[8] == (w[0] ^ w[1] ^ w[2] ^ w[3] ^ 0xA5A5A5A5u) && w[1] && w[2] && w[3]) {
+            out[0] = w[1];
+            out[1] = w[2];
+            out[2] = w[3];
+            memcpy(commit, img + o + 16, 16);
+            commit[15] = '\0';
+            return true;
+        }
+    }
+    return false;
+}
+
+static void test_old_gate_reads_new_image(void)
+{
+    TEST_SECTION("update_stage -- the fielded 344-byte-head gate still finds the v2 record of a v3-era image");
+    reset_board();
+    make_image(30000, "v1.2.3");
+    uint32_t v1[5] = { UPDATE_IMAGE_ID_MAGIC_V1, 24, 16, 13, 0 };
+    v1[4] = v1[0] ^ v1[1] ^ v1[2] ^ v1[3] ^ 0xA5A5A5A5u;
+    update_image_id_t v2;
+    update_image_id_make(&v2, 24, 16, 13, "abc1234");
+    memcpy(g_img + UPDATE_STAGE_IMAGE_ID_FROM, v1, sizeof(v1));
+    memcpy(g_img + UPDATE_STAGE_IMAGE_ID_FROM + UPDATE_IMAGE_ID_V1_SIZE, &v2, sizeof(v2));
+    update_image_id_v3_encode(g_img + UPDATE_STAGE_IMAGE_ID_FROM + UPDATE_IMAGE_ID_V1_SIZE + UPDATE_IMAGE_ID_SIZE, 24, 16, 13,
+                              "abc1234", true);
+    uint32_t got[3];
+    char commit[16];
+    TEST_CHECK(UPDATE_STAGE_IMAGE_ID_FROM + UPDATE_IMAGE_ID_V1_SIZE + UPDATE_IMAGE_ID_SIZE == 344u,
+               "v1+v2 end exactly at the fielded head length; v3 starts after it");
+    TEST_CHECK(old_gate_find_v2(g_img, got, commit) && got[0] == 24 && got[1] == 16 && got[2] == 13 &&
+                   strcmp(commit, "abc1234") == 0,
+               "fielded scan finds the v2 record with schema versions and commit inside its own 344-byte head");
+    // The fielded gate then calls update_policy_decide_upload with the same fields the new gate uses, minus the
+    // v3 extras: the image must be accepted as an ordinary upgrade (no dirty, commit agrees).
+    update_identity_t run;
+    memset(&run, 0, sizeof(run));
+    strcpy(run.version, "1.0.0-pre.1.3221");
+    run.zones_cfg_version = 24;
+    run.kilnlink_version = 16;
+    run.uart_version = 13;
+    update_upload_request_t q;
+    memset(&q, 0, sizeof(q));
+    q.version = "1.0.0-pre.2";
+    q.have_image_id = true;
+    update_image_id_make(&q.image_id, got[0], got[1], got[2], commit);
+    TEST_CHECK(update_policy_decide_upload(&run, &q).allowed, "the new image is an allowed upgrade for the running describe build");
+    // And the new gate accepts a later image the same way (all three records present, v3 preferred).
+    update_image_id_t id;
+    bool dirty = true;
+    TEST_CHECK(update_image_id_find_ex(g_img, UPDATE_STAGE_HEAD_LEN, UPDATE_STAGE_IMAGE_ID_FROM, &id, &dirty) &&
+                   id.magic == UPDATE_IMAGE_ID_MAGIC_V3 && dirty,
+               "this firmware reads the v3 record of such an image from its 380-byte head");
+}
+
 static void test_manifest_gate(void)
 {
     TEST_SECTION("update_stage -- fetch manifest cross-check gate");
@@ -1567,6 +1634,7 @@ void run_test_update_stage(void)
     test_v1_record();
     test_manifest_gate();
     test_v3_dirty_and_regate();
+    test_old_gate_reads_new_image();
     test_wr_arb();
     test_status_reason();
     test_abort_owned();

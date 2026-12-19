@@ -308,9 +308,25 @@ def get_install_status(host: str, timeout: float = UPDATE_STATUS_TIMEOUT_S) -> d
     return data
 
 
-def start_install(host: str, timeout: float = UPDATE_CLEAR_TIMEOUT_S) -> dict:
-    """POST /api/update/install (form body confirm=1). The board writes a one-shot
-    request and reboots into the recovery image, which applies the stage unattended."""
-    req = urllib.request.Request(_url(host, INSTALL_PATH), data=b"confirm=1", method="POST")
+def install_body(force: bool = False, allow_downgrade: bool = False, confirm_downgrade: str = "") -> bytes:
+    """Form body of POST /api/update/install. The board re-runs the full update policy at install time (OTA
+    review M6), so a stage that needed force / allow_downgrade / confirm_downgrade needs the same again here."""
+    fields = [("confirm", "1")]
+    if force:
+        fields.append(("force", "1"))
+    if allow_downgrade:
+        fields.append(("allow_downgrade", "1"))
+    if confirm_downgrade:
+        fields.append(("confirm_downgrade", confirm_downgrade))
+    return urllib.parse.urlencode(fields).encode("ascii")
+
+
+def start_install(host: str, timeout: float = UPDATE_CLEAR_TIMEOUT_S, force: bool = False,
+                  allow_downgrade: bool = False, confirm_downgrade: str = "") -> dict:
+    """POST /api/update/install (form body confirm=1, plus force / allow_downgrade / confirm_downgrade when the stage
+    needed them). The board writes a one-shot request and reboots into the recovery image, which applies the
+    stage unattended."""
+    req = urllib.request.Request(_url(host, INSTALL_PATH), data=install_body(force, allow_downgrade, confirm_downgrade),
+                                 method="POST")
     req.add_header("Content-Type", "application/x-www-form-urlencoded")
     return _request(req, INSTALL_PATH, timeout)
