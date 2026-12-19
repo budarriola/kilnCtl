@@ -147,6 +147,7 @@ typedef struct {
 
 typedef struct {
     int inject_fault_at;  /* tick, -1 none */
+    int fault_zone;       /* 0-based zone the injected fault names (default 0) */
     int inject_pause_at;
     int abort_at;
     bool abort_operator;  /* E3p: the abort is an operator Stop (else a fault abort) */
@@ -357,7 +358,7 @@ static void m1_run(const char *preset, const m1_inject_t *inj, int max_ticks, m1
     bool killed = false;
     for (; i < max_ticks && s_at.state == AUTOTUNE_ENGINE_ALLZONES; i++) {
         g_test_stub_tick += 1000u;
-        if (inj && i == inj->inject_fault_at) fx_inject_fault(0);
+        if (inj && i == inj->inject_fault_at) fx_inject_fault(inj->fault_zone);
         if (inj && i == inj->inject_pause_at) fx_inject_pause();
         if (inj && i == inj->abort_at) { if (inj->abort_operator) autotune_engine_abort_operator("m1 user abort"); else autotune_engine_abort("m1 user abort"); }
         if (inj && inj->kill_at_c > 0.0f && !killed && s_at.az_ws && s_at.az_ws->s_t[inj->kill_zone] >= inj->kill_at_c) {
@@ -661,6 +662,24 @@ static void case_aborts(void)
     m1_common(&o, "executor fault");
     TEST_CHECK(o.state == AUTOTUNE_ENGINE_ABORTED && o.ticks <= 4002, "a fault aborts within one tick of its landing");
     TEST_CHECK(strstr(o.reason, "zone 1") != NULL && strstr(o.reason, "guard 3: zone over-temperature") != NULL, "the abort reason names the zone and carries the executor's fault_reason, not the generic text");
+    /* A-M2: a global trip marks every zone faulted; the message names the zone that tripped (1-based), not the lowest faulted one. */
+    inj = (m1_inject_t){.inject_fault_at = 4000, .inject_pause_at = -1, .abort_at = -1, .fault_zone = 2};
+    m1_run("big_uncoupled", &inj, 16 * 3600, &o);
+    m1_common(&o, "executor fault zone 3");
+    TEST_CHECK(o.state == AUTOTUNE_ENGINE_ABORTED && strstr(o.reason, "zone 3: ") == o.reason && strstr(o.reason, "zone 1") == NULL && strstr(o.reason, "zone 2") == NULL,
+               "every zone faulted, the trip on 0-based zone 2: the reason names zone 3 (1-based), nothing else");
+    /* A-L2: the worst-case executor text (95 chars) plus the prefix is cut on a word boundary, never mid-word, and fits abort_reason. */
+    static const char k_long[] = "guard 3 alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike november oscar papa";
+    fx_fault_text = k_long;
+    m1_run("big_uncoupled", &inj, 16 * 3600, &o);
+    fx_fault_text = NULL;
+    {
+        const size_t rl = strlen(o.reason);
+        const char *body = o.reason + strlen("zone 3: ");
+        TEST_CHECK(rl > 0 && rl < sizeof(o.reason) && strncmp(o.reason, "zone 3: ", 8) == 0 && strncmp(k_long, body, strlen(body)) == 0 && (k_long[strlen(body)] == ' ' || k_long[strlen(body)] == '\0'),
+                   "a long executor text keeps the zone prefix and ends on a whole word (no mid-word cut)");
+        TEST_CHECK(strlen(body) >= 70, "most of the long text survives");
+    }
     inj = (m1_inject_t){.inject_fault_at = -1, .inject_pause_at = 3000, .abort_at = -1};
     m1_run("big_uncoupled", &inj, 16 * 3600, &o);
     m1_common(&o, "paused");

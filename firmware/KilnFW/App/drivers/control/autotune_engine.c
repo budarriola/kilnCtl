@@ -1414,6 +1414,10 @@ bool autotune_begin_run_locked(uint8_t zone_index, char *err_msg, size_t err_cap
     if (!prestart_zone_impl(zone_index, err_msg, err_cap)) {
         return false;
     }
+    /* Decision 70: a single-zone autotune is held to the suspect-thermocouple latch like a firing and the all-zones run (HTTP answers 409 tc_suspect). */
+    if (profile_executor_start_gate_tc_suspect((uint8_t)(1u << zone_index), err_msg, err_cap)) {
+        return false;
+    }
     uint8_t mask = 0;
     (void)zones_config_get_relay_mask(zone_index, &mask);
 

@@ -239,6 +239,7 @@ bool exec_handle_mode_state_violation(uint32_t mode_violations, const char *firs
         strncpy(s_exec.fault_reason, first_violation != NULL ? first_violation : "exec_mode_state_check violation",
                 sizeof(s_exec.fault_reason) - 1);
         s_exec.fault_reason[sizeof(s_exec.fault_reason) - 1] = '\0';
+        s_exec.fault_zone = -1;
         s_exec.fault_guard = THERMAL_GUARD_TRIP_NONE; /* not a thermal_guard_trip_t fault -- see fault_guard's own doc */
     }
     /* Abnormal stop -- same relay teardown escalate_guard_trip()'s GLOBAL
@@ -2797,6 +2798,7 @@ void watchdog_task_entry(void *arg)
             exec_enter_terminal_state(PROFILE_EXEC_FAULTED);
             strncpy(s_exec.fault_reason, wd_out.fault_reason, sizeof(s_exec.fault_reason) - 1);
             s_exec.fault_reason[sizeof(s_exec.fault_reason) - 1] = '\0';
+            s_exec.fault_zone = -1;
             /* Same release as escalate_guard_trip()'s FAULTED branches --
              * this is guard 9, a second and independent path into FAULTED
              * (a dead control task, a silent safety link), and it must leave

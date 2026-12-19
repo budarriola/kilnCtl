@@ -41,18 +41,23 @@ static float f_duty, f_sp, f_d, f_h;
 static autotune_rule_t f_rule;
 static bool f_run_result = true;
 static const char *f_run_err = "";
+/* Decision 70 (A-L4): the readiness item the engine's refusal leaves behind (the suspect-TC latch), and the handler's clear before every start. */
+static const char *f_item_on_refusal;
+static const char *f_run_item;
+const char *profile_executor_start_refusal_item(void) { return f_run_item; }
+void profile_executor_start_refusal_clear(void) { f_run_item = NULL; }
 bool autotune_engine_run(uint8_t zone, float duty, autotune_rule_t rule, char *err, size_t cap)
 {
     f_run_calls++;
     f_zone = zone; f_duty = duty; f_rule = rule;
-    if (!f_run_result) snprintf(err, cap, "%s", f_run_err);
+    if (!f_run_result) { snprintf(err, cap, "%s", f_run_err); f_run_item = f_item_on_refusal; }
     return f_run_result;
 }
 bool autotune_engine_run_relay(uint8_t zone, float sp, float d, float h, autotune_rule_t rule, char *err, size_t cap)
 {
     f_relay_calls++;
     f_zone = zone; f_sp = sp; f_d = d; f_h = h; f_rule = rule;
-    if (!f_run_result) snprintf(err, cap, "%s", f_run_err);
+    if (!f_run_result) { snprintf(err, cap, "%s", f_run_err); f_run_item = f_item_on_refusal; }
     return f_run_result;
 }
 void autotune_engine_abort(const char *reason) { (void)reason; f_abort_calls++; }
@@ -183,7 +188,7 @@ static void reset(void)
     f_profile_running = f_autotune_running = false;
     f_all_calls = 0; f_all_t_test = -1.0f; f_all_result = true; f_all_err = "";
     memset(&f_status, 0, sizeof(f_status));
-    f_run_result = true; f_run_err = "";
+    f_run_result = true; f_run_err = ""; f_run_item = NULL; f_item_on_refusal = NULL;
     f_danger = false;
     f_zone = 0xEE; f_duty = -1; f_sp = f_d = f_h = -1; f_rule = (autotune_rule_t)99;
     f_accept_result = true; f_acc_ack = f_acc_adopt = f_acc_warm = false;
@@ -259,6 +264,17 @@ static void test_start_step(void)
     f_run_err = "zone busy";
     TEST_CHECK(post_ok(autotune_start_post_handler, "zone=0") == 400 && f_run_calls == 1, "engine refusal -> 400");
     TEST_CHECK(strstr(s_reply, "\"ok\":false") != NULL && strstr(s_reply, "zone busy") != NULL, "engine reason relayed as JSON");
+    /* A-L4: the suspect-TC latch refusal is a 409 naming its readiness item, like the firing route; a stale item from an earlier refusal does not relabel a plain 400. */
+    reset();
+    f_run_result = false;
+    f_run_err = "zone 1 thermocouple read far high";
+    f_item_on_refusal = "tc_suspect";
+    TEST_CHECK(post_ok(autotune_start_post_handler, "zone=0") == 409 && strstr(s_reply, "\"readiness_item\":\"tc_suspect\"") != NULL && strstr(s_reply, "far high") != NULL,
+               "single-zone start refused by the suspect-TC latch -> 409 tc_suspect");
+    f_run_err = "zone busy";
+    f_item_on_refusal = NULL;
+    f_run_item = "tc_suspect"; /* stale from the refusal above */
+    TEST_CHECK(post_ok(autotune_start_post_handler, "zone=0") == 400 && strstr(s_reply, "readiness_item") == NULL, "a plain refusal after it stays 400 (item cleared before the start)");
 }
 
 static void test_start_relay(void)

@@ -2756,6 +2756,39 @@ static void test_run_refuses_while_zone_sweep_is_active(void)
     TEST_CHECK(ok, "control: with no sweep active, the identical setup must succeed");
 }
 
+// A-L3: a single-zone autotune start is held to the suspect-thermocouple latch like a firing; an unlatched zone (and another zone's latch) starts.
+static void test_run_refuses_zone_with_suspect_tc_latch(void)
+{
+    TEST_SECTION("autotune_engine_run() refuses a zone whose thermocouple the cones latched suspect");
+    static MAX31856BusClass bus;
+    static SafetyLinkClass safety;
+    memset(&s_at, 0, sizeof(s_at));
+    memset(&bus, 0, sizeof(bus));
+    memset(&safety, 0, sizeof(safety));
+    bus.initialized = true;
+    s_at.thermo_bus = &bus;
+    s_at.safety = &safety;
+    s_at.lock = xSemaphoreCreateMutex();
+    s_stub_max_temp_c = 500.0f;
+    s_stub_ch0_ok = true;
+    s_stub_tc_suspect_mask = 0x01;
+    s_stub_start_refusal_item = NULL;
+    char errbuf[160] = {0};
+    bool ok = autotune_engine_run(0, 0.5f, AUTOTUNE_RULE_SIMC, errbuf, sizeof(errbuf));
+    TEST_CHECK(!ok && strstr(errbuf, "thermocouple") != NULL && s_stub_start_refusal_item != NULL && strcmp(s_stub_start_refusal_item, "tc_suspect") == 0,
+               "A-L3: a latched zone refuses the single-zone autotune start, item tc_suspect");
+    TEST_CHECK(s_at.state != AUTOTUNE_ENGINE_STEPPING, "nothing started");
+    s_stub_tc_suspect_mask = 0x02; /* another zone's latch does not block zone 0 */
+    memset(&s_at, 0, sizeof(s_at));
+    s_at.thermo_bus = &bus;
+    s_at.safety = &safety;
+    s_at.lock = xSemaphoreCreateMutex();
+    errbuf[0] = '\0';
+    ok = autotune_engine_run(0, 0.5f, AUTOTUNE_RULE_SIMC, errbuf, sizeof(errbuf));
+    TEST_CHECK(ok, "control: a latch on another zone does not refuse");
+    s_stub_tc_suspect_mask = 0;
+}
+
 // docs/audits/autotune_readiness_2026-09-07.md item 3: a zone with no
 // thermocouple channel assigned (thermo_mask == 0) used to sail through
 // autotune_begin_run_locked() -- neither zones_config_is_valid() nor the
@@ -8343,6 +8376,7 @@ void run_test_autotune_engine_prestart(void)
     test_az_probe_fields_are_per_zone();
     test_az_default_t_test_and_order();
     test_run_refuses_while_zone_sweep_is_active();
+    test_run_refuses_zone_with_suspect_tc_latch();
     test_run_refuses_zone_with_no_thermo_mask();
     test_run_refuses_on_off_zone();
     test_run_refuses_monitor_only_zone();
@@ -9117,8 +9151,22 @@ static void test_e3k_abort_paths(void)
     k_feed(0, false, 30.0f, 0.5f, 0.5f);
     TEST_CHECK(k_running(), "a healthy tick keeps the run going");
     s_stub_at_snap.state = (uint8_t)PROFILE_EXEC_FAULTED;
+    s_stub_at_snap.fault_zone = -1; /* no single zone named */
     (void)autotune_az_task_tick();
     k_expect_ended("executor fault", AUTOTUNE_ENGINE_ABORTED, "executor fault");
+    /* A-M2/A-L2: a fault that names a zone is reported 1-based with the executor's text, cut on a word boundary to fit abort_reason */
+    k_start();
+    TEST_CHECK(k_run_all(0.0f, err, sizeof(err)), "start");
+    k_feed(0, false, 30.0f, 0.5f, 0.5f);
+    s_stub_at_snap.state = (uint8_t)PROFILE_EXEC_FAULTED;
+    s_stub_at_snap.fault_zone = 1;
+    snprintf(s_stub_at_snap.fault_reason, sizeof(s_stub_at_snap.fault_reason), "%s", "guard 3 alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike november oscar");
+    (void)autotune_az_task_tick();
+    k_expect_ended("named zone fault", AUTOTUNE_ENGINE_ABORTED, "zone 2: guard 3 alpha");
+    TEST_CHECK(strlen(s_at.abort_reason) < sizeof(s_at.abort_reason) && strlen(s_at.abort_reason) > 70 && (s_at.abort_reason[strlen(s_at.abort_reason) - 1] != ' ') && strstr("guard 3 alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike november oscar", s_at.abort_reason + 8) != NULL,
+               "A-L2: the long reason keeps its prefix and ends on a whole word");
+    s_stub_at_snap.fault_reason[0] = '\0';
+    s_stub_at_snap.fault_zone = -1;
     TEST_CHECK(s_stub_at_halt_calls == 0 && s_stub_at_stop_calls == 0,
                "an executor fault is NOT halted (halt() would clear the latched trip) and nothing else is touched");
 

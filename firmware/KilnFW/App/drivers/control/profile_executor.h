@@ -513,6 +513,11 @@ bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap);
 /* Decision 70: after profile_executor_run() returned false, the readiness item key of a refusal the HTTP start answers as 409 ("tc_fault" for a
  * faulted zone thermocouple, "tc_suspect" for the cone latch); NULL for every other refusal. */
 const char *profile_executor_start_refusal_item(void);
+/* The same suspect-thermocouple start gate for a start that does not go through profile_executor_run() (the single-zone autotune): true and
+ * err_msg filled (refusal item "tc_suspect") when a considered, enabled zone with a thermocouple is latched. Clear the item first with
+ * profile_executor_start_refusal_clear() so a stale item cannot relabel an unrelated refusal. */
+bool profile_executor_start_gate_tc_suspect(uint8_t zone_mask, char *err_msg, size_t err_cap);
+void profile_executor_start_refusal_clear(void);
 
 /* E3g: executor autotune run (AUTOTUNE_ALL_ZONES.md "E3 split"). `prof` is a RAM-only schedule the caller
  * built (never in the store, no live-profile pickup, no warm start, profile_id PROFILE_EXEC_AT_PROFILE_ID); it
@@ -562,6 +567,7 @@ typedef struct {
     uint8_t segment_kind;       /* profile_seg_kind_t */
     uint16_t ticks;             /* RUNNING ticks since the previous snapshot */
     char fault_reason[96];      /* the executor's fault_reason, copied only while state == FAULTED (else empty) */
+    int8_t fault_zone;          /* 0-based zone that caused the fault, -1 when no single zone (copied with fault_reason) */
     struct {
         bool active;
         bool faulted;           /* this zone's own guard trip */
@@ -575,7 +581,7 @@ typedef struct {
         float kprime_c_per_s;   /* E3k (Q17): a bootstrap zone's warm-up k' (C/s per relay duty), 0 until estimated */
         float l_meas_s;         /* E3z: a bootstrap zone's first-response time (first relay-on to the first 1 C rise; not a pure dead time), 0 until seen */
     } zone[MAX31856_CHANNEL_COUNT];
-} profile_exec_at_snapshot_t; /* ~100 B: callers pass PSRAM storage, never a stack local */
+} profile_exec_at_snapshot_t; /* ~204 B (host measured; was ~100 B before fault_reason/fault_zone): callers pass PSRAM storage, never a stack local */
 /* LOCKING: never call any at_* function while holding s_at.lock (autotune engine lock). The executor tick takes
  * s_at.lock under s_exec.lock (profile_executor_relay_io.c), and stop_for_handover waits on the flash worker.
  * Rewrites the rest of the schedule into one open-ended all-zone hold at t_c (RAM only, the dwell is entered at once

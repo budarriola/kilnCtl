@@ -25,6 +25,7 @@ static struct {
     uint16_t on_ticks[SFE_MAX_ZONES];
     bool zone_fault[SFE_MAX_ZONES];
     char fault_reason[96];
+    int8_t fault_zone;
     int lock_violations;
     sfe_result_t *res;
 } fx;
@@ -88,13 +89,17 @@ void fx_close(void)
     fx.lock_violations = v; /* survives close and the next fx_open; only fx_reset_lock_violations clears it */
 }
 
+const char *fx_fault_text = NULL; /* test override of the injected fault_reason */
+
 void fx_inject_fault(int zone)
 {
     if (!fx.open) return;
     fx.state = PROFILE_EXEC_FAULTED;
-    if (zone >= 0 && zone < SFE_MAX_ZONES) fx.zone_fault[zone] = true;
+    /* A global guard trip marks EVERY zone faulted (profile_executor_relay_io.c); the causing zone is fault_zone only. */
+    for (int z = 0; z < SFE_MAX_ZONES; z++) fx.zone_fault[z] = true;
+    fx.fault_zone = (zone >= 0 && zone < SFE_MAX_ZONES) ? (int8_t)zone : -1;
     fx.relays_off = true;
-    snprintf(fx.fault_reason, sizeof(fx.fault_reason), "guard 3: zone over-temperature");
+    snprintf(fx.fault_reason, sizeof(fx.fault_reason), "%s", fx_fault_text ? fx_fault_text : "guard 3: zone over-temperature");
 }
 
 void fx_inject_pause(void)
@@ -171,7 +176,11 @@ bool profile_executor_at_snapshot(profile_exec_at_snapshot_t *out)
     out->running = fx.state == PROFILE_EXEC_RUNNING;
     out->dwelling = fx.s && sfe_in_dwell(fx.s);
     out->ticks = fx.ticks;
-    if (fx.state == PROFILE_EXEC_FAULTED) snprintf(out->fault_reason, sizeof(out->fault_reason), "%s", fx.fault_reason);
+    out->fault_zone = -1;
+    if (fx.state == PROFILE_EXEC_FAULTED) {
+        snprintf(out->fault_reason, sizeof(out->fault_reason), "%s", fx.fault_reason);
+        out->fault_zone = fx.fault_zone;
+    }
     out->segment_index = (uint8_t)(fx.s ? sfe_cur_seg(fx.s) : 0);
     const sfe_tick_info_t *ti = sfe_tick_info();
     if (fx.open && fx.s && ti && ti->valid) {

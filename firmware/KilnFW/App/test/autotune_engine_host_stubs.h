@@ -209,6 +209,17 @@ bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap)
     return false;
 }
 
+/* Decision 70 (A-L3): the suspect-thermocouple start gate the single-zone autotune start consults (bit z = zone z latched). */
+static uint8_t s_stub_tc_suspect_mask = 0;
+static const char *s_stub_start_refusal_item = NULL;
+bool profile_executor_start_gate_tc_suspect(uint8_t zone_mask, char *err_msg, size_t err_cap)
+{
+    if (!(zone_mask & s_stub_tc_suspect_mask)) return false;
+    if (err_msg && err_cap) snprintf(err_msg, err_cap, "zone thermocouple read far high on the last firing's cones: check it first");
+    s_stub_start_refusal_item = "tc_suspect";
+    return true;
+}
+
 /* E3k: the executor's autotune API, as a programmable stub for the engine's own tests (the engine calls
  * profile_executor_run_autotune / _at_snapshot / _at_stop_for_handover / _at_end_hold / _at_set_rate / _at_board_lock_set
  * / profile_executor_halt). A includer with a real or fake executor (sim_autotune_fake_exec.c) defines

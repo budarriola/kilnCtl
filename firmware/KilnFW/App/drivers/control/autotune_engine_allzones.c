@@ -820,12 +820,16 @@ static AZ_NOINLINE void az_tick_body(az_ws_t *w)
         return;
     }
     if (sn->state == (uint8_t)PROFILE_EXEC_FAULTED) {
-        int fz = -1;
-        for (uint8_t k = 0; k < w->nz && fz < 0; k++) {
-            if (sn->zone[w->zi[k]].faulted) fz = (int)w->zi[k];
+        /* The executor names the zone whose guard tripped (a global trip marks every zone faulted, so the zone flags cannot say). User numbering is
+         * 1-based; the executor's own text may already name the zone, then no prefix. Cut on a word boundary to fit abort_reason, never mid-word. */
+        const char *why = sn->fault_reason[0] ? sn->fault_reason : "no reason recorded";
+        if (sn->fault_zone >= 0 && strncmp(why, "zone ", 5) != 0) snprintf(w->msg, sizeof(w->msg), "zone %d: %s", (int)sn->fault_zone + 1, why);
+        else snprintf(w->msg, sizeof(w->msg), "%s%s", strncmp(why, "zone ", 5) == 0 ? "" : "executor fault: ", why);
+        if (strlen(w->msg) >= sizeof(s_at.abort_reason)) {
+            size_t cut = sizeof(s_at.abort_reason) - 1;
+            while (cut > 0 && w->msg[cut] != ' ') cut--; /* msg[cut] is the first dropped char: a space there means the kept text ends on a whole word */
+            if (cut > 0) w->msg[cut] = '\0';
         }
-        if (fz >= 0) snprintf(w->msg, sizeof(w->msg), "zone %d guard trip: %s", fz + 1, sn->fault_reason[0] ? sn->fault_reason : "no reason recorded");
-        else snprintf(w->msg, sizeof(w->msg), "executor fault: %s", sn->fault_reason[0] ? sn->fault_reason : "no reason recorded");
         az_finish(w, false, w->msg); /* the run was stopped, relays off */
         return;
     }

@@ -32,6 +32,7 @@ bool fx_tick(void);
 void fx_close(void);
 /* Test hooks: a run-level fault / an operator-or-safety pause (state only; neither is cleared by the API under test). */
 void fx_inject_fault(int zone);
+extern const char *fx_fault_text; /* NULL = the default fault_reason */
 void fx_inject_pause(void);
 /* E3m: the element of `zone` delivers `fraction` of its power from now on (0 = dead); sfe_inject_element_weak on the open session. */
 bool fx_inject_element_weak(int zone, float fraction);

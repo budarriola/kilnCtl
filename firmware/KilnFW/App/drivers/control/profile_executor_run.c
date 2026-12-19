@@ -316,6 +316,18 @@ static uint8_t start_usable_zone_mask(uint8_t zone_mask)
     return m;
 }
 
+void profile_executor_start_refusal_clear(void)
+{
+    s_start_refusal_item = NULL;
+}
+
+bool profile_executor_start_gate_tc_suspect(uint8_t zone_mask, char *err_msg, size_t err_cap)
+{
+    if (!tc_suspect_start_refusal(start_usable_zone_mask(zone_mask), err_msg, err_cap)) return false;
+    s_start_refusal_item = "tc_suspect";
+    return true;
+}
+
 bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap)
 {
     s_start_refusal_item = NULL;
@@ -1033,6 +1045,7 @@ bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap)
      * memset(s_exec.zones, ...) a few lines down. */
     s_exec.dwell_credit_applied_s = 0.0f;
     s_exec.fault_reason[0] = '\0';
+    s_exec.fault_zone = -1;
     s_exec.pause_reason[0] = '\0';
     s_exec.fault_guard = THERMAL_GUARD_TRIP_NONE;
     s_exec.global_fault_source = 0;

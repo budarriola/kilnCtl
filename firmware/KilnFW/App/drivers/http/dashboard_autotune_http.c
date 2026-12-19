@@ -413,7 +413,7 @@ static __attribute__((noinline)) esp_err_t autotune_send_gate_refusal(httpd_req_
     return httpd_resp_send(req, json, n < 0 ? 0 : (size_t)n);
 }
 
-static __attribute__((noinline)) esp_err_t autotune_send_run_failure(httpd_req_t *req, const char *err_msg)
+static __attribute__((noinline)) esp_err_t autotune_send_run_failure_400(httpd_req_t *req, const char *err_msg)
 {
     /* Longest readiness_gate refusal text is 167 chars (+NUL); sized so none is cut. */
     char json[320];
@@ -423,6 +423,15 @@ static __attribute__((noinline)) esp_err_t autotune_send_run_failure(httpd_req_t
     httpd_resp_set_status(req, "400 Bad Request");
     httpd_resp_set_type(req, "application/json");
     return httpd_resp_send(req, json, n < 0 ? 0 : (size_t)n);
+}
+
+/* A refusal that names a readiness item (the suspect-thermocouple latch, from the single-zone and the all-zones start alike) is a 409 with
+ * readiness_item, like the firing route; every other refusal is a 400. */
+static __attribute__((noinline)) esp_err_t autotune_send_run_failure(httpd_req_t *req, const char *err_msg)
+{
+    const char *gate_item = profile_executor_start_refusal_item();
+    if (gate_item != NULL) return autotune_send_gate_refusal(req, gate_item, err_msg);
+    return autotune_send_run_failure_400(req, err_msg);
 }
 
 /* Mode + readiness prologue of autotune_start_post_handler(), noinline so its
@@ -645,6 +654,7 @@ esp_err_t autotune_start_post_handler(httpd_req_t *req)
     if (autotune_start_gate_refused(req, &gate_ret)) {
         return gate_ret;
     }
+    profile_executor_start_refusal_clear();
 
     /* Raised from 64 when the relay method arrived: its form carries
      * method/setpoint_c/relay_d/relay_h/rule on top of zone. */

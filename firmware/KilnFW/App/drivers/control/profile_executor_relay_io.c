@@ -1662,6 +1662,7 @@ bool escalate_guard_trip(uint8_t zi, thermal_guard_trip_t reason, const char *de
         exec_enter_terminal_state(PROFILE_EXEC_FAULTED);
         strncpy(s_exec.fault_reason, detail, sizeof(s_exec.fault_reason) - 1);
         s_exec.fault_reason[sizeof(s_exec.fault_reason) - 1] = '\0';
+        s_exec.fault_zone = (int8_t)zi;
         s_exec.fault_guard = reason;
         /* Abnormal stop: force off regardless of any segment's
          * leave_on_at_end -- see io_seg_finish()'s doc comment for why a
@@ -1702,7 +1703,8 @@ bool escalate_guard_trip(uint8_t zi, thermal_guard_trip_t reason, const char *de
         }
         exec_enter_terminal_state(PROFILE_EXEC_FAULTED);
         snprintf(s_exec.fault_reason, sizeof(s_exec.fault_reason),
-                "zone %u thermal guard tripped, whole firing aborted per policy: %s", zi, detail);
+                "zone %u thermal guard tripped, whole firing aborted per policy: %s", (unsigned)zi + 1u, detail);
+        s_exec.fault_zone = (int8_t)zi;
         s_exec.fault_guard = reason;
         io_segs_force_all_off(false); /* abnormal stop -- see the GLOBAL branch above */
         release_profile_relay_claim();

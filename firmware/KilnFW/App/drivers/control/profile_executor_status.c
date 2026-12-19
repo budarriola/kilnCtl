@@ -163,6 +163,7 @@ bool exec_halt_impl(bool keep_at_lock)
      * precondition the helper documents. */
     exec_enter_terminal_state(PROFILE_EXEC_IDLE);
     s_exec.fault_reason[0] = '\0';
+    s_exec.fault_zone = -1;
     s_exec.pause_reason[0] = '\0';
     s_exec.fault_guard = THERMAL_GUARD_TRIP_NONE;
     if (fs_need_persist) {
@@ -310,6 +311,7 @@ void profile_executor_fault_halt(const char *reason)
         if (reason != NULL) {
             strncpy(s_exec.fault_reason, reason, sizeof(s_exec.fault_reason) - 1);
             s_exec.fault_reason[sizeof(s_exec.fault_reason) - 1] = '\0';
+            s_exec.fault_zone = -1;
         }
     }
     xSemaphoreGive(s_exec.lock);
