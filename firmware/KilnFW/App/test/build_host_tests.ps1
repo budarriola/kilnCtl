@@ -1833,6 +1833,7 @@ try {
     $cmdOtaPicoRelay = "cl /I`"$otaPicoRelayStubDir`" @`"$hostTestsRsp`" /std:c11 " +
             "/Fo:`"$otaPicoRelayObjDir\\`" /Fe:`"$exeOtaPicoRelay`" " +
             "`"$(Join-Path $testDir 'test_ota_pico_relay.c')`" " +
+            "`"$(Join-Path $testDir '..\..\..\CommonFW\src\saftyfw_image_identity.c')`" " +
             "`"$(Join-Path $hwAbsDir 'host/fake_time.c')`""
 
     Invoke-HostTestExe -Name "ota_pico_relay" -ExePath $exeOtaPicoRelay -BuildCmd $cmdOtaPicoRelay

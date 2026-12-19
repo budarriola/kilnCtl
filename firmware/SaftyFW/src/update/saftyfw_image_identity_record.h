@@ -30,6 +30,9 @@ extern "C" {
 /* Never NULL. Points at the one record compiled into this image. */
 const saftyfw_image_identity_t *saftyfw_image_identity_get(void);
 
+/* The record_version 3 twin (capability flags); never NULL. Also compiled into the image next to the v2 record. */
+const saftyfw_image_identity_v3_t *saftyfw_image_identity_v3_get(void);
+
 #ifdef __cplusplus
 }
 #endif

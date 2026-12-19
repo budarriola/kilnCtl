@@ -92,7 +92,7 @@ must therefore be refused unless all of the following hold:
 | `run_state` shows the kiln idle | ESP | Catches a firing that survived a reboot |
 | Safety relay K4 open, no trip pending | Pico | The safety processor's own veto. An S7-only E-stop latch (optionally plus S6a) is not "a trip pending", whatever the live E-stop level: the Pico persists it across its reboot and restores it (owner 2026-11-29) |
 | Running Pico slot confirmed (not PENDING_VERIFY) | Pico | Erasing the other slot would destroy the last VALID fallback. Refused with state 10, a deferral the ESP retries later |
-| Reboot with S7 latched needs the E-stop pressed | Pico | `SAFETY_CMD_REBOOT` is refused with `SAFETY_CMD_REBOOT_RESULT` reason `ESTOP_RELEASED` = 5 (new value of an existing byte, kilnlink stays 17; an older Pico sends UNKNOWN). The ESP defers the reboot (no REBOOT sent) while S7 is latched and the E-stop is released, with the backoff and no `ota_record` rewrite per pass |
+| Reboot with S7 latched needs the E-stop pressed, unless the new image persists S7 | Pico | When the image that boots next carries `SAFTYFW_IMAGE_CAP_S7_PERSIST` (identity record v3, below) the REBOOT/ROLLBACK is allowed with the E-stop released. Otherwise `SAFETY_CMD_REBOOT` is refused with `SAFETY_CMD_REBOOT_RESULT` reason `ESTOP_RELEASED` = 5 (new value of an existing byte, kilnlink stays 17; an older Pico sends UNKNOWN). The ESP defers the reboot (no REBOOT sent) while S7 is latched and the E-stop is released, with the backoff and no `ota_record` rewrite per pass |
 | Link healthy and versions exchanged | ESP | Do not start a transfer over a link that is already marginal |
 
 **ESP side, owner decision 2026-11-27:** a firmware update is allowed whenever
@@ -583,6 +583,22 @@ people stop applying updates.
 The ESP does the same check on its own side. ESP-IDF images already carry a
 magic byte and a chip ID; **verify them before calling `esp_ota_begin()`**, not
 after.
+
+### Identity record v3: capability flags
+
+The identity record is versioned (`SAFTYFW_IMAGE_IDENTITY_RECORD_VERSION`). record_version 3 adds one
+`uint32_t capability_flags` before the trailer (64 bytes, `saftyfw_image_identity_v3_t`, scanner
+`saftyfw_image_identity_find_v3()`); a reader ignores unknown bits. SaftyFW compiles BOTH the v2 and the v3 record
+into every image, so ESP firmware that only knows v2 (its scanner rejects a v3 object by version and trailer
+offset) keeps finding the v2 record exactly as before. A missing v3 record means "no capabilities".
+
+- bit 0 `SAFTYFW_IMAGE_CAP_S7_PERSIST`: the image restores a latched S7 across a software reboot (watchdog scratch,
+  `boot_reason.c`, restored in `main.c`).
+
+The Pico's reboot/rollback gate reads the flag from the image that will boot next (the active slot in the
+bootloader metadata, i.e. the staged slot after an update; for ROLLBACK, the rollback target) straight from flash.
+The ESP relay reads it from the staged `pico_img` image and skips its pre-send deferral when it is set. No frame
+layout changed, so `KILNLINK_PROTOCOL_VERSION` is unchanged.
 
 ### Version compatibility is checked before, and after
 

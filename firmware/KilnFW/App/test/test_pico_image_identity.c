@@ -153,4 +153,39 @@ void run_test_pico_image_identity(void)
                 "a false magic does not hide a real record later in the buffer");
     TEST_CHECK(memcmp(found.commit, rec.commit, 40u) == 0,
                 "the record found after a false magic is the real one");
+
+    /* ---- record_version 3 (capability flags, S7_PERSIST) -- ESP-side parse of v2-only and v3 images ---- */
+    {
+        saftyfw_image_identity_v3_t v3;
+        memset(&v3, 0, sizeof(v3));
+        v3.magic0 = SAFTYFW_IMAGE_IDENTITY_MAGIC0;
+        v3.magic1 = SAFTYFW_IMAGE_IDENTITY_MAGIC1;
+        v3.record_version = SAFTYFW_IMAGE_IDENTITY_RECORD_VERSION_V3;
+        v3.commit_len = rec.commit_len;
+        memcpy(v3.commit, rec.commit, sizeof(v3.commit));
+        v3.config_format_version = 2u;
+        v3.link_protocol_version = (uint16_t)KILNLINK_PROTOCOL_VERSION;
+        v3.capability_flags = SAFTYFW_IMAGE_CAP_S7_PERSIST;
+        v3.magic_end = SAFTYFW_IMAGE_IDENTITY_MAGIC_END;
+
+        uint8_t img[768];
+        memset(img, 0xA5, sizeof(img));
+        memcpy(img + 64, &rec, sizeof(rec)); /* v2-only image */
+        TEST_CHECK(saftyfw_image_identity_find(img, sizeof(img), &found), "v2-only image: v2 record found");
+        TEST_CHECK(saftyfw_image_identity_find_caps(img, sizeof(img)) == 0u, "v2-only image: no capabilities");
+        memcpy(img + 400, &v3, sizeof(v3)); /* v2 + v3 image (what SaftyFW now ships) */
+        memset(&found, 0, sizeof(found));
+        TEST_CHECK(saftyfw_image_identity_find(img, sizeof(img), &found) && found.record_version == 2u,
+                    "v2+v3 image: the v2 scanner still returns the v2 record");
+        TEST_CHECK((saftyfw_image_identity_find_caps(img, sizeof(img)) & SAFTYFW_IMAGE_CAP_S7_PERSIST) != 0u,
+                    "v2+v3 image: S7_PERSIST parsed");
+        saftyfw_image_identity_v3_t f3;
+        TEST_CHECK(saftyfw_image_identity_find_v3(img, sizeof(img), &f3) && f3.commit_len == rec.commit_len &&
+                       f3.link_protocol_version == (uint16_t)KILNLINK_PROTOCOL_VERSION,
+                    "v3 record carries the same identity fields");
+        v3.capability_flags = 0x2u;
+        memcpy(img + 400, &v3, sizeof(v3));
+        TEST_CHECK((saftyfw_image_identity_find_caps(img, sizeof(img)) & SAFTYFW_IMAGE_CAP_S7_PERSIST) == 0u,
+                    "unrelated capability bit is not S7_PERSIST");
+    }
 }

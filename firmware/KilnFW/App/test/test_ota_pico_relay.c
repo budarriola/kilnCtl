@@ -660,6 +660,99 @@ static void test_s7_released_defers_reboot(void)
     CHECK(g_fake_reboot_calls == 1);
 }
 
+// S7 capability: the staged image's identity record (v3) carries S7_PERSIST => the pre-send deferral is skipped
+// and the REBOOT goes out with S7 latched and the E-stop released; a v2-only record or a v3 record without the
+// bit keeps the deferral; a Pico that still refuses ESTOP_RELEASED (old firmware gate) stays a deferral.
+static void put_identity(size_t off, bool v3, uint32_t caps)
+{
+    if (v3) {
+        saftyfw_image_identity_v3_t r;
+        memset(&r, 0, sizeof(r));
+        r.magic0 = SAFTYFW_IMAGE_IDENTITY_MAGIC0;
+        r.magic1 = SAFTYFW_IMAGE_IDENTITY_MAGIC1;
+        r.record_version = SAFTYFW_IMAGE_IDENTITY_RECORD_VERSION_V3;
+        r.commit_len = 7;
+        memcpy(r.commit, "abc1234", 7);
+        r.capability_flags = caps;
+        r.magic_end = SAFTYFW_IMAGE_IDENTITY_MAGIC_END;
+        memcpy(g_fake_flash + off, &r, sizeof(r));
+    } else {
+        saftyfw_image_identity_t r;
+        memset(&r, 0, sizeof(r));
+        r.magic0 = SAFTYFW_IMAGE_IDENTITY_MAGIC0;
+        r.magic1 = SAFTYFW_IMAGE_IDENTITY_MAGIC1;
+        r.record_version = SAFTYFW_IMAGE_IDENTITY_RECORD_VERSION;
+        r.commit_len = 7;
+        memcpy(r.commit, "abc1234", 7);
+        r.magic_end = SAFTYFW_IMAGE_IDENTITY_MAGIC_END;
+        memcpy(g_fake_flash + off, &r, sizeof(r));
+    }
+}
+
+static void s7_released_status(void)
+{
+    g_fake_status_before.diag_state = SAFETY_LINK_DIAG_STATE_TRIPPED;
+    g_fake_status_before.diag_trip_reason = 8;
+    g_fake_status_before.diag_trip_mask = 0x0080;
+    g_fake_status_before.flags = 0; // E-stop released
+    g_fake_status_after.diag_state = SAFETY_LINK_DIAG_STATE_TRIPPED;
+    g_fake_status_after.diag_trip_reason = 8;
+    g_fake_status_after.diag_trip_mask = 0x0080; // the new image restored the latch
+}
+
+static void test_s7_persist_image_sends_reboot_with_estop_released(void)
+{
+    ota_pico_relay_status_t st;
+
+    test_reset_relay_state(); // v2 + v3 records with S7_PERSIST, E-stop released, S7 latched
+    put_identity(100, false, 0u);
+    put_identity(200, true, SAFTYFW_IMAGE_CAP_S7_PERSIST);
+    s7_released_status();
+    run_happy_relay();
+    ota_pico_relay_get_status(&st);
+    CHECK(g_fake_reboot_calls == 1);
+    CHECK(!st.deferred);
+
+    test_reset_relay_state(); // v3 record straddling a 1 KB scan-chunk boundary is still found
+    put_identity(1024 - 32, true, SAFTYFW_IMAGE_CAP_S7_PERSIST);
+    s7_released_status();
+    ota_pico_relay_status_t st2;
+    fake_status_push(SAFETY_LINK_UPDATE_STATE_RECEIVING, 0, 0, NULL);
+    fake_status_push(SAFETY_LINK_UPDATE_STATE_RECEIVING, 0, 0, NULL);
+    fake_status_push(SAFETY_LINK_UPDATE_STATE_COMPLETE, 0, 0, NULL);
+    run_relay(3000);
+    ota_pico_relay_get_status(&st2);
+    CHECK(g_fake_reboot_calls == 1);
+
+    test_reset_relay_state(); // v2-only record: deferral as before
+    put_identity(200, false, 0u);
+    s7_released_status();
+    run_happy_relay();
+    ota_pico_relay_get_status(&st);
+    CHECK(g_fake_reboot_calls == 0);
+    CHECK(st.deferred);
+
+    test_reset_relay_state(); // v3 without the bit: deferral
+    put_identity(200, true, 0u);
+    s7_released_status();
+    run_happy_relay();
+    ota_pico_relay_get_status(&st);
+    CHECK(g_fake_reboot_calls == 0);
+    CHECK(st.deferred);
+
+    test_reset_relay_state(); // old Pico firmware still refuses ESTOP_RELEASED: stays a deferral
+    put_identity(200, true, SAFTYFW_IMAGE_CAP_S7_PERSIST);
+    s7_released_status();
+    g_fake_reboot_outcome = SAFETY_LINK_REBOOT_OUTCOME_REFUSED;
+    g_fake_reboot_refusal = KILNLINK_REBOOT_RESULT_REASON_ESTOP_RELEASED;
+    run_happy_relay();
+    ota_pico_relay_get_status(&st);
+    CHECK(g_fake_reboot_calls == 1);
+    CHECK(st.deferred);
+    CHECK(strstr(st.last_error, "E-stop") != NULL);
+    CHECK(!g_fake_armed);
+}
+
 // LOW-D: the attempt is recorded synchronously on the relay task when BEGIN is accepted, before any UPDATE_DATA;
 // a failed record stops the run; a deferral (BEGIN not accepted) never calls the hook.
 static int g_hook_calls = 0;
@@ -1539,6 +1632,7 @@ int main(void)
     test_reboot_skipped_while_firing();
     test_reboot_refused_not_failure_and_disarms();
     test_s7_released_defers_reboot();
+    test_s7_persist_image_sends_reboot_with_estop_released();
     test_begin_hook_runs_before_data_and_failure_stops_run();
     test_reboot_never_comes_back_fails();
     test_reboot_back_on_old_slot_fails();

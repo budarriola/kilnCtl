@@ -84,6 +84,10 @@ typedef struct {
      * ota_http_pico.c's TODO.md 9.4 warning does exactly this. */
     uint16_t link_protocol_version;
 
+    /* SAFTYFW_IMAGE_CAP_* bits from the image's record_version 3 identity record; 0 when the image carries only
+     * the v2 record (older SaftyFW) -- "no capabilities", never an error. Valid only when `usable`. */
+    uint32_t capability_flags;
+
     /* Why `usable` is false, when it is. Empty string otherwise. */
     char reason[PICO_IMAGE_SOURCE_REASON_MAX];
 } pico_image_source_info_t;

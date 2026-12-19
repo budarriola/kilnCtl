@@ -28,6 +28,7 @@
 #define SAFTYFW_TASKS_UPDATE_TASK_REBOOT_POLICY_H
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #ifdef __cplusplus
@@ -38,8 +39,9 @@ extern "C" {
 #define UPDATE_TASK_TRIP_MASK_S7_ESTOP  0x0080u // wire trip_mask bit for S7 ESTOP (1 << (8-1))
 
 // Owner 2026-11-29: an update must never be BLOCKED by, and never erase, the S7 latch. BEGIN and the transfer
-// ignore the E-stop level. The final REBOOT (and ROLLBACK) additionally need the E-stop PRESSED while S7 is latched,
-// because the image booted next may not restore S7 (no identity-record field says it does) -- see the gates below.
+// ignore the E-stop level. The final REBOOT (and ROLLBACK) with S7 latched need EITHER the E-stop pressed OR the
+// image booted next to carry SAFTYFW_IMAGE_CAP_S7_PERSIST in its identity record (v3, saftyfw_image_identity.h):
+// an image that does not restore S7 would erase the latch from a released GPIO9 -- see the gates below.
 // This predicate only classifies the mask. True iff S7
 // is among the latched bits and every latched bit is within {S7, S6a}. The Pico only ever reports ONE trip reason
 // (single-bit mask), so the S7|S6a combination is DEFENSIVE tolerance, not a reachable scenario. Any other bit
@@ -48,6 +50,10 @@ bool update_task_estop_latch_updatable(uint16_t latched_trip_mask);
 
 // UPDATE_BEGIN's trip precondition: no trip latched, or the S7 latch per the rule above.
 bool update_task_begin_trip_gate_ok(uint16_t latched_trip_mask);
+
+// True iff the flash image bytes img[0..len) carry an identity record (v3) with SAFTYFW_IMAGE_CAP_S7_PERSIST.
+// NULL/short/v2-only/corrupt images answer false. Pure; update_task.c feeds it the XIP-mapped slot.
+bool update_task_image_has_s7_persist(const uint8_t *img, size_t len);
 
 // The whole of update_task_reboot_allowed()'s decision, as a pure function
 // of its two live inputs:
@@ -81,9 +87,11 @@ bool update_task_begin_trip_gate_ok(uint16_t latched_trip_mask);
 //                        at boot, so it must not launder a real trip. NOTE this REBOOT command is
 //                        shared with POST /api/sw_reset, so that path is refused too while such a trip
 //                        is latched (clear it with CLEAR_TRIP first). Checked after S9.
-//   estop_pressed -- live debounced E-stop level; with S7 latched the reboot is refused unless true.
+//   estop_pressed -- live debounced E-stop level; with S7 latched the reboot is refused unless true ...
+//   image_s7_persist -- ... or unless the image that boots next (the active slot in the bootloader metadata,
+//                        i.e. the staged one after an update) carries SAFTYFW_IMAGE_CAP_S7_PERSIST.
 bool update_task_reboot_policy_decide(bool relay_energized, bool transfer_active, bool trip_ineffective,
-                                       uint16_t latched_trip_mask, bool estop_pressed,
+                                       uint16_t latched_trip_mask, bool estop_pressed, bool image_s7_persist,
                                        const char **out_reason, uint8_t *out_reason_code);
 
 // The pure ARMED + S9 + latched-trip gate for SAFETY_CMD_ROLLBACK (same latched_trip_mask rule as
@@ -92,8 +100,9 @@ bool update_task_reboot_policy_decide(bool relay_energized, bool transfer_active
 // the rollback may proceed; on false fills out_reason/out_reason_code
 // (KILNLINK_ROLLBACK_RESULT_REASON_ARMED or _TRIP_INEFFECTIVE). Either out
 // pointer may be NULL; out_reason_code is left untouched when allowed.
+// image_s7_persist is the rollback TARGET slot's S7_PERSIST capability (same rule as the reboot gate).
 bool update_task_rollback_gate_decide(bool relay_energized, bool trip_ineffective,
-                                       uint16_t latched_trip_mask, bool estop_pressed,
+                                       uint16_t latched_trip_mask, bool estop_pressed, bool image_s7_persist,
                                        const char **out_reason, uint8_t *out_reason_code);
 
 #ifdef __cplusplus

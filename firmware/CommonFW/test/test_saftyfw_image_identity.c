@@ -136,8 +136,76 @@ static void test_find_scans_past_leading_garbage(void)
     CHECK(out.link_protocol_version == 16, "record found past leading garbage round-trips link_protocol_version");
 }
 
+static saftyfw_image_identity_v3_t make_v3(uint32_t caps)
+{
+    saftyfw_image_identity_v3_t r;
+    memset(&r, 0, sizeof(r));
+    r.magic0 = SAFTYFW_IMAGE_IDENTITY_MAGIC0;
+    r.magic1 = SAFTYFW_IMAGE_IDENTITY_MAGIC1;
+    r.record_version = SAFTYFW_IMAGE_IDENTITY_RECORD_VERSION_V3;
+    r.commit_len = 7;
+    memcpy(r.commit, "abc1234", 7);
+    r.config_format_version = 3;
+    r.link_protocol_version = 17;
+    r.capability_flags = caps;
+    r.magic_end = SAFTYFW_IMAGE_IDENTITY_MAGIC_END;
+    return r;
+}
+
+static void test_v3_round_trip_and_coexistence_with_v2(void)
+{
+    uint8_t buf[32 + SAFTYFW_IMAGE_IDENTITY_SIZE + SAFTYFW_IMAGE_IDENTITY_V3_SIZE];
+    memset(buf, 0xEE, sizeof(buf));
+    saftyfw_image_identity_t v2 = make_valid_record(17);
+    saftyfw_image_identity_v3_t v3 = make_v3(SAFTYFW_IMAGE_CAP_S7_PERSIST);
+    memcpy(buf + 32, &v3, sizeof(v3)); /* v3 FIRST: the v2 scanner must skip it and still find v2 */
+    memcpy(buf + 32 + sizeof(v3), &v2, sizeof(v2));
+    saftyfw_image_identity_t o2;
+    CHECK(saftyfw_image_identity_find(buf, sizeof(buf), &o2) && o2.record_version == 2 && o2.link_protocol_version == 17,
+          "v2 scanner skips a preceding v3 record and finds the v2 one");
+    saftyfw_image_identity_v3_t o3;
+    CHECK(saftyfw_image_identity_find_v3(buf, sizeof(buf), &o3) && o3.capability_flags == SAFTYFW_IMAGE_CAP_S7_PERSIST,
+          "v3 scanner finds the flags");
+    CHECK(saftyfw_image_identity_find_caps(buf, sizeof(buf)) == SAFTYFW_IMAGE_CAP_S7_PERSIST, "find_caps returns the S7_PERSIST bit");
+    CHECK(!saftyfw_image_identity_v3_is_valid(NULL), "v3 validator is NULL-safe");
+}
+
+static void test_v2_only_image_has_no_caps(void)
+{
+    uint8_t buf[SAFTYFW_IMAGE_IDENTITY_SIZE + 8];
+    memset(buf, 0, sizeof(buf));
+    saftyfw_image_identity_t v2 = make_valid_record(17);
+    memcpy(buf, &v2, sizeof(v2));
+    saftyfw_image_identity_t o2;
+    CHECK(saftyfw_image_identity_find(buf, sizeof(buf), &o2), "v2-only image still found");
+    CHECK(saftyfw_image_identity_find_caps(buf, sizeof(buf)) == 0u, "v2-only image reports no capabilities");
+    saftyfw_image_identity_v3_t o3;
+    CHECK(!saftyfw_image_identity_find_v3(buf, sizeof(buf), &o3), "v3 scanner finds nothing in a v2-only image");
+}
+
+static void test_v3_bad_trailer_and_version_rejected(void)
+{
+    saftyfw_image_identity_v3_t r = make_v3(1u);
+    r.magic_end ^= 1u;
+    CHECK(!saftyfw_image_identity_v3_is_valid(&r), "v3 bad trailer rejected");
+    r = make_v3(1u);
+    r.record_version = 4;
+    CHECK(!saftyfw_image_identity_v3_is_valid(&r), "v3 unknown version rejected");
+    r = make_v3(1u);
+    r.commit_len = 0;
+    CHECK(!saftyfw_image_identity_v3_is_valid(&r), "v3 commit_len 0 rejected");
+    uint8_t shortbuf[SAFTYFW_IMAGE_IDENTITY_V3_SIZE - 4];
+    memset(shortbuf, 0, sizeof(shortbuf));
+    saftyfw_image_identity_v3_t o;
+    CHECK(!saftyfw_image_identity_find_v3(shortbuf, sizeof(shortbuf), &o), "v3 scan short buffer false");
+    CHECK(saftyfw_image_identity_find_caps(NULL, 0) == 0u, "find_caps NULL safe");
+}
+
 int main(void)
 {
+    test_v3_round_trip_and_coexistence_with_v2();
+    test_v2_only_image_has_no_caps();
+    test_v3_bad_trailer_and_version_rejected();
     test_valid_record_round_trips_link_protocol_version();
     test_record_version_1_is_rejected_not_misread_as_zero();
     test_unrecognised_future_version_is_rejected();

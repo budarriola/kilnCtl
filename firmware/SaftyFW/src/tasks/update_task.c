@@ -967,6 +967,46 @@ static void update_task_revert_target_slot(void)
 // --- UPDATE_BEGIN ------------------------------------------------------------
 
 
+// S7 capability (owner 2026-11-29: an update must end ready to use and never erase the S7 latch). True iff the
+// image in `slot` (length from the bootloader metadata) carries SAFTYFW_IMAGE_CAP_S7_PERSIST in its identity record
+// (v3). Read straight from the XIP-mapped slot; a missing record, bad length or unmappable flash answers false,
+// which keeps the old "E-stop must be pressed" refusal.
+static bool update_task_slot_image_has_s7_persist(const bootloader_metadata_t *meta, uint8_t slot)
+{
+    if (slot >= BOOTLOADER_SLOT_COUNT || meta->slots[slot].length == 0u ||
+        meta->slots[slot].length > BOOTLOADER_SLOT_FLASH_SIZE) {
+        return false;
+    }
+    const uint32_t off = (slot == BOOTLOADER_SLOT_A) ? BOOTLOADER_SLOT_A_FLASH_OFFSET : BOOTLOADER_SLOT_B_FLASH_OFFSET;
+    const void *img = NULL;
+    if (!update_task_ensure_flash_region() ||
+        hal_flash_map(&s_flash_region, off, meta->slots[slot].length, &img) != HAL_OK) {
+        return false;
+    }
+    return update_task_image_has_s7_persist((const uint8_t *)img, meta->slots[slot].length);
+}
+
+// Only consulted when S7 is latched and the E-stop released (the one case the capability changes), so the common
+// paths never scan flash. `rollback` selects the rollback target instead of the slot the next plain reboot boots.
+static bool update_task_next_image_has_s7_persist(bool rollback)
+{
+    bootloader_metadata_t meta;
+    if (update_task_read_latest_metadata(&meta) == BOOTLOADER_METADATA_NO_SLOT ||
+        meta.active_slot >= BOOTLOADER_SLOT_COUNT) {
+        return false;
+    }
+    if (!rollback) {
+        return update_task_slot_image_has_s7_persist(&meta, meta.active_slot);
+    }
+    bootloader_rollback_decision_t d = bootloader_decide_rollback(&meta, meta.active_slot);
+    return d.allowed && update_task_slot_image_has_s7_persist(&meta, d.other_slot);
+}
+
+static bool update_task_s7_released_latch(uint16_t trip_mask, bool estop_pressed)
+{
+    return (trip_mask & UPDATE_TASK_TRIP_MASK_S7_ESTOP) != 0u && !estop_pressed;
+}
+
 // Owner 2026-11-29: persist "S7 was latched" across the deliberate reboot (see boot_reason.h). Reads the latch
 // at the last moment, independent of the live GPIO9 level.
 static void update_task_mark_reboot_for_estop_latch(void)
@@ -1611,10 +1651,14 @@ bool update_task_request_rollback(const char **out_reason, uint8_t *out_reason_c
     // Guard audit 2026-10-14 A1: also refuse while S9 TRIP_INEFFECTIVE is latched.
     safety_trip_t latched = SAFETY_TRIP_NONE;
     safety_core_get_diag_status(&latched, NULL, NULL, NULL);
+    const uint16_t latched_mask = link_frame_trip_mask_for_reason(latched);
+    const bool estop_pressed = discrete_task_estop_pressed();
+    const bool target_s7_persist = update_task_s7_released_latch(latched_mask, estop_pressed) &&
+                                   update_task_next_image_has_s7_persist(true);
     if (!update_task_rollback_gate_decide(relay_energized,
                                              latched == SAFETY_TRIP_INEFFECTIVE ||
                                                  safety_core_s9_evidence_building(),
-                                             link_frame_trip_mask_for_reason(latched), discrete_task_estop_pressed(), out_reason,
+                                             latched_mask, estop_pressed, target_s7_persist, out_reason,
                                              out_reason_code)) {
         return false;
     }
@@ -1752,10 +1796,15 @@ bool update_task_reboot_allowed(const char **out_reason, uint8_t *out_reason_cod
     // accepting costs a half-written firmware slot.
     safety_trip_t latched = SAFETY_TRIP_NONE;
     safety_core_get_diag_status(&latched, NULL, NULL, NULL);
+    const uint16_t latched_mask = link_frame_trip_mask_for_reason(latched);
+    const bool estop_pressed = discrete_task_estop_pressed();
+    // The image that boots next is the active slot in the metadata (the staged one right after an update).
+    const bool next_s7_persist = update_task_s7_released_latch(latched_mask, estop_pressed) &&
+                                 update_task_next_image_has_s7_persist(false);
     return update_task_reboot_policy_decide(relay_energized, update_task_transfer_active(),
                                                latched == SAFETY_TRIP_INEFFECTIVE ||
                                                    safety_core_s9_evidence_building(),
-                                               link_frame_trip_mask_for_reason(latched), discrete_task_estop_pressed(), out_reason,
+                                               latched_mask, estop_pressed, next_s7_persist, out_reason,
                                                out_reason_code);
 }
 

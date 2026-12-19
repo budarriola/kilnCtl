@@ -158,6 +158,7 @@ try {
         (Join-Path $srcDir "tasks\link_task_announce_eval.c"),
         (Join-Path $testDir "test_link_task_announce_eval.c"),
         (Join-Path $srcDir "tasks\update_task_reboot_policy.c"),
+        (Join-Path $commonSrcDir "saftyfw_image_identity.c"),
         (Join-Path $testDir "test_update_task_reboot_policy.c"),
         # 2026-09-18 -- update_task_erase_slot()'s chunk-walk arithmetic, split
         # out of update_task.c (which cannot be host-compiled) so the 64K -> 4K

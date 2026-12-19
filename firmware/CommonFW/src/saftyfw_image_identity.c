@@ -56,3 +56,53 @@ bool saftyfw_image_identity_find(const uint8_t *buf, size_t len, saftyfw_image_i
     }
     return false;
 }
+
+bool saftyfw_image_identity_v3_is_valid(const saftyfw_image_identity_v3_t *rec)
+{
+    if (rec == NULL) {
+        return false;
+    }
+    if (rec->magic0 != SAFTYFW_IMAGE_IDENTITY_MAGIC0 || rec->magic1 != SAFTYFW_IMAGE_IDENTITY_MAGIC1 ||
+        rec->magic_end != SAFTYFW_IMAGE_IDENTITY_MAGIC_END) {
+        return false;
+    }
+    if (rec->record_version != SAFTYFW_IMAGE_IDENTITY_RECORD_VERSION_V3) {
+        return false;
+    }
+    if (rec->commit_len == 0u || rec->commit_len > SAFTYFW_IMAGE_IDENTITY_COMMIT_MAX) {
+        return false;
+    }
+    return rec->dirty <= 1u;
+}
+
+bool saftyfw_image_identity_find_v3(const uint8_t *buf, size_t len, saftyfw_image_identity_v3_t *out)
+{
+    if (buf == NULL || out == NULL || len < SAFTYFW_IMAGE_IDENTITY_V3_SIZE) {
+        return false;
+    }
+    const size_t last = len - SAFTYFW_IMAGE_IDENTITY_V3_SIZE;
+    for (size_t off = 0; off <= last; off += 4u) {
+        uint32_t m0 = (uint32_t)buf[off] | ((uint32_t)buf[off + 1u] << 8) |
+                      ((uint32_t)buf[off + 2u] << 16) | ((uint32_t)buf[off + 3u] << 24);
+        if (m0 != SAFTYFW_IMAGE_IDENTITY_MAGIC0) {
+            continue;
+        }
+        saftyfw_image_identity_v3_t rec;
+        memcpy(&rec, buf + off, sizeof(rec));
+        if (!saftyfw_image_identity_v3_is_valid(&rec)) {
+            continue;
+        }
+        *out = rec;
+        return true;
+    }
+    return false;
+}
+
+uint32_t saftyfw_image_identity_find_caps(const uint8_t *buf, size_t len)
+{
+    saftyfw_image_identity_v3_t rec;
+    if (!saftyfw_image_identity_find_v3(buf, len, &rec)) {
+        return 0u;
+    }
+    return rec.capability_flags;
+}

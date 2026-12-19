@@ -76,6 +76,8 @@ bool pico_image_source_describe(pico_image_source_info_t *out)
     uint32_t crc = OTA_IMAGE_CRC32_INIT;
     saftyfw_image_identity_t ident;
     bool found = false;
+    bool caps_found = false;
+    uint32_t caps = 0u;
     size_t carry = 0; /* bytes of the previous chunk currently at s_scan_buf[0..carry) */
     uint32_t pos = 0;
 
@@ -94,6 +96,15 @@ bool pico_image_source_describe(pico_image_source_info_t *out)
         crc = ota_image_crc32_update(crc, s_scan_buf + carry, want);
         if (!found) {
             found = saftyfw_image_identity_find(s_scan_buf, carry + want, &ident);
+        }
+        if (!caps_found) {
+            /* record_version 3 (capability flags) sits beside the v2 record; its absence (an older image) just
+             * leaves capability_flags 0 -- never an error. */
+            saftyfw_image_identity_v3_t id3;
+            if (saftyfw_image_identity_find_v3(s_scan_buf, carry + want, &id3)) {
+                caps_found = true;
+                caps = id3.capability_flags;
+            }
         }
         pos += (uint32_t)want;
 
@@ -131,6 +142,7 @@ bool pico_image_source_describe(pico_image_source_info_t *out)
     out->dirty = (ident.dirty != 0u);
     out->config_format_version = ident.config_format_version;
     out->link_protocol_version = ident.link_protocol_version;
+    out->capability_flags = caps;
     out->usable = true;
     ESP_LOGI(TAG, "staged SaftyFW image usable: %lu bytes, commit %s%s, config format v%u, link protocol v%u",
              (unsigned long)length, out->commit, out->dirty ? " (dirty)" : "",

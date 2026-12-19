@@ -73,6 +73,21 @@ extern "C" {
  * being misread as declaring protocol version 0. */
 #define SAFTYFW_IMAGE_IDENTITY_RECORD_VERSION 2u
 
+/* record_version 3 (S7 capability flags). The v3 record is the v2 layout plus a 32-bit `capability_flags` word
+ * inserted before the trailer, so it is 4 bytes longer (SAFTYFW_IMAGE_IDENTITY_V3_SIZE) and its magic_end sits
+ * at a different offset. A SaftyFW image therefore carries BOTH records (v2 and v3, separate .rodata objects):
+ * an older ESP scanner (saftyfw_image_identity_find, v2 only) skips the v3 object because its version and
+ * trailer offset do not match, and finds the v2 object exactly as before; a newer one also calls
+ * saftyfw_image_identity_find_v3. Absence of a v3 record means "no capabilities", never an error. */
+#define SAFTYFW_IMAGE_IDENTITY_RECORD_VERSION_V3 3u
+
+/* capability_flags bit 0: this image restores a latched S7 (E-stop trip) across a software reboot, whatever the
+ * live E-stop level (SaftyFW persists it in the watchdog scratch registers: boot_reason.c
+ * boot_reason_latch_trip()/boot_reason_estop_latched_at_reboot(), restored by main.c). The update/rollback
+ * reboot gates (update_task_reboot_policy.c) and the ESP relay (ota_pico_relay.c) rely on it to let an update
+ * finish with S7 latched and the E-stop released. */
+#define SAFTYFW_IMAGE_CAP_S7_PERSIST 0x00000001u
+
 /* Room for a git short hash with generous headroom (`git rev-parse --short
  * HEAD` produces 7-12 characters in practice; SAFTYFW_GIT_COMMIT can also be
  * the literal "unknown"). Stays well under kilnlink_fw_version.h's 64-byte
@@ -117,12 +132,30 @@ typedef struct {
 typedef char saftyfw_image_identity_size_check
     [(sizeof(saftyfw_image_identity_t) == SAFTYFW_IMAGE_IDENTITY_SIZE) ? 1 : -1];
 
+typedef struct {
+    uint32_t magic0;
+    uint32_t magic1;
+    uint16_t record_version; /* SAFTYFW_IMAGE_IDENTITY_RECORD_VERSION_V3 */
+    uint8_t  dirty;
+    uint8_t  commit_len;
+    char     commit[SAFTYFW_IMAGE_IDENTITY_COMMIT_MAX];
+    uint16_t config_format_version;
+    uint16_t link_protocol_version;
+    uint32_t capability_flags; /* SAFTYFW_IMAGE_CAP_* bits; unknown bits must be ignored by readers */
+    uint32_t magic_end;
+} saftyfw_image_identity_v3_t;
+
+#define SAFTYFW_IMAGE_IDENTITY_V3_SIZE 64u
+
+typedef char saftyfw_image_identity_v3_size_check
+    [(sizeof(saftyfw_image_identity_v3_t) == SAFTYFW_IMAGE_IDENTITY_V3_SIZE) ? 1 : -1];
+
 /* A reader scanning an image in chunks must overlap consecutive chunks by at
  * least this many bytes, or a record straddling a chunk boundary is missed.
- * (SIZE - 4, because the scan steps 4 bytes at a time: a record whose first
+ * Sized for the larger v3 record. (SIZE - 4, because the scan steps 4 bytes at a time: a record whose first
  * byte lands in the previous chunk is still found as long as SIZE-4 of its
  * bytes are re-presented.) */
-#define SAFTYFW_IMAGE_IDENTITY_SCAN_OVERLAP (SAFTYFW_IMAGE_IDENTITY_SIZE - 4u)
+#define SAFTYFW_IMAGE_IDENTITY_SCAN_OVERLAP (SAFTYFW_IMAGE_IDENTITY_V3_SIZE - 4u)
 
 /* Structural validity: both magics, the trailer, a recognised version, and a
  * commit_len within bounds. Does not judge the CONTENT of commit[] -- an
@@ -142,6 +175,13 @@ bool saftyfw_image_identity_is_valid(const saftyfw_image_identity_t *rec);
  * `len` is shorter than one record, or on a NULL argument. Pure: no I/O, no
  * statics, no allocation. */
 bool saftyfw_image_identity_find(const uint8_t *buf, size_t len, saftyfw_image_identity_t *out);
+
+/* v3 counterparts of the v2 validator/scanner (same rules, v3 layout). */
+bool saftyfw_image_identity_v3_is_valid(const saftyfw_image_identity_v3_t *rec);
+bool saftyfw_image_identity_find_v3(const uint8_t *buf, size_t len, saftyfw_image_identity_v3_t *out);
+
+/* Convenience: capability flags of the first valid v3 record in buf, 0 when none (v2-only image). */
+uint32_t saftyfw_image_identity_find_caps(const uint8_t *buf, size_t len);
 
 #ifdef __cplusplus
 }

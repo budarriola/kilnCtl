@@ -68,6 +68,7 @@
 
 #include "kilnlink/kilnlink_reboot_result.h"
 #include "kilnlink/kilnlink_version.h"
+#include "kilnlink/saftyfw_image_identity.h"
 
 #include "ota_state.h"
 #include "ota_record.h"
@@ -500,6 +501,45 @@ bool ota_pico_relay_trip_mask_allows_begin(uint16_t trip_mask)
     return trip_mask == 0u || (trip_mask != RELAY_S6A_ONLY_MASK && relay_trip_mask_updatable(trip_mask));
 }
 
+// S7 capability (owner 2026-11-29: an update must never be blocked by the S7 latch and must end ready to use):
+// true iff the staged Pico image in pico_img (the one just installed) carries SAFTYFW_IMAGE_CAP_S7_PERSIST in its
+// record_version 3 identity record, i.e. the new image restores a latched S7 across the reboot whatever the live
+// E-stop level. A v2-only (older) image, an unreadable partition or a missing record answers false, which keeps
+// the deferral. Window = overlap carry + chunk, both multiples of 4, so every scan starts 4-byte aligned in the
+// image (saftyfw_image_identity_find_v3()'s precondition). PSRAM static: relay task only, no DRAM bss.
+#define RELAY_CAPS_CHUNK 1024u
+static EXT_RAM_BSS_ATTR uint8_t s_caps_buf[SAFTYFW_IMAGE_IDENTITY_SCAN_OVERLAP + RELAY_CAPS_CHUNK];
+
+static bool relay_staged_image_s7_persist(void)
+{
+    const esp_partition_t *part = ota_pico_img_partition();
+    const uint32_t length = s_relay_args.image_length;
+    if (part == NULL || length == 0u || length > part->size) {
+        return false;
+    }
+    size_t carry = 0;
+    uint32_t pos = 0;
+    while (pos < length) {
+        size_t want = length - pos;
+        if (want > RELAY_CAPS_CHUNK) {
+            want = RELAY_CAPS_CHUNK;
+        }
+        if (esp_partition_read(part, pos, s_caps_buf + carry, want) != ESP_OK) {
+            return false;
+        }
+        saftyfw_image_identity_v3_t id3;
+        if (saftyfw_image_identity_find_v3(s_caps_buf, carry + want, &id3)) {
+            return (id3.capability_flags & SAFTYFW_IMAGE_CAP_S7_PERSIST) != 0u;
+        }
+        pos += (uint32_t)want;
+        const size_t have = carry + want;
+        const size_t keep = (have < SAFTYFW_IMAGE_IDENTITY_SCAN_OVERLAP) ? have : SAFTYFW_IMAGE_IDENTITY_SCAN_OVERLAP;
+        memmove(s_caps_buf, s_caps_buf + (have - keep), keep);
+        carry = keep;
+    }
+    return false;
+}
+
 static void relay_reboot_into_new_slot(SafetyLinkClass *link, bool *ok, char *reason, size_t cap)
 {
     bool profile_running = false;
@@ -534,11 +574,14 @@ static void relay_reboot_into_new_slot(SafetyLinkClass *link, bool *ok, char *re
         return;
     }
 
-    // S7 latched with the E-stop released: the Pico refuses the REBOOT (the next image may not restore the
-    // latch). That is a deferral, not a failure: no REBOOT is sent, the install stays done, and the retry runs on
-    // the deferral backoff. The reason leads with the instruction (the readiness text keeps only ~50 chars).
+    // S7 latched with the E-stop released: a Pico running the pre-capability firmware refuses the REBOOT (the next
+    // image may not restore the latch). That is a deferral, not a failure: no REBOOT is sent, the install stays
+    // done, and the retry runs on the deferral backoff. The reason leads with the instruction (the readiness text
+    // keeps only ~50 chars). When the image being installed declares SAFTYFW_IMAGE_CAP_S7_PERSIST (identity
+    // record v3) it restores the latch itself, so the REBOOT is sent; a Pico that still answers ESTOP_RELEASED
+    // (old firmware gate) stays a deferral via the refusal handling below.
     const bool s7_latched = read_ok && before.link_up && (before.diag_trip_mask & RELAY_S7_ONLY_MASK) != 0u;
-    if (s7_latched && (before.flags & SAFETY_FLAG_ESTOP) == 0u) {
+    if (s7_latched && (before.flags & SAFETY_FLAG_ESTOP) == 0u && !relay_staged_image_s7_persist()) {
         *ok = false;
         relay_set_deferred(true);
         format_reason(reason, cap,

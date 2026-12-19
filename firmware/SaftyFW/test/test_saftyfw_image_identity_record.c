@@ -95,9 +95,33 @@ int main(void)
     {
         uint8_t bad[512];
         memcpy(bad, img, sizeof(bad));
-        bad[REC_OFF + 8] = 3;
+        bad[REC_OFF + 8] = 4;
         saftyfw_image_identity_t o;
-        CHECK(!saftyfw_image_identity_find(bad, sizeof(bad), &o), "record_version 3 is treated as absent");
+        CHECK(!saftyfw_image_identity_find(bad, sizeof(bad), &o), "an unknown record_version is treated as absent");
+    }
+
+    // record_version 3: same identity + capability flags; coexists with the v2 record in one image.
+    {
+        const saftyfw_image_identity_v3_t *v3 = saftyfw_image_identity_v3_get();
+        CHECK(v3 != NULL && saftyfw_image_identity_v3_is_valid(v3), "shipped v3 record is structurally valid");
+        CHECK(v3->capability_flags == SAFTYFW_IMAGE_CAP_S7_PERSIST, "shipped build sets exactly S7_PERSIST, got 0x%08X",
+              (unsigned)v3->capability_flags);
+        CHECK(v3->commit_len == rec->commit_len && memcmp(v3->commit, rec->commit, sizeof(v3->commit)) == 0 &&
+                  v3->dirty == rec->dirty && v3->config_format_version == rec->config_format_version &&
+                  v3->link_protocol_version == rec->link_protocol_version,
+              "v3 identity fields equal the v2 record's");
+        uint8_t both[768];
+        memset(both, 0xFF, sizeof(both));
+        memcpy(both + 256, v3, sizeof(*v3));
+        memcpy(both + REC_OFF, raw, sizeof(raw));
+        saftyfw_image_identity_t o2;
+        CHECK(saftyfw_image_identity_find(both, sizeof(both), &o2) && memcmp(&o2, rec, sizeof(o2)) == 0,
+              "v2 scanner still finds the v2 record when a v3 record is in the image");
+        CHECK(saftyfw_image_identity_find_caps(both, sizeof(both)) == SAFTYFW_IMAGE_CAP_S7_PERSIST,
+              "v3 scanner reads S7_PERSIST from the image");
+        // Only the v3 object, with the v3 trailer corrupted: no capabilities.
+        both[256 + 60] ^= 1u;
+        CHECK(saftyfw_image_identity_find_caps(both, sizeof(both)) == 0u, "corrupt v3 trailer -> no capabilities");
     }
 
     printf("test_saftyfw_image_identity_record: %d checks, %d failures\n", g_checks, g_fail);
