@@ -3684,8 +3684,28 @@ static void test_unpack_clamps_tc_offset_on_v2_migration_and_reports(void)
     TEST_CHECK(config_store_unpack_ex(cur, &back, &info) && info.tc_offset_clamped && info.tc_offset_stored_c == 80.0f,
                "current-format clamp is reported");
 }
+// M-b: a stored i_present_a above the SET_PARAM ceiling clamps at load; calibration stays present.
+static void test_unpack_clamps_i_present_a(void)
+{
+    TEST_SECTION("M-b -- stored i_present_a 35 A loads clamped to 20 A, SET_PARAM 35 refused");
+    config_store_record_t rec, back;
+    config_store_default(&rec);
+    rec.calibration_missing = false;
+    rec.i_present_a = 35.0f;
+    uint8_t cur[CONFIG_STORE_RECORD_LEN];
+    config_store_pack(&rec, cur);
+    config_store_reject_info_t info;
+    TEST_CHECK(config_store_unpack_ex(cur, &back, &info) && !info.rejected, "35 A record loads, not rejected");
+    TEST_CHECK(back.i_present_a == CONFIG_PARAMS_I_PRESENT_A_MAX, "35 A clamps to 20 A");
+    TEST_CHECK(!back.calibration_missing, "calibration not marked missing");
+    kilnlink_param_value_t v;
+    memset(&v, 0, sizeof v);
+    v.f32_val = 35.0f;
+    TEST_CHECK(!config_params_set(&back, 0x0301u, KILNLINK_PARAM_TYPE_F32, v), "SET_PARAM 35 A still refused");
+}
 void run_test_config_store(void)
 {
+    test_unpack_clamps_i_present_a();
     test_tc_offset_magnitude_bound();
     test_tc_sheath_tau_param();
     test_config_crc_is_value_function_at_fixed_seq();

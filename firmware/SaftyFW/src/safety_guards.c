@@ -39,10 +39,10 @@
 /* M2: TCRANGE (without OPEN) near the ceiling must persist this long before S1 fires. It is
  * deliberately above one MAX31856 open-circuit test interval (~2.4 s, the converter can report
  * TCRANGE transiently until the next open test flags OPEN). A genuine over-ceiling reading (no
- * TCRANGE) still trips on the 3-tick streak above. Zones additionally need
- * S1_TCRANGE_MIN_ZONE_ADVANCES fresh sample_counter advances. */
+ * TCRANGE) still trips on the 3-tick streak above. Zones use the same time-only window (the ESP
+ * holds a zone's sample_counter while any channel is faulted, so a counter condition never
+ * fires); it runs only while context frames keep arriving (context_valid). */
 #define S1_TCRANGE_PERSIST_S 3.0f
-#define S1_TCRANGE_MIN_ZONE_ADVANCES 2u
 
 /* S8. Consecutive WINDOW EVALUATIONS (each rate_window_s long, not ticks)
  * whose average rate exceeded max_rate_c_per_min, required before tripping.
@@ -143,6 +143,10 @@ bool safety_guards_restore_trip(safety_guard_state_t *state, safety_trip_t reaso
         return false;
     }
     trip(state, reason, "restored after watchdog reset (latched before the reset)");
+    if (reason == SAFETY_TRIP_INEFFECTIVE) {
+        /* M-a: same unclearable latch as the live S9 path; try_clear refuses it. */
+        state->trip_ineffective = true;
+    }
     return true;
 }
 
@@ -296,6 +300,57 @@ static bool s1_eval(safety_guard_state_t *state, const safety_guard_cfg_t *cfg, 
     return false;
 }
 
+/* L-5: S2 heat evidence needs K4 energized AND the hot TC not falling. Falling = dropped at
+ * least 2 C over the last 120 s (scaled by history length until 120 s is known, minimum 10 s). */
+#define S2_FALL_WINDOW_S 120.0f
+#define S2_FALL_DROP_C 2.0f
+#define S2_HIST_PERIOD_S 10.0f
+static void s2_timer_reset(safety_guard_state_t *state)
+{
+    state->s2_over_elapsed_s = 0.0f;
+    state->s2_hist_n = 0u;
+    state->s2_hist_tick_s = 0.0f;
+}
+
+static void s2_hist_push(safety_guard_state_t *state, float hot, float dt_s)
+{
+    const uint8_t cap = (uint8_t)(sizeof state->s2_hist_c / sizeof state->s2_hist_c[0]);
+    if (state->s2_hist_n == 0u) {
+        state->s2_hist_c[0] = hot;
+        state->s2_hist_n = 1u;
+        state->s2_hist_tick_s = 0.0f;
+        return;
+    }
+    state->s2_hist_tick_s += dt_s;
+    if (state->s2_hist_tick_s < S2_HIST_PERIOD_S) {
+        return;
+    }
+    state->s2_hist_tick_s -= S2_HIST_PERIOD_S;
+    if (state->s2_hist_n < cap) {
+        state->s2_hist_c[state->s2_hist_n++] = hot;
+    } else {
+        for (uint8_t i = 1u; i < cap; i++) {
+            state->s2_hist_c[i - 1u] = state->s2_hist_c[i];
+        }
+        state->s2_hist_c[cap - 1u] = hot;
+    }
+}
+
+static bool s2_hot_falling(const safety_guard_state_t *state, float hot)
+{
+    if (state->s2_hist_n == 0u) {
+        return false;
+    }
+    float age = (float)(state->s2_hist_n - 1u) * S2_HIST_PERIOD_S + state->s2_hist_tick_s;
+    if (age < S2_HIST_PERIOD_S) {
+        return false;
+    }
+    if (age > S2_FALL_WINDOW_S) {
+        age = S2_FALL_WINDOW_S;
+    }
+    return (state->s2_hist_c[0] - hot) >= S2_FALL_DROP_C * (age / S2_FALL_WINDOW_S);
+}
+
 /* AT: per-zone SR-33 (TCRANGE near the ceiling counts toward S1) and per-zone S8 (each zone TC
  * has its own rate window, reset when the zone is not usable and when it becomes usable again). */
 static bool zone_guards_eval(safety_guard_state_t *state, const safety_guard_cfg_t *cfg,
@@ -306,16 +361,11 @@ static bool zone_guards_eval(safety_guard_state_t *state, const safety_guard_cfg
             state->s1z_last_valid_c[z] = in->zone_c[z];
             state->s1z_last_valid_known[z] = true;
             state->s1z_tcrange_elapsed_s[z] = 0.0f;
-            state->s1z_tcrange_adv[z] = 0u;
-        } else if (cfg->abs_max_temp_c > 0.0f && in->zone_tcrange[z] && !in->zone_open[z] &&
+        } else if (cfg->abs_max_temp_c > 0.0f && in->context_valid && in->zone_tcrange[z] && !in->zone_open[z] &&
                    state->s1z_last_valid_known[z] &&
                    state->s1z_last_valid_c[z] >= cfg->abs_max_temp_c - S1_TCRANGE_NEAR_CEILING_MARGIN_C) {
             state->s1z_tcrange_elapsed_s[z] += in->dt_s;
-            if (in->zone_sample_advanced[z] && state->s1z_tcrange_adv[z] < UINT8_MAX) {
-                state->s1z_tcrange_adv[z]++;
-            }
-            if (state->s1z_tcrange_elapsed_s[z] >= S1_TCRANGE_PERSIST_S &&
-                state->s1z_tcrange_adv[z] >= S1_TCRANGE_MIN_ZONE_ADVANCES) {
+            if (state->s1z_tcrange_elapsed_s[z] >= S1_TCRANGE_PERSIST_S) {
                 trip(state, SAFETY_TRIP_OVERTEMP,
                      "zone %d TCRANGE after %.1fC (ceiling %.1fC): converter range exceeded near the ceiling", z,
                      (double)state->s1z_last_valid_c[z], (double)cfg->abs_max_temp_c);
@@ -323,7 +373,6 @@ static bool zone_guards_eval(safety_guard_state_t *state, const safety_guard_cfg
             }
         } else {
             state->s1z_tcrange_elapsed_s[z] = 0.0f;
-            state->s1z_tcrange_adv[z] = 0u;
         }
 
         if (!(cfg->max_rate_c_per_min > 0.0f)) {
@@ -1428,7 +1477,7 @@ context_guards:
      * context went stale must not silently resume and trip on its
      * pre-staleness progress once context returns. */
     if (!in->context_valid) {
-        state->s2_over_elapsed_s = 0.0f;
+        s2_timer_reset(state);
         state->s3_stuck_elapsed_s = 0.0f;
         state->s4_warn = false;
         state->s10_warn = false;
@@ -1455,7 +1504,7 @@ context_guards:
          * from before SIM_PLANT started reporting must not silently resume
          * and trip on its pre-disable progress once it stops. */
         if (in->sim_plant_disable_active) {
-            state->s2_over_elapsed_s = 0.0f;
+            s2_timer_reset(state);
             state->s3_stuck_elapsed_s = 0.0f;
             state->s4_warn = false;
         } else {
@@ -1476,8 +1525,12 @@ context_guards:
                  * still energized). A natural cool-down after a step-down segment with the
                  * elements off must not trip S2. Without evidence the timer is HELD (not
                  * reset), so intermittent heat still accumulates. */
+                s2_hist_push(state, s2_hot, in->dt_s);
+                /* L-5: a dead (commissioned) CT with a stuck SSR and the ESP commanding off:
+                 * K4 energized and the hot TC not falling is heat evidence too. */
                 bool s2_heat = in->any_current_present || in->relay_commanded_recently ||
-                               (in->current_sensing_disabled && !in->relay_deenergized);
+                               (in->current_sensing_disabled && !in->relay_deenergized) ||
+                               (!in->relay_deenergized && !s2_hot_falling(state, s2_hot));
                 if (s2_heat) {
                     state->s2_over_elapsed_s += in->dt_s;
                 }
@@ -1490,10 +1543,10 @@ context_guards:
                     return true;
                 }
             } else {
-                state->s2_over_elapsed_s = 0.0f;
+                s2_timer_reset(state);
             }
         } else {
-            state->s2_over_elapsed_s = 0.0f;
+            s2_timer_reset(state);
         }
 
         /* --- S3: load active with no heat commanded ----------------------------

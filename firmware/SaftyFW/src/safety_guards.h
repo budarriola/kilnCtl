@@ -571,7 +571,6 @@ typedef struct {
     float   zone_c[3];
     bool    zone_tcrange[3];
     bool    zone_open[3];            /* M2: zone reports OPEN this tick (resets the TCRANGE window) */
-    bool    zone_sample_advanced[3]; /* M2: zone sample_counter advanced this tick */
     bool    zone_stalled_any;
     /* MED-2: a measured-valid finite zone reading ABOVE its type's range (or any reading of an
      * out-of-table tc_type), fresh context, link up, no fault bits. Counts as over the ceiling for
@@ -745,7 +744,6 @@ typedef struct {
     float   s1z_last_valid_c[3];
     bool    s1z_last_valid_known[3];
     float   s1z_tcrange_elapsed_s[3];  /* M2: per-zone seconds of TCRANGE-without-OPEN */
-    uint8_t s1z_tcrange_adv[3];        /* M2: fresh sample_counter advances within that window */
     bool    s8z_window_active[3];
     float   s8z_window_start_c[3];
     float   s8z_window_elapsed_s[3];
@@ -758,6 +756,10 @@ typedef struct {
 
     /* S2: sustained-over-setpoint timer. */
     float s2_over_elapsed_s;
+    /* L-5: hottest-TC history while over the S2 margin (10 s samples, up to 120 s back). */
+    float   s2_hist_c[13];
+    uint8_t s2_hist_n;
+    float   s2_hist_tick_s;
 
     /* S3: sustained "current present, nothing recently commanded" timer. */
     float s3_stuck_elapsed_s;

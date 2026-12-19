@@ -1625,7 +1625,9 @@ static void test_m1_s2_heat_evidence(void)
     in.max_zone_setpoint_c = 1100.0f;
     in.tc_c = 1300.0f; /* 200 C over a 1100 C step-down setpoint, elements off */
     in.nearest_zone_measured_c = 1300.0f;
+    in.relay_deenergized = true; /* elements and K4 off */
     TEST_CHECK(!m1_run(&in, 400, 1.0f), "M1: descending segment, no heat evidence, 400 s over: no S2 trip");
+    in.relay_deenergized = false;
     in.relay_commanded_recently = true;
     TEST_CHECK(m1_run(&in, 130, 1.0f), "M1: same overshoot with a relay commanded on trips S2 at 120 s");
     in.relay_commanded_recently = false;
@@ -1661,11 +1663,45 @@ static void test_m1_s2_heat_evidence(void)
         bool tripped = false;
         for (int i = 0; i < 100 && !tripped; i++) { h.relay_commanded_recently = true; tripped = safety_guards_tick(&s, &cfg, &h); }
         h.relay_commanded_recently = false;
+        h.relay_deenergized = true;
         for (int i = 0; i < 300 && !tripped; i++) { tripped = safety_guards_tick(&s, &cfg, &h); }
+        h.relay_deenergized = false;
         TEST_CHECK(!tripped && s.s2_over_elapsed_s == 100.0f, "M1: heat-free gap holds the S2 timer at 100 s");
         h.relay_commanded_recently = true;
         for (int i = 0; i < 30 && !tripped; i++) { tripped = safety_guards_tick(&s, &cfg, &h); }
         TEST_CHECK(tripped, "M1: heat returning completes the held window and trips");
+    }
+}
+
+/* L-5: K4 energized + hot TC not falling is heat evidence even with a dead CT and no command. */
+static void test_l5_s2_k4_not_falling(void)
+{
+    TEST_SECTION("L-5 -- S2 evidence: K4 energized and the hot TC not falling");
+    for (int mode = 0; mode < 3; mode++) {
+        safety_guard_state_t s;
+        safety_guards_reset(&s);
+        safety_guard_cfg_t cfg = base_cfg();
+        cfg.tc_placement_mode = SAFETY_TC_CHAMBER_AGREED;
+        safety_guard_input_t in = base_input();
+        in.context_valid = true;
+        in.zone_count = 1;
+        in.max_zone_setpoint_c = 1100.0f;
+        in.relay_deenergized = false; /* K4 energized, CT reads 0, nothing commanded */
+        in.dt_s = 1.0f;
+        bool tripped = false;
+        for (int i = 0; i < 400 && !tripped; i++) {
+            float t = 1200.0f;
+            if (mode == 1) { t = 1200.0f + 0.05f * (float)i; }      /* rising */
+            if (mode == 2) { t = 1200.0f - 0.1f * (float)i; }       /* natural cooling, 6 C/min */
+            in.tc_c = t;
+            in.nearest_zone_measured_c = t;
+            tripped = safety_guards_tick(&s, &cfg, &in);
+        }
+        if (mode == 2) {
+            TEST_CHECK(!tripped && s.s2_over_elapsed_s < 30.0f, "L-5: natural cooling with K4 energized does not accumulate S2");
+        } else {
+            TEST_CHECK(tripped && s.reason == SAFETY_TRIP_OVER_SETPOINT, "L-5: flat/rising hot TC with K4 energized and CT 0 trips S2");
+        }
     }
 }
 
@@ -3517,15 +3553,20 @@ static void test_m2_tcrange_persistence(void)
         in.zone_tcrange[1] = true;
         bool tripped = false;
         for (int i = 0; i < 20 && !tripped; i++) {
-            in.zone_sample_advanced[1] = (mode == 0) ? (i == 0) : true; /* mode 0: a single sample only */
+            /* H1: the ESP holds the zone sample_counter during a fault: time alone must trip. */
             if (mode == 2 && i == 4) { in.zone_open[1] = true; } else { in.zone_open[1] = false; }
+            if (mode == 0 && i == 3) { in.context_valid = false; } else { in.context_valid = true; }
             tripped = safety_guards_tick(&s, &cfg, &in);
-            if (mode == 2 && i == 4) { TEST_CHECK(!tripped && s.s1z_tcrange_elapsed_s[1] == 0.0f && s.s1z_tcrange_adv[1] == 0u, "M2: zone OPEN seen resets the window"); }
+            if (mode == 0 && i == 3) { TEST_CHECK(!tripped && s.s1z_tcrange_elapsed_s[1] == 0.0f, "H1: stale context resets the zone TCRANGE window"); }
+            if (mode == 0 && i == 8) { TEST_CHECK(!tripped, "H1: window restarted by stale context, no trip 2.5 s later"); break; }
+            if (mode == 1 && !tripped && i > 6) { TEST_CHECK(false, "H1: zone TCRANGE with held counter must trip by ~3 s"); }
+            if (mode == 1 && tripped) { TEST_CHECK(i >= 5 && i <= 6, "H1: zone TCRANGE trip at ~3 s with counter held"); }
+            if (mode == 2 && i == 4) { TEST_CHECK(!tripped && s.s1z_tcrange_elapsed_s[1] == 0.0f, "M2: zone OPEN seen resets the window"); }
         }
         if (mode == 0) {
-            TEST_CHECK(!tripped, "M2: a single zone sample (one counter advance) does not trip S1 however long it persists");
+            TEST_CHECK(!tripped, "M2: stale context mid-window prevents the trip");
         } else if (mode == 1) {
-            TEST_CHECK(tripped && s.reason == SAFETY_TRIP_OVERTEMP, "M2: zone TCRANGE with fresh advances for 3 s trips S1");
+            TEST_CHECK(tripped && s.reason == SAFETY_TRIP_OVERTEMP, "M2: zone TCRANGE for 3 s trips S1");
         } else {
             TEST_CHECK(tripped && s.s1z_tcrange_elapsed_s[1] >= 3.0f - 0.01f, "M2: zone window restarts after OPEN and still trips once 3 s re-accumulate");
         }
@@ -3995,7 +4036,6 @@ static void test_at_all_tc_guards(void)
         in.zone_ok[1] = false;
         in.zone_working_count = 0;
         in.zone_tcrange[1] = true;
-        in.zone_sample_advanced[1] = true;
         bool tripped = false;
         for (int i = 0; i < 50 && !tripped; i++) {
             tripped = safety_guards_tick(&s, &cfg, &in);
@@ -6496,6 +6536,7 @@ void run_test_safety_guards(void)
     test_s8();
     test_s2();
     test_m1_s2_heat_evidence();
+    test_l5_s2_k4_not_falling();
     test_m2_tcrange_persistence();
     test_s3_s4();
     test_sim_plant_disable();

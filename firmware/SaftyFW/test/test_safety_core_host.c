@@ -589,7 +589,7 @@ static void test_estop_restore_waits_for_s7(void)
 
 static void test_s9_restore_after_watchdog(void)
 {
-    TEST_SECTION("L1: a latched S9 survives a watchdog reset (restored like S7)");
+    TEST_SECTION("L1: a latched S9 survives a watchdog reset (restored, still unclearable)");
     world_reset_keep_clock();
     safety_core_restore_s9_latch(); // main.c, after boot_reason_s9_latched_at_watchdog()
     core_start();
@@ -597,7 +597,8 @@ static void test_s9_restore_after_watchdog(void)
     TEST_CHECK(trip_reason() == SAFETY_TRIP_INEFFECTIVE, "the restored reason is S9 (INEFFECTIVE)");
     TEST_CHECK(W.last_latched_reason == (uint32_t)SAFETY_TRIP_INEFFECTIVE, "restored S9 is written back to scratch");
     clear_bound_and_settle();
-    TEST_CHECK(!is_tripped(), "an operator clear is accepted (restore consumed)");
+    TEST_CHECK(is_tripped() && trip_reason() == SAFETY_TRIP_INEFFECTIVE,
+               "M-a: an operator clear is refused (restored S9 is unclearable like live S9)");
 }
 
 static void test_clear_retrip_with_different_reason_republishes(void)

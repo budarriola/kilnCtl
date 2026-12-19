@@ -761,6 +761,12 @@ bool config_store_unpack(const uint8_t in[CONFIG_STORE_RECORD_LEN],
 static void config_store_clamp_stored_tc_offset(config_store_record_t *rec,
                                                  config_store_reject_info_t *out_reject)
 {
+    /* M-b: a stored i_present_a above the SET_PARAM ceiling clamps (the hard reject stays in
+     * config_params_set / COMMIT) so the record loads and calibration is not lost. */
+    if (rec->i_present_a == rec->i_present_a && rec->i_present_a > CONFIG_PARAMS_I_PRESENT_A_MAX &&
+        rec->i_present_a < 3.0e38f) {
+        rec->i_present_a = CONFIG_PARAMS_I_PRESENT_A_MAX;
+    }
     const float v = rec->tc_offset_c;
     if (!(v == v) || v > 3.0e38f || v < -3.0e38f) {
         return; // NaN / inf: validation refuses
