@@ -152,12 +152,25 @@ if(NOT CMAKE_BUILD_EARLY_EXPANSION)
                              "${KILNCTL_SAFTYFW_SLOTB_BIN}")
     endif()
     # Refuse to embed a bench-only SaftyFW image (SAFTYFW_THERMO_ASSUME_DRDY,
-    # SAFTYFW_HONOR_SIM_PLANT, SAFTYFW_ENABLE_USB_STDIO). The header sits next to
-    # the bins; a missing header or marker means the build cannot be proven clean.
+    # SAFTYFW_HONOR_SIM_PLANT, SAFTYFW_ENABLE_USB_STDIO). The check runs at BUILD
+    # time (add_custom_command below), not at configure time: the SaftyFW header is
+    # rewritten every SaftyFW build, so a configure dependency on it forced a CMake
+    # re-run on every KilnFW build.
     set(KILNCTL_SAFTYFW_BUILD_INFO "${KILNCTL_REPO_ROOT}/firmware/SaftyFW/build/saftyfw_build_info.h")
-    include("${KILNCTL_REPO_ROOT}/firmware/SaftyFW/tools/refuse_bench_only_image.cmake")
-    kilnctl_refuse_bench_only_saftyfw("${KILNCTL_SAFTYFW_BUILD_INFO}")
-    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${KILNCTL_SAFTYFW_BUILD_INFO}")
+    set(KILNCTL_SAFTYFW_REFUSE_CMAKE "${KILNCTL_REPO_ROOT}/firmware/SaftyFW/tools/refuse_bench_only_image.cmake")
+    include("${KILNCTL_SAFTYFW_REFUSE_CMAKE}")
+    set(KILNCTL_SAFTYFW_BENCH_STAMP "${CMAKE_CURRENT_BINARY_DIR}/saftyfw_bench_guard.stamp")
+    add_custom_command(OUTPUT "${KILNCTL_SAFTYFW_BENCH_STAMP}"
+        COMMAND ${CMAKE_COMMAND}
+            "-DCHECK_HEADER=${KILNCTL_SAFTYFW_BUILD_INFO}"
+            "-DCHECK_BINS=${KILNCTL_SAFTYFW_SLOTA_BIN}|${KILNCTL_SAFTYFW_SLOTB_BIN}"
+            "-DSTAMP=${KILNCTL_SAFTYFW_BENCH_STAMP}"
+            -P "${KILNCTL_SAFTYFW_REFUSE_CMAKE}"
+        DEPENDS "${KILNCTL_SAFTYFW_BUILD_INFO}" "${KILNCTL_SAFTYFW_SLOTA_BIN}"
+                "${KILNCTL_SAFTYFW_SLOTB_BIN}" "${KILNCTL_SAFTYFW_REFUSE_CMAKE}"
+        COMMENT "bench-only guard: scanning SaftyFW header and slot bins"
+        VERBATIM)
+    add_custom_target(saftyfw_bench_guard DEPENDS "${KILNCTL_SAFTYFW_BENCH_STAMP}")
 endif()
 
 # esp_driver_tsens (driver/temperature_sensor.h, used by board_temps.c for
@@ -811,6 +824,9 @@ add_custom_target(drivers_build_info ALL
     VERBATIM
 )
 add_dependencies(${COMPONENT_LIB} drivers_build_info)
+if(TARGET saftyfw_bench_guard)
+    add_dependencies(${COMPONENT_LIB} saftyfw_bench_guard)
+endif()
 
 # lvgl_mem_psram.c implements LVGL's LV_STDLIB_CUSTOM allocator hooks
 # (lv_malloc_core/lv_free_core/...). liblvgl.a references those symbols but is

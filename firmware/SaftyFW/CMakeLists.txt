@@ -57,6 +57,7 @@ add_subdirectory(${CMAKE_CURRENT_LIST_DIR}/../CommonFW kilnlink)
 # same application sources -- no hand-copied file list to let drift.
 set(SAFTYFW_APP_SOURCES
     src/main.c
+    src/hardfault_k4_low.c
     src/boot_reason.c
     src/own_ok_persist.c
     src/clear_trip_diag.c

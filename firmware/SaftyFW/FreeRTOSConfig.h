@@ -235,8 +235,14 @@
  * watchdog_hw->scratch[5]. */
 #define SAFTYFW_WATCHDOG_SCRATCH5_ADDR ((volatile uint32_t *)(0x40058000u + 0x20u))
 
+/* L-3: RP2040 SIO GPIO_OUT_CLR (SIO_BASE 0xd0000000 + 0x18). Bit 6 = GPIO6 = K4 gate:
+ * drive it low before spinning so a firmware assert/hard fault cannot leave K4 energized. */
+#define SAFTYFW_SIO_GPIO_OUT_CLR_ADDR ((volatile uint32_t *)0xd0000018u)
+#define SAFTYFW_K4_GPIO_MASK (1u << 6)
+
 #define configASSERT(x)                                                      \
     if ((x) == 0) {                                                          \
+        *SAFTYFW_SIO_GPIO_OUT_CLR_ADDR = SAFTYFW_K4_GPIO_MASK;               \
         *SAFTYFW_WATCHDOG_SCRATCH5_ADDR =                                    \
             SAFTYFW_CONFIGASSERT_WORD(SAFTYFW_ASSERT_FILE_ID, __LINE__);     \
         portDISABLE_INTERRUPTS();                                            \

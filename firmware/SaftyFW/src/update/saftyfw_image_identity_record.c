@@ -30,7 +30,15 @@ static const saftyfw_image_identity_t k_identity = {
     .magic_end = SAFTYFW_IMAGE_IDENTITY_MAGIC_END,
 };
 
+#if SAFTYFW_BENCH_ONLY_OPTIONS
+/* L-2: present in the image ONLY for bench builds; KilnFW's embed guard scans the slot bins for it. */
+static const char k_bench_marker[] = "KILNCTL_BENCH_ONLY_IMAGE:" SAFTYFW_BENCH_ONLY_OPTION_NAMES;
+#endif
+
 const saftyfw_image_identity_t *saftyfw_image_identity_get(void)
 {
+#if SAFTYFW_BENCH_ONLY_OPTIONS
+    (void)*(const volatile char *)k_bench_marker; /* keep it through --gc-sections */
+#endif
     return &k_identity;
 }
