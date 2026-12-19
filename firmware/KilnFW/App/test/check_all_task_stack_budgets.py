@@ -1331,7 +1331,7 @@ CEILING_BYTES = {
     # task that reaches into safety_cfg_store's NVS-backed refetch path is
     # thin margin, same class flagged (not bumped) for lvgl above; worth a
     # real hardware high-water-mark measurement before ruling this settled.
-    "ota_pico_relay": 3984,  # 2026-11-29 re-measured on dev 6d9ca81c5 (lower bound, INDETERMINATE): 3920 -> 3984 B (+64 B); honest free 4208 B (51.4%) of 8192 B
+    "ota_pico_relay": 4000,  # 2026-12-19 3984 -> 4000 B (+16 B: begin-hook attempt record on the relay task, S7 deferral); honest free 4192 B (51.2%) of 8192 B. Was 3984: 2026-11-29 re-measured on dev 6d9ca81c5 (lower bound, INDETERMINATE): 3920 -> 3984 B (+64 B); honest free 4208 B (51.4%) of 8192 B
     "zone_sweep": 3904,
     "ct_gcal_commission": 5904,  # 2026-12-06 re-measured on dev 2f8961b7c: 5888 -> 5904 B (+16 B, final FX-B commit code); honest free about 1988 B (24.3%) of 8192 B. Prev: 2026-12-06 first measurement (lower bound, INDETERMINATE): ctm_task -> ctc_commit -> safety_cfg_write_apply_pairs -> refetch; honest free 2004 B (24.5%) of 8192 B after CTG_TASK_STACK 6144 -> 8192 (6144 left -44 B)
     "ct_gcal": 2128,  # 2026-12-06 re-measured (lower bound, INDETERMINATE): 2016 -> 2128 B (CT setup engine hooks in the shared task); honest free 5764 B (70.4%) of 8192 B. Prev: 2026-11-29 re-measured (lower bound, INDETERMINATE): 1856 -> 2016 B (+160 B, K4 claimant / supervise / Pico old-cal read added to cgc_task); honest free 3828 B (62.3%) of 6144 B
