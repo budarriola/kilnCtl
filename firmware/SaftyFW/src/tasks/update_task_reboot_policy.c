@@ -71,7 +71,7 @@ bool update_task_reboot_policy_decide(bool relay_energized, bool transfer_active
                           "press the E-stop to reboot";
         }
         if (out_reason_code) {
-            *out_reason_code = KILNLINK_REBOOT_RESULT_REASON_UNKNOWN;
+            *out_reason_code = KILNLINK_REBOOT_RESULT_REASON_ESTOP_RELEASED;
         }
         return false;
     }

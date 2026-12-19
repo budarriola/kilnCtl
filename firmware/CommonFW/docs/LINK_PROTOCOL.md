@@ -812,6 +812,9 @@ permission would drop that supervision mid-firing. The refusal — *and*, unlike
 | 0 | `NONE` — accepted; `reason` carries nothing |
 | 1 | `ARMED` — refused, the relay is ARMED (same gate `SET_CONFIG`/`ROLLBACK` use) |
 | 2 | `UNKNOWN` — fallback; should not occur in practice |
+| 3 | `TRANSFER_ACTIVE` — refused, a firmware transfer is in progress |
+| 4 | `TRIP_INEFFECTIVE` — refused, S9 is latched |
+| 5 | `ESTOP_RELEASED` — refused, S7 is latched and the E-stop is released (press it or clear S7); the ESP's Pico update treats this as a deferral. New value of an existing byte: no protocol bump |
 
 **Symmetric, unlike `ROLLBACK_RESULT`.** A rollback cannot ACK its own
 acceptance because `update_task_request_rollback()` never returns once it

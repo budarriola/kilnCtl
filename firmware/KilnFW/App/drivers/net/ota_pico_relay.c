@@ -66,6 +66,7 @@
 #include "esp_log.h"
 #include "hal_time.h" // hal_time_now_us() -- ota_record_t's uptime_s, same source ota_http.c uses
 
+#include "kilnlink/kilnlink_reboot_result.h"
 #include "kilnlink/kilnlink_version.h"
 
 #include "ota_state.h"
@@ -179,6 +180,7 @@ static uint32_t s_run_seq; // guarded by s_status_mux; see ota_pico_relay_status
 static uint8_t s_percent = 0;
 static char s_last_error[OTA_PICO_RELAY_ERROR_MAX] = "";
 static bool s_begin_accepted = false; // guarded by s_status_mux; see ota_pico_relay_status_t.begin_accepted
+static volatile ota_pico_relay_begin_hook_t s_begin_hook = NULL; // set under the update claim, cleared when the run ends
 static bool s_deferred = false; // guarded by s_status_mux; see ota_pico_relay_status_t.deferred
 static bool s_relay_running = false;
 static TaskHandle_t s_relay_task = NULL;
@@ -203,6 +205,11 @@ static void relay_set_percent(uint8_t percent)
     taskENTER_CRITICAL(&s_status_mux);
     s_percent = percent;
     taskEXIT_CRITICAL(&s_status_mux);
+}
+
+void ota_pico_relay_set_begin_hook(ota_pico_relay_begin_hook_t hook)
+{
+    s_begin_hook = hook;
 }
 
 static void relay_set_begin_accepted(void)
@@ -527,6 +534,18 @@ static void relay_reboot_into_new_slot(SafetyLinkClass *link, bool *ok, char *re
         return;
     }
 
+    // S7 latched with the E-stop released: the Pico refuses the REBOOT (the next image may not restore the
+    // latch). That is a deferral, not a failure: no REBOOT is sent, the install stays done, and the retry runs on
+    // the deferral backoff. The reason leads with the instruction (the readiness text keeps only ~50 chars).
+    const bool s7_latched = read_ok && before.link_up && (before.diag_trip_mask & RELAY_S7_ONLY_MASK) != 0u;
+    if (s7_latched && (before.flags & SAFETY_FLAG_ESTOP) == 0u) {
+        *ok = false;
+        relay_set_deferred(true);
+        format_reason(reason, cap,
+                      "Reboot waits: press the E-stop or clear its trip (image installed, Pico not rebooted)");
+        return;
+    }
+
     relay_set_percent(95);
     safety_link_arm_update_trip_clear(link);
     safety_link_reboot_outcome_t outcome = SAFETY_LINK_REBOOT_OUTCOME_NO_REPLY;
@@ -540,6 +559,16 @@ static void relay_reboot_into_new_slot(SafetyLinkClass *link, bool *ok, char *re
     if (!maybe_rebooted) {
         safety_link_disarm_update_trip_clear();
         *ok = false;
+        // The Pico's own S7 gate (a race with the live E-stop level, or an older Pico that answers UNKNOWN while
+        // S7 is latched) is a deferral too.
+        if (err == ESP_OK && outcome == SAFETY_LINK_REBOOT_OUTCOME_REFUSED &&
+            (refusal == KILNLINK_REBOOT_RESULT_REASON_ESTOP_RELEASED ||
+             (refusal == KILNLINK_REBOOT_RESULT_REASON_UNKNOWN && s7_latched))) {
+            relay_set_deferred(true);
+            format_reason(reason, cap,
+                          "Reboot waits: press the E-stop or clear its trip (image installed, Pico not rebooted)");
+            return;
+        }
         format_reason(reason, cap,
                       "image installed but the Pico was NOT rebooted (reboot request outcome %d, reason code "
                       "%u); the update is not finished: retry when idle",
@@ -762,6 +791,14 @@ static void relay_task_fn(void *arg)
         }
 
         relay_set_begin_accepted(); // ERASING or RECEIVING: the Pico took the BEGIN, a real attempt is under way
+        {
+            ota_pico_relay_begin_hook_t hook = s_begin_hook;
+            if (hook != NULL && !hook()) {
+                format_reason(reason, sizeof(reason),
+                              "Pico accepted UPDATE_BEGIN but the attempt could not be recorded; stopped");
+                goto abort_and_fail;
+            }
+        }
         if (st.state == SAFETY_LINK_UPDATE_STATE_ERASING) {
             relay_set_phase(OTA_PICO_RELAY_PHASE_ERASING);
             bool got_recv = relay_wait_for_states_ex(args.link, t0, RELAY_ERASE_TIMEOUT_MS,
@@ -960,6 +997,7 @@ done:
     // the point of this flag is that it never outlives the relay it
     // describes, success or failure alike.
     (void)safety_link_set_update_in_progress(args.link, false);
+    s_begin_hook = NULL;
 
     relay_set_error(ok ? OTA_PICO_RELAY_PHASE_DONE : OTA_PICO_RELAY_PHASE_FAILED, "%s", reason);
     if (ok) {
@@ -993,7 +1031,15 @@ done:
         ota_record_t rec;
         ota_record_fill(&rec, (uint32_t)(hal_time_now_us() / 1000000), "pico", "", "", ok, reason,
                          sha_hex);
-        ota_record_append(&rec); // best-effort, logs its own failure -- see ota_record.h
+        // A repeated deferral (no real attempt in this pass: BEGIN not accepted) must not overwrite the last real
+        // update record every retry; only a state change is recorded.
+        bool repeat_deferral;
+        taskENTER_CRITICAL(&s_status_mux);
+        repeat_deferral = s_deferred && !s_begin_accepted;
+        taskEXIT_CRITICAL(&s_status_mux);
+        if (!repeat_deferral) {
+            ota_record_append(&rec); // best-effort, logs its own failure -- see ota_record.h
+        }
     }
 
     taskENTER_CRITICAL(&s_status_mux);

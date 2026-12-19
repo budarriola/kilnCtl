@@ -279,7 +279,7 @@ static void test_s7_reboot_and_rollback_need_estop_pressed(void)
     uint8_t code = 0xFE;
     TEST_CHECK(update_task_begin_trip_gate_ok(0x0080), "BEGIN: S7 latched with E-stop released still accepted");
     TEST_CHECK(!update_task_reboot_policy_decide(false, false, false, 0x0080, false, &reason, &code) &&
-                   code == (uint8_t)KILNLINK_REBOOT_RESULT_REASON_UNKNOWN && reason != NULL,
+                   code == (uint8_t)KILNLINK_REBOOT_RESULT_REASON_ESTOP_RELEASED && reason != NULL,
                "reboot: S7 + E-stop released refused (next image may not restore the latch)");
     TEST_CHECK(update_task_reboot_policy_decide(false, false, false, 0x0080, true, NULL, NULL),
                "reboot: S7 + E-stop pressed allowed");

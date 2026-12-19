@@ -283,6 +283,7 @@ sw_reset_pico_report_t sw_reset_classify_pico_outcome(esp_err_t err,
             return SW_RESET_PICO_REFUSED_S9;
         case KILNLINK_REBOOT_RESULT_REASON_NONE:
         case KILNLINK_REBOOT_RESULT_REASON_UNKNOWN:
+        case KILNLINK_REBOOT_RESULT_REASON_ESTOP_RELEASED: // generic OTHER here; the Pico update relay defers on it
         default:
             // Includes NONE (should not pair with a refusal at all) and any
             // reason byte this build's enum does not name -- an older or

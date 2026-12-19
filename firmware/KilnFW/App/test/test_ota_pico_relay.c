@@ -175,6 +175,7 @@ static int g_fake_reboot_calls = 0;
 static esp_err_t g_fake_reboot_err = ESP_OK;
 static safety_link_reboot_outcome_t g_fake_reboot_outcome = SAFETY_LINK_REBOOT_OUTCOME_ACCEPTED;
 static bool g_fake_rebooted = false;
+static uint8_t g_fake_reboot_refusal = 0;
 // NO_REPLY outcome where the Pico nevertheless really rebooted (reply lost).
 static bool g_fake_noreply_really_rebooted = false;
 // First N post-reboot status reads report an S6a trip (0x0020), then the clean status_after.
@@ -213,7 +214,7 @@ esp_err_t safety_link_send_reboot(SafetyLinkClass *link, safety_link_reboot_outc
         *outcome = g_fake_reboot_outcome;
     }
     if (refusal) {
-        *refusal = 0;
+        *refusal = g_fake_reboot_refusal;
     }
     if (g_fake_reboot_err == ESP_OK && (g_fake_reboot_outcome == SAFETY_LINK_REBOOT_OUTCOME_ACCEPTED ||
                                         g_fake_reboot_outcome == SAFETY_LINK_REBOOT_OUTCOME_CONFIRMED_BY_BOOT_ID)) {
@@ -260,6 +261,7 @@ static void fake_reboot_reset(void)
     g_fake_reboot_calls = 0;
     g_fake_reboot_err = ESP_OK;
     g_fake_reboot_outcome = SAFETY_LINK_REBOOT_OUTCOME_ACCEPTED;
+    g_fake_reboot_refusal = 0;
     g_fake_rebooted = false;
     g_fake_noreply_really_rebooted = false;
     g_fake_s6a_polls = 0;
@@ -575,15 +577,137 @@ static void test_reboot_skipped_while_firing(void)
 
 static void test_reboot_refused_not_failure_and_disarms(void)
 {
+    // A real refusal (ARMED) stays a failure, not a deferral, and closes the trip-clear window.
     test_reset_relay_state();
     g_fake_reboot_outcome = SAFETY_LINK_REBOOT_OUTCOME_REFUSED;
+    g_fake_reboot_refusal = KILNLINK_REBOOT_RESULT_REASON_ARMED;
     run_happy_relay();
     ota_pico_relay_status_t st;
     ota_pico_relay_get_status(&st);
     CHECK(st.phase == OTA_PICO_RELAY_PHASE_FAILED);
+    CHECK(!st.deferred);
     CHECK(strstr(st.last_error, "NOT rebooted") != NULL);
     CHECK(g_fake_arm_calls == 1 && g_fake_disarm_calls == 1);
     CHECK(!g_fake_armed);
+
+    // The Pico's own S7 gate (ESTOP_RELEASED, a race with the live level) is a deferral.
+    test_reset_relay_state();
+    g_fake_reboot_outcome = SAFETY_LINK_REBOOT_OUTCOME_REFUSED;
+    g_fake_reboot_refusal = KILNLINK_REBOOT_RESULT_REASON_ESTOP_RELEASED;
+    run_happy_relay();
+    ota_pico_relay_get_status(&st);
+    CHECK(st.deferred);
+    CHECK(strstr(st.last_error, "E-stop") != NULL);
+    CHECK(!g_fake_armed);
+
+    // UNKNOWN while S7 is latched (older Pico) is a deferral too; UNKNOWN without S7 is not.
+    test_reset_relay_state();
+    g_fake_status_before.diag_state = SAFETY_LINK_DIAG_STATE_TRIPPED;
+    g_fake_status_before.diag_trip_reason = 8;
+    g_fake_status_before.diag_trip_mask = 0x0080;
+    g_fake_status_before.flags = SAFETY_FLAG_ESTOP; // pressed per telemetry, so the REBOOT is sent
+    g_fake_reboot_outcome = SAFETY_LINK_REBOOT_OUTCOME_REFUSED;
+    g_fake_reboot_refusal = KILNLINK_REBOOT_RESULT_REASON_UNKNOWN;
+    run_happy_relay();
+    ota_pico_relay_get_status(&st);
+    CHECK(g_fake_reboot_calls == 1);
+    CHECK(st.deferred);
+
+    test_reset_relay_state();
+    g_fake_reboot_outcome = SAFETY_LINK_REBOOT_OUTCOME_REFUSED;
+    g_fake_reboot_refusal = KILNLINK_REBOOT_RESULT_REASON_UNKNOWN;
+    run_happy_relay();
+    ota_pico_relay_get_status(&st);
+    CHECK(!st.deferred);
+}
+
+// MED-A: S7 latched + E-stop released => deferred up front, no REBOOT sent, instruction leads the text;
+// E-stop pressed => the REBOOT is sent. A repeated deferral does not rewrite the last update record.
+static void test_s7_released_defers_reboot(void)
+{
+    test_reset_relay_state();
+    g_fake_status_before.diag_state = SAFETY_LINK_DIAG_STATE_TRIPPED;
+    g_fake_status_before.diag_trip_reason = 8;
+    g_fake_status_before.diag_trip_mask = 0x0080;
+    g_fake_status_before.flags = 0; // E-stop released
+    run_happy_relay();
+    ota_pico_relay_status_t st;
+    ota_pico_relay_get_status(&st);
+    CHECK(g_fake_reboot_calls == 0);
+    CHECK(g_fake_arm_calls == 0);
+    CHECK(st.deferred);
+    CHECK(st.phase == OTA_PICO_RELAY_PHASE_FAILED);
+    CHECK(strstr(st.last_error, "E-stop") != NULL);
+    CHECK(strstr(st.last_error, "E-stop") - st.last_error < 50 - 6); // instruction inside the 50-char readiness cut
+    CHECK(g_ota_record_append_calls == 1);                           // BEGIN was accepted: a real state change
+
+    // Second pass (image already staged, BEGIN not accepted): still deferred, record NOT rewritten.
+    int appended = g_ota_record_append_calls;
+    fake_status_push(SAFETY_LINK_UPDATE_STATE_COMPLETE, 0, 0, NULL);
+    run_relay(500);
+    ota_pico_relay_get_status(&st);
+    CHECK(st.deferred);
+    CHECK(g_fake_reboot_calls == 0);
+    CHECK(g_ota_record_append_calls == appended);
+
+    // E-stop pressed: the REBOOT is sent.
+    test_reset_relay_state();
+    g_fake_status_before.diag_state = SAFETY_LINK_DIAG_STATE_TRIPPED;
+    g_fake_status_before.diag_trip_reason = 8;
+    g_fake_status_before.diag_trip_mask = 0x0080;
+    g_fake_status_before.flags = SAFETY_FLAG_ESTOP;
+    run_happy_relay();
+    CHECK(g_fake_reboot_calls == 1);
+}
+
+// LOW-D: the attempt is recorded synchronously on the relay task when BEGIN is accepted, before any UPDATE_DATA;
+// a failed record stops the run; a deferral (BEGIN not accepted) never calls the hook.
+static int g_hook_calls = 0;
+static int g_hook_data_frames_seen = -1;
+static bool g_hook_result = true;
+static bool test_begin_hook(void)
+{
+    g_hook_calls++;
+    g_hook_data_frames_seen = fake_sent_frames_count_cmd(SAFETY_CMD_UPDATE_DATA);
+    return g_hook_result;
+}
+
+static void test_begin_hook_runs_before_data_and_failure_stops_run(void)
+{
+    test_reset_relay_state();
+    g_hook_calls = 0;
+    g_hook_result = true;
+    ota_pico_relay_set_begin_hook(test_begin_hook);
+    run_happy_relay();
+    CHECK(g_hook_calls == 1);
+    CHECK(g_hook_data_frames_seen == 0); // recorded before the first UPDATE_DATA
+    CHECK(s_begin_hook == NULL);         // one-shot: cleared when the run ends
+
+    // Record write fails: no data is streamed, ABORT is sent, the run fails.
+    test_reset_relay_state();
+    g_hook_calls = 0;
+    g_hook_result = false;
+    ota_pico_relay_set_begin_hook(test_begin_hook);
+    run_happy_relay();
+    ota_pico_relay_status_t st;
+    ota_pico_relay_get_status(&st);
+    CHECK(g_hook_calls == 1);
+    CHECK(st.phase == OTA_PICO_RELAY_PHASE_FAILED);
+    CHECK(strstr(st.last_error, "could not be recorded") != NULL);
+    CHECK(fake_sent_frames_count_cmd(SAFETY_CMD_UPDATE_DATA) == 0);
+    CHECK(fake_sent_frames_count_cmd(SAFETY_CMD_UPDATE_ABORT) == 1);
+    CHECK(g_fake_reboot_calls == 0);
+
+    // A deferral (running slot unconfirmed) never reaches the hook.
+    test_reset_relay_state();
+    g_hook_calls = 0;
+    g_hook_result = true;
+    ota_pico_relay_set_begin_hook(test_begin_hook);
+    fake_status_push(SAFETY_LINK_UPDATE_STATE_REFUSED_CONFIRM_PENDING, 0, 0, NULL);
+    run_relay(500);
+    ota_pico_relay_get_status(&st);
+    CHECK(st.deferred);
+    CHECK(g_hook_calls == 0);
 }
 
 static void test_reboot_never_comes_back_fails(void)
@@ -704,6 +828,7 @@ static void test_estop_pressed_update_succeeds(void)
     g_fake_status_before.diag_state = SAFETY_LINK_DIAG_STATE_TRIPPED;
     g_fake_status_before.diag_trip_reason = 8;
     g_fake_status_before.diag_trip_mask = 0x0080;
+    g_fake_status_before.flags = SAFETY_FLAG_ESTOP; // pressed
     g_fake_status_after.diag_state = SAFETY_LINK_DIAG_STATE_TRIPPED;
     g_fake_status_after.diag_trip_reason = 8;
     g_fake_status_after.diag_trip_mask = 0x0080;
@@ -1413,6 +1538,8 @@ int main(void)
     test_reboot_after_complete_ready();
     test_reboot_skipped_while_firing();
     test_reboot_refused_not_failure_and_disarms();
+    test_s7_released_defers_reboot();
+    test_begin_hook_runs_before_data_and_failure_stops_run();
     test_reboot_never_comes_back_fails();
     test_reboot_back_on_old_slot_fails();
     test_reboot_seq_before_slot_not_false_failure();

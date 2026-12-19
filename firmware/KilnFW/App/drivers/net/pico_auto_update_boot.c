@@ -225,20 +225,33 @@ typedef enum {
     RELAY_OUTCOME_DEFERRED,    /* ended without a real attempt (Pico said "not now"): nothing was recorded */
 } relay_outcome_t;
 
-/* OTA-B review MED-3: an attempt is recorded (NVS budget) only once the Pico accepts UPDATE_BEGIN (ERASING or
- * RECEIVING seen), never up front, so a deferral (relay closed, trip pending, running slot unconfirmed, legacy
- * TOO_HOT) writes nothing and spends nothing. attempt_update_staged_locked() stashes what the record needs. */
+/* OTA-B review MED-3 + LOW-D: an attempt is recorded (NVS budget) only once the Pico accepts UPDATE_BEGIN (ERASING or
+ * RECEIVING seen), synchronously on the relay task via ota_pico_relay_set_begin_hook(), never up front, so a deferral
+ * (relay closed, trip pending, running slot unconfirmed, legacy TOO_HOT) writes nothing to the attempt budget and spends nothing. attempt_update_staged_locked() stashes what the record needs. */
 static uint32_t s_attempt_pair_hash;
 static int s_attempt_slot_tried;
 static bool s_attempt_persist_failed; /* the post-BEGIN record did not verify: the loop must stop, not retry */
+
+/* LOW-D: runs on the relay task, synchronously, when the Pico accepts UPDATE_BEGIN (ERASING/RECEIVING seen). A false
+ * return makes the relay stop the run: another retry would be unbounded across reboots (plan sec 7). */
+static bool attempt_begin_hook(void)
+{
+    uint32_t new_count = 0;
+    if (pico_update_attempts_record_attempt(s_attempt_pair_hash, s_attempt_slot_tried, &new_count)) {
+        ESP_LOGW(TAG, "attempt %lu of %u: the Pico accepted UPDATE_BEGIN (slot %c)", (unsigned long)new_count,
+                 (unsigned)PICO_AUTO_UPDATE_ATTEMPT_BUDGET, s_attempt_slot_tried == 0 ? 'A' : 'B');
+        return true;
+    }
+    s_attempt_persist_failed = true;
+    ESP_LOGE(TAG, "attempt could not be persisted -- stopping the run rather than risk an unbounded retry loop");
+    return false;
+}
 
 static relay_outcome_t publish_relay_outcome(void)
 {
     uint32_t waited_ms = 0;
     uint32_t my_run_seq = 0;
     bool have_seq = false;
-    bool attempt_recorded = false;
-    s_attempt_persist_failed = false;
     ota_pico_relay_status_t rs;
     for (;;) {
         memset(&rs, 0, sizeof(rs));
@@ -251,18 +264,6 @@ static relay_outcome_t publish_relay_outcome(void)
         } else if (rs.run_seq != my_run_seq) {
             /* Another relay (e.g. a web Pico OTA) started after ours ended: its status is not ours. */
             return RELAY_OUTCOME_UNKNOWN;
-        }
-        if (rs.begin_accepted && !attempt_recorded) {
-            attempt_recorded = true;
-            uint32_t new_count = 0;
-            if (pico_update_attempts_record_attempt(s_attempt_pair_hash, s_attempt_slot_tried, &new_count)) {
-                ESP_LOGW(TAG, "attempt %lu of %u: the Pico accepted UPDATE_BEGIN (slot %c)", (unsigned long)new_count,
-                         (unsigned)PICO_AUTO_UPDATE_ATTEMPT_BUDGET, s_attempt_slot_tried == 0 ? 'A' : 'B');
-            } else {
-                /* Not verified: another retry would be unbounded across reboots (plan sec 7). Stop the loop. */
-                s_attempt_persist_failed = true;
-                ESP_LOGE(TAG, "attempt could not be persisted -- standing down rather than risk an unbounded retry loop");
-            }
         }
         if (rs.phase == OTA_PICO_RELAY_PHASE_DONE || rs.phase == OTA_PICO_RELAY_PHASE_FAILED) {
             break;
@@ -377,6 +378,8 @@ static bool attempt_update_staged_locked(const char *commit_for_log, uint32_t im
 {
     s_attempt_pair_hash = pair_hash;
     s_attempt_slot_tried = slot_tried;
+    s_attempt_persist_failed = false;
+    ota_pico_relay_set_begin_hook(attempt_begin_hook);
     ESP_LOGW(TAG, "pushing staged SaftyFW %s slot %c (%lu bytes) to the safety processor (the attempt is counted once "
                   "the Pico accepts UPDATE_BEGIN)",
              commit_for_log, slot_tried == 0 ? 'A' : 'B', (unsigned long)image_length);
@@ -408,6 +411,7 @@ static bool attempt_update_staged_locked(const char *commit_for_log, uint32_t im
          * pico_update_attempts_record_failure() for why it is kept anyway. */
         ESP_LOGW(TAG, "the relay task could not be started (local failure, Pico untouched) -- "
                       "standing down this boot, no budget spent");
+        ota_pico_relay_set_begin_hook(NULL);
         ota_http_update_end();
         return false;
     }

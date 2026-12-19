@@ -92,6 +92,7 @@ must therefore be refused unless all of the following hold:
 | `run_state` shows the kiln idle | ESP | Catches a firing that survived a reboot |
 | Safety relay K4 open, no trip pending | Pico | The safety processor's own veto. An S7-only E-stop latch (optionally plus S6a) is not "a trip pending", whatever the live E-stop level: the Pico persists it across its reboot and restores it (owner 2026-11-29) |
 | Running Pico slot confirmed (not PENDING_VERIFY) | Pico | Erasing the other slot would destroy the last VALID fallback. Refused with state 10, a deferral the ESP retries later |
+| Reboot with S7 latched needs the E-stop pressed | Pico | `SAFETY_CMD_REBOOT` is refused with `SAFETY_CMD_REBOOT_RESULT` reason `ESTOP_RELEASED` = 5 (new value of an existing byte, kilnlink stays 17; an older Pico sends UNKNOWN). The ESP defers the reboot (no REBOOT sent) while S7 is latched and the E-stop is released, with the backoff and no `ota_record` rewrite per pass |
 | Link healthy and versions exchanged | ESP | Do not start a transfer over a link that is already marginal |
 
 **ESP side, owner decision 2026-11-27:** a firmware update is allowed whenever

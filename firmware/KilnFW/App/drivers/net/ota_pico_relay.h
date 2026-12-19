@@ -177,6 +177,15 @@ const char *ota_pico_relay_phase_str(ota_pico_relay_phase_t phase);
 bool ota_pico_relay_start(SafetyLinkClass *link, uint32_t image_length, uint32_t image_crc32,
                            const char *version16_or_null, const uint8_t image_sha256_or_null[32]);
 
+// OTA review LOW-D: an optional one-shot callback run synchronously ON THE RELAY TASK the moment the Pico answers
+// UPDATE_BEGIN with ERASING or RECEIVING (a real attempt has started), before the first UPDATE_DATA. The auto-update
+// boot path records the attempt budget unit there, so it is persisted before any wedge can follow (not via a 1 s
+// poll). Returns false => the relay aborts the run (ABORT sent, FAILED) and does not stream. Install it before
+// ota_pico_relay_start() while holding the update claim; it is cleared when that run ends, and a run started
+// without one (the web upload) is unaffected. Pass NULL to clear.
+typedef bool (*ota_pico_relay_begin_hook_t)(void);
+void ota_pico_relay_set_begin_hook(ota_pico_relay_begin_hook_t hook);
+
 // Reads back the current/last relay status. Always writes *out (a zeroed,
 // PHASE_IDLE, empty-last_error struct before the first ever call). Safe
 // from any task: single-writer (the relay task, and only while it is the
