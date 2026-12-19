@@ -31,7 +31,7 @@ Gate rows: 222.
 
 | Status | Rows |
 |---|---|
-| NEGATIVE-TESTED | 209 |
+| NEGATIVE-TESTED | 210 |
 | PARTIAL | 0 |
 | REVIEWED, NOT MUTATED | 12 |
 | NOT AUDITED | 0 |
@@ -134,7 +134,7 @@ Maintenance: when `tools/check_gate_negative_test_table.ps1` fails, a discovered
 | `firmware/SaftyFW/test/check_saftyfw_reverify_wiring.ps1` | NEGATIVE-TESTED | negtest 2026-12-16 (tools/negtest.ps1 -Preset check, two mutations in thermo_task.c) | (1) `sensor_reverify_on_sample(snap.valid && max31856_tc_type_verified())` -> `sensor_reverify_on_sample(snap.valid)`; (2) first `sensor_reverify_on_configure()` call removed | (1) CAUGHT (exit 1, `FAIL thermo_task.c: sensor_reverify_on_sample( must be fed snap.valid && max31856_tc_type_verified()`); (2) CAUGHT (exit 1, `FAIL thermo_task.c:506: max31856_configure( not immediately preceded by sensor_reverify_on_configure();`); baseline PASS; real tree unchanged |
 | `firmware/SaftyFW/test/check_saftyfw_bench_marker.ps1` | NEGATIVE-TESTED | 12-19 | `tools\negtest.ps1 -Preset check`: bin scan loop removed from `refuse_bench_only_image.cmake`; in-image marker string renamed in `saftyfw_image_identity_record.c`; configure-time header dependency re-added in KilnFW `App/drivers/CMakeLists.txt` | all three CAUGHT |
 | `firmware/SaftyFW/test/check_saftyfw_k4_low_on_fault.ps1` | NEGATIVE-TESTED | 12-19 | `tools\negtest.ps1 -Preset check`: K4 clear removed from `configASSERT`; K4 clear removed from `isr_hardfault`; `hardfault_k4_low.c` dropped from CMake sources | all three CAUGHT |
-| `firmware/SaftyFW/test/check_saftyfw_s7_cap_wiring.ps1` | NEGATIVE-TESTED | negtest 2026-12-19 (PENDING) | (pending) | (pending) |
+| `firmware/SaftyFW/test/check_saftyfw_s7_cap_wiring.ps1` | NEGATIVE-TESTED | negtest 2026-12-19 (`-Preset check -PresetArg firmware/SaftyFW/test/check_saftyfw_s7_cap_wiring.ps1`, mutations file) | (1) main.c: `safety_core_restore_estop_latch();` replaced by `(void)0;`; (2) boot_reason.c magic word `0x53414654u` -> `0x53414655u`; (3) boot_reason.c `SAFTYFW_TRIP_MAGIC_SCRATCH` 1 -> 2; (4) boot_reason.h `BOOT_REASON_REBOOT_LATCHED_FLAG` 0x100u -> 0x200u; (5) update_task.c deliberate-reboot mark removed | CAUGHT 5/5 (exit 1, each a distinct `FAILED:` line); baseline PASS; real tree unchanged |
 | `firmware/SaftyFW/test/check_saftyfw_task_count.ps1` | REVIEWED, NOT MUTATED | 09-18 | wrapper reference changed to prove the orphan guard (the check itself was not mutated) | its .py has a return-1 failure path (screen A) |
 | `firmware/SaftyFW/test/check_saftyfw_task_stack_budgets.ps1` | NEGATIVE-TESTED | 09-16c | 128 B volatile local in log_task_fn, from-scratch ARM rebuild | +128 B exactly, RED 600 B > 472 B; rebuilt from deleted build/ to 472 B |
 | `firmware/SaftyFW/test/test_regsp_margin_against_declared.py` | NEGATIVE-TESTED | rest-10-08 | margin compared to 10**9 | RED; hand-restored |

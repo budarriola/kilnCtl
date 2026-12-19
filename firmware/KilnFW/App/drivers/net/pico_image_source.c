@@ -96,6 +96,12 @@ static esp_err_t scan_image(const esp_partition_t *part, uint32_t length, bool w
     return ESP_OK;
 }
 
+/* The ONE place the capability flags are granted: both records found and the v3 one matches the v2 one. */
+static uint32_t scan_caps(bool f2, bool f3)
+{
+    return (f2 && f3 && saftyfw_image_identity_v3_matches_v2(&s_ident, &s_id3)) ? s_id3.capability_flags : 0u;
+}
+
 uint32_t pico_image_source_staged_caps(uint32_t length)
 {
     const esp_partition_t *part = ota_pico_img_partition();
@@ -108,7 +114,7 @@ uint32_t pico_image_source_staged_caps(uint32_t length)
     if (scan_image(part, length, false, NULL, &f2, &f3, &fail_pos) != ESP_OK) {
         return 0u;
     }
-    return (f2 && f3 && saftyfw_image_identity_v3_matches_v2(&s_ident, &s_id3)) ? s_id3.capability_flags : 0u;
+    return scan_caps(f2, f3);
 }
 
 bool pico_image_source_describe(pico_image_source_info_t *out)
@@ -156,9 +162,7 @@ bool pico_image_source_describe(pico_image_source_info_t *out)
         ESP_LOGE(TAG, "%s", out->reason);
         return true;
     }
-    const uint32_t caps = (found && found3 && saftyfw_image_identity_v3_matches_v2(&s_ident, &s_id3))
-                              ? s_id3.capability_flags
-                              : 0u;
+    const uint32_t caps = scan_caps(found, found3);
 
     if (crc != expect_crc) {
         set_reason(out, "staged image CRC 0x%08lx != recorded 0x%08lx",
