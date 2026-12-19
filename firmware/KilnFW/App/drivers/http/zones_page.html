@@ -3905,6 +3905,7 @@ function azParseStatus(s) {
     flags: azNum(s.az_flags) || 0, flagNames: names, estRemainingS: azNum(s.est_remaining_s),
     tracePeriodS: azNum(s.trace_period_s), dwellS: azNum(s.az_dwell_s),
     abortReason: s.abort_reason ? String(s.abort_reason) : '',
+    restored: s.az_restored === true, savedAtS: azNum(s.az_saved_at_s) || 0,
     unit: s.temp_unit === 'F' || s.temp_unit === 'f' ? 'f' : 'c', tTestC: azNum(s.t_test_c), rows: rows
   };
 }
@@ -3926,6 +3927,7 @@ function azStatusLine(p) {
   if (p.estRemainingS !== null && p.estRemainingS > 0) t += ', about ' + Math.round(p.estRemainingS / 60) + ' min left';
   t += '.';
   if (p.state === 'aborted' && p.abortReason) t += ' Aborted: ' + p.abortReason; /* shown through textContent (never innerHTML) */
+  if (p.restored) t += ' This result is from before the restart' + (p.savedAtS > 0 ? ' (finished ' + new Date(p.savedAtS * 1000).toLocaleString() + ')' : '') + '.';
   return t;
 }
 /* Returns the POST body, or null when the entry is not a number above 0 and at most 1400 C once converted (0 means "default" to the server, so only a blank field asks for that). The value is sent to one decimal. */

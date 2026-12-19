@@ -109,6 +109,8 @@ typedef struct {
     float    tau_climb_s;
     float    est_remaining_s;
     uint32_t az_flags;          /* E3k/E3l: AUTOTUNE_AZ_FLAG_* of an all-zones run */
+    bool     az_restored;       /* the DONE result was reloaded from flash after a restart (it predates this boot) */
+    uint32_t az_saved_at_s;     /* wall-clock seconds the result was saved at DONE (0 = clock unsynced / unknown) */
     uint32_t az_run_gen;        /* E6b: the run generation (autotune_engine_az_run_gen) the status belongs to */
     uint8_t  az_tuned_mask;     /* E6b: the zones THIS run tuned (bit z = zone z; the run's own set, not the live zones config) */
     uint16_t trace_period_s;    /* E3n: seconds per stored trace sample (10 for a single-zone run, 40 for an all-zones run: 16 h in 1440 samples) */
@@ -786,6 +788,8 @@ typedef struct {
 } autotune_az_accept_result_t;
 /* Mode gate, then the engine must be DONE with scope ALL; afterwards the engine is IDLE (a second Accept finds nothing). */
 bool autotune_engine_accept_allzones(autotune_az_accept_result_t *out);
+/* Dismiss an all-zones result (DONE or ABORTED, scope ALL): the engine goes IDLE and the persisted copy is erased. False when there is none. */
+bool autotune_engine_az_dismiss(void);
 
 /* E3k: true while an all-zones run owns the board (state ALLZONES). The executor's board-wide profile-start refusal is
  * keyed on it. Takes s_at.lock briefly (executor callers hold s_exec.lock: the allowed order). */

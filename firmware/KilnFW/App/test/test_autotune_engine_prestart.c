@@ -8182,6 +8182,7 @@ static void test_e3o_review_cases(void);
 static void test_e3p_refusals_and_bounds(void);
 static void test_e3p_result(void);
 static void test_e5_accept_wrapper(void);
+static void test_az_persist_engine(void);
 static void test_e6b_trace(void);
 static void test_e6b_claim_and_signature(void);
 static void test_e3l_dwell_units(void);
@@ -8371,6 +8372,7 @@ void run_test_autotune_engine_prestart(void)
     test_e3p_refusals_and_bounds();
     test_e3p_result();
     test_e5_accept_wrapper();
+    test_az_persist_engine();
     test_e6b_claim_and_signature();
     test_e6b_trace();
     test_az_probe_fields_are_per_zone();
@@ -11991,6 +11993,151 @@ static void test_e6b_claim_and_signature(void)
     TEST_CHECK(autotune_engine_run_all(0.0f, err, sizeof(err)) && s_at.state == AUTOTUNE_ENGINE_ALLZONES && s_at.az_abort_req && strstr(s_at.abort_reason, "inside the claim window") != NULL,
                "review LOW-4: an accepted Start keeps the abort request and its reason (the engine task ends the run)");
     s_stub_at_run_abort_inside = false;
+}
+
+/* The persisted DONE result: written once at DONE, restored after a restart with the same Accept rules, refused when stale, ignored when corrupt,
+ * erased on Accept / dismiss / new start. The store is the in-memory fake of autotune_engine_host_stubs.h. */
+static void azp_reboot(void)
+{
+    /* a restart: RAM gone (the lock is a fresh mutex), flash (the fake file) and the zones config (the stubs) stay */
+    MAX31856BusClass *bus = s_at.thermo_bus;
+    SafetyLinkClass *safety = s_at.safety;
+    memset(&s_at, 0, sizeof(s_at));
+    s_at.thermo_bus = bus;
+    s_at.safety = safety;
+    s_at.lock = xSemaphoreCreateMutex();
+}
+
+static void test_az_persist_engine(void)
+{
+    TEST_SECTION("persisted all-zones result: save once at DONE, restore + Accept after a restart, stale refused, corrupt ignored, erased on Accept / dismiss / new start");
+    autotune_az_accept_result_t r;
+    char err[200] = {0};
+
+    /* persist on DONE, once; an aborted run persists nothing */
+    s_azp_have = false; s_azp_writes = s_azp_erases = 0; s_azp_fail_write = false;
+    l_climb_run(err, sizeof(err));
+    TEST_CHECK(s_azp_writes == 0 && s_azp_have == false, "AZP: nothing is written while the run is going");
+    az_reach_stop(s_at.az_ws, 700.0f, 1u, "zone %u unit");
+    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_DONE && s_azp_writes == 1 && s_azp_have, "AZP: the DONE exit writes the record once");
+    TEST_CHECK(az_persist_valid(&s_azp_file, sizeof(s_azp_file)) && s_azp_file.tuned_mask == s_at.az_tuned_mask && (s_azp_file.flags & AUTOTUNE_AZ_FLAG_REACH_STOP) != 0u &&
+                   memcmp(s_azp_file.sig, s_at.az_sig, sizeof(s_at.az_sig)) == 0 && s_at.az_restored == false,
+               "AZP: the record is intact and carries the tuned set, the signatures and the flags");
+    for (int i = 0; i < 5; i++) { g_test_stub_tick += 1000u; (void)autotune_az_task_tick(); }
+    TEST_CHECK(s_azp_writes == 1, "AZP: later ticks do not write it again");
+    l_climb_run(err, sizeof(err));
+    az_abort_zone(s_at.az_ws, "unit abort", 0u);
+    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_ABORTED && s_azp_writes == 1, "AZP: an aborted run writes nothing");
+
+    /* restore after a restart, then Accept; the file is gone afterwards */
+    e5_make_done();
+    s_azp_have = false; s_azp_writes = s_azp_erases = 0;
+    az_persist_save_done();
+    TEST_CHECK(s_azp_writes == 1 && s_azp_have && s_azp_file.res[2].kind == AUTOTUNE_AZ_RES_QUICK, "AZP: a clean DONE result is saved with its per-zone results");
+    azp_reboot();
+    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_IDLE, "AZP: after the restart the engine is idle");
+    az_persist_restore();
+    {
+        autotune_engine_status_t st;
+        autotune_engine_get_status(&st);
+        TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_DONE && s_at.scope == AUTOTUNE_SCOPE_ALL && s_at.az_tuned_mask == 0x05u && st.az_restored && s_at.az_res[0].kp == 0.02f &&
+                       s_at.az_t_test_c == 1000.0f,
+                   "AZP: the result is back as DONE, marked as from before the restart");
+    }
+    s_e5_commit_calls = 0; s_e5_commit_status = AZ_ACC_OK;
+    s_stub_profile_running = s_stub_autotune_running = false;
+    TEST_CHECK(autotune_engine_accept_allzones(&r) && r.status == AZ_ACC_OK && s_e5_commit_calls == 1 && s_e5_plan.res[0].kp == 0.02f && s_e5_plan.tuned_mask == 0x05u,
+               "AZP: the restored result is accepted with the same rules");
+    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_IDLE && !s_azp_have && s_azp_erases >= 1 && !s_at.az_restored, "AZP: Accept erased the stored copy");
+    azp_reboot();
+    az_persist_restore();
+    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_IDLE, "AZP: after Accept a further restart restores nothing");
+
+    /* a failed Accept keeps the record */
+    e5_make_done();
+    az_persist_save_done();
+    azp_reboot();
+    az_persist_restore();
+    s_e5_commit_calls = 0; s_e5_commit_status = AZ_ACC_SAVE_FAILED;
+    s_azp_erases = 0;
+    TEST_CHECK(!autotune_engine_accept_allzones(&r) && s_azp_have && s_azp_erases == 0 && s_at.state == AUTOTUNE_ENGINE_DONE, "AZP: an Accept whose save failed keeps the record");
+    s_e5_commit_status = AZ_ACC_OK;
+
+    /* a restored result with a blocking flag is still refused, exactly like the RAM one */
+    e5_make_done();
+    s_at.az_flags = AUTOTUNE_AZ_FLAG_DWELL_NONE;
+    az_persist_save_done();
+    azp_reboot();
+    az_persist_restore();
+    s_e5_commit_calls = 0;
+    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_DONE && !autotune_engine_accept_allzones(&r) && r.status == AZ_ACC_NOT_ACCEPTABLE && s_e5_commit_calls == 0, "AZP: a flagged restored result is not acceptable");
+
+    /* stale: a tuned zone rewired since the run -> not restored, record erased */
+    e5_make_done();
+    az_persist_save_done();
+    s_stub_ctrl_mode_z[0] = ZONE_CONTROL_MODE_OFF;
+    azp_reboot();
+    s_azp_erases = 0;
+    az_persist_restore();
+    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_IDLE && !s_azp_have && s_azp_erases == 1, "AZP: a zone changed since the run: nothing restored, the record is erased");
+    s_stub_ctrl_mode_z[0] = ZONE_CONTROL_MODE_PID;
+    /* stale: restored fine, then the zones change before Accept -> refused */
+    e5_make_done();
+    az_persist_save_done();
+    azp_reboot();
+    az_persist_restore();
+    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_DONE, "AZP: restored again");
+    s_stub_ctrl_mode_z[2] = ZONE_CONTROL_MODE_OFF;
+    s_e5_commit_calls = 0;
+    TEST_CHECK(!autotune_engine_accept_allzones(&r) && r.status == AZ_ACC_ZONES_CHANGED && s_e5_commit_calls == 0, "AZP: a restored result is refused when the zones changed before Accept");
+    s_stub_ctrl_mode_z[2] = ZONE_CONTROL_MODE_PID;
+    /* stale: an excluded zone became tunable (the set differs) */
+    e5_make_done();
+    az_persist_save_done();
+    s_stub_ctrl_mode_z[1] = ZONE_CONTROL_MODE_PID;
+    azp_reboot();
+    az_persist_restore();
+    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_IDLE && !s_azp_have, "AZP: a changed tunable set is stale");
+
+    /* corrupt CRC / wrong size / wrong version: ignored */
+    e5_make_done();
+    az_persist_save_done();
+    s_azp_file.t_test_c += 1.0f; /* a body byte changed under the stored CRC */
+    azp_reboot();
+    az_persist_restore();
+    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_IDLE && !s_at.az_restored, "AZP: a record with a bad CRC is ignored");
+    az_persist_seal(&s_azp_file);
+    s_azp_file.version = 99u;
+    azp_reboot();
+    az_persist_restore();
+    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_IDLE, "AZP: a record of another version is ignored");
+    TEST_CHECK(!az_persist_valid(&s_azp_file, sizeof(s_azp_file) - 1u), "AZP: a short record is invalid");
+
+    /* dismiss erases and goes idle; nothing to dismiss the second time */
+    e5_make_done();
+    az_persist_save_done();
+    s_azp_erases = 0;
+    TEST_CHECK(autotune_engine_az_dismiss() && s_at.state == AUTOTUNE_ENGINE_IDLE && !s_azp_have && s_azp_erases == 1, "AZP: dismiss goes idle and erases the record");
+    TEST_CHECK(!autotune_engine_az_dismiss(), "AZP: a second dismiss finds nothing");
+
+    /* a new all-zones start erases the old record; a single-zone start too (by the engine tick) */
+    e5_make_done();
+    az_persist_save_done();
+    s_azp_erases = 0;
+    s_stub_at_run_ok = true;
+    TEST_CHECK(k_run_all(0.0f, err, sizeof(err)) && s_azp_erases >= 1 && !s_azp_have, "AZP: a new all-zones start erases the stored result");
+    e5_make_done();
+    az_persist_save_done();
+    s_azp_erases = 0;
+    s_stub_max_temp_c = 500.0f;
+    s_stub_min_temp_c = 0.0f;
+    s_stub_ch0_ok = true;
+    s_stub_ch0_cj_c = 25.0f;
+    TEST_CHECK(autotune_engine_run_relay(0, 60.0f, 0.0f, 0.0f, AUTOTUNE_RULE_TYREUS_LUYBEN, err, sizeof(err)), "AZP: a single-zone start is accepted");
+    g_test_stub_tick += 1000u;
+    { ThermoChannelSnapshot snap0; memset(&snap0, 0, sizeof(snap0)); (void)autotune_engine_tick_under_lock(false, false, &snap0); }
+    TEST_CHECK(!s_azp_have && s_azp_erases >= 1, "AZP: a single-zone start erases the stored all-zones result");
+    az_reset();
 }
 
 static void test_e5_accept_wrapper(void)

@@ -79,6 +79,7 @@
  * header pulls in hardware dependencies (ILI9488.h/screen_idle.h/kiln_io.h)
  * this file neither needs nor wants, and which are not part of this file's
  * host-test stub surface. */
+#include "autotune_az_persist.h"
 #include "heat_enable.h"
 #include "heater_output.h"
 #include "kiln_io_owner.h"
@@ -793,6 +794,9 @@ typedef struct {
     bool     az_abort_req;
     bool     az_abort_op;     /* the pending abort request is an operator Stop (not a fault, watchdog or guard abort): a valid dwell then still gives the Quick result */
     uint32_t az_flags;
+    bool     az_restored;     /* the DONE result was restored from flash after a restart (autotune_az_persist.h) */
+    uint32_t az_saved_at_s;   /* wall-clock seconds the result was persisted (0 = unknown); set by the DONE save and the restore */
+    bool     az_erase_pending; /* a single-zone start replaced the stored result under s_at.lock; the engine tick erases the file outside the lock */
     float    az_t_amb_c, az_t_cp_c; /* E5: the run's ambient and checkpoint temperature (the loss model's range), NaN = none */
     float    az_t_test_c;     /* E3l: the T_test the climb ended on, and the dwell result (NaN = none); copied out by the exit funnel */
     float    az_k_i[3], az_w_i[3], az_kprime_dwell[3], az_l_meas_s[3];
@@ -1010,6 +1014,11 @@ extern s_at_t s_at;
  * abort paths) has to agree about all four or the engine can end up driving
  * relays in a state the rest of the firmware believes is idle. */
 bool state_is_running(autotune_engine_state_t s);
+/* Persisted all-zones DONE result (autotune_engine_allzones.c): save once at DONE, restore at boot, erase on accept / dismiss / new start. All run on
+ * the caller's task with NO lock held (the flash write hops onto bx_flash_worker). */
+void az_persist_save_done(void);
+void az_persist_restore(void);
+void az_persist_erase(void);
 uint32_t at_ticks_to_s(TickType_t t);
 uint32_t at_ticks_to_ms(TickType_t t);
 

@@ -107,8 +107,10 @@ bool autotune_engine_accept_allzones(autotune_az_accept_result_t *out)
                 if (s_at.state == AUTOTUNE_ENGINE_DONE && s_at.scope == AUTOTUNE_SCOPE_ALL) {
                     clear_block_if_any();
                     s_at.state = AUTOTUNE_ENGINE_IDLE;
+                    s_at.az_restored = false;
                 }
                 xSemaphoreGive(s_at.lock);
+                az_persist_erase(); /* the save succeeded: the stored copy must not offer the same result again after a restart */
             }
         }
     }

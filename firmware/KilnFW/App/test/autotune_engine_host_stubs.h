@@ -1388,3 +1388,30 @@ const char *profile_feasibility_verdict_str(profile_seg_verdict_t v)
 
 
 #endif
+
+// Persisted all-zones DONE result (persist/autotune_az_persist.h): an in-memory store so the engine tests see every write, read and erase.
+// The store's own file I/O is tested for real by test_autotune_az_persist.c.
+static az_persist_rec_t s_azp_file;
+static bool s_azp_have = false;
+static int s_azp_writes = 0, s_azp_erases = 0;
+static bool s_azp_fail_write = false;
+bool autotune_az_persist_write(const az_persist_rec_t *r)
+{
+    s_azp_writes++;
+    if (s_azp_fail_write || r == NULL) return false;
+    s_azp_file = *r;
+    s_azp_have = true;
+    return true;
+}
+bool autotune_az_persist_read(az_persist_rec_t *out)
+{
+    if (!s_azp_have || out == NULL) return false;
+    *out = s_azp_file;
+    return true;
+}
+bool autotune_az_persist_erase(void)
+{
+    s_azp_erases++;
+    s_azp_have = false;
+    return true;
+}

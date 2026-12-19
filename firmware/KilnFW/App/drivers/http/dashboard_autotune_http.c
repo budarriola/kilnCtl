@@ -162,9 +162,10 @@ static __attribute__((noinline)) int az_status_append(char *json, size_t cap, in
     const unsigned phase = (unsigned)st->az_phase;
     int w = snprintf(json + o, cap - o,
                      ",\"scope\":\"all\",\"az_phase\":%u,\"az_phase_name\":\"%s\",\"az_flags\":%lu,\"temp_unit\":\"%s\","
-                     "\"trace_period_s\":%u,\"az_dwell_s\":%lu,\"az_flag_names\":[",
+                     "\"trace_period_s\":%u,\"az_dwell_s\":%lu,\"az_restored\":%s,\"az_saved_at_s\":%lu,\"az_flag_names\":[",
                      phase, phase < 5u ? k_az_phase_names[phase] : "unknown", (unsigned long)st->az_flags,
-                     unit_pref_suffix(unit_pref_get()), (unsigned)st->trace_period_s, (unsigned long)st->az_dwell_s);
+                     unit_pref_suffix(unit_pref_get()), (unsigned)st->trace_period_s, (unsigned long)st->az_dwell_s,
+                     st->az_restored ? "true" : "false", (unsigned long)st->az_saved_at_s);
     if (w < 0 || (size_t)w >= cap - o) goto undo;
     o += (size_t)w;
     bool first = true;

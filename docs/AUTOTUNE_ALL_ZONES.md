@@ -500,6 +500,7 @@ Superseded by owner decision 12 (section 11a): autotune measures each zone's own
 
 ## 5. What gets persisted (on Accept only)
 
+- **DONE result survives a restart (2026-12-18).** The engine writes the unaccepted DONE result once, from the engine task via `bx_flash_worker`, to cfg file `at_az_res.bin` (`persist/autotune_az_persist.h`: CRC32 header, tuned set, signatures, flags, per-zone results). Boot restores it only if the signatures and tuned set still match; the same Accept rules apply, status says `az_restored` + `az_saved_at_s`, and Accept, dismiss and any new start erase it. Zone config is still written only by Accept.
 - **All-or-nothing for the set.** `_no_save` setters, then one save: model, gains, fit context
   (`fit_temp_c = T_test`), `autotune_baseline_k_dc = K_i`, the C6 adaptive enable. `ack_unsettled` and
   `adopt_ceiling` apply to the set. Accept also CLEARS the tuned set's coupling cells and diagonal

@@ -161,6 +161,12 @@ assert(/Recommended: <a href="\/settings\/zones#azAutotuneCard">/.test(W), 'wiza
     { const tq = az.parse(Object.assign({}, st2, { az_result: [Object.assign({}, st2.az_result[0], { l_s: 100, ff_l_s: 213, tangent_l_s: 850 }), st2.az_result[1]] })); const th = az.html(tq, esc);
       assert(/Tangent L \(s, raw\)/.test(th) && />213<\/td><td>850<\/td>/.test(th), 'E3u: the L column shows the stored L, the raw tangent is its own labelled column'); }
   }
+  { // a result reloaded from flash after a restart says so and gives its time; a live one does not
+    const rq = az.parse(Object.assign({}, st2, { az_restored: true, az_saved_at_s: 1800000000 }));
+    assert(rq.restored === true && rq.savedAtS === 1800000000 && /from before the restart \(finished /.test(az.line(rq)), 'restored result: the status line says it is from before the restart and gives its time');
+    assert(/from before the restart\./.test(az.line(az.parse(Object.assign({}, st2, { az_restored: true, az_saved_at_s: 0 })))), 'restored result with an unknown clock: no time, still marked');
+    assert(!/before the restart/.test(az.line(az.parse(st2))), 'a live result is not marked as restored');
+  }
   const qc = az.parse(Object.assign({}, st2, { temp_unit: 'C' }));
   assert(/>100<\/td>/.test(az.html(qc, esc)) && />0\.009<\/td>/.test(az.html(qc, esc)), 'C: values unchanged');
   assert(az.html(az.parse(st), esc).indexOf('Gains') < 0, 'no result block without az_result');

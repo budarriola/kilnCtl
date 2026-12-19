@@ -1,4 +1,5 @@
 #include "autotune_engine_internal.h"
+#include "persist_scratch.h"
 #include "profile_feasibility.h"
 #include "safety_cfg_store.h"
 #include "thermo_channel_read.h"
@@ -408,6 +409,8 @@ static AZ_NOINLINE void az_commit_start(uint8_t mask)
     xSemaphoreTake(s_at.lock, portMAX_DELAY);
     az_clear_stale_trips_locked(mask);
     s_at.az_run_gen++; /* E6b: a download of the previous run's trace sees this and stops */
+    s_at.az_restored = false;
+    s_at.az_saved_at_s = 0u;
     s_at.az_flags = 0u; /* E6b: the previous run's result goes only now, with the start accepted */
     for (int i = 0; i < 3; i++) s_at.az_u_cp[i] = NAN;
     s_at.az_cp_s = 0u;
@@ -433,6 +436,7 @@ static AZ_NOINLINE void az_commit_start(uint8_t mask)
     if (!s_at.az_abort_req) s_at.abort_reason[0] = '\0'; /* E6b: an abort that landed in the claim window keeps its reason */
     s_at.az_started = true;
     xSemaphoreGive(s_at.lock);
+    az_persist_erase(); /* the previous run's persisted result goes with its RAM copy; no lock held */
 }
 
 static AZ_NOINLINE void az_unclaim(void)
@@ -495,6 +499,129 @@ static AZ_NOINLINE bool az_launch(uint8_t mask, float start_c, float amb_c, floa
     }
     az_commit_start(mask);
     return true;
+}
+
+/* ---- persisted DONE result (autotune_az_persist.h) ---------------------------------------------------------------- */
+
+#include <time.h>
+
+static uint32_t az_persist_now_s(void)
+{
+    const time_t t = time(NULL);
+    return t > (time_t)1577836800 ? (uint32_t)t : 0u; /* an unsynced clock reads as near 1970: unknown */
+}
+
+/* Called once from az_finish after a DONE exit, outside every lock. The record is built under s_at.lock into a PSRAM block and written after the
+ * lock is given; the engine state stays DONE meanwhile. */
+AZ_NOINLINE void az_persist_save_done(void)
+{
+    az_persist_rec_t *r = (az_persist_rec_t *)persist_scratch_alloc(sizeof(*r));
+    if (r == NULL) {
+        ESP_LOGW(AT_TAG, "all-zones result not persisted: no memory");
+        return;
+    }
+    memset(r, 0, sizeof(*r));
+    bool ok = false;
+    xSemaphoreTake(s_at.lock, portMAX_DELAY);
+    if (s_at.state == AUTOTUNE_ENGINE_DONE && s_at.scope == AUTOTUNE_SCOPE_ALL && s_at.az_tuned_mask != 0u) {
+        ok = true;
+        s_at.az_restored = false;
+        s_at.az_saved_at_s = az_persist_now_s();
+        r->saved_at_s = s_at.az_saved_at_s;
+        r->tuned_mask = s_at.az_tuned_mask;
+        memcpy(r->sig, s_at.az_sig, sizeof(r->sig));
+        r->flags = s_at.az_flags;
+        r->dwell_s = s_at.az_dwell_s;
+        r->cp_s = s_at.az_cp_s;
+        r->t_test_c = s_at.az_t_test_c;
+        r->t_amb_c = s_at.az_t_amb_c;
+        r->t_cp_c = s_at.az_t_cp_c;
+        memcpy(r->k_i, s_at.az_k_i, sizeof(r->k_i));
+        memcpy(r->w_i, s_at.az_w_i, sizeof(r->w_i));
+        memcpy(r->kprime_dwell, s_at.az_kprime_dwell, sizeof(r->kprime_dwell));
+        memcpy(r->l_meas_s, s_at.az_l_meas_s, sizeof(r->l_meas_s));
+        memcpy(r->u_cp, s_at.az_u_cp, sizeof(r->u_cp));
+        memcpy(r->res, s_at.az_res, sizeof(r->res));
+    }
+    xSemaphoreGive(s_at.lock);
+    if (ok) {
+        az_persist_seal(r);
+        if (!autotune_az_persist_write(r)) ESP_LOGW(AT_TAG, "all-zones result not persisted: the write failed (RAM only until restart)");
+    }
+    free(r);
+}
+
+/* Boot: reload a persisted DONE result into the idle engine, only when it is intact and still describes this kiln (every tuned zone's signature and
+ * the tunable set equal the live ones); a mismatching record is erased (it can never become acceptable), a corrupt one is ignored. Accept re-checks all of it. */
+AZ_NOINLINE void az_persist_restore(void)
+{
+    az_persist_rec_t *r = (az_persist_rec_t *)persist_scratch_alloc(sizeof(*r));
+    if (r == NULL) return;
+    bool erase = false;
+    if (autotune_az_persist_read(r) && az_persist_valid(r, sizeof(*r))) {
+        autotune_az_set_t live;
+        autotune_az_tuned_set(&live);
+        bool match = live.tuned_mask == r->tuned_mask;
+        for (uint8_t z = 0; z < 3u && match; z++) {
+            if ((r->tuned_mask & (1u << z)) && autotune_az_zone_sig(z) != r->sig[z]) match = false;
+        }
+        if (!match) {
+            erase = true;
+            ESP_LOGW(AT_TAG, "persisted all-zones result dropped: the zones changed since the run");
+        } else {
+            uint8_t first = 0;
+            while (!(r->tuned_mask & (1u << first))) first++;
+            xSemaphoreTake(s_at.lock, portMAX_DELAY);
+            if (s_at.state == AUTOTUNE_ENGINE_IDLE) {
+                s_at.method = AUTOTUNE_METHOD_ALLZONES;
+                s_at.scope = AUTOTUNE_SCOPE_ALL;
+                s_at.az_phase = AUTOTUNE_AZ_NONE;
+                s_at.az_tuned_mask = r->tuned_mask;
+                memcpy(s_at.az_sig, r->sig, sizeof(s_at.az_sig));
+                s_at.az_flags = r->flags;
+                s_at.az_dwell_s = r->dwell_s;
+                s_at.az_cp_s = r->cp_s;
+                s_at.az_t_test_c = r->t_test_c;
+                s_at.az_t_amb_c = r->t_amb_c;
+                s_at.az_t_cp_c = r->t_cp_c;
+                memcpy(s_at.az_k_i, r->k_i, sizeof(r->k_i));
+                memcpy(s_at.az_w_i, r->w_i, sizeof(r->w_i));
+                memcpy(s_at.az_kprime_dwell, r->kprime_dwell, sizeof(r->kprime_dwell));
+                memcpy(s_at.az_l_meas_s, r->l_meas_s, sizeof(r->l_meas_s));
+                memcpy(s_at.az_u_cp, r->u_cp, sizeof(r->u_cp));
+                memcpy(s_at.az_res, r->res, sizeof(r->res));
+                s_at.zone_index = first;
+                s_at.az_restored = true;
+                s_at.az_saved_at_s = r->saved_at_s;
+                s_at.state = AUTOTUNE_ENGINE_DONE;
+                ESP_LOGI(AT_TAG, "restored the all-zones autotune result from before the restart (saved at %lu)", (unsigned long)r->saved_at_s);
+            }
+            xSemaphoreGive(s_at.lock);
+        }
+    }
+    free(r);
+    if (erase) (void)autotune_az_persist_erase();
+}
+
+/* Accept succeeded, the operator dismissed the result, or a new run starts: the stored copy goes. */
+AZ_NOINLINE void az_persist_erase(void)
+{
+    if (!autotune_az_persist_erase()) ESP_LOGW(AT_TAG, "persisted all-zones result could not be erased");
+}
+
+bool autotune_engine_az_dismiss(void)
+{
+    if (s_at.lock == NULL) return false;
+    bool did = false;
+    xSemaphoreTake(s_at.lock, portMAX_DELAY);
+    if ((s_at.state == AUTOTUNE_ENGINE_DONE || s_at.state == AUTOTUNE_ENGINE_ABORTED) && s_at.scope == AUTOTUNE_SCOPE_ALL && !s_at.external_write_reserved) {
+        s_at.state = AUTOTUNE_ENGINE_IDLE;
+        s_at.az_restored = false;
+        did = true;
+    }
+    xSemaphoreGive(s_at.lock);
+    if (did) az_persist_erase();
+    return did;
 }
 
 /* The single exit funnel of an all-zones run (every end of it, normal or abort, goes through here; no other path may leave
@@ -567,7 +694,9 @@ AZ_NOINLINE void az_finish(az_ws_t *w, bool ok_result, const char *reason)
     s_at.az_abort_op = false;
     s_at.state = w->finish_ok ? AUTOTUNE_ENGINE_DONE : AUTOTUNE_ENGINE_ABORTED;
     xSemaphoreGive(s_at.lock);
+    const bool persist_done = w->finish_ok;
     AZ_WS_RELEASE(w);
+    if (persist_done) az_persist_save_done(); /* once: a DONE exit runs here exactly once; no lock held */
 }
 
 AZ_NOINLINE void az_abort_zone(az_ws_t *w, const char *what, uint8_t zone)

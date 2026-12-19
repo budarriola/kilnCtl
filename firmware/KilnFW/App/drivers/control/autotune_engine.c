@@ -1065,7 +1065,10 @@ static bool autotune_engine_tick_under_lock(bool other_zone_active_hint, bool pe
     }
     coupling_persist_job_t coupling_job;
     bool coupling_pending = autotune_take_pending_coupling_locked(&coupling_job);
+    const bool az_erase = s_at.az_erase_pending;
+    s_at.az_erase_pending = false;
     xSemaphoreGive(s_at.lock);
+    if (az_erase) az_persist_erase();
 
     if (coupling_pending) {
         autotune_dispatch_coupling_persist(&coupling_job);
@@ -1092,6 +1095,8 @@ esp_err_t autotune_engine_start(kiln_io_t *io_or_null, MAX31856BusClass *thermo_
      * autotune_engine_run()/profile_executor_run()), so there's no
      * starvation concern between them; both still sit below the link-loss
      * watchdog (6). */
+    az_persist_restore(); /* the DONE result of an earlier all-zones run, when intact and still matching the zones */
+
     /* 2026-08-22: PSRAM stack -- audited against uart_bridge_ext.c's
      * cache-disable hazard (see that file's boot-time comment). At the time
      * of this audit task_entry() never touched flash/NVS itself
@@ -1688,6 +1693,10 @@ bool autotune_begin_run_locked(uint8_t zone_index, char *err_msg, size_t err_cap
      * following an earlier target-mode run would inherit its stale
      * target_mode=true and route STEPPING's end through handle_probe_done_
      * locked() instead of autotune_finalize_fit(). */
+    /* A persisted all-zones result is replaced by this start: the engine task erases the file after this lock is given. */
+    if (s_at.scope == AUTOTUNE_SCOPE_ALL) s_at.az_erase_pending = true;
+    s_at.az_restored = false;
+    s_at.az_saved_at_s = 0u;
     /* E3f: a single-zone run never inherits an all-zones run's scope, phase or tuned set. */
     s_at.scope = AUTOTUNE_SCOPE_ZONE;
     s_at.az_phase = AUTOTUNE_AZ_NONE;
@@ -2072,6 +2081,8 @@ void autotune_engine_get_status(autotune_engine_status_t *out)
     out->az_dwell_s = s_at.az_dwell_s;
     out->az_tuned_mask = s_at.az_tuned_mask;
     out->az_run_gen = s_at.az_run_gen;
+    out->az_restored = s_at.az_restored;
+    out->az_saved_at_s = s_at.az_saved_at_s;
     out->zone_index = s_at.zone_index;
     out->elapsed_s = s_at.elapsed_s;
     out->sample_count = s_at.trace_count;

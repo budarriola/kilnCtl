@@ -1528,6 +1528,20 @@ try {
 
     Invoke-HostTestExe -Name "live_profile" -ExePath $exeLp -BuildCmd $cmdLp
 
+    # ---- test_autotune_az_persist.c: the persisted all-zones DONE result's record and file store (real cfg_fs scratch dir) ----
+    $exeAzp = Join-Path $outDir "kilnctl_host_tests_autotune_az_persist.exe"
+    $azpObjDir = Join-Path $outDir "azpersist_obj"
+    New-Item -ItemType Directory -Force -Path $azpObjDir | Out-Null
+    $cmdAzp = "cl @`"$hostTestsRsp`" /std:c11 " +
+            "/Fo:`"$azpObjDir\\`" /Fe:`"$exeAzp`" `"$(Join-Path $testDir 'test_autotune_az_persist.c')`" " +
+            "`"$(Join-Path $driversDir 'persist/autotune_az_persist.c')`" " +
+            $hopStubFull +
+            "`"$(Join-Path $driversDir 'persist/cfg_fs.c')`" `"$(Join-Path $driversDir 'persist/pref_cfg_fs.c')`" " +
+            "`"$(Join-Path $driversDir 'persist/cfg_fs_status.c')`" `"$(Join-Path $driversDir 'persist/flash_worker_wait.c')`" " +
+            "`"$(Join-Path $hwAbsDir 'host/fake_kv.c')`" `"$(Join-Path $hwAbsDir 'host/fake_sysinfo.c')`" `"$(Join-Path $hwAbsDir 'common/hal_status.c')`" " +
+            "`"$(Join-Path $hwAbsDir 'esp/common/hal_esp_common.c')`""
+    Invoke-HostTestExe -Name "autotune_az_persist" -ExePath $exeAzp -BuildCmd $cmdAzp
+
     # ---- test_profiles_live_http.c: its own separate executable ---------------
     # docs/LIVE_PROFILE_EDIT.md pass 2 (section 10/11 HTTP surface). Same
     # "#includes the .c directly" reason as test_live_profile.c above -- it
@@ -4299,7 +4313,8 @@ try {
     # 118 -> 119: sim_autotune_e3q.c (E3q acceptance sweep)
     # 119 -> 120: autotune_az_accept (AUTOTUNE_ALL_ZONES E5)
     # 120 -> 121: sim_tc_ridethrough_gate (decision 71 ride-through gate)
-    $totalExpected = 121 - $script:tierSkipped.Count
+    # 121 -> 122: autotune_az_persist (persisted all-zones DONE result)
+    $totalExpected = 122 - $script:tierSkipped.Count
     if ($Only) {
         if ($script:onlySelected.Count -eq 0) {
             Write-Host "-Only '$Only' matched no host-test executable"

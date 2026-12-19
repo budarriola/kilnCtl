@@ -7,6 +7,7 @@
 
 #include "adaptive_tune.h"
 #include "aux_outputs_cfg.h"
+#include "autotune_az_persist.h"
 #include "cfg_fs.h"
 #include "ct_verify_store.h"
 #include "display_power_cfg.h"
@@ -44,6 +45,7 @@ static const char *const kKilnScopeFiles[] = {
     SETUP_WIZARD_PROGRESS_FILE_PATH, /* setup wizard progress (cfg only since 2026-10-07) */
     WITNESS_OFFSETS_FILE_PATH,       /* witness-cone learned offsets (cfg only, WITNESS_CONE WP8) */
     TC_SUSPECT_FILE_PATH,            /* suspect-thermocouple latch (cfg only, WITNESS_CONE decision 70) */
+    AZ_PERSIST_FILE_PATH,            /* persisted DONE result of an all-zones autotune (runtime state, never exported by backup) */
     WITNESS_OFFSETS_BAD_FILE_PATH,   /* kept copy of an unusable witness_off.bin (WP8b); never exported by backup */
     TC_SUSPECT_BAD_FILE_PATH,        /* kept copy of an unusable tc_suspect.bin (WP8b); never exported by backup */
 };
