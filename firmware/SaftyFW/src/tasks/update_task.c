@@ -48,7 +48,7 @@
 // therefore NOT valid on this hardware -- update_task_program_chunk() below
 // buffers: it reads back the one or two full pages the chunk touches from
 // the XIP-mapped alias (valid, since update_task_erase_slot() already erased
-// the whole target slot before any UPDATE_DATA is accepted -- every
+// the sectors the image occupies (ceil(image_len/4K), not the whole slot) before any UPDATE_DATA is accepted -- every
 // not-yet-written byte reads back as 0xFF, and every already-landed
 // neighbouring chunk's bytes read back as whatever was actually programmed),
 // overlays this chunk's bytes at the correct sub-page offset, and reprograms
@@ -87,6 +87,7 @@
 #include "watchdog_task.h"
 
 #include "current_task.h"
+#include "discrete_task.h" // live E-stop level for the reboot/rollback S7 gate (MED-2)
 #include "link_frame.h"
 #include "link_task.h"
 #include "log_task.h" // persist/logging audit (2026-09-06): update_task_persist_metadata()
@@ -147,6 +148,7 @@
 // alive. Generous relative to that period so this is never the flaky part
 // of the confirm gate.
 #define UPDATE_TASK_ADC_FRESH_MS 2000u
+#define UPDATE_TASK_THERMO_FRESH_MS 3000u
 
 // The unit update_task_erase_slot() erases at a time: one HAL_FLASH_ERASE_SIZE
 // sector, the SMALLEST erase this part supports, which is what bounds a single
@@ -281,8 +283,11 @@ typedef enum {
 // why that one reuses INTERNAL the same way.
 #define UPDATE_STATUS_ERR_RELAY_CLOSED         (1u << 0)
 #define UPDATE_STATUS_ERR_TRIP_PENDING         (1u << 1)
-// bit 2 (former TOO_HOT) and bit 4 (former VERSION_INCOMPATIBLE) are reserved: never emitted since 2026-12-18.
+// Bits 2 (TOO_HOT) and 4 (VERSION_INCOMPATIBLE) are RESERVED: this firmware has not emitted them since 2026-12-18.
+// Older Picos still send them; the ESP and PcTools keep decoding them.
+#define UPDATE_STATUS_ERR_TOO_HOT              (1u << 2)
 #define UPDATE_STATUS_ERR_HEADER_INVALID       (1u << 3)
+#define UPDATE_STATUS_ERR_VERSION_INCOMPATIBLE (1u << 4)
 #define UPDATE_STATUS_ERR_RETRANSMIT_CAP       (1u << 5)
 #define UPDATE_STATUS_ERR_CRC_MISMATCH         (1u << 6)
 #define UPDATE_STATUS_ERR_INTERNAL             (1u << 7) // erase/program/metadata-write failure, malformed frame
@@ -1092,6 +1097,17 @@ static void update_task_process_begin(const uint8_t *payload, uint8_t length)
     s_erase_total_sectors = (hdr.length + UPDATE_TASK_ERASE_CHUNK_SIZE - 1u) / UPDATE_TASK_ERASE_CHUNK_SIZE;
     s_erase_done_sectors = 0;
     s_erase_active = true;
+    // LOW-2: close the window between the precondition read and arming the flag. The flag now makes the relay
+    // energize path refuse; re-read the relay so one that closed in between is refused here, before any erase.
+    {
+        bool relay_now = false;
+        safety_core_get_output_status(&relay_now, NULL);
+        if (relay_now) {
+            s_erase_active = false;
+            update_task_send_status_now(UPDATE_TASK_STATE_REFUSED, UPDATE_STATUS_ERR_RELAY_CLOSED);
+            return;
+        }
+    }
     update_task_send_status_now(UPDATE_TASK_STATE_ERASING, 0);
 
     if (!update_task_erase_slot(s_slot_flash_offset, hdr.length)) {
@@ -1520,11 +1536,17 @@ static void update_task_confirm_tick(void)
 
     thermo_snapshot_t th;
     bool th_present = thermo_task_get_snapshot(&th);
-    c.thermocouple_plausible = th_present && th.valid;
+    config_store_record_t cfg_rec;
+    (void)config_store_get_full_record(&cfg_rec); // failed read yields the default record (tc installed 0 => no gate)
+    uint32_t now_ms = to_ms_since_boot(get_absolute_time());
+    // MED-1: no validity flag here -- BEGIN no longer checks J7, so an image with J7 open must still confirm.
+    c.thermocouple_plausible = update_confirm_thermo_ok(cfg_rec.safety_tc_installed != 0u, th_present,
+                                                         th_present ? th.timestamp_ms : 0u,
+                                                         th_present && th.spi_failed, now_ms,
+                                                         UPDATE_TASK_THERMO_FRESH_MS);
 
     current_snapshot_t cur;
     current_task_get_snapshot(&cur);
-    uint32_t now_ms = to_ms_since_boot(get_absolute_time());
     c.adc_sampling_ok =
         (cur.timestamp_ms != 0u) && ((now_ms - cur.timestamp_ms) < UPDATE_TASK_ADC_FRESH_MS);
 
@@ -1592,7 +1614,7 @@ bool update_task_request_rollback(const char **out_reason, uint8_t *out_reason_c
     if (!update_task_rollback_gate_decide(relay_energized,
                                              latched == SAFETY_TRIP_INEFFECTIVE ||
                                                  safety_core_s9_evidence_building(),
-                                             link_frame_trip_mask_for_reason(latched), out_reason,
+                                             link_frame_trip_mask_for_reason(latched), discrete_task_estop_pressed(), out_reason,
                                              out_reason_code)) {
         return false;
     }
@@ -1733,7 +1755,7 @@ bool update_task_reboot_allowed(const char **out_reason, uint8_t *out_reason_cod
     return update_task_reboot_policy_decide(relay_energized, update_task_transfer_active(),
                                                latched == SAFETY_TRIP_INEFFECTIVE ||
                                                    safety_core_s9_evidence_building(),
-                                               link_frame_trip_mask_for_reason(latched), out_reason,
+                                               link_frame_trip_mask_for_reason(latched), discrete_task_estop_pressed(), out_reason,
                                                out_reason_code);
 }
 

@@ -37,9 +37,10 @@ extern "C" {
 #define UPDATE_TASK_TRIP_MASK_S6A       0x0020u // wire trip_mask bit for S6a MAIN_FAULT (1 << (6-1))
 #define UPDATE_TASK_TRIP_MASK_S7_ESTOP  0x0080u // wire trip_mask bit for S7 ESTOP (1 << (8-1))
 
-// Owner 2026-11-29: an update must complete with the E-stop pressed OR released, and never erase the S7 latch.
-// A deliberate reboot persists the S7 latch across itself (boot_reason_mark_deliberate_reboot, restored by main.c
-// from the watchdog scratch whatever GPIO9 reads), so the gate does not look at the live E-stop level. True iff S7
+// Owner 2026-11-29: an update must never be BLOCKED by, and never erase, the S7 latch. BEGIN and the transfer
+// ignore the E-stop level. The final REBOOT (and ROLLBACK) additionally need the E-stop PRESSED while S7 is latched,
+// because the image booted next may not restore S7 (no identity-record field says it does) -- see the gates below.
+// This predicate only classifies the mask. True iff S7
 // is among the latched bits and every latched bit is within {S7, S6a}. The Pico only ever reports ONE trip reason
 // (single-bit mask), so the S7|S6a combination is DEFENSIVE tolerance, not a reachable scenario. Any other bit
 // is false (a reboot would erase a real trip).
@@ -80,8 +81,9 @@ bool update_task_begin_trip_gate_ok(uint16_t latched_trip_mask);
 //                        at boot, so it must not launder a real trip. NOTE this REBOOT command is
 //                        shared with POST /api/sw_reset, so that path is refused too while such a trip
 //                        is latched (clear it with CLEAR_TRIP first). Checked after S9.
+//   estop_pressed -- live debounced E-stop level; with S7 latched the reboot is refused unless true.
 bool update_task_reboot_policy_decide(bool relay_energized, bool transfer_active, bool trip_ineffective,
-                                       uint16_t latched_trip_mask,
+                                       uint16_t latched_trip_mask, bool estop_pressed,
                                        const char **out_reason, uint8_t *out_reason_code);
 
 // The pure ARMED + S9 + latched-trip gate for SAFETY_CMD_ROLLBACK (same latched_trip_mask rule as
@@ -91,7 +93,7 @@ bool update_task_reboot_policy_decide(bool relay_energized, bool transfer_active
 // (KILNLINK_ROLLBACK_RESULT_REASON_ARMED or _TRIP_INEFFECTIVE). Either out
 // pointer may be NULL; out_reason_code is left untouched when allowed.
 bool update_task_rollback_gate_decide(bool relay_energized, bool trip_ineffective,
-                                       uint16_t latched_trip_mask,
+                                       uint16_t latched_trip_mask, bool estop_pressed,
                                        const char **out_reason, uint8_t *out_reason_code);
 
 #ifdef __cplusplus

@@ -418,11 +418,11 @@ static void test_estop_update_gates_pass_live_level(void)
                        strstr(pre, "thermo_task_get_snapshot") == NULL,
                    "BEGIN gate does not consult the live E-stop level (M5) or the temperature (M4)");
         TEST_CHECK(strstr(rb, "update_task_rollback_gate_decide(") != NULL &&
-                       strstr(rb, "discrete_task_estop_pressed") == NULL,
-                   "rollback gate uses the S7-persisting decision, no live E-stop level");
+                       strstr(rb, "discrete_task_estop_pressed") != NULL,
+                   "rollback gate passes the live E-stop level (S7 only rebooted past while pressed, MED-2)");
         TEST_CHECK(strstr(ra, "update_task_reboot_policy_decide(") != NULL &&
-                       strstr(ra, "discrete_task_estop_pressed") == NULL,
-                   "reboot gate uses the S7-persisting decision, no live E-stop level");
+                       strstr(ra, "discrete_task_estop_pressed") != NULL,
+                   "reboot gate passes the live E-stop level (S7 only rebooted past while pressed, MED-2)");
         TEST_CHECK(strstr(rb, "safety_core_s9_evidence_building()") != NULL,
                    "rollback gate refuses while S9 verification is active");
         TEST_CHECK(strstr(ra, "safety_core_s9_evidence_building()") != NULL,

@@ -300,6 +300,19 @@ static void test_confirm_missing(void)
                "exactly one unmet item reports exactly one flag");
 }
 
+static void test_confirm_thermo_ok(void)
+{
+    TEST_SECTION("update_confirm_thermo_ok (MED-1)");
+    // installed, answering (fresh, no spi failure) -> ok, even though the reading carries a fault code (J7 open).
+    TEST_CHECK(update_confirm_thermo_ok(true, true, 9000, false, 10000, 3000), "J7 open but MAX31856 answering confirms");
+    TEST_CHECK(!update_confirm_thermo_ok(true, false, 0, false, 10000, 3000), "no snapshot (dead thermo task) does not confirm");
+    TEST_CHECK(!update_confirm_thermo_ok(true, true, 0, false, 10000, 3000), "snapshot never stamped does not confirm");
+    TEST_CHECK(!update_confirm_thermo_ok(true, true, 5000, false, 10000, 3000), "stale snapshot (thermo task stopped) does not confirm");
+    TEST_CHECK(!update_confirm_thermo_ok(true, true, 9000, true, 10000, 3000), "SPI failure (chip silent) does not confirm");
+    TEST_CHECK(update_confirm_thermo_ok(false, false, 0, true, 10000, 3000), "TC declared not installed confirms with no snapshot");
+    TEST_CHECK(update_confirm_thermo_ok(true, true, 0xFFFFFF00u, false, 10u, 3000), "timestamp wrap handled");
+}
+
 void run_test_update(void)
 {
     test_image_header_roundtrip();
@@ -312,4 +325,5 @@ void run_test_update(void)
     test_handle_begin();
     test_retransmit_cap();
     test_confirm_missing();
+    test_confirm_thermo_ok();
 }

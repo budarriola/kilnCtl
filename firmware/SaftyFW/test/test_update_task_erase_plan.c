@@ -364,6 +364,26 @@ static void test_partial_erase_walk_covers_image_sectors_only(void)
     }
 }
 
+static void test_update_task_confirm_tick_wiring(void)
+{
+    TEST_SECTION("update_task.c: confirm tick uses update_confirm_thermo_ok, not th.valid (MED-1)");
+    char *text = read_file_any(UPDATE_TASK_CANDIDATES,
+                                sizeof(UPDATE_TASK_CANDIDATES) / sizeof(UPDATE_TASK_CANDIDATES[0]));
+    TEST_CHECK(text != NULL, "update_task.c must be readable");
+    if (!text) {
+        return;
+    }
+    char *ct = update_task_fn_body(text, "static void update_task_confirm_tick(");
+    TEST_CHECK(ct != NULL, "confirm tick extracted");
+    if (ct) {
+        TEST_CHECK(strstr(ct, "update_confirm_thermo_ok(") != NULL && strstr(ct, "th.valid") == NULL,
+                   "MED-1: the checklist thermocouple item is update_confirm_thermo_ok(), never th.valid");
+        TEST_CHECK(strstr(ct, "safety_tc_installed") != NULL && strstr(ct, "th.spi_failed") != NULL &&
+                       strstr(ct, "th.timestamp_ms") != NULL,
+                   "MED-1: it feeds the declared-installed flag, spi_failed and the snapshot timestamp");
+    }
+}
+
 static void test_update_task_begin_erase_wiring(void)
 {
     TEST_SECTION("update_task.c: partial erase, erase flag before the erase, confirm-pending refusal, no temperature gate, complete status");
@@ -401,6 +421,13 @@ static void test_update_task_begin_erase_wiring(void)
                        conf < flag_on,
                    "L5: BEGIN is refused with a distinct state while the running slot is unconfirmed, before any erase");
 
+        {
+            const char *relay_recheck = strstr(flag_on, "safety_core_get_output_status(&relay_now");
+            TEST_CHECK(relay_recheck != NULL && relay_recheck < erase_call &&
+                           strstr(relay_recheck, "UPDATE_STATUS_ERR_RELAY_CLOSED") != NULL &&
+                           strstr(relay_recheck, "UPDATE_STATUS_ERR_RELAY_CLOSED") < erase_call,
+                       "LOW-2: the relay is re-read after the erase flag is armed and a closed relay refuses RELAY_CLOSED before erasing");
+        }
         TEST_CHECK(strstr(gp, "thermo_task_get_snapshot") == NULL && strstr(gp, "temp_known_and_low") == NULL,
                    "M4: the BEGIN preconditions gather no temperature");
 
@@ -434,4 +461,5 @@ void run_test_update_task_erase_plan(void)
     test_slot_size_constant_matches_flash_layout();
     test_partial_erase_walk_covers_image_sectors_only();
     test_update_task_begin_erase_wiring();
+    test_update_task_confirm_tick_wiring();
 }

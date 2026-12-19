@@ -21,3 +21,15 @@ uint8_t update_confirm_missing(const update_confirm_checklist_t *c)
     }
     return flags;
 }
+
+bool update_confirm_thermo_ok(bool tc_declared_installed, bool snapshot_present, uint32_t snapshot_ts_ms,
+                              bool spi_failed, uint32_t now_ms, uint32_t fresh_ms)
+{
+    if (!tc_declared_installed) {
+        return true;
+    }
+    if (!snapshot_present || snapshot_ts_ms == 0u || spi_failed) {
+        return false;
+    }
+    return (uint32_t)(now_ms - snapshot_ts_ms) < fresh_ms;
+}

@@ -36,7 +36,7 @@ static void test_neither_armed_nor_transfer_allows(void)
 
     const char *reason = NULL;
     uint8_t reason_code = 0xFF;
-    bool allowed = update_task_reboot_policy_decide(false, false, false, 0, &reason, &reason_code);
+    bool allowed = update_task_reboot_policy_decide(false, false, false, 0, true, &reason, &reason_code);
 
     TEST_CHECK(allowed, "neither condition is true -- the reboot is allowed");
     TEST_CHECK(reason_code == (uint8_t)KILNLINK_REBOOT_RESULT_REASON_NONE,
@@ -51,7 +51,7 @@ static void test_armed_alone_refuses_with_armed_reason(void)
 
     const char *reason = NULL;
     uint8_t reason_code = 0xFF;
-    bool allowed = update_task_reboot_policy_decide(true, false, false, 0, &reason, &reason_code);
+    bool allowed = update_task_reboot_policy_decide(true, false, false, 0, true, &reason, &reason_code);
 
     TEST_CHECK(!allowed, "an energized relay refuses the reboot");
     TEST_CHECK(reason_code == (uint8_t)KILNLINK_REBOOT_RESULT_REASON_ARMED,
@@ -67,7 +67,7 @@ static void test_transfer_alone_refuses_with_transfer_reason(void)
 
     const char *reason = NULL;
     uint8_t reason_code = 0xFF;
-    bool allowed = update_task_reboot_policy_decide(false, true, false, 0, &reason, &reason_code);
+    bool allowed = update_task_reboot_policy_decide(false, true, false, 0, true, &reason, &reason_code);
 
     TEST_CHECK(!allowed, "an in-progress transfer refuses the reboot");
     TEST_CHECK(reason_code == (uint8_t)KILNLINK_REBOOT_RESULT_REASON_TRANSFER_ACTIVE,
@@ -86,7 +86,7 @@ static void test_both_true_prefers_armed(void)
 
     const char *reason = NULL;
     uint8_t reason_code = 0xFF;
-    bool allowed = update_task_reboot_policy_decide(true, true, false, 0, &reason, &reason_code);
+    bool allowed = update_task_reboot_policy_decide(true, true, false, 0, true, &reason, &reason_code);
 
     TEST_CHECK(!allowed, "both conditions true still refuses");
     TEST_CHECK(reason_code == (uint8_t)KILNLINK_REBOOT_RESULT_REASON_ARMED,
@@ -100,17 +100,17 @@ static void test_null_out_params_tolerated(void)
 {
     TEST_SECTION("update_task_reboot_policy_decide -- NULL out_reason/out_reason_code do not crash");
 
-    bool allowed_a = update_task_reboot_policy_decide(true, false, false, 0, NULL, NULL);
+    bool allowed_a = update_task_reboot_policy_decide(true, false, false, 0, true, NULL, NULL);
     TEST_CHECK(!allowed_a, "ARMED refusal still returned with both out-params NULL");
 
     uint8_t reason_code = 0xFF;
-    bool allowed_b = update_task_reboot_policy_decide(false, true, false, 0, NULL, &reason_code);
+    bool allowed_b = update_task_reboot_policy_decide(false, true, false, 0, true, NULL, &reason_code);
     TEST_CHECK(!allowed_b, "TRANSFER_ACTIVE refusal returned with out_reason NULL");
     TEST_CHECK(reason_code == (uint8_t)KILNLINK_REBOOT_RESULT_REASON_TRANSFER_ACTIVE,
                "out_reason_code is still written when out_reason is NULL");
 
     const char *reason = NULL;
-    bool allowed_c = update_task_reboot_policy_decide(false, false, false, 0, &reason, NULL);
+    bool allowed_c = update_task_reboot_policy_decide(false, false, false, 0, true, &reason, NULL);
     TEST_CHECK(allowed_c, "allowed decision returned with out_reason_code NULL");
     TEST_CHECK(reason != NULL && strcmp(reason, "ok") == 0,
                "out_reason is still written when out_reason_code is NULL");
@@ -123,26 +123,26 @@ static void test_a1_s9_latched_refuses_reboot(void)
 
     const char *reason = NULL;
     uint8_t code = 0xFF;
-    bool allowed = update_task_reboot_policy_decide(false, false, true, 0, &reason, &code);
+    bool allowed = update_task_reboot_policy_decide(false, false, true, 0, true, &reason, &code);
     TEST_CHECK(!allowed, "S9 latched refuses the reboot (a reboot would clear the latch)");
     TEST_CHECK(code == (uint8_t)KILNLINK_REBOOT_RESULT_REASON_TRIP_INEFFECTIVE,
                "refusal reports TRIP_INEFFECTIVE");
     TEST_CHECK(reason != NULL && strstr(reason, "S9") != NULL, "reason string names S9");
 
     code = 0xFF;
-    allowed = update_task_reboot_policy_decide(true, false, true, 0, &reason, &code);
+    allowed = update_task_reboot_policy_decide(true, false, true, 0, true, &reason, &code);
     TEST_CHECK(!allowed && code == (uint8_t)KILNLINK_REBOOT_RESULT_REASON_ARMED,
                "ARMED is still reported first when both ARMED and S9");
 
     code = 0xFF;
-    allowed = update_task_reboot_policy_decide(false, true, true, 0, &reason, &code);
+    allowed = update_task_reboot_policy_decide(false, true, true, 0, true, &reason, &code);
     TEST_CHECK(!allowed && code == (uint8_t)KILNLINK_REBOOT_RESULT_REASON_TRIP_INEFFECTIVE,
                "S9 is reported before TRANSFER_ACTIVE");
 
-    allowed = update_task_reboot_policy_decide(false, false, true, 0, NULL, NULL);
+    allowed = update_task_reboot_policy_decide(false, false, true, 0, true, NULL, NULL);
     TEST_CHECK(!allowed, "S9 refusal survives NULL out-params");
 
-    allowed = update_task_reboot_policy_decide(false, false, false, 0, &reason, &code);
+    allowed = update_task_reboot_policy_decide(false, false, false, 0, true, &reason, &code);
     TEST_CHECK(allowed, "no S9 -> other trip reasons are NOT refused (benign reboot resumes)");
 }
 
@@ -152,22 +152,22 @@ static void test_a1_rollback_gate(void)
 
     const char *reason = NULL;
     uint8_t code = 0xFF;
-    TEST_CHECK(!update_task_rollback_gate_decide(true, false, 0, &reason, &code) &&
+    TEST_CHECK(!update_task_rollback_gate_decide(true, false, 0, true, &reason, &code) &&
                    code == (uint8_t)KILNLINK_ROLLBACK_RESULT_REASON_ARMED,
                "ARMED refuses with ARMED");
     code = 0xFF;
-    TEST_CHECK(!update_task_rollback_gate_decide(false, true, 0, &reason, &code) &&
+    TEST_CHECK(!update_task_rollback_gate_decide(false, true, 0, true, &reason, &code) &&
                    code == (uint8_t)KILNLINK_ROLLBACK_RESULT_REASON_TRIP_INEFFECTIVE,
                "S9 latched refuses with TRIP_INEFFECTIVE");
     TEST_CHECK(reason != NULL && strstr(reason, "S9") != NULL, "S9 reason string names S9");
     code = 0xFF;
-    TEST_CHECK(!update_task_rollback_gate_decide(true, true, 0, &reason, &code) &&
+    TEST_CHECK(!update_task_rollback_gate_decide(true, true, 0, true, &reason, &code) &&
                    code == (uint8_t)KILNLINK_ROLLBACK_RESULT_REASON_ARMED,
                "both -> ARMED first");
     code = 0xFE;
-    TEST_CHECK(update_task_rollback_gate_decide(false, false, 0, &reason, &code) && code == 0xFE,
+    TEST_CHECK(update_task_rollback_gate_decide(false, false, 0, true, &reason, &code) && code == 0xFE,
                "neither -> allowed, code untouched");
-    TEST_CHECK(!update_task_rollback_gate_decide(false, true, 0, NULL, NULL),
+    TEST_CHECK(!update_task_rollback_gate_decide(false, true, 0, true, NULL, NULL),
                "NULL out-params tolerated");
 }
 
@@ -176,22 +176,22 @@ static void test_rollback_latched_trip_gate(void)
     TEST_SECTION("update_task_rollback_gate_decide -- latched trip mask other than S6a refuses");
     const char *reason = NULL;
     uint8_t code = 0xFF;
-    TEST_CHECK(update_task_rollback_gate_decide(false, false, 0x0020, &reason, &code),
+    TEST_CHECK(update_task_rollback_gate_decide(false, false, 0x0020, true, &reason, &code),
                "S6a (0x0020) alone allowed");
     code = 0xFF;
-    TEST_CHECK(!update_task_rollback_gate_decide(false, false, 0x0001, &reason, &code) &&
+    TEST_CHECK(!update_task_rollback_gate_decide(false, false, 0x0001, true, &reason, &code) &&
                    code == (uint8_t)KILNLINK_ROLLBACK_RESULT_REASON_UNKNOWN,
                "S1 (0x0001) refused");
     code = 0xFF;
-    TEST_CHECK(!update_task_rollback_gate_decide(false, false, 0x0021, &reason, &code) &&
+    TEST_CHECK(!update_task_rollback_gate_decide(false, false, 0x0021, true, &reason, &code) &&
                    code == (uint8_t)KILNLINK_ROLLBACK_RESULT_REASON_UNKNOWN,
                "mixed 0x0021 refused");
     code = 0xFF;
-    TEST_CHECK(!update_task_rollback_gate_decide(true, false, 0x0001, &reason, &code) &&
+    TEST_CHECK(!update_task_rollback_gate_decide(true, false, 0x0001, true, &reason, &code) &&
                    code == (uint8_t)KILNLINK_ROLLBACK_RESULT_REASON_ARMED,
                "ARMED precedes trip mask");
     code = 0xFF;
-    TEST_CHECK(!update_task_rollback_gate_decide(false, true, 0x0001, &reason, &code) &&
+    TEST_CHECK(!update_task_rollback_gate_decide(false, true, 0x0001, true, &reason, &code) &&
                    code == (uint8_t)KILNLINK_ROLLBACK_RESULT_REASON_TRIP_INEFFECTIVE,
                "S9 precedes trip mask");
 }
@@ -201,23 +201,23 @@ static void test_latched_trip_mask_gate(void)
     TEST_SECTION("update_task_reboot_policy_decide -- latched trip mask other than S6a refuses");
     const char *reason = NULL;
     uint8_t code = 0xFF;
-    TEST_CHECK(update_task_reboot_policy_decide(false, false, false, 0x0020, &reason, &code) &&
+    TEST_CHECK(update_task_reboot_policy_decide(false, false, false, 0x0020, true, &reason, &code) &&
                    code == (uint8_t)KILNLINK_REBOOT_RESULT_REASON_NONE,
                "S6a (0x0020) alone is allowed: the ESP update path may clear it");
-    TEST_CHECK(!update_task_reboot_policy_decide(false, false, false, 0x0001, &reason, &code) &&
+    TEST_CHECK(!update_task_reboot_policy_decide(false, false, false, 0x0001, true, &reason, &code) &&
                    code == (uint8_t)KILNLINK_REBOOT_RESULT_REASON_UNKNOWN,
                "S1 (0x0001) latched refuses");
-    TEST_CHECK(!update_task_reboot_policy_decide(false, false, false, 0x0040, NULL, NULL),
+    TEST_CHECK(!update_task_reboot_policy_decide(false, false, false, 0x0040, true, NULL, NULL),
                "S6b (0x0040) latched refuses");
-    TEST_CHECK(!update_task_reboot_policy_decide(false, false, false, 0x0021, NULL, NULL),
+    TEST_CHECK(!update_task_reboot_policy_decide(false, false, false, 0x0021, true, NULL, NULL),
                "S6a combined with another bit refuses (exactly 0x0020 only)");
-    TEST_CHECK(!update_task_reboot_policy_decide(true, false, false, 0x0001, NULL, &code) &&
+    TEST_CHECK(!update_task_reboot_policy_decide(true, false, false, 0x0001, true, NULL, &code) &&
                    code == (uint8_t)KILNLINK_REBOOT_RESULT_REASON_ARMED,
                "ARMED still reports first");
-    TEST_CHECK(!update_task_reboot_policy_decide(false, false, true, 0x0200, NULL, &code) &&
+    TEST_CHECK(!update_task_reboot_policy_decide(false, false, true, 0x0200, true, NULL, &code) &&
                    code == (uint8_t)KILNLINK_REBOOT_RESULT_REASON_TRIP_INEFFECTIVE,
                "S9 still reports TRIP_INEFFECTIVE, ahead of the generic trip refusal");
-    TEST_CHECK(!update_task_reboot_policy_decide(false, true, false, 0x0001, NULL, &code) &&
+    TEST_CHECK(!update_task_reboot_policy_decide(false, true, false, 0x0001, true, NULL, &code) &&
                    code == (uint8_t)KILNLINK_REBOOT_RESULT_REASON_UNKNOWN,
                "trip refusal precedes TRANSFER_ACTIVE");
 }
@@ -243,44 +243,69 @@ static void test_estop_update_gates(void)
     TEST_CHECK(!update_task_begin_trip_gate_ok(0x0800), "BEGIN: S12 refused");
     TEST_CHECK(!update_task_begin_trip_gate_ok(0x0081), "BEGIN: S7|S1 refused");
 
-    TEST_CHECK(update_task_reboot_policy_decide(false, false, false, 0x0080, &reason, &code) &&
+    TEST_CHECK(update_task_reboot_policy_decide(false, false, false, 0x0080, true, &reason, &code) &&
                    code == (uint8_t)KILNLINK_REBOOT_RESULT_REASON_NONE,
                "reboot: S7-only allowed");
-    TEST_CHECK(update_task_reboot_policy_decide(false, false, false, 0x00A0, NULL, NULL),
+    TEST_CHECK(update_task_reboot_policy_decide(false, false, false, 0x00A0, true, NULL, NULL),
                "reboot: DEFENSIVE only, not a reachable scenario: S7|S6a tolerated");
-    TEST_CHECK(!update_task_reboot_policy_decide(false, false, false, 0x0081, NULL, NULL), "reboot: S7|S1 refused");
-    TEST_CHECK(!update_task_reboot_policy_decide(false, false, false, 0x0880, NULL, NULL), "reboot: S7|S12 refused");
-    TEST_CHECK(!update_task_reboot_policy_decide(false, false, false, 0x0001, NULL, NULL), "reboot: S1 refused");
-    TEST_CHECK(!update_task_reboot_policy_decide(true, false, false, 0x0080, NULL, &code) &&
+    TEST_CHECK(!update_task_reboot_policy_decide(false, false, false, 0x0081, true, NULL, NULL), "reboot: S7|S1 refused");
+    TEST_CHECK(!update_task_reboot_policy_decide(false, false, false, 0x0880, true, NULL, NULL), "reboot: S7|S12 refused");
+    TEST_CHECK(!update_task_reboot_policy_decide(false, false, false, 0x0001, true, NULL, NULL), "reboot: S1 refused");
+    TEST_CHECK(!update_task_reboot_policy_decide(true, false, false, 0x0080, true, NULL, &code) &&
                    code == (uint8_t)KILNLINK_REBOOT_RESULT_REASON_ARMED,
                "reboot: ARMED still refuses with S7");
-    TEST_CHECK(!update_task_reboot_policy_decide(false, true, false, 0x0080, NULL, &code) &&
+    TEST_CHECK(!update_task_reboot_policy_decide(false, true, false, 0x0080, true, NULL, &code) &&
                    code == (uint8_t)KILNLINK_REBOOT_RESULT_REASON_TRANSFER_ACTIVE,
                "reboot: transfer still refuses with S7");
 
     code = 0xFF;
-    TEST_CHECK(update_task_rollback_gate_decide(false, false, 0x0080, &reason, &code), "rollback: S7-only allowed");
-    TEST_CHECK(update_task_rollback_gate_decide(false, false, 0x00A0, NULL, NULL),
+    TEST_CHECK(update_task_rollback_gate_decide(false, false, 0x0080, true, &reason, &code), "rollback: S7-only allowed");
+    TEST_CHECK(update_task_rollback_gate_decide(false, false, 0x00A0, true, NULL, NULL),
                "rollback: DEFENSIVE only, not a reachable scenario: S7|S6a tolerated");
-    TEST_CHECK(!update_task_rollback_gate_decide(false, false, 0x0081, NULL, NULL), "rollback: S7|S1 refused");
-    TEST_CHECK(!update_task_rollback_gate_decide(false, false, 0x0880, NULL, NULL), "rollback: S7|S12 refused");
-    TEST_CHECK(!update_task_rollback_gate_decide(true, false, 0x0080, NULL, &code) &&
+    TEST_CHECK(!update_task_rollback_gate_decide(false, false, 0x0081, true, NULL, NULL), "rollback: S7|S1 refused");
+    TEST_CHECK(!update_task_rollback_gate_decide(false, false, 0x0880, true, NULL, NULL), "rollback: S7|S12 refused");
+    TEST_CHECK(!update_task_rollback_gate_decide(true, false, 0x0080, true, NULL, &code) &&
                    code == (uint8_t)KILNLINK_ROLLBACK_RESULT_REASON_ARMED,
                "rollback: ARMED still refuses with S7");
-    TEST_CHECK(!update_task_rollback_gate_decide(false, true, 0x0080, NULL, &code) &&
+    TEST_CHECK(!update_task_rollback_gate_decide(false, true, 0x0080, true, NULL, &code) &&
                    code == (uint8_t)KILNLINK_ROLLBACK_RESULT_REASON_TRIP_INEFFECTIVE,
                "rollback: S9 still refuses with S7");
 }
 
+static void test_s7_reboot_and_rollback_need_estop_pressed(void)
+{
+    TEST_SECTION("MED-2: S7 latched + E-stop released -> BEGIN ok, reboot/rollback refused; pressed -> allowed");
+    const char *reason = NULL;
+    uint8_t code = 0xFE;
+    TEST_CHECK(update_task_begin_trip_gate_ok(0x0080), "BEGIN: S7 latched with E-stop released still accepted");
+    TEST_CHECK(!update_task_reboot_policy_decide(false, false, false, 0x0080, false, &reason, &code) &&
+                   code == (uint8_t)KILNLINK_REBOOT_RESULT_REASON_UNKNOWN && reason != NULL,
+               "reboot: S7 + E-stop released refused (next image may not restore the latch)");
+    TEST_CHECK(update_task_reboot_policy_decide(false, false, false, 0x0080, true, NULL, NULL),
+               "reboot: S7 + E-stop pressed allowed");
+    TEST_CHECK(update_task_reboot_policy_decide(false, false, false, 0x0000, false, NULL, NULL),
+               "reboot: no trip, E-stop released allowed");
+    TEST_CHECK(update_task_reboot_policy_decide(false, false, false, 0x0020, false, NULL, NULL),
+               "reboot: S6a alone, E-stop released allowed (unchanged)");
+    code = 0xFE;
+    TEST_CHECK(!update_task_rollback_gate_decide(false, false, 0x0080, false, &reason, &code) &&
+                   code == (uint8_t)KILNLINK_ROLLBACK_RESULT_REASON_UNKNOWN,
+               "rollback: S7 + E-stop released refused");
+    TEST_CHECK(update_task_rollback_gate_decide(false, false, 0x0080, true, NULL, NULL),
+               "rollback: S7 + E-stop pressed allowed");
+    TEST_CHECK(update_task_rollback_gate_decide(false, false, 0x0000, false, NULL, NULL),
+               "rollback: no trip, E-stop released allowed");
+}
+
 static void test_s7_only_update_reboot_keeps_latch(void)
 {
-    TEST_SECTION("review M5: S7 latched + E-stop RELEASED -> gate allows the update reboot, latch persisted, restored after boot, and still set after a second reboot");
+    TEST_SECTION("review M5: S7 latched + E-stop PRESSED -> gate allows the update reboot, latch persisted, restored after boot, and still set after a second reboot");
     fake_scratch_reset_all();
     // The latch as safety_core writes it in-run (flagged), then the deliberate update reboot marks it again.
     boot_reason_latch_trip(BOOT_REASON_TRIP_ESTOP_VALUE);
     TEST_CHECK(update_task_begin_trip_gate_ok(0x0080) &&
-                   update_task_reboot_policy_decide(false, false, false, 0x0080, NULL, NULL),
-               "S7-only gates open with the E-stop released (no estop input exists)");
+                   update_task_reboot_policy_decide(false, false, false, 0x0080, true, NULL, NULL),
+               "S7-only gates open with the E-stop pressed");
     boot_reason_mark_deliberate_reboot(BOOT_REASON_TRIP_ESTOP_VALUE);
     saftyfw_boot_reason_t b = boot_reason_read(false, false);
     TEST_CHECK(boot_reason_estop_latched_at_reboot(&b), "latch restored after the update reboot");
@@ -370,16 +395,17 @@ static void test_s9_evidence_gate(void)
     TEST_CHECK(safety_guards_s9_evidence_building(&st, false, false, false), "streak started -> building");
     TEST_CHECK(!safety_guards_s9_evidence_building(NULL, false, true, true), "NULL tolerated");
     uint8_t code = 0;
-    TEST_CHECK(!update_task_reboot_policy_decide(false, false, true, 0x0080, NULL, &code) &&
+    TEST_CHECK(!update_task_reboot_policy_decide(false, false, true, 0x0080, true, NULL, &code) &&
                    code == (uint8_t)KILNLINK_REBOOT_RESULT_REASON_TRIP_INEFFECTIVE,
                "reboot refused when the S9-evidence flag is passed");
-    TEST_CHECK(!update_task_rollback_gate_decide(false, true, 0x0080, NULL, &code) &&
+    TEST_CHECK(!update_task_rollback_gate_decide(false, true, 0x0080, true, NULL, &code) &&
                    code == (uint8_t)KILNLINK_ROLLBACK_RESULT_REASON_TRIP_INEFFECTIVE,
                "rollback refused when the S9-evidence flag is passed");
 }
 
 void run_test_update_task_reboot_policy(void)
 {
+    test_s7_reboot_and_rollback_need_estop_pressed();
     test_s7_only_update_reboot_keeps_latch();
     test_s7_latch_persists_across_deliberate_reboot();
     test_s9_evidence_gate();
