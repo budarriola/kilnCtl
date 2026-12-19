@@ -570,6 +570,8 @@ typedef struct {
     bool    zone_ok[3];
     float   zone_c[3];
     bool    zone_tcrange[3];
+    bool    zone_open[3];            /* M2: zone reports OPEN this tick (resets the TCRANGE window) */
+    bool    zone_sample_advanced[3]; /* M2: zone sample_counter advanced this tick */
     bool    zone_stalled_any;
     /* MED-2: a measured-valid finite zone reading ABOVE its type's range (or any reading of an
      * out-of-table tc_type), fresh context, link up, no fault bits. Counts as over the ceiling for
@@ -679,7 +681,7 @@ typedef struct {
     /* SR-33: last good reading and the consecutive TCRANGE reads that follow one near the ceiling. */
     float   s1_last_valid_c;
     bool    s1_last_valid_known;
-    uint8_t s1_tcrange_near_ceiling_streak;
+    float   s1_tcrange_near_ceiling_s; /* M2: seconds of TCRANGE-without-OPEN near the ceiling */
 
     /* S5: consecutive-bad-read count and cumulative bad time (both must
      * clear before WARN; the same running elapsed timer continues past
@@ -742,7 +744,8 @@ typedef struct {
      * for the whole-hold average in the S8 clear check. */
     float   s1z_last_valid_c[3];
     bool    s1z_last_valid_known[3];
-    uint8_t s1z_tcrange_near_ceiling_streak[3];
+    float   s1z_tcrange_elapsed_s[3];  /* M2: per-zone seconds of TCRANGE-without-OPEN */
+    uint8_t s1z_tcrange_adv[3];        /* M2: fresh sample_counter advances within that window */
     bool    s8z_window_active[3];
     float   s8z_window_start_c[3];
     float   s8z_window_elapsed_s[3];

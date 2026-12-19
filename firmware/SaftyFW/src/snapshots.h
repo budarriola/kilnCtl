@@ -551,6 +551,8 @@ typedef struct {
     bool    stalled_any;   /* a zone is otherwise good but its sample_counter has not advanced in time */
     bool    working[CONTEXT_SNAPSHOT_MAX_ZONES]; /* by zone_index */
     float   c[CONTEXT_SNAPSHOT_MAX_ZONES];       /* measured_c where working[] */
+    bool    open[CONTEXT_SNAPSHOT_MAX_ZONES];     /* M2: valid context, tc_fault has OPEN */
+    bool    advanced[CONTEXT_SNAPSHOT_MAX_ZONES]; /* M2: sample_counter advanced on this call */
     bool    tcrange[CONTEXT_SNAPSHOT_MAX_ZONES]; /* valid context, tc_fault has TCRANGE and not OPEN (SR-33) */
 } context_zone_reduction_t;
 
@@ -603,6 +605,8 @@ static inline void context_reduce_hottest_ex(const context_snapshot_t *ctx, bool
         out->working[i] = false;
         out->c[i] = 0.0f;
         out->tcrange[i] = false;
+        out->open[i] = false;
+        out->advanced[i] = false;
     }
     if (ctx == NULL || track == NULL) {
         return;
@@ -642,12 +646,16 @@ static inline void context_reduce_hottest_ex(const context_snapshot_t *ctx, bool
             t->known = true;
         } else if (context_valid && t->last_counter != z->sample_counter) {
             t->last_counter = z->sample_counter;
+            out->advanced[zi] = true;
             t->ever_advanced = true;
             t->last_advance_ms = now_ms;
         }
         bool fresh = t->ever_advanced && (float)(uint32_t)(now_ms - t->last_advance_ms) <= stale * 1000.0f;
         if ((dup_mask & (1u << zi)) != 0u) {
             fresh = false;
+        }
+        if (context_valid && (z->tc_fault & CONTEXT_ZONE_FAULT_OPEN) != 0u) {
+            out->open[zi] = true;
         }
         /* SR-33 (owner 2026-11-29): OPEN means open circuit, not over-range; OPEN|TCRANGE is not tcrange. */
         if (context_valid && (z->tc_fault & CONTEXT_ZONE_FAULT_TCRANGE) != 0u &&

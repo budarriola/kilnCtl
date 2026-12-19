@@ -1323,7 +1323,7 @@ static void test_at_zone_tcrange_near_ceiling(void)
     at_run(50, 1);
     TEST_CHECK(!is_tripped(), "AT: 1250 C zone below ceiling, no trip");
     W.ctx.zones[0].tc_fault = 0x40u; /* TCRANGE */
-    at_run(20, 1);
+    at_run(60, 1);
     TEST_CHECK(is_tripped() && trip_reason() == SAFETY_TRIP_OVERTEMP, "AT: zone TCRANGE near ceiling trips S1");
 
     // OPEN|TCRANGE (0x41) on the zone is an open circuit: not S1.

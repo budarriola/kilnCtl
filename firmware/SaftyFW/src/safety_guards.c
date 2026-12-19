@@ -36,6 +36,13 @@
 
 #define S1_TCRANGE_NEAR_CEILING_MARGIN_C 100.0f /* SR-33: last good reading this close to abs_max */
 #define S1_OVER_CEILING_STREAK_TO_TRIP 3u /* ~300ms at safety_core's 100ms tick */
+/* M2: TCRANGE (without OPEN) near the ceiling must persist this long before S1 fires. It is
+ * deliberately above one MAX31856 open-circuit test interval (~2.4 s, the converter can report
+ * TCRANGE transiently until the next open test flags OPEN). A genuine over-ceiling reading (no
+ * TCRANGE) still trips on the 3-tick streak above. Zones additionally need
+ * S1_TCRANGE_MIN_ZONE_ADVANCES fresh sample_counter advances. */
+#define S1_TCRANGE_PERSIST_S 3.0f
+#define S1_TCRANGE_MIN_ZONE_ADVANCES 2u
 
 /* S8. Consecutive WINDOW EVALUATIONS (each rate_window_s long, not ticks)
  * whose average rate exceeded max_rate_c_per_min, required before tripping.
@@ -284,20 +291,25 @@ static bool zone_guards_eval(safety_guard_state_t *state, const safety_guard_cfg
         if (in->zone_ok[z] && !isnan(in->zone_c[z])) {
             state->s1z_last_valid_c[z] = in->zone_c[z];
             state->s1z_last_valid_known[z] = true;
-            state->s1z_tcrange_near_ceiling_streak[z] = 0;
-        } else if (cfg->abs_max_temp_c > 0.0f && in->zone_tcrange[z] && state->s1z_last_valid_known[z] &&
+            state->s1z_tcrange_elapsed_s[z] = 0.0f;
+            state->s1z_tcrange_adv[z] = 0u;
+        } else if (cfg->abs_max_temp_c > 0.0f && in->zone_tcrange[z] && !in->zone_open[z] &&
+                   state->s1z_last_valid_known[z] &&
                    state->s1z_last_valid_c[z] >= cfg->abs_max_temp_c - S1_TCRANGE_NEAR_CEILING_MARGIN_C) {
-            if (state->s1z_tcrange_near_ceiling_streak[z] < UINT8_MAX) {
-                state->s1z_tcrange_near_ceiling_streak[z]++;
+            state->s1z_tcrange_elapsed_s[z] += in->dt_s;
+            if (in->zone_sample_advanced[z] && state->s1z_tcrange_adv[z] < UINT8_MAX) {
+                state->s1z_tcrange_adv[z]++;
             }
-            if (state->s1z_tcrange_near_ceiling_streak[z] >= S1_OVER_CEILING_STREAK_TO_TRIP) {
+            if (state->s1z_tcrange_elapsed_s[z] >= S1_TCRANGE_PERSIST_S &&
+                state->s1z_tcrange_adv[z] >= S1_TCRANGE_MIN_ZONE_ADVANCES) {
                 trip(state, SAFETY_TRIP_OVERTEMP,
                      "zone %d TCRANGE after %.1fC (ceiling %.1fC): converter range exceeded near the ceiling", z,
                      (double)state->s1z_last_valid_c[z], (double)cfg->abs_max_temp_c);
                 return true;
             }
         } else {
-            state->s1z_tcrange_near_ceiling_streak[z] = 0;
+            state->s1z_tcrange_elapsed_s[z] = 0.0f;
+            state->s1z_tcrange_adv[z] = 0u;
         }
 
         if (!(cfg->max_rate_c_per_min > 0.0f)) {
@@ -1101,6 +1113,9 @@ bool safety_guards_tick(safety_guard_state_t *state, const safety_guard_cfg_t *c
         state->s5_nozone_s = 0.0f;
     }
 
+    if (!bad_read) {
+        state->s1_tcrange_near_ceiling_s = 0.0f; /* M2: a good reading ends the window */
+    }
     if (bad_read) {
         if (state->s5_bad_streak < UINT16_MAX) {
             state->s5_bad_streak++;
@@ -1115,16 +1130,14 @@ bool safety_guards_tick(safety_guard_state_t *state, const safety_guard_cfg_t *c
             (in->fault_bits & SAFETY_THERMO_FAULT_TCRANGE) != 0u &&
             (in->fault_bits & SAFETY_THERMO_FAULT_OPEN) == 0u &&
             state->s1_last_valid_c >= cfg->abs_max_temp_c - S1_TCRANGE_NEAR_CEILING_MARGIN_C) {
-            if (state->s1_tcrange_near_ceiling_streak < UINT8_MAX) {
-                state->s1_tcrange_near_ceiling_streak++;
-            }
-            if (state->s1_tcrange_near_ceiling_streak >= S1_OVER_CEILING_STREAK_TO_TRIP) {
+            state->s1_tcrange_near_ceiling_s += in->dt_s;
+            if (state->s1_tcrange_near_ceiling_s >= S1_TCRANGE_PERSIST_S) {
                 trip(state, SAFETY_TRIP_OVERTEMP, "TCRANGE after %.1fC (ceiling %.1fC): converter range exceeded near the ceiling",
                      (double)state->s1_last_valid_c, (double)cfg->abs_max_temp_c);
                 return true;
             }
         } else {
-            state->s1_tcrange_near_ceiling_streak = 0;
+            state->s1_tcrange_near_ceiling_s = 0.0f;
         }
 
         uint16_t count_th = effective_u16(cfg->bad_read_count_threshold, BAD_READ_COUNT_DEFAULT);
@@ -1237,7 +1250,7 @@ bool safety_guards_tick(safety_guard_state_t *state, const safety_guard_cfg_t *c
 
     state->s1_last_valid_c = in->tc_c;
     state->s1_last_valid_known = true;
-    state->s1_tcrange_near_ceiling_streak = 0;
+    state->s1_tcrange_near_ceiling_s = 0.0f;
     state->s5_bad_streak = 0;
     state->s5_bad_elapsed_s = 0.0f;
     state->s5_warn = false;

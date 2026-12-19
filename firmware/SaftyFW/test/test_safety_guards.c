@@ -2805,9 +2805,9 @@ static void test_sr33_tcrange_near_ceiling(void)
         in.tc_c = NAN;
         in.fault_bits = SAFETY_THERMO_FAULT_TCRANGE;
         int ticks = 0;
-        for (; ticks < 5 && !tripped; ticks++) { tripped = safety_guards_tick(&s, &cfg, &in); }
+        for (; ticks < 50 && !tripped; ticks++) { tripped = safety_guards_tick(&s, &cfg, &in); }
         if (near) {
-            TEST_CHECK(tripped && s.reason == SAFETY_TRIP_OVERTEMP && ticks == 3, "near ceiling: TCRANGE trips OVERTEMP in 3 reads");
+            TEST_CHECK(tripped && s.reason == SAFETY_TRIP_OVERTEMP && ticks >= 29 && ticks <= 31, "near ceiling: TCRANGE trips OVERTEMP after S1_TCRANGE_PERSIST_S (3 s), not 3 reads");
         } else {
             TEST_CHECK(!tripped, "far from ceiling: TCRANGE stays on the S5 grace path");
         }
@@ -2827,8 +2827,8 @@ static void test_sr33_tcrange_near_ceiling(void)
         in.tc_c = NAN;
         in.fault_bits = SAFETY_THERMO_FAULT_TCRANGE | SAFETY_THERMO_FAULT_OPEN;
         bool tripped = false;
-        for (int i = 0; i < 5 && !tripped; i++) { tripped = safety_guards_tick(&s, &cfg, &in); }
-        TEST_CHECK(!tripped && s.s1_tcrange_near_ceiling_streak == 0, "SR-33 open: OPEN|TCRANGE near ceiling does not trip S1");
+        for (int i = 0; i < 50 && !tripped; i++) { tripped = safety_guards_tick(&s, &cfg, &in); }
+        TEST_CHECK(!tripped && s.s1_tcrange_near_ceiling_s == 0.0f, "SR-33 open: OPEN|TCRANGE near ceiling does not trip S1");
         /* ...but the S5 blind path still trips it at blind_grace_s (60 s default). */
         in.dt_s = 61.0f;
         tripped = false;
@@ -3461,6 +3461,77 @@ static void at_zone(safety_guard_input_t *in, int z, float c)
     }
 }
 
+/* M2: TCRANGE without OPEN must persist S1_TCRANGE_PERSIST_S before S1 fires. */
+static void test_m2_tcrange_persistence(void)
+{
+    TEST_SECTION("M2 -- near-ceiling TCRANGE persists 3 s (> one 2.4 s open-test interval) before S1");
+    /* own TC: TCRANGE for 2.4 s then OPEN -> no S1; TCRANGE for 3.5 s -> S1; genuine over-ceiling unchanged */
+    for (int mode = 0; mode < 3; mode++) {
+        safety_guard_state_t s;
+        safety_guards_reset(&s);
+        safety_guard_cfg_t cfg = base_cfg();
+        cfg.abs_max_temp_c = 1300.0f;
+        safety_guard_input_t in = base_input();
+        in.dt_s = 0.5f;
+        in.tc_c = 1250.0f;
+        (void)safety_guards_tick(&s, &cfg, &in);
+        in.tc_valid = false;
+        in.tc_c = NAN;
+        in.fault_bits = SAFETY_THERMO_FAULT_TCRANGE;
+        bool tripped = false;
+        int n = (mode == 1) ? 7 : 5; /* 5 * 0.5 = 2.5 s (after one 2.4 s open-test interval); 7 -> 3.5 s */
+        if (mode == 0) { n = 4; }    /* 2.0 s */
+        for (int i = 0; i < n && !tripped; i++) { tripped = safety_guards_tick(&s, &cfg, &in); }
+        if (mode == 0) {
+            TEST_CHECK(!tripped, "M2: TCRANGE for 2 s does not trip S1");
+            in.fault_bits = SAFETY_THERMO_FAULT_OPEN; /* the open-circuit test finally reports OPEN */
+            tripped = safety_guards_tick(&s, &cfg, &in);
+            in.fault_bits = SAFETY_THERMO_FAULT_TCRANGE;
+            for (int i = 0; i < 4 && !tripped; i++) { tripped = safety_guards_tick(&s, &cfg, &in); }
+            TEST_CHECK(!tripped && s.s1_tcrange_near_ceiling_s <= 2.0f, "M2: OPEN in the window resets the TCRANGE streak, no S1");
+        } else if (mode == 1) {
+            TEST_CHECK(tripped && s.reason == SAFETY_TRIP_OVERTEMP, "M2: TCRANGE persisting 3 s trips S1");
+        } else {
+            safety_guards_reset(&s);
+            in = base_input();
+            in.tc_c = 1400.0f; /* genuine over-ceiling reading, no TCRANGE */
+            in.dt_s = 0.1f;
+            int t = 0;
+            for (; t < 10 && !tripped; t++) { tripped = safety_guards_tick(&s, &cfg, &in); }
+            TEST_CHECK(tripped && s.reason == SAFETY_TRIP_OVERTEMP && t == 3, "M2: a genuine over-ceiling reading still trips in 3 ticks");
+        }
+    }
+    /* zone: one sample cannot trip; two advances over 3 s do; OPEN resets */
+    for (int mode = 0; mode < 3; mode++) {
+        safety_guard_state_t s;
+        safety_guards_reset(&s);
+        safety_guard_cfg_t cfg = base_cfg();
+        safety_guard_input_t in = base_input();
+        in.context_valid = true;
+        in.tc_c = 100.0f;
+        at_zone(&in, 1, cfg.abs_max_temp_c - 20.0f);
+        in.dt_s = 0.5f;
+        (void)safety_guards_tick(&s, &cfg, &in);
+        in.zone_ok[1] = false;
+        in.zone_working_count = 0;
+        in.zone_tcrange[1] = true;
+        bool tripped = false;
+        for (int i = 0; i < 20 && !tripped; i++) {
+            in.zone_sample_advanced[1] = (mode == 0) ? (i == 0) : true; /* mode 0: a single sample only */
+            if (mode == 2 && i == 4) { in.zone_open[1] = true; } else { in.zone_open[1] = false; }
+            tripped = safety_guards_tick(&s, &cfg, &in);
+            if (mode == 2 && i == 4) { TEST_CHECK(!tripped, "M2: zone OPEN seen resets the window"); }
+        }
+        if (mode == 0) {
+            TEST_CHECK(!tripped, "M2: a single zone sample (one counter advance) does not trip S1 however long it persists");
+        } else if (mode == 1) {
+            TEST_CHECK(tripped && s.reason == SAFETY_TRIP_OVERTEMP, "M2: zone TCRANGE with fresh advances for 3 s trips S1");
+        } else {
+            TEST_CHECK(tripped && s.s1z_tcrange_elapsed_s[1] >= 3.0f - 0.01f, "M2: zone window restarts after OPEN and still trips once 3 s re-accumulate");
+        }
+    }
+}
+
 static void test_s13(void)
 {
     TEST_SECTION("S13 -- zone TC channel stalled (graduated, context)");
@@ -3924,8 +3995,9 @@ static void test_at_all_tc_guards(void)
         in.zone_ok[1] = false;
         in.zone_working_count = 0;
         in.zone_tcrange[1] = true;
+        in.zone_sample_advanced[1] = true;
         bool tripped = false;
-        for (int i = 0; i < 5 && !tripped; i++) {
+        for (int i = 0; i < 50 && !tripped; i++) {
             tripped = safety_guards_tick(&s, &cfg, &in);
         }
         TEST_CHECK(tripped && s.reason == SAFETY_TRIP_OVERTEMP, "AT: zone TCRANGE near the ceiling trips S1");
@@ -6424,6 +6496,7 @@ void run_test_safety_guards(void)
     test_s8();
     test_s2();
     test_m1_s2_heat_evidence();
+    test_m2_tcrange_persistence();
     test_s3_s4();
     test_sim_plant_disable();
     test_s14();

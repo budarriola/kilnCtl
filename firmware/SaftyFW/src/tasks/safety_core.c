@@ -1419,6 +1419,8 @@ static safety_guard_input_t safety_core_build_input(void)
         .zone_ok = {zone_red.working[0], zone_red.working[1], zone_red.working[2]},
         .zone_c = {zone_red.c[0], zone_red.c[1], zone_red.c[2]},
         .zone_tcrange = {zone_red.tcrange[0], zone_red.tcrange[1], zone_red.tcrange[2]},
+        .zone_open = {zone_red.open[0], zone_red.open[1], zone_red.open[2]},
+        .zone_sample_advanced = {zone_red.advanced[0], zone_red.advanced[1], zone_red.advanced[2]},
         .zone_stalled_any = zone_red.stalled_any,
         .zone_over_any = zone_red.over_any,
         .zone_over_c = zone_red.over_c,
