@@ -21,7 +21,7 @@
 #include "cfg_fs_mount.h"
 #include "crash_report.h"
 #include "ct_verify_store.h"
-#include "esp_timer.h"
+#include "hal_time.h" /* hal_time_now_us(): uptime for safety_link_never_up */
 #include "dashboard_http.h"
 #include "estop_verification.h"
 #include "nvs_report.h"
@@ -1029,7 +1029,7 @@ static esp_err_t api_readiness_get_handler(httpd_req_t *req)
     {
         bool link_up = false, ever_heard = false;
         dashboard_http_get_safety_link_heard(&link_up, &ever_heard);
-        const uint32_t uptime_s = (uint32_t)(esp_timer_get_time() / 1000000);
+        const uint32_t uptime_s = (uint32_t)(hal_time_now_us() / 1000000);
         readiness_status_t st = readiness_safety_link_never_up_status(link_up, ever_heard, uptime_s);
         char detail[READINESS_DETAIL_MAX];
         if (st == READY_NOT_DONE) {
