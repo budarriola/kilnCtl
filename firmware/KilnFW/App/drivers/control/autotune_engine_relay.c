@@ -338,6 +338,7 @@ bool autotune_engine_run_relay(uint8_t zone_index, float setpoint_c, float relay
     s_at.relay_on = true;
     s_at.state = AUTOTUNE_ENGINE_RELAY_APPROACH;
     xSemaphoreGive(s_at.lock);
+    az_erase_flush(); /* B-L2: a stored all-zones result goes with this start, not at the next tick */
 
     ESP_LOGW(AT_TAG,
              "autotune zone %u starting RELAY test: oscillating around %.1fC, duty %.2f/%.2f, band +/-%.1fC, "

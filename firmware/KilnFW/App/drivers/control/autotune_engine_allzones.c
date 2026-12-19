@@ -511,8 +511,41 @@ static uint32_t az_persist_now_s(void)
     return t > (time_t)1577836800 ? (uint32_t)t : 0u; /* an unsynced clock reads as near 1970: unknown */
 }
 
+/* FNV-1a over the words that make a tuned zone "the same plant and controller" as at DONE: tc type, cal offset, the three gains, the model. */
+static AZ_NOINLINE void az_fnv(uint32_t *h, const void *p, size_t n)
+{
+    const uint8_t *b = (const uint8_t *)p;
+    for (size_t i = 0; i < n; i++) *h = (*h ^ b[i]) * 16777619u;
+}
+
+uint32_t autotune_az_zone_hash(uint8_t z)
+{
+    uint32_t h = 2166136261u;
+    uint8_t tc = 0xFFu;
+    float f[7] = {0};
+    if (!zones_config_get_tc_type(z, &tc)) tc = 0xFFu;
+    if (!zones_config_get_cal_offset(z, &f[0])) f[0] = 0.0f;
+    if (!zones_config_get_pid(z, &f[1], &f[2], &f[3])) f[1] = f[2] = f[3] = 0.0f;
+    if (!zones_config_get_model(z, &f[4], &f[5], &f[6])) f[4] = f[5] = f[6] = 0.0f;
+    az_fnv(&h, &tc, sizeof(tc));
+    az_fnv(&h, f, sizeof(f));
+    return h;
+}
+
+/* True when the active kiln_cfg is the one the result was taken on and every tuned zone still hashes as it did at DONE. */
+bool az_cfg_matches(uint8_t tuned_mask, int32_t cfg_id, const uint32_t zhash[3])
+{
+    if (cfg_id != kiln_cfg_store_get_active_id()) return false;
+    for (uint8_t z = 0; z < 3u; z++) {
+        if ((tuned_mask & (1u << z)) && autotune_az_zone_hash(z) != zhash[z]) return false;
+    }
+    return true;
+}
+
 /* Called once from az_finish after a DONE exit, outside every lock. The record is built under s_at.lock into a PSRAM block and written after the
- * lock is given; the engine state stays DONE meanwhile. */
+ * lock is given; the engine state stays DONE meanwhile. Nothing is stored for a result Accept would refuse (a blocking run flag) or that has no
+ * zone to write (B-L4); any older record is erased then. The write carries the store's erase generation: an erase / kiln reset that comes
+ * after this record was built drops the write inside the flash worker (B-L1, B-L5); a state change before the write is re-checked after it. */
 AZ_NOINLINE void az_persist_save_done(void)
 {
     az_persist_rec_t *r = (az_persist_rec_t *)persist_scratch_alloc(sizeof(*r));
@@ -521,53 +554,88 @@ AZ_NOINLINE void az_persist_save_done(void)
         return;
     }
     memset(r, 0, sizeof(*r));
-    bool ok = false;
+    bool ok = false, refused = false;
+    const uint32_t gen = autotune_az_persist_gen();
     xSemaphoreTake(s_at.lock, portMAX_DELAY);
     if (s_at.state == AUTOTUNE_ENGINE_DONE && s_at.scope == AUTOTUNE_SCOPE_ALL && s_at.az_tuned_mask != 0u) {
-        ok = true;
-        s_at.az_restored = false;
-        s_at.az_saved_at_s = az_persist_now_s();
-        r->saved_at_s = s_at.az_saved_at_s;
-        r->tuned_mask = s_at.az_tuned_mask;
-        memcpy(r->sig, s_at.az_sig, sizeof(r->sig));
-        r->flags = s_at.az_flags;
-        r->dwell_s = s_at.az_dwell_s;
-        r->cp_s = s_at.az_cp_s;
-        r->t_test_c = s_at.az_t_test_c;
-        r->t_amb_c = s_at.az_t_amb_c;
-        r->t_cp_c = s_at.az_t_cp_c;
-        memcpy(r->k_i, s_at.az_k_i, sizeof(r->k_i));
-        memcpy(r->w_i, s_at.az_w_i, sizeof(r->w_i));
-        memcpy(r->kprime_dwell, s_at.az_kprime_dwell, sizeof(r->kprime_dwell));
-        memcpy(r->l_meas_s, s_at.az_l_meas_s, sizeof(r->l_meas_s));
-        memcpy(r->u_cp, s_at.az_u_cp, sizeof(r->u_cp));
-        memcpy(r->res, s_at.az_res, sizeof(r->res));
+        bool any = false;
+        for (uint8_t z = 0; z < 3u; z++) {
+            if ((s_at.az_tuned_mask & (1u << z)) && (s_at.az_res[z].kind == AUTOTUNE_AZ_RES_FULL || s_at.az_res[z].kind == AUTOTUNE_AZ_RES_QUICK)) any = true;
+        }
+        if ((s_at.az_flags & AUTOTUNE_AZ_ACCEPT_BLOCK_FLAGS) != 0u || !any) {
+            refused = true;
+        } else {
+            ok = true;
+            s_at.az_restored = false;
+            s_at.az_saved_at_s = az_persist_now_s();
+            r->saved_at_s = s_at.az_saved_at_s;
+            r->tuned_mask = s_at.az_tuned_mask;
+            r->cfg_id = s_at.az_cfg_id;
+            memcpy(r->zhash, s_at.az_hash, sizeof(r->zhash));
+            memcpy(r->sig, s_at.az_sig, sizeof(r->sig));
+            r->flags = s_at.az_flags;
+            r->dwell_s = s_at.az_dwell_s;
+            r->cp_s = s_at.az_cp_s;
+            r->t_test_c = s_at.az_t_test_c;
+            r->t_amb_c = s_at.az_t_amb_c;
+            r->t_cp_c = s_at.az_t_cp_c;
+            memcpy(r->k_i, s_at.az_k_i, sizeof(r->k_i));
+            memcpy(r->w_i, s_at.az_w_i, sizeof(r->w_i));
+            memcpy(r->kprime_dwell, s_at.az_kprime_dwell, sizeof(r->kprime_dwell));
+            memcpy(r->l_meas_s, s_at.az_l_meas_s, sizeof(r->l_meas_s));
+            memcpy(r->u_cp, s_at.az_u_cp, sizeof(r->u_cp));
+            memcpy(r->res, s_at.az_res, sizeof(r->res));
+        }
     }
     xSemaphoreGive(s_at.lock);
+    if (refused) az_persist_erase();
     if (ok) {
         az_persist_seal(r);
-        if (!autotune_az_persist_write(r)) ESP_LOGW(AT_TAG, "all-zones result not persisted: the write failed (RAM only until restart)");
+        if (!autotune_az_persist_write(r, gen)) ESP_LOGW(AT_TAG, "all-zones result not persisted: the write failed (RAM only until restart)");
+        xSemaphoreTake(s_at.lock, portMAX_DELAY);
+        const bool still = s_at.state == AUTOTUNE_ENGINE_DONE && s_at.scope == AUTOTUNE_SCOPE_ALL;
+        xSemaphoreGive(s_at.lock);
+        if (!still) az_persist_erase(); /* B-L1: dismissed / replaced while the write ran: the file must not outlive the RAM result */
     }
     free(r);
 }
 
-/* Boot: reload a persisted DONE result into the idle engine, only when it is intact and still describes this kiln (every tuned zone's signature and
- * the tunable set equal the live ones); a mismatching record is erased (it can never become acceptable), a corrupt one is ignored. Accept re-checks all of it. */
-AZ_NOINLINE void az_persist_restore(void)
+/* Boot restore, ONE attempt, run from the engine task's tick (never from autotune_engine_start: the zones config is not loaded then, and
+ * kiln_cfg_store_init re-imports the active package later). It waits for ALL of: autotune_engine_boot_config_ready() (kiln_cfg_store_init has
+ * returned), a valid zones config with a thermocouple count, and no kiln-config swap pending. Nothing is erased before then. The record is
+ * restored only when it is intact (size, magic, version, layout fingerprint, CRC) and still describes this kiln (active kiln_cfg id, tuned set,
+ * every tuned zone's signature and hash); a record that fails any of those can never become acceptable and is erased. Accept re-checks all of it. */
+AZ_NOINLINE void az_persist_restore_tick(void)
 {
+    if (s_at.lock == NULL) return;
+    xSemaphoreTake(s_at.lock, portMAX_DELAY);
+    const bool pending = s_at.az_boot_ready && !s_at.az_restore_done;
+    xSemaphoreGive(s_at.lock);
+    if (!pending) return;
+    if (!zones_config_is_valid() || zones_config_get_thermo_count() == 0u || kiln_cfg_swap_is_pending()) return; /* not settled yet: keep the record, try next tick */
+    xSemaphoreTake(s_at.lock, portMAX_DELAY);
+    s_at.az_restore_done = true;
+    xSemaphoreGive(s_at.lock);
     az_persist_rec_t *r = (az_persist_rec_t *)persist_scratch_alloc(sizeof(*r));
     if (r == NULL) return;
     bool erase = false;
-    if (autotune_az_persist_read(r) && az_persist_valid(r, sizeof(*r))) {
+    const azp_read_t rd = autotune_az_persist_read(r);
+    if (rd == AZP_READ_BAD) {
+        erase = true;
+        ESP_LOGW(AT_TAG, "persisted all-zones result dropped: unreadable or another size");
+    } else if (rd == AZP_READ_OK && !az_persist_valid(r, sizeof(*r))) {
+        erase = true;
+        ESP_LOGW(AT_TAG, "persisted all-zones result dropped: another version or layout, or damaged");
+    } else if (rd == AZP_READ_OK) {
         autotune_az_set_t live;
         autotune_az_tuned_set(&live);
-        bool match = live.tuned_mask == r->tuned_mask;
+        bool match = live.tuned_mask == r->tuned_mask && az_cfg_matches(r->tuned_mask, r->cfg_id, r->zhash);
         for (uint8_t z = 0; z < 3u && match; z++) {
             if ((r->tuned_mask & (1u << z)) && autotune_az_zone_sig(z) != r->sig[z]) match = false;
         }
         if (!match) {
             erase = true;
-            ESP_LOGW(AT_TAG, "persisted all-zones result dropped: the zones changed since the run");
+            ESP_LOGW(AT_TAG, "persisted all-zones result dropped: the kiln config or the zones changed since the run");
         } else {
             uint8_t first = 0;
             while (!(r->tuned_mask & (1u << first))) first++;
@@ -577,6 +645,8 @@ AZ_NOINLINE void az_persist_restore(void)
                 s_at.scope = AUTOTUNE_SCOPE_ALL;
                 s_at.az_phase = AUTOTUNE_AZ_NONE;
                 s_at.az_tuned_mask = r->tuned_mask;
+                s_at.az_cfg_id = r->cfg_id;
+                memcpy(s_at.az_hash, r->zhash, sizeof(s_at.az_hash));
                 memcpy(s_at.az_sig, r->sig, sizeof(s_at.az_sig));
                 s_at.az_flags = r->flags;
                 s_at.az_dwell_s = r->dwell_s;
@@ -609,18 +679,35 @@ AZ_NOINLINE void az_persist_erase(void)
     if (!autotune_az_persist_erase()) ESP_LOGW(AT_TAG, "persisted all-zones result could not be erased");
 }
 
+/* B-L2: a single-zone start replaced the stored result under s_at.lock; the start path erases the file right after giving the lock (the tick
+ * is the backstop). */
+AZ_NOINLINE void az_erase_flush(void)
+{
+    bool do_it = false;
+    if (s_at.lock == NULL) return;
+    xSemaphoreTake(s_at.lock, portMAX_DELAY);
+    do_it = s_at.az_erase_pending;
+    s_at.az_erase_pending = false;
+    xSemaphoreGive(s_at.lock);
+    if (do_it) az_persist_erase();
+}
+
+/* Operator dismiss, and a kiln-config swap / backup import (the old result describes another kiln): the RAM result goes IDLE and the file is
+ * erased (also when the boot restore has not run yet: it must not bring the record back). Returns whether a RAM result was dismissed. */
 bool autotune_engine_az_dismiss(void)
 {
     if (s_at.lock == NULL) return false;
-    bool did = false;
+    bool did = false, erase = false;
     xSemaphoreTake(s_at.lock, portMAX_DELAY);
     if ((s_at.state == AUTOTUNE_ENGINE_DONE || s_at.state == AUTOTUNE_ENGINE_ABORTED) && s_at.scope == AUTOTUNE_SCOPE_ALL && !s_at.external_write_reserved) {
         s_at.state = AUTOTUNE_ENGINE_IDLE;
         s_at.az_restored = false;
         did = true;
     }
+    erase = did || s_at.state == AUTOTUNE_ENGINE_IDLE;
+    if (erase) s_at.az_restore_done = true;
     xSemaphoreGive(s_at.lock);
-    if (did) az_persist_erase();
+    if (erase) az_persist_erase();
     return did;
 }
 
@@ -666,7 +753,15 @@ AZ_NOINLINE void az_finish(az_ws_t *w, bool ok_result, const char *reason)
     az_result_build(w, w->finish_ok); /* E3p: the per-zone result (refusals included), before the workspace is freed */
     profile_executor_at_board_lock_set(false);
     az_trace_flush(w); /* the partial last sample, before the workspace goes */
+    uint32_t zhash[3] = {0u, 0u, 0u};
+    int32_t cfg_id = -1;
+    if (w->finish_ok) { /* DONE: the kiln config and each tuned zone's tc type / offset / gains / model, read before the lock (the zones lock is not nested in it) */
+        cfg_id = kiln_cfg_store_get_active_id();
+        for (uint8_t k = 0; k < w->nz; k++) zhash[w->zi[k]] = autotune_az_zone_hash(w->zi[k]);
+    }
     xSemaphoreTake(s_at.lock, portMAX_DELAY);
+    s_at.az_cfg_id = cfg_id;
+    memcpy(s_at.az_hash, zhash, sizeof(s_at.az_hash));
     s_at.az_flags = w->flags;
     if (w->cp_done) {
         for (uint8_t k = 0; k < w->nz; k++) s_at.az_u_cp[w->zi[k]] = (float)w->u_cp[k];

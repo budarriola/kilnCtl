@@ -81,6 +81,8 @@
  * host-test stub surface. */
 #include "autotune_az_persist.h"
 #include "heat_enable.h"
+#include "kiln_cfg_store.h"
+#include "kiln_cfg_swap.h"
 #include "heater_output.h"
 #include "kiln_io_owner.h"
 #include "ota_state.h" /* ota_http_heat_blocked_by_update() -- heat_interlock.h's own doc comment */
@@ -796,6 +798,10 @@ typedef struct {
     uint32_t az_flags;
     bool     az_restored;     /* the DONE result was restored from flash after a restart (autotune_az_persist.h) */
     uint32_t az_saved_at_s;   /* wall-clock seconds the result was persisted (0 = unknown); set by the DONE save and the restore */
+    int32_t  az_cfg_id;       /* the active kiln_cfg id at DONE: a result never restores or accepts onto another kiln */
+    uint32_t az_hash[3];      /* per tuned zone, at DONE: autotune_az_zone_hash (tc type, cal offset, gains, model) */
+    bool     az_boot_ready;   /* autotune_engine_boot_config_ready(): kiln_cfg_store_init finished (the zones config is final for this boot) */
+    bool     az_restore_done; /* the one boot restore attempt has run (or was cancelled by a dismiss / new start) */
     bool     az_erase_pending; /* a single-zone start replaced the stored result under s_at.lock; the engine tick erases the file outside the lock */
     float    az_t_amb_c, az_t_cp_c; /* E5: the run's ambient and checkpoint temperature (the loss model's range), NaN = none */
     float    az_t_test_c;     /* E3l: the T_test the climb ended on, and the dwell result (NaN = none); copied out by the exit funnel */
@@ -1017,7 +1023,10 @@ bool state_is_running(autotune_engine_state_t s);
 /* Persisted all-zones DONE result (autotune_engine_allzones.c): save once at DONE, restore at boot, erase on accept / dismiss / new start. All run on
  * the caller's task with NO lock held (the flash write hops onto bx_flash_worker). */
 void az_persist_save_done(void);
-void az_persist_restore(void);
+void az_persist_restore_tick(void);
+uint32_t autotune_az_zone_hash(uint8_t z);
+bool az_cfg_matches(uint8_t tuned_mask, int32_t cfg_id, const uint32_t zhash[3]);
+void az_erase_flush(void);
 void az_persist_erase(void);
 uint32_t at_ticks_to_s(TickType_t t);
 uint32_t at_ticks_to_ms(TickType_t t);

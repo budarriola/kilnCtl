@@ -11,6 +11,8 @@
 #include "test_common.h"
 
 #include "aux_outputs_cfg.h"
+#include "cfg_fs.h"
+#include "autotune_az_persist.h"
 #include "kiln_scope_cfg_files.h"
 #include "kiln_io.h"
 #include "zones_config_json.h"
@@ -124,6 +126,12 @@ static void test_kiln_scope_lists_aux_file(void)
         }
     }
     TEST_CHECK(found, "kKilnScopeFiles includes AUX_OUTPUTS_FILE_PATH");
+}
+
+/* kiln_scope_cfg_files.c deletes the persisted all-zones autotune result through autotune_az_persist.c (flash hop, not linked here) */
+esp_err_t autotune_az_persist_erase_for_reset(void)
+{
+    return cfg_fs_delete(AZ_PERSIST_FILE_PATH);
 }
 
 void run_test_aux_outputs_zones_side(void)

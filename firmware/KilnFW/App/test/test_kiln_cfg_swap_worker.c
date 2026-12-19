@@ -99,6 +99,13 @@ bool kiln_cfg_swap_apply(int32_t target_id, bool ack_no_safety_processor, char *
 static int s_recover_calls = 0;
 static safety_cfg_writer_t s_owner_seen_during_recover = SAFETY_CFG_WRITER_NONE;
 
+int g_az_dismiss_calls = 0; /* a successful swap dismisses the stored all-zones autotune result */
+bool autotune_engine_az_dismiss(void)
+{
+    g_az_dismiss_calls++;
+    return false;
+}
+
 void kiln_cfg_swap_boot_recover(void)
 {
     s_recover_calls++;
@@ -166,6 +173,7 @@ static void test_accepted_submit_holds_guard_through_apply_and_releases(void)
 {
     TEST_SECTION("accepted submit claims SWAP up front; the worker releases it on success");
     reset_all();
+    g_az_dismiss_calls = 0;
     char reason[KILN_CFG_SWAP_REASON_MAX];
     TEST_CHECK(kiln_cfg_swap_worker_submit(5, false, reason, sizeof(reason)), "idle guard: submit accepted");
     TEST_CHECK(safety_cfg_writer_owner() == SAFETY_CFG_WRITER_SWAP,
@@ -181,6 +189,7 @@ static void test_accepted_submit_holds_guard_through_apply_and_releases(void)
     TEST_CHECK(s_apply_calls == 1, "apply ran once");
     TEST_CHECK(s_owner_seen_during_apply == SAFETY_CFG_WRITER_SWAP, "the guard was held across kiln_cfg_swap_apply()");
     TEST_CHECK(state_now() == KILN_CFG_SWAP_JOB_DONE_OK, "success published");
+    TEST_CHECK(g_az_dismiss_calls == 1, "B-M2: a successful swap dismisses the stored all-zones autotune result");
     TEST_CHECK(safety_cfg_writer_owner() == SAFETY_CFG_WRITER_NONE, "guard released after success");
     TEST_CHECK(safety_cfg_writer_try_claim(SAFETY_CFG_WRITER_SWEEP), "another writer is admitted afterwards");
     (void)safety_cfg_writer_release(SAFETY_CFG_WRITER_SWEEP);
@@ -191,6 +200,7 @@ static void test_failed_and_diverged_apply_release_guard(void)
     TEST_SECTION("failed and diverged applies release the guard too");
     for (int diverged = 0; diverged <= 1; diverged++) {
         reset_all();
+        g_az_dismiss_calls = 0;
         s_apply_result = false;
         s_apply_diverged = diverged != 0;
         char reason[KILN_CFG_SWAP_REASON_MAX];
@@ -199,6 +209,7 @@ static void test_failed_and_diverged_apply_release_guard(void)
         TEST_CHECK(xQueueReceive(s_queue, &job, 0) == pdTRUE, "queued");
         run_swap_job(&job);
         TEST_CHECK(state_now() == KILN_CFG_SWAP_JOB_DONE_FAILED, "failure published");
+        TEST_CHECK(g_az_dismiss_calls == 0, "B-M2: a failed swap leaves the stored all-zones result alone");
         TEST_CHECK(safety_cfg_writer_owner() == SAFETY_CFG_WRITER_NONE, "guard released after a failed apply");
     }
 }

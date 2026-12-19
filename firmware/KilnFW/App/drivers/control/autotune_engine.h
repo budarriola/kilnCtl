@@ -764,6 +764,8 @@ bool autotune_engine_get_az_result(uint8_t zone, az_result_t *out);
 typedef struct {
     uint8_t  tuned_mask;
     uint32_t sig[3];                             /* E6b: the run's per-zone signatures (autotune_az_zone_sig at the claim) */
+    int32_t  cfg_id;                             /* the active kiln_cfg id at DONE */
+    uint32_t zhash[3];                           /* per tuned zone, at DONE: tc type, cal offset, gains, model (autotune_az_zone_hash) */
     float    t_test_c, t_amb_c, t_cp_c;
     az_result_t res[3];
 } az_accept_plan_t;
@@ -790,6 +792,8 @@ typedef struct {
 bool autotune_engine_accept_allzones(autotune_az_accept_result_t *out);
 /* Dismiss an all-zones result (DONE or ABORTED, scope ALL): the engine goes IDLE and the persisted copy is erased. False when there is none. */
 bool autotune_engine_az_dismiss(void);
+/* main_network_http.c, after kiln_cfg_store_init(): the persisted all-zones result may now be restored (once the zones config is valid). */
+void autotune_engine_boot_config_ready(void);
 
 /* E3k: true while an all-zones run owns the board (state ALLZONES). The executor's board-wide profile-start refusal is
  * keyed on it. Takes s_at.lock briefly (executor callers hold s_exec.lock: the allowed order). */

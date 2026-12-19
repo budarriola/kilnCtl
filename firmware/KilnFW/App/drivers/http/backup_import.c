@@ -32,6 +32,7 @@
 
 #include "esp_attr.h" /* EXT_RAM_BSS_ATTR -- s_restore_warn_link_closed */
 #include "cfg_fs_refusal_http.h"
+#include "autotune_engine.h" /* autotune_engine_az_dismiss() */
 #include "backup_http.h"
 #include "backup_http_internal.h"
 #include "backup_json.h"
@@ -5338,6 +5339,8 @@ static void backup_import_job_inner(httpd_req_t *async_req, void *arg)
     bool ok = backup_import_apply(body, mode, dry_run, ack_delete_count, ack_no_safety, plan, &partial_write, err_msg,
                                   sizeof(err_msg));
     free(body);
+    /* A committed restore replaced the kiln (and possibly its zones) the stored all-zones autotune result was taken on: dismiss it, file included. */
+    if (!dry_run && (ok || partial_write)) (void)autotune_engine_az_dismiss();
 
     if (!ok) {
         httpd_resp_set_status(async_req, partial_write ? "500 Internal Server Error" : "400 Bad Request");

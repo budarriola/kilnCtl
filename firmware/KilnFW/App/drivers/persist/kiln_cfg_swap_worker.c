@@ -1,4 +1,5 @@
 #include "kiln_cfg_swap_worker.h"
+#include "autotune_engine.h" /* autotune_engine_az_dismiss() */
 
 #include <stdio.h>
 #include <string.h>
@@ -83,6 +84,7 @@ static void run_swap_job(const swap_job_t *job)
     bool ok = kiln_cfg_swap_apply(job->target_id, job->ack_no_safety_processor, reason, sizeof(reason), &diverged);
     if (ok) {
         ESP_LOGI(TAG, "kiln config swap succeeded: target_id=%ld", (long)job->target_id);
+        (void)autotune_engine_az_dismiss(); /* the all-zones autotune result belongs to the kiln that was active before the swap */
         publish(KILN_CFG_SWAP_JOB_DONE_OK, job->target_id, false, NULL);
     } else {
         /* ESP_LOGE, not ESP_LOGW, for the diverged case specifically:

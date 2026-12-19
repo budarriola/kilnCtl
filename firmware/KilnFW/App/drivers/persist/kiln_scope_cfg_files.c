@@ -68,6 +68,8 @@ esp_err_t kiln_scope_cfg_files_delete(int *out_deleted)
         /* The witness file goes under its own save lock so a flush in progress cannot recreate it after the erase. */
         esp_err_t err = strcmp(paths[i], WITNESS_OFFSETS_FILE_PATH) == 0 ? witness_offsets_erase_for_reset()
                         : strcmp(paths[i], TC_SUSPECT_FILE_PATH) == 0    ? tc_suspect_erase_for_reset()
+                        /* the all-zones result goes under its generation bump: a save queued before the reset cannot recreate it */
+                        : strcmp(paths[i], AZ_PERSIST_FILE_PATH) == 0 ? autotune_az_persist_erase_for_reset()
                                                                          : cfg_fs_delete(paths[i]);
         if (err == ESP_OK) {
             deleted++;

@@ -1055,6 +1055,7 @@ static void task_entry(void *arg)
 static bool autotune_engine_tick_under_lock(bool other_zone_active_hint, bool peek_active,
                                             const ThermoChannelSnapshot *pre_lock_snap)
 {
+    az_persist_restore_tick(); /* the one boot restore of a persisted all-zones result, once the zones config is final (no lock held) */
     xSemaphoreTake(s_at.lock, portMAX_DELAY);
     bool not_running = !state_is_running(s_at.state);
     if (!not_running && peek_active) {
@@ -1095,8 +1096,6 @@ esp_err_t autotune_engine_start(kiln_io_t *io_or_null, MAX31856BusClass *thermo_
      * autotune_engine_run()/profile_executor_run()), so there's no
      * starvation concern between them; both still sit below the link-loss
      * watchdog (6). */
-    az_persist_restore(); /* the DONE result of an earlier all-zones run, when intact and still matching the zones */
-
     /* 2026-08-22: PSRAM stack -- audited against uart_bridge_ext.c's
      * cache-disable hazard (see that file's boot-time comment). At the time
      * of this audit task_entry() never touched flash/NVS itself
@@ -1911,6 +1910,7 @@ bool autotune_engine_run_unfloored(uint8_t zone_index, float step_duty, autotune
      * seconds. Which is exactly why the epoch above is sampled while the lock
      * is still held: an abort landing in that window must make this refuse,
      * not re-claim heat for a run that has already stopped (heat_enable.h). */
+    az_erase_flush(); /* B-L2: the stored all-zones result goes now, not at the next tick */
     (void)heat_enable_acquire_since(HEAT_ENABLE_CLAIMANT_AUTOTUNE, he_epoch);
 
     ESP_LOGI(AT_TAG, "autotune zone %u starting: settling %us at duty 0 before stepping to %.2f", zone_index,
@@ -2042,12 +2042,23 @@ bool autotune_engine_run_to_target(uint8_t zone_index, float target_c, autotune_
      * (see autotune_begin_run_locked()'s comment) -- this can now block for
      * seconds. Epoch sampled under the lock for the same reason as the plain
      * duty path above -- see its comment and heat_enable.h. */
+    az_erase_flush(); /* B-L2: the stored all-zones result goes now, not at the next tick */
     (void)heat_enable_acquire_since(HEAT_ENABLE_CLAIMANT_AUTOTUNE, he_epoch);
 
     ESP_LOGI(AT_TAG, "autotune zone %u starting target-temperature run: settling %us before probing at duty "
                   "%.2f, target %.1fC",
              zone_index, AUTOTUNE_ENGINE_SETTLE_S, (double)s_at.step_duty, (double)target_c);
     return true;
+}
+
+/* main_network_http.c, right after kiln_cfg_store_init() (success or failure): the zones config is final for this boot, so the persisted
+ * all-zones result may be compared against it (az_persist_restore_tick). Before this call nothing is restored and nothing is erased. */
+void autotune_engine_boot_config_ready(void)
+{
+    if (s_at.lock == NULL) return;
+    xSemaphoreTake(s_at.lock, portMAX_DELAY);
+    s_at.az_boot_ready = true;
+    xSemaphoreGive(s_at.lock);
 }
 
 void autotune_engine_get_status(autotune_engine_status_t *out)

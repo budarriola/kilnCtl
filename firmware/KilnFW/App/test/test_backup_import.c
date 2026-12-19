@@ -91,6 +91,8 @@ static bool s_test_autotune_running_for_mode_gate = false;
 // the flag is actually SET there (store-then-read pairing), not merely clear
 // before and after.
 bool backup_import_restore_in_flight(void);
+/* backup_import.c dismisses the stored all-zones autotune result after a committed restore (engine not linked here) */
+bool autotune_engine_az_dismiss(void) { return false; }
 static bool s_test_restore_flag_seen_set_at_heat_read = false;
 // relay_authority.h's factory reset in flight mark (HTTP audit L37 follow-up, MED-2): the guarded
 // persistence setters linked into this executable (aux_outputs_cfg_set(), ramp_assist_cfg, display_power,

@@ -33,6 +33,8 @@ static bool az_acc_snapshot(az_accept_plan_t *p, uint8_t *held, uint32_t *flags)
         *flags = s_at.az_flags;
         p->tuned_mask = s_at.az_tuned_mask;
         memcpy(p->sig, s_at.az_sig, sizeof(p->sig));
+        p->cfg_id = s_at.az_cfg_id;
+        memcpy(p->zhash, s_at.az_hash, sizeof(p->zhash));
         p->t_test_c = s_at.az_t_test_c;
         p->t_amb_c = s_at.az_t_amb_c;
         p->t_cp_c = s_at.az_t_cp_c;
@@ -47,6 +49,7 @@ static bool az_acc_zones_changed(const az_accept_plan_t *p)
     for (uint8_t z = 0; z < 3u; z++) {
         if ((p->tuned_mask & (1u << z)) && autotune_az_zone_sig(z) != p->sig[z]) return true;
     }
+    if (!az_cfg_matches(p->tuned_mask, p->cfg_id, p->zhash)) return true; /* another kiln config is active, or a tuned zone's tc type / offset / gains / model changed */
     autotune_az_set_t live; /* an excluded zone that became tunable, or a zone added, changes the set the run covered */
     autotune_az_tuned_set(&live);
     return live.tuned_mask != p->tuned_mask;

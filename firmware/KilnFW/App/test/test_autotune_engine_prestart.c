@@ -8183,6 +8183,7 @@ static void test_e3p_refusals_and_bounds(void);
 static void test_e3p_result(void);
 static void test_e5_accept_wrapper(void);
 static void test_az_persist_engine(void);
+static void test_az_persist_review_fixes(void);
 static void test_e6b_trace(void);
 static void test_e6b_claim_and_signature(void);
 static void test_e3l_dwell_units(void);
@@ -8373,6 +8374,7 @@ void run_test_autotune_engine_prestart(void)
     test_e3p_result();
     test_e5_accept_wrapper();
     test_az_persist_engine();
+    test_az_persist_review_fixes();
     test_e6b_claim_and_signature();
     test_e6b_trace();
     test_az_probe_fields_are_per_zone();
@@ -11793,6 +11795,12 @@ static void test_e3p_result(void)
 }
 
 // E5: the engine side of the all-zones Accept: the mode gate, the DONE + scope ALL requirement, the snapshot handed to the commit, and the state after.
+/* B-M2: what az_finish records at DONE: the active kiln config id and each tuned zone's hash. */
+static void e5_set_cfg_fingerprint(void)
+{
+    s_at.az_cfg_id = s_stub_cfg_id;
+    for (uint8_t z = 0; z < 3u; z++) s_at.az_hash[z] = (s_at.az_tuned_mask & (1u << z)) ? autotune_az_zone_hash(z) : 0u;
+}
 static void e5_make_done(void)
 {
     k_start();
@@ -11803,6 +11811,7 @@ static void e5_make_done(void)
     s_stub_ctrl_mode_z[1] = ZONE_CONTROL_MODE_BANGBANG; /* E6b: zone 1 is an EXCLUDED zone, so the live tuned set is the run's 0x05 */
     s_at.az_tuned_mask = 0x05u;
     for (uint8_t z = 0; z < 3u; z++) s_at.az_sig[z] = (s_at.az_tuned_mask & (1u << z)) ? autotune_az_zone_sig(z) : 0u; /* E6b: the run's wiring signatures */
+    e5_set_cfg_fingerprint();
     s_at.az_t_test_c = 1000.0f; s_at.az_t_amb_c = 20.0f; s_at.az_t_cp_c = 600.0f;
     s_at.az_res[0].kind = AUTOTUNE_AZ_RES_FULL; s_at.az_res[0].kp = 0.02f;
     s_at.az_res[2].kind = AUTOTUNE_AZ_RES_QUICK; s_at.az_res[2].kp = 0.03f;
@@ -11887,6 +11896,7 @@ static void test_e6b_claim_and_signature(void)
     s_at.az_tuned_mask = 0x05u;
     s_stub_ctrl_mode_z[1] = ZONE_CONTROL_MODE_BANGBANG; /* zone 1 excluded: the live tuned set is the run's */
     for (uint8_t z = 0; z < 3u; z++) s_at.az_sig[z] = (s_at.az_tuned_mask & (1u << z)) ? autotune_az_zone_sig(z) : 0u;
+    e5_set_cfg_fingerprint();
     s_at.az_flags = AUTOTUNE_AZ_FLAG_DWELL_DONE;
     s_at.az_t_test_c = 1000.0f; s_at.az_t_amb_c = 20.0f; s_at.az_t_cp_c = 600.0f;
     s_at.az_k_i[0] = 11.0f; s_at.az_k_i[2] = 33.0f; s_at.az_dwell_s = 900u;
@@ -11997,6 +12007,11 @@ static void test_e6b_claim_and_signature(void)
 
 /* The persisted DONE result: written once at DONE, restored after a restart with the same Accept rules, refused when stale, ignored when corrupt,
  * erased on Accept / dismiss / new start. The store is the in-memory fake of autotune_engine_host_stubs.h. */
+static void azp_restore(void)
+{
+    s_at.az_boot_ready = true; /* autotune_engine_boot_config_ready() */
+    az_persist_restore_tick();
+}
 static void azp_reboot(void)
 {
     /* a restart: RAM gone (the lock is a fresh mutex), flash (the fake file) and the zones config (the stubs) stay */
@@ -12018,25 +12033,27 @@ static void test_az_persist_engine(void)
     s_azp_have = false; s_azp_writes = s_azp_erases = 0; s_azp_fail_write = false;
     l_climb_run(err, sizeof(err));
     TEST_CHECK(s_azp_writes == 0 && s_azp_have == false, "AZP: nothing is written while the run is going");
+    s_azp_erases = 0; /* (the claim's own erase is counted before) */
     az_reach_stop(s_at.az_ws, 700.0f, 1u, "zone %u unit");
-    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_DONE && s_azp_writes == 1 && s_azp_have, "AZP: the DONE exit writes the record once");
-    TEST_CHECK(az_persist_valid(&s_azp_file, sizeof(s_azp_file)) && s_azp_file.tuned_mask == s_at.az_tuned_mask && (s_azp_file.flags & AUTOTUNE_AZ_FLAG_REACH_STOP) != 0u &&
-                   memcmp(s_azp_file.sig, s_at.az_sig, sizeof(s_at.az_sig)) == 0 && s_at.az_restored == false,
-               "AZP: the record is intact and carries the tuned set, the signatures and the flags");
+    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_DONE && s_azp_writes == 0 && !s_azp_have && s_azp_erases == 1,
+               "AZP/B-L4: the DONE exit runs the save once; a result with a blocking flag (reach stop) is not stored and any old record is erased");
     for (int i = 0; i < 5; i++) { g_test_stub_tick += 1000u; (void)autotune_az_task_tick(); }
-    TEST_CHECK(s_azp_writes == 1, "AZP: later ticks do not write it again");
+    TEST_CHECK(s_azp_erases == 1 && s_azp_writes == 0, "AZP: later ticks do not run the save again");
     l_climb_run(err, sizeof(err));
     az_abort_zone(s_at.az_ws, "unit abort", 0u);
-    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_ABORTED && s_azp_writes == 1, "AZP: an aborted run writes nothing");
+    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_ABORTED && s_azp_writes == 0, "AZP: an aborted run writes nothing");
 
     /* restore after a restart, then Accept; the file is gone afterwards */
     e5_make_done();
     s_azp_have = false; s_azp_writes = s_azp_erases = 0;
     az_persist_save_done();
     TEST_CHECK(s_azp_writes == 1 && s_azp_have && s_azp_file.res[2].kind == AUTOTUNE_AZ_RES_QUICK, "AZP: a clean DONE result is saved with its per-zone results");
+    TEST_CHECK(az_persist_valid(&s_azp_file, sizeof(s_azp_file)) && s_azp_file.tuned_mask == s_at.az_tuned_mask && memcmp(s_azp_file.sig, s_at.az_sig, sizeof(s_at.az_sig)) == 0 &&
+                   memcmp(s_azp_file.zhash, s_at.az_hash, sizeof(s_at.az_hash)) == 0 && s_azp_file.cfg_id == s_stub_cfg_id && s_at.az_restored == false,
+               "AZP: the record is intact and carries the tuned set, the signatures, the zone hashes and the kiln config id");
     azp_reboot();
     TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_IDLE, "AZP: after the restart the engine is idle");
-    az_persist_restore();
+    azp_restore();
     {
         autotune_engine_status_t st;
         autotune_engine_get_status(&st);
@@ -12050,14 +12067,14 @@ static void test_az_persist_engine(void)
                "AZP: the restored result is accepted with the same rules");
     TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_IDLE && !s_azp_have && s_azp_erases >= 1 && !s_at.az_restored, "AZP: Accept erased the stored copy");
     azp_reboot();
-    az_persist_restore();
+    azp_restore();
     TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_IDLE, "AZP: after Accept a further restart restores nothing");
 
     /* a failed Accept keeps the record */
     e5_make_done();
     az_persist_save_done();
     azp_reboot();
-    az_persist_restore();
+    azp_restore();
     s_e5_commit_calls = 0; s_e5_commit_status = AZ_ACC_SAVE_FAILED;
     s_azp_erases = 0;
     TEST_CHECK(!autotune_engine_accept_allzones(&r) && s_azp_have && s_azp_erases == 0 && s_at.state == AUTOTUNE_ENGINE_DONE, "AZP: an Accept whose save failed keeps the record");
@@ -12065,10 +12082,10 @@ static void test_az_persist_engine(void)
 
     /* a restored result with a blocking flag is still refused, exactly like the RAM one */
     e5_make_done();
-    s_at.az_flags = AUTOTUNE_AZ_FLAG_DWELL_NONE;
     az_persist_save_done();
     azp_reboot();
-    az_persist_restore();
+    azp_restore();
+    s_at.az_flags = AUTOTUNE_AZ_FLAG_DWELL_NONE; /* (a flagged result is never stored, B-L4: flag the restored copy) */
     s_e5_commit_calls = 0;
     TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_DONE && !autotune_engine_accept_allzones(&r) && r.status == AZ_ACC_NOT_ACCEPTABLE && s_e5_commit_calls == 0, "AZP: a flagged restored result is not acceptable");
 
@@ -12078,14 +12095,14 @@ static void test_az_persist_engine(void)
     s_stub_ctrl_mode_z[0] = ZONE_CONTROL_MODE_OFF;
     azp_reboot();
     s_azp_erases = 0;
-    az_persist_restore();
+    azp_restore();
     TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_IDLE && !s_azp_have && s_azp_erases == 1, "AZP: a zone changed since the run: nothing restored, the record is erased");
     s_stub_ctrl_mode_z[0] = ZONE_CONTROL_MODE_PID;
     /* stale: restored fine, then the zones change before Accept -> refused */
     e5_make_done();
     az_persist_save_done();
     azp_reboot();
-    az_persist_restore();
+    azp_restore();
     TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_DONE, "AZP: restored again");
     s_stub_ctrl_mode_z[2] = ZONE_CONTROL_MODE_OFF;
     s_e5_commit_calls = 0;
@@ -12096,7 +12113,7 @@ static void test_az_persist_engine(void)
     az_persist_save_done();
     s_stub_ctrl_mode_z[1] = ZONE_CONTROL_MODE_PID;
     azp_reboot();
-    az_persist_restore();
+    azp_restore();
     TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_IDLE && !s_azp_have, "AZP: a changed tunable set is stale");
 
     /* corrupt CRC / wrong size / wrong version: ignored */
@@ -12104,12 +12121,12 @@ static void test_az_persist_engine(void)
     az_persist_save_done();
     s_azp_file.t_test_c += 1.0f; /* a body byte changed under the stored CRC */
     azp_reboot();
-    az_persist_restore();
+    azp_restore();
     TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_IDLE && !s_at.az_restored, "AZP: a record with a bad CRC is ignored");
     az_persist_seal(&s_azp_file);
     s_azp_file.version = 99u;
     azp_reboot();
-    az_persist_restore();
+    azp_restore();
     TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_IDLE, "AZP: a record of another version is ignored");
     TEST_CHECK(!az_persist_valid(&s_azp_file, sizeof(s_azp_file) - 1u), "AZP: a short record is invalid");
 
@@ -12134,9 +12151,168 @@ static void test_az_persist_engine(void)
     s_stub_ch0_ok = true;
     s_stub_ch0_cj_c = 25.0f;
     TEST_CHECK(autotune_engine_run_relay(0, 60.0f, 0.0f, 0.0f, AUTOTUNE_RULE_TYREUS_LUYBEN, err, sizeof(err)), "AZP: a single-zone start is accepted");
+    TEST_CHECK(!s_azp_have && s_azp_erases >= 1, "B-L2: the single-zone start erases the stored result itself, before any tick");
     g_test_stub_tick += 1000u;
     { ThermoChannelSnapshot snap0; memset(&snap0, 0, sizeof(snap0)); (void)autotune_engine_tick_under_lock(false, false, &snap0); }
     TEST_CHECK(!s_azp_have && s_azp_erases >= 1, "AZP: a single-zone start erases the stored all-zones result");
+    az_reset();
+}
+
+/* Opus review fixes: B-H1 (restore waits for the final zones config), B-M2 (kiln config / tc type / offset / gains), B-M3 (damaged records are erased),
+ * B-L1 (a dismiss that lands during the write), B-L4 (a result Accept would refuse is not stored). */
+static void azp_save_clean(void)
+{
+    s_stub_thermo_count = 3;
+    e5_make_done();
+    s_azp_have = false; s_azp_writes = s_azp_erases = 0; s_azp_fail_write = false; s_azp_bad_size = false;
+    az_persist_save_done();
+}
+static void azp_dismiss_in_write(void)
+{
+    (void)autotune_engine_az_dismiss();
+}
+static void test_az_persist_review_fixes(void)
+{
+    TEST_SECTION("persisted all-zones result review fixes: restore waits for the final config, config fingerprint, damaged records erased, races, never-acceptable results");
+    autotune_az_accept_result_t r;
+    char err[200] = {0};
+
+    /* B-H1: nothing is restored or erased while the zones config is not final; the first valid tick restores once */
+    azp_save_clean();
+    TEST_CHECK(s_azp_writes == 1 && s_azp_have, "B-H1: saved");
+    azp_reboot();
+    s_stub_zones_valid = false; /* zones_http_start has not loaded yet */
+    s_at.az_boot_ready = true;
+    s_azp_erases = 0;
+    az_persist_restore_tick();
+    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_IDLE && s_azp_have && s_azp_erases == 0 && !s_at.az_restore_done, "B-H1: zones config invalid at the first attempt: record kept, not erased, attempt still open");
+    s_stub_zones_valid = true;
+    s_stub_thermo_count = 0; /* loaded but the topology is not set yet */
+    az_persist_restore_tick();
+    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_IDLE && s_azp_have && s_azp_erases == 0, "B-H1: thermo count 0: record kept");
+    s_stub_thermo_count = 3;
+    s_stub_swap_pending = true;
+    az_persist_restore_tick();
+    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_IDLE && s_azp_have && s_azp_erases == 0, "B-H1: a kiln-config swap pending: record kept");
+    s_stub_swap_pending = false;
+    s_at.az_boot_ready = false; /* kiln_cfg_store_init has not returned */
+    az_persist_restore_tick();
+    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_IDLE && s_azp_have && s_azp_erases == 0, "B-H1: the boot config is not ready: record kept");
+    s_at.az_boot_ready = true;
+    { /* the engine task's own tick drives it */
+        ThermoChannelSnapshot snap0; memset(&snap0, 0, sizeof(snap0));
+        (void)autotune_engine_tick_under_lock(false, false, &snap0);
+    }
+    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_DONE && s_at.az_restored && s_azp_have && s_at.az_restore_done, "B-H1: the first tick with a valid final config restores the result");
+    s_azp_reads = 0;
+    az_persist_restore_tick();
+    TEST_CHECK(s_azp_reads == 0, "B-H1: the restore is attempted once");
+
+    /* B-M2: each mismatch is not restored and the file is erased */
+    static const struct { const char *what; } kM2[] = {{"another kiln config is active"}, {"a tuned zone's thermocouple type changed"}, {"a tuned zone's cal offset changed"}, {"a tuned zone's gains changed"}};
+    for (int i = 0; i < 4; i++) {
+        azp_save_clean();
+        azp_reboot();
+        if (i == 0) s_stub_cfg_id = 8;
+        if (i == 1) s_stub_tc_type_z[2] = 3;
+        if (i == 2) s_stub_cal_offset_z[0] = 1.5f;
+        if (i == 3) s_stub_pid_z[0][0] = 2.0f;
+        s_azp_erases = 0;
+        azp_restore();
+        char msg[120];
+        snprintf(msg, sizeof(msg), "B-M2: %s -> not restored, record erased", kM2[i].what);
+        TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_IDLE && !s_at.az_restored && !s_azp_have && s_azp_erases == 1, msg);
+        s_stub_cfg_id = 7; s_stub_tc_type_z[2] = 5; s_stub_cal_offset_z[0] = 0.0f; s_stub_pid_z[0][0] = 1.0f;
+    }
+    /* B-M2: the same fingerprint is checked by Accept on a live (RAM) result */
+    for (int i = 0; i < 4; i++) {
+        e5_make_done();
+        if (i == 0) s_stub_cfg_id = 9;
+        if (i == 1) s_stub_tc_type_z[0] = 2;
+        if (i == 2) s_stub_cal_offset_z[2] = -2.0f;
+        if (i == 3) s_stub_pid_z[2][1] = 0.5f;
+        s_e5_commit_calls = 0;
+        char msg[120];
+        snprintf(msg, sizeof(msg), "B-M2: Accept refuses (ZONES_CHANGED) when case %d changed since DONE", i);
+        TEST_CHECK(!autotune_engine_accept_allzones(&r) && r.status == AZ_ACC_ZONES_CHANGED && s_e5_commit_calls == 0, msg);
+        s_stub_cfg_id = 7; s_stub_tc_type_z[0] = 5; s_stub_cal_offset_z[2] = 0.0f; s_stub_pid_z[2][1] = 0.01f;
+    }
+    /* B-M2: a swap / import dismisses the result and erases the file, even before the boot restore ran */
+    azp_save_clean();
+    azp_reboot(); /* boot_ready false: restore has not happened */
+    s_azp_erases = 0;
+    (void)autotune_engine_az_dismiss();
+    TEST_CHECK(!s_azp_have && s_azp_erases >= 1 && s_at.state == AUTOTUNE_ENGINE_IDLE, "B-M2: dismiss before the restore erases the stored record");
+    azp_restore();
+    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_IDLE, "B-M2: and nothing is restored afterwards");
+    azp_save_clean();
+    azp_reboot();
+    azp_restore();
+    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_DONE && autotune_engine_az_dismiss() && s_at.state == AUTOTUNE_ENGINE_IDLE && !s_azp_have, "B-M2: dismiss of a restored result goes idle and erases");
+
+    /* B-M3: wrong size, wrong layout fingerprint, bad CRC: erased */
+    azp_save_clean();
+    azp_reboot();
+    s_azp_bad_size = true;
+    s_azp_erases = 0;
+    azp_restore();
+    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_IDLE && !s_azp_have && s_azp_erases == 1, "B-M3: a file of the wrong size is erased");
+    s_azp_bad_size = false;
+    azp_save_clean();
+    s_azp_file.layout_fp ^= 0x1u;
+    az_persist_seal(&s_azp_file);
+    s_azp_file.layout_fp ^= 0x1u; /* seal sets the current fingerprint: flip it after sealing so only the fingerprint (not the CRC body) differs... */
+    s_azp_file.crc = az_persist_crc32((const uint8_t *)&s_azp_file + AZ_PERSIST_HDR_LEN, sizeof(s_azp_file) - AZ_PERSIST_HDR_LEN);
+    azp_reboot();
+    s_azp_erases = 0;
+    azp_restore();
+    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_IDLE && !s_azp_have && s_azp_erases == 1, "B-M3: a record with another layout fingerprint is erased");
+    azp_save_clean();
+    s_azp_file.t_test_c += 1.0f;
+    azp_reboot();
+    s_azp_erases = 0;
+    azp_restore();
+    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_IDLE && !s_azp_have && s_azp_erases == 1, "B-M3: a record with a bad CRC is erased");
+    azp_save_clean();
+    s_azp_file.version = 99u;
+    azp_reboot();
+    s_azp_erases = 0;
+    azp_restore();
+    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_IDLE && !s_azp_have && s_azp_erases == 1, "B-M3: a record of another version is erased");
+
+    /* B-L1: a dismiss that lands while the write runs leaves no file */
+    e5_make_done();
+    s_stub_thermo_count = 3;
+    s_azp_have = false; s_azp_writes = s_azp_erases = 0;
+    s_azp_after_write_fn = azp_dismiss_in_write;
+    az_persist_save_done();
+    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_IDLE && !s_azp_have, "B-L1: dismissed during the write: the file is erased again");
+    /* B-L1/B-L5: an erase after the record was built drops the write (generation) */
+    e5_make_done();
+    s_azp_have = false;
+    {
+        const uint32_t g = autotune_az_persist_gen();
+        (void)autotune_az_persist_erase();
+        az_persist_rec_t rr;
+        memset(&rr, 0, sizeof(rr));
+        TEST_CHECK(autotune_az_persist_write(&rr, g) && !s_azp_have, "B-L5: a write built before an erase / kiln reset is dropped");
+    }
+
+    /* B-L4: a flagged result, or one with no acceptable zone, is not stored and an older record goes */
+    azp_save_clean();
+    TEST_CHECK(s_azp_have, "B-L4: a clean result is stored");
+    e5_make_done();
+    s_at.az_flags = AUTOTUNE_AZ_FLAG_REACH_STOP;
+    s_azp_writes = 0;
+    az_persist_save_done();
+    TEST_CHECK(s_azp_writes == 0 && !s_azp_have, "B-L4: a result with a blocking flag is not stored and the old record is erased");
+    azp_save_clean();
+    s_at.az_res[0].kind = AUTOTUNE_AZ_RES_REFUSED;
+    s_at.az_res[2].kind = AUTOTUNE_AZ_RES_SKIPPED;
+    s_azp_writes = 0;
+    az_persist_save_done();
+    TEST_CHECK(s_azp_writes == 0 && !s_azp_have, "B-L4: a result with no acceptable zone is not stored and the old record is erased");
+    (void)err;
     az_reset();
 }
 
@@ -12216,10 +12392,10 @@ static void test_e5_accept_wrapper(void)
     TEST_CHECK(s_e5_res_at_commit && s_e5_res_zone_at_commit == 0 && !s_at.external_write_reserved, "LOW4: the engine reservation is held (first tuned zone) during the commit and released after");
     TEST_CHECK(g_clear_ki_baseline_calls == 2 && g_clear_ki_baseline_last_zone == 2, "MED2: the Ki baseline is cleared on the two tuned zones only (not zone 1)");
     TEST_CHECK(s_stub_adaptive_set_enabled_calls == 2 && s_stub_adaptive_enabled[0] && !s_stub_adaptive_enabled[1] && s_stub_adaptive_enabled[2], "MED2: C6 enables adaptive tune for the first model of each tuned zone, not for zone 1");
+    s_stub_prior_model_k_dc = 40.0f; /* a model existed: a re-accept never touches the flag (set before the run's fingerprint is taken: the model is part of it) */
     e5_make_done();
     g_clear_ki_baseline_calls = 0; s_stub_adaptive_set_enabled_calls = 0;
     memset(s_stub_adaptive_enabled, 0, sizeof(s_stub_adaptive_enabled));
-    s_stub_prior_model_k_dc = 40.0f; /* a model existed: a re-accept never touches the flag */
     TEST_CHECK(autotune_engine_accept_allzones(&r) && s_stub_adaptive_set_enabled_calls == 0 && g_clear_ki_baseline_calls == 2, "MED2: no C6 enable when the zone already had a model (the baseline is still re-latched)");
     s_stub_prior_model_k_dc = 0.0f;
     /* failures: nothing cleared, nothing enabled */

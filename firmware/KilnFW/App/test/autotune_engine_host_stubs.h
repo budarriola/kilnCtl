@@ -988,13 +988,14 @@ bool zones_config_get_live_conflict(char *buf, size_t cap)
     return true;
 }
 
+static bool s_stub_zones_valid = true; /* B-H1: false = the zones config is not loaded yet (the boot restore must wait and keep the record) */
 bool zones_config_is_valid(void)
 {
     // True so autotune_begin_run_locked() (real code, called for real by the
     // STEPPING-loop tests below) doesn't refuse the run with "zone config
     // failed to load" -- unreached by the prestart tests (see this file's
     // header comment), so not a behavior change for them.
-    return true;
+    return s_stub_zones_valid;
 }
 
 // B2 (opus review, 2026-08-27): autotune_begin_run_locked() now refuses to start
@@ -1395,23 +1396,81 @@ static az_persist_rec_t s_azp_file;
 static bool s_azp_have = false;
 static int s_azp_writes = 0, s_azp_erases = 0;
 static bool s_azp_fail_write = false;
-bool autotune_az_persist_write(const az_persist_rec_t *r)
+static bool s_azp_bad_size = false;  /* the file is present but of another size: read says BAD */
+static uint32_t s_azp_gen = 0u;      /* the store's erase generation (bumped by every erase / kiln reset) */
+static unsigned s_azp_reads = 0u;
+static void (*s_azp_after_write_fn)(void) = NULL;
+uint32_t autotune_az_persist_gen(void)
+{
+    return s_azp_gen;
+}
+bool autotune_az_persist_write(const az_persist_rec_t *r, uint32_t gen)
 {
     s_azp_writes++;
     if (s_azp_fail_write || r == NULL) return false;
-    s_azp_file = *r;
-    s_azp_have = true;
+    if (gen == s_azp_gen) { /* a write queued behind an erase is dropped by the real store */
+        s_azp_file = *r;
+        s_azp_have = true;
+    }
+    if (s_azp_after_write_fn) {
+        void (*fn)(void) = s_azp_after_write_fn;
+        s_azp_after_write_fn = NULL;
+        fn();
+    }
     return true;
 }
-bool autotune_az_persist_read(az_persist_rec_t *out)
+azp_read_t autotune_az_persist_read(az_persist_rec_t *out)
 {
-    if (!s_azp_have || out == NULL) return false;
+    s_azp_reads++;
+    if (!s_azp_have || out == NULL) return AZP_READ_ABSENT;
+    if (s_azp_bad_size) return AZP_READ_BAD;
     *out = s_azp_file;
-    return true;
+    return AZP_READ_OK;
 }
 bool autotune_az_persist_erase(void)
 {
     s_azp_erases++;
+    s_azp_gen++;
     s_azp_have = false;
+    return true;
+}
+esp_err_t autotune_az_persist_erase_for_reset(void)
+{
+    (void)autotune_az_persist_erase();
+    return ESP_OK;
+}
+
+// B-M2: the kiln config and per-zone tc type / cal offset / gains the engine hashes at DONE and compares on restore and Accept.
+static int32_t s_stub_cfg_id = 7;
+static bool s_stub_swap_pending = false;
+static uint8_t s_stub_tc_type_z[3] = {5, 5, 5};
+static float s_stub_cal_offset_z[3] = {0.0f, 0.0f, 0.0f};
+static float s_stub_pid_z[3][3] = {{1.0f, 0.01f, 0.0f}, {1.0f, 0.01f, 0.0f}, {1.0f, 0.01f, 0.0f}};
+int32_t kiln_cfg_store_get_active_id(void)
+{
+    return s_stub_cfg_id;
+}
+bool kiln_cfg_swap_is_pending(void)
+{
+    return s_stub_swap_pending;
+}
+bool zones_config_get_tc_type(uint8_t zone_index, uint8_t *out_tc_type)
+{
+    if (zone_index >= 3u || !out_tc_type) return false;
+    *out_tc_type = s_stub_tc_type_z[zone_index];
+    return true;
+}
+bool zones_config_get_cal_offset(uint8_t zone_index, float *out_cal_offset_c)
+{
+    if (zone_index >= 3u || !out_cal_offset_c) return false;
+    *out_cal_offset_c = s_stub_cal_offset_z[zone_index];
+    return true;
+}
+bool zones_config_get_pid(uint8_t zone_index, float *out_kp, float *out_ki, float *out_kd)
+{
+    if (zone_index >= 3u) return false;
+    if (out_kp) *out_kp = s_stub_pid_z[zone_index][0];
+    if (out_ki) *out_ki = s_stub_pid_z[zone_index][1];
+    if (out_kd) *out_kd = s_stub_pid_z[zone_index][2];
     return true;
 }
