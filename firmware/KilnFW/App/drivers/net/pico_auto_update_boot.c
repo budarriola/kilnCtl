@@ -87,7 +87,7 @@ static void hold_begin_if_post_install(bool esp_pending_verify)
 static void pending_warning(const char *reason)
 {
     char text[PICO_AUTO_UPDATE_STATE_REASON_MAX];
-    snprintf(text, sizeof(text), "Safety processor update pending: %.64s", reason);
+    snprintf(text, sizeof(text), "Safety processor update pending: %.62s", reason);
     pico_auto_update_state_set_warning(text);
 }
 
