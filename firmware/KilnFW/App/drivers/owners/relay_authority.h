@@ -415,7 +415,12 @@ static inline bool relay_authority_start_blocked(SafetyLinkClass *safety, char *
                     char *remedy = strstr(err + n, " -- "); /* names only here: err buffers are small */
                     if (remedy) *remedy = '\0';
                     size_t used = strlen(err);
-                    snprintf(err + used, cap - used, " (clear the trip first) -- %s", what);
+                    uint16_t tm = st.diag_trip_mask;
+                    snprintf(err + used, cap - used, "%s -- %s",
+                             (tm & (1u << 9))  ? " (NOT clearable: remove power at the breaker)"
+                             : (tm & ((1u << 14) | (1u << 15))) ? " (power-cycle the safety processor)"
+                                                                : " (clear the trip first)",
+                             what);
                 }
             } else {
                 snprintf(err, cap, "the safety processor is tripped (clear the trip first) -- %s", what);

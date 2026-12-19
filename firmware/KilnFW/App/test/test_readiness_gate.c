@@ -395,6 +395,34 @@ static void test_trip_message_names_the_latched_reasons(void)
         }
         TEST_CHECK(ok, "all 16 single bits + 0xFFFF: refused, NUL-terminated within cap, JSON-safe");
     }
+    /* Every single bit is untruncated at the 192-byte gate cap and in the 192-byte readiness detail. */
+    {
+        bool gate_ok = true, detail_ok = true;
+        for (unsigned b = 0; b < 16; b++) {
+            char big[1024], small[READINESS_GATE_MSG_CAP], d_big[1024], d_small[192];
+            set_fully_ready();
+            s_fake_facts.safety_link_up = true;
+            s_fake_facts.safety_trip_mask = (uint16_t)(1u << b);
+            readiness_gate_evaluate(&s_fake_facts, big, sizeof(big));
+            readiness_gate_evaluate(&s_fake_facts, small, sizeof(small));
+            gate_ok = gate_ok && strcmp(big, small) == 0;
+            /* readiness_http.c's safety_trip detail: prefix, then the words decoded straight after it. */
+            int nb = snprintf(d_big, sizeof(d_big), "safety trip latched (diag_trip_mask 0x%04X): ", (unsigned)(1u << b));
+            safety_trip_mask_words((uint16_t)(1u << b), d_big + nb, sizeof(d_big) - (size_t)nb);
+            int ns = snprintf(d_small, sizeof(d_small), "safety trip latched (diag_trip_mask 0x%04X): ", (unsigned)(1u << b));
+            safety_trip_mask_words((uint16_t)(1u << b), d_small + ns, sizeof(d_small) - (size_t)ns);
+            detail_ok = detail_ok && strcmp(d_big, d_small) == 0;
+        }
+        TEST_CHECK(gate_ok, "each single trip bit is untruncated at READINESS_GATE_MSG_CAP");
+        TEST_CHECK(detail_ok, "each single trip bit is untruncated in the 192-byte readiness detail");
+    }
+    /* S9 first: a full mask can never cut the S9 name and remedy off. */
+    {
+        char small[96];
+        safety_trip_mask_words(0xFFFFu, small, sizeof(small));
+        TEST_CHECK(strstr(small, "NOT clearable") != NULL && strstr(small, safety_trip_words_short(10u)) != NULL,
+                   "0xFFFF in a small buffer still carries the S9 name and its remedy");
+    }
     /* Remedy precedence (M2). */
     set_fully_ready();
     s_fake_facts.safety_link_up = true;
@@ -404,6 +432,9 @@ static void test_trip_message_names_the_latched_reasons(void)
     s_fake_facts.safety_trip_mask = 0x4000u | 0x0080u;
     readiness_gate_evaluate(&s_fake_facts, msg, sizeof(msg));
     TEST_CHECK(strstr(msg, "power-cycle the safety processor") != NULL, "config-corrupt remedy outranks E-stop");
+    s_fake_facts.safety_trip_mask = 0x8000u;
+    readiness_gate_evaluate(&s_fake_facts, msg, sizeof(msg));
+    TEST_CHECK(strstr(msg, "power-cycle the safety processor") != NULL, "self-test fail remedy is power-cycle");
     s_fake_facts.safety_trip_mask = 0x0020u;
     readiness_gate_evaluate(&s_fake_facts, msg, sizeof(msg));
     TEST_CHECK(strstr(msg, "reboot latches S6a") != NULL, "S6a note");

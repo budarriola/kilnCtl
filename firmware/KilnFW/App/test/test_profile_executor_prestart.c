@@ -17614,6 +17614,20 @@ static void test_f5holderfx3_start_gate_pico_tripped(void)
         }
         TEST_CHECK(ok, "every trip bit + 0xFFFF: refusal NUL-terminated, JSON-safe, ends with the what text");
     }
+    {   /* resume refusal remedy per bit, in the 128-byte s_resume_refusal buffer */
+        char r[128];
+        g_stub_diag_trip_mask = 0x0200u | 0x0080u;
+        relay_authority_start_blocked(NULL, r, sizeof(r), "resume");
+        TEST_CHECK(strstr(r, "NOT clearable: remove power at the breaker") != NULL && strstr(r, "clear the trip first") == NULL &&
+                   strstr(r, "-- resume") != NULL, "S9 resume refusal says NOT clearable, not clear the trip");
+        g_stub_diag_trip_mask = 0x4000u;
+        relay_authority_start_blocked(NULL, r, sizeof(r), "resume");
+        TEST_CHECK(strstr(r, "power-cycle the safety processor") != NULL && strstr(r, "clear the trip first") == NULL,
+                   "config-corrupt resume refusal says power-cycle");
+        g_stub_diag_trip_mask = 0x0080u;
+        relay_authority_start_blocked(NULL, r, sizeof(r), "resume");
+        TEST_CHECK(strstr(r, "(clear the trip first) -- resume") != NULL, "other bits keep the clear-the-trip text");
+    }
     g_stub_diag_trip_mask = 0;
     g_stub_diag_frame_age_ms = SAFETY_LINK_DIAG_FRESH_MS + 1u;
     g_stub_diag_age_ms = 100;

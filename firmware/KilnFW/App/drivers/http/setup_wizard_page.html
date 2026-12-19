@@ -563,7 +563,7 @@ function runtimeNoticeHtml(runtime) {
       var text;
       if (r.key === 'safety_trip' && r.status === 'not_done') {
         // The detail (from the board) names the latched guards and the remedy.
-        text = 'A safety trip is latched -- firing will be refused. ' + window.kcEscapeHtml(r.detail || '');
+        text = 'Firing will be refused -- ' + window.kcEscapeHtml(r.detail || '');
       } else {
         text = window.kcEscapeHtml(r.label + ' is ' + r.status + ' -- ' + (r.detail || ''));
       }

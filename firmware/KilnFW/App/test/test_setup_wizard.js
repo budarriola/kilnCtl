@@ -1916,7 +1916,7 @@ const ctLeaveTest = (function testLeavingCtSetupAsks() {
   };
   const stepKeyItems = ctx.WIZARD_STEPS.reduce((acc, s) => acc.concat(s.readinessKeys.map((k) => item(k, 'ok'))), []);
   const trip = { key: 'safety_trip', label: 'Safety processor trip status', status: 'not_done', class: 'runtime',
-    detail: 'safety processor has an ACTIVE trip latched (diag_trip_mask 0x0080): S7 E-stop -- release the E-stop, then Clear Trip on the Safety page', fix_url: '/safety' };
+    detail: 'safety trip latched (diag_trip_mask 0x0080): S7 E-stop -- release the E-stop, then Clear Trip on the Safety page', fix_url: '/safety' };
   const r = readinessOf(stepKeyItems.concat([trip]));
   const merged = ctx.mergeAllSteps(allDoneProgress, r);
   const gate = ctx.computeCompleteness(merged, r);
@@ -1924,13 +1924,13 @@ const ctLeaveTest = (function testLeavingCtSetupAsks() {
   assert(!/Fix this/.test(ctx.gateReasonsHtml(gate.reasons)) && gate.reasons.length === 0, 'no setup reason / Fix this link for a trip');
   assert(gate.runtime.length === 1 && gate.runtime[0].key === 'safety_trip', 'trip is reported in the runtime list');
   const html = ctx.runtimeNoticeHtml(gate.runtime);
-  assert(/safety trip is latched/.test(html) && /firing will be refused/.test(html) && /Clear Trip/.test(html) &&
+  assert(/safety trip latched/.test(html) && /firing will be refused/i.test(html) && /Clear Trip/.test(html) &&
     /href="\/safety"/.test(html) && !/Fix this/.test(html) && !/Setup NOT complete/.test(html),
     'runtime notice says latched, refused, Clear Trip, links /safety, no setup wording');
   // A link-down (cannot_yet) trip item must not claim a latched trip.
   const htmlDown = ctx.runtimeNoticeHtml([{ key: 'safety_trip', label: 'Safety processor trip status', status: 'cannot_yet',
     detail: 'safety link is down -- cannot tell tripped from unknown', fix_url: '/safety' }]);
-  assert(!/trip is latched/.test(htmlDown) && /link is down/.test(htmlDown), 'cannot_yet trip item uses generic wording, not "latched"');
+  assert(!/trip latched/.test(htmlDown) && /link is down/.test(htmlDown), 'cannot_yet trip item uses generic wording, not "latched"');
   // A real setup item still produces setup reasons with its Fix this link.
   const setupBad = { key: 'network', label: 'Network configured', status: 'not_done', class: 'setup', detail: 'no wifi', fix_url: '/wifi' };
   const r2 = readinessOf(stepKeyItems.concat([trip, setupBad]));

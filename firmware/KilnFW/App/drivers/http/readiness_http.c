@@ -860,11 +860,11 @@ static esp_err_t api_readiness_get_handler(httpd_req_t *req)
         if (!link_up) {
             snprintf(detail, sizeof(detail), "safety link is down -- cannot tell tripped from unknown");
         } else if (trip_mask != 0u) {
-            char words[96];
-            safety_trip_mask_words(trip_mask, words, sizeof(words));
-            snprintf(detail, sizeof(detail),
-                     "safety trip latched (diag_trip_mask 0x%04X): %s",
-                     (unsigned)trip_mask, words);
+            int n = snprintf(detail, sizeof(detail), "safety trip latched (diag_trip_mask 0x%04X): ",
+                             (unsigned)trip_mask);
+            if (n > 0 && (size_t)n < sizeof(detail)) {
+                safety_trip_mask_words(trip_mask, detail + n, sizeof(detail) - (size_t)n);
+            }
         } else {
             snprintf(detail, sizeof(detail), "no guard is currently tripped");
         }

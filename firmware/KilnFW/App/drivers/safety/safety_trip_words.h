@@ -285,17 +285,32 @@ static inline const char *safety_trip_mask_words(uint16_t mask, char *buf, size_
         snprintf(buf, buf_len, "no trip");
         return buf;
     }
-    for (unsigned bit = 0; bit < 16u; bit++) {
-        if (mask & (1u << bit)) {
-            size_t used = strlen(buf);
-            snprintf(buf + used, buf_len - used, "%s%s", used ? ", " : "",
-                     safety_trip_words_short((uint8_t)(bit + 1u)));
+    /* S9 (bit 9, welded contactor) first with its remedy, so a long multi-bit mask can never
+     * truncate it away; the other names follow after "; also: ". */
+    size_t used = 0;
+    if (mask & (1u << 9)) {
+        snprintf(buf, buf_len, "%s -- NOT clearable here: remove power at the breaker, inspect the contactor",
+                 safety_trip_words_short(10u));
+        used = strlen(buf);
+        if (mask & (uint16_t)~(1u << 9)) {
+            snprintf(buf + used, buf_len - used, "; also: ");
         }
     }
-    size_t used = strlen(buf);
+    bool first = true;
+    for (unsigned bit = 0; bit < 16u; bit++) {
+        if (bit != 9u && (mask & (1u << bit))) {
+            used = strlen(buf);
+            snprintf(buf + used, buf_len - used, "%s%s", first ? "" : ", ",
+                     safety_trip_words_short((uint8_t)(bit + 1u)));
+            first = false;
+        }
+    }
+    if (mask & (1u << 9)) {
+        return buf;
+    }
+    used = strlen(buf);
     snprintf(buf + used, buf_len - used, " -- %s",
-             (mask & (1u << 9))  ? "NOT clearable here: remove power at the breaker, inspect the contactor"
-             : (mask & (1u << 14)) ? "power-cycle the safety processor"
+             (mask & ((1u << 14) | (1u << 15))) ? "power-cycle the safety processor"
              : (mask & (1u << 7))  ? "release the E-stop, then Clear Trip on the Safety page"
              : (mask & (1u << 5))  ? "a reboot latches S6a (expected); then Clear Trip on the Safety page"
                                    : "resolve the cause, then Clear Trip on the Safety page");
