@@ -84,11 +84,13 @@ static int f_all_calls;
 static float f_all_t_test = -1.0f;
 static bool f_all_result = true;
 static const char *f_all_err = "";
+static const char *f_all_warn = ""; /* AT-FIT: the warning text a successful start leaves in the caller's slot */
 bool autotune_engine_run_all(float t, char *err, size_t cap)
 {
     f_all_calls++;
     f_all_t_test = t;
     if (!f_all_result) snprintf(err, cap, "%s", f_all_err);
+    else snprintf(err, cap, "%s", f_all_warn);
     return f_all_result;
 }
 /* E5: the all-zones accept stand-in: result, status, zones written, mode-gate refusal. */
@@ -412,6 +414,12 @@ static void test_all_zones(void)
                "scope=all starts the all-zones run (no zone field needed), the single-zone engine is not touched");
     TEST_CHECK(f_all_t_test == 0.0f, "no t_test_c -> 0 (engine default)");
     TEST_CHECK(strstr(s_reply, "\"scope\":\"all\"") != NULL, "reply names the scope");
+    TEST_CHECK(strstr(s_reply, "warning") == NULL && strcmp(s_reply, "{\"ok\":true,\"scope\":\"all\"}") == 0, "AT-FIT: no warning text from the engine: the reply is unchanged");
+    f_all_warn = "predicted run time 14.2 h is 85% or more of the 16 h limit";
+    reset();
+    TEST_CHECK(post_ok(autotune_start_post_handler, "scope=all") == 200 && strcmp(s_reply, "{\"ok\":true,\"scope\":\"all\",\"warning\":\"predicted run time 14.2 h is 85% or more of the 16 h limit\"}") == 0,
+               "AT-FIT: a started run with the engine's warning text answers ok with the warning field (the zones page shows it)");
+    f_all_warn = "";
     reset();
     TEST_CHECK(post_ok(autotune_start_post_handler, "scope=all&t_test_c=1000.5") == 200 && f_all_t_test == 1000.5f,
                "t_test_c is read in degrees C on the wire");
@@ -485,7 +493,7 @@ static void test_all_zones(void)
     f_az_acc_status = AZ_ACC_ZONES_CHANGED;
     TEST_CHECK(post(autotune_accept_post_handler, "", 0, (size_t)-1, 0) == 409 && strstr(s_reply, "zones changed since the run") != NULL && strstr(s_reply, "nothing was written") != NULL,
                "rewired zone after the run: 409 'zones changed since the run'");
-    /* E6b LOW-4: every blocking flag set: all 12 names are in the 409, none cut off */
+    /* E6b LOW-4: every blocking flag set: all 13 names are in the 409, none cut off */
     f_az_acc_status = AZ_ACC_NOT_ACCEPTABLE; f_az_info.zone = 0xFFu; f_az_blocked = AUTOTUNE_AZ_ACCEPT_BLOCK_FLAGS;
     TEST_CHECK(post(autotune_accept_post_handler, "", 0, (size_t)-1, 0) == 409, "all blocking flags: 409");
     {
@@ -495,7 +503,7 @@ static void test_all_zones(void)
             expect++;
             if (strstr(s_reply, k_az_flag_names[i].name) != NULL) named++;
         }
-        TEST_CHECK(expect == 12 && named == 12, "LOW-4: all 12 blocking flag names are in the 409 text (the old 88-byte list cut them off)");
+        TEST_CHECK(expect == 13 && named == 13, "LOW-4: all 13 blocking flag names are in the 409 text (the old 88-byte list cut them off)");
         TEST_CHECK(strstr(s_reply, "not accepted, nothing written") != NULL && s_reply[strlen(s_reply) - 1] == '}', "LOW-4: the text still ends properly and the JSON is closed");
     }
     f_az_blocked = 0u; f_az_info.zone = 0;

@@ -699,12 +699,16 @@ esp_err_t autotune_start_post_handler(httpd_req_t *req)
         } else {
             if (err_msg[0] == '\0') {
                 out = httpd_resp_sendstr(req, "{\"ok\":true,\"scope\":\"all\"}");
-            } else { /* AT-FIT (a): a long predicted run: the engine left its warning text (no quotes, plain ASCII) in the scratch slot; chunked so this frame holds no buffer */
+            } else { /* AT-FIT (a): a long predicted run: the engine left its warning text (plain ASCII, no quotes) in the scratch slot. The reply is joined in the request-body block (193 B, already parsed)
+                      * with memcpy only: the chunked send measured 432 B over the httpd stack ceiling on this path (5008 B against 4608 B) */
+                static const char k_pre[] = "{\"ok\":true,\"scope\":\"all\",\"warning\":\"";
+                size_t wn = strlen(err_msg);
+                if (wn > 193u - (sizeof(k_pre) - 1u) - 3u) wn = 193u - (sizeof(k_pre) - 1u) - 3u;
+                memcpy(body, k_pre, sizeof(k_pre) - 1u);
+                memcpy(body + sizeof(k_pre) - 1u, err_msg, wn);
+                memcpy(body + sizeof(k_pre) - 1u + wn, "\"}", 3u);
                 httpd_resp_set_type(req, "application/json");
-                (void)httpd_resp_sendstr_chunk(req, "{\"ok\":true,\"scope\":\"all\",\"warning\":\"");
-                (void)httpd_resp_sendstr_chunk(req, err_msg);
-                (void)httpd_resp_sendstr_chunk(req, "\"}");
-                out = httpd_resp_sendstr_chunk(req, NULL);
+                out = httpd_resp_sendstr(req, body);
             }
         }
     } else {
@@ -736,13 +740,13 @@ static __attribute__((noinline)) esp_err_t autotune_az_accept_respond(httpd_req_
         return httpd_resp_sendstr(req, ok);
     }
     if (r.refused_by_mode_gate) return system_mode_gate_http_send_refusal(req, r.mode_reason);
-    char msg[200];
+    char msg[216]; /* 13 blocking names (pinned_low joined) need 163 B of names before the last one plus its 48 B reserve */
     const char *status = "400 Bad Request";
     snprintf(msg, sizeof(msg), "no completed all-zones result to accept");
     switch (r.status) {
     case AZ_ACC_NOT_ACCEPTABLE:
         if (r.info.zone == 0xFFu && r.blocked_flags != 0u) { /* E3v: a flagged run: 409, nothing written, the flags named */
-            /* E6b: the names go straight into msg (200 B holds all 12 blocking names, ~150 B, plus the fixed text; no second buffer on this frame) */
+            /* E6b: the names go straight into msg (216 B holds all 13 blocking names, ~165 B, plus the fixed text; no second buffer on this frame) */
             size_t n = (size_t)snprintf(msg, sizeof(msg), "run flagged (");
             bool first = true;
             for (size_t i = 0; i < sizeof(k_az_flag_names) / sizeof(k_az_flag_names[0]); i++) {
