@@ -11000,7 +11000,7 @@ static void test_atfit(void)
         TEST_CHECK(k_run_all(0.0f, err, sizeof(err)) && err[0] == '\0', "AT-FIT a: a normal start leaves the text slot empty (no warning)");
         int found = 0;
         float warn_ramp = 0.0f;
-        for (float r = 90.0f; r >= 30.0f && !found; r -= 2.0f) {
+        for (float r = 150.0f; r >= 92.0f && !found; r -= 2.0f) { /* the estimate is 12.0 h at 150 C/h and passes the 16 h refusal below about 91 C/h */
             k_start();
             s_stub_get_max_ramp_value = r;
             err[0] = '\0';
