@@ -1732,48 +1732,86 @@ static bool kiln_cfg_store_save_current_merge(const char *name, int32_t id_or_ne
     return true;
 }
 
+/* FWSLOT-L4: every kiln config slot mutation (save, clone, rename, delete, apply's tail) runs ON the single-threaded flash
+ * worker, inline when already on it. A mutation edits the table in place and a failed write rolls the entry back from a
+ * copy; two writers interleaving (httpd vs the worker's autosave / KCFG refresh) could roll back over each other. A mutex
+ * across the write is NOT safe (the write hops to the worker; a worker job taking a lock held by a task waiting on the
+ * worker deadlocks), so the worker itself is the lock: no new lock, no lock order. Never call this holding
+ * kiln_cfg_store_lock() (kiln_cfg_store.h): a worker job must never take it. */
+typedef bool (*kcfg_ser_fn)(void *ctx);
+typedef struct {
+    kcfg_ser_fn fn;
+    void *ctx;
+    bool ok;
+} kcfg_ser_t;
+
+static void kcfg_save_job(void *arg)
+{
+    kcfg_ser_t *t = (kcfg_ser_t *)arg;
+    t->ok = t->fn(t->ctx);
+}
+
+static bool kcfg_serialize(kcfg_ser_fn fn, void *ctx, char *reason_out, size_t reason_cap)
+{
+    if (uart_bridge_ext_is_on_flash_worker()) {
+        return fn(ctx);
+    }
+    kcfg_ser_t t = { fn, ctx, false };
+    if (uart_bridge_ext_run_on_flash_worker(kcfg_save_job, &t) != ESP_OK) {
+        /* A storage fault, not a bad request: carries KILN_CFG_PERSIST_FAIL_TEXT so the HTTP layer answers 500. */
+        return fail_persist(reason_out, reason_cap, "kiln config", HAL_NOT_READY, " -- flash worker unavailable");
+    }
+    return t.ok;
+}
+
 typedef struct {
     const char *name;
     int32_t id_or_negative;
     int32_t *out_id;
     char *reason_out;
     size_t reason_cap;
-    bool ok;
 } kcfg_save_ctx_t;
 
-static void kcfg_save_job(void *arg)
+static bool kcfg_save_body(void *arg)
 {
     kcfg_save_ctx_t *c = (kcfg_save_ctx_t *)arg;
-    c->ok = kiln_cfg_store_save_current_ex(c->name, c->id_or_negative, c->out_id, /*recapture_pico_half=*/true,
-                                           c->reason_out, c->reason_cap);
+    return kiln_cfg_store_save_current_ex(c->name, c->id_or_negative, c->out_id, /*recapture_pico_half=*/true,
+                                          c->reason_out, c->reason_cap);
 }
 
 bool kiln_cfg_store_save_current(const char *name, int32_t id_or_negative, int32_t *out_id,
                                   char *reason_out, size_t reason_cap)
 {
-    /* Public entry point always recaptures the Pico half -- see kiln_cfg_
-     * store_save_current_ex()'s own doc comment above for why an explicit
-     * operator save/clone-from-live is exempt from the autosave paths'
-     * divergence hold-back. */
-    /* FWSLOT-L4: serialize with the flash-worker saves (autosave, KCFG refresh). A slot save mutates the table in place and a
-     * failed write rolls the entry back from a copy; an httpd save interleaved with a worker save could roll back over the
-     * other writer's result. A mutex across the write is NOT safe here (the write itself hops onto the worker, and the worker's
-     * own saves would then block on a lock held by a task waiting for the worker: deadlock). So the whole save runs ON the
-     * single-threaded flash worker: no new lock, the worker serializes it against every other save by construction. */
-    kcfg_save_ctx_t ctx = { name, id_or_negative, out_id, reason_out, reason_cap, false };
-    if (uart_bridge_ext_is_on_flash_worker()) {
-        kcfg_save_job(&ctx);
-        return ctx.ok;
-    }
-    if (uart_bridge_ext_run_on_flash_worker(kcfg_save_job, &ctx) != ESP_OK) {
-        return set_reason(reason_out, reason_cap, "flash worker unavailable -- kiln config not saved");
-    }
-    return ctx.ok;
+    /* Public entry point always recaptures the Pico half -- see kiln_cfg_store_save_current_ex()'s own doc comment above
+     * for why an explicit operator save/clone-from-live is exempt from the autosave paths' divergence hold-back. */
+    kcfg_save_ctx_t ctx = { name, id_or_negative, out_id, reason_out, reason_cap };
+    return kcfg_serialize(kcfg_save_body, &ctx, reason_out, reason_cap);
 }
+
+typedef struct {
+    int32_t src_id;
+    const char *name;
+    int32_t *out_id;
+    char *reason_out;
+    size_t reason_cap;
+} kcfg_clone_ctx_t;
+static bool kcfg_clone_body(void *arg);
 
 bool kiln_cfg_store_clone(int32_t src_id, const char *name, int32_t *out_id, char *reason_out,
                           size_t reason_cap)
 {
+    kcfg_clone_ctx_t ctx = { src_id, name, out_id, reason_out, reason_cap };
+    return kcfg_serialize(kcfg_clone_body, &ctx, reason_out, reason_cap);
+}
+
+static bool kcfg_clone_body(void *arg)
+{
+    const kcfg_clone_ctx_t *c = (const kcfg_clone_ctx_t *)arg;
+    const int32_t src_id = c->src_id;
+    const char *name = c->name;
+    int32_t *out_id = c->out_id;
+    char *reason_out = c->reason_out;
+    const size_t reason_cap = c->reason_cap;
     if (refuse_if_quarantined(reason_out, reason_cap)) {
         return false;
     }
@@ -1958,6 +1996,13 @@ bool kiln_cfg_store_slot_hardware_differs(int32_t id, char *msg, size_t msg_cap)
     return apply_hardware_differs(&s_store.entries[idx].pico, msg, msg_cap);
 }
 
+typedef struct {
+    int32_t id;
+    char *reason_out;
+    size_t reason_cap;
+} kcfg_apply_tail_ctx_t;
+static bool kcfg_apply_tail_body(void *arg);
+
 bool kiln_cfg_store_apply(int32_t id, bool ack_no_safety_processor, bool ack_hardware_differs,
                           char *reason_out, size_t reason_cap)
 {
@@ -2103,6 +2148,18 @@ bool kiln_cfg_store_apply(int32_t id, bool ack_no_safety_processor, bool ack_har
     if (!import_ok) {
         return false;
     }
+    /* FWSLOT-L4: only the tail (witness clear, pico-half drop, active_id, save) runs on the flash worker; kiln_cfg_store_lock()
+     * was released above and is never taken on the worker. */
+    kcfg_apply_tail_ctx_t tail = { id, reason_out, reason_cap };
+    return kcfg_serialize(kcfg_apply_tail_body, &tail, reason_out, reason_cap);
+}
+
+static bool kcfg_apply_tail_body(void *arg)
+{
+    const kcfg_apply_tail_ctx_t *c = (const kcfg_apply_tail_ctx_t *)arg;
+    const int32_t id = c->id;
+    char *reason_out = c->reason_out;
+    const size_t reason_cap = c->reason_cap;
     /* WP8b M1 / LOW-6: switching to a DIFFERENT kiln config must not inherit learned witness offsets (they were learned on the
      * outgoing kiln and the stamp can match by coincidence). Re-applying the already-active config clears nothing here (a
      * changed thermocouple/calibration still clears its zone through the zones-save stamp hook). Deliberately NOT the
@@ -2126,6 +2183,13 @@ bool kiln_cfg_store_apply(int32_t id, bool ack_no_safety_processor, bool ack_har
     return true;
 }
 
+typedef struct {
+    int32_t id;
+    char *reason_out;
+    size_t reason_cap;
+} kcfg_delete_ctx_t;
+static bool kcfg_delete_body(void *arg);
+
 bool kiln_cfg_store_delete(int32_t id, bool ack_no_safety_processor, char *reason_out, size_t reason_cap)
 {
     if (refuse_if_quarantined(reason_out, reason_cap)) {
@@ -2138,7 +2202,17 @@ bool kiln_cfg_store_delete(int32_t id, bool ack_no_safety_processor, char *reaso
     if (ota_http_check_interlocks(ack_no_safety_processor, reason_out, reason_cap) != OTA_INTERLOCK_OK) {
         return false;
     }
+    /* FWSLOT-L4: interlocks answered on the caller; only the mutation runs on the flash worker. */
+    kcfg_delete_ctx_t ctx = { id, reason_out, reason_cap };
+    return kcfg_serialize(kcfg_delete_body, &ctx, reason_out, reason_cap);
+}
 
+static bool kcfg_delete_body(void *arg)
+{
+    const kcfg_delete_ctx_t *c = (const kcfg_delete_ctx_t *)arg;
+    const int32_t id = c->id;
+    char *reason_out = c->reason_out;
+    const size_t reason_cap = c->reason_cap;
     int idx = find_index_by_id(id);
     if (idx < 0) {
         return set_reason(reason_out, reason_cap, "no saved kiln config with that id");
@@ -2183,8 +2257,27 @@ bool kiln_cfg_store_rename(int32_t id, const char *name)
     return kiln_cfg_store_rename_ex(id, name, NULL, 0);
 }
 
+typedef struct {
+    int32_t id;
+    const char *name;
+    char *reason_out;
+    size_t reason_cap;
+} kcfg_rename_ctx_t;
+static bool kcfg_rename_body(void *arg);
+
 bool kiln_cfg_store_rename_ex(int32_t id, const char *name, char *reason_out, size_t reason_cap)
 {
+    kcfg_rename_ctx_t ctx = { id, name, reason_out, reason_cap };
+    return kcfg_serialize(kcfg_rename_body, &ctx, reason_out, reason_cap);
+}
+
+static bool kcfg_rename_body(void *arg)
+{
+    const kcfg_rename_ctx_t *c = (const kcfg_rename_ctx_t *)arg;
+    const int32_t id = c->id;
+    const char *name = c->name;
+    char *reason_out = c->reason_out;
+    const size_t reason_cap = c->reason_cap;
     if (s_quarantined) {
         return false; /* H3 -- no reason_out on this function's signature; kiln_cfg_http.c's rename
                        * handler should call kiln_cfg_store_is_quarantined() itself for a specific message,
@@ -3255,6 +3348,7 @@ static void pico_half_dirty_drop_if_owned_by(int32_t slot)
     pico_half_dirty_lock_take();
     if (s_rf_n != 0 && s_rf_slot == slot) {
         s_rf_n = 0; /* a slot switch drops the refresh owed to the old slot */
+        s_rf_fail_n = 0;
     }
     if (s_pico_half_dirty && s_pico_half_dirty_slot == slot) {
         s_pico_half_dirty = false;
@@ -3563,6 +3657,9 @@ static void refresh_record_one(uint16_t id, const kiln_pkg_pico_source_t *src, i
         s_rf_n = 0; /* owed to a previous slot: drop, never re-target */
         s_rf_overflow = false;
     }
+    if (s_rf_n == 0) {
+        s_rf_fail_n = 0; /* a new batch starts with a clean failure count */
+    }
     s_rf_slot = active;
     if (!s_rf_overflow) {
         uint8_t i = 0;
@@ -3627,6 +3724,14 @@ bool kiln_cfg_store_pico_half_refresh_owed(void)
     bool owed = s_rf_n != 0;
     pico_half_dirty_lock_give();
     return owed;
+}
+
+bool kiln_cfg_store_pico_half_refresh_due_now(void)
+{
+    pico_half_dirty_lock_take();
+    bool due = s_rf_n != 0 && s_rf_fail_n == 0;
+    pico_half_dirty_lock_give();
+    return due;
 }
 
 bool kiln_cfg_store_service_pico_half_refresh(char *reason_out, size_t reason_cap)
@@ -3849,11 +3954,15 @@ size_t kiln_cfg_store_capture_expected_pico_fields(safety_ceiling_expected_param
      * live side too: the comparator walks this list). If the refresh is later dropped the ids leave the table, the next
      * evaluation includes them again and the real divergence warning returns. */
     uint16_t pending_ids[KCFG_REFRESH_MAX_IDS];
+    uint32_t pending_bits[KCFG_REFRESH_MAX_IDS];
+    uint8_t pending_flags[KCFG_REFRESH_MAX_IDS];
     uint8_t pending_n = 0;
     pico_half_dirty_lock_take();
     if (s_rf_n != 0 && !s_rf_overflow && s_rf_slot == active) {
         pending_n = s_rf_n;
         memcpy(pending_ids, s_rf_ids, sizeof(uint16_t) * pending_n);
+        memcpy(pending_bits, s_rf_bits, sizeof(uint32_t) * pending_n);
+        memcpy(pending_flags, s_rf_flags, pending_n);
     }
     pico_half_dirty_lock_give();
     size_t n = 0;
@@ -3862,11 +3971,21 @@ size_t kiln_cfg_store_capture_expected_pico_fields(safety_ceiling_expected_param
         if (!(p->flags & KILN_PKG_PARAM_FLAG_SET)) {
             continue; /* never fabricate a value for a param this slot never captured */
         }
-        bool in_flight = false;
-        for (uint8_t q = 0; q < pending_n && !in_flight; q++) {
-            in_flight = pending_ids[q] == p->param_id;
+        /* In flight: expect the RECORDED (confirmed-commit) value, not the slot's stale one. A live value equal to it gives no
+         * warning; any other change to the id (a non-intent write inside the window) diverges at once. */
+        uint32_t value_bits = p->value_bits;
+        bool skip_unset = false;
+        for (uint8_t q = 0; q < pending_n; q++) {
+            if (pending_ids[q] == p->param_id) {
+                if (!(pending_flags[q] & KILN_PKG_PARAM_FLAG_SET)) {
+                    skip_unset = true;
+                } else {
+                    value_bits = pending_bits[q];
+                }
+                break;
+            }
         }
-        if (in_flight) {
+        if (skip_unset) {
             continue;
         }
         if (p->param_id == SAFETY_PARAM_ID_ABS_MAX_TEMP_C) {
@@ -3896,14 +4015,14 @@ size_t kiln_cfg_store_capture_expected_pico_fields(safety_ceiling_expected_param
         switch (p->type) {
         case KILNLINK_PARAM_TYPE_BOOL:
         case KILNLINK_PARAM_TYPE_U8:
-            value = (float)(uint8_t)(p->value_bits & 0xFFu);
+            value = (float)(uint8_t)(value_bits & 0xFFu);
             break;
         case KILNLINK_PARAM_TYPE_U16:
-            value = (float)(uint16_t)(p->value_bits & 0xFFFFu);
+            value = (float)(uint16_t)(value_bits & 0xFFFFu);
             break;
         case KILNLINK_PARAM_TYPE_F32:
         default: {
-            uint32_t bits = p->value_bits;
+            uint32_t bits = value_bits;
             memcpy(&value, &bits, sizeof(value));
             break;
         }

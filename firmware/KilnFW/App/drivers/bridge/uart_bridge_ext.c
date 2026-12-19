@@ -860,6 +860,8 @@ esp_err_t uart_bridge_ext_post_trace_on_flash_worker(void (*fn)(void *arg))
     if (s_bx_trace_fn) {
         err = ESP_ERR_INVALID_STATE; /* previous trace post not yet picked up */
     } else if (s_bx_trace_owner_fn && s_bx_trace_owner_fn != fn) {
+        ESP_LOGE(UART_BRIDGE_EXT_TAG, "trace slot has exactly one poster (%p); a SECOND poster (%p) was refused",
+                 (void *)s_bx_trace_owner_fn, (void *)fn);
         err = ESP_ERR_NOT_SUPPORTED; /* trace slot has exactly one poster */
     } else {
         s_bx_trace_owner_fn = fn;
@@ -886,6 +888,8 @@ esp_err_t uart_bridge_ext_post_witness_on_flash_worker(void (*fn)(void *arg))
     if (s_bx_witness_fn) {
         err = ESP_ERR_INVALID_STATE;
     } else if (s_bx_witness_owner_fn && s_bx_witness_owner_fn != fn) {
+        ESP_LOGE(UART_BRIDGE_EXT_TAG, "witness slot has exactly one poster (%p); a SECOND poster (%p) was refused",
+                 (void *)s_bx_witness_owner_fn, (void *)fn);
         err = ESP_ERR_NOT_SUPPORTED; /* witness slot has exactly one poster */
     } else {
         s_bx_witness_owner_fn = fn;

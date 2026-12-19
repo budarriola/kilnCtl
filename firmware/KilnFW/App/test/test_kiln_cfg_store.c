@@ -98,6 +98,18 @@ static void *kcs_test_scratch_alloc(size_t n)
     return persist_scratch_alloc(n);
 }
 #define persist_scratch_alloc kcs_test_scratch_alloc
+// FWSLOT test-only failure hook: lets a test make the package hash computation fail (the hash-compute branch of L2).
+#include "../drivers/persist/kiln_package.h"
+static bool s_kcs_hash_fail = false;
+static bool kcs_test_compute_hash(uint16_t pkg_schema, const uint8_t *esp_blob, uint16_t esp_blob_len,
+                                  const kiln_pkg_safety_t *pico, uint32_t *out_hash)
+{
+    if (s_kcs_hash_fail) {
+        return false;
+    }
+    return kiln_package_compute_hash(pkg_schema, esp_blob, esp_blob_len, pico, out_hash);
+}
+#define kiln_package_compute_hash kcs_test_compute_hash
 #define malloc kiln_cfg_store_test_malloc
 
 #include "../drivers/persist/kiln_cfg_store.c"
@@ -5537,14 +5549,29 @@ static void test_fwslot_l1_pending_ids_not_compared_until_dropped(void)
     TEST_CHECK(kcfg_expected_has(0x0203u), "before the commit is recorded the id is compared (and would diverge)");
     kiln_cfg_store_refresh_active_pico_half(ids, 1);
     TEST_CHECK(kiln_cfg_store_pico_half_refresh_owed(), "refresh owed");
-    TEST_CHECK(!kcfg_expected_has(0x0203u), "owed: the pending id is skipped, no false warning");
+    {
+        bool f = false;
+        float exp = kcfg_expected_value(0x0203u, &f);
+        TEST_CHECK(f && exp == 45.0f, "owed: the pending id is expected at the RECORDED value (live 45 matches: no false warning)");
+    }
     TEST_CHECK(kcfg_expected_has(0x0205u), "bystander ids are still compared");
     uint16_t v50[] = { 50u };
-    kcfg_stage(ids, v50, 1, 0x00CE); // changed behind the ESP's back: the service drops the refresh
+    kcfg_stage(ids, v50, 1, 0x00CE); // a non-intent change to the pending id inside the window
+    {
+        bool f = false;
+        float exp = kcfg_expected_value(0x0203u, &f);
+        TEST_CHECK(f && exp == 45.0f && exp != 50.0f,
+                   "a non-intent change to a pending id still diverges at once (expected stays the recorded 45, live is 50)");
+    }
+    // the service then drops the refresh (value changed since the commit)
     char reason[96] = {0};
     TEST_CHECK(kiln_cfg_store_service_pico_half_refresh(reason, sizeof(reason)), "service returns");
     TEST_CHECK(!kiln_cfg_store_pico_half_refresh_owed(), "refresh dropped");
-    TEST_CHECK(kcfg_expected_has(0x0203u), "dropped: the id is compared again, so the warning returns");
+    {
+        bool f = false;
+        float exp = kcfg_expected_value(0x0203u, &f);
+        TEST_CHECK(f && exp == 30.0f, "dropped: the slot's own value is expected again, so the warning returns");
+    }
 }
 
 static void test_fwslot_l2_hash_failure_with_pending_merge_fails_the_save(void)
@@ -5573,6 +5600,58 @@ static void test_fwslot_l2_hash_failure_with_pending_merge_fails_the_save(void)
     TEST_CHECK(kcfg_val(0x0203u) == 45.0f && !kiln_cfg_store_pico_half_refresh_owed(), "merged once the failure clears");
     uint32_t hash2 = 0;
     TEST_CHECK(kiln_cfg_store_get_package_identity(active, NULL, NULL, &hash2) && hash2 != hash0, "hash tracks the merge");
+}
+
+static void test_fwslot_l2b_hash_compute_failure_with_pending_merge_fails_the_save(void)
+{
+    TEST_SECTION("FWSLOT-L2b: the hash COMPUTE failing (not the alloc) while a merge is pending also fails the save");
+    kcfg_seed_slot();
+    uint16_t ids[] = { 0x0203u };
+    uint16_t v45[] = { 45u };
+    kcfg_stage(ids, v45, 1, 0x00CD);
+    kiln_cfg_store_refresh_active_pico_half(ids, 1);
+    s_kcs_hash_fail = true;
+    char reason[160] = {0};
+    TEST_CHECK(!kiln_cfg_store_service_pico_half_refresh(reason, sizeof(reason)), "the refresh save FAILS");
+    s_kcs_hash_fail = false;
+    TEST_CHECK(kiln_cfg_store_pico_half_refresh_owed() && kcfg_val(0x0203u) == 30.0f, "owed, merged value not kept");
+    TEST_CHECK(kiln_cfg_store_service_pico_half_refresh(reason, sizeof(reason)) && kcfg_val(0x0203u) == 45.0f,
+               "retry succeeds");
+}
+
+static void test_fwslot_l3b_fail_count_resets_with_a_new_batch(void)
+{
+    TEST_SECTION("FWSLOT: the refresh failure count resets on a new batch and on a slot drop; due_now follows it");
+    reset_state_cfg_fs();
+    TEST_CHECK(cfg_fs_init(KCFG_SCRATCH_BASE, NULL) == ESP_OK, "cfg_fs mounts");
+    int32_t id1 = -1;
+    char reason[96] = {0};
+    TEST_CHECK(kiln_cfg_store_save_current("Live Kiln", -1, &id1, reason, sizeof(reason)), "save succeeds");
+    uint16_t ids[] = { 0x0203u, 0x0205u, 0x0206u };
+    uint16_t v[] = { 30u, 10u, 20u };
+    kcfg_stage(ids, v, 3, 0x00CC);
+    TEST_CHECK(kiln_cfg_store_test_recapture_pico_half_confirmed(reason, sizeof(reason)), "seed capture");
+    uint16_t v45[] = { 45u };
+    kcfg_stage(ids, v45, 1, 0x00CD);
+    kiln_cfg_store_refresh_active_pico_half(ids, 1);
+    TEST_CHECK(kiln_cfg_store_pico_half_refresh_due_now(), "owed and never failed: due on the next tick");
+    kiln_cfg_store_cfg_fs_set_write_fn(ps02_failing_write);
+    for (int i = 0; i < 3; i++) {
+        TEST_CHECK(!kiln_cfg_store_service_pico_half_refresh(reason, sizeof(reason)), "failure");
+    }
+    TEST_CHECK(kiln_cfg_store_pico_half_refresh_owed() && !kiln_cfg_store_pico_half_refresh_due_now(),
+               "after a failure it is owed but no longer due on the next tick (5 s interval applies)");
+    pico_half_dirty_drop_if_owned_by(kiln_cfg_store_get_active_id());
+    TEST_CHECK(s_rf_fail_n == 0, "a slot drop resets the failure count");
+    s_rf_fail_n = 3;
+    s_rf_n = 0;
+    kiln_cfg_store_refresh_active_pico_half(ids, 1);
+    TEST_CHECK(s_rf_fail_n == 0, "recording a new batch resets the failure count");
+    for (int i = 0; i < 4; i++) {
+        TEST_CHECK(!kiln_cfg_store_service_pico_half_refresh(reason, sizeof(reason)), "failure (fresh batch)");
+    }
+    TEST_CHECK(kiln_cfg_store_pico_half_refresh_owed(), "still owed after 4 fresh failures: stale count did not carry over");
+    kiln_cfg_store_cfg_fs_set_write_fn(NULL);
 }
 
 static void test_fwslot_l3_unsaveable_refresh_is_dropped(void)
@@ -5618,8 +5697,8 @@ static esp_err_t l4_failing_write_on_worker(const char *path, const void *data, 
 
 static void test_fwslot_l4_http_save_runs_on_the_flash_worker(void)
 {
-    TEST_SECTION("FWSLOT-L4: kiln_cfg_store_save_current() runs on the flash worker (serialized with autosave); a failed save "
-                 "rolls back and a later writer's result survives");
+    TEST_SECTION("FWSLOT-L4 (SEQUENTIAL simulation, not a concurrent race): kiln_cfg_store_save_current() runs on the flash worker; "
+                 "a failed save rolls back and a later writer's result is not undone");
     reset_state_cfg_fs();
     TEST_CHECK(cfg_fs_init(KCFG_SCRATCH_BASE, NULL) == ESP_OK, "cfg_fs mounts");
     int32_t id1 = -1;
@@ -5643,6 +5722,65 @@ static void test_fwslot_l4_http_save_runs_on_the_flash_worker(void)
     TEST_CHECK(kiln_cfg_store_save_current("Writer C", id1, NULL, reason, sizeof(reason)), "C on the worker succeeds");
     g_flash_hop_stub_on_worker = false;
     TEST_CHECK(g_main_exe_worker_dispatches == d1, "no nested dispatch from the worker");
+}
+
+extern void test_main_exe_worker_set_submit_err(esp_err_t err);
+
+static void test_fwslot_l4_worker_unavailable_is_a_persist_failure(void)
+{
+    TEST_SECTION("FWSLOT-L4: a flash worker that cannot be reached is a STORAGE fault (answers 500), not a bad request");
+    reset_state_cfg_fs();
+    TEST_CHECK(cfg_fs_init(KCFG_SCRATCH_BASE, NULL) == ESP_OK, "cfg_fs mounts");
+    char reason[160] = {0};
+    int32_t id = -1;
+    test_main_exe_worker_set_submit_err(ESP_ERR_INVALID_STATE);
+    bool ok = kiln_cfg_store_save_current("Nowhere", -1, &id, reason, sizeof(reason));
+    test_main_exe_worker_set_submit_err(ESP_OK);
+    TEST_CHECK(!ok, "the save fails");
+    TEST_CHECK(kiln_cfg_store_reason_is_persist_failure(reason), "the reason carries KILN_CFG_PERSIST_FAIL_TEXT (HTTP 500)");
+}
+
+static void test_fwslot_l4_all_mutations_run_on_the_worker(void)
+{
+    TEST_SECTION("FWSLOT-L4: clone, rename and delete are dispatched onto the flash worker (apply dispatches only its tail)");
+    int32_t id1 = kcfg_seed_slot();
+    char reason[160] = {0};
+    int32_t id2 = -1;
+    unsigned d = g_main_exe_worker_dispatches;
+    TEST_CHECK(kiln_cfg_store_clone(id1, "Copy", &id2, reason, sizeof(reason)), "clone succeeds");
+    TEST_CHECK(g_main_exe_worker_dispatches == d + 1, "clone ran on the worker");
+    d = g_main_exe_worker_dispatches;
+    TEST_CHECK(kiln_cfg_store_rename_ex(id2, "Copy Two", reason, sizeof(reason)), "rename succeeds");
+    TEST_CHECK(g_main_exe_worker_dispatches == d + 1, "rename ran on the worker");
+    d = g_main_exe_worker_dispatches;
+    TEST_CHECK(kiln_cfg_store_delete(id2, false, reason, sizeof(reason)), "delete succeeds");
+    TEST_CHECK(g_main_exe_worker_dispatches == d + 1, "delete ran on the worker");
+    test_main_exe_worker_set_submit_err(ESP_FAIL);
+    TEST_CHECK(!kiln_cfg_store_rename_ex(id1, "Nope", reason, sizeof(reason)) &&
+                   kiln_cfg_store_reason_is_persist_failure(reason),
+               "rename with an unreachable worker is a persist failure");
+    TEST_CHECK(!kiln_cfg_store_clone(id1, "Nope2", &id2, reason, sizeof(reason)) &&
+                   kiln_cfg_store_reason_is_persist_failure(reason),
+               "clone with an unreachable worker is a persist failure");
+    test_main_exe_worker_set_submit_err(ESP_OK);
+}
+
+static void test_fwslot_l4_rename_then_refresh_save_keeps_the_new_name_sequential(void)
+{
+    TEST_SECTION("FWSLOT-L4 (SEQUENTIAL simulation, not a concurrent race): a rename followed by a refresh save keeps the new "
+                 "name");
+    int32_t id1 = kcfg_seed_slot();
+    uint16_t ids[] = { 0x0203u };
+    uint16_t v45[] = { 45u };
+    kcfg_stage(ids, v45, 1, 0x00CD);
+    kiln_cfg_store_refresh_active_pico_half(ids, 1);
+    char reason[160] = {0};
+    TEST_CHECK(kiln_cfg_store_rename_ex(id1, "Renamed Kiln", reason, sizeof(reason)), "rename while a refresh is owed");
+    TEST_CHECK(kiln_cfg_store_service_pico_half_refresh(reason, sizeof(reason)), "refresh service saves");
+    char name[KILN_CFG_NAME_MAX_LEN + 1];
+    TEST_CHECK(kiln_cfg_store_get_name(id1, name, sizeof(name)) && strcmp(name, "Renamed Kiln") == 0,
+               "the renamed slot keeps its new name through the refresh save");
+    TEST_CHECK(kcfg_val(0x0203u) == 45.0f, "and the refresh landed");
 }
 
 static void test_unsanctioned_divergence_still_blocks_autosave_recapture(void)
@@ -5911,8 +6049,13 @@ void run_test_kiln_cfg_store(void)
     test_refresh_kept_when_save_as_new_fails();
     test_fwslot_l1_pending_ids_not_compared_until_dropped();
     test_fwslot_l2_hash_failure_with_pending_merge_fails_the_save();
+    test_fwslot_l2b_hash_compute_failure_with_pending_merge_fails_the_save();
     test_fwslot_l3_unsaveable_refresh_is_dropped();
+    test_fwslot_l3b_fail_count_resets_with_a_new_batch();
     test_fwslot_l4_http_save_runs_on_the_flash_worker();
+    test_fwslot_l4_worker_unavailable_is_a_persist_failure();
+    test_fwslot_l4_all_mutations_run_on_the_worker();
+    test_fwslot_l4_rename_then_refresh_save_keeps_the_new_name_sequential();
     test_unsanctioned_divergence_still_blocks_autosave_recapture();
     test_recapture_pico_half_confirmed_suppressed_while_swap_pending();
     test_apply_autosave_targets_incoming_slot_via_real_override();

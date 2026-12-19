@@ -1047,8 +1047,16 @@ means: go back to the 160 MHz image (item 9) and report it.
    reading stays fresh. Cold-junction temperatures read sane (within the room range, no step at the clock change).
 6. SX1509 I2C error count stays zero; relay readback matches the commanded state; no ghost or missed touch taps over a
    5 minute tap test.
-7. Heap, PSRAM and task stack low-water marks stay at or above their tripwire floors (`check_all_task_stack_budgets`,
-   `check_kilnfw_dram_bss_budget`, the DRAM largest-free-block alarm); none is lower than the value in section 7.3.
+7. Runtime low-water marks, read from the running board (separate from the static ELF checks below):
+   - `GET /api/status` `heap_internal`: `min_free` at or above 8192 B (the internal floor) and `largest_free_block` at or above
+     7168 B (`KILN_DRAM_LARGEST_ALARM_BYTES`, `dram_margin.h`); `free` at or above 11903 B (`KILN_DRAM_FREE_ALARM_BYTES`).
+   - `heap_dma.min_free` and the PSRAM `min_free` do not fall below the values recorded at the start of the soak by more than
+     10 percent (a working limit, not a measured one: no earlier baseline exists, so the start-of-soak reading is the
+     reference here).
+   - Per-task stack low-water: no task reports a `stack_margin` HWM below its registered floor (diagnostics page / `stack_margin`
+     MCP tool).
+   Static, from the built ELF (run before flashing, they say nothing about runtime): `check_all_task_stack_budgets`,
+   `check_httpd_task_stack_budget` and `check_kilnfw_dram_bss_budget` all pass.
 8. LCD flush stats: `display_flush_us` mean at most 40 ms and worst case at most 150 ms (one 320x480 full-screen flush on
    the shared SPI bus), with zero dropped flushes.
 9. One update cycle that ends ready to use, and a rollback to the previous 160 MHz image that still boots.

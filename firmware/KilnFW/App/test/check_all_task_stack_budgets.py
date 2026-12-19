@@ -752,6 +752,12 @@ TASKS = [
              ("cfgfs_file_write_job", "diagnostics_http.c"),
              ("execute_scope_job", "factory_reset.c"),
              ("safety_poll_pico_half_recapture_job", "safety_link_poll.c"),
+             # FWSLOT: every kiln config slot mutation (save/clone/rename/delete/apply tail) runs here, and the witness
+             # flush and firing trace flush are posted/dispatched jobs of their own.
+             ("kcfg_save_job", "kiln_cfg_store.c"),
+             ("zones_witness_post_flush_job", "zones_config_store.c"),
+             ("zones_witness_flush_job", "zones_config_store.c"),
+             ("firing_trace_flush_job", "firing_trace.c"),
          ]),
     dict(name="pico_auto_update", root="pico_auto_update_task",
          # Review finding (Pico-image-embed pass, 2026-09-20): this task's

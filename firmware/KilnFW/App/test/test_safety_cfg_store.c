@@ -138,6 +138,7 @@ bool g_hop_stub_internal_stack = false; // shared by the other main-executable t
 static int s_stub_flash_worker_calls = 0;
 static esp_err_t s_stub_flash_worker_submit_err = ESP_OK; // returned instead of running the job, if != ESP_OK
 
+void test_main_exe_worker_set_submit_err(esp_err_t err); // FWSLOT: simulate "worker not started" from test_kiln_cfg_store.c
 unsigned g_main_exe_worker_dispatches = 0; // FWSLOT-L4: read by test_kiln_cfg_store.c (shared main executable)
 esp_err_t uart_bridge_ext_run_on_flash_worker(void (*fn)(void *arg), void *arg)
 {
@@ -162,6 +163,11 @@ esp_err_t uart_bridge_ext_run_on_flash_worker(void (*fn)(void *arg), void *arg)
         fake_kv_set_write_safe_here(prev_safe);
     }
     return ESP_OK;
+}
+
+void test_main_exe_worker_set_submit_err(esp_err_t err)
+{
+    s_stub_flash_worker_submit_err = err;
 }
 
 static void stub_reset(void)

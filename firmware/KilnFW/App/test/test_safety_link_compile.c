@@ -224,7 +224,9 @@ bool kiln_cfg_store_pico_half_recapture_pending(void) { return s_stub_recapture_
 static bool s_stub_refresh_owed = false;
 static int s_stub_refresh_service_calls = 0;
 static bool s_stub_restore_in_flight = false;
+static bool s_stub_refresh_failed = false;
 bool kiln_cfg_store_pico_half_refresh_owed(void) { return s_stub_refresh_owed; }
+bool kiln_cfg_store_pico_half_refresh_due_now(void) { return s_stub_refresh_owed && !s_stub_refresh_failed; }
 bool kiln_cfg_store_service_pico_half_refresh(char *reason_out, size_t reason_cap)
 {
     if (reason_out && reason_cap > 0) { reason_out[0] = 0; }
@@ -3284,6 +3286,18 @@ static void test_refresh_owed_posts_despite_standing_divergence(void)
     safety_poll_service_pico_half_recapture();
     TEST_CHECK(s_stub_posted_fn != NULL, "an owed refresh is posted again within one poll tick, not after 5 s");
     stub_run_posted_job_as_the_worker_would();
+    // After a failed refresh save the 5 s interval applies again (so the 5-failure give-up spans ~25 s).
+    s_stub_refresh_owed = true;
+    s_stub_refresh_failed = true;
+    s_stub_posted_fn = NULL;
+    s_fake_tick_count += 500u;
+    safety_poll_service_pico_half_recapture();
+    TEST_CHECK(s_stub_posted_fn == NULL, "owed but already failed once: the 5 s interval throttles the retry");
+    s_fake_tick_count += 6000u;
+    safety_poll_service_pico_half_recapture();
+    TEST_CHECK(s_stub_posted_fn != NULL, "...and it retries once the interval has passed");
+    stub_run_posted_job_as_the_worker_would();
+    s_stub_refresh_failed = false;
     // ...whereas with nothing owed the 5 s throttle still applies.
     s_stub_refresh_owed = false;
     s_stub_recapture_pending = true;

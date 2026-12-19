@@ -395,7 +395,7 @@ static void safety_poll_service_pico_half_recapture(void)
     TickType_t now = xTaskGetTickCount();
     /* FWSLOT-L1: an owed KCFG-STALE refresh is serviced on the very next tick, not after the 5 s housekeeping interval:
      * until it lands the slot trails the Pico by the operator's own commit. */
-    const bool owed_now = kiln_cfg_store_pico_half_refresh_owed();
+    const bool owed_now = kiln_cfg_store_pico_half_refresh_due_now();
     if (s_checked_once && !owed_now &&
         (now - s_last_check_ticks) < pdMS_TO_TICKS(SAFETY_POLL_RECAPTURE_INTERVAL_MS)) {
         return;
@@ -467,7 +467,7 @@ static void safety_poll_service_pico_half_recapture(void)
         if (due) {
             ESP_LOGW("safety_poll",
                      "deferred Pico-half recapture not posted to the flash worker: %s "
-                     "(still pending, retrying in %u ms; %u earlier refusal(s) suppressed)",
+                     "(still pending, retrying on the next poll tick (or in %u ms for the normal recapture); %u earlier refusal(s) suppressed)",
                      esp_err_to_name(post_err), (unsigned)SAFETY_POLL_RECAPTURE_INTERVAL_MS,
                      (unsigned)s_suppressed);
             s_last_log_ticks = now;

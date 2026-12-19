@@ -16,6 +16,7 @@
 /* nvs_flash.h kept for NVS_DEFAULT_PART_NAME only -- see wifi_prov_nvs.c's
  * identical comment; every actual nvs_*() call in this file below now goes
  * through hal_kv_*() instead. */
+#include "flash_worker.h" /* uart_bridge_ext_run_on_flash_worker / _post_*_on_flash_worker prototypes */
 #include "nvs_flash.h"
 
 #include "freertos/FreeRTOS.h"
@@ -626,7 +627,7 @@ static void zones_witness_report_live(void)
 
 /* WP8b M3: queued by witness_offsets_set/import/clear_all after a failed write: a flush retry on the flash worker (inline when
  * already on it). Never reached under the witness save lock. */
-esp_err_t uart_bridge_ext_run_on_flash_worker(void (*fn)(void *arg), void *arg);
+#include "flash_worker.h" /* uart_bridge_ext_run_on_flash_worker / _post_*_on_flash_worker prototypes */
 bool uart_bridge_ext_is_on_flash_worker(void);
 static void zones_witness_flush_job(void *arg)
 {
@@ -646,7 +647,7 @@ static void zones_witness_request_flush(void)
 
 /* Non-blocking post (flash_worker.h): NEVER awaited. Used from safety_poll_task, the sole ESP->Pico heartbeat sender (an await
  * there can stall the heartbeat past S6b's link timeout). */
-esp_err_t uart_bridge_ext_post_witness_on_flash_worker(void (*fn)(void *arg)); /* FWSLOT-H1: own slot, not the safety recapture's */
+/* FWSLOT-H1: the witness flush posts through its own slot (flash_worker.h), never the safety recapture's. */
 static void zones_witness_post_flush_job(void *arg)
 {
     zones_witness_flush_job(arg);

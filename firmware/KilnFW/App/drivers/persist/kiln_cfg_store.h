@@ -591,6 +591,9 @@ void kiln_cfg_store_refresh_active_pico_half(const uint16_t *ids, size_t n);
 
 /* True while a refresh recorded above has not yet been performed or dropped. */
 bool kiln_cfg_store_pico_half_refresh_owed(void);
+/* FWSLOT: true while a refresh is owed AND no save of it has failed yet. The poll task services such a refresh on its next
+ * tick; after a failure it falls back to the 5 s interval, so the 5-failure give-up spans about 25 s, not 2.5 s. */
+bool kiln_cfg_store_pico_half_refresh_due_now(void);
 
 /* Performs the pending refresh (one NVS/file save: flash-worker context only). Compare-and-clears, so a commit
  * recorded while it ran stays pending. Pending (kept) on swap-pending or save failure; dropped with a WARN when
