@@ -22,6 +22,28 @@ bool update_task_image_has_s7_persist(const uint8_t *img, size_t len)
     return (saftyfw_image_identity_find_caps(img, len) & SAFTYFW_IMAGE_CAP_S7_PERSIST) != 0u;
 }
 
+update_task_s7_slots_t update_task_s7_slots_to_check(bool rollback, bool rollback_allowed, bool active_pending_verify,
+                                                      bool other_bootable)
+{
+    update_task_s7_slots_t s = { false, false };
+    if (rollback) {
+        s.check_other = rollback_allowed;
+        return s;
+    }
+    s.check_active = true;
+    s.check_other = active_pending_verify && other_bootable;
+    return s;
+}
+
+bool update_task_s7_slots_all_persist(update_task_s7_slots_t slots, bool active_has_s7_persist,
+                                       bool other_has_s7_persist)
+{
+    if (!slots.check_active && !slots.check_other) {
+        return false;
+    }
+    return (!slots.check_active || active_has_s7_persist) && (!slots.check_other || other_has_s7_persist);
+}
+
 bool update_task_reboot_policy_decide(bool relay_energized, bool transfer_active, bool trip_ineffective,
                                        uint16_t latched_trip_mask, bool estop_pressed, bool image_s7_persist,
                                        const char **out_reason, uint8_t *out_reason_code)

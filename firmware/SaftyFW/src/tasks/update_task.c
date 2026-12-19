@@ -995,11 +995,20 @@ static bool update_task_next_image_has_s7_persist(bool rollback)
         meta.active_slot >= BOOTLOADER_SLOT_COUNT) {
         return false;
     }
-    if (!rollback) {
-        return update_task_slot_image_has_s7_persist(&meta, meta.active_slot);
+    const uint8_t active = meta.active_slot;
+    const uint8_t other = (uint8_t)(1u - active);
+    bool rollback_allowed = false;
+    if (rollback) {
+        const bootloader_rollback_decision_t d = bootloader_decide_rollback(&meta, active);
+        rollback_allowed = d.allowed && d.other_slot == other;
     }
-    bootloader_rollback_decision_t d = bootloader_decide_rollback(&meta, meta.active_slot);
-    return d.allowed && update_task_slot_image_has_s7_persist(&meta, d.other_slot);
+    const uint8_t other_state = meta.slots[other].state;
+    const bool other_bootable = other_state == BOOTLOADER_SLOT_VALID || other_state == BOOTLOADER_SLOT_PENDING_VERIFY;
+    const update_task_s7_slots_t slots = update_task_s7_slots_to_check(
+        rollback, rollback_allowed, meta.slots[active].state == BOOTLOADER_SLOT_PENDING_VERIFY, other_bootable);
+    const bool active_has = slots.check_active && update_task_slot_image_has_s7_persist(&meta, active);
+    const bool other_has = slots.check_other && update_task_slot_image_has_s7_persist(&meta, other);
+    return update_task_s7_slots_all_persist(slots, active_has, other_has);
 }
 
 static bool update_task_s7_released_latch(uint16_t trip_mask, bool estop_pressed)

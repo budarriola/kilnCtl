@@ -55,6 +55,24 @@ bool update_task_begin_trip_gate_ok(uint16_t latched_trip_mask);
 // NULL/short/v2-only/corrupt images answer false. Pure; update_task.c feeds it the XIP-mapped slot.
 bool update_task_image_has_s7_persist(const uint8_t *img, size_t len);
 
+// Which slot images' S7_PERSIST capability the S7 gate must see (review M1, 2026-12-19). A plain REBOOT boots the
+// active slot; but while that slot is PENDING_VERIFY (an unconfirmed trial image) the bootloader falls back to the
+// OTHER slot after its boot attempts run out, so a trial image that never confirms could be rebooted repeatedly with
+// S7 latched and the E-stop released until an older image without the S7 restore boots. So both are checked then
+// (when the other slot is bootable). A ROLLBACK boots only the other slot: check_other, never check_active.
+// rollback_allowed is bootloader_decide_rollback()'s verdict (false => nothing may be trusted => refuse).
+typedef struct {
+    bool check_active;
+    bool check_other;
+} update_task_s7_slots_t;
+
+update_task_s7_slots_t update_task_s7_slots_to_check(bool rollback, bool rollback_allowed, bool active_pending_verify,
+                                                      bool other_bootable);
+
+// True iff every slot named by `slots` carries the capability, and at least one slot was named.
+bool update_task_s7_slots_all_persist(update_task_s7_slots_t slots, bool active_has_s7_persist,
+                                       bool other_has_s7_persist);
+
 // The whole of update_task_reboot_allowed()'s decision, as a pure function
 // of its two live inputs:
 //

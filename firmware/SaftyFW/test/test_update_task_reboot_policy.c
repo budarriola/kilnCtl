@@ -18,6 +18,7 @@
 // in for real, not restated) across the full 2x2 state matrix and asserts
 // both the returned bool and the reason code every time.
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 #include <string.h>
 
@@ -509,8 +510,53 @@ static void test_image_without_s7_persist_still_refused(void)
                "E-stop pressed still allows both without the capability");
 }
 
+static void test_s7_persist_v3_must_match_v2(void)
+{
+    TEST_SECTION("L1: a v3 record that does not match the image's v2 record (or has no v2) never grants S7_PERSIST");
+    uint8_t img[512];
+    size_t n = build_fake_image(img, sizeof(img), true, true, SAFTYFW_IMAGE_CAP_S7_PERSIST);
+    TEST_CHECK(update_task_image_has_s7_persist(img, n), "matching v2+v3 grants");
+    img[256 + offsetof(saftyfw_image_identity_v3_t, commit)] = 'x';
+    TEST_CHECK(!update_task_image_has_s7_persist(img, n), "v3 with a different commit does not grant");
+    n = build_fake_image(img, sizeof(img), true, true, SAFTYFW_IMAGE_CAP_S7_PERSIST);
+    img[256 + offsetof(saftyfw_image_identity_v3_t, link_protocol_version)] ^= 1u;
+    TEST_CHECK(!update_task_image_has_s7_persist(img, n), "v3 with a different link protocol does not grant");
+    n = build_fake_image(img, sizeof(img), false, true, SAFTYFW_IMAGE_CAP_S7_PERSIST);
+    TEST_CHECK(!update_task_image_has_s7_persist(img, n), "v3 without any v2 record does not grant");
+}
+
+static void test_s7_slots_to_check_policy(void)
+{
+    TEST_SECTION("review M1: which slots' S7_PERSIST the reboot/rollback gates need");
+    // Normal post-update: running image (other slot after the swap) is VALID -> only the active slot is checked.
+    update_task_s7_slots_t s = update_task_s7_slots_to_check(false, false, false, true);
+    TEST_CHECK(s.check_active && !s.check_other, "active VALID: only the active slot is checked");
+    TEST_CHECK(update_task_s7_slots_all_persist(s, true, false), "active VALID with the bit: allowed (other slot irrelevant)");
+    TEST_CHECK(!update_task_s7_slots_all_persist(s, false, true), "active VALID without the bit: refused");
+    // Freshly installed trial image, previous (running) image in the other slot has the bit: allowed.
+    s = update_task_s7_slots_to_check(false, false, true, true);
+    TEST_CHECK(s.check_active && s.check_other, "active PENDING_VERIFY + bootable fallback: both slots are checked");
+    TEST_CHECK(update_task_s7_slots_all_persist(s, true, true), "trial image and fallback both carry the bit: allowed");
+    TEST_CHECK(!update_task_s7_slots_all_persist(s, true, false), "trial image has the bit but the fallback does not: refused");
+    TEST_CHECK(!update_task_s7_slots_all_persist(s, false, true), "fallback has the bit but the trial image does not: refused");
+    // Fallback not bootable: nothing to fall back to, only the active slot counts.
+    s = update_task_s7_slots_to_check(false, false, true, false);
+    TEST_CHECK(s.check_active && !s.check_other, "active PENDING_VERIFY, fallback not bootable: only the active slot is checked");
+    TEST_CHECK(update_task_s7_slots_all_persist(s, true, false), "...and it is allowed when the active slot has the bit");
+    // Rollback: target (other) slot only; refused when rollback itself is not allowed.
+    s = update_task_s7_slots_to_check(true, true, true, true);
+    TEST_CHECK(!s.check_active && s.check_other, "rollback checks the target slot only");
+    TEST_CHECK(update_task_s7_slots_all_persist(s, false, true), "rollback allowed when the target has the bit, running image irrelevant");
+    TEST_CHECK(!update_task_s7_slots_all_persist(s, true, false), "rollback refused when the target lacks the bit");
+    s = update_task_s7_slots_to_check(true, false, false, true);
+    TEST_CHECK(!s.check_active && !s.check_other && !update_task_s7_slots_all_persist(s, true, true),
+               "rollback not allowed by the bootloader rules: nothing checked, refused");
+}
+
 void run_test_update_task_reboot_policy(void)
 {
+    test_s7_persist_v3_must_match_v2();
+    test_s7_slots_to_check_policy();
     test_s7_persist_image_lets_released_estop_reboot();
     test_image_without_s7_persist_still_refused();
     test_s7_reboot_and_rollback_need_estop_pressed();
