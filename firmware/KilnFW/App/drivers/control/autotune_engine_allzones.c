@@ -132,8 +132,10 @@ bool autotune_az_start_warning(float total_s, char *out, size_t cap)
     if (!out || cap == 0u) return false;
     out[0] = '\0';
     if (!(total_s >= AUTOTUNE_AZ_WARN_FRAC * AUTOTUNE_AZ_RUN_CAP_S)) return false;
-    snprintf(out, cap, "predicted run time %.1f h is %.0f%% or more of the %.0f h limit: a slow kiln may run out of time, and the relay or the result may then be flagged",
-             (double)(total_s / 3600.0f), (double)(AUTOTUNE_AZ_WARN_FRAC * 100.0f), (double)(AUTOTUNE_AZ_RUN_CAP_S / 3600.0f));
+    /* integers only: a %f conversion pulls the float printf path into the httpd start path, 448 B over the httpd stack ceiling (measured) */
+    const unsigned tenths = (unsigned)(total_s / 360.0f + 0.5f);
+    snprintf(out, cap, "predicted run time %u.%u h is %u%% or more of the %u h limit: a slow kiln may run out of time, and the relay or the result may then be flagged",
+             tenths / 10u, tenths % 10u, (unsigned)(AUTOTUNE_AZ_WARN_FRAC * 100.0f + 0.5f), (unsigned)(AUTOTUNE_AZ_RUN_CAP_S / 3600.0f));
     return true;
 }
 
