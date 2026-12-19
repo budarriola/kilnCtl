@@ -1927,6 +1927,10 @@ const ctLeaveTest = (function testLeavingCtSetupAsks() {
   assert(/safety trip is latched/.test(html) && /firing will be refused/.test(html) && /Clear Trip/.test(html) &&
     /href="\/safety"/.test(html) && !/Fix this/.test(html) && !/Setup NOT complete/.test(html),
     'runtime notice says latched, refused, Clear Trip, links /safety, no setup wording');
+  // A link-down (cannot_yet) trip item must not claim a latched trip.
+  const htmlDown = ctx.runtimeNoticeHtml([{ key: 'safety_trip', label: 'Safety processor trip status', status: 'cannot_yet',
+    detail: 'safety link is down -- cannot tell tripped from unknown', fix_url: '/safety' }]);
+  assert(!/trip is latched/.test(htmlDown) && /link is down/.test(htmlDown), 'cannot_yet trip item uses generic wording, not "latched"');
   // A real setup item still produces setup reasons with its Fix this link.
   const setupBad = { key: 'network', label: 'Network configured', status: 'not_done', class: 'setup', detail: 'no wifi', fix_url: '/wifi' };
   const r2 = readinessOf(stepKeyItems.concat([trip, setupBad]));
