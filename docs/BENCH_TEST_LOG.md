@@ -4017,3 +4017,16 @@ Owner go 2026-12-17 ("Update now"; no heat; the owner runs the first autotune). 
 ## 2026-12-18 Kiln install, ESP + Pico be12c6763 (LCD skip-unchanged redraws, CPU 240 MHz, KCFG-STALE selective slot refresh), over Wi-Fi (host 192.168.1.156)
 
 Owner go 2026-12-18 ("Update now"; no heat). ESP be12c6763 (origin/dev tip, full host tier 121/121 and run_all_checks -Fast 210 passed, 0 failed) built in the main tree after a reconfigure (sdkconfig regenerated at 240 MHz; a first build carried a stale configure-time version string gf625b65 and was re-staged, never installed). update_stage_upload (read-back verified, semver 1.0.0-pre.1-3219-gbe12c67, sha256 3ea684d6...aa9631c09) + update_install_staged: ok, running 1.0.0-pre.1.3219, confirmed, staged cleared. Pico updated itself from the embedded image (relay phase done 100%, "Pico updated; S7 E-stop latch still set"), protocol 19. GET /api/board_temps cpu_mhz 240. /api/status safety_diverged=false, all relays off. Readiness 22 ok, 1 deliberately_off (guard_cross_zone: cross_zone_max_delta_c 0 on all zones), 1 not_done (S7 E-stop latch, diag_trip_mask 0x0080, not cleared). No settings changed, no heat. The 240 MHz soak checklist is in firmware/KilnFW/docs/DRAM_PSRAM_STATUS.md.
+## 2026-12-18 Kiln corrective install, ESP + Pico 43b7a9585 (Pico image rebuilt without the bench-only DRDY option), over Wi-Fi (host 192.168.1.156)
+
+The Opus Pico review found that the earlier 2026-12-18 install (be12c6763) was built in the main tree, whose firmware/SaftyFW/build/CMakeCache.txt still had SAFTYFW_THERMO_ASSUME_DRDY=ON from the old bench fixture. The embedded Pico image therefore had ~DRDY staleness detection disabled. Owner go 2026-12-18 ("Re-update now").
+
+A fresh-worktree build of 9d1b8be0d (DRDY OFF, no "ASSUME_DRDY is ON" message in the build log) installed on the ESP, but the Pico auto-update reported a match and skipped. The Pico identity is the last commit touching the SaftyFW-scoped paths, and build options are not part of it. A SaftyFW docs commit, 43b7a9585 (THERMOCOUPLE.md: never ship ASSUME_DRDY=ON), moved the scoped commit. The image was rebuilt in the same fresh worktree after a reconfigure, so the semver is correct: 1.0.0-pre.1-3221-g43b7a95, sha256 b0ad8ef9...c8e7bfb3. update_stage_upload (read-back verified) and update_install_staged: ok, running 1.0.0-pre.1.3221, confirmed. The Pico updated itself from the embedded image (relay done 100%, "Pico updated; S7 E-stop latch still set").
+
+After the install:
+- cpu_mhz 240
+- safety_diverged false
+- all relays off
+- Readiness: 22 ok, 1 deliberately_off (guard_cross_zone), 1 not_done (S7 E-stop latch 0x0080, not cleared)
+
+No settings changed, no heat. Follow-up: a build guard so bench-only SaftyFW options can never be embedded (in progress).
