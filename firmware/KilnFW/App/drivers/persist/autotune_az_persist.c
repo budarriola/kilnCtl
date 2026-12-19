@@ -20,8 +20,8 @@ typedef struct {
     azp_read_t rd;
 } azp_job_t;
 
-/* Bumped by every erase and by a kiln reset's delete, and read by the write job on bx_flash_worker: the worker is serial, so a write that
- * runs after any erase queued before it sees the new generation and is dropped. A plain word: written from several tasks, read on the worker. */
+/* Bumped by every erase and by a kiln reset's delete, and read by the write job on bx_flash_worker: the worker is serial for callers that hop onto it, so a write that
+ * runs after any erase queued before it sees the new generation and is dropped. An inline run from an internal-stack caller is not ordered by the worker: the generation compare and the post-write state re-check cover it. A plain word: written from several tasks, read on the worker. */
 static volatile uint32_t s_azp_gen;
 
 static void azp_job(void *arg)
@@ -33,10 +33,11 @@ static void azp_job(void *arg)
         bool exists = false;
         if (cfg_fs_exists(AZ_PERSIST_FILE_PATH, &exists) == ESP_OK && !exists) {
             j->rd = AZP_READ_ABSENT;
-        } else if (pref_cfg_fs_load_var(AZ_PERSIST_FILE_PATH, j->out, sizeof(*j->out), &len, &rev) && len == sizeof(*j->out)) {
-            j->rd = AZP_READ_OK;
         } else {
-            j->rd = AZP_READ_BAD;
+            const esp_err_t le = pref_cfg_fs_load_var_checked(AZ_PERSIST_FILE_PATH, j->out, sizeof(*j->out), &len, &rev);
+            if (le == ESP_OK && len == sizeof(*j->out)) j->rd = AZP_READ_OK;
+            else if (le == ESP_OK || le == ESP_ERR_NOT_FOUND) j->rd = AZP_READ_BAD; /* another size, or no usable file: structural */
+            else j->rd = AZP_READ_RETRY; /* no memory / I/O error: the file's state is unknown, keep it (L2) */
         }
         j->ok = true;
         return;

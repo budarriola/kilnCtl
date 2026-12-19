@@ -532,10 +532,9 @@ uint32_t autotune_az_zone_hash(uint8_t z)
     return h;
 }
 
-/* True when the active kiln_cfg is the one the result was taken on and every tuned zone still hashes as it did at DONE. */
-bool az_cfg_matches(uint8_t tuned_mask, int32_t cfg_id, const uint32_t zhash[3])
+/* True when every tuned zone still hashes as it did at DONE. The active kiln_cfg id is not compared (M1): save-as-new changes the id without changing zones. */
+bool az_cfg_matches(uint8_t tuned_mask, const uint32_t zhash[3])
 {
-    if (cfg_id != kiln_cfg_store_get_active_id()) return false;
     for (uint8_t z = 0; z < 3u; z++) {
         if ((tuned_mask & (1u << z)) && autotune_az_zone_hash(z) != zhash[z]) return false;
     }
@@ -600,10 +599,21 @@ AZ_NOINLINE void az_persist_save_done(void)
     free(r);
 }
 
+/* kiln_cfg_swap_is_pending() costs ~1.9 kB of scratch and an NVS read while a swap journal is open: ask at most every 5 s (L4). */
+static bool az_swap_pending_throttled(void)
+{
+    const TickType_t now = xTaskGetTickCount();
+    if (s_at.az_swap_cached && (int32_t)(now - s_at.az_swap_next_tick) < 0) return true; /* it was pending a moment ago: not asked again yet */
+    const bool pending = kiln_cfg_swap_is_pending();
+    s_at.az_swap_cached = pending;
+    s_at.az_swap_next_tick = now + pdMS_TO_TICKS(5000);
+    return pending;
+}
+
 /* Boot restore, ONE attempt, run from the engine task's tick (never from autotune_engine_start: the zones config is not loaded then, and
  * kiln_cfg_store_init re-imports the active package later). It waits for ALL of: autotune_engine_boot_config_ready() (kiln_cfg_store_init has
  * returned), a valid zones config with a thermocouple count, and no kiln-config swap pending. Nothing is erased before then. The record is
- * restored only when it is intact (size, magic, version, layout fingerprint, CRC) and still describes this kiln (active kiln_cfg id, tuned set,
+ * restored only when it is intact (size, magic, version, layout fingerprint, CRC) and still describes this kiln (tuned set,
  * every tuned zone's signature and hash); a record that fails any of those can never become acceptable and is erased. Accept re-checks all of it. */
 AZ_NOINLINE void az_persist_restore_tick(void)
 {
@@ -612,7 +622,7 @@ AZ_NOINLINE void az_persist_restore_tick(void)
     const bool pending = s_at.az_boot_ready && !s_at.az_restore_done;
     xSemaphoreGive(s_at.lock);
     if (!pending) return;
-    if (!zones_config_is_valid() || zones_config_get_thermo_count() == 0u || kiln_cfg_swap_is_pending()) return; /* not settled yet: keep the record, try next tick */
+    if (!zones_config_is_valid() || zones_config_get_thermo_count() == 0u || az_swap_pending_throttled()) return; /* not settled yet: keep the record, try later */
     xSemaphoreTake(s_at.lock, portMAX_DELAY);
     s_at.az_restore_done = true;
     xSemaphoreGive(s_at.lock);
@@ -620,7 +630,9 @@ AZ_NOINLINE void az_persist_restore_tick(void)
     if (r == NULL) return;
     bool erase = false;
     const azp_read_t rd = autotune_az_persist_read(r);
-    if (rd == AZP_READ_BAD) {
+    if (rd == AZP_READ_RETRY) {
+        ESP_LOGW(AT_TAG, "persisted all-zones result not read (no memory or I/O error): kept, not restored this boot");
+    } else if (rd == AZP_READ_BAD) {
         erase = true;
         ESP_LOGW(AT_TAG, "persisted all-zones result dropped: unreadable or another size");
     } else if (rd == AZP_READ_OK && !az_persist_valid(r, sizeof(*r))) {
@@ -629,7 +641,7 @@ AZ_NOINLINE void az_persist_restore_tick(void)
     } else if (rd == AZP_READ_OK) {
         autotune_az_set_t live;
         autotune_az_tuned_set(&live);
-        bool match = live.tuned_mask == r->tuned_mask && az_cfg_matches(r->tuned_mask, r->cfg_id, r->zhash);
+        bool match = live.tuned_mask == r->tuned_mask && az_cfg_matches(r->tuned_mask, r->zhash);
         for (uint8_t z = 0; z < 3u && match; z++) {
             if ((r->tuned_mask & (1u << z)) && autotune_az_zone_sig(z) != r->sig[z]) match = false;
         }

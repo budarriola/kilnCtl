@@ -36,7 +36,7 @@ typedef struct {
     uint32_t saved_at_s; /* wall-clock seconds at DONE (0 = the clock was not synced) */
     uint8_t tuned_mask;
     uint8_t pad[3];
-    int32_t cfg_id;      /* the active kiln_cfg id at DONE (kiln_cfg_store_get_active_id): another kiln's result never restores or accepts */
+    int32_t cfg_id;      /* the active kiln_cfg id at DONE (kiln_cfg_store_get_active_id): kept for logs only; not compared (save-as-new changes it without changing zones) */
     uint32_t layout_fp;  /* AZ_PERSIST_LAYOUT_FP of the writing build */
     uint32_t zhash[3];   /* per tuned zone: hash of tc type, cal offset, gains and model at DONE (autotune_az_zone_hash) */
     uint32_t sig[3]; /* autotune_az_zone_sig at the run's start, compared on restore and again by Accept */
@@ -86,10 +86,10 @@ static inline bool az_persist_valid(const az_persist_rec_t *r, size_t len)
 
 /* Store half (autotune_az_persist.c; host tests fake it). write/erase/read run the flash access on bx_flash_worker via flash_hop_run and
  * block until done: call with NO lock held. read returns AZP_READ_OK with the raw bytes of a present file of the right size (validate it),
- * AZP_READ_ABSENT for no file, AZP_READ_BAD for a file that is present but unreadable or of another size (the caller erases it).
+ * AZP_READ_ABSENT for no file, AZP_READ_BAD for a file that is present but unreadable or of another size (the caller erases it), AZP_READ_RETRY when the state could not be determined (no memory / I/O error: keep the file, never erase).
  * Every erase (and a kiln reset's delete) bumps a generation; write(r, gen) is refused when the generation moved since the caller read
  * autotune_az_persist_gen(), so a save queued behind an erase or a factory reset can never recreate the file. */
-typedef enum { AZP_READ_ABSENT = 0, AZP_READ_OK = 1, AZP_READ_BAD = 2 } azp_read_t;
+typedef enum { AZP_READ_ABSENT = 0, AZP_READ_OK = 1, AZP_READ_BAD = 2, AZP_READ_RETRY = 3 } azp_read_t;
 bool autotune_az_persist_write(const az_persist_rec_t *r, uint32_t gen);
 azp_read_t autotune_az_persist_read(az_persist_rec_t *out);
 bool autotune_az_persist_erase(void);

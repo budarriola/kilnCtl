@@ -793,7 +793,7 @@ bool autotune_engine_accept_allzones(autotune_az_accept_result_t *out);
 /* Dismiss an all-zones result (DONE or ABORTED, scope ALL): the engine goes IDLE and the persisted copy is erased. False when there is none. */
 bool autotune_engine_az_dismiss(void);
 /* main_network_http.c, after kiln_cfg_store_init(): the persisted all-zones result may now be restored (once the zones config is valid). */
-void autotune_engine_boot_config_ready(void);
+void autotune_engine_boot_config_ready(bool ok); /* ok = kiln_cfg_store_init succeeded; false: skip the restore this boot, erase nothing */
 
 /* E3k: true while an all-zones run owns the board (state ALLZONES). The executor's board-wide profile-start refusal is
  * keyed on it. Takes s_at.lock briefly (executor callers hold s_exec.lock: the allowed order). */

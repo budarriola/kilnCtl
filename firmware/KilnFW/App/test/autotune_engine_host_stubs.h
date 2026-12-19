@@ -1396,6 +1396,7 @@ static az_persist_rec_t s_azp_file;
 static bool s_azp_have = false;
 static int s_azp_writes = 0, s_azp_erases = 0;
 static bool s_azp_fail_write = false;
+static bool s_azp_retry = false;     /* the read could not be completed (no memory / I/O error): read says RETRY */
 static bool s_azp_bad_size = false;  /* the file is present but of another size: read says BAD */
 static uint32_t s_azp_gen = 0u;      /* the store's erase generation (bumped by every erase / kiln reset) */
 static unsigned s_azp_reads = 0u;
@@ -1423,6 +1424,7 @@ azp_read_t autotune_az_persist_read(az_persist_rec_t *out)
 {
     s_azp_reads++;
     if (!s_azp_have || out == NULL) return AZP_READ_ABSENT;
+    if (s_azp_retry) return AZP_READ_RETRY;
     if (s_azp_bad_size) return AZP_READ_BAD;
     *out = s_azp_file;
     return AZP_READ_OK;
@@ -1443,6 +1445,7 @@ esp_err_t autotune_az_persist_erase_for_reset(void)
 // B-M2: the kiln config and per-zone tc type / cal offset / gains the engine hashes at DONE and compares on restore and Accept.
 static int32_t s_stub_cfg_id = 7;
 static bool s_stub_swap_pending = false;
+static int s_stub_swap_asks = 0;
 static uint8_t s_stub_tc_type_z[3] = {5, 5, 5};
 static float s_stub_cal_offset_z[3] = {0.0f, 0.0f, 0.0f};
 static float s_stub_pid_z[3][3] = {{1.0f, 0.01f, 0.0f}, {1.0f, 0.01f, 0.0f}, {1.0f, 0.01f, 0.0f}};
@@ -1452,6 +1455,7 @@ int32_t kiln_cfg_store_get_active_id(void)
 }
 bool kiln_cfg_swap_is_pending(void)
 {
+    s_stub_swap_asks++;
     return s_stub_swap_pending;
 }
 bool zones_config_get_tc_type(uint8_t zone_index, uint8_t *out_tc_type)

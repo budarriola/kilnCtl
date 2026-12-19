@@ -1055,7 +1055,7 @@ static void task_entry(void *arg)
 static bool autotune_engine_tick_under_lock(bool other_zone_active_hint, bool peek_active,
                                             const ThermoChannelSnapshot *pre_lock_snap)
 {
-    az_persist_restore_tick(); /* the one boot restore of a persisted all-zones result, once the zones config is final (no lock held) */
+    az_persist_restore_tick(); /* the one boot restore of a persisted all-zones result, once the zones config is final (no lock held); it asks kiln_cfg_swap_is_pending() at most every 5 s while a swap journal stays open */
     xSemaphoreTake(s_at.lock, portMAX_DELAY);
     bool not_running = !state_is_running(s_at.state);
     if (!not_running && peek_active) {
@@ -2053,11 +2053,12 @@ bool autotune_engine_run_to_target(uint8_t zone_index, float target_c, autotune_
 
 /* main_network_http.c, right after kiln_cfg_store_init() (success or failure): the zones config is final for this boot, so the persisted
  * all-zones result may be compared against it (az_persist_restore_tick). Before this call nothing is restored and nothing is erased. */
-void autotune_engine_boot_config_ready(void)
+void autotune_engine_boot_config_ready(bool ok)
 {
     if (s_at.lock == NULL) return;
     xSemaphoreTake(s_at.lock, portMAX_DELAY);
     s_at.az_boot_ready = true;
+    if (!ok) s_at.az_restore_done = true; /* kiln_cfg_store_init failed: the zones config is not trustworthy, skip the restore and never erase this boot (L3) */
     xSemaphoreGive(s_at.lock);
 }
 

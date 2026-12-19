@@ -863,7 +863,7 @@ void main_network_http_bringup(main_boot_ctx_t *ctx)
                  esp_err_to_name(kiln_cfg_store_err));
         startup_fault_note(STARTUP_FAULT_SETTINGS_STORE);
     }
-    autotune_engine_boot_config_ready(); /* the zones config is final for this boot: a persisted all-zones autotune result may be restored */
+    autotune_engine_boot_config_ready(kiln_cfg_store_err == ESP_OK); /* the zones config is final for this boot: a persisted all-zones autotune result may be restored */
     /* Spare-relay aux outputs (docs/SPARE_RELAY_ONOFF_PLAN.md WP-2). MUST run AFTER
      * kiln_cfg_store_init() just above: that call re-imports the active kiln package and
      * can change zone relay_masks, and the aux store reconciles itself against the zones

@@ -12195,7 +12195,11 @@ static void test_az_persist_review_fixes(void)
     s_stub_swap_pending = true;
     az_persist_restore_tick();
     TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_IDLE && s_azp_have && s_azp_erases == 0, "B-H1: a kiln-config swap pending: record kept");
+    s_stub_swap_asks = 0;
+    for (int i = 0; i < 5; i++) az_persist_restore_tick();
+    TEST_CHECK(s_stub_swap_asks == 1, "L4: a swap that stays pending is asked about once, not every tick");
     s_stub_swap_pending = false;
+    s_at.az_swap_cached = false;
     s_at.az_boot_ready = false; /* kiln_cfg_store_init has not returned */
     az_persist_restore_tick();
     TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_IDLE && s_azp_have && s_azp_erases == 0, "B-H1: the boot config is not ready: record kept");
@@ -12210,34 +12214,47 @@ static void test_az_persist_review_fixes(void)
     TEST_CHECK(s_azp_reads == 0, "B-H1: the restore is attempted once");
 
     /* B-M2: each mismatch is not restored and the file is erased */
-    static const struct { const char *what; } kM2[] = {{"another kiln config is active"}, {"a tuned zone's thermocouple type changed"}, {"a tuned zone's cal offset changed"}, {"a tuned zone's gains changed"}};
-    for (int i = 0; i < 4; i++) {
+    static const struct { const char *what; } kM2[] = {{"a tuned zone's thermocouple type changed"}, {"a tuned zone's cal offset changed"}, {"a tuned zone's gains changed"}};
+    for (int i = 0; i < 3; i++) {
         azp_save_clean();
         azp_reboot();
-        if (i == 0) s_stub_cfg_id = 8;
-        if (i == 1) s_stub_tc_type_z[2] = 3;
-        if (i == 2) s_stub_cal_offset_z[0] = 1.5f;
-        if (i == 3) s_stub_pid_z[0][0] = 2.0f;
+        if (i == 0) s_stub_tc_type_z[2] = 3;
+        if (i == 1) s_stub_cal_offset_z[0] = 1.5f;
+        if (i == 2) s_stub_pid_z[0][0] = 2.0f;
         s_azp_erases = 0;
         azp_restore();
         char msg[120];
         snprintf(msg, sizeof(msg), "B-M2: %s -> not restored, record erased", kM2[i].what);
         TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_IDLE && !s_at.az_restored && !s_azp_have && s_azp_erases == 1, msg);
-        s_stub_cfg_id = 7; s_stub_tc_type_z[2] = 5; s_stub_cal_offset_z[0] = 0.0f; s_stub_pid_z[0][0] = 1.0f;
+        s_stub_tc_type_z[2] = 5; s_stub_cal_offset_z[0] = 0.0f; s_stub_pid_z[0][0] = 1.0f;
     }
+    /* M1: save-as-new changes the active kiln config id without changing any zone: the result still restores */
+    azp_save_clean();
+    azp_reboot();
+    s_stub_cfg_id = 8;
+    s_azp_erases = 0;
+    azp_restore();
+    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_DONE && s_at.az_restored && s_azp_have && s_azp_erases == 0, "M1: a changed active kiln config id alone still restores the result");
+    s_stub_cfg_id = 7;
     /* B-M2: the same fingerprint is checked by Accept on a live (RAM) result */
-    for (int i = 0; i < 4; i++) {
+    for (int i = 0; i < 3; i++) {
         e5_make_done();
-        if (i == 0) s_stub_cfg_id = 9;
-        if (i == 1) s_stub_tc_type_z[0] = 2;
-        if (i == 2) s_stub_cal_offset_z[2] = -2.0f;
-        if (i == 3) s_stub_pid_z[2][1] = 0.5f;
+        if (i == 0) s_stub_tc_type_z[0] = 2;
+        if (i == 1) s_stub_cal_offset_z[2] = -2.0f;
+        if (i == 2) s_stub_pid_z[2][1] = 0.5f;
         s_e5_commit_calls = 0;
         char msg[120];
         snprintf(msg, sizeof(msg), "B-M2: Accept refuses (ZONES_CHANGED) when case %d changed since DONE", i);
         TEST_CHECK(!autotune_engine_accept_allzones(&r) && r.status == AZ_ACC_ZONES_CHANGED && s_e5_commit_calls == 0, msg);
-        s_stub_cfg_id = 7; s_stub_tc_type_z[0] = 5; s_stub_cal_offset_z[2] = 0.0f; s_stub_pid_z[2][1] = 0.01f;
+        s_stub_tc_type_z[0] = 5; s_stub_cal_offset_z[2] = 0.0f; s_stub_pid_z[2][1] = 0.01f;
     }
+    /* M1: Accept after save-as-new (id changed, zones not) is not refused for the id */
+    e5_make_done();
+    s_stub_cfg_id = 9;
+    s_e5_commit_calls = 0;
+    (void)autotune_engine_accept_allzones(&r);
+    TEST_CHECK(r.status != AZ_ACC_ZONES_CHANGED, "M1: Accept after save-as-new is not ZONES_CHANGED");
+    s_stub_cfg_id = 7;
     /* B-M2: a swap / import dismisses the result and erases the file, even before the boot restore ran */
     azp_save_clean();
     azp_reboot(); /* boot_ready false: restore has not happened */
@@ -12250,6 +12267,25 @@ static void test_az_persist_review_fixes(void)
     azp_reboot();
     azp_restore();
     TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_DONE && autotune_engine_az_dismiss() && s_at.state == AUTOTUNE_ENGINE_IDLE && !s_azp_have, "B-M2: dismiss of a restored result goes idle and erases");
+
+    /* L2: a read that could not complete (no memory / I/O error) keeps the record and restores nothing this boot */
+    azp_save_clean();
+    azp_reboot();
+    s_azp_retry = true;
+    s_azp_erases = 0;
+    azp_restore();
+    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_IDLE && s_azp_have && s_azp_erases == 0, "L2: an unreadable-for-now record is kept, not erased");
+    s_azp_retry = false;
+    /* L3: kiln_cfg_store_init failed: no restore and no erase this boot */
+    azp_save_clean();
+    azp_reboot();
+    s_azp_erases = 0;
+    autotune_engine_boot_config_ready(false);
+    az_persist_restore_tick();
+    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_IDLE && s_azp_have && s_azp_erases == 0 && !s_at.az_restored, "L3: a failed kiln_cfg_store_init skips the restore and erases nothing");
+    autotune_engine_boot_config_ready(true);
+    az_persist_restore_tick();
+    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_IDLE && s_azp_have, "L3: and the skip holds for the whole boot");
 
     /* B-M3: wrong size, wrong layout fingerprint, bad CRC: erased */
     azp_save_clean();

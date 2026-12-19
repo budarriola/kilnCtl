@@ -801,6 +801,8 @@ typedef struct {
     int32_t  az_cfg_id;       /* the active kiln_cfg id at DONE: a result never restores or accepts onto another kiln */
     uint32_t az_hash[3];      /* per tuned zone, at DONE: autotune_az_zone_hash (tc type, cal offset, gains, model) */
     bool     az_boot_ready;   /* autotune_engine_boot_config_ready(): kiln_cfg_store_init finished (the zones config is final for this boot) */
+    bool     az_swap_cached;  /* L4: the last kiln_cfg_swap_is_pending() answer (asked at most every 5 s while pending) */
+    uint32_t az_swap_next_tick;
     bool     az_restore_done; /* the one boot restore attempt has run (or was cancelled by a dismiss / new start) */
     bool     az_erase_pending; /* a single-zone start replaced the stored result under s_at.lock; the engine tick erases the file outside the lock */
     float    az_t_amb_c, az_t_cp_c; /* E5: the run's ambient and checkpoint temperature (the loss model's range), NaN = none */
@@ -1025,7 +1027,7 @@ bool state_is_running(autotune_engine_state_t s);
 void az_persist_save_done(void);
 void az_persist_restore_tick(void);
 uint32_t autotune_az_zone_hash(uint8_t z);
-bool az_cfg_matches(uint8_t tuned_mask, int32_t cfg_id, const uint32_t zhash[3]);
+bool az_cfg_matches(uint8_t tuned_mask, const uint32_t zhash[3]);
 void az_erase_flush(void);
 void az_persist_erase(void);
 uint32_t at_ticks_to_s(TickType_t t);
