@@ -72,6 +72,11 @@ void vApplicationStackOverflowHook(TaskHandle_t xTask, char *pcTaskName)
 {
     (void)xTask;
 
+    // L5 (PO-01): K4 off FIRST. A fatal hook spins with interrupts disabled until the watchdog resets the chip,
+    // which is a second or more with the relay possibly still energized. A single GPIO output write is safe in
+    // this context (same raw write main() uses as its first statement).
+    gpio_put(SAFTYFW_PIN_RELAY, 0);
+
     // DO NOT REMOVE THE WRITE BELOW AS DEAD WEIGHT. It is not decoration --
     // it is the ONLY reason the CLEAR_TRIP-reboots-the-Pico investigation
     // was ever solvable. Before it existed, a stack overflow on this
@@ -166,6 +171,9 @@ void vApplicationStackOverflowHook(TaskHandle_t xTask, char *pcTaskName)
 
 void vApplicationMallocFailedHook(void)
 {
+    // L5 (PO-01): K4 off FIRST, before the diagnostic write and the spin (see the overflow hook above).
+    gpio_put(SAFTYFW_PIN_RELAY, 0);
+
     // 2026-09-09: same treatment, and for the same reason, as the stack-
     // overflow hook above -- until this line existed, a heap exhaustion on
     // this board disabled interrupts, hung, let the unfed 1 s watchdog

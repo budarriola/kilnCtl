@@ -2061,6 +2061,12 @@ bool safety_core_request_enable(bool enable)
             log_task_log(LOG_LEVEL_WARN, "request_enable", "refused: no own TC sample yet");
             return false;
         }
+        // L4: not even for ~5 s after a boot or clear while the own TC is currently faulted: the persistence bars
+        // below only cover a glitch; a start needs a good latest own sample (ride-through allowance excepted).
+        if (safety_guards_s5_latest_sample_bad(&s_guard_state) && !s_guard_state.s5_own_ok_in_run) {
+            log_task_log(LOG_LEVEL_WARN, "request_enable", "refused: latest own TC sample is faulted");
+            return false;
+        }
         if (safety_guards_s5_persistently_bad(&s_guard_state, &s_guard_cfg) && !s_guard_state.s5_own_ok_in_run) {
             log_task_log(LOG_LEVEL_WARN, "request_enable", "refused: safety TC faulted");
             return false;

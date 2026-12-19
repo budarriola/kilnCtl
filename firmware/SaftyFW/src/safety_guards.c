@@ -185,6 +185,11 @@ static bool guard_zones_work(const safety_guard_input_t *in)
     return in->zone_working_count >= 1u && !isnan(in->zone_hot_max_c);
 }
 
+bool safety_guards_s5_latest_sample_bad(const safety_guard_state_t *state)
+{
+    return state->s5_bad_streak > 0u;
+}
+
 /* An own-IC fault (OPEN/OVUV/TCRANGE bits, SPI itself fine) is tolerated for the rest of the
  * firing while at least one zone TC works. A stale/NaN own reading with no fault bit, an SPI
  * failure, or zero working zones is not tolerated (S5 trips as before). */

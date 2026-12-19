@@ -1239,9 +1239,13 @@ static void test_at_enable_gating_and_resume(void)
     core_start();
     at_zones(1, 800.0f, 0.0f, 0.0f);
     at_run(50, 1);
+    thermo_snapshot_t good_thermo = W.thermo;
     at_own_open();
     at_run(2, 1);
-    TEST_CHECK(safety_core_request_enable(true), "AT-16: a 2-sample glitch does not refuse the start");
+    TEST_CHECK(!safety_core_request_enable(true), "L4: enable refused while the latest own sample is faulted, even inside the 5 s bars");
+    W.thermo = good_thermo;
+    at_run(3, 1);
+    TEST_CHECK(safety_core_request_enable(true), "AT-16: a 2-sample glitch does not refuse the start once the own TC reads good again");
     // Benign reboot mid-firing: allowance restored from scratch, own TC faulted from boot, zones working.
     world_reset_keep_clock();
     g_own_ok_restored = true;

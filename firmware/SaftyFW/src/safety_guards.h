@@ -854,6 +854,10 @@ bool safety_guards_restore_trip(safety_guard_state_t *state, safety_trip_t reaso
 
 /* AT-16: true when the own TC has been bad for both S5 bars (count and time), i.e. persistently,
  * not one glitch. Used by the enable refusal. */
+/* L4: true while the latest own-TC sample is bad (OPEN/OVUV/TCRANGE bits, SPI failure or an invalid reading;
+ * s5_bad_streak counts consecutive bad samples and is zeroed by the next good one). Enable is refused while this
+ * holds unless the AT-10 ride-through allowance (s5_own_ok_in_run) applies. */
+bool safety_guards_s5_latest_sample_bad(const safety_guard_state_t *state);
 bool safety_guards_s5_persistently_bad(const safety_guard_state_t *state, const safety_guard_cfg_t *cfg);
 
 /* Explicit operator acknowledgement -- the only way out of a latched trip

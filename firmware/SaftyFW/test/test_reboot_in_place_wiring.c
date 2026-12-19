@@ -460,6 +460,20 @@ static void test_estop_update_gates_pass_live_level(void)
         const char *els = rest ? strstr(rest, "else") : NULL;
         TEST_CHECK(els != NULL && clr != NULL && els < clr && clr - els < 32,
                    "main.c clears the scratch only in the NOT-restoring branch (a restored latch stays persisted)");
+        /* L5 (PO-01): both fatal hooks drive GPIO6 (K4) low before anything else. */
+        {
+            const char *hooks[2] = {"void vApplicationStackOverflowHook(", "void vApplicationMallocFailedHook("};
+            for (int h = 0; h < 2; h++) {
+                const char *hk = strstr(m, hooks[h]);
+                const char *open = hk ? strchr(hk, '{') : NULL;
+                const char *put = open ? strstr(open, "gpio_put(SAFTYFW_PIN_RELAY, 0)") : NULL;
+                const char *scr = open ? strstr(open, "watchdog_hw->scratch[5]") : NULL;
+                const char *dis = open ? strstr(open, "taskDISABLE_INTERRUPTS()") : NULL;
+                /* the first statement after the opening brace (past a `(void)xTask;` line) */
+                TEST_CHECK(put && scr && dis && put < scr && put < dis,
+                           "L5: fatal hook drives GPIO6 low before the diagnostic write and the spin");
+            }
+        }
         const char *s9c = strstr(m, "boot_reason_s9_latched_at_watchdog(");
         const char *s9r = s9c ? strstr(s9c, "safety_core_restore_s9_latch()") : NULL;
         TEST_CHECK(s9c && s9r && s9r < clr, "main.c restores the S9 latch (L1) before boot_reason_clear_trip()");
