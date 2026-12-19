@@ -50,14 +50,14 @@ bool autotune_engine_run(uint8_t zone, float duty, autotune_rule_t rule, char *e
 {
     f_run_calls++;
     f_zone = zone; f_duty = duty; f_rule = rule;
-    if (!f_run_result) { snprintf(err, cap, "%s", f_run_err); f_run_item = f_item_on_refusal; }
+    if (!f_run_result) { snprintf(err, cap, "%s", f_run_err); if (f_item_on_refusal) f_run_item = f_item_on_refusal; }
     return f_run_result;
 }
 bool autotune_engine_run_relay(uint8_t zone, float sp, float d, float h, autotune_rule_t rule, char *err, size_t cap)
 {
     f_relay_calls++;
     f_zone = zone; f_sp = sp; f_d = d; f_h = h; f_rule = rule;
-    if (!f_run_result) { snprintf(err, cap, "%s", f_run_err); f_run_item = f_item_on_refusal; }
+    if (!f_run_result) { snprintf(err, cap, "%s", f_run_err); if (f_item_on_refusal) f_run_item = f_item_on_refusal; }
     return f_run_result;
 }
 void autotune_engine_abort(const char *reason) { (void)reason; f_abort_calls++; }
