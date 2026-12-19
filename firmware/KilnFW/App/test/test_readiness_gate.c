@@ -331,6 +331,21 @@ static void test_link_down_is_not_this_gates_refusal(void)
                "a down safety link is not refused BY THIS GATE (relay_authority_on_blocked() is)");
 }
 
+static void test_item_class_trip_is_runtime_and_gate_still_refuses(void)
+{
+    /* Owner 2026-12-18: class is presentation only. safety_trip is runtime
+     * state (not a setup item) yet the firing gate must still refuse on it. */
+    TEST_SECTION("readiness_item_class: trip is runtime, setup items are setup, gate still refuses a trip");
+    TEST_CHECK(strcmp(readiness_item_class("safety_trip"), "runtime") == 0, "safety_trip is runtime");
+    TEST_CHECK(strcmp(readiness_item_class("network"), "setup") == 0, "network is setup");
+    TEST_CHECK(strcmp(readiness_item_class("estop_verified"), "setup") == 0, "estop_verified is setup");
+    TEST_CHECK(strcmp(readiness_item_class("brand_new_item"), "setup") == 0, "unknown key fails closed to setup");
+    set_fully_ready();
+    s_fake_facts.safety_link_up = true;
+    s_fake_facts.safety_trip_mask = 0x0080u;
+    TEST_CHECK(readiness_gate_refuses_start(NULL, 0, NULL), "an active trip still refuses a start (class changes nothing)");
+}
+
 static void test_null_facts_are_not_a_green_light(void)
 {
     TEST_SECTION("NULL facts refuse -- a caller that cannot produce facts must not be able to fire");
@@ -561,6 +576,7 @@ int main(void)
     test_ct_leak_alarm_alone_refuses();
     test_acknowledged_crash_does_not_block();
     test_link_down_is_not_this_gates_refusal();
+    test_item_class_trip_is_runtime_and_gate_still_refuses();
     test_null_facts_are_not_a_green_light();
     test_no_message_buffer_does_not_change_the_decision();
     test_gate_and_display_agree_over_the_cross_product();

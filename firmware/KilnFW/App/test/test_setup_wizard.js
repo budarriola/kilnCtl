@@ -1903,6 +1903,40 @@ const ctLeaveTest = (function testLeavingCtSetupAsks() {
   });
 })();
 
+// ---- Owner 2026-12-18: an active safety trip (class runtime) is NOT a setup
+// item. It must not make the gate incomplete, must not appear in the setup
+// reasons or get a setup "Fix this" link, but must still show as a runtime notice.
+(function testRuntimeTripIsNotSetup() {
+  const ctx = loadPageScript(noopFetch);
+  const allDoneProgress = {
+    version: 1,
+    steps: Object.fromEntries(ctx.WIZARD_STEPS.map((s) => [String(s.id), { state: 'done' }])),
+  };
+  const stepKeyItems = ctx.WIZARD_STEPS.reduce((acc, s) => acc.concat(s.readinessKeys.map((k) => item(k, 'ok'))), []);
+  const trip = { key: 'safety_trip', label: 'Safety processor trip status', status: 'not_done', class: 'runtime',
+    detail: 'safety processor has an ACTIVE trip latched (diag_trip_mask 0x0080) -- firing will be refused', fix_url: '/safety' };
+  const r = readinessOf(stepKeyItems.concat([trip]));
+  const merged = ctx.mergeAllSteps(allDoneProgress, r);
+  const gate = ctx.computeCompleteness(merged, r);
+  assert(gate.complete === true, 'an active trip alone does not make setup incomplete');
+  assert(!/Fix this/.test(ctx.gateReasonsHtml(gate.reasons)) && gate.reasons.length === 0, 'no setup reason / Fix this link for a trip');
+  assert(gate.runtime.length === 1 && gate.runtime[0].key === 'safety_trip', 'trip is reported in the runtime list');
+  const html = ctx.runtimeNoticeHtml(gate.runtime);
+  assert(/safety trip is latched/.test(html) && /firing will be refused/.test(html) && /Clear Trip/.test(html) &&
+    /href="\/safety"/.test(html) && !/Fix this/.test(html) && !/Setup NOT complete/.test(html),
+    'runtime notice says latched, refused, Clear Trip, links /safety, no setup wording');
+  // A real setup item still produces setup reasons with its Fix this link.
+  const setupBad = { key: 'network', label: 'Network configured', status: 'not_done', class: 'setup', detail: 'no wifi', fix_url: '/wifi' };
+  const r2 = readinessOf(stepKeyItems.concat([trip, setupBad]));
+  const g2 = ctx.computeCompleteness(ctx.mergeAllSteps(allDoneProgress, r2), r2);
+  assert(g2.complete === false && g2.reasons.some((x) => x.fix_url === '/wifi') &&
+    /Fix this/.test(ctx.gateReasonsHtml(g2.reasons)) && g2.runtime.length === 1,
+    'a real setup item still blocks with Fix this, trip stays runtime');
+  // Class missing => setup (fail closed).
+  const r3 = readinessOf([{ key: 'safety_trip', label: 'x', status: 'not_done', detail: '', fix_url: '/safety' }]);
+  assert(ctx.computeCompleteness([], r3).complete === false, 'item without class field is treated as setup');
+})();
+
 Promise.all([secondSaveTest, ctLeaveTest]).then(() => {
   console.log('');
   console.log((passed + failed) + ' assertions, ' + passed + ' passed, ' + failed + ' failed');

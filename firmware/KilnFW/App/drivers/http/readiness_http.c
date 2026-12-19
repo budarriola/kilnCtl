@@ -130,8 +130,9 @@ static size_t append_item(char *json, size_t cap, size_t o, bool first, const ch
     }
     int n = snprintf(json + o, cap - o,
                      "%s{\"key\":\"%s\",\"label\":\"%s\",\"status\":\"%s\",\"detail\":\"%s\","
-                     "\"fix_url\":\"%s\"}",
-                     first ? "" : ",", key, label, status_name(status), detail_esc, fix_url);
+                     "\"fix_url\":\"%s\",\"class\":\"%s\"}",
+                     first ? "" : ",", key, label, status_name(status), detail_esc, fix_url,
+                     readiness_item_class(key));
     if (n < 0 || (size_t)n >= cap - o) {
         json[o] = '\0'; /* drop the partial object snprintf just wrote */
         *dropped = true;

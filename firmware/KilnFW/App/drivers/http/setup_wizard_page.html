@@ -152,6 +152,7 @@
      skipped (SETUP_WIZARD.md section 6). Same visual weight as the
      safety-commissioning page's writewindow banners. ---- */
   .gate { border-radius: var(--ui-radius); padding: 0.8em 1em; margin: 0.8em 0; font-weight: bold; }
+  .gate.gate-runtime { background: var(--warn); color: #fff; font-weight: normal; }
   .gate.gate-incomplete { background: var(--warn); color: #fff; font-weight: normal; }
   .gate.gate-complete { background: var(--ok); color: #fff; }
   .gate ul { margin: 0.4em 0 0; padding-left: 1.3em; font-weight: normal; }
@@ -499,8 +500,19 @@ function computeCompleteness(mergedSteps, readiness) {
   if (items.length === 0) {
     reasons.push({ text: 'The readiness checklist could not be read from the board -- completeness is unknown, not confirmed.', fix_url: null });
   }
+  var runtime = [];
   items.forEach(function (it) {
     if (it.status === 'not_done' || it.status === 'cannot_yet') {
+      // Owner 2026-12-18: a runtime-state item (active safety trip / E-stop
+      // latch, link down, ...) is a condition of the moment, not setup work.
+      // It goes in `runtime`, never in `reasons`, so it cannot turn the
+      // banner into "Setup NOT complete" nor offer a setup "Fix this" link.
+      // Firing refusal is untouched (readiness_gate.h gates on these items
+      // server-side, regardless of this presentation split).
+      if (it.class === 'runtime') {
+        runtime.push({ key: it.key, label: it.label, status: it.status, detail: it.detail, fix_url: it.fix_url || null });
+        return;
+      }
       // Decision 3: a reason no wizard step owns (no step's readinessKeys
       // names this item's key) still deserves a way to act on it -- render
       // the readiness item's own fix_url, exactly as readiness_page.html
@@ -520,7 +532,7 @@ function computeCompleteness(mergedSteps, readiness) {
       reasons.push({ text: 'Step ' + stepLabel(s.id) + ' (' + s.title + ') readiness could not be read -- state unknown.', fix_url: null, step_id: s.id });
     }
   });
-  return { complete: reasons.length === 0, reasons: reasons };
+  return { complete: reasons.length === 0, reasons: reasons, runtime: runtime };
 }
 
 // Decision 3: a reason with no step-owned readiness key (an external
@@ -540,6 +552,26 @@ function gateReasonsHtml(reasons) {
     }
     return '<li>' + text + '</li>';
   }).join('');
+}
+
+// Separate runtime notice (not a setup list): says plainly what is latched and
+// where to clear it. Links go to the safety/diagnostics page, never /setup.
+function runtimeNoticeHtml(runtime) {
+  if (!runtime || !runtime.length) return '';
+  return '<div class="gate gate-runtime"><strong>Runtime state (not a setup item):</strong><ul>' +
+    runtime.map(function (r) {
+      var text;
+      if (r.key === 'safety_trip') {
+        text = 'A safety trip is latched -- firing will be refused. Once the cause is resolved ' +
+          '(for an E-stop, release the E-stop first), clear it with Clear Trip on the safety page. (' +
+          window.kcEscapeHtml(r.detail || '') + ')';
+      } else {
+        text = window.kcEscapeHtml(r.label + ' is ' + r.status + ' -- ' + (r.detail || ''));
+      }
+      var link = r.key === 'safety_trip' ? '/safety' : (r.fix_url && r.fix_url !== '/setup' ? r.fix_url : null);
+      return '<li>' + text + (link ? ' <a href="' + window.kcEscapeHtml(link) + '">' +
+        (r.key === 'safety_trip' ? 'Open safety page' : 'Details') + ' &rarr;</a>' : '') + '</li>';
+    }).join('') + '</ul></div>';
 }
 
 // Task requirement 3: "resumable across browser sessions and reboots" --
@@ -1605,6 +1637,7 @@ function renderStep9() {
         'and no safety-relevant step was skipped.</div>'
       : ('<div class="gate gate-incomplete">Not complete yet:<ul>' +
         gateReasonsHtml(gate.reasons) + '</ul></div>');
+    html += runtimeNoticeHtml(gate.runtime);
     html += '<p class="hint">' + ((profiles && profiles.length) ? profiles.length + ' profile(s) saved.' :
       'No profile saved yet.') + ' <a href="/profiles">Manage profiles &rarr;</a></p>';
     el.innerHTML = html;
@@ -1957,6 +1990,7 @@ function gRenderOverview() {
       gateReasonsHtml(gate.reasons) +
       '</ul></div>';
   }
+  gateEl.innerHTML += runtimeNoticeHtml(gate.runtime);
 }
 
 function currentStepId() {

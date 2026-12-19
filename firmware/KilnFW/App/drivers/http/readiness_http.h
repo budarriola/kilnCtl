@@ -52,6 +52,7 @@
 #define READINESS_HTTP_H
 
 #include <stdbool.h>
+#include <string.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -305,6 +306,29 @@ static inline readiness_status_t readiness_ceiling_match_status(bool link_up, bo
 static inline readiness_status_t readiness_pico_update_status(bool blocked)
 {
     return blocked ? READY_NOT_DONE : READY_OK;
+}
+
+/* Item class (owner 2026-12-18): "setup" = something the operator configures
+ * once and the setup/commissioning pages can fix; "runtime" = a condition of
+ * the moment (an active safety trip or E-stop latch, a down link, a task not
+ * up) that no setup page can fix. Runtime items must never be listed as
+ * outstanding SETUP work nor carry a setup "Fix this" link; the setup wizard
+ * shows them as a separate runtime notice. PRESENTATION ONLY: the firing
+ * gate (readiness_gate.h) and safety_ready ignore this entirely. Unknown keys
+ * are "setup" so a new item fails closed into the setup list. */
+static inline const char *readiness_item_class(const char *key)
+{
+    static const char *const runtime_keys[] = {
+        "safety_trip", "hardware", "safety_context", "ct_leak_alarm", "startup", "startup_guard9",
+    };
+    if (key) {
+        for (unsigned i = 0; i < sizeof(runtime_keys) / sizeof(runtime_keys[0]); i++) {
+            if (strcmp(key, runtime_keys[i]) == 0) {
+                return "runtime";
+            }
+        }
+    }
+    return "setup";
 }
 
 /* Pure decision for the "Safety processor trip status" item (2026-09-08 live
