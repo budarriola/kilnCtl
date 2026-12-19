@@ -131,9 +131,9 @@ static size_t append_item(char *json, size_t cap, size_t o, bool first, const ch
     }
     int n = snprintf(json + o, cap - o,
                      "%s{\"key\":\"%s\",\"label\":\"%s\",\"status\":\"%s\",\"detail\":\"%s\","
-                     "\"fix_url\":\"%s\",\"class\":\"%s\"}",
+                     "\"fix_url\":\"%s\"%s}",
                      first ? "" : ",", key, label, status_name(status), detail_esc, fix_url,
-                     readiness_item_class(key));
+                     readiness_item_class_json(key));
     if (n < 0 || (size_t)n >= cap - o) {
         json[o] = '\0'; /* drop the partial object snprintf just wrote */
         *dropped = true;
@@ -863,7 +863,7 @@ static esp_err_t api_readiness_get_handler(httpd_req_t *req)
             char words[96];
             safety_trip_mask_words(trip_mask, words, sizeof(words));
             snprintf(detail, sizeof(detail),
-                     "safety trip latched (diag_trip_mask 0x%04X): %s -- firing will be refused",
+                     "safety trip latched (diag_trip_mask 0x%04X): %s",
                      (unsigned)trip_mask, words);
         } else {
             snprintf(detail, sizeof(detail), "no guard is currently tripped");

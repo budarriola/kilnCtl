@@ -294,8 +294,11 @@ static inline const char *safety_trip_mask_words(uint16_t mask, char *buf, size_
     }
     size_t used = strlen(buf);
     snprintf(buf + used, buf_len - used, " -- %s",
-             (mask & (1u << 7)) ? "release the E-stop, then Clear Trip on the Safety page"
-                                : "resolve the cause, then Clear Trip on the Safety page");
+             (mask & (1u << 9))  ? "NOT clearable here: remove power at the breaker, inspect the contactor"
+             : (mask & (1u << 14)) ? "power-cycle the safety processor"
+             : (mask & (1u << 7))  ? "release the E-stop, then Clear Trip on the Safety page"
+             : (mask & (1u << 5))  ? "a reboot latches S6a (expected); then Clear Trip on the Safety page"
+                                   : "resolve the cause, then Clear Trip on the Safety page");
     return buf;
 }
 

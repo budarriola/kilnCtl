@@ -320,7 +320,7 @@ static inline const char *readiness_item_class(const char *key)
 {
     static const char *const runtime_keys[] = {
         "safety_trip", "hardware", "safety_context", "ct_leak_alarm", "startup", "startup_guard9",
-        "crash_report", "recovery_mode", "cfg_fs",
+        "crash_report", "recovery_mode", "cfg_fs", "pico_update", "zone_aux_conversion",
     };
     if (key) {
         for (unsigned i = 0; i < sizeof(runtime_keys) / sizeof(runtime_keys[0]); i++) {
@@ -330,6 +330,13 @@ static inline const char *readiness_item_class(const char *key)
         }
     }
     return "setup";
+}
+
+/* JSON fragment for append_item: runtime items only; setup items omit "class"
+ * (consumers treat a missing class as setup, fail-closed; saves JSON headroom). */
+static inline const char *readiness_item_class_json(const char *key)
+{
+    return strcmp(readiness_item_class(key), "runtime") == 0 ? ",\"class\":\"runtime\"" : "";
 }
 
 /* Pure decision for the "Safety processor trip status" item (2026-09-08 live
