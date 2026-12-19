@@ -12169,7 +12169,8 @@ static void azp_save_clean(void)
 }
 static void azp_dismiss_in_write(void)
 {
-    (void)autotune_engine_az_dismiss();
+    s_at.state = AUTOTUNE_ENGINE_IDLE; /* the RAM result went away while the write ran, with no erase of its own */
+    s_at.az_restored = false;
 }
 static void test_az_persist_review_fixes(void)
 {
@@ -12286,7 +12287,7 @@ static void test_az_persist_review_fixes(void)
     s_azp_have = false; s_azp_writes = s_azp_erases = 0;
     s_azp_after_write_fn = azp_dismiss_in_write;
     az_persist_save_done();
-    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_IDLE && !s_azp_have, "B-L1: dismissed during the write: the file is erased again");
+    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_IDLE && !s_azp_have, "B-L1: the RAM result went away during the write: the file is erased again");
     /* B-L1/B-L5: an erase after the record was built drops the write (generation) */
     e5_make_done();
     s_azp_have = false;
