@@ -257,15 +257,6 @@ bool pico_update_attempts_record_attempt(uint32_t pair_hash, int slot_tried, uin
     return write_verified(pair_hash, new_count, prior_failed, slot_tried);
 }
 
-bool pico_update_attempts_refund_attempt(uint32_t pair_hash)
-{
-    pico_update_attempts_record_t rec;
-    if (!load_record(&rec) || rec.pair_hash != pair_hash || rec.attempt_count == 0u) {
-        return true; // nothing recorded for this pair: nothing to give back
-    }
-    return write_verified(pair_hash, rec.attempt_count - 1u, rec.failed != 0u, (int)rec.last_slot);
-}
-
 bool pico_update_attempts_record_failure(uint32_t pair_hash)
 {
     uint32_t count = 0;

@@ -229,17 +229,31 @@ static void check_estop_update_standdown(void)
                    "M3: the decision runs inside a retry loop that ends only when retry_ms stays 0");
         TEST_CHECK(slp != NULL, "M3: the loop sleeps between passes (no busy loop)");
         const char *df = strstr(t, "case PICO_AUTO_UPDATE_DEFER_FIRING:");
-        const char *df_retry = df ? strstr(df, "retry_ms = RETRY_PERIOD_MS") : NULL;
+        const char *df_retry = df ? strstr(df, "retry_ms = pico_auto_update_defer_backoff_ms(defer_streak++)") : NULL;
         const char *df_end = df ? strstr(df, "case PICO_AUTO_UPDATE_NEEDED:") : NULL;
         TEST_CHECK(df_retry != NULL && df_end != NULL && df_retry < df_end,
-                   "M3: a firing deferral re-checks every RETRY_PERIOD_MS (30 s)");
+                   "MED-3: a firing deferral re-checks with the 30 s -> 10 min backoff");
         const char *ld = strstr(t, "case PICO_AUTO_UPDATE_LINK_DOWN:");
         const char *ld_retry = ld ? strstr(ld, "retry_ms = RETRY_PERIOD_MS") : NULL;
         const char *ld_next = ld ? strstr(ld, "case PICO_AUTO_UPDATE_DEFER_FIRING:") : NULL;
         TEST_CHECK(ld_retry != NULL && ld_next != NULL && ld_retry < ld_next, "M3: LINK_DOWN re-checks every 30 s");
         const char *def = strstr(t, "outcome == RELAY_OUTCOME_DEFERRED");
-        TEST_CHECK(def != NULL && strstr(def, "pico_update_attempts_refund_attempt(pair_hash)") != NULL,
-                   "M3: a deferred relay gives its attempt-budget unit back");
+        TEST_CHECK(def != NULL && strstr(def, "pico_auto_update_defer_backoff_ms(defer_streak++)") != NULL &&
+                       strstr(t, "pico_update_attempts_refund_attempt") == NULL,
+                   "MED-3: a deferred relay backs off and there is no refund mechanism");
+        const char *dst = strstr(t, "defer_streak = 0;");
+        TEST_CHECK(dst != NULL && strstr(t, "uint32_t defer_streak = 0;") != NULL,
+                   "MED-3: the deferral streak is reset after a completed transfer");
+        char *pro = body_of("net/pico_auto_update_boot.c", "static relay_outcome_t publish_relay_outcome(void)");
+        char *stl = body_of("net/pico_auto_update_boot.c", "static bool attempt_update_staged_locked(");
+        TEST_CHECK(pro != NULL && strstr(pro, "rs.begin_accepted") != NULL &&
+                       strstr(pro, "pico_update_attempts_record_attempt(") != NULL &&
+                       strstr(pro, "rs.begin_accepted") < strstr(pro, "pico_update_attempts_record_attempt("),
+                   "MED-3: the attempt is recorded only once the relay reports BEGIN accepted");
+        TEST_CHECK(stl != NULL && strstr(stl, "pico_update_attempts_record_attempt(") == NULL,
+                   "MED-3: nothing is recorded before the relay is started");
+        free(pro);
+        free(stl);
         TEST_CHECK(strstr(t, "pending_warning(") != NULL, "M3: pending states surface the 'Safety processor update pending' warning");
         TEST_CHECK(strstr(t, "hold_begin_if_post_install(esp_image_pending_verify())") != NULL,
                    "M3: the post-install hold starts only for an unconfirmed fresh ESP install");
@@ -247,6 +261,10 @@ static void check_estop_update_standdown(void)
                    "M3: LINK_DOWN is not a Pico decision: the hold stays through it");
         free(t);
     }
+    char *he = body_of("net/pico_auto_update_boot.c", "static void hold_end(void)");
+    TEST_CHECK(he != NULL && strstr(he, "pico_auto_update_state_set_post_install_hold(false, NULL)") != NULL,
+               "LOW-1: hold_end() clears the readiness post-install hold itself");
+    free(he);
     char *hs = body_of("net/pico_auto_update_boot.c", "static void hold_service(void)");
     TEST_CHECK(hs != NULL && strstr(hs, "POST_INSTALL_HOLD_MAX_MS") != NULL &&
                    strstr(hs, "pico_auto_update_state_set_post_install_hold(false, NULL)") != NULL &&

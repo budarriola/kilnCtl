@@ -444,7 +444,8 @@ CRC-good image whose initial SP or reset vector does not belong to the target
 slot; it reuses the CRC_MISMATCH error bit, so only `state == 8` tells it apart),
 9 REFUSED_RUNNING_IMAGE_OVERLAP (application receiver only),
 10 REFUSED_CONFIRM_PENDING (UPDATE_BEGIN deferred: the running slot is still
-unconfirmed; `last_error` 0). While ERASING, `total_chunks`/`received_chunks`
+unconfirmed; `last_error` 0). State 10 is a new legal value of the existing 1-byte state field, so there is
+no protocol bump (kilnlink stays 17); an ESP that does not know it treats it as an unknown refusal. While ERASING, `total_chunks`/`received_chunks`
 carry the 4K sector erase progress; the Pico erases only `ceil(image_len/4K)`
 sectors. When every chunk has arrived the periodic RECEIVING status carries
 `gap_count` 0, so the ESP can send UPDATE_END at once. The Pico

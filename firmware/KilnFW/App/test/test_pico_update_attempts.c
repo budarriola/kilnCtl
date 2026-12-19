@@ -328,34 +328,8 @@ static void test_next_slot_disagreement_wire_wins_and_guess_updated(void)
     TEST_CHECK(slot == 0, "after the update the guess alone agrees (last B -> next A)");
 }
 
-static void test_refund_attempt_gives_one_back(void)
-{
-    TEST_SECTION("refund_attempt: a deferral gives its attempt back (M3), preserving failed/slot, floor 0");
-    reset_store();
-    uint32_t pair = 0x4242u;
-    uint32_t n = 0;
-    TEST_CHECK(pico_update_attempts_refund_attempt(pair), "refund with no record is a no-op success");
-    TEST_CHECK(pico_update_attempts_record_attempt(pair, 1, &n) && n == 1, "attempt 1 recorded");
-    TEST_CHECK(pico_update_attempts_record_attempt(pair, 1, &n) && n == 2, "attempt 2 recorded");
-    TEST_CHECK(pico_update_attempts_refund_attempt(pair), "refund verifies");
-    uint32_t count = 99;
-    TEST_CHECK(pico_update_attempts_load(pair, &count, NULL) && count == 1, "count back to 1");
-    TEST_CHECK(pico_update_attempts_refund_attempt(pair), "second refund verifies");
-    TEST_CHECK(pico_update_attempts_load(pair, &count, NULL) && count == 0, "count back to 0");
-    TEST_CHECK(pico_update_attempts_refund_attempt(pair), "refund at 0 stays 0");
-    TEST_CHECK(pico_update_attempts_load(pair, &count, NULL) && count == 0, "floor is 0, never wraps");
-    TEST_CHECK(pico_update_attempts_record_attempt(pair, 1, &n) && n == 1, "a later real attempt starts at 1");
-    TEST_CHECK(pico_update_attempts_record_failure(pair), "failure recorded");
-    TEST_CHECK(pico_update_attempts_refund_attempt(pair), "refund keeps going");
-    bool failed = false;
-    TEST_CHECK(pico_update_attempts_load(pair, &count, &failed) && count == 0 && failed, "failed flag preserved");
-    TEST_CHECK(pico_update_attempts_refund_attempt(0x9999u), "other pair: nothing to give back");
-    TEST_CHECK(pico_update_attempts_load(pair, &count, NULL) && count == 0, "other pair's refund left this record alone");
-}
-
 void run_test_pico_update_attempts(void)
 {
-    test_refund_attempt_gives_one_back();
     test_crc32_reference_vector();
     test_record_crc_detects_corruption();
     test_pair_hash_distinguishes_expected_and_observed();

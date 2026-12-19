@@ -52,7 +52,7 @@ extern "C" {
 #define RPP_STATUS_HEADER_LEN 16u
 #define RPP_STATUS_MAX_GAPS 32u
 
-// UPDATE_STATUS states (SaftyFW update_state_t; 8 and 9 are application-only).
+// UPDATE_STATUS states (SaftyFW update_state_t; 8, 9 and 10 are application-only).
 typedef enum {
     RPP_STATE_IDLE = 0,
     RPP_STATE_REFUSED = 1,
@@ -64,6 +64,7 @@ typedef enum {
     RPP_STATE_FAILED = 7,
     RPP_STATE_REJECTED_SLOT_LINKAGE = 8,
     RPP_STATE_REFUSED_RUNNING_IMAGE_OVERLAP = 9,
+    RPP_STATE_REFUSED_CONFIRM_PENDING = 10, // the application's running slot is not confirmed yet (BEGIN deferred)
 } rpp_state_t;
 
 // UPDATE_STATUS error bits.

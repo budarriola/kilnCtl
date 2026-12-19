@@ -948,7 +948,7 @@ static void test_begin_deferrals_are_flagged(void)
     run_relay(500);
     ota_pico_relay_get_status(&st);
     CHECK(st.phase == OTA_PICO_RELAY_PHASE_FAILED);
-    CHECK(st.deferred);
+    CHECK(st.deferred && !st.begin_accepted); // MED-3: a deferral never counts as an accepted BEGIN
     CHECK(strstr(st.last_error, "not confirmed yet") != NULL);
     CHECK(g_ota_http_update_end_calls == 1);
 
@@ -957,7 +957,13 @@ static void test_begin_deferrals_are_flagged(void)
     fake_status_push(SAFETY_LINK_UPDATE_STATE_REFUSED, SAFETY_LINK_UPDATE_ERR_RELAY_CLOSED, 0, NULL);
     run_relay(500);
     ota_pico_relay_get_status(&st);
-    CHECK(st.phase == OTA_PICO_RELAY_PHASE_FAILED && st.deferred);
+    CHECK(st.phase == OTA_PICO_RELAY_PHASE_FAILED && st.deferred && !st.begin_accepted);
+    // MED-3: a legacy old-gate Pico refuses on temperature (TOO_HOT): that is a deferral too, never a spent attempt.
+    test_reset_relay_state();
+    fake_status_push(SAFETY_LINK_UPDATE_STATE_REFUSED, SAFETY_LINK_UPDATE_ERR_TOO_HOT, 0, NULL);
+    run_relay(500);
+    ota_pico_relay_get_status(&st);
+    CHECK(st.phase == OTA_PICO_RELAY_PHASE_FAILED && st.deferred && !st.begin_accepted);
     test_reset_relay_state();
     fake_status_push(SAFETY_LINK_UPDATE_STATE_REFUSED, SAFETY_LINK_UPDATE_ERR_TRIP_PENDING, 0, NULL);
     run_relay(500);
@@ -969,7 +975,7 @@ static void test_begin_deferrals_are_flagged(void)
     fake_status_push(SAFETY_LINK_UPDATE_STATE_REFUSED, SAFETY_LINK_UPDATE_ERR_HEADER_INVALID, 0, NULL);
     run_relay(500);
     ota_pico_relay_get_status(&st);
-    CHECK(st.phase == OTA_PICO_RELAY_PHASE_FAILED && !st.deferred);
+    CHECK(st.phase == OTA_PICO_RELAY_PHASE_FAILED && !st.deferred && !st.begin_accepted);
     // Relay closed together with a real error is not purely a deferral.
     test_reset_relay_state();
     fake_status_push(SAFETY_LINK_UPDATE_STATE_REFUSED,
@@ -1004,6 +1010,7 @@ static void test_erase_progress_moves_the_bar(void)
     ota_pico_relay_get_status(&st);
     CHECK(st.phase == OTA_PICO_RELAY_PHASE_FAILED);
     CHECK(st.percent == 5); // 16/32 of the 10 % erase span
+    CHECK(st.begin_accepted); // MED-3: ERASING seen => the attempt is recordable
 }
 
 static void test_begin_overlap(void)
@@ -1015,6 +1022,7 @@ static void test_begin_overlap(void)
     ota_pico_relay_get_status(&st);
     CHECK(st.phase == OTA_PICO_RELAY_PHASE_FAILED);
     CHECK(strstr(st.last_error, "overwrite its running flat image") != NULL);
+    CHECK(!st.begin_accepted); // refused: nothing to record
     CHECK(g_ota_http_update_end_calls == 1);
 }
 

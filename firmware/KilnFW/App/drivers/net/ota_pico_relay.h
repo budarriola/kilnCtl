@@ -134,6 +134,8 @@ typedef struct {
     bool deferred;   // the run ended without a real attempt: the Pico (or the kiln state) asked to retry later
                      // (running slot unconfirmed, relay closed, trip pending, firing started). The caller
                      // must not spend attempt budget on it and retries when idle.
+    bool begin_accepted; // the Pico answered UPDATE_BEGIN with ERASING or RECEIVING: a real attempt has started.
+                         // The caller records the attempt (budget) only once this is true (OTA-B review MED-3).
     char    last_error[OTA_PICO_RELAY_ERROR_MAX]; // "" while IDLE, "ok" on success, a specific
                                                     // reason otherwise -- never a generic string,
                                                     // same convention as ota_interlock.h/ota_record.h

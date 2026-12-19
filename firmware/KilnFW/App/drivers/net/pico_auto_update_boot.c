@@ -108,6 +108,9 @@ static void hold_service(void)
 static void hold_end(void)
 {
     s_hold_active = false;
+    /* LOW-1: also release the blocking flag, so the 180 s bound is literal (a decision's own set_blocking() call
+     * supersedes it anyway; this never touches a terminal block, see set_post_install_hold(false)). */
+    pico_auto_update_state_set_post_install_hold(false, NULL);
 }
 
 /* True while the running ESP partition is an unconfirmed (PENDING_VERIFY) fresh install. Factory counts as confirmed. */
@@ -219,14 +222,23 @@ typedef enum {
     RELAY_OUTCOME_UNKNOWN = 0, /* no verdict (another relay started, or the wait timed out) */
     RELAY_OUTCOME_DONE,        /* installed and the Pico rebooted into the new slot */
     RELAY_OUTCOME_FAILED,      /* a real attempt that failed: its budget unit stays spent */
-    RELAY_OUTCOME_DEFERRED,    /* ended without a real attempt (Pico said "not now"): refund the budget unit */
+    RELAY_OUTCOME_DEFERRED,    /* ended without a real attempt (Pico said "not now"): nothing was recorded */
 } relay_outcome_t;
+
+/* OTA-B review MED-3: an attempt is recorded (NVS budget) only once the Pico accepts UPDATE_BEGIN (ERASING or
+ * RECEIVING seen), never up front, so a deferral (relay closed, trip pending, running slot unconfirmed, legacy
+ * TOO_HOT) writes nothing and spends nothing. attempt_update_staged_locked() stashes what the record needs. */
+static uint32_t s_attempt_pair_hash;
+static int s_attempt_slot_tried;
+static bool s_attempt_persist_failed; /* the post-BEGIN record did not verify: the loop must stop, not retry */
 
 static relay_outcome_t publish_relay_outcome(void)
 {
     uint32_t waited_ms = 0;
     uint32_t my_run_seq = 0;
     bool have_seq = false;
+    bool attempt_recorded = false;
+    s_attempt_persist_failed = false;
     ota_pico_relay_status_t rs;
     for (;;) {
         memset(&rs, 0, sizeof(rs));
@@ -239,6 +251,18 @@ static relay_outcome_t publish_relay_outcome(void)
         } else if (rs.run_seq != my_run_seq) {
             /* Another relay (e.g. a web Pico OTA) started after ours ended: its status is not ours. */
             return RELAY_OUTCOME_UNKNOWN;
+        }
+        if (rs.begin_accepted && !attempt_recorded) {
+            attempt_recorded = true;
+            uint32_t new_count = 0;
+            if (pico_update_attempts_record_attempt(s_attempt_pair_hash, s_attempt_slot_tried, &new_count)) {
+                ESP_LOGW(TAG, "attempt %lu of %u: the Pico accepted UPDATE_BEGIN (slot %c)", (unsigned long)new_count,
+                         (unsigned)PICO_AUTO_UPDATE_ATTEMPT_BUDGET, s_attempt_slot_tried == 0 ? 'A' : 'B');
+            } else {
+                /* Not verified: another retry would be unbounded across reboots (plan sec 7). Stop the loop. */
+                s_attempt_persist_failed = true;
+                ESP_LOGE(TAG, "attempt could not be persisted -- standing down rather than risk an unbounded retry loop");
+            }
         }
         if (rs.phase == OTA_PICO_RELAY_PHASE_DONE || rs.phase == OTA_PICO_RELAY_PHASE_FAILED) {
             break;
@@ -333,10 +357,10 @@ static bool attempt_update_acquire(void)
 }
 
 /* Post-acquire half of the old attempt_update_staged(): the mutex from
- * attempt_update_acquire() is already held on entry. Counts the attempt
- * BEFORE handing off (an attempt that starts and then wedges must still
- * consume budget -- otherwise a board that hangs mid-relay retries forever,
- * which is exactly what the budget exists to prevent), and hands the mutex to
+ * attempt_update_acquire() is already held on entry. Does NOT count the
+ * attempt: publish_relay_outcome() records it as soon as the relay reports
+ * the Pico accepted UPDATE_BEGIN (OTA-B review MED-3), which still precedes
+ * any wedge mid-transfer, while a deferral spends nothing. Hands the mutex to
  * the relay task on success. Returns true if the relay took ownership.
  * Releases the mutex itself (ota_http_update_end()) on EVERY failure return
  * path -- the caller must not call it again.
@@ -351,23 +375,11 @@ static bool attempt_update_acquire(void)
 static bool attempt_update_staged_locked(const char *commit_for_log, uint32_t image_length,
                                          uint32_t image_crc32, uint32_t pair_hash, int slot_tried)
 {
-    uint32_t new_count = 0;
-    if (!pico_update_attempts_record_attempt(pair_hash, slot_tried, &new_count)) {
-        /* The counter did NOT verify (pico_update_attempts.c already logged
-         * why). Proceeding anyway would mean an unbounded retry loop across
-         * reboots -- the single failure mode plan sec 7 exists to prevent --
-         * so the attempt is abandoned instead. The Pico keeps running its
-         * existing image; nothing has been touched. */
-        ESP_LOGE(TAG, "attempt %lu could not be persisted -- standing down rather than risk an "
-                      "unbounded retry loop across reboots",
-                 (unsigned long)new_count);
-        ota_http_update_end();
-        return false;
-    }
-    ESP_LOGW(TAG, "attempt %lu of %u: pushing staged SaftyFW %s slot %c (%lu bytes) to the safety "
-                  "processor",
-             (unsigned long)new_count, (unsigned)PICO_AUTO_UPDATE_ATTEMPT_BUDGET, commit_for_log,
-             slot_tried == 0 ? 'A' : 'B', (unsigned long)image_length);
+    s_attempt_pair_hash = pair_hash;
+    s_attempt_slot_tried = slot_tried;
+    ESP_LOGW(TAG, "pushing staged SaftyFW %s slot %c (%lu bytes) to the safety processor (the attempt is counted once "
+                  "the Pico accepts UPDATE_BEGIN)",
+             commit_for_log, slot_tried == 0 ? 'A' : 'B', (unsigned long)image_length);
 
     /* No version16 and no SHA: the staged image's integrity was just
      * re-verified against its CRC-32 (either the manifest's, or the one
@@ -388,16 +400,14 @@ static bool attempt_update_staged_locked(const char *commit_for_log, uint32_t im
          * returns ABANDONED_PRIOR_FAILED on every future boot with no
          * escape (the only clear is a MATCH, which an abandoned pair can
          * never reach). A transient local hiccup must not latch a permanent
-         * refusal. Do NOT record a terminal failure here -- the attempt
-         * count above was already bumped, so the existing attempt budget
-         * (pico_update_attempts_record_attempt(), just above) still bounds
-         * retries across reboots without this. record_failure() is kept for
+         * refusal. Do NOT record a terminal failure here -- nothing was
+         * counted (the Pico was never reached), and this boot's retry loop backs off. record_failure() is kept for
          * a genuine terminal relay OUTCOME (the relay took ownership, ran,
          * and reported back a non-retryable result) -- no such caller exists
          * yet; see pico_update_attempts.h's header comment on
          * pico_update_attempts_record_failure() for why it is kept anyway. */
         ESP_LOGW(TAG, "the relay task could not be started (local failure, Pico untouched) -- "
-                      "standing down this boot, budget already counted above");
+                      "standing down this boot, no budget spent");
         ota_http_update_end();
         return false;
     }
@@ -650,8 +660,9 @@ static void pico_auto_update_task(void *arg)
 
     /* OTA review M3: re-evaluate until the Pico matches or a terminal cause is reached, instead of one decision per
      * ESP boot. retry_ms == 0 ends the task; anything else sleeps that long (never a busy loop) and decides again.
-     * Deferrals and stand-downs spend no attempt budget (only a real relay attempt does, and a relay that ended as
-     * a deferral gives its unit back). */
+     * Deferrals and stand-downs spend no attempt budget and write nothing (an attempt is recorded only once the
+     * Pico accepts UPDATE_BEGIN); consecutive deferrals back off 30 s doubling to 10 min (MED-3). */
+    uint32_t defer_streak = 0;
     for (;;) {
         uint32_t retry_ms = 0;
         pico_auto_update_inputs_t in;
@@ -757,7 +768,7 @@ static void pico_auto_update_task(void *arg)
             pico_auto_update_state_set_blocking(false, NULL);
             pending_warning(gate_reason[0] != '\0' ? gate_reason : "the kiln is not idle");
             pico_auto_update_state_set_last_decision(why, false);
-            retry_ms = RETRY_PERIOD_MS; /* re-check while the kiln stays busy; no budget spent */
+            retry_ms = pico_auto_update_defer_backoff_ms(defer_streak++); /* kiln busy; no budget spent */
             break;
 
         case PICO_AUTO_UPDATE_NEEDED: {
@@ -783,21 +794,22 @@ static void pico_auto_update_task(void *arg)
                 pending_warning("an attempt stood down (kiln not idle or an update is busy); retrying");
                 pico_auto_update_state_set_last_decision(
                     "an update attempt stood down before it could start (see log) -- not a match", false);
-                retry_ms = RETRY_PERIOD_MS;
+                retry_ms = pico_auto_update_defer_backoff_ms(defer_streak++);
             } else {
                 pico_auto_update_state_set_blocking(false, NULL);
                 pending_warning("update in progress");
                 pico_auto_update_state_set_last_decision(
                     "a Pico update is in progress this boot -- not yet confirmed matching", false);
                 relay_outcome_t outcome = publish_relay_outcome();
-                if (outcome == RELAY_OUTCOME_DEFERRED) {
-                    /* Not a real attempt: give its budget unit back and retry when idle. */
-                    if (!pico_update_attempts_refund_attempt(pair_hash)) {
-                        ESP_LOGW(TAG, "deferred attempt could not be refunded -- one budget unit stays spent");
-                    }
+                if (s_attempt_persist_failed) {
+                    pending_warning("update attempt could not be recorded; not retrying this boot");
+                    retry_ms = 0; /* unbounded retries across reboots are exactly what the budget prevents */
+                } else if (outcome == RELAY_OUTCOME_DEFERRED) {
+                    /* Not a real attempt (or only the reboot waits): nothing to refund, retry with backoff. */
                     pending_warning("deferred by the Pico or the kiln state; retrying when idle");
-                    retry_ms = RETRY_PERIOD_MS;
+                    retry_ms = pico_auto_update_defer_backoff_ms(defer_streak++);
                 } else if (outcome == RELAY_OUTCOME_DONE) {
+                    defer_streak = 0; /* a transfer completed */
                     retry_ms = RETRY_PERIOD_MS; /* re-read the Pico's identity: MATCH confirms and clears the counter */
                 } else {
                     pending_warning("last attempt failed; retrying");

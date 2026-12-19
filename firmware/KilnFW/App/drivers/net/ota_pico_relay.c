@@ -178,6 +178,7 @@ static ota_pico_relay_phase_t s_phase = OTA_PICO_RELAY_PHASE_IDLE;
 static uint32_t s_run_seq; // guarded by s_status_mux; see ota_pico_relay_status_t.run_seq
 static uint8_t s_percent = 0;
 static char s_last_error[OTA_PICO_RELAY_ERROR_MAX] = "";
+static bool s_begin_accepted = false; // guarded by s_status_mux; see ota_pico_relay_status_t.begin_accepted
 static bool s_deferred = false; // guarded by s_status_mux; see ota_pico_relay_status_t.deferred
 static bool s_relay_running = false;
 static TaskHandle_t s_relay_task = NULL;
@@ -201,6 +202,13 @@ static void relay_set_percent(uint8_t percent)
 {
     taskENTER_CRITICAL(&s_status_mux);
     s_percent = percent;
+    taskEXIT_CRITICAL(&s_status_mux);
+}
+
+static void relay_set_begin_accepted(void)
+{
+    taskENTER_CRITICAL(&s_status_mux);
+    s_begin_accepted = true;
     taskEXIT_CRITICAL(&s_status_mux);
 }
 
@@ -248,6 +256,7 @@ void ota_pico_relay_get_status(ota_pico_relay_status_t *out)
     out->run_seq = s_run_seq;
     out->percent = s_percent;
     out->deferred = s_deferred;
+    out->begin_accepted = s_begin_accepted;
     strncpy(out->last_error, s_last_error, sizeof(out->last_error) - 1);
     out->last_error[sizeof(out->last_error) - 1] = '\0';
     taskEXIT_CRITICAL(&s_status_mux);
@@ -736,7 +745,9 @@ static void relay_task_fn(void *arg)
         if (st.state == SAFETY_LINK_UPDATE_STATE_REFUSED) {
             format_update_error(st.last_error, err_str, sizeof(err_str));
             // Relay closed / trip pending alone: the kiln is not idle (or a trip is latched), not the update's fault.
-            const uint8_t deferral_bits = SAFETY_LINK_UPDATE_ERR_RELAY_CLOSED | SAFETY_LINK_UPDATE_ERR_TRIP_PENDING;
+            // TOO_HOT is legacy: an old-gate Pico (before 2026-12-18) still refuses on temperature; that is "not now" too.
+            const uint8_t deferral_bits = SAFETY_LINK_UPDATE_ERR_RELAY_CLOSED | SAFETY_LINK_UPDATE_ERR_TRIP_PENDING |
+                                          SAFETY_LINK_UPDATE_ERR_TOO_HOT;
             if (st.last_error != 0u && (st.last_error & (uint8_t)~deferral_bits) == 0u) {
                 relay_set_deferred(true);
             }
@@ -750,6 +761,7 @@ static void relay_task_fn(void *arg)
             goto abort_and_fail;
         }
 
+        relay_set_begin_accepted(); // ERASING or RECEIVING: the Pico took the BEGIN, a real attempt is under way
         if (st.state == SAFETY_LINK_UPDATE_STATE_ERASING) {
             relay_set_phase(OTA_PICO_RELAY_PHASE_ERASING);
             bool got_recv = relay_wait_for_states_ex(args.link, t0, RELAY_ERASE_TIMEOUT_MS,
@@ -1038,6 +1050,7 @@ bool ota_pico_relay_start(SafetyLinkClass *link, uint32_t image_length, uint32_t
     taskENTER_CRITICAL(&s_status_mux);
     s_run_seq++;
     s_deferred = false;
+    s_begin_accepted = false;
     s_last_error[0] = '\0';
     taskEXIT_CRITICAL(&s_status_mux);
 

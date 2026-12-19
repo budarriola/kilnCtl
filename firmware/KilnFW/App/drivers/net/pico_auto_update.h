@@ -222,6 +222,22 @@ static inline pico_auto_update_action_t pico_auto_update_push_action(pico_auto_u
                                                                     : PICO_AUTO_UPDATE_ACTION_NO_SLOT;
 }
 
+/* OTA-B review MED-3: retry cadence after consecutive deferrals (the Pico said "not now": relay closed, trip pending,
+ * running slot unconfirmed, a firing started). `streak` is the number of deferrals already seen in a row before this
+ * one (0 for the first). 30 s, doubling, capped at 10 min. The caller resets the streak on MATCH or a completed
+ * transfer. A deferral spends no budget and writes nothing to NVS. */
+#define PICO_AUTO_UPDATE_DEFER_BACKOFF_MIN_MS 30000u
+#define PICO_AUTO_UPDATE_DEFER_BACKOFF_MAX_MS 600000u
+static inline uint32_t pico_auto_update_defer_backoff_ms(uint32_t streak)
+{
+    uint32_t ms = PICO_AUTO_UPDATE_DEFER_BACKOFF_MIN_MS;
+    while (streak > 0u && ms < PICO_AUTO_UPDATE_DEFER_BACKOFF_MAX_MS) {
+        ms *= 2u;
+        streak--;
+    }
+    return ms > PICO_AUTO_UPDATE_DEFER_BACKOFF_MAX_MS ? PICO_AUTO_UPDATE_DEFER_BACKOFF_MAX_MS : ms;
+}
+
 #ifdef __cplusplus
 }
 #endif

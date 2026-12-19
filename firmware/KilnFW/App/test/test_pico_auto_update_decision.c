@@ -205,8 +205,21 @@ static void test_push_action_consults_slot_gate(void)
     TEST_CHECK(pico_auto_update_push_action(d, true, true) == PICO_AUTO_UPDATE_ACTION_NONE, "deferred decision never pushes");
 }
 
+static void test_defer_backoff_doubles_to_cap(void)
+{
+    TEST_SECTION("MED-3: deferral backoff 30 s doubling to a 10 min cap");
+    TEST_CHECK(pico_auto_update_defer_backoff_ms(0) == 30000u, "first deferral 30 s");
+    TEST_CHECK(pico_auto_update_defer_backoff_ms(1) == 60000u, "second 60 s");
+    TEST_CHECK(pico_auto_update_defer_backoff_ms(2) == 120000u, "third 120 s");
+    TEST_CHECK(pico_auto_update_defer_backoff_ms(3) == 240000u, "fourth 240 s");
+    TEST_CHECK(pico_auto_update_defer_backoff_ms(4) == 480000u, "fifth 480 s");
+    TEST_CHECK(pico_auto_update_defer_backoff_ms(5) == 600000u, "sixth capped at 10 min");
+    TEST_CHECK(pico_auto_update_defer_backoff_ms(1000000u) == 600000u, "huge streak stays at the cap");
+}
+
 void run_test_pico_auto_update_decision(void)
 {
+    test_defer_backoff_doubles_to_cap();
     test_push_action_consults_slot_gate();
     test_slot_gate_requires_known_slot_for_embedded();
     test_identity_matches_exact_bytes_and_clean();
