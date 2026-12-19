@@ -549,6 +549,36 @@ static void test_trace_slot_independent_of_recapture_slot(void)
     check_lock_quiescent();
 }
 
+// FWSLOT-H1: the zones witness flush has its own slot; neither it nor the safety recapture can lock the other out, in either order.
+static unsigned g_witness_runs;
+static void witness_fn(void *arg) { (void)arg; g_witness_runs++; }
+
+static void test_witness_slot_independent_of_recapture_slot(void)
+{
+    g_witness_runs = 0;
+    g_cur_task = TASK_B;
+    reset_job_counters();
+    // Order 1: recapture first, then witness.
+    CHECK(uart_bridge_ext_post_on_flash_worker(posted_fn) == ESP_OK);
+    CHECK(uart_bridge_ext_post_witness_on_flash_worker(witness_fn) == ESP_OK);
+    run_worker_once();
+    CHECK(g_posted_runs == 1);
+    CHECK(g_witness_runs == 1);
+    // Order 2: witness first, then recapture.
+    CHECK(uart_bridge_ext_post_witness_on_flash_worker(witness_fn) == ESP_OK);
+    CHECK(uart_bridge_ext_post_on_flash_worker(posted_fn) == ESP_OK);
+    run_worker_once();
+    CHECK(g_posted_runs == 2);
+    CHECK(g_witness_runs == 2);
+    // Own coalescing; a distinct second poster in the witness slot is still refused.
+    CHECK(uart_bridge_ext_post_witness_on_flash_worker(witness_fn) == ESP_OK);
+    CHECK(uart_bridge_ext_post_witness_on_flash_worker(witness_fn) == ESP_ERR_INVALID_STATE);
+    run_worker_once();
+    CHECK(uart_bridge_ext_post_witness_on_flash_worker(other_trace_fn) == ESP_ERR_NOT_SUPPORTED);
+    g_cur_task = TASK_A;
+    check_lock_quiescent();
+}
+
 int main(void)
 {
     test_reservation_before_worker_start();
@@ -557,6 +587,7 @@ int main(void)
     test_timeout_path_gives_nothing();
     test_posted_job_delayed_not_dropped();
     test_trace_slot_independent_of_recapture_slot();
+    test_witness_slot_independent_of_recapture_slot();
     CHECK(g_task_create_calls == 1);
     CHECK(g_q.send_while_full == 0);
 

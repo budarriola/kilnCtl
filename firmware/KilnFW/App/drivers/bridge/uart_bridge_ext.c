@@ -359,6 +359,12 @@ static bx_job_fn         s_bx_post_owner_fn;
 static bx_job_fn         s_bx_trace_fn;
 static bx_job_fn         s_bx_trace_owner_fn;
 
+/* FWSLOT-H1 (2026-12-18): the zones witness/tc_suspect flush's own posted slot (zones_config_store.c). The first slot is owned by
+ * safety_link_poll's Pico-half recapture job (the KCFG-STALE selective refresh), so the witness flush posting there made whichever
+ * posted first lock the other out until reboot. Same semantics and tripwire as the trace slot; independent state. */
+static bx_job_fn         s_bx_witness_fn;
+static bx_job_fn         s_bx_witness_owner_fn;
+
 /* Claims the posted job, if any, and clears the slot. s_bx_post_lock is
  * held ONLY across the pointer swap, never across the job itself -- this
  * repo's standing "never hold a lock across a producer or blocking call"
@@ -390,6 +396,21 @@ static bx_job_fn bx_take_trace_job(void)
     }
     bx_job_fn fn = s_bx_trace_fn;
     s_bx_trace_fn = NULL;
+    xSemaphoreGive(s_bx_post_lock);
+    return fn;
+}
+
+/* Same as bx_take_posted_job() for the witness-flush slot. */
+static bx_job_fn bx_take_witness_job(void)
+{
+    if (!s_bx_post_lock) {
+        return NULL;
+    }
+    if (xSemaphoreTake(s_bx_post_lock, portMAX_DELAY) != pdTRUE) {
+        return NULL;
+    }
+    bx_job_fn fn = s_bx_witness_fn;
+    s_bx_witness_fn = NULL;
     xSemaphoreGive(s_bx_post_lock);
     return fn;
 }
@@ -428,6 +449,10 @@ static void bx_worker_iteration(void)
         bx_job_fn trace = bx_take_trace_job();
         if (trace) {
             trace(NULL);
+        }
+        bx_job_fn witness = bx_take_witness_job();
+        if (witness) {
+            witness(NULL);
         }
         xSemaphoreGiveRecursive(s_bx_lock);
     }
@@ -839,6 +864,32 @@ esp_err_t uart_bridge_ext_post_trace_on_flash_worker(void (*fn)(void *arg))
     } else {
         s_bx_trace_owner_fn = fn;
         s_bx_trace_fn = fn;
+        err = ESP_OK;
+    }
+    xSemaphoreGive(s_bx_post_lock);
+    return err;
+}
+
+/* FWSLOT-H1: non-blocking post into the zones witness flush's own slot. Same return codes as the first slot. */
+esp_err_t uart_bridge_ext_post_witness_on_flash_worker(void (*fn)(void *arg))
+{
+    if (!fn) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (!s_bx_post_lock || !s_bx_started) {
+        return ESP_FAIL;
+    }
+    if (xSemaphoreTake(s_bx_post_lock, 0) != pdTRUE) {
+        return ESP_ERR_TIMEOUT;
+    }
+    esp_err_t err;
+    if (s_bx_witness_fn) {
+        err = ESP_ERR_INVALID_STATE;
+    } else if (s_bx_witness_owner_fn && s_bx_witness_owner_fn != fn) {
+        err = ESP_ERR_NOT_SUPPORTED; /* witness slot has exactly one poster */
+    } else {
+        s_bx_witness_owner_fn = fn;
+        s_bx_witness_fn = fn;
         err = ESP_OK;
     }
     xSemaphoreGive(s_bx_post_lock);

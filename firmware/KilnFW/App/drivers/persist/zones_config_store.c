@@ -646,7 +646,7 @@ static void zones_witness_request_flush(void)
 
 /* Non-blocking post (flash_worker.h): NEVER awaited. Used from safety_poll_task, the sole ESP->Pico heartbeat sender (an await
  * there can stall the heartbeat past S6b's link timeout). */
-esp_err_t uart_bridge_ext_post_on_flash_worker(void (*fn)(void *arg));
+esp_err_t uart_bridge_ext_post_witness_on_flash_worker(void (*fn)(void *arg)); /* FWSLOT-H1: own slot, not the safety recapture's */
 static void zones_witness_post_flush_job(void *arg)
 {
     zones_witness_flush_job(arg);
@@ -660,7 +660,7 @@ static void zones_witness_on_pico_cfg_changed(void)
 {
     zones_witness_report_live();
     if (witness_offsets_dirty() || tc_suspect_dirty()) {
-        (void)uart_bridge_ext_post_on_flash_worker(zones_witness_post_flush_job);
+        (void)uart_bridge_ext_post_witness_on_flash_worker(zones_witness_post_flush_job);
     }
 }
 

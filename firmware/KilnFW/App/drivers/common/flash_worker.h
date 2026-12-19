@@ -114,6 +114,10 @@ esp_err_t uart_bridge_ext_post_on_flash_worker(void (*fn)(void *arg));
  * recapture's slot, and vice versa. Do not use it for anything but the firing trace. */
 esp_err_t uart_bridge_ext_post_trace_on_flash_worker(void (*fn)(void *arg));
 
+/* FWSLOT-H1: a THIRD independent post slot, owned by the zones witness/tc_suspect flush (persist/zones_config_store.c). Same
+ * semantics and return codes; never shares state with the first slot (safety recapture) or the trace slot. */
+esp_err_t uart_bridge_ext_post_witness_on_flash_worker(void (*fn)(void *arg));
+
 /* Creates the flash-worker reservation lock (static storage, cannot fail)
  * and installs the save-section hooks (pref_cfg_fs_set_save_section_hooks())
  * that every cfg save lock calls, so a save section reserves the worker

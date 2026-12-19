@@ -193,7 +193,7 @@ esp_err_t uart_bridge_ext_run_on_flash_worker(void (*fn)(void *arg), void *arg)
 // worker would run it later); g_stub_post_refuse models "a previous post is still outstanding".
 int g_stub_flash_post_count = 0;
 bool g_stub_flash_post_refuse = false;
-esp_err_t uart_bridge_ext_post_on_flash_worker(void (*fn)(void *arg))
+esp_err_t uart_bridge_ext_post_witness_on_flash_worker(void (*fn)(void *arg))
 {
     if (!fn) {
         return ESP_ERR_INVALID_ARG;
