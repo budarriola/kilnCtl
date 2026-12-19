@@ -241,8 +241,10 @@ static void check_estop_update_standdown(void)
         TEST_CHECK(def != NULL && strstr(def, "pico_auto_update_defer_backoff_ms(defer_streak++)") != NULL &&
                        strstr(t, "pico_update_attempts_refund_attempt") == NULL,
                    "MED-3: a deferred relay backs off and there is no refund mechanism");
-        const char *dst = strstr(t, "defer_streak = 0;");
-        TEST_CHECK(dst != NULL && strstr(t, "uint32_t defer_streak = 0;") != NULL,
+        const char *done_br = strstr(t, "outcome == RELAY_OUTCOME_DONE");
+        const char *dst = done_br ? strstr(done_br, "defer_streak = 0;") : NULL;
+        const char *fail_br = done_br ? strstr(done_br, "last attempt failed; retrying") : NULL;
+        TEST_CHECK(dst != NULL && fail_br != NULL && dst < fail_br && strstr(t, "uint32_t defer_streak = 0;") != NULL,
                    "MED-3: the deferral streak is reset after a completed transfer");
         char *pro = body_of("net/pico_auto_update_boot.c", "static relay_outcome_t publish_relay_outcome(void)");
         char *stl = body_of("net/pico_auto_update_boot.c", "static bool attempt_update_staged_locked(");
