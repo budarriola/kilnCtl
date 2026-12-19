@@ -820,7 +820,13 @@ static AZ_NOINLINE void az_tick_body(az_ws_t *w)
         return;
     }
     if (sn->state == (uint8_t)PROFILE_EXEC_FAULTED) {
-        az_finish(w, false, "executor fault or guard trip: the run was stopped, relays off");
+        int fz = -1;
+        for (uint8_t k = 0; k < w->nz && fz < 0; k++) {
+            if (sn->zone[w->zi[k]].faulted) fz = (int)w->zi[k];
+        }
+        if (fz >= 0) snprintf(w->msg, sizeof(w->msg), "zone %d guard trip: %s", fz + 1, sn->fault_reason[0] ? sn->fault_reason : "no reason recorded");
+        else snprintf(w->msg, sizeof(w->msg), "executor fault: %s", sn->fault_reason[0] ? sn->fault_reason : "no reason recorded");
+        az_finish(w, false, w->msg); /* the run was stopped, relays off */
         return;
     }
     if (sn->state == (uint8_t)PROFILE_EXEC_PAUSED) {

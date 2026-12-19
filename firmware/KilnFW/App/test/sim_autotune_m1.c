@@ -660,6 +660,7 @@ static void case_aborts(void)
     m1_run("big_uncoupled", &inj, 16 * 3600, &o);
     m1_common(&o, "executor fault");
     TEST_CHECK(o.state == AUTOTUNE_ENGINE_ABORTED && o.ticks <= 4002, "a fault aborts within one tick of its landing");
+    TEST_CHECK(strstr(o.reason, "zone 1") != NULL && strstr(o.reason, "guard 3: zone over-temperature") != NULL, "the abort reason names the zone and carries the executor's fault_reason, not the generic text");
     inj = (m1_inject_t){.inject_fault_at = -1, .inject_pause_at = 3000, .abort_at = -1};
     m1_run("big_uncoupled", &inj, 16 * 3600, &o);
     m1_common(&o, "paused");

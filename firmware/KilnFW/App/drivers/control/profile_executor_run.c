@@ -471,8 +471,9 @@ bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap)
     /* Decision 70: a zone of THIS profile latched "thermocouple suspect" by the last firing's cones blocks the START until the user marks
      * it checked or changes / disables its thermocouple (zones page). Only zones that are enabled and have a thermocouple count (a
      * disabled zone cannot be fixed). RAM only, no lock; fails open when the store was never read. */
-    const uint8_t usable_zones = at_run ? 0u : start_usable_zone_mask(p.zone_mask);
-    if (!at_run && tc_suspect_start_refusal(usable_zones, err_msg, err_cap)) {
+    /* An autotune start is held to the same latch for the zones it tunes (p.zone_mask is the tuned set); mid-run behaviour is unchanged. */
+    const uint8_t usable_zones = start_usable_zone_mask(p.zone_mask);
+    if (tc_suspect_start_refusal(usable_zones, err_msg, err_cap)) {
         s_start_refusal_item = "tc_suspect";
         ESP_LOGW(PE_TAG, "profile_executor_run(%u) refused: suspect-thermocouple latch", (unsigned)profile_id);
         return false;
@@ -968,7 +969,7 @@ bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap)
     }
     /* Decision 70, TOCTOU: a firing that ended between the unlocked latch check above and this lock noted its block mask just now (RAM
      * pending, no stamp lookup, safe under the lock); refuse on it here too. */
-    if (!at_run && tc_suspect_pending_block(usable_zones, err_msg, err_cap)) {
+    if (tc_suspect_pending_block(usable_zones, err_msg, err_cap)) {
         xSemaphoreGive(s_exec.lock);
         s_start_refusal_item = "tc_suspect";
         return false;

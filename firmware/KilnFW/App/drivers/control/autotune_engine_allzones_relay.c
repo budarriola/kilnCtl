@@ -1081,7 +1081,7 @@ uint32_t az_res_refusal(uint32_t az_flags, bool ok_result, bool op_stop)
 bool az_res_gains_ok(double kp, double ti_s, double l_s, double span_c)
 {
     if (!(isfinite(kp) && kp > 0.0 && isfinite(ti_s) && ti_s > 0.0)) return false;
-    if (!(isfinite(span_c) && span_c > 0.0) || kp * span_c > AZ_RES_KP_SPAN_MAX) return false; /* over-fire: a band narrower than 1 % of the span */
+    if (!(isfinite(span_c) && span_c > 0.0) || kp * span_c > AZ_RES_KP_SPAN_MAX) return false; /* over-fire: a band narrower than 2.5 % of the span */
     if (ti_s > AZ_RES_TI_MAX_S) return false;
     if (isfinite(l_s) && ti_s < l_s) return false;                                          /* integral faster than the dead time */
     return true;

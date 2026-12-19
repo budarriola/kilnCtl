@@ -534,12 +534,13 @@ firing or autotune runs).</p>
 <p id="atRefusal" class="verdict-bad" style="display:none;"></p>
 <div id="azAutotuneCard" class="card">
 <h3>Autotune all zones</h3>
-<p class="hint">Every element heats together like a firing; furniture only, no ware, kiln empty and attended. Tunes every heater zone in one run and reports per-zone results. Refused while a firing or autotune runs.</p>
+<p class="hint">Every element heats together like a firing; furniture only, no ware, kiln empty and attended. Tunes every heater zone in one run and reports per-zone results. Only a FULL relay result can be accepted: a run that skipped, blocked or cut short the relay (flags SKIPPED, BLOCKED, SHORT, LIMIT, WINDOW or TIME) shows its gains for information only, with the reason. Stopping during the relay phase discards the result. Refused while a firing or autotune runs.</p>
 <label for="azTTest">Test temperature (<span class="kgu">&deg;C</span>, blank = default):
 <input type="number" id="azTTest" data-tkind="abs" data-tunit="c" data-cmin="0" data-cmax="1400" data-cstep="1" min="0" max="1400" step="1" placeholder="default"></label>
 <button id="azStartBtn" type="button">Start all-zones autotune</button>
 <button id="azAbortBtn" type="button">Abort</button>
 <button id="azAcceptBtn" type="button" disabled>Accept all</button>
+<p id="azRelayStopWarn" class="verdict-bad" style="display:none;"></p>
 <p id="azStatus" class="hint kc-live-value">Idle.</p>
 <p id="azFlags" class="verdict-bad" style="display:none;"></p>
 <p id="azNotes" class="hint" style="display:none;"></p>
@@ -3964,6 +3965,18 @@ function azResultsAcceptable(p) {
     return r.kp !== null && r.kp > 0 && r.ti !== null && r.ti > 0;
   });
 }
+var AZ_RELAY_STOP_WARN = 'Stopping now discards this autotune\'s result (relay phase).';
+/* In flight and in the relay phase: an operator Stop ends the run ABORTED, and Accept needs DONE, so the dwell result is discarded. */
+function azRelayStopWarn(p) { return !!p && p.state !== 'done' && p.state !== 'aborted' && p.state !== 'idle' && String(p.phaseName || '').toLowerCase() === 'relay' ? AZ_RELAY_STOP_WARN : ''; }
+/* Why a result cannot be accepted ('' when it can): only a FULL relay result with no run-blocking flag is accepted. */
+function azNotAcceptableReason(p, r) {
+  if (!p || !r || (p.state !== 'done' && p.state !== 'aborted')) return '';
+  if (p.state === 'aborted') return 'the run was stopped or aborted before it finished' + (p.flagNames.indexOf('operator_stop') >= 0 ? ' (an operator Stop in the relay phase discards the result)' : '') + '; only a finished run with a full relay result can be accepted';
+  var f = azFlaggedNames(p);
+  if (f.length) return f.map(function (n) { return AZ_FLAG_TEXT[n]; }).join('; ');
+  if (r.kind !== 'full') return 'only a full relay result can be accepted';
+  return '';
+}
 function azAcceptEnabled(p, busy, accepted) { return !!p && p.state === 'done' && !azIsFlagged(p) && azResultsAcceptable(p) && !busy && !accepted; }
 /* Why the relay did not run decides the advice: the zone-level hint for a refused-loop-weak zone, chosen by the run's co-flag. */
 function azLoopWeakHint(p) {
@@ -3993,6 +4006,8 @@ function azResultsHtml(p, esc) {
       var r = p.results[z];
       function f(v) { return v === null ? 'n/a' : esc(String(parseFloat(v.toPrecision(4)))); }
       var kind = { full: 'from the relay', skipped: 'SIMC, no relay (flagged)', quick: 'Quick result (flagged)', refused: 'none (refused)' }[r.kind] || r.kind;
+      var nar = azNotAcceptableReason(p, r);
+      if (nar) kind += ' - for information, cannot be accepted: ' + nar;
       h += '<tr><td>' + (Number(z) + 1) + '</td><td>' + esc(kind) + '</td><td>' + f(azD2U(r.k, p.unit)) + '</td><td>' + f(azD2U(r.kprime, p.unit)) + '</td><td>' + f(r.tau) + '</td><td>' + f(r.ffL !== null ? r.ffL : r.l) + '</td><td>' + f(r.tangent) +
         '</td><td>' + f(azPerD2U(r.kp, p.unit)) + '</td><td>' + f(r.ti) + '</td><td>' + f(azD2U(r.range, p.unit)) + '</td><td>' + esc(r.flagNames.join(', ')) + '</td></tr>';
     });
@@ -4012,6 +4027,7 @@ function azReset() {
   azShown = false; azAccepted = false; azLastS = null;
   document.getElementById('azStatus').textContent = azAcceptMsg || 'Idle.';
   document.getElementById('azFlags').style.display = 'none';
+  document.getElementById('azRelayStopWarn').style.display = 'none';
   document.getElementById('azNotes').style.display = 'none';
   document.getElementById('azResults').innerHTML = '';
   document.getElementById('azTraceLink').style.display = 'none';
@@ -4023,9 +4039,13 @@ function azRender() {
   if (!p) return;
   p.unit = window.kcUnit.get();
   document.getElementById('azStatus').textContent = azShownStatus(p, azAcceptMsg);
+  var rsw = document.getElementById('azRelayStopWarn'), rsm = azRelayStopWarn(p);
+  rsw.textContent = rsm; rsw.style.display = rsm ? '' : 'none';
   var fin = p.state === 'done' || p.state === 'aborted';
   var fl = document.getElementById('azFlags'), nt = document.getElementById('azNotes');
-  var line = fin ? azFlagLine(p) : '', note = fin ? azNoteLine(p) : '';
+  var line = fin ? azFlagLine(p) : '';
+  if (p.state === 'aborted' && p.rows.length) line = (line ? line + ' ' : '') + 'Accept is unavailable: ' + (azNotAcceptableReason(p, { kind: 'none' }) || 'the run did not finish') + '.';
+  var note = fin ? azNoteLine(p) : '';
   fl.textContent = line; fl.style.display = line ? '' : 'none';
   nt.textContent = note; nt.style.display = note ? '' : 'none';
   document.getElementById('azResults').innerHTML = azResultsHtml(p, window.kcEscapeHtml);

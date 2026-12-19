@@ -163,6 +163,7 @@ bool profile_executor_at_snapshot(profile_exec_at_snapshot_t *out)
                                 ? s_exec.profile.segments[s_exec.segment_index].seg_kind
                                 : (uint8_t)PROFILE_SEG_KIND_ZONE_RAMP;
         out->ticks = s_exec.at_ticks;
+        if (s_exec.state == PROFILE_EXEC_FAULTED) snprintf(out->fault_reason, sizeof(out->fault_reason), "%s", s_exec.fault_reason);
         for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
             const zone_runtime_t *z = &s_exec.zones[zi];
             out->zone[zi].active = z->active;

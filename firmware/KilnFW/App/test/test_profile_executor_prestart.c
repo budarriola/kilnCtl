@@ -18209,6 +18209,33 @@ static void test_e3g_request_binding(void)
     profile_executor_halt();
 }
 
+static void test_at_start_tc_suspect_latch(void)
+{
+    TEST_SECTION("M1: an autotune start is refused by the suspect-TC latch for a tuned zone only");
+    profile_t p;
+    profile_exec_at_cfg_t cfg;
+    char err[160] = {0};
+    e3g_profile(&p);
+    e3g_cfg(&cfg);
+    const uint8_t saved_cnt = g_stub_thermo_count;
+    g_stub_thermo_count = 3;
+    warm_start_test_setup(&p, 50.0f);
+    s_test_tc_block_mask = 0x01; /* zone 1 latched, and tuned */
+    TEST_CHECK(!profile_executor_run_autotune(&p, &cfg, err, sizeof(err)), "a latched tuned zone refuses the autotune start");
+    TEST_CHECK(strstr(err, "zone 1 thermocouple") != NULL, "the reason names the zone");
+    TEST_CHECK(profile_executor_start_refusal_item() != NULL && strcmp(profile_executor_start_refusal_item(), "tc_suspect") == 0, "refusal item tc_suspect");
+    TEST_CHECK(s_exec.state == PROFILE_EXEC_IDLE, "nothing started");
+    warm_start_test_setup(&p, 50.0f);
+    const uint8_t saved_tm1 = g_stub_thermo_mask[1];
+    g_stub_thermo_mask[1] = 0x02; /* zone 2 is enabled with a thermocouple, so only the tuned-set filter keeps it out */
+    s_test_tc_block_mask = 0x02; /* an untuned zone */
+    TEST_CHECK(profile_executor_run_autotune(&p, &cfg, err, sizeof(err)), "a latch on an untuned zone does not refuse");
+    profile_executor_halt();
+    g_stub_thermo_mask[1] = saved_tm1;
+    g_stub_thermo_count = saved_cnt;
+    s_test_tc_block_mask = 0;
+}
+
 static void test_e3g_ram_profile_checks(void)
 {
     TEST_SECTION("E3g (L2): an autotune run keeps the on/off-zone rule refusal and the segment cap");
@@ -19243,6 +19270,7 @@ static void run_test_e3g(void)
     test_e3g_autotune_run_start_and_overrides();
     test_e3g_request_binding();
     test_e3g_ram_profile_checks();
+    test_at_start_tc_suspect_latch();
     test_e3g_invalid_gains_refused();
     test_e3g_board_wide_refusal();
     test_e3g_pause_resume_refused_normal_unchanged();

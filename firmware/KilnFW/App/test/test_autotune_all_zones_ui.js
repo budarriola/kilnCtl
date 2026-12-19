@@ -9,11 +9,22 @@ let failed = 0;
 function assert(c, l) { if (c) console.log('PASS: ' + l); else { failed++; console.log('FAIL: ' + l); } }
 const m = Z.match(/\/\/ AZ_PURE_BEGIN\r?\n([\s\S]*?)\/\/ AZ_PURE_END/);
 assert(!!m, 'found AZ_PURE block');
-const az = new Function(m[1] + '; return {parse:azParseStatus,text:azTempText,flagLine:azFlagLine,note:azNoteLine,isFlagged:azIsFlagged,accEn:azAcceptEnabled,FLAGGED:AZ_FLAGGED,FLAGTEXT:AZ_FLAG_TEXT,NOTE:AZ_NOTE_TEXT,flagged:azFlaggedNames,body:azStartBody,err:azErrorText,html:azResultsHtml,line:azStatusLine,acc:azAcceptedText,nextMsg:azNextAcceptedMsg,shown:azShownStatus};')();
+const az = new Function(m[1] + '; return {parse:azParseStatus,text:azTempText,flagLine:azFlagLine,note:azNoteLine,isFlagged:azIsFlagged,accEn:azAcceptEnabled,FLAGGED:AZ_FLAGGED,FLAGTEXT:AZ_FLAG_TEXT,NOTE:AZ_NOTE_TEXT,flagged:azFlaggedNames,body:azStartBody,err:azErrorText,html:azResultsHtml,line:azStatusLine,acc:azAcceptedText,nextMsg:azNextAcceptedMsg,shown:azShownStatus,relayWarn:azRelayStopWarn,nar:azNotAcceptableReason};')();
 const esc = function (s) { return s; };
 const st = { state: 'done', method: 'allzones', az_phase: 7, az_phase_name: 'DWELL', az_flags: 0, az_flag_names: [], est_remaining_s: 600,
   trace_period_s: 40, az_dwell_s: 900, temp_unit: 'F', t_test_c: 100, az_tuned_zones: [0, 2], az_k_i: [1.5, null], az_w_i: [0.5, 0.25], az_kprime_dwell: [null, 2] };
 const p = az.parse(st);
+{ // M1 UX: relay-phase Stop warning, and why Accept is unavailable
+  const rl = az.parse(Object.assign({}, st, { state: 'running', az_phase_name: 'relay' }));
+  assert(az.relayWarn(rl).indexOf('Stopping now discards this autotune') >= 0 && az.relayWarn(rl).indexOf('(relay phase)') >= 0, 'UX1: the relay phase shows the Stop-discards warning');
+  assert(az.relayWarn(az.parse(Object.assign({}, st, { state: 'running', az_phase_name: 'dwell' }))) === '' && az.relayWarn(az.parse(Object.assign({}, st, { state: 'aborted', az_phase_name: 'relay' }))) === '', 'UX1: no warning outside the in-flight relay phase');
+  assert(/id="azRelayStopWarn"/.test(Z) && /Only a FULL relay result can be accepted/.test(Z), 'UX1/5: warning element and help text exist');
+  const ab = az.parse(Object.assign({}, st, { state: 'aborted', az_flag_names: ['operator_stop'] }));
+  assert(az.nar(ab, { kind: 'quick' }).indexOf('operator Stop') >= 0, 'UX1: an aborted run names why Accept is unavailable');
+  const fl = az.parse(Object.assign({}, st, { az_flag_names: ['relay_short'] }));
+  assert(az.nar(fl, { kind: 'quick' }).indexOf('relay did not settle') >= 0, 'UX5: a flagged result gives the flag reason');
+  assert(az.nar(p, { kind: 'quick' }).indexOf('only a full relay result') >= 0 && az.nar(p, { kind: 'full' }) === '', 'UX5: quick is not acceptable, full is');
+}
 assert(p && p.phase === 7 && p.phaseName === 'DWELL', 'parses az_phase and name');
 assert(az.parse({ method: 'step' }) === null, 'non-allzones status is not parsed');
 assert(p.unit === 'f' && az.text(p.tTestC, p.unit) === '212 \u00b0F', 'T_test 100 C shown as 212 F');

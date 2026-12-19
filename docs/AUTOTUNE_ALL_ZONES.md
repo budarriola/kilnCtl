@@ -388,8 +388,12 @@ tiny. The size sweep (S1 generator, S4 gate) proves this over the whole range.
        small spans) or d < 0.1 is forced by the clamp. L then comes from the tangent L at the cold
        bring-up start, flagged.
 5. **Result per zone.** Model K_i (with the loss model), tau = K_i/k'_i, a valid L_i; gains from the S4
-   rule. A user abort or time-out after the dwell offers the Quick result (K from the dwell, k' and tau
-   from the climb, L from the relay or the tangent), flagged.
+   rule. Only a FULL relay result can be accepted (Accept needs state DONE and no
+   run flag in AUTOTUNE_AZ_ACCEPT_BLOCK_FLAGS: SKIPPED, BLOCKED, SHORT, LIMIT, WINDOW, TIME and the dwell/reach
+   stops). An operator Stop (or any abort) during the relay phase ends the run ABORTED and discards the dwell
+   result: the no-relay gains rest on sim-derived constants, so they are never accepted. The page warns before
+   Stop in the relay phase, shows such gains as "for information, cannot be accepted" with the flag's reason,
+   and says why Accept is unavailable after an abort.
 
 **Run time, big kiln (1300 C max, T_test 1105 C, T_cp 834 C):**
 

@@ -561,6 +561,7 @@ typedef struct {
     uint8_t segment_index;
     uint8_t segment_kind;       /* profile_seg_kind_t */
     uint16_t ticks;             /* RUNNING ticks since the previous snapshot */
+    char fault_reason[96];      /* the executor's fault_reason, copied only while state == FAULTED (else empty) */
     struct {
         bool active;
         bool faulted;           /* this zone's own guard trip */
