@@ -46,6 +46,14 @@ Here `~DRDY` is GPIO12 with a pull-up. So:
   straight into S5 as a sensor-invalid condition.
 - Keep the ordering `MAX31856.c` already documents: **sample `~DRDY` before the
   register burst**, because reading `CJTH`/`CJTL` is what releases it high again.
+- **Never ship `SAFTYFW_THERMO_ASSUME_DRDY=ON`.** That CMake option reads the part
+  on a conversion-time timer when no `~DRDY` edge arrives, which removes the
+  staleness detection above. It existed only for the old bench fixture with no
+  `~DRDY` wire. Gitignored build caches keep it. On 2026-12-18 a main-tree
+  `firmware/SaftyFW/build` still had it ON from that bench. The kiln image
+  be12c6763 embedded that Pico build, and it was replaced the same day. Build
+  kiln images only in a fresh worktree, and check the build log for the
+  "SAFTYFW_THERMO_ASSUME_DRDY is ON" message.
 
 ### The bus is not shared
 
