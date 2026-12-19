@@ -13,6 +13,7 @@
 #include "freertos/task.h"
 
 #include "autotune_engine.h"
+#include "autotune_event_edge.h"
 #include "dram_watch.h" /* dram_watch_service() -- SK-04 log lines, run here, not in the esp_timer callback */
 #include "event_log.h"
 #include "profile_executor.h"
@@ -111,23 +112,6 @@ static int firing_event_code_for_transition(profile_exec_state_t prev, profile_e
     }
     if (cur == PROFILE_EXEC_FAULTED) {
         return EVENT_CODE_FIRING_FAULTED;
-    }
-    return -1;
-}
-
-static int autotune_event_code_for_transition(autotune_engine_state_t prev, autotune_engine_state_t cur)
-{
-    if (prev == cur) {
-        return -1;
-    }
-    if (cur != AUTOTUNE_ENGINE_IDLE && prev == AUTOTUNE_ENGINE_IDLE) {
-        return EVENT_CODE_TUNE_STARTED;
-    }
-    if (cur == AUTOTUNE_ENGINE_DONE) {
-        return EVENT_CODE_TUNE_DONE;
-    }
-    if (cur == AUTOTUNE_ENGINE_ABORTED) {
-        return EVENT_CODE_TUNE_ABORTED;
     }
     return -1;
 }
@@ -297,7 +281,7 @@ static void telemetry_log_task(void *arg)
         } else {
             autotune_next_s = 0;
         }
-        int autotune_code = autotune_event_code_for_transition(autotune_prev_state, ast.state);
+        int autotune_code = autotune_event_code_for_transition(autotune_prev_state, ast.state, ast.az_restored);
         if (autotune_code >= 0) {
             event_log_severity_t sev = (autotune_code == EVENT_CODE_TUNE_ABORTED) ? EVENT_LOG_SEV_WARN
                                                                                    : EVENT_LOG_SEV_INFO;

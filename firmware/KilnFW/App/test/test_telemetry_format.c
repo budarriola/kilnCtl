@@ -16,6 +16,7 @@ int g_test_failures = 0;
 int g_test_count = 0;
 
 #include "../drivers/persist/telemetry_format.c"
+#include "../drivers/persist/autotune_event_edge.h"
 
 // Local mirror of telemetry_log.c's TELEMETRY_LOG_LINE_BUF (320) -- large
 // enough to hold a real 3-zone/full-model line without truncating.
@@ -407,8 +408,21 @@ static void test_firing_event_allowed_for_autotune_run(void)
                "a normal firing logs everything");
 }
 
+// B-L3: the autotune event edge. A DONE result restored after a restart is not an event of this boot (it used to log TUNE_STARTED every boot).
+static void test_autotune_event_edge_restored_done_is_silent(void)
+{
+    TEST_SECTION("autotune event edge: a restored DONE logs nothing; a real run still logs started / done / aborted");
+    TEST_CHECK(autotune_event_code_for_transition(AUTOTUNE_ENGINE_IDLE, AUTOTUNE_ENGINE_DONE, true) == -1, "IDLE -> DONE restored from flash: no event");
+    TEST_CHECK(autotune_event_code_for_transition(AUTOTUNE_ENGINE_DONE, AUTOTUNE_ENGINE_DONE, true) == -1, "DONE -> DONE: no event");
+    TEST_CHECK(autotune_event_code_for_transition(AUTOTUNE_ENGINE_IDLE, AUTOTUNE_ENGINE_SETTLING, false) == EVENT_CODE_TUNE_STARTED, "a start logs STARTED");
+    TEST_CHECK(autotune_event_code_for_transition(AUTOTUNE_ENGINE_ALLZONES, AUTOTUNE_ENGINE_DONE, false) == EVENT_CODE_TUNE_DONE, "a live DONE logs DONE");
+    TEST_CHECK(autotune_event_code_for_transition(AUTOTUNE_ENGINE_ALLZONES, AUTOTUNE_ENGINE_ABORTED, false) == EVENT_CODE_TUNE_ABORTED, "an abort logs ABORTED");
+    TEST_CHECK(autotune_event_code_for_transition(AUTOTUNE_ENGINE_IDLE, AUTOTUNE_ENGINE_DONE, false) == EVENT_CODE_TUNE_STARTED, "a non-restored IDLE -> DONE keeps the old STARTED edge (only the restored one is silenced)");
+}
+
 int main(void)
 {
+    test_autotune_event_edge_restored_done_is_silent();
     test_firing_well_formed();
     test_firing_all_invalid();
     test_autotune_stepping();
