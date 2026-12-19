@@ -643,7 +643,7 @@ static void test_s7_released_defers_reboot(void)
 
     // Second pass (image already staged, BEGIN not accepted): still deferred, record NOT rewritten.
     int appended = g_ota_record_append_calls;
-    fake_status_push(SAFETY_LINK_UPDATE_STATE_COMPLETE, 0, 0, NULL);
+    fake_status_push(SAFETY_LINK_UPDATE_STATE_REFUSED_RUNNING_IMAGE_OVERLAP, 0, 0, NULL); // already staged
     run_relay(500);
     ota_pico_relay_get_status(&st);
     CHECK(st.deferred);

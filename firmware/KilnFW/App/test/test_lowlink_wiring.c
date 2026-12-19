@@ -251,7 +251,7 @@ static void check_estop_update_standdown(void)
         char *hk = body_of("net/pico_auto_update_boot.c", "static bool attempt_begin_hook(void)");
         TEST_CHECK(pro != NULL && strstr(pro, "pico_update_attempts_record_attempt(") == NULL && hk != NULL &&
                        strstr(hk, "pico_update_attempts_record_attempt(") != NULL &&
-                       strstr(t, "ota_pico_relay_set_begin_hook(attempt_begin_hook)") != NULL,
+                       stl != NULL && strstr(stl, "ota_pico_relay_set_begin_hook(attempt_begin_hook)") != NULL,
                    "LOW-D: the attempt is recorded by the relay-task begin hook, not by the 1 s poll");
         free(hk);
         TEST_CHECK(stl != NULL && strstr(stl, "pico_update_attempts_record_attempt(") == NULL,
