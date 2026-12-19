@@ -376,6 +376,58 @@ static update_stage_err_t policy_gate(void *vctx, const char *semver, const char
     return UPDATE_STAGE_ERR_POLICY;
 }
 
+// M6: install-time gate; reuses s_gate (an install and an upload never run at once: both are httpd handlers
+// and the install refuses while the stage is busy).
+typedef struct {
+    const update_install_flags_t *flags;
+    char *msg;
+    size_t cap;
+} recheck_ctx_t;
+
+static update_stage_err_t recheck_gate(void *vctx, const char *semver, const char *commit, const update_image_id_t *id,
+                                       bool dirty)
+{
+    recheck_ctx_t *rc = vctx;
+    memset(&s_gate.ur, 0, sizeof(s_gate.ur));
+    s_gate.ur.version = semver;
+    s_gate.ur.commit = commit;
+    s_gate.ur.dirty = dirty;
+    s_gate.ur.have_image_id = id != NULL;
+    if (id != NULL) {
+        s_gate.ur.image_id = *id;
+    }
+    s_gate.ur.force = rc->flags->force;
+    s_gate.ur.allow_downgrade = rc->flags->allow_downgrade;
+    s_gate.ur.confirm = rc->flags->confirm;
+    update_fetch_running_identity(&s_gate.run, commit);
+    update_decision_t d = update_policy_decide_upload(&s_gate.run, &s_gate.ur);
+    if (d.allowed) {
+        return UPDATE_STAGE_OK;
+    }
+    snprintf(rc->msg, rc->cap, "install policy re-check refused (%s): %s", update_verdict_name(d.verdict),
+             d.reason ? d.reason : "");
+    return UPDATE_STAGE_ERR_POLICY;
+}
+
+bool update_http_install_recheck(const update_install_flags_t *flags, char *msg, size_t cap)
+{
+    size_t bcap = 0;
+    uint8_t *buf = buf_get(&bcap);
+    update_stage_info_t info = { 0 };
+    update_stage_t *st = update_http_stage();
+    if (update_stage_get_status(st, buf, bcap, &info) != UPDATE_STAGE_OK || !info.staged) {
+        snprintf(msg, cap, "no verified staged image");
+        return false;
+    }
+    recheck_ctx_t rc = { .flags = flags, .msg = msg, .cap = cap };
+    msg[0] = '\0';
+    update_stage_err_t e = update_stage_regate(st, info.semver, info.commit, recheck_gate, &rc);
+    if (e != UPDATE_STAGE_OK && msg[0] == '\0') {
+        snprintf(msg, cap, "install policy re-check could not read the staged image (%s)", update_stage_err_name(e));
+    }
+    return e == UPDATE_STAGE_OK;
+}
+
 static esp_err_t stage_upload_post_handler(httpd_req_t *req)
 {
     char ip[46];

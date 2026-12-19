@@ -854,6 +854,18 @@ static int a_write(void *c, const uint8_t *b, size_t n)
     return a->write_rc;
 }
 
+static bool g_recheck_ok = true;
+static int g_recheck_calls;
+static bool a_recheck(void *c, char *msg, size_t cap)
+{
+    (void)c;
+    g_recheck_calls++;
+    if (!g_recheck_ok) {
+        snprintf(msg, cap, "install policy re-check refused (refuse_downgrade): test");
+    }
+    return g_recheck_ok;
+}
+
 static bool g_unconfirmed;
 static bool a_unconfirmed(void *c) { (void)c; return g_unconfirmed; }
 
@@ -865,7 +877,7 @@ static void test_prepare_unconfirmed(void)
     memset(&a, 0, sizeof(a));
     a.safe = true;
     a.verified = true;
-    update_install_app_ops_t o = { &a, a_safe, a_stage, a_erase, a_write, a_unconfirmed };
+    update_install_app_ops_t o = { &a, a_safe, a_stage, a_erase, a_write, a_unconfirmed, a_recheck };
     g_unconfirmed = true;
     TEST_CHECK(!update_install_prepare(&o, msg, sizeof(msg), &st) && st == 409 && a.writes == 0 && a.n == 0,
                "OC-04: unconfirmed running image refuses 409, nothing erased or written");
@@ -879,7 +891,23 @@ static void test_prepare(void)
     app_t a;
     char msg[96];
     int st = 0;
-    update_install_app_ops_t o = { &a, a_safe, a_stage, a_erase, a_write };
+    update_install_app_ops_t o = { &a, a_safe, a_stage, a_erase, a_write, NULL, a_recheck };
+
+    // M6: the policy gate is re-run at install time; a refusal writes nothing and surfaces its message.
+    memset(&a, 0, sizeof(a));
+    a.safe = true;
+    a.verified = true;
+    g_recheck_ok = false;
+    g_recheck_calls = 0;
+    TEST_CHECK(!update_install_prepare(&o, msg, sizeof(msg), &st) && st == 409 && a.writes == 0 && a.n == 0 &&
+                   g_recheck_calls == 1 && strstr(msg, "re-check refused") != NULL,
+               "M6: install-time policy re-check refusal: 409, nothing erased or written, reason in msg");
+    g_recheck_ok = true;
+    {
+        update_install_app_ops_t norc = { &a, a_safe, a_stage, a_erase, a_write, NULL, NULL };
+        TEST_CHECK(!update_install_prepare(&norc, msg, sizeof(msg), &st) && st == 500 && a.writes == 0,
+                   "M6: ops without a policy_recheck are refused (500), never installed unchecked");
+    }
 
     memset(&a, 0, sizeof(a));
     a.safe = true;

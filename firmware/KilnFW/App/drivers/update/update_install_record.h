@@ -285,6 +285,9 @@ typedef struct {
     int (*req_write)(void *ctx, const uint8_t *buf, size_t len); // write request, read back equal
     // OC-04: optional. True while the running image is still unconfirmed (PENDING_VERIFY); the install is refused 409.
     bool (*running_unconfirmed)(void *ctx);
+    // M6: required. Re-runs the full update policy gate against the staged image at install time (the stage-time
+    // verdict is not trusted: running image, overrides or schema may differ now). false = refuse 409, msg set.
+    bool (*policy_recheck)(void *ctx, char *msg, size_t cap);
 } update_install_app_ops_t;
 
 // Returns true when a fresh request (attempts 0) is stored and read back. On false

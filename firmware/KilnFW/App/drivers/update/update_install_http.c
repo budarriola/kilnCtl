@@ -27,7 +27,7 @@
 
 static const char *TAG = "update_install_http";
 
-#define INSTALL_BODY_MAX 64
+#define INSTALL_BODY_MAX 128
 #define KILN_NVS_PARTITION_NAME "kiln_nvs"
 
 // ---- raw NVS access to the install record (kiln_nvs / upd_inst) ----
@@ -261,6 +261,17 @@ static bool app_running_unconfirmed(void *ctx)
     return running_ota_state() == ESP_OTA_IMG_PENDING_VERIFY;
 }
 
+// Overrides carried by the current install request (set by install_post_handler before the recovery boot
+// select; static: the httpd stack has no room, and install requests are handled one at a time).
+static update_install_flags_t s_inst_flags;
+static char s_inst_confirm[33];
+
+static bool app_policy_recheck(void *ctx, char *msg, size_t cap)
+{
+    (void)ctx;
+    return update_http_install_recheck(&s_inst_flags, msg, cap);
+}
+
 static bool install_prepare(char *msg, size_t cap, int *http_status)
 {
     static const update_install_app_ops_t ops = {
@@ -270,6 +281,7 @@ static bool install_prepare(char *msg, size_t cap, int *http_status)
         .res_erase = app_res_erase,
         .req_write = app_req_write,
         .running_unconfirmed = app_running_unconfirmed,
+        .policy_recheck = app_policy_recheck,
     };
     bool ok = update_install_prepare(&ops, msg, cap, http_status);
     if (!ok && http_status != NULL && *http_status == 500) {
@@ -434,7 +446,7 @@ static esp_err_t install_post_handler(httpd_req_t *req)
         httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "body missing or too large");
         return ESP_OK;
     }
-    char body[INSTALL_BODY_MAX + 1];
+    static char body[INSTALL_BODY_MAX + 1]; // static: keeps the httpd stack flat (M6 added fields)
     size_t received = 0;
     while (received < (size_t)req->content_len) {
         int ret = httpd_req_recv(req, body + received, req->content_len - received);
@@ -451,6 +463,15 @@ static esp_err_t install_post_handler(httpd_req_t *req)
         httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "confirm=1 required");
         return ESP_OK;
     }
+    // M6 overrides the stage-time gate accepted: force=1, allow_downgrade=1, confirm_downgrade=<version>.
+    char flag[4];
+    memset(&s_inst_flags, 0, sizeof(s_inst_flags));
+    s_inst_flags.force = http_form_find_field(body, "force", flag, sizeof(flag)) >= 0 && strcmp(flag, "1") == 0;
+    s_inst_flags.allow_downgrade =
+        http_form_find_field(body, "allow_downgrade", flag, sizeof(flag)) >= 0 && strcmp(flag, "1") == 0;
+    s_inst_confirm[0] = '\0';
+    (void)http_form_find_field(body, "confirm_downgrade", s_inst_confirm, sizeof(s_inst_confirm));
+    s_inst_flags.confirm = s_inst_confirm;
     static const ota_recovery_boot_hooks_t hooks = { .prepare = install_prepare, .undo = install_undo };
     return ota_recovery_boot_run(req, &hooks);
 }
