@@ -1160,12 +1160,12 @@ static void case_atfit_slow_loops(void)
 {
     TEST_SECTION("AT-FIT: slow-loop big kilns: relay store and window caps scale with the predicted Tu");
     static const char *k_p[] = {"big_slowL_x2", "big_slowL_x3"};
-    static const float k_w[] = {0, 150, 200};
+    static const float k_w[] = {0, 150, 200, 300, 450};
     const bool relay0 = s_m1_relay;
     s_m1_relay = true;
     int full = 0, runs = 0;
     for (unsigned p = 0; p < sizeof(k_p) / sizeof(k_p[0]); p++) {
-        for (unsigned wi = 0; wi < 3; wi++) {
+        for (unsigned wi = 0; wi < 5; wi++) {
             m1_out_t o;
             s_m1_window_ms = k_w[wi] * 1000.0f;
             m1_run(k_p[p], NULL, 16 * 3600 + 600, &o);
@@ -1181,7 +1181,7 @@ static void case_atfit_slow_loops(void)
             if (p == 1 && wi == 1) TEST_CHECK(o.relay_ticks > 7200, "AT-FIT: the 150 s window on the 360 s loop runs past the old 2 h store (it ended at 7199 s there before the store scaled with Tu)");
             if (kind == (unsigned)AUTOTUNE_AZ_RES_FULL) full++;
             TEST_CHECK(o.state == AUTOTUNE_ENGINE_DONE, "AT-FIT: the run ends DONE inside the cap");
-            if (kind == (unsigned)AUTOTUNE_AZ_RES_FULL) TEST_CHECK(kpm <= 1.50 && tim >= 0.50, "AT-FIT: a FULL result is inside the static sanity cap");
+            if (kind == (unsigned)AUTOTUNE_AZ_RES_FULL) TEST_CHECK(kpm <= 1.10 && tim >= 0.90, "AT-FIT: a FULL result is inside the oracle gates (Kp ratio <= 1.10, Ti ratio >= 0.90)");
         }
     }
     printf("  ATFIT FULL %d of %d runs\n", full, runs);
