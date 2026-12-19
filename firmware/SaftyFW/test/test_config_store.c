@@ -3697,6 +3697,15 @@ static void test_unpack_clamps_i_present_a(void)
     config_store_reject_info_t info;
     TEST_CHECK(config_store_unpack_ex(cur, &back, &info) && !info.rejected, "35 A record loads, not rejected");
     TEST_CHECK(back.i_present_a == CONFIG_PARAMS_I_PRESENT_A_MAX, "35 A clamps to 20 A");
+    TEST_CHECK(info.i_present_clamped && info.i_present_stored_a == 35.0f,
+               "M-b: the i_present_a clamp is reported (original value), not silent");
+    rec.i_present_a = 5.0f;
+    config_store_pack(&rec, cur);
+    TEST_CHECK(config_store_unpack_ex(cur, &back, &info) && !info.i_present_clamped,
+               "M-b: in-range i_present_a not reported clamped");
+    rec.i_present_a = 35.0f;
+    config_store_pack(&rec, cur);
+    config_store_unpack_ex(cur, &back, &info);
     TEST_CHECK(!back.calibration_missing, "calibration not marked missing");
     kilnlink_param_value_t v;
     memset(&v, 0, sizeof v);

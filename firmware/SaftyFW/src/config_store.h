@@ -1219,6 +1219,8 @@ typedef struct {
                            // by config_store_find_latest*_ex() for the
                            // winning slot.
     float       tc_offset_stored_c; // pre-clamp value; valid iff tc_offset_clamped.
+    bool        i_present_clamped;  // M-b: stored i_present_a above CONFIG_PARAMS_I_PRESENT_A_MAX, clamped at load
+    float       i_present_stored_a; // pre-clamp value; valid iff i_present_clamped.
     // PS2-03: independent of `rejected`. refused_any is set when ANY slot that
     // scanned was refused (range rule, or a format version newer than this
     // build); max_refused_seq is the highest seq among them. Unlike `rejected`
@@ -1645,6 +1647,10 @@ bool config_store_is_config_rejected(void);
 // tc_offset_c was beyond +/-CONFIG_PARAMS_TC_OFFSET_ABS_MAX_C and was clamped
 // (2026-10-10 review LOW-A). The clamp is also logged on the console at boot.
 bool config_store_tc_offset_was_clamped(void);
+
+// True iff the loaded record's i_present_a was above CONFIG_PARAMS_I_PRESENT_A_MAX and was
+// clamped at load (M-b); logged on the console at boot, same as the tc_offset clamp.
+bool config_store_i_present_was_clamped(void);
 
 // PS2-03: true when a record with a seq above the loaded one was refused at
 // boot (format version too new after a rollback, or a range rule), so the

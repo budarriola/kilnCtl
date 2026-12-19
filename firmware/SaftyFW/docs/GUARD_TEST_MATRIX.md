@@ -115,6 +115,7 @@ Pure `safety_guards.c`, MSVC, no SDK, no hardware — same setup as
 |---|---|---|
 | S1 | Ramp the synthetic reading through the ceiling | Trips on the **3rd** consecutive reading above, not the 1st or 2nd |
 | S1 | (RETIRED 2026-09-24) `firing_max_c` in either `tc_placement_mode` | No longer affects the ceiling at all -- `firing_max_c` never tightens or loosens S1; the ceiling is unconditionally `abs_max_temp_c`. See `test_safety_guards.c`'s replacement cases and `SAFETY_MODEL.md`'s S1 section. |
+| S2 | L-5 heat evidence (K4 energized, CT 0): hot TC cooling 0.4 C/min above setpoint+margin | No trip. "Falling" = dropped at least 0.5 C over the last 120 s (scaled by history length, min 10 s; `S2_FALL_DROP_C`); flat and rising still trip (`test_l5_s2_k4_not_falling`) |
 | S2 | Hold setpoint+80 for 119 s, then 121 s | No trip, then trip |
 | S2 | Same, with context aged past `context_max_age_s` | **No trip** — inactive, not pessimistic |
 | S2 | Same, in `EXTERNAL_OVERHEAT` | No trip, guard disabled |

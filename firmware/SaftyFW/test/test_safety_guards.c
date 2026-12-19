@@ -1677,7 +1677,7 @@ static void test_m1_s2_heat_evidence(void)
 static void test_l5_s2_k4_not_falling(void)
 {
     TEST_SECTION("L-5 -- S2 evidence: K4 energized and the hot TC not falling");
-    for (int mode = 0; mode < 3; mode++) {
+    for (int mode = 0; mode < 4; mode++) {
         safety_guard_state_t s;
         safety_guards_reset(&s);
         safety_guard_cfg_t cfg = base_cfg();
@@ -1693,11 +1693,14 @@ static void test_l5_s2_k4_not_falling(void)
             float t = 1200.0f;
             if (mode == 1) { t = 1200.0f + 0.05f * (float)i; }      /* rising */
             if (mode == 2) { t = 1200.0f - 0.1f * (float)i; }       /* natural cooling, 6 C/min */
+            if (mode == 3) { t = 1200.0f - (0.4f / 60.0f) * (float)i; } /* slow heavy-kiln cool, 0.4 C/min */
             in.tc_c = t;
             in.nearest_zone_measured_c = t;
             tripped = safety_guards_tick(&s, &cfg, &in);
         }
-        if (mode == 2) {
+        if (mode == 3) {
+            TEST_CHECK(!tripped && s.s2_over_elapsed_s < 30.0f, "L-5: slow 0.4 C/min cooling with K4 energized does not trip S2");
+        } else if (mode == 2) {
             TEST_CHECK(!tripped && s.s2_over_elapsed_s < 30.0f, "L-5: natural cooling with K4 energized does not accumulate S2");
         } else {
             TEST_CHECK(tripped && s.reason == SAFETY_TRIP_OVER_SETPOINT, "L-5: flat/rising hot TC with K4 energized and CT 0 trips S2");

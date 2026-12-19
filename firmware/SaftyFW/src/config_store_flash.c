@@ -709,6 +709,7 @@ static bool s_load_rejected = false;
 // refused seq; the next write seq is placed above it.
 static bool s_newer_refused = false;
 static uint32_t s_refused_seq_floor = 0u;
+static bool s_load_i_present_clamped = false; // M-b
 static bool s_load_tc_offset_clamped = false; // review LOW-A: winning record's tc_offset_c was clamped at load
 
 // Module-scope, not a local: SAFTYFW_CONFIG_STORE_FLASH_SIZE is 4096 bytes
@@ -792,6 +793,7 @@ void config_store_boot_load(void)
                       (s_cached_slot == CONFIG_STORE_NO_SLOT ||
                        reject_info.max_refused_seq > s_cached_record.seq);
     s_load_tc_offset_clamped = (s_cached_slot != CONFIG_STORE_NO_SLOT) && reject_info.tc_offset_clamped;
+    s_load_i_present_clamped = (s_cached_slot != CONFIG_STORE_NO_SLOT) && reject_info.i_present_clamped;
     s_persisted_record = s_cached_record; // opus review item 4: seed flash-truth from what boot found
     // Seed the periodic RAM-integrity check's tracked CRC from the same
     // boot-loaded record -- config_store_seqlock_write() is not the path
@@ -896,7 +898,21 @@ void config_store_boot_load(void)
         console_uart_puts(line);
     }
 
+    if (s_load_i_present_clamped) {
+        char line[160];
+        snprintf(line, sizeof(line),
+                 "SaftyFW: config_store i_present_a CLAMPED at load: stored %.1f A -> %.1f A "
+                 "(re-commission the present current)\r\n",
+                 (double)reject_info.i_present_stored_a, (double)s_cached_record.i_present_a);
+        console_uart_puts(line);
+    }
+
     s_loaded = true;
+}
+
+bool config_store_i_present_was_clamped(void)
+{
+    return s_loaded && s_load_i_present_clamped;
 }
 
 bool config_store_tc_offset_was_clamped(void)

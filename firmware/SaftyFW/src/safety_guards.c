@@ -301,9 +301,9 @@ static bool s1_eval(safety_guard_state_t *state, const safety_guard_cfg_t *cfg, 
 }
 
 /* L-5: S2 heat evidence needs K4 energized AND the hot TC not falling. Falling = dropped at
- * least 2 C over the last 120 s (scaled by history length until 120 s is known, minimum 10 s). */
+ * least 0.5 C over the last 120 s (scaled by history length until 120 s is known, minimum 10 s). */
 #define S2_FALL_WINDOW_S 120.0f
-#define S2_FALL_DROP_C 2.0f
+#define S2_FALL_DROP_C 0.5f
 #define S2_HIST_PERIOD_S 10.0f
 static void s2_timer_reset(safety_guard_state_t *state)
 {
