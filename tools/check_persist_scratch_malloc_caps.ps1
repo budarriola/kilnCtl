@@ -95,7 +95,8 @@ $extraFiles = @(
     "firmware/KilnFW/App/drivers/ui/ui_page_edit_firing.c",
     "firmware/KilnFW/App/drivers/http/profiles_edit_http.c",
     "firmware/KilnFW/App/drivers/control/autotune_az_accept.c",
-    "firmware/KilnFW/App/drivers/control/autotune_engine_allzones_accept.c"
+    "firmware/KilnFW/App/drivers/control/autotune_engine_allzones_accept.c",
+    "firmware/KilnFW/App/drivers/control/autotune_engine_allzones.c"
 )
 $persistRoot = Join-Path $RepoRoot $persistDir
 if (-not (Test-Path $persistRoot)) { Write-Host "FAIL: $persistDir not found -- moved/renamed? update this script"; exit 1 }
