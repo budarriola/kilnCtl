@@ -3520,7 +3520,7 @@ static void test_m2_tcrange_persistence(void)
             in.zone_sample_advanced[1] = (mode == 0) ? (i == 0) : true; /* mode 0: a single sample only */
             if (mode == 2 && i == 4) { in.zone_open[1] = true; } else { in.zone_open[1] = false; }
             tripped = safety_guards_tick(&s, &cfg, &in);
-            if (mode == 2 && i == 4) { TEST_CHECK(!tripped, "M2: zone OPEN seen resets the window"); }
+            if (mode == 2 && i == 4) { TEST_CHECK(!tripped && s.s1z_tcrange_elapsed_s[1] == 0.0f && s.s1z_tcrange_adv[1] == 0u, "M2: zone OPEN seen resets the window"); }
         }
         if (mode == 0) {
             TEST_CHECK(!tripped, "M2: a single zone sample (one counter advance) does not trip S1 however long it persists");
