@@ -63,6 +63,7 @@
 #include <stdio.h>
 
 #include "readiness_http.h"
+#include "safety_trip_words.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -212,6 +213,7 @@ static inline readiness_gate_block_t readiness_gate_evaluate(const readiness_gat
 {
     readiness_gate_block_t which = READINESS_GATE_OK;
     const char *text = NULL;
+    char trip_text[200];
 
     if (f == NULL) {
         /* No facts is not a green light. A caller that cannot produce the
@@ -233,8 +235,12 @@ static inline readiness_gate_block_t readiness_gate_evaluate(const readiness_gat
                "mode & reboot now' on the Firmware update page.";
     } else if (readiness_safety_trip_status(f->safety_link_up, f->safety_trip_mask) == READY_NOT_DONE) {
         which = READINESS_GATE_BLOCK_SAFETY_TRIP;
-        text = "refused -- the safety processor has a TRIP latched. Clear it on the Safety page "
-               "(a reboot latches S6a mainFault; that is expected -- clear it, then start).";
+        {
+            char words[150];
+            safety_trip_mask_words(f->safety_trip_mask, words, sizeof(words));
+            snprintf(trip_text, sizeof(trip_text), "refused -- safety TRIP latched: %s", words);
+            text = trip_text;
+        }
     } else if (readiness_crash_report_status(f->crash_have_record, f->crash_acknowledged) ==
                READY_NOT_DONE) {
         which = READINESS_GATE_BLOCK_CRASH_REPORT;

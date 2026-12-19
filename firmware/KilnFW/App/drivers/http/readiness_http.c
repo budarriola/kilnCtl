@@ -1,6 +1,7 @@
 #include "persist_scratch.h" // persist_scratch_alloc(): PSRAM-first scratch (IRAMGATE)
 #include "../common/json_escape_ctl.h"
 #include "readiness_http.h"
+#include "safety_trip_words.h"
 #include "web_auth_store.h" // FS-02 storage-reset latch
 #include "http_auth_disclosure_gate.h" // http_auth_may_disclose()
 #include "http_auth_http.h" // kiln_http_register() -- WEB_AUTH_PLAN.md section 5
@@ -859,9 +860,11 @@ static esp_err_t api_readiness_get_handler(httpd_req_t *req)
         if (!link_up) {
             snprintf(detail, sizeof(detail), "safety link is down -- cannot tell tripped from unknown");
         } else if (trip_mask != 0u) {
+            char words[96];
+            safety_trip_mask_words(trip_mask, words, sizeof(words));
             snprintf(detail, sizeof(detail),
-                     "safety processor has an ACTIVE trip latched (diag_trip_mask 0x%04X) -- firing will be refused",
-                     (unsigned)trip_mask);
+                     "safety trip latched (diag_trip_mask 0x%04X): %s -- firing will be refused",
+                     (unsigned)trip_mask, words);
         } else {
             snprintf(detail, sizeof(detail), "no guard is currently tripped");
         }

@@ -773,6 +773,7 @@ static bool g_stub_force_link_up = true;
 static int g_stub_link_calls = 0; /* mode 5 only: calls seen since the test armed it */
 static int g_stub_link_mode = 0; /* 0 = up, 1 = never up, 2 = uninitialised (INVALID_STATE), 3 = ESP_FAIL, 4 = NULL link (INVALID_ARG) */
 
+static uint16_t g_stub_diag_trip_mask = 0; /* trip-name decode in start refusals */
 static bool g_stub_diag_tripped = false;      /* F5HOLDERFX3: the Pico DIAG reads TRIPPED ... */
 static uint16_t g_stub_diag_age_ms = 0;        /* ... with this age (fresh unless >= SAFETY_LINK_STALE_MS) */
 static bool g_stub_diag_since_reboot = true;     /* F5HOLDERFX4: ... independent of diag_ever_received */
@@ -799,6 +800,7 @@ esp_err_t safety_link_get_status(SafetyLinkClass *link, safety_link_status_t *ou
             out->diag_frame_age_ms = g_stub_diag_frame_age_ms;
             out->age_ms = g_stub_diag_age_ms;
             if (g_stub_diag_tripped) out->diag_state = SAFETY_LINK_DIAG_STATE_TRIPPED;
+            out->diag_trip_mask = g_stub_diag_trip_mask;
         }
         if (out) out->link_up = (g_stub_link_mode == 0) || (g_stub_link_mode == 5 && g_stub_link_calls <= 1);
         return ESP_OK;
@@ -17595,6 +17597,13 @@ static void test_f5holderfx3_start_gate_pico_tripped(void)
     g_stub_diag_age_ms = 0;
     TEST_CHECK(relay_authority_start_blocked(NULL, err, sizeof(err), "x"), "Pico fresh TRIPPED -> start refused");
     TEST_CHECK(strstr(err, "tripped") != NULL, "refusal names the trip");
+    g_stub_diag_trip_mask = 0x0080u;
+    TEST_CHECK(relay_authority_start_blocked(NULL, err, sizeof(err), "x") && strstr(err, "S7") != NULL &&
+               strstr(err, "S6a") == NULL, "mask 0x0080 refusal names S7, not S6a");
+    g_stub_diag_trip_mask = 0x00A0u;
+    TEST_CHECK(relay_authority_start_blocked(NULL, err, sizeof(err), "x") && strstr(err, "S6a") != NULL &&
+               strstr(err, "S7") != NULL, "multi-bit refusal lists both");
+    g_stub_diag_trip_mask = 0;
     g_stub_diag_frame_age_ms = SAFETY_LINK_DIAG_FRESH_MS + 1u;
     g_stub_diag_age_ms = 100;
     TEST_CHECK(relay_authority_start_blocked(NULL, err, sizeof(err), "x"),

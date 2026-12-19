@@ -270,6 +270,35 @@ static inline const char *safety_trip_words_remedy(uint8_t reason)
     }
 }
 
+/* Decodes diag_trip_mask (trip_mask = 1 << (reason-1), docs/agent_rules/FLASH_OTA.md)
+ * into every latched reason's short name plus what to do, e.g. 0x0080 ->
+ * "S7 E-stop -- release the E-stop, then Clear Trip on the Safety page".
+ * Several bits: all names, comma-joined. No quotes/backslashes (embedded in
+ * JSON by callers). mask == 0 writes "no trip". Presentation only. */
+static inline const char *safety_trip_mask_words(uint16_t mask, char *buf, size_t buf_len)
+{
+    if (buf == NULL || buf_len == 0) {
+        return buf;
+    }
+    buf[0] = '\0';
+    if (mask == 0u) {
+        snprintf(buf, buf_len, "no trip");
+        return buf;
+    }
+    for (unsigned bit = 0; bit < 16u; bit++) {
+        if (mask & (1u << bit)) {
+            size_t used = strlen(buf);
+            snprintf(buf + used, buf_len - used, "%s%s", used ? ", " : "",
+                     safety_trip_words_short((uint8_t)(bit + 1u)));
+        }
+    }
+    size_t used = strlen(buf);
+    snprintf(buf + used, buf_len - used, " -- %s",
+             (mask & (1u << 7)) ? "release the E-stop, then Clear Trip on the Safety page"
+                                : "resolve the cause, then Clear Trip on the Safety page");
+    return buf;
+}
+
 /* Decodes Frame B (SAFETY_CMD_DIAG)'s warn_mask, per LINK_PROTOCOL.md's
  * "warn_mask bit numbering" table -- one bit per WARN-capable guard, where a
  * guard with a real SAFETY_TRIP_* code uses (that code - 1) and S4/S10 (WARN-

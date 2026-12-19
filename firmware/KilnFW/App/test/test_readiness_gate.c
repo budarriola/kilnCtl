@@ -346,6 +346,26 @@ static void test_item_class_trip_is_runtime_and_gate_still_refuses(void)
     TEST_CHECK(readiness_gate_refuses_start(NULL, 0, NULL), "an active trip still refuses a start (class changes nothing)");
 }
 
+static void test_trip_message_names_the_latched_reasons(void)
+{
+    /* Owner/coordinator 2026-12-18: an S7 E-stop latch must be named S7, not
+     * blamed on S6a; several bits are all listed. Refusal logic unchanged. */
+    char msg[256];
+    TEST_SECTION("refusal text decodes trip_mask (0x0080 -> S7, multi-bit lists all)");
+    set_fully_ready();
+    s_fake_facts.safety_link_up = true;
+    s_fake_facts.safety_trip_mask = 0x0080u;
+    msg[0] = '\0';
+    TEST_CHECK(readiness_gate_refuses_start(msg, sizeof(msg), NULL), "0x0080 refuses");
+    TEST_CHECK(strstr(msg, "S7") != NULL && strstr(msg, "release the E-stop") != NULL, "0x0080 text names S7 + remedy");
+    TEST_CHECK(strstr(msg, "S6a") == NULL, "0x0080 text does not blame S6a");
+    s_fake_facts.safety_trip_mask = 0x00A0u; /* S6a + S7 */
+    msg[0] = '\0';
+    TEST_CHECK(readiness_gate_refuses_start(msg, sizeof(msg), NULL), "0x00A0 refuses");
+    TEST_CHECK(strstr(msg, "S6a") != NULL && strstr(msg, "S7") != NULL, "multi-bit text lists S6a and S7");
+    TEST_CHECK(strchr(msg, '"') == NULL && strchr(msg, '\\') == NULL, "trip text is JSON-safe");
+}
+
 static void test_null_facts_are_not_a_green_light(void)
 {
     TEST_SECTION("NULL facts refuse -- a caller that cannot produce facts must not be able to fire");
@@ -577,6 +597,7 @@ int main(void)
     test_acknowledged_crash_does_not_block();
     test_link_down_is_not_this_gates_refusal();
     test_item_class_trip_is_runtime_and_gate_still_refuses();
+    test_trip_message_names_the_latched_reasons();
     test_null_facts_are_not_a_green_light();
     test_no_message_buffer_does_not_change_the_decision();
     test_gate_and_display_agree_over_the_cross_product();

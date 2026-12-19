@@ -403,7 +403,13 @@ static inline bool relay_authority_start_blocked(SafetyLinkClass *safety, char *
     }
     if (relay_authority_pico_tripped(&st)) {
         if (err && cap) {
-            snprintf(err, cap, "the safety processor is tripped (clear the trip first) -- %s", what);
+            if (st.diag_trip_mask != 0u) {
+                char words[120];
+                safety_trip_mask_words(st.diag_trip_mask, words, sizeof(words));
+                snprintf(err, cap, "the safety processor is tripped: %s -- %s", words, what);
+            } else {
+                snprintf(err, cap, "the safety processor is tripped (clear the trip first) -- %s", what);
+            }
         }
         return true;
     }
