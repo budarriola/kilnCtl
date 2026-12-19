@@ -740,13 +740,13 @@ static __attribute__((noinline)) esp_err_t autotune_az_accept_respond(httpd_req_
         return httpd_resp_sendstr(req, ok);
     }
     if (r.refused_by_mode_gate) return system_mode_gate_http_send_refusal(req, r.mode_reason);
-    char msg[212]; /* 13 blocking names (pinned_low joined): 159 B before the last one plus its 48 B reserve; the 232 B err below holds the 206 B text and its 22 B wrapper */
+    char msg[208]; /* 13 blocking names (pinned_low joined): 159 B before the last one plus its 48 B reserve = 207; the 232 B err below holds a full 208 B msg and its 24 B wrapper */
     const char *status = "400 Bad Request";
     snprintf(msg, sizeof(msg), "no completed all-zones result to accept");
     switch (r.status) {
     case AZ_ACC_NOT_ACCEPTABLE:
         if (r.info.zone == 0xFFu && r.blocked_flags != 0u) { /* E3v: a flagged run: 409, nothing written, the flags named */
-            /* E6b: the names go straight into msg (212 B holds all 13 blocking names, ~160 B, plus the fixed text; no second buffer on this frame) */
+            /* E6b: the names go straight into msg (208 B holds all 13 blocking names, ~160 B, plus the fixed text; no second buffer on this frame) */
             size_t n = (size_t)snprintf(msg, sizeof(msg), "flagged (");
             bool first = true;
             for (size_t i = 0; i < sizeof(k_az_flag_names) / sizeof(k_az_flag_names[0]); i++) {
