@@ -384,13 +384,18 @@ static inline bool relay_authority_start_blocked(SafetyLinkClass *safety, char *
     uint32_t sources = 0;
     if (relay_authority_on_blocked(safety, &sources)) {
         if (err && cap) {
-            char words[160];
-            safety_fault_source_words(sources, words, sizeof(words));
-            char *comma = strchr(words, ',');
-            bool more = (comma != NULL);
-            if (comma) *comma = '\0';
-            snprintf(err, cap, "heat is blocked (%.32s%s, usually the safety link down) -- %s",
-                     words, more ? " (+more)" : "", what);
+            /* Names are written straight into err (no local buffer: this inlines into
+             * profile_executor_run, whose frame is at its stack budget). */
+            int n = snprintf(err, cap, "heat is blocked (");
+            if (n > 0 && (size_t)n < cap) {
+                safety_fault_source_words(sources, err + n, cap - (size_t)n);
+                char *comma = strchr(err + n, ',');
+                bool more = (comma != NULL);
+                if (comma) *comma = '\0';
+                size_t used = strlen(err);
+                snprintf(err + used, cap - used, "%s, usually the safety link down) -- %s",
+                         more ? " (+more)" : "", what);
+            }
         }
         return true;
     }
@@ -404,11 +409,14 @@ static inline bool relay_authority_start_blocked(SafetyLinkClass *safety, char *
     if (relay_authority_pico_tripped(&st)) {
         if (err && cap) {
             if (st.diag_trip_mask != 0u) {
-                char words[120];
-                safety_trip_mask_words(st.diag_trip_mask, words, sizeof(words));
-                char *remedy = strstr(words, " -- "); /* names only here: err buffers are small */
-                if (remedy) *remedy = '\0';
-                snprintf(err, cap, "the safety processor is tripped: %.40s (clear the trip first) -- %s", words, what);
+                int n = snprintf(err, cap, "the safety processor is tripped: ");
+                if (n > 0 && (size_t)n < cap) {
+                    safety_trip_mask_words(st.diag_trip_mask, err + n, cap - (size_t)n);
+                    char *remedy = strstr(err + n, " -- "); /* names only here: err buffers are small */
+                    if (remedy) *remedy = '\0';
+                    size_t used = strlen(err);
+                    snprintf(err + used, cap - used, " (clear the trip first) -- %s", what);
+                }
             } else {
                 snprintf(err, cap, "the safety processor is tripped (clear the trip first) -- %s", what);
             }

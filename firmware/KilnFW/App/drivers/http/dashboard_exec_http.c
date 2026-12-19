@@ -835,9 +835,10 @@ esp_err_t profile_exec_start_post_handler(httpd_req_t *req)
          * eighteen to find it themselves.
          *
          * No json_escape() here, deliberately: readiness_gate_evaluate()'s
-         * messages are compile-time constants guaranteed free of '"' and '\\'
-         * (see its own comment, enforced by test_readiness_gate.c's
-         * test_messages_are_json_safe()), so escaping would only buy a
+         * messages are guaranteed free of '"' and '\\' (constants, or the
+         * safety_trip_words decode built at runtime; enforced by
+         * test_readiness_gate.c's test_messages_are_json_safe() and the trip
+         * decode loop), so escaping would only buy a
          * doubled ~400-byte scratch buffer on this shared stack -- the exact
          * httpd-stack-blob class CLAUDE.md warns about -- to protect against
          * an input that cannot occur. */
