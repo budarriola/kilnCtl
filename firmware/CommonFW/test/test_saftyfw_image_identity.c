@@ -194,6 +194,18 @@ static void test_v3_bad_trailer_and_version_rejected(void)
     r = make_v3(1u);
     r.commit_len = 0;
     CHECK(!saftyfw_image_identity_v3_is_valid(&r), "v3 commit_len 0 rejected");
+    r = make_v3(1u);
+    r.commit_len = (uint8_t)(SAFTYFW_IMAGE_IDENTITY_COMMIT_MAX + 1u);
+    CHECK(!saftyfw_image_identity_v3_is_valid(&r), "v3 commit_len > COMMIT_MAX rejected");
+    r = make_v3(1u);
+    r.commit_len = SAFTYFW_IMAGE_IDENTITY_COMMIT_MAX;
+    CHECK(saftyfw_image_identity_v3_is_valid(&r), "v3 commit_len == COMMIT_MAX accepted");
+    r = make_v3(1u);
+    r.dirty = 2;
+    CHECK(!saftyfw_image_identity_v3_is_valid(&r), "v3 dirty > 1 rejected");
+    r = make_v3(1u);
+    r.magic1 ^= 1u;
+    CHECK(!saftyfw_image_identity_v3_is_valid(&r), "v3 bad magic1 rejected");
     uint8_t shortbuf[SAFTYFW_IMAGE_IDENTITY_V3_SIZE - 4];
     memset(shortbuf, 0, sizeof(shortbuf));
     saftyfw_image_identity_v3_t o;
@@ -201,11 +213,50 @@ static void test_v3_bad_trailer_and_version_rejected(void)
     CHECK(saftyfw_image_identity_find_caps(NULL, 0) == 0u, "find_caps NULL safe");
 }
 
+/* L1: the v3 capability bit is only granted when a valid v2 record in the same image says the same thing. */
+static void test_v3_must_match_v2_to_grant_caps(void)
+{
+    uint8_t buf[SAFTYFW_IMAGE_IDENTITY_SIZE + SAFTYFW_IMAGE_IDENTITY_V3_SIZE];
+    const saftyfw_image_identity_t v2 = make_valid_record(17);
+    saftyfw_image_identity_v3_t v3 = make_v3(SAFTYFW_IMAGE_CAP_S7_PERSIST);
+    CHECK(saftyfw_image_identity_v3_matches_v2(&v2, &v3), "matching v2/v3 agree");
+    CHECK(!saftyfw_image_identity_v3_matches_v2(NULL, &v3) && !saftyfw_image_identity_v3_matches_v2(&v2, NULL),
+          "matches_v2 NULL-safe");
+
+    v3.commit[0] = 'x';
+    memcpy(buf, &v2, sizeof(v2));
+    memcpy(buf + sizeof(v2), &v3, sizeof(v3));
+    CHECK(saftyfw_image_identity_find_caps(buf, sizeof(buf)) == 0u, "v3 with a different commit grants nothing");
+    v3 = make_v3(SAFTYFW_IMAGE_CAP_S7_PERSIST);
+    v3.commit_len = 6;
+    CHECK(!saftyfw_image_identity_v3_matches_v2(&v2, &v3), "different commit_len mismatches");
+    v3 = make_v3(SAFTYFW_IMAGE_CAP_S7_PERSIST);
+    v3.dirty = 1;
+    CHECK(!saftyfw_image_identity_v3_matches_v2(&v2, &v3), "different dirty mismatches");
+    v3 = make_v3(SAFTYFW_IMAGE_CAP_S7_PERSIST);
+    v3.config_format_version = 4;
+    CHECK(!saftyfw_image_identity_v3_matches_v2(&v2, &v3), "different config format mismatches");
+    v3 = make_v3(SAFTYFW_IMAGE_CAP_S7_PERSIST);
+    v3.link_protocol_version = 16;
+    CHECK(!saftyfw_image_identity_v3_matches_v2(&v2, &v3), "different link protocol mismatches");
+    v3 = make_v3(SAFTYFW_IMAGE_CAP_S7_PERSIST);
+    v3.commit[20] = 1; /* past commit_len: whole commit[] is compared */
+    CHECK(!saftyfw_image_identity_v3_matches_v2(&v2, &v3), "different commit padding mismatches");
+
+    v3 = make_v3(SAFTYFW_IMAGE_CAP_S7_PERSIST);
+    memcpy(buf + sizeof(v2), &v3, sizeof(v3));
+    CHECK(saftyfw_image_identity_find_caps(buf, sizeof(buf)) == SAFTYFW_IMAGE_CAP_S7_PERSIST, "matching pair grants");
+    uint8_t v3only[SAFTYFW_IMAGE_IDENTITY_V3_SIZE];
+    memcpy(v3only, &v3, sizeof(v3));
+    CHECK(saftyfw_image_identity_find_caps(v3only, sizeof(v3only)) == 0u, "v3 without any v2 grants nothing");
+}
+
 int main(void)
 {
     test_v3_round_trip_and_coexistence_with_v2();
     test_v2_only_image_has_no_caps();
     test_v3_bad_trailer_and_version_rejected();
+    test_v3_must_match_v2_to_grant_caps();
     test_valid_record_round_trips_link_protocol_version();
     test_record_version_1_is_rejected_not_misread_as_zero();
     test_unrecognised_future_version_is_rejected();

@@ -98,11 +98,24 @@ bool saftyfw_image_identity_find_v3(const uint8_t *buf, size_t len, saftyfw_imag
     return false;
 }
 
+bool saftyfw_image_identity_v3_matches_v2(const saftyfw_image_identity_t *v2, const saftyfw_image_identity_v3_t *v3)
+{
+    if (!saftyfw_image_identity_is_valid(v2) || !saftyfw_image_identity_v3_is_valid(v3)) {
+        return false;
+    }
+    return v2->commit_len == v3->commit_len && v2->dirty == v3->dirty &&
+           memcmp(v2->commit, v3->commit, sizeof(v2->commit)) == 0 &&
+           v2->config_format_version == v3->config_format_version &&
+           v2->link_protocol_version == v3->link_protocol_version;
+}
+
 uint32_t saftyfw_image_identity_find_caps(const uint8_t *buf, size_t len)
 {
-    saftyfw_image_identity_v3_t rec;
-    if (!saftyfw_image_identity_find_v3(buf, len, &rec)) {
+    saftyfw_image_identity_t v2;
+    saftyfw_image_identity_v3_t v3;
+    if (!saftyfw_image_identity_find(buf, len, &v2) || !saftyfw_image_identity_find_v3(buf, len, &v3) ||
+        !saftyfw_image_identity_v3_matches_v2(&v2, &v3)) {
         return 0u;
     }
-    return rec.capability_flags;
+    return v3.capability_flags;
 }

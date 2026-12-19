@@ -180,7 +180,12 @@ bool saftyfw_image_identity_find(const uint8_t *buf, size_t len, saftyfw_image_i
 bool saftyfw_image_identity_v3_is_valid(const saftyfw_image_identity_v3_t *rec);
 bool saftyfw_image_identity_find_v3(const uint8_t *buf, size_t len, saftyfw_image_identity_v3_t *out);
 
-/* Convenience: capability flags of the first valid v3 record in buf, 0 when none (v2-only image). */
+/* True iff both records are valid and agree on commit_len, commit[] (all 40 bytes), dirty, config_format_version
+ * and link_protocol_version. A v3 record that does not match the v2 record of the same image is not trusted. */
+bool saftyfw_image_identity_v3_matches_v2(const saftyfw_image_identity_t *v2, const saftyfw_image_identity_v3_t *v3);
+
+/* Convenience: capability flags of the first valid v3 record in buf, 0 when there is none (v2-only image) or when
+ * the image has no valid v2 record that the v3 record matches (saftyfw_image_identity_v3_matches_v2). */
 uint32_t saftyfw_image_identity_find_caps(const uint8_t *buf, size_t len);
 
 #ifdef __cplusplus
