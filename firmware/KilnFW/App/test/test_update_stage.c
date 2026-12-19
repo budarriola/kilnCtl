@@ -1327,6 +1327,13 @@ static void test_v3_dirty_and_regate(void)
     TEST_CHECK(upload_gated(30000, 4096, NULL, rec_gate, &r) == UPDATE_STAGE_OK && r.calls == 1 && r.have_id &&
                    r.id.magic == UPDATE_IMAGE_ID_MAGIC_V3 && r.dirty,
                "M2: a clean descriptor but a v3 record with the dirty bit: the gate sees dirty");
+    {
+        gate_rec_t rr;
+        memset(&rr, 0, sizeof(rr));
+        rr.verdict = UPDATE_STAGE_OK;
+        TEST_CHECK(update_stage_regate(&g_st, "1.2.3", "", rec_gate, &rr) == UPDATE_STAGE_OK && rr.dirty,
+                   "M6: regate also sees the v3 record's dirty bit on the staged image");
+    }
     memset(&r, 0, sizeof(r));
     reset_board();
     make_image(30000, "v1.2.3");
