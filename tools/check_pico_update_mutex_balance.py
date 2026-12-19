@@ -24,7 +24,8 @@ WHAT THIS CHECKS, over pico_auto_update_boot.c:
      preceded, within 3 lines, by `ota_http_update_end();` -- i.e. no early
      exit leaks the mutex.
   3. Same as (2), scoped to attempt_update_staged_locked's own body between
-     its `pico_update_attempts_record_attempt(` entry and its
+     its `ota_pico_relay_set_begin_hook(attempt_begin_hook` entry (the attempt is
+     now recorded by that hook on the relay task, LOW-D 2026-12-19) and its
      `ota_pico_relay_start(` call (the mutex hand-off point) -- every early
      `return false;` in that span must also release first.
 
@@ -159,7 +160,8 @@ def main():
                             tail_call_offset, errors)
 
     # attempt_update_staged_locked: release balance between its entry
-    # (pico_update_attempts_record_attempt() call) and the mutex hand-off
+    # (ota_pico_relay_set_begin_hook(attempt_begin_hook) call; the attempt record
+    # itself moved into that hook on the relay task) and the mutex hand-off
     # (ota_pico_relay_start() call) -- everything before the hand-off must
     # release on any early exit; nothing after it may (the relay owns the
     # mutex from there).
@@ -176,13 +178,13 @@ def main():
         entry_offset = None
         handoff_offset = None
         for i, line in enumerate(func_lines):
-            if entry_offset is None and "pico_update_attempts_record_attempt(" in line:
+            if entry_offset is None and "ota_pico_relay_set_begin_hook(attempt_begin_hook" in line:
                 entry_offset = i
             if "ota_pico_relay_start(" in line:
                 handoff_offset = i
         if entry_offset is None or handoff_offset is None:
             errors.append(
-                "attempt_update_staged_locked: could not locate the record_attempt / "
+                "attempt_update_staged_locked: could not locate the set_begin_hook / "
                 "ota_pico_relay_start span markers -- has the function been restructured?"
             )
         else:
