@@ -17603,6 +17603,17 @@ static void test_f5holderfx3_start_gate_pico_tripped(void)
     g_stub_diag_trip_mask = 0x00A0u;
     TEST_CHECK(relay_authority_start_blocked(NULL, err, sizeof(err), "x") && strstr(err, "S6a") != NULL &&
                strstr(err, "S7") != NULL, "multi-bit refusal lists both");
+    {
+        bool ok = true;
+        for (unsigned b = 0; b <= 16; b++) {
+            g_stub_diag_trip_mask = (b == 16) ? 0xFFFFu : (uint16_t)(1u << b);
+            memset(err, 'X', sizeof(err));
+            ok = ok && relay_authority_start_blocked(NULL, err, sizeof(err), "x") &&
+                 memchr(err, '\0', sizeof(err)) != NULL && strchr(err, '"') == NULL && strchr(err, '\\') == NULL &&
+                 (b == 16 || strstr(err, " -- x") != NULL); /* all-bits mask may truncate the tail */
+        }
+        TEST_CHECK(ok, "every trip bit + 0xFFFF: refusal NUL-terminated, JSON-safe, ends with the what text");
+    }
     g_stub_diag_trip_mask = 0;
     g_stub_diag_frame_age_ms = SAFETY_LINK_DIAG_FRESH_MS + 1u;
     g_stub_diag_age_ms = 100;

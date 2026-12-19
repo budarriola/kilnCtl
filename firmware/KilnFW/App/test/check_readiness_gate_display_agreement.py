@@ -187,6 +187,32 @@ def check_display() -> list[str]:
     return problems
 
 
+READINESS_H = DRIVERS / "http" / "readiness_http.h"
+
+
+def check_class() -> list[str]:
+    """Item class wiring: append_item must emit the class via
+    readiness_item_class(key), and every runtime_keys entry must be a key
+    readiness_http.c really emits (a typo would silently stay "setup")."""
+    problems: list[str] = []
+    ctext = READINESS_C.read_text(encoding="utf-8", errors="replace")
+    htext = READINESS_H.read_text(encoding="utf-8", errors="replace")
+    m = re.search(r"static size_t append_item\s*\(.*?\n\}", ctext, re.S)
+    if not m or "readiness_item_class_json(key)" not in m.group(0) or "class" not in m.group(0):
+        problems.append("append_item() no longer emits \"class\" via readiness_item_class_json(key)")
+    j = re.search(r"readiness_item_class_json\s*\([^)]*\)\s*\{(.*?)\n\}", htext, re.S)
+    if not j or "readiness_item_class(key)" not in j.group(1):
+        problems.append("readiness_item_class_json() does not derive from readiness_item_class(key)")
+    k = re.search(r"runtime_keys\[\]\s*=\s*\{(.*?)\};", htext, re.S)
+    if not k:
+        return problems + ["runtime_keys[] not found in readiness_http.h"]
+    emitted = set(re.findall(r'append_item\s*\([^;]*?"(\w+)"\s*,\s*"', ctext, re.S))
+    for key in re.findall(r'"(\w+)"', k.group(1)):
+        if key not in emitted:
+            problems.append(f"runtime_keys entry '{key}' is not an item key readiness_http.c emits")
+    return problems
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument(
@@ -196,7 +222,7 @@ def main() -> int:
     )
     args = ap.parse_args()
 
-    problems = check_gate(args.negative_test_drop_predicate) + check_display()
+    problems = check_gate(args.negative_test_drop_predicate) + check_display() + check_class()
     if problems:
         for p in problems:
             fail(p)

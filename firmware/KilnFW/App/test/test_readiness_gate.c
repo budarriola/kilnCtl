@@ -338,9 +338,21 @@ static void test_item_class_trip_is_runtime_and_gate_still_refuses(void)
     TEST_SECTION("readiness_item_class: trip is runtime, setup items are setup, gate still refuses a trip");
     TEST_CHECK(strcmp(readiness_item_class("safety_trip"), "runtime") == 0, "safety_trip is runtime");
     TEST_CHECK(strcmp(readiness_item_class("network"), "setup") == 0, "network is setup");
-    TEST_CHECK(strcmp(readiness_item_class("crash_report"), "runtime") == 0 && strcmp(readiness_item_class("recovery_mode"), "runtime") == 0 &&
-               strcmp(readiness_item_class("cfg_fs"), "runtime") == 0, "crash_report, recovery_mode, cfg_fs are runtime");
-    TEST_CHECK(strcmp(readiness_item_class("estop_verified"), "setup") == 0, "estop_verified is setup");
+    {
+        static const char *const rt[] = {"safety_trip", "hardware", "safety_context", "ct_leak_alarm", "startup",
+                                         "startup_guard9", "crash_report", "recovery_mode", "cfg_fs",
+                                         "pico_update", "zone_aux_conversion"};
+        bool all_rt = true;
+        for (size_t i = 0; i < sizeof(rt) / sizeof(rt[0]); i++) {
+            all_rt = all_rt && strcmp(readiness_item_class(rt[i]), "runtime") == 0;
+        }
+        TEST_CHECK(all_rt, "all 11 runtime keys classify as runtime");
+        TEST_CHECK(strcmp(readiness_item_class_json("network"), "") == 0 &&
+                   strcmp(readiness_item_class_json("cfg_fs"), ",\"class\":\"runtime\"") == 0,
+                   "class JSON emitted only for runtime items");
+    }
+    TEST_CHECK(strcmp(readiness_item_class("estop_verified"), "setup") == 0 && strcmp(readiness_item_class("calibration"), "setup") == 0 &&
+               strcmp(readiness_item_class("safety_ceiling_match"), "setup") == 0, "estop_verified, calibration, safety_ceiling_match are setup");
     TEST_CHECK(strcmp(readiness_item_class("brand_new_item"), "setup") == 0, "unknown key fails closed to setup");
     set_fully_ready();
     s_fake_facts.safety_link_up = true;
@@ -366,6 +378,35 @@ static void test_trip_message_names_the_latched_reasons(void)
     TEST_CHECK(readiness_gate_refuses_start(msg, sizeof(msg), NULL), "0x00A0 refuses");
     TEST_CHECK(strstr(msg, "S6a main ctrl fault, S7 E-stop") != NULL, "multi-bit text lists S6a and S7, comma-joined");
     TEST_CHECK(strchr(msg, '"') == NULL && strchr(msg, '\\') == NULL, "trip text is JSON-safe");
+    /* Every single bit and all bits, at the smallest real caller cap too. */
+    {
+        bool ok = true;
+        static const size_t caps[] = {256, 96, 40};
+        for (size_t c = 0; c < 3; c++) {
+            for (unsigned b = 0; b <= 16; b++) {
+                set_fully_ready();
+                s_fake_facts.safety_link_up = true;
+                s_fake_facts.safety_trip_mask = (b == 16) ? 0xFFFFu : (uint16_t)(1u << b);
+                memset(msg, 'X', sizeof(msg));
+                readiness_gate_block_t w = readiness_gate_evaluate(&s_fake_facts, msg, caps[c]);
+                ok = ok && w == READINESS_GATE_BLOCK_SAFETY_TRIP && memchr(msg, '\0', caps[c]) != NULL &&
+                     strchr(msg, '"') == NULL && strchr(msg, '\\') == NULL;
+            }
+        }
+        TEST_CHECK(ok, "all 16 single bits + 0xFFFF: refused, NUL-terminated within cap, JSON-safe");
+    }
+    /* Remedy precedence (M2). */
+    set_fully_ready();
+    s_fake_facts.safety_link_up = true;
+    s_fake_facts.safety_trip_mask = 0x0200u | 0x0080u;
+    readiness_gate_evaluate(&s_fake_facts, msg, sizeof(msg));
+    TEST_CHECK(strstr(msg, "NOT clearable") != NULL && strstr(msg, "release the E-stop") == NULL, "S9 outranks E-stop remedy");
+    s_fake_facts.safety_trip_mask = 0x4000u | 0x0080u;
+    readiness_gate_evaluate(&s_fake_facts, msg, sizeof(msg));
+    TEST_CHECK(strstr(msg, "power-cycle the safety processor") != NULL, "config-corrupt remedy outranks E-stop");
+    s_fake_facts.safety_trip_mask = 0x0020u;
+    readiness_gate_evaluate(&s_fake_facts, msg, sizeof(msg));
+    TEST_CHECK(strstr(msg, "reboot latches S6a") != NULL, "S6a note");
 }
 
 static void test_null_facts_are_not_a_green_light(void)
