@@ -110,6 +110,13 @@ if(GIT_EXECUTABLE)
     endif()
 endif()
 
+# A bench-only build is not reproducible from its scoped commit (the same commit built clean is a different
+# image), so it reports dirty=1. The image identity record's `dirty` field and FW_VERSION carry it to the ESP,
+# whose pico_auto_update_decide() already treats a dirty Pico as NOT a match, so a clean embedded image replaces it.
+if(BENCH_ONLY_FLAG)
+    set(dirty "1")
+endif()
+
 string(TIMESTAMP build_date "%Y-%m-%d" UTC)
 string(TIMESTAMP build_time "%H:%M:%SZ" UTC)
 

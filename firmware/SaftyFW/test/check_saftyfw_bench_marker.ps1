@@ -27,6 +27,7 @@ $clean = Gen "" "clean.h"
 $bench = Gen "SAFTYFW_THERMO_ASSUME_DRDY" "bench.h"
 if ((Get-Content -Raw $clean) -notmatch '#define SAFTYFW_BENCH_ONLY_OPTIONS 0') { Fail "clean header lacks marker 0" }
 if ((Get-Content -Raw $bench) -notmatch '#define SAFTYFW_BENCH_ONLY_OPTIONS 1') { Fail "bench header lacks marker 1" }
+if ((Get-Content -Raw $bench) -notmatch '#define SAFTYFW_GIT_DIRTY 1') { Fail "bench header must report dirty=1 so the ESP auto-update replaces it" }
 if ((Get-Content -Raw $bench) -notmatch 'OPTION_NAMES "SAFTYFW_THERMO_ASSUME_DRDY"') { Fail "bench header lacks option name" }
 if ((Guard $clean) -ne 0) { Fail "guard rejected a clean header" }
 if ((Guard $bench) -eq 0) { Fail "guard accepted a bench-only header" }
