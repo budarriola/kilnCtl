@@ -75,6 +75,34 @@ endif()
 set(KILN_CONFIGURED_RELEASE_VERSION "${KILN_CONFIGURED_RELEASE_VERSION}" CACHE INTERNAL "KILNCTL_RELEASE_VERSION at configure time" FORCE)
 # M2: the dev PROJECT_VER composed above (empty when ESP-IDF composes it: no git / no describe), checked by
 # gen_build_info.cmake against HEAD on every build.
+# F1: KILN_CONFIGURED_PROJECT_VER is fixed at configure time, and Ninja's own re-run rule watches only the ESP-IDF
+# repo's .git/HEAD, so without this every build after a commit/rebase in an existing build dir would hit the "stale
+# PROJECT_VER" FATAL in gen_build_info.cmake. Make this repo's HEAD, the ref it names and packed-refs configure
+# inputs: Ninja then reconfigures by itself. --git-path resolves a linked worktree (.git is a file) and a detached
+# HEAD (no symbolic ref) alike.
+if(GIT_FOUND)
+    foreach(_kiln_gp "HEAD" "packed-refs")
+        execute_process(COMMAND "${GIT_EXECUTABLE}" rev-parse --git-path "${_kiln_gp}"
+                        WORKING_DIRECTORY "${CMAKE_CURRENT_LIST_DIR}" OUTPUT_VARIABLE _kiln_gpath
+                        OUTPUT_STRIP_TRAILING_WHITESPACE RESULT_VARIABLE _kiln_gp_rc ERROR_QUIET)
+        if(_kiln_gp_rc EQUAL 0 AND NOT "${_kiln_gpath}" STREQUAL "")
+            get_filename_component(_kiln_gpath "${_kiln_gpath}" ABSOLUTE BASE_DIR "${CMAKE_CURRENT_LIST_DIR}")
+            set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_kiln_gpath}")
+        endif()
+    endforeach()
+    execute_process(COMMAND "${GIT_EXECUTABLE}" symbolic-ref -q HEAD
+                    WORKING_DIRECTORY "${CMAKE_CURRENT_LIST_DIR}" OUTPUT_VARIABLE _kiln_headref
+                    OUTPUT_STRIP_TRAILING_WHITESPACE RESULT_VARIABLE _kiln_hr_rc ERROR_QUIET)
+    if(_kiln_hr_rc EQUAL 0 AND NOT "${_kiln_headref}" STREQUAL "")
+        execute_process(COMMAND "${GIT_EXECUTABLE}" rev-parse --git-path "${_kiln_headref}"
+                        WORKING_DIRECTORY "${CMAKE_CURRENT_LIST_DIR}" OUTPUT_VARIABLE _kiln_refpath
+                        OUTPUT_STRIP_TRAILING_WHITESPACE RESULT_VARIABLE _kiln_rp_rc ERROR_QUIET)
+        if(_kiln_rp_rc EQUAL 0 AND NOT "${_kiln_refpath}" STREQUAL "")
+            get_filename_component(_kiln_refpath "${_kiln_refpath}" ABSOLUTE BASE_DIR "${CMAKE_CURRENT_LIST_DIR}")
+            set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_kiln_refpath}")
+        endif()
+    endif()
+endif()
 set(_kiln_cfg_pv "")
 if(DEFINED PROJECT_VER)
     set(_kiln_cfg_pv "${PROJECT_VER}")

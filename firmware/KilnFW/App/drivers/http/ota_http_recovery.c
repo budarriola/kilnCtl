@@ -4,6 +4,8 @@
 
 #include <stdarg.h>
 #include <string.h>
+#include "esp_attr.h" /* EXT_RAM_BSS_ATTR */
+#include "update_policy.h"
 
 #include "psa/crypto.h"
 
@@ -323,7 +325,9 @@ esp_err_t ota_recovery_boot_run(httpd_req_t *req, const ota_recovery_boot_hooks_
     }
 
     if (hooks != NULL && hooks->prepare != NULL) {
-        char prep_msg[96];
+        // F3: the install recheck text runs to ~165 chars; the httpd stack has no room (4576/4608), so the buffer is
+        // a static in PSRAM (one recovery_boot request at a time: ota_http_update_try_begin above).
+        static EXT_RAM_BSS_ATTR char prep_msg[UPDATE_INSTALL_MSG_CAP];
         int prep_status = 409;
         prep_msg[0] = '\0';
         if (!hooks->prepare(prep_msg, sizeof(prep_msg), &prep_status)) {

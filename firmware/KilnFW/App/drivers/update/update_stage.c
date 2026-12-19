@@ -361,7 +361,7 @@ static update_stage_err_t flush_head(update_stage_t *st)
 // M6: re-read the staged image's head from flash and run `gate` exactly as the stage-time gate was run (descriptor
 // dirty bit, identity record, v3 dirty bit), so an install does not trust the verdict reached at stage time.
 update_stage_err_t update_stage_regate(update_stage_t *st, const char *semver, const char *commit,
-                                       update_stage_gate_fn gate, void *gate_ctx)
+                                       stage_source_t source, update_stage_gate_fn gate, void *gate_ctx)
 {
     if (st == NULL || gate == NULL || semver == NULL || st->phase != UPDATE_STAGE_IDLE) {
         return UPDATE_STAGE_ERR_ARG;
@@ -380,6 +380,13 @@ update_stage_err_t update_stage_regate(update_stage_t *st, const char *semver, c
     const bool have_id =
         update_image_id_find_ex(st->head, UPDATE_STAGE_HEAD_LEN, UPDATE_STAGE_IMAGE_ID_FROM, &id, &id_dirty);
     dirty = dirty || id_dirty;
+    // F2: a GitHub-fetched stage was admitted by the manifest gate, which does not apply the descriptor/v3 dirty
+    // rule (the manifest's own dirty flag and sha256 bind the bytes; a pre.3-like image reads "-dirty" yet is a
+    // clean release). The install recheck must agree with the gate that admitted it, or an image could download,
+    // verify and then fail at install.
+    if (source == STAGE_SOURCE_GITHUB) {
+        dirty = false;
+    }
     return gate(gate_ctx, semver, commit, have_id ? &id : NULL, dirty);
 }
 

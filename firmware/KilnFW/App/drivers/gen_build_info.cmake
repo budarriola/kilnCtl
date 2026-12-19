@@ -126,7 +126,7 @@ if(DEFINED CONFIGURED_PROJECT_VER AND NOT "${CONFIGURED_PROJECT_VER}" STREQUAL "
         if(NOT "${_pv_cmp}" STREQUAL "${_c_cmp}")
             message(FATAL_ERROR "stale PROJECT_VER: configured '${CONFIGURED_PROJECT_VER}' names commit '${_pv_hash}' but HEAD is "
                                 "'${commit}'. The configure step is older than HEAD (stale CMakeCache); re-run "
-                                "cmake/idf.py reconfigure so the image's semver names the commit it is built from.")
+                                "build_kilnfw(target='reconfigure') (or cmake/idf.py reconfigure) so the image's semver names the commit it is built from.")
         endif()
     else()
         # Exactly on a tag: the configured version must be the tag HEAD carries.
@@ -135,7 +135,7 @@ if(DEFINED CONFIGURED_PROJECT_VER AND NOT "${CONFIGURED_PROJECT_VER}" STREQUAL "
                         OUTPUT_STRIP_TRAILING_WHITESPACE RESULT_VARIABLE _exact_rc ERROR_QUIET)
         if(NOT _exact_rc EQUAL 0 OR NOT "${_exact}" STREQUAL "${_pv}")
             message(FATAL_ERROR "stale PROJECT_VER: configured '${CONFIGURED_PROJECT_VER}' names no commit hash and HEAD "
-                                "'${commit}' is not exactly that tag; re-run cmake/idf.py reconfigure.")
+                                "'${commit}' is not exactly that tag; re-run build_kilnfw(target='reconfigure').")
         endif()
     endif()
 endif()

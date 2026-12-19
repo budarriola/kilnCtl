@@ -171,6 +171,11 @@ update_decision_t update_policy_decide_upload(const update_identity_t *running, 
 
 const char *update_verdict_name(update_verdict_t v);
 
+// Install-time refusal text (OTA review M6/F3): "install policy re-check refused (<verdict>): <reason>". The
+// install prepare hook's buffer is UPDATE_INSTALL_MSG_CAP; the longest reason must fit whole.
+#define UPDATE_INSTALL_MSG_CAP 192u
+void update_policy_install_refusal_text(const update_decision_t *d, char *out, size_t cap);
+
 // True for a 40-char lowercase-hex commit id.
 bool update_policy_commit_valid(const char *s);
 // True for a 64-char lowercase-hex sha256.

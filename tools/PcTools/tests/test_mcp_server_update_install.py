@@ -86,6 +86,8 @@ class InstallTests(_Base):
     def test_body_carries_stage_overrides(self):
         # M6: the board re-runs the policy at install time, so the overrides the stage used must be sent again.
         self.assertEqual(uhc.install_body(), b"confirm=1")
+        # the fielded firmware caps the install body at 64 bytes: a normal upgrade sends nothing else
+        self.assertLessEqual(len(uhc.install_body()), 64)
         self.assertEqual(uhc.install_body(force=True), b"confirm=1&force=1")
         self.assertEqual(uhc.install_body(True, True, "v1.0.0-pre.3"),
                          b"confirm=1&force=1&allow_downgrade=1&confirm_downgrade=v1.0.0-pre.3")

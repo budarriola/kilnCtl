@@ -404,8 +404,7 @@ static update_stage_err_t recheck_gate(void *vctx, const char *semver, const cha
     if (d.allowed) {
         return UPDATE_STAGE_OK;
     }
-    snprintf(rc->msg, rc->cap, "install policy re-check refused (%s): %s", update_verdict_name(d.verdict),
-             d.reason ? d.reason : "");
+    update_policy_install_refusal_text(&d, rc->msg, rc->cap);
     return UPDATE_STAGE_ERR_POLICY;
 }
 
@@ -421,7 +420,7 @@ bool update_http_install_recheck(const update_install_flags_t *flags, char *msg,
     }
     recheck_ctx_t rc = { .flags = flags, .msg = msg, .cap = cap };
     msg[0] = '\0';
-    update_stage_err_t e = update_stage_regate(st, info.semver, info.commit, recheck_gate, &rc);
+    update_stage_err_t e = update_stage_regate(st, info.semver, info.commit, info.source, recheck_gate, &rc);
     if (e != UPDATE_STAGE_OK && msg[0] == '\0') {
         snprintf(msg, cap, "install policy re-check could not read the staged image (%s)", update_stage_err_name(e));
     }

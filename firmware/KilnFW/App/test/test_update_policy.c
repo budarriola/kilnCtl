@@ -566,6 +566,25 @@ static void test_upload_describe_and_identity(void)
                "v3: the plain finder returns the v3 record too");
 }
 
+// F3: the longest install refusal text must fit the prepare hook's buffer whole (it used to be 96 chars).
+static void test_install_refusal_text_fits(void)
+{
+    TEST_SECTION("update_policy -- install refusal text fits UPDATE_INSTALL_MSG_CAP (F3)");
+    update_identity_t pre10 = ident("v1.0.0-pre.10", COMMIT_A);
+    update_upload_request_t q;
+    memset(&q, 0, sizeof(q));
+    q.version = "1.0.0-pre.3";
+    q.have_image_id = true;
+    update_image_id_make(&q.image_id, pre10.zones_cfg_version, pre10.kilnlink_version, pre10.uart_version, "abc1234");
+    q.allow_downgrade = true; // without the typed confirm: the longest downgrade reason
+    update_decision_t d = update_policy_decide_upload(&pre10, &q);
+    char buf[UPDATE_INSTALL_MSG_CAP];
+    update_policy_install_refusal_text(&d, buf, sizeof(buf));
+    TEST_CHECK(!d.allowed && strlen(buf) > 96 && strlen(buf) < UPDATE_INSTALL_MSG_CAP - 1u &&
+                   strstr(buf, d.reason) != NULL && strstr(buf, "(refuse_downgrade)") != NULL,
+               "F3: a >96-char refusal is carried whole in the buffer (the reason is not cut)");
+}
+
 void run_test_update_policy(void)
 {
     test_upgrade();
@@ -578,4 +597,5 @@ void run_test_update_policy(void)
     test_upload_gate();
     test_upload_identity_record();
     test_upload_describe_and_identity();
+    test_install_refusal_text_fits();
 }

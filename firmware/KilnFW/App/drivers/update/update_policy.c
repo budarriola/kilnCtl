@@ -1,6 +1,7 @@
 // update_policy.c -- see update_policy.h for the rule order.
 #include "update_policy.h"
 
+#include <stdio.h>
 #include <string.h>
 
 #include "update_semver.h"
@@ -516,6 +517,15 @@ update_decision_t update_policy_decide_upload(const update_identity_t *running, 
         }
     }
     return d;
+}
+
+void update_policy_install_refusal_text(const update_decision_t *d, char *out, size_t cap)
+{
+    if (out == NULL || cap == 0) {
+        return;
+    }
+    snprintf(out, cap, "install policy re-check refused (%s): %s", update_verdict_name(d->verdict),
+             d->reason ? d->reason : "");
 }
 
 const char *update_verdict_name(update_verdict_t v)

@@ -186,9 +186,10 @@ update_stage_err_t update_stage_upload_begin(update_stage_t *st, uint8_t *scratc
 update_stage_err_t update_stage_manifest_gate(void *ctx, const char *semver, const char *commit,
                                               const update_image_id_t *id, bool dirty);
 // M6: re-run `gate` for the image already staged (idle stage only): re-reads the head from flash for the
-// descriptor dirty bit and the identity record. semver/commit are the staged header's. Returns the gate's result.
+// descriptor dirty bit and the identity record. semver/commit/source are the staged header's; a GITHUB source
+// ignores the descriptor/v3 dirty bit (the manifest gate that admitted it does too). Returns the gate's result.
 update_stage_err_t update_stage_regate(update_stage_t *st, const char *semver, const char *commit,
-                                       update_stage_gate_fn gate, void *gate_ctx);
+                                       stage_source_t source, update_stage_gate_fn gate, void *gate_ctx);
 // Install a gate for the upload just begun (call after a successful update_stage_upload_begin).
 void update_stage_set_gate(update_stage_t *st, update_stage_gate_fn gate, void *ctx);
 update_stage_err_t update_stage_upload_write(update_stage_t *st, const uint8_t *data, size_t len);

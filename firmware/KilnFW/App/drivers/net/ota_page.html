@@ -1112,6 +1112,14 @@ document.getElementById('ghCancelBtn').addEventListener('click', function () {
   document.getElementById(id).addEventListener('change', function () { if (ghLast) renderGh(ghLast); });
 });
 
+/* F4: the board re-runs the update policy at install time. After a page reload the remembered stage overrides are gone and
+ * Install falls back to the upload form's boxes: when the board refuses on policy, say so. */
+function installOverrideHint(text) {
+  return /re-check refused|needs_force|downgrade/.test(String(text || ''))
+    ? ' If this stage needed an override, tick the same boxes in the upload form (Force / Allow an older version, and type the image version), then press Install again.'
+    : '';
+}
+
 /* Install: POST /api/update/install (ADMIN, confirm=1, mode gate). The board writes a
  * one-shot request, reboots into recovery, applies the verified stage unattended and
  * boots the new app. No Wi-Fi joining. The outcome shows in GET /api/update/status. */
@@ -1134,7 +1142,7 @@ document.getElementById('stageInstallBtn').addEventListener('click', function ()
   }).catch(function (e) {
     if (e && e.__kcHandled) return;
     if (window.kcIsAuthCancelled && window.kcIsAuthCancelled(e)) return;
-    msg.textContent = 'Install refused: ' + e.message;
+    msg.textContent = 'Install refused: ' + e.message + installOverrideHint(e.message);
   });
 });
 

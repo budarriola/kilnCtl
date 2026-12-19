@@ -37,6 +37,9 @@ assert(api.installBody({ typed: '1.0.0' }) === 'confirm=1', 'install body: a typ
 assert(/body: installBody\(lastStageOv \|\| stageFormOv\(\)\)/.test(SRC), 'install click posts installBody(lastStageOv)');
 assert(/lastStageOv = ov;/.test(SRC) && /lastStageOv = \{ force: opts\.force/.test(SRC), 'a hand upload and a GitHub download both record their overrides');
 
+assert(api.installBody(null).length <= 64 && api.installBody(null) === 'confirm=1', 'install body: a normal install is exactly confirm=1 and fits the fielded 64-byte cap');
+assert(/function installOverrideHint/.test(SRC) && /e\.message \+ installOverrideHint\(e\.message\)/.test(SRC) && /re-check refused/.test(SRC), 'F4: a refused install hints at ticking the matching override boxes');
+
 // Every verdict name the firmware can emit has a sentence.
 const verdicts = Array.from(POLICY_C.matchAll(/return "([a-z_]+)";/g)).map(x => x[1])
   .filter(v => v !== 'unknown');

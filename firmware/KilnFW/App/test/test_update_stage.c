@@ -1331,7 +1331,7 @@ static void test_v3_dirty_and_regate(void)
         gate_rec_t rr;
         memset(&rr, 0, sizeof(rr));
         rr.verdict = UPDATE_STAGE_OK;
-        TEST_CHECK(update_stage_regate(&g_st, "1.2.3", "", rec_gate, &rr) == UPDATE_STAGE_OK && rr.dirty,
+        TEST_CHECK(update_stage_regate(&g_st, "1.2.3", "", STAGE_SOURCE_UPLOAD, rec_gate, &rr) == UPDATE_STAGE_OK && rr.dirty,
                    "M6: regate also sees the v3 record's dirty bit on the staged image");
     }
     memset(&r, 0, sizeof(r));
@@ -1345,14 +1345,14 @@ static void test_v3_dirty_and_regate(void)
     // M6: regate on the staged image above.
     memset(&r, 0, sizeof(r));
     r.verdict = UPDATE_STAGE_OK;
-    TEST_CHECK(update_stage_regate(&g_st, "1.2.3", "abc1234", rec_gate, &r) == UPDATE_STAGE_OK && r.calls == 1 &&
+    TEST_CHECK(update_stage_regate(&g_st, "1.2.3", "abc1234", STAGE_SOURCE_UPLOAD, rec_gate, &r) == UPDATE_STAGE_OK && r.calls == 1 &&
                    r.have_id && r.id.zones_cfg_version == 24 && !r.dirty && strcmp(r.semver, "1.2.3") == 0,
                "M6: regate re-reads the staged head and calls the gate with its identity");
     r.verdict = UPDATE_STAGE_ERR_POLICY;
-    TEST_CHECK(update_stage_regate(&g_st, "1.2.3", "abc1234", rec_gate, &r) == UPDATE_STAGE_ERR_POLICY,
+    TEST_CHECK(update_stage_regate(&g_st, "1.2.3", "abc1234", STAGE_SOURCE_UPLOAD, rec_gate, &r) == UPDATE_STAGE_ERR_POLICY,
                "M6: a refusing gate refuses the regate");
-    TEST_CHECK(update_stage_regate(&g_st, "1.2.3", "abc1234", NULL, &r) == UPDATE_STAGE_ERR_ARG &&
-                   update_stage_regate(NULL, "1.2.3", "abc1234", rec_gate, &r) == UPDATE_STAGE_ERR_ARG,
+    TEST_CHECK(update_stage_regate(&g_st, "1.2.3", "abc1234", STAGE_SOURCE_UPLOAD, NULL, &r) == UPDATE_STAGE_ERR_ARG &&
+                   update_stage_regate(NULL, "1.2.3", "abc1234", STAGE_SOURCE_UPLOAD, rec_gate, &r) == UPDATE_STAGE_ERR_ARG,
                "M6: regate without a gate or stage is an argument error, never a pass");
     // Dirty descriptor on the staged image.
     memset(&r, 0, sizeof(r));
@@ -1366,8 +1366,15 @@ static void test_v3_dirty_and_regate(void)
     }
     (void)update_stage_upload_finish(&g_st);
     r.verdict = UPDATE_STAGE_OK;
-    TEST_CHECK(update_stage_regate(&g_st, "1.2.3", "", rec_gate, &r) == UPDATE_STAGE_OK && r.dirty,
+    TEST_CHECK(update_stage_regate(&g_st, "1.2.3", "", STAGE_SOURCE_UPLOAD, rec_gate, &r) == UPDATE_STAGE_OK && r.dirty,
                "M6: regate sees the descriptor dirty suffix too");
+    // F2: a GitHub-source stage (pre.3-like: descriptor says -dirty, the manifest says clean) is not dirty at install
+    // time either, exactly as the manifest gate admitted it at download time.
+    memset(&r, 0, sizeof(r));
+    r.verdict = UPDATE_STAGE_OK;
+    TEST_CHECK(update_stage_regate(&g_st, "1.2.3", "", STAGE_SOURCE_GITHUB, rec_gate, &r) == UPDATE_STAGE_OK && !r.dirty &&
+                   r.have_id,
+               "F2: GitHub-source regate ignores the descriptor dirty suffix (agrees with the manifest gate)");
 }
 
 // Compat with the fielded firmware (v1.0.0-pre.1-3221-g43b7a95): a faithful copy of its identity scan -- a 344-byte
