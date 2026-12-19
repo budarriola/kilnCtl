@@ -25,11 +25,11 @@ Not exercisable via a plain local mutation, by design: `check_01_kilnfw_pushed_b
 
 ## Counts
 
-Gate rows: 216.
+Gate rows: 217.
 
 | Status | Rows |
 |---|---|
-| NEGATIVE-TESTED | 204 |
+| NEGATIVE-TESTED | 205 |
 | PARTIAL | 0 |
 | REVIEWED, NOT MUTATED | 12 |
 | NOT AUDITED | 0 |
@@ -254,4 +254,5 @@ Maintenance: when `tools/check_gate_negative_test_table.ps1` fails, a discovered
 | `firmware/KilnFW_recovery/main/check_recovery_status_fragments.ps1` | NEGATIVE-TESTED | 10-13 | negtest 2026-10-13 (`-Preset check -PresetArg firmware/KilnFW_recovery/main/check_recovery_status_fragments.ps1`) | (1) frag[200] shrunk to 140; (2) last_install merged back into numeric fragment; (3) supersede call dropped; (4) supersede result not reported; (5) supersede moved after boot set | CAUGHT 5/5 (exit 1, each a distinct FAIL line); baseline PASS |
 | `tools/check_stage_chip_rev_kconfig.ps1` | NEGATIVE-TESTED | negtest 2026-10-18 (OF-02) | KilnFW_recovery Kconfig `KILNCTL_STAGE_CHIP_REV_CHECK` default set to `n` while the app default stays `y` | CAUGHT (exit 1): app/recovery default mismatch reported |
 | `firmware/KilnFW/App/test/check_e3q_shift_bounds.ps1` | NEGATIVE-TESTED | negtest 2026-12-17 (`-Command "powershell -ExecutionPolicy Bypass -File firmware/KilnFW/App/test/check_e3q_shift_bounds.ps1 -Base HEAD"`) | sim_autotune_e3q.c: `#define E3Q_MEAN_C 0.5` -> `0.9` (a loosened limit, no RULING token) | CAUGHT (exit 1): `FAIL: #define E3Q_MEAN_C loosened 0.5 -> 0.9 without a RULING:C-YYYY-MM-DD[a-z]@<bound> token`; baseline PASS |
+| `tools/check_flash_worker_one_poster.ps1` | NEGATIVE-TESTED | negtest 2026-12-18 (`tools\negtest.ps1`) | a second poster added to the flash-worker safety post slot (a second distinct argument across App/drivers) | CAUGHT (exit 1, the one-poster check names the slot and both posters); baseline PASS; real tree unchanged |
 | `firmware/KilnFW/App/test/check_schedule_held_parity.ps1` | NEGATIVE-TESTED | negtest 2026-12-17 (`-Preset check -PresetArg firmware/KilnFW/App/test/check_schedule_held_parity.ps1`) | profile_executor_internal.h: `return !autotune_run && arrival_waiting;` -> `return arrival_waiting;` | CAUGHT (exit 1): `FAIL helper definition missing or changed in profile_executor_internal.h`; baseline PASS |
