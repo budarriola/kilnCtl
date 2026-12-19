@@ -228,8 +228,10 @@ static void check_estop_update_standdown(void)
         TEST_CHECK(loop != NULL && dec != NULL && brk != NULL && loop < dec && dec < brk,
                    "M3: the decision runs inside a retry loop that ends only when retry_ms stays 0");
         TEST_CHECK(slp != NULL, "M3: the loop sleeps between passes (no busy loop)");
-        TEST_CHECK(strstr(t, "case PICO_AUTO_UPDATE_DEFER_FIRING:") != NULL &&
-                       strstr(strstr(t, "case PICO_AUTO_UPDATE_DEFER_FIRING:"), "retry_ms = RETRY_PERIOD_MS") != NULL,
+        const char *df = strstr(t, "case PICO_AUTO_UPDATE_DEFER_FIRING:");
+        const char *df_retry = df ? strstr(df, "retry_ms = RETRY_PERIOD_MS") : NULL;
+        const char *df_end = df ? strstr(df, "case PICO_AUTO_UPDATE_NEEDED:") : NULL;
+        TEST_CHECK(df_retry != NULL && df_end != NULL && df_retry < df_end,
                    "M3: a firing deferral re-checks every RETRY_PERIOD_MS (30 s)");
         const char *ld = strstr(t, "case PICO_AUTO_UPDATE_LINK_DOWN:");
         const char *ld_retry = ld ? strstr(ld, "retry_ms = RETRY_PERIOD_MS") : NULL;
