@@ -95,6 +95,7 @@ static void test_tc_sheath_lead_guards(void)
     c2.tc_placement_mode = SAFETY_TC_CHAMBER_AGREED;
     safety_guard_input_t i2 = base_input();
     i2.context_valid = true;
+    i2.relay_commanded_recently = true; /* M1: S2 accumulates only with heat evidence */
     i2.zone_count = 1u;
     i2.max_zone_setpoint_c = 1000.0f;
     i2.nearest_zone_measured_c = 1070.0f;
@@ -1404,6 +1405,7 @@ static void test_s2(void)
         cfg.tc_placement_mode = SAFETY_TC_CHAMBER_AGREED;
         safety_guard_input_t in = base_input();
         in.context_valid = true;
+        in.relay_commanded_recently = true; /* M1: S2 accumulates only with heat evidence */
         in.zone_count = 0;
         in.s2_only_zone_count = 1;
         in.max_zone_setpoint_c = 900.0f;
@@ -1494,6 +1496,7 @@ static void test_s2(void)
         cfg.tc_placement_mode = SAFETY_TC_CHAMBER_AGREED;
         safety_guard_input_t in = base_input();
         in.context_valid = true;
+        in.relay_commanded_recently = true; /* M1: S2 accumulates only with heat evidence */
         in.zone_count = 1;
         in.max_zone_setpoint_c = 900.0f;
         in.tc_c = 990.0f; /* 90C over, above the 75C margin */
@@ -1587,12 +1590,82 @@ static void test_s2(void)
         cfg.tc_placement_mode = SAFETY_TC_CHAMBER_AGREED;
         safety_guard_input_t in = base_input();
         in.context_valid = true;
+        in.relay_commanded_recently = true; /* M1: S2 accumulates only with heat evidence */
         in.zone_count = 1;
         in.max_zone_setpoint_c = 900.0f;
         in.tc_c = 980.0f; /* setpoint + 80 */
         in.dt_s = 121.0f; /* single tick, elapsed pinned to exactly 121s */
         TEST_CHECK(safety_guards_tick(&s, &cfg, &in) == true,
                    "setpoint+80 held for 121s (just over overshoot_time_s=120s): trips");
+    }
+}
+
+/* M1: S2 accumulates only with heat evidence. */
+static bool m1_run(safety_guard_input_t *in, int ticks, float dt)
+{
+    safety_guard_state_t s;
+    safety_guards_reset(&s);
+    safety_guard_cfg_t cfg = base_cfg();
+    cfg.tc_placement_mode = SAFETY_TC_CHAMBER_AGREED;
+    in->dt_s = dt;
+    for (int i = 0; i < ticks; i++) {
+        if (safety_guards_tick(&s, &cfg, in)) {
+            return s.reason == SAFETY_TRIP_OVER_SETPOINT;
+        }
+    }
+    return false;
+}
+
+static void test_m1_s2_heat_evidence(void)
+{
+    TEST_SECTION("M1 -- S2 needs heat evidence (step-down cool-down must not trip)");
+    safety_guard_input_t in = base_input();
+    in.context_valid = true;
+    in.zone_count = 1;
+    in.max_zone_setpoint_c = 1100.0f;
+    in.tc_c = 1300.0f; /* 200 C over a 1100 C step-down setpoint, elements off */
+    in.nearest_zone_measured_c = 1300.0f;
+    TEST_CHECK(!m1_run(&in, 400, 1.0f), "M1: descending segment, no heat evidence, 400 s over: no S2 trip");
+    in.relay_commanded_recently = true;
+    TEST_CHECK(m1_run(&in, 130, 1.0f), "M1: same overshoot with a relay commanded on trips S2 at 120 s");
+    in.relay_commanded_recently = false;
+    in.any_current_present = true; /* stuck-closed relay with current flowing, nothing commanded */
+    {
+        /* stuck relay: current flows with nothing commanded (S3 owns that trip; here only S2's timer). */
+        safety_guard_state_t ss;
+        safety_guards_reset(&ss);
+        safety_guard_cfg_t sc = base_cfg();
+        sc.tc_placement_mode = SAFETY_TC_CHAMBER_AGREED;
+        safety_guard_input_t si = in;
+        si.dt_s = 1.0f;
+        for (int i = 0; i < 10; i++) { (void)safety_guards_tick(&ss, &sc, &si); }
+        TEST_CHECK(ss.s2_over_elapsed_s == 10.0f, "M1: stuck relay (current present, not commanded) accumulates the S2 timer");
+    }
+    in.any_current_present = false;
+    in.current_sensing_disabled = true; /* CT-less board, K4 still energized */
+    in.relay_deenergized = false;
+    TEST_CHECK(m1_run(&in, 130, 1.0f), "M1: CT-less board with K4 energized trips S2");
+    in.relay_deenergized = true;
+    TEST_CHECK(!m1_run(&in, 400, 1.0f), "M1: CT-less board with K4 de-energized does not trip S2");
+
+    /* Held, not reset: intermittent heat accumulates across heat-free gaps. */
+    {
+        safety_guard_state_t s;
+        safety_guards_reset(&s);
+        safety_guard_cfg_t cfg = base_cfg();
+        cfg.tc_placement_mode = SAFETY_TC_CHAMBER_AGREED;
+        safety_guard_input_t h = in;
+        h.current_sensing_disabled = false;
+        h.relay_deenergized = false;
+        h.dt_s = 1.0f;
+        bool tripped = false;
+        for (int i = 0; i < 100 && !tripped; i++) { h.relay_commanded_recently = true; tripped = safety_guards_tick(&s, &cfg, &h); }
+        h.relay_commanded_recently = false;
+        for (int i = 0; i < 300 && !tripped; i++) { tripped = safety_guards_tick(&s, &cfg, &h); }
+        TEST_CHECK(!tripped && s.s2_over_elapsed_s == 100.0f, "M1: heat-free gap holds the S2 timer at 100 s");
+        h.relay_commanded_recently = true;
+        for (int i = 0; i < 30 && !tripped; i++) { tripped = safety_guards_tick(&s, &cfg, &h); }
+        TEST_CHECK(tripped, "M1: heat returning completes the held window and trips");
     }
 }
 
@@ -1707,6 +1780,7 @@ static void test_sim_plant_disable(void)
         safety_guard_input_t in = base_input();
         in.sim_plant_disable_active = false;
         in.context_valid = true;
+        in.relay_commanded_recently = true; /* M1: S2 accumulates only with heat evidence */
         in.zone_count = 1;
         in.max_zone_setpoint_c = 900.0f;
         in.tc_c = 990.0f; /* 90C over, above the 75C margin */
@@ -1826,6 +1900,7 @@ static void test_sim_plant_disable(void)
         safety_guard_input_t in = base_input();
         in.sim_plant_disable_active = true;
         in.context_valid = true;
+        in.relay_commanded_recently = true; /* M1: S2 accumulates only with heat evidence */
         in.zone_count = 1;
         in.max_zone_setpoint_c = 900.0f;
         in.tc_c = 990.0f;
@@ -3910,6 +3985,7 @@ static void test_at_all_tc_guards(void)
         cfg.tc_placement_mode = SAFETY_TC_CHAMBER_AGREED;
         safety_guard_input_t in = base_input();
         in.context_valid = true;
+        in.relay_commanded_recently = true; /* M1: S2 accumulates only with heat evidence */
         in.zone_count = 1;
         in.max_zone_setpoint_c = 300.0f;
         at_own_open_run(&s, &cfg, &in);
@@ -3990,6 +4066,7 @@ static void test_at_review_fixes(void)
         cfg.rate_window_s = 10.0f;
         safety_guard_input_t in = base_input();
         in.context_valid = true;
+        in.relay_commanded_recently = true; /* M1: S2 accumulates only with heat evidence */
         in.zone_count = 1;
         in.max_zone_setpoint_c = 300.0f;
         at_own_open_run(&s, &cfg, &in);
@@ -4740,6 +4817,7 @@ static void test_try_clear(void)
         cfg.tc_placement_mode = SAFETY_TC_CHAMBER_AGREED;
         safety_guard_input_t over = base_input();
         over.context_valid = true;
+        over.relay_commanded_recently = true; /* M1: S2 accumulates only with heat evidence */
         over.zone_count = 1;
         over.max_zone_setpoint_c = 900.0f;
         over.tc_c = 1000.0f; /* 100C over, past overshoot_margin_c default (75) */
@@ -5627,6 +5705,7 @@ static void test_guard_review_2026_10_09(void)
         cfg.tc_disagreement_time_s = 2.0f;
         safety_guard_input_t in = base_input();
         in.context_valid = true;
+        in.relay_commanded_recently = true; /* M1: S2 accumulates only with heat evidence */
         in.zone_count = 1;
         in.max_zone_setpoint_c = 900.0f;
         in.tc_c = 1000.0f;                 /* 100 C over setpoint, 300 C from the zone TC */
@@ -6344,6 +6423,7 @@ void run_test_safety_guards(void)
     test_s12();
     test_s8();
     test_s2();
+    test_m1_s2_heat_evidence();
     test_s3_s4();
     test_sim_plant_disable();
     test_s14();

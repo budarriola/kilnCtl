@@ -1444,7 +1444,16 @@ context_guards:
             (in->zone_count > 0u || in->s2_only_zone_count > 0u) && guard_hot_all(in, &s2_hot)) {
             float margin = effective_f(cfg->overshoot_margin_c, OVERSHOOT_MARGIN_C_DEFAULT);
             if (s2_hot > in->max_zone_setpoint_c + margin) {
-                state->s2_over_elapsed_s += in->dt_s;
+                /* M1: accumulate only while there is heat evidence (current present, a relay
+                 * commanded on within the correlation window, or a CT-less board whose K4 is
+                 * still energized). A natural cool-down after a step-down segment with the
+                 * elements off must not trip S2. Without evidence the timer is HELD (not
+                 * reset), so intermittent heat still accumulates. */
+                bool s2_heat = in->any_current_present || in->relay_commanded_recently ||
+                               (in->current_sensing_disabled && !in->relay_deenergized);
+                if (s2_heat) {
+                    state->s2_over_elapsed_s += in->dt_s;
+                }
                 float time_th = effective_f(cfg->overshoot_time_s, OVERSHOOT_TIME_S_DEFAULT);
                 if (state->s2_over_elapsed_s >= time_th) {
                     trip(state, SAFETY_TRIP_OVER_SETPOINT,

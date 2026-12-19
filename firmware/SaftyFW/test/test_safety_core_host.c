@@ -973,6 +973,7 @@ static void test_s2_over_setpoint(void)
     W.cfg.tc_placement_mode = CONFIG_STORE_TC_PLACEMENT_CHAMBER_AGREED;
     core_start();
     arm_context(500.0f, 500.0f);
+    W.ctx.relay_recent_mask = 0x01; // M1: S2 accumulates only with heat evidence
     steps(3);
     W.thermo.tc_c = 700.0f; // 200 C over setpoint, margin 75 C, 120 s
     W.relay_energized = true;
