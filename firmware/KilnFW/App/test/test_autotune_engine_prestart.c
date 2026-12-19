@@ -10968,6 +10968,8 @@ static void test_atfit(void)
         TEST_CHECK(!autotune_az_start_warning(edge - 1.0f, out, sizeof(out)) && out[0] == '\0', "AT-FIT a: one second under 85 % of the 16 h cap: no warning, empty text");
         TEST_CHECK(autotune_az_start_warning(edge, out, sizeof(out)) && strstr(out, "predicted run time") != NULL && strstr(out, "16 h") != NULL && strchr(out, '"') == NULL && strchr(out, '\\') == NULL,
                    "AT-FIT a: at 85 % of the cap the warning names the predicted time and the limit, JSON-safe");
+        TEST_CHECK(!autotune_az_start_warning(0.80f * AUTOTUNE_AZ_RUN_CAP_S, out, sizeof(out)) && autotune_az_start_warning(0.90f * AUTOTUNE_AZ_RUN_CAP_S, out, sizeof(out)),
+                   "AT-FIT a: the threshold is 85 %: 80 % no warning, 90 % warns");
         TEST_CHECK(autotune_az_start_warning(AUTOTUNE_AZ_RUN_CAP_S * 1.2f, out, sizeof(out)), "AT-FIT a: over the cap still warns (the refusal is the estimate's own)");
         TEST_CHECK(!autotune_az_start_warning(edge + 1.0f, NULL, 0u) , "AT-FIT a: no buffer, no warning written");
         /* the total replaces the estimate's flat 1 h relay allowance with the predicted relay time */
@@ -11009,7 +11011,23 @@ static void test_atfit(void)
         }
         s_stub_get_max_ramp_value = ramp0;
         TEST_CHECK(found, "AT-FIT a: some ramp limit gives a started run whose predicted time is near the cap: the start succeeds and the text slot carries the warning");
-        (void)warn_ramp;
+        /* a stored model predicts a relay shorter than the flat 1 h allowance (Tu is bounded by about 4 L): the warning then shows only at a lower ramp limit */
+        const float tau0 = s_stub_model_tau_s, k0 = s_stub_prior_model_k_dc;
+        s_stub_prior_model_k_dc = 1.0f;
+        s_stub_model_tau_s = 40000.0f;
+        float warn_ramp_model = 0.0f;
+        for (float r = 150.0f; r >= 92.0f && warn_ramp_model == 0.0f; r -= 2.0f) {
+            k_start();
+            s_stub_prior_model_k_dc = 1.0f;
+            s_stub_model_tau_s = 40000.0f;
+            s_stub_get_max_ramp_value = r;
+            err[0] = '\0';
+            if (k_run_all(0.0f, err, sizeof(err)) && strstr(err, "predicted run time") != NULL) warn_ramp_model = r;
+        }
+        s_stub_get_max_ramp_value = ramp0;
+        s_stub_model_tau_s = tau0;
+        s_stub_prior_model_k_dc = k0;
+        TEST_CHECK(found && warn_ramp_model != 0.0f && warn_ramp_model < warn_ramp, "AT-FIT a: the start warning uses the predicted relay time of the stored models (a fast loop, under the flat 1 h allowance), so it shows only at a lower ramp limit than with no model");
         k_start();
     }
     /* (b) the store limit follows the predicted relay time: 2 h up to 60 min of need, then 2 x need, never over 4 h */
@@ -11024,7 +11042,7 @@ static void test_atfit(void)
         const float u3[3] = {0.55f, 0.55f, 0.55f};
         TEST_CHECK(o_to_relay(u3), "AT-FIT b: to the relay");
         az_ws_t *w = s_at.az_ws;
-        TEST_CHECK(w->rl_ncap >= AZ_RELAY_N && w->rl_ncap <= AZ_RELAY_N_MAX, "AT-FIT b: the relay start set its store limit inside [AZ_RELAY_N, AZ_RELAY_N_MAX]");
+        TEST_CHECK(w->rl_ncap >= AZ_RELAY_N && w->rl_ncap <= AZ_RELAY_N_MAX && w->rl_ncap == az_relay_ncap_for(az_relay_need_s(w)), "AT-FIT b: the relay start set its store limit inside [AZ_RELAY_N, AZ_RELAY_N_MAX]");
         o_tick(); /* the hand-over completes (as the 2 h store test does) */
         w->rl_ncap = (uint16_t)AZ_RELAY_N_MAX;
         w->rl_n = AZ_RELAY_N - 1u; /* the existing 2 h test ends the relay within 40 ticks from here */
@@ -11041,6 +11059,29 @@ static void test_atfit(void)
         g_test_stub_tick = 0;
         reset_at_exec_stub();
         o_reset_stubs();
+    }
+    /* (b) wiring: a relay whose predicted time passes 1 h gets a store limit over the 2 h floor, from the same prediction */
+    {
+        const float u3[3] = {0.55f, 0.55f, 0.55f};
+        const float win0 = s_stub_heater_window_ms;
+        s_stub_heater_window_ms = 220000.0f;
+        const bool ok = o_to_relay(u3);
+        az_ws_t *w = s_at.az_ws;
+        for (int z = 0; z < 3; z++) w->dw_k[z] = 2000.0; /* tau 20000 s */
+        w->rl_ncap = 0u;
+        w->rl_cap_lim = false;
+        w->flags |= AUTOTUNE_AZ_FLAG_DWELL_DONE;
+        const double tan0 = s_e3u_tan_ovr;
+        s_e3u_tan_ovr = 1600.0; /* a slow kiln: cold tangent L 1600 s, predicted dead time 400 s */
+        const bool began = az_relay_begin(w);
+        s_e3u_tan_ovr = tan0;
+        const uint32_t need = az_relay_need_s(w);
+        TEST_CHECK(ok && began && need > 3600u && w->rl_ncap > AZ_RELAY_N && w->rl_ncap == az_relay_ncap_for(need),
+                   "AT-FIT b: the relay start sets the store limit from the predicted time (a relay over 1 h gets more than the 2 h floor)");
+        s_stub_heater_window_ms = win0;
+        az_reset();
+        g_test_stub_tick = 0;
+        reset_at_exec_stub();
     }
     /* (b) the window cap and the time need follow the predicted Tu: a 300 s window is refused on a fast loop (Tu 1000 s), allowed on a slow one (Tu over 4 x 300 s) */
     {
