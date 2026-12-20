@@ -685,6 +685,7 @@ typedef struct {
     int zone;
     float at_c;      /* inject when the faulted zone's TRUE field (S node) first reaches this; <= ambient = at the start */
     bool at_peak;    /* inject when the schedule's peak hold begins */
+    bool at_cool;    /* inject when the schedule's programmed cool segment begins */
 } fault_spec_t;
 typedef struct {
     bool ran, injected, tripped, reached_peak;
@@ -885,7 +886,7 @@ static void firing(const study_cfg_t *sc, const sfe_zone_t z[SFE_MAX_ZONES], boo
         /* fault injection */
         if (fs && fs->f != F_NONE && !o->injected) {
             const int fz = fs->zone;
-            bool go = fs->at_peak ? (ti->valid && ti->dwelling && fabsf(sp - (float)peak_target) < 0.5f)
+            bool go = fs->at_cool ? (g.cool_t0 < 1e17) : fs->at_peak ? (ti->valid && ti->dwelling && fabsf(sp - (float)peak_target) < 0.5f)
                                   : (fs->at_c <= pc->zone[fz].plant.ambient_c + 1.0f || st->zone[fz].sensor_node_c >= fs->at_c);
             if (go) {
                 o->injected = true, o->inj_t = t;
@@ -1321,6 +1322,17 @@ static void part_guards_cones(void)
             }
         }
         for (int ai = 0; ai < narms; ai++) printf("  %s, arm %s: worst over-fire %+.2f cone, worst under-fire %+.2f cone (S, all zones and cones)\n", k_cfgs[ci].name, arm_name[arms[ai]], worst_over[arms[ai]], worst_under[arms[ai]]);
+        if (ci == 0 || ci == 2) {
+            /* g4cool: a programmed cool faster than the kiln can cool with the heat off (500 C/h from cone 06) leaves every zone above the falling
+             * setpoint with zero duty; that is not guard 4's drift (the heat is already off), so it must not trip. Fixed rate, one cone, in the default run. */
+            sfe_seg_t cs[6];
+            const int cn = sched_build(true, 150.0f, cone_c("06"), 0.0f, 500.0, cs);
+            fire_out_t co;
+            firing(&k_cfgs[ci], z, fz_on, cs, cn, NULL, 0.0, cone_index("06"), 60.0, &co);
+            printf("  %s: cone 06, programmed 500 C/h cool: guard 4 trips %d (all trips %d)\n", k_cfgs[ci].name, co.g.esp_by[THERMAL_GUARD_TRIP_DRIFT], co.g.n_ev);
+            TEST_CHECK(co.cone_ok, "g4cool: the cone 06 firing with a programmed 500 C/h cool reached the end of its hold");
+            TEST_CHECK(co.g.esp_by[THERMAL_GUARD_TRIP_DRIFT] == 0, "g4cool: no guard 4 trip while a programmed 500 C/h cool outruns the kiln's natural cooling with the heat off");
+        }
     }
 }
 
@@ -1423,6 +1435,40 @@ static void part_lead(void)
     }
 }
 
+/* g4cool: one zone welded on (full power) at the start of a programmed 500 C/h cool, from a 1250 C and from a 600 C hold. Which guard catches it,
+ * when (after the weld) and at what true temperature. */
+static void part_weld_in_cool(void)
+{
+    printf("\n## Part 2b2: a zone welded on at the start of a programmed 500 C/h cool\n");
+    printf("\n| config | cool from | detected by | delay (s) | true field at trip (C) | element at trip (C) | reading at trip (C) | max true field after cut (C) | false trips before |\n|---|---|---|---|---|---|---|---|---|\n");
+    for (int ci = 0; ci < NCFG; ci += 2) {
+        const at_out_t *a = &s_at_out[ci];
+        if (!a->ran) continue;
+        sfe_zone_t z[SFE_MAX_ZONES];
+        bool fz_on;
+        if (!gains_for(ci, z, &fz_on)) continue;
+        for (int w = 0; w < 2; w++) {
+            sfe_seg_t seg[6];
+            int ns;
+            if (w == 0) ns = sched_build(false, 150.0f, 1250.0f, 1800.0f, 500.0, seg);
+            else {
+                seg[0] = (sfe_seg_t){150.0f, 500.0f, 0.0f}, seg[1] = (sfe_seg_t){60.0f, 600.0f, 1800.0f}, seg[2] = (sfe_seg_t){500.0f, 100.0f, 0.0f};
+                ns = 3;
+            }
+            fault_spec_t fs = {F_WELD, 0, 0.0f, false, true};
+            fire_out_t o;
+            firing(&k_cfgs[ci], z, fz_on, seg, ns, &fs, 1800.0, -1, 60.0, &o);
+            const char *from = w == 0 ? "1250 C" : "600 C";
+            if (!o.injected) { printf("| %s | %s | (not injected) |\n", k_cfgs[ci].name, from); continue; }
+            if (!o.tripped) { printf("| %s | %s | NOT DETECTED | - | max true %.0f | - | - | - | %d |\n", k_cfgs[ci].name, from, (double)o.s_max, o.false_trips); continue; }
+            printf("| %s | %s | %s%s z%d | %.0f | %.0f | %.0f | %.0f | %.0f | %d |\n", k_cfgs[ci].name, from, o.trip_pico ? "PICO " : "ESP ",
+                   o.trip_pico ? pico_reason_name(o.trip_reason) : esp_reason_name(o.trip_reason), o.trip_zone, o.trip_t, (double)o.s_at_trip, (double)o.e_at_trip, (double)o.rd_at_trip,
+                   (double)o.s_max_post, o.false_trips);
+            TEST_CHECK(o.tripped, "g4cool: a weld at the start of a programmed cool is detected");
+        }
+    }
+}
+
 static void part_faults(void)
 {
     printf("\n## Part 2b: real faults: detection and true temperature\n");
@@ -1443,7 +1489,7 @@ static void part_faults(void)
         sfe_seg_t seg[6];
         int ns = sched_fault("10", 150.0f, seg); /* a 1 h peak hold so a stuck-on at the peak has time to show; programmed 500 C/h cool after it (as before the cone-schedule fix) */
         for (size_t k = 0; k < sizeof(fl) / sizeof(fl[0]); k++) {
-            fault_spec_t fs = {fl[k].f, fl[k].zone, fl[k].at_c, fl[k].at_peak};
+            fault_spec_t fs = {fl[k].f, fl[k].zone, fl[k].at_c, fl[k].at_peak, false};
             fire_out_t o;
             firing(&k_cfgs[ci], z, fz_on, seg, ns, &fs, 1800.0, -1, 60.0, &o);
             char at[24];
@@ -1459,6 +1505,7 @@ static void part_faults(void)
                    (double)o.s_max_post, (double)o.e_max_post, o.false_trips, o.ct_weld_delay, o.ct_dead_delay);
         }
     }
+    part_weld_in_cool();
 }
 
 /* S1 / guard 5 overshoot from the tube lag alone: every zone welded on from a 1250 C hold with ONLY the over-temperature checks
