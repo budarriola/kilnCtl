@@ -8179,6 +8179,7 @@ static void test_e3o_loadcap_case15(void);
 static void test_e3o_relay_skip_rules(void);
 static void test_e3o_relay_growth_and_budget(void);
 static void test_atfit(void);
+static void k_start(void);
 static void test_e3o_review_cases(void);
 static void test_e3p_refusals_and_bounds(void);
 static void test_e3p_result(void);
@@ -8806,12 +8807,17 @@ static void test_az_prestart_refusals(void)
                "a warm start skips the candle and costs less");
 
     /* feasibility */
-    az_reset();
+    k_start();
     s_az_feas_zone = 1;
     s_az_feas_verdict = PROFILE_SEG_TOO_FAST;
-    az_expect_refused(0.0f, "zone 2 cannot follow the bring-up schedule", "feasibility too fast");
-    s_az_feas_verdict = PROFILE_SEG_UNREACHABLE;
-    az_expect_refused(0.0f, "unreachable", "feasibility unreachable");
+    {
+        /* the stored model never refuses the start: the warning slot says so (k_start makes the stub launch succeed) */
+        char werr[200] = {0};
+        (void)autotune_engine_run_all(0.0f, werr, sizeof(werr));
+        TEST_CHECK(strstr(werr, "The stored model says zone 2 cannot reach") != NULL && strstr(werr, "not available") == NULL,
+                   "feasibility too fast: the start is not refused, the model warning is the text");
+        s_stub_at_run_ok = false;
+    }
 
     /* S8: commanded rate over 0.8 x an enabled threshold */
     az_reset();
@@ -8874,12 +8880,15 @@ static void test_az_refusals_in_fahrenheit(void)
     memset(err, 0, sizeof(err));
     TEST_CHECK(!autotune_engine_run_all(0.0f, err, sizeof(err)) && strstr(err, "F/min") != NULL && strchr(err, 'C') == NULL,
                "the S8 rate refusal is in F/min");
-    az_reset();
+    k_start();
     unit_pref_fake_set(UNIT_PREF_FAHRENHEIT);
     s_az_feas_zone = 0;
     s_az_feas_verdict = PROFILE_SEG_TOO_FAST;
     memset(err, 0, sizeof(err));
-    TEST_CHECK(!autotune_engine_run_all(0.0f, err, sizeof(err)) && strstr(err, "F is too_fast") != NULL, "the feasibility refusal is in F");
+    (void)autotune_engine_run_all(0.0f, err, sizeof(err));
+    TEST_CHECK(strstr(err, "cannot reach ") != NULL && strstr(err, "F on the bring-up schedule") != NULL && strchr(err, 'C') == NULL,
+               "the feasibility warning is in F");
+    s_stub_at_run_ok = false;
     unit_pref_fake_set(UNIT_PREF_CELSIUS);
 }
 
@@ -11043,6 +11052,50 @@ static void test_atfit(void)
         s_stub_model_tau_s = tau0;
         s_stub_prior_model_k_dc = k0;
         TEST_CHECK(found && warn_ramp_model != 0.0f && warn_ramp_model < warn_ramp, "AT-FIT a: the start warning uses the predicted relay time of the stored models (a fast loop, under the flat 1 h allowance), so it shows only at a lower ramp limit than with no model");
+        /* the stored-model warning never blocks a start (bring-up legs UNREACHABLE / TOO_FAST) and joins the 85 % warning */
+        k_start();
+        s_az_feas_zone = 0;
+        s_az_feas_verdict = PROFILE_SEG_UNREACHABLE;
+        err[0] = '\0';
+        TEST_CHECK(k_run_all(0.0f, err, sizeof(err)) && strstr(err, "The stored model says zone 1 cannot reach ") != NULL &&
+                       strstr(err, "predicted run time") == NULL && strchr(err, '"') == NULL,
+                   "AT-FIT feas: an UNREACHABLE bring-up leg starts the run with the stored-model warning only");
+        k_start();
+        s_az_feas_zone = 2;
+        s_az_feas_verdict = PROFILE_SEG_TOO_FAST;
+        err[0] = '\0';
+        TEST_CHECK(k_run_all(0.0f, err, sizeof(err)) && strstr(err, "zone 3 cannot reach") != NULL, "AT-FIT feas: a TOO_FAST leg starts the run with the warning");
+        k_start();
+        s_az_feas_zone = 0;
+        s_az_feas_verdict = PROFILE_SEG_UNREACHABLE;
+        s_stub_get_max_ramp_value = warn_ramp;
+        err[0] = '\0';
+        {
+            const bool ok = k_run_all(0.0f, err, sizeof(err));
+            const char *a = strstr(err, "predicted run time"), *b = strstr(err, "The stored model says");
+            TEST_CHECK(ok && a != NULL && b != NULL && a < b, "AT-FIT feas: both warnings appear, the run-time one first, joined by a space");
+        }
+        {
+            char tiny[40] = {0};
+            k_start();
+            s_az_feas_zone = 0;
+            s_az_feas_verdict = PROFILE_SEG_UNREACHABLE;
+            s_stub_get_max_ramp_value = warn_ramp;
+            TEST_CHECK(k_run_all(0.0f, tiny, sizeof(tiny)) && strlen(tiny) < sizeof(tiny), "AT-FIT feas: a small text buffer truncates both warnings safely");
+        }
+        s_stub_get_max_ramp_value = ramp0;
+        k_start();
+        s_az_feas_verdict = PROFILE_SEG_UNKNOWN;
+        s_az_feas_zone = 0;
+        err[0] = '\0';
+        TEST_CHECK(k_run_all(0.0f, err, sizeof(err)) && err[0] == '\0', "AT-FIT feas: no model (UNKNOWN) gives no feasibility warning");
+        k_start();
+        s_az_s8_set = true;
+        s_az_s8_c_per_min = 3.0f;
+        s_az_feas_zone = 0;
+        s_az_feas_verdict = PROFILE_SEG_UNREACHABLE;
+        err[0] = '\0';
+        TEST_CHECK(!k_run_all(0.0f, err, sizeof(err)) && strstr(err, "S8 rate limit") != NULL, "AT-FIT feas: the S8 rate refusal still refuses");
         k_start();
     }
     /* (b) the store limit follows the predicted relay time: 2 h up to 60 min of need, then 2 x need, never over 4 h */

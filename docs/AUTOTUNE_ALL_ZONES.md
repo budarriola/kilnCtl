@@ -329,7 +329,7 @@ tiny. The size sweep (S1 generator, S4 gate) proves this over the whole range.
      out ends the climb, judged by the online two-node grey-box detector (b') (owner 2026-12-14, section 11, "S2c"), the reading
      of that zone is `T_test`; then **dwell** (step 2).
 
-   `profile_feasibility` checks the schedule before heat. Every schedule value is editable in the start
+   `profile_feasibility` checks the schedule before heat, but only to warn: a bring-up leg the stored model calls unreachable or too fast never refuses the start (the tune measures the real kiln and replaces the model), it adds "The stored model says zone N cannot reach X on the bring-up schedule; ..." to the start warning text. Every schedule value is editable in the start
    card (owner, section 11).
 2. **Checkpoint.** Hold `T_cp` until the fitted hold duty has converged (owner decision 7: `u_inf` stable within 2%
    across two successive fits, at least 2 fitted tau_u, bounded 15-60 min; the 60 min cap is kept, owner 2026-12-14).
