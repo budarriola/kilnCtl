@@ -147,6 +147,18 @@ static void test_validator_and_values(void)
     TEST_CHECK(witness_offsets_meaning_hash(7, 3, 1.5f, 30) != base, "TC type changes the hash");
     TEST_CHECK(witness_offsets_meaning_hash(7, 2, 1.6f, 30) != base, "calibration offset changes the hash");
     TEST_CHECK(witness_offsets_meaning_hash(7, 2, 1.5f, 31) != base, "sheath lag tau changes the hash");
+    {   /* A1/A2: a tubed zone (tau > 0) carries the heat-work-series salt; tau 0 is the legacy hash bit for bit */
+        const uint32_t bits = (uint32_t)(int32_t)lroundf(1.5f * 100.0f);
+        for (int tubed = 0; tubed < 2; tubed++) {
+            const uint16_t tau = tubed ? 30u : 0u;
+            const uint8_t b[8] = { 7, 2, (uint8_t)(tau & 0xFFu), (uint8_t)(tau >> 8), (uint8_t)(bits & 0xFFu), (uint8_t)((bits >> 8) & 0xFFu), (uint8_t)((bits >> 16) & 0xFFu), (uint8_t)((bits >> 24) & 0xFFu) };
+            uint32_t h = 2166136261u;
+            for (int i = 0; i < 8; i++) { h ^= b[i]; h *= 16777619u; }
+            const uint32_t got = witness_offsets_meaning_hash(7, 2, 1.5f, tau);
+            if (tubed) TEST_CHECK(got != h && got != 0u, "A1/A2: a tubed zone's meaning hash differs from the pre-A1 hash (old offsets are dropped)");
+            else TEST_CHECK(got == h, "A1/A2: an untubed zone's meaning hash is the pre-A1 hash (its offsets survive)");
+        }
+    }
     TEST_CHECK(witness_offsets_meaning_hash(7, 2, 0.0f, 30) == witness_offsets_meaning_hash(7, 2, -0.0f, 30),
                "-0.0 hashes like +0.0");
 }

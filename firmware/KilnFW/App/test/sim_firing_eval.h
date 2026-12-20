@@ -310,6 +310,12 @@ typedef struct {
     bool  g1_defer[SFE_MAX_ZONES];       /* arrival_g1_defer_tick() */
     bool  finish_short[SFE_MAX_ZONES];   /* z->finish_short && z->finish_short_seg == segment_index */
     bool  pid_frozen[SFE_MAX_ZONES];     /* E3z-F3: the PID's held-schedule integral freeze is latched (pid_state_t.freeze_latched) */
+    /* A1 (always filled, even without ramp_assist): this tick's MEASURED reading per zone (the thermocouple, what the guards read and every metric
+     * should score) and the sheath lead (controller reading minus measured, 0 at tau 0). The trace callback's reading_c is the identification series:
+     * the measured one, or the compensated one in tc_ident_legacy mode. */
+    bool  meas_valid;
+    float meas_c[SFE_MAX_ZONES];
+    float lead_c[SFE_MAX_ZONES];
 } sfe_tick_info_t;
 const sfe_tick_info_t *sfe_tick_info(void);
 

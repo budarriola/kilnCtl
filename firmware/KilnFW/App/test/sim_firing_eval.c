@@ -1045,6 +1045,11 @@ bool sfe_step(sfe_session_t *S)
             }
         }
 
+        g_tick_info.meas_valid = true;
+        for (int i = 0; i < SFE_MAX_ZONES; i++) {
+            g_tick_info.meas_c[i] = (i < NZ) ? S->last_reading[i] : 0.0f;
+            g_tick_info.lead_c[i] = (i < NZ) ? S->ctl_reading[i] - S->last_reading[i] : 0.0f;
+        }
         if (S->cfg.trace) S->cfg.trace(S->cfg.trace_ctx, wall_s, S->sp_arr, S->cfg.tc_ident_legacy ? S->ctl_reading : S->last_reading, S->duty_out, S->relay_state);
 
         if (ra) {

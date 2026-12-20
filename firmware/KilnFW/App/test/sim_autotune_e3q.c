@@ -97,10 +97,12 @@ static float mirror_sanity_rate(float target_rate_c_per_s, bool stretch)
     float r = fabsf(target_rate_c_per_s) * 60.0f;
     return (r > 0.0f && r < 0.5f) ? r : 0.5f;
 }
-static float mirror_drift_band(float lock_band_c, bool extend)
+static float mirror_drift_band(float lock_band_c, bool extend, float lead_c)
 {
     float ext = ((lock_band_c > 0.0f) ? lock_band_c : 25.0f) + 5.0f;
-    return (extend && ext > 25.0f) ? ext : 25.0f;
+    float off = lead_c > 0.0f ? lead_c : 0.0f; /* profile_executor_guard_drift_band_c(): guard 4 reads raw, the lock reads actual_c; the lead is added (capped 30 C) */
+    if (off > 30.0f) off = 30.0f;
+    return ((extend && ext > 25.0f) ? ext : 25.0f) + off;
 }
 
 static void e3q_ctx_init(e3q_ctx_t *c, int nz, const sfe_zone_t z[SFE_MAX_ZONES], double max_temp_c, double peak)
@@ -123,6 +125,12 @@ static void e3q_trace(void *vctx, float t_s, const float sp[SFE_MAX_ZONES], cons
     (void)relay;
     e3q_ctx_t *c = (e3q_ctx_t *)vctx;
     const sfe_tick_info_t *ti = sfe_tick_info();
+    float rd_meas[SFE_MAX_ZONES], lead[SFE_MAX_ZONES];
+    for (int i = 0; i < SFE_MAX_ZONES; i++) { /* A1/M3: metrics and the guard copy read the MEASURED reading in both identification modes; the guards get the lead like production */
+        rd_meas[i] = ti->meas_valid ? ti->meas_c[i] : rd[i];
+        lead[i] = ti->meas_valid ? ti->lead_c[i] : 0.0f;
+    }
+    rd = rd_meas;
     if (c->peak > 0.0) {
         const double a = 1.0 / 300.0;
         for (int i = 0; i < c->nz; i++) { if (!c->ema_init) c->ema[i] = rd[i]; else c->ema[i] += a * (rd[i] - c->ema[i]); }
@@ -161,15 +169,15 @@ static void e3q_trace(void *vctx, float t_s, const float sp[SFE_MAX_ZONES], cons
             thermal_guard_cfg_t g = c->gc[i];
             if (ti->valid) {
                 g.sanity_rate_c_per_min = mirror_sanity_rate(ti->stretched ? ti->stretch_rate_c_per_s : rate_cpm / 60.0f, ti->stretched);
-                g.drift_hysteresis_c = mirror_drift_band(ti->lock_band_c, ti->ramp_lock_held || ti->arrival_waiting);
+                g.drift_hysteresis_c = mirror_drift_band(ti->lock_band_c, ti->ramp_lock_held || ti->arrival_waiting, lead[i]);
             } else {
                 g.sanity_rate_c_per_min = (rate_cpm > 0.0f && rate_cpm < 0.5f) ? rate_cpm : 0.5f;
-                g.drift_hysteresis_c = 25.0f;
+                g.drift_hysteresis_c = mirror_drift_band(0.0f, false, lead[i]);
             }
             g.frozen_window_s = 1.0e9f; /* guard 7 off: the noise-free hold looks frozen */
             thermal_guard_input_t in;
             memset(&in, 0, sizeof(in));
-            in.sensor_ok = true, in.measurement_c = rd[i], in.setpoint_c = sp[i], in.commanded_duty = duty[i], in.dt_s = 1.0f;
+            in.sensor_ok = true, in.measurement_c = rd[i], in.lead_c = lead[i], in.setpoint_c = sp[i], in.commanded_duty = duty[i], in.dt_s = 1.0f;
             if (ti->valid) {
                 in.finish_short = ti->finish_short[i], in.g1_defer = ti->g1_defer[i], in.g2_ramp_defer = !ti->dwelling;
                 in.slow_climb_ok = ti->ramp_lock_held || ti->stretched || ti->arrival_waiting;

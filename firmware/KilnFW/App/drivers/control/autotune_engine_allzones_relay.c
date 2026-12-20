@@ -555,6 +555,16 @@ static AZ_NOINLINE bool az_rl_claim(az_ws_t *w)
 
 /* ---- the drive ------------------------------------------------------------------------------------------------ */
 
+/* L2: a bad reading runs the sheath-lag filter with valid = false, as the executor does (the filter resets after a long gap; the lead is 0 until re-primed). */
+static AZ_NOINLINE void az_rl_lag_invalid(az_ws_t *w, uint8_t k)
+{
+    float tau_s = 0.0f;
+    bool lag_reset = false;
+    (void)zones_config_get_tc_sheath_tau(w->zi[k], &tau_s);
+    (void)tc_lag_comp_step(&w->rl_tcl[k], tau_s, NAN, false, 1.0f, &lag_reset);
+    w->rl_lead_c[k] = w->rl_tcl[k].corr_c;
+}
+
 /* Reads every tuned zone's thermocouple (calibrated into last_good_c; a bad reading repeats the last good one and counts). False once the run ended. */
 static AZ_NOINLINE bool az_rl_read(az_ws_t *w)
 {
@@ -576,7 +586,7 @@ static AZ_NOINLINE bool az_rl_read(az_ws_t *w)
                 w->rl_lead_c[k] = w->rl_tcl[k].corr_c;
             }
             w->rl_inv[k] = 0u;
-        } else if (w->smp_inv = (uint8_t)(w->smp_inv | (1u << k)), ++w->rl_inv[k] >= AZ_SENSOR_INVALID_TICKS) {
+        } else if ((void)az_rl_lag_invalid(w, k), w->smp_inv = (uint8_t)(w->smp_inv | (1u << k)), ++w->rl_inv[k] >= AZ_SENSOR_INVALID_TICKS) {
             snprintf(w->msg, sizeof(w->msg), "zone %u: thermocouple reading invalid", (unsigned)w->zi[k] + 1u);
             az_rl_end_run(w, false);
             return false;

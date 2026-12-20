@@ -11906,7 +11906,7 @@ static void test_dwell_credit_tick_accrues_only_while_lagging(void)
                  "earns ZERO credit even while inside the band");
     zone_runtime_t z;
     memset(&z, 0, sizeof(z));
-    z.actual_c = 620.0f; // inside the 613.05-626.1 band
+    z.actual_c = z.actual_cal_c = 620.0f; // inside the 613.05-626.1 band
 
     ramp_assist_dwell_credit_tick(&z, /*ramping_now*/ true, /*lagging_now*/ false, 626.1f, 10.0f);
 
@@ -11922,7 +11922,7 @@ static void test_dwell_credit_tick_accrues_while_lagging_in_band(void)
                  "vs. the pinned 4.6274, an 0.5-magnitude gap the 5e-3 tolerance cannot absorb.");
     zone_runtime_t z;
     memset(&z, 0, sizeof(z));
-    z.actual_c = 620.0f; // inside the 613.05-626.1 band, below target
+    z.actual_c = z.actual_cal_c = 620.0f; // inside the 613.05-626.1 band, below target
 
     ramp_assist_dwell_credit_tick(&z, /*ramping_now*/ true, /*lagging_now*/ true, 626.1f, 10.0f);
 
@@ -11939,7 +11939,7 @@ static void test_dwell_credit_tick_second_temperature_pin_same_band(void)
                  "the credit were 2x too large? NO -- 2x0.1161=0.2322 vs. the pinned 0.1161.");
     zone_runtime_t z;
     memset(&z, 0, sizeof(z));
-    z.actual_c = 615.0f; // inside the 613.05-626.1 band, near the bottom
+    z.actual_c = z.actual_cal_c = 615.0f; // inside the 613.05-626.1 band, near the bottom
 
     ramp_assist_dwell_credit_tick(&z, true, true, 626.1f, 1.0f);
 
@@ -11957,7 +11957,7 @@ static void test_dwell_credit_tick_pin_in_a_different_band(void)
                  "too large? NO -- 2x0.4846=0.9692 vs. the pinned 0.4846.");
     zone_runtime_t z;
     memset(&z, 0, sizeof(z));
-    z.actual_c = 640.0f; // inside the 624.15-650.0 band
+    z.actual_c = z.actual_cal_c = 640.0f; // inside the 624.15-650.0 band
 
     ramp_assist_dwell_credit_tick(&z, true, true, 650.0f, 1.0f);
 
@@ -11973,8 +11973,8 @@ static void test_dwell_credit_tick_zero_at_band_bottom_max_near_target(void)
     zone_runtime_t z_bottom, z_near_target;
     memset(&z_bottom, 0, sizeof(z_bottom));
     memset(&z_near_target, 0, sizeof(z_near_target));
-    z_bottom.actual_c = 613.05f;      // exactly the band bottom
-    z_near_target.actual_c = 626.0f;  // 0.1C short of the 626.1 target
+    z_bottom.actual_c = z_bottom.actual_cal_c = 613.05f;      // exactly the band bottom
+    z_near_target.actual_c = z_near_target.actual_cal_c = 626.0f;  // 0.1C short of the 626.1 target
 
     ramp_assist_dwell_credit_tick(&z_bottom, true, true, 626.1f, 1.0f);
     ramp_assist_dwell_credit_tick(&z_near_target, true, true, 626.1f, 1.0f);
@@ -12021,7 +12021,7 @@ static void test_dwell_credit_tick_out_of_range_target_earns_nothing(void)
                  "(cone 022's 586.1C) must bank no credit and must not crash");
     zone_runtime_t z;
     memset(&z, 0, sizeof(z));
-    z.actual_c = 90.0f;
+    z.actual_c = z.actual_cal_c = 90.0f;
 
     ramp_assist_dwell_credit_tick(&z, true, true, /*segment_target_c*/ 100.0f, 10.0f);
 
@@ -12051,7 +12051,7 @@ static void test_dwell_credit_tick_not_ramping_earns_nothing(void)
                  "the magnitude pin.");
     zone_runtime_t z;
     memset(&z, 0, sizeof(z));
-    z.actual_c = 620.0f; // inside the 613.05-626.1 band, would earn credit if the gate let it through
+    z.actual_c = z.actual_cal_c = 620.0f; // inside the 613.05-626.1 band, would earn credit if the gate let it through
 
     ramp_assist_dwell_credit_tick(&z, /*ramping_now*/ false, /*lagging_now*/ true, 626.1f, 10.0f);
 
@@ -12079,8 +12079,8 @@ static void test_dwell_credit_tick_at_or_above_target_earns_nothing(void)
     zone_runtime_t z_at_target, z_above_target;
     memset(&z_at_target, 0, sizeof(z_at_target));
     memset(&z_above_target, 0, sizeof(z_above_target));
-    z_at_target.actual_c = 626.1f;    // exactly at target
-    z_above_target.actual_c = 630.0f; // past target -- cone_table_heat_work_weight() would
+    z_at_target.actual_c = z_at_target.actual_cal_c = 626.1f;    // exactly at target
+    z_above_target.actual_c = z_above_target.actual_cal_c = 630.0f; // past target -- cone_table_heat_work_weight() would
                                        // return 1.0 here if this gate did not exclude it first
 
     ramp_assist_dwell_credit_tick(&z_at_target, true, true, 626.1f, 10.0f);
@@ -12117,7 +12117,7 @@ static void test_dwell_credit_tick_accrues_a_few_degrees_behind_not_25(void)
                  "the credit gate is NOT the ramp-lock's lagging_now");
     zone_runtime_t z;
     memset(&z, 0, sizeof(z));
-    z.actual_c = 623.0f; // 626.1 - 623.0 = 3.1C behind -- old 25C lock gate would read false here
+    z.actual_c = z.actual_cal_c = 623.0f; // 626.1 - 623.0 = 3.1C behind -- old 25C lock gate would read false here
 
     float old_style_ramp_lock_lagging = (626.1f - z.actual_c) > 25.0f; // == false, sanity-check the premise
     TEST_CHECK(old_style_ramp_lock_lagging == 0.0f,
@@ -12195,7 +12195,7 @@ static void test_dwell_credit_spend_snapshot_is_frozen_against_later_accrual(voi
     s_exec_state_t ex;
     memset(&ex, 0, sizeof(ex));
     ex.zones[0].active = true;
-    ex.zones[0].actual_c = 620.0f; // inside the 613.05-626.1 band around 626.1, same fixture other tests use
+    ex.zones[0].actual_c = ex.zones[0].actual_cal_c = 620.0f; // inside the 613.05-626.1 band around 626.1, same fixture other tests use
     ex.zones[0].dwell_credit_s = 40.0f; // banked during the ramp, before dwell entry
 
     float nominal_dwell_s = 600.0f;
@@ -18503,6 +18503,23 @@ static void test_e3h_hold_now_and_end_hold_ticks(void)
 
 /* A1/A2: identification and heat-work read the MEASURED (offset-corrected, not lag-compensated) temperature. With a 60 s tube on zone 1 and a steady rise the
  * compensated actual_c leads the measured actual_cal_c; the autotune snapshot's reading_c and the heat-work peak must follow actual_cal_c. */
+/* L1: the dwell credit reads the measured series, like the heat-work it is credited against. */
+static void test_l1_dwell_credit_reads_measured_temperature(void)
+{
+    TEST_SECTION("L1: ramp_assist_dwell_credit_tick() reads actual_cal_c, not the lag-compensated actual_c");
+    zone_runtime_t z;
+    memset(&z, 0, sizeof(z));
+    z.actual_c = 640.0f;     /* compensated: above the 626.1 C target (outside the band) */
+    z.actual_cal_c = 620.0f; /* measured: inside the 613.05-626.1 band */
+    ramp_assist_dwell_credit_tick(&z, true, true, 626.1f, 10.0f);
+    TEST_CHECK(z.dwell_credit_s > 0.0f, "L1: credit is banked from the measured reading even though the compensated one is out of the band");
+    memset(&z, 0, sizeof(z));
+    z.actual_c = 620.0f;
+    z.actual_cal_c = 640.0f;
+    ramp_assist_dwell_credit_tick(&z, true, true, 626.1f, 10.0f);
+    TEST_CHECK(z.dwell_credit_s == 0.0f, "L1: and none when only the compensated reading is in the band");
+}
+
 static void test_a1_identification_reads_measured_temperature(void)
 {
     TEST_SECTION("A1/A2: the autotune snapshot and heat-work use actual_cal_c, not the lag-compensated actual_c");
@@ -18997,6 +19014,58 @@ static float e3i_tick(float t_c, int *relay_ticks)
     return atp_plant_step(t_c, relay);
 }
 
+/* L3: pins with a tube (tau > 0) so the compensated and measured series differ: the bootstrap PI input, adaptive_tune and the witness first reading. */
+static void test_l3_identification_inputs_use_measured_series(void)
+{
+    TEST_SECTION("L3: bootstrap PI input, adaptive_tune and the witness first reading read actual_cal_c when a tube makes the series differ");
+    {   /* adaptive_tune's joint rise cache (exec_score_zone_tick feeds it the zone's temperature) */
+        const bool at_run_saved = s_exec.at_run;
+        memset(&s_exec.zones[0], 0, sizeof(s_exec.zones[0]));
+        s_exec.at_run = false;
+        s_exec.ambient_c = 20.0f;
+        s_exec.zones[0].active = true;
+        s_exec.zones[0].actual_valid = true;
+        s_exec.zones[0].actual_c = 500.0f;     /* compensated */
+        s_exec.zones[0].actual_cal_c = 450.0f; /* measured */
+        exec_score_zone_tick(0, 1.0f);
+        TEST_CHECK(fabsf(adaptive_tune_joint_last_rise_c[0] - 430.0f) < 0.01f, "L3: adaptive_tune sees the measured rise (450 - 20), not the compensated one");
+        s_exec.at_run = at_run_saved;
+        memset(&s_exec.zones[0], 0, sizeof(s_exec.zones[0]));
+    }
+    {   /* the witness first reading */
+        wp7a_arm_run();
+        memset(&s_exec.zones[0], 0, sizeof(s_exec.zones[0]));
+        s_exec.zones[0].active = true;
+        s_exec.zones[0].actual_valid = true;
+        s_exec.zones[0].actual_c = 450.0f;
+        s_exec.zones[0].actual_cal_c = 300.0f;
+        exec_witness_hot_start_tick();
+        TEST_CHECK(s_exec.witness.first_reading_c[0] == 300.0f && !s_exec.witness.hot_start, "L3: the witness first reading is the measured 300 C (a compensated 450 C would read hot)");
+        memset(&s_exec.zones[0], 0, sizeof(s_exec.zones[0]));
+        witness_rec_reset(&s_exec.witness, false, 0);
+    }
+    {   /* the bootstrap PI block sum */
+        char err[160] = {0};
+        bool ok = false;
+        e3i_start(true, ATP_MAX_TEMP_C, err, sizeof(err), &ok);
+        TEST_CHECK(ok, "L3: bootstrap run starts");
+        g_stub_tc_sheath_tau_s[0] = 60.0f;
+        double fed = 0.0;
+        int n = 0;
+        for (int k = 0; k < 30; k++) {
+            const float t = 30.0f + 1.0f * (float)k; /* 1 C per tick: a 60 s tube leads by tens of C */
+            set_test_thermo_reading(0, t);
+            aux_test_run_task_ticks(1);
+            if (k < 29) { fed += (double)t; n++; } /* the module sees the previous tick's reading */
+        }
+        const boot_pi_t *bp = &s_exec.at_bp[0].bp;
+        TEST_CHECK(s_exec.at_bp[0].enabled && bp->acc_n >= 20u, "L3: the bootstrap module accumulated the open block");
+        TEST_CHECK(fabs(bp->acc_q / (double)bp->acc_n - fed / (double)n) < 3.0, "L3: the module's block mean is the measured readings (a 60 s tube's lead would add tens of C)");
+        g_stub_tc_sheath_tau_s[0] = 0.0f;
+        profile_executor_halt();
+    }
+}
+
 static void test_e3i_parity_with_sfe(void)
 {
     TEST_SECTION("E3i parity: the real executor tick on the readings of a real sfe session gives the sfe Kp / Ti / duty sequence");
@@ -19347,6 +19416,8 @@ static void run_test_e3g(void)
     test_e3h_hold_now_and_end_hold_ticks();
     test_e3h_end_hold_refused_when_not_dwelling_and_set_rate();
     test_a1_identification_reads_measured_temperature();
+    test_l1_dwell_credit_reads_measured_temperature();
+    test_l3_identification_inputs_use_measured_series();
     test_e3h_snapshot_delivered_not_commanded();
     test_e3h_stop_for_handover();
     test_e3k_snapshot_watchdog_backstop();

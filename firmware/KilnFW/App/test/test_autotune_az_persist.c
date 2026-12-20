@@ -85,6 +85,9 @@ static void test_record_header(void)
     b.version = 99u;
     TEST_CHECK(!az_persist_valid(&b, sizeof(b)), "another version is invalid");
     b = r;
+    b.version = 2u;
+    TEST_CHECK(AZ_PERSIST_VERSION == 3u && !az_persist_valid(&b, sizeof(b)), "A1: a v2 record (identified on the lag-compensated series) is ignored on restore");
+    b = r;
     b.magic ^= 0x100u;
     TEST_CHECK(!az_persist_valid(&b, sizeof(b)), "a wrong magic is invalid");
     b = r;

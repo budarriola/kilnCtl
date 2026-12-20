@@ -15,7 +15,7 @@
 
 #define AZ_PERSIST_FILE_PATH "at_az_res.bin" /* 13 chars, inside CFG_FS_MAX_NAME */
 #define AZ_PERSIST_MAGIC 0x315A5041u         /* "APZ1" little endian */
-#define AZ_PERSIST_VERSION 2u
+#define AZ_PERSIST_VERSION 3u /* 3 (A1, 2026-12-19): identification moved from the lag-compensated to the measured series, so a v2 result (finished, not yet accepted) is not restored */
 
 /* Layout fingerprint: stored in the record and compared on restore, so a record written by a build whose az_result_t, blocking-flag set or
  * refusal-flag set differed is dropped instead of being read as another layout. NOT the firmware version: a record must survive an OTA that

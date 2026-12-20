@@ -2297,7 +2297,7 @@ try {
     New-Item -ItemType Directory -Force -Path $sfeObjDir | Out-Null
     $cmdSfe = "cl @`"$hostTestsRsp`" /std:c11 " +
             "/Fo:`"$sfeObjDir\\`" /Fe:`"$exeSfe`" `"$(Join-Path $testDir 'test_sim_firing_eval.c')`" " +
-            "`"$(Join-Path $testDir 'sim_firing_eval.c')`" `"$(Join-Path $testDir 'sim_plant.c')`" `"$(Join-Path $testDir 'sim_kiln_presets.c')`" " +
+            "`"$(Join-Path $testDir 'sim_firing_eval.c')`" `"$(Join-Path $driversDir 'control/tc_lag_comp.c')`" `"$(Join-Path $testDir 'sim_plant.c')`" `"$(Join-Path $testDir 'sim_kiln_presets.c')`" " +
             "`"$(Join-Path $driversDir 'control/pid.c')`" `"$(Join-Path $driversDir 'control/heater_output.c')`" " +
             "`"$(Join-Path $driversDir 'control/zone_coupling_solve.c')`" `"$(Join-Path $driversDir 'control/profile_executor_feedforward.c')`" " +
             "`"$(Join-Path $driversDir 'control/firing_score.c')`" `"$(Join-Path $driversDir 'control/profile_executor_ramp_assist.c')`" `"$(Join-Path $driversDir 'control/cone_table.c')`" `"$(Join-Path $driversDir 'control/autotune_boot_pi.c')`" `"$(Join-Path $driversDir 'control/autotune_boot_pi_wire.c')`"" +
@@ -2329,7 +2329,7 @@ try {
     New-Item -ItemType Directory -Force -Path $abObjDir | Out-Null
     $cmdAb = "cl @`"$hostTestsRsp`" /std:c11 /O2 " +
             "/Fo:`"$abObjDir\\`" /Fe:`"$exeAb`" `"$(Join-Path $testDir 'sim_autotune_ab.c')`" " +
-            "`"$(Join-Path $testDir 'sim_firing_eval.c')`" `"$(Join-Path $testDir 'sim_plant.c')`" `"$(Join-Path $testDir 'sim_kiln_presets.c')`" " +
+            "`"$(Join-Path $testDir 'sim_firing_eval.c')`" `"$(Join-Path $driversDir 'control/tc_lag_comp.c')`" `"$(Join-Path $testDir 'sim_plant.c')`" `"$(Join-Path $testDir 'sim_kiln_presets.c')`" " +
             "`"$(Join-Path $driversDir 'control/pid.c')`" `"$(Join-Path $driversDir 'control/heater_output.c')`" " +
             "`"$(Join-Path $driversDir 'control/zone_coupling_solve.c')`" `"$(Join-Path $driversDir 'control/profile_executor_feedforward.c')`" " +
             "`"$(Join-Path $driversDir 'control/firing_score.c')`" `"$(Join-Path $driversDir 'control/autotune_allzones_ident.c')`" " +
@@ -2366,7 +2366,7 @@ try {
     New-Item -ItemType Directory -Force -Path $fxObjDir | Out-Null
     $cmdFx = "cl @`"$hostTestsRsp`" /std:c11 " +
             "/Fo:`"$fxObjDir\\`" /Fe:`"$exeFx`" `"$(Join-Path $testDir 'test_sim_autotune_fake_exec.c')`" `"$(Join-Path $testDir 'sim_autotune_fake_exec.c')`" " +
-            "`"$(Join-Path $testDir 'sim_firing_eval.c')`" `"$(Join-Path $testDir 'sim_plant.c')`" `"$(Join-Path $testDir 'sim_kiln_presets.c')`" " +
+            "`"$(Join-Path $testDir 'sim_firing_eval.c')`" `"$(Join-Path $driversDir 'control/tc_lag_comp.c')`" `"$(Join-Path $testDir 'sim_plant.c')`" `"$(Join-Path $testDir 'sim_kiln_presets.c')`" " +
             "`"$(Join-Path $driversDir 'control/pid.c')`" `"$(Join-Path $driversDir 'control/heater_output.c')`" " +
             "`"$(Join-Path $driversDir 'control/zone_coupling_solve.c')`" `"$(Join-Path $driversDir 'control/profile_executor_feedforward.c')`" " +
             "`"$(Join-Path $driversDir 'control/firing_score.c')`" `"$(Join-Path $driversDir 'control/profile_executor_ramp_assist.c')`" `"$(Join-Path $driversDir 'control/cone_table.c')`" `"$(Join-Path $driversDir 'control/autotune_boot_pi.c')`" `"$(Join-Path $driversDir 'control/autotune_boot_pi_wire.c')`"" +

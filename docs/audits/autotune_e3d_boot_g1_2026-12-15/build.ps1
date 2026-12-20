@@ -17,6 +17,6 @@ $inc = @("$test\stubs", "$fw\CommonFW\include", $drv) + @("bridge","common","con
 $rsp = @("/nologo", "/MP4", "/W3", "/we4013", "/EHsc", "/DKILNCTL_HEAT_ENABLE_TEST_HOOK", "/D_CRT_SECURE_NO_WARNINGS") + ($inc | ForEach-Object { "/I`"$_`"" })
 [System.IO.File]::WriteAllText("$Out\flags.rsp", ($rsp -join "`r`n"), (New-Object System.Text.UTF8Encoding($false)))
 $cl = "cl @`"$Out\flags.rsp`" /std:c11 /O2 /Fo:`"$Out\\`" /Fe:`"$Out\e3d_study.exe`" `"$here\e3d_study.c`" `"$test\sim_firing_eval.c`" `"$test\sim_plant.c`" `"$test\sim_kiln_presets.c`" " +
-      "`"$c\pid.c`" `"$c\heater_output.c`" `"$c\zone_coupling_solve.c`" `"$c\profile_executor_feedforward.c`" `"$c\firing_score.c`" `"$c\autotune_allzones_ident.c`" `"$c\thermal_guard.c`" `"$c\profile_executor_ramp_assist.c`" `"$c\cone_table.c`""
+      "`"$c\pid.c`" `"$c\heater_output.c`" `"$c\zone_coupling_solve.c`" `"$c\profile_executor_feedforward.c`" `"$c\firing_score.c`" `"$c\autotune_allzones_ident.c`" `"$c\thermal_guard.c`" `"$c\tc_lag_comp.c`" `"$c\profile_executor_ramp_assist.c`" `"$c\cone_table.c`""
 & cmd.exe /c $cl
 "EXIT $LASTEXITCODE"

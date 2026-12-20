@@ -275,7 +275,7 @@ void ramp_assist_dwell_credit_tick(zone_runtime_t *z, bool ramping_now, bool beh
          * behaviour is "no credit, no crash", never a silent/garbage band. */
         return;
     }
-    bool in_band = (z->actual_c >= band_bottom_c) && (z->actual_c < segment_target_c);
+    bool in_band = (z->actual_cal_c >= band_bottom_c) && (z->actual_cal_c < segment_target_c);
     if (!in_band) {
         return;
     }
@@ -287,7 +287,7 @@ void ramp_assist_dwell_credit_tick(zone_runtime_t *z, bool ramping_now, bool beh
      * against a wrong Ea/band/weight-function/dt now comes from
      * test_profile_executor_prestart.c's hand-computed weight pins. */
     float w;
-    if (cone_table_heat_work_weight(z->actual_c, segment_target_c, &w) == CONE_TABLE_OK) {
+    if (cone_table_heat_work_weight(z->actual_cal_c, segment_target_c, &w) == CONE_TABLE_OK) {
         z->dwell_credit_s += w * dt_s;
     }
 }
