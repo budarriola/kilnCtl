@@ -50,6 +50,9 @@ static float s_noise_c = 0.3f; /* TC reading noise (1 sigma, C), the E3Q harness
 static bool s_ct_force; /* the weld-in-cool rows run with the production CT path both off and on */
 static double s_cool_c_h;         /* KILN_TUBE_COOL_C_PER_H: programmed cool after the cone schedule's last hold; 0 = free cool (schedule ends) */
 static bool s_sched_legacy;       /* KILN_TUBE_SCHED_LEGACY: the old chart-temperature-plus-600 s-hold schedule */
+static int s_margin_mode;   /* KILN_TUBE_MARGIN: 1 = delivered-heat margin, 2 = lag-lead margin (prototypes, tube zones, cold only, faded 600-900 C); 0 = production */
+static float s_margin_look_s = 300.0f, s_margin_cap_c = 40.0f; /* KILN_TUBE_MLOOK, KILN_TUBE_MCAP */
+static float s_ct_decay_s; /* KILN_TUBE_CTDECAY: the CT keeps reading on-current this long after the relay opens (0 = instant) */
 static float s_g3_cold_s; /* KILN_TUBE_G3COLD: prototype cold margin settle for a tube zone (s), faded 600 to 900 C like the rate settle; 0 = production */
 static float s_g3k = 1.0f;      /* guard 3 context: 1 (default) = the production mapping (response = dead time / first response, model rate at temperature), 0 = a wizard-only kiln with no model; KILN_TUBE_G3K overrides (LOW-5: the firing parts check guard 3 with the production mapping ON) */
 #define CT_ON_A 14.0f           /* a zone's element current when powered (the owner kiln draws 13-15.5 A) */
@@ -212,6 +215,11 @@ typedef struct {
     double ct_weld_t, ct_dead_t; /* first time (s) either held CT_PROTO_S after arm_t; < 0 none */
     float g3_settle_used[NZ];
     float margin_latch[NZ]; /* KILN_TUBE_G3COLD: the prototype margin settle latched at the heat-off window start */
+    double last_on_t[NZ]; /* last tick this zone relay was on (CT decay model) */
+#define HIST_N 1800
+    float hq[NZ][HIST_N];
+    uint8_t hon[NZ][HIST_N];
+    float margin_c[NZ]; /* latched prototype margin, 0 = production */
     /* firings only (M4): the production guard 3 wiring after an accepted autotune result: response time = the identified
      * dead time, full-power rate = the model at the zone temperature (profile_executor.c guard3_*) */
     bool prod_map;
@@ -273,6 +281,7 @@ static void gctx_init(gctx_t *g, int nz, cmp_ctx_t *cmp, float pico_tau, const s
     g->first_trip_t = -1.0;
     g->ct_weld_t = g->ct_dead_t = -1.0;
     g->cool_t0 = 1e18;
+    for (int i = 0; i < NZ; i++) g->last_on_t[i] = -1e9;
     for (int i = 0; i < NZ; i++) g->elem_frac[i] = 1.0f;
 }
 static void gctx_event(gctx_t *g, double t, int zone, int reason, bool pico, const char *detail)
@@ -313,6 +322,8 @@ static void guard_trace(void *vctx, float t_s, const float sp[SFE_MAX_ZONES], co
     bool any_cmd = false, any_on = false;
     for (int i = 0; i < g->nz; i++) {
         raw[i] = g->cmp ? g->cmp->raw[i] : rd[i];
+        g->hq[i][(long)t_s % HIST_N] = raw[i];
+        g->hon[i][(long)t_s % HIST_N] = relay[i] ? 1 : 0;
         if (duty[i] > 0.0f) any_cmd = true;
         if (t_s <= 1500.0f && relay[i]) g->duty1500[i] += 1.0;
         if (relay[i]) any_on = true;
@@ -349,6 +360,37 @@ static void guard_trace(void *vctx, float t_s, const float sp[SFE_MAX_ZONES], co
         if (g->thermal_off[i]) continue;
         const float rate_cpm = g->have_prev ? fabsf(sp[i] - g->prev_sp[i]) * 60.0f : 0.0f;
         thermal_guard_cfg_t c = g->gc[i];
+        if (s_margin_mode > 0) {
+            if (g->off_on[i] && g->off_t0[i] == t_s) {
+                g->margin_c[i] = 0.0f;
+                const long k = (long)t_s;
+                long L = (long)s_margin_look_s;
+                if (L > k) L = k;
+                if (L > HIST_N - 2) L = HIST_N - 2;
+                if (L >= 30 && g->prod_map && s_g3k > 0.0f && g->ff_on[i] && g->ff_k[i] > 0.0f && g->ff_tau[i] > 0.0f) {
+                    float on_s = 0.0f;
+                    for (long j = 1; j <= L; j++) on_s += g->hon[i][(k - j) % HIST_N];
+                    const float q0 = g->hq[i][(k - L) % HIST_N];
+                    float head = g->ff_k[i] - (raw[i] - 20.0f);
+                    if (!(head > 0.05f * g->ff_k[i])) head = 0.05f * g->ff_k[i];
+                    const float rate_cs = head / g->ff_tau[i]; /* full-power rise rate at this temperature, C/s */
+                    float extra = 0.0f;
+                    if (s_margin_mode == 1) {
+                        const float seen = raw[i] - q0;
+                        extra = rate_cs * on_s - (seen > 0.0f ? seen : 0.0f);
+                    } else if (g->cmp && g->cmp->mode == CMP_SCHED) {
+                        { const double tk = (double)raw[i] + 273.15, inv = g->cmp->sch_a + g->cmp->sch_b * tk * tk * tk; double tu = inv > 0.0 ? 1.0 / inv : 600.0; if (tu > 600.0) tu = 600.0; extra = (float)tu * rate_cs * (on_s / (float)L); }
+                    }
+                    if (extra < 0.0f) extra = 0.0f;
+                    if (extra > s_margin_cap_c) extra = s_margin_cap_c;
+                    float w = (900.0f - raw[i]) / 300.0f;
+                    w = !(w > 0.0f) ? 0.0f : (w > 1.0f ? 1.0f : w);
+                    g->margin_c[i] = 20.0f + extra * w;
+                }
+            }
+            if (g->margin_c[i] > 0.0f) c.runaway_margin_c = g->margin_c[i];
+            if (g->margin_c[i] > 0.0f && g->off_on[i] && (raw[i] - g->off_c0[i]) < g->margin_c[i]) c.runaway_rate_c_per_min = 1.0e6f; /* prototype: the rate path also waits for the extended margin */
+        }
         if (s_g3_cold_s > 0.0f) {
             if (g->off_on[i] && g->off_t0[i] == t_s) {
                 float w = (900.0f - raw[i]) / 300.0f;
@@ -397,7 +439,8 @@ static void guard_trace(void *vctx, float t_s, const float sp[SFE_MAX_ZONES], co
                 const bool welded_i = g->st && g->st->fault[i] == SIM_ZONE_FAULT_RELAY_WELDED;
                 in.ct_evidence = true;
                 in.ct_veto = true; /* a healthy CT has read on-current with the relay on earlier in the run (executor M1 latch) */
-                in.ct_current_a = ((relay[i] || welded_i) ? CT_ON_A : 0.0f) * g->elem_frac[i];
+                if (relay[i]) g->last_on_t[i] = t_s;
+                in.ct_current_a = ((relay[i] || welded_i || (t_s - g->last_on_t[i]) < (double)s_ct_decay_s) ? CT_ON_A : 0.0f) * g->elem_frac[i];
                 in.ct_weld_threshold_a = 3.0f;
             }
         }
@@ -1793,21 +1836,21 @@ static void part_fr(void)
             if (o.g.n_ev) print_trips(&o.g, 1e18);
         }
     }
-    if (s_g3_cold_s > 0.0f || getenv("KILN_TUBE_FRWELD")) {
-        printf("\n| config | cold margin settle (s) | CT | weld at 13 C: delay s / true C at trip | weld at 300 C | weld at 600 C |\n|---|---|---|---|---|---|\n");
+    if (s_g3_cold_s > 0.0f || s_margin_mode > 0 || getenv("KILN_TUBE_FRWELD")) {
+        printf("\n| config | cold margin settle (s), or margin mode 1/2 | CT | weld at 13 C: delay s / true C at trip | weld at 300 C | weld at 600 C | 20 % weld at 300 C | 50 % weld at 300 C |\n|---|---|---|---|---|---|---|---|\n");
         for (int ci = 0; ci < NCFG; ci++) {
             if (!s_at_out[ci].ran || !cfg_on(ci)) continue;
             sfe_zone_t z[SFE_MAX_ZONES];
             bool fz_on;
             if (!gains_for(ci, z, &fz_on)) continue;
             for (int ct = 0; ct < 2; ct++) {
-                char w[3][96];
-                for (int q = 0; q < 3; q++) {
+                char w[5][96];
+                for (int q = 0; q < 5; q++) {
                     static fire_out_t o;
                     sfe_seg_t seg[6];
                     int ns = sched_fault("10", 150.0f, seg);
-                    const float at_c[3] = {0.0f, 300.0f, 600.0f};
-                    fault_spec_t fs = {F_WELD, 0, at_c[q], false};
+                    const float at_c[5] = {0.0f, 300.0f, 600.0f, 300.0f, 300.0f}, frac[5] = {0.0f, 0.0f, 0.0f, 0.2f, 0.5f};
+                    fault_spec_t fs = {F_WELD, 0, at_c[q], false, false, frac[q]};
                     s_ct_force = ct != 0;
                     firing(&k_cfgs[ci], z, fz_on, seg, ns, &fs, 600.0, -1, 60.0, &o);
                     s_ct_force = false;
@@ -1815,7 +1858,7 @@ static void part_fr(void)
                     else if (!o.tripped) snprintf(w[q], sizeof(w[q]), "NOT DETECTED (max %.0f)", (double)o.s_max);
                     else snprintf(w[q], sizeof(w[q]), "%.0f / %.0f (%s%s%s)", o.trip_t, (double)o.s_at_trip, o.trip_pico ? pico_reason_name(o.trip_reason) : esp_reason_name(o.trip_reason), o.trip_path[0] == '-' || !o.trip_path[0] ? "" : ", ", o.trip_path[0] == '-' ? "" : o.trip_path);
                 }
-                printf("| %s | %.0f | %s | %s | %s | %s |\n", k_cfgs[ci].name, (double)(s_g3_cold_s > 0.0f ? s_g3_cold_s : 120.0f), ct ? "yes" : "no", w[0], w[1], w[2]);
+                printf("| %s | %.0f | %s | %s | %s | %s | %s | %s |\n", k_cfgs[ci].name, (double)(s_margin_mode > 0 ? (float)s_margin_mode : (s_g3_cold_s > 0.0f ? s_g3_cold_s : 120.0f)), ct ? "yes" : "no", w[0], w[1], w[2], w[3], w[4]);
             }
         }
     }
@@ -1828,6 +1871,10 @@ int main(void)
     s_at_raw = getenv("KILN_TUBE_AT_RAW") != NULL;
     if (getenv("KILN_TUBE_DUMP")) sscanf(getenv("KILN_TUBE_DUMP"), "%lf,%lf", &s_dump_t0, &s_dump_t1);
     if (getenv("KILN_TUBE_SCHED_CAP")) s_sched_cap = atof(getenv("KILN_TUBE_SCHED_CAP"));
+    if (getenv("KILN_TUBE_CTDECAY")) s_ct_decay_s = (float)atof(getenv("KILN_TUBE_CTDECAY"));
+    if (getenv("KILN_TUBE_MARGIN")) s_margin_mode = atoi(getenv("KILN_TUBE_MARGIN"));
+    if (getenv("KILN_TUBE_MLOOK")) s_margin_look_s = (float)atof(getenv("KILN_TUBE_MLOOK"));
+    if (getenv("KILN_TUBE_MCAP")) s_margin_cap_c = (float)atof(getenv("KILN_TUBE_MCAP"));
     if (getenv("KILN_TUBE_G3COLD")) s_g3_cold_s = (float)atof(getenv("KILN_TUBE_G3COLD"));
     if (getenv("KILN_TUBE_G3K")) s_g3k = (float)atof(getenv("KILN_TUBE_G3K"));
     if (getenv("KILN_TUBE_NOISE")) s_noise_c = (float)atof(getenv("KILN_TUBE_NOISE"));
