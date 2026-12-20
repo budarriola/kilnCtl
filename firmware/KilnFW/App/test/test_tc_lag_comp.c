@@ -193,30 +193,57 @@ static void run_tc_lag_cap_tests(void)
         }
     }
 
-    /* a setting above 60 s: effective = min(60, configured, max(cap, configured x cap / 60)) */
+    /* a setting above 60 s: effective = min(60, configured, cap x clamp(configured / 60, 1, 1.5)); 90 and above all act as 90 */
+    {
+        const float temps[] = {500.0f, 600.0f, 900.0f, 1100.0f, 1250.0f};
+        const float cfgs[] = {61.0f, 75.0f, 90.0f, 120.0f, 240.0f, 600.0f};
+        const float cap_at[] = {60.0f, 60.0f, 31.0f, 20.0f, 15.0f};
+        for (unsigned k = 0; k < 6; k++) {
+            for (unsigned j = 0; j < 5; j++) {
+                float mult = cfgs[k] / 60.0f;
+                if (mult > 1.5f) mult = 1.5f;
+                float want = cap_at[j] * mult;
+                if (want > 60.0f) want = 60.0f;
+                float got = tc_lag_comp_effective_tau_s(cfgs[k], temps[j]);
+                char msg[96];
+                snprintf(msg, sizeof msg, "setting %.0f s at %.0f C: %.3f s", cfgs[k], temps[j], want);
+                TEST_CHECK_NEAR(got, want, 2e-3f, msg);
+            }
+        }
+    }
     TEST_CHECK_NEAR(tc_lag_comp_effective_tau_s(90.0f, 20.0f), 60.0f, 1e-4f, "90 s: 60 s cold");
-    TEST_CHECK_NEAR(tc_lag_comp_effective_tau_s(90.0f, 600.0f), 60.0f, 1e-4f, "90 s: 60 s at 600 C");
     TEST_CHECK_NEAR(tc_lag_comp_effective_tau_s(90.0f, 900.0f), 46.5f, 1e-3f, "90 s: 46.5 s at 900 C");
     TEST_CHECK_NEAR(tc_lag_comp_effective_tau_s(90.0f, 1100.0f), 30.0f, 1e-3f, "90 s: 30 s at 1100 C");
     TEST_CHECK_NEAR(tc_lag_comp_effective_tau_s(90.0f, 1250.0f), 22.5f, 1e-3f, "90 s: 22.5 s at 1250 C");
     TEST_CHECK_NEAR(tc_lag_comp_effective_tau_s(90.0f, 1400.0f), 22.5f, 1e-3f, "90 s: 22.5 s above 1250 C");
-    TEST_CHECK_NEAR(tc_lag_comp_effective_tau_s(240.0f, 1250.0f), 60.0f, 1e-3f, "240 s: a flat 60 s at 1250 C");
-    TEST_CHECK_NEAR(tc_lag_comp_effective_tau_s(240.0f, 900.0f), 60.0f, 1e-3f, "240 s: a flat 60 s at 900 C");
-    TEST_CHECK_NEAR(tc_lag_comp_effective_tau_s(600.0f, 1250.0f), 60.0f, 1e-3f, "600 s: a flat 60 s at 1250 C");
-    TEST_CHECK_NEAR(tc_lag_comp_effective_tau_s(120.0f, 1250.0f), 30.0f, 1e-3f, "120 s: 30 s at 1250 C");
+    TEST_CHECK_NEAR(tc_lag_comp_effective_tau_s(240.0f, 1250.0f), 22.5f, 1e-3f, "240 s acts as 90 s: 22.5 s at 1250 C");
+    TEST_CHECK_NEAR(tc_lag_comp_effective_tau_s(600.0f, 900.0f), 46.5f, 1e-3f, "600 s acts as 90 s: 46.5 s at 900 C");
+    TEST_CHECK_NEAR(tc_lag_comp_effective_tau_s(75.0f, 1250.0f), 18.75f, 1e-3f, "75 s: 18.75 s at 1250 C (linear between 60 and 90)");
     {
-        bool bounded = true, grows = true;
-        for (float cfg = 61.0f; cfg <= 600.0f; cfg += 7.0f) {
-            float prev = 0.0f;
-            for (float t = 0.0f; t <= 1400.0f; t += 25.0f) {
+        bool bounded = true, grows = true, cont_set = true, cont_t = true, flat = true;
+        for (float cfg = 61.0f; cfg <= 600.0f; cfg += 1.0f) {
+            float prev = -1.0f;
+            for (float t = 0.0f; t <= 1400.0f; t += 5.0f) {
                 float e = tc_lag_comp_effective_tau_s(cfg, t);
                 if (e > 60.0f + 1e-4f || e > cfg + 1e-4f) bounded = false;
-                (void)prev;
+                if (e > 1.5f * tc_lag_comp_effective_tau_s(60.0f, t) + 1e-3f) bounded = false;
+                if (prev >= 0.0f && fabsf(e - prev) > 1.0f) cont_t = false; /* at most 60 s over 900 C of 5 C steps */
+                prev = e;
             }
-            if (tc_lag_comp_effective_tau_s(cfg + 7.0f, 1250.0f) + 1e-4f < tc_lag_comp_effective_tau_s(cfg, 1250.0f)) grows = false;
+            if (tc_lag_comp_effective_tau_s(cfg + 1.0f, 1250.0f) + 1e-4f < tc_lag_comp_effective_tau_s(cfg, 1250.0f)) grows = false;
+            if (cfg >= 90.0f && tc_lag_comp_effective_tau_s(cfg, 1100.0f) != tc_lag_comp_effective_tau_s(90.0f, 1100.0f)) flat = false;
         }
-        TEST_CHECK(bounded, "above 60 s: never above 60 s, never above the setting");
+        /* continuity in the setting at 60 and 90 */
+        for (float t = 100.0f; t <= 1300.0f; t += 50.0f) {
+            if (fabsf(tc_lag_comp_effective_tau_s(60.001f, t) - tc_lag_comp_effective_tau_s(60.0f, t)) > 1e-3f) cont_set = false;
+            if (fabsf(tc_lag_comp_effective_tau_s(90.001f, t) - tc_lag_comp_effective_tau_s(90.0f, t)) > 1e-3f) cont_set = false;
+            if (fabsf(tc_lag_comp_effective_tau_s(89.999f, t) - tc_lag_comp_effective_tau_s(90.0f, t)) > 1e-3f) cont_set = false;
+        }
+        TEST_CHECK(bounded, "above 60 s: never above 60 s, the setting, or 1.5 x the curve");
         TEST_CHECK(grows, "above 60 s: a larger setting never gives a smaller hot lead");
+        TEST_CHECK(cont_set, "continuous in the setting at 60 and 90 s");
+        TEST_CHECK(cont_t, "continuous in temperature for settings above 60 s");
+        TEST_CHECK(flat, "settings from 90 s up are all the same as 90 s");
     }
 
     /* up to 60 s: exactly the plain min(configured, cap), bit for bit, 20..1300 C at 1 C steps */

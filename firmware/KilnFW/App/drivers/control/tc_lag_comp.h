@@ -76,9 +76,11 @@ extern "C" {
 
 /* Cap on the lead time constant by measured temperature (piecewise linear, flat outside): a protection tube lags
  * less the hotter it is, and a fixed configured tau overstates the lead at cone 10. The effective tau is
- * min(60, configured, max(cap(T), configured x cap(T) / 60)): for a setting up to 60 s the plain min(configured, cap);
- * above 60 s the hot lead scales with the setting (90 s gives 46.5 s at 900 C), and 240 s or more is a flat 60 s.
- * Never above 60 s, never above the setting. The SaftyFW image compiles this same .c, so the Pico uses the same curve
+ * min(60, configured, cap(T) x clamp(configured / 60, 1, 1.5)): for a setting up to 60 s the plain min(configured, cap);
+ * from 60 to 90 s the hot lead scales linearly with the setting, and 90 s or more all act as 90 s (60 s up to 600 C,
+ * 46.5 s at 900 C, 30 s at 1100 C, 22.5 s at 1250 C). Never above 1.5 x the curve, never above 60 s, never above the setting.
+ * Settings: 0 bare or thin-sheathed thermocouple, 60 thermocouple in a protection tube, 90 heavy-walled tube; a cold step time
+ * measured through a protection tube must not be entered (it would only act as 90). The SaftyFW image compiles this same .c, so the Pico uses the same curve
  * by construction (no second copy of the table exists). */
 #define TC_LAG_COMP_CAP_POINTS 4
 #define TC_LAG_COMP_CAP_T0_C 600.0f
@@ -89,6 +91,8 @@ extern "C" {
 #define TC_LAG_COMP_CAP_S2 20.0f
 #define TC_LAG_COMP_CAP_T3_C 1250.0f
 #define TC_LAG_COMP_CAP_S3 15.0f
+/* A setting above 60 s scales the hot lead up to this factor of the curve (reached at a setting of 90 s); the lead never exceeds 60 s. */
+#define TC_LAG_COMP_CAP_MAX_SCALE 1.5f
 
 typedef struct {
     bool     primed;     /* prev_c holds a trusted reading */
@@ -107,7 +111,7 @@ typedef struct {
  * happened. A zeroed struct is a valid, unprimed state. */
 void tc_lag_comp_reset(tc_lag_comp_state_t *st);
 
-/* min(60, configured, max(cap(measured_c), configured x cap(measured_c) / 60)). configured <= 0 stays as given (off); a non-finite measured_c gives the
+/* min(60, configured, cap(measured_c) x clamp(configured / 60, 1, 1.5)). configured <= 0 stays as given (off); a non-finite measured_c gives the
  * configured value unchanged. Used inside tc_lag_comp_step: st->tau_s keeps the CONFIGURED tau, so a move of the
  * effective tau never resets the filter. */
 float tc_lag_comp_effective_tau_s(float configured_tau_s, float measured_c);

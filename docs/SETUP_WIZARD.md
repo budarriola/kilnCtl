@@ -122,7 +122,7 @@ Fields, by owner:
 - global: `thermo_count`, `relay_count`, `max_simultaneous_relays` (0 = unlimited),
   `continue_on_zone_trip`, `safety_tc_type`, `timing_profile_count` + `timing_profiles[]`
 - per zone: `name`, `thermo_mask`, `tc_type`, `cal_offset_c`, `tc_sheath_tau_s`
-  (protection-tube lag, 0..600 s, 0 = off; the lead shrinks above 600 C (the pages show it in the selected unit); a setting above 60 s only strengthens the hot lead and never acts as more than 60 s; `docs/TC_SHEATH_LAG_SIM.md`), `relay_mask`,
+  (protection-tube lag, 0..600 s, 0 = off; the lead shrinks above 600 C (the pages show it in the selected unit); enter 0 for a bare or thin-sheathed thermocouple (or its measured 63 % step time when short), 60 for a thermocouple in a protection tube and 90 for a heavy-walled tube, never a cold step time measured through a tube; a setting from 60 to 90 s strengthens the hot lead (up to 1.5 times the curve, never more than 60 s) and settings above 90 s act as 90 s; `docs/TC_SHEATH_LAG_SIM.md`), `relay_mask`,
   `relay_type` (ssr/contactor/mercury), `ct_mask`, `control_mode`,
   `zone_type` (HEATER vs ON_OFF_DEVICE) + `failsafe_state`/`hyst_c`/`min_on_s`/`min_off_s`,
   `max_temp_c` (**0 = not set**), `min_temp_c`, `max_ramp_c_per_hr` (**0 = never

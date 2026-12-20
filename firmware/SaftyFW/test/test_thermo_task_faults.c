@@ -534,8 +534,8 @@ static void test_tc_sheath_cap_pin(void)
     TEST_SECTION("thermo_task loop -- TC sheath lead cap at 0x010B = 60 (60 s lead at 500 C, 15 s lead above 1250 C)");
     const float starts[] = {450.0f, 1260.0f, 1260.0f, 1260.0f};
     const uint16_t settings[] = {60u, 60u, 90u, 240u};
-    const float want_tau[] = {60.0f, 15.0f, 22.5f, 60.0f};
-    const float want_tf[] = {15.0f, 5.0f, 5.625f, 15.0f};
+    const float want_tau[] = {60.0f, 15.0f, 22.5f, 22.5f};
+    const float want_tf[] = {15.0f, 5.0f, 5.625f, 5.625f};
     enum { FLAT = 20 };
     static step_t st[MAX_STEPS];
     for (unsigned k = 0; k < 4; k++) {
@@ -560,7 +560,7 @@ static void test_tc_sheath_cap_pin(void)
             TEST_CHECK_NEAR(got, want, 0.08f * want,
                             k == 0 ? "0x010B 60 at 500 C: the lead is the 60 s lead"
                                    : (k == 1 ? "0x010B 60 above 1250 C: the lead is the capped 15 s lead"
-                                             : (k == 2 ? "0x010B 90 above 1250 C: the lead is the 22.5 s lead" : "0x010B 240 above 1250 C: the lead is a flat 60 s")));
+                                             : (k == 2 ? "0x010B 90 above 1250 C: the lead is the 22.5 s lead" : "0x010B 240 above 1250 C: acts as 90, the 22.5 s lead")));
         }
     }
     tt_stub_set_tc_sheath_tau_s(0u);

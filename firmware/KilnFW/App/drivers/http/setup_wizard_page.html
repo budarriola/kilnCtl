@@ -2510,10 +2510,9 @@ function step3SheathHtml(i, z) {
     '<div class="wfield"><label>Tube lag tau (s, ' + SHEATH_TAU_MIN_S + '-' + SHEATH_TAU_MAX_S + ')</label>' +
     '<input type="number" step="1" min="' + SHEATH_TAU_MIN_S + '" max="' + SHEATH_TAU_MAX_S + '" class="s3tau" data-zone="' + i +
     '" value="' + (tubed ? tau : SHEATH_TAU_TUBED_DEFAULT_S) + '"></div>' +
-    '<p class="hint">Used only when a tube is fitted. Thin tubes are tens of seconds, thick mullite up to a few ' +
-    'minutes; ' + SHEATH_TAU_TUBED_DEFAULT_S + ' s is a reasonable start. To measure: step the kiln (or move the ' +
-    'tubed probe into a hot hold) and time how long the reading takes to cover 63% of the change. ' +
-    'The lead shrinks above ' + kgTT(600, 'abs', ' ') + ' (a hot tube lags less); a setting above 60 s only strengthens the hot lead and never exceeds 60 s. The verify below does not check this value.</p>';
+    '<p class="hint">Used only when a tube is fitted: enter 0 for a bare or thin-sheathed thermocouple (or its measured 63% step time when short), ' +
+    SHEATH_TAU_TUBED_DEFAULT_S + ' for a thermocouple in a protection tube, 90 for a heavy-walled tube. ' +
+    'Do not enter a cold step time measured through a protection tube; settings above 90 act as 90, and the lead shrinks above ' + kgTT(600, 'abs', ' ') + '. The verify below does not check this value.</p>';
 }
 
 function step3ReadCurrentZones(thermoCount, existingZones) {

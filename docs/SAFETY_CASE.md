@@ -770,17 +770,19 @@ validator and converter (`persist/zones_thermo_mask.h` is the single copy):
 ## Thermocouple sheath-lag lead on S1/S2 (capped by temperature)
 
 With `tc_sheath_tau_s` (param 0x010B) above 0, S1/S2 judge `raw + max(0, lead)`, where the lead is `tau_eff x slope` and
-`tau_eff = min(60, setting, max(cap(T), setting x cap(T) / 60))`. `cap(T)` is 60 s up to 600 C, 31 s at 900 C, 20 s at 1100 C, 15 s from 1250 C,
-linear in between. For a setting up to 60 s this is exactly `min(setting, cap(T))`. A setting above 60 s only strengthens the hot lead (90 s gives 60 s
-to 600 C, 46.5 s at 900 C, 30 s at 1100 C, 22.5 s at 1250 C; 240 s and above stay at 60 s) and never acts as more than 60 s. The ESP (KilnFW) and the
+`tau_eff = min(60, setting, cap(T) x clamp(setting / 60, 1, 1.5))`. `cap(T)` is 60 s up to 600 C, 31 s at 900 C, 20 s at 1100 C, 15 s from 1250 C,
+linear in between. For a setting up to 60 s this is exactly `min(setting, cap(T))`. From 60 to 90 s the hot lead scales linearly with the setting, and 90 s
+and above all act as 90 s: 60 s to 600 C, 46.5 s at 900 C, 30 s at 1100 C, 22.5 s at 1250 C. The lead is never more than 1.5 x the curve and never more than 60 s.
+Settings to enter: 0 for a bare or thin-sheathed thermocouple, 60 for a thermocouple in a protection tube, 90 for a heavy-walled tube; never a cold step time
+measured through a tube (about 437-476 s for the owner tube), which would only act as 90. The ESP (KilnFW) and the
 Pico (SaftyFW) compile the same `tc_lag_comp.c`; the ESP pins it with `test_tc_lag_comp.c` and the Pico with `test_thermo_task_faults.c`.
 
 Invariant, on both processors: the guards judge `raw + max(0, lead)`, so the compensated trip is never later than the trip with no compensation at all.
 The cap does not remove that. What it changes, compared with the old fixed lead, is the margin: near the ceiling the lead is shorter, so a welded-on kiln
 trips S1 and guard 5 later by the reduced lead. Sim (all SSRs stuck on from a 1250 C hold, production `tc_lag_comp` stepped): no lead 1301.7 C true at the
 trip (33 s after true 1300 C); capped lead, setting 60 s: 1300.9 C (18 s after, lead about 0.8 C at the trip); the old fixed 60 s lead: 1298.6 C (before
-true 1300 C). A tube that lags more than the curve when hot (the reviewer's heavy tube, 93 / 43 / 28 / 21 s at 600 / 900 / 1100 / 1250 C) gets closer to the
-uncompensated trip at setting 60 s; raising the setting above 60 s (rule above) recovers part of it (heavy tube, setting 90: trips earlier and at a lower true
+true 1300 C). A tube that lags more than the curve when hot (a heavy tube of 17 mm OD / 2.5 mm wall / 8 AWG, 93 / 43 / 28 / 21 s at 600 / 900 / 1100 / 1250 C) gets closer to the
+uncompensated trip at setting 60 s; raising the setting to 90 s (rule above) recovers part of it (heavy tube, setting 90: trips earlier and at a lower true
 temperature than setting 60; both rows are in `test_tc_lag_sim.c` and `test_thermo_task_faults.c`).
 
 This is a trade-off accepted by the coordinator on 2026-12-20, pending owner confirmation. The raw reading is still checked against the same ceiling.

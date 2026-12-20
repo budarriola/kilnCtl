@@ -501,11 +501,12 @@ var GROUPS = [
       { id: 267, name: 'tc_sheath_tau_s', type: 'u16', risk: 'dangerous', unit: 's', def: 0, min: 0, max: 600,
         guards: ['S1', 'S2'],
         note: '0x010B. Time constant of the safety thermocouple\'s protection tube. 0 = bare TC ' +
-          '(no compensation). Tubed TC: about 60 s is a typical starting value. The safety ' +
+          '(no compensation). Tubed TC: 60 s; heavy-walled tube: 90 s. Do not enter a cold step time ' +
+          'measured through a protection tube. The safety ' +
           'processor estimates the hotter true temperature from the reading\'s rise rate and ' +
           'S1/S2 trip on the higher of the raw and estimated values, so the estimate never makes ' +
           'them trip later than the raw reading alone. The lead shrinks at high temperature (a hot tube lags less), ' +
-          'and a value above 60 s only strengthens the hot lead and never acts as more than 60 s. ' +
+          'and a value from 60 to 90 s strengthens the hot lead (up to 1.5 times the curve, never more than 60 s); values above 90 s act as 90 s. ' +
           '0..600 s; the safety processor refuses anything outside that range.' },
       { id: 265, name: 'ct_installed', type: 'enum', risk: 'dangerous', noDefault: true,
         guards: ['S3', 'S4', 'S9', 'S14'],
