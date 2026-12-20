@@ -532,13 +532,19 @@ static void test_tc_sheath_cap_pin(void)
         run_steps(st, n);
         float dt_s = (float)(uint32_t)(s_out[n - 1].timestamp_ms - s_out[n - 2].timestamp_ms) / 1000.0f;
         float rate = 0.25f / dt_s;
-        float x = ((float)(n - FLAT) * dt_s) / want_tf[k];
-        float want = want_tau[k] * rate * (1.0f - expf(-x) * (1.0f + x));
-        printf("  start %.0f C: dt %.3f s, rate %.4f C/s, lead %.3f C, want %.3f C (capped tau %.0f s)\n", (double)starts[k], (double)dt_s,
-               (double)rate, (double)s_out[n - 1].tc_lead_c, (double)want, (double)want_tau[k]);
         TEST_CHECK(s_out[n - 1].valid && dt_s > 0.0f, "the ramp was delivered");
-        TEST_CHECK_NEAR(s_out[n - 1].tc_lead_c, want, 0.08f * want,
-                        k == 0 ? "0x010B 60 at 500 C: the lead is the 60 s lead" : "0x010B 60 above 1250 C: the lead is the capped 15 s lead");
+        /* two observation times: early in the ramp the lead is about 8 t^2 r / tau (it separates a 60 s from a 45 s tau), late it
+         * approaches tau r (it separates 60 s from 15 s) */
+        const unsigned obs[] = {FLAT + 50, n};
+        for (unsigned o = 0; o < 2; o++) {
+            float x = ((float)(obs[o] - FLAT) * dt_s) / want_tf[k];
+            float want = want_tau[k] * rate * (1.0f - expf(-x) * (1.0f + x));
+            float got = s_out[obs[o] - 1].tc_lead_c;
+            printf("  start %.0f C, step %u: dt %.3f s, lead %.3f C, want %.3f C (tau_eff %.0f s)\n", (double)starts[k], obs[o], (double)dt_s,
+                   (double)got, (double)want, (double)want_tau[k]);
+            TEST_CHECK_NEAR(got, want, 0.08f * want,
+                            k == 0 ? "0x010B 60 at 500 C: the lead is the 60 s lead" : "0x010B 60 above 1250 C: the lead is the capped 15 s lead");
+        }
     }
     tt_stub_set_tc_sheath_tau_s(0u);
 }
