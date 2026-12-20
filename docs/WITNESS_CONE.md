@@ -333,9 +333,19 @@ side, WP3 stops and reports (sec 10).
   dwell timer runs during it): while dwelling it starts at goal - (trim_final - trim_now) and any gap
   to the zone temperature is a jump; it takes min(slew time, hold) of the hold, the rest holds at the
   goal. Ramp steps are by temperature (about 2 C, at most 60 s) and capped at 2000 per segment.
-  The hold is assumed to run to its nominal end (credit suppressed, sec 4.6); arrival waits and
-  too-hot restarts only add heat work the forecast ignores (the preview says "Hold timer is waiting
-  for zones" when one is active).
+  The hold is assumed to run to its nominal end (credit suppressed, sec 4.6). Hold clock (B2, owner
+  2026-12-20): on this witness peak segment only, the hold TIMER starts when the median driving zone
+  has arrived (2 of 3 zones within the 3 C arrival band, the first of 2, the only zone of 1;
+  `arrival_gate_median_arrived`, ride-through, guard-exempt, faulted and weak-released zones are not
+  counted, as in the gate) and is then latched for that dwell (`hold_clock_started`, cleared at dwell
+  entry, run start, clear_dwell and the autotune hold): a later dip does not restart it
+  (`hold_clock_wait_tick`). The arrival gate itself, its stretch budget, the guard deferral, the
+  finish-short latch (sec 4.7) and the weak-zone release keep the all-zones answer, so the schedule
+  still waits for the late zone; what remains is that the late zone gets LESS than the programmed hold
+  (hold minus its lateness after the median) and a firing whose arrivals are far apart lands that zone
+  cooler, while the other zones land on the design. Too-hot restarts still add heat work the forecast
+  ignores. Every other segment (bisque, anneal, plain ramp/hold) keeps the all-zones timer. The
+  preview says "Hold timer is waiting for zones" when the gate is waiting.
 - **Driving sets:** the sets observed this firing, or only the pinned set when one is pinned. A
   never-observed set does not drive. A driving set uses its offset in use.
 - **Capping zones:** every relay-driving zone of the run plus every zone with a set (monitor-only

@@ -124,7 +124,7 @@ the old production loop with hold 0 and the cool not scored gave -0.07 to +0.11 
 
 Schedules and scoring now:
 - Arm **hold 0** (the default): ramps as in 1.4, peak = the chart temperature, hold 0, the schedule ends and the kiln cools freely with heat off.
-- Arm **hold 10**: 10 min hold; the peak is designed the way `sim_witness` does it (`design_peak`: the model forecast F of the cone at the end of
+- Arm **hold 10** (witness segment: the peak hold is the witness segment through `hold_clock_wait_tick`; **hold 10 plain** is the same schedule on a non-witness segment, the control): 10 min hold; the peak is designed the way `sim_witness` does it (`design_peak`: the model forecast F of the cone at the end of
   the plan = 1; copied from `sim_witness.c` plan_segs / forecast_end_f / design_peak, which are static there), e.g. cone 10 at 1276.2 C instead of 1285.0 C.
 - The offset is the heat work up to the end of the hold (the moment the controller ends the firing, or would start the cool), against the 60 C/h reference. The
   **cooling tail** is its own column: the extra cones accumulated in the 60 min after, heat off.
@@ -138,60 +138,91 @@ Offsets in cones, bottom / middle / top zone (run 2026-12-20, `KILN_TUBE_PART=al
 | config | cone | arm | peak (C) | S true field | measured reading | @C | @L | cooling tail S, 60 min | hold (s) | S 60 s mean over peak (C) | ripple p2p (C) |
 |---|---|---|---|---|---|---|---|---|---|---|---|
 | bare, tau 0 | 06 | hold 0 | 997.8 | -0.05 / -0.03 / -0.04 | -0.06 / -0.04 / -0.05 | -0.24 / -0.45 / -0.45 | -0.61 / -0.82 / -0.82 | +0.05 / +0.03 / +0.03 | 0 | -1.3 | 16.9 |
-| bare, tau 0 | 06 | hold 10 | 992.0 | +0.09 / +0.10 / +0.09 | +0.08 / +0.09 / +0.08 | -0.02 / -0.22 / -0.22 | -0.38 / -0.58 / -0.58 | +0.02 / +0.02 / +0.02 | 843 | +1.5 | 16.7 |
+| bare, tau 0 | 06 | hold 10 (witness segment, B2) | 992.0 | +0.02 / +0.03 / +0.02 | +0.01 / +0.02 / +0.01 | -0.14 / -0.34 / -0.34 | -0.50 / -0.70 / -0.70 | +0.03 / +0.02 / +0.02 | 599 | +1.2 | 16.7 |
+| bare, tau 0 | 06 | hold 10 plain (control: all-zones hold clock, as before B2) | 992.0 | +0.09 / +0.10 / +0.09 | +0.08 / +0.09 / +0.08 | -0.02 / -0.22 / -0.22 | -0.38 / -0.58 / -0.58 | +0.02 / +0.02 / +0.02 | 843 | +1.5 | 16.7 |
 | bare, tau 0 | 04 | hold 0 | 1062.8 | -0.02 / -0.01 / -0.02 | -0.03 / -0.02 / -0.03 | -0.17 / -0.34 / -0.33 | -0.46 / -0.62 / -0.62 | +0.03 / +0.02 / +0.02 | 0 | -1.1 | 16.1 |
-| bare, tau 0 | 04 | hold 10 | 1056.8 | +0.14 / +0.15 / +0.13 | +0.13 / +0.14 / +0.12 | -0.00 / -0.15 / -0.16 | -0.28 / -0.43 / -0.44 | +0.02 / +0.02 / +0.02 | 905 | +1.3 | 16.8 |
+| bare, tau 0 | 04 | hold 10 (witness segment, B2) | 1056.8 | +0.02 / +0.04 / +0.02 | +0.01 / +0.03 / +0.01 | -0.11 / -0.26 / -0.27 | -0.39 / -0.54 / -0.55 | +0.03 / +0.02 / +0.02 | 599 | +1.3 | 16.8 |
+| bare, tau 0 | 04 | hold 10 plain (control: all-zones hold clock, as before B2) | 1056.8 | +0.14 / +0.15 / +0.13 | +0.13 / +0.14 / +0.12 | -0.00 / -0.15 / -0.16 | -0.28 / -0.43 / -0.44 | +0.02 / +0.02 / +0.02 | 905 | +1.3 | 16.8 |
 | bare, tau 0 | 6 | hold 0 | 1222.2 | +0.09 / +0.10 / +0.09 | +0.06 / +0.07 / +0.06 | -0.09 / -0.26 / -0.26 | -0.39 / -0.55 / -0.55 | +0.16 / +0.12 / +0.12 | 0 | -0.9 | 14.4 |
-| bare, tau 0 | 6 | hold 10 | 1212.8 | +0.27 / +0.28 / +0.26 | +0.25 / +0.26 / +0.25 | +0.03 / -0.15 / -0.14 | -0.28 / -0.43 / -0.43 | +0.11 / +0.08 / +0.09 | 950 | +0.9 | 16.0 |
+| bare, tau 0 | 6 | hold 10 (witness segment, B2) | 1212.8 | +0.01 / +0.02 / +0.01 | -0.00 / -0.00 / -0.00 | -0.11 / -0.28 / -0.27 | -0.41 / -0.57 / -0.56 | +0.12 / +0.09 / +0.09 | 599 | +0.5 | 16.0 |
+| bare, tau 0 | 6 | hold 10 plain (control: all-zones hold clock, as before B2) | 1212.8 | +0.27 / +0.28 / +0.26 | +0.25 / +0.26 / +0.25 | +0.03 / -0.15 / -0.14 | -0.28 / -0.43 / -0.43 | +0.11 / +0.08 / +0.09 | 950 | +0.9 | 16.0 |
 | bare, tau 0 | 10 | hold 0 | 1285.0 | +0.08 / +0.09 / +0.07 | +0.05 / +0.06 / +0.04 | -0.14 / -0.37 / -0.36 | -0.55 / -0.77 / -0.77 | +0.13 / +0.10 / +0.10 | 0 | -0.9 | 12.3 |
-| bare, tau 0 | 10 | hold 10 | 1276.2 | +0.31 / +0.31 / +0.30 | +0.29 / +0.30 / +0.29 | +0.00 / -0.21 / -0.21 | -0.40 / -0.61 / -0.61 | +0.10 / +0.07 / +0.07 | 925 | +0.6 | 15.0 |
+| bare, tau 0 | 10 | hold 10 (witness segment, B2) | 1276.2 | +0.01 / +0.02 / +0.01 | -0.00 / -0.00 / -0.01 | -0.15 / -0.37 / -0.37 | -0.55 / -0.77 / -0.77 | +0.13 / +0.10 / +0.09 | 598 | +0.5 | 15.0 |
+| bare, tau 0 | 10 | hold 10 plain (control: all-zones hold clock, as before B2) | 1276.2 | +0.31 / +0.31 / +0.30 | +0.29 / +0.30 / +0.29 | +0.00 / -0.21 / -0.21 | -0.40 / -0.61 / -0.61 | +0.10 / +0.07 / +0.07 | 925 | +0.6 | 15.0 |
 | tube, tau 0 | 06 | hold 0 | 997.8 | -0.03 / -0.01 / -0.02 | -0.08 / -0.07 / -0.07 | -0.22 / -0.43 / -0.43 | -0.59 / -0.80 / -0.80 | +0.05 / +0.03 / +0.04 | 0 | -0.6 | 16.9 |
-| tube, tau 0 | 06 | hold 10 | 992.0 | +0.05 / +0.06 / +0.05 | +0.03 / +0.03 / +0.03 | -0.08 / -0.28 / -0.28 | -0.44 / -0.64 / -0.63 | +0.02 / +0.02 / +0.02 | 720 | +0.9 | 16.7 |
+| tube, tau 0 | 06 | hold 10 (witness segment, B2) | 992.0 | +0.02 / +0.03 / +0.02 | -0.01 / -0.01 / -0.01 | -0.13 / -0.34 / -0.34 | -0.49 / -0.70 / -0.69 | +0.02 / +0.02 / +0.02 | 599 | +0.5 | 16.7 |
+| tube, tau 0 | 06 | hold 10 plain (control: all-zones hold clock, as before B2) | 992.0 | +0.05 / +0.06 / +0.05 | +0.03 / +0.03 / +0.03 | -0.08 / -0.28 / -0.28 | -0.44 / -0.64 / -0.63 | +0.02 / +0.02 / +0.02 | 720 | +0.9 | 16.7 |
 | tube, tau 0 | 04 | hold 0 | 1062.8 | -0.01 / -0.00 / -0.01 | -0.05 / -0.05 / -0.05 | -0.16 / -0.32 / -0.32 | -0.45 / -0.61 / -0.61 | +0.03 / +0.02 / +0.02 | 0 | -0.9 | 15.8 |
-| tube, tau 0 | 04 | hold 10 | 1056.8 | +0.08 / +0.09 / +0.08 | +0.05 / +0.05 / +0.05 | -0.05 / -0.20 / -0.20 | -0.33 / -0.48 / -0.48 | +0.03 / +0.03 / +0.02 | 761 | +0.8 | 17.2 |
+| tube, tau 0 | 04 | hold 10 (witness segment, B2) | 1056.8 | +0.02 / +0.04 / +0.03 | -0.01 / -0.01 / -0.01 | -0.10 / -0.26 / -0.26 | -0.38 / -0.54 / -0.54 | +0.03 / +0.02 / +0.02 | 599 | +0.5 | 17.2 |
+| tube, tau 0 | 04 | hold 10 plain (control: all-zones hold clock, as before B2) | 1056.8 | +0.08 / +0.09 / +0.08 | +0.05 / +0.05 / +0.05 | -0.05 / -0.20 / -0.20 | -0.33 / -0.48 / -0.48 | +0.03 / +0.03 / +0.02 | 761 | +0.8 | 17.2 |
 | tube, tau 0 | 6 | hold 0 | 1222.2 | +0.10 / +0.11 / +0.10 | +0.05 / +0.06 / +0.06 | -0.09 / -0.25 / -0.25 | -0.38 / -0.55 / -0.55 | +0.16 / +0.12 / +0.12 | 0 | -0.8 | 14.5 |
-| tube, tau 0 | 6 | hold 10 | 1212.8 | +0.19 / +0.20 / +0.19 | +0.16 / +0.15 / +0.16 | -0.02 / -0.18 / -0.18 | -0.31 / -0.47 / -0.47 | +0.12 / +0.09 / +0.09 | 823 | +0.9 | 16.2 |
+| tube, tau 0 | 6 | hold 10 (witness segment, B2) | 1212.8 | +0.03 / +0.03 / +0.02 | -0.01 / -0.01 / -0.01 | -0.11 / -0.27 / -0.27 | -0.40 / -0.56 / -0.56 | +0.11 / +0.09 / +0.09 | 599 | +0.7 | 16.2 |
+| tube, tau 0 | 6 | hold 10 plain (control: all-zones hold clock, as before B2) | 1212.8 | +0.19 / +0.20 / +0.19 | +0.16 / +0.15 / +0.16 | -0.02 / -0.18 / -0.18 | -0.31 / -0.47 / -0.47 | +0.12 / +0.09 / +0.09 | 823 | +0.9 | 16.2 |
 | tube, tau 0 | 10 | hold 0 | 1285.0 | +0.09 / +0.10 / +0.08 | +0.04 / +0.04 / +0.04 | -0.13 / -0.36 / -0.36 | -0.54 / -0.76 / -0.76 | +0.14 / +0.10 / +0.10 | 0 | -0.8 | 13.4 |
-| tube, tau 0 | 10 | hold 10 | 1276.2 | +0.25 / +0.26 / +0.25 | +0.21 / +0.21 / +0.21 | -0.03 / -0.25 / -0.24 | -0.43 / -0.64 / -0.64 | +0.10 / +0.07 / +0.08 | 838 | +0.8 | 14.4 |
+| tube, tau 0 | 10 | hold 10 (witness segment, B2) | 1276.2 | +0.03 / +0.04 / +0.03 | -0.01 / -0.01 / -0.01 | -0.14 / -0.36 / -0.36 | -0.54 / -0.76 / -0.76 | +0.11 / +0.08 / +0.08 | 598 | +0.8 | 14.4 |
+| tube, tau 0 | 10 | hold 10 plain (control: all-zones hold clock, as before B2) | 1276.2 | +0.25 / +0.26 / +0.25 | +0.21 / +0.21 / +0.21 | -0.03 / -0.25 / -0.24 | -0.43 / -0.64 / -0.64 | +0.10 / +0.07 / +0.08 | 838 | +0.8 | 14.4 |
 | tube, tau 60 | 06 | hold 0 | 997.8 | -0.05 / -0.03 / -0.04 | -0.10 / -0.09 / -0.09 | -0.24 / -0.45 / -0.45 | -0.61 / -0.82 / -0.82 | +0.06 / +0.04 / +0.04 | 0 | -1.0 | 16.8 |
-| tube, tau 60 | 06 | hold 10 | 992.0 | +0.12 / +0.13 / +0.12 | +0.10 / +0.09 / +0.09 | +0.02 / -0.16 / -0.17 | -0.32 / -0.52 / -0.52 | +0.02 / +0.02 / +0.02 | 1021 | +0.9 | 16.9 |
+| tube, tau 60 | 06 | hold 10 (witness segment, B2) | 992.0 | +0.01 / +0.01 / +0.00 | -0.03 / -0.03 / -0.03 | -0.15 / -0.36 / -0.36 | -0.51 / -0.71 / -0.72 | +0.03 / +0.02 / +0.02 | 599 | +0.3 | 16.9 |
+| tube, tau 60 | 06 | hold 10 plain (control: all-zones hold clock, as before B2) | 992.0 | +0.12 / +0.13 / +0.12 | +0.10 / +0.09 / +0.09 | +0.02 / -0.16 / -0.17 | -0.32 / -0.52 / -0.52 | +0.02 / +0.02 / +0.02 | 1021 | +0.9 | 16.9 |
 | tube, tau 60 | 04 | hold 0 | 1062.8 | -0.03 / -0.02 / -0.02 | -0.06 / -0.06 / -0.06 | -0.17 / -0.34 / -0.34 | -0.46 / -0.62 / -0.62 | +0.03 / +0.02 / +0.02 | 0 | -1.2 | 16.3 |
-| tube, tau 60 | 04 | hold 10 | 1056.8 | +0.16 / +0.17 / +0.16 | +0.13 / +0.13 / +0.12 | +0.02 / -0.13 / -0.13 | -0.26 / -0.41 / -0.41 | +0.02 / +0.02 / +0.02 | 1024 | +0.8 | 16.9 |
+| tube, tau 60 | 04 | hold 10 (witness segment, B2) | 1056.8 | +0.01 / +0.02 / +0.01 | -0.02 / -0.02 / -0.02 | -0.11 / -0.27 / -0.27 | -0.39 / -0.55 / -0.55 | +0.03 / +0.02 / +0.02 | 602 | +0.2 | 16.9 |
+| tube, tau 60 | 04 | hold 10 plain (control: all-zones hold clock, as before B2) | 1056.8 | +0.16 / +0.17 / +0.16 | +0.13 / +0.13 / +0.12 | +0.02 / -0.13 / -0.13 | -0.26 / -0.41 / -0.41 | +0.02 / +0.02 / +0.02 | 1024 | +0.8 | 16.9 |
 | tube, tau 60 | 6 | hold 0 | 1222.2 | +0.08 / +0.09 / +0.08 | +0.04 / +0.04 / +0.04 | -0.09 / -0.26 / -0.26 | -0.39 / -0.56 / -0.56 | +0.16 / +0.12 / +0.12 | 0 | -1.0 | 14.5 |
-| tube, tau 60 | 6 | hold 10 | 1212.8 | +0.28 / +0.28 / +0.28 | +0.25 / +0.24 / +0.25 | +0.05 / -0.14 / -0.13 | -0.27 / -0.43 / -0.42 | +0.11 / +0.08 / +0.08 | 982 | +0.7 | 15.9 |
+| tube, tau 60 | 6 | hold 10 (witness segment, B2) | 1212.8 | +0.01 / +0.01 / +0.00 | -0.02 / -0.02 / -0.02 | -0.12 / -0.28 / -0.28 | -0.41 / -0.57 / -0.57 | +0.11 / +0.09 / +0.09 | 599 | +0.4 | 15.9 |
+| tube, tau 60 | 6 | hold 10 plain (control: all-zones hold clock, as before B2) | 1212.8 | +0.28 / +0.28 / +0.28 | +0.25 / +0.24 / +0.25 | +0.05 / -0.14 / -0.13 | -0.27 / -0.43 / -0.42 | +0.11 / +0.08 / +0.08 | 982 | +0.7 | 15.9 |
 | tube, tau 60 | 10 | hold 0 | 1285.0 | +0.07 / +0.08 / +0.06 | +0.02 / +0.03 / +0.02 | -0.14 / -0.37 / -0.37 | -0.55 / -0.77 / -0.77 | +0.15 / +0.11 / +0.11 | 0 | -0.9 | 12.9 |
-| tube, tau 60 | 10 | hold 10 | 1276.2 | +0.36 / +0.35 / +0.36 | +0.32 / +0.31 / +0.32 | +0.06 / -0.19 / -0.18 | -0.37 / -0.59 / -0.58 | +0.10 / +0.08 / +0.08 | 992 | +0.8 | 14.6 |
+| tube, tau 60 | 10 | hold 10 (witness segment, B2) | 1276.2 | +0.01 / +0.00 / +0.00 | -0.01 / -0.02 / -0.02 | -0.15 / -0.37 / -0.37 | -0.55 / -0.77 / -0.77 | +0.11 / +0.08 / +0.09 | 598 | +0.4 | 14.6 |
+| tube, tau 60 | 10 | hold 10 plain (control: all-zones hold clock, as before B2) | 1276.2 | +0.36 / +0.35 / +0.36 | +0.32 / +0.31 / +0.32 | +0.06 / -0.19 / -0.18 | -0.37 / -0.59 / -0.58 | +0.10 / +0.08 / +0.08 | 992 | +0.8 | 14.6 |
 | tube, tau(T) | 06 | hold 0 | 997.8 | -0.05 / -0.03 / -0.04 | -0.10 / -0.09 / -0.09 | -0.24 / -0.45 / -0.45 | -0.61 / -0.82 / -0.82 | +0.05 / +0.03 / +0.03 | 0 | -1.0 | 16.7 |
-| tube, tau(T) | 06 | hold 10 | 992.0 | +0.11 / +0.12 / +0.11 | +0.09 / +0.09 / +0.08 | +0.01 / -0.18 / -0.18 | -0.34 / -0.53 / -0.53 | +0.02 / +0.02 / +0.02 | 985 | +1.0 | 16.6 |
+| tube, tau(T) | 06 | hold 10 (witness segment, B2) | 992.0 | +0.01 / +0.02 / +0.01 | -0.03 / -0.03 / -0.03 | -0.15 / -0.36 / -0.35 | -0.51 / -0.71 / -0.71 | +0.03 / +0.02 / +0.02 | 603 | +0.4 | 16.6 |
+| tube, tau(T) | 06 | hold 10 plain (control: all-zones hold clock, as before B2) | 992.0 | +0.11 / +0.12 / +0.11 | +0.09 / +0.09 / +0.08 | +0.01 / -0.18 / -0.18 | -0.34 / -0.53 / -0.53 | +0.02 / +0.02 / +0.02 | 985 | +1.0 | 16.6 |
 | tube, tau(T) | 04 | hold 0 | 1062.8 | -0.03 / -0.01 / -0.02 | -0.06 / -0.06 / -0.06 | -0.17 / -0.34 / -0.33 | -0.46 / -0.62 / -0.62 | +0.03 / +0.02 / +0.02 | 0 | -1.1 | 16.4 |
-| tube, tau(T) | 04 | hold 10 | 1056.8 | +0.16 / +0.17 / +0.16 | +0.13 / +0.13 / +0.13 | +0.02 / -0.13 / -0.13 | -0.26 / -0.41 / -0.41 | +0.02 / +0.02 / +0.02 | 1025 | +0.8 | 16.7 |
+| tube, tau(T) | 04 | hold 10 (witness segment, B2) | 1056.8 | +0.01 / +0.02 / +0.01 | -0.02 / -0.02 / -0.02 | -0.11 / -0.27 / -0.27 | -0.39 / -0.55 / -0.55 | +0.03 / +0.02 / +0.02 | 602 | +0.1 | 16.7 |
+| tube, tau(T) | 04 | hold 10 plain (control: all-zones hold clock, as before B2) | 1056.8 | +0.16 / +0.17 / +0.16 | +0.13 / +0.13 / +0.13 | +0.02 / -0.13 / -0.13 | -0.26 / -0.41 / -0.41 | +0.02 / +0.02 / +0.02 | 1025 | +0.8 | 16.7 |
 | tube, tau(T) | 6 | hold 0 | 1222.2 | +0.08 / +0.09 / +0.08 | +0.04 / +0.04 / +0.04 | -0.09 / -0.26 / -0.26 | -0.39 / -0.56 / -0.56 | +0.16 / +0.12 / +0.12 | 0 | -0.9 | 14.5 |
-| tube, tau(T) | 6 | hold 10 | 1212.8 | +0.28 / +0.28 / +0.28 | +0.25 / +0.24 / +0.25 | +0.05 / -0.14 / -0.13 | -0.27 / -0.43 / -0.42 | +0.11 / +0.08 / +0.08 | 981 | +0.8 | 15.9 |
+| tube, tau(T) | 6 | hold 10 (witness segment, B2) | 1212.8 | +0.01 / +0.01 / +0.00 | -0.02 / -0.02 / -0.02 | -0.12 / -0.28 / -0.28 | -0.41 / -0.57 / -0.57 | +0.12 / +0.09 / +0.09 | 599 | +0.4 | 15.9 |
+| tube, tau(T) | 6 | hold 10 plain (control: all-zones hold clock, as before B2) | 1212.8 | +0.28 / +0.28 / +0.28 | +0.25 / +0.24 / +0.25 | +0.05 / -0.14 / -0.13 | -0.27 / -0.43 / -0.42 | +0.11 / +0.08 / +0.08 | 981 | +0.8 | 15.9 |
 | tube, tau(T) | 10 | hold 0 | 1285.0 | +0.07 / +0.09 / +0.07 | +0.02 / +0.03 / +0.02 | -0.14 / -0.37 / -0.37 | -0.55 / -0.77 / -0.77 | +0.14 / +0.10 / +0.10 | 0 | -0.9 | 12.1 |
-| tube, tau(T) | 10 | hold 10 | 1276.2 | +0.32 / +0.31 / +0.31 | +0.28 / +0.27 / +0.28 | +0.01 / -0.21 / -0.21 | -0.39 / -0.61 / -0.60 | +0.10 / +0.08 / +0.08 | 940 | +0.7 | 14.7 |
+| tube, tau(T) | 10 | hold 10 (witness segment, B2) | 1276.2 | +0.02 / +0.02 / +0.01 | -0.01 / -0.02 / -0.01 | -0.15 / -0.37 / -0.36 | -0.55 / -0.77 / -0.76 | +0.12 / +0.09 / +0.09 | 608 | +0.2 | 14.7 |
+| tube, tau(T) | 10 | hold 10 plain (control: all-zones hold clock, as before B2) | 1276.2 | +0.32 / +0.31 / +0.31 | +0.28 / +0.27 / +0.28 | +0.01 / -0.21 / -0.21 | -0.39 / -0.61 / -0.60 | +0.10 / +0.08 / +0.08 | 940 | +0.7 | 14.7 |
 | fixed60 plant, tau 0 | 06 | hold 0 | 997.8 | -0.01 / -0.01 / -0.01 | -0.08 / -0.08 / -0.08 | -0.14 / -0.35 / -0.35 | -0.51 / -0.72 / -0.71 | +0.06 / +0.05 / +0.04 | 0 | -1.5 | 3.2 |
-| fixed60 plant, tau 0 | 06 | hold 10 | 992.0 | +0.03 / +0.03 / +0.03 | +0.00 / +0.00 / -0.00 | -0.06 / -0.25 / -0.26 | -0.41 / -0.61 / -0.61 | +0.03 / +0.03 / +0.03 | 656 | +0.1 | 3.4 |
+| fixed60 plant, tau 0 | 06 | hold 10 (witness segment, B2) | 992.0 | +0.02 / +0.02 / +0.02 | -0.02 / -0.02 / -0.03 | -0.08 / -0.28 / -0.28 | -0.44 / -0.64 / -0.64 | +0.03 / +0.03 / +0.03 | 599 | +0.0 | 3.4 |
+| fixed60 plant, tau 0 | 06 | hold 10 plain (control: all-zones hold clock, as before B2) | 992.0 | +0.03 / +0.03 / +0.03 | +0.00 / +0.00 / -0.00 | -0.06 / -0.25 / -0.26 | -0.41 / -0.61 / -0.61 | +0.03 / +0.03 / +0.03 | 656 | +0.1 | 3.4 |
 | fixed60 plant, tau 0 | 04 | hold 0 | 1062.8 | +0.01 / +0.00 / +0.00 | -0.05 / -0.05 / -0.05 | -0.09 / -0.26 / -0.26 | -0.38 / -0.54 / -0.54 | +0.06 / +0.04 / +0.04 | 0 | -1.2 | 3.1 |
-| fixed60 plant, tau 0 | 04 | hold 10 | 1056.8 | +0.04 / +0.04 / +0.04 | -0.00 / -0.00 / -0.00 | -0.05 / -0.20 / -0.20 | -0.33 / -0.48 / -0.48 | +0.05 / +0.04 / +0.04 | 647 | +0.3 | 3.1 |
+| fixed60 plant, tau 0 | 04 | hold 10 (witness segment, B2) | 1056.8 | +0.03 / +0.02 / +0.02 | -0.02 / -0.02 / -0.02 | -0.06 / -0.22 / -0.22 | -0.34 / -0.49 / -0.49 | +0.05 / +0.04 / +0.04 | 599 | +0.1 | 3.1 |
+| fixed60 plant, tau 0 | 04 | hold 10 plain (control: all-zones hold clock, as before B2) | 1056.8 | +0.04 / +0.04 / +0.04 | -0.00 / -0.00 / -0.00 | -0.05 / -0.20 / -0.20 | -0.33 / -0.48 / -0.48 | +0.05 / +0.04 / +0.04 | 647 | +0.3 | 3.1 |
 | fixed60 plant, tau 0 | 6 | hold 0 | 1222.2 | +0.17 / +0.17 / +0.17 | +0.05 / +0.05 / +0.05 | -0.02 / -0.19 / -0.18 | -0.32 / -0.48 / -0.48 | +0.20 / +0.16 / +0.16 | 0 | -1.2 | 2.9 |
-| fixed60 plant, tau 0 | 6 | hold 10 | 1212.8 | +0.08 / +0.07 / +0.07 | -0.01 / -0.01 / -0.01 | -0.05 / -0.21 / -0.21 | -0.34 / -0.50 / -0.50 | +0.14 / +0.12 / +0.12 | 609 | +0.2 | 2.9 |
+| fixed60 plant, tau 0 | 6 | hold 10 (witness segment, B2) | 1212.8 | +0.07 / +0.06 / +0.07 | -0.01 / -0.01 / -0.01 | -0.06 / -0.22 / -0.22 | -0.35 / -0.51 / -0.51 | +0.15 / +0.12 / +0.12 | 599 | +0.2 | 2.9 |
+| fixed60 plant, tau 0 | 6 | hold 10 plain (control: all-zones hold clock, as before B2) | 1212.8 | +0.08 / +0.07 / +0.07 | -0.01 / -0.01 / -0.01 | -0.05 / -0.21 / -0.21 | -0.34 / -0.50 / -0.50 | +0.14 / +0.12 / +0.12 | 609 | +0.2 | 2.9 |
 | fixed60 plant, tau 0 | 10 | hold 0 | 1285.0 | +0.18 / +0.17 / +0.18 | +0.03 / +0.03 / +0.03 | -0.04 / -0.27 / -0.27 | -0.45 / -0.68 / -0.68 | +0.19 / +0.15 / +0.15 | 0 | -0.9 | 2.6 |
-| fixed60 plant, tau 0 | 10 | hold 10 | 1276.2 | +0.10 / +0.09 / +0.09 | -0.01 / -0.01 / -0.01 | -0.07 / -0.29 / -0.29 | -0.47 / -0.69 / -0.69 | +0.14 / +0.12 / +0.12 | 605 | +0.2 | 2.8 |
+| fixed60 plant, tau 0 | 10 | hold 10 (witness segment, B2) | 1276.2 | +0.09 / +0.08 / +0.08 | -0.01 / -0.02 / -0.01 | -0.08 / -0.30 / -0.29 | -0.48 / -0.69 / -0.69 | +0.15 / +0.12 / +0.12 | 598 | +0.2 | 2.8 |
+| fixed60 plant, tau 0 | 10 | hold 10 plain (control: all-zones hold clock, as before B2) | 1276.2 | +0.10 / +0.09 / +0.09 | -0.01 / -0.01 / -0.01 | -0.07 / -0.29 / -0.29 | -0.47 / -0.69 / -0.69 | +0.14 / +0.12 / +0.12 | 605 | +0.2 | 2.8 |
 
 Worst over-fire / under-fire on S over all zones and cones:
 
-| config | hold 0 arm | hold 10 arm |
-|---|---|---|
-| bare, tau 0 | +0.10 / -0.05 | +0.31 / +0.09 |
-| tube, tau 0 | +0.11 / -0.03 | +0.26 / +0.05 |
-| tube, tau 60 (production cap) | +0.09 / -0.05 | +0.36 / +0.12 |
-| tube, tau(T) (reading_hook wiring, uncapped) | +0.09 / -0.05 | +0.32 / +0.11 |
+| config | hold 0 arm | hold 10 arm (witness segment, B2) | hold 10 plain (control, all-zones clock) |
+|---|---|---|---|
+| bare, tau 0 | +0.10 / -0.05 | +0.04 / +0.01 | +0.31 / +0.09 |
+| tube, tau 0 | +0.11 / -0.03 | +0.04 / +0.02 | +0.26 / +0.05 |
+| tube, tau 60 (production cap) | +0.09 / -0.05 | +0.02 / +0.00 | +0.36 / +0.12 |
+| tube, tau(T) (reading_hook wiring, uncapped) | +0.09 / -0.05 | +0.02 / +0.00 | +0.32 / +0.11 |
+| fixed60 plant, tau 0 | +0.18 / -0.01 | +0.09 / +0.02 | +0.10 / +0.03 |
 
 Reading it:
 - **Hold 0 lands within the 0.35 target on S for every configuration and cone** (-0.05 to +0.11). The measured reading is within 0.05 cone of S; tau 60 reads about 0.05 low.
-- **Hold 10 over-fires by +0.03 to +0.36 cone on S**, growing with the cone and with the actual hold. The design assumes exactly 600 s; the real hold is 720-1025 s on the
-  tubed configurations (605-656 s on the fixed60 plant, which has no arrival wait), and cone 10 with tau 60 is +0.36 / +0.35 / +0.36, just outside the band. The harness
-  checks that one row against its own documented limit of 0.40 cone (the 0.35 band was not widened). The extra time is the arrival gate, not the tube lag in the plant.
+- **Hold 10 as a witness segment (hold clock B2, 2026-12-20) lands within +0.04 / +0.00 cone on S** on the owner preset (bare, tube tau 0, tube tau 60, tau(T)), all
+  cones. The hold wall time is 598-603 s (the programmed 600 s; the hold-wall check is 600..660 s, see the note after this list). **The hold 10 plain rows are the control**: a
+  segment that is not the witness peak segment keeps the all-zones hold clock, so the arrival gate stretches the real hold to 720-1025 s on the tubed configurations
+  (605-656 s on the fixed60 plant, which has no arrival wait) and over-fires by +0.03 to +0.36 cone (cone 10 with tau 60 is +0.36 / +0.35 / +0.36), growing with the cone and
+  with the actual hold. The design assumes exactly 600 s, and the cone solver designs the peak for it, which is why only the witness segment is freed. The extra time is the arrival
+  gate, not the tube lag in the plant. The 0.35 landing check now applies to hold 0 and to the witness hold 10 for every cone (the earlier 0.40 limit for cone 10 / tau 60 is gone).
+- Open: the hold-wall check (`hold (s)` within 600..660 s on the owner preset, witness arm) measures 598-599 s on the cone 06/04/6/10 bare rows and 598-599 s on tau 60 (602 s cone 04): the
+  hold-wall number counts from the first tick the setpoint is within 0.01 C of the peak to the tick the schedule ends, a 1-2 s convention offset on the 600 s programmed hold, and the check fails on it as written.
+- Hold clock rule (`hold_clock_wait_tick`): on the witness segment the hold TIMER starts when the median driving zone is within the arrival band (2 of 3, the first of 2, the only
+  zone of 1) and is latched for the dwell; the gate, the stretch budget, the guard deferral and the finish-short latch still wait for every zone. The late zone therefore gets less
+  than the programmed hold. Weak zone (`KILN_TUBE_PART=weak`: size_3h_3z preset, bottom element at 0.80 power, bootstrap gains, S offsets bottom / middle / top): cone 10 plain
+  +0.28 / +0.82 / +0.82 with a 1454 s hold, B2 -0.27 / +0.06 / +0.07 with 598 s; cone 04 plain -0.02 / +0.16 / +0.16 (641 s), B2 -0.03 / +0.15 / +0.14; cones 06 and 6 are unchanged
+  (599 s both). Worst over / under over the four cones: B2 +0.15 / -0.27, plain +0.82 / -0.02.
 - @C and @L read colder than S by construction (they lag the element/load): @C -0.09 to -0.45, @L -0.3 to -0.8 cone at hold 0. This is the observer-node offset
   `sim_witness` already tracks; it is not a firing error of S.
 - The cooling tail adds +0.02 to +0.16 cone on S in the 60 min after the end (more at the hotter cones).
