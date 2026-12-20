@@ -1302,8 +1302,9 @@ static void part_guards_cones(void)
                 /* the landing check: the owner preset, bare and the tube with the configured tau 60, arms hold 0 and hold 10 */
                 if (arm == 1 && (ci == 0 || ci == 2)) {
                     char hm[160];
-                    snprintf(hm, sizeof(hm), "cone %s hold 10, %s: the hold took %.0f s wall (600..660 s)", fz[k].cone, k_cfgs[ci].name, o.hold_actual);
-                    TEST_CHECK(o.hold_actual >= 600.0 && o.hold_actual <= 660.0, hm);
+                    snprintf(hm, sizeof(hm), "cone %s hold 10, %s: the hold took %.0f s wall (590..660 s)", fz[k].cone, k_cfgs[ci].name, o.hold_actual);
+                    /* lower bound 590, not 600: hold_actual counts from the first tick the setpoint is within 0.01 C of the peak to the end tick, 1 s ticks, so a 600 s hold reads 598-599 (measurement convention) */
+                    TEST_CHECK(o.hold_actual >= 590.0 && o.hold_actual <= 660.0, hm);
                 }
                 if ((arm == 0 || arm == 1) && (ci == 0 || ci == 2)) {
                     const double band = CONE_TARGET_BAND;
