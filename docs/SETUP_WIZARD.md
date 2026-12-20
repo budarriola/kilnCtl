@@ -122,7 +122,7 @@ Fields, by owner:
 - global: `thermo_count`, `relay_count`, `max_simultaneous_relays` (0 = unlimited),
   `continue_on_zone_trip`, `safety_tc_type`, `timing_profile_count` + `timing_profiles[]`
 - per zone: `name`, `thermo_mask`, `tc_type`, `cal_offset_c`, `tc_sheath_tau_s`
-  (protection-tube lag, 0..600 s, 0 = off; `docs/TC_SHEATH_LAG_SIM.md`), `relay_mask`,
+  (protection-tube lag, 0..600 s, 0 = off; values above 60 s act as 60 s, and the lead shrinks above 600 C; `docs/TC_SHEATH_LAG_SIM.md`), `relay_mask`,
   `relay_type` (ssr/contactor/mercury), `ct_mask`, `control_mode`,
   `zone_type` (HEATER vs ON_OFF_DEVICE) + `failsafe_state`/`hyst_c`/`min_on_s`/`min_off_s`,
   `max_temp_c` (**0 = not set**), `min_temp_c`, `max_ramp_c_per_hr` (**0 = never

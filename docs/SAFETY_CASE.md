@@ -766,3 +766,15 @@ validator and converter (`persist/zones_thermo_mask.h` is the single copy):
 - Residual risk: control and the Pico's over-temperature check (S1/S2/S10) then share ONE sensor, so a
   fault in it is common-cause. The zones page says so next to the choice. The safety processor's own
   limits are unchanged and still independent of the ESP's decision to use J7 for control.
+
+## Thermocouple sheath-lag lead on S1/S2 (capped by temperature)
+
+With `tc_sheath_tau_s` (param 0x010B) above 0, S1/S2 judge `raw + max(0, lead)`, where the lead is `tau_eff x slope` and `tau_eff` is the setting
+capped by the measured temperature: 60 s up to 600 C, 31 s at 900 C, 20 s at 1100 C, 15 s from 1250 C, linear in between (a setting above 60 s acts
+as 60 s; a hot protection tube lags less than a cold one, so a fixed lead overstated it near the 1300 C ceiling and caused false trips). The ESP
+(KilnFW) and the Pico (SaftyFW) compile the same `tc_lag_comp.c`, so the two curves cannot differ within one release; the ESP pins this with
+`test_tc_lag_comp.c` and the Pico with `test_thermo_task_faults.c` (lead at 500 C and above 1250 C). A mixed pair during an update (older Pico with newer ESP, or the
+reverse) only means the older side keeps the fixed lead of the pre-cap behaviour (longer lead near the ceiling, as before) until both sides are updated; no
+guard is removed or loosened by the cap on either side. Trade-off: near the ceiling the lead is shorter, so a welded-on kiln trips S1 and guard 5 a few
+seconds later in true temperature than with the old fixed 60 s lead (sim: 1301.7 C against 1298.6 C true at the first trip); the raw reading is still
+checked against the same ceiling.

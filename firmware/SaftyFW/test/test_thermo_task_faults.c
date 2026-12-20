@@ -61,7 +61,7 @@ typedef struct {
     drdy_mode_t drdy;
 } step_t;
 
-#define MAX_STEPS 40
+#define MAX_STEPS 180
 
 static const step_t   *s_steps;
 static unsigned        s_nsteps;
@@ -490,7 +490,8 @@ static void s1_stuck_on(float tau_true, float tau_set, float *t_true, float *t_r
     for (int i = 0; i < 40000; i++) {
         float t = (float)i * dt;
         T += (0.5f - (T - 20.0f) / 3000.0f) * dt;
-        Tj = tau_true > 0.0f ? Tj + (T - Tj) * (dt / tau_true) : T;
+        /* the tube lags less the hotter it is: tau_true is its cold lag, capped along the same curve the lead is (tc_lag_comp.h) */
+        Tj = tau_true > 0.0f ? Tj + (T - Tj) * (dt / tc_lag_comp_effective_tau_s(tau_true, Tj)) : T;
         float est = tc_lag_comp_step(&lag, tau_set, Tj, true, dt, NULL);
         safety_guard_input_t in;
         memset(&in, 0, sizeof(in));
@@ -508,6 +509,38 @@ static void s1_stuck_on(float tau_true, float tau_set, float *t_true, float *t_r
             *t_comp = t;
         if (*t_true >= 0.0f && *t_raw >= 0.0f && *t_comp >= 0.0f) break;
     }
+}
+
+/* Pins the Pico side of the lead cap (param 0x010B = 60). A flat hold, then a steady ramp: the lead follows the two-stage filter response
+ * tau_eff * r * (1 - e^-x (1 + x)), x = t / tf, tf = clamp(tau_eff / 4, 5, 60). At 450-550 C tau_eff is 60 s (tf 15); above 1250 C it is 15 s (tf 5), so the
+ * same ramp gives about 26 x r at 500 C and 14 x r at 1260 C -- the old fixed 60 s lead would give 26 x r at both. (The harness stops delivering
+ * valid samples after about 200 steps, so the ramp is observed in its transient.) */
+static void test_tc_sheath_cap_pin(void)
+{
+    TEST_SECTION("thermo_task loop -- TC sheath lead cap at 0x010B = 60 (60 s lead at 500 C, 15 s lead above 1250 C)");
+    const float starts[] = {450.0f, 1260.0f};
+    const float want_tau[] = {60.0f, 15.0f};
+    const float want_tf[] = {15.0f, 5.0f};
+    enum { FLAT = 20 };
+    static step_t st[MAX_STEPS];
+    for (unsigned k = 0; k < 2; k++) {
+        setup_chip(true);
+        tt_stub_set_tc_sheath_tau_s(60u);
+        for (unsigned i = 0; i < MAX_STEPS - 10; i++)
+            st[i] = good_step(starts[k] + (i < FLAT ? 0.0f : 0.25f * (float)(i - FLAT + 1)));
+        const unsigned n = MAX_STEPS - 10;
+        run_steps(st, n);
+        float dt_s = (float)(uint32_t)(s_out[n - 1].timestamp_ms - s_out[n - 2].timestamp_ms) / 1000.0f;
+        float rate = 0.25f / dt_s;
+        float x = ((float)(n - FLAT) * dt_s) / want_tf[k];
+        float want = want_tau[k] * rate * (1.0f - expf(-x) * (1.0f + x));
+        printf("  start %.0f C: dt %.3f s, rate %.4f C/s, lead %.3f C, want %.3f C (capped tau %.0f s)\n", (double)starts[k], (double)dt_s,
+               (double)rate, (double)s_out[n - 1].tc_lead_c, (double)want, (double)want_tau[k]);
+        TEST_CHECK(s_out[n - 1].valid && dt_s > 0.0f, "the ramp was delivered");
+        TEST_CHECK_NEAR(s_out[n - 1].tc_lead_c, want, 0.08f * want,
+                        k == 0 ? "0x010B 60 at 500 C: the lead is the 60 s lead" : "0x010B 60 above 1250 C: the lead is the capped 15 s lead");
+    }
+    tt_stub_set_tc_sheath_tau_s(0u);
 }
 
 static void test_tc_sheath_s1_sim(void)
@@ -712,6 +745,7 @@ void run_test_thermo_task_faults(void)
     test_drdy_silence_and_missed_edge();
     test_tc_offset();
     test_tc_sheath_lead();
+    test_tc_sheath_cap_pin();
     test_tc_sheath_s1_sim();
     test_recovery_after_fault_clears();
     test_stale_publish_never_reads_good();

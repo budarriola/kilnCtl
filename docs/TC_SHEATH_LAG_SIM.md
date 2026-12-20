@@ -55,19 +55,18 @@ Each guard uses whichever of raw and compensated is more conservative for that g
   (editable, 1..600).
 
 Pico S1 sim (`SaftyFW/test/test_thermo_task_faults.c`, abs_max 1250 C, relay stuck
-on from a 1200 C hold, seconds until trip):
+on from a 1200 C hold, seconds until trip). The lead is capped by temperature like the
+ESP's (same `tc_lag_comp.c`), and the simulated tube lags along the same curve, so at
+1250 C every setting and tube gives the same row:
 
-| tau true | tau set | true crosses | raw trip | compensated trip |
+| tau true (cold) | tau set | true crosses | raw trip | compensated trip |
 |---|---|---|---|---|
-| 60 | 60 | 509.7 | 570.4 | 509.2 |
-| 60 | 30 | 509.7 | 570.4 | 540.0 |
-| 60 | 90 | 509.7 | 570.4 | 477.7 |
-| 180 | 180 | 509.7 | 690.5 | 513.8 |
-| 180 | 90 | 509.7 | 690.5 | 599.6 |
-| 180 | 270 | 509.7 | 690.5 | 445.0 |
-| 300 | 300 | 509.7 | 797.9 | 533.6 |
-| 300 | 150 | 509.7 | 797.9 | 652.2 |
-| 300 | 450 | 509.7 | 797.9 | 440.4 |
+| 60, 180 or 300 | any (30..450) | 509.7 | 524.9 | 509.8 |
+
+(Before the cap, with a fixed-lag tube: raw 570.4 / 690.5 / 797.9 and compensated 509.2 /
+513.8 / 533.6 for a correct setting of 60 / 180 / 300 s.) `test_tc_sheath_cap_pin` pins the
+Pico lead: with 0x010B = 60 a ramp from a hold gives the 60 s lead at 450-550 C and the 15 s
+lead above 1250 C.
 
 An over-set tau trips early (safe side); an under-set tau still trips sooner than raw.
 
