@@ -28,6 +28,7 @@
 #include "profile_feasibility.h"
 #include "profiles_http.h"
 #include "readiness_gate.h"
+#include "esp_attr.h" /* EXT_RAM_BSS_ATTR */
 #include "relay_authority.h"
 #include "run_state.h"
 #include "safety_trip_words.h"
@@ -866,7 +867,9 @@ esp_err_t profile_exec_resume_post_handler(httpd_req_t *req)
 {
     bool ok = profile_executor_resume();
     if (!ok) {
-        char why[128];
+        /* Static, PSRAM: the full refusal text (up to READINESS_GATE_MSG_CAP) with its " -- resume" tail, and no httpd stack.
+         * httpd runs one worker task, so this handler is never re-entered. */
+        static EXT_RAM_BSS_ATTR char why[READINESS_GATE_MSG_CAP];
         if (profile_executor_resume_refusal(why, sizeof(why))) {
             httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, why);
             return ESP_OK;

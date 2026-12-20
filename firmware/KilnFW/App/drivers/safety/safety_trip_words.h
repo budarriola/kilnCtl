@@ -334,24 +334,36 @@ static SAFETY_TRIP_WORDS_NOINLINE size_t safety_trip_refusal_words(uint16_t mask
         return 0;
     }
     size_t used = 0;
-    int n = snprintf(buf, buf_len, "the safety processor tripped");
-    if (n < 0) { buf[0] = '\0'; return 0; }
-    used = ((size_t)n < buf_len) ? (size_t)n : buf_len - 1u;
+    int n;
+#define STW_ADV() do { if (n < 0) { buf[used] = '\0'; return used; } \
+                        used += ((size_t)n < buf_len - used) ? (size_t)n : buf_len - used - 1u; } while (0)
+    /* S9 (welded contactor, bit 9) first, with its remedy, so a long multi-bit mask can never truncate it away; the other
+     * names follow after "; also tripped: ". */
+    const bool s9 = (mask & (1u << 9)) != 0u;
+    n = snprintf(buf, buf_len, s9 ? "the safety processor tripped (%s). NOT clearable here: remove power at the breaker and inspect the contactor"
+                                  : "the safety processor tripped%s",
+                 s9 ? safety_trip_words_short(10u) : "");
+    STW_ADV();
+    const uint16_t rest = (uint16_t)(mask & (uint16_t)~(1u << 9));
+    bool first = true;
     for (unsigned bit = 0; bit < 16u && used + 1u < buf_len; bit++) {
-        if (mask & (1u << bit)) {
-            n = snprintf(buf + used, buf_len - used, "%s%s", (used == 28u) ? " (" : ", ",
+        if (rest & (1u << bit)) {
+            n = snprintf(buf + used, buf_len - used, "%s%s", first ? (s9 ? "; also tripped: " : " (") : ", ",
                          safety_trip_words_short((uint8_t)(bit + 1u)));
-            if (n < 0) break;
-            used += ((size_t)n < buf_len - used) ? (size_t)n : buf_len - used - 1u;
+            first = false;
+            STW_ADV();
         }
     }
-    n = snprintf(buf + used, buf_len - used, "%s%s", mask ? ")" : "",
-                 (mask & (1u << 9)) ? ". NOT clearable here: remove power at the breaker and inspect the contactor"
-                 : (mask & ((1u << 14) | (1u << 15))) ? ". Power-cycle the safety processor"
-                 : (mask & (1u << 7)) ? ". Release the E-stop, then press Clear Trip on the Safety page (admin login needed)"
-                 : (mask & (1u << 5)) ? ". A reboot latches S6a; press Clear Trip on the Safety page (admin login needed)"
-                                      : ". Fix the cause, then press Clear Trip on the Safety page (admin login needed)");
-    if (n > 0) used += ((size_t)n < buf_len - used) ? (size_t)n : buf_len - used - 1u;
+    if (!s9) {
+        n = snprintf(buf + used, buf_len - used, "%s%s", rest ? ")" : "",
+                     (rest & ((1u << 14) | (1u << 15))) ? ". Power-cycle the safety processor"
+                     : (rest & (1u << 7)) ? ". Release the E-stop, then press Clear Trip on the Safety page (admin login needed)"
+                     : (rest & (1u << 5)) ? ". The main controller signalled a fault (a reboot can cause it): check the Safety page, then press Clear Trip (admin login needed)"
+                     : (rest == (1u << 3)) ? ". Clear the trip on the Safety page when the test is done (admin login needed)"
+                                           : ". Fix the cause, then press Clear Trip on the Safety page (admin login needed)");
+        STW_ADV();
+    }
+#undef STW_ADV
     return used;
 }
 

@@ -661,7 +661,7 @@ bool profile_executor_pause_with_reason(const char *reason);
 bool profile_executor_pause_with_reason_bounded(const char *reason);
 bool profile_executor_resume(void);
 /* F5HOLDERFX4 LOW-1: copies the reason the last profile_executor_resume() was refused by the start gate
- * (e.g. "the safety processor is tripped ..."). Returns false and leaves an empty string when there is none. */
+ * (e.g. "the safety processor tripped (S7 E-stop). Release the E-stop, then press Clear Trip ... -- resume"). Returns false and leaves an empty string when there is none. */
 bool profile_executor_resume_refusal(char *out, size_t cap);
 
 

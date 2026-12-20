@@ -13,6 +13,7 @@
 #include <math.h>
 #include <stdlib.h> /* free() -- firing-history blob is heap-allocated, see get_firing_history() */
 
+#include "esp_attr.h" /* EXT_RAM_BSS_ATTR */
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 
@@ -21,6 +22,7 @@
 #include "flash_hop.h"
 #include "tc_suspect_store.h" /* decision 70 */
 #include "heat_enable.h"
+#include "readiness_gate.h" /* READINESS_GATE_MSG_CAP */
 #include "relay_authority.h"
 #include "relay_cycles.h"
 #include "run_state.h"
@@ -338,7 +340,7 @@ void profile_executor_fault_halt(const char *reason)
 
 /* F5HOLDERFX4 LOW-1: why the last resume() was refused (guarded by s_exec.lock). Empty when not a gate refusal.
  * E3g also records why a pause/resume of an autotune run was refused. */
-static char s_resume_refusal[192];
+EXT_RAM_BSS_ATTR static char s_resume_refusal[READINESS_GATE_MSG_CAP]; /* PSRAM: only touched in task context under s_exec.lock */
 
 bool profile_executor_pause(void)
 {

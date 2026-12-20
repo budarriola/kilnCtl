@@ -384,7 +384,7 @@ static void test_csv(void)
     firing_trace_view_t v;
     TEST_CHECK(firing_trace_open(1, scratch, sizeof(scratch), &v) == ESP_OK, "open");
     char line[FT_CSV_LINE_CAP];
-    size_t h = firing_trace_csv_header(line, sizeof(line));
+    size_t h = firing_trace_csv_header(&v, line, sizeof(line));
     TEST_CHECK(h > 0 && strncmp(line, "uptime_s,utc_epoch,setpoint_c,", 30) == 0, "header");
     size_t o = firing_trace_csv_row(&v, 0, line, sizeof(line));
     TEST_CHECK(o > 0, "row formatted");
@@ -461,6 +461,52 @@ static void test_busy_not_cleared_while_queued(void)
     TEST_CHECK(durable_n(1) == 3, "firing 1 file not mixed with firing 2");
 }
 
+
+/* histlead: hand-built legacy files (FTR1 whole-file, FTR2 batches), 20 B records, never written by the module itself. */
+static uint8_t g_legacy[4096];
+static size_t ft_build_legacy(uint8_t *f, int version, uint32_t seq, int n, int per_batch)
+{
+    memset(f, 0, 4096);
+    f[0] = 'F'; f[1] = 'T'; f[2] = 'R'; f[3] = (uint8_t)('0' + version); f[4] = (uint8_t)version; f[5] = 3;
+    put16(f + 6, 20); put32(f + 8, seq); put32(f + 12, 1700000000u);
+    size_t off = FT_HDR_SIZE;
+    int done = 0;
+    while (done < n || (version == 2 && off == FT_HDR_SIZE)) {
+        int cnt = (version == 1 || per_batch == 0) ? n : (n - done < per_batch ? n - done : per_batch);
+        uint8_t *bh = f + off;
+        uint8_t *rec = (version == 2) ? bh + FT_BHDR_SIZE : bh;
+        for (int i = 0; i < cnt; i++) {
+            uint8_t *q = rec + i * 20;
+            int k = done + i;
+            put32(q, 60u * (uint32_t)(k + 1)); put32(q + 4, 1700000060u + 60u * (uint32_t)k); put16(q + 8, 1000);
+            put16(q + 10, (uint16_t)(5000 + k)); put16(q + 12, (uint16_t)FT_TEMP_INVALID); put16(q + 14, 215);
+            q[16] = 100; q[17] = FT_DUTY_INACTIVE; q[18] = 0; q[19] = 3;
+        }
+        if (version == 1) {
+            put16(f + 16, (uint16_t)n); put16(f + 18, FT_FLAG_CLOSED);
+            put16(f + 20, n ? kilnlink_crc16_ccitt_false(rec, (size_t)n * 20) : 0);
+            off += (size_t)n * 20;
+            done = n;
+            break;
+        }
+        put16(bh, (uint16_t)cnt); put16(bh + 2, (done + cnt >= n) ? FT_FLAG_CLOSED : 0);
+        put32(bh + 4, batch_seal(bh, rec, (size_t)cnt * 20));
+        off += FT_BHDR_SIZE + (size_t)cnt * 20;
+        done += cnt;
+    }
+    put16(f + 22, kilnlink_crc16_ccitt_false(f, 22));
+    return off;
+}
+static void install_file(const char *path, const uint8_t *data, size_t len)
+{
+    ramfile_t *rf = rf_find(path, 1);
+    rf->data = malloc(len);
+    memcpy(rf->data, data, len);
+    rf->len = len;
+    firing_trace_reset_for_test();
+    firing_trace_init(&k_io);
+}
+
 /* histlead: FTR3 stores measured + lead (26 B); an FTR2 file already on flash (20 B, compensated) loads and exports with
  * empty lead fields and temp_kind "compensated". Built by hand with the old layout, not by the writer. */
 static void test_ftr3_and_legacy_ftr2(void)
@@ -481,29 +527,15 @@ static void test_ftr3_and_legacy_ftr2(void)
                "lead stored as int16 centi-degC; NaN temperature -> invalid lead");
     char line[FT_CSV_LINE_CAP];
     TEST_CHECK(firing_trace_csv_row(&v, 0, line, sizeof(line)) > 0 && strstr(line, ",2,1.25,,-0.50\n") != NULL, "FTR3 CSV carries the lead");
-    size_t h = firing_trace_csv_header(line, sizeof(line));
+    size_t h = firing_trace_csv_header(&v, line, sizeof(line));
     TEST_CHECK(h > 0 && strstr(line, ",segment,z0_lead_c,z1_lead_c,z2_lead_c\n") != NULL &&
                    strncmp(line, "uptime_s,utc_epoch,setpoint_c,z0_temp_c,z1_temp_c,z2_temp_c,z0_duty_pct,z1_duty_pct,z2_duty_pct,segment", 100) == 0,
                "header: every old column first, lead columns appended");
 
     /* hand-built FTR2: header + one batch of 2 x 20 B records */
     fresh();
-    uint8_t f[FT_HDR_SIZE + FT_BHDR_SIZE + 2 * FT_REC_SIZE_OLD];
-    memset(f, 0, sizeof(f));
-    f[0] = 'F'; f[1] = 'T'; f[2] = 'R'; f[3] = '2'; f[4] = 2; f[5] = 3; put16(f + 6, 20); put32(f + 8, 1); put32(f + 12, 1700000000u);
-    put16(f + 22, kilnlink_crc16_ccitt_false(f, 22));
-    uint8_t *rec = f + FT_HDR_SIZE + FT_BHDR_SIZE;
-    for (int i = 0; i < 2; i++) {
-        uint8_t *q = rec + i * 20;
-        put32(q, 60u * (uint32_t)(i + 1)); put32(q + 4, 1700000060u + 60u * (uint32_t)i); put16(q + 8, 1000);
-        put16(q + 10, (uint16_t)(5000 + i)); put16(q + 12, (uint16_t)FT_TEMP_INVALID); put16(q + 14, 215);
-        q[16] = 100; q[17] = FT_DUTY_INACTIVE; q[18] = 0; q[19] = 3;
-    }
-    build_batch_header(f + FT_HDR_SIZE, 0, FT_FLAG_CLOSED, rec); /* placeholder: seal below uses the 20 B size */
-    put16(f + FT_HDR_SIZE, 2); put16(f + FT_HDR_SIZE + 2, FT_FLAG_CLOSED);
-    put32(f + FT_HDR_SIZE + 4, batch_seal(f + FT_HDR_SIZE, rec, 2 * FT_REC_SIZE_OLD));
-    ramfile_t *rf = rf_find("trace/ft1.bin", 1);
-    rf->data = malloc(sizeof(f)); memcpy(rf->data, f, sizeof(f)); rf->len = sizeof(f);
+    size_t flen = ft_build_legacy(g_legacy, 2, 1, 2, 0);
+    install_file("trace/ft1.bin", g_legacy, flen);
     firing_trace_reset_for_test();
     firing_trace_init(&k_io);
     firing_trace_entry_t e[FT_SLOTS];
@@ -512,14 +544,45 @@ static void test_ftr3_and_legacy_ftr2(void)
     TEST_CHECK(firing_trace_open(1, scratch, sizeof(scratch), &v) == ESP_OK && v.entry.temp_kind == FT_TEMP_KIND_COMPENSATED, "FTR2 opens");
     TEST_CHECK(firing_trace_csv_row(&v, 1, line, sizeof(line)) > 0 && strcmp(line, "120,1700000120,100.0,500.1,,21.5,50.0,,0.0,3,,,\n") == 0,
                "FTR2 export: temperatures as stored, the three lead fields empty");
+    h = firing_trace_csv_header(&v, line, sizeof(line));
+    TEST_CHECK(h > 0 && strstr(line, ",segment,z0_lead_unknown_c,z1_lead_unknown_c,z2_lead_unknown_c\n") != NULL, "FTR2 export names the lead columns _lead_unknown_c");
     /* a new firing after the reboot is written as FTR3 into the next slot */
     run_firing(61, 1);
     firing_trace_end();
     TEST_CHECK(firing_trace_open(2, scratch, sizeof(scratch), &v) == ESP_OK && v.entry.temp_kind == FT_TEMP_KIND_MEASURED, "next firing is FTR3");
-    /* a 20 B FTR2 file claiming 26 B records (or the reverse) is rejected */
-    rf->data[6] = 26;
-    firing_trace_reset_for_test(); firing_trace_init(&k_io);
-    TEST_CHECK(firing_trace_open(1, scratch, sizeof(scratch), &v) == ESP_ERR_INVALID_CRC, "FTR2 header with a 26 B record size rejected");
+    /* LOW-4: the record-size check itself (header CRC recomputed, so only the size check can reject it) */
+    fresh();
+    flen = ft_build_legacy(g_legacy, 2, 1, 2, 0);
+    put16(g_legacy + 6, 26);
+    put16(g_legacy + 22, kilnlink_crc16_ccitt_false(g_legacy, 22));
+    install_file("trace/ft1.bin", g_legacy, flen);
+    TEST_CHECK(firing_trace_open(1, scratch, sizeof(scratch), &v) == ESP_ERR_INVALID_CRC, "FTR2 header claiming 26 B records is rejected by the record-size check");
+
+    /* LOW-5: FTR1 (whole-file, 20 B) loads and exports */
+    fresh();
+    flen = ft_build_legacy(g_legacy, 1, 1, 3, 0);
+    install_file("trace/ft1.bin", g_legacy, flen);
+    TEST_CHECK(firing_trace_open(1, scratch, sizeof(scratch), &v) == ESP_OK && v.entry.n == 3 && v.entry.temp_kind == FT_TEMP_KIND_COMPENSATED &&
+                   v.entry.rec_size == 20, "FTR1 opens: 3 samples, compensated");
+    TEST_CHECK(firing_trace_csv_row(&v, 2, line, sizeof(line)) > 0 && strcmp(line, "180,1700000180,100.0,500.2,,21.5,50.0,,0.0,3,,,\n") == 0, "FTR1 export, lead empty");
+
+    /* LOW-5: multi-batch FTR2 with 20 B records */
+    fresh();
+    flen = ft_build_legacy(g_legacy, 2, 1, 5, 2); /* batches of 2, 2, 1 */
+    install_file("trace/ft1.bin", g_legacy, flen);
+    TEST_CHECK(firing_trace_open(1, scratch, sizeof(scratch), &v) == ESP_OK && v.entry.n == 5, "multi-batch FTR2: all 5 samples compacted");
+    TEST_CHECK(firing_trace_csv_row(&v, 4, line, sizeof(line)) > 0 && strncmp(line, "300,1700000300,100.0,500.4,", 27) == 0, "multi-batch FTR2: last record intact");
+    /* LOW-5: FTR2 torn tail: the last batch cut mid-record is dropped, earlier batches kept */
+    fresh();
+    flen = ft_build_legacy(g_legacy, 2, 1, 5, 2);
+    install_file("trace/ft1.bin", g_legacy, flen - 7);
+    TEST_CHECK(firing_trace_open(1, scratch, sizeof(scratch), &v) == ESP_OK && v.entry.n == 4, "FTR2 torn tail: the last batch is dropped, 4 samples kept");
+    /* and a bad CRC in a middle batch is corruption */
+    fresh();
+    flen = ft_build_legacy(g_legacy, 2, 1, 5, 2);
+    g_legacy[FT_HDR_SIZE + FT_BHDR_SIZE + 3] ^= 0x10;
+    install_file("trace/ft1.bin", g_legacy, flen);
+    TEST_CHECK(firing_trace_open(1, scratch, sizeof(scratch), &v) == ESP_ERR_INVALID_CRC, "FTR2 corrupt middle batch rejects the file");
 }
 
 int main(void)

@@ -525,8 +525,9 @@ static int16_t history_pack_lead(float lead_c)
 {
     if (isnan(lead_c)) return 0;
     float cdc = lead_c * 100.0f;
-    if (cdc > 6000.0f) cdc = 6000.0f; /* the lead is clamped to +-60 C */
-    if (cdc < -6000.0f) cdc = -6000.0f;
+    const float lim = TC_LAG_COMP_MAX_CORR_C * 100.0f; /* the controller clamps the lead to this */
+    if (cdc > lim) cdc = lim;
+    if (cdc < -lim) cdc = -lim;
     return (int16_t)(cdc >= 0.0f ? cdc + 0.5f : cdc - 0.5f);
 }
 

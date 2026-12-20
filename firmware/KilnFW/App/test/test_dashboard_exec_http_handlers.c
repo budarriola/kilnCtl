@@ -67,7 +67,7 @@ bool profile_executor_run(uint8_t id, char *err, size_t cap)
 void profile_executor_halt(void) { f_halt_calls++; }
 bool profile_executor_pause(void) { f_pause_calls++; return f_pause_result; }
 bool profile_executor_resume(void) { f_resume_calls++; return f_resume_result; }
-static char f_resume_why[128];
+static char f_resume_why[256];
 bool profile_executor_resume_refusal(char *out, size_t cap)
 {
     snprintf(out, cap, "%s", f_resume_why);
@@ -340,6 +340,10 @@ static void test_stop_pause_resume(void)
     snprintf(f_resume_why, sizeof(f_resume_why), "the safety processor is tripped (clear the trip first) -- resume");
     TEST_CHECK(post_ok(profile_exec_resume_post_handler, "") == 400 && strstr(s_reply, "tripped") != NULL,
                "F5HOLDERFX4 LOW-1: gate refusal carries its reason, not 'nothing paused'");
+    /* LOW-1: a 190-char refusal (the longest single-bit text plus " -- resume") reaches the client whole */
+    memset(f_resume_why, 'x', 179); memcpy(f_resume_why + 179, " -- resume", 11);
+    TEST_CHECK(post_ok(profile_exec_resume_post_handler, "") == 400 && strstr(s_reply, " -- resume") != NULL,
+               "resume refusal of 189 chars keeps its tail (reply buffer >= READINESS_GATE_MSG_CAP)");
     f_resume_why[0] = 0;
     f_pause_result = true;
     TEST_CHECK(post_ok(profile_exec_pause_post_handler, "") == 200 && f_pause_calls == 2, "pause ok -> 200");

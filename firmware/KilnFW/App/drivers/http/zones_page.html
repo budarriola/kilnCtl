@@ -4856,10 +4856,15 @@ function pollFiringTraces() {
       html += '<li><a href="/api/firing_trace?id=' + encodeURIComponent(f.id) + '" download>Firing #' +
         kgEsc(String(f.id)) + '</a> -- ' + kgEsc(when) + ', ' + kgEsc(String(f.samples)) + ' min' +
         (f.closed ? '' : ' (not closed: interrupted or still running)') +
-        (f.truncated ? ' (truncated at 24 h)' : '') + '</li>';
+        (f.truncated ? ' (truncated at 24 h)' : '') + firingTraceKindNote(f) + '</li>';
     });
     el.innerHTML = html + '</ul>';
   }).catch(function () { el.innerHTML = ''; });
+}
+
+// histlead: an FTR1/FTR2 record stores the controller's compensated value (lead never recorded); say so beside it.
+function firingTraceKindNote(f) {
+  return (f && f.temp_kind === 'compensated') ? ' -- temperatures: controller value (older record)' : '';
 }
 
 function pollFiringStatsHistory() {

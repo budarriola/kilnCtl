@@ -8,6 +8,7 @@
 #include <string.h>
 
 #include "kiln/kiln_crc32.h"
+#include "tc_lag_comp.h" /* TC_LAG_COMP_MAX_CORR_C: the lead clamp */
 #include "kilnlink/kilnlink_frame.h" /* kilnlink_crc16_ccitt_false() -- CommonFW's CRC, no local CRC code */
 
 #ifdef ESP_PLATFORM
@@ -247,8 +248,9 @@ static int16_t lead_to_cdc(float l)
 {
     if (isnan(l)) return FT_TEMP_INVALID;
     float d = l * 100.0f;
-    if (d > 6000.0f) d = 6000.0f; /* the lead is clamped to +-60 C */
-    if (d < -6000.0f) d = -6000.0f;
+    const float lim = TC_LAG_COMP_MAX_CORR_C * 100.0f; /* the controller clamps the lead to this */
+    if (d > lim) d = lim;
+    if (d < -lim) d = -lim;
     return (int16_t)lroundf(d);
 }
 
@@ -433,11 +435,16 @@ esp_err_t firing_trace_open(uint32_t id, uint8_t *scratch, size_t cap, firing_tr
     return ESP_OK;
 }
 
-size_t firing_trace_csv_header(char *out, size_t cap)
+size_t firing_trace_csv_header(const firing_trace_view_t *v, char *out, size_t cap)
 {
+    /* FTR3 names the lead columns z<N>_lead_c; an FTR1/FTR2 export names its (empty) lead columns z<N>_lead_unknown_c so the file
+     * itself says the temperatures are the controller's compensated value and the lead was never recorded. */
+    const bool known = (v != NULL) && v->entry.temp_kind == FT_TEMP_KIND_MEASURED;
     int n = snprintf(out, cap,
                      "uptime_s,utc_epoch,setpoint_c,z0_temp_c,z1_temp_c,z2_temp_c,"
-                     "z0_duty_pct,z1_duty_pct,z2_duty_pct,segment,z0_lead_c,z1_lead_c,z2_lead_c\n");
+                     "z0_duty_pct,z1_duty_pct,z2_duty_pct,segment,%s,%s,%s\n",
+                     known ? "z0_lead_c" : "z0_lead_unknown_c", known ? "z1_lead_c" : "z1_lead_unknown_c",
+                     known ? "z2_lead_c" : "z2_lead_unknown_c");
     return (n > 0 && (size_t)n < cap) ? (size_t)n : 0;
 }
 

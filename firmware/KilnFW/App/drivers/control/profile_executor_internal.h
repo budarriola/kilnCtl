@@ -319,11 +319,12 @@ extern const char *PE_TAG;
  * (target_c is one ramp across every zone in a run, TODO.md 6A.5) but
  * actual/duty/guard each widen to one slot per zone. Per-slot size:
  *   2 (elapsed_periods) + 2 (desired_dc) + 2*3 (actual_dc) + 1*3 (duty_pct)
- *   + 1*3 (guard) = 16 bytes at MAX31856_CHANNEL_COUNT==3, vs. 8 before --
+ *   + 1*3 (guard) + 1 (zone_mask) = 17 bytes, sizeof 18 (2-byte aligned), at MAX31856_CHANNEL_COUNT==3, vs. 8 before --
  * NOT a naive 3x (24 bytes) because elapsed/desired are shared, not repeated
  * per zone. At HISTORY_MAX_SAMPLES==640 (profile_executor.h's own 2026-09-02
  * "display-only, right-sized to the two real consumers" comment) that's
- * 10240 bytes (10KB) -- down from 46080 bytes (45KB) at the old 2880-sample/
+ * 11520 bytes (11.25KB) -- histlead added lead_cdc[3] (+6 B: 23 B of fields, sizeof 24), so 640 slots are now 15360 bytes (15KB) of
+ * PSRAM; down from 46080 bytes (45KB) at the old 2880-sample/
  * 24h sizing, which itself would have been a real problem sitting in .bss
  * next to a board that has been found running with single-digit KB of
  * internal DRAM free (see s_exec_state_t.history's own comment below) -- so

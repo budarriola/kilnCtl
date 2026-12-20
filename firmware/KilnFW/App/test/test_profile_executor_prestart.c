@@ -18468,7 +18468,7 @@ static int pe_count_in_range(const char *begin, const char *end, const char *nee
 static void test_f5holderfx3_start_gate_pico_tripped(void)
 {
     TEST_SECTION("F5HOLDERFX3 LOW-1 -- start gate refuses a fresh Pico TRIPPED; warm replay never drives ON");
-    char err[160] = {0};
+    char err[READINESS_GATE_MSG_CAP] = {0};
     bool saved_force = g_stub_force_link_up;
     g_stub_force_link_up = true;
     g_stub_link_mode = 0;
@@ -18496,7 +18496,7 @@ static void test_f5holderfx3_start_gate_pico_tripped(void)
         }
         TEST_CHECK(ok, "every trip bit + 0xFFFF: refusal NUL-terminated, JSON-safe, ends with the what text");
     }
-    {   /* resume refusal remedy per bit, in the 128-byte s_resume_refusal buffer */
+    {   /* resume refusal remedy per bit, in a READINESS_GATE_MSG_CAP-sized buffer like s_resume_refusal */
         char r[192];
         g_stub_diag_trip_mask = 0x0200u | 0x0080u;
         relay_authority_start_blocked(NULL, r, sizeof(r), "resume");
@@ -18514,6 +18514,16 @@ static void test_f5holderfx3_start_gate_pico_tripped(void)
         relay_authority_start_blocked(NULL, r, sizeof(r), "resume");
         TEST_CHECK(strstr(r, "tripped (S1 over-temp limit). Fix the cause, then press Clear Trip on the Safety page (admin login needed) -- resume") != NULL,
                    "other bits: generic fix-the-cause text");
+        {   /* LOW-1: every single trip bit keeps its full text and the " -- resume" tail */
+            bool all = true;
+            for (unsigned b = 0; b < 16; b++) {
+                g_stub_diag_trip_mask = (uint16_t)(1u << b);
+                relay_authority_start_blocked(NULL, r, READINESS_GATE_MSG_CAP, "resume");
+                size_t L = strlen(r);
+                all = all && L > 10 && strcmp(r + L - 10, " -- resume") == 0;
+            }
+            TEST_CHECK(all, "every single trip bit: refusal text + \" -- resume\" fits READINESS_GATE_MSG_CAP untruncated");
+        }
         g_stub_diag_trip_mask = 0x0000u;
         relay_authority_start_blocked(NULL, r, sizeof(r), "resume");
         TEST_CHECK(strstr(r, "the safety processor tripped. Fix the cause") != NULL, "no mask reported yet: still a plain trip text");

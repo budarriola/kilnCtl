@@ -33,13 +33,13 @@ Stored per zone: the MEASURED temperature (calibrated, NOT lag-compensated: the 
 (what the PID and the guards use) is measured + lead.
 - Ring (640 samples, 30 s): measured int16 deci-degC, lead int16 centi-degC (clamped to +-60 C); slot 24 B (was 18), 15360 B of PSRAM (was 11520).
 - `GET /api/history.csv`: every old column keeps its name and position. `z<N>_actual_c` is now the MEASURED temperature (it was the compensated one:
-  nothing that reads it needs the compensated value, see ROADMAP). New columns at the END of each row, after `zone_mask`: `z0_lead_c,z1_lead_c,z2_lead_c`
+  every reader was checked: the web graph, the LCD graph and the PcTools WEB-DASH-09 case, none of which needs the compensated value). New columns at the END of each row, after `zone_mask`: `z0_lead_c,z1_lead_c,z2_lead_c`
   (degC, 2 decimals, `nan` with an invalid reading). Controller value = `z<N>_actual_c + z<N>_lead_c`. The web graph and the LCD graph plot the measured column.
   A CSV from older firmware has no lead columns and its `z<N>_actual_c` is the compensated value.
 - Durable firing trace (`GET /api/firing_trace?id=N`): file format FTR3, 26 B per sample (was 20). `z<N>_temp_c` is the measured temperature; `z0_lead_c,z1_lead_c,z2_lead_c`
-  are appended after `segment` (2 decimals, empty when the zone was inactive). Response header `X-Firing-Temp-Kind: measured`, and `temp_kind` in the list JSON.
-  Files written before FTR3 (FTR2, still readable) export the temperatures as they were stored, i.e. the compensated value; their lead columns are EMPTY (unknown) and
-  `X-Firing-Temp-Kind: compensated` / `"temp_kind":"compensated"` says so. Do not mix the two kinds in one plot without checking it.
+  are appended after `segment` (2 decimals, empty when the zone was inactive or its reading invalid). Response header `X-Firing-Temp-Kind: measured`, and `temp_kind` in the list JSON.
+  Files written before FTR3 (FTR2, still readable) export the temperatures as they were stored, i.e. the compensated value; their lead columns are named `z<N>_lead_unknown_c` and EMPTY (unknown), and
+  `X-Firing-Temp-Kind: compensated` / `"temp_kind":"compensated"` says so. The zones page firing list says `temperatures: controller value (older record)` for such entries. Do not mix the two kinds in one plot without checking it.
 - Still the controller's (compensated) value, and labelled so on the page: firing statistics (Firing quality table on the Zones page) and the run-quality headline.
-- Start refusal after a safety trip (web start, LCD "Cannot Start", readiness gate, resume): `the safety processor tripped (<trip names>). Fix the cause, then press Clear Trip on the Safety page (admin login needed)`
-  S7 says release the E-stop first; S9 says remove power at the breaker (not clearable); config-corrupt/self-test say power-cycle the safety processor.
+- Start refusal after a safety trip (web start, LCD "Cannot Start", readiness gate, autotune start, resume): `the safety processor tripped (<trip names>). Fix the cause, then press Clear Trip on the Safety page (admin login needed)`; the readiness-gate path prefixes `refused -- `, the relay-authority path appends ` -- <what>`.
+  Variants: S9 first with `NOT clearable here: remove power at the breaker and inspect the contactor`; S13/config-corrupt/self-test say `Power-cycle the safety processor`; S7 says release the E-stop first; S6a says `The main controller signalled a fault (a reboot can cause it): check the Safety page, then press Clear Trip (admin login needed)` (S6a means the main controller drove the fault line, a reboot is only one cause); the TEST trip says `Clear the trip on the Safety page when the test is done (admin login needed)`.

@@ -83,7 +83,7 @@ esp_err_t firing_trace_get_handler(httpd_req_t *req)
     httpd_resp_set_hdr(req, "X-Firing-Temp-Kind", v.entry.temp_kind == FT_TEMP_KIND_MEASURED ? "measured" : "compensated");
     httpd_resp_set_type(req, "text/csv");
     httpd_resp_set_hdr(req, "Content-Disposition", disp);
-    size_t o = firing_trace_csv_header(line, FT_CSV_LINE_CAP);
+    size_t o = firing_trace_csv_header(&v, line, FT_CSV_LINE_CAP);
     err = httpd_resp_send_chunk(req, line, (ssize_t)o);
     for (uint16_t i = 0; i < v.entry.n && err == ESP_OK; i++) {
         o = firing_trace_csv_row(&v, i, line, FT_CSV_LINE_CAP);

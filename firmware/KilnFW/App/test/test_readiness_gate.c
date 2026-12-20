@@ -391,12 +391,13 @@ static void test_trip_message_names_the_latched_reasons(void)
             bool named = strstr(m, safety_trip_words_short((uint8_t)(b + 1u))) != NULL;
             bool starts = strncmp(m, "refused -- the safety processor tripped (", 41) == 0;
             bool clearable = (b != 9u && b != 14u && b != 15u);
-            bool says_clear = strstr(m, "press Clear Trip on the Safety page (admin login needed)") != NULL;
-            bool fits_lcd = strlen(m) <= 160u; /* the LCD modal wraps this at 320 px without scrolling */
+            bool says_clear = strstr(m, "(admin login needed)") != NULL;
+            char bigm[1024]; readiness_gate_evaluate(&s_fake_facts, bigm, sizeof(bigm));
+            bool fits_lcd = strcmp(m, bigm) == 0; /* untruncated; the LCD modal is UI_CONFIRM_WIDTH_PX (400 px) wide and wraps it */
             ok = ok && named && starts && (clearable == says_clear) && fits_lcd;
             if (!(named && starts && (clearable == says_clear) && fits_lcd)) printf("  bit %u: %s\n", b, m);
         }
-        TEST_CHECK(ok, "every trip bit: plain text, its name, Clear Trip + admin login only where clearing helps, <= 160 chars");
+        TEST_CHECK(ok, "every trip bit: plain text, its name, Clear Trip + admin login only where clearing helps, untruncated in READINESS_GATE_MSG_CAP");
     }
     /* Every single bit and all bits, at the smallest real caller cap too. */
     {
@@ -457,7 +458,23 @@ static void test_trip_message_names_the_latched_reasons(void)
     TEST_CHECK(strstr(msg, "Power-cycle the safety processor") != NULL, "self-test fail remedy is power-cycle");
     s_fake_facts.safety_trip_mask = 0x0020u;
     readiness_gate_evaluate(&s_fake_facts, msg, sizeof(msg));
-    TEST_CHECK(strstr(msg, "A reboot latches S6a") != NULL, "S6a note");
+    TEST_CHECK(strstr(msg, "The main controller signalled a fault (a reboot can cause it)") != NULL &&
+               strstr(msg, "latches") == NULL, "S6a text: no blind-clear claim that a reboot latched it");
+    /* LOW-2: S9 first with its remedy even in a multi-bit mask and a small buffer */
+    {
+        static const uint16_t masks[] = {0x0207u, 0x02A5u /* 5 bits incl. S9 */, 0x8283u};
+        bool ok = true;
+        for (size_t k = 0; k < sizeof(masks) / sizeof(masks[0]); k++) {
+            char sm[96];
+            (void)safety_trip_refusal_words(masks[k], sm, sizeof(sm));
+            ok = ok && strstr(sm, "S9 contactor welded") != NULL && strstr(sm, "NOT clearable here") != NULL && memchr(sm, '\0', sizeof(sm)) != NULL;
+        }
+        TEST_CHECK(ok, "multi-bit masks: S9 name and NOT clearable remedy first, they survive a 96 B buffer");
+        char tm[READINESS_GATE_MSG_CAP];
+        (void)safety_trip_refusal_words(0x0008u, tm, sizeof(tm));
+        TEST_CHECK(strstr(tm, "when the test is done (admin login needed)") != NULL && strstr(tm, "Fix the cause") == NULL,
+                   "TEST trip (reason 4): clear it when the test is done, no fix-the-cause");
+    }
 }
 
 static void test_null_facts_are_not_a_green_light(void)

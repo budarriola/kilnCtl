@@ -57,6 +57,7 @@ _KILNFW = os.path.join(_REPO_ROOT, "firmware", "KilnFW")
 DEFAULT_PARTITIONS_CSV = os.path.join(_KILNFW, "partitions.csv")
 DEFAULT_PROFILES_TYPES_H = os.path.join(_KILNFW, "App", "drivers", "persist", "profiles_types.h")
 DEFAULT_EXECUTOR_INTERNAL_H = os.path.join(_KILNFW, "App", "drivers", "control", "profile_executor_internal.h")
+DEFAULT_FIRING_TRACE_H = os.path.join(_KILNFW, "App", "drivers", "persist", "firing_trace.h")
 DEFAULT_BUILTIN_TABLE_INC = os.path.join(_KILNFW, "App", "drivers", "persist", "profiles_builtin_table.inc")
 
 # --- Plan section 3's own worst-case unit costs (see module docstring) -----
@@ -102,10 +103,25 @@ def _count_builtin_profiles(path: str) -> int:
     return count
 
 
-def run(partitions_csv: str, profiles_types_h: str, executor_internal_h: str, builtin_table_inc: str) -> int:
+LFS_BLOCK_BYTES = 4096  # LittleFS block: each trace file occupies whole blocks
+
+
+def _firing_trace_cfg_bytes(firing_trace_h: str) -> tuple[int, int, int]:
+    """(per-file max, slots, worst-case bytes) of the durable firing traces on `cfg`: FT_SLOTS files plus one transient temp copy
+    during a whole-file rewrite, each at FT_FILE_MAX, rounded up to LittleFS blocks. FT_FILE_MAX is the header formula
+    FT_SAMPLES_OFF + FT_MAX_SAMPLES * FT_REC_SIZE + (FT_MAX_BATCHES - 1) * FT_BHDR_SIZE evaluated from the real #defines."""
+    d = {n: _read_int_define(firing_trace_h, n) for n in
+         ("FT_HDR_SIZE", "FT_BHDR_SIZE", "FT_REC_SIZE", "FT_MAX_SAMPLES", "FT_MAX_BATCHES", "FT_SLOTS")}
+    file_max = d["FT_HDR_SIZE"] + d["FT_BHDR_SIZE"] + d["FT_MAX_SAMPLES"] * d["FT_REC_SIZE"] + (d["FT_MAX_BATCHES"] - 1) * d["FT_BHDR_SIZE"]
+    blocks = -(-file_max // LFS_BLOCK_BYTES) * LFS_BLOCK_BYTES
+    return file_max, d["FT_SLOTS"], (d["FT_SLOTS"] + 1) * blocks
+
+
+def run(partitions_csv: str, profiles_types_h: str, executor_internal_h: str, builtin_table_inc: str,
+        firing_trace_h: str = DEFAULT_FIRING_TRACE_H) -> int:
     from kilnctrl.partition_table import parse_partitions_csv  # noqa: PLC0415
 
-    for path in (partitions_csv, profiles_types_h, executor_internal_h, builtin_table_inc):
+    for path in (partitions_csv, profiles_types_h, executor_internal_h, builtin_table_inc, firing_trace_h):
         if not os.path.isfile(path):
             return _fail(f"expected input not found: {path!r} -- repo layout changed?")
 
@@ -125,6 +141,7 @@ def run(partitions_csv: str, profiles_types_h: str, executor_internal_h: str, bu
         max_count = _read_int_define(profiles_types_h, "PROFILES_MAX_COUNT")
         firing_blob_bytes = _read_int_define(executor_internal_h, "PROFILE_FIRING_HISTORY_BLOB_SIZE_V1")
         builtin_count = _count_builtin_profiles(builtin_table_inc)
+        trace_file_max, trace_slots, trace_bytes = _firing_trace_cfg_bytes(firing_trace_h)
     except ValueError as exc:
         return _fail(str(exc))
 
@@ -144,7 +161,7 @@ def run(partitions_csv: str, profiles_types_h: str, executor_internal_h: str, bu
     cfg_stats = (user_slots + builtin_count) * CFG_STATS_JSON_BYTES
     cfg_kilncfg = CFG_KILNCFG_SLOTS * CFG_KILNCFG_JSON_BYTES
     cfg_logical = cfg_profiles + cfg_stats + CFG_ZONES_JSON_BYTES + cfg_kilncfg + CFG_MISC_JSON_BYTES
-    cfg_worst_case = int(cfg_logical * CFG_BLOCK_ROUNDING)
+    cfg_worst_case = int(cfg_logical * CFG_BLOCK_ROUNDING) + trace_bytes  # the traces are already block-rounded
     # The partition's own "keep ~2x the live set free for GC" rule (section 1)
     # is a SIZING guideline for choosing how large to grow `cfg` -- it is not
     # a stricter "must never exceed half-full" occupancy limit, so it is
@@ -173,7 +190,8 @@ def run(partitions_csv: str, profiles_types_h: str, executor_internal_h: str, bu
         f"cfg: worst case (block-rounded) {cfg_worst_case} B (0x{cfg_worst_case:x}) of "
         f"{cfg_bound} B (0x{cfg_bound:x}) -- {cfg_worst_case / cfg_bound:.0%} full "
         f"(with the partition's 2x GC-headroom rule applied: {cfg_with_gc_headroom} B, "
-        f"{cfg_with_gc_headroom / cfg_bound:.0%})"
+        f"{cfg_with_gc_headroom / cfg_bound:.0%}); includes the firing traces: {trace_slots} slots + 1 temp copy at "
+        f"{trace_file_max} B each = {trace_bytes} B"
     )
     if cfg_worst_case > cfg_bound:
         ok = False
@@ -200,8 +218,9 @@ def main() -> int:
     parser.add_argument("--profiles-types-h", default=DEFAULT_PROFILES_TYPES_H)
     parser.add_argument("--executor-internal-h", default=DEFAULT_EXECUTOR_INTERNAL_H)
     parser.add_argument("--builtin-table-inc", default=DEFAULT_BUILTIN_TABLE_INC)
+    parser.add_argument("--firing-trace-h", default=DEFAULT_FIRING_TRACE_H)
     args = parser.parse_args()
-    return run(args.partitions_csv, args.profiles_types_h, args.executor_internal_h, args.builtin_table_inc)
+    return run(args.partitions_csv, args.profiles_types_h, args.executor_internal_h, args.builtin_table_inc, args.firing_trace_h)
 
 
 if __name__ == "__main__":

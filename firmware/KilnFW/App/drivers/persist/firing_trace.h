@@ -1,8 +1,8 @@
 // firing_trace -- FD-02: durable per-firing temperature trace on the cfg LittleFS partition.
 //
 // /api/history.csv is a 640 x 30 s RAM ring lost on reboot. This module keeps, for the last
-// FT_SLOTS firings, one sample per minute (uptime, UTC epoch, setpoint, per-zone temperature as
-// int16 deci-C, per-zone duty, segment index) in "trace/ft<seq % 4>.bin".
+// FT_SLOTS firings, one sample per minute (uptime, UTC epoch, setpoint, per-zone MEASURED temperature as
+// int16 deci-C, per-zone duty, segment index, per-zone lag lead as int16 centi-C) in "trace/ft<seq % 4>.bin".
 //
 // FLOW. firing_trace_note() is RAM-only (called from the control tick under s_exec.lock): it appends
 // to a PSRAM buffer and never touches flash. Every FT_FLUSH_EVERY samples (and after the first sample)
@@ -27,13 +27,17 @@
 // WORST-CASE LOSS ON A POWER CUT: the samples not yet flushed, i.e. at most FT_FLUSH_EVERY (10) samples
 // = 10 minutes (plus the one or two appended while a flush is in flight), plus a torn batch.
 //
-// FTR3 (histlead): sample = 26 B (the 20 B above, then z0..z2 lead as int16 centi-degC); the temperature
-// columns are MEASURED, controller value = measured + lead. FTR1/FTR2 files (20 B, compensated, lead unknown)
-// still load and export: lead columns empty, entry.temp_kind = FT_TEMP_KIND_COMPENSATED.
-// SIZE (FTR2: sample = 20 B, FT_FILE_MAX 30104; FTR3: 26 B, FT_FILE_MAX 38744, +29 %; the 1440-sample = 24 h cap is
-// unchanged, so hours fit are unchanged and only the bytes per firing grow): cap FT_MAX_SAMPLES = 1440 (24 h); file = 24 B header + batches, at most
-// FT_FILE_MAX bytes per firing file, 4 slots (+ one transient temp copy during a rewrite) of the
-// 2.3 MB cfg partition. A firing longer than 24 h keeps its first 24 h and sets the "truncated" flag.
+// FTR3 (histlead): sample = 26 B (the 20 B of FTR2, then z0..z2 lead as int16 centi-degC); the temperature
+// columns are MEASURED (calibrated, not lag-compensated), controller value = measured + lead. FTR1/FTR2 files
+// (20 B, compensated, lead unknown) still load and export: the lead columns are named z<N>_lead_unknown_c and empty,
+// entry.temp_kind = FT_TEMP_KIND_COMPENSATED.
+// ROLLBACK: firmware from before FTR3 cannot read an FTR3 file. After a rollback it scans the slot files, skips the ones it
+// cannot parse, and may reuse an id and overwrite the newest trace slot. Trace data only; nothing else reads these files.
+// SIZE: FTR2 sample 20 B, FT_FILE_MAX 30104; FTR3 sample 26 B, FT_FILE_MAX 38744 (+29 %). The cap FT_MAX_SAMPLES = 1440
+// (24 h) is unchanged, so the hours that fit are unchanged and only the bytes per firing grow. File = 24 B header + batches,
+// at most FT_FILE_MAX bytes per firing file, 4 slots (+ one transient temp copy during a rewrite) of the
+// 2.3 MB cfg partition (worst case 5 x 38744 = 193720 B). A firing longer than 24 h keeps its first 24 h and sets the
+// "truncated" flag.
 //
 // Integrity: header carries a CommonFW kilnlink_crc16_ccitt_false(); each batch a kiln_crc32_le().
 #ifndef FIRING_TRACE_H
@@ -135,7 +139,7 @@ typedef struct {
 esp_err_t firing_trace_open(uint32_t id, uint8_t *scratch, size_t cap, firing_trace_view_t *out);
 
 /* CSV helpers: both return bytes written (excluding NUL), 0 on overflow. */
-size_t firing_trace_csv_header(char *out, size_t cap);
+size_t firing_trace_csv_header(const firing_trace_view_t *v, char *out, size_t cap);
 size_t firing_trace_csv_row(const firing_trace_view_t *v, uint16_t idx, char *out, size_t cap);
 #define FT_CSV_LINE_CAP 160u
 
