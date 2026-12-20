@@ -769,12 +769,21 @@ validator and converter (`persist/zones_thermo_mask.h` is the single copy):
 
 ## Thermocouple sheath-lag lead on S1/S2 (capped by temperature)
 
-With `tc_sheath_tau_s` (param 0x010B) above 0, S1/S2 judge `raw + max(0, lead)`, where the lead is `tau_eff x slope` and `tau_eff` is the setting
-capped by the measured temperature: 60 s up to 600 C, 31 s at 900 C, 20 s at 1100 C, 15 s from 1250 C, linear in between (a setting above 60 s acts
-as 60 s; a hot protection tube lags less than a cold one, so a fixed lead overstated it near the 1300 C ceiling and caused false trips). The ESP
-(KilnFW) and the Pico (SaftyFW) compile the same `tc_lag_comp.c`, so the two curves cannot differ within one release; the ESP pins this with
-`test_tc_lag_comp.c` and the Pico with `test_thermo_task_faults.c` (lead at 500 C and above 1250 C). A mixed pair during an update (older Pico with newer ESP, or the
-reverse) only means the older side keeps the fixed lead of the pre-cap behaviour (longer lead near the ceiling, as before) until both sides are updated; no
-guard is removed or loosened by the cap on either side. Trade-off: near the ceiling the lead is shorter, so a welded-on kiln trips S1 and guard 5 a few
-seconds later in true temperature than with the old fixed 60 s lead (sim: 1301.7 C against 1298.6 C true at the first trip); the raw reading is still
-checked against the same ceiling.
+With `tc_sheath_tau_s` (param 0x010B) above 0, S1/S2 judge `raw + max(0, lead)`, where the lead is `tau_eff x slope` and
+`tau_eff = min(60, setting, max(cap(T), setting x cap(T) / 60))`. `cap(T)` is 60 s up to 600 C, 31 s at 900 C, 20 s at 1100 C, 15 s from 1250 C,
+linear in between. For a setting up to 60 s this is exactly `min(setting, cap(T))`. A setting above 60 s only strengthens the hot lead (90 s gives 60 s
+to 600 C, 46.5 s at 900 C, 30 s at 1100 C, 22.5 s at 1250 C; 240 s and above stay at 60 s) and never acts as more than 60 s. The ESP (KilnFW) and the
+Pico (SaftyFW) compile the same `tc_lag_comp.c`; the ESP pins it with `test_tc_lag_comp.c` and the Pico with `test_thermo_task_faults.c`.
+
+Invariant, on both processors: the guards judge `raw + max(0, lead)`, so the compensated trip is never later than the trip with no compensation at all.
+The cap does not remove that. What it changes, compared with the old fixed lead, is the margin: near the ceiling the lead is shorter, so a welded-on kiln
+trips S1 and guard 5 later by the reduced lead. Sim (all SSRs stuck on from a 1250 C hold, production `tc_lag_comp` stepped): no lead 1301.7 C true at the
+trip (33 s after true 1300 C); capped lead, setting 60 s: 1300.9 C (18 s after, lead about 0.8 C at the trip); the old fixed 60 s lead: 1298.6 C (before
+true 1300 C). A tube that lags more than the curve when hot (the reviewer's heavy tube, 93 / 43 / 28 / 21 s at 600 / 900 / 1100 / 1250 C) gets closer to the
+uncompensated trip at setting 60 s; raising the setting above 60 s (rule above) recovers part of it (heavy tube, setting 90: trips earlier and at a lower true
+temperature than setting 60; both rows are in `test_tc_lag_sim.c` and `test_thermo_task_faults.c`).
+
+This is a trade-off accepted by the coordinator on 2026-12-20, pending owner confirmation. The raw reading is still checked against the same ceiling.
+
+Mixed pair during an update: a new ESP with an old Pico means the Pico keeps the old fixed lead, so the old nuisance S1 trips near the ceiling can persist
+until the Pico is updated. That is the safe direction (earlier trip), and the update flow updates both sides.

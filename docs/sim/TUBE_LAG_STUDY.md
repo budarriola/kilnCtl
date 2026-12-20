@@ -264,7 +264,8 @@ After the cut the true field rose at most 1 C above its value at the trip: K4 op
 |---|---|---|---|
 | bare | 3.0 | 1301.0 | 20 |
 | tube, tau 0 | 3.0 | 1301.7 | 33 |
-| tube, tau 60 | 3.1 | 1298.6 | trips before true 1300 |
+| tube, tau 60 (capped lead, lead 0.8 C at the trip) | 3.1 | 1300.9 | 18 |
+| tube, tau 60, old fixed lead (reference) | 3.1 | 1298.6 | trips before true 1300 |
 | tube, tau(T) | 3.0 | 1301.0 | 19 |
 | fixed60 plant | 3.0 | 1306.0 | 120 |
 
@@ -445,15 +446,14 @@ hold 0 (cones 06 / 04 / 6 / 10: -0.03 / -0.02 / +0.09 / +0.08 on the middle zone
 removes an over-fire. Max true field above the programmed peak (60 s mean): at most +1.5 C (bare cone 06 hold 10) and below the peak at hold 0. The cone 10 "trips while cooling" row above and its G4 drift x9 refer to the old programmed cool.
 
 Cost of the shorter lead: guard 5 and S1 see less lead near the ceiling. Stuck-on from a cone 10 firing: guard 5 trips at 124 s instead of 78 s, true field 1301 C
-instead of 1296 C. All SSRs stuck on from a 1250 C hold (Part 2c): first S1/G5 trip at a true 1301.7 C (before 1298.6 C), the same as the uncompensated tube. The trip is
-33 s after the true field passes 1300 C; before, it came before that. Real faults (Part 2b) are detected as before within +-60 s: weld 380 / 206 / 591 s (13 / 600 / 1250 C) against
+instead of 1296 C. All SSRs stuck on from a 1250 C hold (Part 2c): first S1/G5 trip at a true 1300.9 C with the capped lead at setting 60 (18 s after true 1300 C; before the cap 1298.6 C; with no lead 1301.7 C, 33 s after). The earlier
+figure of 1301.7 C was the uncompensated result. A setting above 60 s strengthens the hot lead (effective tau = min(60, setting, max(cap, setting x cap / 60))). Real faults (Part 2b) are detected as before within +-60 s: weld 380 / 206 / 591 s (13 / 600 / 1250 C) against
 383 / 206 / 546 s, K4 open 840 s against 902 s, TC pulled out and shorted unchanged.
 
 Lead error (Part 3d, 60 s mean, true field minus controller reading, middle zone) at 60 C/h: +0.3 C at 900, 1100 and 1250 C (before -0.2, -0.3, -0.5); at 300 C/h: +1.5 / +3.6 / +1.3 C
 (before -2.5 / -0.1 / +7.6). The cap under-leads a fast ramp slightly; the fixed 60 s over-led it.
 
-Open: the Pico (SaftyFW) compiles the same `tc_lag_comp.c`, so its J7 lead is capped the same way when it is next built; its host tests (`test_thermo_task_faults.c`,
-taus 180 and 300) were not run or changed in this package.
+The Pico (SaftyFW) compiles the same `tc_lag_comp.c`; its host tests (`test_thermo_task_faults.c`) pin the cap and run the stuck-on rows with fixed-lag plants.
 
 Cone 10 "G4 drift x9" (cooling column), checked with `KILN_TUBE_VERBOSE=1`: they fall INSIDE the schedule's controlled-cool segment (it began at 53697 s; the setpoint is still
 falling from 1285 toward 600 C at 500 C/h, so the executor is running and guard 4 would be too), not after the schedule ended. All three zones, three trips each: zones 0 / 1 / 2 at

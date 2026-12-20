@@ -72,7 +72,7 @@ An over-set tau trips early (safe side); an under-set tau still trips sooner tha
 
 ## Simulation (`App/test/test_tc_lag_sim.c`)
 
-Since the cap, the simulated tube lags along the same temperature curve (its setting is the cold lag), so settings above 60 s give the same row as 60 s.
+The sim plants use fixed lags (plain constants, never the production function); the heavy-tube row uses a fixed table 93 / 43 / 28 / 21 s at 600 / 900 / 1100 / 1250 C. A setting above 60 s only strengthens the hot lead and never acts as more than 60 s.
 
 Ramp tracking error at 300 C/h, in C (mean absolute error after settling):
 
