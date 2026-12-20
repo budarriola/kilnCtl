@@ -10452,11 +10452,12 @@ static void test_ct_norm_drift_never_gates(void)
      * status / JSON copies; anything else is a read that could gate something. */
     static const char *const names[] = {"ctn_mask", "ct_norm_drift_mask", "ctn_mean_a", "ct_norm_drift_a"};
     static const char *const allowed[] = {
-        "s_exec.ctn_mask &= (uint8_t)~bit;", "s_exec.ctn_mask |= bit;", "else if (s_exec.ctn_mask & bit) {",
+        "s_exec.ctn_mask &= (uint8_t)~bit;", "s_exec.ctn_mask |= bit;", "} else if (s_exec.ctn_mask & bit) {",
         "s_exec.ctn_mean_a[zi] = 0.0f;", "s_exec.ctn_mean_a[zi] = mean;", "s_exec.ctn_mean_a[zi] = mean; ",
         "s_exec.ctn_mask = 0;", "memset(s_exec.ctn_mean_a, 0, sizeof(s_exec.ctn_mean_a));",
         "out->ct_norm_drift_mask = s_exec.ctn_mask;", "memcpy(out->ct_norm_drift_a, s_exec.ctn_mean_a, sizeof(out->ct_norm_drift_a));",
-        "st->ct_norm_drift_mask", "st->ct_norm_drift_a[zi]",
+        "o = json_append_clamped(json, cap, o, \",\\\"ct_drift\\\":%u,\\\"ct_drift_a\\\":[\", (unsigned)st->ct_norm_drift_mask);",
+        "double a = (double)st->ct_norm_drift_a[zi];",
     };
     size_t files_scanned = 0;
     bool bad = false;
@@ -10495,7 +10496,12 @@ static void test_ct_norm_drift_never_gates(void)
             for (size_t n = 0; n < 4; n++) if (strstr(buf, names[n])) names_it = true;
             if (names_it) {
                 bool ok = false;
-                for (size_t k = 0; k < sizeof allowed / sizeof allowed[0]; k++) if (strstr(buf, allowed[k])) ok = true;
+                char *tb = buf;
+                while (*tb == ' ' || *tb == '\t') tb++;
+                size_t tl = strlen(tb);
+                while (tl > 0 && (tb[tl - 1] == ' ' || tb[tl - 1] == '\t' || tb[tl - 1] == '\r')) tb[--tl] = '\0';
+                /* the WHOLE trimmed line must be a listed statement: a listed statement with an extra read on the same line is not allowed */
+                for (size_t k = 0; k < sizeof allowed / sizeof allowed[0]; k++) if (strcmp(tb, allowed[k]) == 0) ok = true;
                 /* declarations / copies of the fields in the executor and status headers are not .c lines; a .c line naming the field must be allowed */
                 if (!ok) { bad = true; printf("  unlisted use of the drift notice in %s: %s\n", files[f], buf); }
             }
