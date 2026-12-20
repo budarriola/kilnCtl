@@ -2362,7 +2362,7 @@ try {
     # AUTOTUNE_ALL_ZONES.md E2 (sec 7.5): the engine-in-the-loop harness. #includes the five
     # autotune_engine*.c files plus autotune_engine_host_stubs.h (shared with test_autotune_engine_prestart.c)
     # and drives them against the S1 sim_kiln plant at 1 s ticks. Same link set as the prestart executable
-    # (real thermal_guard/heater_output/pid_autotune/...) minus unit_pref_fake.c plus nothing else.
+    # (real thermal_guard/heater_output/pid_autotune/...) plus unit_pref_fake.c and sim_plant.c / sim_kiln_presets.c (linked below).
     $exeSz = Join-Path $outDir "kilnctl_host_tests_sim_autotune_szct.exe"
     $szObjDir = Join-Path $outDir "szct"
     New-Item -ItemType Directory -Force -Path $szObjDir | Out-Null

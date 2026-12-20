@@ -1,18 +1,11 @@
-// sim_autotune_szct (single-zone relay: guard 3 CT evidence in the fully-off low half-cycles) derived from sim_autotune_engine -- E2 of docs/AUTOTUNE_ALL_ZONES.md (sec 7.5): the engine-in-the-loop harness.
+// sim_autotune_szct: single-zone RELAY autotune, guard 3's CT evidence in the fully-off low half-cycles (package szct).
 //
-// The REAL autotune_engine*.c (all five files, #included into this one translation unit like
-// test_autotune_engine_prestart.c does) runs against the S1 plant (sim_kiln, sim_kiln_presets.c) at 1 s ticks:
-//   - MAX31856_read_all() is replaced by the plant's quantised readings (every plant zone is a channel);
-//   - the relay-mask write is replaced by a recorder; the delivered duty of a 1 s tick is the relay state the
-//     engine's real heater_output.c left at the end of that tick, fed back into sim_kiln_step();
-//   - the clock (g_test_stub_tick) advances 1 s per tick; the executor is faked at its start/zone-active API by
-//     the shared stubs (autotune_engine_host_stubs.h, extracted from the prestart test).
-// E3 adds the M1 orchestrator cases (plan 7.5 cases 2-20) on top of this harness; E2 pins case 1's core: a
-// single-zone STEP run reaches DONE on a small kiln and the fit matches the plant, and every big preset is stopped
-// by A0a while the small ones are not. Target and relay runs are left to E3 (see the plan E2 row). GOLDEN (below) is checked with a tolerance far above float
-// noise; the harness is deterministic and prints the observed values so a drift is visible.
+// The REAL autotune_engine*.c (#included into this translation unit like sim_autotune_engine.c) runs against the S1 plant (sim_kiln, sim_kiln_presets.c)
+// at 1 s ticks, with MAX31856_read_all() replaced by the plant's quantised readings and the relay-mask write replaced by a recorder; the delivered duty of a
+// tick is the relay state the engine's real heater_output.c left. A weld is injected at the start of a low half-cycle, with and without a CT model; healthy
+// runs with slow and noisy CTs must finish with the same stored gains. Deterministic: it pins exact tick counts for the no-CT case (= origin/dev).
 //
-// Own executable (build_host_tests.ps1 "sim_autotune_engine"): defines the real zones_config_* fakes and s_at.
+// Own executable (build_host_tests.ps1 "sim_autotune_szct"): defines the real zones_config_* fakes and s_at.
 #include <math.h>
 #include <stdbool.h>
 #include <stdint.h>

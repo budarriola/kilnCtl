@@ -322,7 +322,7 @@ static void szct_tests(void)
         in.setpoint_c = in.measurement_c;
         tripped = thermal_guard_tick(&s, &cfg, &in);
     }
-    TEST_CHECK(!tripped || s.reason != THERMAL_GUARD_TRIP_RUNAWAY, "szct (c) no CT: the margin and rate paths stay unarmed in a written-off low half-cycle");
+    TEST_CHECK(!tripped, "szct (c) no CT: the margin and rate paths stay unarmed in a written-off low half-cycle");
     /* (d) CT absent (ct_evidence false) with the flag set never trips on current. */
     thermal_guard_reset(&s);
     in = base_input();
@@ -334,6 +334,28 @@ static void szct_tests(void)
     tripped = false;
     for (tick = 1; tick <= 400 && !tripped; tick++) tripped = thermal_guard_tick(&s, &cfg, &in);
     TEST_CHECK(!tripped, "szct (d) no per-zone CT evidence: no trip");
+    /* (e) stretch -> heat-off window -> stretch: nothing carries over and nothing trips early. */
+    thermal_guard_reset(&s);
+    in = base_input();
+    in.dt_s = 1.0f;
+    in.ct_evidence = true;
+    in.ct_current_a = 10.0f;
+    in.ct_weld_threshold_a = 1.5f;
+    tripped = false;
+    for (tick = 1; tick <= 60 && !tripped; tick++) { in.commanded_duty = 0.15f; in.relay_written_off = true; tripped = thermal_guard_tick(&s, &cfg, &in); }
+    TEST_CHECK(!tripped && s.ct_stretch_active, "szct (e) 60 s into a stretch: no trip yet");
+    /* a heat-off window (commanded 0) takes over, with CT at 0 A so only the wait is observed */
+    in.ct_current_a = 0.0f;
+    in.commanded_duty = 0.0f;
+    for (tick = 1; tick <= 10 && !tripped; tick++) tripped = thermal_guard_tick(&s, &cfg, &in);
+    TEST_CHECK(!tripped && !s.ct_stretch_active && s.off_window_active, "szct (e) the heat-off window clears the stretch flag");
+    /* back to a stretch with 10 A: the wait and the sustain start from zero (trip at about 90 s, not sooner) */
+    in.ct_current_a = 10.0f;
+    in.commanded_duty = 0.15f;
+    in.relay_written_off = true;
+    int back = -1;
+    for (tick = 1; tick <= 200 && !tripped; tick++) { tripped = thermal_guard_tick(&s, &cfg, &in); if (tripped) back = tick; }
+    TEST_CHECK(tripped && back >= 90 && back <= 95, "szct (e) a new stretch after a heat-off window needs the full wait and sustain again");
 }
 
 void run_test_thermal_guard(void)
