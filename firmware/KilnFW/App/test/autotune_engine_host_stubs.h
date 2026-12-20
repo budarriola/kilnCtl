@@ -951,6 +951,11 @@ bool zones_config_get_tc_sheath_tau(uint8_t zone_index, float *out_tau_s)
 {
     if (zone_index >= MAX31856_CHANNEL_COUNT || !out_tau_s) return false;
     *out_tau_s = s_stub_tc_sheath_tau_s[zone_index];
+    if (!(*out_tau_s > 0.0f)) {
+        /* The sim knob KILN_SFE_TC_TAU (sim_firing_eval.c compensates the controller reading with it) also gives the relay phase its lead. */
+        const char *e = getenv("KILN_SFE_TC_TAU");
+        if (e && *e) *out_tau_s = (float)atof(e);
+    }
     return true;
 }
 bool zones_config_set_tc_sheath_tau(uint8_t zone_index, float tau_s)

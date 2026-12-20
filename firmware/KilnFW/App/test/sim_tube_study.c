@@ -114,9 +114,10 @@ static float cmp_hook(void *vc, int z, float q, float dt)
     c->raw[z] = q;
     c->lead[z] = 0.0f;
     if (c->mode == CMP_FIXED) {
-        float est = tc_lag_comp_step(&c->st[z], c->tau_s, q, isfinite(q), dt, NULL);
-        c->lead[z] = c->st[z].corr_c;
-        return est;
+        /* The production path: the reading goes on unchanged; sim_firing_eval compensates the controller's reading through the real
+         * tc_lag_comp_step (sfe_cfg_t::tc_cfg_tau_s) and identification sees the measured one. The lead comes from the tick info
+         * (guard_trace fills lead[]). */
+        return q;
     }
     if (c->mode == CMP_SCHED) {
         /* the production algorithm (two cascaded derivative low-passes, lead = tau * slope, clamp 60 C) with tau taken from
@@ -202,6 +203,7 @@ typedef struct {
     double ct_weld_t, ct_dead_t; /* first time (s) either held CT_PROTO_S after arm_t; < 0 none */
     float g3_settle_used[NZ];
     double cool_t0;         /* the schedule's cool segment began (s); trips after it are cooling trips */
+    bool own_lead;          /* the post-schedule loop steps the lead itself (the session has ended: no tick info) */
 } gctx_t;
 static double s_dump_t0, s_dump_t1;
 static int (*s_phase_fn)(void); /* the engine's all-zones phase (-1 none); set once the engine is included */
@@ -223,10 +225,12 @@ static float mirror_sanity_rate(float target_rate_c_per_s, bool stretch)
     float r = fabsf(target_rate_c_per_s) * 60.0f;
     return (r > 0.0f && r < 0.5f) ? r : 0.5f;
 }
-static float mirror_drift_band(float lock_band_c, bool extend)
+static float mirror_drift_band(float lock_band_c, bool extend, float lead_c)
 {
     float ext = ((lock_band_c > 0.0f) ? lock_band_c : 25.0f) + 5.0f;
-    return (extend && ext > 25.0f) ? ext : 25.0f;
+    float off = lead_c > 0.0f ? lead_c : 0.0f; /* profile_executor_guard_drift_band_c(): the lead is added to guard 4's band, capped at 30 C */
+    if (off > 30.0f) off = 30.0f;
+    return ((extend && ext > 25.0f) ? ext : 25.0f) + off;
 }
 static void gctx_init(gctx_t *g, int nz, cmp_ctx_t *cmp, float pico_tau, const sfe_zone_t *z)
 {
@@ -268,11 +272,22 @@ static void gctx_event(gctx_t *g, double t, int zone, int reason, bool pico, con
     }
     if (s_verbose) printf("    TRIP t=%.0f s %s zone %d reason %d (engine phase %d): %s\n", t, pico ? "PICO" : "ESP", zone, reason, s_phase_fn ? s_phase_fn() : -1, detail);
 }
-static void guard_trace(void *vctx, float t_s, const float sp[SFE_MAX_ZONES], const float rd[SFE_MAX_ZONES], const float duty[SFE_MAX_ZONES],
+static void guard_trace(void *vctx, float t_s, const float sp[SFE_MAX_ZONES], const float rd_in[SFE_MAX_ZONES], const float duty[SFE_MAX_ZONES],
                         const bool relay[SFE_MAX_ZONES])
 {
     gctx_t *g = (gctx_t *)vctx;
     const sfe_tick_info_t *ti = sfe_tick_info();
+    /* rd = the controller reading (what the study scores as "controller reading"): in the production-path mode the trace carries the measured
+     * reading and the lead comes from the tick info, so the controller reading is their sum, as profile_executor's actual_c is. */
+    float rd[SFE_MAX_ZONES];
+    for (int i = 0; i < SFE_MAX_ZONES; i++) rd[i] = rd_in[i];
+    if (g->cmp && g->cmp->mode == CMP_FIXED && ti->meas_valid && !g->own_lead) {
+        for (int i = 0; i < g->nz; i++) {
+            g->cmp->lead[i] = ti->lead_c[i];
+            g->cmp->raw[i] = ti->meas_c[i];
+            rd[i] = ti->meas_c[i] + ti->lead_c[i];
+        }
+    }
     if (g == &s_bu_g) s_bu_res = fx_result();
     g->t_now = t_s;
     for (int i = 0; i < g->nz; i++) g->rd[i] = rd[i], g->sp[i] = sp[i];
@@ -319,10 +334,10 @@ static void guard_trace(void *vctx, float t_s, const float sp[SFE_MAX_ZONES], co
         thermal_guard_cfg_t c = g->gc[i];
         if (ti->valid) {
             c.sanity_rate_c_per_min = mirror_sanity_rate(ti->stretched ? ti->stretch_rate_c_per_s : rate_cpm / 60.0f, ti->stretched);
-            c.drift_hysteresis_c = mirror_drift_band(ti->lock_band_c, ti->ramp_lock_held || ti->arrival_waiting);
+            c.drift_hysteresis_c = mirror_drift_band(ti->lock_band_c, ti->ramp_lock_held || ti->arrival_waiting, g->cmp ? g->cmp->lead[i] : 0.0f);
         } else {
             c.sanity_rate_c_per_min = (rate_cpm > 0.0f && rate_cpm < 0.5f) ? rate_cpm : 0.5f;
-            c.drift_hysteresis_c = 25.0f;
+            c.drift_hysteresis_c = mirror_drift_band(0.0f, false, g->cmp ? g->cmp->lead[i] : 0.0f);
         }
         c.cross_zone_max_delta_c = g->cross_zone_delta_c, c.cross_zone_period_s = g->cross_zone_period_s;
         if (s_g3k > 0.0f && g->l_meas[i] > 0.0f) c.off_settle_s = fmaxf(120.0f, s_g3k * g->l_meas[i]); /* prototype */
@@ -450,6 +465,9 @@ static void tube_set_template(const sfe_cfg_t *t, float max_temp_c, float max_ra
     c.plant.sensor_noise_c = s_noise_c;
     c.reading_hook = cmp_hook;
     c.reading_hook_ctx = &s_bu_cmp;
+    c.tc_cfg_tau_s = s_bu_cmp.mode == CMP_FIXED ? s_bu_cmp.tau_s : 0.0f; /* production path: tc_lag_comp_step on the controller reading */
+    c.tc_ident_legacy = false;
+    for (int z = 0; z < MAX31856_CHANNEL_COUNT; z++) (void)zones_config_set_tc_sheath_tau((uint8_t)z, c.tc_cfg_tau_s); /* the relay phase's lead */
     {
         cmp_mode_t m = s_bu_cmp.mode;
         float tau = s_bu_cmp.tau_s;
@@ -660,6 +678,7 @@ static void firing(const study_cfg_t *sc, const sfe_zone_t z[SFE_MAX_ZONES], boo
     for (int k = 0; k < nseg; k++) cfg.seg[k] = seg[k];
     cmp_setup(&cmp, sc);
     cfg.reading_hook = cmp_hook, cfg.reading_hook_ctx = &cmp;
+    cfg.tc_cfg_tau_s = sc->cmp == CMP_FIXED ? sc->tau : 0.0f, cfg.tc_ident_legacy = false; /* production path */
     gctx_init(&g, NZ, &cmp, sc->tau, z);
     cfg.trace = guard_trace, cfg.trace_ctx = &g;
     sfe_fake_zone_cfg_clear();
@@ -815,9 +834,14 @@ static void firing(const study_cfg_t *sc, const sfe_zone_t z[SFE_MAX_ZONES], boo
                     for (int i = 0; i < NZ; i++) {
                         float q = sim_max31856_quantize_tc(sim_kiln_reading_c(st, pc, i));
                         zrd[i] = cmp_hook(&cmp, i, q, 1.0f);
+                        if (cmp.mode == CMP_FIXED) { /* the session is over: step the production lead here, same estimator and tau */
+                            zrd[i] = tc_lag_comp_step(&cmp.st[i], cmp.tau_s, q, isfinite(q), 1.0f, NULL);
+                            cmp.lead[i] = cmp.st[i].corr_c;
+                        }
                         zre[i] = false; /* nothing commanded: the executor is done (the CT sees a weld through g.st) */
                     }
                     for (int i = 0; i < NZ; i++) g.thermal_off[i] = true;
+                    g.own_lead = true;
                     guard_trace(&g, (float)(g.t_now + 1.0), zsp, zrd, zdu, zre);
                     float s = st->zone[fz].sensor_node_c, e = st->zone[fz].element_c;
                     if (s > o->s_max) o->s_max = s;

@@ -70,6 +70,19 @@ extern "C" {
  * ticks at 1 Hz; 10 C/s is ~36000 C/h). Treated as a glitch: filter reset. */
 #define TC_LAG_COMP_GLITCH_C 10.0f
 
+/* Cap on the lead time constant by measured temperature (piecewise linear, flat outside): a protection tube lags
+ * less the hotter it is, and a fixed configured tau overstates the lead at cone 10. The configured tau is only
+ * ever LOWERED by this, never raised. A Pico copy of this table is checked against these constants. */
+#define TC_LAG_COMP_CAP_POINTS 4
+#define TC_LAG_COMP_CAP_T0_C 600.0f
+#define TC_LAG_COMP_CAP_S0 60.0f
+#define TC_LAG_COMP_CAP_T1_C 900.0f
+#define TC_LAG_COMP_CAP_S1 31.0f
+#define TC_LAG_COMP_CAP_T2_C 1100.0f
+#define TC_LAG_COMP_CAP_S2 20.0f
+#define TC_LAG_COMP_CAP_T3_C 1250.0f
+#define TC_LAG_COMP_CAP_S3 15.0f
+
 typedef struct {
     bool     primed;     /* prev_c holds a trusted reading */
     float    prev_c;     /* previous valid reading */
@@ -86,6 +99,11 @@ typedef struct {
  * resets is incremented, not cleared, so callers can see that a reset
  * happened. A zeroed struct is a valid, unprimed state. */
 void tc_lag_comp_reset(tc_lag_comp_state_t *st);
+
+/* min(configured_tau_s, cap(measured_c)). configured <= 0 stays as given (off); a non-finite measured_c gives the
+ * configured value unchanged. Used inside tc_lag_comp_step: st->tau_s keeps the CONFIGURED tau, so a move of the
+ * effective tau never resets the filter. */
+float tc_lag_comp_effective_tau_s(float configured_tau_s, float measured_c);
 
 /* Filter time constant of each of the two derivative stages for a sheath
  * tau: clamp(tau / 4, 5 s, 60 s). */

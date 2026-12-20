@@ -64,7 +64,9 @@ static sim_result_t run(float tau_true, float tau_set, float ramp_cph, bool spik
         /* plant */
         T += (SIM_G * u - (T - 20.0f) / SIM_TAU_KILN) * SIM_DT;
         if (tau_true > 0.0f) {
-            Tj += (T - Tj) * (SIM_DT / tau_true);
+            /* The tube lags less the hotter it is (docs/sim/TUBE_LAG_STUDY.md); tau_true is its lag when cold, and the
+             * compensation caps the configured tau along the same curve (tc_lag_comp_effective_tau_s). */
+            Tj += (T - Tj) * (SIM_DT / tc_lag_comp_effective_tau_s(tau_true, Tj));
         } else {
             Tj = T;
         }
@@ -123,7 +125,7 @@ static void stuck_on(float tau_true, float tau_set, int *t_true, int *t_raw, int
     *t_true = *t_raw = *t_comp = -1;
     for (int t = 0; t < 3000; t++) {
         T += (SIM_G * 1.0f - (T - 20.0f) / SIM_TAU_KILN) * SIM_DT;
-        Tj = tau_true > 0.0f ? Tj + (T - Tj) * (SIM_DT / tau_true) : T;
+        Tj = tau_true > 0.0f ? Tj + (T - Tj) * (SIM_DT / tc_lag_comp_effective_tau_s(tau_true, Tj)) : T; /* hot tube: lag capped as the compensation caps it */
         float est = tc_lag_comp_step(&lag, tau_set, Tj, true, SIM_DT, NULL);
         (void)est;
         thermal_guard_input_t in = {0};
@@ -169,7 +171,7 @@ void run_test_tc_lag_sim(void)
             }
             /* Uncompensated, the true kiln runs ahead of the lagging reading
              * by about tau * rate: that is the problem being fixed. */
-            float lag_c = tt * ramps[ri] / 3600.0f;
+            float lag_c = tc_lag_comp_effective_tau_s(tt, 20.0f) * ramps[ri] / 3600.0f; /* the tube's lag below 600 C (the cap's flat part) */
             TEST_CHECK(off.ramp_err > 0.7f * lag_c, "sim: uncompensated ramp error shows the sheath lag");
             /* Correct tau removes most of it; a 50% mis-set still helps. */
             TEST_CHECK(on.ramp_err < 0.3f * off.ramp_err + 1.0f, "sim: correct tau cuts ramp error by 70%+");
