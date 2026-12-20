@@ -19902,12 +19902,12 @@ static void test_e3i_normal_run_unchanged(void)
     s_test_profiles_http_get_out = p;
     char err[160] = {0};
     s_exec.g3_on_a[0] = 9.0f; /* a previous run saw this zone's CT on-current */
-    s_exec.ctn_mask = 0x01; s_exec.ctn_on_s[0] = 30.0f; s_exec.ctn_as[0] = 390.0f; s_exec.ctn_stretch_s[0] = 5.0f; /* ctnormdrift: a previous run's notice */
+    s_exec.ctn_mask = 0x01; s_exec.ctn_on_s[0] = 30.0f; s_exec.ctn_as[0] = 390.0f; s_exec.ctn_stretch_s[0] = 5.0f; s_exec.ctn_mean_a[0] = 13.0f; /* ctnormdrift: a previous run's notice */
     s_exec.g3_noi_s[0] = 20.0f; /* and had accumulated relay-on time without current */
     TEST_CHECK(profile_executor_run(0, err, sizeof(err)), err[0] ? err : "normal run starts");
     TEST_CHECK(!s_exec.at_bp[0].enabled && !s_exec.at_bp[1].enabled, "no zone of a normal run has a bootstrap PI state");
     TEST_CHECK(s_exec.g3_on_a[0] == 0.0f, "g3lag M1: a new run starts with an empty CT on-current latch (no inheritance from the previous run)");
-    TEST_CHECK(s_exec.ctn_mask == 0 && s_exec.ctn_on_s[0] == 0.0f && s_exec.ctn_as[0] == 0.0f && s_exec.ctn_stretch_s[0] == 0.0f,
+    TEST_CHECK(s_exec.ctn_mask == 0 && s_exec.ctn_on_s[0] == 0.0f && s_exec.ctn_as[0] == 0.0f && s_exec.ctn_stretch_s[0] == 0.0f && s_exec.ctn_mean_a[0] == 0.0f,
                "ctnormdrift: a new run starts with no notice and no accumulated window");
     TEST_CHECK(s_exec.g3_noi_s[0] == 0.0f, "g3lag MED-1: a new run starts with no accumulated relay-on time without current");
     float t = ATP_T0_C, max_duty = 0.0f;
