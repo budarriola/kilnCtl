@@ -24,7 +24,8 @@
 #define G4_TAIL_RISE_C_DISPLAY 1.0f /* informational: thermal_guard.c G4_TAIL_RISE_C */
 #define MAXZ 3
 #define BAND 25.0f
-#define START_C 900.0f
+static float s_start_c = 900.0f;
+#define START_C s_start_c
 #define COOL_C_PER_H 300.0f
 #define RING 61 /* 600 s of 10 s samples + 1 */
 
@@ -57,10 +58,17 @@ static bool build_inner(const char *name, float amb, kiln_t *k)
         for (int i = 0; i < k->cfg.zone_count; i++) k->cfg.zone[i].plant.ambient_c = amb;
         return true;
     }
-    if (strcmp(name, "owner_23x29") == 0) {
+    if (strcmp(name, "owner_23x29") == 0 || strcmp(name, "owner_real") == 0) {
         sim_kiln_owner_params_t p;
         sim_kiln_owner_params_default(&p);
         p.ambient_c = amb;
+        if (strcmp(name, "owner_real") == 0) {
+            /* scaled to the owner's real kiln (read 2026-12-20): the stock preset heats about 3x too fast (real: 6-7 C/min at full power cold, 1.6-1.8 C/min at duty 0.14-0.32;
+             * first responses Top 137 s, Mid 141 s, Bot 227 s). Heat capacity x3 (same power, same loss: heating rate / 3, the cooling time constant x3 as well, the
+             * conservative side for guard 4) and a weaker bottom tip weight for the slower bottom tube. KILN_CD_BOT_BIAS / KILN_CD_CAP_MULT override. */
+            p.c_tot_j_per_c *= getenv("KILN_CD_CAP_MULT") ? (float)atof(getenv("KILN_CD_CAP_MULT")) : 3.0f;
+            p.bias[0] = getenv("KILN_CD_BOT_BIAS") ? (float)atof(getenv("KILN_CD_BOT_BIAS")) : 0.35f;
+        }
         p.tc = SIM_OWNER_TC_TUBE;
         k->owner = true;
         return sim_kiln_preset_owner(&p, &k->cfg);
@@ -261,12 +269,12 @@ static void run_case(kiln_t *k, float amb, float target, bool weld, bool tau_mod
 
 static void part_cool(void)
 {
-    static const char *kilns[] = {"size_45min_2z", "size_3h_3z", "size_6h_3z", "size_12h_3z", "owner_23x29"};
+    static const char *kilns[] = {"size_45min_2z", "size_3h_3z", "size_6h_3z", "size_12h_3z", "owner_23x29", "owner_real"};
     static const float ambs[] = {13.0f, 20.0f, 35.0f};
     const bool tm = getenv("KILN_CD_TAU_MODEL") && atoi(getenv("KILN_CD_TAU_MODEL"));
     printf("\n## Cool-down tail, heat off, setpoint falls %.0f C/h from %.0f C; guard-4 band %.0f C; tau model fed to guard: %s\n", (double)COOL_C_PER_H, (double)START_C, (double)BAND, tm ? "measured (perfect)" : "none (43200 s)");
     printf("\n| kiln | amb | target | guard 4 trips | at t (h) | reading (C) | nat. fall /600 s there (C) vs 0.5 | smallest 600 s fall seen above band (C @ C) | exempt windows (g4cool) | in band at (h) |\n|---|---|---|---|---|---|---|---|---|---|\n");
-    for (int ki = 0; ki < 5; ki++)
+    for (int ki = 0; ki < 6; ki++)
         for (int ai = 0; ai < 3; ai++) {
             const float amb = ambs[ai];
             const float targets[5] = {150, 100, 60, 40, amb + 5};
@@ -288,11 +296,11 @@ static void part_cool(void)
 
 static void part_weld(void)
 {
-    static const char *kilns[] = {"size_45min_2z", "size_3h_3z", "owner_23x29"};
+    static const char *kilns[] = {"size_45min_2z", "size_3h_3z", "owner_23x29", "owner_real"};
     static const float ambs[] = {20.0f, 35.0f};
     printf("\n## Zone 0 welded on when its reading first falls within 40 C of the target (heat off in the tail); delay = seconds after the weld\n");
     printf("\n| kiln | amb | target | injected at (h) / C | g3 no CT: delay s / C at trip | g3 + CT: delay s / C | guard 4 alone: delay s / C (reason) |\n|---|---|---|---|---|---|---|\n");
-    for (int ki = 0; ki < 3; ki++)
+    for (int ki = 0; ki < 4; ki++)
         for (int ai = 0; ai < 2; ai++) {
             const float amb = ambs[ai];
             const float targets[4] = {150, 100, 60, amb + 5};
@@ -324,7 +332,7 @@ static void part_partial(void)
             for (int wi = 0; wi < 3; wi++) {
                 const float amb = ai ? 35.0f : 20.0f, target = ti ? amb + 5.0f : 60.0f;
                 kiln_t k;
-                build("owner_23x29", amb, &k);
+                build(getenv("KILN_CD_PARTIAL_KILN") ? getenv("KILN_CD_PARTIAL_KILN") : "owner_23x29", amb, &k);
                 res_t r[M_N];
                 run_case(&k, amb, target, true, getenv("KILN_CD_TAU_MODEL") && atoi(getenv("KILN_CD_TAU_MODEL")), ws[wi], r);
                 char c[M_N][48];
@@ -375,12 +383,85 @@ static void part_flat(void)
             }
 }
 
+/* First response and heating rates from ambient 19 C, all zones full duty (calibration of owner_real against the real kiln). */
+static void part_firstresp(void)
+{
+    printf("\n## First response (heat on to +1 C of the reading), full power from 19 C\n\n| kiln | zone | first response (s) | rate 30-100 C (C/min) |\n|---|---|---|---|\n");
+    static const char *kilns[] = {"owner_23x29", "owner_real"};
+    for (int ki = 0; ki < 2; ki++) {
+        kiln_t k;
+        build(kilns[ki], 19.0f, &k);
+        sim_kiln_state_t st;
+        sim_kiln_reset(&st, &k.cfg);
+        double t1[MAXZ] = {-1, -1, -1}, ta[MAXZ] = {-1, -1, -1}, tb[MAXZ] = {-1, -1, -1};
+        float d[MAXZ] = {1, 1, 1};
+        const int nz = k.cfg.zone_count;
+        for (long i = 1; i < 20000; i++) {
+            sim_kiln_step(&st, &k.cfg, d, 1.0f);
+            for (int z = 0; z < nz; z++) {
+                float r = sim_kiln_reading_c(&st, &k.cfg, z);
+                if (t1[z] < 0 && r >= 20.0f) t1[z] = (double)i;
+                if (ta[z] < 0 && r >= 30.0f) ta[z] = (double)i;
+                if (tb[z] < 0 && r >= 100.0f) tb[z] = (double)i;
+            }
+        }
+        for (int z = 0; z < nz; z++) printf("| %s | %d | %.0f | %.2f |\n", kilns[ki], z, t1[z], 70.0 / ((tb[z] - ta[z]) / 60.0));
+    }
+}
+
+/* Tube catch-up: heat off at a held temperature just above / below the no-model switch point (164 C at 20 C ambient); the tubed reading keeps rising for minutes.
+ * Full guards and guard 4 alone, setpoint 60 C (the zone is above the band), 4 h after the cut. */
+static void part_catchup(void)
+{
+    printf("\n## Heat cut at a held temperature (tube catch-up), setpoint 60 C, no stored model; max rise after the cut and any trip in 4 h\n\n| kiln | held at (C) | max rise after cut (C) | at (s) | full guards | guard 4 alone |\n|---|---|---|---|---|---|\n");
+    static const char *kilns[] = {"owner_23x29", "owner_real"};
+    static const float held[] = {220.0f, 190.0f, 170.0f, 160.0f, 140.0f, 110.0f};
+    for (int ki = 0; ki < 2; ki++)
+        for (int hi = 0; hi < 6; hi++) {
+            kiln_t k;
+            build(kilns[ki], 20.0f, &k);
+            s_start_c = held[hi];
+            sim_kiln_state_t st;
+            if (!steady_at_start(&k, &st)) exit(2);
+            const int nz = k.cfg.zone_count;
+            float integ[MAXZ] = {0.5f, 0.5f, 0.5f}, d[MAXZ];
+            for (int i = 0; i < 4 * 360; i++) { pi_duty(&st, &k.cfg, nz, held[hi], integ, d); sim_kiln_step(&st, &k.cfg, d, DT); }
+            thermal_guard_state_t gs[2][MAXZ];
+            thermal_guard_cfg_t gc[2][MAXZ];
+            for (int m = 0; m < 2; m++)
+                for (int z = 0; z < nz; z++) init_guard(&gs[m][z], &gc[m][z], m ? M_G4_ONLY : M_FULL_NOCT, held[hi], sim_kiln_reading_c(&st, &k.cfg, z), z);
+            float r0 = sim_kiln_reading_c(&st, &k.cfg, 1), rmax = 0.0f;
+            double tmax = 0.0;
+            char res[2][96] = {"none", "none"};
+            for (long i = 1; i <= 4 * 360; i++) {
+                float zero[MAXZ] = {0, 0, 0};
+                sim_kiln_step(&st, &k.cfg, zero, DT);
+                for (int z = 0; z < nz; z++) {
+                    float r = sim_kiln_reading_c(&st, &k.cfg, z);
+                    if (z == 1 && r - r0 > rmax) rmax = r - r0, tmax = i * DT;
+                    for (int m = 0; m < 2; m++) {
+                        if (gs[m][z].is_tripped) continue;
+                        thermal_guard_input_t in;
+                        memset(&in, 0, sizeof(in));
+                        in.sensor_ok = true, in.dt_s = DT, in.measurement_c = r, in.setpoint_c = 60.0f, in.commanded_duty = 0.0f;
+                        in.natural_cool_rate_c_per_min = thermal_guard_natural_cool_rate(r, 20.0f, 0.0f);
+                        if (thermal_guard_tick(&gs[m][z], &gc[m][z], &in)) snprintf(res[m], sizeof(res[m]), "z%d TRIP at %.0f s: %.40s", z, i * DT, gs[m][z].detail);
+                    }
+                }
+            }
+            printf("| %s | %.0f | %.1f | %.0f | %s | %s |\n", kilns[ki], (double)held[hi], (double)rmax, tmax, res[0], res[1]);
+        }
+    s_start_c = 900.0f;
+}
+
 int main(void)
 {
     const char *p = getenv("KILN_CD_PART");
     if (getenv("KILN_CD_NOISE")) s_noise_c = (float)atof(getenv("KILN_CD_NOISE"));
     if (getenv("KILN_CD_INJ_C")) s_inj_c = (float)atof(getenv("KILN_CD_INJ_C"));
     if (p && (strcmp(p, "all") == 0 || strstr(p, "flat"))) part_flat();
+    if (p && strstr(p, "firstresp")) part_firstresp();
+    if (p && strstr(p, "catchup")) part_catchup();
     if (!p) { printf("sim_cooldown_g4: measurement harness, set KILN_CD_PART=cool|weld|all (minutes of runtime); nothing run\n"); return 0; }
     if (strcmp(p, "all") == 0 || strstr(p, "cool")) part_cool();
     if (strcmp(p, "all") == 0 || strstr(p, "weld")) part_weld();
