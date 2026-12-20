@@ -11450,6 +11450,21 @@ static void test_atrelay_ct_single_zone(void)
     TEST_CHECK(s_stub_g3_refresh_calls == 1u && s_stub_g3_evidence_calls == 1u, "one snapshot refresh and one evidence call for the run's zone per tick");
     autotune_engine_tick_locked();
     TEST_CHECK(s_stub_g3_refresh_calls == 2u && s_stub_g3_evidence_calls == 2u, "and again on the next tick");
+    /* L2/L4: the relay state passed is the one the previous tick WROTE (s_at.relay_written_on), not the heater decision */
+    AT_ZR().heater_state.relay_on = true;
+    s_at.relay_written_on = false; /* an authority block wrote the relay open */
+    autotune_engine_tick_locked();
+    TEST_CHECK(!s_stub_g3_last_relay_on, "heater decision on, relay written off (blocked): the evidence gets relay_on = false");
+    s_at.relay_written_on = true;
+    AT_ZR().heater_state.relay_on = false;
+    autotune_engine_tick_locked();
+    TEST_CHECK(s_stub_g3_last_relay_on, "relay written on: the evidence gets relay_on = true");
+    g_at_fake_zone_blocked_mask = 0x01;
+    autotune_apply_relay(true);
+    TEST_CHECK(!s_at.relay_written_on, "autotune_apply_relay(true) on a blocked zone records that the relay was written off");
+    g_at_fake_zone_blocked_mask = 0;
+    autotune_apply_relay(true);
+    TEST_CHECK(s_at.relay_written_on, "and records on when the write is allowed");
     s_stub_g3_hook = NULL;
 }
 

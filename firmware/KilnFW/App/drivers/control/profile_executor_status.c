@@ -372,7 +372,7 @@ static bool pause_with_reason_impl(const char *reason, TickType_t lock_wait)
         return false;
     }
     force_all_relays_off();
-    memset(s_exec.ctn_stretch_s, 0, sizeof(s_exec.ctn_stretch_s)); /* ctnormdrift: the relays are off, so resume gets the 2 s settle again */
+    for (uint8_t gz = 0; gz < MAX31856_CHANNEL_COUNT; gz++) if (s_exec.zones[gz].active) s_exec.ctn_stretch_s[gz] = 0.0f; /* this run's zones only (atrelayct); ctnormdrift: the relays are off, so resume gets the 2 s settle again */
     /* A pause gives K4 back, even though the relay claim is only handed to
      * MANUAL rather than released (see the comment just below). The two are
      * not the same question: keeping this run's relays reserved for a resume

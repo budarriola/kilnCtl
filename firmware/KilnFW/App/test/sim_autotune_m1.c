@@ -341,6 +341,7 @@ static int s_m1_kill_relay = 0;     /* E3o: zone + 1 whose element dies at the f
 /* atrelayct: the relay phase's guard 3 CT evidence on the harness plant (KILN_M1_CT=0 turns it off = the behaviour before the change). Each zone's CT reads 10 A while its
  * relay (as the previous write settled it) is on or the zone is welded, rises at once and falls with tau 5 s (under the 1.5 A threshold in about 10 s, the owner's observation). */
 static bool s_m1_ct = true;
+static int s_m1_ct_force = -1; /* -1 = KILN_M1_CT decides, 0 = CT evidence off, 1 = on (a case that runs both modes) */
 static bool s_m1_weld_started;
 static float s_m1_ct_a[SIM_KILN_MAX_ZONES];
 static void m1_ct_hook(thermal_guard_input_t *gin, uint8_t zi, bool relay_on, float dt_s)
@@ -363,7 +364,7 @@ static void m1_run(const char *preset, const m1_inject_t *inj, int max_ticks, m1
     memset(o, 0, sizeof(*o));
     m1_setup(preset, &plant);
     char err[160] = {0};
-    { const char *ct = getenv("KILN_M1_CT"); s_m1_ct = !(ct && ct[0] == '0'); }
+    { const char *ct = getenv("KILN_M1_CT"); s_m1_ct = s_m1_ct_force >= 0 ? s_m1_ct_force == 1 : !(ct && ct[0] == '0'); }
     fx_g3_hook = s_m1_ct ? m1_ct_hook : NULL;
     memset(s_m1_ct_a, 0, sizeof(s_m1_ct_a));
     s_m1_weld_started = false;

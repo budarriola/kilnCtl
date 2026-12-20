@@ -133,6 +133,7 @@ open is short:
 | M | Guard 1/2 false trips on the small_tau30 presets (previously masked by guard 3's earlier trip) | `docs/sim/TUBE_LAG_STUDY.md` |
 | M | Bootstrap heat before the first response on very fast kilns | `docs/sim/TUBE_LAG_STUDY.md` |
 | M | Ride-through zones and the guard 3 current path | `docs/SAFETY_CASE.md` guard 3 |
+| S | Single-zone relay autotune: current-sensor weld evidence during fully-off low windows (guard 3 and its CT path are armed only at commanded duty 0 in that engine) | `docs/SAFETY_CASE.md` guard 3 |
 | M | Model-free neighbour gate for guard 3 (the rate path is off with neighbours driven and no model) | `docs/SAFETY_CASE.md` guard 3 |
 | S | Store the measured first response in the zones config | `docs/SAFETY_CASE.md` guard 3 |
 | S | API clarity for trip state (landed on the dashclarity branch: `safety_tripped`, the safety page title; K4 is the existing `safety_relay_energized`, no `k4_closed` key; `docs/WEB_STATUS_KEYS.md`) | `docs/WEB_STATUS_KEYS.md` |

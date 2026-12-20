@@ -10560,9 +10560,11 @@ static void test_ct_norm_drift_notice(void)
     s_exec.lock = xSemaphoreCreateMutex();
     s_exec.state = PROFILE_EXEC_RUNNING;
     s_exec.claimed_relay_mask = 0x01;
+    s_exec.zones[0].active = true; s_exec.ctn_stretch_s[1] = 4.0f; s_exec.ctn_stretch_s[0] = 9.0f; /* zone 1: an engine session's on-stretch (not this run's zone) */
     TEST_CHECK(profile_executor_pause() && profile_executor_resume(), "pause and resume succeed");
     TEST_CHECK(s_exec.ctn_mask == 0x01 && s_exec.ctn_mean_a[0] > 12.9f, "pause/resume does not clear the notice or its mean");
     TEST_CHECK(s_exec.ctn_stretch_s[0] == 0.0f, "pause clears the on-stretch clock, so resume gets the 2 s settle again");
+    TEST_CHECK(s_exec.ctn_stretch_s[1] == 4.0f, "atrelayct: the pause clears only this run's zones: zone 1's on-stretch clock is untouched");
     profile_exec_status_t st;
     memset(&st, 0, sizeof(st));
     profile_executor_get_status(&st);
@@ -10622,10 +10624,10 @@ static void test_atrelay_ct_weld_trip(void)
     TEST_CHECK(st == ex + 10, "engine path with 10 stale ticks inside the sustain: they neither count nor reset (trip 10 s later)");
     g3_wiring_done();
 }
-/* A healthy relay: 20 s on at 12 A, then a window rendered off while the CT falls over about 10 s (tau 4.3 s), 20 cycles. No trip, the latch holds. */
-static void test_atrelay_ct_no_false_trip(void)
+/* A healthy relay: 20 s on at 12 A, then a window rendered fully off for 160 s (longer than the 30 s wait plus 60 s sustain a CT trip needs) while the CT falls over
+ * about 10 s, 5 cycles: no trip. Paired weld case: the CT stays at 12 A through the same off stretch and trips at wait + sustain after the off window starts. */
+static int g3e_cycles(bool weld, int cycles, int *on_a_ok)
 {
-    TEST_SECTION("atrelayct: normal relay switching with the CT's slow fall never trips and keeps the on-current latch");
     g3_wiring_reset();
     thermal_guard_cfg_t cfg;
     memset(&cfg, 0, sizeof(cfg));
@@ -10634,22 +10636,33 @@ static void test_atrelay_ct_no_false_trip(void)
     thermal_guard_state_t gs;
     thermal_guard_reset(&gs);
     float ct = 0.0f;
-    bool relay = false, tripped = false;
-    for (int cyc = 0; cyc < 20 && !tripped; cyc++) {
-        for (int t = 0; t < 80 && !tripped; t++) { /* 20 s on (a 10 s minimum on, then more), 60 s off (a fully-off window) */
+    bool relay = false;
+    int tick = 0;
+    for (int cyc = 0; cyc < cycles; cyc++) {
+        for (int t = 0; t < 180; t++) { /* 20 s on (a 10 s minimum on, then more), 160 s off (a fully-off window) */
             const bool was_on = relay;
             relay = t < 20;
-            ct = was_on ? 12.0f : ct * 0.6f; /* the CT reads the previous second; falls to under 1.5 A in about 10 s */
-            if (relay && !was_on) ct = 0.0f;
+            ct = weld ? 12.0f : (was_on ? 12.0f : ct * 0.6f); /* the CT reads the previous second; falls to under 1.5 A in about 10 s */
+            tick++;
             g3_link(true, 500u, ct, 0.0f, 0.0f);
             thermal_guard_input_t in = g3e_fill(0, was_on);
-            in.sensor_ok = true; in.measurement_c = 100.0f + 0.1f * (float)((t * 7) % 5); /* a live reading (a frozen one is guard 8's stuck-sensor trip) */ in.setpoint_c = 100.0f; in.dt_s = 1.0f;
+            in.sensor_ok = true; in.measurement_c = 100.0f + 0.1f * (float)((t * 7) % 5); /* a live reading (a frozen one is guard 8's stuck-sensor trip) */
+            in.setpoint_c = 100.0f; in.dt_s = 1.0f;
             in.commanded_duty = relay ? 0.5f : 0.1f; in.relay_held_off = !relay;
-            tripped = thermal_guard_tick(&gs, &cfg, &in);
+            if (thermal_guard_tick(&gs, &cfg, &in)) return tick;
         }
     }
-    TEST_CHECK(!tripped, "20 cycles of 20 s on / 60 s off with a 10 s CT fall: no guard 3 trip");
-    TEST_CHECK(s_exec.g3_on_a[0] >= 11.9f, "the on-current latch holds the CT's on-reading");
+    if (on_a_ok) *on_a_ok = s_exec.g3_on_a[0] >= 11.9f;
+    return 0;
+}
+static void test_atrelay_ct_no_false_trip(void)
+{
+    TEST_SECTION("atrelayct: normal relay switching with the CT's slow fall never trips over 160 s off stretches; the same stretches with the CT stuck on do trip");
+    int latch_ok = 0;
+    TEST_CHECK(g3e_cycles(false, 5, &latch_ok) == 0, "5 cycles of 20 s on / 160 s off with a 10 s CT fall: no guard 3 trip");
+    TEST_CHECK(latch_ok, "the on-current latch holds the CT's on-reading");
+    const int trip = g3e_cycles(true, 5, NULL);
+    TEST_CHECK(trip >= 105 && trip <= 115, "paired: the CT staying at on-current through the off stretch trips at 30 s wait + 60 s sustain after the window starts (tick 105-115)");
     g3_wiring_done();
 }
 static void test_atrelay_ct_handover_and_drift(void)
@@ -10683,6 +10696,13 @@ static void test_atrelay_ct_handover_and_drift(void)
     g3_link(true, 9000u, 12.0f, 0.0f, 0.0f);
     for (int i = 0; i < 40; i++) g = g3e_fill(0, true);
     TEST_CHECK(g.ct_stale && !g.ct_evidence && s_exec.g3_on_a[0] > 11.9f && s_exec.g3_noi_s[0] == 0.0f, "stale link: ct_stale, latch kept, no accumulation");
+    /* L2: time the relay was written OFF (an authority block) is neither drift on-time nor veto-expiry time, whatever the engine's heater decision was */
+    ctn_setup(7.6f, 0.0f); /* a blocked relay reads about 0 A */
+    for (int i = 0; i < 130; i++) (void)g3e_fill(0, false);
+    TEST_CHECK(s_exec.ctn_mask == 0 && s_exec.ctn_on_s[0] == 0.0f, "relay written off: 130 s of 0 A is no 'below normal' notice");
+    s_exec.g3_on_a[0] = 9.0f;
+    for (int i = 0; i < 40; i++) (void)g3e_fill(0, false);
+    TEST_CHECK(s_exec.g3_on_a[0] == 9.0f && s_exec.g3_noi_s[0] == 0.0f, "relay written off: blocked time does not count toward the 30 s veto expiry");
     /* drift: 13 A real against 7.6 A stored, raised in a relay phase, held in the status, cleared by the same rule */
     ctn_setup(7.6f, 13.0f);
     for (int i = 0; i < 61; i++) (void)g3e_fill(0, true);
@@ -20183,12 +20203,15 @@ static void test_e3i_normal_run_unchanged(void)
     s_test_profiles_http_get_out = p;
     char err[160] = {0};
     s_exec.g3_on_a[0] = 9.0f; /* a previous run saw this zone's CT on-current */
-    s_exec.ctn_mask = 0x01; s_exec.ctn_on_s[0] = 30.0f; s_exec.ctn_as[0] = 390.0f; s_exec.ctn_stretch_s[0] = 5.0f; s_exec.ctn_mean_a[0] = 13.0f; /* ctnormdrift: a previous run's notice */
+    s_exec.g3_on_a[1] = 7.0f; s_exec.g3_noi_s[1] = 11.0f; s_exec.ctn_mean_a[1] = 6.0f; s_exec.ctn_on_s[1] = 20.0f; s_exec.ctn_stretch_s[1] = 3.0f; /* atrelayct: zone 1 belongs to a single-zone autotune session */
+    s_exec.ctn_mask = 0x03; s_exec.ctn_on_s[0] = 30.0f; s_exec.ctn_as[0] = 390.0f; s_exec.ctn_stretch_s[0] = 5.0f; s_exec.ctn_mean_a[0] = 13.0f; /* ctnormdrift: a previous run's notice */
     s_exec.g3_noi_s[0] = 20.0f; /* and had accumulated relay-on time without current */
     TEST_CHECK(profile_executor_run(0, err, sizeof(err)), err[0] ? err : "normal run starts");
     TEST_CHECK(!s_exec.at_bp[0].enabled && !s_exec.at_bp[1].enabled, "no zone of a normal run has a bootstrap PI state");
     TEST_CHECK(s_exec.g3_on_a[0] == 0.0f, "g3lag M1: a new run starts with an empty CT on-current latch (no inheritance from the previous run)");
-    TEST_CHECK(s_exec.ctn_mask == 0 && s_exec.ctn_on_s[0] == 0.0f && s_exec.ctn_as[0] == 0.0f && s_exec.ctn_stretch_s[0] == 0.0f && s_exec.ctn_mean_a[0] == 0.0f,
+    TEST_CHECK(s_exec.g3_on_a[1] == 7.0f && s_exec.g3_noi_s[1] == 11.0f && s_exec.ctn_mean_a[1] == 6.0f && s_exec.ctn_on_s[1] == 20.0f && s_exec.ctn_stretch_s[1] == 3.0f && s_exec.ctn_mask == 0x02,
+               "atrelayct: a profile start on zone 0 leaves zone 1's engine-session CT state and notice bit alone");
+    TEST_CHECK((s_exec.ctn_mask & 0x01) == 0 && s_exec.ctn_on_s[0] == 0.0f && s_exec.ctn_as[0] == 0.0f && s_exec.ctn_stretch_s[0] == 0.0f && s_exec.ctn_mean_a[0] == 0.0f,
                "ctnormdrift: a new run starts with no notice and no accumulated window");
     TEST_CHECK(s_exec.g3_noi_s[0] == 0.0f, "g3lag MED-1: a new run starts with no accumulated relay-on time without current");
     float t = ATP_T0_C, max_duty = 0.0f;

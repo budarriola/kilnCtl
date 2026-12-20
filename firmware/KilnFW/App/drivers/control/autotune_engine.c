@@ -283,7 +283,7 @@ static void autotune_engine_tick_locked_impl(const ThermoChannelSnapshot *pre_lo
      * keep a relay-feedback run from ever fitting a clean limit cycle. STEP
      * method and SETTLING are unaffected -- heater_output_duty_relay_step()
      * with level_changed=false behaves exactly like heater_output_duty(). */
-    const bool relay_was_on = AT_ZR().heater_state.relay_on; /* atrelayct: the state the previous tick settled on, the interval this tick's CT sample covers */
+    const bool relay_was_on = s_at.relay_written_on; /* atrelayct: the state the previous tick WROTE (not the heater decision, which an authority block overrides), the interval this tick's CT sample covers */
     bool want_relay_on = heater_output_duty_relay_step(&AT_ZR().heater_state, &AT_ZR().heater_cfg,
                                                         sensor_ok ? want_duty : 0.0f, dt_ms, relay_level_changed);
     autotune_apply_relay(want_relay_on);

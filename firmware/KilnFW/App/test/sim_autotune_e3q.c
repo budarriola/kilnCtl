@@ -1858,20 +1858,25 @@ static void case_weld_relay(void)
     if (nseeds < 1) nseeds = 3;
     if (nseeds > 20) nseeds = 20;
     static const float k_scale[] = {1.0f, 0.68f};
+    /* atrelayct: both judges are exercised in every run: mode 0 = no CT evidence (the verification window's slope judge decides), mode 1 = the CT path trips first */
+    for (int ct_mode = 0; ct_mode < 2; ct_mode++)
     for (size_t si = 0; si < 2; si++) {
-        int n_ok = 0, n_quick = 0, n_win = 0;
+        int n_ok = 0, n_quick = 0, n_win = 0, n_msg = 0;
         float wmin = 1.0e9f;
         double worst_rise = 0.0, worst_min = 0.0;
         for (int sd = 1; sd <= nseeds; sd++) {
             m1_out_t o;
             s_m1_weld_relay = 2;
             s_m1_weld_scale = k_scale[si];
+            s_m1_ct_force = ct_mode;
             s_e3q_seed = (unsigned)sd;
             az_rl_vf_last_slope_c_min = -1000.0f;
             m1_run("big_uncoupled", NULL, 16 * 3600 + 600, &o);
             s_e3q_seed = 0;
             s_m1_weld_relay = 0;
             s_m1_weld_scale = 1.0f;
+            s_m1_ct_force = -1;
+            n_msg += strstr(o.reason, ct_mode ? "element current is flowing" : "possible welded relay or SSR") != NULL ? 1 : 0;
             const bool latched = s_at.global_fault_source == SAFETY_FAULT_SRC_THERMAL_SANITY;
             const bool named = strstr(o.reason, "zone 2") != NULL && strstr(o.reason, "Quick result") == NULL;
             const bool guard_stop = strstr(o.reason, "zone 2: relay guard tripped") != NULL; /* another zone guard got there first: also an ABORTED, zone-blocked stop */
@@ -1891,15 +1896,21 @@ static void case_weld_relay(void)
             snprintf(m, sizeof(m), "welded relay (power x%.2f) seed %d: the extra true rise stays under 80 C (%.1f C)", (double)k_scale[si], sd, rise);
             TEST_CHECK(rise < 80.0, m);
         }
-        printf("  E3R weld relay power x%.2f: %d of %d ended ABORTED + latched naming zone 1 (%d more ended unlatched at the kiln limit with K4 and the relays released); worst extra true element rise %.1f C in %.1f min (%.2f C/min)\n", (double)k_scale[si], n_ok, nseeds, n_quick, worst_rise,
+        printf("  E3R weld relay %s power x%.2f: %d of %d ended ABORTED + latched naming zone 1 (%d more ended unlatched at the kiln limit with K4 and the relays released); worst extra true element rise %.1f C in %.1f min (%.2f C/min)\n", ct_mode ? "CT on" : "CT off", (double)k_scale[si], n_ok, nseeds, n_quick, worst_rise,
                worst_min, worst_min > 0.0 ? worst_rise / worst_min : 0.0);
         {
             char m[220];
             snprintf(m, sizeof(m), "welded relay (power x%.2f): every seed latched (%d of %d)", (double)k_scale[si], n_ok, nseeds);
             TEST_CHECK(n_ok == nseeds, m);
             snprintf(m, sizeof(m), "welded relay (power x%.2f): the smallest in-window slope %.2f C/min over %d windows is at least 1.5 x the threshold (%.2f)", (double)k_scale[si], (double)wmin, n_win, (double)(1.5f * AZ_RL_WELD_SLOPE_C_MIN));
-            TEST_CHECK(n_win == 0 || wmin >= 1.5f * AZ_RL_WELD_SLOPE_C_MIN, m);
-            printf("  E3R weld relay power x%.2f: %d windows, smallest in-window slope %.2f C/min (threshold %.2f)\n", (double)k_scale[si], n_win, (double)wmin, (double)AZ_RL_WELD_SLOPE_C_MIN);
+            if (ct_mode == 0) {
+                TEST_CHECK(n_win > 0 && wmin >= 1.5f * AZ_RL_WELD_SLOPE_C_MIN, m); /* the slope judge ran and has its margin */
+                snprintf(m, sizeof(m), "welded relay, CT off (power x%.2f): every seed ends with the slope judge's message (%d of %d)", (double)k_scale[si], n_msg, nseeds);
+            } else {
+                snprintf(m, sizeof(m), "welded relay, CT on (power x%.2f): every seed ends with the CT trip message (%d of %d)", (double)k_scale[si], n_msg, nseeds);
+            }
+            TEST_CHECK(n_msg == nseeds, m);
+            printf("  E3R weld relay %s power x%.2f: %d windows, smallest in-window slope %.2f C/min (threshold %.2f)\n", ct_mode ? "CT on" : "CT off", (double)k_scale[si], n_win, (double)wmin, (double)AZ_RL_WELD_SLOPE_C_MIN);
         }
     }
 }

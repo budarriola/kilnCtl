@@ -324,7 +324,8 @@ typedef struct {
 } g3snap_t;
 /* s_g3: the executor task's snapshot; s_g3_at: the autotune engine task's own (atrelayct: the engine reads the same evidence on its own task, so
  * the two never share a half-written snapshot). Both are filled by the one guard3_snap_refresh(). */
-static g3snap_t s_g3, s_g3_at;
+static g3snap_t s_g3;
+static EXT_RAM_BSS_ATTR g3snap_t s_g3_at; /* engine task only (task context, no ISR/cache-off access: PSRAM like s_exec) */
 typedef enum { G3CT_NONE = 0, G3CT_STALE, G3CT_OK } g3ct_t;
 static GUARD3_NOINLINE void guard3_snap_refresh(g3snap_t *g)
 {
@@ -449,16 +450,16 @@ static GUARD3_NOINLINE void ctn_drift_tick(uint8_t zi, bool ok, float cur_a, boo
     bool measured = false;
     const uint8_t bit = (uint8_t)(1u << zi);
     if (!zones_config_get_normal_current(zi, &norm, &measured) || !measured || !(norm > 0.0f)) {
-        s_exec.ctn_mask &= (uint8_t)~bit;
+        CTN_MASK_CLEAR(bit);
         s_exec.ctn_mean_a[zi] = 0.0f;
         return;
     }
     const float dev = fabsf(mean - norm) / norm;
     if (dev > CTN_SET_FRAC) {
-        s_exec.ctn_mask |= bit;
+        CTN_MASK_SET(bit);
         s_exec.ctn_mean_a[zi] = mean;
     } else if (dev <= CTN_CLEAR_FRAC) {
-        s_exec.ctn_mask &= (uint8_t)~bit;
+        CTN_MASK_CLEAR(bit);
         s_exec.ctn_mean_a[zi] = 0.0f;
     } else if (s_exec.ctn_mask & bit) {
         s_exec.ctn_mean_a[zi] = mean; /* held: show the latest measurement */
@@ -524,7 +525,7 @@ static GUARD3_NOINLINE void guard3_fill_input(thermal_guard_input_t *gin, uint8_
 /* atrelayct: guard 3's CT evidence for the autotune engine (its own task; its own snapshot s_g3_at, one refresh per engine tick). The per-zone
  * state is the executor's (s_exec.g3_on_a / g3_noi_s / ctn_*), so the executor bring-up phase hands over to the relay phase without a gap: the latch
  * (a CT that showed on-current this session) and the drift window carry across, and the status keeps reporting the notice. The executor is idle
- * (or runs other zones) while the engine drives, so a zone's state has one writer at a time. */
+ * (or runs other zones) while the engine drives: the two tasks write DIFFERENT zones' arrays, and the shared drift mask byte is updated bit-atomically (CTN_MASK_SET/CLEAR). */
 void profile_executor_at_g3_phase_begin(uint8_t zone_mask, bool carry)
 {
     for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
@@ -536,8 +537,8 @@ void profile_executor_at_g3_phase_begin(uint8_t zone_mask, bool carry)
         s_exec.ctn_on_s[zi] = 0.0f;
         s_exec.ctn_as[zi] = 0.0f;
         s_exec.ctn_mean_a[zi] = 0.0f;
-        s_exec.ctn_mask &= (uint8_t)~(1u << zi);
     }
+    if (!carry) CTN_MASK_CLEAR((uint8_t)zone_mask);
 }
 void profile_executor_at_g3_refresh(void)
 {

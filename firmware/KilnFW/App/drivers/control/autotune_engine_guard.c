@@ -126,6 +126,7 @@ void autotune_apply_relay(bool want_on)
     uint8_t mask = 0;
     if (!zones_config_get_relay_mask(s_at.zone_index, &mask) || mask == 0) {
         s_at.duty = 0.0f;
+        s_at.relay_written_on = false;
         return;
     }
     /* Both outcomes below used to be discarded silently, and between them they
@@ -152,12 +153,14 @@ void autotune_apply_relay(bool want_on)
             }
         }
     }
+    s_at.relay_written_on = want_on; /* atrelayct: the state actually written (after an authority block), what guard 3's CT evidence needs next tick */
     if (s_at.io) {
         /* AUTHORIZED, not the manual gate -- see kiln_io_owner.h's top
          * comment and profile_executor.c's autotune_apply_relay() for the identical
          * reasoning (2026-08-19, TODO.md 10.14 Phase 1). */
         esp_err_t err = kiln_io_owner_command_set_relay_mask_authorized_since(mask, want_on ? mask : 0, off_epoch_since);
         if (err != ESP_OK) {
+            s_at.relay_written_on = false;
             ESP_LOGW(AT_TAG, "autotune zone %u relay write failed: %s -- relay state is unknown and "
                           "the trace cannot be trusted",
                      s_at.zone_index, esp_err_to_name(err));

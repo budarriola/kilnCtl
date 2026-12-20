@@ -845,6 +845,7 @@ typedef struct {
     float    relay_h;
     autotune_rule_t relay_rule;
     bool     relay_on;
+    bool     relay_written_on; /* atrelayct: the relay state autotune_apply_relay() last wrote (0 when blocked, refused or failed); the single-zone CT evidence's previous-tick state */
     uint16_t relay_cycles_seen;
     relay_model_t relay;
     /* C2: what a relay Accept needs to also write a plant model. Per-tick sums close into a ring

@@ -1232,6 +1232,15 @@ typedef struct {
 } s_exec_state_t;
 
 extern s_exec_state_t s_exec;
+/* atrelayct: the drift mask byte is written by the executor task and the autotune engine task (different zones' bits): bit-atomic updates, no lock across the two. */
+#if defined(_MSC_VER)
+#include <intrin.h>
+#define CTN_MASK_SET(b) ((void)_InterlockedOr8((char volatile *)&s_exec.ctn_mask, (char)(b)))
+#define CTN_MASK_CLEAR(b) ((void)_InterlockedAnd8((char volatile *)&s_exec.ctn_mask, (char)~(b)))
+#else
+#define CTN_MASK_SET(b) ((void)__atomic_fetch_or(&s_exec.ctn_mask, (uint8_t)(b), __ATOMIC_RELAXED))
+#define CTN_MASK_CLEAR(b) ((void)__atomic_fetch_and(&s_exec.ctn_mask, (uint8_t)~(b), __ATOMIC_RELAXED))
+#endif
 
 /* ---- firing-history NVS blob and reboot-breadcrumb snapshot buffer
  * (moved from profile_executor_firing_stats.c's own region since both
