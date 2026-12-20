@@ -601,7 +601,7 @@ try {
         # unrelated tests and cannot be split without touching tests.
         "sim_witness"     = "W7 witness-cone grid + denser-look variants + LRISK, ~494 s run"
         "sim_autotune_ab" = "autotune A/B sweep, 5 seeds x kiln classes, ~41 s run"
-        "sim_tube_study"  = "protection-tube measurement harness (docs/sim/TUBE_LAG_STUDY.md); default run is the tau table only"
+        "sim_tube_study"  = "protection-tube measurement harness (docs/sim/TUBE_LAG_STUDY.md); default run is the whole study"
     }
     $script:tierSkipped = @()
     $script:timing = New-Object System.Collections.ArrayList
