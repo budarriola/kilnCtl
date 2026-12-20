@@ -322,7 +322,13 @@ static inline const char *safety_trip_mask_words(uint16_t mask, char *buf, size_
  * guards never say "press Clear Trip" because it would not work) and what to do. Static strings only, no quotes or
  * backslashes (embedded in JSON). Writes at most buf_len bytes, always NUL-terminated; returns strlen. A truncated
  * multi-name list loses the tail of the sentence, never the NUL. mask 0 (no names reported yet) still reads as a trip. */
-static inline size_t safety_trip_refusal_words(uint16_t mask, char *buf, size_t buf_len)
+#ifdef ESP_PLATFORM
+/* One shared frame instead of its locals inlined into profile_executor_run() (httpd start path, ceiling 4608 B). */
+#define SAFETY_TRIP_WORDS_NOINLINE __attribute__((noinline))
+#else
+#define SAFETY_TRIP_WORDS_NOINLINE
+#endif
+static SAFETY_TRIP_WORDS_NOINLINE size_t safety_trip_refusal_words(uint16_t mask, char *buf, size_t buf_len)
 {
     if (buf == NULL || buf_len == 0) {
         return 0;
