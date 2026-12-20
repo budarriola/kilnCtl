@@ -374,7 +374,7 @@ size_t append_exec_witness_zones_json(char *json, size_t cap, size_t o, const pr
 {
     o = append_witness_json(json, cap, o, st, cone_label);
     o = append_trim_drop_json(json, cap, o, trim_mask, trim_why, trim_zone);
-    o = json_append_clamped(json, cap, o, ",");
+    o = json_append_clamped(json, cap, o, ",\"ct_drift\":%u,", (unsigned)st->ct_norm_drift_mask); /* ctnormdrift: bitmask of zones whose CT current differs from the stored normal */
     return append_zone_status_json(json, cap, o, st, false);
 }
 

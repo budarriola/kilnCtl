@@ -411,6 +411,7 @@
      vertical space. -->
 <div id="runCard" class="card" hidden>
   <div id="runCardNotice" class="hint" hidden></div>
+  <div id="runCardCtDrift" class="hint" hidden></div>
   <div id="runCardText"></div>
   <div id="runCardMsg" class="hint" hidden></div>
   <div class="row" style="flex-wrap:wrap;gap:8px;margin-top:8px">
@@ -1365,6 +1366,7 @@ function renderChannels(data, st) {
   if (safetyDiv) {
     el.appendChild(safetyDiv);
   }
+  rcCtCur = data.ct_current_a || null;
   const currentDiv = renderCurrentCard(data, zonesCache.zones);
   if (currentDiv) {
     el.appendChild(currentDiv);
@@ -2558,6 +2560,7 @@ function renderRunQualityHeadline(st) {
 function renderExec(st) {
   lastExecStData = st;
   renderWitnessIcon(st);
+  rcCtMask = st && st.state !== 'idle' ? (st.ct_drift | 0) : 0; runCardRender();
   const card = document.getElementById('execCard');
   const picker = document.getElementById('runPicker');
   // #kilnConfigIndicator is read-only (no action to invite refusal of, see
@@ -4623,14 +4626,41 @@ function rcModel(at, sw, atSeen, swSeen) {
   }
   return m;
 }
+// ctnormdrift: /api/profile_exec "ct_drift" (bit zi = zone zi's own CT reads more than 25 pct off its stored normal current while it heats).
+// Advice only. X is the zone's live CT current (summed over its ct_mask channels), Y its stored normal; without a live reading the amps are left out.
+var rcCtMask = 0, rcCtCur = null;
+function ctDriftLine(mask, zones, ctCur) {
+  var parts = [];
+  for (var zi = 0; zi < 8; zi++) {
+    if (!(mask & (1 << zi))) continue;
+    var z = zones && zones[zi];
+    var name = (z && z.name) || String(zi + 1);
+    var x = null;
+    if (z && ctCur && z.ct_mask) {
+      x = 0;
+      for (var ci = 0; ci < ctCur.length; ci++) {
+        if (!(z.ct_mask & (1 << ci))) continue;
+        if (typeof ctCur[ci] === 'number' && isFinite(ctCur[ci])) x += ctCur[ci]; else { x = null; break; }
+      }
+    }
+    var y = z && z.normal_current_a > 0 ? z.normal_current_a : null;
+    parts.push(x !== null && y !== null && x > 0.5
+      ? 'Zone ' + name + ' draws ' + x.toFixed(1) + ' A; the stored normal is ' + y.toFixed(1) + ' A. Run Measure Normal Current on the Zones page.'
+      : 'Zone ' + name + ' draws a different current than its stored normal. Run Measure Normal Current on the Zones page.');
+  }
+  return parts.join(' ');
+}
 function runCardRender() {
   var m = rcModel(rcLastAt, rcLastSw, rcAtSeen, rcSwSeen);
+  var ctd = ctDriftLine(rcCtMask, typeof zonesCache !== 'undefined' ? zonesCache.zones : null, rcCtCur);
+  var ctel = document.getElementById('runCardCtDrift');
+  ctel.textContent = ctd; ctel.hidden = !ctd;
   if (m.active) rcNoticeShown = true; else if (rcNoticeShown) { rcNotice = ''; rcNoticeShown = false; }
   var note = document.getElementById('runCardNotice');
   note.textContent = rcNotice ? 'Warning: ' + rcNotice : ''; note.hidden = !rcNotice;
   var msg = document.getElementById('runCardMsg');
   msg.textContent = rcMsg; msg.hidden = !rcMsg;
-  document.getElementById('runCard').hidden = !(m.show || rcMsg || rcNotice);
+  document.getElementById('runCard').hidden = !(m.show || rcMsg || rcNotice || ctd);
   document.getElementById('runCardText').textContent = m.text + (m.relayWarn ? ' ' + m.relayWarn : '');
   var ab = document.getElementById('runAbortBtn'); ab.hidden = !m.abort; ab.setAttribute('data-url', m.abort);
   document.getElementById('runAcceptBtn').hidden = !m.accept;

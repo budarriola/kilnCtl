@@ -266,7 +266,8 @@ size_t append_zone_status_json(char *json, size_t cap, size_t o, const profile_e
  * (the start answer ends the object with it; GET /api/profile_exec appends a comma). Pure: the caller reads profile_executor_get_trim_drop(). */
 size_t append_trim_drop_json(char *json, size_t cap, size_t o, uint8_t mask, uint8_t why, uint8_t zone);
 
-/* The tail of GET /api/profile_exec in its fixed order: `"witness":{...},` (omitted while IDLE), `"trim_drop":{...},`, then the
+/* The tail of GET /api/profile_exec in its fixed order: `"witness":{...},` (omitted while IDLE), `"trim_drop":{...},`, `"ct_drift":<zone bits>,` (ctnormdrift: zones whose
+ * measured on-current differs from the stored normal_current_a; advice only; at most 15 B), then the
  * `"zones":[...]` array (the caller closes the object). Pure, so the order is host-tested with the real appenders. */
 size_t append_exec_witness_zones_json(char *json, size_t cap, size_t o, const profile_exec_status_t *st,
                                       const char *(*cone_label)(int cone_index), uint8_t trim_mask, uint8_t trim_why, uint8_t trim_zone);

@@ -396,6 +396,7 @@ typedef struct {
     uint8_t  witness_look_note;    /* WP11: WITNESS_LOOK_NOTE_*: 1 = step peak with no hold and stretch off (no late look window); fills the padding byte before the int16 */
     int16_t  witness_look_eta_min; /* WP11: minutes until the next look is due (0 when due), -1 unknown / none pending */
     uint8_t  witness_placed_mask;  /* zones with a placed set */
+    uint8_t  ct_norm_drift_mask;   /* ctnormdrift: zones whose measured on-current differs from the stored normal_current_a (advice only) */
     uint8_t  witness_observed_mask;
     int16_t  witness_scheduled_dwell_min;
     int16_t  witness_added_min;

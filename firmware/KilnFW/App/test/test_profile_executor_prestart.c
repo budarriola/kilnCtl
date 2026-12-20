@@ -1218,6 +1218,15 @@ bool safety_cfg_store_get_by_index(size_t index, safety_cfg_param_t *out)
     out->value.u8_val = g_stub_g3_row[index].u;
     return true;
 }
+static float g_stub_ctn_norm[MAX31856_CHANNEL_COUNT];     /* ctnormdrift test: stored normal_current_a per zone */
+static bool g_stub_ctn_measured[MAX31856_CHANNEL_COUNT];  /* ctnormdrift test: normal_current_measured */
+bool zones_config_get_normal_current(uint8_t zone_index, float *out_amps, bool *out_measured)
+{
+    if (zone_index >= MAX31856_CHANNEL_COUNT) return false;
+    if (out_amps) *out_amps = g_stub_ctn_measured[zone_index] ? g_stub_ctn_norm[zone_index] : 0.0f;
+    if (out_measured) *out_measured = g_stub_ctn_measured[zone_index];
+    return true;
+}
 bool zones_config_get_ct_mask(uint8_t zone_index, uint8_t *out_mask)
 {
     if (out_mask) *out_mask = (zone_index < MAX31856_CHANNEL_COUNT) ? g_stub_g3_ct_mask[zone_index] : 0u;
@@ -10298,6 +10307,151 @@ static void test_guard3_call_sites_in_executor_loop(void)
     free(code);
 }
 
+/* ctnormdrift: the stored-normal drift notice, driven through guard3_fill_input() exactly as the executor tick does (1 s per call). */
+static void ctn_setup(float stored_a, float live_a)
+{
+    g3_wiring_reset();
+    memset(g_stub_ctn_norm, 0, sizeof(g_stub_ctn_norm));
+    memset(g_stub_ctn_measured, 0, sizeof(g_stub_ctn_measured));
+    g_stub_ctn_norm[0] = stored_a;
+    g_stub_ctn_measured[0] = stored_a > 0.0f;
+    g3_link(true, 500u, live_a, 0.0f, 0.0f);
+    s_exec.zones[0].heater_state.relay_on = true;
+}
+static void ctn_run_s(int secs)
+{
+    for (int i = 0; i < secs; i++) (void)g3_fill(0, 100.0f);
+}
+static void test_ct_norm_drift_notice(void)
+{
+    TEST_SECTION("ctnormdrift: stored normal_current_a vs the zone's own CT, notice after 60 s of on-time, advice only");
+    /* 13 A against 7.6 A: not before 60 s of qualifying on-time (2 s settle + 60 s window = 62 on-ticks), then yes */
+    ctn_setup(7.6f, 13.0f);
+    ctn_run_s(61);
+    TEST_CHECK(s_exec.ctn_mask == 0, "13 A vs 7.6 A: no notice at 61 s on (59 qualifying s, the first 2 s are skipped)");
+    ctn_run_s(1);
+    TEST_CHECK(s_exec.ctn_mask == 0x01, "13 A vs 7.6 A: notice after 60 s of qualifying on-time");
+    /* within tolerance */
+    ctn_setup(7.6f, 8.0f);
+    ctn_run_s(130);
+    TEST_CHECK(s_exec.ctn_mask == 0, "8.0 A vs 7.6 A (5 pct): no notice");
+    /* low side */
+    ctn_setup(7.6f, 5.0f);
+    ctn_run_s(62);
+    TEST_CHECK(s_exec.ctn_mask == 0x01, "5.0 A vs 7.6 A: the low side raises the notice too");
+    /* hysteresis: 9.0 A is 18 pct high: clears; 9.4 A (23.7 pct) holds; a fresh zone at 9.4 A does not set */
+    g3_link(true, 500u, 9.4f, 0.0f, 0.0f);
+    ctn_run_s(60);
+    TEST_CHECK(s_exec.ctn_mask == 0x01, "hysteresis: 23.7 pct off keeps a set notice");
+    g3_link(true, 500u, 9.0f, 0.0f, 0.0f);
+    ctn_run_s(60);
+    TEST_CHECK(s_exec.ctn_mask == 0, "hysteresis: back within 20 pct clears the notice");
+    ctn_setup(7.6f, 9.4f);
+    ctn_run_s(130);
+    TEST_CHECK(s_exec.ctn_mask == 0, "hysteresis: 23.7 pct off does not set a clear notice (needs more than 25 pct)");
+    /* short pulses: 10 s on / 20 s off, the first 2 s of each skipped: 8 qualifying s per pulse, notice after 8 pulses (64 s) not 7 (56 s) */
+    ctn_setup(7.6f, 13.0f);
+    for (int cyc = 0; cyc < 7; cyc++) {
+        s_exec.zones[0].heater_state.relay_on = true;  ctn_run_s(10);
+        s_exec.zones[0].heater_state.relay_on = false; ctn_run_s(20);
+    }
+    TEST_CHECK(s_exec.ctn_mask == 0 && s_exec.ctn_on_s[0] > 55.9f && s_exec.ctn_on_s[0] < 56.1f,
+               "pulses: 7 x 10 s on accumulate 7 x 8 = 56 qualifying s (settle skipped each pulse), no notice yet");
+    s_exec.zones[0].heater_state.relay_on = true; ctn_run_s(10);
+    TEST_CHECK(s_exec.ctn_mask == 0x01, "pulses: the 8th pulse completes the window and raises the notice");
+    /* relay off never accumulates */
+    ctn_setup(7.6f, 13.0f);
+    s_exec.zones[0].heater_state.relay_on = false;
+    ctn_run_s(200);
+    TEST_CHECK(s_exec.ctn_mask == 0 && s_exec.ctn_on_s[0] == 0.0f, "relay off: nothing accumulates, no notice");
+    /* stale link ticks are ignored */
+    ctn_setup(7.6f, 13.0f);
+    g3_link(true, 9000u, 13.0f, 0.0f, 0.0f);
+    ctn_run_s(200);
+    TEST_CHECK(s_exec.ctn_mask == 0 && s_exec.ctn_on_s[0] == 0.0f, "stale link (age 9 s): ticks are ignored");
+    g3_link(false, 500u, 13.0f, 0.0f, 0.0f);
+    ctn_run_s(200);
+    TEST_CHECK(s_exec.ctn_mask == 0, "link down: ticks are ignored");
+    /* usability: shared mask, summed topology, no stored normal, never measured, uncalibrated */
+    ctn_setup(7.6f, 13.0f);
+    g_stub_g3_ct_mask[1] = 0x01u;
+    ctn_run_s(130);
+    TEST_CHECK(s_exec.ctn_mask == 0, "a CT shared with another zone: no notice");
+    ctn_setup(7.6f, 13.0f);
+    g3_stub_params(true, 1, 0.0f, true, true);
+    ctn_run_s(130);
+    TEST_CHECK(s_exec.ctn_mask == 0, "summed topology: no notice");
+    ctn_setup(0.0f, 13.0f);
+    ctn_run_s(130);
+    TEST_CHECK(s_exec.ctn_mask == 0, "no stored normal: no notice");
+    ctn_setup(7.6f, 13.0f);
+    g_stub_ctn_measured[0] = false;
+    ctn_run_s(130);
+    TEST_CHECK(s_exec.ctn_mask == 0, "stored normal never measured: no notice");
+    ctn_setup(7.6f, 13.0f);
+    g3_stub_params(true, 1, 0.0f, false, false);
+    ctn_run_s(130);
+    TEST_CHECK(s_exec.ctn_mask == 0, "uncalibrated CT: no notice");
+    ctn_setup(7.6f, 13.0f);
+    g3_stub_params(true, 0, 0.0f, true, false);
+    ctn_run_s(130);
+    TEST_CHECK(s_exec.ctn_mask == 0, "ct_installed 0: no notice");
+    /* a stored normal that disappears clears a set notice at the next window */
+    ctn_setup(7.6f, 13.0f);
+    ctn_run_s(62);
+    TEST_CHECK(s_exec.ctn_mask == 0x01, "setup: notice set");
+    g_stub_ctn_measured[0] = false;
+    ctn_run_s(60);
+    TEST_CHECK(s_exec.ctn_mask == 0, "the stored normal going away clears the notice at the next window");
+    /* pause / resume does not clear it */
+    reset_relay_claim_test_state();
+    s_exec.lock = xSemaphoreCreateMutex();
+    s_exec.state = PROFILE_EXEC_RUNNING;
+    s_exec.claimed_relay_mask = 0x01;
+    ctn_setup(7.6f, 13.0f); /* wipes s_exec, so the pause setup is redone below; the notice comes from real ticks */
+    ctn_run_s(62);
+    s_exec.safety = NULL; /* as in the existing pause/resume tests: the resume start gate sees no safety link object */
+    g_stub_force_link_up = true;
+    s_exec.lock = xSemaphoreCreateMutex();
+    s_exec.state = PROFILE_EXEC_RUNNING;
+    s_exec.claimed_relay_mask = 0x01;
+    TEST_CHECK(profile_executor_pause() && profile_executor_resume(), "pause and resume succeed");
+    TEST_CHECK(s_exec.ctn_mask == 0x01, "pause/resume does not clear the notice");
+    profile_exec_status_t st;
+    memset(&st, 0, sizeof(st));
+    profile_executor_get_status(&st);
+    TEST_CHECK(st.ct_norm_drift_mask == 0x01, "the status snapshot carries the mask");
+    s_exec.state = PROFILE_EXEC_IDLE;
+    g3_wiring_done();
+}
+/* The notice is advice only: nothing in the start path reads it (it is read by the status snapshot alone). */
+static void test_ct_norm_drift_never_gates(void)
+{
+    TEST_SECTION("ctnormdrift: no start gate, guard or trip path reads the notice");
+    static const char *const files[] = {"profile_executor_start.c", "profile_executor_run.c", "profile_executor_pid_tick.c", "profile_executor_relay_io.c", "thermal_guard.c"};
+    for (size_t f = 0; f < 5; f++) {
+        char rel[96], a[128], b[128], c[160];
+        snprintf(rel, sizeof(rel), "../drivers/control/%s", files[f]);
+        snprintf(a, sizeof(a), "../drivers/control/%s", files[f]);
+        snprintf(b, sizeof(b), "App/drivers/control/%s", files[f]);
+        snprintf(c, sizeof(c), "firmware/KilnFW/App/drivers/control/%s", files[f]);
+        const char *cands[] = {a, b, c};
+        char *text = test_read_source_anchored(__FILE__, rel, cands, 3);
+        if (!text) { TEST_CHECK(false, "could not locate the source file to scan"); continue; }
+        char *code = pe_strip_c_comments(text);
+        free(text);
+        if (!code) { TEST_CHECK(false, "strip failed"); continue; }
+        bool reads = false;
+        for (const char *p = strstr(code, "ctn_mask"); p; p = strstr(p + 1, "ctn_mask")) {
+            /* the only allowed use in the run start path is the clearing assignment "ctn_mask = 0" */
+            if (strncmp(p, "ctn_mask = 0;", 13) != 0) reads = true;
+        }
+        TEST_CHECK(!reads, "no read of ctn_mask outside the run-start clear");
+        TEST_CHECK(strlen(code) > 200, "the scanned source is not empty (a vacuous scan would pass)");
+        free(code);
+    }
+}
+
 static void test_guard3_executor_wiring(void)
 {
     TEST_SECTION("g3lag executor wiring: response time, full-power rate at temperature, neighbour duty, CT evidence reach the guard input");
@@ -17550,6 +17704,8 @@ void run_test_profile_executor_prestart(void)
     test_authority_block_at_partial_duty_guard3_arms_and_trips_on_a_welded_relay();
     test_guard3_executor_wiring();
     test_guard3_call_sites_in_executor_loop();
+    test_ct_norm_drift_notice();
+    test_ct_norm_drift_never_gates();
     test_healthy_ramp_lag_does_not_false_trip_guard1();
     test_healthy_ramp_lag_still_trips_without_the_rate_cap();
     test_dwell_lag_still_requires_the_full_configured_rate();
@@ -19685,10 +19841,13 @@ static void test_e3i_normal_run_unchanged(void)
     s_test_profiles_http_get_out = p;
     char err[160] = {0};
     s_exec.g3_on_a[0] = 9.0f; /* a previous run saw this zone's CT on-current */
+    s_exec.ctn_mask = 0x01; s_exec.ctn_on_s[0] = 30.0f; s_exec.ctn_as[0] = 390.0f; s_exec.ctn_stretch_s[0] = 5.0f; /* ctnormdrift: a previous run's notice */
     s_exec.g3_noi_s[0] = 20.0f; /* and had accumulated relay-on time without current */
     TEST_CHECK(profile_executor_run(0, err, sizeof(err)), err[0] ? err : "normal run starts");
     TEST_CHECK(!s_exec.at_bp[0].enabled && !s_exec.at_bp[1].enabled, "no zone of a normal run has a bootstrap PI state");
     TEST_CHECK(s_exec.g3_on_a[0] == 0.0f, "g3lag M1: a new run starts with an empty CT on-current latch (no inheritance from the previous run)");
+    TEST_CHECK(s_exec.ctn_mask == 0 && s_exec.ctn_on_s[0] == 0.0f && s_exec.ctn_as[0] == 0.0f && s_exec.ctn_stretch_s[0] == 0.0f,
+               "ctnormdrift: a new run starts with no notice and no accumulated window");
     TEST_CHECK(s_exec.g3_noi_s[0] == 0.0f, "g3lag MED-1: a new run starts with no accumulated relay-on time without current");
     float t = ATP_T0_C, max_duty = 0.0f;
     int relay_ticks = 0;

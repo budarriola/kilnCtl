@@ -411,6 +411,42 @@ static float guard3_response_time(const zone_runtime_t *z, uint8_t zi)
     if (z->ff_enabled && isfinite(z->ff_dead_time_s) && z->ff_dead_time_s > r) r = z->ff_dead_time_s;
     return r;
 }
+/* ctnormdrift: advice that a zone's stored normal_current_a no longer matches what its own CT measures (an element was replaced).
+ * Fed from guard3_fill_input() with the same per-zone CT evidence guard 3 uses (ok = guard3_ct_probe() said G3CT_OK: installed, unshared,
+ * calibrated, fresh link). Counts only while the relay is commanded on, skips the first CTN_SETTLE_S of each on-stretch (the sensor envelope
+ * rises in about 1 s), and every CTN_WINDOW_S of qualifying on-time compares the mean on-current with the stored normal: set above
+ * CTN_SET_FRAC, clear within CTN_CLEAR_FRAC (hysteresis). Never gates a start, trips or writes the stored value. Executor task only. */
+#define CTN_SETTLE_S 2.0f
+#define CTN_WINDOW_S 60.0f
+#define CTN_SET_FRAC 0.25f
+#define CTN_CLEAR_FRAC 0.20f
+static GUARD3_NOINLINE void ctn_drift_tick(uint8_t zi, bool ok, float cur_a, bool relay_on, float dt_s)
+{
+    if (!relay_on || !isfinite(dt_s) || dt_s <= 0.0f) {
+        if (!relay_on) s_exec.ctn_stretch_s[zi] = 0.0f;
+        return;
+    }
+    const float age = s_exec.ctn_stretch_s[zi];
+    s_exec.ctn_stretch_s[zi] = age + dt_s;
+    if (!ok || age < CTN_SETTLE_S) return;
+    s_exec.ctn_on_s[zi] += dt_s;
+    s_exec.ctn_as[zi] += cur_a * dt_s;
+    if (s_exec.ctn_on_s[zi] < CTN_WINDOW_S) return;
+    const float mean = s_exec.ctn_as[zi] / s_exec.ctn_on_s[zi];
+    s_exec.ctn_on_s[zi] = 0.0f;
+    s_exec.ctn_as[zi] = 0.0f;
+    float norm = 0.0f;
+    bool measured = false;
+    const uint8_t bit = (uint8_t)(1u << zi);
+    if (!zones_config_get_normal_current(zi, &norm, &measured) || !measured || !(norm > 0.0f)) {
+        s_exec.ctn_mask &= (uint8_t)~bit;
+        return;
+    }
+    const float dev = fabsf(mean - norm) / norm;
+    if (dev > CTN_SET_FRAC) s_exec.ctn_mask |= bit;
+    else if (dev <= CTN_CLEAR_FRAC) s_exec.ctn_mask &= (uint8_t)~bit;
+}
+
 /* g3lag: fills the guard 3 context of the guard input for zone zi (its own noinline frame keeps these locals off the
  * executor task entry's stack). temp_c is the zone's raw reading; exempt[] the on/off and monitor-only zones. */
 static GUARD3_NOINLINE void guard3_fill_input(thermal_guard_input_t *gin, uint8_t zi, float temp_c, float dt_s,
@@ -450,6 +486,7 @@ static GUARD3_NOINLINE void guard3_fill_input(thermal_guard_input_t *gin, uint8_
             }
         }
     }
+    ctn_drift_tick(zi, ok, cur_a, z->heater_state.relay_on, dt_s);
     gin->ct_evidence = ok;
     gin->ct_stale = (ct == G3CT_STALE);
     gin->ct_veto = ok && s_exec.g3_on_a[zi] >= thr_a; /* plausible only if the CT has shown on-current >= threshold */

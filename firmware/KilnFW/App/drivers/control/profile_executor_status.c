@@ -685,6 +685,7 @@ void profile_executor_get_status(profile_exec_status_t *out)
         out->run_start_c = s_exec.run_start_c;
         out->total_elapsed_s = s_exec.total_elapsed_s;
         out->warm_started = s_exec.warm_started;
+        out->ct_norm_drift_mask = s_exec.ctn_mask;
         if (s_exec.warm_started) {
             strncpy(out->warm_start_reason, s_exec.warm_start_reason, sizeof(out->warm_start_reason) - 1);
             out->warm_start_replayed_count = s_exec.warm_start_replayed_count;

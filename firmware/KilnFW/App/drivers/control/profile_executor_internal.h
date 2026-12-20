@@ -951,6 +951,13 @@ typedef struct {
     struct { boot_pi_t bp; float ramp_rate_c_per_s; bool enabled, unwound, primed; } at_bp[MAX31856_CHANNEL_COUNT];
     float g3_noi_s[MAX31856_CHANNEL_COUNT]; /* g3lag MED-1: relay-on seconds (fresh link) with CT current below the weld threshold since current was last seen; cleared at start */
     float g3_on_a[MAX31856_CHANNEL_COUNT]; /* g3lag M1: highest CT current seen with the zone relay on THIS run (cleared at start) */
+    /* ctnormdrift: stored-normal-current drift notice (advice only, never gates or trips). Per zone: seconds the relay has been
+     * on in the current stretch, qualifying on-seconds and amp-seconds of the current 60 s window; ctn_mask bit zi = notice set.
+     * Cleared at every run start (profile_executor_run.c), never by pause/resume. */
+    float ctn_stretch_s[MAX31856_CHANNEL_COUNT];
+    float ctn_on_s[MAX31856_CHANNEL_COUNT];
+    float ctn_as[MAX31856_CHANNEL_COUNT];
+    uint8_t ctn_mask;
     /* E3h: per-zone delivered on-ticks (relay actually commanded on after min-on, load cap and authority) and the
      * RUNNING tick count since the last profile_executor_at_snapshot(); stretch flag of the last tick. */
     uint16_t at_on_ticks[MAX31856_CHANNEL_COUNT];
