@@ -7097,7 +7097,7 @@ static void test_wp6b_too_hot_credit_stats_and_status(void)
     {
         memset(&s_exec.zones[0], 0, sizeof(s_exec.zones[0]));
         s_exec.target_c = 626.1f;
-        s_exec.zones[0].actual_c = 620.0f; /* inside the 613.05-626.1 band, below the shared target */
+        s_exec.zones[0].actual_c = s_exec.zones[0].actual_cal_c = 620.0f; /* inside the 613.05-626.1 band, below the shared target */
         exec_credit_zone_tick(0, true, 626.1f, 10.0f);
         TEST_CHECK(s_exec.zones[0].dwell_credit_s > 4.0f, "control: no trim, behind and in band: credit accrues");
         s_exec.zones[0].dwell_credit_s = 0.0f;
