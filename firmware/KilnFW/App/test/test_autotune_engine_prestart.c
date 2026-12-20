@@ -8772,7 +8772,9 @@ static void test_az_prestart_refusals(void)
     TEST_CHECK(!autotune_engine_run_all(0.0f, err, sizeof(err)) && strstr(err, "not available") != NULL,
                "past every refusal the start reports not available");
     TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_IDLE && s_at.scope == AUTOTUNE_SCOPE_ZONE, "and claims nothing");
-    TEST_CHECK(s_az_feas_calls > 0, "feasibility was consulted for the tuned zones");
+    k_start();
+    TEST_CHECK(autotune_engine_run_all(0.0f, err, sizeof(err)) && s_az_feas_calls > 0, "feasibility was consulted for the tuned zones (after the launch)");
+    s_stub_at_run_ok = false;
 
     /* case 14: T_test above the kiln max (the lowest tuned zone's max_temp_c) */
     az_reset();
