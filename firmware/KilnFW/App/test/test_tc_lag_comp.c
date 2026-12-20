@@ -179,6 +179,21 @@ static void run_tc_lag_cap_tests(void)
         }
     }
 
+    /* the derivative filter follows the effective tau too: at 1260 C (cap 15 s, filter 5 s) the lead reaches
+     * about 90% of tau_eff * rate within 20 s of a ramp starting; a filter built on the configured 60 s would
+     * (tf 15 s) reach under 40% */
+    {
+        tc_lag_comp_state_t st;
+        memset(&st, 0, sizeof(st));
+        float m = 1260.0f;
+        for (int i = 0; i < 100; i++) (void)tc_lag_comp_step(&st, 60.0f, m, true, 1.0f, NULL);
+        for (int i = 0; i < 20; i++) {
+            m += 0.1f;
+            (void)tc_lag_comp_step(&st, 60.0f, m, true, 1.0f, NULL);
+        }
+        TEST_CHECK(st.corr_c > 0.8f * 15.0f * 0.1f, "filter time constant follows the capped tau (fast lead build-up at 1260 C)");
+    }
+
     /* a change of the CONFIGURED tau still resets */
     {
         tc_lag_comp_state_t st;
