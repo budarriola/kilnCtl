@@ -38,7 +38,7 @@ const z = (extra) => Object.assign({ zone: 0, duty: 0.5, actual_valid: true, act
 const tags = (ctx, zst, state) => { ctx.st = { state: state || 'running', zones: [zst] }; return vm.runInContext('zoneLoadTagsHtml({}, st, 0)', ctx); };
 // ---- cooling notice (cool_slow only, only while the firing is active)
 const cn = (state, zones) => C.coolingNoticeHtml({ state: state, zones: zones });
-assert(/Cooling slower than programmed: the kiln cannot cool this fast\. This is not a fault\./.test(cn('running', [{ cool_slow: true }])), 'notice shown when a zone has cool_slow while running');
+assert(/Cooling slower than programmed: heat is off and the kiln is cooling as fast as it can\. The guards keep watching\./.test(cn('running', [{ cool_slow: true }])), 'notice shown when a zone has cool_slow while running');
 assert(cn('running', [{ cool_slow: false }, { cool_slow: false }]) === '', 'notice hidden when no zone has cool_slow');
 assert(cn('running', [{ cooling_limited: true, cool_slow: false }]) === '', 'cooling_limited alone never shows the notice');
 assert(/Cooling slower/.test(cn('running', [{ cool_slow: false }, { cool_slow: true }])), 'notice shown when only the second zone has it');
@@ -55,6 +55,8 @@ assert(!/lag/.test(tags(C, z({ tc_lag_corr_cc: undefined }))), 'key absent (old 
 assert(!/lag/.test(tags(C, z({ tc_lag_corr_cc: 0 }))), 'no tube: no tag');
 for (const stt of ['done', 'faulted', 'idle']) assert(tags(C, z(), stt) === '', 'state ' + stt + ': neither duty tag nor lag tag from the frozen zones[]');
 assert(/duty 50%/.test(tags(C, z())) && /lag/.test(tags(C, z())), 'running: duty and lag tags');
+assert(!/duty/.test(tags(C, z(), 'paused')) && /lag/.test(tags(C, z(), 'paused')), 'paused: no duty tag (relays forced off, the duty is from before the pause), lag tag stays');
+assert(!/This is not a fault/.test(C.coolingNoticeHtml({ state: 'running', zones: [{ cool_slow: true }] })), 'the notice does not claim there is no fault');
 // ---- J7 tile shows the measured reading
 function j7(ctx, zst) {
   ctx.data = { safety_temp_c: 999.9 }; ctx.exec = { state: 'running', zones: [zst] };
@@ -93,13 +95,13 @@ function tripView(st) {
 }
 const rec = { trip_event_ever_received: true, trip_event_age_ms: 5000, trip_reason: 2, trip_reason_words: 'x', trip_reason_cause: 'c', trip_reason_remedy: 'r', trip_safety_tc_c: 1, trip_deciding_threshold: 2 };
 let t = tripView(Object.assign({ safety_tripped: false, safety_ready: true }, rec));
-assert(t.head === 'Last trip (cleared)' && t.cls === 'card', 'record, link ready, not tripped: "Last trip (cleared)", not red');
+assert(t.head === 'Last trip (cleared)' && t.cls === 'card' && t.clear === true, 'record, link ready, not tripped: "Last trip (cleared)", not red, Clear disabled');
 t = tripView(Object.assign({ safety_tripped: true, safety_ready: true }, rec));
 assert(t.head === 'TRIPPED' && t.cls === 'card tripped' && t.clear === false, 'tripped: "TRIPPED", red, Clear enabled');
 t = tripView(Object.assign({ safety_tripped: true, safety_ready: false }, rec));
-assert(t.head === 'TRIPPED' && t.cls === 'card tripped', 'tripped with the link down: still "TRIPPED"');
+assert(t.head === 'TRIPPED' && t.cls === 'card tripped' && t.clear === true, 'tripped with the link down: still "TRIPPED", but Clear stays disabled (link not ready)');
 t = tripView(Object.assign({ safety_tripped: false, safety_ready: false }, rec));
-assert(t.head === 'Last trip (link down, state unknown)' && t.cls === 'card tripped', 'link down, not tripped: unknown title, card stays red');
+assert(t.head === 'Last trip (link down, state unknown)' && t.cls === 'card tripped' && t.clear === true, 'link down, not tripped: unknown title, card stays red, Clear disabled');
 t = tripView({ safety_ready: false });
 assert(t.head === 'Last trip (link down, state unknown)', 'link down, key absent: unknown title');
 t = tripView({ safety_tripped: false, safety_ready: true });

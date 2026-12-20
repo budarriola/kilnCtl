@@ -324,13 +324,13 @@ if the Pico's diagnostics are too stale to trust.</p>
         row('Safety TC at trip', fmtC(st.trip_safety_tc_c)) +
         row('Deciding threshold', fmtC(st.trip_deciding_threshold));
       lastTripLatched = true;
-      clearBtn.disabled = false;
+      clearBtn.disabled = !(tripLive && st.safety_ready !== false); // a clear needs a live trip and a ready link; the link-down title says why
       breakerBanner.classList.toggle('show', ineffective);
     } else {
       tripCard.className = tripLive ? 'card tripped' : 'card';
       tripCard.innerHTML = row('No trip event received this boot', 'n/a');
       lastTripLatched = tripLive;
-      clearBtn.disabled = !tripLive; // a live trip with no TRIP_EVENT this boot can still be cleared (the server decides)
+      clearBtn.disabled = !(tripLive && st.safety_ready !== false); // a live trip with no TRIP_EVENT this boot can still be cleared (the server decides)
       breakerBanner.classList.remove('show');
     }
   }

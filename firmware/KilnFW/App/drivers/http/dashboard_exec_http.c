@@ -249,20 +249,22 @@ esp_err_t profile_exec_status_get_handler(httpd_req_t *req)
     }
     profile_exec_weak_release_t wrs;
     profile_executor_get_weak_release(&wrs);
-    run_state_record_t lr_rec;
-    const bool lr_present = run_state_get_boot_record(&lr_rec);
+    run_state_record_t *lr_buf = persist_scratch_alloc(sizeof(*lr_buf)); /* off the httpd task stack (116 B) */
+    run_state_record_t *lr_rec = lr_buf;
+    const bool lr_present = lr_buf != NULL && run_state_get_boot_record(lr_buf);
     uint8_t tm = 0, tw = 0, tz = 0; /* WP7b (WP5b hand-off): the peak trims the run start dropped (mask, profile_trim_verdict_t why, first zone) */
     (void)profile_executor_get_trim_drop(&tm, &tw, &tz);
     size_t o = dashboard_json_format_exec_status(json, DASHBOARD_JSON_PROFILE_EXEC_BUF_SIZE, st, exec_state_name(st->state),
                                                  total_planned_buf, elapsed_s, remaining_buf, remaining_is_estimate, &wrs,
-                                                 lr_present ? &lr_rec : NULL,
+                                                 lr_present ? lr_rec : NULL,
                                                  lr_present && run_state_boot_record_interrupted(),
-                                                 lr_present ? run_state_phase_name((run_state_phase_t)lr_rec.phase) : NULL,
+                                                 lr_present ? run_state_phase_name((run_state_phase_t)lr_rec->phase) : NULL,
                                                  tm, tw, tz, witness_cone_label);
 
     httpd_resp_set_type(req, "application/json");
     esp_err_t ret = httpd_resp_send(req, json, o);
     free(json);
+    free(lr_buf);
     free(st);
     return ret;
 }

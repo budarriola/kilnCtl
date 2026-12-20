@@ -597,7 +597,7 @@ static uint32_t pc_link_abort_silence_ms(void)
 }
 
 /* cool_slow evidence: one measured-temperature reference per zone, judged every COOL_SLOW_WINDOW_S of RUNNING ticks. Falling = the
- * measured reading is at least COOL_SLOW_FALL_C below the reference. No reference yet (first window, after a sensor outage, run start,
+ * measured reading is at least COOL_SLOW_FALL_C below the reference for two consecutive windows (one flat or rising window resets it). No reference yet (first window, after a sensor outage, run start,
  * pause or resume) = not falling. noinline: the control tick's frame is at its stack budget. */
 #define COOL_SLOW_WINDOW_S 120.0f
 #define COOL_SLOW_FALL_C 0.3f
@@ -609,6 +609,7 @@ static void exec_cool_slow_step(zone_runtime_t *z, float dt_s)
     if (!isfinite(z->actual_cal_c)) {
         z->cs_ref_valid = false;
         z->cs_falling = false;
+        z->cs_falling_n = 0;
         return;
     }
     if (!z->cs_ref_valid) {
@@ -616,11 +617,17 @@ static void exec_cool_slow_step(zone_runtime_t *z, float dt_s)
         z->cs_ref_age_s = 0.0f;
         z->cs_ref_valid = true;
         z->cs_falling = false;
+        z->cs_falling_n = 0;
         return;
     }
     z->cs_ref_age_s += dt_s;
     if (z->cs_ref_age_s >= COOL_SLOW_WINDOW_S) {
-        z->cs_falling = (z->cs_ref_c - z->actual_cal_c) >= COOL_SLOW_FALL_C;
+        if ((z->cs_ref_c - z->actual_cal_c) >= COOL_SLOW_FALL_C) {
+            if (z->cs_falling_n < 2u) z->cs_falling_n++;
+        } else {
+            z->cs_falling_n = 0;
+        }
+        z->cs_falling = z->cs_falling_n >= 2u; /* two consecutive falling windows to turn on (noise), one non-falling to turn off */
         z->cs_ref_c = z->actual_cal_c;
         z->cs_ref_age_s = 0.0f;
     }

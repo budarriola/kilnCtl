@@ -396,7 +396,7 @@ static bool pause_with_reason_impl(const char *reason, TickType_t lock_wait)
      * kiln_io_owner.c's mode gate while PAUSED, even though this function
      * just handed the relay mask itself back to MANUAL ownership. */
     relay_authority_claim_mask(s_exec.claimed_relay_mask, RELAY_OWNER_MANUAL);
-    for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) { s_exec.zones[zi].cs_ref_valid = false; s_exec.zones[zi].cs_falling = false; }
+    for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) { s_exec.zones[zi].cs_ref_valid = false; s_exec.zones[zi].cs_falling = false; s_exec.zones[zi].cs_falling_n = 0; }
     s_exec.state = PROFILE_EXEC_PAUSED;
     if (reason != NULL) {
         strncpy(s_exec.pause_reason, reason, sizeof(s_exec.pause_reason) - 1);
@@ -522,7 +522,7 @@ bool profile_executor_resume(void)
                                               z->relay_mask);
         }
     }
-    for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) { s_exec.zones[zi].cs_ref_valid = false; s_exec.zones[zi].cs_falling = false; }
+    for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) { s_exec.zones[zi].cs_ref_valid = false; s_exec.zones[zi].cs_falling = false; s_exec.zones[zi].cs_falling_n = 0; }
     s_exec.state = PROFILE_EXEC_RUNNING;
     s_exec.pause_reason[0] = '\0';
     run_snapshot_buf_t resume_snap;

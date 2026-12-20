@@ -5,7 +5,7 @@ Only the keys that have been misread. Temperatures are always degrees C on the w
 ## GET /api/status: trip state
 - `safety_tripped` (bool): a trip is latched NOW, by the same predicate the start gate uses (`relay_authority_pico_tripped()`: the cached DIAG
   state is TRIPPED, at any age, or a TRIP_EVENT arrived after the last DIAG). It is a cached value: when the link goes stale it keeps its last
-  value (it does not fall back to false), and it is false when the link never answered. The safety page therefore shows `TRIPPED` whenever it is
+  value (it does not fall back to false), and it is false when the link never answered. The Clear button is enabled only when it is true and `safety_ready` is not false. The safety page therefore shows `TRIPPED` whenever it is
   true, `Last trip (link down, state unknown)` when `safety_ready` is false and it is not true, `Last trip (cleared)` for a record with the link
   ready and it false, and the original title otherwise (no record, or firmware without the key).
 - `trip_reason`, `trip_event_age_ms`, `trip_reason_words`, `trip_*`: the LAST trip record. It outlives the trip, so it is not evidence that a trip is active.
@@ -20,11 +20,13 @@ Only the keys that have been misread. Temperatures are always degrees C on the w
   zone tiles, the J7 tile, the run card list and the lag banner, plus a `lag +x` tag (a difference, in the selected unit) while a firing is active and
   the lead is 0.5 C or more. The controller error in the PID popup is the controller's own (compensated) value and is labelled so.
   `/api/control` carries the same value as `tc_lag_corr_c` (float).
-- `cool_slow` (bool): the "Cooling slower than programmed" notice. True only while the executor state is RUNNING and this zone is active, not faulted
-  and not riding through a thermocouple fault, and either guard 4 has judged the off, above-band zone to be cooling slower than programmed
-  (`cool_exempt_now`) or the PID zone sits at duty 0 above its setpoint (`cooling_limited`), AND the measured temperature fell at least 0.3 C over the
-  last completed 120 s window (no completed window yet, a sensor outage, run start, pause and resume all mean not falling).
+- `cool_slow` (bool): the notice "Cooling slower than programmed: heat is off and the kiln is cooling as fast as it can. The guards keep watching."
+  True only while the executor state is RUNNING and this zone is active, not faulted and not riding through a thermocouple fault, and either guard 4
+  has judged the off, above-band zone to be cooling slower than programmed (`cool_exempt_now`) or the PID zone is at duty 0 and more than 2 C above its
+  setpoint for 60 s (`cooling_limited`), AND the measured temperature fell at least 0.3 C in each of two consecutive 120 s windows (one non-falling
+  window turns it off; no completed window yet, a sensor outage, run start, pause and resume all mean not falling). It cannot prove there is no fault:
+  a relay that welds mid-cool keeps it up for about 240 s, so the guards remain the safety net. The page hides the duty tag while PAUSED.
 - `cooling_limited` stays on `/api/control` only, with its old PID-only meaning.
 
 ## History (graph, `GET /api/history.csv`, firing trace)
-`z<N>_actual_c` is still the controller's lag-compensated temperature. Storing measured plus lead is a ROADMAP follow-up.
+`z<N>_actual_c` in the history CSV (and `z<N>_temp_c` in the firing trace) is still the controller's lag-compensated temperature. Storing measured plus lead is a ROADMAP follow-up.

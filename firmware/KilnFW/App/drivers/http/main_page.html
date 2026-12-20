@@ -1181,7 +1181,8 @@ function zoneLoadTagsHtml(data, st, zi) {
   var dutyTag = '';
   var zst = zi !== null && st ? (st.zones || []).filter(function (z) { return z.zone === zi; })[0] : null;
   if (zst && st && isFiringActive(st.state)) { // st.zones is frozen after a run ends: no duty or lag tag then
-    dutyTag = ' <span class="stale">(duty ' + (zst.duty * 100).toFixed(0) + '%)</span>' + zoneLagTagHtml(zst);
+    // PAUSED forces the relays off, so the zone's duty is from before the pause: no duty tag then
+    dutyTag = (st.state === 'running' ? ' <span class="stale">(duty ' + (zst.duty * 100).toFixed(0) + '%)</span>' : '') + zoneLagTagHtml(zst);
   }
   // CT_COMMISSIONING_PLAN.md step 4: in summed-CT topology the shared channel's reading is attributable
   // to a zone's tile only when exactly one zone is commanded on (ct_summed_attrib_zone); else a dash.
@@ -2568,7 +2569,7 @@ function renderRunQualityHeadline(st) {
 function coolingNoticeHtml(st) {
   if (!isFiringActive(st.state)) return '';
   var any = (st.zones || []).some(function (z) { return z.cool_slow === true; });
-  return any ? '<div class="row kc-live-value">Cooling slower than programmed: the kiln cannot cool this fast. This is not a fault.</div>' : '';
+  return any ? '<div class="row kc-live-value">Cooling slower than programmed: heat is off and the kiln is cooling as fast as it can. The guards keep watching.</div>' : '';
 }
 function renderExec(st) {
   lastExecStData = st;

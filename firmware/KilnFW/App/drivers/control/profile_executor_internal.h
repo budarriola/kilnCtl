@@ -662,6 +662,7 @@ typedef struct {
     float cs_ref_age_s;
     bool  cs_ref_valid;
     bool  cs_falling;
+    uint8_t cs_falling_n; /* consecutive falling judgments (capped at 2); cs_falling = n >= 2, one non-falling judgment resets it */
     float tc_lag_corr_c;
     float on_off_actuated_held_s;
 

@@ -2631,36 +2631,45 @@ static void test_cool_slow_status_gates(void)
 
 static void test_cool_slow_falling_evidence(void)
 {
-    TEST_SECTION("exec_cool_slow_step() -- falling needs a reference at least 120 s old and a fall of at least 0.3 C; pause/resume clear it");
+    TEST_SECTION("exec_cool_slow_step() -- 0.3 C fall per 120 s window; two consecutive falling windows to turn on, one non-falling to turn off");
     zone_runtime_t z;
     memset(&z, 0, sizeof z);
     z.actual_cal_c = 700.0f;
     exec_cool_slow_step(&z, 1.0f);
     TEST_CHECK(!z.cs_falling && z.cs_ref_valid, "first sample only sets the reference: no reference yet = not falling");
     for (int i = 0; i < 119; i++) { z.actual_cal_c -= 0.01f; exec_cool_slow_step(&z, 1.0f); }
-    TEST_CHECK(!z.cs_falling, "before the reference is 120 s old: not falling");
+    TEST_CHECK(!z.cs_falling && z.cs_falling_n == 0, "before the reference is 120 s old: not falling");
     z.actual_cal_c = 699.5f;
     exec_cool_slow_step(&z, 1.0f);
-    TEST_CHECK(z.cs_falling, "a 0.5 C fall over a 120 s window -> falling");
+    TEST_CHECK(z.cs_falling_n == 1 && !z.cs_falling, "ONE falling window alone gives no notice (noise)");
+    for (int i = 0; i < 120; i++) { z.actual_cal_c -= 0.005f; exec_cool_slow_step(&z, 1.0f); }
+    TEST_CHECK(z.cs_falling_n == 2 && z.cs_falling, "a second consecutive falling window (0.6 C) turns it on");
     for (int i = 0; i < 120; i++) { z.actual_cal_c -= 0.0005f; exec_cool_slow_step(&z, 1.0f); }
-    TEST_CHECK(!z.cs_falling, "the next window fell only 0.06 C: flat -> not falling");
+    TEST_CHECK(!z.cs_falling && z.cs_falling_n == 0, "one non-falling window (0.06 C) drops it at once");
+    for (int i = 0; i < 120; i++) { z.actual_cal_c -= 0.005f; exec_cool_slow_step(&z, 1.0f); }
+    TEST_CHECK(!z.cs_falling && z.cs_falling_n == 1, "after a drop, one falling window is not enough again");
+    for (int i = 0; i < 120; i++) { z.actual_cal_c -= 0.005f; exec_cool_slow_step(&z, 1.0f); }
+    TEST_CHECK(z.cs_falling, "two more falling windows turn it back on");
     for (int i = 0; i < 120; i++) { z.actual_cal_c += 0.01f; exec_cool_slow_step(&z, 1.0f); }
     TEST_CHECK(!z.cs_falling, "rising -> not falling");
+    z.cs_falling_n = 2; z.cs_falling = true;
     z.actual_cal_c = NAN;
     exec_cool_slow_step(&z, 1.0f);
-    TEST_CHECK(!z.cs_ref_valid && !z.cs_falling, "a sensor outage drops the reference");
+    TEST_CHECK(!z.cs_ref_valid && !z.cs_falling && z.cs_falling_n == 0, "a sensor outage drops the reference and the count");
     /* pause and resume clear the evidence */
     reset_relay_claim_test_state();
     s_exec.lock = xSemaphoreCreateMutex();
     s_exec.state = PROFILE_EXEC_RUNNING;
     s_exec.zones[0].cs_ref_valid = true;
     s_exec.zones[0].cs_falling = true;
+    s_exec.zones[0].cs_falling_n = 2;
     TEST_CHECK(profile_executor_pause(), "pause from RUNNING");
-    TEST_CHECK(!s_exec.zones[0].cs_ref_valid && !s_exec.zones[0].cs_falling, "pause clears the cool_slow evidence");
+    TEST_CHECK(!s_exec.zones[0].cs_ref_valid && !s_exec.zones[0].cs_falling && s_exec.zones[0].cs_falling_n == 0, "pause clears the cool_slow evidence and count");
     s_exec.zones[0].cs_ref_valid = true;
     s_exec.zones[0].cs_falling = true;
+    s_exec.zones[0].cs_falling_n = 2;
     TEST_CHECK(profile_executor_resume(), "resume from PAUSED");
-    TEST_CHECK(!s_exec.zones[0].cs_ref_valid && !s_exec.zones[0].cs_falling, "resume clears the cool_slow evidence");
+    TEST_CHECK(!s_exec.zones[0].cs_ref_valid && !s_exec.zones[0].cs_falling && s_exec.zones[0].cs_falling_n == 0, "resume clears the cool_slow evidence and count");
     cs_cleanup();
 }
 

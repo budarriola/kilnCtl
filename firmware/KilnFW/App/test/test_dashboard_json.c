@@ -1765,7 +1765,7 @@ static size_t whole_doc_render(char *json, size_t cap, bool faulted, size_t *out
     st.witness_seg = 11; st.witness_hot_start = true; st.witness_pre_done = true;
     st.witness_placed_mask = 0x07; st.witness_observed_mask = 0x07; st.witness_anchored_mask = 0x07;
     st.witness_scheduled_dwell_min = -1234; st.witness_added_min = -1234; st.witness_headroom_min = -1234; st.witness_net_min = -12345;
-    st.witness_seq = 65535; st.witness_cone_gen = 65535; st.witness_pinned_zone = 2; st.witness_cones_frozen = true;
+    st.witness_seq = 65535; st.witness_cone_gen = 4294967295u; st.witness_pinned_zone = 2; st.witness_cones_frozen = true;
     st.witness_look_due = 3; st.witness_look_eta_min = 32000; st.witness_look_note = 1;
     for (int i = 0; i < 3; i++) st.witness_cone_set[i] = 2;
     st.ct_norm_drift_mask = 0x07;
