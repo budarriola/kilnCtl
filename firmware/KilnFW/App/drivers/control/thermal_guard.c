@@ -44,6 +44,7 @@
 #define GUARD3_CT_DECAY_S 10.0f
 #define GUARD3_CT_WAIT_S ((3.0f * GUARD3_CT_DECAY_S) > 30.0f ? (3.0f * GUARD3_CT_DECAY_S) : 30.0f) /* fully-off time before CT is judged */
 #define GUARD3_CT_STALE_RESET_S 10.0f /* L8: stale link longer than this resets the CT sustain counter */
+#define GUARD3_MARGIN_CT_BACKSTOP 3.0f /* G3MARGIN: with the zone CT proven live this run and showing no current, the absolute margin is this multiple of the configured one */
 #define GUARD3_CT_SUSTAIN_S 60.0f /* current must then stay above threshold this long */
 #define DRIFT_HYSTERESIS_C 25.0f
 #define DRIFT_PERIOD_S 600.0f
@@ -699,6 +700,13 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t 
             float delta = in->measurement_c - state->runaway_baseline_c;
             float runaway_rate_cfg = effective_f(cfg->runaway_rate_c_per_min, RUNAWAY_RATE_C_PER_MIN);
             float runaway_margin_cfg = effective_f(cfg->runaway_margin_c, RUNAWAY_MARGIN_C);
+            /* G3MARGIN: a CT seen working this run (ct_veto, the same latch as the rate path) that now reads below the weld threshold with fresh data says the
+             * relay is open: a rise above the margin is then heat still arriving (tubed reading, coast), not a weld verdict. The margin stays as a
+             * backstop against a wrong or failed sensor at GUARD3_MARGIN_CT_BACKSTOP times the configured value. A stale or lost CT (ct_evidence false) and
+             * a zone without a CT keep the configured margin. The current path above is the weld detector for these zones. */
+            if (in->ct_evidence && in->ct_veto && in->ct_current_a < in->ct_weld_threshold_a) {
+                runaway_margin_cfg *= GUARD3_MARGIN_CT_BACKSTOP;
+            }
             if (state->off_window_elapsed_s >= off_settle_s && delta > runaway_margin_cfg) {
                 trip(state, THERMAL_GUARD_TRIP_RUNAWAY,
                      "heat commanded off %.0fs but temperature rose %.1fC -- possible welded relay",

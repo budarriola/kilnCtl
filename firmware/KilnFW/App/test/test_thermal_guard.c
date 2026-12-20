@@ -1044,11 +1044,11 @@ void run_test_thermal_guard(void)
             tripped = thermal_guard_tick(&s, &cfg, &in);
         }
         TEST_CHECK(!tripped, "g3lag (d) CT at 0 A: a rising reading does not trip the rate path");
-        for (; tick <= 200 && !tripped; tick++) {
+        for (; tick <= 300 && !tripped; tick++) {
             in.measurement_c += 0.25f;
             tripped = thermal_guard_tick(&s, &cfg, &in);
         }
-        TEST_CHECK(tripped && strstr(s.detail, "rate") == NULL, "g3lag (d) ...but the margin backstop still trips");
+        TEST_CHECK(tripped && strstr(s.detail, "rate") == NULL, "g3lag (d) ...but the margin backstop still trips (G3MARGIN: at 3x the configured margin with the CT live)");
 
         /* (d2) M1: CT usable (can trip on current) but never seen on-current this run (no veto): it cannot veto the rate path. */
         thermal_guard_reset(&s);
@@ -1064,6 +1064,106 @@ void run_test_thermal_guard(void)
             tripped = thermal_guard_tick(&s, &cfg, &in);
         }
         TEST_CHECK(tripped && strstr(s.detail, "rate") != NULL, "g3lag (d2) a CT with no plausibility veto does not suppress the rate path");
+
+        thermal_guard_cfg_t cfg_g = cfg; /* the reading drifts far from the setpoint here: keep guard 4 out of the way */
+        cfg_g.drift_hysteresis_c = 1000.0f;
+        /* G3MARGIN: a CT seen live this run that reads no current through the off-window moves the absolute margin to 3x (60 C at the default);
+         * the rate path is already stood down by the same veto. 0.25 C/tick at 10 s per tick: 20 C would be tick 81, 60 C is tick 241. */
+        thermal_guard_reset(&s);
+        in = base_input();
+        in.setpoint_c = 1000.0f;
+        in.measurement_c = 100.0f;
+        in.ct_evidence = true;
+        in.ct_veto = true;
+        in.ct_current_a = 0.0f;
+        in.ct_weld_threshold_a = 3.8f;
+        tripped = false;
+        for (tick = 1; tick <= 300 && !tripped; tick++) {
+            in.measurement_c += 0.25f;
+            tripped = thermal_guard_tick(&s, &cfg_g, &in);
+        }
+        TEST_CHECK(tripped && strstr(s.detail, "rate") == NULL && tick - 1 >= 241 && tick - 1 <= 243,
+                   "G3MARGIN CT live and reading 0 A: the margin trips only at 3x (60 C, tick 241), not at 20 C (tick 81)");
+
+        /* the CT stops being usable mid-window (stale link: ct_evidence false): the veto drops, the configured margin acts again. */
+        thermal_guard_cfg_t cfg_l = cfg_g;
+        cfg_l.runaway_rate_c_per_min = 100.0f; /* only the margin may act in this case */
+        thermal_guard_reset(&s);
+        in = base_input();
+        in.setpoint_c = 1000.0f;
+        in.measurement_c = 100.0f;
+        in.ct_evidence = true;
+        in.ct_veto = true;
+        in.ct_current_a = 0.0f;
+        in.ct_weld_threshold_a = 3.8f;
+        tripped = false;
+        for (tick = 1; tick <= 300 && !tripped; tick++) {
+            if (tick == 40) in.ct_evidence = false, in.ct_stale = true; /* 9.75 C risen */
+            in.measurement_c += 0.25f;
+            tripped = thermal_guard_tick(&s, &cfg_l, &in);
+        }
+        TEST_CHECK(tripped && tick - 1 >= 81 && tick - 1 <= 83, "G3MARGIN CT lost mid off-window: the 20 C margin acts as today (tick 81)");
+
+        /* a CT that reads a current at or above the weld threshold does not veto anything: the margin stays 20 C (and the current path may act first). */
+        thermal_guard_reset(&s);
+        in = base_input();
+        in.setpoint_c = 1000.0f;
+        in.measurement_c = 100.0f;
+        in.ct_evidence = true;
+        in.ct_veto = true;
+        in.ct_current_a = 14.0f;
+        in.ct_weld_threshold_a = 3.8f;
+        tripped = false;
+        for (tick = 1; tick <= 100 && !tripped; tick++) {
+            in.measurement_c += 2.5f; /* 15 C/min */
+            tripped = thermal_guard_tick(&s, &cfg_g, &in);
+        }
+        TEST_CHECK(tripped && tick - 1 <= 14, "G3MARGIN a CT showing current: a welded rise is caught at the configured settle as before");
+
+        /* a CT never seen live this run (no veto): margin 20 C. */
+        thermal_guard_reset(&s);
+        in = base_input();
+        in.setpoint_c = 1000.0f;
+        in.measurement_c = 100.0f;
+        in.ct_evidence = true;
+        in.ct_veto = false;
+        in.ct_current_a = 0.0f;
+        in.ct_weld_threshold_a = 3.8f;
+        tripped = false;
+        for (tick = 1; tick <= 100 && !tripped; tick++) {
+            in.measurement_c += 2.5f;
+            tripped = thermal_guard_tick(&s, &cfg_g, &in);
+        }
+        TEST_CHECK(tripped && tick - 1 >= 13 && tick - 1 <= 14, "G3MARGIN a CT not proven live this run does not move the margin");
+
+        /* no CT at all: bit-identical to the pre-change margin (tick 13). */
+        thermal_guard_reset(&s);
+        in = base_input();
+        in.setpoint_c = 1000.0f;
+        in.measurement_c = 100.0f;
+        tripped = false;
+        for (tick = 1; tick <= 100 && !tripped; tick++) {
+            in.measurement_c += 2.5f;
+            tripped = thermal_guard_tick(&s, &cfg_g, &in);
+        }
+        TEST_CHECK(tripped && tick - 1 >= 13 && tick - 1 <= 14, "G3MARGIN a zone without a CT keeps the 20 C margin");
+
+        /* a blind thermocouple (frozen reading, heat on) is caught at exactly the same tick with the veto active as without it. */
+        {
+            int trip_tick[2] = {0, 0};
+            for (int v = 0; v < 2; v++) {
+                thermal_guard_cfg_t cfg_f = {.max_temp_c = 1300.0f, .min_temp_c = -20.0f, .sanity_rate_c_per_min = 0.0f};
+                thermal_guard_reset(&s);
+                in = base_input();
+                in.commanded_duty = 1.0f;
+                in.measurement_c = 300.0f;
+                in.ct_evidence = v != 0, in.ct_veto = v != 0, in.ct_current_a = 14.0f, in.ct_weld_threshold_a = 3.8f;
+                bool ft = false;
+                for (tick = 1; tick <= 70 && !ft; tick++) ft = thermal_guard_tick(&s, &cfg_f, &in);
+                trip_tick[v] = ft && s.reason == THERMAL_GUARD_TRIP_FROZEN ? tick - 1 : -1;
+            }
+            TEST_CHECK(trip_tick[0] > 0 && trip_tick[0] == trip_tick[1], "G3MARGIN guard 7 catches a blind thermocouple at the same tick with the CT veto active");
+        }
 
         /* (e) rate-path settle = max(configured 120 s, 300 s, 2 x response), capped 900 s. The margin is out of the way
          * (500 C) so only the rate path can trip. 0.25 C/tick = 1.5 C/min, never decays. Trip tick = settle/10 + 12. */

@@ -73,6 +73,7 @@ static void own_defaults(sim_owner_tc_t tc)
     if ((e = getenv("KILN_TUBE_RHO"))) s_own.tube.tube_rho_kg_m3 = (float)atof(e);
     if ((e = getenv("KILN_TUBE_TRANSPORT"))) s_own.transport_s = (float)atof(e);
     if ((e = getenv("KILN_TUBE_CTOT"))) s_own.c_tot_j_per_c = (float)atof(e);
+    if ((e = getenv("KILN_TUBE_PWR"))) { const float f = (float)atof(e); for (int zi = 0; zi < SIM_KILN_MAX_ZONES; zi++) s_own.power_w[zi] *= f; } /* G3MARGIN: scale the installed power (0.33 = the real kiln's cold full-power rate) */
     if ((e = getenv("KILN_TUBE_ZOD"))) sscanf(e, "%f,%f,%f", &s_own.tube_od_mm_z[0], &s_own.tube_od_mm_z[1], &s_own.tube_od_mm_z[2]);
     if ((e = getenv("KILN_TUBE_ZWIRE"))) sscanf(e, "%f,%f,%f", &s_own.tube_wire_d_mm_z[0], &s_own.tube_wire_d_mm_z[1], &s_own.tube_wire_d_mm_z[2]); /* per-zone tube wire mm (firstresp: scale the cold first response per zone) */
     if ((e = getenv("KILN_TUBE_BIAS"))) sscanf(e, "%f,%f,%f", &s_own.bias[0], &s_own.bias[1], &s_own.bias[2]);
@@ -440,7 +441,7 @@ static void guard_trace(void *vctx, float t_s, const float sp[SFE_MAX_ZONES], co
                 in.ct_evidence = true;
                 in.ct_veto = true; /* a healthy CT has read on-current with the relay on earlier in the run (executor M1 latch) */
                 if (relay[i]) g->last_on_t[i] = t_s;
-                in.ct_current_a = ((relay[i] || welded_i || (t_s - g->last_on_t[i]) < (double)s_ct_decay_s) ? CT_ON_A : 0.0f) * g->elem_frac[i];
+                in.ct_current_a = ((relay[i] || (welded_i && !getenv("KILN_TUBE_CTSTUCK")) || (t_s - g->last_on_t[i]) < (double)s_ct_decay_s) ? CT_ON_A : 0.0f) * g->elem_frac[i];
                 in.ct_weld_threshold_a = 3.0f;
             }
         }
