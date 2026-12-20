@@ -25,7 +25,7 @@ function mkCtx(unit) {
       fmt: (v) => (unit === 'f' ? (v * 9 / 5 + 32) : v).toFixed(1) + (unit === 'f' ? 'F' : 'C') } },
     zonesCache: { zones: [{ thermo_mask: 8 }] },
     document: { createElement() { return { className: '', innerHTML: '', style: {} }; } },
-    isFiringActive: (x) => x === 'running', chColor: () => '#000', zoneName: () => 'Zone 1',
+    isFiringActive: (x) => x === 'running' || x === 'paused', chColor: () => '#000', zoneName: () => 'Zone 1',
   };
   vm.createContext(ctx);
   ['fmtDeltaC', 'zoneLagC', 'zoneLagTagHtml', 'coolingNoticeHtml', 'zoneTileColor', 'relayNumbersForChannel', 'relayStatusHtml',
@@ -35,12 +35,15 @@ function mkCtx(unit) {
 }
 const C = mkCtx('c'), F = mkCtx('f');
 const z = (extra) => Object.assign({ zone: 0, duty: 0.5, actual_valid: true, actual_c: 301.2, tc_lag_corr_cc: 120 }, extra);
-const tags = (ctx, zst) => { ctx.st = { zones: [zst] }; return vm.runInContext('zoneLoadTagsHtml({}, st, 0)', ctx); };
-// ---- cooling notice
-assert(/Cooling slower than programmed: the kiln cannot cool this fast\. This is not a fault\./.test(C.coolingNoticeHtml({ zones: [{ cooling_limited: true }] })), 'notice shown when a zone is cooling_limited');
-assert(C.coolingNoticeHtml({ zones: [{ cooling_limited: false }, { cooling_limited: false }] }) === '', 'notice hidden when no zone is cooling_limited');
-assert(/Cooling slower/.test(C.coolingNoticeHtml({ zones: [{ cooling_limited: false }, { cooling_limited: true }] })), 'notice shown when only the second zone has it');
-assert(C.coolingNoticeHtml({ zones: [] }) === '' && C.coolingNoticeHtml({}) === '', 'no zones: hidden');
+const tags = (ctx, zst, state) => { ctx.st = { state: state || 'running', zones: [zst] }; return vm.runInContext('zoneLoadTagsHtml({}, st, 0)', ctx); };
+// ---- cooling notice (cool_slow only, only while the firing is active)
+const cn = (state, zones) => C.coolingNoticeHtml({ state: state, zones: zones });
+assert(/Cooling slower than programmed: the kiln cannot cool this fast\. This is not a fault\./.test(cn('running', [{ cool_slow: true }])), 'notice shown when a zone has cool_slow while running');
+assert(cn('running', [{ cool_slow: false }, { cool_slow: false }]) === '', 'notice hidden when no zone has cool_slow');
+assert(cn('running', [{ cooling_limited: true, cool_slow: false }]) === '', 'cooling_limited alone never shows the notice');
+assert(/Cooling slower/.test(cn('running', [{ cool_slow: false }, { cool_slow: true }])), 'notice shown when only the second zone has it');
+assert(cn('paused', [{ cool_slow: true }]) !== '' && cn('done', [{ cool_slow: true }]) === '' && cn('faulted', [{ cool_slow: true }]) === '' && cn('idle', [{ cool_slow: true }]) === '', 'hidden once the firing is DONE / FAULTED / IDLE (PAUSED is still an active firing; the server clears the flag there)');
+assert(C.coolingNoticeHtml({ state: 'running', zones: [] }) === '' && C.coolingNoticeHtml({ state: 'running' }) === '', 'no zones: hidden');
 assert(/coolingNoticeHtml\(st\)/.test(extractFunction(MAIN, 'renderExec')), 'run card (renderExec) renders the notice');
 // ---- lag tag
 assert(/lag \+1\.2 C/.test(tags(C, z())), 'C: lead 1.2 C shows "lag +1.2 C"');
@@ -50,6 +53,8 @@ assert(/lag \+0\.5 C/.test(tags(C, z({ tc_lag_corr_cc: 50 }))), '0.50 C lead: ta
 assert(/lag -0\.8 C/.test(tags(C, z({ tc_lag_corr_cc: -80 }))), 'negative lead shown with its sign');
 assert(!/lag/.test(tags(C, z({ tc_lag_corr_cc: undefined }))), 'key absent (old firmware): no tag');
 assert(!/lag/.test(tags(C, z({ tc_lag_corr_cc: 0 }))), 'no tube: no tag');
+for (const stt of ['done', 'faulted', 'idle']) assert(tags(C, z(), stt) === '', 'state ' + stt + ': neither duty tag nor lag tag from the frozen zones[]');
+assert(/duty 50%/.test(tags(C, z())) && /lag/.test(tags(C, z())), 'running: duty and lag tags');
 // ---- J7 tile shows the measured reading
 function j7(ctx, zst) {
   ctx.data = { safety_temp_c: 999.9 }; ctx.exec = { state: 'running', zones: [zst] };
@@ -61,27 +66,47 @@ assert(/lag \+1\.2 C/.test(h), 'J7 tile carries the lag tag');
 assert(/572\.0F/.test(j7(F, z())), 'J7 tile in F: 300.0 C shows 572.0 F');
 assert(!/lag/.test(j7(C, z({ tc_lag_corr_cc: 0, actual_c: 300 }))), 'J7 tile: no tag without a lead');
 assert(/function renderExec/.test(MAIN) && /fmt\(z\.actual_c - zoneLagC\(z\)\)/.test(extractFunction(MAIN, 'renderExec')), 'run card zone list shows the measured reading');
-// ---- trip label (safety page)
-function tripHead(st) {
+// ---- popup + lag banner
+assert(/Controller error/.test(extractFunction(MAIN, 'refreshPidPopupLive')) && !/, error '/.test(extractFunction(MAIN, 'refreshPidPopupLive')), 'PID popup labels the error line as the controller\'s');
+{
+  const dl = extractFunction(MAIN, 'deriveLagZones'); const zr = extractFunction(MAIN, 'zonesArrayHasRichLagFields');
+  assert((dl.match(/zoneLagC\(z\)/g) || []).length === 2, 'lag banner uses the measured reading in both branches');
+  const ctx = mkCtx('c'); vm.runInContext(zr, ctx); vm.runInContext(dl, ctx);
+  ctx.st = { target_c: 500, zones: [{ zone: 0, actual_valid: true, actual_c: 301.2, tc_lag_corr_cc: 120, ramp_lag_sustained: true }] };
+  const out = vm.runInContext('deriveLagZones(st)', ctx);
+  assert(Math.abs(out.zones[0].actualC - 300.0) < 1e-9, 'lag banner actualC = measured (301.2 - 1.2)');
+}
+// ---- trip label (safety page): real tripHeading() and the real card block
+function tripView(st) {
   const els = {};
   const mk = () => ({ className: '', innerHTML: '', textContent: '', disabled: false, classList: { toggle() {}, remove() {} } });
   const get = (id) => (els[id] = els[id] || mk());
   const src = SAFE.split('\n').map((l) => l.replace(/\r$/, ''));
+  const f0 = src.findIndex((l) => l.indexOf('  function tripHeading(st) {') === 0);
+  const f1 = src.findIndex((l, i) => i > f0 && l === '  }');
   const a = src.findIndex((l) => l.indexOf("var tripCard = document.getElementById('tripCard');") >= 0);
   const b = src.findIndex((l, i) => i > a && l === '  }');
-  const body = src.slice(a, b).join('\n');
-  const ctx = { document: { getElementById: get }, st, row: (l, v) => l + v, hex: String, fmtC: String, SAFETY_TRIP_INEFFECTIVE: 10, lastTripLatched: null };
+  const body = src.slice(f0, f1 + 1).join('\n') + '\n' + src.slice(a, b).join('\n');
+  const ctx = { document: { getElementById: get }, st, row: (l, v) => l + v, hex: String, fmtC: String, SAFETY_TRIP_INEFFECTIVE: 10, lastTripLatched: null, renderDiagCard() {} };
   vm.runInNewContext(body, ctx);
-  return { head: get('tripHead').textContent, cls: get('tripCard').className };
+  return { head: get('tripHead').textContent, cls: get('tripCard').className, clear: get('clearTripBtn').disabled };
 }
 const rec = { trip_event_ever_received: true, trip_event_age_ms: 5000, trip_reason: 2, trip_reason_words: 'x', trip_reason_cause: 'c', trip_reason_remedy: 'r', trip_safety_tc_c: 1, trip_deciding_threshold: 2 };
-let t = tripHead(Object.assign({ safety_tripped: false }, rec));
-assert(t.head === 'Last trip (cleared)' && t.cls === 'card', 'safety_tripped false: "Last trip (cleared)", card not red');
-t = tripHead(Object.assign({ safety_tripped: true }, rec));
-assert(t.head === 'TRIPPED' && t.cls === 'card tripped', 'safety_tripped true: "TRIPPED", red card');
-t = tripHead(Object.assign({}, rec));
+let t = tripView(Object.assign({ safety_tripped: false, safety_ready: true }, rec));
+assert(t.head === 'Last trip (cleared)' && t.cls === 'card', 'record, link ready, not tripped: "Last trip (cleared)", not red');
+t = tripView(Object.assign({ safety_tripped: true, safety_ready: true }, rec));
+assert(t.head === 'TRIPPED' && t.cls === 'card tripped' && t.clear === false, 'tripped: "TRIPPED", red, Clear enabled');
+t = tripView(Object.assign({ safety_tripped: true, safety_ready: false }, rec));
+assert(t.head === 'TRIPPED' && t.cls === 'card tripped', 'tripped with the link down: still "TRIPPED"');
+t = tripView(Object.assign({ safety_tripped: false, safety_ready: false }, rec));
+assert(t.head === 'Last trip (link down, state unknown)' && t.cls === 'card tripped', 'link down, not tripped: unknown title, card stays red');
+t = tripView({ safety_ready: false });
+assert(t.head === 'Last trip (link down, state unknown)', 'link down, key absent: unknown title');
+t = tripView({ safety_tripped: false, safety_ready: true });
+assert(t.head === 'Last trip (Frame D)' && t.cls === 'card' && t.clear === true, 'no record, not tripped: original title, Clear disabled');
+t = tripView(Object.assign({ safety_ready: true }, rec));
 assert(t.head === 'Last trip (Frame D)', 'key absent (old firmware): original title');
-t = tripHead({ safety_tripped: true });
-assert(t.head === 'TRIPPED', 'tripped with no TRIP_EVENT record: still TRIPPED');
+t = tripView({ safety_tripped: true, safety_ready: true });
+assert(t.head === 'TRIPPED' && t.clear === false && t.cls === 'card tripped', 'tripped with no TRIP_EVENT this boot: TRIPPED and Clear enabled');
 console.log('\n' + passed + ' passed, ' + failed + ' failed');
 process.exit(failed ? 1 : 0);

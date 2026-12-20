@@ -188,6 +188,7 @@ static void trip(thermal_guard_state_t *state, thermal_guard_trip_t reason, cons
 {
     state->is_tripped = true;
     state->reason = reason;
+    state->cool_exempt_now = false; /* a tripped zone is not "cooling slower than programmed" */
     va_list ap;
     va_start(ap, fmt);
     vsnprintf(state->detail, sizeof(state->detail), fmt, ap);

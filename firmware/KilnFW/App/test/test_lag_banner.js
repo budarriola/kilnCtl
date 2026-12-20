@@ -40,6 +40,8 @@ function assert(cond, label) {
   else { failed++; failures.push(label); console.log('FAIL: ' + label); }
 }
 
+const ZONE_LAG_C_LINE = LINES.map((l) => l.replace(/\r$/, '')).find((l) => l.indexOf('function zoneLagC(zst) {') === 0);
+const ZONE_LAG_C_SRC = ZONE_LAG_C_LINE || (() => { throw new Error('zoneLagC not found'); })();
 const FMT_DURATION_SRC = extractRange(
   'function fmtDuration(s) {',
   '}'
@@ -89,6 +91,7 @@ function makeContext() {
   };
   vm.createContext(ctx);
   vm.runInContext(FMT_DURATION_SRC, ctx);
+  vm.runInContext(ZONE_LAG_C_SRC, ctx); // the page's own zoneLagC (a one-line function)
   vm.runInContext('function zoneName(zi) { var raw = (zonesCache.zones[zi] && zonesCache.zones[zi].name) || ("Zone " + zi); return window.kcEscapeHtml(raw); }', ctx);
   vm.runInContext(LAG_SECTION_SRC, ctx);
   return { ctx, lagBannerEl };

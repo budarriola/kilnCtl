@@ -278,6 +278,10 @@ typedef struct {
     bool     cooling_limited;
     /* Decision 71: thermocouple ride-through. 0 = off, 1 = riding through on a neighbour's duty (ridethru_follow = that zone), 2 = riding
      * through with heat off (no model, or no neighbour this tick). */
+    /* Dashboard notice "cooling slower than programmed": RUNNING, zone active, not faulted, not riding through, (guard 4's
+     * cool_exempt_now or cooling_limited) AND the measured temperature fell >= 0.3 C over the last 120 s window. Separate from
+     * cooling_limited (PID-only meaning, /api/control). */
+    bool     cool_slow;
     uint8_t  ridethru;
     int8_t   ridethru_follow;
     /* WP6b: this zone's real commanded setpoint, zone_commanded_setpoint_c() = (shared target, or the approach-capped effective

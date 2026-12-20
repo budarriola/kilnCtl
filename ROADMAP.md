@@ -136,8 +136,9 @@ open is short:
 | M | Relay-phase current evidence for guard 3 (the all-zones relay phase passes no CT evidence today) | `docs/SAFETY_CASE.md` guard 3 |
 | M | Model-free neighbour gate for guard 3 (the rate path is off with neighbours driven and no model) | `docs/SAFETY_CASE.md` guard 3 |
 | S | Store the measured first response in the zones config | `docs/SAFETY_CASE.md` guard 3 |
-| S | API clarity for trip state: `safety_tripped`, `k4_closed`, `last_trip` | `firmware/KilnFW/TODO.md` |
-| S | Dashboard display of measured versus compensated temperature | `docs/sim/TUBE_LAG_STUDY.md` |
+| S | API clarity for trip state (landed on the dashclarity branch: `safety_tripped`, the safety page title; K4 is the existing `safety_relay_energized`, no `k4_closed` key; `docs/WEB_STATUS_KEYS.md`) | `docs/WEB_STATUS_KEYS.md` |
+| S | Dashboard display of measured versus compensated temperature (landed on the dashclarity branch for the tiles, run card and lag banner; the graph and the other readings below remain) | `docs/WEB_STATUS_KEYS.md` |
+| M | History, CSV and firing trace store the controller's lag-compensated temperature; store measured plus lead (trace version bump) so the graph matches the tiles and a trip can be checked from the record. Also still compensated on the page: firing statistics and the run-quality headline | `docs/WEB_STATUS_KEYS.md` |
 | M | Warning when a zone's measured current drifts from its stored normal (landed on the ctnormdrift branch: executor profile runs, `ct_drift`/`ct_drift_a` in /api/profile_exec, dashboard run card) | `docs/SAFETY_CASE.md` guard 3 |
 | S | Current-drift notice does not watch the autotune engine relay phases (the all-zones relay phase and the single-zone engine pass no CT evidence; a notice raised during bring-up stays shown through them) | `docs/SAFETY_CASE.md` guard 3 |
 

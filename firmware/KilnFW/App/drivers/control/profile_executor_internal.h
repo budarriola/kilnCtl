@@ -656,6 +656,12 @@ typedef struct {
      * re-based against the new (un-led) value -- the reset-one-side pair. */
     tc_lag_comp_state_t tc_lag;
     float actual_cal_c;
+    /* cool_slow evidence (profile_executor_state.h): measured-temperature reference refreshed every 120 s of RUNNING ticks;
+     * cs_falling is the verdict of the last completed window. Cleared at run start (memset), pause and resume. */
+    float cs_ref_c;
+    float cs_ref_age_s;
+    bool  cs_ref_valid;
+    bool  cs_falling;
     float tc_lag_corr_c;
     float on_off_actuated_held_s;
 

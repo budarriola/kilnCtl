@@ -19,6 +19,11 @@ int g_test_count = 0;
 
 #define __attribute__(x)
 #include "../drivers/http/dashboard_exec_http.c"
+/* The REAL dashboard_json.c (json_escape, json_append_clamped, append_trim_drop_json, append_exec_witness_zones_json, the weak_release appender);
+ * only the firing-history formatter keeps this file's own simplified stand-in below, so it is renamed out of the way. */
+#define dashboard_format_firing_history_json real_dashboard_format_firing_history_json
+#include "../drivers/http/dashboard_json.c"
+#undef dashboard_format_firing_history_json
 
 /* ---- fakes ---- */
 static int64_t f_plan_total = 600;
@@ -30,32 +35,7 @@ int64_t profile_feasibility_plan_curve(const profile_segment_t *s, uint8_t n, fl
     return f_plan_total;
 }
 float autotune_engine_get_est_remaining_s(void) { return f_at_est; }
-void json_escape(const char *src, char *out, size_t cap)
-{
-    size_t o = 0;
-    for (; src && *src && o + 2 < cap; src++) {
-        if (*src == '"' || *src == '\\') out[o++] = '\\';
-        out[o++] = *src;
-    }
-    out[o] = 0;
-}
-/* WP7b: the start answer carries trim_drop. json_append_clamped / append_trim_drop_json mirror dashboard_json.c (test_dashboard_json.c
- * covers the real ones); the rest are link-only. */
-#include <stdarg.h>
-size_t json_append_clamped(char *json, size_t cap, size_t o, const char *fmt, ...)
-{
-    if (o > cap - 1) return cap - 1;
-    va_list ap;
-    va_start(ap, fmt);
-    int n = vsnprintf(json + o, cap - o, fmt, ap);
-    va_end(ap);
-    if (n > 0) o += (size_t)n;
-    return o > cap - 1 ? cap - 1 : o;
-}
-size_t append_trim_drop_json(char *json, size_t cap, size_t o, uint8_t mask, uint8_t why, uint8_t zone)
-{
-    return json_append_clamped(json, cap, o, "\"trim_drop\":{\"mask\":%u,\"why\":%u,\"zone\":%u}", (unsigned)mask, (unsigned)why, (unsigned)zone);
-}
+/* WP7b: json_escape / json_append_clamped / append_trim_drop_json are the REAL ones from dashboard_json.c (included above). */
 static uint8_t f_td_mask, f_td_why, f_td_zone;
 bool profile_executor_get_trim_drop(uint8_t *mask, uint8_t *why, uint8_t *zone)
 {
@@ -63,12 +43,6 @@ bool profile_executor_get_trim_drop(uint8_t *mask, uint8_t *why, uint8_t *zone)
     if (why) *why = f_td_why;
     if (zone) *zone = f_td_zone;
     return true;
-}
-size_t append_exec_witness_zones_json(char *json, size_t cap, size_t o, const profile_exec_status_t *st, const char *(*cl)(int),
-                                      uint8_t tm, uint8_t tw, uint8_t tz)
-{
-    (void)json; (void)cap; (void)st; (void)cl; (void)tm; (void)tw; (void)tz; /* GET path not exercised here; test_dashboard_json.c covers it */
-    return o;
 }
 int cone_table_count(void) { return 0; }
 const cone_table_entry_t *cone_table_get(int i) { (void)i; return NULL; }

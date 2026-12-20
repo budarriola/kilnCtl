@@ -68,7 +68,7 @@ static void fill_worst_case_zone(profile_exec_zone_status_t *z, uint8_t zi)
     z->fault_reason[sizeof(z->fault_reason) - 1] = '\0';
     z->fault_guard = 255;
     z->pid_p = -12.3456f; z->pid_i = -12.3456f; z->pid_d = -12.3456f; z->pid_ff = -12.3456f; /* "%.4f" */
-    z->cooling_limited = true;
+    z->cooling_limited = true; z->cool_slow = true;
     z->heat_blocked = true;
     z->heat_blocked_sources = 0xFFFFFFFFu; /* "%lu" worst case */
     /* HP-02 (2026-09-27): relay starvation reporting, same worst-case
@@ -257,7 +257,7 @@ static void test_exec_status_json_is_complete_and_well_formed_at_3_zones(void)
     json[o < sizeof(json) ? o : sizeof(json) - 1] = '\0';
 
     TEST_CHECK(json_looks_complete(json), "the rendered /api/profile_exec JSON must be complete");
-    TEST_CHECK(strstr(json, "\"actual_valid\":true,\"tc_lag_corr_cc\":-32768,\"cooling_limited\":true,\"relay_on\"") != NULL,
+    TEST_CHECK(strstr(json, "\"actual_valid\":true,\"tc_lag_corr_cc\":-32768,\"cool_slow\":true,\"relay_on\"") != NULL,
                "exec shape carries the sheath-lag correction in centi-degC at its widest (the page shows measured = actual_c - lag)");
     {
         int hw_objects = 0;
@@ -1745,6 +1745,90 @@ static void test_witness_json_worst_case_fits_budget(void)
     dashboard_json_set_witness_extra(NULL);
 }
 
+
+/* M2 (dashclarity review): the WHOLE GET /api/profile_exec document at worst-case widths, rendered by the same
+ * dashboard_json_format_exec_status() the handler calls, for RUNNING with a last_run record and for FAULTED with maximum-length
+ * escaped reasons, at every zone. A zone or the aux array silently dropped by a too-small buffer fails here. */
+static size_t whole_doc_render(char *json, size_t cap, bool faulted, size_t *out_zone_count, bool *out_has_aux)
+{
+    static profile_exec_status_t st;
+    fill_worst_case_status(&st);
+    st.state = faulted ? PROFILE_EXEC_FAULTED : PROFILE_EXEC_RUNNING;
+    st.profile_id = 255; st.zone_mask = 255; st.segment_index = 255; st.segment_count = 255;
+    st.target_c = -1234.56f; st.segment_elapsed_s = 0xFFFFFFFFu; st.dwell_remaining_s = 0xFFFFFFFFu;
+    st.ramp_lock_held = false; st.ramp_lock_lagging_mask = 255;
+    st.ramp_stretch_segment_s = -1234.56f; st.ramp_stretch_total_s = -1234.56f; st.ramp_dwell_credit_applied_s = -1234.56f;
+    st.fault_guard = 255; st.zone_blocked_mask = 255;
+    memset(st.profile_name, '"', sizeof(st.profile_name) - 1); st.profile_name[sizeof(st.profile_name) - 1] = '\0';
+    if (faulted) { memset(st.fault_reason, '"', sizeof(st.fault_reason) - 1); st.fault_reason[sizeof(st.fault_reason) - 1] = '\0'; }
+    else { memset(st.pause_reason, '"', sizeof(st.pause_reason) - 1); st.pause_reason[sizeof(st.pause_reason) - 1] = '\0'; }
+    st.witness_seg = 11; st.witness_hot_start = true; st.witness_pre_done = true;
+    st.witness_placed_mask = 0x07; st.witness_observed_mask = 0x07; st.witness_anchored_mask = 0x07;
+    st.witness_scheduled_dwell_min = -1234; st.witness_added_min = -1234; st.witness_headroom_min = -1234; st.witness_net_min = -12345;
+    st.witness_seq = 65535; st.witness_cone_gen = 65535; st.witness_pinned_zone = 2; st.witness_cones_frozen = true;
+    st.witness_look_due = 3; st.witness_look_eta_min = 32000; st.witness_look_note = 1;
+    for (int i = 0; i < 3; i++) st.witness_cone_set[i] = 2;
+    st.ct_norm_drift_mask = 0x07;
+    for (int z = 0; z < MAX31856_CHANNEL_COUNT; z++) {
+        st.zones[z].duty_mean_valid = true; st.zones[z].duty_mean_300s = 0.999f;
+        st.zones[z].own_setpoint_c = -1234.56f; st.zones[z].trim_applied_c = -25.0f;
+        st.ct_norm_drift_a[z] = -1234.5f;
+        if (faulted) st.zones[z].faulted = true;
+    }
+    profile_exec_weak_release_t wr;
+    memset(&wr, 0, sizeof wr);
+    wr.zone = -1; wr.mask = 255; wr.reason = 3; wr.held_s = 99999999.0f; wr.e = -1.234f; wr.s = -1.234f;
+    run_state_record_t rec;
+    memset(&rec, 0, sizeof rec);
+    rec.profile_id = 255; rec.zone_mask = 255; rec.segment_index = 255; rec.segment_count = 255; rec.fault_guard = 255;
+    rec.dwelling = 1; rec.weak_mask = 255; rec.weak_reason = 255; rec.target_c = -1234.56f;
+    rec.segment_elapsed_s = 0xFFFFFFFFu; rec.uptime_s = 0xFFFFFFFFu;
+    memset(rec.profile_name, '"', sizeof(rec.profile_name) - 1);
+    memset(rec.fault_reason, '"', sizeof(rec.fault_reason) - 1);
+    dashboard_json_set_witness_extra(stub_witness_hook_576);
+    size_t n = dashboard_json_format_exec_status(json, cap, &st, faulted ? "faulted" : "running", "-9223372036854775808", 0xFFFFFFFFu,
+                                                 "-9223372036854775808", true, &wr, &rec, true, "interrupted", 255, 255, 255, fake_cone_label);
+    dashboard_json_set_witness_extra(NULL);
+    size_t zc = 0;
+    const char *zs = NULL;
+    for (const char *p = json; (p = strstr(p, "\"zones\":[")) != NULL; p += 9) zs = p; /* the LAST one: witness carries its own zones array */
+    for (const char *p = zs; p && (p = strstr(p, "{\"zone\":")) != NULL; p += 9) zc++;
+    *out_zone_count = zc;
+    *out_has_aux = strstr(json, "\"aux\":[") != NULL;
+    return n;
+}
+
+static void test_exec_whole_document_worst_case_fits_buffer(void)
+{
+    TEST_SECTION("GET /api/profile_exec whole document -- RUNNING with last_run, and FAULTED with maximum escaped reasons, all zones + aux present, fits the buffer with margin");
+    static char json[DASHBOARD_JSON_PROFILE_EXEC_BUF_SIZE];
+    static char big[32768]; /* measure the true worst case without the production cap getting in the way */
+    for (int faulted = 0; faulted < 2; faulted++) {
+        size_t zc = 0; bool aux = false;
+        const size_t true_len = whole_doc_render(big, sizeof big, faulted != 0, &zc, &aux);
+        printf("  /api/profile_exec TRUE worst case (%s, unclamped): %zu bytes\n", faulted ? "FAULTED" : "RUNNING", true_len);
+        TEST_CHECK(true_len + 256 <= (size_t)DASHBOARD_JSON_PROFILE_EXEC_BUF_SIZE, "the unclamped worst-case document plus 256 B of margin fits DASHBOARD_JSON_PROFILE_EXEC_BUF_SIZE");
+        size_t n = whole_doc_render(json, sizeof json, faulted != 0, &zc, &aux);
+        printf("  /api/profile_exec worst case (%s): %zu bytes of DASHBOARD_JSON_PROFILE_EXEC_BUF_SIZE=%d\n", faulted ? "FAULTED" : "RUNNING",
+               n, (int)DASHBOARD_JSON_PROFILE_EXEC_BUF_SIZE);
+        TEST_CHECK(json_looks_complete(json), "the whole document is complete, balanced JSON");
+        TEST_CHECK(zc == MAX31856_CHANNEL_COUNT, "every active zone is present in zones[] (none silently dropped)");
+        TEST_CHECK(aux, "the aux array is present");
+        TEST_CHECK(strstr(json, "\"last_run\":{\"present\":true") != NULL, "last_run is present");
+        TEST_CHECK(strstr(json, "\"ct_drift\":7,") != NULL, "ct_drift is present");
+        TEST_CHECK(n + 256 <= (size_t)DASHBOARD_JSON_PROFILE_EXEC_BUF_SIZE, "worst case fits with at least 256 B of margin");
+    }
+    /* the check can fail: the same document into a buffer 40 B short of its own length loses part of the aux array */
+    static char small[DASHBOARD_JSON_PROFILE_EXEC_BUF_SIZE];
+    size_t zc = 0; bool aux = false;
+    size_t full = whole_doc_render(json, sizeof json, true, &zc, &aux);
+    int aux_full = 0, aux_cut = 0;
+    for (const char *p = json; (p = strstr(p, "\"actuated_on\"")) != NULL; p += 5) aux_full++;
+    (void)whole_doc_render(small, full - 40, true, &zc, &aux);
+    for (const char *p = small; (p = strstr(p, "\"actuated_on\"")) != NULL; p += 5) aux_cut++;
+    TEST_CHECK(aux_full == AUX_OUTPUTS_COUNT && aux_cut < aux_full, "a buffer too small for the worst case loses document content (this test would go red)");
+}
+
 static void test_exec_tail_order_and_full_document(void)
 {
     TEST_SECTION("append_exec_witness_zones_json -- witness, trim_drop, comma, zones, in that order, real appenders, worst case in the real buffer");
@@ -1851,6 +1935,7 @@ static void run_test_dashboard_json(void)
     test_witness_json_worst_case_fits_budget();
     test_trim_drop_json();
     test_exec_tail_order_and_full_document();
+    test_exec_whole_document_worst_case_fits_buffer();
     test_json_escape_doubles_every_quote_and_backslash();
     test_json_escape_control_bytes();
     test_control_status_json_is_complete_and_well_formed_at_3_zones();

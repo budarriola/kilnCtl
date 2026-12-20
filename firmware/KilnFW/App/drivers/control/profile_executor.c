@@ -596,6 +596,36 @@ static uint32_t pc_link_abort_silence_ms(void)
     return PROFILE_EXECUTOR_PC_LINK_ABORT_SILENCE_MS;
 }
 
+/* cool_slow evidence: one measured-temperature reference per zone, judged every COOL_SLOW_WINDOW_S of RUNNING ticks. Falling = the
+ * measured reading is at least COOL_SLOW_FALL_C below the reference. No reference yet (first window, after a sensor outage, run start,
+ * pause or resume) = not falling. noinline: the control tick's frame is at its stack budget. */
+#define COOL_SLOW_WINDOW_S 120.0f
+#define COOL_SLOW_FALL_C 0.3f
+#if defined(__GNUC__)
+__attribute__((noinline))
+#endif
+static void exec_cool_slow_step(zone_runtime_t *z, float dt_s)
+{
+    if (!isfinite(z->actual_cal_c)) {
+        z->cs_ref_valid = false;
+        z->cs_falling = false;
+        return;
+    }
+    if (!z->cs_ref_valid) {
+        z->cs_ref_c = z->actual_cal_c;
+        z->cs_ref_age_s = 0.0f;
+        z->cs_ref_valid = true;
+        z->cs_falling = false;
+        return;
+    }
+    z->cs_ref_age_s += dt_s;
+    if (z->cs_ref_age_s >= COOL_SLOW_WINDOW_S) {
+        z->cs_falling = (z->cs_ref_c - z->actual_cal_c) >= COOL_SLOW_FALL_C;
+        z->cs_ref_c = z->actual_cal_c;
+        z->cs_ref_age_s = 0.0f;
+    }
+}
+
 static void reload_config_if_changed(void)
 {
     uint32_t gen = zones_config_generation();
@@ -1314,6 +1344,7 @@ void executor_task_entry(void *arg)
                     zr->pid_sensor_outage = true; /* re-base the PID derivative with the filter */
                 }
                 zr->actual_cal_c = cal_c;
+                exec_cool_slow_step(zr, dt_s);
                 zr->actual_c = valid ? est_c : NAN;
                 zr->tc_lag_corr_c = valid ? zr->tc_lag.corr_c : 0.0f;
             }
@@ -2562,7 +2593,7 @@ void executor_task_entry(void *arg)
                     inactive_mask |= (uint8_t)(1u << zi);
                     continue;
                 }
-                actual_c[zi] = hz->actual_valid ? hz->actual_cal_c : NAN; /* graph/trace: the MEASURED reading (calibrated, not lag-compensated) */
+                actual_c[zi] = hz->actual_valid ? hz->actual_c : NAN;
                 duty[zi] = hz->duty;
                 guard[zi] = (uint8_t)hz->guard_state.reason;
             }

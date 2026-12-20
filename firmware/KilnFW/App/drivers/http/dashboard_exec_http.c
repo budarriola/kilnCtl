@@ -51,58 +51,6 @@ static const char *exec_state_name(profile_exec_state_t s)
     }
 }
 
-/* TODO.md 6A.3's "no auto-resume" breadcrumb, appended to /api/profile_exec
- * under its own "last_run" key -- deliberately NOT merged into the live
- * status fields above it. A client that confused the two would show a firing
- * from before the reboot as if it were happening now, which is the one
- * misreading this record must never invite. "present" is false whenever
- * there is nothing to report (first boot, or the operator has acknowledged
- * it), so the banner logic on the page is a single check.
- *
- * uptime_at_write_s, not a timestamp: this board has no RTC and no
- * guaranteed SNTP, so there is no honest absolute time to send. See
- * run_state.h. */
-static size_t append_last_run_json(char *json, size_t cap, size_t o)
-{
-    run_state_record_t rec;
-    int n;
-    if (!run_state_get_boot_record(&rec)) {
-        n = snprintf(json + o, cap - o, "\"last_run\":{\"present\":false},");
-        return (n < 0 || (size_t)n >= cap - o) ? o : o + (size_t)n;
-    }
-
-    char name_escaped[sizeof(rec.profile_name) * 2 + 1];
-    json_escape(rec.profile_name, name_escaped, sizeof(name_escaped));
-    char reason_escaped[sizeof(rec.fault_reason) * 2 + 1];
-    json_escape(rec.fault_reason, reason_escaped, sizeof(reason_escaped));
-
-    n = snprintf(json + o, cap - o,
-        "\"last_run\":{\"present\":true,\"interrupted\":%s,\"phase\":\"%s\",\"profile_id\":%u,"
-        "\"profile_name\":\"%s\",\"zone_mask\":%u,\"segment_index\":%u,\"segment_count\":%u,"
-        "\"dwelling\":%s,\"target_c\":%.2f,\"segment_elapsed_s\":%lu,\"uptime_at_write_s\":%lu,"
-        "\"fault_guard\":%u,\"fault_reason\":\"%s\",\"weak_release_mask\":%u,\"weak_release_reason\":%u},",
-        run_state_boot_record_interrupted() ? "true" : "false",
-        run_state_phase_name((run_state_phase_t)rec.phase), rec.profile_id, name_escaped, rec.zone_mask,
-        rec.segment_index, rec.segment_count, rec.dwelling ? "true" : "false", (double)rec.target_c,
-        (unsigned long)rec.segment_elapsed_s, (unsigned long)rec.uptime_s, rec.fault_guard, reason_escaped, (unsigned)rec.weak_mask, (unsigned)rec.weak_reason);
-    return (n < 0 || (size_t)n >= cap - o) ? o : o + (size_t)n;
-}
-/* WP-WZ: weak-zone release summary object (which zone, held minutes, E/S at release, why). */
-size_t dashboard_exec_append_weak_release_json(char *json, size_t cap, size_t o, const profile_exec_weak_release_t *wrp);
-size_t dashboard_exec_append_weak_release_json(char *json, size_t cap, size_t o, const profile_exec_weak_release_t *wrp)
-{
-    const profile_exec_weak_release_t wr = *wrp;
-    static const char *const reason_name[] = {"none", "equal_miss", "backstop", "cap"};
-    const unsigned r = wr.reason < 4u ? wr.reason : 0u;
-    const double e = isfinite(wr.e) ? (double)wr.e : -1.0;
-    const double s = isfinite(wr.s) ? (double)wr.s : -1.0;
-    int n = snprintf(json + o, cap - o,
-                     "\"weak_release\":{\"zone\":%d,\"mask\":%u,\"reason\":\"%s\",\"held_min\":%.1f,\"e\":%.3f,\"s\":%.3f},",
-                     (int)wr.zone, (unsigned)wr.mask, reason_name[r], (double)wr.held_s / 60.0, e, s);
-    return (n < 0 || (size_t)n >= cap - o) ? o : o + (size_t)n;
-}
-
-
 /* ---- Planned-curve duration model -----------------------------------------
  *
  * Backs /api/profile_exec's total_planned_s/elapsed_s/remaining_s/
@@ -209,12 +157,6 @@ esp_err_t profile_exec_status_get_handler(httpd_req_t *req)
     }
     profile_executor_get_status(st);
 
-    char name_escaped[sizeof(st->profile_name) * 2 + 1];
-    json_escape(st->profile_name, name_escaped, sizeof(name_escaped));
-    char reason_escaped[sizeof(st->fault_reason) * 2 + 1];
-    json_escape(st->fault_reason, reason_escaped, sizeof(reason_escaped));
-    char pause_escaped[sizeof(st->pause_reason) * 2 + 1];
-    json_escape(st->pause_reason, pause_escaped, sizeof(pause_escaped));
 
     int64_t total_planned_s, remaining_s;
     uint32_t elapsed_s;
@@ -305,43 +247,18 @@ esp_err_t profile_exec_status_get_handler(httpd_req_t *req)
         return httpd_resp_sendstr(req,
                                   "{\"ok\":false,\"error\":\"out of memory building the response\"}");
     }
-    int n = snprintf(json, DASHBOARD_JSON_PROFILE_EXEC_BUF_SIZE,
-        "{\"state\":\"%s\",\"profile_id\":%u,\"profile_name\":\"%s\",\"zone_mask\":%u,"
-        "\"segment_index\":%u,\"segment_count\":%u,\"dwelling\":%s,\"target_c\":%.2f,"
-        "\"segment_elapsed_s\":%lu,\"dwell_remaining_s\":%lu,\"ramp_lock_held\":%s,"
-        "\"ramp_lock_lagging_mask\":%u,\"ramp_stretch_segment_s\":%.2f,\"ramp_stretch_total_s\":%.2f,"
-        "\"ramp_dwell_credit_applied_s\":%.2f,"
-        "\"fault_reason\":\"%s\",\"pause_reason\":\"%s\",\"fault_guard\":%u,\"mode_state_fault_latched\":%s,"
-        "\"mode_state_violation_count\":%lu,\"zone_blocked_mask\":%u,"
-        "\"total_planned_s\":%s,\"elapsed_s\":%lu,\"remaining_s\":%s,\"remaining_is_estimate\":%s,",
-        exec_state_name(st->state), st->profile_id, name_escaped, st->zone_mask, st->segment_index,
-        st->segment_count, st->dwelling ? "true" : "false", (double)st->target_c,
-        (unsigned long)st->segment_elapsed_s, (unsigned long)st->dwell_remaining_s,
-        st->ramp_lock_held ? "true" : "false", st->ramp_lock_lagging_mask,
-        (double)st->ramp_stretch_segment_s, (double)st->ramp_stretch_total_s,
-        (double)st->ramp_dwell_credit_applied_s, reason_escaped, pause_escaped, st->fault_guard,
-        st->mode_state_fault_latched ? "true" : "false", (unsigned long)st->mode_state_violation_count,
-        (unsigned)st->zone_blocked_mask,
-        total_planned_buf, (unsigned long)elapsed_s, remaining_buf, remaining_is_estimate ? "true" : "false");
-    size_t o = (n < 0 || (size_t)n >= DASHBOARD_JSON_PROFILE_EXEC_BUF_SIZE)
-                   ? DASHBOARD_JSON_PROFILE_EXEC_BUF_SIZE - 1
-                   : (size_t)n;
-    /* last_run BEFORE the zones array on purpose: both appenders stop rather
-     * than overflow, and the zones array is the unbounded-ish one (up to
-     * MAX31856_CHANNEL_COUNT escaped fault reasons). Emitting the fixed-size
-     * breadcrumb first means an unusually verbose fault can never be what
-     * silently drops it from the response. */
     profile_exec_weak_release_t wrs;
     profile_executor_get_weak_release(&wrs);
-    o = dashboard_exec_append_weak_release_json(json, DASHBOARD_JSON_PROFILE_EXEC_BUF_SIZE, o, &wrs);
-    o = append_last_run_json(json, DASHBOARD_JSON_PROFILE_EXEC_BUF_SIZE, o);
-    {   /* WP7b (WP5b hand-off): the peak trims the run start dropped (mask, profile_trim_verdict_t why, first zone) */
-        uint8_t tm = 0, tw = 0, tz = 0;
-        (void)profile_executor_get_trim_drop(&tm, &tw, &tz);
-        o = append_exec_witness_zones_json(json, DASHBOARD_JSON_PROFILE_EXEC_BUF_SIZE, o, st, witness_cone_label, tm, tw, tz);
-    }
-    if (o + 1 < DASHBOARD_JSON_PROFILE_EXEC_BUF_SIZE) json[o++] = '}';
-    json[o < DASHBOARD_JSON_PROFILE_EXEC_BUF_SIZE ? o : DASHBOARD_JSON_PROFILE_EXEC_BUF_SIZE - 1] = '\0';
+    run_state_record_t lr_rec;
+    const bool lr_present = run_state_get_boot_record(&lr_rec);
+    uint8_t tm = 0, tw = 0, tz = 0; /* WP7b (WP5b hand-off): the peak trims the run start dropped (mask, profile_trim_verdict_t why, first zone) */
+    (void)profile_executor_get_trim_drop(&tm, &tw, &tz);
+    size_t o = dashboard_json_format_exec_status(json, DASHBOARD_JSON_PROFILE_EXEC_BUF_SIZE, st, exec_state_name(st->state),
+                                                 total_planned_buf, elapsed_s, remaining_buf, remaining_is_estimate, &wrs,
+                                                 lr_present ? &lr_rec : NULL,
+                                                 lr_present && run_state_boot_record_interrupted(),
+                                                 lr_present ? run_state_phase_name((run_state_phase_t)lr_rec.phase) : NULL,
+                                                 tm, tw, tz, witness_cone_label);
 
     httpd_resp_set_type(req, "application/json");
     esp_err_t ret = httpd_resp_send(req, json, o);

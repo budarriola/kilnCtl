@@ -191,6 +191,16 @@ static void g4c_tests(void)
         (void)thermal_guard_tick(&r.s, &cfg, &in);
         TEST_CHECK(!r.s.cool_active && !r.s.cool_exempt_now, "g4cool: a commanded-on tick clears the cool window and the exemption flag");
     }
+    /* dashclarity H1c: a trip clears the exemption flag (a tripped zone is not "cooling slower than programmed") */
+    {
+        thermal_guard_cfg_t cfg = {.max_temp_c = 1300.0f, .min_temp_c = -20.0f, .sanity_rate_c_per_min = 0.5f};
+        g4c_run(&r, 800.0f, 0.0f, 6000.0f, nat, 0.0f, 0.0f, 180);
+        TEST_CHECK(r.s.cool_exempt_now && !r.s.is_tripped, "g4cool: setup, exemption flagged and not tripped");
+        thermal_guard_input_t in = base_input();
+        in.setpoint_c = 300.0f, in.measurement_c = 1400.0f, in.commanded_duty = 0.0f;
+        TEST_CHECK(thermal_guard_tick(&r.s, &cfg, &in) && r.s.is_tripped, "g4cool: an over-temperature reading trips");
+        TEST_CHECK(!r.s.cool_exempt_now, "g4cool: trip() clears cool_exempt_now");
+    }
     /* pause / resume: thermal_guard_restart_windows clears the cool window, so the first window after a resume measures its own fall */
     {
         thermal_guard_cfg_t cfg = {.max_temp_c = 1300.0f, .min_temp_c = -20.0f, .sanity_rate_c_per_min = 0.5f};

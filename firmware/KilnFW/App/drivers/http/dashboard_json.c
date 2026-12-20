@@ -281,7 +281,7 @@ size_t append_zone_status_json(char *json, size_t cap, size_t o, const profile_e
                 snprintf(hw_json + hl, sizeof(hw_json) - hl, ",\"rt\":%u,\"rtf\":%d", (unsigned)z->ridethru, (int)z->ridethru_follow);
             }
             n = snprintf(json + o, cap - o,
-                        "%s{\"zone\":%u,\"actual_c\":%.2f,\"actual_valid\":%s,\"tc_lag_corr_cc\":%d,\"cooling_limited\":%s,\"relay_on\":%s,"
+                        "%s{\"zone\":%u,\"actual_c\":%.2f,\"actual_valid\":%s,\"tc_lag_corr_cc\":%d,\"cool_slow\":%s,\"relay_on\":%s,"
                         "\"duty\":%.3f,\"control_mode\":%u,\"faulted\":%s,\"fault_reason\":\"%s\","
                         "\"fault_guard\":%u,\"heat_blocked\":%s,\"heat_blocked_sources\":%lu,"
                         "\"relay_starved_s\":%.1f,\"relay_denied_reason\":%u,"
@@ -298,7 +298,7 @@ size_t append_zone_status_json(char *json, size_t cap, size_t o, const profile_e
                         "\"dwell_err_max_c\":%.2f,\"sample_count\":%lu,\"excluded_sample_count\":%lu,"
                         "\"duration_s\":%lu,\"start_temp_c\":%.2f}%s}",
                         first ? "" : ",", zi, (double)(z->actual_valid ? z->actual_c : 0.0f),
-                        z->actual_valid ? "true" : "false", z->actual_valid ? (int)z->tc_lag_corr_cc : 0, z->cooling_limited ? "true" : "false",
+                        z->actual_valid ? "true" : "false", z->actual_valid ? (int)z->tc_lag_corr_cc : 0, z->cool_slow ? "true" : "false",
                         z->relay_commanded_on ? "true" : "false",
                         (double)z->duty, z->control_mode, z->faulted ? "true" : "false", reason_escaped,
                         z->fault_guard, z->heat_blocked ? "true" : "false",
@@ -384,6 +384,84 @@ size_t append_exec_witness_zones_json(char *json, size_t cap, size_t o, const pr
     }
     o = json_append_clamped(json, cap, o, "],");
     return append_zone_status_json(json, cap, o, st, false);
+}
+
+size_t dashboard_exec_append_weak_release_json(char *json, size_t cap, size_t o, const profile_exec_weak_release_t *wrp)
+{
+    const profile_exec_weak_release_t wr = *wrp;
+    static const char *const reason_name[] = {"none", "equal_miss", "backstop", "cap"};
+    const unsigned r = wr.reason < 4u ? wr.reason : 0u;
+    const double e = isfinite(wr.e) ? (double)wr.e : -1.0;
+    const double s = isfinite(wr.s) ? (double)wr.s : -1.0;
+    int n = snprintf(json + o, cap - o,
+                     "\"weak_release\":{\"zone\":%d,\"mask\":%u,\"reason\":\"%s\",\"held_min\":%.1f,\"e\":%.3f,\"s\":%.3f},",
+                     (int)wr.zone, (unsigned)wr.mask, reason_name[r], (double)wr.held_s / 60.0, e, s);
+    return (n < 0 || (size_t)n >= cap - o) ? o : o + (size_t)n;
+}
+
+/* TODO.md 6A.3's "no auto-resume" breadcrumb under its own "last_run" key -- deliberately NOT merged into the live status fields. "present"
+ * is false whenever there is nothing to report (first boot, or acknowledged). uptime_at_write_s, not a timestamp (no RTC; see run_state.h). */
+static size_t append_last_run_json(char *json, size_t cap, size_t o, const run_state_record_t *rec, bool interrupted, const char *phase)
+{
+    int n;
+    if (rec == NULL) {
+        n = snprintf(json + o, cap - o, "\"last_run\":{\"present\":false},");
+        return (n < 0 || (size_t)n >= cap - o) ? o : o + (size_t)n;
+    }
+    char name_escaped[sizeof(rec->profile_name) * 2 + 1];
+    json_escape(rec->profile_name, name_escaped, sizeof(name_escaped));
+    char reason_escaped[sizeof(rec->fault_reason) * 2 + 1];
+    json_escape(rec->fault_reason, reason_escaped, sizeof(reason_escaped));
+    n = snprintf(json + o, cap - o,
+        "\"last_run\":{\"present\":true,\"interrupted\":%s,\"phase\":\"%s\",\"profile_id\":%u,"
+        "\"profile_name\":\"%s\",\"zone_mask\":%u,\"segment_index\":%u,\"segment_count\":%u,"
+        "\"dwelling\":%s,\"target_c\":%.2f,\"segment_elapsed_s\":%lu,\"uptime_at_write_s\":%lu,"
+        "\"fault_guard\":%u,\"fault_reason\":\"%s\",\"weak_release_mask\":%u,\"weak_release_reason\":%u},",
+        interrupted ? "true" : "false", phase ? phase : "unknown", rec->profile_id, name_escaped, rec->zone_mask,
+        rec->segment_index, rec->segment_count, rec->dwelling ? "true" : "false", (double)rec->target_c,
+        (unsigned long)rec->segment_elapsed_s, (unsigned long)rec->uptime_s, rec->fault_guard, reason_escaped,
+        (unsigned)rec->weak_mask, (unsigned)rec->weak_reason);
+    return (n < 0 || (size_t)n >= cap - o) ? o : o + (size_t)n;
+}
+
+size_t dashboard_json_format_exec_status(char *json, size_t cap, const profile_exec_status_t *st, const char *state_name,
+                                         const char *total_planned, uint32_t elapsed_s, const char *remaining, bool remaining_is_estimate,
+                                         const profile_exec_weak_release_t *wrp, const run_state_record_t *rec, bool rec_interrupted,
+                                         const char *rec_phase, uint8_t trim_mask, uint8_t trim_why, uint8_t trim_zone,
+                                         const char *(*cone_label)(int cone_index))
+{
+    char name_escaped[sizeof(st->profile_name) * 2 + 1];
+    json_escape(st->profile_name, name_escaped, sizeof(name_escaped));
+    char reason_escaped[sizeof(st->fault_reason) * 2 + 1];
+    json_escape(st->fault_reason, reason_escaped, sizeof(reason_escaped));
+    char pause_escaped[sizeof(st->pause_reason) * 2 + 1];
+    json_escape(st->pause_reason, pause_escaped, sizeof(pause_escaped));
+    int n = snprintf(json, cap,
+        "{\"state\":\"%s\",\"profile_id\":%u,\"profile_name\":\"%s\",\"zone_mask\":%u,"
+        "\"segment_index\":%u,\"segment_count\":%u,\"dwelling\":%s,\"target_c\":%.2f,"
+        "\"segment_elapsed_s\":%lu,\"dwell_remaining_s\":%lu,\"ramp_lock_held\":%s,"
+        "\"ramp_lock_lagging_mask\":%u,\"ramp_stretch_segment_s\":%.2f,\"ramp_stretch_total_s\":%.2f,"
+        "\"ramp_dwell_credit_applied_s\":%.2f,"
+        "\"fault_reason\":\"%s\",\"pause_reason\":\"%s\",\"fault_guard\":%u,\"mode_state_fault_latched\":%s,"
+        "\"mode_state_violation_count\":%lu,\"zone_blocked_mask\":%u,"
+        "\"total_planned_s\":%s,\"elapsed_s\":%lu,\"remaining_s\":%s,\"remaining_is_estimate\":%s,",
+        state_name, st->profile_id, name_escaped, st->zone_mask, st->segment_index,
+        st->segment_count, st->dwelling ? "true" : "false", (double)st->target_c,
+        (unsigned long)st->segment_elapsed_s, (unsigned long)st->dwell_remaining_s,
+        st->ramp_lock_held ? "true" : "false", st->ramp_lock_lagging_mask,
+        (double)st->ramp_stretch_segment_s, (double)st->ramp_stretch_total_s,
+        (double)st->ramp_dwell_credit_applied_s, reason_escaped, pause_escaped, st->fault_guard,
+        st->mode_state_fault_latched ? "true" : "false", (unsigned long)st->mode_state_violation_count,
+        (unsigned)st->zone_blocked_mask,
+        total_planned, (unsigned long)elapsed_s, remaining, remaining_is_estimate ? "true" : "false");
+    size_t o = (n < 0 || (size_t)n >= cap) ? cap - 1 : (size_t)n;
+    /* last_run BEFORE the zones array on purpose: the zones array is the unbounded-ish one, so a verbose fault can never be what drops it. */
+    if (o < cap - 1) o = dashboard_exec_append_weak_release_json(json, cap, o, wrp);
+    if (o < cap - 1) o = append_last_run_json(json, cap, o, rec, rec_interrupted, rec_phase);
+    o = append_exec_witness_zones_json(json, cap, o, st, cone_label, trim_mask, trim_why, trim_zone);
+    if (o + 1 < cap) json[o++] = '}';
+    json[o < cap ? o : cap - 1] = '\0';
+    return o;
 }
 
 /* ---- GET /api/autotune body ----------------------------------------------

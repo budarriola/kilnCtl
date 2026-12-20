@@ -205,6 +205,14 @@ if the Pico's diagnostics are too stale to trust.</p>
   function fmtC(v) { return window.kcUnit.fmt(v); }
 
   var lastTripLatched = false;
+  // Title of the last-trip card: a live latch reads TRIPPED whatever the link says; with the link down and no live latch the state is unknown;
+  // otherwise a record means the trip is cleared, and no record keeps the original title (also the answer from older firmware: no key).
+  function tripHeading(st) {
+    if (st.safety_tripped === true) return 'TRIPPED';
+    if (st.safety_ready === false) return 'Last trip (link down, state unknown)';
+    if (st.trip_event_ever_received && st.safety_tripped === false) return 'Last trip (cleared)';
+    return 'Last trip (Frame D)';
+  }
   var lastSafetyStatus = null;
 
   // Every row on this page is either the safety link's current state (link
@@ -299,13 +307,14 @@ if the Pico's diagnostics are too stale to trust.</p>
     var tripCard = document.getElementById('tripCard');
     var clearBtn = document.getElementById('clearTripBtn');
     var breakerBanner = document.getElementById('breakerBanner');
-    // safety_tripped is the live latch; the record below outlives the trip (absent on older firmware: keep the old title)
-    document.getElementById('tripHead').textContent = st.safety_tripped === true ? 'TRIPPED'
-      : (st.safety_tripped === false ? 'Last trip (cleared)' : 'Last trip (Frame D)');
+    // safety_tripped is the live latch (the start gate's own predicate, cached while the link is stale); the record below outlives the trip.
+    document.getElementById('tripHead').textContent = tripHeading(st);
+    var tripLive = st.safety_tripped === true;
+    var linkDown = st.safety_ready === false && !tripLive; // cannot tell whether the old trip is still latched: never un-red it
     if (st.trip_event_ever_received) {
       var ageS = Math.round(st.trip_event_age_ms / 1000);
       var ineffective = st.trip_reason === SAFETY_TRIP_INEFFECTIVE;
-      tripCard.className = ineffective ? 'card ineffective' : (st.safety_tripped === false ? 'card' : 'card tripped');
+      tripCard.className = ineffective ? 'card ineffective' : ((st.safety_tripped === false && !linkDown) ? 'card' : 'card tripped');
       tripCard.innerHTML =
         (ineffective ? row('!! TRIP_INEFFECTIVE !!', 'power still flowing -- breaker, not kiln') : '') +
         row('Reason', st.trip_reason_words + ' (0x' + hex(st.trip_reason) + ')') +
@@ -318,10 +327,10 @@ if the Pico's diagnostics are too stale to trust.</p>
       clearBtn.disabled = false;
       breakerBanner.classList.toggle('show', ineffective);
     } else {
-      tripCard.className = 'card';
+      tripCard.className = tripLive ? 'card tripped' : 'card';
       tripCard.innerHTML = row('No trip event received this boot', 'n/a');
-      lastTripLatched = false;
-      clearBtn.disabled = true;
+      lastTripLatched = tripLive;
+      clearBtn.disabled = !tripLive; // a live trip with no TRIP_EVENT this boot can still be cleared (the server decides)
       breakerBanner.classList.remove('show');
     }
   }

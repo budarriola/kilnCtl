@@ -959,7 +959,7 @@ function refreshPidPopupLive() {
   var zst = st && (st.zones || []).filter(function (z) { return z.zone === pidPopupZone; })[0];
   var errTxt = 'no active firing on this zone -- nothing to compare against';
   if (zst && zst.active && zst.actual_valid && (st.state === 'running' || st.state === 'paused')) {
-    errTxt = 'target ' + window.kcUnit.fmt(st.target_c) + ', error ' + fmtDeltaC(zst.actual_c - st.target_c) +
+    errTxt = 'target ' + window.kcUnit.fmt(st.target_c) + ', Controller error ' + fmtDeltaC(zst.actual_c - st.target_c) +
       (zst.duty !== undefined ? ', duty ' + zst.duty.toFixed(3) : '');
   }
   elLive.innerHTML = 'Actual: <b class="kc-live-value">' + actualTxt + '</b><br>' + errTxt;
@@ -1180,7 +1180,7 @@ function zoneLagTagHtml(zst) {
 function zoneLoadTagsHtml(data, st, zi) {
   var dutyTag = '';
   var zst = zi !== null && st ? (st.zones || []).filter(function (z) { return z.zone === zi; })[0] : null;
-  if (zst) {
+  if (zst && st && isFiringActive(st.state)) { // st.zones is frozen after a run ends: no duty or lag tag then
     dutyTag = ' <span class="stale">(duty ' + (zst.duty * 100).toFixed(0) + '%)</span>' + zoneLagTagHtml(zst);
   }
   // CT_COMMISSIONING_PLAN.md step 4: in summed-CT topology the shared channel's reading is attributable
@@ -2563,9 +2563,11 @@ function renderRunQualityHeadline(st) {
   return html;
 }
 
-// Non-latching: shown only while some zone reports cooling_limited (PID duty 0 above setpoint, or guard 4's off-and-cooling-slower window).
+// Non-latching: shown only while the firing is active and some zone reports cool_slow (server: RUNNING, unfaulted, not riding through, heat off above
+// setpoint by the PID or guard 4, and the measured temperature really falling).
 function coolingNoticeHtml(st) {
-  var any = (st.zones || []).some(function (z) { return z.cooling_limited === true; });
+  if (!isFiringActive(st.state)) return '';
+  var any = (st.zones || []).some(function (z) { return z.cool_slow === true; });
   return any ? '<div class="row kc-live-value">Cooling slower than programmed: the kiln cannot cool this fast. This is not a fault.</div>' : '';
 }
 function renderExec(st) {
@@ -2712,7 +2714,7 @@ function deriveLagZones(st) {
     }).map(function (z) {
       return {
         zone: z.zone,
-        actualC: z.actual_valid ? z.actual_c : null,
+        actualC: z.actual_valid ? z.actual_c - zoneLagC(z) : null, // measured, like the tiles
         // Shared setpoint (st.target_c) -- /api/profile_exec has no per-zone
         // target, same field renderExec()'s "Shared target" row already uses.
         targetC: (typeof st.target_c === 'number') ? st.target_c : null,
@@ -2732,7 +2734,7 @@ function deriveLagZones(st) {
     var z = zonesByIndex[zb];
     out.push({
       zone: zb,
-      actualC: (z && z.actual_valid) ? z.actual_c : null,
+      actualC: (z && z.actual_valid) ? z.actual_c - zoneLagC(z) : null,
       targetC: (typeof st.target_c === 'number') ? st.target_c : null,
     });
   }

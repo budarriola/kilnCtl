@@ -2572,6 +2572,98 @@ static void test_pause_keeps_claim_resume_reclaims_it(void)
               "resume() must reclaim RELAY_OWNER_PROFILE over the same mask");
 }
 
+
+/* dashclarity H1: cool_slow = RUNNING + zone active + not faulted + not riding through + (guard 4 exempt OR PID cooling_limited) + the
+ * measured reading fell >= 0.3 C over the last 120 s window. cooling_limited keeps its PID-only meaning. */
+static bool cs_status_flag(uint8_t zi, bool *cooling_limited_out)
+{
+    static profile_exec_status_t out;
+    profile_executor_get_status(&out);
+    if (cooling_limited_out) *cooling_limited_out = out.zones[zi].cooling_limited;
+    return out.zones[zi].cool_slow;
+}
+
+static void cs_prepare(profile_exec_state_t state)
+{
+    s_exec.lock = xSemaphoreCreateMutex();
+    s_exec.state = state;
+    memset(&s_exec.zones[0], 0, sizeof(s_exec.zones[0]));
+    s_exec.zones[0].active = true;
+    s_exec.zones[0].guard_state.cool_exempt_now = true;
+    s_exec.zones[0].cs_falling = true;
+}
+
+static void cs_cleanup(void)
+{
+    memset(&s_exec.zones[0], 0, sizeof(s_exec.zones[0]));
+    s_exec.state = PROFILE_EXEC_IDLE;
+}
+
+static void test_cool_slow_status_gates(void)
+{
+    TEST_SECTION("profile_executor_get_status() cool_slow -- true only RUNNING, active, unfaulted, not riding through, exempt-or-limited, falling");
+    bool cl = true;
+    cs_prepare(PROFILE_EXEC_RUNNING);
+    TEST_CHECK(cs_status_flag(0, &cl) == true, "RUNNING + guard 4 exempt + falling -> cool_slow true");
+    TEST_CHECK(cl == false, "cooling_limited keeps its PID-only meaning (guard 4's exemption does not set it)");
+    s_exec.zones[0].guard_state.cool_exempt_now = false;
+    s_exec.zones[0].cooling_limited = true;
+    TEST_CHECK(cs_status_flag(0, &cl) == true && cl == true, "PID cooling_limited + falling -> cool_slow true, cooling_limited true");
+    s_exec.zones[0].cs_falling = false;
+    TEST_CHECK(cs_status_flag(0, NULL) == false, "heat off above band but flat or rising (not falling) -> false");
+    s_exec.zones[0].cs_falling = true;
+    s_exec.zones[0].cooling_limited = false;
+    TEST_CHECK(cs_status_flag(0, NULL) == false, "neither guard 4 exempt nor cooling_limited -> false");
+    s_exec.zones[0].guard_state.cool_exempt_now = true;
+    s_exec.zones[0].faulted = true;
+    TEST_CHECK(cs_status_flag(0, NULL) == false, "a faulted zone -> false");
+    s_exec.zones[0].faulted = false;
+    s_exec.zones[0].rt_active = true;
+    TEST_CHECK(cs_status_flag(0, NULL) == false, "a zone riding through a thermocouple fault -> false");
+    s_exec.zones[0].rt_active = false;
+    const profile_exec_state_t others[] = { PROFILE_EXEC_PAUSED, PROFILE_EXEC_DONE, PROFILE_EXEC_FAULTED };
+    for (size_t i = 0; i < sizeof(others) / sizeof(others[0]); i++) {
+        s_exec.state = others[i];
+        TEST_CHECK(cs_status_flag(0, NULL) == false, "PAUSED / DONE / FAULTED run: frozen flags never show the notice");
+    }
+    cs_cleanup();
+}
+
+static void test_cool_slow_falling_evidence(void)
+{
+    TEST_SECTION("exec_cool_slow_step() -- falling needs a reference at least 120 s old and a fall of at least 0.3 C; pause/resume clear it");
+    zone_runtime_t z;
+    memset(&z, 0, sizeof z);
+    z.actual_cal_c = 700.0f;
+    exec_cool_slow_step(&z, 1.0f);
+    TEST_CHECK(!z.cs_falling && z.cs_ref_valid, "first sample only sets the reference: no reference yet = not falling");
+    for (int i = 0; i < 119; i++) { z.actual_cal_c -= 0.01f; exec_cool_slow_step(&z, 1.0f); }
+    TEST_CHECK(!z.cs_falling, "before the reference is 120 s old: not falling");
+    z.actual_cal_c = 699.5f;
+    exec_cool_slow_step(&z, 1.0f);
+    TEST_CHECK(z.cs_falling, "a 0.5 C fall over a 120 s window -> falling");
+    for (int i = 0; i < 120; i++) { z.actual_cal_c -= 0.0005f; exec_cool_slow_step(&z, 1.0f); }
+    TEST_CHECK(!z.cs_falling, "the next window fell only 0.06 C: flat -> not falling");
+    for (int i = 0; i < 120; i++) { z.actual_cal_c += 0.01f; exec_cool_slow_step(&z, 1.0f); }
+    TEST_CHECK(!z.cs_falling, "rising -> not falling");
+    z.actual_cal_c = NAN;
+    exec_cool_slow_step(&z, 1.0f);
+    TEST_CHECK(!z.cs_ref_valid && !z.cs_falling, "a sensor outage drops the reference");
+    /* pause and resume clear the evidence */
+    reset_relay_claim_test_state();
+    s_exec.lock = xSemaphoreCreateMutex();
+    s_exec.state = PROFILE_EXEC_RUNNING;
+    s_exec.zones[0].cs_ref_valid = true;
+    s_exec.zones[0].cs_falling = true;
+    TEST_CHECK(profile_executor_pause(), "pause from RUNNING");
+    TEST_CHECK(!s_exec.zones[0].cs_ref_valid && !s_exec.zones[0].cs_falling, "pause clears the cool_slow evidence");
+    s_exec.zones[0].cs_ref_valid = true;
+    s_exec.zones[0].cs_falling = true;
+    TEST_CHECK(profile_executor_resume(), "resume from PAUSED");
+    TEST_CHECK(!s_exec.zones[0].cs_ref_valid && !s_exec.zones[0].cs_falling, "resume clears the cool_slow evidence");
+    cs_cleanup();
+}
+
 /* AUDIT_CONTROL_EXECUTOR MED-1: resume() restarts each active zone's guard windows, keeps a latched trip. */
 static void test_resume_restarts_thermal_guard_windows(void)
 {
@@ -17566,6 +17658,8 @@ void run_test_profile_executor_prestart(void)
     test_ramp_assist_dwell_too_hot_holds_descending_dwell_timer();
     test_stale_per_zone_latch_leaks_from_undismissed_done_into_new_run();
     test_pause_keeps_claim_resume_reclaims_it();
+    test_cool_slow_status_gates();
+    test_cool_slow_falling_evidence();
     test_resume_restarts_thermal_guard_windows();
     test_resume_resets_on_off_actuation_state();
     test_guard9_asserts_and_ors_global_fault_source();
