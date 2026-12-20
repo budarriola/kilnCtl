@@ -11098,25 +11098,25 @@ static void test_atfit(void)
             char big[320] = {0};
             k_start();
             s_az_feas_zone = 0; s_az_feas_verdict = PROFILE_SEG_TOO_FAST; s_az_feas_target_c = 500.0f;
-            TEST_CHECK(k_run_all(500.0f, big, sizeof(big)) && strstr(big, "cannot keep up with the bring-up schedule to 932F;") != NULL,
-                       "AT-FIT feas: a T_test-only failure names the T_test leg (500 C = 932F) with the too-fast wording");
+            TEST_CHECK(k_run_all(500.0f, big, sizeof(big)) && strstr(big, "cannot keep up with the bring-up schedule to 500C;") != NULL,
+                       "AT-FIT feas: a T_test-only failure names the T_test leg (500C) with the too-fast wording");
             k_start();
             s_az_feas_zone = 0; s_az_feas_verdict = PROFILE_SEG_TOO_FAST; s_az_feas_target_c = 500.0f;
             s_az_feas_zone_b = 0; s_az_feas_verdict_b = PROFILE_SEG_TOO_FAST; s_az_feas_target_b_c = 120.0f;
             big[0] = '\0';
-            TEST_CHECK(k_run_all(500.0f, big, sizeof(big)) && strstr(big, "to 932F;") != NULL && strstr(big, "248F") == NULL,
+            TEST_CHECK(k_run_all(500.0f, big, sizeof(big)) && strstr(big, "to 500C;") != NULL && strstr(big, "120C") == NULL,
                        "AT-FIT feas: on a tie of verdicts the T_test leg is reported, not the earlier candle leg");
             k_start();
             s_az_feas_zone = 0; s_az_feas_verdict = PROFILE_SEG_TOO_FAST; s_az_feas_target_c = 500.0f;
             s_az_feas_zone_b = 0; s_az_feas_verdict_b = PROFILE_SEG_UNREACHABLE; s_az_feas_target_b_c = 120.0f;
             big[0] = '\0';
-            TEST_CHECK(k_run_all(500.0f, big, sizeof(big)) && strstr(big, "cannot reach 248F on the bring-up schedule") != NULL && strstr(big, "more zone") == NULL,
+            TEST_CHECK(k_run_all(500.0f, big, sizeof(big)) && strstr(big, "cannot reach 120C on the bring-up schedule") != NULL && strstr(big, "more zone") == NULL,
                        "AT-FIT feas: UNREACHABLE is preferred over TOO_FAST even on an earlier leg");
             k_start();
             s_az_feas_zone = 0; s_az_feas_verdict = PROFILE_SEG_TOO_FAST; s_az_feas_target_c = 500.0f;
             s_az_feas_zone_b = 2; s_az_feas_verdict_b = PROFILE_SEG_UNREACHABLE; s_az_feas_target_b_c = 500.0f;
             big[0] = '\0';
-            TEST_CHECK(k_run_all(500.0f, big, sizeof(big)) && strstr(big, "zone 3 cannot reach 932F on the bring-up schedule (1 more zone);") != NULL,
+            TEST_CHECK(k_run_all(500.0f, big, sizeof(big)) && strstr(big, "zone 3 cannot reach 500C on the bring-up schedule (1 more zone);") != NULL,
                        "AT-FIT feas: the worst zone is named and the other failing zones are counted");
             k_start();
             s_az_feas_zone = 0; s_az_feas_verdict = PROFILE_SEG_UNREACHABLE; s_az_feas_target_c = 500.0f;
