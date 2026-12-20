@@ -447,8 +447,12 @@ typedef struct {
     uint32_t elapsed_s;                          /* since this run started */
     float    desired_c;                          /* the shared setpoint at this sample -- one ramp
                                                     * across every zone in the run (TODO.md 6A.5) */
-    float    actual_c[MAX31856_CHANNEL_COUNT];    /* per zone; NAN = zone not active in this run, or
-                                                    * this sample's reading was invalid */
+    float    actual_c[MAX31856_CHANNEL_COUNT];    /* per zone; the MEASURED (calibrated, not lag-compensated)
+                                                    * temperature, same as the dashboard tiles; NAN = zone not
+                                                    * active in this run, or this sample's reading was invalid */
+    float    lead_c[MAX31856_CHANNEL_COUNT];      /* per zone lag lead, +-60 C, 0.01 C steps; the controller's
+                                                    * value is actual_c + lead_c. NAN with actual_c. Display and
+                                                    * export only: nothing in control reads the ring. */
     float    duty[MAX31856_CHANNEL_COUNT];        /* per zone; NAN = zone not active in this run */
     uint8_t  guard[MAX31856_CHANNEL_COUNT];       /* per zone thermal_guard_trip_t; 0 =
                                                     * THERMAL_GUARD_TRIP_NONE (also the value for an
@@ -479,7 +483,7 @@ size_t profile_executor_get_history_count(void);
  * its own -- at 2880 entries that's real memory, worth not doubling up. */
 size_t profile_executor_get_history(profile_history_entry_t *out, size_t start_index, size_t max_entries);
 
-/* Samples zone `zone`'s actual_c at n ascending run-relative times t_s[] with
+/* Samples zone `zone`'s measured actual_c at n ascending run-relative times t_s[] with
  * ONE acquisition of the executor lock (LCD audit L24/L27). Each time is matched
  * to the retained entry whose elapsed_s is nearest (not ring index * period, so
  * a wrapped ring or a sampling gap stays correct); out_c[i] is NAN when no entry

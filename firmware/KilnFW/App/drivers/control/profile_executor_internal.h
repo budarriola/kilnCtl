@@ -335,7 +335,8 @@ extern const char *PE_TAG;
 typedef struct {
     uint16_t elapsed_periods;
     int16_t  desired_dc;                     /* deci-degC; shared setpoint across zones */
-    int16_t  actual_dc[HISTORY_ZONE_COUNT];   /* deci-degC per zone */
+    int16_t  actual_dc[HISTORY_ZONE_COUNT];   /* deci-degC per zone: the MEASURED (calibrated, not lag-compensated) temperature */
+    int16_t  lead_cdc[HISTORY_ZONE_COUNT];    /* centi-degC per zone: the lag lead, clamped to +-60 C (controller value = measured + lead) */
     uint8_t  duty_pct[HISTORY_ZONE_COUNT];    /* per zone */
     uint8_t  guard[HISTORY_ZONE_COUNT];       /* per zone thermal_guard_trip_t */
     /* 2026-09-02 (opus review of 3f9b1a9/2a8ff7e): which zones THIS sample's
@@ -352,7 +353,7 @@ typedef struct {
      * byte/slot; see HISTORY_MAX_SAMPLES's own sizing comment for the total
      * cost this adds to the ring. */
     uint8_t  zone_mask;
-} history_slot_t;
+} history_slot_t; /* 23 B of fields, sizeof 24 (was 18 before lead_cdc: 640 slots 11520 -> 15360 B of PSRAM) */
 
 #define HISTORY_TEMP_INVALID INT16_MIN
 #define HISTORY_DUTY_INVALID 0xFFu

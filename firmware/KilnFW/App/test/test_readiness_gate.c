@@ -154,7 +154,7 @@ static void test_safety_trip_alone_refuses(void)
     set_fully_ready();
     s_fake_facts.safety_trip_mask = 0x0020u; /* SAFETY_TRIP_MAIN_FAULT, S6a (trip_mask = 1 << (reason-1) = 1 << 5) -- what a reboot latches */
     check_one_blocking_item("a latched safety trip refuses the start", READINESS_GATE_BLOCK_SAFETY_TRIP,
-                            "TRIP");
+                            "safety processor tripped");
 }
 
 static void test_crash_report_alone_refuses(void)
@@ -371,13 +371,33 @@ static void test_trip_message_names_the_latched_reasons(void)
     s_fake_facts.safety_trip_mask = 0x0080u;
     msg[0] = '\0';
     TEST_CHECK(readiness_gate_refuses_start(msg, sizeof(msg), NULL), "0x0080 refuses");
-    TEST_CHECK(strstr(msg, "S7") != NULL && strstr(msg, "release the E-stop") != NULL, "0x0080 text names S7 + remedy");
+    TEST_CHECK(strstr(msg, "S7") != NULL && strstr(msg, "Release the E-stop") != NULL && strstr(msg, "admin login needed") != NULL, "0x0080 text names S7 + remedy");
     TEST_CHECK(strstr(msg, "S6a") == NULL, "0x0080 text does not blame S6a");
     s_fake_facts.safety_trip_mask = 0x00A0u; /* S6a + S7 */
     msg[0] = '\0';
     TEST_CHECK(readiness_gate_refuses_start(msg, sizeof(msg), NULL), "0x00A0 refuses");
     TEST_CHECK(strstr(msg, "S6a main ctrl fault, S7 E-stop") != NULL, "multi-bit text lists S6a and S7, comma-joined");
     TEST_CHECK(strchr(msg, '"') == NULL && strchr(msg, '\\') == NULL, "trip text is JSON-safe");
+    /* histlead: every trip reason reads plainly: its existing short name, and a remedy that is right for it. */
+    {
+        bool ok = true;
+        for (unsigned b = 0; b < 16; b++) {
+            if (b == 10u) continue; /* bit 10 (S10) has no trip code: the name table says "unknown guard" */
+            char m[READINESS_GATE_MSG_CAP];
+            set_fully_ready();
+            s_fake_facts.safety_link_up = true;
+            s_fake_facts.safety_trip_mask = (uint16_t)(1u << b);
+            readiness_gate_evaluate(&s_fake_facts, m, sizeof(m));
+            bool named = strstr(m, safety_trip_words_short((uint8_t)(b + 1u))) != NULL;
+            bool starts = strncmp(m, "refused -- the safety processor tripped (", 41) == 0;
+            bool clearable = (b != 9u && b != 14u && b != 15u);
+            bool says_clear = strstr(m, "press Clear Trip on the Safety page (admin login needed)") != NULL;
+            bool fits_lcd = strlen(m) <= 160u; /* the LCD modal wraps this at 320 px without scrolling */
+            ok = ok && named && starts && (clearable == says_clear) && fits_lcd;
+            if (!(named && starts && (clearable == says_clear) && fits_lcd)) printf("  bit %u: %s\n", b, m);
+        }
+        TEST_CHECK(ok, "every trip bit: plain text, its name, Clear Trip + admin login only where clearing helps, <= 160 chars");
+    }
     /* Every single bit and all bits, at the smallest real caller cap too. */
     {
         bool ok = true;
@@ -428,16 +448,16 @@ static void test_trip_message_names_the_latched_reasons(void)
     s_fake_facts.safety_link_up = true;
     s_fake_facts.safety_trip_mask = 0x0200u | 0x0080u;
     readiness_gate_evaluate(&s_fake_facts, msg, sizeof(msg));
-    TEST_CHECK(strstr(msg, "NOT clearable") != NULL && strstr(msg, "release the E-stop") == NULL, "S9 outranks E-stop remedy");
+    TEST_CHECK(strstr(msg, "NOT clearable") != NULL && strstr(msg, "Release the E-stop") == NULL, "S9 outranks E-stop remedy");
     s_fake_facts.safety_trip_mask = 0x4000u | 0x0080u;
     readiness_gate_evaluate(&s_fake_facts, msg, sizeof(msg));
-    TEST_CHECK(strstr(msg, "power-cycle the safety processor") != NULL, "config-corrupt remedy outranks E-stop");
+    TEST_CHECK(strstr(msg, "Power-cycle the safety processor") != NULL, "config-corrupt remedy outranks E-stop");
     s_fake_facts.safety_trip_mask = 0x8000u;
     readiness_gate_evaluate(&s_fake_facts, msg, sizeof(msg));
-    TEST_CHECK(strstr(msg, "power-cycle the safety processor") != NULL, "self-test fail remedy is power-cycle");
+    TEST_CHECK(strstr(msg, "Power-cycle the safety processor") != NULL, "self-test fail remedy is power-cycle");
     s_fake_facts.safety_trip_mask = 0x0020u;
     readiness_gate_evaluate(&s_fake_facts, msg, sizeof(msg));
-    TEST_CHECK(strstr(msg, "reboot latches S6a") != NULL, "S6a note");
+    TEST_CHECK(strstr(msg, "A reboot latches S6a") != NULL, "S6a note");
 }
 
 static void test_null_facts_are_not_a_green_light(void)

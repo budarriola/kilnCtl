@@ -612,7 +612,7 @@ esp_err_t firing_history_get_handler(httpd_req_t *req)
  * ~16 bytes) with headroom -- computed off the zone count rather than
  * hand-picked so a future channel-count change can't silently truncate a
  * row. */
-#define HISTORY_CSV_LINE_CAP (64u + 32u * MAX31856_CHANNEL_COUNT)
+#define HISTORY_CSV_LINE_CAP (64u + 40u * MAX31856_CHANNEL_COUNT)
 
 esp_err_t history_csv_get_handler(httpd_req_t *req)
 {
@@ -638,6 +638,11 @@ esp_err_t history_csv_get_handler(httpd_req_t *req)
      * own doc comment (profile_executor.h) for why this is THIS row's mask,
      * not the executor's current-run one. */
     if (o < HISTORY_CSV_LINE_CAP) o += (size_t)snprintf(line + o, HISTORY_CSV_LINE_CAP - o, ",zone_mask");
+    /* histlead: z<N>_actual_c is the MEASURED temperature (same as the tiles); the lag lead trails zone_mask, so every
+     * existing column keeps its name and position. Controller value = z<N>_actual_c + z<N>_lead_c. */
+    for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT && o < HISTORY_CSV_LINE_CAP; zi++) {
+        o += (size_t)snprintf(line + o, HISTORY_CSV_LINE_CAP - o, ",z%u_lead_c", zi);
+    }
     if (o < HISTORY_CSV_LINE_CAP) o += (size_t)snprintf(line + o, HISTORY_CSV_LINE_CAP - o, "\n");
     esp_err_t err = httpd_resp_send_chunk(req, line, o < HISTORY_CSV_LINE_CAP ? o : HISTORY_CSV_LINE_CAP - 1);
 
@@ -653,6 +658,9 @@ esp_err_t history_csv_get_handler(httpd_req_t *req)
                                       (double)batch[i].actual_c[zi], (double)batch[i].duty[zi], batch[i].guard[zi]);
             }
             if (o < HISTORY_CSV_LINE_CAP) o += (size_t)snprintf(line + o, HISTORY_CSV_LINE_CAP - o, ",%u", batch[i].zone_mask);
+            for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT && o < HISTORY_CSV_LINE_CAP; zi++) {
+                o += (size_t)snprintf(line + o, HISTORY_CSV_LINE_CAP - o, ",%.2f", (double)batch[i].lead_c[zi]);
+            }
             if (o < HISTORY_CSV_LINE_CAP) o += (size_t)snprintf(line + o, HISTORY_CSV_LINE_CAP - o, "\n");
             err = httpd_resp_send_chunk(req, line, o < HISTORY_CSV_LINE_CAP ? o : HISTORY_CSV_LINE_CAP - 1);
         }

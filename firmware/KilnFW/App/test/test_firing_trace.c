@@ -147,9 +147,10 @@ static uint32_t g_up;
 static bool note(uint32_t token, float sp, float t0, float d0)
 {
     float t[3] = {t0, NAN, 21.5f};
+    float ld[3] = {1.25f, NAN, -0.5f};
     float d[3] = {d0, NAN, 0.0f};
     g_up += 60;
-    bool r = firing_trace_note(token, g_up, 1700000000u + g_up, sp, t, d, 2);
+    bool r = firing_trace_note(token, g_up, 1700000000u + g_up, sp, t, ld, d, 2);
     firing_trace_service();
     run_pending();
     return r;
@@ -176,7 +177,7 @@ static void test_append_and_batch(void)
     TEST_CHECK(note(7, 100.0f, 50.0f, 0.5f), "first sample stored");
     TEST_CHECK(g_write_calls == 1 && durable_n(1) == 1, "first sample flushes so the file exists");
     float t[3] = {1, 1, 1};
-    TEST_CHECK(!firing_trace_note(7, g_up + 30, 0, 1.0f, t, t, 0), "sample < 60 s after the last is refused");
+    TEST_CHECK(!firing_trace_note(7, g_up + 30, 0, 1.0f, t, t, t, 0), "sample < 60 s after the last is refused");
     for (int i = 0; i < 9; i++) note(7, 100.0f, 51.0f + i, 0.5f);
     TEST_CHECK(g_write_calls + g_append_calls == 1, "9 more samples buffered, no write yet");
     note(7, 100.0f, 60.0f, 0.5f);
@@ -358,7 +359,7 @@ static void test_post_busy(void)
     fresh();
     g_up = 0;
     float t[3] = {1, 2, 3};
-    firing_trace_note(1, 60, 0, 1.0f, t, t, 0);
+    firing_trace_note(1, 60, 0, 1.0f, t, t, t, 0);
     firing_trace_service();
     TEST_CHECK(g_post_calls == 1, "one post for a due flush");
     firing_trace_service();
@@ -376,7 +377,8 @@ static void test_csv(void)
     g_up = 0;
     float t[3] = {-12.34f, NAN, 1234.5f};
     float d[3] = {0.5f, NAN, 1.0f};
-    firing_trace_note(3, 120, 0u /* unsynced */, 999.9f, t, d, 7);
+    float ld[3] = {1.5f, NAN, -61.234f}; /* the third lead is clamped to -60.00 */
+    firing_trace_note(3, 120, 0u /* unsynced */, 999.9f, t, ld, d, 7);
     firing_trace_end();
     static uint8_t scratch[FT_FILE_MAX];
     firing_trace_view_t v;
@@ -386,7 +388,7 @@ static void test_csv(void)
     TEST_CHECK(h > 0 && strncmp(line, "uptime_s,utc_epoch,setpoint_c,", 30) == 0, "header");
     size_t o = firing_trace_csv_row(&v, 0, line, sizeof(line));
     TEST_CHECK(o > 0, "row formatted");
-    TEST_CHECK(strcmp(line, "120,0,999.9,-12.3,,1234.5,50.0,,100.0,7\n") == 0, "row: epoch 0, inactive blank, values");
+    TEST_CHECK(strcmp(line, "120,0,999.9,-12.3,,1234.5,50.0,,100.0,7,1.50,,-60.00\n") == 0, "row: epoch 0, inactive blank, values");
     TEST_CHECK(firing_trace_csv_row(&v, 1, line, sizeof(line)) == 0, "index past n refused");
 }
 
@@ -397,7 +399,7 @@ static void test_refused_post(void)
     g_post_refuse = true;
     g_up = 0;
     float t[3] = {1, 2, 3};
-    firing_trace_note(1, 60, 0, 1.0f, t, t, 0);
+    firing_trace_note(1, 60, 0, 1.0f, t, t, t, 0);
     for (int i = 0; i < 50; i++) firing_trace_service(); /* 50 executor ticks, one sample */
     TEST_CHECK(g_post_calls == 1, "FY-03: refused post is retried at most once per sample, not per tick");
     for (int i = 0; i < 11; i++) {
@@ -459,6 +461,67 @@ static void test_busy_not_cleared_while_queued(void)
     TEST_CHECK(durable_n(1) == 3, "firing 1 file not mixed with firing 2");
 }
 
+/* histlead: FTR3 stores measured + lead (26 B); an FTR2 file already on flash (20 B, compensated) loads and exports with
+ * empty lead fields and temp_kind "compensated". Built by hand with the old layout, not by the writer. */
+static void test_ftr3_and_legacy_ftr2(void)
+{
+    TEST_SECTION("firing_trace: FTR3 record content; FTR2 (20 B) files still load and export");
+    fresh();
+    TEST_CHECK(FT_REC_SIZE == 26u && FT_REC_SIZE_OLD == 20u, "record sizes 26 (FTR3) and 20 (FTR2)");
+    TEST_CHECK(FT_FILE_MAX == 38744u, "FT_FILE_MAX 38744 (was 30104)");
+    run_firing(60, 2);
+    firing_trace_end();
+    static uint8_t scratch[FT_FILE_MAX];
+    firing_trace_view_t v;
+    TEST_CHECK(firing_trace_open(1, scratch, sizeof(scratch), &v) == ESP_OK, "open FTR3");
+    TEST_CHECK(v.entry.rec_size == FT_REC_SIZE && v.entry.temp_kind == FT_TEMP_KIND_MEASURED, "FTR3 is measured, 26 B");
+    TEST_CHECK(scratch[3] == '3' && scratch[4] == 3, "file magic FTR3, version 3");
+    const uint8_t *r = v.samples;
+    TEST_CHECK((int16_t)get16(r + 20) == 125 && (int16_t)get16(r + 22) == FT_TEMP_INVALID && (int16_t)get16(r + 24) == -50,
+               "lead stored as int16 centi-degC; NaN temperature -> invalid lead");
+    char line[FT_CSV_LINE_CAP];
+    TEST_CHECK(firing_trace_csv_row(&v, 0, line, sizeof(line)) > 0 && strstr(line, ",2,1.25,,-0.50\n") != NULL, "FTR3 CSV carries the lead");
+    size_t h = firing_trace_csv_header(line, sizeof(line));
+    TEST_CHECK(h > 0 && strstr(line, ",segment,z0_lead_c,z1_lead_c,z2_lead_c\n") != NULL &&
+                   strncmp(line, "uptime_s,utc_epoch,setpoint_c,z0_temp_c,z1_temp_c,z2_temp_c,z0_duty_pct,z1_duty_pct,z2_duty_pct,segment", 100) == 0,
+               "header: every old column first, lead columns appended");
+
+    /* hand-built FTR2: header + one batch of 2 x 20 B records */
+    fresh();
+    uint8_t f[FT_HDR_SIZE + FT_BHDR_SIZE + 2 * FT_REC_SIZE_OLD];
+    memset(f, 0, sizeof(f));
+    f[0] = 'F'; f[1] = 'T'; f[2] = 'R'; f[3] = '2'; f[4] = 2; f[5] = 3; put16(f + 6, 20); put32(f + 8, 1); put32(f + 12, 1700000000u);
+    put16(f + 22, kilnlink_crc16_ccitt_false(f, 22));
+    uint8_t *rec = f + FT_HDR_SIZE + FT_BHDR_SIZE;
+    for (int i = 0; i < 2; i++) {
+        uint8_t *q = rec + i * 20;
+        put32(q, 60u * (uint32_t)(i + 1)); put32(q + 4, 1700000060u + 60u * (uint32_t)i); put16(q + 8, 1000);
+        put16(q + 10, (uint16_t)(5000 + i)); put16(q + 12, (uint16_t)FT_TEMP_INVALID); put16(q + 14, 215);
+        q[16] = 100; q[17] = FT_DUTY_INACTIVE; q[18] = 0; q[19] = 3;
+    }
+    build_batch_header(f + FT_HDR_SIZE, 0, FT_FLAG_CLOSED, rec); /* placeholder: seal below uses the 20 B size */
+    put16(f + FT_HDR_SIZE, 2); put16(f + FT_HDR_SIZE + 2, FT_FLAG_CLOSED);
+    put32(f + FT_HDR_SIZE + 4, batch_seal(f + FT_HDR_SIZE, rec, 2 * FT_REC_SIZE_OLD));
+    ramfile_t *rf = rf_find("trace/ft1.bin", 1);
+    rf->data = malloc(sizeof(f)); memcpy(rf->data, f, sizeof(f)); rf->len = sizeof(f);
+    firing_trace_reset_for_test();
+    firing_trace_init(&k_io);
+    firing_trace_entry_t e[FT_SLOTS];
+    TEST_CHECK(firing_trace_list(e) == 1 && e[0].n == 2 && e[0].temp_kind == FT_TEMP_KIND_COMPENSATED && e[0].rec_size == 20 &&
+                   (e[0].flags & FT_FLAG_CLOSED), "FTR2 file listed: 2 samples, compensated, closed");
+    TEST_CHECK(firing_trace_open(1, scratch, sizeof(scratch), &v) == ESP_OK && v.entry.temp_kind == FT_TEMP_KIND_COMPENSATED, "FTR2 opens");
+    TEST_CHECK(firing_trace_csv_row(&v, 1, line, sizeof(line)) > 0 && strcmp(line, "120,1700000120,100.0,500.1,,21.5,50.0,,0.0,3,,,\n") == 0,
+               "FTR2 export: temperatures as stored, the three lead fields empty");
+    /* a new firing after the reboot is written as FTR3 into the next slot */
+    run_firing(61, 1);
+    firing_trace_end();
+    TEST_CHECK(firing_trace_open(2, scratch, sizeof(scratch), &v) == ESP_OK && v.entry.temp_kind == FT_TEMP_KIND_MEASURED, "next firing is FTR3");
+    /* a 20 B FTR2 file claiming 26 B records (or the reverse) is rejected */
+    rf->data[6] = 26;
+    firing_trace_reset_for_test(); firing_trace_init(&k_io);
+    TEST_CHECK(firing_trace_open(1, scratch, sizeof(scratch), &v) == ESP_ERR_INVALID_CRC, "FTR2 header with a 26 B record size rejected");
+}
+
 int main(void)
 {
     test_append_and_batch();
@@ -475,6 +538,7 @@ int main(void)
     test_refused_post();
     test_in_progress_and_interrupted();
     test_busy_not_cleared_while_queued();
+    test_ftr3_and_legacy_ftr2();
     firing_trace_reset_for_test();
     wipe_files();
     printf("\n%d/%d checks passed\n", g_test_count - g_test_failures, g_test_count);

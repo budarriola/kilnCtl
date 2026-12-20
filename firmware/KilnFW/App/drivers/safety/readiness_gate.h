@@ -236,9 +236,9 @@ static inline readiness_gate_block_t readiness_gate_evaluate(const readiness_gat
     } else if (readiness_safety_trip_status(f->safety_link_up, f->safety_trip_mask) == READY_NOT_DONE) {
         which = READINESS_GATE_BLOCK_SAFETY_TRIP;
         if (msg && cap) {
-            int n = snprintf(msg, cap, "refused -- safety TRIP latched: ");
+            int n = snprintf(msg, cap, "refused -- ");
             if (n > 0 && (size_t)n < cap)
-                safety_trip_mask_words(f->safety_trip_mask, msg + n, cap - (size_t)n);
+                (void)safety_trip_refusal_words(f->safety_trip_mask, msg + n, cap - (size_t)n); /* histlead: plain wording */
         }
     } else if (readiness_crash_report_status(f->crash_have_record, f->crash_acknowledged) ==
                READY_NOT_DONE) {

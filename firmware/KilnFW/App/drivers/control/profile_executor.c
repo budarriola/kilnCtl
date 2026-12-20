@@ -521,6 +521,15 @@ static float history_unpack_temp(int16_t dc)
     return (dc == HISTORY_TEMP_INVALID) ? NAN : (float)dc / 10.0f;
 }
 
+static int16_t history_pack_lead(float lead_c)
+{
+    if (isnan(lead_c)) return 0;
+    float cdc = lead_c * 100.0f;
+    if (cdc > 6000.0f) cdc = 6000.0f; /* the lead is clamped to +-60 C */
+    if (cdc < -6000.0f) cdc = -6000.0f;
+    return (int16_t)(cdc >= 0.0f ? cdc + 0.5f : cdc - 0.5f);
+}
+
 static uint8_t history_pack_duty(float duty)
 {
     if (isnan(duty)) {
@@ -539,7 +548,7 @@ static uint8_t history_pack_duty(float duty)
  * HISTORY_DUTY_INVALID/0 rather than stale data from a previous run's
  * zone_mask. */
 static void history_pack(history_slot_t *slot, uint32_t elapsed_s, float desired_c,
-                         const float *actual_c, const float *duty, const uint8_t *guard,
+                         const float *actual_c, const float *lead_c, const float *duty, const uint8_t *guard,
                          uint8_t inactive_mask)
 {
     uint32_t periods = elapsed_s / HISTORY_SAMPLE_PERIOD_S;
@@ -554,10 +563,12 @@ static void history_pack(history_slot_t *slot, uint32_t elapsed_s, float desired
     for (uint8_t zi = 0; zi < HISTORY_ZONE_COUNT; zi++) {
         if (inactive_mask & (1u << zi)) {
             slot->actual_dc[zi] = HISTORY_TEMP_INVALID;
+            slot->lead_cdc[zi] = 0;
             slot->duty_pct[zi] = HISTORY_DUTY_INVALID;
             slot->guard[zi] = 0;
         } else {
             slot->actual_dc[zi] = history_pack_temp(actual_c[zi]);
+            slot->lead_cdc[zi] = history_pack_lead(lead_c[zi]);
             slot->duty_pct[zi] = history_pack_duty(duty[zi]);
             slot->guard[zi] = guard[zi];
         }
@@ -570,6 +581,7 @@ void history_unpack(const history_slot_t *slot, profile_history_entry_t *out)
     out->desired_c = history_unpack_temp(slot->desired_dc);
     for (uint8_t zi = 0; zi < HISTORY_ZONE_COUNT; zi++) {
         out->actual_c[zi] = history_unpack_temp(slot->actual_dc[zi]);
+        out->lead_c[zi] = (slot->actual_dc[zi] == HISTORY_TEMP_INVALID) ? NAN : (float)slot->lead_cdc[zi] / 100.0f;
         out->duty[zi] = (slot->duty_pct[zi] == HISTORY_DUTY_INVALID) ? NAN : (float)slot->duty_pct[zi] / 100.0f;
         out->guard[zi] = slot->guard[zi];
     }
@@ -2591,6 +2603,7 @@ void executor_task_entry(void *arg)
             ticks_to_s(now - s_exec.history_last_sample_tick) >= HISTORY_SAMPLE_PERIOD_S) {
             s_exec.history_last_sample_tick = now;
             float actual_c[MAX31856_CHANNEL_COUNT];
+            float lead_c[MAX31856_CHANNEL_COUNT];
             float duty[MAX31856_CHANNEL_COUNT];
             uint8_t guard[MAX31856_CHANNEL_COUNT];
             uint8_t inactive_mask = 0;
@@ -2600,13 +2613,15 @@ void executor_task_entry(void *arg)
                     inactive_mask |= (uint8_t)(1u << zi);
                     continue;
                 }
-                actual_c[zi] = hz->actual_valid ? hz->actual_c : NAN;
+                /* histlead: store the MEASURED reading (what the tiles show) and the lag lead; controller value = sum. */
+                actual_c[zi] = hz->actual_valid ? hz->actual_cal_c : NAN;
+                lead_c[zi] = hz->actual_valid ? hz->tc_lag_corr_c : 0.0f;
                 duty[zi] = hz->duty;
                 guard[zi] = (uint8_t)hz->guard_state.reason;
             }
             history_slot_t *slot = &s_exec.history[s_exec.history_head];
             history_pack(slot, ticks_to_s(now - s_exec.history_run_start_tick), s_exec.target_c,
-                        actual_c, duty, guard, inactive_mask);
+                        actual_c, lead_c, duty, guard, inactive_mask);
             s_exec.history_head = (uint16_t)((s_exec.history_head + 1u) % HISTORY_MAX_SAMPLES);
             if (s_exec.history_count < HISTORY_MAX_SAMPLES) {
                 s_exec.history_count++;
@@ -2616,14 +2631,14 @@ void executor_task_entry(void *arg)
             {
                 time_t ft_now = time(NULL);
                 for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) { /* inactive zones: NaN, not stack garbage */
-                    if (inactive_mask & (1u << zi)) { actual_c[zi] = NAN; duty[zi] = NAN; }
+                    if (inactive_mask & (1u << zi)) { actual_c[zi] = NAN; lead_c[zi] = NAN; duty[zi] = NAN; }
                     /* FY-06: a monitor-only zone (relay-less HEATER) is never commanded: blank duty, not 0.0 */
                     else if (s_exec.zones[zi].monitor_only) { duty[zi] = NAN; }
                 }
                 if (!s_exec.at_run) { /* E3g (Q16): the all-zones trace is E3n's */
                 firing_trace_note((uint32_t)s_exec.history_run_start_tick, ticks_to_s(now),
                                   (ft_now >= (time_t)1577836800) ? (uint32_t)ft_now : 0u, s_exec.target_c,
-                                  actual_c, duty, s_exec.segment_index);
+                                  actual_c, lead_c, duty, s_exec.segment_index);
                 }
             }
         }

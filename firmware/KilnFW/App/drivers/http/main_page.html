@@ -2555,7 +2555,7 @@ function renderRunQualityHeadline(st) {
   if (!worst) return '';
   var html = '<div class="row kc-live-value" style="font-size:0.85em;opacity:0.85">' +
     '<span>Run quality</span><span>worst zone ' + zoneName(worst.zone) + ': IAE(norm) ' +
-    worst.iae.toFixed(3) + ' &mdash; <a href="/settings/zones">details</a></span></div>';
+    worst.iae.toFixed(3) + ' (of the controller value: measured + lag lead) &mdash; <a href="/settings/zones">details</a></span></div>';
   if (totalExcluded > 0) {
     html += '<div class="row fault kc-live-value" style="font-size:0.85em">' +
       totalExcluded + ' of ' + (totalExcluded + totalSamples) +
@@ -4000,9 +4000,13 @@ function parseHistoryCsv(text) {
     }
     var zoneMask = f.length > maskField ? parseInt(f[maskField], 10) : 0;
     if (isNaN(zoneMask)) zoneMask = 0;
+    // z<N>_actual_c is the MEASURED temperature (what the tiles show); the lag lead trails zone_mask as z<N>_lead_c
+    // (controller value = actual + lead). Older firmware has no lead columns: zoneLead is then NaN and nothing plots it.
+    var zoneLead = [];
+    for (var li = 0; li < HISTORY_ZONE_COUNT; li++) zoneLead.push(f.length > maskField + 1 + li ? parseFloat(f[maskField + 1 + li]) : NaN);
     rows.push({
       t: parseFloat(f[0]), target: parseFloat(f[1]),
-      zoneActual: zoneActual, zoneDuty: zoneDuty, zoneGuard: zoneGuard, zoneMask: zoneMask,
+      zoneActual: zoneActual, zoneDuty: zoneDuty, zoneGuard: zoneGuard, zoneMask: zoneMask, zoneLead: zoneLead,
     });
   }
   return rows;

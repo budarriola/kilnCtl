@@ -224,7 +224,7 @@ static void test_begin_run_refused_by_readiness_safety_trip(void)
     TEST_SECTION("autotune_begin_run_locked() is refused by the readiness interlock -- latched safety trip");
     reset_readiness_facts_to_ready();
     s_test_readiness_facts.safety_trip_mask = 0x0020u; /* S6a mainFault (trip_mask = 1 << (reason-1) = 1 << 5) -- what a reboot latches */
-    begin_run_and_expect_gate_refusal("a latched safety trip refuses an autotune start", "TRIP");
+    begin_run_and_expect_gate_refusal("a latched safety trip refuses an autotune start", "safety processor tripped");
 }
 
 static void test_begin_run_refused_by_readiness_crash_report(void)

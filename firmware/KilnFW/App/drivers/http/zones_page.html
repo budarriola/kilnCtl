@@ -576,7 +576,8 @@ firing or autotune runs).</p>
   <p class="hint"><b>Mean err</b> is signed: positive means the zone ran hot, negative cold.
   <b>Max over/under</b> are separate since overshoot and undershoot are different failure
   modes. <b>IAE(norm)</b> is normalized so different profile lengths/peaks are comparable.
-  <b>Ramp</b>/<b>dwell</b> split the same error by segment type.</p>
+  <b>Ramp</b>/<b>dwell</b> split the same error by segment type. All of it is computed from the controller's value
+  (measured temperature plus the thermocouple lag lead), not the measured temperature the graph and tiles show.</p>
 </details>
 <div class="table-scroll">
 <div id="firingStatsCurrent"><p class="empty">No firing this session yet.</p></div>

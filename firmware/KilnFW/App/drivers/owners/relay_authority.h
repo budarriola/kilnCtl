@@ -408,23 +408,9 @@ static inline bool relay_authority_start_blocked(SafetyLinkClass *safety, char *
     }
     if (relay_authority_pico_tripped(&st)) {
         if (err && cap) {
-            if (st.diag_trip_mask != 0u) {
-                int n = snprintf(err, cap, "the safety processor is tripped: ");
-                if (n > 0 && (size_t)n < cap) {
-                    safety_trip_mask_words(st.diag_trip_mask, err + n, cap - (size_t)n);
-                    char *remedy = strstr(err + n, " -- "); /* names only here: err buffers are small */
-                    if (remedy) *remedy = '\0';
-                    size_t used = strlen(err);
-                    uint16_t tm = st.diag_trip_mask;
-                    snprintf(err + used, cap - used, "%s -- %s",
-                             (tm & (1u << 9))  ? " (NOT clearable: remove power at the breaker)"
-                             : (tm & ((1u << 14) | (1u << 15))) ? " (power-cycle the safety processor)"
-                                                                : " (clear the trip first)",
-                             what);
-                }
-            } else {
-                snprintf(err, cap, "the safety processor is tripped (clear the trip first) -- %s", what);
-            }
+            /* histlead: plain wording, one helper for every start path (safety_trip_words.h). */
+            size_t used = safety_trip_refusal_words(st.diag_trip_mask, err, cap);
+            snprintf(err + used, cap - used, " -- %s", what);
         }
         return true;
     }

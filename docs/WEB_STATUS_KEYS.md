@@ -29,4 +29,17 @@ Only the keys that have been misread. Temperatures are always degrees C on the w
 - `cooling_limited` stays on `/api/control` only, with its old PID-only meaning.
 
 ## History (graph, `GET /api/history.csv`, firing trace)
-`z<N>_actual_c` in the history CSV (and `z<N>_temp_c` in the firing trace) is still the controller's lag-compensated temperature. Storing measured plus lead is a ROADMAP follow-up.
+Stored per zone: the MEASURED temperature (calibrated, NOT lag-compensated: the number the tiles show) and the lag lead. The controller's value
+(what the PID and the guards use) is measured + lead.
+- Ring (640 samples, 30 s): measured int16 deci-degC, lead int16 centi-degC (clamped to +-60 C); slot 24 B (was 18), 15360 B of PSRAM (was 11520).
+- `GET /api/history.csv`: every old column keeps its name and position. `z<N>_actual_c` is now the MEASURED temperature (it was the compensated one:
+  nothing that reads it needs the compensated value, see ROADMAP). New columns at the END of each row, after `zone_mask`: `z0_lead_c,z1_lead_c,z2_lead_c`
+  (degC, 2 decimals, `nan` with an invalid reading). Controller value = `z<N>_actual_c + z<N>_lead_c`. The web graph and the LCD graph plot the measured column.
+  A CSV from older firmware has no lead columns and its `z<N>_actual_c` is the compensated value.
+- Durable firing trace (`GET /api/firing_trace?id=N`): file format FTR3, 26 B per sample (was 20). `z<N>_temp_c` is the measured temperature; `z0_lead_c,z1_lead_c,z2_lead_c`
+  are appended after `segment` (2 decimals, empty when the zone was inactive). Response header `X-Firing-Temp-Kind: measured`, and `temp_kind` in the list JSON.
+  Files written before FTR3 (FTR2, still readable) export the temperatures as they were stored, i.e. the compensated value; their lead columns are EMPTY (unknown) and
+  `X-Firing-Temp-Kind: compensated` / `"temp_kind":"compensated"` says so. Do not mix the two kinds in one plot without checking it.
+- Still the controller's (compensated) value, and labelled so on the page: firing statistics (Firing quality table on the Zones page) and the run-quality headline.
+- Start refusal after a safety trip (web start, LCD "Cannot Start", readiness gate, resume): `the safety processor tripped (<trip names>). Fix the cause, then press Clear Trip on the Safety page (admin login needed)`
+  S7 says release the E-stop first; S9 says remove power at the breaker (not clearable); config-corrupt/self-test say power-cycle the safety processor.

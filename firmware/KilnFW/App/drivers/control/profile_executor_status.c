@@ -338,7 +338,7 @@ void profile_executor_fault_halt(const char *reason)
 
 /* F5HOLDERFX4 LOW-1: why the last resume() was refused (guarded by s_exec.lock). Empty when not a gate refusal.
  * E3g also records why a pause/resume of an autotune run was refused. */
-static char s_resume_refusal[128];
+static char s_resume_refusal[192];
 
 bool profile_executor_pause(void)
 {

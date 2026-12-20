@@ -317,6 +317,38 @@ static inline const char *safety_trip_mask_words(uint16_t mask, char *buf, size_
     return buf;
 }
 
+/* histlead: the operator's start/resume refusal, ONE wording for the web start, the LCD "Cannot Start" modal, the readiness
+ * gate and relay_authority_start_blocked(): what tripped (the existing short names, comma-joined; S9 and the power-cycle
+ * guards never say "press Clear Trip" because it would not work) and what to do. Static strings only, no quotes or
+ * backslashes (embedded in JSON). Writes at most buf_len bytes, always NUL-terminated; returns strlen. A truncated
+ * multi-name list loses the tail of the sentence, never the NUL. mask 0 (no names reported yet) still reads as a trip. */
+static inline size_t safety_trip_refusal_words(uint16_t mask, char *buf, size_t buf_len)
+{
+    if (buf == NULL || buf_len == 0) {
+        return 0;
+    }
+    size_t used = 0;
+    int n = snprintf(buf, buf_len, "the safety processor tripped");
+    if (n < 0) { buf[0] = '\0'; return 0; }
+    used = ((size_t)n < buf_len) ? (size_t)n : buf_len - 1u;
+    for (unsigned bit = 0; bit < 16u && used + 1u < buf_len; bit++) {
+        if (mask & (1u << bit)) {
+            n = snprintf(buf + used, buf_len - used, "%s%s", (used == 28u) ? " (" : ", ",
+                         safety_trip_words_short((uint8_t)(bit + 1u)));
+            if (n < 0) break;
+            used += ((size_t)n < buf_len - used) ? (size_t)n : buf_len - used - 1u;
+        }
+    }
+    n = snprintf(buf + used, buf_len - used, "%s%s", mask ? ")" : "",
+                 (mask & (1u << 9)) ? ". NOT clearable here: remove power at the breaker and inspect the contactor"
+                 : (mask & ((1u << 14) | (1u << 15))) ? ". Power-cycle the safety processor"
+                 : (mask & (1u << 7)) ? ". Release the E-stop, then press Clear Trip on the Safety page (admin login needed)"
+                 : (mask & (1u << 5)) ? ". A reboot latches S6a; press Clear Trip on the Safety page (admin login needed)"
+                                      : ". Fix the cause, then press Clear Trip on the Safety page (admin login needed)");
+    if (n > 0) used += ((size_t)n < buf_len - used) ? (size_t)n : buf_len - used - 1u;
+    return used;
+}
+
 /* Decodes Frame B (SAFETY_CMD_DIAG)'s warn_mask, per LINK_PROTOCOL.md's
  * "warn_mask bit numbering" table -- one bit per WARN-capable guard, where a
  * guard with a real SAFETY_TRIP_* code uses (that code - 1) and S4/S10 (WARN-

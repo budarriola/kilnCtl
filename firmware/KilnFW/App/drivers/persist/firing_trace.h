@@ -27,7 +27,11 @@
 // WORST-CASE LOSS ON A POWER CUT: the samples not yet flushed, i.e. at most FT_FLUSH_EVERY (10) samples
 // = 10 minutes (plus the one or two appended while a flush is in flight), plus a torn batch.
 //
-// SIZE: sample = 20 B, cap FT_MAX_SAMPLES = 1440 (24 h); file = 24 B header + batches, at most
+// FTR3 (histlead): sample = 26 B (the 20 B above, then z0..z2 lead as int16 centi-degC); the temperature
+// columns are MEASURED, controller value = measured + lead. FTR1/FTR2 files (20 B, compensated, lead unknown)
+// still load and export: lead columns empty, entry.temp_kind = FT_TEMP_KIND_COMPENSATED.
+// SIZE (FTR2: sample = 20 B, FT_FILE_MAX 30104; FTR3: 26 B, FT_FILE_MAX 38744, +29 %; the 1440-sample = 24 h cap is
+// unchanged, so hours fit are unchanged and only the bytes per firing grow): cap FT_MAX_SAMPLES = 1440 (24 h); file = 24 B header + batches, at most
 // FT_FILE_MAX bytes per firing file, 4 slots (+ one transient temp copy during a rewrite) of the
 // 2.3 MB cfg partition. A firing longer than 24 h keeps its first 24 h and sets the "truncated" flag.
 //
@@ -54,12 +58,15 @@ extern "C" {
 #define FT_MAX_SAMPLES 1440u
 #define FT_SAMPLE_PERIOD_S 60u
 #define FT_FLUSH_EVERY 10u
-#define FT_REC_SIZE 20u
+#define FT_REC_SIZE_OLD 20u /* FTR1/FTR2 record (compensated temperature, no lead), read only */
+#define FT_REC_SIZE 26u     /* FTR3 record: the 20 B above, then z0..z2 lead as int16 centi-degC */
 #define FT_HDR_SIZE 24u      /* file header */
 #define FT_BHDR_SIZE 8u      /* FW-03 batch header */
 #define FT_SAMPLES_OFF (FT_HDR_SIZE + FT_BHDR_SIZE) /* RAM buffer / opened view: samples start here */
 #define FT_MAX_BATCHES 160u
 #define FT_FILE_MAX (FT_SAMPLES_OFF + FT_MAX_SAMPLES * FT_REC_SIZE + (FT_MAX_BATCHES - 1u) * FT_BHDR_SIZE)
+#define FT_TEMP_KIND_COMPENSATED 0u /* FTR1/FTR2: the controller's lag-compensated value; the lead is unknown */
+#define FT_TEMP_KIND_MEASURED 1u    /* FTR3: calibrated measured temperature; controller value = measured + lead */
 #define FT_TEMP_INVALID ((int16_t)INT16_MIN)
 #define FT_DUTY_INACTIVE 255u /* duty is 0..200 in 0.5 % units */
 
@@ -77,6 +84,8 @@ typedef struct {
     uint16_t n;
     uint16_t flags;
     uint32_t last_epoch; /* FY-04: UTC epoch of the last DURABLE sample (0 = unsynced/none) */
+    uint8_t rec_size;    /* FT_REC_SIZE_OLD (FTR1/2) or FT_REC_SIZE (FTR3) */
+    uint8_t temp_kind;   /* FT_TEMP_KIND_*: what the temperature columns are */
 } firing_trace_entry_t;
 
 /* IO seam. All members optional; a NULL write disables persistence (host default). */
@@ -95,10 +104,12 @@ typedef struct {
 void firing_trace_init(const firing_trace_io_t *io);
 void firing_trace_reset_for_test(void);
 
-/* RAM-only append. run_token identifies the run (a new token starts a new firing). epoch 0 = unsynced.
+/* RAM-only append. temp_c is the MEASURED (calibrated, not lag-compensated) temperature; lead_c the lag lead
+ * (controller value = temp_c + lead_c), stored as int16 centi-degC clamped to +-60 C. run_token identifies the run (a new token starts a new firing). epoch 0 = unsynced.
  * temp_c[i] NaN = zone inactive or invalid; duty[i] 0..1, NaN = inactive. Returns true if stored. */
 bool firing_trace_note(uint32_t run_token, uint32_t uptime_s, uint32_t epoch, float setpoint_c,
-                       const float temp_c[FT_ZONES], const float duty[FT_ZONES], uint8_t segment);
+                       const float temp_c[FT_ZONES], const float lead_c[FT_ZONES], const float duty[FT_ZONES],
+                       uint8_t segment);
 
 /* Posts a flush if one is due; non-blocking. Call outside any executor lock. */
 void firing_trace_service(void);
@@ -126,7 +137,7 @@ esp_err_t firing_trace_open(uint32_t id, uint8_t *scratch, size_t cap, firing_tr
 /* CSV helpers: both return bytes written (excluding NUL), 0 on overflow. */
 size_t firing_trace_csv_header(char *out, size_t cap);
 size_t firing_trace_csv_row(const firing_trace_view_t *v, uint16_t idx, char *out, size_t cap);
-#define FT_CSV_LINE_CAP 128u
+#define FT_CSV_LINE_CAP 160u
 
 #ifdef __cplusplus
 }

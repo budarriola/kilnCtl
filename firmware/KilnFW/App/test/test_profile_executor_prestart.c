@@ -1943,7 +1943,7 @@ static void test_run_refused_by_readiness_safety_trip(void)
     TEST_SECTION("profile_executor_run() is refused by the readiness interlock -- latched safety trip");
     reset_readiness_facts_to_ready();
     s_test_readiness_facts.safety_trip_mask = 0x0020u; /* S6a mainFault (trip_mask = 1 << (reason-1) = 1 << 5) -- what a reboot latches */
-    run_and_expect_gate_refusal("a latched safety trip refuses a firing at run()", "TRIP");
+    run_and_expect_gate_refusal("a latched safety trip refuses a firing at run()", "safety processor tripped");
 }
 
 static void test_run_refused_by_readiness_crash_report(void)
@@ -2026,7 +2026,8 @@ static void test_history_pack_unpack_multi_zone_round_trip(void)
     float actual_c[MAX31856_CHANNEL_COUNT] = { 123.4f, 500.0f, -10.5f };
     float duty[MAX31856_CHANNEL_COUNT] = { 0.0f, 0.5f, 1.0f };
     uint8_t guard[MAX31856_CHANNEL_COUNT] = { 0, 2, 7 };
-    history_pack(&slot, 90u, 77.7f, actual_c, duty, guard, 0 /* every zone active */);
+    float lead_c[MAX31856_CHANNEL_COUNT] = { 0.0f, 12.34f, -75.0f /* clamped to -60 */ };
+    history_pack(&slot, 90u, 77.7f, actual_c, lead_c, duty, guard, 0 /* every zone active */);
 
     profile_history_entry_t out;
     history_unpack(&slot, &out);
@@ -2044,12 +2045,17 @@ static void test_history_pack_unpack_multi_zone_round_trip(void)
         TEST_CHECK(fabsf(out.duty[zi] - duty[zi]) < 0.006f, "duty round-trips per zone at whole-percent resolution");
         TEST_CHECK(out.guard[zi] == guard[zi], "guard round-trips per zone");
     }
+    /* histlead: the slot carries the MEASURED temperature and the lead separately; controller value = measured + lead. */
+    TEST_CHECK(fabsf(out.lead_c[1] - 12.34f) < 0.006f, "lead_c round-trips at 0.01 degC");
+    TEST_CHECK(out.lead_c[2] == -60.0f, "lead beyond +-60 C is clamped to -60.00");
+    TEST_CHECK(fabsf((out.actual_c[1] + out.lead_c[1]) - 512.34f) < 0.1f, "controller value = measured + lead");
+    TEST_CHECK(sizeof(history_slot_t) == 24u, "history slot is 24 B (was 18): 640 slots = 15360 B PSRAM");
 
     // NEGATIVE: changing only zone 1's guard must change only zone 1's
     // unpacked guard -- proves this isn't secretly one shared field, and
     // that the check above isn't vacuously true regardless of packing.
     guard[1] = 3;
-    history_pack(&slot, 90u, 77.7f, actual_c, duty, guard, 0);
+    history_pack(&slot, 90u, 77.7f, actual_c, lead_c, duty, guard, 0);
     history_unpack(&slot, &out);
     TEST_CHECK(out.guard[1] == 3, "packing a changed zone-1 guard must change what unpacks back out for zone 1");
     TEST_CHECK(out.guard[0] == 0 && out.guard[2] == 7, "and must NOT change zones 0/2's own guard values");
@@ -2061,15 +2067,17 @@ static void test_history_pack_invalid_sentinels(void)
                  "HISTORY_DUTY_INVALID sentinels, not garbage, and a real neighbouring reading is unaffected");
     history_slot_t slot;
     float actual_c[MAX31856_CHANNEL_COUNT] = { NAN, 50.0f, NAN };
+    float lead_c[MAX31856_CHANNEL_COUNT] = { 3.0f, NAN, NAN };
     float duty[MAX31856_CHANNEL_COUNT] = { 0.2f, NAN, NAN };
     uint8_t guard[MAX31856_CHANNEL_COUNT] = { 0, 0, 0 };
-    history_pack(&slot, 0, NAN, actual_c, duty, guard, 0);
+    history_pack(&slot, 0, NAN, actual_c, lead_c, duty, guard, 0);
 
     TEST_CHECK(slot.actual_dc[0] == HISTORY_TEMP_INVALID, "NAN actual_c packs to HISTORY_TEMP_INVALID");
     TEST_CHECK(slot.actual_dc[2] == HISTORY_TEMP_INVALID, "same for zone 2");
     TEST_CHECK(slot.duty_pct[1] == HISTORY_DUTY_INVALID, "NAN duty packs to HISTORY_DUTY_INVALID");
     TEST_CHECK(slot.duty_pct[2] == HISTORY_DUTY_INVALID, "same for zone 2 (both actual and duty NAN there)");
     TEST_CHECK(slot.desired_dc == HISTORY_TEMP_INVALID, "NAN desired_c packs to HISTORY_TEMP_INVALID too");
+    TEST_CHECK(slot.lead_cdc[0] == 300, "valid zone lead packs as 300 centi-degC");
 
     profile_history_entry_t out;
     history_unpack(&slot, &out);
@@ -2097,7 +2105,8 @@ static void test_history_pack_inactive_zone_mask(void)
     float duty[MAX31856_CHANNEL_COUNT] = { 0.9f, 0.3f, 0.7f };
     uint8_t guard[MAX31856_CHANNEL_COUNT] = { 5, 4, 6 };
     uint8_t inactive_mask = (uint8_t)((1u << 0) | (1u << 2)); // zones 0 and 2 not in this run; zone 1 is
-    history_pack(&slot, 0, 40.0f, actual_c, duty, guard, inactive_mask);
+    float lead_c[MAX31856_CHANNEL_COUNT] = { 1.0f, 2.0f, 3.0f };
+    history_pack(&slot, 0, 40.0f, actual_c, lead_c, duty, guard, inactive_mask);
 
     TEST_CHECK(slot.actual_dc[0] == HISTORY_TEMP_INVALID, "inactive zone 0 must not carry the caller's actual_c");
     TEST_CHECK(slot.actual_dc[2] == HISTORY_TEMP_INVALID, "same for inactive zone 2");
@@ -2142,10 +2151,11 @@ static void test_get_history_preserves_per_row_zone_mask_across_runs(void)
     float duty[MAX31856_CHANNEL_COUNT] = { 0.4f, 0.6f, 0.9f };
     uint8_t guard[MAX31856_CHANNEL_COUNT] = { 0, 0, 0 };
 
+    float lead_c[MAX31856_CHANNEL_COUNT] = { 0.0f, 0.0f, 0.0f };
     // Row 0: "run A", zones 0,1 active (zone 2 inactive).
-    history_pack(&s_exec.history[0], 0u, 50.0f, actual_c, duty, guard, (uint8_t)(1u << 2));
+    history_pack(&s_exec.history[0], 0u, 50.0f, actual_c, lead_c, duty, guard, (uint8_t)(1u << 2));
     // Row 1: "run B", started immediately after -- only zone 2 active.
-    history_pack(&s_exec.history[1], 30u, 50.0f, actual_c, duty, guard, (uint8_t)((1u << 0) | (1u << 1)));
+    history_pack(&s_exec.history[1], 30u, 50.0f, actual_c, lead_c, duty, guard, (uint8_t)((1u << 0) | (1u << 1)));
     s_exec.history_count = 2;
     s_exec.history_head = 2;
 
@@ -2188,7 +2198,8 @@ static void test_get_history_multi_zone_and_wraparound(void)
         float actual_c[MAX31856_CHANNEL_COUNT] = { (float)i, (float)i + 0.5f, NAN };
         float duty[MAX31856_CHANNEL_COUNT] = { 0.1f, 0.2f, 0.3f };
         uint8_t guard[MAX31856_CHANNEL_COUNT] = { 0, 0, 0 };
-        history_pack(&s_exec.history[i], (uint32_t)i * HISTORY_SAMPLE_PERIOD_S, 20.0f, actual_c, duty, guard,
+        float lead_c[MAX31856_CHANNEL_COUNT] = { 0.0f, 0.0f, 0.0f };
+        history_pack(&s_exec.history[i], (uint32_t)i * HISTORY_SAMPLE_PERIOD_S, 20.0f, actual_c, lead_c, duty, guard,
                     (uint8_t)(1u << 2));
     }
     // Simulate a ring that has JUST wrapped: full, with history_head (next
@@ -18467,18 +18478,26 @@ static void test_f5holderfx3_start_gate_pico_tripped(void)
         TEST_CHECK(ok, "every trip bit + 0xFFFF: refusal NUL-terminated, JSON-safe, ends with the what text");
     }
     {   /* resume refusal remedy per bit, in the 128-byte s_resume_refusal buffer */
-        char r[128];
+        char r[192];
         g_stub_diag_trip_mask = 0x0200u | 0x0080u;
         relay_authority_start_blocked(NULL, r, sizeof(r), "resume");
-        TEST_CHECK(strstr(r, "NOT clearable: remove power at the breaker") != NULL && strstr(r, "clear the trip first") == NULL &&
+        TEST_CHECK(strstr(r, "NOT clearable here: remove power at the breaker") != NULL && strstr(r, "press Clear Trip") == NULL &&
                    strstr(r, "-- resume") != NULL, "S9 resume refusal says NOT clearable, not clear the trip");
         g_stub_diag_trip_mask = 0x4000u;
         relay_authority_start_blocked(NULL, r, sizeof(r), "resume");
-        TEST_CHECK(strstr(r, "power-cycle the safety processor") != NULL && strstr(r, "clear the trip first") == NULL,
+        TEST_CHECK(strstr(r, "Power-cycle the safety processor") != NULL && strstr(r, "press Clear Trip") == NULL,
                    "config-corrupt resume refusal says power-cycle");
         g_stub_diag_trip_mask = 0x0080u;
         relay_authority_start_blocked(NULL, r, sizeof(r), "resume");
-        TEST_CHECK(strstr(r, "(clear the trip first) -- resume") != NULL, "other bits keep the clear-the-trip text");
+        TEST_CHECK(strstr(r, "(S7 E-stop). Release the E-stop, then press Clear Trip on the Safety page (admin login needed) -- resume") != NULL,
+                   "S7 refusal in plain words: names the trip, says what to do");
+        g_stub_diag_trip_mask = 0x0001u;
+        relay_authority_start_blocked(NULL, r, sizeof(r), "resume");
+        TEST_CHECK(strstr(r, "tripped (S1 over-temp limit). Fix the cause, then press Clear Trip on the Safety page (admin login needed) -- resume") != NULL,
+                   "other bits: generic fix-the-cause text");
+        g_stub_diag_trip_mask = 0x0000u;
+        relay_authority_start_blocked(NULL, r, sizeof(r), "resume");
+        TEST_CHECK(strstr(r, "the safety processor tripped. Fix the cause") != NULL, "no mask reported yet: still a plain trip text");
     }
     g_stub_diag_trip_mask = 0;
     g_stub_diag_frame_age_ms = SAFETY_LINK_DIAG_FRESH_MS + 1u;

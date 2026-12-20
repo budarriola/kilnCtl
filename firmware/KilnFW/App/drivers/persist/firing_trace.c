@@ -18,7 +18,8 @@
 #endif
 
 #define FT_VERSION 1u  /* legacy whole-file format FTR1 (read only) */
-#define FT_VERSION2 2u /* FW-03 batch format FTR2 */
+#define FT_VERSION2 2u /* FW-03 batch format FTR2 (20 B records, compensated temperature, read only) */
+#define FT_VERSION3 3u /* histlead: FTR3, 26 B records, measured temperature plus the lag lead */
 
 static firing_trace_io_t s_io;
 static uint8_t *s_buf; /* FT_FILE_MAX bytes: 24 B header area + samples */
@@ -72,7 +73,7 @@ static void slot_path(uint32_t seq, char *out, size_t cap)
     snprintf(out, cap, "trace/ft%u.bin", (unsigned)(seq % FT_SLOTS));
 }
 
-/* File header (24 B): magic "FTR2" ver u8 zones u8 rec_size u16 seq u32 start_epoch u32 reserved[6]
+/* File header (24 B): magic "FTR3" ver u8 zones u8 rec_size u16 seq u32 start_epoch u32 reserved[6]
  * crc_hdr u16 (covers bytes 0..21). Batches follow (see firing_trace.h). */
 static void build_file_header(uint8_t *h, uint32_t seq, uint32_t start_epoch)
 {
@@ -80,8 +81,8 @@ static void build_file_header(uint8_t *h, uint32_t seq, uint32_t start_epoch)
     h[0] = 'F';
     h[1] = 'T';
     h[2] = 'R';
-    h[3] = '2';
-    h[4] = FT_VERSION2;
+    h[3] = '3';
+    h[4] = FT_VERSION3;
     h[5] = FT_ZONES;
     put16(h + 6, FT_REC_SIZE);
     put32(h + 8, seq);
@@ -98,7 +99,7 @@ static void build_batch_header(uint8_t *bh, uint16_t count, uint16_t flags, cons
 {
     put16(bh, count);
     put16(bh + 2, flags);
-    put32(bh + 4, batch_seal(bh, recs, (size_t)count * FT_REC_SIZE));
+    put32(bh + 4, batch_seal(bh, recs, (size_t)count * FT_REC_SIZE)); /* writers only write FTR3 */
 }
 
 /* True when b[0..len) is a well-formed file; fills *e and *soff (offset of the contiguous samples).
@@ -109,21 +110,27 @@ static bool parse_file(uint8_t *b, size_t len, firing_trace_entry_t *e, size_t *
     if (len < FT_HDR_SIZE) return false;
     if (b[0] != 'F' || b[1] != 'T' || b[2] != 'R') return false;
     if (b[3] == '1') {
-        if (b[4] != FT_VERSION || b[5] != FT_ZONES || get16(b + 6) != FT_REC_SIZE) return false;
+        if (b[4] != FT_VERSION || b[5] != FT_ZONES || get16(b + 6) != FT_REC_SIZE_OLD) return false;
         if (get16(b + 22) != kilnlink_crc16_ccitt_false(b, 22)) return false;
         uint16_t n = get16(b + 16);
-        if (n > FT_MAX_SAMPLES || len != FT_HDR_SIZE + (size_t)n * FT_REC_SIZE) return false;
-        uint16_t crc = n ? kilnlink_crc16_ccitt_false(b + FT_HDR_SIZE, (size_t)n * FT_REC_SIZE) : 0;
+        if (n > FT_MAX_SAMPLES || len != FT_HDR_SIZE + (size_t)n * FT_REC_SIZE_OLD) return false;
+        uint16_t crc = n ? kilnlink_crc16_ccitt_false(b + FT_HDR_SIZE, (size_t)n * FT_REC_SIZE_OLD) : 0;
         if (get16(b + 20) != crc) return false;
         e->seq = get32(b + 8);
         e->start_epoch = get32(b + 12);
         e->n = n;
         e->flags = get16(b + 18);
-        e->last_epoch = n ? get32(b + FT_HDR_SIZE + (size_t)(n - 1) * FT_REC_SIZE + 4) : 0;
+        e->last_epoch = n ? get32(b + FT_HDR_SIZE + (size_t)(n - 1) * FT_REC_SIZE_OLD + 4) : 0;
+        e->rec_size = FT_REC_SIZE_OLD;
+        e->temp_kind = FT_TEMP_KIND_COMPENSATED;
         *soff = FT_HDR_SIZE;
         return e->seq != 0;
     }
-    if (b[3] != '2' || b[4] != FT_VERSION2 || b[5] != FT_ZONES || get16(b + 6) != FT_REC_SIZE) return false;
+    /* FTR2 (20 B, compensated, no lead) and FTR3 (26 B, measured plus lead) share the batch layout. */
+    bool v3 = (b[3] == '3' && b[4] == FT_VERSION3 && get16(b + 6) == FT_REC_SIZE);
+    bool v2 = (b[3] == '2' && b[4] == FT_VERSION2 && get16(b + 6) == FT_REC_SIZE_OLD);
+    if ((!v2 && !v3) || b[5] != FT_ZONES) return false;
+    const size_t rs = v3 ? FT_REC_SIZE : FT_REC_SIZE_OLD;
     if (get16(b + 22) != kilnlink_crc16_ccitt_false(b, 22)) return false;
     size_t off = FT_HDR_SIZE, dst = FT_SAMPLES_OFF;
     uint32_t n = 0;
@@ -131,14 +138,14 @@ static bool parse_file(uint8_t *b, size_t len, firing_trace_entry_t *e, size_t *
     while (off + FT_BHDR_SIZE <= len) {
         uint16_t cnt = get16(b + off);
         uint16_t fl = get16(b + off + 2);
-        size_t bytes = (size_t)cnt * FT_REC_SIZE;
+        size_t bytes = (size_t)cnt * rs;
         size_t end = off + FT_BHDR_SIZE + bytes;
         if (cnt > FT_MAX_SAMPLES - n || end > len) {
             /* FV-05: a count that runs past the end is a torn tail ONLY if no valid batch follows. A
              * corrupted count in a middle batch has real batches after it: scan the record-aligned
              * offsets for one whose seal checks out and reject the file then. */
-            for (size_t q = off + FT_BHDR_SIZE; q + FT_BHDR_SIZE <= len; q += FT_REC_SIZE) {
-                size_t qb = (size_t)get16(b + q) * FT_REC_SIZE;
+            for (size_t q = off + FT_BHDR_SIZE; q + FT_BHDR_SIZE <= len; q += rs) {
+                size_t qb = (size_t)get16(b + q) * rs;
                 if (q + FT_BHDR_SIZE + qb <= len && get32(b + q + 4) == batch_seal(b + q, b + q + FT_BHDR_SIZE, qb)) {
                     return false; /* valid batch after it: real corruption */
                 }
@@ -159,7 +166,9 @@ static bool parse_file(uint8_t *b, size_t len, firing_trace_entry_t *e, size_t *
     e->start_epoch = get32(b + 12);
     e->n = (uint16_t)n;
     e->flags = flags;
-    e->last_epoch = n ? get32(b + FT_SAMPLES_OFF + (size_t)(n - 1) * FT_REC_SIZE + 4) : 0;
+    e->last_epoch = n ? get32(b + FT_SAMPLES_OFF + (size_t)(n - 1) * rs + 4) : 0;
+    e->rec_size = (uint8_t)rs;
+    e->temp_kind = v3 ? FT_TEMP_KIND_MEASURED : FT_TEMP_KIND_COMPENSATED;
     *soff = FT_SAMPLES_OFF;
     return e->seq != 0;
 }
@@ -234,8 +243,18 @@ static uint8_t duty_to_u8(float d)
     return (uint8_t)lroundf(d * 200.0f);
 }
 
+static int16_t lead_to_cdc(float l)
+{
+    if (isnan(l)) return FT_TEMP_INVALID;
+    float d = l * 100.0f;
+    if (d > 6000.0f) d = 6000.0f; /* the lead is clamped to +-60 C */
+    if (d < -6000.0f) d = -6000.0f;
+    return (int16_t)lroundf(d);
+}
+
 bool firing_trace_note(uint32_t run_token, uint32_t uptime_s, uint32_t epoch, float setpoint_c,
-                       const float temp_c[FT_ZONES], const float duty[FT_ZONES], uint8_t segment)
+                       const float temp_c[FT_ZONES], const float lead_c[FT_ZONES], const float duty[FT_ZONES],
+                       uint8_t segment)
 {
     if (!s_buf || !s_io.write) return false;
     if (s_have_ended && s_ended_token == run_token) return false; /* firing already closed */
@@ -274,6 +293,7 @@ bool firing_trace_note(uint32_t run_token, uint32_t uptime_s, uint32_t epoch, fl
         r[16 + z] = duty_to_u8(duty[z]);
     }
     r[19] = segment;
+    for (uint8_t z = 0; z < FT_ZONES; z++) put16(r + 20 + 2 * z, (uint16_t)lead_to_cdc(isnan(temp_c[z]) ? NAN : lead_c[z]));
     s_last_uptime = uptime_s;
     s_last_epoch = epoch;
     s_have_last = true;
@@ -324,6 +344,8 @@ void firing_trace_flush_job(void *arg)
                 e->n = n;
                 e->flags = flags;
                 e->last_epoch = s_last_epoch;
+                e->rec_size = FT_REC_SIZE;
+                e->temp_kind = FT_TEMP_KIND_MEASURED;
             } else {
                 FT_LOGW("trace flush failed (%d); %u samples stay in RAM", (int)err, (unsigned)n);
             }
@@ -415,7 +437,7 @@ size_t firing_trace_csv_header(char *out, size_t cap)
 {
     int n = snprintf(out, cap,
                      "uptime_s,utc_epoch,setpoint_c,z0_temp_c,z1_temp_c,z2_temp_c,"
-                     "z0_duty_pct,z1_duty_pct,z2_duty_pct,segment\n");
+                     "z0_duty_pct,z1_duty_pct,z2_duty_pct,segment,z0_lead_c,z1_lead_c,z2_lead_c\n");
     return (n > 0 && (size_t)n < cap) ? (size_t)n : 0;
 }
 
@@ -428,10 +450,20 @@ static size_t put_dc(char *o, size_t cap, int16_t dc)
     return n > 0 ? (size_t)n : 0;
 }
 
+static size_t put_cdc(char *o, size_t cap, int16_t cdc)
+{
+    if (cdc == FT_TEMP_INVALID) return 0;
+    int v = cdc;
+    int a = v < 0 ? -v : v;
+    int n = snprintf(o, cap, "%s%d.%02d", v < 0 ? "-" : "", a / 100, a % 100);
+    return n > 0 ? (size_t)n : 0;
+}
+
 size_t firing_trace_csv_row(const firing_trace_view_t *v, uint16_t idx, char *out, size_t cap)
 {
     if (!v || idx >= v->entry.n || cap < FT_CSV_LINE_CAP) return 0;
-    const uint8_t *r = v->samples + (size_t)idx * FT_REC_SIZE;
+    const size_t rs = v->entry.rec_size ? v->entry.rec_size : FT_REC_SIZE_OLD;
+    const uint8_t *r = v->samples + (size_t)idx * rs;
     size_t o = (size_t)snprintf(out, cap, "%lu,%lu,", (unsigned long)get32(r), (unsigned long)get32(r + 4));
     o += put_dc(out + o, cap - o, (int16_t)get16(r + 8));
     for (uint8_t z = 0; z < FT_ZONES; z++) {
@@ -445,6 +477,12 @@ size_t firing_trace_csv_row(const firing_trace_view_t *v, uint16_t idx, char *ou
             o += (size_t)snprintf(out + o, cap - o, "%u.%u", (unsigned)(d / 2), (unsigned)(d % 2) * 5u);
         }
     }
-    o += (size_t)snprintf(out + o, cap - o, ",%u\n", (unsigned)r[19]);
+    o += (size_t)snprintf(out + o, cap - o, ",%u", (unsigned)r[19]);
+    for (uint8_t z = 0; z < FT_ZONES; z++) { /* an FTR2 file has no lead: the field stays empty */
+        out[o++] = ',';
+        if (rs >= FT_REC_SIZE) o += put_cdc(out + o, cap - o, (int16_t)get16(r + 20 + 2 * z));
+    }
+    out[o++] = '\n';
+    out[o] = '\0';
     return o;
 }

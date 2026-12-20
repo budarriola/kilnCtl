@@ -335,6 +335,27 @@ function loadMaskFns() {
     (rows[0] && rows[0].zoneMask) + ')');
 })();
 
+// histlead: history.csv's z<N>_actual_c is the MEASURED temperature and the lag lead trails zone_mask; the graph series
+// (zoneActual) is the measured column, the lead is carried separately, an old CSV without lead columns yields NaN leads.
+(function testParseHistoryCsvMeasuredAndLead() {
+  const ctx = loadMaskFns();
+  const csv = 'elapsed_s,desired_c,z0_actual_c,z0_duty,z0_guard,z1_actual_c,z1_duty,z1_guard,' +
+    'z2_actual_c,z2_duty,z2_guard,zone_mask,z0_lead_c,z1_lead_c,z2_lead_c\n' +
+    '30,100.00,100.00,0.500,0,90.50,0.1,0,,,0,3,4.25,-1.50,\n';
+  const rows = ctx.parseHistoryCsv(csv);
+  assert(rows.length === 1 && rows[0].zoneActual[0] === 100 && rows[0].zoneActual[1] === 90.5,
+    'zoneActual (the plotted series) is the measured column, lead not added');
+  assert(rows[0].zoneMask === 3, 'zone_mask is still read at its old position with lead columns present');
+  assert(rows[0].zoneLead[0] === 4.25 && rows[0].zoneLead[1] === -1.5 && isNaN(rows[0].zoneLead[2]),
+    'lead columns parsed from the end of the row (empty -> NaN)');
+  const old = ctx.parseHistoryCsv('h\n30,100.00,101.00,0.500,0,,,0,,,0,1\n');
+  assert(old.length === 1 && old[0].zoneMask === 1 && isNaN(old[0].zoneLead[0]),
+    'a CSV from older firmware (no lead columns) still parses; lead NaN');
+})();
+
+// Firing quality headline is labelled as the controller value (histlead).
+assert(SRC.indexOf('(of the controller value: measured + lag lead)') !== -1, 'run quality headline says it is the controller value');
+
 // The regression itself: an idle executor's zone_mask is 0
 // (profile_executor_status.c), but a history row recorded DURING a run
 // still carries that run's own non-zero mask. Using the row's own mask
