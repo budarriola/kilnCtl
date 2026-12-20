@@ -207,6 +207,10 @@ typedef struct {
      * hold timer goes through the production hold_clock_wait_tick() (median zone starts it, latched). Off (default): witness_seg stays NONE, every segment as before. */
     bool           witness_seg_on;
     uint8_t        witness_seg;
+    /* dwell1s_on: the segment dwell1s_seg, when its hold_s is 0, still gets a 1 s dwell phase (production enters the dwell of a 0-minute hold, where the arrival gate and the hold clock run;
+     * without a phase the sim ends such a segment at the ramp and never exercises the gate). Default off: every existing hold-0 result is bit-identical. Needs ramp_assist. */
+    bool           dwell1s_on;
+    uint8_t        dwell1s_seg;
     /* The firmware's dwell lock is UNCONDITIONAL (profile_executor.c: the dwell timer only runs while lock_ok || stretched, independent of
      * ramp_assist_cfg_enabled()). With ramp_assist off this switches the same dwell freeze on (freeze-only + dwell lock). Ignored (always on) when
      * ramp_assist is on. false in sfe_cfg_default so the S3 pins stay bit-identical; the S4 harness sets it. */

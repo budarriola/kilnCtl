@@ -727,6 +727,27 @@ bool hold_clock_wait_tick(s_exec_state_t *ex, bool arrival_wait)
     return arrival_wait && !ex->hold_clock_started;
 }
 
+/* B2, MED-3: a hold that ends through the median rule while the all-zones gate still waits would never reach arrival_gate_tick's gate-open write. Record the largest miss over
+ * the driving zones outside the band into target_shortfall_c (dashboard note, firing stats) and set finish_short_run (run-level flag: status finish_short, adaptive-tune exclusion).
+ * No per-zone latch (zones[].finish_short feeds guard 1 relief and later segments) is set here. */
+void arrival_gate_record_short_end(s_exec_state_t *ex)
+{
+    if (ex->segment_index >= ex->profile.segment_count) return;
+    const float seg_target_c = ex->profile.segments[ex->segment_index].target_c;
+    float shortfall_c = 0.0f;
+    for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
+        const zone_runtime_t *z = &ex->zones[zi];
+        if (!z->active || z->faulted || z->rt_active || !profile_executor_zone_drives_run(zi)) continue;
+        const float band_c = (z->guard_cfg.progress_band_c > 0.0f) ? z->guard_cfg.progress_band_c : 3.0f;
+        const float target_c = exec_zone_arrival_ref_c(z, seg_target_c);
+        if (!isnan(z->actual_c) && z->actual_c < target_c - band_c && target_c - z->actual_c > shortfall_c) shortfall_c = target_c - z->actual_c;
+    }
+    if (shortfall_c > 0.0f) {
+        if (shortfall_c > ex->target_shortfall_c) ex->target_shortfall_c = shortfall_c;
+        ex->finish_short_run = true;
+    }
+}
+
 bool arrival_gate_tick(s_exec_state_t *ex, bool stretch_on, uint16_t stretch_max_pct, float dt_s)
 {
     if (!stretch_on || !arrival_segment_is_heating(ex->profile.segments, ex->profile.segment_count,

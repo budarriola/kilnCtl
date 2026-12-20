@@ -1674,6 +1674,7 @@ float arrival_budget_s(float planned_total_s, uint16_t stretch_max_pct);
 bool arrival_gate_tick(s_exec_state_t *ex, bool stretch_on, uint16_t stretch_max_pct, float dt_s);
 bool arrival_gate_median_arrived(const s_exec_state_t *ex);
 bool exec_witness_segment(const s_exec_state_t *ex, uint8_t seg_idx); /* the witness (cone) peak segment: also the dwell-credit suppression predicate (WP7a sec 4.6) */
+void arrival_gate_record_short_end(s_exec_state_t *ex);                /* B2: the hold ended while the all-zones gate still waited: record the miss as the gate-open path does */
 bool hold_clock_wait_tick(s_exec_state_t *ex, bool arrival_wait);     /* hold-timer decision of one dwelling tick (B2 on the witness segment) */
 /* WP-WZ: weak-zone release tick, once per executor tick right after the ramp-lock loop. Removes released zones from
  * *lagging / *lock_ok and may release more (profile_executor_weak_release.h). */

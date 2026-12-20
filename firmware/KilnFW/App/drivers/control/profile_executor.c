@@ -1619,6 +1619,7 @@ void executor_task_entry(void *arg)
                     dwell_done = true;
                 }
                 if (dwell_done) {
+                    if (arrival_wait && !timer_wait) arrival_gate_record_short_end(&s_exec); /* B2: ended through the median rule, the gate still waiting */
                     s_exec.segment_index++;
                     if (s_exec.segment_index >= s_exec.profile.segment_count) {
                         exec_enter_terminal_state(PROFILE_EXEC_DONE);

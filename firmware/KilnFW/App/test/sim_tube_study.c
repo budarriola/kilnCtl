@@ -725,6 +725,7 @@ static float hm_mean(const float *r)
 static const char *s_preset_name = NULL; /* KILN_TUBE_PART=weak only: a named kiln preset instead of the owner kiln */
 static int s_weak_zone = -1;              /* ... and its element weakened to s_weak_frac of the power */
 static float s_weak_frac = 1.0f;
+static int s_dwell1s_seg = -1;  /* the hold-0 segment that gets a 1 s dwell phase (the gate and hold clock only run in a dwell) */
 static int s_witness_seg = -1;  /* the segment the next firing() names as the witness (cone) peak segment (production hold-clock rule), -1 = none */
 static void firing(const study_cfg_t *sc, const sfe_zone_t z[SFE_MAX_ZONES], bool fz_on, const sfe_seg_t *seg, int nseg, const fault_spec_t *fs,
                    double post_s, int cone_idx, double finish_rate, fire_out_t *o)
@@ -742,6 +743,7 @@ static void firing(const study_cfg_t *sc, const sfe_zone_t z[SFE_MAX_ZONES], boo
     }
     cfg.plant.sensor_noise_c = s_noise_c;
     cfg.ramp_assist = true, cfg.dwell_lock = true;
+    cfg.dwell1s_on = s_dwell1s_seg >= 0, cfg.dwell1s_seg = (uint8_t)(s_dwell1s_seg >= 0 ? s_dwell1s_seg : 0);
     cfg.witness_seg_on = s_witness_seg >= 0, cfg.witness_seg = (uint8_t)(s_witness_seg >= 0 ? s_witness_seg : 0);
     for (int i = 0; i < NZ; i++) cfg.zone[i] = z[i];
     cfg.n_seg = nseg;
@@ -1258,9 +1260,9 @@ static void part_guards_cones(void)
 {
     printf("\n## Part 2a/3b: firings with the accepted gains: false trips, cone result at the end of the hold\n");
     static const struct { const char *cone; bool candle; float rate; } fz[] = {{"06", true, 150.0f}, {"04", false, 300.0f}, {"6", false, 150.0f}, {"10", true, 100.0f}};
-    static const char *const arm_name[4] = {"hold 0", "hold 10", "legacy (over-fires by construction)", "hold 10 plain (control, all-zones hold clock)"};
-    int arms[4], narms = 0;
-    arms[narms++] = 0, arms[narms++] = 1, arms[narms++] = 3;
+    static const char *const arm_name[5] = {"hold 0", "hold 10", "legacy (over-fires by construction)", "hold 10 plain (control, all-zones hold clock)", "hold 0 witness (1 s dwell)"};
+    int arms[5], narms = 0;
+    arms[narms++] = 0, arms[narms++] = 1, arms[narms++] = 3, arms[narms++] = 4;
     if (s_sched_legacy) arms[narms++] = 2;
     if (s_cool_c_h > 0.0) printf("\n(a programmed cool at %.0f C/h to 600 C follows the hold: KILN_TUBE_COOL_C_PER_H; the cooling-tail column then includes its first 60 min)\n", s_cool_c_h);
     else printf("\n(the schedule ends at the hold: free cool, heat off; the cooling tail is the extra cones in the 60 min after)\n");
@@ -1272,7 +1274,7 @@ static void part_guards_cones(void)
         sfe_zone_t z[SFE_MAX_ZONES];
         bool fz_on;
         if (!gains_for(ci, z, &fz_on)) { printf("| %s | (no accepted gains) |\n", k_cfgs[ci].name); continue; }
-        double worst_over[4] = {-9.0, -9.0, -9.0, -9.0}, worst_under[4] = {9.0, 9.0, 9.0, 9.0}; /* per arm, S, over all cones and zones */
+        double worst_over[5] = {-9.0, -9.0, -9.0, -9.0, -9.0}, worst_under[5] = {9.0, 9.0, 9.0, 9.0, 9.0}; /* per arm, S, over all cones and zones */
         for (size_t k = 0; k < sizeof(fz) / sizeof(fz[0]); k++) {
             for (int ai = 0; ai < narms; ai++) {
                 const int arm = arms[ai];
@@ -1280,10 +1282,11 @@ static void part_guards_cones(void)
                 float pk;
                 int ns = sched_cone(fz[k].cone, fz[k].candle, fz[k].rate, arm, &pk, seg);
                 fire_out_t o;
-                s_witness_seg = (arm == 1) ? ns - 1 : -1; /* arm 1: the peak hold is the witness segment (no programmed cool in the default run: the last segment) */
-                if (arm == 1 && s_cool_c_h > 0.0) s_witness_seg = ns - 2;
+                s_dwell1s_seg = (arm == 4) ? ns - 1 : -1; /* arm 4: hold 0 as a witness 1 s dwell, the gate and the hold clock run */
+                s_witness_seg = (arm == 1 || arm == 4) ? ns - 1 : -1; /* arm 1: the peak hold is the witness segment (no programmed cool in the default run: the last segment) */
+                if ((arm == 1 || arm == 4) && s_cool_c_h > 0.0) s_witness_seg = ns - 2;
                 firing(&k_cfgs[ci], z, fz_on, seg, ns, NULL, 0.0, cone_index(fz[k].cone), 60.0, &o);
-                s_witness_seg = -1;
+                s_witness_seg = -1, s_dwell1s_seg = -1;
                 TEST_CHECK(o.g.esp_by[THERMAL_GUARD_TRIP_RUNAWAY] == 0, "M4: no guard 3 false trip in a healthy cone firing with the production response-time / full-power-rate mapping");
                 char first[120] = "-", sh[160], sc[160];
                 if (o.g.n_ev) snprintf(first, sizeof(first), "%.1f h %s z%d", o.g.ev[0].t / 3600.0, o.g.ev[0].pico ? pico_reason_name(o.g.ev[0].reason) : esp_reason_name(o.g.ev[0].reason), o.g.ev[0].zone);
@@ -1306,7 +1309,7 @@ static void part_guards_cones(void)
                     /* lower bound 590, not 600: hold_actual counts from the first tick the setpoint is within 0.01 C of the peak to the end tick, 1 s ticks, so a 600 s hold reads 598-599 (measurement convention) */
                     TEST_CHECK(o.hold_actual >= 590.0 && o.hold_actual <= 660.0, hm);
                 }
-                if ((arm == 0 || arm == 1) && (ci == 0 || ci == 2)) {
+                if ((arm == 0 || arm == 1 || arm == 4) && (ci == 0 || ci == 2)) {
                     const double band = CONE_TARGET_BAND;
                     char msg[160];
                     for (int zi = 0; zi < NZ; zi++) {
@@ -1320,36 +1323,55 @@ static void part_guards_cones(void)
     }
 }
 
-/* KILN_TUBE_PART=weak (not in the default run): the size_3h_3z preset with its bottom element at 0.80 power, bootstrap gains, hold 10 as a witness segment vs the plain
- * (all-zones clock) control. Reports per-zone S offsets: the weak zone is the one the late zones wait for. */
-static void part_weak(void)
+/* The size_3h_3z preset with its bottom element at 0.80 power, bootstrap gains. Arms: hold 10 as a witness segment (hold clock B2), hold 10 plain (all-zones clock, the control), hold 0 as
+ * a witness 1 s dwell (the gate and hold clock run in a 0-minute dwell, which the plain hold-0 arm of the cone part never exercised: the sim builds no dwell phase for it), hold 0 plain 1 s dwell.
+ * Reports per-zone S offsets: the weak zone is the one the late zones used to wait for. reduced = cone 10 only, in the default run; the full part is KILN_TUBE_PART=weak. */
+static void part_weak(bool reduced)
 {
-    printf("\n## Weak zone: size_3h_3z, bottom element at 0.80 power, hold 10\n");
+    const char *fe = getenv("KILN_TUBE_WEAK_FRAC"); /* default 0.80; 0.70 is the stalled-zone case outside the B2 package, report only */
+    const float frac = fe ? (float)atof(fe) : 0.80f;
+    printf("\n## Weak zone: size_3h_3z, bottom element at %.2f power%s\n", (double)frac, reduced ? " (reduced: cone 10 only; KILN_TUBE_PART=weak for all cones)" : "");
     static const struct { const char *cone; bool candle; float rate; } fz[] = {{"06", true, 150.0f}, {"04", false, 300.0f}, {"6", false, 150.0f}, {"10", true, 100.0f}};
-    printf("\n| cone | clock | hold (s) | S bottom / middle / top | trips |\n|---|---|---|---|---|\n");
-    double over[2] = {-9, -9}, under[2] = {9, 9};
-    for (size_t k = 0; k < sizeof(fz) / sizeof(fz[0]); k++) {
-        for (int arm = 1; arm <= 3; arm += 2) {
+    static const char *const an[6] = {"", "hold 10 witness (B2)", "", "hold 10 plain", "hold 0 witness (1 s dwell)", "hold 0 plain (1 s dwell)"};
+    static const int arms[4] = {1, 3, 4, 5};
+    printf("\n| cone | arm | hold (s) | S bottom / middle / top | trips |\n|---|---|---|---|---|\n");
+    double over[6], under[6];
+    for (int a = 0; a < 6; a++) over[a] = -9, under[a] = 9;
+    for (size_t k = reduced ? 3 : 0; k < sizeof(fz) / sizeof(fz[0]); k++) {
+        for (int ai = 0; ai < 4; ai++) {
+            const int arm = arms[ai];
             sfe_seg_t seg[6];
             float pk;
             int ns = sched_cone(fz[k].cone, fz[k].candle, fz[k].rate, arm, &pk, seg);
             sfe_zone_t z[SFE_MAX_ZONES];
             for (int i = 0; i < NZ; i++) sfe_bootstrap_zone(pk, &z[i]);
-            s_preset_name = "size_3h_3z", s_weak_zone = 0, s_weak_frac = 0.80f, s_witness_seg = (arm == 1) ? ns - 1 : -1;
+            s_preset_name = "size_3h_3z", s_weak_zone = 0, s_weak_frac = frac;
+            s_witness_seg = (arm == 1 || arm == 4) ? ns - 1 : -1;
+            s_dwell1s_seg = (arm >= 4) ? ns - 1 : -1;
             static fire_out_t o;
             firing(&k_cfgs[0], z, false, seg, ns, NULL, 0.0, cone_index(fz[k].cone), 60.0, &o);
-            s_preset_name = NULL, s_weak_zone = -1, s_witness_seg = -1;
+            s_preset_name = NULL, s_weak_zone = -1, s_witness_seg = -1, s_dwell1s_seg = -1;
             char tr[160];
             trip_summary(&o.g, -1.0, 1e18, tr, sizeof(tr));
-            if (!o.cone_ok) { printf("| %s | %s | DID NOT FINISH | | %s |\n", fz[k].cone, arm == 1 ? "witness (B2)" : "plain", tr); continue; }
-            printf("| %s | %s | %.0f | %+.2f / %+.2f / %+.2f | %s |\n", fz[k].cone, arm == 1 ? "witness (B2)" : "plain", o.hold_actual, o.cone_end[0][0], o.cone_end[0][1], o.cone_end[0][2], tr);
+            if (!o.cone_ok) { printf("| %s | %s | DID NOT FINISH | | %s |\n", fz[k].cone, an[arm], tr); continue; }
+            printf("| %s | %s | %.0f | %+.2f / %+.2f / %+.2f | %s |\n", fz[k].cone, an[arm], o.hold_actual, o.cone_end[0][0], o.cone_end[0][1], o.cone_end[0][2], tr);
             for (int zi = 0; zi < NZ; zi++) {
-                if (o.cone_end[0][zi] > over[arm == 1 ? 0 : 1]) over[arm == 1 ? 0 : 1] = o.cone_end[0][zi];
-                if (o.cone_end[0][zi] < under[arm == 1 ? 0 : 1]) under[arm == 1 ? 0 : 1] = o.cone_end[0][zi];
+                if (o.cone_end[0][zi] > over[arm]) over[arm] = o.cone_end[0][zi];
+                if (o.cone_end[0][zi] < under[arm]) under[arm] = o.cone_end[0][zi];
             }
         }
     }
-    printf("\n  witness (B2): worst over %+.2f, worst under %+.2f cone; plain: worst over %+.2f, worst under %+.2f cone\n", over[0], under[0], over[1], under[1]);
+    for (int ai = 0; ai < 4; ai++) printf("  %s: worst over %+.2f, worst under %+.2f cone\n", an[arms[ai]], over[arms[ai]], under[arms[ai]]);
+    /* honest limits: a kiln with one element at 80 % power lands the weak zone 0.27-0.39 cone LOW and the others on target (the schedule waits for it only until the median zone
+     * has arrived), against +0.8 to +1.4 over with the all-zones clock. Over-fire must stay inside the 0.35 band; under-fire is checked against -0.45, not -0.35. */
+    for (int ai = 0; ai < 4 && fabsf(frac - 0.80f) < 1e-6f; ai += 2) {
+        const int arm = arms[ai == 0 ? 0 : 2];
+        char msg[160];
+        snprintf(msg, sizeof(msg), "weak zone 0.80, %s: worst over %+.2f within +0.35 cone", an[arm], over[arm]);
+        TEST_CHECK(over[arm] <= 0.35, msg);
+        snprintf(msg, sizeof(msg), "weak zone 0.80, %s: worst under %+.2f not below -0.45 cone", an[arm], under[arm]);
+        TEST_CHECK(under[arm] >= -0.45, msg);
+    }
 }
 
 static void part_low(void)
@@ -1591,7 +1613,7 @@ int main(void)
     bool need_at = part_on("at") || part_on("guards") || part_on("cones") || part_on("low") || part_on("lead") || part_on("faults") || part_on("s1") || part_on("g3");
     if (need_at) part_at();
     if (part_on("cones") || part_on("guards")) part_guards_cones();
-    { const char *pe = getenv("KILN_TUBE_PART"); if (pe && strstr(pe, "weak")) part_weak(); }
+    { const char *pe = getenv("KILN_TUBE_PART"); if (pe && strstr(pe, "weak")) part_weak(false); else if (part_on("weak_reduced")) part_weak(true); }
     if (part_on("low")) part_low();
     if (part_on("lead")) part_lead();
     if (part_on("faults")) part_faults();

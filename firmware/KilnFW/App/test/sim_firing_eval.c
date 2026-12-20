@@ -640,11 +640,13 @@ sfe_session_t *sfe_open(const sfe_cfg_t *cfg_in, sfe_result_t *out)
                                       .sp0 = sp0, .target = sg->target_c, .seg = s };
             t_cursor += dur;
         }
-        if (sg->hold_s > 0.0f) {
-            S->hold_len_ph[nph] = sg->hold_s;
-            S->ph[nph++] = (phase_t){ .t_start = t_cursor, .t_end = t_cursor + sg->hold_s, .ramp = false, .rate_c_per_s = 0.0f,
+        float hs = sg->hold_s;
+        if (!(hs > 0.0f) && cfgp->ramp_assist && cfgp->dwell1s_on && cfgp->dwell1s_seg == s) hs = 1.0f; // a 0-minute dwell, as a 1 s phase, so the gate runs
+        if (hs > 0.0f) {
+            S->hold_len_ph[nph] = hs;
+            S->ph[nph++] = (phase_t){ .t_start = t_cursor, .t_end = t_cursor + hs, .ramp = false, .rate_c_per_s = 0.0f,
                                       .sp0 = sg->target_c, .target = sg->target_c, .seg = s };
-            t_cursor += sg->hold_s;
+            t_cursor += hs;
         }
         sp0 = sg->target_c;
         if (sg->target_c > out->peak_target_c) out->peak_target_c = sg->target_c;
@@ -1027,7 +1029,7 @@ bool sfe_step(sfe_session_t *S)
             if (!in_ramp && lock_ok) arrival_wait = arrival_gate_tick(&s_exec, true, ramp_assist_cfg_stretch_max_pct(), dt_s);
             ramp_assist_stretch_tick(&s_exec, s_exec.segment_index, true, in_ramp, !lock_ok, dt_s);
             if (in_ramp) s_exec.hold_clock_started = false; /* dwell entry clears the latch, as the executor */
-            const bool timer_wait = in_ramp ? arrival_wait : hold_clock_wait_tick(&s_exec, arrival_wait); /* arrival_wait stays the all-zones answer for the guards below */
+            const bool timer_wait = (in_ramp || !lock_ok) ? arrival_wait : hold_clock_wait_tick(&s_exec, arrival_wait); /* arrival_wait stays the all-zones answer for the guards below */
             ra_advance = lock_ok && !timer_wait;
             if (in_ramp && !lock_ok) out->ramp_lock_s += dt_s;
             if (!in_ramp && !lock_ok) out->dwell_lock_s += dt_s;

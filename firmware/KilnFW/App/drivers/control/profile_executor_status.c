@@ -478,6 +478,7 @@ bool profile_executor_resume(void)
      * measured dt_s doesn't include the whole pause. */
     s_exec.prev_control_tick = xTaskGetTickCount();
     s_exec.arrival_gate_seg = -1; /* EA C3: restart the stall windows after a pause */
+    s_exec.hold_clock_started = false; /* B2: a pause in the peak hold re-arms the median start (the old gate re-held the timer until the zones were back in band) */
     memset(s_exec.wzr_arr_s, 0, sizeof(s_exec.wzr_arr_s));
     s_exec.arrival_gate_waited = false;
     arrival_finish_short_clear_all(&s_exec);
