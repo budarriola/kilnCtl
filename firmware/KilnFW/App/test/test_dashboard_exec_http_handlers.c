@@ -21,6 +21,15 @@ int g_test_count = 0;
 #include "../drivers/http/dashboard_exec_http.c"
 
 /* ---- fakes ---- */
+static int64_t f_plan_total = 600;
+static float f_at_est = -1.0f;
+int64_t profile_feasibility_plan_curve(const profile_segment_t *s, uint8_t n, float start_c, profile_plan_point_t *pts, size_t cap, size_t *cnt)
+{
+    (void)s; (void)n; (void)start_c; (void)pts; (void)cap;
+    if (cnt) *cnt = 0;
+    return f_plan_total;
+}
+float autotune_engine_get_est_remaining_s(void) { return f_at_est; }
 void json_escape(const char *src, char *out, size_t cap)
 {
     size_t o = 0;
@@ -540,8 +549,37 @@ static void test_firing_history_tc_runs(void)
     TEST_CHECK(strcmp(s_reply, "{\"profile_id\":3,\"runs\":[],\"tc_runs\":[]}") == 0, "a run with no stored summary adds nothing");
 }
 
+static void test_plan_exec_fields_autotune(void)
+{
+    TEST_SECTION("dashboard_plan_exec_fields: open-dwell autotune reports the engine estimate; normal profiles unchanged");
+    static profile_exec_status_t st;
+    int64_t total, rem;
+    uint32_t el;
+    bool est;
+    memset(&st, 0, sizeof(st));
+    st.state = PROFILE_EXEC_RUNNING;
+    st.total_elapsed_s = 1000;
+
+    f_plan_total = 5000; f_at_est = 46228.0f; /* known plan wins even if an estimate exists */
+    dashboard_plan_exec_fields(&st, &total, &el, &rem, &est);
+    TEST_CHECK(total == 5000 && rem == 4000 && est, "normal profile: plan total and remaining unchanged");
+
+    f_plan_total = -1; f_at_est = 46228.0f; /* open dwell: plan unknown, engine estimate used */
+    dashboard_plan_exec_fields(&st, &total, &el, &rem, &est);
+    TEST_CHECK(rem == 46228 && total == 47228 && est && el == 1000, "autotune run: remaining = engine est_remaining_s, total = elapsed + remaining");
+
+    f_plan_total = -1; f_at_est = -1.0f; /* no estimate yet */
+    dashboard_plan_exec_fields(&st, &total, &el, &rem, &est);
+    TEST_CHECK(total == -1 && rem == -1 && !est, "unknown plan and no engine estimate stays unknown");
+
+    st.state = PROFILE_EXEC_FAULTED; f_plan_total = -1; f_at_est = 46228.0f;
+    dashboard_plan_exec_fields(&st, &total, &el, &rem, &est);
+    TEST_CHECK(rem == -1 && !est, "faulted run never reports the estimate");
+}
+
 int main(void)
 {
+    test_plan_exec_fields_autotune();
     test_firing_history_tc_runs();
     test_safety_test_trip();
     test_weak_release_json();

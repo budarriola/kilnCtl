@@ -156,6 +156,17 @@ void dashboard_plan_exec_fields(const profile_exec_status_t *st, int64_t *out_to
     *out_elapsed_s = st->total_elapsed_s;
     int64_t total = profile_feasibility_plan_curve(st->segments, st->segment_count, st->run_start_c,
                                                    NULL, 0, NULL);
+    if (total < 0 && (st->state == PROFILE_EXEC_RUNNING || st->state == PROFILE_EXEC_PAUSED)) {
+        /* An all-zones autotune hands the executor open-ended dwells (unknown plan total): the engine's own
+         * estimate (the /api/autotune est_remaining_s) is the only honest remaining time. */
+        float est = autotune_engine_get_est_remaining_s();
+        if (est >= 0.0f) {
+            *out_remaining_s = (int64_t)(est + 0.5f);
+            *out_total_planned_s = (int64_t)st->total_elapsed_s + *out_remaining_s;
+            *out_remaining_is_estimate = true;
+            return;
+        }
+    }
     *out_total_planned_s = total;
 
     switch (st->state) {

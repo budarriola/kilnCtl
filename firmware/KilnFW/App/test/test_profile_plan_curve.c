@@ -9,6 +9,7 @@
 #include "test_common.h"
 
 #include "../drivers/control/profile_feasibility.h"
+#include "../drivers/control/profile_executor.h"
 #include "../drivers/http/profiles_http.h"
 
 static profile_segment_t seg(float target_c, float ramp_c_per_hr, uint32_t dwell_min)
@@ -105,8 +106,23 @@ static void test_multi_segment_all_known_sums_correctly(void)
     TEST_CHECK(total == 10800, "3 segments of 3600s each should sum to 10800s");
 }
 
+static void test_open_dwell_is_unknown(void)
+{
+    TEST_SECTION("open-ended autotune dwell -- unknown total, no 2^32 s hold point");
+    profile_segment_t segs[2] = { seg(100.0f, 100.0f, 0), seg(200.0f, 100.0f, PROFILE_EXEC_AT_OPEN_DWELL_MIN) };
+    profile_plan_point_t points[8];
+    size_t count = 0;
+    int64_t total = profile_feasibility_plan_curve(segs, 2, 20.0f, points, 8, &count);
+    TEST_CHECK(total == -1, "open dwell must make the total unknown (-1)");
+    TEST_CHECK(count == 3, "open dwell emits no hold point (start + 2 arrivals)");
+    TEST_CHECK(count == 3 && points[2].t < 100000.0f, "no huge plateau in the polyline");
+    profile_segment_t ok[1] = { seg(100.0f, 100.0f, PROFILE_EXEC_AT_OPEN_DWELL_MIN - 1) };
+    TEST_CHECK(profile_feasibility_plan_curve(ok, 1, 20.0f, NULL, 0, NULL) > 0, "a long but finite dwell stays known");
+}
+
 void run_test_profile_plan_curve(void)
 {
+    test_open_dwell_is_unknown();
     test_plain_ramp_and_dwell();
     test_zero_ramp_is_unknown_not_zero();
     test_multi_segment_mixed_known_and_unknown();

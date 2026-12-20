@@ -2223,6 +2223,17 @@ bool autotune_engine_is_active(void)
     return active;
 }
 
+float autotune_engine_get_est_remaining_s(void)
+{
+    if (s_at.lock == NULL) {
+        return -1.0f;
+    }
+    xSemaphoreTake(s_at.lock, portMAX_DELAY);
+    float est = state_is_running(s_at.state) ? s_at.est_remaining_s : 0.0f;
+    xSemaphoreGive(s_at.lock);
+    return est > 0.0f ? est : -1.0f;
+}
+
 bool autotune_engine_is_active_on_zone(uint8_t zone_index)
 {
     /* See autotune_begin_run_locked()'s guard comment above. */

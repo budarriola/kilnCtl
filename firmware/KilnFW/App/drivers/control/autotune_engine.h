@@ -638,6 +638,10 @@ void autotune_engine_compute_rga(const autotune_coupling_matrix_t *m, autotune_r
  * relay authority for exactly as long as this is true. */
 bool autotune_engine_is_active(void);
 
+/* The same est_remaining_s autotune_engine_get_status() reports (one source), without the big status copy.
+ * -1 when no run is active or the engine has no estimate yet (0). */
+float autotune_engine_get_est_remaining_s(void);
+
 /* True if an autotune run is currently SETTLING/STEPPING on zone_index
  * specifically -- profile_executor_run() checks this per zone (TODO.md
  * 6A.5 made per-zone the meaningful granularity; before concurrent
