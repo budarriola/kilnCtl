@@ -307,6 +307,14 @@
     return !!(err && err.name === 'AuthCancelled');
   };
 
+  // A heating run (autotune, current sweep) started from any page other than the dashboard
+  // continues on the dashboard, where its status, Abort and result save live. A start warning
+  // is kept for the dashboard (shown once); nav is injectable for tests.
+  window.kcRunStarted = function (warning, nav) {
+    try { if (warning) window.sessionStorage.setItem('kcRunNotice', String(warning)); } catch (e) { /* storage off */ }
+    (nav || function () { window.location.href = '/'; })();
+  };
+
   // ---- Login-escalation modal + global 401/403 handling -----------------
   //
   // Owner report, 2026-09-21: "When I click something on the site that

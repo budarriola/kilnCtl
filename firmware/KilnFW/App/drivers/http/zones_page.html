@@ -3014,7 +3014,7 @@ function pollSweepStatus() {
 document.getElementById('sweepStartBtn').addEventListener('click', function () {
   fetch('/api/zones/current_sweep/start', { method: 'POST' }).then(function (r) { return r.json(); }).then(function (data) {
     document.getElementById('sweepStatus').textContent = data.ok ? 'Started.' : ('Refused: ' + data.reason);
-    if (data.ok) pollSweepStatus();
+    if (data.ok) window.kcRunStarted('', window.kcRunNav);
   }).catch(function (err) {
     if (window.kcIsAuthCancelled && window.kcIsAuthCancelled(err)) {
       document.getElementById('sweepStatus').textContent = 'Sign-in cancelled.';
@@ -4093,7 +4093,7 @@ document.getElementById('azStartBtn').addEventListener('click', function () {
   var st = document.getElementById('azStatus');
   if (body === null) { st.textContent = 'Test temperature must be a number above ' + azTempText(0, unit) + ' and at most ' + azTempText(1400, unit) + '.'; return; }
   fetch('/api/autotune/start', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: body })
-    .then(function (r) { return r.text().then(function (t) { if (r.ok) { azStartWarn = azStartWarning(t); pollAutotune(); return; } azStartWarn = ''; st.textContent = azErrorText(r.status, t, 'Start'); }); })
+    .then(function (r) { return r.text().then(function (t) { if (r.ok) { azStartWarn = azStartWarning(t); window.kcRunStarted(azStartWarn, window.kcRunNav); return; } azStartWarn = ''; st.textContent = azErrorText(r.status, t, 'Start'); }); })
     .catch(function (err) { if (window.kcIsAuthCancelled && window.kcIsAuthCancelled(err)) return; st.textContent = 'Start failed: could not reach the board.'; });
 });
 document.getElementById('azAbortBtn').addEventListener('click', function () {
@@ -5124,7 +5124,7 @@ document.getElementById('atStartBtn').addEventListener('click', function () {
     return r.text().then(function (t) {
       var j = null;
       try { j = JSON.parse(t); } catch (e) { j = null; }
-      if (j && j.ok) { pollAutotune(); return; }
+      if (j && j.ok) { window.kcRunStarted(typeof j.warning === 'string' ? j.warning : '', window.kcRunNav); return; }
       /* L-4: non-JSON 400s/403s must not look like a dead click */
       document.getElementById('atStatus').textContent = 'Start failed: ' +
         ((j && j.error) || ('HTTP ' + r.status + (t ? ' ' + t.slice(0, 120) : '')));

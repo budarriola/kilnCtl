@@ -409,6 +409,17 @@
      graph and channel cards sitting directly under their own picker/history
      intro text, the extra section labels no longer added information, only
      vertical space. -->
+<div id="runCard" class="card" hidden>
+  <div id="runCardNotice" class="hint" hidden></div>
+  <div id="runCardText"></div>
+  <div id="runCardMsg" class="hint" hidden></div>
+  <div class="row" style="flex-wrap:wrap;gap:8px;margin-top:8px">
+    <button id="runAbortBtn" type="button" hidden>Abort</button>
+    <button id="runAcceptBtn" type="button" hidden>Accept and save</button>
+    <button id="runDiscardBtn" type="button" hidden>Discard result</button>
+    <a id="runZonesLink" href="/settings/zones" hidden>Details on the Zones page</a>
+  </div>
+</div>
 <div id="execCard"></div>
 <!-- PID_EXPANSION_PLAN.md sec 7.4: "kiln is falling behind" banner. Sits
      directly under execCard (which already has a terser "Ramp-lock held"
@@ -4485,6 +4496,106 @@ var AUTOTUNE_SUB_PHASE_LABEL = {
 // True for exactly the states an autotune run is actively driving relays
 // and recording -- shared by updateChartMode's mode switch and the
 // client-side sampling below so both agree on "is a run live" the same way.
+// Run card: an autotune or current-sweep run started from another page lands here. It shows
+// the status the Zones page already polls, Abort, and for an autotune result the same Accept /
+// Discard routes the Zones page uses (the server decides FULL/QUICK/SKIPPED). A current sweep
+// saves its measured normals itself, so its result is shown as saved.
+var runCardSawActive = false;
+var runCardBusy = false;
+var runCardMsgText = '';
+function runCardModel(at, sw, sawActive) {
+  var m = { show: false, text: '', abort: '', accept: false, discard: false, sweepActive: false };
+  if (sw && sw.state === 'running') {
+    m.show = true; m.sweepActive = true; m.abort = '/api/zones/current_sweep/abort';
+    m.text = 'Measuring zone current: zone ' + ((Number(sw.zone_index) || 0) + 1) + ' (' + (Number(sw.zones_done) || 0) + '/' + (Number(sw.zones_total) || 0) + ' done).';
+    return m;
+  }
+  if (at && at.state && at.state !== 'idle') {
+    var all = at.method === 'allzones';
+    var fin = at.state === 'done' || at.state === 'aborted';
+    if (!fin) {
+      m.show = true; m.abort = '/api/autotune/abort';
+      m.text = all ? ('All-zones autotune: ' + (at.az_phase_name || ('phase ' + at.az_phase)) + ' (' + at.state + ')' + (Number(at.est_remaining_s) > 0 ? ', about ' + Math.round(at.est_remaining_s / 60) + ' min left' : '') + '.')
+        : ('Autotune zone ' + ((Number(at.zone) || 0) + 1) + ': ' + at.state + ', ' + (Number(at.elapsed_s) || 0) + ' s elapsed.');
+      return m;
+    }
+    if (at.state === 'done') {
+      m.show = true; m.accept = true; m.discard = true;
+      m.text = (all ? 'All-zones autotune' : 'Autotune zone ' + ((Number(at.zone) || 0) + 1)) + ' finished. The result is not saved yet.';
+      return m;
+    }
+    if (sawActive) { m.show = true; m.text = 'Autotune aborted' + (at.abort_reason ? ': ' + at.abort_reason : '.'); return m; }
+  }
+  if (sw && sw.state === 'done' && sawActive) {
+    m.show = true;
+    m.text = 'Zone current measurement finished and saved.' + (sw.reason ? ' ' + sw.reason : '');
+  }
+  return m;
+}
+function runCardRender(at, sw) {
+  var m = runCardModel(at, sw, runCardSawActive);
+  if (m.show && (m.abort || m.accept)) runCardSawActive = true;
+  var card = document.getElementById('runCard');
+  var note = document.getElementById('runCardNotice');
+  var pending = null;
+  try { pending = window.sessionStorage.getItem('kcRunNotice'); } catch (e) { pending = null; }
+  if (pending) {
+    try { window.sessionStorage.removeItem('kcRunNotice'); } catch (e) { /* ignore */ }
+    note.textContent = 'Warning: ' + pending; note.hidden = false;
+  }
+  var msg = document.getElementById('runCardMsg');
+  msg.textContent = runCardMsgText; msg.hidden = !runCardMsgText;
+  card.hidden = !(m.show || runCardMsgText || !note.hidden);
+  document.getElementById('runCardText').textContent = m.text;
+  document.getElementById('runAbortBtn').hidden = !m.abort;
+  document.getElementById('runAbortBtn').setAttribute('data-url', m.abort);
+  document.getElementById('runAcceptBtn').hidden = !m.accept;
+  document.getElementById('runDiscardBtn').hidden = !m.discard;
+  document.getElementById('runAcceptBtn').disabled = runCardBusy;
+  document.getElementById('runDiscardBtn').disabled = runCardBusy;
+  document.getElementById('runZonesLink').hidden = !(m.accept || (at && at.state === 'aborted'));
+  return m;
+}
+var runCardLast = { at: null, sw: null };
+function runCardPost(url, body, okText, what) {
+  runCardBusy = true; runCardRender(runCardLast.at, runCardLast.sw);
+  var o = { method: 'POST' };
+  if (body !== null) { o.headers = { 'Content-Type': 'application/x-www-form-urlencoded' }; o.body = body; }
+  return fetch(url, o).then(function (r) {
+    return r.text().then(function (t) {
+      runCardBusy = false;
+      if (r.ok) { runCardMsgText = okText; } else {
+        var j = null; try { j = JSON.parse(t); } catch (e) { j = null; }
+        runCardMsgText = what + ' failed: ' + ((j && (j.error || j.message)) || ('HTTP ' + r.status));
+      }
+      pollRunCard();
+    });
+  }).catch(function (err) {
+    runCardBusy = false;
+    if (window.kcIsAuthCancelled && window.kcIsAuthCancelled(err)) { runCardMsgText = 'Sign-in cancelled. Nothing was changed.'; }
+    else runCardMsgText = what + ' failed: could not reach the board.';
+    runCardRender(runCardLast.at, runCardLast.sw);
+  });
+}
+function runCardAccept() {
+  var all = runCardLast.at && runCardLast.at.method === 'allzones';
+  return runCardPost('/api/autotune/accept', all ? '' : 'ack_unsettled=0&adopt_ceiling=0&save_warm_model=0', 'Accepted: the result was saved.', 'Accept');
+}
+function runCardDiscard() { return runCardPost('/api/autotune/abort', null, 'Result discarded.', 'Discard'); }
+function runCardAbort() {
+  var u = document.getElementById('runAbortBtn').getAttribute('data-url');
+  if (!u) return Promise.resolve();
+  return runCardPost(u, null, 'Abort sent.', 'Abort');
+}
+function pollRunCard() {
+  if (window.kcSessionRole !== 'admin') { runCardRender(null, null); return Promise.resolve(); }
+  var h = { headers: { 'X-Kiln-Background': '1' } };
+  return Promise.all([
+    fetch('/api/autotune', h).then(function (r) { return r.json(); }).catch(function () { return null; }),
+    fetch('/api/zones/current_sweep/status', h).then(function (r) { return r.json(); }).catch(function () { return null; })
+  ]).then(function (v) { runCardLast = { at: v[0], sw: v[1] }; runCardRender(v[0], v[1]); });
+}
+
 function isAutotuneActive(state) {
   return state === 'settling' || state === 'stepping' ||
     state === 'relay_approach' || state === 'relay_cycling';
@@ -5489,6 +5600,12 @@ pollAutotune();
 // right away the first time it becomes admin.
 window.addEventListener('kc-admin-role', function () { pollAutotune(); });
 setInterval(pollAutotune, 10000); // matches AUTOTUNE_ENGINE_SAMPLE_PERIOD_S -- the trace can't move faster than that
+document.getElementById('runAbortBtn').addEventListener('click', runCardAbort);
+document.getElementById('runAcceptBtn').addEventListener('click', runCardAccept);
+document.getElementById('runDiscardBtn').addEventListener('click', runCardDiscard);
+pollRunCard();
+window.addEventListener('kc-admin-role', function () { pollRunCard(); });
+setInterval(pollRunCard, 3000);
 }
 if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', bootPage);
 else bootPage();
