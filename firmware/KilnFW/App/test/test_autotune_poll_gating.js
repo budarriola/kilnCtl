@@ -17,7 +17,7 @@ function run(role) {
   const calls = [];
   const win = { kcSessionRole: role };
   const fetchFn = function (url, init) { calls.push({ url, init }); return new Promise(function () {}); };
-  new Function('fetch', 'window', m[0] + '; pollAutotune();')(fetchFn, win);
+  new Function('fetch', 'window', 'rcClear', 'rcSeq', 'runCardUpdate', m[0] + '; pollAutotune();')(fetchFn, win, function () {}, 0, function () {});
   return calls;
 }
 assert(run('none').length === 0, 'signed out: no fetch');

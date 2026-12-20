@@ -3012,10 +3012,13 @@ function pollSweepStatus() {
 }
 
 document.getElementById('sweepStartBtn').addEventListener('click', function () {
+  var sweepBtn = document.getElementById('sweepStartBtn');
+  sweepBtn.disabled = true; /* L3: no second start while the POST is in flight */
   fetch('/api/zones/current_sweep/start', { method: 'POST' }).then(function (r) { return r.json(); }).then(function (data) {
     document.getElementById('sweepStatus').textContent = data.ok ? 'Started.' : ('Refused: ' + data.reason);
-    if (data.ok) window.kcRunStarted('', window.kcRunNav);
+    if (data.ok) { pollSweepStatus(); window.kcRunStarted('', window.kcRunNav, 'sweep'); } else { sweepBtn.disabled = false; }
   }).catch(function (err) {
+    sweepBtn.disabled = false;
     if (window.kcIsAuthCancelled && window.kcIsAuthCancelled(err)) {
       document.getElementById('sweepStatus').textContent = 'Sign-in cancelled.';
       return;
@@ -4092,9 +4095,11 @@ document.getElementById('azStartBtn').addEventListener('click', function () {
   var body = azStartBody(document.getElementById('azTTest').value, unit);
   var st = document.getElementById('azStatus');
   if (body === null) { st.textContent = 'Test temperature must be a number above ' + azTempText(0, unit) + ' and at most ' + azTempText(1400, unit) + '.'; return; }
+  var azBtn = document.getElementById('azStartBtn');
+  azBtn.disabled = true; /* L3: no second start while the POST is in flight */
   fetch('/api/autotune/start', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: body })
-    .then(function (r) { return r.text().then(function (t) { if (r.ok) { azStartWarn = azStartWarning(t); window.kcRunStarted(azStartWarn, window.kcRunNav); return; } azStartWarn = ''; st.textContent = azErrorText(r.status, t, 'Start'); }); })
-    .catch(function (err) { if (window.kcIsAuthCancelled && window.kcIsAuthCancelled(err)) return; st.textContent = 'Start failed: could not reach the board.'; });
+    .then(function (r) { return r.text().then(function (t) { if (r.ok) { azStartWarn = azStartWarning(t); window.kcRunStarted(azStartWarn, window.kcRunNav); return; } azBtn.disabled = false; azStartWarn = ''; st.textContent = azErrorText(r.status, t, 'Start'); }); })
+    .catch(function (err) { azBtn.disabled = false; if (window.kcIsAuthCancelled && window.kcIsAuthCancelled(err)) return; st.textContent = 'Start failed: could not reach the board.'; });
 });
 document.getElementById('azAbortBtn').addEventListener('click', function () {
   var st = document.getElementById('azStatus');
@@ -5117,6 +5122,8 @@ document.getElementById('atStartBtn').addEventListener('click', function () {
   var duty = document.getElementById('atDuty').value;
   var rule = document.getElementById('atStepRule').value;
   if (zone === '') { document.getElementById('atStatus').textContent = 'No zone configured/selected.'; return; }
+  var atBtn = document.getElementById('atStartBtn');
+  atBtn.disabled = true; /* L3: no second start while the POST is in flight */
   fetch('/api/autotune/start', {
     method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
     body: 'zone=' + zone + (duty === '' ? '' : '&step_duty=' + duty) + '&rule=' + encodeURIComponent(rule),
@@ -5126,10 +5133,12 @@ document.getElementById('atStartBtn').addEventListener('click', function () {
       try { j = JSON.parse(t); } catch (e) { j = null; }
       if (j && j.ok) { window.kcRunStarted(typeof j.warning === 'string' ? j.warning : '', window.kcRunNav); return; }
       /* L-4: non-JSON 400s/403s must not look like a dead click */
+      atBtn.disabled = false;
       document.getElementById('atStatus').textContent = 'Start failed: ' +
         ((j && j.error) || ('HTTP ' + r.status + (t ? ' ' + t.slice(0, 120) : '')));
     });
   }).catch(function (err) {
+    atBtn.disabled = false;
     if (window.kcIsAuthCancelled && window.kcIsAuthCancelled(err)) return;
     document.getElementById('atStatus').textContent = 'Start failed: could not reach the board.';
   });

@@ -17,13 +17,13 @@ function extractFunction(source, name) {
 }
 function run(zones, data, exec) {
   const ctx = {
-    document: { createElement() { return { className: '', innerHTML: '' }; } },
+    document: { createElement() { return { className: '', innerHTML: '', style: {} }; } },
     zonesCache: { zones }, window: { kcUnit: { fmt: (v) => v.toFixed(1) + 'C' } },
     isFiringActive: (x) => x === 'running' || x === 'paused',
     chColor: () => '#000', zoneName: (zi) => 'Zone ' + (zi + 1), console,
   };
   vm.createContext(ctx);
-  ['relayNumbersForChannel', 'relayStatusHtml', 'singleZoneCtTag', 'zoneLoadTagsHtml', 'hwConeLabel', 'heatworkBarHtml', 'zoneHeatworkHtml', 'j7ZoneRows'].forEach((n) => vm.runInContext(extractFunction(SRC, n), ctx));
+  ['zoneTileColor', 'relayNumbersForChannel', 'relayStatusHtml', 'singleZoneCtTag', 'zoneLoadTagsHtml', 'hwConeLabel', 'heatworkBarHtml', 'zoneHeatworkHtml', 'j7ZoneRows'].forEach((n) => vm.runInContext(extractFunction(SRC, n), ctx));
   ctx.data = data;
   return (ctx.exec = exec, vm.runInContext('j7ZoneRows(data, exec)', ctx));
 }
@@ -60,7 +60,7 @@ assert(/duty 50%/.test(dz[0].innerHTML) && /R1: off/.test(dz[0].innerHTML), 'J7 
 // fault_status=65, stale -- it must not render at all (owner 2026-12-05), never as a red fault.
 {
   const els = {};
-  const mk = () => ({ className: '', innerHTML: '', children: [], appendChild(c) { this.children.push(c); }, addEventListener() {}, dataset: {} });
+  const mk = () => ({ className: '', innerHTML: '', style: {}, children: [], appendChild(c) { this.children.push(c); }, addEventListener() {}, dataset: {} });
   const ctx = {
     document: { createElement: mk, getElementById: (id) => (els[id] = els[id] || mk()) },
     zonesCache: { zones: [{ thermo_mask: 4, relay_mask: 1 }, { thermo_mask: 8, relay_mask: 2 }, { thermo_mask: 2, relay_mask: 4 }] },
@@ -70,7 +70,7 @@ assert(/duty 50%/.test(dz[0].innerHTML) && /R1: off/.test(dz[0].innerHTML), 'J7 
     attachLongPress() {}, renderSafetyCard() { return null; }, renderCurrentCard() { return null; }, setTimeout, clearTimeout,
   };
   vm.createContext(ctx);
-  ['relayNumbersForChannel', 'relayStatusHtml', 'singleZoneCtTag', 'zoneLoadTagsHtml', 'hwConeLabel', 'heatworkBarHtml', 'zoneHeatworkHtml', 'zoneIndexForChannel', 'j7ZoneRows', 'zoneOrderedRows', 'renderChannels']
+  ['zoneTileColor', 'relayNumbersForChannel', 'relayStatusHtml', 'singleZoneCtTag', 'zoneLoadTagsHtml', 'hwConeLabel', 'heatworkBarHtml', 'zoneHeatworkHtml', 'zoneIndexForChannel', 'j7ZoneRows', 'zoneOrderedRows', 'renderChannels']
     .forEach((n) => vm.runInContext(extractFunction(SRC, n), ctx));
   ctx.data = { thermo_ready: true, relays: [], safety_temp_c: 400,
     channels: [{ channel: 0, valid: false, fault_status: 65, spi_failed: false, stale: true, age_ms: 99999, unassigned: true },

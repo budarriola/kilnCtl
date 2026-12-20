@@ -1,5 +1,6 @@
 /* A heating run started off the dashboard continues there (zones_page.html start calls -> kcRunStarted in app.js),
- * and main_page.html's run card shows status, Abort and the Accept / Discard of an autotune result.
+ * main_page.html's run card shows status, Abort and the all-zones Accept / Discard, and zone tiles take their colour
+ * from the same helper as every graph series.
  * Run: node firmware/KilnFW/App/test/test_run_dashboard.js */
 'use strict';
 const fs = require('fs');
@@ -24,82 +25,177 @@ const store = {};
 const win = { sessionStorage: { setItem: (k, v) => { store[k] = v; }, getItem: (k) => (k in store ? store[k] : null), removeItem: (k) => { delete store[k]; } } };
 {
   const s = APP.indexOf('window.kcRunStarted = function'); const e = APP.indexOf('\n  };', s) + 5;
-  vm.runInContext(APP.slice(s, e), vm.createContext({ window: win }));
+  vm.runInContext(APP.slice(s, e), vm.createContext({ window: win, Date, String }));
 }
 let navs = 0;
-win.kcRunStarted('long run', () => { navs++; });
-assert(navs === 1 && store.kcRunNotice === 'long run', 'start success navigates and carries the warning');
-delete store.kcRunNotice;
+win.kcRunStarted('long run', () => { navs++; }, 'sweep');
+assert(navs === 1 && store.kcRunNotice === 'long run' && store.kcRunKind === 'sweep' && Number(store.kcRunNoticeAt) > 0, 'start success navigates; the warning, its time and the run kind are carried');
+Object.keys(store).forEach((k) => delete store[k]);
 win.kcRunStarted('', () => { navs++; });
-assert(navs === 2 && !('kcRunNotice' in store), 'no warning stores nothing');
-// ---- zones page wiring: navigation only on success
+assert(navs === 2 && !('kcRunNotice' in store) && !('kcRunKind' in store), 'no warning and no kind stores nothing');
+// ---- zones page wiring: navigation only on success, button re-enabled on refusal
 assert((ZONES.match(/kcRunStarted\(/g) || []).length === 3, 'zones page: three start sites call kcRunStarted');
-assert(/if \(data\.ok\) window\.kcRunStarted\(/.test(ZONES), 'sweep start navigates only when ok (refusal stays)');
-assert(/if \(r\.ok\) \{ azStartWarn = azStartWarning\(t\); window\.kcRunStarted/.test(ZONES), 'all-zones start navigates only on HTTP ok');
-assert(/if \(j && j\.ok\) \{ window\.kcRunStarted\(/.test(ZONES), 'single-zone start navigates only when ok');
+assert(/if \(data\.ok\) \{ pollSweepStatus\(\); window\.kcRunStarted\([^)]*'sweep'\); \} else \{ sweepBtn\.disabled = false; \}/.test(ZONES), 'sweep start: polls then navigates only when ok; refusal stays and re-enables');
+assert(/if \(r\.ok\) \{ azStartWarn = azStartWarning\(t\); window\.kcRunStarted[^}]*\} azBtn\.disabled = false;/.test(ZONES), 'all-zones start navigates only on HTTP ok; a non-OK reply re-enables the button');
+assert(/if \(j && j\.ok\) \{ window\.kcRunStarted\(/.test(ZONES) && /atBtn\.disabled = false;\s*document\.getElementById\('atStatus'\)/.test(ZONES), 'single-zone start navigates only when ok; refusal re-enables');
+assert(/azBtn\.disabled = true;/.test(ZONES) && /atBtn\.disabled = true;/.test(ZONES) && /sweepBtn\.disabled = true;/.test(ZONES), 'start buttons are disabled while the POST is in flight');
 assert(WIZ.indexOf('kcRunStarted') < 0, 'setup wizard keeps its in-page sweep flow');
 // ---- dashboard run card
 const els = {};
-['runCard', 'runCardNotice', 'runCardText', 'runCardMsg', 'runAbortBtn', 'runAcceptBtn', 'runDiscardBtn', 'runZonesLink'].forEach((id) => {
+['runCard', 'runCardNotice', 'runCardText', 'runCardMsg', 'runAbortBtn', 'runAcceptBtn', 'runDiscardBtn', 'runDismissBtn', 'runZonesLink'].forEach((id) => {
   els[id] = { hidden: true, textContent: '', disabled: false, attrs: {}, setAttribute(k, v) { this.attrs[k] = v; }, getAttribute(k) { return this.attrs[k]; } };
 });
-const calls = [];
-let answers = [];
+let calls = [], answers = [], pollAt = 0, loadZ = 0, timers = [];
 const wdw = { kcSessionRole: 'admin', sessionStorage: win.sessionStorage };
-const ctx = { window: wdw, JSON, Number, Math, Promise, console,
+const ctx = { window: wdw, JSON, Number, Math, Promise, Date, String, isNaN, Array, Object, console,
+  setTimeout: (f, ms) => { timers.push(ms); return timers.length; }, clearTimeout() {},
   document: { getElementById: (id) => els[id] },
+  pollAutotune() { pollAt++; }, loadZones() { loadZ++; },
   fetch: (url, o) => { calls.push({ url, method: o && o.method, body: o && o.body }); const a = answers.length ? answers.shift() : { ok: true, text: '{}' };
-    return Promise.resolve({ ok: a.ok, status: a.ok ? 200 : 409, text: () => Promise.resolve(a.text), json: () => Promise.resolve(JSON.parse(a.text)) }); } };
+    if (a.reject) return Promise.reject(a.reject);
+    return Promise.resolve({ ok: a.ok, status: a.ok ? 200 : (a.status || 409), text: () => Promise.resolve(a.text), json: () => Promise.resolve(JSON.parse(a.text)) }); } };
 vm.createContext(ctx);
-vm.runInContext('var runCardSawActive = false, runCardBusy = false, runCardMsgText = "", runCardLast = { at: null, sw: null };', ctx);
-['runCardModel', 'runCardRender', 'runCardPost', 'runCardAccept', 'runCardDiscard', 'runCardAbort', 'pollRunCard'].forEach((n) => vm.runInContext(extractFunction(MAIN, n), ctx));
-const run = (code) => vm.runInContext(code, ctx);
-// ---- zone tile colour == graph line colour (one source: CH_COLORS / chColor)
-{
-  const c2 = vm.createContext({});
-  vm.runInContext(MAIN.split('\n').find((l) => l.indexOf('const CH_COLORS') === 0).replace('const', 'var'), c2);
-  ['chColor', 'zoneTileColor'].forEach((n) => vm.runInContext(extractFunction(MAIN, n), c2));
-  let ok = true;
-  for (let zi = 0; zi < 4; zi++) { if (vm.runInContext('zoneTileColor(' + zi + ',' + (zi + 2) + ')', c2) !== vm.runInContext('chColor(' + zi + ')', c2)) ok = false; }
-  assert(ok, 'zone tile colour equals the graph line colour for each zone (incl. the safety TC tile, zone index)');
-  assert(vm.runInContext('zoneTileColor(null, 2)', c2) === vm.runInContext('chColor(2)', c2), 'a channel with no zone uses its channel colour');
-  assert((MAIN.match(/ctx\.strokeStyle = chColor\(zi\)/g) || []).length >= 2, 'both firing charts draw zone lines with chColor(zone index)');
-  assert(!/background:' \+ chColor\(/.test(MAIN) && (MAIN.match(/zoneTileColor\(/g) || []).length >= 5, 'tiles take their colour only through zoneTileColor');
-}
+const start = MAIN.indexOf('// Run card: an autotune'); const end = MAIN.indexOf('function isAutotuneActive(state) {');
+vm.runInContext(MAIN.slice(start, end), ctx);
+const run = (c) => vm.runInContext(c, ctx);
+const AZ_OK = { method: 'allzones', state: 'done', az_phase_name: 'relay', az_tuned_zones: [0], az_flag_names: [], az_result: [{ zone: 0, kind: 'full', kp: 5, ti_s: 100 }] };
+const reset = () => { run('rcAtSeen = false; rcSwSeen = false; rcBusy = false; rcMsg = ""; rcNotice = ""; rcNoticeShown = false; rcLastAt = null; rcLastSw = null; rcSeq = 0; rcFastTimer = null;'); calls = []; answers = []; pollAt = 0; loadZ = 0; timers = []; };
+const J = JSON.stringify;
 (async () => {
-  let m = run('runCardModel({state:"stepping",zone:1,elapsed_s:40},{state:"idle"},false)');
+  let m = run('rcModel({state:"stepping",zone:1,elapsed_s:40},{state:"idle"},false,false)');
   assert(m.show && m.abort === '/api/autotune/abort' && /zone 2/.test(m.text) && /40 s/.test(m.text), 'single-zone run: status text and abort route');
-  m = run('runCardModel({state:"settling",method:"allzones",az_phase_name:"heat",est_remaining_s:600},null,false)');
-  assert(m.show && /heat/.test(m.text) && /10 min/.test(m.text), 'all-zones run: phase and remaining shown');
-  m = run('runCardModel({state:"idle"},{state:"running",zone_index:0,zones_done:0,zones_total:3},false)');
+  m = run('rcModel({state:"allzones",method:"allzones",az_phase_name:"relay",est_remaining_s:600},null,false,false)');
+  assert(/relay phase/.test(m.text) && /10 min/.test(m.text) && !/\(allzones\)/.test(m.text) && /discards this autotune/.test(m.relayWarn), 'all-zones run: readable phase, no raw state, relay stop warning');
+  m = run('rcModel({state:"idle"},{state:"running",zone_index:0,zones_done:0,zones_total:3},false,false)');
   assert(m.show && m.abort === '/api/zones/current_sweep/abort' && /zone 1/.test(m.text), 'current sweep: status and its abort route');
-  m = run('runCardModel({state:"done",method:"allzones"},{state:"idle"},false)');
-  assert(m.accept && m.discard && /not saved/.test(m.text), 'finished autotune offers Accept and Discard');
-  m = run('runCardModel({state:"idle"},{state:"done",reason:"ok"},true)');
-  assert(m.show && !m.accept && /saved/.test(m.text), 'finished sweep says saved, no Accept');
-  m = run('runCardModel({state:"idle"},{state:"done"},false)');
-  assert(!m.show, 'old sweep result is not shown on a fresh load');
-  m = run('runCardModel({state:"idle"},{state:"idle"},true)');
-  assert(!m.show, 'idle shows nothing');
-  // warning carried over, shown once
-  win.sessionStorage.setItem('kcRunNotice', 'about 15 h of 16 h');
-  run('runCardRender({state:"stepping",zone:0},null)');
-  assert(!els.runCardNotice.hidden && /15 h/.test(els.runCardNotice.textContent), 'start warning shown on dashboard');
-  assert(win.sessionStorage.getItem('kcRunNotice') === null, 'warning consumed (shown once)');
-  // Accept / Discard routes
-  run('runCardLast = { at: {state:"done",method:"allzones"}, sw: null }');
+  m = run('rcModel(' + J(AZ_OK) + ',{state:"idle"},false,false)');
+  assert(m.accept && m.discard && /not saved/.test(m.text), 'finished acceptable all-zones result offers Accept and Discard');
+  m = run('rcModel(' + J(Object.assign({}, AZ_OK, { az_flag_names: ['reach_stop'] })) + ',null,false,false)');
+  assert(!m.accept && m.discard && m.link && /Accept is unavailable: the result is flagged/.test(m.text), 'flagged all-zones result: no Accept, reason and Zones link shown');
+  m = run('rcModel(' + J(Object.assign({}, AZ_OK, { az_result: [{ zone: 0, kind: 'refused', kp: 0, ti_s: 0 }] })) + ',null,false,false)');
+  assert(!m.accept && /no refused result/.test(m.text), 'a refused zone result blocks Accept');
+  // single-zone result (H2): no Discard/Accept, link, only after this page saw the run
+  const SZ = { state: 'done', method: 'step', zone: 0 };
+  m = run('rcModel(' + J(SZ) + ',null,true,false)');
+  assert(m.show && !m.accept && !m.discard && m.dismiss && m.link && /Zones page/.test(m.text), 'single-zone result: review link and Dismiss, no Accept or Discard');
+  m = run('rcModel(' + J(SZ) + ',null,false,false)');
+  assert(!m.show, 'an old single-zone result this page did not see run is not shown');
+  m = run('rcModel({state:"done",method:"relay",zone:0,relay_model_ok:false,relay_model_note:"noisy"},null,true,false)');
+  assert(/gains only/.test(m.text) && /noisy/.test(m.text), 'relay result mentions the plant-model note');
+  // cross-run flags (H3)
+  reset(); ctx.window.kcSessionRole = 'admin';
+  run('rcTrack({state:"stepping"},null)');
+  assert(run('rcAtSeen') === true && run('rcSwSeen') === false, 'autotune active sets only the autotune flag');
+  m = run('rcModel({state:"idle"},{state:"done"},rcAtSeen,rcSwSeen)');
+  assert(!m.show, 'an autotune run seen does not make an old sweep result appear');
+  run('rcTrack({state:"idle"},{state:"running"})');
+  assert(run('rcAtSeen') === false && run('rcSwSeen') === true, 'idle autotune clears its flag; sweep active sets the sweep flag');
+  m = run('rcModel({state:"done",method:"step",zone:0},{state:"done"},rcAtSeen,rcSwSeen)');
+  assert(m.text.indexOf('Autotune') < 0 && /saved/.test(m.text), 'a sweep run seen does not make an old single-zone result appear');
+  // sweep outcomes (M2)
+  let t = run('rcSweepText({state:"failed",reason:"CT not installed"})');
+  assert(/failed: CT not installed/.test(t) && !/saved/.test(t), 'sweep failed shows its reason, not saved');
+  t = run('rcSweepText({state:"aborted",reason:"aborted"})');
+  assert(/aborted: aborted/.test(t), 'sweep aborted shows its reason');
+  t = run('rcSweepText({state:"done",ct_map_derived_mask:1,k_ct_derived_mask:1,summed_unmeasured_mask:0,nameplate_mismatch_mask:0})');
+  assert(/The measured values were saved\./.test(t) && !/but:/.test(t), 'clean sweep says saved');
+  t = run('rcSweepText({state:"done",ct_map_derived_mask:0,ct_map_reason:"no match",k_ct_derived_mask:0,summed_unmeasured_mask:6,nameplate_mismatch_mask:1})');
+  assert(/CT map NOT derived \(no match\)/.test(t) && /CT scale NOT calibrated/.test(t) && /zone 2, 3 not measured -- re-sweep/.test(t) && /nameplate check: zone 1/.test(t) && /but:/.test(t), 'sweep advisories are not hidden behind "saved"');
+  m = run('rcModel({state:"idle"},{state:"failed",reason:"x"},false,true)');
+  assert(m.show && m.link && m.dismiss, 'a failed sweep always shows the Zones link');
+  // warning notice: carried, shown, cleared when the run ends (L2)
+  reset();
+  win.sessionStorage.setItem('kcRunNotice', 'about 15 h of 16 h'); win.sessionStorage.setItem('kcRunNoticeAt', String(Date.now())); win.sessionStorage.setItem('kcRunKind', 'sweep');
+  run('rcBoot()');
+  assert(run('rcNotice') === 'about 15 h of 16 h' && win.sessionStorage.getItem('kcRunNotice') === null && run('rcSweepFastUntil') > Date.now(), 'boot takes the warning once and arms fast sweep polling');
+  run('rcLastAt = {state:"stepping",zone:0}; runCardRender()');
+  assert(!els.runCardNotice.hidden && /15 h/.test(els.runCardNotice.textContent), 'start warning shown on the dashboard while the run is active');
+  run('rcLastAt = {state:"idle"}; runCardRender()');
+  assert(els.runCardNotice.hidden && run('rcNotice') === '', 'warning cleared once the run has ended');
+  win.sessionStorage.setItem('kcRunNotice', 'old'); win.sessionStorage.setItem('kcRunNoticeAt', String(Date.now() - 61000));
+  run('rcNotice = ""; rcBoot()');
+  assert(run('rcNotice') === '', 'a warning older than 60 s is dropped');
+  // Accept / Discard (all-zones)
+  reset();
+  run('rcLastAt = ' + J(AZ_OK));
+  answers = [{ ok: true, text: '{"ok":true,"zones_written":2}' }];
   await run('runCardAccept()');
-  assert(calls[0].url === '/api/autotune/accept' && calls[0].method === 'POST', 'Accept posts /api/autotune/accept');
-  assert(/^Accepted/.test(run('runCardMsgText')), 'Accept success message');
+  assert(calls[0].url === '/api/autotune/accept' && calls[0].method === 'POST' && calls[0].body === '', 'Accept posts /api/autotune/accept');
+  assert(/^Accepted: 2 zones were saved/.test(run('rcMsg')) && loadZ === 1 && pollAt === 1, 'Accept shows the server reply, reloads zones and re-polls');
+  answers = [{ ok: true, text: '{"ok":true,"zones_written":1,"warning":"w1","coupling_note":true}' }];
+  await run('runCardAccept()');
+  assert(/1 zone was saved/.test(run('rcMsg')) && /\(w1\)/.test(run('rcMsg')) && /coupling data/.test(run('rcMsg')), 'Accept renders warning and coupling note');
   await run('runCardDiscard()');
   assert(calls.some((c) => c.url === '/api/autotune/abort' && c.method === 'POST'), 'Discard posts /api/autotune/abort');
-  answers = [{ ok: false, text: '{"error":"not acceptable"}' }];
+  answers = [{ ok: false, status: 409, text: '{"error":"not acceptable"}' }];
   await run('runCardAccept()');
-  assert(/Accept failed: not acceptable/.test(run('runCardMsgText')), 'Accept refusal shown');
-  run('runCardLast = { at: {state:"stepping"}, sw: null }; runCardRender({state:"stepping"}, null)');
-  calls.length = 0;
+  assert(/Accept failed: not acceptable/.test(run('rcMsg')) && /Nothing was written/.test(run('rcMsg')), 'Accept refusal shown');
+  answers = [{ ok: false, status: 500, text: 'plain text failure' }];
+  await run('runCardAccept()');
+  assert(/Accept failed: plain text failure/.test(run('rcMsg')), 'non-JSON error body falls back to the text');
+  answers = [{ reject: { name: 'AuthCancelled' } }]; ctx.window.kcIsAuthCancelled = (e) => e && e.name === 'AuthCancelled';
+  await run('runCardAccept()');
+  assert(/Sign-in cancelled/.test(run('rcMsg')), 'cancelled sign-in is reported, nothing written');
+  // stale poll ignored (L4)
+  reset();
+  const seq0 = run('rcSeq'); run('rcSeq++');
+  run('runCardUpdate({state:"stepping"},' + seq0 + ')');
+  assert(run('rcLastAt') === null, 'a poll response that started before the last POST is ignored');
+  // abort + timers (M1)
+  run('rcLastAt = {state:"stepping",zone:0}; runCardRender()');
   await run('runCardAbort()');
   assert(calls[0].url === '/api/autotune/abort', 'Abort posts the abort route');
+  reset(); run('runCardUpdate({state:"stepping",zone:0})');
+  assert(timers.length === 1 && timers[0] === 5000, 'an active run polls every 5 s');
+  reset(); run('runCardUpdate({state:"idle"})');
+  assert(timers.length === 0, 'idle schedules no extra fast poll');
+  // sweep polling cadence (M1) and non-admin path
+  reset(); run('rcSweepFastUntil = 0'); await run('rcSweepTick()');
+  assert(calls.length === 1 && calls[0].url === '/api/zones/current_sweep/status' && timers[timers.length - 1] === 30000, 'sweep status polled slowly (30 s) when no sweep is known');
+  reset(); run('rcSweepFastUntil = Date.now() + 60000'); await run('rcSweepTick()');
+  assert(timers[timers.length - 1] === 5000, 'sweep status polled every 5 s after a sweep start');
+  reset(); ctx.window.kcSessionRole = 'viewer'; await run('rcSweepTick()');
+  assert(calls.length === 0, 'non-admin: no sweep fetch');
+  run('rcAtSeen = true; rcLastAt = {state:"stepping"}; rcClear()');
+  assert(els.runCard.hidden && run('rcAtSeen') === false && run('rcLastAt') === null, 'non-admin: the card is cleared and hidden');
+  ctx.window.kcSessionRole = 'admin';
+  // pollAutotune drives the card from its own fetch (no second /api/autotune fetch)
+  assert(/runCardUpdate\(st, rcStartSeq\)/.test(MAIN) && !/fetch\('\/api\/autotune'[^;]*\)[^;]*runCard/.test(MAIN.slice(start, end)), 'the run card uses pollAutotune\'s response, no extra /api/autotune fetch');
+  // ---- zone tile colour == graph series colour (M4)
+  {
+    const c2 = vm.createContext({});
+    vm.runInContext(MAIN.split('\n').find((l) => l.indexOf('const CH_COLORS') === 0).replace('const', 'var'), c2);
+    ['chColor', 'zoneTileColor'].forEach((n) => vm.runInContext(extractFunction(MAIN, n), c2));
+    // zone 0 reads channel 2, zone 1 channel 1 (zone != channel), J7 is zone 2
+    const zones = [{ thermo_mask: 4, relay_mask: 1 }, { thermo_mask: 2, relay_mask: 2 }, { thermo_mask: 8, relay_mask: 4 }];
+    const dels = {};
+    const mk = () => ({ className: '', innerHTML: '', style: {}, children: [], appendChild(c) { this.children.push(c); }, addEventListener() {}, dataset: {} });
+    const rc = { document: { createElement: mk, getElementById: (id) => (dels[id] = dels[id] || mk()) }, zonesCache: { zones }, window: { kcUnit: { fmt: (v) => String(v) } },
+      isFiringActive: () => false, chColor: (n) => vm.runInContext('chColor(' + n + ')', c2), zoneTileColor: (a, b) => vm.runInContext('zoneTileColor(' + (a === null ? 'null' : a) + ',' + b + ')', c2),
+      zoneName: (zi) => 'Zone ' + (zi + 1), faultText: () => 'x', console, lastChannelsData: null, lastJ7St: null, attachLongPress() {}, renderSafetyCard() { return null; }, renderCurrentCard() { return null; }, setTimeout, clearTimeout };
+    vm.createContext(rc);
+    ['relayNumbersForChannel', 'relayStatusHtml', 'singleZoneCtTag', 'zoneLoadTagsHtml', 'hwConeLabel', 'heatworkBarHtml', 'zoneHeatworkHtml', 'zoneIndexForChannel', 'j7ZoneRows', 'zoneOrderedRows', 'renderChannels']
+      .forEach((n) => vm.runInContext(extractFunction(MAIN, n), rc));
+    rc.data = { thermo_ready: true, relays: [], safety_temp_c: 400, channels: [{ channel: 1, valid: true, temp_c: 250, cj_c: 20, fault_status: 0, spi_failed: false, stale: false, age_ms: 100 }, { channel: 2, valid: true, temp_c: 260, cj_c: 20, fault_status: 0, spi_failed: false, stale: false, age_ms: 100 }] };
+    vm.runInContext('renderChannels(data, null)', rc);
+    const tiles = [];
+    const walk = (el) => { (el.children || []).forEach((c) => { tiles.push(c); }); };
+    Object.keys(dels).forEach((k) => walk(dels[k]));
+    const byName = {};
+    tiles.forEach((t) => { const mm = /background:(#[0-9a-f]+)"[^>]*><\/span>(?:<span title="[^"]*">)?(Zone \d)/.exec(t.innerHTML); if (mm) byName[mm[2]] = { swatch: mm[1], border: t.style.borderLeft }; });
+    // graph series colour for a zone: the idle dot (channel -> zone) and the firing/autotune line (zone index) both go through zoneTileColor
+    const graph = (zi) => vm.runInContext('zoneTileColor(' + zi + ',' + zi + ')', c2);
+    const dot = (ch) => vm.runInContext('zoneTileColor(' + (zones.findIndex((z) => z.thermo_mask & (1 << ch))) + ',' + ch + ')', c2);
+    assert(Object.keys(byName).length === 3, 'tiles rendered for zones 1-3 (incl. the J7 zone)');
+    let same = true;
+    ['Zone 1', 'Zone 2', 'Zone 3'].forEach((n, zi) => { const t = byName[n]; if (!t || t.swatch !== graph(zi) || t.border !== '4px solid ' + graph(zi)) same = false; });
+    assert(same, 'each tile swatch and left border equals its graph line colour (zone != channel and J7 zone)');
+    assert(dot(2) === graph(0) && dot(1) === graph(1) && dot(3) === graph(2), 'idle-graph dot colour for a channel equals its zone tile colour');
+    assert(!/chColor\(/.test(MAIN.slice(MAIN.indexOf('function drawIdleDots'), MAIN.indexOf('function drawIdleDots') + 6000).replace(/\/\/[^\n]*/g, '')), 'idle dots no longer use chColor directly');
+    const body = MAIN.replace(/function chColor\([^\n]*\n/, '').replace(/function zoneTileColor\(zi, channel\) \{[\s\S]*?\n\}/, '').split('\n').filter((l) => !/^\s*(\/\/|\*)/.test(l)).join('\n');
+    assert(!/[^\w.]chColor\(/.test(body.replace(/zoneTileColor\(/g, '')) || (body.match(/[^\w]chColor\(/g) || []).length === 0, 'no graph series or tile uses chColor directly (zoneTileColor only)');
+    assert((MAIN.match(/zoneTileColor\(zi, zi\)/g) || []).length >= 6, 'firing and autotune zone lines use zoneTileColor');
+  }
   console.log(`${passed} passed, ${failed} failed`);
   process.exit(failed ? 1 : 0);
 })();

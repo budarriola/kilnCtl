@@ -310,8 +310,12 @@
   // A heating run (autotune, current sweep) started from any page other than the dashboard
   // continues on the dashboard, where its status, Abort and result save live. A start warning
   // is kept for the dashboard (shown once); nav is injectable for tests.
-  window.kcRunStarted = function (warning, nav) {
-    try { if (warning) window.sessionStorage.setItem('kcRunNotice', String(warning)); } catch (e) { /* storage off */ }
+  // kind ('sweep') makes the dashboard poll the sweep status quickly for a minute; the warning is dropped after 60 s.
+  window.kcRunStarted = function (warning, nav, kind) {
+    try {
+      if (warning) { window.sessionStorage.setItem('kcRunNotice', String(warning)); window.sessionStorage.setItem('kcRunNoticeAt', String(Date.now())); }
+      if (kind) window.sessionStorage.setItem('kcRunKind', String(kind));
+    } catch (e) { /* storage off */ }
     (nav || function () { window.location.href = '/'; })();
   };
 

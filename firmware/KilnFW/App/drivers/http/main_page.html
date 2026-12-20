@@ -417,7 +417,8 @@
     <button id="runAbortBtn" type="button" hidden>Abort</button>
     <button id="runAcceptBtn" type="button" hidden>Accept and save</button>
     <button id="runDiscardBtn" type="button" hidden>Discard result</button>
-    <a id="runZonesLink" href="/settings/zones" hidden>Details on the Zones page</a>
+    <button id="runDismissBtn" type="button" hidden>Dismiss</button>
+    <a id="runZonesLink" href="/settings/zones" hidden>Review on the Zones page</a>
   </div>
 </div>
 <div id="execCard"></div>
@@ -4162,7 +4163,7 @@ function drawIdleDots(data) {
     var py = yTemp(c.temp_c);
     g.ctx.beginPath();
     g.ctx.arc(dotX, py, 4, 0, Math.PI * 2);
-    g.ctx.fillStyle = chColor(c.channel);
+    g.ctx.fillStyle = zoneTileColor(zoneIndexForChannel(c.channel), c.channel);
     g.ctx.fill();
   });
 
@@ -4358,8 +4359,8 @@ function drawHistoryChart(rows) {
       var px = x(p.t), py = yTemp(p.c);
       if (!started) { ctx.moveTo(px, py); started = true; } else { ctx.lineTo(px, py); }
     });
-    ctx.strokeStyle = chColor(zi); ctx.lineWidth = 1.3; ctx.stroke();
-    zoneItems.push({ color: chColor(zi), label: label });
+    ctx.strokeStyle = zoneTileColor(zi, zi); ctx.lineWidth = 1.3; ctx.stroke();
+    zoneItems.push({ color: zoneTileColor(zi, zi), label: label });
   }
   // history.csv now carries every zone for the whole run -- draw each zone
   // the CURRENT run actually has in its zone_mask straight from `rows`,
@@ -4503,103 +4504,195 @@ var AUTOTUNE_SUB_PHASE_LABEL = {
 // and recording -- shared by updateChartMode's mode switch and the
 // client-side sampling below so both agree on "is a run live" the same way.
 // Run card: an autotune or current-sweep run started from another page lands here. It shows
-// the status the Zones page already polls, Abort, and for an autotune result the same Accept /
-// Discard routes the Zones page uses (the server decides FULL/QUICK/SKIPPED). A current sweep
-// saves its measured normals itself, so its result is shown as saved.
-var runCardSawActive = false;
-var runCardBusy = false;
-var runCardMsgText = '';
-function runCardModel(at, sw, sawActive) {
-  var m = { show: false, text: '', abort: '', accept: false, discard: false, sweepActive: false };
+// the status the Zones page already shows, Abort, and for an all-zones autotune result the same
+// Accept / Discard routes the Zones page uses (the server decides FULL/QUICK/SKIPPED). A single-zone
+// result is reviewed and saved on the Zones page (its Accept has acknowledgements). A current
+// sweep saves its measured normals itself. The autotune status comes from pollAutotune's own fetch.
+var RC_FLAGGED = ['reach_stop', 'test_stop', 'dwell_none', 'cp_stop', 'hold_refused', 'relay_skipped', 'relay_blocked', 'relay_short', 'relay_limit', 'relay_window', 'relay_time', 't_test_budget', 'pinned_low'];
+var RC_FLAG_TEXT = {
+  reach_stop: 'a zone stopped short of the test temperature (reach stop), so its result is partial',
+  test_stop: 'a zone pinned at full power could not reach the test temperature (test stop), so there is no dwell',
+  dwell_none: 'no dwell was measured (dwell none), so the hold model is missing',
+  cp_stop: 'the checkpoint stopped the run (checkpoint stop)',
+  hold_refused: 'the executor refused the hold repeatedly and the run was aborted (hold refused)',
+  relay_skipped: 'the relay was not run (relay skipped), so the result is the dwell measurement only',
+  relay_blocked: 'the hand-over to the relay was blocked (relay blocked), so the result is the dwell measurement only',
+  relay_short: 'the relay did not settle in time (relay short), so the result is the dwell measurement only',
+  relay_limit: 'a zone ran over the relay limit (relay limit), so the result is the dwell measurement only',
+  relay_window: 'the heater windows are too long for a relay test (relay window), so the relay was not run or was ended early and the result is the dwell measurement only',
+  relay_time: 'too little of the 16 hour limit was left for a relay (relay time), so the relay was not run and the result is the dwell measurement only',
+  pinned_low: 'a zone stayed above the test band with its heater off for 30 minutes (pinned low: the other zones keep it hot), so it cannot be identified; the run ended there with no dwell and the result is not accepted',
+  t_test_budget: 'the test temperature was lowered to the slowest zone\'s reading because the climb was too slow for the 16 hour limit (test temperature budget); a dwell was measured there if time allowed, otherwise the run ended without one, and the result is not accepted'
+};
+var rcAtSeen = false, rcSwSeen = false;   // per-run: this page saw that run active and has not resolved its result yet
+var rcBusy = false, rcMsg = '', rcNotice = '', rcNoticeShown = false, rcSeq = 0;
+var rcLastAt = null, rcLastSw = null, rcFastTimer = null, rcSweepTimer = null, rcSweepFastUntil = 0;
+function rcNum(v) { return (v === null || v === undefined || v === '' || isNaN(v)) ? null : Number(v); }
+function rcAtActive(at) { return !!at && !!at.state && at.state !== 'idle' && at.state !== 'done' && at.state !== 'aborted'; }
+function rcAzVerdict(at) {
+  var names = Array.isArray(at.az_flag_names) ? at.az_flag_names.map(String) : [];
+  var flagged = names.filter(function (n) { return RC_FLAGGED.indexOf(n) >= 0; });
+  if (flagged.length) return { ok: false, reason: 'the result is flagged: ' + flagged.map(function (n) { return RC_FLAG_TEXT[n]; }).join('; ') };
+  var tz = Array.isArray(at.az_tuned_zones) ? at.az_tuned_zones : [];
+  if (!tz.length) return { ok: false, reason: 'no zone has a result' };
+  var res = {};
+  (Array.isArray(at.az_result) ? at.az_result : []).forEach(function (r) { if (r && rcNum(r.zone) !== null) res[Number(r.zone)] = r; });
+  for (var i = 0; i < tz.length; i++) {
+    var r = res[Number(tz[i])];
+    if (!r) return { ok: false, reason: 'zone ' + (Number(tz[i]) + 1) + ' has no result' };
+    if (r.kind !== 'full' && r.kind !== 'quick' && r.kind !== 'skipped') return { ok: false, reason: 'zone ' + (Number(tz[i]) + 1) + ' has no ' + r.kind + ' result to accept' };
+    if (!(rcNum(r.kp) > 0) || !(rcNum(r.ti_s) > 0)) return { ok: false, reason: 'zone ' + (Number(tz[i]) + 1) + ' has no usable gains' };
+  }
+  return { ok: true, reason: '' };
+}
+function rcRelayModelSentence(at) {
+  if (at.method !== 'relay' || at.state !== 'done') return '';
+  if (at.relay_model_ok === true && at.relay_model_needs_confirm === true) return ' A plant model was derived, but accepting writes gains only unless you confirm on the Zones page.';
+  if (at.relay_model_ok === true) return ' Accepting also saves the plant model derived from the cycles.';
+  return ' No plant model derived' + (at.relay_model_note ? ' (' + String(at.relay_model_note) + ')' : '') + ' -- accepting writes gains only.';
+}
+function rcSweepText(st) {
+  if (st.state === 'failed' || st.state === 'aborted') return 'Zone current measurement ' + st.state + (st.reason ? ': ' + st.reason : '.');
+  var p = [], i;
+  if (typeof st.ct_map_derived_mask === 'number' && !st.ct_map_derived_mask) p.push('safety CT map NOT derived' + (st.ct_map_reason ? ' (' + st.ct_map_reason + ')' : ''));
+  if (typeof st.k_ct_derived_mask === 'number' && !st.k_ct_derived_mask) p.push('CT scale NOT calibrated' + (st.k_ct_reason ? ' (' + st.k_ct_reason + ')' : ''));
+  if (typeof st.summed_unmeasured_mask === 'number' && st.summed_unmeasured_mask) {
+    var u = []; for (i = 0; i < 8; i++) { if (st.summed_unmeasured_mask & (1 << i)) u.push(i + 1); }
+    if (u.length) p.push('zone ' + u.join(', ') + ' not measured -- re-sweep');
+  }
+  if (typeof st.nameplate_mismatch_mask === 'number' && st.nameplate_mismatch_mask) {
+    var n = []; for (i = 0; i < 8; i++) { if (st.nameplate_mismatch_mask & (1 << i)) n.push(i + 1); }
+    if (n.length) p.push('nameplate check: zone ' + n.join(', ') + ' current disagrees with the nameplate (advisory, not a trip)' + (st.nameplate_reason ? ' (' + st.nameplate_reason + ')' : ''));
+  }
+  return 'Zone current measurement finished. ' + (p.length ? 'Measured values were saved, but: ' + p.join('; ') + '.' : 'The measured values were saved.');
+}
+function rcTrack(at, sw) {
+  if (rcAtActive(at)) rcAtSeen = true; else if (at && at.state === 'idle') rcAtSeen = false;
+  if (sw && sw.state === 'running') rcSwSeen = true; else if (sw && sw.state === 'idle') rcSwSeen = false;
+}
+function rcModel(at, sw, atSeen, swSeen) {
+  var m = { show: false, text: '', abort: '', relayWarn: '', accept: false, discard: false, dismiss: false, link: false, active: false };
   if (sw && sw.state === 'running') {
-    m.show = true; m.sweepActive = true; m.abort = '/api/zones/current_sweep/abort';
+    m.show = true; m.active = true; m.abort = '/api/zones/current_sweep/abort';
     m.text = 'Measuring zone current: zone ' + ((Number(sw.zone_index) || 0) + 1) + ' (' + (Number(sw.zones_done) || 0) + '/' + (Number(sw.zones_total) || 0) + ' done).';
     return m;
   }
   if (at && at.state && at.state !== 'idle') {
     var all = at.method === 'allzones';
-    var fin = at.state === 'done' || at.state === 'aborted';
-    if (!fin) {
-      m.show = true; m.abort = '/api/autotune/abort';
-      m.text = all ? ('All-zones autotune: ' + (at.az_phase_name || ('phase ' + at.az_phase)) + ' (' + at.state + ')' + (Number(at.est_remaining_s) > 0 ? ', about ' + Math.round(at.est_remaining_s / 60) + ' min left' : '') + '.')
-        : ('Autotune zone ' + ((Number(at.zone) || 0) + 1) + ': ' + at.state + ', ' + (Number(at.elapsed_s) || 0) + ' s elapsed.');
+    if (rcAtActive(at)) {
+      m.show = true; m.active = true; m.abort = '/api/autotune/abort';
+      if (all) {
+        var ph = String(at.az_phase_name || '');
+        m.text = 'All-zones autotune' + (ph ? ': ' + ph + ' phase' : '') + (Number(at.est_remaining_s) > 0 ? ', about ' + Math.round(at.est_remaining_s / 60) + ' min left' : '') + '.';
+        if (ph.toLowerCase() === 'relay') m.relayWarn = 'Stopping now discards this autotune\'s result (relay phase).';
+      } else {
+        m.text = 'Autotune zone ' + ((Number(at.zone) || 0) + 1) + ': ' + String(at.state).replace(/_/g, ' ') + ', ' + (Number(at.elapsed_s) || 0) + ' s elapsed.';
+      }
       return m;
     }
-    if (at.state === 'done') {
-      m.show = true; m.accept = true; m.discard = true;
-      m.text = (all ? 'All-zones autotune' : 'Autotune zone ' + ((Number(at.zone) || 0) + 1)) + ' finished. The result is not saved yet.';
+    if (all && at.state === 'done') {
+      var v = rcAzVerdict(at);
+      m.show = true; m.link = true; m.discard = true; m.accept = v.ok;
+      m.text = 'All-zones autotune finished. The result is not saved yet.' + (v.ok ? '' : ' Accept is unavailable: ' + v.reason + '.');
       return m;
     }
-    if (sawActive) { m.show = true; m.text = 'Autotune aborted' + (at.abort_reason ? ': ' + at.abort_reason : '.'); return m; }
+    if (atSeen) {
+      m.show = true; m.link = true; m.dismiss = true;
+      var what = all ? 'All-zones autotune' : 'Autotune zone ' + ((Number(at.zone) || 0) + 1);
+      m.text = at.state === 'done' ? what + ' finished. Review and save the result on the Zones page.' + rcRelayModelSentence(at)
+        : what + ' aborted' + (at.abort_reason ? ': ' + at.abort_reason : '.');
+      return m;
+    }
   }
-  if (sw && sw.state === 'done' && sawActive) {
-    m.show = true;
-    m.text = 'Zone current measurement finished and saved.' + (sw.reason ? ' ' + sw.reason : '');
+  if (sw && swSeen && (sw.state === 'done' || sw.state === 'failed' || sw.state === 'aborted')) {
+    m.show = true; m.link = true; m.dismiss = true; m.text = rcSweepText(sw);
   }
   return m;
 }
-function runCardRender(at, sw) {
-  var m = runCardModel(at, sw, runCardSawActive);
-  if (m.show && (m.abort || m.accept)) runCardSawActive = true;
-  var card = document.getElementById('runCard');
+function runCardRender() {
+  var m = rcModel(rcLastAt, rcLastSw, rcAtSeen, rcSwSeen);
+  if (m.active) rcNoticeShown = true; else if (rcNoticeShown) { rcNotice = ''; rcNoticeShown = false; }
   var note = document.getElementById('runCardNotice');
-  var pending = null;
-  try { pending = window.sessionStorage.getItem('kcRunNotice'); } catch (e) { pending = null; }
-  if (pending) {
-    try { window.sessionStorage.removeItem('kcRunNotice'); } catch (e) { /* ignore */ }
-    note.textContent = 'Warning: ' + pending; note.hidden = false;
-  }
+  note.textContent = rcNotice ? 'Warning: ' + rcNotice : ''; note.hidden = !rcNotice;
   var msg = document.getElementById('runCardMsg');
-  msg.textContent = runCardMsgText; msg.hidden = !runCardMsgText;
-  card.hidden = !(m.show || runCardMsgText || !note.hidden);
-  document.getElementById('runCardText').textContent = m.text;
-  document.getElementById('runAbortBtn').hidden = !m.abort;
-  document.getElementById('runAbortBtn').setAttribute('data-url', m.abort);
+  msg.textContent = rcMsg; msg.hidden = !rcMsg;
+  document.getElementById('runCard').hidden = !(m.show || rcMsg || rcNotice);
+  document.getElementById('runCardText').textContent = m.text + (m.relayWarn ? ' ' + m.relayWarn : '');
+  var ab = document.getElementById('runAbortBtn'); ab.hidden = !m.abort; ab.setAttribute('data-url', m.abort);
   document.getElementById('runAcceptBtn').hidden = !m.accept;
   document.getElementById('runDiscardBtn').hidden = !m.discard;
-  document.getElementById('runAcceptBtn').disabled = runCardBusy;
-  document.getElementById('runDiscardBtn').disabled = runCardBusy;
-  document.getElementById('runZonesLink').hidden = !(m.accept || (at && at.state === 'aborted'));
+  document.getElementById('runDismissBtn').hidden = !m.dismiss;
+  document.getElementById('runAcceptBtn').disabled = rcBusy;
+  document.getElementById('runDiscardBtn').disabled = rcBusy;
+  document.getElementById('runZonesLink').hidden = !m.link;
   return m;
 }
-var runCardLast = { at: null, sw: null };
-function runCardPost(url, body, okText, what) {
-  runCardBusy = true; runCardRender(runCardLast.at, runCardLast.sw);
-  var o = { method: 'POST' };
-  if (body !== null) { o.headers = { 'Content-Type': 'application/x-www-form-urlencoded' }; o.body = body; }
-  return fetch(url, o).then(function (r) {
-    return r.text().then(function (t) {
-      runCardBusy = false;
-      if (r.ok) { runCardMsgText = okText; } else {
-        var j = null; try { j = JSON.parse(t); } catch (e) { j = null; }
-        runCardMsgText = what + ' failed: ' + ((j && (j.error || j.message)) || ('HTTP ' + r.status));
-      }
-      pollRunCard();
-    });
-  }).catch(function (err) {
-    runCardBusy = false;
-    if (window.kcIsAuthCancelled && window.kcIsAuthCancelled(err)) { runCardMsgText = 'Sign-in cancelled. Nothing was changed.'; }
-    else runCardMsgText = what + ' failed: could not reach the board.';
-    runCardRender(runCardLast.at, runCardLast.sw);
+function rcClear() {
+  rcAtSeen = false; rcSwSeen = false; rcLastAt = null; rcLastSw = null; rcMsg = ''; rcNotice = '';
+  runCardRender();
+}
+// seq is rcSeq at the time the poll's fetch started; a response older than the last POST is ignored (it may show the pre-POST state).
+function runCardUpdate(at, seq) {
+  if (seq !== undefined && seq !== rcSeq) return;
+  rcLastAt = at; rcTrack(at, rcLastSw);
+  var m = runCardRender();
+  if (m.active && !rcFastTimer) rcFastTimer = setTimeout(function () { rcFastTimer = null; pollAutotune(); }, 5000);
+}
+function rcPollSweep() {
+  if (window.kcSessionRole !== 'admin') return Promise.resolve();
+  var seq = rcSeq;
+  return fetch('/api/zones/current_sweep/status', { headers: { 'X-Kiln-Background': '1' } }).then(function (r) { return r.json(); }).then(function (sw) {
+    if (seq !== rcSeq) return;
+    rcLastSw = sw; rcTrack(rcLastAt, sw); runCardRender();
+  }).catch(function () {});
+}
+function rcSweepTick() {
+  var fast = (rcLastSw && rcLastSw.state === 'running') || Date.now() < rcSweepFastUntil;
+  return rcPollSweep().then(function () {
+    if (rcSweepTimer) clearTimeout(rcSweepTimer);
+    rcSweepTimer = setTimeout(rcSweepTick, fast ? 5000 : 30000);
   });
 }
-function runCardAccept() {
-  var all = runCardLast.at && runCardLast.at.method === 'allzones';
-  return runCardPost('/api/autotune/accept', all ? '' : 'ack_unsettled=0&adopt_ceiling=0&save_warm_model=0', 'Accepted: the result was saved.', 'Accept');
+function rcPost(url, body, what, onOk) {
+  rcSeq++; rcBusy = true; rcMsg = ''; runCardRender();
+  var o = { method: 'POST' };
+  if (body !== null) { o.headers = { 'Content-Type': 'application/x-www-form-urlencoded' }; o.body = body; }
+  function done() { rcSeq++; rcBusy = false; pollAutotune(); rcPollSweep(); }
+  return fetch(url, o).then(function (r) {
+    return r.text().then(function (t) {
+      var j = null; try { j = JSON.parse(t); } catch (e) { j = null; }
+      if (r.ok) { rcMsg = onOk(j); rcNotice = ''; } else {
+        rcMsg = what + ' failed: ' + ((j && (j.error || j.message)) || String(t || ('HTTP ' + r.status)).slice(0, 160)) + (r.status === 409 && what === 'Accept' ? ' Nothing was written.' : '');
+      }
+      done();
+    });
+  }).catch(function (err) {
+    rcMsg = (window.kcIsAuthCancelled && window.kcIsAuthCancelled(err)) ? 'Sign-in cancelled. Nothing was changed.' : what + ' failed: could not reach the board.';
+    done();
+  });
 }
-function runCardDiscard() { return runCardPost('/api/autotune/abort', null, 'Result discarded.', 'Discard'); }
+function rcAcceptedText(j) {
+  var n = j && typeof j.zones_written === 'number' ? j.zones_written : 0;
+  var w = (j && j.warning ? ' (' + j.warning + ')' : '') + (j && j.coupling_note ? ' Other zones still hold measured coupling data: while a tuned zone is active beside them, the hold feedforward treats them as uncoupled until they are autotuned too.' : '');
+  if (n === 1) return 'Accepted: 1 zone was saved (model and gains), and its old coupling data was cleared.' + w;
+  return 'Accepted: ' + (n > 1 ? n + ' zones were' : 'all tuned zones were') + ' saved together (model and gains), and their old coupling data was cleared.' + w;
+}
+function runCardAccept() {
+  return rcPost('/api/autotune/accept', '', 'Accept', function (j) { loadZones(); return rcAcceptedText(j); });
+}
+function runCardDiscard() { return rcPost('/api/autotune/abort', null, 'Discard', function () { return 'Result discarded.'; }); }
 function runCardAbort() {
   var u = document.getElementById('runAbortBtn').getAttribute('data-url');
   if (!u) return Promise.resolve();
-  return runCardPost(u, null, 'Abort sent.', 'Abort');
+  return rcPost(u, null, 'Abort', function () { return 'Abort sent.'; });
 }
-function pollRunCard() {
-  if (window.kcSessionRole !== 'admin') { runCardRender(null, null); return Promise.resolve(); }
-  var h = { headers: { 'X-Kiln-Background': '1' } };
-  return Promise.all([
-    fetch('/api/autotune', h).then(function (r) { return r.json(); }).catch(function () { return null; }),
-    fetch('/api/zones/current_sweep/status', h).then(function (r) { return r.json(); }).catch(function () { return null; })
-  ]).then(function (v) { runCardLast = { at: v[0], sw: v[1] }; runCardRender(v[0], v[1]); });
+function runCardDismiss() { rcAtSeen = false; rcSwSeen = false; rcMsg = ''; runCardRender(); }
+function rcBoot() {
+  var n = null, at = 0, k = null;
+  try { n = window.sessionStorage.getItem('kcRunNotice'); at = Number(window.sessionStorage.getItem('kcRunNoticeAt')) || 0; k = window.sessionStorage.getItem('kcRunKind');
+    window.sessionStorage.removeItem('kcRunNotice'); window.sessionStorage.removeItem('kcRunNoticeAt'); window.sessionStorage.removeItem('kcRunKind'); } catch (e) { /* storage off */ }
+  if (n && Date.now() - at < 60000) rcNotice = n;
+  if (k === 'sweep') rcSweepFastUntil = Date.now() + 60000;
 }
 
 function isAutotuneActive(state) {
@@ -4958,8 +5051,8 @@ function drawAutotuneChart(st, trace) {
       var px = x(p.t), py = yTemp(p.c);
       if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
     });
-    ctx.strokeStyle = chColor(zi); ctx.lineWidth = 1.5; ctx.stroke();
-    zoneItems.push({ color: chColor(zi), label: label });
+    ctx.strokeStyle = zoneTileColor(zi, zi); ctx.lineWidth = 1.5; ctx.stroke();
+    zoneItems.push({ color: zoneTileColor(zi, zi), label: label });
   }
   drawZoneTrace(st.zone, trace, zoneName(st.zone) + ' (under test)');
   Object.keys(autotuneZoneSeries).forEach(function (ziStr) {
@@ -5205,9 +5298,12 @@ function pollAutotune() {
     // AF-05: drop stale state once the role is no longer admin (logout/expiry).
     lastAutotuneStatus = null;
     autotuneTrace = [];
+    rcClear();
     return;
   }
+  var rcStartSeq = rcSeq;
   fetch('/api/autotune', { headers: { 'X-Kiln-Background': '1' } }).then(function (r) { return r.json(); }).then(function (st) {
+    runCardUpdate(st, rcStartSeq);
     lastAutotuneStatus = st;
     lastAutotuneStatusFetchedAtMs = Date.now();
     // New-run detection for the client-side zone/duty series (autotuneTrace
@@ -5604,14 +5700,14 @@ setInterval(pollHistory, 15000); // history only gains a new sample every 30s --
 pollAutotune();
 // AF-01: the load-time poll above runs before the first session poll resolves the role; poll
 // right away the first time it becomes admin.
-window.addEventListener('kc-admin-role', function () { pollAutotune(); });
+window.addEventListener('kc-admin-role', function () { pollAutotune(); rcPollSweep(); });
 setInterval(pollAutotune, 10000); // matches AUTOTUNE_ENGINE_SAMPLE_PERIOD_S -- the trace can't move faster than that
 document.getElementById('runAbortBtn').addEventListener('click', runCardAbort);
 document.getElementById('runAcceptBtn').addEventListener('click', runCardAccept);
 document.getElementById('runDiscardBtn').addEventListener('click', runCardDiscard);
-pollRunCard();
-window.addEventListener('kc-admin-role', function () { pollRunCard(); });
-setInterval(pollRunCard, 3000);
+document.getElementById('runDismissBtn').addEventListener('click', runCardDismiss);
+rcBoot();
+rcSweepTick();
 }
 if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', bootPage);
 else bootPage();
