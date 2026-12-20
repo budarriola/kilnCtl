@@ -140,8 +140,11 @@ bool zones_config_witness_offsets_meaning(uint8_t zone, uint32_t *out_meaning)
     if (!zones_config_witness_meaning(zone, out_meaning)) {
         return false;
     }
-    float tau_s = 0.0f;
-    if (*out_meaning != 0u && zones_config_get_tc_sheath_tau(zone, &tau_s) && tau_s > 0.0f) {
+    /* same slot the stamp was built from (witness_meaning does not look at thermo_count either) */
+    zones_cfg_lock();
+    const uint16_t tau = s_zones.cfg.zones[zone].tc_sheath_tau_s;
+    zones_cfg_unlock();
+    if (*out_meaning != 0u && tau > 0u) {
         *out_meaning = witness_offsets_series_salt(*out_meaning);
     }
     return true;
