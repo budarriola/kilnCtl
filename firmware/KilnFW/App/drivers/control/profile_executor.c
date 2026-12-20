@@ -2421,6 +2421,11 @@ void executor_task_entry(void *arg)
                 if (escalate_guard_trip(zi, z->guard_state.reason, z->guard_state.detail)) {
                     run_faulted_this_tick = true;
                 }
+            } else if (ridethru_ct_guard_tick(z, zones_config_zone_is_tc_less_onoff(zi), &gin)) {
+                /* g3gate: a ride-through zone's relay still switches, so guard 3's CT path (current with the relay off) still runs and can trip */
+                if (escalate_guard_trip(zi, z->guard_state.reason, z->guard_state.detail)) {
+                    run_faulted_this_tick = true;
+                }
             }
 
             if (heater_zone_applies_relay && !z->faulted && !run_faulted_this_tick) {

@@ -2073,6 +2073,7 @@ uint8_t ridethru_mask(void);
 /* The tick's per-zone guard gate: false (no guard runs) for a TC-less on/off zone or a ride-through zone (its guards 1-4, 6-8 need the dead TC).
  * The tick calls thermal_guard_tick() only when this is true. Seam for the host test. */
 bool ridethru_guards_run(const zone_runtime_t *z, bool tc_less_onoff);
+bool ridethru_ct_guard_tick(zone_runtime_t *z, bool tc_less_onoff, const thermal_guard_input_t *gin);
 /* The zone's thermo_mask names the Pico's J7 channel: never rides through (the Pico kills the firing ~60 s after J7 dies). */
 bool ridethru_zone_uses_j7(uint8_t zi);
 /* MED-5: a valid reading of a ride-through zone at or above its max temperature (escalate MAX_TEMP). */

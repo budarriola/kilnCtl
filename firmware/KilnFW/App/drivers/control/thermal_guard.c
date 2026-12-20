@@ -207,6 +207,58 @@ static uint8_t effective_ticks(float cfg_val, uint8_t fallback)
     return (cfg_val > 0.0f) ? (uint8_t)cfg_val : fallback;
 }
 
+/* guard 3 CT path for one tick of a heat-off window past its first tick (shared by thermal_guard_tick and thermal_guard_ct_tick). */
+static bool guard3_ct_step(thermal_guard_state_t *state, const thermal_guard_input_t *in)
+{
+    if (in->ct_stale) {
+        /* L8: a stale tick neither counts nor resets; only a long outage resets the sustain counter. */
+        state->ct_stale_s += in->dt_s;
+        if (state->ct_stale_s > GUARD3_CT_STALE_RESET_S) {
+            state->ct_weld_s = 0.0f;
+        }
+    } else {
+        state->ct_stale_s = 0.0f;
+        if (in->ct_evidence && isfinite(in->ct_current_a) && in->ct_current_a >= in->ct_weld_threshold_a &&
+            state->off_window_elapsed_s >= GUARD3_CT_WAIT_S) {
+            state->ct_weld_s += in->dt_s;
+            if (state->ct_weld_s >= GUARD3_CT_SUSTAIN_S) {
+                trip(state, THERMAL_GUARD_TRIP_RUNAWAY,
+                     "relay is off but element current is flowing (%.1f A) -- possible welded relay",
+                     (double)in->ct_current_a);
+                return true;
+            }
+        } else {
+            state->ct_weld_s = 0.0f;
+        }
+    }
+    return false;
+}
+
+bool thermal_guard_ct_tick(thermal_guard_state_t *state, const thermal_guard_input_t *in)
+{
+    /* A ride-through zone is latched is_tripped / SENSOR_INVALID by the guard 6 trip that sent it into ride-through; that is the one latch this
+     * tick runs through (any other trip stays final). A CT trip replaces the reason with RUNAWAY, which escalates globally. */
+    if (state->is_tripped && state->reason != THERMAL_GUARD_TRIP_SENSOR_INVALID) return false;
+    if (in->on_off_zone || !(in->commanded_duty <= 0.0f || in->relay_held_off)) {
+        state->off_window_active = false;
+        state->ct_weld_s = 0.0f;
+        return false;
+    }
+    if (!state->off_window_active) {
+        state->off_window_active = true;
+        state->off_window_elapsed_s = 0.0f;
+        state->runaway_baseline_c = isfinite(in->measurement_c) ? in->measurement_c : 0.0f; /* the dead reading is not a baseline */
+        state->runaway_rate_settle_s = 0.0f;
+        state->runaway_rate_baseline_valid = false;
+        state->runaway_prev_rate_valid = false;
+        state->ct_weld_s = 0.0f;
+        state->ct_stale_s = 0.0f;
+        return false;
+    }
+    state->off_window_elapsed_s += in->dt_s;
+    return guard3_ct_step(state, in);
+}
+
 bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t *cfg,
                         const thermal_guard_input_t *in)
 {
@@ -640,27 +692,7 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t 
             state->runaway_prev_rate_valid = false;
         } else {
             state->off_window_elapsed_s += in->dt_s;
-            if (in->ct_stale) {
-                /* L8: a stale tick neither counts nor resets; only a long outage resets the sustain counter. */
-                state->ct_stale_s += in->dt_s;
-                if (state->ct_stale_s > GUARD3_CT_STALE_RESET_S) {
-                    state->ct_weld_s = 0.0f;
-                }
-            } else {
-                state->ct_stale_s = 0.0f;
-                if (in->ct_evidence && isfinite(in->ct_current_a) && in->ct_current_a >= in->ct_weld_threshold_a &&
-                    state->off_window_elapsed_s >= GUARD3_CT_WAIT_S) {
-                    state->ct_weld_s += in->dt_s;
-                    if (state->ct_weld_s >= GUARD3_CT_SUSTAIN_S) {
-                        trip(state, THERMAL_GUARD_TRIP_RUNAWAY,
-                             "relay is off but element current is flowing (%.1f A) -- possible welded relay",
-                             (double)in->ct_current_a);
-                        return true;
-                    }
-                } else {
-                    state->ct_weld_s = 0.0f;
-                }
-            }
+            if (guard3_ct_step(state, in)) return true;
             float delta = in->measurement_c - state->runaway_baseline_c;
             float runaway_rate_cfg = effective_f(cfg->runaway_rate_c_per_min, RUNAWAY_RATE_C_PER_MIN);
             float runaway_margin_cfg = effective_f(cfg->runaway_margin_c, RUNAWAY_MARGIN_C);

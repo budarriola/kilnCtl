@@ -246,10 +246,45 @@ static void g4c_tests(void)
     }
 }
 
+
+/* g3gate: the ride-through CT-only tick (the real-entry path is in test_profile_executor_prestart.c). */
+static void g3gate_tests(void)
+{
+    thermal_guard_state_t s;
+    /* ride-through CT-only tick */
+    for (int v = 0; v < 4; v++) {
+        thermal_guard_reset(&s);
+        thermal_guard_input_t in = base_input();
+        in.sensor_ok = false;
+        in.measurement_c = NAN;
+        in.ct_evidence = (v != 1);
+        in.ct_current_a = 15.0f;
+        in.ct_weld_threshold_a = 3.8f;
+        in.commanded_duty = (v == 2) ? 1.0f : 0.0f;
+        in.on_off_zone = (v == 3);
+        bool tripped = false;
+        for (int tick = 1; tick <= 40 && !tripped; tick++) tripped = thermal_guard_ct_tick(&s, &in);
+        TEST_CHECK(tripped == (v == 0), v == 0 ? "g3gate ride-through zone, relay off, CT current flowing: trips by current"
+                                      : v == 1 ? "g3gate ride-through zone without CT evidence: no trip (no temperature path)"
+                                      : v == 2 ? "g3gate ride-through zone with the relay commanded on: no trip"
+                                               : "g3gate on/off zone: no trip");
+    }
+    {
+        thermal_guard_reset(&s);
+        thermal_guard_input_t in = base_input();
+        in.sensor_ok = false;
+        in.measurement_c = NAN;
+        bool tripped = false;
+        for (int tick = 1; tick <= 400 && !tripped; tick++) tripped = thermal_guard_ct_tick(&s, &in);
+        TEST_CHECK(!tripped && !s.is_tripped, "g3gate ride-through CT tick never trips on a dead reading alone");
+    }
+}
+
 void run_test_thermal_guard(void)
 {
     TEST_SECTION("thermal_guard");
     g4c_tests();
+    g3gate_tests();
 
     /* Guard 5: absolute max, immediate, no debounce. */
     {

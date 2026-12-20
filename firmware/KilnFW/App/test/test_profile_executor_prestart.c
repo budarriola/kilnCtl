@@ -10790,6 +10790,79 @@ static void test_ct_norm_drift_never_gates(void)
     TEST_CHECK(!bad, "every use of the notice fields in drivers/ is a known writer or the status / JSON copy (an unlisted use could gate something)");
 }
 
+/* g3gate: guard 3's CT path for a zone in thermocouple ride-through, entered the REAL way: guard 6's SENSOR_INVALID trip out of
+ * thermal_guard_tick (which leaves is_tripped set), then escalate_guard_trip -> ridethru_try_enter. */
+static bool g3gate_rt_run(int variant, int *trip_at, bool *globally_faulted)
+{
+    rt_setup_three_zones();
+    zone_runtime_t *z = &s_exec.zones[1];
+    thermal_guard_reset(&z->guard_state);
+    thermal_guard_cfg_t cfg;
+    memset(&cfg, 0, sizeof(cfg));
+    thermal_guard_input_t in;
+    memset(&in, 0, sizeof(in));
+    in.sensor_ok = false;
+    in.measurement_c = NAN;
+    in.dt_s = 1.0f;
+    in.commanded_duty = 0.0f;
+    bool tripped = false;
+    for (int i = 0; i < 200 && !tripped; i++) tripped = thermal_guard_tick(&z->guard_state, &cfg, &in);
+    if (!tripped || z->guard_state.reason != THERMAL_GUARD_TRIP_SENSOR_INVALID) return false;
+    if (escalate_guard_trip(1, z->guard_state.reason, z->guard_state.detail) || !z->rt_active || !z->guard_state.is_tripped) return false;
+    if (ridethru_guards_run(z, false)) return false;
+    *trip_at = 0;
+    *globally_faulted = false;
+    for (int t = 1; t <= 200; t++) {
+        in.ct_evidence = (variant != 1);
+        in.ct_current_a = (variant == 3 && t > 50) ? 0.0f : 15.0f;
+        in.ct_weld_threshold_a = 3.8f;
+        in.commanded_duty = (variant == 2) ? 1.0f : 0.0f;
+        if (ridethru_ct_guard_tick(z, false, &in)) {
+            *trip_at = t;
+            *globally_faulted = escalate_guard_trip(1, z->guard_state.reason, z->guard_state.detail);
+            return true;
+        }
+    }
+    return true;
+}
+
+static void test_g3gate_executor(void)
+{
+    TEST_SECTION("g3gate: a zone that entered ride-through the real way still gets guard 3's CT path");
+    for (int v = 0; v < 4; v++) {
+        int at = 0;
+        bool gf = false;
+        bool entered = g3gate_rt_run(v, &at, &gf);
+        TEST_CHECK(entered, "the zone enters ride-through through guard 6 + escalate_guard_trip (latched SENSOR_INVALID, rt_active)");
+        if (v == 0) {
+            TEST_CHECK(at >= 88 && at <= 95, "ride-through zone, relay off, CT current flowing: trips by current at about 90 s (30 s wait + 60 s sustained)");
+            TEST_CHECK(gf && s_exec.state == PROFILE_EXEC_FAULTED && s_exec.zones[1].guard_state.reason == THERMAL_GUARD_TRIP_RUNAWAY,
+                       "the CT trip is a RUNAWAY (welded relay) trip and faults the whole run");
+        } else {
+            TEST_CHECK(at == 0, v == 1 ? "ride-through zone without a CT: no trip" : v == 2 ? "ride-through zone with the relay on: no trip"
+                                                                                           : "ride-through zone whose current stops after 20 s of the sustain: no trip");
+        }
+    }
+    zone_runtime_t zr;
+    memset(&zr, 0, sizeof(zr));
+    thermal_guard_input_t in;
+    memset(&in, 0, sizeof(in));
+    in.ct_evidence = true;
+    in.ct_current_a = 15.0f;
+    in.ct_weld_threshold_a = 3.8f;
+    in.dt_s = 1.0f;
+    bool t = false;
+    for (int i = 0; i < 100 && !t; i++) t = ridethru_ct_guard_tick(&zr, false, &in);
+    TEST_CHECK(!t, "a zone not in ride-through is left to thermal_guard_tick (CT-only tick does nothing)");
+    zr.rt_active = true;
+    for (int i = 0; i < 100 && !t; i++) t = ridethru_ct_guard_tick(&zr, true, &in);
+    TEST_CHECK(!t, "g3gate TC-less on/off zone: no CT tick");
+    char *src = profile_executor_c_read_source();
+    TEST_CHECK(src && strstr(src, "ridethru_ct_guard_tick(z, zones_config_zone_is_tc_less_onoff(zi), &gin)") != NULL,
+               "MUST GO RED if the executor tick stops calling the ride-through CT tick");
+    free(src);
+}
+
 static void test_guard3_executor_wiring(void)
 {
     TEST_SECTION("g3lag executor wiring: response time, full-power rate at temperature, neighbour duty, CT evidence reach the guard input");
@@ -18045,6 +18118,7 @@ void run_test_profile_executor_prestart(void)
     test_authority_block_at_partial_duty_guard3_arms_and_trips_on_a_welded_relay();
     test_guard3_executor_wiring();
     test_guard3_call_sites_in_executor_loop();
+    test_g3gate_executor();
     test_ct_norm_drift_notice();
     test_ct_norm_drift_never_gates();
     test_atrelay_ct_weld_trip();

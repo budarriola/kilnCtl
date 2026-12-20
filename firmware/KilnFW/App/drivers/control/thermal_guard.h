@@ -564,6 +564,11 @@ void thermal_guard_clear(thermal_guard_state_t *state);
 bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t *cfg,
                         const thermal_guard_input_t *in);
 
+/* g3gate: guard 3's CT path only (current flowing with the relay off), for a ride-through zone whose thermocouple is dead:
+ * no temperature path runs, the relay still switches so the CT evidence stands. Same window, 30 s wait and 60 s sustain as the tick.
+ * A zone enters ride-through through guard 6's SENSOR_INVALID trip, which leaves is_tripped set: that latch (and only that reason) does not stop this tick. */
+bool thermal_guard_ct_tick(thermal_guard_state_t *state, const thermal_guard_input_t *in);
+
 #ifdef __cplusplus
 }
 #endif

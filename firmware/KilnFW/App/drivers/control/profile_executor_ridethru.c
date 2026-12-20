@@ -219,6 +219,19 @@ bool ridethru_guards_run(const zone_runtime_t *z, bool tc_less_onoff)
     return !tc_less_onoff && !z->rt_active;
 }
 
+#if defined(__GNUC__)
+#define RT_NOINLINE __attribute__((noinline))
+#else
+#define RT_NOINLINE
+#endif
+/* g3gate: a ride-through zone has no trusted reading, but its relay still switches, so guard 3's CT path still runs (and only that path).
+ * true = this call newly tripped the zone's guard state. noinline leaf: keeps the executor tick's checked stack path unchanged. */
+RT_NOINLINE bool ridethru_ct_guard_tick(zone_runtime_t *z, bool tc_less_onoff, const thermal_guard_input_t *gin)
+{
+    if (tc_less_onoff || !z->rt_active) return false;
+    return thermal_guard_ct_tick(&z->guard_state, gin);
+}
+
 /* MED-5: a ride-through zone whose TC reads valid again (debounce running, or flap-latched) has no guard 5 of its own; its raw reading is
  * checked against the zone's max temperature here. true = escalate MAX_TEMP (global). */
 bool ridethru_maxtemp_trip(uint8_t zi, float raw_c, bool sensor_ok)
