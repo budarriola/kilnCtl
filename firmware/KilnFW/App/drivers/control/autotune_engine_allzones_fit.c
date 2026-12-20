@@ -378,7 +378,7 @@ float az_ws_est_remaining_s(const az_ws_t *w, float mean_c, bool in_candle_hold,
     float t = 0.0f, at = mean_c;
     if (w->ph == AZ_P_RAMP) {
         if (in_candle_ramp) {
-            t += (AUTOTUNE_AZ_CANDLE_TARGET_C - at) / w->candle_rate_c_per_hr * 3600.0f + AUTOTUNE_AZ_CANDLE_HOLD_S;
+            t += (AUTOTUNE_AZ_CANDLE_TARGET_C - at) / (w->candle_rate_c_per_hr > 1.0f ? w->candle_rate_c_per_hr : 1.0f) * 3600.0f + AUTOTUNE_AZ_CANDLE_HOLD_S;
             at = AUTOTUNE_AZ_CANDLE_TARGET_C;
         } else if (in_candle_hold) {
             const float done = (float)w->dwell_ticks;

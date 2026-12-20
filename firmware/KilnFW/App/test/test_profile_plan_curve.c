@@ -115,6 +115,10 @@ static void test_open_dwell_is_unknown(void)
     int64_t total = profile_feasibility_plan_curve(segs, 2, 20.0f, points, 8, &count);
     TEST_CHECK(total == -1, "open dwell must make the total unknown (-1)");
     TEST_CHECK(count == 3, "open dwell emits no hold point (start + 2 arrivals)");
+    profile_segment_t after[3] = { seg(100.0f, 100.0f, 0), seg(200.0f, 100.0f, PROFILE_EXEC_AT_OPEN_DWELL_MIN), seg(300.0f, 100.0f, 0) };
+    count = 0;
+    TEST_CHECK(profile_feasibility_plan_curve(after, 3, 20.0f, points, 8, &count) == -1 && count == 3,
+               "no plan points after the first open dwell");
     TEST_CHECK(count == 3 && points[2].t < 100000.0f, "no huge plateau in the polyline");
     profile_segment_t ok[1] = { seg(100.0f, 100.0f, PROFILE_EXEC_AT_OPEN_DWELL_MIN - 1) };
     TEST_CHECK(profile_feasibility_plan_curve(ok, 1, 20.0f, NULL, 0, NULL) > 0, "a long but finite dwell stays known");

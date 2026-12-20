@@ -32,6 +32,9 @@ extern "C" {
 #define PROFILES_MAX_COUNT 100
 #define PROFILE_NAME_MAX_LEN 15
 #define PROFILE_MAX_SEGMENTS 12
+/* E3k: dwell_min of an autotune ZONE_RAMP segment that the executor never ends on its own (the engine ends it).
+ * Its duration is UNKNOWN in plan math (profile_feasibility_plan_curve() reports -1). */
+#define PROFILE_EXEC_AT_OPEN_DWELL_MIN (0xFFFFFFFFu / 60u)
 
 /* profiles_slot_bitmap.h's profiles_slot_bitmap_to_u32()/_from_u32() are now
  * ONLY the legacy single-word migration seam: they let profiles_http.c's

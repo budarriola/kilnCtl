@@ -11572,6 +11572,15 @@ static void test_ea_c3_arrival_gate(void)
     // Planned lower bound: ramp 980 C at 100 C/h = 35280 s + dwell 600 s + cool ramp 400 C/h... all >0.
     float planned = arrival_planned_lower_bound_s(ex.profile.segments, ex.profile.segment_count, ex.run_start_c);
     TEST_CHECK(planned > 35000.0f, "planned lower bound covers the ramps and dwells");
+    {   /* AT-REMAIN MED-1: an autotune open dwell keeps the arrival/weak-release budget effectively unbounded (as before) */
+        profile_segment_t at_seg[1];
+        memset(at_seg, 0, sizeof(at_seg));
+        at_seg[0].seg_kind = PROFILE_SEG_KIND_ZONE_RAMP;
+        at_seg[0].target_c = 100.0f;
+        at_seg[0].ramp_c_per_hr = 100.0f;
+        at_seg[0].dwell_min = PROFILE_EXEC_AT_OPEN_DWELL_MIN;
+        TEST_CHECK(arrival_planned_lower_bound_s(at_seg, 1, 20.0f) > 1.0e9f, "open dwell: arrival budget stays effectively unbounded during an autotune run");
+    }
 
     TEST_CHECK(arrival_segment_is_heating(ex.profile.segments, 2, 0, 20.0f), "first segment above the start is heating");
     TEST_CHECK(!arrival_segment_is_heating(ex.profile.segments, 2, 1, 20.0f), "a cooling segment is unchanged");

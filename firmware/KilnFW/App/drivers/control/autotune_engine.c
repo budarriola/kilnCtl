@@ -2229,9 +2229,11 @@ float autotune_engine_get_est_remaining_s(void)
         return -1.0f;
     }
     xSemaphoreTake(s_at.lock, portMAX_DELAY);
-    float est = state_is_running(s_at.state) ? s_at.est_remaining_s : 0.0f;
+    const bool az = (s_at.state == AUTOTUNE_ENGINE_ALLZONES);
+    const float est = s_at.est_remaining_s;
     xSemaphoreGive(s_at.lock);
-    return est > 0.0f ? est : -1.0f;
+    if (!az) return -1.0f;
+    return (isfinite(est) && est > 0.0f) ? est : 0.0f;
 }
 
 bool autotune_engine_is_active_on_zone(uint8_t zone_index)

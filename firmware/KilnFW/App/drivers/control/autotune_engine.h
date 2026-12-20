@@ -639,7 +639,8 @@ void autotune_engine_compute_rga(const autotune_coupling_matrix_t *m, autotune_r
 bool autotune_engine_is_active(void);
 
 /* The same est_remaining_s autotune_engine_get_status() reports (one source), without the big status copy.
- * -1 when no run is active or the engine has no estimate yet (0). */
+ * While an all-zones run is in progress: the estimate, 0 when it has none yet (a finite, never negative number).
+ * -1 when no all-zones run is in progress (idle, done, aborted, single-zone run). */
 float autotune_engine_get_est_remaining_s(void);
 
 /* True if an autotune run is currently SETTLING/STEPPING on zone_index

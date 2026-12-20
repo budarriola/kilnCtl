@@ -531,7 +531,7 @@ void profile_executor_start_refusal_clear(void);
 #define PROFILE_EXEC_AT_PROFILE_ID 0xFFu
 /* E3k: dwell_min of a ZONE_RAMP segment that the executor never ends on its own (the engine ends it with
  * profile_executor_at_end_hold() or stops). Autotune runs only; the value profile_executor_at_hold_now() writes. */
-#define PROFILE_EXEC_AT_OPEN_DWELL_MIN (0xFFFFFFFFu / 60u)
+/* PROFILE_EXEC_AT_OPEN_DWELL_MIN lives in profiles_types.h (light header; the plan math needs it too). */
 /* E3k backstop: an autotune run whose engine has not called profile_executor_at_snapshot() for this long is halted by the executor tick. */
 #define PROFILE_EXEC_AT_SNAPSHOT_WDT_MS 120000u
 typedef struct {

@@ -559,6 +559,7 @@ static void test_plan_exec_fields_autotune(void)
     memset(&st, 0, sizeof(st));
     st.state = PROFILE_EXEC_RUNNING;
     st.total_elapsed_s = 1000;
+    st.profile_id = PROFILE_EXEC_AT_PROFILE_ID;
 
     f_plan_total = 5000; f_at_est = 46228.0f; /* known plan wins even if an estimate exists */
     dashboard_plan_exec_fields(&st, &total, &el, &rem, &est);
@@ -568,9 +569,18 @@ static void test_plan_exec_fields_autotune(void)
     dashboard_plan_exec_fields(&st, &total, &el, &rem, &est);
     TEST_CHECK(rem == 46228 && total == 47228 && est && el == 1000, "autotune run: remaining = engine est_remaining_s, total = elapsed + remaining");
 
-    f_plan_total = -1; f_at_est = -1.0f; /* no estimate yet */
+    f_plan_total = -1; f_at_est = -1.0f; /* no all-zones run */
     dashboard_plan_exec_fields(&st, &total, &el, &rem, &est);
-    TEST_CHECK(total == -1 && rem == -1 && !est, "unknown plan and no engine estimate stays unknown");
+    TEST_CHECK(total == -1 && rem == -1 && !est, "unknown plan and no engine run stays unknown");
+
+    f_plan_total = -1; f_at_est = 0.0f; /* run in progress, no estimate yet: remaining 0, still an estimate */
+    dashboard_plan_exec_fields(&st, &total, &el, &rem, &est);
+    TEST_CHECK(rem == 0 && total == 1000 && est, "all-zones run with estimate 0 reports remaining 0 (estimate), not unknown");
+
+    st.profile_id = 3; f_plan_total = -1; f_at_est = 46228.0f; /* not the autotune pseudo-profile */
+    dashboard_plan_exec_fields(&st, &total, &el, &rem, &est);
+    TEST_CHECK(rem == -1 && !est, "a stored profile never takes the engine estimate");
+    st.profile_id = PROFILE_EXEC_AT_PROFILE_ID;
 
     st.state = PROFILE_EXEC_FAULTED; f_plan_total = -1; f_at_est = 46228.0f;
     dashboard_plan_exec_fields(&st, &total, &el, &rem, &est);

@@ -8190,6 +8190,7 @@ static void test_e6b_trace(void);
 static void test_e6b_claim_and_signature(void);
 static void test_e3l_dwell_units(void);
 static void test_e3l_review_fixes(void);
+static void test_az_est_remaining_getter(void);
 static void test_az_probe_fields_are_per_zone(void);
 static void test_az_default_t_test_and_order(void);
 
@@ -8380,6 +8381,7 @@ void run_test_autotune_engine_prestart(void)
     test_az_persist_review_fixes();
     test_e6b_claim_and_signature();
     test_e6b_trace();
+    test_az_est_remaining_getter();
     test_az_probe_fields_are_per_zone();
     test_az_default_t_test_and_order();
     test_run_refuses_while_zone_sweep_is_active();
@@ -8965,6 +8967,27 @@ static void test_az_status_and_activity(void)
     TEST_CHECK(st.scope == AUTOTUNE_SCOPE_ZONE && st.az_phase == AUTOTUNE_AZ_NONE && st.tau_climb_s == 0.0f && st.est_remaining_s == 0.0f,
                "begin_run resets the all-zones fields");
     TEST_CHECK(!autotune_engine_is_active_on_zone(2), "and the tuned set");
+}
+
+static void test_az_est_remaining_getter(void)
+{
+    TEST_SECTION("AT-REMAIN: autotune_engine_get_est_remaining_s() is gated on an all-zones run in progress");
+    az_reset();
+    s_at.state = AUTOTUNE_ENGINE_IDLE;
+    s_at.est_remaining_s = 777.0f;
+    TEST_CHECK(autotune_engine_get_est_remaining_s() == -1.0f, "IDLE: -1");
+    s_at.state = AUTOTUNE_ENGINE_ALLZONES;
+    TEST_CHECK(autotune_engine_get_est_remaining_s() == 777.0f, "all-zones run: the same est_remaining_s the status reports");
+    s_at.est_remaining_s = 0.0f;
+    TEST_CHECK(autotune_engine_get_est_remaining_s() == 0.0f, "all-zones run, no estimate yet: 0");
+    s_at.est_remaining_s = NAN;
+    TEST_CHECK(autotune_engine_get_est_remaining_s() == 0.0f, "a NaN estimate reads 0");
+    s_at.est_remaining_s = 777.0f;
+    s_at.state = AUTOTUNE_ENGINE_DONE;
+    TEST_CHECK(autotune_engine_get_est_remaining_s() == -1.0f, "DONE after finish: -1");
+    s_at.state = AUTOTUNE_ENGINE_RELAY_CYCLING;
+    TEST_CHECK(autotune_engine_get_est_remaining_s() == -1.0f, "single-zone run: -1");
+    az_reset();
 }
 
 static void test_az_probe_fields_are_per_zone(void)

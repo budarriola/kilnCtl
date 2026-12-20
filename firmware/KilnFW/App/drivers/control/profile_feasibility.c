@@ -3,7 +3,6 @@
 #include <math.h>
 
 #include "zones_config_accessors.h"
-#include "profile_executor.h" /* PROFILE_EXEC_AT_OPEN_DWELL_MIN */
 
 /* A feasibility colour that changed while the user was looking at it -- the
  * same segment reading OK, then UNREACHABLE, then OK again as they sat on
@@ -434,7 +433,7 @@ int64_t profile_feasibility_plan_curve(const profile_segment_t *segments, uint8_
             /* Open-ended autotune dwell ("the engine ends it"): its length is unknown, same honesty rule as a
              * zero-rate ramp. No hold point (a 2^32 s plateau would wreck the graph), total becomes -1. */
             unknown = true;
-            continue;
+            break; /* nothing after an open dwell has a known start time: no further plan points */
         }
         uint32_t dwell_s = seg->dwell_min * 60u;
         if (dwell_s > 0) {

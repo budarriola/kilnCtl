@@ -622,7 +622,13 @@ bool arrival_segment_is_heating(const profile_segment_t *segs, uint8_t count, ui
  * (ramp_c_per_hr <= 0) has no known duration here and contributes 0 (documented in
  * docs/ELEMENT_AGING_PLAN.md: the budget is conservative), so the budget is never
  * larger than the dashboard's plan (the gate opens sooner, never later, than intended). Kept
- * local instead of calling profile_feasibility_plan_curve() so this module needs no extra link. */
+ * local instead of calling profile_feasibility_plan_curve() so this module needs no extra link.
+ *
+ * AUTOTUNE (AT-REMAIN review MED-1): an executor autotune run uses this too (stretch/arrival gate/weak release are
+ * not gated on at_run). Its open-ended dwell (PROFILE_EXEC_AT_OPEN_DWELL_MIN, "the engine ends it") adds
+ * ~8.6e9 s on purpose-by-effect: the budget is effectively unbounded, so the gate never gives up and the weak-zone
+ * cap never trips while the engine owns the hold. Left as is (pinned by test_ea_c3_arrival_gate). The plan
+ * curve (dashboard) treats the same dwell as unknown instead. */
 float arrival_planned_lower_bound_s(const profile_segment_t *segs, uint8_t count, float start_c)
 {
     float total_s = 0.0f;
