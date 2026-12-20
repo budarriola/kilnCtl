@@ -29,7 +29,7 @@ assert(c.length === 1 && c[0].init && c[0].init.headers['X-Kiln-Background'] ===
 assert(/window\.kcSessionRole\s*=\s*role/.test(APP), 'app.js publishes window.kcSessionRole');
 assert(/X-Kiln-Background"\) != 0/.test(AUTH), 'server passes the background header to the predicate');
 assert(/kc-admin-role/.test(APP) && /addEventListener\('kc-admin-role'/.test(PAGE), 'AF-01: poll when role first becomes admin');
-assert(/lastAutotuneStatus = null;\s*autotuneTrace = \[\];\s*return;/.test(PAGE), 'AF-05: non-admin clears autotune state');
+assert(/lastAutotuneStatus = null;\s*autotuneTrace = \[\];\s*rcClear\(\);\s*return;/.test(PAGE), 'AF-05: non-admin clears autotune state');
 assert(/http_auth_request_touches_session/.test(AUTH), 'AF-02: server uses the pure predicate');
 // E6: an all-zones run (method 'allzones') must not reach the single-zone chart fetch/parse or the PID popup's model_valid branch.
 assert(/st\.method !== 'allzones' && st\.sample_count > 0/.test(PAGE), 'E6: allzones skips the single-zone trace.csv fetch');
@@ -47,7 +47,7 @@ assert(/at\.method !== 'allzones' && \(at\.method === 'relay'/.test(PAGE), 'E6: 
     return new Promise(function () {});
   };
   // Behavioural: drive the real poll with an allzones status and confirm trace.csv is never requested.
-  const harness = 'var lastAutotuneStatus=null,autotuneTrace=[],autotuneLastFetchedCount=-1,wasAutotuneActive=false,autotuneZoneSeries={},autotuneDutySeries=[],autotuneSeriesZone=-1;' +
+  const harness = 'var rcSeq=0;function runCardUpdate(){}function rcClear(){}var lastAutotuneStatus=null,autotuneTrace=[],autotuneLastFetchedCount=-1,wasAutotuneActive=false,autotuneZoneSeries={},autotuneDutySeries=[],autotuneSeriesZone=-1;' +
     'function isAutotuneActive(s){return s==="allzones"||s==="stepping";}function pushCappedPoint(a,p){a.push(p);}function updateChartMode(){}' +
     'function parseAutotuneTraceCsv(t){return[];}function renderAutotune(){}function updateAutotuneUi(){}';
   try {
