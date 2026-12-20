@@ -1148,6 +1148,27 @@ void run_test_thermal_guard(void)
         }
         TEST_CHECK(tripped && tick - 1 >= 13 && tick - 1 <= 14, "G3MARGIN a zone without a CT keeps the 20 C margin");
 
+        /* current flowing (at or above the weld threshold) never extends the margin: with a short configured settle the margin acts before the
+         * 90 s current path could. */
+        {
+            thermal_guard_cfg_t cfg_o = cfg_g;
+            cfg_o.off_settle_s = 30.0f;
+            thermal_guard_reset(&s);
+            in = base_input();
+            in.setpoint_c = 1000.0f;
+            in.measurement_c = 100.0f;
+            in.ct_evidence = true;
+            in.ct_veto = true;
+            in.ct_current_a = 14.0f;
+            in.ct_weld_threshold_a = 3.8f;
+            tripped = false;
+            for (tick = 1; tick <= 60 && !tripped; tick++) {
+                in.measurement_c += 2.5f;
+                tripped = thermal_guard_tick(&s, &cfg_o, &in);
+            }
+            TEST_CHECK(tripped && tick - 1 <= 6, "G3MARGIN current at or above the weld threshold keeps the configured margin (trips at the 30 s settle, before the current path)");
+        }
+
         /* a blind thermocouple (frozen reading, heat on) is caught at exactly the same tick with the veto active as without it. */
         {
             int trip_tick[2] = {0, 0};
