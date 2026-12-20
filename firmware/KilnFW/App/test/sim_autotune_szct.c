@@ -1,4 +1,4 @@
-// sim_autotune_szct (phase-1 study, ROADMAP "fully-off low windows") derived from sim_autotune_engine -- E2 of docs/AUTOTUNE_ALL_ZONES.md (sec 7.5): the engine-in-the-loop harness.
+// sim_autotune_szct (single-zone relay: guard 3 CT evidence in the fully-off low half-cycles) derived from sim_autotune_engine -- E2 of docs/AUTOTUNE_ALL_ZONES.md (sec 7.5): the engine-in-the-loop harness.
 //
 // The REAL autotune_engine*.c (all five files, #included into this one translation unit like
 // test_autotune_engine_prestart.c does) runs against the S1 plant (sim_kiln, sim_kiln_presets.c) at 1 s ticks:
@@ -156,121 +156,117 @@ static bool plant_trustworthy(void)
     return !s_kst.substep_capped;
 }
 
-// ---- szct study: single-zone RELAY run, weld injected at the start of a low half-cycle, CT on / off ----------------
-static int s_ct_mode;            /* 0 = no CT evidence, 1 = ideal CT (tau 5 s fall), 2 = slow CT tau 10 s (20 s decay), 3 = CT tau 5 s + noise 0.4 A */
+// ---- szct: single-zone RELAY run, weld injected at the start of a low half-cycle, CT model on / off ----------------
+// The CT model: 10 A while the relay (as the previous write settled it) is on or the zone is welded, falling with s_ct_tau_s (decay to the 1.5 A
+// threshold = tau * ln(10/1.5) = 1.9 tau, so tau 5 = about 10 s, tau 10 = 20 s, tau 15 = 30 s), plus uniform noise of +-s_ct_noise_a. ct_mode 0 = NO per-zone CT
+// (no hook: ct_evidence stays false, the executor's zero input).
+static int s_ct_mode;
 static float s_ct_tau_s, s_ct_noise_a, s_ct_a;
 static bool s_welded;
 static unsigned s_rng = 12345u;
-static bool s_fixa;                 /* option A: a CT-only guard-3 window keyed on the relay actually written off (thermal_guard_ct_tick) */
-static thermal_guard_state_t s_fixa_gs;
-static int s_cur_i, s_fixa_trip_i;
-static unsigned s_ct_armed_ticks;   /* ticks the engine's guard input had commanded_duty <= 0 (guard 3 window armed) */
+static unsigned s_ct_armed_ticks;   /* ticks the engine's guard input had commanded_duty <= 0 (the heat-off window armed) */
+static unsigned s_ct_off_ticks;     /* ticks the engine's guard input had relay_written_off */
 static float frnd(void) { s_rng = s_rng * 1664525u + 1013904223u; return ((float)(s_rng >> 8) / 8388608.0f) - 1.0f; }
 static void szct_ct_hook(thermal_guard_input_t *gin, uint8_t zi, bool relay_on, float dt_s)
 {
     (void)dt_s; (void)zi;
     if (gin->commanded_duty <= 0.0f) s_ct_armed_ticks++;
+    if (gin->relay_written_off) s_ct_off_ticks++;
     const float target = (relay_on || s_welded) ? 10.0f : 0.0f;
     s_ct_a += (target - s_ct_a) * (target > s_ct_a ? 1.0f : (1.0f - expf(-1.0f / s_ct_tau_s)));
     gin->ct_evidence = true; gin->ct_stale = false; gin->ct_veto = false;
     gin->ct_current_a = s_ct_a + (s_ct_noise_a > 0.0f ? s_ct_noise_a * frnd() : 0.0f);
     if (gin->ct_current_a < 0.0f) gin->ct_current_a = 0.0f;
     gin->ct_weld_threshold_a = 1.5f;
-    if (s_fixa) {   /* the executor-side shape of option A: same gin, but only the CT path, opened by the written-off relay */
-        thermal_guard_input_t g2 = *gin;
-        g2.relay_held_off = !relay_on; g2.on_off_zone = false; g2.commanded_duty = relay_on ? 1.0f : 0.0f; g2.dt_s = 1.0f;
-        if (thermal_guard_ct_tick(&s_fixa_gs, &g2) && s_fixa_trip_i < 0) s_fixa_trip_i = s_cur_i;
-    }
 }
 
 typedef struct {
-    int low_n, low_min, low_max, low_sum;   /* low half-cycles seen (ticks while relay law's branch is low), shortest, longest, sum */
-    int low_on_ticks;                       /* ticks the relay was written ON inside low half-cycles */
-    int low_fully_off_max;                  /* longest run of ticks with the relay actually written off inside a low half-cycle */
-    unsigned armed;                         /* ticks guard 3 window armed (commanded duty 0) */
-    int stopped_tick, weld_tick;
-    int detect_s;                           /* ticks from weld to engine stop (-1 = not stopped) */
-    int fixa_trip_i; float fixa_rise_c;      /* option A: tick of the first CT-only trip (-1 none), rise at that tick */
-    float rise_c;                           /* zone 0 reading rise from weld to stop / run end */
-    char reason[160];
+    int low_n, low_min, low_max, low_sum;   /* low half-cycles seen (ticks while the relay law's branch is low), shortest, longest, sum */
+    unsigned armed, off_ticks;
+    int weld_tick, detect_s;                /* ticks from weld to engine stop (-1 = not stopped) */
+    float rise_c;
+    char reason[96];
     int state;
+    autotune_gains_t gains;
 } szct_out_t;
 
-static void szct_run(const char *preset, bool tube, float setpoint, float d, int ct_mode, bool fixa, bool weld, int weld_after_cycles, int max_ticks, szct_out_t *o)
+static void szct_run(const char *preset, bool tube, float setpoint, int ct_mode, float tau, float noise, bool weld, int max_ticks, szct_out_t *o)
 {
     memset(o, 0, sizeof(*o));
     o->low_min = 1 << 30; o->detect_s = -1;
     at_setup(preset, 1400.0f, true);
     if (tube) for (int z = 0; z < s_kcfg.zone_count; z++) s_kcfg.zone[z].plant.tube_model = SIM_TUBE_TWO_STAGE;
     sim_kiln_reset(&s_kst, &s_kcfg);
-    s_fixa = fixa; memset(&s_fixa_gs, 0, sizeof s_fixa_gs); s_fixa_trip_i = -1; s_cur_i = 0;
-    s_ct_mode = ct_mode; s_ct_a = 0.0f; s_welded = false; s_ct_armed_ticks = 0; s_rng = 12345u;
-    s_ct_tau_s = ct_mode == 2 ? 10.0f : 5.0f; s_ct_noise_a = ct_mode == 3 ? 0.4f : 0.0f;
-    s_stub_g3_hook = (ct_mode || fixa) ? szct_ct_hook : NULL;
+    s_ct_mode = ct_mode; s_ct_a = 0.0f; s_welded = false; s_ct_armed_ticks = 0; s_ct_off_ticks = 0; s_rng = 12345u;
+    s_ct_tau_s = tau; s_ct_noise_a = noise;
+    s_stub_g3_hook = ct_mode ? szct_ct_hook : NULL;
     char err[200] = {0};
-    if (!autotune_engine_run_relay(0, setpoint, d, 2.0f, AUTOTUNE_RULE_TYREUS_LUYBEN, err, sizeof(err))) { snprintf(o->reason, sizeof o->reason, "START REFUSED: %s", err); return; }
-    bool prev_low = false; int low_run = 0, off_run = 0; float t_weld = 0.0f, peak = 0.0f;
-    int i;
+    if (!autotune_engine_run_relay(0, setpoint, 0.35f, 2.0f, AUTOTUNE_RULE_TYREUS_LUYBEN, err, sizeof(err))) { snprintf(o->reason, sizeof o->reason, "START REFUSED: %s", err); return; }
+    bool prev_low = false; int low_run = 0; float t_weld = 0.0f, peak = 0.0f; int i;
     for (i = 0; i < max_ticks; i++) {
-        s_cur_i = i;
         bool run = at_tick(i);
         const bool low = !s_at.relay_on && s_at.state != AUTOTUNE_ENGINE_RELAY_APPROACH;
-        const bool written_off = !(s_relay_state & 1u);
-        if (low) { low_run++; if (!written_off) o->low_on_ticks++; if (written_off) off_run++; else { if (off_run > o->low_fully_off_max) o->low_fully_off_max = off_run; off_run = 0; } }
-        if (prev_low && !low) { if (low_run > 0) { o->low_n++; o->low_sum += low_run; if (low_run < o->low_min) o->low_min = low_run; if (low_run > o->low_max) o->low_max = low_run; } if (off_run > o->low_fully_off_max) o->low_fully_off_max = off_run; low_run = 0; off_run = 0; }
+        if (low) low_run++;
+        if (prev_low && !low && low_run > 0) { o->low_n++; o->low_sum += low_run; if (low_run < o->low_min) o->low_min = low_run; if (low_run > o->low_max) o->low_max = low_run; low_run = 0; }
         prev_low = low;
-        if (weld && !s_welded && low && (int)s_at.relay_cycles_closed >= weld_after_cycles) {
+        if (weld && !s_welded && low && (int)s_at.relay_cycles_closed >= 1) {
             s_welded = true; o->weld_tick = i; sim_kiln_inject_fault(&s_kst, &s_kcfg, 0, SIM_ZONE_FAULT_RELAY_WELDED);
             t_weld = sim_kiln_reading_c(&s_kst, &s_kcfg, 0); peak = t_weld;
         }
-        if (s_welded) { float t = sim_kiln_reading_c(&s_kst, &s_kcfg, 0); if (t > peak) peak = t; if (s_fixa_trip_i == i) o->fixa_rise_c = peak - t_weld; }
-        if (!run) { o->stopped_tick = i; break; }
-        if (!weld && (int)s_at.relay_cycles_closed >= 4 && o->low_n >= 3) { o->stopped_tick = -1; break; }
+        if (s_welded) { float t = sim_kiln_reading_c(&s_kst, &s_kcfg, 0); if (t > peak) peak = t; }
+        if (!run) break;
     }
-    o->fixa_trip_i = s_fixa_trip_i;
-    o->state = (int)s_at.state; o->armed = s_ct_armed_ticks;
-    snprintf(o->reason, sizeof o->reason, "%.150s", s_at.abort_reason);
+    o->state = (int)s_at.state; o->armed = s_ct_armed_ticks; o->off_ticks = s_ct_off_ticks;
+    snprintf(o->reason, sizeof o->reason, "%s", s_at.abort_reason);
+    o->gains = s_at.proposed_gains;
     if (s_welded) { o->detect_s = (i < max_ticks) ? (i - o->weld_tick) : -1; o->rise_c = peak - t_weld; }
     g_test_stub_tick = 0;
 }
 
 static void szct_print(const char *tag, const szct_out_t *o)
 {
-    if (o->fixa_trip_i >= 0 || strstr(tag, "A:")) { printf("%-34s lowon=%d lows=%d fixA_trip=%d detect=%ds rise=%.1fC (engine own: state=%d [%.50s])\n", tag, o->low_on_ticks, o->low_n, o->fixa_trip_i, o->fixa_trip_i >= 0 && o->weld_tick > 0 ? o->fixa_trip_i - o->weld_tick : -1, (double)o->fixa_rise_c, o->state, o->reason); return; }
-    printf("%-34s lowon=%d lows=%d min=%d max=%d avg=%d offrun_max=%d armed=%u | weld@%d detect=%ds rise=%.1fC state=%d [%.80s]\n", tag, o->low_on_ticks, o->low_n,
-           o->low_n ? o->low_min : 0, o->low_max, o->low_n ? o->low_sum / o->low_n : 0, o->low_fully_off_max, o->armed, o->weld_tick, o->detect_s, (double)o->rise_c, o->state, o->reason);
+    printf("%-30s lows=%d min=%d max=%d armed=%u offticks=%u | weld@%d detect=%ds rise=%.1fC state=%d [%.60s]\n", tag, o->low_n, o->low_n ? o->low_min : 0, o->low_max,
+           o->armed, o->off_ticks, o->weld_tick, o->detect_s, (double)o->rise_c, o->state, o->reason);
 }
 
 int main(void)
 {
-    static const struct { const char *name; const char *preset; bool tube; float sp; } K[] = {
-        {"small", "small_tau15_b20", false, 500.0f}, {"small+tube", "small_tau15_b20", true, 500.0f},
-        {"medium", "size_45min_2z", false, 500.0f}, {"medium+tube", "size_45min_2z", true, 500.0f},
-        {"large", "size_3h_3z", false, 500.0f}, {"large+tube", "size_3h_3z", true, 500.0f},
+    static const struct { const char *name; const char *preset; bool tube; int dev_detect_s; } K[] = {
+        /* dev_detect_s: ticks from the weld to the guard 4 stop on origin/dev (measured before this change, identical with and without CT) */
+        {"small", "small_tau15_b20", false, 620}, {"small+tube", "small_tau15_b20", true, 617},
+        {"medium", "size_45min_2z", false, 758}, {"medium+tube", "size_45min_2z", true, 768},
+        {"large", "size_3h_3z", false, 1022},
     };
-    if (!getenv("SZCT_RUN")) { printf("sim_autotune_szct: study harness, set SZCT_RUN=1 to run (skipped)\n"); return 0; }
-    const char *only = getenv("SZCT_ONLY");
-    const float sp_env = getenv("SZCT_SP") ? (float)atof(getenv("SZCT_SP")) : 0.0f;
-    const int maxt = getenv("SZCT_MAXT") ? atoi(getenv("SZCT_MAXT")) : 60000;
+    const float sp = 800.0f;
+    const int maxt = 60000;
     for (size_t k = 0; k < sizeof(K) / sizeof(K[0]); k++) {
-        if (only && !strstr(K[k].name, only)) continue;
-        for (int dd = 0; dd < 2; dd++) {
-            const float d = dd ? 0.5f : 0.35f;
-            const float sp = sp_env > 0.0f ? sp_env : K[k].sp;
-            char tag[96]; szct_out_t o;
-            snprintf(tag, sizeof tag, "%s d=%.2f healthy noCT", K[k].name, (double)d);   szct_run(K[k].preset, K[k].tube, sp, d, 0, false, false, 1, maxt, &o); szct_print(tag, &o);
-            snprintf(tag, sizeof tag, "%s d=%.2f weld noCT", K[k].name, (double)d);      szct_run(K[k].preset, K[k].tube, sp, d, 0, false, true, 1, maxt, &o); szct_print(tag, &o);
-            snprintf(tag, sizeof tag, "%s d=%.2f weld CT", K[k].name, (double)d);        szct_run(K[k].preset, K[k].tube, sp, d, 1, false, true, 1, maxt, &o); szct_print(tag, &o);
-            snprintf(tag, sizeof tag, "%s d=%.2f healthy CT10s", K[k].name, (double)d);  szct_run(K[k].preset, K[k].tube, sp, d, 1, false, false, 1, maxt, &o); szct_print(tag, &o);
-            snprintf(tag, sizeof tag, "%s d=%.2f healthy CT20s", K[k].name, (double)d);  szct_run(K[k].preset, K[k].tube, sp, d, 2, false, false, 1, maxt, &o); szct_print(tag, &o);
-            snprintf(tag, sizeof tag, "%s d=%.2f healthy CTnoise", K[k].name, (double)d);szct_run(K[k].preset, K[k].tube, sp, d, 3, false, false, 1, maxt, &o); szct_print(tag, &o);
-            snprintf(tag, sizeof tag, "A:%s d=%.2f weld CT10s", K[k].name, (double)d);   szct_run(K[k].preset, K[k].tube, sp, d, 1, true, true, 1, maxt, &o); szct_print(tag, &o);
-            snprintf(tag, sizeof tag, "A:%s d=%.2f weld CT20s", K[k].name, (double)d);   szct_run(K[k].preset, K[k].tube, sp, d, 2, true, true, 1, maxt, &o); szct_print(tag, &o);
-            snprintf(tag, sizeof tag, "A:%s d=%.2f weld noCT", K[k].name, (double)d);    szct_run(K[k].preset, K[k].tube, sp, d, 0, true, true, 1, maxt, &o); szct_print(tag, &o);
-            snprintf(tag, sizeof tag, "A:%s d=%.2f healthy CT10s", K[k].name, (double)d);szct_run(K[k].preset, K[k].tube, sp, d, 1, true, false, 1, maxt, &o); szct_print(tag, &o);
-            snprintf(tag, sizeof tag, "A:%s d=%.2f healthy CT20s", K[k].name, (double)d);szct_run(K[k].preset, K[k].tube, sp, d, 2, true, false, 1, maxt, &o); szct_print(tag, &o);
-            snprintf(tag, sizeof tag, "A:%s d=%.2f healthy noise", K[k].name, (double)d);szct_run(K[k].preset, K[k].tube, sp, d, 3, true, false, 1, maxt, &o); szct_print(tag, &o);
+        char tag[96]; szct_out_t base, o;
+        TEST_SECTION(K[k].name);
+        szct_run(K[k].preset, K[k].tube, sp, 0, 5.0f, 0.0f, false, maxt, &base); szct_print("healthy, no CT", &base);
+        TEST_CHECK(base.state == (int)AUTOTUNE_ENGINE_DONE, "healthy run with no CT completes (no trip: the temperature paths stayed unarmed)");
+        TEST_CHECK(base.armed == 0u, "no heat-off window opens in the single-zone relay (low branch stays commanded)");
+        TEST_CHECK(base.low_min >= 120, "every low half-cycle is long enough for the 90 s CT evidence");
+
+        szct_run(K[k].preset, K[k].tube, sp, 0, 5.0f, 0.0f, true, maxt, &o); szct_print("weld, no CT", &o);
+        TEST_CHECK(strstr(o.reason, "drifted") != NULL, "no CT: the weld is caught by guard 4 as before");
+        TEST_CHECK(o.detect_s == K[k].dev_detect_s, "no CT: detection time identical to origin/dev");
+
+        szct_run(K[k].preset, K[k].tube, sp, 1, 5.0f, 0.0f, true, maxt, &o); szct_print("weld, CT 10 s decay", &o);
+        TEST_CHECK(strstr(o.reason, "relay is off but element current is flowing") != NULL, "CT present: the CT path is the deciding rule");
+        TEST_CHECK(o.detect_s > 0 && o.detect_s <= 95, "CT present: weld caught within 95 s");
+        snprintf(tag, sizeof tag, "%s: rise %.1f C in the %d s", K[k].name, (double)o.rise_c, o.detect_s); printf("  %s\n", tag);
+
+        struct { const char *n; float tau, noise; } H[] = { {"healthy, CT 10 s decay", 5.0f, 0.0f}, {"healthy, CT 20 s decay", 10.0f, 0.0f},
+                                                            {"healthy, CT 10 s + 0.4 A noise", 5.0f, 0.4f}, {"healthy, CT 10 s + 1.0 A noise", 5.0f, 1.0f},
+                                                            {"healthy, CT 20 s + 1.0 A noise", 10.0f, 1.0f} };
+        for (size_t h = 0; h < sizeof(H) / sizeof(H[0]); h++) {
+            szct_run(K[k].preset, K[k].tube, sp, 1, H[h].tau, H[h].noise, false, maxt, &o); szct_print(H[h].n, &o);
+            TEST_CHECK(o.state == (int)AUTOTUNE_ENGINE_DONE, "healthy relay with CT: no trip");
+            TEST_CHECK(memcmp(&o.gains, &base.gains, sizeof(o.gains)) == 0, "healthy relay with CT: the stored tuning result equals the undisturbed run");
         }
+        szct_run(K[k].preset, K[k].tube, sp, 1, 15.0f, 0.0f, false, maxt, &o); szct_print("REPORT healthy, CT 30 s decay", &o);
+        szct_run(K[k].preset, K[k].tube, sp, 1, 20.0f, 0.0f, false, maxt, &o); szct_print("REPORT healthy, CT 38 s decay", &o);
     }
-    return 0;
+    printf("\n%d checks, %d failures\n", g_test_count, g_test_failures);
+    return g_test_failures ? 1 : 0;
 }

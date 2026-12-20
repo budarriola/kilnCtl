@@ -242,6 +242,11 @@ typedef struct {
      * off, so guard 3 (runaway / welded relay) arms exactly as at duty 0.
      * Default false = unchanged behaviour for every producer that omits it. */
     bool relay_held_off;
+    /* szct: true when the relay was actually WRITTEN off for this tick's interval while commanded_duty is positive (the single-zone relay engine's low
+     * half-cycle: the heater's minimum on-time floor renders a low duty of 0.15 fully off). Opens ONLY guard 3's CT path (the same guard3_ct_step, same
+     * wait and sustain, restarted by any written-on tick); the margin and rate paths stay unarmed, because a kiln coasts upward after its heat is cut.
+     * Default false = unchanged behaviour for every other producer. */
+    bool relay_written_off;
 
     /* Guard 8's view of the other zones this tick, from the SAME snapshot
      * (profile_executor.c reads every channel once per tick precisely so
@@ -470,6 +475,7 @@ typedef struct {
      * elapsed time cover the same interval -- see thermal_guard.c for the
      * false positive that cost. */
     bool  off_window_active;
+    bool  ct_stretch_active;           /* szct: a CT-only off-stretch is being timed (off_window_elapsed_s) while commanded_duty > 0 */
     float off_window_elapsed_s;
     float runaway_baseline_c;
     float runaway_baseline_lead_c; /* lead_c when runaway_baseline_c was taken */

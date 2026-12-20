@@ -692,6 +692,9 @@ static void autotune_engine_tick_locked_impl(const ThermoChannelSnapshot *pre_lo
          * currently thinks it's driving. STEP leaves this at its zero
          * default and keeps the existing directional test unchanged. */
         .relay_min_swing_c = (s_at.method == AUTOTUNE_METHOD_RELAY) ? (2.0f * s_at.relay_h) : 0.0f,
+        /* szct: the relay run's low half-cycle is commanded 0.15 but the heater's 10 s minimum-on floor renders it fully OFF, so guard 3 never opens
+         * (commanded_duty > 0). The relay WRITTEN off (the previous tick's write, as the CT sample covers) opens only its CT path (thermal_guard.c). */
+        .relay_written_off = (s_at.method == AUTOTUNE_METHOD_RELAY) && !relay_was_on,
     };
     /* g3lag: response_time_s stays at its zero default for this single-zone step/relay engine on purpose (no measured first response of its own: the 300 s
      * unknown-response settle applies). atrelayct: guard 3's CT evidence is the executor's (same code, constants, latch and drift advice), so a welded relay found

@@ -280,11 +280,68 @@ static void g3gate_tests(void)
     }
 }
 
+/* szct: the single-zone relay's low half-cycle: commanded duty positive (0.15), relay actually written off. Only guard 3's CT path may open. */
+static void szct_tests(void)
+{
+    thermal_guard_state_t s;
+    thermal_guard_cfg_t cfg = {.max_temp_c = 1300.0f, .min_temp_c = -20.0f, .sanity_rate_c_per_min = 0.5f};
+    int tick;
+    bool tripped;
+    /* (a) CT current while written off trips after the 30 s wait + 60 s sustain, by the CT rule, at positive commanded duty. */
+    thermal_guard_reset(&s);
+    thermal_guard_input_t in = base_input();
+    in.dt_s = 1.0f;
+    in.commanded_duty = 0.15f;
+    in.relay_written_off = true;
+    in.ct_evidence = true;
+    in.ct_current_a = 10.0f;
+    in.ct_weld_threshold_a = 1.5f;
+    tripped = false;
+    for (tick = 1; tick <= 200 && !tripped; tick++) tripped = thermal_guard_tick(&s, &cfg, &in);
+    TEST_CHECK(tripped && s.reason == THERMAL_GUARD_TRIP_RUNAWAY && strstr(s.detail, "element current is flowing") != NULL, "szct (a) written-off relay + CT current trips by the CT rule at commanded duty 0.15");
+    TEST_CHECK(tripped && tick - 1 >= 90 && tick - 1 <= 95, "szct (a) ...after the 30 s wait and 60 s sustain");
+    /* (b) a single written-on tick inside the stretch restarts the wait. */
+    thermal_guard_reset(&s);
+    tripped = false;
+    int first = -1;
+    for (tick = 1; tick <= 400 && !tripped; tick++) {
+        in.relay_written_off = (tick != 80);
+        tripped = thermal_guard_tick(&s, &cfg, &in);
+        if (tripped) first = tick;
+    }
+    TEST_CHECK(first > 80 + 88 && first <= 80 + 95, "szct (b) one written-on tick restarts the whole 90 s evidence time");
+    /* (c) the temperature paths stay unarmed: a huge rise with no CT evidence and no CT current never trips guard 3. */
+    thermal_guard_reset(&s);
+    in = base_input();
+    in.dt_s = 1.0f;
+    in.commanded_duty = 0.15f;
+    in.relay_written_off = true;
+    tripped = false;
+    for (tick = 1; tick <= 1500 && !tripped; tick++) {
+        in.measurement_c = 20.0f + 0.5f * (float)tick;
+        in.setpoint_c = in.measurement_c;
+        tripped = thermal_guard_tick(&s, &cfg, &in);
+    }
+    TEST_CHECK(!tripped || s.reason != THERMAL_GUARD_TRIP_RUNAWAY, "szct (c) no CT: the margin and rate paths stay unarmed in a written-off low half-cycle");
+    /* (d) CT absent (ct_evidence false) with the flag set never trips on current. */
+    thermal_guard_reset(&s);
+    in = base_input();
+    in.dt_s = 1.0f;
+    in.commanded_duty = 0.15f;
+    in.relay_written_off = true;
+    in.ct_current_a = 10.0f;
+    in.ct_weld_threshold_a = 1.5f;
+    tripped = false;
+    for (tick = 1; tick <= 400 && !tripped; tick++) tripped = thermal_guard_tick(&s, &cfg, &in);
+    TEST_CHECK(!tripped, "szct (d) no per-zone CT evidence: no trip");
+}
+
 void run_test_thermal_guard(void)
 {
     TEST_SECTION("thermal_guard");
     g4c_tests();
     g3gate_tests();
+    szct_tests();
 
     /* Guard 5: absolute max, immediate, no debounce. */
     {

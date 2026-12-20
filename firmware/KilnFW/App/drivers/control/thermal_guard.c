@@ -162,6 +162,7 @@ void thermal_guard_restart_windows(thermal_guard_state_t *state)
     state->g2_start_lead_c = 0.0f;
     state->off_window_active = false;
     state->off_window_elapsed_s = 0.0f;
+    state->ct_stretch_active = false;
     state->runaway_baseline_c = 0.0f;
     state->runaway_baseline_lead_c = 0.0f;
     state->runaway_rate_baseline_valid = false;
@@ -635,10 +636,12 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t 
      * accepted-coverage-gap note. */
     if (in->on_off_zone) {
         state->off_window_active = false;
+        state->ct_stretch_active = false;
         state->runaway_rate_baseline_valid = false;
         state->runaway_prev_rate_valid = false;
         state->ct_weld_s = 0.0f;
     } else if (in->commanded_duty <= 0.0f || in->relay_held_off) {
+        state->ct_stretch_active = false; /* szct: the heat-off window times its own wait */
         /* g3lag 2026-12-19 (first all-zones autotune, tubed TCs, false "welded relay" 160 s after heat-off):
          * 1) rise/rate use the MEASURED reading only (no sheath-lead term, it amplifies noise);
          * 2) TWO delays. The absolute margin is judged from the configured off_settle_s exactly as before
@@ -743,7 +746,22 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t 
         state->off_window_active = false;
         state->runaway_rate_baseline_valid = false;
         state->runaway_prev_rate_valid = false;
-        state->ct_weld_s = 0.0f;
+        if (in->relay_written_off) {
+            /* szct: CT-only off-stretch (commanded duty positive, relay written off): the same guard3_ct_step as the heat-off window, so the same
+             * 30 s wait and 60 s sustain; no baseline, margin or rate is armed. Any written-on tick takes the else below and restarts the wait. */
+            if (!state->ct_stretch_active) {
+                state->ct_stretch_active = true;
+                state->off_window_elapsed_s = 0.0f;
+                state->ct_weld_s = 0.0f;
+                state->ct_stale_s = 0.0f;
+            } else {
+                state->off_window_elapsed_s += in->dt_s;
+                if (guard3_ct_step(state, in)) return true;
+            }
+        } else {
+            state->ct_stretch_active = false;
+            state->ct_weld_s = 0.0f;
+        }
     }
 
     /* --- Guard 4: drift at setpoint -----------------------------------------

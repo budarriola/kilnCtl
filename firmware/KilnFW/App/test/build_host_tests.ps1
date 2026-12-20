@@ -4361,7 +4361,8 @@ try {
     # 120 -> 121: sim_tc_ridethrough_gate (decision 71 ride-through gate)
     # 121 -> 122: autotune_az_persist (persisted all-zones DONE result)
     # 122 -> 123: sim_tube_study (thermocouple tube lag study harness)
-    $totalExpected = 123 - $script:tierSkipped.Count
+    # 123 -> 124: sim_autotune_szct (single-zone relay CT evidence in the low half-cycles)
+    $totalExpected = 124 - $script:tierSkipped.Count
     if ($Only) {
         if ($script:onlySelected.Count -eq 0) {
             Write-Host "-Only '$Only' matched no host-test executable"
