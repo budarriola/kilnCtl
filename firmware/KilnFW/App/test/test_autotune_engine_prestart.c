@@ -11073,7 +11073,7 @@ static void test_atfit(void)
         {
             const bool ok = k_run_all(0.0f, err, sizeof(err));
             const char *a = strstr(err, "predicted run time"), *b = strstr(err, "The stored model says");
-            TEST_CHECK(ok && a != NULL && b != NULL && a < b, "AT-FIT feas: both warnings appear, the run-time one first, joined by a space");
+            TEST_CHECK(ok && a != NULL && b != NULL && a < b && strstr(err, "flagged The stored model") != NULL, "AT-FIT feas: both warnings appear, the run-time one first, joined by a space");
         }
         {
             char tiny[40] = {0};
