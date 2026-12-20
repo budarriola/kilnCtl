@@ -13064,6 +13064,13 @@ static void test_dwell_too_hot_no_progress_bound(void)
     for (int t = 0; t < 3 * 3600; t++) if (!ramp_assist_dwell_too_hot_tick(&ex, 1.0f)) { ended_s = t; break; }
     TEST_CHECK(ended_s >= 1790 && ended_s <= 1810, "heat off again: a fresh 30 min window, then the wait ends");
     hot_tick_setup(&ex, 100.0f);
+    for (int t = 0; t < 1500; t++) (void)ramp_assist_dwell_too_hot_tick(&ex, 1.0f);
+    ex.zones[0].duty = 0.3f; /* heat on for a tick: the window is cleared, the 25 min already counted do not carry over */
+    (void)ramp_assist_dwell_too_hot_tick(&ex, 1.0f);
+    ex.zones[0].duty = 0.0f;
+    for (int t = 0; t < 1000; t++) (void)ramp_assist_dwell_too_hot_tick(&ex, 1.0f);
+    TEST_CHECK(ex.dwell_arrived_hot && ex.hot_stop_zone == -1 && ex.hot_win_s < 1001.0f, "a blocked tick clears the window: heat back off starts a fresh 30 min");
+    hot_tick_setup(&ex, 100.0f);
     ex.zones[1].active = true; ex.zones[1].actual_valid = true; ex.zones[1].actual_c = 300.0f; /* another holding zone above the switch point */
     waited = true;
     for (int t = 0; t < 3 * 3600; t++) if (!ramp_assist_dwell_too_hot_tick(&ex, 1.0f)) { waited = false; break; }
