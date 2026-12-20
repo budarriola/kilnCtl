@@ -188,6 +188,13 @@ typedef struct {
      * lock-time and total-time numbers are the freeze-only upper bound (ramp locks only unless dwell_lock is set).
      * `ramp_assist` (below) switches that on. */
     float          ramp_lock_band_c;
+    /* tc_cfg_tau_s: the zone's configured tc_sheath_tau_s (0 = no compensation, the default, bit-identical to before). The controller (PID, FF, ramp
+     * lock, guards, s_exec actual_c) runs on tc_lag_comp_step()'s lead-compensated reading, exactly like profile_executor.c; every metric and, unless
+     * tc_ident_legacy, every identification input (the trace, the bootstrap's k'/l_meas, the fake executor's reading_c) stays the MEASURED reading
+     * (profile_executor's actual_cal_c). tc_ident_legacy = true reproduces the pre-A1 wiring (identification fed the compensated reading) for the
+     * before/after sim tables. Env overrides (diagnosis): KILN_SFE_TC_TAU, KILN_SFE_TC_LEGACY=1. */
+    float          tc_cfg_tau_s;
+    bool           tc_ident_legacy;
     /* ramp_assist: the firmware's DEFAULT behaviour (ramp_assist_cfg_enabled() true), driven through the REAL
      * profile_executor_ramp_assist.c functions on s_exec: sustained-lag detection (ramp_assist_zone_lag_tick_ex), auto-stretch
      * (ramp_assist_stretch_rate_c_per_s: while a zone lags the lock band the schedule advances at the slowest lagging zone's own achieved

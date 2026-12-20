@@ -84,6 +84,7 @@
 #include "kiln_cfg_store.h"
 #include "kiln_cfg_swap.h"
 #include "heater_output.h"
+#include "tc_lag_comp.h" /* A5: tc_lag_comp_state_t in the relay workspace */
 #include "kiln_io_owner.h"
 #include "ota_state.h" /* ota_http_heat_blocked_by_update() -- heat_interlock.h's own doc comment */
 #include "profile_executor.h"
@@ -1335,6 +1336,8 @@ typedef struct az_ws {
     bool     rl_fast;                      /* the relay ended early: two measured cycles under the period multiple (3) of the heater window (QUICK, NO_RELAY_FIT) */
     bool     rl_k4, rl_fin, rl_fin_ok;     /* the AUTOTUNE K4 claim is held (taken before the stop); a helper asked az_relay_tick to end the run (az_finish once) */
     char     rl_scratch[8];
+    tc_lag_comp_state_t rl_tcl[AAZ_MAX_ZONES]; /* A5: per-slot sheath-lag state, so guard 5 gets raw + max(0, lead) in the relay as everywhere else (the workspace is zeroed at launch) */
+    float    rl_lead_c[AAZ_MAX_ZONES];     /* A5: that state's applied correction (T_est - T_meas), 0 when the zone has no tube */
     float    rl_raw_c[AAZ_MAX_ZONES];      /* the raw (uncalibrated) combined reading per slot: what the guards see */
     bool     rl_peer_ok[AAZ_MAX_ZONES];
     uint16_t rl_off_s[AAZ_MAX_ZONES]; /* E3r: seconds the zone's relay has been written OFF in a row (the relay's own command) */

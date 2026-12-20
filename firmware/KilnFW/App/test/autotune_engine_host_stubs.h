@@ -945,6 +945,21 @@ static uint8_t s_stub_thermo_mask = 0x01;
 /* A6 out-of-order peers: nonzero entry [z] overrides peer zone z's mask (0 keeps the identity mapping). */
 static uint8_t s_stub_peer_mask[MAX31856_CHANNEL_COUNT];
 
+/* A5: the zone's configured thermocouple sheath tau (0 = no tube): the relay phase tracks the lead through it for guard 5. */
+static float s_stub_tc_sheath_tau_s[MAX31856_CHANNEL_COUNT];
+bool zones_config_get_tc_sheath_tau(uint8_t zone_index, float *out_tau_s)
+{
+    if (zone_index >= MAX31856_CHANNEL_COUNT || !out_tau_s) return false;
+    *out_tau_s = s_stub_tc_sheath_tau_s[zone_index];
+    return true;
+}
+bool zones_config_set_tc_sheath_tau(uint8_t zone_index, float tau_s)
+{
+    if (zone_index >= MAX31856_CHANNEL_COUNT || !(tau_s >= 0.0f)) return false;
+    s_stub_tc_sheath_tau_s[zone_index] = tau_s;
+    return true;
+}
+
 bool zones_config_get_thermo_mask(uint8_t zone_index, uint8_t *out_mask)
 {
     /* The configurable mask is the zone under test (zone 0). A6: the engine now reads every PEER

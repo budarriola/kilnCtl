@@ -20,6 +20,7 @@
 #include "profile_executor_internal.h"
 #include "autotune_boot_pi.h"
 #include "autotune_boot_pi_wire.h"
+#include "tc_lag_comp.h"
 
 // ---- symbols profile_executor*.c / zones_config*.c normally provide ----------------------------------------
 s_exec_state_t s_exec;
@@ -534,6 +535,8 @@ struct sfe_session {
     float lag_gain_s[SFE_MAX_ZONES], lag_pow_s[SFE_MAX_ZONES];
     bool adapt_on;
     float last_reading[SFE_MAX_ZONES];
+    float ctl_reading[SFE_MAX_ZONES]; /* what the controller reads: last_reading through tc_lag_comp (== last_reading at tau 0) */
+    tc_lag_comp_state_t tcl[SFE_MAX_ZONES];
     bool prev_cmd[SFE_MAX_ZONES];
     bool relay_state[SFE_MAX_ZONES];
     float duty_out[SFE_MAX_ZONES];
@@ -608,6 +611,12 @@ sfe_session_t *sfe_open(const sfe_cfg_t *cfg_in, sfe_result_t *out)
 
     S->cfg = *cfg_in;
     sfe_cfg_t *cfgp = &S->cfg;
+    {   // A1 diagnosis overrides: the configured sheath tau and the legacy (pre-A1) identification wiring, for the before/after sim tables
+        const char *e = getenv("KILN_SFE_TC_TAU");
+        if (e && *e) cfgp->tc_cfg_tau_s = (float)atof(e);
+        e = getenv("KILN_SFE_TC_LEGACY");
+        if (e && *e) cfgp->tc_ident_legacy = (atoi(e) != 0);
+    }
     S->dt_s = (cfgp->dt_s > 0.0f) ? cfgp->dt_s : 1.0f;
     const float dt_s = S->dt_s;
     S->dt_ms = (uint32_t)(dt_s * 1000.0f + 0.5f);
@@ -683,7 +692,7 @@ sfe_session_t *sfe_open(const sfe_cfg_t *cfg_in, sfe_result_t *out)
     S->adapt_on = (cfgp->adapt.flags != 0);
     for (int i = 0; i < SFE_MAX_ZONES; i++) out->adapt_kp_first_up_s[i] = -1.0f;
     if (S->adapt_on) for (int i = 0; i < NZ; i++) adapt_init(&S->ad[i], &cfgp->adapt, &s_exec.zones[i], ambient_c);
-    for (int i = 0; i < SFE_MAX_ZONES; i++) { S->last_reading[i] = ambient_c; S->ema_read[i] = ambient_c; S->ema_err[i] = 0.0f; }
+    for (int i = 0; i < SFE_MAX_ZONES; i++) { S->last_reading[i] = S->ctl_reading[i] = ambient_c; tc_lag_comp_reset(&S->tcl[i]); S->ema_read[i] = ambient_c; S->ema_err[i] = 0.0f; }
     S->ema_a = dt_s / (SFE_SMOOTH_TAU_S + dt_s);
     S->fcfg = (firing_score_cfg_t){ .band_c = 10.0f };
     S->cur_phase = -1;
@@ -762,7 +771,7 @@ bool sfe_step(sfe_session_t *S)
                 S->seed_ph = -1;
                 s_exec.target_c = P->target; s_exec.target_rate_c_per_s = 0.0f; s_exec.dwelling = true;
                 for (int i = 0; i < NZ; i++) {
-                    s_exec.zones[i].actual_c = S->last_reading[i];
+                    s_exec.zones[i].actual_c = S->ctl_reading[i]; s_exec.zones[i].actual_cal_c = S->last_reading[i];
                     seed_bumpless_with_ff(&s_exec.zones[i], (uint8_t)i, S->seed_u[i]);
                 }
             }
@@ -795,7 +804,7 @@ bool sfe_step(sfe_session_t *S)
 
         // Stage 1: publish every zone's reading (and the neighbour low-pass) before any zone's FF runs.
         for (int i = 0; i < NZ; i++) {
-            s_exec.zones[i].actual_c = S->last_reading[i];
+            s_exec.zones[i].actual_c = S->ctl_reading[i]; s_exec.zones[i].actual_cal_c = S->last_reading[i];
             s_exec.zones[i].actual_valid = true;
             if (S->cfg.use_phase3b) coupling_filter_tick(&s_exec.zones[i], true, dt_s);
         }
@@ -901,6 +910,12 @@ bool sfe_step(sfe_session_t *S)
                 }
             }
             S->last_reading[i] = q;
+            {   // the controller's reading: the configured sheath lag compensation (tau 0 = exact passthrough), as profile_executor.c does per tick
+                bool rst = false;
+                S->ctl_reading[i] = tc_lag_comp_step(&S->tcl[i], S->cfg.tc_cfg_tau_s, q, true, dt_s, &rst);
+                if (rst) s_exec.zones[i].pid_sensor_outage = true;
+            }
+            const float qi = S->cfg.tc_ident_legacy ? S->ctl_reading[i] : q; // what identification sees (A1: the measured reading unless legacy)
             float err = q - sp;
             if (err < -10.0f) { if (S->duty_out[i] >= 0.98f) S->lag_pow_s[i] += dt_s; else S->lag_gain_s[i] += dt_s; }
             if (q > out->max_reading_c[i] || S->t == 0) out->max_reading_c[i] = q;
@@ -925,13 +940,13 @@ bool sfe_step(sfe_session_t *S)
             }
             if (adapt_on) {
                 adapt_t *a = &S->ad[i];
-                a->acc_q += q; a->acc_u += S->relay_state[i] ? 1.0 : 0.0; a->acc_e += err; a->acc_du += S->duty_out[i]; a->acc_n++;
+                a->acc_q += qi; a->acc_u += S->relay_state[i] ? 1.0 : 0.0; a->acc_e += err; a->acc_du += S->duty_out[i]; a->acc_n++;
                 if (S->locked_prev && !(S->cfg.adapt.flags & SFE_AD_EST_IN_LOCK)) a->acc_bad = true;
-                if (S->cfg.adapt.flags & SFE_AD_RATE) adapt_rate_tick(a, &S->cfg.adapt, q, dt_s, out);
-                if (a->kick_on) adapt_kick_tick(a, &S->cfg.adapt, &s_exec.zones[i], (uint8_t)i, q, S->relay_state[i], dt_s, wall_s, in_ramp ? P->rate_c_per_s : 0.0f, out);
-                if (a->use_bp) adapt_bp_tick(a, &s_exec.zones[i], (uint8_t)i, q, S->relay_state[i], S->duty_out[i], dt_s, ambient_c, wall_s, out);
+                if (S->cfg.adapt.flags & SFE_AD_RATE) adapt_rate_tick(a, &S->cfg.adapt, qi, dt_s, out);
+                if (a->kick_on) adapt_kick_tick(a, &S->cfg.adapt, &s_exec.zones[i], (uint8_t)i, qi, S->relay_state[i], dt_s, wall_s, in_ramp ? P->rate_c_per_s : 0.0f, out);
+                if (a->use_bp) adapt_bp_tick(a, &s_exec.zones[i], (uint8_t)i, qi, S->relay_state[i], S->duty_out[i], dt_s, ambient_c, wall_s, out);
                 else {
-                    boot_pi_resp_tick(&a->resp, q, S->relay_state[i], dt_s); // E3z: first-response measurement
+                    boot_pi_resp_tick(&a->resp, qi, S->relay_state[i], dt_s); // E3z: first-response measurement
                     if ((float)a->acc_n * dt_s >= AD_BLK_S) adapt_block_close(a, &S->cfg.adapt, &s_exec.zones[i], (uint8_t)i, ambient_c, wall_s, out);
                 }
             }
@@ -952,7 +967,7 @@ bool sfe_step(sfe_session_t *S)
 
         // Trace of the run so far (appended before the checkpoint check so the hook sees this tick too).
         S->tr_t[S->t] = wall_s; S->tr_sp[S->t] = sp;
-        for (int i = 0; i < SFE_MAX_ZONES; i++) { S->tr_rd[i][S->t] = (i < NZ) ? S->last_reading[i] : 0.0f; S->tr_du[i][S->t] = (i < NZ) ? S->duty_out[i] : 0.0f; }
+        for (int i = 0; i < SFE_MAX_ZONES; i++) { S->tr_rd[i][S->t] = (i < NZ) ? (S->cfg.tc_ident_legacy ? S->ctl_reading[i] : S->last_reading[i]) : 0.0f; S->tr_du[i][S->t] = (i < NZ) ? S->duty_out[i] : 0.0f; }
 
         // Checkpoint gain switch, SFE_CP_ON_REACH: the first tick the mean reading reaches T_cp.
         if (S->cfg.cp.enabled && !S->cp_done && S->cfg.cp.trigger == SFE_CP_ON_REACH) {
@@ -975,9 +990,9 @@ bool sfe_step(sfe_session_t *S)
             const float band = (S->cfg.ramp_lock_band_c > 0.0f) ? S->cfg.ramp_lock_band_c : PROFILE_EXECUTOR_RAMP_LOCK_BAND_C;
             uint8_t lagging = 0;
             for (int i = 0; i < NZ; i++) {
-                s_exec.zones[i].actual_c = S->last_reading[i]; // this tick's reading (profile_executor.c reads before the lock/lag update)
+                s_exec.zones[i].actual_c = S->ctl_reading[i]; s_exec.zones[i].actual_cal_c = S->last_reading[i]; // this tick's reading (profile_executor.c reads before the lock/lag update)
                 s_exec.zones[i].duty = S->duty_out[i];
-                if (S->cfg.ramp_lock_band_c > 0.0f && (sp - S->last_reading[i]) > band) lagging |= (uint8_t)(1u << i);
+                if (S->cfg.ramp_lock_band_c > 0.0f && (sp - S->ctl_reading[i]) > band) lagging |= (uint8_t)(1u << i);
             }
             const bool lock_ok = (lagging == 0);
             for (int i = 0; i < NZ; i++) {
@@ -999,9 +1014,9 @@ bool sfe_step(sfe_session_t *S)
                     float minr = INFINITY, cfg0[SFE_MAX_ZONES] = {0}, bnd[SFE_MAX_ZONES], off0[SFE_MAX_ZONES] = {0};
                     for (int i = 0; i < NZ; i++) {
                         bnd[i] = band;
-                        if ((lagging & (1u << i)) && S->last_reading[i] < minr) minr = S->last_reading[i];
+                        if ((lagging & (1u << i)) && S->ctl_reading[i] < minr) minr = S->ctl_reading[i];
                     }
-                    const float cap = ramp_assist_stretch_cap_c(lagging, (uint8_t)((1u << NZ) - 1u), (uint8_t)NZ, S->last_reading, cfg0, bnd, off0);
+                    const float cap = ramp_assist_stretch_cap_c(lagging, (uint8_t)((1u << NZ) - 1u), (uint8_t)NZ, S->ctl_reading, cfg0, bnd, off0);
                     const float nt = ramp_assist_stretch_target_c(sp, dirn, r, fabsf(P->rate_c_per_s), dt_s, cap);
                     ra_srate = fabsf(nt - sp) / dt_s; /* effective advance (clamped, capped) */
                     out->stretch_adv_c += fabsf(nt - sp);
@@ -1030,7 +1045,7 @@ bool sfe_step(sfe_session_t *S)
             }
         }
 
-        if (S->cfg.trace) S->cfg.trace(S->cfg.trace_ctx, wall_s, S->sp_arr, S->last_reading, S->duty_out, S->relay_state);
+        if (S->cfg.trace) S->cfg.trace(S->cfg.trace_ctx, wall_s, S->sp_arr, S->cfg.tc_ident_legacy ? S->ctl_reading : S->last_reading, S->duty_out, S->relay_state);
 
         if (ra) {
             // advance the schedule clock: commanded rate when the lock is clear and no arrival wait, the stretch rate while stretched

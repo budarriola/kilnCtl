@@ -276,6 +276,10 @@ static bool e3q_plant(const char *preset, sim_kiln_cfg_t *plant)
 {
     if (!sim_kiln_preset_by_name(preset, plant)) return false;
     for (int z = 0; z < plant->zone_count; z++) plant->zone[z].plant.heater_power_w /= (float)m1_ct_of_t(M1_T_TEST_C);
+    {   // A1 scenarios: KILN_E3Q_SENSOR_TAU = the PHYSICAL sheath/tip lag (s) of every zone (the preset's 60 s by default; ~2 = a thermocouple with no tube)
+        const char *s = getenv("KILN_E3Q_SENSOR_TAU");
+        if (s && *s) for (int z = 0; z < plant->zone_count; z++) plant->zone[z].plant.sensor_tau_s = (float)atof(s);
+    }
     return true;
 }
 

@@ -176,7 +176,7 @@ bool profile_executor_at_snapshot(profile_exec_at_snapshot_t *out)
             out->zone[zi].lagging = (s_exec.ramp_lock_lagging_mask & (1u << zi)) != 0;
             out->zone[zi].lag_sustained = z->lag_sustained;
             out->zone[zi].setpoint_c = zone_commanded_setpoint_c(z, zi);
-            out->zone[zi].reading_c = z->actual_c;
+            out->zone[zi].reading_c = isnan(z->actual_c) ? z->actual_c : z->actual_cal_c; /* A1: identification reads the measured (offset-corrected, not lag-compensated) temperature */
             out->zone[zi].duty = z->duty;
             out->zone[zi].on_ticks = s_exec.at_on_ticks[zi];
             out->zone[zi].kprime_c_per_s = s_exec.at_bp[zi].enabled ? s_exec.at_bp[zi].bp.k_est : 0.0f;

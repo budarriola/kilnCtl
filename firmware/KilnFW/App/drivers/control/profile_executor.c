@@ -465,7 +465,7 @@ static void exec_witness_hot_start_tick(void)
         if (zi >= MAX31856_CHANNEL_COUNT) continue;
         const zone_runtime_t *z = &s_exec.zones[zi];
         if (!z->active || !z->actual_valid || isnan(z->actual_c) || !isnan(s_exec.witness.first_reading_c[zi])) continue;
-        fr[zi] = z->actual_c;
+        fr[zi] = z->actual_cal_c;
         any = true;
     }
     if (any) (void)witness_rec_hot_start_update(&s_exec.witness, false, false, false, fr);
@@ -480,7 +480,7 @@ static void exec_score_zone_tick(uint8_t zi, float dt_s)
                            s_exec.segment_index, dt_s);
     /* PID_EXPANSION_PLAN.md Phase 7d, Layer 1: harvest one dwell observation per settled dwell, opt-in per zone,
      * off by default -- see adaptive_tune.c's own doc comment. */
-    adaptive_tune_zone_tick(zi, s_exec.zones[zi].actual_c, s_exec.zones[zi].actual_valid, s_exec.zones[zi].duty,
+    adaptive_tune_zone_tick(zi, s_exec.zones[zi].actual_cal_c, s_exec.zones[zi].actual_valid, s_exec.zones[zi].duty,
                             s_exec.dwelling, s_exec.ambient_c, dt_s);
 }
 
@@ -1517,7 +1517,7 @@ void executor_task_entry(void *arg)
         for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
             if (!s_exec.zones[zi].active || s_exec.zones[zi].faulted) continue;
             /* Heat work: every non-faulted zone with a temperature, monitor-only included. */
-            heatwork_accumulate(&s_exec.zones[zi].hw, s_exec.zones[zi].actual_c, s_exec.zones[zi].actual_valid, dt_s, true);
+            heatwork_accumulate(&s_exec.zones[zi].hw, s_exec.zones[zi].actual_cal_c, s_exec.zones[zi].actual_valid, dt_s, true);
             if (s_exec.zones[zi].monitor_only) continue; /* no setpoint tracking to score */
             exec_score_zone_tick(zi, dt_s); /* E3g (Q16): a no-op for an autotune run */
         }

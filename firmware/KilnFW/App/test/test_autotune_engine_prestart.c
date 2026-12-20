@@ -10578,6 +10578,21 @@ static void test_e3o_relay_guards_case6(void)
     TEST_CHECK(o_to_relay(u3), "to the relay");
     for (int i = 0; i < 300 && k_running(); i++) o_tick();
     TEST_CHECK(k_running() && s_at.az_ws->rl_st == AZ_RL_DRIVE, "the relay is driving");
+    {   /* A5: guard 5 in the relay reads raw + max(0, lead): a zone with a sheath tau sees the lead of a rising reading, a zone without one sees exactly 0 */
+        az_ws_t *rw = s_at.az_ws;
+        TEST_CHECK(zones_config_set_tc_sheath_tau(rw->zi[1], 60.0f) && zones_config_set_tc_sheath_tau(rw->zi[0], 0.0f), "A5: zone 2 carries a 60 s protection tube, zone 1 none");
+        for (int i = 0; i < 40; i++) {
+            s_o_t[0] += 0.2f; s_o_t[1] += 0.2f; s_o_t[2] += 0.2f; /* a steady 0.2 C/s rise on top of the plant */
+            o_stub_temps();
+            (void)autotune_az_task_tick();
+            g_test_stub_tick += 1000u;
+        }
+        const float lead1 = rw->rl_lead_c[1], lead0 = rw->rl_lead_c[0];
+        TEST_CHECK(lead1 > 1.0f, "A5: a rising reading through a 60 s tube gives guard 5 a positive lead in the relay");
+        TEST_CHECK(lead0 == 0.0f, "A5: a zone with no tube has exactly 0 lead (identification and guards unchanged)");
+        TEST_CHECK(zones_config_set_tc_sheath_tau(rw->zi[1], 0.0f), "A5: tube removed again for the rest of the case");
+        for (int i = 0; i < 10; i++) { o_stub_temps(); (void)autotune_az_task_tick(); g_test_stub_tick += 1000u; }
+    }
     {   /* E3r: guard 3's margin follows the relay's own band (the zone coasts and takes its neighbours' heat inside it); never under the configured one */
         az_ws_t *rw = s_at.az_ws;
         const float base = rw->rl_g3_base[2]; /* rl_g3_used is the margin of the LAST zone judged */

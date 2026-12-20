@@ -883,11 +883,11 @@ float zones_config_apply_cal(uint8_t zone_index, float raw_c)
 
 /* Sheath tau 0 (no protection tube): tc_lag_comp is an exact passthrough,
  * so this executable's expectations are unchanged by the lag compensation. */
+static float g_stub_tc_sheath_tau_s[MAX31856_CHANNEL_COUNT]; /* 0 (the default) = no tube; the A1 test sets one */
 bool zones_config_get_tc_sheath_tau(uint8_t zone_index, float *out_tau_s)
 {
-    (void)zone_index;
     if (out_tau_s) {
-        *out_tau_s = 0.0f;
+        *out_tau_s = (zone_index < MAX31856_CHANNEL_COUNT) ? g_stub_tc_sheath_tau_s[zone_index] : 0.0f;
     }
     return true;
 }
@@ -7348,23 +7348,23 @@ static void test_wp7a_hot_start_tick(void)
     memset(&s_exec.zones[0], 0, sizeof(s_exec.zones[0]));
     s_exec.zones[0].active = true;
     s_exec.zones[0].actual_valid = false;
-    s_exec.zones[0].actual_c = NAN;
+    s_exec.zones[0].actual_c = s_exec.zones[0].actual_cal_c = NAN; /* A1: the witness reads the measured series */
     exec_witness_hot_start_tick();
     TEST_CHECK(!s_exec.witness.hot_start, "no valid reading yet: not hot");
     s_exec.zones[0].actual_valid = true;
-    s_exec.zones[0].actual_c = 300.0f;
+    s_exec.zones[0].actual_c = s_exec.zones[0].actual_cal_c = 300.0f; /* A1: the witness reads the measured series */
     exec_witness_hot_start_tick();
     TEST_CHECK(!s_exec.witness.hot_start && s_exec.witness.first_reading_c[0] == 300.0f, "first valid reading 300 C: cold, kept as the first reading");
-    s_exec.zones[0].actual_c = 450.0f;
+    s_exec.zones[0].actual_c = s_exec.zones[0].actual_cal_c = 450.0f; /* A1: the witness reads the measured series */
     exec_witness_hot_start_tick();
     TEST_CHECK(!s_exec.witness.hot_start, "a later reading is not the first reading");
     memset(&s_exec.zones[1], 0, sizeof(s_exec.zones[1]));
     s_exec.zones[1].active = true;
     s_exec.zones[1].actual_valid = true;
-    s_exec.zones[1].actual_c = 600.0f;
+    s_exec.zones[1].actual_c = s_exec.zones[1].actual_cal_c = 600.0f; /* A1: the witness reads the measured series */
     exec_witness_hot_start_tick();
     TEST_CHECK(s_exec.witness.hot_start, "another active zone's late first reading above 400 C: hot start");
-    s_exec.zones[1].actual_c = 20.0f;
+    s_exec.zones[1].actual_c = s_exec.zones[1].actual_cal_c = 20.0f; /* A1: the witness reads the measured series */
     exec_witness_hot_start_tick();
     TEST_CHECK(s_exec.witness.hot_start, "never downgrades");
     memset(&s_exec.zones[0], 0, sizeof(s_exec.zones[0]));
@@ -18501,6 +18501,32 @@ static void test_e3h_hold_now_and_end_hold_ticks(void)
     profile_executor_halt();
 }
 
+/* A1/A2: identification and heat-work read the MEASURED (offset-corrected, not lag-compensated) temperature. With a 60 s tube on zone 1 and a steady rise the
+ * compensated actual_c leads the measured actual_cal_c; the autotune snapshot's reading_c and the heat-work peak must follow actual_cal_c. */
+static void test_a1_identification_reads_measured_temperature(void)
+{
+    TEST_SECTION("A1/A2: the autotune snapshot and heat-work use actual_cal_c, not the lag-compensated actual_c");
+    e3h_tick_start();
+    g_stub_tc_sheath_tau_s[0] = 60.0f;
+    for (int i = 0; i < 80; i++) {
+        set_test_thermo_reading(0, 100.0f + 0.4f * (float)i);
+        set_test_thermo_reading(1, 25.0f);
+        aux_test_run_task_ticks(1);
+    }
+    TEST_CHECK(s_exec.state == PROFILE_EXEC_RUNNING && s_exec.zones[0].actual_valid, "A1: still RUNNING with a valid zone 1 reading");
+    TEST_CHECK(s_exec.zones[0].actual_c > s_exec.zones[0].actual_cal_c + 1.0f, "A1: precondition: the compensated reading leads the measured one on a rising 60 s tube");
+    profile_exec_at_snapshot_t *snap = calloc(1, sizeof(*snap));
+    TEST_CHECK(profile_executor_at_snapshot(snap), "A1: snapshot taken");
+    TEST_CHECK(fabsf(snap->zone[0].reading_c - s_exec.zones[0].actual_cal_c) < 0.05f,
+               "A1: the identification reading is the measured temperature (the last tick's actual_cal_c), not the lag-compensated one");
+    TEST_CHECK(snap->zone[0].reading_c < s_exec.zones[0].actual_c - 1.0f, "A1: and it sits below the compensated control value");
+    TEST_CHECK(s_exec.zones[0].hw.peak_c <= s_exec.zones[0].actual_cal_c + 0.05f && s_exec.zones[0].hw.peak_c > 100.0f,
+               "A2: the heat-work peak is built from the measured series (never above the measured reading)");
+    free(snap);
+    g_stub_tc_sheath_tau_s[0] = 0.0f;
+    profile_executor_halt();
+}
+
 static void test_e3h_end_hold_refused_when_not_dwelling_and_set_rate(void)
 {
     TEST_SECTION("E3h: end_hold needs a dwell; set_rate applies from the current ramp on and honours the ceiling");
@@ -19320,6 +19346,7 @@ static void run_test_e3g(void)
     test_e3h_refused_without_an_autotune_run();
     test_e3h_hold_now_and_end_hold_ticks();
     test_e3h_end_hold_refused_when_not_dwelling_and_set_rate();
+    test_a1_identification_reads_measured_temperature();
     test_e3h_snapshot_delivered_not_commanded();
     test_e3h_stop_for_handover();
     test_e3k_snapshot_watchdog_backstop();
