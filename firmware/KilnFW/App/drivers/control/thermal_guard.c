@@ -146,6 +146,20 @@ float thermal_guard_natural_cool_rate(float temp_c, float ambient_c, float tau_s
 }
 
 /* The one place the tail rule measures a window (tcdrop: re-check against held readings here). True when the reading rose by at least G4_TAIL_RISE_C. */
+static float g4_model_term(float rate_c_per_min, float period_s)
+{
+    return DRIFT_COOL_FRAC * rate_c_per_min / 60.0f * period_s;
+}
+
+/* The switch point (one definition, also the executor's no-progress bound): true when the model says the kiln cannot reliably fall DRIFT_COOL_MIN_FALL_C over the
+ * window at this temperature (model term under 0.5 C; exactly 0.5 C stays on the fall rule). rate <= 0 / not finite = no usable rate: false (the 0.5 C fall rule alone). */
+bool thermal_guard_g4_tail(float natural_cool_rate_c_per_min, float period_s)
+{
+    if (!isfinite(natural_cool_rate_c_per_min) || !(natural_cool_rate_c_per_min > 0.0f)) return false;
+    if (!(period_s > 0.0f)) period_s = DRIFT_PERIOD_S;
+    return g4_model_term(natural_cool_rate_c_per_min, period_s) < DRIFT_COOL_MIN_FALL_C;
+}
+
 static bool g4_tail_rose(float start_c, float now_c)
 {
     return (now_c - start_c) >= G4_TAIL_RISE_C;
@@ -890,9 +904,9 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t 
                     float need = DRIFT_COOL_MIN_FALL_C;
                     bool tail = false;
                     if (isfinite(rate) && rate > 0.0f) {
-                        float m = DRIFT_COOL_FRAC * rate / 60.0f * drift_period_cfg;
+                        float m = g4_model_term(rate, drift_period_cfg);
                         if (m > need) need = m;
-                        else if (m < DRIFT_COOL_MIN_FALL_C) tail = true; /* coolend: below the switch point, judged by "not rising" */
+                        tail = thermal_guard_g4_tail(rate, drift_period_cfg); /* coolend: below the switch point, judged by "not rising" */
                     }
                     state->cool_tail = tail;
                     state->cool_active = true;

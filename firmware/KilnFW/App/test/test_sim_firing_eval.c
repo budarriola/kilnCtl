@@ -595,6 +595,39 @@ static void nested_trace_cb(void *ctx, float t_s, const float sp[SFE_MAX_ZONES],
     g_nested_ok = sfe_run((const sfe_cfg_t *)ctx, &inner);
 }
 
+// ---- CL-03 no-progress bound in the closed loop -------------------------------------------------------------------
+static void cool_cfg(sfe_cfg_t *cfg, float hold_target_c, bool wait)
+{
+    onenode_cfg(cfg, 800.0f, 0.0f);
+    cfg->plant.zone[0].plant.thermal_mass_j_per_c = 1000.0f; /* tau 400 s: the kiln settles in the sim's time budget */
+    cfg->ramp_lock_band_c = 25.0f;
+    cfg->ramp_assist = true;
+    cfg->cool_hold_wait = wait;
+    cfg->n_seg = 2;
+    cfg->seg[0] = (sfe_seg_t){ .rate_c_per_hr = 600.0f, .target_c = 800.0f, .hold_s = 0.0f };
+    cfg->seg[1] = (sfe_seg_t){ .rate_c_per_hr = 200000.0f, .target_c = hold_target_c, .hold_s = 1200.0f }; /* a step down (2 s ramp) to the hold target: the kiln free-cools to it */
+}
+
+static void test_cool_hold_wait(void)
+{
+    TEST_SECTION("CL-03 bound closed loop: a hold target the kiln reaches waits only until it is there, one it cannot reach starts after the kiln stops cooling");
+    sfe_cfg_t a, b;
+    sfe_result_t ra, rb, rc;
+    cool_cfg(&a, 600.0f, false);
+    cool_cfg(&b, 600.0f, true);
+    TEST_CHECK(sfe_run(&a, &ra) && sfe_run(&b, &rb), "reachable target: both runs complete");
+    printf("  reachable 600 C hold: without the wait %.0f s (timed_out %d), with it %.0f s (timed_out %d), cool wait %.0f s\n", ra.total_s, ra.timed_out, rb.total_s, rb.timed_out, rb.cool_wait_s);
+    TEST_CHECK(!ra.timed_out && !rb.timed_out, "neither run hits the run cap");
+    TEST_CHECK(rb.cool_wait_s > 60.0f && rb.cool_wait_s < 1800.0f, "the descending dwell waits for the kiln to cool (CL-03), and the bound does not cut it: the kiln was still falling");
+    TEST_CHECK(rb.total_s - ra.total_s > 0.9f * rb.cool_wait_s, "the wait delays the schedule by at least itself (the hold is timed at temperature); the run without the bound modelled never waited at all");
+    cool_cfg(&b, -30.0f, true); /* below ambient (20 C): the kiln flattens at ambient, 50 C above the target and 25 C outside the band */
+    TEST_CHECK(sfe_run(&b, &rc), "unreachable target: the run completes");
+    printf("  unreachable -30 C hold: total %.0f s (timed_out %d), cool wait %.0f s\n", rc.total_s, rc.timed_out, rc.cool_wait_s);
+    TEST_CHECK(!rc.timed_out, "the run ends by its schedule, not at the run cap");
+    TEST_CHECK(rc.cool_wait_s > 1800.0f, "the wait lasted at least the 30 min window after the kiln flattened");
+    TEST_CHECK(rc.total_s > rc.cool_wait_s + 1190.0f, "after the bound ended the wait the 20 min hold was timed in full");
+}
+
 static void test_guards_and_defaults(void)
 {
     TEST_SECTION("re-entry guard, degenerate bootstrap, firmware defaults");
@@ -1667,6 +1700,7 @@ int main(void)
     test_firmware_paths_live();
     test_ramp_assist();
     test_stretch_cap();
+    test_cool_hold_wait();
     test_guards_and_defaults();
     test_bootstrap_pi();
     test_adaptation();

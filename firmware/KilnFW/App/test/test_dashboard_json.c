@@ -1644,6 +1644,13 @@ static void test_witness_json_fields_units_and_nulls(void)
     TEST_CHECK(strstr(json, "\"look_note\":\"step_no_hold\",") != NULL && json_looks_complete(json), "WP11: a step peak with no hold and stretch off says so");
     st.witness_look_note = 0;
     st.hold_clock = 0;
+    st.hot_stop_zone = -1;
+    render_witness(json, sizeof json, &st);
+    TEST_CHECK(strstr(json, "hot_stop") == NULL, "CL-03 bound: no stop recorded: no hot_stop keys");
+    st.hot_stop_zone = 1; st.hot_stop_c = 123.46f;
+    render_witness(json, sizeof json, &st);
+    TEST_CHECK(strstr(json, "\"hold_clock\":0,\"hot_stop_zone\":1,\"hot_stop_c\":123.5,") != NULL, "CL-03 bound: hot_stop_zone / hot_stop_c are in the document (one decimal)");
+    st.hot_stop_zone = -1;
     render_witness(json, sizeof json, &st);
     TEST_CHECK(strstr(json, "\"hold_clock\":0,") != NULL, "hold clock status 0 is in the document");
     st.hold_clock = 1;
@@ -1731,8 +1738,8 @@ static void test_witness_json_worst_case_fits_budget(void)
     size_t base = (size_t)snprintf(json, sizeof json, "{");
     size_t o = append_witness_json(json, sizeof json, base, &st, fake_cone_label); /* hook NULL: the object alone */
     const size_t wlen0 = o - base + 48; /* + the trim_drop object ("trim_drop":{"mask":255,"why":255,"zone":255},) appended after it */
-    printf("  witness worst case: %zu bytes of the 896 B budget (hook NULL)\n", wlen0);
-    TEST_CHECK(wlen0 + 64 <= 896, "the witness object (+ trim_drop) fits the 896 B added to the profile_exec buffer with margin");
+    printf("  witness worst case: %zu bytes of the 960 B budget (hook NULL)\n", wlen0);
+    TEST_CHECK(wlen0 + 64 <= 960, "the witness object (+ trim_drop) fits the 960 B added to the profile_exec buffer with margin");
     /* WP10b: with the route's hook (stubbed at its 576 B worst case) the object plus hook fits 896 + the hook budget */
     dashboard_json_set_witness_extra(stub_witness_hook_576);
     base = (size_t)snprintf(json, sizeof json, "{");
@@ -1741,7 +1748,7 @@ static void test_witness_json_worst_case_fits_budget(void)
     const size_t wlen = o - base + 48;
     printf("  witness worst case with the 576 B hook: %zu bytes of %d\n", wlen, 896 + DASHBOARD_JSON_WITNESS_HOOK_BUDGET);
     TEST_CHECK(strstr(json, "\"stub\":\"xxx") != NULL && wlen - wlen0 == 576, "the stub hook's 576 B are in the rendered object");
-    TEST_CHECK(wlen + 64 <= 896 + DASHBOARD_JSON_WITNESS_HOOK_BUDGET, "the witness object + trim_drop + the 576 B hook fit the buffer budget with 64 B margin");
+    TEST_CHECK(wlen + 64 <= 960 + DASHBOARD_JSON_WITNESS_HOOK_BUDGET, "the witness object + trim_drop + the 576 B hook fit the buffer budget with 64 B margin");
     TEST_CHECK(strstr(json, "\"look_due\":\"followup\",\"look_eta_min\":32000,\"look_note\":\"step_no_hold\",") != NULL, "the WP11 look fields are in the worst case");
     /* a full document: witness + the zones array + the closing brace stays complete inside the real buffer */
     o = append_zone_status_json(json, sizeof json, o, &st, false);
@@ -1776,7 +1783,7 @@ static size_t whole_doc_render(char *json, size_t cap, bool faulted, size_t *out
     st.witness_placed_mask = 0x07; st.witness_observed_mask = 0x07; st.witness_anchored_mask = 0x07;
     st.witness_scheduled_dwell_min = -1234; st.witness_added_min = -1234; st.witness_headroom_min = -1234; st.witness_net_min = -12345;
     st.witness_seq = 65535; st.witness_cone_gen = 4294967295u; st.witness_pinned_zone = 2; st.witness_cones_frozen = true;
-    st.witness_look_due = 3; st.witness_look_eta_min = 32000; st.witness_look_note = 1; st.hold_clock = 2;
+    st.witness_look_due = 3; st.witness_look_eta_min = 32000; st.witness_look_note = 1; st.hold_clock = 2; st.hot_stop_zone = 2; st.hot_stop_c = 9999.9f;
     for (int i = 0; i < 3; i++) st.witness_cone_set[i] = 2;
     st.ct_norm_drift_mask = 0x07;
     for (int z = 0; z < MAX31856_CHANNEL_COUNT; z++) {
@@ -1867,6 +1874,7 @@ static void test_exec_tail_order_and_full_document(void)
     st.witness_look_eta_min = 32000;
     st.witness_look_note = 1;
     st.hold_clock = 2;
+    st.hot_stop_zone = 2; st.hot_stop_c = 9999.9f; /* CL-03 bound: the widest value */
     st.ct_norm_drift_mask = 255; /* ctnormdrift: the widest value */
     for (int i = 0; i < MAX31856_CHANNEL_COUNT; i++) st.ct_norm_drift_a[i] = 999.94f;
     for (int i = 0; i < 3; i++) st.witness_cone_set[i] = 2;
@@ -1904,7 +1912,7 @@ static void test_exec_tail_order_and_full_document(void)
         zo = append_zone_status_json(zj, sizeof zj, zo, &st, false);
         const size_t added = tail - (zo - zbase);
         printf("  witness + trim_drop added over the zones array: %zu bytes (fixed part grew 768 -> 896)\n", added);
-        TEST_CHECK(added + 64 <= 896 + DASHBOARD_JSON_WITNESS_HOOK_BUDGET, "witness + trim_drop + the 576 B hook fit the 896 B + hook budget added to the fixed part with 64 B margin");
+        TEST_CHECK(added + 64 <= 960 + DASHBOARD_JSON_WITNESS_HOOK_BUDGET, "witness + trim_drop + the 576 B hook fit the 896 B + hook budget added to the fixed part with 64 B margin");
     }
     dashboard_json_set_witness_extra(NULL);
     /* IDLE: no witness object, the trim_drop and zones still follow */

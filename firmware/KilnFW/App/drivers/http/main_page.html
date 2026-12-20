@@ -2571,6 +2571,12 @@ function coolingNoticeHtml(st) {
   var any = (st.zones || []).some(function (z) { return z.cool_slow === true; });
   return any ? '<div class="row kc-live-value">Cooling slower than programmed: heat is off and the kiln is cooling as fast as it can. The guards keep watching.</div>' : '';
 }
+// CL-03 bound: the dwell wait for a too-hot kiln ended because a zone stopped cooling (witness.hot_stop_zone / witness.hot_stop_c, a temperature in the stored unit).
+function holdStartedHotHtml(st) {
+  var w = st.witness || {};
+  if (!isFiringActive(st.state) || typeof w.hot_stop_zone !== 'number' || w.hot_stop_zone < 0 || typeof w.hot_stop_c !== 'number') return '';
+  return '<div class="row kc-live-value">' + window.kcEscapeHtml(zoneName(w.hot_stop_zone)) + ' stopped cooling at ' + window.kcUnit.fmt(w.hot_stop_c) + '; the hold was started there.</div>';
+}
 function renderExec(st) {
   lastExecStData = st;
   renderWitnessIcon(st);
@@ -2624,6 +2630,7 @@ function renderExec(st) {
     html += '<div class="row fault kc-live-value">' + window.kcEscapeHtml(pauseReasonText(st.pause_reason)) + '</div>';
   }
   html += coolingNoticeHtml(st);
+  html += holdStartedHotHtml(st);
   html += holdClockNoticeHtml(st);
   html += renderRunQualityHeadline(st);
   html += '</div>';

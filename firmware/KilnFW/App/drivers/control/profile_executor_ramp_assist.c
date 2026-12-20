@@ -425,11 +425,80 @@ bool ramp_assist_dwell_too_hot(const s_exec_state_t *ex)
     return ex->dwelling && ex->dwell_arrived_hot && ramp_assist_zones_above_band(ex);
 }
 
+/* g4cool: this zone's natural cooling rate with the heat off at its current temperature, 60 x (T - Tamb) / tau, with the zone's model tau
+ * (ff_enabled means a validated model is present; ff_k_dc only gates its presence; for a loss-model zone ff_tau_s is already the tau at the setpoint)
+ * or, with no usable model (no model, an executor autotune run, tau non-finite or under 60 s), the slowest assumed kiln tau (thermal_guard.h). */
+float exec_zone_natural_cool_rate(const zone_runtime_t *z, float temp_c, float ambient_c)
+{
+    const bool model = z->ff_enabled && z->ff_k_dc > 0.0f;
+    return thermal_guard_natural_cool_rate(temp_c, ambient_c, model ? z->ff_tau_s : 0.0f);
+}
+
+#if defined(_MSC_VER)
+#define HOT_NOINLINE
+#else
+#define HOT_NOINLINE __attribute__((noinline))
+#endif
+/* CL-03 no-progress bound (owner ruling 2026-12-20, coolend). The wait for a too-hot kiln ends when every zone holding it has its heat off, sits BELOW guard 4's switch point
+ * (thermal_guard_g4_tail: there the model says the kiln cannot reliably fall 0.5 C per 600 s, so guard 4 judges only "not rising") and its measured reading (actual minus the lag
+ * lead) neither fell nor rose for a whole EXEC_HOT_WAIT_WINDOW_S. Not a fault: the run continues, the dwell timer runs, and hot_stop_zone / hot_stop_c record where it started.
+ * The reference ratchets only on a real change: a fall of EXEC_HOT_WAIT_FALL_C (progress) or a rise of EXEC_HOT_WAIT_RISE_C (that is guard 4 / guard 3's business, the wait goes on)
+ * restart the window, so noise of under 0.5 C peak to peak around a flat reading can never restart it. A zone with its heat on, or above the switch point (guard 4 still judges
+ * its fall), makes the whole tick not count and clears the window. Invalid and ride-through ticks freeze it. Resume clears it (profile_executor_status.c). */
+HOT_NOINLINE bool ramp_assist_dwell_too_hot_tick(s_exec_state_t *ex, float dt_s)
+{
+    if (!ex->dwelling || !ex->dwell_arrived_hot) {
+        ex->hot_win_s = 0.0f;
+        ex->hot_ref_c = NAN;
+        return false;
+    }
+    float hot_m = NAN;
+    int hot_zone = -1;
+    bool freeze = false, blocked = false;
+    for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
+        const zone_runtime_t *z = &ex->zones[zi];
+        if (!z->active || z->faulted || z->monitor_only || !profile_executor_zone_drives_run(zi)) continue;
+        if (z->rt_active || !z->actual_valid) { freeze = true; continue; }
+        const float above = z->actual_c - exec_zone_hot_ref_c(z, ex->target_c);
+        if (above - EXEC_RAMP_LOCK_BAND_C(zi) <= 0.0f) continue;
+        const float m = z->actual_c - (isfinite(z->tc_lag_corr_c) ? z->tc_lag_corr_c : 0.0f);
+        const float period = z->guard_cfg.drift_period_s;
+        /* at or below ambient the natural rate is 0 (unknown to guard 4): a kiln that cannot be cooling any further is the stalled tail, not a reason to wait on */
+        const bool tail = m <= ex->ambient_c || thermal_guard_g4_tail(exec_zone_natural_cool_rate(z, m, ex->ambient_c), period);
+        if (z->duty > 0.0f || !tail) { blocked = true; continue; }
+        if (isnan(hot_m) || m > hot_m) { hot_m = m; hot_zone = (int)zi; }
+    }
+    if (blocked) { /* a holding zone has heat on or is above the switch point: this bound does not apply, the wait goes on */
+        ex->hot_win_s = 0.0f;
+        ex->hot_ref_c = NAN;
+        return true;
+    }
+    if (isnan(hot_m)) { /* no valid above-band zone: not too hot (or only invalid readings: the ramp lock's business) */
+        if (!freeze) { ex->hot_win_s = 0.0f; ex->hot_ref_c = NAN; }
+        return false;
+    }
+    if (isnan(ex->hot_ref_c) || hot_m <= ex->hot_ref_c - EXEC_HOT_WAIT_FALL_C || hot_m >= ex->hot_ref_c + EXEC_HOT_WAIT_RISE_C) {
+        ex->hot_ref_c = hot_m;
+        ex->hot_win_s = 0.0f;
+    } else if (!freeze) {
+        ex->hot_win_s += dt_s;
+    }
+    if (ex->hot_win_s >= EXEC_HOT_WAIT_WINDOW_S) {
+        ex->hot_stop_c = hot_m;
+        ex->hot_stop_zone = (int8_t)hot_zone;
+        ex->dwell_arrived_hot = false;
+        ex->hot_win_s = 0.0f;
+        ex->hot_ref_c = NAN;
+        return false;
+    }
+    return true;
+}
+
 bool ramp_assist_zones_above_band(const s_exec_state_t *ex)
 {
     for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
         const zone_runtime_t *z = &ex->zones[zi];
-        if (!z->active || z->faulted || z->monitor_only || z->rt_active) { /* decision 71: a ride-through zone's reading must not reset the hold */
+        if (!z->active || z->faulted || z->monitor_only || z->rt_active || !profile_executor_zone_drives_run(zi)) { /* decision 71: a ride-through zone's reading must not reset the hold; coolend: an on/off zone does not follow the shared setpoint (and guard 4 never watches it), it cannot hold the wait */
             continue;
         }
         /* An invalid reading says nothing about direction; the ramp lock

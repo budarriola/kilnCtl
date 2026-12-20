@@ -2300,7 +2300,7 @@ try {
             "`"$(Join-Path $testDir 'sim_firing_eval.c')`" `"$(Join-Path $driversDir 'control/tc_lag_comp.c')`" `"$(Join-Path $testDir 'sim_plant.c')`" `"$(Join-Path $testDir 'sim_kiln_presets.c')`" " +
             "`"$(Join-Path $driversDir 'control/pid.c')`" `"$(Join-Path $driversDir 'control/heater_output.c')`" " +
             "`"$(Join-Path $driversDir 'control/zone_coupling_solve.c')`" `"$(Join-Path $driversDir 'control/profile_executor_feedforward.c')`" " +
-            "`"$(Join-Path $driversDir 'control/firing_score.c')`" `"$(Join-Path $driversDir 'control/profile_executor_ramp_assist.c')`" `"$(Join-Path $driversDir 'control/cone_table.c')`" `"$(Join-Path $driversDir 'control/autotune_boot_pi.c')`" `"$(Join-Path $driversDir 'control/autotune_boot_pi_wire.c')`"" +
+            "`"$(Join-Path $driversDir 'control/firing_score.c')`" `"$(Join-Path $driversDir 'control/profile_executor_ramp_assist.c')`" `"$(Join-Path $driversDir 'control/thermal_guard.c')`" `"$(Join-Path $driversDir 'control/cone_table.c')`" `"$(Join-Path $driversDir 'control/autotune_boot_pi.c')`" `"$(Join-Path $driversDir 'control/autotune_boot_pi_wire.c')`"" +
             " `"$(Join-Path $driversDir 'control/profile_executor_weak_release.c')`" `"$(Join-Path $driversDir 'control/witness_cone.c')`" `"$(Join-Path $driversDir 'control/heatwork_estimator.c')`""
 
     Invoke-HostTestExe -Name "sim_firing_eval" -ExePath $exeSfe -BuildCmd $cmdSfe
@@ -2388,7 +2388,7 @@ try {
             "`"$(Join-Path $testDir 'sim_firing_eval.c')`" `"$(Join-Path $driversDir 'control/tc_lag_comp.c')`" `"$(Join-Path $testDir 'sim_plant.c')`" `"$(Join-Path $testDir 'sim_kiln_presets.c')`" " +
             "`"$(Join-Path $driversDir 'control/pid.c')`" `"$(Join-Path $driversDir 'control/heater_output.c')`" " +
             "`"$(Join-Path $driversDir 'control/zone_coupling_solve.c')`" `"$(Join-Path $driversDir 'control/profile_executor_feedforward.c')`" " +
-            "`"$(Join-Path $driversDir 'control/firing_score.c')`" `"$(Join-Path $driversDir 'control/profile_executor_ramp_assist.c')`" `"$(Join-Path $driversDir 'control/cone_table.c')`" `"$(Join-Path $driversDir 'control/autotune_boot_pi.c')`" `"$(Join-Path $driversDir 'control/autotune_boot_pi_wire.c')`"" +
+            "`"$(Join-Path $driversDir 'control/firing_score.c')`" `"$(Join-Path $driversDir 'control/profile_executor_ramp_assist.c')`" `"$(Join-Path $driversDir 'control/thermal_guard.c')`" `"$(Join-Path $driversDir 'control/cone_table.c')`" `"$(Join-Path $driversDir 'control/autotune_boot_pi.c')`" `"$(Join-Path $driversDir 'control/autotune_boot_pi_wire.c')`"" +
             " `"$(Join-Path $driversDir 'control/profile_executor_weak_release.c')`" `"$(Join-Path $driversDir 'control/witness_cone.c')`" `"$(Join-Path $driversDir 'control/heatwork_estimator.c')`""
     Invoke-HostTestExe -Name "sim_at_fake_exec" -ExePath $exeFx -BuildCmd $cmdFx
 
@@ -4372,7 +4372,8 @@ try {
     # 121 -> 122: autotune_az_persist (persisted all-zones DONE result)
     # 122 -> 123: sim_tube_study (thermocouple tube lag study harness)
     # 123 -> 124: sim_autotune_szct (single-zone relay CT evidence in the low half-cycles)
-    $totalExpected = 124 - $script:tierSkipped.Count
+    # 124 -> 125: sim_cooldown_g4 (CL-03 / coolend guard 4 cool-down tail measurement harness)
+    $totalExpected = 125 - $script:tierSkipped.Count
     if ($Only) {
         if ($script:onlySelected.Count -eq 0) {
             Write-Host "-Only '$Only' matched no host-test executable"

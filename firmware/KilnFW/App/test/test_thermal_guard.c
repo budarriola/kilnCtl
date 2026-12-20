@@ -56,6 +56,87 @@ static void g4c_run(g4c_run_t *r, float t0, float fall_per_tick, float tau_s, fl
     }
 }
 
+
+/* coolend: guard 4 below its switch point (model term under 0.5 C): judged by "not rising", two consecutive rising windows trip. */
+static int g4t_run(thermal_guard_state_t *s, float t0, float delta_per_tick, float rate_c_per_min, float setpoint_c, int ticks)
+{
+    thermal_guard_cfg_t cfg = {.max_temp_c = 1300.0f, .min_temp_c = -20.0f, .sanity_rate_c_per_min = 0.5f, .runaway_margin_c = 1e9f, .runaway_rate_c_per_min = 1e9f}; /* guard 3 inert: this is guard 4 alone */
+    thermal_guard_reset(s);
+    thermal_guard_input_t in = base_input();
+    in.setpoint_c = setpoint_c;
+    in.measurement_c = setpoint_c;
+    in.commanded_duty = 0.5f;
+    (void)thermal_guard_tick(s, &cfg, &in); /* settled */
+    in.commanded_duty = 0.0f;
+    float t = t0;
+    for (int i = 1; i <= ticks; i++) {
+        in.measurement_c = t;
+        in.natural_cool_rate_c_per_min = rate_c_per_min;
+        if (thermal_guard_tick(s, &cfg, &in)) return i;
+        t += delta_per_tick;
+    }
+    return -1;
+}
+
+static void g4tail_tests(void)
+{
+    thermal_guard_state_t s;
+    const float tail_rate = 0.1f; /* model term 0.25 C: under 0.5 C, the kiln cannot reliably fall a measurable amount here */
+    TEST_CHECK(thermal_guard_g4_tail(tail_rate, 600.0f) && !thermal_guard_g4_tail(0.5f, 600.0f) && !thermal_guard_g4_tail(0.0f, 600.0f) &&
+                   !thermal_guard_g4_tail(NAN, 600.0f) && !thermal_guard_g4_tail(-1.0f, 600.0f),
+               "coolend: the switch point helper: small rate = tail, big rate / unknown rate = the fall rule");
+    TEST_CHECK(g4t_run(&s, 60.0f, 0.0f, tail_rate, 20.0f, 360) < 0 && s.cool_exempt_windows >= 5 && s.cool_tail,
+               "coolend: flat tail for 6 windows: no trip (a flat or slow window passes and restarts the clock)");
+    TEST_CHECK(g4t_run(&s, 60.0f, -0.1f / 60.0f, tail_rate, 20.0f, 360) < 0, "coolend: slowly falling tail (0.1 C per window): no trip");
+    TEST_CHECK(g4t_run(&s, 60.0f, 0.9f / 60.0f, tail_rate, 20.0f, 360) < 0, "coolend: rising 0.9 C per window (under the 1.0 C rise bar): no trip");
+    int trip = g4t_run(&s, 60.0f, 1.2f / 60.0f, tail_rate, 20.0f, 360);
+    TEST_CHECK(trip == 120 && s.reason == THERMAL_GUARD_TRIP_DRIFT && strstr(s.detail, "rose again"),
+               "coolend: rising 1.2 C per window trips at the end of the SECOND rising window (tick 120) with the 'rose again' text");
+    {   /* one rising window then flat, then rising again after a passing window: never two in a row */
+        thermal_guard_cfg_t cfg = {.max_temp_c = 1300.0f, .min_temp_c = -20.0f, .sanity_rate_c_per_min = 0.5f, .runaway_margin_c = 1e9f, .runaway_rate_c_per_min = 1e9f};
+        thermal_guard_reset(&s);
+        thermal_guard_input_t in = base_input();
+        in.setpoint_c = 20.0f; in.measurement_c = 20.0f; in.commanded_duty = 0.5f;
+        (void)thermal_guard_tick(&s, &cfg, &in);
+        in.commanded_duty = 0.0f;
+        in.natural_cool_rate_c_per_min = tail_rate;
+        float t = 60.0f;
+        int tr = -1;
+        for (int i = 1; i <= 600 && tr < 0; i++) {
+            int win = (i - 1) / 60; /* windows 0..9: rise on windows 0, 2, 4, 6, 8 (alternating): never consecutive */
+            t += (win % 2 == 0) ? 1.5f / 60.0f : -1.5f / 60.0f;
+            in.measurement_c = t;
+            if (thermal_guard_tick(&s, &cfg, &in)) tr = i;
+        }
+        TEST_CHECK(tr < 0, "coolend: alternating rising and falling windows never trip");
+    }
+    /* boundary: the model term exactly at 0.5 C stays on the fall rule; just under it is the tail */
+    {
+        const float m_at = 0.25f * 0.2f / 60.0f * 600.0f; /* the guard's own expression */
+        TEST_CHECK(thermal_guard_g4_tail(0.2f, 600.0f) == (m_at < 0.5f), "coolend: boundary: rate 0.2 C/min is classified exactly by 'model term < 0.5 C'");
+        TEST_CHECK(thermal_guard_g4_tail(0.199f, 600.0f) && !thermal_guard_g4_tail(0.201f, 600.0f), "coolend: boundary: 0.199 is the tail, 0.201 is not");
+        TEST_CHECK(g4t_run(&s, 60.0f, 0.0f, 0.199f, 20.0f, 180) < 0, "coolend: boundary: flat at rate 0.199 passes (tail)");
+        TEST_CHECK(g4t_run(&s, 60.0f, 0.0f, 0.201f, 20.0f, 180) == 60 && strstr(s.detail, "not falling"), "coolend: boundary: flat at rate 0.201 trips as on dev (fall rule, 60 ticks)");
+    }
+    /* no stored model: the default tau 43200 s puts the switch point at ambient + 144 C (164 C at ambient 20 C) */
+    {
+        float r163 = thermal_guard_natural_cool_rate(163.0f, 20.0f, 0.0f), r165 = thermal_guard_natural_cool_rate(165.0f, 20.0f, 0.0f);
+        TEST_CHECK(g4t_run(&s, 163.0f, 0.0f, r163, 20.0f, 180) < 0 && s.cool_tail, "coolend: no model, flat at 163 C (below the switch point): passes");
+        TEST_CHECK(g4t_run(&s, 165.0f, 0.0f, r165, 20.0f, 180) == 60 && !s.cool_tail && strstr(s.detail, "not falling"), "coolend: no model, flat at 165 C (above): trips at tick 60 exactly as on dev");
+    }
+    /* with a stored model (tau 14600 s) the switch point is T - Ta = tau/300 = 48.7 C */
+    {
+        float r60 = thermal_guard_natural_cool_rate(60.0f, 20.0f, 14600.0f), r70 = thermal_guard_natural_cool_rate(70.0f, 20.0f, 14600.0f);
+        TEST_CHECK(g4t_run(&s, 60.0f, 0.0f, r60, 20.0f, 180) < 0 && s.cool_tail, "coolend: model tau 14600 s, flat at 60 C (40 C over ambient): passes");
+        TEST_CHECK(g4t_run(&s, 70.0f, 0.0f, r70, 20.0f, 180) == 60 && !s.cool_tail, "coolend: model tau 14600 s, flat at 70 C (50 C over ambient, above the switch point): trips at tick 60 as on dev");
+    }
+    /* above the switch point nothing changed: a weld-like rise trips at tick 60 (dev), below it at tick 120 */
+    TEST_CHECK(g4t_run(&s, 300.0f, 1.0f / 6.0f, 0.0f, 20.0f, 180) == 60, "coolend: above the switch point a rising zone trips at tick 60 (identical to dev)");
+    TEST_CHECK(g4t_run(&s, 60.0f, 1.0f / 6.0f, tail_rate, 20.0f, 180) == 120, "coolend: below it a rising zone (10 C per window) trips at tick 120");
+    /* a non-finite or unknown rate keeps the fall rule (never the tail) */
+    TEST_CHECK(g4t_run(&s, 60.0f, 0.0f, 0.0f, 20.0f, 180) == 60, "coolend: an unknown rate (0) keeps the 0.5 C fall rule");
+}
+
 static void g4c_tests(void)
 {
     g4c_run_t r;
@@ -362,6 +443,7 @@ void run_test_thermal_guard(void)
 {
     TEST_SECTION("thermal_guard");
     g4c_tests();
+    g4tail_tests();
     g3gate_tests();
     szct_tests();
 

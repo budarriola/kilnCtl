@@ -21,14 +21,14 @@ function extractFunction(source, name) {
 function mkCtx(unit) {
   const ctx = {
     console,
-    window: { kcUnit: { get: () => unit, label: () => (unit === 'f' ? 'F' : 'C'),
+    window: { kcEscapeHtml: (t) => String(t), kcUnit: { get: () => unit, label: () => (unit === 'f' ? 'F' : 'C'),
       fmt: (v) => (unit === 'f' ? (v * 9 / 5 + 32) : v).toFixed(1) + (unit === 'f' ? 'F' : 'C') } },
     zonesCache: { zones: [{ thermo_mask: 8 }] },
     document: { createElement() { return { className: '', innerHTML: '', style: {} }; } },
     isFiringActive: (x) => x === 'running' || x === 'paused', chColor: () => '#000', zoneName: () => 'Zone 1',
   };
   vm.createContext(ctx);
-  ['fmtDeltaC', 'zoneLagC', 'zoneLagTagHtml', 'coolingNoticeHtml', 'holdClockState', 'holdClockNoticeHtml', 'zoneTileColor', 'relayNumbersForChannel', 'relayStatusHtml',
+  ['fmtDeltaC', 'zoneLagC', 'zoneLagTagHtml', 'coolingNoticeHtml', 'holdStartedHotHtml', 'holdClockState', 'holdClockNoticeHtml', 'zoneTileColor', 'relayNumbersForChannel', 'relayStatusHtml',
    'singleZoneCtTag', 'zoneLoadTagsHtml', 'hwConeLabel', 'heatworkBarHtml', 'zoneHeatworkHtml', 'j7ZoneRows']
     .forEach((n) => vm.runInContext(extractFunction(MAIN, n), ctx));
   vm.runInContext(MAIN.split(/\r?\n/).filter((l) => l.indexOf('var HOLD_RUNNING_TEXT') === 0).join('\n'), ctx);
@@ -37,6 +37,12 @@ function mkCtx(unit) {
 const C = mkCtx('c'), F = mkCtx('f');
 const z = (extra) => Object.assign({ zone: 0, duty: 0.5, actual_valid: true, actual_c: 301.2, tc_lag_corr_cc: 120 }, extra);
 const tags = (ctx, zst, state) => { ctx.st = { state: state || 'running', zones: [zst] }; return vm.runInContext('zoneLoadTagsHtml({}, st, 0)', ctx); };
+// ---- CL-03 bound notice (witness.hot_stop_zone / hot_stop_c: a temperature, shown in the selected unit)
+const hs = (ctx, state, w) => ctx.holdStartedHotHtml({ state: state, witness: w });
+assert(/Zone 1 stopped cooling at 100\.0C; the hold was started there\./.test(hs(C, 'running', { hot_stop_zone: 0, hot_stop_c: 100 })), 'hold-started notice names the zone and the temperature');
+assert(/stopped cooling at 212\.0F/.test(hs(F, 'running', { hot_stop_zone: 0, hot_stop_c: 100 })), 'the temperature follows the selected unit');
+assert(hs(C, 'running', { hot_stop_zone: -1, hot_stop_c: 0 }) === '' && hs(C, 'running', {}) === '' && hs(C, 'done', { hot_stop_zone: 0, hot_stop_c: 100 }) === '', 'hidden with no stop, no witness object, or once the firing is over');
+assert(/holdStartedHotHtml\(st\)/.test(extractFunction(MAIN, 'renderExec')), 'run card (renderExec) renders the hold-started notice');
 // ---- cooling notice (cool_slow only, only while the firing is active)
 const cn = (state, zones) => C.coolingNoticeHtml({ state: state, zones: zones });
 assert(/Cooling slower than programmed: heat is off and the kiln is cooling as fast as it can\. The guards keep watching\./.test(cn('running', [{ cool_slow: true }])), 'notice shown when a zone has cool_slow while running');

@@ -517,6 +517,7 @@ struct sfe_session {
     int nph;
     long total_sched, max_ticks, sched_ticks;
     bool ra;
+    bool cool_dwell_seen; /* cool_hold_wait: the first dwell tick of this dwell has set dwell_arrived_hot */
     double sched_s;
     bool stretched_prev;
     float stretch_rate_prev;
@@ -1009,6 +1010,10 @@ bool sfe_step(sfe_session_t *S)
             s_exec.ramp_lock_held = !lock_ok;
             s_exec.ramp_lock_lagging_mask = lagging;
             s_exec.target_c = sp;
+            if (S->cfg.cool_hold_wait) {
+                if (in_ramp) { s_exec.dwell_arrived_hot = false; S->cool_dwell_seen = false; }
+                else if (!S->cool_dwell_seen) { S->cool_dwell_seen = true; s_exec.hot_ref_c = NAN; s_exec.hot_win_s = 0.0f; for (int i = 0; i < NZ; i++) { s_exec.zones[i].actual_valid = true; s_exec.zones[i].tc_lag_corr_c = S->ctl_reading[i] - S->last_reading[i]; } s_exec.dwell_arrived_hot = ramp_assist_zones_above_band(&s_exec); }
+            }
             s_exec.dwelling = !in_ramp;
             bool arrival_wait = false;
             if (!lock_ok && in_ramp) {
@@ -1035,6 +1040,10 @@ bool sfe_step(sfe_session_t *S)
             if (in_ramp) s_exec.hold_clock_started = false; /* dwell entry clears the latch, as the executor */
             const bool timer_wait = (in_ramp || !lock_ok) ? arrival_wait : hold_clock_wait_tick(&s_exec, arrival_wait); /* arrival_wait stays the all-zones answer for the guards below */
             ra_advance = lock_ok && !timer_wait;
+            if (S->cfg.cool_hold_wait && !in_ramp) {
+                for (int i = 0; i < NZ; i++) s_exec.zones[i].tc_lag_corr_c = S->ctl_reading[i] - S->last_reading[i];
+                if (ramp_assist_dwell_too_hot_tick(&s_exec, dt_s)) { ra_advance = false; out->cool_wait_s += dt_s; }
+            }
             if (in_ramp && !lock_ok) out->ramp_lock_s += dt_s;
             if (!in_ramp && !lock_ok) out->dwell_lock_s += dt_s;
             if (ra_stretched) out->stretch_s += dt_s;

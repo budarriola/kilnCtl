@@ -156,6 +156,7 @@ size_t append_witness_json(char *json, size_t cap, size_t o, const profile_exec_
     /* "step_no_hold": a step peak with no hold and stretch off advances at once, so no look prompt can come (the page says so) */
     o = json_append_clamped(json, cap, o, "\"look_note\":%s,", st->witness_look_note == 1 ? "\"step_no_hold\"" : "null");
     o = json_append_clamped(json, cap, o, "\"hold_clock\":%u,", (unsigned)st->hold_clock);
+    if (st->hot_stop_zone >= 0) o = json_append_clamped(json, cap, o, "\"hot_stop_zone\":%d,\"hot_stop_c\":%.1f,", (int)st->hot_stop_zone, (double)st->hot_stop_c);
     if (s_witness_extra != NULL && o < cap) o = s_witness_extra(json, cap, o, st);
     o = json_append_clamped(json, cap, o, "\"zones\":[");
     bool first = true;

@@ -383,6 +383,8 @@ typedef struct {
     /* EA C3 (docs/ELEMENT_AGING_PLAN.md): largest (target - actual) over the driving zones recorded
      * when the arrival-gated hold ran out of stretch budget and opened anyway; 0 when never. */
     float    target_shortfall_c;
+    float    hot_stop_c;           /* CL-03 bound: the measured reading (C, stored unit) of the zone that stopped cooling when a too-hot dwell wait ended by the bound */
+    int8_t   hot_stop_zone;        /* CL-03 bound: that zone's index; -1 = never this run */
 
     /* PID_EXPANSION_PLAN.md sec 7.3: dwell credit actually SPENT against
      * the most recent dwell's timer, in seconds -- 0.0f for a run started

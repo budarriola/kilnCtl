@@ -482,6 +482,8 @@ bool profile_executor_resume(void)
      * measured dt_s doesn't include the whole pause. */
     s_exec.prev_control_tick = xTaskGetTickCount();
     s_exec.arrival_gate_seg = -1; /* EA C3: restart the stall windows after a pause */
+    s_exec.hot_win_s = 0.0f; /* CL-03 bound: a pause restarts the no-progress window (dwell_arrived_hot stays, so an ended wait is not re-armed) */
+    s_exec.hot_ref_c = NAN;
     s_exec.hold_clock_started = false; /* B2: a pause in the peak hold re-arms the median start (the old gate re-held the timer until the zones were back in band) */
     memset(s_exec.wzr_arr_s, 0, sizeof(s_exec.wzr_arr_s));
     s_exec.arrival_gate_waited = false;
@@ -614,6 +616,7 @@ void profile_executor_get_status(profile_exec_status_t *out)
         return;
     }
     memset(out, 0, sizeof(*out));
+    out->hot_stop_zone = -1; /* CL-03 bound: none (also when idle) */
     out->witness_seg = WITNESS_REC_SEG_NONE; /* WP7a: 0 would name segment 0 */
     out->witness_pinned_zone = -1;           /* WP7b */
     out->witness_look_eta_min = -1;          /* WP11 */
@@ -653,6 +656,8 @@ void profile_executor_get_status(profile_exec_status_t *out)
         out->segment_count = s_exec.profile.segment_count;
         out->dwelling = s_exec.dwelling;
         out->hold_clock = exec_hold_clock_state(&s_exec);
+        out->hot_stop_c = s_exec.hot_stop_c;
+        out->hot_stop_zone = s_exec.hot_stop_zone;
         out->target_c = s_exec.target_c;
         out->segment_elapsed_s = s_exec.segment_elapsed_s;
         out->ramp_lock_held = s_exec.ramp_lock_held;

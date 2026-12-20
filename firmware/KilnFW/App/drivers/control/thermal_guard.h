@@ -550,6 +550,8 @@ typedef struct {
 #define THERMAL_GUARD_TAU_MIN_S 60.0f
 #define THERMAL_GUARD_TAU_MAX_S 43200.0f
 float thermal_guard_natural_cool_rate(float temp_c, float ambient_c, float tau_s);
+/* coolend: guard 4's switch point -- true when the model term (0.25 x natural fall over the window) is under 0.5 C; see thermal_guard.c. period_s <= 0 -> the 600 s default. */
+bool thermal_guard_g4_tail(float natural_cool_rate_c_per_min, float period_s);
 
 /* Guard 3 CT path timing (see the comment block above guard3_ct_step in thermal_guard.c). */
 #define GUARD3_CT_DECAY_S 10.0f

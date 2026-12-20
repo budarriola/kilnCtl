@@ -863,6 +863,10 @@ typedef struct {
     uint8_t segment_index;
     bool dwelling;
     bool dwell_arrived_hot;      /* CL-03: dwell began with a zone above target+band (descending segment) */
+    float hot_ref_c;             /* CL-03 bound: the hottest above-band zone's measured reading when the no-progress window last restarted (NaN: no window) */
+    float hot_win_s;             /* CL-03 bound: seconds in the window without a fall of EXEC_HOT_WAIT_FALL_C */
+    float hot_stop_c;            /* CL-03 bound: the stalled zone's measured reading when the wait ended by the bound (valid when hot_stop_zone >= 0) */
+    int8_t hot_stop_zone;        /* CL-03 bound: that zone's index, -1 = the wait never ended by the bound this run */
     float target_c;              /* shared setpoint, stepped incrementally each tick */
     uint32_t segment_elapsed_s;  /* shared; only advances while ramp-lock is satisfied */
     /* Sub-second carry (0..999 ms) behind segment_elapsed_s/total_elapsed_s: the whole-second
@@ -1930,6 +1934,13 @@ float exec_zone_own_ref_c(const zone_runtime_t *z, float shared_c);
  * physically come down to target. False when dwell_arrived_hot is false, so
  * rising and flat segments are unchanged. */
 bool ramp_assist_dwell_too_hot(const s_exec_state_t *ex);
+/* CL-03 bound: the executor's per-tick form. Same answer, plus the no-progress bound: a 30 min window in which the hottest above-band zone's measured reading fell
+ * less than 0.5 C ends the wait (clears dwell_arrived_hot, records hot_stop_zone / hot_stop_c) -- only when every holding zone has heat off and sits below guard 4's switch point. */
+#define EXEC_HOT_WAIT_WINDOW_S 1800.0f
+#define EXEC_HOT_WAIT_FALL_C 0.5f
+#define EXEC_HOT_WAIT_RISE_C 1.0f /* a rise this big restarts the window (the wait goes on: rising is guard 4's and guard 3's business) */
+float exec_zone_natural_cool_rate(const zone_runtime_t *z, float temp_c, float ambient_c);
+bool ramp_assist_dwell_too_hot_tick(s_exec_state_t *ex, float dt_s);
 
 /* Pure predicate behind it: any active, unfaulted, non-monitor zone with a valid reading above target_c by
  * more than the ramp-lock band. Evaluated once at dwell entry to set dwell_arrived_hot. */

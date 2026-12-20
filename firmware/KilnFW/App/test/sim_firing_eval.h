@@ -217,6 +217,9 @@ typedef struct {
      * ramp_assist_cfg_enabled()). With ramp_assist off this switches the same dwell freeze on (freeze-only + dwell lock). Ignored (always on) when
      * ramp_assist is on. false in sfe_cfg_default so the S3 pins stay bit-identical; the S4 harness sets it. */
     bool           dwell_lock;
+    /* cool_hold_wait (needs ramp_assist): the production CL-03 wait on a descending dwell: the schedule holds while a zone entered the dwell above target + band, ended by the
+     * no-progress bound (ramp_assist_dwell_too_hot_tick). Default off: every existing result is bit-identical. */
+    bool           cool_hold_wait;
     uint16_t       stretch_max_pct;   /* 0 -> RAMP_ASSIST_STRETCH_MAX_PCT_DEFAULT (100) */
     /* Bootstrap option (b): when a zone's |error| re-enters pid_range_c, re-seed its PID bumpless at its last
      * duty via seed_bumpless_with_ff() (pid.c leaves that to the caller). */
@@ -236,6 +239,7 @@ typedef struct {
     int    zone_count;
     long   ticks;
     float  total_s;              /* wall time run */
+    float  cool_wait_s;          /* cool_hold_wait: seconds the dwell waited for a too-hot kiln */
     float  ramp_lock_s;          /* wall time the schedule was frozen by the ramp lock */
     bool   timed_out;            /* did not finish the schedule within 3x its length */
     float  ambient_c;
