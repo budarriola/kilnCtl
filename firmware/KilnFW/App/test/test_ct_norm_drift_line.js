@@ -1,52 +1,73 @@
 /* Node-only test for main_page.html's stored-normal-current drift notice (ctnormdrift): ctDriftLine() builds the run card line from
- * /api/profile_exec "ct_drift" (zone bitmask), the zones list (name, ct_mask, normal_current_a) and /api/status ct_current_a.
- * Extracts the real source and runs it in a Node vm; no DOM needed for the pure function. Wiring is pinned by source scan.
+ * /api/profile_exec "ct_drift" (zone bitmask) and "ct_drift_a" (the window mean current behind each bit) and the zones list (name,
+ * normal_current_a). runCardRender() is exercised for real (fake DOM) so the card shows for the notice alone, also while the run is idle.
  * Run: node firmware/KilnFW/App/test/test_ct_norm_drift_line.js   (exit 0 all-pass, 1 otherwise) */
 'use strict';
 const fs = require('fs');
 const vm = require('vm');
 const { resolveDriversDir, resolveDriverFile } = require('./_drivers_layout.js');
 const SRC = fs.readFileSync(resolveDriverFile(resolveDriversDir(__dirname), 'main_page.html'), 'utf8');
-const LINES = SRC.split('\n').map((l) => l.replace(/\r$/, ''));
 
 let passed = 0, failed = 0;
 function assert(cond, label) {
   if (cond) { passed++; console.log('PASS: ' + label); } else { failed++; console.log('FAIL: ' + label); }
 }
 
-const start = LINES.findIndex((l) => l.indexOf('function ctDriftLine(') === 0);
-if (start < 0) throw new Error('ctDriftLine not found in main_page.html');
-let end = -1;
-for (let i = start + 1; i < LINES.length; i++) { if (LINES[i] === '}') { end = i; break; } }
-const FN = LINES.slice(start, end + 1).join('\n');
-const ctx = {};
+const start = SRC.indexOf('// Run card: an autotune');
+const end = SRC.indexOf('function isAutotuneActive(state) {');
+if (start < 0 || end < 0) throw new Error('run card section not found in main_page.html');
+const els = {};
+['runCard', 'runCardNotice', 'runCardCtDrift', 'runCardText', 'runCardMsg', 'runAbortBtn', 'runAcceptBtn', 'runDiscardBtn', 'runDismissBtn', 'runZonesLink'].forEach((id) => {
+  els[id] = { hidden: true, textContent: '', innerHTML: '', disabled: false, attrs: {}, setAttribute(k, v) { this.attrs[k] = v; }, getAttribute(k) { return this.attrs[k]; } };
+});
+const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+const ctx = {
+  window: { kcSessionRole: 'admin', kcEscapeHtml: esc }, Math, Number, String, Array, Object, JSON, Date, isNaN, console, Promise,
+  setTimeout() { return 1; }, clearTimeout() {}, document: { getElementById: (id) => els[id] },
+  pollAutotune() {}, loadZones() {}, fetch() { return Promise.resolve({}); },
+  zonesCache: { zones: [] },
+};
 vm.createContext(ctx);
-vm.runInContext(FN, ctx);
-const line = (mask, zones, cur) => { ctx.m = mask; ctx.z = zones; ctx.c = cur; return vm.runInContext('ctDriftLine(m, z, c)', ctx); };
+vm.runInContext('function zoneName(zi) { var raw = (zonesCache.zones[zi] && zonesCache.zones[zi].name) || ("Zone " + zi); return window.kcEscapeHtml(raw); }', ctx);
+vm.runInContext(SRC.slice(start, end), ctx);
+const line = (mask, means, zones) => { ctx.m = mask; ctx.a = means; ctx.z = zones; ctx.zonesCache.zones = zones || []; return vm.runInContext('ctDriftLine(m, a, z)', ctx); };
 
 const ZONES = [
-  { name: 'Top', ct_mask: 1, normal_current_a: 7.6 },
-  { name: 'Bottom', ct_mask: 2, normal_current_a: 7.6 },
-  { ct_mask: 4, normal_current_a: 12 },
+  { name: 'Top', normal_current_a: 7.6 },
+  { name: 'Bottom', normal_current_a: 7.6 },
+  { normal_current_a: 12 },
 ];
+const UP = ' If the element was replaced, run Measure Normal Current on the Zones page.';
+const DOWN = ' Check the element and its wiring. Run Measure Normal Current only after replacing an element.';
 
-assert(line(0, ZONES, [13, 7.6, 12]) === '', 'no bit set: no line (hidden)');
-assert(line(1, ZONES, [13.04, 7.6, 12]) ===
-  'Zone Top draws 13.0 A; the stored normal is 7.6 A. Run Measure Normal Current on the Zones page.', 'zone 0 set: name, one-decimal amps, exact wording');
-assert(line(2, ZONES, [13, 5.04, 12]).indexOf('Zone Bottom draws 5.0 A; the stored normal is 7.6 A.') === 0, 'zone 1 set uses its own channel and name');
-assert(line(4, ZONES, [13, 7.6, 18]).indexOf('Zone 3 draws 18.0 A; the stored normal is 12.0 A.') === 0, 'an unnamed zone falls back to its number, amps one decimal');
-const two = line(3, ZONES, [13, 5, 12]);
-assert(two.indexOf('Zone Top draws') === 0 && two.indexOf('Zone Bottom draws') > 0, 'two zones: both named in zone order');
-assert(line(1, ZONES, null).indexOf('Zone Top draws a different current than its stored normal.') === 0, 'no live reading: the line is shown without numbers');
-assert(line(1, ZONES, [null, 7.6, 12]).indexOf('draws a different current') > 0, 'a null channel reading: no numbers');
-assert(line(1, [{ name: 'Top', ct_mask: 1 }], [13, 0, 0]).indexOf('draws a different current') > 0, 'no stored normal known to the page: no numbers');
-assert(line(1, [{ name: 'Top', ct_mask: 3, normal_current_a: 20 }], [13, 7, 0]).indexOf('draws 20.0 A; the stored normal is 20.0 A') > 0, 'multiple channels in a zone mask are summed');
+assert(line(0, [13, 0, 0], ZONES) === '', 'no bit set: no line');
+assert(line(1, [13.04, 0, 0], ZONES) === 'Zone Top draws 13.0 A; the stored normal is 7.6 A.' + UP, 'above normal: exact wording, stored mean, one decimal');
+assert(line(2, [0, 5.04, 0], ZONES) === 'Zone Bottom draws 5.0 A; the stored normal is 7.6 A.' + DOWN, 'below normal: check the element and wiring, measure only after replacing');
+assert(line(4, [0, 0, 18], ZONES) === 'Zone 3 draws 18.0 A; the stored normal is 12.0 A.' + UP, 'an unnamed zone is shown by its number');
+const two = line(3, [13, 5, 0], ZONES);
+assert(two.indexOf('Zone Top draws 13.0 A') === 0 && two.indexOf('Zone Bottom draws 5.0 A') > 0, 'two zones: both lines in zone order');
+assert(line(1, [13, 0, 0], [{ name: 'A&B <x>', normal_current_a: 7.6 }]).indexOf('Zone A&amp;B &lt;x&gt; draws') === 0, 'the page zoneName() helper escapes the name');
+assert(line(1, [9.0, 0, 0], ZONES) === '', 'hidden once the page-held normal is within 20 pct of the stored mean (re-measured: 9.0 vs 7.6 is 18 pct)');
+assert(line(1, [9.2, 0, 0], ZONES) !== '', 'still shown at 21 pct');
+assert(line(1, [13, 0, 0], [{ name: 'Top', normal_current_a: 13.4 }]) === '', 'hidden after the normal was re-measured at the new current');
+assert(line(1, null, ZONES).indexOf('Zone Top draws a different current') === 0, 'no means (older firmware): the line is shown without numbers');
+assert(line(1, [13, 0, 0], [{ name: 'Top' }]).indexOf('draws a different current') > 0, 'no normal held by the page: no numbers');
 
-// wiring pinned by source scan: element, feed from /api/profile_exec, and the card un-hides for the notice alone
+// runCardRender for real: shown for the notice alone, while idle, hidden when cleared
+ctx.zonesCache.zones = ZONES;
+vm.runInContext('rcCtMask = 1; rcCtMeans = [13, 0, 0]; runCardRender();', ctx);
+assert(els.runCard.hidden === false && els.runCardCtDrift.hidden === false && els.runCardCtDrift.innerHTML.indexOf('Zone Top draws 13.0 A') === 0, 'runCardRender: the card and the notice line show for the notice alone');
+vm.runInContext('rcCtMask = 0; rcCtMeans = [0, 0, 0]; runCardRender();', ctx);
+assert(els.runCard.hidden === true && els.runCardCtDrift.hidden === true, 'runCardRender: no bit, card hidden again');
+ctx.zonesCache.zones = [{ name: 'Top', normal_current_a: 13.1 }, ZONES[1], ZONES[2]];
+vm.runInContext('rcCtMask = 1; rcCtMeans = [13, 0, 0]; runCardRender();', ctx);
+assert(els.runCardCtDrift.hidden === true && els.runCard.hidden === true, 'runCardRender: re-measured normal (13.1 vs mean 13.0) hides the notice');
+
+// wiring pinned by source scan: element, the poll feeds mask and means (also when idle), the card shows for the notice alone
 assert(SRC.indexOf('id="runCardCtDrift"') > 0, 'the run card has the notice element');
-assert(/rcCtMask = st && st\.state !== 'idle' \? \(st\.ct_drift \| 0\) : 0;/.test(SRC), 'renderExec feeds ct_drift (cleared while idle)');
+assert(/rcCtMask = st \? \(st\.ct_drift \| 0\) : 0; rcCtMeans = st && st\.ct_drift_a \? st\.ct_drift_a : null;/.test(SRC), 'renderExec feeds ct_drift and ct_drift_a with no idle zeroing');
+assert(!/rcCtCur/.test(SRC), 'the live /api/status current is not used for the notice');
 assert(/document\.getElementById\('runCard'\)\.hidden = !\(m\.show \|\| rcMsg \|\| rcNotice \|\| ctd\);/.test(SRC), 'the run card shows for the notice alone');
-assert(/rcCtCur = data\.ct_current_a \|\| null;/.test(SRC), 'the status poll feeds the live CT currents');
 
 console.log('\n' + passed + ' passed, ' + failed + ' failed');
 process.exit(failed > 0 ? 1 : 0);

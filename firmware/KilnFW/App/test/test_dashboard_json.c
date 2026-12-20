@@ -1764,6 +1764,7 @@ static void test_exec_tail_order_and_full_document(void)
     st.witness_look_eta_min = 32000;
     st.witness_look_note = 1;
     st.ct_norm_drift_mask = 255; /* ctnormdrift: the widest value */
+    for (int i = 0; i < MAX31856_CHANNEL_COUNT; i++) st.ct_norm_drift_a[i] = 999.94f;
     for (int i = 0; i < 3; i++) st.witness_cone_set[i] = 2;
     for (int z = 0; z < MAX31856_CHANNEL_COUNT; z++) {
         st.zones[z].active = true;
@@ -1787,7 +1788,7 @@ static void test_exec_tail_order_and_full_document(void)
     TEST_CHECK(w && t && z && w < t && t < z, "order: witness, trim_drop (with its comma), zones");
     TEST_CHECK(strstr(json, "\"cone_gen\":4294967295") != NULL, "the 32-bit cone generation is not truncated");
     {
-        const char *cd = strstr(t, "\"ct_drift\":255,\"zones\":[");
+        const char *cd = strstr(t, "\"ct_drift\":255,\"ct_drift_a\":[");
         TEST_CHECK(cd != NULL && cd == t + strlen("\"trim_drop\":{\"mask\":255,\"why\":255,\"zone\":255},"), "ctnormdrift: ct_drift sits between trim_drop and zones, worst case 255");
     }
     const size_t tail = o - base;
@@ -1812,11 +1813,19 @@ static void test_exec_tail_order_and_full_document(void)
                "IDLE: no witness, trim_drop first");
     TEST_CHECK(strstr(json, "\"ct_drift\":255,") != NULL, "ctnormdrift: the key is always present (the mask comes from the snapshot)");
     st.ct_norm_drift_mask = 0;
+    for (int i = 0; i < MAX31856_CHANNEL_COUNT; i++) st.ct_norm_drift_a[i] = 0.0f;
     o = (size_t)snprintf(json, sizeof json, "{");
     o = append_exec_witness_zones_json(json, sizeof json, o, &st, fake_cone_label, 0, 0, 0);
     json[o++] = '}';
     json[o] = '\0';
-    TEST_CHECK(json_looks_complete(json) && strstr(json, "\"ct_drift\":0,\"zones\":[") != NULL, "ctnormdrift: no notice reads 0");
+    TEST_CHECK(json_looks_complete(json) && strstr(json, "\"ct_drift\":0,\"ct_drift_a\":[0.0,0.0,0.0],\"zones\":[") != NULL, "ctnormdrift: no notice reads 0");
+    st.ct_norm_drift_mask = 5;
+    st.ct_norm_drift_a[0] = 13.04f; st.ct_norm_drift_a[2] = 5.0f; st.ct_norm_drift_a[1] = NAN;
+    o = (size_t)snprintf(json, sizeof json, "{");
+    o = append_exec_witness_zones_json(json, sizeof json, o, &st, fake_cone_label, 0, 0, 0);
+    json[o++] = '}';
+    json[o] = '\0';
+    TEST_CHECK(json_looks_complete(json) && strstr(json, "\"ct_drift\":5,\"ct_drift_a\":[13.0,0.0,5.0],\"zones\":[") != NULL, "ctnormdrift: the means print with one decimal, NaN prints 0.0");
 }
 
 static void test_trim_drop_json(void)

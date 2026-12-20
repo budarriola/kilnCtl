@@ -421,6 +421,9 @@ static float guard3_response_time(const zone_runtime_t *z, uint8_t zi)
 #define CTN_SET_FRAC 0.25f
 #define CTN_CLEAR_FRAC 0.20f
 static GUARD3_NOINLINE void ctn_drift_tick(uint8_t zi, bool ok, float cur_a, bool relay_on, float dt_s)
+/* relay_on is z->relay_commanded_on: the state apply_relay() actually settled on the PREVIOUS tick (the fill runs before this tick's
+ * apply_relay), which is the interval a CT sample taken now covers. The heater decision (heater_state.relay_on) would also count time
+ * an authority block kept the relay open, and the sample would then read about 0 A. */
 {
     if (!relay_on || !isfinite(dt_s) || dt_s <= 0.0f) {
         if (!relay_on) s_exec.ctn_stretch_s[zi] = 0.0f;
@@ -440,11 +443,19 @@ static GUARD3_NOINLINE void ctn_drift_tick(uint8_t zi, bool ok, float cur_a, boo
     const uint8_t bit = (uint8_t)(1u << zi);
     if (!zones_config_get_normal_current(zi, &norm, &measured) || !measured || !(norm > 0.0f)) {
         s_exec.ctn_mask &= (uint8_t)~bit;
+        s_exec.ctn_mean_a[zi] = 0.0f;
         return;
     }
     const float dev = fabsf(mean - norm) / norm;
-    if (dev > CTN_SET_FRAC) s_exec.ctn_mask |= bit;
-    else if (dev <= CTN_CLEAR_FRAC) s_exec.ctn_mask &= (uint8_t)~bit;
+    if (dev > CTN_SET_FRAC) {
+        s_exec.ctn_mask |= bit;
+        s_exec.ctn_mean_a[zi] = mean;
+    } else if (dev <= CTN_CLEAR_FRAC) {
+        s_exec.ctn_mask &= (uint8_t)~bit;
+        s_exec.ctn_mean_a[zi] = 0.0f;
+    } else if (s_exec.ctn_mask & bit) {
+        s_exec.ctn_mean_a[zi] = mean; /* held: show the latest measurement */
+    }
 }
 
 /* g3lag: fills the guard 3 context of the guard input for zone zi (its own noinline frame keeps these locals off the
@@ -486,7 +497,7 @@ static GUARD3_NOINLINE void guard3_fill_input(thermal_guard_input_t *gin, uint8_
             }
         }
     }
-    ctn_drift_tick(zi, ok, cur_a, z->heater_state.relay_on, dt_s);
+    ctn_drift_tick(zi, ok, cur_a, z->relay_commanded_on, dt_s);
     gin->ct_evidence = ok;
     gin->ct_stale = (ct == G3CT_STALE);
     gin->ct_veto = ok && s_exec.g3_on_a[zi] >= thr_a; /* plausible only if the CT has shown on-current >= threshold */

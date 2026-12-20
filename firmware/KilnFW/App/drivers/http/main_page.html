@@ -1366,7 +1366,6 @@ function renderChannels(data, st) {
   if (safetyDiv) {
     el.appendChild(safetyDiv);
   }
-  rcCtCur = data.ct_current_a || null;
   const currentDiv = renderCurrentCard(data, zonesCache.zones);
   if (currentDiv) {
     el.appendChild(currentDiv);
@@ -2560,7 +2559,7 @@ function renderRunQualityHeadline(st) {
 function renderExec(st) {
   lastExecStData = st;
   renderWitnessIcon(st);
-  rcCtMask = st && st.state !== 'idle' ? (st.ct_drift | 0) : 0; runCardRender();
+  rcCtMask = st ? (st.ct_drift | 0) : 0; rcCtMeans = st && st.ct_drift_a ? st.ct_drift_a : null; runCardRender();
   const card = document.getElementById('execCard');
   const picker = document.getElementById('runPicker');
   // #kilnConfigIndicator is read-only (no action to invite refusal of, see
@@ -4626,35 +4625,34 @@ function rcModel(at, sw, atSeen, swSeen) {
   }
   return m;
 }
-// ctnormdrift: /api/profile_exec "ct_drift" (bit zi = zone zi's own CT reads more than 25 pct off its stored normal current while it heats).
-// Advice only. X is the zone's live CT current (summed over its ct_mask channels), Y its stored normal; without a live reading the amps are left out.
-var rcCtMask = 0, rcCtCur = null;
-function ctDriftLine(mask, zones, ctCur) {
+// ctnormdrift: /api/profile_exec "ct_drift" (bit zi = zone zi's own CT read more than 25 pct off its stored normal current while it heated) and
+// "ct_drift_a" (the window mean current behind each bit). Advice only; kept after the run ends until the next start. A zone's line is hidden once the
+// normal current this page holds for it is within 20 pct of that mean (the operator re-measured). Returns escaped HTML (zoneName() escapes).
+var rcCtMask = 0, rcCtMeans = null;
+function ctDriftLine(mask, means, zones) {
   var parts = [];
   for (var zi = 0; zi < 8; zi++) {
     if (!(mask & (1 << zi))) continue;
     var z = zones && zones[zi];
-    var name = (z && z.name) || String(zi + 1);
-    var x = null;
-    if (z && ctCur && z.ct_mask) {
-      x = 0;
-      for (var ci = 0; ci < ctCur.length; ci++) {
-        if (!(z.ct_mask & (1 << ci))) continue;
-        if (typeof ctCur[ci] === 'number' && isFinite(ctCur[ci])) x += ctCur[ci]; else { x = null; break; }
-      }
-    }
+    var x = means && typeof means[zi] === 'number' && means[zi] > 0 ? means[zi] : null;
     var y = z && z.normal_current_a > 0 ? z.normal_current_a : null;
-    parts.push(x !== null && y !== null && x > 0.5
-      ? 'Zone ' + name + ' draws ' + x.toFixed(1) + ' A; the stored normal is ' + y.toFixed(1) + ' A. Run Measure Normal Current on the Zones page.'
-      : 'Zone ' + name + ' draws a different current than its stored normal. Run Measure Normal Current on the Zones page.');
+    if (x !== null && y !== null && Math.abs(x - y) / y <= 0.2) continue;
+    var who = 'Zone ' + (z && z.name ? zoneName(zi) : String(zi + 1));
+    if (x === null || y === null) {
+      parts.push(who + ' draws a different current than its stored normal. Check the element and its wiring. Run Measure Normal Current only after replacing an element.');
+    } else if (x > y) {
+      parts.push(who + ' draws ' + x.toFixed(1) + ' A; the stored normal is ' + y.toFixed(1) + ' A. If the element was replaced, run Measure Normal Current on the Zones page.');
+    } else {
+      parts.push(who + ' draws ' + x.toFixed(1) + ' A; the stored normal is ' + y.toFixed(1) + ' A. Check the element and its wiring. Run Measure Normal Current only after replacing an element.');
+    }
   }
   return parts.join(' ');
 }
 function runCardRender() {
   var m = rcModel(rcLastAt, rcLastSw, rcAtSeen, rcSwSeen);
-  var ctd = ctDriftLine(rcCtMask, typeof zonesCache !== 'undefined' ? zonesCache.zones : null, rcCtCur);
+  var ctd = ctDriftLine(rcCtMask, rcCtMeans, typeof zonesCache !== 'undefined' ? zonesCache.zones : null);
   var ctel = document.getElementById('runCardCtDrift');
-  ctel.textContent = ctd; ctel.hidden = !ctd;
+  ctel.innerHTML = ctd; ctel.hidden = !ctd;
   if (m.active) rcNoticeShown = true; else if (rcNoticeShown) { rcNotice = ''; rcNoticeShown = false; }
   var note = document.getElementById('runCardNotice');
   note.textContent = rcNotice ? 'Warning: ' + rcNotice : ''; note.hidden = !rcNotice;

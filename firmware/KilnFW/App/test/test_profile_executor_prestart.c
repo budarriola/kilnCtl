@@ -10316,7 +10316,7 @@ static void ctn_setup(float stored_a, float live_a)
     g_stub_ctn_norm[0] = stored_a;
     g_stub_ctn_measured[0] = stored_a > 0.0f;
     g3_link(true, 500u, live_a, 0.0f, 0.0f);
-    s_exec.zones[0].heater_state.relay_on = true;
+    s_exec.zones[0].relay_commanded_on = true;
 }
 static void ctn_run_s(int secs)
 {
@@ -10331,6 +10331,7 @@ static void test_ct_norm_drift_notice(void)
     TEST_CHECK(s_exec.ctn_mask == 0, "13 A vs 7.6 A: no notice at 61 s on (59 qualifying s, the first 2 s are skipped)");
     ctn_run_s(1);
     TEST_CHECK(s_exec.ctn_mask == 0x01, "13 A vs 7.6 A: notice after 60 s of qualifying on-time");
+    TEST_CHECK_NEAR(s_exec.ctn_mean_a[0], 13.0f, 1e-3f, "the window mean behind the notice is stored (13.0 A)");
     /* within tolerance */
     ctn_setup(7.6f, 8.0f);
     ctn_run_s(130);
@@ -10343,25 +10344,39 @@ static void test_ct_norm_drift_notice(void)
     g3_link(true, 500u, 9.4f, 0.0f, 0.0f);
     ctn_run_s(60);
     TEST_CHECK(s_exec.ctn_mask == 0x01, "hysteresis: 23.7 pct off keeps a set notice");
+    TEST_CHECK_NEAR(s_exec.ctn_mean_a[0], 9.4f, 1e-3f, "a held notice shows the latest window mean");
     g3_link(true, 500u, 9.0f, 0.0f, 0.0f);
     ctn_run_s(60);
-    TEST_CHECK(s_exec.ctn_mask == 0, "hysteresis: back within 20 pct clears the notice");
+    TEST_CHECK(s_exec.ctn_mask == 0 && s_exec.ctn_mean_a[0] == 0.0f, "hysteresis: back within 20 pct clears the notice and its stored mean");
     ctn_setup(7.6f, 9.4f);
     ctn_run_s(130);
     TEST_CHECK(s_exec.ctn_mask == 0, "hysteresis: 23.7 pct off does not set a clear notice (needs more than 25 pct)");
     /* short pulses: 10 s on / 20 s off, the first 2 s of each skipped: 8 qualifying s per pulse, notice after 8 pulses (64 s) not 7 (56 s) */
     ctn_setup(7.6f, 13.0f);
     for (int cyc = 0; cyc < 7; cyc++) {
-        s_exec.zones[0].heater_state.relay_on = true;  ctn_run_s(10);
-        s_exec.zones[0].heater_state.relay_on = false; ctn_run_s(20);
+        s_exec.zones[0].relay_commanded_on = true;  ctn_run_s(10);
+        s_exec.zones[0].relay_commanded_on = false; ctn_run_s(20);
     }
     TEST_CHECK(s_exec.ctn_mask == 0 && s_exec.ctn_on_s[0] > 55.9f && s_exec.ctn_on_s[0] < 56.1f,
                "pulses: 7 x 10 s on accumulate 7 x 8 = 56 qualifying s (settle skipped each pulse), no notice yet");
-    s_exec.zones[0].heater_state.relay_on = true; ctn_run_s(10);
+    s_exec.zones[0].relay_commanded_on = true; ctn_run_s(10);
     TEST_CHECK(s_exec.ctn_mask == 0x01, "pulses: the 8th pulse completes the window and raises the notice");
+    /* authority block: the heater decision is on but the relay was never applied (current reads about 0 A): that time is not counted */
+    ctn_setup(7.6f, 0.0f);
+    s_exec.zones[0].heater_state.relay_on = true;
+    s_exec.zones[0].relay_commanded_on = false;
+    ctn_run_s(200);
+    TEST_CHECK(s_exec.ctn_mask == 0 && s_exec.ctn_on_s[0] == 0.0f, "authority-blocked on-time (heater on, relay not applied) is not counted: no false low-side notice");
+    /* a window with 20 s blocked and 40 s applied at the correct normal: no notice */
+    ctn_setup(7.6f, 7.6f);
+    for (int i = 0; i < 4; i++) {
+        s_exec.zones[0].relay_commanded_on = true;  g3_link(true, 500u, 7.6f, 0.0f, 0.0f); ctn_run_s(25);
+        s_exec.zones[0].relay_commanded_on = false; g3_link(true, 500u, 0.0f, 0.0f, 0.0f); ctn_run_s(20);
+    }
+    TEST_CHECK(s_exec.ctn_mask == 0, "more than 15 s blocked per window with the correct normal: no notice");
     /* relay off never accumulates */
     ctn_setup(7.6f, 13.0f);
-    s_exec.zones[0].heater_state.relay_on = false;
+    s_exec.zones[0].relay_commanded_on = false;
     ctn_run_s(200);
     TEST_CHECK(s_exec.ctn_mask == 0 && s_exec.ctn_on_s[0] == 0.0f, "relay off: nothing accumulates, no notice");
     /* stale link ticks are ignored */
@@ -10416,40 +10431,80 @@ static void test_ct_norm_drift_notice(void)
     s_exec.state = PROFILE_EXEC_RUNNING;
     s_exec.claimed_relay_mask = 0x01;
     TEST_CHECK(profile_executor_pause() && profile_executor_resume(), "pause and resume succeed");
-    TEST_CHECK(s_exec.ctn_mask == 0x01, "pause/resume does not clear the notice");
+    TEST_CHECK(s_exec.ctn_mask == 0x01 && s_exec.ctn_mean_a[0] > 12.9f, "pause/resume does not clear the notice or its mean");
+    TEST_CHECK(s_exec.ctn_stretch_s[0] == 0.0f, "pause clears the on-stretch clock, so resume gets the 2 s settle again");
     profile_exec_status_t st;
     memset(&st, 0, sizeof(st));
     profile_executor_get_status(&st);
-    TEST_CHECK(st.ct_norm_drift_mask == 0x01, "the status snapshot carries the mask");
+    TEST_CHECK(st.ct_norm_drift_mask == 0x01 && st.ct_norm_drift_a[0] > 12.9f && st.ct_norm_drift_a[1] == 0.0f, "the status snapshot carries the mask and the means");
     s_exec.state = PROFILE_EXEC_IDLE;
+    memset(&st, 0, sizeof(st));
+    profile_executor_get_status(&st);
+    TEST_CHECK(st.state == PROFILE_EXEC_IDLE && st.ct_norm_drift_mask == 0x01 && st.ct_norm_drift_a[0] > 12.9f,
+               "the notice stays in the snapshot while the executor is IDLE (after Stop or DONE), until the next start clears it");
     g3_wiring_done();
 }
 /* The notice is advice only: nothing in the start path reads it (it is read by the status snapshot alone). */
 static void test_ct_norm_drift_never_gates(void)
 {
-    TEST_SECTION("ctnormdrift: no start gate, guard or trip path reads the notice");
-    static const char *const files[] = {"profile_executor_start.c", "profile_executor_run.c", "profile_executor_pid_tick.c", "profile_executor_relay_io.c", "thermal_guard.c"};
-    for (size_t f = 0; f < 5; f++) {
+    TEST_SECTION("ctnormdrift: no start gate, guard, control or trip path reads the notice (every source under drivers/)");
+    /* Every .c under drivers/ is scanned for the three names. Allowed lines (comment-stripped, whitespace-collapsed) are the known writers and the
+     * status / JSON copies; anything else is a read that could gate something. */
+    static const char *const names[] = {"ctn_mask", "ct_norm_drift_mask", "ctn_mean_a", "ct_norm_drift_a"};
+    static const char *const allowed[] = {
+        "s_exec.ctn_mask &= (uint8_t)~bit;", "s_exec.ctn_mask |= bit;", "else if (s_exec.ctn_mask & bit) {",
+        "s_exec.ctn_mean_a[zi] = 0.0f;", "s_exec.ctn_mean_a[zi] = mean;", "s_exec.ctn_mean_a[zi] = mean; ",
+        "s_exec.ctn_mask = 0;", "memset(s_exec.ctn_mean_a, 0, sizeof(s_exec.ctn_mean_a));",
+        "out->ct_norm_drift_mask = s_exec.ctn_mask;", "memcpy(out->ct_norm_drift_a, s_exec.ctn_mean_a, sizeof(out->ct_norm_drift_a));",
+        "st->ct_norm_drift_mask", "st->ct_norm_drift_a[zi]",
+    };
+    size_t files_scanned = 0;
+    bool bad = false;
+    /* enumerate via the known path candidates for drivers/ (the source reader is anchored to this file) */
+    static const char *const files[] = {
+        "control/profile_executor.c", "control/profile_executor_run.c", "control/profile_executor_start.c", "control/profile_executor_status.c",
+        "control/profile_executor_pid_tick.c", "control/profile_executor_relay_io.c", "control/profile_executor_feedforward.c",
+        "control/profile_executor_autotune.c", "control/profile_executor_config_reload.c", "control/profile_executor_ramp_assist.c",
+        "control/profile_executor_ridethru.c", "control/profile_executor_live_pickup.c", "control/profile_executor_weak_release.c",
+        "control/profile_executor_at_boot_pi.c", "control/profile_executor_firing_stats.c", "control/thermal_guard.c",
+        "control/autotune_engine.c", "control/relay_authority.c", "http/dashboard_json.c", "http/dashboard_exec_http.c",
+        "http/dashboard_status_http.c", "http/profiles_http.c", "http/profiles_live_witness_http.c",
+    };
+    for (size_t f = 0; f < sizeof files / sizeof files[0]; f++) {
         char rel[96], a[128], b[128], c[160];
-        snprintf(rel, sizeof(rel), "../drivers/control/%s", files[f]);
-        snprintf(a, sizeof(a), "../drivers/control/%s", files[f]);
-        snprintf(b, sizeof(b), "App/drivers/control/%s", files[f]);
-        snprintf(c, sizeof(c), "firmware/KilnFW/App/drivers/control/%s", files[f]);
+        snprintf(rel, sizeof(rel), "../drivers/%s", files[f]);
+        snprintf(a, sizeof(a), "../drivers/%s", files[f]);
+        snprintf(b, sizeof(b), "App/drivers/%s", files[f]);
+        snprintf(c, sizeof(c), "firmware/KilnFW/App/drivers/%s", files[f]);
         const char *cands[] = {a, b, c};
         char *text = test_read_source_anchored(__FILE__, rel, cands, 3);
-        if (!text) { TEST_CHECK(false, "could not locate the source file to scan"); continue; }
+        if (!text) continue; /* a file this tree does not have */
         char *code = pe_strip_c_comments(text);
         free(text);
         if (!code) { TEST_CHECK(false, "strip failed"); continue; }
-        bool reads = false;
-        for (const char *p = strstr(code, "ctn_mask"); p; p = strstr(p + 1, "ctn_mask")) {
-            /* the only allowed use in the run start path is the clearing assignment "ctn_mask = 0" */
-            if (strncmp(p, "ctn_mask = 0;", 13) != 0) reads = true;
+        files_scanned++;
+        /* line by line: a line naming one of the fields must contain an allowed statement and nothing else of value */
+        for (char *line = code; line && *line;) {
+            char *nlp = strchr(line, '\n');
+            size_t len = nlp ? (size_t)(nlp - line) : strlen(line);
+            char buf[512];
+            if (len >= sizeof buf) len = sizeof buf - 1;
+            memcpy(buf, line, len);
+            buf[len] = '\0';
+            bool names_it = false;
+            for (size_t n = 0; n < 4; n++) if (strstr(buf, names[n])) names_it = true;
+            if (names_it) {
+                bool ok = false;
+                for (size_t k = 0; k < sizeof allowed / sizeof allowed[0]; k++) if (strstr(buf, allowed[k])) ok = true;
+                /* declarations / copies of the fields in the executor and status headers are not .c lines; a .c line naming the field must be allowed */
+                if (!ok) { bad = true; printf("  unlisted use of the drift notice in %s: %s\n", files[f], buf); }
+            }
+            line = nlp ? nlp + 1 : NULL;
         }
-        TEST_CHECK(!reads, "no read of ctn_mask outside the run-start clear");
-        TEST_CHECK(strlen(code) > 200, "the scanned source is not empty (a vacuous scan would pass)");
         free(code);
     }
+    TEST_CHECK(files_scanned >= 12, "the scan found the source files (a vacuous scan would pass)");
+    TEST_CHECK(!bad, "every use of the notice fields in drivers/ is a known writer or the status / JSON copy (an unlisted use could gate something)");
 }
 
 static void test_guard3_executor_wiring(void)

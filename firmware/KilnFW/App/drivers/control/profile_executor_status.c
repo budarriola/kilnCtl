@@ -370,6 +370,7 @@ static bool pause_with_reason_impl(const char *reason, TickType_t lock_wait)
         return false;
     }
     force_all_relays_off();
+    memset(s_exec.ctn_stretch_s, 0, sizeof(s_exec.ctn_stretch_s)); /* ctnormdrift: the relays are off, so resume gets the 2 s settle again */
     /* A pause gives K4 back, even though the relay claim is only handed to
      * MANUAL rather than released (see the comment just below). The two are
      * not the same question: keeping this run's relays reserved for a resume
@@ -637,6 +638,9 @@ void profile_executor_get_status(profile_exec_status_t *out)
      * its own (a plain static array read), so this needs no ordering
      * relative to s_exec.lock either way. */
     out->zone_blocked_mask = relay_authority_latched_blocked_mask();
+    /* ctnormdrift: independent of the state on purpose; the notice stays after Stop/DONE until the next run start clears it. */
+    out->ct_norm_drift_mask = s_exec.ctn_mask;
+    memcpy(out->ct_norm_drift_a, s_exec.ctn_mean_a, sizeof(out->ct_norm_drift_a));
     if (s_exec.state != PROFILE_EXEC_IDLE) {
         out->profile_id = s_exec.profile_id;
         strncpy(out->profile_name, s_exec.profile.name, sizeof(out->profile_name) - 1);
@@ -685,7 +689,6 @@ void profile_executor_get_status(profile_exec_status_t *out)
         out->run_start_c = s_exec.run_start_c;
         out->total_elapsed_s = s_exec.total_elapsed_s;
         out->warm_started = s_exec.warm_started;
-        out->ct_norm_drift_mask = s_exec.ctn_mask;
         if (s_exec.warm_started) {
             strncpy(out->warm_start_reason, s_exec.warm_start_reason, sizeof(out->warm_start_reason) - 1);
             out->warm_start_replayed_count = s_exec.warm_start_replayed_count;

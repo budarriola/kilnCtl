@@ -138,7 +138,8 @@ open is short:
 | S | Store the measured first response in the zones config | `docs/SAFETY_CASE.md` guard 3 |
 | S | API clarity for trip state: `safety_tripped`, `k4_closed`, `last_trip` | `firmware/KilnFW/TODO.md` |
 | S | Dashboard display of measured versus compensated temperature | `docs/sim/TUBE_LAG_STUDY.md` |
-| M | Warning when a zone's measured current drifts from its stored normal | `docs/SAFETY_CASE.md` guard 3 |
+| M | Warning when a zone's measured current drifts from its stored normal (landed on the ctnormdrift branch: executor profile runs, `ct_drift`/`ct_drift_a` in /api/profile_exec, dashboard run card) | `docs/SAFETY_CASE.md` guard 3 |
+| S | Current-drift notice does not watch the autotune engine relay phases (the all-zones relay phase and the single-zone engine pass no CT evidence; a notice raised during bring-up stays shown through them) | `docs/SAFETY_CASE.md` guard 3 |
 
 ### Blocked on hardware that does not exist yet
 

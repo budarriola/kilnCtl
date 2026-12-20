@@ -957,6 +957,7 @@ typedef struct {
     float ctn_stretch_s[MAX31856_CHANNEL_COUNT];
     float ctn_on_s[MAX31856_CHANNEL_COUNT];
     float ctn_as[MAX31856_CHANNEL_COUNT];
+    float ctn_mean_a[MAX31856_CHANNEL_COUNT]; /* the window mean that last set or held this zone's ctn_mask bit (0 when clear) */
     uint8_t ctn_mask;
     /* E3h: per-zone delivered on-ticks (relay actually commanded on after min-on, load cap and authority) and the
      * RUNNING tick count since the last profile_executor_at_snapshot(); stretch flag of the last tick. */
