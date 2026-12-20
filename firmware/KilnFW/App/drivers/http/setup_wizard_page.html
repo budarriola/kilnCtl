@@ -2513,7 +2513,7 @@ function step3SheathHtml(i, z) {
     '<p class="hint">Used only when a tube is fitted. Thin tubes are tens of seconds, thick mullite up to a few ' +
     'minutes; ' + SHEATH_TAU_TUBED_DEFAULT_S + ' s is a reasonable start. To measure: step the kiln (or move the ' +
     'tubed probe into a hot hold) and time how long the reading takes to cover 63% of the change. ' +
-    'Values above 60 s act as 60 s, and the lead shrinks above 600 C. The verify below does not check this value.</p>';
+    'The lead shrinks above ' + kgTT(600, 'abs', ' ') + ' (a hot tube lags less); a setting above 60 s only strengthens the hot lead and never exceeds 60 s. The verify below does not check this value.</p>';
 }
 
 function step3ReadCurrentZones(thermoCount, existingZones) {

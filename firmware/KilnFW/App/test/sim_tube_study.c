@@ -9,7 +9,7 @@
 // (sim_firing_eval.c), tc_lag_comp.c (the executor's actual_c, through sfe_cfg_t.reading_hook), thermal_guard.c (the S4/E3q
 // guard mirror inputs) and SaftyFW's safety_guards.c (S1/S2/S3/S8 on the Pico inputs this harness builds).
 //
-// Env: KILN_TUBE_PART = "all" or a comma list of tau,at,cones,low,lead,faults,s1,g3 (default, the host-test run: tau only)
+// Env: KILN_TUBE_PART = "all" or a comma list of tau,at,cones,low,lead,faults,s1,g3 (default, the host-test run: all)
 //      KILN_TUBE_CFG = comma list of configuration indices (default all; parts 2-4 borrow the tube-tau-0 gains, so include 1)
 //      KILN_TUBE_OD / _WALL / _WIRE / _RHO (tube geometry), KILN_TUBE_BIAS (b0,b1,b2), KILN_TUBE_TRANSPORT, KILN_TUBE_CTOT,
 //      KILN_TUBE_NOISE (TC noise, C), KILN_TUBE_AT_TICKS (autotune run cap), KILN_TUBE_AT_RAW=1 (prototype: the engine's
@@ -585,8 +585,10 @@ static void run_autotune(int ci)
     a->ran = true;
     a->g = s_bu_g;
     /* the engine stub's sheath tau (set from the template) reaches the relay phase: with a tube configured it saw a lead */
-    if (sc->cmp == CMP_FIXED && sc->tau > 0.0f && (a->o.flags & AUTOTUNE_AZ_FLAG_RELAY_DONE))
+    if (sc->cmp == CMP_FIXED && sc->tau > 0.0f) {
+        TEST_CHECK((a->o.flags & AUTOTUNE_AZ_FLAG_RELAY_DONE) != 0u, "tube tau 60: the all-zones relay phase finished (RELAY_DONE)");
         TEST_CHECK(s_rl_lead_max > 0.5f, "tube tau 60: the relay phase saw a non-zero sheath lead");
+    }
     const sfe_result_t *r = s_bu_res;
     for (int z = 0; z < NZ; z++) {
         a->l_meas[z] = s_bu_g.l_meas[z], a->l_raw[z] = s_bu_g.l_raw[z];
@@ -969,7 +971,7 @@ static void firing(const study_cfg_t *sc, const sfe_zone_t z[SFE_MAX_ZONES], boo
 static bool part_on(const char *p)
 {
     const char *e = getenv("KILN_TUBE_PART");
-    if (!e || !*e) return !strcmp(p, "tau"); /* default (the host-test run): the seconds-long tau table only */
+    if (!e || !*e) return true; /* default (the host-test run): the whole study, about 25 s */
     if (!strcmp(e, "all")) return true;
     return strstr(e, p) != NULL;
 }
@@ -1356,8 +1358,11 @@ static void part_faults(void)
 static void part_s1(void)
 {
     printf("\n## Part 2c: S1 / guard 5 true overshoot from the tube lag (all zones stuck on from a 1250 C hold)\n");
-    printf("\n| config | reading rate at the trip (C/min) | true field when the first S1/G5 trips (C) | element then (C) | max true field after cut (C) | delay from true 1300 C to trip (s, negative = before) |\n|---|---|---|---|---|---|\n");
-    for (int ci = 0; ci < NCFG; ci++) {
+    printf("\n| config | reading rate at the trip (C/min) | true field when the first S1/G5 trips (C) | element then (C) | max true field after cut (C) | delay from true 1300 C to trip (s, negative = before) | lead at the trip (C) |\n|---|---|---|---|---|---|---|\n");
+    for (int arm = 0; arm <= NCFG; arm++) {
+        /* the last arm is the tube-tau-60 configuration with the fixed lead of the first release (no temperature cap): the reference the cap is judged against */
+        const bool precap = arm == NCFG;
+        const int ci = precap ? 2 : arm;
         const at_out_t *a = &s_at_out[ci];
         if (!a->ran) continue;
         sfe_zone_t z[SFE_MAX_ZONES];
@@ -1379,7 +1384,9 @@ static void part_s1(void)
         for (int i = 0; i < NZ; i++) sim_kiln_inject_fault(&st, &pc, i, SIM_ZONE_FAULT_RELAY_WELDED);
         const float on[3] = {1, 1, 1}, off[3] = {0, 0, 0};
         double t_true = -1, t_trip = -1;
-        float s_trip = 0, e_trip = 0, smax_post = 0, rate1300 = NAN, rate_trip = NAN, q1[60];
+        float s_trip = 0, e_trip = 0, smax_post = 0, rate1300 = NAN, rate_trip = NAN, q1[60], lead_trip = 0.0f;
+        struct { bool primed; float prev, d1, d2; } pre[NZ];
+        memset(pre, 0, sizeof(pre));
         for (int k = 0; k < 6 * 3600; k++) {
             sim_kiln_step(&st, &pc, t_trip < 0 ? on : off, 1.0f);
             if (t_trip >= 0) {
@@ -1392,6 +1399,24 @@ static void part_s1(void)
                 float q = sim_max31856_quantize_tc(sim_kiln_reading_c(&st, &pc, i));
                 float est = cmp_hook(&cmp, i, q, 1.0f);
                 (void)est;
+                if (k_cfgs[ci].cmp == CMP_FIXED) {
+                    /* the production estimator on the raw reading (cmp_hook leaves the lead to the session's tick info, which this loop has none of) */
+                    if (precap) { /* the first release: lead = tau x filtered slope with the SETTING as the time constant everywhere */
+                        const float tau = k_cfgs[ci].tau, a_f = 1.0f / (tc_lag_comp_filter_tau_s(tau) + 1.0f);
+                        if (!pre[i].primed) { pre[i].primed = true; pre[i].prev = q; cmp.lead[i] = 0.0f; }
+                        else {
+                            float rate = q - pre[i].prev;
+                            pre[i].prev = q;
+                            pre[i].d1 += a_f * (rate - pre[i].d1);
+                            pre[i].d2 += a_f * (pre[i].d1 - pre[i].d2);
+                            float c = tau * pre[i].d2;
+                            cmp.lead[i] = c > TC_LAG_COMP_MAX_CORR_C ? TC_LAG_COMP_MAX_CORR_C : (c < -TC_LAG_COMP_MAX_CORR_C ? -TC_LAG_COMP_MAX_CORR_C : c);
+                        }
+                    } else {
+                        (void)tc_lag_comp_step(&cmp.st[i], k_cfgs[ci].tau, q, isfinite(q), 1.0f, NULL);
+                        cmp.lead[i] = cmp.st[i].corr_c;
+                    }
+                }
                 float g5 = q + fmaxf(0.0f, cmp.lead[i]); /* guard 5: raw + max(0, lead) */
                 if (g5 > hot) hot = g5;
                 if (st.zone[i].sensor_node_c > smx) { smx = st.zone[i].sensor_node_c; emx = st.zone[i].element_c; }
@@ -1401,10 +1426,15 @@ static void part_s1(void)
             if (t_true < 0 && smx >= 1300.0f) t_true = k;
             if (hot > KILN_MAX_C) {
                 t_trip = k; s_trip = smx; e_trip = emx; smax_post = smx; rate_trip = rate1300;
+                for (int i = 0; i < NZ; i++) if (cmp.lead[i] > lead_trip) lead_trip = cmp.lead[i];
                 for (int i = 0; i < NZ; i++) { sim_kiln_inject_fault(&st, &pc, i, SIM_ZONE_FAULT_NONE); sim_kiln_inject_element_weak(&st, &pc, i, 0.0f); } /* K4 opens */
             }
         }
-        printf("| %s | %.2f | %.1f | %.0f | %.1f | %.0f |\n", k_cfgs[ci].name, (double)rate_trip, (double)s_trip, (double)e_trip, (double)smax_post, t_true >= 0 && t_trip >= 0 ? t_trip - t_true : NAN);
+        printf("| %s%s | %.2f | %.1f | %.0f | %.1f | %.0f | %.2f |\n", k_cfgs[ci].name, precap ? " (pre-cap fixed lead)" : "", (double)rate_trip, (double)s_trip, (double)e_trip, (double)smax_post,
+               t_true >= 0 && t_trip >= 0 ? t_trip - t_true : NAN, (double)lead_trip);
+        /* the configured-tau arm must actually carry a lead at the trip: a zero here is the old silent failure (the estimator never ran) */
+        if (k_cfgs[ci].cmp == CMP_FIXED && k_cfgs[ci].tau > 0.0f)
+            TEST_CHECK(t_trip >= 0 && lead_trip > 0.0f, precap ? "S1 stuck-on, pre-cap arm: the lead at the trip is positive" : "S1 stuck-on, configured tau 60: the lead at the trip is positive");
     }
 }
 

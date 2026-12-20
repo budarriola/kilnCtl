@@ -182,6 +182,10 @@ static void m1_setup(const char *preset, sim_kiln_cfg_t *plant)
     s_stub_get_max_ramp_value = s_max_ramp;
     s_stub_thermo_count = (uint8_t)plant->zone_count;
     s_stub_set_pid_result = true;
+    {   /* the sim knob KILN_SFE_TC_TAU (sim_firing_eval.c compensates the controller reading with it) also gives the relay phase its lead: set through the setter here, in the sim driver only */
+        const char *e = getenv("KILN_SFE_TC_TAU");
+        if (e && *e) for (int z = 0; z < MAX31856_CHANNEL_COUNT; z++) (void)zones_config_set_tc_sheath_tau((uint8_t)z, (float)atof(e));
+    }
     reset_readiness_facts_to_ready();
     g_test_stub_tick = 0;
     fx_reset_lock_violations();
