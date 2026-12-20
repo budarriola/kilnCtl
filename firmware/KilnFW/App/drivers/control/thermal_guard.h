@@ -295,7 +295,8 @@ typedef struct {
     float full_power_rate_c_per_min;
     /* g4cool 2026-12-20: this zone's natural cooling rate with the heat off AT ITS CURRENT TEMPERATURE,
      * 60 x (T - Tamb) / tau (same K/tau/ambient model as full_power_rate_c_per_min), 0 = no model.
-     * Guard 4 derives the fall it requires of an above-band, heat-off zone from it. */
+     * Guard 4 derives the fall it requires of an above-band, heat-off zone from it (thermal_guard_natural_cool_rate fills it, with the
+     * no-model constant when the zone has no usable tau); 0 = unknown, the 0.5 C floor alone. */
     float natural_cool_rate_c_per_min;
     bool  ct_evidence;
     bool  ct_veto;
@@ -530,6 +531,14 @@ typedef struct {
      * says a thermocouple has left the building. */
     float cross_zone_elapsed_s;
 } thermal_guard_state_t;
+
+/* g4cool: the natural cooling rate (C/min, heat off) guard 4 judges an above-band zone's fall against: 60 x (T - Tamb) / tau.
+ * tau_s non-finite or below THERMAL_GUARD_TAU_MIN_S (a tiny tau would demand an impossible fall) = no model: the slowest kiln time constant
+ * assumed before a tune, THERMAL_GUARD_TAU_MAX_S, is used instead. 0 when T is not above ambient or either temperature is not finite.
+ * Every producer of thermal_guard_input_t passes this in natural_cool_rate_c_per_min. */
+#define THERMAL_GUARD_TAU_MIN_S 60.0f
+#define THERMAL_GUARD_TAU_MAX_S 43200.0f
+float thermal_guard_natural_cool_rate(float temp_c, float ambient_c, float tau_s);
 
 void thermal_guard_reset(thermal_guard_state_t *state);
 

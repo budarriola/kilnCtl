@@ -135,8 +135,20 @@ void thermal_guard_reset(thermal_guard_state_t *state)
     memset(state, 0, sizeof(*state));
 }
 
+float thermal_guard_natural_cool_rate(float temp_c, float ambient_c, float tau_s)
+{
+    if (!isfinite(temp_c) || !isfinite(ambient_c) || !(temp_c > ambient_c)) return 0.0f;
+    if (!isfinite(tau_s) || tau_s < THERMAL_GUARD_TAU_MIN_S) tau_s = THERMAL_GUARD_TAU_MAX_S;
+    return 60.0f * (temp_c - ambient_c) / tau_s;
+}
+
 void thermal_guard_restart_windows(thermal_guard_state_t *state)
 {
+    state->cool_active = false; /* g4cool: the first window after a resume measures its own fall */
+    state->cool_elapsed_s = 0.0f;
+    state->cool_start_c = 0.0f;
+    state->cool_need_c = 0.0f;
+    state->cool_exempt_now = false;
     state->progress_window_active = false;
     state->progress_window_start_c = 0.0f;
     state->progress_window_start_lead_c = 0.0f;
@@ -780,11 +792,14 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t 
              * fall slower than DRIFT_COOL_FRAC of natural cooling or a plateau, which fails the test below). The
              * lead never enters: measurement_c is the raw reading. */
             bool above = in->measurement_c > in->setpoint_c;
-            bool off = in->commanded_duty <= 0.0f && isfinite(in->measurement_c);
+            /* heat off = guard 3's notion: duty 0, or the relay held off (a duty below the minimum on-time renders OFF); only a tick on which the
+             * relay is really commanded on voids the window (the drift clock keeps running then, as before) */
+            bool off = (in->commanded_duty <= 0.0f || in->relay_held_off) && isfinite(in->measurement_c);
             bool cool_failed = false;
             if (above && off) {
                 if (!state->cool_active) {
                     float rate = in->natural_cool_rate_c_per_min;
+                    /* the requirement is fixed when the window starts (a later change of the reading or of the rate does not move it) */
                     float need = DRIFT_COOL_MIN_FALL_C;
                     if (isfinite(rate) && rate > 0.0f) {
                         float m = DRIFT_COOL_FRAC * rate / 60.0f * drift_period_cfg;
@@ -813,10 +828,16 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t 
             }
             if (state->at_setpoint_elapsed_s >= drift_period_cfg) {
                 if (cool_failed) {
-                    trip(state, THERMAL_GUARD_TRIP_DRIFT,
-                         "heat off but temperature is not falling: >%.0fC above setpoint for %.0fs (fell %.1fC, needs %.1fC)",
-                         (double)drift_band_c, (double)state->at_setpoint_elapsed_s,
-                         (double)(state->cool_start_c - in->measurement_c), (double)state->cool_need_c);
+                    const float fell = state->cool_start_c - in->measurement_c;
+                    if (fell > 0.0f) {
+                        trip(state, THERMAL_GUARD_TRIP_DRIFT,
+                             "heat off but temperature fell only %.1fC in %.0fs (needs %.1fC): >%.0fC above setpoint",
+                             (double)fell, (double)state->cool_elapsed_s, (double)state->cool_need_c, (double)drift_band_c);
+                    } else {
+                        trip(state, THERMAL_GUARD_TRIP_DRIFT,
+                             "heat off but temperature is not falling: >%.0fC above setpoint for %.0fs (fell %.1fC, needs %.1fC)",
+                             (double)drift_band_c, (double)state->at_setpoint_elapsed_s, (double)fell, (double)state->cool_need_c);
+                    }
                 } else {
                     trip(state, THERMAL_GUARD_TRIP_DRIFT, "drifted >%.0fC from setpoint for %.0fs%s",
                          (double)drift_band_c, (double)state->at_setpoint_elapsed_s,

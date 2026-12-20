@@ -10348,7 +10348,16 @@ static void test_guard3_executor_wiring(void)
     s_exec.ambient_c = 20.0f;
     s_exec.zones[0].ff_enabled = false;
     g = g3_fill(0, 1020.0f);
-    TEST_CHECK_NEAR(g.natural_cool_rate_c_per_min, 0.0f, 1e-6f, "g4cool: no model, natural cooling rate unknown (0)");
+    TEST_CHECK_NEAR(g.natural_cool_rate_c_per_min, 60.0f * 1000.0f / THERMAL_GUARD_TAU_MAX_S, 1e-4f, "g4cool: no model: the slowest assumed tau (43200 s) gives the rate");
+    s_exec.zones[0].ff_enabled = true; s_exec.zones[0].ff_k_dc = 1300.0f; s_exec.zones[0].ff_tau_s = 10.0f;
+    g = g3_fill(0, 1020.0f);
+    TEST_CHECK_NEAR(g.natural_cool_rate_c_per_min, 60.0f * 1000.0f / THERMAL_GUARD_TAU_MAX_S, 1e-4f, "g4cool: a model tau under 60 s counts as no model");
+    s_exec.zones[0].ff_tau_s = NAN;
+    g = g3_fill(0, 1020.0f);
+    TEST_CHECK_NEAR(g.natural_cool_rate_c_per_min, 60.0f * 1000.0f / THERMAL_GUARD_TAU_MAX_S, 1e-4f, "g4cool: a NaN model tau counts as no model");
+    s_exec.zones[0].ff_enabled = false; s_exec.zones[0].ff_tau_s = 600.0f; /* a validated model is absent: ff_enabled false (e.g. during an executor autotune run) means no model */
+    g = g3_fill(0, 1020.0f);
+    TEST_CHECK_NEAR(g.natural_cool_rate_c_per_min, 60.0f * 1000.0f / THERMAL_GUARD_TAU_MAX_S, 1e-4f, "g4cool: ff_enabled false means no model even with a tau stored");
 
     /* neighbour duty: mean of the OTHER active, guarded zones (L1) */
     g3_wiring_reset();

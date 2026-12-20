@@ -486,6 +486,7 @@ static void autotune_engine_tick_locked_impl(const ThermoChannelSnapshot *pre_lo
     thermal_guard_input_t gin = {
         .sensor_ok = sensor_ok,
         .measurement_c = raw_c,
+        .natural_cool_rate_c_per_min = thermal_guard_natural_cool_rate(raw_c, AUTOTUNE_FALLBACK_AMBIENT_C, 0.0f), /* g4cool: no model here: the slowest assumed tau */
         /* guard 2 overshoot exemption compares in the calibrated frame (setpoint_c is calibrated) */
         .cal_offset_c = (isfinite(s_at.actual_c) && isfinite(raw_c)) ? s_at.actual_c - raw_c : 0.0f,
         .progress_rise_check_relaxed = (s_at.method == AUTOTUNE_METHOD_STEP) && AT_ZR().step_element_proven,

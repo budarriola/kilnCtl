@@ -68,7 +68,7 @@ static void g4c_tests(void)
                "g4cool: plateau above the band trips after one drift period with the 'not falling' text");
     g4c_run(&r, 800.0f, 0.0f, 6000.0f * 10.0f, nat, 0.0f, 0.0f, 180);
     /* tau x10: falls 0.1 x natural; required 19.5 C per window, the fall is 7.7 C */
-    TEST_CHECK(r.trip_tick == 60 && strstr(r.s.detail, "not falling"), "g4cool: falling at 0.1 x natural with a model trips");
+    TEST_CHECK(r.trip_tick == 60 && strstr(r.s.detail, "fell only") && !strstr(r.s.detail, "not falling"), "g4cool: falling at 0.1 x natural with a model trips with the 'fell only' text");
     g4c_run(&r, 800.0f, 0.4f / 60.0f, 0.0f, 0.0f, 0.0f, 0.0f, 180);
     TEST_CHECK(r.trip_tick == 60, "g4cool: 0.4 C per window without a model trips");
     g4c_run(&r, 800.0f, 0.6f / 60.0f, 0.0f, 0.0f, 0.0f, 0.0f, 180);
@@ -102,8 +102,9 @@ static void g4c_tests(void)
             in.measurement_c = t;
             if (thermal_guard_tick(&s, &cfg, &in)) trip = i;
         }
-        /* at_setpoint clock was reset at tick 60; the commanded heat tick 90..99 restarted the cool window at 100, so
-         * the drift clock reaches 600 at tick 120 with a window of only 21 ticks: the plain drift text, tick 120 */
+        /* This pins that the drift clock does NOT restart when the heat comes back: it was reset at tick 60 (a passed window) and keeps
+         * running through the commanded-on ticks 90..99, so it reaches 600 at tick 120 (a restart at 100 would trip at 160). The cool
+         * window itself restarted at tick 100 and is only 21 ticks long then, so the plain drift text. */
         TEST_CHECK(trip == 120 && !strstr(s.detail, "not falling"), "g4cool: heat re-commanded mid-window restarts the cool window; normal timing applies");
     }
 
@@ -124,6 +125,114 @@ static void g4c_tests(void)
             if (thermal_guard_tick(&s, &cfg, &in)) trip = i;
         }
         TEST_CHECK(trip == 60 && !s.cool_active && !strstr(s.detail, "not falling"), "g4cool: a non-finite reading never starts a cool window");
+
+    /* the natural cooling rate helper: model, no model (slowest assumed tau), tiny / non-finite tau = no model, no rise = 0 */
+    {
+        TEST_CHECK_NEAR(thermal_guard_natural_cool_rate(1020.0f, 20.0f, 600.0f), 100.0f, 1e-3f, "g4cool: helper: 60 x 1000 / 600 = 100 C/min");
+        const float nm = 60.0f * 1000.0f / THERMAL_GUARD_TAU_MAX_S;
+        TEST_CHECK_NEAR(thermal_guard_natural_cool_rate(1020.0f, 20.0f, 0.0f), nm, 1e-4f, "g4cool: helper: no model (tau 0) uses the slowest assumed tau 43200 s");
+        TEST_CHECK_NEAR(thermal_guard_natural_cool_rate(1020.0f, 20.0f, 10.0f), nm, 1e-4f, "g4cool: helper: a tau under 60 s is no model (a tiny tau would demand an impossible fall)");
+        TEST_CHECK_NEAR(thermal_guard_natural_cool_rate(1020.0f, 20.0f, NAN), nm, 1e-4f, "g4cool: helper: a NaN tau is no model");
+        TEST_CHECK_NEAR(thermal_guard_natural_cool_rate(1020.0f, 20.0f, INFINITY), nm, 1e-4f, "g4cool: helper: an infinite tau is no model");
+        TEST_CHECK_NEAR(thermal_guard_natural_cool_rate(15.0f, 20.0f, 600.0f), 0.0f, 1e-6f, "g4cool: helper: not above ambient = 0");
+        TEST_CHECK_NEAR(thermal_guard_natural_cool_rate(NAN, 20.0f, 600.0f), 0.0f, 1e-6f, "g4cool: helper: a non-finite temperature = 0");
+    }
+
+    /* the no-model requirement scales with the temperature: 0.25 x (T - Tamb) / 43200 s x 600 s = 4.27 C at 1250 C (not the flat 0.5 C) */
+    {
+        g4c_run_t r;
+        const float nm = thermal_guard_natural_cool_rate(1250.0f, 20.0f, 0.0f);
+        g4c_run(&r, 1250.0f, 3.0f / 60.0f, 0.0f, nm, 0.0f, 0.0f, 120); /* 2.95 C per window: over the old flat 0.5 C, under 4.27 C */
+        TEST_CHECK(r.trip_tick == 60 && strstr(r.s.detail, "fell only"), "g4cool: no model at 1250 C: a 3 C fall per window trips (the requirement is 4.3 C, not the flat 0.5 C)");
+        g4c_run(&r, 1250.0f, 6.0f / 60.0f, 0.0f, nm, 0.0f, 0.0f, 120); /* 5.9 C per window */
+        TEST_CHECK(r.trip_tick < 0, "g4cool: no model at 1250 C: a 6 C fall per window passes");
+        g4c_run(&r, 1250.0f, 3.0f / 60.0f, 0.0f, NAN, 0.0f, 0.0f, 120);
+        TEST_CHECK(r.trip_tick < 0, "g4cool: a NaN rate input falls to the 0.5 C floor (a 3 C fall per window passes)");
+    }
+    /* DRIFT_COOL_FRAC from both sides: natural 78 C per window (7.8 C/min), requirement 0.25 x 78 = 19.5 C */
+    {
+        g4c_run_t r;
+        g4c_run(&r, 800.0f, 0.26f, 0.0f, 7.8f, 0.0f, 0.0f, 120); /* 15.3 C per window = 0.2 x natural */
+        TEST_CHECK(r.trip_tick == 60, "g4cool: a fall of 0.2 x natural trips (the factor is not below 0.2)");
+        g4c_run(&r, 800.0f, 0.40f, 0.0f, 7.8f, 0.0f, 0.0f, 120); /* 23.6 C per window = 0.3 x natural */
+        TEST_CHECK(r.trip_tick < 0, "g4cool: a fall of 0.3 x natural passes (the factor is not above 0.3)");
+    }
+    /* the requirement is fixed when the window starts: a rate input that jumps mid-window does not move it */
+    {
+        thermal_guard_cfg_t cfg = {.max_temp_c = 1300.0f, .min_temp_c = -20.0f, .sanity_rate_c_per_min = 0.5f};
+        thermal_guard_state_t s;
+        thermal_guard_reset(&s);
+        thermal_guard_input_t in = base_input();
+        in.setpoint_c = 300.0f, in.measurement_c = 300.0f, in.commanded_duty = 0.5f;
+        (void)thermal_guard_tick(&s, &cfg, &in);
+        in.commanded_duty = 0.0f;
+        float t = 800.0f;
+        int trip = -1;
+        for (int i = 1; i <= 60 && trip < 0; i++) {
+            in.natural_cool_rate_c_per_min = i == 1 ? 7.8f : 1000.0f;
+            in.measurement_c = t;
+            if (thermal_guard_tick(&s, &cfg, &in)) trip = i;
+            t -= 0.40f;
+        }
+        TEST_CHECK(trip < 0 && s.cool_exempt_windows == 1, "g4cool: the requirement is fixed at the window start (a later rate jump does not raise it)");
+    }
+    /* band re-entry clears the window and the exemption flag; a real heat tick clears the flag */
+    {
+        g4c_run_t r;
+        g4c_run(&r, 800.0f, 1.0f, 0.0f, 7.8f, 0.0f, 0.0f, 70);
+        TEST_CHECK(r.s.cool_exempt_now && r.s.cool_exempt_windows == 1, "g4cool: after one passed window the exemption is flagged");
+        thermal_guard_cfg_t cfg = {.max_temp_c = 1300.0f, .min_temp_c = -20.0f, .sanity_rate_c_per_min = 0.5f};
+        thermal_guard_input_t in = base_input();
+        in.setpoint_c = 300.0f, in.measurement_c = 310.0f, in.commanded_duty = 0.0f;
+        (void)thermal_guard_tick(&r.s, &cfg, &in);
+        TEST_CHECK(!r.s.cool_active && !r.s.cool_exempt_now && r.s.at_setpoint_elapsed_s == 0.0f, "g4cool: coming back inside the band clears the cool window and the exemption flag");
+        g4c_run(&r, 800.0f, 1.0f, 0.0f, 7.8f, 0.0f, 0.0f, 70);
+        in.measurement_c = 700.0f, in.commanded_duty = 0.3f;
+        (void)thermal_guard_tick(&r.s, &cfg, &in);
+        TEST_CHECK(!r.s.cool_active && !r.s.cool_exempt_now, "g4cool: a commanded-on tick clears the cool window and the exemption flag");
+    }
+    /* pause / resume: thermal_guard_restart_windows clears the cool window, so the first window after a resume measures its own fall */
+    {
+        thermal_guard_cfg_t cfg = {.max_temp_c = 1300.0f, .min_temp_c = -20.0f, .sanity_rate_c_per_min = 0.5f};
+        thermal_guard_state_t s;
+        thermal_guard_reset(&s);
+        thermal_guard_input_t in = base_input();
+        in.setpoint_c = 300.0f, in.measurement_c = 300.0f, in.commanded_duty = 0.5f;
+        (void)thermal_guard_tick(&s, &cfg, &in);
+        in.commanded_duty = 0.0f;
+        in.measurement_c = 800.0f;
+        for (int i = 1; i <= 20; i++) (void)thermal_guard_tick(&s, &cfg, &in); /* a window opens at 800 C */
+        TEST_CHECK(s.cool_active, "g4cool: a cool window is open before the pause");
+        thermal_guard_restart_windows(&s);
+        TEST_CHECK(!s.cool_active && s.cool_elapsed_s == 0.0f && s.cool_start_c == 0.0f && !s.cool_exempt_now, "g4cool: restart_windows clears the cool window state");
+        in.measurement_c = 700.0f; /* the kiln cooled 100 C during the pause, then sits flat */
+        int trip = -1;
+        for (int i = 1; i <= 80 && trip < 0; i++) if (thermal_guard_tick(&s, &cfg, &in)) trip = i;
+        TEST_CHECK(trip > 0 && strstr(s.detail, "not falling"), "g4cool: after a resume the first window measures its own fall (flat = trips; the pause's 100 C does not count)");
+    }
+    /* heat-off notion = guard 3's: a duty below the minimum on-time (relay_held_off) does not void the window; a real on pulse does */
+    {
+        thermal_guard_cfg_t cfg = {.max_temp_c = 1300.0f, .min_temp_c = -20.0f, .sanity_rate_c_per_min = 0.5f};
+        for (int variant = 0; variant < 2; variant++) {
+            thermal_guard_state_t s;
+            thermal_guard_reset(&s);
+            thermal_guard_input_t in = base_input();
+            in.setpoint_c = 300.0f, in.measurement_c = 300.0f, in.commanded_duty = 0.5f;
+            (void)thermal_guard_tick(&s, &cfg, &in);
+            float t = 800.0f;
+            int trip = -1;
+            for (int i = 1; i <= 240 && trip < 0; i++) {
+                in.commanded_duty = (i % 60 == 30) ? 0.02f : 0.0f; /* a one-tick blip in the middle of every window */
+                in.relay_held_off = variant == 0 && in.commanded_duty > 0.0f; /* variant 0: rendered OFF (below the minimum on-time); 1: a real on pulse */
+                in.natural_cool_rate_c_per_min = 7.8f;
+                in.measurement_c = t;
+                if (thermal_guard_tick(&s, &cfg, &in)) trip = i;
+                t -= 1.0f;
+            }
+            if (variant == 0) TEST_CHECK(trip < 0 && s.cool_exempt_windows == 4, "g4cool: duty blips rendered OFF every 600 s during an honest cool: no trip, every window passes");
+            else TEST_CHECK(trip == 60 && !strstr(s.detail, "not falling"), "g4cool: a real on pulse in the window voids it: the drift clock keeps running and trips at the normal time");
+        }
+    }
     }
 }
 

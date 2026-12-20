@@ -392,13 +392,13 @@ static float guard3_full_power_rate(const zone_runtime_t *z, float temp_c, float
     if (!(head > floor_c)) head = floor_c;
     return 60.0f * head / z->ff_tau_s;
 }
-/* g4cool: this zone's natural cooling rate with the heat off at its current temperature, 60 x (T - Tamb) / tau,
- * from the same model as guard3_full_power_rate. 0 = no model (guard 4 then uses its generous default). */
+/* g4cool: this zone's natural cooling rate with the heat off at its current temperature, 60 x (T - Tamb) / tau, with the zone's model tau
+ * (ff_enabled means a validated model is present; ff_k_dc only gates its presence; for a loss-model zone ff_tau_s is already the tau at the setpoint)
+ * or, with no usable model (no model, an executor autotune run, tau non-finite or under 60 s), the slowest assumed kiln tau (thermal_guard.h). */
 static float guard4_natural_cool_rate(const zone_runtime_t *z, float temp_c, float ambient_c)
 {
-    if (!(z->ff_enabled && z->ff_tau_s > 0.0f && z->ff_k_dc > 0.0f)) return 0.0f;
-    float rise = temp_c - ambient_c;
-    return (isfinite(rise) && rise > 0.0f) ? 60.0f * rise / z->ff_tau_s : 0.0f;
+    const bool model = z->ff_enabled && z->ff_k_dc > 0.0f;
+    return thermal_guard_natural_cool_rate(temp_c, ambient_c, model ? z->ff_tau_s : 0.0f);
 }
 /* M4: the response time guard 3 scales its rate settle from: the larger of this run's measured first response
  * and the identified dead time (the latter alone is the hot value, the tube's cold lag is several times longer). */

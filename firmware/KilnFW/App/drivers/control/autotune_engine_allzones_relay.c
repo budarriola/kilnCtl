@@ -801,6 +801,7 @@ static AZ_NOINLINE bool az_rl_guard_zone(az_ws_t *w, uint8_t k, bool hi)
     g->sensor_ok = ok;
     g->measurement_c = ok ? w->rl_raw_c[k] : w->last_good_c[k]; /* guards see RAW readings (a calibration offset may never hide a sensor) */
     g->cal_offset_c = ok ? w->last_good_c[k] - w->rl_raw_c[k] : 0.0f;
+    g->natural_cool_rate_c_per_min = thermal_guard_natural_cool_rate(g->measurement_c, AUTOTUNE_FALLBACK_AMBIENT_C, 0.0f); /* g4cool: no model here: the slowest assumed tau */
     g->setpoint_c = w->t_test_c;
     g->commanded_duty = (ok && !w->rl_vf) ? (hi ? w->rl_hi_u[k] : w->rl_lo_u[k]) : 0.0f; /* the intended duty (0 in the verification window: every zone is commanded off) */
     g->relay_held_off = g->commanded_duty > 0.0f && zr->heater_state.on_ms_this_window == 0u; /* SR-10: guard 3 arms while the window renders OFF */
