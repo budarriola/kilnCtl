@@ -160,6 +160,8 @@ static bool plant_trustworthy(void)
 // The CT model: 10 A while the relay (as the previous write settled it) is on or the zone is welded, falling with s_ct_tau_s (decay to the 1.5 A
 // threshold = tau * ln(10/1.5) = 1.9 tau, so tau 5 = about 10 s, tau 10 = 20 s, tau 15 = 30 s), plus uniform noise of +-s_ct_noise_a. ct_mode 0 = NO per-zone CT
 // (no hook: ct_evidence stays false, the executor's zero input).
+static float s_relay_h = 2.0f;  /* relay hysteresis half-width (the tubed large kiln needs 1.0: at 2.0 guard 1/2 stops a HEALTHY run on the 4 C swing floor, with or without CT) */
+static float s_pscale = 1.0f;   /* element power scale of every zone (the real-kiln row) */
 static int s_ct_mode;
 static float s_ct_tau_s, s_ct_noise_a, s_ct_a;
 static bool s_welded;
@@ -196,12 +198,13 @@ static void szct_run(const char *preset, bool tube, float setpoint, int ct_mode,
     o->low_min = 1 << 30; o->detect_s = -1;
     at_setup(preset, 1400.0f, true);
     if (tube) for (int z = 0; z < s_kcfg.zone_count; z++) s_kcfg.zone[z].plant.tube_model = SIM_TUBE_TWO_STAGE;
+    if (s_pscale != 1.0f) for (int z = 0; z < s_kcfg.zone_count; z++) s_kcfg.zone[z].plant.heater_power_w *= s_pscale;
     sim_kiln_reset(&s_kst, &s_kcfg);
     s_ct_mode = ct_mode; s_ct_a = 0.0f; s_welded = false; s_ct_armed_ticks = 0; s_ct_off_ticks = 0; s_rng = 12345u;
     s_ct_tau_s = tau; s_ct_noise_a = noise;
     s_stub_g3_hook = ct_mode ? szct_ct_hook : NULL;
     char err[200] = {0};
-    if (!autotune_engine_run_relay(0, setpoint, 0.35f, 2.0f, AUTOTUNE_RULE_TYREUS_LUYBEN, err, sizeof(err))) { snprintf(o->reason, sizeof o->reason, "START REFUSED: %s", err); return; }
+    if (!autotune_engine_run_relay(0, setpoint, 0.35f, s_relay_h, AUTOTUNE_RULE_TYREUS_LUYBEN, err, sizeof(err))) { snprintf(o->reason, sizeof o->reason, "START REFUSED: %s", err); return; }
     bool prev_low = false; int low_run = 0; float t_weld = 0.0f, peak = 0.0f; int i;
     for (i = 0; i < max_ticks; i++) {
         bool run = at_tick(i);
@@ -229,19 +232,43 @@ static void szct_print(const char *tag, const szct_out_t *o)
            o->armed, o->off_ticks, o->weld_tick, o->detect_s, (double)o->rise_c, o->state, o->reason);
 }
 
+
+/* cold full-power behaviour of zone 0 (all zones on): first response (0.5 C above the start) and the rate between 600 s and 1200 s */
+static void szct_measure(const char *preset, bool tube, float pscale, float *resp_s, float *rate_c_min)
+{
+    at_setup(preset, 1400.0f, true);
+    if (tube) for (int z = 0; z < s_kcfg.zone_count; z++) s_kcfg.zone[z].plant.tube_model = SIM_TUBE_TWO_STAGE;
+    for (int z = 0; z < s_kcfg.zone_count; z++) s_kcfg.zone[z].plant.heater_power_w *= pscale;
+    s_kcfg.sensor_noise_c = 0.0f;
+    sim_kiln_reset(&s_kst, &s_kcfg);
+    float t0 = sim_kiln_reading_c(&s_kst, &s_kcfg, 0), t600 = 0.0f; *resp_s = -1.0f;
+    float duty[SIM_KILN_MAX_ZONES]; for (int z = 0; z < SIM_KILN_MAX_ZONES; z++) duty[z] = 1.0f;
+    for (int i = 1; i <= 1200; i++) {
+        sim_kiln_step(&s_kst, &s_kcfg, duty, 1.0f);
+        const float r = sim_kiln_reading_c(&s_kst, &s_kcfg, 0);
+        if (*resp_s < 0.0f && r - t0 >= 0.5f) *resp_s = (float)i;
+        if (i == 600) t600 = r;
+        if (i == 1200) *rate_c_min = (r - t600) / 10.0f;
+    }
+}
+
 int main(void)
 {
-    static const struct { const char *name; const char *preset; bool tube; int dev_detect_s; } K[] = {
+    static const struct { const char *name; const char *preset; bool tube; int dev_detect_s; float pscale; float h; } K[] = {
         /* dev_detect_s: ticks from the weld to the guard 4 stop on origin/dev (measured before this change, identical with and without CT) */
-        {"small", "small_tau15_b20", false, 620}, {"small+tube", "small_tau15_b20", true, 617},
-        {"medium", "size_45min_2z", false, 758}, {"medium+tube", "size_45min_2z", true, 768},
-        {"large", "size_3h_3z", false, 1022},
+        {"small", "small_tau15_b20", false, 620, 1.0f, 2.0f}, {"small+tube", "small_tau15_b20", true, 617, 1.0f, 2.0f},
+        {"medium", "size_45min_2z", false, 758, 1.0f, 2.0f}, {"medium+tube", "size_45min_2z", true, 768, 1.0f, 2.0f},
+        {"large", "size_3h_3z", false, 1022, 1.0f, 2.0f},
+        /* the owner kiln (read 2026-12-20): cold rate 6 to 7 C/min at full power (A: x0.85 = about 6.5 C/min, first response about 205 s) tubed. A 227 s first response (x0.5, 3.5 C/min) was tried too: the single-zone relay cannot hold a 4 C swing on it (guard 1/2 stops a healthy run at 1.5 C swing, no CT involved), so it has no row. dev_detect_s 0 = not pinned */
+        {"real-kiln A (6.5 C/min, tube)", "size_3h_3z", true, 0, 0.85f, 1.0f},
     };
-    const float sp = 800.0f;
+    if (getenv("SZCT_MEASURE")) { static const float ps[] = {1.0f, 0.85f, 0.5f, 0.33f, 0.25f}; for (size_t q = 0; q < 5; q++) { float r, c; szct_measure("size_3h_3z", true, ps[q], &r, &c); printf("measure size_3h_3z tube pscale %.2f: first response %.0f s, rate %.2f C/min\n", (double)ps[q], (double)r, (double)c); } return 0; }
+    float sp;
     const int maxt = 60000;
     for (size_t k = 0; k < sizeof(K) / sizeof(K[0]); k++) {
         char tag[96]; szct_out_t base, o;
         TEST_SECTION(K[k].name);
+        s_pscale = K[k].pscale; s_relay_h = K[k].h; sp = K[k].pscale == 0.85f ? 500.0f : 800.0f;
         szct_run(K[k].preset, K[k].tube, sp, 0, 5.0f, 0.0f, false, maxt, &base); szct_print("healthy, no CT", &base);
         TEST_CHECK(base.state == (int)AUTOTUNE_ENGINE_DONE, "healthy run with no CT completes (no trip: the temperature paths stayed unarmed)");
         TEST_CHECK(base.armed == 0u, "no heat-off window opens in the single-zone relay (low branch stays commanded)");
@@ -249,7 +276,7 @@ int main(void)
 
         szct_run(K[k].preset, K[k].tube, sp, 0, 5.0f, 0.0f, true, maxt, &o); szct_print("weld, no CT", &o);
         TEST_CHECK(strstr(o.reason, "drifted") != NULL, "no CT: the weld is caught by guard 4 as before");
-        TEST_CHECK(o.detect_s == K[k].dev_detect_s, "no CT: detection time identical to origin/dev");
+        TEST_CHECK(K[k].dev_detect_s == 0 || o.detect_s == K[k].dev_detect_s, "no CT: detection time identical to origin/dev");
 
         szct_run(K[k].preset, K[k].tube, sp, 1, 5.0f, 0.0f, true, maxt, &o); szct_print("weld, CT 10 s decay", &o);
         TEST_CHECK(strstr(o.reason, "relay is off but element current is flowing") != NULL, "CT present: the CT path is the deciding rule");
@@ -267,6 +294,7 @@ int main(void)
         szct_run(K[k].preset, K[k].tube, sp, 1, 15.0f, 0.0f, false, maxt, &o); szct_print("REPORT healthy, CT 30 s decay", &o);
         szct_run(K[k].preset, K[k].tube, sp, 1, 20.0f, 0.0f, false, maxt, &o); szct_print("REPORT healthy, CT 38 s decay", &o);
     }
+    s_pscale = 1.0f;
     printf("\n%d checks, %d failures\n", g_test_count, g_test_failures);
     return g_test_failures ? 1 : 0;
 }

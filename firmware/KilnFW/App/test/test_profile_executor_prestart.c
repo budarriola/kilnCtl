@@ -10665,6 +10665,52 @@ static void test_atrelay_ct_no_false_trip(void)
     TEST_CHECK(trip >= 105 && trip <= 115, "paired: the CT staying at on-current through the off stretch trips at 30 s wait + 60 s sustain after the window starts (tick 105-115)");
     g3_wiring_done();
 }
+/* szct (owner kiln 2026-12-20): the CT path in the autotune engine is an ABSOLUTE threshold, never a ratio of the stored normal current. One relay-method low
+ * half-cycle stretch: the relay written off while commanded 0.15 (relay_written_off), real on-current real_a, stored normal stored_a. healthy: the CT falls in
+ * about 10 s after each 20 s on-pulse over 5 cycles of 160 s off. weld: the CT stays at real_a. Returns the 1-based tick of the first trip, 0 = none. */
+static int szct_stored_run(float stored_a, float real_a, bool weld, float *thr_out)
+{
+    ctn_setup(stored_a, real_a);
+    thermal_guard_cfg_t cfg;
+    memset(&cfg, 0, sizeof(cfg));
+    cfg.max_temp_c = 1300.0f; cfg.min_temp_c = -20.0f; cfg.sanity_rate_c_per_min = 50.0f;
+    cfg.runaway_rate_c_per_min = 1.0e9f; cfg.off_settle_s = 120.0f; cfg.runaway_margin_c = 1.0e9f;
+    thermal_guard_state_t gs;
+    thermal_guard_reset(&gs);
+    float ct = 0.0f;
+    bool relay = false;
+    int tick = 0;
+    for (int cyc = 0; cyc < (weld ? 1 : 5); cyc++) {
+        for (int t = 0; t < 180; t++) {
+            const bool was_on = relay;
+            relay = !weld && t < 20;
+            ct = weld ? real_a : (was_on ? real_a : ct * 0.6f);
+            tick++;
+            g3_link(true, 500u, ct, 0.0f, 0.0f);
+            thermal_guard_input_t in = g3e_fill(0, was_on);
+            if (thr_out) *thr_out = in.ct_weld_threshold_a;
+            in.sensor_ok = true; in.measurement_c = 100.0f + 0.1f * (float)((t * 7) % 5);
+            in.setpoint_c = 100.0f; in.dt_s = 1.0f;
+            in.commanded_duty = relay ? 0.85f : 0.15f; in.relay_written_off = !relay;
+            if (thermal_guard_tick(&gs, &cfg, &in)) return tick;
+        }
+    }
+    return 0;
+}
+static void test_szct_stored_normal_not_a_ratio(void)
+{
+    TEST_SECTION("szct: the engine's CT path ignores the stored normal current (Top stored 7.6 A, really 13 A; a stored value 40 percent too high)");
+    float thr_a = 0.0f, thr_b = 0.0f, thr_c = 0.0f;
+    TEST_CHECK(szct_stored_run(7.6f, 13.0f, false, &thr_a) == 0, "stored 7.6 A, real 13 A, healthy relay: no trip over 5 cycles");
+    TEST_CHECK(szct_stored_run(21.3f, 15.2f, false, &thr_b) == 0, "stored 21.3 A (40 percent above the real 15.2 A), healthy relay: no trip");
+    TEST_CHECK(szct_stored_run(0.0f, 13.0f, false, &thr_c) == 0, "no stored normal: no trip");
+    TEST_CHECK(thr_a == thr_b && thr_b == thr_c, "the weld threshold does not move with the stored normal");
+    const int w1 = szct_stored_run(7.6f, 13.0f, true, NULL);
+    const int w2 = szct_stored_run(21.3f, 15.2f, true, NULL);
+    TEST_CHECK(w1 >= 88 && w1 <= 95, "stored 7.6 A, weld at 13 A: caught at about 90 s");
+    TEST_CHECK(w2 >= 88 && w2 <= 95, "stored 21.3 A, weld at 15.2 A: caught at about 90 s");
+    g3_wiring_done();
+}
 static void test_atrelay_ct_handover_and_drift(void)
 {
     TEST_SECTION("atrelayct: latch hand-over at the phase change, stale ticks, and the current-drift notice raised in the relay phase");
@@ -18303,6 +18349,7 @@ void run_test_profile_executor_prestart(void)
     test_ct_norm_drift_never_gates();
     test_atrelay_ct_weld_trip();
     test_atrelay_ct_no_false_trip();
+    test_szct_stored_normal_not_a_ratio();
     test_atrelay_ct_handover_and_drift();
     test_healthy_ramp_lag_does_not_false_trip_guard1();
     test_healthy_ramp_lag_still_trips_without_the_rate_cap();
