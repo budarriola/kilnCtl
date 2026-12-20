@@ -508,6 +508,8 @@ typedef struct {
     float cool_need_c;
     uint16_t cool_exempt_windows;
     bool  cool_exempt_now;
+    bool  cool_rose_prev; /* coolend: the previous tail window rose (two in a row trip) */
+    bool  cool_tail; /* coolend: this window is judged by "not rising" (model term under 0.5 C) */
     /* Guard 4's arming backstop -- cumulative time spent NOT actively
      * demanding heat (commanded_duty below progress_duty_min, the same
      * threshold guard 1 uses), accumulated regardless of at_setpoint_

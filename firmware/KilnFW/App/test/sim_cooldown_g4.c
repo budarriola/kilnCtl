@@ -21,6 +21,7 @@
 #include "../drivers/control/thermal_guard.h"
 
 #define DT 10.0f
+#define G4_TAIL_RISE_C_DISPLAY 1.0f /* informational: thermal_guard.c G4_TAIL_RISE_C */
 #define MAXZ 3
 #define BAND 25.0f
 #define START_C 900.0f
@@ -35,10 +36,27 @@ typedef struct {
     sim_kiln_cfg_t cfg;
 } kiln_t;
 
+static float s_noise_c = 0.0f;  /* KILN_CD_NOISE: reading noise (the plant's deterministic peak-to-peak noise), C */
+static float s_inj_c = -1.0f;   /* KILN_CD_INJ_C: inject the weld when zone 0 first reads at or below this (default target + 40) */
+static bool build_inner(const char *name, float amb, kiln_t *k);
 static bool build(const char *name, float amb, kiln_t *k)
+{
+    bool ok = build_inner(name, amb, k);
+    if (ok) k->cfg.sensor_noise_c = s_noise_c;
+    return ok;
+}
+static bool build_inner(const char *name, float amb, kiln_t *k)
 {
     memset(k, 0, sizeof(*k));
     k->name = name;
+    if (strcmp(name, "size_12h_3z") == 0) { /* 2x slower than size_6h_3z */
+        sim_kiln_size_params_t sp;
+        sim_kiln_size_params_default(&sp);
+        sp.size = 4.0f;
+        if (!sim_kiln_preset_sized(&sp, &k->cfg)) return false;
+        for (int i = 0; i < k->cfg.zone_count; i++) k->cfg.zone[i].plant.ambient_c = amb;
+        return true;
+    }
     if (strcmp(name, "owner_23x29") == 0) {
         sim_kiln_owner_params_t p;
         sim_kiln_owner_params_default(&p);
@@ -160,7 +178,7 @@ static void run_case(kiln_t *k, float amb, float target, bool weld, bool tau_mod
         for (int z = 0; z < nz; z++) rd[z] = sim_kiln_reading_c(&st, &k->cfg, z), ring[z][rp] = rd[z];
         rp = (rp + 1) % RING;
         if (rn < RING) rn++;
-        if (weld && armed && !injected && rd[0] <= target + 40.0f) {
+        if (weld && armed && !injected && rd[0] <= (s_inj_c > 0.0f ? s_inj_c : target + 40.0f)) {
             sim_kiln_inject_fault(&st, &k->cfg, 0, SIM_ZONE_FAULT_RELAY_WELDED);
             injected = true;
             if (wfrac < 1.0f) sim_kiln_inject_element_weak(&st, &k->cfg, 0, wfrac);
@@ -243,17 +261,18 @@ static void run_case(kiln_t *k, float amb, float target, bool weld, bool tau_mod
 
 static void part_cool(void)
 {
-    static const char *kilns[] = {"size_45min_2z", "size_3h_3z", "size_6h_3z", "owner_23x29"};
-    static const float ambs[] = {20.0f, 35.0f};
+    static const char *kilns[] = {"size_45min_2z", "size_3h_3z", "size_6h_3z", "size_12h_3z", "owner_23x29"};
+    static const float ambs[] = {13.0f, 20.0f, 35.0f};
     const bool tm = getenv("KILN_CD_TAU_MODEL") && atoi(getenv("KILN_CD_TAU_MODEL"));
     printf("\n## Cool-down tail, heat off, setpoint falls %.0f C/h from %.0f C; guard-4 band %.0f C; tau model fed to guard: %s\n", (double)COOL_C_PER_H, (double)START_C, (double)BAND, tm ? "measured (perfect)" : "none (43200 s)");
     printf("\n| kiln | amb | target | guard 4 trips | at t (h) | reading (C) | nat. fall /600 s there (C) vs 0.5 | smallest 600 s fall seen above band (C @ C) | exempt windows (g4cool) | in band at (h) |\n|---|---|---|---|---|---|---|---|---|---|\n");
-    for (int ki = 0; ki < 4; ki++)
-        for (int ai = 0; ai < 2; ai++) {
+    for (int ki = 0; ki < 5; ki++)
+        for (int ai = 0; ai < 3; ai++) {
             const float amb = ambs[ai];
             const float targets[5] = {150, 100, 60, 40, amb + 5};
             for (int ti = 0; ti < 5; ti++) {
-                if (ti == 3 && amb + 5.0f == 40.0f) continue; /* duplicate row */
+                if (ti == 3 && amb + 5.0f == 40.0f) continue;
+                if (targets[ti] < amb + 5.0f - 0.1f) continue; /* duplicate row */
                 kiln_t k;
                 if (!build(kilns[ki], amb, &k)) { printf("no preset %s\n", kilns[ki]); exit(2); }
                 res_t r[M_N];
@@ -261,6 +280,7 @@ static void part_cool(void)
                 printf("| %s | %.0f | %.0f | %s | %.1f | %.1f | %.2f | %.2f @ %.0f | %u | %.1f |\n", kilns[ki], (double)amb, (double)targets[ti],
                        r[0].tripped ? "YES" : "no", r[0].tripped ? r[0].t_s / 3600.0 : 0.0, (double)r[0].temp_c, (double)r[0].nat_per600,
                        (double)r[0].min_fall_above_band, (double)r[0].min_fall_at_c, r[0].exempt_windows, r[0].in_band ? r[0].t_band_s / 3600.0 : -1.0);
+                if (r[0].tripped || r[0].in_band == false) { }
                 if (r[0].tripped) printf("|  |  |  | detail: %s |||||||\n", r[0].detail);
             }
         }
@@ -280,7 +300,7 @@ static void part_weld(void)
                 kiln_t k;
                 if (!build(kilns[ki], amb, &k)) exit(2);
                 res_t r[M_N];
-                run_case(&k, amb, targets[ti], true, false, 1.0f, r);
+                run_case(&k, amb, targets[ti], true, getenv("KILN_CD_TAU_MODEL") && atoi(getenv("KILN_CD_TAU_MODEL")), 1.0f, r);
                 char c[M_N][80];
                 for (int m = 0; m < M_N; m++) {
                     if (!r[m].tripped) snprintf(c[m], sizeof(c[m]), "none in 12 h");
@@ -306,7 +326,7 @@ static void part_partial(void)
                 kiln_t k;
                 build("owner_23x29", amb, &k);
                 res_t r[M_N];
-                run_case(&k, amb, target, true, false, ws[wi], r);
+                run_case(&k, amb, target, true, getenv("KILN_CD_TAU_MODEL") && atoi(getenv("KILN_CD_TAU_MODEL")), ws[wi], r);
                 char c[M_N][48];
                 for (int m = 0; m < M_N; m++) {
                     if (!r[m].tripped) snprintf(c[m], sizeof(c[m]), "none");
@@ -318,9 +338,49 @@ static void part_partial(void)
             }
 }
 
+/* flat / slowly cooling synthetic tails through the real guard: 200 h per noise level, zero trips expected. Uniform noise of +-n/2 (peak to peak n). */
+static unsigned s_rng = 12345u;
+static float urand(void) { s_rng = s_rng * 1664525u + 1013904223u; return ((s_rng >> 8) & 0xFFFF) / 65535.0f - 0.5f; }
+static float grand(void) { float a = 0; for (int i = 0; i < 12; i++) a += urand() + 0.5f; return a - 6.0f; } /* ~N(0,1) */
+static void part_flat(void)
+{
+    printf("\n## Flat / slowly cooling tails, real guard 4, heat off, 200 simulated hours per row (10 s ticks); trips counted (zero wanted)\n");
+    printf("\n| tail | noise p-p (C) | model | rise window | hours | trips |\n|---|---|---|---|---|---|\n");
+    static const float noise[] = {0.3f, 0.5f, 1.0f, -0.3f, -0.5f}; /* >0 uniform peak-to-peak, <0 gaussian sigma */
+    static const float slope_c_per_h[] = {0.0f, -0.1f, -0.5f};
+    for (int ni = 0; ni < 5; ni++)
+        for (int si = 0; si < 3; si++)
+            for (int mi = 0; mi < 2; mi++) {
+                thermal_guard_cfg_t cfg = {.max_temp_c = 1400.0f, .min_temp_c = -20.0f, .sanity_rate_c_per_min = 0.5f, .runaway_margin_c = 1e9f, .runaway_rate_c_per_min = 1e9f}; /* guard 3 inert: its own rate path false-trips on white gaussian noise at 10 s ticks (outside this study) */
+                thermal_guard_state_t s;
+                thermal_guard_reset(&s);
+                thermal_guard_input_t in;
+                memset(&in, 0, sizeof(in));
+                in.sensor_ok = true, in.dt_s = DT;
+                float base = 60.0f;
+                in.measurement_c = base, in.setpoint_c = base, in.commanded_duty = 0.5f;
+                (void)thermal_guard_tick(&s, &cfg, &in);
+                in.commanded_duty = 0.0f, in.setpoint_c = 15.0f;
+                int trips = 0;
+                const long n = 200L * 360L;
+                double hrs = 0.0;
+                for (long k = 0; k < n; k++) {
+                    float true_c = base + slope_c_per_h[si] * (float)(k * DT / 3600.0);
+                    if (true_c < 45.0f) true_c = 45.0f;
+                    in.measurement_c = true_c + (noise[ni] > 0.0f ? noise[ni] * urand() : -noise[ni] * grand());
+                    in.natural_cool_rate_c_per_min = thermal_guard_natural_cool_rate(in.measurement_c, 20.0f, mi ? 14600.0f : 0.0f);
+                    if (thermal_guard_tick(&s, &cfg, &in)) { trips++; hrs = k * DT / 3600.0; printf("  (trip: %s)\n", s.detail); break; }
+                }
+                printf("| %s | %s%.1f | %s | %.1f C | %.0f | %d |\n", si == 0 ? "flat 60 C" : (si == 1 ? "-0.1 C/h" : "-0.5 C/h"), noise[ni] < 0 ? "gauss sigma " : "p-p ", (double)fabsf(noise[ni]), mi ? "tau 14600" : "none", (double)G4_TAIL_RISE_C_DISPLAY, trips ? hrs : 200.0, trips);
+            }
+}
+
 int main(void)
 {
     const char *p = getenv("KILN_CD_PART");
+    if (getenv("KILN_CD_NOISE")) s_noise_c = (float)atof(getenv("KILN_CD_NOISE"));
+    if (getenv("KILN_CD_INJ_C")) s_inj_c = (float)atof(getenv("KILN_CD_INJ_C"));
+    if (p && (strcmp(p, "all") == 0 || strstr(p, "flat"))) part_flat();
     if (!p) { printf("sim_cooldown_g4: measurement harness, set KILN_CD_PART=cool|weld|all (minutes of runtime); nothing run\n"); return 0; }
     if (strcmp(p, "all") == 0 || strstr(p, "cool")) part_cool();
     if (strcmp(p, "all") == 0 || strstr(p, "weld")) part_weld();
