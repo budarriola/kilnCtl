@@ -601,6 +601,7 @@ try {
         # unrelated tests and cannot be split without touching tests.
         "sim_witness"     = "W7 witness-cone grid + denser-look variants + LRISK, ~494 s run"
         "sim_autotune_ab" = "autotune A/B sweep, 5 seeds x kiln classes, ~41 s run"
+        "sim_tube_study"  = "protection-tube measurement harness (docs/sim/TUBE_LAG_STUDY.md); default run is the tau table only"
     }
     $script:tierSkipped = @()
     $script:timing = New-Object System.Collections.ArrayList
@@ -2413,6 +2414,27 @@ try {
             "`"$(Join-Path $driversDir 'control/heat_enable.c')`" `"$(Join-Path $driversDir 'common/stack_margin.c')`" " +
             "`"$(Join-Path $driversDir 'safety/system_mode_gate.c')`""
     Invoke-HostTestExe -Name "sim_at_e3q" -ExePath $exeE3q -BuildCmd $cmdE3q
+
+    # ---- sim_tube_study.c: its own separate executable (docs/sim/TUBE_LAG_STUDY.md) -------------------------------
+    # Measurement harness, not a gate: the protection-tube study on the owner-kiln preset. #includes sim_autotune_m1.c (main renamed)
+    # like sim_at_e3q and links SaftyFW's safety_guards.c (the Pico guards) on top of the sim_at_m1 link set. The default run (this
+    # script) prints the tube tau table only, in seconds; KILN_TUBE_PART=all (or a comma list) runs the study (~tens of minutes).
+    $exeTube = Join-Path $outDir "kilnctl_host_tests_sim_tube_study.exe"
+    $tubeObjDir = Join-Path $outDir "tube"
+    New-Item -ItemType Directory -Force -Path $tubeObjDir | Out-Null
+    $cmdTube = "cl @`"$hostTestsRsp`" /std:c11 /O2 " +
+            "/Fo:`"$tubeObjDir\\`" /Fe:`"$exeTube`" `"$(Join-Path $testDir 'sim_tube_study.c')`" `"$(Join-Path $testDir '..\..\..\CommonFW\src\kiln_crc32.c')`" `"$(Join-Path $testDir 'sim_autotune_fake_exec.c')`" " +
+            "`"$(Join-Path $testDir 'sim_firing_eval.c')`" `"$(Join-Path $testDir 'unit_pref_fake.c')`" `"$(Join-Path $testDir 'sim_plant.c')`" `"$(Join-Path $testDir 'sim_kiln_presets.c')`" " +
+            "`"$(Join-Path $driversDir 'control/pid.c')`" `"$(Join-Path $driversDir 'control/heater_output.c')`" " +
+            "`"$(Join-Path $driversDir 'control/zone_coupling_solve.c')`" `"$(Join-Path $driversDir 'control/profile_executor_feedforward.c')`" " +
+            "`"$(Join-Path $driversDir 'control/firing_score.c')`" `"$(Join-Path $driversDir 'control/profile_executor_ramp_assist.c')`" `"$(Join-Path $driversDir 'control/cone_table.c')`" `"$(Join-Path $driversDir 'control/autotune_boot_pi.c')`" `"$(Join-Path $driversDir 'control/autotune_boot_pi_wire.c')`" " +
+            "`"$(Join-Path $driversDir 'control/profile_executor_weak_release.c')`" `"$(Join-Path $driversDir 'control/witness_cone.c')`" `"$(Join-Path $driversDir 'control/heatwork_estimator.c')`" " +
+            "`"$(Join-Path $driversDir 'control/thermal_guard.c')`" `"$(Join-Path $driversDir 'control/tc_lag_comp.c')`" " +
+            "`"$(Join-Path $driversDir 'control/thermo_combine.c')`" `"$(Join-Path $driversDir 'control/pid_autotune.c')`" " +
+            "`"$(Join-Path $driversDir 'control/thermo_channel_read.c')`" `"$(Join-Path $driversDir 'control/autotune_allzones_ident.c')`" " +
+            "`"$(Join-Path $driversDir 'control/heat_enable.c')`" `"$(Join-Path $driversDir 'common/stack_margin.c')`" " +
+            "`"$(Join-Path $driversDir 'safety/system_mode_gate.c')`" `"$(Join-Path $testDir '..\..\..\SaftyFW\src\safety_guards.c')`""
+    Invoke-HostTestExe -Name "sim_tube_study" -ExePath $exeTube -BuildCmd $cmdTube
 
     # ---- test_partition_info_http.c: its own TWENTY-FIRST, separate executable
     # FLASH_BUDGET.md sec 8 item 3's replacement for the broken JTAG-based

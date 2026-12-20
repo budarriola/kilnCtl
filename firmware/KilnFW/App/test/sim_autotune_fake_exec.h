@@ -47,6 +47,9 @@ const sfe_result_t *fx_result(void);
 /* E3k: the template profile_executor_run_autotune() builds its session from (plant, heater, fidelity switches, trace). Segments,
  * zones and the bootstrap come from the profile and cfg the engine hands over. fx_last_cfg()/fx_last_prof() are what the engine passed. */
 void fx_set_template(const sfe_cfg_t *tmpl, float max_temp_c, float max_ramp_c_per_hr);
+/* Optional (tube study): rewrites the reading the engine's snapshot carries for zone z (NULL = the executor's own reading). */
+typedef float (*fx_snap_reading_hook_t)(int zone, float reading_c);
+extern fx_snap_reading_hook_t g_fx_snap_reading_hook;
 const profile_exec_at_cfg_t *fx_last_cfg(void);
 const profile_t *fx_last_prof(void);
 int fx_halt_calls(void);

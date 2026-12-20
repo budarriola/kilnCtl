@@ -165,6 +165,8 @@ bool profile_executor_at_set_rate(float r)
     return sfe_set_rate(fx.s, r);
 }
 
+fx_snap_reading_hook_t g_fx_snap_reading_hook;
+
 bool profile_executor_at_snapshot(profile_exec_at_snapshot_t *out)
 {
     FX_NO_LOCK();
@@ -192,7 +194,7 @@ bool profile_executor_at_snapshot(profile_exec_at_snapshot_t *out)
         out->zone[z].faulted = fx.zone_fault[z];
         out->zone[z].reading_valid = true;
         out->zone[z].setpoint_c = fx.sp[z];
-        out->zone[z].reading_c = fx.rd[z];
+        out->zone[z].reading_c = g_fx_snap_reading_hook ? g_fx_snap_reading_hook(z, fx.rd[z]) : fx.rd[z];
         out->zone[z].duty = fx.duty[z];
         out->zone[z].on_ticks = fx.on_ticks[z];
         out->zone[z].kprime_c_per_s = fx.s ? sfe_kprime(fx.s, z) : 0.0f;

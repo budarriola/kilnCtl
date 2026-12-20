@@ -98,7 +98,25 @@ typedef struct {
      * sensor_delay_s (each tau = sensor_delay_s / N), so low-frequency behaviour keeps the same delay and the high-frequency roll-off becomes
      * gradual (N = 1 one pole, large N approaches the pure delay). The frequency-response truth (sim_kiln_linearise*) follows the same chain. */
     uint8_t sensor_dist_stages;
+    /* Thermocouple protection tube (docs/sim/TUBE_LAG_STUDY.md). SIM_TUBE_NONE (0, the default) leaves the model
+     * bit-identical to before. SIM_TUBE_TWO_STAGE: the sensor source (the S node, or the element/detached source) is
+     * first passed through a TEMPERATURE-DEPENDENT two-stage tube, then through the delay/lag pipeline above:
+     *   wall node W (ceramic tube, areal capacity rho cp(T) (r_o^2 - r_i^2)/(2 r_o) per outer area) heated by
+     *     natural convection h_conv + radiation eps_t sigma (S^4 - W^4) from the source temperature S;
+     *   wire node B (TC wires + junction inside, areal capacity rho cp(T) d/4) heated by gas conduction across the
+     *     concentric gap 2 k_air(T) / (d ln(d_i/d)) + radiation eps_w sigma (W^4 - B^4) from the inner wall.
+     * A pure cascade (the wires do not load the wall). Every 0 field takes the sim_tube_defaults() value. */
+    uint8_t tube_model;
+    float tube_od_mm;          /* outer diameter, mm (default 13) */
+    float tube_wall_mm;        /* wall thickness, mm (default 2) */
+    float tube_rho_kg_m3;      /* wall density (default 2800, mullite; dense alumina ~3700) */
+    float tube_eps;            /* outer surface emissivity seen by the chamber (default 0.7) */
+    float tube_h_conv_w_m2k;   /* natural convection on the outside (default 6) */
+    float tube_wire_d_mm;      /* TC wire / junction lump diameter, mm (default 3.26, 8 AWG) */
+    float tube_wire_eps;       /* wire emissivity (default 0.6, oxidised alloy) */
 } sim_plant_cfg_t;
+#define SIM_TUBE_NONE 0
+#define SIM_TUBE_TWO_STAGE 1
 #define SIM_PLANT_DIST_MAX 8
 
 typedef struct {
@@ -116,6 +134,8 @@ typedef struct {
     bool  delay_truncated;
     float dist_c[SIM_PLANT_DIST_MAX]; /* sensor_dist_stages: the lag chain's states */
     float dist_src_prev;              /* the source the chain was fed on the previous step (first-order hold) */
+    float tube_wall_c;                /* SIM_TUBE_TWO_STAGE: tube wall node */
+    float tube_bead_c;                /* SIM_TUBE_TWO_STAGE: TC wire/junction node inside the tube (what the TC measures) */
 
     /* SIM_NODE_THREE only. Always initialized to ambient_c by
      * sim_plant_reset() regardless of node_model (harmless under
@@ -474,6 +494,15 @@ typedef struct {
 /* Slowest pole time constant of the whole coupled thermal system at the hold
  * (cheap: no step simulation). */
 bool sim_kiln_slowest_tau(const sim_kiln_cfg_t *cfg, const sim_kiln_state_t *state, const float *duty, float *tau_out);
+
+/* ---- Protection tube (docs/sim/TUBE_LAG_STUDY.md) ----
+ * sim_tube_defaults: tube_model = SIM_TUBE_TWO_STAGE and the default geometry (13 mm OD, 2 mm wall mullite, 8 AWG wires).
+ * sim_tube_tau_wall_s / sim_tube_tau_wire_s: the small-signal time constant of each stage at a uniform temperature
+ * t_c (capacity / total linearised conductance). tau_eff = wall + wire is the ramp lag per unit rate (the cascade's
+ * mean delay); the 63 % step time is about tau_eff for well-separated stages. NaN when the tube is off. */
+void sim_tube_defaults(sim_plant_cfg_t *p);
+float sim_tube_tau_wall_s(const sim_plant_cfg_t *p, float t_c);
+float sim_tube_tau_wire_s(const sim_plant_cfg_t *p, float t_c);
 
 /* Puts the plant exactly on its steady state for constant duty[] (element,
  * load, tip, sensor and delay ring), clearing Kahan carries. False if the

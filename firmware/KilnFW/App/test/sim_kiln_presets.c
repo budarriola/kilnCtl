@@ -180,6 +180,61 @@ static bool calibrate_c(const sim_kiln_big_params_t *p, const big_geom_t *g, dou
     return true;
 }
 
+/* ---- owner kiln (see the header) ---- */
+void sim_kiln_owner_params_default(sim_kiln_owner_params_t *p)
+{
+    memset(p, 0, sizeof(*p));
+    p->ambient_c = 13.0f;
+    p->q_w = 1750.0f;
+    /* Calibrated 2026-12-19 (docs/sim/TUBE_LAG_STUDY.md) against the owner kiln's first all-zones bring-up:
+     * first response 137/141/227 s top/mid/bot (sim 146/140/152) and the guard-3 false trip near 25 min
+     * (sim 27 min, heat off 160 s, +4.0 C). The lower bottom bias stands in for the floor slab. */
+    p->c_tot_j_per_c = 22000.0f;
+    p->power_w[0] = 240.0f * 15.5f, p->power_w[1] = 240.0f * 15.2f, p->power_w[2] = 240.0f * 13.0f;
+    p->rad_share = 0.30f;
+    p->coupling_ratio = 0.5f;
+    p->load_mass_mult = 1.0f;
+    for (int i = 0; i < SIM_KILN_MAX_ZONES; i++) p->bias[i] = BIG_SENSOR_BIAS;
+    p->bias[0] = 0.6f; /* zone 0 = bottom: slower first response (lower values break the relay phase's symmetry) */
+    p->transport_s = 20.0f;
+    p->tip_tau_s = 5.0f;
+    p->tc = SIM_OWNER_TC_TUBE;
+    sim_tube_defaults(&p->tube);
+    p->tube.tube_wire_d_mm = 2.0f; /* 12 AWG-ish type K pair: matches the measured first response */
+}
+
+bool sim_kiln_preset_owner(const sim_kiln_owner_params_t *p, sim_kiln_cfg_t *out)
+{
+    if (!p || !out || !(p->q_w > 0.0f) || !(p->c_tot_j_per_c > 0.0f)) return false;
+    sim_kiln_big_params_t bp;
+    sim_kiln_big_params_default(&bp);
+    bp.rad_share = p->rad_share;
+    bp.coupling_ratio = p->coupling_ratio;
+    bp.load_mass_mult = p->load_mass_mult > 0.0f ? p->load_mass_mult : 1.0f;
+    big_geom_t g = {3, (double)p->q_w, 1.0, BIG_SENSOR_BIAS};
+    if (!build_big(&bp, &g, (double)p->c_tot_j_per_c, NULL, out)) return false;
+    for (int i = 0; i < 3; i++) {
+        sim_plant_cfg_t *z = &out->zone[i].plant;
+        z->ambient_c = p->ambient_c;
+        z->heater_power_w = p->power_w[i];
+        z->sensor_bias_p = p->bias[i];
+        if (p->tc == SIM_OWNER_TC_FIXED) {
+            z->sensor_delay_s = BIG_SENSOR_DELAY_S;
+            z->sensor_tau_s = BIG_SENSOR_TAU_S;
+        } else {
+            z->sensor_delay_s = p->transport_s;
+            z->sensor_tau_s = p->tip_tau_s > 0.0f ? p->tip_tau_s : 1.0f;
+        }
+        if (p->tc == SIM_OWNER_TC_TUBE) {
+            z->tube_model = SIM_TUBE_TWO_STAGE;
+            z->tube_od_mm = p->tube.tube_od_mm, z->tube_wall_mm = p->tube.tube_wall_mm, z->tube_rho_kg_m3 = p->tube.tube_rho_kg_m3;
+            z->tube_eps = p->tube.tube_eps, z->tube_h_conv_w_m2k = p->tube.tube_h_conv_w_m2k;
+            z->tube_wire_d_mm = p->tube.tube_wire_d_mm, z->tube_wire_eps = p->tube.tube_wire_eps;
+        }
+    }
+    return true;
+}
+
 bool sim_kiln_preset_big(const sim_kiln_big_params_t *p, sim_kiln_cfg_t *out)
 {
     if (!p || !out) return false;

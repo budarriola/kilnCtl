@@ -885,6 +885,7 @@ bool sfe_step(sfe_session_t *S)
         bool all_at_peak = true;
         for (int i = 0; i < NZ; i++) {
             float q = sim_max31856_quantize_tc(sim_kiln_reading_c(&S->sim, &S->pcfg, i));
+            if (S->cfg.reading_hook) q = S->cfg.reading_hook(S->cfg.reading_hook_ctx, i, q, dt_s);
             float rate_c_per_min = fabsf(q - S->last_reading[i]) / dt_s * 60.0f;
             if (rate_c_per_min > out->max_rate_c_per_min) out->max_rate_c_per_min = rate_c_per_min;
             // S8 as SaftyFW runs it: whole 60 s windows, net rise only, two consecutive over-limit windows trip.
@@ -1196,6 +1197,9 @@ bool sfe_plant_copy(const sfe_session_t *S, sim_kiln_state_t *st, sim_kiln_cfg_t
     *cfg = S->pcfg;
     return true;
 }
+
+sim_kiln_state_t *sfe_plant_state(sfe_session_t *S) { return S ? &S->sim : NULL; }
+sim_kiln_cfg_t *sfe_plant_cfg(sfe_session_t *S) { return S ? &S->pcfg : NULL; }
 
 /* E3d study hook: a zone's element delivers `fraction` of its power from now on (0 = dead element). Between ticks. */
 bool sfe_inject_element_weak(sfe_session_t *S, int zone, float fraction)

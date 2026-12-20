@@ -90,6 +90,31 @@ bool sim_kiln_size_point(int idx, const char **name, sim_kiln_size_params_t *p);
  * an unknown name. */
 bool sim_kiln_preset_by_name(const char *name, sim_kiln_cfg_t *out);
 
+/* ---- Owner kiln (docs/sim/TUBE_LAG_STUDY.md) ----
+ * The owner's real kiln as a three-node EXCHANGE-coupled plant: 23 in x 29 in inside (~7 cu ft), 3 zones, ~1300 C,
+ * 240 V elements of about 15.5 / 15.2 / 13 A (bottom / middle / top: 3.72 / 3.65 / 3.12 kW cold). Loss and capacity are
+ * engineering estimates (3 in IFB walls, ~5.3 kW total loss at 1105 C, ~41 kJ/C per zone), checked against the first
+ * all-zones bring-up (about 1.3 C/min at duty 0.17-0.31 from 13 C). The thermocouple model is selectable:
+ *   SIM_OWNER_TC_BARE   bare TC: transport_s + the S node's own tip_tau_s only;
+ *   SIM_OWNER_TC_TUBE   the same plus the temperature-dependent two-stage tube (sim_plant_cfg_t tube_*, from `tube`);
+ *   SIM_OWNER_TC_FIXED  the old big-preset sensor: delay 120 s + a fixed 60 s first-order tip (sim_kiln_presets.c:17).
+ * Zone 0 = bottom, 1 = middle, 2 = top. TEST FIXTURE only. */
+typedef enum { SIM_OWNER_TC_BARE = 0, SIM_OWNER_TC_TUBE = 1, SIM_OWNER_TC_FIXED = 2 } sim_owner_tc_t;
+typedef struct {
+    float ambient_c;                     /* room temperature (13 C at the first bring-up) */
+    float q_w;                           /* per-zone loss at T_test 1105 C, W */
+    float c_tot_j_per_c;                 /* per-zone total capacity at load 1x, J/C */
+    float power_w[SIM_KILN_MAX_ZONES];   /* installed power per zone (cold), W */
+    float rad_share, coupling_ratio, load_mass_mult;
+    float bias[SIM_KILN_MAX_ZONES];      /* per-zone TC weight on the element node (sensor_bias_p) */
+    float transport_s;                   /* pure transport delay, s */
+    float tip_tau_s;                     /* the S node's own time constant (local gas), s */
+    sim_owner_tc_t tc;
+    sim_plant_cfg_t tube;                /* only the tube_* fields are read (SIM_OWNER_TC_TUBE) */
+} sim_kiln_owner_params_t;
+void sim_kiln_owner_params_default(sim_kiln_owner_params_t *p);
+bool sim_kiln_preset_owner(const sim_kiln_owner_params_t *p, sim_kiln_cfg_t *out);
+
 /* The bench's logged FOPDT + cross-gain matrix (sim_measured_zone_constants.h)
  * as a SOURCE-mode plant: the same G1 mapping sim_plant_from_zone_cfg() uses.
  * Not an acceptance target. */

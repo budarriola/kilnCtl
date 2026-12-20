@@ -40,9 +40,94 @@ void sim_plant_reset(sim_plant_state_t *state, const sim_plant_cfg_t *cfg)
     }
     for (int i = 0; i < SIM_PLANT_DIST_MAX; i++) state->dist_c[i] = cfg->ambient_c;
     state->dist_src_prev = cfg->ambient_c;
+    state->tube_wall_c = cfg->ambient_c;
+    state->tube_bead_c = cfg->ambient_c;
     /* WI-1: harmless under SIM_NODE_LEGACY, which never reads these. */
     state->load_c = cfg->ambient_c;
     state->sensor_node_c = cfg->ambient_c;
+}
+
+/* ---- Protection tube (SIM_TUBE_TWO_STAGE, docs/sim/TUBE_LAG_STUDY.md) ----
+ * Material laws (engineering values, not measured on the owner's tube):
+ *   ceramic cp(T) = 1200 - 425 exp(-T/300) J/kgK (alumina/mullite: ~800 at 25 C, ~1140 at 600 C, ~1190 at 1200 C);
+ *   K-alloy wire rho 8700 kg/m3, cp = 450 + 0.15 T J/kgK;
+ *   air k(T) = 0.0263 (T_K/300)^0.8 W/mK (0.026 at 300 K, 0.095 at 1500 K). */
+#define TUBE_SIGMA 5.670374e-8
+typedef struct { double od_m, wall_m, rho, eps, hconv, wd_m, weps; } tube_geom_t;
+static double tube_f(float v, double d) { return (v > 0.0f) ? (double)v : d; }
+static void tube_geom(const sim_plant_cfg_t *p, tube_geom_t *g)
+{
+    g->od_m = tube_f(p->tube_od_mm, 13.0) * 1e-3;
+    g->wall_m = tube_f(p->tube_wall_mm, 2.0) * 1e-3;
+    if (g->wall_m > 0.45 * g->od_m) g->wall_m = 0.45 * g->od_m;
+    g->rho = tube_f(p->tube_rho_kg_m3, 2800.0);
+    g->eps = tube_f(p->tube_eps, 0.7);
+    g->hconv = tube_f(p->tube_h_conv_w_m2k, 6.0);
+    g->wd_m = tube_f(p->tube_wire_d_mm, 3.26) * 1e-3;
+    g->weps = tube_f(p->tube_wire_eps, 0.6);
+}
+static double tube_cp_cer(double t_c) { return 1200.0 - 425.0 * exp(-(t_c < -50.0 ? -50.0 : t_c) / 300.0); }
+static double tube_cp_wire(double t_c) { return 450.0 + 0.15 * (t_c < 0.0 ? 0.0 : t_c); }
+static double tube_k_air(double t_c) { double tk = t_c + 273.15; if (tk < 200.0) tk = 200.0; return 0.0263 * pow(tk / 300.0, 0.8); }
+static double tube_cw(const tube_geom_t *g, double t_c)
+{
+    double ro = 0.5 * g->od_m, ri = ro - g->wall_m;
+    return g->rho * tube_cp_cer(t_c) * (ro * ro - ri * ri) / (2.0 * ro);
+}
+static double tube_cb(const tube_geom_t *g, double t_c) { return 8700.0 * tube_cp_wire(t_c) * g->wd_m / 4.0; }
+static double tube_h_out(const tube_geom_t *g, double s_c, double w_c)
+{
+    double sk = s_c + 273.15, wk = w_c + 273.15;
+    return g->hconv + TUBE_SIGMA * g->eps * (sk * sk + wk * wk) * (sk + wk);
+}
+static double tube_h_in(const tube_geom_t *g, double w_c, double b_c)
+{
+    double di = g->od_m - 2.0 * g->wall_m, ratio = di / g->wd_m;
+    if (ratio < 1.05) ratio = 1.05;
+    double wk = w_c + 273.15, bk = b_c + 273.15;
+    return 2.0 * tube_k_air(0.5 * (w_c + b_c)) / (g->wd_m * log(ratio)) + TUBE_SIGMA * g->weps * (wk * wk + bk * bk) * (wk + bk);
+}
+void sim_tube_defaults(sim_plant_cfg_t *p)
+{
+    p->tube_model = SIM_TUBE_TWO_STAGE;
+    p->tube_od_mm = 13.0f, p->tube_wall_mm = 2.0f, p->tube_rho_kg_m3 = 2800.0f, p->tube_eps = 0.7f;
+    p->tube_h_conv_w_m2k = 6.0f, p->tube_wire_d_mm = 3.26f, p->tube_wire_eps = 0.6f;
+}
+float sim_tube_tau_wall_s(const sim_plant_cfg_t *p, float t_c)
+{
+    if (!p || p->tube_model != SIM_TUBE_TWO_STAGE) return NAN;
+    tube_geom_t g;
+    tube_geom(p, &g);
+    return (float)(tube_cw(&g, t_c) / tube_h_out(&g, t_c, t_c));
+}
+float sim_tube_tau_wire_s(const sim_plant_cfg_t *p, float t_c)
+{
+    if (!p || p->tube_model != SIM_TUBE_TWO_STAGE) return NAN;
+    tube_geom_t g;
+    tube_geom(p, &g);
+    return (float)(tube_cb(&g, t_c) / tube_h_in(&g, t_c, t_c));
+}
+/* One tick of the tube: exact exponential sub-steps (unconditionally stable), at least 4 per fastest stage. */
+static float tube_step(sim_plant_state_t *st, const sim_plant_cfg_t *p, float src_c, float dt_s)
+{
+    tube_geom_t g;
+    tube_geom(p, &g);
+    double S = src_c, W = st->tube_wall_c, B = st->tube_bead_c;
+    double tw = tube_cw(&g, W) / tube_h_out(&g, S, W), tb = tube_cb(&g, B) / tube_h_in(&g, W, B);
+    double tmin = tw < tb ? tw : tb;
+    int n = (int)ceil((double)dt_s / (0.25 * tmin));
+    if (n < 1) n = 1;
+    if (n > 400) n = 400;
+    double h = (double)dt_s / n;
+    for (int k = 0; k < n; k++) {
+        tw = tube_cw(&g, W) / tube_h_out(&g, S, W);
+        W += (S - W) * (1.0 - exp(-h / tw));
+        tb = tube_cb(&g, B) / tube_h_in(&g, W, B);
+        B += (W - B) * (1.0 - exp(-h / tb));
+    }
+    st->tube_wall_c = (float)W;
+    st->tube_bead_c = (float)B;
+    return (float)B;
 }
 
 /* Sensor half of the model: transport delay then first-order lag, driven by
@@ -52,6 +137,7 @@ void sim_plant_reset(sim_plant_state_t *state, const sim_plant_cfg_t *cfg)
  * element it is nominally measuring. */
 static void sensor_pipeline_step(sim_plant_state_t *state, const sim_plant_cfg_t *cfg, float source_c, float dt_s)
 {
+    if (cfg->tube_model == SIM_TUBE_TWO_STAGE && dt_s > 0.0f) source_c = tube_step(state, cfg, source_c, dt_s);
     /* Transport delay: push source_c into a ring buffer, read back
      * sensor_delay_s ago. Capacity is fixed (SIM_PLANT_DELAY_MAX_STEPS), so
      * a delay longer than delay_len*dt_s just clamps to the oldest sample
@@ -805,6 +891,7 @@ bool sim_kiln_set_steady(sim_kiln_state_t *state, const sim_kiln_cfg_t *cfg, con
         for (int k = 0; k < SIM_PLANT_DELAY_MAX_STEPS; k++) z->delay_ring[k] = (float)src;
         for (int k = 0; k < SIM_PLANT_DIST_MAX; k++) z->dist_c[k] = (float)src;
         z->dist_src_prev = (float)src;
+        z->tube_wall_c = z->tube_bead_c = (float)src;
         z->delay_len = SIM_PLANT_DELAY_MAX_STEPS;
         z->delay_head = 0;
         z->sensor_c = (float)src;
@@ -880,6 +967,7 @@ typedef struct {
     int dist[SIM_KILN_MAX_ZONES]; /* sensor_dist_stages */
     double det[SIM_KILN_MAX_ZONES]; /* reading gain of a detached TC (1 when attached) */
     double w[SIM_KILN_MAX_ZONES];   /* per-zone input weights of the common mode (u_j = w_j u_c) */
+    double tube_w[SIM_KILN_MAX_ZONES], tube_b[SIM_KILN_MAX_ZONES]; /* SIM_TUBE_TWO_STAGE: the two tube poles at the hold reading (0 = none) */
 } fr_model_t;
 
 static void fr_build(const sim_kiln_cfg_t *cfg, const sim_kiln_state_t *state, int dim,
@@ -966,6 +1054,10 @@ static void fr_eval(const fr_model_t *m, double w, cx_t y[SIM_KILN_MAX_ZONES][SI
             del = cx_div(one, den);
         }
         filt = cx_div(del, cx_mul(tipf, lagf));
+        if (m->tube_w[i] > 0.0 || m->tube_b[i] > 0.0) {
+            cx_t tw = {1.0, w * m->tube_w[i]}, tb = {1.0, w * m->tube_b[i]};
+            filt = cx_div(filt, cx_mul(tw, tb));
+        }
         for (int j = 0; j < n; j++) {
             cx_t s = {0.0, 0.0};
             for (int k = 0; k < d; k++) { s.r += m->c[i][k] * x[k][j].r; s.i += m->c[i][k] * x[k][j].i; }
@@ -1072,6 +1164,13 @@ static void fr_truth(const sim_kiln_cfg_t *cfg, const sim_kiln_state_t *state, c
     fr_model_t m;
     fr_build(cfg, state, dim, a, l_index, &m);
     int n = cfg->zone_count;
+    for (int i = 0; i < n; i++) {
+        const sim_plant_cfg_t *pt = &cfg->zone[i].plant;
+        if (pt->tube_model == SIM_TUBE_TWO_STAGE) {
+            m.tube_w[i] = (double)sim_tube_tau_wall_s(pt, out->t_reading_c[i]);
+            m.tube_b[i] = (double)sim_tube_tau_wire_s(pt, out->t_reading_c[i]);
+        }
+    }
     if (weights) for (int i = 0; i < n; i++) m.w[i] = (double)weights[i];
     double wc = NAN;
     for (int i = 0; i < n; i++)
@@ -1188,6 +1287,8 @@ static bool linearise_impl(const sim_kiln_cfg_t *cfg, const sim_kiln_state_t *st
         if (!full) break; /* truth-only: frequency response + tau_dom, no simulated step fits or G cells */
         out->transport_s[i] = p->sensor_delay_s + p->sensor_lag_tau_s +
                               ((p->node_model == SIM_NODE_THREE) ? p->sensor_tau_s : 0.0f);
+        if (p->tube_model == SIM_TUBE_TWO_STAGE)
+            out->transport_s[i] += sim_tube_tau_wall_s(p, out->t_reading_c[i]) + sim_tube_tau_wire_s(p, out->t_reading_c[i]);
         if (!gt_step_fit(cfg, state, hold, i, 10.0 * (double)out->tau_dom_s, &out->l_apparent_s[i], &out->l_raw_s[i], &out->tau_iso_s[i])) {
             /* NaN only for a zone whose own duty has no effect (dead, welded, weak 0): it has no step to
              * fit. A truncated delay ring or a step that never reaches 63% on a live zone is a real

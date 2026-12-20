@@ -163,6 +163,11 @@ typedef void (*sfe_trace_cb)(void *ctx, float t_s, const float setpoint_c[SFE_MA
                              const float reading_c[SFE_MAX_ZONES], const float duty[SFE_MAX_ZONES],
                              const bool relay[SFE_MAX_ZONES]);
 
+/* Optional per-zone reading hook (docs/sim/TUBE_LAG_STUDY.md): called every tick on the quantised plant reading; its
+ * return value is what the controller sees (the executor's actual_c: e.g. the sheath-lag compensation tc_lag_comp.c, or
+ * a TC fault that rewrites the reading). NULL = the reading unchanged (the default, bit-identical). */
+typedef float (*sfe_reading_hook_t)(void *ctx, int zone, float reading_c, float dt_s);
+
 typedef struct {
     sim_kiln_cfg_t plant;        /* zone_count 1..3 */
     sfe_zone_t     zone[SFE_MAX_ZONES];
@@ -206,6 +211,8 @@ typedef struct {
     sfe_adapt_t    adapt;       /* flags 0 = no adaptation (fixed gains) */
     sfe_trace_cb   trace;
     void          *trace_ctx;
+    sfe_reading_hook_t reading_hook; /* NULL = none (see the typedef) */
+    void          *reading_hook_ctx;
 } sfe_cfg_t;
 
 typedef struct {
@@ -377,6 +384,9 @@ bool sfe_inject_element_weak(sfe_session_t *s, int zone, float fraction); /* E3d
 bool sfe_set_zone_ti(sfe_session_t *s, int zone, float ti_s); /* E3d study hook: Ti of one zone (I term kept continuous) */
 bool sfe_close(sfe_session_t *s);
 bool sfe_plant_copy(const sfe_session_t *s, sim_kiln_state_t *st, sim_kiln_cfg_t *cfg); /* E3o: the plant, for the hand-over gap */
+/* TUBE_LAG_STUDY: the session's live plant (fault injection between ticks, truth readout). NULL without a session. */
+sim_kiln_state_t *sfe_plant_state(sfe_session_t *s);
+sim_kiln_cfg_t *sfe_plant_cfg(sfe_session_t *s);
 
 #ifdef __cplusplus
 }
