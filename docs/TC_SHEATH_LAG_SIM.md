@@ -14,11 +14,11 @@ the controller overshoots on holds and the over-temperature guard trips late.
 - Order: the calibration offset is applied first, then the lag lead.
 - Estimator (`App/drivers/control/tc_lag_comp.[ch]`, reusable API): two cascaded
   low-pass stages with `tf = clamp(tau_eff/4, 5, 60)` s estimate the slope; the lead
-  is `tau_eff * slope`, clamped to +/-60 C. `tau_eff` = min(the setting, a cap that
-  falls with the measured temperature): 60 s up to 600 C, 31 s at 900 C, 20 s at
+  is `tau_eff * slope`, clamped to +/-60 C. `tau_eff` = min(60, setting,
+  cap(T) x clamp(setting / 60, 1, 1.5)) with cap(T) falling with the measured temperature: 60 s up to 600 C, 31 s at 900 C, 20 s at
   1100 C, 15 s from 1250 C, linear between (`tc_lag_comp_effective_tau_s`). A real
-  tube lags less when hot, so a setting above the cap is used at the cap value; a
-  setting below it is used as set. The cap moving with temperature never resets the
+  tube lags less when hot, so a setting up to 60 s is used as set or at the cap value; from 60 to 90 s the hot
+  lead scales with the setting and 90 s and above all act as 90 s (46.5 s at 900 C, 22.5 s at 1250 C). The cap moving with temperature never resets the
   filter; only changing the setting does. A one-tick glitch is held, not
   differentiated. The state resets on a sample gap > 5 s, on a tau change, and on
   an invalid reading.
@@ -55,42 +55,56 @@ Each guard uses whichever of raw and compensated is more conservative for that g
   (editable, 1..600).
 
 Pico S1 sim (`SaftyFW/test/test_thermo_task_faults.c`, abs_max 1250 C, relay stuck
-on from a 1200 C hold, seconds until trip). The lead is capped by temperature like the
-ESP's (same `tc_lag_comp.c`), and the simulated tube lags along the same curve, so at
-1250 C every setting and tube gives the same row:
+on from a 1200 C hold, seconds until trip). The tube is a fixed-lag plant (plain constants, never the
+production function), the lead is capped by temperature like the ESP's (same `tc_lag_comp.c`; effective
+tau = min(60, setting, cap(T) x clamp(setting / 60, 1, 1.5)), so 90 s and above act as 90 s). The heavy
+tube is the fixed table 93 / 43 / 28 / 21 s at 600 / 900 / 1100 / 1250 C (17 mm OD / 2.5 mm wall / 8 AWG):
 
-| tau true (cold) | tau set | true crosses | raw trip | compensated trip |
-|---|---|---|---|---|
-| 60, 180 or 300 | any (30..450) | 509.7 | 524.9 | 509.8 |
+| tube (fixed lag) | setting | true crosses | raw trip | compensated trip | true T at raw / comp trip (C) |
+|---|---|---|---|---|---|
+| 60 s | 60 | 509.7 | 570.4 | 555.4 | 1255.4 / 1254.1 |
+| 300 s | 300 (acts as 90) | 509.7 | 797.9 | 775.3 | 1274.7 / 1272.9 |
+| heavy table | 60 | 509.7 | 531.0 | 515.8 | 1251.9 / 1250.6 |
+| heavy table | 90 | 509.7 | 531.0 | 508.1 | 1251.9 / 1249.9 |
 
-(Before the cap, with a fixed-lag tube: raw 570.4 / 690.5 / 797.9 and compensated 509.2 /
-513.8 / 533.6 for a correct setting of 60 / 180 / 300 s.) `test_tc_sheath_cap_pin` pins the
-Pico lead: with 0x010B = 60 a ramp from a hold gives the 60 s lead at 450-550 C and the 15 s
-lead above 1250 C.
+The compensated trip is never later than the raw trip. A tube that lags more than the capped lead when hot
+is only partly compensated; a setting of 90 recovers more than 60 (heavy tube: trips 7.7 s earlier).
+`test_tc_sheath_cap_pin` pins the Pico lead: with 0x010B = 60 a ramp from a hold gives the 60 s lead at
+450-550 C and the 15 s lead above 1250 C; 90 and 240 give the 22.5 s lead above 1250 C.
 
 An over-set tau trips early (safe side); an under-set tau still trips sooner than raw.
 
 ## Simulation (`App/test/test_tc_lag_sim.c`)
 
-The sim plants use fixed lags (plain constants, never the production function); the heavy-tube row uses a fixed table 93 / 43 / 28 / 21 s at 600 / 900 / 1100 / 1250 C. A setting above 60 s only strengthens the hot lead and never acts as more than 60 s.
+The sim plants use fixed lags (plain constants, never the production function). The heavy-tube row uses the
+fixed table above. Settings: 0 bare, 60 tube, 90 heavy tube; settings above 90 act as 90.
 
-Ramp tracking error at 300 C/h, in C (mean absolute error after settling):
+Ramp tracking error at 300 C/h, in C (maximum absolute true-temperature error after the first 30 min, ramp to 1000 C):
 
-| true tau when cold (s) | uncompensated | tau correct | tau 50% low | tau 50% high |
+| true tau (s) | uncompensated | setting = tau | setting 0.5x | setting 1.5x |
 |---|---|---|---|---|
-| 60 | 4.39 | 0.74 | 1.91 | 0.74 |
-| 180 | 4.39 | 0.74 | 0.74 | 0.74 |
-| 300 | 4.39 | 0.74 | 0.74 | 0.74 |
+| 60 | 4.41 | 2.25 | 2.25 | 1.17 |
+| 180 | 14.82 | 11.24 | 11.24 | 11.24 |
+| 300 | 30.83 | 21.31 | 21.31 | 21.31 |
 
-(Rows 180 and 300 equal the 60 s row: above 60 s both the tube model and the setting are capped at 60 s up to 600 C. "50% high" of 60 s is 90 s, also capped to 60 s.)
-Spike input gives a 0.90 C error with 0 resets. A dropout gives 4.79 C
-compensated vs 5.86 C uncompensated (setting 180 s, 300 C/h).
+For the 60 s plant the compensated worst error sits at the end of the ramp (true 1001 C, where the lead is
+capped to about 25 s), while the uncompensated worst error is at 798 C; the cut is therefore about half (0.51), not
+the 70 % an uncapped 60 s lead gives. Rows 180 and 300: settings of 90 and above all act as 90 s, so the three setting
+columns are equal and only part of the lag is removed (0.76 and 0.69 of uncompensated).
+Spike input gives no extra error with 0 resets. A dropout (tau 180, 300 C/h) gives 11.24 C compensated vs 17.69 C
+uncompensated.
 
-Guard 5 trip time with a stuck-on relay, in s. The true crossing is at 509 s; at 1250 C the cap is 15 s, so every row is the same:
+Guard 5 trip time with a stuck-on relay, in s (fixed-lag plants; the true crossing is at 509 s):
 
-| true tau when cold (s) | raw only | tau correct | tau 0.5x | tau 1.5x |
+| plant | setting | raw only | compensated | true T at raw / comp trip (C) |
 |---|---|---|---|---|
-| 60, 180, 300 | 523 | 508 | 508 | 508 |
+| matched 15 s tube | 15 | 523 | 508 | 1251.3 / 1249.9 |
+| 15 s tube | 7.5 (0.5x) | 523 | 516 | 1251.3 / 1250.7 |
+| 15 s tube | 22.5 (1.5x) | 523 | 508 | 1251.3 / 1249.9 |
+| 60 s tube | 60 | 569 | 554 | 1255.4 / 1254.1 |
+| 300 s tube | 300 (acts as 90) | 797 | 774 | 1274.8 / 1272.9 |
+| heavy table | 60 | 529 | 514 | 1251.8 / 1250.5 |
+| heavy table | 90 | 529 | 506 | 1251.8 / 1249.8 |
 
 An over-estimated tau trips early, which is safe. An under-estimated tau still trips earlier than raw.
 
