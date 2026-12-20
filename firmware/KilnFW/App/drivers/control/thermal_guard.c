@@ -47,6 +47,10 @@
 #define GUARD3_CT_SUSTAIN_S 60.0f /* current must then stay above threshold this long */
 #define DRIFT_HYSTERESIS_C 25.0f
 #define DRIFT_PERIOD_S 600.0f
+/* g4cool: an above-band zone with the heat off for a whole drift window is cooling, not drifting, if it fell by at
+ * least this fraction of the modelled natural cooling over the window (floor and no-model default below). */
+#define DRIFT_COOL_FRAC 0.25f
+#define DRIFT_COOL_MIN_FALL_C 0.5f
 #define SENSOR_FAULT_DEBOUNCE_TICKS 3u
 #define FROZEN_WINDOW_S 600.0f
 /* Guard 7's "unchanged" tolerance -- see the guard-7 comment at its call
@@ -767,12 +771,57 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t 
         if (abs_error <= drift_band_c) {
             state->at_setpoint_window_active = true;
             state->at_setpoint_elapsed_s = 0.0f;
+            state->cool_active = false;
+            state->cool_exempt_now = false;
         } else if (settled_or_timed_out) {
             state->at_setpoint_elapsed_s += in->dt_s;
+            /* g4cool: above the band with the heat off for a whole window and falling is a kiln cooling slower than
+             * the program asked, not a drift fault (opening the safety relay cannot help; a welded relay shows as a
+             * fall slower than DRIFT_COOL_FRAC of natural cooling or a plateau, which fails the test below). The
+             * lead never enters: measurement_c is the raw reading. */
+            bool above = in->measurement_c > in->setpoint_c;
+            bool off = in->commanded_duty <= 0.0f && isfinite(in->measurement_c);
+            bool cool_failed = false;
+            if (above && off) {
+                if (!state->cool_active) {
+                    float rate = in->natural_cool_rate_c_per_min;
+                    float need = DRIFT_COOL_MIN_FALL_C;
+                    if (isfinite(rate) && rate > 0.0f) {
+                        float m = DRIFT_COOL_FRAC * rate / 60.0f * drift_period_cfg;
+                        if (m > need) need = m;
+                    }
+                    state->cool_active = true;
+                    state->cool_elapsed_s = in->dt_s; /* the window spans the tick's own interval, so it completes with the drift clock */
+                    state->cool_start_c = in->measurement_c;
+                    state->cool_need_c = need;
+                } else {
+                    state->cool_elapsed_s += in->dt_s;
+                    if (state->cool_elapsed_s >= drift_period_cfg) {
+                        if (state->cool_start_c - in->measurement_c >= state->cool_need_c) {
+                            state->at_setpoint_elapsed_s = 0.0f;
+                            state->cool_active = false; /* next tick starts the next window */
+                            state->cool_exempt_now = true;
+                            if (state->cool_exempt_windows < 0xFFFFu) state->cool_exempt_windows++;
+                        } else {
+                            cool_failed = true;
+                        }
+                    }
+                }
+            } else {
+                state->cool_active = false;
+                state->cool_exempt_now = false;
+            }
             if (state->at_setpoint_elapsed_s >= drift_period_cfg) {
-                trip(state, THERMAL_GUARD_TRIP_DRIFT, "drifted >%.0fC from setpoint for %.0fs%s",
-                     (double)drift_band_c, (double)state->at_setpoint_elapsed_s,
-                     state->at_setpoint_window_active ? " after settling" : " (armed by run duration, never settled)");
+                if (cool_failed) {
+                    trip(state, THERMAL_GUARD_TRIP_DRIFT,
+                         "heat off but temperature is not falling: >%.0fC above setpoint for %.0fs (fell %.1fC, needs %.1fC)",
+                         (double)drift_band_c, (double)state->at_setpoint_elapsed_s,
+                         (double)(state->cool_start_c - in->measurement_c), (double)state->cool_need_c);
+                } else {
+                    trip(state, THERMAL_GUARD_TRIP_DRIFT, "drifted >%.0fC from setpoint for %.0fs%s",
+                         (double)drift_band_c, (double)state->at_setpoint_elapsed_s,
+                         state->at_setpoint_window_active ? " after settling" : " (armed by run duration, never settled)");
+                }
                 return true;
             }
         }

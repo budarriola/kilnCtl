@@ -10334,6 +10334,22 @@ static void test_guard3_executor_wiring(void)
     g = g3_fill(0, 100.0f);
     TEST_CHECK_NEAR(g.full_power_rate_c_per_min, 0.0f, 1e-6f, "no model: rate unknown (0)");
 
+    /* g4cool: natural cooling rate AT the zone's temperature: 60 x (T - Tamb) / tau, from the same model and ambient */
+    g3_wiring_reset();
+    s_exec.ambient_c = 20.0f;
+    s_exec.zones[0].ff_enabled = true; s_exec.zones[0].ff_k_dc = 1300.0f; s_exec.zones[0].ff_tau_s = 600.0f;
+    g = g3_fill(0, 1020.0f);
+    TEST_CHECK_NEAR(g.natural_cool_rate_c_per_min, 100.0f, 1e-2f, "g4cool: at 1020 C, ambient 20 C, tau 600 s the natural cooling rate is 60 x 1000 / 600 = 100 C/min");
+    s_exec.ambient_c = 70.0f;
+    g = g3_fill(0, 1020.0f);
+    TEST_CHECK_NEAR(g.natural_cool_rate_c_per_min, 60.0f * 950.0f / 600.0f, 1e-2f, "g4cool: the executor's ambient reaches the natural cooling rate");
+    g = g3_fill(0, 50.0f);
+    TEST_CHECK_NEAR(g.natural_cool_rate_c_per_min, 0.0f, 1e-6f, "g4cool: below ambient there is no natural cooling (0, never negative)");
+    s_exec.ambient_c = 20.0f;
+    s_exec.zones[0].ff_enabled = false;
+    g = g3_fill(0, 1020.0f);
+    TEST_CHECK_NEAR(g.natural_cool_rate_c_per_min, 0.0f, 1e-6f, "g4cool: no model, natural cooling rate unknown (0)");
+
     /* neighbour duty: mean of the OTHER active, guarded zones (L1) */
     g3_wiring_reset();
     s_exec.zones[0].active = s_exec.zones[1].active = s_exec.zones[2].active = true;

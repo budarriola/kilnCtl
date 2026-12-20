@@ -26,9 +26,111 @@ static thermal_guard_input_t base_input(void)
     return in;
 }
 
+
+/* g4cool: guard 4 does not trip an above-band zone whose heat is off and which is falling (see thermal_guard.c). */
+typedef struct {
+    thermal_guard_state_t s;
+    int trip_tick; /* 1-based tick of the trip, -1 none */
+} g4c_run_t;
+
+/* Settle at the setpoint, then drive `ticks` ticks of 10 s: temperature from t0 falling `fall_per_tick` per tick
+ * (exponential toward 20 C with tau when tau > 0, else linear); natural = the model's natural cooling rate input. */
+static void g4c_run(g4c_run_t *r, float t0, float fall_per_tick, float tau_s, float natural_c_per_min, float duty, float lead_c, int ticks)
+{
+    thermal_guard_cfg_t cfg = {.max_temp_c = 1300.0f, .min_temp_c = -20.0f, .sanity_rate_c_per_min = 0.5f};
+    thermal_guard_reset(&r->s);
+    r->trip_tick = -1;
+    thermal_guard_input_t in = base_input();
+    in.setpoint_c = 300.0f;
+    in.measurement_c = 300.0f;
+    in.commanded_duty = 0.5f;
+    (void)thermal_guard_tick(&r->s, &cfg, &in); /* settled */
+    in.commanded_duty = duty;
+    in.lead_c = lead_c;
+    float t = t0;
+    for (int i = 1; i <= ticks && r->trip_tick < 0; i++) {
+        in.measurement_c = t;
+        in.natural_cool_rate_c_per_min = natural_c_per_min;
+        if (thermal_guard_tick(&r->s, &cfg, &in)) r->trip_tick = i;
+        t = tau_s > 0.0f ? 20.0f + (t - 20.0f) * expf(-10.0f / tau_s) : t - fall_per_tick;
+    }
+}
+
+static void g4c_tests(void)
+{
+    g4c_run_t r;
+    const float nat = 60.0f * 780.0f / 6000.0f; /* natural rate at 800 C, tau 6000 s, ambient 20 C: 7.8 C/min */
+    g4c_run(&r, 800.0f, 0.0f, 6000.0f, nat, 0.0f, 0.0f, 180);
+    TEST_CHECK(r.trip_tick < 0, "g4cool: above band, off, falling at the natural rate for 3 drift periods: no trip");
+    TEST_CHECK(r.s.cool_exempt_windows == 3 && r.s.cool_exempt_now, "g4cool: three passed windows counted, exemption flagged");
+    g4c_run(&r, 800.0f, 0.0f, 0.0f, nat, 0.0f, 0.0f, 180);
+    TEST_CHECK(r.trip_tick == 60 && r.s.reason == THERMAL_GUARD_TRIP_DRIFT && strstr(r.s.detail, "not falling"),
+               "g4cool: plateau above the band trips after one drift period with the 'not falling' text");
+    g4c_run(&r, 800.0f, 0.0f, 6000.0f * 10.0f, nat, 0.0f, 0.0f, 180);
+    /* tau x10: falls 0.1 x natural; required 19.5 C per window, the fall is 7.7 C */
+    TEST_CHECK(r.trip_tick == 60 && strstr(r.s.detail, "not falling"), "g4cool: falling at 0.1 x natural with a model trips");
+    g4c_run(&r, 800.0f, 0.4f / 60.0f, 0.0f, 0.0f, 0.0f, 0.0f, 180);
+    TEST_CHECK(r.trip_tick == 60, "g4cool: 0.4 C per window without a model trips");
+    g4c_run(&r, 800.0f, 0.6f / 60.0f, 0.0f, 0.0f, 0.0f, 0.0f, 180);
+    TEST_CHECK(r.trip_tick < 0, "g4cool: 0.6 C per window without a model does not trip");
+    g4c_run(&r, 800.0f, 5.0f, 0.0f, nat, 0.05f, 0.0f, 180);
+    TEST_CHECK(r.trip_tick == 60 && !strstr(r.s.detail, "not falling"), "g4cool: duty 0.05 above the band is unchanged: normal text, normal time");
+    g4c_run(&r, 300.0f - 100.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 180);
+    TEST_CHECK(r.trip_tick == 60 && !strstr(r.s.detail, "not falling") && !r.s.cool_active, "g4cool: the cold side is unchanged");
+    g4c_run(&r, 800.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 180);
+    TEST_CHECK(r.trip_tick < 0, "g4cool: 1 C per tick falling off with no model is cooling");
+    g4c_run(&r, 800.0f, 0.0f, 0.0f, 0.0f, 0.0f, -100.0f, 180);
+    TEST_CHECK(r.trip_tick == 60, "g4cool: the sheath lead never enters the fall test (flat raw reading with a falling lead still trips)");
+
+    /* heat re-commanded mid-window: normal timing restarts from there */
+    {
+        thermal_guard_cfg_t cfg = {.max_temp_c = 1300.0f, .min_temp_c = -20.0f, .sanity_rate_c_per_min = 0.5f};
+        thermal_guard_state_t s;
+        thermal_guard_reset(&s);
+        thermal_guard_input_t in = base_input();
+        in.setpoint_c = 300.0f;
+        in.measurement_c = 300.0f;
+        in.commanded_duty = 0.5f;
+        (void)thermal_guard_tick(&s, &cfg, &in);
+        in.commanded_duty = 0.0f;
+        float t = 800.0f;
+        int trip = -1;
+        for (int i = 1; i <= 200 && trip < 0; i++) {
+            if (i == 90) in.commanded_duty = 0.05f; /* mid second window; temperature keeps falling */
+            if (i == 100) in.commanded_duty = 0.0f;
+            t -= 1.0f;
+            in.measurement_c = t;
+            if (thermal_guard_tick(&s, &cfg, &in)) trip = i;
+        }
+        /* at_setpoint clock was reset at tick 60; the commanded heat tick 90..99 restarted the cool window at 100, so
+         * the drift clock reaches 600 at tick 120 with a window of only 21 ticks: the plain drift text, tick 120 */
+        TEST_CHECK(trip == 120 && !strstr(s.detail, "not falling"), "g4cool: heat re-commanded mid-window restarts the cool window; normal timing applies");
+    }
+
+    /* non-finite reading: never a falling zone */
+    {
+        thermal_guard_cfg_t cfg = {.max_temp_c = 1300.0f, .min_temp_c = -20.0f, .sanity_rate_c_per_min = 0.5f};
+        thermal_guard_state_t s;
+        thermal_guard_reset(&s);
+        thermal_guard_input_t in = base_input();
+        in.setpoint_c = 300.0f;
+        in.measurement_c = 300.0f;
+        in.commanded_duty = 0.5f;
+        (void)thermal_guard_tick(&s, &cfg, &in);
+        in.commanded_duty = 0.0f;
+        in.measurement_c = NAN;
+        int trip = -1;
+        for (int i = 1; i <= 70 && trip < 0; i++) {
+            if (thermal_guard_tick(&s, &cfg, &in)) trip = i;
+        }
+        TEST_CHECK(trip == 60 && !s.cool_active && !strstr(s.detail, "not falling"), "g4cool: a non-finite reading never starts a cool window");
+    }
+}
+
 void run_test_thermal_guard(void)
 {
     TEST_SECTION("thermal_guard");
+    g4c_tests();
 
     /* Guard 5: absolute max, immediate, no debounce. */
     {

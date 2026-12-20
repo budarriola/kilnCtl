@@ -374,6 +374,7 @@ static void guard_trace(void *vctx, float t_s, const float sp[SFE_MAX_ZONES], co
         in.lead_c = g->cmp ? g->cmp->lead[i] : 0.0f;
         in.response_time_s = resp_s;
         in.full_power_rate_c_per_min = full_rate;
+        if (g->ff_on[i] && g->ff_tau[i] > 0.0f && g->ff_k[i] > 0.0f && raw[i] > 20.0f) in.natural_cool_rate_c_per_min = 60.0f * (raw[i] - 20.0f) / g->ff_tau[i];
         {
             float dsum = 0.0f;
             for (int k = 0; k < g->nz; k++) if (k != i) dsum += duty[k];

@@ -392,6 +392,14 @@ static float guard3_full_power_rate(const zone_runtime_t *z, float temp_c, float
     if (!(head > floor_c)) head = floor_c;
     return 60.0f * head / z->ff_tau_s;
 }
+/* g4cool: this zone's natural cooling rate with the heat off at its current temperature, 60 x (T - Tamb) / tau,
+ * from the same model as guard3_full_power_rate. 0 = no model (guard 4 then uses its generous default). */
+static float guard4_natural_cool_rate(const zone_runtime_t *z, float temp_c, float ambient_c)
+{
+    if (!(z->ff_enabled && z->ff_tau_s > 0.0f && z->ff_k_dc > 0.0f)) return 0.0f;
+    float rise = temp_c - ambient_c;
+    return (isfinite(rise) && rise > 0.0f) ? 60.0f * rise / z->ff_tau_s : 0.0f;
+}
 /* M4: the response time guard 3 scales its rate settle from: the larger of this run's measured first response
  * and the identified dead time (the latter alone is the hot value, the tube's cold lag is several times longer). */
 static float guard3_response_time(const zone_runtime_t *z, uint8_t zi)
@@ -411,6 +419,7 @@ static GUARD3_NOINLINE void guard3_fill_input(thermal_guard_input_t *gin, uint8_
     const zone_runtime_t *z = &s_exec.zones[zi];
     gin->response_time_s = guard3_response_time(z, zi);
     gin->full_power_rate_c_per_min = guard3_full_power_rate(z, temp_c, s_exec.ambient_c);
+    gin->natural_cool_rate_c_per_min = guard4_natural_cool_rate(z, temp_c, s_exec.ambient_c);
     float dsum = 0.0f;
     int dn = 0;
     for (uint8_t zj = 0; zj < MAX31856_CHANNEL_COUNT; zj++) {

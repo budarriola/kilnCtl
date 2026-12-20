@@ -293,6 +293,10 @@ typedef struct {
     float response_time_s;
     float other_zones_duty;
     float full_power_rate_c_per_min;
+    /* g4cool 2026-12-20: this zone's natural cooling rate with the heat off AT ITS CURRENT TEMPERATURE,
+     * 60 x (T - Tamb) / tau (same K/tau/ambient model as full_power_rate_c_per_min), 0 = no model.
+     * Guard 4 derives the fall it requires of an above-band, heat-off zone from it. */
+    float natural_cool_rate_c_per_min;
     bool  ct_evidence;
     bool  ct_veto;
     bool  ct_stale;
@@ -484,6 +488,16 @@ typedef struct {
      * (reset to 0 on every tick back inside it) -- see thermal_guard.c. */
     bool  at_setpoint_window_active;
     float at_setpoint_elapsed_s;
+    /* g4cool: cooling window of an above-band zone whose heat is off for the whole window (see thermal_guard.c).
+     * cool_active/cool_elapsed_s/cool_start_c/cool_need_c are the window; cool_exempt_windows counts the windows
+     * that passed (the zone was cooling slower than programmed, not faulted); cool_exempt_now is true from the
+     * first passed window until the zone leaves the exemption (a non-latching diagnostic, nothing trips on it). */
+    bool  cool_active;
+    float cool_elapsed_s;
+    float cool_start_c;
+    float cool_need_c;
+    uint16_t cool_exempt_windows;
+    bool  cool_exempt_now;
     /* Guard 4's arming backstop -- cumulative time spent NOT actively
      * demanding heat (commanded_duty below progress_duty_min, the same
      * threshold guard 1 uses), accumulated regardless of at_setpoint_
