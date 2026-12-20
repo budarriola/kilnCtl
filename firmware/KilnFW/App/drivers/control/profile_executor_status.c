@@ -652,6 +652,7 @@ void profile_executor_get_status(profile_exec_status_t *out)
         out->segment_index = s_exec.segment_index;
         out->segment_count = s_exec.profile.segment_count;
         out->dwelling = s_exec.dwelling;
+        out->hold_clock = exec_hold_clock_state(&s_exec);
         out->target_c = s_exec.target_c;
         out->segment_elapsed_s = s_exec.segment_elapsed_s;
         out->ramp_lock_held = s_exec.ramp_lock_held;

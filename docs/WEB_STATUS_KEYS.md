@@ -14,6 +14,9 @@ Only the keys that have been misread. Temperatures are always degrees C on the w
 - `safety_relay_energized` (null until known): the safety relay K4 is commanded closed now. There is no separate `k4_closed` key.
 - `relays` entries are `{"relay":N,"on":b}` with N from 1; `relay` 4 is expander relay R4, not K4.
 
+## GET /api/profile_exec: witness.hold_clock
+- `witness.hold_clock` (0, 1, 2; inside the `witness` object, not top level): cone (witness) peak hold only, and 0 unless the run is RUNNING. 0: not dwelling on a witness segment, or neither the ramp lock nor the arrival gate holds the dwell. 1: the hold timer is stopped and the hold IS stretched: the ramp lock holds the dwell (reported whether or not the arrival gate waits, so also right after resume, on a step peak's first ticks and with the gate budget used up), or the gate waits and the median zone has not arrived, or the too-hot rule resets the timer (the dwell began above target+band and a zone is still above band, so the hold is not counting). 2: the gate still waits for a zone, the median zone has arrived and nothing freezes or resets the timer, so the hold timer is running (the hold is NOT stretched; the late zone gets less than the full hold). `ramp_stretch_total_s` keeps counting the gate wait in both 1 and 2 (the adaptive-tune stretch exclusion reads it), so use `witness.hold_clock`, not that number, to say whether the hold is stretched.
+
 ## GET /api/profile_exec: zones[]
 - `actual_c`: the lead-compensated reading the PID uses (equals the measured reading when no sheath-lag setting is on).
 - `tc_lag_corr_cc` (int, centi-degC): the lead, `actual_c - measured`. The dashboard shows the MEASURED reading (`actual_c - tc_lag_corr_cc/100`) on

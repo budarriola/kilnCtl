@@ -355,17 +355,14 @@ side, WP3 stops and reports (sec 10).
   no per-zone finish-short latch is set. A 0-minute witness peak dwell follows the same rule: it ends
   when the median zone arrives instead of when every zone has. Too-hot restarts still add heat work
   the forecast ignores. Every other segment (bisque, anneal, plain ramp/hold) keeps the all-zones
-  timer. The preview says "Hold timer is waiting for zones" when the gate is waiting. Known display
-  limit: the dashboard "Stretching: +X" is `arrival_wait_s`, which keeps growing while the gate
-  waits during a hold that is no longer stretched (the status field is also what the adaptive-tune
-  stretch exclusion reads, so zeroing it at the producer would change that exclusion; a clean fix
-  needs a separate field).
+  timer. The preview says "Hold timer is waiting for zones" when the gate is waiting. Display (2026-12-20): `/api/profile_exec` carries `witness.hold_clock` (0 none or not RUNNING, 1 hold timer stopped = the hold IS stretched, 2 timer running while the gate waits for a late zone = NOT stretched; `exec_hold_clock_state`). State 1 is reported whenever the run is RUNNING, dwelling on the witness segment, and the ramp lock holds the dwell (a zone more than the band below the peak freezes the timer), whether or not the arrival gate waits (after resume, on a step peak's first ticks, with the gate budget used up); it is also reported when the gate waits and the median zone has not arrived, and when the too-hot rule resets the timer (the dwell began above target+band and a zone is still above band, so the hold is not counting). State 2 needs the gate waiting, the median rule started, no ramp lock and no too-hot reset. `ramp_stretch_total_s` still counts the gate wait in both states (the adaptive-tune exclusion reads it), so the page says "The hold timer is running; a zone has not reached the peak yet and gets less than the full hold. The hold is not being stretched for it." in the run card (and in the lag banner, replacing its fixed ramp-lock sentence) for state 2, and keeps "Stretching: +X" for state 1 and the ramp lock.
   Known limitation (sec 4.4 forecast): the forecast treats a zone that is still climbing but not
   stalled as already holding at setpoint for the remaining minutes. The old gate compensated by
   extending the hold; the new rule does not, so a look taken mid-dwell overestimates the late zone's
   heat work (measured on size_3h_3z with the bottom element at 0.80 power, cone 10: that zone lands
   0.27 cone low at hold 10 and 0.39 low at hold 0, the others on target, against +0.8 to +1.4 over
-  with the all-zones clock). Follow-up: treat a not-yet-arrived zone like a stalled zone for r_need.
+  with the all-zones clock). A try of "treat a not-yet-arrived zone like a stalled zone for r_need" was built and removed (2026-12-20 review): the flag can only lengthen the shared hold, so arrived zones over-fire toward the guard cap; "stuck at its recent mean" is the most pessimistic model for a zone that is still climbing; the predicate had no hysteresis, no RUNNING gate and vanished when the gate budget ran out; and the sim emulated a different rule, so there was no evidence. A future version needs a RUNNING gate, hysteresis, a climb at the measured settle slope with "stuck" only when the projection does not arrive, and a harness with the look and hold solve that runs the real predicate (the tube study has none).
+  Too-hot dwell wait (CL-03): it has no bound but the run cap, and a no-progress bound (30 min, 0.5 C) was prototyped and withdrawn on 2026-12-20. In the default configuration guard 4 ends a stalled too-hot wait first, as a fault: a zone above the band with heat off must fall 0.5 C per 600 s or guard 4 trips "heat off but temperature is not falling" within 600-1200 s, so a 30 min bound can never fire on a guard-watched zone.
 - **Driving sets:** the sets observed this firing, or only the pinned set when one is pinned. A
   never-observed set does not drive. A driving set uses its offset in use.
 - **Capping zones:** every relay-driving zone of the run plus every zone with a set (monitor-only

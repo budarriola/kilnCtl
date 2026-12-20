@@ -28,9 +28,10 @@ function mkCtx(unit) {
     isFiringActive: (x) => x === 'running' || x === 'paused', chColor: () => '#000', zoneName: () => 'Zone 1',
   };
   vm.createContext(ctx);
-  ['fmtDeltaC', 'zoneLagC', 'zoneLagTagHtml', 'coolingNoticeHtml', 'zoneTileColor', 'relayNumbersForChannel', 'relayStatusHtml',
+  ['fmtDeltaC', 'zoneLagC', 'zoneLagTagHtml', 'coolingNoticeHtml', 'holdClockState', 'holdClockNoticeHtml', 'zoneTileColor', 'relayNumbersForChannel', 'relayStatusHtml',
    'singleZoneCtTag', 'zoneLoadTagsHtml', 'hwConeLabel', 'heatworkBarHtml', 'zoneHeatworkHtml', 'j7ZoneRows']
     .forEach((n) => vm.runInContext(extractFunction(MAIN, n), ctx));
+  vm.runInContext(MAIN.split(/\r?\n/).filter((l) => l.indexOf('var HOLD_RUNNING_TEXT') === 0).join('\n'), ctx);
   return ctx;
 }
 const C = mkCtx('c'), F = mkCtx('f');
@@ -45,6 +46,13 @@ assert(/Cooling slower/.test(cn('running', [{ cool_slow: false }, { cool_slow: t
 assert(cn('paused', [{ cool_slow: true }]) !== '' && cn('done', [{ cool_slow: true }]) === '' && cn('faulted', [{ cool_slow: true }]) === '' && cn('idle', [{ cool_slow: true }]) === '', 'hidden once the firing is DONE / FAULTED / IDLE (PAUSED is still an active firing; the server clears the flag there)');
 assert(C.coolingNoticeHtml({ state: 'running', zones: [] }) === '' && C.coolingNoticeHtml({ state: 'running' }) === '', 'no zones: hidden');
 assert(/coolingNoticeHtml\(st\)/.test(extractFunction(MAIN, 'renderExec')), 'run card (renderExec) renders the notice');
+// ---- cone hold clock (st.witness.hold_clock, the C formatter's nesting): run card sentence for state 2 only, only while RUNNING
+const hc = (ctx, v, state, flat) => ctx.holdClockNoticeHtml(flat ? { state: state || 'running', hold_clock: v } : { state: state || 'running', witness: { hold_clock: v } });
+assert(/The hold timer is running; a zone has not reached the peak yet and gets less than the full hold\. The hold is not being stretched for it\./.test(hc(C, 2)), 'hold clock 2: the run card says the timer runs and the hold is not stretched');
+assert(hc(C, 1) === '' && hc(C, 0) === '' && hc(C, 3) === '' && hc(C, undefined) === '', 'hold clock 0 / 1 / unknown: no sentence');
+assert(hc(C, 2, 'paused') === '' && hc(C, 2, 'faulted') === '' && hc(C, 2, 'done') === '', 'hold clock 2 outside RUNNING: no sentence');
+assert(hc(C, 2, 'running', true) === '', 'a top-level hold_clock key (not where the firmware puts it) is not read');
+assert(/holdClockNoticeHtml\(st\)/.test(extractFunction(MAIN, 'renderExec')), 'run card (renderExec) renders the hold clock sentence');
 // ---- lag tag
 assert(/lag \+1\.2 C/.test(tags(C, z())), 'C: lead 1.2 C shows "lag +1.2 C"');
 assert(/lag \+2\.2 F/.test(tags(F, z())), 'F: lead 1.2 C shows "lag +2.2 F" (difference, not 34.2 F)');

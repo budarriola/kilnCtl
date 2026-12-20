@@ -12314,6 +12314,102 @@ static void test_holdclock_b2_review(void)
     s_exec.state = PROFILE_EXEC_IDLE;
 }
 
+/* Witness hold clock status field (hold_clock, sent as witness.hold_clock), in each state of the clock, through the real get_status. */
+static uint8_t hc_status_value(void)
+{
+    static profile_exec_status_t st;
+    profile_executor_get_status(&st);
+    return st.hold_clock;
+}
+
+static void test_holdclock_status_field(void)
+{
+    TEST_SECTION("hold clock status field: 0 none / 1 timer stopped (stretched) / 2 timer running with a zone late (not stretched) / ramp lock / paused / resumed");
+    ea_make_heating_profile(&s_exec);
+    s_exec.lock = xSemaphoreCreateMutex();
+    s_exec.state = PROFILE_EXEC_RUNNING;
+    s_exec.claimed_relay_mask = 0x01;
+    s_exec.witness_seg = 0;
+    s_exec.arrival_gate_seg = -1;
+    s_exec.dwelling = true;
+    hc_set_zones(&s_exec, 1000.0f, 1000.0f, 1000.0f);
+    bool aw = arrival_gate_tick(&s_exec, true, 100, 1.0f);
+    (void)hold_clock_wait_tick(&s_exec, aw);
+    TEST_CHECK(!aw && hc_status_value() == 0, "all zones in band: status 0");
+    hc_set_zones(&s_exec, 970.0f, 970.0f, 970.0f);
+    aw = arrival_gate_tick(&s_exec, true, 100, 1.0f);
+    s_exec.hold_clock_started = false;
+    TEST_CHECK(hold_clock_wait_tick(&s_exec, aw) && hc_status_value() == 1, "no zone arrived: the timer is stopped with the gate, status 1 (stretched)");
+    hc_set_zones(&s_exec, 1000.0f, 1000.0f, 970.0f);
+    aw = arrival_gate_tick(&s_exec, true, 100, 1.0f);
+    TEST_CHECK(!hold_clock_wait_tick(&s_exec, aw) && hc_status_value() == 2, "median arrived, one zone late: the timer runs, status 2 (not stretched)");
+    s_exec.ramp_lock_held = true; /* a zone more than 25 C below the peak: the dwell branch is skipped and the timer is frozen */
+    TEST_CHECK(hc_status_value() == 1, "ramp lock holding the dwell: the timer is frozen, so status 1 (stretched), never 2");
+    s_exec.ramp_lock_held = false;
+    TEST_CHECK(hc_status_value() == 2, "ramp lock released: back to 2");
+    hc_set_zones(&s_exec, 1000.0f, 1000.0f, 1000.0f);
+    aw = arrival_gate_tick(&s_exec, true, 100, 1.0f);
+    TEST_CHECK(!aw && hc_status_value() == 0, "the late zone arrives: status 0 again");
+    hc_set_zones(&s_exec, 1000.0f, 1000.0f, 970.0f);
+    aw = arrival_gate_tick(&s_exec, true, 100, 1.0f);
+    (void)hold_clock_wait_tick(&s_exec, aw);
+    s_exec.segment_elapsed_s = 200;
+    TEST_CHECK(hc_status_value() == 2, "setup: status 2 before the pause");
+    TEST_CHECK(profile_executor_pause(), "pause mid-hold");
+    TEST_CHECK(s_exec.state == PROFILE_EXEC_PAUSED && hc_status_value() == 0, "paused: status 0, no stale 2");
+    TEST_CHECK(profile_executor_resume(), "resume");
+    TEST_CHECK(hc_status_value() == 0, "resumed: the latch and the gate flag are cleared, status 0 until the gate ticks");
+    hc_set_zones(&s_exec, 960.0f, 960.0f, 960.0f);
+    aw = arrival_gate_tick(&s_exec, true, 100, 1.0f);
+    (void)hold_clock_wait_tick(&s_exec, aw);
+    TEST_CHECK(hc_status_value() == 1, "resumed with no zone in band: status 1 (timer stopped again)");
+    hc_set_zones(&s_exec, 1000.0f, 1000.0f, 960.0f);
+    aw = arrival_gate_tick(&s_exec, true, 100, 1.0f);
+    (void)hold_clock_wait_tick(&s_exec, aw);
+    TEST_CHECK(hc_status_value() == 2, "median back: status 2");
+    /* L1: the ramp lock freezes the timer whether or not the gate flag is set */
+    s_exec.arrival_gate_waited = false;
+    s_exec.ramp_lock_held = true;
+    TEST_CHECK(hc_status_value() == 1, "ramp lock, gate flag clear (first ticks of a step peak / after resume / budget used up): status 1, not 0");
+    s_exec.ramp_lock_held = false;
+    TEST_CHECK(hc_status_value() == 0, "gate flag clear and no ramp lock: status 0");
+    s_exec.ramp_lock_held = true;
+    s_exec.state = PROFILE_EXEC_PAUSED;
+    TEST_CHECK(hc_status_value() == 0, "ramp lock but paused: status 0");
+    TEST_CHECK(profile_executor_resume(), "resume with the ramp lock held");
+    TEST_CHECK(s_exec.state == PROFILE_EXEC_RUNNING && hc_status_value() == 1, "right after resume the gate flag is clear but the ramp lock holds: status 1");
+    s_exec.ramp_lock_held = false;
+    /* stretch off: the gate does not wait, so no gate flag and no status */
+    hc_set_zones(&s_exec, 1000.0f, 1000.0f, 970.0f);
+    aw = arrival_gate_tick(&s_exec, false, 100, 1.0f);
+    (void)hold_clock_wait_tick(&s_exec, aw);
+    TEST_CHECK(!aw && hc_status_value() == 0, "stretch off, one zone late: status 0");
+    /* L2: the too-hot rule resets the timer, so a running-looking clock is not counting */
+    hc_set_zones(&s_exec, 1000.0f, 1000.0f, 970.0f);
+    aw = arrival_gate_tick(&s_exec, true, 100, 1.0f);
+    (void)hold_clock_wait_tick(&s_exec, aw);
+    s_exec.dwell_arrived_hot = false;
+    TEST_CHECK(hc_status_value() == 2, "setup: status 2 before the too-hot case");
+    s_exec.dwell_arrived_hot = true;
+    TEST_CHECK(hc_status_value() == 2, "dwell began hot but no zone is above band now: status 2");
+    hc_set_zones(&s_exec, 1100.0f, 1000.0f, 970.0f);
+    TEST_CHECK(ramp_assist_dwell_too_hot(&s_exec) && hc_status_value() == 1, "too-hot rule resets the timer (zone above band): status 1, the hold is not counting");
+    s_exec.dwell_arrived_hot = false;
+    TEST_CHECK(hc_status_value() == 2, "same readings, dwell did not begin hot: status 2");
+    hc_set_zones(&s_exec, 1000.0f, 1000.0f, 970.0f);
+    s_exec.state = PROFILE_EXEC_DONE;
+    TEST_CHECK(hc_status_value() == 0, "done: status 0");
+    s_exec.state = PROFILE_EXEC_FAULTED;
+    TEST_CHECK(hc_status_value() == 0, "faulted: status 0");
+    s_exec.state = PROFILE_EXEC_RUNNING;
+    s_exec.witness_seg = WITNESS_REC_SEG_NONE;
+    TEST_CHECK(hc_status_value() == 0, "off the witness segment: status 0");
+    for (int z = 0; z < 3; z++) s_exec.zones[z].active = false;
+    s_exec.dwelling = false;
+    s_exec.state = PROFILE_EXEC_IDLE;
+}
+
+
 
 // ---- WP-WZ: weak-zone equal-miss release, executor side (weak_release_exec_tick) --------------------------------
 static void wzr_make_run(s_exec_state_t *ex, float healthy_c, float weak_c)
@@ -18099,6 +18195,7 @@ void run_test_profile_executor_prestart(void)
     test_wp6b_arrival_consumers_use_min_shared_own();
     test_holdclock_b2();
     test_holdclock_b2_review();
+    test_holdclock_status_field();
     test_wp6b_weak_release_arrival_uses_min_shared_own();
     test_wp6b_too_hot_credit_stats_and_status();
     test_wp7a_credit_suppressed_on_witness_segment();

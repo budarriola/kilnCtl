@@ -2624,6 +2624,7 @@ function renderExec(st) {
     html += '<div class="row fault kc-live-value">' + window.kcEscapeHtml(pauseReasonText(st.pause_reason)) + '</div>';
   }
   html += coolingNoticeHtml(st);
+  html += holdClockNoticeHtml(st);
   html += renderRunQualityHeadline(st);
   html += '</div>';
 
@@ -2783,6 +2784,15 @@ function formatRichLagDetail(z) {
     Math.round(window.kcUnit.toDisplay(z.achievedRate, 'rate')) + ' ' + window.kcUnit.label() + '/hr achieved';
 }
 
+// Cone (witness) peak hold clock, sent as st.witness.hold_clock (0 none / not RUNNING, 1 timer stopped = the hold is stretched, 2 timer running while a zone has not arrived).
+var HOLD_RUNNING_TEXT = 'The hold timer is running; a zone has not reached the peak yet and gets less than the full hold. The hold is not being stretched for it.';
+function holdClockState(st) {
+  return st && st.witness && typeof st.witness.hold_clock === 'number' ? st.witness.hold_clock : 0;
+}
+function holdClockNoticeHtml(st) {
+  if (!st || st.state !== 'running' || holdClockState(st) !== 2) return '';
+  return '<div class="row kc-live-value">' + HOLD_RUNNING_TEXT + '</div>';
+}
 function renderLagBanner(st, data) {
   var el = document.getElementById('lagBanner');
   if (!el) return;
@@ -2814,6 +2824,10 @@ function renderLagBanner(st, data) {
     stretchNote = ' Stretching: +' + fmtDuration(Math.round(st.ramp_stretch_total_s)) +
       ' this run; this segment has been stretched ' + fmtDuration(Math.round(st.ramp_stretch_segment_s)) + ' so far.';
   }
+  // witness.hold_clock 2 (cone peak hold): the hold timer is running while a zone has not reached the peak, so the hold is NOT being stretched: the fixed ramp-lock sentence
+  // below would contradict that, so state 2 says what is happening instead (the same sentence as the run card's).
+  var holdRunning = holdClockState(st) === 2;
+  if (holdRunning) stretchNote = ' ' + HOLD_RUNNING_TEXT;
   // ELEMENT_AGING_PLAN C2/C3: executor field target_shortfall_c (C) when the stretch cap was hit and a
   // target was still not reached. Absent or <= 0 renders nothing (older firmware, or no shortfall).
   var shortfallNote = '';
@@ -2822,9 +2836,9 @@ function renderLagBanner(st, data) {
   }
   el.innerHTML = '<div class="banner lag"><h3>Kiln is falling behind schedule</h3>' +
     '<div class="row"><span>' + items.join('; ') + '</span></div>' +
-    '<div class="note">This is normal ramp-lock behaviour, not a fault &mdash; ' +
+    '<div class="note">' + (holdRunning ? 'This is not a fault.' : 'This is normal ramp-lock behaviour, not a fault &mdash; ' +
     'the schedule is being stretched to give ' + (items.length > 1 ? 'these zones' : 'this zone') +
-    ' time to catch up before the next target.' + stretchNote + shortfallNote + '</div></div>';
+    ' time to catch up before the next target.') + stretchNote + shortfallNote + '</div></div>';
 }
 
 // If a start attempt fails, decide whether it failed because the BOARD

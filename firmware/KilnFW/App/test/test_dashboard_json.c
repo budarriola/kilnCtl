@@ -1643,6 +1643,16 @@ static void test_witness_json_fields_units_and_nulls(void)
     render_witness(json, sizeof json, &st);
     TEST_CHECK(strstr(json, "\"look_note\":\"step_no_hold\",") != NULL && json_looks_complete(json), "WP11: a step peak with no hold and stretch off says so");
     st.witness_look_note = 0;
+    st.hold_clock = 0;
+    render_witness(json, sizeof json, &st);
+    TEST_CHECK(strstr(json, "\"hold_clock\":0,") != NULL, "hold clock status 0 is in the document");
+    st.hold_clock = 1;
+    render_witness(json, sizeof json, &st);
+    TEST_CHECK(strstr(json, "\"hold_clock\":1,") != NULL, "hold clock status 1 (timer held, stretched)");
+    st.hold_clock = 2;
+    render_witness(json, sizeof json, &st);
+    TEST_CHECK(strstr(json, "\"hold_clock\":2,") != NULL && json_looks_complete(json), "hold clock status 2 (timer running, zone late, not stretched)");
+    st.hold_clock = 0;
     render_witness(json, sizeof json, &st);
     TEST_CHECK(strstr(json, "\"cone_set\":[\"5\",\"6\",\"05HALF\"]") != NULL, "cone_set carries the labels in guide, firing, guard order");
     TEST_CHECK(strstr(json, "{\"zone\":0,\"placed\":true,\"observed\":false,\"anchored\":true,\"duty_mean_300s\":0.500,\"own_setpoint_c\":1203.25,\"trim_applied_c\":6.00}") != NULL,
@@ -1766,7 +1776,7 @@ static size_t whole_doc_render(char *json, size_t cap, bool faulted, size_t *out
     st.witness_placed_mask = 0x07; st.witness_observed_mask = 0x07; st.witness_anchored_mask = 0x07;
     st.witness_scheduled_dwell_min = -1234; st.witness_added_min = -1234; st.witness_headroom_min = -1234; st.witness_net_min = -12345;
     st.witness_seq = 65535; st.witness_cone_gen = 4294967295u; st.witness_pinned_zone = 2; st.witness_cones_frozen = true;
-    st.witness_look_due = 3; st.witness_look_eta_min = 32000; st.witness_look_note = 1;
+    st.witness_look_due = 3; st.witness_look_eta_min = 32000; st.witness_look_note = 1; st.hold_clock = 2;
     for (int i = 0; i < 3; i++) st.witness_cone_set[i] = 2;
     st.ct_norm_drift_mask = 0x07;
     for (int z = 0; z < MAX31856_CHANNEL_COUNT; z++) {
@@ -1816,6 +1826,12 @@ static void test_exec_whole_document_worst_case_fits_buffer(void)
         TEST_CHECK(aux, "the aux array is present");
         TEST_CHECK(strstr(json, "\"last_run\":{\"present\":true") != NULL, "last_run is present");
         TEST_CHECK(strstr(json, "\"ct_drift\":7,") != NULL, "ct_drift is present");
+        { /* the page reads st.witness.hold_clock: the key must sit INSIDE the witness object of the whole document, once, before its zones[] */
+            const char *pw = strstr(json, "\"witness\":{");
+            const char *ph = strstr(json, "\"hold_clock\":2,");
+            const char *pz = pw ? strstr(pw, "\"zones\":[") : NULL;
+            TEST_CHECK(pw && ph && pz && pw < ph && ph < pz && strstr(ph + 1, "\"hold_clock\"") == NULL, "hold_clock is inside the witness object (witness.hold_clock), exactly once");
+        }
         TEST_CHECK(n + 256 <= (size_t)DASHBOARD_JSON_PROFILE_EXEC_BUF_SIZE, "worst case fits with at least 256 B of margin");
     }
     /* the check can fail: the same document into a buffer 40 B short of its own length loses part of the aux array */
@@ -1850,6 +1866,7 @@ static void test_exec_tail_order_and_full_document(void)
     st.witness_look_due = 3;
     st.witness_look_eta_min = 32000;
     st.witness_look_note = 1;
+    st.hold_clock = 2;
     st.ct_norm_drift_mask = 255; /* ctnormdrift: the widest value */
     for (int i = 0; i < MAX31856_CHANNEL_COUNT; i++) st.ct_norm_drift_a[i] = 999.94f;
     for (int i = 0; i < 3; i++) st.witness_cone_set[i] = 2;

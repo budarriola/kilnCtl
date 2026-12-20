@@ -397,7 +397,8 @@ typedef struct {
     bool     witness_hot_start;
     bool     witness_pre_done;     /* the single learned-start solve of the firing has been taken */
     uint8_t  witness_look_due;     /* WP11: WITNESS_LOOK_DUE_NONE / RAMP / LATE: a look is due now (latched until one is committed) */
-    uint8_t  witness_look_note;    /* WP11: WITNESS_LOOK_NOTE_*: 1 = step peak with no hold and stretch off (no late look window); fills the padding byte before the int16 */
+    uint8_t  witness_look_note;    /* WP11: WITNESS_LOOK_NOTE_*: 1 = step peak with no hold and stretch off (no late look window) */
+    uint8_t  hold_clock;           /* witness peak dwell, 0 unless RUNNING: 1 hold timer stopped and the hold IS stretched (ramp lock holds the dwell, or the gate waits for the median zone, or the too-hot rule resets the timer), 2 hold timer running while a zone has not arrived (NOT stretched), 0 neither; fills the padding byte before the int16. Sent as witness.hold_clock */
     int16_t  witness_look_eta_min; /* WP11: minutes until the next look is due (0 when due), -1 unknown / none pending */
     uint8_t  witness_placed_mask;  /* zones with a placed set */
     uint8_t  ct_norm_drift_mask;   /* ctnormdrift: zones whose measured on-current differs from the stored normal_current_a (advice only; kept after the run ends, until the next start) */

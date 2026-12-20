@@ -82,17 +82,17 @@
  * AUX_OUTPUTS_COUNT (4) objects of
  * `{"relay":4,"commanded_on":false,"actuated_on":false,"rule_reason":255}`
  * = 71B worst case each, plus 1B of separator = 72B x 4 = 288B, plus the
- * `,"aux":[` / `]` framing (9B) = 297B. The fixed part was raised 960 -> 1344
- * (+384B) to carry it with headroom (and later 1344 -> 1920, see below: the real value is the
- * #define, 1920 + MAX31856_CHANNEL_COUNT * 1024); the buffer is a PSRAM heap allocation
+ * `,"aux":[` / `]` framing (9B) = 297B. The history of the fixed part (960 -> 1344 -> 1920 -> ...) is superseded: the real value is the
+ * #define below, 4352 + DASHBOARD_JSON_WITNESS_HOOK_BUDGET + MAX31856_CHANNEL_COUNT * 1024 = 8064 B, measured by test_dashboard_json.c (witness object + trim_drop
+ * 821 B of its 896 B, 1397 B with the 576 B hook; whole document 7335 B RUNNING / 7431 B FAULTED); the buffer is a PSRAM heap allocation
  * (dashboard_exec_http.c), never a task-stack buffer. */
 /* WP10b: the witness object's read-only extension hook (profiles_live_witness_http.c wit_witness_extra: run identity, learned start, predicted cones,
  * cone_set_pre) adds up to 48 + 448 + 80 = 576 B that the 896 B above does not count; DASHBOARD_JSON_WITNESS_HOOK_BUDGET (640 B, 64 B margin) is added to the
  * buffer, a PSRAM heap allocation, so no .dram0.bss. test_dashboard_json.c renders the worst case with a stub hook that fills 448 B. */
 #define DASHBOARD_JSON_WITNESS_HOOK_BUDGET 640
 /* dashclarity M2: sized from the measured WHOLE document (test_dashboard_json.c, dashboard_json_format_exec_status: header with fully escaped reasons,
- * weak_release, last_run, witness + hook, trim_drop, ct_drift, 3 zones, aux): 7411 B worst case (FAULTED), so 4352 + 640 + 3 * 1024 = 8064 B
- * leaves 653 B. The old 2816 fixed part (6528 B) dropped the third zone and the aux array. PSRAM heap (dashboard_exec_http.c): no internal
+ * weak_release, last_run, witness + hook, trim_drop, ct_drift, 3 zones, aux): 7431 B worst case (FAULTED; 7335 B RUNNING), so 4352 + 640 + 3 * 1024 = 8064 B
+ * leaves 633 B. The old 2816 fixed part (6528 B) dropped the third zone and the aux array. PSRAM heap (dashboard_exec_http.c): no internal
  * .bss and no task stack. */
 #define DASHBOARD_JSON_PROFILE_EXEC_BUF_SIZE (4352 + DASHBOARD_JSON_WITNESS_HOOK_BUDGET + MAX31856_CHANNEL_COUNT * 1024) /* WP7b: +896 B for the witness object and trim_drop; WP10b: + the hook */
 

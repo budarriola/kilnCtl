@@ -727,6 +727,27 @@ bool hold_clock_wait_tick(s_exec_state_t *ex, bool arrival_wait)
     return arrival_wait && !ex->hold_clock_started;
 }
 
+#if defined(_MSC_VER)
+#define HC_NOINLINE
+#else
+#define HC_NOINLINE __attribute__((noinline))
+#endif
+/* Status field of the witness hold clock (noinline leaf, outside the executor task path); 0 unless the run is RUNNING and dwelling on the witness segment.
+ * 1: the hold timer is stopped and the hold IS stretched: (a) the ramp lock holds the dwell (a zone more than the band below the peak freezes the timer), reported whether
+ * or not the all-zones gate waits (after resume, on a step peak's first ticks, with the gate budget used up); (b) the gate waits and the median zone has not arrived;
+ * (c) the too-hot rule resets the timer (dwell began above target+band and a zone is still above band), so the hold is not counting.
+ * 2: the gate waits for a zone but the median rule started the timer and nothing freezes or resets it: the hold runs and is NOT stretched.
+ * 0: no witness peak dwell, or neither the ramp lock nor the gate holds it. */
+HC_NOINLINE uint8_t exec_hold_clock_state(const s_exec_state_t *ex)
+{
+    if (ex->state != PROFILE_EXEC_RUNNING || !ex->dwelling || !exec_witness_segment(ex, ex->segment_index)) return 0;
+    if (ex->ramp_lock_held) return 1u;
+    if (!ex->arrival_gate_waited) return 0;
+    if (!ex->hold_clock_started) return 1u;
+    if (ex->dwell_arrived_hot && ramp_assist_zones_above_band(ex)) return 1u;
+    return 2u;
+}
+
 /* B2, MED-3: a hold that ends through the median rule while the all-zones gate still waits would never reach arrival_gate_tick's gate-open write. Record the largest miss over
  * the driving zones outside the band into target_shortfall_c (dashboard note, firing stats) and set finish_short_run (run-level flag: status finish_short, adaptive-tune exclusion).
  * No per-zone latch (zones[].finish_short feeds guard 1 relief and later segments) is set here. */

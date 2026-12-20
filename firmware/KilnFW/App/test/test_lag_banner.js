@@ -192,6 +192,27 @@ const STATUS_ASSIST_OFF = { ramp_assist_enabled: false };
   assert(e2.innerHTML.indexOf('Target not reached') === -1, 'shortfall 0: nothing rendered');
 }
 
+// Group 1c: hold_clock 2 (cone hold timer running, a zone late) must not say the hold is stretched.
+// ---------------------------------------------------------------------------
+{
+  const { ctx, lagBannerEl } = makeContext();
+  const LATE = Object.assign({}, ONE_ZONE_LAG, { state: 'running', witness: { hold_clock: 2 } });
+  vm.runInContext('renderLagBanner(LATE, STATUS_ASSIST_ON)', Object.assign(ctx, { LATE, STATUS_ASSIST_ON }));
+  const html = lagBannerEl.innerHTML;
+  assert(html.indexOf('The hold timer is running') !== -1 && html.indexOf('not being stretched') !== -1, 'hold_clock 2: says the timer runs and the hold is not stretched');
+  assert(html.indexOf('Stretching: +') === -1, 'hold_clock 2: no "Stretching: +" text');
+  assert(html.indexOf('the schedule is being stretched') === -1, 'hold_clock 2: the fixed ramp-lock sentence does not contradict the hold text');
+  const FLAT = Object.assign({}, ONE_ZONE_LAG, { state: 'running', hold_clock: 2 });
+  const { ctx: c3, lagBannerEl: e3 } = makeContext();
+  vm.runInContext('renderLagBanner(FLAT, STATUS_ASSIST_ON)', Object.assign(c3, { FLAT, STATUS_ASSIST_ON }));
+  assert(e3.innerHTML.indexOf('The hold timer is running') === -1, 'a top-level hold_clock (the old, wrong path) is not read: the C formatter nests it in witness');
+  const { ctx: c2, lagBannerEl: e2 } = makeContext();
+  const HELD = Object.assign({}, ONE_ZONE_LAG, { state: 'running', witness: { hold_clock: 1 } });
+  vm.runInContext('renderLagBanner(HELD, STATUS_ASSIST_ON)', Object.assign(c2, { HELD, STATUS_ASSIST_ON }));
+  assert(e2.innerHTML.indexOf('Stretching: +2m 25s') !== -1, 'hold_clock 1: the hold is stretched, the stretch text stays');
+}
+
+// ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 // Group 2: all three zones lagging.
 // ---------------------------------------------------------------------------
