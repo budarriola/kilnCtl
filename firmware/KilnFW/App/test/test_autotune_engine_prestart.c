@@ -8696,6 +8696,10 @@ static void az_reset(void)
     s_az_feas_zone = 0xFFu;
     s_az_feas_verdict = PROFILE_SEG_OK;
     s_az_feas_calls = 0u;
+    s_az_feas_target_c = -1.0f;
+    s_az_feas_zone_b = 0xFFu;
+    s_az_feas_verdict_b = PROFILE_SEG_OK;
+    s_az_feas_target_b_c = -1.0f;
 }
 
 static void az_expect_refused(float t_test_c, const char *needle, const char *label)
@@ -8814,7 +8818,7 @@ static void test_az_prestart_refusals(void)
         /* the stored model never refuses the start: the warning slot says so (k_start makes the stub launch succeed) */
         char werr[200] = {0};
         (void)autotune_engine_run_all(0.0f, werr, sizeof(werr));
-        TEST_CHECK(strstr(werr, "The stored model says zone 2 cannot reach") != NULL && strstr(werr, "not available") == NULL,
+        TEST_CHECK(strstr(werr, "The stored model says zone 2 cannot keep up") != NULL && strstr(werr, "not available") == NULL,
                    "feasibility too fast: the start is not refused, the model warning is the text");
         s_stub_at_run_ok = false;
     }
@@ -8883,11 +8887,21 @@ static void test_az_refusals_in_fahrenheit(void)
     k_start();
     unit_pref_fake_set(UNIT_PREF_FAHRENHEIT);
     s_az_feas_zone = 0;
-    s_az_feas_verdict = PROFILE_SEG_TOO_FAST;
+    s_az_feas_verdict = PROFILE_SEG_UNREACHABLE;
+    s_az_feas_target_c = 120.0f; /* the candle leg of a 25 C start */
     memset(err, 0, sizeof(err));
     (void)autotune_engine_run_all(0.0f, err, sizeof(err));
-    TEST_CHECK(strstr(err, "cannot reach ") != NULL && strstr(err, "F on the bring-up schedule") != NULL && strchr(err, 'C') == NULL,
-               "the feasibility warning is in F");
+    TEST_CHECK(strstr(err, "cannot reach 248F on the bring-up schedule") != NULL && strchr(err, 'C') == NULL,
+               "the feasibility warning names the candle leg, 120 C, as 248F");
+    unit_pref_fake_set(UNIT_PREF_CELSIUS);
+    k_start();
+    s_az_feas_zone = 0;
+    s_az_feas_verdict = PROFILE_SEG_UNREACHABLE;
+    s_az_feas_target_c = 120.0f;
+    memset(err, 0, sizeof(err));
+    (void)autotune_engine_run_all(0.0f, err, sizeof(err));
+    TEST_CHECK(strstr(err, "cannot reach 120C on the bring-up schedule") != NULL, "the same warning in C is 120C (the conversion follows the unit)");
+    unit_pref_fake_set(UNIT_PREF_FAHRENHEIT);
     s_stub_at_run_ok = false;
     unit_pref_fake_set(UNIT_PREF_CELSIUS);
 }
@@ -10975,7 +10989,7 @@ static void test_atfit(void)
         char out[192];
         const float edge = AUTOTUNE_AZ_WARN_FRAC * AUTOTUNE_AZ_RUN_CAP_S;
         TEST_CHECK(!autotune_az_start_warning(edge - 1.0f, out, sizeof(out)) && out[0] == '\0', "AT-FIT a: one second under 85 % of the 16 h cap: no warning, empty text");
-        TEST_CHECK(autotune_az_start_warning(edge, out, sizeof(out)) && strstr(out, "predicted run time") != NULL && strstr(out, "16 h") != NULL && strchr(out, '"') == NULL && strchr(out, '\\') == NULL,
+        TEST_CHECK(autotune_az_start_warning(edge, out, sizeof(out)) && strstr(out, "redicted run time") != NULL && strstr(out, "16 h") != NULL && strchr(out, '"') == NULL && strchr(out, '\\') == NULL,
                    "AT-FIT a: at 85 % of the cap the warning names the predicted time and the limit, JSON-safe");
         TEST_CHECK(!autotune_az_start_warning(0.80f * AUTOTUNE_AZ_RUN_CAP_S, out, sizeof(out)) && autotune_az_start_warning(0.90f * AUTOTUNE_AZ_RUN_CAP_S, out, sizeof(out)),
                    "AT-FIT a: the threshold is 85 %: 80 % no warning, 90 % warns");
@@ -11031,7 +11045,7 @@ static void test_atfit(void)
             s_stub_get_max_ramp_value = r;
             err[0] = '\0';
             const bool ok = k_run_all(0.0f, err, sizeof(err));
-            if (ok && strstr(err, "predicted run time") != NULL) { found = 1; warn_ramp = r; }
+            if (ok && strstr(err, "redicted run time") != NULL) { found = 1; warn_ramp = r; }
         }
         s_stub_get_max_ramp_value = ramp0;
         TEST_CHECK(found, "AT-FIT a: some ramp limit gives a started run whose predicted time is near the cap: the start succeeds and the text slot carries the warning");
@@ -11046,7 +11060,7 @@ static void test_atfit(void)
             s_stub_model_tau_s = 40000.0f;
             s_stub_get_max_ramp_value = r;
             err[0] = '\0';
-            if (k_run_all(0.0f, err, sizeof(err)) && strstr(err, "predicted run time") != NULL) warn_ramp_model = r;
+            if (k_run_all(0.0f, err, sizeof(err)) && strstr(err, "redicted run time") != NULL) warn_ramp_model = r;
         }
         s_stub_get_max_ramp_value = ramp0;
         s_stub_model_tau_s = tau0;
@@ -11058,22 +11072,62 @@ static void test_atfit(void)
         s_az_feas_verdict = PROFILE_SEG_UNREACHABLE;
         err[0] = '\0';
         TEST_CHECK(k_run_all(0.0f, err, sizeof(err)) && strstr(err, "The stored model says zone 1 cannot reach ") != NULL &&
-                       strstr(err, "predicted run time") == NULL && strchr(err, '"') == NULL,
+                       strstr(err, "redicted run time") == NULL && strchr(err, '"') == NULL,
                    "AT-FIT feas: an UNREACHABLE bring-up leg starts the run with the stored-model warning only");
         k_start();
         s_az_feas_zone = 2;
         s_az_feas_verdict = PROFILE_SEG_TOO_FAST;
         err[0] = '\0';
-        TEST_CHECK(k_run_all(0.0f, err, sizeof(err)) && strstr(err, "zone 3 cannot reach") != NULL, "AT-FIT feas: a TOO_FAST leg starts the run with the warning");
+        TEST_CHECK(k_run_all(0.0f, err, sizeof(err)) && strstr(err, "zone 3 cannot keep up") != NULL, "AT-FIT feas: a TOO_FAST leg starts the run with the warning");
         k_start();
         s_az_feas_zone = 0;
         s_az_feas_verdict = PROFILE_SEG_UNREACHABLE;
         s_stub_get_max_ramp_value = warn_ramp;
         err[0] = '\0';
         {
-            const bool ok = k_run_all(0.0f, err, sizeof(err));
-            const char *a = strstr(err, "predicted run time"), *b = strstr(err, "The stored model says");
-            TEST_CHECK(ok && a != NULL && b != NULL && a < b && strstr(err, "flagged The stored model") != NULL, "AT-FIT feas: both warnings appear, the run-time one first, joined by a space");
+            char big[320] = {0}; /* the handler's text slot (AZ_WARN_CAP) */
+            const bool ok = k_run_all(0.0f, big, sizeof(big));
+            const char *a = strstr(big, "Predicted run time"), *b = strstr(big, "The stored model says");
+            const size_t bl = strlen(big);
+            TEST_CHECK(ok && a != NULL && b != NULL && b < a && strstr(big, "replaces it. Predicted run time") != NULL && bl > 192u && bl < 300u &&
+                           strcmp(big + bl - 8u, "flagged.") == 0,
+                       "AT-FIT feas: with the production-size slot both full sentences arrive: the model warning first, then the run-time one, ending with a period (more than the old 192 B)");
+        }
+        s_stub_get_max_ramp_value = ramp0;
+        {   /* the leg and the worst verdict (T_test 500 C is explicit so the target is known) */
+            char big[320] = {0};
+            k_start();
+            s_az_feas_zone = 0; s_az_feas_verdict = PROFILE_SEG_TOO_FAST; s_az_feas_target_c = 500.0f;
+            TEST_CHECK(k_run_all(500.0f, big, sizeof(big)) && strstr(big, "cannot keep up with the bring-up schedule to 932F;") != NULL,
+                       "AT-FIT feas: a T_test-only failure names the T_test leg (500 C = 932F) with the too-fast wording");
+            k_start();
+            s_az_feas_zone = 0; s_az_feas_verdict = PROFILE_SEG_TOO_FAST; s_az_feas_target_c = 500.0f;
+            s_az_feas_zone_b = 0; s_az_feas_verdict_b = PROFILE_SEG_TOO_FAST; s_az_feas_target_b_c = 120.0f;
+            big[0] = '\0';
+            TEST_CHECK(k_run_all(500.0f, big, sizeof(big)) && strstr(big, "to 932F;") != NULL && strstr(big, "248F") == NULL,
+                       "AT-FIT feas: on a tie of verdicts the T_test leg is reported, not the earlier candle leg");
+            k_start();
+            s_az_feas_zone = 0; s_az_feas_verdict = PROFILE_SEG_TOO_FAST; s_az_feas_target_c = 500.0f;
+            s_az_feas_zone_b = 0; s_az_feas_verdict_b = PROFILE_SEG_UNREACHABLE; s_az_feas_target_b_c = 120.0f;
+            big[0] = '\0';
+            TEST_CHECK(k_run_all(500.0f, big, sizeof(big)) && strstr(big, "cannot reach 248F on the bring-up schedule") != NULL && strstr(big, "more zone") == NULL,
+                       "AT-FIT feas: UNREACHABLE is preferred over TOO_FAST even on an earlier leg");
+            k_start();
+            s_az_feas_zone = 0; s_az_feas_verdict = PROFILE_SEG_TOO_FAST; s_az_feas_target_c = 500.0f;
+            s_az_feas_zone_b = 2; s_az_feas_verdict_b = PROFILE_SEG_UNREACHABLE; s_az_feas_target_b_c = 500.0f;
+            big[0] = '\0';
+            TEST_CHECK(k_run_all(500.0f, big, sizeof(big)) && strstr(big, "zone 3 cannot reach 932F on the bring-up schedule (1 more zone);") != NULL,
+                       "AT-FIT feas: the worst zone is named and the other failing zones are counted");
+            k_start();
+            s_az_feas_zone = 0; s_az_feas_verdict = PROFILE_SEG_UNREACHABLE; s_az_feas_target_c = 500.0f;
+            s_az_feas_zone_b = 1; s_az_feas_verdict_b = PROFILE_SEG_UNREACHABLE; s_az_feas_target_b_c = 500.0f;
+            big[0] = '\0';
+            TEST_CHECK(k_run_all(500.0f, big, sizeof(big)) && strstr(big, "zone 1 cannot reach") != NULL && strstr(big, "(1 more zone)") != NULL,
+                       "AT-FIT feas: on a full tie the lowest zone is named");
+            k_start();
+            s_az_feas_zone = 0; s_az_feas_verdict = PROFILE_SEG_UNREACHABLE; s_az_feas_target_c = 500.0f;
+            big[0] = '\0';
+            TEST_CHECK(k_run_all(0.0f, big, sizeof(big)) && big[0] == '\0', "AT-FIT feas: a failure on a leg the default T_test never reaches gives no warning (the stub is keyed by the exact target)");
         }
         {
             char tiny[40] = {0};

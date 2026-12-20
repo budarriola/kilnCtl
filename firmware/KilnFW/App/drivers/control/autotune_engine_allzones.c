@@ -151,7 +151,7 @@ bool autotune_az_start_warning(float total_s, char *out, size_t cap)
     out[0] = '\0';
     if (!(total_s >= AUTOTUNE_AZ_WARN_FRAC * AUTOTUNE_AZ_RUN_CAP_S)) return false;
     const unsigned tenths = (unsigned)(total_s / 360.0f + 0.5f);
-    size_t n = az_w_str(out, cap, 0u, "predicted run time ");
+    size_t n = az_w_str(out, cap, 0u, "Predicted run time ");
     n = az_w_uint(out, cap, n, tenths / 10u);
     n = az_w_str(out, cap, n, ".");
     n = az_w_uint(out, cap, n, tenths % 10u);
@@ -159,7 +159,7 @@ bool autotune_az_start_warning(float total_s, char *out, size_t cap)
     n = az_w_uint(out, cap, n, (unsigned)(AUTOTUNE_AZ_WARN_FRAC * 100.0f + 0.5f));
     n = az_w_str(out, cap, n, "% or more of the ");
     n = az_w_uint(out, cap, n, (unsigned)(AUTOTUNE_AZ_RUN_CAP_S / 3600.0f));
-    (void)az_w_str(out, cap, n, " h limit: a slow kiln may run out of time, and the relay or the result may then be flagged");
+    (void)az_w_str(out, cap, n, " h limit: a slow kiln may run out of time, and the relay or the result may then be flagged.");
     return true;
 }
 
@@ -297,16 +297,25 @@ static AZ_NOINLINE bool az_check_rate(float start_c, float t_test_c, float max_r
 }
 
 /* profile_feasibility on the bring-up legs, per tuned zone. Never a refusal: the stored model may be stale or a test fixture,
- * and only the tune can replace it. Returns true with the first failing zone and leg target in *warn_zone / *warn_target_c
- * (UNKNOWN, no model yet, is silent); the caller appends the text to the start warning. */
-static AZ_NOINLINE bool az_check_feasibility(uint8_t mask, float start_c, float t_test_c, float max_ramp, uint8_t *warn_zone,
-                                             float *warn_target_c)
+ * and only the tune can replace it. UNKNOWN (no model yet) is silent. Reports the worst failing leg: UNREACHABLE over TOO_FAST,
+ * the T_test leg on a tie, the lowest zone on a further tie, plus how many other zones fail. */
+typedef struct {
+    uint8_t zone;
+    uint8_t others;
+    bool unreachable;
+    float target_c;
+} az_model_warn_t;
+
+static AZ_NOINLINE bool az_check_feasibility(uint8_t mask, float start_c, float t_test_c, float max_ramp, az_model_warn_t *w)
 {
     az_sched_t s;
     az_sched(&s, start_c, t_test_c, max_ramp);
+    int best = 0;
+    uint8_t failing = 0u;
     for (uint8_t z = 0; z < MAX31856_CHANNEL_COUNT; z++) {
         if (!(mask & (1u << z))) continue;
         float at = start_c;
+        bool zone_fails = false;
         for (uint8_t leg = 0; leg < 3u; leg++) {
             profile_segment_t seg;
             memset(&seg, 0, sizeof(seg));
@@ -324,30 +333,40 @@ static AZ_NOINLINE bool az_check_feasibility(uint8_t mask, float start_c, float 
             }
             profile_seg_verdict_t v = profile_feasibility_segment_in_mask(z, mask, at, &seg);
             if (v == PROFILE_SEG_TOO_FAST || v == PROFILE_SEG_UNREACHABLE) {
-                *warn_zone = z;
-                *warn_target_c = seg.target_c;
-                return true;
+                zone_fails = true;
+                const int score = (v == PROFILE_SEG_UNREACHABLE ? 2 : 0) * 2 + (leg == 2u ? 1 : 0) + 1;
+                if (score > best) {
+                    best = score;
+                    w->zone = z;
+                    w->unreachable = (v == PROFILE_SEG_UNREACHABLE);
+                    w->target_c = seg.target_c;
+                }
             }
             at = seg.target_c;
         }
+        if (zone_fails) failing++;
     }
-    return false;
+    w->others = failing > 0u ? (uint8_t)(failing - 1u) : 0u;
+    return best > 0;
 }
 
-/* Append the stored-model warning to the start-warning slot (after any AT-FIT text), no libc (httpd walker order). */
-static AZ_NOINLINE void az_append_model_warning(char *out, size_t cap, uint8_t zone, float target_c)
+/* Write the stored-model warning at the start of the slot (a sentence, ends with a period), no libc (httpd walker order). Returns its length. */
+static AZ_NOINLINE size_t az_write_model_warning(char *out, size_t cap, const az_model_warn_t *w)
 {
-    size_t n = 0u;
-    while (out[n]) n++;
-    if (n) n = az_w_str(out, cap, n, " ");
     unit_pref_t up = unit_pref_get();
-    float t = unit_pref_convert(target_c, up, UNIT_PREF_KIND_ABSOLUTE);
-    n = az_w_str(out, cap, n, "The stored model says zone ");
-    n = az_w_uint(out, cap, n, (unsigned)zone + 1u);
-    n = az_w_str(out, cap, n, " cannot reach ");
+    float t = unit_pref_convert(w->target_c, up, UNIT_PREF_KIND_ABSOLUTE);
+    size_t n = az_w_str(out, cap, 0u, "The stored model says zone ");
+    n = az_w_uint(out, cap, n, (unsigned)w->zone + 1u);
+    n = az_w_str(out, cap, n, w->unreachable ? " cannot reach " : " cannot keep up with the bring-up schedule to ");
     n = az_w_uint(out, cap, n, t > 0.0f ? (unsigned)(t + 0.5f) : 0u);
     n = az_w_str(out, cap, n, unit_pref_suffix(up));
-    (void)az_w_str(out, cap, n, " on the bring-up schedule; the tune measures the real kiln and replaces it.");
+    if (w->unreachable) n = az_w_str(out, cap, n, " on the bring-up schedule");
+    if (w->others) {
+        n = az_w_str(out, cap, n, " (");
+        n = az_w_uint(out, cap, n, (unsigned)w->others);
+        n = az_w_str(out, cap, n, w->others == 1u ? " more zone)" : " more zones)");
+    }
+    return az_w_str(out, cap, n, "; the tune measures the real kiln and replaces it.");
 }
 
 static AZ_NOINLINE bool az_check_idle(char *err_msg, size_t err_cap)
@@ -1296,14 +1315,28 @@ bool autotune_engine_run_all(float t_test_c, char *err_msg, size_t err_cap)
         }
         return false;
     }
-    uint8_t warn_zone = 0u;
-    float warn_target_c = 0.0f;
-    const bool model_warn = az_check_feasibility(set.tuned_mask, start_c, t_test_c, max_ramp, &warn_zone, &warn_target_c);
+    az_model_warn_t mw;
+    memset(&mw, 0, sizeof(mw));
+    const bool model_warn = az_check_feasibility(set.tuned_mask, start_c, t_test_c, max_ramp, &mw);
     if (!az_check_rate(start_c, t_test_c, max_ramp, err_msg, err_cap)) return false;
 
     const float total_s = autotune_az_predicted_total_s(est_s, az_relay_need_start_s(set.tuned_mask));
     if (!az_launch(set.tuned_mask, start_c, amb_c, t_test_c, max_ramp, kiln_max, zones_gen, err_msg, err_cap)) return false;
-    if (err_msg && err_cap > 0u) (void)autotune_az_start_warning(total_s, err_msg, err_cap); /* AT-FIT (a): a started run's text slot carries the warning (empty when none) */
-    if (model_warn && err_msg && err_cap > 0u) az_append_model_warning(err_msg, err_cap, warn_zone, warn_target_c);
+    if (err_msg && err_cap > 0u) {
+        /* the stored-model warning first, then the AT-FIT 85 % text (each a sentence); empty when neither applies */
+        size_t n = 0u;
+        err_msg[0] = '\0';
+        if (model_warn) n = az_write_model_warning(err_msg, err_cap, &mw);
+        if (n > 0u && n + 2u < err_cap) {
+            err_msg[n] = ' ';
+            if (autotune_az_start_warning(total_s, err_msg + n + 1u, err_cap - n - 1u)) {
+                /* joined */
+            } else {
+                err_msg[n] = '\0';
+            }
+        } else if (n == 0u) {
+            (void)autotune_az_start_warning(total_s, err_msg, err_cap);
+        }
+    }
     return true;
 }

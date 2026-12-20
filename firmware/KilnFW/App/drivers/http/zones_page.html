@@ -3923,7 +3923,7 @@ function azNoteLine(p) {
   if (!n.length) return '';
   return 'Notes: ' + n.map(function (x) { return AZ_NOTE_TEXT[x] || x; }).join(', ') + '.';
 }
-var azStartWarn = ''; /* AT-FIT: the start response's warning (a predicted run time near the 16 hour limit), shown with the status until the next start */
+var azStartWarn = ''; /* AT-FIT: the start response's warning (the stored model cannot follow the bring-up schedule, and/or a predicted run time near the 16 hour limit), shown with the status until the next start */
 function azStatusLine(p) {
   var t = 'All zones: ' + (p.phaseName || ('phase ' + (p.phase === null ? '?' : p.phase))) + ' (' + p.state + ')';
   if (p.tTestC !== null) t += ', test ' + azTempText(p.tTestC, p.unit);
@@ -3945,7 +3945,7 @@ function azStartBody(inputText, unit) {
   if (!(c > 0) || c > 1400 || !(Number(c.toFixed(1)) > 0)) return null;
   return body + '&t_test_c=' + c.toFixed(1);
 }
-/* The start response's optional warning text (a long predicted run), or ''. */
+/* The start response's optional warning text (the stored-model warning, then the long-run warning, each a sentence), or ''. */
 function azStartWarning(text) {
   var j = null; try { j = JSON.parse(text); } catch (e) { j = null; }
   return j && typeof j.warning === 'string' ? j.warning : '';

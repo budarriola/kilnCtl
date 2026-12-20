@@ -419,6 +419,14 @@ static void test_all_zones(void)
     reset();
     TEST_CHECK(post_ok(autotune_start_post_handler, "scope=all") == 200 && strcmp(s_reply, "{\"ok\":true,\"scope\":\"all\",\"warning\":\"predicted run time 14.2 h is 85% or more of the 16 h limit\"}") == 0,
                "AT-FIT: a started run with the engine's warning text answers ok with the warning field (the zones page shows it)");
+    f_all_warn = "The stored model says zone 1 cannot reach 248F on the bring-up schedule (2 more zones); the tune measures the real kiln and replaces it. Predicted run time 14.2 h is 85% or more of the 16 h limit: a slow kiln may run out of time, and the relay or the result may then be flagged.";
+    reset();
+    {
+        char want[600];
+        snprintf(want, sizeof(want), "{\"ok\":true,\"scope\":\"all\",\"warning\":\"%s\"}", f_all_warn);
+        TEST_CHECK(strlen(f_all_warn) > 193u && post_ok(autotune_start_post_handler, "scope=all") == 200 && strcmp(s_reply, want) == 0,
+                   "AT-FIT: the joined model + run-time warning (over 250 chars) reaches the page complete, not clamped");
+    }
     f_all_warn = "";
     reset();
     TEST_CHECK(post_ok(autotune_start_post_handler, "scope=all&t_test_c=1000.5") == 200 && f_all_t_test == 1000.5f,

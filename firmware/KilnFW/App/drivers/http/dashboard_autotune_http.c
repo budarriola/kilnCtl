@@ -647,6 +647,12 @@ static __attribute__((noinline)) esp_err_t autotune_start_single(httpd_req_t *re
     return httpd_resp_sendstr(req, "{\"ok\":true}");
 }
 
+/* The all-zones start's scratch block: request body, the engine's text slot (model warning + 85 % warning join to about 270 chars), the reply. */
+#define AZ_BODY_CAP 193u
+#define AZ_WARN_CAP 320u
+#define AZ_REPLY_CAP (36u + AZ_WARN_CAP + 3u)
+_Static_assert(AZ_REPLY_CAP >= sizeof("{\"ok\":true,\"scope\":\"all\",\"warning\":\"") - 1u + AZ_WARN_CAP + 3u, "the reply area holds the prefix, a full warning and the closing quote, brace and NUL");
+
 /* POST /api/autotune/start. E6: the form body and the all-zones error text share ONE scratch block (PSRAM-first), so this frame holds
  * no body buffer: scope=all (t_test_c in degrees C, optional, 0 = default) calls autotune_engine_run_all straight from here, every
  * other start goes to autotune_start_single(). The engine states every refusal (user's unit, zone named) as a 400. */
@@ -664,12 +670,14 @@ esp_err_t autotune_start_post_handler(httpd_req_t *req)
         httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "body missing or too large");
         return ESP_OK;
     }
-    char *body = persist_scratch_alloc(193 + READINESS_GATE_MSG_CAP);
+    /* one heap block (PSRAM first, no stack): the request body, the engine's text slot (AZ_WARN_CAP), then the reply area for the joined start warning */
+    char *body = persist_scratch_alloc(AZ_BODY_CAP + AZ_WARN_CAP + AZ_REPLY_CAP);
     if (body == NULL) {
         httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "out of memory");
         return ESP_OK;
     }
-    char *err_msg = body + 193;
+    char *err_msg = body + AZ_BODY_CAP;
+    char *reply = err_msg + AZ_WARN_CAP;
     size_t received = 0;
     while (received < (size_t)req->content_len) {
         int ret = httpd_req_recv(req, body + received, req->content_len - received);
@@ -688,27 +696,27 @@ esp_err_t autotune_start_post_handler(httpd_req_t *req)
         /* the value is parsed in the scratch block's error-text area (not on this task stack: the start path is within a few bytes of its ceiling);
          * 24 bytes: the page sends one decimal ("537.8"), a long typed value still fits. The area is cleared before the engine uses it. */
         char *tt_val = err_msg;
-        _Static_assert(READINESS_GATE_MSG_CAP >= 24, "t_test_c scratch");
+        _Static_assert(AZ_WARN_CAP >= 24, "t_test_c scratch");
         int tt_len = http_form_find_field(body, "t_test_c", tt_val, 24);
         float t_test_c = 0.0f;
         if (tt_len == -2 || (tt_len > 0 && !http_form_parse_float(tt_val, tt_len, &t_test_c))) {
             httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "t_test_c invalid");
             out = ESP_OK;
-        } else if ((err_msg[0] = '\0'), !autotune_engine_run_all(t_test_c, err_msg, READINESS_GATE_MSG_CAP)) {
+        } else if ((err_msg[0] = '\0'), !autotune_engine_run_all(t_test_c, err_msg, AZ_WARN_CAP)) {
             out = autotune_send_run_failure(req, err_msg);
         } else {
             if (err_msg[0] == '\0') {
                 out = httpd_resp_sendstr(req, "{\"ok\":true,\"scope\":\"all\"}");
-            } else { /* AT-FIT (a): a long predicted run: the engine left its warning text (plain ASCII, no quotes) in the scratch slot. The reply is joined in the request-body block (193 B, already parsed)
+            } else { /* AT-FIT (a): the engine left its warning text (plain ASCII, no quotes) in the scratch slot. The reply is joined in the reply area
                       * with memcpy only: the chunked send measured 432 B over the httpd stack ceiling on this path (5008 B against 4608 B) */
                 static const char k_pre[] = "{\"ok\":true,\"scope\":\"all\",\"warning\":\"";
                 size_t wn = strlen(err_msg);
-                if (wn > 193u - (sizeof(k_pre) - 1u) - 3u) wn = 193u - (sizeof(k_pre) - 1u) - 3u;
-                memcpy(body, k_pre, sizeof(k_pre) - 1u);
-                memcpy(body + sizeof(k_pre) - 1u, err_msg, wn);
-                memcpy(body + sizeof(k_pre) - 1u + wn, "\"}", 3u);
+                if (wn > AZ_WARN_CAP - 1u) wn = AZ_WARN_CAP - 1u;
+                memcpy(reply, k_pre, sizeof(k_pre) - 1u);
+                memcpy(reply + sizeof(k_pre) - 1u, err_msg, wn);
+                memcpy(reply + sizeof(k_pre) - 1u + wn, "\"}", 3u);
                 httpd_resp_set_type(req, "application/json");
-                out = httpd_resp_sendstr(req, body);
+                out = httpd_resp_sendstr(req, reply);
             }
         }
     } else {
