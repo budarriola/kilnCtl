@@ -338,6 +338,24 @@ static bool s_m1_vf_flipped;
 static float s_m1_vf_peak;
 static int s_m1_weld_relay = 0;     /* E3r: zone + 1 whose relay welds shut (full power) at the first relay tick */
 static int s_m1_kill_relay = 0;     /* E3o: zone + 1 whose element dies at the first relay tick */
+/* atrelayct: the relay phase's guard 3 CT evidence on the harness plant (KILN_M1_CT=0 turns it off = the behaviour before the change). Each zone's CT reads 10 A while its
+ * relay (as the previous write settled it) is on or the zone is welded, rises at once and falls with tau 5 s (under the 1.5 A threshold in about 10 s, the owner's observation). */
+static bool s_m1_ct = true;
+static bool s_m1_weld_started;
+static float s_m1_ct_a[SIM_KILN_MAX_ZONES];
+static void m1_ct_hook(thermal_guard_input_t *gin, uint8_t zi, bool relay_on, float dt_s)
+{
+    (void)dt_s;
+    const bool welded = s_m1_weld_started && s_m1_weld_relay > 0 && (int)zi == s_m1_weld_relay - 1;
+    const float target = (relay_on || welded) ? 10.0f : 0.0f;
+    float *c = &s_m1_ct_a[zi];
+    *c += (target - *c) * (target > *c ? 1.0f : 0.2f);
+    gin->ct_evidence = true;
+    gin->ct_stale = false;
+    gin->ct_veto = false; /* no latch modelled: the rate path is never stood down (the stricter case) */
+    gin->ct_current_a = *c;
+    gin->ct_weld_threshold_a = 1.5f;
+}
 
 static void m1_run(const char *preset, const m1_inject_t *inj, int max_ticks, m1_out_t *o)
 {
@@ -345,6 +363,10 @@ static void m1_run(const char *preset, const m1_inject_t *inj, int max_ticks, m1
     memset(o, 0, sizeof(*o));
     m1_setup(preset, &plant);
     char err[160] = {0};
+    { const char *ct = getenv("KILN_M1_CT"); s_m1_ct = !(ct && ct[0] == '0'); }
+    fx_g3_hook = s_m1_ct ? m1_ct_hook : NULL;
+    memset(s_m1_ct_a, 0, sizeof(s_m1_ct_a));
+    s_m1_weld_started = false;
     TEST_CHECK(autotune_engine_run_all(0.0f, err, sizeof(err)), "the all-zones start is accepted");
     if (s_at.state != AUTOTUNE_ENGINE_ALLZONES) { printf("  start refused: %s\n", err); return; }
     {
@@ -381,7 +403,7 @@ static void m1_run(const char *preset, const m1_inject_t *inj, int max_ticks, m1
             if (fx_gap_plant(&gs, &gc) && s_at.az_ws && s_at.az_ws->ph == AZ_P_RELAY) {
                 float du[SIM_KILN_MAX_ZONES] = {0};
                 int on = 0;
-                if (s_m1_weld_relay > 0 && !o->relay_seen) { sim_kiln_inject_fault(gs, gc, s_m1_weld_relay - 1, SIM_ZONE_FAULT_RELAY_WELDED); gc->zone[s_m1_weld_relay - 1].plant.heater_power_w *= s_m1_weld_scale; }
+                if (s_m1_weld_relay > 0 && !o->relay_seen) { s_m1_weld_started = true; sim_kiln_inject_fault(gs, gc, s_m1_weld_relay - 1, SIM_ZONE_FAULT_RELAY_WELDED); gc->zone[s_m1_weld_relay - 1].plant.heater_power_w *= s_m1_weld_scale; }
                 if (s_m1_weld_relay > 0) { const float te = sim_kiln_element_c(gs, s_m1_weld_relay - 1); if (!o->relay_seen) o->weld_start_c = te; if (te > o->weld_peak_c) o->weld_peak_c = te; o->weld_ticks++; }
                 if (getenv("KILN_E3Q_DBG") && s_at.az_ws->rl_vf && s_at.az_ws->rl_vf_s % 20u == 0u) { az_ws_t *dw = s_at.az_ws; printf("DBG vf t=%u/%u", (unsigned)dw->rl_vf_s, (unsigned)dw->rl_vf_len); for (uint8_t q = 0; q < dw->nz; q++) printf(" z%u %.2f(y0 %.2f)", (unsigned)q, (double)dw->last_good_c[q], (double)dw->rl_vf_y0[q]); printf("\n"); }
                 if (s_m1_force_vf > 0 && !s_m1_vf_done && !s_at.az_ws->rl_vf) {

@@ -8181,6 +8181,7 @@ static void test_e3o_relay_growth_and_budget(void);
 static void test_atfit(void);
 static void k_start(void);
 static void test_e3o_review_cases(void);
+static void test_atrelay_ct_seam(void);
 static void test_e3p_refusals_and_bounds(void);
 static void test_e3p_result(void);
 static void test_e5_accept_wrapper(void);
@@ -8374,6 +8375,7 @@ void run_test_autotune_engine_prestart(void)
     test_e3o_relay_growth_and_budget();
     test_atfit();
     test_e3o_review_cases();
+    test_atrelay_ct_seam();
     test_e3p_refusals_and_bounds();
     test_e3p_result();
     test_e5_accept_wrapper();
@@ -11399,6 +11401,37 @@ static void o_cleanup(void)
     g_at_bump_epoch_in_gate = false;
     s_stub_extra_ch_ok[1] = true;
     s_stub_max_temp_c = 1300.0f;
+}
+
+/* atrelayct: the relay phase asks the executor for guard 3's CT evidence once per tick and per zone, hands the per-run latch over (carry) at the phase
+ * start, and the evidence reaches the guard input the real guard judges. The CT logic itself is tested against the real code in test_profile_executor_prestart.c. */
+static void atrelay_hook(thermal_guard_input_t *gin, uint8_t zi, bool relay_on, float dt_s)
+{
+    (void)relay_on; (void)dt_s;
+    gin->ct_evidence = true;
+    gin->ct_veto = true;
+    gin->ct_current_a = 12.5f + (float)zi;
+    gin->ct_weld_threshold_a = 2.5f;
+}
+static void test_atrelay_ct_seam(void)
+{
+    TEST_SECTION("atrelayct: the relay phase feeds guard 3 the executor's CT evidence (seam, hand-over, per-tick calls)");
+    const float u3[3] = {0.55f, 0.55f, 0.55f};
+    s_stub_g3_begin_calls = 0; s_stub_g3_begin_mask = 0; s_stub_g3_begin_carry = false;
+    s_stub_g3_refresh_calls = 0; s_stub_g3_evidence_calls = 0;
+    s_stub_g3_hook = atrelay_hook;
+    TEST_CHECK(o_to_relay(u3), "to the relay");
+    for (int n = 0; n < 20 && s_at.az_ws && s_at.az_ws->rl_st != AZ_RL_DRIVE; n++) o_tick(); /* claim, stop and hand-over ticks until the drive starts */
+    TEST_CHECK(s_stub_g3_begin_calls >= 1u && s_stub_g3_begin_mask == 0x07 && s_stub_g3_begin_carry, "the relay phase start hands over the three zones with the latch carried (the executor bring-up's state continues)");
+    const unsigned r0 = s_stub_g3_refresh_calls, e0 = s_stub_g3_evidence_calls;
+    o_tick();
+    TEST_CHECK(s_stub_g3_refresh_calls == r0 + 1u, "one CT snapshot refresh per relay tick");
+    TEST_CHECK(s_stub_g3_evidence_calls == e0 + 3u, "one evidence call per zone per tick");
+    TEST_CHECK(s_at.az_ws && s_at.az_ws->rl_gin.ct_evidence && s_at.az_ws->rl_gin.ct_veto && s_at.az_ws->rl_gin.ct_weld_threshold_a == 2.5f &&
+                   s_at.az_ws->rl_gin.ct_current_a == 14.5f,
+               "the evidence reaches the guard input (the last zone judged is slot 2: 12.5 + 2)");
+    s_stub_g3_hook = NULL;
+    o_cleanup();
 }
 
 static void test_e3o_review_cases(void)

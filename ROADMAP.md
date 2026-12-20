@@ -133,14 +133,12 @@ open is short:
 | M | Guard 1/2 false trips on the small_tau30 presets (previously masked by guard 3's earlier trip) | `docs/sim/TUBE_LAG_STUDY.md` |
 | M | Bootstrap heat before the first response on very fast kilns | `docs/sim/TUBE_LAG_STUDY.md` |
 | M | Ride-through zones and the guard 3 current path | `docs/SAFETY_CASE.md` guard 3 |
-| M | Relay-phase current evidence for guard 3 (the all-zones relay phase passes no CT evidence today) | `docs/SAFETY_CASE.md` guard 3 |
 | M | Model-free neighbour gate for guard 3 (the rate path is off with neighbours driven and no model) | `docs/SAFETY_CASE.md` guard 3 |
 | S | Store the measured first response in the zones config | `docs/SAFETY_CASE.md` guard 3 |
 | S | API clarity for trip state (landed on the dashclarity branch: `safety_tripped`, the safety page title; K4 is the existing `safety_relay_energized`, no `k4_closed` key; `docs/WEB_STATUS_KEYS.md`) | `docs/WEB_STATUS_KEYS.md` |
 | S | Dashboard display of measured versus compensated temperature (landed on the dashclarity branch for the tiles, run card and lag banner; the graph and the other readings below remain) | `docs/WEB_STATUS_KEYS.md` |
 | M | DONE (histlead, on dev when landed): history ring, `/api/history.csv`, the durable trace (FTR3, 26 B/sample) and both graphs store/plot the MEASURED temperature plus the lag lead; `z<N>_lead_c` columns appended; FTR2 files still read (lead empty, `temp_kind` compensated). Firing statistics and the run-quality headline stay on the controller value and are labelled so. Start refusal after a safety trip is plain text with the Clear Trip step | `docs/WEB_STATUS_KEYS.md` |
 | M | Warning when a zone's measured current drifts from its stored normal (landed on the ctnormdrift branch: executor profile runs, `ct_drift`/`ct_drift_a` in /api/profile_exec, dashboard run card) | `docs/SAFETY_CASE.md` guard 3 |
-| S | Current-drift notice does not watch the autotune engine relay phases (the all-zones relay phase and the single-zone engine pass no CT evidence; a notice raised during bring-up stays shown through them) | `docs/SAFETY_CASE.md` guard 3 |
 
 ### Blocked on hardware that does not exist yet
 

@@ -607,6 +607,14 @@ bool profile_executor_at_snapshot(profile_exec_at_snapshot_t *out);
 bool profile_executor_at_stop_for_handover(void);
 /* E3o (M1): the engine calls this every relay-phase tick; the executor's idle branch forces the autotune relays off when it stops (PROFILE_EXEC_AT_SNAPSHOT_WDT_MS). */
 void profile_executor_at_engine_heartbeat(void);
+/* atrelayct: guard 3's CT evidence for the autotune engine's own relay drive (the all-zones relay phase and the single-zone engine), the same code, constants,
+ * per-run latch and current-drift advice the executor tick uses. Engine task only. profile_executor_at_g3_refresh(): once per engine tick, one safety-link status
+ * read and one param scan into the engine's own snapshot. profile_executor_at_g3_evidence(): fills gin->ct_* for zone zi; relay_on is the zone's relay state the
+ * previous write settled on. profile_executor_at_g3_phase_begin(): zone_mask zones start driving the relay; carry true (hand-over from the executor bring-up
+ * phase) keeps the per-run CT latch and the drift window, false (a fresh session) clears them; the on-stretch settle clock restarts either way. */
+void profile_executor_at_g3_phase_begin(uint8_t zone_mask, bool carry);
+void profile_executor_at_g3_refresh(void);
+void profile_executor_at_g3_evidence(thermal_guard_input_t *gin, uint8_t zi, bool relay_on, float dt_s);
 /* E3o (M4): the relay phase's zones (zone bit mask) and its setpoint: the status reports them ACTIVE at t_test_c so the Pico's S2 ceiling covers a relay the executor is not running. mask 0 clears. */
 void profile_executor_at_set_relay_zones(uint8_t zone_mask, float t_test_c);
 

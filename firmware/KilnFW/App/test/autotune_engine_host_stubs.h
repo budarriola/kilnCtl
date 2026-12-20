@@ -286,6 +286,22 @@ bool profile_executor_at_stop_for_handover(void)
 }
 static unsigned s_stub_at_hb_calls = 0; /* E3o (M1): relay-phase heartbeats */
 void profile_executor_at_engine_heartbeat(void) { s_stub_at_hb_calls++; }
+/* atrelayct: guard 3 CT evidence seam of the executor (profile_executor_at_g3_*). A test installs s_stub_g3_hook to script gin->ct_* per zone and tick;
+ * with no hook the evidence stays absent (the zero input), as before. The counters prove the engine asks once per tick and once per zone. */
+typedef void (*stub_g3_fn)(thermal_guard_input_t *gin, uint8_t zi, bool relay_on, float dt_s);
+static stub_g3_fn s_stub_g3_hook = NULL;
+static unsigned s_stub_g3_refresh_calls = 0, s_stub_g3_evidence_calls = 0, s_stub_g3_begin_calls = 0;
+static uint8_t s_stub_g3_begin_mask = 0u;
+static bool s_stub_g3_begin_carry = false;
+static bool s_stub_g3_last_relay_on = false;
+void profile_executor_at_g3_phase_begin(uint8_t zone_mask, bool carry) { s_stub_g3_begin_calls++; s_stub_g3_begin_mask = zone_mask; s_stub_g3_begin_carry = carry; }
+void profile_executor_at_g3_refresh(void) { s_stub_g3_refresh_calls++; }
+void profile_executor_at_g3_evidence(thermal_guard_input_t *gin, uint8_t zi, bool relay_on, float dt_s)
+{
+    s_stub_g3_evidence_calls++;
+    s_stub_g3_last_relay_on = relay_on;
+    if (s_stub_g3_hook) s_stub_g3_hook(gin, zi, relay_on, dt_s);
+}
 static uint8_t s_stub_at_relay_mask = 0u;
 static float s_stub_at_relay_c = 0.0f;
 void profile_executor_at_set_relay_zones(uint8_t zone_mask, float t_test_c) { s_stub_at_relay_mask = zone_mask; s_stub_at_relay_c = t_test_c; }

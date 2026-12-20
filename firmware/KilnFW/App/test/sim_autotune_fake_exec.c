@@ -6,6 +6,7 @@
 #include "test_common.h"
 #include "sim_autotune_fake_exec.h"
 #include "../drivers/control/profile_executor_state.h"
+#include "../drivers/control/thermal_guard.h"
 
 #include "freertos/FreeRTOS.h"
 static bool s_gap_valid; /* E3o: see fx_gap_plant */
@@ -217,6 +218,10 @@ bool fx_gap_plant(sim_kiln_state_t **st, sim_kiln_cfg_t **cfg)
 }
 
 void profile_executor_at_engine_heartbeat(void) {}
+void profile_executor_at_g3_phase_begin(uint8_t zone_mask, bool carry) { (void)zone_mask; (void)carry; } /* atrelayct: no CT in the fake executor */
+void profile_executor_at_g3_refresh(void) {}
+fx_g3_hook_fn fx_g3_hook = NULL; /* a sim installs a CT model here; NULL = no CT evidence (the zero input) */
+void profile_executor_at_g3_evidence(thermal_guard_input_t *gin, uint8_t zi, bool relay_on, float dt_s) { if (fx_g3_hook) fx_g3_hook(gin, zi, relay_on, dt_s); }
 void profile_executor_at_set_relay_zones(uint8_t zone_mask, float t_test_c) { (void)zone_mask; (void)t_test_c; }
 
 bool profile_executor_at_stop_for_handover(void)

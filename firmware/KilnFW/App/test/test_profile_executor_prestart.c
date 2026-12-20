@@ -10574,6 +10574,131 @@ static void test_ct_norm_drift_notice(void)
                "the notice stays in the snapshot while the executor is IDLE (after Stop or DONE), until the next start clears it");
     g3_wiring_done();
 }
+/* atrelayct: the autotune engine's own relay drive gets guard 3's CT evidence through profile_executor_at_g3_* (same code as the executor tick). */
+static thermal_guard_input_t g3e_fill(uint8_t zi, bool relay_on)
+{
+    thermal_guard_input_t gin;
+    memset(&gin, 0, sizeof(gin));
+    profile_executor_at_g3_refresh();
+    profile_executor_at_g3_evidence(&gin, zi, relay_on, 1.0f);
+    return gin;
+}
+/* One second of a relay-phase zone: the guard input as az_rl_guard_zone() builds it (a duty above 0 whose window renders fully off = held off), then
+ * the real guard. engine = false drives the same input through the executor's guard3_fill_input(). Returns the tick of the trip (1-based) or 0. */
+static int g3e_weld_run(bool engine, int max_s, bool stale_gap)
+{
+    g3_wiring_reset();
+    g3_link(true, 500u, 12.0f, 0.0f, 0.0f); /* the weld: 12 A with the relay commanded off the whole time */
+    thermal_guard_cfg_t cfg;
+    memset(&cfg, 0, sizeof(cfg));
+    cfg.max_temp_c = 1300.0f; cfg.min_temp_c = -20.0f; cfg.sanity_rate_c_per_min = 50.0f;
+    cfg.runaway_rate_c_per_min = 1.0e9f; cfg.off_settle_s = 120.0f; cfg.runaway_margin_c = 1.0e9f; /* isolate the CT path */
+    thermal_guard_state_t gs;
+    thermal_guard_reset(&gs);
+    bool exempt[MAX31856_CHANNEL_COUNT] = { false };
+    for (int i = 1; i <= max_s; i++) {
+        if (stale_gap) g3_link(true, (i >= 40 && i <= 49) ? 9000u : 500u, 12.0f, 0.0f, 0.0f);
+        thermal_guard_input_t in;
+        memset(&in, 0, sizeof(in));
+        if (engine) {
+            in = g3e_fill(0, false);
+        } else {
+            guard3_ct_refresh();
+            guard3_fill_input(&in, 0, 100.0f, 1.0f, exempt);
+        }
+        in.sensor_ok = true; in.measurement_c = 100.0f; in.setpoint_c = 100.0f; in.commanded_duty = 0.2f; in.relay_held_off = true; in.dt_s = 1.0f;
+        if (thermal_guard_tick(&gs, &cfg, &in)) return i;
+    }
+    return 0;
+}
+static void test_atrelay_ct_weld_trip(void)
+{
+    TEST_SECTION("atrelayct: a weld in the autotune relay phase trips by the CT path at the executor's time, a stale link only delays it");
+    const int ex = g3e_weld_run(false, 200, false);
+    const int en = g3e_weld_run(true, 200, false);
+    TEST_CHECK(ex >= 85 && ex <= 95, "executor path: the CT trip lands near 30 s wait + 60 s sustain");
+    TEST_CHECK(en == ex, "engine path: the same tick as the executor");
+    const int st = g3e_weld_run(true, 200, true);
+    TEST_CHECK(st == ex + 10, "engine path with 10 stale ticks inside the sustain: they neither count nor reset (trip 10 s later)");
+    g3_wiring_done();
+}
+/* A healthy relay: 20 s on at 12 A, then a window rendered off while the CT falls over about 10 s (tau 4.3 s), 20 cycles. No trip, the latch holds. */
+static void test_atrelay_ct_no_false_trip(void)
+{
+    TEST_SECTION("atrelayct: normal relay switching with the CT's slow fall never trips and keeps the on-current latch");
+    g3_wiring_reset();
+    thermal_guard_cfg_t cfg;
+    memset(&cfg, 0, sizeof(cfg));
+    cfg.max_temp_c = 1300.0f; cfg.min_temp_c = -20.0f; cfg.sanity_rate_c_per_min = 50.0f;
+    cfg.runaway_rate_c_per_min = 1.0e9f; cfg.off_settle_s = 120.0f; cfg.runaway_margin_c = 1.0e9f;
+    thermal_guard_state_t gs;
+    thermal_guard_reset(&gs);
+    float ct = 0.0f;
+    bool relay = false, tripped = false;
+    for (int cyc = 0; cyc < 20 && !tripped; cyc++) {
+        for (int t = 0; t < 80 && !tripped; t++) { /* 20 s on (a 10 s minimum on, then more), 60 s off (a fully-off window) */
+            const bool was_on = relay;
+            relay = t < 20;
+            ct = was_on ? 12.0f : ct * 0.6f; /* the CT reads the previous second; falls to under 1.5 A in about 10 s */
+            if (relay && !was_on) ct = 0.0f;
+            g3_link(true, 500u, ct, 0.0f, 0.0f);
+            thermal_guard_input_t in = g3e_fill(0, was_on);
+            in.sensor_ok = true; in.measurement_c = 100.0f + 0.1f * (float)((t * 7) % 5); /* a live reading (a frozen one is guard 8's stuck-sensor trip) */ in.setpoint_c = 100.0f; in.dt_s = 1.0f;
+            in.commanded_duty = relay ? 0.5f : 0.1f; in.relay_held_off = !relay;
+            tripped = thermal_guard_tick(&gs, &cfg, &in);
+        }
+    }
+    TEST_CHECK(!tripped, "20 cycles of 20 s on / 60 s off with a 10 s CT fall: no guard 3 trip");
+    TEST_CHECK(s_exec.g3_on_a[0] >= 11.9f, "the on-current latch holds the CT's on-reading");
+    g3_wiring_done();
+}
+static void test_atrelay_ct_handover_and_drift(void)
+{
+    TEST_SECTION("atrelayct: latch hand-over at the phase change, stale ticks, and the current-drift notice raised in the relay phase");
+    /* the executor phase latched the CT (12 A on) and had 20 s of relay-on time without current; the relay phase carries both */
+    g3_wiring_reset();
+    s_exec.zones[0].heater_state.relay_on = true;
+    (void)g3_fill(0, 100.0f);
+    g3_link(true, 500u, 0.0f, 0.0f, 0.0f);
+    for (int i = 0; i < 20; i++) (void)g3_fill(0, 100.0f);
+    TEST_CHECK(s_exec.g3_on_a[0] > 11.9f && s_exec.g3_noi_s[0] > 19.9f, "setup: latch set, 20 s accumulated without current");
+    s_exec.ctn_stretch_s[0] = 40.0f;
+    profile_executor_at_g3_phase_begin(0x01, true);
+    TEST_CHECK(s_exec.g3_on_a[0] > 11.9f && s_exec.g3_noi_s[0] > 19.9f, "carry: the latch and the accumulation survive the phase change");
+    TEST_CHECK(s_exec.ctn_stretch_s[0] == 0.0f, "carry: the on-stretch settle clock restarts (the relay was switched at the hand-over)");
+    thermal_guard_input_t g = g3e_fill(0, true);
+    TEST_CHECK(g.ct_evidence && g.ct_veto, "relay phase: still a plausible CT (veto) right after the hand-over");
+    for (int i = 0; i < 10; i++) g = g3e_fill(0, true); /* 11 s total with the accumulated 20 s: past 30 s */
+    TEST_CHECK(!g.ct_veto && s_exec.g3_on_a[0] == 0.0f, "relay phase: the carried accumulation expires the latch at the same 30 s");
+    /* a fresh session clears */
+    g3_wiring_reset();
+    s_exec.g3_on_a[0] = 9.0f; s_exec.g3_noi_s[0] = 12.0f; s_exec.ctn_mask = 0x03; s_exec.ctn_mean_a[0] = 5.0f; s_exec.ctn_mean_a[1] = 6.0f; s_exec.ctn_as[0] = 4.0f;
+    profile_executor_at_g3_phase_begin(0x01, false);
+    TEST_CHECK(s_exec.g3_on_a[0] == 0.0f && s_exec.g3_noi_s[0] == 0.0f && s_exec.ctn_as[0] == 0.0f && s_exec.ctn_mean_a[0] == 0.0f && (s_exec.ctn_mask & 0x01) == 0,
+               "no carry: zone 0's latch, accumulation and drift state are cleared");
+    TEST_CHECK(s_exec.ctn_mask == 0x02 && s_exec.ctn_mean_a[1] == 6.0f, "no carry: another zone's notice is untouched");
+    /* stale link ticks: no evidence, nothing counted, nothing reset */
+    g3_wiring_reset();
+    g = g3e_fill(0, true);
+    g3_link(true, 9000u, 12.0f, 0.0f, 0.0f);
+    for (int i = 0; i < 40; i++) g = g3e_fill(0, true);
+    TEST_CHECK(g.ct_stale && !g.ct_evidence && s_exec.g3_on_a[0] > 11.9f && s_exec.g3_noi_s[0] == 0.0f, "stale link: ct_stale, latch kept, no accumulation");
+    /* drift: 13 A real against 7.6 A stored, raised in a relay phase, held in the status, cleared by the same rule */
+    ctn_setup(7.6f, 13.0f);
+    for (int i = 0; i < 61; i++) (void)g3e_fill(0, true);
+    TEST_CHECK(s_exec.ctn_mask == 0, "relay phase: no notice at 61 s on");
+    (void)g3e_fill(0, true);
+    TEST_CHECK(s_exec.ctn_mask == 0x01 && s_exec.ctn_mean_a[0] > 12.9f, "relay phase: 13 A vs 7.6 A raises the notice after 60 s of qualifying on-time");
+    s_exec.lock = xSemaphoreCreateMutex();
+    profile_exec_status_t st;
+    memset(&st, 0, sizeof(st));
+    profile_executor_get_status(&st);
+    TEST_CHECK(st.ct_norm_drift_mask == 0x01 && st.ct_norm_drift_a[0] > 12.9f, "the status snapshot reports it");
+    g3_link(true, 500u, 7.7f, 0.0f, 0.0f);
+    for (int i = 0; i < 62; i++) (void)g3e_fill(0, true);
+    TEST_CHECK(s_exec.ctn_mask == 0 && s_exec.ctn_mean_a[0] == 0.0f, "relay phase: back within 20 pct clears it");
+    g3_wiring_done();
+}
 /* The notice is advice only: nothing in the start path reads it (it is read by the status snapshot alone). */
 static void test_ct_norm_drift_never_gates(void)
 {
@@ -10585,6 +10710,7 @@ static void test_ct_norm_drift_never_gates(void)
         "s_exec.ctn_mask &= (uint8_t)~bit;", "s_exec.ctn_mask |= bit;", "} else if (s_exec.ctn_mask & bit) {",
         "s_exec.ctn_mean_a[zi] = 0.0f;", "s_exec.ctn_mean_a[zi] = mean;", "s_exec.ctn_mean_a[zi] = mean; ",
         "s_exec.ctn_mask = 0;", "memset(s_exec.ctn_mean_a, 0, sizeof(s_exec.ctn_mean_a));",
+        "s_exec.ctn_mask &= (uint8_t)~(1u << zi);", /* atrelayct: the engine's fresh-session clear (profile_executor_at_g3_phase_begin) */
         "out->ct_norm_drift_mask = s_exec.ctn_mask;", "memcpy(out->ct_norm_drift_a, s_exec.ctn_mean_a, sizeof(out->ct_norm_drift_a));",
         "o = json_append_clamped(json, cap, o, \",\\\"ct_drift\\\":%u,\\\"ct_drift_a\\\":[\", (unsigned)st->ct_norm_drift_mask);",
         "double a = (double)st->ct_norm_drift_a[zi];",
@@ -10598,7 +10724,8 @@ static void test_ct_norm_drift_never_gates(void)
         "control/profile_executor_autotune.c", "control/profile_executor_config_reload.c", "control/profile_executor_ramp_assist.c",
         "control/profile_executor_ridethru.c", "control/profile_executor_live_pickup.c", "control/profile_executor_weak_release.c",
         "control/profile_executor_at_boot_pi.c", "control/profile_executor_firing_stats.c", "control/thermal_guard.c",
-        "control/autotune_engine.c", "control/relay_authority.c", "http/dashboard_json.c", "http/dashboard_exec_http.c",
+        "control/autotune_engine.c", "control/relay_authority.c", "control/autotune_engine_allzones.c", "control/autotune_engine_allzones_relay.c",
+        "control/autotune_engine_guard.c", "control/autotune_engine_allzones_guard.c", "control/autotune_engine_step_identify.c", "control/autotune_engine_relay.c", "http/dashboard_json.c", "http/dashboard_exec_http.c",
         "http/dashboard_status_http.c", "http/profiles_http.c", "http/profiles_live_witness_http.c",
     };
     for (size_t f = 0; f < sizeof files / sizeof files[0]; f++) {
@@ -17900,6 +18027,9 @@ void run_test_profile_executor_prestart(void)
     test_guard3_call_sites_in_executor_loop();
     test_ct_norm_drift_notice();
     test_ct_norm_drift_never_gates();
+    test_atrelay_ct_weld_trip();
+    test_atrelay_ct_no_false_trip();
+    test_atrelay_ct_handover_and_drift();
     test_healthy_ramp_lag_does_not_false_trip_guard1();
     test_healthy_ramp_lag_still_trips_without_the_rate_cap();
     test_dwell_lag_still_requires_the_full_configured_rate();

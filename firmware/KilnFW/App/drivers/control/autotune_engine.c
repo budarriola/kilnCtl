@@ -283,6 +283,7 @@ static void autotune_engine_tick_locked_impl(const ThermoChannelSnapshot *pre_lo
      * keep a relay-feedback run from ever fitting a clean limit cycle. STEP
      * method and SETTLING are unaffected -- heater_output_duty_relay_step()
      * with level_changed=false behaves exactly like heater_output_duty(). */
+    const bool relay_was_on = AT_ZR().heater_state.relay_on; /* atrelayct: the state the previous tick settled on, the interval this tick's CT sample covers */
     bool want_relay_on = heater_output_duty_relay_step(&AT_ZR().heater_state, &AT_ZR().heater_cfg,
                                                         sensor_ok ? want_duty : 0.0f, dt_ms, relay_level_changed);
     autotune_apply_relay(want_relay_on);
@@ -692,11 +693,12 @@ static void autotune_engine_tick_locked_impl(const ThermoChannelSnapshot *pre_lo
          * default and keeps the existing directional test unchanged. */
         .relay_min_swing_c = (s_at.method == AUTOTUNE_METHOD_RELAY) ? (2.0f * s_at.relay_h) : 0.0f,
     };
-    /* g3lag: response_time_s / ct_evidence stay at their zero defaults for this single-zone step/relay engine on purpose. Guard 3
-     * arms only while the commanded duty is 0 (the step's cool-down/settling states and SR-10 held-off windows), where the 300 s
-     * unknown-response settle plus the two-window decay test and the 20 C margin apply; the engine has no measured first response
-     * of its own (the all-zones relay passes its l_meas_s), and the CT probe lives in the executor, whose zones this engine
-     * does not run alongside. */
+    /* g3lag: response_time_s stays at its zero default for this single-zone step/relay engine on purpose (no measured first response of its own: the 300 s
+     * unknown-response settle applies). atrelayct: guard 3's CT evidence is the executor's (same code, constants, latch and drift advice), so a welded relay found
+     * here by the current path (relay commanded off, element current flowing: the cool-down and settling states and SR-10 held-off windows) trips after 30 s + 60 s
+     * instead of waiting for the temperature path. One snapshot per engine tick. */
+    profile_executor_at_g3_refresh();
+    profile_executor_at_g3_evidence(&gin, s_at.zone_index, relay_was_on, (float)dt_ms / 1000.0f);
     if (thermal_guard_tick(&AT_ZR().guard_state, &guard_cfg_this_tick, &gin)) {
         autotune_escalate_and_abort(AT_ZR().guard_state.reason, AT_ZR().guard_state.detail);
         return;
@@ -1582,6 +1584,7 @@ bool autotune_begin_run_locked(uint8_t zone_index, char *err_msg, size_t err_cap
     }
 
     s_at.zone_index = zone_index;
+    profile_executor_at_g3_phase_begin((uint8_t)(1u << zone_index), false); /* atrelayct: a fresh single-zone session starts with no CT latch and no drift window of an earlier run */
     s_at.trace_count = 0;
     s_at.az_trace_period_s = (uint16_t)AUTOTUNE_ENGINE_SAMPLE_PERIOD_S;
     memset(s_at.az_trace_duty, 0, sizeof(s_at.az_trace_duty)); /* a single-zone run has no duty or marker columns: never a previous all-zones run's */

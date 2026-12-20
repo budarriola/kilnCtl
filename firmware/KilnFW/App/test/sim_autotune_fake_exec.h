@@ -18,6 +18,7 @@
 #include <stdint.h>
 
 #include "sim_firing_eval.h"
+#include "../drivers/control/thermal_guard.h"
 #include "../drivers/control/profile_executor.h"
 
 #ifdef __cplusplus
@@ -38,6 +39,8 @@ void fx_inject_pause(void);
 bool fx_inject_element_weak(int zone, float fraction);
 bool fx_inject_tc_detached(int zone, float coupling); /* E3r: the zone's thermocouple comes out of place (coupling 0 = out, 0.3-0.5 = partly displaced) */
 float fx_true_element_c(int zone);                   /* E3r: the zone's TRUE element temperature (NaN without a session) */
+typedef void (*fx_g3_hook_fn)(thermal_guard_input_t *gin, uint8_t zi, bool relay_on, float dt_s);
+extern fx_g3_hook_fn fx_g3_hook; /* atrelayct: guard 3 CT evidence model for the relay phase (NULL = none) */
 bool fx_gap_plant(sim_kiln_state_t **st, sim_kiln_cfg_t **cfg); /* E3o: the plant copied at the hand-over (false until one happened) */
 bool fx_relays_off(void);          /* true once the run is stopped / done / not open */
 void fx_set_aux_mask(uint8_t mask); /* E3q: what profile_executor_aux_claim_mask() returns (default 0) */

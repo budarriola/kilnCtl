@@ -418,6 +418,7 @@ static AZ_NOINLINE void az_rl_init_drive(az_ws_t *w)
         uint8_t zm = 0u;
         for (uint8_t k = 0; k < w->nz; k++) zm = (uint8_t)(zm | (1u << w->zi[k]));
         profile_executor_at_set_relay_zones(zm, w->t_test_c); /* the Pico's S2 covers the relay's zones: ACTIVE at T_test */
+        profile_executor_at_g3_phase_begin(zm, true); /* atrelayct: hand-over from the executor bring-up: its CT latch and drift window carry on (same session, same CTs); only the on-stretch settle restarts */
     }
     w->rl_st = AZ_RL_DRIVE;
     w->rl_vf = false;
@@ -806,12 +807,15 @@ static AZ_NOINLINE bool az_rl_guard_zone(az_ws_t *w, uint8_t k, bool hi)
     g->commanded_duty = (ok && !w->rl_vf) ? (hi ? w->rl_hi_u[k] : w->rl_lo_u[k]) : 0.0f; /* the intended duty (0 in the verification window: every zone is commanded off) */
     g->relay_held_off = g->commanded_duty > 0.0f && zr->heater_state.on_ms_this_window == 0u; /* SR-10: guard 3 arms while the window renders OFF */
     g->lead_c = ok ? w->rl_lead_c[k] : 0.0f;                                                   /* A5: the guards get the lead exactly as the executor passes it */
-    g->response_time_s = w->l_meas[k]; /* g3lag: this zone's measured first response (0 = not seen: guard 3 uses its 300 s default settle). No CT evidence here on purpose (a later package): the relay's low level is a nonzero duty that often renders fully off, so guard 3 arms on SR-10 held-off windows and the CT path would have to tell those from a real off; in the verification window guard 3 is disabled (below) in favour of the slope judge */
+    g->response_time_s = w->l_meas[k]; /* g3lag: this zone's measured first response (0 = not seen: guard 3 uses its 300 s default settle) */
     g->peer_c = w->rl_raw_c;
     g->peer_ok = w->rl_peer_ok;
     g->peer_count = w->nz;
     g->peer_index_self = k;
     g->dt_s = 1.0f;
+    /* atrelayct: the executor's CT evidence (same code, latch and drift advice): a CT reading current with this window rendered fully off (relay_held_off, or the
+     * verification window with every relay commanded off) trips guard 3 after its 30 s wait and 60 s sustain; the CT's own fall of about 10 s after a window ends is inside that wait. */
+    profile_executor_at_g3_evidence(g, zi, zr->heater_state.relay_on, g->dt_s);
     g->relay_min_swing_c = 2.0f * w->rl_h;
     /* E3r: guard 3 (heat commanded off, temperature rose) judges the rise from where the off window began. In the relay a zone commanded to its low
      * level (a duty under the heater's minimum on-time renders OFF) coasts and takes its neighbours' heat inside the band the relay itself allows (M4's
@@ -848,6 +852,7 @@ static AZ_NOINLINE bool az_rl_guards(az_ws_t *w, bool hi)
         }
     }
     if (az_rl_limit(w)) return false;
+    profile_executor_at_g3_refresh(); /* atrelayct: one safety-link read and param scan per tick for every zone's CT evidence */
     for (uint8_t k = 0; k < w->nz; k++) {
         if (az_rl_guard_zone(w, k, hi)) {
             az_rl_trip(w, k);

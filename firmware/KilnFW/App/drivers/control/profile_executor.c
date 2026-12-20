@@ -312,8 +312,8 @@ bool exec_handle_mode_state_violation(uint32_t mode_violations, const char *firs
 /* H2/L6: one safety-link status read and one committed-param scan per executor tick (guard3_ct_refresh). The
  * status read is a stack local of that noinline function (freed on return, so the executor task entry's frame
  * never carries a safety_link_status_t); only the params and the three currents are kept in this BSS struct.
- * guard3_ct_probe() is then a tiny per-zone lookup. Executor task only. */
-static struct {
+ * guard3_ct_probe_snap() is then a tiny per-zone lookup. s_g3: executor task only; s_g3_at: engine task only. */
+typedef struct {
     bool installed;     /* ct_installed set AND nonzero: unset reads as NO evidence here (H9 keeps its own default) */
     bool summed;
     bool link_ok;       /* the status read succeeded */
@@ -321,11 +321,14 @@ static struct {
     float i_present;
     float k_ct[3];
     float current_a[3];
-} s_g3;
+} g3snap_t;
+/* s_g3: the executor task's snapshot; s_g3_at: the autotune engine task's own (atrelayct: the engine reads the same evidence on its own task, so
+ * the two never share a half-written snapshot). Both are filled by the one guard3_snap_refresh(). */
+static g3snap_t s_g3, s_g3_at;
 typedef enum { G3CT_NONE = 0, G3CT_STALE, G3CT_OK } g3ct_t;
-static GUARD3_NOINLINE void guard3_ct_refresh(void)
+static GUARD3_NOINLINE void guard3_snap_refresh(g3snap_t *g)
 {
-    memset(&s_g3, 0, sizeof(s_g3));
+    memset(g, 0, sizeof(*g));
     size_t n = safety_cfg_store_param_count();
     uint8_t topo_map[3] = { 0u, 1u, 2u }, topo_mask = 0u, topo_val = 0u;
     bool topo_set = false;
@@ -333,34 +336,38 @@ static GUARD3_NOINLINE void guard3_ct_refresh(void)
         safety_cfg_param_t row;
         memset(&row, 0, sizeof(row));
         if (!safety_cfg_store_get_by_index(i, &row) || !row.set) continue;
-        if (row.param_id == 0x0109) s_g3.installed = row.value.u8_val != 0u;
-        else if (row.param_id == 0x0301) s_g3.i_present = row.value.f32_val;
-        else if (row.param_id >= 0x0308 && row.param_id <= 0x030A) s_g3.k_ct[row.param_id - 0x0308] = row.value.f32_val;
+        if (row.param_id == 0x0109) g->installed = row.value.u8_val != 0u;
+        else if (row.param_id == 0x0301) g->i_present = row.value.f32_val;
+        else if (row.param_id >= 0x0308 && row.param_id <= 0x030A) g->k_ct[row.param_id - 0x0308] = row.value.f32_val;
         else if (row.param_id == CT_TOPOLOGY_PARAM_ID) { topo_set = true; topo_val = row.value.u8_val; }
         else if (row.param_id >= CT_TOPOLOGY_ZONE_CH_BASE && row.param_id < CT_TOPOLOGY_ZONE_CH_BASE + 3u) {
             topo_map[row.param_id - CT_TOPOLOGY_ZONE_CH_BASE] = row.value.u8_val;
             topo_mask |= (uint8_t)(1u << (row.param_id - CT_TOPOLOGY_ZONE_CH_BASE));
         }
     }
-    if (!s_g3.installed || !s_exec.safety) return;
-    s_g3.summed = ct_topology_derive_summed(topo_map, topo_mask, topo_set, topo_val); /* same scan as ct_topology_committed_summed() */
+    if (!g->installed || !s_exec.safety) return;
+    g->summed = ct_topology_derive_summed(topo_map, topo_mask, topo_set, topo_val); /* same scan as ct_topology_committed_summed() */
     safety_link_status_t st;
     memset(&st, 0, sizeof(st));
     if (safety_link_get_status(s_exec.safety, &st) != ESP_OK) return;
-    s_g3.link_ok = true;
+    g->link_ok = true;
     /* SAFETY_LINK_AGE_NEVER is far above GUARD3_CT_MAX_AGE_MS, so the age limit already rejects "no frame yet" */
-    s_g3.link_fresh = st.link_up && st.age_ms <= GUARD3_CT_MAX_AGE_MS;
-    for (int c = 0; c < 3; c++) s_g3.current_a[c] = st.current_a[c];
+    g->link_fresh = st.link_up && st.age_ms <= GUARD3_CT_MAX_AGE_MS;
+    for (int c = 0; c < 3; c++) g->current_a[c] = st.current_a[c];
+}
+static GUARD3_NOINLINE void guard3_ct_refresh(void)
+{
+    guard3_snap_refresh(&s_g3);
 }
 /* Per-zone CT evidence for guard 3 (g3lag): G3CT_OK when the zone has a calibrated, unshared CT and fresh link
  * data (then *cur_a is the zone's CT current and *thr_a the weld threshold); G3CT_STALE when it would, but the link
  * data is not fresh; G3CT_NONE otherwise. The threshold ignores the stored normal_current_a (it goes stale when
  * an element is replaced): max(committed i_present_a, GUARD3_CT_MIN_ABS_A). Summed topology and CTs shared with
  * another zone are refused (a neighbour's current would read as a weld). */
-static GUARD3_NOINLINE g3ct_t guard3_ct_probe(uint8_t zi, float *cur_a, float *thr_a)
+static GUARD3_NOINLINE g3ct_t guard3_ct_probe_snap(const g3snap_t *g, uint8_t zi, float *cur_a, float *thr_a)
 {
     uint8_t mask = 0;
-    if (!s_g3.installed || s_g3.summed || !zones_config_get_ct_mask(zi, &mask) || (mask & 0x7u) == 0) {
+    if (!g->installed || g->summed || !zones_config_get_ct_mask(zi, &mask) || (mask & 0x7u) == 0) {
         return G3CT_NONE;
     }
     mask &= 0x7u;
@@ -369,17 +376,17 @@ static GUARD3_NOINLINE g3ct_t guard3_ct_probe(uint8_t zi, float *cur_a, float *t
         if (zj != zi && zones_config_get_ct_mask(zj, &m2) && (m2 & mask)) return G3CT_NONE;
     }
     for (uint8_t c = 0; c < 3; c++) {
-        if ((mask & (1u << c)) && !(s_g3.k_ct[c] > 0.0f)) return G3CT_NONE; /* uncalibrated */
+        if ((mask & (1u << c)) && !(g->k_ct[c] > 0.0f)) return G3CT_NONE; /* uncalibrated */
     }
-    if (!s_g3.link_ok || !s_g3.link_fresh) return G3CT_STALE;
+    if (!g->link_ok || !g->link_fresh) return G3CT_STALE;
     float sum = 0.0f;
     for (uint8_t c = 0; c < 3; c++) {
         if (!(mask & (1u << c))) continue;
-        if (!isfinite(s_g3.current_a[c])) return G3CT_STALE; /* bad sample: neither counts nor resets */
-        sum += s_g3.current_a[c];
+        if (!isfinite(g->current_a[c])) return G3CT_STALE; /* bad sample: neither counts nor resets */
+        sum += g->current_a[c];
     }
     *cur_a = sum;
-    *thr_a = (s_g3.i_present > GUARD3_CT_MIN_ABS_A) ? s_g3.i_present : GUARD3_CT_MIN_ABS_A;
+    *thr_a = (g->i_present > GUARD3_CT_MIN_ABS_A) ? g->i_present : GUARD3_CT_MIN_ABS_A;
     return G3CT_OK;
 }
 /* M2: this zone's full-power rise rate at its CURRENT temperature, 60 x max(K - (T - Tamb), floor) / tau
@@ -458,6 +465,41 @@ static GUARD3_NOINLINE void ctn_drift_tick(uint8_t zi, bool ok, float cur_a, boo
     }
 }
 
+/* atrelayct: the CT half of guard 3's input, shared by every caller that judges a relay it drives itself: this executor tick (s_g3), the all-zones
+ * autotune relay phase and the single-zone autotune engine (profile_executor_at_g3_evidence(), s_g3_at). Probe, per-run latch (g3_on_a / g3_noi_s),
+ * current-drift advice (ctn_*) and the five gin->ct_* fields, with the one set of constants above. relay_on is the heater decision, relay_cmd the
+ * state the relay actually settled on the previous tick (ctn_drift_tick's note). Per-zone state lives in s_exec, see profile_executor_at_g3_evidence(). */
+static GUARD3_NOINLINE void guard3_ct_apply(const g3snap_t *g, thermal_guard_input_t *gin, uint8_t zi, bool relay_on, bool relay_cmd, float dt_s)
+{
+    float cur_a = 0.0f, thr_a = 0.0f;
+    g3ct_t ct = guard3_ct_probe_snap(g, zi, &cur_a, &thr_a);
+    bool ok = (ct == G3CT_OK);
+    /* M1: remember the highest CT reading seen with this zone's relay on during THIS run. */
+    if (ok && relay_on && cur_a > s_exec.g3_on_a[zi]) s_exec.g3_on_a[zi] = cur_a;
+    /* MED-1: the latch must not outlive a failed sensor. Relay-on time with a fresh link and the current below the
+     * threshold accumulates ACROSS pulses (production time-proportioning is a 60 s window with a 10 s minimum on,
+     * so low-duty on-stretches are shorter than the expiry; a consecutive-stretch rule would never fire there).
+     * Current at or above the threshold while on resets the accumulation; stale and relay-off ticks neither count
+     * nor reset. At GUARD3_VETO_EXPIRE_S the latch is cleared and re-latches the normal way. */
+    if (ok && relay_on && isfinite(dt_s) && dt_s > 0.0f) {
+        if (cur_a >= thr_a) {
+            s_exec.g3_noi_s[zi] = 0.0f;
+        } else {
+            s_exec.g3_noi_s[zi] += dt_s;
+            if (s_exec.g3_noi_s[zi] >= GUARD3_VETO_EXPIRE_S) {
+                s_exec.g3_on_a[zi] = 0.0f;
+                s_exec.g3_noi_s[zi] = 0.0f;
+            }
+        }
+    }
+    ctn_drift_tick(zi, ok, cur_a, relay_cmd, dt_s);
+    gin->ct_evidence = ok;
+    gin->ct_stale = (ct == G3CT_STALE);
+    gin->ct_veto = ok && s_exec.g3_on_a[zi] >= thr_a; /* plausible only if the CT has shown on-current >= threshold */
+    gin->ct_current_a = cur_a;
+    gin->ct_weld_threshold_a = thr_a;
+}
+
 /* g3lag: fills the guard 3 context of the guard input for zone zi (its own noinline frame keeps these locals off the
  * executor task entry's stack). temp_c is the zone's raw reading; exempt[] the on/off and monitor-only zones. */
 static GUARD3_NOINLINE void guard3_fill_input(thermal_guard_input_t *gin, uint8_t zi, float temp_c, float dt_s,
@@ -476,33 +518,35 @@ static GUARD3_NOINLINE void guard3_fill_input(thermal_guard_input_t *gin, uint8_
         dn++;
     }
     gin->other_zones_duty = dn > 0 ? dsum / (float)dn : 0.0f;
-    float cur_a = 0.0f, thr_a = 0.0f;
-    g3ct_t ct = guard3_ct_probe(zi, &cur_a, &thr_a);
-    bool ok = (ct == G3CT_OK);
-    /* M1: remember the highest CT reading seen with this zone's relay on during THIS run. */
-    if (ok && z->heater_state.relay_on && cur_a > s_exec.g3_on_a[zi]) s_exec.g3_on_a[zi] = cur_a;
-    /* MED-1: the latch must not outlive a failed sensor. Relay-on time with a fresh link and the current below the
-     * threshold accumulates ACROSS pulses (production time-proportioning is a 60 s window with a 10 s minimum on,
-     * so low-duty on-stretches are shorter than the expiry; a consecutive-stretch rule would never fire there).
-     * Current at or above the threshold while on resets the accumulation; stale and relay-off ticks neither count
-     * nor reset. At GUARD3_VETO_EXPIRE_S the latch is cleared and re-latches the normal way. */
-    if (ok && z->heater_state.relay_on && isfinite(dt_s) && dt_s > 0.0f) {
-        if (cur_a >= thr_a) {
-            s_exec.g3_noi_s[zi] = 0.0f;
-        } else {
-            s_exec.g3_noi_s[zi] += dt_s;
-            if (s_exec.g3_noi_s[zi] >= GUARD3_VETO_EXPIRE_S) {
-                s_exec.g3_on_a[zi] = 0.0f;
-                s_exec.g3_noi_s[zi] = 0.0f;
-            }
-        }
+    guard3_ct_apply(&s_g3, gin, zi, z->heater_state.relay_on, z->relay_commanded_on, dt_s);
+}
+
+/* atrelayct: guard 3's CT evidence for the autotune engine (its own task; its own snapshot s_g3_at, one refresh per engine tick). The per-zone
+ * state is the executor's (s_exec.g3_on_a / g3_noi_s / ctn_*), so the executor bring-up phase hands over to the relay phase without a gap: the latch
+ * (a CT that showed on-current this session) and the drift window carry across, and the status keeps reporting the notice. The executor is idle
+ * (or runs other zones) while the engine drives, so a zone's state has one writer at a time. */
+void profile_executor_at_g3_phase_begin(uint8_t zone_mask, bool carry)
+{
+    for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
+        if (!(zone_mask & (1u << zi))) continue;
+        s_exec.ctn_stretch_s[zi] = 0.0f; /* the relay switched at the hand-over: the 2 s sensor settle applies again */
+        if (carry) continue;
+        s_exec.g3_on_a[zi] = 0.0f;
+        s_exec.g3_noi_s[zi] = 0.0f;
+        s_exec.ctn_on_s[zi] = 0.0f;
+        s_exec.ctn_as[zi] = 0.0f;
+        s_exec.ctn_mean_a[zi] = 0.0f;
+        s_exec.ctn_mask &= (uint8_t)~(1u << zi);
     }
-    ctn_drift_tick(zi, ok, cur_a, z->relay_commanded_on, dt_s);
-    gin->ct_evidence = ok;
-    gin->ct_stale = (ct == G3CT_STALE);
-    gin->ct_veto = ok && s_exec.g3_on_a[zi] >= thr_a; /* plausible only if the CT has shown on-current >= threshold */
-    gin->ct_current_a = cur_a;
-    gin->ct_weld_threshold_a = thr_a;
+}
+void profile_executor_at_g3_refresh(void)
+{
+    guard3_snap_refresh(&s_g3_at);
+}
+void profile_executor_at_g3_evidence(thermal_guard_input_t *gin, uint8_t zi, bool relay_on, float dt_s)
+{
+    if (zi >= MAX31856_CHANNEL_COUNT) return;
+    guard3_ct_apply(&s_g3_at, gin, zi, relay_on, relay_on, dt_s);
 }
 
 static int16_t history_pack_temp(float c)
