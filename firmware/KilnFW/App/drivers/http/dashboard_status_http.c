@@ -653,6 +653,7 @@ esp_err_t dashboard_status_get_handler(httpd_req_t *req)
      * present and always an integer: 0 is a real answer ("nothing is blocking
      * heat"), not an absence, so this one does NOT take the null convention
      * its neighbours use. */
+    APPEND(",\"safety_tripped\":%s", ds->safety_tripped ? "true" : "false"); /* live latch; trip_reason* is the last record */
     APPEND(",\"heat_block_sources\":%lu", (unsigned long)ds->heat_block_sources);
     /* Decoded words for the mask above -- safety_trip_words.h's shared table
      * (2026-08-27, owner: "all faults... what was detected wrong"), same

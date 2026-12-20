@@ -370,6 +370,7 @@ void dashboard_get_status(dashboard_status_t *out)
             out->safety_relay_known = dashboard_safety_ready(true, safety_status_err, safety_link_up);
             out->safety_relay_energized = (sl.flags & SAFETY_FLAG_RELAY) != 0u;
             out->safety_heating_enabled = (sl.flags & SAFETY_FLAG_ENABLED) != 0u;
+            out->safety_tripped = relay_authority_pico_tripped(&sl);
             /* Not from the wire -- this is the ESP's OWN block bitmask, read
              * straight from the link object. See the field comment. */
             out->heat_block_sources = safety_link_get_fault_sources(s_dash.safety);

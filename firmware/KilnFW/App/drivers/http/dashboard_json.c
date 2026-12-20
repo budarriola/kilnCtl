@@ -281,7 +281,7 @@ size_t append_zone_status_json(char *json, size_t cap, size_t o, const profile_e
                 snprintf(hw_json + hl, sizeof(hw_json) - hl, ",\"rt\":%u,\"rtf\":%d", (unsigned)z->ridethru, (int)z->ridethru_follow);
             }
             n = snprintf(json + o, cap - o,
-                        "%s{\"zone\":%u,\"actual_c\":%.2f,\"actual_valid\":%s,\"relay_on\":%s,"
+                        "%s{\"zone\":%u,\"actual_c\":%.2f,\"actual_valid\":%s,\"tc_lag_corr_cc\":%d,\"cooling_limited\":%s,\"relay_on\":%s,"
                         "\"duty\":%.3f,\"control_mode\":%u,\"faulted\":%s,\"fault_reason\":\"%s\","
                         "\"fault_guard\":%u,\"heat_blocked\":%s,\"heat_blocked_sources\":%lu,"
                         "\"relay_starved_s\":%.1f,\"relay_denied_reason\":%u,"
@@ -298,7 +298,8 @@ size_t append_zone_status_json(char *json, size_t cap, size_t o, const profile_e
                         "\"dwell_err_max_c\":%.2f,\"sample_count\":%lu,\"excluded_sample_count\":%lu,"
                         "\"duration_s\":%lu,\"start_temp_c\":%.2f}%s}",
                         first ? "" : ",", zi, (double)(z->actual_valid ? z->actual_c : 0.0f),
-                        z->actual_valid ? "true" : "false", z->relay_commanded_on ? "true" : "false",
+                        z->actual_valid ? "true" : "false", z->actual_valid ? (int)z->tc_lag_corr_cc : 0, z->cooling_limited ? "true" : "false",
+                        z->relay_commanded_on ? "true" : "false",
                         (double)z->duty, z->control_mode, z->faulted ? "true" : "false", reason_escaped,
                         z->fault_guard, z->heat_blocked ? "true" : "false",
                         (unsigned long)z->heat_blocked_sources,

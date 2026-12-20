@@ -23,7 +23,7 @@ function run(zones, data, exec) {
     chColor: () => '#000', zoneName: (zi) => 'Zone ' + (zi + 1), console,
   };
   vm.createContext(ctx);
-  ['zoneTileColor', 'relayNumbersForChannel', 'relayStatusHtml', 'singleZoneCtTag', 'zoneLoadTagsHtml', 'hwConeLabel', 'heatworkBarHtml', 'zoneHeatworkHtml', 'j7ZoneRows'].forEach((n) => vm.runInContext(extractFunction(SRC, n), ctx));
+  ['fmtDeltaC', 'zoneLagC', 'zoneLagTagHtml', 'zoneTileColor', 'relayNumbersForChannel', 'relayStatusHtml', 'singleZoneCtTag', 'zoneLoadTagsHtml', 'hwConeLabel', 'heatworkBarHtml', 'zoneHeatworkHtml', 'j7ZoneRows'].forEach((n) => vm.runInContext(extractFunction(SRC, n), ctx));
   ctx.data = data;
   return (ctx.exec = exec, vm.runInContext('j7ZoneRows(data, exec)', ctx));
 }
@@ -70,7 +70,7 @@ assert(/duty 50%/.test(dz[0].innerHTML) && /R1: off/.test(dz[0].innerHTML), 'J7 
     attachLongPress() {}, renderSafetyCard() { return null; }, renderCurrentCard() { return null; }, setTimeout, clearTimeout,
   };
   vm.createContext(ctx);
-  ['zoneTileColor', 'relayNumbersForChannel', 'relayStatusHtml', 'singleZoneCtTag', 'zoneLoadTagsHtml', 'hwConeLabel', 'heatworkBarHtml', 'zoneHeatworkHtml', 'zoneIndexForChannel', 'j7ZoneRows', 'zoneOrderedRows', 'renderChannels']
+  ['fmtDeltaC', 'zoneLagC', 'zoneLagTagHtml', 'zoneTileColor', 'relayNumbersForChannel', 'relayStatusHtml', 'singleZoneCtTag', 'zoneLoadTagsHtml', 'hwConeLabel', 'heatworkBarHtml', 'zoneHeatworkHtml', 'zoneIndexForChannel', 'j7ZoneRows', 'zoneOrderedRows', 'renderChannels']
     .forEach((n) => vm.runInContext(extractFunction(SRC, n), ctx));
   ctx.data = { thermo_ready: true, relays: [], safety_temp_c: 400,
     channels: [{ channel: 0, valid: false, fault_status: 65, spi_failed: false, stale: true, age_ms: 99999, unassigned: true },

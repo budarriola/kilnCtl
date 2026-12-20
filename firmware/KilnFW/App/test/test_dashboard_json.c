@@ -257,6 +257,8 @@ static void test_exec_status_json_is_complete_and_well_formed_at_3_zones(void)
     json[o < sizeof(json) ? o : sizeof(json) - 1] = '\0';
 
     TEST_CHECK(json_looks_complete(json), "the rendered /api/profile_exec JSON must be complete");
+    TEST_CHECK(strstr(json, "\"actual_valid\":true,\"tc_lag_corr_cc\":-32768,\"cooling_limited\":true,\"relay_on\"") != NULL,
+               "exec shape carries the sheath-lag correction in centi-degC at its widest (the page shows measured = actual_c - lag)");
     {
         int hw_objects = 0;
         for (const char *p = json; (p = strstr(p, "\"heatwork\":{\"active\":true,\"cone\":\"05HALF\",\"target_cone\":\"05HALF\",\"pct\":100.0,\"eq_c\":-1234.5}")) != NULL; p += 20)
@@ -927,6 +929,7 @@ static bool render_worst_case_status_json(char *json, size_t cap, size_t channel
 
     STATUS_APPEND(",\"safety_relay_energized\":%s", "false");
     STATUS_APPEND(",\"safety_heating_enabled\":%s", "false");
+    STATUS_APPEND(",\"safety_tripped\":%s", "false");
     STATUS_APPEND(",\"heat_block_sources\":%lu", (unsigned long)0xFFFFFFFFu);
     {
         char hb_words[160];

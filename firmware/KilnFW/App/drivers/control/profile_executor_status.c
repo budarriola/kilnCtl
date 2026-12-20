@@ -747,7 +747,7 @@ void profile_executor_get_status(profile_exec_status_t *out)
             zo->pid_d = z->last_pid_terms.d;
             zo->pid_ff = z->last_pid_terms.ff;
             zo->duty_breakdown = z->duty_breakdown; /* ROADMAP.md M15 B4, whole-struct copy */
-            zo->cooling_limited = z->cooling_limited;
+            zo->cooling_limited = z->cooling_limited || z->guard_state.cool_exempt_now; /* PID duty-0-above-setpoint, or guard 4 saw an off zone cooling slower than programmed (any mode) */
             zo->ridethru = !z->rt_active ? 0u : ((z->rt_follow >= 0 && !z->rt_no_model) ? 1u : 2u);
             zo->ridethru_follow = z->rt_follow;
             zo->own_setpoint_c = zone_commanded_setpoint_c(z, zi);

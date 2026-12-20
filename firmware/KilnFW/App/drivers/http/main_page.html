@@ -1170,11 +1170,18 @@ function applyPidPopup() {
 // Per-zone load tags shared by the channel rows and the J7 zone rows: this tick's duty (st.zones only
 // lists zones the current run has active, so no run = no tag), the summed-CT attribution, and the
 // single-zone CT reading. zi may be null (a channel no zone owns): then only nothing is shown.
+// Sheath-lag lead (compensated minus measured) of a /api/profile_exec zone, in C. Tiles, the zone list and the graph show the
+// MEASURED reading (actual_c - lead); a lead of 0.5 C or more is named in a small tag, as a temperature DIFFERENCE (no +32 offset).
+function zoneLagC(zst) { return (zst && typeof zst.tc_lag_corr_cc === 'number') ? zst.tc_lag_corr_cc / 100 : 0; }
+function zoneLagTagHtml(zst) {
+  if (!zst || !(Math.abs(zoneLagC(zst)) >= 0.5)) return '';
+  return ' <span class="stale" title="The controller uses the thermocouple reading plus this lead (sheath lag compensation).">(lag ' + fmtDeltaC(zoneLagC(zst)) + ')</span>';
+}
 function zoneLoadTagsHtml(data, st, zi) {
   var dutyTag = '';
   var zst = zi !== null && st ? (st.zones || []).filter(function (z) { return z.zone === zi; })[0] : null;
   if (zst) {
-    dutyTag = ' <span class="stale">(duty ' + (zst.duty * 100).toFixed(0) + '%)</span>';
+    dutyTag = ' <span class="stale">(duty ' + (zst.duty * 100).toFixed(0) + '%)</span>' + zoneLagTagHtml(zst);
   }
   // CT_COMMISSIONING_PLAN.md step 4: in summed-CT topology the shared channel's reading is attributable
   // to a zone's tile only when exactly one zone is commanded on (ct_summed_attrib_zone); else a dash.
@@ -1235,7 +1242,7 @@ function j7ZoneRows(data, st) {
     var t;
     if (zst && zst.actual_valid !== undefined) {
       t = zst.actual_valid
-        ? '<span class="kc-live-value">' + window.kcUnit.fmt(zst.actual_c) + '</span>'
+        ? '<span class="kc-live-value">' + window.kcUnit.fmt(zst.actual_c - zoneLagC(zst)) + '</span>'
         : '<span class="stale">(no reading yet)</span>';
     } else {
       t = (data.safety_temp_c === null || data.safety_temp_c === undefined)
@@ -2556,6 +2563,11 @@ function renderRunQualityHeadline(st) {
   return html;
 }
 
+// Non-latching: shown only while some zone reports cooling_limited (PID duty 0 above setpoint, or guard 4's off-and-cooling-slower window).
+function coolingNoticeHtml(st) {
+  var any = (st.zones || []).some(function (z) { return z.cooling_limited === true; });
+  return any ? '<div class="row kc-live-value">Cooling slower than programmed: the kiln cannot cool this fast. This is not a fault.</div>' : '';
+}
 function renderExec(st) {
   lastExecStData = st;
   renderWitnessIcon(st);
@@ -2591,7 +2603,7 @@ function renderExec(st) {
   }
   (st.zones || []).forEach(function (z) {
     html += '<div class="row"><span>' + zoneName(z.zone) + '</span><span class="kc-live-value">' +
-      (z.actual_valid ? window.kcUnit.fmt(z.actual_c) : 'no reading') +
+      (z.actual_valid ? window.kcUnit.fmt(z.actual_c - zoneLagC(z)) : 'no reading') +
       (z.faulted ? ' &mdash; FAULTED' : (z.relay_on ? ' &mdash; ON' : ' &mdash; off')) +
       (witnessOwnTargetText(st.witness, z.zone) ? ' &mdash; target ' + window.kcEscapeHtml(witnessOwnTargetText(st.witness, z.zone)) : '') + '</span></div>';
     if (z.faulted) {
@@ -2608,6 +2620,7 @@ function renderExec(st) {
   if (st.pause_reason) {
     html += '<div class="row fault kc-live-value">' + window.kcEscapeHtml(pauseReasonText(st.pause_reason)) + '</div>';
   }
+  html += coolingNoticeHtml(st);
   html += renderRunQualityHeadline(st);
   html += '</div>';
 

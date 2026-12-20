@@ -2562,7 +2562,7 @@ void executor_task_entry(void *arg)
                     inactive_mask |= (uint8_t)(1u << zi);
                     continue;
                 }
-                actual_c[zi] = hz->actual_valid ? hz->actual_c : NAN;
+                actual_c[zi] = hz->actual_valid ? hz->actual_cal_c : NAN; /* graph/trace: the MEASURED reading (calibrated, not lag-compensated) */
                 duty[zi] = hz->duty;
                 guard[zi] = (uint8_t)hz->guard_state.reason;
             }

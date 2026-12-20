@@ -281,6 +281,10 @@ typedef struct {
     bool     safety_relay_known;
     bool     safety_relay_energized;
     bool     safety_heating_enabled;
+    /* A trip is latched NOW: relay_authority_pico_tripped() on the same cached status, the exact definition
+     * relay_authority_start_blocked() refuses a start on. Unlike trip_reason/trip_event_age_ms (the LAST trip
+     * record, which outlives the trip), this drops when the trip is cleared. false when the link never answered. */
+    bool     safety_tripped;
     /* The ESP's own heat-block bitmask (safety_link_get_fault_sources(), a
      * bitwise OR of safety_fault_source_t). Reported because until now NO
      * interface -- web, LCD or serial -- could answer "why did nothing turn

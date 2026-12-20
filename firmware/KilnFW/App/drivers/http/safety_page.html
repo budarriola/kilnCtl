@@ -164,7 +164,7 @@ commissioned.</p>
 from the safety processor -- this firmware has no guard-name
 table to decode them against, so they render here as hex, not as named guards.</p>
 
-<h2>Last trip (Frame D)</h2>
+<h2 id="tripHead">Last trip (Frame D)</h2>
 <div class="card" id="tripCard">
   <div class="row"><span class="label">No trip event received this boot</span><span class="value">n/a</span></div>
 </div>
@@ -299,10 +299,13 @@ if the Pico's diagnostics are too stale to trust.</p>
     var tripCard = document.getElementById('tripCard');
     var clearBtn = document.getElementById('clearTripBtn');
     var breakerBanner = document.getElementById('breakerBanner');
+    // safety_tripped is the live latch; the record below outlives the trip (absent on older firmware: keep the old title)
+    document.getElementById('tripHead').textContent = st.safety_tripped === true ? 'TRIPPED'
+      : (st.safety_tripped === false ? 'Last trip (cleared)' : 'Last trip (Frame D)');
     if (st.trip_event_ever_received) {
       var ageS = Math.round(st.trip_event_age_ms / 1000);
       var ineffective = st.trip_reason === SAFETY_TRIP_INEFFECTIVE;
-      tripCard.className = ineffective ? 'card ineffective' : 'card tripped';
+      tripCard.className = ineffective ? 'card ineffective' : (st.safety_tripped === false ? 'card' : 'card tripped');
       tripCard.innerHTML =
         (ineffective ? row('!! TRIP_INEFFECTIVE !!', 'power still flowing -- breaker, not kiln') : '') +
         row('Reason', st.trip_reason_words + ' (0x' + hex(st.trip_reason) + ')') +
