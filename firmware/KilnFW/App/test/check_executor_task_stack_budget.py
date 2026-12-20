@@ -161,7 +161,11 @@ SRC_FILE = os.path.join(REPO_ROOT, "firmware", "KilnFW", "App", "drivers", "cont
 # 2026-10-09 (stack analyser review F2): the nvs_save -> zones_autosave_job edge is now dropped everywhere except the
 # bx_flash_worker root (stack_budget_lib.WORKER_ONLY_EDGES), so the executor measures 3408 B (was 3920 B). Lowered to it.
 # 2026-10-15: re-measured 3424 B (was 3408 B) on current dev; honest free 1500 B (24.4%).
-CEILING_BYTES = 3424
+# 2026-12-20 g3lag: thermal_guard_input_t grew by the guard 3 context fields (response_time_s, other_zones_duty,
+# full_power_rate_c_per_min, ct_evidence, ct_veto, ct_stale, ct_current_a, ct_weld_threshold_a), which lives in
+# executor_task_entry's frame; the executor path is now 3440 B (3488 B before the probe/fill helpers were made noinline
+# with one link read per tick); honest free 2508 B (35.0 %) of 7168 B. Raised by 16 B: coordinator ruling.
+CEILING_BYTES = 3440
 
 # See "UNMODELED_OVERHEAD_BYTES" above -- this task's own live-measured figure,
 # not the httpd checker's 1800 B placeholder.

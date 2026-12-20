@@ -1510,6 +1510,8 @@ bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap)
         s_exec.ambient_c = ambient_c_captured;
         s_exec.ambient_from_cj = true;
     }
+    memset(s_exec.g3_noi_s, 0, sizeof(s_exec.g3_noi_s));
+    memset(s_exec.g3_on_a, 0, sizeof(s_exec.g3_on_a)); /* g3lag M1: the CT plausibility latch is per run */
     at_bp_run_init(at_run ? at_cfg : NULL, p.zone_mask); /* E3i: clears every zone's state; inits the bootstrap zones */
 
     /* Warm-start (PROFILES.md, owner request 2026-08-30): decide once, here,

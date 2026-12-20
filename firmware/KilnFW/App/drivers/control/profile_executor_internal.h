@@ -949,6 +949,8 @@ typedef struct {
      * ramp_rate is the last non-zero |ramp rate| seen before a hold; unwound latches the once-per-dwell ramp-to-hold unwind; primed
      * = a previous tick's relay and duty exist to pair with this tick's reading (see profile_executor_at_boot_pi.c). */
     struct { boot_pi_t bp; float ramp_rate_c_per_s; bool enabled, unwound, primed; } at_bp[MAX31856_CHANNEL_COUNT];
+    float g3_noi_s[MAX31856_CHANNEL_COUNT]; /* g3lag MED-1: relay-on seconds (fresh link) with CT current below the weld threshold since current was last seen; cleared at start */
+    float g3_on_a[MAX31856_CHANNEL_COUNT]; /* g3lag M1: highest CT current seen with the zone relay on THIS run (cleared at start) */
     /* E3h: per-zone delivered on-ticks (relay actually commanded on after min-on, load cap and authority) and the
      * RUNNING tick count since the last profile_executor_at_snapshot(); stretch flag of the last tick. */
     uint16_t at_on_ticks[MAX31856_CHANNEL_COUNT];

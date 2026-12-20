@@ -87,6 +87,8 @@ typedef struct {
     double off_at[7][E3Q_NZ];  /* smoothed error at 5, 10, 20, 30, 45, 60, 90 min after the setpoint reached the peak */
     bool off_set[7];
     double last_t;
+    bool on_seen[E3Q_NZ];       /* g3lag: the production first-response definition (first own relay-on to the first 1 C rise), fed to guard 3 as response_time_s */
+    float first_on_t[E3Q_NZ], q_on[E3Q_NZ], l_meas[E3Q_NZ];
 } e3q_ctx_t;
 static e3q_ctx_t s_bu_ctx;     /* the bring-up session's ctx (chained by the fx_set_template wrapper) */
 static const double k_off_min[7] = {5, 10, 20, 30, 45, 60, 90};
@@ -122,7 +124,6 @@ static const char *s_g1_who = "", *s_g1_tag = ""; /* diagnostic labels for the G
 static void e3q_trace(void *vctx, float t_s, const float sp[SFE_MAX_ZONES], const float rd[SFE_MAX_ZONES], const float duty[SFE_MAX_ZONES],
                       const bool relay[SFE_MAX_ZONES])
 {
-    (void)relay;
     e3q_ctx_t *c = (e3q_ctx_t *)vctx;
     const sfe_tick_info_t *ti = sfe_tick_info();
     float rd_meas[SFE_MAX_ZONES], lead[SFE_MAX_ZONES];
@@ -178,6 +179,15 @@ static void e3q_trace(void *vctx, float t_s, const float sp[SFE_MAX_ZONES], cons
             thermal_guard_input_t in;
             memset(&in, 0, sizeof(in));
             in.sensor_ok = true, in.measurement_c = rd[i], in.lead_c = lead[i], in.setpoint_c = sp[i], in.commanded_duty = duty[i], in.dt_s = 1.0f;
+            /* g3lag: the production guard 3 context (profile_executor.c): this zone's measured first response and the other zones' mean duty */
+            if (relay[i] && !c->on_seen[i]) { c->on_seen[i] = true, c->first_on_t[i] = t_s, c->q_on[i] = rd[i]; }
+            if (c->on_seen[i] && c->l_meas[i] == 0.0f && rd[i] >= c->q_on[i] + 1.0f) c->l_meas[i] = t_s - c->first_on_t[i];
+            in.response_time_s = c->l_meas[i];
+            {
+                float dsum = 0.0f;
+                for (int k = 0; k < c->nz; k++) if (k != i) dsum += duty[k];
+                in.other_zones_duty = c->nz > 1 ? dsum / (float)(c->nz - 1) : 0.0f;
+            }
             if (ti->valid) {
                 in.finish_short = ti->finish_short[i], in.g1_defer = ti->g1_defer[i], in.g2_ramp_defer = !ti->dwelling;
                 in.slow_climb_ok = ti->ramp_lock_held || ti->stretched || ti->arrival_waiting;
@@ -186,12 +196,22 @@ static void e3q_trace(void *vctx, float t_s, const float sp[SFE_MAX_ZONES], cons
                 const int r = (int)c->gs[i].reason;
                 c->trips++;
                 if (c->trips == 1) { c->first_reason = r, c->first_t = t_s; }
+                if (getenv("KILN_E3Q_TRIPLOG") != NULL)
+                    printf("  E3Q TRIP %s%s zone %d g%d at %.0f s: relay %d duty %.3f other %.3f resp %.0f s sp %.1f rd %.1f | %s\n", s_g1_who, s_g1_tag, i, r, (double)t_s, (int)relay[i], (double)duty[i],
+                           (double)in.other_zones_duty, (double)in.response_time_s, (double)sp[i], (double)rd[i], c->gs[i].detail);
                 if (c->trips == 1 && r == THERMAL_GUARD_TRIP_HEATING_FAILED && getenv("KILN_E3Q_G1LOG") != NULL)
                     printf("  E3Q G1 %s%s zone %d at %.0f s: min commanded duty over the guard window %.3f (relief needs >= %.2f), duty now %.3f, setpoint %.1f reading %.1f\n", s_g1_who, s_g1_tag, i, t_s,
                            (double)c->gs[i].progress_window_min_duty, (double)THERMAL_GUARD_G1_RELIEF_DUTY_MIN, (double)duty[i], (double)sp[i], (double)rd[i]);
                 if (r >= 0 && r < E3Q_REASONS) c->by_reason[r]++;
                 /* E3y HIGH-1: production's executor guards run during an autotune and az_tick_body aborts on a faulted zone: the mirror trip faults the fake executor the same way */
-                if (c->abort_on_trip && !c->aborted) { c->aborted = true; fx_inject_fault(i); }
+                if (c->abort_on_trip && !c->aborted) {
+                    static char s_txt[128]; /* the real guard number and text, not the fake executor's generic one */
+                    c->aborted = true;
+                    snprintf(s_txt, sizeof(s_txt), "guard %d: %s", r, c->gs[i].detail);
+                    fx_fault_text = s_txt;
+                    fx_inject_fault(i);
+                    fx_fault_text = NULL;
+                }
             }
             c->prev_sp[i] = sp[i];
         }
@@ -661,7 +681,8 @@ static const char *guard_name(int r)
 typedef struct { const char *preset, *metric; double bound; const char *note; } e3q_shift_t; /* note: NULL = a measured shift (a regeneration may not raise it); "KNOWN_FAIL ..." = a gate M1 fails today, TODO for the coordinator (does NOT allow a raise); "RULING:C-YYYY-MM-DD[a-z]@<bound> text" = a coordinator ruling that allows a raise up to <bound> (check_e3q_shift_bounds.ps1) */
 /* E3Q_REMOVED ledger (resolved gates, read by check_e3q_shift_bounds.ps1): with the bring-up guard abort these presets now abort at g3/g1 before any dwell, so the keys below no longer fire.
  * E3Q_REMOVED small_tau30_pwr0p7|K_i  E3Q_REMOVED small_tau30_pwr0p7|over_excess  E3Q_REMOVED small_tau30_b50@fitfail|over_excess  E3Q_REMOVED small_tau30_pwr0p7@fitfail|over_excess
- * E3Q_REMOVED small_tau60_pwr0p7@fitfail|over_excess  E3Q_REMOVED ALL|bringup_g3 
+ * E3Q_REMOVED small_tau60_pwr0p7@fitfail|over_excess  E3Q_REMOVED ALL|bringup_g3 E3Q_REMOVED small_tau30_pwr0p7|bringup_g3 E3Q_REMOVED small_tau30_pwr0p7@fitfail|bringup_g3
+ * coordinator ruling 2026-12-19: guard 3 false bring-up trips removed (g3lag). The two removed keys above encoded a guard 3 false trip; the same two runs now end by guard 1 (new bringup_g1 keys, KNOWN_FAIL, NOT under the ruling).
  * E3z-F3 (integral freeze during the dwell-arrival wait) resolved these gates at 5 seeds (no longer fire):
  * E3Q_REMOVED size_20min_1z|e3y_p2p_excess E3Q_REMOVED big_uneven_power70@fitfail|e3y_over_worst
  * E3Q_REMOVED ALL|e3y_pooled_over_excess E3Q_REMOVED asym_unc_power70|e3y_over_worst E3Q_REMOVED asym_unc_toploss@fitfail|over_excess
@@ -694,7 +715,7 @@ static const e3q_shift_t k_shift[] = {
     {"small_tau15", "bringup_g3", 5.0000, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
     {"small_tau15_b20", "bringup_g3", 5.0000, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
     {"small_tau30_b50", "bringup_g3", 5.0000, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
-    {"small_tau30_pwr0p7", "bringup_g3", 5.0000, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
+    {"small_tau30_pwr0p7", "bringup_g1", 5.0000, "KNOWN_FAIL coordinator 2026-12-20: guard 1 false trip previously masked by guard 3 (same class as small_tau60_pwr0p7|bringup_g1); owned by the guard 1/2 follow-up"},
     {"small_tau30_pwr1p5", "bringup_g3", 5.0000, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
     {"small_tau60_pwr0p7", "bringup_g1", 5.0000, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
     {"small_tau60_pwr1p5", "unsoaked_runs", 1.0000},
@@ -767,7 +788,7 @@ static const e3q_shift_t k_shift[] = {
     {"small_tau30_b50@fitfail", "aborted_runs", 5.0000, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
     {"small_tau30_b50@fitfail", "bringup_g3", 5.0000, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
     {"small_tau30_pwr0p7@fitfail", "aborted_runs", 5.0000, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
-    {"small_tau30_pwr0p7@fitfail", "bringup_g3", 5.0000, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
+    {"small_tau30_pwr0p7@fitfail", "bringup_g1", 5.0000, "KNOWN_FAIL coordinator 2026-12-20: guard 1 false trip previously masked by guard 3 (same class as small_tau60_pwr0p7|bringup_g1); owned by the guard 1/2 follow-up"},
     {"small_tau30_pwr1p5@fitfail", "aborted_runs", 5.0000, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
     {"small_tau30_pwr1p5@fitfail", "bringup_g3", 5.0000, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
     {"small_tau60_pwr0p7@fitfail", "aborted_runs", 5.0000, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},

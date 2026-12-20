@@ -85,7 +85,7 @@ typedef struct {
                                      * profile_executor.c already applies elsewhere) */
     float wrong_dir_window_s;       /* guard 2's rolling window; 0 -> WRONG_DIR_WINDOW_S */
     float wrong_dir_rate_c_per_min; /* guard 2's falling-rate trip threshold; 0 -> WRONG_DIR_RATE_C_PER_MIN */
-    float off_settle_s;             /* guard 3's settle time before the rate/margin checks start; 0 -> OFF_SETTLE_S */
+    float off_settle_s;             /* guard 3: delay before the ABSOLUTE MARGIN is judged after heat-off (0 -> OFF_SETTLE_S 120 s); for the RATE path it is only a floor (the rate settle is max(this, 300 s, 2 x response time), capped 900 s) */
     float runaway_rate_c_per_min;   /* guard 3's rate trip threshold; 0 -> RUNAWAY_RATE_C_PER_MIN */
     float runaway_margin_c;         /* guard 3's absolute-rise trip threshold; 0 -> RUNAWAY_MARGIN_C */
     float drift_period_s;           /* guard 4's sustained-excursion window; 0 -> DRIFT_PERIOD_S */
@@ -280,6 +280,25 @@ typedef struct {
      * caller/zone is bit-identical to before this field existed. */
     bool on_off_zone;
 
+    /* Guard 3 context (g3lag 2026-12-19); all zero-initialised = unknown.
+     * response_time_s: this zone's best known thermal response time (the larger of the identified dead time
+     * and this run's measured first response); 0/NaN = unknown. other_zones_duty: mean commanded duty of the
+     * OTHER guarded zones this tick (coupled heat). full_power_rate_c_per_min: this zone's own full-power rise
+     * rate AT ITS CURRENT TEMPERATURE (60 x max(K - (T - Tamb), floor) / tau), 0 = no model.
+     * ct_evidence: calibrated CT, fresh link data, this zone's CT channel not shared: ct_current_a >=
+     * ct_weld_threshold_a with the relay fully off trips (current path). ct_veto: in addition the CT has been
+     * seen at or above the threshold with this zone's relay on during THIS run (so it is plausible); only then
+     * does the temperature RATE path stand down. ct_stale: the CT is configured but the link data is older
+     * than the freshness limit this tick (the current sustain counter neither counts nor resets). */
+    float response_time_s;
+    float other_zones_duty;
+    float full_power_rate_c_per_min;
+    bool  ct_evidence;
+    bool  ct_veto;
+    bool  ct_stale;
+    float ct_current_a;
+    float ct_weld_threshold_a;
+
     /* Relaxes ONLY guard 1's "still rising" requirement for this tick.
      * Exists for autotune_engine.c's step test: a step response that has
      * genuinely reached (or is approaching) its asymptote legitimately
@@ -453,6 +472,11 @@ typedef struct {
     float runaway_rate_baseline_c;
     float runaway_rate_baseline_lead_c; /* lead_c when runaway_rate_baseline_c was taken */
     float runaway_rate_elapsed_s;
+    float runaway_prev_rate_c_per_min; /* g3lag: previous complete 60 s window's rate */
+    bool  runaway_prev_rate_valid;
+    float ct_weld_s;                   /* g3lag: seconds of CT current with the relay commanded off */
+    float ct_stale_s;                  /* g3lag L8: consecutive seconds the CT link data was stale */
+    float runaway_rate_settle_s;       /* g3lag M3: rate-path settle, latched at the start of each heat-off window */
 
     /* Guard 4: at_setpoint_window_active latches true once the zone has ever
      * settled within DRIFT_HYSTERESIS_C of setpoint; at_setpoint_elapsed_s

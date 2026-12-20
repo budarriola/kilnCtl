@@ -805,6 +805,7 @@ static AZ_NOINLINE bool az_rl_guard_zone(az_ws_t *w, uint8_t k, bool hi)
     g->commanded_duty = (ok && !w->rl_vf) ? (hi ? w->rl_hi_u[k] : w->rl_lo_u[k]) : 0.0f; /* the intended duty (0 in the verification window: every zone is commanded off) */
     g->relay_held_off = g->commanded_duty > 0.0f && zr->heater_state.on_ms_this_window == 0u; /* SR-10: guard 3 arms while the window renders OFF */
     g->lead_c = ok ? w->rl_lead_c[k] : 0.0f;                                                   /* A5: the guards get the lead exactly as the executor passes it */
+    g->response_time_s = w->l_meas[k]; /* g3lag: this zone's measured first response (0 = not seen: guard 3 uses its 300 s default settle). No CT evidence here on purpose (a later package): the relay's low level is a nonzero duty that often renders fully off, so guard 3 arms on SR-10 held-off windows and the CT path would have to tell those from a real off; in the verification window guard 3 is disabled (below) in favour of the slope judge */
     g->peer_c = w->rl_raw_c;
     g->peer_ok = w->rl_peer_ok;
     g->peer_count = w->nz;

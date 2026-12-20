@@ -28,6 +28,23 @@
 #define OFF_SETTLE_S 120.0f
 #define RUNAWAY_RATE_C_PER_MIN 1.0f
 #define RUNAWAY_MARGIN_C 20.0f
+#define GUARD3_UNKNOWN_SETTLE_S 300.0f /* settle when no response time is known */
+#define GUARD3_SETTLE_CAP_S 900.0f
+#define GUARD3_SETTLE_FULL_BELOW_C 600.0f /* at or below: the full rate-path settle */
+#define GUARD3_SETTLE_BASE_ABOVE_C 900.0f /* at or above: only the configured off_settle_s (the pre-g3lag behaviour) */
+#define GUARD3_RATE_WINDOW_S 60.0f
+#define GUARD3_DECAY_KEEP 0.8f
+#define GUARD3_NEIGHBOUR_DUTY 0.3f
+#define GUARD3_FULL_RATE_FRAC 0.5f
+/* CT reading fall time after the relay opens. Owner observed about 10 s. Measured chain (read 2026-12-19): the front end is a
+ * rectified peak envelope with a 1.0 s decay (SaftyFW current_sense.c: R77||C57, tau 1.0 s, so ~3 s to 5 %), then the
+ * sampler (SAFTYFW_PERIOD_CURRENT_TASK_MS 50 ms, task_priorities.h), then the 0.5 s reporting filter (CS_FILTER_TAU_S), then the
+ * STATUS frame the Pico pushes every 500 ms (safety_link.h, SAFETY_LINK_STALE_MS 1500 = 3 periods; the ESP's age cap here is
+ * 3000 ms). That adds up to ~5 s; the owner's ~10 s is used, so the wait is 3 x 10 = 30 s. */
+#define GUARD3_CT_DECAY_S 10.0f
+#define GUARD3_CT_WAIT_S ((3.0f * GUARD3_CT_DECAY_S) > 30.0f ? (3.0f * GUARD3_CT_DECAY_S) : 30.0f) /* fully-off time before CT is judged */
+#define GUARD3_CT_STALE_RESET_S 10.0f /* L8: stale link longer than this resets the CT sustain counter */
+#define GUARD3_CT_SUSTAIN_S 60.0f /* current must then stay above threshold this long */
 #define DRIFT_HYSTERESIS_C 25.0f
 #define DRIFT_PERIOD_S 600.0f
 #define SENSOR_FAULT_DEBOUNCE_TICKS 3u
@@ -135,6 +152,11 @@ void thermal_guard_restart_windows(thermal_guard_state_t *state)
     state->runaway_rate_baseline_c = 0.0f;
     state->runaway_rate_baseline_lead_c = 0.0f;
     state->runaway_rate_elapsed_s = 0.0f;
+    state->runaway_prev_rate_c_per_min = 0.0f;
+    state->runaway_prev_rate_valid = false;
+    state->ct_weld_s = 0.0f;
+    state->ct_stale_s = 0.0f;
+    state->runaway_rate_settle_s = 0.0f;
     state->at_setpoint_elapsed_s = 0.0f;
     state->frozen_window_active = false;
     state->frozen_last_c = 0.0f;
@@ -545,76 +567,134 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t 
     if (in->on_off_zone) {
         state->off_window_active = false;
         state->runaway_rate_baseline_valid = false;
+        state->runaway_prev_rate_valid = false;
+        state->ct_weld_s = 0.0f;
     } else if (in->commanded_duty <= 0.0f || in->relay_held_off) {
-        /* Computed once per tick so the settle threshold and the "sample too
-         * short to rate" cutoff below always agree on the same window,
-         * whatever this zone's override is -- the false positive this guard
-         * fixed on hardware (see below) was exactly a mismatch of this kind. */
-        float off_settle_s = effective_f(cfg->off_settle_s, OFF_SETTLE_S);
+        /* g3lag 2026-12-19 (first all-zones autotune, tubed TCs, false "welded relay" 160 s after heat-off):
+         * 1) rise/rate use the MEASURED reading only (no sheath-lead term, it amplifies noise);
+         * 2) TWO delays. The absolute margin is judged from the configured off_settle_s exactly as before
+         *    (a fast weld must not wait for a slow zone's lag). Only the RATE path uses the long settle:
+         *    max(off_settle_s, GUARD3_UNKNOWN_SETTLE_S, 2 x response time), capped at GUARD3_SETTLE_CAP_S
+         *    (never below the configured value). It is latched when the heat-off window starts, so a
+         *    response time that changes mid-window (the bootstrap's first response landing) cannot skip
+         *    ticks or shorten the counted time;
+         * 3) rate trips only if the rise is NOT decaying (this 60 s window >= 0.8 x the previous one) and two
+         *    complete windows exist;
+         * 4) coupled heat: with the other zones driven (mean duty >= 0.3) the rate must also exceed half this
+         *    zone's own full-power rate at its current temperature (unknown model = no rate trip);
+         * 5) a calibrated CT with fresh data trips on current flowing with the relay off, and, once the CT has
+         *    been seen reading on-current with the relay on during this run (ct_veto), the rate path stands
+         *    down. The absolute margin stays the hard backstop in every case. */
+        const float off_settle_s = effective_f(cfg->off_settle_s, OFF_SETTLE_S);
         if (!state->off_window_active) {
+            float resp = in->response_time_s;
+            float want_s = (isfinite(resp) && resp > 0.0f) ? 2.0f * resp : 0.0f;
+            if (want_s < GUARD3_UNKNOWN_SETTLE_S) {
+                want_s = GUARD3_UNKNOWN_SETTLE_S;
+            }
+            if (want_s < off_settle_s) {
+                want_s = off_settle_s;
+            }
+            if (want_s > GUARD3_SETTLE_CAP_S) {
+                want_s = GUARD3_SETTLE_CAP_S;
+            }
+            if (want_s < off_settle_s) {
+                want_s = off_settle_s; /* never below the configured value */
+            }
+            /* The tube lag and the coast behind the 2026-12-19 false trip only exist cold (lag about 437 s at 50 C, 66 s at
+             * 600 C, 31 s at 900 C), so the long settle falls with the temperature at the start of the window:
+             * full at or below GUARD3_SETTLE_FULL_BELOW_C, the configured off_settle_s at or above
+             * GUARD3_SETTLE_BASE_ABOVE_C, linear between. Latched with the window (M3). */
+            float w = (GUARD3_SETTLE_BASE_ABOVE_C - in->measurement_c) / (GUARD3_SETTLE_BASE_ABOVE_C - GUARD3_SETTLE_FULL_BELOW_C);
+            if (!(w > 0.0f)) {
+                w = 0.0f; /* also a NaN reading */
+            } else if (w > 1.0f) {
+                w = 1.0f;
+            }
+            want_s = off_settle_s + (want_s - off_settle_s) * w;
+            state->runaway_rate_settle_s = want_s;
             state->off_window_active = true;
             state->off_window_elapsed_s = 0.0f;
             state->runaway_baseline_c = in->measurement_c;
             state->runaway_baseline_lead_c = lead_c;
+            state->ct_weld_s = 0.0f;
+            state->ct_stale_s = 0.0f;
+            state->runaway_rate_baseline_valid = false;
+            state->runaway_prev_rate_valid = false;
         } else {
             state->off_window_elapsed_s += in->dt_s;
-            if (state->off_window_elapsed_s >= off_settle_s) {
-                /* Re-baseline exactly once, at the instant the settle window
-                 * ends, so the rise and the time it is divided by cover the
-                 * SAME interval.
-                 *
-                 * Found on hardware 2026-08-12 (simulated plant, TODO.md
-                 * 6A.8): measuring delta from the start of the off-window but
-                 * dividing by the time since settle ended reported a 4.3C
-                 * rise as "257.74C/min" on the first tick past the window,
-                 * because that tick's denominator is one dt. Any zone sitting
-                 * at duty 0 through the settle window and drifting up by even
-                 * a fraction of a degree -- a dwell, a neighbour's heat
-                 * arriving through the chamber, ordinary coasting after a
-                 * ramp -- would trip a welded-contact fault. That is a
-                 * false positive on the guard whose whole job is to be
-                 * believed when it fires. */
+            if (in->ct_stale) {
+                /* L8: a stale tick neither counts nor resets; only a long outage resets the sustain counter. */
+                state->ct_stale_s += in->dt_s;
+                if (state->ct_stale_s > GUARD3_CT_STALE_RESET_S) {
+                    state->ct_weld_s = 0.0f;
+                }
+            } else {
+                state->ct_stale_s = 0.0f;
+                if (in->ct_evidence && isfinite(in->ct_current_a) && in->ct_current_a >= in->ct_weld_threshold_a &&
+                    state->off_window_elapsed_s >= GUARD3_CT_WAIT_S) {
+                    state->ct_weld_s += in->dt_s;
+                    if (state->ct_weld_s >= GUARD3_CT_SUSTAIN_S) {
+                        trip(state, THERMAL_GUARD_TRIP_RUNAWAY,
+                             "relay is off but element current is flowing (%.1f A) -- possible welded relay",
+                             (double)in->ct_current_a);
+                        return true;
+                    }
+                } else {
+                    state->ct_weld_s = 0.0f;
+                }
+            }
+            float delta = in->measurement_c - state->runaway_baseline_c;
+            float runaway_rate_cfg = effective_f(cfg->runaway_rate_c_per_min, RUNAWAY_RATE_C_PER_MIN);
+            float runaway_margin_cfg = effective_f(cfg->runaway_margin_c, RUNAWAY_MARGIN_C);
+            if (state->off_window_elapsed_s >= off_settle_s && delta > runaway_margin_cfg) {
+                trip(state, THERMAL_GUARD_TRIP_RUNAWAY,
+                     "heat commanded off %.0fs but temperature rose %.1fC -- possible welded relay",
+                     (double)state->off_window_elapsed_s, (double)delta);
+                return true;
+            }
+            if (state->off_window_elapsed_s >= state->runaway_rate_settle_s) {
+                /* Re-baseline once at the end of the rate settle (see the 2026-08-12 false positive: rise and
+                 * elapsed time must cover the same interval). The margin keeps the ORIGINAL baseline. */
                 if (!state->runaway_rate_baseline_valid) {
                     state->runaway_rate_baseline_valid = true;
                     state->runaway_rate_baseline_c = in->measurement_c;
-                    state->runaway_rate_baseline_lead_c = lead_c;
                     state->runaway_rate_elapsed_s = 0.0f;
+                    state->runaway_prev_rate_valid = false;
                 } else {
                     state->runaway_rate_elapsed_s += in->dt_s;
                 }
-                /* The margin check keeps the ORIGINAL baseline: "20C above
-                 * where it was when heat was commanded off" is the absolute
-                 * statement, independent of when the rate window started. */
-                float delta = in->measurement_c - state->runaway_baseline_c;
-                float rate_delta = in->measurement_c - state->runaway_rate_baseline_c;
-                /* Sheath lead: guard 3 trips on too MUCH rise, so take the
-                 * larger of raw and compensated rise for both checks --
-                 * never later than raw alone; lead_c == 0 changes nothing. */
-                float delta_comp = delta + (lead_c - state->runaway_baseline_lead_c);
-                float rate_delta_comp = rate_delta + (lead_c - state->runaway_rate_baseline_lead_c);
-                if (delta_comp > delta) {
-                    delta = delta_comp;
-                }
-                if (rate_delta_comp > rate_delta) {
-                    rate_delta = rate_delta_comp;
-                }
-                float elapsed_min = state->runaway_rate_elapsed_s / 60.0f;
-                /* Below ~a third of the settle window the sample is too short
-                 * to divide by; the margin check still applies meanwhile. */
-                float rate = (elapsed_min >= (off_settle_s / 3.0f) / 60.0f) ? rate_delta / elapsed_min : 0.0f;
-                float runaway_rate_cfg = effective_f(cfg->runaway_rate_c_per_min, RUNAWAY_RATE_C_PER_MIN);
-                float runaway_margin_cfg = effective_f(cfg->runaway_margin_c, RUNAWAY_MARGIN_C);
-                if (rate > runaway_rate_cfg || delta > runaway_margin_cfg) {
-                    trip(state, THERMAL_GUARD_TRIP_RUNAWAY,
-                         "heat commanded off %.0fs but temperature rose %.1fC (rate %.2fC/min) -- possible welded relay",
-                         (double)state->off_window_elapsed_s, (double)delta, (double)rate);
-                    return true;
+                if (state->runaway_rate_elapsed_s >= GUARD3_RATE_WINDOW_S) {
+                    float rate = (in->measurement_c - state->runaway_rate_baseline_c) /
+                                 (state->runaway_rate_elapsed_s / 60.0f);
+                    bool decaying = state->runaway_prev_rate_valid && rate < GUARD3_DECAY_KEEP * state->runaway_prev_rate_c_per_min;
+                    bool coupled = in->other_zones_duty >= GUARD3_NEIGHBOUR_DUTY;
+                    bool rate_blocked = in->ct_evidence && in->ct_veto;
+                    if (coupled) {
+                        rate_blocked = rate_blocked || !(in->full_power_rate_c_per_min > 0.0f &&
+                                                         rate > GUARD3_FULL_RATE_FRAC * in->full_power_rate_c_per_min);
+                    }
+                    bool trip_rate = state->runaway_prev_rate_valid && !decaying && rate > runaway_rate_cfg &&
+                                     !rate_blocked;
+                    float tripped_s = state->off_window_elapsed_s;
+                    state->runaway_prev_rate_c_per_min = rate;
+                    state->runaway_prev_rate_valid = true;
+                    state->runaway_rate_baseline_c = in->measurement_c;
+                    state->runaway_rate_elapsed_s = 0.0f;
+                    if (trip_rate) {
+                        trip(state, THERMAL_GUARD_TRIP_RUNAWAY,
+                             "heat commanded off %.0fs but temperature rose %.1fC (rate %.2fC/min) -- possible welded relay",
+                             (double)tripped_s, (double)delta, (double)rate);
+                        return true;
+                    }
                 }
             }
         }
     } else {
         state->off_window_active = false;
         state->runaway_rate_baseline_valid = false;
+        state->runaway_prev_rate_valid = false;
+        state->ct_weld_s = 0.0f;
     }
 
     /* --- Guard 4: drift at setpoint -----------------------------------------

@@ -1202,6 +1202,28 @@ bool zones_config_get_approach_rate_cap_c_per_hr(uint8_t zone_index, float *out_
     return true;
 }
 
+/* g3lag: guard 3's CT evidence probe (profile_executor.c guard3_ct_evidence) reads the committed safety params and the zone's
+ * ct_mask. This test has no CT hardware: no params, no mask, so the probe reports "no usable CT" and guard 3 stays on the
+ * temperature path, bit-identical to a CT-less board. */
+static struct { uint16_t id; float f; uint8_t u; } g_stub_g3_row[8]; /* g3lag test: committed safety params the CT probe scans */
+static size_t g_stub_g3_nrows = 0;
+static uint8_t g_stub_g3_ct_mask[MAX31856_CHANNEL_COUNT];  /* g3lag test: per-zone ct_mask (0 = none) */
+size_t safety_cfg_store_param_count(void) { return g_stub_g3_nrows; }
+bool safety_cfg_store_get_by_index(size_t index, safety_cfg_param_t *out)
+{
+    if (index >= g_stub_g3_nrows || !out) return false;
+    out->param_id = g_stub_g3_row[index].id;
+    out->set = true;
+    out->value.f32_val = g_stub_g3_row[index].f;
+    out->value.u8_val = g_stub_g3_row[index].u;
+    return true;
+}
+bool zones_config_get_ct_mask(uint8_t zone_index, uint8_t *out_mask)
+{
+    if (out_mask) *out_mask = (zone_index < MAX31856_CHANNEL_COUNT) ? g_stub_g3_ct_mask[zone_index] : 0u;
+    return true;
+}
+
 /* ZONES_CFG_VERSION 18->19 (PID_EXPANSION_PLAN.md sec 3.6g): pid_fuzzy_
  * prepare_gains() now reads the per-zone fuzzy-PID membership bands through
  * these two getters. 0 (the arrays' own zero-init default) means "use the
@@ -10166,7 +10188,7 @@ static void test_duty_zero_leaves_1_2_7_disarmed_and_3_armed(void)
     float measurement_c = 25.0f;
     bool tripped = false;
     thermal_guard_trip_t reason = THERMAL_GUARD_TRIP_NONE;
-    for (int i = 0; i < 200 && !tripped; i++) {
+    for (int i = 0; i < 130 && !tripped; i++) { /* H1: the margin (20 C, +1 C/tick) fires at the configured 120 s off settle (tick ~122); the rate path would need 300 s */
         measurement_c += 1.0f; /* well above guard 3's runaway rate at duty 0 */
         float commanded = profile_executor_guard_commanded_duty(/*heat_blocked=*/false, /*intended_duty=*/0.0f);
         TEST_CHECK_NEAR(commanded, 0.0f, 1e-6f, "sanity: duty must read exactly 0 for a zone commanding no heat");
@@ -10201,6 +10223,283 @@ static void test_duty_zero_leaves_1_2_7_disarmed_and_3_armed(void)
 // between 0.0 (on-pulse, heat_blocked freshly true) and 0.5 (off-pulse, the
 // gate itself false so heat_blocked's true value was never applied),
 // which never lets guard 3's contiguous duty<=0 window complete.
+// g3lag: the executor's guard 3 input wiring: response time, full-power rate at temperature, neighbour duty and the
+// CT evidence probe, driven through guard3_fill_input() exactly as executor_task_entry() calls it.
+static void g3_stub_params(bool installed_set, uint8_t installed, float i_present, bool calibrated, bool summed)
+{
+    g_stub_g3_nrows = 0;
+    if (installed_set) { g_stub_g3_row[g_stub_g3_nrows].id = 0x0109; g_stub_g3_row[g_stub_g3_nrows].u = installed; g_stub_g3_nrows++; }
+    if (i_present > 0.0f) { g_stub_g3_row[g_stub_g3_nrows].id = 0x0301; g_stub_g3_row[g_stub_g3_nrows].f = i_present; g_stub_g3_nrows++; }
+    if (calibrated) for (uint16_t c = 0; c < 3; c++) { g_stub_g3_row[g_stub_g3_nrows].id = (uint16_t)(0x0308 + c); g_stub_g3_row[g_stub_g3_nrows].f = 0.01f; g_stub_g3_nrows++; }
+    if (summed) { g_stub_g3_row[g_stub_g3_nrows].id = CT_TOPOLOGY_PARAM_ID; g_stub_g3_row[g_stub_g3_nrows].u = 1; g_stub_g3_nrows++; }
+}
+static void g3_link(bool up, uint32_t age_ms, float c0, float c1, float c2)
+{
+    memset(&g_stub_safety_st, 0, sizeof(g_stub_safety_st));
+    g_stub_safety_rc = ESP_OK;
+    g_stub_safety_st.link_up = up;
+    g_stub_safety_st.age_ms = age_ms;
+    g_stub_safety_st.current_a[0] = c0;
+    g_stub_safety_st.current_a[1] = c1;
+    g_stub_safety_st.current_a[2] = c2;
+}
+static thermal_guard_input_t g3_fill(uint8_t zi, float temp_c)
+{
+    bool exempt[MAX31856_CHANNEL_COUNT] = { false };
+    for (uint8_t z = 0; z < MAX31856_CHANNEL_COUNT; z++) exempt[z] = s_exec.zones[z].monitor_only;
+    thermal_guard_input_t gin;
+    memset(&gin, 0, sizeof(gin));
+    guard3_ct_refresh();
+    guard3_fill_input(&gin, zi, temp_c, 1.0f, exempt); /* one second per call */
+    return gin;
+}
+static void g3_wiring_reset(void)
+{
+    memset(&s_exec, 0, sizeof(s_exec));
+    static int dummy_link;
+    s_exec.safety = (SafetyLinkClass *)&dummy_link;
+    g_stub_force_link_up = false;
+    memset(g_stub_g3_ct_mask, 0, sizeof(g_stub_g3_ct_mask));
+    g_stub_g3_ct_mask[0] = 0x01u;
+    g3_stub_params(true, 1, 0.0f, true, false);
+    g3_link(true, 500u, 12.0f, 0.0f, 0.0f);
+}
+static void g3_wiring_done(void)
+{
+    g_stub_g3_nrows = 0;
+    memset(g_stub_g3_ct_mask, 0, sizeof(g_stub_g3_ct_mask));
+    memset(&g_stub_safety_st, 0, sizeof(g_stub_safety_st));
+    g_stub_safety_rc = ESP_FAIL;
+    g_stub_force_link_up = true;
+    s_exec.safety = NULL;
+}
+/* LOW-2: executor_task_entry() is a for (;;) loop that is not host-drivable, so the two guard 3 call sites are pinned by
+ * a source scan of its comment-stripped body: the per-tick refresh must come before the per-zone guard input fill,
+ * and the fill must come before that zone's thermal_guard_tick(). Without these the wiring tests above would pass
+ * while the executor never fed guard 3 any CT evidence. */
+static void test_guard3_call_sites_in_executor_loop(void)
+{
+    TEST_SECTION("g3lag: executor_task_entry() calls guard3_ct_refresh() once per tick and guard3_fill_input() before each zone's guard tick");
+    char *text = profile_executor_c_read_source();
+    if (!text) { TEST_CHECK(false, "could not locate drivers/control/profile_executor.c to source-scan"); return; }
+    char *code = pe_strip_c_comments(text);
+    free(text);
+    if (!code) { TEST_CHECK(false, "malloc for the comment-stripped profile_executor.c failed"); return; }
+    const char *b = strstr(code, "void executor_task_entry(void *arg)");
+    const char *e = b ? strstr(b + 1, "void watchdog_task_entry(void *arg)") : NULL;
+    if (!b || !e) { TEST_CHECK(false, "sanity: executor_task_entry() body not findable"); free(code); return; }
+    const char *r = strstr(b, "guard3_ct_refresh(");
+    const char *f = strstr(b, "guard3_fill_input(&gin, zi, raw_c[zi], dt_s, zone_guard_exempt)");
+    const char *t = f ? strstr(f, "thermal_guard_tick(") : NULL;
+    TEST_CHECK(r && r < e, "MUST GO RED if executor_task_entry() stops calling guard3_ct_refresh()");
+    TEST_CHECK(f && f < e, "MUST GO RED if executor_task_entry() stops calling guard3_fill_input() with the zone's raw reading and dt_s");
+    TEST_CHECK(r && f && r < f, "the refresh runs before the first fill (one link read per tick, ahead of the per-zone loop)");
+    TEST_CHECK(t && t < e, "the fill runs before that zone's thermal_guard_tick()");
+    free(code);
+}
+
+static void test_guard3_executor_wiring(void)
+{
+    TEST_SECTION("g3lag executor wiring: response time, full-power rate at temperature, neighbour duty, CT evidence reach the guard input");
+    thermal_guard_input_t g;
+
+    /* response time = max(this run's measured first response, identified dead time); 0 when neither */
+    g3_wiring_reset();
+    g = g3_fill(0, 100.0f);
+    TEST_CHECK_NEAR(g.response_time_s, 0.0f, 1e-6f, "no model, no autotune: response time unknown (0)");
+    s_exec.zones[0].ff_enabled = true; s_exec.zones[0].ff_dead_time_s = 18.0f;
+    g = g3_fill(0, 100.0f);
+    TEST_CHECK_NEAR(g.response_time_s, 18.0f, 1e-4f, "identified dead time alone is the response time");
+    s_exec.at_bp[0].enabled = true; s_exec.at_bp[0].bp.resp.l_meas_s = 137.0f;
+    g = g3_fill(0, 100.0f);
+    TEST_CHECK_NEAR(g.response_time_s, 137.0f, 1e-4f, "this run's measured first response (137 s) wins over a short dead time (18 s)");
+    s_exec.zones[0].ff_dead_time_s = 200.0f;
+    g = g3_fill(0, 100.0f);
+    TEST_CHECK_NEAR(g.response_time_s, 200.0f, 1e-4f, "a longer identified dead time wins over a shorter measured response");
+    s_exec.zones[0].ff_enabled = false;
+    g = g3_fill(0, 100.0f);
+    TEST_CHECK_NEAR(g.response_time_s, 137.0f, 1e-4f, "without a model the measured first response is used (the at_bp branch)");
+
+    /* full-power rate AT the zone's temperature: 60 x max(K - (T - Tamb), 0.05 K) / tau */
+    g3_wiring_reset();
+    s_exec.ambient_c = 20.0f;
+    s_exec.zones[0].ff_enabled = true; s_exec.zones[0].ff_k_dc = 1300.0f; s_exec.zones[0].ff_tau_s = 600.0f;
+    g = g3_fill(0, 20.0f);
+    TEST_CHECK_NEAR(g.full_power_rate_c_per_min, 130.0f, 1e-2f, "cold: 60 x 1300 / 600 = 130 C/min");
+    g = g3_fill(0, 1000.0f);
+    TEST_CHECK_NEAR(g.full_power_rate_c_per_min, 60.0f * (1300.0f - 980.0f) / 600.0f, 1e-2f, "at 1000 C the full-power rate is 60 x (K - 980) / tau = 32 C/min, not K/tau");
+    g = g3_fill(0, 1400.0f);
+    TEST_CHECK_NEAR(g.full_power_rate_c_per_min, 60.0f * 0.05f * 1300.0f / 600.0f, 1e-2f, "beyond K the floor (5 percent of K) applies");
+    s_exec.zones[0].ff_enabled = false;
+    g = g3_fill(0, 100.0f);
+    TEST_CHECK_NEAR(g.full_power_rate_c_per_min, 0.0f, 1e-6f, "no model: rate unknown (0)");
+
+    /* neighbour duty: mean of the OTHER active, guarded zones (L1) */
+    g3_wiring_reset();
+    s_exec.zones[0].active = s_exec.zones[1].active = s_exec.zones[2].active = true;
+    s_exec.zones[1].duty = 0.6f; s_exec.zones[2].duty = 0.2f;
+    g = g3_fill(0, 100.0f);
+    TEST_CHECK_NEAR(g.other_zones_duty, 0.4f, 1e-5f, "other_zones_duty is the mean duty of the other active zones");
+    s_exec.zones[2].monitor_only = true; s_exec.zones[2].duty = 1.0f;
+    g = g3_fill(0, 100.0f);
+    TEST_CHECK_NEAR(g.other_zones_duty, 0.6f, 1e-5f, "a monitor-only / on-off (guard-exempt) zone at duty 1.0 is not counted as coupled heat");
+
+    /* CT evidence */
+    g3_wiring_reset();
+    g = g3_fill(0, 100.0f);
+    TEST_CHECK(g.ct_evidence && !g.ct_stale && g.ct_current_a > 11.9f && g.ct_current_a < 12.1f, "fresh link + calibrated unshared CT: evidence, zone current 12 A");
+    TEST_CHECK_NEAR(g.ct_weld_threshold_a, 1.5f, 1e-6f, "threshold = the 1.5 A absolute minimum when i_present_a is unset");
+    TEST_CHECK(!g.ct_veto, "M1: no veto until the CT has read on-current with the relay on this run");
+    s_exec.zones[0].heater_state.relay_on = true;
+    g = g3_fill(0, 100.0f);
+    TEST_CHECK(g.ct_veto, "M1: relay on and 12 A >= threshold: the CT is plausible, it may veto the rate path");
+    s_exec.zones[0].heater_state.relay_on = false;
+    g3_link(true, 500u, 0.0f, 0.0f, 0.0f);
+    g = g3_fill(0, 100.0f);
+    TEST_CHECK(g.ct_veto, "M1: the latch stays after the relay opens (current decayed to 0)");
+    memset(s_exec.g3_on_a, 0, sizeof(s_exec.g3_on_a)); /* what run start does */
+    g = g3_fill(0, 100.0f);
+    TEST_CHECK(!g.ct_veto, "M1: cleared at run start");
+    /* threshold above the observed on-current: no veto (i_present_a 20 A, CT only ever read 12 A) */
+    g3_stub_params(true, 1, 20.0f, true, false);
+    g3_link(true, 500u, 12.0f, 0.0f, 0.0f);
+    s_exec.zones[0].heater_state.relay_on = true;
+    g = g3_fill(0, 100.0f);
+    TEST_CHECK_NEAR(g.ct_weld_threshold_a, 20.0f, 1e-4f, "i_present_a above 1.5 A is the threshold");
+    TEST_CHECK(g.ct_evidence && !g.ct_veto, "M1: threshold (20 A) above the observed on-current (12 A): no veto, the rate path stays active");
+    s_exec.zones[0].heater_state.relay_on = false;
+
+    /* MED-1: the latch expires after GUARD3_VETO_EXPIRE_S (30 s) of relay-on time with a fresh link and no on-current */
+    g3_wiring_reset();
+    s_exec.zones[0].heater_state.relay_on = true;
+    g = g3_fill(0, 100.0f);
+    TEST_CHECK(g.ct_veto, "MED-1 setup: 12 A with the relay on latches the veto");
+    g3_link(true, 500u, 0.0f, 0.0f, 0.0f); /* the sense wire breaks: current frozen at 0 on a fresh link */
+    for (int i = 0; i < 29; i++) g = g3_fill(0, 100.0f);
+    TEST_CHECK(g.ct_veto, "MED-1: 29 s on with no current: the latch is still held");
+    g = g3_fill(0, 100.0f);
+    TEST_CHECK(!g.ct_veto && g.ct_evidence, "MED-1: at 30 s on with no current the latch clears (no veto, evidence still fresh)");
+    g3_link(true, 500u, 12.0f, 0.0f, 0.0f);
+    g = g3_fill(0, 100.0f);
+    TEST_CHECK(g.ct_veto, "MED-1: current seen again with the relay on re-latches the normal way");
+
+    /* short on-pulses with current present never clear it: 10 s on at 12 A, 20 s off at 0 A, many cycles */
+    g3_wiring_reset();
+    for (int cyc = 0; cyc < 12; cyc++) {
+        s_exec.zones[0].heater_state.relay_on = true;  g3_link(true, 500u, 12.0f, 0.0f, 0.0f);
+        for (int i = 0; i < 10; i++) g = g3_fill(0, 100.0f);
+        s_exec.zones[0].heater_state.relay_on = false; g3_link(true, 500u, 0.0f, 0.0f, 0.0f);
+        for (int i = 0; i < 20; i++) g = g3_fill(0, 100.0f);
+    }
+    TEST_CHECK(g.ct_veto, "MED-1: 12 time-proportioned cycles of 10 s on with current present never clear the latch (relay-off ticks do not count)");
+
+    /* production time-proportioning pulses are shorter than 30 s (60 s window, 10 s minimum on): on-time without
+     * current accumulates ACROSS pulses, and a pulse that shows current resets it */
+    g3_wiring_reset();
+    s_exec.zones[0].heater_state.relay_on = true;
+    g = g3_fill(0, 100.0f); /* 12 A: latch */
+    for (int pulse = 0; pulse < 3; pulse++) {
+        g3_link(true, 500u, 0.0f, 0.0f, 0.0f);
+        s_exec.zones[0].heater_state.relay_on = true;
+        for (int i = 0; i < 10; i++) g = g3_fill(0, 100.0f);
+        s_exec.zones[0].heater_state.relay_on = false;
+        for (int i = 0; i < 20; i++) g = g3_fill(0, 100.0f);
+        if (pulse == 1) TEST_CHECK(g.ct_veto, "MED-1: two 10 s pulses with no current (20 s accumulated): latch held");
+    }
+    TEST_CHECK(!g.ct_veto, "MED-1: three 10 s pulses with no current (30 s accumulated across pulses): latch cleared");
+    g3_wiring_reset();
+    s_exec.zones[0].heater_state.relay_on = true;
+    g = g3_fill(0, 100.0f);
+    g3_link(true, 500u, 0.0f, 0.0f, 0.0f);
+    for (int i = 0; i < 25; i++) g = g3_fill(0, 100.0f);
+    g3_link(true, 500u, 12.0f, 0.0f, 0.0f);
+    g = g3_fill(0, 100.0f); /* current seen while on: accumulation restarts */
+    g3_link(true, 500u, 0.0f, 0.0f, 0.0f);
+    for (int i = 0; i < 25; i++) g = g3_fill(0, 100.0f);
+    TEST_CHECK(g.ct_veto, "MED-1: current at or above the threshold while on resets the accumulation (25 + 25 s with a sighting between)");
+
+    /* stale ticks neither count toward the 30 s nor reset it */
+    g3_wiring_reset();
+    s_exec.zones[0].heater_state.relay_on = true;
+    g = g3_fill(0, 100.0f);
+    g3_link(true, 500u, 0.0f, 0.0f, 0.0f);
+    for (int i = 0; i < 20; i++) g = g3_fill(0, 100.0f);
+    g3_link(false, 500u, 0.0f, 0.0f, 0.0f); /* link down for 100 s */
+    for (int i = 0; i < 100; i++) g = g3_fill(0, 100.0f);
+    TEST_CHECK(g.ct_stale && g.ct_veto == false && g.ct_evidence == false, "MED-1: a stale tick carries no evidence and no veto");
+    g3_link(true, 500u, 0.0f, 0.0f, 0.0f);
+    for (int i = 0; i < 9; i++) g = g3_fill(0, 100.0f);
+    TEST_CHECK(g.ct_veto, "MED-1: 20 fresh + 100 stale + 9 fresh seconds = 29 s counted: latch held (stale ticks do not count)");
+    g = g3_fill(0, 100.0f);
+    TEST_CHECK(!g.ct_veto, "MED-1: the 30th counted second clears it (stale ticks did not reset the count either)");
+
+    /* after the latch clears the guard's rate path is no longer vetoed: end to end through the real guard */
+    {
+        g3_wiring_reset();
+        s_exec.zones[0].heater_state.relay_on = true;
+        g = g3_fill(0, 100.0f);
+        g3_link(true, 500u, 0.0f, 0.0f, 0.0f);
+        for (int i = 0; i < 30; i++) g = g3_fill(0, 100.0f);
+        TEST_CHECK(!g.ct_veto, "MED-1 end-to-end setup: latch cleared by a dead sensor");
+        thermal_guard_cfg_t cfg;
+        memset(&cfg, 0, sizeof(cfg));
+        cfg.max_temp_c = 1300.0f; cfg.min_temp_c = -20.0f; cfg.sanity_rate_c_per_min = 20.0f;
+        cfg.runaway_rate_c_per_min = 1.0f; cfg.off_settle_s = 120.0f; cfg.runaway_margin_c = 500.0f; /* isolate the rate path */
+        thermal_guard_state_t gs;
+        thermal_guard_reset(&gs);
+        s_exec.zones[0].heater_state.relay_on = false;
+        float t = 300.0f;
+        bool tripped = false;
+        int at = 0;
+        for (int i = 1; i <= 80 && !tripped; i++) { /* 10 s ticks, heat off, 3 C/min welded rise */
+            t += 0.5f;
+            thermal_guard_input_t in = g3_fill(0, t);
+            in.sensor_ok = true; in.measurement_c = t; in.setpoint_c = 500.0f; in.commanded_duty = 0.0f;
+            in.dt_s = 10.0f; in.no_setpoint = true;
+            tripped = thermal_guard_tick(&gs, &cfg, &in);
+            if (tripped) at = i;
+        }
+        TEST_CHECK(tripped && gs.reason == THERMAL_GUARD_TRIP_RUNAWAY, "MED-1: after the dead-sensor latch clears, a 3 C/min weld trips guard 3 (the veto no longer suppresses the rate path)");
+        TEST_CHECK(at >= 40 && at <= 46, "MED-1: the rate-path trip lands at the 300 s settle plus two 60 s windows (tick 40-46)");
+    }
+
+    /* probe refusals */
+    g3_wiring_reset(); g3_stub_params(false, 0, 0.0f, true, false);
+    g = g3_fill(0, 100.0f);
+    TEST_CHECK(!g.ct_evidence && !g.ct_stale, "ct_installed unset: no CT evidence");
+    g3_wiring_reset(); g3_stub_params(true, 0, 0.0f, true, false);
+    g = g3_fill(0, 100.0f);
+    TEST_CHECK(!g.ct_evidence && !g.ct_stale, "ct_installed = 0: no CT evidence");
+    g3_wiring_reset(); g3_stub_params(true, 1, 0.0f, true, true);
+    g = g3_fill(0, 100.0f);
+    TEST_CHECK(!g.ct_evidence && !g.ct_stale, "summed topology: no CT evidence");
+    g3_wiring_reset(); g3_stub_params(true, 1, 0.0f, false, false);
+    g = g3_fill(0, 100.0f);
+    TEST_CHECK(!g.ct_evidence && !g.ct_stale, "uncalibrated k_ct: no CT evidence");
+    g3_wiring_reset(); g_stub_g3_ct_mask[1] = 0x01u;
+    g = g3_fill(0, 100.0f);
+    TEST_CHECK(!g.ct_evidence && !g.ct_stale, "CT shared with another zone: no CT evidence");
+    g3_wiring_reset(); g3_link(false, 500u, 12.0f, 0.0f, 0.0f);
+    g = g3_fill(0, 100.0f);
+    TEST_CHECK(!g.ct_evidence && g.ct_stale, "link down: stale (no evidence, sustain counter neither counts nor resets)");
+    g3_wiring_reset(); g3_link(true, SAFETY_LINK_AGE_NEVER, 12.0f, 0.0f, 0.0f);
+    g = g3_fill(0, 100.0f);
+    TEST_CHECK(!g.ct_evidence && g.ct_stale, "link status age 'never': stale");
+    g3_wiring_reset(); g3_link(true, 5000u, 12.0f, 0.0f, 0.0f);
+    g = g3_fill(0, 100.0f);
+    TEST_CHECK(!g.ct_evidence && g.ct_stale, "link status 5 s old (> 3 s): stale, the temperature path stays armed");
+    g3_wiring_reset(); g3_link(true, 500u, NAN, 0.0f, 0.0f);
+    g = g3_fill(0, 100.0f);
+    TEST_CHECK(!g.ct_evidence && g.ct_stale, "NaN current: stale, never judged");
+    g3_wiring_reset(); g_stub_g3_ct_mask[0] = 0x03u; g3_link(true, 500u, 5.0f, 7.0f, 0.0f);
+    g = g3_fill(0, 100.0f);
+    TEST_CHECK(g.ct_evidence && g.ct_current_a > 11.9f && g.ct_current_a < 12.1f, "multi-channel mask: the zone's current is the sum of its channels (5 + 7 A)");
+    g3_wiring_reset(); g3_stub_params(true, 1, 4.0f, true, false);
+    g = g3_fill(0, 100.0f);
+    TEST_CHECK_NEAR(g.ct_weld_threshold_a, 4.0f, 1e-5f, "i_present_a 4 A (above the 1.5 A floor) is the weld threshold");
+    g3_wiring_done();
+}
+
 static void test_authority_block_at_partial_duty_guard3_arms_and_trips_on_a_welded_relay(void)
 {
     TEST_SECTION("MANDATORY negative test (defect 1): an authority block at duty 0.5, driven through the "
@@ -10222,7 +10521,7 @@ static void test_authority_block_at_partial_duty_guard3_arms_and_trips_on_a_weld
     float measurement_c = 25.0f;
     bool tripped = false;
     thermal_guard_trip_t reason = THERMAL_GUARD_TRIP_NONE;
-    for (int i = 0; i < 200 && !tripped; i++) {
+    for (int i = 0; i < 130 && !tripped; i++) { /* H1: the margin (20 C, +1 C/tick) fires at the configured 120 s off settle (tick ~122); the rate path would need 300 s */
         zone_runtime_t *z = &s_exec.zones[0];
         float intended_duty = 0.5f;
         bool want_relay_on = heater_output_duty(&z->heater_state, &z->heater_cfg, intended_duty,
@@ -17027,6 +17326,8 @@ void run_test_profile_executor_prestart(void)
     test_guard7_catches_a_frozen_sensor_at_partial_duty_with_the_fix();
     test_duty_zero_leaves_1_2_7_disarmed_and_3_armed();
     test_authority_block_at_partial_duty_guard3_arms_and_trips_on_a_welded_relay();
+    test_guard3_executor_wiring();
+    test_guard3_call_sites_in_executor_loop();
     test_healthy_ramp_lag_does_not_false_trip_guard1();
     test_healthy_ramp_lag_still_trips_without_the_rate_cap();
     test_dwell_lag_still_requires_the_full_configured_rate();
@@ -19161,8 +19462,12 @@ static void test_e3i_normal_run_unchanged(void)
     set_test_thermo_reading(0, ATP_T0_C);
     s_test_profiles_http_get_out = p;
     char err[160] = {0};
+    s_exec.g3_on_a[0] = 9.0f; /* a previous run saw this zone's CT on-current */
+    s_exec.g3_noi_s[0] = 20.0f; /* and had accumulated relay-on time without current */
     TEST_CHECK(profile_executor_run(0, err, sizeof(err)), err[0] ? err : "normal run starts");
     TEST_CHECK(!s_exec.at_bp[0].enabled && !s_exec.at_bp[1].enabled, "no zone of a normal run has a bootstrap PI state");
+    TEST_CHECK(s_exec.g3_on_a[0] == 0.0f, "g3lag M1: a new run starts with an empty CT on-current latch (no inheritance from the previous run)");
+    TEST_CHECK(s_exec.g3_noi_s[0] == 0.0f, "g3lag MED-1: a new run starts with no accumulated relay-on time without current");
     float t = ATP_T0_C, max_duty = 0.0f;
     int relay_ticks = 0;
     for (int k = 0; k < 1500; k++) {
@@ -19177,8 +19482,12 @@ static void test_e3i_normal_run_unchanged(void)
 
     /* An autotune run whose zone is NOT a bootstrap zone: fixed gains, no cap. */
     bool ok = false;
+    s_exec.g3_on_a[0] = 7.0f;
+    s_exec.g3_noi_s[0] = 20.0f;
     e3i_start(false, ATP_MAX_TEMP_C, err, sizeof(err), &ok);
     TEST_CHECK(ok, err[0] ? err : "autotune run with a fixed-gain zone starts");
+    TEST_CHECK(s_exec.g3_on_a[0] == 0.0f, "g3lag M1: the latch is cleared at the start of an autotune run too");
+    TEST_CHECK(s_exec.g3_noi_s[0] == 0.0f, "g3lag MED-1: the accumulation is cleared at the start of an autotune run too");
     s_exec.zones[0].pid_cfg.kp = 0.5f; /* a gain that would saturate the cold cap at once if it applied */
     s_exec.zones[0].pid_cfg.ki = 0.0005f;
     t = ATP_T0_C; max_duty = 0.0f;

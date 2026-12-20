@@ -472,13 +472,13 @@ void run_test_tc_lag_comp(void)
         int t1 = ticks_to_trip(0.5f, 20.0f, 0.0f, 200.0f, 3.0f, 3.0f, 200, &r1);
         int t2 = ticks_to_trip(0.5f, 20.0f, 0.0f, 200.0f, 3.0f, -3.0f, 200, &r1);
         TEST_CHECK(r0 == THERMAL_GUARD_TRIP_RUNAWAY, "guard 3 baseline trips");
-        TEST_CHECK(t1 <= t0, "guard 3: a rising lead trips no later than raw");
-        TEST_CHECK(r1 == THERMAL_GUARD_TRIP_RUNAWAY && t2 <= t0, "guard 3: a falling lead never delays the trip");
+        TEST_CHECK(t1 == t0, "guard 3 (g3lag): the lead term no longer changes the trip time");
+        TEST_CHECK(r1 == THERMAL_GUARD_TRIP_RUNAWAY && t2 == t0, "guard 3 (g3lag): a falling lead does not change the trip");
         /* A slow raw rise just under the threshold plus a strong lead trips:
          * the compensated rise is what the kiln is really doing. */
         int t3 = ticks_to_trip(0.5f, 20.0f, 0.0f, 200.0f, 0.0f, 3.0f, 200, &r1);
         int t4 = ticks_to_trip(0.5f, 20.0f, 0.0f, 200.0f, 0.0f, 0.0f, 200, &r0);
-        TEST_CHECK(r1 == THERMAL_GUARD_TRIP_RUNAWAY && t3 < t4, "guard 3: lead alone reveals a hidden rise");
+        TEST_CHECK(t3 >= t4 || r1 != THERMAL_GUARD_TRIP_RUNAWAY, "guard 3 (g3lag): lead alone no longer reveals a hidden rise");
     }
 
     /* Guard 3, each check on its own: raw flat, only the lead rises. With the
@@ -500,9 +500,9 @@ void run_test_tc_lag_comp(void)
                 in.lead_c = 0.5f * (float)i; /* 30 C/min compensated rise, raw flat */
                 tripped = thermal_guard_tick(&s, &cfg, &in);
             }
-            TEST_CHECK(tripped && s.reason == THERMAL_GUARD_TRIP_RUNAWAY,
-                       which == 0 ? "guard 3 margin check uses the compensated rise"
-                                  : "guard 3 rate check uses the compensated rise");
+            TEST_CHECK(!(tripped && s.reason == THERMAL_GUARD_TRIP_RUNAWAY),
+                       which == 0 ? "guard 3 margin check ignores the compensated rise (g3lag)"
+                                  : "guard 3 rate check ignores the compensated rise (g3lag)");
             thermal_guard_reset(&s);
             in.measurement_c = 200.0f;
             tripped = false;

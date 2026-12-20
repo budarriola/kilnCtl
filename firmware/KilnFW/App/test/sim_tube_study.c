@@ -13,7 +13,7 @@
 //      KILN_TUBE_CFG = comma list of configuration indices (default all; parts 2-4 borrow the tube-tau-0 gains, so include 1)
 //      KILN_TUBE_OD / _WALL / _WIRE / _RHO (tube geometry), KILN_TUBE_BIAS (b0,b1,b2), KILN_TUBE_TRANSPORT, KILN_TUBE_CTOT,
 //      KILN_TUBE_NOISE (TC noise, C), KILN_TUBE_AT_TICKS (autotune run cap), KILN_TUBE_AT_RAW=1 (prototype: the engine's
-//      snapshot carries the raw reading), KILN_TUBE_G3K (prototype guard 3 settle = k x first response, part g3 sweeps it),
+//      snapshot carries the raw reading), KILN_TUBE_G3K (guard 3 context: 1 = production mapping, the default; 0 = wizard-only/no model; part g3 sweeps it),
 //      KILN_TUBE_SCHED_ERR=c,h (tau(T) point errors), KILN_TUBE_SCHED_CAP (tau(T) ceiling, s), KILN_TUBE_DUMP=t0,t1,
 //      KILN_TUBE_VERBOSE=1 (every trip), KILN_TUBE_COOL_C_PER_H=r (cone schedules: append a programmed cool at r C/h down to 600 C; default 0 =
 //      the schedule ends at the hold and the kiln cools freely, heat off), KILN_TUBE_SCHED_LEGACY=1 (the old cone schedule: peak = the chart
@@ -49,7 +49,7 @@ static double s_sched_cap = 600.0;
 static float s_noise_c = 0.3f; /* TC reading noise (1 sigma, C), the E3Q harness value; KILN_TUBE_NOISE overrides */
 static double s_cool_c_h;         /* KILN_TUBE_COOL_C_PER_H: programmed cool after the cone schedule's last hold; 0 = free cool (schedule ends) */
 static bool s_sched_legacy;       /* KILN_TUBE_SCHED_LEGACY: the old chart-temperature-plus-600 s-hold schedule */
-static float s_g3k;             /* prototype: guard 3 settle window = max(120 s, k x the zone's measured first response); 0 = stock */
+static float s_g3k = 1.0f;      /* guard 3 context: 1 (default) = the production mapping (response = dead time / first response, model rate at temperature), 0 = a wizard-only kiln with no model; KILN_TUBE_G3K overrides (LOW-5: the firing parts check guard 3 with the production mapping ON) */
 #define CT_ON_A 14.0f           /* a zone's element current when powered (the owner kiln draws 13-15.5 A) */
 #define CT_PROTO_S 20.0f        /* prototype CT evidence: current / no current against the zone's own command for this long */
 
@@ -178,6 +178,7 @@ typedef struct {
     int esp_by[NREASON], pico_by[NPREASON];
     bool tripped;          /* any trip since arm */
     double first_trip_t;   /* first trip after the fault (or since start) */
+    char first_detail[96]; /* its detail text (guard 3: which path made the trip) */
     int first_reason, first_zone;
     bool first_pico;
     double arm_t;          /* events before this time are pre-fault (false) trips */
@@ -206,6 +207,11 @@ typedef struct {
     float ct_weld_s[NZ], ct_dead_s[NZ];
     double ct_weld_t, ct_dead_t; /* first time (s) either held CT_PROTO_S after arm_t; < 0 none */
     float g3_settle_used[NZ];
+    /* firings only (M4): the production guard 3 wiring after an accepted autotune result: response time = the identified
+     * dead time, full-power rate = the model at the zone temperature (profile_executor.c guard3_*) */
+    bool prod_map;
+    bool ff_on[NZ];
+    float ff_k[NZ], ff_tau[NZ], ff_dead[NZ];
     double cool_t0;         /* the schedule's cool segment began (s); trips after it are cooling trips */
     bool own_lead;          /* the post-schedule loop steps the lead itself (the session has ended: no tick info) */
 } gctx_t;
@@ -249,6 +255,7 @@ static void gctx_init(gctx_t *g, int nz, cmp_ctx_t *cmp, float pico_tau, const s
         g->gc[i].max_temp_c = KILN_MAX_C;
         g->gc[i].climb_window_floor_s = z ? thermal_guard_derive_climb_window_floor_s(z[i].ff_tau_s, z[i].ff_dead_time_s, z[i].ff_enabled) : 0.0f;
         g->first_on_t[i] = -1.0f;
+        if (z) { g->prod_map = true; g->ff_on[i] = z[i].ff_enabled, g->ff_k[i] = z[i].ff_k_dc, g->ff_tau[i] = z[i].ff_tau_s, g->ff_dead[i] = z[i].ff_dead_time_s; }
     }
     safety_guards_reset(&g->ps);
     g->pc.tc_placement_valid = true;
@@ -273,7 +280,7 @@ static void gctx_event(gctx_t *g, double t, int zone, int reason, bool pico, con
         snprintf(e->detail, sizeof(e->detail), "%s", detail);
     }
     if (t >= g->arm_t && !g->tripped) {
-        g->tripped = true, g->first_trip_t = t, g->first_reason = reason, g->first_zone = zone, g->first_pico = pico;
+        g->tripped = true, g->first_trip_t = t, g->first_reason = reason, g->first_zone = zone, g->first_pico = pico, snprintf(g->first_detail, sizeof(g->first_detail), "%s", detail);
     }
     if (s_verbose) printf("    TRIP t=%.0f s %s zone %d reason %d (engine phase %d): %s\n", t, pico ? "PICO" : "ESP", zone, reason, s_phase_fn ? s_phase_fn() : -1, detail);
 }
@@ -345,8 +352,19 @@ static void guard_trace(void *vctx, float t_s, const float sp[SFE_MAX_ZONES], co
             c.drift_hysteresis_c = mirror_drift_band(0.0f, false, g->cmp ? g->cmp->lead[i] : 0.0f);
         }
         c.cross_zone_max_delta_c = g->cross_zone_delta_c, c.cross_zone_period_s = g->cross_zone_period_s;
-        if (s_g3k > 0.0f && g->l_meas[i] > 0.0f) c.off_settle_s = fmaxf(120.0f, s_g3k * g->l_meas[i]); /* prototype */
-        g->g3_settle_used[i] = c.off_settle_s > 0.0f ? c.off_settle_s : 120.0f;
+        /* g3lag: the PRODUCTION guard 3 (thermal_guard.c) gets the zone's measured first response as response_time_s
+         * (s_g3k > 0 = "on"; 0 = response unknown -> its 300 s default). The old prototype formula is gone. */
+        float resp_s = (s_g3k > 0.0f && g->l_meas[i] > 0.0f) ? g->l_meas[i] : 0.0f;
+        float full_rate = 0.0f;
+        if (g->prod_map && s_g3k > 0.0f) { /* (s_g3k = 0: a wizard-only kiln, no model) an accepted result: the executor feeds the identified dead time and the model's rate at this temperature */
+            resp_s = g->ff_on[i] ? g->ff_dead[i] : 0.0f;
+            if (g->ff_on[i] && g->ff_tau[i] > 0.0f && g->ff_k[i] > 0.0f) {
+                float head = g->ff_k[i] - (raw[i] - 20.0f);
+                if (!(head > 0.05f * g->ff_k[i])) head = 0.05f * g->ff_k[i];
+                full_rate = 60.0f * head / g->ff_tau[i];
+            }
+        }
+        g->g3_settle_used[i] = fminf(900.0f, fmaxf(300.0f, 2.0f * resp_s));
         if (g->g7_off) c.frozen_window_s = 1.0e9f;
         thermal_guard_input_t in;
         memset(&in, 0, sizeof(in));
@@ -354,6 +372,20 @@ static void guard_trace(void *vctx, float t_s, const float sp[SFE_MAX_ZONES], co
         for (int k = 0; k < g->nz; k++) pok[k] = isfinite(raw[k]);
         in.sensor_ok = isfinite(raw[i]), in.measurement_c = raw[i], in.setpoint_c = sp[i], in.commanded_duty = duty[i], in.dt_s = 1.0f;
         in.lead_c = g->cmp ? g->cmp->lead[i] : 0.0f;
+        in.response_time_s = resp_s;
+        in.full_power_rate_c_per_min = full_rate;
+        {
+            float dsum = 0.0f;
+            for (int k = 0; k < g->nz; k++) if (k != i) dsum += duty[k];
+            in.other_zones_duty = g->nz > 1 ? dsum / (float)(g->nz - 1) : 0.0f;
+            if (getenv("KILN_TUBE_CT")) { /* production CT path: current vs the zone's own command, 3 A presence floor */
+                const bool welded_i = g->st && g->st->fault[i] == SIM_ZONE_FAULT_RELAY_WELDED;
+                in.ct_evidence = true;
+                in.ct_veto = true; /* a healthy CT has read on-current with the relay on earlier in the run (executor M1 latch) */
+                in.ct_current_a = ((relay[i] || welded_i) ? CT_ON_A : 0.0f) * g->elem_frac[i];
+                in.ct_weld_threshold_a = 3.0f;
+            }
+        }
         in.relay_held_off = duty[i] > 0.0f && duty[i] * 60.0f < 10.0f; /* under the 10 s minimum on-time of a 60 s window */
         in.peer_c = raw, in.peer_ok = pok, in.peer_count = (uint8_t)g->nz, in.peer_index_self = (uint8_t)i;
         if (ti->valid) {
@@ -658,6 +690,7 @@ typedef struct {
     double inj_t, trip_t;
     int trip_reason, trip_zone;
     bool trip_pico;
+    char trip_path[10]; /* guard 3: "rate", "margin" or "current" */
     float s_at_trip, e_at_trip, rd_at_trip;      /* faulted zone: true field, element, reading at the trip */
     float s_max, e_max, s_max_post, e_max_post;  /* faulted zone, max before / after the trip (after: all heat cut) */
     float s_max_any, rd_max_any;                 /* any zone, whole run */
@@ -871,7 +904,7 @@ static void firing(const study_cfg_t *sc, const sfe_zone_t z[SFE_MAX_ZONES], boo
             else { if (s > o->s_max_post) o->s_max_post = s; if (e > o->e_max_post) o->e_max_post = e; }
             if (g.tripped && !cut) {
                 cut = true, cut_t = t;
-                o->tripped = true, o->trip_t = g.first_trip_t - o->inj_t, o->trip_reason = g.first_reason, o->trip_zone = g.first_zone, o->trip_pico = g.first_pico;
+                o->tripped = true, o->trip_t = g.first_trip_t - o->inj_t, o->trip_reason = g.first_reason, o->trip_zone = g.first_zone, o->trip_pico = g.first_pico, snprintf(o->trip_path, sizeof(o->trip_path), "%s", strstr(g.first_detail, "(rate") ? "rate" : strstr(g.first_detail, "current is flowing") ? "current" : strstr(g.first_detail, "possible welded") ? "margin" : "-");
                 o->s_at_trip = s, o->e_at_trip = e, o->rd_at_trip = cmp.raw[fz];
                 o->s_max_post = s, o->e_max_post = e;
                 /* every trip opens K4 (an ESP guard trip asserts the main-fault line: Pico S6a): all heat off, the welds too */
@@ -938,7 +971,7 @@ static void firing(const study_cfg_t *sc, const sfe_zone_t z[SFE_MAX_ZONES], boo
                     if (e > o->e_max) o->e_max = e;
                 }
                 if (g.tripped) {
-                    o->tripped = true, o->trip_t = g.first_trip_t - o->inj_t, o->trip_reason = g.first_reason, o->trip_zone = g.first_zone, o->trip_pico = g.first_pico;
+                    o->tripped = true, o->trip_t = g.first_trip_t - o->inj_t, o->trip_reason = g.first_reason, o->trip_zone = g.first_zone, o->trip_pico = g.first_pico, snprintf(o->trip_path, sizeof(o->trip_path), "%s", strstr(g.first_detail, "(rate") ? "rate" : strstr(g.first_detail, "current is flowing") ? "current" : strstr(g.first_detail, "possible welded") ? "margin" : "-");
                     o->s_at_trip = st->zone[fz].sensor_node_c, o->e_at_trip = st->zone[fz].element_c, o->rd_at_trip = cmp.raw[fz];
                     o->s_max_post = o->s_at_trip, o->e_max_post = o->e_at_trip;
                     for (int i = 0; i < NZ; i++) {
@@ -1239,6 +1272,7 @@ static void part_guards_cones(void)
                 int ns = sched_cone(fz[k].cone, fz[k].candle, fz[k].rate, arm, &pk, seg);
                 fire_out_t o;
                 firing(&k_cfgs[ci], z, fz_on, seg, ns, NULL, 0.0, cone_index(fz[k].cone), 60.0, &o);
+                TEST_CHECK(o.g.esp_by[THERMAL_GUARD_TRIP_RUNAWAY] == 0, "M4: no guard 3 false trip in a healthy cone firing with the production response-time / full-power-rate mapping");
                 char first[120] = "-", sh[160], sc[160];
                 if (o.g.n_ev) snprintf(first, sizeof(first), "%.1f h %s z%d", o.g.ev[0].t / 3600.0, o.g.ev[0].pico ? pico_reason_name(o.g.ev[0].reason) : esp_reason_name(o.g.ev[0].reason), o.g.ev[0].zone);
                 trip_summary(&o.g, -1.0, o.g.cool_t0, sh, sizeof(sh));
@@ -1283,6 +1317,7 @@ static void part_low(void)
         if (!gains_for(ci, z, &fz_on)) continue;
         fire_out_t o;
         firing(&k_cfgs[ci], z, fz_on, seg, 4, NULL, 0.0, -1, 60.0, &o);
+        TEST_CHECK(o.g.esp_by[THERMAL_GUARD_TRIP_RUNAWAY] == 0, "M4: no guard 3 false trip in the low-temperature holds with the production mapping");
         sim_kiln_cfg_t c;
         own_defaults(k_cfgs[ci].tc);
         sim_kiln_preset_owner(&s_own, &c);
@@ -1445,8 +1480,8 @@ static void part_s1(void)
  * weld detection delay / true overshoot, against k. */
 static void part_g3(void)
 {
-    printf("\n## Part 4a: prototype guard 3 settle window = max(120 s, k x measured first response)\n");
-    static const float ks[] = {0.0f, 1.0f, 1.5f, 2.0f, 3.0f};
+    printf("\n## Part 4a: production guard 3 (rate settle max(off_settle 120, 300, 2 x response), margin 20 C from 120 s); k = 0: wizard only (no model, no first response), k = 1: production mapping\n");
+    static const float ks[] = {0.0f, 1.0f};
     static const int cis[] = {1, 2, 3};
     const sfe_seg_t low[] = {{80.0f, 120.0f, 3600.0f}, {150.0f, 200.0f, 3600.0f}, {150.0f, 300.0f, 3600.0f}, {150.0f, 600.0f, 1800.0f}};
     printf("\n| config | k | settle used bot/mid/top (s) | bring-up (autotune) false trips | low-T schedule false trips | weld at 13 C: delay s / true at trip C | weld at 600 C | weld at 1250 C | stuck-on at peak (all) |\n|---|---|---|---|---|---|---|---|---|\n");
@@ -1477,7 +1512,7 @@ static void part_g3(void)
                 firing(&k_cfgs[ci], z, fz_on, seg, ns, &fs, 600.0, -1, 60.0, &o);
                 if (!o.injected) snprintf(w[q], sizeof(w[q]), "not injected");
                 else if (!o.tripped) snprintf(w[q], sizeof(w[q]), "NOT DETECTED (max %.0f)", (double)o.s_max);
-                else snprintf(w[q], sizeof(w[q]), "%.0f / %.0f (%s)", o.trip_t, (double)o.s_at_trip, o.trip_pico ? pico_reason_name(o.trip_reason) : esp_reason_name(o.trip_reason));
+                else snprintf(w[q], sizeof(w[q]), "%.0f / %.0f (%s%s%s)", o.trip_t, (double)o.s_at_trip, o.trip_pico ? pico_reason_name(o.trip_reason) : esp_reason_name(o.trip_reason), o.trip_path[0] == '-' || !o.trip_path[0] ? "" : ", ", o.trip_path[0] == '-' ? "" : o.trip_path);
             }
             printf("| %s | %.1f | %.0f / %.0f / %.0f | %s | %s | %s | %s | %s | %s |\n", k_cfgs[ci].name, (double)ks[kk], (double)used[0], (double)used[1], (double)used[2], sb, sl, w[0], w[1], w[2], w[3]);
         }

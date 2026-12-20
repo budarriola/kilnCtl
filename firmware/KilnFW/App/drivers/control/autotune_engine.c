@@ -691,6 +691,11 @@ static void autotune_engine_tick_locked_impl(const ThermoChannelSnapshot *pre_lo
          * default and keeps the existing directional test unchanged. */
         .relay_min_swing_c = (s_at.method == AUTOTUNE_METHOD_RELAY) ? (2.0f * s_at.relay_h) : 0.0f,
     };
+    /* g3lag: response_time_s / ct_evidence stay at their zero defaults for this single-zone step/relay engine on purpose. Guard 3
+     * arms only while the commanded duty is 0 (the step's cool-down/settling states and SR-10 held-off windows), where the 300 s
+     * unknown-response settle plus the two-window decay test and the 20 C margin apply; the engine has no measured first response
+     * of its own (the all-zones relay passes its l_meas_s), and the CT probe lives in the executor, whose zones this engine
+     * does not run alongside. */
     if (thermal_guard_tick(&AT_ZR().guard_state, &guard_cfg_this_tick, &gin)) {
         autotune_escalate_and_abort(AT_ZR().guard_state.reason, AT_ZR().guard_state.detail);
         return;
