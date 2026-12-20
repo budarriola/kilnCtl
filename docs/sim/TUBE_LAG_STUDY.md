@@ -209,7 +209,7 @@ Worst over-fire / under-fire on S over all zones and cones:
 | fixed60 plant, tau 0 | +0.18 / -0.01 | +0.09 / +0.02 | +0.10 / +0.03 |
 
 Reading it:
-- **Hold 0 lands within the 0.35 target on S for every configuration and cone** (-0.05 to +0.11). The measured reading is within 0.05 cone of S; tau 60 reads about 0.05 low.
+- **Hold 0 lands within the 0.35 target on S for every configuration and cone** (-0.05 to +0.11), but the plain hold-0 arm builds no dwell phase in the sim (no hold, the segment ends at the ramp), so it never exercised the arrival gate. The arm "hold 0 witness (1 s dwell)" gives the sim a 1 s dwell phase (`sfe_cfg_t.dwell1s_on`, what production enters for a 0-minute hold) and runs the hold clock: on the healthy owner presets it is identical to the plain arm (worst +0.09..+0.11 / -0.05..-0.03). The weak-zone rows below are where it matters. The measured reading is within 0.05 cone of S; tau 60 reads about 0.05 low.
 - **Hold 10 as a witness segment (hold clock B2, 2026-12-20) lands within +0.04 / +0.00 cone on S** on the owner preset (bare, tube tau 0, tube tau 60, tau(T)), all
   cones. The hold wall time is 598-603 s (the programmed 600 s; the hold-wall check is 590..660 s, see the note after this list). **The hold 10 plain rows are the control**: a
   segment that is not the witness peak segment keeps the all-zones hold clock, so the arrival gate stretches the real hold to 720-1025 s on the tubed configurations
@@ -222,7 +222,12 @@ Reading it:
   zone of 1) and is latched for the dwell; the gate, the stretch budget, the guard deferral and the finish-short latch still wait for every zone. The late zone therefore gets less
   than the programmed hold. Weak zone (`KILN_TUBE_PART=weak`: size_3h_3z preset, bottom element at 0.80 power, bootstrap gains, S offsets bottom / middle / top): cone 10 plain
   +0.28 / +0.82 / +0.82 with a 1454 s hold, B2 -0.27 / +0.06 / +0.07 with 598 s; cone 04 plain -0.02 / +0.16 / +0.16 (641 s), B2 -0.03 / +0.15 / +0.14; cones 06 and 6 have identical S offsets in both arms
-  (599 s both). Worst over / under over the four cones: B2 +0.15 / -0.27, plain +0.82 / -0.02.
+  (599 s both). Worst over / under over the four cones: B2 +0.15 / -0.27, plain +0.82 / -0.02. With a 0-minute dwell (1 s dwell phase, `KILN_TUBE_PART=weak`, S bottom / middle / top):
+  cone 10 plain +0.55 / +1.42 / +1.44 (1321 s), witness -0.39 / +0.05 / +0.06; cone 04 -0.12 / +0.08 / +0.07 both; cone 6 +0.01 / +0.19 / +0.19 both; cone 06 +0.02 both; worst over / under
+  witness +0.19 / -0.39, plain +1.44 / -0.12. The default run includes a reduced part (cone 10 only, about 3 s) with checks: witness arms worst over <= +0.35 and worst under >= -0.45
+  (a kiln with one element at 80 % power lands the weak zone 0.27-0.39 cone low and the others on target; the limit is not -0.35).
+- Stalled-zone case, outside the hold clock package (`KILN_TUBE_WEAK_FRAC=0.70`, report only): with the bottom element at 0.70 power both clocks fail. Cone 6 hold 10: witness -0.50 / +0.66 / +0.67 (901 s) against
+  plain +0.67 / +1.82 / +1.81 (3691 s); cone 10 hold 10 witness -0.03 / +2.23 / +2.24, hold 0 witness +0.93 / +3.25 / +3.25 with G1 heating failed x5; the zone stalls below the band and the schedule keeps waiting for it.
 - @C and @L read colder than S by construction (they lag the element/load): @C -0.09 to -0.45, @L -0.3 to -0.8 cone at hold 0. This is the observer-node offset
   `sim_witness` already tracks; it is not a firing error of S.
 - The cooling tail adds +0.02 to +0.16 cone on S in the 60 min after the end (more at the hotter cones).

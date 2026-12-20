@@ -333,19 +333,39 @@ side, WP3 stops and reports (sec 10).
   dwell timer runs during it): while dwelling it starts at goal - (trim_final - trim_now) and any gap
   to the zone temperature is a jump; it takes min(slew time, hold) of the hold, the rest holds at the
   goal. Ramp steps are by temperature (about 2 C, at most 60 s) and capped at 2000 per segment.
-  The hold is assumed to run to its nominal end (credit suppressed, sec 4.6). Hold clock (B2, owner
-  2026-12-20): on this witness peak segment only, the hold TIMER starts when the median driving zone
-  has arrived (2 of 3 zones within the 3 C arrival band, the first of 2, the only zone of 1;
-  `arrival_gate_median_arrived`, ride-through, guard-exempt, faulted and weak-released zones are not
-  counted, as in the gate) and is then latched for that dwell (`hold_clock_started`, cleared at dwell
-  entry, run start, clear_dwell and the autotune hold): a later dip does not restart it
-  (`hold_clock_wait_tick`). The arrival gate itself, its stretch budget, the guard deferral, the
-  finish-short latch (sec 4.7) and the weak-zone release keep the all-zones answer, so the schedule
-  still waits for the late zone; what remains is that the late zone gets LESS than the programmed hold
-  (hold minus its lateness after the median) and a firing whose arrivals are far apart lands that zone
-  cooler, while the other zones land on the design. Too-hot restarts still add heat work the forecast
-  ignores. Every other segment (bisque, anneal, plain ramp/hold) keeps the all-zones timer. The
-  preview says "Hold timer is waiting for zones" when the gate is waiting.
+  The hold is assumed to run to its nominal end (credit suppressed, sec 4.6). Hold clock (B2,
+  coordinator ruling 2026-12-20): on this witness peak segment only, the hold TIMER starts when the
+  median driving zone has arrived (2 of 3 zones within the 3 C arrival band, the first of 2, the only
+  zone of 1; `arrival_gate_median_arrived`). The zones counted are the gate's own (`arrival_gate_zone`):
+  inactive, faulted, ride-through, on/off and monitor-only zones (`profile_executor_zone_drives_run`)
+  and weak-released zones are not counted, and a stalled zone counts as ARRIVED (so with two of three
+  zones stalled the timer can start with no zone in band; the old gate had the same predicate). The
+  timer is then latched for that dwell (`hold_clock_started`, cleared at dwell entry, run start,
+  clear_dwell, resume after a pause and the autotune hold): a later dip does not restart it
+  (`hold_clock_wait_tick`). The rule applies only when witness sets are recorded for the run
+  (`witness_seg` is set by the setup route); a cone firing without sets keeps the all-zones timer
+  and the stretch. The arrival gate itself, its stretch budget, the guard deferral, the finish-short
+  latch (sec 4.7) and the weak-zone release keep the all-zones answer (they still see the late zone
+  waiting), but the DWELL ENDS at the nominal time even while the gate still reports waiting. What
+  remains: the late zone gets LESS than the programmed hold (the hold minus its lateness after the
+  median), and a firing whose arrivals are far apart lands that zone cooler, while the other zones
+  land on the design. When the hold ends with the gate still waiting, the largest miss of the zones
+  below the band is written to `target_shortfall_c` (dashboard "target not reached", firing stats)
+  and the run-level `finish_short_run` is set (status `finish_short`, the adaptive-tune exclusion);
+  no per-zone finish-short latch is set. A 0-minute witness peak dwell follows the same rule: it ends
+  when the median zone arrives instead of when every zone has. Too-hot restarts still add heat work
+  the forecast ignores. Every other segment (bisque, anneal, plain ramp/hold) keeps the all-zones
+  timer. The preview says "Hold timer is waiting for zones" when the gate is waiting. Known display
+  limit: the dashboard "Stretching: +X" is `arrival_wait_s`, which keeps growing while the gate
+  waits during a hold that is no longer stretched (the status field is also what the adaptive-tune
+  stretch exclusion reads, so zeroing it at the producer would change that exclusion; a clean fix
+  needs a separate field).
+  Known limitation (sec 4.4 forecast): the forecast treats a zone that is still climbing but not
+  stalled as already holding at setpoint for the remaining minutes. The old gate compensated by
+  extending the hold; the new rule does not, so a look taken mid-dwell overestimates the late zone's
+  heat work (measured on size_3h_3z with the bottom element at 0.80 power, cone 10: that zone lands
+  0.27 cone low at hold 10 and 0.39 low at hold 0, the others on target, against +0.8 to +1.4 over
+  with the all-zones clock). Follow-up: treat a not-yet-arrived zone like a stalled zone for r_need.
 - **Driving sets:** the sets observed this firing, or only the pinned set when one is pinned. A
   never-observed set does not drive. A driving set uses its offset in use.
 - **Capping zones:** every relay-driving zone of the run plus every zone with a set (monitor-only
