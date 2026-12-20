@@ -730,10 +730,38 @@ esp_err_t autotune_start_post_handler(httpd_req_t *req)
 
 esp_err_t autotune_abort_post_handler(httpd_req_t *req)
 {
+    /* A finished all-zones result (12+ hours of work) is erased ONLY by an explicit body "dismiss=1" (the operator's "Discard result"). A plain abort
+     * with no run active changes nothing, so a click just after the run ended cannot erase it. The body is at most 15 bytes (16 B on this stack). */
+    bool dismiss = false;
+    if (req->content_len > 0) {
+        char b[16];
+        if (req->content_len >= (long long)sizeof(b)) {
+            httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "body too large");
+            return ESP_OK;
+        }
+        size_t got = 0;
+        while (got < (size_t)req->content_len) {
+            int ret = httpd_req_recv(req, b + got, (size_t)req->content_len - got);
+            if (ret <= 0) {
+                httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "body read failed");
+                return ESP_OK;
+            }
+            got += (size_t)ret;
+        }
+        b[got] = '\0';
+        char v[4];
+        dismiss = http_form_find_field(b, "dismiss", v, sizeof(v)) == 1 && v[0] == '1';
+    }
+    if (dismiss) {
+        if (autotune_engine_is_active()) { /* never aborts the run: a run in flight is stopped by a plain abort */
+            httpd_resp_set_status(req, "409 Conflict");
+            return httpd_resp_sendstr(req, "a run is active: stop it first, nothing was discarded");
+        }
+        (void)autotune_engine_az_dismiss();
+        return httpd_resp_sendstr(req, "ok");
+    }
+    if (!autotune_engine_is_active()) return httpd_resp_sendstr(req, "ok: no run active");
     autotune_engine_abort_operator("aborted from web UI");
-    /* L6: with no run active this is the operator's "Discard result" for an all-zones DONE / ABORTED result (no new URI): it goes idle and the
-     * stored copy is erased. While a run is active the abort above only requests the stop, nothing is discarded. */
-    if (!autotune_engine_is_active()) (void)autotune_engine_az_dismiss();
     return httpd_resp_sendstr(req, "ok");
 }
 

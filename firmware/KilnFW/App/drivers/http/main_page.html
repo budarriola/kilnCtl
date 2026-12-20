@@ -4526,7 +4526,7 @@ var RC_FLAG_TEXT = {
 };
 var rcAtSeen = false, rcSwSeen = false;   // per-run: this page saw that run active and has not resolved its result yet
 var rcBusy = false, rcMsg = '', rcNotice = '', rcNoticeShown = false, rcSeq = 0;
-var rcLastAt = null, rcLastSw = null, rcFastTimer = null, rcSweepTimer = null, rcSweepFastUntil = 0;
+var rcShownKind = '', rcLastAt = null, rcLastSw = null, rcFastTimer = null, rcSweepTimer = null, rcSweepFastUntil = 0;
 function rcNum(v) { return (v === null || v === undefined || v === '' || isNaN(v)) ? null : Number(v); }
 function rcAtActive(at) { return !!at && !!at.state && at.state !== 'idle' && at.state !== 'done' && at.state !== 'aborted'; }
 function rcAzVerdict(at) {
@@ -4540,10 +4540,24 @@ function rcAzVerdict(at) {
   for (var i = 0; i < tz.length; i++) {
     var r = res[Number(tz[i])];
     if (!r) return { ok: false, reason: 'zone ' + (Number(tz[i]) + 1) + ' has no result' };
-    if (r.kind !== 'full' && r.kind !== 'quick' && r.kind !== 'skipped') return { ok: false, reason: 'zone ' + (Number(tz[i]) + 1) + ' has no ' + r.kind + ' result to accept' };
+    if (r.kind !== 'full' && r.kind !== 'quick' && r.kind !== 'skipped') return { ok: false, reason: 'zone ' + (Number(tz[i]) + 1) + ' has no ' + (r.kind ? r.kind + ' ' : '') + 'result to accept' };
     if (!(rcNum(r.kp) > 0) || !(rcNum(r.ti_s) > 0)) return { ok: false, reason: 'zone ' + (Number(tz[i]) + 1) + ' has no usable gains' };
   }
   return { ok: true, reason: '' };
+}
+function rcAzNotes(at) {
+  var t = '';
+  if (at.az_restored === true) t += ' This result is from before the restart' + (Number(at.az_saved_at_s) > 0 ? ' (finished ' + new Date(Number(at.az_saved_at_s) * 1000).toLocaleString() + ')' : '') + '.';
+  var lc = [], nl = [];
+  (Array.isArray(at.az_result) ? at.az_result : []).forEach(function (r) {
+    if (!r || rcNum(r.zone) === null || r.kind === 'none') return;
+    var f = Array.isArray(r.flag_names) ? r.flag_names : [];
+    if (f.indexOf('low_confidence') >= 0) lc.push(Number(r.zone) + 1);
+    if ((r.kind === 'full' || r.kind === 'skipped' || r.kind === 'quick') && f.indexOf('two_point') < 0) nl.push(Number(r.zone) + 1);
+  });
+  if (lc.length) t += ' Low confidence for zone ' + lc.join(', ') + ': the gains are the middle estimate, capped at the relay point.';
+  if (nl.length) t += ' No loss model for zone ' + nl.join(', ') + ': Accept saves one K for it, so its hold feedforward is less accurate away from the test temperature.';
+  return t;
 }
 function rcRelayModelSentence(at) {
   if (at.method !== 'relay' || at.state !== 'done') return '';
@@ -4567,11 +4581,11 @@ function rcSweepText(st) {
   return 'Zone current measurement finished. ' + (p.length ? 'Measured values were saved, but: ' + p.join('; ') + '.' : 'The measured values were saved.');
 }
 function rcTrack(at, sw) {
-  if (rcAtActive(at)) rcAtSeen = true; else if (at && at.state === 'idle') rcAtSeen = false;
-  if (sw && sw.state === 'running') rcSwSeen = true; else if (sw && sw.state === 'idle') rcSwSeen = false;
+  if (rcAtActive(at)) { if (!rcAtSeen) rcMsg = ''; rcAtSeen = true; } else if (at && at.state === 'idle') rcAtSeen = false;
+  if (sw && sw.state === 'running') { if (!rcSwSeen) rcMsg = ''; rcSwSeen = true; } else if (sw && sw.state === 'idle') rcSwSeen = false;
 }
 function rcModel(at, sw, atSeen, swSeen) {
-  var m = { show: false, text: '', abort: '', relayWarn: '', accept: false, discard: false, dismiss: false, link: false, active: false };
+  var m = { show: false, text: '', abort: '', relayWarn: '', accept: false, discard: false, dismiss: false, link: false, active: false, kind: '' };
   if (sw && sw.state === 'running') {
     m.show = true; m.active = true; m.abort = '/api/zones/current_sweep/abort';
     m.text = 'Measuring zone current: zone ' + ((Number(sw.zone_index) || 0) + 1) + ' (' + (Number(sw.zones_done) || 0) + '/' + (Number(sw.zones_total) || 0) + ' done).';
@@ -4593,11 +4607,11 @@ function rcModel(at, sw, atSeen, swSeen) {
     if (all && at.state === 'done') {
       var v = rcAzVerdict(at);
       m.show = true; m.link = true; m.discard = true; m.accept = v.ok;
-      m.text = 'All-zones autotune finished. The result is not saved yet.' + (v.ok ? '' : ' Accept is unavailable: ' + v.reason + '.');
+      m.text = 'All-zones autotune finished. The result is not saved yet.' + (v.ok ? '' : ' Accept is unavailable: ' + v.reason + '.') + rcAzNotes(at);
       return m;
     }
     if (atSeen) {
-      m.show = true; m.link = true; m.dismiss = true;
+      m.show = true; m.link = true; m.dismiss = true; m.kind = 'at';
       var what = all ? 'All-zones autotune' : 'Autotune zone ' + ((Number(at.zone) || 0) + 1);
       m.text = at.state === 'done' ? what + ' finished. Review and save the result on the Zones page.' + rcRelayModelSentence(at)
         : what + ' aborted' + (at.abort_reason ? ': ' + at.abort_reason : '.');
@@ -4605,7 +4619,7 @@ function rcModel(at, sw, atSeen, swSeen) {
     }
   }
   if (sw && swSeen && (sw.state === 'done' || sw.state === 'failed' || sw.state === 'aborted')) {
-    m.show = true; m.link = true; m.dismiss = true; m.text = rcSweepText(sw);
+    m.show = true; m.link = true; m.dismiss = true; m.kind = 'sw'; m.text = rcSweepText(sw);
   }
   return m;
 }
@@ -4621,7 +4635,9 @@ function runCardRender() {
   var ab = document.getElementById('runAbortBtn'); ab.hidden = !m.abort; ab.setAttribute('data-url', m.abort);
   document.getElementById('runAcceptBtn').hidden = !m.accept;
   document.getElementById('runDiscardBtn').hidden = !m.discard;
-  document.getElementById('runDismissBtn').hidden = !m.dismiss;
+  rcShownKind = m.kind;
+  document.getElementById('runDismissBtn').hidden = !(m.dismiss || rcMsg || rcNotice);
+  document.getElementById('runAbortBtn').disabled = rcBusy;
   document.getElementById('runAcceptBtn').disabled = rcBusy;
   document.getElementById('runDiscardBtn').disabled = rcBusy;
   document.getElementById('runZonesLink').hidden = !m.link;
@@ -4641,17 +4657,21 @@ function runCardUpdate(at, seq) {
 function rcPollSweep() {
   if (window.kcSessionRole !== 'admin') return Promise.resolve();
   var seq = rcSeq;
-  return fetch('/api/zones/current_sweep/status', { headers: { 'X-Kiln-Background': '1' } }).then(function (r) { return r.json(); }).then(function (sw) {
-    if (seq !== rcSeq) return;
+  var ac = typeof AbortController !== 'undefined' ? new AbortController() : null; // a request that never answers must not stall the loop
+  var to = ac ? setTimeout(function () { ac.abort(); }, 15000) : null;
+  var init = { headers: { 'X-Kiln-Background': '1' } };
+  if (ac) init.signal = ac.signal;
+  return fetch('/api/zones/current_sweep/status', init).then(function (r) { return r.json(); }).then(function (sw) {
+    if (to) clearTimeout(to);
+    if (seq !== rcSeq || window.kcSessionRole !== 'admin') return;
     rcLastSw = sw; rcTrack(rcLastAt, sw); runCardRender();
-  }).catch(function () {});
+  }).catch(function () { if (to) clearTimeout(to); });
 }
 function rcSweepTick() {
   var fast = (rcLastSw && rcLastSw.state === 'running') || Date.now() < rcSweepFastUntil;
-  return rcPollSweep().then(function () {
-    if (rcSweepTimer) clearTimeout(rcSweepTimer);
-    rcSweepTimer = setTimeout(rcSweepTick, fast ? 5000 : 30000);
-  });
+  if (rcSweepTimer) clearTimeout(rcSweepTimer);
+  rcSweepTimer = setTimeout(rcSweepTick, fast ? 5000 : 30000); // next tick is scheduled first
+  return rcPollSweep();
 }
 function rcPost(url, body, what, onOk) {
   rcSeq++; rcBusy = true; rcMsg = ''; runCardRender();
@@ -4680,19 +4700,34 @@ function rcAcceptedText(j) {
 function runCardAccept() {
   return rcPost('/api/autotune/accept', '', 'Accept', function (j) { loadZones(); return rcAcceptedText(j); });
 }
-function runCardDiscard() { return rcPost('/api/autotune/abort', null, 'Discard', function () { return 'Result discarded.'; }); }
+function runCardDiscard() { return rcPost('/api/autotune/abort', 'dismiss=1', 'Discard', function () { return 'Result discarded.'; }); }
+// Abort re-checks that the run is still active and posts only then (a click just after the run ended must not touch its result).
 function runCardAbort() {
   var u = document.getElementById('runAbortBtn').getAttribute('data-url');
-  if (!u) return Promise.resolve();
-  return rcPost(u, null, 'Abort', function () { return 'Abort sent.'; });
+  if (!u || rcBusy) return Promise.resolve();
+  var sweep = u.indexOf('current_sweep') >= 0;
+  rcBusy = true; runCardRender();
+  return fetch(sweep ? '/api/zones/current_sweep/status' : '/api/autotune', { headers: { 'X-Kiln-Background': '1' } }).then(function (r) { return r.json(); }).then(function (s) {
+    return sweep ? s && s.state === 'running' : rcAtActive(s);
+  }).catch(function () { return true; }).then(function (still) {
+    rcBusy = false;
+    if (!still) { rcMsg = 'The run had already ended. Nothing was aborted.'; pollAutotune(); rcPollSweep(); return; }
+    return rcPost(u, null, 'Abort', function () { return 'Abort sent.'; });
+  });
 }
-function runCardDismiss() { rcAtSeen = false; rcSwSeen = false; rcMsg = ''; runCardRender(); }
+// Dismiss clears only the result being shown (a pending sweep result stays and is shown next), or a message / notice.
+function runCardDismiss() {
+  if (rcShownKind === 'at') rcAtSeen = false; else if (rcShownKind === 'sw') rcSwSeen = false;
+  rcMsg = ''; rcNotice = ''; runCardRender();
+}
+function runCardLogout() { rcClear(); }
 function rcBoot() {
-  var n = null, at = 0, k = null;
-  try { n = window.sessionStorage.getItem('kcRunNotice'); at = Number(window.sessionStorage.getItem('kcRunNoticeAt')) || 0; k = window.sessionStorage.getItem('kcRunKind');
-    window.sessionStorage.removeItem('kcRunNotice'); window.sessionStorage.removeItem('kcRunNoticeAt'); window.sessionStorage.removeItem('kcRunKind'); } catch (e) { /* storage off */ }
+  var n = null, at = 0, k = null, ka = 0;
+  try { n = window.sessionStorage.getItem('kcRunNotice'); at = Number(window.sessionStorage.getItem('kcRunNoticeAt')) || 0; k = window.sessionStorage.getItem('kcRunKind'); ka = Number(window.sessionStorage.getItem('kcRunAt')) || 0;
+    window.sessionStorage.removeItem('kcRunNotice'); window.sessionStorage.removeItem('kcRunNoticeAt'); window.sessionStorage.removeItem('kcRunKind'); window.sessionStorage.removeItem('kcRunAt'); } catch (e) { /* storage off */ }
   if (n && Date.now() - at < 60000) rcNotice = n;
-  if (k === 'sweep') rcSweepFastUntil = Date.now() + 60000;
+  // A run started less than 60 s ago counts as seen, so a run that ends before the first admin poll still shows its result.
+  if (k && Date.now() - ka < 60000) { if (k === 'sweep') { rcSwSeen = true; rcSweepFastUntil = Date.now() + 60000; } else if (k === 'autotune') rcAtSeen = true; }
 }
 
 function isAutotuneActive(state) {
@@ -5701,12 +5736,13 @@ pollAutotune();
 // AF-01: the load-time poll above runs before the first session poll resolves the role; poll
 // right away the first time it becomes admin.
 window.addEventListener('kc-admin-role', function () { pollAutotune(); rcPollSweep(); });
-setInterval(pollAutotune, 10000); // matches AUTOTUNE_ENGINE_SAMPLE_PERIOD_S -- the trace can't move faster than that
+setInterval(function () { if (!rcFastTimer) pollAutotune(); }, 10000); // matches AUTOTUNE_ENGINE_SAMPLE_PERIOD_S -- the trace can't move faster than that
 document.getElementById('runAbortBtn').addEventListener('click', runCardAbort);
 document.getElementById('runAcceptBtn').addEventListener('click', runCardAccept);
 document.getElementById('runDiscardBtn').addEventListener('click', runCardDiscard);
 document.getElementById('runDismissBtn').addEventListener('click', runCardDismiss);
 rcBoot();
+window.addEventListener('kc-logout', runCardLogout);
 rcSweepTick();
 }
 if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', bootPage);

@@ -4098,7 +4098,7 @@ document.getElementById('azStartBtn').addEventListener('click', function () {
   var azBtn = document.getElementById('azStartBtn');
   azBtn.disabled = true; /* L3: no second start while the POST is in flight */
   fetch('/api/autotune/start', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: body })
-    .then(function (r) { return r.text().then(function (t) { if (r.ok) { azStartWarn = azStartWarning(t); window.kcRunStarted(azStartWarn, window.kcRunNav); return; } azBtn.disabled = false; azStartWarn = ''; st.textContent = azErrorText(r.status, t, 'Start'); }); })
+    .then(function (r) { return r.text().then(function (t) { if (r.ok) { azStartWarn = azStartWarning(t); window.kcRunStarted(azStartWarn, window.kcRunNav, 'autotune'); return; } azBtn.disabled = false; azStartWarn = ''; st.textContent = azErrorText(r.status, t, 'Start'); }); })
     .catch(function (err) { azBtn.disabled = false; if (window.kcIsAuthCancelled && window.kcIsAuthCancelled(err)) return; st.textContent = 'Start failed: could not reach the board.'; });
 });
 document.getElementById('azAbortBtn').addEventListener('click', function () {
@@ -4110,7 +4110,7 @@ document.getElementById('azAbortBtn').addEventListener('click', function () {
 /* L6: with no run active the existing abort POST discards a finished all-zones result (no new route). */
 document.getElementById('azDiscardBtn').addEventListener('click', function () {
   var st = document.getElementById('azStatus');
-  fetch('/api/autotune/abort', { method: 'POST' })
+  fetch('/api/autotune/abort', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: 'dismiss=1' })
     .then(function (r) { if (!r.ok) return r.text().then(function (t) { st.textContent = azErrorText(r.status, t, 'Discard'); }); azAcceptMsg = 'Result discarded.'; pollAutotune(); })
     .catch(function () { st.textContent = 'Discard failed: could not reach the board.'; });
 });
@@ -5131,7 +5131,7 @@ document.getElementById('atStartBtn').addEventListener('click', function () {
     return r.text().then(function (t) {
       var j = null;
       try { j = JSON.parse(t); } catch (e) { j = null; }
-      if (j && j.ok) { window.kcRunStarted(typeof j.warning === 'string' ? j.warning : '', window.kcRunNav); return; }
+      if (j && j.ok) { window.kcRunStarted(typeof j.warning === 'string' ? j.warning : '', window.kcRunNav, 'autotune'); return; }
       /* L-4: non-JSON 400s/403s must not look like a dead click */
       atBtn.disabled = false;
       document.getElementById('atStatus').textContent = 'Start failed: ' +

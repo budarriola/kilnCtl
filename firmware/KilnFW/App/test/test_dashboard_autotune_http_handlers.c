@@ -318,15 +318,20 @@ static void test_abort_accept(void)
 {
     TEST_SECTION("abort / accept");
     reset();
-    TEST_CHECK(post_ok(autotune_abort_post_handler, "") == 200 && f_abort_calls == 1, "abort -> engine abort once");
+    f_active = true;
+    TEST_CHECK(post_ok(autotune_abort_post_handler, "") == 200 && f_abort_calls == 1, "(d) plain abort while running -> engine abort once");
     f_facts.recovery_mode = true;
     f_danger = true;
     TEST_CHECK(post_ok(autotune_abort_post_handler, "") == 200 && f_abort_calls == 2, "abort never gated");
     reset();
     f_dismiss_calls = 0; f_active = false;
-    TEST_CHECK(post_ok(autotune_abort_post_handler, "") == 200 && f_dismiss_calls == 1, "L6: abort with no run active discards an all-zones result");
+    TEST_CHECK(post_ok(autotune_abort_post_handler, "") == 200 && f_dismiss_calls == 0 && f_abort_calls == 0 && strstr(s_reply, "no run active") != NULL,
+               "(a) plain abort after DONE (no run) keeps the result and says no run active");
+    TEST_CHECK(post_ok(autotune_abort_post_handler, "dismiss=1") == 200 && f_dismiss_calls == 1 && f_abort_calls == 0, "(b) dismiss=1 after DONE discards the result");
     f_active = true;
-    TEST_CHECK(post_ok(autotune_abort_post_handler, "") == 200 && f_dismiss_calls == 1, "L6: abort while a run is active discards nothing");
+    TEST_CHECK(post_ok(autotune_abort_post_handler, "dismiss=1") == 409 && f_dismiss_calls == 1 && f_abort_calls == 0, "(c) dismiss=1 while a run is active: 409, no abort, nothing discarded");
+    TEST_CHECK(post_ok(autotune_abort_post_handler, "dismiss=0") == 200 && f_dismiss_calls == 1, "dismiss=0 is not a dismiss");
+    TEST_CHECK(post(autotune_abort_post_handler, "dismiss=1&xxxxxxxxxxxxxxxx", 27, (size_t)-1, 0) == 400, "an oversized abort body is refused");
     f_active = false;
     reset();
     f_accept_result = false;

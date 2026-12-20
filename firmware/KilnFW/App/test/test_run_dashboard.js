@@ -29,12 +29,12 @@ const win = { sessionStorage: { setItem: (k, v) => { store[k] = v; }, getItem: (
 }
 let navs = 0;
 win.kcRunStarted('long run', () => { navs++; }, 'sweep');
-assert(navs === 1 && store.kcRunNotice === 'long run' && store.kcRunKind === 'sweep' && Number(store.kcRunNoticeAt) > 0, 'start success navigates; the warning, its time and the run kind are carried');
+assert(navs === 1 && store.kcRunNotice === 'long run' && store.kcRunKind === 'sweep' && Number(store.kcRunNoticeAt) > 0 && Number(store.kcRunAt) > 0, 'start success navigates; the warning, its time and the run kind are carried');
 Object.keys(store).forEach((k) => delete store[k]);
 win.kcRunStarted('', () => { navs++; });
 assert(navs === 2 && !('kcRunNotice' in store) && !('kcRunKind' in store), 'no warning and no kind stores nothing');
 // ---- zones page wiring: navigation only on success, button re-enabled on refusal
-assert((ZONES.match(/kcRunStarted\(/g) || []).length === 3, 'zones page: three start sites call kcRunStarted');
+assert((ZONES.match(/kcRunStarted\(/g) || []).length === 3 && (ZONES.match(/kcRunNav, '(autotune|sweep)'\)/g) || []).length === 3, 'zones page: three start sites call kcRunStarted, each with a run kind');
 assert(/if \(data\.ok\) \{ pollSweepStatus\(\); window\.kcRunStarted\([^)]*'sweep'\); \} else \{ sweepBtn\.disabled = false; \}/.test(ZONES), 'sweep start: polls then navigates only when ok; refusal stays and re-enables');
 assert(/if \(r\.ok\) \{ azStartWarn = azStartWarning\(t\); window\.kcRunStarted[^}]*\} azBtn\.disabled = false;/.test(ZONES), 'all-zones start navigates only on HTTP ok; a non-OK reply re-enables the button');
 assert(/if \(j && j\.ok\) \{ window\.kcRunStarted\(/.test(ZONES) && /atBtn\.disabled = false;\s*document\.getElementById\('atStatus'\)/.test(ZONES), 'single-zone start navigates only when ok; refusal re-enables');
@@ -105,7 +105,7 @@ const J = JSON.stringify;
   assert(m.show && m.link && m.dismiss, 'a failed sweep always shows the Zones link');
   // warning notice: carried, shown, cleared when the run ends (L2)
   reset();
-  win.sessionStorage.setItem('kcRunNotice', 'about 15 h of 16 h'); win.sessionStorage.setItem('kcRunNoticeAt', String(Date.now())); win.sessionStorage.setItem('kcRunKind', 'sweep');
+  win.sessionStorage.setItem('kcRunNotice', 'about 15 h of 16 h'); win.sessionStorage.setItem('kcRunNoticeAt', String(Date.now())); win.sessionStorage.setItem('kcRunKind', 'sweep'); win.sessionStorage.setItem('kcRunAt', String(Date.now()));
   run('rcBoot()');
   assert(run('rcNotice') === 'about 15 h of 16 h' && win.sessionStorage.getItem('kcRunNotice') === null && run('rcSweepFastUntil') > Date.now(), 'boot takes the warning once and arms fast sweep polling');
   run('rcLastAt = {state:"stepping",zone:0}; runCardRender()');
@@ -143,17 +143,18 @@ const J = JSON.stringify;
   assert(run('rcLastAt') === null, 'a poll response that started before the last POST is ignored');
   // abort + timers (M1)
   run('rcLastAt = {state:"stepping",zone:0}; runCardRender()');
+  answers = [{ ok: true, text: '{"state":"stepping"}' }];
   await run('runCardAbort()');
-  assert(calls[0].url === '/api/autotune/abort', 'Abort posts the abort route');
+  assert(calls.some((c) => c.url === '/api/autotune/abort' && c.method === 'POST'), 'Abort posts the abort route');
   reset(); run('runCardUpdate({state:"stepping",zone:0})');
   assert(timers.length === 1 && timers[0] === 5000, 'an active run polls every 5 s');
   reset(); run('runCardUpdate({state:"idle"})');
   assert(timers.length === 0, 'idle schedules no extra fast poll');
   // sweep polling cadence (M1) and non-admin path
   reset(); run('rcSweepFastUntil = 0'); await run('rcSweepTick()');
-  assert(calls.length === 1 && calls[0].url === '/api/zones/current_sweep/status' && timers[timers.length - 1] === 30000, 'sweep status polled slowly (30 s) when no sweep is known');
+  assert(calls.length === 1 && calls[0].url === '/api/zones/current_sweep/status' && timers[0] === 30000, 'sweep status polled slowly (30 s) when no sweep is known');
   reset(); run('rcSweepFastUntil = Date.now() + 60000'); await run('rcSweepTick()');
-  assert(timers[timers.length - 1] === 5000, 'sweep status polled every 5 s after a sweep start');
+  assert(timers[0] === 5000, 'sweep status polled every 5 s after a sweep start');
   reset(); ctx.window.kcSessionRole = 'viewer'; await run('rcSweepTick()');
   assert(calls.length === 0, 'non-admin: no sweep fetch');
   run('rcAtSeen = true; rcLastAt = {state:"stepping"}; rcClear()');
@@ -196,6 +197,75 @@ const J = JSON.stringify;
     assert(!/[^\w.]chColor\(/.test(body.replace(/zoneTileColor\(/g, '')) || (body.match(/[^\w]chColor\(/g) || []).length === 0, 'no graph series or tile uses chColor directly (zoneTileColor only)');
     assert((MAIN.match(/zoneTileColor\(zi, zi\)/g) || []).length >= 6, 'firing and autotune zone lines use zoneTileColor');
   }
+
+  // ---- second review fixes
+  // MED-1: Discard sends dismiss=1, Abort sends no body, on both pages
+  reset(); run('rcLastAt = ' + J(AZ_OK));
+  await run('runCardDiscard()');
+  assert(calls[0].url === '/api/autotune/abort' && calls[0].body === 'dismiss=1', 'dashboard Discard posts dismiss=1');
+  assert(/getElementById\('azDiscardBtn'\)\.addEventListener\('click'[\s\S]{0,300}body: 'dismiss=1'/.test(ZONES), 'Zones page Discard posts dismiss=1');
+  assert(!/getElementById\('azAbortBtn'\)\.addEventListener\('click'[\s\S]{0,200}dismiss/.test(ZONES), 'Zones page Abort sends no dismiss');
+  // dashboard Abort: re-checks, posts only while the run is active; disabled while busy
+  reset(); run('rcLastAt = {state:"stepping",zone:0}; runCardRender()');
+  answers = [{ ok: true, text: '{"state":"done","method":"step"}' }];
+  await run('runCardAbort()');
+  assert(calls.length >= 1 && calls[0].url === '/api/autotune' && !calls.some((c) => c.method === 'POST') && /already ended/.test(run('rcMsg')), 'Abort after the run ended posts nothing');
+  reset(); run('rcLastAt = {state:"stepping",zone:0}; runCardRender()');
+  answers = [{ ok: true, text: '{"state":"stepping"}' }, { ok: true, text: 'ok' }];
+  await run('runCardAbort()');
+  assert(calls[0].url === '/api/autotune' && calls[1].url === '/api/autotune/abort' && calls[1].method === 'POST' && calls[1].body === undefined, 'Abort of a live run posts the abort route with no body');
+  run('rcBusy = true; runCardRender()');
+  assert(els.runAbortBtn.disabled === true, 'Abort is disabled while busy');
+  run('rcBusy = false');
+  // MED-2: a start less than 60 s old counts as seen
+  reset();
+  win.sessionStorage.setItem('kcRunKind', 'autotune'); win.sessionStorage.setItem('kcRunAt', String(Date.now()));
+  run('rcBoot()');
+  assert(run('rcAtSeen') === true && run('rcSwSeen') === false, 'autotune started <60 s ago: seen on boot');
+  m = run('rcModel({state:"done",method:"step",zone:0},null,rcAtSeen,rcSwSeen)');
+  assert(m.show && m.dismiss, 'a run that ended before the first poll still shows its result');
+  reset(); win.sessionStorage.setItem('kcRunKind', 'sweep'); win.sessionStorage.setItem('kcRunAt', String(Date.now() - 61000));
+  run('rcBoot()');
+  assert(run('rcSwSeen') === false, 'a start older than 60 s is not treated as seen');
+  reset(); win.sessionStorage.setItem('kcRunKind', 'sweep'); win.sessionStorage.setItem('kcRunAt', String(Date.now()));
+  run('rcBoot()');
+  assert(run('rcSwSeen') === true, 'sweep started <60 s ago: seen on boot');
+  // MED-3: the flag lists of the two pages are the same
+  {
+    const grab = (src, a, b) => { const x = vm.createContext({}); const i = src.indexOf('var ' + a + ' = '); const j = src.indexOf('};', src.indexOf('var ' + b + ' = ')) + 2;
+      const t = src.slice(i, j).replace(/\r/g, ''); vm.runInContext(t.replace(/var /g, 'this.'), x); return [x[a], x[b]]; };
+    const ra = grab(MAIN, 'RC_FLAGGED', 'RC_FLAG_TEXT'); const za = grab(ZONES, 'AZ_FLAGGED', 'AZ_FLAG_TEXT');
+    assert(ra[0].length > 5 && JSON.stringify(ra[0]) === JSON.stringify(za[0]), 'dashboard and Zones page blocking-flag lists are equal');
+    assert(Object.keys(ra[1]).length > 5 && JSON.stringify(ra[1]) === JSON.stringify(za[1]), 'dashboard and Zones page flag texts are equal');
+  }
+  // LOW-1: Dismiss for a message or notice; message cleared when a new run is seen
+  reset(); run('rcMsg = "Accepted: x"; rcLastAt = null; runCardRender()');
+  assert(els.runDismissBtn.hidden === false, 'Dismiss is shown while a message is showing');
+  run('runCardDismiss()');
+  assert(run('rcMsg') === '' && els.runCard.hidden === true, 'Dismiss clears the message');
+  run('rcMsg = "old"; rcTrack({state:"stepping"}, null)');
+  assert(run('rcMsg') === '', 'a new active run clears the old message');
+  // LOW-7: Dismiss clears only the shown result
+  reset(); run('rcAtSeen = true; rcSwSeen = true; rcLastAt = {state:"done",method:"step",zone:0}; rcLastSw = {state:"done"}; runCardRender()');
+  run('runCardDismiss()');
+  assert(run('rcAtSeen') === false && run('rcSwSeen') === true, 'Dismiss drops the autotune result only');
+  assert(/saved/.test(els.runCardText.textContent) && els.runCard.hidden === false, 'the pending sweep result is shown next');
+  // LOW-5: restart and notes
+  m = run('rcModel(' + J(Object.assign({}, AZ_OK, { az_restored: true, az_saved_at_s: 1800000000, az_result: [{ zone: 0, kind: 'full', kp: 5, ti_s: 100, flag_names: ['low_confidence'] }] })) + ',null,false,false)');
+  assert(/from before the restart \(finished /.test(m.text) && /Low confidence for zone 1/.test(m.text) && /No loss model for zone 1/.test(m.text), 'done text carries the restart, low-confidence and no-loss-model notes');
+  m = run('rcModel(' + J(Object.assign({}, AZ_OK, { az_result: [{ zone: 0, kp: 5, ti_s: 100 }] })) + ',null,false,false)');
+  assert(!/undefined/.test(m.text), 'a missing result kind does not print "undefined"');
+  // LOW-2/3/4: tick schedules first; interval skips while fast timer pending; logout clears
+  reset(); ctx.window.kcSessionRole = 'admin'; answers = [{ ok: true, text: '{"state":"idle"}' }];
+  run('rcSweepFastUntil = 0'); const p = run('rcSweepTick()'); assert(timers[0] === 30000, 'the next sweep tick is scheduled before the fetch answers'); await p;
+  assert(/setInterval\(function \(\) \{ if \(!rcFastTimer\) pollAutotune\(\); \}, 10000\)/.test(MAIN), 'the 10 s tick is skipped while the fast timer is pending');
+  assert(/addEventListener\('kc-logout', runCardLogout\)/.test(MAIN), 'the card listens for logout');
+  run('rcAtSeen = true; rcLastAt = {state:"stepping"}; runCardLogout()');
+  assert(els.runCard.hidden && run('rcLastAt') === null, 'logout clears the card');
+  ctx.window.kcSessionRole = 'viewer'; reset(); answers = [{ ok: true, text: '{"state":"done"}' }];
+  await run('rcPollSweep()');
+  assert(run('rcLastSw') === null, 'a sweep response is ignored when the session is not admin');
+  ctx.window.kcSessionRole = 'admin';
   console.log(`${passed} passed, ${failed} failed`);
   process.exit(failed ? 1 : 0);
 })();
