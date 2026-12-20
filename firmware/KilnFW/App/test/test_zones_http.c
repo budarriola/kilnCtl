@@ -2875,6 +2875,17 @@ static void test_wp8b_mask0_and_disable_reenable(void)
     const uint8_t keep_mask = s_zones.cfg.zones[2].thermo_mask;
     s_zones.cfg.zones[2].thermo_mask = 4u; /* a real ESP channel */
     TEST_CHECK(zones_config_witness_meaning(2, &m) && m != 0u, "a zone with a thermocouple has a known stamp");
+    {   /* A1/A2: the witness-offsets stamp is salted for a tubed zone; the shared (TC-suspect) stamp is exactly the pre-A1 hash for any tau */
+        uint32_t plain = 0, wit = 0;
+        const uint16_t keep_tau = s_zones.cfg.zones[2].tc_sheath_tau_s;
+        s_zones.cfg.zones[2].tc_sheath_tau_s = 0;
+        TEST_CHECK(zones_config_witness_meaning(2, &plain) && zones_config_witness_offsets_meaning(2, &wit) && wit == plain, "A1/A2: tau 0: both stamps are the same");
+        s_zones.cfg.zones[2].tc_sheath_tau_s = 60;
+        const uint32_t legacy60 = witness_offsets_meaning_hash(4u, s_zones.cfg.zones[2].tc_type, s_zones.cfg.zones[2].cal_offset_c, 60u);
+        TEST_CHECK(zones_config_witness_meaning(2, &plain) && plain == legacy60, "A1/A2: tau 60: the shared stamp (TC-suspect) is exactly the pre-A1 hash, so a stored latch survives");
+        TEST_CHECK(zones_config_witness_offsets_meaning(2, &wit) && wit != plain && wit == witness_offsets_series_salt(plain), "A1/A2: tau 60: the witness-offsets stamp is salted (old offsets are dropped)");
+        s_zones.cfg.zones[2].tc_sheath_tau_s = keep_tau;
+    }
     s_zones.cfg.zones[2].thermo_mask = 0u;
     TEST_CHECK(zones_config_witness_meaning(2, &m) && m == 0u, "mask 0: unknown stamp");
     TEST_CHECK(witness_offsets_set(2, 1.0f, 1) == ESP_ERR_INVALID_STATE, "mask-0 zone refuses set");

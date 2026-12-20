@@ -1056,6 +1056,11 @@ bool zones_config_witness_meaning(uint8_t zone, uint32_t *out_meaning)
     return true;
 }
 
+bool zones_config_witness_offsets_meaning(uint8_t zone, uint32_t *out_meaning)
+{
+    return zones_config_witness_meaning(zone, out_meaning); /* the stub carries no tau: the unsalted stamp */
+}
+
 bool zones_config_get_cal_offset(uint8_t zone_index, float *out_cal_offset_c)
 {
     if (!out_cal_offset_c || zone_index >= STUB_ZONE_COUNT) {

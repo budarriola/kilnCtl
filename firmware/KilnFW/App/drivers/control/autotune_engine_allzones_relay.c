@@ -2,7 +2,7 @@
 #include "backup_restore_state.h" /* backup_import_restore_in_flight() */
 #include "pid_range_model.h" /* the shared range formula (E3u) */
 #include "danger_mode.h"          /* danger_mode_blocks_start() */
-#include "tc_lag_comp.h"           /* A5: the relay phase tracks the sheath lead for guard 5 */
+#include "tc_lag_comp.h"           /* A5: the relay phase tracks the sheath lead for the guards */
 
 /* All-zones (M1) hand-over and relay drive, E3o (docs/AUTOTUNE_ALL_ZONES.md "E3 split", plan section 2.1 step 4).
  *
@@ -555,7 +555,7 @@ static AZ_NOINLINE bool az_rl_claim(az_ws_t *w)
 
 /* ---- the drive ------------------------------------------------------------------------------------------------ */
 
-/* L2: a bad reading runs the sheath-lag filter with valid = false, as the executor does (the filter resets after a long gap; the lead is 0 until re-primed). */
+/* L2: a bad reading runs the sheath-lag filter with valid = false, as the executor does (the filter resets at once, so no stale lead is carried: the lead is 0 and the next valid reading re-primes it). */
 static AZ_NOINLINE void az_rl_lag_invalid(az_ws_t *w, uint8_t k)
 {
     float tau_s = 0.0f;
@@ -578,7 +578,7 @@ static AZ_NOINLINE bool az_rl_read(az_ws_t *w)
         if (ok && isfinite(c)) {
             w->rl_raw_c[k] = c;
             w->last_good_c[k] = zones_config_apply_cal(w->zi[k], c);
-            {   /* A5: the executor's lead (tc_lag_comp on the offset-corrected reading, 1 Hz) -- identification keeps the measured reading, only guard 5 reads the lead */
+            {   /* A5: the executor's lead (tc_lag_comp on the offset-corrected reading, 1 Hz) -- identification keeps the measured reading, only the guards read the lead */
                 float tau_s = 0.0f;
                 bool lag_reset = false;
                 (void)zones_config_get_tc_sheath_tau(w->zi[k], &tau_s);
@@ -804,7 +804,7 @@ static AZ_NOINLINE bool az_rl_guard_zone(az_ws_t *w, uint8_t k, bool hi)
     g->setpoint_c = w->t_test_c;
     g->commanded_duty = (ok && !w->rl_vf) ? (hi ? w->rl_hi_u[k] : w->rl_lo_u[k]) : 0.0f; /* the intended duty (0 in the verification window: every zone is commanded off) */
     g->relay_held_off = g->commanded_duty > 0.0f && zr->heater_state.on_ms_this_window == 0u; /* SR-10: guard 3 arms while the window renders OFF */
-    g->lead_c = ok ? w->rl_lead_c[k] : 0.0f;                                                   /* A5: guard 5 reads raw + max(0, lead), as the executor does */
+    g->lead_c = ok ? w->rl_lead_c[k] : 0.0f;                                                   /* A5: the guards get the lead exactly as the executor passes it */
     g->peer_c = w->rl_raw_c;
     g->peer_ok = w->rl_peer_ok;
     g->peer_count = w->nz;

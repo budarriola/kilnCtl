@@ -74,6 +74,13 @@ bool witness_offsets_values_ok(float l, int n);
  * dead for J7). */
 uint32_t witness_offsets_meaning_hash(uint8_t thermo_mask, uint8_t tc_type, float cal_offset_c, uint16_t tau_s);
 
+/* A1/A2: the witness-offsets-only salt a tubed zone's stamp carries (0 stays 0). */
+uint32_t witness_offsets_series_salt(uint32_t meaning);
+
+/* The stamp the learned-offset store compares: zones_config_witness_meaning(), salted for a zone with tc_sheath_tau_s > 0. The TC-suspect store
+ * keeps using the unsalted zones_config_witness_meaning() (its latch survives this update). */
+bool zones_config_witness_offsets_meaning(uint8_t zone, uint32_t *out_meaning);
+
 /* Provided by zones_config_accessors.c (host tests stub it): the live witness_offsets_meaning_hash() of a zone's
  * thermocouple assignment, TC type, calibration offset and lag tau read from the zones config in RAM under the zones
  * lock (a J7 zone: the Pico's tc_type and tc_offset_c from the safety param mirror). False for a zone that does not exist.

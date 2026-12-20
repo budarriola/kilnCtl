@@ -10590,6 +10590,18 @@ static void test_e3o_relay_guards_case6(void)
         const float lead1 = rw->rl_lead_c[2], lead0 = rw->rl_lead_c[0]; /* rl_gin is the LAST zone judged's guard input (slot 2) */
         TEST_CHECK(lead1 > 1.0f && rw->rl_gin.lead_c == lead1, "A5: a rising reading through a 60 s tube gives guard 5 a positive lead in the relay, and that lead is what the guard input carries");
         TEST_CHECK(lead0 == 0.0f, "A5: a zone with no tube has exactly 0 lead (identification and guards unchanged)");
+        {   /* L2: an invalid reading resets the filter at once: no stale lead survives into the next valid reading */
+            s_stub_extra_ch_ok[2] = false;
+            s_o_t[2] += 0.2f; o_stub_temps();
+            (void)autotune_az_task_tick();
+            g_test_stub_tick += 1000u;
+            TEST_CHECK(rw->rl_lead_c[2] == 0.0f, "L2: an invalid reading zeroes the zone's lead at once");
+            s_stub_extra_ch_ok[2] = true;
+            s_o_t[2] += 0.2f; o_stub_temps();
+            (void)autotune_az_task_tick();
+            g_test_stub_tick += 1000u;
+            TEST_CHECK(rw->rl_lead_c[2] == 0.0f, "L2: the first valid reading after it re-primes the filter: still lead 0 (no stale lead carried)");
+        }
         TEST_CHECK(zones_config_set_tc_sheath_tau(rw->zi[2], 0.0f), "A5: tube removed again for the rest of the case");
         for (int i = 0; i < 10; i++) { o_stub_temps(); (void)autotune_az_task_tick(); g_test_stub_tick += 1000u; }
     }

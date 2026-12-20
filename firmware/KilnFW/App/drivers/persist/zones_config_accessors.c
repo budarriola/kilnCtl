@@ -135,6 +135,18 @@ bool zones_config_witness_meaning(uint8_t zone, uint32_t *out_meaning)
     return true;
 }
 
+bool zones_config_witness_offsets_meaning(uint8_t zone, uint32_t *out_meaning)
+{
+    if (!zones_config_witness_meaning(zone, out_meaning)) {
+        return false;
+    }
+    float tau_s = 0.0f;
+    if (*out_meaning != 0u && zones_config_get_tc_sheath_tau(zone, &tau_s) && tau_s > 0.0f) {
+        *out_meaning = witness_offsets_series_salt(*out_meaning);
+    }
+    return true;
+}
+
 bool zones_config_get_cal_offset(uint8_t zone_index, float *out_cal_offset_c)
 {
     if (!out_cal_offset_c || zone_index >= s_zones.cfg.thermo_count) {

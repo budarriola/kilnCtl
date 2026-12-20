@@ -155,8 +155,9 @@ static void test_validator_and_values(void)
             uint32_t h = 2166136261u;
             for (int i = 0; i < 8; i++) { h ^= b[i]; h *= 16777619u; }
             const uint32_t got = witness_offsets_meaning_hash(7, 2, 1.5f, tau);
-            if (tubed) TEST_CHECK(got != h && got != 0u, "A1/A2: a tubed zone's meaning hash differs from the pre-A1 hash (old offsets are dropped)");
-            else TEST_CHECK(got == h, "A1/A2: an untubed zone's meaning hash is the pre-A1 hash (its offsets survive)");
+            TEST_CHECK(got == h, tubed ? "A1/A2: the plain meaning hash of a tubed zone is the pre-A1 hash (the TC-suspect stamp is untouched)" : "A1/A2: the plain meaning hash of an untubed zone is the pre-A1 hash");
+            const uint32_t s = witness_offsets_series_salt(h);
+            TEST_CHECK(s != h && s != 0u && witness_offsets_series_salt(0u) == 0u, "A1/A2: the witness-only salt changes a stamp, never yields 0, and keeps unknown (0) unknown");
         }
     }
     TEST_CHECK(witness_offsets_meaning_hash(7, 2, 0.0f, 30) == witness_offsets_meaning_hash(7, 2, -0.0f, 30),

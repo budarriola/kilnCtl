@@ -1336,7 +1336,7 @@ typedef struct az_ws {
     bool     rl_fast;                      /* the relay ended early: two measured cycles under the period multiple (3) of the heater window (QUICK, NO_RELAY_FIT) */
     bool     rl_k4, rl_fin, rl_fin_ok;     /* the AUTOTUNE K4 claim is held (taken before the stop); a helper asked az_relay_tick to end the run (az_finish once) */
     char     rl_scratch[8];
-    tc_lag_comp_state_t rl_tcl[AAZ_MAX_ZONES]; /* A5: per-slot sheath-lag state, so guard 5 gets raw + max(0, lead) in the relay as everywhere else (the workspace is zeroed at launch) */
+    tc_lag_comp_state_t rl_tcl[AAZ_MAX_ZONES]; /* A5: per-slot sheath-lag state, so the relay passes the lead to the guards the same way the executor does (the workspace is zeroed at launch) */
     float    rl_lead_c[AAZ_MAX_ZONES];     /* A5: that state's applied correction (T_est - T_meas), 0 when the zone has no tube */
     float    rl_raw_c[AAZ_MAX_ZONES];      /* the raw (uncalibrated) combined reading per slot: what the guards see */
     bool     rl_peer_ok[AAZ_MAX_ZONES];

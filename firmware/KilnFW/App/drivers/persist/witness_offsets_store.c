@@ -81,7 +81,7 @@ static void request_flush_retry(void)
 static bool live_meaning(uint8_t zone, uint32_t *out)
 {
     uint32_t m = 0;
-    if (!zones_config_witness_meaning(zone, &m) || m == 0u) {
+    if (!zones_config_witness_offsets_meaning(zone, &m) || m == 0u) {
         return false;
     }
     *out = m;
@@ -154,10 +154,16 @@ uint32_t witness_offsets_meaning_hash(uint8_t thermo_mask, uint8_t tc_type, floa
         h ^= b[i];
         h *= 16777619u;
     }
-    if (tau_s > 0u) { /* A1/A2: heat-work now integrates the measured series; offsets learned on a tubed zone under the old lag-compensated heat-work mean something else */
-        h ^= 0xA2u;
-        h *= 16777619u;
-    }
+    return h == 0u ? 1u : h;
+}
+
+/* A1/A2: heat-work now integrates the measured series, so offsets learned on a tubed zone under the old lag-compensated heat-work mean something
+ * else. Applied ONLY to the witness-offsets stamp (zones_config_witness_offsets_meaning()); the TC-suspect latch keeps the plain meaning hash. */
+uint32_t witness_offsets_series_salt(uint32_t meaning)
+{
+    if (meaning == 0u) return 0u;
+    uint32_t h = meaning ^ 0xA2u;
+    h *= 16777619u;
     return h == 0u ? 1u : h;
 }
 

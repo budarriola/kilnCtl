@@ -608,9 +608,13 @@ _Static_assert(MAX31856_CHANNEL_COUNT >= WITNESS_OFFSETS_MAX_ZONES, "learned-off
 static void zones_witness_report_live(void)
 {
     uint32_t wm[WITNESS_OFFSETS_MAX_ZONES];
+    uint32_t ww[WITNESS_OFFSETS_MAX_ZONES]; /* the learned-offset store's stamps (salted for a tubed zone); wm is the TC-suspect latch's, unchanged */
     for (uint8_t z = 0; z < WITNESS_OFFSETS_MAX_ZONES; z++) {
         if (!zones_config_witness_meaning(z, &wm[z])) {
             wm[z] = 0u;
+        }
+        if (!zones_config_witness_offsets_meaning(z, &ww[z])) {
+            ww[z] = 0u;
         }
     }
     /* decision 70 (b): a changed thermocouple clears its latch, and so does disabling the zone (thermo_count lowered): a disabled zone can
@@ -621,7 +625,7 @@ static void zones_witness_report_live(void)
         const uint8_t tcount = zones_config_get_thermo_count();
         for (uint8_t z = tcount; z < TC_SUSPECT_MAX_ZONES; z++) gone = (uint8_t)(gone | (1u << z));
     }
-    (void)witness_offsets_zones_changed_ex(wm, WITNESS_OFFSETS_MAX_ZONES, gone);
+    (void)witness_offsets_zones_changed_ex(ww, WITNESS_OFFSETS_MAX_ZONES, gone);
     (void)tc_suspect_zones_changed(wm, TC_SUSPECT_MAX_ZONES, gone);
 }
 
