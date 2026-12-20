@@ -107,21 +107,35 @@ static bool identical_sweep(float tau, float t0, float t1, float rate)
     return same;
 }
 
+/* The effective tau of the first capped release: min(configured, cap(T)) with the same table and arithmetic. */
+static float ref_old_effective(float configured, float t)
+{
+    const float tt[4] = {600.0f, 900.0f, 1100.0f, 1250.0f};
+    const float ss[4] = {60.0f, 31.0f, 20.0f, 15.0f};
+    if (!(configured > 0.0f) || !isfinite(t)) return configured;
+    float cap = ss[3];
+    if (t <= tt[0]) cap = ss[0];
+    else for (int i = 1; i < 4; i++) {
+        if (t <= tt[i]) { float f = (t - tt[i - 1]) / (tt[i] - tt[i - 1]); cap = ss[i - 1] + f * (ss[i] - ss[i - 1]); break; }
+    }
+    return configured < cap ? configured : cap;
+}
+
 static void run_tc_lag_cap_tests(void)
 {
     TEST_SECTION("tc_lag_comp effective tau cap");
 
     /* table points and interpolation */
-    TEST_CHECK_NEAR(tc_lag_comp_effective_tau_s(600.0f, 20.0f), 60.0f, 1e-4f, "cap: 60 s far below 600 C");
-    TEST_CHECK_NEAR(tc_lag_comp_effective_tau_s(600.0f, 600.0f), 60.0f, 1e-4f, "cap: 60 s at 600 C");
-    TEST_CHECK_NEAR(tc_lag_comp_effective_tau_s(600.0f, 750.0f), 45.5f, 1e-3f, "cap: midpoint 600..900 C");
-    TEST_CHECK_NEAR(tc_lag_comp_effective_tau_s(600.0f, 900.0f), 31.0f, 1e-4f, "cap: 31 s at 900 C");
-    TEST_CHECK_NEAR(tc_lag_comp_effective_tau_s(600.0f, 1000.0f), 25.5f, 1e-3f, "cap: midpoint 900..1100 C");
-    TEST_CHECK_NEAR(tc_lag_comp_effective_tau_s(600.0f, 1100.0f), 20.0f, 1e-4f, "cap: 20 s at 1100 C");
-    TEST_CHECK_NEAR(tc_lag_comp_effective_tau_s(600.0f, 1175.0f), 17.5f, 1e-3f, "cap: midpoint 1100..1250 C");
-    TEST_CHECK_NEAR(tc_lag_comp_effective_tau_s(600.0f, 1250.0f), 15.0f, 1e-4f, "cap: 15 s at 1250 C");
-    TEST_CHECK_NEAR(tc_lag_comp_effective_tau_s(600.0f, 1500.0f), 15.0f, 1e-4f, "cap: 15 s above 1250 C");
-    TEST_CHECK_NEAR(tc_lag_comp_effective_tau_s(600.0f, -50.0f), 60.0f, 1e-4f, "cap: 60 s below zero");
+    TEST_CHECK_NEAR(tc_lag_comp_effective_tau_s(60.0f, 20.0f), 60.0f, 1e-4f, "cap: 60 s far below 600 C");
+    TEST_CHECK_NEAR(tc_lag_comp_effective_tau_s(60.0f, 600.0f), 60.0f, 1e-4f, "cap: 60 s at 600 C");
+    TEST_CHECK_NEAR(tc_lag_comp_effective_tau_s(60.0f, 750.0f), 45.5f, 1e-3f, "cap: midpoint 600..900 C");
+    TEST_CHECK_NEAR(tc_lag_comp_effective_tau_s(60.0f, 900.0f), 31.0f, 1e-4f, "cap: 31 s at 900 C");
+    TEST_CHECK_NEAR(tc_lag_comp_effective_tau_s(60.0f, 1000.0f), 25.5f, 1e-3f, "cap: midpoint 900..1100 C");
+    TEST_CHECK_NEAR(tc_lag_comp_effective_tau_s(60.0f, 1100.0f), 20.0f, 1e-4f, "cap: 20 s at 1100 C");
+    TEST_CHECK_NEAR(tc_lag_comp_effective_tau_s(60.0f, 1175.0f), 17.5f, 1e-3f, "cap: midpoint 1100..1250 C");
+    TEST_CHECK_NEAR(tc_lag_comp_effective_tau_s(60.0f, 1250.0f), 15.0f, 1e-4f, "cap: 15 s at 1250 C");
+    TEST_CHECK_NEAR(tc_lag_comp_effective_tau_s(60.0f, 1500.0f), 15.0f, 1e-4f, "cap: 15 s above 1250 C");
+    TEST_CHECK_NEAR(tc_lag_comp_effective_tau_s(60.0f, -50.0f), 60.0f, 1e-4f, "cap: 60 s below zero");
     /* configured below the cap is kept; 0 stays 0; non-finite keeps the configured value */
     TEST_CHECK(tc_lag_comp_effective_tau_s(10.0f, 1200.0f) == 10.0f, "cap: configured 10 s is below the cap, kept");
     TEST_CHECK(tc_lag_comp_effective_tau_s(15.0f, 1250.0f) == 15.0f, "cap: configured 15 s kept at 1250 C");
@@ -132,7 +146,7 @@ static void run_tc_lag_cap_tests(void)
         bool mono = true;
         float prev = 1e9f;
         for (float t = 0.0f; t <= 1400.0f; t += 5.0f) {
-            float e = tc_lag_comp_effective_tau_s(600.0f, t);
+            float e = tc_lag_comp_effective_tau_s(60.0f, t);
             if (e > prev + 1e-4f || e > 60.0f + 1e-4f || e < 15.0f - 1e-4f) mono = false;
             prev = e;
         }
@@ -177,6 +191,46 @@ static void run_tc_lag_cap_tests(void)
             float want = tc_lag_comp_effective_tau_s(60.0f, temps[k]) * rate;
             TEST_CHECK_NEAR(st.corr_c, want, 0.35f, "ramp lead settles near effective tau * rate at 700/1000/1250 C");
         }
+    }
+
+    /* a setting above 60 s: effective = min(60, configured, max(cap, configured x cap / 60)) */
+    TEST_CHECK_NEAR(tc_lag_comp_effective_tau_s(90.0f, 20.0f), 60.0f, 1e-4f, "90 s: 60 s cold");
+    TEST_CHECK_NEAR(tc_lag_comp_effective_tau_s(90.0f, 600.0f), 60.0f, 1e-4f, "90 s: 60 s at 600 C");
+    TEST_CHECK_NEAR(tc_lag_comp_effective_tau_s(90.0f, 900.0f), 46.5f, 1e-3f, "90 s: 46.5 s at 900 C");
+    TEST_CHECK_NEAR(tc_lag_comp_effective_tau_s(90.0f, 1100.0f), 30.0f, 1e-3f, "90 s: 30 s at 1100 C");
+    TEST_CHECK_NEAR(tc_lag_comp_effective_tau_s(90.0f, 1250.0f), 22.5f, 1e-3f, "90 s: 22.5 s at 1250 C");
+    TEST_CHECK_NEAR(tc_lag_comp_effective_tau_s(90.0f, 1400.0f), 22.5f, 1e-3f, "90 s: 22.5 s above 1250 C");
+    TEST_CHECK_NEAR(tc_lag_comp_effective_tau_s(240.0f, 1250.0f), 60.0f, 1e-3f, "240 s: a flat 60 s at 1250 C");
+    TEST_CHECK_NEAR(tc_lag_comp_effective_tau_s(240.0f, 900.0f), 60.0f, 1e-3f, "240 s: a flat 60 s at 900 C");
+    TEST_CHECK_NEAR(tc_lag_comp_effective_tau_s(600.0f, 1250.0f), 60.0f, 1e-3f, "600 s: a flat 60 s at 1250 C");
+    TEST_CHECK_NEAR(tc_lag_comp_effective_tau_s(120.0f, 1250.0f), 30.0f, 1e-3f, "120 s: 30 s at 1250 C");
+    {
+        bool bounded = true, grows = true;
+        for (float cfg = 61.0f; cfg <= 600.0f; cfg += 7.0f) {
+            float prev = 0.0f;
+            for (float t = 0.0f; t <= 1400.0f; t += 25.0f) {
+                float e = tc_lag_comp_effective_tau_s(cfg, t);
+                if (e > 60.0f + 1e-4f || e > cfg + 1e-4f) bounded = false;
+                (void)prev;
+            }
+            if (tc_lag_comp_effective_tau_s(cfg + 7.0f, 1250.0f) + 1e-4f < tc_lag_comp_effective_tau_s(cfg, 1250.0f)) grows = false;
+        }
+        TEST_CHECK(bounded, "above 60 s: never above 60 s, never above the setting");
+        TEST_CHECK(grows, "above 60 s: a larger setting never gives a smaller hot lead");
+    }
+
+    /* up to 60 s: exactly the plain min(configured, cap), bit for bit, 20..1300 C at 1 C steps */
+    {
+        const float cfgs[] = {5.0f, 15.0f, 20.0f, 45.0f, 60.0f};
+        bool same = true;
+        for (unsigned k = 0; k < 5; k++) {
+            for (float t = 20.0f; t <= 1300.0f; t += 1.0f) {
+                float old = ref_old_effective(cfgs[k], t);
+                float now = tc_lag_comp_effective_tau_s(cfgs[k], t);
+                if (memcmp(&old, &now, sizeof(float)) != 0) same = false;
+            }
+        }
+        TEST_CHECK(same, "configured 5/15/20/45/60: effective tau equals the old min(configured, cap) bit for bit, 20..1300 C");
     }
 
     /* the derivative filter follows the effective tau too: at 1260 C (cap 15 s, filter 5 s) the lead reaches

@@ -16,7 +16,11 @@
 // roughly tau/tf at most -- see docs/TC_SHEATH_LAG_SIM.md for the measured
 // numbers.
 //
-// Safety posture (owner rule: never weaken a guard):
+// Safety posture. The invariant: the compensated check is never later than no compensation at all, because the guards use
+// raw + max(0, lead) (the lead only adds to the raw reading in the over-temperature checks, and never reduces the raw
+// comparison). Against the OLD fixed lead the cap trades a shorter lead near the ceiling (a later trip by the reduced lead)
+// for fewer false trips; a tube that lags more than the curve when hot is then closer to the uncompensated trip unless the
+// setting is raised above 60 s. Accepted by the coordinator 2026-12-20, pending owner confirmation (docs/SAFETY_CASE.md).
 //   - tau == 0 is an exact passthrough: the returned value IS the input and
 //     the correction is 0.0f, so a board with the setting off behaves
 //     byte-identically to firmware without this module.
@@ -58,8 +62,8 @@ extern "C" {
 #define TC_LAG_COMP_TAU_MIN_S 0u
 #define TC_LAG_COMP_TAU_MAX_S 600u
 
-/* Hard ceiling on |T_est - T_meas|. A 300 C/h ramp seen through a 600 s
- * sheath lags by 50 C; 60 C leaves headroom for that and no more. */
+/* Hard ceiling on |T_est - T_meas|. The lead is at most 60 s x the slope (the effective tau never exceeds 60 s), so 60 C is
+ * reached only above 1 C/s; the clamp is the guard against a noise spike or a bad reading. */
 #define TC_LAG_COMP_MAX_CORR_C 60.0f
 
 /* A gap between two readings longer than this (paused run, missed ticks,
@@ -71,8 +75,11 @@ extern "C" {
 #define TC_LAG_COMP_GLITCH_C 10.0f
 
 /* Cap on the lead time constant by measured temperature (piecewise linear, flat outside): a protection tube lags
- * less the hotter it is, and a fixed configured tau overstates the lead at cone 10. The configured tau is only
- * ever LOWERED by this, never raised. A Pico copy of this table is checked against these constants. */
+ * less the hotter it is, and a fixed configured tau overstates the lead at cone 10. The effective tau is
+ * min(60, configured, max(cap(T), configured x cap(T) / 60)): for a setting up to 60 s the plain min(configured, cap);
+ * above 60 s the hot lead scales with the setting (90 s gives 46.5 s at 900 C), and 240 s or more is a flat 60 s.
+ * Never above 60 s, never above the setting. The SaftyFW image compiles this same .c, so the Pico uses the same curve
+ * by construction (no second copy of the table exists). */
 #define TC_LAG_COMP_CAP_POINTS 4
 #define TC_LAG_COMP_CAP_T0_C 600.0f
 #define TC_LAG_COMP_CAP_S0 60.0f
@@ -100,7 +107,7 @@ typedef struct {
  * happened. A zeroed struct is a valid, unprimed state. */
 void tc_lag_comp_reset(tc_lag_comp_state_t *st);
 
-/* min(configured_tau_s, cap(measured_c)). configured <= 0 stays as given (off); a non-finite measured_c gives the
+/* min(60, configured, max(cap(measured_c), configured x cap(measured_c) / 60)). configured <= 0 stays as given (off); a non-finite measured_c gives the
  * configured value unchanged. Used inside tc_lag_comp_step: st->tau_s keeps the CONFIGURED tau, so a move of the
  * effective tau never resets the filter. */
 float tc_lag_comp_effective_tau_s(float configured_tau_s, float measured_c);

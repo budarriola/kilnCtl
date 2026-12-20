@@ -38,6 +38,13 @@ float tc_lag_comp_effective_tau_s(float configured_tau_s, float measured_c)
             }
         }
     }
+    /* effective = min(60, configured, max(cap, configured * cap / 60)). Up to 60 s that is min(configured, cap) (the product is
+     * not computed, so those values are bit for bit the plain cap); above 60 s the hot lead scales with the setting, never past 60 s. */
+    if (configured_tau_s > TC_LAG_COMP_CAP_S0) {
+        float scaled = configured_tau_s * cap / TC_LAG_COMP_CAP_S0;
+        if (scaled > cap) cap = scaled;
+        return cap < TC_LAG_COMP_CAP_S0 ? cap : TC_LAG_COMP_CAP_S0;
+    }
     return configured_tau_s < cap ? configured_tau_s : cap;
 }
 

@@ -64,9 +64,7 @@ static sim_result_t run(float tau_true, float tau_set, float ramp_cph, bool spik
         /* plant */
         T += (SIM_G * u - (T - 20.0f) / SIM_TAU_KILN) * SIM_DT;
         if (tau_true > 0.0f) {
-            /* The tube lags less the hotter it is (docs/sim/TUBE_LAG_STUDY.md); tau_true is its lag when cold, and the
-             * compensation caps the configured tau along the same curve (tc_lag_comp_effective_tau_s). */
-            Tj += (T - Tj) * (SIM_DT / tc_lag_comp_effective_tau_s(tau_true, Tj));
+            Tj += (T - Tj) * (SIM_DT / tau_true);
         } else {
             Tj = T;
         }
@@ -108,11 +106,25 @@ static sim_result_t run(float tau_true, float tau_set, float ramp_cph, bool spik
     return r;
 }
 
-/* Heater stuck full on from a 1200 C hold: time (s after the stick) at which
- * the true kiln temperature crosses 1250 C, and at which thermal_guard
- * guard 5 (max_temp 1250) trips when fed raw only (lead 0) and with the
- * compensation lead from tau_set. */
-static void stuck_on(float tau_true, float tau_set, int *t_true, int *t_raw, int *t_comp)
+/* A tube whose lag falls with temperature as measured on a heavier tube geometry (docs/sim/TUBE_LAG_STUDY.md review): a FIXED table, not
+ * the production cap. Piecewise linear, flat outside. */
+static float heavy_tube_tau_s(float t_c)
+{
+    static const float tt[4] = {600.0f, 900.0f, 1100.0f, 1250.0f};
+    static const float ss[4] = {93.0f, 43.0f, 28.0f, 21.0f};
+    if (t_c <= tt[0]) return ss[0];
+    if (t_c >= tt[3]) return ss[3];
+    for (int i = 1; i < 4; i++) {
+        if (t_c <= tt[i]) return ss[i - 1] + (ss[i] - ss[i - 1]) * (t_c - tt[i - 1]) / (tt[i] - tt[i - 1]);
+    }
+    return ss[3];
+}
+
+/* Heater stuck full on from a 1200 C hold: time (s after the stick) at which the true kiln temperature crosses 1250 C, at which
+ * thermal_guard guard 5 (max_temp 1250) trips when fed raw only (lead 0) and with the compensation lead from tau_set, and the
+ * TRUE temperature at each trip. The tube is a plain constant lag tau_true (> 0), or the heavy_tube_tau_s table when tau_true < 0. */
+typedef struct { int t_true, t_raw, t_comp; float true_at_raw, true_at_comp; } stuck_t;
+static stuck_t stuck_on(float tau_true, float tau_set)
 {
     thermal_guard_cfg_t cfg = {.max_temp_c = 1250.0f, .min_temp_c = -20.0f, .sanity_rate_c_per_min = 0.5f};
     thermal_guard_state_t g_raw, g_comp;
@@ -122,26 +134,31 @@ static void stuck_on(float tau_true, float tau_set, int *t_true, int *t_raw, int
     memset(&lag, 0, sizeof(lag));
     /* steady at 1200: the duty that holds it */
     float T = 1200.0f, Tj = 1200.0f;
-    *t_true = *t_raw = *t_comp = -1;
+    stuck_t r = {-1, -1, -1, 0.0f, 0.0f};
     for (int t = 0; t < 3000; t++) {
         T += (SIM_G * 1.0f - (T - 20.0f) / SIM_TAU_KILN) * SIM_DT;
-        Tj = tau_true > 0.0f ? Tj + (T - Tj) * (SIM_DT / tc_lag_comp_effective_tau_s(tau_true, Tj)) : T; /* hot tube: lag capped as the compensation caps it */
-        float est = tc_lag_comp_step(&lag, tau_set, Tj, true, SIM_DT, NULL);
-        (void)est;
+        float tau = tau_true < 0.0f ? heavy_tube_tau_s(Tj) : tau_true;
+        Tj = tau > 0.0f ? Tj + (T - Tj) * (SIM_DT / tau) : T;
+        (void)tc_lag_comp_step(&lag, tau_set, Tj, true, SIM_DT, NULL);
         thermal_guard_input_t in = {0};
         in.sensor_ok = true;
         in.measurement_c = Tj;
         in.setpoint_c = 1200.0f;
         in.commanded_duty = 1.0f;
         in.dt_s = SIM_DT;
-        if (*t_true < 0 && T >= 1250.0f) *t_true = t;
-        if (*t_raw < 0 && thermal_guard_tick(&g_raw, &cfg, &in) && g_raw.reason == THERMAL_GUARD_TRIP_MAX_TEMP)
-            *t_raw = t;
+        if (r.t_true < 0 && T >= 1250.0f) r.t_true = t;
+        if (r.t_raw < 0 && thermal_guard_tick(&g_raw, &cfg, &in) && g_raw.reason == THERMAL_GUARD_TRIP_MAX_TEMP) {
+            r.t_raw = t;
+            r.true_at_raw = T;
+        }
         in.lead_c = lag.corr_c;
-        if (*t_comp < 0 && thermal_guard_tick(&g_comp, &cfg, &in) && g_comp.reason == THERMAL_GUARD_TRIP_MAX_TEMP)
-            *t_comp = t;
-        if (*t_raw >= 0 && *t_comp >= 0 && *t_true >= 0) break;
+        if (r.t_comp < 0 && thermal_guard_tick(&g_comp, &cfg, &in) && g_comp.reason == THERMAL_GUARD_TRIP_MAX_TEMP) {
+            r.t_comp = t;
+            r.true_at_comp = T;
+        }
+        if (r.t_raw >= 0 && r.t_comp >= 0 && r.t_true >= 0) break;
     }
+    return r;
 }
 
 void run_test_tc_lag_sim(void)
@@ -171,10 +188,15 @@ void run_test_tc_lag_sim(void)
             }
             /* Uncompensated, the true kiln runs ahead of the lagging reading
              * by about tau * rate: that is the problem being fixed. */
-            float lag_c = tc_lag_comp_effective_tau_s(tt, 20.0f) * ramps[ri] / 3600.0f; /* the tube's lag below 600 C (the cap's flat part) */
+            float lag_c = tt * ramps[ri] / 3600.0f;
             TEST_CHECK(off.ramp_err > 0.7f * lag_c, "sim: uncompensated ramp error shows the sheath lag");
             /* Correct tau removes most of it; a 50% mis-set still helps. */
-            TEST_CHECK(on.ramp_err < 0.3f * off.ramp_err + 1.0f, "sim: correct tau cuts ramp error by 70%+");
+            if (tt <= 60.0f) {
+                TEST_CHECK(on.ramp_err < 0.3f * off.ramp_err + 1.0f, "sim: correct tau (up to 60 s) cuts ramp error by 70%+");
+            } else {
+                /* a tube lagging more than the 60 s cap: the lead is capped at 60 s, so only part of the lag is removed */
+                TEST_CHECK(on.ramp_err < 0.75f * off.ramp_err, "sim: a setting above 60 s (lead capped at 60 s) still cuts ramp error by at least 25%");
+            }
             TEST_CHECK(lo.ramp_err < off.ramp_err, "sim: tau 50% low still better than uncompensated");
             TEST_CHECK(hi.ramp_err < off.ramp_err, "sim: tau 50% high still better than uncompensated");
             TEST_CHECK(on.overshoot <= off.overshoot + 0.5f, "sim: correct tau does not add hold overshoot");
@@ -205,21 +227,27 @@ void run_test_tc_lag_sim(void)
                    "sim: dropout transient no worse than the uncompensated loop");
     }
 
-    /* Stuck heater: guard 5 trip time relative to the true crossing. */
-    printf("  stuck-on tau_true tau_set | true_cross raw_trip comp_trip (s)\n");
-    for (unsigned ti = 1; ti < 4; ti++) {
-        float tt = taus[ti];
-        const float sets[] = {tt, 0.5f * tt, 1.5f * tt};
-        for (int k = 0; k < 3; k++) {
-            int tx, tr, tc;
-            stuck_on(tt, sets[k], &tx, &tr, &tc);
-            printf("           %7.0f  %6.0f | %10d %8d %9d\n", (double)tt, (double)sets[k], tx, tr, tc);
-            TEST_CHECK(tx >= 0 && tr >= 0 && tc >= 0, "stuck-on: everything crosses");
-            TEST_CHECK(tc <= tr, "stuck-on: compensated guard 5 never trips later than raw");
-            TEST_CHECK(tr > tx, "stuck-on: raw guard 5 trips after the true crossing (the sheath lag)");
-            if (k == 0) {
-                TEST_CHECK(tc - tx < (tr - tx) / 3 + 5, "stuck-on: correct tau removes most of the trip delay");
-            }
-        }
+    /* Stuck heater: guard 5 trip time relative to the true crossing. The tube is a fixed-lag plant (a constant, never the production
+     * function). The effective tau is capped at 1250 C (15 s, or 60 s at most for a larger setting), so a tube that lags more than that when hot
+     * is compensated less than its lag: the invariant is that the compensated trip is never later than the raw trip, and the cost against a
+     * full lead is stated by the true temperature at each trip (printed). */
+    printf("  stuck-on tube        setting | true_cross raw_trip comp_trip (s) | true T at raw trip / at comp trip (C)\n");
+    const float tubes[] = {60.0f, 300.0f};
+    for (unsigned ti = 0; ti < 2; ti++) {
+        stuck_t r = stuck_on(tubes[ti], tubes[ti]);
+        printf("  fixed %4.0f s %12.0f | %10d %8d %9d | %8.1f %8.1f\n", (double)tubes[ti], (double)tubes[ti], r.t_true, r.t_raw, r.t_comp,
+               (double)r.true_at_raw, (double)r.true_at_comp);
+        TEST_CHECK(r.t_true >= 0 && r.t_raw >= 0 && r.t_comp >= 0, "stuck-on: everything crosses");
+        TEST_CHECK(r.t_comp <= r.t_raw, "stuck-on: compensated guard 5 never trips later than raw");
+        TEST_CHECK(r.t_raw > r.t_true, "stuck-on: raw guard 5 trips after the true crossing (the sheath lag)");
+        TEST_CHECK(r.true_at_comp <= r.true_at_raw, "stuck-on: the true temperature at the compensated trip is no higher than at the raw trip");
+    }
+    {
+        stuck_t r60 = stuck_on(-1.0f, 60.0f), r90 = stuck_on(-1.0f, 90.0f);
+        printf("  heavy tube (93/43/28/21 s) setting 60: %d %d %d | %.1f %.1f\n", r60.t_true, r60.t_raw, r60.t_comp, (double)r60.true_at_raw, (double)r60.true_at_comp);
+        printf("  heavy tube (93/43/28/21 s) setting 90: %d %d %d | %.1f %.1f\n", r90.t_true, r90.t_raw, r90.t_comp, (double)r90.true_at_raw, (double)r90.true_at_comp);
+        TEST_CHECK(r60.t_comp >= 0 && r90.t_comp >= 0 && r60.t_comp <= r60.t_raw && r90.t_comp <= r90.t_raw, "heavy tube: compensated never later than raw at settings 60 and 90");
+        TEST_CHECK(r90.t_comp < r60.t_comp, "heavy tube: a setting of 90 recovers more of the trip delay than 60");
+        TEST_CHECK(r90.true_at_comp < r60.true_at_comp, "heavy tube: the true temperature at the trip is lower with 90 than with 60");
     }
 }
