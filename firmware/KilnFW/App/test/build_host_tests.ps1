@@ -2358,6 +2358,25 @@ try {
             "`"$(Join-Path $driversDir 'safety/system_mode_gate.c')`""
     Invoke-HostTestExe -Name "sim_autotune_engine" -ExePath $exeAe2 -BuildCmd $cmdAe2
 
+    # ---- sim_autotune_szct.c: phase-1 study harness (single-zone relay weld/CT), own executable ----
+    # AUTOTUNE_ALL_ZONES.md E2 (sec 7.5): the engine-in-the-loop harness. #includes the five
+    # autotune_engine*.c files plus autotune_engine_host_stubs.h (shared with test_autotune_engine_prestart.c)
+    # and drives them against the S1 sim_kiln plant at 1 s ticks. Same link set as the prestart executable
+    # (real thermal_guard/heater_output/pid_autotune/...) minus unit_pref_fake.c plus nothing else.
+    $exeSz = Join-Path $outDir "kilnctl_host_tests_sim_autotune_szct.exe"
+    $szObjDir = Join-Path $outDir "szct"
+    New-Item -ItemType Directory -Force -Path $szObjDir | Out-Null
+    $cmdSz = "cl @`"$hostTestsRsp`" /std:c11 /O2 " +
+            "/Fo:`"$szObjDir\\`" /Fe:`"$exeSz`" `"$(Join-Path $testDir 'sim_autotune_szct.c')`" `"$(Join-Path $testDir '..\..\..\CommonFW\src\kiln_crc32.c')`" " +
+            "`"$(Join-Path $testDir 'unit_pref_fake.c')`" `"$(Join-Path $testDir 'sim_plant.c')`" `"$(Join-Path $testDir 'sim_kiln_presets.c')`" " +
+            "`"$(Join-Path $driversDir 'control/thermal_guard.c')`" `"$(Join-Path $driversDir 'control/tc_lag_comp.c')`" `"$(Join-Path $driversDir 'control/heater_output.c')`" " +
+            "`"$(Join-Path $driversDir 'control/thermo_combine.c')`" `"$(Join-Path $driversDir 'control/pid_autotune.c')`" " +
+            "`"$(Join-Path $driversDir 'control/thermo_channel_read.c')`" " +
+            "`"$(Join-Path $driversDir 'control/autotune_allzones_ident.c')`" `"$(Join-Path $driversDir 'control/autotune_boot_pi.c')`" " +
+            "`"$(Join-Path $driversDir 'control/heat_enable.c')`" `"$(Join-Path $driversDir 'common/stack_margin.c')`" " +
+            "`"$(Join-Path $driversDir 'safety/system_mode_gate.c')`""
+    Invoke-HostTestExe -Name "sim_autotune_szct" -ExePath $exeSz -BuildCmd $cmdSz
+
     # ---- test_sim_autotune_fake_exec.c: its own separate executable (E3j) -------
     # AUTOTUNE_ALL_ZONES.md E3j: the fake executor (sim_autotune_fake_exec.c) implementing the E3g/E3h
     # profile_executor_at_* API over the E3c stepwise session; self-test only. Same link set as sim_firing_eval.
