@@ -541,6 +541,14 @@ static uint8_t history_pack_duty(float duty)
     return (uint8_t)(pct + 0.5f);
 }
 
+/* histlead: what one history/trace sample stores for a zone: the MEASURED (calibrated, not lag-compensated) reading, which is what
+ * the dashboard tiles show, and the lag lead; the controller's value is the sum. An invalid reading is NaN with lead 0. */
+static inline void history_sample_zone(const zone_runtime_t *z, float *measured_c, float *lead_c)
+{
+    *measured_c = z->actual_valid ? z->actual_cal_c : NAN;
+    *lead_c = z->actual_valid ? z->tc_lag_corr_c : 0.0f;
+}
+
 /* elapsed/desired are shared across every zone in the run (one ramp,
  * TODO.md 6A.5); actual/duty/guard are per zone -- inactive_mask marks which
  * indices of the fixed-size per-zone arrays below have nothing this run
@@ -2613,9 +2621,7 @@ void executor_task_entry(void *arg)
                     inactive_mask |= (uint8_t)(1u << zi);
                     continue;
                 }
-                /* histlead: store the MEASURED reading (what the tiles show) and the lag lead; controller value = sum. */
-                actual_c[zi] = hz->actual_valid ? hz->actual_cal_c : NAN;
-                lead_c[zi] = hz->actual_valid ? hz->tc_lag_corr_c : 0.0f;
+                history_sample_zone(hz, &actual_c[zi], &lead_c[zi]);
                 duty[zi] = hz->duty;
                 guard[zi] = (uint8_t)hz->guard_state.reason;
             }

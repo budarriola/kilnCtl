@@ -116,6 +116,25 @@ bool danger_mode_active(void) { return f_danger; }
 bool danger_mode_blocks_start(void) { return f_danger; }
 bool watchdog_cfg_panic_disabled(void) { return false; }
 
+/* ---- history.csv fakes (histlead) ---- */
+static profile_history_entry_t f_hist[3];
+static size_t f_hist_n;
+size_t profile_executor_get_history(profile_history_entry_t *out, size_t start, size_t max)
+{
+    size_t k = 0;
+    for (size_t i = start; i < f_hist_n && k < max; i++) out[k++] = f_hist[i];
+    return k;
+}
+static char s_csv[4096];
+static size_t s_csv_len;
+esp_err_t httpd_resp_set_hdr(httpd_req_t *r, const char *k, const char *v) { (void)r; (void)k; (void)v; return ESP_OK; }
+esp_err_t httpd_resp_send_chunk(httpd_req_t *r, const char *b, ssize_t n)
+{
+    (void)r;
+    if (b && n > 0 && s_csv_len + (size_t)n < sizeof(s_csv)) { memcpy(s_csv + s_csv_len, b, (size_t)n); s_csv_len += (size_t)n; s_csv[s_csv_len] = 0; }
+    return ESP_OK;
+}
+
 /* ---- transport ---- */
 static int s_status;
 static char s_reply[512];
@@ -561,8 +580,34 @@ static void test_plan_exec_fields_autotune(void)
     TEST_CHECK(rem == -1 && !est, "faulted run never reports the estimate");
 }
 
+static void test_history_csv_shape(void)
+{
+    TEST_SECTION("GET /api/history.csv: old columns keep name and position, measured temperature, lead columns appended");
+    memset(f_hist, 0, sizeof(f_hist));
+    f_hist_n = 2;
+    f_hist[0].elapsed_s = 30; f_hist[0].desired_c = 100.0f; f_hist[0].zone_mask = 3;
+    f_hist[0].actual_c[0] = 98.0f; f_hist[0].lead_c[0] = 4.25f; f_hist[0].duty[0] = 0.5f;
+    f_hist[0].actual_c[1] = 90.5f; f_hist[0].lead_c[1] = -1.5f; f_hist[0].duty[1] = 0.25f; f_hist[0].guard[1] = 2;
+    f_hist[0].actual_c[2] = NAN; f_hist[0].lead_c[2] = NAN; f_hist[0].duty[2] = NAN;
+    f_hist[1] = f_hist[0]; f_hist[1].elapsed_s = 60;
+    s_csv_len = 0; s_csv[0] = 0;
+    httpd_req_t req; memset(&req, 0, sizeof(req));
+    TEST_CHECK(history_csv_get_handler(&req) == ESP_OK, "handler ok");
+    const char *hdr = "elapsed_s,desired_c,z0_actual_c,z0_duty,z0_guard,z1_actual_c,z1_duty,z1_guard,z2_actual_c,z2_duty,z2_guard,zone_mask,"
+                      "z0_lead_c,z1_lead_c,z2_lead_c\n";
+    TEST_CHECK(strncmp(s_csv, hdr, strlen(hdr)) == 0, "header: every old column first and in order, lead columns last");
+    const char *row0 = s_csv + strlen(hdr);
+    TEST_CHECK(strncmp(row0, "30,100.00,98.00,0.500,0,90.50,0.250,2,", 38) == 0, "row: z<N>_actual_c is the stored measured value, old fields unchanged");
+    const char *tail = strstr(row0, ",3,4.25,-1.50,");
+    TEST_CHECK(tail != NULL, "row: zone_mask 3 then the lead columns 4.25, -1.50");
+    int commas = 0; for (const char *c = row0; *c && *c != '\n'; c++) commas += (*c == ',');
+    TEST_CHECK(commas == 14, "row: 15 fields (2 + 3*3 + zone_mask + 3 leads)");
+    TEST_CHECK(strstr(row0, "\n60,") != NULL, "second row follows");
+}
+
 int main(void)
 {
+    test_history_csv_shape();
     test_plan_exec_fields_autotune();
     test_firing_history_tc_runs();
     test_safety_test_trip();

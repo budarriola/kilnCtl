@@ -2061,6 +2061,24 @@ static void test_history_pack_unpack_multi_zone_round_trip(void)
     TEST_CHECK(out.guard[0] == 0 && out.guard[2] == 7, "and must NOT change zones 0/2's own guard values");
 }
 
+static void test_history_sample_zone_measured_plus_lead(void)
+{
+    TEST_SECTION("history_sample_zone() -- a sample stores the measured reading and the lead, never the compensated value");
+    zone_runtime_t z;
+    memset(&z, 0, sizeof(z));
+    z.actual_valid = true;
+    z.actual_cal_c = 700.0f;
+    z.actual_c = 712.5f; /* compensated: measured + lead */
+    z.tc_lag_corr_c = 12.5f;
+    float m = 0, l = 0;
+    history_sample_zone(&z, &m, &l);
+    TEST_CHECK(m == 700.0f && l == 12.5f, "measured 700.0 (not the compensated 712.5) and lead 12.5");
+    TEST_CHECK(m + l == z.actual_c, "measured + lead equals the controller's value");
+    z.actual_valid = false;
+    history_sample_zone(&z, &m, &l);
+    TEST_CHECK(isnan(m) && l == 0.0f, "an invalid reading is NaN with lead 0");
+}
+
 static void test_history_pack_invalid_sentinels(void)
 {
     TEST_SECTION("history_pack() -- NAN actual/duty pack to the documented HISTORY_TEMP_INVALID/"
@@ -17665,6 +17683,7 @@ void run_test_profile_executor_prestart(void)
     test_get_history_empty_before_start();
     test_history_pack_unpack_multi_zone_round_trip();
     test_history_pack_invalid_sentinels();
+    test_history_sample_zone_measured_plus_lead();
     test_history_pack_inactive_zone_mask();
     test_get_history_preserves_per_row_zone_mask_across_runs();
     test_get_history_multi_zone_and_wraparound();
