@@ -50,6 +50,7 @@ static float s_noise_c = 0.3f; /* TC reading noise (1 sigma, C), the E3Q harness
 static bool s_ct_force; /* the weld-in-cool rows run with the production CT path both off and on */
 static double s_cool_c_h;         /* KILN_TUBE_COOL_C_PER_H: programmed cool after the cone schedule's last hold; 0 = free cool (schedule ends) */
 static bool s_sched_legacy;       /* KILN_TUBE_SCHED_LEGACY: the old chart-temperature-plus-600 s-hold schedule */
+static float s_g3_cold_s; /* KILN_TUBE_G3COLD: prototype cold margin settle for a tube zone (s), faded 600 to 900 C like the rate settle; 0 = production */
 static float s_g3k = 1.0f;      /* guard 3 context: 1 (default) = the production mapping (response = dead time / first response, model rate at temperature), 0 = a wizard-only kiln with no model; KILN_TUBE_G3K overrides (LOW-5: the firing parts check guard 3 with the production mapping ON) */
 #define CT_ON_A 14.0f           /* a zone's element current when powered (the owner kiln draws 13-15.5 A) */
 #define CT_PROTO_S 20.0f        /* prototype CT evidence: current / no current against the zone's own command for this long */
@@ -69,6 +70,8 @@ static void own_defaults(sim_owner_tc_t tc)
     if ((e = getenv("KILN_TUBE_RHO"))) s_own.tube.tube_rho_kg_m3 = (float)atof(e);
     if ((e = getenv("KILN_TUBE_TRANSPORT"))) s_own.transport_s = (float)atof(e);
     if ((e = getenv("KILN_TUBE_CTOT"))) s_own.c_tot_j_per_c = (float)atof(e);
+    if ((e = getenv("KILN_TUBE_ZOD"))) sscanf(e, "%f,%f,%f", &s_own.tube_od_mm_z[0], &s_own.tube_od_mm_z[1], &s_own.tube_od_mm_z[2]);
+    if ((e = getenv("KILN_TUBE_ZWIRE"))) sscanf(e, "%f,%f,%f", &s_own.tube_wire_d_mm_z[0], &s_own.tube_wire_d_mm_z[1], &s_own.tube_wire_d_mm_z[2]); /* per-zone tube wire mm (firstresp: scale the cold first response per zone) */
     if ((e = getenv("KILN_TUBE_BIAS"))) sscanf(e, "%f,%f,%f", &s_own.bias[0], &s_own.bias[1], &s_own.bias[2]);
 }
 static bool tube_preset_by_name(const char *name, sim_kiln_cfg_t *c)
@@ -208,6 +211,7 @@ typedef struct {
     float ct_weld_s[NZ], ct_dead_s[NZ];
     double ct_weld_t, ct_dead_t; /* first time (s) either held CT_PROTO_S after arm_t; < 0 none */
     float g3_settle_used[NZ];
+    float margin_latch[NZ]; /* KILN_TUBE_G3COLD: the prototype margin settle latched at the heat-off window start */
     /* firings only (M4): the production guard 3 wiring after an accepted autotune result: response time = the identified
      * dead time, full-power rate = the model at the zone temperature (profile_executor.c guard3_*) */
     bool prod_map;
@@ -345,6 +349,14 @@ static void guard_trace(void *vctx, float t_s, const float sp[SFE_MAX_ZONES], co
         if (g->thermal_off[i]) continue;
         const float rate_cpm = g->have_prev ? fabsf(sp[i] - g->prev_sp[i]) * 60.0f : 0.0f;
         thermal_guard_cfg_t c = g->gc[i];
+        if (s_g3_cold_s > 0.0f) {
+            if (g->off_on[i] && g->off_t0[i] == t_s) {
+                float w = (900.0f - raw[i]) / 300.0f;
+                w = !(w > 0.0f) ? 0.0f : (w > 1.0f ? 1.0f : w);
+                g->margin_latch[i] = 120.0f + (s_g3_cold_s - 120.0f) * w;
+            }
+            if (g->margin_latch[i] > 0.0f) c.off_settle_s = g->margin_latch[i];
+        }
         if (ti->valid) {
             c.sanity_rate_c_per_min = mirror_sanity_rate(ti->stretched ? ti->stretch_rate_c_per_s : rate_cpm / 60.0f, ti->stretched);
             c.drift_hysteresis_c = mirror_drift_band(ti->lock_band_c, ti->ramp_lock_held || ti->arrival_waiting, g->cmp ? g->cmp->lead[i] : 0.0f);
@@ -732,6 +744,7 @@ static const char *s_preset_name = NULL; /* KILN_TUBE_PART=weak only: a named ki
 static int s_weak_zone = -1;              /* ... and its element weakened to s_weak_frac of the power */
 static float s_weak_frac = 1.0f;
 static int s_dwell1s_seg = -1;  /* the hold-0 segment that gets a 1 s dwell phase (the gate and hold clock only run in a dwell) */
+static float s_fr_start_c, s_fr_p0, s_fr_p1; /* part fr: warm start and pause window for the next firing() */
 static int s_witness_seg = -1;  /* the segment the next firing() names as the witness (cone) peak segment (production hold-clock rule), -1 = none */
 static void firing(const study_cfg_t *sc, const sfe_zone_t z[SFE_MAX_ZONES], bool fz_on, const sfe_seg_t *seg, int nseg, const fault_spec_t *fs,
                    double post_s, int cone_idx, double finish_rate, fire_out_t *o)
@@ -753,6 +766,7 @@ static void firing(const study_cfg_t *sc, const sfe_zone_t z[SFE_MAX_ZONES], boo
     cfg.witness_seg_on = s_witness_seg >= 0, cfg.witness_seg = (uint8_t)(s_witness_seg >= 0 ? s_witness_seg : 0);
     for (int i = 0; i < NZ; i++) cfg.zone[i] = z[i];
     cfg.n_seg = nseg;
+    cfg.start_c = s_fr_start_c, cfg.pause_t0_s = s_fr_p0, cfg.pause_t1_s = s_fr_p1; /* firstresp rows */
     for (int k = 0; k < nseg; k++) cfg.seg[k] = seg[k];
     cmp_setup(&cmp, sc);
     cfg.reading_hook = cmp_hook, cfg.reading_hook_ctx = &cmp;
@@ -1719,6 +1733,94 @@ static void part_g3(void)
     s_g3k = saved_k;
 }
 
+/* firstresp phase 1b (KILN_TUBE_PART=fr only, never in "all"): ordinary profile runs below 600 C on the tube kiln with the production guard 3 and the
+ * wizard-only settings (the stored hot dead time, nothing else), looking for guard 3 trips where heat is commanded off while the tubed reading
+ * is still catching up. Columns: trips, the cold settle (before the 600-900 C fade; the guard's own value is max(off_settle 120, 300, 2 x response)),
+ * the time of the reading's maximum rise after a heat-off (longest over the run's off windows), and that rise. */
+/* firstresp 1b: direct cold first response probe: all zones at a constant duty from ambient, time to +1 C of the zone's reading (sensor_c). KILN_TUBE_PART=frcal */
+static void part_frcal(void)
+{
+    printf("\n## Part frcal: cold first response by a direct probe (all zones at a constant duty, own reading +1 C), tube preset\n");
+    const float duties[] = {0.17f, 0.5f, 1.0f};
+    for (size_t d = 0; d < sizeof(duties) / sizeof(duties[0]); d++) {
+        own_defaults(SIM_OWNER_TC_TUBE);
+        sim_kiln_cfg_t c;
+        sim_kiln_preset_owner(&s_own, &c);
+        sim_kiln_state_t st;
+        sim_kiln_reset(&st, &c);
+        float t1[NZ] = {0, 0, 0}, q0[NZ];
+        for (int i = 0; i < NZ; i++) q0[i] = st.zone[i].sensor_c;
+        float dv[SIM_KILN_MAX_ZONES] = {duties[d], duties[d], duties[d]};
+        for (int s = 1; s <= 3600; s++) {
+            sim_kiln_step(&st, &c, dv, 1.0f);
+            for (int i = 0; i < NZ; i++) if (t1[i] == 0.0f && st.zone[i].sensor_c >= q0[i] + 1.0f) t1[i] = (float)s;
+        }
+        printf("  duty %.2f: first response bot/mid/top %.0f / %.0f / %.0f s\n", (double)duties[d], (double)t1[0], (double)t1[1], (double)t1[2]);
+    }
+}
+
+static void part_fr(void)
+{
+    typedef struct { const char *name; int n; sfe_seg_t seg[3]; float start_c, p0, p1; } fr_t;
+    const fr_t rows[] = {
+        {"hold 90 C 2 h, full rate", 1, {{1000.0f, 90.0f, 7200.0f}}, 0.0f, 0.0f, 0.0f},
+        {"hold 90 C 2 h, 60 C/h", 1, {{60.0f, 90.0f, 7200.0f}}, 0.0f, 0.0f, 0.0f},
+        {"hold 120 C 2 h, full rate", 1, {{1000.0f, 120.0f, 7200.0f}}, 0.0f, 0.0f, 0.0f},
+        {"hold 120 C 2 h, 60 C/h", 1, {{60.0f, 120.0f, 7200.0f}}, 0.0f, 0.0f, 0.0f},
+        {"ramp 150 C/h to 600 C", 1, {{150.0f, 600.0f, 600.0f}}, 0.0f, 0.0f, 0.0f},
+        {"hold 250 C 1 h after full-rate ramp", 1, {{1000.0f, 250.0f, 3600.0f}}, 0.0f, 0.0f, 0.0f},
+        {"pause 15 min at 200 C, resume", 1, {{150.0f, 200.0f, 3600.0f}}, 0.0f, 5000.0f, 5900.0f},
+        {"start at 80 C (residual heat) to 250 C", 1, {{150.0f, 250.0f, 1800.0f}}, 80.0f, 0.0f, 0.0f},
+    };
+    printf("\n## Part fr: guard 3 in ordinary profile runs below 600 C (production guard, hot dead time stored, tube setting as the config)\n");
+    printf("\n| config | run | trips | cold settle bot/mid/top (s) | time of max rise after heat-off bot/mid/top (s) | max rise after heat-off bot/mid/top (C) |\n|---|---|---|---|---|---|\n");
+    for (int ci = 0; ci < NCFG; ci++) {
+        if (!s_at_out[ci].ran || !cfg_on(ci)) continue;
+        sfe_zone_t z[SFE_MAX_ZONES];
+        bool fz_on;
+        if (!gains_for(ci, z, &fz_on)) continue;
+        for (size_t r = 0; r < sizeof(rows) / sizeof(rows[0]); r++) {
+            static fire_out_t o;
+            s_fr_start_c = rows[r].start_c, s_fr_p0 = rows[r].p0, s_fr_p1 = rows[r].p1;
+            firing(&k_cfgs[ci], z, fz_on, rows[r].seg, rows[r].n, NULL, 0.0, -1, 60.0, &o);
+            s_fr_start_c = s_fr_p0 = s_fr_p1 = 0.0f;
+            char sl[200];
+            trip_summary(&o.g, -1.0, 1e18, sl, sizeof(sl));
+            printf("| %s | %s | %s | %.0f / %.0f / %.0f | %.0f / %.0f / %.0f | %.1f / %.1f / %.1f |\n", k_cfgs[ci].name, rows[r].name, sl,
+                   (double)o.g.g3_settle_used[0], (double)o.g.g3_settle_used[1], (double)o.g.g3_settle_used[2],
+                   (double)o.g.off_rise_at_s[0], (double)o.g.off_rise_at_s[1], (double)o.g.off_rise_at_s[2],
+                   (double)o.g.off_rise_max[0], (double)o.g.off_rise_max[1], (double)o.g.off_rise_max[2]);
+            if (o.g.n_ev) print_trips(&o.g, 1e18);
+        }
+    }
+    if (s_g3_cold_s > 0.0f || getenv("KILN_TUBE_FRWELD")) {
+        printf("\n| config | cold margin settle (s) | CT | weld at 13 C: delay s / true C at trip | weld at 300 C | weld at 600 C |\n|---|---|---|---|---|---|\n");
+        for (int ci = 0; ci < NCFG; ci++) {
+            if (!s_at_out[ci].ran || !cfg_on(ci)) continue;
+            sfe_zone_t z[SFE_MAX_ZONES];
+            bool fz_on;
+            if (!gains_for(ci, z, &fz_on)) continue;
+            for (int ct = 0; ct < 2; ct++) {
+                char w[3][96];
+                for (int q = 0; q < 3; q++) {
+                    static fire_out_t o;
+                    sfe_seg_t seg[6];
+                    int ns = sched_fault("10", 150.0f, seg);
+                    const float at_c[3] = {0.0f, 300.0f, 600.0f};
+                    fault_spec_t fs = {F_WELD, 0, at_c[q], false};
+                    s_ct_force = ct != 0;
+                    firing(&k_cfgs[ci], z, fz_on, seg, ns, &fs, 600.0, -1, 60.0, &o);
+                    s_ct_force = false;
+                    if (!o.injected) snprintf(w[q], sizeof(w[q]), "not injected");
+                    else if (!o.tripped) snprintf(w[q], sizeof(w[q]), "NOT DETECTED (max %.0f)", (double)o.s_max);
+                    else snprintf(w[q], sizeof(w[q]), "%.0f / %.0f (%s%s%s)", o.trip_t, (double)o.s_at_trip, o.trip_pico ? pico_reason_name(o.trip_reason) : esp_reason_name(o.trip_reason), o.trip_path[0] == '-' || !o.trip_path[0] ? "" : ", ", o.trip_path[0] == '-' ? "" : o.trip_path);
+                }
+                printf("| %s | %.0f | %s | %s | %s | %s |\n", k_cfgs[ci].name, (double)(s_g3_cold_s > 0.0f ? s_g3_cold_s : 120.0f), ct ? "yes" : "no", w[0], w[1], w[2]);
+            }
+        }
+    }
+}
+
 int main(void)
 {
     SIM_PLANT_ASSERT_ABI_FRESH();
@@ -1726,6 +1828,7 @@ int main(void)
     s_at_raw = getenv("KILN_TUBE_AT_RAW") != NULL;
     if (getenv("KILN_TUBE_DUMP")) sscanf(getenv("KILN_TUBE_DUMP"), "%lf,%lf", &s_dump_t0, &s_dump_t1);
     if (getenv("KILN_TUBE_SCHED_CAP")) s_sched_cap = atof(getenv("KILN_TUBE_SCHED_CAP"));
+    if (getenv("KILN_TUBE_G3COLD")) s_g3_cold_s = (float)atof(getenv("KILN_TUBE_G3COLD"));
     if (getenv("KILN_TUBE_G3K")) s_g3k = (float)atof(getenv("KILN_TUBE_G3K"));
     if (getenv("KILN_TUBE_NOISE")) s_noise_c = (float)atof(getenv("KILN_TUBE_NOISE"));
     if (getenv("KILN_TUBE_COOL_C_PER_H")) s_cool_c_h = atof(getenv("KILN_TUBE_COOL_C_PER_H"));
@@ -1739,7 +1842,8 @@ int main(void)
     printf("# sim_tube_study (docs/sim/TUBE_LAG_STUDY.md)\n");
     printf("tau(T) schedule points: %.0f C -> %.0f s, %.0f C -> %.0f s\n", s_sch_t1, s_sch_tau1, s_sch_t2, s_sch_tau2);
     if (part_on("tau")) part_tau();
-    bool need_at = part_on("at") || part_on("guards") || part_on("cones") || part_on("low") || part_on("lead") || part_on("faults") || part_on("s1") || part_on("g3");
+    bool need_fr = getenv("KILN_TUBE_PART") && strstr(getenv("KILN_TUBE_PART"), "fr") && !strstr(getenv("KILN_TUBE_PART"), "frcal");
+    bool need_at = part_on("at") || need_fr || part_on("guards") || part_on("cones") || part_on("low") || part_on("lead") || part_on("faults") || part_on("s1") || part_on("g3");
     if (need_at) part_at();
     if (part_on("cones") || part_on("guards")) part_guards_cones();
     { const char *pe = getenv("KILN_TUBE_PART"); if (pe && strstr(pe, "weak")) part_weak(false); else if (part_on("weak_reduced")) part_weak(true); }
@@ -1748,6 +1852,8 @@ int main(void)
     if (part_on("faults")) part_faults();
     if (part_on("s1")) part_s1();
     if (part_on("g3")) part_g3();
+    { const char *pe = getenv("KILN_TUBE_PART"); if (pe && strstr(pe, "fr") && strcmp(pe, "all")) part_fr(); }
+    { const char *pe = getenv("KILN_TUBE_PART"); if (pe && strstr(pe, "frcal")) part_frcal(); }
     printf("\ndone (%d harness checks, %d failed)\n", g_test_count, g_test_failures);
     return g_test_failures == 0 ? 0 : 1;
 }

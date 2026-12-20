@@ -508,6 +508,7 @@ float sim_tube_tau_wire_s(const sim_plant_cfg_t *p, float t_c);
  * load, tip, sensor and delay ring), clearing Kahan carries. False if the
  * steady state does not converge. For starting approach/step tests at a hold
  * without simulating a multi-tau warm-up. */
+void sim_kiln_set_uniform(sim_kiln_state_t *state, const sim_kiln_cfg_t *cfg, float temp_c); /* tube study: every node of every zone at temp_c */
 bool sim_kiln_set_steady(sim_kiln_state_t *state, const sim_kiln_cfg_t *cfg, const float *duty);
 
 /* Fills *out at the hold duty[] (cfg->zone_count zones). False if the steady

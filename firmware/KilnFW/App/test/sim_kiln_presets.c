@@ -227,9 +227,9 @@ bool sim_kiln_preset_owner(const sim_kiln_owner_params_t *p, sim_kiln_cfg_t *out
         }
         if (p->tc == SIM_OWNER_TC_TUBE) {
             z->tube_model = SIM_TUBE_TWO_STAGE;
-            z->tube_od_mm = p->tube.tube_od_mm, z->tube_wall_mm = p->tube.tube_wall_mm, z->tube_rho_kg_m3 = p->tube.tube_rho_kg_m3;
+            z->tube_od_mm = p->tube_od_mm_z[i] > 0.0f ? p->tube_od_mm_z[i] : p->tube.tube_od_mm, z->tube_wall_mm = p->tube.tube_wall_mm, z->tube_rho_kg_m3 = p->tube.tube_rho_kg_m3;
             z->tube_eps = p->tube.tube_eps, z->tube_h_conv_w_m2k = p->tube.tube_h_conv_w_m2k;
-            z->tube_wire_d_mm = p->tube.tube_wire_d_mm, z->tube_wire_eps = p->tube.tube_wire_eps;
+            z->tube_wire_d_mm = p->tube_wire_d_mm_z[i] > 0.0f ? p->tube_wire_d_mm_z[i] : p->tube.tube_wire_d_mm, z->tube_wire_eps = p->tube.tube_wire_eps;
         }
     }
     return true;

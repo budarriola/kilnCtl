@@ -188,6 +188,8 @@ typedef struct {
      * lock-time and total-time numbers are the freeze-only upper bound (ramp locks only unless dwell_lock is set).
      * `ramp_assist` (below) switches that on. */
     float          ramp_lock_band_c;
+    float          start_c;      /* tube study: every plant node starts at this temperature (0 = ambient) */
+    float          pause_t0_s, pause_t1_s; /* tube study: every relay forced off in [t0, t1) of wall time */
     /* tc_cfg_tau_s: the zone's configured tc_sheath_tau_s (0 = no compensation, the default, bit-identical to before). The controller (PID, FF, ramp
      * lock, guards, s_exec actual_c) runs on tc_lag_comp_step()'s lead-compensated reading, exactly like profile_executor.c; every metric and, unless
      * tc_ident_legacy, every identification input (the trace, the bootstrap's k'/l_meas, the fake executor's reading_c) stays the MEASURED reading

@@ -870,6 +870,19 @@ bool sim_kiln_slowest_tau(const sim_kiln_cfg_t *cfg, const sim_kiln_state_t *sta
     return isfinite(*tau_out);
 }
 
+void sim_kiln_set_uniform(sim_kiln_state_t *state, const sim_kiln_cfg_t *cfg, float temp_c)
+{
+    for (int i = 0; i < cfg->zone_count; i++) {
+        sim_plant_state_t *z = &state->zone[i];
+        z->element_c = z->load_c = z->sensor_node_c = z->sensor_c = temp_c;
+        z->tube_wall_c = z->tube_bead_c = z->dist_src_prev = temp_c;
+        for (int k = 0; k < SIM_PLANT_DELAY_MAX_STEPS; k++) z->delay_ring[k] = temp_c;
+        for (int k = 0; k < SIM_PLANT_DIST_MAX; k++) z->dist_c[k] = temp_c;
+        z->delay_len = SIM_PLANT_DELAY_MAX_STEPS;
+        z->delay_head = 0;
+    }
+}
+
 bool sim_kiln_set_steady(sim_kiln_state_t *state, const sim_kiln_cfg_t *cfg, const float *duty)
 {
     double t[SIM_KILN_MAX_ZONES];

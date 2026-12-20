@@ -628,7 +628,8 @@ sfe_session_t *sfe_open(const sfe_cfg_t *cfg_in, sfe_result_t *out)
 
     // ---- phases ----
     int nph = 0;
-    float t_cursor = 0.0f, sp0 = ambient_c;
+    const float start_c = (cfgp->start_c > ambient_c) ? cfgp->start_c : ambient_c; /* tube study: a kiln that starts warm */
+    float t_cursor = 0.0f, sp0 = start_c;
     for (int s = 0; s < cfgp->n_seg; s++) {
         const sfe_seg_t *sg = &cfgp->seg[s];
         if (!(sg->rate_c_per_hr > 0.0f)) { free(S); return NULL; }
@@ -662,6 +663,7 @@ sfe_session_t *sfe_open(const sfe_cfg_t *cfg_in, sfe_result_t *out)
     // ---- plant and controllers ----
     S->pcfg = cfgp->plant;
     sim_kiln_reset(&S->sim, &S->pcfg);
+    if (start_c > ambient_c) sim_kiln_set_uniform(&S->sim, &S->pcfg, start_c);
     for (int i = 0; i < SFE_MAX_ZONES; i++) heater_output_reset(&S->hs[i]);
 
     g_cur = &S->cfg;   // from here the zones_config fakes read this run's cfg
@@ -669,7 +671,7 @@ sfe_session_t *sfe_open(const sfe_cfg_t *cfg_in, sfe_result_t *out)
     s_exec.ambient_c = ambient_c;
     s_exec.arrival_gate_seg = -1;
     s_exec.witness_seg = cfgp->witness_seg_on ? cfgp->witness_seg : WITNESS_REC_SEG_NONE; /* the memset's 0 would name segment 0 */
-    s_exec.run_start_c = ambient_c;
+    s_exec.run_start_c = start_c;
     s_exec.profile.segment_count = (uint8_t)cfgp->n_seg;
     for (int s = 0; s < cfgp->n_seg; s++) { // the real segment table: arrival_gate_tick() reads targets, ramp rates and dwell minutes
         profile_segment_t *sg = &s_exec.profile.segments[s];
@@ -682,7 +684,7 @@ sfe_session_t *sfe_open(const sfe_cfg_t *cfg_in, sfe_result_t *out)
         zone_runtime_t *z = &s_exec.zones[i];
         z->active = true;
         z->actual_valid = true;
-        z->actual_c = ambient_c;
+        z->actual_c = start_c;
         z->control_mode = ZONE_CONTROL_MODE_PID;
         z->faulted = false;
         z->heat_blocked = false;
@@ -695,7 +697,7 @@ sfe_session_t *sfe_open(const sfe_cfg_t *cfg_in, sfe_result_t *out)
     S->adapt_on = (cfgp->adapt.flags != 0);
     for (int i = 0; i < SFE_MAX_ZONES; i++) out->adapt_kp_first_up_s[i] = -1.0f;
     if (S->adapt_on) for (int i = 0; i < NZ; i++) adapt_init(&S->ad[i], &cfgp->adapt, &s_exec.zones[i], ambient_c);
-    for (int i = 0; i < SFE_MAX_ZONES; i++) { S->last_reading[i] = S->ctl_reading[i] = ambient_c; tc_lag_comp_reset(&S->tcl[i]); S->ema_read[i] = ambient_c; S->ema_err[i] = 0.0f; }
+    for (int i = 0; i < SFE_MAX_ZONES; i++) { S->last_reading[i] = S->ctl_reading[i] = start_c; tc_lag_comp_reset(&S->tcl[i]); S->ema_read[i] = start_c; S->ema_err[i] = 0.0f; }
     S->ema_a = dt_s / (SFE_SMOOTH_TAU_S + dt_s);
     S->fcfg = (firing_score_cfg_t){ .band_c = 10.0f };
     S->cur_phase = -1;
@@ -881,6 +883,8 @@ bool sfe_step(sfe_session_t *S)
             if (relay_cmd[i] && !S->prev_cmd[i]) { out->relay_cycles++; out->relay_cycles_zone[i]++; }
             S->prev_cmd[i] = relay_cmd[i];
         }
+        if (S->cfg.pause_t1_s > S->cfg.pause_t0_s && wall_s >= S->cfg.pause_t0_s && wall_s < S->cfg.pause_t1_s) /* tube study: a pause sweeps every relay off */
+            for (int i = 0; i < NZ; i++) relay_cmd[i] = false, S->duty_out[i] = 0.0f;
         if (infeasible_this_tick) out->infeasible_ticks++;
 
         // Stage 3: relay lag, plant.

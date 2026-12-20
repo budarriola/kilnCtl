@@ -111,6 +111,8 @@ typedef struct {
     float tip_tau_s;                     /* the S node's own time constant (local gas), s */
     sim_owner_tc_t tc;
     sim_plant_cfg_t tube;                /* only the tube_* fields are read (SIM_OWNER_TC_TUBE) */
+    float tube_wire_d_mm_z[SIM_KILN_MAX_ZONES]; /* per-zone wire diameter override for the tube, mm (0 = use tube.tube_wire_d_mm): a slower or faster zone */
+    float tube_od_mm_z[SIM_KILN_MAX_ZONES];     /* per-zone tube outer diameter override, mm (0 = use tube.tube_od_mm) */
 } sim_kiln_owner_params_t;
 void sim_kiln_owner_params_default(sim_kiln_owner_params_t *p);
 bool sim_kiln_preset_owner(const sim_kiln_owner_params_t *p, sim_kiln_cfg_t *out);
