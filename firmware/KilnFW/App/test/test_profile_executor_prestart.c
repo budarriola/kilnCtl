@@ -11520,6 +11520,9 @@ static void test_holdclock_b2(void)
         TEST_CHECK(c1 && c2 && strstr(c1, "s_exec.hold_clock_started = false;") != NULL && strstr(c1, "timer_wait = hold_clock_wait_tick(&s_exec, arrival_wait);") != NULL &&
                    strstr(c1, "exec_dwell_done(dwell_too_hot, timer_wait,") != NULL && strstr(c2, "s_exec.hold_clock_started = false;") != NULL,
                    "executor: latch cleared at dwell entry, clear_dwell and run start; the timer goes through hold_clock_wait_tick and exec_dwell_done takes timer_wait");
+        const char *de = c1 ? strstr(c1, "s_exec.dwelling = true;") : NULL;
+        TEST_CHECK(de != NULL && strstr(de, "s_exec.hold_clock_started = false;") != NULL && strstr(de, "s_exec.hold_clock_started = false;") < de + 600,
+                   "dwell entry (dwelling = true) clears the latch");
         TEST_CHECK(c1 && strstr(c1, "arrival_waiting_this_tick = arrival_wait;") != NULL, "the guard deferral keeps the all-zones arrival_wait");
         free(c1); free(c2);
     }
