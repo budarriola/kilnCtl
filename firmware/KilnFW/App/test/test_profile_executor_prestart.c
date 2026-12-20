@@ -10863,6 +10863,88 @@ static void test_g3gate_executor(void)
     free(src);
 }
 
+/* g3gate follow-ups: enter ride-through the real way on zone 1 and leave *in ready for ct ticks (relay off, CT current flowing). */
+static bool g3gate_enter(zone_runtime_t **zout, thermal_guard_input_t *in)
+{
+    rt_setup_three_zones();
+    zone_runtime_t *z = &s_exec.zones[1];
+    *zout = z;
+    thermal_guard_reset(&z->guard_state);
+    thermal_guard_cfg_t cfg;
+    memset(&cfg, 0, sizeof(cfg));
+    memset(in, 0, sizeof(*in));
+    in->sensor_ok = false;
+    in->measurement_c = NAN;
+    in->dt_s = 1.0f;
+    bool tripped = false;
+    for (int i = 0; i < 200 && !tripped; i++) tripped = thermal_guard_tick(&z->guard_state, &cfg, in);
+    if (!tripped || escalate_guard_trip(1, z->guard_state.reason, z->guard_state.detail) || !z->rt_active) return false;
+    in->ct_evidence = true;
+    in->ct_current_a = 15.0f;
+    in->ct_weld_threshold_a = 3.8f;
+    return true;
+}
+static int g3gate_ticks_to_trip(zone_runtime_t *z, thermal_guard_input_t *in, int max_ticks)
+{
+    for (int t = 1; t <= max_ticks; t++) if (ridethru_ct_guard_tick(z, false, in)) return t;
+    return 0;
+}
+static void test_g3gate_followups(void)
+{
+    TEST_SECTION("g3gate follow-ups: other latched reasons, stale ticks, re-entry, pause/resume");
+    zone_runtime_t *z;
+    thermal_guard_input_t in;
+    /* other latched reason: refused at once */
+    TEST_CHECK(g3gate_enter(&z, &in), "enter ride-through");
+    z->guard_state.reason = THERMAL_GUARD_TRIP_MAX_TEMP;
+    TEST_CHECK(g3gate_ticks_to_trip(z, &in, 300) == 0 && z->guard_state.reason == THERMAL_GUARD_TRIP_MAX_TEMP,
+               "the CT tick refuses a latched reason other than SENSOR_INVALID (no trip, state untouched)");
+    /* stale ticks: 8 s stale mid-sustain neither count nor reset; 12 s stale resets */
+    for (int stale = 8; stale <= 12; stale += 4) {
+        TEST_CHECK(g3gate_enter(&z, &in), "enter ride-through");
+        int trip = 0;
+        for (int t = 1; t <= 300 && !trip; t++) {
+            const bool st = (t >= 50 && t < 50 + stale);
+            in.ct_stale = st;
+            in.ct_evidence = !st;
+            if (ridethru_ct_guard_tick(z, false, &in)) trip = t;
+        }
+        if (stale == 8) TEST_CHECK(trip >= 95 && trip <= 102, "8 s of stale CT data mid-sustain neither counts nor resets: the trip comes (about 90 s plus the stale time)");
+        else TEST_CHECK(trip >= 118 && trip <= 126, "12 s of stale CT data resets the sustain: the trip comes about 60 s after the data returns");
+    }
+    /* re-entry: recover, then enter again (2nd and 3rd) */
+    for (int k = 0; k < 3; k++) {
+        TEST_CHECK(g3gate_enter(&z, &in), "enter ride-through (repeat entries)");
+        for (int j = 0; j < k; j++) {
+            bool ok[MAX31856_CHANNEL_COUNT];
+            for (int i = 0; i < MAX31856_CHANNEL_COUNT; i++) ok[i] = true;
+            z->actual_valid = true;
+            z->actual_c = 590.0f;
+            for (int i = 0; i < 40 && z->rt_active; i++) ridethru_recovery_tick(ok, 1.0f);
+            thermal_guard_input_t in2 = in;
+            in2.sensor_ok = false;
+            in2.measurement_c = NAN;
+            in2.ct_evidence = false;
+            thermal_guard_cfg_t cfg;
+            memset(&cfg, 0, sizeof(cfg));
+            bool tr = false;
+            z->actual_valid = false;
+            for (int i = 0; i < 200 && !tr; i++) tr = thermal_guard_tick(&z->guard_state, &cfg, &in2);
+            TEST_CHECK(tr && !escalate_guard_trip(1, z->guard_state.reason, z->guard_state.detail) && z->rt_active, "re-entry rides through again");
+        }
+        const int at = g3gate_ticks_to_trip(z, &in, 300);
+        TEST_CHECK(at >= 88 && at <= 95, "entry number 1, 2 and 3 all get the CT trip at about 90 s");
+    }
+    /* pause and resume restart the window */
+    TEST_CHECK(g3gate_enter(&z, &in), "enter ride-through");
+    int trip = 0;
+    for (int t = 1; t <= 300 && !trip; t++) {
+        if (t == 40) thermal_guard_restart_windows(&z->guard_state);
+        if (ridethru_ct_guard_tick(z, false, &in)) trip = t;
+    }
+    TEST_CHECK(trip >= 125 && trip <= 135, "pause/resume at 40 s restarts the window: the trip comes about 90 s after the resume");
+}
+
 static void test_guard3_executor_wiring(void)
 {
     TEST_SECTION("g3lag executor wiring: response time, full-power rate at temperature, neighbour duty, CT evidence reach the guard input");
@@ -18119,6 +18201,7 @@ void run_test_profile_executor_prestart(void)
     test_guard3_executor_wiring();
     test_guard3_call_sites_in_executor_loop();
     test_g3gate_executor();
+    test_g3gate_followups();
     test_ct_norm_drift_notice();
     test_ct_norm_drift_never_gates();
     test_atrelay_ct_weld_trip();

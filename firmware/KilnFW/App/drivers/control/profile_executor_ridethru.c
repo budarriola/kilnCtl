@@ -225,7 +225,7 @@ bool ridethru_guards_run(const zone_runtime_t *z, bool tc_less_onoff)
 #define RT_NOINLINE
 #endif
 /* g3gate: a ride-through zone has no trusted reading, but its relay still switches, so guard 3's CT path still runs (and only that path).
- * true = this call newly tripped the zone's guard state. noinline leaf: keeps the executor tick's checked stack path unchanged. */
+ * true = this call newly tripped the zone's guard state. noinline: its own small frame (it calls thermal_guard_ct_tick, so not a leaf), which the checked executor stack path measured at no increase. */
 RT_NOINLINE bool ridethru_ct_guard_tick(zone_runtime_t *z, bool tc_less_onoff, const thermal_guard_input_t *gin)
 {
     if (tc_less_onoff || !z->rt_active) return false;
