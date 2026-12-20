@@ -1,0 +1,329 @@
+// sim_cooldown_g4 -- CL-03 / "coolend" phase 1: MEASUREMENT ONLY (no gate; exit 0 unless a harness invariant breaks).
+// How guard 4 ("heat off but temperature is not falling") behaves at the tail of a programmed cool-down on real plant
+// presets, with the REAL thermal_guard_tick, and how fast a welded relay injected in that tail is caught by guard 3 (no CT),
+// guard 3 with a current sensor, and guard 4 alone.
+//
+// Plant: sim_kiln presets (small / medium / large size points and the owner 23x29 in kiln with tubed thermocouples), steady at
+// 900 C, then the heat is cut and the shared setpoint falls 300 C/h to the target (the kiln cools more slowly than that, so
+// every zone is above band with the heat off for the whole tail: the exact shape guard 4 judges). The zones sit well above
+// the guard-1/2 windows' interest (duty 0). Guards run per zone at 10 s ticks, ambient 20 and 35 C.
+//   Env: KILN_CD_PART = cool | weld | all (unset = nothing runs); KILN_CD_TAU_MODEL = 1: feed the guard a model tau measured from the plant
+//   (natural_cool_rate from the true local cooling), 0 (default) = no model (the 43200 s constant).
+#include <math.h>
+#include <stdbool.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "test_common.h"
+#include "sim_plant.h"
+#include "sim_kiln_presets.h"
+#include "../drivers/control/thermal_guard.h"
+
+#define DT 10.0f
+#define MAXZ 3
+#define BAND 25.0f
+#define START_C 900.0f
+#define COOL_C_PER_H 300.0f
+#define RING 61 /* 600 s of 10 s samples + 1 */
+
+typedef enum { M_FULL_NOCT = 0, M_FULL_CT = 1, M_G4_ONLY = 2, M_N } mode_t_;
+
+typedef struct {
+    const char *name;
+    bool owner;
+    sim_kiln_cfg_t cfg;
+} kiln_t;
+
+static bool build(const char *name, float amb, kiln_t *k)
+{
+    memset(k, 0, sizeof(*k));
+    k->name = name;
+    if (strcmp(name, "owner_23x29") == 0) {
+        sim_kiln_owner_params_t p;
+        sim_kiln_owner_params_default(&p);
+        p.ambient_c = amb;
+        p.tc = SIM_OWNER_TC_TUBE;
+        k->owner = true;
+        return sim_kiln_preset_owner(&p, &k->cfg);
+    }
+    if (!sim_kiln_preset_by_name(name, &k->cfg)) return false;
+    for (int i = 0; i < k->cfg.zone_count; i++) k->cfg.zone[i].plant.ambient_c = amb;
+    return true;
+}
+
+/* put the plant on its steady state at a uniform duty whose middle-zone reading is START_C */
+static bool steady_at_start(kiln_t *k, sim_kiln_state_t *st)
+{
+    float lo = 0.0f, hi = 1.0f;
+    for (int it = 0; it < 30; it++) {
+        float mid = 0.5f * (lo + hi), d[MAXZ] = {mid, mid, mid};
+        sim_kiln_reset(st, &k->cfg);
+        if (!sim_kiln_set_steady(st, &k->cfg, d)) return false;
+        float r = sim_kiln_reading_c(st, &k->cfg, k->cfg.zone_count > 1 ? 1 : 0);
+        if (r < START_C) lo = mid; else hi = mid;
+    }
+    float d[MAXZ] = {hi, hi, hi};
+    sim_kiln_reset(st, &k->cfg);
+    return sim_kiln_set_steady(st, &k->cfg, d);
+}
+
+typedef struct {
+    bool tripped;      /* before the weld (or whole run when no weld) */
+    double t_s;        /* since the cool began (cool case) or since the weld (weld case) */
+    float temp_c;      /* reading at the trip */
+    int reason;
+    char detail[96];
+    float nat_per600; /* measured natural fall over the 600 s before the trip, C */
+    float need;
+    unsigned exempt_windows;
+    bool in_band;      /* no trip: time all zones entered the band */
+    double t_band_s;
+    double t_inj_s;    /* weld injection time since cool start */
+    float inj_c;       /* reading when injected */
+    float min_fall_above_band; /* smallest 600 s fall seen while above band with heat off */
+    float min_fall_at_c;
+    bool exempt_seen;
+} res_t;
+
+static void init_guard(thermal_guard_state_t *s, thermal_guard_cfg_t *cfg, mode_t_ m, float sp, float t, int zi)
+{
+    memset(cfg, 0, sizeof(*cfg));
+    cfg->max_temp_c = 1300.0f;
+    cfg->min_temp_c = -20.0f;
+    cfg->sanity_rate_c_per_min = 0.5f;
+    if (m == M_G4_ONLY) cfg->runaway_margin_c = 1e9f, cfg->runaway_rate_c_per_min = 1e9f; /* guard 3 inert: guard 4 alone */
+    thermal_guard_reset(s);
+    thermal_guard_input_t in;
+    memset(&in, 0, sizeof(in));
+    in.sensor_ok = true, in.dt_s = DT, in.measurement_c = t, in.setpoint_c = sp, in.commanded_duty = 0.5f; /* settled at setpoint */
+    (void)thermal_guard_tick(s, cfg, &in);
+    (void)zi;
+}
+
+/* PI controller (P band 20 C, integral time 1800 s, anti-windup): holds the setpoint while the kiln cools faster than the programmed ramp;
+ * duty 0 while the kiln is above the setpoint (cooling slower than programmed), the case guard 4 judges */
+static void pi_duty(const sim_kiln_state_t *st, const sim_kiln_cfg_t *cfg, int nz, float sp, float *integ, float *duty)
+{
+    for (int z = 0; z < nz; z++) {
+        float e = sp - sim_kiln_reading_c(st, cfg, z);
+        float u = e / 20.0f + integ[z];
+        if (u < 0.0f) u = 0.0f;
+        if (u > 1.0f) u = 1.0f;
+        if (!(u >= 1.0f && e > 0.0f) && !(u <= 0.0f && e < 0.0f)) integ[z] += e / 20.0f * DT / 1800.0f;
+        if (integ[z] < 0.0f) integ[z] = 0.0f;
+        if (integ[z] > 1.0f) integ[z] = 1.0f;
+        duty[z] = u;
+    }
+}
+
+/* one scenario. weld < 0: none. Returns results per mode (tripped/time/temp). */
+static double s_db_delay_s = -1.0; /* design B emulation: first 600 s window after the weld whose reading ROSE by >= 0.5 C */
+static void run_case(kiln_t *k, float amb, float target, bool weld, bool tau_model, float wfrac, res_t out[M_N])
+{
+    sim_kiln_state_t st;
+    memset(out, 0, sizeof(res_t) * M_N);
+    if (!steady_at_start(k, &st)) { printf("steady failed %s\n", k->name); exit(2); }
+    const int nz = k->cfg.zone_count;
+    float integ[MAXZ] = {0, 0, 0};
+    {   /* pre-roll: 4 h held at the start setpoint under the same controller (integrator settles) */
+        float d[MAXZ];
+        {   float d0[MAXZ] = {0, 0, 0};
+            for (int z = 0; z < nz; z++) d0[z] = 0.0f;
+            (void)d0; }
+        for (int z = 0; z < nz; z++) integ[z] = 0.5f;
+        for (int i = 0; i < 4 * 360; i++) { pi_duty(&st, &k->cfg, nz, START_C, integ, d); sim_kiln_step(&st, &k->cfg, d, DT); }
+    }
+    thermal_guard_state_t gs[M_N][MAXZ];
+    thermal_guard_cfg_t gc[M_N][MAXZ];
+    float sp = START_C;
+    float ring[MAXZ][RING];
+    int rp = 0, rn = 0;
+    bool injected = false, armed = false, done[M_N] = {false};
+    double t_arm = 0.0, db_next_s = 0.0;
+    float db_ref_c = 0.0f;
+    s_db_delay_s = -1.0;
+    double t = 0.0, t_inj = 0.0;
+    float inj_c = 0.0f;
+    bool in_band_all = false;
+    res_t *r = out;
+    for (int m = 0; m < M_N; m++) out[m].min_fall_above_band = 1e9f;
+    const double limit_s = 400.0 * 3600.0;
+    int ndone_goal = weld ? M_N : 1;
+    while (t < limit_s) {
+        sp = fmaxf(target, START_C - COOL_C_PER_H / 3600.0f * (float)t);
+        float duty[MAXZ];
+        pi_duty(&st, &k->cfg, nz, sp, integ, duty);
+        sim_kiln_step(&st, &k->cfg, duty, DT);
+        t += DT;
+        float rd[MAXZ];
+        for (int z = 0; z < nz; z++) rd[z] = sim_kiln_reading_c(&st, &k->cfg, z), ring[z][rp] = rd[z];
+        rp = (rp + 1) % RING;
+        if (rn < RING) rn++;
+        if (weld && armed && !injected && rd[0] <= target + 40.0f) {
+            sim_kiln_inject_fault(&st, &k->cfg, 0, SIM_ZONE_FAULT_RELAY_WELDED);
+            injected = true;
+            if (wfrac < 1.0f) sim_kiln_inject_element_weak(&st, &k->cfg, 0, wfrac);
+            db_ref_c = rd[0];
+            db_next_s = t + 600.0;
+            t_inj = t;
+            inj_c = rd[0];
+            for (int m = 0; m < M_N; m++) {
+                for (int z = 0; z < nz; z++) {
+                    /* a fresh heat-off window from the injection (the cool tail is already heat-off): guard 3 baselines on its own */
+                }
+                out[m].t_inj_s = t, out[m].inj_c = inj_c;
+            }
+        }
+        if (injected && s_db_delay_s < 0.0 && t >= db_next_s) { /* non-overlapping 600 s windows from the weld */
+            if (rd[0] - db_ref_c >= 0.5f) s_db_delay_s = t - t_inj;
+            db_ref_c = rd[0], db_next_s = t + 600.0;
+        }
+        int ndone = 0;
+        in_band_all = true;
+        if (!armed) { /* guards are watched once the cool is established (all readings 30 C under the start): the first minutes after the cut are the heat-off settle guard 3 handles with its model, not this study's subject */
+            bool all_below = true;
+            for (int z = 0; z < nz; z++) if (rd[z] > START_C - 30.0f) all_below = false;
+            if (!all_below) continue;
+            armed = true;
+            for (int m = 0; m < M_N; m++) for (int z = 0; z < nz; z++) init_guard(&gs[m][z], &gc[m][z], (mode_t_)m, sp, rd[z], z);
+            t_arm = t;
+        }
+        for (int m = 0; m < M_N; m++) {
+            if (done[m]) { ndone++; continue; }
+            if (!weld && m != 0) { done[m] = true; ndone++; continue; }
+            for (int z = 0; z < nz; z++) {
+                thermal_guard_input_t in;
+                memset(&in, 0, sizeof(in));
+                in.sensor_ok = true, in.dt_s = DT, in.measurement_c = rd[z], in.setpoint_c = sp, in.commanded_duty = duty[z];
+                float fall = 0.0f;
+                if (rn >= RING) fall = ring[z][rp] - rd[z]; /* oldest sample (600 s ago) minus now */
+                if (tau_model && rn >= RING && fall > 0.01f && rd[z] > amb + 1.0f) {
+                    float rate_c_per_s = fall / 600.0f; /* the plant's own local cooling = what a perfect model reports */
+                    float tau = (rd[z] - amb) / rate_c_per_s;
+                    in.natural_cool_rate_c_per_min = thermal_guard_natural_cool_rate(rd[z], amb, tau);
+                } else {
+                    in.natural_cool_rate_c_per_min = thermal_guard_natural_cool_rate(rd[z], amb, 0.0f);
+                }
+                if (m == M_FULL_CT) {
+                    in.ct_evidence = true, in.ct_veto = true, in.ct_weld_threshold_a = 3.0f;
+                    in.ct_current_a = (injected && z == 0) ? 14.0f : 0.0f;
+                }
+                if (rd[z] > sp + BAND) {
+                    if (rn >= RING && fall < out[m].min_fall_above_band) out[m].min_fall_above_band = fall, out[m].min_fall_at_c = rd[z];
+                }
+                if (rd[z] > target + BAND) in_band_all = false;
+                if (thermal_guard_tick(&gs[m][z], &gc[m][z], &in)) {
+                    res_t *o = &out[m];
+                    o->tripped = true;
+                    o->t_s = weld ? (injected ? t - t_inj : -1.0) : t - t_arm;
+                    o->temp_c = rd[z];
+                    o->reason = (int)gs[m][z].reason;
+                    snprintf(o->detail, sizeof(o->detail), "z%d %s", z, gs[m][z].detail);
+                    o->nat_per600 = fall;
+                    o->need = gs[m][z].cool_need_c;
+                    o->exempt_windows = gs[m][z].cool_exempt_windows;
+                    done[m] = true;
+                    break;
+                }
+                out[m].exempt_windows = gs[m][z].cool_exempt_windows > out[m].exempt_windows ? gs[m][z].cool_exempt_windows : out[m].exempt_windows;
+            }
+            if (done[m]) ndone++;
+        }
+        if (!weld && in_band_all && !done[0]) {
+            r->in_band = true, r->t_band_s = t;
+            return;
+        }
+        if (weld && injected && ndone >= ndone_goal && (s_db_delay_s >= 0.0 || t - t_inj > 4.0 * 3600.0)) return;
+        if (weld && injected && t - t_inj > 12.0 * 3600.0) return;
+        if (!weld && done[0]) return;
+        (void)amb;
+    }
+}
+
+static void part_cool(void)
+{
+    static const char *kilns[] = {"size_45min_2z", "size_3h_3z", "size_6h_3z", "owner_23x29"};
+    static const float ambs[] = {20.0f, 35.0f};
+    const bool tm = getenv("KILN_CD_TAU_MODEL") && atoi(getenv("KILN_CD_TAU_MODEL"));
+    printf("\n## Cool-down tail, heat off, setpoint falls %.0f C/h from %.0f C; guard-4 band %.0f C; tau model fed to guard: %s\n", (double)COOL_C_PER_H, (double)START_C, (double)BAND, tm ? "measured (perfect)" : "none (43200 s)");
+    printf("\n| kiln | amb | target | guard 4 trips | at t (h) | reading (C) | nat. fall /600 s there (C) vs 0.5 | smallest 600 s fall seen above band (C @ C) | exempt windows (g4cool) | in band at (h) |\n|---|---|---|---|---|---|---|---|---|---|\n");
+    for (int ki = 0; ki < 4; ki++)
+        for (int ai = 0; ai < 2; ai++) {
+            const float amb = ambs[ai];
+            const float targets[5] = {150, 100, 60, 40, amb + 5};
+            for (int ti = 0; ti < 5; ti++) {
+                if (ti == 3 && amb + 5.0f == 40.0f) continue; /* duplicate row */
+                kiln_t k;
+                if (!build(kilns[ki], amb, &k)) { printf("no preset %s\n", kilns[ki]); exit(2); }
+                res_t r[M_N];
+                run_case(&k, amb, targets[ti], false, tm, 1.0f, r);
+                printf("| %s | %.0f | %.0f | %s | %.1f | %.1f | %.2f | %.2f @ %.0f | %u | %.1f |\n", kilns[ki], (double)amb, (double)targets[ti],
+                       r[0].tripped ? "YES" : "no", r[0].tripped ? r[0].t_s / 3600.0 : 0.0, (double)r[0].temp_c, (double)r[0].nat_per600,
+                       (double)r[0].min_fall_above_band, (double)r[0].min_fall_at_c, r[0].exempt_windows, r[0].in_band ? r[0].t_band_s / 3600.0 : -1.0);
+                if (r[0].tripped) printf("|  |  |  | detail: %s |||||||\n", r[0].detail);
+            }
+        }
+}
+
+static void part_weld(void)
+{
+    static const char *kilns[] = {"size_45min_2z", "size_3h_3z", "owner_23x29"};
+    static const float ambs[] = {20.0f, 35.0f};
+    printf("\n## Zone 0 welded on when its reading first falls within 40 C of the target (heat off in the tail); delay = seconds after the weld\n");
+    printf("\n| kiln | amb | target | injected at (h) / C | g3 no CT: delay s / C at trip | g3 + CT: delay s / C | guard 4 alone: delay s / C (reason) |\n|---|---|---|---|---|---|---|\n");
+    for (int ki = 0; ki < 3; ki++)
+        for (int ai = 0; ai < 2; ai++) {
+            const float amb = ambs[ai];
+            const float targets[4] = {150, 100, 60, amb + 5};
+            for (int ti = 0; ti < 4; ti++) {
+                kiln_t k;
+                if (!build(kilns[ki], amb, &k)) exit(2);
+                res_t r[M_N];
+                run_case(&k, amb, targets[ti], true, false, 1.0f, r);
+                char c[M_N][80];
+                for (int m = 0; m < M_N; m++) {
+                    if (!r[m].tripped) snprintf(c[m], sizeof(c[m]), "none in 12 h");
+                    else if (r[m].t_s < 0.0) snprintf(c[m], sizeof(c[m]), "PRE-EMPTED (false trip before weld) r%d", r[m].reason);
+                    else snprintf(c[m], sizeof(c[m]), "%.0f / %.0f (r%d)", r[m].t_s, (double)r[m].temp_c, r[m].reason);
+                }
+                printf("| %s | %.0f | %.0f | %.2f / %.0f | %s | %s | %s |\n", kilns[ki], (double)amb, (double)targets[ti], r[0].t_inj_s / 3600.0, (double)r[0].inj_c, c[0], c[1], c[2]);
+            }
+        }
+}
+
+/* partial welds: the welded element delivers only the fraction w of its power (owner kiln). A partial weld near the cool's end only stalls or slows the fall;
+ * g3 needs a rise, guard 4 (real code, g3 inert) needs the fall to miss 0.5 C per 600 s; design B emulated: a 600 s window that ROSE by 0.5 C or more. */
+static void part_partial(void)
+{
+    printf("\n## Partial weld on zone 0 of the owner kiln (weld injected within 40 C of target), delay s / reading C at trip; 12 h limit\n");
+    printf("\n| amb | target | weld fraction | g3 no CT | g3 + CT | guard 4 alone (real) | design B (rise >= 0.5 C in a 600 s window), emulated |\n|---|---|---|---|---|---|---|\n");
+    static const float ws[] = {0.02f, 0.05f, 0.2f};
+    for (int ai = 0; ai < 2; ai++)
+        for (int ti = 0; ti < 2; ti++)
+            for (int wi = 0; wi < 3; wi++) {
+                const float amb = ai ? 35.0f : 20.0f, target = ti ? amb + 5.0f : 60.0f;
+                kiln_t k;
+                build("owner_23x29", amb, &k);
+                res_t r[M_N];
+                run_case(&k, amb, target, true, false, ws[wi], r);
+                char c[M_N][48];
+                for (int m = 0; m < M_N; m++) {
+                    if (!r[m].tripped) snprintf(c[m], sizeof(c[m]), "none");
+                    else snprintf(c[m], sizeof(c[m]), "%.0f / %.0f", r[m].t_s, (double)r[m].temp_c);
+                }
+                char db[32];
+                if (s_db_delay_s < 0.0) snprintf(db, sizeof(db), "none"); else snprintf(db, sizeof(db), "%.0f", s_db_delay_s);
+                printf("| %.0f | %.0f | %.2f | %s | %s | %s | %s |\n", (double)amb, (double)target, (double)ws[wi], c[0], c[1], c[2], db);
+            }
+}
+
+int main(void)
+{
+    const char *p = getenv("KILN_CD_PART");
+    if (!p) { printf("sim_cooldown_g4: measurement harness, set KILN_CD_PART=cool|weld|all (minutes of runtime); nothing run\n"); return 0; }
+    if (strcmp(p, "all") == 0 || strstr(p, "cool")) part_cool();
+    if (strcmp(p, "all") == 0 || strstr(p, "weld")) part_weld();
+    if (strcmp(p, "all") == 0 || strstr(p, "partial")) part_partial();
+    return 0;
+}

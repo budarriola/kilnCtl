@@ -2455,6 +2455,16 @@ try {
             "`"$(Join-Path $driversDir 'safety/system_mode_gate.c')`" `"$(Join-Path $testDir '..\..\..\SaftyFW\src\safety_guards.c')`""
     Invoke-HostTestExe -Name "sim_tube_study" -ExePath $exeTube -BuildCmd $cmdTube
 
+    # ---- sim_cooldown_g4.c: CL-03 / coolend measurement harness (guard 4 at the tail of a programmed cool-down, welded relay in the tail).
+    # Runs nothing unless KILN_CD_PART is set; links only the plant, the presets and the real thermal_guard.c.
+    $exeCd = Join-Path $outDir "kilnctl_host_tests_sim_cooldown_g4.exe"
+    $cdObjDir = Join-Path $outDir "cooldown_g4"
+    New-Item -ItemType Directory -Force -Path $cdObjDir | Out-Null
+    $cmdCd = "cl @`"$hostTestsRsp`" /std:c11 /O2 " +
+            "/Fo:`"$cdObjDir\\`" /Fe:`"$exeCd`" `"$(Join-Path $testDir 'sim_cooldown_g4.c')`" `"$(Join-Path $testDir 'sim_plant.c')`" `"$(Join-Path $testDir 'sim_kiln_presets.c')`" " +
+            "`"$(Join-Path $driversDir 'control/thermal_guard.c')`""
+    Invoke-HostTestExe -Name "sim_cooldown_g4" -ExePath $exeCd -BuildCmd $cmdCd
+
     # ---- test_partition_info_http.c: its own TWENTY-FIRST, separate executable
     # FLASH_BUDGET.md sec 8 item 3's replacement for the broken JTAG-based
     # partition-table read: GET /api/partitions (partition_info_http.c). Own
