@@ -8182,6 +8182,7 @@ static void test_atfit(void);
 static void k_start(void);
 static void test_e3o_review_cases(void);
 static void test_atrelay_ct_seam(void);
+static void test_atrelay_ct_single_zone(void);
 static void test_e3p_refusals_and_bounds(void);
 static void test_e3p_result(void);
 static void test_e5_accept_wrapper(void);
@@ -8376,6 +8377,7 @@ void run_test_autotune_engine_prestart(void)
     test_atfit();
     test_e3o_review_cases();
     test_atrelay_ct_seam();
+    test_atrelay_ct_single_zone();
     test_e3p_refusals_and_bounds();
     test_e3p_result();
     test_e5_accept_wrapper();
@@ -11432,6 +11434,23 @@ static void test_atrelay_ct_seam(void)
                "the evidence reaches the guard input (the last zone judged is slot 2: 12.5 + 2)");
     s_stub_g3_hook = NULL;
     o_cleanup();
+}
+
+/* atrelayct: the single-zone engine evaluates guard 3, so it gets the same evidence: one refresh and one evidence call for its zone per tick, a fresh session clears
+ * that zone's CT state (no carry), and the evidence reaches the guard it runs. */
+static void test_atrelay_ct_single_zone(void)
+{
+    TEST_SECTION("atrelayct: the single-zone engine asks for the CT evidence once per tick and starts with a clean per-zone CT state");
+    s_stub_g3_begin_calls = 0; s_stub_g3_begin_mask = 0; s_stub_g3_begin_carry = true;
+    s_stub_g3_refresh_calls = 0; s_stub_g3_evidence_calls = 0;
+    s_stub_g3_hook = atrelay_hook;
+    start_stepping_run(1300.0f, 0.5f);
+    TEST_CHECK(s_stub_g3_begin_calls == 1u && s_stub_g3_begin_mask == 0x01 && !s_stub_g3_begin_carry, "a fresh single-zone session clears zone 0's latch and drift state (no carry)");
+    autotune_engine_tick_locked();
+    TEST_CHECK(s_stub_g3_refresh_calls == 1u && s_stub_g3_evidence_calls == 1u, "one snapshot refresh and one evidence call for the run's zone per tick");
+    autotune_engine_tick_locked();
+    TEST_CHECK(s_stub_g3_refresh_calls == 2u && s_stub_g3_evidence_calls == 2u, "and again on the next tick");
+    s_stub_g3_hook = NULL;
 }
 
 static void test_e3o_review_cases(void)
