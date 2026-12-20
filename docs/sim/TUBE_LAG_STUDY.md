@@ -372,3 +372,8 @@ Lead error (Part 3d, 60 s mean, true field minus controller reading, middle zone
 Open: the Pico (SaftyFW) compiles the same `tc_lag_comp.c`, so its J7 lead is capped the same way when it is next built; its host tests (`test_thermo_task_faults.c`,
 taus 180 and 300) were not run or changed in this package.
 
+Cone 10 "G4 drift x9" (cooling column), checked with `KILN_TUBE_VERBOSE=1`: they fall INSIDE the schedule's controlled-cool segment (it began at 53697 s; the setpoint is still
+falling from 1285 toward 600 C at 500 C/h, so the executor is running and guard 4 would be too), not after the schedule ended. All three zones, three trips each: zones 0 / 1 / 2 at
+55117 / 55191 / 55198 s ("after settling": reading +56 to +58 C above the setpoint, 1420 s into the cool), then again at 56316-56397 s (+130 C) and 57515-57596 s (+215 to +218 C). Band 25.0 C
+(the lead is negative while cooling, so the offset adds nothing). The kiln cools freely, far slower than the 500 C/h setpoint, so it drifts ever further above it; in count mode the harness
+clears the trip and the same drift trips again every 1200 s. In production the first trip would end the cool request. The same trips exist at tube tau 0 and before the cap (x9 / x8): the cap does not cause them.

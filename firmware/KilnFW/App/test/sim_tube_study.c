@@ -207,6 +207,7 @@ typedef struct {
 } gctx_t;
 static double s_dump_t0, s_dump_t1;
 static int (*s_phase_fn)(void); /* the engine's all-zones phase (-1 none); set once the engine is included */
+static float s_rl_lead_max;         /* its maximum over the relay phase of this bring-up */
 static float robust_h(const float *ring, int pos, int n)
 {
     float d[60];
@@ -356,6 +357,7 @@ static void guard_trace(void *vctx, float t_s, const float sp[SFE_MAX_ZONES], co
             in.slow_climb_ok = ti->ramp_lock_held || ti->stretched || ti->arrival_waiting;
         }
         if (thermal_guard_tick(&g->gs[i], &c, &in)) {
+            if (s_verbose) printf("    (zone %d at the trip: raw %.1f C, lead %.1f C, setpoint %.1f C, drift raw-setpoint %+.1f C, guard 4 band %.1f C, cool segment began %s%.0f s)\n", i, (double)raw[i], (double)in.lead_c, (double)sp[i], (double)(raw[i] - sp[i]), (double)c.drift_hysteresis_c, g->cool_t0 < 1e17 ? "at " : "not yet: ", g->cool_t0 < 1e17 ? g->cool_t0 : 0.0);
             gctx_event(g, t_s, i, (int)g->gs[i].reason, false, g->gs[i].detail);
             thermal_guard_clear(&g->gs[i]); /* count mode: keep evaluating */
         }
@@ -488,6 +490,18 @@ static void tube_set_template(const sfe_cfg_t *t, float max_temp_c, float max_ra
 #undef main
 #undef fx_set_template
 #undef sim_kiln_preset_by_name
+static float tube_rl_lead(void)
+{
+    float m = 0.0f;
+    if (s_at.state == AUTOTUNE_ENGINE_ALLZONES && s_at.az_ws)
+        for (int k = 0; k < NZ; k++) if (fabsf(s_at.az_ws->rl_lead_c[k]) > m) m = fabsf(s_at.az_ws->rl_lead_c[k]);
+    return m;
+}
+static void tube_relay_tick(void)
+{
+    float v = tube_rl_lead();
+    if (v > s_rl_lead_max) s_rl_lead_max = v;
+}
 static int tube_phase(void) { return (s_at.state == AUTOTUNE_ENGINE_ALLZONES && s_at.az_ws) ? (int)s_at.az_ws->ph : -1; }
 
 static void m1_finish(void)
@@ -559,11 +573,16 @@ static void run_autotune(int ci)
     s_bu_res = NULL;
     s_m1_relay = true;
     s_phase_fn = tube_phase;
+    g_m1_relay_tick_hook = tube_relay_tick; /* the relay phase runs on the harness plant: the trace is not called there */
+    s_rl_lead_max = 0.0f;
     const char *mt = getenv("KILN_TUBE_AT_TICKS");
     m1_run("owner", NULL, mt ? atoi(mt) : (int)AUTOTUNE_AZ_RUN_CAP_S + 600, &a->o);
     m1_finish();
     a->ran = true;
     a->g = s_bu_g;
+    /* the engine stub's sheath tau (set from the template) reaches the relay phase: with a tube configured it saw a lead */
+    if (sc->cmp == CMP_FIXED && sc->tau > 0.0f && (a->o.flags & AUTOTUNE_AZ_FLAG_RELAY_DONE))
+        TEST_CHECK(s_rl_lead_max > 0.5f, "tube tau 60: the relay phase saw a non-zero sheath lead");
     const sfe_result_t *r = s_bu_res;
     for (int z = 0; z < NZ; z++) {
         a->l_meas[z] = s_bu_g.l_meas[z], a->l_raw[z] = s_bu_g.l_raw[z];

@@ -325,6 +325,7 @@ static void m1_truth(const sim_kiln_cfg_t *c, m1_out_t *o)
 static unsigned s_m1_cap = 0u;      /* E3o: max simultaneous relays (0 = unlimited) */
 static float s_m1_window_ms = 0.0f; /* E3o: heater window (0 = engine default) */
 static bool s_m1_relay = true;      /* E3o: run the relay phase */
+static void (*g_m1_relay_tick_hook)(void); /* called once per relay-phase tick on the harness plant (NULL = none) */
 static float s_m1_weld_scale = 1.0f; /* E3r: the welded zone's heater power scale (1 = full power; under 1 = a slow rise) */
 static int s_m1_force_vf = 0;       /* E3r: force the verification window on a healthy kiln: 1 at the first high-to-low flip, 2 at the hottest zone's peak after it */
 static bool s_m1_vf_done;
@@ -391,6 +392,7 @@ static void m1_run(const char *preset, const m1_inject_t *inj, int max_ticks, m1
                 }
                 if (s_m1_kill_relay > 0 && !o->relay_seen) sim_kiln_inject_element_weak(gs, gc, s_m1_kill_relay - 1, 0.0f);
                 o->relay_seen = true;
+                if (g_m1_relay_tick_hook) g_m1_relay_tick_hook(); /* optional: a study samples the relay phase's state each tick */
                 for (int z = 0; z < plant.zone_count; z++) { du[z] = ((s_stub_relay_state >> z) & 1u) ? 1.0f : 0.0f; on += (int)du[z]; }
                 if (on > (int)o->max_on) o->max_on = on;
                 o->relay_ticks++;
