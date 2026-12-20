@@ -613,6 +613,8 @@ operator as a silent failure. The exceptions are the request-level failures
 that happen before parsing: `body missing or too large`, `body read failed`
 and `zone missing or invalid` are still plain `httpd_resp_send_err()`.
 
+**Where a run is watched and saved.** A successful start of an autotune or a current sweep (`/api/zones/current_sweep/start`) from the Zones page goes to the dashboard (`kcRunStarted` in app.js; a start warning is kept in sessionStorage and shown once there). The dashboard run card (main_page.html) shows the status, an Abort button, and for a finished autotune the Accept and Discard result buttons (the same `/api/autotune/accept` and `/api/autotune/abort` calls as the Zones page; single-zone Accept sends no acknowledgements, so an unsettled result is refused and the Zones page is the place to review it). A current sweep saves its measured normals itself, so the card shows it as saved. The setup wizard keeps its in-page sweep. Profile firings start from the dashboard already.
+
 `POST /api/autotune/abort` — no body, always 200 `ok`, records the abort
 reason `aborted from web UI`.
 
