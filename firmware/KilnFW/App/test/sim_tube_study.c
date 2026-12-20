@@ -802,7 +802,10 @@ static void firing(const study_cfg_t *sc, const sfe_zone_t z[SFE_MAX_ZONES], boo
     if (s_preset_name) sim_kiln_preset_by_name(s_preset_name, &cfg.plant);
     else {
         sim_kiln_preset_owner(&s_own, &cfg.plant);
-        for (int i = 0; i < NZ; i++) cfg.plant.zone[i].plant.heater_power_w /= (float)m1_ct_of_t(1105.0);
+        for (int i = 0; i < NZ; i++) {
+            cfg.plant.zone[i].plant.heater_power_w *= (getenv("KILN_TUBE_FIREPWR") ? (float)atof(getenv("KILN_TUBE_FIREPWR")) : 1.0f); /* G3MARGIN row C: the real kiln's cold full-power rate (0.33 of the preset) applied to the firing only; gains come from the full-power bring-up */
+            cfg.plant.zone[i].plant.heater_power_w /= (float)m1_ct_of_t(1105.0);
+        }
     }
     cfg.plant.sensor_noise_c = s_noise_c;
     cfg.ramp_assist = true, cfg.dwell_lock = true;
