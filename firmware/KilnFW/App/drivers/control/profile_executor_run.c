@@ -1017,6 +1017,7 @@ bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap)
     s_exec.at_stretching = false;
     s_exec.segment_index = 0;
     s_exec.dwelling = false;
+    s_exec.hold_clock_started = false;
     s_exec.dwell_arrived_hot = false;
     s_exec.segment_elapsed_s = 0;
     s_exec.segment_elapsed_rem_ms = 0;

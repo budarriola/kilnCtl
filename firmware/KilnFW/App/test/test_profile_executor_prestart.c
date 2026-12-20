@@ -11447,6 +11447,96 @@ static void ea_make_heating_profile(s_exec_state_t *ex)
     ex->zones[0].actual_c = 980.0f;
 }
 
+/* Hold-stretch B2 (docs/WITNESS_CONE.md sec 4.6): on the witness peak segment the hold TIMER starts at the median zone and is latched; the gate keeps the all-zones answer. */
+typedef struct { int t_done_s; int gate_wait_until_s; int started_s; bool restarted; } hc_run_t;
+/* Run the dwell tick by tick (1 s) the way the executor does: gate, then hold_clock_wait_tick, then the timer. late_s[zone] = second a zone first reads 1000 C
+ * (before: 970 C); dip_zone/dip_from/dip_to: that zone reads 970 C in [from, to). */
+static hc_run_t hc_run(int nz, bool witness, const int *late_s, int dip_zone, int dip_from, int dip_to)
+{
+    s_exec_state_t ex;
+    ea_make_heating_profile(&ex);
+    ex.witness_seg = witness ? 0 : WITNESS_REC_SEG_NONE;
+    ex.arrival_gate_seg = -1;
+    for (int z = 0; z < 3; z++) { ex.zones[z].active = z < nz; ex.zones[z].actual_valid = z < nz; }
+    hc_run_t r = {-1, 0, -1, false};
+    int elapsed = 0;
+    for (int t = 0; t < 3000; t++) {
+        for (int z = 0; z < nz; z++) {
+            ex.zones[z].actual_c = (t >= late_s[z]) ? 1000.0f : 970.0f;
+            if (z == dip_zone && t >= dip_from && t < dip_to) ex.zones[z].actual_c = 970.0f;
+        }
+        bool aw = arrival_gate_tick(&ex, true, 100, 1.0f);
+        if (aw) r.gate_wait_until_s = t + 1;
+        bool tw = hold_clock_wait_tick(&ex, aw);
+        if (tw) { if (r.started_s >= 0 && elapsed > 0) r.restarted = true; elapsed = 0; if (r.started_s >= 0) r.started_s = -1; }
+        else { if (r.started_s < 0) r.started_s = t; elapsed++; }
+        if (elapsed >= 600) { r.t_done_s = t; break; }
+    }
+    return r;
+}
+
+static void test_holdclock_b2(void)
+{
+    TEST_SECTION("hold clock B2: witness peak segment starts the hold timer at the median zone and latches it");
+    const int on0[3] = {0, 0, 0};
+    const int late3[3] = {0, 100, 400};     /* zone 2 arrives 300 s after the second zone */
+    hc_run_t r = hc_run(3, true, late3, -1, 0, 0);
+    TEST_CHECK(r.started_s == 100 && r.t_done_s == 100 + 599, "3 zones, third 300 s late: the timer starts when the second zone arrives and the hold ends 600 s later");
+    TEST_CHECK(r.gate_wait_until_s == 400, "3 zones, third late: the arrival gate still reports waiting until the third zone arrives");
+    r = hc_run(3, false, late3, -1, 0, 0);
+    TEST_CHECK(r.started_s == 400 && r.t_done_s == 400 + 599, "non-witness segment, same arrivals: the timer waits for all three (unchanged)");
+    r = hc_run(3, true, late3, 1, 200, 260);
+    TEST_CHECK(r.started_s == 100 && !r.restarted && r.t_done_s == 100 + 599, "witness: a zone dipping out of the band after the start does not restart the timer");
+    r = hc_run(3, false, late3, 1, 450, 510);
+    TEST_CHECK(r.restarted && r.t_done_s == 510 + 599, "non-witness: the same dip restarts the timer (today)");
+    const int late2[3] = {0, 200, 0};
+    r = hc_run(2, true, late2, -1, 0, 0);
+    TEST_CHECK(r.started_s == 0 && r.t_done_s == 599 && r.gate_wait_until_s == 200, "2 zones: the first arrival starts the timer, the gate waits for the second");
+    r = hc_run(1, true, on0, -1, 0, 0);
+    TEST_CHECK(r.started_s == 0 && r.t_done_s == 599, "1 zone: starts at its own arrival");
+    const int late1[3] = {250, 0, 0};
+    r = hc_run(1, true, late1, -1, 0, 0);
+    TEST_CHECK(r.started_s == 250 && r.t_done_s == 250 + 599, "1 zone arriving late: the timer starts at its arrival, as without B2");
+
+    /* latch lifetime: a dip of every zone after the start keeps the timer running, dwell entry and run start clear it */
+    s_exec_state_t ex;
+    ea_make_heating_profile(&ex);
+    ex.witness_seg = 0;
+    ex.arrival_gate_seg = -1;
+    for (int z = 0; z < 3; z++) { ex.zones[z].active = true; ex.zones[z].actual_valid = true; ex.zones[z].actual_c = 970.0f; }
+    ex.zones[0].actual_c = ex.zones[1].actual_c = 1000.0f;
+    (void)arrival_gate_tick(&ex, true, 100, 1.0f);
+    TEST_CHECK(!hold_clock_wait_tick(&ex, true) && ex.hold_clock_started, "median arrived: timer free, latch set");
+    ex.zones[0].actual_c = ex.zones[1].actual_c = 970.0f;
+    TEST_CHECK(!hold_clock_wait_tick(&ex, true), "all zones dip out later: latched, the timer keeps running");
+    ex.hold_clock_started = false; /* what dwell entry / run start do */
+    TEST_CHECK(hold_clock_wait_tick(&ex, true), "latch cleared: the timer waits again until the median arrives");
+    char *src = profile_executor_c_read_source();
+    char *run = pe_read_control_source("profile_executor_run.c");
+    char *at = pe_read_control_source("profile_executor_autotune.c");
+    TEST_CHECK(src && run && at, "read the executor sources");
+    if (src && run && at) {
+        char *c1 = pe_strip_c_comments(src), *c2 = pe_strip_c_comments(run);
+        TEST_CHECK(c1 && c2 && strstr(c1, "s_exec.hold_clock_started = false;") != NULL && strstr(c1, "timer_wait = hold_clock_wait_tick(&s_exec, arrival_wait);") != NULL &&
+                   strstr(c1, "exec_dwell_done(dwell_too_hot, timer_wait,") != NULL && strstr(c2, "s_exec.hold_clock_started = false;") != NULL,
+                   "executor: latch cleared at dwell entry, clear_dwell and run start; the timer goes through hold_clock_wait_tick and exec_dwell_done takes timer_wait");
+        TEST_CHECK(c1 && strstr(c1, "arrival_waiting_this_tick = arrival_wait;") != NULL, "the guard deferral keeps the all-zones arrival_wait");
+        free(c1); free(c2);
+    }
+    free(src); free(run); free(at);
+
+    /* the finish-short latch and the gate see the same inputs as before: a stalled zone with a corroborating peer opens the gate and latches, B2 or not */
+    ea_make_heating_profile(&ex);
+    ex.witness_seg = 0;
+    ex.arrival_gate_seg = -1;
+    ex.zones[0].actual_c = 960.0f;
+    ex.zones[0].duty = 1.0f;
+    (void)arrival_gate_tick(&ex, true, 100, 1.0f);
+    ea_add_peer(&ex, 955.0f);
+    for (int i = 0; i < 320; i++) arrival_settle_tick(&ex.zones[0], 960.0f, 1.0f, 1.0f);
+    TEST_CHECK(!arrival_gate_tick(&ex, true, 100, 1.0f) && ex.zones[0].finish_short && ex.finish_short_run, "witness segment: stalled zone still opens the gate and latches finish-short");
+}
+
 
 // ---- WP-WZ: weak-zone equal-miss release, executor side (weak_release_exec_tick) --------------------------------
 static void wzr_make_run(s_exec_state_t *ex, float healthy_c, float weak_c)
@@ -17227,6 +17317,7 @@ void run_test_profile_executor_prestart(void)
     test_wp6a_guard_input_is_fed_the_commanded_setpoint();
     test_wp6a_executor_wires_trim_tick_before_control_pass();
     test_wp6b_arrival_consumers_use_min_shared_own();
+    test_holdclock_b2();
     test_wp6b_weak_release_arrival_uses_min_shared_own();
     test_wp6b_too_hot_credit_stats_and_status();
     test_wp7a_credit_suppressed_on_witness_segment();

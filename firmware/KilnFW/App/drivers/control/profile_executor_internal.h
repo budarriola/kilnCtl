@@ -1023,6 +1023,7 @@ typedef struct {
     wzr_state_t wzr;
     wzr_cone_cache_t wzr_cones;
     float wzr_arr_s[MAX31856_CHANNEL_COUNT]; /* seconds each zone has been not-arrived at the dwell gate (sustained-lag rule for the arrival path) */
+    bool hold_clock_started;   /* witness peak segment: the median zone has arrived, so the hold timer runs although the arrival gate (and the guards) still wait for the laggards */
     bool arrival_gate_waited;  /* last arrival_gate_tick result (the arrival-path release clock counts only while the gate really waits) */
 
     /* PID_EXPANSION_PLAN.md sec 7.3: dwell credit -- last spend actually
@@ -1671,6 +1672,9 @@ bool arrival_segment_is_heating(const profile_segment_t *segs, uint8_t count, ui
 float arrival_planned_lower_bound_s(const profile_segment_t *segs, uint8_t count, float start_c);
 float arrival_budget_s(float planned_total_s, uint16_t stretch_max_pct);
 bool arrival_gate_tick(s_exec_state_t *ex, bool stretch_on, uint16_t stretch_max_pct, float dt_s);
+bool arrival_gate_median_arrived(const s_exec_state_t *ex);
+bool exec_witness_segment(const s_exec_state_t *ex, uint8_t seg_idx); /* the witness (cone) peak segment: also the dwell-credit suppression predicate (WP7a sec 4.6) */
+bool hold_clock_wait_tick(s_exec_state_t *ex, bool arrival_wait);     /* hold-timer decision of one dwelling tick (B2 on the witness segment) */
 /* WP-WZ: weak-zone release tick, once per executor tick right after the ramp-lock loop. Removes released zones from
  * *lagging / *lock_ok and may release more (profile_executor_weak_release.h). */
 void weak_release_exec_tick(s_exec_state_t *ex, const bool *sensor_ok, bool *lock_ok, uint8_t *lagging, bool stretch_on,

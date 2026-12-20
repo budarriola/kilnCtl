@@ -203,6 +203,10 @@ typedef struct {
      * the band below the target (as profile_executor.c does). The guard inputs the executor derives from this state are published through
      * sfe_tick_info(). false (sfe_cfg_default: the S3 pins are freeze-only) = the old behaviour, bit-identical. Not modelled: dwell credit. */
     bool           ramp_assist;
+    /* witness (cone) peak segment, hold-stretch B2: with witness_seg_on the segment witness_seg is the executor's witness segment (s_exec.witness_seg), so the
+     * hold timer goes through the production hold_clock_wait_tick() (median zone starts it, latched). Off (default): witness_seg stays NONE, every segment as before. */
+    bool           witness_seg_on;
+    uint8_t        witness_seg;
     /* The firmware's dwell lock is UNCONDITIONAL (profile_executor.c: the dwell timer only runs while lock_ok || stretched, independent of
      * ramp_assist_cfg_enabled()). With ramp_assist off this switches the same dwell freeze on (freeze-only + dwell lock). Ignored (always on) when
      * ramp_assist is on. false in sfe_cfg_default so the S3 pins stay bit-identical; the S4 harness sets it. */

@@ -666,6 +666,7 @@ sfe_session_t *sfe_open(const sfe_cfg_t *cfg_in, sfe_result_t *out)
     memset(&s_exec, 0, sizeof(s_exec));
     s_exec.ambient_c = ambient_c;
     s_exec.arrival_gate_seg = -1;
+    s_exec.witness_seg = cfgp->witness_seg_on ? cfgp->witness_seg : WITNESS_REC_SEG_NONE; /* the memset's 0 would name segment 0 */
     s_exec.run_start_c = ambient_c;
     s_exec.profile.segment_count = (uint8_t)cfgp->n_seg;
     for (int s = 0; s < cfgp->n_seg; s++) { // the real segment table: arrival_gate_tick() reads targets, ramp rates and dwell minutes
@@ -1025,7 +1026,9 @@ bool sfe_step(sfe_session_t *S)
             }
             if (!in_ramp && lock_ok) arrival_wait = arrival_gate_tick(&s_exec, true, ramp_assist_cfg_stretch_max_pct(), dt_s);
             ramp_assist_stretch_tick(&s_exec, s_exec.segment_index, true, in_ramp, !lock_ok, dt_s);
-            ra_advance = lock_ok && !arrival_wait;
+            if (in_ramp) s_exec.hold_clock_started = false; /* dwell entry clears the latch, as the executor */
+            const bool timer_wait = in_ramp ? arrival_wait : hold_clock_wait_tick(&s_exec, arrival_wait); /* arrival_wait stays the all-zones answer for the guards below */
+            ra_advance = lock_ok && !timer_wait;
             if (in_ramp && !lock_ok) out->ramp_lock_s += dt_s;
             if (!in_ramp && !lock_ok) out->dwell_lock_s += dt_s;
             if (ra_stretched) out->stretch_s += dt_s;

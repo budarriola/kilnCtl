@@ -596,7 +596,7 @@ static void exec_credit_zone_tick(uint8_t zi, bool credit_ramping_now, float seg
  * Caller holds s_exec.lock. seg_idx is a segment index of the running profile. */
 static bool exec_credit_suppressed(uint8_t seg_idx)
 {
-    return s_exec.witness_seg != WITNESS_REC_SEG_NONE && s_exec.witness_seg == seg_idx;
+    return exec_witness_segment(&s_exec, seg_idx);
 }
 
 /* The total credit spend against this dwell: ramp_assist_dwell_credit_total_spend_s(), or 0 on the witness segment. Evaluated every tick, so a
@@ -841,6 +841,7 @@ static void reload_live_profile_if_changed(void)
         s_exec.profile = *candidate;
         if (clear_dwell) {
             s_exec.dwelling = false;
+            s_exec.hold_clock_started = false;
             s_exec.dwell_arrived_hot = false;
             s_exec.segment_elapsed_s = 0;
             s_exec.segment_elapsed_rem_ms = 0;
@@ -1528,6 +1529,7 @@ void executor_task_entry(void *arg)
                     /* CL-03: remember if the dwell starts with a zone still above target (descending
                      * segment, free cool); the dwell timer then waits, see the dwelling branch. */
                     s_exec.dwell_arrived_hot = ramp_assist_zones_above_band(&s_exec);
+                    s_exec.hold_clock_started = false;
                     s_exec.segment_elapsed_s = 0;
                 s_exec.segment_elapsed_rem_ms = 0;
                     /* PID_EXPANSION_PLAN.md sec 7.3: dwell credit spend, at
@@ -1576,7 +1578,11 @@ void executor_task_entry(void *arg)
                  * block does nothing. */
                 bool arrival_wait = arrival_gate_tick(&s_exec, ramp_assist_on, ramp_assist_cfg_stretch_max_pct(), dt_s);
                 arrival_waiting_this_tick = arrival_wait;
-                if (arrival_wait) {
+                /* Hold-stretch B2: on the witness (cone) peak segment the hold timer starts when the MEDIAN zone has arrived and then runs on
+                 * (latched until the next dwell); the gate, its stretch budget and the guard deferral (arrival_waiting_this_tick) still wait for the rest. */
+                bool timer_wait = arrival_wait;
+                timer_wait = hold_clock_wait_tick(&s_exec, arrival_wait);
+                if (timer_wait) {
                     s_exec.segment_elapsed_s = arrival_elapsed_pre_s;
                     s_exec.segment_elapsed_rem_ms = arrival_rem_pre_ms;
                 }
@@ -1606,7 +1612,7 @@ void executor_task_entry(void *arg)
                 uint32_t credited_threshold_s = (total_spend_s >= (float)nominal_s)
                     ? 0u : nominal_s - (uint32_t)total_spend_s;
                 bool target_reached = ramp_assist_dwell_target_reached(&s_exec);
-                bool dwell_done = exec_dwell_done(dwell_too_hot, arrival_wait, s_exec.segment_elapsed_s, nominal_s,
+                bool dwell_done = exec_dwell_done(dwell_too_hot, timer_wait, s_exec.segment_elapsed_s, nominal_s,
                                                   credited_threshold_s, target_reached);
                 if (s_exec.at_end_hold_req) { /* E3h: the engine ends this hold */
                     s_exec.at_end_hold_req = false;

@@ -694,6 +694,39 @@ bool arrival_gate_can_wait(const s_exec_state_t *ex, uint8_t seg, bool stretch_o
                               ex->arrival_wait_s, ex->stretch_total_s, budget_s);
 }
 
+/* Hold-stretch option B2: has the median driving zone arrived (2 of 3; the first of 2; the only zone of 1)? The cone solver designs the peak for the
+ * programmed hold counted from the setpoint reaching the peak; waiting for the LAST zone adds 0.1-0.36 cone on every zone. Used only on the witness
+ * segment (profile_executor.c): it frees the hold TIMER, while the gate itself, the stretch budget and the guard deferral keep waiting. */
+bool arrival_gate_median_arrived(const s_exec_state_t *ex)
+{
+    if (ex->segment_index >= ex->profile.segment_count) return false;
+    const float seg_target_c = ex->profile.segments[ex->segment_index].target_c;
+    int n = 0, ok = 0;
+    for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
+        bool zone_ok = false;
+        if (arrival_gate_zone(ex, zi, seg_target_c, &zone_ok, NULL)) {
+            n++;
+            if (zone_ok) ok++;
+        }
+    }
+    return n > 0 && ok >= (n + 1) / 2;
+}
+
+bool exec_witness_segment(const s_exec_state_t *ex, uint8_t seg_idx)
+{
+    return ex->witness_seg != WITNESS_REC_SEG_NONE && ex->witness_seg == seg_idx;
+}
+
+/* Hold-stretch B2, one dwelling tick: should the hold TIMER wait? arrival_wait is arrival_gate_tick()'s answer (every driving zone). Off the witness segment the timer
+ * waits exactly as the gate does. On it the timer starts once the median zone has arrived (or the gate does not wait) and is then latched for this dwell
+ * (hold_clock_started, cleared at dwell entry / run start): later dips do not restart it. The gate, its budget and the guard deferral keep the all-zones answer. */
+bool hold_clock_wait_tick(s_exec_state_t *ex, bool arrival_wait)
+{
+    if (!exec_witness_segment(ex, ex->segment_index)) return arrival_wait;
+    if (!arrival_wait || arrival_gate_median_arrived(ex)) ex->hold_clock_started = true;
+    return arrival_wait && !ex->hold_clock_started;
+}
+
 bool arrival_gate_tick(s_exec_state_t *ex, bool stretch_on, uint16_t stretch_max_pct, float dt_s)
 {
     if (!stretch_on || !arrival_segment_is_heating(ex->profile.segments, ex->profile.segment_count,

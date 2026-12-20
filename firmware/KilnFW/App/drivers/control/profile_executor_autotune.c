@@ -96,6 +96,7 @@ bool profile_executor_at_hold_now(float t_c)
         s_exec.target_c = t_c;
         s_exec.target_rate_c_per_s = 0.0f;
         s_exec.dwelling = true;
+        s_exec.hold_clock_started = false;
         s_exec.dwell_arrived_hot = ramp_assist_zones_above_band(&s_exec);
         s_exec.dwell_credit_applied_s = 0.0f;
         s_exec.dwell_credit_cap_s = 0.0f;

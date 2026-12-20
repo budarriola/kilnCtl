@@ -722,6 +722,7 @@ static float hm_mean(const float *r)
     for (int j = 0; j < 60; j++) m += r[j];
     return (float)(m / 60.0);
 }
+static int s_witness_seg = -1;  /* the segment the next firing() names as the witness (cone) peak segment (production hold-clock rule), -1 = none */
 static void firing(const study_cfg_t *sc, const sfe_zone_t z[SFE_MAX_ZONES], bool fz_on, const sfe_seg_t *seg, int nseg, const fault_spec_t *fs,
                    double post_s, int cone_idx, double finish_rate, fire_out_t *o)
 {
@@ -735,6 +736,7 @@ static void firing(const study_cfg_t *sc, const sfe_zone_t z[SFE_MAX_ZONES], boo
     for (int i = 0; i < NZ; i++) cfg.plant.zone[i].plant.heater_power_w /= (float)m1_ct_of_t(1105.0);
     cfg.plant.sensor_noise_c = s_noise_c;
     cfg.ramp_assist = true, cfg.dwell_lock = true;
+    cfg.witness_seg_on = s_witness_seg >= 0, cfg.witness_seg = (uint8_t)(s_witness_seg >= 0 ? s_witness_seg : 0);
     for (int i = 0; i < NZ; i++) cfg.zone[i] = z[i];
     cfg.n_seg = nseg;
     for (int k = 0; k < nseg; k++) cfg.seg[k] = seg[k];
@@ -1212,7 +1214,7 @@ static int sched_cone(const char *label, bool candle, float fast_rate, int arm, 
     float pk = cone_c(label);
     float hold = 0.0f;
     double cool = s_cool_c_h;
-    if (arm == 1) { pk = (float)design_peak(cone_index(label), 10.0); hold = 600.0f; }
+    if (arm == 1 || arm == 3) { pk = (float)design_peak(cone_index(label), 10.0); hold = 600.0f; }
     if (arm == 2) { hold = 600.0f; if (cool <= 0.0) cool = 500.0; }
     if (peak_out) *peak_out = pk;
     return sched_build(candle, fast_rate, pk, hold, cool, s);
@@ -1249,9 +1251,9 @@ static void part_guards_cones(void)
 {
     printf("\n## Part 2a/3b: firings with the accepted gains: false trips, cone result at the end of the hold\n");
     static const struct { const char *cone; bool candle; float rate; } fz[] = {{"06", true, 150.0f}, {"04", false, 300.0f}, {"6", false, 150.0f}, {"10", true, 100.0f}};
-    static const char *const arm_name[3] = {"hold 0", "hold 10", "legacy (over-fires by construction)"};
-    int arms[3], narms = 0;
-    arms[narms++] = 0, arms[narms++] = 1;
+    static const char *const arm_name[4] = {"hold 0", "hold 10", "legacy (over-fires by construction)", "hold 10 plain (control, all-zones hold clock)"};
+    int arms[4], narms = 0;
+    arms[narms++] = 0, arms[narms++] = 1, arms[narms++] = 3;
     if (s_sched_legacy) arms[narms++] = 2;
     if (s_cool_c_h > 0.0) printf("\n(a programmed cool at %.0f C/h to 600 C follows the hold: KILN_TUBE_COOL_C_PER_H; the cooling-tail column then includes its first 60 min)\n", s_cool_c_h);
     else printf("\n(the schedule ends at the hold: free cool, heat off; the cooling tail is the extra cones in the 60 min after)\n");
@@ -1263,7 +1265,7 @@ static void part_guards_cones(void)
         sfe_zone_t z[SFE_MAX_ZONES];
         bool fz_on;
         if (!gains_for(ci, z, &fz_on)) { printf("| %s | (no accepted gains) |\n", k_cfgs[ci].name); continue; }
-        double worst_over[3] = {-9.0, -9.0, -9.0}, worst_under[3] = {9.0, 9.0, 9.0}; /* per arm, S, over all cones and zones */
+        double worst_over[4] = {-9.0, -9.0, -9.0, -9.0}, worst_under[4] = {9.0, 9.0, 9.0, 9.0}; /* per arm, S, over all cones and zones */
         for (size_t k = 0; k < sizeof(fz) / sizeof(fz[0]); k++) {
             for (int ai = 0; ai < narms; ai++) {
                 const int arm = arms[ai];
@@ -1271,7 +1273,10 @@ static void part_guards_cones(void)
                 float pk;
                 int ns = sched_cone(fz[k].cone, fz[k].candle, fz[k].rate, arm, &pk, seg);
                 fire_out_t o;
+                s_witness_seg = (arm == 1) ? ns - 1 : -1; /* arm 1: the peak hold is the witness segment (no programmed cool in the default run: the last segment) */
+                if (arm == 1 && s_cool_c_h > 0.0) s_witness_seg = ns - 2;
                 firing(&k_cfgs[ci], z, fz_on, seg, ns, NULL, 0.0, cone_index(fz[k].cone), 60.0, &o);
+                s_witness_seg = -1;
                 TEST_CHECK(o.g.esp_by[THERMAL_GUARD_TRIP_RUNAWAY] == 0, "M4: no guard 3 false trip in a healthy cone firing with the production response-time / full-power-rate mapping");
                 char first[120] = "-", sh[160], sc[160];
                 if (o.g.n_ev) snprintf(first, sizeof(first), "%.1f h %s z%d", o.g.ev[0].t / 3600.0, o.g.ev[0].pico ? pico_reason_name(o.g.ev[0].reason) : esp_reason_name(o.g.ev[0].reason), o.g.ev[0].zone);
@@ -1288,10 +1293,13 @@ static void part_guards_cones(void)
                     if (o.cone_end[0][zi] < worst_under[arm]) worst_under[arm] = o.cone_end[0][zi];
                 }
                 /* the landing check: the owner preset, bare and the tube with the configured tau 60, arms hold 0 and hold 10 */
-                /* cone 10, hold 10, tube tau 60 has its own documented limit of 0.40 cone (measured +0.36 / +0.35 / +0.36): it is over by the
-                 * arrival-gate hold stretch, not by the tube (the bare arm sits at the same stretch), so it is checked against 0.40, not 0.35. */
-                if (arm != 2 && (ci == 0 || ci == 2)) {
-                    const double band = (arm == 1 && ci == 2 && !strcmp(fz[k].cone, "10")) ? 0.40 : CONE_TARGET_BAND;
+                if (arm == 1 && (ci == 0 || ci == 2)) {
+                    char hm[160];
+                    snprintf(hm, sizeof(hm), "cone %s hold 10, %s: the hold took %.0f s wall (600..660 s)", fz[k].cone, k_cfgs[ci].name, o.hold_actual);
+                    TEST_CHECK(o.hold_actual >= 600.0 && o.hold_actual <= 660.0, hm);
+                }
+                if ((arm == 0 || arm == 1) && (ci == 0 || ci == 2)) {
+                    const double band = CONE_TARGET_BAND;
                     char msg[160];
                     for (int zi = 0; zi < NZ; zi++) {
                         snprintf(msg, sizeof(msg), "cone %s %s, %s, zone %d: S offset %+.2f at the end of the hold within +-%.2f cone", fz[k].cone, arm_name[arm], k_cfgs[ci].name, zi, o.cone_end[0][zi], band);
