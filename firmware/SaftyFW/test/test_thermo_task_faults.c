@@ -533,7 +533,7 @@ static void test_tc_sheath_cap_pin(void)
 {
     TEST_SECTION("thermo_task loop -- TC sheath lead cap at 0x010B = 60 (60 s lead at 500 C, 15 s lead above 1250 C)");
     const float starts[] = {450.0f, 1260.0f, 1260.0f, 1260.0f};
-    const unsigned settings[] = {60u, 60u, 90u, 240u};
+    const uint16_t settings[] = {60u, 60u, 90u, 240u};
     const float want_tau[] = {60.0f, 15.0f, 22.5f, 60.0f};
     const float want_tf[] = {15.0f, 5.0f, 5.625f, 15.0f};
     enum { FLAT = 20 };
