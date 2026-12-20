@@ -16,6 +16,11 @@ int g_test_count = 0;
 #include "test_common.h"
 
 #define __attribute__(x)
+/* host-test OOM injection into persist_scratch_alloc() */
+#define KILNCTL_PERSIST_SCRATCH_TEST_HOOK
+size_t persist_scratch_test_fail_size = 0;
+int persist_scratch_test_fail_nth = 0;
+int persist_scratch_test_seen = 0;
 #include "../drivers/http/dashboard_autotune_http.c"
 
 /* ---- fakes ---- */
@@ -89,7 +94,7 @@ bool autotune_engine_run_all(float t, char *err, size_t cap)
 {
     f_all_calls++;
     f_all_t_test = t;
-    if (!f_all_result) snprintf(err, cap, "%s", f_all_err);
+    if (!f_all_result) { snprintf(err, cap, "%s", f_all_err); if (f_item_on_refusal) f_run_item = f_item_on_refusal; }
     else snprintf(err, cap, "%s", f_all_warn);
     return f_all_result;
 }
@@ -448,6 +453,39 @@ static void test_all_zones(void)
     f_all_err = "zone 2: no thermocouple";
     TEST_CHECK(post_ok(autotune_start_post_handler, "scope=all") == 400 && strstr(s_reply, "zone 2: no thermocouple") != NULL,
                "engine refusal relayed as JSON 400");
+    /* LOW-2: a refusal text at the engine's cap (319 chars) is cut to the reply buffers' size: the 400 and the 409 stay valid, complete JSON */
+    {
+        static char longerr[320];
+        memset(longerr, 'a', sizeof(longerr) - 1u);
+        longerr[sizeof(longerr) - 1u] = '\0';
+        for (size_t i = 20; i < 300; i += 40) longerr[i] = '"'; /* escapes in the text */
+        f_all_result = false;
+        f_all_err = longerr;
+        for (int pass = 0; pass < 2; pass++) {
+            reset();
+            f_all_result = false;
+            f_all_err = longerr;
+            f_item_on_refusal = pass ? "tc_suspect" : NULL;
+            const int st = post_ok(autotune_start_post_handler, "scope=all");
+            const size_t rl = strlen(s_reply);
+            int bs = 0;
+            for (size_t i = 21; i + 2 < rl; i++) bs += (s_reply[i] == '\\');
+            TEST_CHECK(st == (pass ? 409 : 400) && rl > 150u && rl < 400u && strncmp(s_reply, "{\"ok\":false", 12) == 0 && strcmp(s_reply + rl - 2u, "\"}") == 0 &&
+                           s_reply[rl - 3u] != '\\' && bs > 0,
+                       pass ? "LOW-2: a 319-char refusal on the 409 path is cut, escaped and closed: complete JSON"
+                            : "LOW-2: a 319-char refusal on the 400 path is cut, escaped and closed: complete JSON");
+        }
+        f_item_on_refusal = NULL;
+        reset();
+    }
+    /* LOW-3: the scratch block cannot be allocated: 500, the engine is never called, no crash */
+    reset();
+    persist_scratch_test_fail_size = AZ_BODY_CAP + AZ_WARN_CAP + AZ_REPLY_CAP;
+    persist_scratch_test_fail_nth = 1;
+    persist_scratch_test_seen = 0;
+    TEST_CHECK(post_ok(autotune_start_post_handler, "scope=all") == 500 && f_all_calls == 0, "LOW-3: scratch allocation failure -> 500, engine not called");
+    persist_scratch_test_fail_nth = 0;
+    reset();
     /* THE MODE GATE: a running profile or autotune refuses every start with 409 before the engine is reached. */
     reset();
     f_profile_running = true;

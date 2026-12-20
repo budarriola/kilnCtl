@@ -8700,6 +8700,9 @@ static void az_reset(void)
     s_az_feas_zone_b = 0xFFu;
     s_az_feas_verdict_b = PROFILE_SEG_OK;
     s_az_feas_target_b_c = -1.0f;
+    s_az_feas_zone_c = 0xFFu;
+    s_az_feas_verdict_c = PROFILE_SEG_OK;
+    s_az_feas_target_c_c = -1.0f;
 }
 
 static void az_expect_refused(float t_test_c, const char *needle, const char *label)
@@ -8817,8 +8820,8 @@ static void test_az_prestart_refusals(void)
     {
         /* the stored model never refuses the start: the warning slot says so (k_start makes the stub launch succeed) */
         char werr[200] = {0};
-        (void)autotune_engine_run_all(0.0f, werr, sizeof(werr));
-        TEST_CHECK(strstr(werr, "The stored model says zone 2 cannot keep up") != NULL && strstr(werr, "not available") == NULL,
+        const bool wok = autotune_engine_run_all(0.0f, werr, sizeof(werr));
+        TEST_CHECK(wok && strstr(werr, "The stored model says zone 2 cannot keep up") != NULL && strstr(werr, "not available") == NULL,
                    "feasibility too fast: the start is not refused, the model warning is the text");
         s_stub_at_run_ok = false;
     }
@@ -8890,8 +8893,8 @@ static void test_az_refusals_in_fahrenheit(void)
     s_az_feas_verdict = PROFILE_SEG_UNREACHABLE;
     s_az_feas_target_c = 120.0f; /* the candle leg of a 25 C start */
     memset(err, 0, sizeof(err));
-    (void)autotune_engine_run_all(0.0f, err, sizeof(err));
-    TEST_CHECK(strstr(err, "cannot reach 248F on the bring-up schedule") != NULL && strchr(err, 'C') == NULL,
+    const bool f1 = autotune_engine_run_all(0.0f, err, sizeof(err));
+    TEST_CHECK(f1 && strstr(err, "cannot reach 248F on the bring-up schedule") != NULL && strchr(err, 'C') == NULL,
                "the feasibility warning names the candle leg, 120 C, as 248F");
     unit_pref_fake_set(UNIT_PREF_CELSIUS);
     k_start();
@@ -8899,8 +8902,8 @@ static void test_az_refusals_in_fahrenheit(void)
     s_az_feas_verdict = PROFILE_SEG_UNREACHABLE;
     s_az_feas_target_c = 120.0f;
     memset(err, 0, sizeof(err));
-    (void)autotune_engine_run_all(0.0f, err, sizeof(err));
-    TEST_CHECK(strstr(err, "cannot reach 120C on the bring-up schedule") != NULL, "the same warning in C is 120C (the conversion follows the unit)");
+    const bool f2 = autotune_engine_run_all(0.0f, err, sizeof(err));
+    TEST_CHECK(f2 && strstr(err, "cannot reach 120C on the bring-up schedule") != NULL, "the same warning in C is 120C (the conversion follows the unit)");
     unit_pref_fake_set(UNIT_PREF_FAHRENHEIT);
     s_stub_at_run_ok = false;
     unit_pref_fake_set(UNIT_PREF_CELSIUS);
@@ -11124,6 +11127,13 @@ static void test_atfit(void)
             big[0] = '\0';
             TEST_CHECK(k_run_all(500.0f, big, sizeof(big)) && strstr(big, "zone 1 cannot reach") != NULL && strstr(big, "(1 more zone)") != NULL,
                        "AT-FIT feas: on a full tie the lowest zone is named");
+            k_start();
+            s_az_feas_zone = 0; s_az_feas_verdict = PROFILE_SEG_UNREACHABLE; s_az_feas_target_c = 500.0f;
+            s_az_feas_zone_b = 1; s_az_feas_verdict_b = PROFILE_SEG_TOO_FAST; s_az_feas_target_b_c = 500.0f;
+            s_az_feas_zone_c = 2; s_az_feas_verdict_c = PROFILE_SEG_TOO_FAST; s_az_feas_target_c_c = 500.0f;
+            big[0] = '\0';
+            TEST_CHECK(k_run_all(500.0f, big, sizeof(big)) && strstr(big, "zone 1 cannot reach 500C on the bring-up schedule (2 more zones);") != NULL,
+                       "AT-FIT feas: three failing zones: the plural \"(2 more zones)\"");
             k_start();
             s_az_feas_zone = 0; s_az_feas_verdict = PROFILE_SEG_UNREACHABLE; s_az_feas_target_c = 500.0f;
             big[0] = '\0';

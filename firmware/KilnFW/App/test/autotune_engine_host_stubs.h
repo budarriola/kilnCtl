@@ -1379,6 +1379,9 @@ static float s_az_feas_target_c = -1.0f; /* >= 0: the verdict is returned only f
 static uint8_t s_az_feas_zone_b = 0xFFu; /* a second failing zone, same rules */
 static profile_seg_verdict_t s_az_feas_verdict_b = PROFILE_SEG_OK;
 static float s_az_feas_target_b_c = -1.0f;
+static uint8_t s_az_feas_zone_c = 0xFFu; /* a third failing zone, same rules */
+static profile_seg_verdict_t s_az_feas_verdict_c = PROFILE_SEG_OK;
+static float s_az_feas_target_c_c = -1.0f;
 static unsigned s_az_feas_calls = 0u;
 profile_seg_verdict_t profile_feasibility_segment_in_mask(uint8_t zone_index, uint8_t zone_mask, float start_c,
                                                           const profile_segment_t *seg)
@@ -1387,6 +1390,7 @@ profile_seg_verdict_t profile_feasibility_segment_in_mask(uint8_t zone_index, ui
     s_az_feas_calls++;
     if (zone_index == s_az_feas_zone && (s_az_feas_target_c < 0.0f || fabsf(seg->target_c - s_az_feas_target_c) < 0.01f)) return s_az_feas_verdict;
     if (zone_index == s_az_feas_zone_b && (s_az_feas_target_b_c < 0.0f || fabsf(seg->target_c - s_az_feas_target_b_c) < 0.01f)) return s_az_feas_verdict_b;
+    if (zone_index == s_az_feas_zone_c && (s_az_feas_target_c_c < 0.0f || fabsf(seg->target_c - s_az_feas_target_c_c) < 0.01f)) return s_az_feas_verdict_c;
     return PROFILE_SEG_OK;
 }
 const char *profile_feasibility_verdict_str(profile_seg_verdict_t v)

@@ -369,6 +369,26 @@ static AZ_NOINLINE size_t az_write_model_warning(char *out, size_t cap, const az
     return az_w_str(out, cap, n, "; the tune measures the real kiln and replaces it.");
 }
 
+/* After a successful launch: the text slot gets the stored-model warning first, then the AT-FIT 85 % text (each a sentence; empty when
+ * neither applies). The feasibility check is pure, so it runs here (after the launch) and its result struct is not in the start path's
+ * frame during the launch descent (httpd stack). */
+static AZ_NOINLINE void az_finish_start_warning(uint8_t mask, float start_c, float t_test_c, float max_ramp, float total_s, char *err_msg,
+                                                size_t err_cap)
+{
+    if (!err_msg || err_cap == 0u) return;
+    az_model_warn_t mw;
+    memset(&mw, 0, sizeof(mw));
+    size_t n = 0u;
+    err_msg[0] = '\0';
+    if (az_check_feasibility(mask, start_c, t_test_c, max_ramp, &mw)) n = az_write_model_warning(err_msg, err_cap, &mw);
+    if (n > 0u && n + 2u < err_cap) {
+        err_msg[n] = ' ';
+        if (!autotune_az_start_warning(total_s, err_msg + n + 1u, err_cap - n - 1u)) err_msg[n] = '\0';
+    } else if (n == 0u) {
+        (void)autotune_az_start_warning(total_s, err_msg, err_cap);
+    }
+}
+
 static AZ_NOINLINE bool az_check_idle(char *err_msg, size_t err_cap)
 {
     xSemaphoreTake(s_at.lock, portMAX_DELAY);
@@ -1315,28 +1335,10 @@ bool autotune_engine_run_all(float t_test_c, char *err_msg, size_t err_cap)
         }
         return false;
     }
-    az_model_warn_t mw;
-    memset(&mw, 0, sizeof(mw));
-    const bool model_warn = az_check_feasibility(set.tuned_mask, start_c, t_test_c, max_ramp, &mw);
     if (!az_check_rate(start_c, t_test_c, max_ramp, err_msg, err_cap)) return false;
 
     const float total_s = autotune_az_predicted_total_s(est_s, az_relay_need_start_s(set.tuned_mask));
     if (!az_launch(set.tuned_mask, start_c, amb_c, t_test_c, max_ramp, kiln_max, zones_gen, err_msg, err_cap)) return false;
-    if (err_msg && err_cap > 0u) {
-        /* the stored-model warning first, then the AT-FIT 85 % text (each a sentence); empty when neither applies */
-        size_t n = 0u;
-        err_msg[0] = '\0';
-        if (model_warn) n = az_write_model_warning(err_msg, err_cap, &mw);
-        if (n > 0u && n + 2u < err_cap) {
-            err_msg[n] = ' ';
-            if (autotune_az_start_warning(total_s, err_msg + n + 1u, err_cap - n - 1u)) {
-                /* joined */
-            } else {
-                err_msg[n] = '\0';
-            }
-        } else if (n == 0u) {
-            (void)autotune_az_start_warning(total_s, err_msg, err_cap);
-        }
-    }
+    az_finish_start_warning(set.tuned_mask, start_c, t_test_c, max_ramp, total_s, err_msg, err_cap);
     return true;
 }

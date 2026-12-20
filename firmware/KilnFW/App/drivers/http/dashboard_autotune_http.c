@@ -647,7 +647,8 @@ static __attribute__((noinline)) esp_err_t autotune_start_single(httpd_req_t *re
     return httpd_resp_sendstr(req, "{\"ok\":true}");
 }
 
-/* The all-zones start's scratch block: request body, the engine's text slot (model warning + 85 % warning join to about 270 chars), the reply. */
+/* The all-zones start's scratch block: request body, the engine's text slot (a started run: model warning + 85 % warning, at most 286 chars
+ * joined; a refusal is cut to READINESS_GATE_MSG_CAP - 1 before it is sent), the reply. */
 #define AZ_BODY_CAP 193u
 #define AZ_WARN_CAP 320u
 #define AZ_REPLY_CAP (36u + AZ_WARN_CAP + 3u)
@@ -703,6 +704,7 @@ esp_err_t autotune_start_post_handler(httpd_req_t *req)
             httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "t_test_c invalid");
             out = ESP_OK;
         } else if ((err_msg[0] = '\0'), !autotune_engine_run_all(t_test_c, err_msg, AZ_WARN_CAP)) {
+            err_msg[READINESS_GATE_MSG_CAP - 1u] = '\0'; /* a refusal is cut to the size the 400/409 reply buffers were built for (valid JSON, never a cut escape) */
             out = autotune_send_run_failure(req, err_msg);
         } else {
             if (err_msg[0] == '\0') {
@@ -710,7 +712,7 @@ esp_err_t autotune_start_post_handler(httpd_req_t *req)
             } else { /* AT-FIT (a): the engine left its warning text (plain ASCII, no quotes) in the scratch slot. The reply is joined in the reply area
                       * with memcpy only: the chunked send measured 432 B over the httpd stack ceiling on this path (5008 B against 4608 B) */
                 static const char k_pre[] = "{\"ok\":true,\"scope\":\"all\",\"warning\":\"";
-                size_t wn = strlen(err_msg);
+                size_t wn = strnlen(err_msg, AZ_WARN_CAP);
                 if (wn > AZ_WARN_CAP - 1u) wn = AZ_WARN_CAP - 1u;
                 memcpy(reply, k_pre, sizeof(k_pre) - 1u);
                 memcpy(reply + sizeof(k_pre) - 1u, err_msg, wn);
