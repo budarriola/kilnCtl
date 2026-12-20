@@ -1163,10 +1163,10 @@ void run_test_thermal_guard(void)
             in.ct_weld_threshold_a = 3.8f;
             tripped = false;
             for (tick = 1; tick <= 60 && !tripped; tick++) {
-                in.measurement_c += 2.5f;
+                in.measurement_c += 8.0f;
                 tripped = thermal_guard_tick(&s, &cfg_o, &in);
             }
-            TEST_CHECK(tripped && tick - 1 <= 6, "G3MARGIN current at or above the weld threshold keeps the configured margin (trips at the 30 s settle, before the current path)");
+            TEST_CHECK(tripped && tick - 1 <= 5, "G3MARGIN current at or above the weld threshold keeps the configured margin (trips at the 30 s settle, before the current path)");
         }
 
         /* a blind thermocouple (frozen reading, heat on) is caught at exactly the same tick with the veto active as without it. */
