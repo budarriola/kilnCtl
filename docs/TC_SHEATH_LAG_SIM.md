@@ -13,8 +13,13 @@ the controller overshoots on holds and the over-temperature guard trips late.
 - 0 is byte-identical to the firmware before this setting: the estimator is not run.
 - Order: the calibration offset is applied first, then the lag lead.
 - Estimator (`App/drivers/control/tc_lag_comp.[ch]`, reusable API): two cascaded
-  low-pass stages with `tf = clamp(tau/4, 5, 60)` s estimate the slope; the lead
-  is `tau * slope`, clamped to +/-60 C. A one-tick glitch is held, not
+  low-pass stages with `tf = clamp(tau_eff/4, 5, 60)` s estimate the slope; the lead
+  is `tau_eff * slope`, clamped to +/-60 C. `tau_eff` = min(the setting, a cap that
+  falls with the measured temperature): 60 s up to 600 C, 31 s at 900 C, 20 s at
+  1100 C, 15 s from 1250 C, linear between (`tc_lag_comp_effective_tau_s`). A real
+  tube lags less when hot, so a setting above the cap is used at the cap value; a
+  setting below it is used as set. The cap moving with temperature never resets the
+  filter; only changing the setting does. A one-tick glitch is held, not
   differentiated. The state resets on a sample gap > 5 s, on a tau change, and on
   an invalid reading.
 - The control loop uses the compensated value. `GET /api/status` reports the
@@ -68,25 +73,25 @@ An over-set tau trips early (safe side); an under-set tau still trips sooner tha
 
 ## Simulation (`App/test/test_tc_lag_sim.c`)
 
+Since the cap, the simulated tube lags along the same temperature curve (its setting is the cold lag), so settings above 60 s give the same row as 60 s.
+
 Ramp tracking error at 300 C/h, in C (mean absolute error after settling):
 
-| true tau (s) | uncompensated | tau correct | tau 50% low | tau 50% high |
+| true tau when cold (s) | uncompensated | tau correct | tau 50% low | tau 50% high |
 |---|---|---|---|---|
-| 60 | 4.41 | 0.74 | 1.92 | 3.25 |
-| 180 | 14.82 | 0.82 | 6.95 | 9.00 |
-| 300 | 30.83 | 1.68 | 11.99 | 15.76 |
+| 60 | 4.39 | 0.74 | 1.91 | 0.74 |
+| 180 | 4.39 | 0.74 | 0.74 | 0.74 |
+| 300 | 4.39 | 0.74 | 0.74 | 0.74 |
 
-At tau 300 s, hold overshoot drops from 26.41 to 2.59 C, and cooling error drops from 19.43 to 1.42 C.
-Spike input gives a 0.82 C error with 0 resets. A dropout gives 14.34 C
-compensated vs 17.69 C uncompensated.
+(Rows 180 and 300 equal the 60 s row: above 60 s both the tube model and the setting are capped at 60 s up to 600 C. "50% high" of 60 s is 90 s, also capped to 60 s.)
+Spike input gives a 0.90 C error with 0 resets. A dropout gives 4.79 C
+compensated vs 5.86 C uncompensated (setting 180 s, 300 C/h).
 
-Guard 5 trip time with a stuck-on relay, in s. The true crossing is at 509 s:
+Guard 5 trip time with a stuck-on relay, in s. The true crossing is at 509 s; at 1250 C the cap is 15 s, so every row is the same:
 
-| true tau (s) | raw only | tau correct | tau 0.5x | tau 1.5x |
+| true tau when cold (s) | raw only | tau correct | tau 0.5x | tau 1.5x |
 |---|---|---|---|---|
-| 60 | 569 | 507 | 538 | 476 |
-| 180 | 689 | 512 | 598 | 444 |
-| 300 | 797 | 532 | 651 | 439 |
+| 60, 180, 300 | 523 | 508 | 508 | 508 |
 
 An over-estimated tau trips early, which is safe. An under-estimated tau still trips earlier than raw.
 

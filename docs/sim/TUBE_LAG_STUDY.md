@@ -1,7 +1,7 @@
 # Thermocouple protection tube lag: guards, autotune and firing (host-sim study, 2026-12-19)
 
 Scope: the owner kiln (23 in x 29 in, 3 zones, about 1300 C, 240 V elements at 13 / 15.2 / 15.5 A, type K TCs in ceramic tubes,
-`tc_sheath_tau_s = 60` set by the wizard). The study is a measurement only: no production source changed.
+`tc_sheath_tau_s = 60` set by the wizard). The tables in sections 1-6 are a measurement only (no production source changed); section 7 records the change that followed (the lead's tau is capped by temperature).
 The harness is `firmware/KilnFW/App/test/sim_tube_study.c` (target `sim_tube_study`). The commands that reproduce each table are in
 section 6. Unless a row says otherwise, the firmware side is real code:
 - the all-zones engine and the bootstrap PI;
@@ -319,3 +319,56 @@ Sim additions:
 - `sim_autotune_fake_exec.c/.h`: `g_fx_snap_reading_hook`.
 
 Every addition defaults to off, so existing harnesses are unchanged.
+
+## 7. Result: the capped lead (tclagsched-A, 2026-12-19)
+
+Change: `tc_lag_comp_step` no longer uses the configured `tc_sheath_tau_s` as the lead time constant everywhere. The lead and the
+derivative filter use `tc_lag_comp_effective_tau_s(configured, measured)` = min(configured, cap(measured temperature)). The cap is
+60 s up to 600 C, 31 s at 900 C, 20 s at 1100 C and 15 s from 1250 C, straight lines in between. It only ever lowers the configured
+value; 0 stays 0 (off). The filter state is kept when the effective tau moves along the temperature, so there is no reset and no
+sensor-outage flag; only a change of the CONFIGURED tau resets, as before. A zone set to 15 s or less, or run at 600 C or less
+with 60 s or less, behaves bit for bit as before (pinned in `test_tc_lag_comp.c`).
+
+Harness change: the "tube, tau 60" configuration now runs the production path (`sfe_cfg_t::tc_cfg_tau_s`: `tc_lag_comp_step` on the
+controller's reading, identification on the measured reading, the lead handed to the guards from the tick info), and its guard 4
+copy adds the lead to the band (capped 30 C) as `profile_executor_guard_drift_band_c` does. "tube, tau(T)" (CMP_SCHED) is kept as a
+comparison: it still compensates through `reading_hook` (the old wiring, identification fed the compensated reading) with the full
+physical schedule, which section 2 found harmful; the production cap does not replace that experiment, so it stays.
+
+Before = commit 89c1a014c, after = the cap, same harness settings (`KILN_TUBE_PART=all KILN_TUBE_CFG=1,2`, owner preset, configured tau 60). Before
+used the old fixed-tau wiring in the harness and in production; the "before" autotune therefore ran on the pre-change production lead.
+
+| item | before (fixed 60 s) | after (capped) |
+|---|---|---|
+| all-zones autotune | FAILED (state 6: zone 1 relay guard, 22 C swing in 15 min) | completes (state 5, "relay measured: four settled cycles"), 12.5 h |
+| bring-up guard trips (ESP / Pico) | 2 / 0 (G1 heating failed z2, twice, at 9.4 h and 9.7 h) | 0 / 0 |
+| relay h on the controller reading at the dwell end | 20.0 C | 12.4 C (raw 6.3 C both) |
+| firings, false trips while heating, cone 06 / 04 / 6 / 10 | G3 x2 / 0 / 0 / G3 x2 | G3 x2 / 0 / 0 / G3 x2 (same: these are the guard 3 settle trips of section 2) |
+| cone 10 trips while cooling | G4 x8, G5 max temp x44, Pico S1 abs max x10 | G4 x9, G5 0, Pico S1 0 |
+| cone 10 max reading / max raw + lead | 1307 / 1307 C | 1293 / 1293 C |
+
+Cone offset per zone, bottom / middle / top (in cones, true field; bare tube: +0.25 / +0.35 / +0.90 / +1.04 at cones 06 / 04 / 6 / 10 on the middle zone). Target
+within 0.35 cone. Over-fire is positive; there is no under-fire in any row.
+
+| cone (peak C) | before | after | max true field above peak (after, C) |
+|---|---|---|---|
+| 06 (998) | +0.31 / +0.31 / +0.31 | +0.28 / +0.29 / +0.28 | 8 |
+| 04 (1063) | +0.41 / +0.42 / +0.41 | +0.40 / +0.41 / +0.40 | 8 |
+| 6 (1222) | +1.20 / +1.18 / +1.02 | +0.98 / +0.98 / +0.97 | 8 |
+| 10 (1285) | +1.38 / +1.29 / +1.04 | +1.14 / +1.12 / +1.12 | 8 |
+
+The cone 6 and 10 over-fire of about +1 cone is the same as with no compensation at all (tube tau 0: +0.92, +1.06): it comes from the plant, not
+from the lead, and is not changed by the cap beyond -0.2 cone and the per-zone spread closing. Cone 04 is +0.40 (tube tau 0: +0.35), 0.05 over the 0.35 target and equal
+to the uncompensated run.
+
+Cost of the shorter lead: guard 5 and S1 see less lead near the ceiling. Stuck-on from a cone 10 firing: guard 5 trips at 124 s instead of 78 s, true field 1301 C
+instead of 1296 C. All SSRs stuck on from a 1250 C hold (Part 2c): first S1/G5 trip at a true 1301.7 C (before 1298.6 C), the same as the uncompensated tube. The trip is
+33 s after the true field passes 1300 C; before, it came before that. Real faults (Part 2b) are detected as before within +-60 s: weld 380 / 206 / 591 s (13 / 600 / 1250 C) against
+383 / 206 / 546 s, K4 open 840 s against 902 s, TC pulled out and shorted unchanged.
+
+Lead error (Part 3d, 60 s mean, true field minus controller reading, middle zone) at 60 C/h: +0.3 C at 900, 1100 and 1250 C (before -0.2, -0.3, -0.5); at 300 C/h: +1.5 / +3.6 / +1.3 C
+(before -2.5 / -0.1 / +7.6). The cap under-leads a fast ramp slightly; the fixed 60 s over-led it.
+
+Open: the Pico (SaftyFW) compiles the same `tc_lag_comp.c`, so its J7 lead is capped the same way when it is next built; its host tests (`test_thermo_task_faults.c`,
+taus 180 and 300) were not run or changed in this package.
+
