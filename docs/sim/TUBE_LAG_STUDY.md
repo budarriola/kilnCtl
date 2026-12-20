@@ -10,6 +10,10 @@ section 6. Unless a row says otherwise, the firmware side is real code:
 - `thermal_guard.c`, using the E3Q mirror inputs;
 - SaftyFW `safety_guards.c` (S1/S2/S3/S8).
 
+**Correction 2026-12-20 (simtubefix).** The cone results of the first version of this study (cone 6 about +1 cone, cone 10 about +1.1 cone
+over) were an artifact of how the study built the schedule and scored it, not a plant or control effect. Sections 1.4, 1.5, 5, 6, 7 and 8 are rewritten with the fixed
+schedules and scoring (see 1.5); the other sections are unchanged measurements. Guard 4 trips in a programmed cool are a known open firmware item, not a tube effect (section 8).
+
 Configurations: **bare** (no tube), **tube tau 0** (tube, no lag compensation), **tube tau 60** (the owner's setting),
 **tube tau(T)** (a two-point radiative schedule, see 4), **fixed60 plant** (the old big preset: a 120 s delay plus a fixed 60 s tip).
 
@@ -83,41 +87,126 @@ Bootstrap bias (3e):
 
 ### 1.4 False trips in firings (Part 2a, count mode: logged, cleared, the firing goes on)
 
-Schedules:
+Schedules (the cone schedules of 1.5; the heating part is the same in both arms):
 - 06 and 10: candle at 80 C/h to 120 C, hold 1 h. 04 and 6: no candle.
-- Then the fast rate (06 150, 04 300, 6 150, 10 100 C/h) to peak - 100 C, 60 C/h to the peak, hold 10 min.
-- Then a controlled cool at 500 C/h to 600 C.
+- Then the fast rate (06 150, 04 300, 6 150, 10 100 C/h) to peak - 100 C, 60 C/h to the peak.
+- Arm "hold 0": peak = the cone chart temperature, no hold, the schedule ENDS (free cool, heat off). Arm "hold 10": 10 min hold, peak designed so the
+  forecast F is 1 at the end of the hold (1.5). No programmed cool in either (`KILN_TUBE_COOL_C_PER_H=r` appends one; the fault runs of 1.8 keep their old 500 C/h cool explicitly).
 
-| config | 06 | 04 | 6 | 10 | peak: max raw+lead (C), cone 10 |
+False trips while heating, the same in both arms (run 2026-12-20, `KILN_TUBE_PART=all`; the last column is the max raw + lead over the run, hold 0 / hold 10 arm, cone 10):
+
+| config | 06 | 04 | 6 | 10 | max raw+lead (C), cone 10 |
 |---|---|---|---|---|---|
-| bare, tau 0 | 0 | 0 | 0 | 0 | 1292 |
-| tube, tau 0 | G3 x4 | 0 | G3 x1 | G3 x4 | 1290 |
-| tube, tau 60 | G3 x2 | 0 | 0 | G3 x2, **G5 x32-44 + Pico S1 x8-10** (at the end of the peak hold) | **1307-1308** (true max 1291) |
-| tube, tau(T) uncapped | G3 x14 | G4 x3 | G3 x1 | G3 x14 | 1293 |
-| tube, tau(T) capped 60 (engine on raw) | G3 x4 | 0 | 0 | G3 x4 | 1293 |
-| fixed60 plant, tau 0 | G3 x16 | 0 | 0 | G3 x16 | 1287 |
+| bare, tau 0 | 0 | 0 | 0 | 0 | 1289 / 1283 |
+| tube, tau 0 | G3 x4 | 0 | G3 x1 | G3 x4 | 1287 / 1281 |
+| tube, tau 60 (production cap) | G3 x2 | 0 | 0 | G3 x2 | 1291 / 1285 |
+| tube, tau(T) uncapped (engine on raw) | G3 x13 | 0 | G3 x1 | G3 x12 | 1290 / 1285 |
+| tube, tau(T) capped 60 (engine on raw) | G3 x4 | 0 | 0 | G3 x4 | 1291 / 1284 |
+| fixed60 plant, tau 0 | G3 x16 | 0 | 0 | G3 x16 | 1285 / 1278 |
+
+The "tau 60" row is the production path with the cap of section 7 (the older table of this section was the fixed-tau lead: G5 x32-44 and Pico S1 x8-10 at the end of
+the cone 10 peak hold, max raw+lead 1307-1308 C; that result is the "before" of section 7).
 
 Notes:
 - Every G3 trip is in the first 0.1-0.4 h: the bring-up or the candle, heat held off 160 s, +3.7 to +8.4 C.
-- The controlled 500 C/h cool adds 6-11 G4 drift trips in every configuration, bare included. The schedule cools faster than the
-  kiln can, so these are not counted above (see 5).
+- The old schedule's programmed 500 C/h cool added G4 drift trips in every configuration, bare included: the kiln cannot cool that fast and drifts above the
+  setpoint (section 8). It is no longer in the cone schedules; with `KILN_TUBE_COOL_C_PER_H=500` the run is cut 60 min after the end of the hold and counts
+  G4 x6 per row (bare, tube tau 0, tube tau 60, all four cones).
 - No trips from S2, S8 (33.3 C/min), S3, G2, G7 frozen or G8 cross-zone (150 C / 1800 s) in any run.
 
-### 1.5 Cone result per zone (Part 3b; equivalent-cone offset on the witness heat-work scale, change against bare)
+### 1.5 Cone result per zone (Part 3b; equivalent-cone offset on the witness heat-work scale, scored at the END OF THE HOLD)
 
-The absolute offsets include the 10 min hold (bare: cone 6 +1.00, cone 10 +1.11). Compare the changes.
+Why the first version over-fired by about +1 cone: it built the schedule with the cone CHART temperature (which assumes no hold) PLUS a 600 s hold (which really
+lasted 810-1025 s on the tubed configurations, because the production arrival gate waits for every zone within 3 C), so the firing was about one cone hotter by
+construction. It also integrated heat work over the whole run including the programmed cooling tail against a 60 C/h no-hold reference, and scored only the S node.
+The project's other sims stop at the end of the hold (`sim_witness.c`; peak designed for F = 1) and `WITNESS_CONE.md` says the cool is not counted. A re-run of
+the old production loop with hold 0 and the cool not scored gave -0.07 to +0.11 cone, which the tables below reproduce.
 
-| config | 06 bot / mid / top | 04 | 6 | 10 |
+Schedules and scoring now:
+- Arm **hold 0** (the default): ramps as in 1.4, peak = the chart temperature, hold 0, the schedule ends and the kiln cools freely with heat off.
+- Arm **hold 10**: 10 min hold; the peak is designed the way `sim_witness` does it (`design_peak`: the model forecast F of the cone at the end of
+  the plan = 1; copied from `sim_witness.c` plan_segs / forecast_end_f / design_peak, which are static there), e.g. cone 10 at 1276.2 C instead of 1285.0 C.
+- The offset is the heat work up to the end of the hold (the moment the controller ends the firing, or would start the cool), against the 60 C/h reference. The
+  **cooling tail** is its own column: the extra cones accumulated in the 60 min after, heat off.
+- Four nodes: S (true field, the tip node), the measured reading, @C (the cone node: a 120 s lag of the mean of element and load, as `sim_witness` builds it,
+  computed in the study from plant state, no plant change) and @L (the load node).
+- Hold (s) = from the setpoint reaching the peak to the end. "S 60 s mean over peak" = the max over zones of the 60 s mean of S above the programmed peak (the SSR-window
+  ripple of 13-17 C peak to peak is printed separately; it is not an overshoot). Target: within 0.35 cone, over-fire and under-fire both.
+
+Offsets in cones, bottom / middle / top zone (run 2026-12-20, `KILN_TUBE_PART=all`, owner preset):
+
+| config | cone | arm | peak (C) | S true field | measured reading | @C | @L | cooling tail S, 60 min | hold (s) | S 60 s mean over peak (C) | ripple p2p (C) |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| bare, tau 0 | 06 | hold 0 | 997.8 | -0.05 / -0.03 / -0.04 | -0.06 / -0.04 / -0.05 | -0.24 / -0.45 / -0.45 | -0.61 / -0.82 / -0.82 | +0.05 / +0.03 / +0.03 | 0 | -1.3 | 16.9 |
+| bare, tau 0 | 06 | hold 10 | 992.0 | +0.09 / +0.10 / +0.09 | +0.08 / +0.09 / +0.08 | -0.02 / -0.22 / -0.22 | -0.38 / -0.58 / -0.58 | +0.02 / +0.02 / +0.02 | 843 | +1.5 | 16.7 |
+| bare, tau 0 | 04 | hold 0 | 1062.8 | -0.02 / -0.01 / -0.02 | -0.03 / -0.02 / -0.03 | -0.17 / -0.34 / -0.33 | -0.46 / -0.62 / -0.62 | +0.03 / +0.02 / +0.02 | 0 | -1.1 | 16.1 |
+| bare, tau 0 | 04 | hold 10 | 1056.8 | +0.14 / +0.15 / +0.13 | +0.13 / +0.14 / +0.12 | -0.00 / -0.15 / -0.16 | -0.28 / -0.43 / -0.44 | +0.02 / +0.02 / +0.02 | 905 | +1.3 | 16.8 |
+| bare, tau 0 | 6 | hold 0 | 1222.2 | +0.09 / +0.10 / +0.09 | +0.06 / +0.07 / +0.06 | -0.09 / -0.26 / -0.26 | -0.39 / -0.55 / -0.55 | +0.16 / +0.12 / +0.12 | 0 | -0.9 | 14.4 |
+| bare, tau 0 | 6 | hold 10 | 1212.8 | +0.27 / +0.28 / +0.26 | +0.25 / +0.26 / +0.25 | +0.03 / -0.15 / -0.14 | -0.28 / -0.43 / -0.43 | +0.11 / +0.08 / +0.09 | 950 | +0.9 | 16.0 |
+| bare, tau 0 | 10 | hold 0 | 1285.0 | +0.08 / +0.09 / +0.07 | +0.05 / +0.06 / +0.04 | -0.14 / -0.37 / -0.36 | -0.55 / -0.77 / -0.77 | +0.13 / +0.10 / +0.10 | 0 | -0.9 | 12.3 |
+| bare, tau 0 | 10 | hold 10 | 1276.2 | +0.31 / +0.31 / +0.30 | +0.29 / +0.30 / +0.29 | +0.00 / -0.21 / -0.21 | -0.40 / -0.61 / -0.61 | +0.10 / +0.07 / +0.07 | 925 | +0.6 | 15.0 |
+| tube, tau 0 | 06 | hold 0 | 997.8 | -0.03 / -0.01 / -0.02 | -0.08 / -0.07 / -0.07 | -0.22 / -0.43 / -0.43 | -0.59 / -0.80 / -0.80 | +0.05 / +0.03 / +0.04 | 0 | -0.6 | 16.9 |
+| tube, tau 0 | 06 | hold 10 | 992.0 | +0.05 / +0.06 / +0.05 | +0.03 / +0.03 / +0.03 | -0.08 / -0.28 / -0.28 | -0.44 / -0.64 / -0.63 | +0.02 / +0.02 / +0.02 | 720 | +0.9 | 16.7 |
+| tube, tau 0 | 04 | hold 0 | 1062.8 | -0.01 / -0.00 / -0.01 | -0.05 / -0.05 / -0.05 | -0.16 / -0.32 / -0.32 | -0.45 / -0.61 / -0.61 | +0.03 / +0.02 / +0.02 | 0 | -0.9 | 15.8 |
+| tube, tau 0 | 04 | hold 10 | 1056.8 | +0.08 / +0.09 / +0.08 | +0.05 / +0.05 / +0.05 | -0.05 / -0.20 / -0.20 | -0.33 / -0.48 / -0.48 | +0.03 / +0.03 / +0.02 | 761 | +0.8 | 17.2 |
+| tube, tau 0 | 6 | hold 0 | 1222.2 | +0.10 / +0.11 / +0.10 | +0.05 / +0.06 / +0.06 | -0.09 / -0.25 / -0.25 | -0.38 / -0.55 / -0.55 | +0.16 / +0.12 / +0.12 | 0 | -0.8 | 14.5 |
+| tube, tau 0 | 6 | hold 10 | 1212.8 | +0.19 / +0.20 / +0.19 | +0.16 / +0.15 / +0.16 | -0.02 / -0.18 / -0.18 | -0.31 / -0.47 / -0.47 | +0.12 / +0.09 / +0.09 | 823 | +0.9 | 16.2 |
+| tube, tau 0 | 10 | hold 0 | 1285.0 | +0.09 / +0.10 / +0.08 | +0.04 / +0.04 / +0.04 | -0.13 / -0.36 / -0.36 | -0.54 / -0.76 / -0.76 | +0.14 / +0.10 / +0.10 | 0 | -0.8 | 13.4 |
+| tube, tau 0 | 10 | hold 10 | 1276.2 | +0.25 / +0.26 / +0.25 | +0.21 / +0.21 / +0.21 | -0.03 / -0.25 / -0.24 | -0.43 / -0.64 / -0.64 | +0.10 / +0.07 / +0.08 | 838 | +0.8 | 14.4 |
+| tube, tau 60 | 06 | hold 0 | 997.8 | -0.05 / -0.03 / -0.04 | -0.10 / -0.09 / -0.09 | -0.24 / -0.45 / -0.45 | -0.61 / -0.82 / -0.82 | +0.06 / +0.04 / +0.04 | 0 | -1.0 | 16.8 |
+| tube, tau 60 | 06 | hold 10 | 992.0 | +0.12 / +0.13 / +0.12 | +0.10 / +0.09 / +0.09 | +0.02 / -0.16 / -0.17 | -0.32 / -0.52 / -0.52 | +0.02 / +0.02 / +0.02 | 1021 | +0.9 | 16.9 |
+| tube, tau 60 | 04 | hold 0 | 1062.8 | -0.03 / -0.02 / -0.02 | -0.06 / -0.06 / -0.06 | -0.17 / -0.34 / -0.34 | -0.46 / -0.62 / -0.62 | +0.03 / +0.02 / +0.02 | 0 | -1.2 | 16.3 |
+| tube, tau 60 | 04 | hold 10 | 1056.8 | +0.16 / +0.17 / +0.16 | +0.13 / +0.13 / +0.12 | +0.02 / -0.13 / -0.13 | -0.26 / -0.41 / -0.41 | +0.02 / +0.02 / +0.02 | 1024 | +0.8 | 16.9 |
+| tube, tau 60 | 6 | hold 0 | 1222.2 | +0.08 / +0.09 / +0.08 | +0.04 / +0.04 / +0.04 | -0.09 / -0.26 / -0.26 | -0.39 / -0.56 / -0.56 | +0.16 / +0.12 / +0.12 | 0 | -1.0 | 14.5 |
+| tube, tau 60 | 6 | hold 10 | 1212.8 | +0.28 / +0.28 / +0.28 | +0.25 / +0.24 / +0.25 | +0.05 / -0.14 / -0.13 | -0.27 / -0.43 / -0.42 | +0.11 / +0.08 / +0.08 | 982 | +0.7 | 15.9 |
+| tube, tau 60 | 10 | hold 0 | 1285.0 | +0.07 / +0.08 / +0.06 | +0.02 / +0.03 / +0.02 | -0.14 / -0.37 / -0.37 | -0.55 / -0.77 / -0.77 | +0.15 / +0.11 / +0.11 | 0 | -0.9 | 12.9 |
+| tube, tau 60 | 10 | hold 10 | 1276.2 | +0.36 / +0.35 / +0.36 | +0.32 / +0.31 / +0.32 | +0.06 / -0.19 / -0.18 | -0.37 / -0.59 / -0.58 | +0.10 / +0.08 / +0.08 | 992 | +0.8 | 14.6 |
+| tube, tau(T) | 06 | hold 0 | 997.8 | -0.05 / -0.03 / -0.04 | -0.10 / -0.09 / -0.09 | -0.24 / -0.45 / -0.45 | -0.61 / -0.82 / -0.82 | +0.05 / +0.03 / +0.03 | 0 | -1.0 | 16.7 |
+| tube, tau(T) | 06 | hold 10 | 992.0 | +0.11 / +0.12 / +0.11 | +0.09 / +0.09 / +0.08 | +0.01 / -0.18 / -0.18 | -0.34 / -0.53 / -0.53 | +0.02 / +0.02 / +0.02 | 985 | +1.0 | 16.6 |
+| tube, tau(T) | 04 | hold 0 | 1062.8 | -0.03 / -0.01 / -0.02 | -0.06 / -0.06 / -0.06 | -0.17 / -0.34 / -0.33 | -0.46 / -0.62 / -0.62 | +0.03 / +0.02 / +0.02 | 0 | -1.1 | 16.4 |
+| tube, tau(T) | 04 | hold 10 | 1056.8 | +0.16 / +0.17 / +0.16 | +0.13 / +0.13 / +0.13 | +0.02 / -0.13 / -0.13 | -0.26 / -0.41 / -0.41 | +0.02 / +0.02 / +0.02 | 1025 | +0.8 | 16.7 |
+| tube, tau(T) | 6 | hold 0 | 1222.2 | +0.08 / +0.09 / +0.08 | +0.04 / +0.04 / +0.04 | -0.09 / -0.26 / -0.26 | -0.39 / -0.56 / -0.56 | +0.16 / +0.12 / +0.12 | 0 | -0.9 | 14.5 |
+| tube, tau(T) | 6 | hold 10 | 1212.8 | +0.28 / +0.28 / +0.28 | +0.25 / +0.24 / +0.25 | +0.05 / -0.14 / -0.13 | -0.27 / -0.43 / -0.42 | +0.11 / +0.08 / +0.08 | 981 | +0.8 | 15.9 |
+| tube, tau(T) | 10 | hold 0 | 1285.0 | +0.07 / +0.09 / +0.07 | +0.02 / +0.03 / +0.02 | -0.14 / -0.37 / -0.37 | -0.55 / -0.77 / -0.77 | +0.14 / +0.10 / +0.10 | 0 | -0.9 | 12.1 |
+| tube, tau(T) | 10 | hold 10 | 1276.2 | +0.32 / +0.31 / +0.31 | +0.28 / +0.27 / +0.28 | +0.01 / -0.21 / -0.21 | -0.39 / -0.61 / -0.60 | +0.10 / +0.08 / +0.08 | 940 | +0.7 | 14.7 |
+| fixed60 plant, tau 0 | 06 | hold 0 | 997.8 | -0.01 / -0.01 / -0.01 | -0.08 / -0.08 / -0.08 | -0.14 / -0.35 / -0.35 | -0.51 / -0.72 / -0.71 | +0.06 / +0.05 / +0.04 | 0 | -1.5 | 3.2 |
+| fixed60 plant, tau 0 | 06 | hold 10 | 992.0 | +0.03 / +0.03 / +0.03 | +0.00 / +0.00 / -0.00 | -0.06 / -0.25 / -0.26 | -0.41 / -0.61 / -0.61 | +0.03 / +0.03 / +0.03 | 656 | +0.1 | 3.4 |
+| fixed60 plant, tau 0 | 04 | hold 0 | 1062.8 | +0.01 / +0.00 / +0.00 | -0.05 / -0.05 / -0.05 | -0.09 / -0.26 / -0.26 | -0.38 / -0.54 / -0.54 | +0.06 / +0.04 / +0.04 | 0 | -1.2 | 3.1 |
+| fixed60 plant, tau 0 | 04 | hold 10 | 1056.8 | +0.04 / +0.04 / +0.04 | -0.00 / -0.00 / -0.00 | -0.05 / -0.20 / -0.20 | -0.33 / -0.48 / -0.48 | +0.05 / +0.04 / +0.04 | 647 | +0.3 | 3.1 |
+| fixed60 plant, tau 0 | 6 | hold 0 | 1222.2 | +0.17 / +0.17 / +0.17 | +0.05 / +0.05 / +0.05 | -0.02 / -0.19 / -0.18 | -0.32 / -0.48 / -0.48 | +0.20 / +0.16 / +0.16 | 0 | -1.2 | 2.9 |
+| fixed60 plant, tau 0 | 6 | hold 10 | 1212.8 | +0.08 / +0.07 / +0.07 | -0.01 / -0.01 / -0.01 | -0.05 / -0.21 / -0.21 | -0.34 / -0.50 / -0.50 | +0.14 / +0.12 / +0.12 | 609 | +0.2 | 2.9 |
+| fixed60 plant, tau 0 | 10 | hold 0 | 1285.0 | +0.18 / +0.17 / +0.18 | +0.03 / +0.03 / +0.03 | -0.04 / -0.27 / -0.27 | -0.45 / -0.68 / -0.68 | +0.19 / +0.15 / +0.15 | 0 | -0.9 | 2.6 |
+| fixed60 plant, tau 0 | 10 | hold 10 | 1276.2 | +0.10 / +0.09 / +0.09 | -0.01 / -0.01 / -0.01 | -0.07 / -0.29 / -0.29 | -0.47 / -0.69 / -0.69 | +0.14 / +0.12 / +0.12 | 605 | +0.2 | 2.8 |
+
+Worst over-fire / under-fire on S over all zones and cones:
+
+| config | hold 0 arm | hold 10 arm |
+|---|---|---|
+| bare, tau 0 | +0.10 / -0.05 | +0.31 / +0.09 |
+| tube, tau 0 | +0.11 / -0.03 | +0.26 / +0.05 |
+| tube, tau 60 (production cap) | +0.09 / -0.05 | +0.36 / +0.12 |
+| tube, tau(T) (reading_hook wiring, uncapped) | +0.09 / -0.05 | +0.32 / +0.11 |
+
+Reading it:
+- **Hold 0 lands within the 0.35 target on S for every configuration and cone** (-0.05 to +0.11). The measured reading is within 0.05 cone of S; tau 60 reads about 0.05 low.
+- **Hold 10 over-fires by +0.03 to +0.36 cone on S**, growing with the cone and with the actual hold. The design assumes exactly 600 s; the real hold is 720-1025 s on the
+  tubed configurations (605-656 s on the fixed60 plant, which has no arrival wait), and cone 10 with tau 60 is +0.36 / +0.35 / +0.36, just outside the band. The harness
+  check for that one row is left out (the band was not widened). The extra time is the arrival gate, not the tube lag in the plant.
+- @C and @L read colder than S by construction (they lag the element/load): @C -0.09 to -0.45, @L -0.3 to -0.8 cone at hold 0. This is the observer-node offset
+  `sim_witness` already tracks; it is not a firing error of S.
+- The cooling tail adds +0.02 to +0.16 cone on S in the 60 min after the end (more at the hotter cones).
+- The old schedule (`KILN_TUBE_SCHED_LEGACY=1`, labelled "legacy (over-fires by construction)", programmed 500 C/h cool) is still reachable: end of hold S +0.28 / +0.29 / +0.28 at bare cone 06 and about +0.35 to +0.38 at cone 04, with its tail
+  +0.02 to +0.03 on top; the +1 cone of the first version was the whole-run integral.
+- The firmware heat-work estimator on the controller reading (node 4 in the code, not printed) was not re-compared here.
+
+tau(T) rows with the engine fed the raw reading (`KILN_TUBE_AT_RAW=1 KILN_TUBE_PART=at,cones KILN_TUBE_CFG=1,2,3`; capped additionally `KILN_TUBE_SCHED_CAP=60 KILN_TUBE_CFG=1,3`), S at the end of the hold:
+
+| config | 06 hold 0 / hold 10 | 04 | 6 | 10 |
 |---|---|---|---|---|
-| tube, tau 0 | -0.05 / -0.05 / -0.05 | -0.05 / -0.05 / -0.03 | -0.08 / -0.08 / -0.08 | -0.06 / -0.06 / -0.06 |
-| tube, tau 60 | +0.01 / 0.00 / +0.01 | +0.01 / +0.01 / +0.03 | **+0.20 / +0.19 / +0.04** | **+0.26 / +0.18 / -0.06** |
-| tube, tau(T) uncapped | +0.02 / +0.01 / +0.01 | 0.00 / 0.00 / +0.02 | -0.02 / -0.01 / -0.01 | +0.07 / +0.07 / +0.08 |
-| tube, tau(T) capped 60 | +0.01 / 0.00 / 0.00 | 0.00 / 0.00 / +0.02 | -0.02 / -0.01 / -0.01 | +0.04 / +0.04 / +0.05 |
-| fixed60 plant | -0.05 / -0.07 / -0.06 | -0.05 / -0.08 / -0.04 | -0.17 / -0.19 / -0.18 | -0.14 / -0.16 / -0.15 |
+| tube, tau(T) uncapped, engine on raw | -0.05 / +0.10 | -0.03 / +0.16 | +0.08 / +0.28 | +0.07 / +0.37 |
+| tube, tau(T) capped 60, engine on raw | -0.05 / +0.11 | -0.03 / +0.16 | +0.08 / +0.28 | +0.07 / +0.31 |
 
-Everything is inside ±0.35 cone. tau 60 is the only real shift: +0.2-0.3 cone on bot/mid at cones 6/10. The firmware's own
-heat-work offset (on the controller reading) tracks the true mid-zone offset within 0.07 cone, except tau 60 at cone 10
-(+1.41 against +1.29, 0.12).
+(middle zone; the three zones are within 0.02 of each other.)
 
 ### 1.6 Low-temperature holds with the T_test gains (Part 3c; 60 s means, so the SSR-window ripple is not counted)
 
@@ -151,7 +240,7 @@ oscillation (p2p 5.6 to about 3 C). The uncapped physical schedule makes the low
 A negative value means the controller reads hotter than the field (over-lead). tau 60 over-leads above 900 C. The uncapped
 schedule removes the low-T ramp error, but its holds are worse (1.6) and it trips G3 3x as often.
 
-### 1.8 Real faults (Part 2b; cone 10 schedule, 1 h peak hold; the first trip opens K4)
+### 1.8 Real faults (Part 2b; cone 10 schedule, 1 h peak hold, then the programmed 500 C/h cool of the first version, kept explicitly for these rows; the first trip opens K4)
 
 Delay is from injection to the first trip. "true" is the field at the trip.
 
@@ -212,13 +301,14 @@ k is applied per zone as soon as its first response is measured. "w600" is the w
    - Even a correct tube tau (the uncapped schedule, 20 s at T_test) doubles h and fails. Feeding the engine the raw reading
      fixes (b) for every configuration; it does not fix (a).
 4. **tau 60 false-trips S1 (Pico) and G5 at cone 10.** At the end of the 1285 C hold, raw + max(0, lead) reached 1308 C while the
-   true field peaked at 1291 C: G5 x32-44, S1 x8-10, against abs_max 1300. A real kiln would end the firing on the Pico S1 latch.
-   tau 60 also over-fires bot/mid by +0.2-0.3 cone at cones 6/10.
+   true field peaked at 1291 C: G5 x32-44, S1 x8-10, against abs_max 1300 (fixed-tau lead, old schedule with a 600 s hold at the chart temperature; with the production cap of section 7 and the corrected
+   schedules the max raw+lead is 1291 / 1285 C). A real kiln would end the firing on the Pico S1 latch. The "+0.2-0.3 cone over-fire at cones 6/10" of the first version was the schedule artifact of 1.5; the corrected
+   tables show tau 60 within +0.09 / -0.05 cone at hold 0.
 5. **The tube costs weld detection mostly when cold.**
    - Welded SSR at 13 C: G3 at 467 s, with the field at 115 C (bare: 155 s, 66 C).
    - At 600 C and 1250 C the tube adds little (257 s against 230 s; 473 s against 482 s).
    - S1/G5 overshoot at the peak is under 2 C for every tube configuration (the fixed60 preset overstates it: 6 C, 120 s).
-6. **Per-zone CT evidence is 5-20x faster than any thermal guard and is blind to the tube.**
+6. **Per-zone CT evidence is 5-20x faster than any thermal guard and is blind to the tube** (a ratio against the chosen 20 s `CT_PROTO_S` window, a parameter).
    - Weld: 20-36 s when the relay is commanded off.
    - Dead element / K4 open: 47-53 s, against 830-1070 s for G1/G4.
    - The Pico S3 cannot see a single welded zone while other zones are commanded: it is kiln-wide.
@@ -233,7 +323,7 @@ k is applied per zone as soon as its first response is measured. "w600" is the w
 8. **Low-temperature control.** With the T_test gains the tube hides the overshoot at 120-200 C (8.3 C true against 2.7 C
    read; bare 5.2 C). Oscillation p2p is 5.6 C. This does not justify a gain schedule: all values are under 10 C and come from a candle
    hold.
-9. **Side finding, not tube-related.** A pulled-out or head-shorted TC is caught only by G4 drift at 600-720 s, with the field
+9. **Side finding, not tube-related.** A pulled-out or head-shorted TC is caught only by G4 drift at 600-720 s (the 600 s drift period plus the band exit; tested only during ramps and only as a full pull-out reading ambient), with the field
    +50-80 C over the injection point (all configurations). G2 did not trip while ramping.
 
 ## 3. Recommendations (ranked by safety value, then accuracy)
@@ -289,8 +379,8 @@ The cap is what makes it work. The error of the cold point hardly matters once c
   S2 never tripped. CT amps are 14 A on / 0 A off with no noise.
 - **Witness learner (3d) not run:** the harness has no witness sets. Only the firmware heat-work offset on the controller reading
   was compared with the true offset (within 0.07 cone).
-- **The controlled 500 C/h cool in the cone schedules** produces G4 drift trips in every configuration (bare too). The cool is
-  faster than the kiln can, so it is a harness schedule artifact; it was not checked against the production cooling behaviour.
+- **The programmed 500 C/h cool** (first version of the cone schedules) produces G4 drift trips in every configuration (bare too): the kiln cannot cool that fast. It is
+  no longer in the cone schedules (section 8); a later firmware package that needs the trips sets `KILN_TUBE_COOL_C_PER_H`.
 - **Gains.** Configurations whose autotune failed borrow the tube-tau-0 gains for the firing parts. Configurations whose autotune
   completed get the same gains as tube tau 0.
 - **The guard mirror** follows E3Q:
@@ -302,14 +392,16 @@ The cap is what makes it work. The error of the cold point hardly matters once c
 ## 6. Reproduce
 
 Build with `powershell -ExecutionPolicy Bypass -File firmware\KilnFW\App\test\build_host_tests.ps1 -Only '^sim_tube_study'`. The
-default run (Part 1 only) takes about 0.1 s. From `firmware/KilnFW/App/test/build`:
+default run (Part 1 only) takes about 0.05 s (unchanged). From `firmware/KilnFW/App/test/build`:
 
 ```
-KILN_TUBE_PART=all ./kilnctl_host_tests_sim_tube_study.exe                                   # 1.1-1.10 (about 20 s)
+KILN_TUBE_PART=all ./kilnctl_host_tests_sim_tube_study.exe                                   # 1.1-1.10 (about 25 s)
 KILN_TUBE_AT_RAW=1 KILN_TUBE_PART=at,cones,low KILN_TUBE_CFG=1,2,3 ./kilnctl_host_tests_sim_tube_study.exe   # engine fed raw
 KILN_TUBE_AT_RAW=1 KILN_TUBE_SCHED_CAP=60 KILN_TUBE_CFG=1,3 KILN_TUBE_PART=at,cones,low,lead,faults,s1,g3 ./kilnctl_host_tests_sim_tube_study.exe
 KILN_TUBE_AT_RAW=1 KILN_TUBE_SCHED_ERR=1.3,1.3 KILN_TUBE_CFG=1,3 KILN_TUBE_PART=at,cones,low ./kilnctl_host_tests_sim_tube_study.exe
-KILN_TUBE_VERBOSE=1 ... (every trip with the engine phase)
+KILN_TUBE_VERBOSE=1 ... (every trip with the engine phase; with a programmed cool, the guard 4 detail)
+KILN_TUBE_COOL_C_PER_H=500 KILN_TUBE_PART=cones KILN_TUBE_CFG=0,1,2 ...   # programmed cool appended to the cone schedules (run cut 60 min after the hold)
+KILN_TUBE_SCHED_LEGACY=1 KILN_TUBE_PART=cones KILN_TUBE_CFG=0,1,2 ...      # adds the legacy arm (over-fires by construction)
 ```
 
 Sim additions:
@@ -344,22 +436,13 @@ used the old fixed-tau wiring in the harness and in production; the "before" aut
 | bring-up guard trips (ESP / Pico) | 2 / 0 (G1 heating failed z2, twice, at 9.4 h and 9.7 h) | 0 / 0 |
 | relay h on the controller reading at the dwell end | 20.0 C | 12.4 C (raw 6.3 C both) |
 | firings, false trips while heating, cone 06 / 04 / 6 / 10 | G3 x2 / 0 / 0 / G3 x2 | G3 x2 / 0 / 0 / G3 x2 (same: these are the guard 3 settle trips of section 2) |
-| cone 10 trips while cooling | G4 x8, G5 max temp x44, Pico S1 abs max x10 | G4 x9, G5 0, Pico S1 0 |
+| cone 10 trips while cooling (old programmed 500 C/h cool, whole cool counted) | G4 x8, G5 max temp x44, Pico S1 abs max x10 | G4 x9, G5 0, Pico S1 0 |
 | cone 10 max reading / max raw + lead | 1307 / 1307 C | 1293 / 1293 C |
 
-Cone offset per zone, bottom / middle / top (in cones, true field; bare tube: +0.25 / +0.35 / +0.90 / +1.04 at cones 06 / 04 / 6 / 10 on the middle zone). Target
-within 0.35 cone. Over-fire is positive; there is no under-fire in any row.
-
-| cone (peak C) | before | after | max true field above peak (after, C) |
-|---|---|---|---|
-| 06 (998) | +0.31 / +0.31 / +0.31 | +0.28 / +0.29 / +0.28 | 8 |
-| 04 (1063) | +0.41 / +0.42 / +0.41 | +0.40 / +0.41 / +0.40 | 8 |
-| 6 (1222) | +1.20 / +1.18 / +1.02 | +0.98 / +0.98 / +0.97 | 8 |
-| 10 (1285) | +1.38 / +1.29 / +1.04 | +1.14 / +1.12 / +1.12 | 8 |
-
-The cone 6 and 10 over-fire of about +1 cone is the same as with no compensation at all (tube tau 0: +0.92, +1.06): it comes from the plant, not
-from the lead, and is not changed by the cap beyond -0.2 cone and the per-zone spread closing. Cone 04 is +0.40 (tube tau 0: +0.35), 0.05 over the 0.35 target and equal
-to the uncompensated run.
+Cone offset per zone: the first version's table ("before" +0.31 ... +1.38 cone, "after" about +1) scored the whole run including the cool against the chart temperature plus a 600 s hold,
+and its "+1 cone comes from the plant" reading was wrong. The cause is the schedule and the scoring (1.5): with the fixed schedules the capped lead (tube tau 60 in the table of 1.5) is within +0.09 / -0.05 cone at
+hold 0 (cones 06 / 04 / 6 / 10: -0.03 / -0.02 / +0.09 / +0.08 on the middle zone) and +0.12 to +0.36 at hold 10, the same as bare (+0.09 to +0.31) and tube tau 0 (+0.05 to +0.26): the cap neither causes nor
+removes an over-fire. Max true field above the programmed peak (60 s mean): at most +1.5 C (bare cone 06 hold 10) and below the peak at hold 0. The cone 10 "trips while cooling" row above and its G4 drift x9 refer to the old programmed cool.
 
 Cost of the shorter lead: guard 5 and S1 see less lead near the ceiling. Stuck-on from a cone 10 firing: guard 5 trips at 124 s instead of 78 s, true field 1301 C
 instead of 1296 C. All SSRs stuck on from a 1250 C hold (Part 2c): first S1/G5 trip at a true 1301.7 C (before 1298.6 C), the same as the uncompensated tube. The trip is
@@ -377,3 +460,22 @@ falling from 1285 toward 600 C at 500 C/h, so the executor is running and guard 
 55117 / 55191 / 55198 s ("after settling": reading +56 to +58 C above the setpoint, 1420 s into the cool), then again at 56316-56397 s (+130 C) and 57515-57596 s (+215 to +218 C). Band 25.0 C
 (the lead is negative while cooling, so the offset adds nothing). The kiln cools freely, far slower than the 500 C/h setpoint, so it drifts ever further above it; in count mode the harness
 clears the trip and the same drift trips again every 1200 s. In production the first trip would end the cool request. The same trips exist at tube tau 0 and before the cap (x9 / x8): the cap does not cause them.
+
+## 8. Model and design choices behind the numbers
+
+Read the numbers above with these in mind (the first four are what a reviewer found worth stating on 2026-12-20):
+
+- **The hot tube time constant is model-only.** 15-20 s at 1100-1250 C comes from the radiation model of an assumed tube (section 5), not a measurement. The
+  conclusion "a fixed 60 s lead over-corrects 2-4x" at the peak scales with it: if the real hot tube is slower, the over-correction is smaller.
+- **The tube model has no static offset by construction** (no steady-state reading error between the tip node and the TC bead); every offset in the tables is a lag or a
+  ripple effect, never a calibration offset.
+- **The 13-16 C SSR-window ripple on S comes from the element bias and capacity choice** of the owner preset (the element swings against a small tip node over the 60 s window).
+  It is why the tables use 60 s means, and the relay h and the tau 60 S1/G5 results depend on its amplitude (section 5).
+- **Detection times of the current sensor are the chosen 20 s window** (`CT_PROTO_S`): "5-20x faster than the thermal guards" is a ratio against that parameter.
+- **The pulled-out thermocouple "600-720 s"** is the 600 s guard 4 drift period plus the band exit, tested only during ramps and only as a full pull-out that reads ambient
+  (a partial pull-out or a hold would differ).
+- **Guard 4 trips in a programmed cool faster than the kiln cools are a known open firmware item, not a tube effect.** A 500 C/h controlled cool request from 1285 C cannot be followed
+  (the kiln cools freely, far slower); the reading drifts above the setpoint and guard 4 trips, in every configuration including bare (x6 per run with `KILN_TUBE_COOL_C_PER_H=500`,
+  counted for the first 60 min after the end of the hold). The study no longer mixes it into the cone tables; set `KILN_TUBE_COOL_C_PER_H` to reproduce it (verbose G4 detail: `KILN_TUBE_VERBOSE=1`).
+- **Scoring choices:** the end of the hold is the end of the schedule (hold 0) or the start of the programmed cool; the cone node @C is the study's own 120 s lag of the mean of element and load (no plant change);
+  the measured reading is the TC reading after the plant's quantiser and noise, without the lead.
