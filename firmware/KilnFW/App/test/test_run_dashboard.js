@@ -54,6 +54,18 @@ vm.createContext(ctx);
 vm.runInContext('var runCardSawActive = false, runCardBusy = false, runCardMsgText = "", runCardLast = { at: null, sw: null };', ctx);
 ['runCardModel', 'runCardRender', 'runCardPost', 'runCardAccept', 'runCardDiscard', 'runCardAbort', 'pollRunCard'].forEach((n) => vm.runInContext(extractFunction(MAIN, n), ctx));
 const run = (code) => vm.runInContext(code, ctx);
+// ---- zone tile colour == graph line colour (one source: CH_COLORS / chColor)
+{
+  const c2 = vm.createContext({});
+  vm.runInContext(MAIN.split('\n').find((l) => l.indexOf('const CH_COLORS') === 0).replace('const', 'var'), c2);
+  ['chColor', 'zoneTileColor'].forEach((n) => vm.runInContext(extractFunction(MAIN, n), c2));
+  let ok = true;
+  for (let zi = 0; zi < 4; zi++) { if (vm.runInContext('zoneTileColor(' + zi + ',' + (zi + 2) + ')', c2) !== vm.runInContext('chColor(' + zi + ')', c2)) ok = false; }
+  assert(ok, 'zone tile colour equals the graph line colour for each zone (incl. the safety TC tile, zone index)');
+  assert(vm.runInContext('zoneTileColor(null, 2)', c2) === vm.runInContext('chColor(2)', c2), 'a channel with no zone uses its channel colour');
+  assert((MAIN.match(/ctx\.strokeStyle = chColor\(zi\)/g) || []).length >= 2, 'both firing charts draw zone lines with chColor(zone index)');
+  assert(!/background:' \+ chColor\(/.test(MAIN) && (MAIN.match(/zoneTileColor\(/g) || []).length >= 5, 'tiles take their colour only through zoneTileColor');
+}
 (async () => {
   let m = run('runCardModel({state:"stepping",zone:1,elapsed_s:40},{state:"idle"},false)');
   assert(m.show && m.abort === '/api/autotune/abort' && /zone 2/.test(m.text) && /40 s/.test(m.text), 'single-zone run: status text and abort route');

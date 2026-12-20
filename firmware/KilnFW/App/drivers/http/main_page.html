@@ -556,6 +556,10 @@ function faultText(bits) {
 // with room to spare.
 const CH_COLORS = ['#e63', '#3a9', '#37f', '#c8a', '#fa3', '#0bb'];
 function chColor(channel) { return CH_COLORS[channel % CH_COLORS.length]; }
+// One colour per zone tile: the zone's graph line colour (chColor(zone index), what the firing chart draws), or the channel colour for a channel no zone claims.
+function zoneTileColor(zi, channel) {
+  return chColor(zi === null || zi === undefined ? channel : zi);
+}
 
 // Reserved palette for NON-ZONE series (commanded duty, the planned/target
 // curve, guard-trip markers) -- 2026-08-31 follow-up, owner: "duty and
@@ -1236,7 +1240,8 @@ function j7ZoneRows(data, st) {
         ? '<span class="stale">(no reading yet)</span>'
         : '<span class="kc-live-value">' + window.kcUnit.fmt(data.safety_temp_c) + '</span>';
     }
-    div.innerHTML = '<span><span class="ch-swatch" style="background:' + chColor(zi) + '"></span>' +
+    div.style.borderLeft = '4px solid ' + zoneTileColor(zi, zi);
+    div.innerHTML = '<span><span class="ch-swatch" style="background:' + zoneTileColor(zi, zi) + '"></span>' +
       '<span title="J7 (Pico safety thermocouple)">' + zoneName(zi) + '</span></span><span class="temp">' + t +
       zoneLoadTagsHtml(data, st, zi) + relayStatusHtml(3, data.relays) + '</span>';
     var hwHtml = zoneHeatworkHtml(st, zi);
@@ -1338,7 +1343,8 @@ function renderChannels(data, st) {
     var label = (zi === null)
       ? 'Channel ' + ch.channel
       : '<span title="Channel ' + ch.channel + '">' + zoneName(zi) + '</span>';
-    div.innerHTML = '<span><span class="ch-swatch" style="background:' + chColor(ch.channel) + '"></span>' +
+    div.style.borderLeft = '4px solid ' + zoneTileColor(zi, ch.channel);
+    div.innerHTML = '<span><span class="ch-swatch" style="background:' + zoneTileColor(zi, ch.channel) + '"></span>' +
       label + '</span><span class="temp">' + detail + '</span>';
     var hwHtml = zoneHeatworkHtml(st, zi);
     if (hwHtml) { div.className = 'card hw'; div.innerHTML += hwHtml; }
