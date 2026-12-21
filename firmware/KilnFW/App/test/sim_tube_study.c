@@ -1144,7 +1144,7 @@ static void firing(const study_cfg_t *sc, const sfe_zone_t z[SFE_MAX_ZONES], boo
     cfg.plant.sensor_noise_c = s_noise_c;
     if (s_tcd_one_zone) cfg.plant.zone_count = 1; /* tcdrop: the one-zone kiln (the owner preset's zone 0 alone) */
     nzr = cfg.plant.zone_count;
-    cfg.ramp_assist = true, cfg.dwell_lock = true;
+    cfg.ramp_assist = true, cfg.dwell_lock = true, cfg.stagger_windows = true;
     cfg.dwell1s_on = s_dwell1s_seg >= 0, cfg.dwell1s_seg = (uint8_t)(s_dwell1s_seg >= 0 ? s_dwell1s_seg : 0);
     cfg.witness_seg_on = s_witness_seg >= 0, cfg.witness_seg = (uint8_t)(s_witness_seg >= 0 ? s_witness_seg : 0);
     cfg.weak_release_on = s_wt_wzr;

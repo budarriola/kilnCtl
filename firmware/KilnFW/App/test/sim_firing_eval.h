@@ -223,6 +223,7 @@ typedef struct {
     /* dwell1s_on: the segment dwell1s_seg, when its hold_s is 0, still gets a 1 s dwell phase (production enters the dwell of a 0-minute hold, where the arrival gate and the hold clock run;
      * without a phase the sim ends such a segment at the ramp and never exercises the gate). Default off: every existing hold-0 result is bit-identical. Needs ramp_assist. */
     bool           dwell1s_on;
+    bool           stagger_windows; /* c6slow: seed each PID zone's relay window by rank / n as profile_executor_run.c:1413 does (a firing study; the autotune sims keep their own phases) */
     uint8_t        dwell1s_seg;
     /* weak_release_on (needs ramp_assist): the executor's WP-WZ weak-zone release (weak_release_exec_tick, real code) runs on every tick's lock result. Default off (all existing results bit-identical); env KILN_SFE_WZR=1 forces it on. */
     bool           weak_release_on;

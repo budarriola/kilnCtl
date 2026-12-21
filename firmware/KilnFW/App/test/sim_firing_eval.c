@@ -694,7 +694,7 @@ sfe_session_t *sfe_open(const sfe_cfg_t *cfg_in, sfe_result_t *out)
             t_cursor += dur;
         }
         float hs = sg->hold_s;
-        if (!(hs > 0.0f) && cfgp->ramp_assist && cfgp->dwell1s_on && cfgp->dwell1s_seg == s) hs = 1.0f; // a 0-minute dwell, as a 1 s phase, so the gate runs
+        if (!(hs > 0.0f) && cfgp->ramp_assist && cfgp->dwell1s_on && (cfgp->dwell1s_seg == s || !getenv("KILN_SFE_OLDMIRROR"))) hs = 1.0f; // a 0-minute dwell, as a 1 s phase, so the gate runs: EVERY hold-0 segment (c6slow: the real executor enters a dwell at the end of each ZONE_RAMP segment and the arrival gate holds the setpoint there, not only at the peak)
         if (hs > 0.0f) {
             S->hold_len_ph[nph] = hs;
             S->ph[nph++] = (phase_t){ .t_start = t_cursor, .t_end = t_cursor + hs, .ramp = false, .rate_c_per_s = 0.0f,
@@ -707,6 +707,7 @@ sfe_session_t *sfe_open(const sfe_cfg_t *cfg_in, sfe_result_t *out)
     S->nph = nph;
     if (nph == 0 || nph > (int)PROFILE_MAX_SEGMENTS) { free(S); return NULL; }
     S->total_sched = (long)(t_cursor / dt_s); // schedule ticks; wall ticks exceed it only while ramp-locked
+    if (cfgp->ramp_assist && cfgp->dwell1s_on && !getenv("KILN_SFE_OLDMIRROR")) S->total_sched += 2; /* c6slow: (long) floors the 1 s dwell away when the ramp ends between ticks, so the gate never ran at a hold-0 peak; +2 ticks lets the dwell tick(s) run */
     S->max_ticks = (cfgp->ramp_lock_band_c > 0.0f) ? 3 * S->total_sched + 1000 : S->total_sched;
     S->ra = cfgp->ramp_assist;
     S->seed_ph = -1;
@@ -717,6 +718,7 @@ sfe_session_t *sfe_open(const sfe_cfg_t *cfg_in, sfe_result_t *out)
     sim_kiln_reset(&S->sim, &S->pcfg);
     if (start_c > ambient_c) sim_kiln_set_uniform(&S->sim, &S->pcfg, start_c);
     for (int i = 0; i < SFE_MAX_ZONES; i++) heater_output_reset(&S->hs[i]);
+    if (cfgp->ramp_assist && cfgp->stagger_windows && NZ > 1 && !getenv("KILN_SFE_OLDMIRROR")) for (int i = 0; i < NZ; i++) heater_output_seed_phase(&S->hs[i], S->hcfg.window_ms, ((uint32_t)i * S->hcfg.window_ms) / (uint32_t)NZ); /* c6slow: profile_executor_run.c:1413 staggers the PID zones' windows by rank / n (the mirror had all zones in phase); ramp_assist runs only, the other studies keep their old pins */
 
     g_cur = &S->cfg;   // from here the zones_config fakes read this run's cfg
     memset(&s_exec, 0, sizeof(s_exec));
@@ -781,6 +783,17 @@ static bool session_at_end(const sfe_session_t *S)
     return S->ra ? (S->sched_s >= (double)S->total_sched * (double)S->dt_s - 1e-6) : (S->sched_ticks >= S->total_sched);
 }
 
+
+/* ---- c6slow prototypes (docs/sim/C6SLOW_STUDY.md); every switch is env-gated and default off --------------------------------------------------------
+ * KILN_C6_EXT=a|b  end-of-hold extension: when the dwell of the plan's last tail segment would end and some zone's forecast (heating stopped now, own coast, rule cones)
+ *                  is short by more than KILN_C6_LO (default 0.35), the schedule stays at its setpoint until the highest zone's forecast reaches KILN_C6_HI (default
+ *                  +0.30) or the shortest zone's reaches -KILN_C6_LO, for at most KILN_C6_EXTMIN minutes (default 60). b: while it holds, every zone whose forecast is
+ *                  above -LO is controlled to (the lowest short zone's reading + KILN_C6_BO, default 10 C) at most (never above its setpoint), so only the laggards heat.
+ * KILN_C6_PEAKBAND=<C>  the lock band that decides "lagging" (ramp lock, hold-back candidates) is this wide while the setpoint is within KILN_C6_PEAKSPAN (default 100 C) of the peak.
+ * KILN_C6_DWFIX=1  keep the 1 s dwell of a hold-0 peak alive (see sfe_open). */
+static double c6_t0(void) { return getenv("KILN_C6_T0") ? atof(getenv("KILN_C6_T0")) : 0.0; }
+static double c6_t1(void) { return getenv("KILN_C6_T1") ? atof(getenv("KILN_C6_T1")) : 1e9; }
+static int c6_mode(void) { static int m = -1; if (m < 0) { const char *e = getenv("KILN_C6_EXT"); m = (e && e[0] == 'a') ? 1 : ((e && e[0] == 'b') ? 2 : ((e && e[0] == 'c') ? 3 : 0)); } return m; }
 /* endrule2: the first phase after the plan tail when it is a falling ramp with a rate. This HARNESS jumps to the cool after a heating end (the model of the scoring tools below);
  * production no longer skips the tail (MED-2: programmed holds run after the end, see sim_realexec for the real executor). */
 static int sfe_cool_phase_after_tail(sfe_session_t *S, int p)
@@ -1211,6 +1224,16 @@ bool sfe_step(sfe_session_t *S)
             }
             if (!in_ramp && lock_ok) arrival_wait = arrival_gate_tick(&s_exec, true, ramp_assist_cfg_stretch_max_pct(), dt_s);
             ramp_assist_stretch_tick(&s_exec, s_exec.segment_index, true, in_ramp, !lock_ok, dt_s);
+            { static int dbg = -1; if (dbg < 0) dbg = getenv("KILN_C6_DBG") ? atoi(getenv("KILN_C6_DBG")) : 0; /* c6slow: gate state per tick near the end (env-gated, default off) */
+              if (dbg && (!in_ramp || (S->t % 300) == 0 || (dbg > 1 && (double)S->t >= c6_t0() && (double)S->t <= c6_t1() && (S->t % 30) == 0)) && sp > 1100.0f) {
+                  const float bud = arrival_budget_s(arrival_planned_lower_bound_s(s_exec.profile.segments, s_exec.profile.segment_count, s_exec.run_start_c), ramp_assist_cfg_stretch_max_pct());
+                  bool zok[3] = {false, false, false}, zin[3] = {false, false, false}; float gap[3] = {0, 0, 0};
+                  for (int i = 0; i < NZ && i < 3; i++) zin[i] = arrival_gate_zone(&s_exec, (uint8_t)i, s_exec.profile.segments[s_exec.segment_index].target_c, &zok[i], &gap[i]);
+                  printf("C6DBG t %.0f seg %d in_ramp %d lock_ok %d lag %x sp %.1f rd %.1f/%.1f/%.1f duty %.2f/%.2f/%.2f strch %d srate %.4f gate: wait %d arrival_wait_s %.0f stretch_total_s %.0f budget %.0f in/ok/gap z0 %d/%d/%.1f z1 %d/%d/%.1f z2 %d/%d/%.1f stalled %d/%d/%d\n",
+                         (double)S->t * (double)dt_s, (int)s_exec.segment_index, in_ramp ? 1 : 0, lock_ok ? 1 : 0, (unsigned)lagging, (double)sp, (double)S->ctl_reading[0], (double)S->ctl_reading[1], (double)S->ctl_reading[2],
+                         (double)S->duty_out[0], (double)S->duty_out[1], (double)S->duty_out[2], ra_stretched ? 1 : 0, (double)ra_srate, arrival_wait ? 1 : 0, (double)s_exec.arrival_wait_s, (double)s_exec.stretch_total_s, (double)bud,
+                         zin[0], zok[0], (double)gap[0], zin[1], zok[1], (double)gap[1], zin[2], zok[2], (double)gap[2], s_exec.zones[0].settle_stalled, s_exec.zones[1].settle_stalled, s_exec.zones[2].settle_stalled);
+              } }
             if (in_ramp) { s_exec.hold_clock_started = false; s_exec.hh_arrived = false; s_exec.hh_wall_s = 0.0f; } /* dwell entry clears the latches, as the executor */
             const bool timer_wait = (in_ramp || !lock_ok) ? arrival_wait : hold_clock_wait_tick(&s_exec, arrival_wait); /* arrival_wait stays the all-zones answer for the guards below */
             ra_advance = lock_ok && !timer_wait;
