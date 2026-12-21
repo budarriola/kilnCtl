@@ -303,6 +303,7 @@ static volatile bool s_degraded_no_context = false;
 // announced under (kilnlink_announce_t.boot_id). Updated only through the pure
 // link_peer_announce_*() helpers in link_staging.c (host-tested).
 static link_peer_announce_t s_peer_announce = {false, 0u, 0u};
+static uint8_t s_proof_gen; // j7ride: proof-session generation, link task only; stamped into every published context frame
 
 static uint16_t s_msg_index = 0;
 static uint8_t s_boot_id = 0;
@@ -1452,7 +1453,7 @@ static void link_task_handle_push_context(const kilnlink_frame_t *frame)
         log_task_log(LOG_LEVEL_INFO, "push_context", "new ESP session without heat owner: grant dropped");
     }
     if (new_esp_session) {
-        safety_core_proof_session_reset(); /* j7ride */
+        s_proof_gen++; /* j7ride: a new ESP session starts a new proof generation */
         if (staged_before > 0u) {
             char discard_msg[64];
             snprintf(discard_msg, sizeof(discard_msg),
@@ -1467,6 +1468,7 @@ static void link_task_handle_push_context(const kilnlink_frame_t *frame)
         s_context_sim_seen = true; // latched, never cleared -- see the declaration's comment
     }
 
+    snap.proof_gen = s_proof_gen; /* j7ride: the generation this frame was received in (after any bump above) */
     link_task_publish_context(&snap);
 
     s_context_frames_ok++;
@@ -1524,7 +1526,7 @@ static void link_task_handle_announce_version(const kilnlink_frame_t *frame)
     // "are we fully compatible" (see link_frame_pack_status()'s doc comment,
     // link_frame.h).
     link_peer_announce_record(&s_peer_announce, msg.boot_id, eval.peer_protocol_version);
-    safety_core_proof_session_reset(); /* j7ride: the conversion-counter proof is re-earned per announce */
+    s_proof_gen++; /* j7ride: the conversion-counter proof is re-earned per announce (stamped into each published frame) */
 
     // LINK_PROTOCOL.md section 4, "What each side does about a mismatch":
     // the Pico enters DEGRADED_NO_CONTEXT and does NOT latch a trip. This is
@@ -3769,6 +3771,7 @@ bool link_task_get_context_snapshot(context_snapshot_t *out)
     out->zone_count = 0;
     out->per_zone_relay_flag = false;
     out->conv_counter_valid = false;
+    out->proof_gen = 0u;
 
     if (!s_context_lock || !s_context_published) {
         return false;

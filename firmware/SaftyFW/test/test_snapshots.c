@@ -1088,6 +1088,34 @@ static void test_j7ride_zone_proof(void)
         TEST_CHECK(r.working_count == 2 && r.proven_count == 1 && r.hot_max_c >= 900.0f && r.proven_hot_max_c < 800.0f,
                    "H1: hot_max_c covers the unproven working zone; proven_hot_max_c is the proven subset only");
     }
+    /* LOW-1: the baseline comes from the first frame of the NEW generation, never from a frame of the old boot */
+    {
+        memset(tr, 0, sizeof(tr));
+        uint8_t last_gen = 0u;
+        uint8_t cv = 170u;
+        for (int k = 0; k < 4; k++) { /* old boot: counter 170..173, capable */
+            j7_ctx(&ctx, true, CONTEXT_FLAG_HEAT_REQUESTED, 600.0f + (float)k * 0.01f, 610.0f + (float)k * 0.01f, cv++);
+            t += 500u;
+            (void)context_proof_gen_sync(tr, &last_gen, 0u);
+            context_reduce_hottest_ex(&ctx, true, false, t, 10.0f, tr, at_plausible_k, at_above_k, &r);
+        }
+        TEST_CHECK(context_proof_capable(true, true, tr), "LOW-1: capable on the old boot");
+        /* announce: link_task bumps the generation; the published snapshot is still the OLD frame (gen 0): a tick must not baseline on it */
+        j7_ctx(&ctx, true, CONTEXT_FLAG_HEAT_REQUESTED, 600.1f, 610.1f, 173u);
+        t += 500u;
+        TEST_CHECK(!context_proof_gen_sync(tr, &last_gen, 0u), "LOW-1: a tick between the bump and the first new frame does not reset (old frame, old generation)");
+        /* new boot's first frame: generation 1, counter 0 */
+        j7_ctx(&ctx, true, CONTEXT_FLAG_HEAT_REQUESTED, 600.2f, 610.2f, 0u);
+        t += 500u;
+        TEST_CHECK(context_proof_gen_sync(tr, &last_gen, 1u), "LOW-1: the first frame of the new generation resets the trackers");
+        context_reduce_hottest_ex(&ctx, true, false, t, 10.0f, tr, at_plausible_k, at_above_k, &r);
+        TEST_CHECK(!context_proof_capable(true, true, tr) && r.proven_count == 0, "LOW-1: counter 0 after old-boot 173 is a baseline, not an advance: not capable");
+        j7_ctx(&ctx, true, CONTEXT_FLAG_HEAT_REQUESTED, 600.3f, 610.3f, 1u);
+        t += 500u;
+        (void)context_proof_gen_sync(tr, &last_gen, 1u);
+        context_reduce_hottest_ex(&ctx, true, false, t, 10.0f, tr, at_plausible_k, at_above_k, &r);
+        TEST_CHECK(context_proof_capable(true, true, tr) && r.proven_count == 2, "LOW-1: the second frame with an advance makes it capable");
+    }
     /* MED-2: capability latch */
     {
         memset(tr, 0, sizeof(tr));
@@ -1124,8 +1152,8 @@ static void test_j7ride_wiring(void)
                    "H1: the working set is never replaced by the proven set");
         TEST_CHECK(strstr(t, "zone_red.hot_max_c =") == NULL && strstr(t, "zone_red.hot_max_c=") == NULL,
                    "H1: the hottest working reading is never overwritten by the proven one");
-        TEST_CHECK(strstr(t, "context_zone_track_proof_reset(s_zone_track)") != NULL && strstr(t, "void safety_core_proof_session_reset(void)") != NULL,
-                   "MED-2: safety_core clears the proof latch on a session reset request");
+        TEST_CHECK(strstr(t, "context_proof_gen_sync(s_zone_track, &s_proof_last_gen, ctx.proof_gen)") != NULL,
+                   "LOW-1: safety_core resets the proof trackers when the snapshot's proof generation changes");
         TEST_CHECK(strstr(t, ".proof_capable = proof_capable,") != NULL &&
                        strstr(t, ".zone_proven_count = proof_capable ? zone_red.proven_count : 0u,") != NULL &&
                        strstr(t, "context_proof_capable(context_valid, ctx.conv_counter_valid, s_zone_track);") != NULL,
@@ -1143,9 +1171,14 @@ static void test_j7ride_wiring(void)
         TEST_CHECK(f != NULL && ver != NULL && semi != NULL && ver < semi && strstr(f, "s_peer_announce.known") < semi,
                    "conv_counter_valid requires a known announce of protocol >= 20");
         const char *a1 = strstr(l, "link_peer_announce_record(&s_peer_announce");
-        const char *a2 = a1 ? strstr(a1, "safety_core_proof_session_reset();") : NULL;
+        const char *a2 = a1 ? strstr(a1, "s_proof_gen++;") : NULL;
         const char *a3 = a1 ? strchr(a1, '}') : NULL;
-        TEST_CHECK(a1 != NULL && a2 != NULL && a3 != NULL && a2 < a3, "MED-2: the announce handler requests the proof session reset");
+        TEST_CHECK(a1 != NULL && a2 != NULL && a3 != NULL && a2 < a3, "LOW-1: the announce handler bumps the proof generation");
+        const char *p1 = strstr(l, "snap.proof_gen = s_proof_gen;");
+        const char *p2 = p1 ? strstr(p1, "link_task_publish_context(&snap);") : NULL;
+        const char *bump = strstr(l, "s_proof_gen++; /* j7ride: a new ESP session");
+        TEST_CHECK(p1 != NULL && p2 != NULL && p2 - p1 < 300 && bump != NULL && bump < p1,
+                   "LOW-1: the generation is stamped into the frame right before it is published, after the new-session bump");
         free(l);
     }
 }

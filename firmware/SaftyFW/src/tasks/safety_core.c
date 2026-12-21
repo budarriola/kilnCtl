@@ -289,7 +289,7 @@ static safety_guard_cfg_t s_guard_cfg;
 // AT (owner 2026-11-19): per-zone freshness trackers for the zone TC reduction
 // (context_reduce_hottest()). Every fitted zone is an in-chamber TC for S1/S2/S8.
 static context_zone_track_t s_zone_track[CONTEXT_SNAPSHOT_MAX_ZONES];
-static volatile bool s_proof_session_reset_req; /* j7ride: set by link_task on an announce / new ESP session */
+static uint8_t s_proof_last_gen; /* j7ride: the snapshot proof generation the trackers were last reset for */
 
 // Edge-latch for the borrowed-channel tc_type mismatch diagnostic
 // (context_borrowed_type_mismatch(), snapshots.h) -- docs/THERMOCOUPLE.md
@@ -1123,9 +1123,8 @@ static safety_guard_input_t safety_core_build_input(void)
     // AT: reduce every zone TC (hottest working reading, working count, stall flag) for
     // S1/S2/S8/S13. s6b_active is the link-dead condition S6b trips on.
     context_zone_reduction_t zone_red;
-    if (s_proof_session_reset_req) {
-        s_proof_session_reset_req = false;
-        context_zone_track_proof_reset(s_zone_track); /* capability is re-earned per ESP session (j7ride MED-2) */
+    if (context_valid) {
+        (void)context_proof_gen_sync(s_zone_track, &s_proof_last_gen, ctx.proof_gen); /* capability is re-earned per ESP session (j7ride) */
     }
     context_reduce_hottest_ex(&ctx, context_valid, !link_task_link_up(), now_ms,
                               (cfg_rec.borrowed_stale_s > 0u && cfg_rec.borrowed_stale_s <= 10u)
@@ -2181,9 +2180,4 @@ bool safety_core_start(void)
 
     vTaskCoreAffinitySet(s_task_handle, SAFTYFW_CORE_TRIP_PATH);
     return true;
-}
-
-void safety_core_proof_session_reset(void)
-{
-    s_proof_session_reset_req = true;
 }

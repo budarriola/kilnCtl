@@ -165,6 +165,10 @@ typedef struct {
      * conv_counter is a real conversion counter. Set by link_task, not on the wire. false = a zone can never be
      * "proven live" (context_zone_proven) and behaviour is as before protocol 20. */
     bool conv_counter_valid;
+    /* j7ride: proof-session generation. link_task bumps it on every announce / new ESP session and stamps the current value into each
+     * published frame, so a frame carries the session it was received in. safety_core resets the proof trackers when it sees a new value, so the
+     * counter baseline always comes from the first frame received AFTER the announce, never from a frame of the previous boot. */
+    uint8_t proof_gen;
 } context_snapshot_t;
 
 // Per-zone "commanded on now" for zone index `zone` (S14/S15 summed topology). v19 peer: the zone
@@ -583,6 +587,17 @@ static inline void context_zone_track_proof_reset(context_zone_track_t track[CON
         track[i].value_known = false;
         track[i].identical_run_s = 0.0f;
     }
+}
+
+/* j7ride: called each tick with the snapshot's generation. A change forgets the proof (the frame being reduced is then the baseline). */
+static inline bool context_proof_gen_sync(context_zone_track_t track[CONTEXT_SNAPSHOT_MAX_ZONES], uint8_t *last_gen, uint8_t ctx_gen)
+{
+    if (*last_gen == ctx_gen) {
+        return false;
+    }
+    *last_gen = ctx_gen;
+    context_zone_track_proof_reset(track);
+    return true;
 }
 
 /* j7ride: true once any zone's conversion counter has advanced since the last reset (the ESP really has a DRDY provider). */
