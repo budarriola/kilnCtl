@@ -49,3 +49,21 @@ Candidates measured offline on every window of the tube study (stock pass and wh
 Not shipped (M2): judging a window only if every tick of it was at 0.85 of the rail. Measured against the closing-tick gate (stock plant): noisy frozen ramp 965 to 1865 s (bare) and 1003 to 1903 s (tube); 1150 hold 978 to 1878 s and 868 to 1768 s; half-power hold 524 to 2024 s and 411 to 1311 s (a fault row got worse by more than one window, which fails the acceptance rule). A 0.70 threshold still added 600 s to the half-power rows. The closing-tick gate stays.
 
 Autotune: the all-zones closed-loop phases (ramp, checkpoint, climb, settle, dwell) run in the executor and already pass `profile_executor_guard_duty_rail` as the rail (1.0, or the 0.17 bootstrap cold cap); only the fixed-duty producers pass their own duty. No phase needed a change. Pinned in `test_thermal_guard.c`: a zone settling at moderate duty and rising slowly is not tripped, the same zone at the rail with a dead element is.
+
+## Later than origin/dev (G12-01, real-rate plant, 2026-12-21)
+Same exe, KILN_TUBE_CTOT=66000, KILN_TUBE_PART=faults; "origin/dev" = KILN_G12_NOGATE=1 (the unmodified guards 1 and 2). Delay in seconds, true temperature at the stop.
+
+| row | with the gate | origin/dev guards |
+|---|---|---|
+| noisy frozen TC, 300 C ramp, bare | guard 1, 23722 s, 771 C | guard 1, 8422 s, 445 C |
+| noisy frozen TC, 300 C ramp, tube | guard 1, 21604 s, 746 C | guard 1, 7204 s, 428 C |
+| noisy frozen TC, 1200 C hold, bare | Pico S2, 7961 s, 1200 C | guard 1, 1116 s, 1197 C |
+| noisy frozen TC, 1200 C hold, tube | Pico S2, 7559 s, 1197 C | guard 1, 456 s, 1195 C |
+| exact frozen TC, 1200 C hold, tube | guard 7, 600 s, 1199 C | guard 1, 456 s, 1195 C |
+| half-power size_3h_3z, 300 C ramp | no trip, finishes short at 964 C | guard 1, 475 s, 308 C |
+
+What is later: a thermocouple that sticks with noise in mid-ramp, where the zone runs under the duty rail, is caught by guard 1 hours later (true 746 to 771 C at the trip against 428 to 445 C, reading stuck at 300 C). At a 1200 C hold the Pico stops it at 1200 C true; the temperature at the stop is the same, only the time differs. The half-power size_3h_3z ramp no longer trips and finishes short; this matches the owner decision of 2026-11-19 that a stalled aged kiln finishes short without a guard 1 trip.
+What is not later: exact frozen readings (guard 7, 600 s), every dead-element row, the 1150 C rows near the peak where the zone is at the rail, and all stock-rate pins.
+Why it lands: on origin/dev guard 1 aborts healthy slow kilns (all 5 seeds of small_tau30_pwr0p7 and small_tau60_pwr0p7, at 7.4 to 9.6 h, reading -9 to +0.8 C in 5 min; the owner's kiln is of that kind), a certain failure on every run, against a rare fault whose worst measured case stays 400 C or more under the firing peak and still ends in an abort. The ROADMAP row "frozen-thermocouple detection at real rate" is required before the next kiln update is recommended.
+
+Gate input: a follow-up commit (the attime package) changes the gate from the closing-tick duty to the window-average duty (same 0.85), because a window in which the zone ran at 0.57 to 0.66 duty for two of five minutes was judged since the last tick was at 0.91.
