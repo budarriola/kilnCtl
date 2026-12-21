@@ -205,6 +205,8 @@ void thermal_guard_restart_windows(thermal_guard_state_t *state)
     state->progress_window_min_c = 0.0f;
     state->progress_window_max_c = 0.0f;
     state->progress_window_min_duty = 0.0f;
+    state->progress_window_duty_s = 0.0f;
+    state->g2_duty_s = 0.0f;
     state->g2_armed = false; /* reset-one-side: the armed second check belongs to the window above */
     state->g2_elapsed_s = 0.0f;
     state->g2_start_c = 0.0f;
@@ -310,11 +312,16 @@ bool thermal_guard_ct_tick(thermal_guard_state_t *state, const thermal_guard_inp
     return guard3_ct_step(state, in);
 }
 
-/* Guards 1/2 judge only while THIS tick's commanded duty sits at the zone's own rail (see THERMAL_GUARD_G12_AT_RAIL_FRAC). NaN duty = not at rail. */
-static bool g12_at_rail(const thermal_guard_input_t *in)
+static float g12_duty_frac(const thermal_guard_input_t *in)
 {
     float rail = (isfinite(in->duty_rail) && in->duty_rail > 0.0f && in->duty_rail <= 1.0f) ? in->duty_rail : 1.0f;
-    return isfinite(in->commanded_duty) && in->commanded_duty >= THERMAL_GUARD_G12_AT_RAIL_FRAC * rail;
+    return isfinite(in->commanded_duty) ? fminf(in->commanded_duty / rail, 1.0f) : 0.0f;
+}
+/* Guards 1/2 judge a window only when its AVERAGE duty fraction (duty / rail, time-weighted over every tick of that guard's window) is at least
+ * THERMAL_GUARD_G12_AT_RAIL_FRAC. duty_s is the sum of (duty / rail) x dt kept by the window, elapsed_s the window's length; a window with no length is not judged. */
+static bool g12_window_at_rail(float duty_s, float elapsed_s)
+{
+    return elapsed_s > 0.0f && duty_s >= THERMAL_GUARD_G12_AT_RAIL_FRAC * elapsed_s;
 }
 
 bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t *cfg,
@@ -430,9 +437,11 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t 
             state->progress_window_min_c = in->measurement_c;
             state->progress_window_max_c = in->measurement_c;
             state->progress_window_min_duty = isfinite(in->commanded_duty) ? in->commanded_duty : 0.0f;
+            state->progress_window_duty_s = 0.0f;
             state->g2_armed = false;
         } else {
             state->progress_window_elapsed_s += in->dt_s;
+            state->progress_window_duty_s += g12_duty_frac(in) * in->dt_s;
             {
                 float d_now = isfinite(in->commanded_duty) ? in->commanded_duty : 0.0f;
                 if (d_now < state->progress_window_min_duty) {
@@ -489,6 +498,7 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t 
                     state->progress_window_start_c = in->measurement_c;
                     state->progress_window_start_lead_c = lead_c;
                     state->progress_window_elapsed_s = 0.0f;
+                    state->progress_window_duty_s = 0.0f;
                     state->progress_window_min_c = in->measurement_c;
                     state->progress_window_max_c = in->measurement_c;
                 }
@@ -531,6 +541,7 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t 
                  * band, over its own 120 s from its own start reading. */
                 if (state->g2_armed) {
                     state->g2_elapsed_s += in->dt_s;
+                    state->g2_duty_s += g12_duty_frac(in) * in->dt_s;
                     float w2 = effective_f(cfg->wrong_dir_window_s, WRONG_DIR_WINDOW_S);
                     if (state->g2_elapsed_s >= w2) {
                         /* Same min(raw, lead-compensated) delta as the first window. */
@@ -550,7 +561,7 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t 
                          * unset, the second check is exactly as before (a dead element at setpoint is caught). */
                         if (in->g2_ramp_defer &&
                             in->setpoint_c - in->measurement_c > effective_f(cfg->progress_band_c, PROGRESS_BAND_C)) exempt2 = true;
-                        if (!exempt2 && g12_at_rail(in) && fr2 > effective_f(cfg->wrong_dir_rate_c_per_min, WRONG_DIR_RATE_C_PER_MIN)) {
+                        if (!exempt2 && g12_window_at_rail(state->g2_duty_s, state->g2_elapsed_s) && fr2 > effective_f(cfg->wrong_dir_rate_c_per_min, WRONG_DIR_RATE_C_PER_MIN)) {
                             trip(state, THERMAL_GUARD_TRIP_WRONG_DIRECTION,
                                  "heating commanded but temperature falling %.2fC/min (2nd window)", (double)fr2);
                             return true;
@@ -644,7 +655,7 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t 
                          * duty/rate fails every compare = no relief. */
                         bool g1_relief = state->progress_window_min_duty >= THERMAL_GUARD_G1_RELIEF_DUTY_MIN &&
                                          (delta / elapsed_min) >= THERMAL_GUARD_G1_RELIEF_RATE_C_PER_MIN;
-                        if (delta < expected && !g1_relief && g12_at_rail(in) && !in->progress_rise_check_relaxed && !in->finish_short &&
+                        if (delta < expected && !g1_relief && g12_window_at_rail(state->progress_window_duty_s, state->progress_window_elapsed_s) && !in->progress_rise_check_relaxed && !in->finish_short &&
                             !in->g1_defer) {
                             trip(state, THERMAL_GUARD_TRIP_HEATING_FAILED,
                                  "heating but rose only %.2fC in %.1fmin (need >=%.2fC)", (double)delta,
@@ -658,7 +669,7 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t 
                          * full output and making things worse, or an element that
                          * has died during a dwell. */
                         float falling_c_per_min = -delta / elapsed_min;
-                        if (falling_c_per_min > effective_f(cfg->wrong_dir_rate_c_per_min, WRONG_DIR_RATE_C_PER_MIN) && g12_at_rail(in)) {
+                        if (falling_c_per_min > effective_f(cfg->wrong_dir_rate_c_per_min, WRONG_DIR_RATE_C_PER_MIN) && g12_window_at_rail(state->progress_window_duty_s, state->progress_window_elapsed_s)) {
                             /* Owner 2026-12-14: (a) above setpoint (calibrated frame) is overshoot
                              * recovery, never a trip; (b) the first failing window only arms a
                              * second 120 s check (above), it never trips by itself. */
@@ -667,6 +678,7 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t 
                                 state->g2_armed = true;
                                 state->g2_start_lead_c = lead_c;
                                 state->g2_elapsed_s = 0.0f;
+                                state->g2_duty_s = 0.0f;
                                 state->g2_start_c = in->measurement_c;
                             }
                         }
@@ -678,6 +690,7 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t 
                     state->progress_window_start_lead_c = lead_c;
                     state->progress_window_elapsed_s = 0.0f;
                     state->progress_window_min_duty = isfinite(in->commanded_duty) ? in->commanded_duty : 0.0f;
+                    state->progress_window_duty_s = 0.0f;
                 }
             }
         }

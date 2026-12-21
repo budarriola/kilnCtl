@@ -44,10 +44,11 @@
 /* G3MARGIN: added to guard 3 absolute margin while the zone CT is proven live this run and shows no current (60 C total at the default margin). */
 #define THERMAL_GUARD_MARGIN_CT_EXTRA_C         40.0f
 
-/* G12 phase 2 (owner/coordinator 2026-12-20): guards 1 and 2 judge (trip or arm) only while THIS tick's commanded duty is at least
- * this fraction of the zone's effective upper limit (thermal_guard_input_t.duty_rail). A zone whose loop is regulating below its
- * rail is not failing to heat: a falling or flat reading is ripple or supply walk. Additive to the window-minimum duty condition,
- * the 0.6 relief, the sanity rate and the band. No smoothing. */
+/* G12 phase 2 (owner/coordinator 2026-12-20, window average 2026-12-21): guards 1 and 2 judge (trip or arm) a window only when the window's
+ * AVERAGE commanded duty, as a fraction of the zone's effective upper limit (thermal_guard_input_t.duty_rail) and weighted by time over every tick of that
+ * guard's window, is at least this fraction. A zone whose loop is regulating below its rail for part of the window is not failing to heat: a falling or
+ * flat reading is ripple or supply walk (the closing tick alone judged windows that were mostly below the rail and tripped a healthy autotune hold, docs/sim/GUARD12_STUDY.md).
+ * The average restarts wherever the window does. Additive to the window-minimum duty condition, the 0.6 relief, the sanity rate and the band. */
 #define THERMAL_GUARD_G12_AT_RAIL_FRAC          0.85f
 
 #ifdef __cplusplus
@@ -246,7 +247,7 @@ typedef struct {
     float dt_s;
     /* The zone's effective upper duty limit THIS tick (0..1): the lowest of every cap that can hold commanded_duty down (bootstrap
      * cold cap, ...). 0, NaN or above 1 = unset = 1.0, so a producer that omits it is judged against the full scale. Guards 1/2 trip
-     * only while commanded_duty >= THERMAL_GUARD_G12_AT_RAIL_FRAC * rail. A producer that commands a fixed duty (autotune engine)
+     * only while the window's average (commanded_duty / rail per tick, capped at 1, time-weighted) is >= THERMAL_GUARD_G12_AT_RAIL_FRAC. A producer that commands a fixed duty (autotune engine)
      * passes that duty, so it is always at its rail. */
     float duty_rail;
     /* SR-10: true when commanded_duty is positive but heater_output rendered
@@ -478,6 +479,7 @@ typedef struct {
      * a populated window instead of one sample wide. */
     float progress_window_min_c;
     float progress_window_max_c;
+    float progress_window_duty_s;   /* g12 gate: sum over the window ticks of (commanded duty / rail) x dt; the window-average duty fraction is this over progress_window_elapsed_s */
     float progress_window_min_duty; /* G1 relief (2026-12-15): minimum commanded duty over the current guard-1 window; NaN counts as 0 */
     /* Guard 2 second check (owner 2026-12-14): a first failing 120 s window arms
      * this; it trips only if the NEXT 120 s (own start reading, evaluated every
@@ -487,6 +489,7 @@ typedef struct {
     float g2_elapsed_s;
     float g2_start_c;
     float g2_start_lead_c; /* lead_c when g2_start_c was taken */
+    float g2_duty_s;       /* g12 gate: the same sum over the armed second window */
 
     /* Guard 3: sustained duty==0 while temperature still rises.
      * runaway_baseline_c is where the temperature was when heat was commanded

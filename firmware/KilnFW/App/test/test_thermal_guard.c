@@ -777,11 +777,12 @@ static int g12_m2_run(float low, int lowticks, int nticks)
 
 static void test_g12_phase2(void)
 {
-    /* M2 (measured and NOT shipped, docs/sim/GUARD12_STUDY.md): judging a window only if every tick of it was at the rail delayed every real fault row by whole windows
-     * (half-power hold +900..1500 s, frozen noisy ramp +860 s), so the gate stays the closing tick: a window that closes on a rail tick is judged on its whole rise. */
+    /* M2 (measured, docs/sim/GUARD12_STUDY.md) judged a window only if EVERY tick was at the rail and delayed every real fault row by whole windows; the closing-tick gate (g12 phase 2) then
+     * judged windows that were mostly below the rail and tripped a healthy autotune hold twice at 4.7 h (bias 1.0 owner rows). The shipped gate is the time-weighted AVERAGE duty fraction of
+     * the guard's own window against 0.85. */
     int base = g12_m2_run(1.0f, 0, 100);
     TEST_CHECK(base > 0, "a dead element at the rail trips guard 1");
-    TEST_CHECK(g12_m2_run(0.5f, base - 1, base) == base, "a window spent at 0.5 that closes on one tick at the rail is judged on its whole rise (the closing-tick gate)");
+    TEST_CHECK(g12_m2_run(0.5f, base - 1, base) == -1 && g12_m2_run(0.5f, base - 1, 3 * base) > base, "a window spent at 0.5 that closes on one tick at the rail is NOT judged (window average 0.5); the next window at the rail is");
     TEST_CHECK(g12_m2_run(0.5f, base, base) == -1, "a window wholly at 0.5 (rail 1.0) is not judged");
     /* settle at the test temperature: moderate duty, slow rise, outside the band: no guard 1; the same zone with a dead element at the rail trips */
     {
@@ -809,11 +810,173 @@ static void test_g12_phase2(void)
     }
 }
 
+/* g12 window average: guard 1 window of 30 ticks (dt 1 s, progress_window_s 30): the first window is ticks 1..31 (tick 1 starts it); `n_hi` of its 30 accumulated ticks are at 1.0 and the rest at 0.5 (the 0.5 ticks come first, so a low-average window CLOSES on a rail tick), every later tick is at 1.0.
+ * Returns the tick guard 1 tripped (-1 none within 130 ticks). */
+static int g12_avg_g1_run(int n_hi, float rail)
+{
+    thermal_guard_state_t s;
+    thermal_guard_cfg_t cfg = {.max_temp_c = 1300.0f, .min_temp_c = -20.0f, .sanity_rate_c_per_min = 5.0f, .progress_window_s = 30.0f, .progress_duty_min = 0.1f};
+    thermal_guard_reset(&s);
+    thermal_guard_input_t in = base_input();
+    in.dt_s = 1.0f;
+    in.duty_rail = rail;
+    in.setpoint_c = 500.0f;
+    in.measurement_c = 100.0f; /* dead element */
+    for (int i = 1; i <= 130; i++) {
+        in.commanded_duty = (i > 31 || i == 1 || (i - 2) >= 30 - n_hi) ? 1.0f * rail : 0.5f * rail;
+        if (thermal_guard_tick(&s, &cfg, &in)) return s.reason == THERMAL_GUARD_TRIP_HEATING_FAILED ? i : -2;
+    }
+    return -1;
+}
+
+/* guard 2 (dt 10 s, 120 s windows): first window = ticks 2..13 (12 ticks), armed second window = ticks 14..25 (12 ticks); `n1` / `n2` of the 12 are at 1.0, the rest at 0.5; the 0.5 ticks come first, so a low-average window closes on a rail tick */
+static int g12_avg_g2_run(int n1, int n2, int *armed_tick)
+{
+    thermal_guard_state_t s;
+    thermal_guard_cfg_t cfg = {.max_temp_c = 1300.0f, .min_temp_c = -20.0f, .sanity_rate_c_per_min = 0.5f, .wrong_dir_rate_c_per_min = 0.3f};
+    thermal_guard_reset(&s);
+    thermal_guard_input_t in = base_input();
+    in.setpoint_c = 600.0f;
+    in.measurement_c = 599.5f;
+    *armed_tick = -1;
+    for (int i = 1; i <= 25; i++) {
+        if (i > 1) in.measurement_c -= 0.06f;
+        if (i <= 13) in.commanded_duty = (i == 1 || (i - 2) >= 12 - n1) ? 1.0f : 0.5f;
+        else in.commanded_duty = ((i - 14) >= 12 - n2) ? 1.0f : 0.5f;
+        bool t = thermal_guard_tick(&s, &cfg, &in);
+        if (s.g2_armed && *armed_tick < 0) *armed_tick = i;
+        if (t) return (s.reason == THERMAL_GUARD_TRIP_WRONG_DIRECTION) ? i : -2;
+    }
+    return -1;
+}
+
+static void test_g12_window_average(void)
+{
+    TEST_SECTION("g12: guards 1/2 judge a window on its average duty fraction (0.85 of the rail), not on the closing tick");
+    int armed = -1;
+    /* guard 1: both sides of 0.85, and the stated example (1.0 for 60 % and 0.5 for 40 % of the window is not judged) */
+    TEST_CHECK(g12_avg_g1_run(30, 1.0f) == 31, "g1: a window at the rail throughout trips on the closing tick (31)");
+    TEST_CHECK(g12_avg_g1_run(18, 1.0f) > 31, "g1: 1.0 for 60 % and 0.5 for 40 % (average 0.8) is not judged in its window (the next window at the rail trips later)");
+    TEST_CHECK(g12_avg_g1_run(22, 1.0f) == 31, "g1: average 0.867 (22 of 30 ticks at 1.0, the rest at 0.5) is judged");
+    TEST_CHECK(g12_avg_g1_run(20, 1.0f) > 31, "g1: average 0.833 (20 of 30 ticks at 1.0, the rest at 0.5) is not judged");
+    TEST_CHECK(g12_avg_g1_run(22, 0.6f) == 31 && g12_avg_g1_run(20, 0.6f) > 31, "g1: the average is taken against the zone's own rail (rail 0.6): same split, same verdict");
+    /* guard 2: the first window arms only on its own average, the armed second window trips only on its own average */
+    TEST_CHECK(g12_avg_g2_run(12, 12, &armed) == 25 && armed == 13, "g2 baseline: arms at tick 13 and trips at tick 25 with both windows at the rail");
+    TEST_CHECK(g12_avg_g2_run(9, 9, &armed) == 25 && armed == 13, "g2: both windows at average 0.875 (9 of 12 ticks at 1.0): arms at 13 and trips at 25");
+    TEST_CHECK(g12_avg_g2_run(7, 12, &armed) != 25 && armed != 13, "g2 arm: a first window at average 0.79 (7 of 12 at 1.0, 5 at 0.5) does not arm at tick 13");
+    TEST_CHECK(g12_avg_g2_run(12, 7, &armed) == -1 && armed == 13, "g2 second check: armed at the rail, a second window at average 0.79 does not trip");
+    /* the closing tick alone no longer decides: a window at 0.5 whose last tick is at the rail is not judged (guard 2 second window too) */
+    TEST_CHECK(g12_avg_g2_run(12, 0, &armed) == -1, "g2: a second window that is at 0.5 until its closing tick is not judged");
+    {   /* a tick above its rail counts as 1.0 of the rail: rail 0.4, 29 ticks at 0.8 of it and one tick commanded 1.0 (2.5 of the rail, uncapped it would lift the average to 0.88) is not judged */
+        thermal_guard_state_t s;
+        thermal_guard_cfg_t cfg = {.max_temp_c = 1300.0f, .min_temp_c = -20.0f, .sanity_rate_c_per_min = 5.0f, .progress_window_s = 30.0f, .progress_duty_min = 0.1f};
+        thermal_guard_reset(&s);
+        thermal_guard_input_t in = base_input();
+        in.dt_s = 1.0f; in.duty_rail = 0.4f; in.setpoint_c = 500.0f; in.measurement_c = 100.0f;
+        bool judged = false;
+        for (int i = 1; i <= 31; i++) {
+            in.commanded_duty = (i == 5) ? 1.0f : 0.32f;
+            if (thermal_guard_tick(&s, &cfg, &in)) judged = true;
+        }
+        TEST_CHECK(!judged, "g12: one tick above the rail counts as 1.0 of the rail, it cannot lift a mostly-low window over 0.85");
+    }
+    {   /* the armed window's sum restarts at each arming: arm at 13, an armed window at 0.5 (not judged), re-arm at 37, a second window at 0.5 is still not judged (a stale sum from the first armed window would read 1.0) */
+        thermal_guard_state_t s;
+        thermal_guard_cfg_t cfg = {.max_temp_c = 1300.0f, .min_temp_c = -20.0f, .sanity_rate_c_per_min = 0.5f, .wrong_dir_rate_c_per_min = 0.3f};
+        thermal_guard_reset(&s);
+        thermal_guard_input_t in = base_input();
+        in.setpoint_c = 600.0f;
+        in.measurement_c = 599.5f;
+        int arms = 0, trip = -1;
+        bool was = false;
+        for (int i = 1; i <= 49 && trip < 0; i++) {
+            if (i > 1) in.measurement_c -= 0.06f;
+            in.commanded_duty = ((i >= 14 && i <= 25) || i >= 38) ? 0.5f : 1.0f;
+            if (thermal_guard_tick(&s, &cfg, &in)) trip = i;
+            if (s.g2_armed && !was) arms++;
+            was = s.g2_armed;
+        }
+        TEST_CHECK(trip < 0 && arms == 2, "g2: the armed window's duty sum restarts at each arming (armed twice, the 0.5 second windows are never judged)");
+    }
+    /* the average restarts wherever the window does (every reset path) */
+    {
+        thermal_guard_state_t s;
+        thermal_guard_cfg_t cfg = {.max_temp_c = 1300.0f, .min_temp_c = -20.0f, .sanity_rate_c_per_min = 5.0f, .progress_window_s = 30.0f, .progress_duty_min = 0.1f};
+        thermal_guard_reset(&s);
+        thermal_guard_input_t in = base_input();
+        in.dt_s = 1.0f;
+        in.duty_rail = 1.0f;
+        in.setpoint_c = 500.0f;
+        in.measurement_c = 100.0f;
+        in.commanded_duty = 0.5f;
+        for (int i = 0; i < 6; i++) (void)thermal_guard_tick(&s, &cfg, &in);
+        TEST_CHECK(s.progress_window_duty_s > 2.0f && s.progress_window_duty_s < 3.0f, "the window keeps its duty sum (5 accumulated ticks at 0.5 x 1 s)");
+        in.commanded_duty = 0.0f; /* below progress_duty_min: the window ends */
+        (void)thermal_guard_tick(&s, &cfg, &in);
+        in.commanded_duty = 1.0f; /* window start */
+        (void)thermal_guard_tick(&s, &cfg, &in);
+        TEST_CHECK(s.progress_window_active && s.progress_window_elapsed_s == 0.0f && s.progress_window_duty_s == 0.0f, "reset at window start: a new window starts with an empty duty sum");
+        for (int i = 0; i < 40 && !s.is_tripped; i++) (void)thermal_guard_tick(&s, &cfg, &in); /* closes (trips: dead element at the rail) */
+        thermal_guard_reset(&s);
+        TEST_CHECK(s.progress_window_duty_s == 0.0f && s.g2_duty_s == 0.0f, "reset: thermal_guard_reset clears both duty sums");
+    }
+    {   /* slide: a window that closes satisfied slides to a fresh one with an empty sum */
+        thermal_guard_state_t s;
+        thermal_guard_cfg_t cfg = {.max_temp_c = 1300.0f, .min_temp_c = -20.0f, .sanity_rate_c_per_min = 5.0f, .progress_window_s = 30.0f, .progress_duty_min = 0.1f};
+        thermal_guard_reset(&s);
+        thermal_guard_input_t in = base_input();
+        in.dt_s = 1.0f;
+        in.duty_rail = 1.0f;
+        in.setpoint_c = 500.0f;
+        in.commanded_duty = 1.0f;
+        for (int i = 1; i <= 31; i++) {
+            in.measurement_c = 100.0f + 0.2f * (float)i; /* rises 6 C in the window: healthy */
+            (void)thermal_guard_tick(&s, &cfg, &in);
+        }
+        TEST_CHECK(!s.is_tripped && s.progress_window_elapsed_s == 0.0f && s.progress_window_duty_s == 0.0f, "slide: a satisfied window restarts the duty sum with its elapsed time");
+    }
+    {   /* relay-branch slide: the relay-cycling discriminator slides its window too */
+        thermal_guard_state_t s;
+        thermal_guard_cfg_t cfg = {.max_temp_c = 1300.0f, .min_temp_c = -20.0f, .sanity_rate_c_per_min = 5.0f, .progress_window_s = 30.0f, .progress_duty_min = 0.1f};
+        thermal_guard_reset(&s);
+        thermal_guard_input_t in = base_input();
+        in.dt_s = 1.0f;
+        in.duty_rail = 1.0f;
+        in.setpoint_c = 500.0f;
+        in.commanded_duty = 1.0f;
+        in.relay_min_swing_c = 2.0f;
+        for (int i = 1; i <= 301; i++) { /* the relay branch uses the 300 s default window */
+            in.measurement_c = 100.0f + ((i % 2) ? 3.0f : 0.0f); /* swings 3 C: the relay is cycling */
+            (void)thermal_guard_tick(&s, &cfg, &in);
+        }
+        TEST_CHECK(!s.is_tripped && s.progress_window_elapsed_s == 0.0f && s.progress_window_duty_s == 0.0f, "relay-branch slide: the relay discriminator's window restart also empties the duty sum");
+    }
+    {   /* restart_windows and the armed second window */
+        thermal_guard_state_t s;
+        thermal_guard_cfg_t cfg = {.max_temp_c = 1300.0f, .min_temp_c = -20.0f, .sanity_rate_c_per_min = 0.5f, .wrong_dir_rate_c_per_min = 0.3f};
+        thermal_guard_reset(&s);
+        thermal_guard_input_t in = base_input();
+        in.setpoint_c = 600.0f;
+        in.measurement_c = 599.5f;
+        in.commanded_duty = 1.0f;
+        int arm = -1;
+        for (int i = 1; i <= 16; i++) {
+            if (i > 1) in.measurement_c -= 0.06f;
+            (void)thermal_guard_tick(&s, &cfg, &in);
+            if (s.g2_armed && arm < 0) arm = i;
+        }
+        TEST_CHECK(arm == 13 && s.g2_duty_s > 0.0f && s.progress_window_duty_s > 0.0f, "the armed second window keeps its own duty sum (arms at 13, accumulating after it)");
+        thermal_guard_restart_windows(&s);
+        TEST_CHECK(s.progress_window_duty_s == 0.0f && s.g2_duty_s == 0.0f && !s.g2_armed, "restart_windows empties both duty sums with the windows");
+    }
+}
+
 void run_test_thermal_guard(void)
 {
     TEST_SECTION("thermal_guard");
     test_g12_at_rail();
     test_g12_phase2();
+    test_g12_window_average();
     g4c_tests();
     g4tail_tests();
     g4tail_review_tests();

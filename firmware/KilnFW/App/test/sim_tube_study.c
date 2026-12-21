@@ -1956,7 +1956,10 @@ static void part_blind_tc(void)
                 const bool real = getenv("KILN_TUBE_CTOT") != NULL;
                 static const double pin_t[2][3] = {{965, 0, 1039}, {1003, 0, 868}}; /* stock plant, [ci==3][si]: guard 1 at the rail; [0][2] 978 -> 1039 with the attime default T_test (the stored gains differ) */
                 static const double pin_c[2][3] = {{424, 0, 1209}, {427, 0, 1203}};
-                const double et = real ? 0.0 : pin_t[ci == 3 ? 1 : 0][si], ec = pin_c[ci == 3 ? 1 : 0][si]; /* real rate: no pin, see known_gap */
+                /* real rate (KILN_TUBE_CTOT=66000, run with KILN_TUBE_PART=faults): only the mid-ramp row (si 0) is pinned, guard 1 under the window-average gate: bare 866 s / 345 C, tube 951 s / 348 C (2026-12-21); the hold rows stay the known gap */
+                static const double real_t[2] = {866, 951}, real_c[2] = {345, 348};
+                const int rc = ci == 3 ? 1 : 0;
+                const double et = real ? (si == 0 ? real_t[rc] : 0.0) : pin_t[rc][si], ec = real ? real_c[rc] : pin_c[rc][si];
                 if (et > 0.0) TEST_CHECK(o.tripped && !o.trip_pico && fabs(o.trip_t - et) <= 0.03 * et + 20.0 && (double)o.s_max <= ec + 15.0, "g12study: pinned row: a noisy-frozen thermocouple trips guard 1 at the pinned delay with the pinned true field (3 percent + 20 s, +15 C)");
             }
             /* real rate (KILN_TUBE_CTOT): a noisy-frozen reading is the known gap at every row (guard 1 does not judge below 0.85 of the rail; the flat-reading rule that closed it was dropped, ROADMAP) */
@@ -2036,8 +2039,8 @@ static void part_half_power(void)
                 if (gate) delay_gate = o.tripped ? o.trip_t : -1.0, smax_gate = o.s_max; else delay_base = o.tripped ? o.trip_t : -1.0;
             }
             /* a half-power zone that still keeps up with the schedule at a duty below its rail is not failing to heat: the gate lets that run finish (short, the owner rule) instead of the base guard 1 trip;
-             * one that does not keep up is at its rail and is caught exactly as before */
-            TEST_CHECK((delay_base < 0.0 || delay_gate >= 0.0) ? (delay_base < 0.0 || delay_gate <= delay_base + 1.0) : smax_gate > 900.0, "g12study: a half-power zone is caught no later than before with the duty-at-rail gate, or the run finishes (reaches 900 C)");
+             * one that does not keep up is at its rail and is caught exactly as before. 600 s = two guard windows at the 300 s window these rows use (ruling 2026-12-21: lack-of-heat rows may be two windows later; 1800 s with the 900 s climb floor) */
+            TEST_CHECK((delay_base < 0.0 || delay_gate >= 0.0) ? (delay_base < 0.0 || delay_gate <= delay_base + 600.0 + 1.0) : smax_gate > 900.0, "g12study: a half-power zone is caught no later than before by more than 600 s with the window-average duty gate, or the run finishes (reaches 900 C)"); /* g12 window average (coordinator ruling 2026-12-21): the fault is a lack of heat, both rows are still cut at the same peak, so two windows (600 s) later costs nothing: size_90min_3z 524 -> 1124 s, size_3h_3z 411 -> 1011 s */
         }
     }
 }
