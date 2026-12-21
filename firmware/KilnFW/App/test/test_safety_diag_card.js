@@ -167,7 +167,7 @@ function makeContext(fetchPlan) {
     },
     fetch: function (url) {
       calls.push(url);
-      const which = url.indexOf('diag=1') !== -1 ? 'diag' : 'main';
+      const which = url.indexOf('diag=1') !== -1 ? 'diag' : (url.indexOf('/api/zones') !== -1 ? 'zones' : 'main');
       const b = fetchPlan[which] || { reject: true };
       if (b.hang) return new Promise(function () {});
       if (b.reject) return Promise.reject(new Error('stubbed network failure'));
@@ -397,6 +397,43 @@ async function run(fetchPlan) {
     }
     assert(mismatched.length === 0,
       'mirror: each label matches its C flag name (' + (mismatched.join('; ') || 'all match') + ')');
+  }
+
+  // ------------------------------------------------------------------------
+  // j7drop: the ride-through row, driven through the REAL /api/zones parse (loadJ7Zones/applyZones): shown only when a zone uses J7
+  // (thermo_mask bit 3, d.zones shape); "not possible" when no OTHER zone is a heater with its own thermocouple; else ready / not ready.
+  // ------------------------------------------------------------------------
+  {
+    const heater = (mask, extra) => Object.assign({ thermo_mask: mask, relay_mask: 1, control_mode: 1, zone_type: 0 }, extra || {});
+    const cases = [
+      ['no J7 zone', [heater(1), heater(2), heater(4)], true, false, ''],
+      ['J7 zone + two thermocouple heaters, ready', [heater(1), heater(8), heater(4)], true, true, 'ready'],
+      ['J7 zone + two thermocouple heaters, not ready', [heater(1), heater(8), heater(4)], false, true, 'not ready'],
+      ['J7 zone alone', [heater(8)], true, true, 'not possible (no other zone with a thermocouple)'],
+      ['other zone is OFF', [heater(1, { control_mode: 0 }), heater(8)], true, true, 'not possible (no other zone with a thermocouple)'],
+      ['other zone is monitor-only (no relay)', [heater(1, { relay_mask: 0 }), heater(8)], true, true, 'not possible (no other zone with a thermocouple)'],
+      ['other zone is on/off', [heater(1, { zone_type: 1 }), heater(8)], true, true, 'not possible (no other zone with a thermocouple)'],
+      ['other zone is a heater again', [heater(1, { zone_type: 1 }), heater(2), heater(8)], true, true, 'ready'],
+    ];
+    for (const [name, zones, ready, shown, text] of cases) {
+      const h = makeContext({ main: { resolve: mainDoc({ drdy_provider: ready, j7_ride_ready: ready }) }, diag: { resolve: DIAG_DOC }, zones: { resolve: { zones: zones } } });
+      vm.runInContext('loadJ7Zones()', h.ctx);
+      await flush();
+      vm.runInContext('poll()', h.ctx);
+      await flush();
+      const isShown = h.els('j7RideRow').style.display === '';
+      const anyJ7 = zones.some((z) => (z.thermo_mask & 8) !== 0);
+      assert(isShown === anyJ7, 'j7drop zones: ' + name + ': row ' + (anyJ7 ? 'shown' : 'hidden'));
+      assert(!anyJ7 || h.els('j7Ride').textContent === text, 'j7drop zones: ' + name + ': text "' + text + '"');
+    }
+    {   // a failed /api/zones fetch leaves the row hidden
+      const h = makeContext({ main: { resolve: mainDoc({ j7_ride_ready: true }) }, diag: { resolve: DIAG_DOC }, zones: { reject: true } });
+      vm.runInContext('loadJ7Zones()', h.ctx);
+      await flush();
+      vm.runInContext('poll()', h.ctx);
+      await flush();
+      assert(h.els('j7RideRow').style.display === 'none', 'j7drop zones: a failed /api/zones fetch keeps the row hidden');
+    }
   }
 
   console.log('');

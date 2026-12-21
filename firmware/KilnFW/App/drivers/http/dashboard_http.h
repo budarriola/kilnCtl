@@ -315,6 +315,11 @@ typedef struct {
     bool     link_version_compatible;
     uint16_t peer_protocol_version;
     uint16_t peer_min_compatible;
+    /* j7drop: read-only check of the J7 ride-through preconditions. drdy_provider = the thermo bus has the DRDY provider
+     * (installed at boot only when the expander is ready); j7_ride_ready = profile_executor_j7_ride_ready() for the
+     * dashboard's own safety link and bus pointers (the same predicate the executor uses). */
+    bool     drdy_provider;
+    bool     j7_ride_ready;
 
     /* ROADMAP.md M5's Pico -> ESP telemetry: SAFETY_CMD_DIAG (Frame B) and
      * SAFETY_CMD_TRIP_EVENT (Frame D) now have a decode path in safety_link.c

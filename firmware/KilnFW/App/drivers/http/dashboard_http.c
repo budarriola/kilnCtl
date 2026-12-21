@@ -446,6 +446,8 @@ void dashboard_get_status(dashboard_status_t *out)
                                                     &out->link_version_compatible,
                                                     &out->peer_protocol_version,
                                                     &out->peer_min_compatible);
+        out->drdy_provider = s_dash.thermo_bus != NULL && s_dash.thermo_bus->drdy_provider != NULL;
+        out->j7_ride_ready = profile_executor_j7_ride_ready(s_dash.safety, s_dash.thermo_bus);
 
         /* TODO.md owner-report item 5: safety processor's own build identity
          * + config CRC, straight from safety_link.c's FW_VERSION parse.

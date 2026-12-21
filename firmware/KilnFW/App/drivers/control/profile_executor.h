@@ -80,6 +80,7 @@
 #include "profiles_types.h"
 #include "witness_record.h" /* WP7a: witness_rec_snap_t and the record API */
 #include "safety_link.h"
+#include "kilnlink/kilnlink_version.h" /* KILNLINK_PROTOCOL_VERSION_CONV_COUNTER (profile_executor_j7_ride_ready) */
 #include "thermal_guard.h"
 
 /* HW_ABSTRACTION.md "drivers/ layering" items 4/6: profile_exec_state_t,
@@ -504,6 +505,20 @@ size_t profile_executor_history_sample_actual(uint8_t zone, const float *t_s, si
  * heat" rule used throughout this codebase. */
 esp_err_t profile_executor_start(kiln_io_t *io_or_null, MAX31856BusClass *thermo_bus_or_null,
                                   SafetyLinkClass *safety_or_null);
+
+/* j7drop: the exact predicate behind a J7 zone riding through (peer known + compatible + protocol >= 20, and the bus has the DRDY
+ * provider). Pure: reads only the two pointers it is given (no executor state, no lock), so the status handler may call it. */
+static inline bool profile_executor_j7_ride_ready(SafetyLinkClass *safety, const MAX31856BusClass *thermo_bus)
+{
+    if (!safety) return false;
+    /* The Pico's proof needs the conversion counter, which only advances with the DRDY provider (installed at boot only when the expander is
+     * ready, main_boot_early.c). Without it the Pico would see no proven zone, so the J7 zone faults at once, exactly as before j7ride. */
+    if (!thermo_bus || !thermo_bus->drdy_provider) return false;
+    bool known = false, compat = false;
+    uint16_t proto = 0;
+    if (safety_link_get_peer_version_status(safety, &known, &compat, &proto, NULL) != ESP_OK) return false;
+    return known && compat && proto >= KILNLINK_PROTOCOL_VERSION_CONV_COUNTER;
+}
 
 /* Begins running profile_id from its first segment across every zone in its
  * zone_mask, each using that zone's currently configured control mode

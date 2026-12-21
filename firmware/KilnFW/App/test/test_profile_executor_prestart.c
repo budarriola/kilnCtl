@@ -824,6 +824,7 @@ static bool     g_last_fault_source_assert = false;
 static uint16_t g_stub_peer_protocol = 0;
 static int g_stub_peer_known_force = -1; /* -1: known iff protocol != 0; 0/1: forced */
 static bool g_stub_peer_compat = true;
+static bool g_stub_peer_status_err = false; /* j7drop: safety_link_get_peer_version_status() answers a non-OK code */
 static int g_stub_safety_link_dummy;
 /* j7ride MED-2: a bus WITH the DRDY provider installed (the conversion counter really advances) and one without. */
 static bool j7_stub_drdy(uint8_t channel, bool *out_asserted, void *ctx)
@@ -844,6 +845,7 @@ esp_err_t safety_link_get_peer_version_status(SafetyLinkClass *link, bool *out_k
                                               uint16_t *out_peer_min_compatible)
 {
     (void)link;
+    if (g_stub_peer_status_err) return ESP_FAIL;
     *out_known = g_stub_peer_known_force < 0 ? (g_stub_peer_protocol != 0u) : (g_stub_peer_known_force != 0);
     *out_compatible = g_stub_peer_compat;
     if (out_peer_protocol) *out_peer_protocol = g_stub_peer_protocol;
@@ -12528,6 +12530,210 @@ static void test_j7ride_tcdrop_hold_interaction(void)
     }
 }
 
+/* ---- j7drop (owner 2026-12-20: a momentary thermocouple drop must never fault the kiln). A 3-zone firing, the middle zone on the Pico's J7, the Pico
+ * ready (protocol 20 + DRDY provider). The executor tick itself has no seam, so each second the real calls are driven in profile_executor.c's order:
+ * thermo_channels_read (reading hold), ridethru_tc_hold_tick, ridethru_recovery_tick (1549-1550), ridethru_pass1 (2212), then the per-zone tail
+ * ridethru_window_apply, ridethru_maxtemp_tick, ridethru_ct_guard_tick (2528-2541) and escalate_guard_trip (2538).
+ * NOT driven: thermal_guard_tick (guard 6's debounce is emulated as three consecutive bad reads), the PID/feed-forward tick of the working zones
+ * (their duties are fixed inputs), apply_relay / the heater windows, the load cap, and the Pico's code (no loop with both CPUs exists).
+ * All long-ride-through durations are in the one table below (J7D_*): a later package may put a time limit on a ride-through, edit the table then. */
+static const unsigned J7D_DROP_S[] = { 5u, 20u, 60u, 300u, 1800u }; /* single drops; > 14 s is past the 15 s reading hold */
+static const unsigned J7D_FOUR_DROPS_N = 4u;  /* separate drops in one firing: the fourth latches */
+static const unsigned J7D_FOUR_DROP_S = 20u;  /* each of the four */
+static const unsigned J7D_RECOVER_GAP_S = 45u; /* healthy time between the four drops (debounce is 30 s) */
+typedef struct {
+    unsigned bad_run;         /* consecutive bad J7 readings (guard 6 debounce of 3) */
+    unsigned rt_ticks;        /* ticks spent in ride-through */
+    unsigned rt_zero_duty;    /* ride-through ticks with no heat commanded on the zone */
+    bool fault_seen;          /* the run left RUNNING, the zone faulted, or a fault source was asserted */
+    bool escalated_true;      /* escalate_guard_trip() returned true (global fault) */
+    float duty_sum;
+} j7d_t;
+
+static int s_j7d_ready_mode; /* 0 ready, 1 protocol 19, 2 no DRDY provider */
+static void j7d_ready(void)
+{
+    j7_pico_setup();
+    g_stub_peer_protocol = (s_j7d_ready_mode == 1) ? 19u : 20u;
+    if (s_j7d_ready_mode == 2) s_exec.thermo_bus = &g_stub_nodrdy_bus;
+}
+
+static void j7d_setup(float nb_duty)
+{
+    rt_setup_three_zones();
+    for (uint8_t zi = 0; zi < 3; zi++) {
+        s_exec.zones[zi].actual_valid = true;
+        s_exec.zones[zi].actual_c = 590.0f;
+        s_exec.zones[zi].actual_cal_c = 590.0f;
+        s_exec.zones[zi].ff_enabled = false;
+    }
+    g_stub_thermo_mask[0] = 0x01; g_stub_thermo_mask[1] = 0x08; g_stub_thermo_mask[2] = 0x04;
+    s_exec.zones[0].duty = nb_duty;
+    s_exec.zones[2].duty = nb_duty;
+    s_exec.lock = xSemaphoreCreateMutex();
+    g_set_fault_source_calls = 0;
+    g_stub_link_fault_sources = 0;
+    j7d_ready();
+    tcd_prime();
+}
+
+static void j7d_tick(j7d_t *d, bool j7_ok)
+{
+    ThermoChannelSnapshot snap;
+    g_test_stub_tick += 1000u;
+    tcd_feed(590.0f, true, 590.0f, j7_ok, 590.0f, true, &snap);
+    j7d_ready(); /* the read resets the executor bus pointer */
+    bool ok[MAX31856_CHANNEL_COUNT];
+    for (int i = 0; i < MAX31856_CHANNEL_COUNT; i++) ok[i] = true;
+    ok[0] = snap.ok[0]; ok[1] = snap.ok[THERMO_J7_CHANNEL]; ok[2] = snap.ok[2];
+    for (int i = 0; i < 3; i++) s_exec.zones[i].actual_valid = ok[i];
+    zone_runtime_t *z = &s_exec.zones[1];
+    const bool running = s_exec.state == PROFILE_EXEC_RUNNING;
+    /* profile_executor.c 1549-1550: hold thresholds and dropped-reading entry, then the recovery debounce */
+    ridethru_tc_hold_tick();
+    ridethru_recovery_tick(ok, 1.0f);
+    /* 2212: ride-through duty after every working zone's duty is known */
+    bool want[MAX31856_CHANNEL_COUNT] = {0};
+    const bool was_rt = z->rt_active;
+    ridethru_pass1(want, 1000u);
+    if (was_rt && z->rt_active && running) {
+        d->rt_ticks++;
+        d->duty_sum += z->duty;
+        if (!(z->duty > 0.0f)) d->rt_zero_duty++;
+    }
+    /* 2528-2546: the per-zone guard tail, in the executor's order */
+    thermal_guard_input_t gin; memset(&gin, 0, sizeof gin); gin.dt_s = 1.0f;
+    (void)ridethru_window_apply(z, false, running, false, false, &gin, &want[1], false, 0u);
+    if (ridethru_maxtemp_tick(1, 590.0f, ok[1])) d->escalated_true = true;
+    (void)ridethru_ct_guard_tick(z, false, &gin);
+    /* guard 6 (thermal_guard_tick, not driven): its 3-consecutive-bad-read debounce is emulated, then escalate_guard_trip as the executor does */
+    if (!ok[1]) d->bad_run++; else d->bad_run = 0;
+    if (!ok[1] && d->bad_run >= 3u && !z->rt_active && !z->faulted && running) {
+        if (escalate_guard_trip(1, THERMAL_GUARD_TRIP_SENSOR_INVALID, "sensor invalid for 3 consecutive reads")) d->escalated_true = true;
+    }
+    if (s_exec.state != PROFILE_EXEC_RUNNING || z->faulted || g_set_fault_source_calls != 0 || s_exec.global_fault_source != 0) d->fault_seen = true;
+}
+
+static void j7d_run(j7d_t *d, unsigned secs, bool j7_ok)
+{
+    for (unsigned i = 0; i < secs; i++) j7d_tick(d, j7_ok);
+}
+
+static void j7d_cleanup(void)
+{
+    tc_hold_bank_reset();
+    thermo_channels_set_j7_provider(NULL);
+    s_exec.safety = NULL;
+    s_exec.thermo_bus = NULL;
+    g_stub_peer_protocol = 0u;
+    g_stub_thermo_mask[0] = g_stub_thermo_mask[1] = g_stub_thermo_mask[2] = 0;
+    s_j7d_ready_mode = 0;
+}
+
+static void test_j7drop_never_faults_a_firing(void)
+{
+    const unsigned *drops = J7D_DROP_S;
+    static const float nb_duty[] = { 0.90f, 0.30f }; /* mid-ramp (neighbours near full power) and a peak hold (low duty) */
+    TEST_SECTION("j7drop -- J7 lost for 5 / 20 / 60 / 300 / 1800 s, mid-ramp and in a hold, Pico ready: never a fault, heat kept, own PID back after the debounce");
+    for (unsigned h = 0; h < 2u; h++) {
+        for (unsigned k = 0; k < sizeof(J7D_DROP_S) / sizeof(J7D_DROP_S[0]); k++) {
+            char msg[160];
+            j7d_t d; memset(&d, 0, sizeof(d));
+            s_j7d_ready_mode = 0;
+            j7d_setup(nb_duty[h]);
+            j7d_run(&d, 10, true);
+            j7d_run(&d, drops[k], false);
+            const bool rt_after_drop = s_exec.zones[1].rt_active;
+            const bool latched = s_exec.zones[1].rt_latched;
+            snprintf(msg, sizeof msg, "j7drop %s %us: the run stays RUNNING, no fault source, zone not faulted", h ? "hold" : "ramp", drops[k]);
+            TEST_CHECK(!d.fault_seen && !d.escalated_true && s_exec.state == PROFILE_EXEC_RUNNING, msg);
+            if (drops[k] <= 14u) {
+                snprintf(msg, sizeof msg, "j7drop %s %us: inside the 15 s hold, no ride-through at all", h ? "hold" : "ramp", drops[k]);
+                TEST_CHECK(d.rt_ticks == 0u && !rt_after_drop, msg);
+            } else {
+                snprintf(msg, sizeof msg, "j7drop %s %us: past the hold the zone rides through", h ? "hold" : "ramp", drops[k]);
+                TEST_CHECK(rt_after_drop && d.rt_ticks >= 1u, msg);
+                snprintf(msg, sizeof msg, "j7drop %s %us: heat is commanded on the zone on every ride-through tick (neighbour duty x ratio)", h ? "hold" : "ramp", drops[k]);
+                TEST_CHECK(d.rt_zero_duty == 0u && d.duty_sum / (float)d.rt_ticks > 0.9f * fminf(nb_duty[h] * 1.25f, 1.0f), msg);
+                snprintf(msg, sizeof msg, "j7drop %s %us: a single drop is no flap latch", h ? "hold" : "ramp", drops[k]);
+                TEST_CHECK(!latched, msg);
+            }
+            j7d_run(&d, 29, true);
+            snprintf(msg, sizeof msg, "j7drop %s %us: 29 s after the return the zone is still riding through (debounce 30 s)", h ? "hold" : "ramp", drops[k]);
+            TEST_CHECK(drops[k] <= 14u || s_exec.zones[1].rt_active, msg);
+            j7d_run(&d, 3, true);
+            snprintf(msg, sizeof msg, "j7drop %s %us: after the debounce the zone is back on its own PID, run still RUNNING, never faulted", h ? "hold" : "ramp", drops[k]);
+            TEST_CHECK(!s_exec.zones[1].rt_active && !s_exec.zones[1].pid_sensor_outage && !d.fault_seen && s_exec.state == PROFILE_EXEC_RUNNING, msg);
+            j7d_cleanup();
+        }
+    }
+}
+
+static void test_j7drop_four_drops_latch_without_fault(void)
+{
+    TEST_SECTION("j7drop -- four separate 20 s drops in one firing: the fourth latches the zone in ride-through, the firing still does not fault");
+    j7d_t d; memset(&d, 0, sizeof(d));
+    s_j7d_ready_mode = 0;
+    j7d_setup(0.6f);
+    j7d_run(&d, 10, true);
+    for (unsigned n = 1; n <= J7D_FOUR_DROPS_N; n++) {
+        j7d_run(&d, J7D_FOUR_DROP_S, false);
+        TEST_CHECK(s_exec.zones[1].rt_active && s_exec.zones[1].rt_faults == n, "j7drop four drops: each drop enters ride-through and counts one entry");
+        j7d_run(&d, J7D_RECOVER_GAP_S, true);
+        if (n < J7D_FOUR_DROPS_N) TEST_CHECK(!s_exec.zones[1].rt_active, "j7drop four drops: drops 1 to 3 recovered after the debounce");
+    }
+    TEST_CHECK(s_exec.zones[1].rt_latched && s_exec.zones[1].rt_active, "j7drop four drops: the fourth drop latches the zone in ride-through for the rest of the firing even with the reading healthy");
+    TEST_CHECK(!d.fault_seen && !d.escalated_true && s_exec.state == PROFILE_EXEC_RUNNING, "j7drop four drops: the run never leaves RUNNING, no fault source");
+    TEST_CHECK(d.rt_zero_duty == 0u, "j7drop four drops: heat commanded on the zone on every ride-through tick");
+    j7d_run(&d, 200, true);
+    TEST_CHECK(s_exec.zones[1].rt_active && s_exec.state == PROFILE_EXEC_RUNNING, "j7drop four drops: latched, stays in ride-through, run continues");
+    j7d_cleanup();
+}
+
+static void test_j7drop_pico_not_ready_faults(void)
+{
+    TEST_SECTION("j7drop -- pin the other side: Pico protocol 19, or no DRDY provider, and a drop past the hold faults as before j7ride");
+    for (int mode = 1; mode <= 2; mode++) {
+        j7d_t d; memset(&d, 0, sizeof(d));
+        s_j7d_ready_mode = mode;
+        j7d_setup(0.6f);
+        j7d_run(&d, 10, true);
+        j7d_run(&d, 14, false);
+        TEST_CHECK(!d.fault_seen && s_exec.state == PROFILE_EXEC_RUNNING, "j7drop not ready: a drop the 15 s hold bridges still faults nothing");
+        j7d_run(&d, 10, false);
+        TEST_CHECK(d.escalated_true && s_exec.state == PROFILE_EXEC_FAULTED && !s_exec.zones[1].rt_active &&
+                       strstr(s_exec.fault_reason, "safety thermocouple (J7) failed") != NULL,
+                   "j7drop not ready (protocol 19 / no DRDY provider): a drop past the hold faults the firing with the J7 text, no ride-through");
+        j7d_cleanup();
+    }
+}
+
+static void test_j7drop_ready_predicate_direct(void)
+{
+    TEST_SECTION("j7drop -- profile_executor_j7_ride_ready() called directly: every input that must say not ready, and the ready cases");
+    SafetyLinkClass *link = (SafetyLinkClass *)&g_stub_safety_link_dummy;
+    g_stub_drdy_bus.drdy_provider = j7_stub_drdy;
+    g_stub_peer_protocol = 20u; g_stub_peer_known_force = -1; g_stub_peer_compat = true; g_stub_peer_status_err = false;
+    TEST_CHECK(profile_executor_j7_ride_ready(link, &g_stub_drdy_bus), "j7drop predicate: protocol 20, compatible, provider: ready");
+    g_stub_peer_protocol = 21u;
+    TEST_CHECK(profile_executor_j7_ride_ready(link, &g_stub_drdy_bus), "j7drop predicate: protocol 21 (newer than the conversion counter version): ready");
+    g_stub_peer_protocol = 19u;
+    TEST_CHECK(!profile_executor_j7_ride_ready(link, &g_stub_drdy_bus), "j7drop predicate: protocol 19: not ready");
+    g_stub_peer_protocol = 20u;
+    TEST_CHECK(!profile_executor_j7_ride_ready(NULL, &g_stub_drdy_bus), "j7drop predicate: NULL safety link: not ready");
+    TEST_CHECK(!profile_executor_j7_ride_ready(link, NULL), "j7drop predicate: NULL bus: not ready");
+    TEST_CHECK(!profile_executor_j7_ride_ready(link, &g_stub_nodrdy_bus), "j7drop predicate: bus without the DRDY provider: not ready");
+    g_stub_peer_status_err = true;
+    TEST_CHECK(!profile_executor_j7_ride_ready(link, &g_stub_drdy_bus), "j7drop predicate: a non-OK answer from safety_link_get_peer_version_status: not ready");
+    g_stub_peer_status_err = false;
+    g_stub_peer_compat = false;
+    TEST_CHECK(!profile_executor_j7_ride_ready(link, &g_stub_drdy_bus), "j7drop predicate: peer not compatible: not ready");
+    g_stub_peer_compat = true;
+    g_stub_peer_protocol = 0u;
+    TEST_CHECK(!profile_executor_j7_ride_ready(link, &g_stub_drdy_bus), "j7drop predicate: peer unknown: not ready");
+    g_stub_peer_protocol = 0u;
+}
+
 static void test_guard3_executor_wiring(void)
 {
     TEST_SECTION("g3lag executor wiring: response time, full-power rate at temperature, neighbour duty, CT evidence reach the guard input");
@@ -21282,6 +21488,10 @@ void run_test_profile_executor_prestart(void)
     test_tc_drop_notice_never_gates();
     test_tcdrop_status_counters();
     test_j7ride_tcdrop_hold_interaction();
+    test_j7drop_never_faults_a_firing();
+    test_j7drop_four_drops_latch_without_fault();
+    test_j7drop_pico_not_ready_faults();
+    test_j7drop_ready_predicate_direct();
     test_healthy_ramp_lag_does_not_false_trip_guard1();
     test_healthy_ramp_lag_still_trips_without_the_rate_cap();
     test_dwell_lag_still_requires_the_full_configured_rate();

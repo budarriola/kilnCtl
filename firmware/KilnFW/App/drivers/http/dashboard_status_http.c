@@ -683,6 +683,8 @@ esp_err_t dashboard_status_get_handler(httpd_req_t *req)
         APPEND(",\"link_version_compatible\":null");
         APPEND(",\"peer_protocol_version\":null");
     }
+    APPEND(",\"drdy_provider\":%s", ds->drdy_provider ? "true" : "false");
+    APPEND(",\"j7_ride_ready\":%s", ds->j7_ride_ready ? "true" : "false");
 
     /* ROADMAP.md M5 -- SAFETY_CMD_DIAG (Frame B) and SAFETY_CMD_TRIP_EVENT
      * (Frame D), same null-until-received convention as everything else on

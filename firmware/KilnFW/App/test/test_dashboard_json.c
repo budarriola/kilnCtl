@@ -956,6 +956,8 @@ static bool render_worst_case_status_json(char *json, size_t cap, size_t channel
     STATUS_APPEND(",\"link_version_known\":%s", "true");
     STATUS_APPEND(",\"link_version_compatible\":%s", "false");
     STATUS_APPEND(",\"peer_protocol_version\":%u", 65535u);
+    STATUS_APPEND(",\"drdy_provider\":%s", "false");
+    STATUS_APPEND(",\"j7_ride_ready\":%s", "false");
 
     STATUS_APPEND(",\"diag_ever_received\":%s", "true");
     {

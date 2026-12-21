@@ -3986,6 +3986,102 @@ static void test_j7ride_pipeline(void)
     }
 }
 
+/* j7drop (owner 2026-12-20: a momentary thermocouple drop must never fault the kiln): the Pico side, forwarded zones proven live the whole time. */
+static void j7drop_own_good(safety_guard_input_t *in)
+{
+    in->tc_valid = true;
+    in->tc_c = 100.0f;
+    in->fault_bits = 0u;
+}
+
+static void test_j7drop_pico_tolerance(void)
+{
+    TEST_SECTION("j7drop -- J7 lost for 5 s ... 3600 s with proven forwarded zones: no trip, and no state that shortens the next drop");
+    {   /* one long drop, 3600 s */
+        pipe_t p; memset(&p, 0, sizeof(p));
+        safety_guard_state_t s; safety_guards_reset(&s);
+        safety_guard_cfg_t cfg = base_cfg();
+        safety_guard_input_t in = base_input();
+        in.context_valid = true;
+        at_own_open_run(&s, &cfg, &in);
+        bool tripped = false;
+        for (int i = 0; i < 3600 && !tripped; i++) tripped = pipe_step(&p, &s, &cfg, &in, true, true, 1u);
+        TEST_CHECK(!tripped && !s.is_tripped && in.proof_capable && in.zone_proven_count == 2u, "j7drop: J7 open 3600 s, both forwarded zones proven the whole time: no trip");
+    }
+    {   /* short drops that recover, then the next drop is still tolerated for the full length */
+        static const int drops[] = { 5, 20, 60, 5, 20, 60 };
+        pipe_t p; memset(&p, 0, sizeof(p));
+        safety_guard_state_t s; safety_guards_reset(&s);
+        safety_guard_cfg_t cfg = base_cfg();
+        safety_guard_input_t in = base_input();
+        in.context_valid = true;
+        at_own_open_run(&s, &cfg, &in);
+        bool tripped = false;
+        for (unsigned d = 0; d < sizeof(drops) / sizeof(drops[0]) && !tripped; d++) {
+            for (int i = 0; i < 30 && !tripped; i++) { j7drop_own_good(&in); tripped = pipe_step(&p, &s, &cfg, &in, true, true, 1u); }
+            at_own_open(&in);
+            for (int i = 0; i < drops[d] && !tripped; i++) tripped = pipe_step(&p, &s, &cfg, &in, true, true, 1u);
+        }
+        TEST_CHECK(!tripped && !s.is_tripped, "j7drop: drops of 5, 20, 60 s (twice), each recovered: never a trip");
+        j7drop_own_good(&in);
+        for (int i = 0; i < 30 && !tripped; i++) tripped = pipe_step(&p, &s, &cfg, &in, true, true, 1u);
+        at_own_open(&in);
+        for (int i = 0; i < 1800 && !tripped; i++) tripped = pipe_step(&p, &s, &cfg, &in, true, true, 1u);
+        TEST_CHECK(!tripped && !s.is_tripped, "j7drop: after six recovered drops a 1800 s drop is still tolerated (no leftover state)");
+    }
+    /* Mutation note (negtest): in the tick path guard_own_fault_tolerated() and the AT-18 branch (guard_ride_candidate() with its 10 s no-zone
+     * grace; s5_nozone_s stays 0 while the proven zones work) overlap, so the tick pins above need BOTH disabled to fail. The tolerated function
+     * alone is pinned by the S5 clear-refusal case in test_j7drop_pico_limits (the clear path uses only that function). */
+    {   /* the pin stays: a stalled proof during a drop still trips */
+        pipe_t p; memset(&p, 0, sizeof(p));
+        safety_guard_state_t s; safety_guards_reset(&s);
+        safety_guard_cfg_t cfg = base_cfg();
+        safety_guard_input_t in = base_input();
+        in.context_valid = true;
+        at_own_open_run(&s, &cfg, &in);
+        for (int i = 0; i < 100; i++) (void)pipe_step(&p, &s, &cfg, &in, true, true, 1u);
+        int trip_at = -1;
+        for (int i = 0; i < 40 && trip_at < 0; i++) if (pipe_step(&p, &s, &cfg, &in, false, true, 1u)) trip_at = i + 1;
+        TEST_CHECK(trip_at >= 12 && trip_at <= 17, "j7drop: proofs stalled during a drop: S5 after proof window plus grace (still pinned)");
+    }
+}
+
+static void test_j7drop_pico_limits(void)
+{
+    TEST_SECTION("j7drop -- named limits and the clear path: an SPI failure on J7 still trips S5 near 60 s with proven zones; a latched S5 clears once a zone works");
+    {   /* LIMIT: the ESP rides through ANY loss of validity, the Pico tolerates only an own-IC fault BIT (OPEN/OVUV/TCRANGE); an SPI failure trips at the blind grace */
+        pipe_t p; memset(&p, 0, sizeof(p));
+        safety_guard_state_t s; safety_guards_reset(&s);
+        safety_guard_cfg_t cfg = base_cfg();
+        safety_guard_input_t in = base_input();
+        in.context_valid = true;
+        at_own_open_run(&s, &cfg, &in);
+        in.fault_bits = 0u;
+        in.spi_failed = true;
+        int trip_at = -1;
+        for (int i = 0; i < 120 && trip_at < 0; i++) {
+            if (pipe_step(&p, &s, &cfg, &in, true, true, 1u)) trip_at = i + 1;
+        }
+        TEST_CHECK(trip_at >= 55 && trip_at <= 65 && s.reason == SAFETY_TRIP_SENSOR_INVALID,
+                   "j7drop limit: J7 SPI failure with both forwarded zones proven: S5 at about 60 s (today's behaviour, not tolerated)");
+    }
+    {   /* the S5 clear path: refused while nothing works; granted once a zone works and the own fault is only a fault bit */
+        safety_guard_state_t s; safety_guards_reset(&s);
+        safety_guard_cfg_t cfg = base_cfg();
+        safety_guard_input_t in = base_input();
+        in.context_valid = true;
+        in.dt_s = 1.0f;
+        at_own_open_run(&s, &cfg, &in);
+        bool tripped = false;
+        for (int i = 0; i < 200 && !tripped; i++) tripped = safety_guards_tick(&s, &cfg, &in);
+        TEST_CHECK(tripped && s.reason == SAFETY_TRIP_SENSOR_INVALID, "j7drop clear: sanity, S5 latched with no working zone");
+        TEST_CHECK(!safety_guards_try_clear(&s, &cfg, &in), "j7drop clear: refused while no zone works");
+        at_zone(&in, 0, 300.0f);
+        TEST_CHECK(safety_guards_try_clear(&s, &cfg, &in),
+                   "j7drop clear: granted once a zone works (own fault bit tolerated): guard_own_fault_tolerated() is live on this path");
+    }
+}
+
 static void test_at_all_tc_guards(void)
 {
     TEST_SECTION("AT -- every TC checked by S1/S2/S8, own-IC fault tolerated while a zone works");
@@ -6926,6 +7022,8 @@ void run_test_safety_guards(void)
     test_s13();
     test_at_all_tc_guards();
     test_j7ride_pipeline();
+    test_j7drop_pico_tolerance();
+    test_j7drop_pico_limits();
     test_at_review_fixes();
     test_at_review2_fixes();
     test_at_ride_grace_and_restore();

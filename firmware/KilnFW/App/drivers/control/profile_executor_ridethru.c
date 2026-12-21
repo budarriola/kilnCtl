@@ -95,20 +95,15 @@ bool ridethru_zone_uses_j7(uint8_t zi)
 /* j7ride (owner 2026-12-20): a J7 zone may ride through only with a safety processor that speaks protocol >= 20, because only
  * that Pico proves the forwarded thermocouples live (conversion counter + value-change window) and then keeps K4 closed with its
  * own J7 lost. An older or unknown Pico keeps today's behaviour (it trips S5 about 60 s after J7 dies). */
-/* noinline: its own small frame, so it is not folded into ridethru_try_enter / escalate_guard_trip on the checked executor stack path. */
+/* noinline: its own small frame, so it is not folded into ridethru_try_enter / escalate_guard_trip on the checked executor stack path.
+ * The predicate itself is profile_executor_j7_ride_ready(), a static inline in profile_executor.h (shared with the status handler), so this
+ * wrapper carries the old body and the executor path has exactly the one frame it had before. */
 #if defined(__GNUC__)
 __attribute__((noinline))
 #endif
 bool ridethru_j7_pico_ready(void)
 {
-    if (!s_exec.safety) return false;
-    /* The Pico's proof needs the conversion counter, which only advances with the DRDY provider (installed at boot only when the expander is
-     * ready, main_boot_early.c). Without it the Pico would see no proven zone, so the J7 zone faults at once, exactly as before j7ride. */
-    if (!s_exec.thermo_bus || !s_exec.thermo_bus->drdy_provider) return false;
-    bool known = false, compat = false;
-    uint16_t proto = 0;
-    if (safety_link_get_peer_version_status(s_exec.safety, &known, &compat, &proto, NULL) != ESP_OK) return false;
-    return known && compat && proto >= KILNLINK_PROTOCOL_VERSION_CONV_COUNTER;
+    return profile_executor_j7_ride_ready(s_exec.safety, s_exec.thermo_bus);
 }
 
 bool ridethru_try_enter(uint8_t zi)

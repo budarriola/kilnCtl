@@ -131,6 +131,7 @@ action -- something this data has never had on the web before.</p>
 <div class="card">
   <div class="row"><span class="label">Safety link</span><span class="value" id="safetyReady">--</span></div>
   <div class="row"><span class="label">Protocol version</span><span class="value" id="linkVersion">--</span></div>
+  <div class="row" id="j7RideRow" style="display:none"><span class="label">Safety processor: thermocouple ride-through</span><span class="value" id="j7Ride">--</span></div>
 </div>
 
 <h2>Temperatures &amp; power</h2>
@@ -203,6 +204,24 @@ if the Pico's diagnostics are too stale to trust.</p>
     el.className = 'value kc-live-value' + (cls ? ' ' + cls : '');
   }
   function fmtC(v) { return window.kcUnit.fmt(v); }
+  // j7drop: learned once from /api/zones. j7Zone = some zone is fed by the safety processor's thermocouple (thermo_mask bit 3); j7Peer = some OTHER zone
+  // is a heater with its own thermocouple (thermo_mask & 7, mode not OFF, not monitor-only, not on/off) -- ridethru_try_enter() refuses without one.
+  // The ride-through row shows only when j7Zone. (An autotune run never rides through; the page cannot know about one.)
+  var j7Zone = false, j7Peer = false;
+  function applyZones(d) {
+    var zs = (d && d.zones) || [];
+    j7Zone = false; j7Peer = false;
+    for (var i = 0; i < zs.length; i++) { if (zs[i].thermo_mask & 8) j7Zone = true; }
+    for (var k = 0; k < zs.length; k++) {
+      var z = zs[k];
+      if ((z.thermo_mask & 8) || !(z.thermo_mask & 7)) continue;
+      if (z.control_mode === 0 || z.zone_type === 1 || !z.relay_mask) continue;
+      j7Peer = true;
+    }
+  }
+  function loadJ7Zones() {
+    return fetch('/api/zones').then(function (r) { return r.json(); }).then(applyZones).catch(function () {});
+  }
 
   var lastTripLatched = false;
   // Title of the last-trip card: a live latch reads TRIPPED whatever the link says; with the link down and no live latch the state is unknown;
@@ -228,6 +247,12 @@ if the Pico's diagnostics are too stale to trust.</p>
     lastSafetyStatus = st;
     set('safetyReady', st.safety_ready ? 'linked' : 'not linked', st.safety_ready ? 'ok' : 'warn');
 
+    var j7Row = document.getElementById('j7RideRow');
+    if (j7Row) j7Row.style.display = j7Zone ? '' : 'none';
+    if (j7Zone) {
+      if (!j7Peer) set('j7Ride', 'not possible (no other zone with a thermocouple)', 'warn');
+      else set('j7Ride', st.j7_ride_ready ? 'ready' : 'not ready', st.j7_ride_ready ? 'ok' : 'warn');
+    }
     if (!st.link_version_known) {
       set('linkVersion', 'not yet announced');
     } else if (st.link_version_compatible) {
@@ -614,6 +639,7 @@ if the Pico's diagnostics are too stale to trust.</p>
   document.addEventListener('visibilitychange', function () {
     if (document.visibilityState === 'visible') { poll(); pollPlacement(); schedule(); }
   });
+  loadJ7Zones();
   poll();
   pollPlacement();
   schedule();

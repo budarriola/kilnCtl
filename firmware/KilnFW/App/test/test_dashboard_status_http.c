@@ -829,9 +829,28 @@ static void test_status_unassigned_channel_flag(void)
     memset(s_fake_status.channels, 0, sizeof(s_fake_status.channels));
 }
 
+static void test_status_j7_ride_fields(void)
+{
+    TEST_SECTION("dashboard_status_get_handler -- j7drop: drdy_provider and j7_ride_ready are emitted, each for both values");
+    httpd_req_t req;
+    for (int v = 0; v < 4; v++) {
+        reset_fake_status_with_known_build_identity();
+        stub_headers_reset();
+        s_fake_status.drdy_provider = (v & 1) != 0;
+        s_fake_status.j7_ride_ready = (v & 2) != 0;
+        memset(&req, 0, sizeof(req));
+        TEST_CHECK(dashboard_status_get_handler(&req) == ESP_OK, "j7drop: handler returns ESP_OK");
+        TEST_CHECK(strstr(s_last_resp_body, s_fake_status.drdy_provider ? "\"drdy_provider\":true" : "\"drdy_provider\":false") != NULL,
+                   "j7drop: drdy_provider follows the field");
+        TEST_CHECK(strstr(s_last_resp_body, s_fake_status.j7_ride_ready ? "\"j7_ride_ready\":true" : "\"j7_ride_ready\":false") != NULL,
+                   "j7drop: j7_ride_ready follows the field");
+    }
+}
+
 static void run_test_dashboard_status_http(void)
 {
     test_status_unassigned_channel_flag();
+    test_status_j7_ride_fields();
     test_status_swap_boot_fault_kind_not_truncated();
     test_status_factory_reset_in_flight_field();
     test_status_cfg_fs_format_pending_field();
