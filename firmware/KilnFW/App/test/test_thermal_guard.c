@@ -1048,7 +1048,7 @@ void run_test_thermal_guard(void)
             in.measurement_c += 0.25f;
             tripped = thermal_guard_tick(&s, &cfg, &in);
         }
-        TEST_CHECK(tripped && strstr(s.detail, "rate") == NULL, "g3lag (d) ...but the margin backstop still trips (G3MARGIN: at 3x the configured margin with the CT live)");
+        TEST_CHECK(tripped && strstr(s.detail, "rate") == NULL, "g3lag (d) ...but the margin backstop still trips (G3MARGIN: at the configured margin plus 40 C with the CT live)");
 
         /* (d2) M1: CT usable (can trip on current) but never seen on-current this run (no veto): it cannot veto the rate path. */
         thermal_guard_reset(&s);
@@ -1067,7 +1067,7 @@ void run_test_thermal_guard(void)
 
         thermal_guard_cfg_t cfg_g = cfg; /* the reading drifts far from the setpoint here: keep guard 4 out of the way */
         cfg_g.drift_hysteresis_c = 1000.0f;
-        /* G3MARGIN: a CT seen live this run that reads no current through the off-window moves the absolute margin to 3x (60 C at the default);
+        /* G3MARGIN: a CT seen live this run that reads no current through the off-window moves the absolute margin to the configured one plus 40 C (60 C at the default);
          * the rate path is already stood down by the same veto. 0.25 C/tick at 10 s per tick: 20 C would be tick 81, 60 C is tick 241. */
         thermal_guard_reset(&s);
         in = base_input();
@@ -1083,7 +1083,7 @@ void run_test_thermal_guard(void)
             tripped = thermal_guard_tick(&s, &cfg_g, &in);
         }
         TEST_CHECK(tripped && strstr(s.detail, "rate") == NULL && tick - 1 >= 241 && tick - 1 <= 243,
-                   "G3MARGIN CT live and reading 0 A: the margin trips only at 3x (60 C, tick 241), not at 20 C (tick 81)");
+                   "G3MARGIN CT live and reading 0 A: the margin trips only at configured + 40 C (60 C, tick 241), not at 20 C (tick 81)");
 
         /* the CT stops being usable mid-window (stale link: ct_evidence false): the veto drops, the configured margin acts again. */
         thermal_guard_cfg_t cfg_l = cfg_g;
@@ -1118,7 +1118,7 @@ void run_test_thermal_guard(void)
             in.measurement_c += 2.5f; /* 15 C/min */
             tripped = thermal_guard_tick(&s, &cfg_g, &in);
         }
-        TEST_CHECK(tripped && tick - 1 <= 14, "G3MARGIN a CT showing current: a welded rise is caught at the configured settle as before");
+        TEST_CHECK(tripped && strstr(s.detail, "element current") != NULL && tick - 1 >= 9 && tick - 1 <= 11, "G3MARGIN a CT showing current: the weld is caught through the current path (wait plus sustain, about 90 s) and the detail names the element current");
 
         /* a CT never seen live this run (no veto): margin 20 C. */
         thermal_guard_reset(&s);
@@ -1184,6 +1184,121 @@ void run_test_thermal_guard(void)
                 trip_tick[v] = ft && s.reason == THERMAL_GUARD_TRIP_FROZEN ? tick - 1 : -1;
             }
             TEST_CHECK(trip_tick[0] > 0 && trip_tick[0] == trip_tick[1], "G3MARGIN guard 7 catches a blind thermocouple at the same tick with the CT veto active");
+        }
+
+        /* G3MARGIN M1: the widened margin survives a short CT outage and a single current sample. 1 s ticks: 0.3 C/tick to a 31 C rise by tick 103 (past
+         * the 120 s settle only at tick 121), then the reading holds so only the margin can act (rate path out of the way, guard 4 out of the way). */
+        {
+            thermal_guard_cfg_t cfg_m = cfg_l;
+            for (int variant = 0; variant < 5; variant++) {
+                /* 0: stale for 2 ticks; 1: stale for 15 ticks (longer than the 10 s reset); 2: one above-threshold sample;
+                 * 3: current above threshold for 15 ticks (sustained past the 10 s un-widen); 4: no CT disturbance (the control) */
+                thermal_guard_reset(&s);
+                in = base_input();
+                in.dt_s = 1.0f;
+                in.setpoint_c = 1000.0f;
+                in.measurement_c = 100.0f;
+                in.ct_evidence = true;
+                in.ct_veto = true;
+                in.ct_current_a = 0.0f;
+                in.ct_weld_threshold_a = 3.8f;
+                tripped = false;
+                for (tick = 1; tick <= 160 && !tripped; tick++) {
+                    if (tick <= 103) in.measurement_c += 0.3f;
+                    const bool d = tick >= 125 && ((variant == 0 && tick <= 126) || (variant == 1 && tick <= 139) || (variant == 2 && tick == 125) ||
+                                                   (variant == 3 && tick <= 139));
+                    in.ct_stale = d && (variant == 0 || variant == 1);
+                    in.ct_evidence = !in.ct_stale;
+                    in.ct_current_a = (d && (variant == 2 || variant == 3)) ? 14.0f : 0.0f;
+                    tripped = thermal_guard_tick(&s, &cfg_m, &in);
+                }
+                const int tt_m = tick - 1;
+                if (variant == 0) {
+                    TEST_CHECK(!tripped, "G3MARGIN M1 CT stale for 2 ticks at a 31 C rise does not trip (the widened margin is kept)");
+                } else if (variant == 1) {
+                    TEST_CHECK(tripped && strstr(s.detail, "rose") != NULL && tt_m >= 135 && tt_m <= 138,
+                               "G3MARGIN M1 CT lost longer than the stale reset at a 31 C rise trips on the configured margin");
+                } else if (variant == 2) {
+                    TEST_CHECK(!tripped, "G3MARGIN M1 one above-threshold current sample at a 31 C rise does not trip");
+                } else if (variant == 3) {
+                    TEST_CHECK(tripped && strstr(s.detail, "rose") != NULL && tt_m >= 134 && tt_m <= 138,
+                               "G3MARGIN M1 current at or above the threshold sustained 10 s drops the margin back to the configured value");
+                } else {
+                    TEST_CHECK(!tripped, "G3MARGIN M1 control: no CT disturbance at a 31 C rise does not trip");
+                }
+            }
+            /* sustained current from the start of the window: the current path trips at its own wait plus sustain, the same tick with the veto
+             * latch set or not (the margin never widens on a CT that shows current). */
+            int ct_tick[2] = {0, 0};
+            bool ct_by_current[2] = {false, false};
+            for (int v = 0; v < 2; v++) {
+                thermal_guard_reset(&s);
+                in = base_input();
+                in.dt_s = 1.0f;
+                in.setpoint_c = 1000.0f;
+                in.measurement_c = 100.0f;
+                in.ct_evidence = true;
+                in.ct_veto = v != 0;
+                in.ct_current_a = 14.0f;
+                in.ct_weld_threshold_a = 3.8f;
+                tripped = false;
+                for (tick = 1; tick <= 200 && !tripped; tick++) tripped = thermal_guard_tick(&s, &cfg_m, &in);
+                ct_tick[v] = tripped ? tick - 1 : -1;
+                ct_by_current[v] = tripped && strstr(s.detail, "element current") != NULL;
+            }
+            TEST_CHECK(ct_by_current[0] && ct_by_current[1] && ct_tick[0] == ct_tick[1] && ct_tick[0] >= 89 && ct_tick[0] <= 93,
+                       "G3MARGIN M1 sustained current trips through the current path at its own wait plus sustain, unchanged by the veto");
+        }
+
+        /* G3MARGIN L3: the widened margin is the configured one plus 40 C, not a multiple (a 50 C margin does not become 150 C, a 7 C margin gets 47 C). */
+        {
+            const float margins[2] = {50.0f, 7.0f};
+            for (int mi = 0; mi < 2; mi++) {
+                thermal_guard_cfg_t cfg_a = cfg_l;
+                cfg_a.runaway_margin_c = margins[mi];
+                cfg_a.off_settle_s = 10.0f;
+                thermal_guard_reset(&s);
+                in = base_input();
+                in.setpoint_c = 1000.0f;
+                in.measurement_c = 100.0f;
+                in.ct_evidence = true;
+                in.ct_veto = true;
+                in.ct_current_a = 0.0f;
+                in.ct_weld_threshold_a = 3.8f;
+                tripped = false;
+                for (tick = 1; tick <= 600 && !tripped; tick++) {
+                    in.measurement_c += 1.0f; /* 1 C per 10 s tick */
+                    tripped = thermal_guard_tick(&s, &cfg_a, &in);
+                }
+                const int want = (int)(margins[mi] + THERMAL_GUARD_MARGIN_CT_EXTRA_C);
+                TEST_CHECK(tripped && tick - 1 >= want && tick - 1 <= want + 3,
+                           "G3MARGIN L3 the widened margin is the configured margin plus 40 C (50 -> 90, 7 -> 47)");
+            }
+        }
+
+        /* G3MARGIN L5: guard 7 runs only with duty > 0, so a blind thermocouple is judged when heat comes back on: heat off 100 ticks frozen with the CT
+         * live at 0 A (nothing trips, with or without the veto), then heat on: FROZEN at the same tick with and without the veto. */
+        {
+            int trip_tick2[2] = {0, 0};
+            bool quiet_off[2] = {false, false};
+            for (int v = 0; v < 2; v++) {
+                thermal_guard_cfg_t cfg_f = {.max_temp_c = 1300.0f, .min_temp_c = -20.0f, .sanity_rate_c_per_min = 0.0f, .drift_hysteresis_c = 1000.0f};
+                thermal_guard_reset(&s);
+                in = base_input();
+                in.dt_s = 1.0f;
+                in.setpoint_c = 300.0f;
+                in.commanded_duty = 0.0f;
+                in.measurement_c = 300.0f;
+                in.ct_evidence = v != 0, in.ct_veto = v != 0, in.ct_current_a = 0.0f, in.ct_weld_threshold_a = 3.8f;
+                bool ft = false;
+                for (tick = 1; tick <= 100 && !ft; tick++) ft = thermal_guard_tick(&s, &cfg_f, &in);
+                quiet_off[v] = !ft;
+                in.commanded_duty = 1.0f;
+                for (tick = 1; tick <= 900 && !ft; tick++) ft = thermal_guard_tick(&s, &cfg_f, &in);
+                trip_tick2[v] = ft && s.reason == THERMAL_GUARD_TRIP_FROZEN ? tick - 1 : -1;
+            }
+            TEST_CHECK(quiet_off[0] && quiet_off[1] && trip_tick2[0] > 0 && trip_tick2[0] == trip_tick2[1],
+                       "G3MARGIN guard 7 catches a blind thermocouple when heat comes back on at the same tick with the CT veto active");
         }
 
         /* (e) rate-path settle = max(configured 120 s, 300 s, 2 x response), capped 900 s. The margin is out of the way

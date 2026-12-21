@@ -44,7 +44,8 @@
 #define GUARD3_CT_DECAY_S 10.0f
 #define GUARD3_CT_WAIT_S ((3.0f * GUARD3_CT_DECAY_S) > 30.0f ? (3.0f * GUARD3_CT_DECAY_S) : 30.0f) /* fully-off time before CT is judged */
 #define GUARD3_CT_STALE_RESET_S 10.0f /* L8: stale link longer than this resets the CT sustain counter */
-#define GUARD3_MARGIN_CT_BACKSTOP 3.0f /* G3MARGIN: with the zone CT proven live this run and showing no current, the absolute margin is this multiple of the configured one */
+#define GUARD3_MARGIN_UNWIDEN_S 10.0f /* G3MARGIN: current at or above the weld threshold must be sustained this long (ct_weld_s) before the widened margin drops back */
+#define GUARD3_MARGIN_DISABLED_C 1.0e8f /* a configured margin at or above this means the path is disabled; the extra never applies */
 #define GUARD3_CT_SUSTAIN_S 60.0f /* current must then stay above threshold this long */
 #define DRIFT_HYSTERESIS_C 25.0f
 #define DRIFT_PERIOD_S 600.0f
@@ -173,6 +174,7 @@ void thermal_guard_restart_windows(thermal_guard_state_t *state)
     state->runaway_prev_rate_c_per_min = 0.0f;
     state->runaway_prev_rate_valid = false;
     state->ct_weld_s = 0.0f;
+    state->g3_margin_widened = false;
     state->ct_stale_s = 0.0f;
     state->runaway_rate_settle_s = 0.0f;
     state->at_setpoint_elapsed_s = 0.0f;
@@ -638,6 +640,7 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t 
     if (in->on_off_zone) {
         state->off_window_active = false;
         state->ct_stretch_active = false;
+        state->g3_margin_widened = false;
         state->runaway_rate_baseline_valid = false;
         state->runaway_prev_rate_valid = false;
         state->ct_weld_s = 0.0f;
@@ -687,6 +690,7 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t 
             want_s = off_settle_s + (want_s - off_settle_s) * w;
             state->runaway_rate_settle_s = want_s;
             state->off_window_active = true;
+            state->g3_margin_widened = false;
             state->off_window_elapsed_s = 0.0f;
             state->runaway_baseline_c = in->measurement_c;
             state->runaway_baseline_lead_c = lead_c;
@@ -700,12 +704,25 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t 
             float delta = in->measurement_c - state->runaway_baseline_c;
             float runaway_rate_cfg = effective_f(cfg->runaway_rate_c_per_min, RUNAWAY_RATE_C_PER_MIN);
             float runaway_margin_cfg = effective_f(cfg->runaway_margin_c, RUNAWAY_MARGIN_C);
-            /* G3MARGIN: a CT seen working this run (ct_veto, the same latch as the rate path) that now reads below the weld threshold with fresh data says the
-             * relay is open: a rise above the margin is then heat still arriving (tubed reading, coast), not a weld verdict. The margin stays as a
-             * backstop against a wrong or failed sensor at GUARD3_MARGIN_CT_BACKSTOP times the configured value. A stale or lost CT (ct_evidence false) and
-             * a zone without a CT keep the configured margin. The current path above is the weld detector for these zones. */
-            if (in->ct_evidence && in->ct_veto && in->ct_current_a < in->ct_weld_threshold_a) {
-                runaway_margin_cfg *= GUARD3_MARGIN_CT_BACKSTOP;
+            /* G3MARGIN: a CT seen working this run (ct_veto, the same latch as the rate path) that reads below the weld threshold with fresh data says the
+             * relay is open: a rise above the margin is then heat still arriving (tubed reading, coast), not a weld verdict, and the margin is the
+             * configured one plus THERMAL_GUARD_MARGIN_CT_EXTRA_C (the catch-up does not scale with the user margin; a disabled margin stays disabled). Once
+             * widened it stays widened through a stale CT for no longer than GUARD3_CT_STALE_RESET_S and through current at or above the threshold
+             * until that current has been sustained GUARD3_MARGIN_UNWIDEN_S (ct_weld_s), so one stale tick or one spike does not drop it back; a CT lost
+             * for longer, or never seen live, or no CT, keeps the configured margin. The current path above is the weld detector for these zones. */
+            bool widen_now = false;
+            if (in->ct_stale) {
+                widen_now = state->g3_margin_widened && state->ct_stale_s <= GUARD3_CT_STALE_RESET_S;
+            } else if (in->ct_evidence && in->ct_veto) {
+                if (in->ct_current_a < in->ct_weld_threshold_a) {
+                    widen_now = true;
+                } else {
+                    widen_now = state->g3_margin_widened && state->ct_weld_s < GUARD3_MARGIN_UNWIDEN_S;
+                }
+            }
+            state->g3_margin_widened = widen_now;
+            if (widen_now && runaway_margin_cfg < GUARD3_MARGIN_DISABLED_C) {
+                runaway_margin_cfg += THERMAL_GUARD_MARGIN_CT_EXTRA_C;
             }
             if (state->off_window_elapsed_s >= off_settle_s && delta > runaway_margin_cfg) {
                 trip(state, THERMAL_GUARD_TRIP_RUNAWAY,
@@ -752,6 +769,7 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t 
         }
     } else {
         state->off_window_active = false;
+        state->g3_margin_widened = false;
         state->runaway_rate_baseline_valid = false;
         state->runaway_prev_rate_valid = false;
         if (in->relay_written_off) {

@@ -41,6 +41,8 @@
  * for that window. No temperature gate, no ramp-assist gate. Non-finite duty or rate = no relief. */
 #define THERMAL_GUARD_G1_RELIEF_DUTY_MIN        0.6f
 #define THERMAL_GUARD_G1_RELIEF_RATE_C_PER_MIN  0.2f
+/* G3MARGIN: added to guard 3 absolute margin while the zone CT is proven live this run and shows no current (60 C total at the default margin). */
+#define THERMAL_GUARD_MARGIN_CT_EXTRA_C         40.0f
 
 #ifdef __cplusplus
 extern "C" {
@@ -487,6 +489,7 @@ typedef struct {
     bool  runaway_prev_rate_valid;
     float ct_weld_s;                   /* g3lag: seconds of CT current with the relay commanded off */
     float ct_stale_s;                  /* g3lag L8: consecutive seconds the CT link data was stale */
+    bool  g3_margin_widened;           /* G3MARGIN: the margin carried the CT extra on the last fresh tick of this window */
     float runaway_rate_settle_s;       /* g3lag M3: rate-path settle, latched at the start of each heat-off window */
 
     /* Guard 4: at_setpoint_window_active latches true once the zone has ever

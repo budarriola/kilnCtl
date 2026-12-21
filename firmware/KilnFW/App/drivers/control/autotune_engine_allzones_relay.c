@@ -829,8 +829,10 @@ static AZ_NOINLINE bool az_rl_guard_zone(az_ws_t *w, uint8_t k, bool hi)
         gcl.runaway_margin_c = fmaxf(w->rl_g3_base[k] > 0.0f ? w->rl_g3_base[k] : 20.0f, m);
     }
     if (w->rl_vf) { gcl.runaway_margin_c = 1.0e9f; gcl.runaway_rate_c_per_min = 1.0e9f; } /* the verification window is the weld judge (it ends at the kiln limit at the latest): guard 3 would trip a healthy zone still coasting on its dead time */
-    w->rl_g3_used = gcl.runaway_margin_c; /* what the last judgment used (host tests read it) */
-    return thermal_guard_tick(&zr->guard_state, &gcl, g);
+    const bool g3_trip = thermal_guard_tick(&zr->guard_state, &gcl, g);
+    /* the margin actually in force on this tick (host tests read it): the CT extra is added while the margin is widened (a disabled margin stays disabled) */
+    w->rl_g3_used = gcl.runaway_margin_c + ((zr->guard_state.g3_margin_widened && gcl.runaway_margin_c < 1.0e8f) ? THERMAL_GUARD_MARGIN_CT_EXTRA_C : 0.0f);
+    return g3_trip;
 }
 
 /* Per zone: the relay_authority block (the per-zone gate), the limits, then the zone's own guard state. False once the run is to end. */
