@@ -13150,6 +13150,53 @@ static void test_dwell_too_hot_no_progress_bound(void)
         TEST_CHECK(timer == 0u, "the same zone as a heater zone (900 C, heat off, above the switch point) still holds the timer");
     }
     
+    /* coolend review MED-2: a ride-through zone does not hold the wait for the rest of the run (cool to 25 C in a 35 C room, one zone riding through) */
+    hot_tick_setup(&ex, 60.0f);
+    ex.ambient_c = 35.0f; ex.target_c = 25.0f;
+    ex.zones[1].active = true; ex.zones[1].rt_active = true; ex.zones[1].actual_valid = false; ex.zones[1].actual_c = NAN;
+    ended_s = -1;
+    for (int t = 0; t < 3 * 3600; t++) if (!hot_tick(&ex, 1.0f)) { ended_s = t; break; }
+    TEST_CHECK(ended_s >= 1790 && ended_s <= 1810 && ex.hot_stop_zone == 0, "MED-2: a ride-through zone is skipped: the flat kiln ends the wait at 30 min and the notice names zone 0");
+    /* MED-3: one decision. The bound follows guard 4's flags, it does not recompute them. */
+    for (int v = 0; v < 3; v++) {
+        hot_tick_setup(&ex, v == 0 ? 166.0f : 150.0f); /* v0: calibrated reading 166 C (raw 161, offset +5): the guard (raw) is in the tail */
+        ended_s = -1;
+        for (int t = 0; t < 3 * 3600; t++) {
+            ex.zones[0].guard_state.cool_active = (v != 2); /* v2: guard 4 has no open cooling window */
+            ex.zones[0].guard_state.cool_tail = (v == 0);   /* v1: guard 4 judges it by the fall rule */
+            if (!ramp_assist_dwell_too_hot_tick(&ex, 1.0f)) { ended_s = t; break; }
+        }
+        if (v == 0) TEST_CHECK(ended_s >= 1790 && ended_s <= 1810, "MED-3: calibration offset +5 C, raw 161 C: guard 4 judges the tail, so the bound ends the wait at 30 min (never a silent wait to the run cap)");
+        else TEST_CHECK(ended_s < 0, v == 1 ? "MED-3: guard 4 judging by the fall rule (cool_tail false): the bound leaves the zone to it" : "MED-3: no open guard 4 cooling window: the bound does not end the wait");
+    }
+    hot_tick_setup(&ex, 20.0f); /* target 30 C below the start and the kiln flat at ambient: guard 4 never judges the fall there */
+    ex.target_c = -10.0f;
+    ended_s = -1;
+    for (int t = 0; t < 3 * 3600; t++) if (!hot_tick(&ex, 1.0f)) { ended_s = t; break; }
+    TEST_CHECK(ended_s >= 1790 && ended_s <= 1810 && ex.zones[0].guard_state.cool_tail, "MED-3: flat at ambient with the target 30 C lower: tail rule (tiny rate), the bound ends the wait at 30 min");
+    /* MED-1: a stored (or loss-model) tau above the no-model default cannot move the switch point up */
+    hot_tick_setup(&ex, 170.0f);
+    ex.zones[0].ff_enabled = true; ex.zones[0].ff_k_dc = 1000.0f; ex.zones[0].ff_tau_s = 90000.0f;
+    waited = true;
+    for (int t = 0; t < 3 * 3600; t++) if (!hot_tick(&ex, 1.0f)) { waited = false; break; }
+    TEST_CHECK(waited && ex.hot_stop_zone == -1 && exec_zone_natural_cool_rate(&ex.zones[0], 170.0f, 20.0f) == thermal_guard_natural_cool_rate(170.0f, 20.0f, 0.0f),
+               "MED-1: tau 90000 s (a loss model cooling to 40 C): the rate is the no-model default's, 170 C flat is above the switch point, the wait goes on");
+    /* LOW-3: the record belongs to its segment (through the real get_status) */
+    {
+        static profile_exec_status_t pst;
+        s_exec.state = PROFILE_EXEC_RUNNING;
+        s_exec.hot_stop_zone = 1; s_exec.hot_stop_c = 77.0f; s_exec.hot_stop_seg = 2; s_exec.segment_index = 2;
+        profile_executor_get_status(&pst);
+        const int8_t in_seg = pst.hot_stop_zone;
+        s_exec.segment_index = 3;
+        profile_executor_get_status(&pst);
+        TEST_CHECK(in_seg == 1 && pst.hot_stop_zone == -1, "LOW-3: the status carries the hold-started record in the segment it happened in and drops it in the next");
+        s_exec.hot_stop_zone = -1; s_exec.hot_stop_seg = 0; s_exec.segment_index = 0; s_exec.state = PROFILE_EXEC_IDLE;
+        hot_tick_setup(&ex, 100.0f);
+        ex.segment_index = 3;
+        for (int t = 0; t < 1900; t++) (void)hot_tick(&ex, 1.0f);
+        TEST_CHECK(ex.hot_stop_zone == 0 && ex.hot_stop_seg == 3, "LOW-3: the bound records the segment index (3)");
+    }
 /* source pins: the executor calls the bound, run start clears the record */
     char *src = profile_executor_c_read_source();
     char *run = pe_read_control_source("profile_executor_run.c");
