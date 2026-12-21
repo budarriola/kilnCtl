@@ -42,7 +42,7 @@ assert(/azBtn\.disabled = true;/.test(ZONES) && /atBtn\.disabled = true;/.test(Z
 assert(WIZ.indexOf('kcRunStarted') < 0, 'setup wizard keeps its in-page sweep flow');
 // ---- dashboard run card
 const els = {};
-['runCard', 'runCardNotice', 'runCardCtDrift', 'runCardText', 'runCardMsg', 'runAbortBtn', 'runAcceptBtn', 'runDiscardBtn', 'runDismissBtn', 'runZonesLink'].forEach((id) => {
+['runCard', 'runCardNotice', 'runCardCtDrift', 'runCardCtNone', 'runCardText', 'runCardMsg', 'runAbortBtn', 'runAcceptBtn', 'runDiscardBtn', 'runDismissBtn', 'runZonesLink'].forEach((id) => {
   els[id] = { hidden: true, textContent: '', disabled: false, attrs: {}, setAttribute(k, v) { this.attrs[k] = v; }, getAttribute(k) { return this.attrs[k]; } };
 });
 let calls = [], answers = [], pollAt = 0, loadZ = 0, timers = [];
