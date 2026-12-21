@@ -1709,6 +1709,13 @@ void arrival_finish_short_clear_all(s_exec_state_t *ex);
 /* E3z-F3: the one definition of 'the schedule is held this tick' (the dwell-arrival wait only, NOT the ramp lock), consumed by
  * pid_update_terms_ex(). Production (profile_executor.c) and the firing-eval sim (sim_firing_eval.c) both call this;
  * test_exec_schedule_held and check_schedule_held_parity.ps1 pin it. An autotune run (bootstrap PI) is never held. */
+/* g4below: guard 4's below-band relief is refused for a zone while the hold timer is frozen waiting on it with no bounded wait: a dwell, this zone's bit in the ramp-lock lagging mask, the
+ * arrival gate not waiting. One definition for the executor's guard input, the sim guard trace and the test (third review: a source-scan of the expression could not catch && swapped for ||). */
+static inline bool exec_g4_no_relief(bool dwelling, uint8_t lagging_mask, uint8_t zi, bool arrival_waiting)
+{
+    return dwelling && ((lagging_mask >> zi) & 1u) != 0u && !arrival_waiting;
+}
+
 static inline bool exec_schedule_held_for(bool autotune_run, bool arrival_waiting)
 {
     return !autotune_run && arrival_waiting;

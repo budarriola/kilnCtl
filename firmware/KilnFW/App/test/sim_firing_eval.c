@@ -553,6 +553,10 @@ struct sfe_session {
     double sched_s;
     bool stretched_prev;
     bool wzr_on;
+    bool trace_pend;   /* g4below harness order: the trace of the previous tick waits for this tick's PID duty (see sfe_trace_flush) */
+    float trace_pend_t;
+    float trace_pend_sp[SFE_MAX_ZONES], trace_pend_rd[SFE_MAX_ZONES];
+    bool trace_pend_relay[SFE_MAX_ZONES];
     bool wzr_fin;      /* the production heating end fired: sfe_step ends the schedule */
     bool hold_heat_ended; /* peakfix part H: a peak hold ended on heat work (wzr_on sessions) */
     float wzr_fin_t_s;
@@ -761,6 +765,20 @@ static bool session_at_end(const sfe_session_t *S)
 }
 
 // One tick. True while the run continues (a tick was executed); false once the schedule is finished or timed out.
+/* Harness order (g4below, H1c). profile_executor.c computes the PID duty from THIS tick's reading (about line 2192, z->duty = pid_update(... z->actual_c ...)) and only
+ * then builds the guard input from z->duty and the same reading (about 2370 / 2471): a guard sees reading k together with the duty computed FROM reading k. This harness
+ * computes the duty of tick k from reading k-1, steps the plant, reads, and used to call the trace (the guard) with reading k and the duty from reading k-1: one tick out of
+ * step, so a fault's first out-of-band tick showed the pre-fault duty. The trace of tick k is now held and delivered after the next tick's PID with that tick's duty (the one
+ * computed from reading k); the last one is delivered at close. KILN_SFE_OLD_ORDER=1 restores the old order (measurement of the change alone). */
+static bool sfe_old_order(void) { static int v = -1; if (v < 0) v = getenv("KILN_SFE_OLD_ORDER") ? 1 : 0; return v != 0; }
+static bool sfe_new_order(const sfe_session_t *S) { return S->cfg.trace_after_pid && !sfe_old_order(); }
+static void sfe_trace_flush(sfe_session_t *S)
+{
+    if (!S->trace_pend) return;
+    S->trace_pend = false;
+    if (S->cfg.trace) S->cfg.trace(S->cfg.trace_ctx, S->trace_pend_t, S->trace_pend_sp, S->trace_pend_rd, S->duty_out, S->trace_pend_relay);
+}
+
 bool sfe_step(sfe_session_t *S)
 {
     if (S == NULL || S->done) return false;
@@ -953,6 +971,8 @@ bool sfe_step(sfe_session_t *S)
         if (S->cfg.pause_t1_s > S->cfg.pause_t0_s && wall_s >= S->cfg.pause_t0_s && wall_s < S->cfg.pause_t1_s) /* tube study: a pause sweeps every relay off */
             for (int i = 0; i < NZ; i++) relay_cmd[i] = false, S->duty_out[i] = 0.0f;
         if (infeasible_this_tick) out->infeasible_ticks++;
+
+        sfe_trace_flush(S); // the previous tick's guard trace, now with the duty computed from its reading
 
         // Stage 3: relay lag, plant.
         float sim_duty[SFE_MAX_ZONES] = { 0, 0, 0 };
@@ -1194,6 +1214,7 @@ bool sfe_step(sfe_session_t *S)
                 const zone_runtime_t *zr = &s_exec.zones[i];
                 g_tick_info.g1_defer[i] = arrival_g1_defer_tick(&s_exec.zones[i], arrival_wait, dt_s) || weak_release_g1_defer_tick(&s_exec, (uint8_t)i, dt_s); /* as the executor's guard input */
                 g_tick_info.finish_short[i] = zr->finish_short && zr->finish_short_seg == s_exec.segment_index;
+                g_tick_info.g4_no_relief[i] = exec_g4_no_relief(!in_ramp, s_exec.ramp_lock_lagging_mask, (uint8_t)i, arrival_wait); /* as the executor's guard input */
                 g_tick_info.pid_frozen[i] = zr->pid_state.freeze_latched;
                 { exec_guard_wire_t gw; exec_guard_wire(&s_exec, (uint8_t)i, true, arrival_wait, ra_stretched, band, S->ctl_reading[i], S->last_reading[i], &gw); g_tick_info.drift_below_c[i] = gw.drift_below_c; }
             }
@@ -1205,7 +1226,16 @@ bool sfe_step(sfe_session_t *S)
             g_tick_info.meas_c[i] = (i < NZ) ? (S->invalid[i] ? NAN : S->last_reading[i]) : 0.0f;
             g_tick_info.lead_c[i] = (i < NZ) ? (S->invalid[i] ? 0.0f : S->ctl_reading[i] - S->last_reading[i]) : 0.0f;
         }
-        if (S->cfg.trace) S->cfg.trace(S->cfg.trace_ctx, wall_s, S->sp_arr, S->cfg.tc_ident_legacy ? S->ctl_reading : S->last_reading, S->duty_out, S->relay_state);
+        if (S->cfg.trace) {
+            if (!sfe_new_order(S)) S->cfg.trace(S->cfg.trace_ctx, wall_s, S->sp_arr, S->cfg.tc_ident_legacy ? S->ctl_reading : S->last_reading, S->duty_out, S->relay_state);
+            else {
+                S->trace_pend = true;
+                S->trace_pend_t = wall_s;
+                memcpy(S->trace_pend_sp, S->sp_arr, sizeof(S->trace_pend_sp));
+                memcpy(S->trace_pend_rd, S->cfg.tc_ident_legacy ? S->ctl_reading : S->last_reading, sizeof(S->trace_pend_rd));
+                memcpy(S->trace_pend_relay, S->relay_state, sizeof(S->trace_pend_relay));
+            }
+        }
 
         if (ra) {
             // advance the schedule clock: commanded rate when the lock is clear and no arrival wait, the stretch rate while stretched
@@ -1420,6 +1450,7 @@ bool sfe_close(sfe_session_t *S)
     const float ambient_c = S->ambient_c; (void)ambient_c;
     const bool adapt_on = S->adapt_on;
     const int cur_phase = S->cur_phase;
+    sfe_trace_flush(S); // the last tick's trace (its duty is the one the last PID computed)
     session_free_trace(S);
     out->ticks = S->t;
     out->total_s = (float)S->t * dt_s;

@@ -11516,6 +11516,44 @@ static void test_guard3_call_sites_in_executor_loop(void)
     free(code);
 }
 
+/* g4below M1 (third review: behavioural, not a substring scan): the guard input g4_no_relief is exec_g4_no_relief(): true only while the hold timer is frozen on this zone with no bounded wait
+ * (dwelling, this zone's bit in the ramp-lock lagging mask, the arrival gate not waiting). The tick loop is not host-drivable, so the truth table is tested on the shared helper and the
+ * executor's call site is pinned to pass it the three live inputs. */
+static void test_g4_no_relief_wiring(void)
+{
+    TEST_SECTION("g4below: the executor feeds g4_no_relief = exec_g4_no_relief(dwelling, lagging mask, zone, arrival waiting)");
+    int bad = 0;
+    for (int d = 0; d < 2; d++)
+        for (int m = 0; m < 2; m++)
+            for (int w = 0; w < 2; w++) {
+                const bool want = d == 1 && m == 1 && w == 0;
+                if (exec_g4_no_relief(d == 1, m ? (uint8_t)(1u << 2) : (uint8_t)0x03, 2, w == 1) != want) bad++;
+            }
+    TEST_CHECK(bad == 0, "g4_no_relief is true only when dwelling AND this zone is in the lagging mask AND the arrival gate is not waiting (all 8 combinations; && swapped for || fails)");
+    TEST_CHECK(exec_g4_no_relief(true, 0x04, 2, false) && !exec_g4_no_relief(true, 0x04, 1, false), "g4_no_relief reads this zone's own bit of the lagging mask");
+    char *text = profile_executor_c_read_source();
+    if (!text) { TEST_CHECK(false, "could not locate drivers/control/profile_executor.c to source-scan"); return; }
+    char *code = pe_strip_c_comments(text);
+    free(text);
+    if (!code) { TEST_CHECK(false, "malloc for the comment-stripped profile_executor.c failed"); return; }
+    const char *p = strstr(code, ".g4_no_relief");
+    TEST_CHECK(p != NULL, "MUST GO RED if the executor stops filling g4_no_relief");
+    if (p) {
+        const char *e = strchr(p, ',');
+        const char *e2 = e ? strchr(e + 1, ',') : NULL;
+        const char *e3 = e2 ? strchr(e2 + 1, ',') : NULL;
+        const char *e4 = e3 ? strchr(e3 + 1, ',') : NULL;
+        char expr[256];
+        size_t n = e4 ? (size_t)(e4 - p) : 0;
+        if (n >= sizeof expr) n = sizeof expr - 1;
+        memcpy(expr, p, n);
+        expr[n] = 0;
+        TEST_CHECK(strstr(expr, "exec_g4_no_relief(s_exec.dwelling, s_exec.ramp_lock_lagging_mask, zi, arrival_waiting_this_tick)") != NULL,
+                   "the executor passes exec_g4_no_relief the live dwelling flag, the ramp-lock lagging mask, the zone index and this tick's arrival wait");
+    }
+    free(code);
+}
+
 /* ctnormdrift: the stored-normal drift notice, driven through guard3_fill_input() exactly as the executor tick does (1 s per call). */
 static void ctn_setup(float stored_a, float live_a)
 {
@@ -21920,6 +21958,7 @@ void run_test_profile_executor_prestart(void)
     test_tcdrop_fast_fall_ride_through();
     test_tcdrop_review_round1();
     test_tcdrop_rtct_window_ignores_held_ticks();
+    test_g4_no_relief_wiring();
     test_tcdrop_delta_sources();
     test_d71_review_fixes();
     test_rtlimit_summed_ride_through_limit();

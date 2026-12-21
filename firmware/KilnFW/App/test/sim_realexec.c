@@ -6,7 +6,10 @@
 #define RX_PIN_BRN_C0 (-1.21)
 #define RX_PIN_BRN_C1 (-0.45)
 #define RX_PIN_BRN_C2 (-0.46)
-#define RX_PIN_BRS_T 18122.0
+#define RX_PIN_BRS_H 10.043
+#define RX_PIN_BRS_C0 (-0.40)
+#define RX_PIN_BRS_C1 (-0.47)
+#define RX_PIN_BRS_C2 (-0.37)
 #define RX_PIN_DEAD_T 14434.0
 // sim_realexec -- fires a profile on the simulated kiln plant by running the REAL profile executor, tick by tick.
 // docs/sim/REALEXEC_HARNESS.md.
@@ -629,7 +632,7 @@ static int rx_selfcheck(void)
     static const rx_sc_row_t rows[] = {
         {"c6h10",    false, 300.0f, RX_PIN_C6H10_H,  {RX_PIN_C6H10_C0,  RX_PIN_C6H10_C1,  RX_PIN_C6H10_C2},  0, 0.0},
         {"brtf6nom", false, 400.0f, RX_PIN_BRN_H,    {RX_PIN_BRN_C0,    RX_PIN_BRN_C1,    RX_PIN_BRN_C2},    0, 0.0},
-        {"brtf6slow",false, 400.0f, 0.0,             {0, 0, 0},                                              4, RX_PIN_BRS_T},
+        {"brtf6slow",false, 400.0f, RX_PIN_BRS_H,    {RX_PIN_BRS_C0,    RX_PIN_BRS_C1,    RX_PIN_BRS_C2},    0, 0.0},
         {"dead600",  true,  300.0f, 0.0,             {0, 0, 0},                                              1, RX_PIN_DEAD_T},
     };
     for (unsigned k = 0; k < sizeof(rows) / sizeof(rows[0]); k++) {

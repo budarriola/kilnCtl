@@ -51,6 +51,8 @@ static float s_kiln_max_c = 1300.0f; /* the owner kiln: zone max_temp_c and (ass
 #define S8_LIMIT 33.3f       /* SaftyFW S8 as the S3 evaluator models it (SFE_S8_LIMIT_C_PER_MIN) */
 static bool s_verbose;
 static double s_sched_cap = 600.0;
+static double s_g4d_t0, s_g4d_t1; /* KILN_G4_DUMP=t0,t1 */
+static bool s_g4_norelief_off; /* g4below M2 measurement: the executor's g4_no_relief guard input is not fed (the study compares both) */
 static float s_noise_c = 0.3f; /* TC reading noise (1 sigma, C), the E3Q harness value; KILN_TUBE_NOISE overrides */
 static bool s_ct_force; /* the weld-in-cool rows run with the production CT path both off and on */
 static double s_cool_c_h;         /* KILN_TUBE_COOL_C_PER_H: programmed cool after the cone schedule's last hold; 0 = free cool (schedule ends) */
@@ -519,6 +521,7 @@ static void guard_trace(void *vctx, float t_s, const float sp[SFE_MAX_ZONES], co
             c.drift_hysteresis_c = mirror_drift_band(0.0f, false, g->cmp ? g->cmp->lead[i] : 0.0f);
         }
         c.cross_zone_max_delta_c = g->cross_zone_delta_c, c.cross_zone_period_s = g->cross_zone_period_s;
+        if (getenv("KILN_G4_ONLY")) { c.runaway_margin_c = 1.0e9f; c.runaway_rate_c_per_min = 1.0e9f; c.cross_zone_max_delta_c = 0.0f; } /* g4drift: guard 4 judged alone among the ESP guards (3 and 8 masked; the Pico guards stay) */
         /* g3lag: the PRODUCTION guard 3 (thermal_guard.c) gets the zone's measured first response as response_time_s
          * (s_g3k > 0 = "on"; 0 = response unknown -> its 300 s default). The old prototype formula is gone. */
         float resp_s = (s_g3k > 0.0f && g->l_meas[i] > 0.0f) ? g->l_meas[i] : 0.0f;
@@ -561,6 +564,7 @@ static void guard_trace(void *vctx, float t_s, const float sp[SFE_MAX_ZONES], co
         in.peer_c = raw, in.peer_ok = pok, in.peer_count = (uint8_t)g->nz, in.peer_index_self = (uint8_t)i;
         if (ti->valid) {
             in.finish_short = ti->finish_short[i], in.g1_defer = ti->g1_defer[i], in.g2_ramp_defer = !ti->dwelling;
+            in.g4_no_relief = ti->g4_no_relief[i] && !s_g4_norelief_off;
             in.slow_climb_ok = ti->ramp_lock_held || ti->stretched || ti->arrival_waiting;
         }
         if (thermal_guard_tick(&g->gs[i], &c, &in)) {
@@ -575,6 +579,18 @@ static void guard_trace(void *vctx, float t_s, const float sp[SFE_MAX_ZONES], co
             thermal_guard_clear(&g->gs[i]); /* count mode: keep evaluating */
         }
         g->prev_sp[i] = sp[i];
+    }
+    if (s_g4d_t1 > s_g4d_t0 && g->st) { /* g4drift: 60 s means per zone in [t0,t1] (KILN_G4_DUMP=t0,t1): setpoint, raw reading, compensated reading, element E, sensor node S, duty, guard 4 clock */
+        static double q[NZ][6]; static int qn;
+        for (int i = 0; i < g->nz; i++) { q[i][0] += sp[i]; q[i][1] += raw[i]; q[i][2] += rd[i]; q[i][3] += g->st->zone[i].element_c; q[i][4] += g->st->zone[i].sensor_node_c; q[i][5] += duty[i]; }
+        if (++qn == 60) {
+            if (t_s >= s_g4d_t0 && t_s <= s_g4d_t1) {
+                printf("G4D t=%5.0f", t_s);
+                for (int i = 0; i < g->nz; i++) printf(" | z%d sp %.1f raw %.1f cmp %.1f E %.1f S %.1f du %.2f g4 %.0f%s", i, q[i][0] / 60, q[i][1] / 60, q[i][2] / 60, q[i][3] / 60, q[i][4] / 60, q[i][5] / 60, (double)g->gs[i].at_setpoint_elapsed_s, g->gs[i].cool_active ? "c" : "");
+                printf("\n");
+            }
+            memset(q, 0, sizeof(q)); qn = 0;
+        }
     }
     g->have_prev = true;
     { /* g12study: one second of the CT model and the shadow detector (K4 closed until the first trip opens it) */
@@ -632,7 +648,7 @@ static void guard_trace(void *vctx, float t_s, const float sp[SFE_MAX_ZONES], co
     }
     pi.any_current_present = g->st ? any_cur : any_on;
     pi.dt_s = 1.0f;
-    if (safety_guards_tick(&g->ps, &g->pc, &pi)) {
+    if (safety_guards_tick(&g->ps, &g->pc, &pi) && !getenv("KILN_G4_NOPICO")) { /* KILN_G4_NOPICO=1 (g4drift): the Pico trips are not recorded, so guard 4's own delay shows */
         gctx_event(g, t_s, -1, (int)g->ps.reason, true, g->ps.detail);
         safety_guards_reset(&g->ps);
     }
@@ -1114,7 +1130,7 @@ static void firing(const study_cfg_t *sc, const sfe_zone_t z[SFE_MAX_ZONES], boo
     cfg.tc_cfg_tau_s = sc->cmp == CMP_FIXED ? sc->tau : 0.0f, cfg.tc_ident_legacy = false; /* production path */
     s_tube_declared = sc->tc == SIM_OWNER_TC_TUBE && !getenv("KILN_FTC_NOTUBEFLOOR");
     gctx_init(&g, nzr, &cmp, sc->tau, z);
-    cfg.trace = guard_trace, cfg.trace_ctx = &g;
+    cfg.trace = guard_trace, cfg.trace_ctx = &g, cfg.trace_after_pid = true; /* g4below: the guard sees the duty computed from the same reading, as the firmware does */
     memset(&s_tcd, 0, sizeof(s_tcd));
     s_tcd.first_rt_t = -1.0;
     ftc_reset();
@@ -2908,6 +2924,23 @@ static void tcd_pin_lid(const char *name, float w_per_c, float at_c, fire_out_t 
     printf("  pin %-44s trip=%d held=%d/%d rt=%d\n", name, (int)o->tripped, o->held_ev, o->held_longest_s, o->rt_entries);
     TEST_CHECK(o->injected, name);
 }
+/* g4below (H1): a reading that falls out of the band for good must still reach guard 4 at dev's time. The harness gives the guard the duty computed from the SAME reading
+ * (sfe_cfg.trace_after_pid, the executor's order), so the fault's first out-of-band tick carries the duty the firmware would have. The J7 zone has no ride-through
+ * (guard 4 at 615 s on dev, 961 C true peak); a one-zone kiln has no cross-check (guard 4 at 601 s on dev, 964 C). Dev, same order: 615 and 601 s. A relief that took
+ * these over (guard 1 at 819 s, the Pico at 784 s were measured on the first draft) would lengthen excess-heat detection. Default run (about 10 s). */
+static void part_falselow_pins(void)
+{
+    fire_out_t o, b;
+    printf("\n## g4below: permanent false-low step -200 C, guard 4 at dev's time\n");
+    s_tcd_hold = true;
+    tcd_pin_one("falselow -200 C step, J7 zone", 1, 0x2, TCD_STEP, 200.0f, 0, 900.0f, false, &o, &b);
+    TEST_CHECK(o.tripped && o.trip_reason == THERMAL_GUARD_TRIP_DRIFT && !o.trip_pico && o.trip_t >= 613.0 && o.trip_t <= 617.0 && o.rt_entries == 0,
+               "g4below: permanent -200 C step on the J7 zone: guard 4 trips at dev's 615 s (not later, not another guard)");
+    tcd_pin_one("falselow -200 C step, one-zone kiln", 0, 0x1, TCD_STEP, 200.0f, 0, 900.0f, true, &o, &b);
+    TEST_CHECK(o.tripped && o.trip_reason == THERMAL_GUARD_TRIP_DRIFT && !o.trip_pico && o.trip_t >= 599.0 && o.trip_t <= 603.0,
+               "g4below: permanent -200 C step on a one-zone kiln: guard 4 trips at dev's 601 s, before the Pico");
+}
+
 static void part_tcdpins(void)
 {
     printf("\n## tcdrop pins (the reading hold as built; the last group runs with the hold OFF = the behaviour before it)\n");
@@ -3285,6 +3318,19 @@ static void part_ownerreal(void)
         bool fz_on;
         if (!gains_for(2, z, &fz_on)) { printf("  no accepted gains\n"); continue; }
         printf("\n| firing | arm | peak C | finished | end of hold (h) | trips (count mode) | first trip | peak S bot/mid/top (C) | cone S bot/mid/top | cone meas bot/mid/top | cone @C bot/mid/top | max spread (C) | peak S - target (C) |\n|---|---|---|---|---|---|---|---|---|---|---|---|---|\n");
+        if (getenv("KILN_G4_BRTF6")) { /* g4drift row 2: the catalogue profile BRTF6 (316 C/h to 1083 C, 111 C/h to 1222 C, hold 0) with these autotune gains and the weak release (KILN_SFE_WZR=1) */
+            const sfe_seg_t seg[2] = {{316.0f, 1083.0f, 0.0f}, {111.0f, 1222.0f, 0.0f}};
+            fire_out_t o;
+            s_dwell1s_seg = 1;
+            firing(&k_cfgs[2], z, fz_on, seg, 2, NULL, 0.0, cone_index("6"), 60.0, &o);
+            s_dwell1s_seg = -1;
+            char sh[200];
+            trip_summary(&o.g, -1.0, 1e18, sh, sizeof(sh));
+            printf("BRTF6 %s: finished %s end %.2f h trips %s\n", vn[v], o.cone_ok ? "yes" : "NO", o.t_end / 3600.0, sh);
+            print_trips(&o.g, 1e18);
+            TEST_CHECK(o.g.esp_by[THERMAL_GUARD_TRIP_DRIFT] == 0, "g4below: BRTF6 on the slow owner_real kiln (KILN_G4_BRTF6=1, KILN_SFE_WZR=1): a healthy weakest zone at the duty rail climbing slower than planned gets no guard 4 trip");
+            continue;
+        }
         static const char *const an[2] = {"hold 0, ramps only", "hold 10, designed peak"};
         for (int fi = 0; fi < 3; fi++) {
             for (int arm = getenv("KILN_OWNERREAL_ARM1ONLY") ? 1 : 0; arm < 2; arm++) {
@@ -3710,6 +3756,7 @@ static bool s_wt_fs_on;
 static fault_spec_t s_wt_fault_req; /* a fault the wtop row injects into the run (KILN_WT_FAULT=dead|half or a pin); f == F_NONE: none */
 static double s_wt_pin_delay_s;     /* first trip after the injection: seconds after it (-1 none), and its guard name */
 static char s_wt_pin_guard[24];
+static int s_wt_pin_trips[3]; /* wt7_row: the guard trips of its three columns (weak release off / ON with the heating end / ON alone) */
 static wt_res_t wt_fire(const sfe_zone_t z[SFE_MAX_ZONES], bool fz_on, const wt_gain_t *gg, const sfe_seg_t *seg, int ns, int cone_idx, float rate, int witness_seg)
 {
     if (gg) for (int i = 0; i < NZ; i++) s_fz[i] = gg->fz[i];
@@ -3955,6 +4002,7 @@ static void wt7_row(const wt7_case_t *c)
         if (!r[k].ok) { printf(" DID NOT FINISH | |"); continue; }
         printf(" tail %+.2f / %+.2f / %+.2f ; hold %+.2f / %+.2f / %+.2f | %.2f%s |", r[k].offt[0], r[k].offt[1], r[k].offt[2], r[k].offo[0], r[k].offo[1], r[k].offo[2], r[k].t_end_h, k && r[k].t_fix_h > 0.0 ? "*" : "");
     }
+    for (int q = 0; q < 3; q++) s_wt_pin_trips[q] = r[q].trips;
     printf(" %s%d (%d) / %s%d (%d) / %s%d (%d) | engagements A / B %d / %d | B label-cone local (old unit) %+.2f / %+.2f / %+.2f |\n", r[0].trips_capped ? ">=" : "", r[0].trips, r[0].trips_pre, r[1].trips_capped ? ">=" : "", r[1].trips, r[1].trips_pre, r[2].trips_capped ? ">=" : "", r[2].trips, r[2].trips_pre, r[1].eng, r[2].eng, (r[2].off[0] - plan) * unit, (r[2].off[1] - plan) * unit, (r[2].off[2] - plan) * unit);
     if (c->ext_min != 0.0f && r[2].ok) printf("  (the same row scored against the EXTENDED plan, firing-cone local cones: off %+.2f / %+.2f / %+.2f, B %+.2f / %+.2f / %+.2f)\n", r[0].offf[0], r[0].offf[1], r[0].offf[2], r[2].offf[0], r[2].offf[1], r[2].offf[2]);
     for (int k = 1; k < 3; k++) {
@@ -3973,7 +4021,7 @@ static void wt_fault_pins(void)
     s_wt_fault_req.f = F_DEAD, s_wt_fault_req.zone = 0, s_wt_fault_req.at_c = 1150.0f;
     { wt7_case_t c = {"slow BRTF6, dead element in zone 0 at 1150 C", 2, 0.0f, NULL, -1, bp, 0, false}; wt7_row(&c); }
     printf("  pin slow BRTF6: first trip after the fault %s at +%.0f s\n", s_wt_pin_guard, s_wt_pin_delay_s);
-    TEST_CHECK(strstr(s_wt_pin_guard, "G1") != NULL && s_wt_pin_delay_s >= 250.0 && s_wt_pin_delay_s <= 380.0, "wtop: slow BRTF6, dead element in a zone that is not a current candidate: the deferral does not reach it, guard 1 catches it at about +316 s");
+    TEST_CHECK(strstr(s_wt_pin_guard, "G1") != NULL && s_wt_pin_delay_s >= 150.0 && s_wt_pin_delay_s <= 380.0, "wtop: slow BRTF6, dead element in a zone that is not a current candidate: the deferral does not reach it, guard 1 catches it at +317 s with relief forced off, +170 s with relief on (window timing: dev count-mode guard 4 trip at 19047 s clears the zone state)");
     s_wt_fault_req.zone = 2, s_wt_fault_req.at_c = 1220.0f;
     { wt7_case_t c = {"slow plain cone 10, dead element in zone 2 at 1220 C", 2, 0.0f, NULL, -1, -1, 2, false}; wt7_row(&c); }
     printf("  pin slow cone 10: first trip after the fault %s at +%.0f s\n", s_wt_pin_guard, s_wt_pin_delay_s);
@@ -4210,6 +4258,39 @@ static void part_rehearse(void)
         }
     }
 }
+
+/* g4below row 2, default run: the slow owner_real BRTF6 firing (weak release ON, the executor's WP-WZ rule) used to abort at 5.29 h with a guard 4 drift trip of the healthy weakest zone
+ * (dev: 0 / 1 / 1 trips in the three columns of the wtop table; the third column is the release alone). With the below-band relief all three columns have no guard trip. */
+static void part_row2_pin(void)
+{
+    printf("\n## g4below row 2: slow BRTF6, weak release\n");
+    int bp = -1;
+    for (size_t k = 0; k < sizeof(k_wt_prof) / sizeof(k_wt_prof[0]); k++) if (!strcmp(k_wt_prof[k].code, "BRTF6")) bp = (int)k;
+    wt7_case_t c = {"slow BRTF6 (g4below pin)", 2, 0.0f, NULL, -1, bp, 0, false};
+    wt7_row(&c);
+    TEST_CHECK(bp >= 0 && s_wt_pin_trips[0] == 0 && s_wt_pin_trips[1] == 0 && s_wt_pin_trips[2] == 0,
+               "g4below: slow owner_real BRTF6 with the weak release (heating end and release alone): no guard trip, a healthy weakest zone at the rail is no drift fault (dev: guard 4 at 5.29 h)");
+}
+
+/* g4below M2 (third review): a step segment to a peak (1000 C/h to 1222 C, hold 0) on the slow owner_real kiln with its weak zone, ramp assist and the weak-zone release (WP-WZ) on, with the
+ * executor's g4_no_relief input fed (production) and not fed. The leads wait at the peak for the laggard while the hold clock is frozen; their waiting is the over-heat work in cone units
+ * (cone offset S, bottom / mid / top; the zone that is not the laggard reads positive) and the gate wait / lock hours. Printed, not pinned. KILN_WT_SECTIONS=8 KILN_TUBE_PART=wtop. */
+static void wt_g4_m2(void)
+{
+    const wt_gain_t *g = wt_gains(2, 0.0f);
+    printf("\n### 8. g4below M2: step segment to a peak, slow owner_real (weak zone), ramp assist + WP-WZ release on, g4_no_relief fed vs not fed\n");
+    if (!g) { printf("no gains\n"); return; }
+    const sfe_seg_t seg[2] = {{100.0f, 600.0f, 0.0f}, {1000.0f, 1222.0f, 0.0f}};
+    wt_print_hdr();
+    for (int off = 0; off < 2; off++) {
+        s_g4_norelief_off = off != 0, s_owner_variant = 2, s_wt_wzr = true, s_wt_dwell0 = true;
+        wt_res_t r = wt_fire(g->z, g->fz_on, g, seg, 2, cone_index("6"), 1000.0f, -1);
+        wt_print(off ? "step peak, g4_no_relief NOT fed" : "step peak, g4_no_relief fed (production)", "ON", "-", &r);
+        printf("  guard 4 drift trips (ESP): %d; all guard trips %d\n", s_wt_o.g.esp_by[THERMAL_GUARD_TRIP_DRIFT], r.trips);
+    }
+    s_g4_norelief_off = false, s_wt_wzr = false, s_owner_variant = -1;
+}
+
 static void part_wtop(void)
 {
     const char *se = getenv("KILN_WT_SECTIONS");
@@ -4303,6 +4384,7 @@ static void part_wtop(void)
         }
     }
     if (WT_SEC('7')) { wt7_all(); wt_fault_pins(); }
+    if (se && strchr(se, '8')) wt_g4_m2(); /* only when asked: KILN_WT_SECTIONS=8 */
     #undef WT_SEC
 }
 
@@ -4315,6 +4397,7 @@ int main(void)
     s_m1_t_test_c = 0.0f; /* the study runs the engine's own default T_test (0.70 x the kiln max) */
     if (getenv("KILN_TUBE_TTEST")) s_m1_t_test_c = (float)atof(getenv("KILN_TUBE_TTEST")); /* explicit T_test for the owner_real part (0.85 x 1300 = 1105 reproduces the old default) */
     if (getenv("KILN_TUBE_MAXRAMP")) s_max_ramp_env = (float)atof(getenv("KILN_TUBE_MAXRAMP"));
+    if (getenv("KILN_G4_DUMP")) sscanf(getenv("KILN_G4_DUMP"), "%lf,%lf", &s_g4d_t0, &s_g4d_t1);
     if (getenv("KILN_TUBE_DUMP")) sscanf(getenv("KILN_TUBE_DUMP"), "%lf,%lf", &s_dump_t0, &s_dump_t1);
     if (getenv("KILN_TUBE_SCHED_CAP")) s_sched_cap = atof(getenv("KILN_TUBE_SCHED_CAP"));
     if (getenv("KILN_TUBE_CTDECAY")) s_ct_decay_s = (float)atof(getenv("KILN_TUBE_CTDECAY"));
@@ -4353,6 +4436,8 @@ int main(void)
     if (part_explicit("tcdflap")) part_tcdrop_flap();
     if (part_explicit("tcdreal")) part_tcdrop_real();
     if (part_explicit("tcdpins")) part_tcdpins();
+    if (part_on("falselow")) part_falselow_pins();
+    if (part_on("row2")) part_row2_pin();
     if (part_on("tubefloor")) part_tubefloor_pins();
     if (part_explicit("frozentc")) { if (ftc_rows_on("faults")) part_frozentc_faults(); if (ftc_rows_on("stick")) part_frozentc_stick(); if (ftc_rows_on("healthy")) part_frozentc_healthy(); if (ftc_rows_on("half")) part_frozentc_half(); }
     printf("\n## g12study: CT shadow detector, false fires over every firing of this run (%ld firings, %ld zone-seconds of usable on-time)\n\n| N (usable on-seconds) |", s_ct12_runs, s_ct12_usable_s);

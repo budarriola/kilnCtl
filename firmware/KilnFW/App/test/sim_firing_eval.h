@@ -247,6 +247,7 @@ typedef struct {
     sfe_checkpoint_t cp;
     sfe_adapt_t    adapt;       /* flags 0 = no adaptation (fixed gains) */
     sfe_trace_cb   trace;
+    bool           trace_after_pid; /* g4below: deliver each tick's trace after the NEXT tick's PID, so the duty paired with reading k is the one computed from reading k (the executor's order); default false = the identification pairing (duty computed from reading k-1). KILN_SFE_OLD_ORDER=1 forces false. */
     void          *trace_ctx;
     sfe_reading_hook_t reading_hook; /* NULL = none (see the typedef) */
     void          *reading_hook_ctx;
@@ -351,6 +352,7 @@ typedef struct {
     float drift_below_c[SFE_MAX_ZONES];  /* guard 4: the wider band BELOW the setpoint of a RELEASED weak zone (exec_guard_wire, production), 0 otherwise */
     bool  g1_defer[SFE_MAX_ZONES];       /* arrival_g1_defer_tick() */
     bool  finish_short[SFE_MAX_ZONES];   /* z->finish_short && z->finish_short_seg == segment_index */
+    bool  g4_no_relief[SFE_MAX_ZONES];   /* profile_executor.c guard input g4_no_relief: dwelling, this zone holds the ramp lock, the arrival gate is not waiting */
     bool  pid_frozen[SFE_MAX_ZONES];     /* E3z-F3: the PID's held-schedule integral freeze is latched (pid_state_t.freeze_latched) */
     /* A1 (always filled, even without ramp_assist): this tick's MEASURED reading per zone (the thermocouple, what the guards read and every metric
      * should score) and the sheath lead (controller reading minus measured, 0 at tau 0). The trace callback's reading_c is the identification series:

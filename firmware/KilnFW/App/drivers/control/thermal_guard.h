@@ -388,6 +388,9 @@ typedef struct {
     /* EA C3 finish-short latch (owner 2026-11-19): guard 1 demands no rise from this zone. Guard 2,
      * guard 7 and every other guard are unchanged. The executor clears it per the latch rules. */
     bool finish_short;
+    /* g4below: the executor's hold timer is frozen waiting on this zone and no bounded wait is in force (a dwell, this zone holds the ramp lock, the arrival gate is not
+     * waiting): guard 4's below-band relief is refused, so a frozen hold can never wait without bound on a laggard that climbs 0.6 C/min. Default false. */
+    bool g4_no_relief;
     /* EA-14: executor sets this while the arrival hold's stall window is still filling (bounded 300 s):
      * a guard 1 rise shortfall is not tripped, the window just slides. Default false. */
     bool g1_defer;
@@ -539,6 +542,12 @@ typedef struct {
     bool  drift_in_band; /* coolend: guard 4's own answer this tick: the reading is within its drift band of the setpoint (the executor bound skips such zones) */
     bool  cool_tail_live; /* coolend: heat off, above the band and judged by the tail rule: true from the window start until the zone is in band / heat on / not above (stays true between two passing windows, so the executor bound reads a stable flag) */
     bool  cool_tail; /* coolend: this window is judged by "not rising" (model term under 0.5 C) */
+    float g4b_slow_c; /* g4below: 20 s moving average of the reading; the tick the zone leaves the band is compared with it (a reading that fell is no slow zone) */
+    bool  g4b_slow_valid;
+    bool  g4b_prev_rail; /* g4below: the last in-band tick was at the rail (duty / rail >= THERMAL_GUARD_G12_AT_RAIL_FRAC, relay not held off) */
+    uint8_t g4b_since; /* g4below: ticks since the last period boundary that granted relief (255 = none this excursion) */
+    uint8_t g4b_fall_n; /* g4below: consecutive finite ticks with the reading more than G4_BELOW_FELL_C under its 20 s average */
+    bool  g4b_relief_ok; /* g4below: this excursion left the band at the rail with a reading that had not fallen; false from reset, cleared inside the band */
     /* Guard 4's arming backstop -- cumulative time spent NOT actively
      * demanding heat (commanded_duty below progress_duty_min, the same
      * threshold guard 1 uses), accumulated regardless of at_setpoint_

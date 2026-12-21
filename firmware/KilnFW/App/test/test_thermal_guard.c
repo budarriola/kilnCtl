@@ -1,3 +1,4 @@
+#include <stdlib.h>
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
@@ -971,12 +972,293 @@ static void test_g12_window_average(void)
     }
 }
 
+
+/* g4below: guard 4's below-band drift clock restarts when the zone was at its rail (duty / rail >= 0.85) on every tick of one drift period and its reading rose
+ * at least G4_BELOW_RISE_C (6 C, 60 s means) over it. Settle at 300 C, drop the reading to 200 C (100 C below, past the band), 10 s ticks, 60 ticks = one period. */
+typedef struct {
+    float slope;        /* reading rise per tick after the exit */
+    float duty;         /* commanded duty on every tick (the pre-band tick too, unless pre_duty >= 0) */
+    float pre_duty;     /* duty on the last in-band tick, < 0 = same as duty */
+    float duty_rail;    /* 0 = base_input's */
+    int low_tick;       /* one tick at duty 0.8 of that duty (or held off / NaN, below) */
+    int low_kind;       /* 0 duty 0.8, 1 relay held off, 2 NaN reading */
+    int resume_tick;    /* thermal_guard_restart_windows before this tick, 0 = none */
+    bool healthy;       /* true: the setpoint runs away from a flat-then-climbing reading; false: the reading itself falls out of the band */
+    bool no_relief;     /* the executor flag: the hold timer waits on this zone with no bounded wait */
+    int ticks;
+} g4b_opt_t;
+
+/* One zone, guard 4 alone (guards 1, 3 and 7 masked), setpoint 300 once settled; tick 0 is in band, the exit is tick 1. Returns the trip tick or -1. */
+static int g4b_go(const g4b_opt_t *o, thermal_guard_trip_t *reason)
+{
+    thermal_guard_cfg_t cfg = {.max_temp_c = 1300.0f, .min_temp_c = -20.0f, .sanity_rate_c_per_min = 0.5f, .runaway_margin_c = 1e9f, .runaway_rate_c_per_min = 1e9f, .progress_window_s = 1.0e9f, .frozen_window_s = 1.0e9f}; /* guards 1, 3 and 7 inert: guard 4 alone */
+    thermal_guard_state_t s;
+    thermal_guard_reset(&s);
+    thermal_guard_input_t in = base_input();
+    if (o->duty_rail > 0.0f) in.duty_rail = o->duty_rail;
+    const float start = o->healthy ? 200.0f : 300.0f;
+    in.setpoint_c = start;
+    in.measurement_c = start;
+    in.commanded_duty = o->pre_duty >= 0.0f ? o->pre_duty : o->duty;
+    (void)thermal_guard_tick(&s, &cfg, &in); /* settled, in band */
+    float t = 200.0f;
+    for (int i = 1; i <= o->ticks; i++) {
+        if (o->resume_tick == i) thermal_guard_restart_windows(&s);
+        in.setpoint_c = 300.0f;
+        in.measurement_c = t;
+        in.commanded_duty = o->duty;
+        in.relay_held_off = false;
+        in.g4_no_relief = o->no_relief;
+        if (i == o->low_tick) {
+            if (o->low_kind == 0) in.commanded_duty = 0.8f * (o->duty_rail > 0.0f ? o->duty_rail : 1.0f);
+            else if (o->low_kind == 1) in.relay_held_off = true;
+            else in.measurement_c = NAN;
+        }
+        if (thermal_guard_tick(&s, &cfg, &in)) {
+            if (reason) *reason = s.reason;
+            return i;
+        }
+        t += o->slope;
+    }
+    return -1;
+}
+
+static void test_g4below(void)
+{
+    thermal_guard_trip_t r = THERMAL_GUARD_TRIP_NONE;
+    const float rise6 = 6.02f / 54.0f, rise59 = 5.9f / 54.0f; /* the 60 s means at the two ends are 54 ticks apart */
+    g4b_opt_t o = {.slope = 0.0f, .duty = 1.0f, .pre_duty = -1.0f, .healthy = true, .ticks = 130};
+    TEST_CHECK(g4b_go(&o, &r) == 60 && r == THERMAL_GUARD_TRIP_DRIFT, "g4below: a dead element at the rail (no rise) still trips guard 4 at the unchanged tick (60)");
+    o.slope = rise6;
+    r = THERMAL_GUARD_TRIP_NONE;
+    int t = g4b_go(&o, &r);
+    TEST_CHECK(t < 0 || r != THERMAL_GUARD_TRIP_DRIFT, "g4below: at the rail on every tick and a rise of 6.0 C restarts the drift clock (two periods, no drift trip)");
+    o.low_tick = 30; o.low_kind = 0;
+    TEST_CHECK(g4b_go(&o, &r) == 60 && r == THERMAL_GUARD_TRIP_DRIFT, "g4below: one tick below 0.85 of the rail refuses the relief");
+    o.low_kind = 1;
+    TEST_CHECK(g4b_go(&o, &r) == 60 && r == THERMAL_GUARD_TRIP_DRIFT, "g4below: one tick with the relay held off refuses the relief");
+    o.low_tick = 0;
+    o.slope = rise59;
+    TEST_CHECK(g4b_go(&o, &r) == 60 && r == THERMAL_GUARD_TRIP_DRIFT, "g4below: a rise of 5.9 C refuses the relief");
+    o.slope = rise6; o.duty = 0.86f;
+    t = g4b_go(&o, &r);
+    TEST_CHECK(t < 0 || r != THERMAL_GUARD_TRIP_DRIFT, "g4below: a duty just over 0.85 of the rail on every tick counts as at the rail");
+    /* a lowered rail (duty_rail < 1): the test is against the rail, not against 1.0 */
+    o.duty_rail = 0.5f; o.duty = 0.45f;
+    t = g4b_go(&o, &r);
+    TEST_CHECK(t < 0 || r != THERMAL_GUARD_TRIP_DRIFT, "g4below: with the rail lowered to 0.5 a duty of 0.45 is at the rail and is relieved");
+    o.duty = 0.40f;
+    TEST_CHECK(g4b_go(&o, &r) == 60 && r == THERMAL_GUARD_TRIP_DRIFT, "g4below: with the rail lowered to 0.5 a duty of 0.40 is not at the rail and gets no relief");
+    /* a NaN reading on one tick refuses the relief (the period restarts) */
+    o.duty_rail = 0.0f; o.duty = 1.0f; o.low_tick = 30; o.low_kind = 2;
+    t = g4b_go(&o, &r);
+    TEST_CHECK(t >= 0, "g4below: a NaN reading on one tick refuses the relief (guard 4 or another guard ends the run)");
+    o.low_tick = 0;
+    /* the last in-band tick (the one before the exit) is not at the rail: no relief for the whole excursion even if the zone is at the rail afterwards */
+    o.pre_duty = 0.3f;
+    TEST_CHECK(g4b_go(&o, &r) == 60 && r == THERMAL_GUARD_TRIP_DRIFT, "g4below: the zone was not at its rail on the tick before it left the band: no relief");
+    o.pre_duty = -1.0f;
+    /* the excursion began with the reading falling (a step down out of the band): no relief although the zone is at the rail and the reading then climbs 6 C per period */
+    o.healthy = false;
+    TEST_CHECK(g4b_go(&o, &r) == 60 && r == THERMAL_GUARD_TRIP_DRIFT, "g4below: a reading that fell out of the band gets no relief, even at the rail with a 6 C rise");
+    o.healthy = true;
+    /* a resume (restart_windows) in the middle of a climbing period, then a flat reading: nothing from before the pause is carried into the first period after it */
+    o.resume_tick = 30; o.slope = rise6;
+    t = g4b_go(&o, &r);
+    TEST_CHECK(t >= 0 && r == THERMAL_GUARD_TRIP_DRIFT, "g4below: after a resume the first period holds no pre-pause samples and no relief is granted until the zone is back in band");
+    o.resume_tick = 0; o.slope = rise6;
+    o.no_relief = true;
+    TEST_CHECK(g4b_go(&o, &r) == 60 && r == THERMAL_GUARD_TRIP_DRIFT, "g4below: a hold timer frozen waiting on this zone with no bounded wait (g4_no_relief) refuses the relief");
+    o.no_relief = false;
+}
+
+/* g4below H1 (second review): once relief is granted, a false-low step later in the excursion must end it for the rest of the excursion, wherever the step falls against a period
+ * boundary. Setpoint 300, the reading climbs from 200 at the rail (relieved), optional step down at one tick, optional alternating noise. Returns the trip tick or -1. */
+static int g4h1_go(float base, float slope, int step_tick, float step_c, float noise, int enter_tick, int ticks)
+{
+    thermal_guard_cfg_t cfg = {.max_temp_c = 1300.0f, .min_temp_c = -20.0f, .sanity_rate_c_per_min = 0.5f, .runaway_margin_c = 1e9f, .runaway_rate_c_per_min = 1e9f, .progress_window_s = 1.0e9f, .frozen_window_s = 1.0e9f};
+    thermal_guard_state_t s;
+    thermal_guard_reset(&s);
+    thermal_guard_input_t in = base_input();
+    in.setpoint_c = base;
+    in.measurement_c = base;
+    in.commanded_duty = 1.0f;
+    (void)thermal_guard_tick(&s, &cfg, &in);
+    for (int i = 1; i <= ticks; i++) {
+        float m = base + slope * (float)i + ((i & 1) ? noise : -noise);
+        if (step_tick > 0 && i >= step_tick) m -= step_c;
+        if (enter_tick > 0 && i == enter_tick) m = 290.0f; /* back into the band for one tick, at the rail */
+        in.setpoint_c = 300.0f;
+        in.measurement_c = m;
+        in.commanded_duty = 1.0f;
+        if (thermal_guard_tick(&s, &cfg, &in)) return i;
+    }
+    return -1;
+}
+
+static void test_g4below_h1(void)
+{
+    const float climb = 1.2f * 6.02f / 54.0f; /* a healthy climb a little over 6 C per period */
+    TEST_CHECK(g4h1_go(200.0f, climb, 0, 0.0f, 0.0f, 0, 250) < 0, "g4below H1: a healthy relieved climb with no step never trips guard 4");
+    TEST_CHECK(g4h1_go(200.0f, climb, 0, 0.0f, 1.0f, 0, 250) < 0, "g4below H1: a healthy noisy climb (1 C noise) keeps its relief");
+    TEST_CHECK(g4h1_go(200.0f, climb, 0, 0.0f, 0.3f, 0, 250) < 0, "g4below H1: a healthy noisy climb (0.3 C noise) keeps its relief");
+    /* a step on both sides of the first period boundary (tick 60), and in the first seconds after the exit */
+    TEST_CHECK(g4h1_go(200.0f, climb, 59, 60.0f, 0.0f, 0, 250) == 60, "g4below H1: a 60 C false-low step at tick 59 trips at tick 60");
+    TEST_CHECK(g4h1_go(200.0f, climb, 61, 60.0f, 0.0f, 0, 250) == 120, "g4below H1: a 60 C false-low step at tick 61 (period 2 of a relieved excursion) trips at tick 120");
+    TEST_CHECK(g4h1_go(200.0f, climb, 2, 60.0f, 0.0f, 0, 250) == 60, "g4below H1: a 60 C step in the first seconds after the exit trips at tick 60");
+    /* the sweep: step time over two periods x three sizes: no escape, the trip comes by the end of the period holding the step */
+    int escapes = 0;
+    static const float sizes[3] = {200.0f, 60.0f, 30.0f};
+    for (int k = 0; k < 3; k++) {
+        for (int st = 1; st < 120; st++) {
+            int t = g4h1_go(200.0f, climb, st, sizes[k], 0.0f, 0, 250);
+            const int lim = st < 60 ? 60 : 120;
+            if (t < 0 || t > lim) escapes++;
+        }
+    }
+    TEST_CHECK(escapes == 0, "g4below H1: step time swept over two periods for 200, 60 and 30 C: no escape (each trips by the end of its period)");
+    /* a zone hovering at the band edge with noise, then a step */
+    TEST_CHECK(g4h1_go(275.0f, 0.0f, 0, 0.0f, 0.3f, 0, 250) < 0, "g4below H1: a zone hovering at the band edge with 0.3 C noise does not trip");
+    { int t = g4h1_go(275.0f, 0.0f, 100, 60.0f, 0.3f, 0, 260); TEST_CHECK(t > 100 && t <= 170, "g4below H1: a 60 C step in a band-edge hover trips within one period of the step"); }
+    /* re-entering the band clears the relief: the next exit is decided afresh (here by a fall) */
+    { int t = g4h1_go(200.0f, climb, 40, 20.0f, 0.0f, 30, 250); TEST_CHECK(t > 30 && t <= 120, "g4below: back in the band then a fall out of it: no relief carried over"); }
+}
+
+/* g4below third review LOW-noise: the fall test needs G4_BELOW_FELL_TICKS (3) consecutive ticks more than 5 C under the 20 s average.
+ * g4sw_go: one zone at its rail (guard 4 alone), setpoint always `lead` C above the TRUE (noise- and ripple-free) reading, which climbs `rate` C/min from 200 C; the in-band tick 0
+ * precedes it. The reading = true + ripple + gaussian noise - a persistent step of `step_c` from tick `step_t` on. shape 0 sine, 1 sawtooth (amplitude `amp`, i.e. peak to peak 2 x amp, period `per` s).
+ * Returns the tick of the guard 4 trip, or -1. dt = 1 s ticks (the executor's tick), `ticks` of them. */
+typedef struct { uint32_t x; } g4sw_rng_t;
+static float g4sw_gauss(g4sw_rng_t *r)
+{
+    float a = 0.0f;
+    for (int k = 0; k < 12; k++) { r->x = r->x * 1664525u + 1013904223u; a += (float)(r->x >> 8) / 16777216.0f; }
+    return a - 6.0f;
+}
+static int g4sw_go(float dt, float rate_c_per_min, float amp, float per, int shape, float noise, uint32_t seed, float step_c, int step_t, int ticks)
+{
+    thermal_guard_cfg_t cfg = {.max_temp_c = 1300.0f, .min_temp_c = -20.0f, .sanity_rate_c_per_min = 0.5f, .runaway_margin_c = 1e9f, .runaway_rate_c_per_min = 1e9f, .progress_window_s = 1.0e9f, .frozen_window_s = 1.0e9f};
+    thermal_guard_state_t s;
+    thermal_guard_reset(&s);
+    thermal_guard_input_t in = base_input();
+    g4sw_rng_t rng = {seed * 2654435761u + 12345u};
+    in.dt_s = dt;
+    in.setpoint_c = 200.0f;
+    in.measurement_c = 200.0f;
+    in.commanded_duty = 1.0f;
+    (void)thermal_guard_tick(&s, &cfg, &in);
+    for (int i = 1; i <= ticks; i++) {
+        const float t = (float)i * dt;
+        const float tru = 200.0f + rate_c_per_min * t / 60.0f;
+        const float ph = t / per - floorf(t / per);
+        const float rip = amp * (shape == 0 ? sinf(6.2831853f * ph) : (2.0f * ph - 1.0f));
+        float m = tru + rip + noise * g4sw_gauss(&rng);
+        if (step_c > 0.0f && i >= step_t) m -= step_c;
+        in.setpoint_c = tru + 60.0f;
+        in.measurement_c = m;
+        in.commanded_duty = 1.0f;
+        if (thermal_guard_tick(&s, &cfg, &in)) return s.reason == THERMAL_GUARD_TRIP_DRIFT ? i : -2;
+    }
+    return -1;
+}
+
+static void test_g4below_persistence(void)
+{
+    const char *sv = getenv("KILN_G4_SWEEP_SEEDS");
+    const int seeds = sv && atoi(sv) > 0 ? atoi(sv) : 20;
+    const char *st = getenv("KILN_G4_SWEEP_STRIDE");
+    const int stride = st && atoi(st) > 0 ? atoi(st) : 7;
+    const bool verbose = getenv("KILN_G4_SWEEP_VERBOSE") != NULL;
+    /* pins for the noise case: a single noisy tick, and two consecutive ones, keep the relief; three consecutive ticks more than 5 C under the average end it */
+    {
+        thermal_guard_cfg_t cfg = {.max_temp_c = 1300.0f, .min_temp_c = -20.0f, .sanity_rate_c_per_min = 0.5f, .runaway_margin_c = 1e9f, .runaway_rate_c_per_min = 1e9f, .progress_window_s = 1.0e9f, .frozen_window_s = 1.0e9f};
+        for (int n = 1; n <= 4; n++) {
+            thermal_guard_state_t s;
+            thermal_guard_reset(&s);
+            thermal_guard_input_t in = base_input();
+            in.dt_s = 1.0f; in.setpoint_c = 200.0f; in.measurement_c = 200.0f; in.commanded_duty = 1.0f;
+            (void)thermal_guard_tick(&s, &cfg, &in);
+            int trip = -1;
+            for (int i = 1; i <= 1300 && trip < 0; i++) {
+                const float tru = 200.0f + 1.0f * (float)i / 60.0f;
+                float m = tru;
+                if (i >= 300 && i < 300 + n) m -= 8.0f; /* n consecutive ticks 8 C low (more than 5 C under the average) */
+                in.setpoint_c = tru + 60.0f; in.measurement_c = m; in.commanded_duty = 1.0f;
+                if (thermal_guard_tick(&s, &cfg, &in)) trip = i;
+            }
+            if (n <= 2) TEST_CHECK(trip < 0, "g4below noise: one or two consecutive ticks more than 5 C under the average keep the relief (no trip in 1300 s)");
+            else TEST_CHECK(trip == 600 || trip == 1200, "g4below noise: three consecutive ticks more than 5 C under the average end the relief for the excursion (the trip comes at the end of that period)");
+        }
+        /* the fall-threshold mutant (5 C -> 7 C) must be caught: a persistent 6 C step ends the relief, a persistent 4 C step does not */
+        int t6 = g4sw_go(1.0f, 2.0f, 0.0f, 60.0f, 0, 0.0f, 1u, 6.0f, 300, 1300);
+        int t4 = g4sw_go(1.0f, 2.0f, 0.0f, 60.0f, 0, 0.0f, 1u, 4.0f, 300, 1300);
+        TEST_CHECK(t6 > 0, "g4below: a persistent 6 C false-low step (above the 5 C fall threshold) ends the relief (guard 4 trips at the end of the period)");
+        TEST_CHECK(t4 < 0, "g4below: a persistent 4 C step (below the fall threshold) keeps the relief");
+    }
+    /* (a) healthy climbs with ripple and 1.0 C noise lose no relief in 2 h */
+    {
+        static const float rates[3] = {1.0f, 2.0f, 4.0f};
+        static const float amps[2] = {4.0f, 5.0f};
+        static const float pers[2] = {60.0f, 75.0f};
+        int lost = 0, lost_saw5 = 0, runs = 0;
+        for (int shape = 0; shape < 2; shape++)
+            for (int pi = 0; pi < 2; pi++)
+                for (int ai = 0; ai < 2; ai++)
+                    for (int ri = 0; ri < 3; ri++) {
+                        int cell = 0;
+                        for (int sd = 1; sd <= seeds; sd++) {
+                            runs++;
+                            if (g4sw_go(1.0f, rates[ri], 0.5f * amps[ai], pers[pi], shape, 1.0f, (uint32_t)sd, 0.0f, 0, 7200) >= 0) { if (shape == 1 && ai == 1) lost_saw5++; else lost++; cell++; }
+                        }
+                        if (verbose && cell) printf("  (a) shape %d per %.0f p-p %.0f rate %.0f: %d of %d lose relief\n", shape, pers[pi], amps[ai], rates[ri], cell, seeds);
+                    }
+        if (verbose) printf("  (a) %d of %d runs lost relief within 2 h (%d of them 5 C p-p sawtooth)\n", lost + lost_saw5, runs, lost_saw5);
+        TEST_CHECK(lost == 0, "g4below noise sweep (a): healthy climbs at 1, 2, 4 C/min with 1.0 C noise and 4 C peak-to-peak sine and sawtooth, and 5 C sine, ripple (60 and 75 s) lose no relief in 2 h");
+        /* the measured residual (docs/sim/G4DRIFT_STUDY.md, 100 seeds): a 5 C peak-to-peak sawtooth edge is itself a 5 C false-low step; with 1.0 C noise 3 of 100 seeds at 1 C/min and 75 s lose relief at 3 ticks (76 of 2400 at 2 ticks) */
+        TEST_CHECK(lost_saw5 <= 12 * seeds / 100 + 1, "g4below noise sweep (a): 5 C peak-to-peak sawtooth at 1.0 C noise keeps the relief in all but a few percent of the 2 h runs (measured residual, accepted)");
+    }
+    /* the largest persistent false-low step that still keeps the relief (verbose only: a measurement, printed per climb rate) */
+    if (verbose) {
+        static const float rates[5] = {0.5f, 1.0f, 2.0f, 4.0f, 8.0f};
+        for (int ri = 0; ri < 5; ri++) {
+            float big = 0.0f;
+            for (float sz = 3.0f; sz <= 16.0f; sz += 0.25f)
+                for (int stt = 1; stt <= 1200; stt += 3) {
+                    const int t = g4sw_go(1.0f, rates[ri], 0.0f, 60.0f, 0, 0.0f, 1u, sz, stt, 1300);
+                    const int lim = (stt <= 600 ? 600 : 1200) + 2;
+                    if (t < 0 || t > lim) { if (sz > big) big = sz; break; }
+                }
+            printf("  largest persistent false-low step that keeps the relief at %.1f C/min: %.2f C\n", (double)rates[ri], (double)big);
+        }
+    }
+    /* (b) every false-low step of 10 C or more trips by the end of the period holding it */
+    {
+        static const float rates[5] = {0.5f, 1.0f, 2.0f, 4.0f, 8.0f};
+        static const float sizes[5] = {10.0f, 15.0f, 20.0f, 60.0f, 200.0f};
+        int esc = 0, runs = 0;
+        for (int ri = 0; ri < 5; ri++)
+            for (int zi = 0; zi < 5; zi++)
+                for (int stt = 1; stt <= 1200; stt++) {
+                    if (stt % stride != 1 % stride && !((stt >= 595 && stt <= 603) || stt >= 1195)) continue; /* every stride-th step time, and always the last ticks of each period (the steps that land there are the hard ones) */
+                    runs++;
+                    const int t = g4sw_go(1.0f, rates[ri], 0.0f, 60.0f, 0, 0.0f, 1u, sizes[zi], stt, 1300);
+                    const int lim = (stt <= 600 ? 600 : 1200) + 2; /* by the end of its period, plus the two ticks it takes the fall to be confirmed (G4_BELOW_FELL_TICKS - 1) */
+                    if (t < 0 || t > lim) { esc++; if (verbose) printf("  (b) escape: rate %.1f step %.0f at %d s: trip %d\n", rates[ri], sizes[zi], stt, t); }
+                }
+        if (verbose) printf("  (b) %d escapes of %d runs\n", esc, runs);
+        TEST_CHECK(esc == 0, "g4below sweep (b): a false-low step of 10 C or more at any step time over two periods and climb rates 0.5 to 8 C/min trips by the end of its period");
+    }
+}
+
 void run_test_thermal_guard(void)
 {
     TEST_SECTION("thermal_guard");
     test_g12_at_rail();
     test_g12_phase2();
     test_g12_window_average();
+    test_g4below();
+    test_g4below_h1();
+    test_g4below_persistence();
     g4c_tests();
     g4tail_tests();
     g4tail_review_tests();

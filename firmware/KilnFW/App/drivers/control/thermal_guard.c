@@ -56,6 +56,22 @@
 #define G4_TAIL_RISE_C 1.0f
 #define G4_TAIL_KEEP_FRAC 0.5f /* the second window must rise at least this fraction of the first (catch-up decays, real heating does not) */
 #define G4_TAIL_MEAN_S 60.0f /* the window ends are 60 s means (not single samples) */
+/* g4below (2026-12-21): below the band, a zone that sat at its rail on EVERY tick of one drift period (duty / rail >= THERMAL_GUARD_G12_AT_RAIL_FRAC, relay not
+ * held off) and whose reading rose by at least this much (60 s means at both ends, the tail rule's own measure) is slow, not drifting: the drift clock restarts.
+ * 6 C per 600 s = 0.6 C/min. Why 6: a thermocouple shorted at the head creeps up slowly at duty 1.0 (reading about 40 to 55 C at 600 s, sim_tube_study Part 2b)
+ * and must still trip at 600 s; a healthy laggard at the rail climbs 2 C/min (20 C per window). Guard 1 judges lack of heat; this only stops guard 4 calling a
+ * healthy weak zone that cannot follow a ramp a drift. Reuses the cool_* window fields (the heat-off window never runs below the band). */
+#define G4_BELOW_RISE_C 6.0f
+/* g4below: relief is granted only to an excursion that began with the reading NOT falling and the zone already at its rail on the tick before it left the band.
+ * At the tick the zone first leaves the band the reading is compared with its 20 s moving average (G4_BELOW_FELL_TAU_S); a reading more than G4_BELOW_FELL_C under it
+ * is a fall (a thermocouple that read low, a step), and the whole excursion gets no relief until the zone is back inside the band. 5 C: the reading noise is under 1 C, and a
+ * healthy zone at its rail does not fall (the setpoint running away from a climbing zone never shows a falling reading); 5 C over 20 s is 15 C/min of fall. */
+#define G4_BELOW_FELL_C 5.0f
+#define G4_BELOW_FELL_TAU_S 20.0f
+/* g4below (third review, LOW-noise): the fall test needs persistence, the reading more than G4_BELOW_FELL_C under its average on this many consecutive finite ticks
+ * (a ripple of a healthy zone's relay or a noisy tick must not end the relief). While a fall is only a candidate (fewer ticks) the average is held, so a step cannot
+ * pull it down before the count completes. */
+#define G4_BELOW_FELL_TICKS 3u
 #define G4_RATE_AT_AMBIENT 1e-6f /* a finite reading at or below ambient: no usable fall, always the tail rule */
 #define SENSOR_FAULT_DEBOUNCE_TICKS 3u
 #define FROZEN_WINDOW_S 600.0f
@@ -210,6 +226,13 @@ void thermal_guard_restart_windows(thermal_guard_state_t *state)
     state->cool_exempt_now = false;
     state->cool_tail = false;
     state->cool_tail_live = false;
+    state->cool_s0_sum = state->cool_s1_sum = 0.0f; /* g4below: the first period after a resume holds no pre-pause samples */
+    state->cool_s0_n = state->cool_s1_n = 0;
+    state->g4b_slow_valid = false;
+    state->g4b_fall_n = 0u;
+    state->g4b_since = 255u;
+    state->g4b_prev_rail = false;
+    state->g4b_relief_ok = false;
     state->drift_in_band = false;
     state->cool_rise_prev_c = 0.0f;
     state->cool_rise_c = 0.0f;
@@ -951,15 +974,41 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t 
         }
         float drift_period_cfg = effective_f(cfg->drift_period_s, DRIFT_PERIOD_S);
         bool settled_or_timed_out = state->at_setpoint_window_active || (state->idle_elapsed_s >= drift_period_cfg);
+        const bool g4b_was_in_band = state->drift_in_band;
+        bool g4b_fell = !isfinite(in->measurement_c);
+        if (isfinite(in->measurement_c)) {
+            if (!state->g4b_slow_valid) { state->g4b_slow_c = in->measurement_c; state->g4b_slow_valid = true; state->g4b_fall_n = 0u; }
+            else {
+                const bool under = (state->g4b_slow_c - in->measurement_c) > G4_BELOW_FELL_C;
+                if (under) { if (state->g4b_fall_n < 255u) state->g4b_fall_n++; } else state->g4b_fall_n = 0u;
+                g4b_fell = state->g4b_fall_n >= G4_BELOW_FELL_TICKS;
+                if (!under || g4b_fell) state->g4b_slow_c += (in->dt_s / (G4_BELOW_FELL_TAU_S + in->dt_s)) * (in->measurement_c - state->g4b_slow_c);
+            }
+        }
         state->drift_in_band = abs_error <= drift_band_c;
         if (abs_error <= drift_band_c) {
+            state->g4b_relief_ok = false; /* decided again at the next exit */
+            state->g4b_since = 255u;
+            state->g4b_prev_rail = g12_duty_frac(in) >= THERMAL_GUARD_G12_AT_RAIL_FRAC && !in->relay_held_off;
             state->at_setpoint_window_active = true;
             state->at_setpoint_elapsed_s = 0.0f;
             state->cool_active = false;
             state->cool_tail_live = false;
             state->cool_rise_prev_c = 0.0f;
             state->cool_exempt_now = false;
+            state->cool_elapsed_s = 0.0f; /* g4below: no half-built below-band window survives a band entry */
+            state->cool_s0_n = state->cool_s1_n = 0;
+            state->cool_s0_sum = state->cool_s1_sum = 0.0f;
         } else if (settled_or_timed_out) {
+            if (state->g4b_since < 255u) state->g4b_since++;
+            if (g4b_was_in_band) { state->g4b_relief_ok = state->g4b_prev_rail && !g4b_fell; /* the tick the zone leaves the band decides whether relief starts */ state->g4b_since = 255u; }
+            else if (g4b_fell && isfinite(in->measurement_c)) {
+                /* a false-low step later in the excursion ends the relief for the rest of it (it could slip past the per-period rise check near a period boundary). The fall is
+                 * confirmed G4_BELOW_FELL_TICKS - 1 ticks after it began: if the period boundary that granted relief was at or after its first tick, that grant was for a period the step
+                 * already belonged to, and the period is judged now as it would have been at the boundary (third review: steps landing in the last two ticks of a period escaped it). */
+                if (state->g4b_relief_ok && state->g4b_since < G4_BELOW_FELL_TICKS) state->at_setpoint_elapsed_s += drift_period_cfg;
+                state->g4b_relief_ok = false;
+            }
             state->at_setpoint_elapsed_s += in->dt_s;
             /* g4cool: above the band with the heat off for a whole window and falling is a kiln cooling slower than
              * the program asked, not a drift fault (opening the safety relay cannot help; a welded relay shows as a
@@ -1024,10 +1073,36 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t 
                     }
                 }
             } else {
+                if (state->cool_active) { /* a step from above the band straight to below it: no heat-off window sums carry into the below-band period */
+                    state->cool_elapsed_s = 0.0f;
+                    state->cool_s0_n = state->cool_s1_n = 0;
+                    state->cool_s0_sum = state->cool_s1_sum = 0.0f;
+                }
                 state->cool_active = false;
                 state->cool_tail_live = false;
                 state->cool_rise_prev_c = 0.0f;
                 state->cool_exempt_now = false;
+            }
+            if (!above) { /* g4below: below the band; any tick not at the rail (or relay held off) restarts the period sums, a zone that is not at its rail gets no relief */
+                if (!state->g4b_relief_ok || in->g4_no_relief || g12_duty_frac(in) < THERMAL_GUARD_G12_AT_RAIL_FRAC || in->relay_held_off || !isfinite(in->measurement_c)) {
+                    state->cool_elapsed_s = 0.0f;
+                    state->cool_s0_n = state->cool_s1_n = 0;
+                    state->cool_s0_sum = state->cool_s1_sum = 0.0f;
+                } else {
+                    if (state->cool_elapsed_s <= 0.0f) { /* a period starts: nothing from an earlier one survives */
+                        state->cool_s0_n = state->cool_s1_n = 0;
+                        state->cool_s0_sum = state->cool_s1_sum = 0.0f;
+                    }
+                    state->cool_elapsed_s += in->dt_s;
+                    if (state->cool_elapsed_s <= G4_TAIL_MEAN_S) { state->cool_s0_sum += in->measurement_c; state->cool_s0_n++; }
+                    if (state->cool_elapsed_s > drift_period_cfg - G4_TAIL_MEAN_S) { state->cool_s1_sum += in->measurement_c; state->cool_s1_n++; }
+                    if (state->cool_elapsed_s >= drift_period_cfg) {
+                        if (state->cool_s0_n > 0 && state->cool_s1_n > 0 && g4_tail_rise(state, in->measurement_c) >= G4_BELOW_RISE_C) { state->at_setpoint_elapsed_s = 0.0f; state->g4b_since = 0u; }
+                        state->cool_elapsed_s = 0.0f;
+                        state->cool_s0_n = state->cool_s1_n = 0;
+                        state->cool_s0_sum = state->cool_s1_sum = 0.0f;
+                    }
+                }
             }
             if (state->at_setpoint_elapsed_s >= drift_period_cfg) {
                 if (cool_failed) {
