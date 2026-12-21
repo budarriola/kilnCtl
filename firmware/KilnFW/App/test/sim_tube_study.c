@@ -116,6 +116,7 @@ typedef struct {
     int frz_zone;         /* g12study: blind thermocouple: this zone's reading is frozen at frz_c (+ frz_noise sigma, C) from the injection on (-1 none) */
     float frz_c, frz_noise;
     uint32_t frz_rng;
+    long frz_end;         /* frozentc: the freeze ends at this tick (0 = permanent): a 10 s stick that recovers */
 } cmp_ctx_t;
 enum { TCD_OPEN = 1, TCD_STEP = 2, TCD_AMB = 3, TCD_STALE = 4 };
 #define TCD_STALE_HOLD_S 3  /* MAX31856_CONTROL_MAX_AGE_MS 3000: a sample up to 3 s old is still used */
@@ -158,7 +159,7 @@ static float cmp_hook(void *vc, int z, float q, float dt)
         }
     }
     c->last_q[z] = c->raw_true[z];
-    if (z == c->frz_zone) {
+    if (z == c->frz_zone && !(c->frz_end > 0 && c->tick >= c->frz_end)) {
         float n = 0.0f;
         if (c->frz_noise > 0.0f) { float s = 0.0f; for (int k = 0; k < 6; k++) { c->frz_rng = c->frz_rng * 1664525u + 1013904223u; s += (float)((c->frz_rng >> 8) & 0xFFFFFF) / 16777216.0f; } n = (s - 3.0f) * 1.4142f * c->frz_noise; }
         q = c->frz_c + n;
@@ -305,6 +306,8 @@ static float mirror_drift_band(float lock_band_c, bool extend, float lead_c)
 }
 static bool s_g12_env_nogate(void) { static int v = -1; if (v < 0) v = getenv("KILN_G12_NOGATE") ? 1 : 0; return v == 1; } /* env: the whole run with the unmodified guards */
 static bool s_g12_nogate = false; /* guard 1/2 duty-at-rail gate off (the unmodified-guard baseline), for the comparison tables only */
+/* production passes tc_sheath_tau_s > 0 as "tube declared"; the study declares it for every tube plant (CMP_SCHED rows have no configured tau). KILN_FTC_NOTUBEFLOOR=1 = the pre-change 300 s window, for the before/after tables. */
+static bool s_tube_declared = false;
 static void gctx_init(gctx_t *g, int nz, cmp_ctx_t *cmp, float pico_tau, const sfe_zone_t *z)
 {
     memset(g, 0, sizeof(*g));
@@ -315,7 +318,7 @@ static void gctx_init(gctx_t *g, int nz, cmp_ctx_t *cmp, float pico_tau, const s
     for (int i = 0; i < nz; i++) {
         thermal_guard_reset(&g->gs[i]);
         g->gc[i].max_temp_c = KILN_MAX_C;
-        g->gc[i].climb_window_floor_s = z ? thermal_guard_derive_climb_window_floor_s(z[i].ff_tau_s, z[i].ff_dead_time_s, z[i].ff_enabled) : 0.0f;
+        g->gc[i].climb_window_floor_s = z ? thermal_guard_climb_window_floor_s(z[i].ff_tau_s, z[i].ff_dead_time_s, z[i].ff_enabled, s_tube_declared, 0.0f) : 0.0f;
         g->first_on_t[i] = -1.0f;
         if (z) { g->prod_map = true; g->ff_on[i] = z[i].ff_enabled, g->ff_k[i] = z[i].ff_k_dc, g->ff_tau[i] = z[i].ff_tau_s, g->ff_dead[i] = z[i].ff_dead_time_s; }
     }
@@ -398,6 +401,7 @@ static void dump_bins(gctx_t *g, float t_s, const float sp[SFE_MAX_ZONES], const
     for (int i = 0; i < NZ; i++) a_rd[i] = a_s[i] = a_du[i] = a_sp[i] = 0.0;
     n = 0;
 }
+#include "ftc_study.h"
 static void guard_trace(void *vctx, float t_s, const float sp[SFE_MAX_ZONES], const float rd_in[SFE_MAX_ZONES], const float duty[SFE_MAX_ZONES],
                         const bool relay[SFE_MAX_ZONES])
 {
@@ -440,6 +444,7 @@ static void guard_trace(void *vctx, float t_s, const float sp[SFE_MAX_ZONES], co
         } else g->off_on[i] = false;
     }
     if (any_cmd) g->last_cmd_on_t = t_s;
+    if (g != &s_bu_g) ftc_tick(g, (double)t_s, sp, raw, rd, duty);
     if (s_dump_t1 > s_dump_t0 && t_s >= s_dump_t0 && t_s <= s_dump_t1 && ((long)t_s % 10) == 0) /* KILN_TUBE_DUMP=t0,t1 */
         printf("    dump t=%.0f sp %.1f | raw %.1f %.1f %.1f | lead %.1f %.1f %.1f | rd %.1f %.1f %.1f | duty %.2f %.2f %.2f | S %.1f %.1f %.1f\n", t_s, sp[1], raw[0], raw[1], raw[2],
                g->cmp ? g->cmp->lead[0] : 0.0f, g->cmp ? g->cmp->lead[1] : 0.0f, g->cmp ? g->cmp->lead[2] : 0.0f, rd[0], rd[1], rd[2], duty[0], duty[1], duty[2],
@@ -958,7 +963,7 @@ static bool gains_for(int ci, sfe_zone_t z[SFE_MAX_ZONES], bool *fz_on)
 /* ================================================================================================================
  * Closed-loop firing with faults (sfe stepwise), guards, truth and cone tracking
  * ================================================================================================================ */
-typedef enum { F_NONE = 0, F_WELD, F_WELD_ALL, F_DEAD, F_K4_OPEN, F_TC_OUT, F_TC_SHORT, F_TCD, F_LID, F_TC_FROZEN, F_TC_FROZEN_NOISY, F_HALF } fault_t;
+typedef enum { F_NONE = 0, F_WELD, F_WELD_ALL, F_DEAD, F_K4_OPEN, F_TC_OUT, F_TC_SHORT, F_TCD, F_LID, F_TC_FROZEN, F_TC_FROZEN_NOISY, F_HALF, F_TC_STICK10 } fault_t;
 static const char *fault_name(fault_t f)
 {
     static const char *n[] = {"none", "welded SSR", "all SSRs stuck on", "dead element", "K4 open (all heat lost)", "TC pulled out", "TC shorted at head", "reading disturbance (tcdrop)", "lid open (extra loss on every zone)", "TC frozen (exact)", "TC frozen (+0.3 C noise)", "half-power zone (one of two elements open)"};
@@ -1064,10 +1069,14 @@ static void firing(const study_cfg_t *sc, const sfe_zone_t z[SFE_MAX_ZONES], boo
     cmp_setup(&cmp, sc);
     cfg.reading_hook = cmp_hook, cfg.reading_hook_ctx = &cmp;
     cfg.tc_cfg_tau_s = sc->cmp == CMP_FIXED ? sc->tau : 0.0f, cfg.tc_ident_legacy = false; /* production path */
+    s_tube_declared = sc->tc == SIM_OWNER_TC_TUBE && !getenv("KILN_FTC_NOTUBEFLOOR");
     gctx_init(&g, nzr, &cmp, sc->tau, z);
     cfg.trace = guard_trace, cfg.trace_ctx = &g;
     memset(&s_tcd, 0, sizeof(s_tcd));
     s_tcd.first_rt_t = -1.0;
+    ftc_reset();
+    s_ftc_run = true;
+    if (s_ftc_p) cfg.zone_gate = ftc_gate, cfg.zone_gate_ctx = &g;
     if (fs && (fs->f == F_TCD || fs->f == F_LID)) {
         s_tcd.active = true, s_tcd.one_zone = s_tcd_one_zone, s_tcd.g = &g;
         cfg.zone_gate = tcd_gate;
@@ -1242,7 +1251,7 @@ static void firing(const study_cfg_t *sc, const sfe_zone_t z[SFE_MAX_ZONES], boo
                     cmp.tcd.amb_c = pc->zone[fz].plant.ambient_c, cmp.tcd.t0 = cmp.tick + 1; /* from the next reading */
                     break;
                 case F_HALF: sim_kiln_inject_element_weak(st, pc, fz, 0.5f); g.elem_frac[fz] = 0.5f; break;
-                case F_TC_FROZEN: case F_TC_FROZEN_NOISY: cmp.frz_zone = fz, cmp.frz_c = cmp.raw[fz], cmp.frz_noise = fs->f == F_TC_FROZEN_NOISY ? 0.3f : 0.0f, cmp.frz_rng = 99u; break;
+                case F_TC_FROZEN: case F_TC_FROZEN_NOISY: case F_TC_STICK10: cmp.frz_zone = fz, cmp.frz_c = cmp.raw[fz], cmp.frz_noise = (fs->f == F_TC_FROZEN_NOISY || fs->f == F_TC_STICK10) ? 0.3f : 0.0f, cmp.frz_rng = 99u, cmp.frz_end = fs->f == F_TC_STICK10 ? cmp.tick + 10 : 0; break;
                 default: break;
                 }
             }
@@ -1475,7 +1484,7 @@ static const char *pico_reason_name(int r)
 static void print_trips(const gctx_t *g, double before_t)
 {
     int n = 0;
-    for (int k = 0; k < g->n_ev && n < 6; k++) {
+    for (int k = 0; k < g->n_ev && n < (getenv("KILN_FTC_ATTR") ? 64 : 6); k++) {
         if (g->ev[k].t >= before_t) continue;
         printf("    false trip t=%.0f s (%.2f h) %s zone %d: %s -- %s\n", g->ev[k].t, g->ev[k].t / 3600.0, g->ev[k].pico ? "PICO" : "ESP", g->ev[k].zone,
                g->ev[k].pico ? pico_reason_name(g->ev[k].reason) : esp_reason_name(g->ev[k].reason), g->ev[k].detail);
@@ -3249,6 +3258,238 @@ static void part_stockest(void)
     s_stock_name = NULL;
 }
 
+/* ===== frozentc Phase 1 (docs/sim/FROZENTC_STUDY.md): one candidate setting per run (KILN_FTC_P / KILN_FTC_SHADOW, ftc_study.h); KILN_FTC_ROWS = faults,healthy,stick,half (comma list) ===== */
+static void ftc_stat_cols(const fire_out_t *o, int fz)
+{
+    const ftc_zone_t *zs = &s_ftc[fz];
+    printf(" %d / %d | %.0f |", zs->probes_pre, zs->probes_post, zs->first_probe_post_t >= 0.0 ? zs->first_probe_post_t - o->inj_t : -1.0);
+    if (!s_ftc_shadow) { printf(" - | - |"); return; }
+    printf(" nq %d, def max %.1f, fire(10/20/40):", zs->nq, (double)zs->m_def_max);
+    for (int k = 0; k < FTC_NTH; k++) { if (zs->m_fire_t[k] >= 0.0) printf(" %s%.0f@%.0fC", zs->m_fire_pre[k] ? "PRE " : "+", zs->m_fire_t[k] - (zs->m_fire_pre[k] ? 0.0 : o->inj_t), (double)zs->m_fire_true[k]); else printf(" -"); }
+    printf(" | rn %d, corr min %.2f, fire(.25/.40):", zs->r_n, (double)zs->r_corr_min);
+    for (int k = 0; k < 2; k++) { if (zs->r_fire_t[k] >= 0.0) printf(" %s%.0f@%.0fC", zs->r_fire_pre[k] ? "PRE " : "+", zs->r_fire_t[k] - (zs->r_fire_pre[k] ? 0.0 : o->inj_t), (double)zs->r_fire_true[k]); else printf(" -"); }
+    printf(" |");
+}
+/* frozentc: KILN_FTC_GAINS=boot = a wizard-only kiln: the owner's placeholder PID (kp 0.0371, ki 0.0001), no stored model (no feedforward, nothing for guard 3 / M) */
+static bool ftc_gains(int ci, sfe_zone_t z[SFE_MAX_ZONES], bool *fz_on)
+{
+    if (!gains_for(ci, z, fz_on)) return false;
+    const char *e = getenv("KILN_FTC_GAINS");
+    if (e && (!strcmp(e, "half") || !strcmp(e, "double"))) {
+        const float f = !strcmp(e, "half") ? 0.5f : 2.0f;
+        for (int i = 0; i < NZ; i++) z[i].pid.kp *= f, z[i].pid.ki *= f, z[i].pid.kd *= f;
+    }
+    if (getenv("KILN_FTC_ATTR")) {
+        printf("GAINS | %s | %s |", k_cfgs[ci].name, e ? e : "accepted");
+        for (int i = 0; i < NZ; i++) printf(" z%d Kp %.4f Ti %.0f s", i, (double)z[i].pid.kp, z[i].pid.ki > 0.0f ? (double)(z[i].pid.kp / z[i].pid.ki) : 0.0);
+        printf("\n");
+    }
+    if (e && !strcmp(e, "boot")) {
+        for (int i = 0; i < NZ; i++) {
+            sfe_bootstrap_zone(1300.0f, &z[i]);
+            z[i].pid.kp = 0.0371f, z[i].pid.ki = 0.0001f, z[i].ff_enabled = false;
+        }
+        *fz_on = false;
+    }
+    return true;
+}
+/* Window pins (the 600 s climbing-window floor for a declared tube with no stored model, thermal_guard_climb_window_floor_s): the owner's real heating rate
+ * (c_tot 66000) with the wizard's placeholder PID and no model, tube plant. Delays are seconds after the injection, as the frozentc table prints them. */
+static void tf_setenv(const char *k, const char *v)
+{
+#ifdef _WIN32
+    _putenv_s(k, v ? v : "");
+#else
+    if (v) setenv(k, v, 1); else unsetenv(k);
+#endif
+}
+static void part_tubefloor_pins(void)
+{
+    printf("\n## tube floor pins (placeholder PID, real rate, tube tau(T) plant, 600 s climbing-window floor)\n");
+    const char *old_ctot = getenv("KILN_TUBE_CTOT"), *old_gains = getenv("KILN_FTC_GAINS");
+    tf_setenv("KILN_TUBE_CTOT", "66000");
+    tf_setenv("KILN_FTC_GAINS", "boot");
+    const int ci = 3;
+    if (cfg_on(ci) && s_at_out[ci].ran) {
+        sfe_zone_t z[SFE_MAX_ZONES];
+        bool fz_on;
+        static fire_out_t o;
+        if (ftc_gains(ci, z, &fz_on)) {
+            sfe_seg_t seg[6];
+            int ns = sched_build(false, 150.0f, 1200.0f, 3600.0f, 500.0, seg);
+            s_dwell1s_seg = s_witness_seg = -1;
+            firing(&k_cfgs[ci], z, fz_on, seg, ns, NULL, 0.0, -1, 60.0, &o);
+            printf("tube floor pin: placeholder PID plain 1200 hold 1 h: %d false trip events\n", o.g.n_ev);
+            TEST_CHECK(o.g.n_ev == 0, "pin: a tubed kiln on the placeholder PID (no model), plain 1200 C / 1 h: no guard trip at all (7 guard 1 false trips with the 300 s window)");
+            static const struct { fault_t f; float at_c; bool at_peak; const char *name; double want; } rows[] = {
+                {F_DEAD, 600.0f, false, "dead element 600 C", 573.0}, {F_K4_OPEN, 600.0f, false, "K4 open 600 C", 437.0}, {F_TC_FROZEN_NOISY, 1150.0f, false, "noisy frozen 1150 C", 701.0},
+                {F_DEAD, 0.0f, true, "dead element 1200 C hold", 631.0}, {F_HALF, 0.0f, true, "half power 1200 C hold", 631.0},
+            };
+            ns = sched_build(false, 150.0f, 1200.0f, 3600.0f, 500.0, seg);
+            for (size_t k = 0; k < sizeof(rows) / sizeof(rows[0]); k++) {
+                fault_spec_t fs = {rows[k].f, 0, rows[k].at_c, rows[k].at_peak, false, 0.0f};
+                firing(&k_cfgs[ci], z, fz_on, seg, ns, &fs, 600.0, -1, 60.0, &o);
+                printf("tube floor pin: %s: tripped %d, pico %d, delay %.0f s (want %.0f), false trips %d\n", rows[k].name, o.tripped, o.trip_pico, o.trip_t, rows[k].want, o.false_trips);
+                TEST_CHECK(o.injected && o.tripped && !o.trip_pico && o.false_trips == 0 && fabs(o.trip_t - rows[k].want) <= 30.0, rows[k].name);
+            }
+        }
+    }
+    /* bare thermocouple, same placeholder PID: unchanged, the 300 s window (a bare zone gets no tube floor) */
+    if (cfg_on(0) && s_at_out[0].ran) {
+        sfe_zone_t z[SFE_MAX_ZONES];
+        bool fz_on;
+        static fire_out_t ob;
+        if (ftc_gains(0, z, &fz_on)) {
+            sfe_seg_t seg[6];
+            const int ns = sched_build(false, 150.0f, 1200.0f, 3600.0f, 500.0, seg);
+            static const struct { fault_t f; float at_c; bool at_peak; const char *name; double want; } brows[] = {
+                {F_DEAD, 600.0f, false, "bare placeholder PID: dead element 600 C (300 s window, no tube floor)", 310.0},
+                {F_DEAD, 0.0f, true, "bare placeholder PID: dead element 1200 C hold (300 s window, no tube floor)", 314.0},
+            };
+            for (size_t k = 0; k < sizeof(brows) / sizeof(brows[0]); k++) {
+                fault_spec_t fs = {brows[k].f, 0, brows[k].at_c, brows[k].at_peak, false, 0.0f};
+                firing(&k_cfgs[0], z, fz_on, seg, ns, &fs, 600.0, -1, 60.0, &ob);
+                printf("tube floor pin: %s: delay %.0f s (want %.0f)\n", brows[k].name, ob.trip_t, brows[k].want);
+                TEST_CHECK(ob.injected && ob.tripped && !ob.trip_pico && fabs(ob.trip_t - brows[k].want) <= 30.0, brows[k].name);
+            }
+        }
+    }
+    tf_setenv("KILN_TUBE_CTOT", old_ctot);
+    tf_setenv("KILN_FTC_GAINS", old_gains);
+}
+static void part_frozentc_faults(void)
+{
+    printf("\n## frozentc faults: P=%d X=%.0f N=%d Y=%.0f PDUR=%.0f shadow=%d (real rate: %s)\n", s_ftc_p, (double)s_ftc_x, s_ftc_n, (double)s_ftc_y, (double)s_ftc_pdur, s_ftc_shadow, getenv("KILN_TUBE_CTOT") ? "yes" : "no");
+    printf("\n| config | row | detected by | delay (s) | true field at trip (C) | reading at trip | false trips | probes pre/post (fault zone) | first probe after inj (s) | M | R |\n|---|---|---|---|---|---|---|---|---|---|---|\n");
+    static const struct { fault_t f; float at_c; bool at_peak; const char *name; } rows[] = {
+        {F_TC_FROZEN_NOISY, 300.0f, false, "noisy frozen 300 C ramp"}, {F_TC_FROZEN_NOISY, 0.0f, true, "noisy frozen 1200 C hold"}, {F_TC_FROZEN_NOISY, 1150.0f, false, "noisy frozen 1150 C"},
+        {F_TC_FROZEN, 300.0f, false, "exact frozen 300 C ramp"}, {F_TC_FROZEN, 0.0f, true, "exact frozen 1200 C hold"}, {F_TC_FROZEN, 1150.0f, false, "exact frozen 1150 C"},
+        {F_DEAD, 600.0f, false, "dead element 600 C"}, {F_K4_OPEN, 600.0f, false, "K4 open 600 C"}, {F_TC_OUT, 600.0f, false, "TC detached 600 C"}, {F_TC_SHORT, 600.0f, false, "TC short 600 C"},
+        {F_TC_FROZEN_NOISY, 100.0f, false, "noisy frozen 100 C"}, {F_TC_FROZEN_NOISY, 250.0f, false, "noisy frozen 250 C"},
+        {F_DEAD, 0.0f, true, "dead element 1200 C hold"}, {F_K4_OPEN, 0.0f, true, "K4 open 1200 C hold"}, {F_HALF, 0.0f, true, "half power 1200 C hold"},
+    };
+    static fire_out_t o;
+    for (int ci = 0; ci < NCFG; ci++) {
+        if (ci != 0 && ci != 3) continue;
+        if (!cfg_on(ci) || !s_at_out[ci].ran) continue;
+        sfe_zone_t z[SFE_MAX_ZONES];
+        bool fz_on;
+        if (!ftc_gains(ci, z, &fz_on)) continue;
+        sfe_seg_t seg[6];
+        const int ns = sched_build(false, 150.0f, 1200.0f, 3600.0f, 500.0, seg);
+        for (size_t k = 0; k < sizeof(rows) / sizeof(rows[0]); k++) {
+            const char *only = getenv("KILN_FTC_ONLY");
+            if (only && !strstr(rows[k].name, only)) continue;
+            if (!getenv("KILN_FTC_ATTR") && k >= 10) continue; /* the extra rows are for the attribution and shadow-statistic runs */
+            fault_spec_t fs = {rows[k].f, 0, rows[k].at_c, rows[k].at_peak, false, 0.0f};
+            firing(&k_cfgs[ci], z, fz_on, seg, ns, &fs, 600.0, -1, 60.0, &o);
+            if (!o.injected) { printf("| %s | %s | (not injected) |\n", k_cfgs[ci].name, rows[k].name); fflush(stdout); continue; }
+            if (!o.tripped) printf("| %s | %s | NOT DETECTED (max true %.0f) | - | - | - | %d |", k_cfgs[ci].name, rows[k].name, (double)o.s_max, o.false_trips);
+            else printf("| %s | %s | %s%s z%d | %.0f | %.0f | %.0f | %d |", k_cfgs[ci].name, rows[k].name, o.trip_pico ? "PICO " : "ESP ", o.trip_pico ? pico_reason_name(o.trip_reason) : esp_reason_name(o.trip_reason), o.trip_zone, o.trip_t, (double)o.s_at_trip, (double)o.rd_at_trip, o.false_trips);
+            ftc_stat_cols(&o, 0);
+            printf("\n");
+            if (o.tripped && getenv("KILN_FTC_ATTR")) { /* window-average duty of the tripping zone over the last 300 / 900 s before the trip, and its duty at the last tick */
+                const int tz = o.trip_zone >= 0 && o.trip_zone < NZ ? o.trip_zone : 0, tt = (int)(o.inj_t + o.trip_t);
+                printf("TRIPDUTY | %s | %s | z%d | mean duty 300 s %.3f 900 s %.3f | last tick %.3f\n", k_cfgs[ci].name, rows[k].name, tz, tt >= 300 ? (double)ftc_mean(s_h_duty[tz], tt - 300, tt) : 0.0, tt >= 900 ? (double)ftc_mean(s_h_duty[tz], tt - 900, tt) : 0.0, tt >= 1 ? (double)s_h_duty[tz][tt - 1] : 0.0);
+            }
+            if (getenv("KILN_FTC_SHADOW_STATS") && o.injected) { ftc_dstat(rows[k].name, k_cfgs[ci].name, o.inj_t, o.tripped ? o.inj_t + o.trip_t : -1.0, 0); ftc_fstat(rows[k].name, k_cfgs[ci].name, o.inj_t, o.tripped ? o.inj_t + o.trip_t : -1.0, 0); }
+            fflush(stdout);
+        }
+    }
+}
+static void part_frozentc_stick(void)
+{
+    printf("\n## frozentc 10 s stick (zone 0 reading frozen with noise for 10 s at 300 C and at 700 C, then recovers): P=%d shadow=%d\n", s_ftc_p, s_ftc_shadow);
+    printf("\n| config | at | trips (any) | probes pre/post | first probe | M | R |\n|---|---|---|---|---|---|---|\n");
+    static fire_out_t o;
+    for (int ci = 0; ci < NCFG; ci++) {
+        if (ci != 3) continue;
+        if (!cfg_on(ci) || !s_at_out[ci].ran) continue;
+        sfe_zone_t z[SFE_MAX_ZONES];
+        bool fz_on;
+        if (!ftc_gains(ci, z, &fz_on)) continue;
+        sfe_seg_t seg[6];
+        const int ns = sched_build(false, 150.0f, 1000.0f, 600.0f, 0.0, seg);
+        static const float at[] = {300.0f, 700.0f};
+        for (int a = 0; a < 2; a++) {
+            fault_spec_t fs = {F_TC_STICK10, 0, at[a], false, false, 0.0f};
+            firing(&k_cfgs[ci], z, fz_on, seg, ns, &fs, 0.0, -1, 60.0, &o);
+            char first[64] = "-";
+            if (o.g.n_ev) snprintf(first, sizeof(first), "%.0f s %s", o.g.ev[0].t, o.g.ev[0].pico ? pico_reason_name(o.g.ev[0].reason) : esp_reason_name(o.g.ev[0].reason));
+            printf("| %s | %.0f C | %d (%s) |", k_cfgs[ci].name, (double)at[a], o.g.n_ev, first);
+            ftc_stat_cols(&o, 0);
+            printf("\n");
+            fflush(stdout);
+        }
+    }
+}
+static void part_frozentc_healthy(void)
+{
+    printf("\n## frozentc healthy rows: P=%d X=%.0f N=%d Y=%.0f PDUR=%.0f shadow=%d (real rate: %s)\n", s_ftc_p, (double)s_ftc_x, s_ftc_n, (double)s_ftc_y, (double)s_ftc_pdur, s_ftc_shadow, getenv("KILN_TUBE_CTOT") ? "yes" : "no");
+    printf("\nHROW columns: label | cfg | ok | trips | probes (z0/z1/z2) | cone S end z0 z1 z2 | cone tail S z0 | run end (s) | max true S any | S60 over | M def max z0/z1/z2 | R corr min z0/z1/z2 | nq z0/z1/z2\n");
+    static const struct { const char *name; const char *cone; bool candle; float rate; int arm; } rows[] = {
+        {"plain 1200 hold 1h", NULL, false, 150.0f, 0}, {"cone 6 hold 0", "6", false, 150.0f, 0}, {"cone 6 hold 10", "6", false, 150.0f, 1},
+        {"cone 10 hold 0", "10", true, 100.0f, 0}, {"cone 10 hold 10", "10", true, 100.0f, 1},
+        {"plain 1200 hold 6h", NULL, false, 150.0f, 0},
+    };
+    static fire_out_t o;
+    for (int ci = 0; ci < NCFG; ci++) {
+        if (ci != 0 && ci != 3) continue;
+        if (!cfg_on(ci) || !s_at_out[ci].ran) continue;
+        sfe_zone_t z[SFE_MAX_ZONES];
+        bool fz_on;
+        if (!ftc_gains(ci, z, &fz_on)) continue;
+        for (size_t k = 0; k < sizeof(rows) / sizeof(rows[0]); k++) {
+            const char *only = getenv("KILN_FTC_ONLY");
+            if (only && !strstr(rows[k].name, only)) continue;
+            sfe_seg_t seg[6];
+            int ns;
+            int cone_idx = -1;
+            s_dwell1s_seg = s_witness_seg = -1;
+            if (!getenv("KILN_FTC_SHADOW_STATS") && k == 5) continue;
+            if (!rows[k].cone) ns = sched_build(false, 150.0f, 1200.0f, k == 5 ? 21600.0f : 3600.0f, 500.0, seg);
+            else { float pk; ns = sched_cone(rows[k].cone, rows[k].candle, rows[k].rate, rows[k].arm, &pk, seg); cone_idx = cone_index(rows[k].cone); if (rows[k].arm == 1) s_witness_seg = ns - 1; }
+            firing(&k_cfgs[ci], z, fz_on, seg, ns, NULL, 0.0, cone_idx, 60.0, &o);
+            s_witness_seg = -1;
+            printf("HROW | %s | %s | %s | %d | %d/%d/%d | %+.3f %+.3f %+.3f | %+.3f | %.0f | %.0f | %+.1f | %.1f/%.1f/%.1f | %.2f/%.2f/%.2f | %d/%d/%d |\n", rows[k].name, k_cfgs[ci].name, o.cone_ok ? "cone" : "nocone", o.g.n_ev,
+                   s_ftc[0].probes_pre, s_ftc[1].probes_pre, s_ftc[2].probes_pre, o.cone_end[0][0], o.cone_end[0][1], o.cone_end[0][2], o.cone_tail[0][0], o.t_run_end, (double)o.s_max_any, (double)o.s_mean60_over,
+                   (double)s_ftc[0].m_def_max, (double)s_ftc[1].m_def_max, (double)s_ftc[2].m_def_max, (double)s_ftc[0].r_corr_min, (double)s_ftc[1].r_corr_min, (double)s_ftc[2].r_corr_min, s_ftc[0].nq, s_ftc[1].nq, s_ftc[2].nq);
+            if (o.g.n_ev) print_trips(&o.g, 1e18);
+            if (getenv("KILN_FTC_ATTR")) for (int e = 0; e < o.g.n_ev && e < 64; e++) {
+                const int tz = o.g.ev[e].zone >= 0 && o.g.ev[e].zone < NZ ? o.g.ev[e].zone : 0, tt = (int)o.g.ev[e].t;
+                printf("TRIPDUTY | %s | %s | trip %d at %d s z%d | mean duty 300 s %.3f 900 s %.3f | last tick %.3f\n", k_cfgs[ci].name, rows[k].name, e + 1, tt, tz, tt >= 300 ? (double)ftc_mean(s_h_duty[tz], tt - 300, tt) : 0.0, tt >= 900 ? (double)ftc_mean(s_h_duty[tz], tt - 900, tt) : 0.0, tt >= 1 ? (double)s_h_duty[tz][tt - 1] : 0.0);
+            }
+            if (getenv("KILN_FTC_SHADOW_STATS")) { ftc_dstat(rows[k].name, k_cfgs[ci].name, 1e9, -1.0, -1); ftc_fstat(rows[k].name, k_cfgs[ci].name, 1e9, -1.0, -1); }
+            fflush(stdout);
+        }
+    }
+}
+static void part_frozentc_half(void)
+{
+    printf("\n## frozentc half-power rows (presets, bootstrap gains): P=%d X=%.0f N=%d Y=%.0f\n\n| preset | where | tripped by (delay s) | true max | probes pre/post z0 |\n|---|---|---|---|---|\n", s_ftc_p, (double)s_ftc_x, s_ftc_n, (double)s_ftc_y);
+    static const char *const pn[] = {"small_tau30", "size_90min_3z", "size_3h_3z"};
+    static const struct { bool at_peak; float at_c; const char *name; } where[] = {{false, 300.0f, "300 C ramp"}, {true, 0.0f, "hold"}};
+    sfe_seg_t seg[6];
+    const int ns = sched_build(false, 150.0f, 1000.0f, 3600.0f, 500.0, seg);
+    static fire_out_t o;
+    for (size_t pi = 0; pi < sizeof(pn) / sizeof(pn[0]); pi++) for (size_t w = 0; w < 2; w++) {
+        sfe_zone_t z[SFE_MAX_ZONES];
+        for (int i = 0; i < NZ; i++) sfe_bootstrap_zone(1000.0f, &z[i]);
+        s_preset_name = pn[pi];
+        fault_spec_t fs = {F_HALF, 0, where[w].at_c, where[w].at_peak, false, 0.0f};
+        firing(&k_cfgs[0], z, false, seg, ns, &fs, 600.0, -1, 60.0, &o);
+        s_preset_name = NULL;
+        char th[96];
+        if (!o.injected) { printf("| %s | %s | (not injected) |\n", pn[pi], where[w].name); continue; }
+        if (o.tripped) snprintf(th, sizeof(th), "%s%s (%.0f)", o.trip_pico ? "PICO " : "ESP ", o.trip_pico ? pico_reason_name(o.trip_reason) : esp_reason_name(o.trip_reason), o.trip_t);
+        else snprintf(th, sizeof(th), "none: finishes short");
+        printf("| %s | %s | %s | %.0f | %d / %d |\n", pn[pi], where[w].name, th, (double)o.s_max, s_ftc[0].probes_pre, s_ftc[0].probes_post);
+        if (getenv("KILN_FTC_SHADOW_STATS")) { char lab[96]; snprintf(lab, sizeof(lab), "%s %s", pn[pi], where[w].name); ftc_dstat(lab, "preset", o.inj_t, o.tripped ? o.inj_t + o.trip_t : -1.0, 0); ftc_fstat(lab, "preset", o.inj_t, o.tripped ? o.inj_t + o.trip_t : -1.0, 0); }
+        fflush(stdout);
+    }
+}
+static bool ftc_rows_on(const char *r) { const char *e = getenv("KILN_FTC_ROWS"); return e && strstr(e, r); }
+
 int main(void)
 {
     SIM_PLANT_ASSERT_ABI_FRESH();
@@ -3280,7 +3521,8 @@ int main(void)
     printf("tau(T) schedule points: %.0f C -> %.0f s, %.0f C -> %.0f s\n", s_sch_t1, s_sch_tau1, s_sch_t2, s_sch_tau2);
     if (part_on("tau")) part_tau();
     bool need_fr = getenv("KILN_TUBE_PART") && strstr(getenv("KILN_TUBE_PART"), "fr") && !strstr(getenv("KILN_TUBE_PART"), "frcal");
-    bool need_at = part_explicit("tcdrop") || part_explicit("tcdflap") || part_explicit("tcdpins") || part_on("at") || need_fr || part_on("guards") || part_on("cones") || part_on("low") || part_on("lead") || part_on("faults") || part_on("s1") || part_on("g3");
+    ftc_env();
+    bool need_at = part_explicit("frozentc") || part_explicit("tcdrop") || part_explicit("tcdflap") || part_explicit("tcdpins") || part_explicit("tubefloor") || part_on("at") || need_fr || part_on("guards") || part_on("cones") || part_on("low") || part_on("lead") || part_on("faults") || part_on("s1") || part_on("g3");
     if (need_at) part_at();
     if (part_on("cones") || part_on("guards")) part_guards_cones();
     { const char *pe = getenv("KILN_TUBE_PART"); if (pe && strstr(pe, "weak")) part_weak(false); else if (part_on("weak_reduced")) part_weak(true); }
@@ -3295,6 +3537,8 @@ int main(void)
     if (part_explicit("tcdflap")) part_tcdrop_flap();
     if (part_explicit("tcdreal")) part_tcdrop_real();
     if (part_explicit("tcdpins")) part_tcdpins();
+    if (part_on("tubefloor")) part_tubefloor_pins();
+    if (part_explicit("frozentc")) { if (ftc_rows_on("faults")) part_frozentc_faults(); if (ftc_rows_on("stick")) part_frozentc_stick(); if (ftc_rows_on("healthy")) part_frozentc_healthy(); if (ftc_rows_on("half")) part_frozentc_half(); }
     printf("\n## g12study: CT shadow detector, false fires over every firing of this run (%ld firings, %ld zone-seconds of usable on-time)\n\n| N (usable on-seconds) |", s_ct12_runs, s_ct12_usable_s);
     for (int v = 0; v < G12_NVAR; v++) printf(" %.0f |", (double)k_g12_win[v]);
     printf("\n|---|---|---|---|---|---|---|---|\n| false fires |");
