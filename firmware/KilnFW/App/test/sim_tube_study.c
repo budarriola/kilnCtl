@@ -39,12 +39,15 @@
 #include "../drivers/control/heatwork_estimator.h"
 #include "../drivers/control/cone_table.h"
 #include "../drivers/control/witness_cone.h"
+#include "../drivers/control/profile_executor_weak_release.h"
 #include "../drivers/persist/zone_loss_model.h"
 #include "../drivers/persist/zones_config_json.h"
 #include "../../../SaftyFW/src/safety_guards.h"
 
 #define NZ 3
-#define KILN_MAX_C 1300.0f   /* the owner kiln: zone max_temp_c and (assumed) Pico abs_max_temp_c */
+static float s_kiln_max_c = 1300.0f; /* the owner kiln: zone max_temp_c and (assumed) Pico abs_max_temp_c; a study row may raise it above its plan peak (wt7_row) */
+#define KILN_MAX_C s_kiln_max_c
+#define TRIP_EV_MAX 512
 #define S8_LIMIT 33.3f       /* SaftyFW S8 as the S3 evaluator models it (SFE_S8_LIMIT_C_PER_MIN) */
 static bool s_verbose;
 static double s_sched_cap = 600.0;
@@ -67,12 +70,14 @@ static sim_kiln_owner_params_t s_own;
 static float s_real_scale = 1.0f; /* tcdreal: thermal-mass multiplier (real cold rate 6-7 C/min against the stock preset) */
 static const char *s_stock_name; /* KILN_OWNERREAL_STOCK: run the autotune on a stock preset (estimate study) */
 static int s_owner_variant = -1; /* -1 = the stock owner preset; 0/1/2 = owner_real nominal / fast / slow (KILN_TUBE_OWNER=real|real_fast|real_slow) */
+static float s_wt_top_ratio = 0.0f; /* weaktop study: > 0 sets the Top zone element power to this fraction of the Mid zone power (own_defaults, so the autotune sees it too) */
 static void own_defaults(sim_owner_tc_t tc)
 {
     sim_kiln_owner_params_default(&s_own);
     if (s_owner_variant >= 0) sim_kiln_owner_params_real(&s_own, (sim_owner_real_t)s_owner_variant); /* owner_real rehearsal / KILN_TUBE_OWNER */
     s_own.tc = tc;
     if (getenv("KILN_OWNERREAL_TOP15")) s_own.power_w[2] = s_own.power_w[1]; /* top element as strong as the middle one (separates the Top-zone lag) */
+    if (s_wt_top_ratio > 0.0f) s_own.power_w[2] = s_wt_top_ratio * s_own.power_w[1];
     const char *e;
     if ((e = getenv("KILN_TUBE_OD"))) s_own.tube.tube_od_mm = (float)atof(e);
     if ((e = getenv("KILN_TUBE_WALL"))) s_own.tube.tube_wall_mm = (float)atof(e);
@@ -205,7 +210,7 @@ typedef struct {
     double t;
     int zone, reason;
     bool pico;
-    char detail[100];
+    char detail[260];
 } trip_ev_t;
 typedef struct {
     int nz;
@@ -216,14 +221,14 @@ typedef struct {
     safety_guard_state_t ps;
     safety_guard_cfg_t pc;
     float pico_tau;       /* informational: the Pico runs the same estimator on J7 with the same tau, i.e. the J7 zone's lead */
-    float rd[NZ], sp[NZ]; /* last tick: controller reading and setpoint */
+    float rd[NZ], sp[NZ], dty[NZ]; /* last tick: controller reading, setpoint and PID duty */
     float raw1500[NZ], sp1500;  /* raw reading and setpoint 25 min into the run */
     double duty1500[NZ];        /* summed relay-on seconds over the first 25 min */
     cmp_ctx_t *cmp;
     double last_cmd_on_t;
     /* events */
     int n_ev;
-    trip_ev_t ev[64];
+    trip_ev_t ev[TRIP_EV_MAX];
     int esp_by[NREASON], pico_by[NPREASON];
     bool tripped;          /* any trip since arm */
     double first_trip_t;   /* first trip after the fault (or since start) */
@@ -367,7 +372,7 @@ static void gctx_event(gctx_t *g, double t, int zone, int reason, bool pico, con
 {
     if (pico) { if (reason >= 0 && reason < NPREASON) g->pico_by[reason]++; }
     else if (reason >= 0 && reason < NREASON) g->esp_by[reason]++;
-    if (g->n_ev < 64) {
+    if (g->n_ev < TRIP_EV_MAX) {
         trip_ev_t *e = &g->ev[g->n_ev++];
         e->t = t, e->zone = zone, e->reason = reason, e->pico = pico;
         snprintf(e->detail, sizeof(e->detail), "%s", detail);
@@ -420,7 +425,7 @@ static void guard_trace(void *vctx, float t_s, const float sp[SFE_MAX_ZONES], co
     }
     if (g == &s_bu_g) { s_bu_res = fx_result(); if (s_phase_fn) ph_note(t_s, s_phase_fn()); }
     g->t_now = t_s;
-    for (int i = 0; i < g->nz; i++) g->rd[i] = rd[i], g->sp[i] = sp[i];
+    for (int i = 0; i < g->nz; i++) g->rd[i] = rd[i], g->sp[i] = sp[i], g->dty[i] = duty[i];
     dump_bins(g, t_s, sp, rd, duty);
     float raw[NZ];
     if (fabsf(t_s - 1500.0f) < 0.5f) { for (int i = 0; i < g->nz; i++) g->raw1500[i] = g->cmp ? g->cmp->raw[i] : rd[i]; g->sp1500 = sp[0]; }
@@ -508,6 +513,7 @@ static void guard_trace(void *vctx, float t_s, const float sp[SFE_MAX_ZONES], co
         if (ti->valid) {
             c.sanity_rate_c_per_min = mirror_sanity_rate(ti->stretched ? ti->stretch_rate_c_per_s : rate_cpm / 60.0f, ti->stretched);
             c.drift_hysteresis_c = mirror_drift_band(ti->lock_band_c, ti->ramp_lock_held || ti->arrival_waiting, g->cmp ? g->cmp->lead[i] : 0.0f);
+            c.drift_below_hysteresis_c = ti->drift_below_c[i]; /* production: a released weak zone gets lock band + 20 C + lead below its setpoint (exec_guard_wire) */
         } else {
             c.sanity_rate_c_per_min = (rate_cpm > 0.0f && rate_cpm < 0.5f) ? rate_cpm : 0.5f;
             c.drift_hysteresis_c = mirror_drift_band(0.0f, false, g->cmp ? g->cmp->lead[i] : 0.0f);
@@ -559,7 +565,13 @@ static void guard_trace(void *vctx, float t_s, const float sp[SFE_MAX_ZONES], co
         }
         if (thermal_guard_tick(&g->gs[i], &c, &in)) {
             if (s_verbose) printf("    (zone %d at the trip: raw %.1f C, lead %.1f C, setpoint %.1f C, drift raw-setpoint %+.1f C, guard 4 band %.1f C, cool segment began %s%.0f s)\n", i, (double)raw[i], (double)in.lead_c, (double)sp[i], (double)(raw[i] - sp[i]), (double)c.drift_hysteresis_c, g->cool_t0 < 1e17 ? "at " : "not yet: ", g->cool_t0 < 1e17 ? g->cool_t0 : 0.0);
-            gctx_event(g, t_s, i, (int)g->gs[i].reason, false, g->gs[i].detail);
+            { /* weaktop: the guard's own state at the trip, appended to the event text (docs/sim/WEAKTOP_STUDY.md 8.7) */
+                char det[260];
+                const thermal_guard_state_t *gq = &g->gs[i];
+                snprintf(det, sizeof det, "%s | rd %.1f sp %.1f duty %.2f; window %.0f s avg duty %.2f min duty %.2f rise %.2f; slow_climb_ok %d g1_defer %d finish_short %d", gq->detail, (double)raw[i], (double)sp[i], (double)duty[i], (double)gq->progress_window_elapsed_s,
+                         gq->progress_window_elapsed_s > 0.0f ? (double)(gq->progress_window_duty_s / gq->progress_window_elapsed_s) : 0.0, (double)gq->progress_window_min_duty, (double)(raw[i] - gq->progress_window_start_c), (int)in.slow_climb_ok, (int)in.g1_defer, (int)in.finish_short);
+                gctx_event(g, t_s, i, (int)g->gs[i].reason, false, det);
+            }
             thermal_guard_clear(&g->gs[i]); /* count mode: keep evaluating */
         }
         g->prev_sp[i] = sp[i];
@@ -690,7 +702,7 @@ static void tcd_post(void *vctx, float *q, int nz, float dt_s)
         if (s_tcd.rt[i]) continue;
         if (tcd_on_sensor_invalid(g, (double)s_tcd_cmp->tick, i)) { /* false for the J7 zone and a zone with no working neighbour: accepted as real */
             s_tcd_rt_fall[i] = true;
-            if (g->n_ev < 64) { trip_ev_t *e = &g->ev[g->n_ev++]; e->t = (double)s_tcd_cmp->tick, e->zone = i, e->reason = -1, e->pico = false; snprintf(e->detail, sizeof(e->detail), "ride-through entered (reading dropped)"); }
+            if (g->n_ev < TRIP_EV_MAX) { trip_ev_t *e = &g->ev[g->n_ev++]; e->t = (double)s_tcd_cmp->tick, e->zone = i, e->reason = -1, e->pico = false; snprintf(e->detail, sizeof(e->detail), "ride-through entered (reading dropped)"); }
         }
     }
 }
@@ -907,7 +919,7 @@ static void run_autotune(int ci)
     a->ran = true;
     a->g = s_bu_g;
     /* the engine stub's sheath tau (set from the template) reaches the relay phase: with a tube configured it saw a lead */
-    if (sc->cmp == CMP_FIXED && sc->tau > 0.0f && getenv("KILN_TUBE_CTOT") == NULL) { /* stock plant only: at the real (3x slower) rate the 16 h budget ends before the relay */
+    if (sc->cmp == CMP_FIXED && sc->tau > 0.0f && getenv("KILN_TUBE_CTOT") == NULL && s_owner_variant < 0) { /* stock plant only: at the real (3x slower) rate the 16 h budget ends before the relay */
         TEST_CHECK((a->o.flags & AUTOTUNE_AZ_FLAG_RELAY_DONE) != 0u, "tube tau 60: the all-zones relay phase finished (RELAY_DONE)");
         TEST_CHECK(s_rl_lead_max > 0.5f, "tube tau 60: the relay phase saw a non-zero sheath lead");
     }
@@ -1001,6 +1013,7 @@ typedef struct {
     float fall_max[4];                           /* worst zone: largest fall of the MEASURED reading over 1 / 5 / 30 / 120 s windows that lie wholly after the injection (C) */
     bool cone_cut;                               /* F_TCD: the run was cut by a trip; cone_end is the offset at the end of the post-trip free cool, not at the end of the hold */
     float s_peak_z[NZ], spread_max_c;            /* owner_real rehearsal: per-zone peak of the true field, largest max-min of S across the zones once any zone is over 100 C */
+    double t_cone0[NZ], t_fix;                   /* weaktop: first time the true field (S) heat work reaches the cone (-1 never); time the finish prototype ended the schedule (-1 none) */
     float g5_max;                                /* any zone, whole run: raw + max(0, lead), what guard 5 and S1 compare */
     int false_trips;                             /* trips before injection */
     double ct_weld_delay, ct_dead_delay;         /* prototype CT evidence: seconds after injection, < 0 none */
@@ -1011,6 +1024,10 @@ typedef struct {
     /* nodes: 0 S (true field), 1 measured reading, 2 @C (cone node), 3 @L (load node), 4 controller reading. Offset (cones) at the END OF THE
      * HOLD (the schedule ends or its cool segment starts), and the extra cones accumulated in the 60 min after (heat off unless a cool is programmed) */
     double cone_end[5][NZ], cone_tail[5][NZ];
+    double fx_end[5][NZ]; /* F at the study's firing cone (s_wt_xc) at the end */
+    double fx_tail[5][NZ]; /* the same, through the tail: until every zone's sensor node is below peak - 150 C (programmed cool or natural coast) */
+    double t_floor; /* time every zone was below peak - 150 C (-1: not reached) */
+    double coast_fc[NZ]; /* weaktop: the end rule's forecast coast per zone (local cone, NaN none) */
     bool cone_ok;
     double t_sp_final, t_run_end;             /* first tick the setpoint is at the last segment's target; last tick of the run */
     double t_end, t_at_peak_sp, hold_actual;  /* end of the hold, first tick the setpoint is at the peak, their difference (s) */
@@ -1037,6 +1054,26 @@ static int s_weak_zone = -1;              /* ... and its element weakened to s_w
 static float s_weak_frac = 1.0f;
 static int s_dwell1s_seg = -1;  /* the hold-0 segment that gets a 1 s dwell phase (the gate and hold clock only run in a dwell) */
 static float s_fr_start_c, s_fr_p0, s_fr_p1; /* part fr: warm start and pause window for the next firing() */
+/* ---- weaktop study (docs/sim/WEAKTOP_STUDY.md): timeline, executor weak-zone release, heat-work finish prototypes ---- */
+#define TL_MAX 1400
+typedef struct {
+    double t;
+    float sp[NZ], rd[NZ], s[NZ], duty[NZ], cone_s[NZ], cone_m[NZ];
+    int seg;
+    bool dwelling, lock, arr, stretched;
+    uint8_t fs_mask;
+    sfe_probe_t pr;
+    float e_est, s_est, f_guard, f_weak;
+} tl_row_t;
+static bool s_tl_on;
+static tl_row_t s_tl[TL_MAX];
+static int s_tl_n;
+static int s_wt_xc = -1;          /* study: the cone whose F is kept at the end of a run (fx_end), -1 = the label cone */
+static bool s_wt_wzr;           /* run the executor's weak-zone release (WP-WZ) in the sfe loop */
+static int s_wt_trim_zone = -1;   /* study rows: a witness trim of s_wt_trim_c on this zone from the start */
+static float s_wt_trim_c;
+static int s_wt_stretch_pct;    /* ramp_assist_stretch_max_pct (0 = the sfe default 100) */
+static int s_wt_fin_mode;        /* sim_firing_eval wzr_finish_mode: 0 = the production heating-end rule, 1 = ignored, 2 = the phase 1 zero-excess variant (E >= 0) */
 static int s_witness_seg = -1;  /* the segment the next firing() names as the witness (cone) peak segment (production hold-clock rule), -1 = none */
 static void firing(const study_cfg_t *sc, const sfe_zone_t z[SFE_MAX_ZONES], bool fz_on, const sfe_seg_t *seg, int nseg, const fault_spec_t *fs,
                    double post_s, int cone_idx, double finish_rate, fire_out_t *o)
@@ -1062,6 +1099,10 @@ static void firing(const study_cfg_t *sc, const sfe_zone_t z[SFE_MAX_ZONES], boo
     cfg.ramp_assist = true, cfg.dwell_lock = true;
     cfg.dwell1s_on = s_dwell1s_seg >= 0, cfg.dwell1s_seg = (uint8_t)(s_dwell1s_seg >= 0 ? s_dwell1s_seg : 0);
     cfg.witness_seg_on = s_witness_seg >= 0, cfg.witness_seg = (uint8_t)(s_witness_seg >= 0 ? s_witness_seg : 0);
+    cfg.weak_release_on = s_wt_wzr;
+    if (s_wt_trim_zone >= 0 && s_wt_trim_zone < SFE_MAX_ZONES) cfg.zone_trim_c[s_wt_trim_zone] = s_wt_trim_c;
+    cfg.wzr_finish_mode = (uint8_t)s_wt_fin_mode;
+    if (s_wt_stretch_pct > 0) cfg.stretch_max_pct = (uint16_t)s_wt_stretch_pct;
     for (int i = 0; i < nzr; i++) cfg.zone[i] = z[i];
     cfg.n_seg = nseg;
     cfg.start_c = s_fr_start_c, cfg.pause_t0_s = s_fr_p0, cfg.pause_t1_s = s_fr_p1; /* firstresp rows */
@@ -1100,9 +1141,19 @@ static void firing(const study_cfg_t *sc, const sfe_zone_t z[SFE_MAX_ZONES], boo
     for (int i = 0; i < nzr; i++) cnode[i] = cfg.plant.zone[i].plant.ambient_c;
     bool ended = false;
     double tail_end_t = 1e18;
+    bool tail2 = false; /* the through-the-tail snapshot (fx_tail) is taken: accumulation stops */
+    const double WT_TAIL_CAP_S = 40.0 * 3600.0;
+    o->t_floor = -1.0;
     float rip_min[NZ], rip_max[NZ];
     for (int i = 0; i < nzr; i++) rip_min[i] = 1e9f, rip_max[i] = -1e9f;
     o->t_at_peak_sp = -1.0;
+    o->t_fix = -1.0;
+    for (int i = 0; i < NZ; i++) o->t_cone0[i] = -1.0;
+    s_tl_n = 0;
+    double tl_dsum[NZ] = {0};
+    int tl_dn = 0;
+    int pk_seg = 0;
+    for (int k = 0; k < nseg; k++) if (seg[k].target_c > seg[pk_seg].target_c) pk_seg = k;
     o->t_sp_final = -1.0;
     o->s_mean60_over = -1e9f;
     bool tail_done = false;
@@ -1144,7 +1195,7 @@ static void firing(const study_cfg_t *sc, const sfe_zone_t z[SFE_MAX_ZONES], boo
             if (rdv > o->rd_max_any) o->rd_max_any = rdv;
             if (isfinite(cmp.raw[i]) && cmp.raw[i] + fmaxf(0.0f, cmp.lead[i]) > o->g5_max) o->g5_max = cmp.raw[i] + fmaxf(0.0f, cmp.lead[i]);
             if (s > smax) smax = s;
-            if (cone_idx >= 0 && t < tail_end_t) {
+            if (cone_idx >= 0 && !tail2) {
                 /* the study's cone node C: a 120 s lag of the mean of element and load, as sim_witness builds it (CONE_TAU_S); L = the load node */
                 cnode[i] += (0.5 * (double)sim_kiln_element_c(st, i) + 0.5 * (double)st->zone[i].load_c - cnode[i]) / 120.0;
                 heatwork_accumulate(&hw[0][i], s, true, 1.0f, true);
@@ -1152,6 +1203,29 @@ static void firing(const study_cfg_t *sc, const sfe_zone_t z[SFE_MAX_ZONES], boo
                 heatwork_accumulate(&hw[2][i], (float)cnode[i], true, 1.0f, true);
                 heatwork_accumulate(&hw[3][i], st->zone[i].load_c, true, 1.0f, true);
                 heatwork_accumulate(&hw[4][i], rdv, isfinite(rdv), 1.0f, true);
+            }
+        }
+        /* weaktop study: timeline rows (every 300 s), the first time each zone's true heat work reaches the cone, and the finish prototype */
+        if (cone_idx >= 0 && !ended) {
+            if ((tick % 10) == 0) for (int i = 0; i < NZ; i++) if (o->t_cone0[i] < 0.0 && cone_offset(cone_idx, hw[0][i].f[cone_idx], finish_rate) >= 0.0) o->t_cone0[i] = t;
+        }
+        if (s_tl_on) {
+            for (int i = 0; i < NZ; i++) tl_dsum[i] += g.dty[i];
+            tl_dn++;
+            if (!ended && (tick % 300) == 0 && s_tl_n < TL_MAX) {
+                tl_row_t *r = &s_tl[s_tl_n++];
+                memset(r, 0, sizeof(*r));
+                r->t = t;
+                sfe_probe(&r->pr);
+                sfe_probe_wzr_es(&r->e_est, &r->s_est, &r->f_guard, &r->f_weak);
+                r->seg = sfe_cur_seg(S), r->dwelling = ti->dwelling, r->lock = ti->ramp_lock_held, r->arr = ti->arrival_waiting, r->stretched = ti->stretched;
+                for (int i = 0; i < NZ; i++) {
+                    r->sp[i] = g.sp[i], r->rd[i] = g.rd[i], r->s[i] = st->zone[i].sensor_node_c, r->duty[i] = (float)(tl_dsum[i] / tl_dn);
+                    if (cone_idx >= 0) r->cone_s[i] = (float)cone_offset(cone_idx, hw[0][i].f[cone_idx], finish_rate), r->cone_m[i] = (float)cone_offset(cone_idx, hw[1][i].f[cone_idx], finish_rate);
+                    if (ti->finish_short[i]) r->fs_mask |= (uint8_t)(1u << i);
+                    tl_dsum[i] = 0.0;
+                }
+                tl_dn = 0;
             }
         }
         /* lead error on the middle zone while ramping up: one-window (60 s) means, so the SSR-window ripple of the field cancels */
@@ -1217,12 +1291,20 @@ static void firing(const study_cfg_t *sc, const sfe_zone_t z[SFE_MAX_ZONES], boo
         /* end of the hold: the controller starts the programmed cool (its segment becomes current) */
         if (cone_idx >= 0 && !ended && nseg >= 2 && sfe_cur_seg(S) == nseg - 1 && seg[nseg - 1].target_c < seg[nseg - 2].target_c) {
             ended = true, o->t_end = t, tail_end_t = t + 3600.0;
-            for (int n = 0; n < 5; n++) for (int i = 0; i < nzr; i++) o->cone_end[n][i] = cone_offset(cone_idx, hw[n][i].f[cone_idx], finish_rate);
+            for (int n = 0; n < 5; n++) for (int i = 0; i < nzr; i++) o->cone_end[n][i] = cone_offset(cone_idx, hw[n][i].f[cone_idx], finish_rate); for (int n = 0; n < 5; n++) for (int i = 0; i < nzr; i++) o->fx_end[n][i] = hw[n][i].f[s_wt_xc >= 0 ? s_wt_xc : cone_idx];
         }
         if (ended && t >= tail_end_t - 0.5 && !tail_done) {
             tail_done = true, o->cone_ok = true;
             for (int n = 0; n < 5; n++) for (int i = 0; i < nzr; i++) o->cone_tail[n][i] = cone_offset(cone_idx, hw[n][i].f[cone_idx], finish_rate) - o->cone_end[n][i];
-            break;
+        }
+        if (tail_done && !tail2) { /* through the tail: the run goes on (programmed cool) until every zone is below peak - 150 C */
+            bool below = true;
+            for (int i = 0; i < nzr; i++) if (st->zone[i].sensor_node_c >= (float)(peak_target - 150.0)) below = false;
+            if (below || t - o->t_end > WT_TAIL_CAP_S) {
+                tail2 = true, o->t_floor = below ? t : -1.0;
+                for (int n = 0; n < 5; n++) for (int i = 0; i < nzr; i++) o->fx_tail[n][i] = hw[n][i].f[s_wt_xc >= 0 ? s_wt_xc : cone_idx];
+                break;
+            }
         }
         /* fault injection */
         if (fs && fs->f != F_NONE && !o->injected) {
@@ -1298,14 +1380,28 @@ static void firing(const study_cfg_t *sc, const sfe_zone_t z[SFE_MAX_ZONES], boo
         if (cut && t - cut_t >= post_s) break;
         if (o->injected && !cut && t - o->inj_t > 8.0 * 3600.0) break;
         if (!more) {
+            { sfe_probe_t pf; sfe_probe(&pf); if (pf.wzr_fin) o->t_fix = (double)pf.wzr_fin_t_s; for (int zi = 0; zi < NZ; zi++) o->coast_fc[zi] = pf.wzr_fin ? (double)pf.wzr_coast_fc[zi] : NAN; } /* weaktop: the executor ended the heating (production rule or the zero-excess variant) at this schedule time */
             if (cone_idx >= 0 && (!fs || fs->f == F_TCD)) {
                 /* the schedule ended: this is the end of the hold (free cool: heat off). Score it, then step the plant with no heat for the tail. */
                 if (!ended) {
                     ended = true, o->t_end = t, tail_end_t = t + 3600.0;
-                    for (int n = 0; n < 5; n++) for (int i = 0; i < nzr; i++) o->cone_end[n][i] = cone_offset(cone_idx, hw[n][i].f[cone_idx], finish_rate);
+                    for (int n = 0; n < 5; n++) for (int i = 0; i < nzr; i++) o->cone_end[n][i] = cone_offset(cone_idx, hw[n][i].f[cone_idx], finish_rate); for (int n = 0; n < 5; n++) for (int i = 0; i < nzr; i++) o->fx_end[n][i] = hw[n][i].f[s_wt_xc >= 0 ? s_wt_xc : cone_idx];
                 }
                 float du[SFE_MAX_ZONES] = {0};
-                for (double tt = t; tt < tail_end_t - 0.5; tt += 1.0) {
+                for (double tt = t; ; tt += 1.0) {
+                    if (tt >= tail_end_t - 0.5 && !tail_done) {
+                        tail_done = true, o->cone_ok = true;
+                        for (int n = 0; n < 5; n++) for (int i = 0; i < nzr; i++) o->cone_tail[n][i] = cone_offset(cone_idx, hw[n][i].f[cone_idx], finish_rate) - o->cone_end[n][i];
+                    }
+                    if (tail_done && !tail2) {
+                        bool below = true;
+                        for (int i = 0; i < nzr; i++) if (st->zone[i].sensor_node_c >= (float)(peak_target - 150.0)) below = false;
+                        if (below || tt - o->t_end > WT_TAIL_CAP_S) {
+                            tail2 = true, o->t_floor = below ? tt : -1.0;
+                            for (int n = 0; n < 5; n++) for (int i = 0; i < nzr; i++) o->fx_tail[n][i] = hw[n][i].f[s_wt_xc >= 0 ? s_wt_xc : cone_idx];
+                        }
+                    }
+                    if (tail2) break;
                     sim_kiln_step(st, pc, du, 1.0f);
                     for (int i = 0; i < nzr; i++) {
                         const float q = sim_max31856_quantize_tc(sim_kiln_reading_c(st, pc, i));
@@ -1371,7 +1467,8 @@ static void firing(const study_cfg_t *sc, const sfe_zone_t z[SFE_MAX_ZONES], boo
         o->rt_entries = s_tcd.rt_entries, o->rt_exits = s_tcd.rt_exits, o->first_rt_t = s_tcd.first_rt_t;
         { uint16_t he = 0, hl = 0; tc_hold_bank_counters(0x07u, &he, &hl); o->held_ev = (int)he, o->held_longest_s = (int)hl; }
         if (cut && cone_idx >= 0 && !o->cone_ok) { /* the run was cut by a trip: the offset after the post-trip free cool (heat work keeps accumulating, heat off) */
-            for (int n = 0; n < 5; n++) for (int i = 0; i < nzr; i++) o->cone_end[n][i] = cone_offset(cone_idx, hw[n][i].f[cone_idx], finish_rate);
+            for (int n = 0; n < 5; n++) for (int i = 0; i < nzr; i++) o->cone_end[n][i] = cone_offset(cone_idx, hw[n][i].f[cone_idx], finish_rate); for (int n = 0; n < 5; n++) for (int i = 0; i < nzr; i++) o->fx_end[n][i] = hw[n][i].f[s_wt_xc >= 0 ? s_wt_xc : cone_idx];
+            for (int n = 0; n < 5; n++) for (int i = 0; i < nzr; i++) o->fx_tail[n][i] = o->fx_end[n][i];
             o->cone_ok = true, o->cone_cut = true;
         }
     }
@@ -2854,8 +2951,7 @@ static void part_tcdpins(void)
     s_tcd_hold = true;
 }
 
-/* ================================================================================================================
- * owner_real fit (docs/sim/OWNER_REAL_PRESET.md): replay the 2026-12-19 cold trace's duty history through the owner plant and fit
+/* ========================================================================================================= * owner_real fit (docs/sim/OWNER_REAL_PRESET.md): replay the 2026-12-19 cold trace's duty history through the owner plant and fit
  * the low-temperature parameters with Nelder-Mead. KILN_TUBE_PART=ownerfit, KILN_OWNERFIT_TRACE=<csv path>;
  * KILN_OWNERFIT_SMOOTH=<odd samples, default 3> is the moving average applied to the instantaneous staggered duty column.
  * ================================================================================================================ */
@@ -3489,6 +3585,493 @@ static void part_frozentc_half(void)
     }
 }
 static bool ftc_rows_on(const char *r) { const char *e = getenv("KILN_FTC_ROWS"); return e && strstr(e, r); }
+/* ================================================================================================================
+ * weak-top study (docs/sim/WEAKTOP_STUDY.md), KILN_TUBE_PART=wtop. KILN_WT_SECTIONS = digits of the sections to run (default all):
+ *   1 timeline of the slow-variant cone 10, 2 built-in catalogue profiles, 3 sensitivity, 5 fix prototypes.
+ * Zones here are in SIM order: 0 bottom, 1 middle, 2 top.
+ * ================================================================================================================ */
+typedef struct { bool have; int variant; float ratio; sfe_zone_t z[SFE_MAX_ZONES]; bool fz_on; zone_cfg_t fz[NZ]; } wt_gain_t;
+static wt_gain_t s_wt_gc[16];
+static const wt_gain_t *wt_gains(int variant, float ratio)
+{
+    for (int i = 0; i < 16; i++) if (s_wt_gc[i].have && s_wt_gc[i].variant == variant && fabsf(s_wt_gc[i].ratio - ratio) < 1e-6f) return &s_wt_gc[i];
+    wt_gain_t *g = NULL;
+    for (int i = 0; i < 16; i++) if (!s_wt_gc[i].have) { g = &s_wt_gc[i]; break; }
+    if (!g) return NULL;
+    s_owner_variant = variant, s_wt_top_ratio = ratio;
+    own_defaults(SIM_OWNER_TC_TUBE);
+    run_autotune(2);
+    const at_out_t *a = &s_at_out[2];
+    printf("  [autotune variant %d top ratio %.2f: state %d, %.2f h, flags 0x%05X, Kp %.4f / %.4f / %.4f, Ti %.0f / %.0f / %.0f s]\n", variant, (double)ratio, (int)a->o.state, a->o.ticks / 3600.0, (unsigned)a->o.flags,
+           (double)a->o.res[0].kp, (double)a->o.res[1].kp, (double)a->o.res[2].kp, (double)a->o.res[0].ti_s, (double)a->o.res[1].ti_s, (double)a->o.res[2].ti_s);
+    memset(g, 0, sizeof(*g));
+    if (!gains_for(2, g->z, &g->fz_on)) { s_wt_top_ratio = 0.0f; s_owner_variant = -1; return NULL; }
+    memcpy(g->fz, s_fz, sizeof(g->fz));
+    g->have = true, g->variant = variant, g->ratio = ratio;
+    s_wt_top_ratio = 0.0f, s_owner_variant = -1;
+    return g;
+}
+/* the harness's plain schedules, as part_ownerreal builds them: fi 0 bisque 04, 1 glaze 6, 2 cone 10; arm 0 = hold 0 */
+static int wt_plain(int fi, float *pk, sfe_seg_t *seg, float *rate, const char **label)
+{
+    const char *l = fi == 0 ? "04" : (fi == 1 ? "6" : "10");
+    *label = l;
+    *rate = 60.0f;
+    if (fi == 0) {
+        *pk = cone_c("04");
+        seg[0] = (sfe_seg_t){60.0f, 90.0f, 3600.0f};
+        seg[1] = (sfe_seg_t){150.0f, *pk, 0.0f};
+        return 2;
+    }
+    return sched_cone(l, fi == 2, fi == 2 ? 100.0f : 150.0f, 0, pk, seg);
+}
+typedef struct { const char *code, *label; int n; sfe_seg_t s[8]; } wt_prof_t;
+/* the zone max_temp_c / Pico abs_max_temp_c margin above a plan peak that reaches the owner limit: a real setup sets its ceiling above the highest programmed setpoint (here +30 C = the 10 C setpoint overshoot plus the 20 C a guard 5 / ceiling check needs so the programmed peak is not itself a trip) */
+#define WT_KILN_MARGIN_C 30.0f
+/* firmware catalogue (profiles_builtin_table.inc, read only), segments as {rate C/h, target C, hold s}. C10RPL's 0 C/h drop and cool rates (as fast as possible) become 500 and 150 C/h here. */
+static const wt_prof_t k_wt_prof[] = {
+    {"BTFB04", "04", 5, {{66, 121, 0}, {166, 537, 0}, {83, 593, 0}, {100, 923, 0}, {60, 1062, 0}}},
+    {"BTSB04", "04", 5, {{44, 121, 0}, {111, 537, 0}, {55, 593, 0}, {100, 913, 0}, {44, 1052, 0}}},
+    {"BRTF6", "6", 2, {{316, 1083, 0}, {111, 1222, 0}}},
+    {"BRTS6", "6", 3, {{83, 121, 0}, {222, 1083, 0}, {66, 1222, 0}}},
+    {"C6PLST", "6", 3, {{55, 121, 3600}, {194, 1148, 0}, {60, 1204, 600}}},
+    {"C10COOL", "10", 3, {{100, 600, 0}, {60, 1285, 0}, {80, 1000, 0}}}, /* a slow cone 10 ramp, then a controlled cool: the heating end must not drag the cool segment off the lowest reading (HIGH-1) */
+    {"C10RPL", "10", 6, {{10, 120, 0}, {50, 550, 0}, {100, 980, 0}, {50, 1300, 0}, {500, 1280, 1800}, {150, 30, 0}}},
+};
+typedef struct { double cact[NZ], cfc[NZ]; double off[NZ]; float peak[NZ]; double t_end_h, t_fix_h, t_cone0_h[NZ], lock_h, dlock_h, stretch_h, arr_h, spread; unsigned wzr_mask, wzr_reason, wzr_n; int trips, trips_pre; bool trips_capped; bool ok; double offo[NZ], offf[NZ], offt[NZ], dfc[NZ]; double t_floor_h; int eng; } wt_res_t; /* offo/offf: true-field excess in the plan's FIRING cone (local cones) against the original / the run plan */
+static fire_out_t s_wt_o;
+static bool s_wt_dwell0 = true; /* a hold-0 peak segment gets the 1 s dwell phase production enters (the arrival gate and hold clock run); false = the rehearsal harness (the run ends at the end of the ramp) */
+static double wt_plan_f(const sfe_seg_t *seg, int ns, int cone_idx);
+static double wt_plan_tail_f(const sfe_seg_t *seg, int ns, int cone_idx, double coast_df);
+static fault_spec_t s_wt_fs;
+static bool s_wt_fs_on;
+static fault_spec_t s_wt_fault_req; /* a fault the wtop row injects into the run (KILN_WT_FAULT=dead|half or a pin); f == F_NONE: none */
+static double s_wt_pin_delay_s;     /* first trip after the injection: seconds after it (-1 none), and its guard name */
+static char s_wt_pin_guard[24];
+static wt_res_t wt_fire(const sfe_zone_t z[SFE_MAX_ZONES], bool fz_on, const wt_gain_t *gg, const sfe_seg_t *seg, int ns, int cone_idx, float rate, int witness_seg)
+{
+    if (gg) for (int i = 0; i < NZ; i++) s_fz[i] = gg->fz[i];
+    s_witness_seg = witness_seg;
+    int pk = 0;
+    for (int k = 0; k < ns; k++) if (seg[k].target_c > seg[pk].target_c) pk = k;
+    s_dwell1s_seg = (s_wt_dwell0 && seg[pk].hold_s <= 0.0f) ? pk : -1;
+    s_tl_on = true;
+    firing(&k_cfgs[2], z, fz_on, seg, ns, s_wt_fs_on ? &s_wt_fs : NULL, 0.0, cone_idx, rate, &s_wt_o);
+    s_tl_on = false, s_witness_seg = -1, s_dwell1s_seg = -1;
+    wt_res_t r;
+    memset(&r, 0, sizeof(r));
+    r.ok = s_wt_o.cone_ok;
+    for (int i = 0; i < NZ; i++) r.off[i] = s_wt_o.cone_end[0][i], r.peak[i] = s_wt_o.s_peak_z[i], r.t_cone0_h[i] = s_wt_o.t_cone0[i] / 3600.0;
+    r.t_end_h = s_wt_o.t_end / 3600.0, r.t_fix_h = s_wt_o.t_fix / 3600.0, r.spread = s_wt_o.spread_max_c;
+    for (int i = 0; i < NZ; i++) r.cact[i] = s_wt_o.cone_tail[0][i], r.cfc[i] = s_wt_o.coast_fc[i];
+    r.lock_h = s_wt_o.r.ramp_lock_s / 3600.0, r.dlock_h = s_wt_o.r.dwell_lock_s / 3600.0, r.stretch_h = s_wt_o.r.stretch_s / 3600.0, r.arr_h = s_wt_o.r.arrival_wait_s / 3600.0;
+    if (s_tl_n > 0) r.wzr_mask = s_tl[s_tl_n - 1].pr.wzr_mask, r.wzr_reason = s_tl[s_tl_n - 1].pr.wzr_reason, r.wzr_n = s_tl[s_tl_n - 1].pr.wzr_n_rel;
+    { int tot = 0, pre = 0; for (int q = 0; q < NREASON; q++) tot += s_wt_o.g.esp_by[q]; for (int q = 0; q < NPREASON; q++) tot += s_wt_o.g.pico_by[q];
+      for (int q = 0; q < s_wt_o.g.n_ev; q++) if (s_wt_o.g.ev[q].t < s_wt_o.t_end) pre++;
+      r.trips = tot, r.trips_pre = pre, r.trips_capped = tot > s_wt_o.g.n_ev; } /* honest: the counters, not the capped event buffer; trips before the end of the hold from the stored events (>= when the buffer is full) */
+    return r;
+}
+static const wt_gain_t *wt_good(void) { return wt_gains(0, 0.0f); } /* the nominal variant's FULL (relay) autotune result: good gains and model, used for every plant so the rows differ only in the plant and the mechanisms */
+static void wt_print_hdr(void)
+{
+    printf("\n| case | wzr | fix | cone offset S bot/mid/top | peak S bot/mid/top (C) | spread (C) | end of hold (h) | S reaches cone at (h) bot/mid/top | lock ramp/dwell, stretch, gate wait (h) | release mask/reason | trips |\n|---|---|---|---|---|---|---|---|---|---|---|\n");
+}
+static void wt_print(const char *name, const char *wzr, const char *fix, const wt_res_t *r)
+{
+    if (!r->ok) { printf("| %s | %s | %s | DID NOT FINISH | | | | | | | %d |\n", name, wzr, fix, r->trips); return; }
+    printf("| %s | %s | %s | %+.2f / %+.2f / %+.2f | %.0f / %.0f / %.0f | %.0f | %.2f | %.2f / %.2f / %.2f | %.2f / %.2f, %.2f, %.2f | %x/%u | %d |\n", name, wzr, fix, r->off[0], r->off[1], r->off[2], (double)r->peak[0], (double)r->peak[1],
+           (double)r->peak[2], r->spread, r->t_end_h, r->t_cone0_h[0], r->t_cone0_h[1], r->t_cone0_h[2], r->lock_h, r->dlock_h, r->stretch_h, r->arr_h, r->wzr_mask, r->wzr_reason, r->trips);
+}
+static void wt_timeline(double t_from_h, double t_to_h)
+{
+    if (s_tl_n > 0) printf("WP-WZ cone set at the end of the run: valid %d, firing cone idx %d, guard cone idx %d, guard limit F %.3f\n", (int)s_tl[s_tl_n - 1].pr.wzr_cones_valid, s_tl[s_tl_n - 1].pr.wzr_firing_cone, s_tl[s_tl_n - 1].pr.wzr_guard_cone, (double)s_tl[s_tl_n - 1].pr.wzr_glim);
+    printf("\nTimeline (5 min steps, sim zone order bottom/mid/top; sp = setpoint, rd = controller reading, S = true field, duty = 5 min mean PID duty, cone = heat-work offset of S (reading-based in brackets); "
+           "seg, ph R/D = ramp/dwell, L = ramp lock held (lagging mask), G = arrival gate waiting, X = auto-stretch, HC = hold clock state, TH = too-hot, FS = finish-short mask, lag = lag_held_s, wzr = released mask/held s, "
+           "stretch/arr = stretch_total_s / arrival_wait_s)\n");
+    printf("| t (h) | sp | rd | S | duty | cone S [reading] | seg ph | L | G | X | HC | TH | FS | lag s | wzr | stretch/arr s | E~ / S~ |\n|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|\n");
+    for (int k = 0; k < s_tl_n; k++) {
+        const tl_row_t *r = &s_tl[k];
+        if (r->t / 3600.0 < t_from_h || r->t / 3600.0 > t_to_h) continue;
+        printf("| %.2f | %.0f/%.0f/%.0f | %.0f/%.0f/%.0f | %.0f/%.0f/%.0f | %.2f/%.2f/%.2f | %+.2f/%+.2f/%+.2f [%+.2f/%+.2f/%+.2f] | %d %c | %x | %d | %d | %d | %d | %x | %.0f/%.0f/%.0f | %x/%.0f | %.0f/%.0f | %.2f / %.2f |\n", r->t / 3600.0,
+               (double)r->sp[0], (double)r->sp[1], (double)r->sp[2], (double)r->rd[0], (double)r->rd[1], (double)r->rd[2], (double)r->s[0], (double)r->s[1], (double)r->s[2], (double)r->duty[0], (double)r->duty[1], (double)r->duty[2],
+               (double)r->cone_s[0], (double)r->cone_s[1], (double)r->cone_s[2], (double)r->cone_m[0], (double)r->cone_m[1], (double)r->cone_m[2], r->seg, r->dwelling ? 'D' : 'R', (unsigned)r->pr.lag_mask, r->arr ? 1 : 0,
+               r->stretched ? 1 : 0, (int)r->pr.hold_clock_state, r->pr.too_hot ? 1 : 0, (unsigned)r->fs_mask, (double)r->pr.lag_held_s[0], (double)r->pr.lag_held_s[1], (double)r->pr.lag_held_s[2], (unsigned)r->pr.wzr_mask,
+               (double)r->pr.wzr_held_s, (double)r->pr.stretch_total_s, (double)r->pr.arrival_wait_s, (double)r->e_est, (double)r->s_est);
+    }
+}
+/* ---- weaktop phase 2: every row of the phase 1 tables under three variants (docs/sim/WEAKTOP_STUDY.md) ----
+ * off = no weak release at all (the executor before WP-WZ); A = the executor's real release + production lead back-off, the heating ends when the lead excess
+ * E >= 0 while a zone is held back (the phase 1 zero-excess F3g, on the production inputs); B = the shipped rule: the heating ends when E >= S and E >= 0, or E >= 0.30 cone.
+ * Offsets are scored against the PLANNED heat work of the schedule (a designed offset such as C10RPL's 1280 C hold is not an error). */
+typedef struct { const char *name; int v; float ratio; const char *preset; int wz; int prof; int fi; bool own; int trim_zone; float trim_c; float ext_min; } wt7_case_t;
+static double wt_plan_f(const sfe_seg_t *seg, int ns, int cone_idx)
+{
+    witness_seg_t w[8];
+    for (int k = 0; k < ns && k < 8; k++) w[k] = (witness_seg_t){seg[k].target_c, seg[k].rate_c_per_hr, seg[k].hold_s / 60.0f};
+    witness_fc_in_t in;
+    memset(&in, 0, sizeof(in));
+    if (ns >= 2 && seg[ns - 1].target_c < seg[ns - 2].target_c) ns--; /* the end of the hold: a programmed final cool is not part of the 'to end of hold' plan */
+    in.seg = w, in.n = ns, in.start_c = 20.0f, in.peak_idx = witness_peak_index(w, ns), in.fast_rate_c_hr = 60.0f;
+    in.peak_hold_min = w[in.peak_idx].hold_min;
+    for (int k = in.peak_idx + 1; k < ns; k++) if (w[k].target_c >= w[in.peak_idx].target_c - WZR_PLAN_TAIL_C) in.n = k + 1;
+    if (in.n < in.peak_idx + 1) in.n = in.peak_idx + 1;
+    return witness_forecast_f(cone_idx, 0.0, 0.0, 0.0, &in);
+}
+/* the plan through the tail: all programmed segments down to peak - 150 C (the last one clamped to it). Where the plan stops above that floor, or a falling
+ * segment has no rate (free cool), the plan side adds coast_df: the heat work the OFF run's own natural coast of that zone accumulated from the end of its hold
+ * to the floor, so both sides coast through the same plant (the A / B runs differ from it only by where they start to cool) */
+static double wt_plan_tail_f(const sfe_seg_t *seg, int ns, int cone_idx, double coast_df)
+{
+    witness_seg_t w[8];
+    for (int k = 0; k < ns && k < 8; k++) w[k] = (witness_seg_t){seg[k].target_c, seg[k].rate_c_per_hr, seg[k].hold_s / 60.0f};
+    const int pk = witness_peak_index(w, ns);
+    const float floor_c = w[pk].target_c - 150.0f;
+    int n = ns;
+    bool coast = false;
+    for (int k = pk + 1; k < ns; k++) {
+        if (w[k].target_c <= w[k - 1].target_c && !(w[k].rate_c_hr > 0.0f)) coast = true;
+        if (w[k].target_c <= floor_c) { w[k].target_c = floor_c, w[k].hold_min = 0.0f; n = k + 1; break; }
+    }
+    if (w[n - 1].target_c > floor_c) coast = true;
+    witness_fc_in_t in;
+    memset(&in, 0, sizeof(in));
+    in.seg = w, in.n = n, in.start_c = 20.0f, in.peak_idx = pk, in.fast_rate_c_hr = 60.0f;
+    in.peak_hold_min = w[pk].hold_min;
+    return witness_forecast_f(cone_idx, 0.0, 0.0, 0.0, &in) + (coast ? coast_df : 0.0);
+}
+/* the plan's own firing cone and its ln F per cone (what the rule uses): the frame the study scores in */
+static bool wt_firing_frame(const sfe_seg_t *seg, int ns, int *xc, double *lpc)
+{
+    witness_seg_t ws[8];
+    for (int k = 0; k < ns && k < 8; k++) ws[k] = (witness_seg_t){seg[k].target_c, seg[k].rate_c_per_hr, seg[k].hold_s / 60.0f};
+    static wzr_cone_cache_t cc;
+    memset(&cc, 0, sizeof cc);
+    if (!wzr_cone_cache_refresh(&cc, ws, ns, 6.0f) || !(cc.ln_per_cone > 0.0)) return false;
+    *xc = cc.set.firing, *lpc = cc.ln_per_cone;
+    return true;
+}
+static double wt_plan_off(const sfe_seg_t *seg, int ns, int cone_idx, float rate)
+{
+    witness_seg_t w[8];
+    for (int k = 0; k < ns && k < 8; k++) w[k] = (witness_seg_t){seg[k].target_c, seg[k].rate_c_per_hr, seg[k].hold_s / 60.0f};
+    witness_fc_in_t in;
+    memset(&in, 0, sizeof(in));
+    if (ns >= 2 && seg[ns - 1].target_c < seg[ns - 2].target_c) ns--; /* the end of the hold: a programmed final cool is not part of the 'to end of hold' plan */
+    in.seg = w, in.n = ns, in.start_c = 20.0f, in.peak_idx = witness_peak_index(w, ns), in.fast_rate_c_hr = 60.0f;
+    in.peak_hold_min = w[in.peak_idx].hold_min;
+    for (int k = in.peak_idx + 1; k < ns; k++) if (w[k].target_c >= w[in.peak_idx].target_c - WZR_PLAN_TAIL_C) in.n = k + 1;
+    if (in.n < in.peak_idx + 1) in.n = in.peak_idx + 1;
+    const double f = witness_forecast_f(cone_idx, 0.0, 0.0, 0.0, &in);
+    return isfinite(f) ? cone_offset(cone_idx, f, rate) : NAN;
+}
+/* the scorer's cone unit against the rule's: ln F per cone of the LABEL cone over ln F per cone of the plan's own firing cone (offsets x this = local cones) */
+static double wt_unit(const sfe_seg_t *seg, int ns, int cone_idx)
+{
+    witness_seg_t ws[8];
+    for (int k = 0; k < ns && k < 8; k++) ws[k] = (witness_seg_t){seg[k].target_c, seg[k].rate_c_per_hr, seg[k].hold_s / 60.0f};
+    static wzr_cone_cache_t cc;
+    memset(&cc, 0, sizeof cc);
+    if (!wzr_cone_cache_refresh(&cc, ws, ns, 6.0f) || !(cc.ln_per_cone > 0.0)) return 1.0;
+    const int nb = witness_neighbour_cone(cone_idx, +1);
+    const double lab = nb >= 0 ? wzr_ln_per_cone(cone_idx, nb) : 0.0;
+    return lab > 0.0 ? lab / cc.ln_per_cone : 1.0;
+}
+static void wt7_row(const wt7_case_t *c)
+{
+    { const char *flt = getenv("KILN_WT7"); if (flt && !strstr(c->name, flt)) return; } /* KILN_WT7=<substring of a row name> runs only those rows */
+    const struct { bool wzr; int mode; } vv[3] = {{false, 0}, {true, getenv("KILN_WT_A1") ? 1 : 2}, {true, 0}}; /* KILN_WT_A1=1: the A column runs with the heating-end rule ignored (weak-release alone) */
+    wt_res_t r[3];
+    double plan = NAN, unit = 1.0, plan_ext = NAN;
+    for (int k = 0; k < 3; k++) {
+        float pk, rate = 60.0f;
+        const char *lab;
+        sfe_seg_t seg[8];
+        int ns;
+        if (c->prof >= 0) {
+            const wt_prof_t *p = &k_wt_prof[c->prof];
+            int pks = 0;
+            for (int q = 0; q < p->n; q++) if (p->s[q].target_c > p->s[pks].target_c) pks = q;
+            memcpy(seg, p->s, sizeof(seg));
+            ns = p->n, rate = p->s[pks].rate_c_per_hr, lab = p->label, pk = p->s[pks].target_c;
+        } else {
+            ns = wt_plain(c->fi, &pk, seg, &rate, &lab);
+        }
+        const int ci = cone_index(lab);
+        const wt_gain_t *g = c->own ? wt_gains(c->v, 0.0f) : wt_good();
+        sfe_zone_t zb[SFE_MAX_ZONES];
+        const sfe_zone_t *zp = g ? g->z : NULL;
+        bool fzo = g ? g->fz_on : false;
+        const wt_gain_t *gp = g;
+        if (c->preset) {
+            for (int i = 0; i < NZ; i++) sfe_bootstrap_zone(pk, &zb[i]);
+            zp = zb, fzo = false, gp = NULL;
+            s_preset_name = c->preset, s_weak_zone = c->wz, s_weak_frac = 0.85f;
+        }
+        if (!zp) { memset(&r[k], 0, sizeof(r[k])); continue; }
+        s_wt_wzr = vv[k].wzr, s_wt_fin_mode = vv[k].mode, s_owner_variant = c->v, s_wt_top_ratio = c->ratio;
+        sfe_seg_t seg_run[8];
+        memcpy(seg_run, seg, sizeof(seg_run));
+        float ext_min = c->ext_min;
+        if (ext_min < 0.0f) { /* a production-sized look: time is added only against the measured shortfall of the looked-at (lowest) zone, at most WITNESS_ADD_MAX_MIN */
+            static float sized = 0.0f;
+            if (k == 0) {
+                sized = 0.0f;
+                int xc0 = 0; double lpc0 = 1.0;
+                if (wt_firing_frame(seg, ns, &xc0, &lpc0)) {
+                    s_wt_wzr = true, s_wt_fin_mode = 0, s_owner_variant = c->v, s_wt_top_ratio = c->ratio, s_wt_xc = xc0;
+                    s_wt_trim_zone = c->trim_zone, s_wt_trim_c = c->trim_c;
+                    (void)wt_fire(zp, fzo, gp, seg, ns, ci, rate, -1);
+                    s_wt_trim_zone = -1, s_wt_trim_c = 0.0f;
+                    double lo = 0.0;
+                    for (int i = 0; i < NZ; i++) { const double o = log(s_wt_o.fx_end[0][i] / wt_plan_f(seg, ns, xc0)) / lpc0; if (o < lo) lo = o; }
+                    const double need = -lo * lpc0; /* ln F to add */
+                    int pk0 = 0;
+                    for (int q = 0; q < ns; q++) if (seg[q].target_c > seg[pk0].target_c) pk0 = q;
+                    const double f0 = wt_plan_f(seg, ns, xc0);
+                    for (float e = 1.0f; e <= (float)WITNESS_ADD_MAX_MIN && need > 0.0; e += 1.0f) {
+                        sfe_seg_t t[8];
+                        memcpy(t, seg, sizeof(t));
+                        t[pk0].hold_s += e * 60.0f;
+                        sized = e;
+                        if (log(wt_plan_f(t, ns, xc0) / f0) >= need) break;
+                    }
+                    printf("  (realistic look: lowest zone short %.2f cone of the firing cone at the end of the unextended B run; extension sized to %.0f min, cap %d)\n", -lo, (double)sized, (int)WITNESS_ADD_MAX_MIN);
+                }
+                s_wt_wzr = vv[k].wzr, s_wt_fin_mode = vv[k].mode;
+            }
+            ext_min = sized;
+        }
+        if (ext_min > 0.0f) { int pks = 0; for (int q = 0; q < ns; q++) if (seg_run[q].target_c > seg_run[pks].target_c) pks = q; seg_run[pks].hold_s += ext_min * 60.0f; } /* a witness look that extends the peak dwell: the plan the rule follows is the longer one, the score keeps the original plan */
+        int xcr = ci;
+        double lpcr = 1.0;
+        if (!wt_firing_frame(seg_run, ns, &xcr, &lpcr)) xcr = ci, lpcr = 1.0;
+        s_wt_xc = xcr;
+        s_wt_trim_zone = c->trim_zone, s_wt_trim_c = c->trim_c;
+        { float pkr = 0.0f; for (int q = 0; q < ns; q++) if (seg_run[q].target_c > pkr) pkr = seg_run[q].target_c; if (pkr >= 1295.0f) s_kiln_max_c = pkr + WT_KILN_MARGIN_C; } /* a plan whose peak is at or above the 1300 C owner limit (C10RPL) is run with the kiln maximum above its peak */
+        if (getenv("KILN_WT_FAULT")) { /* KILN_WT_FAULT=dead|half, KILN_WT_FAULT_ZONE, KILN_WT_FAULT_AT (C, the faulted zone's true field) */
+            memset(&s_wt_fault_req, 0, sizeof s_wt_fault_req);
+            s_wt_fault_req.f = !strcmp(getenv("KILN_WT_FAULT"), "dead") ? F_DEAD : F_HALF;
+            s_wt_fault_req.zone = getenv("KILN_WT_FAULT_ZONE") ? atoi(getenv("KILN_WT_FAULT_ZONE")) : 2;
+            s_wt_fault_req.at_c = getenv("KILN_WT_FAULT_AT") ? (float)atof(getenv("KILN_WT_FAULT_AT")) : 1150.0f;
+        }
+        if (s_wt_fault_req.f != F_NONE) s_wt_fs = s_wt_fault_req, s_wt_fs_on = true;
+        r[k] = wt_fire(zp, fzo, gp, seg_run, ns, ci, rate, -1);
+        s_wt_fs_on = false;
+        if (s_wt_fault_req.f != F_NONE) { /* the fault rows of 8.7: first trip after the injection */
+            double first = -1.0; int fg = -1, fzn = -1; bool fp = false;
+            for (int q = 0; q < s_wt_o.g.n_ev; q++) if (s_wt_o.injected && s_wt_o.g.ev[q].t >= s_wt_o.inj_t) { first = s_wt_o.g.ev[q].t, fg = s_wt_o.g.ev[q].reason, fzn = s_wt_o.g.ev[q].zone, fp = s_wt_o.g.ev[q].pico; break; }
+            s_wt_pin_delay_s = first < 0.0 ? -1.0 : first - s_wt_o.inj_t;
+            snprintf(s_wt_pin_guard, sizeof s_wt_pin_guard, "%s", first < 0.0 ? "none" : (fp ? pico_reason_name(fg) : esp_reason_name(fg)));
+            if (getenv("KILN_WT_FAULT")) printf("FAULT %s k=%d: injected %d at %.2f h; first trip after it: %s zone %d at %.2f h (+%.0f s); events before the injection %d\n", c->name, k, (int)s_wt_o.injected, s_wt_o.inj_t / 3600.0,
+                   first < 0.0 ? "none" : (fp ? pico_reason_name(fg) : esp_reason_name(fg)), fzn, first / 3600.0, first - s_wt_o.inj_t, (int)s_wt_o.false_trips);
+        }
+        if (getenv("KILN_WT_TRIPLOG")) for (int q = 0; q < s_wt_o.g.n_ev && q < 2; q++) printf("TRIP %s k=%d ev%d t=%.0f s (%.2f h; rule end %.2f h, hold end %.2f h) zone %d %s %s: %s\n", c->name, k, q, s_wt_o.g.ev[q].t, s_wt_o.g.ev[q].t / 3600.0, s_wt_o.t_fix / 3600.0, s_wt_o.t_end / 3600.0, s_wt_o.g.ev[q].zone, s_wt_o.g.ev[q].pico ? "pico" : "esp", s_wt_o.g.ev[q].pico ? pico_reason_name(s_wt_o.g.ev[q].reason) : esp_reason_name(s_wt_o.g.ev[q].reason), s_wt_o.g.ev[q].detail);
+        s_kiln_max_c = 1300.0f;
+        s_wt_trim_zone = -1, s_wt_trim_c = 0.0f;
+        for (int i = 0; i < NZ; i++) {
+            r[k].offo[i] = log(s_wt_o.fx_end[0][i] / wt_plan_f(seg, ns, xcr)) / lpcr;
+            r[k].offf[i] = log(s_wt_o.fx_end[0][i] / wt_plan_f(seg_run, ns, xcr)) / lpcr;
+        }
+        r[k].t_floor_h = s_wt_o.t_floor > 0.0 ? s_wt_o.t_floor / 3600.0 : -1.0;
+        for (int i = 0; i < NZ; i++) r[k].dfc[i] = s_wt_o.fx_tail[0][i] - s_wt_o.fx_end[0][i];
+        for (int i = 0; i < NZ; i++) r[k].offt[i] = (r[k].t_floor_h > 0.0 && r[0].t_floor_h > 0.0) ? log(s_wt_o.fx_tail[0][i] / wt_plan_tail_f(seg, ns, xcr, r[0].dfc[i])) / lpcr : NAN;
+        r[k].eng = g_sfe_wzr_engagements;
+        if (k == 2 && strstr(c->name, "witness look")) TEST_CHECK(r[k].trips_pre == 0, "wtop: a witness-look row (the weak top crawling while the leads are backed off) has no trip before the end of the hold (laggard deferral of guard 1)");
+        if (k == 2 && c->prof >= 0 && !strcmp(k_wt_prof[c->prof].code, "C10COOL") && g_sfe_fin_n > 0) {
+            const double want = g_sfe_fin_minrd_c < g_sfe_fin_sp_c ? g_sfe_fin_minrd_c : g_sfe_fin_sp_c;
+            printf("  (C10COOL heating end: setpoint after the end %.1f C, lowest reading %.1f C, schedule setpoint %.1f C)\n", g_sfe_fin_target_c, g_sfe_fin_minrd_c, g_sfe_fin_sp_c);
+            /* NOTE: this row does not discriminate a stale back-off reference at the end (the end fires with a live candidate); the unit test with a planted stale wzr_low_c (test_wzr_review_delta) is the guard. */
+            TEST_CHECK(fabs(g_sfe_fin_target_c - want) <= 5.0 && g_sfe_fin_target_c <= g_sfe_fin_sp_c + 0.5, "wtop C10COOL: the heating end puts the setpoint within 5 C of the lowest reading and never commands a rise");
+        }
+        s_wt_xc = -1;
+        if (getenv("KILN_WT_DBG") && k == 2) printf("DBG %s: finish at %.3f h, end %.3f h, reading-based (n=1) %+.2f / %+.2f / %+.2f, node (n=2) %+.2f / %+.2f / %+.2f, load (n=3) %+.2f / %+.2f / %+.2f, true S %+.2f / %+.2f / %+.2f\n", c->name, s_wt_o.t_fix / 3600.0, s_wt_o.t_end / 3600.0, s_wt_o.cone_end[1][0], s_wt_o.cone_end[1][1], s_wt_o.cone_end[1][2], s_wt_o.cone_end[2][0], s_wt_o.cone_end[2][1], s_wt_o.cone_end[2][2], s_wt_o.cone_end[3][0], s_wt_o.cone_end[3][1], s_wt_o.cone_end[3][2], s_wt_o.cone_end[0][0], s_wt_o.cone_end[0][1], s_wt_o.cone_end[0][2]);
+        if (k == 0) plan = wt_plan_off(seg, ns, ci, rate), unit = wt_unit(seg, ns, ci), plan_ext = wt_plan_off(seg_run, ns, ci, rate);
+        s_wt_wzr = false, s_wt_fin_mode = 0, s_owner_variant = -1, s_wt_top_ratio = 0.0f, s_preset_name = NULL, s_weak_zone = -1;
+    }
+    printf("| %s | %+.2f | %.2f |", c->name, plan, unit);
+    for (int k = 0; k < 3; k++) {
+        if (!r[k].ok) { printf(" DID NOT FINISH | |"); continue; }
+        printf(" tail %+.2f / %+.2f / %+.2f ; hold %+.2f / %+.2f / %+.2f | %.2f%s |", r[k].offt[0], r[k].offt[1], r[k].offt[2], r[k].offo[0], r[k].offo[1], r[k].offo[2], r[k].t_end_h, k && r[k].t_fix_h > 0.0 ? "*" : "");
+    }
+    printf(" %s%d (%d) / %s%d (%d) / %s%d (%d) | engagements A / B %d / %d | B label-cone local (old unit) %+.2f / %+.2f / %+.2f |\n", r[0].trips_capped ? ">=" : "", r[0].trips, r[0].trips_pre, r[1].trips_capped ? ">=" : "", r[1].trips, r[1].trips_pre, r[2].trips_capped ? ">=" : "", r[2].trips, r[2].trips_pre, r[1].eng, r[2].eng, (r[2].off[0] - plan) * unit, (r[2].off[1] - plan) * unit, (r[2].off[2] - plan) * unit);
+    if (c->ext_min != 0.0f && r[2].ok) printf("  (the same row scored against the EXTENDED plan, firing-cone local cones: off %+.2f / %+.2f / %+.2f, B %+.2f / %+.2f / %+.2f)\n", r[0].offf[0], r[0].offf[1], r[0].offf[2], r[2].offf[0], r[2].offf[1], r[2].offf[2]);
+    for (int k = 1; k < 3; k++) {
+        if (!r[k].ok || !(r[k].t_fix_h > 0.0)) continue;
+        printf("COAST %s %s forecast %+.3f / %+.3f / %+.3f actual %+.3f / %+.3f / %+.3f local cone\n", c->name, k == 1 ? "A" : "B", r[k].cfc[0], r[k].cfc[1], r[k].cfc[2], r[k].cact[0] * unit, r[k].cact[1] * unit, r[k].cact[2] * unit);
+    }
+}
+/* the reach of the laggard deferral, pinned: a dead element in a CURRENT laggard is caught by the drift guard (guard 4, slow cone 10); in a zone that is not a current candidate guard 1 still catches it (slow BRTF6) */
+static void wt_fault_pins(void)
+{
+    if (getenv("KILN_WT7")) return;
+    int bp = -1;
+    for (size_t k = 0; k < sizeof(k_wt_prof) / sizeof(k_wt_prof[0]); k++) if (!strcmp(k_wt_prof[k].code, "BRTF6")) bp = (int)k;
+    printf("\n### 7b. a dead element in the laggard zone while a back-off is engaged (the rows below are the faulted runs; pinned: guard 4 catches it)\n");
+    memset(&s_wt_fault_req, 0, sizeof s_wt_fault_req);
+    s_wt_fault_req.f = F_DEAD, s_wt_fault_req.zone = 0, s_wt_fault_req.at_c = 1150.0f;
+    { wt7_case_t c = {"slow BRTF6, dead element in zone 0 at 1150 C", 2, 0.0f, NULL, -1, bp, 0, false}; wt7_row(&c); }
+    printf("  pin slow BRTF6: first trip after the fault %s at +%.0f s\n", s_wt_pin_guard, s_wt_pin_delay_s);
+    TEST_CHECK(strstr(s_wt_pin_guard, "G1") != NULL && s_wt_pin_delay_s >= 250.0 && s_wt_pin_delay_s <= 380.0, "wtop: slow BRTF6, dead element in a zone that is not a current candidate: the deferral does not reach it, guard 1 catches it at about +316 s");
+    s_wt_fault_req.zone = 2, s_wt_fault_req.at_c = 1220.0f;
+    { wt7_case_t c = {"slow plain cone 10, dead element in zone 2 at 1220 C", 2, 0.0f, NULL, -1, -1, 2, false}; wt7_row(&c); }
+    printf("  pin slow cone 10: first trip after the fault %s at +%.0f s\n", s_wt_pin_guard, s_wt_pin_delay_s);
+    TEST_CHECK(strstr(s_wt_pin_guard, "G4") != NULL && s_wt_pin_delay_s >= 600.0 && s_wt_pin_delay_s <= 700.0, "wtop: slow cone 10, dead element in the laggard: caught by guard 4 at about +626 s");
+    memset(&s_wt_fault_req, 0, sizeof s_wt_fault_req);
+}
+static void wt7_all(void)
+{
+    static const char *const vn[3] = {"nominal", "fast", "slow"};
+    printf("\n### 7. two variants on every phase 1 row (offset of the TRUE field S, bottom / mid / top, in cones against the PLANNED heat work; end of hold in h, * = the heating was ended by the rule)\n");
+    printf("| case | plan vs chart (cone-10 units) | label / firing ln F per cone (x, info) | off: bot / mid / top (firing-cone local cones, true field; tail = both sides through the tail to peak-150 C, hold = both sides cut at the end of the hold) | h | A zero-excess: tail ; hold | h | B equal-miss + cap 0.30: tail ; hold | h | trips off / A / B (total, before the end of the hold) | lead back-off engagements | B in the label cone (old unit) |\n|---|---|---|---|---|---|---|---|---|---|---|---|\n");
+    char nm[96];
+    static const char *const pl[3] = {"04", "6", "10"};
+    for (int v = 0; v < 3; v++) {
+        for (int fi = 0; fi < 3; fi++) {
+            snprintf(nm, sizeof(nm), "%s plain cone %s", vn[v], pl[fi]);
+            wt7_case_t c = {nm, v, 0.0f, NULL, -1, -1, fi, false, -1, 0.0f, 0.0f};
+            wt7_row(&c);
+        }
+        for (size_t k = 0; k < sizeof(k_wt_prof) / sizeof(k_wt_prof[0]); k++) {
+            snprintf(nm, sizeof(nm), "%s %s", vn[v], k_wt_prof[k].code);
+            wt7_case_t c = {nm, v, 0.0f, NULL, -1, (int)k, 0, false};
+            wt7_row(&c);
+        }
+    }
+    {
+        wt7_case_t c = {"slow cone 10, slow's own autotune gains", 2, 0.0f, NULL, -1, -1, 2, true};
+        wt7_row(&c);
+        wt7_case_t ct = {"slow cone 10, witness trim +5 C on the Mid lead from the start", 2, 0.0f, NULL, -1, -1, 2, false, 1, 5.0f, 0.0f};
+        wt7_row(&ct);
+        wt7_case_t ce = {"slow cone 10, STRESS: a witness look extends the peak dwell by a fixed 20 min (plan scored without it)", 2, 0.0f, NULL, -1, -1, 2, false, -1, 0.0f, 20.0f};
+        wt7_row(&ce);
+        wt7_case_t cr = {"slow cone 10, a production-sized witness look (extension = the measured shortfall, at most 45 min; plan scored without it)", 2, 0.0f, NULL, -1, -1, 2, false, -1, 0.0f, -1.0f};
+        wt7_row(&cr);
+    }
+    static const struct { int v; float ratio; } cs[] = {{2, 1.0f}, {0, 0.90f}, {0, 0.85f}, {0, 0.80f}, {0, 0.75f}, {1, 0.80f}, {1, 0.75f}};
+    for (size_t k = 0; k < sizeof(cs) / sizeof(cs[0]); k++) {
+        snprintf(nm, sizeof(nm), "%s cone 10, Top x%.2f of Mid", vn[cs[k].v], (double)cs[k].ratio);
+        wt7_case_t c = {nm, cs[k].v, cs[k].ratio, NULL, -1, -1, 2, false};
+        wt7_row(&c);
+    }
+    static const char *const pn[] = {"size_3h_3z", "size_6h_3z"};
+    for (int pi = 0; pi < 2; pi++) for (int wz = 2; wz >= 0; wz -= 2) {
+        snprintf(nm, sizeof(nm), "%s cone 10, zone %d at 0.85", pn[pi], wz);
+        wt7_case_t c = {nm, -1, 0.0f, pn[pi], wz, -1, 2, false};
+        wt7_row(&c);
+    }
+    {   /* the unit of a 'cone': the executor rule counts cones of the firing cone the witness engine picks for the plan (ln F between its chart point and the next hotter cone's);
+         * this table's scorer counts equivalent-temperature offsets in units of the LABEL cone's spacing (cone_offset). They agree when the plan sits at its label cone. */
+        const wt_prof_t *p = NULL;
+        for (size_t k = 0; k < sizeof(k_wt_prof) / sizeof(k_wt_prof[0]); k++) if (!strcmp(k_wt_prof[k].code, "C10RPL")) p = &k_wt_prof[k];
+        sfe_seg_t sg[8]; float pkc, rt; const char *lb;
+        const int nsp = wt_plain(2, &pkc, sg, &rt, &lb);
+        for (int w = 0; w < 2; w++) {
+            const sfe_seg_t *ss = w ? (p ? p->s : NULL) : sg;
+            const int nn = w ? (p ? p->n : 0) : nsp;
+            if (!ss) continue;
+            witness_seg_t ws[8];
+            for (int k = 0; k < nn && k < 8; k++) ws[k] = (witness_seg_t){ss[k].target_c, ss[k].rate_c_per_hr, ss[k].hold_s / 60.0f};
+            static wzr_cone_cache_t cc;
+            memset(&cc, 0, sizeof cc);
+            if (wzr_cone_cache_refresh(&cc, ws, nn, 6.0f)) printf("unit: %s plan: the rule's cone = firing cone %d to %d, ln F per cone %.3f\n", w ? "C10RPL" : "plain cone 10", cc.set.firing, cc.set.guard, cc.ln_per_cone);
+        }
+    }
+}
+static void part_wtop(void)
+{
+    const char *se = getenv("KILN_WT_SECTIONS");
+    #define WT_SEC(c) (!se || strchr(se, c))
+    static const char *const vn[3] = {"nominal", "fast", "slow"};
+    printf("\n## weaktop study (owner_real, wizard settings autotune gains, ramp assist + dwell lock on; wzr = the executor's WP-WZ weak-zone release)\n");
+    if (WT_SEC('1')) {
+        printf("\n### 1. cone 10, hold 0 (the rehearsal's schedule: 80 C/h to 120, 1 h, 100 C/h to peak-100, 60 C/h to 1285), slow variant\n");
+        const wt_gain_t *gs[2] = {wt_gains(2, 0.0f), wt_good()};
+        static const char *const gn[2] = {"slow's own autotune gains", "nominal FULL gains"};
+        wt_print_hdr();
+        for (int gi = 0; gi < 2; gi++) {
+            if (!gs[gi]) continue;
+            float pk, rate; const char *lab; sfe_seg_t seg[8];
+            int ns = wt_plain(2, &pk, seg, &rate, &lab);
+            for (int d0 = 0; d0 < 2; d0++) for (int w = 0; w < 2; w++) {
+                s_owner_variant = 2, s_wt_wzr = w, s_wt_dwell0 = d0;
+                char nm[120]; snprintf(nm, sizeof(nm), "slow cone 10, %s, %s", gn[gi], d0 ? "1 s dwell at the peak (production)" : "no dwell phase (rehearsal harness)");
+                wt_res_t r = wt_fire(gs[gi]->z, gs[gi]->fz_on, gs[gi], seg, ns, cone_index(lab), rate, -1);
+                wt_print(nm, w ? "ON" : "off", "-", &r);
+                if (gi == 0 && (w == 0 || d0 == 1)) {
+                    printf("(timeline of the row above: setpoint reached the final target at %.2f h, end of hold %.2f h, stretch_max_gap %.1f C)\n", s_wt_o.t_sp_final / 3600.0, r.t_end_h, (double)s_wt_o.r.stretch_max_gap_c);
+                    wt_timeline(r.t_end_h - 3.0, r.t_end_h + 0.01);
+                }
+            }
+        }
+        s_wt_wzr = false, s_wt_dwell0 = true, s_owner_variant = -1;
+    }
+    if (WT_SEC('2')) {
+        printf("\n### 2. firmware catalogue profiles (scored against the chart cone at the rate of the ramp that reaches the peak), plain schedules for comparison, wzr off / ON\n");
+        wt_print_hdr();
+        for (int v = 0; v < 3; v++) {
+            const wt_gain_t *g = wt_good();
+            if (!g) continue;
+            for (int w = 0; w < 2; w++) {
+                s_wt_wzr = w;
+                s_owner_variant = v;
+                for (int fi = 0; fi < 3; fi++) {
+                    float pk, rate; const char *lab; sfe_seg_t seg[8];
+                    int ns = wt_plain(fi, &pk, seg, &rate, &lab);
+                    char nm[96]; snprintf(nm, sizeof(nm), "%s plain cone %s", vn[v], lab);
+                    wt_res_t r = wt_fire(g->z, g->fz_on, g, seg, ns, cone_index(lab), rate, -1);
+                    wt_print(nm, w ? "ON" : "off", "-", &r);
+                }
+                for (size_t k = 0; k < sizeof(k_wt_prof) / sizeof(k_wt_prof[0]); k++) {
+                    const wt_prof_t *p = &k_wt_prof[k];
+                    float rate = p->s[0].rate_c_per_hr;
+                    int pks = 0;
+                    for (int q = 0; q < p->n; q++) if (p->s[q].target_c > p->s[pks].target_c) pks = q;
+                    rate = p->s[pks].rate_c_per_hr;
+                    char nm[96]; snprintf(nm, sizeof(nm), "%s %s", vn[v], p->code);
+                    wt_res_t r = wt_fire(g->z, g->fz_on, g, p->s, p->n, cone_index(p->label), rate, -1);
+                    wt_print(nm, w ? "ON" : "off", "-", &r);
+                    if (getenv("KILN_WT_TL") && !strcmp(getenv("KILN_WT_TL"), nm)) wt_timeline(r.t_end_h - 3.0, r.t_end_h + 0.01);
+                }
+            }
+        }
+        s_wt_wzr = false, s_owner_variant = -1;
+    }
+    if (WT_SEC('3')) {
+        printf("\n### 3. sensitivity, cone 10 plain (hold 0): Top element power as a fraction of Mid's (own autotune per row), wzr off / ON\n");
+        wt_print_hdr();
+        static const struct { int v; float ratio; } cs[] = {{2, 1.0f}, {2, 0.0f}, {0, 1.0f}, {0, 0.90f}, {0, 0.85f}, {0, 0.80f}, {0, 0.75f}, {1, 0.80f}, {1, 0.75f}};
+        for (size_t c = 0; c < sizeof(cs) / sizeof(cs[0]); c++) {
+            const wt_gain_t *g = wt_good();
+            if (!g) { printf("| %s top %.2f | no accepted gains | | | | | | | | | |\n", vn[cs[c].v], (double)cs[c].ratio); continue; }
+            for (int w = 0; w < 2; w++) {
+                float pk, rate; const char *lab; sfe_seg_t seg[8];
+                int ns = wt_plain(2, &pk, seg, &rate, &lab);
+                s_wt_wzr = w, s_owner_variant = cs[c].v, s_wt_top_ratio = cs[c].ratio;
+                char nm[96]; snprintf(nm, sizeof(nm), "%s top x%.2f%s", vn[cs[c].v], (double)cs[c].ratio, cs[c].ratio == 0.0f ? " (owner 0.855)" : "");
+                wt_res_t r = wt_fire(g->z, g->fz_on, g, seg, ns, cone_index(lab), rate, -1);
+                wt_print(nm, w ? "ON" : "off", "-", &r);
+                s_wt_top_ratio = 0.0f;
+            }
+        }
+        s_wt_wzr = false, s_owner_variant = -1;
+        printf("\nstock presets, one element at 0.85 power (bootstrap gains, as part_weak), cone 10 plain hold 0; weak zone = top (2) / bottom (0)\n");
+        wt_print_hdr();
+        static const char *const pn[] = {"size_3h_3z", "size_6h_3z"};
+        for (int pi = 0; pi < 2; pi++) for (int wz = 2; wz >= 0; wz -= 2) for (int w = 0; w < 2; w++) {
+            float pk, rate; const char *lab; sfe_seg_t seg[8];
+            int ns = wt_plain(2, &pk, seg, &rate, &lab);
+            sfe_zone_t z[SFE_MAX_ZONES];
+            for (int i = 0; i < NZ; i++) sfe_bootstrap_zone(pk, &z[i]);
+            s_preset_name = pn[pi], s_weak_zone = wz, s_weak_frac = 0.85f, s_wt_wzr = w;
+            char nm[96]; snprintf(nm, sizeof(nm), "%s weak z%d x0.85", pn[pi], wz);
+            wt_res_t r = wt_fire(z, false, NULL, seg, ns, cone_index(lab), rate, -1);
+            wt_print(nm, w ? "ON" : "off", "-", &r);
+            s_preset_name = NULL, s_weak_zone = -1, s_wt_wzr = false;
+        }
+    }
+    if (WT_SEC('7')) { wt7_all(); wt_fault_pins(); }
+    #undef WT_SEC
+}
 
 int main(void)
 {
@@ -3551,6 +4134,7 @@ int main(void)
         if (pe && *pe && (strstr(pe, "ownerreal") || !strcmp(pe, "all"))) part_ownerreal(); /* not in the default host-tier run (about 2 min): KILN_TUBE_PART=ownerreal or all */
         if (pe && *pe && (strstr(pe, "stockest") || !strcmp(pe, "all"))) part_stockest();
     }
+    if (getenv("KILN_TUBE_PART") && strstr(getenv("KILN_TUBE_PART"), "wtop")) part_wtop();
     printf("\ndone (%d harness checks, %d failed)\n", g_test_count, g_test_failures);
     return g_test_failures == 0 ? 0 : 1;
 }

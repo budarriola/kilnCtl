@@ -834,6 +834,20 @@ static void exec_credit_zone_tick(uint8_t zi, bool credit_ramping_now, float seg
 /* WP7a (docs/WITNESS_CONE.md sec 4.6): ramp-assist dwell credit is never spent on the witness segment (it would count approach heat
  * work twice, and a record-only "no change" says the scheduled hold is right). Banking is unaffected; only the SPEND is forced to 0.
  * Caller holds s_exec.lock. seg_idx is a segment index of the running profile. */
+/* weaktop: the segment the stepping works on. After a rule end lowered the shared target (s_exec.wzr_lowered), a later ZONE_RAMP segment runs with an effective target of
+ * min(programmed, lowered) and its programmed dwell, until the first one whose programmed target is at or below the lowered target (the plan is then followed normally).
+ * No segment is dropped and no rise is ever commanded. A file-scope copy keeps the executor task's frame (its stack budget is at the ceiling) unchanged. */
+static profile_segment_t s_seg_eff;
+static const profile_segment_t *exec_eff_seg(void)
+{
+    const profile_segment_t *p = &s_exec.profile.segments[s_exec.segment_index];
+    if (!s_exec.wzr_lowered || p->seg_kind != PROFILE_SEG_KIND_ZONE_RAMP) return p;
+    if (p->target_c <= s_exec.wzr_lowered_c) { s_exec.wzr_lowered = false; return p; }
+    s_seg_eff = *p;
+    s_seg_eff.target_c = s_exec.wzr_lowered_c;
+    return &s_seg_eff;
+}
+
 static bool exec_credit_suppressed(uint8_t seg_idx)
 {
     return exec_witness_segment(&s_exec, seg_idx);
@@ -1583,6 +1597,7 @@ void executor_task_entry(void *arg)
          * mirror-checked), drops released zones from the hold and may release more. */
         ridethru_filter_lock(&lock_ok, &lagging); /* decision 71: a ride-through zone's dead reading must not hold the schedule */
         weak_release_exec_tick(&s_exec, sensor_ok, &lock_ok, &lagging, ramp_assist_cfg_enabled(), ramp_assist_cfg_stretch_max_pct(), dt_s);
+        weak_release_lead_tick(&s_exec, sensor_ok, dt_s); /* weaktop: lead back-off while a lagging zone holds the schedule; ends the heating when the lead heat work meets the laggard's shortfall */
         s_exec.ramp_lock_held = !lock_ok;
         s_exec.ramp_lock_lagging_mask = lagging;
         /* Stretch gap cap (owner 2026-12-14): min over lagging zones with a valid reading of actual + guard 4's limit - 2 C. */
@@ -1632,7 +1647,7 @@ void executor_task_entry(void *arg)
 
         /* --- Ramp/dwell segment stepping (shared across all active zones) - */
         bool segment_changed = false; /* reboot breadcrumb: worth its own NVS write, see below */
-        const profile_segment_t *seg = &s_exec.profile.segments[s_exec.segment_index];
+        const profile_segment_t *seg = exec_eff_seg();
         /* PID_EXPANSION_PLAN.md sec 7.2: auto-stretch. lock_ok alone (sec
          * 7.1) already guarantees every ramp endpoint is eventually reached
          * by freezing target_c/segment_elapsed_s while a zone lags -- that
@@ -1710,6 +1725,7 @@ void executor_task_entry(void *arg)
                     io_seg_finish(s_exec.segment_index, false);
                 }
                 s_exec.segment_index++;
+                s_exec.wzr_finish_req = false; /* weaktop: a pending heating end (no usable zone yet) never ends a later segment */
                 s_exec.segment_elapsed_s = 0;
                 s_exec.segment_elapsed_rem_ms = 0;
                 segment_changed = true;
@@ -1733,7 +1749,7 @@ void executor_task_entry(void *arg)
                     }
                     continue;
                 }
-                seg = &s_exec.profile.segments[s_exec.segment_index];
+                seg = exec_eff_seg();
             }
         } else if (lock_ok || stretched_this_tick || (s_exec.at_end_hold_req && s_exec.dwelling)) {
             exec_elapsed_accumulate(&s_exec.segment_elapsed_s, &s_exec.segment_elapsed_rem_ms, dt_s);
@@ -1822,7 +1838,7 @@ void executor_task_entry(void *arg)
                     if (exec_credit_suppressed(s_exec.segment_index)) s_exec.dwell_credit_applied_s = 0.0f; /* WP7a sec 4.6: the witness segment */
                 }
             } else {
-                s_exec.target_c = seg->target_c;
+                if (!s_exec.wzr_finish_req) s_exec.target_c = seg->target_c; /* weaktop: a heating end keeps the lowered shared setpoint, the cool-down starts below every zone */
                 /* EA C3 (docs/ELEMENT_AGING_PLAN.md F2), stretch on, heating segment only: the
                  * dwell timer counts only once every driving zone has arrived (one-sided band) or
                  * settled at a steady offset. Waiting spends the stretch budget; when it runs out
@@ -1866,13 +1882,13 @@ void executor_task_entry(void *arg)
                 bool target_reached = ramp_assist_dwell_target_reached(&s_exec);
                 bool dwell_done = exec_dwell_done(dwell_too_hot, timer_wait, s_exec.segment_elapsed_s, nominal_s,
                                                   credited_threshold_s, target_reached);
+                bool wzr_end = false; /* weaktop: this dwell ends because the weak-release heating end fired */
                 if (s_exec.at_end_hold_req) { /* E3h: the engine ends this hold */
-                    s_exec.at_end_hold_req = false;
+                    wzr_end = weak_release_take_end(&s_exec);
                     dwell_done = true;
                 }
                 if (dwell_done) {
-                    if (arrival_wait && !timer_wait) arrival_gate_record_short_end(&s_exec); /* B2: ended through the median rule, the gate still waiting */
-                    s_exec.segment_index++;
+                    weak_release_advance_segment(&s_exec, wzr_end, arrival_wait && !timer_wait); /* B2 median-rule short end, or the weaktop lead-rule end (own reason in weak_release); segment_index++ */
                     if (s_exec.segment_index >= s_exec.profile.segment_count) {
                         exec_enter_terminal_state(PROFILE_EXEC_DONE);
                         force_all_relays_off();
@@ -1905,7 +1921,7 @@ void executor_task_entry(void *arg)
                     s_exec.dwelling = false;
                     s_exec.segment_elapsed_s = 0;
                 s_exec.segment_elapsed_rem_ms = 0;
-                    seg = &s_exec.profile.segments[s_exec.segment_index];
+                    seg = exec_eff_seg();
                     /* target_c stays where it is -- that's the new segment's ramp start. */
                     /* A segment boundary is the transition that most changes
                      * what an interrupted record would say, so it gets its own
@@ -2044,6 +2060,7 @@ void executor_task_entry(void *arg)
             } else if (delta_c < -max_step_c) {
                 delta_c = -max_step_c;
             }
+            if (s_exec.wzr_lowered && delta_c > 0.0f) delta_c = 0.0f; /* after a rule end the cap never raises a base setpoint (no rise is commanded) */
             z->effective_target_c += delta_c;
         }
 
@@ -2449,6 +2466,10 @@ void executor_task_entry(void *arg)
              * never written back to the zone's persisted guard_cfg. */
             guard_cfg_this_tick.climb_window_floor_s = exec_guard_climb_floor_s(&s_exec, zi);
 
+            const bool g1_defer_arrival = ramp_assist_on && arrival_g1_defer_tick(z, wire.g1_defer_wait, dt_s);
+            const bool g1_defer_rule = weak_release_g1_defer_tick(&s_exec, zi, dt_s); /* evaluated every tick, never short-circuited: its count advances during an arrival deferral too */
+            const bool g1_defer_this_tick = g1_defer_arrival || g1_defer_rule;
+
             thermal_guard_input_t gin = {
                 .sensor_ok = sensor_ok[zi],
                 .measurement_c = raw_c[zi], /* RAW -- a calibration offset must not hide an out-of-range sensor */
@@ -2473,7 +2494,7 @@ void executor_task_entry(void *arg)
                 /* EA C7: slow-climb floor only with stretch on and the lock held
                  * or a stretch active (thermal_guard.c adds duty/temperature gates). */
                 .finish_short = wire.finish_short,
-                .g1_defer = ramp_assist_on && arrival_g1_defer_tick(z, wire.g1_defer_wait, dt_s),
+                .g1_defer = g1_defer_this_tick, /* arrival wait, or weaktop: the laggard the rule manages is not a heating failure */
                 .g2_ramp_defer = !s_exec.dwelling, /* E3z-G2b: guard 2's second window defers outside the band only while ramping */
                 .slow_climb_ok = wire.slow_climb_ok,
                 .dt_s = dt_s,

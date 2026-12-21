@@ -66,6 +66,8 @@ bool zones_config_get_coupling_diag_k_dc(uint8_t zone_index, float *out_k_dc)
 // (zone_load_model() is never called here: ff fields are set directly from sfe_zone_t).
 static zone_cfg_t g_fake_cfg[SFE_MAX_ZONES];
 
+int g_sfe_wzr_engagements = 0;
+int g_sfe_fin_n = 0; double g_sfe_fin_target_c = 0.0, g_sfe_fin_minrd_c = 0.0, g_sfe_fin_sp_c = 0.0; /* the heating end: the executor's setpoint after it, the lowest reading, the schedule's setpoint */ /* the lead back-off engagements of the last run (harness statistic) */
 void sfe_fake_zone_cfg_set(int zone_index, const zone_cfg_t *cfg)
 {
     if (zone_index >= 0 && zone_index < SFE_MAX_ZONES) g_fake_cfg[zone_index] = *cfg;
@@ -113,9 +115,17 @@ bool zones_config_get_ease_off_window_mult(uint8_t zone_index, float *out_mult)
 
 float zone_commanded_setpoint_c(const zone_runtime_t *z, uint8_t zi)
 {
-    (void)z; (void)zi;
-    return s_exec.target_c; // no per-zone approach-rate cap in these runs
+    (void)zi;
+    return s_exec.target_c + (z ? z->lead_backoff_c : 0.0f); // no per-zone approach-rate cap in these runs; lead_backoff_c is 0 unless weak_release_lead_tick set it
 }
+
+float zone_base_setpoint_c(const zone_runtime_t *z, uint8_t zi)
+{
+    (void)z; (void)zi;
+    return s_exec.target_c; /* no per-zone approach-rate cap in these runs */
+}
+
+uint8_t ridethru_mask(void) { return 0; } /* no thermocouple fault in these runs */
 
 // ---- config helpers ----------------------------------------------------------------------------------------
 void sfe_cfg_default(sfe_cfg_t *cfg)
@@ -505,6 +515,22 @@ static void cp_apply(sfe_cfg_t *cfg, sfe_result_t *out, int nz, float wall_s, fl
 }
 
 // ---- the run: a stepwise session (E3c). sfe_run = open + step until done + close. ---------------------------
+static bool s_probe_fin; /* sfe_probe(): the production heating end fired in the latest session */
+static float s_probe_fin_t_s = -1.0f;
+static float s_probe_coast[SFE_MAX_ZONES]; /* the end rule's forecast coast per zone (local cone) at the heating end */
+static void sfe_note_fin_coast(int nz)
+{
+    const wzr_cone_cache_t *cc = &s_exec.wzr_cones;
+    for (int i = 0; i < SFE_MAX_ZONES; i++) s_probe_coast[i] = NAN;
+    if (!cc->valid || !(cc->ln_per_cone > 0.0)) return;
+    for (int i = 0; i < nz && i < SFE_MAX_ZONES; i++) {
+        const double f = s_exec.zones[i].hw.f[cc->set.firing];
+        double tau = s_exec.zones[i].ff_tau_s;
+        { static int nm = -1; if (nm < 0) nm = getenv("KILN_WT_NOMODEL") ? 1 : 0; if (nm) tau = 0.0; }
+        const double c = wzr_coast_f(cc->set.firing, (double)s_exec.zones[i].actual_c, tau);
+        if (f > 0.0) s_probe_coast[i] = (float)(log((f + c) / f) / cc->ln_per_cone);
+    }
+}
 struct sfe_session {
     sfe_cfg_t cfg;                 // live copy: the checkpoint hook edits the zones, never the caller's cfg
     sfe_result_t *out;
@@ -522,6 +548,9 @@ struct sfe_session {
     bool cool_dwell_seen; /* cool_hold_wait: the first dwell tick of this dwell has set dwell_arrived_hot */
     double sched_s;
     bool stretched_prev;
+    bool wzr_on;
+    bool wzr_fin;      /* the production heating end fired: sfe_step ends the schedule */
+    float wzr_fin_t_s;
     float stretch_rate_prev;
     bool timed_out;
     bool done;
@@ -673,6 +702,13 @@ sfe_session_t *sfe_open(const sfe_cfg_t *cfg_in, sfe_result_t *out)
 
     g_cur = &S->cfg;   // from here the zones_config fakes read this run's cfg
     memset(&s_exec, 0, sizeof(s_exec));
+    s_exec.state = PROFILE_EXEC_RUNNING;
+    S->wzr_on = cfgp->ramp_assist && (cfgp->weak_release_on || (getenv("KILN_SFE_WZR") && getenv("KILN_SFE_WZR")[0] == '1'));
+    wzr_reset(&s_exec.wzr);
+    S->wzr_fin = false;
+    S->wzr_fin_t_s = -1.0f;
+    s_probe_fin = false;
+    s_probe_fin_t_s = -1.0f;
     s_exec.ambient_c = ambient_c;
     s_exec.arrival_gate_seg = -1;
     s_exec.witness_seg = cfgp->witness_seg_on ? cfgp->witness_seg : WITNESS_REC_SEG_NONE; /* the memset's 0 would name segment 0 */
@@ -695,6 +731,7 @@ sfe_session_t *sfe_open(const sfe_cfg_t *cfg_in, sfe_result_t *out)
         z->heat_blocked = false;
         apply_zone_to_runtime(z, &cfgp->zone[i]);
         z->heater_cfg = cfgp->heater;
+        heatwork_reset(&z->hw);
         z->ff_loss_active = g_fake_cfg[i].loss_source != 0; /* zone_load_model()'s rule */
         pid_reset(&z->pid_state);
     }
@@ -722,6 +759,7 @@ static bool session_at_end(const sfe_session_t *S)
 bool sfe_step(sfe_session_t *S)
 {
     if (S == NULL || S->done) return false;
+    if (S->wzr_fin) { S->done = true; return false; } /* the executor ended the heating on the previous tick */
     sfe_result_t *out = S->out;
     const int NZ = S->NZ;
     const float dt_s = S->dt_s;
@@ -844,14 +882,15 @@ bool sfe_step(sfe_session_t *S)
                     continue;
                 }
             }
+            const float spz = sp + z->trim_applied_c + z->lead_backoff_c; /* weaktop lead back-off: the real offset weak_release_lead_tick set (0 unless a lagging zone holds the schedule; zone_commanded_setpoint_c adds the same) */
             float ff_rate = rate_now;
             if (S->cfg.use_taper && !s_exec.dwelling && ff_rate != 0.0f) {
-                ff_rate = zone_taper_climb_rate(z, (uint8_t)i, sp, ff_rate, P->target);
+                ff_rate = zone_taper_climb_rate(z, (uint8_t)i, spz, ff_rate, P->target);
                 if (ff_rate != rate_now) out->taper_ticks++;
             }
             float ff_hold = 0.0f;
-            zone_refresh_ff_model_at((uint8_t)i, sp); /* what profile_executor_pid_tick.c does before zone_feedforward */
-            float u_ff = zone_feedforward(z, (uint8_t)i, sp, ff_rate, &ff_hold);
+            zone_refresh_ff_model_at((uint8_t)i, spz); /* what profile_executor_pid_tick.c does before zone_feedforward */
+            float u_ff = zone_feedforward(z, (uint8_t)i, spz, ff_rate, &ff_hold);
             if (z->ff_hold_infeasible || z->ff_climb_infeasible) {
                 infeasible_this_tick = true;
                 if (out->first_infeasible_tick < 0) out->first_infeasible_tick = S->t;
@@ -864,17 +903,17 @@ bool sfe_step(sfe_session_t *S)
             if (fabsf(z->duty_breakdown.coupling_correction) > 0.0f) out->phase3b_ticks++;
             if (S->locked_prev && fabsf(z->duty_breakdown.ff_climb) > 0.0f) out->locked_ff_climb_ticks++;
             {
-                bool out_now = fabsf(sp - z->actual_c) > z->pid_cfg.pid_range_c;
+                bool out_now = fabsf(spz - z->actual_c) > z->pid_cfg.pid_range_c;
                 if (S->cfg.reseed_on_range_reentry && S->was_out[i] && !out_now) {
                     seed_bumpless_with_ff(z, (uint8_t)i, z->duty);
                     out->range_reseeds++;
-                    u_ff = zone_feedforward(z, (uint8_t)i, sp, ff_rate, &ff_hold);
+                    u_ff = zone_feedforward(z, (uint8_t)i, spz, ff_rate, &ff_hold);
                 }
                 S->was_out[i] = out_now;
             }
             if (S->cfg.seed_on_membership && z->ff_membership_changed) {
                 out->membership_reseeds++;
-                pid_seed_bumpless(&z->pid_state, &z->pid_cfg, sp, z->actual_c, z->duty, u_ff, ff_hold);
+                pid_seed_bumpless(&z->pid_state, &z->pid_cfg, spz, z->actual_c, z->duty, u_ff, ff_hold);
             }
             if (adapt_on && (S->cfg.adapt.flags & SFE_AD_RAMP_FF) && S->ad[i].k_est > 0.0f && ff_rate != 0.0f && !s_exec.dwelling) {
                 // ramp feedforward on the measured k': u = 0.5 r/k' on top of the plan FF. A re-seed made the integral
@@ -887,7 +926,7 @@ bool sfe_step(sfe_session_t *S)
                 }
             }
             if (adapt_on) S->ad[i].reseeded = false;
-            float duty = pid_update_terms_ex(&z->pid_state, &z->pid_cfg, sp, z->actual_c, dt_s, u_ff, ff_hold, NULL, s_exec.schedule_held, exec_hold_freeze_min_rate_c_per_min(z));
+            float duty = pid_update_terms_ex(&z->pid_state, &z->pid_cfg, spz, z->actual_c, dt_s, u_ff, ff_hold, NULL, s_exec.schedule_held, exec_hold_freeze_min_rate_c_per_min(z));
 
             if (adapt_on && (S->cfg.adapt.flags & SFE_AD_RATE)) duty = fminf(duty, S->ad[i].clamp);
             if (adapt_on && (S->cfg.adapt.flags & SFE_AD_COLD_CAP) && S->ad[i].k_est <= 0.0f) {
@@ -989,7 +1028,7 @@ bool sfe_step(sfe_session_t *S)
                 }
             }
             firing_score_seg_tick(&S->fseg[i], &S->captured[i], sp, q, S->duty_out[i] >= 0.98f, dt_s);
-            S->sp_arr[i] = sp;
+            S->sp_arr[i] = sp + s_exec.zones[i].lead_backoff_c; /* the guards judge the zone against its own commanded setpoint, as zone_commanded_setpoint_c in profile_executor.c */
         }
         if (in_ramp) S->ramp_n++;
         float spread = rmax - rmin;
@@ -1030,10 +1069,40 @@ bool sfe_step(sfe_session_t *S)
             for (int i = 0; i < NZ; i++) {
                 s_exec.zones[i].actual_c = S->ctl_reading[i]; s_exec.zones[i].actual_cal_c = S->last_reading[i]; // this tick's reading (profile_executor.c reads before the lock/lag update)
                 s_exec.zones[i].duty = S->duty_out[i];
+                s_exec.zones[i].trim_applied_c = S->cfg.zone_trim_c[i];
                 if (s_exec.zones[i].rt_active) continue; // tcdrop: ride-through zone (ridethru_filter_lock): its dead reading holds nothing
                 if (S->gate_lock[i] || (S->cfg.ramp_lock_band_c > 0.0f && (sp - S->ctl_reading[i]) > band)) lagging |= (uint8_t)(1u << i);
             }
-            const bool lock_ok = (lagging == 0);
+            bool lock_ok = (lagging == 0);
+            if (S->wzr_on) { /* WP-WZ weak-zone release: the real weak_release_exec_tick() on this tick's lock result (profile_executor.c calls it right after the lock loop) */
+                bool sok[MAX31856_CHANNEL_COUNT];
+                for (int i = 0; i < MAX31856_CHANNEL_COUNT; i++) sok[i] = true;
+                for (int i = 0; i < NZ; i++) heatwork_accumulate(&s_exec.zones[i].hw, S->last_reading[i], true, dt_s, true);
+                { static int nm = -1; float sv[SFE_MAX_ZONES]; if (nm < 0) nm = getenv("KILN_WT_NOMODEL") ? 1 : 0; /* diagnostic: the end rule sees no stored model (default cool-down tau) */
+                  if (nm) for (int i = 0; i < NZ; i++) { sv[i] = s_exec.zones[i].ff_tau_s; s_exec.zones[i].ff_tau_s = 0.0f; }
+                  weak_release_exec_tick(&s_exec, sok, &lock_ok, &lagging, true, ramp_assist_cfg_stretch_max_pct(), dt_s);
+                  if (nm) for (int i = 0; i < NZ; i++) s_exec.zones[i].ff_tau_s = sv[i]; }
+                weak_release_lead_tick(&s_exec, sok, dt_s); /* profile_executor.c: right after weak_release_exec_tick */
+                { static uint8_t pm = 0; static double lt = 1.0e18; const double tn = (double)S->t * dt_s; if (tn < lt) { g_sfe_fin_n = 0; g_sfe_wzr_engagements = 0; pm = 0; } lt = tn; /* engagement count: zones newly held back by the lead back-off */
+                  unsigned nb2 = (unsigned)(s_exec.wzr_backoff_mask & (uint8_t)~pm); while (nb2) { g_sfe_wzr_engagements++; nb2 &= nb2 - 1u; } pm = s_exec.wzr_backoff_mask; }
+                { static int nb = -1; if (nb < 0) nb = getenv("KILN_WT_NOBACKOFF") ? 1 : 0; if (nb) for (int i = 0; i < NZ; i++) s_exec.zones[i].lead_backoff_c = 0.0f; } /* diagnostic: the end rule without the back-off */
+                { static double t0 = -2.0, t1 = -2.0; if (t0 < -1.0) { t0 = getenv("KILN_WT_TR0") ? atof(getenv("KILN_WT_TR0")) : -1.0; t1 = getenv("KILN_WT_TR1") ? atof(getenv("KILN_WT_TR1")) : -1.0; }
+                  const double tn = (double)S->t * dt_s; if (t0 >= 0.0 && tn >= t0 && tn <= t1 && ((S->t % 60) == 0)) printf("TR t %.0f sp %.1f rd %.1f/%.1f/%.1f boff %.1f/%.1f/%.1f lag %x lock %d cand %x held %.0f rel %x\n", tn, (double)sp, (double)S->ctl_reading[0], (double)S->ctl_reading[1], (double)S->ctl_reading[2], (double)s_exec.zones[0].lead_backoff_c, (double)s_exec.zones[1].lead_backoff_c, (double)s_exec.zones[2].lead_backoff_c, (unsigned)lagging, lock_ok ? 1 : 0, (unsigned)s_exec.wzr_cand, (double)s_exec.wzr.held_s, (unsigned)s_exec.wzr.rel_mask); }
+                if (s_exec.wzr_finish_req) { /* the heating ends (the executor finishes the dwell and goes on): the schedule ends here; wzr_finish_off lets a harness prototype supply its own end */
+                    { double mn = 1.0e9; for (int i = 0; i < NZ; i++) if (S->last_reading[i] < mn) mn = S->last_reading[i]; g_sfe_fin_n++; g_sfe_fin_target_c = (double)s_exec.target_c; g_sfe_fin_minrd_c = mn; g_sfe_fin_sp_c = (double)sp; }
+                    s_exec.wzr_finish_req = false;
+                    s_exec.at_end_hold_req = false;
+                    if (getenv("KILN_WT_DBG")) printf("WZRFIN t %.0f s seg %d sp %.1f dwelling %d reason %d E %.3f S %.3f held %.0f\n", (double)S->t * dt_s, (int)s_exec.segment_index, (double)sp, s_exec.dwelling ? 1 : 0, (int)s_exec.wzr.reason, (double)s_exec.wzr.rel_e, (double)s_exec.wzr.rel_s, (double)s_exec.wzr.rel_held_s);
+                    if (S->cfg.wzr_finish_mode == 0) { S->wzr_fin = true; S->wzr_fin_t_s = (float)S->t * dt_s; s_probe_fin = true; s_probe_fin_t_s = S->wzr_fin_t_s; sfe_note_fin_coast(NZ); }
+                    for (int i = 0; i < NZ; i++) s_exec.zones[i].lead_backoff_c = 0.0f;
+                }
+                { static int tr = -1; if (tr < 0) tr = getenv("KILN_WT_TRACE") ? atoi(getenv("KILN_WT_TRACE")) : 0; if (tr && (S->t % (tr == 2 ? 60 : 600)) == 0 && (tr != 2 || (double)S->t * dt_s > 33.0 * 3600.0)) { float e_est, s_est, f_g, f_w; sfe_probe_wzr_es(&e_est, &s_est, &f_g, &f_w); printf("    TR [firing %d guard %d lpc %.3f fplan %.4g] rel=%d t=%.2fh cand=%d held=%.0f E(nocoast)=%+.2f S=%+.2f dwelling=%d lockheld=%d rd %.0f %.0f %.0f\n", (int)s_exec.wzr_cones.set.firing, (int)s_exec.wzr_cones.set.guard, s_exec.wzr_cones.ln_per_cone, s_exec.wzr_cones.f_plan, (int)s_exec.wzr.rel_mask, (double)S->t * dt_s / 3600.0, (int)s_exec.wzr_cand, (double)s_exec.wzr.held_s, (double)e_est, (double)s_est, (int)s_exec.dwelling, (int)s_exec.ramp_lock_held, (double)s_exec.zones[0].actual_c, (double)s_exec.zones[1].actual_c, (double)s_exec.zones[2].actual_c); } }
+                if (S->cfg.wzr_finish_mode == 2 && !S->wzr_fin && s_exec.wzr_cand != 0 && (S->t % 60) == 59) { /* the phase 1 zero-excess variant */
+                    float e_est, s_est, f_g, f_w;
+                    sfe_probe_wzr_es(&e_est, &s_est, &f_g, &f_w);
+                    if (isfinite(e_est) && e_est - WZR_COAST_CONE >= 0.0f) { S->wzr_fin = true; S->wzr_fin_t_s = (float)S->t * dt_s; s_probe_fin = true; s_probe_fin_t_s = S->wzr_fin_t_s; sfe_note_fin_coast(NZ); }
+                }
+            }
             for (int i = 0; i < NZ; i++) {
                 ramp_assist_zone_lag_tick_ex(&s_exec.zones[i], (lagging & (1u << i)) != 0, dt_s, true);
                 arrival_settle_tick(&s_exec.zones[i], s_exec.zones[i].actual_c, s_exec.zones[i].duty, dt_s);
@@ -1112,9 +1181,10 @@ bool sfe_step(sfe_session_t *S)
             g_tick_info.lock_band_c = band;
             for (int i = 0; i < NZ; i++) {
                 const zone_runtime_t *zr = &s_exec.zones[i];
-                g_tick_info.g1_defer[i] = arrival_g1_defer_tick(&s_exec.zones[i], arrival_wait, dt_s);
+                g_tick_info.g1_defer[i] = arrival_g1_defer_tick(&s_exec.zones[i], arrival_wait, dt_s) || weak_release_g1_defer_tick(&s_exec, (uint8_t)i, dt_s); /* as the executor's guard input */
                 g_tick_info.finish_short[i] = zr->finish_short && zr->finish_short_seg == s_exec.segment_index;
                 g_tick_info.pid_frozen[i] = zr->pid_state.freeze_latched;
+                { exec_guard_wire_t gw; exec_guard_wire(&s_exec, (uint8_t)i, true, arrival_wait, ra_stretched, band, S->ctl_reading[i], S->last_reading[i], &gw); g_tick_info.drift_below_c[i] = gw.drift_below_c; }
             }
         }
 
@@ -1393,4 +1463,60 @@ float sfe_kprime(const sfe_session_t *S, int zone)
 {
     if (S == NULL || !S->adapt_on || zone < 0 || zone >= S->NZ) return 0.0f;
     return S->ad[zone].k_est;
+}
+
+void sfe_probe(sfe_probe_t *p)
+{
+    memset(p, 0, sizeof(*p));
+    p->lag_mask = s_exec.ramp_lock_lagging_mask;
+    p->wzr_mask = s_exec.wzr.rel_mask;
+    p->seg = s_exec.segment_index;
+    p->lock_held = s_exec.ramp_lock_held;
+    p->gate_waited = s_exec.arrival_gate_waited;
+    p->hold_clock_started = s_exec.hold_clock_started;
+    p->hold_clock_state = exec_hold_clock_state(&s_exec);
+    p->dwell_arrived_hot = s_exec.dwell_arrived_hot;
+    p->too_hot = ramp_assist_dwell_too_hot(&s_exec);
+    p->arrival_wait_s = s_exec.arrival_wait_s;
+    p->stretch_total_s = s_exec.stretch_total_s;
+    p->wzr_held_s = s_exec.wzr.held_s;
+    p->wzr_reason = (unsigned)s_exec.wzr.reason;
+    p->wzr_n_rel = s_exec.wzr.n_rel;
+    for (int i = 0; i < SFE_MAX_ZONES && i < MAX31856_CHANNEL_COUNT; i++) p->lag_held_s[i] = s_exec.zones[i].lag_held_s;
+    sfe_probe_wzr(p);
+}
+
+void sfe_probe_wzr(sfe_probe_t *p)
+{
+    p->wzr_cones_valid = s_exec.wzr_cones.valid;
+    p->wzr_firing_cone = s_exec.wzr_cones.set.firing;
+    p->wzr_guard_cone = s_exec.wzr_cones.set.guard;
+    p->wzr_glim = s_exec.wzr_cones.glim;
+    p->wzr_fin = s_probe_fin;
+    p->wzr_fin_t_s = s_probe_fin_t_s;
+    memcpy(p->wzr_coast_fc, s_probe_coast, sizeof p->wzr_coast_fc);
+    p->wzr_f_plan = (float)s_exec.wzr_cones.f_plan;
+    p->wzr_ln_per_cone = (float)s_exec.wzr_cones.ln_per_cone;
+}
+
+/* diagnostic re-computation of the executor's E / S (cones, the heating-end rule's inputs) from the zones' current heat work: E = mean of the two hottest
+ * zones over the plan, S = the lowest zone's shortfall (assumed lag 6 C, as the executor). f_guard / f_firing_weak report the guard-cone F of the hottest zone and the lowest zone's firing F. */
+void sfe_probe_wzr_es(float *e_est, float *s_est, float *f_guard, float *f_firing_weak)
+{
+    *e_est = *s_est = *f_guard = *f_firing_weak = NAN;
+    if (!s_exec.wzr_cones.valid || !(s_exec.wzr_cones.ln_per_cone > 0.0)) return;
+    const int firing = s_exec.wzr_cones.set.firing, guard = s_exec.wzr_cones.set.guard;
+    double fz[SFE_MAX_ZONES];
+    for (int i = 0; i < SFE_MAX_ZONES; i++) {
+        double f = s_exec.zones[i].hw.f[firing];
+        if (f > 0.0) f = witness_f_at_offset(f, s_exec.zones[i].hw.s[firing], HEATWORK_KINETICS[firing].e_j_mol, WZR_ASSUMED_LAG_C);
+        fz[i] = f;
+    }
+    int hi = 0, lo = 0;
+    for (int i = 1; i < SFE_MAX_ZONES; i++) { if (fz[i] > fz[hi]) hi = i; if (fz[i] < fz[lo]) lo = i; }
+    const double lead = fz[hi]; /* the hottest zone (the rule's lead) */
+    *e_est = (float)(lead > 0.0 ? log(lead / s_exec.wzr_cones.f_plan) / s_exec.wzr_cones.ln_per_cone + WZR_COAST_CONE : -WZR_CONE_CLAMP); /* as wzr_forecast: with the coast allowance */
+    *s_est = (float)(fz[lo] > 0.0 ? log(s_exec.wzr_cones.f_plan / fz[lo]) / s_exec.wzr_cones.ln_per_cone : WZR_CONE_CLAMP);
+    *f_guard = (float)s_exec.zones[hi].hw.f[guard];
+    *f_firing_weak = (float)fz[lo];
 }

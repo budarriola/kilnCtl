@@ -954,61 +954,70 @@ bool weak_release_zone_released(const s_exec_state_t *ex, uint8_t zi)
 }
 
 static witness_seg_t s_wzr_full[WZR_MAX_SEGS];
-static witness_seg_t s_wzr_rem[WZR_MAX_SEGS];
 static wzr_fc_in_t s_wzr_fc; /* executor task only */
 
-/* Builds the remaining-schedule forecast input for the current segment. False: no forecast (past the peak, nothing to go). */
+/* Builds the whole planned schedule (ZONE_RAMP segments only) for the plan heat work. False: nothing to plan. */
 static bool wzr_build_schedule(const s_exec_state_t *ex, int *n_full)
 {
     const profile_segment_t *segs = ex->profile.segments;
     const uint8_t count = ex->profile.segment_count;
-    int nf = 0, nr = 0, peak = -1;
-    float peak_c = -1.0e9f;
+    int nf = 0;
     for (uint8_t i = 0; i < count && nf < PROFILE_MAX_SEGMENTS; i++) {
         if (segs[i].seg_kind != PROFILE_SEG_KIND_ZONE_RAMP) continue;
         s_wzr_full[nf++] = (witness_seg_t){segs[i].target_c, segs[i].ramp_c_per_hr, (float)segs[i].dwell_min};
     }
     *n_full = nf;
-    double dur_s = 0.0;
-    float prev_c = ex->target_c;
-    for (uint8_t i = ex->segment_index; i < count && nr < PROFILE_MAX_SEGMENTS; i++) {
+    return nf > 0;
+}
+
+/* The plan tail: the first peak ZONE_RAMP segment pk and the last ZONE_RAMP segment after it within WZR_PLAN_TAIL_C of the peak (the span
+ * profile_executor_weak_release.c counts in f_plan). False when the plan has no ZONE_RAMP segment. */
+static bool wzr_tail_span(const s_exec_state_t *ex, int *pk_out, int *last_out)
+{
+    const profile_segment_t *segs = ex->profile.segments;
+    const uint8_t count = ex->profile.segment_count;
+    int pk = -1;
+    for (uint8_t i = 0; i < count; i++) {
         if (segs[i].seg_kind != PROFILE_SEG_KIND_ZONE_RAMP) continue;
-        const bool cur = (i == ex->segment_index);
-        float hold = (float)segs[i].dwell_min;
-        float rate = segs[i].ramp_c_per_hr;
-        if (cur && ex->dwelling) {
-            const float rem = hold - (float)ex->segment_elapsed_s / 60.0f;
-            hold = rem > 0.0f ? rem : 0.0f;
-            rate = 0.0f; /* already there: only the hold is left (rate 0 = fast climb for a zone still below) */
-        }
-        s_wzr_rem[nr++] = (witness_seg_t){segs[i].target_c, rate, hold};
+        if (pk < 0 || segs[i].target_c > segs[pk].target_c) pk = i;
     }
-    if (nr == 0) return false;
-    {
-        const int p = witness_peak_index(s_wzr_rem, nr);
-        if (p < 0) return false;
-        peak = p;
-        peak_c = s_wzr_rem[p].target_c;
+    if (pk < 0) return false;
+    int last = pk;
+    for (uint8_t i = (uint8_t)(pk + 1); i < count; i++) {
+        if (segs[i].seg_kind == PROFILE_SEG_KIND_ZONE_RAMP && segs[i].target_c >= segs[pk].target_c - WZR_PLAN_TAIL_C) last = i;
     }
-    (void)peak_c;
-    nr = peak + 1;
-    for (int k = 0; k < nr; k++) {
-        const float r = s_wzr_rem[k].rate_c_hr > 0.0f ? s_wzr_rem[k].rate_c_hr : 60.0f;
-        if (!(k == 0 && ex->dwelling)) {
-            const float d = s_wzr_rem[k].target_c - prev_c;
-            if (d > 0.0f) dur_s += (double)d / r * 3600.0;
-        }
-        dur_s += (double)s_wzr_rem[k].hold_min * 60.0;
-        prev_c = s_wzr_rem[k].target_c;
-    }
-    s_wzr_rem[nr++] = (witness_seg_t){20.0f, 0.0f, 0.0f}; /* free cool after the peak hold */
-    s_wzr_fc.seg = s_wzr_rem;
-    s_wzr_fc.n = nr;
-    s_wzr_fc.peak_idx = peak;
-    s_wzr_fc.dwelling = (ex->dwelling && peak == 0);
-    s_wzr_fc.peak_hold_min = s_wzr_rem[peak].hold_min;
-    s_wzr_fc.dur_s = dur_s;
+    *pk_out = pk;
+    *last_out = last;
     return true;
+}
+
+/* weaktop interim (docs/KNOWN_ISSUES.md WT-COOL): the segment that follows the peak and its plan tail (the segments within WZR_PLAN_TAIL_C of the peak, which the rule judges) is a rate-controlled cool (falling, a rate above 0). The rule's E, S and
+ * coast forecast stop at the peak plus the tail, and an end would start that cool from the lowest reading instead of the schedule setpoint: the leads would lose heat work the
+ * plan counts on. Such a plan takes no early end (the free cool and the end of the profile keep the rule). */
+static bool wzr_cool_follows_peak(const s_exec_state_t *ex)
+{
+    int pk = 0, last = 0;
+    if (!wzr_tail_span(ex, &pk, &last)) return false;
+    const profile_segment_t *segs = ex->profile.segments;
+    for (uint8_t i = (uint8_t)(last + 1); i < ex->profile.segment_count; i++) { /* the first segment after the plan tail */
+        if (segs[i].seg_kind != PROFILE_SEG_KIND_ZONE_RAMP) continue;
+        return segs[i].target_c < segs[pk].target_c && segs[i].ramp_c_per_hr > 0.0f;
+    }
+    return false;
+}
+
+/* One zone's cone offset for the heat work: the witness engine's own observed offset, else the median of the observed ones, else the learned
+ * start offset, else the assumed lag (wzr_pick_offset): the rule and the witness logic then agree on each zone's temperature. */
+float weak_release_zone_offset_c(const s_exec_state_t *ex, uint8_t zi)
+{
+    if (zi >= WITNESS_REC_ZONES) return WZR_ASSUMED_LAG_C;
+    const witness_rec_zone_t *w = &ex->witness.z[zi];
+    float obs[WITNESS_REC_ZONES];
+    int n = 0;
+    for (int k = 0; k < WITNESS_REC_ZONES; k++) {
+        if (ex->witness.z[k].observed && isfinite(ex->witness.z[k].dt_use)) obs[n++] = (float)ex->witness.z[k].dt_use;
+    }
+    return wzr_pick_offset(w->observed && isfinite(w->dt_use), (float)w->dt_use, obs, n, w->lz0_set && isfinite(w->lz0) && w->lz0 != 0.0, (float)w->lz0, NULL);
 }
 
 _Static_assert(WZR_MAX_SEGS >= PROFILE_MAX_SEGMENTS + 1, "weak-release schedule buffer holds every segment plus the free-cool segment");
@@ -1028,8 +1037,8 @@ uint8_t weak_release_candidates(s_exec_state_t *ex, const bool *sensor_ok, uint8
     for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
         zone_runtime_t *z = &ex->zones[zi];
         bool arr_hold = false;
-        if (z->active && !z->faulted && profile_executor_zone_drives_run(zi) && sensor_ok[zi] && !isnan(z->actual_c) &&
-            !weak_release_zone_released(ex, zi)) {
+        if (z->active && !z->faulted && profile_executor_zone_drives_run(zi) && sensor_ok[zi] && !isnan(z->actual_c) && !z->tc_held &&
+            !weak_release_zone_released(ex, zi)) { /* tcdrop: a held (last trusted) value is no progress evidence: never a candidate */
             driving |= (uint8_t)(1u << zi);
             if (ex->dwelling && stretch_on) {
                 const float band_c = (z->guard_cfg.progress_band_c > 0.0f) ? z->guard_cfg.progress_band_c : 3.0f;
@@ -1089,6 +1098,7 @@ void exec_guard_wire(const s_exec_state_t *ex, uint8_t zi, bool ramp_assist_on, 
 void weak_release_exec_tick(s_exec_state_t *ex, const bool *sensor_ok, bool *lock_ok, uint8_t *lagging, bool stretch_on,
                             uint16_t stretch_max_pct, float dt_s)
 {
+    ex->wzr_cand = 0;
     if (ex->wzr.rel_mask != 0) {
         uint8_t ok_mask = 0;
         for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT && zi < 8u; zi++) {
@@ -1106,38 +1116,217 @@ void weak_release_exec_tick(s_exec_state_t *ex, const bool *sensor_ok, bool *loc
         *lagging &= (uint8_t)~(ex->wzr.rel_mask & ok_mask);
         *lock_ok = (*lagging == 0);
     }
+    /* weaktop: a lead that is deliberately held back (lead_backoff_c < 0) is judged against its OWN commanded setpoint, not the shared target:
+     * it is not lagging and never a hold-back candidate. The laggard keeps being judged against the schedule. */
+    for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT && zi < 8u; zi++) {
+        const zone_runtime_t *z = &ex->zones[zi];
+        if (z->lead_backoff_c < 0.0f && (*lagging & (1u << zi)) && sensor_ok[zi] && !isnan(z->actual_c) &&
+            ((ex->target_c + fminf(z->trim_applied_c, 0.0f) + z->lead_backoff_c) - z->actual_c) <= EXEC_RAMP_LOCK_BAND_C(zi)) {
+            *lagging &= (uint8_t)~(1u << zi);
+        }
+    }
+    *lock_ok = (*lagging == 0);
+    bool in_tail = false;
+    {
+        int pk = 0, last = 0;
+        if (wzr_tail_span(ex, &pk, &last) && (int)ex->segment_index > pk && (int)ex->segment_index <= last &&
+            ex->profile.segments[ex->segment_index].seg_kind == PROFILE_SEG_KIND_ZONE_RAMP) in_tail = true; /* weaktop: the plan tail still heats and f_plan counts it */
+    }
     if (ex->state != PROFILE_EXEC_RUNNING ||
-        !arrival_segment_is_heating(ex->profile.segments, ex->profile.segment_count, ex->segment_index, ex->run_start_c)) {
+        !(in_tail || arrival_segment_is_heating(ex->profile.segments, ex->profile.segment_count, ex->segment_index, ex->run_start_c))) {
+        ex->wzr_backoff_mask = 0; /* a non-heating segment: no candidate (wzr_cand is already 0) and no engaged back-off survives it */
         return;
     }
-    const uint8_t cand = weak_release_candidates(ex, sensor_ok, *lagging, stretch_on, dt_s);
+    uint8_t cand = weak_release_candidates(ex, sensor_ok, *lagging, stretch_on, dt_s);
+    for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT && zi < 8u; zi++) {
+        if (ex->zones[zi].lead_backoff_c < 0.0f) cand &= (uint8_t)~(1u << zi); /* a zone still carrying a back-off offset is a lead (the offset releases at 3 C/min): never a hold-back candidate */
+    }
+    ex->wzr_cand = cand;
     const float planned_s = arrival_planned_lower_bound_s(ex->profile.segments, ex->profile.segment_count, ex->run_start_c);
     const float cap_s = arrival_budget_s(planned_s, stretch_max_pct);
-    if (!wzr_advance(&ex->wzr, cand != 0, dt_s, stretch_on, cap_s)) return;
+    /* weaktop: once a laggard held the schedule (released or not), the leads still must not end the firing more than the cap over the plan (the cap and the equal miss against the released zone keep being judged, WZR_EVAL_PERIOD_S apart, with no new hold-back needed). */
+    ex->wzr_cand_seen |= cand;
+    /* armed only after a real hold-back (WZR_ARM_HELD_S of it, or a release): a zone briefly behind at a ramp corner never arms it */
+    const bool post = (cand == 0 && (ex->wzr.rel_mask != 0 || ex->wzr.held_s >= WZR_ARM_HELD_S) && !ex->at_run);
+    if (cand == 0 && !post) ex->wzr.near_eval = false;
+    if (post) {
+        ex->wzr.since_eval_s += dt_s;
+        if (ex->wzr.since_eval_s < WZR_EVAL_PERIOD_S && !ex->wzr.near_eval) return; /* within WZR_NEAR_CONE of the cap or the shortfall: every tick */
+        ex->wzr.since_eval_s = 0.0f;
+    } else if (!wzr_advance(&ex->wzr, cand != 0, dt_s, stretch_on, cap_s)) {
+        if (!(cand != 0 && ex->wzr.near_eval && !ex->at_run)) return;
+        ex->wzr.since_eval_s = 0.0f;
+    }
+    const uint8_t wmask = post ? (uint8_t)(ex->wzr.rel_mask | ex->wzr_cand_seen) : cand;
 
-    wzr_decide_in_t din = {.stretch_on = stretch_on, .cap_s = cap_s};
+    wzr_decide_in_t din = {.stretch_on = stretch_on && !post, .cap_s = cap_s};
     int n_full = 0;
-    if (wzr_build_schedule(ex, &n_full) && wzr_cone_cache_refresh(&ex->wzr_cones, s_wzr_full, n_full)) {
+    float dt_z[WZR_MAX_ZONES];
+    for (uint8_t zi = 0; zi < WZR_MAX_ZONES; zi++) dt_z[zi] = weak_release_zone_offset_c(ex, zi);
+    if (wzr_build_schedule(ex, &n_full) && wzr_cone_cache_refresh_z(&ex->wzr_cones, s_wzr_full, n_full, dt_z)) { /* no cone-set data in the executor yet (WP7): every zone uses the assumed lag */
         s_wzr_fc.cones = &ex->wzr_cones;
         s_wzr_fc.n_zones = MAX31856_CHANNEL_COUNT;
         for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT && zi < WZR_MAX_ZONES; zi++) {
             const zone_runtime_t *z = &ex->zones[zi];
             s_wzr_fc.participates[zi] = z->active && !z->faulted && profile_executor_zone_drives_run(zi) && sensor_ok[zi] &&
-                                        !isnan(z->actual_c) && !weak_release_zone_released(ex, zi);
-            s_wzr_fc.weak[zi] = (cand & (1u << zi)) != 0;
-            s_wzr_fc.actual_c[zi] = z->actual_c;
+                                        !isnan(z->actual_c) && !z->tc_held && (!weak_release_zone_released(ex, zi) || (wmask & (1u << zi)) != 0);
+            s_wzr_fc.weak[zi] = (wmask & (1u << zi)) != 0;
             s_wzr_fc.hw[zi] = &z->hw;
-            /* No cone-set data in the executor yet (WP7): every zone uses the assumed lag. */
-            s_wzr_fc.dt_c[zi] = wzr_pick_offset(false, 0.0f, NULL, 0, false, 0.0f, NULL);
+            s_wzr_fc.dt_c[zi] = dt_z[zi];
+            s_wzr_fc.reading_c[zi] = z->actual_c;
+            s_wzr_fc.cool_tau_s[zi] = z->ff_tau_s;
         }
-        wzr_forecast(&s_wzr_fc, &din.e, &din.e_valid, &din.s, &din.s_valid);
+        if (!wzr_cool_follows_peak(ex)) wzr_forecast(&s_wzr_fc, &din.e, &din.e_valid, &din.s, &din.s_valid); /* WT-COOL: no end is possible before a rate-controlled cool: no forecast either */
     }
+    ex->wzr.near_eval = din.e_valid && (fabs(din.e - WZR_BACKSTOP_EXCESS_CONE) <= WZR_NEAR_CONE || din.e > WZR_BACKSTOP_EXCESS_CONE ||
+                                        (din.s_valid && fabs(din.e - din.s) <= WZR_NEAR_CONE));
     const wzr_reason_t why = wzr_decide(&ex->wzr, &din);
     if (why == WZR_NONE) return;
-    wzr_commit(&ex->wzr, why, cand, din.e, din.s, din.e_valid, din.s_valid);
+    /* An end that cannot act (autotune run, a zone riding through) is not committed either: nothing is released, nothing is counted, the dashboard says nothing. */
+    if ((why == WZR_EQUAL_MISS || why == WZR_BACKSTOP) && (ex->at_run || ridethru_mask() != 0)) return;
+    if ((why == WZR_EQUAL_MISS || why == WZR_BACKSTOP) && wzr_cool_follows_peak(ex)) return; /* interim: no early end before a rate-controlled cool, nothing committed */
+    wzr_commit(&ex->wzr, why, wmask, din.e, din.s, din.e_valid, din.s_valid);
     for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
         if (cand & (1u << zi)) ex->zones[zi].weak_released = true; /* no finish-short latch here: it forms through the stall + duty + corroboration rule */
     }
+    if (why == WZR_EQUAL_MISS || why == WZR_BACKSTOP) ex->wzr_finish_req = true; /* the lead heat work met the laggard's shortfall (or the lead cap): the heating ends, see weak_release_lead_tick */
     *lagging &= (uint8_t)~cand;
     *lock_ok = (*lagging == 0);
+}
+
+/* weaktop (docs/sim/WEAKTOP_STUDY.md): the two lead-zone actions of a held schedule, once per executor tick right after weak_release_exec_tick.
+ *  1. Lead back-off: while a sustained-lagging zone holds the schedule (ex->wzr_cand), a zone reading more than WZR_LEAD_BACKOFF_C above the
+ *     lowest valid controlling reading is controlled to that lowest reading + WZR_LEAD_BACKOFF_C, never above its own setpoint (the offset is
+ *     <= 0). The lowest is taken over zones that are active, not faulted, drive the run (not on/off, not monitor-only), have a valid reading
+ *     and are not riding through a thermocouple fault. Anything else: 0.
+ *  2. Heating end: weak_release_exec_tick set wzr_finish_req (lead heat work >= the laggard's shortfall, or the lead cap). The current ramp or dwell
+ *     ends at once: the schedule enters a dwell that the E3h end-hold path completes this tick, and the shared setpoint drops to the lowest
+ *     reading so the cool-down that follows starts below every zone. A "finishes short" outcome: no trip, no abort. */
+void weak_release_lead_tick(s_exec_state_t *ex, const bool *sensor_ok, float dt_s)
+{
+    const uint8_t rt = ridethru_mask();
+    uint8_t elig = 0, n = 0;
+    bool have_low = false;
+    float elig_low = 1.0e9f; /* this tick's lowest usable reading: the heating end's target, never the (possibly hours old) back-off reference */
+    for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
+        const zone_runtime_t *z = &ex->zones[zi];
+        if (z->active && !z->faulted && profile_executor_zone_drives_run(zi) && sensor_ok[zi] && !isnan(z->actual_c) && !z->tc_held && !(rt & (uint8_t)(1u << zi))) {
+            elig |= (uint8_t)(1u << zi);
+            n++;
+        }
+        /* the heating end's start: every zone that is running and has a reading, a held one included (a held laggard must not be commanded up from the lowest lead);
+         * a positive trim raises the zone's own setpoint, so the zone's reading less the trim is what the shared target must not exceed */
+        if (z->active && !z->faulted && profile_executor_zone_drives_run(zi) && sensor_ok[zi] && !isnan(z->actual_c) && !(rt & (uint8_t)(1u << zi))) {
+            const float lowv = z->actual_c - fmaxf(z->trim_applied_c, 0.0f);
+            if (lowv < elig_low) elig_low = lowv;
+            have_low = true;
+        }
+    }
+    /* The reference is the lowest usable reading among the held-back candidates only (the leads never become each other's reference); a
+     * candidate-free tick keeps the last one for the WZR_BACKOFF_GRACE_S grace. */
+    float cand_low = 1.0e9f;
+    for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
+        if ((ex->wzr_cand & (1u << zi)) && (elig & (1u << zi)) && ex->zones[zi].actual_c < cand_low) cand_low = ex->zones[zi].actual_c;
+    }
+    if (cand_low < 1.0e8f) { ex->wzr_low_c = cand_low; ex->wzr_nocand_s = 0.0f; }
+    else if (ex->wzr_nocand_s < 1.0e6f) ex->wzr_nocand_s += dt_s;
+    const float low = ex->wzr_low_c;
+    /* Engaged while a candidate holds the schedule, and for WZR_BACKOFF_GRACE_S after the last one (an engaged zone only; no new engagement in the grace). */
+    const bool cand_now = cand_low < 1.0e8f;
+    const bool grace = !cand_now && ex->wzr_backoff_mask != 0 && ex->wzr_nocand_s < WZR_BACKOFF_GRACE_S;
+    /* Only near the plan's peak, where heat work matters: below it the leads follow the schedule exactly. */
+    bool near_peak = false;
+    {
+        int pk = 0, last = 0;
+        if (wzr_tail_span(ex, &pk, &last)) near_peak = ex->target_c >= ex->profile.segments[pk].target_c - WZR_BACKOFF_NEAR_PEAK_C;
+        if (wzr_cool_follows_peak(ex)) near_peak = false; /* interim (WT-COOL): the rule is fully off before a rate-controlled cool: measured, the back-off alone held the schedule up for hours and tripped guard 1 */
+    }
+    uint8_t engaged = 0;
+    for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
+        zone_runtime_t *z = &ex->zones[zi];
+        float b = 0.0f;
+        /* A zone is newly held back only while it keeps up with the schedule itself (a zone that lags the shared target is a laggard, not a lead); one already
+         * held back stays so (it sits below the target because of the back-off) until it is within half the back-off of the lowest reading. */
+        const bool keeps_up = (ex->target_c + fminf(z->trim_applied_c, 0.0f) - z->actual_c) <= EXEC_RAMP_LOCK_BAND_C(zi);
+        const bool was = (ex->wzr_backoff_mask & (1u << zi)) != 0;
+        if ((cand_now || grace) && near_peak && !ex->at_run && n >= 2 && (elig & (1u << zi)) && !(ex->wzr_cand & (1u << zi)) &&
+            ((!grace && keeps_up && z->actual_c > low + WZR_LEAD_BACKOFF_C) || (was && z->actual_c > low + 0.5f * WZR_LEAD_BACKOFF_C))) {
+            const float sp = zone_base_setpoint_c(z, zi) + z->trim_applied_c;
+            const float want = low + WZR_LEAD_BACKOFF_C;
+            if (want < sp) { b = want - sp; engaged |= (uint8_t)(1u << zi); }
+        }
+        /* the offset comes back slowly: a lead that was held 19 C down must not see the setpoint jump (guard 1 reads that as a heating failure) */
+        if (b > z->lead_backoff_c) { const float up = WZR_LEAD_RELEASE_C_PER_S * dt_s; b = (b - z->lead_backoff_c > up) ? z->lead_backoff_c + up : b; }
+        z->lead_backoff_c = b;
+    }
+    ex->wzr_backoff_mask = engaged;
+    if (ex->wzr_finish_req && have_low) { /* no usable zone this tick: the end waits for one (the target is never set from a stale value) */
+        ex->wzr_backoff_mask = 0;
+        if (elig_low < ex->target_c) ex->target_c = elig_low;
+        /* a zone with an approach-rate cap follows a drop of the shared target only at the cap rate: its base setpoint (effective_target_c) must not sit above
+         * the new target when the offsets go to 0, or a backed-off lead re-heats toward the old peak */
+        for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
+            if (isfinite(ex->zones[zi].effective_target_c) && ex->zones[zi].effective_target_c > ex->target_c) ex->zones[zi].effective_target_c = ex->target_c;
+        }
+        ex->wzr_lowered = true; /* later ZONE_RAMP segments run at min(programmed, this) until one is at or below it (exec_eff_seg) */
+        ex->wzr_lowered_c = ex->target_c;
+        ex->dwelling = true;
+        ex->at_end_hold_req = true;
+        for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) ex->zones[zi].lead_backoff_c = 0.0f;
+    }
+}
+
+/* weaktop (owner decision 2026-11-19, a stalled zone finishes short): while the rule has a lead back-off engaged, the zones it is holding the schedule for (the CURRENT
+ * held-back candidates) crawl at full duty by design, and guard 1 would read that as a heating failure; while an end is pending the remembered laggards are covered the same
+ * way. They are passed g1_defer (guard 1 only; guards 4, 7 and every excess-heat guard are untouched). A released zone is excused by its own rules and never deferred here, nor
+ * is a zone carrying a back-off offset (a lead) or any zone in an autotune run. The 6 h cap (WZR_G1_DEFER_MAX_S) is a per-zone TOTAL for the whole run: deferred seconds only
+ * accumulate (a one-tick gap resets nothing), and once used up the zone is never deferred again in this run. A paused run does not tick the guards, so a pause does not count. */
+bool weak_release_g1_defer_tick(s_exec_state_t *ex, uint8_t zi, float dt_s)
+{
+    zone_runtime_t *z = &ex->zones[zi];
+    const uint8_t bit = (uint8_t)(1u << zi);
+    const bool backoff_on = ex->wzr_backoff_mask != 0 && (ex->wzr_cand & bit) != 0;
+    const bool end_on = ex->wzr_finish_req && (ex->wzr_cand_seen & bit) != 0;
+    const bool managed = (backoff_on || end_on) && !ex->at_run && !weak_release_zone_released(ex, zi) && z->lead_backoff_c >= 0.0f;
+    if (!managed || z->wzr_defer_dropped) return false;
+    z->wzr_defer_s += dt_s;
+    if (z->wzr_defer_s >= WZR_G1_DEFER_MAX_S) { z->wzr_defer_dropped = true; return false; }
+    return true;
+}
+
+/* weaktop: a heating end by the lead rule leaves the lagging zones short of the segment's target: same bookkeeping as the median-rule short end
+ * (target_shortfall_c, finish_short_run: the firing is excluded from adaptive tuning), but its own entry point: the cause lives in ex->wzr.reason. */
+void weak_release_record_end(s_exec_state_t *ex)
+{
+    arrival_gate_record_short_end(ex);
+}
+
+bool weak_release_take_end(s_exec_state_t *ex)
+{
+    ex->at_end_hold_req = false;
+    const bool wzr_end = ex->wzr_finish_req;
+    ex->wzr_finish_req = false;
+    return wzr_end;
+}
+
+void weak_release_advance_segment(s_exec_state_t *ex, bool wzr_end, bool median_short_end)
+{
+    if (wzr_end) weak_release_record_end(ex); /* the lead rule ended the heating: its own reason lives in ex->wzr.reason */
+    else if (median_short_end) arrival_gate_record_short_end(ex); /* B2: ended through the median rule, the gate still waiting */
+    ex->segment_index++;
+    ex->wzr_finish_req = false; /* a pending end (no usable zone yet) never ends a later segment */
+    if (wzr_end) {
+        weak_release_skip_tail(ex); /* the plan tail is part of the heating that just ended */
+    }
+}
+
+/* weaktop: the heating end skips the rest of the plan tail. The plan the end rule judges (profile_executor_weak_release.c) runs up to the last ZONE_RAMP
+ * segment within WZR_PLAN_TAIL_C of the peak (C10RPL: the 30 min at 1280 C after the 1300 C peak). Ending only the current dwell would still run those
+ * segments and add their heat work on top of the cap, so the run goes on at the first segment after that tail (the cool-down, or the end). Called with
+ * segment_index already advanced past the segment whose dwell the heating end finished. An end before the peak segment skips straight past the tail too. */
+void weak_release_skip_tail(s_exec_state_t *ex)
+{
+    int pk = 0, last = 0;
+    if (!wzr_tail_span(ex, &pk, &last)) return;
+    if ((int)ex->segment_index <= last) ex->segment_index = (uint8_t)(last + 1); /* an end before the peak ends the whole heating at once, not after the peak ramp */
 }

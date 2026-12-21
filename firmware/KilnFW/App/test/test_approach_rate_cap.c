@@ -33,6 +33,10 @@ typedef struct {
     float effective_target_c;
 } mirror_cap_zone_t;
 
+/* weaktop: the one piece of executor state the cap loop reads besides the target: the lowered-target latch (named as production names it, so the drift check
+ * compares the line byte for byte). */
+static struct { bool wzr_lowered; } s_exec;
+
 /* Mirrors profile_executor.c's per-tick approach-rate-cap update loop
  * (the block this pass added immediately before "Control mode, per active
  * zone (pass 1: decide, don't apply yet)"). cap_c_per_hr <= 0.0f is
@@ -56,6 +60,7 @@ static void cap_update_tick(mirror_cap_zone_t *z, float shared_target_c, float c
     } else if (delta_c < -max_step_c) {
         delta_c = -max_step_c;
     }
+    if (s_exec.wzr_lowered && delta_c > 0.0f) delta_c = 0.0f; /* after a rule end the cap never raises a base setpoint (no rise is commanded) */
     z->effective_target_c += delta_c;
 }
 
@@ -295,5 +300,21 @@ void run_test_approach_rate_cap(void)
                    "name rather than silently absorbed");
         TEST_CHECK(!(transposed[0].effective_target_c < transposed[1].effective_target_c),
                    "the transposed assignment's ordering must NOT coincidentally match the correct one");
+    }
+
+    /* --- weaktop: after a rule end lowered the shared target (the latch) the cap never raises a zone's base setpoint; without the latch it is unchanged --- */
+    {
+        mirror_cap_zone_t lag = {.active = true, .faulted = false, .effective_target_c = 900.0f};
+        mirror_cap_zone_t free_run = lag;
+        s_exec.wzr_lowered = false;
+        cap_update_tick(&free_run, 1000.0f, 60.0f, 60.0f); /* 1 C per tick toward 1000 */
+        TEST_CHECK(fabsf(free_run.effective_target_c - 901.0f) < 0.002f, "no latch: a capped zone still climbs toward a higher target at its cap");
+        s_exec.wzr_lowered = true;
+        cap_update_tick(&lag, 1000.0f, 60.0f, 60.0f);
+        TEST_CHECK(lag.effective_target_c == 900.0f, "latched (a rule end lowered the target): the cap never raises the base setpoint");
+        lag.effective_target_c = 1100.0f;
+        cap_update_tick(&lag, 1000.0f, 60.0f, 60.0f);
+        TEST_CHECK(fabsf(lag.effective_target_c - 1099.0f) < 0.002f, "latched: a zone above the target still follows it down at the cap");
+        s_exec.wzr_lowered = false;
     }
 }

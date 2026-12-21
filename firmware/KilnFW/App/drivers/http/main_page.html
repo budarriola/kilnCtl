@@ -2634,6 +2634,8 @@ function renderExec(st) {
   html += coolingNoticeHtml(st);
   html += holdStartedHotHtml(st);
   html += holdClockNoticeHtml(st);
+  html += leadEndNoticeHtml(st);
+  html += leadBackoffNoticeHtml(st);
   html += renderRunQualityHeadline(st);
   html += '</div>';
 
@@ -2797,6 +2799,37 @@ function formatRichLagDetail(z) {
 var HOLD_RUNNING_TEXT = 'The hold timer is running; a zone has not reached the peak yet and gets less than the full hold. The hold is not being stretched for it.';
 function holdClockState(st) {
   return st && st.witness && typeof st.witness.hold_clock === 'number' ? st.witness.hold_clock : 0;
+}
+// Lead-zone heating end (docs/sim/WEAKTOP_STUDY.md): a zone could not keep up, so the firing ended when the other zones had the planned heat work
+// (equal_miss / backstop in weak_release; e, s in cones; s -1 = not known). A "finishes short" notice, not a fault. Web only.
+function leadEndNoticeHtml(st) {
+  var w = st && st.weak_release;
+  if (!w || !w.mask || (w.reason !== 'equal_miss' && w.reason !== 'backstop')) return '';
+  if (st.state !== 'running' && st.state !== 'done') return '';
+  var names = [];
+  for (var zi = 0; zi < 8; zi++) if (w.mask & (1 << zi)) names.push(zoneName(zi));
+  if (!names.length) return '';
+  var short = (typeof w.s === 'number' && w.s >= 0) ? (w.s >= 5 ? ' far short of it' : ' about ' + w.s.toFixed(1) + ' cone' + (w.s.toFixed(1) === '1.0' ? '' : 's') + ' short') : '';
+  return '<div class="row kc-live-value">' + names.join(', ') + ' could not keep up with the schedule. The firing ended when the other zones reached the cone;' +
+    (short ? ' ' + names.join(', ') + ' is' + short + '.' : '') + ' This is not a fault.</div>';
+}
+// Lead back-off (docs/sim/WEAKTOP_STUDY.md): while a zone could not keep up, a zone far above the lowest one is controlled lower (own_setpoint_c under the shared target plus its trim).
+// Say why in plain words. Web only: the status already carries zones[].own_setpoint_c, trim_applied_c, the shared target_c and the lagging mask.
+function leadBackoffNoticeHtml(st) {
+  if (!st || st.state !== 'running' || typeof st.target_c !== 'number' || !st.zones || !st.ramp_lock_held) return '';
+  var lag = [];
+  for (var zb = 0; zb < 8; zb++) if (st.ramp_lock_lagging_mask & (1 << zb)) lag.push(zoneName(zb));
+  if (!lag.length) return '';
+  var out = [];
+  st.zones.forEach(function (z) {
+    if (!z || typeof z.own_setpoint_c !== 'number' || !isFinite(z.own_setpoint_c)) return;
+    var trim = (typeof z.trim_applied_c === 'number' && isFinite(z.trim_applied_c)) ? z.trim_applied_c : 0;
+    if (z.own_setpoint_c < st.target_c + trim - 1.0) {
+      out.push(zoneName(z.zone) + ' is held at ' + window.kcUnit.fmt(z.own_setpoint_c, 0, 'abs') + ' (' + window.kcUnit.fmt(st.target_c + trim - z.own_setpoint_c, 0, 'delta') + ' below its setpoint) while ' + lag.join(', ') + ' catches up');
+    }
+  });
+  if (!out.length) return '';
+  return '<div class="row kc-live-value">' + out.join('. ') + '. This is not a fault.</div>';
 }
 function holdClockNoticeHtml(st) {
   if (!st || st.state !== 'running' || holdClockState(st) !== 2) return '';

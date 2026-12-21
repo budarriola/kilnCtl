@@ -1,0 +1,103 @@
+# sim_tube_study (docs/sim/TUBE_LAG_STUDY.md)
+tau(T) schedule points: 50 C -> 437 s, 1105 C -> 20 s
+
+## g12study: CT shadow detector, false fires over every firing of this run (0 firings, 0 zone-seconds of usable on-time)
+
+| N (usable on-seconds) | 5 | 10 | 15 | 20 | 30 | 45 | 60 |
+|---|---|---|---|---|---|---|---|
+| false fires | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+
+## weaktop study (owner_real, wizard settings autotune gains, ramp assist + dwell lock on; wzr = the executor's WP-WZ weak-zone release)
+
+### 7. two variants on every phase 1 row (offset of the TRUE field S, bottom / mid / top, in cones against the PLANNED heat work; end of hold in h, * = the heating was ended by the rule)
+| case | plan vs chart (cone-10 units) | label / firing ln F per cone (x, info) | off: bot / mid / top (firing-cone local cones, true field, original plan) | h | A zero-excess: bot / mid / top | h | B equal-miss + cap 0.30: bot / mid / top | h | trips off / A / B (total, before the end of the hold) | lead back-off engagements | B in the label cone (old unit) |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+  E3p truth: Ku 0.09622 (run 0.15744) Tu 120 s (run 66) L_own 33 29 30 s (run 25 13 15)
+  u_cp = 0.311 0.318 0.378 at 29132 s
+  T_test 1105.0 (T* 1105.0, true hold max 0.580) dwell 6600 s K_i err 0.002 w_i err 0.001 k' 0.0734 0.1593 0.1111
+  owner: ticks=56002 (15.6 h) state=5 flags=0x40108 cp_tick=29131 peak=1121 tau_climb=36035 s reason="relay measured: four settled cycles (cap suppressed 0)"
+  [autotune variant 0 top ratio 0.00: state 5, 15.56 h, flags 0x40108, Kp 0.0189 / 0.0189 / 0.0219, Ti 238 / 238 / 238 s]
+| nominal plain cone 04 | -0.45 | 1.00 | -0.02 / +0.02 / +0.00 | 8.67 | -0.02 / +0.02 / +0.00 | 8.67 | -0.02 / +0.02 / +0.00 | 8.67 | 0 (0) / 0 (0) / 0 (0) | engagements A / B 0 / 0 | B label-cone local (old unit) -0.01 / +0.01 / +0.00 |
+| nominal plain cone 6 | +0.05 | 1.00 | +0.01 / +0.03 / +0.02 | 9.02 | +0.01 / +0.03 / +0.02 | 9.02 | +0.01 / +0.03 / +0.02 | 9.02 | 0 (0) / 0 (0) / 0 (0) | engagements A / B 0 / 0 | B label-cone local (old unit) +0.01 / +0.03 / +0.02 |
+| nominal plain cone 10 | +0.03 | 1.00 | +0.02 / +0.04 / +0.03 | 14.63 | +0.02 / +0.04 / +0.03 | 14.63 | +0.02 / +0.04 / +0.03 | 14.63 | 0 (0) / 0 (0) / 0 (0) | engagements A / B 0 / 0 | B label-cone local (old unit) +0.02 / +0.04 / +0.03 |
+| nominal BTFB04 | -0.08 | 1.00 | +0.01 / +0.03 / +0.02 | 10.34 | +0.01 / +0.03 / +0.02 | 10.34 | +0.01 / +0.03 / +0.02 | 10.34 | 0 (0) / 0 (0) / 0 (0) | engagements A / B 0 / 0 | B label-cone local (old unit) +0.00 / +0.02 / +0.02 |
+| nominal BTSB04 | -0.28 | 1.00 | +0.01 / +0.03 / +0.03 | 13.44 | +0.01 / +0.03 / +0.03 | 13.44 | +0.01 / +0.03 / +0.03 | 13.44 | 0 (0) / 0 (0) / 0 (0) | engagements A / B 0 / 0 | B label-cone local (old unit) +0.01 / +0.02 / +0.02 |
+| nominal BRTF6 | -0.42 | 1.00 | -0.50 / +0.04 / +0.03 | 6.02 | -0.50 / +0.04 / +0.03 | 6.02 | -0.50 / +0.04 / +0.03 | 6.02 | 0 (0) / 0 (0) / 0 (0) | engagements A / B 0 / 0 | B label-cone local (old unit) -0.21 / +0.02 / +0.01 |
+| nominal BRTS6 | -0.05 | 1.00 | +0.01 / +0.03 / +0.02 | 7.99 | +0.01 / +0.03 / +0.02 | 7.99 | -0.01 / +0.01 / -0.00 | 7.98* | 0 (0) / 0 (0) / 0 (0) | engagements A / B 0 / 0 | B label-cone local (old unit) -0.01 / +0.00 / -0.00 |
+COAST nominal BRTS6 B forecast +0.137 / +0.076 / +0.079 actual +0.299 / +0.094 / +0.066 local cone
+| nominal C6PLST | -0.30 | 1.00 | +0.21 / +0.32 / +0.29 | 9.57 | +0.19 / +0.26 / +0.23 | 9.57 | -0.04 / +0.04 / +0.01 | 9.49* | 0 (0) / 0 (0) / 0 (0) | engagements A / B 23 / 23 | B label-cone local (old unit) -0.02 / +0.02 / +0.00 |
+COAST nominal C6PLST B forecast +0.095 / +0.038 / +0.048 actual +0.140 / +0.058 / +0.049 local cone
+| nominal C10COOL | +1.13 | 0.82 | -0.86 / -0.83 / -0.85 | 17.23 | -0.86 / -0.83 / -0.85 | 17.23 | -0.86 / -0.83 / -0.85 | 17.23 | 0 (0) / 0 (0) / 0 (0) | engagements A / B 0 / 0 | B label-cone local (old unit) -0.86 / -0.85 / -0.86 |
+| nominal C10RPL | +2.25 | 0.40 | +0.01 / +0.02 / +0.01 | 29.94 | +0.01 / +0.02 / +0.01 | 29.94 | +0.01 / +0.02 / +0.01 | 29.94 | 0 (0) / 0 (0) / 0 (0) | engagements A / B 0 / 0 | B label-cone local (old unit) +0.01 / +0.01 / +0.00 |
+| fast plain cone 04 | -0.45 | 1.00 | -0.00 / +0.02 / +0.01 | 8.71 | -0.00 / +0.02 / +0.01 | 8.71 | -0.00 / +0.02 / +0.01 | 8.71 | 0 (0) / 0 (0) / 0 (0) | engagements A / B 0 / 0 | B label-cone local (old unit) -0.00 / +0.02 / +0.01 |
+| fast plain cone 6 | +0.05 | 1.00 | +0.02 / +0.03 / +0.03 | 9.02 | +0.02 / +0.03 / +0.03 | 9.02 | +0.02 / +0.03 / +0.03 | 9.02 | 0 (0) / 0 (0) / 0 (0) | engagements A / B 0 / 0 | B label-cone local (old unit) +0.02 / +0.03 / +0.03 |
+| fast plain cone 10 | +0.03 | 1.00 | +0.05 / +0.08 / +0.06 | 14.65 | +0.05 / +0.08 / +0.06 | 14.65 | +0.05 / +0.08 / +0.06 | 14.65 | 0 (0) / 0 (0) / 0 (0) | engagements A / B 0 / 0 | B label-cone local (old unit) +0.05 / +0.08 / +0.06 |
+| fast BTFB04 | -0.08 | 1.00 | +0.01 / +0.03 / +0.03 | 10.34 | +0.01 / +0.03 / +0.03 | 10.34 | +0.01 / +0.03 / +0.03 | 10.34 | 0 (0) / 0 (0) / 0 (0) | engagements A / B 0 / 0 | B label-cone local (old unit) +0.01 / +0.02 / +0.02 |
+| fast BTSB04 | -0.28 | 1.00 | +0.01 / +0.03 / +0.03 | 13.44 | +0.01 / +0.03 / +0.03 | 13.44 | +0.01 / +0.03 / +0.03 | 13.44 | 0 (0) / 0 (0) / 0 (0) | engagements A / B 0 / 0 | B label-cone local (old unit) +0.01 / +0.03 / +0.02 |
+| fast BRTF6 | -0.42 | 1.00 | +0.04 / +0.07 / +0.06 | 5.76 | +0.03 / +0.06 / +0.05 | 5.76 | -0.03 / -0.00 / -0.01 | 5.75* | 0 (0) / 0 (0) / 0 (0) | engagements A / B 0 / 0 | B label-cone local (old unit) -0.01 / -0.00 / -0.00 |
+COAST fast BRTF6 B forecast +0.224 / +0.108 / +0.139 actual +0.257 / +0.108 / +0.084 local cone
+| fast BRTS6 | -0.05 | 1.00 | +0.02 / +0.04 / +0.04 | 7.78 | +0.02 / +0.04 / +0.04 | 7.78 | -0.00 / +0.01 / +0.01 | 7.77* | 0 (0) / 0 (0) / 0 (0) | engagements A / B 0 / 0 | B label-cone local (old unit) -0.00 / +0.00 / +0.00 |
+COAST fast BRTS6 B forecast +0.124 / +0.050 / +0.061 actual +0.374 / +0.134 / +0.098 local cone
+| fast C6PLST | -0.30 | 1.00 | +0.20 / +0.27 / +0.25 | 9.34 | +0.20 / +0.27 / +0.25 | 9.34 | +0.20 / +0.27 / +0.25 | 9.34 | 0 (0) / 0 (0) / 0 (0) | engagements A / B 0 / 0 | B label-cone local (old unit) +0.09 / +0.12 / +0.11 |
+| fast C10COOL | +1.13 | 0.82 | -0.85 / -0.82 / -0.83 | 17.23 | -0.85 / -0.82 / -0.83 | 17.23 | -0.85 / -0.82 / -0.83 | 17.23 | 0 (0) / 0 (0) / 0 (0) | engagements A / B 0 / 0 | B label-cone local (old unit) -0.86 / -0.84 / -0.85 |
+| fast C10RPL | +2.25 | 0.40 | +0.01 / +0.03 / +0.02 | 29.94 | +0.01 / +0.03 / +0.02 | 29.94 | +0.01 / +0.03 / +0.02 | 29.94 | 0 (0) / 0 (0) / 0 (0) | engagements A / B 0 / 0 | B label-cone local (old unit) +0.01 / +0.02 / +0.01 |
+| slow plain cone 04 | -0.45 | 1.00 | +0.32 / +0.90 / +0.78 | 9.07 | -0.34 / +0.12 / +0.04 | 8.87* | -0.22 / +0.22 / +0.14 | 8.90* | 0 (0) / 0 (0) / 0 (0) | engagements A / B 5 / 7 | B label-cone local (old unit) -0.17 / +0.17 / +0.11 |
+COAST slow plain cone 04 A forecast +0.079 / +0.051 / +0.046 actual +0.097 / +0.029 / +0.027 local cone
+COAST slow plain cone 04 B forecast +0.077 / +0.040 / +0.039 actual +0.094 / +0.027 / +0.023 local cone
+| slow plain cone 6 | +0.05 | 1.00 | -0.61 / +0.02 / -0.81 | 9.25 | -0.63 / +0.01 / -0.91 | 9.25 | -0.63 / +0.01 / -0.91 | 9.25 | 0 (0) / 0 (0) / 0 (0) | engagements A / B 7 / 7 | B label-cone local (old unit) -0.32 / +0.01 / -0.45 |
+| slow plain cone 10 | +0.03 | 1.00 | +2.27 / +2.43 / +0.22 | 16.12 | -0.01 / +0.04 / -0.82 | 15.97* | +0.24 / +0.28 / -0.57 | 16.12* | 0 (0) / 0 (0) / 0 (0) | engagements A / B 31 / 31 | B label-cone local (old unit) +0.24 / +0.28 / -0.29 |
+COAST slow plain cone 10 A forecast +0.047 / +0.023 / +0.025 actual +0.105 / +0.037 / +0.016 local cone
+COAST slow plain cone 10 B forecast +0.041 / +0.019 / +0.023 actual +0.098 / +0.035 / +0.015 local cone
+| slow BTFB04 | -0.08 | 1.00 | +0.00 / +0.02 / +0.01 | 10.34 | +0.00 / +0.02 / +0.01 | 10.34 | +0.00 / +0.02 / +0.01 | 10.34 | 0 (0) / 0 (0) / 0 (0) | engagements A / B 0 / 0 | B label-cone local (old unit) +0.00 / +0.01 / +0.01 |
+| slow BTSB04 | -0.28 | 1.00 | +0.00 / +0.02 / +0.01 | 13.44 | +0.00 / +0.02 / +0.01 | 13.44 | +0.00 / +0.02 / +0.01 | 13.44 | 0 (0) / 0 (0) / 0 (0) | engagements A / B 0 / 0 | B label-cone local (old unit) +0.00 / +0.02 / +0.01 |
+| slow BRTF6 | -0.42 | 1.00 | +1.77 / +2.59 / +1.60 | 7.83 | -0.94 / +0.07 / -0.61 | 7.12* | -0.67 / +0.26 / -0.41 | 7.18* | 0 (0) / 0 (0) / 0 (0) | engagements A / B 16 / 17 | B label-cone local (old unit) -0.28 / +0.11 / -0.17 |
+COAST slow BRTF6 A forecast +0.142 / +0.051 / +0.062 actual +0.131 / +0.040 / +0.037 local cone
+COAST slow BRTF6 B forecast +0.140 / +0.042 / +0.060 actual +0.129 / +0.039 / +0.037 local cone
+| slow BRTS6 | -0.05 | 1.00 | -0.43 / +0.01 / -0.71 | 8.57 | -0.43 / +0.01 / -0.71 | 8.57 | -0.43 / +0.01 / -0.71 | 8.57 | 0 (0) / 0 (0) / 0 (0) | engagements A / B 0 / 0 | B label-cone local (old unit) -0.20 / +0.01 / -0.32 |
+| slow C6PLST | -0.30 | 1.00 | +0.34 / +0.89 / +0.36 | 10.56 | -0.79 / +0.06 / -0.90 | 10.27* | -0.52 / +0.25 / -0.67 | 10.34* | 0 (0) / 0 (0) / 0 (0) | engagements A / B 22 / 25 | B label-cone local (old unit) -0.24 / +0.11 / -0.30 |
+COAST slow C6PLST A forecast +0.133 / +0.047 / +0.064 actual +0.130 / +0.036 / +0.041 local cone
+COAST slow C6PLST B forecast +0.126 / +0.046 / +0.062 actual +0.123 / +0.035 / +0.039 local cone
+  (C10COOL heating end: setpoint after the end 1252.2 C, lowest reading 1252.2 C, schedule setpoint 1280.3 C)
+| slow C10COOL | +1.13 | 0.82 | +1.25 / +1.30 / -1.00 | 18.58 | -0.90 / -0.85 / -1.80 | 18.47* | -0.64 / -0.60 / -1.53 | 18.66* | 1 (0) / 0 (0) / 1 (1) | engagements A / B 11 / 11 | B label-cone local (old unit) -0.34 / -0.30 / -0.97 |
+COAST slow C10COOL A forecast +0.030 / +0.015 / +0.017 actual +0.075 / +0.026 / +0.012 local cone
+COAST slow C10COOL B forecast +0.028 / +0.013 / +0.016 actual +0.073 / +0.027 / +0.012 local cone
+| slow C10RPL | +2.25 | 0.40 | +1.20 / +1.20 / +0.09 | 32.82 | +0.00 / +0.01 / -0.45 | 32.43* | +0.22 / +0.23 / -0.23 | 33.21* | 8 (8) / 9 (9) / 12 (12) | engagements A / B 12 / 12 | B label-cone local (old unit) +0.38 / +0.39 / +0.06 |
+COAST slow C10RPL A forecast +0.006 / +0.003 / +0.004 actual +0.017 / +0.006 / +0.006 local cone
+COAST slow C10RPL B forecast +0.005 / +0.002 / +0.003 actual +0.015 / +0.005 / +0.005 local cone
+  u_cp = 0.437 0.438 0.519 at 29012 s
+  T_test 1105.0 (T* 1105.0, true hold max 0.795) dwell 10290 s K_i err 0.003 w_i err 0.002 k' 0.0719 0.1595 0.1095
+  owner: ticks=57602 (16.0 h) state=5 flags=0x10108 cp_tick=29011 peak=1109 tau_climb=24272 s reason="whole-run limit of 16 h reached in the dwell: flagged dwell result"
+  [autotune variant 2 top ratio 0.00: state 5, 16.00 h, flags 0x10108, Kp 0.0153 / 0.0131 / 0.0158, Ti 6167 / 3058 / 3561 s]
+| slow cone 10, slow's own autotune gains | +0.03 | 1.00 | +2.34 / +2.55 / +0.33 | 16.76 | +0.01 / +0.03 / -0.86 | 16.52* | +0.27 / +0.28 / -0.59 | 16.69* | 0 (0) / 0 (0) / 0 (0) | engagements A / B 17 / 17 | B label-cone local (old unit) +0.26 / +0.28 / -0.30 |
+COAST slow cone 10, slow's own autotune gains A forecast +0.031 / +0.016 / +0.018 actual +0.101 / +0.035 / +0.016 local cone
+COAST slow cone 10, slow's own autotune gains B forecast +0.029 / +0.015 / +0.017 actual +0.093 / +0.034 / +0.016 local cone
+| slow cone 10, witness trim +5 C on the Mid lead from the start | +0.03 | 1.00 | +2.35 / +2.93 / +0.40 | 16.07 | -0.08 / +0.03 / -0.90 | 15.83* | +0.19 / +0.28 / -0.64 | 16.00* | 0 (0) / 0 (0) / 0 (0) | engagements A / B 25 / 25 | B label-cone local (old unit) +0.18 / +0.28 / -0.32 |
+COAST slow cone 10, witness trim +5 C on the Mid lead from the start A forecast +0.045 / +0.021 / +0.025 actual +0.078 / +0.035 / +0.016 local cone
+COAST slow cone 10, witness trim +5 C on the Mid lead from the start B forecast +0.045 / +0.020 / +0.024 actual +0.103 / +0.037 / +0.016 local cone
+| slow cone 10, STRESS: a witness look extends the peak dwell by a fixed 20 min (plan scored without it) | +0.03 | 1.00 | +2.56 / +2.63 / +0.42 | 16.53 | +1.18 / +1.19 / +0.32 | 17.27* | +1.44 / +1.45 / +0.58 | 17.55* | 0 (0) / 2 (2) / 4 (4) | engagements A / B 31 / 31 | B label-cone local (old unit) +1.95 / +1.97 / +1.12 |
+  (the same row scored against the EXTENDED plan, firing-cone local cones: off +1.39 / +1.47 / -0.74, B +0.27 / +0.29 / -0.59)
+COAST slow cone 10, STRESS: a witness look extends the peak dwell by a fixed 20 min (plan scored without it) A forecast +0.020 / +0.010 / +0.012 actual +0.066 / +0.024 / +0.022 local cone
+COAST slow cone 10, STRESS: a witness look extends the peak dwell by a fixed 20 min (plan scored without it) B forecast +0.019 / +0.008 / +0.011 actual +0.064 / +0.024 / +0.021 local cone
+  (realistic look: lowest zone short 0.57 cone of the firing cone at the end of the unextended B run; extension sized to 9 min, cap 45)
+| slow cone 10, a production-sized witness look (extension = the measured shortfall, at most 45 min; plan scored without it) | +0.03 | 1.00 | +2.36 / +2.44 / +0.17 | 16.34 | +0.65 / +0.67 / -0.21 | 16.77* | +0.90 / +0.91 / +0.03 | 16.98* | 0 (0) / 0 (0) / 1 (1) | engagements A / B 31 / 31 | B label-cone local (old unit) +1.36 / +1.39 / +0.54 |
+  (the same row scored against the EXTENDED plan, firing-cone local cones: off +1.73 / +1.81 / -0.46, B +0.27 / +0.28 / -0.60)
+COAST slow cone 10, a production-sized witness look (extension = the measured shortfall, at most 45 min; plan scored without it) A forecast +0.025 / +0.013 / +0.014 actual +0.078 / +0.028 / +0.026 local cone
+COAST slow cone 10, a production-sized witness look (extension = the measured shortfall, at most 45 min; plan scored without it) B forecast +0.024 / +0.011 / +0.013 actual +0.078 / +0.028 / +0.024 local cone
+| slow cone 10, Top x1.00 of Mid | +0.03 | 1.00 | +0.63 / +1.93 / +1.93 | 15.30 | -0.73 / +0.54 / +0.54 | 14.92 | -1.09 / +0.24 / +0.25 | 14.82* | 0 (0) / 0 (0) / 0 (0) | engagements A / B 16 / 16 | B label-cone local (old unit) -0.54 / +0.24 / +0.25 |
+COAST slow cone 10, Top x1.00 of Mid B forecast +0.101 / +0.038 / +0.048 actual +0.107 / +0.065 / +0.056 local cone
+| nominal cone 10, Top x0.90 of Mid | +0.03 | 1.00 | +0.02 / +0.04 / +0.03 | 14.63 | +0.02 / +0.04 / +0.03 | 14.63 | +0.02 / +0.04 / +0.03 | 14.63 | 0 (0) / 0 (0) / 0 (0) | engagements A / B 0 / 0 | B label-cone local (old unit) +0.02 / +0.04 / +0.03 |
+| nominal cone 10, Top x0.85 of Mid | +0.03 | 1.00 | +0.03 / +0.05 / +0.04 | 14.60 | +0.03 / +0.05 / +0.04 | 14.60 | +0.03 / +0.05 / +0.04 | 14.60 | 0 (0) / 0 (0) / 0 (0) | engagements A / B 0 / 0 | B label-cone local (old unit) +0.03 / +0.05 / +0.03 |
+| nominal cone 10, Top x0.80 of Mid | +0.03 | 1.00 | +0.02 / +0.04 / +0.02 | 14.60 | +0.02 / +0.04 / +0.02 | 14.60 | +0.02 / +0.04 / +0.02 | 14.60 | 0 (0) / 0 (0) / 0 (0) | engagements A / B 0 / 0 | B label-cone local (old unit) +0.02 / +0.04 / +0.02 |
+| nominal cone 10, Top x0.75 of Mid | +0.03 | 1.00 | +0.04 / +0.06 / -0.03 | 14.60 | +0.04 / +0.06 / -0.03 | 14.60 | +0.04 / +0.06 / -0.03 | 14.60 | 0 (0) / 0 (0) / 0 (0) | engagements A / B 0 / 0 | B label-cone local (old unit) +0.04 / +0.06 / -0.03 |
+| fast cone 10, Top x0.80 of Mid | +0.03 | 1.00 | +0.05 / +0.08 / +0.07 | 14.65 | +0.05 / +0.08 / +0.07 | 14.65 | +0.05 / +0.08 / +0.07 | 14.65 | 0 (0) / 0 (0) / 0 (0) | engagements A / B 0 / 0 | B label-cone local (old unit) +0.05 / +0.08 / +0.07 |
+| fast cone 10, Top x0.75 of Mid | +0.03 | 1.00 | +0.04 / +0.07 / +0.05 | 14.61 | +0.04 / +0.07 / +0.05 | 14.61 | +0.04 / +0.07 / +0.05 | 14.61 | 0 (0) / 0 (0) / 0 (0) | engagements A / B 0 / 0 | B label-cone local (old unit) +0.04 / +0.07 / +0.05 |
+| size_3h_3z cone 10, zone 2 at 0.85 | +0.03 | 1.00 | +0.00 / +0.01 / +0.02 | 14.65 | +0.00 / +0.01 / +0.02 | 14.65 | +0.00 / +0.01 / +0.02 | 14.65 | 0 (0) / 0 (0) / 0 (0) | engagements A / B 0 / 0 | B label-cone local (old unit) +0.00 / +0.01 / +0.02 |
+| size_3h_3z cone 10, zone 0 at 0.85 | +0.03 | 1.00 | +0.00 / +0.01 / +0.01 | 14.65 | +0.00 / +0.01 / +0.01 | 14.65 | +0.00 / +0.01 / +0.01 | 14.65 | 0 (0) / 0 (0) / 0 (0) | engagements A / B 0 / 0 | B label-cone local (old unit) +0.00 / +0.01 / +0.01 |
+| size_6h_3z cone 10, zone 2 at 0.85 | +0.03 | 1.00 | +2.75 / +2.75 / +1.04 | 16.99 | +0.42 / +0.41 / -0.44 | 16.54 | +0.24 / +0.24 / -0.58 | 16.49* | 0 (0) / 0 (0) / 0 (0) | engagements A / B 2 / 2 | B label-cone local (old unit) +0.24 / +0.24 / -0.29 |
+COAST size_6h_3z cone 10, zone 2 at 0.85 B forecast +0.128 / +0.127 / +0.109 actual +0.216 / +0.213 / +0.094 local cone
+| size_6h_3z cone 10, zone 0 at 0.85 | +0.03 | 1.00 | +1.05 / +2.75 / +2.75 | 17.00 | -0.41 / +0.44 / +0.44 | 16.55 | -0.57 / +0.24 / +0.25 | 16.49* | 0 (0) / 0 (0) / 0 (0) | engagements A / B 2 / 2 | B label-cone local (old unit) -0.29 / +0.24 / +0.25 |
+COAST size_6h_3z cone 10, zone 0 at 0.85 B forecast +0.109 / +0.126 / +0.127 actual +0.094 / +0.213 / +0.216 local cone
+unit: plain cone 10 plan: the rule's cone = firing cone 33 to 34, ln F per cone 0.517
+unit: C10RPL plan: the rule's cone = firing cone 35 to 36, ln F per cone 1.293
+
+done (5 harness checks, 0 failed)

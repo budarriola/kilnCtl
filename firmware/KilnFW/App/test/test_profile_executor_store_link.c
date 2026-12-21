@@ -252,7 +252,11 @@ static void test_trims_at_start(void)
     /* The record is rewritten on every run: a clean start after a dropped one reports nothing dropped. */
     /* No warm_start_test_setup() here: it re-inits s_exec and would hide a record that is not reset per run. */
     g_stub_max_temp_c[0] = 1300.0f;
+    s_exec.wzr_finish_req = true; s_exec.wzr_cand = 0x2; s_exec.wzr_cand_seen = 0x2; s_exec.wzr.held_s = 999.0f; s_exec.wzr.near_eval = true; /* weaktop: stale state of an earlier run */
+    s_exec.zones[0].lead_backoff_c = -5.0f;
     TEST_CHECK(profile_executor_run(4, err, sizeof(err)), "clean start with valid trims");
+    TEST_CHECK(!s_exec.wzr_finish_req && s_exec.wzr_cand == 0 && s_exec.wzr_cand_seen == 0 && s_exec.wzr.held_s == 0.0f && !s_exec.wzr.near_eval && s_exec.zones[0].lead_backoff_c == 0.0f,
+               "weaktop: a run start clears the finish request, the candidate memory, the hold-back counters and the lead offsets");
     {
         uint8_t m = 0xEE, w = 0xEE;
         (void)profile_executor_get_trim_drop(&m, &w, NULL);

@@ -1,0 +1,41 @@
+/* Node-only test for main_page.html's leadEndNoticeHtml (weaktop: the heating ended because a zone could not keep up).
+ * Extracts the real function source and runs it in a vm context. Run: node firmware/KilnFW/App/test/test_lead_end_notice.js */
+'use strict';
+const fs = require('fs');
+const vm = require('vm');
+const { resolveDriversDir, resolveDriverFile } = require('./_drivers_layout.js');
+const SRC = fs.readFileSync(resolveDriverFile(resolveDriversDir(__dirname), 'main_page.html'), 'utf8').replace(/\r/g, '');
+const a = SRC.indexOf('function leadEndNoticeHtml(st) {');
+if (a < 0) throw new Error('leadEndNoticeHtml not found');
+const b = SRC.indexOf('\n}\n', a) + 2;
+const ctx = { zoneName: (i) => ['Bot', 'Mid', 'Top'][i] || ('Zone ' + i), window: { kcUnit: { fmt: (v, d, k) => v.toFixed(d) + (k === 'delta' ? ' C' : ' C abs') } } };
+vm.createContext(ctx);
+vm.runInContext(SRC.slice(a, b), ctx);
+const a2 = SRC.indexOf('function leadBackoffNoticeHtml(st) {');
+if (a2 < 0) throw new Error('leadBackoffNoticeHtml not found');
+vm.runInContext(SRC.slice(a2, SRC.indexOf('\n}\n', a2) + 2), ctx);
+let failed = 0;
+function check(c, l) { console.log((c ? 'PASS: ' : 'FAIL: ') + l); if (!c) failed++; }
+const f = ctx.leadEndNoticeHtml;
+const w = (reason, mask, s) => ({ state: 'running', weak_release: { zone: 2, mask, reason, held_min: 10, e: 0.2, s } });
+let h = f(w('equal_miss', 4, 0.36));
+check(h.indexOf('Top could not keep up') >= 0 && h.indexOf('about 0.4 cones short') >= 0 && h.indexOf('not a fault') >= 0, 'equal miss names the zone and the shortfall in cones');
+check(f(w('backstop', 4, 0.2)).indexOf('about 0.2 cones short') >= 0, 'lead cap shows the same notice');
+check(f(w('backstop', 4, 12)).indexOf('far short') >= 0, 'a huge shortfall reads far short');
+check(f(w('backstop', 6, -1)).indexOf('Mid, Top could not keep up') >= 0 && f(w('backstop', 6, -1)).indexOf(' short') < 0, 'two zones named; unknown shortfall omitted');
+check(f(w('cap', 4, 0.3)) === '', 'a hold-back cap release is not this notice');
+check(f(w('none', 0, 0)) === '', 'no release, no notice');
+check(f({ state: 'idle', weak_release: { mask: 4, reason: 'equal_miss', s: 0.3 } }) === '', 'not shown while idle');
+check(f({ state: 'done', weak_release: { mask: 4, reason: 'equal_miss', s: 0.3 } }) !== '', 'still shown when the firing is done');
+check(f({ state: 'running' }) === '', 'older firmware without weak_release: nothing');
+const g = ctx.leadBackoffNoticeHtml;
+const bo = (own, mask, held) => ({ state: 'running', target_c: 1200, ramp_lock_held: held !== false, ramp_lock_lagging_mask: mask, zones: [{ zone: 0, own_setpoint_c: own, trim_applied_c: 0 }, { zone: 1, own_setpoint_c: 1200, trim_applied_c: 0 }, { zone: 2, own_setpoint_c: 1200, trim_applied_c: 0 }] });
+h = g(bo(1190, 4));
+check(h.indexOf('Bot is held at 1190') >= 0 && h.indexOf('while Top catches up') >= 0 && h.indexOf('not a fault') >= 0, 'a lowered setpoint says which zone is held back and why');
+check(g(bo(1200, 4)) === '', 'no lowered setpoint, no notice');
+check(g(bo(1190, 0)) === '', 'no lagging zone, no notice');
+check(g(bo(1190, 4, false)) === '', 'ramp lock not held, no notice');
+check(g({ state: 'idle', target_c: 1200, ramp_lock_held: true, ramp_lock_lagging_mask: 4, zones: [{ zone: 0, own_setpoint_c: 1190 }] }) === '', 'not shown while idle');
+const tr = bo(1206, 4); tr.zones[0].trim_applied_c = 6;
+check(g(tr) === '', 'a witness trim alone (setpoint = target + trim) is not a back-off');
+process.exit(failed ? 1 : 0);

@@ -1,13 +1,22 @@
-// profile_executor_weak_release -- weak-zone "equal miss" release (docs/WITNESS_CONE.md, "Weak-zone
-// release: implementation (WP-WZ)"). Pure: no FreeRTOS, no I/O, no globals.
+// profile_executor_weak_release -- weak-zone / lead-zone decisions while a lagging zone holds the schedule
+// (docs/WITNESS_CONE.md, "Weak-zone release: implementation (WP-WZ)"; docs/sim/WEAKTOP_STUDY.md for the rule that ends the heating).
+// Pure: no FreeRTOS, no I/O, no globals.
 //
-// Keep-together holds the healthy zones at the ramp lock / arrival gate while a weak zone lags. This
-// module decides WHEN to stop holding (release the lagging zones for the rest of the run):
-//   1. cap:         stretch ON and held_s >= the hold-back cap (stretch_max_pct of planned time; 0 % = at once).
-//   2. backstop:    (EVERY mode) healthy zones' forecast guard excess E >= WZR_BACKSTOP_EXCESS_F.
-//   3. equal miss:  (stretch ON only) E > 0 and E >= S, S = the weak zone's forecast shortfall (1 - firing-cone F).
-// E and S come from wzr_forecast(): healthy zones forecast with witness_forecast_f; the weak zone is
-// projected flat at its current reading. Evaluated every WZR_EVAL_PERIOD_S of hold-back.
+// Keep-together holds the healthy zones at the ramp lock / arrival gate while a weak zone lags. This module decides WHEN that stops.
+// Heat work is the firing cone's F, compared on the CONE scale (one cone = ln F between a cone's chart point and the next hotter
+// cone's, wzr_cone_cache_t::ln_per_cone) against the PLANNED heat work of the schedule (f_plan: a zone that follows the whole
+// schedule exactly, at the same cone offset). Heating is taken as stopped NOW (the free-cool coast is the schedule's, as in
+// wzr_build_schedule):
+//   E = lead excess (cones) = the hottest healthy zone's heat work (plus its coast) over f_plan.
+//   S = shortfall (cones)   = f_plan over the weakest lagging zone's heat work.
+//   1. cap:        stretch ON and held_s >= the hold-back cap (stretch_max_pct of planned time; 0 % = at once): the weak zones are
+//                  released and the schedule runs on.
+//   2. lead cap:   E >= WZR_BACKSTOP_EXCESS_CONE: the heating ends, whatever the shortfall.
+//   3. equal miss: E >= 0 and E >= S: the heating ends. Never while the leads are short (E < 0).
+// "The heating ends" = the executor finishes the current ramp/dwell at once and goes on to the cool-down ("finishes short", no trip).
+// Evaluated every WZR_EVAL_PERIOD_S of hold-back, and every tick once E is within WZR_NEAR_CONE of the cap or of the shortfall (wzr_state_t::near_eval).
+// The rule judges the heating segments and the plan tail (segments within WZR_PLAN_TAIL_C of the peak); it never acts in a later programmed cool-down.
+// A zone with a held (last trusted) reading, or riding through a thermocouple fault, is no evidence: it is no lead, no laggard, no candidate.
 #ifndef PROFILE_EXECUTOR_WEAK_RELEASE_H
 #define PROFILE_EXECUTOR_WEAK_RELEASE_H
 
@@ -25,16 +34,37 @@ extern "C" {
 #define WZR_MAX_SEGS 13                 // PROFILE_MAX_SEGMENTS + the trailing free-cool segment
 #define WZR_EVAL_PERIOD_S 60.0f
 #define WZR_ASSUMED_LAG_C 6.0f          // cone lag assumed when no cone information exists (owner 2026-12-14)
-// One cone of over-fire. witness_cone's F scale: F = 0 upright, 0.5 starting, 0.7 half, 1.0 down (WITNESS_F_DOWN), so
-// one whole cone of heat work is 1.0 F. The sim's "guard excess" is F_guard_end - witness_guard_limit_f(); the
-// backstop fires when that reaches one full cone (1.0 F) above the guard cap.
-#define WZR_BACKSTOP_EXCESS_F WITNESS_F_DOWN
+// Lead excess (cones) at which the heating ends whatever the laggard's shortfall (coordinator ruling 2026-12-20; the owner's band is 0.35).
+#define WZR_BACKSTOP_EXCESS_CONE 0.30
+// Lead back-off (coordinator ruling 2026-12-20, the only place this number lives): while a lagging zone holds the schedule, a zone
+// reading more than this above the lowest valid controlling reading is controlled to that lowest reading + this (never above its own
+// setpoint). C.
+#define WZR_LEAD_BACKOFF_C 10.0f
+// The back-off acts only while the schedule's commanded temperature is within this of the plan's highest setpoint (coordinator ruling 2026-12-21: lower down it saves
+// no heat work and starves the laggard of coupled heat). An active offset releases at WZR_LEAD_RELEASE_C_PER_S when the schedule leaves the span. C.
+#define WZR_BACKOFF_NEAR_PEAK_C 100.0f
+#define WZR_G1_DEFER_MAX_S 21600.0f    /* a laggard the rule manages is not judged by guard 1 for at most this long (continuous, per zone); then never again in the run */
+#define WZR_BACKOFF_GRACE_S 60.0f      /* an engaged back-off ends only after this long without a held-back candidate */
+#define WZR_NEAR_CONE 0.10              /* E this near the cap or the shortfall: judge every executor tick instead of every WZR_EVAL_PERIOD_S */
+#define WZR_ARM_HELD_S 300.0f           /* the post-hold judging arms only after this much real hold-back (or a release): a brief ramp-corner lag never arms it */
+#define WZR_LEAD_RELEASE_C_PER_S (3.0f / 60.0f) /* the back-off offset returns to 0 at 3 C/min */
+// A segment after the peak is part of the plan (it still heats) when its target is within this of the peak target. C.
+#define WZR_PLAN_TAIL_C 100.0f
+// Per-zone coast: the heat work a zone still adds after heat-off while it cools (wzr_coast_f) is added to that zone's F before E is taken. This small floor stays on top
+// (tube sheath overshoot and anything the exponential cool-down model misses), so a lead excess of 0.30 means 0.30 at the end of the cool-down.
+#define WZR_COAST_CONE 0.02
+#define WZR_COOL_TAU_DEFAULT_S 7200.0f  /* cool-down time constant when the zone has no stored model: the value that centres the forecast error on the sim tube plant (docs/sim/WEAKTOP_STUDY.md 8.2) */
+#define WZR_COOL_TAU_FRAC 0.2f          /* the stored tau is the HEATING plant constant; the cool-down constant of the sim plant measured about this fraction of it (8.2) */
+#define WZR_COOL_TAU_MIN_S 60.0f        /* sanity floor for a stored tau (s); the stored plant tau is the best estimate of the cool-down time constant */
+#define WZR_COOL_AMBIENT_C 20.0f
+// Shortfall / excess reported when a heat work is zero (cones).
+#define WZR_CONE_CLAMP 99.0
 
 typedef enum {
     WZR_NONE = 0,
-    WZR_EQUAL_MISS = 1,
-    WZR_BACKSTOP = 2,
-    WZR_CAP = 3,
+    WZR_EQUAL_MISS = 1,   // the heating ended: E >= S, E >= 0
+    WZR_BACKSTOP = 2,     // the heating ended: E >= WZR_BACKSTOP_EXCESS_CONE
+    WZR_CAP = 3,          // the weak zones were released
 } wzr_reason_t;
 
 typedef enum {
@@ -50,16 +80,17 @@ float wzr_pick_offset(bool own_ok, float own_c, const float *obs, int nobs, bool
                       wzr_offset_src_t *src_out);
 
 typedef struct {
-    bool released;        // at least one release happened this run
+    bool released;        // at least one release / finish happened this run
     wzr_reason_t reason;  // the LATEST release
     float held_s;         // sustained hold-back time since the last release (or run start)
     float since_eval_s;
-    float rel_e;          // E, S at the latest release (NaN when unavailable)
+    float rel_e;          // E, S at the latest release (NaN when unavailable), cones
     float rel_s;
     float rel_held_s;
     uint8_t rel_mask;     // every zone released so far (one-way for the run)
     uint8_t last_mask;    // zones of the LATEST release (reason, E, S and held time describe this one)
     uint8_t n_rel;        // number of release events (a later weak zone is evaluated on its own)
+    bool near_eval;       // the last evaluation had E within WZR_NEAR_CONE of the cap or of S: judge every tick
 } wzr_state_t;
 
 void wzr_reset(wzr_state_t *st);
@@ -71,14 +102,14 @@ bool wzr_advance(wzr_state_t *st, bool held, float dt_s, bool stretch_on, float 
 typedef struct {
     bool stretch_on;
     float cap_s;          // hold-back cap in seconds (stretch_max_pct of planned time)
-    bool e_valid;         // healthy-zone forecast available
-    double e;             // healthy guard excess (clipped to >= 0 by wzr_forecast)
-    bool s_valid;         // weak-zone forecast available
-    double s;
+    bool e_valid;         // lead zones' heat work available
+    double e;             // lead excess over the plan, cones (signed)
+    bool s_valid;         // weak-zone heat work available
+    double s;             // shortfall, cones (>= 0)
 } wzr_decide_in_t;
 
-// Pure decision. NaN or invalid E: no forecast release (keep-together; only the cap can release).
-// Invalid S (weak reading NaN): no equal-miss release, but the backstop still evaluates on E.
+// Pure decision (see the header). Invalid or negative E: no end (keep-together; only the cap can release).
+// Invalid S (weak reading NaN): no equal-miss end, but the lead cap still evaluates on E.
 wzr_reason_t wzr_decide(const wzr_state_t *st, const wzr_decide_in_t *in);
 
 // Records the release.
@@ -90,32 +121,41 @@ typedef struct {
     double glim;
     bool valid;
     uint32_t key;
+    double f_plan;        // the firing cone's F after a zone follows the whole schedule at dt_c (NaN: unavailable)
+    double ln_per_cone;   // ln F of the firing cone between its chart point and the next hotter cone's (> 0), 0 when unavailable
+    float dt_c;           // the offset f_plan was computed for (zone 0's)
+    double f_plan_z[WZR_MAX_ZONES]; // the plan heat work at each zone's own offset (witness own / learned offset, else the assumed lag)
+    float dt_z[WZR_MAX_ZONES];
 } wzr_cone_cache_t;
 
-// (Re)selects the cone set over the whole planned schedule (ZONE_RAMP segments only) when the schedule key
-// changed. Returns cache->valid. Falls back to invalid (no forecast) when witness_select_cone_set refuses.
-bool wzr_cone_cache_refresh(wzr_cone_cache_t *c, const witness_seg_t *full, int n);
+// (Re)selects the cone set over the whole planned schedule (ZONE_RAMP segments only) and f_plan / ln_per_cone when the schedule key
+// or dt_c changed. Returns cache->valid (the cone set); f_plan / ln_per_cone may still be unavailable (the decision then keeps holding).
+bool wzr_cone_cache_refresh(wzr_cone_cache_t *c, const witness_seg_t *full, int n, float dt_c);
+// The same with one offset per zone (a zone following the plan has the plan's heat work at ITS cone offset, so E and S compare like with like).
+bool wzr_cone_cache_refresh_z(wzr_cone_cache_t *c, const witness_seg_t *full, int n, const float dt_z[WZR_MAX_ZONES]);
 
 typedef struct {
     const wzr_cone_cache_t *cones;
-    const witness_seg_t *seg;   // remaining schedule: seg[0] = the one in progress; ends with the free-cool segment
-    int n;
-    int peak_idx;
-    bool dwelling;
-    float peak_hold_min;        // remaining hold of the peak (dwelling) or the peak's hold (ramping)
-    double dur_s;               // time from now to the end of the peak hold, for the flat projection
     int n_zones;
     bool participates[WZR_MAX_ZONES];
     bool weak[WZR_MAX_ZONES];   // lagging, held back, reading valid
-    float actual_c[WZR_MAX_ZONES];
     float dt_c[WZR_MAX_ZONES];
+    float reading_c[WZR_MAX_ZONES]; // controller reading (NaN: no coast forecast for the zone)
+    float cool_tau_s[WZR_MAX_ZONES]; // the zone's plant time constant (<= 0: default)
     const heatwork_state_t *hw[WZR_MAX_ZONES];
 } wzr_fc_in_t;
 
-// E = max over healthy zones of (guard F at the end of the schedule - guard cap), clipped >= 0.
-// S = max over weak zones of (1 - firing F at the end of the schedule, weak zone flat at its reading), clipped >= 0.
-// *e_valid false: no healthy zone or a forecast failed. *s_valid false: no weak zone or a bad reading.
+// E = (the hottest non-weak zone's firing-cone F plus its coast) over the plan, cones, signed; -WZR_CONE_CLAMP for a zero heat work.
+// S = the largest shortfall of a weak zone, cones, clipped >= 0 (WZR_CONE_CLAMP for a zero heat work).
+// *e_valid false: no healthy zone or no plan. *s_valid false: no weak zone or a bad heat work.
 void wzr_forecast(const wzr_fc_in_t *in, double *e, bool *e_valid, double *s, bool *s_valid);
+
+// F (hours at the cone's reference) a zone at reading_c adds after heat-off while it cools exponentially to ambient with time constant tau_s:
+// k(T0)/(gamma*R) with R = (T0 - ambient)/tau and gamma = d ln k / dT. 0 when unavailable.
+double wzr_coast_f(int cone, double reading_c, double tau_s);
+
+// ln F per cone of `firing` (its chart point to the next hotter cone's on the 60 C/h reference ramp): the unit E and S are counted in. 0 when unavailable.
+double wzr_ln_per_cone(int firing, int guard);
 
 // Cone kinetics rate (F per hour) at temp_c for a cone index; 0 below HEATWORK_MIN_TEMP_C.
 double wzr_k_per_h(int cone, double temp_c);

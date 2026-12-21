@@ -397,7 +397,7 @@ Exec-lifecycle view of `profile_executor_get_status()`.
 
 `weak_release` (WP-WZ, weak-zone release of the keep-together hold-back) names the zone of the LATEST release
 (`zone`, -1 = none), the mask of every zone released this run, the reason (`none|equal_miss|backstop|cap`), the minutes it was held, and
-E and S at the release (-1 = unavailable). It is live only. `last_run.weak_release_mask` and `weak_release_reason` (0 none, 1 equal miss,
+E and S at the release in cones of heat work (-1 = unavailable; since 2026-12-20 `equal_miss` and `backstop` mean the heating ended: the dashboard shows "could not keep up ... finished short", not a fault). While a lagging zone holds the schedule the page also says which zone is held back and why ("Bot is held at 1190 C (10 C below its setpoint) while Top catches up"): `leadBackoffNoticeHtml` reads `zones[].own_setpoint_c` (the commanded setpoint, which carries the lead back-off), `trim_applied_c`, `target_c` and `ramp_lock_lagging_mask`; no new field. It is live only. `last_run.weak_release_mask` and `weak_release_reason` (0 none, 1 equal miss,
 2 backstop, 3 cap) are the durable copy in the run record.
 
 `last_run` (added 2026-08-12, TODO.md 6A.3's "no auto-resume across reboot")

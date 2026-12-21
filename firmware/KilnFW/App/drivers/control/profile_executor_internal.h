@@ -757,6 +757,9 @@ typedef struct {
     float    finish_short_low_duty_s; /* EA-15: seconds duty has been under EXEC_FINISH_SHORT_DUTY_MIN while latched */
     bool     finish_short_used; /* gate already opened this dwell: no (re)latch until dwell entry/resume/run start */
     bool     weak_released;     /* WP-WZ: released from the hold-back for the rest of the run; its finish-short latch survives NaN resets and pause/resume */
+    float    wzr_defer_s;       /* weaktop: continuous seconds this zone has been passed g1_defer by the rule (WZR_G1_DEFER_MAX_S cap) */
+    bool     wzr_defer_dropped; /* weaktop: the cap was reached: no more rule deferral for this zone in this run */
+    float    lead_backoff_c;    /* weaktop lead back-off (profile_executor_weak_release.h WZR_LEAD_BACKOFF_C): <= 0, added to this zone's commanded setpoint while a lagging zone holds the schedule and this zone reads far above the lowest; 0 otherwise (zone_commanded_setpoint_c) */
 
     /* PID_EXPANSION_PLAN.md sec 7.3: dwell credit. Heat-work-weighted
      * accumulator -- banked ONLY while this zone is lagging (the same
@@ -1061,6 +1064,14 @@ typedef struct {
      * ramp lock / arrival gate for the rest of the run (one release per run). */
     wzr_state_t wzr;
     wzr_cone_cache_t wzr_cones;
+    uint8_t wzr_cand;          /* weaktop: this tick's sustained-lag (held back) zone mask from weak_release_candidates, 0 when none or not heating: gates the lead back-off */
+    uint8_t wzr_backoff_mask;  /* weaktop: zones deliberately held back by the lead back-off this tick (set by weak_release_lead_tick): judged against their own commanded setpoint at the next ramp lock */
+    uint8_t wzr_cand_seen;     /* weaktop: every zone that was a held-back candidate at some tick of this run (the laggards the lead end rule keeps judging after the hold ends) */
+    bool wzr_lowered;          /* weaktop: a rule end lowered the shared target in this run: later ZONE_RAMP segments run at min(programmed, wzr_lowered_c) until one is at or below it */
+    bool wzr_finish_req;       /* weaktop: the lead heat work ended the heating (wzr reason equal miss / lead cap); the stepping fragment finishes the dwell at once and keeps target_c */
+    float wzr_lowered_c;       /* weaktop: the lowered shared target of that end */
+    float wzr_low_c;           /* weaktop: the lowest usable reading among the held-back candidates at the last tick that had one (the back-off reference) */
+    float wzr_nocand_s;        /* weaktop: seconds since the last tick with a held-back candidate (the back-off grace) */
     float wzr_arr_s[MAX31856_CHANNEL_COUNT]; /* seconds each zone has been not-arrived at the dwell gate (sustained-lag rule for the arrival path) */
     bool hold_clock_started;   /* witness peak segment: the median zone has arrived, so the hold timer runs although the arrival gate (and the guards) still wait for the laggards */
     bool arrival_gate_waited;  /* last arrival_gate_tick result (the arrival-path release clock counts only while the gate really waits) */
@@ -1732,6 +1743,13 @@ bool hold_clock_wait_tick(s_exec_state_t *ex, bool arrival_wait);     /* hold-ti
 void weak_release_exec_tick(s_exec_state_t *ex, const bool *sensor_ok, bool *lock_ok, uint8_t *lagging, bool stretch_on,
                             uint16_t stretch_max_pct, float dt_s);
 bool weak_release_zone_released(const s_exec_state_t *ex, uint8_t zi);
+void weak_release_skip_tail(s_exec_state_t *ex);
+float weak_release_zone_offset_c(const s_exec_state_t *ex, uint8_t zi); /* weaktop: the cone offset (C) the heat-work rule uses for a zone: witness own, median of observed, learned start, assumed lag */
+bool weak_release_take_end(s_exec_state_t *ex); /* weaktop: the E3h end-of-hold request is taken: clears it and the finish request, returns whether the lead rule asked for it */
+void weak_release_advance_segment(s_exec_state_t *ex, bool wzr_end, bool median_short_end); /* weaktop: the dwell is done: records the short end (lead rule or median rule), segment_index++, and a lead-rule end skips the plan tail */
+void weak_release_record_end(s_exec_state_t *ex); /* weaktop: records the shortfall the lead-rule heating end leaves (the reason is ex->wzr.reason, not the median rule's) */ /* weaktop: after a heating end, go on past the plan tail */
+bool weak_release_g1_defer_tick(s_exec_state_t *ex, uint8_t zi, float dt_s); /* weaktop: guard 1 is not judged on a laggard the rule is managing (back-off engaged or an end pending), capped at WZR_G1_DEFER_MAX_S */
+void weak_release_lead_tick(s_exec_state_t *ex, const bool *sensor_ok, float dt_s); /* weaktop: lead back-off and the heating end, right after weak_release_exec_tick */
 bool arrival_finish_short_peer_near(const s_exec_state_t *ex, uint8_t zi);
 /* H1: released-zone guard-4 extension (below-setpoint side only, bounded, until run end). Owner question; swap by editing this. */
 #define EXEC_WEAK_RELEASE_DRIFT_BELOW_MARGIN_C 20.0f

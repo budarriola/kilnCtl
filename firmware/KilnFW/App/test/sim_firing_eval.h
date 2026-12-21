@@ -224,6 +224,11 @@ typedef struct {
      * without a phase the sim ends such a segment at the ramp and never exercises the gate). Default off: every existing hold-0 result is bit-identical. Needs ramp_assist. */
     bool           dwell1s_on;
     uint8_t        dwell1s_seg;
+    /* weak_release_on (needs ramp_assist): the executor's WP-WZ weak-zone release (weak_release_exec_tick, real code) runs on every tick's lock result. Default off (all existing results bit-identical); env KILN_SFE_WZR=1 forces it on. */
+    bool           weak_release_on;
+    float          zone_trim_c[SFE_MAX_ZONES]; /* study: a witness trim applied to a zone from the start (the zone's setpoint is the shared one + this; s_exec trim_applied_c carries it to the rule and the guards). 0 = none */
+    /* wzr_finish_mode (needs weak_release_on; study only): 0 = the production rule (weak_release_lead_tick -> wzr_finish_req ends the schedule), 1 = the heating end is ignored, 2 = the phase 1 zero-excess variant: the schedule ends when the lead excess E (the production inputs, sfe_probe_wzr_es) is >= 0 while a zone is held back, checked every 60 s. */
+    uint8_t        wzr_finish_mode;
     /* The firmware's dwell lock is UNCONDITIONAL (profile_executor.c: the dwell timer only runs while lock_ok || stretched, independent of
      * ramp_assist_cfg_enabled()). With ramp_assist off this switches the same dwell freeze on (freeze-only + dwell lock). Ignored (always on) when
      * ramp_assist is on. false in sfe_cfg_default so the S3 pins stay bit-identical; the S4 harness sets it. */
@@ -342,6 +347,7 @@ typedef struct {
     bool  dwelling;
     float stretch_rate_c_per_s;          /* meaningful while stretched */
     float lock_band_c;
+    float drift_below_c[SFE_MAX_ZONES];  /* guard 4: the wider band BELOW the setpoint of a RELEASED weak zone (exec_guard_wire, production), 0 otherwise */
     bool  g1_defer[SFE_MAX_ZONES];       /* arrival_g1_defer_tick() */
     bool  finish_short[SFE_MAX_ZONES];   /* z->finish_short && z->finish_short_seg == segment_index */
     bool  pid_frozen[SFE_MAX_ZONES];     /* E3z-F3: the PID's held-schedule integral freeze is latched (pid_state_t.freeze_latched) */
@@ -354,6 +360,28 @@ typedef struct {
     bool  meas_invalid[SFE_MAX_ZONES];
 } sfe_tick_info_t;
 const sfe_tick_info_t *sfe_tick_info(void);
+
+/* Diagnostic snapshot of the executor state the sfe loop drives (weak-top study, docs/sim/WEAKTOP_STUDY.md): read-only, valid after sfe_step(). */
+typedef struct {
+    uint8_t lag_mask, wzr_mask, seg;
+    uint8_t hold_clock_state;
+    bool lock_held, gate_waited, hold_clock_started, dwell_arrived_hot, too_hot;
+    float arrival_wait_s, stretch_total_s, wzr_held_s, lag_held_s[SFE_MAX_ZONES];
+    unsigned wzr_reason, wzr_n_rel;
+    bool wzr_cones_valid;
+    int wzr_firing_cone, wzr_guard_cone;
+    float wzr_glim;
+    bool wzr_fin;        /* the production heating end fired (the schedule was ended) */
+    float wzr_fin_t_s;   /* tick time of it, -1 none */
+    float wzr_coast_fc[SFE_MAX_ZONES]; /* the end rule's forecast coast per zone at that end, local cone (NaN: none) */
+    float wzr_f_plan, wzr_ln_per_cone; /* the plan heat work and ln F per cone of the cached cone set (NaN / 0 when unavailable) */
+} sfe_probe_t;
+void sfe_probe_wzr(sfe_probe_t *p);
+extern int g_sfe_wzr_engagements;
+extern int g_sfe_fin_n;
+extern double g_sfe_fin_target_c, g_sfe_fin_minrd_c, g_sfe_fin_sp_c;
+void sfe_probe_wzr_es(float *e_est, float *s_est, float *f_guard, float *f_firing_weak);
+void sfe_probe(sfe_probe_t *p);
 
 /* Firmware defaults: 3x{no model, bootstrap-free zero gains}, firmware fidelity switches on, 60 s window,
  * 0.5 s relay lag, 1 s tick. The caller sets plant, zone[] and the profile. */

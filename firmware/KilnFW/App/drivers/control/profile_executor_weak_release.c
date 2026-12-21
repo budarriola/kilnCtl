@@ -63,8 +63,10 @@ wzr_reason_t wzr_decide(const wzr_state_t *st, const wzr_decide_in_t *in)
 {
     if (in->stretch_on && st->held_s >= in->cap_s) return WZR_CAP;
     if (!in->e_valid || !isfinite(in->e)) return WZR_NONE;
-    if (in->e >= WZR_BACKSTOP_EXCESS_F) return WZR_BACKSTOP;
-    if (in->stretch_on && in->s_valid && isfinite(in->s) && in->e > 0.0 && in->e >= in->s) return WZR_EQUAL_MISS;
+    /* Redundant by construction (equal miss needs E >= S >= 0, the backstop E >= 0.30) but kept as the documented intent: a lead short of the plan never ends the heating. */
+    if (in->e < 0.0) return WZR_NONE; /* the leads are short of the plan: never end the heating */
+    if (in->e >= WZR_BACKSTOP_EXCESS_CONE) return WZR_BACKSTOP;
+    if (in->s_valid && isfinite(in->s) && in->e >= in->s) return WZR_EQUAL_MISS;
     return WZR_NONE;
 }
 
@@ -103,71 +105,118 @@ static uint32_t seg_key(const witness_seg_t *s, int n)
     return h | 1u;
 }
 
-bool wzr_cone_cache_refresh(wzr_cone_cache_t *c, const witness_seg_t *full, int n)
+// ln F of the firing cone between its own chart point and the next hotter (guard) cone's, on the fixed 60 C/hr reference ramp
+// (the witness_guard_limit_f reference): one cone of heat work, in the ln F scale this module compares on. 0 when unavailable.
+double wzr_ln_per_cone(int firing, int guard)
+{
+    witness_seg_t sg = {.target_c = 2000.0f, .rate_c_hr = 60.0f, .hold_min = 0.0f};
+    witness_fc_in_t in = {.seg = &sg, .n = 1, .start_c = 20.0f, .peak_idx = 0, .peak_hold_min = 0.0f};
+    const double t_s = witness_time_to_f_s(guard, 0.0, 0.0, 0.0, &in, WITNESS_F_DOWN);
+    if (!(t_s >= 0.0) || !isfinite(t_s)) return 0.0;
+    sg.target_c = (float)(20.0 + 60.0 * t_s / 3600.0);
+    const double f = witness_forecast_f(firing, 0.0, 0.0, 0.0, &in);
+    if (!isfinite(f) || !(f > 1.0)) return 0.0;
+    return log(f);
+}
+
+bool wzr_cone_cache_refresh(wzr_cone_cache_t *c, const witness_seg_t *full, int n, float dt_c)
+{
+    const float dz[WZR_MAX_ZONES] = {dt_c, dt_c, dt_c};
+    return wzr_cone_cache_refresh_z(c, full, n, dz);
+}
+
+bool wzr_cone_cache_refresh_z(wzr_cone_cache_t *c, const witness_seg_t *full, int n, const float dt_z[WZR_MAX_ZONES])
 {
     const uint32_t key = seg_key(full, n);
-    if (c->key == key) return c->valid;
+    const float dt_c = dt_z[0];
+    if (c->key == key && c->dt_c == dt_c && c->dt_z[0] == dt_z[0] && c->dt_z[1] == dt_z[1] && c->dt_z[2] == dt_z[2]) return c->valid;
     c->key = key;
+    c->dt_c = dt_c;
+    for (int i = 0; i < WZR_MAX_ZONES; i++) { c->dt_z[i] = dt_z[i]; c->f_plan_z[i] = NAN; }
     c->valid = false;
     c->glim = NAN;
+    c->f_plan = NAN;
+    c->ln_per_cone = 0.0;
     if (n <= 0 || !witness_select_cone_set(full, n, 60.0f, &c->set)) return false;
     c->glim = witness_guard_limit_f(c->set.firing, c->set.guard);
     c->valid = isfinite(c->glim);
-    return c->valid;
+    if (!c->valid) return false;
+    {
+        witness_fc_in_t in;
+        memset(&in, 0, sizeof in);
+        in.seg = full;
+        in.start_c = 20.0f;
+        in.peak_idx = witness_peak_index(full, n);
+        in.n = n;
+        if (in.peak_idx >= 0) { /* the plan ends with the last heating segment: the last one within WZR_PLAN_TAIL_C of the peak (a later cool-down is the same for every zone) */
+            in.n = in.peak_idx + 1;
+            for (int k = in.peak_idx + 1; k < n; k++) if (full[k].target_c >= full[in.peak_idx].target_c - WZR_PLAN_TAIL_C) in.n = k + 1;
+        }
+        in.peak_hold_min = in.peak_idx >= 0 ? full[in.peak_idx].hold_min : 0.0f;
+        in.fast_rate_c_hr = 60.0f;
+        c->f_plan = witness_forecast_f(c->set.firing, 0.0, 0.0, (double)dt_c, &in);
+        for (int i = 0; i < WZR_MAX_ZONES; i++) c->f_plan_z[i] = (i == 0 || dt_z[i] != dt_c) ? ((i == 0) ? c->f_plan : witness_forecast_f(c->set.firing, 0.0, 0.0, (double)dt_z[i], &in)) : c->f_plan;
+        c->ln_per_cone = wzr_ln_per_cone(c->set.firing, c->set.guard);
+    }
+    return true;
+}
+
+double wzr_coast_f(int cone, double t0, double tau_s)
+{
+    if (!isfinite(t0) || !(t0 > WZR_COOL_AMBIENT_C + 1.0)) return 0.0;
+    tau_s = (isfinite(tau_s) && tau_s >= WZR_COOL_TAU_MIN_S) ? tau_s * WZR_COOL_TAU_FRAC : WZR_COOL_TAU_DEFAULT_S; // a stored plant tau scaled to the cool-down; none stored: the default
+    const double k0 = wzr_k_per_h(cone, t0), k1 = wzr_k_per_h(cone, t0 - 1.0);
+    if (!(k0 > 0.0) || !(k1 > 0.0) || !(k0 > k1)) return 0.0;
+    const double gamma = log(k0 / k1);                       // d ln k / dT, per C
+    const double r_c_h = (t0 - WZR_COOL_AMBIENT_C) / (tau_s / 3600.0); // initial cooling rate, C per hour
+    return k0 / (gamma * r_c_h);
+}
+
+// One zone's firing-cone F at the zone's cone offset (the reading is hotter than the cones by dt_c); NaN when unavailable.
+static double zone_f(const wzr_fc_in_t *in, int z)
+{
+    const int firing = in->cones->set.firing;
+    double f = in->hw[z]->f[firing];
+    const float dT = in->dt_c[z];
+    if (dT != 0.0f && f > 0.0) f = witness_f_at_offset(f, in->hw[z]->s[firing], HEATWORK_KINETICS[firing].e_j_mol, dT);
+    return isfinite(f) ? f : NAN;
 }
 
 void wzr_forecast(const wzr_fc_in_t *in, double *e_out, bool *e_valid, double *s_out, bool *s_valid)
 {
-    double e = 0.0, s = 0.0;
-    bool any_h = false, any_w = false, e_ok = true, s_ok = true;
     *e_out = 0.0;
     *s_out = 0.0;
     *e_valid = false;
     *s_valid = false;
-    if (!in->cones || !in->cones->valid || in->n <= 0) return;
-    const int firing = in->cones->set.firing, guard = in->cones->set.guard;
+    if (!in->cones || !in->cones->valid || !(in->cones->ln_per_cone > 0.0) || !(in->cones->f_plan > 0.0) || !isfinite(in->cones->f_plan)) return;
+    const double lpc = in->cones->ln_per_cone;
+    double hi_e = -1.0e9, s = 0.0;
+    int n_h = 0;
+    bool any_w = false, s_ok = true;
     for (int z = 0; z < in->n_zones && z < WZR_MAX_ZONES; z++) {
         if (!in->participates[z] || !in->hw[z]) continue;
-        const float dT = in->dt_c[z];
+        const double fp = isfinite(in->cones->f_plan_z[z]) ? in->cones->f_plan_z[z] : in->cones->f_plan;
+        double f = zone_f(in, z);
+        if (isfinite(f) && !in->weak[z] && isfinite(in->reading_c[z])) f += wzr_coast_f(in->cones->set.firing, (double)in->reading_c[z], (double)in->cool_tau_s[z]); // the heat work the zone still adds while it cools
+        if (!isfinite(f)) {
+            if (in->weak[z]) s_ok = false;
+            continue; // a healthy zone without a heat work is skipped: the lead then is the others (a lower bound, keeps holding)
+        }
         if (!in->weak[z]) {
-            witness_fc_in_t f;
-            memset(&f, 0, sizeof f);
-            f.seg = in->seg;
-            f.n = in->n;
-            f.start_c = in->actual_c[z];
-            f.peak_idx = in->peak_idx;
-            f.dwelling_peak = in->dwelling;
-            f.peak_hold_min = in->peak_hold_min;
-            f.fast_rate_c_hr = 60.0f;
-            const double fg = witness_forecast_f(guard, in->hw[z]->f[guard], in->hw[z]->s[guard], dT, &f);
-            if (!isfinite(fg)) {
-                e_ok = false;
-                continue;
-            }
-            any_h = true;
-            if (fg - in->cones->glim > e) e = fg - in->cones->glim;
+            n_h++;
+            const double ez = (f > 0.0) ? log(f / fp) / lpc + WZR_COAST_CONE : -WZR_CONE_CLAMP; /* this zone's excess over the plan at its own offset */
+            if (ez > hi_e) hi_e = ez;
         } else {
-            const double t0 = in->actual_c[z];
-            if (!isfinite(t0)) {
-                s_ok = false;
-                continue;
-            }
-            double f = in->hw[z]->f[firing];
-            if (dT != 0.0f && f > 0.0) f = witness_f_at_offset(f, in->hw[z]->s[firing], HEATWORK_KINETICS[firing].e_j_mol, dT);
-            if (!isfinite(f)) {
-                s_ok = false;
-                continue;
-            }
-            f += wzr_k_per_h(firing, t0 - dT) * in->dur_s / 3600.0;
             any_w = true;
-            if (1.0 - f > s) s = 1.0 - f;
+            const double sz = (f > 0.0) ? log(fp / f) / lpc : WZR_CONE_CLAMP;
+            if (sz > s) s = sz < WZR_CONE_CLAMP ? sz : WZR_CONE_CLAMP;
         }
     }
-    *e_out = e;
+    if (n_h > 0) {
+        *e_out = hi_e; /* the hottest participating lead: the cap and the equal miss are per zone (hottest lead against the coldest laggard) */
+        if (*e_out > WZR_CONE_CLAMP) *e_out = WZR_CONE_CLAMP;
+        *e_valid = true;
+    }
     *s_out = s;
-    // A healthy zone whose forecast failed is skipped: the max over the valid zones is a LOWER bound of E, so the
-    // backstop (E >= 1) stays sound and the equal-miss rule errs toward keep-together.
-    (void)e_ok;
-    *e_valid = any_h;
     *s_valid = any_w && s_ok;
 }

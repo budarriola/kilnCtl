@@ -52,7 +52,7 @@ float zone_base_setpoint_c(const zone_runtime_t *z, uint8_t zi)
  * trim. trim_applied_c is 0.0f for every zone without a trim, so this is exactly zone_base_setpoint_c() then. */
 float zone_commanded_setpoint_c(const zone_runtime_t *z, uint8_t zi)
 {
-    return zone_base_setpoint_c(z, zi) + z->trim_applied_c;
+    return zone_base_setpoint_c(z, zi) + z->trim_applied_c + z->lead_backoff_c; /* lead_backoff_c: weaktop lead back-off, <= 0, 0 unless a lagging zone holds the schedule */
 }
 
 /* Decision 69 (TC-fault option 1, executor parts): zone zi is latched odd (flagged BEHIND / UPRIGHT_LB by witness_tc at a look of

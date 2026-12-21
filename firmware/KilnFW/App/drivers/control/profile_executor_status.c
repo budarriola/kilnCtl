@@ -487,6 +487,9 @@ bool profile_executor_resume(void)
     s_exec.hot_ref_c = NAN;
     s_exec.hold_clock_started = false; /* B2: a pause in the peak hold re-arms the median start (the old gate re-held the timer until the zones were back in band) */
     memset(s_exec.wzr_arr_s, 0, sizeof(s_exec.wzr_arr_s));
+    s_exec.wzr_finish_req = false;
+    s_exec.wzr_nocand_s = 1.0e9f; /* weaktop: a resume after a pause starts without a back-off grace: the offsets release at 3 C/min from the next tick */
+    s_exec.wzr_backoff_mask = 0;
     s_exec.arrival_gate_waited = false;
     arrival_finish_short_clear_all(&s_exec);
     for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) zone_duty_mean_reset(&s_exec.zones[zi]); /* WP7a L6 */

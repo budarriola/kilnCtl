@@ -1042,7 +1042,14 @@ bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap)
     wzr_reset(&s_exec.wzr); /* WP-WZ: per-run release state; the cone-set cache is keyed on the schedule */
     memset(&s_exec.wzr_cones, 0, sizeof(s_exec.wzr_cones));
     memset(s_exec.wzr_arr_s, 0, sizeof(s_exec.wzr_arr_s));
-    for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) s_exec.zones[zi].weak_released = false;
+    s_exec.wzr_finish_req = false;
+    s_exec.wzr_lowered = false;
+    s_exec.wzr_cand = 0;
+    s_exec.wzr_cand_seen = 0;
+    s_exec.wzr_backoff_mask = 0;
+    s_exec.wzr_low_c = 0.0f;
+    s_exec.wzr_nocand_s = 1.0e9f;
+    for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) { s_exec.zones[zi].weak_released = false; s_exec.zones[zi].lead_backoff_c = 0.0f; } /* the deferral state (wzr_defer_*) is zeroed by the zone memset below */
     arrival_finish_short_clear_all(&s_exec);
     s_exec.target_shortfall_c = 0.0f; /* EA C3: per-run, like the stretch budget it reports on */
     /* PID_EXPANSION_PLAN.md sec 7.3: dwell credit -- a previous run's last
