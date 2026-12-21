@@ -610,3 +610,5 @@ Candidate table (tau 60 declared; tubed runs with a trip out of 8; weld delay s 
 CTOT 66000 (real heating rate): no guard 3 false trip with or without a candidate; weld D 13 / 300 / 600 C base 2324/163, 4174/498, 1745/673 (M3 1802/675, M7 1859/677 at 600 C; the others equal); A base 2851/190, 3679/476, 1789/674 (M3 1842, M7 1903 at 600 C); the 50 % weld is not detected in any. Wrong by 2x (row A, tau 60): M3 at 0.5x 4 of 8 (no help), at 2x 2 of 8; M7 at 0.5x 2 of 8, at 2x 0 of 8 with welds later (13 C 743/156, 600 C 524/676); M6 reads no tube value. tau 0: bit-identical in every mode.
 
 Ruling (coordinator, 2026-12-20): no production change. At the real heating rate there are no false trips and the rise is under 2 C; the candidates cure only part of the fast tubed rows and each delays welded-relay detection on kilns with no current sensor to back it up. Reopen only on a real false trip (M6 with the measured pre-off rate, cap 40 C).
+
+Base of these measurements: commit 857054e3c (before the guard 1/2 duty-rail gate, G12-01). The table has not been re-measured on a later base; the harness knobs it names are unchanged.
