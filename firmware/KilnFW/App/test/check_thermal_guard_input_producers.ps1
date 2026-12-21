@@ -176,5 +176,25 @@ if ($execText -notmatch '\.\s*g2_ramp_defer\s*=\s*!\s*s_exec\.dwelling\b') {
     throw "profile_executor.c does not derive g2_ramp_defer from s_exec.dwelling"
 }
 
+# --- 4. Value check for sp_cooling (WT-COOL-G12): the executor must set it through exec_guard_sp_cooling(), and that helper
+# (profile_executor_internal.h) must derive it from arrival_segment_is_cooling AND the weak-zone lead_backoff_c AND at_run. A constant
+# true/false, or dropping either gate, would excuse a back-off (or autotune) setpoint fall as a programmed cool.
+if ($execText -notmatch '\.\s*sp_cooling\s*=\s*exec_guard_sp_cooling\s*\(') {
+    Write-Host "THERMAL GUARD INPUT PRODUCER CHECK FAILED: profile_executor.c must set .sp_cooling = exec_guard_sp_cooling(...)" -ForegroundColor Red
+    throw "profile_executor.c does not derive sp_cooling from exec_guard_sp_cooling"
+}
+$intHeader = Resolve-DriverFile -DriversDir $driversDir -BaseName "profile_executor_internal.h"
+$intText = ((Get-CodeOnlyLines -Path $intHeader) -join "`n")
+if ($intText -notmatch 'exec_guard_sp_cooling\s*\([^)]*\)\s*\{(?<body>[^}]*)\}') {
+    throw "profile_executor_internal.h: exec_guard_sp_cooling() definition not found"
+}
+$spBody = $Matches['body']
+foreach ($need in @('arrival_segment_is_cooling\s*\(', 'lead_backoff_c\s*==\s*0\.0f', '!\s*ex->at_run')) {
+    if ($spBody -notmatch $need) {
+        Write-Host "THERMAL GUARD INPUT PRODUCER CHECK FAILED: exec_guard_sp_cooling() must use $need" -ForegroundColor Red
+        throw "exec_guard_sp_cooling() lacks a required term: $need"
+    }
+}
+
 Write-Host "Thermal guard input producer check passed: all $($fields.Count) thermal_guard_input_t fields are assigned somewhere in App/drivers (excluding test/)."
 exit 0

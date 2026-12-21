@@ -696,6 +696,22 @@ bool arrival_segment_is_heating(const profile_segment_t *segs, uint8_t count, ui
     return segs[index].target_c > prior_c;
 }
 
+/* WT-COOL-G12: the CURRENT segment is a falling ramp segment (its target is below the previous ramp segment's target, or below the run start for the first). */
+bool arrival_segment_is_cooling(const profile_segment_t *segs, uint8_t count, uint8_t index, float run_start_c)
+{
+    if (index >= count || segs[index].seg_kind != PROFILE_SEG_KIND_ZONE_RAMP) {
+        return false;
+    }
+    float prior_c = run_start_c;
+    for (int i = (int)index - 1; i >= 0; i--) {
+        if (segs[i].seg_kind == PROFILE_SEG_KIND_ZONE_RAMP) {
+            prior_c = segs[i].target_c;
+            break;
+        }
+    }
+    return segs[index].target_c < prior_c;
+}
+
 /* Lower bound of the planned duration: every dwell plus every rate-limited ramp. A step segment
  * (ramp_c_per_hr <= 0) has no known duration here and contributes 0 (documented in
  * docs/ELEMENT_AGING_PLAN.md: the budget is conservative), so the budget is never

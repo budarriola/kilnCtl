@@ -20772,6 +20772,50 @@ static void test_wzr_g1_defer_wiring(void)
     profile_executor_halt();
 }
 
+/* WT-COOL-G12: arrival_segment_is_cooling() and the guard input's sp_cooling gate (HIGH review: the weak-zone lead back-off must never read as a programmed cool). */
+static void test_cool_g12_sp_cooling(void)
+{
+    TEST_SECTION("WT-COOL-G12: arrival_segment_is_cooling and exec_guard_sp_cooling");
+    profile_segment_t sg[5];
+    memset(sg, 0, sizeof sg);
+    sg[0] = zone_ramp_seg(500.0f, 100.0f, 0);
+    sg[1] = zone_ramp_seg(400.0f, 100.0f, 0);
+    sg[2].seg_kind = PROFILE_SEG_KIND_RELAY_IO; sg[2].io_target = 2; sg[2].io_state = 1; sg[2].io_blocking = 1; sg[2].dwell_min = 5;
+    sg[3] = zone_ramp_seg(450.0f, 100.0f, 0);
+    sg[4] = zone_ramp_seg(300.0f, 0.0f, 30);
+    TEST_CHECK(arrival_segment_is_cooling(sg, 5, 1, 20.0f), "falling ramp (500 -> 400): cooling");
+    TEST_CHECK(!arrival_segment_is_cooling(sg, 5, 0, 20.0f), "rising first ramp (20 -> 500): not cooling");
+    TEST_CHECK(arrival_segment_is_cooling(sg, 5, 0, 900.0f), "first segment is judged against run_start_c (900 -> 500): cooling");
+    TEST_CHECK(!arrival_segment_is_cooling(sg, 5, 3, 20.0f), "rising after a relay/IO segment (400 -> 450; the previous RAMP is used, not the IO segment): not cooling");
+    TEST_CHECK(arrival_segment_is_cooling(sg, 5, 4, 20.0f), "falling step with a hold (450 -> 300): cooling");
+    TEST_CHECK(!arrival_segment_is_cooling(sg, 5, 2, 20.0f), "a non-ramp current segment: not cooling");
+    TEST_CHECK(!arrival_segment_is_cooling(sg, 5, 5, 20.0f) && !arrival_segment_is_cooling(sg, 5, 9, 20.0f), "index past the end: not cooling");
+
+    s_exec_state_t ex;
+    memset(&ex, 0, sizeof ex);
+    memcpy(ex.profile.segments, sg, sizeof sg);
+    ex.profile.segment_count = 5; ex.segment_index = 1; ex.run_start_c = 20.0f;
+    zone_runtime_t *z = &ex.zones[0];
+    TEST_CHECK(exec_guard_sp_cooling(&ex, z), "falling segment, no back-off, not an autotune run: sp_cooling");
+    z->lead_backoff_c = -3.0f;
+    TEST_CHECK(!exec_guard_sp_cooling(&ex, z), "lead back-off engaged: sp_cooling false");
+    z->lead_backoff_c = -0.01f;
+    TEST_CHECK(!exec_guard_sp_cooling(&ex, z), "back-off still releasing (small nonzero): sp_cooling false");
+    z->lead_backoff_c = 0.0f; ex.at_run = true;
+    TEST_CHECK(!exec_guard_sp_cooling(&ex, z), "autotune run through the executor: sp_cooling false");
+    ex.at_run = false; ex.segment_index = 0;
+    TEST_CHECK(!exec_guard_sp_cooling(&ex, z), "rising segment: sp_cooling false");
+    /* wiring: the executor's guard input uses the helper, nothing else */
+    char *text = profile_executor_c_read_source();
+    TEST_CHECK(text != NULL, "the executor source is readable");
+    if (text) {
+        char *code = pe_strip_c_comments(text);
+        free(text);
+        TEST_CHECK(code && strstr(code, ".sp_cooling = exec_guard_sp_cooling(&s_exec, z)") != NULL, "wiring: the executor's guard input sets sp_cooling through exec_guard_sp_cooling(&s_exec, z)");
+        free(code);
+    }
+}
+
 static void test_wzr_g1_defer(void)
 {
     TEST_SECTION("weaktop: guard 1 is not judged on a laggard the rule manages (back-off engaged or an end pending), capped at 6 h per zone");
@@ -22152,6 +22196,7 @@ void run_test_profile_executor_prestart(void)
     test_wzr_lowered_target_latch();
     test_wzr_gate_shapes();
     test_wzr_g1_defer();
+    test_cool_g12_sp_cooling();
     test_wzr_lead_guards();
     test_wzr_skip_tail();
     test_wzr_review_round();

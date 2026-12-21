@@ -252,6 +252,10 @@ void thermal_guard_restart_windows(thermal_guard_state_t *state)
     state->cool_rise_c = 0.0f;
     state->progress_window_active = false;
     state->progress_window_start_c = 0.0f;
+    state->progress_window_start_sp_c = 0.0f;
+    state->sp_prev_c = 0.0f;
+    state->sp_mark_s = 0.0f;
+    state->sp_fall_c_per_min = 0.0f;
     state->progress_window_start_lead_c = 0.0f;
     state->progress_window_elapsed_s = 0.0f;
     state->progress_window_min_c = 0.0f;
@@ -262,6 +266,7 @@ void thermal_guard_restart_windows(thermal_guard_state_t *state)
     state->g2_armed = false; /* reset-one-side: the armed second check belongs to the window above */
     state->g2_elapsed_s = 0.0f;
     state->g2_start_c = 0.0f;
+    state->g2_start_sp_c = 0.0f;
     state->g2_start_lead_c = 0.0f;
     state->off_window_active = false;
     state->off_window_elapsed_s = 0.0f;
@@ -488,12 +493,23 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t 
             state->progress_window_elapsed_s = 0.0f;
             state->progress_window_min_c = in->measurement_c;
             state->progress_window_max_c = in->measurement_c;
+            state->progress_window_start_sp_c = in->setpoint_c;
+            state->sp_prev_c = in->setpoint_c;
+            state->sp_mark_s = 0.0f;
+            state->sp_fall_c_per_min = 0.0f;
             state->progress_window_min_duty = isfinite(in->commanded_duty) ? in->commanded_duty : 0.0f;
             state->progress_window_duty_s = 0.0f;
             state->g2_armed = false;
         } else {
             state->progress_window_elapsed_s += in->dt_s;
             state->progress_window_duty_s += g12_duty_frac(in) * in->dt_s;
+            /* the setpoint's fall as a 60 s BLOCK rate (not per tick: a laggard-following setpoint jitters by a few hundredths of a C per tick) */
+            state->sp_mark_s += in->dt_s;
+            if (state->sp_mark_s >= 60.0f) {
+                state->sp_fall_c_per_min = (state->sp_prev_c - in->setpoint_c) * 60.0f / state->sp_mark_s;
+                state->sp_prev_c = in->setpoint_c;
+                state->sp_mark_s = 0.0f;
+            }
             {
                 float d_now = isfinite(in->commanded_duty) ? in->commanded_duty : 0.0f;
                 if (d_now < state->progress_window_min_duty) {
@@ -548,6 +564,7 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t 
                         return true;
                     }
                     state->progress_window_start_c = in->measurement_c;
+                    state->progress_window_start_sp_c = in->setpoint_c;
                     state->progress_window_start_lead_c = lead_c;
                     state->progress_window_elapsed_s = 0.0f;
                     state->progress_window_duty_s = 0.0f;
@@ -601,6 +618,9 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t 
                         float d2_comp = d2 + (lead_c - state->g2_start_lead_c);
                         if (d2_comp < d2) d2 = d2_comp;
                         float fr2 = -d2 / (state->g2_elapsed_s / 60.0f);
+                        if (in->sp_cooling && !in->no_setpoint && state->g2_start_sp_c - in->setpoint_c > 0.0f) {
+                            fr2 -= (state->g2_start_sp_c - in->setpoint_c) / (state->g2_elapsed_s / 60.0f);
+                        }
                         /* Rule (a) applies here too: if the setpoint dropped below the reading
                          * during the armed window this is overshoot recovery, no trip. NaN is
                          * not exempt (fails closed). */
@@ -691,6 +711,19 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t 
                             expected_rate_cfg = THERMAL_GUARD_SLOW_CLIMB_RATE_C_PER_MIN;
                         }
                         float expected = expected_rate_cfg * elapsed_min;
+                        /* Cool (WT-COOL-G12): a window in which the setpoint FELL by drop is judged against the setpoint's own fall: the bar moves
+                         * smoothly from the rise above (drop 0) to "the reading fell by no more than allow + drop" once drop reaches
+                         * allow = wrong_dir_rate x minutes (a setpoint falling 1 C/min or more). A weak zone still below a falling setpoint is not
+                         * a dead element. Only in a falling schedule segment (sp_cooling), never for no_setpoint. */
+                        if (in->sp_cooling && !in->no_setpoint && state->progress_window_start_sp_c - in->setpoint_c > 0.0f) {
+                            const float drop = state->progress_window_start_sp_c - in->setpoint_c;
+                            const float allow = effective_f(cfg->wrong_dir_rate_c_per_min, WRONG_DIR_RATE_C_PER_MIN) * elapsed_min;
+                            float f = drop / allow;
+                            const float fr = state->sp_fall_c_per_min / effective_f(cfg->wrong_dir_rate_c_per_min, WRONG_DIR_RATE_C_PER_MIN);
+                            if (fr > f) f = fr; /* the setpoint is falling at the wrong-direction rate or more NOW: a window that only just entered the cool is relaxed fully */
+                            if (!(f < 1.0f)) f = 1.0f;
+                            expected = expected - drop - (expected + allow) * f;
+                        }
                         /* delta < expected is a STRICT inequality on purpose --
                          * delta == expected means the zone cleared the bar
                          * exactly and must NOT trip (see the test pinning this
@@ -721,6 +754,9 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t 
                          * full output and making things worse, or an element that
                          * has died during a dwell. */
                         float falling_c_per_min = -delta / elapsed_min;
+                        if (in->sp_cooling && !in->no_setpoint && state->progress_window_start_sp_c - in->setpoint_c > 0.0f) {
+                            falling_c_per_min -= (state->progress_window_start_sp_c - in->setpoint_c) / elapsed_min; /* the setpoint's own fall is not wrong-direction */
+                        }
                         if (falling_c_per_min > effective_f(cfg->wrong_dir_rate_c_per_min, WRONG_DIR_RATE_C_PER_MIN) && g12_window_at_rail(state->progress_window_duty_s, state->progress_window_elapsed_s)) {
                             /* Owner 2026-12-14: (a) above setpoint (calibrated frame) is overshoot
                              * recovery, never a trip; (b) the first failing window only arms a
@@ -732,6 +768,7 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t 
                                 state->g2_elapsed_s = 0.0f;
                                 state->g2_duty_s = 0.0f;
                                 state->g2_start_c = in->measurement_c;
+                                state->g2_start_sp_c = in->setpoint_c;
                             }
                         }
                     }
@@ -739,6 +776,7 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t 
                      * for guard 2) -- slide to a fresh window rather than
                      * growing forever. */
                     state->progress_window_start_c = in->measurement_c;
+                    state->progress_window_start_sp_c = in->setpoint_c;
                     state->progress_window_start_lead_c = lead_c;
                     state->progress_window_elapsed_s = 0.0f;
                     state->progress_window_min_duty = isfinite(in->commanded_duty) ? in->commanded_duty : 0.0f;

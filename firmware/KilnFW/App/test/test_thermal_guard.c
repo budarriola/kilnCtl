@@ -5,6 +5,7 @@
 
 #include "test_common.h"
 #include "../drivers/control/thermal_guard.h"
+#define COOL_INBAND_TICK 246
 #define G2B_RAMP_HF_TICK 43 /* measured: guard 1 trips 430 s in (second g2 window is skipped) */
 
 static thermal_guard_input_t base_input(void)
@@ -719,6 +720,201 @@ static int g12_g2_run(float duty1, float duty2, int *armed_tick)
     return -1;
 }
 
+/* WT-COOL-G12: guards 1 and 2 judge the reading against the setpoint's own fall. dt 10 s. */
+static thermal_guard_input_t cool_in(float sp, float meas)
+{
+    thermal_guard_input_t in = base_input();
+    in.setpoint_c = sp;
+    in.measurement_c = meas;
+    in.commanded_duty = 1.0f;
+    in.duty_rail = 1.0f;
+    in.sp_cooling = true; /* the executor's flag: the current schedule segment is a falling one */
+    return in;
+}
+
+/* G1 (zone 25 C below the setpoint, 300 s window = ticks 1..31): the setpoint falls sp_step per tick, the reading moves m_step per tick.
+ * Returns the trip tick (1-based) or -1; reason in *why. nticks ticks. */
+static int cool_g1_run_ex(float sp_step, float m_step, int nticks, bool nosp, bool cooling, thermal_guard_trip_t *why)
+{
+    thermal_guard_state_t s;
+    thermal_guard_cfg_t cfg = {.max_temp_c = 1500.0f, .min_temp_c = -20.0f, .sanity_rate_c_per_min = 0.5f};
+    thermal_guard_reset(&s);
+    float sp = 1285.0f, m = 1260.0f;
+    for (int i = 1; i <= nticks; i++) {
+        if (i > 1) { sp -= sp_step; m += m_step; }
+        thermal_guard_input_t in = cool_in(sp, m);
+        in.no_setpoint = nosp;
+        in.sp_cooling = cooling;
+        if (thermal_guard_tick(&s, &cfg, &in)) { if (why) *why = s.reason; return i; }
+    }
+    return -1;
+}
+static int cool_g1_run(float sp_step, float m_step, int nticks, thermal_guard_trip_t *why)
+{
+    return cool_g1_run_ex(sp_step, m_step, nticks, false, true, why);
+}
+
+/* a window of 900 s at dt_s: the setpoint falls 1 C/min only during the last fall_s seconds (or between fall_from_s and fall_to_s), the reading rises 2.0 C over the window */
+static int cool_win_run_dt(float dt_s, float fall_from_s, float fall_to_s, bool nosp, bool cooling)
+{
+    thermal_guard_state_t s;
+    thermal_guard_cfg_t cfg = {.max_temp_c = 1500.0f, .min_temp_c = -20.0f, .sanity_rate_c_per_min = 0.5f, .climb_window_floor_s = 900.0f};
+    thermal_guard_reset(&s);
+    float sp = 1285.0f, m = 1260.0f;
+    const int n = (int)(900.0f / dt_s) + 1;
+    for (int i = 1; i <= n; i++) {
+        const float t = (float)(i - 1) * dt_s;
+        if (i > 1) { m += 2.0f * dt_s / 900.0f; if (t >= fall_from_s && t <= fall_to_s) sp -= dt_s / 60.0f; }
+        thermal_guard_input_t in = cool_in(sp, m);
+        in.dt_s = dt_s;
+        in.no_setpoint = nosp;
+        in.sp_cooling = cooling;
+        if (thermal_guard_tick(&s, &cfg, &in)) return i;
+    }
+    return -1;
+}
+static int cool_win_run(int fall_from, int fall_to, bool nosp)
+{
+    return cool_win_run_dt(10.0f, (float)(fall_from - 1) * 10.0f, (float)(fall_to - 1) * 10.0f, nosp, true);
+}
+
+static void test_cool_setpoint_drop(void)
+{
+    thermal_guard_trip_t why = THERMAL_GUARD_TRIP_NONE;
+    /* guard 1: a weak zone that holds/rises 0.06 C/min while the setpoint falls 1.2 C/min is not a dead element ... */
+    TEST_CHECK(cool_g1_run(0.2f, 0.01f, 31, &why) < 0, "cool G1: reading rises slowly while the setpoint falls 1.2 C/min: no trip");
+    TEST_CHECK(cool_g1_run(0.2f, 0.0f, 31, &why) < 0, "cool G1: reading flat while the setpoint falls: no trip");
+    /* ... the same rise with a CONSTANT setpoint is the old trip (base behaviour unchanged) */
+    TEST_CHECK(cool_g1_run(0.0f, 0.01f, 31, &why) == 31 && why == THERMAL_GUARD_TRIP_HEATING_FAILED, "cool G1 control: same rise, constant setpoint: HEATING_FAILED at tick 31");
+    /* falling 8 C in 30 ticks (setpoint fell 6 C, allowance 5 + 6 = 11 C): no trip; falling 13 C: trips at the same tick as base */
+    TEST_CHECK(cool_g1_run(0.2f, -0.2667f, 31, &why) < 0, "cool G1: reading falls less than setpoint drop + 1 C/min: no trip");
+    TEST_CHECK(cool_g1_run(0.2f, -0.4333f, 31, &why) == 31 && why == THERMAL_GUARD_TRIP_HEATING_FAILED, "cool G1: reading falls more than setpoint drop + 1 C/min (dead element in a cool): trips at tick 31, same as base");
+    TEST_CHECK(cool_g1_run(0.0f, -0.4333f, 31, &why) == 31, "cool G1 control: dead element, constant setpoint: tick 31 as base");
+    /* the bar moves smoothly with the drop (no jump at the first 0.01 C) and only for a FALLING setpoint */
+    TEST_CHECK(cool_g1_run(-0.2f, 0.01f, 31, &why) == 31, "cool G1: a RISING setpoint never relaxes the bar (same rise trips at tick 31)");
+    TEST_CHECK(cool_g1_run(0.001f, 0.0f, 31, &why) == 31, "cool G1: a setpoint creeping down 0.006 C/min does not excuse a flat reading at the rail (no jump)");
+    TEST_CHECK(cool_g1_run(0.2f, -0.3167f, 31, &why) < 0, "cool G1: reading falls 9.5 C against a 6 C setpoint drop: inside wrong_dir_rate x minutes + drop (11 C), no trip");
+    TEST_CHECK(cool_g1_run(0.2f, -0.3833f, 31, &why) == 31, "cool G1: reading falls 11.5 C against a 6 C setpoint drop: trips at tick 31");
+    /* a zone whose setpoint is a placeholder (no_setpoint: autotune) or that is not in a falling schedule segment (sp_cooling false: the weak-zone back-off
+     * sets a lead's setpoint from the laggard's reading, a live edit) gets no relaxation */
+    TEST_CHECK(cool_g1_run_ex(0.2f, 0.01f, 31, false, false, &why) == 31, "cool G1: sp_cooling false (not a falling segment): no relaxation, trips at tick 31");
+    TEST_CHECK(cool_g1_run_ex(0.2f, 0.01f, 31, true, true, &why) == 31, "cool G1: no_setpoint zone: no relaxation, the old bar trips at tick 31");
+    TEST_CHECK(cool_g1_run_ex(0.05f, -0.05f, 31, true, true, &why) == 31, "cool G1: STEP autotune dead element (setpoint follows the falling reading): trips at tick 31");
+    /* a 15-minute window (91 ticks): the setpoint falls 1 C/min only between ticks fall_from and fall_to, the reading rises 2.0 C over the window */
+    TEST_CHECK(cool_win_run(80, 91, false) < 0, "cool G1: C10COOL60 shape (the last 2 min of a 15 min window at 1 C/min, reading rose 2.0 C): no trip (the setpoint's current fall relaxes the window)");
+    TEST_CHECK(cool_win_run(80, 91, true) == 91, "cool G1: the same window with no_setpoint trips at tick 91");
+    /* the same window at 1 Hz (dt-independent: the rate is a 60 s block rate over the real elapsed time) and the flags */
+    TEST_CHECK(cool_win_run_dt(1.0f, 780.0f, 900.0f, false, true) < 0, "cool G1: C10COOL60 shape at 1 Hz: no trip");
+    TEST_CHECK(cool_win_run_dt(1.0f, 780.0f, 900.0f, false, false) == 901, "cool G1: C10COOL60 shape at 1 Hz with sp_cooling false: trips at tick 901");
+    TEST_CHECK(cool_win_run_dt(1.0f, 780.0f, 900.0f, true, true) == 901, "cool G1: C10COOL60 shape at 1 Hz with no_setpoint: trips at tick 901");
+    /* a 1 Hz setpoint creeping down 0.006 C/min against a flat reading at the rail trips at the old time (a dt-wrong block rate would excuse it) */
+    {
+        thermal_guard_state_t s;
+        thermal_guard_cfg_t cfg = {.max_temp_c = 1500.0f, .min_temp_c = -20.0f, .sanity_rate_c_per_min = 0.5f};
+        thermal_guard_reset(&s);
+        float sp = 1285.0f;
+        int trip = -1;
+        for (int i = 1; i <= 301 && trip < 0; i++) {
+            if (i > 1) sp -= 0.0001f;
+            thermal_guard_input_t in = cool_in(sp, 1260.0f);
+            in.dt_s = 1.0f;
+            if (thermal_guard_tick(&s, &cfg, &in)) trip = i;
+        }
+        TEST_CHECK(trip == 301, "cool G1: 1 Hz setpoint creeping down 0.006 C/min, flat reading: trips at tick 301 (old time)");
+    }
+    /* a 1 Hz laggard-following setpoint with 0.1 C tick noise (and a creep so the window sees a drop): the 60 s block rate stays small, trips at the old time
+     * inside a falling-flagged window too; a per-tick rate would read 6 C/min on a falling tick and excuse it */
+    for (int cooling = 0; cooling < 2; cooling++) {
+        thermal_guard_state_t s;
+        thermal_guard_cfg_t cfg = {.max_temp_c = 1500.0f, .min_temp_c = -20.0f, .sanity_rate_c_per_min = 0.5f};
+        thermal_guard_reset(&s);
+        int trip = -1;
+        for (int i = 1; i <= 301 && trip < 0; i++) {
+            float sp = 1270.0f - 0.0001f * (float)i + ((i % 2) ? -0.05f : 0.05f);
+            thermal_guard_input_t in = cool_in(sp, 1260.0f);
+            in.dt_s = 1.0f;
+            in.sp_cooling = cooling != 0;
+            if (thermal_guard_tick(&s, &cfg, &in)) trip = i;
+        }
+        TEST_CHECK(trip == 301, "cool G1: 1 Hz noisy laggard-following setpoint (0.1 C tick noise) does not relax the bar: trips at tick 301");
+    }
+    TEST_CHECK(cool_win_run(2, 13, false) == 91, "cool G1: a 2 C setpoint drop early in the window that has stopped falling relaxes only by drop/allow (trips at tick 91)");
+    /* window slide re-sets the start setpoint: window 1 (ticks 1..31) has the setpoint fall 12 C and no rise (no trip); window 2 has a
+     * constant setpoint and no rise and must trip at tick 61 (a stale start setpoint of window 1 would excuse it) */
+    {
+        thermal_guard_state_t s;
+        thermal_guard_cfg_t cfg = {.max_temp_c = 1500.0f, .min_temp_c = -20.0f, .sanity_rate_c_per_min = 0.5f};
+        thermal_guard_reset(&s);
+        float sp = 1285.0f;
+        int trip = -1;
+        for (int i = 1; i <= 61 && trip < 0; i++) {
+            if (i > 1 && i <= 31) sp -= 0.4f;
+            thermal_guard_input_t in = cool_in(sp, 1260.0f);
+            if (thermal_guard_tick(&s, &cfg, &in)) trip = i;
+        }
+        TEST_CHECK(trip == 61, "cool G1 slide: the second window re-sets the start setpoint (constant setpoint, flat reading trips at tick 61)");
+    }
+    /* guard 2 (inside the band, 120 s windows: first closes at tick 13, armed second window closes at tick 25). The reading starts 0.3 C
+     * below the setpoint. m_step1/m_step2 are the reading step per tick in window 1 / 2, sp_step the setpoint step. */
+    for (int k = 0; k < 6; k++) {
+        const float sp_step[] = {0.2f, 0.0f, 0.2f, 0.2f, 0.2f, 0.0f};
+        const float m1[]      = {0.2f, 0.2f, 0.4f, 0.4f, 0.2f, 0.2f};
+        const float m2[]      = {0.2f, 0.2f, 0.4f, 0.2f, 0.4f, 0.2f};
+        /* k0: reading and setpoint fall together (1.2 C/min): no arm, no trip.  k1: constant setpoint, same fall: arms at 13, trips at 25.
+         * k2: reading falls 2.4 C/min vs setpoint 1.2 (relative 1.2 > 1.0): arms, trips at 25.  k3: window 1 relative 1.2 arms, window 2
+         * together with the setpoint: armed but no trip.  k4: window 1 together (no arm until the next window closes at 25, trip 37).  k5: control as k1. */
+        thermal_guard_state_t s;
+        thermal_guard_cfg_t cfg = {.max_temp_c = 1500.0f, .min_temp_c = -20.0f, .sanity_rate_c_per_min = 0.5f};
+        thermal_guard_reset(&s);
+        float sp = 600.0f, m = 599.7f;
+        int armed = -1, trip = -1;
+        for (int i = 1; i <= 40 && trip < 0; i++) {
+            if (i > 1) { sp -= sp_step[k]; m -= (i <= 13) ? m1[k] : m2[k]; }
+            thermal_guard_input_t in = cool_in(sp, m);
+            bool t = thermal_guard_tick(&s, &cfg, &in);
+            if (s.g2_armed && armed < 0) armed = i;
+            if (t) trip = i;
+        }
+        const int want_armed[] = {-1, 13, 13, 13, 25, 13};
+        const int want_trip[]  = {-1, 25, 25, -1, 37, 25};
+        TEST_CHECK(armed == want_armed[k], "cool G2 window 1: arms only when the reading falls faster than the setpoint's own fall + 1 C/min");
+        TEST_CHECK(trip == want_trip[k], "cool G2 window 2: trips only when the reading falls faster than the setpoint's own fall + 1 C/min (tick 25 as base)");
+    }
+    /* guard 2 follows the same two gates, at both sites: a reading falling with the setpoint (1.2 C/min) is excused only with sp_cooling and without no_setpoint */
+    for (int v = 0; v < 2; v++) {
+        thermal_guard_state_t s;
+        thermal_guard_cfg_t cfg = {.max_temp_c = 1500.0f, .min_temp_c = -20.0f, .sanity_rate_c_per_min = 0.5f};
+        thermal_guard_reset(&s);
+        float sp = 600.0f, m = 599.7f;
+        int armed = -1, trip = -1;
+        for (int i = 1; i <= 40 && trip < 0; i++) {
+            if (i > 1) { sp -= 0.2f; m -= 0.2f; }
+            thermal_guard_input_t in = cool_in(sp, m);
+            if (v == 0) in.no_setpoint = true; else in.sp_cooling = false;
+            bool t = thermal_guard_tick(&s, &cfg, &in);
+            if (s.g2_armed && armed < 0) armed = i;
+            if (t) trip = i;
+        }
+        TEST_CHECK(armed == 13 && trip == 25, "cool G2: no_setpoint or sp_cooling false: the setpoint's fall excuses nothing (arms at 13, trips at 25 as base)");
+    }
+    /* in-band dead element in a cool (setpoint 1.2 C/min, reading 2.0 C/min: relative 0.8 C/min, under the 1.0 bar): guards 1/2 do not see it,
+     * guard 4 (drift) does, much later than the 4.2 min guard 2 needed before WT-COOL-G12 (pinned at its new time) */
+    {
+        thermal_guard_state_t s;
+        thermal_guard_cfg_t cfg = {.max_temp_c = 1500.0f, .min_temp_c = -20.0f, .sanity_rate_c_per_min = 0.5f};
+        thermal_guard_reset(&s);
+        float sp = 600.0f, m = 599.7f;
+        int trip = -1;
+        for (int i = 1; i <= 600 && trip < 0; i++) {
+            if (i > 1) { sp -= 0.2f; m -= 0.3333f; }
+            thermal_guard_input_t in = cool_in(sp, m);
+            if (thermal_guard_tick(&s, &cfg, &in)) trip = i;
+        }
+        TEST_CHECK(trip == COOL_INBAND_TICK && s.reason == THERMAL_GUARD_TRIP_DRIFT, "cool G2 residual: in-band dead element falling 0.8 C/min faster than the setpoint is caught by guard 4 at the pinned tick");
+    }
+}
+
+
 static void test_g12_at_rail(void)
 {
     TEST_SECTION("G12 phase 2: guards 1/2 judge only at 0.85 of the zone's own rail, this tick");
@@ -1379,6 +1575,7 @@ void run_test_thermal_guard(void)
     test_g4below_h1();
     test_g4below_persistence();
     test_g4ct();
+    test_cool_setpoint_drop();
     g4c_tests();
     g4tail_tests();
     g4tail_review_tests();

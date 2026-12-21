@@ -408,6 +408,10 @@ typedef struct {
      * setpoint is moving; not dwelling/holding). Then guard 2's second window is exempt while the zone is more
      * than progress_band_c below setpoint (guard 1 owns it). Default false = guard 2 unchanged (dwell behaviour). */
     bool g2_ramp_defer;
+    /* WT-COOL-G12: true only while the schedule's CURRENT segment is a falling segment (its target is below its start). Only then do guards
+     * 1/2 judge a falling setpoint as the zone's own programmed fall. A setpoint that falls for any other reason (the weak-zone back-off sets
+     * a lead's setpoint from the laggard's reading, a live edit, autotune) is never excused. Default false = fail closed. */
+    bool sp_cooling;
 
     /* Selects guards 1/2's RELAY-CYCLING discriminator for this tick, added
      * after review found the directional (climbing/falling) test from the
@@ -496,6 +500,11 @@ typedef struct {
     float progress_window_min_c;
     float progress_window_max_c;
     float progress_window_duty_s;   /* g12 gate: sum over the window ticks of (commanded duty / rail) x dt; the window-average duty fraction is this over progress_window_elapsed_s */
+    float progress_window_start_sp_c; /* cool: setpoint when this window started; a fall since then is the zone's own programmed fall (guards 1 and 2 judge the reading against it) */
+    float sp_prev_c;                  /* setpoint at the start of the current 60 s block (guard 1/2 window active) */
+    float sp_mark_s;                  /* age of that block, s */
+    float sp_fall_c_per_min;          /* the setpoint's fall over the last COMPLETED 60 s block, C/min (negative = rising); drives the guard 1 blend */
+    float g2_start_sp_c;              /* the same for the armed second window */
     float progress_window_min_duty; /* G1 relief (2026-12-15): minimum commanded duty over the current guard-1 window; NaN counts as 0 */
     /* Guard 2 second check (owner 2026-12-14): a first failing 120 s window arms
      * this; it trips only if the NEXT 120 s (own start reading, evaluated every

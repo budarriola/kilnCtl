@@ -1746,6 +1746,14 @@ bool arrival_zone_ok(float actual_c, float target_c, float band_c, bool settled)
 bool arrival_gate_zone(const s_exec_state_t *ex, uint8_t zi, float seg_target_c, bool *ok, float *gap_c); /* the gate's per-zone predicate, shared with the witness look window */
 bool arrival_gate_can_wait(const s_exec_state_t *ex, uint8_t seg, bool stretch_on, uint16_t stretch_max_pct);
 bool arrival_segment_is_heating(const profile_segment_t *segs, uint8_t count, uint8_t index, float run_start_c);
+bool arrival_segment_is_cooling(const profile_segment_t *segs, uint8_t count, uint8_t index, float run_start_c); /* WT-COOL-G12 */
+/* WT-COOL-G12: the guard input's sp_cooling. A programmed cool only: never an autotune run through the executor, and never while this zone carries a weak-zone
+ * lead back-off (lead_backoff_c != 0, engaged OR still releasing: that offset follows the laggard's noisy reading, it is not the schedule's own fall; fail closed). */
+static inline bool exec_guard_sp_cooling(const s_exec_state_t *ex, const zone_runtime_t *z)
+{
+    return !ex->at_run && z->lead_backoff_c == 0.0f &&
+           arrival_segment_is_cooling(ex->profile.segments, ex->profile.segment_count, ex->segment_index, ex->run_start_c);
+}
 float arrival_planned_lower_bound_s(const profile_segment_t *segs, uint8_t count, float start_c);
 float arrival_budget_s(float planned_total_s, uint16_t stretch_max_pct);
 bool arrival_gate_tick(s_exec_state_t *ex, bool stretch_on, uint16_t stretch_max_pct, float dt_s);
