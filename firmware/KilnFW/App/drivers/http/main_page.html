@@ -2635,6 +2635,7 @@ function renderExec(st) {
   html += holdStartedHotHtml(st);
   html += holdClockNoticeHtml(st);
   html += leadEndNoticeHtml(st);
+  html += holdHeatEndNoticeHtml(st);
   html += leadBackoffNoticeHtml(st);
   html += renderRunQualityHeadline(st);
   html += '</div>';
@@ -2812,6 +2813,13 @@ function leadEndNoticeHtml(st) {
   var short = (typeof w.s === 'number' && w.s >= 0) ? (w.s >= 5 ? ' far short of it' : ' about ' + w.s.toFixed(1) + ' cone' + (w.s.toFixed(1) === '1.0' ? '' : 's') + ' short') : '';
   return '<div class="row kc-live-value">' + names.join(', ') + ' could not keep up with the schedule. The firing ended when the other zones reached the cone;' +
     (short ? ' ' + names.join(', ') + ' is' + short + '.' : '') + ' This is not a fault.</div>';
+}
+// Peak hold ended on heat work (docs/sim/PEAKWAIT_STUDY.md): weak_release.hold_heat_end_s seconds after every zone had reached the peak, the coldest zone had the planned heat work.
+function holdHeatEndNoticeHtml(st) {
+  var w = st && st.weak_release;
+  if (!w || typeof w.hold_heat_end_s !== 'number' || w.hold_heat_end_s <= 0) return '';
+  if (st.state !== 'running' && st.state !== 'done') return '';
+  return '<div class="row kc-live-value">Peak hold ended after ' + Math.max(1, Math.round(w.hold_heat_end_s / 60)) + ' min: the planned heat-work was reached.</div>';
 }
 // Lead back-off (docs/sim/WEAKTOP_STUDY.md): while a zone could not keep up, a zone far above the lowest one is controlled lower (own_setpoint_c under the shared target plus its trim).
 // Say why in plain words. Web only: the status already carries zones[].own_setpoint_c, trim_applied_c, the shared target_c and the lagging mask.

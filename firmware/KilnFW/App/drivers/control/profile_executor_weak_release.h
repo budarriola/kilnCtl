@@ -126,6 +126,7 @@ typedef struct {
     float dt_c;           // the offset f_plan was computed for (zone 0's)
     double f_plan_z[WZR_MAX_ZONES]; // the plan heat work at each zone's own offset (witness own / learned offset, else the assumed lag)
     float dt_z[WZR_MAX_ZONES];
+    double f_hold_z[WZR_MAX_ZONES]; // peakfix part H: the plan heat work at each zone's offset to the END OF THE PEAK HOLD (no tail beyond it; NaN: unavailable)
 } wzr_cone_cache_t;
 
 // (Re)selects the cone set over the whole planned schedule (ZONE_RAMP segments only) and f_plan / ln_per_cone when the schedule key
@@ -144,6 +145,10 @@ typedef struct {
     float cool_tau_s[WZR_MAX_ZONES]; // the zone's plant time constant (<= 0: default)
     const heatwork_state_t *hw[WZR_MAX_ZONES];
 } wzr_fc_in_t;
+
+// peakfix part H: true when zone zi's heat work (hw, the firing cone, moved to the zone's cone offset like E and S) has reached frac of the plan's heat work to the end of the peak hold.
+// False when the cache is invalid, the plan or the zone's heat work is unavailable (the time end then rules).
+bool wzr_hold_work_reached(const wzr_cone_cache_t *c, int zi, const heatwork_state_t *hw, double frac);
 
 // E = (the hottest non-weak zone's firing-cone F plus its coast) over the plan, cones, signed; -WZR_CONE_CLAMP for a zero heat work.
 // S = the largest shortfall of a weak zone, cones, clipped >= 0 (WZR_CONE_CLAMP for a zero heat work).

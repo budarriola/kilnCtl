@@ -333,7 +333,7 @@ side, WP3 stops and reports (sec 10).
   dwell timer runs during it): while dwelling it starts at goal - (trim_final - trim_now) and any gap
   to the zone temperature is a jump; it takes min(slew time, hold) of the hold, the rest holds at the
   goal. Ramp steps are by temperature (about 2 C, at most 60 s) and capped at 2000 per segment.
-  The hold is assumed to run to its nominal end (credit suppressed, sec 4.6). Hold clock (B2,
+  Peakfix part H (heat-work end of the peak hold, docs/ELEMENT_AGING_PLAN.md C3) does not apply on a witness segment: the witness engine owns that hold. The hold is assumed to run to its nominal end (credit suppressed, sec 4.6). Hold clock (B2,
   coordinator ruling 2026-12-20): on this witness peak segment only, the hold TIMER starts when the
   median driving zone has arrived (2 of 3 zones within the 3 C arrival band, the first of 2, the only
   zone of 1; `arrival_gate_median_arrived`). The zones counted are the gate's own (`arrival_gate_zone`):

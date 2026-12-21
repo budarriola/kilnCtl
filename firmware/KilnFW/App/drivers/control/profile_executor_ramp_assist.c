@@ -1023,6 +1023,69 @@ float weak_release_zone_offset_c(const s_exec_state_t *ex, uint8_t zi)
 _Static_assert(WZR_MAX_SEGS >= PROFILE_MAX_SEGMENTS + 1, "weak-release schedule buffer holds every segment plus the free-cool segment");
 _Static_assert(WZR_MAX_ZONES >= MAX31856_CHANNEL_COUNT, "weak-release forecast covers every executor zone");
 
+/* peakfix part H: the hold at the profile's highest target ends when the coldest driving zone's heat work (from its readings, the firing cone at the zone's cone offset) has
+ * reached HOLD_HEAT_FRAC of the plan's heat work to the end of that hold, but only after every driving zone has ARRIVED once in this dwell and only HOLD_HEAT_FLOOR_PCT percent of
+ * the programmed hold after that first arrival (exec_hold_heat_tick): on a kiln slower than the plan the zones reach the peak with the plan's heat work already counted, and the
+ * programmed hold (evenness, ware interior) must not shrink to nothing for it. The time end stays the upper bound (the caller ORs this into dwell_done). */
+static bool hh_peak_dwell(const s_exec_state_t *ex)
+{
+    const profile_segment_t *segs = ex->profile.segments;
+    const uint8_t cnt = ex->profile.segment_count;
+    const uint8_t si = ex->segment_index;
+    if (ex->at_run || ex->state != PROFILE_EXEC_RUNNING || si >= cnt || segs[si].seg_kind != PROFILE_SEG_KIND_ZONE_RAMP || exec_witness_segment(ex, si)) return false;
+    for (uint8_t i = 0; i < si; i++) {
+        if (segs[i].seg_kind == PROFILE_SEG_KIND_ZONE_RAMP && segs[i].target_c > segs[si].target_c) return false; /* an earlier segment was hotter */
+    }
+    return true;
+}
+
+/* The heat-work test alone. Qualifies: the dwell of the last ZONE_RAMP segment at the profile's highest target (a later, hotter segment moves the plan's hold end past this dwell), a cone
+ * set that witness_select_cone_set finds over the ZONE_RAMP schedule (wzr_cone_cache_refresh_z), no witness record for the segment (the witness engine owns that hold), no autotune run, and NO
+ * weak-zone release or candidate this run (the weak-zone rule and the time end decide those holds: leads may go up to +0.30 cone so the laggard ends less short). Zones that are not driving
+ * (inactive, faulted, riding through, off-run) are skipped; an active zone whose readings are invalid stops accumulating, so it lags and the time end applies. */
+bool exec_hold_heat_end(s_exec_state_t *ex)
+{
+    const profile_segment_t *segs = ex->profile.segments;
+    const uint8_t si = ex->segment_index;
+    if (!hh_peak_dwell(ex)) return false;
+    if (ex->wzr.rel_mask != 0u || ex->wzr_cand_seen != 0u) return false;
+    int n_full = 0;
+    float dt_z[WZR_MAX_ZONES];
+    for (uint8_t zi = 0; zi < WZR_MAX_ZONES; zi++) dt_z[zi] = weak_release_zone_offset_c(ex, zi);
+    if (!wzr_build_schedule(ex, &n_full) || !wzr_cone_cache_refresh_z(&ex->wzr_cones, s_wzr_full, n_full, dt_z)) return false;
+    uint8_t n = 0;
+    for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT && zi < WZR_MAX_ZONES; zi++) {
+        if (!arrival_gate_zone(ex, zi, segs[si].target_c, NULL, NULL)) continue;
+        if (!wzr_hold_work_reached(&ex->wzr_cones, zi, &ex->zones[zi].hw, HOLD_HEAT_FRAC)) return false;
+        n++;
+    }
+    return n > 0;
+}
+
+/* One dwelling tick of part H: latch the first arrival of every driving zone, count wall seconds from it, and ask the heat-work test only once the floor has passed
+ * (so the cone cache is first built then, not on the first tick of a drying hold). A true result records the hold length for the status note (hh_end_s). */
+bool exec_hold_heat_tick(s_exec_state_t *ex, float dt_s)
+{
+    if (!hh_peak_dwell(ex)) return false;
+    if (!ex->hh_arrived) {
+        const float tgt = ex->profile.segments[ex->segment_index].target_c;
+        int n = 0, ok = 0;
+        for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
+            bool zone_ok = false;
+            if (arrival_gate_zone(ex, zi, tgt, &zone_ok, NULL)) { n++; if (zone_ok) ok++; }
+        }
+        if (n > 0 && ok == n) { ex->hh_arrived = true; ex->hh_wall_s = 0.0f; }
+        return false;
+    }
+    ex->hh_wall_s += dt_s;
+    const float hold_s = (float)(ex->profile.segments[ex->segment_index].dwell_min * 60u);
+    if (ex->hh_wall_s < hold_s * (float)HOLD_HEAT_FLOOR_PCT / 100.0f) return false;
+    if (!exec_hold_heat_end(ex)) return false;
+    const float w = ex->hh_wall_s < 1.0f ? 1.0f : (ex->hh_wall_s > 65535.0f ? 65535.0f : ex->hh_wall_s);
+    ex->hh_end_s = (uint16_t)(w + 0.5f);
+    return true;
+}
+
 /* Sustained-lag rule (H2). A zone is a release candidate only after a SUSTAINED lag:
  *  - lock path: the zone is lagging at the ramp lock (target - actual > lock band) and its flicker-tolerant
  *    lag_held_s has reached EXEC_SUSTAINED_LAG_S (30 s);

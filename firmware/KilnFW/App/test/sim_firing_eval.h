@@ -229,6 +229,7 @@ typedef struct {
     float          zone_trim_c[SFE_MAX_ZONES]; /* study: a witness trim applied to a zone from the start (the zone's setpoint is the shared one + this; s_exec trim_applied_c carries it to the rule and the guards). 0 = none */
     /* wzr_finish_mode (needs weak_release_on; study only): 0 = the production rule (weak_release_lead_tick -> wzr_finish_req ends the schedule), 1 = the heating end is ignored, 2 = the phase 1 zero-excess variant: the schedule ends when the lead excess E (the production inputs, sfe_probe_wzr_es) is >= 0 while a zone is held back, checked every 60 s. */
     uint8_t        wzr_finish_mode;
+    bool           peak_heat_end_off;  /* peakfix part H off (study / pin comparison: the time end only); default false = the executor's rule */
     /* The firmware's dwell lock is UNCONDITIONAL (profile_executor.c: the dwell timer only runs while lock_ok || stretched, independent of
      * ramp_assist_cfg_enabled()). With ramp_assist off this switches the same dwell freeze on (freeze-only + dwell lock). Ignored (always on) when
      * ramp_assist is on. false in sfe_cfg_default so the S3 pins stay bit-identical; the S4 harness sets it. */

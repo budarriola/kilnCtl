@@ -132,7 +132,7 @@ bool wzr_cone_cache_refresh_z(wzr_cone_cache_t *c, const witness_seg_t *full, in
     if (c->key == key && c->dt_c == dt_c && c->dt_z[0] == dt_z[0] && c->dt_z[1] == dt_z[1] && c->dt_z[2] == dt_z[2]) return c->valid;
     c->key = key;
     c->dt_c = dt_c;
-    for (int i = 0; i < WZR_MAX_ZONES; i++) { c->dt_z[i] = dt_z[i]; c->f_plan_z[i] = NAN; }
+    for (int i = 0; i < WZR_MAX_ZONES; i++) { c->dt_z[i] = dt_z[i]; c->f_plan_z[i] = NAN; c->f_hold_z[i] = NAN; }
     c->valid = false;
     c->glim = NAN;
     c->f_plan = NAN;
@@ -157,6 +157,10 @@ bool wzr_cone_cache_refresh_z(wzr_cone_cache_t *c, const witness_seg_t *full, in
         c->f_plan = witness_forecast_f(c->set.firing, 0.0, 0.0, (double)dt_c, &in);
         for (int i = 0; i < WZR_MAX_ZONES; i++) c->f_plan_z[i] = (i == 0 || dt_z[i] != dt_c) ? ((i == 0) ? c->f_plan : witness_forecast_f(c->set.firing, 0.0, 0.0, (double)dt_z[i], &in)) : c->f_plan;
         c->ln_per_cone = wzr_ln_per_cone(c->set.firing, c->set.guard);
+        if (in.peak_idx >= 0) { /* peakfix part H: the same plan cut at the end of the peak hold */
+            in.n = in.peak_idx + 1;
+            for (int i = 0; i < WZR_MAX_ZONES; i++) c->f_hold_z[i] = witness_forecast_f(c->set.firing, 0.0, 0.0, (double)dt_z[i], &in);
+        }
     }
     return true;
 }
@@ -180,6 +184,16 @@ static double zone_f(const wzr_fc_in_t *in, int z)
     const float dT = in->dt_c[z];
     if (dT != 0.0f && f > 0.0) f = witness_f_at_offset(f, in->hw[z]->s[firing], HEATWORK_KINETICS[firing].e_j_mol, dT);
     return isfinite(f) ? f : NAN;
+}
+
+bool wzr_hold_work_reached(const wzr_cone_cache_t *c, int zi, const heatwork_state_t *hw, double frac)
+{
+    if (!c || !hw || !c->valid || zi < 0 || zi >= WZR_MAX_ZONES) return false;
+    const double fp = c->f_hold_z[zi];
+    if (!isfinite(fp) || !(fp > 0.0)) return false;
+    double f = hw->f[c->set.firing];
+    if (c->dt_z[zi] != 0.0f && f > 0.0) f = witness_f_at_offset(f, hw->s[c->set.firing], HEATWORK_KINETICS[c->set.firing].e_j_mol, c->dt_z[zi]);
+    return isfinite(f) && f >= frac * fp;
 }
 
 void wzr_forecast(const wzr_fc_in_t *in, double *e_out, bool *e_valid, double *s_out, bool *s_valid)

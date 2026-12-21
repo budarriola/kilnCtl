@@ -1120,6 +1120,8 @@ static void reload_live_profile_if_changed(void)
         if (clear_dwell) {
             s_exec.dwelling = false;
             s_exec.hold_clock_started = false;
+            s_exec.hh_arrived = false;
+            s_exec.hh_wall_s = 0.0f;
             s_exec.dwell_arrived_hot = false;
             s_exec.segment_elapsed_s = 0;
             s_exec.segment_elapsed_rem_ms = 0;
@@ -1822,6 +1824,8 @@ void executor_task_entry(void *arg)
                      * segment, free cool); the dwell timer then waits, see the dwelling branch. */
                     s_exec.dwell_arrived_hot = ramp_assist_zones_above_band(&s_exec);
                     s_exec.hold_clock_started = false;
+                    s_exec.hh_arrived = false;
+                    s_exec.hh_wall_s = 0.0f;
                     s_exec.segment_elapsed_s = 0;
                 s_exec.segment_elapsed_rem_ms = 0;
                     /* PID_EXPANSION_PLAN.md sec 7.3: dwell credit spend, at
@@ -1907,6 +1911,7 @@ void executor_task_entry(void *arg)
                 bool dwell_done = exec_dwell_done(dwell_too_hot, timer_wait, s_exec.segment_elapsed_s, nominal_s,
                                                   credited_threshold_s, target_reached);
                 bool wzr_end = false; /* weaktop: this dwell ends because the weak-release heating end fired */
+                if (!dwell_done && exec_hold_heat_tick(&s_exec, dt_s)) dwell_done = true; /* peakfix part H: the coldest driving zone has the planned heat work (time end stays the upper bound) */
                 if (s_exec.at_end_hold_req) { /* E3h: the engine ends this hold */
                     wzr_end = weak_release_take_end(&s_exec);
                     dwell_done = true;

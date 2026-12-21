@@ -550,6 +550,7 @@ struct sfe_session {
     bool stretched_prev;
     bool wzr_on;
     bool wzr_fin;      /* the production heating end fired: sfe_step ends the schedule */
+    bool hold_heat_ended; /* peakfix part H: a peak hold ended on heat work (wzr_on sessions) */
     float wzr_fin_t_s;
     float stretch_rate_prev;
     bool timed_out;
@@ -1137,9 +1138,15 @@ bool sfe_step(sfe_session_t *S)
             }
             if (!in_ramp && lock_ok) arrival_wait = arrival_gate_tick(&s_exec, true, ramp_assist_cfg_stretch_max_pct(), dt_s);
             ramp_assist_stretch_tick(&s_exec, s_exec.segment_index, true, in_ramp, !lock_ok, dt_s);
-            if (in_ramp) s_exec.hold_clock_started = false; /* dwell entry clears the latch, as the executor */
+            if (in_ramp) { s_exec.hold_clock_started = false; s_exec.hh_arrived = false; s_exec.hh_wall_s = 0.0f; } /* dwell entry clears the latches, as the executor */
             const bool timer_wait = (in_ramp || !lock_ok) ? arrival_wait : hold_clock_wait_tick(&s_exec, arrival_wait); /* arrival_wait stays the all-zones answer for the guards below */
             ra_advance = lock_ok && !timer_wait;
+            /* peakfix part H (mirrors profile_executor.c): the hold at the profile's highest target ends when the coldest driving zone has 0.98 of the plan's heat work to the end of the
+             * hold. The heat work is integrated only on a wzr_on session (the weak-zone release block above); the time end stays the upper bound. The schedule jumps to the end of the hold. */
+            if (S->wzr_on && !in_ramp && lock_ok && !S->cfg.peak_heat_end_off && exec_hold_heat_tick(&s_exec, dt_s)) {
+                if (S->sched_s < (double)P->t_end) S->sched_s = (double)P->t_end;
+                S->hold_heat_ended = true;
+            }
             if (S->cfg.cool_hold_wait && !in_ramp) {
                 for (int i = 0; i < NZ; i++) s_exec.zones[i].tc_lag_corr_c = S->ctl_reading[i] - S->last_reading[i];
                 /* the bound reads guard 4's own per-zone state: run the real guard on the raw reading (guard 3 inert, only guard 4 matters here) */

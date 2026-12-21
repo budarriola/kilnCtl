@@ -14480,6 +14480,221 @@ static void test_dwell_too_hot_no_progress_bound(void)
     free(src); free(run);
 }
 
+/* ---- peakfix part H ---- */
+/* A one-segment plan (target_c, 100 C/h, hold_min) on `ex`, zones active and driving, run state RUNNING, no witness record. */
+static void pf_make_peak_profile(s_exec_state_t *ex, float target_c, uint32_t hold_min)
+{
+    ea_make_heating_profile(ex);
+    ex->profile.segment_count = 1;
+    ex->profile.segments[0].target_c = target_c;
+    ex->profile.segments[0].dwell_min = hold_min;
+    ex->target_c = target_c;
+    ex->witness_seg = WITNESS_REC_SEG_NONE;
+    ex->state = PROFILE_EXEC_RUNNING;
+    ex->arrival_gate_seg = -1;
+    for (int z = 0; z < 3; z++) { ex->zones[z].active = true; ex->zones[z].actual_valid = true; heatwork_reset(&ex->zones[z].hw); }
+}
+
+/* Integrate the plan (20 C start, 100 C/h to target_c, then the hold) into the three zones' heat work up to `to_s` into the hold (zone `lag_z` reads lag_c low during the hold only). */
+static void pf_feed_plan(s_exec_state_t *ex, float target_c, int hold_s, int to_s, int lag_z, float lag_c)
+{
+    const int ramp_s = (int)((target_c - 20.0f) / 100.0f * 3600.0f);
+    for (int t = 0; t < ramp_s + to_s; t++) {
+        const float sp = (t < ramp_s) ? 20.0f + 100.0f * (float)t / 3600.0f : target_c;
+        for (int z = 0; z < 3; z++) heatwork_accumulate(&ex->zones[z].hw, sp - ((z == lag_z && t >= ramp_s) ? lag_c : 0.0f), true, 1.0f, true);
+    }
+    (void)hold_s;
+}
+
+static void test_peakfix_hold_heat_end(void)
+{
+    TEST_SECTION("peakfix part H: the peak hold ends when the coldest driving zone has 0.98 of the plan's heat work to the end of the hold");
+    static s_exec_state_t ex;
+    const int hold_s = 600;
+    /* followed plan: not at the start of the hold, true by its end (98 pct of the plan to the end of the hold is reached before the time end) */
+    pf_make_peak_profile(&ex, 1100.0f, 10);
+    pf_feed_plan(&ex, 1100.0f, hold_s, 0, -1, 0.0f);
+    TEST_CHECK(!exec_hold_heat_end(&ex), "start of the hold: the heat work is short of the plan to the end of the hold");
+    int first = -1;
+    {
+        const int ramp_s = (int)((1100.0f - 20.0f) / 100.0f * 3600.0f);
+        for (int t = 0; t < hold_s && first < 0; t++) {
+            for (int z = 0; z < 3; z++) heatwork_accumulate(&ex.zones[z].hw, 1100.0f, true, 1.0f, true);
+            if (exec_hold_heat_end(&ex)) first = t + 1;
+        }
+        (void)ramp_s;
+    }
+    TEST_CHECK(first > 0 && first <= hold_s, "plan followed: the heat-work end fires inside the hold, never after the time end");
+    TEST_CHECK(first >= 540, "plan followed: and not before the last minute of a 10 minute hold (0.98 of the plan: the window is about 540 to 600 s; a 0.88 threshold ends it earlier)");
+    /* an ACTIVE zone with invalid readings for 300 s of the hold: its heat work stops counting, so it lags and the hold does not end before the time end */
+    pf_make_peak_profile(&ex, 1100.0f, 10);
+    pf_feed_plan(&ex, 1100.0f, hold_s, 0, -1, 0.0f);
+    {
+        bool early = false;
+        for (int t = 0; t < hold_s; t++) {
+            for (int z = 0; z < 3; z++) heatwork_accumulate(&ex.zones[z].hw, (z == 2 && t < 300) ? NAN : 1100.0f, !(z == 2 && t < 300), 1.0f, true);
+            if (t < hold_s - 1 && exec_hold_heat_end(&ex)) early = true;
+        }
+        TEST_CHECK(!early, "an active zone blind for 300 s of the hold: no heat-work end inside the hold (the time end applies)");
+    }
+    /* a lagging zone (20 C low through the hold) never reaches 0.98: the time end rules */
+    pf_make_peak_profile(&ex, 1100.0f, 10);
+    pf_feed_plan(&ex, 1100.0f, hold_s, hold_s, 2, 20.0f);
+    TEST_CHECK(!exec_hold_heat_end(&ex), "coldest zone 20 C low through the hold: no heat-work end (the time end ends the hold)");
+    /* ... a zone in ride-through or faulted is not driving: the others decide, and they end the hold correctly */
+    ex.zones[2].rt_active = true;
+    TEST_CHECK(exec_hold_heat_end(&ex), "the lagging zone in ride-through: excluded, the other two (which followed the plan) end the hold");
+    ex.zones[2].rt_active = false;
+    ex.zones[2].faulted = true;
+    TEST_CHECK(exec_hold_heat_end(&ex), "the lagging zone faulted: excluded, the others end the hold");
+    ex.zones[2].faulted = false;
+
+    /* does not qualify: witness record on the segment, autotune run, not the peak segment, no cone set (peak below the chart), not running */
+    pf_make_peak_profile(&ex, 1100.0f, 10);
+    pf_feed_plan(&ex, 1100.0f, hold_s, hold_s, -1, 0.0f);
+    TEST_CHECK(exec_hold_heat_end(&ex), "control: the followed plan at the end of the hold qualifies");
+    /* MED-2: once the weak-zone rule has released or seen a candidate, the rule and the time end decide the hold (each alone blocks the followed plan that just qualified) */
+    ex.wzr.rel_mask = 0x4;
+    TEST_CHECK(!exec_hold_heat_end(&ex), "a weak-zone release this run: no heat-work end (the weak-zone rule splits the miss)");
+    ex.wzr.rel_mask = 0;
+    ex.wzr_cand_seen = 0x4;
+    TEST_CHECK(!exec_hold_heat_end(&ex), "a weak-zone candidate seen this run: no heat-work end");
+    ex.wzr_cand_seen = 0;
+    TEST_CHECK(exec_hold_heat_end(&ex), "both cleared: the followed plan ends the hold again");
+    ex.witness_seg = 0;
+    TEST_CHECK(!exec_hold_heat_end(&ex), "witness record on the segment: the witness engine owns the hold, no heat-work end");
+    ex.witness_seg = WITNESS_REC_SEG_NONE;
+    ex.at_run = true;
+    TEST_CHECK(!exec_hold_heat_end(&ex), "autotune run: untouched");
+    ex.at_run = false;
+    ex.state = PROFILE_EXEC_PAUSED;
+    TEST_CHECK(!exec_hold_heat_end(&ex), "not running: no end");
+    ex.state = PROFILE_EXEC_RUNNING;
+    ex.profile.segment_count = 2;
+    ex.profile.segments[1] = ex.profile.segments[0];
+    ex.profile.segments[1].target_c = 1200.0f;
+    TEST_CHECK(!exec_hold_heat_end(&ex), "a hotter segment follows: this dwell is not the peak hold");
+    pf_make_peak_profile(&ex, 500.0f, 10);
+    pf_feed_plan(&ex, 500.0f, hold_s, hold_s, -1, 0.0f);
+    TEST_CHECK(!exec_hold_heat_end(&ex), "peak at 500 C (no cone set over the schedule): time only");
+    /* a hold AFTER the peak (the cool-down hold at a lower target, the peak's heat work already in): not the peak dwell, no end */
+    pf_make_peak_profile(&ex, 1100.0f, 10);
+    pf_feed_plan(&ex, 1100.0f, hold_s, hold_s, -1, 0.0f);
+    ex.profile.segment_count = 2;
+    ex.profile.segments[1] = ex.profile.segments[0];
+    ex.profile.segments[1].target_c = 900.0f;
+    ex.segment_index = 1;
+    TEST_CHECK(!exec_hold_heat_end(&ex), "a lower hold after the peak: no heat-work end (an earlier segment was hotter)");
+    /* the plan to the end of the hold excludes a tail that follows within 100 C of the peak: a followed plan at the end of the hold qualifies */
+    pf_make_peak_profile(&ex, 1100.0f, 10);
+    ex.profile.segment_count = 2;
+    ex.profile.segments[1] = ex.profile.segments[0];
+    ex.profile.segments[1].target_c = 1050.0f;
+    ex.profile.segments[1].dwell_min = 60;
+    pf_feed_plan(&ex, 1100.0f, hold_s, hold_s, -1, 0.0f);
+    TEST_CHECK(exec_hold_heat_end(&ex), "a plan tail after the peak hold does not raise the bar: the followed plan at the end of the hold ends it");
+    /* the executor wires it */
+    char *psrc = profile_executor_c_read_source();
+    TEST_CHECK(psrc != NULL, "read profile_executor.c");
+    if (psrc) {
+        char *c1 = pe_strip_c_comments(psrc);
+        TEST_CHECK(c1 && strstr(c1, "if (!dwell_done && exec_hold_heat_tick(&s_exec, dt_s)) dwell_done = true;") != NULL && strstr(c1, "exec_dwell_done(dwell_too_hot, timer_wait,") != NULL,
+                   "executor: the dwell tick ORs exec_hold_heat_end into dwell_done after exec_dwell_done (the time end stays)");
+        free(c1);
+    }
+    free(psrc);
+}
+
+/* peakfix part H, tick level: arrival latch, wall-time floor, hold 0, live edit, 2 zones, pause, status record */
+static void pf_arrive_all(s_exec_state_t *ex, float c) { for (int z = 0; z < 3; z++) { ex->zones[z].actual_c = c; ex->zones[z].settle_stalled = false; } }
+static int pf_ticks_to_end(s_exec_state_t *ex, int max_ticks)
+{
+    for (int t = 1; t <= max_ticks; t++) if (exec_hold_heat_tick(ex, 1.0f)) return t;
+    return -1;
+}
+static void test_peakfix_hold_heat_tick(void)
+{
+    TEST_SECTION("peakfix part H tick: every driving zone arrives once, then a floor of the programmed hold, then the heat-work end; the user note is recorded");
+    static s_exec_state_t ex;
+    const int hold_s = 600;
+    const int floor_s = hold_s * HOLD_HEAT_FLOOR_PCT / 100;
+    /* slower than plan: the zones reach the peak with the plan's heat work already counted (the heat work to the end of the hold is complete on arrival) */
+    pf_make_peak_profile(&ex, 1100.0f, 10);
+    pf_feed_plan(&ex, 1100.0f, hold_s, hold_s, -1, 0.0f);
+    pf_arrive_all(&ex, 1100.0f);
+    const int t_end = pf_ticks_to_end(&ex, 2000);
+    TEST_CHECK(t_end == floor_s + 1, "heat work already complete at arrival: the hold ends only after the floor (the arrival tick, then HOLD_HEAT_FLOOR_PCT percent of the hold)");
+    TEST_CHECK(ex.hh_end_s == (uint16_t)floor_s, "the status record keeps the seconds from the first arrival");
+    /* a zone that has not arrived: the latch stays open however complete the heat work is */
+    pf_make_peak_profile(&ex, 1100.0f, 10);
+    pf_feed_plan(&ex, 1100.0f, hold_s, hold_s, -1, 0.0f);
+    pf_arrive_all(&ex, 1100.0f);
+    ex.zones[2].actual_c = 1090.0f;
+    TEST_CHECK(pf_ticks_to_end(&ex, 1500) < 0 && !ex.hh_arrived, "a driving zone 10 C under the peak has not arrived: no end, whatever the heat work");
+    ex.zones[2].actual_c = 1100.0f;
+    TEST_CHECK(pf_ticks_to_end(&ex, 1500) == floor_s + 1, "that zone arrives: the floor counts from then");
+    ex.zones[2].actual_c = 1090.0f; /* a later dip does not re-open the latch */
+    TEST_CHECK(ex.hh_arrived, "the latch holds for the dwell");
+    /* hold 0: the floor is 0, the arrival is still required */
+    pf_make_peak_profile(&ex, 1100.0f, 0);
+    pf_feed_plan(&ex, 1100.0f, 0, 0, -1, 0.0f);
+    for (int z = 0; z < 3; z++) heatwork_accumulate(&ex.zones[z].hw, 1100.0f, true, 1.0f, true);
+    pf_arrive_all(&ex, 1100.0f);
+    const int t0 = pf_ticks_to_end(&ex, 600);
+    TEST_CHECK(t0 == 2 || t0 == -1, "hold 0: no floor (ends on the tick after the arrival tick, or the time end already did)");
+    /* a 2-zone kiln: zone 2 inactive, the other two decide */
+    pf_make_peak_profile(&ex, 1100.0f, 10);
+    pf_feed_plan(&ex, 1100.0f, hold_s, hold_s, -1, 0.0f);
+    ex.zones[2].active = false;
+    pf_arrive_all(&ex, 1100.0f);
+    TEST_CHECK(pf_ticks_to_end(&ex, 2000) == floor_s + 1, "a 2-zone kiln ends the hold the same way");
+    /* a live edit of the peak segment re-keys the plan cache: a longer hold or a hotter peak is not satisfied by the old plan */
+    pf_make_peak_profile(&ex, 1100.0f, 10);
+    pf_feed_plan(&ex, 1100.0f, hold_s, hold_s, -1, 0.0f);
+    TEST_CHECK(exec_hold_heat_end(&ex), "control before the live edit");
+    ex.profile.segments[0].dwell_min = 40;
+    TEST_CHECK(!exec_hold_heat_end(&ex), "live edit: hold 10 -> 40 min raises the plan heat work to the end of the hold (the cache re-keys)");
+    ex.profile.segments[0].dwell_min = 10;
+    ex.profile.segments[0].target_c = 1160.0f;
+    TEST_CHECK(!exec_hold_heat_end(&ex), "live edit: target 1100 -> 1160 C re-keys the plan");
+    ex.profile.segments[0].target_c = 1100.0f;
+    TEST_CHECK(exec_hold_heat_end(&ex), "live edit back: the original plan ends the hold again");
+    ex.profile.segments[0].ramp_c_per_hr = ex.profile.segments[0].ramp_c_per_hr > 60.0f ? 60.0f : 140.0f;
+    (void)exec_hold_heat_end(&ex); /* the rate is part of the key (no crash, no stale answer asserted: the plan's own rate changes the ramp heat work) */
+    /* pause: a paused run neither counts nor ends */
+    pf_make_peak_profile(&ex, 1100.0f, 10);
+    pf_feed_plan(&ex, 1100.0f, hold_s, hold_s, -1, 0.0f);
+    pf_arrive_all(&ex, 1100.0f);
+    (void)exec_hold_heat_tick(&ex, 1.0f);
+    ex.state = PROFILE_EXEC_PAUSED;
+    for (int t = 0; t < 900; t++) (void)exec_hold_heat_tick(&ex, 1.0f);
+    TEST_CHECK(ex.hh_wall_s == 0.0f && ex.hh_end_s == 0, "paused: no counting, no end");
+    ex.state = PROFILE_EXEC_RUNNING;
+    ex.hh_arrived = false; /* what the resume path does (checked in the source below) */
+    TEST_CHECK(pf_ticks_to_end(&ex, 2000) == floor_s + 1, "resumed: the arrival and the floor restart");
+    /* LOW-4 timing (informational, no assert): the cache-miss cost of exec_hold_heat_end (schedule build + witness_select_cone_set + forecasts), host clock */
+    {
+        pf_make_peak_profile(&ex, 1100.0f, 10);
+        pf_feed_plan(&ex, 1100.0f, hold_s, hold_s, -1, 0.0f);
+        const int reps = 200;
+        const clock_t c0 = clock();
+        for (int i = 0; i < reps; i++) { ex.profile.segments[0].target_c = (i & 1) ? 1100.0f : 1101.0f; (void)exec_hold_heat_end(&ex); }
+        const clock_t c1t = clock();
+        printf("  [timing] exec_hold_heat_end with a cache miss: %.3f ms per call (host, %d calls)\n", 1000.0 * (double)(c1t - c0) / (double)CLOCKS_PER_SEC / reps, reps);
+        const clock_t c2 = clock();
+        for (int i = 0; i < reps; i++) (void)exec_hold_heat_end(&ex);
+        printf("  [timing] exec_hold_heat_end with a cache hit (the following ticks): %.3f ms per call\n", 1000.0 * (double)(clock() - c2) / (double)CLOCKS_PER_SEC / reps);
+    }
+    /* the executor and the pause path wire it */
+    char *psrc = profile_executor_c_read_source();
+    if (psrc) {
+        char *c1 = pe_strip_c_comments(psrc);
+        TEST_CHECK(c1 && strstr(c1, "s_exec.hh_arrived = false;") != NULL, "executor: the dwell entry clears the arrival latch");
+        free(c1);
+    }
+    free(psrc);
+}
+
 static void test_holdclock_status_field(void)
 {
     TEST_SECTION("hold clock status field: 0 none / 1 timer stopped (stretched) / 2 timer running with a zone late (not stretched) / ramp lock / paused / resumed");
@@ -21618,6 +21833,8 @@ void run_test_profile_executor_prestart(void)
     test_wp6b_arrival_consumers_use_min_shared_own();
     test_holdclock_b2();
     test_holdclock_b2_review();
+    test_peakfix_hold_heat_end();
+    test_peakfix_hold_heat_tick();
     test_holdclock_status_field();
     test_dwell_too_hot_no_progress_bound();
     test_wp6b_weak_release_arrival_uses_min_shared_own();

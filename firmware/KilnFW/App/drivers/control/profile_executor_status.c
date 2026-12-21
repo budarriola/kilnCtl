@@ -485,6 +485,8 @@ bool profile_executor_resume(void)
     s_exec.arrival_gate_seg = -1; /* EA C3: restart the stall windows after a pause */
     s_exec.hot_win_s = 0.0f; /* CL-03 bound: a pause restarts the no-progress window (dwell_arrived_hot stays, so an ended wait is not re-armed) */
     s_exec.hot_ref_c = NAN;
+    s_exec.hh_arrived = false; /* peakfix part H: the arrival latch and the floor restart after a pause */
+    s_exec.hh_wall_s = 0.0f;
     s_exec.hold_clock_started = false; /* B2: a pause in the peak hold re-arms the median start (the old gate re-held the timer until the zones were back in band) */
     memset(s_exec.wzr_arr_s, 0, sizeof(s_exec.wzr_arr_s));
     s_exec.wzr_finish_req = false;
@@ -1511,6 +1513,7 @@ void profile_executor_get_weak_release(profile_exec_weak_release_t *out)
     out->e = NAN;
     out->s = NAN;
     if (s_exec.lock != NULL) xSemaphoreTake(s_exec.lock, portMAX_DELAY);
+    out->hold_heat_end_s = s_exec.hh_end_s;
     out->held_s = s_exec.wzr.released ? s_exec.wzr.rel_held_s : s_exec.wzr.held_s;
     if (s_exec.wzr.released) {
         out->mask = s_exec.wzr.rel_mask;

@@ -411,9 +411,11 @@ size_t dashboard_exec_append_weak_release_json(char *json, size_t cap, size_t o,
     const unsigned r = wr.reason < 4u ? wr.reason : 0u;
     const double e = isfinite(wr.e) ? (double)wr.e : -1.0;
     const double s = isfinite(wr.s) ? (double)wr.s : -1.0;
+    char tail[32] = ""; /* peakfix part H: emitted only when this run's peak hold ended on heat work */
+    if (wr.hold_heat_end_s) snprintf(tail, sizeof(tail), ",\"hold_heat_end_s\":%u", (unsigned)wr.hold_heat_end_s);
     int n = snprintf(json + o, cap - o,
-                     "\"weak_release\":{\"zone\":%d,\"mask\":%u,\"reason\":\"%s\",\"held_min\":%.1f,\"e\":%.3f,\"s\":%.3f},",
-                     (int)wr.zone, (unsigned)wr.mask, reason_name[r], (double)wr.held_s / 60.0, e, s);
+                     "\"weak_release\":{\"zone\":%d,\"mask\":%u,\"reason\":\"%s\",\"held_min\":%.1f,\"e\":%.3f,\"s\":%.3f%s},",
+                     (int)wr.zone, (unsigned)wr.mask, reason_name[r], (double)wr.held_s / 60.0, e, s, tail);
     return (n < 0 || (size_t)n >= cap - o) ? o : o + (size_t)n;
 }
 

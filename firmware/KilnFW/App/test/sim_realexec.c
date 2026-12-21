@@ -1,7 +1,7 @@
-#define RX_PIN_C6H10_H 9.144
-#define RX_PIN_C6H10_C0 0.04
-#define RX_PIN_C6H10_C1 0.03
-#define RX_PIN_C6H10_C2 0.02
+#define RX_PIN_C6H10_H 9.134 /* peakfix: was 9.144 h, cone +0.04 / +0.03 / +0.02 before the heat-work end of the peak hold */
+#define RX_PIN_C6H10_C0 0.01
+#define RX_PIN_C6H10_C1 0.00
+#define RX_PIN_C6H10_C2 0.00
 #define RX_PIN_BRN_H 6.059
 #define RX_PIN_BRN_C0 (-1.21)
 #define RX_PIN_BRN_C1 (-0.45)

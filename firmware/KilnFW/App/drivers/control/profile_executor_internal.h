@@ -1074,6 +1074,9 @@ typedef struct {
     float wzr_low_c;           /* weaktop: the lowest usable reading among the held-back candidates at the last tick that had one (the back-off reference) */
     float wzr_nocand_s;        /* weaktop: seconds since the last tick with a held-back candidate (the back-off grace) */
     float wzr_arr_s[MAX31856_CHANNEL_COUNT]; /* seconds each zone has been not-arrived at the dwell gate (sustained-lag rule for the arrival path) */
+    bool hh_arrived;           /* peakfix part H: every driving zone has arrived once in this dwell (latched; cleared at dwell entry, live edit, pause, run start) */
+    float hh_wall_s;           /* peakfix part H: seconds of this dwell since that first arrival */
+    uint16_t hh_end_s;         /* peakfix part H: this run's peak hold ended on heat work after this many seconds from the first arrival (0 = it did not); per run */
     bool hold_clock_started;   /* witness peak segment: the median zone has arrived, so the hold timer runs although the arrival gate (and the guards) still wait for the laggards */
     bool arrival_gate_waited;  /* last arrival_gate_tick result (the arrival-path release clock counts only while the gate really waits) */
 
@@ -1738,6 +1741,12 @@ bool arrival_gate_median_arrived(const s_exec_state_t *ex);
 bool exec_witness_segment(const s_exec_state_t *ex, uint8_t seg_idx); /* the witness (cone) peak segment: also the dwell-credit suppression predicate (WP7a sec 4.6) */
 uint8_t exec_hold_clock_state(const s_exec_state_t *ex);               /* status: 0 none / not RUNNING, 1 witness hold timer stopped (stretched), 2 timer running while the gate waits for a zone */
 void arrival_gate_record_short_end(s_exec_state_t *ex);                /* B2: the hold ended while the all-zones gate still waited: record the miss as the gate-open path does */
+bool exec_hold_heat_end(s_exec_state_t *ex);                          /* peakfix part H: the heat-work test alone (see profile_executor_ramp_assist.c) */
+bool exec_hold_heat_tick(s_exec_state_t *ex, float dt_s);             /* peakfix part H, once per dwelling tick: arrival latch, wall-time floor, then exec_hold_heat_end; true = this hold ends now */
+#define HOLD_HEAT_FRAC 0.98     /* peakfix part H: fraction of the plan's heat work to the end of the peak hold that ends it */
+#ifndef HOLD_HEAT_FLOOR_PCT
+#define HOLD_HEAT_FLOOR_PCT 75  /* peakfix part H: the heat-work end may fire only this percent of the programmed hold after every driving zone first arrived in this dwell */
+#endif
 bool hold_clock_wait_tick(s_exec_state_t *ex, bool arrival_wait);     /* hold-timer decision of one dwelling tick (B2 on the witness segment) */
 /* WP-WZ: weak-zone release tick, once per executor tick right after the ramp-lock loop. Removes released zones from
  * *lagging / *lock_ok and may release more (profile_executor_weak_release.h). */

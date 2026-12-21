@@ -912,6 +912,7 @@ typedef struct {
     float held_s;
     float e;
     float s;
+    uint16_t hold_heat_end_s; /* peakfix part H: this run's peak hold ended on heat work after this many seconds from the first arrival of every driving zone (0 = it did not) */
 } profile_exec_weak_release_t;
 void profile_executor_get_weak_release(profile_exec_weak_release_t *out);
 

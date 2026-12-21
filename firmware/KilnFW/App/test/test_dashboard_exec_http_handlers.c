@@ -473,6 +473,14 @@ static void test_weak_release_json(void)
     o = dashboard_exec_append_weak_release_json(buf, sizeof buf, 0, &wr);
     buf[o] = '\0';
     TEST_CHECK(strstr(buf, "\"reason\":\"none\"") != NULL, "an unknown reason code maps to none");
+    wr = (profile_exec_weak_release_t){.zone = -1, .hold_heat_end_s = 360};
+    o = dashboard_exec_append_weak_release_json(buf, sizeof buf, 0, &wr);
+    buf[o] = '\0';
+    TEST_CHECK(strstr(buf, ",\"hold_heat_end_s\":360}") != NULL, "a peak hold that ended on heat work reports its seconds from the first arrival");
+    wr.hold_heat_end_s = 0;
+    o = dashboard_exec_append_weak_release_json(buf, sizeof buf, 0, &wr);
+    buf[o] = '\0';
+    TEST_CHECK(strstr(buf, "hold_heat_end_s") == NULL, "no heat-work end: the key is absent");
     char tiny[8];
     TEST_CHECK(dashboard_exec_append_weak_release_json(tiny, sizeof tiny, 3, &wr) == 3, "a too-small buffer leaves the offset unchanged");
 }
