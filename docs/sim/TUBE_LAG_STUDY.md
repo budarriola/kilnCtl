@@ -566,3 +566,25 @@ Current sensors. `thermal_guard.c` rate path only: `rate_blocked = in->ct_eviden
 Margin candidates (tube zones only, cold only, faded to today's margin 600 to 900 C, no new stored field, no stored model = today's margin; harness `KILN_TUBE_MARGIN=1|2`, `KILN_TUBE_MLOOK`, `KILN_TUBE_MCAP`). Both also make the rate path wait for the extended margin (without that, rate-path trips of 1.1 to 3.6 C/min at 420 s remain).
 1. Delivered heat: margin = 20 + max(0, model full-power rate x on-seconds in the look-back - rise the reading already showed), cap. Runs with a trip, default / A / B: L 300 s 1 / 4 / 8, L 600 s 0 / 3 / 6 (cap 40 or 80 changes nothing: the model rate is a hot fit and underestimates the cold heating rate, so the extra is small). Weld detection is unchanged from production. Not sound.
 2. Lag lead: margin = 20 + min(cap, tau(T) uncapped x model full-power rate x mean duty over the look-back), L 300 s, cap 40 C: runs with a trip 0 / 0 / 4 of 8 (row B trips are guard 4 drift, a real over-shoot above the band, not guard 3). Weld, no CT, delay s / true C (production -> candidate): row D (152 s) 13 C 398/104 -> 545/126, 300 C 231/349 -> 280/356, 600 C 205/637 -> 216/638; row A (221 s) 13 C 585/132 -> 745/156, 300 C 273/354 -> 325/361, 600 C 230/639 -> 245/641; 50 % weld at 300 C 572/337 -> 693/344 (A); a 20 % partial weld is not detected by production or by the candidate (max reading 552 C). With CT identical to production. No model: identical to production (G3K=0 rows). It needs the cold end of the tau(T) schedule (437 s at 50 C in the sim, from the true tube); without a stored first response or a measured cold lag the uncapped cold tau is not known on the real kiln, so candidate 2 is sound only if that comes from the tube setting.
+
+## 11. G3MARGIN: the CT veto on guard 3's margin path (2026-12-20)
+
+Production change (`thermal_guard.c`, one condition and `GUARD3_MARGIN_CT_BACKSTOP` = 3): when `ct_evidence && ct_veto` and `ct_current_a < ct_weld_threshold_a`, the 20 C absolute margin is 3 x the configured margin (60 C). Everything else (the current path, no CT, CT lost or stale, a CT not yet seen live, guards 1/2/4/5/7/8, the Pico) is as before. Harness: the real `thermal_guard_tick` with `KILN_TUBE_CT=1`, `KILN_TUBE_CTDECAY=10|20` (the CT keeps reading on-current this long after the relay opens), tau(T) config, same schedules as section 9. Rows: D = default 152 s; A = 221/140/146 s; B = about 290 s; C = the real kiln's cold full-power rate (see below).
+
+Row C. The owner's kiln climbed 1.6 to 1.8 C/min at mean duties 0.14 to 0.32 from 19 C, about 6 to 7 C/min at full power cold, against about 20 C/min in the sim preset. Scaled: the firing's installed power x 0.33 (`KILN_TUBE_FIREPWR=0.33`, firing only). The autotune at 0.33 power does not complete (it stops "too slow for the 16 h limit"), so the gains and model come from the full-power bring-up, a deviation. Tube parameters are the preset's (first response 158/138/127 s on the compensated reading, 203/183/195 raw at 0.33 power in the bring-up).
+
+Runs with a G3 trip out of 8 (first column = no CT or CT, before the change, identical; then CT after the change at decay 10 and 20):
+
+| row | before (G3 trips per run) | after, CT 10 s | after, CT 20 s |
+|---|---|---|---|
+| D 152 s | 1 run (90 C full rate) | 0 | 0 |
+| A 221 s | 4 runs (90 and 120 full rate x2, ramp 150 C/h x1, pause x1) | 0 | 0 |
+| B ~290 s | 8 runs (x1 to x6) | 0 G3, guard 4 drift x3 / 0 / x3 / 0 / x1 / 0 / x1 / 0 | same |
+| C real rate | 0 | 0 | 0 |
+
+Largest legitimate rise after a heat-off, bottom / mid / top, in the realistic runs (60 C/h candling holds, 150 C/h ramp, pause and resume, residual-heat start): D 6.6 / 5.2 / 3.9 C; A 22.1 / 4.8 / 4.6 C; B 48.9 / 40.2 / 38.1 C; C 2.0 / 0.8 / 1.3 C. Full-rate holds: A 43 C, B 55 C. All under the 60 C backstop; B's 55 C is 92 % of it. At the real rate (row C) there is no margin problem at all, even without the CT: the false trips of sections 9 and 10 need a heating rate about 3 times the real one.
+
+Weld detection with the CT, delay s / true C at the trip (decay 10): D 321/92, 200/345, 174/633 at 13 / 300 / 600 C; A 505/120, 230/348, 199/635, identical to before (current path). A 50 % weld at 300 C: 334/324 (D), 369/324 (A); a 20 % weld is not detected before or after (max reading 552 C).
+CT stuck at zero after it was seen live (`KILN_TUBE_CTSTUCK=1`; the backstop is the only temperature verdict left): D 657/143, 470/382, 503/673; A 846/171, 516/387, 528/674 (13 / 300 / 600 C), against, with the 20 C margin and no CT, D 398/104, 231/349, 205/637 and A 585/132, 273/354, 230/639; 50 % weld at 300 C 1170/375 (D), 1192/374 (A). No CT: unchanged (the same numbers as section 10 "production").
+
+Host tests (`test_thermal_guard.c`, "G3MARGIN"): CT live at 0 A trips at 60 C (tick 242), not 20 C; CT lost mid-window trips at 20 C (tick 81); current at or above the threshold keeps 20 C (a 30 s settle trips at tick 6, before the current path); CT never seen live keeps 20 C; no CT keeps 20 C (tick 13); a frozen reading with heat on trips guard 7 at the same tick with and without the veto.
