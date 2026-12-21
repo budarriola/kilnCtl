@@ -2786,8 +2786,11 @@ static void test_resume_restarts_thermal_guard_windows(void)
     s_exec.zones[1].guard_state.reason = THERMAL_GUARD_TRIP_HEATING_FAILED;
     s_exec.zones[1].guard_state.progress_window_active = true;
 
+    s_exec.g4_prevon_mask = 0x07; s_exec.g4_seen_mask = 0x07; s_exec.g4_stretch_mask = 0x07;
     TEST_CHECK(profile_executor_pause(), "pause from RUNNING");
     TEST_CHECK(profile_executor_resume(), "resume from PAUSED");
+    TEST_CHECK(s_exec.g4_prevon_mask == 0 && s_exec.g4_seen_mask == 0x07 && s_exec.g4_stretch_mask == 0x07,
+               "g4ct LOW-2: resume clears the relay-was-on bit (the next stretch starts fresh, the stretch bit is not carried over a pause) and keeps the run-level proof");
     TEST_CHECK(!s_exec.zones[0].guard_state.progress_window_active &&
                    s_exec.zones[0].guard_state.progress_window_elapsed_s == 0.0f,
                "resume drops the stale guard 1/2 progress window");
@@ -11552,6 +11555,97 @@ static void test_g4_no_relief_wiring(void)
                    "the executor passes exec_g4_no_relief the live dwelling flag, the ramp-lock lagging mask, the zone index and this tick's arrival wait");
     }
     free(code);
+}
+
+/* g4ct (third review HIGH-1, MED-2): the evidence the executor hands guard 4 about this zone's current sensor, through the real guard3_fill_input(). ct_veto is dropped GUARD3_VETO_EXPIRE_S
+ * (30 s) into relay-on time without current; ct_live_run (the run-level proof) must survive that, ct_live_stretch must follow the most recent relay-on stretch. Then the real guard 4 runs on
+ * the same inputs: a dead element heated from outside at 0.72 C/min with a live sensor trips at about 600 s, a healthy one and a zone without a sensor keep the relief. */
+static void g4ct_fill_on(bool on, float cur_a, thermal_guard_input_t *out)
+{
+    g3_link(true, 500u, cur_a, 0.0f, 0.0f);
+    s_exec.zones[0].relay_commanded_on = on;
+    s_exec.zones[0].heater_state.relay_on = on;
+    *out = g3_fill(0, 100.0f);
+}
+static int g4ct_exec_below(int sensor, bool dead_after_s, int secs) /* dead_after_s: the element is dead from the exit on */
+{
+    g3_wiring_reset();
+    if (sensor == 0) g3_stub_params(true, 0, 0.0f, false, false); /* no usable current sensor */
+    s_exec.k4_closed_s = 100.0f;
+    thermal_guard_cfg_t cfg;
+    memset(&cfg, 0, sizeof(cfg));
+    cfg.max_temp_c = 1300.0f; cfg.min_temp_c = -20.0f; cfg.sanity_rate_c_per_min = 0.5f; cfg.runaway_margin_c = 1.0e9f; cfg.runaway_rate_c_per_min = 1.0e9f;
+    cfg.progress_window_s = 1.0e9f; cfg.frozen_window_s = 1.0e9f;
+    thermal_guard_state_t gs;
+    thermal_guard_reset(&gs);
+    thermal_guard_input_t in;
+    g4ct_fill_on(true, 12.0f, &in);
+    in.sensor_ok = true; in.measurement_c = 200.0f; in.setpoint_c = 200.0f; in.commanded_duty = 1.0f; in.dt_s = 1.0f;
+    (void)thermal_guard_tick(&gs, &cfg, &in); /* in band, at the rail */
+    for (int i = 1; i <= secs; i++) {
+        const bool dead = dead_after_s; /* 12 A before the exit (the in-band tick above), 0 A from the first tick of the excursion */
+        g4ct_fill_on(true, dead ? 0.0f : 12.0f, &in);
+        in.sensor_ok = true; in.setpoint_c = 300.0f; in.measurement_c = 200.0f + 0.012f * (float)i; in.commanded_duty = 1.0f; in.dt_s = 1.0f;
+        if (thermal_guard_tick(&gs, &cfg, &in)) return gs.reason == THERMAL_GUARD_TRIP_DRIFT ? i : -2;
+    }
+    return -1;
+}
+static void test_g4ct_executor_evidence(void)
+{
+    TEST_SECTION("g4ct: the executor's current-sensor evidence for guard 4 (run-level proof, last-stretch bit) and the guard on it");
+    thermal_guard_input_t in;
+    g3_wiring_reset();
+    s_exec.k4_closed_s = 100.0f;
+    for (int i = 0; i < 6; i++) g4ct_fill_on(true, 12.0f, &in);
+    TEST_CHECK(in.ct_live_stretch && in.ct_live_run && in.ct_veto, "relay on with 12 A for 6 s: ct_veto, the run-level proof and the last-stretch bit are all set");
+    for (int i = 0; i < 40; i++) g4ct_fill_on(true, 0.0f, &in); /* the element dies: the latch expires 30 s into relay-on time without current */
+    TEST_CHECK(!in.ct_veto && in.ct_live_run && in.ct_live_stretch, "40 s of relay-on time without current: ct_veto is dropped (the executor's latch) but the run-level proof and this stretch's bit stay");
+    for (int i = 0; i < 1800; i++) g4ct_fill_on(false, 0.0f, &in);
+    TEST_CHECK(in.ct_live_run && in.ct_live_stretch, "the relay off for 30 minutes changes neither bit");
+    g4ct_fill_on(true, 0.0f, &in);
+    TEST_CHECK(in.ct_live_run && !in.ct_live_stretch, "MED-2: a new relay-on stretch with a dead sensor clears the last-stretch bit (the run-level proof stays)");
+    g4ct_fill_on(true, 12.0f, &in);
+    TEST_CHECK(in.ct_live_stretch, "current in the stretch sets it again");
+    g3_wiring_reset();
+    s_exec.k4_closed_s = 100.0f;
+    g4ct_fill_on(true, 0.0f, &in);
+    TEST_CHECK(!in.ct_live_run && !in.ct_live_stretch, "a sensor that never showed current in this run: neither bit");
+    /* the real guard 4 on the executor's evidence */
+    const int dead_trip = g4ct_exec_below(1, true, 3600), healthy_trip = g4ct_exec_below(1, false, 3600), nosensor_trip = g4ct_exec_below(0, true, 3600);
+    printf("  g4ct executor probe: dead element live sensor trip %d, healthy %d, no sensor %d\n", dead_trip, healthy_trip, nosensor_trip);
+    TEST_CHECK(dead_trip >= 595 && dead_trip <= 640, "HIGH-1: dead element, live sensor (12 A before, 0 A after), reading rising 7.2 C per 600 s: guard 4 trips at about 600 s (dev 600 s; the 30 s latch no longer grants relief)");
+    TEST_CHECK(healthy_trip == -1, "HIGH-1: healthy element with a live sensor (12 A throughout) keeps the relief: no trip in 3600 s");
+    TEST_CHECK(nosensor_trip == -1, "HIGH-1: no usable sensor: the relief is kept as in the g4below commit (no trip in 3600 s)");
+    /* fourth review MED-1: no decision uses a stored normal as a ratio. A stored normal of 20 A makes the Pico's i_present 10 A (guard 3's threshold); a real current of 6 A is
+     * well above guard 4's absolute floor and keeps the proof and the period evidence. Guard 3's own latch keeps its i_present threshold (6 A < 10 A: no veto). */
+    g3_wiring_reset();
+    g3_stub_params(true, 1, 10.0f, true, false);
+    s_exec.k4_closed_s = 100.0f;
+    for (int i = 0; i < 6; i++) g4ct_fill_on(true, 6.0f, &in);
+    TEST_CHECK(in.ct_live_run && in.ct_live_stretch, "MED-1: stored normal 20 A (i_present 10 A), real current 6 A: guard 4's run proof and stretch bit are set (absolute floor 1.5 A)");
+    TEST_CHECK(!in.ct_veto && in.ct_weld_threshold_a > 9.9f, "MED-1: guard 3 keeps its own i_present threshold (10 A): 6 A is no veto");
+    TEST_CHECK_NEAR(in.ct_g4_threshold_a, 1.5f, 1e-6f, "MED-1: guard 4's threshold is the absolute floor, whatever i_present is");
+    g4ct_fill_on(true, 1.0f, &in);
+    g3_wiring_reset();
+    g3_stub_params(true, 1, 10.0f, true, false);
+    s_exec.k4_closed_s = 100.0f;
+    g4ct_fill_on(true, 1.0f, &in);
+    TEST_CHECK(!in.ct_live_run && !in.ct_live_stretch, "MED-1: 1 A (under the 1.5 A floor) sets neither bit");
+    g3_wiring_done();
+}
+
+/* g4ct LOW-3: the run-start and fresh-session clears of the three g4 masks (kept on a carry hand-over). */
+static void test_g4ct_mask_clears(void)
+{
+    TEST_SECTION("g4ct: g4 masks cleared by the run start and by a fresh at_g3 phase, kept on a carry hand-over");
+    s_exec.g4_stretch_mask = 0x07; s_exec.g4_prevon_mask = 0x07; s_exec.g4_seen_mask = 0x07;
+    profile_executor_ncn_run_start();
+    TEST_CHECK(s_exec.g4_stretch_mask == 0 && s_exec.g4_prevon_mask == 0 && s_exec.g4_seen_mask == 0, "run start clears all three g4 masks, every zone");
+    s_exec.g4_stretch_mask = 0x07; s_exec.g4_prevon_mask = 0x07; s_exec.g4_seen_mask = 0x07;
+    profile_executor_at_g3_phase_begin(0x02, true);
+    TEST_CHECK(s_exec.g4_stretch_mask == 0x07 && s_exec.g4_prevon_mask == 0x07 && s_exec.g4_seen_mask == 0x07, "a carry hand-over keeps the g4 masks");
+    profile_executor_at_g3_phase_begin(0x02, false);
+    TEST_CHECK(s_exec.g4_stretch_mask == 0x05 && s_exec.g4_prevon_mask == 0x05 && s_exec.g4_seen_mask == 0x05, "a fresh session clears only its zone's bits");
 }
 
 /* ctnormdrift: the stored-normal drift notice, driven through guard3_fill_input() exactly as the executor tick does (1 s per call). */
@@ -21959,6 +22053,8 @@ void run_test_profile_executor_prestart(void)
     test_tcdrop_review_round1();
     test_tcdrop_rtct_window_ignores_held_ticks();
     test_g4_no_relief_wiring();
+    test_g4ct_executor_evidence();
+    test_g4ct_mask_clears();
     test_tcdrop_delta_sources();
     test_d71_review_fixes();
     test_rtlimit_summed_ride_through_limit();

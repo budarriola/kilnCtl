@@ -134,8 +134,8 @@ static void g4tail_tests(void)
         TEST_CHECK(g4t_run(&s, 70.0f, 0.0f, r70, 20.0f, 180) == 60 && !s.cool_tail, "coolend: model tau 14600 s, flat at 70 C (50 C over ambient, above the switch point): trips at tick 60 as on dev");
     }
     /* above the switch point nothing changed: a weld-like rise trips at tick 60 (dev), below it at tick 120 */
-    TEST_CHECK(g4t_run(&s, 300.0f, 1.0f / 6.0f, thermal_guard_natural_cool_rate(300.0f, 20.0f, 0.0f), 20.0f, 180) == 60 && !s.cool_tail,
-               "coolend: above the switch point (real rate 0.39 C/min) a rising zone trips at tick 60 (identical to dev)");
+    TEST_CHECK(g4t_run(&s, 300.0f, 1.0f / 6.0f, thermal_guard_natural_cool_rate(300.0f, 20.0f, 0.0f), 20.0f, 180) == 120 && !s.cool_tail,
+               "coolend: above the switch point (real rate 0.39 C/min) a rising zone without a proven-live sensor trips at tick 120 (dev 60 plus the 10 minute grace, owner decision 2026-12-21)");
     TEST_CHECK(g4t_run(&s, 60.0f, 1.0f / 6.0f, tail_rate, 20.0f, 180) == 120, "coolend: below it a rising zone (10 C per window) trips at tick 120");
     /* a non-finite or unknown rate keeps the fall rule (never the tail) */
     TEST_CHECK(g4t_run(&s, 60.0f, 0.0f, 0.0f, 20.0f, 180) == 60, "coolend: an unknown rate (0) keeps the 0.5 C fall rule");
@@ -1250,6 +1250,125 @@ static void test_g4below_persistence(void)
     }
 }
 
+/* g4ct: above the band with the heat off, the three classes of zone (owner decision 2026-12-21; third review: HIGH-1 run-level proof below the band, MED-1 settle time, MED-2 last-stretch evidence).
+ * One zone, guard 4 alone, setpoint 300 C, the reading 100 C above it rising by `slope` per 10 s of time (a window of 600 s rises 54 x slope at 10 s ticks); natural cooling 3 C/min,
+ * so the fall rule needs 7.5 C per window. `dt` is the tick length (10 s default); the trip is returned as a TICK number, so a dt of 1 s needs the caller to divide.
+ * ct_veto models the executor's latch (veto_ticks: true up to that tick and then false: guard3_ct_apply drops it GUARD3_VETO_EXPIRE_S = 30 s into relay-on time without current). */
+typedef struct {
+    bool ev;              /* ct_evidence on every tick */
+    bool live_run;        /* ct_live_run (the sensor showed on-current this run) */
+    bool live_stretch;    /* ct_live_stretch (it showed on-current in the most recent relay-on stretch) */
+    bool veto;            /* ct_veto at all */
+    int veto_ticks;       /* > 0: ct_veto true only up to this tick (the 30 s latch expiry), 0 = every tick */
+    float cur;            /* ct_current_a on every tick */
+    int ev_off_tick;      /* one tick on which the sensor is not usable (stale), 0 = none */
+    int cur_on_tick;      /* one tick on which the current reads 5 A, 0 = none */
+    int leftover_ticks;   /* the current reads 5 A on ticks 1..leftover_ticks (what is left of the heat just cut), 0 = none */
+    float slope, slope2;  /* rise per 10 s; slope2 from the second window on when slope2 >= 0 (-1 = same) */
+    bool below;           /* below-band at-rail variant: setpoint 300 climbing from 200 at duty 1.0 (the g4below relief) */
+    bool alt;             /* strictly alternating windows: a rising window (slope), a flat window, a rising window ... */
+    float dt;             /* tick length, 0 = 10 s */
+    int ticks;
+} g4ct_opt_t;
+
+static int g4ct_go(const g4ct_opt_t *o, thermal_guard_trip_t *reason)
+{
+    thermal_guard_cfg_t cfg = {.max_temp_c = 1300.0f, .min_temp_c = -20.0f, .sanity_rate_c_per_min = 0.5f, .runaway_margin_c = 1e9f, .runaway_rate_c_per_min = 1e9f, .progress_window_s = 1.0e9f, .frozen_window_s = 1.0e9f};
+    thermal_guard_state_t s;
+    thermal_guard_reset(&s);
+    thermal_guard_input_t in = base_input();
+    const float dt = o->dt > 0.0f ? o->dt : 10.0f;
+    const int win = (int)(600.0f / dt); /* ticks per window */
+    in.dt_s = dt;
+    in.setpoint_c = o->below ? 200.0f : 300.0f;
+    in.measurement_c = in.setpoint_c;
+    in.commanded_duty = o->below ? 1.0f : 0.5f;
+    in.ct_weld_threshold_a = 3.0f;
+    in.ct_evidence = o->ev;
+    in.ct_veto = o->veto;
+    in.ct_live_run = o->live_run;
+    in.ct_live_stretch = o->live_stretch;
+    in.ct_current_a = o->cur;
+    (void)thermal_guard_tick(&s, &cfg, &in); /* settled, in band */
+    float t = o->below ? 200.0f : 400.0f;
+    for (int i = 1; i <= o->ticks; i++) {
+        in.setpoint_c = 300.0f;
+        in.measurement_c = t;
+        in.commanded_duty = o->below ? 1.0f : 0.0f;
+        in.natural_cool_rate_c_per_min = 3.0f;
+        in.ct_evidence = o->ev && i != o->ev_off_tick;
+        in.ct_veto = o->veto && (o->veto_ticks == 0 || i <= o->veto_ticks);
+        in.ct_live_run = o->live_run;
+        in.ct_live_stretch = o->live_stretch;
+        in.ct_current_a = (i == o->cur_on_tick || i <= o->leftover_ticks) ? 5.0f : o->cur;
+        if (thermal_guard_tick(&s, &cfg, &in)) {
+            if (reason) *reason = s.reason;
+            return i;
+        }
+        t += (o->alt ? (((i - 1) / win) % 2 == 0 ? o->slope : 0.0f) : ((o->slope2 >= 0.0f && i >= win) ? o->slope2 : o->slope)) * (dt / 10.0f);
+    }
+    return -1;
+}
+
+static void test_g4ct(void)
+{
+    thermal_guard_trip_t r = THERMAL_GUARD_TRIP_NONE;
+    g4ct_opt_t o = {.slope = 0.05f, .slope2 = -1.0f, .ticks = 400};
+    /* no proven-live sensor: the first rising window passes, a second rising window at least half as steep trips (10 minutes later than dev's 60) */
+    TEST_CHECK(g4ct_go(&o, &r) == 120 && r == THERMAL_GUARD_TRIP_DRIFT, "g4ct class without a proven-live sensor: a first rising window passes, the second rising window trips at tick 120");
+    o.slope2 = 0.0f;
+    TEST_CHECK(g4ct_go(&o, &r) == 180 && r == THERMAL_GUARD_TRIP_DRIFT, "g4ct class without a proven-live sensor: a rise then a flat window passes once (the peak of the catch-up), the next flat window trips at tick 180");
+    o.slope2 = -1.0f;
+    o.ev = true; o.live_run = true; o.live_stretch = false; o.veto = true;
+    TEST_CHECK(g4ct_go(&o, &r) == 120 && r == THERMAL_GUARD_TRIP_DRIFT, "g4ct MED-2: a sensor that did not read on-current in the last relay-on stretch counts as no sensor (tick 120, not the live-sensor 180), whatever the run-level proof or ct_veto say");
+    /* proven-live sensor (last stretch showed current) under the threshold on every settled tick: two windows of grace */
+    o.live_stretch = true;
+    TEST_CHECK(g4ct_go(&o, &r) == 180 && r == THERMAL_GUARD_TRIP_DRIFT, "g4ct class proven-live sensor reading no current: two windows of grace, the trip at tick 180");
+    o.veto = false;
+    TEST_CHECK(g4ct_go(&o, &r) == 180 && r == THERMAL_GUARD_TRIP_DRIFT, "g4ct the grace does not need ct_veto (the executor's 30 s latch is not the evidence)");
+    /* a sensor that showed current on any settled tick: no grace at all, dev's tick 60 */
+    o.cur_on_tick = 30;
+    TEST_CHECK(g4ct_go(&o, &r) == 60 && r == THERMAL_GUARD_TRIP_DRIFT, "g4ct class sensor showing current (one tick of 5 A in the window): no grace, dev's tick 60");
+    o.cur_on_tick = 0; o.cur = 5.0f;
+    { const int tw = g4ct_go(&o, &r);
+      TEST_CHECK(tw > 0 && tw <= 60, "g4ct class sensor showing current on every tick (a welded relay): no grace, a trip no later than dev's tick 60 (guard 3's current path may be first)"); }
+    /* a stale tick inside the first window: that window falls into the no-proven-sensor class, then the live-sensor grace applies (1 rise window class U, 2 windows class L) */
+    o.cur = 0.0f; o.ev_off_tick = 30;
+    TEST_CHECK(g4ct_go(&o, &r) == 240 && r == THERMAL_GUARD_TRIP_DRIFT, "g4ct a stale tick in the first window: that window is judged without the sensor, the next two with it (trip at tick 240)");
+    o.ev_off_tick = 0;
+    /* a zone without a sensor: strictly alternating rising and flat windows above the band pass forever (today's behaviour, KNOWN_ISSUES); a rise passes, the flat window after it passes once */
+    { g4ct_opt_t al = {.slope = 0.05f, .slope2 = -1.0f, .alt = true, .ticks = 1200};
+      TEST_CHECK(g4ct_go(&al, &r) < 0, "g4ct (known limit): with no sensor, strictly alternating rising and flat windows above the band never trip (20 windows)"); }
+    /* MED-1: current left over from the heat just cut (the CT decays over a few seconds) is not a showing-current tick while the window is younger than GUARD3_CT_WAIT_S */
+    for (int k = 0; k < 4; k++) {
+        const float dts[4] = {1.0f, 1.0f, 10.0f, 10.0f};
+        const int left[4] = {3, 10, 1, 2};
+        o.dt = dts[k]; o.leftover_ticks = left[k]; o.slope = 0.05f; o.ticks = (int)(2400.0f / dts[k]);
+        const int tr = g4ct_go(&o, &r);
+        TEST_CHECK(tr > 0 && (float)tr * dts[k] == 1800.0f && r == THERMAL_GUARD_TRIP_DRIFT,
+                   "g4ct MED-1: current left over from the heat cut (3 s and 10 s at 1 s ticks, 10 s and 20 s at 10 s ticks) neither clears the proof nor counts: the live class trips at 1800 s, not 600 s");
+    }
+    o.dt = 1.0f; o.leftover_ticks = 40; o.ticks = 2400; /* current persisting past the wait: a real weld, no grace */
+    { const int tr = g4ct_go(&o, &r);
+      TEST_CHECK(tr > 0 && tr <= 600 && r == THERMAL_GUARD_TRIP_DRIFT, "g4ct MED-1: current persisting 40 s (past GUARD3_CT_WAIT_S) is a showing-current window: no grace, a trip within 600 s"); }
+    o.dt = 0.0f; o.leftover_ticks = 0; o.ticks = 400;
+    /* HIGH-1 and M3 below the band at the rail. The executor's ct_veto latch is dropped 30 s (3 ticks) into relay-on time without current: the rule must not depend on it. */
+    g4ct_opt_t b = {.slope = 6.02f / 54.0f, .slope2 = -1.0f, .below = true, .ticks = 400};
+    TEST_CHECK(g4ct_go(&b, &r) < 0 || r != THERMAL_GUARD_TRIP_DRIFT, "g4ct (control) no current sensor: the g4below relief is granted (as in commit 1)");
+    b.ev = true; b.live_run = true; b.live_stretch = true; b.veto = true; b.veto_ticks = 3; b.cur = 0.0f;
+    TEST_CHECK(g4ct_go(&b, &r) == 60 && r == THERMAL_GUARD_TRIP_DRIFT, "g4ct HIGH-1: dead element, live sensor, ct_veto dropped 30 s into the excursion (the executor's real latch): no current in the period, no relief, a trip at 60");
+    b.veto = false; b.veto_ticks = 0;
+    TEST_CHECK(g4ct_go(&b, &r) == 60 && r == THERMAL_GUARD_TRIP_DRIFT, "g4ct HIGH-1: the same with ct_veto never set: still a trip at 60 (the rule reads the run-level proof)");
+    b.cur = 14.0f; b.veto = true; b.veto_ticks = 0;
+    TEST_CHECK(g4ct_go(&b, &r) < 0 || r != THERMAL_GUARD_TRIP_DRIFT, "g4ct HIGH-1: a healthy element with a live sensor (14 A on every tick) keeps the relief");
+    b.cur = 0.0f; b.cur_on_tick = 20;
+    TEST_CHECK(g4ct_go(&b, &r) == 120 && r == THERMAL_GUARD_TRIP_DRIFT, "g4ct M3: the sensor shows current on one tick of the first period: that period is relieved (no trip at 60), the next period without current is refused (trip at 120)");
+    b.cur_on_tick = 0; b.live_run = false;
+    TEST_CHECK(g4ct_go(&b, &r) < 0 || r != THERMAL_GUARD_TRIP_DRIFT, "g4ct M3: a sensor never proven live this run does not refuse the relief");
+    b.live_run = true; b.ev = false;
+    TEST_CHECK(g4ct_go(&b, &r) < 0 || r != THERMAL_GUARD_TRIP_DRIFT, "g4ct M3: a sensor that is not usable (stale link) the whole period gives no evidence either way: the relief is kept");
+}
+
 void run_test_thermal_guard(void)
 {
     TEST_SECTION("thermal_guard");
@@ -1259,6 +1378,7 @@ void run_test_thermal_guard(void)
     test_g4below();
     test_g4below_h1();
     test_g4below_persistence();
+    test_g4ct();
     g4c_tests();
     g4tail_tests();
     g4tail_review_tests();

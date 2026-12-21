@@ -488,12 +488,28 @@ static GUARD3_NOINLINE void guard3_ct_apply(const g3snap_t *g, thermal_guard_inp
             }
         }
     }
+    /* g4ct (third review MED-2): did the sensor read on-current during this zone's most recent relay-on stretch? A stretch starts on the first relay-on tick after an off tick
+     * and clears the bit (whether or not the sensor is usable then); current at or above the threshold with the relay on sets it; relay-off ticks leave it alone. Guard 4 reads it
+     * (ct_live_stretch) for the two-window grace above the band. Not the 30 s ct_veto latch: that one is dropped for a dead element and is not "last stretch" evidence either. */
+    {
+        const uint8_t gbit = (uint8_t)(1u << zi);
+        if (relay_on) {
+            if (!(s_exec.g4_prevon_mask & gbit)) EXEC_MASK_CLEAR(g4_stretch_mask, gbit);
+            if (ok && cur_a >= GUARD3_CT_MIN_ABS_A) { EXEC_MASK_SET(g4_stretch_mask, gbit); EXEC_MASK_SET(g4_seen_mask, gbit); } /* guard 4's evidence: the absolute floor, never i_present (the Pico sets it from half the smallest stored normal) */
+            EXEC_MASK_SET(g4_prevon_mask, gbit);
+        } else {
+            EXEC_MASK_CLEAR(g4_prevon_mask, gbit);
+        }
+    }
     ctn_drift_tick(zi, ok, cur_a, relay_cmd, dt_s);
+    gin->ct_live_stretch = ok && (s_exec.g4_stretch_mask & (uint8_t)(1u << zi)) != 0u;
+    gin->ct_live_run = ok && (s_exec.g4_seen_mask & (uint8_t)(1u << zi)) != 0u; /* g4ct HIGH-1: run-level proof (on-current seen with the relay on this run), not the 30 s ct_veto latch; own bit, the G12 notice state is never a guard input */
     gin->ct_evidence = ok;
     gin->ct_stale = (ct == G3CT_STALE);
     gin->ct_veto = ok && s_exec.g3_on_a[zi] >= thr_a; /* plausible only if the CT has shown on-current >= threshold */
     gin->ct_current_a = cur_a;
     gin->ct_weld_threshold_a = thr_a;
+    gin->ct_g4_threshold_a = GUARD3_CT_MIN_ABS_A; /* guard 4 reads current against the absolute floor only: no decision may use a stored normal (or the Pico's i_present, half the smallest stored normal) as a ratio */
 }
 
 /* G12 "relay is on but no current flows" notice (owner/coordinator 2026-12-20). ADVICE ONLY: it never trips, never gates a start and is never an input
@@ -558,6 +574,9 @@ void profile_executor_ncn_run_start(void)
     s_exec.ncn_mask = 0;
     s_exec.ncn_seen_mask = 0;
     s_exec.ncn_ok_mask = 0;
+    EXEC_MASK_CLEAR(g4_stretch_mask, 0xFFu);
+    EXEC_MASK_CLEAR(g4_prevon_mask, 0xFFu);
+    EXEC_MASK_CLEAR(g4_seen_mask, 0xFFu);
     s_exec.ncn_estop = false;
 }
 
@@ -618,6 +637,9 @@ void profile_executor_at_g3_phase_begin(uint8_t zone_mask, bool carry)
         s_exec.ncn_mask &= (uint8_t)~zone_mask;
         s_exec.ncn_seen_mask &= (uint8_t)~zone_mask;
         s_exec.ncn_ok_mask &= (uint8_t)~zone_mask;
+        EXEC_MASK_CLEAR(g4_stretch_mask, zone_mask);
+        EXEC_MASK_CLEAR(g4_prevon_mask, zone_mask);
+        EXEC_MASK_CLEAR(g4_seen_mask, zone_mask);
     }
 }
 void profile_executor_at_g3_refresh(void)

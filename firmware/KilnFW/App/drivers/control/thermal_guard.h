@@ -329,9 +329,19 @@ typedef struct {
     float natural_cool_rate_tail_c_per_min;
     bool  ct_evidence;
     bool  ct_veto;
+    /* g4ct (2026-12-21 third review): the two pieces of current-sensor evidence guard 4 reads, deliberately NOT ct_veto (the executor drops that latch after
+     * GUARD3_VETO_EXPIRE_S of relay-on time without current, which a zone at its rail with a dead element reaches 30 s into the excursion).
+     * ct_live_run: this zone's sensor showed on-current at or above the threshold with the relay on at some time THIS run (the executor's g4_seen_mask).
+     * ct_live_stretch: the sensor showed on-current during the most recent relay-on stretch (the executor's g4_stretch_mask). Default false. */
+    bool  ct_live_run;
+    bool  ct_live_stretch;
     bool  ct_stale;
     float ct_current_a;
     float ct_weld_threshold_a;
+    /* g4ct (fourth review MED-1): the current threshold guard 4's evidence uses: an ABSOLUTE floor (the executor passes GUARD3_CT_MIN_ABS_A), never a ratio of a stored
+     * normal current and not guard 3's ct_weld_threshold_a (which can be the Pico's i_present, half the smallest stored normal). NaN or not above 0 = not supplied:
+     * guard 4 then falls back to ct_weld_threshold_a (unit tests that fill only that field). */
+    float ct_g4_threshold_a;
 
     /* Relaxes ONLY guard 1's "still rising" requirement for this tick.
      * Exists for autotune_engine.c's step test: a step response that has
@@ -545,8 +555,13 @@ typedef struct {
     float g4b_slow_c; /* g4below: 20 s moving average of the reading; the tick the zone leaves the band is compared with it (a reading that fell is no slow zone) */
     bool  g4b_slow_valid;
     bool  g4b_prev_rail; /* g4below: the last in-band tick was at the rail (duty / rail >= THERMAL_GUARD_G12_AT_RAIL_FRAC, relay not held off) */
+    bool  g4c_proof; /* g4ct: above the band, every settled tick of this window had usable evidence, ct_live_stretch, and a reading under ct_weld_threshold_a */
+    bool  g4c_cur;   /* g4ct: some settled tick (age >= GUARD3_CT_WAIT_S) of this above-band window showed current at or above the threshold */
+    bool  g4b_judged; /* g4ct (M3): below the band, some tick of this period had usable evidence with ct_live_run (the sensor was proven live this run) */
+    bool  g4b_cur;    /* g4ct (M3): below the band, some tick of this period showed current at or above the threshold */
     uint8_t g4b_since; /* g4below: ticks since the last period boundary that granted relief (255 = none this excursion) */
     uint8_t g4b_fall_n; /* g4below: consecutive finite ticks with the reading more than G4_BELOW_FELL_C under its 20 s average */
+    uint8_t g4c_grace; /* g4ct: windows excused by the proven-live sensor so far in this heat-off stretch (at most G4C_LIVE_GRACE_WINDOWS) */
     bool  g4b_relief_ok; /* g4below: this excursion left the band at the rail with a reading that had not fallen; false from reset, cleared inside the band */
     /* Guard 4's arming backstop -- cumulative time spent NOT actively
      * demanding heat (commanded_duty below progress_duty_min, the same

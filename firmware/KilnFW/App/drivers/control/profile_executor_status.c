@@ -448,6 +448,8 @@ bool profile_executor_resume(void)
         xSemaphoreGive(s_exec.lock);
         return false;
     }
+    /* g4ct: the "last relay-on stretch" evidence must not carry over a pause (the relay was off for an unknown time): the next stretch starts fresh. The run-level proof (seen) stays. */
+    EXEC_MASK_CLEAR(g4_prevon_mask, 0xFFu);
     /* LD-01 follow-up (REVIEW_LD01_WWFIX MED-1): the same start gate a fresh run uses. A resume on a down or
      * unconfirmed safety link would otherwise report RUNNING and heat silently when the link returns. Shared
      * by every caller (UART, HTTP, LCD). Refused resume leaves the run PAUSED; retry once the link is up. */

@@ -989,6 +989,7 @@ typedef struct {
     float ncn_acc_s[MAX31856_CHANNEL_COUNT];
     float ncn_clr_s[MAX31856_CHANNEL_COUNT];
     uint8_t ncn_mask, ncn_seen_mask, ncn_ok_mask;
+    uint8_t g4_stretch_mask, g4_prevon_mask, g4_seen_mask; /* g4ct: bit zi = the sensor read on-current in the zone's most recent relay-on stretch (MED-2) / the relay was on the previous tick / the sensor read on-current with the relay on at some time this run (HIGH-1); 3 bytes in all, cleared at run start */
     bool ncn_estop; /* L2: the E-stop flag was set when a notice bit was set */
     float k4_closed_s;
     bool k4_seen;
@@ -1274,9 +1275,13 @@ extern s_exec_state_t s_exec;
 #include <intrin.h>
 #define CTN_MASK_SET(b) ((void)_InterlockedOr8((char volatile *)&s_exec.ctn_mask, (char)(b)))
 #define CTN_MASK_CLEAR(b) ((void)_InterlockedAnd8((char volatile *)&s_exec.ctn_mask, (char)~(b)))
+#define EXEC_MASK_SET(f, b) ((void)_InterlockedOr8((char volatile *)&s_exec.f, (char)(b)))
+#define EXEC_MASK_CLEAR(f, b) ((void)_InterlockedAnd8((char volatile *)&s_exec.f, (char)~(b)))
 #else
 #define CTN_MASK_SET(b) ((void)__atomic_fetch_or(&s_exec.ctn_mask, (uint8_t)(b), __ATOMIC_RELAXED))
 #define CTN_MASK_CLEAR(b) ((void)__atomic_fetch_and(&s_exec.ctn_mask, (uint8_t)~(b), __ATOMIC_RELAXED))
+#define EXEC_MASK_SET(f, b) ((void)__atomic_fetch_or(&s_exec.f, (uint8_t)(b), __ATOMIC_RELAXED))
+#define EXEC_MASK_CLEAR(f, b) ((void)__atomic_fetch_and(&s_exec.f, (uint8_t)~(b), __ATOMIC_RELAXED))
 #endif
 
 /* ---- firing-history NVS blob and reboot-breadcrumb snapshot buffer

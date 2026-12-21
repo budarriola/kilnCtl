@@ -52,8 +52,14 @@ static float s_kiln_max_c = 1300.0f; /* the owner kiln: zone max_temp_c and (ass
 static bool s_verbose;
 static double s_sched_cap = 600.0;
 static double s_g4d_t0, s_g4d_t1; /* KILN_G4_DUMP=t0,t1 */
-static bool s_g4_norelief_off; /* g4below M2 measurement: the executor's g4_no_relief guard input is not fed (the study compares both) */
 static float s_noise_c = 0.3f; /* TC reading noise (1 sigma, C), the E3Q harness value; KILN_TUBE_NOISE overrides */
+/* g4ct pins: the current-sensor class of the weld rows. 0 = the existing paths (KILN_TUBE_CT / s_ct_force, ct_veto hard-wired true); 1 = a live sensor with the executor's per-run latch
+ * (g3_on_a: set by measured on-current with the relay on, dropped after GUARD3_VETO_EXPIRE_S = 30 s of relay-on time under the threshold, profile_executor.c guard3_ct_apply);
+ * 2 = the same, the sensor reading zero from s_ct_dead_t on; 3 = the sensor reads zero from the start (the latch never sets). Default 0: every existing row is untouched. */
+static int s_ct_class;
+static double s_ct_dead_t;
+static bool s_g4_norelief_off; /* g4below M2 measurement: the executor's g4_no_relief guard input is not fed (the study compares both) */
+static bool s_g4only_pin; /* g4ct pins: guard 4 judged alone among the ESP guards and the Pico trips not recorded (as KILN_G4_ONLY / KILN_G4_NOPICO) */
 static bool s_ct_force; /* the weld-in-cool rows run with the production CT path both off and on */
 static double s_cool_c_h;         /* KILN_TUBE_COOL_C_PER_H: programmed cool after the cone schedule's last hold; 0 = free cool (schedule ends) */
 static bool s_sched_legacy;       /* KILN_TUBE_SCHED_LEGACY: the old chart-temperature-plus-600 s-hold schedule */
@@ -264,6 +270,8 @@ typedef struct {
     double ct_weld_t, ct_dead_t; /* first time (s) either held CT_PROTO_S after arm_t; < 0 none */
     float g3_settle_used[NZ];
     float margin_latch[NZ]; /* KILN_TUBE_G3COLD: the prototype margin settle latched at the heat-off window start */
+    float g3_on_a[NZ], g3_noi_s[NZ]; /* g4ct pins: the executor's CT plausibility latch (s_ct_class 1..3) */
+    bool g4_seen[NZ], g4_stretch[NZ], g4_prevon[NZ]; /* g4ct: the executor's run-level proof (ncn_seen_mask) and last-relay-on-stretch bit (g4_stretch_mask) */
     double last_on_t[NZ]; /* last tick this zone relay was on (CT decay model) */
 #define HIST_N 1800
     float hq[NZ][HIST_N];
@@ -521,7 +529,7 @@ static void guard_trace(void *vctx, float t_s, const float sp[SFE_MAX_ZONES], co
             c.drift_hysteresis_c = mirror_drift_band(0.0f, false, g->cmp ? g->cmp->lead[i] : 0.0f);
         }
         c.cross_zone_max_delta_c = g->cross_zone_delta_c, c.cross_zone_period_s = g->cross_zone_period_s;
-        if (getenv("KILN_G4_ONLY")) { c.runaway_margin_c = 1.0e9f; c.runaway_rate_c_per_min = 1.0e9f; c.cross_zone_max_delta_c = 0.0f; } /* g4drift: guard 4 judged alone among the ESP guards (3 and 8 masked; the Pico guards stay) */
+        if (s_g4only_pin || getenv("KILN_G4_ONLY")) { c.runaway_margin_c = 1.0e9f; c.runaway_rate_c_per_min = 1.0e9f; c.cross_zone_max_delta_c = 0.0f; } /* g4drift: guard 4 judged alone among the ESP guards (3 and 8 masked; the Pico guards stay) */
         /* g3lag: the PRODUCTION guard 3 (thermal_guard.c) gets the zone's measured first response as response_time_s
          * (s_g3k > 0 = "on"; 0 = response unknown -> its 300 s default). The old prototype formula is gone. */
         float resp_s = (s_g3k > 0.0f && g->l_meas[i] > 0.0f) ? g->l_meas[i] : 0.0f;
@@ -551,10 +559,32 @@ static void guard_trace(void *vctx, float t_s, const float sp[SFE_MAX_ZONES], co
             float dsum = 0.0f;
             for (int k = 0; k < g->nz; k++) if (k != i) dsum += duty[k];
             in.other_zones_duty = g->nz > 1 ? dsum / (float)(g->nz - 1) : 0.0f;
+            if (s_ct_class != 0) { /* g4ct pins: the production CT path with the executor's per-run latch (guard3_ct_apply) */
+                const bool welded_i = g->st && g->st->fault[i] == SIM_ZONE_FAULT_RELAY_WELDED;
+                if (relay[i]) g->last_on_t[i] = t_s;
+                const bool dead = s_ct_class == 3 || (s_ct_class == 2 && t_s >= s_ct_dead_t);
+                const float cur = dead ? 0.0f : ((relay[i] || welded_i || (t_s - g->last_on_t[i]) < (double)s_ct_decay_s) ? CT_ON_A : 0.0f) * g->elem_frac[i];
+                if (relay[i]) {
+                    if (cur >= 3.0f) { if (cur > g->g3_on_a[i]) g->g3_on_a[i] = cur; g->g3_noi_s[i] = 0.0f; }
+                    else if ((g->g3_noi_s[i] += 1.0f) >= 30.0f) g->g3_on_a[i] = 0.0f, g->g3_noi_s[i] = 0.0f;
+                }
+                if (relay[i]) {
+                    if (!g->g4_prevon[i]) g->g4_stretch[i] = false;
+                    if (cur >= 3.0f) g->g4_stretch[i] = g->g4_seen[i] = true;
+                }
+                g->g4_prevon[i] = relay[i];
+                in.ct_live_run = g->g4_seen[i];
+                in.ct_live_stretch = g->g4_stretch[i];
+                in.ct_evidence = true;
+                in.ct_veto = g->g3_on_a[i] >= 3.0f;
+                in.ct_current_a = cur;
+                in.ct_weld_threshold_a = 3.0f;
+            } else
             if (getenv("KILN_TUBE_CT") || s_ct_force) { /* production CT path: current vs the zone's own command, 3 A presence floor */
                 const bool welded_i = g->st && g->st->fault[i] == SIM_ZONE_FAULT_RELAY_WELDED;
                 in.ct_evidence = true;
                 in.ct_veto = true; /* a healthy CT has read on-current with the relay on earlier in the run (executor M1 latch) */
+                in.ct_live_run = in.ct_live_stretch = true; /* and in its last relay-on stretch */
                 if (relay[i]) g->last_on_t[i] = t_s;
                 in.ct_current_a = ((relay[i] || (welded_i && !getenv("KILN_TUBE_CTSTUCK")) || (t_s - g->last_on_t[i]) < (double)s_ct_decay_s) ? CT_ON_A : 0.0f) * g->elem_frac[i];
                 in.ct_weld_threshold_a = 3.0f;
@@ -648,7 +678,7 @@ static void guard_trace(void *vctx, float t_s, const float sp[SFE_MAX_ZONES], co
     }
     pi.any_current_present = g->st ? any_cur : any_on;
     pi.dt_s = 1.0f;
-    if (safety_guards_tick(&g->ps, &g->pc, &pi) && !getenv("KILN_G4_NOPICO")) { /* KILN_G4_NOPICO=1 (g4drift): the Pico trips are not recorded, so guard 4's own delay shows */
+    if (safety_guards_tick(&g->ps, &g->pc, &pi) && !s_g4only_pin && !getenv("KILN_G4_NOPICO")) { /* KILN_G4_NOPICO=1 (g4drift): the Pico trips are not recorded, so guard 4's own delay shows */
         gctx_event(g, t_s, -1, (int)g->ps.reason, true, g->ps.detail);
         safety_guards_reset(&g->ps);
     }
@@ -1946,6 +1976,45 @@ static void part_lead(void)
                 if (o.lead_t[j] > 0.0f) printf("| %s | %.0f | %.0f | %+.1f | %+.1f |\n", k_cfgs[ci].name, (double)rates[k], (double)o.lead_t[j], (double)o.lead_raw_err[j], (double)o.lead_cmp_err[j]);
         }
     }
+}
+
+/* g4ct pins (owner decision 2026-12-21): a full-power weld at the start of the programmed cool from a 600 C hold (tube, tau 60, guard 4 judged alone), for each current-sensor
+ * class. A live sensor (it read on-current with the relay on, the executor's latch) shows the welded current: no grace, dev's time. No sensor, a sensor that read zero from the start
+ * (never proven live) or one that died while the relay was cycling (the latch dropped after 30 s of relay-on time): the 10 minute grace, dev + 600 s. */
+static double g4ct_weld_row(int cls, double dead_t, char *who, size_t cap)
+{
+    const int ci = 2;
+    sfe_zone_t z[SFE_MAX_ZONES];
+    bool fz_on;
+    if (!s_at_out[ci].ran || !gains_for(ci, z, &fz_on)) { snprintf(who, cap, "no gains"); return -1.0; }
+    sfe_seg_t seg[6];
+    seg[0] = (sfe_seg_t){150.0f, 500.0f, 0.0f}, seg[1] = (sfe_seg_t){60.0f, 600.0f, 1800.0f}, seg[2] = (sfe_seg_t){500.0f, 100.0f, 0.0f};
+    fault_spec_t fs = {F_WELD, 0, 0.0f, false, true, 1.0f};
+    fire_out_t o;
+    s_ct_class = cls, s_ct_dead_t = dead_t, s_g4only_pin = true;
+    firing(&k_cfgs[ci], z, fz_on, seg, 3, &fs, 1800.0, -1, 60.0, &o);
+    s_ct_class = 0, s_g4only_pin = false;
+    if (!o.injected || !o.tripped) { snprintf(who, cap, "%s", o.injected ? "NOT DETECTED" : "not injected"); return -1.0; }
+    snprintf(who, cap, "%s%s", o.trip_pico ? "PICO " : "ESP ", o.trip_pico ? pico_reason_name(o.trip_reason) : esp_reason_name(o.trip_reason));
+    return o.trip_t;
+}
+static void part_g4ct_pins(void)
+{
+    printf("\n## g4ct: weld at the start of the 500 C/h cool from 600 C, by current-sensor class (tube, tau 60, guard 4 alone)\n");
+    static const struct { int cls; double dead_t; const char *name; } rows[] = {
+        {0, 0.0, "no sensor"}, {1, 0.0, "live sensor"}, {2, 1000.0, "live, died at 1000 s (latch dropped)"}, {3, 0.0, "sensor reads zero from the start"}};
+    double d[4];
+    for (int k = 0; k < 4; k++) {
+        char who[48];
+        d[k] = g4ct_weld_row(rows[k].cls, rows[k].dead_t, who, sizeof(who));
+        printf("  g4ct weld row: %-40s detected by %s at +%.0f s\n", rows[k].name, who, d[k]);
+    }
+    /* pins (measured 2026-12-21): a live sensor showing the welded current: the current path (guard 3) at about +89 s. No sensor, a sensor that died while cycling or never read
+     * on-current: guard 4 only, at dev + 600 s (the candidate 8 grace; dev about +735 s) = +1335 s, accepted by the owner (docs/SAFETY_CASE.md guard 4). */
+    TEST_CHECK(d[1] > 60.0 && d[1] < 150.0, "g4ct: a weld with a live current sensor is caught by the current path within 150 s");
+    TEST_CHECK(d[0] > 1300.0 && d[0] < 1400.0, "g4ct: a weld with no current sensor is caught by guard 4 at dev + 600 s (+1335 s)");
+    TEST_CHECK(d[2] > 1300.0 && d[2] < 1400.0, "g4ct: a sensor that died while cycling (latch dropped) is judged as without a sensor: +1335 s");
+    TEST_CHECK(d[3] > 1300.0 && d[3] < 1400.0, "g4ct: a sensor that never read current is judged as without a sensor: +1335 s");
 }
 
 /* g4cool: one zone welded on at the start of a programmed 500 C/h cool, from a 1250 C and from a 600 C hold: full power, half power (w 0.5) and w 0.2,
@@ -4421,7 +4490,7 @@ int main(void)
     if (part_on("tau")) part_tau();
     bool need_fr = getenv("KILN_TUBE_PART") && strstr(getenv("KILN_TUBE_PART"), "fr") && !strstr(getenv("KILN_TUBE_PART"), "frcal");
     ftc_env();
-    bool need_at = part_explicit("frozentc") || part_explicit("tcdrop") || part_explicit("tcdflap") || part_explicit("tcdpins") || part_explicit("tubefloor") || part_on("at") || need_fr || part_on("guards") || part_on("cones") || part_on("low") || part_on("lead") || part_on("faults") || part_on("s1") || part_on("g3");
+    bool need_at = part_explicit("frozentc") || part_explicit("tcdrop") || part_explicit("tcdflap") || part_explicit("tcdpins") || part_explicit("tubefloor") || part_on("at") || need_fr || part_on("guards") || part_on("cones") || part_on("low") || part_on("lead") || part_on("faults") || part_on("s1") || part_on("g3") || part_on("g4ct");
     if (need_at) part_at();
     if (part_on("cones") || part_on("guards")) part_guards_cones();
     { const char *pe = getenv("KILN_TUBE_PART"); if (pe && strstr(pe, "weak")) part_weak(false); else if (part_on("weak_reduced")) part_weak(true); }
@@ -4438,6 +4507,7 @@ int main(void)
     if (part_explicit("tcdpins")) part_tcdpins();
     if (part_on("falselow")) part_falselow_pins();
     if (part_on("row2")) part_row2_pin();
+    if (part_on("g4ct")) part_g4ct_pins();
     if (part_on("tubefloor")) part_tubefloor_pins();
     if (part_explicit("frozentc")) { if (ftc_rows_on("faults")) part_frozentc_faults(); if (ftc_rows_on("stick")) part_frozentc_stick(); if (ftc_rows_on("healthy")) part_frozentc_healthy(); if (ftc_rows_on("half")) part_frozentc_half(); }
     printf("\n## g12study: CT shadow detector, false fires over every firing of this run (%ld firings, %ld zone-seconds of usable on-time)\n\n| N (usable on-seconds) |", s_ct12_runs, s_ct12_usable_s);

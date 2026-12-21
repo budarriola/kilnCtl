@@ -251,7 +251,7 @@ static void run_case(kiln_t *k, float amb, float target, bool weld, bool tau_mod
                     in.natural_cool_rate_tail_c_per_min = thermal_guard_natural_cool_rate_tail(rd[z], amb, 0.0f);
                 }
                 if (m == M_FULL_CT) {
-                    in.ct_evidence = true, in.ct_veto = true, in.ct_weld_threshold_a = 3.0f;
+                    in.ct_evidence = true, in.ct_veto = true, in.ct_live_run = true, in.ct_live_stretch = true, in.ct_weld_threshold_a = 3.0f;
                     in.ct_current_a = (injected && z == 0) ? 14.0f : 0.0f;
                 }
                 if (rd[z] > sp + BAND) {
@@ -562,7 +562,8 @@ static void part_gate(void)
     TEST_CHECK(gate_flat_trips(0.0f, 0.5f, false) == 0 && gate_flat_trips(0.0f, 0.5f, true) == 0, "200 h flat tail, gaussian sigma 0.5 C white reading noise, with and without a model: zero trips (60 s means)");
     TEST_CHECK(gate_flat_trips(1.0f, 0.0f, false) == 0, "200 h flat tail, 1.0 C p-p uniform noise, no model: zero trips");
     /* full welds, owner kiln, no stored model: above the switch point (150 C target, weld at 190 C) guard 4 alone is exactly dev's 310 s; below it (60 C target) two rising windows */
-    gate_weld("owner_23x29", 20.0f, 150.0f, 1.0f, 70, 90, 300, 320, "full weld, target 150");
+    /* g4ct (owner decision 2026-12-21): no current sensor in this harness, so guard 4 alone gets the 10 minute grace: dev 300..320 s plus 600 s. */
+    gate_weld("owner_23x29", 20.0f, 150.0f, 1.0f, 70, 90, 890, 930, "full weld, target 150");
     gate_weld("owner_23x29", 20.0f, 60.0f, 1.0f, 120, 140, 950, 970, "full weld, target 60");
     /* partial welds below the switch point (target 25 C): still caught */
     gate_weld("owner_23x29", 20.0f, 25.0f, 0.05f, 1360, 1380, 1360, 1380, "5 percent weld, target 25");

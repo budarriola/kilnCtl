@@ -72,6 +72,17 @@
  * (a ripple of a healthy zone's relay or a noisy tick must not end the relief). While a fall is only a candidate (fewer ticks) the average is held, so a step cannot
  * pull it down before the count completes. */
 #define G4_BELOW_FELL_TICKS 3u
+/* g4ct (owner decision 2026-12-21; docs/sim/G4DRIFT_STUDY.md): above the band with the heat off, a reading can keep rising for minutes after the heat is cut (the
+ * protection tube's catch-up). Three classes of zone, decided per window:
+ *  - a proven-live current sensor (usable evidence and ct_live_stretch: it showed on-current during the zone's most recent relay-on stretch; MED-2, so a sensor that
+ *    died while the relay was off is not trusted on the strength of an old run) that read under ct_g4_threshold_a (an absolute floor, GUARD3_CT_MIN_ABS_A; never a ratio
+ *    of a stored current and not guard 3's i_present-based threshold) on EVERY tick of the window older than GUARD3_CT_WAIT_S (MED-1: current left over from the heat just cut is not judged) proves the element
+ *    off: up to G4C_LIVE_GRACE_WINDOWS windows that would fail the fall test are excused;
+ *  - a sensor that showed current at or above the threshold on any settled tick of the window: no grace at all (a welded relay shows current);
+ *  - no proven-live sensor (none fitted, not usable, stale, or fitted but never seen reading on-current this run): the 10 minute grace (the first rising window passes,
+ *    the window right after a rise passes once if flat or falling, a second rising window at least half as steep as the first trips). ACCEPTED COST (owner decision
+ *    2026-12-21): a real stuck relay on such a zone is caught about 10 minutes later, about 65 to 80 C hotter at 600 C, and 38 of 72 catch-up rows still trip. */
+#define G4C_LIVE_GRACE_WINDOWS 2u
 #define G4_RATE_AT_AMBIENT 1e-6f /* a finite reading at or below ambient: no usable fall, always the tail rule */
 #define SENSOR_FAULT_DEBOUNCE_TICKS 3u
 #define FROZEN_WINDOW_S 600.0f
@@ -231,8 +242,11 @@ void thermal_guard_restart_windows(thermal_guard_state_t *state)
     state->g4b_slow_valid = false;
     state->g4b_fall_n = 0u;
     state->g4b_since = 255u;
+    state->g4b_judged = state->g4b_cur = false;
     state->g4b_prev_rail = false;
     state->g4b_relief_ok = false;
+    state->g4c_proof = state->g4c_cur = false;
+    state->g4c_grace = 0u;
     state->drift_in_band = false;
     state->cool_rise_prev_c = 0.0f;
     state->cool_rise_c = 0.0f;
@@ -975,6 +989,9 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t 
         float drift_period_cfg = effective_f(cfg->drift_period_s, DRIFT_PERIOD_S);
         bool settled_or_timed_out = state->at_setpoint_window_active || (state->idle_elapsed_s >= drift_period_cfg);
         const bool g4b_was_in_band = state->drift_in_band;
+        const float g4c_thr = (isfinite(in->ct_g4_threshold_a) && in->ct_g4_threshold_a > 0.0f) ? in->ct_g4_threshold_a : in->ct_weld_threshold_a;
+        const bool g4c_have = in->ct_evidence && isfinite(in->ct_current_a) && isfinite(g4c_thr);
+        const bool g4c_cur_tick = g4c_have && in->ct_current_a >= g4c_thr;
         bool g4b_fell = !isfinite(in->measurement_c);
         if (isfinite(in->measurement_c)) {
             if (!state->g4b_slow_valid) { state->g4b_slow_c = in->measurement_c; state->g4b_slow_valid = true; state->g4b_fall_n = 0u; }
@@ -996,6 +1013,7 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t 
             state->cool_tail_live = false;
             state->cool_rise_prev_c = 0.0f;
             state->cool_exempt_now = false;
+            state->g4c_grace = 0u;
             state->cool_elapsed_s = 0.0f; /* g4below: no half-built below-band window survives a band entry */
             state->cool_s0_n = state->cool_s1_n = 0;
             state->cool_s0_sum = state->cool_s1_sum = 0.0f;
@@ -1042,8 +1060,14 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t 
                     state->cool_s0_n = 1;
                     state->cool_s1_sum = 0.0f;
                     state->cool_s1_n = 0;
+                    state->g4c_proof = g4c_have && in->ct_live_stretch; /* the first tick is younger than GUARD3_CT_WAIT_S: its current (left over from the heat just cut) is not judged */
+                    state->g4c_cur = false;
                 } else {
                     state->cool_elapsed_s += in->dt_s;
+                    if (state->cool_elapsed_s >= GUARD3_CT_WAIT_S) { /* MED-1: current in the first GUARD3_CT_WAIT_S of the window is the cut's decay, neither a showing-current tick nor a proof-clearing one */
+                        state->g4c_proof = state->g4c_proof && g4c_have && in->ct_live_stretch && !g4c_cur_tick;
+                        state->g4c_cur = state->g4c_cur || g4c_cur_tick;
+                    }
                     if (state->cool_elapsed_s <= G4_TAIL_MEAN_S) { state->cool_s0_sum += in->measurement_c; state->cool_s0_n++; }
                     if (state->cool_elapsed_s > drift_period_cfg - G4_TAIL_MEAN_S) { state->cool_s1_sum += in->measurement_c; state->cool_s1_n++; }
                     if (state->cool_elapsed_s >= drift_period_cfg) {
@@ -1058,7 +1082,18 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t 
                             state->cool_rise_prev_c = rose ? rise : 0.0f;
                         } else {
                             pass = -rise >= state->cool_need_c; /* means, not single samples */
-                            state->cool_rise_prev_c = 0.0f;
+                            if (state->g4c_cur) { /* a sensor showed current during the window: a welded relay looks like this, no grace */
+                                state->cool_rise_prev_c = 0.0f;
+                            } else if (state->g4c_proof) { /* a proven-live sensor under the threshold on every tick: the element is off, the rise is the tube's catch-up */
+                                state->cool_rise_prev_c = 0.0f;
+                                if (!pass && state->g4c_grace < G4C_LIVE_GRACE_WINDOWS) { pass = true; state->g4c_grace++; rose = rise >= G4_TAIL_RISE_C; }
+                            } else { /* no proven-live sensor: the 10 minute grace (owner decision 2026-12-21) */
+                                const float prev = state->cool_rise_prev_c;
+                                rose = rise >= G4_TAIL_RISE_C;
+                                if (rose) pass = !(prev >= G4_TAIL_RISE_C && rise >= G4_TAIL_KEEP_FRAC * prev);
+                                else if (prev >= G4_TAIL_RISE_C) pass = true;
+                                state->cool_rise_prev_c = (rose && pass) ? rise : 0.0f;
+                            }
                         }
                         if (pass) {
                             state->at_setpoint_elapsed_s = 0.0f;
@@ -1082,6 +1117,7 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t 
                 state->cool_tail_live = false;
                 state->cool_rise_prev_c = 0.0f;
                 state->cool_exempt_now = false;
+                state->g4c_grace = 0u;
             }
             if (!above) { /* g4below: below the band; any tick not at the rail (or relay held off) restarts the period sums, a zone that is not at its rail gets no relief */
                 if (!state->g4b_relief_ok || in->g4_no_relief || g12_duty_frac(in) < THERMAL_GUARD_G12_AT_RAIL_FRAC || in->relay_held_off || !isfinite(in->measurement_c)) {
@@ -1089,15 +1125,23 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t 
                     state->cool_s0_n = state->cool_s1_n = 0;
                     state->cool_s0_sum = state->cool_s1_sum = 0.0f;
                 } else {
+                    const bool g4b_judged_tick = g4c_have && in->ct_live_run;
                     if (state->cool_elapsed_s <= 0.0f) { /* a period starts: nothing from an earlier one survives */
                         state->cool_s0_n = state->cool_s1_n = 0;
                         state->cool_s0_sum = state->cool_s1_sum = 0.0f;
+                        state->g4b_judged = g4b_judged_tick;
+                        state->g4b_cur = g4c_cur_tick;
+                    } else {
+                        state->g4b_judged = state->g4b_judged || g4b_judged_tick;
+                        state->g4b_cur = state->g4b_cur || g4c_cur_tick;
                     }
                     state->cool_elapsed_s += in->dt_s;
                     if (state->cool_elapsed_s <= G4_TAIL_MEAN_S) { state->cool_s0_sum += in->measurement_c; state->cool_s0_n++; }
                     if (state->cool_elapsed_s > drift_period_cfg - G4_TAIL_MEAN_S) { state->cool_s1_sum += in->measurement_c; state->cool_s1_n++; }
                     if (state->cool_elapsed_s >= drift_period_cfg) {
-                        if (state->cool_s0_n > 0 && state->cool_s1_n > 0 && g4_tail_rise(state, in->measurement_c) >= G4_BELOW_RISE_C) { state->at_setpoint_elapsed_s = 0.0f; state->g4b_since = 0u; }
+                        /* g4ct (M3, third review HIGH-1): a zone whose current sensor was proven live this run (ct_live_run, run-level evidence, not the 30 s ct_veto latch) and showed no current at the threshold
+                         * on any tick of the period, at its rail, heats nothing itself: its rise is a neighbour's heat, no relief (guard 4 then trips as on dev) */
+                        if (state->cool_s0_n > 0 && state->cool_s1_n > 0 && !(state->g4b_judged && !state->g4b_cur) && g4_tail_rise(state, in->measurement_c) >= G4_BELOW_RISE_C) { state->at_setpoint_elapsed_s = 0.0f; state->g4b_since = 0u; }
                         state->cool_elapsed_s = 0.0f;
                         state->cool_s0_n = state->cool_s1_n = 0;
                         state->cool_s0_sum = state->cool_s1_sum = 0.0f;
