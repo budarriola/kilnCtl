@@ -11753,6 +11753,21 @@ static void test_atrelay_ct_seam(void)
     TEST_CHECK(s_at.az_ws && s_at.az_ws->rl_gin.ct_evidence && s_at.az_ws->rl_gin.ct_veto && s_at.az_ws->rl_gin.ct_weld_threshold_a == 2.5f &&
                    s_at.az_ws->rl_gin.ct_current_a == 14.5f,
                "the evidence reaches the guard input (the last zone judged is slot 2: 12.5 + 2)");
+    /* M3 (G12): the relay law's own level is its rail. Both branches of the relay sit below 0.85 of 1.0, so with the rail unset (0 = 1.0) a dead element on a branch
+     * would no longer be judged by guard 1: the rail must equal the commanded duty on every tick of both branches. */
+    {
+        int seen_lo = 0, seen_hi = 0, bad = 0;
+        for (int n = 0; n < 400 && s_at.az_ws && s_at.az_ws->rl_st == AZ_RL_DRIVE; n++) {
+            o_tick();
+            const thermal_guard_input_t *g = &s_at.az_ws->rl_gin;
+            if (g->commanded_duty > 0.0f) {
+                if (g->commanded_duty < 0.85f) seen_lo++;
+                if (g->commanded_duty >= 0.6f) seen_hi++;
+                if (!(g->duty_rail == g->commanded_duty)) bad++;
+            }
+        }
+        TEST_CHECK(seen_lo > 0 && seen_hi > 0 && bad == 0, "M3: the all-zones relay passes its own commanded level as the guard rail on every tick of both branches (a dead element on a branch below 0.85 stays judged)");
+    }
     s_stub_g3_hook = NULL;
     o_cleanup();
 }

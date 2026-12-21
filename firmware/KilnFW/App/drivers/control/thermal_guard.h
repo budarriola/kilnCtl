@@ -44,6 +44,12 @@
 /* G3MARGIN: added to guard 3 absolute margin while the zone CT is proven live this run and shows no current (60 C total at the default margin). */
 #define THERMAL_GUARD_MARGIN_CT_EXTRA_C         40.0f
 
+/* G12 phase 2 (owner/coordinator 2026-12-20): guards 1 and 2 judge (trip or arm) only while THIS tick's commanded duty is at least
+ * this fraction of the zone's effective upper limit (thermal_guard_input_t.duty_rail). A zone whose loop is regulating below its
+ * rail is not failing to heat: a falling or flat reading is ripple or supply walk. Additive to the window-minimum duty condition,
+ * the 0.6 relief, the sanity rate and the band. No smoothing. */
+#define THERMAL_GUARD_G12_AT_RAIL_FRAC          0.85f
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -238,6 +244,11 @@ typedef struct {
                            * safety-refusal -- guards reason about what was
                            * actually commanded, not what control wanted */
     float dt_s;
+    /* The zone's effective upper duty limit THIS tick (0..1): the lowest of every cap that can hold commanded_duty down (bootstrap
+     * cold cap, ...). 0, NaN or above 1 = unset = 1.0, so a producer that omits it is judged against the full scale. Guards 1/2 trip
+     * only while commanded_duty >= THERMAL_GUARD_G12_AT_RAIL_FRAC * rail. A producer that commands a fixed duty (autotune engine)
+     * passes that duty, so it is always at its rail. */
+    float duty_rail;
     /* SR-10: true when commanded_duty is positive but heater_output rendered
      * the relay OFF for the whole current window (on-time under the minimum
      * on-time floor, on_ms_this_window == 0). The relay is physically commanded

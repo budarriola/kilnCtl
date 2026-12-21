@@ -683,6 +683,7 @@ static void autotune_engine_tick_locked_impl(const ThermoChannelSnapshot *pre_lo
          * its explicit reasoning on the load-cap and authority-block
          * questions the same defect class raises there. */
         .commanded_duty = sensor_ok ? want_duty : 0.0f,
+        .duty_rail = (sensor_ok && want_duty > 0.0f) ? want_duty : 0.0f, /* G12: the engine commands a fixed duty, which is its own rail (guards 1/2 judge as before) */
         .dt_s = (float)dt_ms / 1000.0f,
         /* Review finding (this fix's own false-trip exposure): feeding
          * want_duty above finally armed guards 1/2 for the WHOLE relay run

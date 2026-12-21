@@ -400,6 +400,7 @@ size_t append_exec_witness_zones_json(char *json, size_t cap, size_t o, const pr
         }
         if (st->tc_held_mask != 0u) o = json_append_clamped(json, cap, o, "\"tc_held\":%u,", (unsigned)st->tc_held_mask);
     }
+    if (st->ct_none_mask) o = json_append_clamped(json, cap, o, "\"ct_none\":%u,", (unsigned)st->ct_none_mask); /* G12: zones whose relay is on but no current flows (bit 7: every measured zone, the contactor); emitted only when non-zero */
     return append_zone_status_json(json, cap, o, st, false);
 }
 

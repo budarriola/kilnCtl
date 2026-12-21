@@ -310,6 +310,13 @@ bool thermal_guard_ct_tick(thermal_guard_state_t *state, const thermal_guard_inp
     return guard3_ct_step(state, in);
 }
 
+/* Guards 1/2 judge only while THIS tick's commanded duty sits at the zone's own rail (see THERMAL_GUARD_G12_AT_RAIL_FRAC). NaN duty = not at rail. */
+static bool g12_at_rail(const thermal_guard_input_t *in)
+{
+    float rail = (isfinite(in->duty_rail) && in->duty_rail > 0.0f && in->duty_rail <= 1.0f) ? in->duty_rail : 1.0f;
+    return isfinite(in->commanded_duty) && in->commanded_duty >= THERMAL_GUARD_G12_AT_RAIL_FRAC * rail;
+}
+
 bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t *cfg,
                         const thermal_guard_input_t *in)
 {
@@ -543,7 +550,7 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t 
                          * unset, the second check is exactly as before (a dead element at setpoint is caught). */
                         if (in->g2_ramp_defer &&
                             in->setpoint_c - in->measurement_c > effective_f(cfg->progress_band_c, PROGRESS_BAND_C)) exempt2 = true;
-                        if (!exempt2 && fr2 > effective_f(cfg->wrong_dir_rate_c_per_min, WRONG_DIR_RATE_C_PER_MIN)) {
+                        if (!exempt2 && g12_at_rail(in) && fr2 > effective_f(cfg->wrong_dir_rate_c_per_min, WRONG_DIR_RATE_C_PER_MIN)) {
                             trip(state, THERMAL_GUARD_TRIP_WRONG_DIRECTION,
                                  "heating commanded but temperature falling %.2fC/min (2nd window)", (double)fr2);
                             return true;
@@ -637,7 +644,7 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t 
                          * duty/rate fails every compare = no relief. */
                         bool g1_relief = state->progress_window_min_duty >= THERMAL_GUARD_G1_RELIEF_DUTY_MIN &&
                                          (delta / elapsed_min) >= THERMAL_GUARD_G1_RELIEF_RATE_C_PER_MIN;
-                        if (delta < expected && !g1_relief && !in->progress_rise_check_relaxed && !in->finish_short &&
+                        if (delta < expected && !g1_relief && g12_at_rail(in) && !in->progress_rise_check_relaxed && !in->finish_short &&
                             !in->g1_defer) {
                             trip(state, THERMAL_GUARD_TRIP_HEATING_FAILED,
                                  "heating but rose only %.2fC in %.1fmin (need >=%.2fC)", (double)delta,
@@ -651,7 +658,7 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t 
                          * full output and making things worse, or an element that
                          * has died during a dwell. */
                         float falling_c_per_min = -delta / elapsed_min;
-                        if (falling_c_per_min > effective_f(cfg->wrong_dir_rate_c_per_min, WRONG_DIR_RATE_C_PER_MIN)) {
+                        if (falling_c_per_min > effective_f(cfg->wrong_dir_rate_c_per_min, WRONG_DIR_RATE_C_PER_MIN) && g12_at_rail(in)) {
                             /* Owner 2026-12-14: (a) above setpoint (calibrated frame) is overshoot
                              * recovery, never a trip; (b) the first failing window only arms a
                              * second 120 s check (above), it never trips by itself. */

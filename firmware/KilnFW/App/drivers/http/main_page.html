@@ -412,6 +412,7 @@
 <div id="runCard" class="card" hidden>
   <div id="runCardNotice" class="hint" hidden></div>
   <div id="runCardCtDrift" class="hint" hidden></div>
+  <div id="runCardCtNone" class="hint" hidden></div>
   <div id="runCardText"></div>
   <div id="runCardMsg" class="hint" hidden></div>
   <div class="row" style="flex-wrap:wrap;gap:8px;margin-top:8px">
@@ -2581,7 +2582,7 @@ function holdStartedHotHtml(st) {
 function renderExec(st) {
   lastExecStData = st;
   renderWitnessIcon(st);
-  rcCtMask = st ? (st.ct_drift | 0) : 0; rcCtMeans = st && st.ct_drift_a ? st.ct_drift_a : null; rcTcdN = st && st.tc_drops ? st.tc_drops : null; rcTcdS = st && st.tc_drop_s ? st.tc_drop_s : null; rcTcdF = st ? (st.tc_fall | 0) : 0; runCardRender();
+  rcCtMask = st ? (st.ct_drift | 0) : 0; rcCtMeans = st && st.ct_drift_a ? st.ct_drift_a : null; rcTcdN = st && st.tc_drops ? st.tc_drops : null; rcTcdS = st && st.tc_drop_s ? st.tc_drop_s : null; rcTcdF = st ? (st.tc_fall | 0) : 0; rcCtNone = st ? (st.ct_none | 0) : 0; runCardRender();
   const card = document.getElementById('execCard');
   const picker = document.getElementById('runPicker');
   // #kilnConfigIndicator is read-only (no action to invite refusal of, see
@@ -4709,8 +4710,25 @@ function tcDropLine(counts, longest, names, fallMask) {
   }
   return parts.join(' ');
 }
+// G12: /api/profile_exec "ct_none" (present only when non-zero): bit zi = zone zi's relay is on but its own CT shows no current; bit 7 = every zone with a usable CT
+// shows it (the main contactor or the supply). Advice only; kept after the run ends until the next start. Returns escaped HTML (zoneName() escapes).
+var rcCtNone = 0;
+function ctNoneLine(mask, zones) {
+  if (!mask) return '';
+  if (mask & 128) return (mask & 64) ? 'No zone draws current: the emergency stop is pressed, which is the likely cause. Otherwise check the main contactor and the supply.' : 'No zone draws current: check the main contactor and the supply.';
+  var parts = [];
+  for (var zi = 0; zi < 6; zi++) {
+    if (!(mask & (1 << zi))) continue;
+    var z = zones && zones[zi];
+    parts.push('Zone ' + (z && z.name ? zoneName(zi) : String(zi + 1)) + ': relay is on but no current flows. Check the element, its wiring and the relay.');
+  }
+  return parts.join(' ');
+}
 function runCardRender() {
   var m = rcModel(rcLastAt, rcLastSw, rcAtSeen, rcSwSeen);
+  var ctn = ctNoneLine(rcCtNone, typeof zonesCache !== 'undefined' ? zonesCache.zones : null);
+  var cnel = document.getElementById('runCardCtNone');
+  cnel.innerHTML = ctn; cnel.hidden = !ctn;
   var ctd = ctDriftLine(rcCtMask, rcCtMeans, typeof zonesCache !== 'undefined' ? zonesCache.zones : null);
   var tcd = tcDropLine(rcTcdN, rcTcdS, typeof zonesCache !== 'undefined' ? zonesCache.zones : null, rcTcdF);
   if (tcd) ctd = ctd ? ctd + ' ' + tcd : tcd;
@@ -4721,7 +4739,7 @@ function runCardRender() {
   note.textContent = rcNotice ? 'Warning: ' + rcNotice : ''; note.hidden = !rcNotice;
   var msg = document.getElementById('runCardMsg');
   msg.textContent = rcMsg; msg.hidden = !rcMsg;
-  document.getElementById('runCard').hidden = !(m.show || rcMsg || rcNotice || ctd);
+  document.getElementById('runCard').hidden = !(m.show || rcMsg || rcNotice || ctd || ctn);
   document.getElementById('runCardText').textContent = m.text + (m.relayWarn ? ' ' + m.relayWarn : '');
   var ab = document.getElementById('runAbortBtn'); ab.hidden = !m.abort; ab.setAttribute('data-url', m.abort);
   document.getElementById('runAcceptBtn').hidden = !m.accept;

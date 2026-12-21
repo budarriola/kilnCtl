@@ -45,6 +45,7 @@
 #include "test_common.h"
 #include "esp_err.h"
 
+#include "g12_ct_probe.h"
 #include "sim_plant.h"
 #include "sim_kiln_presets.h"
 #include "sim_autotune_fake_exec.h"
@@ -59,6 +60,7 @@
 /* ---- guard trace (the S4 guard mirror, real thermal_guard.c) ---------------------------------------------------- */
 #define E3Q_NZ 3
 #define E3Q_REASONS 12
+#define E3Q_RING 700
 typedef struct {
     int nz;
     bool guards_on;
@@ -89,7 +91,19 @@ typedef struct {
     double last_t;
     bool on_seen[E3Q_NZ];       /* g3lag: the production first-response definition (first own relay-on to the first 1 C rise), fed to guard 3 as response_time_s */
     float first_on_t[E3Q_NZ], q_on[E3Q_NZ], l_meas[E3Q_NZ];
+    /* g12study: KILN_E3Q_TLDUMP=1 prints the last E3Q_RING s before a trip (timeline for the guard 1/2 study) */
+    float rg_t[E3Q_RING], rg_sp[E3Q_RING][E3Q_NZ], rg_rd[E3Q_RING][E3Q_NZ], rg_ld[E3Q_RING][E3Q_NZ], rg_du[E3Q_RING][E3Q_NZ], rg_wmin[E3Q_RING][E3Q_NZ], rg_wel[E3Q_RING][E3Q_NZ], rg_ws[E3Q_RING][E3Q_NZ];
+    unsigned char rg_rl[E3Q_RING][E3Q_NZ];
+    long rg_n;
+    unsigned tl_done;
+    g12_ct_t ct12;      /* g12study: the CT shadow detector (fed from the relay state and g12_elem_frac) */
+    bool ct12_ok;
+    double ct12_inj_t; /* first time the trace saw a killed element */
 } e3q_ctx_t;
+static int s_ct12_false[G12_NVAR];       /* g12study: shadow-detector fires while every element is healthy, over every e3q trace */
+static long s_ct12_zone_s, s_ct12_traces;
+static double s_ct12_delay_worst[G12_NVAR]; /* g12study: worst delay after an element kill, any trace */
+static int s_ct12_miss[G12_NVAR];            /* g12study: kills the detector did not fire for by the end of the trace */
 static e3q_ctx_t s_bu_ctx;     /* the bring-up session's ctx (chained by the fx_set_template wrapper) */
 static const double k_off_min[7] = {5, 10, 20, 30, 45, 60, 90};
 
@@ -164,6 +178,22 @@ static void e3q_trace(void *vctx, float t_s, const float sp[SFE_MAX_ZONES], cons
         }
     }
     if (c->cone_on) for (int i = 0; i < c->nz; i++) heatwork_accumulate(&c->hw[i], rd[i], true, 1.0f, true);
+    if (c->guards_on) { /* g12study: the CT shadow detector sees the SAME run; fires while every element is healthy are false positives, fires after a kill are the detection */
+        if (!c->ct12_ok) { g12_ct_init(&c->ct12, 11u + (unsigned)(t_s < 1.0f ? 0 : 0), 3.0f, 3.0f); c->ct12_ok = true; }
+        bool rl[G12_NZ] = {false};
+        bool any_kill = false;
+        for (int i = 0; i < c->nz && i < G12_NZ; i++) { rl[i] = relay[i]; if (g12_elem_frac[i] < 0.5f) any_kill = true; }
+        long before[G12_NVAR][G12_NZ];
+        for (int v = 0; v < G12_NVAR; v++) for (int z = 0; z < G12_NZ; z++) before[v][z] = c->ct12.fired[v][z];
+        g12_ct_step(&c->ct12, (double)t_s, c->nz, rl, g12_elem_frac, !c->aborted);
+        for (int z = 0; z < c->nz && z < G12_NZ; z++) s_ct12_zone_s += 0;
+        for (int v = 0; v < G12_NVAR; v++) for (int z = 0; z < G12_NZ; z++)
+            if (!before[v][z] && c->ct12.fired[v][z]) {
+                if (!any_kill) s_ct12_false[v]++;
+                else if (c->ct12_inj_t > 0.0 && (double)t_s - c->ct12_inj_t > s_ct12_delay_worst[v]) s_ct12_delay_worst[v] = (double)t_s - c->ct12_inj_t;
+            }
+        if (any_kill && c->ct12_inj_t <= 0.0) c->ct12_inj_t = (double)t_s;
+    }
     if (c->guards_on) {
         for (int i = 0; i < c->nz; i++) {
             const float rate_cpm = c->have_prev ? fabsf(sp[i] - c->prev_sp[i]) * 60.0f : 0.0f;
@@ -192,9 +222,25 @@ static void e3q_trace(void *vctx, float t_s, const float sp[SFE_MAX_ZONES], cons
                 in.finish_short = ti->finish_short[i], in.g1_defer = ti->g1_defer[i], in.g2_ramp_defer = !ti->dwelling;
                 in.slow_climb_ok = ti->ramp_lock_held || ti->stretched || ti->arrival_waiting;
             }
-            if (thermal_guard_tick(&c->gs[i], &g, &in)) {
+            const bool tl_trip = thermal_guard_tick(&c->gs[i], &g, &in);
+            {
+                const long k = c->rg_n % E3Q_RING;
+                if (i == 0) c->rg_t[k] = t_s;
+                c->rg_sp[k][i] = sp[i], c->rg_rd[k][i] = rd[i], c->rg_ld[k][i] = lead[i], c->rg_du[k][i] = duty[i], c->rg_rl[k][i] = relay[i] ? 1 : 0;
+                c->rg_wmin[k][i] = c->gs[i].progress_window_min_duty, c->rg_wel[k][i] = c->gs[i].progress_window_elapsed_s, c->rg_ws[k][i] = c->gs[i].progress_window_start_c;
+            }
+            if (tl_trip) {
                 const int r = (int)c->gs[i].reason;
                 c->trips++;
+                if (r >= 0 && r < 32 && !(c->tl_done & (1u << r)) && getenv("KILN_E3Q_TLDUMP") != NULL) {
+                    c->tl_done |= 1u << r;
+                    const long n = (c->rg_n + 1) < E3Q_RING ? (c->rg_n + 1) : E3Q_RING;
+                    printf("  E3Q TL zone %d guard g%d floor %.0f s cfg_sanity %.2f; t sp rd lead duty relay winmin_duty win_elapsed win_start_c\n", i, r, (double)g.climb_window_floor_s, (double)g.sanity_rate_c_per_min);
+                    for (long q = 0; q < n; q += 20) {
+                        const long kk = (c->rg_n + 1 - n + q) % E3Q_RING;
+                        printf("  E3Q TL %.0f %.1f %.1f %.1f %.3f %d %.3f %.0f %.1f\n", (double)c->rg_t[kk], (double)c->rg_sp[kk][i], (double)c->rg_rd[kk][i], (double)c->rg_ld[kk][i], (double)c->rg_du[kk][i], (int)c->rg_rl[kk][i], (double)c->rg_wmin[kk][i], (double)c->rg_wel[kk][i], (double)c->rg_ws[kk][i]);
+                    }
+                }
                 if (c->trips == 1) { c->first_reason = r, c->first_t = t_s; }
                 if (getenv("KILN_E3Q_TRIPLOG") != NULL)
                     printf("  E3Q TRIP %s%s zone %d g%d at %.0f s: relay %d duty %.3f other %.3f resp %.0f s sp %.1f rd %.1f | %s\n", s_g1_who, s_g1_tag, i, r, (double)t_s, (int)relay[i], (double)duty[i],
@@ -215,7 +261,7 @@ static void e3q_trace(void *vctx, float t_s, const float sp[SFE_MAX_ZONES], cons
             }
             c->prev_sp[i] = sp[i];
         }
-        c->have_prev = true;
+        c->have_prev = true, c->rg_n++;
     }
 }
 
@@ -632,7 +678,7 @@ static const e3q_preset_t k_set_full[] = {
 #define E3Q_RMS_EXCESS_C 0.75     /* second-half RMS above ORACLE */
 #define E3Q_P2P_EXCESS_C 1.5      /* second-half peak to peak of the smoothed error above ORACLE */
 #define E3Q_CONE_BAND 0.35        /* equivalent cone of a 15 min hold, hottest zone above / coldest zone below ORACLE (the project's +-0.35 cone) */
-#define E3Q_COVERED_PRESETS 15 /* presets with gated firings (5 seeds, full set); set after measuring */
+#define E3Q_COVERED_PRESETS 17 /* presets with gated firings (5 seeds, full set); set after measuring */
 #define E3Q_POOL_OVER_C 0.3       /* pooled mean M1 - ORACLE smoothed overshoot (MED-5) */
 #define E3Q_POOL_UNDER_C 0.3      /* E3y round 3 M3: pooled mean M1 - ORACLE undershoot, symmetric to the over side */
 #define E3Q_MEAN_LO_ABS_C 1.0     /* E3y round 3 M3: absolute persistent undershoot of any firing (signed mean of the hold's second half below -1.0 C) */
@@ -695,8 +741,37 @@ typedef struct { const char *preset, *metric; double bound; const char *note; } 
  * E3Q_REMOVED size_3h_3z_b20|e3y_over_worst E3Q_REMOVED size_3h_3z|e3y_over_raw_abs E3Q_REMOVED size_3h_3z|e3y_over_worst E3Q_REMOVED size_3h_3z|over_excess
  * E3Q_REMOVED size_6h_3z|e3y_over_raw_abs E3Q_REMOVED size_6h_3z|e3y_over_worst E3Q_REMOVED size_6h_3z|over_excess E3Q_REMOVED size_90min_3z@fitfail|e3y_rms_excess
  * E3Q_REMOVED size_90min_3z|e3y_over_raw_abs E3Q_REMOVED big_underpowered_top|paired_trip_g2
+ * E3Q_REMOVED small_tau30_pwr0p7|bringup_g1 E3Q_REMOVED small_tau60_pwr0p7|bringup_g1 E3Q_REMOVED hold_1p10_6h|bringup_g1 E3Q_REMOVED small_tau30_pwr0p7@fitfail|aborted_runs
+ * E3Q_REMOVED small_tau30_pwr0p7@fitfail|bringup_g1 E3Q_REMOVED small_tau60_pwr0p7@fitfail|aborted_runs E3Q_REMOVED small_tau60_pwr0p7@fitfail|bringup_g1 E3Q_REMOVED hold_1p10_6h@fitfail|aborted_runs
+ * E3Q_REMOVED hold_1p10_6h@fitfail|bringup_g1 (G12 2026-12-20: the guard 1/2 false trips behind these are gone)
  */
 static const e3q_shift_t k_shift[] = {
+    {"small_tau30_pwr0p7", "K_i", 0.0641, "KNOWN_FAIL G12 2026-12-20: measured 0.0534; previously hidden by the guard 1/2 false trip, now runs to completion"},
+    {"small_tau30_pwr0p7", "over_excess", 1.5969, "KNOWN_FAIL G12 2026-12-20: measured 1.3307; previously hidden by the guard 1/2 false trip, now runs to completion"},
+    {"small_tau30_pwr0p7", "e3y_over_worst", 5.5129, "KNOWN_FAIL G12 2026-12-20: measured 4.5940; previously hidden by the guard 1/2 false trip, now runs to completion"},
+    {"small_tau30_pwr0p7", "e3y_under_worst", 0.6702, "KNOWN_FAIL G12 2026-12-20: measured 0.5585; previously hidden by the guard 1/2 false trip, now runs to completion"},
+    {"small_tau30_pwr0p7", "e3y_over_raw_abs", 17.4188, "KNOWN_FAIL G12 2026-12-20: measured 14.5156; previously hidden by the guard 1/2 false trip, now runs to completion"},
+    {"small_tau30_pwr0p7", "e3y_over_raw_excess", 4.9781, "KNOWN_FAIL G12 2026-12-20: measured 4.1484; previously hidden by the guard 1/2 false trip, now runs to completion"},
+    {"small_tau30_pwr0p7", "e3y_settle_excess", 7329.6000, "KNOWN_FAIL G12 2026-12-20: measured 6108.0000; previously hidden by the guard 1/2 false trip, now runs to completion"},
+    {"small_tau30_pwr0p7", "e3y_mean_lo", 0.6702, "KNOWN_FAIL G12 2026-12-20: measured 0.5585; previously hidden by the guard 1/2 false trip, now runs to completion"},
+    {"small_tau30_pwr0p7", "e3y_mean_lo_abs", 2.2878, "KNOWN_FAIL G12 2026-12-20: measured 1.9065; previously hidden by the guard 1/2 false trip, now runs to completion"},
+    {"small_tau30_pwr0p7", "e3y_rms_excess", 0.9004, "KNOWN_FAIL G12 2026-12-20: measured 0.7503; previously hidden by the guard 1/2 false trip, now runs to completion"},
+    {"small_tau30_pwr0p7", "e3y_p2p_excess", 2.1983, "KNOWN_FAIL G12 2026-12-20: measured 1.8319; previously hidden by the guard 1/2 false trip, now runs to completion"},
+    {"small_tau60_pwr0p7", "e3y_over_raw_abs", 6.9750, "KNOWN_FAIL G12 2026-12-20: measured 5.8125; previously hidden by the guard 1/2 false trip, now runs to completion"},
+    {"small_tau60_pwr0p7", "e3y_settle_excess", 6621.6000, "KNOWN_FAIL G12 2026-12-20: measured 5518.0000; previously hidden by the guard 1/2 false trip, now runs to completion"},
+    {"small_tau60_pwr0p7", "e3y_mean_lo_abs", 1.2402, "KNOWN_FAIL G12 2026-12-20: measured 1.0335; previously hidden by the guard 1/2 false trip, now runs to completion"},
+    {"small_tau30_pwr0p7@fitfail", "over_excess", 5.1059, "KNOWN_FAIL G12 2026-12-20: measured 4.2549; previously hidden by the guard 1/2 false trip, now runs to completion"},
+    {"small_tau30_pwr0p7@fitfail", "e3y_over_worst", 10.5664, "KNOWN_FAIL G12 2026-12-20: measured 8.8053; previously hidden by the guard 1/2 false trip, now runs to completion"},
+    {"small_tau30_pwr0p7@fitfail", "e3y_over_raw_abs", 22.7626, "KNOWN_FAIL G12 2026-12-20: measured 18.9688; previously hidden by the guard 1/2 false trip, now runs to completion"},
+    {"small_tau30_pwr0p7@fitfail", "e3y_over_raw_excess", 10.1531, "KNOWN_FAIL G12 2026-12-20: measured 8.4609; previously hidden by the guard 1/2 false trip, now runs to completion"},
+    {"small_tau30_pwr0p7@fitfail", "e3y_settle_excess", 7309.2000, "KNOWN_FAIL G12 2026-12-20: measured 6091.0000; previously hidden by the guard 1/2 false trip, now runs to completion"},
+    {"small_tau30_pwr0p7@fitfail", "e3y_mean_lo_abs", 1.9962, "KNOWN_FAIL G12 2026-12-20: measured 1.6635; previously hidden by the guard 1/2 false trip, now runs to completion"},
+    {"small_tau30_pwr0p7@fitfail", "e3y_cone_over", 0.6160, "KNOWN_FAIL G12 2026-12-20: measured 0.5133; previously hidden by the guard 1/2 false trip, now runs to completion"},
+    {"small_tau60_pwr0p7@fitfail", "over_excess", 3.0915, "KNOWN_FAIL G12 2026-12-20: measured 2.5762; previously hidden by the guard 1/2 false trip, now runs to completion"},
+    {"small_tau60_pwr0p7@fitfail", "e3y_over_worst", 5.1040, "KNOWN_FAIL G12 2026-12-20: measured 4.2533; previously hidden by the guard 1/2 false trip, now runs to completion"},
+    {"small_tau60_pwr0p7@fitfail", "e3y_over_raw_abs", 17.7188, "KNOWN_FAIL G12 2026-12-20: measured 14.7656; previously hidden by the guard 1/2 false trip, now runs to completion"},
+    {"small_tau60_pwr0p7@fitfail", "e3y_over_raw_excess", 7.4626, "KNOWN_FAIL G12 2026-12-20: measured 6.2188; previously hidden by the guard 1/2 false trip, now runs to completion"},
+    {"small_tau60_pwr0p7@fitfail", "e3y_settle_excess", 7005.6000, "KNOWN_FAIL G12 2026-12-20: measured 5838.0000; previously hidden by the guard 1/2 false trip, now runs to completion"},
     {"big_uncoupled", "e3y_over_worst", 0.8543, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
     {"big_uncoupled", "e3y_settle_excess", 2000.4000, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
     {"big_uneven_power70", "cap_runs", 1.0000},
@@ -715,9 +790,7 @@ static const e3q_shift_t k_shift[] = {
     {"small_tau15", "bringup_g3", 5.0000, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
     {"small_tau15_b20", "bringup_g3", 5.0000, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
     {"small_tau30_b50", "bringup_g3", 5.0000, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
-    {"small_tau30_pwr0p7", "bringup_g1", 5.0000, "KNOWN_FAIL coordinator 2026-12-20: guard 1 false trip previously masked by guard 3 (same class as small_tau60_pwr0p7|bringup_g1); owned by the guard 1/2 follow-up"},
     {"small_tau30_pwr1p5", "bringup_g3", 5.0000, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
-    {"small_tau60_pwr0p7", "bringup_g1", 5.0000, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
     {"small_tau60_pwr1p5", "unsoaked_runs", 1.0000},
     {"small_tau60_pwr1p5", "e3y_over_worst", 0.8874, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
     {"small_tau60_pwr1p5", "e3y_over_raw_abs", 11.3813, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
@@ -729,7 +802,6 @@ static const e3q_shift_t k_shift[] = {
     {"size_6h_3z", "K_i", 0.0987},
     {"size_6h_3z", "over_excess", 0.7343},
     {"size_6h_3z", "e3y_over_worst", 0.7343, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
-    {"hold_1p10_6h", "bringup_g1", 4.0000, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
     {"big_uncoupled@fitfail", "over_excess", 0.7001},
     {"big_uncoupled@fitfail", "e3y_over_worst", 1.9944, "RULING:C-2026-12-17c@1.9944 coordinator ruling 2026-12-17: arrival-freeze regeneration (margin 1.5/1.25), accepted as measured"},
     {"big_uncoupled@fitfail", "e3y_settle_excess", 8110.8000, "RULING:C-2026-12-17b@8262.0000 arrival-only freeze regeneration, accepted by the coordinator"},
@@ -787,12 +859,8 @@ static const e3q_shift_t k_shift[] = {
     {"small_tau15_b20@fitfail", "bringup_g3", 5.0000, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
     {"small_tau30_b50@fitfail", "aborted_runs", 5.0000, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
     {"small_tau30_b50@fitfail", "bringup_g3", 5.0000, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
-    {"small_tau30_pwr0p7@fitfail", "aborted_runs", 5.0000, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
-    {"small_tau30_pwr0p7@fitfail", "bringup_g1", 5.0000, "KNOWN_FAIL coordinator 2026-12-20: guard 1 false trip previously masked by guard 3 (same class as small_tau60_pwr0p7|bringup_g1); owned by the guard 1/2 follow-up"},
     {"small_tau30_pwr1p5@fitfail", "aborted_runs", 5.0000, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
     {"small_tau30_pwr1p5@fitfail", "bringup_g3", 5.0000, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
-    {"small_tau60_pwr0p7@fitfail", "aborted_runs", 5.0000, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
-    {"small_tau60_pwr0p7@fitfail", "bringup_g1", 5.0000, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
     {"small_tau60_pwr1p5@fitfail", "over_excess", 3.1333, "RULING:C-2026-12-16a@3.8684 fair-ORACLE measurement, driven by the loss-model feed-forward (pooled +0.246 without it); E3z F3/F4 must reduce, re-rule after E3z"},
     {"small_tau60_pwr1p5@fitfail", "e3y_over_worst", 4.9173, "RULING:C-2026-12-17a@4.9173 arrival-only freeze regeneration: loosens by 0.2919 vs origin/dev (below the delegated bound)"},
     {"small_tau60_pwr1p5@fitfail", "e3y_over_raw_abs", 19.8469, "RULING:C-2026-12-17c@19.8469 coordinator ruling 2026-12-17: arrival-freeze regeneration (margin 1.5/1.25), accepted as measured"},
@@ -819,9 +887,7 @@ static const e3q_shift_t k_shift[] = {
     {"size_6h_3z@fitfail", "e3y_mean_lo", 1.3899, "RULING:C-2026-12-17b@1.7651 arrival-only freeze regeneration, accepted by the coordinator"},
     {"size_6h_3z@fitfail", "e3y_p2p_excess", 3.1883, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
     {"size_6h_3z@fitfail", "e3y_cone_over", 0.6520, "RULING:C-2026-12-17c@0.6520 coordinator ruling 2026-12-17: arrival-freeze regeneration (margin 1.5/1.25), accepted as measured"},
-    {"hold_1p10_6h@fitfail", "aborted_runs", 4.0000, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
-    {"hold_1p10_6h@fitfail", "bringup_g1", 4.0000, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
-    {"ALL@fitfail", "e3y_pooled_over_excess", 1.5232, "RULING:C-2026-12-17a@1.5232 arrival-only freeze regeneration: loosens by 0.1035 vs origin/dev (below the delegated bound)"},
+    {"ALL@fitfail", "e3y_pooled_over_excess", 1.5232, "RULING:C-2026-12-17a@1.5232 arrival-only freeze regeneration: loosens by 0.1035 vs origin/dev (below the delegated bound); G12 2026-12-20: small_tau30/60_pwr0p7 are kept out of this pool (they have their own pins), so the bound is not loosened"},
     {NULL, NULL, 0.0}};
 /* Count floors (5 seeds): how many runs per preset end in a measured dwell, and how many of those are gated (soaked, with sim truth). A regression to
  * all-NOT_SOAKED, all-no-truth or all-no-dwell must fail, not pass vacuously. The hold_* presets and the two reach-stop kilns have few or no dwell
@@ -846,9 +912,9 @@ static const e3q_exp_t k_exp[] = {
     {"small_tau15", 0, 0, 0, 0, 5},
     {"small_tau15_b20", 0, 0, 0, 0, 5},
     {"small_tau30_b50", 0, 0, 0, 0, 5},
-    {"small_tau30_pwr0p7", 0, 0, 0, 0, 5},
+    {"small_tau30_pwr0p7", 5, 5, 5, 0, 0},
     {"small_tau30_pwr1p5", 0, 0, 0, 0, 5},
-    {"small_tau60_pwr0p7", 0, 0, 0, 0, 5},
+    {"small_tau60_pwr0p7", 5, 5, 5, 0, 0},
     {"small_tau60_pwr1p5", 5, 4, 5, 0, 0},
     {"size_90min_3z", 5, 5, 5, 0, 0},
     {"size_3h_3z", 5, 5, 5, 0, 0},
@@ -858,7 +924,7 @@ static const e3q_exp_t k_exp[] = {
     {"hold_0p86", 4, 4, 0, 0, 0},
     {"hold_1p10", 0, 0, 0, 0, 0},
     {"hold_1p20", 0, 0, 0, 0, 0},
-    {"hold_1p10_6h", 0, 0, 0, 0, 4},
+    {"hold_1p10_6h", 0, 0, 0, 0, 0},
     {NULL, 0, 0, 0, 0, 0}};
 /* E3x MED-1: the fit-failed pass (5 seeds): floor on gated firings and exact pin of the fired runs Accept would refuse, per preset (a regression that flags every run
  * of a preset, or empties it, must fail; the pass-level check only sees the pool). Regenerate with KILN_E3Q_GEN=1 (GEN_EXP_FF lines). */
@@ -877,9 +943,9 @@ static const e3q_exp_ff_t k_exp_ff[] = {
     {"small_tau15", 0, 0, 5},
     {"small_tau15_b20", 0, 0, 5},
     {"small_tau30_b50", 0, 0, 5},
-    {"small_tau30_pwr0p7", 0, 0, 5},
+    {"small_tau30_pwr0p7", 5, 0, 0},
     {"small_tau30_pwr1p5", 0, 0, 5},
-    {"small_tau60_pwr0p7", 0, 0, 5},
+    {"small_tau60_pwr0p7", 5, 0, 0},
     {"small_tau60_pwr1p5", 4, 0, 0},
     {"size_90min_3z", 5, 0, 0},
     {"size_3h_3z", 5, 0, 0},
@@ -889,7 +955,7 @@ static const e3q_exp_ff_t k_exp_ff[] = {
     {"hold_0p86", 0, 0, 0},
     {"hold_1p10", 0, 0, 0},
     {"hold_1p20", 0, 0, 0},
-    {"hold_1p10_6h", 0, 0, 4},
+    {"hold_1p10_6h", 0, 0, 0},
     {NULL, 0, 0}};
 static int s_shift_hits, s_gen;
 static bool s_fire_on = true; /* the closed-loop firings are on (KILN_E3Q_FIRE != 0) */
@@ -1328,10 +1394,14 @@ static void e3q_preset_gates(const e3q_preset_t *ps, const e3q_pre_t *P)
             if (P->clo_o[i] - P->clo_m[i] > wcl) wcl = P->clo_o[i] - P->clo_m[i];
             ch_m += P->chi_m[i], ch_o += P->chi_o[i], cl_m += P->clo_m[i], cl_o += P->clo_o[i];
         }
-        s_pool_over_x += P->over_m[i] - P->over_o[i];
-        s_pool_under_x += P->under_m[i] - P->under_o[i];
-        if (P->nl_ok[i]) s_pool_nl_x += P->nl_over[i] - P->over_o[i], s_pool_nl_n++;
-        s_pool_over_n++;
+        /* G12 (coordinator 2026-12-20): the two pwr0p7 presets ran into the guard 1/2 false trip until it was removed; they have their own per-preset pins and stay out of the
+         * pooled mean, so the ruled bound ALL@fitfail|e3y_pooled_over_excess is not loosened by the cells the false trip used to hide. */
+        if (strstr(ps->name, "_pwr0p7") == NULL) {
+            s_pool_over_x += P->over_m[i] - P->over_o[i];
+            s_pool_under_x += P->under_m[i] - P->under_o[i];
+            if (P->nl_ok[i]) s_pool_nl_x += P->nl_over[i] - P->over_o[i], s_pool_nl_n++;
+            s_pool_over_n++;
+        }
         if (-P->mlo_m[i] > wmla) wmla = -P->mlo_m[i];
     }
     const double n = (double)P->nf;
@@ -1812,6 +1882,9 @@ static void case_faults_noisy(void)
                 m1_run("big_uncoupled", &inj, 16 * 3600 + 600, &o);
                 s_e3q_seed = 0;
                 s_pwr_z1 = 1.0f;
+                s_ct12_traces++;
+                if (k_f[fi].kill_c > 0.0f && !k_f[fi].tc) /* g12study: element kills only */
+                    for (int v = 0; v < G12_NVAR; v++) { bool fz = false; for (int zz = 0; zz < G12_NZ; zz++) fz = fz || s_bu_ctx.ct12.fired[v][zz]; if (!fz) s_ct12_miss[v]++; }
                 const bool ab = o.ended && o.state == AUTOTUNE_ENGINE_ABORTED && strstr(o.reason, "zone 2") != NULL && strstr(o.reason, "element weak or dead") != NULL;
                 const bool fl = o.ended && o.state == AUTOTUNE_ENGINE_DONE && o.flags != 0u;
                 n_abort += ab ? 1 : 0;
@@ -2059,6 +2132,7 @@ static void case_e3z_g2b(void)
     }
 }
 
+
 int main(void)
 {
     {
@@ -2079,6 +2153,16 @@ int main(void)
     case_no_relay_hold();
     case_unit_f_aborts();
     case_aux();
+    printf("\n  E3Q g12study CT shadow detector over %ld E3R element-kill traces and every other e3q trace (K4 always closed, CT model 14 A, rise 0.9 s, fall 7 s, 0.25 A noise, 4 %% stale bursts):\n   N usable on-seconds:", s_ct12_traces);
+    for (int v = 0; v < G12_NVAR; v++) printf(" %5.0f", (double)k_g12_win[v]);
+    printf("\n   false fires, healthy elements:");
+    for (int v = 0; v < G12_NVAR; v++) printf(" %5d", s_ct12_false[v]);
+    printf("\n   worst delay after a kill (s):  ");
+    for (int v = 0; v < G12_NVAR; v++) printf(" %5.0f", s_ct12_delay_worst[v]);
+    printf("\n   element kills never detected: ");
+    for (int v = 0; v < G12_NVAR; v++) printf(" %5d", s_ct12_miss[v]);
+    printf("\n");
+    TEST_CHECK(s_ct12_false[3] == 0 && s_ct12_false[4] == 0, "g12study: the CT shadow detector (N = 20 and 30 usable on-seconds) never fires while every element is healthy, in any e3q trace");
     printf("\nE3Q verdict: %s (%d/%d checks passed)\n", g_test_failures == 0 ? "PASS" : "FAIL", g_test_count - g_test_failures, g_test_count);
     return g_test_failures == 0 ? 0 : 1;
 }

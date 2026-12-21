@@ -977,6 +977,18 @@ typedef struct {
     float ctn_as[MAX31856_CHANNEL_COUNT];
     float ctn_mean_a[MAX31856_CHANNEL_COUNT]; /* the window mean that last set or held this zone's ctn_mask bit (0 when clear) */
     uint8_t ctn_mask;
+    /* G12 "no current" notice (advice only; see nocur_tick() in profile_executor.c): per zone, seconds the relay has been on in a row, usable on-seconds
+     * below the CT threshold, and usable on-seconds at or above it while the notice is set. ncn_mask bit zi = notice set, ncn_seen_mask = on-current
+     * was seen this run, ncn_ok_mask = the zone has had a usable CT sample this run. k4_closed_s = how long the safety relay (K4) has been known closed.
+     * Cleared at every run start with the g3/ctn state, never by pause/resume; the notice is kept until the next start. */
+    float ncn_run_s[MAX31856_CHANNEL_COUNT];
+    float ncn_acc_s[MAX31856_CHANNEL_COUNT];
+    float ncn_clr_s[MAX31856_CHANNEL_COUNT];
+    uint8_t ncn_mask, ncn_seen_mask, ncn_ok_mask;
+    bool ncn_estop; /* L2: the E-stop flag was set when a notice bit was set */
+    float k4_closed_s;
+    bool k4_seen;
+    TickType_t k4_prev_tick;
     /* E3h: per-zone delivered on-ticks (relay actually commanded on after min-on, load cap and authority) and the
      * RUNNING tick count since the last profile_executor_at_snapshot(); stretch flag of the last tick. */
     uint16_t at_on_ticks[MAX31856_CHANNEL_COUNT];
@@ -1386,6 +1398,8 @@ void firing_stats_cache_store(uint8_t profile_id, uint32_t started_unix_s);
  * (profile_executor_relay_io.c) --------------------------------------------- */
 void apply_relay(uint8_t zi, bool want_on);
 float profile_executor_guard_commanded_duty(bool heat_blocked, float intended_duty);
+void profile_executor_ncn_run_start(void); /* L3: run start clears the no-current notice for every zone */
+float profile_executor_guard_duty_rail(uint8_t zi); /* G12: this zone's upper duty limit this tick (guards 1/2 judge at 0.85 of it) */
 float profile_executor_guard_sanity_rate(float configured_rate_c_per_min, float target_rate_c_per_s);
 float profile_executor_guard_sanity_rate_ex(float configured_rate_c_per_min, float target_rate_c_per_s,
                                             bool rate_is_stretch);

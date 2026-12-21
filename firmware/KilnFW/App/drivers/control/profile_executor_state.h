@@ -412,6 +412,7 @@ typedef struct {
     uint16_t tc_drop_s[MAX31856_CHANNEL_COUNT];
     uint8_t  tc_held_mask;   /* tcdrop L6: zones whose thermocouple reading is being held right now (RUNNING only) */
     uint8_t  tc_fall_mask;   /* tcdrop L6: zones that had a fast-fall episode this run (the notice says "reading dropped", else "dropped out") */
+    uint8_t  ct_none_mask;         /* G12: zones whose relay is on but whose CT shows no current (advice only; kept after the run ends, until the next start); bit 7 (0x80) = every zone with a usable CT shows it, at least two: name the main contactor */
     uint8_t  witness_observed_mask;
     int16_t  witness_scheduled_dwell_min;
     int16_t  witness_added_min;

@@ -681,9 +681,139 @@ static void test_tcdrop_low4_margin_baseline_not_taken_on_held_tick(void)
     TEST_CHECK(trip_at >= 0 && trip_at <= 45, "the margin trips about 20 C above the first LIVE reading (a baseline of the stale 140 C would hide the first 40 C of the rise)");
 }
 
+/* G12 phase 2: guards 1 and 2 judge only while THIS tick's commanded duty is at least 0.85 of the zone's own rail (duty_rail). */
+static bool g12_g1_dead_trips(float duty, float rail, int *tick_out)
+{
+    thermal_guard_state_t s;
+    thermal_guard_cfg_t cfg = {.max_temp_c = 1300.0f, .min_temp_c = -20.0f, .sanity_rate_c_per_min = 5.0f, .progress_window_s = 30.0f,
+                               .progress_duty_min = 0.1f};
+    thermal_guard_reset(&s);
+    thermal_guard_input_t in = base_input();
+    in.commanded_duty = duty;
+    in.duty_rail = rail;
+    in.setpoint_c = 500.0f;
+    in.measurement_c = 100.0f; /* dead element: never rises */
+    for (int i = 1; i <= 20; i++) {
+        if (thermal_guard_tick(&s, &cfg, &in)) { if (tick_out) *tick_out = i; return s.reason == THERMAL_GUARD_TRIP_HEATING_FAILED; }
+    }
+    return false;
+}
+
+static int g12_g2_run(float duty1, float duty2, int *armed_tick)
+{
+    thermal_guard_state_t s;
+    thermal_guard_cfg_t cfg = {.max_temp_c = 1300.0f, .min_temp_c = -20.0f, .sanity_rate_c_per_min = 0.5f, .wrong_dir_rate_c_per_min = 0.3f};
+    thermal_guard_reset(&s);
+    thermal_guard_input_t in = base_input();
+    in.setpoint_c = 600.0f;
+    in.measurement_c = 599.5f;
+    *armed_tick = -1;
+    for (int i = 1; i <= 40; i++) {
+        if (i > 1) in.measurement_c -= 0.06f;
+        in.commanded_duty = (i <= 13) ? duty1 : duty2; /* ticks 1..13 = first window (it closes and arms on tick 13), 14.. = the armed second window */
+        bool t = thermal_guard_tick(&s, &cfg, &in);
+        if (s.g2_armed && *armed_tick < 0) *armed_tick = i;
+        if (t) return (s.reason == THERMAL_GUARD_TRIP_WRONG_DIRECTION) ? i : -2;
+    }
+    return -1;
+}
+
+static void test_g12_at_rail(void)
+{
+    TEST_SECTION("G12 phase 2: guards 1/2 judge only at 0.85 of the zone's own rail, this tick");
+    int t = -1;
+    TEST_CHECK(!g12_g1_dead_trips(0.20f, 0.0f, &t), "g1: duty 0.2 with the rail unset (1.0) is not judged (needs 0.85)");
+    TEST_CHECK(g12_g1_dead_trips(0.20f, 0.20f, &t), "g1: a zone capped at 0.2 that sits at its rail and does not rise is still caught");
+    TEST_CHECK(!g12_g1_dead_trips(0.84f, 1.0f, &t) && g12_g1_dead_trips(0.85f, 1.0f, &t), "g1: the boundary is 0.85 of the rail (0.84 no, 0.85 yes)");
+    TEST_CHECK(g12_g1_dead_trips(0.50f, 0.50f, &t), "g1: configured cap 0.5, duty at the cap: caught (a cap below 0.85 is judged at its own rail)");
+    TEST_CHECK(g12_g1_dead_trips(0.43f, 0.50f, &t) && !g12_g1_dead_trips(0.42f, 0.50f, &t), "g1: cap 0.5: 0.425 of duty is the boundary");
+    TEST_CHECK(!g12_g1_dead_trips(0.60f, 0.70f, &t) == (0.60f < 0.85f * 0.70f), "g1: cap 0.7, duty 0.6 is 0.857 of the rail: judged");
+    TEST_CHECK(g12_g1_dead_trips(1.0f, NAN, &t) && g12_g1_dead_trips(1.0f, -1.0f, &t) && g12_g1_dead_trips(1.0f, 2.0f, &t), "g1: an unset, NaN, negative or above-1 rail reads as 1.0");
+    TEST_CHECK(!g12_g1_dead_trips(NAN, 1.0f, &t), "g1: NaN duty is not at the rail");
+    int armed = -1;
+    TEST_CHECK(g12_g2_run(1.0f, 1.0f, &armed) == 25 && armed == 13, "g2 baseline: arms at tick 13, trips at tick 25 at the rail");
+    TEST_CHECK(g12_g2_run(0.80f, 0.80f, &armed) == -1 && armed == -1, "g2: duty 0.8 never arms and never trips");
+    TEST_CHECK(g12_g2_run(1.0f, 0.80f, &armed) == -1 && armed == 13, "g2: armed at the rail, but the second window needs it too: duty 0.8 then does not trip");
+    TEST_CHECK(g12_g2_run(0.80f, 1.0f, &armed) != 13 && armed == 25, "g2: below the rail in the first window it does not arm at tick 13 (the next window, at the rail, arms at tick 25)");
+    /* the CT must never relieve or delay guard 1: a frozen thermocouple (duty 1.0, reading flat) trips at the same tick with and without current evidence */
+    for (int ct = 0; ct < 2; ct++) {
+        thermal_guard_state_t s;
+        thermal_guard_cfg_t cfg = {.max_temp_c = 1300.0f, .min_temp_c = -20.0f, .sanity_rate_c_per_min = 0.5f};
+        thermal_guard_reset(&s);
+        thermal_guard_input_t in = base_input();
+        in.setpoint_c = 1000.0f;
+        in.measurement_c = 300.0f;
+        in.commanded_duty = 1.0f;
+        if (ct) { in.ct_evidence = true; in.ct_veto = true; in.ct_current_a = 14.0f; in.ct_weld_threshold_a = 3.0f; }
+        int trip = -1;
+        for (int i = 1; i <= 120 && trip < 0; i++) {
+            in.measurement_c = 300.0f + ((i % 2) ? 0.15f : -0.15f); /* frozen with small noise */
+            if (thermal_guard_tick(&s, &cfg, &in)) trip = i;
+        }
+        static int trip_no_ct = -2;
+        if (!ct) trip_no_ct = trip;
+        TEST_CHECK(trip > 0 && s.reason == THERMAL_GUARD_TRIP_HEATING_FAILED, ct ? "frozen TC with CT current present: guard 1 still trips" : "frozen TC, no CT: guard 1 trips");
+        if (ct) TEST_CHECK(trip == trip_no_ct, "current flowing never excuses a thermocouple that does not move: same trip tick with and without CT");
+    }
+}
+
+/* M2: a guard 1 window is judged only if EVERY tick of it was at or above 0.85 of that tick's rail. Returns the tick guard 1 tripped (-1 none) for a dead
+ * element whose duty is `low` on ticks 1..(lowticks) and 1.0 afterwards (rail 1.0). */
+static int g12_m2_run(float low, int lowticks, int nticks)
+{
+    thermal_guard_state_t s;
+    thermal_guard_cfg_t cfg = {.max_temp_c = 1300.0f, .min_temp_c = -20.0f, .sanity_rate_c_per_min = 5.0f, .progress_window_s = 30.0f, .progress_duty_min = 0.1f};
+    thermal_guard_reset(&s);
+    thermal_guard_input_t in = base_input();
+    in.duty_rail = 1.0f;
+    in.setpoint_c = 500.0f;
+    in.measurement_c = 100.0f;
+    for (int i = 1; i <= nticks; i++) {
+        in.commanded_duty = (i <= lowticks) ? low : 1.0f;
+        if (thermal_guard_tick(&s, &cfg, &in)) return s.reason == THERMAL_GUARD_TRIP_HEATING_FAILED ? i : -2;
+    }
+    return -1;
+}
+
+static void test_g12_phase2(void)
+{
+    /* M2 (measured and NOT shipped, docs/sim/GUARD12_STUDY.md): judging a window only if every tick of it was at the rail delayed every real fault row by whole windows
+     * (half-power hold +900..1500 s, frozen noisy ramp +860 s), so the gate stays the closing tick: a window that closes on a rail tick is judged on its whole rise. */
+    int base = g12_m2_run(1.0f, 0, 100);
+    TEST_CHECK(base > 0, "a dead element at the rail trips guard 1");
+    TEST_CHECK(g12_m2_run(0.5f, base - 1, base) == base, "a window spent at 0.5 that closes on one tick at the rail is judged on its whole rise (the closing-tick gate)");
+    TEST_CHECK(g12_m2_run(0.5f, base, base) == -1, "a window wholly at 0.5 (rail 1.0) is not judged");
+    /* settle at the test temperature: moderate duty, slow rise, outside the band: no guard 1; the same zone with a dead element at the rail trips */
+    {
+        thermal_guard_state_t s;
+        thermal_guard_cfg_t cfg = {.max_temp_c = 1300.0f, .min_temp_c = -20.0f, .sanity_rate_c_per_min = 0.5f, .progress_duty_min = 0.1f};
+        thermal_guard_reset(&s);
+        thermal_guard_input_t in = base_input();
+        in.duty_rail = 1.0f; /* executor producer: the rail is the controller's own upper limit */
+        in.setpoint_c = 910.0f;
+        bool tripped = false;
+        for (int i = 1; i <= 360 && !tripped; i++) { /* 1 h at 10 s: reading rises 0.16 C/min at duty 0.5 */
+            in.measurement_c = 880.0f + 0.16f / 6.0f * (float)i;
+            in.commanded_duty = 0.5f;
+            tripped = thermal_guard_tick(&s, &cfg, &in);
+        }
+        TEST_CHECK(!tripped, "settle at moderate duty rising slower than the required rate: no guard 1");
+        thermal_guard_reset(&s);
+        int t = -1;
+        for (int i = 1; i <= 360 && t < 0; i++) {
+            in.measurement_c = 880.0f + 0.16f / 6.0f * (float)i;
+            in.commanded_duty = 1.0f;
+            if (thermal_guard_tick(&s, &cfg, &in)) t = i;
+        }
+        TEST_CHECK(t > 0 && s.reason == THERMAL_GUARD_TRIP_HEATING_FAILED, "the same zone with a dead element at the rail: guard 1 as before");
+    }
+}
+
 void run_test_thermal_guard(void)
 {
     TEST_SECTION("thermal_guard");
+    test_g12_at_rail();
+    test_g12_phase2();
     g4c_tests();
     g4tail_tests();
     g4tail_review_tests();
@@ -968,6 +1098,7 @@ void run_test_thermal_guard(void)
         in.setpoint_c = 500.0f;
         in.measurement_c = 20.0f;
         in.commanded_duty = 0.55f; /* below the G1 relief duty (0.6, owner 2026-12-17) */
+        in.duty_rail = 0.55f; /* G12: the zone is at its own rail (guards 1/2 judge at 0.85 of it) */
         in.dt_s = 1.0f;
         thermal_guard_tick(&s, &cfg, &in);
         in.dt_s = 300.0f;
@@ -2337,6 +2468,7 @@ void run_test_thermal_guard(void)
         thermal_guard_reset(&s);
         thermal_guard_input_t in = base_input();
         in.commanded_duty = 0.2f;
+        in.duty_rail = 0.2f; /* G12: guard 1 judges only at 0.85 of the zone's rail; a zone capped at 0.2 sits at its rail */
         in.setpoint_c = 500.0f;
         in.measurement_c = 100.0f; /* dead element: never rises */
         bool tripped = false;
@@ -2519,6 +2651,7 @@ void run_test_thermal_guard(void)
             in.setpoint_c = 500.0f;
             in.measurement_c = 20.0f;
             in.commanded_duty = 0.55f; /* below the G1 relief duty (0.6, owner 2026-12-17) */
+            in.duty_rail = 0.55f; /* G12: at its own rail */
             bool tripped = false;
             for (int i = 0; i < 30 && !tripped; i++) { /* 300s = 5 x 60s window */
                 in.measurement_c += rise_per_tick_c;
@@ -3155,9 +3288,11 @@ void run_test_thermal_guard(void)
             in.setpoint_c = 500.0f;
             in.measurement_c = 20.0f;
             in.commanded_duty = duty0[k];
+            in.duty_rail = duty0[k]; /* G12/M2: every tick of the window is at that tick's own rail (this table tests the relief rule, not the gate) */
             in.dt_s = 1.0f;
             (void)thermal_guard_tick(&s, &cfg, &in);
             in.commanded_duty = duty[k];
+            in.duty_rail = duty[k]; /* G12: the closing tick is at its own rail */
             in.dt_s = 300.0f;
             in.measurement_c = 20.0f + rise[k];
             bool tripped = thermal_guard_tick(&s, &cfg, &in);

@@ -29,6 +29,7 @@
 #include "esp_err.h"
 
 #include "sim_plant.h"
+#include "g12_ct_probe.h"
 #include "sim_kiln_presets.h"
 #include "sim_autotune_fake_exec.h"
 #include "../drivers/control/thermal_guard.h"
@@ -108,13 +109,16 @@ typedef struct {
     long tick;
     float raw_true[NZ], last_q[NZ];   /* the undisturbed reading (what a separate J7 would read); the previous tick's */
     struct { bool on; int kind; long t0, dur, period; float step_c, amb_c; uint8_t zmask; float held[NZ]; } tcd;
+    int frz_zone;         /* g12study: blind thermocouple: this zone's reading is frozen at frz_c (+ frz_noise sigma, C) from the injection on (-1 none) */
+    float frz_c, frz_noise;
+    uint32_t frz_rng;
 } cmp_ctx_t;
 enum { TCD_OPEN = 1, TCD_STEP = 2, TCD_AMB = 3, TCD_STALE = 4 };
 #define TCD_STALE_HOLD_S 3  /* MAX31856_CONTROL_MAX_AGE_MS 3000: a sample up to 3 s old is still used */
 static void cmp_init(cmp_ctx_t *c, cmp_mode_t mode, float tau_s)
 {
     memset(c, 0, sizeof(*c));
-    c->mode = mode, c->tau_s = tau_s, c->short_zone = -1;
+    c->mode = mode, c->tau_s = tau_s, c->short_zone = -1, c->frz_zone = -1;
 }
 /* tau(T) through two points (t1, tau1), (t2, tau2) on 1/tau = a + b T_K^3 */
 static void cmp_sched_from_points(cmp_ctx_t *c, double t1, double tau1, double t2, double tau2)
@@ -150,6 +154,11 @@ static float cmp_hook(void *vc, int z, float q, float dt)
         }
     }
     c->last_q[z] = c->raw_true[z];
+    if (z == c->frz_zone) {
+        float n = 0.0f;
+        if (c->frz_noise > 0.0f) { float s = 0.0f; for (int k = 0; k < 6; k++) { c->frz_rng = c->frz_rng * 1664525u + 1013904223u; s += (float)((c->frz_rng >> 8) & 0xFFFFFF) / 16777216.0f; } n = (s - 3.0f) * 1.4142f * c->frz_noise; }
+        q = c->frz_c + n;
+    }
     c->raw[z] = q;
     c->lead[z] = 0.0f;
     if (c->mode == CMP_FIXED) {
@@ -248,6 +257,7 @@ typedef struct {
     float hq[NZ][HIST_N];
     uint8_t hon[NZ][HIST_N];
     float margin_c[NZ]; /* latched prototype margin, 0 = production */
+    g12_ct_t ct12;          /* g12study: the shadow "heat commanded, no current" detector and its CT model */
     /* firings only (M4): the production guard 3 wiring after an accepted autotune result: response time = the identified
      * dead time, full-power rate = the model at the zone temperature (profile_executor.c guard3_*) */
     bool prod_map;
@@ -257,6 +267,8 @@ typedef struct {
     bool own_lead;          /* the post-schedule loop steps the lead itself (the session has ended: no tick info) */
 } gctx_t;
 static double s_dump_t0, s_dump_t1;
+static int s_ct12_false_tot[G12_NVAR];
+static long s_ct12_usable_s, s_ct12_runs;
 static int (*s_phase_fn)(void); /* the engine's all-zones phase (-1 none); set once the engine is included */
 static float s_rl_lead_max;         /* its maximum over the relay phase of this bring-up */
 static float robust_h(const float *ring, int pos, int n)
@@ -284,6 +296,8 @@ static float mirror_drift_band(float lock_band_c, bool extend, float lead_c)
     if (off > 30.0f) off = 30.0f;
     return ((extend && ext > 25.0f) ? ext : 25.0f) + off;
 }
+static bool s_g12_env_nogate(void) { static int v = -1; if (v < 0) v = getenv("KILN_G12_NOGATE") ? 1 : 0; return v == 1; } /* env: the whole run with the unmodified guards */
+static bool s_g12_nogate = false; /* guard 1/2 duty-at-rail gate off (the unmodified-guard baseline), for the comparison tables only */
 static void gctx_init(gctx_t *g, int nz, cmp_ctx_t *cmp, float pico_tau, const sfe_zone_t *z)
 {
     memset(g, 0, sizeof(*g));
@@ -308,6 +322,7 @@ static void gctx_init(gctx_t *g, int nz, cmp_ctx_t *cmp, float pico_tau, const s
     g->last_cmd_on_t = -1e9;
     g->first_trip_t = -1.0;
     g->ct_weld_t = g->ct_dead_t = -1.0;
+    g12_ct_init(&g->ct12, 7u, 3.0f, 3.0f);
     g->cool_t0 = 1e18;
     for (int i = 0; i < NZ; i++) g->last_on_t[i] = -1e9;
     for (int i = 0; i < NZ; i++) g->elem_frac[i] = 1.0f;
@@ -356,6 +371,26 @@ static void gctx_event(gctx_t *g, double t, int zone, int reason, bool pico, con
     }
     if (s_verbose) printf("    TRIP t=%.0f s %s zone %d reason %d (engine phase %d): %s\n", t, pico ? "PICO" : "ESP", zone, reason, s_phase_fn ? s_phase_fn() : -1, detail);
 }
+/* G12 round 2 plateau study: KILN_G12_DUMP=1 prints 5 minute bins (all zones: controller reading, true sensor node, mean duty, effective setpoint, schedule flags) for the firing that part_blind_tc marks (mode 1: 12600..19800 s of the first real-rate tube row; mode 2: the 5 minute bins after the injection of the frozen ramp row) */
+static int s_dump_mode;
+static void dump_bins(gctx_t *g, float t_s, const float sp[SFE_MAX_ZONES], const float rd[SFE_MAX_ZONES], const float duty[SFE_MAX_ZONES])
+{
+    static double a_rd[NZ], a_s[NZ], a_du[NZ], a_sp[NZ];
+    static int n;
+    if (s_dump_mode == 0 || g->st == NULL) return;
+    const sfe_tick_info_t *ti = sfe_tick_info();
+    for (int i = 0; i < NZ; i++) { a_rd[i] += rd[i]; a_s[i] += g->st->zone[i].sensor_node_c; a_du[i] += duty[i]; a_sp[i] += sp[i]; }
+    n++;
+    if (n < 300) return;
+    bool show = s_dump_mode == 1 ? (t_s >= 12600.0f && t_s <= 19800.0f) : (g->arm_t < 1e17 && t_s - g->arm_t <= 3600.0);
+    if (show) {
+        printf("DUMP%d t=%5.0f lock=%d stretch=%d arrwait=%d dwell=%d |", s_dump_mode, t_s, ti->ramp_lock_held, ti->stretched, ti->arrival_waiting, ti->dwelling);
+        for (int i = 0; i < NZ; i++) printf(" z%d rd %.1f S %.1f du %.2f sp %.1f |", i, a_rd[i] / n, a_s[i] / n, a_du[i] / n, a_sp[i] / n);
+        printf("\n");
+    }
+    for (int i = 0; i < NZ; i++) a_rd[i] = a_s[i] = a_du[i] = a_sp[i] = 0.0;
+    n = 0;
+}
 static void guard_trace(void *vctx, float t_s, const float sp[SFE_MAX_ZONES], const float rd_in[SFE_MAX_ZONES], const float duty[SFE_MAX_ZONES],
                         const bool relay[SFE_MAX_ZONES])
 {
@@ -375,6 +410,7 @@ static void guard_trace(void *vctx, float t_s, const float sp[SFE_MAX_ZONES], co
     if (g == &s_bu_g) s_bu_res = fx_result();
     g->t_now = t_s;
     for (int i = 0; i < g->nz; i++) g->rd[i] = rd[i], g->sp[i] = sp[i];
+    dump_bins(g, t_s, sp, rd, duty);
     float raw[NZ];
     if (fabsf(t_s - 1500.0f) < 0.5f) { for (int i = 0; i < g->nz; i++) g->raw1500[i] = g->cmp ? g->cmp->raw[i] : rd[i]; g->sp1500 = sp[0]; }
     bool any_cmd = false, any_on = false;
@@ -484,6 +520,7 @@ static void guard_trace(void *vctx, float t_s, const float sp[SFE_MAX_ZONES], co
         bool pok[NZ];
         for (int k = 0; k < g->nz; k++) pok[k] = isfinite(raw[k]) && !(s_tcd.active && s_tcd.rt[k]); /* peer_ok = valid && !rt_active, profile_executor.c */
         in.sensor_ok = isfinite(raw[i]), in.measurement_c = raw[i], in.setpoint_c = sp[i], in.commanded_duty = duty[i], in.dt_s = 1.0f;
+        in.duty_rail = (s_g12_nogate || s_g12_env_nogate()) ? duty[i] : 0.0f; /* g12study: s_g12_nogate reproduces the guards as they were before the duty-at-rail gate (every tick at its own rail) */
         in.lead_c = g->cmp ? g->cmp->lead[i] : 0.0f;
         in.response_time_s = resp_s;
         in.full_power_rate_c_per_min = full_rate;
@@ -516,6 +553,11 @@ static void guard_trace(void *vctx, float t_s, const float sp[SFE_MAX_ZONES], co
         g->prev_sp[i] = sp[i];
     }
     g->have_prev = true;
+    { /* g12study: one second of the CT model and the shadow detector (K4 closed until the first trip opens it) */
+        bool rl[G12_NZ] = {false};
+        for (int i = 0; i < g->nz && i < G12_NZ; i++) rl[i] = relay[i];
+        g12_ct_step(&g->ct12, (double)t_s, g->nz, rl, g->elem_frac, !g->tripped);
+    }
     /* Pico: own TC = J7 = the middle zone's TC (raw), its own sheath lead; zones 0/2 over the link */
     safety_guard_input_t pi;
     memset(&pi, 0, sizeof(pi));
@@ -851,7 +893,7 @@ static void run_autotune(int ci)
     a->ran = true;
     a->g = s_bu_g;
     /* the engine stub's sheath tau (set from the template) reaches the relay phase: with a tube configured it saw a lead */
-    if (sc->cmp == CMP_FIXED && sc->tau > 0.0f) {
+    if (sc->cmp == CMP_FIXED && sc->tau > 0.0f && getenv("KILN_TUBE_CTOT") == NULL) { /* stock plant only: at the real (3x slower) rate the 16 h budget ends before the relay */
         TEST_CHECK((a->o.flags & AUTOTUNE_AZ_FLAG_RELAY_DONE) != 0u, "tube tau 60: the all-zones relay phase finished (RELAY_DONE)");
         TEST_CHECK(s_rl_lead_max > 0.5f, "tube tau 60: the relay phase saw a non-zero sheath lead");
     }
@@ -907,10 +949,10 @@ static bool gains_for(int ci, sfe_zone_t z[SFE_MAX_ZONES], bool *fz_on)
 /* ================================================================================================================
  * Closed-loop firing with faults (sfe stepwise), guards, truth and cone tracking
  * ================================================================================================================ */
-typedef enum { F_NONE = 0, F_WELD, F_WELD_ALL, F_DEAD, F_K4_OPEN, F_TC_OUT, F_TC_SHORT, F_TCD, F_LID } fault_t;
+typedef enum { F_NONE = 0, F_WELD, F_WELD_ALL, F_DEAD, F_K4_OPEN, F_TC_OUT, F_TC_SHORT, F_TCD, F_LID, F_TC_FROZEN, F_TC_FROZEN_NOISY, F_HALF } fault_t;
 static const char *fault_name(fault_t f)
 {
-    static const char *n[] = {"none", "welded SSR", "all SSRs stuck on", "dead element", "K4 open (all heat lost)", "TC pulled out", "TC shorted at head", "reading disturbance (tcdrop)", "lid open (extra loss on every zone)"};
+    static const char *n[] = {"none", "welded SSR", "all SSRs stuck on", "dead element", "K4 open (all heat lost)", "TC pulled out", "TC shorted at head", "reading disturbance (tcdrop)", "lid open (extra loss on every zone)", "TC frozen (exact)", "TC frozen (+0.3 C noise)", "half-power zone (one of two elements open)"};
     return n[f];
 }
 typedef struct {
@@ -947,6 +989,8 @@ typedef struct {
     float g5_max;                                /* any zone, whole run: raw + max(0, lead), what guard 5 and S1 compare */
     int false_trips;                             /* trips before injection */
     double ct_weld_delay, ct_dead_delay;         /* prototype CT evidence: seconds after injection, < 0 none */
+    double ct12_delay[G12_NVAR];                 /* g12study shadow detector: seconds after injection of its first fire (any zone), < 0 none */
+    int ct12_false[G12_NVAR];                    /* ... and fires before the injection (or in a run with none): false positives */
     gctx_t g;
     /* cone */
     /* nodes: 0 S (true field), 1 measured reading, 2 @C (cone node), 3 @L (load node), 4 controller reading. Offset (cones) at the END OF THE
@@ -1182,6 +1226,8 @@ static void firing(const study_cfg_t *sc, const sfe_zone_t z[SFE_MAX_ZONES], boo
                     cmp.tcd.on = true, cmp.tcd.kind = fs->tcd_kind, cmp.tcd.step_c = fs->tcd_step_c, cmp.tcd.dur = fs->tcd_dur_s, cmp.tcd.zmask = fs->tcd_zmask, cmp.tcd.period = fs->tcd_period_s;
                     cmp.tcd.amb_c = pc->zone[fz].plant.ambient_c, cmp.tcd.t0 = cmp.tick + 1; /* from the next reading */
                     break;
+                case F_HALF: sim_kiln_inject_element_weak(st, pc, fz, 0.5f); g.elem_frac[fz] = 0.5f; break;
+                case F_TC_FROZEN: case F_TC_FROZEN_NOISY: cmp.frz_zone = fz, cmp.frz_c = cmp.raw[fz], cmp.frz_noise = fs->f == F_TC_FROZEN_NOISY ? 0.3f : 0.0f, cmp.frz_rng = 99u; break;
                 default: break;
                 }
             }
@@ -1308,6 +1354,18 @@ static void firing(const study_cfg_t *sc, const sfe_zone_t z[SFE_MAX_ZONES], boo
     for (int k = 0; k < g.n_ev; k++) if (g.ev[k].t < (o->injected ? o->inj_t : 1e18)) o->false_trips++;
     o->ct_weld_delay = (o->injected && g.ct_weld_t >= 0.0) ? g.ct_weld_t - o->inj_t : -1.0;
     o->ct_dead_delay = (o->injected && g.ct_dead_t >= 0.0) ? g.ct_dead_t - o->inj_t : -1.0;
+    for (int v = 0; v < G12_NVAR; v++) {
+        o->ct12_delay[v] = -1.0;
+        for (int zz = 0; zz < NZ; zz++) {
+            const double ft = g.ct12.fire_t[v][zz];
+            if (ft < 0.0) continue;
+            if (o->injected && ft >= o->inj_t) { if (o->ct12_delay[v] < 0.0 || ft - o->inj_t < o->ct12_delay[v]) o->ct12_delay[v] = ft - o->inj_t; }
+            else o->ct12_false[v]++;
+        }
+        s_ct12_false_tot[v] += o->ct12_false[v];
+    }
+    for (int zz = 0; zz < NZ; zz++) s_ct12_usable_s += g.ct12.usable_s[zz];
+    s_ct12_runs++;
     if (o->t_at_peak_sp >= 0.0 && o->t_end > 0.0) o->hold_actual = o->t_end - o->t_at_peak_sp;
     { float mx = -1e9f; for (int i = 0; i < nzr; i++) if (rip_max[i] - rip_min[i] > mx) mx = rip_max[i] - rip_min[i]; o->s_ripple_p2p = mx; }
     o->g = g;
@@ -1843,6 +1901,210 @@ static void part_partial_weld(void)
     TEST_CHECK(first_exact > 0.0 && first_exact < 1.0, "g4cool: a half-power weld during a programmed cool trips guard 4 within an hour with the exact model");
 }
 
+/* g12study: a BLIND thermocouple while the heat is delivered: the zone's reading is frozen at its value at the injection (exact = bit-identical; +0.3 C noise = a reading that
+ * wiggles, which defeats guard 7) while its element keeps its duty and the true field runs away. Injected at 300 C on the 150 C/h ramp and at 1200 C in a 1 h hold; each with the
+ * production CT path off and on (CT on: the zone's CT reads on-current, the guard 3 inputs are filled; guards 1/2 must not change). One firing per row, the first trip opens K4.
+ * The counterfactual "current present relieves guards 1/2" is impossible by construction (no guard input reads the notice) and is pinned by test_thermal_guard.c / the never-gates source scan. */
+static void part_blind_tc(void)
+{
+    printf("\n## Part 2b4 (g12study): blind thermocouple, element delivering heat (zone 0 reading frozen at the injection; 1200 C hold = 1 h hold, then a programmed 500 C/h cool)\n");
+    printf("\n| config | reading | injected at | CT | detected by | delay (s) | true field at trip (C) | element at trip (C) | reading at trip (C) | max true field before the cut (C) | max true field after cut (C) | false trips before |\n|---|---|---|---|---|---|---|---|---|---|---|---|\n");
+    static const int cfgs[] = {0, 3};
+    static const struct { fault_t f; const char *rd; } kinds[] = {{F_TC_FROZEN, "frozen exact"}, {F_TC_FROZEN_NOISY, "frozen +0.3 C noise"}};
+    static const struct { float at_c; bool at_peak; const char *name; } sc[] = {{300.0f, false, "300 C ramp"}, {0.0f, true, "1200 C hold (frozen at the hold start, reading = setpoint)"}, {1150.0f, false, "1150 C on the last ramp, then the 1200 C hold (reading 50 C low, duty high)"}};
+    for (size_t cc = 0; cc < sizeof(cfgs) / sizeof(cfgs[0]); cc++) {
+        const int ci = cfgs[cc];
+        const at_out_t *a = &s_at_out[ci];
+        if (!a->ran) continue;
+        sfe_zone_t z[SFE_MAX_ZONES];
+        bool fz_on;
+        if (!gains_for(ci, z, &fz_on)) continue;
+        sfe_seg_t seg[6];
+        const int ns = sched_build(false, 150.0f, 1200.0f, 3600.0f, 500.0, seg);
+        for (size_t ki = 0; ki < 2; ki++) for (size_t si = 0; si < 3; si++) for (int ct = 0; ct < 2; ct++) {
+            fault_spec_t fs = {kinds[ki].f, 0, sc[si].at_c, sc[si].at_peak, false, 0.0f};
+            fire_out_t o;
+            s_dump_mode = (getenv("KILN_G12_DUMP") && ci == 3 && ct == 0 && ((ki == 0 && si == 1) || (ki == 1 && si == 0))) ? (ki == 0 ? 1 : 2) : 0;
+            s_ct_force = ct != 0;
+            firing(&k_cfgs[ci], z, fz_on, seg, ns, &fs, 1800.0, -1, 60.0, &o);
+            s_ct_force = false;
+            s_dump_mode = 0;
+            if (!o.injected) { printf("| %s | %s | %s | %s | (not injected) |\n", k_cfgs[ci].name, kinds[ki].rd, sc[si].name, ct ? "on" : "off"); continue; }
+            if (!o.tripped) { printf("| %s | %s | %s | %s | NOT DETECTED | - | - | - | - | %.0f | - | %d |\n", k_cfgs[ci].name, kinds[ki].rd, sc[si].name, ct ? "on" : "off", (double)o.s_max, o.false_trips); }
+            else printf("| %s | %s | %s | %s | %s%s z%d | %.0f | %.0f | %.0f | %.0f | %.0f | %.0f | %d |\n", k_cfgs[ci].name, kinds[ki].rd, sc[si].name, ct ? "on" : "off", o.trip_pico ? "PICO " : "ESP ",
+                         o.trip_pico ? pico_reason_name(o.trip_reason) : esp_reason_name(o.trip_reason), o.trip_zone, o.trip_t, (double)o.s_at_trip, (double)o.e_at_trip, (double)o.rd_at_trip, (double)o.s_max, (double)o.s_max_post, o.false_trips);
+            if (o.false_trips > 0) { printf("    (pre-injection trips of the row above, injected at %.0f s)\n", o.inj_t); print_trips(&o.g, o.inj_t); }
+            /* KNOWN GAP (measured, reported, not gated): a noisy-frozen reading AT the setpoint of a hold (si 1) is invisible to every ESP guard (inside the arrival band, not falling, g7 beaten by the noise) and
+             * only Pico S2 stops it, after about 6000 s and up to 1415 C true field. Every other row must be caught by an ESP guard before the true field leaves its fault temperature by 100 C. */
+            /* pinned noisy-frozen rows (ct off; the CT-on row is the same trip): delay (s) and the highest true field (C), by plant rate. Stock plant only: guard 1 at the rail. si 1 at stock rate is the known gap below. */
+            if (kinds[ki].f == F_TC_FROZEN_NOISY && (ci == 0 || ci == 3)) {
+                const bool real = getenv("KILN_TUBE_CTOT") != NULL;
+                static const double pin_t[2][3] = {{965, 0, 978}, {1003, 0, 868}}; /* stock plant, [ci==3][si]: guard 1 at the rail */
+                static const double pin_c[2][3] = {{424, 0, 1209}, {427, 0, 1203}};
+                const double et = real ? 0.0 : pin_t[ci == 3 ? 1 : 0][si], ec = pin_c[ci == 3 ? 1 : 0][si]; /* real rate: no pin, see known_gap */
+                if (et > 0.0) TEST_CHECK(o.tripped && !o.trip_pico && fabs(o.trip_t - et) <= 0.03 * et + 20.0 && (double)o.s_max <= ec + 15.0, "g12study: pinned row: a noisy-frozen thermocouple trips guard 1 at the pinned delay with the pinned true field (3 percent + 20 s, +15 C)");
+            }
+            /* real rate (KILN_TUBE_CTOT): a noisy-frozen reading is the known gap at every row (guard 1 does not judge below 0.85 of the rail; the flat-reading rule that closed it was dropped, ROADMAP) */
+            const bool known_gap = kinds[ki].f == F_TC_FROZEN_NOISY && (si == 1 || getenv("KILN_TUBE_CTOT") != NULL);
+            if (!known_gap) {
+                /* exact freeze: guard 7 within 1100 s; noisy freeze: guard 1 (railed duty), within 3300 s (stock plant) */
+                TEST_CHECK(o.tripped && !o.trip_pico && o.trip_t <= (kinds[ki].f == F_TC_FROZEN_NOISY ? 3300.0 : 1100.0), "g12study: a blind (frozen) thermocouple is stopped by an ESP guard (exact: 1100 s, noisy: 3300 s; ramp 300 C, last ramp to a 1200 C hold; CT off and on)");
+                TEST_CHECK(o.s_max <= (si == 0 ? 300.0f : si == 1 ? 1200.0f : 1150.0f) + 150.0f, "g12study: the blind-thermocouple runaway stays within 150 C of the injection temperature");
+            } else {
+                TEST_CHECK(o.tripped, "g12study: the known-gap row (noisy-frozen reading at a hold setpoint) is still stopped by some guard eventually");
+            }
+        }
+    }
+}
+
+/* g12study item 2: how soon does current evidence show "heat commanded, no current" for a dead element, an open zone relay and an open main contactor (K4), on the owner kiln with the production
+ * schedule; the shadow detector (g12_ct_probe.h) at cumulative usable on-seconds N = 5..60. Delays are seconds after the injection of the first fire (any zone); none = never. */
+static void part_ct_dead(void)
+{
+    printf("\n## Part 2b5 (g12study): CT evidence for 'heat commanded, no current' (shadow detector, cumulative usable relay-on seconds N; CT model 14 A, rise 0.9 s, fall 7 s, noise 0.25 A, 4 %% stale bursts of 1-4 s; threshold 3 A, 3 s K4 holdoff)\n");
+    printf("\n| config | fault | injected at | thermal guard that tripped (delay s) | N=5 | N=10 | N=15 | N=20 | N=30 | N=45 | N=60 | false fires before |\n|---|---|---|---|---|---|---|---|---|---|---|---|\n");
+    const int ci = 3; /* tube, tau(T) */
+    const at_out_t *a = &s_at_out[ci];
+    if (!a->ran) return;
+    sfe_zone_t z[SFE_MAX_ZONES];
+    bool fz_on;
+    if (!gains_for(ci, z, &fz_on)) return;
+    static const struct { fault_t f; float at_c; bool at_peak; const char *name; } fl[] = {
+        {F_DEAD, 300.0f, false, "300 C ramp"}, {F_DEAD, 900.0f, false, "900 C ramp"}, {F_DEAD, 0.0f, true, "1 h hold at 1200 C"},
+        {F_K4_OPEN, 300.0f, false, "300 C ramp"}, {F_K4_OPEN, 0.0f, true, "1 h hold at 1200 C"},
+    };
+    sfe_seg_t seg[6];
+    const int ns = sched_build(false, 150.0f, 1200.0f, 3600.0f, 500.0, seg);
+    for (size_t k = 0; k < sizeof(fl) / sizeof(fl[0]); k++) {
+        fault_spec_t fs = {fl[k].f, 0, fl[k].at_c, fl[k].at_peak, false, 0.0f};
+        fire_out_t o;
+        firing(&k_cfgs[ci], z, fz_on, seg, ns, &fs, 600.0, -1, 60.0, &o);
+        if (!o.injected) { printf("| %s | %s | %s | (not injected) |\n", k_cfgs[ci].name, fault_name(fl[k].f), fl[k].name); continue; }
+        char th[64];
+        if (o.tripped) snprintf(th, sizeof(th), "%s%s (%.0f)", o.trip_pico ? "PICO " : "ESP ", o.trip_pico ? pico_reason_name(o.trip_reason) : esp_reason_name(o.trip_reason), o.trip_t);
+        else snprintf(th, sizeof(th), "none");
+        printf("| %s | %s | %s | %s |", k_cfgs[ci].name, fault_name(fl[k].f), fl[k].name, th);
+        int fsum = 0;
+        for (int v = 0; v < G12_NVAR; v++) { if (o.ct12_delay[v] >= 0.0) printf(" %.0f |", o.ct12_delay[v]); else printf(" none |"); fsum += o.ct12_false[v]; }
+        printf(" %d |\n", fsum);
+        TEST_CHECK(o.ct12_delay[3] >= 0.0 && o.ct12_delay[3] < 120.0, "g12study: the CT shadow detector (N = 20) shows a dead element / open K4 within 120 s of the injection");
+    }
+}
+
+/* G12 phase 2: a zone that is truly failing but not dead: one of its two elements opens (half power), on a ramp (300 C) and at a hold (the peak), on a small, a medium and a large preset (+ the owner kiln),
+ * with the duty-at-rail gate (production) and without (the guards as they were). The mirror guards trip on the true duty; the delay and the true over-temperature must not get worse. */
+static void part_half_power(void)
+{
+    printf("\n## Part 2b8 (g12study phase 2): half-power zone (one of two elements opens), guards 1/2 with the duty-at-rail gate (gate) against the unmodified guards (base)\n");
+    printf("\n| preset | injected at | guards | tripped by (delay s) | true field max (C) | cone/peak reached |\n|---|---|---|---|---|---|\n");
+    static const char *const pn[] = {"small_tau30", "size_90min_3z", "size_3h_3z"};
+    static const struct { bool at_peak; float at_c; const char *name; } where[] = {{false, 300.0f, "300 C ramp"}, {true, 0.0f, "hold at the peak"}};
+    sfe_seg_t seg[6];
+    const int ns = sched_build(false, 150.0f, 1000.0f, 3600.0f, 500.0, seg);
+    for (size_t pi = 0; pi < sizeof(pn) / sizeof(pn[0]); pi++) {
+        for (size_t w = 0; w < 2; w++) {
+            double delay_gate = -1.0, delay_base = -1.0, smax_gate = 0.0;
+            for (int gate = 1; gate >= 0; gate--) {
+                sfe_zone_t z[SFE_MAX_ZONES];
+                for (int i = 0; i < NZ; i++) sfe_bootstrap_zone(1000.0f, &z[i]);
+                s_preset_name = pn[pi];
+                s_g12_nogate = (gate == 0);
+                fault_spec_t fs = {F_HALF, 0, where[w].at_c, where[w].at_peak, false, 0.0f};
+                static fire_out_t o;
+                firing(&k_cfgs[0], z, false, seg, ns, &fs, 600.0, -1, 60.0, &o);
+                s_preset_name = NULL, s_g12_nogate = false;
+                char th[96];
+                if (!o.injected) { printf("| %s | %s | %s | (not injected) | | |\n", pn[pi], where[w].name, gate ? "gate" : "base"); continue; }
+                if (o.tripped) snprintf(th, sizeof(th), "%s%s (%.0f)", o.trip_pico ? "PICO " : "ESP ", o.trip_pico ? pico_reason_name(o.trip_reason) : esp_reason_name(o.trip_reason), o.trip_t);
+                else snprintf(th, sizeof(th), "none: the run finishes short");
+                printf("| %s | %s | %s | %s | %.0f | %s |\n", pn[pi], where[w].name, gate ? "gate" : "base", th, (double)o.s_max, o.tripped ? "cut" : "ran to the end");
+                if (gate) delay_gate = o.tripped ? o.trip_t : -1.0, smax_gate = o.s_max; else delay_base = o.tripped ? o.trip_t : -1.0;
+            }
+            /* a half-power zone that still keeps up with the schedule at a duty below its rail is not failing to heat: the gate lets that run finish (short, the owner rule) instead of the base guard 1 trip;
+             * one that does not keep up is at its rail and is caught exactly as before */
+            TEST_CHECK((delay_base < 0.0 || delay_gate >= 0.0) ? (delay_base < 0.0 || delay_gate <= delay_base + 1.0) : smax_gate > 900.0, "g12study: a half-power zone is caught no later than before with the duty-at-rail gate, or the run finishes (reaches 900 C)");
+        }
+    }
+}
+
+/* g12study item 2, isolated detector tests (no plant): the relay pattern of the production time-proportioning (60 s window, 10 s minimum on, a duty under 10/60 renders OFF) through the shadow
+ * detector. (1) latency of a dead element / open contactor against the duty, over 20 fault phases in the window; (2) healthy stress: the first seconds after the contactor closes, with and without the
+ * detector knowing K4's state, heavy stale ticks and CT noise, a re-closed contactor after a pause with the plausibility latch already set. */
+static void probe_pattern(double t, float duty, bool *on)
+{
+    int ton = (int)(duty * 60.0f + 0.5f);
+    if (ton < 10) ton = 0;
+    *on = ((int)t % 60) < ton;
+}
+static void part_ct_probe(void)
+{
+    printf("\n## Part 2b6 (g12study): shadow detector latency against the duty (60 s window, 10 s minimum on; element dead from a random phase; worst / median over 20 phases; seconds after the fault)\n");
+    printf("\n| duty | N=5 | N=10 | N=15 | N=20 | N=30 | N=45 | N=60 |\n|---|---|---|---|---|---|---|---|\n");
+    static const float duties[] = {0.17f, 0.25f, 0.5f, 0.75f, 1.0f};
+    double worst_n20_ge25 = 0.0;
+    for (size_t di = 0; di < sizeof(duties) / sizeof(duties[0]); di++) {
+        double w[G12_NVAR] = {0}, med[G12_NVAR][20];
+        bool miss[G12_NVAR] = {false};
+        for (int ph = 0; ph < 20; ph++) {
+            g12_ct_t c;
+            g12_ct_init(&c, 100u + (unsigned)ph, 3.0f, 3.0f);
+            const double t0 = 300.0 + (double)ph * 3.0; /* fault at 300..357 s: 5 healthy windows first, the latch is set */
+            float frac[G12_NZ] = {1.0f, 1.0f, 1.0f};
+            for (double t = 0.0; t < t0 + 900.0; t += 1.0) {
+                if (t >= t0) frac[0] = 0.0f;
+                bool on[G12_NZ] = {false};
+                probe_pattern(t, duties[di], &on[0]);
+                g12_ct_step(&c, t, 1, on, frac, true);
+            }
+            for (int v = 0; v < G12_NVAR; v++) {
+                const double d = c.fired[v][0] ? c.fire_t[v][0] - t0 : -1.0;
+                if (d < 0.0) miss[v] = true; else { med[v][ph] = d; if (d > w[v]) w[v] = d; }
+            }
+        }
+        printf("| %.2f |", (double)duties[di]);
+        for (int v = 0; v < G12_NVAR; v++) {
+            if (miss[v]) { printf(" miss |"); continue; }
+            double tmp[20];
+            memcpy(tmp, med[v], sizeof(tmp));
+            for (int a = 1; a < 20; a++) { double x = tmp[a]; int b = a - 1; while (b >= 0 && tmp[b] > x) { tmp[b + 1] = tmp[b]; b--; } tmp[b + 1] = x; }
+            printf(" %.0f / %.0f |", w[v], tmp[10]);
+            if (v == 3 && duties[di] >= 0.25f && w[v] > worst_n20_ge25) worst_n20_ge25 = w[v];
+        }
+        printf("\n");
+    }
+    TEST_CHECK(worst_n20_ge25 > 0.0 && worst_n20_ge25 < 200.0, "g12study: at a duty of 0.25 or more the N = 20 detector shows a dead element within 200 s in every fault phase");
+    printf("\n## Part 2b7 (g12study): healthy stress for the shadow detector (false fires over 4 h per row, a pause / re-close of K4 with the latch already set every 20 min)\n");
+    printf("\n| duty | K4 close latency (s) | detector knows K4 | stale p | CT noise (A) | N=5 | N=10 | N=15 | N=20 | N=30 | N=45 | N=60 |\n|---|---|---|---|---|---|---|---|---|---|---|---|\n");
+    static const struct { float lat; bool blind; float stale, noise; } st[] = {
+        {1.0f, false, 0.04f, 0.25f}, {3.0f, false, 0.04f, 0.25f}, {8.0f, false, 0.04f, 0.25f}, {3.0f, true, 0.04f, 0.25f}, {8.0f, true, 0.04f, 0.25f}, {3.0f, false, 0.30f, 0.80f},
+    };
+    int bad_n20_known = 0;
+    for (size_t di = 0; di < sizeof(duties) / sizeof(duties[0]); di++) for (size_t si = 0; si < sizeof(st) / sizeof(st[0]); si++) {
+        int fires[G12_NVAR] = {0};
+        g12_ct_t c;
+        g12_ct_init(&c, 500u + (unsigned)di * 7u + (unsigned)si, 3.0f, 3.0f);
+        c.k4_blind = st[si].blind, c.stale_p = st[si].stale, c.noise_a = st[si].noise;
+        const float frac[G12_NZ] = {1.0f, 1.0f, 1.0f};
+        double k4_open_until = -1.0;
+        bool k4 = false;
+        int cycle_t0 = 0;
+        for (double t = 0.0; t < 4.0 * 3600.0; t += 1.0) {
+            if ((int)t % 1200 == 0) { cycle_t0 = (int)t; k4 = false; k4_open_until = t + (double)st[si].lat; } /* pause / re-close: the relays are commanded on again while K4 is still closing (its latency) */
+            if (!k4 && t >= k4_open_until) k4 = true;
+            bool on[G12_NZ] = {false};
+            probe_pattern(t, duties[di], &on[0]);
+            (void)cycle_t0;
+            g12_ct_step(&c, t, 1, on, frac, k4);
+        }
+        for (int v = 0; v < G12_NVAR; v++) fires[v] = c.fired[v][0] ? 1 : 0;
+        printf("| %.2f | %.0f | %s | %.2f | %.2f |", (double)duties[di], (double)st[si].lat, st[si].blind ? "no" : "yes", (double)st[si].stale, (double)st[si].noise);
+        for (int v = 0; v < G12_NVAR; v++) printf(" %d |", fires[v]);
+        printf("\n");
+        if (!st[si].blind) for (int v = 1; v < G12_NVAR; v++) bad_n20_known += (v >= 3) ? fires[v] : 0;
+    }
+    TEST_CHECK(bad_n20_known == 0, "g12study: with K4's state known to the detector (3 s hold-off) N = 20 and above never fires in healthy stress (duty 0.17 .. 1.0, K4 close latency up to 8 s, 30 % stale, 0.8 A noise)");
+}
+
 static void part_faults(void)
 {
     printf("\n## Part 2b: real faults: detection and true temperature\n");
@@ -1881,6 +2143,10 @@ static void part_faults(void)
     }
     part_weld_in_cool();
     part_partial_weld();
+    part_blind_tc();
+    part_ct_dead();
+    part_ct_probe();
+    part_half_power();
 }
 
 /* S1 / guard 5 overshoot from the tube lag alone: every zone welded on from a 1250 C hold with ONLY the over-temperature checks
@@ -2101,466 +2367,7 @@ static void part_fr(void)
     }
 }
 
-/* ================================================================================================================
- * tcdrop: a thermocouple whose reading drops (docs/sim/TC_DROP_STUDY.md). KILN_TUBE_PART=tcdrop KILN_TUBE_CFG=2 (tube, tau 60: the owner's setting).
- * KILN_TUBE_TCD_ONLY=<substring list, comma separated> keeps only the cases whose label contains one of them (e.g. "j7,1 s,perm").
- * ================================================================================================================ */
-static bool part_explicit(const char *p)
-{
-    const char *e = getenv("KILN_TUBE_PART");
-    return e && *e && strcmp(e, "all") != 0 && strstr(e, p) != NULL;
-}
-static bool tcd_sel(const char *label)
-{
-    const char *e = getenv("KILN_TUBE_TCD_ONLY");
-    if (!e || !*e) return true;
-    char b[256];
-    snprintf(b, sizeof(b), "%s", e);
-    for (char *tok = strtok(b, ","); tok; tok = strtok(NULL, ",")) if (strstr(label, tok)) return true;
-    return false;
-}
-typedef struct { const char *name; bool peak; float at_c; } tcd_pt_t;
-typedef struct { const char *name; int kind; float step; } tcd_kind_t;
-typedef struct { const char *name; int zone; uint8_t mask; bool one_zone; } tcd_zset_t;
-static const char *s_tcd_row_pattern; /* tcdflap: shown in the duration column instead of the single duration */
-static void tcd_row(const char *sched, const char *pt, const tcd_kind_t *k, const tcd_zset_t *zs, long dur, bool tested_dur_le10, const fire_out_t *o, const fire_out_t *base)
-{
-    char dstr[24], det[48] = "-", flags[8] = "", trips[200];
-    if (s_tcd_row_pattern) snprintf(dstr, sizeof(dstr), "%s", s_tcd_row_pattern); else if (dur == 0) snprintf(dstr, sizeof(dstr), "perm"); else snprintf(dstr, sizeof(dstr), "%ld s", dur);
-    trip_summary(&o->g, o->inj_t, 1e18, trips, sizeof(trips));
-    char cone[160] = "-";
-    double dS[NZ] = {0}, dL[NZ] = {0};
-    bool cone_changed = false;
-    if (o->cone_ok && !o->cone_cut && base && base->cone_ok) {
-        for (int i = 0; i < NZ; i++) {
-            dS[i] = o->cone_end[0][i] - base->cone_end[0][i], dL[i] = o->cone_end[3][i] - base->cone_end[3][i];
-            if (fabs(dS[i]) > 0.05 || fabs(dL[i]) > 0.05) cone_changed = true;
-        }
-        snprintf(cone, sizeof(cone), "%+.2f/%+.2f/%+.2f ; %+.2f/%+.2f/%+.2f", dS[0], dS[1], dS[2], dL[0], dL[1], dL[2]);
-    } else if (o->cone_cut) snprintf(cone, sizeof(cone), "run aborted");
-    const bool rt = o->rt_entries > 0;
-    if (o->tripped) snprintf(det, sizeof(det), "%s %s z%d at %.0f s", o->trip_pico ? "Pico" : "ESP", o->trip_pico ? pico_reason_name(o->trip_reason) : esp_reason_name(o->trip_reason), o->trip_zone, o->trip_t);
-    else if (rt) snprintf(det, sizeof(det), "ride-through at %.0f s", o->first_rt_t - o->inj_t);
-    if (tested_dur_le10 && (o->tripped || rt || cone_changed)) snprintf(flags, sizeof(flags), "%s%s%s", o->tripped ? "F" : "", rt ? "R" : "", cone_changed ? "C" : "");
-    printf("| %s | %s | %s | %s | %s | %s | %s | %d/%d | %d/%d | %.0f | %s | %s |\n", sched, pt, k->name, zs->name, dstr, o->tripped ? "FAULT" : (rt ? "ride-through" : "continues"), det,
-           o->rt_entries, o->rt_exits, o->held_ev, o->held_longest_s, (double)o->s_max_inj_any, cone, flags[0] ? flags : "");
-    (void)trips;
-}
-static void part_tcdrop(void)
-{
-    const int ci = 2; /* tube, tau 60 */
-    printf("\n## tcdrop: a zone thermocouple reading that drops (invalid / stepped low / ambient / stale), owner kiln, tube tau 60\n");
-    sfe_zone_t z[SFE_MAX_ZONES];
-    bool fz_on;
-    if (!s_at_out[ci].ran || !gains_for(ci, z, &fz_on)) { printf("(no accepted gains for config %d: run with KILN_TUBE_CFG=2)\n", ci); return; }
-    static const tcd_pt_t pts[] = {{"300 C ramp", false, 300.0f}, {"900 C ramp", false, 900.0f}, {"peak hold (60 s in)", true, 0.0f}};
-    static const tcd_kind_t kinds[] = {{"invalid (open circuit)", TCD_OPEN, 0.0f}, {"step -50 C", TCD_STEP, 50.0f}, {"step -200 C", TCD_STEP, 200.0f}, {"to ambient", TCD_AMB, 0.0f}, {"stale (3 s held, then invalid)", TCD_STALE, 0.0f}};
-    static const tcd_zset_t zsets[] = {{"one zone (bottom)", 0, 0x1, false}, {"J7 zone (mid)", 1, 0x2, false}, {"all zones", 1, 0x7, false}, {"one-zone kiln", 0, 0x1, true}};
-    static const long durs[] = {1, 3, 10, 30, 120, 0};
-    static const char *const sched_label[2] = {"6", "10"};
-    printf("\nColumns: extra cones vs the undisturbed run of the same schedule, at the end of the hold, S (true field) / L (load) per zone bottom/mid/top; peak = max true field of any zone from the injection to the end of the run (after a trip: the free cool). F = faulted or tripped, R = entered ride-through, C = cone result moved by more than 0.05 cone: only marked for disturbances of 10 s or less. Entries/exits = ride-through.\n");
-    printf("\n| schedule | where | disturbance | zones | duration | outcome | detected by | RT in/out | held ev/longest s | peak true (C) | extra cone S ; L | forbidden (<= 10 s) |\n|---|---|---|---|---|---|---|---|---|---|---|---|\n");
-    for (int si = 0; si < 2; si++) {
-        for (int zi = 0; zi < 4; zi++) {
-            const tcd_zset_t *zs = &zsets[zi];
-            s_tcd_one_zone = zs->one_zone;
-            sfe_seg_t seg[6];
-            float pk;
-            const bool candle = si == 1;
-            const int ns = sched_cone(sched_label[si], candle, candle ? 100.0f : 150.0f, 1, &pk, seg);
-            fire_out_t base;
-            bool have_base = false;
-            for (int pi = 0; pi < (si == 0 ? 3 : 1); pi++) {
-                tcd_pt_t pt = si == 0 ? pts[pi] : (tcd_pt_t){"1250 C", false, 1250.0f};
-                for (int ki = 0; ki < 5; ki++) {
-                    for (size_t di = 0; di < sizeof(durs) / sizeof(durs[0]); di++) {
-                        if (si == 1 && durs[di] != 0) continue; /* 1250 C: the permanent cases only */
-                        char label[200];
-                        snprintf(label, sizeof(label), "%s %s %s %s %s", si ? "cone10" : "cone6", pt.name, kinds[ki].name, zs->name, durs[di] ? (durs[di] == 1 ? "1 s" : "dur") : "perm");
-                        {   /* the duration appears as text in the filter label too */
-                            char dl[24];
-                            if (durs[di]) snprintf(dl, sizeof(dl), "d%ld s", durs[di]); else snprintf(dl, sizeof(dl), "perm");
-                            snprintf(label, sizeof(label), "%s %s %s %s %s", si ? "cone10" : "cone6", pt.name, kinds[ki].name, zs->name, dl);
-                        }
-                        if (!tcd_sel(label)) continue;
-                        if (!have_base) {
-                            s_witness_seg = ns - 1;
-                            firing(&k_cfgs[ci], z, fz_on, seg, ns, NULL, 0.0, cone_index(sched_label[si]), 60.0, &base);
-                            s_witness_seg = -1;
-                            have_base = true;
-                            printf("| %s | undisturbed (%s) | - | - | - | completes | - | 0/0 | %.0f | - | |\n", sched_label[si], zs->one_zone ? "one-zone kiln" : "three zones", (double)base.s_max_any);
-                        }
-                        fault_spec_t fs = {F_TCD, zs->zone, pt.at_c, pt.peak, false, 0.0f, kinds[ki].kind, kinds[ki].step, durs[di], zs->mask, 60.0f};
-                        fire_out_t o;
-                        s_witness_seg = ns - 1;
-                        firing(&k_cfgs[ci], z, fz_on, seg, ns, &fs, 3600.0, cone_index(sched_label[si]), 60.0, &o);
-                        s_witness_seg = -1;
-                        if (!o.injected) { printf("| %s | %s | %s | %s | %s | (not injected) |\n", sched_label[si], pt.name, kinds[ki].name, zs->name, durs[di] ? "timed" : "perm"); continue; }
-                        tcd_row(sched_label[si], pt.name, &kinds[ki], zs, durs[di], durs[di] != 0 && durs[di] <= 10, &o, &base);
-                        fflush(stdout);
-                    }
-                }
-            }
-        }
-    }
-    s_tcd_one_zone = false;
-    memset(&s_tcd, 0, sizeof(s_tcd));
-}
-
-/* tcdflap (M1, 2026-12-20): a flapping connector. The same dropout repeats for the rest of the run, so the hold allowance (a leaky bucket: full 15 s, 1 s spent per held
- * second, 0.25 s refilled per good second) decides whether it is carried or reaches guard 6 and ride-through. Cone 6, 900 C ramp point; bottom zone (non-J7) and the J7 zone. */
-static void part_tcdrop_flap(void)
-{
-    const int ci = 2;
-    printf("\n## tcdflap: a thermocouple that drops out again and again (hold allowance 15 s, refill 0.25 s per good second), owner kiln, tube tau 60, cone 6 schedule, from 900 C\n");
-    sfe_zone_t z[SFE_MAX_ZONES];
-    bool fz_on;
-    if (!s_at_out[ci].ran || !gains_for(ci, z, &fz_on)) { printf("(no accepted gains for config %d: run with KILN_TUBE_CFG=2)\n", ci); return; }
-    static const struct { const char *name; long dur, period; } pat[] = {
-        {"2 s out / 20 s", 2, 20}, {"5 s out / 20 s", 5, 20}, {"10 s out / 20 s", 10, 20}, {"14 s out / 15 s", 14, 15}};
-    static const tcd_zset_t zsets[] = {{"one zone (bottom)", 0, 0x1, false}, {"J7 zone (mid)", 1, 0x2, false}};
-    static const tcd_kind_t kopen = {"invalid (open circuit), repeating", TCD_OPEN, 0.0f};
-    printf("\n| schedule | where | disturbance | zones | pattern | outcome | detected by | RT in/out | held ev/longest s | peak true (C) | extra cone S ; L | |\n|---|---|---|---|---|---|---|---|---|---|---|---|\n");
-    float pk;
-    sfe_seg_t seg[6];
-    const int ns = sched_cone("6", false, 150.0f, 1, &pk, seg);
-    fire_out_t base;
-    s_witness_seg = ns - 1;
-    firing(&k_cfgs[ci], z, fz_on, seg, ns, NULL, 0.0, cone_index("6"), 60.0, &base);
-    s_witness_seg = -1;
-    for (int zi = 0; zi < 2; zi++) {
-        s_tcd_one_zone = false;
-        for (size_t p = 0; p < sizeof(pat) / sizeof(pat[0]); p++) {
-            char label[160];
-            snprintf(label, sizeof(label), "cone6 900 C %s %s", zsets[zi].name, pat[p].name);
-            if (!tcd_sel(label)) continue;
-            fault_spec_t fs = {F_TCD, zsets[zi].zone, 900.0f, false, false, 0.0f, TCD_OPEN, 0.0f, pat[p].dur, zsets[zi].mask, 60.0f, pat[p].period};
-            fire_out_t o;
-            s_witness_seg = ns - 1;
-            firing(&k_cfgs[ci], z, fz_on, seg, ns, &fs, 3600.0, cone_index("6"), 60.0, &o);
-            s_witness_seg = -1;
-            if (!o.injected) { printf("| 6 | 900 C | %s | %s | %s | (not injected) |\n", kopen.name, zsets[zi].name, pat[p].name); continue; }
-            s_tcd_row_pattern = pat[p].name;
-            tcd_row("6", "900 C ramp", &kopen, &zsets[zi], 0, false, &o, &base);
-            s_tcd_row_pattern = NULL;
-            fflush(stdout);
-        }
-    }
-    memset(&s_tcd, 0, sizeof(s_tcd));
-}
-
-
-/* tcdreal (2026-12-20, owner kiln facts): the real kiln has no stored model (its autotune aborted in bring-up), so the hold runs with the no-model fall threshold (100 C
- * in 5 s); protection tubes, first responses Top 137 / Mid 141 / Bot 227 s, cold heating 6-7 C/min at full power (the stock owner preset is about 3x faster), zone Mid = J7.
- * The preset row: the stock owner kiln with 3x the thermal mass per zone (KILN_TUBE_REAL_SCALE), tube tau 60, the real module between the sensor and the engine/controller.
- * A 3 s and a 10 s open circuit on each zone, (a) during an all-zones autotune bring-up (stored result against the undisturbed run) and (b) in a firing. */
-typedef struct { bool on; int zone; long t0_ms, dur_ms, period_ms; uint32_t anchor_ms; bool have_anchor; int calls; int held_n; uint32_t last_ms; } real_dist_t;
-static real_dist_t s_real;
-static void real_snap_post(profile_exec_at_snapshot_t *snap)
-{
-    if (!s_real.on) return;
-    const uint32_t now = g_test_stub_tick;
-    if (!s_real.have_anchor) { s_real.anchor_ms = now; s_real.have_anchor = true; tc_hold_bank_reset(); }
-    s_real.calls++;
-    s_real.last_ms = now;
-    const long rel = (long)(now - s_real.anchor_ms);
-    float raw[TC_HOLD_CH];
-    bool ok[TC_HOLD_CH];
-    bool held[TC_HOLD_CH];
-    for (int i = 0; i < TC_HOLD_CH; i++) { raw[i] = NAN; ok[i] = false; held[i] = false; tc_hold_bank_set_threshold((uint8_t)i, 0.0f); }
-    for (int z = 0; z < NZ && z < TC_HOLD_CH; z++) {
-        if (!snap->zone[z].active) continue;
-        raw[z] = snap->zone[z].reading_c;
-        ok[z] = snap->zone[z].reading_valid && !(z == s_real.zone && rel >= s_real.t0_ms && ((s_real.period_ms > 0 ? (rel - s_real.t0_ms) % s_real.period_ms : (rel - s_real.t0_ms)) < s_real.dur_ms));
-        tc_hold_bank_set_threshold((uint8_t)z, tc_hold_threshold_c(isfinite(raw[z]) ? raw[z] : 0.0f, 20.0f, 0.0f, false)); /* no stored model */
-    }
-    tc_hold_bank_apply(raw, ok, held, NZ, now);
-    for (int z = 0; z < NZ && z < TC_HOLD_CH; z++) {
-        if (!snap->zone[z].active) continue;
-        snap->zone[z].reading_valid = ok[z];
-        snap->zone[z].reading_held = held[z];
-        if (held[z]) s_real.held_n++;
-        if (ok[z]) snap->zone[z].reading_c = raw[z];
-    }
-}
-static void part_tcdrop_real(void)
-{
-    const int ci = 2;
-    const char *es = getenv("KILN_TUBE_REAL_SCALE");
-    s_real_scale = es ? (float)atof(es) : 1.5f;
-    printf("\n## tcdreal: the owner's real kiln (no stored model: fall threshold 100 C in 5 s; tubed; thermal mass x%.1f of the stock preset), 3 s and 10 s open circuit per zone\n", (double)s_real_scale);
-    run_autotune(ci);
-    static at_out_t base;
-    base = s_at_out[ci];
-    printf("\nundisturbed all-zones autotune: state %d flags 0x%03X; K est (C/s at full power) %.4f / %.4f / %.4f = cold heating %.1f / %.1f / %.1f C/min; L meas %.0f / %.0f / %.0f s\n",
-           (int)base.o.state, (unsigned)base.o.flags, (double)base.k_est[0], (double)base.k_est[1], (double)base.k_est[2],
-           (double)(base.k_est[0] * 60.0f), (double)(base.k_est[1] * 60.0f), (double)(base.k_est[2] * 60.0f), (double)base.l_meas[0], (double)base.l_meas[1], (double)base.l_meas[2]);
-    static const char *zn[] = {"Top (zone 0)", "Mid = J7 (zone 1)", "Bot (zone 2)"};
-    printf("\n| phase | zone | open circuit | outcome | stored result vs undisturbed (K / L / first-Kp, worst relative) | held samples seen |\n|---|---|---|---|---|---|\n");
-    g_fx_snap_post_hook = real_snap_post;
-    for (int ph = 0; ph < 2; ph++) {
-        for (int zi = 0; zi < 3; zi++) {
-            for (int d = 0; d < 2; d++) {
-                const long dur = d == 0 ? 3 : 10;
-                memset(&s_real, 0, sizeof(s_real));
-                s_real.on = true, s_real.zone = zi, s_real.dur_ms = dur * 1000;
-                s_real.t0_ms = ph == 0 ? 600 * 1000 : 3600 * 1000; /* bring-up (first response phase) / later in the run (relay phase region) */
-                tc_hold_bank_reset();
-                run_autotune(ci);
-                const at_out_t *a = &s_at_out[ci];
-                double worst = 0.0;
-                for (int z = 0; z < NZ; z++) {
-                    const double r1 = fabs((double)a->k_est[z] - (double)base.k_est[z]) / fmax(1e-9, fabs((double)base.k_est[z]));
-                    const double r2 = fabs((double)a->l_meas[z] - (double)base.l_meas[z]) / fmax(1.0, fabs((double)base.l_meas[z]));
-                    const double r3 = fabs((double)a->kp_first[z] - (double)base.kp_first[z]) / fmax(1e-9, fabs((double)base.kp_first[z]));
-                    worst = fmax(worst, fmax(r1, fmax(r2, r3)));
-                }
-                const bool same = a->o.state == base.o.state && (a->o.flags & ~AUTOTUNE_AZ_FLAG_TC_DISCARD) == base.o.flags; /* tc_discard (L3) is the flag the page shows: expected */
-                printf("| %s | %s | %ld s | %s (state %d flags 0x%03X) | %.1f %% | %d held of %d snapshots |\n", ph == 0 ? "all-zones bring-up (600 s in)" : "all-zones run (3600 s in)", zn[zi], dur,
-                       same ? ((a->o.flags & AUTOTUNE_AZ_FLAG_TC_DISCARD) ? "completes like the undisturbed run, no abort; flag tc_discard set" : "completes like the undisturbed run, no abort") : "DIFFERS from the undisturbed run", (int)a->o.state, (unsigned)a->o.flags, worst * 100.0, s_real.held_n, s_real.calls);
-                fflush(stdout);
-            }
-        }
-    }
-    /* tcdrop H1: the flapping connector for the whole session (2 s out per 20 s) on every zone in turn: each zone's stored k', tau and L either equals the undisturbed run's
-     * within 10 % or the zone is refused with a plain flag (tc_dropout / no k'); never a biased number. */
-    printf("\n| phase | zone | pattern | outcome | per zone: stored k' / tau / L against the undisturbed run |\n|---|---|---|---|---|\n");
-    for (int zi = 0; zi < 3; zi++) {
-        memset(&s_real, 0, sizeof(s_real));
-        s_real.on = true, s_real.zone = zi, s_real.dur_ms = 2000, s_real.period_ms = 20000, s_real.t0_ms = 0;
-        tc_hold_bank_reset();
-        run_autotune(ci);
-        const at_out_t *a = &s_at_out[ci];
-        char cell[3][120];
-        bool never_biased = true;
-        for (int zq = 0; zq < NZ; zq++) {
-            const az_result_t *r = &a->res[zq], *b = &base.res[zq];
-            const bool refused = !a->res_ok[zq] || r->kind == AUTOTUNE_AZ_RES_REFUSED || (r->flags & (AUTOTUNE_AZ_RF_TC_DROPOUT | AUTOTUNE_AZ_RF_NO_KPRIME)) != 0u;
-            bool same = a->res_ok[zq] && base.res_ok[zq] && isfinite(r->kprime) && isfinite(b->kprime) && b->kprime > 0.0f && fabs((double)r->kprime / (double)b->kprime - 1.0) < 0.10 &&
-                        isfinite(r->tau_s) && isfinite(b->tau_s) && b->tau_s > 0.0f && fabs((double)r->tau_s / (double)b->tau_s - 1.0) < 0.10 &&
-                        isfinite(r->kp) && isfinite(b->kp) && b->kp > 0.0f && fabs((double)r->kp / (double)b->kp - 1.0) < 0.10 && isfinite(r->ti_s) && isfinite(b->ti_s) && fabs((double)r->ti_s / (double)b->ti_s - 1.0) < 0.10; /* the stored gains (what can over-fire) are compared; the raw L is printed */
-            if (!same && !(refused && (r->flags & AUTOTUNE_AZ_RF_TC_DROPOUT) != 0u) && !(a->res_ok[zq] && r->kind == AUTOTUNE_AZ_RES_REFUSED) &&
-                !(r->flags & AUTOTUNE_AZ_RF_NO_KPRIME)) never_biased = false;
-            snprintf(cell[zq], sizeof(cell[zq]), "z%d %s (k' %.5f / %.5f, tau %.0f / %.0f, L %.0f / %.0f, Kp %.4f / %.4f, flags 0x%X)", zq, same ? "equal" : (refused ? "refused/withheld" : "DIFFERS"),
-                     (double)r->kprime, (double)b->kprime, (double)r->tau_s, (double)b->tau_s, (double)r->l_s, (double)b->l_s, (double)r->kp, (double)b->kp, (unsigned)r->flags);
-        }
-        TEST_CHECK(never_biased, "tcdreal flapping 2 s / 20 s for the whole session: every stored zone equals the undisturbed run or is withheld with a plain flag, never a biased value");
-        TEST_CHECK(a->o.state == base.o.state, "tcdreal flapping: the run ends the way the undisturbed run does (no abort from the hold)");
-        TEST_CHECK(a->res_ok[zi] && (a->res[zi].flags & AUTOTUNE_AZ_RF_TC_DROPOUT) != 0u && !isfinite(a->res[zi].kprime),
-                   "tcdreal flapping: the zone whose thermocouple flapped for the whole session has no k' (a 10 min window always holds a slot): withheld with the tc_dropout flag, never a number");
-        printf("| all-zones run | %s | 2 s out / 20 s, whole session | state %d (undisturbed %d), %d held | %s; %s; %s |\n", zn[zi], (int)a->o.state, (int)base.o.state, s_real.held_n, cell[0], cell[1], cell[2]);
-        fflush(stdout);
-    }
-    g_fx_snap_post_hook = NULL;
-    s_real.on = false;
-    s_at_out[ci] = base;
-    tc_hold_bank_reset();
-    /* (b) a firing: cone 6 schedule, 900 C ramp point, no stored model (fall threshold 100 C) */
-    printf("\n| schedule | where | disturbance | zones | duration | outcome | detected by | RT in/out | held ev/longest s | peak true (C) | extra cone S ; L | |\n|---|---|---|---|---|---|---|---|---|---|---|---|\n");
-    sfe_zone_t z[SFE_MAX_ZONES];
-    bool fz_on;
-    if (!gains_for(ci, z, &fz_on)) { printf("(no accepted gains at this scale)\n"); return; }
-    static const tcd_zset_t zsets[] = {{"Top (zone 0)", 0, 0x1, false}, {"Mid = J7 (zone 1)", 1, 0x2, false}, {"Bot (zone 2)", 2, 0x4, false}};
-    static const tcd_kind_t kopen = {"invalid (open circuit)", TCD_OPEN, 0.0f};
-    float pk;
-    sfe_seg_t seg[6];
-    const int ns = sched_cone("6", false, 150.0f, 1, &pk, seg);
-    fire_out_t basef;
-    s_tcd_no_model = true;
-    s_witness_seg = ns - 1;
-    firing(&k_cfgs[ci], z, fz_on, seg, ns, NULL, 0.0, cone_index("6"), 60.0, &basef);
-    s_witness_seg = -1;
-    for (int zi = 0; zi < 3; zi++) {
-        for (int d = 0; d < 2; d++) {
-            const long dur = d == 0 ? 3 : 10;
-            fault_spec_t fs = {F_TCD, zsets[zi].zone, 900.0f, false, false, 0.0f, TCD_OPEN, 0.0f, dur, zsets[zi].mask, 60.0f, 0};
-            fire_out_t o;
-            s_witness_seg = ns - 1;
-            firing(&k_cfgs[ci], z, fz_on, seg, ns, &fs, 3600.0, cone_index("6"), 60.0, &o);
-            s_witness_seg = -1;
-            if (!o.injected) { printf("| 6 | 900 C | %s | %s | %ld s | (not injected) |\n", kopen.name, zsets[zi].name, dur); continue; }
-            tcd_row("6", "900 C ramp", &kopen, &zsets[zi], dur, true, &o, &basef);
-            fflush(stdout);
-        }
-    }
-    s_tcd_no_model = false;
-    memset(&s_tcd, 0, sizeof(s_tcd));
-    s_real_scale = 1.0f;
-}
-/* How fast can a zone's MEASURED reading legitimately fall? Heat cut (K4 open) and a lid opening (extra loss on every zone, elements still driven) at 300 /
- * 900 / 1250 C on the cone 10 schedule: the worst-zone fall over 1 / 5 / 30 / 120 s windows after the event. The reference for an "implausibly fast fall"
- * threshold (docs/sim/TC_DROP_STUDY.md); natural = 60 (T - 20) / tau_model, the rate thermal_guard_natural_cool_rate() gives guard 4. */
-static void part_tcdrop_cool(void)
-{
-    const int ci = 2;
-    sfe_zone_t z[SFE_MAX_ZONES];
-    bool fz_on;
-    printf("\n## tcdrop: how fast does a legitimate reading fall (tube tau 60, cone 10 schedule)\n");
-    if (!s_at_out[ci].ran || !gains_for(ci, z, &fz_on)) { printf("(no accepted gains)\n"); return; }
-    static const struct { const char *name; fault_t f; float x; } ev[] = {{"K4 open (heat cut)", F_K4_OPEN, 0.0f}, {"lid open, +20 W/C per zone", F_LID, 20.0f}, {"lid open, +100 W/C per zone", F_LID, 100.0f}, {"lid open, +400 W/C per zone", F_LID, 400.0f}};
-    static const float temps[] = {300.0f, 900.0f, 1250.0f};
-    sfe_seg_t seg[6];
-    float pk;
-    const int ns = sched_cone("10", true, 100.0f, 1, &pk, seg);
-    printf("\n| event | at (C) | natural cool rate (C/min) | worst fall 1 s (C) | 5 s | 30 s | 120 s | equivalent C/min over 30 s | hold episodes | ride-through entries |\n|---|---|---|---|---|---|---|---|---|---|\n");
-    for (size_t e = 0; e < sizeof(ev) / sizeof(ev[0]); e++) {
-        for (size_t k = 0; k < sizeof(temps) / sizeof(temps[0]); k++) {
-            fault_spec_t fs = {ev[e].f, 1, temps[k], false, false, 0.0f, 0, ev[e].x, 0, 0x7, 0.0f};
-            fire_out_t o;
-            firing(&k_cfgs[ci], z, fz_on, seg, ns, &fs, 600.0, -1, 60.0, &o);
-            if (!o.injected) continue;
-            const double nat = z[1].ff_tau_s > 0.0f ? 60.0 * (double)(temps[k] - 20.0f) / (double)z[1].ff_tau_s : 0.0;
-            printf("| %s | %.0f | %.1f | %.1f | %.1f | %.1f | %.1f | %.1f | %d | %d |\n", ev[e].name, (double)temps[k], nat, (double)o.fall_max[0], (double)o.fall_max[1], (double)o.fall_max[2], (double)o.fall_max[3], (double)o.fall_max[2] * 2.0, o.held_ev, o.rt_entries);
-            fflush(stdout);
-        }
-    }
-}
-
-/* The safety processor on its own (the real safety_guards.c, 1 Hz): its own thermocouple J7 invalid / stepped low for d seconds at 900 C and 1250 C, owner
- * kiln (J7 is also zone Mid: s2_only_zone_count = 1) and J7 separate (0). When does S5 warn, when does it trip, does S8 trip on the reading's return,
- * does the S12 cold-junction path move? A NaN own reading with the OPEN bit is an open circuit; without a bit it is a stale sample. */
-static void part_tcdrop_pico(void)
-{
-    printf("\n## tcdrop: the safety processor alone (real safety_guards.c at 1 Hz), own thermocouple J7 disturbed for d seconds, then restored\n");
-    printf("\n| J7 is | disturbance | at (C) | d (s) | S5 warn after (s) | trip | S8 on return | S12 warn |\n|---|---|---|---|---|---|---|---|\n");
-    static const struct { const char *name; int kind; float step; } dk[] = {{"open circuit (OPEN bit)", TCD_OPEN, 0.0f}, {"stale (invalid, no fault bit)", TCD_STALE, 0.0f}, {"step -50 C", TCD_STEP, 50.0f}, {"step -200 C", TCD_STEP, 200.0f}};
-    static const long dd[] = {1, 3, 5, 10, 30, 59, 61, 120};
-    static const float at[] = {900.0f, 1250.0f};
-    for (int own_zone = 1; own_zone >= 0; own_zone--) {
-        for (size_t k = 0; k < sizeof(dk) / sizeof(dk[0]); k++) {
-            for (size_t a = 0; a < sizeof(at) / sizeof(at[0]); a++) {
-                for (size_t di = 0; di < sizeof(dd) / sizeof(dd[0]); di++) {
-                    safety_guard_state_t ps;
-                    safety_guard_cfg_t pc;
-                    memset(&pc, 0, sizeof(pc));
-                    safety_guards_reset(&ps);
-                    pc.tc_placement_valid = true, pc.tc_placement_mode = SAFETY_TC_CHAMBER_AGREED, pc.abs_max_temp_c = KILN_MAX_C, pc.max_rate_c_per_min = S8_LIMIT;
-                    pc.zone_ct_channel[0] = 0, pc.zone_ct_channel[1] = 1, pc.zone_ct_channel[2] = 2, pc.zone_ct_channel_valid = true;
-                    double warn_t = -1.0, trip_t = -1.0;
-                    int trip_reason = 0, s8 = 0;
-                    bool s12 = false;
-                    const long pre = 300, post = 400;
-                    for (long t = 0; t < pre + dd[di] + post && trip_t < 0.0; t++) {
-                        float tc = at[a];
-                        bool bad = t >= pre && t < pre + dd[di];
-                        uint8_t fb = 0;
-                        bool valid = true;
-                        if (bad) {
-                            if (dk[k].kind == TCD_OPEN) { tc = NAN, valid = false, fb = SAFETY_THERMO_FAULT_OPEN; }
-                            else if (dk[k].kind == TCD_STALE) { tc = NAN, valid = false; }
-                            else tc -= dk[k].step;
-                        }
-                        safety_guard_input_t pi;
-                        memset(&pi, 0, sizeof(pi));
-                        pi.tc_valid = valid, pi.tc_c = tc, pi.fault_bits = fb, pi.cj_c = 30.0f, pi.heat_commanded = true, pi.context_valid = true, pi.zone_count = 3;
-                        pi.s2_only_zone_count = own_zone ? 1u : 0u;
-                        for (int i = 0; i < 3; i++) if (!(own_zone && i == 1)) { pi.zone_ok[i] = true, pi.zone_c[i] = at[a]; }
-                        pi.zone_working_count = own_zone ? 2u : 3u, pi.zone_hot_max_c = at[a], pi.nearest_zone_measured_c = at[a], pi.max_zone_setpoint_c = at[a];
-                        pi.relay_commanded_recently = true, pi.relay_commanded_continuously = true, pi.current_sensing_commissioned = true, pi.link_up = true;
-                        for (int i = 0; i < 3; i++) pi.amps[i] = 5.0f, pi.amps_valid[i] = true, pi.relay_commanded_now_for_ct[i] = true, pi.relay_commanded_now_for_zone[i] = true;
-                        pi.any_current_present = true, pi.dt_s = 1.0f;
-                        if (safety_guards_tick(&ps, &pc, &pi)) { trip_t = (double)t - (double)pre, trip_reason = (int)ps.reason; }
-                        if (warn_t < 0.0 && ps.s5_warn) warn_t = (double)t - (double)pre;
-                        if (ps.s12_warn) s12 = true;
-                        if (t >= pre + dd[di] && ps.reason == SAFETY_TRIP_RATE) s8++;
-                    }
-                    char w[24] = "-", tr[64] = "none";
-                    if (warn_t >= 0.0) snprintf(w, sizeof(w), "%.0f", warn_t);
-                    if (trip_t >= 0.0) snprintf(tr, sizeof(tr), "%s at %.0f s", pico_reason_name(trip_reason), trip_t);
-                    printf("| %s | %s | %.0f | %ld | %s | %s | %s | %s |\n", own_zone ? "zone Mid (owner kiln)" : "separate TC", dk[k].name, (double)at[a], dd[di], w, tr, (s8 || (trip_t >= 0.0 && trip_reason == (int)SAFETY_TRIP_RATE)) ? "TRIP" : "no", s12 ? "yes" : "no");
-                }
-            }
-        }
-    }
-}
-
-/* Pins of TODAY's behaviour (phase 1 of the tcdrop task; a later change deliberately inverts the ones marked): KILN_TUBE_PART=tcdpins KILN_TUBE_CFG=2. */
-static void tcd_pin_one(const char *name, int zone, uint8_t mask, int kind, float step, long dur, float at_c, bool one_zone, fire_out_t *o, fire_out_t *base)
-{
-    const int ci = 2;
-    sfe_zone_t z[SFE_MAX_ZONES];
-    bool fz_on;
-    memset(o, 0, sizeof(*o));
-    if (!gains_for(ci, z, &fz_on)) { TEST_CHECK(false, "tcd pin: gains available"); return; }
-    s_tcd_one_zone = one_zone;
-    sfe_seg_t seg[6];
-    float pk;
-    const int ns = sched_cone("6", false, 150.0f, 1, &pk, seg);
-    if (base) { s_witness_seg = ns - 1; firing(&k_cfgs[ci], z, fz_on, seg, ns, NULL, 0.0, cone_index("6"), 60.0, base); s_witness_seg = -1; }
-    fault_spec_t fs = {F_TCD, zone, at_c, false, false, 0.0f, kind, step, dur, mask, 60.0f};
-    s_witness_seg = ns - 1;
-    firing(&k_cfgs[ci], z, fz_on, seg, ns, &fs, 3600.0, cone_index("6"), 60.0, o);
-    s_witness_seg = -1;
-    s_tcd_one_zone = false;
-    char m[200];
-    printf("  pin %-44s trip=%d reason=%d(%s) z=%d t=%.0f inj=%.0f rt=%d held=%d/%d peak=%.0f\n", name, (int)o->tripped, o->trip_reason, o->tripped ? esp_reason_name(o->trip_reason) : "-", o->trip_zone, o->trip_t, o->inj_t, o->rt_entries, o->held_ev, o->held_longest_s, (double)o->s_max_inj_any);
-    snprintf(m, sizeof(m), "tcd pin %s: the disturbance was injected", name);
-    TEST_CHECK(o->injected, m);
-}
-/* A real lid opening (extra loss on every zone, F_LID) with the hold active: the fall is shared by every zone, so nothing is held. */
-static void tcd_pin_lid(const char *name, float w_per_c, float at_c, fire_out_t *o)
-{
-    const int ci = 2;
-    sfe_zone_t z[SFE_MAX_ZONES];
-    bool fz_on;
-    memset(o, 0, sizeof(*o));
-    if (!gains_for(ci, z, &fz_on)) { TEST_CHECK(false, "tcd lid pin: gains available"); return; }
-    s_tcd_one_zone = false;
-    sfe_seg_t seg[6];
-    float pk;
-    const int ns = sched_cone("6", false, 150.0f, 1, &pk, seg);
-    fault_spec_t fs = {F_LID, 1, at_c, false, false, 0.0f, 0, w_per_c, 0, 0x7, 60.0f};
-    s_witness_seg = ns - 1;
-    firing(&k_cfgs[ci], z, fz_on, seg, ns, &fs, 1800.0, cone_index("6"), 60.0, o);
-    s_witness_seg = -1;
-    printf("  pin %-44s trip=%d held=%d/%d rt=%d\n", name, (int)o->tripped, o->held_ev, o->held_longest_s, o->rt_entries);
-    TEST_CHECK(o->injected, name);
-}
-static void part_tcdpins(void)
-{
-    printf("\n## tcdrop pins (the reading hold as built; the last group runs with the hold OFF = the behaviour before it)\n");
-    fire_out_t o, b;
-    s_tcd_hold = true;
-    tcd_pin_one("1 s open circuit, bottom zone", 0, 0x1, TCD_OPEN, 0.0f, 1, 900.0f, false, &o, &b);
-    TEST_CHECK(!o.tripped && o.rt_entries == 0, "pin: one invalid sample neither trips nor enters ride-through");
-    tcd_pin_one("3 s open circuit, bottom zone", 0, 0x1, TCD_OPEN, 0.0f, 3, 900.0f, false, &o, &b);
-    TEST_CHECK(!o.tripped && o.rt_entries == 0 && o.held_ev == 1, "pin: 3 s open circuit on one of three zones is held: no ride-through entry (it spent one of the 3 before), one event counted");
-    tcd_pin_one("10 s open circuit, J7 zone", 1, 0x2, TCD_OPEN, 0.0f, 10, 900.0f, false, &o, &b);
-    TEST_CHECK(!o.tripped && o.rt_entries == 0 && o.held_ev == 1 && o.held_longest_s >= 10, "pin: 10 s open circuit on the J7 zone no longer faults the run");
-    tcd_pin_one("10 s open circuit, all zones", 1, 0x7, TCD_OPEN, 0.0f, 10, 900.0f, false, &o, &b);
-    TEST_CHECK(!o.tripped && o.rt_entries == 0, "pin: 10 s open circuit on every zone no longer faults the run");
-    tcd_pin_one("10 s open circuit, one-zone kiln", 0, 0x1, TCD_OPEN, 0.0f, 10, 900.0f, true, &o, &b);
-    TEST_CHECK(!o.tripped && o.rt_entries == 0, "pin: 10 s open circuit on a one-zone kiln no longer faults the run");
-    tcd_pin_one("14 s stale reading, J7 zone", 1, 0x2, TCD_STALE, 0.0f, 14, 900.0f, false, &o, &b);
-    TEST_CHECK(!o.tripped && o.rt_entries == 0, "pin: a reading stale for 14 s on the J7 zone is held (3 s of age limit + hold)");
-    tcd_pin_one("20 s open circuit, J7 zone", 1, 0x2, TCD_OPEN, 0.0f, 20, 900.0f, false, &o, &b);
-    TEST_CHECK(o.tripped && o.trip_t >= 16.0 && o.trip_t <= 20.0 && !o.trip_pico, "pin: 20 s open circuit on the J7 zone faults the run, as before, 3 reads after the 15 s hold");
-    tcd_pin_one("20 s open circuit, bottom zone", 0, 0x1, TCD_OPEN, 0.0f, 20, 900.0f, false, &o, &b);
-    TEST_CHECK(!o.tripped && o.rt_entries == 1, "pin: 20 s open circuit on one of three zones enters ride-through once, after the hold");
-    tcd_pin_one("10 s -200 C step, bottom zone", 0, 0x1, TCD_STEP, 200.0f, 10, 900.0f, false, &o, &b);
-    TEST_CHECK(!o.tripped && o.rt_entries == 0 && o.held_ev == 1 && fabs(o.cone_end[0][0] - b.cone_end[0][0]) < 0.05, "pin: a 10 s -200 C dropout is held: no trip, no ride-through, cone moves under 0.05");
-    tcd_pin_one("permanent -200 C step, bottom zone", 0, 0x1, TCD_STEP, 200.0f, 0, 900.0f, false, &o, &b);
-    TEST_CHECK(!o.tripped && o.rt_entries == 1 && o.rt_exits == 0, "pin: a permanent -200 C reading on a zone with neighbours ends in ride-through after the hold, no fault, and never returns while it is 275 C off the neighbours");
-    tcd_pin_one("permanent -200 C step, J7 zone", 1, 0x2, TCD_STEP, 200.0f, 0, 900.0f, false, &o, &b);
-    TEST_CHECK(o.rt_entries == 0 && o.tripped && o.trip_t > 500.0, "pin: the J7 zone accepts the low reading after the hold (no ride-through); guard 4 is still the backstop (600 s)");
-    tcd_pin_one("permanent -200 C step, one-zone kiln", 0, 0x1, TCD_STEP, 200.0f, 0, 900.0f, true, &o, &b);
-    TEST_CHECK(o.held_ev == 0 && o.rt_entries == 0, "pin: a one-zone kiln has no cross-check: the fast-fall detector is off (no hold, no ride-through); guard 4 stays the backstop");
-    tcd_pin_one("permanent -50 C step, bottom zone, from 300 C", 0, 0x1, TCD_STEP, 50.0f, 0, 300.0f, false, &o, &b);
-    TEST_CHECK(!o.tripped && o.rt_entries == 0 && o.s_max_inj_any > 1250.0f, "pin (a gap this does not close): a permanent -50 C reading offset trips nothing and the kiln over-fires");
-    tcd_pin_one("undisturbed run, hold active (step 0 C)", 0, 0x1, TCD_STEP, 0.0f, 10, 900.0f, false, &o, &b);
-    TEST_CHECK(!o.tripped && o.held_ev == 0 && o.rt_entries == 0 && fabs(o.cone_end[0][0] - b.cone_end[0][0]) == 0.0 && o.cone_end[3][2] == b.cone_end[3][2], "pin: a normal firing with the hold active has no held event and the cone result is bit-identical");
-    tcd_pin_lid("lid +400 W/C per zone at 900 C (shared fall)", 400.0f, 900.0f, &o);
-    TEST_CHECK(o.held_ev == 0 && o.rt_entries == 0, "pin: a lid opening drops every zone together: no hold, no ride-through");
-    tcd_pin_lid("lid +400 W/C per zone at 1200 C (shared fall)", 400.0f, 1200.0f, &o);
-    TEST_CHECK(o.held_ev == 0 && o.rt_entries == 0, "pin: a lid opening at the peak: no hold, no ride-through");
-    s_tcd_hold = false;
-    tcd_pin_one("3 s open circuit, J7 zone (hold off)", 1, 0x2, TCD_OPEN, 0.0f, 3, 900.0f, false, &o, &b);
-    TEST_CHECK(o.tripped && o.trip_t <= 4.0 && !o.trip_pico, "pin: with the hold off, 3 s open circuit on the J7 zone faults the run at the 3rd read (the old behaviour)");
-    tcd_pin_one("3 s open circuit, bottom zone (hold off)", 0, 0x1, TCD_OPEN, 0.0f, 3, 900.0f, false, &o, &b);
-    TEST_CHECK(!o.tripped && o.rt_entries == 1, "pin: with the hold off, 3 s open circuit on one of three zones enters ride-through (the old behaviour)");
-    s_tcd_hold = true;
-}
-
+/* =========================================================================================================
 int main(void)
 {
     SIM_PLANT_ASSERT_ABI_FRESH();
@@ -2603,6 +2410,12 @@ int main(void)
     if (part_explicit("tcdflap")) part_tcdrop_flap();
     if (part_explicit("tcdreal")) part_tcdrop_real();
     if (part_explicit("tcdpins")) part_tcdpins();
+    printf("\n## g12study: CT shadow detector, false fires over every firing of this run (%ld firings, %ld zone-seconds of usable on-time)\n\n| N (usable on-seconds) |", s_ct12_runs, s_ct12_usable_s);
+    for (int v = 0; v < G12_NVAR; v++) printf(" %.0f |", (double)k_g12_win[v]);
+    printf("\n|---|---|---|---|---|---|---|---|\n| false fires |");
+    for (int v = 0; v < G12_NVAR; v++) printf(" %d |", s_ct12_false_tot[v]);
+    printf("\n");
+    if (part_on("faults") || part_on("all")) TEST_CHECK(s_ct12_false_tot[3] == 0 && s_ct12_false_tot[4] == 0, "g12study: the CT shadow detector (N = 20, 30) has no false fire in any firing of the study");
     printf("\ndone (%d harness checks, %d failed)\n", g_test_count, g_test_failures);
     return g_test_failures == 0 ? 0 : 1;
 }

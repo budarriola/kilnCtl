@@ -17,7 +17,7 @@ const start = SRC.indexOf('// Run card: an autotune');
 const end = SRC.indexOf('function isAutotuneActive(state) {');
 if (start < 0 || end < 0) throw new Error('run card section not found in main_page.html');
 const els = {};
-['runCard', 'runCardNotice', 'runCardCtDrift', 'runCardText', 'runCardMsg', 'runAbortBtn', 'runAcceptBtn', 'runDiscardBtn', 'runDismissBtn', 'runZonesLink'].forEach((id) => {
+['runCard', 'runCardNotice', 'runCardCtDrift', 'runCardCtNone', 'runCardText', 'runCardMsg', 'runAbortBtn', 'runAcceptBtn', 'runDiscardBtn', 'runDismissBtn', 'runZonesLink'].forEach((id) => {
   els[id] = { hidden: true, textContent: '', innerHTML: '', disabled: false, attrs: {}, setAttribute(k, v) { this.attrs[k] = v; }, getAttribute(k) { return this.attrs[k]; } };
 });
 const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -67,7 +67,7 @@ assert(els.runCardCtDrift.hidden === true && els.runCard.hidden === true, 'runCa
 assert(SRC.indexOf('id="runCardCtDrift"') > 0, 'the run card has the notice element');
 assert(/rcCtMask = st \? \(st\.ct_drift \| 0\) : 0; rcCtMeans = st && st\.ct_drift_a \? st\.ct_drift_a : null;/.test(SRC), 'renderExec feeds ct_drift and ct_drift_a with no idle zeroing');
 assert(!/rcCtCur/.test(SRC), 'the live /api/status current is not used for the notice');
-assert(/document\.getElementById\('runCard'\)\.hidden = !\(m\.show \|\| rcMsg \|\| rcNotice \|\| ctd\);/.test(SRC), 'the run card shows for the notice alone');
+assert(/document\.getElementById\('runCard'\)\.hidden = !\(m\.show \|\| rcMsg \|\| rcNotice \|\| ctd \|\| ctn\);/.test(SRC), 'the run card shows for the notice alone');
 
 
 // tcdrop: the reading-dropout notice. "tc_drops" = held events this run per zone, "tc_drop_s" = the longest, seconds. Shown from 1 event on; advice only.

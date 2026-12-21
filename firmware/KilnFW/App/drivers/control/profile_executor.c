@@ -319,6 +319,7 @@ typedef struct {
     bool summed;
     bool link_ok;       /* the status read succeeded */
     bool link_fresh;    /* up, has data, age <= GUARD3_CT_MAX_AGE_MS */
+    bool estop;         /* SAFETY_FLAG_ESTOP in the last status read (advice text only) */
     float i_present;
     float k_ct[3];
     float current_a[3];
@@ -353,6 +354,7 @@ static GUARD3_NOINLINE void guard3_snap_refresh(g3snap_t *g)
     memset(&st, 0, sizeof(st));
     if (safety_link_get_status(s_exec.safety, &st) != ESP_OK) return;
     g->link_ok = true;
+    g->estop = (st.flags & SAFETY_FLAG_ESTOP) != 0u;
     /* SAFETY_LINK_AGE_NEVER is far above GUARD3_CT_MAX_AGE_MS, so the age limit already rejects "no frame yet" */
     g->link_fresh = st.link_up && st.age_ms <= GUARD3_CT_MAX_AGE_MS;
     for (int c = 0; c < 3; c++) g->current_a[c] = st.current_a[c];
@@ -494,6 +496,80 @@ static GUARD3_NOINLINE void guard3_ct_apply(const g3snap_t *g, thermal_guard_inp
     gin->ct_weld_threshold_a = thr_a;
 }
 
+/* G12 "relay is on but no current flows" notice (owner/coordinator 2026-12-20). ADVICE ONLY: it never trips, never gates a start and is never an input
+ * to any guard (guards 1/2/7, the Pico, ...): a CT showing current does not prove the thermocouple sees the heat, and a CT showing none does not
+ * prove the zone is not heating, so the thermal guards keep their own evidence. Per zone with a usable per-zone CT (ct_evidence: calibrated, unshared,
+ * fresh link and CT sample). A usable second: the relay has been commanded on for at least NOCUR_ON_RUN_S in a row and K4 has been known closed
+ * for at least NOCUR_K4_S. Plausible only if current at/above the threshold was seen earlier this run OR the zone has a measured stored normal current above 0
+ * (an element dead from the start; the stored value only says a calibrated sensor exists, it is never compared as a ratio). NOCUR_SET_S usable seconds below the threshold set the bit; any usable second at/above
+ * it clears the accumulator, and NOCUR_CLEAR_S such seconds in a row clear the bit. Stale and relay-off ticks neither count nor reset. Own
+ * accumulator (guard 3's g3_noi_s also expires its latch at 30 s and has no 3 s/K4 conditions, and its behaviour must not change). Executor task only. */
+#define NOCUR_ON_RUN_S 3.0f
+#define NOCUR_K4_S 3.0f
+#define NOCUR_SET_S 20.0f
+#define NOCUR_CLEAR_S 20.0f
+static GUARD3_NOINLINE void nocur_tick(uint8_t zi, const thermal_guard_input_t *gin, bool relay_cmd, float dt_s)
+{
+    if (!isfinite(dt_s) || dt_s <= 0.0f) return;
+    const uint8_t bit = (uint8_t)(1u << zi);
+    if (!relay_cmd) {
+        s_exec.ncn_run_s[zi] = 0.0f;
+        return;
+    }
+    s_exec.ncn_run_s[zi] += dt_s;
+    if (!gin->ct_evidence || !isfinite(gin->ct_current_a)) return;
+    s_exec.ncn_ok_mask |= bit;
+    if (s_exec.ncn_run_s[zi] < NOCUR_ON_RUN_S || !(s_exec.k4_closed_s >= NOCUR_K4_S)) return;
+    const float thr = gin->ct_weld_threshold_a;
+    if (gin->ct_current_a >= thr) {
+        s_exec.ncn_seen_mask |= bit;
+        s_exec.ncn_acc_s[zi] = 0.0f;
+        if (s_exec.ncn_mask & bit) {
+            s_exec.ncn_clr_s[zi] += dt_s;
+            if (s_exec.ncn_clr_s[zi] >= NOCUR_CLEAR_S) {
+                s_exec.ncn_mask &= (uint8_t)~bit;
+                s_exec.ncn_clr_s[zi] = 0.0f;
+            }
+        }
+        return;
+    }
+    s_exec.ncn_clr_s[zi] = 0.0f;
+    if (!(s_exec.ncn_seen_mask & bit)) {
+        float norm = 0.0f;
+        bool measured = false;
+        /* the stored normal only says a calibrated sensor exists on this element; it is never used as a ratio or compared with the live current (an element may have been replaced) */
+        if (!(zones_config_get_normal_current(zi, &norm, &measured) && measured && norm > 0.0f)) return;
+    }
+    s_exec.ncn_acc_s[zi] += dt_s;
+    if (s_exec.ncn_acc_s[zi] >= NOCUR_SET_S) {
+        s_exec.ncn_mask |= bit;
+        if (s_g3.estop) s_exec.ncn_estop = true; /* the all-zones text names the E-stop as the likely cause */
+    }
+}
+
+/* L3: a run start clears the whole notice state, for every zone (not only the zones of this run); advice from an earlier run never carries over. */
+void profile_executor_ncn_run_start(void)
+{
+    for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
+        s_exec.ncn_run_s[zi] = 0.0f;
+        s_exec.ncn_acc_s[zi] = 0.0f;
+        s_exec.ncn_clr_s[zi] = 0.0f;
+    }
+    s_exec.ncn_mask = 0;
+    s_exec.ncn_seen_mask = 0;
+    s_exec.ncn_ok_mask = 0;
+    s_exec.ncn_estop = false;
+}
+
+/* G12: when guard 1 trips a zone whose "no current" notice is set, say so in plain words (the trip decision is unchanged). */
+static GUARD3_NOINLINE void nocur_note_trip(uint8_t zi, thermal_guard_state_t *gs)
+{
+    if (gs->reason != THERMAL_GUARD_TRIP_HEATING_FAILED || !(s_exec.ncn_mask & (1u << zi))) return;
+    const size_t n = strlen(gs->detail);
+    static const char add[] = "; no element current is flowing";
+    if (n + sizeof(add) <= sizeof(gs->detail)) memcpy(gs->detail + n, add, sizeof(add));
+}
+
 /* g3lag: fills the guard 3 context of the guard input for zone zi (its own noinline frame keeps these locals off the
  * executor task entry's stack). temp_c is the zone's raw reading; exempt[] the on/off and monitor-only zones. */
 static GUARD3_NOINLINE void guard3_fill_input(thermal_guard_input_t *gin, uint8_t zi, float temp_c, float dt_s,
@@ -515,6 +591,7 @@ static GUARD3_NOINLINE void guard3_fill_input(thermal_guard_input_t *gin, uint8_
     gin->other_zones_duty = dn > 0 ? dsum / (float)dn : 0.0f;
     /* rtct: while the forced CT window holds the relay off the heater decision is not relay-on time (the hold is decided later this tick, after this fill) */
     guard3_ct_apply(&s_g3, gin, zi, z->heater_state.relay_on && !ridethru_window_open(z), z->relay_commanded_on, dt_s);
+    nocur_tick(zi, gin, z->relay_commanded_on, dt_s);
 }
 
 /* atrelayct: guard 3's CT evidence for the autotune engine (its own task; its own snapshot s_g3_at, one refresh per engine tick). The per-zone
@@ -526,14 +603,22 @@ void profile_executor_at_g3_phase_begin(uint8_t zone_mask, bool carry)
     for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
         if (!(zone_mask & (1u << zi))) continue;
         s_exec.ctn_stretch_s[zi] = 0.0f; /* the relay switched at the hand-over: the 2 s sensor settle applies again */
+        s_exec.ncn_run_s[zi] = 0.0f;
         if (carry) continue;
+        s_exec.ncn_acc_s[zi] = 0.0f;
+        s_exec.ncn_clr_s[zi] = 0.0f;
         s_exec.g3_on_a[zi] = 0.0f;
         s_exec.g3_noi_s[zi] = 0.0f;
         s_exec.ctn_on_s[zi] = 0.0f;
         s_exec.ctn_as[zi] = 0.0f;
         s_exec.ctn_mean_a[zi] = 0.0f;
     }
-    if (!carry) CTN_MASK_CLEAR((uint8_t)zone_mask);
+    if (!carry) {
+        CTN_MASK_CLEAR((uint8_t)zone_mask);
+        s_exec.ncn_mask &= (uint8_t)~zone_mask;
+        s_exec.ncn_seen_mask &= (uint8_t)~zone_mask;
+        s_exec.ncn_ok_mask &= (uint8_t)~zone_mask;
+    }
 }
 void profile_executor_at_g3_refresh(void)
 {
@@ -2385,6 +2470,7 @@ void executor_task_entry(void *arg)
                  * reproducing it for the new mechanism. */
                 .setpoint_c = zone_commanded_setpoint_c(z, zi), /* WP6a: guards 1, 2 (overshoot exemption), 4 on the own (trimmed) setpoint */
                 .commanded_duty = commanded_duty_for_guards,
+                .duty_rail = profile_executor_guard_duty_rail(zi), /* G12: guards 1/2 judge only at this zone's own rail */
                 /* EA C7: slow-climb floor only with stretch on and the lock held
                  * or a stretch active (thermal_guard.c adds duty/temperature gates). */
                 .finish_short = wire.finish_short,
@@ -2428,6 +2514,7 @@ void executor_task_entry(void *arg)
              * trip SENSOR_INVALID and fault the whole firing. Skip every guard for it. */
             if (ridethru_guards_run(z, zones_config_zone_is_tc_less_onoff(zi)) && /* decision 71: a ride-through zone's guards need its dead TC */
                 thermal_guard_tick(&z->guard_state, &guard_cfg_this_tick, &gin)) {
+                nocur_note_trip(zi, &z->guard_state);
                 if (escalate_guard_trip(zi, z->guard_state.reason, z->guard_state.detail)) {
                     run_faulted_this_tick = true;
                 }
@@ -3026,6 +3113,13 @@ void watchdog_task_entry(void *arg)
                 }
                 safety_k4_closed = safety_status.link_up && (safety_status.flags & SAFETY_FLAG_RELAY) != 0u;
             }
+        }
+        { /* G12: how long K4 has been known closed (the "no current" notice needs it closed for NOCUR_K4_S); open or unknown restarts it */
+            const TickType_t kn = xTaskGetTickCount();
+            if (safety_k4_closed && s_exec.k4_seen) s_exec.k4_closed_s += (float)ticks_to_ms(kn - s_exec.k4_prev_tick) / 1000.0f;
+            else s_exec.k4_closed_s = 0.0f;
+            s_exec.k4_seen = safety_k4_closed;
+            s_exec.k4_prev_tick = kn;
         }
         bool safety_link_silent_30s = s_exec.safety != NULL &&
                                        safety_link_is_stale(safety_age_ms, SAFETY_LINK_FIRING_ABORT_SILENCE_MS);

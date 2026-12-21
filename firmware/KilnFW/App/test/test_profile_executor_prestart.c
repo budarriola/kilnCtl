@@ -8104,6 +8104,7 @@ static bool wp6a_guard_series(float setpoint_c, float meas0_c, float slope_c_per
             .measurement_c = meas0_c + slope_c_per_s * (float)i,
             .setpoint_c = setpoint_c,
             .commanded_duty = duty,
+            .duty_rail = duty, /* G12 */
             .dt_s = 1.0f,
         };
         if (thermal_guard_tick(&gs, cfg, &gin)) {
@@ -11285,6 +11286,7 @@ static bool run_guard_scenario_cfg(bool use_old_pwm_expression, float duty, floa
             .measurement_c = meas,
             .setpoint_c = setpoint_c,
             .commanded_duty = commanded,
+            .duty_rail = duty, /* G12: the scenario drives the zone at its own rail */
             .dt_s = (float)PROFILE_EXECUTOR_TICK_MS / 1000.0f,
         };
         if (thermal_guard_tick(&gs, cfg, &gin)) {
@@ -11870,6 +11872,349 @@ static void test_ct_norm_drift_never_gates(void)
     }
     TEST_CHECK(files_scanned >= 12, "the scan found the source files (a vacuous scan would pass)");
     TEST_CHECK(!bad, "every use of the notice fields in drivers/ is a known writer or the status / JSON copy (an unlisted use could gate something)");
+}
+
+/* G12 "relay is on but no current flows" notice, driven through guard3_fill_input() exactly as the executor tick does (1 s per call). */
+static void nocur_setup(float stored_a, float live_a)
+{
+    ctn_setup(stored_a, live_a);
+    s_exec.k4_closed_s = 10.0f; /* K4 has been known closed for a while (the task loop maintains this) */
+}
+static void nocur_status(profile_exec_status_t *st)
+{
+    s_exec.lock = xSemaphoreCreateMutex();
+    memset(st, 0, sizeof(*st));
+    profile_executor_get_status(st);
+}
+static void test_nocur_notice(void)
+{
+    TEST_SECTION("G12: the no-current notice (20 usable on-seconds below the threshold, advice only)");
+    /* dead from the start, with a stored normal: plausible without ever seeing current; the first 2 s of the run are not usable (3 s on in a row) */
+    nocur_setup(7.6f, 0.0f);
+    ctn_run_s(21);
+    TEST_CHECK(s_exec.ncn_mask == 0, "dead from start + stored normal: 19 usable seconds: no notice yet");
+    ctn_run_s(1);
+    TEST_CHECK(s_exec.ncn_mask == 0x01, "dead from start + stored normal: the 20th usable second sets the notice");
+    profile_exec_status_t st;
+    nocur_status(&st);
+    TEST_CHECK(st.ct_none_mask == 0x01, "status: one zone shows it: the zone bit, no contactor bit");
+    /* the real kiln: the stored normal is 40 pct too low or 40 pct too high against the live current (13 A): no notice, and the guard input is unchanged */
+    for (int v = 0; v < 2; v++) {
+        nocur_setup(v ? 18.2f : 4.6f, 13.0f);
+        ctn_run_s(300);
+        TEST_CHECK(s_exec.ncn_mask == 0, v ? "stored normal 40 pct too high against the real 13 A: no notice" : "stored normal 40 pct too low against the real 13 A: no notice");
+        thermal_guard_input_t gin_a = g3_fill(0, 100.0f);
+        nocur_setup(0.0f, 13.0f);
+        ctn_run_s(300);
+        thermal_guard_input_t gin_b = g3_fill(0, 100.0f);
+        TEST_CHECK(gin_a.commanded_duty == gin_b.commanded_duty && gin_a.ct_evidence == gin_b.ct_evidence && gin_a.ct_veto == gin_b.ct_veto && gin_a.ct_weld_threshold_a == gin_b.ct_weld_threshold_a, "the stored normal does not change what guards 1/2/3 are given");
+    }
+    /* a dead element with a stored normal far from the (absent) current is still plausible: the normal only says a calibrated sensor exists */
+    nocur_setup(4.6f, 0.0f);
+    ctn_run_s(22);
+    TEST_CHECK(s_exec.ncn_mask == 0x01, "dead from start, stored normal 4.6 A (any positive measured value): notice");
+    /* no stored normal and no current seen: not plausible */
+    nocur_setup(0.0f, 0.0f);
+    ctn_run_s(300);
+    TEST_CHECK(s_exec.ncn_mask == 0 && s_exec.ncn_seen_mask == 0, "no stored normal and no current ever seen: never a notice (the CT may not be on this element)");
+    /* current seen earlier this run makes it plausible */
+    nocur_setup(0.0f, 12.0f);
+    ctn_run_s(10);
+    TEST_CHECK(s_exec.ncn_seen_mask == 0x01 && s_exec.ncn_mask == 0, "current at or above the threshold marks the zone as seen");
+    g3_link(true, 500u, 0.0f, 0.0f, 0.0f);
+    ctn_run_s(19);
+    TEST_CHECK(s_exec.ncn_mask == 0, "element dies mid-run: 19 usable seconds: no notice");
+    ctn_run_s(1);
+    TEST_CHECK(s_exec.ncn_mask == 0x01, "element dies mid-run: the 20th usable second sets it");
+    /* any usable second at or above the threshold clears the accumulator */
+    nocur_setup(7.6f, 0.0f);
+    ctn_run_s(21);
+    g3_link(true, 500u, 12.0f, 0.0f, 0.0f);
+    ctn_run_s(1);
+    g3_link(true, 500u, 0.0f, 0.0f, 0.0f);
+    ctn_run_s(19);
+    TEST_CHECK(s_exec.ncn_mask == 0, "one usable second with current resets the count (19 more below: no notice)");
+    ctn_run_s(1);
+    TEST_CHECK(s_exec.ncn_mask == 0x01, "...and 20 in a row set it");
+    /* clearing: 20 usable seconds at or above the threshold, in a row */
+    g3_link(true, 500u, 12.0f, 0.0f, 0.0f);
+    ctn_run_s(19);
+    TEST_CHECK(s_exec.ncn_mask == 0x01, "set notice: 19 seconds of current do not clear it");
+    ctn_run_s(1);
+    TEST_CHECK(s_exec.ncn_mask == 0, "set notice: the 20th second of current clears it");
+    ctn_run_s(1);
+    nocur_setup(7.6f, 0.0f);
+    ctn_run_s(22);
+    g3_link(true, 500u, 12.0f, 0.0f, 0.0f);
+    ctn_run_s(10);
+    g3_link(true, 500u, 0.0f, 0.0f, 0.0f);
+    ctn_run_s(1);
+    g3_link(true, 500u, 12.0f, 0.0f, 0.0f);
+    ctn_run_s(19);
+    TEST_CHECK(s_exec.ncn_mask == 0x01, "a below-threshold second restarts the clearing count");
+    ctn_run_s(1);
+    TEST_CHECK(s_exec.ncn_mask == 0, "...and 20 in a row after it clear the notice");
+    /* stale link ticks neither count nor reset */
+    nocur_setup(7.6f, 0.0f);
+    ctn_run_s(21);
+    g3_link(true, 9000u, 0.0f, 0.0f, 0.0f);
+    ctn_run_s(100);
+    TEST_CHECK(s_exec.ncn_mask == 0 && s_exec.ncn_acc_s[0] > 18.9f && s_exec.ncn_acc_s[0] < 19.1f, "stale link ticks (age 9 s) do not count and do not reset the accumulator");
+    g3_link(true, 500u, 0.0f, 0.0f, 0.0f);
+    ctn_run_s(1);
+    TEST_CHECK(s_exec.ncn_mask == 0x01, "back on a fresh link the 20th usable second sets it");
+    /* K4 must have been known closed for 3 s */
+    nocur_setup(7.6f, 0.0f);
+    s_exec.k4_closed_s = 2.9f;
+    ctn_run_s(100);
+    TEST_CHECK(s_exec.ncn_mask == 0 && s_exec.ncn_acc_s[0] == 0.0f, "K4 closed for under 3 s (or unknown): nothing counts");
+    s_exec.k4_closed_s = 3.0f;
+    ctn_run_s(20);
+    TEST_CHECK(s_exec.ncn_mask == 0x01, "K4 closed for 3 s: counting starts");
+    /* the relay must have been on 3 s in a row: short pulses (10 s on, 20 s off): 8 usable seconds per pulse */
+    nocur_setup(7.6f, 0.0f);
+    for (int cyc = 0; cyc < 2; cyc++) {
+        s_exec.zones[0].relay_commanded_on = true;  ctn_run_s(10);
+        s_exec.zones[0].relay_commanded_on = false; ctn_run_s(20);
+    }
+    TEST_CHECK(s_exec.ncn_mask == 0, "two 10 s pulses = 16 usable seconds: no notice (the first 2 s of each pulse are the rise)");
+    s_exec.zones[0].relay_commanded_on = true; ctn_run_s(10);
+    TEST_CHECK(s_exec.ncn_mask == 0x01, "the third pulse reaches 20 usable seconds across pulses: notice");
+    /* healthy kiln: 2 s rise at the start of every pulse, 10 s on / 5 s off, a stale tick every 7th second: never a notice */
+    nocur_setup(7.6f, 12.0f);
+    bool healthy_ok = true;
+    for (int cyc = 0; cyc < 400 && healthy_ok; cyc++) {
+        s_exec.zones[0].relay_commanded_on = true;
+        for (int s = 0; s < 10; s++) {
+            g3_link(true, ((cyc * 10 + s) % 7 == 0) ? 9000u : 500u, s < 2 ? 0.3f : 12.0f, 0.0f, 0.0f);
+            (void)g3_fill(0, 100.0f);
+        }
+        s_exec.zones[0].relay_commanded_on = false;
+        g3_link(true, 500u, 0.0f, 0.0f, 0.0f);
+        for (int s = 0; s < 5; s++) (void)g3_fill(0, 100.0f);
+        if (s_exec.ncn_mask != 0) healthy_ok = false;
+    }
+    TEST_CHECK(healthy_ok, "healthy kiln, 400 short pulses with the 2 s rise and stale ticks: zero notices");
+    /* the first seconds after the contactor closes */
+    nocur_setup(7.6f, 0.0f);
+    s_exec.k4_closed_s = 0.0f;
+    ctn_run_s(2);
+    s_exec.k4_closed_s = 2.9f;
+    ctn_run_s(50);
+    TEST_CHECK(s_exec.ncn_mask == 0, "contactor just closed (under 3 s): no notice");
+    /* a zone without a usable CT: nothing */
+    nocur_setup(7.6f, 0.0f);
+    g3_stub_params(true, 1, 0.0f, false, false);
+    ctn_run_s(200);
+    TEST_CHECK(s_exec.ncn_mask == 0 && s_exec.ncn_ok_mask == 0, "uncalibrated CT: no notice, behaviour unchanged");
+    nocur_setup(7.6f, 0.0f);
+    g_stub_g3_ct_mask[0] = 0;
+    ctn_run_s(200);
+    TEST_CHECK(s_exec.ncn_mask == 0 && s_exec.ncn_ok_mask == 0, "no CT assigned to the zone: no notice");
+    /* contactor: every zone with a usable CT shows it together (at least two) */
+    for (int variant = 0; variant < 3; variant++) {
+        g3_wiring_reset();
+        g_stub_g3_ct_mask[0] = 0x01u; g_stub_g3_ct_mask[1] = 0x02u; g_stub_g3_ct_mask[2] = variant == 2 ? 0u : 0x04u;
+        for (uint8_t z = 0; z < 3; z++) {
+            g_stub_ctn_norm[z] = 7.6f; g_stub_ctn_measured[z] = true;
+            s_exec.zones[z].relay_commanded_on = true;
+        }
+        s_exec.k4_closed_s = 10.0f;
+        g3_link(true, 500u, 0.0f, 0.0f, variant == 1 ? 12.0f : 0.0f);
+        for (int i = 0; i < 22; i++) for (uint8_t z = 0; z < 3; z++) (void)g3_fill(z, 100.0f);
+        nocur_status(&st);
+        if (variant == 0) TEST_CHECK(s_exec.ncn_mask == 0x07 && st.ct_none_mask == 0x87, "three zones all show it: the contactor bit is added");
+        if (variant == 1) TEST_CHECK(s_exec.ncn_mask == 0x03 && st.ct_none_mask == 0x03, "one zone draws current: two zones named, no contactor bit");
+        if (variant == 2) TEST_CHECK(s_exec.ncn_mask == 0x03 && st.ct_none_mask == 0x83, "the third zone has no usable CT: the two measured zones show it together: contactor bit");
+    }
+    g3_wiring_done();
+    /* the trip text: guard 1 on a zone whose notice is set says so in plain words; nothing else changes */
+    s_exec.ncn_mask = 0x01;
+    thermal_guard_state_t gs;
+    thermal_guard_reset(&gs);
+    gs.reason = THERMAL_GUARD_TRIP_HEATING_FAILED;
+    snprintf(gs.detail, sizeof(gs.detail), "heating but rose only 0.10C in 5.0min (need >=2.50C)");
+    nocur_note_trip(0, &gs);
+    TEST_CHECK(strstr(gs.detail, "no element current is flowing") != NULL && strstr(gs.detail, "heating but rose only 0.10C") == gs.detail, "guard 1 trip on a zone with the notice: the cause is added in plain words");
+    snprintf(gs.detail, sizeof(gs.detail), "heating but rose only 0.10C in 5.0min (need >=2.50C)");
+    nocur_note_trip(1, &gs);
+    TEST_CHECK(strstr(gs.detail, "no element current") == NULL, "another zone's trip text is unchanged");
+    gs.reason = THERMAL_GUARD_TRIP_WRONG_DIRECTION;
+    nocur_note_trip(0, &gs);
+    TEST_CHECK(strstr(gs.detail, "no element current") == NULL, "another guard's trip text is unchanged");
+    gs.reason = THERMAL_GUARD_TRIP_HEATING_FAILED;
+    memset(gs.detail, 'x', sizeof(gs.detail) - 1);
+    gs.detail[sizeof(gs.detail) - 1] = '\0';
+    nocur_note_trip(0, &gs);
+    TEST_CHECK(strlen(gs.detail) == sizeof(gs.detail) - 1, "a full detail buffer is left alone (no overflow)");
+    s_exec.ncn_mask = 0;
+    /* run start clears it (the notice is kept until then); a hand-over (carry) keeps it */
+    s_exec.ncn_mask = 0x03; s_exec.ncn_seen_mask = 0x03; s_exec.ncn_ok_mask = 0x03; s_exec.ncn_acc_s[0] = 5.0f;
+    profile_executor_at_g3_phase_begin(0x01, true);
+    TEST_CHECK(s_exec.ncn_mask == 0x03 && s_exec.ncn_acc_s[0] == 5.0f, "autotune hand-over (carry): the notice and its accumulator carry on");
+    profile_executor_at_g3_phase_begin(0x01, false);
+    TEST_CHECK(s_exec.ncn_mask == 0x02 && s_exec.ncn_seen_mask == 0x02 && s_exec.ncn_ok_mask == 0x02 && s_exec.ncn_acc_s[0] == 0.0f, "a fresh start clears this run's zones only");
+    s_exec.ncn_mask = 0;
+}
+
+/* G12 review M3: the executor's producer rail (profile_executor_guard_duty_rail) and the K4 timer, through the real functions. */
+static void m3_wd_passes(int n)
+{
+    s_exec.last_tick_tick = xTaskGetTickCount();
+    g_task_delay_budget = n;
+    if (setjmp(g_task_delay_jmp) == 0) {
+        watchdog_task_entry(NULL);
+    }
+    g_task_delay_budget = -1;
+}
+static bool m3_dead_trips_at(float duty, float rail, int ticks)
+{
+    thermal_guard_state_t gs;
+    thermal_guard_reset(&gs);
+    thermal_guard_cfg_t cfg = {.max_temp_c = 1300.0f, .min_temp_c = -20.0f, .sanity_rate_c_per_min = 0.5f, .progress_duty_min = 0.1f};
+    thermal_guard_input_t in = {.sensor_ok = true, .measurement_c = 100.0f, .setpoint_c = 500.0f, .commanded_duty = duty, .duty_rail = rail, .dt_s = 1.0f};
+    for (int i = 0; i < ticks; i++) if (thermal_guard_tick(&gs, &cfg, &in)) return gs.reason == THERMAL_GUARD_TRIP_HEATING_FAILED;
+    return false;
+}
+static void test_g12_review_m3(void)
+{
+    TEST_SECTION("G12 review M3: a bootstrap zone under the cold cap with a dead element still trips guard 1; K4 opening resets the closed timer");
+    memset(&s_exec.at_bp[0], 0, sizeof(s_exec.at_bp[0]));
+    s_exec.at_bp[0].enabled = true; /* no k' yet: the 0.17 cold cap holds the duty */
+    float rail = profile_executor_guard_duty_rail(0);
+    TEST_CHECK_NEAR(rail, BOOT_PI_COLD_CAP, 1e-5f, "the producer's rail under the bootstrap cold cap is the cap itself");
+    TEST_CHECK(m3_dead_trips_at(BOOT_PI_COLD_CAP, rail, 700), "bootstrap zone at the 0.17 cold cap (progress_duty_min 0.1) with a dead element: guard 1 trips");
+    s_exec.at_bp[0].bp.k_est = 0.5f; /* a measured k': the cap lifts, the rail is 1.0 and a 0.17 duty is not judged */
+    rail = profile_executor_guard_duty_rail(0);
+    TEST_CHECK_NEAR(rail, 1.0f, 1e-5f, "with k' known the producer's rail is 1.0");
+    TEST_CHECK(!m3_dead_trips_at(BOOT_PI_COLD_CAP, rail, 700), "the same duty with the cap lifted is below 0.85 of the rail: not judged");
+    memset(&s_exec.at_bp[0], 0, sizeof(s_exec.at_bp[0]));
+    /* the task loop's watchdog pass: K4 closed accumulates, then K4 opening restarts the timer */
+    s_exec.lock = xSemaphoreCreateMutex();
+    const bool force_up_saved = g_stub_force_link_up;
+    g_stub_force_link_up = false; /* the stub link answers from g_stub_safety_st (flags and link_up as set here) */
+    s_exec.safety = (SafetyLinkClass *)0x1;
+    s_exec.io = (kiln_io_t *)0x1;
+    s_exec.k4_seen = false;
+    s_exec.k4_closed_s = 0.0f;
+    g3_link(true, 500u, 0.0f, 0.0f, 0.0f);
+    g_stub_safety_st.flags = SAFETY_FLAG_RELAY;
+    m3_wd_passes(2);
+    TEST_CHECK(s_exec.k4_seen, "K4 reported closed over the task ticks: the watchdog pass sees it");
+    g_stub_safety_st.flags = 0u;
+    s_exec.k4_closed_s = 50.0f;
+    m3_wd_passes(2);
+    TEST_CHECK(!s_exec.k4_seen && s_exec.k4_closed_s == 0.0f, "K4 opening resets the closed timer in the watchdog pass");
+    g3_link(false, 500u, 0.0f, 0.0f, 0.0f);
+    g_stub_safety_st.flags = SAFETY_FLAG_RELAY;
+    s_exec.k4_closed_s = 50.0f;
+    m3_wd_passes(3);
+    TEST_CHECK(s_exec.k4_closed_s == 0.0f, "a link that is down keeps the timer at zero even with the relay flag set");
+    s_exec.safety = NULL;
+    g_stub_force_link_up = force_up_saved;
+    /* L2: the all-zones text names the E-stop when its flag was set while the notice was raised (advice only) */
+    {
+        profile_exec_status_t st;
+        nocur_setup(7.6f, 0.0f);
+        g_stub_safety_st.flags = SAFETY_FLAG_ESTOP; /* the snapshot refreshed on every g3_fill reads the E-stop flag */
+        ctn_run_s(25);
+        TEST_CHECK(s_exec.ncn_mask == 0x01 && s_exec.ncn_estop, "the notice raised with the E-stop flag set remembers it");
+        s_exec.ncn_mask = 0x03; s_exec.ncn_ok_mask = 0x03;
+        nocur_status(&st);
+        TEST_CHECK(st.ct_none_mask == (0x03 | 0x80 | 0x40), "all zones with a usable CT show it and the E-stop flag was set: contactor bit plus the E-stop bit");
+        s_exec.ncn_estop = false;
+        nocur_status(&st);
+        TEST_CHECK(st.ct_none_mask == (0x03 | 0x80), "without the E-stop flag: the contactor bit only");
+        s_exec.ncn_mask = 0x01; s_exec.ncn_estop = true;
+        nocur_status(&st);
+        TEST_CHECK(st.ct_none_mask == 0x01, "a single zone never carries the E-stop bit");
+        /* L3: a run start clears the notice and the contactor bit for every zone */
+        s_exec.ncn_mask = 0x07; s_exec.ncn_seen_mask = 0x07; s_exec.ncn_ok_mask = 0x07; s_exec.ncn_estop = true;
+        s_exec.ncn_acc_s[2] = 7.0f; s_exec.ncn_clr_s[1] = 3.0f; s_exec.ncn_run_s[0] = 5.0f;
+        profile_executor_ncn_run_start();
+        nocur_status(&st);
+        TEST_CHECK(st.ct_none_mask == 0 && s_exec.ncn_seen_mask == 0 && s_exec.ncn_ok_mask == 0 && !s_exec.ncn_estop && s_exec.ncn_acc_s[2] == 0.0f && s_exec.ncn_clr_s[1] == 0.0f && s_exec.ncn_run_s[0] == 0.0f,
+                   "a run start clears the notice state, the contactor and E-stop bits for every zone");
+    }
+}
+
+/* The notice is advice only: no guard, control, start gate or trip decision reads it; only the writers, the trip-text note and the status / JSON copies do. */
+static void test_nocur_never_gates(void)
+{
+    TEST_SECTION("G12: no guard, control or start path reads the no-current notice (every source under drivers/)");
+    static const char *const names[] = {"ncn_mask", "ncn_seen_mask", "ncn_ok_mask", "ncn_acc_s", "ncn_clr_s", "ncn_run_s", "ct_none_mask", "k4_closed_s", "nocur_note_trip", "nocur_tick"};
+    static const char *const allowed[] = {
+        "s_exec.ncn_ok_mask |= bit;", "s_exec.ncn_seen_mask |= bit;", "s_exec.ncn_mask &= (uint8_t)~bit;", "if (s_exec.ncn_mask & bit) {",
+        "if (!(s_exec.ncn_seen_mask & bit)) {", "if (s_exec.ncn_acc_s[zi] >= NOCUR_SET_S) s_exec.ncn_mask |= bit;",
+        "s_exec.ncn_acc_s[zi] += dt_s;", "s_exec.ncn_clr_s[zi] += dt_s;", "if (s_exec.ncn_clr_s[zi] >= NOCUR_CLEAR_S) {", "s_exec.ncn_clr_s[zi] = 0.0f;",
+        "s_exec.ncn_acc_s[zi] = 0.0f;", "s_exec.ncn_run_s[zi] = 0.0f;", "s_exec.ncn_run_s[zi] += dt_s;",
+        "if (s_exec.ncn_run_s[zi] < NOCUR_ON_RUN_S || !(s_exec.k4_closed_s >= NOCUR_K4_S)) return;",
+        "if (gs->reason != THERMAL_GUARD_TRIP_HEATING_FAILED || !(s_exec.ncn_mask & (1u << zi))) return;",
+        "static GUARD3_NOINLINE void nocur_tick(uint8_t zi, const thermal_guard_input_t *gin, bool relay_cmd, float dt_s)",
+        "static GUARD3_NOINLINE void nocur_note_trip(uint8_t zi, thermal_guard_state_t *gs)",
+        "nocur_tick(zi, gin, z->relay_commanded_on, dt_s);", "nocur_note_trip(zi, &z->guard_state);",
+        "if (safety_k4_closed && s_exec.k4_seen) s_exec.k4_closed_s += (float)ticks_to_ms(kn - s_exec.k4_prev_tick) / 1000.0f;",
+        "else s_exec.k4_closed_s = 0.0f;",
+        "s_exec.ncn_mask &= (uint8_t)~zone_mask;", "s_exec.ncn_seen_mask &= (uint8_t)~zone_mask;", "s_exec.ncn_ok_mask &= (uint8_t)~zone_mask;",
+        "out->ct_none_mask = (uint8_t)(s_exec.ncn_mask & 0x07u);",
+        "if (s_exec.ncn_acc_s[zi] >= NOCUR_SET_S) {", "s_exec.ncn_mask |= bit;", "s_exec.ncn_mask = 0;", "s_exec.ncn_seen_mask = 0;", "s_exec.ncn_ok_mask = 0;",
+        "void profile_executor_ncn_run_start(void)", "profile_executor_ncn_run_start();",
+        "if (ct_none_zones != 0u && (ct_none_zones & (uint8_t)(ct_none_zones - 1u)) != 0u && (uint8_t)(s_exec.ncn_ok_mask & 0x07u) == ct_none_zones) {",
+        "if (s_exec.ncn_estop) out->ct_none_mask |= 0x40u;",
+        "const uint8_t ct_none_zones = out->ct_none_mask;",
+        "if (ct_none_zones != 0u && (ct_none_zones & (uint8_t)(ct_none_zones - 1u)) != 0u && (uint8_t)(s_exec.ncn_ok_mask & 0x07u) == ct_none_zones) out->ct_none_mask |= 0x80u;",
+        "out->ct_none_mask |= 0x80u;",
+        "if (st->ct_none_mask) o = json_append_clamped(json, cap, o, \"\\\"ct_none\\\":%u,\", (unsigned)st->ct_none_mask);",
+    };
+    size_t files_scanned = 0;
+    bool bad = false;
+    static const char *const files[] = {
+        "control/profile_executor.c", "control/profile_executor_run.c", "control/profile_executor_start.c", "control/profile_executor_status.c",
+        "control/profile_executor_pid_tick.c", "control/profile_executor_relay_io.c", "control/profile_executor_feedforward.c",
+        "control/profile_executor_autotune.c", "control/profile_executor_config_reload.c", "control/profile_executor_ramp_assist.c",
+        "control/profile_executor_ridethru.c", "control/profile_executor_live_pickup.c", "control/profile_executor_weak_release.c",
+        "control/profile_executor_at_boot_pi.c", "control/profile_executor_firing_stats.c", "control/thermal_guard.c",
+        "control/autotune_engine.c", "control/relay_authority.c", "control/autotune_engine_allzones.c", "control/autotune_engine_allzones_relay.c",
+        "control/autotune_engine_guard.c", "control/autotune_engine_allzones_guard.c", "control/autotune_engine_step_identify.c", "control/autotune_engine_relay.c", "http/dashboard_json.c", "http/dashboard_exec_http.c",
+        "http/dashboard_status_http.c", "http/profiles_http.c", "http/profiles_live_witness_http.c", "control/heat_enable.c", "control/profile_executor_witness.c",
+    };
+    for (size_t f = 0; f < sizeof files / sizeof files[0]; f++) {
+        char rel[96], a[128], b[128], c[160];
+        snprintf(rel, sizeof(rel), "../drivers/%s", files[f]);
+        snprintf(a, sizeof(a), "../drivers/%s", files[f]);
+        snprintf(b, sizeof(b), "App/drivers/%s", files[f]);
+        snprintf(c, sizeof(c), "firmware/KilnFW/App/drivers/%s", files[f]);
+        const char *cands[] = {a, b, c};
+        char *text = test_read_source_anchored(__FILE__, rel, cands, 3);
+        if (!text) continue;
+        char *code = pe_strip_c_comments(text);
+        free(text);
+        if (!code) { TEST_CHECK(false, "strip failed"); continue; }
+        files_scanned++;
+        for (char *line = code; line && *line;) {
+            char *nlp = strchr(line, '\n');
+            size_t len = nlp ? (size_t)(nlp - line) : strlen(line);
+            char buf[512];
+            if (len >= sizeof buf) len = sizeof buf - 1;
+            memcpy(buf, line, len);
+            buf[len] = '\0';
+            bool names_it = false;
+            for (size_t n = 0; n < sizeof names / sizeof names[0]; n++) if (strstr(buf, names[n])) names_it = true;
+            if (names_it) {
+                bool ok = false;
+                char *tb = buf;
+                while (*tb == ' ' || *tb == '\t') tb++;
+                size_t tl = strlen(tb);
+                while (tl > 0 && (tb[tl - 1] == ' ' || tb[tl - 1] == '\t' || tb[tl - 1] == '\r')) tb[--tl] = '\0';
+                for (size_t k = 0; k < sizeof allowed / sizeof allowed[0]; k++) if (strcmp(tb, allowed[k]) == 0) ok = true;
+                if (!ok) { bad = true; printf("  unlisted use of the no-current notice in %s: %s\n", files[f], buf); }
+            }
+            line = nlp ? nlp + 1 : NULL;
+        }
+        free(code);
+    }
+    TEST_CHECK(files_scanned >= 12, "the scan found the source files (a vacuous scan would pass)");
+    TEST_CHECK(!bad, "every use of the no-current notice in drivers/ is a known writer, the trip-text note or the status / JSON copy (an unlisted use could gate something)");
 }
 
 /* g3gate: guard 3's CT path for a zone in thermocouple ride-through, entered the REAL way: guard 6's SENSOR_INVALID trip out of
@@ -12505,6 +12850,7 @@ static void test_healthy_ramp_lag_does_not_false_trip_guard1(void)
             .measurement_c = measurement_c,
             .setpoint_c = setpoint_c,
             .commanded_duty = 0.55f, /* below the g1 relief duty 0.6 (owner 2026-12-17) so the cap, not the relief, is what is tested */
+            .duty_rail = 0.55f, /* G12: the zone sits at its own rail */
             .dt_s = 1.0f,
         };
         if (thermal_guard_tick(&gs, &cfg, &gin)) {
@@ -12538,6 +12884,7 @@ static void test_healthy_ramp_lag_still_trips_without_the_rate_cap(void)
             .measurement_c = measurement_c,
             .setpoint_c = setpoint_c,
             .commanded_duty = 0.55f, /* below the g1 relief duty 0.6 (owner 2026-12-17) so the cap, not the relief, is what is tested */
+            .duty_rail = 0.55f, /* G12: the zone sits at its own rail */
             .dt_s = 1.0f,
         };
         if (thermal_guard_tick(&gs, &cfg, &gin)) {
@@ -12625,6 +12972,7 @@ static void test_capped_zone_guard1_rate_follows_its_own_cap_not_the_shared_ramp
             .measurement_c = measurement_c,
             .setpoint_c = setpoint_c,
             .commanded_duty = 0.55f, /* below the g1 relief duty 0.6 (owner 2026-12-17) so the cap, not the relief, is what is tested */
+            .duty_rail = 0.55f, /* G12: the zone sits at its own rail */
             .dt_s = 1.0f,
         };
         if (thermal_guard_tick(&gs, &cfg, &gin)) tripped = true;
@@ -12647,6 +12995,7 @@ static void test_capped_zone_guard1_rate_follows_its_own_cap_not_the_shared_ramp
             .measurement_c = measurement_c,
             .setpoint_c = setpoint_c,
             .commanded_duty = 0.55f, /* below the g1 relief duty 0.6 (owner 2026-12-17) so the cap, not the relief, is what is tested */
+            .duty_rail = 0.55f, /* G12: the zone sits at its own rail */
             .dt_s = 1.0f,
         };
         if (thermal_guard_tick(&gs, &cfg_old, &gin)) tripped_old = true;
@@ -19924,6 +20273,9 @@ void run_test_profile_executor_prestart(void)
     test_g3gate_followups();
     test_ct_norm_drift_notice();
     test_ct_norm_drift_never_gates();
+    test_nocur_notice();
+    test_nocur_never_gates();
+    test_g12_review_m3();
     test_atrelay_ct_weld_trip();
     test_atrelay_ct_no_false_trip();
     test_szct_stored_normal_not_a_ratio();

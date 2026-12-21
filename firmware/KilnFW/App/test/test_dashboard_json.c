@@ -1802,6 +1802,7 @@ static size_t whole_doc_render(char *json, size_t cap, bool faulted, size_t *out
     st.ct_norm_drift_mask = 0x07;
     for (uint8_t tz = 0; tz < MAX31856_CHANNEL_COUNT; tz++) { st.tc_drop_n[tz] = 65535u; st.tc_drop_s[tz] = 65535u; } /* tcdrop: the widest values */
     st.tc_fall_mask = 255u; st.tc_held_mask = 255u; /* tcdrop LOW 6: the tags are part of the real worst case */
+    st.ct_none_mask = 0x87; /* G12: present in the worst-case document */
     for (int z = 0; z < MAX31856_CHANNEL_COUNT; z++) {
         st.zones[z].duty_mean_valid = true; st.zones[z].duty_mean_300s = 0.999f;
         st.zones[z].own_setpoint_c = -1234.56f; st.zones[z].trim_applied_c = -25.0f;
@@ -1894,6 +1895,7 @@ static void test_exec_tail_order_and_full_document(void)
     st.hold_clock = 2;
     st.hot_stop_zone = 2; st.hot_stop_c = 9999.9f; /* CL-03 bound: the widest value */
     st.ct_norm_drift_mask = 255; /* ctnormdrift: the widest value */
+    st.ct_none_mask = 255; /* G12: the widest value ("ct_none":255, is the longest form) */
     for (int i = 0; i < MAX31856_CHANNEL_COUNT; i++) st.ct_norm_drift_a[i] = 999.94f;
     for (int i = 0; i < 3; i++) st.witness_cone_set[i] = 2;
     for (int z = 0; z < MAX31856_CHANNEL_COUNT; z++) {
@@ -1942,6 +1944,13 @@ static void test_exec_tail_order_and_full_document(void)
     TEST_CHECK(json_looks_complete(json) && strstr(json, "\"witness\"") == NULL && strstr(json, "\"trim_drop\":{\"mask\":0") == json + 1,
                "IDLE: no witness, trim_drop first");
     TEST_CHECK(strstr(json, "\"ct_drift\":255,") != NULL, "ctnormdrift: the key is always present (the mask comes from the snapshot)");
+    TEST_CHECK(strstr(json, "\"ct_none\":255,\"zones\":[") != NULL, "G12: ct_none is emitted when non-zero, right after ct_drift_a and before the zones");
+    st.ct_none_mask = 0;
+    o = (size_t)snprintf(json, sizeof json, "{");
+    o = append_exec_witness_zones_json(json, sizeof json, o, &st, fake_cone_label, 0, 0, 0);
+    json[o++] = '}';
+    json[o] = '\0';
+    TEST_CHECK(json_looks_complete(json) && strstr(json, "ct_none") == NULL, "G12: ct_none is absent when zero");
     st.ct_norm_drift_mask = 0;
     for (int i = 0; i < MAX31856_CHANNEL_COUNT; i++) st.ct_norm_drift_a[i] = 0.0f;
     o = (size_t)snprintf(json, sizeof json, "{");

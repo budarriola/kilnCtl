@@ -1,0 +1,162 @@
+diff --git a/firmware/KilnFW/App/drivers/control/thermal_guard.c b/firmware/KilnFW/App/drivers/control/thermal_guard.c
+index 8aeb4b367..dfa3ce005 100644
+--- a/firmware/KilnFW/App/drivers/control/thermal_guard.c
++++ b/firmware/KilnFW/App/drivers/control/thermal_guard.c
+@@ -207,9 +207,30 @@ static uint8_t effective_ticks(float cfg_val, uint8_t fallback)
+     return (cfg_val > 0.0f) ? (uint8_t)cfg_val : fallback;
+ }
+ 
++/* G12 EXPERIMENT (host measurement only, never landed): constants read from the environment once. */
++#include <stdlib.h>
++static struct { bool init; float duty_now; float ct_suppress; float ema_tau, g1_duty, g2_duty, relief_duty, relief_rate, band_frac, g1_rate, g2_rate; } s_g12;
++static float g12_env(const char *n, float d) { const char *e = getenv(n); return (e && *e) ? (float)atof(e) : d; }
++static void g12_init(void)
++{
++    if (s_g12.init) return;
++    s_g12.init = true;
++    s_g12.ema_tau = g12_env("G12_EMA_TAU", 0.0f);
++    s_g12.g1_duty = g12_env("G12_G1_DUTY", 0.0f);
++    s_g12.g2_duty = g12_env("G12_G2_DUTY", 0.0f);
++    s_g12.relief_duty = g12_env("G12_RELIEF_DUTY", THERMAL_GUARD_G1_RELIEF_DUTY_MIN);
++    s_g12.relief_rate = g12_env("G12_RELIEF_RATE", THERMAL_GUARD_G1_RELIEF_RATE_C_PER_MIN);
++    s_g12.band_frac = g12_env("G12_BAND_FRAC", 0.0f);
++    s_g12.g1_rate = g12_env("G12_G1_RATE", 0.0f); /* >0: the rise g1 requires (C/min) replaces the sanity rate */
++    s_g12.duty_now = g12_env("G12_DUTY_NOW", 0.0f); /* >0: the duty gates read the CURRENT commanded duty instead of the window minimum */
++    s_g12.ct_suppress = g12_env("G12_CT_SUPPRESS", 0.0f); /* >0: COUNTERFACTUAL (the design the study says must NOT exist): current seen in the window relieves guard 1 and exempts guard 2 */
++    s_g12.g2_rate = g12_env("G12_G2_RATE", 0.0f); /* >0: the fall g2 needs to arm/trip replaces WRONG_DIR_RATE */
++}
++
+ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t *cfg,
+                         const thermal_guard_input_t *in)
+ {
++    g12_init();
+     if (state->is_tripped) {
+         return false; /* already latched -- caller should have stopped driving anyway */
+     }
+@@ -291,6 +312,13 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t
+     }
+ 
+     float rate_cfg = effective_f(cfg->sanity_rate_c_per_min, THERMAL_GUARD_DEFAULT_SANITY_RATE_C_PER_MIN);
++    if (s_g12.g1_rate > 0.0f) rate_cfg = s_g12.g1_rate;
++    if (s_g12.ema_tau > 0.0f && isfinite(in->measurement_c)) {
++        if (!state->g12_ema_valid || !isfinite(state->g12_ema)) { state->g12_ema = in->measurement_c; state->g12_ema_valid = true; }
++        else state->g12_ema += in->dt_s / (s_g12.ema_tau + in->dt_s) * (in->measurement_c - state->g12_ema);
++    }
++    const bool g12_ema_on = s_g12.ema_tau > 0.0f && state->g12_ema_valid;
++    if (s_g12.ct_suppress > 0.0f && in->ct_evidence && in->ct_veto && isfinite(in->ct_current_a) && in->ct_current_a >= in->ct_weld_threshold_a) state->g12_ct_seen = true;
+ 
+     /* --- Guards 1 & 2: heating-failed / wrong-direction --------------------
+      * Both share one rolling window over "duty is at/above the progress
+@@ -313,11 +341,13 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t
+         if (!state->progress_window_active) {
+             state->progress_window_active = true;
+             state->progress_window_start_c = in->measurement_c;
++            state->progress_window_start_ema = state->g12_ema;
+             state->progress_window_start_lead_c = lead_c;
+             state->progress_window_elapsed_s = 0.0f;
+             state->progress_window_min_c = in->measurement_c;
+             state->progress_window_max_c = in->measurement_c;
+             state->progress_window_min_duty = isfinite(in->commanded_duty) ? in->commanded_duty : 0.0f;
++            state->g12_ct_seen = false;
+             state->g2_armed = false;
+         } else {
+             state->progress_window_elapsed_s += in->dt_s;
+@@ -419,10 +449,12 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t
+                  * band, over its own 120 s from its own start reading. */
+                 if (state->g2_armed) {
+                     state->g2_elapsed_s += in->dt_s;
++                    { float dn = isfinite(in->commanded_duty) ? in->commanded_duty : 0.0f; if (dn < state->g2_min_duty) state->g2_min_duty = dn; }
+                     float w2 = effective_f(cfg->wrong_dir_window_s, WRONG_DIR_WINDOW_S);
+                     if (state->g2_elapsed_s >= w2) {
+                         /* Same min(raw, lead-compensated) delta as the first window. */
+                         float d2 = in->measurement_c - state->g2_start_c;
++                        if (g12_ema_on) d2 = state->g12_ema - state->g2_start_ema;
+                         float d2_comp = d2 + (lead_c - state->g2_start_lead_c);
+                         if (d2_comp < d2) d2 = d2_comp;
+                         float fr2 = -d2 / (state->g2_elapsed_s / 60.0f);
+@@ -438,7 +470,8 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t
+                          * unset, the second check is exactly as before (a dead element at setpoint is caught). */
+                         if (in->g2_ramp_defer &&
+                             in->setpoint_c - in->measurement_c > effective_f(cfg->progress_band_c, PROGRESS_BAND_C)) exempt2 = true;
+-                        if (!exempt2 && fr2 > effective_f(cfg->wrong_dir_rate_c_per_min, WRONG_DIR_RATE_C_PER_MIN)) {
++                        const float wdr2 = s_g12.g2_rate > 0.0f ? s_g12.g2_rate : effective_f(cfg->wrong_dir_rate_c_per_min, WRONG_DIR_RATE_C_PER_MIN);
++                        if (!exempt2 && fr2 > wdr2 && (s_g12.duty_now > 0.0f ? (isfinite(in->commanded_duty) ? in->commanded_duty : 0.0f) : state->g2_min_duty) >= s_g12.g2_duty) {
+                             trip(state, THERMAL_GUARD_TRIP_WRONG_DIRECTION,
+                                  "heating commanded but temperature falling %.2fC/min (2nd window)", (double)fr2);
+                             return true;
+@@ -447,6 +480,7 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t
+                     }
+                 }
+                 float band_c = effective_f(cfg->progress_band_c, PROGRESS_BAND_C);
++                if (s_g12.band_frac > 0.0f && in->setpoint_c > 20.0f && s_g12.band_frac * (in->setpoint_c - 20.0f) > band_c) band_c = s_g12.band_frac * (in->setpoint_c - 20.0f);
+                 bool climbing = (error > band_c);
+                 /* Review F3: on the climbing branch an explicit progress_window_s wins over
+                  * wrong_dir_window_s; wrong_dir_window_s is the fallback, then the default. */
+@@ -490,6 +524,7 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t
+                 }
+                 if (state->progress_window_elapsed_s >= window_s) {
+                     float delta = in->measurement_c - state->progress_window_start_c;
++                    if (g12_ema_on) delta = state->g12_ema - state->progress_window_start_ema;
+                     /* Sheath lead: the same window seen on the compensated
+                      * reading. Guards 1 and 2 both trip on too little rise,
+                      * so take the smaller of the two deltas -- never later
+@@ -530,9 +565,10 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t
+                          * whole window (progress_window_min_duty, NaN counts as 0). Only suppresses this window's trip (the window slides
+                          * as usual, so the timer restarts each window); never clears a latch. NaN
+                          * duty/rate fails every compare = no relief. */
+-                        bool g1_relief = state->progress_window_min_duty >= THERMAL_GUARD_G1_RELIEF_DUTY_MIN &&
+-                                         (delta / elapsed_min) >= THERMAL_GUARD_G1_RELIEF_RATE_C_PER_MIN;
+-                        if (delta < expected && !g1_relief && !in->progress_rise_check_relaxed && !in->finish_short &&
++                        bool g1_relief = state->progress_window_min_duty >= s_g12.relief_duty &&
++                                         (delta / elapsed_min) >= s_g12.relief_rate;
++                        if (state->g12_ct_seen && s_g12.ct_suppress > 0.0f) g1_relief = true;
++                        if (delta < expected && !g1_relief && (s_g12.duty_now > 0.0f ? (isfinite(in->commanded_duty) ? in->commanded_duty : 0.0f) : state->progress_window_min_duty) >= s_g12.g1_duty && !in->progress_rise_check_relaxed && !in->finish_short &&
+                             !in->g1_defer) {
+                             trip(state, THERMAL_GUARD_TRIP_HEATING_FAILED,
+                                  "heating but rose only %.2fC in %.1fmin (need >=%.2fC)", (double)delta,
+@@ -546,13 +582,16 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t
+                          * full output and making things worse, or an element that
+                          * has died during a dwell. */
+                         float falling_c_per_min = -delta / elapsed_min;
+-                        if (falling_c_per_min > effective_f(cfg->wrong_dir_rate_c_per_min, WRONG_DIR_RATE_C_PER_MIN)) {
++                        if (falling_c_per_min > (s_g12.g2_rate > 0.0f ? s_g12.g2_rate : effective_f(cfg->wrong_dir_rate_c_per_min, WRONG_DIR_RATE_C_PER_MIN)) &&
++                            (s_g12.duty_now > 0.0f ? (isfinite(in->commanded_duty) ? in->commanded_duty : 0.0f) : state->progress_window_min_duty) >= s_g12.g2_duty) {
+                             /* Owner 2026-12-14: (a) above setpoint (calibrated frame) is overshoot
+                              * recovery, never a trip; (b) the first failing window only arms a
+                              * second 120 s check (above), it never trips by itself. */
+                             float off1 = isfinite(in->cal_offset_c) ? in->cal_offset_c : 0.0f;
+-                            if (!state->g2_armed && !(in->measurement_c + off1 > in->setpoint_c)) {
++                            if (!state->g2_armed && !(in->measurement_c + off1 > in->setpoint_c) && !(state->g12_ct_seen && s_g12.ct_suppress > 0.0f)) {
+                                 state->g2_armed = true;
++                                state->g2_start_ema = state->g12_ema;
++                                state->g2_min_duty = isfinite(in->commanded_duty) ? in->commanded_duty : 0.0f;
+                                 state->g2_start_lead_c = lead_c;
+                                 state->g2_elapsed_s = 0.0f;
+                                 state->g2_start_c = in->measurement_c;
+@@ -563,9 +602,11 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t
+                      * for guard 2) -- slide to a fresh window rather than
+                      * growing forever. */
+                     state->progress_window_start_c = in->measurement_c;
++                    state->progress_window_start_ema = state->g12_ema;
+                     state->progress_window_start_lead_c = lead_c;
+                     state->progress_window_elapsed_s = 0.0f;
+                     state->progress_window_min_duty = isfinite(in->commanded_duty) ? in->commanded_duty : 0.0f;
++                    state->g12_ct_seen = false;
+                 }
+             }
+         }
+diff --git a/firmware/KilnFW/App/drivers/control/thermal_guard.h b/firmware/KilnFW/App/drivers/control/thermal_guard.h
+index 217548cae..feb072f4d 100644
+--- a/firmware/KilnFW/App/drivers/control/thermal_guard.h
++++ b/firmware/KilnFW/App/drivers/control/thermal_guard.h
+@@ -462,6 +462,10 @@ typedef struct {
+     float g2_elapsed_s;
+     float g2_start_c;
+     float g2_start_lead_c; /* lead_c when g2_start_c was taken */
++    /* G12 EXPERIMENT (host measurement only): smoothed reading, its value at the guard windows' starts, minimum duty while the second check is armed */
++    float g12_ema, progress_window_start_ema, g2_start_ema, g2_min_duty;
++    bool  g12_ema_valid;
++    bool  g12_ct_seen; /* G12 EXPERIMENT: current present with the relay on at any tick of this guard window (the counterfactual "CT suppresses guard 1/2") */
+ 
+     /* Guard 3: sustained duty==0 while temperature still rises.
+      * runaway_baseline_c is where the temperature was when heat was commanded

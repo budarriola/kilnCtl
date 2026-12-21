@@ -16,6 +16,7 @@
 #include <string.h>
 #include <stdlib.h>
 
+#include "g12_ct_probe.h" /* g12study: g12_elem_frac, the per-zone element fraction the CT shadow detector sees (0 = dead / open); set by the element kill */
 #include "test_common.h"
 #include "esp_err.h"
 
@@ -368,6 +369,7 @@ static void m1_run(const char *preset, const m1_inject_t *inj, int max_ticks, m1
     fx_g3_hook = s_m1_ct ? m1_ct_hook : NULL;
     memset(s_m1_ct_a, 0, sizeof(s_m1_ct_a));
     s_m1_weld_started = false;
+    for (int gz = 0; gz < 3; gz++) g12_elem_frac[gz] = 1.0f;
     TEST_CHECK(autotune_engine_run_all(0.0f, err, sizeof(err)), "the all-zones start is accepted");
     if (s_at.state != AUTOTUNE_ENGINE_ALLZONES) { printf("  start refused: %s\n", err); return; }
     {
@@ -391,6 +393,7 @@ static void m1_run(const char *preset, const m1_inject_t *inj, int max_ticks, m1
         if (inj && i == inj->abort_at) { if (inj->abort_operator) autotune_engine_abort_operator("m1 user abort"); else autotune_engine_abort("m1 user abort"); }
         if (inj && inj->kill_at_c > 0.0f && !killed && s_at.az_ws && s_at.az_ws->s_t[inj->kill_zone] >= inj->kill_at_c) {
             killed = inj->kill_tc ? fx_inject_tc_detached(inj->kill_zone, inj->tc_coupling) : fx_inject_element_weak(inj->kill_zone, 0.0f);
+            if (killed && !inj->kill_tc && inj->kill_zone >= 0 && inj->kill_zone < 3) g12_elem_frac[inj->kill_zone] = 0.0f; /* g12study: the CT model's element fraction */
             o->kill_tick = i;
             TEST_CHECK(killed, "the element kill reached the open session");
         }

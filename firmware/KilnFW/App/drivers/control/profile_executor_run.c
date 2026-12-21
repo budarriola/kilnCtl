@@ -1520,6 +1520,7 @@ bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap)
     /* g3lag M1 / ctnormdrift: the CT plausibility latch and the drift notice are per run, and per ZONE of this run: a single-zone autotune session on another zone
      * keeps its own state (atrelayct). */
     profile_executor_at_g3_phase_begin(p.zone_mask, false);
+    profile_executor_ncn_run_start(); /* L3: every zone's no-current notice, not only this run's zones */
     at_bp_run_init(at_run ? at_cfg : NULL, p.zone_mask); /* E3i: clears every zone's state; inits the bootstrap zones */
 
     /* Warm-start (PROFILES.md, owner request 2026-08-30): decide once, here,

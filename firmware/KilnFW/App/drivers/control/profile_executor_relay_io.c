@@ -17,6 +17,7 @@
 #include "esp_log.h"
 
 #include "autotune_engine.h"
+#include "profile_executor_at_boot_pi.h"
 #include "heat_enable.h"
 #include "kiln_io_owner.h"
 #include "profile_rule_target.h"
@@ -222,6 +223,16 @@ void apply_relay(uint8_t zi, bool want_on)
 float profile_executor_guard_commanded_duty(bool heat_blocked, float intended_duty)
 {
     return heat_blocked ? 0.0f : intended_duty;
+}
+
+/* G12: the zone's effective upper duty limit THIS tick, for guards 1/2 (thermal_guard_input_t.duty_rail). The only cap that holds a
+ * zone's INTENDED duty (z->duty) below 1.0 is the bootstrap cold cap (at_bp_cap_duty -> boot_pi_cap_duty, BOOT_PI_COLD_CAP while no
+ * k' exists; 0 when refused). The PID output clamp is [0,1] (pid.c), a ride-through follower's duty clamps at 1 (ridethru_duty), and
+ * the load cap and PWM windowing act on the relay AFTER z->duty is read for the guards, so none of those lower the rail. No zone
+ * configuration holds the duty lower (there is no per-zone duty cap field). */
+float profile_executor_guard_duty_rail(uint8_t zi)
+{
+    return at_bp_cap_duty(zi, 1.0f);
 }
 
 /* THIS ZONE's own commanded setpoint rate, for feeding into profile_executor_
