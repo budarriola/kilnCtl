@@ -58,11 +58,11 @@ static bool build_inner(const char *name, float amb, kiln_t *k)
         for (int i = 0; i < k->cfg.zone_count; i++) k->cfg.zone[i].plant.ambient_c = amb;
         return true;
     }
-    if (strcmp(name, "owner_23x29") == 0 || strcmp(name, "owner_real") == 0) {
+    if (strcmp(name, "owner_23x29") == 0 || strncmp(name, "owner_real", 10) == 0) {
         sim_kiln_owner_params_t p;
         sim_kiln_owner_params_default(&p);
         p.ambient_c = amb;
-        if (strcmp(name, "owner_real") == 0) {
+        if (strncmp(name, "owner_real", 10) == 0) {
             /* scaled to the owner's real kiln (read 2026-12-20): the stock preset heats about 1.5-3x too fast (real: 6-7 C/min at full power cold, 1.6-1.8 C/min at duty 0.14-0.32;
              * first responses Top 137 s, Mid 141 s, Bot 227 s). Heat capacity x2 (same power, same loss: heating rate / 2, the cooling time constant x2 as well, the
              * conservative side for guard 4) and a weaker bottom tip weight for the slower bottom tube. KILN_CD_BOT_BIAS / KILN_CD_CAP_MULT override. */
@@ -70,6 +70,23 @@ static bool build_inner(const char *name, float amb, kiln_t *k)
             p.bias[0] = getenv("KILN_CD_BOT_BIAS") ? (float)atof(getenv("KILN_CD_BOT_BIAS")) : 0.03f;
         }
         p.tc = SIM_OWNER_TC_TUBE;
+        if (strncmp(name, "owner_real_l", 12) == 0) { /* tube scaled so the cold tube lag (wall + wire stage time constants at 20 C) is the named number of seconds */
+            const float want = (float)atof(name + 12);
+            const float od0 = p.tube.tube_od_mm > 0.0f ? p.tube.tube_od_mm : 13.0f, wd0 = p.tube.tube_wire_d_mm > 0.0f ? p.tube.tube_wire_d_mm : 3.26f;
+            float lo = 0.2f, hi = 6.0f;
+            for (int it = 0; it < 40; it++) {
+                const float f = 0.5f * (lo + hi);
+                sim_plant_cfg_t q;
+                memset(&q, 0, sizeof(q));
+                sim_tube_defaults(&q);
+                q.tube_od_mm = od0 * f, q.tube_wire_d_mm = wd0 * f;
+                const float lag = sim_tube_tau_wall_s(&q, 20.0f) + sim_tube_tau_wire_s(&q, 20.0f);
+                if (lag < want) lo = f; else hi = f;
+            }
+            const float f = 0.5f * (lo + hi);
+            sim_tube_defaults(&p.tube);
+            p.tube.tube_od_mm = od0 * f, p.tube.tube_wire_d_mm = wd0 * f;
+        }
         k->owner = true;
         return sim_kiln_preset_owner(&p, &k->cfg);
     }
@@ -409,56 +426,108 @@ static void part_firstresp(void)
     }
 }
 
-/* Tube catch-up: heat cut at full power the moment the reading reaches a temperature just above / below the no-model switch point (164 C at 20 C ambient); the tubed reading keeps rising for minutes.
- * Full guards and guard 4 alone, setpoint 60 C (the zone is above the band), 4 h after the cut. */
+/* Tube catch-up: heat cut at full power during a climb the moment the reading reaches `held`; the tubed reading keeps rising for minutes. The setpoint is 60 C; the zone
+ * leaves guard 4's band `late_s` seconds after the cut (setpoint equal to the held reading until then): 0 = early (the windows start at the cut), later values shift
+ * the 600 s windows into the catch-up. tau_model > 0 feeds that stored model tau to the guard. Full guards and guard 4 alone, 4 h after the cut. */
+typedef struct { float max_rise_c; double at_s; char res[2][160]; } cu_res_t;
+static void catchup_case(const char *kiln, float held, float late_s, float tau_model, cu_res_t *o)
+{
+    kiln_t k;
+    build(kiln, 20.0f, &k);
+    s_start_c = held - 60.0f;
+    sim_kiln_state_t st;
+    if (!steady_at_start(&k, &st)) exit(2);
+    const int nz = k.cfg.zone_count;
+    float d[MAXZ];
+    for (int i = 0; i < 20 * 360; i++) {
+        bool all = true;
+        for (int z = 0; z < nz; z++) { bool below = sim_kiln_reading_c(&st, &k.cfg, z) < held; d[z] = below ? 1.0f : 0.0f; all = all && !below; }
+        if (all) break;
+        sim_kiln_step(&st, &k.cfg, d, DT);
+    }
+    thermal_guard_state_t gs[2][MAXZ];
+    thermal_guard_cfg_t gc[2][MAXZ];
+    for (int m = 0; m < 2; m++)
+        for (int z = 0; z < nz; z++) init_guard(&gs[m][z], &gc[m][z], m ? M_G4_ONLY : M_FULL_NOCT, held, sim_kiln_reading_c(&st, &k.cfg, z), z);
+    float r0z[MAXZ], rmax = 0.0f;
+    for (int z = 0; z < nz; z++) r0z[z] = sim_kiln_reading_c(&st, &k.cfg, z);
+    double tmax = 0.0;
+    snprintf(o->res[0], sizeof(o->res[0]), "none");
+    snprintf(o->res[1], sizeof(o->res[1]), "none");
+    for (long i = 1; i <= 4 * 360; i++) {
+        float zero[MAXZ] = {0, 0, 0};
+        sim_kiln_step(&st, &k.cfg, zero, DT);
+        for (int z = 0; z < nz; z++) {
+            float r = sim_kiln_reading_c(&st, &k.cfg, z);
+            if (r - r0z[z] > rmax) rmax = r - r0z[z], tmax = i * DT;
+            for (int m = 0; m < 2; m++) {
+                if (gs[m][z].is_tripped) continue;
+                thermal_guard_input_t in;
+                memset(&in, 0, sizeof(in));
+                in.sensor_ok = true, in.dt_s = DT, in.measurement_c = r, in.setpoint_c = (i * DT < late_s) ? held : 60.0f, in.commanded_duty = 0.0f;
+                in.natural_cool_rate_c_per_min = thermal_guard_natural_cool_rate(r, 20.0f, tau_model);
+                if (thermal_guard_tick(&gs[m][z], &gc[m][z], &in)) snprintf(o->res[m], sizeof(o->res[m]), "z%d TRIP %.0f s at %.1f C (cut %.1f): %.50s", z, i * DT, (double)r, (double)r0z[z], gs[m][z].detail);
+            }
+        }
+    }
+    o->max_rise_c = rmax, o->at_s = tmax;
+    s_start_c = 900.0f;
+}
+
 static void part_catchup(void)
 {
-    printf("\n## Heat cut during a full-power climb at the listed reading (tube catch-up), setpoint 60 C, no stored model; largest rise of any zone after the cut and any trip in 4 h\n\n| kiln | held at (C) | max rise after cut (C) | at (s) | full guards | guard 4 alone |\n|---|---|---|---|---|---|\n");
-    static const char *kilns[] = {"owner_23x29", "owner_real"};
-    static const float held[] = {220.0f, 190.0f, 170.0f, 160.0f, 140.0f, 110.0f};
-    for (int ki = 0; ki < 2; ki++)
-        for (int hi = 0; hi < 6; hi++) {
-            kiln_t k;
-            build(kilns[ki], 20.0f, &k);
-            s_start_c = held[hi] - 60.0f;
-            sim_kiln_state_t st;
-            if (!steady_at_start(&k, &st)) exit(2);
-            const int nz = k.cfg.zone_count;
-            float d[MAXZ];
-            /* full power climb: each zone is cut off the moment its reading reaches the held value, so the tube is still catching up when the heat goes */
-            for (int i = 0; i < 20 * 360; i++) {
-                bool all = true;
-                for (int z = 0; z < nz; z++) { bool below = sim_kiln_reading_c(&st, &k.cfg, z) < held[hi]; d[z] = below ? 1.0f : 0.0f; all = all && !below; }
-                if (all) break;
-                sim_kiln_step(&st, &k.cfg, d, DT);
-            }
-            thermal_guard_state_t gs[2][MAXZ];
-            thermal_guard_cfg_t gc[2][MAXZ];
-            for (int m = 0; m < 2; m++)
-                for (int z = 0; z < nz; z++) init_guard(&gs[m][z], &gc[m][z], m ? M_G4_ONLY : M_FULL_NOCT, held[hi], sim_kiln_reading_c(&st, &k.cfg, z), z);
-            float r0z[MAXZ], rmax = 0.0f;
-            for (int z = 0; z < nz; z++) r0z[z] = sim_kiln_reading_c(&st, &k.cfg, z);
-            double tmax = 0.0;
-            char res[2][160] = {"none", "none"};
-            for (long i = 1; i <= 4 * 360; i++) {
-                float zero[MAXZ] = {0, 0, 0};
-                sim_kiln_step(&st, &k.cfg, zero, DT);
-                for (int z = 0; z < nz; z++) {
-                    float r = sim_kiln_reading_c(&st, &k.cfg, z);
-                    if (r - r0z[z] > rmax) rmax = r - r0z[z], tmax = i * DT;
-                    for (int m = 0; m < 2; m++) {
-                        if (gs[m][z].is_tripped) continue;
-                        thermal_guard_input_t in;
-                        memset(&in, 0, sizeof(in));
-                        in.sensor_ok = true, in.dt_s = DT, in.measurement_c = r, in.setpoint_c = 60.0f, in.commanded_duty = 0.0f;
-                        in.natural_cool_rate_c_per_min = thermal_guard_natural_cool_rate(r, 20.0f, 0.0f);
-                        if (thermal_guard_tick(&gs[m][z], &gc[m][z], &in)) snprintf(res[m], sizeof(res[m]), "z%d TRIP %.0f s at %.1f C (cut %.1f): %.60s", z, i * DT, (double)r, (double)r0z[z], gs[m][z].detail);
-                    }
+    printf("\n## Heat cut during a full-power climb at the listed reading (tube catch-up), setpoint 60 C; largest rise of any zone after the cut and any trip in 4 h\n\n");
+    printf("| kiln | stored tau (s) | cut at (C) | band entry after cut (s) | max rise (C) | at (s) | full guards | guard 4 alone |\n|---|---|---|---|---|---|---|---|\n");
+    static const char *kilns[] = {"owner_23x29", "owner_real", "owner_real_l437", "owner_real_l300"};
+    static const float held_nm[] = {220.0f, 170.0f, 140.0f, 110.0f};
+    static const float held_m[] = {60.0f, 45.0f};
+    static const float late[] = {0.0f, 200.0f, 400.0f};
+    for (int ki = 0; ki < 4; ki++)
+        for (int mi = 0; mi < 2; mi++) {
+            const int nh = mi ? 2 : 4;
+            for (int hi = 0; hi < nh; hi++)
+                for (int li = 0; li < 3; li++) {
+                    cu_res_t o;
+                    const float held = mi ? held_m[hi] : held_nm[hi];
+                    catchup_case(kilns[ki], held, late[li], mi ? 14600.0f : 0.0f, &o);
+                    printf("| %s | %s | %.0f | %.0f | %.1f | %.0f | %s | %s |\n", kilns[ki], mi ? "14600" : "none", (double)held, (double)late[li], (double)o.max_rise_c, o.at_s, o.res[0], o.res[1]);
                 }
-            }
-            printf("| %s | %.0f | %.1f | %.0f | %s | %s |\n", kilns[ki], (double)held[hi], (double)rmax, tmax, res[0], res[1]);
         }
-    s_start_c = 900.0f;
+}
+
+/* Default run (no KILN_CD_PART): the headline numbers the SAFETY_CASE quotes, gated. Every row is a real thermal_guard_tick on the sim kiln; a drift of the guard or the plant
+ * moves a number and fails here instead of silently changing the doc. Times are seconds after the weld. */
+int g_test_failures = 0;
+int g_test_count = 0;
+static void gate_weld(const char *kiln, float amb, float target, float wfrac, double g3_lo, double g3_hi, double g4_lo, double g4_hi, const char *what)
+{
+    kiln_t k;
+    build(kiln, amb, &k);
+    res_t r[M_N];
+    run_case(&k, amb, target, true, false, wfrac, r);
+    char msg[200];
+    snprintf(msg, sizeof(msg), "%s: guard 3 without CT %.0f..%.0f s after the weld (got %s %.0f)", what, g3_lo, g3_hi, r[0].tripped ? "trip" : "none", r[0].t_s);
+    TEST_CHECK(g3_hi < 0 ? !r[0].tripped : (r[0].tripped && r[0].t_s >= g3_lo && r[0].t_s <= g3_hi), msg);
+    snprintf(msg, sizeof(msg), "%s: guard 4 alone %.0f..%.0f s after the weld (got %s %.0f)", what, g4_lo, g4_hi, r[2].tripped ? "trip" : "none", r[2].t_s);
+    TEST_CHECK(g4_hi < 0 ? !r[2].tripped : (r[2].tripped && r[2].t_s >= g4_lo && r[2].t_s <= g4_hi), msg);
+}
+
+static void part_gate(void)
+{
+    /* full welds, owner kiln, no stored model: above the switch point (150 C target, weld at 190 C) guard 4 alone is exactly dev's 310 s; below it (60 C target) two rising windows */
+    gate_weld("owner_23x29", 20.0f, 150.0f, 1.0f, 70, 90, 300, 320, "full weld, target 150");
+    gate_weld("owner_23x29", 20.0f, 60.0f, 1.0f, 120, 140, 950, 970, "full weld, target 60");
+    /* partial welds below the switch point (target 25 C): still caught */
+    gate_weld("owner_23x29", 20.0f, 25.0f, 0.05f, 1360, 1380, 1360, 1380, "5 percent weld, target 25");
+    gate_weld("owner_23x29", 20.0f, 25.0f, 0.20f, 230, 250, 1360, 1380, "20 percent weld, target 25");
+    gate_weld("owner_real_l437", 20.0f, 25.0f, 0.05f, 1810, 1830, 1810, 1830, "5 percent weld, tube lag 437 s, target 25");
+    gate_weld("owner_real_l437", 20.0f, 25.0f, 0.20f, 1210, 1230, 1210, 1230, "20 percent weld, tube lag 437 s, target 25");
+    gate_weld("owner_23x29", 20.0f, 25.0f, 0.02f, -1, -1, -1, -1, "2 percent weld, target 25 (not caught by the thermal guards: harmless equilibrium)");
+    cu_res_t o;
+    catchup_case("owner_real_l437", 140.0f, 0.0f, 0.0f, &o);
+    TEST_CHECK(o.max_rise_c > 3.0f && strcmp(o.res[1], "none") == 0, "tube catch-up: 437 s cold tube lag, cut at 140 C (below the switch point): the zone rises, guard 4 alone does not trip (guard 3 may, it sees a 20 C rise with heat off)");
+    catchup_case("owner_real_l437", 110.0f, 200.0f, 0.0f, &o);
+    TEST_CHECK(o.max_rise_c > 3.0f && strcmp(o.res[1], "none") == 0, "tube catch-up: 437 s tube lag, cut at 110 C, band entry 200 s after the cut: no trip");
 }
 
 int main(void)
@@ -469,7 +538,7 @@ int main(void)
     if (p && (strcmp(p, "all") == 0 || strstr(p, "flat"))) part_flat();
     if (p && strstr(p, "firstresp")) part_firstresp();
     if (p && strstr(p, "catchup")) part_catchup();
-    if (!p) { printf("sim_cooldown_g4: measurement harness, set KILN_CD_PART=cool|weld|all (minutes of runtime); nothing run\n"); return 0; }
+    if (!p) { part_gate(); printf("sim_cooldown_g4: gate %d checks, %d failed (measurement parts: KILN_CD_PART=cool|weld|partial|flat|firstresp|catchup|all)\n", g_test_count, g_test_failures); return g_test_failures ? 1 : 0; }
     if (strcmp(p, "all") == 0 || strstr(p, "cool")) part_cool();
     if (strcmp(p, "all") == 0 || strstr(p, "weld")) part_weld();
     if (strcmp(p, "all") == 0 || strstr(p, "partial")) part_partial();
