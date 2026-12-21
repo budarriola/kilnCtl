@@ -780,6 +780,7 @@ static uint16_t g_stub_diag_age_ms = 0;        /* ... with this age (fresh unles
 static bool g_stub_diag_since_reboot = true;     /* F5HOLDERFX4: ... independent of diag_ever_received */
 static bool g_stub_diag_received = true;        /* F5HOLDERFX4: a DIAG was received since the Pico's reboot ... */
 static uint32_t g_stub_diag_frame_age_ms = 0;   /* ... this old (diag_frame_age_ms; age_ms is the STATUS age) */
+static float g_stub_ct_a[3]; /* sim_realexec.c: the three CT currents the stubbed link reports (default 0 = as before) */
 static bool s_test_bump_epoch_in_link = false; /* LOW-3: an all-off lands during every start-gate link read */
 esp_err_t safety_link_get_status(SafetyLinkClass *link, safety_link_status_t *out)
 {
@@ -800,6 +801,7 @@ esp_err_t safety_link_get_status(SafetyLinkClass *link, safety_link_status_t *ou
             out->diag_since_reboot = g_stub_diag_since_reboot;
             out->diag_frame_age_ms = g_stub_diag_frame_age_ms;
             out->age_ms = g_stub_diag_age_ms;
+            for (int c_ = 0; c_ < 3; c_++) out->current_a[c_] = g_stub_ct_a[c_];
             if (g_stub_diag_tripped) out->diag_state = SAFETY_LINK_DIAG_STATE_TRIPPED;
             out->diag_trip_mask = g_stub_diag_trip_mask;
         }
@@ -1413,38 +1415,55 @@ bool zones_config_get_coupling(uint8_t zone_index, float out_row[MAX31856_CHANNE
     return true;
 }
 
-/* C3 (zones v29): profile_executor_feedforward.c reads the loss model / fit context; this harness has none
- * (every zone "no loss model"), so the FF cache path is exactly the pre-v29 one. */
+/* C3 (zones v29): profile_executor_feedforward.c reads the loss model / fit context. Default: none (every zone "no loss model"), so the FF
+ * cache path is exactly the pre-v29 one. sim_realexec.c sets g_stub_loss_* / g_stub_fit_* to the model an autotune accept stores. */
+static struct { uint8_t src; float alpha, beta, t_amb, t_lo, t_hi; } g_stub_loss[8];
+static float g_stub_fit_t[8] = {ZONE_MODEL_FIT_TEMP_UNKNOWN, ZONE_MODEL_FIT_TEMP_UNKNOWN, ZONE_MODEL_FIT_TEMP_UNKNOWN, ZONE_MODEL_FIT_TEMP_UNKNOWN,
+                                ZONE_MODEL_FIT_TEMP_UNKNOWN, ZONE_MODEL_FIT_TEMP_UNKNOWN, ZONE_MODEL_FIT_TEMP_UNKNOWN, ZONE_MODEL_FIT_TEMP_UNKNOWN};
+static float g_stub_fit_a[8] = {ZONE_MODEL_FIT_TEMP_UNKNOWN, ZONE_MODEL_FIT_TEMP_UNKNOWN, ZONE_MODEL_FIT_TEMP_UNKNOWN, ZONE_MODEL_FIT_TEMP_UNKNOWN,
+                                ZONE_MODEL_FIT_TEMP_UNKNOWN, ZONE_MODEL_FIT_TEMP_UNKNOWN, ZONE_MODEL_FIT_TEMP_UNKNOWN, ZONE_MODEL_FIT_TEMP_UNKNOWN};
+static float g_stub_peek_max_c = 1300.0f;
 bool zones_config_get_loss_model(uint8_t zone_index, uint8_t *out_source, float *out_alpha, float *out_beta,
                                  float *out_t_amb_c, float *out_t_lo_c, float *out_t_hi_c)
 {
-    (void)zone_index;
-    *out_source = 0; *out_alpha = 0.0f; *out_beta = 0.0f; *out_t_amb_c = 0.0f; *out_t_lo_c = 0.0f; *out_t_hi_c = 0.0f;
+    const unsigned zi = zone_index < 8u ? zone_index : 0u;
+    *out_source = g_stub_loss[zi].src; *out_alpha = g_stub_loss[zi].alpha; *out_beta = g_stub_loss[zi].beta;
+    *out_t_amb_c = g_stub_loss[zi].t_amb; *out_t_lo_c = g_stub_loss[zi].t_lo; *out_t_hi_c = g_stub_loss[zi].t_hi;
     return true;
 }
 /* C3: the zone's max_temp_c (the loss model's evaluation ceiling); a fixed value in this harness. */
 float zones_config_peek_slot_max_temp_c(uint8_t zone_index)
 {
     (void)zone_index;
-    return 1300.0f;
+    return g_stub_peek_max_c;
 }
 bool zones_config_get_model_fit_context(uint8_t zone_index, float *out_fit_temp_c, float *out_fit_ambient_c)
 {
-    (void)zone_index;
-    *out_fit_temp_c = ZONE_MODEL_FIT_TEMP_UNKNOWN;
-    *out_fit_ambient_c = ZONE_MODEL_FIT_TEMP_UNKNOWN;
+    const unsigned zi = zone_index < 8u ? zone_index : 0u;
+    *out_fit_temp_c = g_stub_fit_t[zi];
+    *out_fit_ambient_c = g_stub_fit_a[zi];
     return true;
 }
 /* zone_model_at()/coupling_at() -- the passthrough seam
  * (docs/audits/high_temperature_transfer_analysis_2026-09-08.md item 2)
  * profile_executor_feedforward.c now calls instead of zones_config_get_
- * model()/zones_config_get_coupling() directly. T_c is unused by the real
- * implementation too (bit-identical passthrough), so the stub just forwards
- * to the same fakes just above. */
+ * model()/zones_config_get_coupling() directly. zone_model_at() runs the production zone_cfg_model_at() (zones_config_json.h) on a record
+ * built from the fakes just above; with loss source 0 it is the bit-identical passthrough. */
 bool zone_model_at(uint8_t zone_index, float T_c, float *out_k_dc, float *out_tau_s, float *out_dead_time_s)
 {
-    (void)T_c;
-    return zones_config_get_model(zone_index, out_k_dc, out_tau_s, out_dead_time_s);
+    /* production body (zone_cfg_model_at, zones_config_json.h, header-inline) on a record built from the stubs above; with the default loss
+     * source 0 (no loss model) it returns the stored triple, bit-identical to the old passthrough. */
+    float k = 0.0f, tau = 0.0f, dead = 0.0f;
+    if (!zones_config_get_model(zone_index, &k, &tau, &dead)) return false;
+    zone_cfg_t zc;
+    memset(&zc, 0, sizeof(zc));
+    zc.model_k_dc = k, zc.model_tau_s = tau, zc.model_dead_time_s = dead;
+    float amb = 0.0f;
+    (void)zones_config_get_model_fit_context(zone_index, &zc.model_fit_temp_c, &amb);
+    (void)zones_config_get_loss_model(zone_index, &zc.loss_source, &zc.loss_alpha, &zc.loss_beta, &zc.loss_t_amb_c, &zc.loss_t_lo_c, &zc.loss_t_hi_c);
+    zc.max_temp_c = zones_config_peek_slot_max_temp_c(zone_index);
+    zone_cfg_model_at(&zc, T_c, out_k_dc, out_tau_s, out_dead_time_s);
+    return true;
 }
 
 bool coupling_at(uint8_t zone_index, float T_c, float out_row[MAX31856_CHANNEL_COUNT])
@@ -1545,9 +1564,16 @@ bool zones_config_pid_is_set(uint8_t zone_index)
 }
 static bool g_stub_pid_present = false; /* E3g: a stored-gain stub; default false = pre-E3g behaviour */
 static float g_stub_pid_gains[3] = {0.0f, 0.0f, 0.0f};
+static bool g_stub_pid_zone_on[8];       /* sim_realexec.c: per-zone stored gains (default off = the one shared answer below) */
+static float g_stub_pid_zone_gains[8][3];
 bool zones_config_get_pid(uint8_t zone_index, float *out_kp, float *out_ki, float *out_kd)
 {
-    (void)zone_index;
+    if (g_stub_pid_present && zone_index < 8u && g_stub_pid_zone_on[zone_index]) {
+        if (out_kp) *out_kp = g_stub_pid_zone_gains[zone_index][0];
+        if (out_ki) *out_ki = g_stub_pid_zone_gains[zone_index][1];
+        if (out_kd) *out_kd = g_stub_pid_zone_gains[zone_index][2];
+        return true;
+    }
     if (out_kp) *out_kp = g_stub_pid_present ? g_stub_pid_gains[0] : 0.0f;
     if (out_ki) *out_ki = g_stub_pid_present ? g_stub_pid_gains[1] : 0.0f;
     if (out_kd) *out_kd = g_stub_pid_present ? g_stub_pid_gains[2] : 0.0f;

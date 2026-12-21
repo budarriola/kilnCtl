@@ -595,6 +595,7 @@ static void guard_trace(void *vctx, float t_s, const float sp[SFE_MAX_ZONES], co
     }
     pi.heat_commanded = any_on;
     pi.context_valid = true;
+    if (s_tcd.active && getenv("KILN_TUBE_J7RIDE")) pi.proof_capable = true; /* j7ride: the counter proof; zone_proven_count is set below from the working forwarded zones */
     pi.zone_count = (uint8_t)g->nz;
     float spmax = -1e9f, hot = -1e9f, near = NAN;
     int nwork = 0;
@@ -609,6 +610,7 @@ static void guard_trace(void *vctx, float t_s, const float sp[SFE_MAX_ZONES], co
     pi.nearest_zone_measured_c = isfinite(near) ? near : j7c;
     pi.zone_hot_max_c = nwork ? hot : NAN;
     pi.zone_working_count = (uint8_t)nwork;
+    if (pi.proof_capable) pi.zone_proven_count = (uint8_t)nwork; /* every forwarded zone with a reading is taken as proven live (the sim has no counter or stuck value) */
     pi.relay_commanded_recently = (t_s - g->last_cmd_on_t) < 150.0;
     pi.relay_commanded_continuously = any_cmd;
     pi.current_sensing_commissioned = true;
@@ -656,7 +658,7 @@ static bool tcd_on_sensor_invalid(gctx_t *g, double t, int zone)
 {
     const sfe_tick_info_t *ti = sfe_tick_info();
     if (zone < 0 || zone >= g->nz || s_tcd.rt[zone]) return true;
-    if (g->nz > 1 && zone == 1 && !s_tcd.one_zone) return false; /* the J7 zone: ridethru_zone_uses_j7() -> GLOBAL FAULTED */
+    if (g->nz > 1 && zone == 1 && !s_tcd.one_zone && !getenv("KILN_TUBE_J7RIDE")) return false; /* KILN_TUBE_J7RIDE=1 (j7ride, both firmwares updated: protocol >= 20 Pico, DRDY provider): the J7 zone may ride through. Default (unset): the J7 zone: ridethru_zone_uses_j7() -> GLOBAL FAULTED */
     bool inv[NZ];
     for (int k = 0; k < NZ; k++) inv[k] = ti->meas_invalid[k];
     if (tcd_neighbour(g, zone, inv) < 0) return false; /* no other working thermocouple: GLOBAL FAULTED */
@@ -3316,6 +3318,66 @@ static void part_ownerreal(void)
     s_owner_variant = -1;
 }
 
+/* ================================================================================================================
+ * rxcmp (docs/sim/REALEXEC_HARNESS.md): the same rows as sim_realexec.c on THIS (hand-mirror) harness, fixed gains, no feedforward model.
+ * KILN_TUBE_PART=rxcmp; RX_KP, RX_TI_S = the gains (defaults 0.02 per C, 900 s, d filter 30 s, range 25 C = what the real executor reports).
+ * Switches set as the firmware does as far as the harness goes: ramp_assist, dwell_lock, weak release ON, 1 s dwell phase on a hold-0 peak, the
+ * witness segment on the hold-10 rows. Trips are counted, not acted on (count mode): the first one is where the real run would have ended.
+ * ================================================================================================================ */
+static void rxcmp_row(const char *id, int variant, int fault)
+{
+    float kp = getenv("RX_KP") ? (float)atof(getenv("RX_KP")) : 0.02f, ti = getenv("RX_TI_S") ? (float)atof(getenv("RX_TI_S")) : 900.0f;
+    sfe_zone_t z[SFE_MAX_ZONES];
+    sfe_cfg_t d;
+    sfe_cfg_default(&d);
+    for (int i = 0; i < NZ; i++) {
+        z[i] = d.zone[i];
+        z[i].pid = (pid_cfg_t){.kp = kp, .ki = kp / ti, .kd = 0.0f, .d_filter_tau_s = 30.0f, .b = 1.0f, .pid_range_c = 25.0f};
+        z[i].ff_enabled = false, z[i].derive_range = false;
+    }
+    sfe_seg_t seg[6];
+    int ns = 0;
+    float pk = 0.0f;
+    bool h10 = !strcmp(id, "c6h10") || !strcmp(id, "dead600") || !strcmp(id, "tcstep600");
+    if (!strncmp(id, "brtf6", 5)) {
+        seg[0] = (sfe_seg_t){316.0f, 1083.0f, 0.0f}, seg[1] = (sfe_seg_t){111.0f, 1222.0f, 0.0f}, ns = 2, pk = 1222.0f;
+    } else {
+        ns = sched_cone("6", false, 150.0f, h10 ? 1 : 0, &pk, seg);
+    }
+    s_owner_variant = variant;
+    s_wt_wzr = true;
+    s_witness_seg = (h10 && getenv("RX_WITNESS")) ? ns - 1 : -1; /* default off, as the firmware: the witness is set up only by the live page POST (profiles_live_witness_http.c:515), never by a plain start; RX_WITNESS=1 turns it on in both harnesses */
+    s_dwell1s_seg = (seg[ns - 1].hold_s <= 0.0f) ? ns - 1 : -1;
+    fault_spec_t fs;
+    memset(&fs, 0, sizeof(fs));
+    if (fault == 1) fs = (fault_spec_t){F_DEAD, 2, 600.0f, false, false, 0.0f};
+    if (fault == 2) fs = (fault_spec_t){F_TCD, 2, 600.0f, false, false, 0.0f, TCD_STEP, 200.0f, 0, 0x4, 60.0f};
+    fire_out_t *o = (fire_out_t *)malloc(sizeof(*o));
+    const int ci = cone_index("6");
+    clock_t c0 = clock();
+    firing(&k_cfgs[2], z, false, seg, ns, fault ? &fs : NULL, fault ? 3600.0 : 0.0, fault ? -1 : ci, 60.0, o);
+    const double wall = (double)(clock() - c0) / CLOCKS_PER_SEC;
+    printf("\nMIRROR ROW %s | variant %d | gains kp %.4f ti %.0f s | end of run %.0f s = %.3f h | cone_ok %d | wall %.1f s\n", id, variant, (double)kp, (double)ti, o->t_end > 0.0 ? o->t_end : o->t_run_end,
+           (o->t_end > 0.0 ? o->t_end : o->t_run_end) / 3600.0, (int)o->cone_ok, wall);
+    printf("RESULT %s hours %.3f peakS %.0f %.0f %.0f cone_end %+.2f %+.2f %+.2f trips(esp+pico, count mode) %d\n", id, (o->t_end > 0.0 ? o->t_end : o->t_run_end) / 3600.0, (double)o->s_peak_z[0], (double)o->s_peak_z[1], (double)o->s_peak_z[2],
+           o->cone_end[0][0], o->cone_end[0][1], o->cone_end[0][2], o->g.n_ev);
+    if (fault) printf("MIRROR FAULT injected %d at %.0f s; first trip after it: %s\n", (int)o->injected, o->inj_t, o->tripped ? "yes" : "none");
+    for (int k = 0; k < o->g.n_ev && k < 12; k++)
+        printf("TRIP %s t=%.0f s (%.3f h) zone %d %s %s: %s\n", id, o->g.ev[k].t, o->g.ev[k].t / 3600.0, o->g.ev[k].zone, o->g.ev[k].pico ? "pico" : "esp",
+               o->g.ev[k].pico ? pico_reason_name(o->g.ev[k].reason) : esp_reason_name(o->g.ev[k].reason), o->g.ev[k].detail);
+    free(o);
+    s_wt_wzr = false, s_witness_seg = -1, s_dwell1s_seg = -1, s_owner_variant = -1;
+}
+static void part_rxcmp(void)
+{
+    const char *only = getenv("RX_ROW");
+    static const struct { const char *id; int variant; int fault; } rows[] = {
+        {"c6h10", 0, 0}, {"c6h0", 0, 0}, {"brtf6slow", 2, 0}, {"brtf6nom", 0, 0}, {"dead600", 0, 1}, {"tcstep600", 0, 2}};
+    printf("\n## rxcmp: the real-executor rows on the hand-mirror harness\n");
+    for (size_t k = 0; k < sizeof(rows) / sizeof(rows[0]); k++)
+        if (!only || !strcmp(only, "all") || !strcmp(only, rows[k].id)) rxcmp_row(rows[k].id, rows[k].variant, rows[k].fault);
+}
+
 static void part_stockest(void)
 {
     static const char *const names[] = {"small_tau60", "size_3h_3z", "size_6h_3z"};
@@ -3977,6 +4039,177 @@ static void wt7_all(void)
         }
     }
 }
+/* ================================================================================================================
+ * REHEARSAL 2026-12-21 (docs/sim/REHEARSAL_2026-12-21.md): KILN_TUBE_PART=rehearse, KILN_OWNERREAL_VARIANTS=<v> (one variant per process), KILN_REH_ROWS=B,C,D
+ * (default B,C). Env-gated, default off; no production source. Autotune on the wizard settings (own_defaults tube tau 60), then the firings with that run's own gains,
+ * the executor's weak-zone release as shipped (wzr on, finish mode 0), the 1 s dwell at a hold-0 peak (production), the CT path on (KILN_TUBE_CT).
+ * B: catalogue and plain schedules. C: one reading dropout (TCD_OPEN) of 5 / 20 / 60 s on the top zone and on the middle (J7) zone, mid-ramp at 600 C and 60 s into the peak hold.
+ * Cone scoring frame: offo = ln(F of the true field S at the end of the hold / F of the plan) / ln-F per cone of the plan's own firing cone (local cones, sign + = over-fired).
+ * ================================================================================================================ */
+typedef struct { const char *name; const char *label; int n; sfe_seg_t s[8]; } reh_prof_t;
+static double reh_plan_h(const sfe_seg_t *seg, int ns)
+{
+    double t = 0.0, at = 20.0;
+    for (int k = 0; k < ns; k++) { const double r = seg[k].rate_c_per_hr > 0.0f ? seg[k].rate_c_per_hr : 500.0; t += fabs(seg[k].target_c - at) / r * 3600.0 + seg[k].hold_s; at = seg[k].target_c; }
+    return t / 3600.0;
+}
+typedef struct { double off[NZ], peak[NZ], end_h, plan_h, spread; int ntrips, ntrips_pre; bool ok; unsigned wzr_mask, wzr_reason; double lock_h, dlock_h, stretch_h, arr_h, t_fix_h; char first[260]; int rt, held, held_s; bool tripped_inj; bool injected, tripped; double abort_t_h, abort_s[NZ]; } reh_res_t;
+static reh_res_t reh_run(const wt_gain_t *g, const reh_prof_t *p, const fault_spec_t *fs)
+{
+    reh_res_t r;
+    memset(&r, 0, sizeof r);
+    sfe_seg_t seg[8];
+    printf("ROWSTART %s\n", p->name);   /* the dump lines (KILN_TUBE_DUMP) of this row follow */
+    memcpy(seg, p->s, sizeof(seg));
+    const int ns = p->n, ci = cone_index(p->label);
+    float pkr = 0.0f, rate = 60.0f;
+    int pks = 0;
+    for (int q = 0; q < ns; q++) if (seg[q].target_c > pkr) pkr = seg[q].target_c, pks = q;
+    rate = seg[pks].rate_c_per_hr;
+    int xcr = ci;
+    double lpcr = 1.0;
+    if (!wt_firing_frame(seg, ns, &xcr, &lpcr)) xcr = ci, lpcr = 1.0;
+    s_wt_wzr = true, s_wt_fin_mode = 0, s_owner_variant = g->variant, s_wt_top_ratio = 0.0f, s_wt_xc = xcr;
+    if (pkr >= 1295.0f) s_kiln_max_c = pkr + WT_KILN_MARGIN_C;
+    if (fs) s_wt_fs = *fs, s_wt_fs_on = true;
+    wt_res_t w = wt_fire(g->z, g->fz_on, g, seg, ns, ci, rate, -1);
+    s_wt_fs_on = false;
+    s_kiln_max_c = 1300.0f, s_wt_xc = -1, s_wt_wzr = false, s_owner_variant = -1;
+    r.ok = w.ok, r.end_h = w.t_end_h, r.plan_h = reh_plan_h(seg, ns), r.spread = w.spread, r.wzr_mask = w.wzr_mask, r.wzr_reason = w.wzr_reason, r.lock_h = w.lock_h, r.dlock_h = w.dlock_h, r.stretch_h = w.stretch_h, r.arr_h = w.arr_h, r.t_fix_h = w.t_fix_h;
+    for (int i = 0; i < NZ; i++) { r.peak[i] = s_wt_o.s_peak_z[i]; r.off[i] = log(s_wt_o.fx_end[0][i] / wt_plan_f(seg, ns, xcr)) / lpcr; }
+    r.injected = s_wt_o.injected, r.tripped = s_wt_o.tripped, r.ntrips = w.trips, r.ntrips_pre = w.trips_pre, r.rt = s_wt_o.rt_entries, r.held = s_wt_o.held_ev, r.held_s = s_wt_o.held_longest_s;
+    snprintf(r.first, sizeof r.first, "-");
+    r.abort_t_h = -1.0;
+    if (s_wt_o.g.n_ev && !fs) {   /* what a real run would have at its abort: the last 5 min timeline row before the first trip */
+        r.abort_t_h = s_wt_o.g.ev[0].t / 3600.0;
+        for (int q = 0; q < s_tl_n; q++) if (s_tl[q].t <= s_wt_o.g.ev[0].t) for (int i = 0; i < NZ; i++) r.abort_s[i] = s_tl[q].s[i];
+    }
+    if (getenv("KILN_REH_TL") && !fs) { double a = 0.0, b = 1e9; sscanf(getenv("KILN_REH_TL"), "%lf,%lf", &a, &b); wt_timeline(a, b); }
+    if (s_wt_o.g.n_ev) {
+        const trip_ev_t *e = &s_wt_o.g.ev[0];
+        snprintf(r.first, sizeof r.first, "%.0f s (%.2f h) %s %s zone %d: %s", e->t, e->t / 3600.0, e->pico ? "Pico" : "ESP", e->pico ? pico_reason_name(e->reason) : esp_reason_name(e->reason), e->zone, e->detail);
+    }
+    return r;
+}
+static void reh_print(const char *name, const char *tag, const reh_res_t *r, const reh_res_t *base, float pkplan)
+{
+    printf("| %s | %s | %s%s | %.2f / %.2f | %+.2f / %+.2f / %+.2f | %.0f / %.0f / %.0f (%+.0f) | trips %d (pre-end %d) first: %s | wzr mask %x reason %u, lock %.2f h dwell-lock %.2f h stretch %.2f h gate %.2f h fix %.2f h, spread %.0f C | rt %d held %d/%d s |",
+           name, tag, r->tripped ? "RUN ENDED BY A TRIP (acted on)" : (r->ok ? "finished" : "DID NOT FINISH"), (base && !r->injected) ? " (NOT INJECTED)" : "", r->end_h, r->plan_h, r->off[0], r->off[1], r->off[2], r->peak[0], r->peak[1], r->peak[2], r->peak[0] > r->peak[1] ? (r->peak[0] > r->peak[2] ? r->peak[0] - pkplan : r->peak[2] - pkplan) : (r->peak[1] > r->peak[2] ? r->peak[1] - pkplan : r->peak[2] - pkplan),
+           r->ntrips, r->ntrips_pre, r->first, r->wzr_mask, r->wzr_reason, r->lock_h, r->dlock_h, r->stretch_h, r->arr_h, r->t_fix_h, r->spread, r->rt, r->held, r->held_s);
+    if (r->abort_t_h >= 0.0) printf(" AT ABORT (first trip, heat off): %.2f h, true S %.0f / %.0f / %.0f C (5 min row); the hours, cone and peak columns of this row are COUNT MODE, i.e. what the row reaches IF THE TRIP DID NOT HAPPEN |", r->abort_t_h, r->abort_s[0], r->abort_s[1], r->abort_s[2]);
+    if (base) printf(" cone vs undisturbed %+.2f / %+.2f / %+.2f |", r->off[0] - base->off[0], r->off[1] - base->off[1], r->off[2] - base->off[2]);
+    printf("\n");
+    fflush(stdout);
+}
+static void part_rehearse(void)
+{
+    const char *ve = getenv("KILN_OWNERREAL_VARIANTS");
+    const char *rows = getenv("KILN_REH_ROWS") ? getenv("KILN_REH_ROWS") : "B,C";
+    static const char *const vn[3] = {"nominal", "fast", "slow"};
+    const int v = ve ? atoi(ve) : 0;
+    s_max_ramp = s_max_ramp_env > 0.0f ? s_max_ramp_env : 300.0f;
+    printf("\n## rehearsal: variant %s, KILN_TUBE_CTOT=%s, CT path %s\n", vn[v], getenv("KILN_TUBE_CTOT") ? getenv("KILN_TUBE_CTOT") : "(preset 22000)", getenv("KILN_TUBE_CT") ? "on" : "off");
+    const wt_gain_t *g = wt_gains(v, 0.0f);
+    if (!g) { printf("no accepted gains: no firings\n"); return; }
+    /* sim_realexec input (docs/sim/REALEXEC_HARNESS.md): the accepted gains and stored model of this plant, zone order bottom/mid/top (sim and executor index 0/1/2) */
+    printf("RXPLANT variant %d ctot %s ct %d maxramp %.0f\n", v, getenv("KILN_TUBE_CTOT") ? getenv("KILN_TUBE_CTOT") : "22000", getenv("KILN_TUBE_CT") ? 1 : 0, (double)s_max_ramp);
+    for (int z = 0; z < NZ; z++) {
+        const sfe_zone_t *q = &g->z[z];
+        const zone_cfg_t *f = &g->fz[z];
+        printf("RXZ %d kp %.9g ki %.9g kd %.9g dtau %.9g b %.9g range %.9g derive %d ffon %d k %.9g tau %.9g dead %.9g fzon %d fit_t %.9g fit_a %.9g lsrc %d alpha %.9g beta %.9g tamb %.9g tlo %.9g thi %.9g\n", z, (double)q->pid.kp, (double)q->pid.ki,
+               (double)q->pid.kd, (double)q->pid.d_filter_tau_s, (double)q->pid.b, (double)q->pid.pid_range_c, (int)q->derive_range, (int)q->ff_enabled, (double)q->ff_k_dc, (double)q->ff_tau_s, (double)q->ff_dead_time_s, (int)g->fz_on,
+               (double)f->model_fit_temp_c, (double)f->model_fit_ambient_c, (int)f->loss_source, (double)f->loss_alpha, (double)f->loss_beta, (double)f->loss_t_amb_c, (double)f->loss_t_lo_c, (double)f->loss_t_hi_c);
+    }
+    for (int z = 0; z < NZ; z++) { const az_result_t *ar = &s_at_out[2].o.res[z]; printf("A-detail zone %d: w %.3f ku %.4f kp %.4f tl_kp %.4f flags 0x%X\n", z, (double)ar->w, (double)ar->ku, (double)ar->kp, (double)ar->w * (double)ar->ku / 2.2, (unsigned)ar->flags); }
+    {   /* the engine's start warning for this run's own estimate */
+        const at_out_t *a = &s_at_out[2];
+        char wb[320];
+        const bool w = autotune_az_start_warning((float)a->o.est_first, wb, sizeof wb);
+        printf("start warning for the engine estimate %.2f h: %s\n", (double)a->o.est_first / 3600.0, w ? wb : "(none)");
+    }
+    static reh_prof_t P[16];
+    int np = 0;
+    for (int fi = 0; fi < 3; fi++) {
+        float pk, rate; const char *lab;
+        sfe_seg_t seg[8];
+        const int ns = wt_plain(fi, &pk, seg, &rate, &lab);
+        reh_prof_t *p = &P[np++];
+        p->name = fi == 0 ? "plain cone 04 (60 C/h to 90, 1 h, 150 C/h, hold 0)" : (fi == 1 ? "plain cone 6 (150 C/h, hold 0)" : "plain cone 10 (80 to 120, 1 h, 100 C/h, hold 0)");
+        p->label = lab, p->n = ns;
+        memcpy(p->s, seg, sizeof(sfe_seg_t) * (size_t)ns);
+    }
+    for (size_t k = 0; k < sizeof(k_wt_prof) / sizeof(k_wt_prof[0]); k++) { reh_prof_t *p = &P[np++]; p->name = k_wt_prof[k].code, p->label = k_wt_prof[k].label, p->n = k_wt_prof[k].n; memcpy(p->s, k_wt_prof[k].s, sizeof(p->s)); }
+    for (int fi = 0; fi < 3; fi++) {   /* the same three with a designed peak and a 10 min hold (a real peak hold to inject into) */
+        reh_prof_t *p = &P[np++];
+        const char *lab = fi == 0 ? "04" : (fi == 1 ? "6" : "10");
+        float pk;
+        p->name = fi == 0 ? "h10 cone 04" : (fi == 1 ? "h10 cone 6" : "h10 cone 10"), p->label = lab;
+        if (fi == 0) {
+            pk = (float)design_peak(cone_index("04"), 10.0);
+            p->s[0] = (sfe_seg_t){60.0f, 90.0f, 3600.0f}, p->s[1] = (sfe_seg_t){150.0f, pk - 100.0f, 0.0f}, p->s[2] = (sfe_seg_t){60.0f, pk, 600.0f}, p->n = 3;
+        } else {
+            p->n = sched_cone(lab, fi == 2, fi == 2 ? 100.0f : 150.0f, 1, &pk, p->s);
+        }
+    }
+    { reh_prof_t *p = &P[np++]; p->name = "DRY6 (cone 6, 120 C drying hold 1 h at full rate (500 C/h) first, then 150 C/h to 1222 C)"; p->label = "6"; p->n = 2; p->s[0] = (sfe_seg_t){500.0f, 120.0f, 3600.0f}; p->s[1] = (sfe_seg_t){150.0f, 1222.0f, 0.0f}; }
+    if (strstr(rows, "B")) {
+        printf("\n### B: firings with this run's gains (shipped weak-zone rule, production 1 s dwell at a hold-0 peak, guards counted not acted on)\n");
+        printf("| profile | - | outcome | hours run / plan | cone S at end of hold, vs plan, bot/mid/top (local cones of the plan's firing cone) | peak true S bot/mid/top (peak minus plan peak, worst zone) | trips | weak-zone executor state | reading dropouts |\n|---|---|---|---|---|---|---|---|---|\n");
+        for (int i = 0; i < np; i++) {
+            const char *only = getenv("KILN_REH_ONLY");
+            if (only && !strstr(P[i].name, only)) continue;
+            float pk = 0; for (int q = 0; q < P[i].n; q++) if (P[i].s[q].target_c > pk) pk = P[i].s[q].target_c;
+            {   /* sim_realexec input: the schedule and the scoring frame reh_run uses (firing-frame cone, ln F per cone, plan F) */
+                int xcq = cone_index(P[i].label);
+                double lpq = 1.0;
+                if (!wt_firing_frame(P[i].s, P[i].n, &xcq, &lpq)) xcq = cone_index(P[i].label), lpq = 1.0;
+                printf("RXPROF %d cone %d xc %d lpc %.9g planf %.9g n %d |", i, cone_index(P[i].label), xcq, lpq, wt_plan_f(P[i].s, P[i].n, xcq), P[i].n);
+                for (int q = 0; q < P[i].n; q++) printf(" %.9g %.9g %.9g", (double)P[i].s[q].rate_c_per_hr, (double)P[i].s[q].target_c, (double)P[i].s[q].hold_s);
+                printf(" | %s\n", P[i].name);
+            }
+            const reh_res_t r = reh_run(g, &P[i], NULL);
+            reh_print(P[i].name, "B", &r, NULL, pk);
+        }
+    }
+    if (strstr(rows, "D")) {   /* a firing on the wizard's placeholder PID (kp 0.0371, ki 0.0001, no model, no feed-forward); the start gate's own predicate zones_config_pid_is_set is isfinite(kp) && kp > 0 */
+        wt_gain_t gp;
+        memset(&gp, 0, sizeof gp);
+        gp.variant = v, gp.have = true;
+        for (int i = 0; i < NZ; i++) { sfe_bootstrap_zone(1300.0f, &gp.z[i]); gp.z[i].pid.kp = 0.0371f, gp.z[i].pid.ki = 0.0001f, gp.z[i].ff_enabled = false; }
+        printf("\n### D: placeholder PID firing (start gate predicate isfinite(kp)&&kp>0 on kp 0.0371 = %d)\n", (int)(isfinite(0.0371f) && 0.0371f > 0.0f));
+        printf("| profile | - | outcome | hours run / plan | cone S | peak true S | trips | state | dropouts |\n|---|---|---|---|---|---|---|---|---|\n");
+        for (int i = 0; i < np; i++) {
+            if (strncmp(P[i].name, "plain", 5) != 0) continue;
+            float pk = 0; for (int q = 0; q < P[i].n; q++) if (P[i].s[q].target_c > pk) pk = P[i].s[q].target_c;
+            const reh_res_t r = reh_run(&gp, &P[i], NULL);
+            reh_print(P[i].name, "D placeholder PID", &r, NULL, pk);
+        }
+    }
+    if (strstr(rows, "C")) {
+        printf("\n### C: one reading dropout (open circuit) per row; cone effect = difference to the undisturbed row of the same profile\n");
+        printf("| profile | where / zone / duration | outcome | hours run / plan | cone S | peak true S | trips | state | dropouts |\n|---|---|---|---|---|---|---|---|---|\n");
+        const int cprof[3] = {1, 2 + 0, 7}; /* plain cone 6, plain cone 10, C10... replaced below */
+        (void)cprof;
+        for (int i = 0; i < np; i++) {
+            const char *want = getenv("KILN_REH_CPROF") ? getenv("KILN_REH_CPROF") : "plain cone 6";
+            if (!strstr(P[i].name, want)) continue;
+            float pk = 0; for (int q = 0; q < P[i].n; q++) if (P[i].s[q].target_c > pk) pk = P[i].s[q].target_c;
+            const reh_res_t base = reh_run(g, &P[i], NULL);
+            reh_print(P[i].name, "undisturbed", &base, NULL, pk);
+            static const long durs[5] = {5, 20, 60, 120, 300};
+            for (int zi = 0; zi < 2; zi++) for (int pi = 0; pi < 2; pi++) for (int di = 0; di < 5; di++) {
+                const int zone = zi == 0 ? 2 : 1;
+                fault_spec_t fs = {F_TCD, zone, 600.0f, pi == 1, false, 0.0f, TCD_OPEN, 0.0f, durs[di], (uint8_t)(1u << zone), 60.0f};
+                char tag[120];
+                snprintf(tag, sizeof tag, "%s %s %lds", pi == 0 ? "600 C ramp" : "peak +60 s", zone == 2 ? "top" : "mid (J7)", durs[di]);
+                if (getenv("KILN_REH_CROW") && !strstr(tag, getenv("KILN_REH_CROW"))) continue;
+                printf("ROWSTART %s\n", tag);
+                const reh_res_t r = reh_run(g, &P[i], &fs);
+                reh_print(P[i].name, tag, &r, &base, pk);
+            }
+        }
+    }
+}
 static void part_wtop(void)
 {
     const char *se = getenv("KILN_WT_SECTIONS");
@@ -4134,7 +4367,9 @@ int main(void)
         if (pe && *pe && (strstr(pe, "ownerreal") || !strcmp(pe, "all"))) part_ownerreal(); /* not in the default host-tier run (about 2 min): KILN_TUBE_PART=ownerreal or all */
         if (pe && *pe && (strstr(pe, "stockest") || !strcmp(pe, "all"))) part_stockest();
     }
+    if (getenv("KILN_TUBE_PART") && strstr(getenv("KILN_TUBE_PART"), "rehearse")) part_rehearse();
     if (getenv("KILN_TUBE_PART") && strstr(getenv("KILN_TUBE_PART"), "wtop")) part_wtop();
+    if (part_explicit("rxcmp")) part_rxcmp(); /* docs/sim/REALEXEC_HARNESS.md: only when named */
     printf("\ndone (%d harness checks, %d failed)\n", g_test_count, g_test_failures);
     return g_test_failures == 0 ? 0 : 1;
 }

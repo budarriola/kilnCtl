@@ -1353,6 +1353,22 @@ try {
     }
     Invoke-HostTestExe -Name "profile_executor_store_link" -ExePath $exeSl -BuildCmd $cmdSl
 
+    # ---- sim_realexec.c: the REAL profile executor fired on the sim plant (docs/sim/REALEXEC_HARNESS.md) -------------------
+    # Same shape as store_link above: #includes test_profile_executor_prestart.c (main renamed) so every one of its stubs is inherited,
+    # then drives profile_executor_run() / executor_task_entry() one iteration per simulated second against sim_kiln. Own executable
+    # (the prestart fakes multiply-define against every other host test). With no RX_* variable it runs the pinned self-check (exit 1 on a miss); RX_USAGE=1 prints the usage.
+    $exeRx = Join-Path $outDir "kilnctl_host_tests_sim_realexec.exe"
+    $rxObjDir = Join-Path $outDir "sim_realexec"
+    New-Item -ItemType Directory -Force -Path $rxObjDir | Out-Null
+    $cmdRx = $cmd4.Replace("`"$peObjDir\\`"", "`"$rxObjDir\\`"").Replace("`"$exe4`"", "`"$exeRx`"").Replace(
+                 "`"$(Join-Path $testDir 'test_profile_executor_prestart.c')`" ",
+                 "`"$(Join-Path $testDir 'sim_realexec.c')`" `"$(Join-Path $testDir 'sim_plant.c')`" `"$(Join-Path $testDir 'sim_kiln_presets.c')`" `"$(Join-Path $testDir '..\..\..\SaftyFW\src\safety_guards.c')`" ")
+    if (-not $cmdRx.Contains('/O2')) { $cmdRx = $cmdRx.Replace('/std:c11 ', '/std:c11 /O2 ') }
+    if ($cmdRx -eq $cmd4 -or -not $cmdRx.Contains('sim_realexec.c')) {
+        throw "sim_realexec: `$cmdRx derivation from `$cmd4 failed (Replace() no longer matches); refusing to build a renamed copy of the prestart test"
+    }
+    Invoke-HostTestExe -Name "sim_realexec" -ExePath $exeRx -BuildCmd $cmdRx
+
     # ---- test_autotune_engine_prestart.c: its own FIFTH, separate executable --
     # Same reasoning as test_profile_executor_prestart.c immediately above, for
     # autotune_engine.c's identical pre-start guard (begin_run_locked()'s
@@ -4375,7 +4391,8 @@ try {
     # 122 -> 123: sim_tube_study (thermocouple tube lag study harness)
     # 123 -> 124: sim_autotune_szct (single-zone relay CT evidence in the low half-cycles)
     # 124 -> 125: sim_cooldown_g4 (CL-03 / coolend guard 4 cool-down tail measurement harness)
-    $totalExpected = 125 - $script:tierSkipped.Count
+    # 125 -> 126: sim_realexec (the real profile executor on the sim plant, pinned self-check)
+    $totalExpected = 126 - $script:tierSkipped.Count
     if ($Only) {
         if ($script:onlySelected.Count -eq 0) {
             Write-Host "-Only '$Only' matched no host-test executable"
