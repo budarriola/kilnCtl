@@ -718,6 +718,7 @@ static void test_context_zone_blocks_a4_b4(void)
         s_stub_readings[i].channel = (uint8_t)i;
         s_stub_readings[i].tc_temperature_c = 100.0f + (float)i;
         s_stub_readings[i].fault_status = (uint8_t)((i == 2) ? 0x08u : (0x10u << i)); /* never 0x43: those make thermo_reading_ok false */
+        s_stub_readings[i].conv_count = (uint8_t)(0x40u + i); /* j7ride */
         s_stub_readings[i].stale = false;
     }
     s_stub_reading_count = 3;
@@ -748,6 +749,8 @@ static void test_context_zone_blocks_a4_b4(void)
     TEST_CHECK(isnan(z1->measured_c), "J7 zone measured_c NaN");
     TEST_CHECK(z1->tc_fault == 0u, "J7 zone tc_fault 0");
     TEST_CHECK(z1->sample_counter == 0u && link.context_sample_counter[1] == 0u, "J7 zone sample counter frozen");
+    TEST_CHECK(z1->conv_counter == 0u, "j7ride: a J7 zone carries conv_counter 0");
+    TEST_CHECK(z0->conv_counter == 0x42u, "j7ride: a thermocouple zone carries its channel's true conversion counter (channel 2)");
 
     memset(s_stub_tmask, 0, sizeof(s_stub_tmask));
     memset(s_stub_rmask, 0, sizeof(s_stub_rmask));

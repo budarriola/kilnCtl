@@ -60,6 +60,7 @@ static void fill_worst_case_zone(profile_exec_zone_status_t *z, uint8_t zi)
     z->heatwork.target_cone = "05HALF";
     z->heatwork.pct = 100.0f;
     z->control_mode = 255;           /* "%u" on a uint8_t */
+    z->ridethru = 6u; z->ridethru_follow = -128; /* j7ride: rt 2 + rtj7 (bit 4), widest "%d" */
     z->faulted = true;
     /* Fault reason at its full 95-char capacity (96-byte buffer, see
      * profile_executor.h), every character a '"' -- json_escape()'s worst
@@ -264,6 +265,19 @@ static void test_exec_status_json_is_complete_and_well_formed_at_3_zones(void)
         for (const char *p = json; (p = strstr(p, "\"heatwork\":{\"active\":true,\"cone\":\"05HALF\",\"target_cone\":\"05HALF\",\"pct\":100.0,\"eq_c\":-1234.5}")) != NULL; p += 20)
             hw_objects++;
         TEST_CHECK(hw_objects == 3, "every zone carries the heatwork object with the documented shape");
+    }
+    {   /* j7ride L4: ridethru 6 = mode 2 with the J7 bit: "rt":2 and the "rtj7":1 flag in every zone; an ordinary zone has no flag */
+        int rtj7 = 0;
+        for (const char *p = json; (p = strstr(p, "\"rt\":2,\"rtf\":-128,\"rtj7\":1")) != NULL; p += 10) rtj7++;
+        TEST_CHECK(rtj7 == 3, "j7ride: a J7 ride-through zone carries \"rt\":2 and \"rtj7\":1 (all 3 worst-case zones)");
+        profile_exec_status_t st2;
+        fill_worst_case_status(&st2);
+        for (uint8_t zi = 0; zi < 3; zi++) st2.zones[zi].ridethru = 2u;
+        char j2[DASHBOARD_JSON_PROFILE_EXEC_BUF_SIZE];
+        int n2 = snprintf(j2, sizeof(j2), "{");
+        size_t o2 = append_zone_status_json(j2, sizeof(j2), (size_t)n2, &st2, false);
+        j2[o2 < sizeof(j2) ? o2 : sizeof(j2) - 1] = '\0';
+        TEST_CHECK(strstr(j2, "\"rt\":2") != NULL && strstr(j2, "rtj7") == NULL, "j7ride: an ordinary thermocouple ride-through zone has no rtj7 flag");
     }
     TEST_CHECK(strstr(json, "\"ff_hold_used_matrix\"") != NULL, "must contain ff_hold_used_matrix");
     TEST_CHECK(strstr(json, "\"ff_hold_infeasible\"") != NULL, "must contain ff_hold_infeasible");

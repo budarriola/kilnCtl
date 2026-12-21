@@ -280,7 +280,8 @@ size_t append_zone_status_json(char *json, size_t cap, size_t o, const profile_e
             }
             if (z->ridethru != 0) { /* decision 71: only while a zone rides through; ~24 B inside hw_json's 192 */
                 size_t hl = strlen(hw_json);
-                snprintf(hw_json + hl, sizeof(hw_json) - hl, ",\"rt\":%u,\"rtf\":%d", (unsigned)z->ridethru, (int)z->ridethru_follow);
+                snprintf(hw_json + hl, sizeof(hw_json) - hl, ",\"rt\":%u,\"rtf\":%d%s", (unsigned)(z->ridethru & 3u), (int)z->ridethru_follow,
+                         (z->ridethru & 4u) ? ",\"rtj7\":1" : ""); /* j7ride: +9 B inside hw_json's 192 */
             }
             n = snprintf(json + o, cap - o,
                         "%s{\"zone\":%u,\"actual_c\":%.2f,\"actual_valid\":%s,\"tc_lag_corr_cc\":%d,\"cool_slow\":%s,\"relay_on\":%s,"

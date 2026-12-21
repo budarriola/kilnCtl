@@ -40,6 +40,12 @@ void safety_core_restore_estop_latch(void);
 // L1: S9 was latched before a watchdog reset; re-latch it on the first tick.
 void safety_core_restore_s9_latch(void);
 
+// j7ride diagnostic: longest run (heat-requested seconds, saturating at 65535) a forwarded zone's float value stayed bit-identical since boot.
+// Any task; read-only; no reply frame carries it yet (needs a debug probe, ROADMAP).
+uint16_t safety_core_zone_longest_identical_s(uint8_t zone_index);
+// j7ride: a new ANNOUNCE / ESP session re-establishes the conversion-counter proof from scratch (requested here, applied on the next tick). Any task.
+void safety_core_proof_session_reset(void);
+
 // True while S9 evidence is still building on a latched trip (same condition safety_guards_try_clear refuses on).
 // The update reboot/rollback gate refuses while true: a reboot would reset the S9 verify timer. Any task.
 bool safety_core_s9_evidence_building(void);

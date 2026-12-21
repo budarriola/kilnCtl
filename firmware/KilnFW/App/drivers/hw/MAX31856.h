@@ -231,6 +231,11 @@ typedef struct {
      * consumers apply MAX31856_CONTROL_MAX_AGE_MS only when this is set: a
      * normally-off/one-shot channel legitimately goes without new results. */
     bool continuous;
+    /* j7ride (protocol 20): true conversion counter of this channel, u8, wraps. Advances once per converter
+     * conversion this driver actually consumed, judged by the hardware ~DRDY line only (a usable, non-NaN result
+     * seen with DRDY asserted). Without a DRDY provider it never advances: the timing fallback cannot prove a
+     * new conversion exists. Fits the struct's tail padding (sizeof unchanged). */
+    uint8_t conv_count;
 } MAX31856Reading;
 
 /* "No new conversion this poll" vs "this number is too old to trust" are two
@@ -340,6 +345,7 @@ struct MAX31856Class {
     bool initialized;
     bool result_pending;
     bool has_good_result;
+    uint8_t conv_count; /* j7ride: see MAX31856Reading::conv_count */
     bool cfg_unconfirmed;
     bool discard_active;
     bool live_armed;

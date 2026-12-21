@@ -154,3 +154,7 @@ hb2/
 
 # Ninja host-test build output (build_host_tests_ninja.ps1)
 build_ninja/
+
+# j7ride: host test build output
+/_hostout/
+/_host.log

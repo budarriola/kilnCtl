@@ -1632,8 +1632,8 @@ bool escalate_guard_trip(uint8_t zi, thermal_guard_trip_t reason, const char *de
                   reason == THERMAL_GUARD_TRIP_MIN_TEMP || reason == THERMAL_GUARD_TRIP_SENSOR_INVALID);
     /* Decision 71: a dead zone TC while another zone TC still works rides through; the safety link fault is not asserted. */
     if (reason == THERMAL_GUARD_TRIP_SENSOR_INVALID) {
-        if (ridethru_zone_uses_j7(zi)) {
-            detail = RT_J7_DETAIL; /* the one exception to "never abort while one TC works": the Pico's own MED-1 rule kills the firing anyway */
+        if (ridethru_zone_uses_j7(zi) && !ridethru_j7_pico_ready()) {
+            detail = RT_J7_DETAIL; /* with a pre-20 Pico: the Pico's own MED-1 rule kills the firing anyway (protocol >= 20 rides through) */
             ESP_LOGE(PE_TAG, "zone %u: %s", (unsigned)zi + 1u, detail);
         } else if (ridethru_try_enter(zi)) {
             return false;

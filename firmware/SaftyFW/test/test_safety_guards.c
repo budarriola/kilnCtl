@@ -8,6 +8,7 @@
 
 #include "test_common.h"
 #include "../src/safety_guards.h"
+#include "../src/snapshots.h"
 #include "../src/current_presence_policy.h"
 
 static safety_guard_input_t base_input(void)
@@ -3865,6 +3866,126 @@ static void test_at_ride_grace_and_restore(void)
 }
 
 /* AT (owner 2026-11-19): own-IC fault tolerated while a zone works; S1/S2/S8 on every TC. */
+/* j7ride MED-2: the whole Pico pipeline (reduce -> proof_capable -> guards) for an ESP at protocol 20 with and without a real
+ * conversion counter. Zones 0 and 1 are forwarded ESP zones (working), J7 is open. */
+static bool pipe_plausible(uint8_t tc_type, float c)
+{
+    (void)tc_type;
+    return c >= -200.0f && c <= 1372.0f;
+}
+
+typedef struct {
+    context_zone_track_t tr[CONTEXT_SNAPSHOT_MAX_ZONES];
+    context_snapshot_t ctx;
+    uint32_t now_ms;
+    uint8_t sc;
+    uint8_t conv;
+    uint32_t k;
+} pipe_t;
+
+/* One second: frame (value changes every second; conv advances only when conv_live), reduce, derive the input like safety_core. */
+static bool pipe_step(pipe_t *p, safety_guard_state_t *s, const safety_guard_cfg_t *cfg, safety_guard_input_t *in, bool conv_live,
+                      bool v20, uint8_t s2_only)
+{
+    context_zone_reduction_t r;
+    memset(&p->ctx, 0, sizeof(p->ctx));
+    p->ctx.valid = true;
+    p->ctx.zone_count = 2;
+    p->ctx.conv_counter_valid = v20;
+    p->ctx.flags = CONTEXT_FLAG_HEAT_REQUESTED;
+    p->sc++;
+    if (conv_live) p->conv++;
+    p->k++;
+    for (int i = 0; i < 2; i++) {
+        p->ctx.zones[i].zone_index = (uint8_t)i;
+        p->ctx.zones[i].flags = CONTEXT_ZONE_FLAG_ACTIVE | CONTEXT_ZONE_FLAG_MEASURED_VALID;
+        p->ctx.zones[i].measured_c = 600.0f + (float)(p->k % 40u) * 0.01f + (float)i;
+        p->ctx.zones[i].sample_counter = p->sc;
+        p->ctx.zones[i].conv_counter = p->conv;
+    }
+    p->now_ms += 1000u;
+    context_reduce_hottest_ex(&p->ctx, true, false, p->now_ms, 10.0f, p->tr, pipe_plausible, NULL, &r);
+    const bool capable = context_proof_capable(true, p->ctx.conv_counter_valid, p->tr);
+    for (int i = 0; i < 3; i++) {
+        in->zone_ok[i] = r.working[i];
+        in->zone_c[i] = r.c[i];
+    }
+    in->zone_working_count = r.working_count;
+    in->zone_hot_max_c = r.hot_max_c;
+    in->s2_only_zone_count = s2_only;
+    in->proof_capable = capable;
+    in->zone_proven_count = capable ? r.proven_count : 0u;
+    in->dt_s = 1.0f;
+    return safety_guards_tick(s, cfg, in);
+}
+
+static void test_j7ride_pipeline(void)
+{
+    TEST_SECTION("j7ride MED-2 -- capability is a real counter advance this session; without it every rule is the pre-20 rule");
+    /* (a) protocol 20 ESP with NO DRDY provider (counter never advances), J7 not a zone, J7 open for 900 s: tolerated as on origin/dev. */
+    {
+        pipe_t p; memset(&p, 0, sizeof(p));
+        safety_guard_state_t s; safety_guards_reset(&s);
+        safety_guard_cfg_t cfg = base_cfg();
+        safety_guard_input_t in = base_input();
+        in.context_valid = true;
+        at_own_open_run(&s, &cfg, &in);
+        bool tripped = false;
+        for (int i = 0; i < 900 && !tripped; i++) tripped = pipe_step(&p, &s, &cfg, &in, false, true, 0u);
+        TEST_CHECK(!tripped && !s.is_tripped && s.s5_warn, "j7ride MED-2: v20 ESP without a conversion counter, J7 not a zone, J7 open 900 s: no trip (as origin/dev)");
+        TEST_CHECK(!in.proof_capable && in.zone_proven_count == 0u, "j7ride MED-2: not capable without a counter advance");
+    }
+    /* (b) the same ESP with a J7-sourced zone: the pre-20 rule trips S5 at about 60 s (the ESP side faults at once, tested in prestart). */
+    {
+        pipe_t p; memset(&p, 0, sizeof(p));
+        safety_guard_state_t s; safety_guards_reset(&s);
+        safety_guard_cfg_t cfg = base_cfg();
+        safety_guard_input_t in = base_input();
+        in.context_valid = true;
+        at_own_open_run(&s, &cfg, &in);
+        int trip_at = -1;
+        for (int i = 0; i < 120 && trip_at < 0; i++) {
+            if (pipe_step(&p, &s, &cfg, &in, false, true, 1u)) trip_at = i + 1;
+        }
+        TEST_CHECK(trip_at >= 55 && trip_at <= 65 && s.reason == SAFETY_TRIP_SENSOR_INVALID, "j7ride MED-2: v20 ESP without a counter, J7 zone, J7 open: S5 at about 60 s as on dev");
+    }
+    /* (c) capable (counter advancing), J7 zone, J7 open: tolerated; then every counter stalls: zero proven, grace, S5. */
+    {
+        pipe_t p; memset(&p, 0, sizeof(p));
+        safety_guard_state_t s; safety_guards_reset(&s);
+        safety_guard_cfg_t cfg = base_cfg();
+        safety_guard_input_t in = base_input();
+        in.context_valid = true;
+        at_own_open_run(&s, &cfg, &in);
+        bool tripped = false;
+        for (int i = 0; i < 200 && !tripped; i++) tripped = pipe_step(&p, &s, &cfg, &in, true, true, 1u);
+        TEST_CHECK(!tripped && in.proof_capable && in.zone_proven_count == 2u, "j7ride MED-2: counter advancing: capable, both zones proven, J7 open tolerated past 200 s");
+        int trip_at = -1;
+        for (int i = 0; i < 40 && trip_at < 0; i++) {
+            if (pipe_step(&p, &s, &cfg, &in, false, true, 1u)) trip_at = i + 1;
+        }
+        TEST_CHECK(in.proof_capable, "j7ride MED-2: capability stays latched when the counters stall");
+        TEST_CHECK(trip_at >= 12 && trip_at <= 17 && s.reason == SAFETY_TRIP_SENSOR_INVALID,
+                   "j7ride MED-2: capable, then every counter stalls: S5 after the 3 s proof window plus the 10 s grace");
+    }
+    /* (d) a new announce clears the latch: capability is re-earned. */
+    {
+        pipe_t p; memset(&p, 0, sizeof(p));
+        safety_guard_state_t s; safety_guards_reset(&s);
+        safety_guard_cfg_t cfg = base_cfg();
+        safety_guard_input_t in = base_input();
+        in.context_valid = true;
+        for (int i = 0; i < 10; i++) (void)pipe_step(&p, &s, &cfg, &in, true, true, 0u);
+        TEST_CHECK(in.proof_capable, "j7ride MED-2: capable after counter advances");
+        context_zone_track_proof_reset(p.tr);
+        TEST_CHECK(!context_proof_capable(true, true, p.tr), "j7ride MED-2: an announce (session reset) clears the capability latch");
+        (void)pipe_step(&p, &s, &cfg, &in, true, true, 0u);
+        TEST_CHECK(!in.proof_capable, "j7ride MED-2: first frame after the reset is not capable yet");
+        (void)pipe_step(&p, &s, &cfg, &in, true, true, 0u);
+        TEST_CHECK(in.proof_capable, "j7ride MED-2: the next counter advance re-earns it");
+    }
+}
+
 static void test_at_all_tc_guards(void)
 {
     TEST_SECTION("AT -- every TC checked by S1/S2/S8, own-IC fault tolerated while a zone works");
@@ -3921,7 +4042,251 @@ static void test_at_all_tc_guards(void)
         for (int i = 0; i < 20 && !tripped; i++) {
             tripped = safety_guards_tick(&s, &cfg, &in);
         }
-        TEST_CHECK(tripped && s.reason == SAFETY_TRIP_SENSOR_INVALID, "MED-1: J7-sourced zone + J7 OPEN trips S5 despite working zones");
+        TEST_CHECK(tripped && s.reason == SAFETY_TRIP_SENSOR_INVALID, "MED-1 (pre-20 ESP, proof_capable false): J7-sourced zone + J7 OPEN trips S5 despite working zones");
+    }
+    /* j7ride phase 1: pinned TODAY timeline of a J7-sourced zone losing J7 while two ESP zones keep working.
+     * A 20 s open that returns does not trip S5 (warn only); an open that stays trips S5 at blind_grace_s (60 s). */
+    {
+        for (int drop_s = 20; drop_s <= 70; drop_s += 50) {
+            safety_guard_state_t s;
+            safety_guards_reset(&s);
+            safety_guard_cfg_t cfg = base_cfg();
+            safety_guard_input_t in = base_input();
+            in.context_valid = true;
+            at_own_open_run(&s, &cfg, &in);
+            at_zone(&in, 1, 600.0f);
+            at_zone(&in, 2, 600.0f);
+            in.s2_only_zone_count = 1;
+            in.dt_s = 0.1f;
+            int tripped_at_tick = -1;
+            for (int i = 0; i < drop_s * 10 && tripped_at_tick < 0; i++) {
+                if (safety_guards_tick(&s, &cfg, &in)) {
+                    tripped_at_tick = i + 1;
+                }
+            }
+            if (drop_s == 20) {
+                TEST_CHECK(tripped_at_tick < 0 && s.s5_warn, "j7ride baseline: a 20 s J7 open (returns) does not trip S5, warn only");
+            } else {
+                TEST_CHECK(tripped_at_tick >= 595 && tripped_at_tick <= 605 && s.reason == SAFETY_TRIP_SENSOR_INVALID,
+                           "j7ride baseline: a J7 open that stays trips S5 at about blind_grace_s = 60 s");
+            }
+        }
+    }
+    /* j7ride (owner 2026-12-20): protocol >= 20 ESP, two PROVEN forwarded zones: J7 open at t = 0 is tolerated, the
+     * firing continues past 60 s and past 600 s with the S5 warning kept; the old-protocol baselines above still trip. */
+    {
+        safety_guard_state_t s;
+        safety_guards_reset(&s);
+        safety_guard_cfg_t cfg = base_cfg();
+        safety_guard_input_t in = base_input();
+        in.context_valid = true;
+        at_own_open_run(&s, &cfg, &in);
+        at_zone(&in, 1, 600.0f);
+        at_zone(&in, 2, 600.0f);
+        in.s2_only_zone_count = 1;
+        in.proof_capable = true; in.zone_proven_count = 2;
+        in.dt_s = 1.0f;
+        bool tripped = false;
+        for (int i = 0; i < 900 && !tripped; i++) {
+            tripped = safety_guards_tick(&s, &cfg, &in);
+            if (i == 61 || i == 601) {
+                TEST_CHECK(!tripped && !s.is_tripped && s.s5_warn, "j7ride: J7 open + two proven zones: still running past 60 s / 600 s, S5 warning kept");
+            }
+        }
+        TEST_CHECK(!tripped, "j7ride: J7 open + proven zones never trips S5 (900 s)");
+        /* J7 returns: the bad-read streak resets. */
+        in.tc_valid = true; in.tc_c = 600.0f; in.fault_bits = 0u;
+        safety_guards_tick(&s, &cfg, &in);
+        TEST_CHECK(!s.s5_warn && s.s5_bad_streak == 0u, "j7ride: J7 reads good again: warning and streak reset");
+    }
+    /* Proven zones lost (stuck / counter frozen => zone_ok false): the 10 s no-zone grace, then S5. */
+    {
+        safety_guard_state_t s;
+        safety_guards_reset(&s);
+        safety_guard_cfg_t cfg = base_cfg();
+        safety_guard_input_t in = base_input();
+        in.context_valid = true;
+        at_own_open_run(&s, &cfg, &in);
+        at_zone(&in, 1, 600.0f);
+        in.s2_only_zone_count = 1;
+        in.proof_capable = true; in.zone_proven_count = 1;
+        in.dt_s = 1.0f;
+        for (int i = 0; i < 100; i++) {
+            (void)safety_guards_tick(&s, &cfg, &in);
+        }
+        TEST_CHECK(!s.is_tripped, "j7ride: one proven zone keeps the firing going");
+        in.zone_ok[1] = false;
+        in.zone_working_count = 0;
+        in.zone_proven_count = 0;
+        int trip_at = -1;
+        for (int i = 0; i < 30 && trip_at < 0; i++) {
+            if (safety_guards_tick(&s, &cfg, &in)) trip_at = i + 1;
+        }
+        TEST_CHECK(trip_at >= 10 && trip_at <= 12 && s.reason == SAFETY_TRIP_SENSOR_INVALID,
+                   "j7ride: no proven zone left: S5 trips after the 10 s no-zone grace");
+    }
+    /* Over-temperature on a proven forwarded zone during the ride-through still trips S1 at the unchanged ceiling. */
+    {
+        safety_guard_state_t s;
+        safety_guards_reset(&s);
+        safety_guard_cfg_t cfg = base_cfg();
+        safety_guard_input_t in = base_input();
+        in.context_valid = true;
+        at_own_open_run(&s, &cfg, &in);
+        at_zone(&in, 1, 600.0f);
+        in.s2_only_zone_count = 1;
+        in.proof_capable = true; in.zone_proven_count = 1;
+        in.dt_s = 1.0f;
+        for (int i = 0; i < 100; i++) {
+            (void)safety_guards_tick(&s, &cfg, &in);
+        }
+        at_zone(&in, 1, cfg.abs_max_temp_c + 50.0f);
+        bool tripped = false;
+        for (int i = 0; i < 10 && !tripped; i++) {
+            tripped = safety_guards_tick(&s, &cfg, &in);
+        }
+        TEST_CHECK(tripped && s.reason == SAFETY_TRIP_OVERTEMP, "j7ride: a proven forwarded zone over the ceiling trips S1 during the ride-through");
+    }
+    /* j7ride review H1: the proven set never narrows the trip direction. */
+    for (int pre20 = 0; pre20 < 2; pre20++) {
+        /* (1) own TC good, a working but UNPROVEN zone above the ceiling: S1 trips (identical with a pre-20 peer). */
+        safety_guard_state_t s;
+        safety_guards_reset(&s);
+        safety_guard_cfg_t cfg = base_cfg();
+        safety_guard_input_t in = base_input();
+        in.context_valid = true;
+        in.proof_capable = (pre20 == 0);
+        in.zone_proven_count = 0;
+        at_zone(&in, 1, cfg.abs_max_temp_c + 50.0f);
+        bool tripped = false;
+        for (int i = 0; i < 10 && !tripped; i++) {
+            in.dt_s = 1.0f;
+            tripped = safety_guards_tick(&s, &cfg, &in);
+        }
+        TEST_CHECK(tripped && s.reason == SAFETY_TRIP_OVERTEMP, "j7ride H1: a working but unproven zone over the ceiling trips S1 (same with a pre-20 peer)");
+    }
+    {
+        /* (2) J7 lost, one proven zone at 900 C and one UNPROVEN zone at 1350 C: S1 trips on the hotter working zone. */
+        safety_guard_state_t s;
+        safety_guards_reset(&s);
+        safety_guard_cfg_t cfg = base_cfg();
+        safety_guard_input_t in = base_input();
+        in.context_valid = true;
+        at_own_open_run(&s, &cfg, &in);
+        at_zone(&in, 1, 900.0f);
+        at_zone(&in, 2, 1350.0f);
+        in.s2_only_zone_count = 1;
+        in.proof_capable = true; in.zone_proven_count = 1;
+        in.dt_s = 1.0f;
+        bool tripped = false;
+        for (int i = 0; i < 10 && !tripped; i++) {
+            tripped = safety_guards_tick(&s, &cfg, &in);
+        }
+        TEST_CHECK(tripped && s.reason == SAFETY_TRIP_OVERTEMP, "j7ride H1: J7 lost, proven zone 900 C + unproven 1350 C: S1 trips");
+    }
+    /* (3) J7 lost, zones working but none proven: no tolerance; S5 trips at blind_grace_s (60 s), never later. */
+    {
+        safety_guard_state_t s;
+        safety_guards_reset(&s);
+        safety_guard_cfg_t cfg = base_cfg();
+        safety_guard_input_t in = base_input();
+        in.context_valid = true;
+        at_own_open_run(&s, &cfg, &in);
+        at_zone(&in, 1, 600.0f);
+        at_zone(&in, 2, 600.0f);
+        in.s2_only_zone_count = 1;
+        in.proof_capable = true; in.zone_proven_count = 0;
+        in.dt_s = 1.0f;
+        int trip_at = -1;
+        for (int i = 0; i < 200 && trip_at < 0; i++) {
+            if (safety_guards_tick(&s, &cfg, &in)) trip_at = i + 1;
+        }
+        TEST_CHECK(trip_at >= 60 && trip_at <= 62 && s.reason == SAFETY_TRIP_SENSOR_INVALID, "j7ride H1: working zones but none proven: S5 at blind_grace_s");
+    }
+    /* L5: a J7 NOT used as a zone (s2_only 0): with a protocol >= 20 peer the own-fault tolerance also needs a proven zone. */
+    for (int mode = 0; mode < 3; mode++) {
+        safety_guard_state_t s;
+        safety_guards_reset(&s);
+        safety_guard_cfg_t cfg = base_cfg();
+        safety_guard_input_t in = base_input();
+        in.context_valid = true;
+        at_own_open_run(&s, &cfg, &in);
+        at_zone(&in, 1, 600.0f);
+        in.proof_capable = (mode != 0); /* mode 0: pre-20 peer */
+        in.zone_proven_count = (mode == 2) ? 1u : 0u;
+        in.dt_s = 1.0f;
+        bool tripped = false;
+        for (int i = 0; i < 300 && !tripped; i++) {
+            tripped = safety_guards_tick(&s, &cfg, &in);
+        }
+        if (mode == 1) {
+            TEST_CHECK(tripped && s.reason == SAFETY_TRIP_SENSOR_INVALID, "j7ride L5: protocol >= 20 peer, own fault, working zone NOT proven: S5 trips");
+        } else {
+            TEST_CHECK(!tripped, mode == 0 ? "j7ride L5: pre-20 peer: own fault tolerated on a working zone (unchanged)"
+                                           : "j7ride L5: protocol >= 20 peer, own fault, a proven zone: tolerated");
+        }
+    }
+    /* M1(a): at the end of a run with J7 open s5_own_ok_in_run is false, so the enable refusal predicate holds. */
+    {
+        safety_guard_state_t s;
+        safety_guards_reset(&s);
+        safety_guard_cfg_t cfg = base_cfg();
+        safety_guard_input_t in = base_input();
+        in.context_valid = true;
+        at_own_open_run(&s, &cfg, &in);
+        at_zone(&in, 1, 600.0f);
+        in.s2_only_zone_count = 1;
+        in.proof_capable = true; in.zone_proven_count = 1;
+        in.dt_s = 1.0f;
+        for (int i = 0; i < 100; i++) (void)safety_guards_tick(&s, &cfg, &in);
+        TEST_CHECK(s.s5_own_ok_in_run, "j7ride M1: mid-run with J7 open the allowance is held");
+        in.relay_deenergized = true; /* the run ends */
+        (void)safety_guards_tick(&s, &cfg, &in);
+        TEST_CHECK(!s.s5_own_ok_in_run && safety_guards_s5_latest_sample_bad(&s),
+                   "j7ride M1(a): after the run ends with J7 open the allowance is gone: request_enable refuses (latest sample bad, no own_ok)");
+    }
+    /* M1(b): inherited resume window (Pico reboot mid-firing): an enable with J7 faulted is accepted by the enable gate, but
+     * the tolerance still needs a proven zone: with one the firing continues, with none S5 trips. */
+    for (int proven = 0; proven < 2; proven++) {
+        safety_guard_state_t s;
+        safety_guards_reset(&s);
+        safety_guards_restore_ride_through(&s);
+        safety_guard_cfg_t cfg = base_cfg();
+        safety_guard_input_t in = base_input();
+        in.context_valid = true;
+        at_own_open(&in);
+        at_zone(&in, 1, 600.0f);
+        in.s2_only_zone_count = 1;
+        in.proof_capable = true; in.zone_proven_count = (uint8_t)proven;
+        in.relay_deenergized = true;
+        in.dt_s = 1.0f;
+        for (int i = 0; i < 30; i++) (void)safety_guards_tick(&s, &cfg, &in); /* K4 still off, inside the 120 s window */
+        TEST_CHECK(s.s5_own_ok_in_run, "j7ride M1(b): the restored allowance survives the resume window");
+        in.relay_deenergized = false; /* enable accepted */
+        bool tripped = false;
+        for (int i = 0; i < 200 && !tripped; i++) tripped = safety_guards_tick(&s, &cfg, &in);
+        TEST_CHECK(proven ? !tripped : (tripped && s.reason == SAFETY_TRIP_SENSOR_INVALID),
+                   proven ? "j7ride M1(b): after a resumed enable with J7 faulted a proven zone keeps the firing going"
+                          : "j7ride M1(b): after a resumed enable with J7 faulted and no proven zone S5 trips");
+    }
+    /* M2: an ESP reboot clears the peer announce: proof_capable goes false mid ride-through and S5 trips on the next tick
+     * (the ESP has no auto-resume across its own reboot, so the firing is lost anyway; fail-safe kept on purpose). */
+    {
+        safety_guard_state_t s;
+        safety_guards_reset(&s);
+        safety_guard_cfg_t cfg = base_cfg();
+        safety_guard_input_t in = base_input();
+        in.context_valid = true;
+        at_own_open_run(&s, &cfg, &in);
+        at_zone(&in, 1, 600.0f);
+        in.s2_only_zone_count = 1;
+        in.proof_capable = true; in.zone_proven_count = 1;
+        in.dt_s = 1.0f;
+        for (int i = 0; i < 100; i++) (void)safety_guards_tick(&s, &cfg, &in);
+        TEST_CHECK(!s.is_tripped, "j7ride M2: riding through before the ESP reboot");
+        in.proof_capable = false; in.zone_proven_count = 0; /* new boot_id: announce cleared */
+        TEST_CHECK(safety_guards_tick(&s, &cfg, &in) && s.reason == SAFETY_TRIP_SENSOR_INVALID,
+                   "j7ride M2: ESP reboot during the ride-through: S5 trips on the first tick (documented fail-safe)");
     }
     /* Zero working zones, own open: trips as before. */
     {
@@ -6560,6 +6925,7 @@ void run_test_safety_guards(void)
     test_s10();
     test_s13();
     test_at_all_tc_guards();
+    test_j7ride_pipeline();
     test_at_review_fixes();
     test_at_review2_fixes();
     test_at_ride_grace_and_restore();

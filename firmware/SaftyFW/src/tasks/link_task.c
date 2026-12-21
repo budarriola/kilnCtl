@@ -1440,6 +1440,9 @@ static void link_task_handle_push_context(const kilnlink_frame_t *frame)
     // Computed AFTER the session apply, which clears a stale announce on a new ESP session.
     snap.per_zone_relay_flag = (s_peer_announce.known &&
                                 s_peer_announce.version >= KILNLINK_PROTOCOL_VERSION_ZONE_SAFETY_TC);
+    // j7ride: the conversion counter (zone byte 13) is real only from a peer announcing protocol >= 20.
+    snap.conv_counter_valid = (s_peer_announce.known &&
+                               s_peer_announce.version >= KILNLINK_PROTOCOL_VERSION_CONV_COUNTER);
     // F2 (safety link review 2026-10-09): the K4 grant belongs to the ESP session that requested it.
     // A new session that does not claim heat ownership must not inherit it; drop it (de-energise only,
     // never a trip -- the new session's own REQUEST_ENABLE, or the ESP's K4 reconcile, re-asks).
@@ -1449,6 +1452,7 @@ static void link_task_handle_push_context(const kilnlink_frame_t *frame)
         log_task_log(LOG_LEVEL_INFO, "push_context", "new ESP session without heat owner: grant dropped");
     }
     if (new_esp_session) {
+        safety_core_proof_session_reset(); /* j7ride */
         if (staged_before > 0u) {
             char discard_msg[64];
             snprintf(discard_msg, sizeof(discard_msg),
@@ -1520,6 +1524,7 @@ static void link_task_handle_announce_version(const kilnlink_frame_t *frame)
     // "are we fully compatible" (see link_frame_pack_status()'s doc comment,
     // link_frame.h).
     link_peer_announce_record(&s_peer_announce, msg.boot_id, eval.peer_protocol_version);
+    safety_core_proof_session_reset(); /* j7ride: the conversion-counter proof is re-earned per announce */
 
     // LINK_PROTOCOL.md section 4, "What each side does about a mismatch":
     // the Pico enters DEGRADED_NO_CONTEXT and does NOT latch a trip. This is
@@ -3763,6 +3768,7 @@ bool link_task_get_context_snapshot(context_snapshot_t *out)
     out->recent_window_s = 0;
     out->zone_count = 0;
     out->per_zone_relay_flag = false;
+    out->conv_counter_valid = false;
 
     if (!s_context_lock || !s_context_published) {
         return false;

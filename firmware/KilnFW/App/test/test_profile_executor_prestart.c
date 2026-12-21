@@ -820,6 +820,37 @@ static int      g_fault_source_deassert_count = 0;
 static uint32_t g_last_fault_source_mask = 0;
 static bool     g_last_fault_source_assert = false;
 
+/* j7ride: peer protocol the stubbed safety link reports (0 = unknown peer). */
+static uint16_t g_stub_peer_protocol = 0;
+static int g_stub_peer_known_force = -1; /* -1: known iff protocol != 0; 0/1: forced */
+static bool g_stub_peer_compat = true;
+static int g_stub_safety_link_dummy;
+/* j7ride MED-2: a bus WITH the DRDY provider installed (the conversion counter really advances) and one without. */
+static bool j7_stub_drdy(uint8_t channel, bool *out_asserted, void *ctx)
+{
+    (void)channel; (void)ctx;
+    *out_asserted = true;
+    return true;
+}
+static MAX31856BusClass g_stub_drdy_bus;
+static MAX31856BusClass g_stub_nodrdy_bus;
+static void j7_pico_setup(void) /* after rt_setup_three_zones(), which resets s_exec */
+{
+    g_stub_drdy_bus.drdy_provider = j7_stub_drdy;
+    s_exec.safety = (SafetyLinkClass *)&g_stub_safety_link_dummy;
+    s_exec.thermo_bus = &g_stub_drdy_bus;
+}
+esp_err_t safety_link_get_peer_version_status(SafetyLinkClass *link, bool *out_known, bool *out_compatible, uint16_t *out_peer_protocol,
+                                              uint16_t *out_peer_min_compatible)
+{
+    (void)link;
+    *out_known = g_stub_peer_known_force < 0 ? (g_stub_peer_protocol != 0u) : (g_stub_peer_known_force != 0);
+    *out_compatible = g_stub_peer_compat;
+    if (out_peer_protocol) *out_peer_protocol = g_stub_peer_protocol;
+    if (out_peer_min_compatible) *out_peer_min_compatible = 7u;
+    return ESP_OK;
+}
+
 static void (*g_on_deassert_hook)(void) = NULL;
 esp_err_t safety_link_set_fault_source(SafetyLinkClass *link, uint32_t source_mask, bool assert_fault)
 {
@@ -12100,6 +12131,56 @@ static void test_tcdrop_status_counters(void)
     thermo_channels_set_j7_provider(NULL);
 }
 
+/* j7ride x tcdrop: the J7 channel against the reading hold. A J7 open that the 15 s hold bridges starts no ride-through and no fault; a held J7
+ * reading is never proof for the Pico (the zone frame is built from the MAX31856 channel readings only, never from the held snapshot). */
+static void test_j7ride_tcdrop_hold_interaction(void)
+{
+    TEST_SECTION("j7ride x tcdrop -- a hold-bridged J7 open starts no ride-through / fault; a held J7 reading is no proof");
+    rt_setup_three_zones();
+    g_stub_thermo_mask[0] = 0x01; g_stub_thermo_mask[1] = 0x08; g_stub_thermo_mask[2] = 0x04;
+    j7_pico_setup();
+    g_stub_peer_protocol = 20u;
+    s_exec.lock = xSemaphoreCreateMutex();
+    tcd_prime();
+    g_set_fault_source_calls = 0;
+    unsigned okf[3] = { 0, 0, 0 };
+    unsigned bad = tcd_run(14, 900.0f, true, NAN, false, 900.0f, true, okf);
+    TEST_CHECK(bad == 0, "J7 open for 14 s: every tick still reads OK (the executor never sees a bad J7 reading)");
+    {
+        ThermoChannelSnapshot snap;
+        g_test_stub_tick += 0u;
+        tcd_feed(900.0f, true, NAN, false, 900.0f, true, &snap);
+        TEST_CHECK(snap.held[THERMO_J7_CHANNEL] || !snap.ok[THERMO_J7_CHANNEL], "the J7 channel is reported as held (not live) while the hold bridges it");
+    }
+    TEST_CHECK(!s_exec.zones[1].rt_active && s_exec.state == PROFILE_EXEC_RUNNING && g_set_fault_source_calls == 0,
+               "j7ride x tcdrop: a hold-bridged J7 open starts no ride-through and no fault");
+    /* the hold ran out (tick 15 or later): today's policy applies, and a ready protocol 20 Pico rides through (no fault source asserted). */
+    bad = tcd_run(2, 900.0f, true, NAN, false, 900.0f, true, okf);
+    TEST_CHECK(bad >= 1, "J7 open past the hold allowance: the reading becomes invalid");
+    j7_pico_setup(); /* the tcdrop reads above reset the executor bus pointer */
+    TEST_CHECK(!escalate_guard_trip(1, THERMAL_GUARD_TRIP_SENSOR_INVALID, "x") && s_exec.zones[1].rt_active && g_set_fault_source_calls == 0,
+               "j7ride x tcdrop: after the hold the J7 zone rides through with a ready protocol 20 Pico (no global fault)");
+    tc_hold_bank_reset();
+    thermo_channels_set_j7_provider(NULL);
+    s_exec.safety = NULL;
+    s_exec.thermo_bus = NULL;
+    g_stub_peer_protocol = 0u;
+    g_stub_thermo_mask[1] = 0;
+    {   /* a held reading is never proof: the zone frame builder never reads the hold or the snapshot */
+        static const char *const rel = "../drivers/safety/safety_link_frames.c";
+        static const char *const cands[] = {"../drivers/safety/safety_link_frames.c", "App/drivers/safety/safety_link_frames.c",
+                                            "firmware/KilnFW/App/drivers/safety/safety_link_frames.c"};
+        char *text = test_read_source_anchored(__FILE__, rel, cands, 3);
+        TEST_CHECK(text != NULL, "safety_link_frames.c readable");
+        if (text) {
+            TEST_CHECK(strstr(text, "tc_hold") == NULL && strstr(text, "tc_reading_hold") == NULL && strstr(text, "thermo_channels_read") == NULL &&
+                           strstr(text, ".held[") == NULL,
+                       "j7ride x tcdrop: the PUSH_CONTEXT zone frames never read the reading hold, so a held J7 value proves nothing to the Pico");
+            free(text);
+        }
+    }
+}
+
 static void test_guard3_executor_wiring(void)
 {
     TEST_SECTION("g3lag executor wiring: response time, full-power rate at temperature, neighbour duty, CT evidence reach the guard input");
@@ -17796,7 +17877,83 @@ static void test_d71_review_fixes(void)
     g_stub_thermo_mask[1] = 1u << THERMO_J7_CHANNEL;
     TEST_CHECK(escalate_guard_trip(1, THERMAL_GUARD_TRIP_SENSOR_INVALID, "x") && s_exec.state == PROFILE_EXEC_FAULTED &&
                    strstr(s_exec.fault_reason, "safety thermocouple (J7) failed") != NULL,
-               "J7 zone dead: FAULTED at once with the clear reason");
+               "J7 zone dead, safety link unknown: FAULTED at once with the clear reason");
+    g_stub_thermo_mask[1] = 0;
+    /* j7ride: a pre-20 Pico keeps today's behaviour (it kills the firing ~60 s after J7 dies). */
+    rt_setup_three_zones();
+    g_stub_thermo_mask[1] = 1u << THERMO_J7_CHANNEL;
+    s_exec.safety = (SafetyLinkClass *)&g_stub_safety_link_dummy;
+    g_stub_peer_protocol = 19u;
+    TEST_CHECK(escalate_guard_trip(1, THERMAL_GUARD_TRIP_SENSOR_INVALID, "x") && s_exec.state == PROFILE_EXEC_FAULTED &&
+                   strstr(s_exec.fault_reason, "safety thermocouple (J7) failed") != NULL,
+               "j7ride: J7 zone dead with a protocol 19 Pico: FAULTED at once, today's text");
+    rt_setup_three_zones();
+    g_stub_thermo_mask[1] = 1u << THERMO_J7_CHANNEL;
+    s_exec.safety = (SafetyLinkClass *)&g_stub_safety_link_dummy;
+    TEST_CHECK(!ridethru_try_enter(1) && !s_exec.zones[1].rt_active, "j7ride: ridethru_try_enter refuses a J7 zone with a protocol 19 Pico by itself");
+    /* j7ride: a protocol 20 Pico with a DRDY provider rides through, like the other zones (neighbour duty copy). */
+    rt_setup_three_zones();
+    g_stub_thermo_mask[1] = 1u << THERMO_J7_CHANNEL;
+    j7_pico_setup(); /* rt_setup resets s_exec */
+    g_stub_peer_protocol = 20u;
+    TEST_CHECK(!escalate_guard_trip(1, THERMAL_GUARD_TRIP_SENSOR_INVALID, "x") && s_exec.state == PROFILE_EXEC_RUNNING && s_exec.zones[1].rt_active,
+               "j7ride: J7 zone dead with a protocol 20 Pico: rides through, the firing continues");
+    {   /* the status says so (bit 2 = J7): follow form 1|4 = 5, no-model form 2|4 = 6 */
+        profile_exec_status_t stt;
+        memset(&stt, 0, sizeof(stt));
+        s_exec.lock = xSemaphoreCreateMutex();
+        profile_executor_get_status(&stt);
+        TEST_CHECK(stt.zones[1].ridethru == 5u || stt.zones[1].ridethru == 6u, "j7ride L4: a J7 zone in ride-through reports ridethru bit 2 (5 or 6)");
+        s_exec.zones[1].rt_active = false;
+        s_exec.zones[1].rt_follow = -1;
+        memset(&stt, 0, sizeof(stt));
+        profile_executor_get_status(&stt);
+        TEST_CHECK(stt.zones[1].ridethru == 0u, "j7ride L4: not riding through: 0");
+        g_stub_thermo_mask[1] = 0x02;
+        s_exec.zones[1].rt_active = true;
+        memset(&stt, 0, sizeof(stt));
+        profile_executor_get_status(&stt);
+        TEST_CHECK(stt.zones[1].ridethru == 1u || stt.zones[1].ridethru == 2u, "j7ride L4: an ordinary thermocouple zone never reports the J7 bit");
+        s_exec.zones[1].rt_active = false;
+    }
+    /* MED-2: protocol 20 but no DRDY provider (expander not ready at boot): the J7 zone faults at once, exactly as before j7ride. */
+    for (int variant = 0; variant < 4; variant++) {
+        rt_setup_three_zones();
+        g_stub_thermo_mask[1] = 1u << THERMO_J7_CHANNEL;
+        j7_pico_setup();
+        g_stub_peer_protocol = 20u;
+        if (variant == 0) s_exec.thermo_bus = NULL;                   /* no bus at all */
+        if (variant == 1) s_exec.thermo_bus = &g_stub_nodrdy_bus;     /* bus without the provider */
+        if (variant == 2) g_stub_peer_known_force = 0;                /* peer not known */
+        if (variant == 3) g_stub_peer_compat = false;                 /* peer not compatible */
+        TEST_CHECK(!ridethru_j7_pico_ready(), "j7ride MED-2: not ready (no bus / no DRDY provider / peer unknown / peer incompatible)");
+        TEST_CHECK(!ridethru_try_enter(1) && !s_exec.zones[1].rt_active, "j7ride MED-2: a direct ride-through entry is refused");
+        TEST_CHECK(escalate_guard_trip(1, THERMAL_GUARD_TRIP_SENSOR_INVALID, "x") && s_exec.state == PROFILE_EXEC_FAULTED &&
+                       strstr(s_exec.fault_reason, "safety thermocouple (J7) failed") != NULL && !s_exec.zones[1].rt_active,
+                   "j7ride MED-2: J7 zone dead, protocol 20 but not ready: FAULTED at once with today's text, no ride-through");
+        g_stub_peer_known_force = -1;
+        g_stub_peer_compat = true;
+    }
+    /* the last working zone gone: the unchanged global path. */
+    rt_setup_three_zones();
+    g_stub_thermo_mask[1] = 1u << THERMO_J7_CHANNEL;
+    j7_pico_setup();
+    g_stub_peer_protocol = 20u;
+    s_exec.zones[0].actual_valid = false;
+    s_exec.zones[2].actual_valid = false;
+    TEST_CHECK(escalate_guard_trip(1, THERMAL_GUARD_TRIP_SENSOR_INVALID, "x") && s_exec.state == PROFILE_EXEC_FAULTED,
+               "j7ride: J7 zone dead and no other thermocouple works: FAULTED (unchanged)");
+    /* an autotune run never rides through, even with a protocol 20 Pico. */
+    rt_setup_three_zones();
+    g_stub_thermo_mask[1] = 1u << THERMO_J7_CHANNEL;
+    j7_pico_setup();
+    g_stub_peer_protocol = 20u;
+    s_exec.at_run = true;
+    TEST_CHECK(escalate_guard_trip(1, THERMAL_GUARD_TRIP_SENSOR_INVALID, "x") && s_exec.state == PROFILE_EXEC_FAULTED, "j7ride: an autotune run still aborts on a J7 loss");
+    s_exec.at_run = false;
+    s_exec.safety = NULL;
+    s_exec.thermo_bus = NULL;
+    g_stub_peer_protocol = 0u;
     g_stub_thermo_mask[1] = 0;
     /* MED-5: a ride-through zone that reads valid again is checked against its max temperature. */
     rt_setup_three_zones();
@@ -19773,6 +19930,7 @@ void run_test_profile_executor_prestart(void)
     test_atrelay_ct_handover_and_drift();
     test_tc_drop_notice_never_gates();
     test_tcdrop_status_counters();
+    test_j7ride_tcdrop_hold_interaction();
     test_healthy_ramp_lag_does_not_false_trip_guard1();
     test_healthy_ramp_lag_still_trips_without_the_rate_cap();
     test_dwell_lag_still_requires_the_full_configured_rate();

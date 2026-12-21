@@ -711,6 +711,18 @@ void safety_build_and_send_context(SafetyLinkClass *link)
             link->context_sample_counter[i]++;
         }
         z->sample_counter = zone_safety_tc ? 0u : link->context_sample_counter[i];
+        /* j7ride (protocol 20): the zone's true conversion counter = the representative channel's DRDY-based count
+         * (the driver never advances it without a DRDY provider, so such a board stays "never proven" on the Pico).
+         * A J7 zone carries 0; a pre-20 Pico ignores the byte. */
+        z->conv_counter = 0u;
+        if (!zone_safety_tc && have_rep) {
+            for (size_t r = 0; r < reading_count; r++) {
+                if (readings[r].channel == rep_ch) {
+                    z->conv_counter = readings[r].conv_count;
+                    break;
+                }
+            }
+        }
         if (zone_safety_tc) {
             z->flags |= KILNLINK_ZONE_FLAG_SOURCE_SAFETY_TC;
         }

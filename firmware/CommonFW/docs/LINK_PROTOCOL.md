@@ -363,7 +363,7 @@ Per-zone block (**14 bytes**):
 | 10 | u8 | **`sample_counter`** — wrapping; advances on every context frame in which every channel in the zone's mask is ok (no fault bits, not NaN, no SPI failure, at most 3 s old for a continuous channel, and for a one-shot channel only with a new conversion); `measured_valid` means the zone has a usable reading by the same per-channel rule. The Pico S13 stall detector therefore mostly fires for a multi-channel zone with one frozen channel; for a single-channel zone the ESP clears `measured_valid` and holds the counter together. See below |
 | 11 | u8 | **`tc_type`** — the thermocouple type this channel is configured for (`THERMO_TC_*`) |
 | 12 | u8 | `tc_fault` — that channel's MAX31856 SR bits |
-| 13 | u8 | reserved, 0 |
+| 13 | u8 | **`conv_counter`** (protocol 20; reserved, 0 before) — true conversion counter of the zone's thermocouple, wrapping. Counts converter conversions the ESP actually consumed, judged by the hardware ~DRDY line only; never advanced on timing alone (a board without a DRDY provider keeps it frozen). A J7 zone sends 0. A pre-20 ESP sends 0 here, so the Pico trusts it only from a peer that announced protocol >= 20 |
 
 ### Protocol 19 (2026-11-27): J7 zone flag and `relay_on` meaning
 
@@ -394,6 +394,21 @@ Both changes are gated on the Pico side by `peer_version_known && peer_protocol_
 - **`HEAT_REQUESTED` (context flag bit2) meaning change.** From v19 it is
   `relay_now_mask & zone relay_mask` (any relay driving any zone), not a fixed zone-to-relay map;
   the Pico's tc-type change gate reads it (`link_task.c`, `link_task_heat_is_safe_for_tc_type_change`).
+
+### Protocol 20 (2026-12-20): conversion counter and the J7 ride-through proof
+
+`KILNLINK_PROTOCOL_VERSION` 19 -> 20, additive, frame length unchanged (zone block byte 13, formerly reserved);
+`KILNLINK_MIN_COMPATIBLE` stays 7. A Pico at 20 with an ESP at 19 (byte 13 = 0, announce < 20) never proves a zone live: today's
+behaviour (J7 loss trips S5 at `blind_grace_s`). An ESP at 20 with a Pico at 19: the Pico ignores the byte and the ESP keeps today's
+behaviour for a J7 zone (its executor rides through only when the peer reports >= 20), so either update order is safe and the Pico stays
+updatable over the link.
+
+The Pico proves a forwarded zone **live** only while: (a) every "working" condition holds (context valid, `measured_valid`, finite, no
+fault bits, plausible, `sample_counter` fresh); (b) `conv_counter` advanced at least once in the last 3 s (`CONTEXT_PROVEN_CONV_WINDOW_MS`);
+(c) while heat is requested (context flags `HEAT_REQUESTED` or `HEAT_OWNER_ACTIVE`), the float `measured_c` changed bit-for-bit at least once in the last 60 s of
+heat-requested time (`CONTEXT_PROVEN_VALUE_WINDOW_S`). Both are compile-time constants in `snapshots.h`, not Pico parameters. An unproven zone is
+excluded, never trusted and never a safe value. The proven set decides ONLY whether a lost own thermocouple may be tolerated; S1/S2/S8 keep judging every working zone, proven or not (a hot reading is never excluded). The Pico treats the peer as proof-capable only when it announced protocol >= 20 AND at least one zone's conversion counter has advanced since the current session's announce (the latch is cleared on every announce); an ESP without a DRDY provider never advances it, so every rule stays the pre-20 rule. With a proof-capable ESP the own-thermocouple fault (J7 used as a zone, or not) is tolerated (no S5 trip at `blind_grace_s`) while at least one zone is proven and the own TC was good earlier in the run; when no zone is proven the
+10 s no-zone grace runs and S5 trips. An ESP reboot clears the announce, so the proof is lost on the first frame and S5 trips (the ESP never resumes a firing across its own reboot). Diagnostic: `safety_core_zone_longest_identical_s(zone)` = longest bit-identical run (heat-requested seconds, saturating) per zone since boot.
 
 ### `sample_counter` is what makes a borrowed thermocouple safe to use
 

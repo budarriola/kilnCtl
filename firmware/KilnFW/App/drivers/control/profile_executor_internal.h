@@ -2102,6 +2102,8 @@ bool ridethru_window_apply(zone_runtime_t *z, bool tc_less_onoff, bool running, 
                            uint32_t cycles_before_tick);
 /* The zone's thermo_mask names the Pico's J7 channel: never rides through (the Pico kills the firing ~60 s after J7 dies). */
 bool ridethru_zone_uses_j7(uint8_t zi);
+/* j7ride: the safety processor speaks protocol >= 20 (proves forwarded thermocouples live), so a J7 zone may ride through. */
+bool ridethru_j7_pico_ready(void);
 /* MED-5: a valid reading of a ride-through zone at or above its max temperature (escalate MAX_TEMP). */
 bool ridethru_maxtemp_trip(uint8_t zi, float raw_c, bool sensor_ok);
 bool ridethru_maxtemp_tick(uint8_t zi, float raw_c, bool sensor_ok);

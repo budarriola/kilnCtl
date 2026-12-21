@@ -88,6 +88,7 @@ bool safety_core_request_enable(bool enable)
 }
 bool safety_core_request_clear_trip(bool bound, uint8_t seq) { (void)bound; (void)seq; g_clear_trip_requests++; return true; }
 bool safety_core_request_test_trip(void) { return true; }
+void safety_core_proof_session_reset(void) {}
 bool update_task_transfer_active(void) { return false; }
 static bool g_enable_ever_seen;
 static uint32_t g_enable_age_ms;

@@ -14,6 +14,8 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "tc_reading_hold.h"
+#include "safety_link.h"
+#include "kilnlink/kilnlink_version.h" /* KILNLINK_PROTOCOL_VERSION_CONV_COUNTER */
 
 #include <math.h>
 #include <stdio.h>
@@ -90,11 +92,31 @@ bool ridethru_zone_uses_j7(uint8_t zi)
     return zones_config_get_thermo_mask(zi, &tm) && (tm & (1u << THERMO_J7_CHANNEL)) != 0u;
 }
 
+/* j7ride (owner 2026-12-20): a J7 zone may ride through only with a safety processor that speaks protocol >= 20, because only
+ * that Pico proves the forwarded thermocouples live (conversion counter + value-change window) and then keeps K4 closed with its
+ * own J7 lost. An older or unknown Pico keeps today's behaviour (it trips S5 about 60 s after J7 dies). */
+/* noinline: its own small frame, so it is not folded into ridethru_try_enter / escalate_guard_trip on the checked executor stack path. */
+#if defined(__GNUC__)
+__attribute__((noinline))
+#endif
+bool ridethru_j7_pico_ready(void)
+{
+    if (!s_exec.safety) return false;
+    /* The Pico's proof needs the conversion counter, which only advances with the DRDY provider (installed at boot only when the expander is
+     * ready, main_boot_early.c). Without it the Pico would see no proven zone, so the J7 zone faults at once, exactly as before j7ride. */
+    if (!s_exec.thermo_bus || !s_exec.thermo_bus->drdy_provider) return false;
+    bool known = false, compat = false;
+    uint16_t proto = 0;
+    if (safety_link_get_peer_version_status(s_exec.safety, &known, &compat, &proto, NULL) != ESP_OK) return false;
+    return known && compat && proto >= KILNLINK_PROTOCOL_VERSION_CONV_COUNTER;
+}
+
 bool ridethru_try_enter(uint8_t zi)
 {
     if (zi >= MAX31856_CHANNEL_COUNT || s_exec.at_run) return false; /* an executor autotune run aborts on a TC fault, as before */
     if (s_exec.state != PROFILE_EXEC_RUNNING && s_exec.state != PROFILE_EXEC_PAUSED) return false;
-    if (ridethru_zone_uses_j7(zi)) return false; /* the Pico kills a firing ~60 s after its own J7 dies (MED-1): never ride through it */
+    const bool j7_zone = ridethru_zone_uses_j7(zi);
+    if (j7_zone && !ridethru_j7_pico_ready()) return false; /* a pre-20 Pico kills a firing ~60 s after its own J7 dies (MED-1) */
     zone_runtime_t *z = &s_exec.zones[zi];
     if (!z->active || z->rt_active) return false;
     /* A monitor-only or on/off zone has no heat to ride through: its dead reading is just marked invalid (on/off goes to its fail-safe)
@@ -114,7 +136,9 @@ bool ridethru_try_enter(uint8_t zi)
     z->pid_sensor_outage = true; /* if the PID resumes without a re-seed, re-base its derivative */
     /* Keep the last commanded duty as the starting point of the bumpless return. */
     z->rt_last_duty = isfinite(z->duty) ? z->duty : 0.0f;
-    if (!heater) {
+    if (j7_zone) {
+        ESP_LOGW(PE_TAG, "zone %u: the safety board's thermocouple is lost; the firing continues on the other thermocouples; fix the connector before the next firing", (unsigned)zi + 1u);
+    } else if (!heater) {
         ESP_LOGW(PE_TAG, "zone %u thermocouple failed; reading marked invalid, firing continues (no heat effect)", (unsigned)zi + 1u);
     } else {
         ESP_LOGW(PE_TAG, "zone %u thermocouple failed; riding through on the other zones' thermocouples%s", (unsigned)zi + 1u,

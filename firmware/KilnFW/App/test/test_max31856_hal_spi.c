@@ -294,6 +294,23 @@ static void test_live_check_reconfig(MAX31856BusClass *bus, MAX31856Class *ch)
         script_temp_burst(ch);
         TEST_CHECK(MAX31856_read(ch, &pre) == ESP_OK && thermo_reading_ok(&pre) && ch->has_good_result,
                    "healthy channel reads ok with a good conversion on record");
+        /* j7ride: a conversion seen with ~DRDY asserted advances the true conversion counter by one; a read with DRDY
+         * not asserted does not. */
+        uint8_t cc = ch->conv_count;
+        MAX31856Reading rr;
+        s_drdy_asserted = false;
+        script_temp_burst(ch);
+        TEST_CHECK(MAX31856_read(ch, &rr) == ESP_OK && rr.conv_count == cc && ch->conv_count == cc,
+                   "j7ride: no DRDY asserted: conversion counter holds");
+        s_drdy_asserted = true;
+        script_temp_burst(ch);
+        TEST_CHECK(MAX31856_read(ch, &rr) == ESP_OK && rr.conv_count == (uint8_t)(cc + 1u),
+                   "j7ride: a conversion seen with DRDY asserted advances the counter by one");
+        /* L1: a failed read (SPI timeout) still reports the true counter, never 0. */
+        uint8_t cc2 = ch->conv_count;
+        fake_spi_inject_enqueue_timeout(&bus->hal_bus, 1);
+        TEST_CHECK(MAX31856_read(ch, &rr) != ESP_OK && rr.conv_count == cc2 && cc2 != 0u,
+                   "j7ride L1: a failed read carries the true conversion counter, not 0");
     }
 
     /* Part power-on-reset: CR0 = 00h (normally off), CR1 = 03h, MASK = FFh. */
@@ -633,8 +650,11 @@ static void test_zr29_to_zr34(MAX31856BusClass *bus, MAX31856Class *ch)
     TEST_CHECK(MAX31856_clear_faults(ch) == ESP_OK, "ZR-33: clear_faults allowed once confirmed");
     advance_past_discard(ch);
     script_temp_burst(ch);
+    uint8_t cc_nodrdy = ch->conv_count;
     TEST_CHECK(MAX31856_read(ch, &r) == ESP_OK && !r.stale && ch->has_good_result,
                "ZR-31: without a DRDY provider the channel reads fresh again after the match");
+    TEST_CHECK(r.conv_count == cc_nodrdy && ch->conv_count == cc_nodrdy,
+               "j7ride: without a DRDY provider the conversion counter never advances on timing alone");
     TEST_CHECK(MAX31856_set_drdy_provider(bus, test_drdy_provider, NULL) == ESP_OK, "restore DRDY provider");
 
     /* M1 variant: step-3 write lands but reports a timeout, then a matching read-back. */

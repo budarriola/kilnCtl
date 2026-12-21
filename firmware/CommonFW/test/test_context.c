@@ -65,6 +65,7 @@ static void test_round_trip_two_zones(void)
 
     uint8_t buf[KILNLINK_CONTEXT_MAX_LEN];
     kilnlink_context_status_t status;
+    ctx.zones[1].conv_counter = 0x5Au; /* protocol 20: wire byte 13 */
     size_t n = kilnlink_context_encode(&ctx, buf, sizeof(buf), &status);
     CHECK(status == KILNLINK_CONTEXT_OK, "encode() reports OK");
     CHECK(n == KILNLINK_CONTEXT_FIXED_LEN + 2 * KILNLINK_CONTEXT_ZONE_BLOCK_LEN,
@@ -87,6 +88,7 @@ static void test_round_trip_two_zones(void)
           "zone0 sample_counter matches");
     CHECK(isnan(decoded.zones[1].measured_c), "zone1 measured_c round-trips as NaN, not fixed up to 0");
     CHECK(decoded.zones[1].tc_fault == ctx.zones[1].tc_fault, "zone1 tc_fault matches");
+    CHECK(decoded.zones[1].conv_counter == 0x5Au && decoded.zones[0].conv_counter == 0u, "zone conv_counter (byte 13) round-trips");
 }
 
 static void test_round_trip_zero_zones(void)

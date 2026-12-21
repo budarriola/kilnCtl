@@ -1964,6 +1964,10 @@ Plan: `docs/ZONE_SENSOR_RELAY_FLEX_PLAN.md` (Opus plan review 2026-11-27 folded 
 - [x] OT-01 (owner 2026-11-28): one thermocouple per zone, at least one zone. Writes refuse mask 0, multi-bit and thermo_count 0; legacy stored masks load but block use. Bench-installed 92cd3d5 (benchmain38).
 - [x] settings_source links into a closed slot collapse to Custom on POST, load, blob import, backup import (with a plan warning), export and setters; links >= MAX still refused (92cd3d5a3). Bench-checked (benchmain38).
 - [x] SaftyFW configure probe-timeout fix in workbench (build lock held, poisoned CMake state removed) and the stale MSYSTEM test (120bc34af).
+- [x] j7ride: J7 loss rides through (protocol 20 conversion counter, Pico liveness proof, ESP ride-through for a J7 zone with a >= 20 peer). Host-tested, bench pending.
+- [ ] j7ride: before relying on the feature, on the kiln check that zone byte 13 (the conversion counter) advances in PUSH_CONTEXT (first firing after the update); it needs the DRDY provider (expander ready at boot). PC decoder tools/PcTools kilnlink_capture.py still decodes byte 13 as reserved; update it when convenient.
+- [ ] j7ride: the longest-identical-run diagnostic (`safety_core_zone_longest_identical_s`) has no reader: no existing Pico debug or statistics reply can carry it without changing a frame length or the protocol version, so reading it needs a debug probe. An ESP-side diagnostic is not built.
+- [ ] j7ride follow-up: after the first real firing read `safety_core_zone_longest_identical_s` per zone and confirm the 60 s window (`CONTEXT_PROVEN_VALUE_WINDOW_S`) against the longest identical run; tighten or loosen with that number.
 - [ ] Open LOW: backup_export "zone" label (cfg_convert reads it).
 - [ ] Open LOW: backup dry-run plan has no line for live zones that load normalisation changed in RAM only (deferred).
 - [x] Bench, no heat (benchmain37 and benchmain38, HTTP only): one-TC refusals, closed-link collapse, out-of-order mapping, relay remap saves, shared TC/relay 409, K4 refused, J7 refusal texts, TC1/TC2 fresh.

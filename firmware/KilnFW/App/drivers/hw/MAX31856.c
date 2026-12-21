@@ -1289,6 +1289,10 @@ esp_err_t MAX31856_read(MAX31856Class *ch, MAX31856Reading *out)
     if (!ch) {
         return ESP_ERR_INVALID_ARG;
     }
+    /* j7ride review L1: every answer, including the failure ones, carries the true conversion counter, so a failed
+     * read is never mistaken for a counter that fell back to 0 (the Pico would see N, 0, N as two advances). A plain
+     * u8 read; the writer only increments it under the channel lock. */
+    out->conv_count = ch->conv_count;
     if (!max31856_ready(ch)) {
         return ESP_ERR_INVALID_STATE;
     }
@@ -1395,7 +1399,12 @@ esp_err_t MAX31856_read(MAX31856Class *ch, MAX31856Reading *out)
     if (fresh && !isnan(out->tc_temperature_c) && !ch->cfg_unconfirmed) {
         ch->last_good_tick = xTaskGetTickCount();
         ch->has_good_result = true;
+        /* j7ride: a TRUE conversion is only proven by the hardware ~DRDY line; the timing fallback never counts. */
+        if (drdy_known && drdy_asserted) {
+            ch->conv_count++;
+        }
     }
+    out->conv_count = ch->conv_count;
     out->age_ms = max31856_age_ms(ch);
 
     max31856_log_faults(ch, out->fault_status);

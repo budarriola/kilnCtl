@@ -189,6 +189,16 @@ static bool guard_zones_work(const safety_guard_input_t *in)
     return in->zone_working_count >= 1u && !isnan(in->zone_hot_max_c);
 }
 
+/* j7ride: the zones a lost own TC may be tolerated on. With a protocol >= 20 ESP they must be PROVEN live (and working);
+ * otherwise (pre-20 peer) any working zone, exactly as before. Never used for the trip direction (S1/S2/S8). */
+static bool guard_tolerance_zones_ok(const safety_guard_input_t *in)
+{
+    if (in->proof_capable) {
+        return in->zone_proven_count >= 1u && guard_zones_work(in);
+    }
+    return guard_zones_work(in);
+}
+
 bool safety_guards_s5_latest_sample_bad(const safety_guard_state_t *state)
 {
     return state->s5_bad_streak > 0u;
@@ -209,8 +219,10 @@ bool safety_guards_s5_persistently_bad(const safety_guard_state_t *state, const 
 /* AT-10/AT-18: the own-fault ride-through preconditions, without the zone requirement. */
 static bool guard_ride_candidate(const safety_guard_state_t *state, const safety_guard_input_t *in)
 {
-    /* MED-1: a J7-sourced zone has no other sensor: no ride-through either. */
-    if (in->s2_only_zone_count > 0u) {
+    /* MED-1 (relaxed by j7ride, owner 2026-12-20): a J7-sourced zone has no own sensor once J7 faults. It rides through
+     * only when the ESP speaks protocol >= 20 AND a forwarded zone is proven live (proof_capable, zone_proven_count >= 1);
+     * with no proven zone the 10 s no-zone grace runs and S5 trips. */
+    if (in->s2_only_zone_count > 0u && !in->proof_capable) {
         return false;
     }
     return state->s5_own_ok_in_run && s5_bad_read_now(in) && !in->spi_failed &&
@@ -220,15 +232,15 @@ static bool guard_ride_candidate(const safety_guard_state_t *state, const safety
 
 static bool guard_own_fault_tolerated(const safety_guard_state_t *state, const safety_guard_input_t *in)
 {
-    /* MED-1: a zone sourced from J7 has no sensor when J7 faults: no tolerance then. */
-    if (in->s2_only_zone_count > 0u) {
+    /* MED-1 (j7ride): tolerated only with a protocol >= 20 ESP and a proven forwarded zone (zone_working_count). */
+    if (in->s2_only_zone_count > 0u && !in->proof_capable) {
         return false;
     }
     /* AT-10: only a fault that began while a run was enabled and the own TC had been good. */
     return state->s5_own_ok_in_run && s5_bad_read_now(in) && !in->spi_failed &&
            ((in->fault_bits & (SAFETY_THERMO_FAULT_OPEN | SAFETY_THERMO_FAULT_OVUV |
                                 SAFETY_THERMO_FAULT_TCRANGE)) != 0u) &&
-           guard_zones_work(in);
+           guard_tolerance_zones_ok(in);
 }
 
 /* Hottest reading among every working TC (own with sheath lead, zones). false = none works. */
@@ -1170,7 +1182,7 @@ bool safety_guards_tick(safety_guard_state_t *state, const safety_guard_cfg_t *c
 
     /* AT-18 (owner 2026-11-19): during own-fault ride-through a no-working-zone gap (link blip, ESP
      * reboot, OTA) gets S5_RIDE_NO_ZONE_GRACE_S before S5 trips. */
-    if (guard_ride_candidate(state, in) && !guard_zones_work(in)) {
+    if (guard_ride_candidate(state, in) && !guard_tolerance_zones_ok(in)) {
         state->s5_nozone_s += in->dt_s;
     } else {
         state->s5_nozone_s = 0.0f;

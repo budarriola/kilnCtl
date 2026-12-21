@@ -382,7 +382,15 @@
  * sides, so KILNLINK_MIN_COMPATIBLE is NOT raised: a pre-19 Pico ignores the
  * unknown flag bit and keeps its own relay_now_mask & (1<<z) reading; a
  * pre-19 ESP never sets the flag. */
-#define KILNLINK_PROTOCOL_VERSION 19
+#define KILNLINK_PROTOCOL_VERSION 20
+
+/* 19 -> 20 (2026-12-20, j7ride): context zone block byte 13 (reserved, 0 until now) carries a true conversion
+ * counter for the zone's thermocouple (u8, wraps; DRDY-based on the ESP, never advanced on timing alone). The
+ * Pico uses it, with a value-change window, to prove a forwarded thermocouple is live before it lets a firing
+ * continue with its own J7 thermocouple lost. Frame length unchanged. Additive and gated on both sides, so
+ * KILNLINK_MIN_COMPATIBLE is NOT raised: a pre-20 Pico ignores the byte; a pre-20 ESP writes 0, and a 20 Pico
+ * never trusts the byte from a peer < 20 (zones are then never "proven": behaviour as before). */
+#define KILNLINK_PROTOCOL_VERSION_CONV_COUNTER 20u
 
 /* First protocol that understands the zone-sensor/relay flexibility fields. */
 #define KILNLINK_PROTOCOL_VERSION_ZONE_SAFETY_TC 19u

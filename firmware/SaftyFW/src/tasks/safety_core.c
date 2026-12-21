@@ -289,6 +289,7 @@ static safety_guard_cfg_t s_guard_cfg;
 // AT (owner 2026-11-19): per-zone freshness trackers for the zone TC reduction
 // (context_reduce_hottest()). Every fitted zone is an in-chamber TC for S1/S2/S8.
 static context_zone_track_t s_zone_track[CONTEXT_SNAPSHOT_MAX_ZONES];
+static volatile bool s_proof_session_reset_req; /* j7ride: set by link_task on an announce / new ESP session */
 
 // Edge-latch for the borrowed-channel tc_type mismatch diagnostic
 // (context_borrowed_type_mismatch(), snapshots.h) -- docs/THERMOCOUPLE.md
@@ -1122,11 +1123,22 @@ static safety_guard_input_t safety_core_build_input(void)
     // AT: reduce every zone TC (hottest working reading, working count, stall flag) for
     // S1/S2/S8/S13. s6b_active is the link-dead condition S6b trips on.
     context_zone_reduction_t zone_red;
+    if (s_proof_session_reset_req) {
+        s_proof_session_reset_req = false;
+        context_zone_track_proof_reset(s_zone_track); /* capability is re-earned per ESP session (j7ride MED-2) */
+    }
     context_reduce_hottest_ex(&ctx, context_valid, !link_task_link_up(), now_ms,
                               (cfg_rec.borrowed_stale_s > 0u && cfg_rec.borrowed_stale_s <= 10u)
                                   ? (float)cfg_rec.borrowed_stale_s : 10.0f, /* AT-12: cap at 10 s */
                               s_zone_track, max31856_tc_range_is_plausible, max31856_tc_range_is_above_max,
                               &zone_red);
+    // j7ride (owner 2026-12-20): the PROVEN subset of the working zones (conversion counter live, value not stuck) is
+    // used ONLY to decide whether a lost own thermocouple may be tolerated (safety_guards.c). S1/S2/S8/SR-33 keep judging
+    // every WORKING zone, proven or not: a hot reading is never excluded from the trip direction (review H1). With an
+    // ESP older than protocol 20 proof_capable stays false and everything is as before.
+    // proof_capable = peer protocol >= 20 AND at least one zone's conversion counter has advanced since this session's announce.
+    // An ESP at protocol 20 whose DRDY provider is missing never advances it, so every rule stays the pre-20 rule (guard_zones_work).
+    const bool proof_capable = context_proof_capable(context_valid, ctx.conv_counter_valid, s_zone_track);
 
     // docs/THERMOCOUPLE.md "Type checking a borrowed channel" / THERMOCOUPLE.md's
     // own open checklist item -- same have_index gate as sample_counter_advancing
@@ -1408,6 +1420,8 @@ static safety_guard_input_t safety_core_build_input(void)
         .sim_plant_disable_active = sim_plant_disable_active,
         .zone_count = zone_count,
         .s2_only_zone_count = s2_only_zone_count,
+        .proof_capable = proof_capable,
+        .zone_proven_count = proof_capable ? zone_red.proven_count : 0u,
         .max_zone_setpoint_c = max_zone_setpoint_c,
         .nearest_zone_measured_c = nearest_zone_measured_c,
         .any_current_present = any_current_present,
@@ -1798,6 +1812,14 @@ void safety_core_restore_s9_latch(void)
     s_s9_restore_pending = true;
 }
 
+// j7ride diagnostic (debug stats, no wire field is spare): the longest run, in heat-requested seconds, that a
+// forwarded zone's value stayed bit-identical since boot (saturating). Lets the real kiln confirm the 60 s
+// stuck-value window (CONTEXT_PROVEN_VALUE_WINDOW_S) against the converter noise actually seen.
+uint16_t safety_core_zone_longest_identical_s(uint8_t zone_index)
+{
+    return (zone_index < CONTEXT_SNAPSHOT_MAX_ZONES) ? s_zone_track[zone_index].longest_identical_s : 0u;
+}
+
 bool safety_core_s9_evidence_building(void)
 {
     return safety_guards_s9_evidence_building(&s_guard_state, s_last_current_sensing_disabled,
@@ -2159,4 +2181,9 @@ bool safety_core_start(void)
 
     vTaskCoreAffinitySet(s_task_handle, SAFTYFW_CORE_TRIP_PATH);
     return true;
+}
+
+void safety_core_proof_session_reset(void)
+{
+    s_proof_session_reset_req = true;
 }

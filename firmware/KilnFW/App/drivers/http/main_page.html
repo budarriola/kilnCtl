@@ -3892,7 +3892,9 @@ function updateProfileFeasIcon() {
 function rideThroughNoteHtml(z) {
   if (!z || !z.rt) return '';
   var who = zoneName(z.zone); /* already escaped */
-  var txt = (z.rt === 1 && z.rtf >= 0)
+  var txt = z.rtj7
+    ? "the safety board's thermocouple (J7) is lost; the firing continues on the other thermocouples; fix the connector before the next firing"
+    : (z.rt === 1 && z.rtf >= 0)
     ? 'thermocouple failed; following ' + zoneName(z.rtf)
     : 'thermocouple failed; heat off (no model)';
   return '<div class="row fault kc-live-value">' + who + ': ' + txt + '</div>';

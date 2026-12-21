@@ -926,10 +926,236 @@ static void test_per_zone_flag_after_session_apply(void)
     free(t);
 }
 
+/* j7ride: the liveness proof of a forwarded zone (conversion counter advancing, value not stuck while heat requested). */
+static void j7_ctx(context_snapshot_t *ctx, bool v20, uint8_t flags, float c0, float c1, uint8_t conv)
+{
+    at_make_ctx(ctx, c0, c1);
+    ctx->conv_counter_valid = v20;
+    ctx->flags = flags;
+    static uint8_t j7_sc;
+    j7_sc++;
+    ctx->zones[0].sample_counter = j7_sc;
+    ctx->zones[1].sample_counter = j7_sc;
+    ctx->zones[0].conv_counter = conv;
+    ctx->zones[1].conv_counter = conv;
+}
+
+static void test_j7ride_zone_proof(void)
+{
+    TEST_SECTION("j7ride -- a forwarded zone is proven live only while its conversion counter advances and its value is not stuck");
+    context_snapshot_t ctx;
+    context_zone_track_t tr[CONTEXT_SNAPSHOT_MAX_ZONES];
+    context_zone_reduction_t r;
+    uint32_t t = 1000u;
+    /* healthy: counter and value both change every 500 ms frame */
+    memset(tr, 0, sizeof(tr));
+    for (int k = 0; k < 6; k++) {
+        j7_ctx(&ctx, true, CONTEXT_FLAG_HEAT_REQUESTED, 600.0f + (float)k * 0.01f, 610.0f + (float)k * 0.01f, (uint8_t)(k * 5));
+        t += 500u;
+        context_reduce_hottest_ex(&ctx, true, false, t, 10.0f, tr, at_plausible_k, at_above_k, &r);
+    }
+    TEST_CHECK(r.proven_count == 2 && r.proven[0] && r.proven[1] && r.working_count == 2, "healthy zones are proven");
+    TEST_CHECK(r.proven_hot_max_c > 610.0f, "proven hot max is the hottest proven reading");
+    /* old peer (conv_counter_valid false): working but never proven */
+    memset(tr, 0, sizeof(tr));
+    for (int k = 0; k < 6; k++) {
+        j7_ctx(&ctx, false, CONTEXT_FLAG_HEAT_REQUESTED, 600.0f + (float)k, 610.0f + (float)k, (uint8_t)(k * 5));
+        t += 500u;
+        context_reduce_hottest_ex(&ctx, true, false, t, 10.0f, tr, at_plausible_k, at_above_k, &r);
+    }
+    TEST_CHECK(r.working_count == 2 && r.proven_count == 0, "a pre-20 peer: zones work but are never proven");
+    /* value stuck (bit-identical) with heat requested: proven until 60 s of heat, then unproven (counter keeps advancing) */
+    memset(tr, 0, sizeof(tr));
+    uint8_t conv = 0;
+    bool proven_at_50 = false, proven_at_61 = true;
+    for (int k = 0; k <= 130; k++) {
+        conv = (uint8_t)(conv + 5u);
+        j7_ctx(&ctx, true, CONTEXT_FLAG_HEAT_REQUESTED, 600.0f, 610.0f + (float)k * 0.01f, conv);
+        t += 500u;
+        context_reduce_hottest_ex(&ctx, true, false, t, 10.0f, tr, at_plausible_k, at_above_k, &r);
+        if (k == 100) proven_at_50 = r.proven[0];
+        if (k == 124) proven_at_61 = r.proven[0];
+    }
+    TEST_CHECK(proven_at_50, "a stuck value is still proven at 50 s of heat");
+    TEST_CHECK(!proven_at_61 && !r.proven[0] && r.proven[1] && r.working[0], "a stuck value is unproven after 60 s of heat; the changing zone stays proven");
+    TEST_CHECK(tr[0].longest_identical_s >= 60u && tr[0].longest_identical_s < 70u && tr[1].longest_identical_s == 0u, "longest identical run diagnostic");
+    /* the value moves again: proven again at once */
+    j7_ctx(&ctx, true, CONTEXT_FLAG_HEAT_REQUESTED, 600.01f, 620.0f, (uint8_t)(conv + 5u));
+    t += 500u;
+    context_reduce_hottest_ex(&ctx, true, false, t, 10.0f, tr, at_plausible_k, at_above_k, &r);
+    TEST_CHECK(r.proven[0], "a zone whose value changes again is proven again");
+    /* stuck value but heat NOT requested: no run accumulates */
+    memset(tr, 0, sizeof(tr));
+    conv = 0;
+    for (int k = 0; k <= 400; k++) {
+        conv = (uint8_t)(conv + 5u);
+        j7_ctx(&ctx, true, 0u, 600.0f, 610.0f, conv);
+        t += 500u;
+        context_reduce_hottest_ex(&ctx, true, false, t, 10.0f, tr, at_plausible_k, at_above_k, &r);
+    }
+    TEST_CHECK(r.proven_count == 2 && tr[0].longest_identical_s == 0u, "no heat requested: an identical value does not unprove a zone");
+    /* conversion counter frozen while the value still changes: unproven within 3 s */
+    memset(tr, 0, sizeof(tr));
+    conv = 0;
+    for (int k = 0; k < 6; k++) {
+        conv = (uint8_t)(conv + 5u);
+        j7_ctx(&ctx, true, CONTEXT_FLAG_HEAT_REQUESTED, 600.0f + (float)k * 0.01f, 610.0f + (float)k * 0.01f, conv);
+        t += 500u;
+        context_reduce_hottest_ex(&ctx, true, false, t, 10.0f, tr, at_plausible_k, at_above_k, &r);
+    }
+    TEST_CHECK(r.proven_count == 2, "counter live: proven before the freeze");
+    bool proven_at_2s = false, unproven_by_35 = false;
+    for (int k = 0; k < 8; k++) {
+        j7_ctx(&ctx, true, CONTEXT_FLAG_HEAT_REQUESTED, 601.0f + (float)k * 0.01f, 611.0f + (float)k * 0.01f, conv);
+        t += 500u;
+        context_reduce_hottest_ex(&ctx, true, false, t, 10.0f, tr, at_plausible_k, at_above_k, &r);
+        if (k == 3) proven_at_2s = r.proven_count == 2;
+        if (k == 7) unproven_by_35 = r.proven_count == 0;
+    }
+    TEST_CHECK(proven_at_2s && unproven_by_35 && r.working_count == 2,
+               "a frozen conversion counter unproves the zones within 3 s even though sample_counter-style freshness still passes");
+    /* u8 wrap: a counter stepping 250..255,0..15 (one per 500 ms frame, 11 s) must stay proven THROUGH and AFTER the wrap
+     * (a compare that is not wrap-safe, e.g. ">", stops advancing at 255 and unproves within 3 s); a stall never is. */
+    {
+        memset(tr, 0, sizeof(tr));
+        for (unsigned k = 0; k < 22; k++) {
+            j7_ctx(&ctx, true, CONTEXT_FLAG_HEAT_REQUESTED, 600.0f + (float)k * 0.01f, 610.0f + (float)k * 0.01f, (uint8_t)(250u + k));
+            t += 500u;
+            context_reduce_hottest_ex(&ctx, true, false, t, 10.0f, tr, at_plausible_k, at_above_k, &r);
+        }
+        TEST_CHECK(r.proven_count == 2, "L2: 250..255,0..15 stays proven across the u8 wrap");
+        for (int k = 0; k < 8; k++) {
+            j7_ctx(&ctx, true, CONTEXT_FLAG_HEAT_REQUESTED, 601.0f + (float)k * 0.01f, 611.0f + (float)k * 0.01f, 15u);
+            t += 500u;
+            context_reduce_hottest_ex(&ctx, true, false, t, 10.0f, tr, at_plausible_k, at_above_k, &r);
+        }
+        TEST_CHECK(r.proven_count == 0, "L2: a counter stalled after the wrap is not an advance");
+    }
+    /* exactly 60 s of identical value with heat is still proven (<= 60), 60.5 s is not */
+    {
+        memset(tr, 0, sizeof(tr));
+        uint8_t cv = 0;
+        bool at60 = false, at605 = true;
+        for (int k = 0; k <= 121; k++) {
+            cv = (uint8_t)(cv + 1u);
+            j7_ctx(&ctx, true, CONTEXT_FLAG_HEAT_REQUESTED, 600.0f, 610.0f + (float)k * 0.01f, cv);
+            t += 500u;
+            context_reduce_hottest_ex(&ctx, true, false, t, 10.0f, tr, at_plausible_k, at_above_k, &r);
+            if (k == 120) at60 = r.proven[0];
+            if (k == 121) at605 = r.proven[0];
+        }
+        TEST_CHECK(at60 && !at605, "the value window boundary: proven at exactly 60.0 s identical, unproven at 60.5 s");
+    }
+    /* HEAT_OWNER_ACTIVE alone also counts as heat requested */
+    {
+        memset(tr, 0, sizeof(tr));
+        uint8_t cv = 0;
+        for (int k = 0; k <= 130; k++) {
+            cv = (uint8_t)(cv + 1u);
+            j7_ctx(&ctx, true, CONTEXT_FLAG_HEAT_OWNER_ACTIVE, 600.0f, 610.0f + (float)k * 0.01f, cv);
+            t += 500u;
+            context_reduce_hottest_ex(&ctx, true, false, t, 10.0f, tr, at_plausible_k, at_above_k, &r);
+        }
+        TEST_CHECK(!r.proven[0] && r.proven[1], "HEAT_OWNER_ACTIVE (without HEAT_REQUESTED) counts as heat: a stuck value is unproven");
+    }
+    /* a long gap between evaluations is not identical-value time (dt capped at 1 s per call) */
+    {
+        memset(tr, 0, sizeof(tr));
+        uint8_t cv = 0;
+        for (int k = 0; k < 4; k++) {
+            cv = (uint8_t)(cv + 1u);
+            j7_ctx(&ctx, true, CONTEXT_FLAG_HEAT_REQUESTED, 600.0f, 610.0f + (float)k * 0.01f, cv);
+            t += 500u;
+            context_reduce_hottest_ex(&ctx, true, false, t, 10.0f, tr, at_plausible_k, at_above_k, &r);
+        }
+        cv = (uint8_t)(cv + 1u);
+        j7_ctx(&ctx, true, CONTEXT_FLAG_HEAT_REQUESTED, 600.0f, 610.5f, cv);
+        t += 200000u; /* 200 s without a valid evaluation */
+        context_reduce_hottest_ex(&ctx, true, false, t, 10.0f, tr, at_plausible_k, at_above_k, &r);
+        TEST_CHECK(r.proven[0] && tr[0].longest_identical_s < 10u, "a 200 s gap between evaluations adds at most 1 s to the identical run");
+    }
+    /* H1: the working hot max includes an unproven zone; the proven hot max is separate and lower */
+    {
+        memset(tr, 0, sizeof(tr));
+        uint8_t cv = 0;
+        for (int k = 0; k < 6; k++) {
+            cv = (uint8_t)(cv + 1u);
+            j7_ctx(&ctx, true, CONTEXT_FLAG_HEAT_REQUESTED, 900.0f, 700.0f + (float)k * 0.01f, cv);
+            ctx.zones[0].conv_counter = 7u; /* zone 0 (hot) has a frozen conversion counter: working, never proven */
+            t += 500u;
+            context_reduce_hottest_ex(&ctx, true, false, t, 10.0f, tr, at_plausible_k, at_above_k, &r);
+        }
+        TEST_CHECK(r.working_count == 2 && r.proven_count == 1 && r.hot_max_c >= 900.0f && r.proven_hot_max_c < 800.0f,
+                   "H1: hot_max_c covers the unproven working zone; proven_hot_max_c is the proven subset only");
+    }
+    /* MED-2: capability latch */
+    {
+        memset(tr, 0, sizeof(tr));
+        for (int k = 0; k < 8; k++) {
+            j7_ctx(&ctx, true, CONTEXT_FLAG_HEAT_REQUESTED, 600.0f + (float)k * 0.01f, 610.0f + (float)k * 0.01f, 9u);
+            t += 500u;
+            context_reduce_hottest_ex(&ctx, true, false, t, 10.0f, tr, at_plausible_k, at_above_k, &r);
+        }
+        TEST_CHECK(!context_zone_track_conv_capable(tr) && !context_proof_capable(true, true, tr), "MED-2: a v20 peer whose counter never moves is not capable");
+        j7_ctx(&ctx, true, CONTEXT_FLAG_HEAT_REQUESTED, 600.2f, 610.2f, 10u);
+        t += 500u;
+        context_reduce_hottest_ex(&ctx, true, false, t, 10.0f, tr, at_plausible_k, at_above_k, &r);
+        TEST_CHECK(context_proof_capable(true, true, tr) && !context_proof_capable(true, false, tr) && !context_proof_capable(false, true, tr),
+                   "MED-2: capable after one advance, only with a valid context and a peer >= 20");
+        context_zone_track_proof_reset(tr);
+        TEST_CHECK(!context_proof_capable(true, true, tr), "MED-2: the session reset clears the latch");
+    }
+    /* invalid context: nothing proven, trackers untouched */
+    context_reduce_hottest_ex(&ctx, false, false, t + 500u, 10.0f, tr, at_plausible_k, at_above_k, &r);
+    TEST_CHECK(r.proven_count == 0 && r.working_count == 0, "invalid context: nothing is proven");
+    TEST_CHECK(KILNLINK_PROTOCOL_VERSION >= KILNLINK_PROTOCOL_VERSION_CONV_COUNTER, "protocol >= 20");
+}
+
+/* j7ride wiring (source scan: safety_core.c needs FreeRTOS and cannot be built on the host). */
+static void test_j7ride_wiring(void)
+{
+    TEST_SECTION("j7ride -- safety_core.c passes the proven COUNT (tolerance only); link_task gates the counter on peer >= 20");
+    static const char *const cand[] = {"../src/tasks/safety_core.c", "src/tasks/safety_core.c",
+                                       "firmware/SaftyFW/src/tasks/safety_core.c"};
+    char *t = test_read_source_anchored(__FILE__, cand[0], cand, 3);
+    TEST_CHECK(t != NULL, "safety_core.c readable");
+    if (t != NULL) {
+        TEST_CHECK(strstr(t, "zone_red.working_count = zone_red.proven_count;") == NULL && strstr(t, "zone_red.working[zi] = zone_red.proven[zi];") == NULL,
+                   "H1: the working set is never replaced by the proven set");
+        TEST_CHECK(strstr(t, "zone_red.hot_max_c =") == NULL && strstr(t, "zone_red.hot_max_c=") == NULL,
+                   "H1: the hottest working reading is never overwritten by the proven one");
+        TEST_CHECK(strstr(t, "context_zone_track_proof_reset(s_zone_track)") != NULL && strstr(t, "void safety_core_proof_session_reset(void)") != NULL,
+                   "MED-2: safety_core clears the proof latch on a session reset request");
+        TEST_CHECK(strstr(t, ".proof_capable = proof_capable,") != NULL &&
+                       strstr(t, ".zone_proven_count = proof_capable ? zone_red.proven_count : 0u,") != NULL &&
+                       strstr(t, "context_proof_capable(context_valid, ctx.conv_counter_valid, s_zone_track);") != NULL,
+                   "proof_capable needs a valid context and a peer >= 20; the proven count reaches the guards only then");
+        free(t);
+    }
+    static const char *const cand2[] = {"../src/tasks/link_task.c", "src/tasks/link_task.c",
+                                        "firmware/SaftyFW/src/tasks/link_task.c"};
+    char *l = test_read_source_anchored(__FILE__, cand2[0], cand2, 3);
+    TEST_CHECK(l != NULL, "link_task.c readable");
+    if (l != NULL) {
+        const char *f = strstr(l, "snap.conv_counter_valid =");
+        const char *semi = f ? strchr(f, ';') : NULL;
+        const char *ver = f ? strstr(f, "KILNLINK_PROTOCOL_VERSION_CONV_COUNTER") : NULL;
+        TEST_CHECK(f != NULL && ver != NULL && semi != NULL && ver < semi && strstr(f, "s_peer_announce.known") < semi,
+                   "conv_counter_valid requires a known announce of protocol >= 20");
+        const char *a1 = strstr(l, "link_peer_announce_record(&s_peer_announce");
+        const char *a2 = a1 ? strstr(a1, "safety_core_proof_session_reset();") : NULL;
+        const char *a3 = a1 ? strchr(a1, '}') : NULL;
+        TEST_CHECK(a1 != NULL && a2 != NULL && a3 != NULL && a2 < a3, "MED-2: the announce handler requests the proof session reset");
+        free(l);
+    }
+}
+
 void run_test_snapshots(void)
 {
     test_j7_flag_excluded_from_every_consumer();
     test_per_zone_flag_after_session_apply();
+    test_j7ride_zone_proof();
+    test_j7ride_wiring();
     test_at_over_range_zone();
     test_at_zone_reduction();
     test_at_duplicate_zone_index();

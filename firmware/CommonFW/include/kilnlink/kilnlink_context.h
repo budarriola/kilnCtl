@@ -83,8 +83,10 @@ typedef struct {
     uint8_t sample_counter;
     uint8_t tc_type;
     uint8_t tc_fault;
-    /* offset 13, "reserved, 0" on the wire -- not exposed here, always
-     * encoded as 0 and ignored on decode. */
+    /* offset 13 (protocol 20): true conversion counter of the zone's thermocouple. u8, wraps. Counts the
+     * converter conversions (DRDY-based) consumed into measured_c; never advances on timing alone. A pre-20
+     * sender writes 0 here (formerly reserved), so a receiver must trust it only from a peer >= 20. */
+    uint8_t conv_counter;
 } kilnlink_zone_context_t;
 
 typedef struct {

@@ -424,6 +424,13 @@ typedef struct {
      * (max_zone_setpoint_c) but are not working zones: S10 and every other consumer still key on
      * zone_count alone. Zero (the default) is today's behaviour. */
     uint8_t s2_only_zone_count;
+    /* j7ride: the ESP speaks protocol >= 20 and the context is valid, so a zone can be PROVEN live (conversion counter
+     * advancing, value not stuck: snapshots.h). zone_proven_count is how many working zones are proven. They are used ONLY
+     * to decide whether a lost own TC may be tolerated: with proof_capable, tolerance (and the no-zone grace) needs
+     * zone_proven_count >= 1, and a J7-sourced zone may then ride through. S1/S2/S8 never use them (zone_ok/zone_c/
+     * zone_hot_max_c stay the WORKING set). proof_capable false = today's behaviour (MED-1 for a J7 zone). */
+    bool    proof_capable;
+    uint8_t zone_proven_count;
     float   max_zone_setpoint_c;    /* S2 */
     float   nearest_zone_measured_c; /* S10 */
 

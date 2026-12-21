@@ -57,7 +57,7 @@ static void build_zone(uint8_t *buf, uint8_t zone_index, uint8_t flags, float se
     buf[10] = sample_counter;
     buf[11] = tc_type;
     buf[12] = tc_fault;
-    buf[13] = 0xFFu; /* reserved -- must be ignored, so poison it */
+    buf[13] = 0xC5u; /* protocol 20: conversion counter (was reserved) */
 }
 
 static context_snapshot_t sentinel_snapshot(void)
@@ -131,6 +131,7 @@ static void test_three_zones(void)
     TEST_CHECK(out.zones[0].sample_counter == 11, "zone0 sample_counter");
     TEST_CHECK(out.zones[0].tc_type == 1, "zone0 tc_type");
     TEST_CHECK(out.zones[0].tc_fault == 0x00u, "zone0 tc_fault");
+    TEST_CHECK(out.zones[0].conv_counter == 0xC5u, "j7ride: zone byte 13 unpacks as the conversion counter");
 
     TEST_CHECK(out.zones[1].zone_index == 1, "zone1 zone_index");
     TEST_CHECK(out.zones[1].flags == (CONTEXT_ZONE_FLAG_RELAY_ON | CONTEXT_ZONE_FLAG_GUARD_TRIPPED), "zone1 flags");
