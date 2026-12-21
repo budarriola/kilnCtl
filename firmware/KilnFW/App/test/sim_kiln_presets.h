@@ -107,6 +107,7 @@ typedef struct {
     float power_w[SIM_KILN_MAX_ZONES];   /* installed power per zone (cold), W */
     float rad_share, coupling_ratio, load_mass_mult;
     float bias[SIM_KILN_MAX_ZONES];      /* per-zone TC weight on the element node (sensor_bias_p) */
+    float zone_c_mult[SIM_KILN_MAX_ZONES]; /* per-zone multiplier on c_tot (element, soak and fixed capacity); 0 = 1 (every pre-owner_real preset leaves it 0) */
     float transport_s;                   /* pure transport delay, s */
     float tip_tau_s;                     /* the S node's own time constant (local gas), s */
     sim_owner_tc_t tc;
@@ -116,6 +117,14 @@ typedef struct {
 } sim_kiln_owner_params_t;
 void sim_kiln_owner_params_default(sim_kiln_owner_params_t *p);
 bool sim_kiln_preset_owner(const sim_kiln_owner_params_t *p, sim_kiln_cfg_t *out);
+
+/* owner_real (docs/sim/OWNER_REAL_PRESET.md): the owner kiln fitted to the 2026-12-19 cold trace (logs/kiln_autotune_abort_2026-12-19).
+ * The cold trace fixes the low-temperature behaviour (capacity per zone, coupling, the tube lag); the high-temperature loss it cannot
+ * identify, so three variants bracket it: NOMINAL (the stock owner loss), FAST (low loss: reaches the top temperature sooner),
+ * SLOW (high loss). Default-off: nothing but sim_kiln_preset_by_name("owner_real", ...) / ("owner_real_fast") / ("owner_real_slow")
+ * and the sim_tube_study KILN_TUBE_OWNER=real knob selects it. Zone 0 = bottom, 1 = middle, 2 = top. */
+typedef enum { SIM_OWNER_REAL_NOMINAL = 0, SIM_OWNER_REAL_FAST = 1, SIM_OWNER_REAL_SLOW = 2 } sim_owner_real_t;
+void sim_kiln_owner_params_real(sim_kiln_owner_params_t *p, sim_owner_real_t variant);
 
 /* The bench's logged FOPDT + cross-gain matrix (sim_measured_zone_constants.h)
  * as a SOURCE-mode plant: the same G1 mapping sim_plant_from_zone_cfg() uses.

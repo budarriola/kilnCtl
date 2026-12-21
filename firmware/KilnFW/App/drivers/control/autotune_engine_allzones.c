@@ -88,8 +88,9 @@ typedef struct {
 
 float autotune_az_ramp_rate_c_per_hr(float max_ramp_c_per_hr)
 {
+    /* The wizard's maximum ramp rate (the smallest tuned zone's), clamped to 600 C/h (the kiln never ramps faster in an autotune); 150 C/h when it is absent or implausible (NaN, <= 0, over 1000 C/h). */
     float r = AUTOTUNE_AZ_RAMP_RATE_C_PER_HR;
-    if (max_ramp_c_per_hr > 0.0f && max_ramp_c_per_hr < r) r = max_ramp_c_per_hr;
+    if (max_ramp_c_per_hr > 0.0f && max_ramp_c_per_hr <= AUTOTUNE_AZ_RAMP_RATE_IMPLAUSIBLE_C_PER_HR) r = max_ramp_c_per_hr > AUTOTUNE_AZ_RAMP_RATE_MAX_C_PER_HR ? AUTOTUNE_AZ_RAMP_RATE_MAX_C_PER_HR : max_ramp_c_per_hr;
     return r < 1.0f ? 1.0f : r;
 }
 
@@ -103,6 +104,12 @@ static void az_sched(az_sched_t *s, float start_c, float t_test_c, float max_ram
     s->cp = (s->t_cp - base) >= AUTOTUNE_AZ_CP_SKIP_MARGIN_C;
 }
 
+/* The start refusal: the estimate is over the cap by MORE than the slack (exactly cap + slack is accepted). */
+bool autotune_az_start_refused(float est_s)
+{
+    return est_s - AUTOTUNE_AZ_ESTIMATE_SLACK_S > AUTOTUNE_AZ_RUN_CAP_S;
+}
+
 float autotune_az_estimate_s(float start_c, float t_test_c, float max_ramp_c_per_hr)
 {
     az_sched_t s;
@@ -114,11 +121,15 @@ float autotune_az_estimate_s(float start_c, float t_test_c, float max_ramp_c_per
         at = AUTOTUNE_AZ_CANDLE_TARGET_C;
     }
     if (s.cp) {
-        t += (s.t_cp - at) / s.rate * 3600.0f + AUTOTUNE_AZ_CP_HOLD_EXPECTED_S;
+        t += (s.t_cp - at) / fminf(s.rate, AUTOTUNE_AZ_RAMP_ATTAIN_C_PER_HR) * 3600.0f + AUTOTUNE_AZ_CP_HOLD_EXPECTED_S;
         at = s.t_cp;
     }
-    if (t_test_c > at) t += (t_test_c - at) / s.rate * 3600.0f;
-    return t + AUTOTUNE_AZ_DWELL_EXPECTED_S + AUTOTUNE_AZ_RELAY_EXPECTED_S;
+    if (t_test_c > at) {   /* the climb at the attainable rate, the last AUTOTUNE_AZ_ARRIVAL_BAND_C of it at no more than the arrival rate */
+        const float rc = fminf(s.rate, AUTOTUNE_AZ_CLIMB_ATTAIN_C_PER_HR);
+        const float bulk_end = fmaxf(at, t_test_c - AUTOTUNE_AZ_ARRIVAL_BAND_C);
+        t += (bulk_end - at) / rc * 3600.0f + (t_test_c - bulk_end) / fminf(rc, AUTOTUNE_AZ_ARRIVAL_RATE_C_PER_HR) * 3600.0f;
+    }
+    return t + AUTOTUNE_AZ_SETTLE_EXPECTED_S + AUTOTUNE_AZ_DWELL_EXPECTED_S + AUTOTUNE_AZ_RELAY_EXPECTED_S;
 }
 
 float autotune_az_predicted_total_s(float est_s, uint32_t relay_need_s)
@@ -155,6 +166,12 @@ bool autotune_az_start_warning(float total_s, char *out, size_t cap)
     n = az_w_uint(out, cap, n, tenths / 10u);
     n = az_w_str(out, cap, n, ".");
     n = az_w_uint(out, cap, n, tenths % 10u);
+    if (total_s > AUTOTUNE_AZ_RUN_CAP_S) { /* over the cap (the start allows up to AUTOTUNE_AZ_ESTIMATE_SLACK_S of it): say what may happen, the checkpoint decides */
+        n = az_w_str(out, cap, n, " h is over the ");
+        n = az_w_uint(out, cap, n, (unsigned)(AUTOTUNE_AZ_RUN_CAP_S / 3600.0f));
+        (void)az_w_str(out, cap, n, " h limit: this kiln may reach the 16 h limit before the relay step.");
+        return true;
+    }
     n = az_w_str(out, cap, n, " h is ");
     n = az_w_uint(out, cap, n, (unsigned)(AUTOTUNE_AZ_WARN_FRAC * 100.0f + 0.5f));
     n = az_w_str(out, cap, n, "% or more of the ");
@@ -274,26 +291,14 @@ static AZ_NOINLINE float az_s8_limit_c_per_min(void)
     return 0.0f;
 }
 
-static AZ_NOINLINE bool az_check_rate(float start_c, float t_test_c, float max_ramp, char *err_msg, size_t err_cap)
+/* The autotune ramp is clamped to what the Pico's S8 rate guard allows (AUTOTUNE_AZ_S8_MARGIN x its limit) instead of refusing the start: the guard stays protected because the
+ * commanded ramp (and the candle, which is never faster than the ramp) can no longer exceed it. Returns the max_ramp to plan with (the caller's when S8 is off or not binding). */
+static AZ_NOINLINE float az_clamp_ramp_to_s8(float max_ramp)
 {
-    float lim = az_s8_limit_c_per_min();
-    if (!(lim > 0.0f)) return true;
-    az_sched_t s;
-    az_sched(&s, start_c, t_test_c, max_ramp);
-    float cmd = s.rate;
-    if (s.candle && s.candle_rate > cmd) cmd = s.candle_rate;
-    float cmd_min = cmd / 60.0f;
-    if (cmd_min > AUTOTUNE_AZ_S8_MARGIN * lim) {
-        if (err_msg) {
-            unit_pref_t up = unit_pref_get();
-            snprintf(err_msg, err_cap, "bring-up ramp %.2f %s/min is over %.1f x the S8 rate limit %.2f %s/min",
-                     (double)unit_pref_convert(cmd_min, up, UNIT_PREF_KIND_RATE), unit_pref_suffix(up),
-                     (double)AUTOTUNE_AZ_S8_MARGIN, (double)unit_pref_convert(lim, up, UNIT_PREF_KIND_RATE),
-                     unit_pref_suffix(up));
-        }
-        return false;
-    }
-    return true;
+    const float lim = az_s8_limit_c_per_min();
+    if (!(lim > 0.0f)) return max_ramp;
+    const float allowed = AUTOTUNE_AZ_S8_MARGIN * lim * 60.0f; /* C/h */
+    return autotune_az_ramp_rate_c_per_hr(max_ramp) > allowed ? (allowed < 1.0f ? 1.0f : allowed) : max_ramp;
 }
 
 /* profile_feasibility on the bring-up legs, per tuned zone. Never a refusal: the stored model may be stale or a test fixture,
@@ -557,7 +562,7 @@ static AZ_NOINLINE void az_unclaim(void)
 
 /* After the refusals: allocate the PSRAM workspace (Q10: a failed allocation is a refusal), build the schedule, claim the
  * engine, start the executor run OUTSIDE the lock (s_exec before s_at), and mark the run started. */
-static AZ_NOINLINE bool az_launch(uint8_t mask, float start_c, float amb_c, float t_test_c, float max_ramp, float kiln_max_c, uint32_t zones_gen,
+static AZ_NOINLINE bool az_launch(uint8_t mask, float start_c, float amb_c, float t_test_c, float max_ramp, float kiln_max_c, bool t_test_defaulted, uint32_t zones_gen,
                                   char *err_msg, size_t err_cap)
 {
     tc_hold_bank_reset(); /* tcdrop M3: the start read (az_check_readings) was live; the run starts with a full hold allowance */
@@ -580,6 +585,7 @@ static AZ_NOINLINE bool az_launch(uint8_t mask, float start_c, float amb_c, floa
         return false;
     }
     w->kiln_max_c = kiln_max_c;
+    w->t_test_defaulted = t_test_defaulted;
     w->start_tick = xTaskGetTickCount();
     const float est_s = autotune_az_estimate_s(start_c, t_test_c, max_ramp);
     if (!az_claim(w, mask, est_s, zones_gen, err_msg, err_cap)) {
@@ -953,13 +959,21 @@ static AZ_NOINLINE void az_status_update(az_ws_t *w, const profile_exec_at_snaps
     xSemaphoreGive(s_at.lock);
 }
 
+/* The default T_test: max(0.70 x max, min(0.85 x max, 800 C)). A low-maximum kiln keeps the old 0.85 (a 900 C kiln: 765, not 630: at 630 the zones do not settle), 1000 C gives 800, the owner's 1300 C gives 910. */
+float autotune_az_default_t_test_c(float kiln_max)
+{
+    float hi = 0.85f * kiln_max;
+    if (hi > AUTOTUNE_AZ_T_TEST_LOW_KILN_C) hi = AUTOTUNE_AZ_T_TEST_LOW_KILN_C;
+    const float lo = AUTOTUNE_AZ_T_TEST_DEFAULT_FRACTION * kiln_max;
+    return hi > lo ? hi : lo;
+}
+
 /* The checkpoint is decided: fit the hold, plan (Q6, aaz_checkpoint_plan), then stop with a flagged result or end the hold. */
 static AZ_NOINLINE void az_checkpoint_decide(az_ws_t *w, bool converged)
 {
     const uint32_t el = at_ticks_to_s(xTaskGetTickCount() - w->start_tick);
-    w->ph = AZ_P_CLIMB; /* the estimate below is the run from here on, at the rates now set */
-    float mean_c = w->t_cp_c;
-    const float est = az_ws_est_remaining_s(w, mean_c, false, false);
+    w->ph = AZ_P_CLIMB;
+    const float est = az_ws_est_decision_s(w, w->t_cp_c); /* the stop decision is the origin/dev rule, unchanged by ATTIME (the re-fitted estimate is display only) */
     w->ph = AZ_P_HOLD;
     w->cp_s = el;
     az_ws_checkpoint(w, converged, (double)el + (double)est);
@@ -1070,7 +1084,7 @@ static AZ_NOINLINE bool az_on_sample(az_ws_t *w, const profile_exec_at_snapshot_
     const bool ramp_nocp = w->seg_cp == AZ_SEG_NONE && sn->segment_index == w->seg_final && !sn->dwelling;
     if (ramp2 || ramp_nocp || (w->ph == AZ_P_RAMP && in_cp_seg && !sn->dwelling)) {
         const float prev = w->rate_c_per_hr;
-        if (az_ws_rate_update(w, ramp2)) {
+        if (az_ws_rate_update(w, ramp2 || ramp_nocp)) { /* the arrival cap also on a run with no checkpoint; the Q4 curve cap stays off there (it needs cp_done) */
             AZ_OUTSIDE_LOCK("set rate");
             if (!profile_executor_at_set_rate(w->rate_c_per_hr)) w->rate_c_per_hr = prev; /* refused: tried again at the next change */
         }
@@ -1319,7 +1333,8 @@ bool autotune_engine_run_all(float t_test_c, char *err_msg, size_t err_cap)
         if (err_msg) snprintf(err_msg, err_cap, "T_test is not a number");
         return false;
     }
-    if (t_test_c == 0.0f) t_test_c = AUTOTUNE_AZ_T_TEST_DEFAULT_FRACTION * kiln_max; /* only exactly 0 means default */
+    const bool t_test_defaulted = t_test_c == 0.0f;
+    if (t_test_defaulted) t_test_c = autotune_az_default_t_test_c(kiln_max); /* only exactly 0 means default */
     if (!(t_test_c > 0.0f)) {
         if (err_msg) snprintf(err_msg, err_cap, "T_test must be positive (0 selects the default)");
         return false;
@@ -1327,8 +1342,9 @@ bool autotune_engine_run_all(float t_test_c, char *err_msg, size_t err_cap)
     if (!az_check_t_test(t_test_c, kiln_max, kiln_max_zone, err_msg, err_cap)) return false;
     if (!az_check_readings(set.tuned_mask, t_test_c, &start_c, &amb_c, err_msg, err_cap)) return false;
 
+    max_ramp = az_clamp_ramp_to_s8(max_ramp);
     float est_s = autotune_az_estimate_s(start_c, t_test_c, max_ramp);
-    if (est_s > AUTOTUNE_AZ_RUN_CAP_S) {
+    if (autotune_az_start_refused(est_s)) {
         if (err_msg) {
             snprintf(err_msg, err_cap,
                      "expected run time %.1f h is over the %.0f h limit: lower T_test or the dwell, or skip the relay",
@@ -1336,10 +1352,9 @@ bool autotune_engine_run_all(float t_test_c, char *err_msg, size_t err_cap)
         }
         return false;
     }
-    if (!az_check_rate(start_c, t_test_c, max_ramp, err_msg, err_cap)) return false;
 
     const float total_s = autotune_az_predicted_total_s(est_s, az_relay_need_start_s(set.tuned_mask));
-    if (!az_launch(set.tuned_mask, start_c, amb_c, t_test_c, max_ramp, kiln_max, zones_gen, err_msg, err_cap)) return false;
+    if (!az_launch(set.tuned_mask, start_c, amb_c, t_test_c, max_ramp, kiln_max, t_test_defaulted, zones_gen, err_msg, err_cap)) return false;
     az_finish_start_warning(set.tuned_mask, start_c, t_test_c, max_ramp, total_s, err_msg, err_cap);
     return true;
 }

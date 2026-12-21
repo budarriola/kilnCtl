@@ -14,6 +14,8 @@ section 6. Unless a row says otherwise, the firmware side is real code:
 over) were an artifact of how the study built the schedule and scored it, not a plant or control effect. Sections 1.4, 1.5, 5, 6, 7 and 8 are rewritten with the fixed
 schedules and scoring (see 1.5); the other sections are unchanged measurements. Guard 4 trips in a programmed cool are a known open firmware item, not a tube effect (section 8).
 
+Calibrated rehearsal preset for the real kiln (fitted to the 2026-12-19 cold trace, fast / nominal / slow loss variants, autotune and firing rehearsal): `docs/sim/OWNER_REAL_PRESET.md`.
+
 Configurations: **bare** (no tube), **tube tau 0** (tube, no lag compensation), **tube tau 60** (the owner's setting),
 **tube tau(T)** (a two-point radiative schedule, see 4), **fixed60 plant** (the old big preset: a 120 s delay plus a fixed 60 s tip).
 

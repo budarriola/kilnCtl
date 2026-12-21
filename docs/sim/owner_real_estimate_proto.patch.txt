@@ -1,0 +1,29 @@
+diff --git a/firmware/KilnFW/App/drivers/control/autotune_engine_allzones.c b/firmware/KilnFW/App/drivers/control/autotune_engine_allzones.c
+index 2731ab288..659091936 100644
+--- a/firmware/KilnFW/App/drivers/control/autotune_engine_allzones.c
++++ b/firmware/KilnFW/App/drivers/control/autotune_engine_allzones.c
+@@ -105,6 +105,9 @@ static void az_sched(az_sched_t *s, float start_c, float t_test_c, float max_ram
+ 
+ float autotune_az_estimate_s(float start_c, float t_test_c, float max_ramp_c_per_hr)
+ {
++    /* PROTOTYPE (owner_real phase 3, not production): measured on the owner_real nominal/fast/slow kilns and the stock presets: the checkpoint hold
++     * runs 0.8-1.0 h (not 0.75), the climb to T_test runs at about half the commanded rate, and the settle (2.1-2.4 h), the dwell (1.75-2.8 h) and the
++     * relay (0.5 h, 1 h reserved) are counted at their observed upper values instead of the 90 min dwell + 1 h relay. */
+     az_sched_t s;
+     az_sched(&s, start_c, t_test_c, max_ramp_c_per_hr);
+     float t = 0.0f;
+@@ -114,11 +117,11 @@ float autotune_az_estimate_s(float start_c, float t_test_c, float max_ramp_c_per
+         at = AUTOTUNE_AZ_CANDLE_TARGET_C;
+     }
+     if (s.cp) {
+-        t += (s.t_cp - at) / s.rate * 3600.0f + AUTOTUNE_AZ_CP_HOLD_EXPECTED_S;
++        t += (s.t_cp - at) / s.rate * 3600.0f + 3300.0f;
+         at = s.t_cp;
+     }
+-    if (t_test_c > at) t += (t_test_c - at) / s.rate * 3600.0f;
+-    return t + AUTOTUNE_AZ_DWELL_EXPECTED_S + AUTOTUNE_AZ_RELAY_EXPECTED_S;
++    if (t_test_c > at) t += (t_test_c - at) / (0.5f * s.rate) * 3600.0f;
++    return t + 10800.0f /* settle */ + 12600.0f /* dwell */ + AUTOTUNE_AZ_RELAY_EXPECTED_S;
+ }
+ 
+ float autotune_az_predicted_total_s(float est_s, uint32_t relay_need_s)

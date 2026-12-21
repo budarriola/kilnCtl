@@ -2131,6 +2131,76 @@ static void case_e3z_g2b(void)
         TEST_CHECK(ran > 0 && g12 == 0, m);
     }
 }
+/* ATTIME review: the checkpoint STOP decision is origin/dev's rule. size_6h_3z seeds whose estimate re-made from the measured tau is over the 16 h cap (the display estimate) must still not be stopped
+ * at the checkpoint when the decision estimate (commanded-rate climb + dwell + relay) is under it. */
+static void case_stop_rule_pin(void)
+{
+    TEST_SECTION("E3q ATTIME: the checkpoint stop uses the origin/dev decision estimate, not the re-fitted display estimate (size_6h_3z, seeds 1-5)");
+    int refit_over = 0;
+    static const bool k_dev_stops[5] = {false, false, false, true, false}; /* origin/dev: seed 4's decision estimate is over the cap and it stops (CP_ESTIMATE); the others dwell or reach the relay */
+    for (unsigned sd = 1; sd <= 5u; sd++) {
+        m1_out_t o;
+        s_e3q_seed = sd;
+        m1_run("size_6h_3z", NULL, 16 * 3600 + 600, &o);
+        s_e3q_seed = 0;
+        const double refit_total = (double)o.seg_cp_done + (double)o.est_cp_s - (double)AUTOTUNE_AZ_RELAY_EXPECTED_S;
+        if (refit_total > (double)AUTOTUNE_AZ_RUN_CAP_S && !k_dev_stops[sd - 1]) refit_over++;
+        printf("  stop-rule pin seed %u: state %d flags 0x%X cp %d s, re-fitted total %.2f h\n", sd, (int)o.state, (unsigned)o.flags, o.seg_cp_done, refit_total / 3600.0);
+        TEST_CHECK(o.state == AUTOTUNE_ENGINE_DONE && ((o.flags & AUTOTUNE_AZ_FLAG_CP_STOP) != 0u) == k_dev_stops[sd - 1], "the checkpoint stops exactly the seeds origin/dev stops (decision estimate against the cap)");
+    }
+    TEST_CHECK(refit_over >= 1, "the pin is discriminating: at least one seed that dwells has a re-fitted estimate over the cap");
+}
+
+/* ATTIME review MED-3: the shipped defaults (T_test max(0.70 x max, min(0.85 x max, 800 C)), the wizard max ramp 300 C/h) through the relay arm and the fit-failed arm, REPORT ONLY (no gate yet: the table is in
+ * docs/sim/OWNER_REAL_PRESET.md). Rows: the big and 3-zone stock presets, a small fast preset, and 800 / 900 C kilns (the plant is the named preset, its kiln max is set here: a 900 C kiln runs T_test 765 C, an 800 C kiln 680 C). */
+static void case_defaults_pass(void)
+{
+    TEST_SECTION("E3q defaults pass (report only): T_test 0.70 x kiln max, wizard max ramp 300 C/h, relay arm and fit-failed arm");
+    static const struct { const char *preset; float max_c; } k_rows[] = {
+        {"big_uncoupled", 1300.0f}, {"big_top_loss_x1p5", 1300.0f}, {"size_3h_3z", 1300.0f}, {"size_6h_3z", 1300.0f}, {"size_90min_3z", 1300.0f},
+        {"small_tau30_b50", 1300.0f}, {"small_tau60_pwr1p5", 1300.0f}, {"size_3h_3z", 900.0f}, {"size_90min_3z", 800.0f}, {"small_tau60_pwr1p5", 900.0f}};
+    for (int arm = 0; arm < 2; arm++) {
+        for (size_t i = 0; i < sizeof(k_rows) / sizeof(k_rows[0]); i++) {
+            m1_out_t o;
+            s_m1_t_test_c = 0.0f;
+            s_max_ramp = 300.0f;
+            s_m1_max_temp_c = k_rows[i].max_c;
+            s_m1_fit_fail = arm == 1;
+            s_e3q_seed = 1u;
+            m1_run(k_rows[i].preset, NULL, 16 * 3600 + 600, &o);
+            s_e3q_seed = 0;
+            s_m1_fit_fail = false;
+            s_m1_t_test_c = 1105.0f;
+            s_max_ramp = 150.0f;
+            s_m1_max_temp_c = SIM_KILN_BIG_MAX_TEMP_C;
+            printf("  E3Q DEFAULTS %-20s max %4.0f C %-10s: state %d %.1f h flags 0x%X T_test %.0f est_cp %.0f s kinds %u/%u/%u Kp x oracle %.2f/%.2f/%.2f Ti x oracle %.2f/%.2f/%.2f\n", k_rows[i].preset, (double)k_rows[i].max_c,
+                   arm ? "fit-failed" : "relay", (int)o.state, (double)o.ticks / 3600.0, (unsigned)o.flags, (double)o.t_test_c, (double)o.est_cp_s, (unsigned)o.res[0].kind, (unsigned)o.res[1].kind,
+                   (unsigned)o.res[2].kind, o.kp_ratio[0], o.kp_ratio[1], o.kp_ratio[2], o.ti_ratio[0], o.ti_ratio[1], o.ti_ratio[2]);
+        }
+    }
+    {   /* low-maximum kilns (800, 900, 1000 C): the shipped defaults against the old ones (T_test 0.85 x max, ramp 150): every kiln that gets gains at the old ones must get gains now */
+        static const char *k_pre[] = {"small_tau60_pwr1p5", "size_90min_3z", "size_3h_3z"};
+        static const float k_max[] = {800.0f, 900.0f, 1000.0f};
+        for (int pi = 0; pi < 3; pi++) {
+            for (int mi = 0; mi < 3; mi++) {
+                for (int leg = 0; leg < 2; leg++) {
+                    m1_out_t o;
+                    s_m1_t_test_c = leg ? 0.85f * k_max[mi] : 0.0f;
+                    s_max_ramp = leg ? 150.0f : 300.0f;
+                    s_m1_max_temp_c = k_max[mi];
+                    s_e3q_seed = 1u;
+                    m1_run(k_pre[pi], NULL, 16 * 3600 + 600, &o);
+                    s_e3q_seed = 0;
+                    s_m1_t_test_c = 1105.0f;
+                    s_max_ramp = 150.0f;
+                    s_m1_max_temp_c = SIM_KILN_BIG_MAX_TEMP_C;
+                    printf("  E3Q LOWMAX %-20s max %4.0f C %s: state %d %.1f h T_test %.0f kinds %u/%u/%u result flags 0x%X/0x%X/0x%X\n", k_pre[pi], (double)k_max[mi], leg ? "OLD (0.85, 150)" : "NEW (default, 300)", (int)o.state, (double)o.ticks / 3600.0,
+                           (double)o.t_test_c, (unsigned)o.res[0].kind, (unsigned)o.res[1].kind, (unsigned)o.res[2].kind, (unsigned)o.res[0].flags, (unsigned)o.res[1].flags, (unsigned)o.res[2].flags);
+                }
+            }
+        }
+    }
+}
 
 
 int main(void)
@@ -2163,6 +2233,8 @@ int main(void)
     for (int v = 0; v < G12_NVAR; v++) printf(" %5d", s_ct12_miss[v]);
     printf("\n");
     TEST_CHECK(s_ct12_false[3] == 0 && s_ct12_false[4] == 0, "g12study: the CT shadow detector (N = 20 and 30 usable on-seconds) never fires while every element is healthy, in any e3q trace");
+    case_stop_rule_pin();
+    case_defaults_pass();
     printf("\nE3Q verdict: %s (%d/%d checks passed)\n", g_test_failures == 0 ? "PASS" : "FAIL", g_test_count - g_test_failures, g_test_count);
     return g_test_failures == 0 ? 0 : 1;
 }

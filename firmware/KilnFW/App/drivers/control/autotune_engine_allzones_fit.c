@@ -266,7 +266,8 @@ static AZF_NOINLINE void az_zone_curve(az_ws_t *w, uint8_t k, double *kramp_min)
     }
 }
 
-void az_ws_checkpoint(az_ws_t *w, bool converged, double run_est_s)
+/* The checkpoint in two file-local steps, called back to back by az_ws_checkpoint (the fits, then the plan on the run estimate the caller made): the arithmetic is origin/dev's. */
+static void az_ws_checkpoint_fit(az_ws_t *w, bool converged)
 {
     AZ_OUTSIDE_LOCK("checkpoint fit");
     w->cp_converged = converged;
@@ -317,6 +318,10 @@ void az_ws_checkpoint(az_ws_t *w, bool converged, double run_est_s)
         const double gap = (cm - dm) / (double)AZ_WIN_N;
         if (gap > AZ_CP_CMD_GAP) w->u_plan[k] = w->u_cp[k] + gap;
     }
+}
+
+static void az_ws_checkpoint_plan(az_ws_t *w, bool converged, double run_est_s)
+{
     aaz_cp_plan_t plan;
     aaz_checkpoint_plan(w->u_plan, (int)w->nz, run_est_s, (double)AUTOTUNE_AZ_RUN_CAP_S, converged, &plan);
     w->cp_stop = plan.stop;
@@ -342,9 +347,47 @@ void az_ws_checkpoint(az_ws_t *w, bool converged, double run_est_s)
     w->cp_done = true;
 }
 
+void az_ws_checkpoint(az_ws_t *w, bool converged, double run_est_s)
+{
+    az_ws_checkpoint_fit(w, converged);
+    az_ws_checkpoint_plan(w, converged, run_est_s);
+}
+
+/* Q4 ramp-2 curve cap on the commanded rate (C/h) at mean reading tm: 0.8 k'_ramp (0.9 - u_hold(tm)), floor 20 % of the commanded rate; 0 = none (no ramp gain
+ * or a zone without a hold-duty curve). Shared by the rate update and the remaining-time estimate. */
+static double az_ws_cap_rate_at(const az_ws_t *w, double tm)
+{
+    if (!(w->kramp > 0.0)) return 0.0;
+    double uh = 0.0;
+    for (uint8_t k = 0; k < w->nz; k++) {
+        if (!w->has_curve[k]) return 0.0;
+        const double u = aaz_loss_u(&w->loss[k], tm);
+        if (u > uh) uh = u;
+    }
+    double cap = AZ_RATE_CAP_MARGIN * w->kramp * (AZ_RATE_CAP_DUTY - uh) * 3600.0;
+    const double floor_c = (double)AZ_RATE_CAP_FLOOR_FRAC * (double)w->rate0_c_per_hr;
+    if (cap < floor_c) cap = floor_c;
+    return cap;
+}
+
 /* Q4. Duty backoff: x0.85 per 5 min while the mean commanded duty over the zones is above 0.85 (floor 25 % of the rate),
  * and in ramp 2 the curve cap 0.8 k'_ramp (0.9 - u_hold(T)) from the checkpoint's hold-duty curve (floor 20 % of the
  * commanded rate). Never raises the rate above the commanded one. */
+/* The climb rate at mean temperature tm below t_test_c: the arrival rate over the last AUTOTUNE_AZ_ARRIVAL_BAND_C, a slower commanded rate is kept. */
+double az_arrival_cap(double t_test_c, double tm, double rate)
+{
+    return (t_test_c - tm <= (double)AUTOTUNE_AZ_ARRIVAL_BAND_C && rate > (double)AUTOTUNE_AZ_ARRIVAL_RATE_C_PER_HR) ? (double)AUTOTUNE_AZ_ARRIVAL_RATE_C_PER_HR : rate;
+}
+
+/* ATTIME: the arrival at T_test is slow. A fast climb (the wizard max ramp, 300 C/h) overshoots T_test and starts an oscillation the zones do not damp inside the 4 h hold on a low-maximum kiln
+ * (800 C small_tau60_pwr1p5: the hold swings +14 / -24 C and no dwell result is made); the last AUTOTUNE_AZ_ARRIVAL_BAND_C below T_test run at min(rate, AUTOTUNE_AZ_ARRIVAL_RATE_C_PER_HR). */
+double az_ws_arrival_rate(const az_ws_t *w, double rate)
+{
+    double tm = 0.0;
+    for (uint8_t k = 0; k < w->nz; k++) tm += (double)w->s_t[k] / (double)w->nz;
+    return az_arrival_cap((double)w->t_test_c, tm, rate);
+}
+
 bool az_ws_rate_update(az_ws_t *w, bool ramp2)
 {
     float mc = 0.0f;
@@ -357,23 +400,12 @@ bool az_ws_rate_update(az_ws_t *w, bool ramp2)
     }
     double rate = (double)w->rate0_c_per_hr * (double)w->rate_scale;
     if (ramp2 && w->cp_done && w->kramp > 0.0) {
-        bool all = true;
-        double tm = 0.0, uh = 0.0;
-        for (uint8_t k = 0; k < w->nz; k++) {
-            all = all && w->has_curve[k];
-            tm += (double)w->s_t[k] / (double)w->nz;
-        }
-        if (all) {
-            for (uint8_t k = 0; k < w->nz; k++) {
-                const double u = aaz_loss_u(&w->loss[k], tm);
-                if (u > uh) uh = u;
-            }
-            double cap = AZ_RATE_CAP_MARGIN * w->kramp * (AZ_RATE_CAP_DUTY - uh) * 3600.0;
-            const double floor_c = (double)AZ_RATE_CAP_FLOOR_FRAC * (double)w->rate0_c_per_hr;
-            if (cap < floor_c) cap = floor_c;
-            if (cap < rate) rate = cap;
-        }
+        double tm = 0.0;
+        for (uint8_t k = 0; k < w->nz; k++) tm += (double)w->s_t[k] / (double)w->nz;
+        const double cap = az_ws_cap_rate_at(w, tm);
+        if (cap > 0.0 && cap < rate) rate = cap;
     }
+    if (ramp2) rate = az_ws_arrival_rate(w, rate); /* the last 100 C below T_test at no more than 150 C/h */
     if (fabs(rate - (double)w->rate_c_per_hr) > 0.01 * (double)w->rate_c_per_hr) {
         w->rate_c_per_hr = (float)rate;
         return true;
@@ -381,14 +413,38 @@ bool az_ws_rate_update(az_ws_t *w, bool ramp2)
     return false;
 }
 
+/* The expected settle into the band: the fixed expectation, raised after the checkpoint by the measured time constant (tau_climb_s; 0 before it is fitted). */
+static float az_ws_settle_expected_s(const az_ws_t *w)
+{
+    if (!(w->tau_climb_s > 0.0f)) return AUTOTUNE_AZ_SETTLE_EXPECTED_S; /* no measured time constant yet (before the checkpoint): the start's figure */
+    float s = AUTOTUNE_AZ_SETTLE_TAU_FRAC * w->tau_climb_s; /* measured settles run 0.5-3.2 ks on the stock and m1 kilns whatever their tau: a short floor, the tau term for the slow ones */
+    if (!(s > AUTOTUNE_AZ_SETTLE_MEASURED_MIN_S)) s = AUTOTUNE_AZ_SETTLE_MEASURED_MIN_S;
+    return s > AUTOTUNE_AZ_SETTLE_MAX_EXPECTED_S ? AUTOTUNE_AZ_SETTLE_MAX_EXPECTED_S : s;
+}
+
+/* The checkpoint STOP decision estimate: exactly the origin/dev rule (the run from the checkpoint at the commanded rate, the dwell and the relay at their fixed expectations).
+ * It over-predicts on some kiln classes (docs/sim/OWNER_REAL_PRESET.md, checkpoint estimate error); the re-fitted az_ws_est_remaining_s is for display and the start only. */
+float az_ws_est_decision_s(const az_ws_t *w, float mean_c)
+{
+    const float rate = w->rate_c_per_hr > 1.0f ? w->rate_c_per_hr : 1.0f;
+    float t = 0.0f;
+    if (w->t_test_c > mean_c) t += (w->t_test_c - mean_c) / rate * 3600.0f;
+    return t + AUTOTUNE_AZ_DWELL_EXPECTED_S + AUTOTUNE_AZ_RELAY_EXPECTED_S;
+}
+
 float az_ws_est_remaining_s(const az_ws_t *w, float mean_c, bool in_candle_hold, bool in_candle_ramp)
 {
-    if (w->ph == AZ_P_SETTLE) return AUTOTUNE_AZ_DWELL_EXPECTED_S + AUTOTUNE_AZ_RELAY_EXPECTED_S;
+    const float settle_s = az_ws_settle_expected_s(w);
+    if (w->ph == AZ_P_SETTLE) {
+        const float done = (float)w->settle_n * (float)AAZ_GB_SAMPLE_S;
+        return (done < settle_s ? settle_s - done : 0.0f) + AUTOTUNE_AZ_DWELL_EXPECTED_S + AUTOTUNE_AZ_RELAY_EXPECTED_S;
+    }
     if (w->ph == AZ_P_DWELL) {
         const float done = (float)w->dwell_n * (float)AAZ_GB_SAMPLE_S;
         return (done < AUTOTUNE_AZ_DWELL_EXPECTED_S ? AUTOTUNE_AZ_DWELL_EXPECTED_S - done : 0.0f) + AUTOTUNE_AZ_RELAY_EXPECTED_S;
     }
     const float rate = w->rate_c_per_hr > 1.0f ? w->rate_c_per_hr : 1.0f;
+    const float rate_ramp = fminf(rate, AUTOTUNE_AZ_RAMP_ATTAIN_C_PER_HR);
     float t = 0.0f, at = mean_c;
     if (w->ph == AZ_P_RAMP) {
         if (in_candle_ramp) {
@@ -400,7 +456,7 @@ float az_ws_est_remaining_s(const az_ws_t *w, float mean_c, bool in_candle_hold,
             at = AUTOTUNE_AZ_CANDLE_TARGET_C;
         }
         if (w->seg_cp != AZ_SEG_NONE) {
-            if (w->t_cp_c > at) t += (w->t_cp_c - at) / rate * 3600.0f;
+            if (w->t_cp_c > at) t += (w->t_cp_c - at) / rate_ramp * 3600.0f;
             t += AUTOTUNE_AZ_CP_HOLD_EXPECTED_S;
             at = w->t_cp_c;
         }
@@ -409,8 +465,20 @@ float az_ws_est_remaining_s(const az_ws_t *w, float mean_c, bool in_candle_hold,
         t += done < AUTOTUNE_AZ_CP_HOLD_EXPECTED_S ? AUTOTUNE_AZ_CP_HOLD_EXPECTED_S - done : 0.0f;
         at = w->t_cp_c;
     }
-    if (w->t_test_c > at) t += (w->t_test_c - at) / rate * 3600.0f;
-    return t + AUTOTUNE_AZ_DWELL_EXPECTED_S + AUTOTUNE_AZ_RELAY_EXPECTED_S;
+    if (w->t_test_c > at) {
+        const float rate_climb = w->cp_done ? rate : fminf(rate, AUTOTUNE_AZ_CLIMB_ATTAIN_C_PER_HR); /* after the checkpoint the commanded rate already carries the Q4 cap */
+        /* Once the checkpoint fitted the ramp gain the Q4 curve cap falls as the climb gets hotter (the hold duty rises): the time is summed over 8 slices at the cap at each slice's middle, not
+         * taken at the middle of the climb. */
+        const double dt_c = ((double)w->t_test_c - (double)at) / 8.0;
+        for (int i = 0; i < 8; i++) {
+            float r = rate_climb;
+            const double cap = az_ws_cap_rate_at(w, (double)at + dt_c * ((double)i + 0.5));
+            if (cap > 0.0 && (float)cap < r) r = (float)cap;
+            r = (float)az_arrival_cap((double)w->t_test_c, (double)at + dt_c * ((double)i + 0.5), (double)r); /* the last 100 C at no more than 150 C/h: no jump on entering the band */
+            t += (float)(dt_c / (double)r * 3600.0);
+        }
+    }
+    return t + settle_s + AUTOTUNE_AZ_DWELL_EXPECTED_S + AUTOTUNE_AZ_RELAY_EXPECTED_S;
 }
 
 /* The bring-up schedule (plan 2.1): candle (ramp to 120 C at min(80, rate), hold 1 h) when the coldest zone starts below

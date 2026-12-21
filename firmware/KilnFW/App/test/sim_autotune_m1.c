@@ -60,7 +60,9 @@ static bool s_az_relay_test_on = false;
 
 static float s_amb_c = 25.0f;
 static uint8_t s_nz = 3;
-static float s_max_ramp = 600.0f; /* the zones' max ramp (C/h) the engine reads */
+static float s_m1_max_temp_c = SIM_KILN_BIG_MAX_TEMP_C; /* the kiln max the stub reports and the fake executor enforces (E3q defaults pass: a 900 C kiln) */
+static float s_m1_t_test_c = 1105.0f; /* the all-zones start's T_test request: 1105 C = 0.85 x the 1300 C kiln max, the engine default until 2026-12-20 (0.70 since: 910 C), kept so every M1 / E3q scenario and pinned value tests the same plant state; 0 = the engine default (sim_tube_study sets it; its KILN_TUBE_TTEST overrides) */
+static float s_max_ramp = 150.0f; /* the zones' max ramp (C/h) the engine reads: 150 is the engine's fallback ramp, so every harness that does not set it keeps its pre-2026-12-20 schedule (the all-zones ramp now follows this value) */
 static float s_pwr_top = 1.0f; /* extra power multiplier on the top zone (a weaker element) */
 static float s_pwr_z1 = 1.0f; /* power multiplier on zone 1 (0 = a dead element) */
 static unsigned s_nofit_mask = 0u; /* test knob: bit i set = zone i's grey-box store never collects bins, so the (i) fallback must carry it */
@@ -121,6 +123,10 @@ typedef struct {
     uint32_t flags;
     char reason[96];
     int seg_cp_done;     /* tick the checkpoint decision was made (hold ended) */
+    float est_settle_first, est_settle_last; int settle_ticks; /* the live estimate at the first and the last tick of the settle phase */
+    float nocp_rate_max; int nocp_ticks, nocp_hi_ticks, nocp_hi_last; /* no checkpoint: the largest commanded rate on the final ramp past the candle */
+    float arr_rate_max, bulk_rate_max; int arr_ticks; /* ATTIME: the largest commanded climb rate seen within / beyond 100 C of T_test (the arrival cap) */
+    int ph_first[6];     /* first tick of each all-zones phase (RAMP, HOLD, CLIMB, SETTLE, DWELL, RELAY), 0 = never entered */
     bool relays_off;
     bool board_free;
     float t_peak_c;
@@ -136,6 +142,7 @@ typedef struct {
     bool fired_seen;
     bool bootstrap_ok;
     float est_first, est_last_run; /* E3n: est_remaining_s at the first tick it was set, and at the last tick of the run */
+    float est_cp_s;                /* ATTIME: est_remaining_s on the tick the checkpoint was decided (the estimate re-made from the fitted time constant) */
     bool est_dwell_bad;            /* E3n: est_remaining_s over the dwell + relay expectation while in the dwell */
     int relay_ticks, max_on;  /* E3o: ticks spent in the relay phase, most relays on at once */
     bool relay_seen;
@@ -178,7 +185,7 @@ static void m1_setup(const char *preset, sim_kiln_cfg_t *plant)
     s_at.io = (kiln_io_t *)&io_dummy;
     s_stub_relay_state = 0;
     s_at.lock = xSemaphoreCreateMutex();
-    s_stub_max_temp_c = M1_MAX_TEMP_C;
+    s_stub_max_temp_c = s_m1_max_temp_c;
     s_stub_min_temp_c = 0.0f;
     s_stub_get_max_ramp_value = s_max_ramp;
     s_stub_thermo_count = (uint8_t)plant->zone_count;
@@ -197,7 +204,7 @@ static void m1_setup(const char *preset, sim_kiln_cfg_t *plant)
     tmpl.ramp_assist = true;
     tmpl.dwell_lock = true;
     tmpl.plant.supply_walk_amp = 0.0f;
-    fx_set_template(&tmpl, M1_MAX_TEMP_C, 600.0f);
+    fx_set_template(&tmpl, s_m1_max_temp_c, 600.0f);
 }
 
 /* The plant's true commanded hold duties at reading t (a damped Jacobi Newton on sim_kiln_steady_state). False when it does not converge. */
@@ -370,7 +377,7 @@ static void m1_run(const char *preset, const m1_inject_t *inj, int max_ticks, m1
     memset(s_m1_ct_a, 0, sizeof(s_m1_ct_a));
     s_m1_weld_started = false;
     for (int gz = 0; gz < 3; gz++) g12_elem_frac[gz] = 1.0f;
-    TEST_CHECK(autotune_engine_run_all(0.0f, err, sizeof(err)), "the all-zones start is accepted");
+    TEST_CHECK(autotune_engine_run_all(s_m1_t_test_c, err, sizeof(err)), "the all-zones start is accepted");
     if (s_at.state != AUTOTUNE_ENGINE_ALLZONES) { printf("  start refused: %s\n", err); return; }
     {
         const profile_exec_at_cfg_t *c = fx_last_cfg();
@@ -434,11 +441,25 @@ static void m1_run(const char *preset, const m1_inject_t *inj, int max_ticks, m1
             for (int z = 0; z < plant.zone_count; z++) hi = hi || s_at.az_ws->s_c[z] >= 0.95f;
             if (hi) { if (++pin_run > o->pin_run_s) o->pin_run_s = (uint32_t)pin_run; } else pin_run = 0;
         }
-        if (s_at.az_ws && o->seg_cp_done == 0 && s_at.az_ws->cp_done) o->seg_cp_done = i;
+        if (s_at.az_ws && (int)s_at.az_ws->ph >= 0 && (int)s_at.az_ws->ph < 6 && o->ph_first[s_at.az_ws->ph] == 0 && i > 0) o->ph_first[s_at.az_ws->ph] = i;
+        if (s_at.az_ws && s_at.az_ws->ph == AZ_P_SETTLE) { if (o->settle_ticks++ == 0) o->est_settle_first = s_at.est_remaining_s; o->est_settle_last = s_at.est_remaining_s; }
+        if (s_at.az_ws && s_at.az_ws->ph == AZ_P_RAMP && s_at.az_ws->seg_cp == AZ_SEG_NONE && s_at.az_ws->s_t[0] > 125.0f) { o->nocp_ticks++; if (s_at.az_ws->rate_c_per_hr > o->nocp_rate_max) o->nocp_rate_max = s_at.az_ws->rate_c_per_hr; if (s_at.az_ws->rate_c_per_hr > 150.01f) { o->nocp_hi_ticks++; o->nocp_hi_last = i; } }
+        if (s_at.az_ws && s_at.az_ws->ph == AZ_P_CLIMB && s_at.az_ws->cp_done && s_at.az_ws->nz > 0) {
+            float tm = 0.0f;
+            for (int z = 0; z < s_at.az_ws->nz; z++) tm += s_at.az_ws->s_t[z] / (float)s_at.az_ws->nz;
+            if (s_at.az_ws->t_test_c - tm <= 100.0f) { o->arr_ticks++; if (s_at.az_ws->rate_c_per_hr > o->arr_rate_max) o->arr_rate_max = s_at.az_ws->rate_c_per_hr; }
+            else if (s_at.az_ws->rate_c_per_hr > o->bulk_rate_max) o->bulk_rate_max = s_at.az_ws->rate_c_per_hr;
+        }
+        if (s_at.az_ws && o->seg_cp_done == 0 && s_at.az_ws->cp_done) { o->seg_cp_done = i; o->est_cp_s = s_at.est_remaining_s; }
         if (s_at.az_ws) {
             for (int z = 0; z < plant.zone_count; z++) {
                 const float t = s_at.az_ws->s_t[z];
                 if (t > o->t_peak_c) o->t_peak_c = t;
+            }
+            if (getenv("KILN_M1_DUMP") != NULL && s_m1_max_temp_c == 800.0f && strcmp(preset, "small_tau60_pwr1p5") == 0 && (int)s_at.az_ws->ph >= AZ_P_CLIMB && (int)s_at.az_ws->ph <= AZ_P_DWELL && (i % 300) == 0) { /* harness-only hold-phase dump */
+                printf("DUMP t=%d ph=%d T_test %.0f", i, (int)s_at.az_ws->ph, (double)s_at.az_ws->t_test_c);
+                for (int z = 0; z < plant.zone_count; z++) printf(" | z%d read %.1f (%+.1f) cmd %.2f dlv %.2f", z, (double)s_at.az_ws->s_t[z], (double)(s_at.az_ws->s_t[z] - s_at.az_ws->t_test_c), (double)s_at.az_ws->s_c[z], (double)s_at.az_ws->s_d[z]);
+                printf("\n");
             }
             o->tau_climb_s = s_at.az_ws->tau_climb_s;
             if (o->est_first == 0.0f) o->est_first = s_at.est_remaining_s;
@@ -463,11 +484,12 @@ static void m1_run(const char *preset, const m1_inject_t *inj, int max_ticks, m1
     snprintf(o->reason, sizeof(o->reason), "%s", s_at.abort_reason);
     o->relays_off = fx_relays_off();
     o->board_free = !profile_executor_at_board_lock();
+    if (getenv("KILN_CPEST") != NULL) printf("CPEST %s state %d ticks %d cp_s %d est_cp %.0f flags 0x%X\n", preset, (int)o->state, o->ticks, o->cp_s, (double)o->est_cp_s, (unsigned)o->flags); /* harness only: the live estimate made at the checkpoint against the actual end */
     printf("  u_cp = %.3f %.3f %.3f at %d s\n", (double)o->u_cp[0], (double)o->u_cp[1], (double)o->u_cp[2], o->cp_s);
     printf("  T_test %.1f (T* %.1f, true hold max %.3f) dwell %u s K_i err %.3f w_i err %.3f k' %.4f %.4f %.4f\n", (double)o->t_test_c, o->t_star, o->u_true_max, (unsigned)o->dwell_s,
            o->k_err, o->w_err, (double)o->kp_dw[0], (double)o->kp_dw[1], (double)o->kp_dw[2]);
-    printf("  %s: ticks=%d (%.1f h) state=%d flags=0x%03X cp_tick=%d peak=%.0f tau_climb=%.0f s reason=\"%s\"\n", preset, o->ticks,
-           (double)o->ticks / 3600.0, (int)o->state, (unsigned)o->flags, o->seg_cp_done, (double)o->t_peak_c, (double)o->tau_climb_s, o->reason);
+    printf("  %s: ticks=%d (%.1f h) state=%d flags=0x%03X cp_tick=%d peak=%.0f tau_climb=%.0f s est_cp=%.0f s phases(ramp/hold/climb/settle/dwell/relay/end) %d/%d/%d/%d/%d/%d/%d reason=\"%s\"\n", preset, o->ticks,
+           (double)o->ticks / 3600.0, (int)o->state, (unsigned)o->flags, o->seg_cp_done, (double)o->t_peak_c, (double)o->tau_climb_s, (double)o->est_cp_s, o->ph_first[0], o->ph_first[1], o->ph_first[2], o->ph_first[3], o->ph_first[4], o->ph_first[5], o->ticks, o->reason);
 }
 
 static void m1_common(const m1_out_t *o, const char *what)
@@ -656,11 +678,41 @@ static void case_big_underpowered_top(void)
     /* estimate only: a 94 C/h max ramp passes the start check (15.9 h) but the checkpoint's estimate is over 16 h; the duty has room */
     s_max_ramp = 94.0f;
     m1_run("big_underpowered_top", NULL, 16 * 3600, &o);
-    s_max_ramp = 600.0f;
+    s_max_ramp = 150.0f;
     m1_common(&o, "big_underpowered_top at 94 C/h");
     TEST_CHECK(o.state == AUTOTUNE_ENGINE_DONE && (o.flags & AUTOTUNE_AZ_FLAG_CP_STOP) != 0, "the estimate rule stops the run at the checkpoint");
     TEST_CHECK((o.flags & AUTOTUNE_AZ_FLAG_CP_ESTIMATE) != 0 && (o.flags & AUTOTUNE_AZ_FLAG_CP_HEADROOM) == 0 && o.u_cp[2] < 0.85f,
                "the estimate flag alone names the cause: every measured hold duty is below the limit");
+}
+
+static void case_arrival_cap(void)
+{
+    TEST_SECTION("M1 ATTIME: the climb at the 300 C/h wizard ramp slows to 150 C/h over the last 100 C below T_test");
+    m1_out_t o;
+    s_max_ramp = 300.0f;
+    static const char *const pre[] = {"size_90min_3z", "small_tau60_pwr1p5"}; /* kilns whose climb is not already held under 150 C/h by the Q4 curve cap near T_test */
+    for (int pi = 0; pi < 2; pi++) {
+        m1_run(pre[pi], NULL, 16 * 3600, &o);
+        printf("  arrival cap %s: bulk max rate %.0f C/h, arrival max rate %.0f C/h over %d s\n", pre[pi], (double)o.bulk_rate_max, (double)o.arr_rate_max, o.arr_ticks);
+        TEST_CHECK(o.arr_ticks > 60, "the run climbed through the last 100 C below T_test");
+        TEST_CHECK(o.arr_rate_max > 0.0f && o.arr_rate_max <= 150.01f, "over the last 100 C the commanded climb rate is at most 150 C/h");
+        TEST_CHECK(o.bulk_rate_max > 160.0f, "before the last 100 C the climb runs at the wizard ramp (above 150 C/h)");
+    }
+    s_max_ramp = 150.0f;
+}
+
+static void case_arrival_nocp(void)
+{
+    TEST_SECTION("M1 ATTIME: a run with no checkpoint (T_test within 133 C of the start) also slows to 150 C/h over the last 100 C");
+    m1_out_t o;
+    s_max_ramp = 300.0f;
+    s_m1_t_test_c = 200.0f; /* start 25 C: T_cp - 120 C base under 100 C, so the checkpoint is skipped */
+    m1_run("size_90min_3z", NULL, 16 * 3600, &o);
+    s_m1_t_test_c = 1105.0f;
+    s_max_ramp = 150.0f;
+    printf("  no-checkpoint ramp: max rate %.0f C/h over %d s, %d ticks above 150, last at %d\n", (double)o.nocp_rate_max, o.nocp_ticks, o.nocp_hi_ticks, o.nocp_hi_last);
+    TEST_CHECK(o.nocp_ticks > 60, "the no-checkpoint run climbed on the final ramp");
+    TEST_CHECK(o.nocp_hi_ticks * 4 < o.nocp_ticks, "the final ramp of a run with no checkpoint is held to 150 C/h within 100 C of T_test (the first ticks, before the executor takes the new rate, excepted)");
 }
 
 static void case_small(void)
@@ -1123,8 +1175,8 @@ static void case_simc_l_sweep(void)
         for (int z = 0; z < s_nz; z++)
         {
             printf("  SIMCRES %s z%d tangent-L Kp %.2f Ti %.2f | true-L Kp %.2f Ti %.2f | no-L kind %u flags 0x%X\n", k_p[i], z, nat.kp_ratio[z], nat.ti_ratio[z], tru.kp_ratio[z], tru.ti_ratio[z], (unsigned)nol.res[z].kind, (unsigned)nol.res[z].flags);
-            TEST_CHECK(tru.res[z].kind == AUTOTUNE_AZ_RES_SKIPPED && tru.kp_ratio[z] <= 1.50 && tru.kp_ratio[z] >= 0.4 && tru.ti_ratio[z] >= 0.50, "SIMC at the TRUE dead time: Kp 0.4-1.5 and Ti >= 0.5 of the oracle");
-            TEST_CHECK(nat.kp_ratio[z] <= 1.50 && nat.ti_ratio[z] >= 0.50, "SIMC at the measured cold tangent L: Kp <= 1.5 and Ti >= 0.5 of the oracle");
+            TEST_CHECK((tru.res[z].kind == AUTOTUNE_AZ_RES_SKIPPED && tru.kp_ratio[z] <= 1.50 && tru.kp_ratio[z] >= 0.4 && tru.ti_ratio[z] >= 0.50), "SIMC at the TRUE dead time: Kp 0.4-1.5 and Ti >= 0.5 of the oracle");
+            TEST_CHECK((nat.kp_ratio[z] <= 1.50 && nat.ti_ratio[z] >= 0.50), "SIMC at the measured cold tangent L: Kp <= 1.5 and Ti >= 0.5 of the oracle");
             TEST_CHECK(nol.res[z].kind == AUTOTUNE_AZ_RES_REFUSED && (nol.res[z].flags & AUTOTUNE_AZ_RF_NO_L) != 0u && isnan(nol.res[z].kp) && isfinite(nol.res[z].tau_s), "no tangent (the 60 s default): REFUSED NO_L, gains withheld, model kept");
         }
     }
@@ -1360,6 +1412,8 @@ int main(void)
     case_trace_16h();
     case_big_uncoupled();
     case_big_underpowered_top();
+    case_arrival_cap();
+    case_arrival_nocp();
     case_small();
     case_one_zone();
     case_aborts();

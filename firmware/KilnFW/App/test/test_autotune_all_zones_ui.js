@@ -26,6 +26,34 @@ const p = az.parse(st);
   assert(az.nar(p, { kind: 'none' }).indexOf('no none result') >= 0 && az.nar(p, { kind: 'full' }) === '', 'UX5: none is not acceptable, full is');
   assert(az.nar(p, { kind: 'quick', flagNames: ['no_relay_fit'] }) === '' && az.nar(p, { kind: 'skipped', flagNames: [] }) === '', 'A-M1: QUICK + NO_RELAY_FIT and SKIPPED are acceptable like the server');
   assert(az.nar(p, { kind: 'quick', flagNames: ['no_l'] }) !== '' && az.nar(p, { kind: 'full', flagNames: ['gains_out_of_bounds'] }) !== '' && az.nar(p, { kind: 'full', flagNames: ['refused_loop_weak'] }) !== '', 'A-M1: RF no_l/bounds/loop_weak named');
+  var nw1 = az.nar(p, { kind: 'skipped', flagNames: ['refused_loop_weak'] });
+  assert(/too weak to tune/.test(nw1) && /no gains were stored/.test(nw1), 'ATTIME: a refused weak result says the fallback was too weak and that no gains were stored');
+  { // ATTIME review: each relay cause gets its own sentence. relay_done and the result-only relay_window / relay_limit use the cause line; the other relay_* run flags are flagged run reasons with their own text
+    const causes = [[['relay_done'], [], /relay test ran but its result could not be fitted/], [[], ['relay_limit'], /^a zone ran over the relay limit, and the fallback/], [[], ['relay_window'], /heater windows were too long/]];
+    const seen = {};
+    causes.forEach(function (c) {
+      const pc = az.parse(Object.assign({}, st, { state: 'done', az_flag_names: c[0], az_result: [{ zone: 0, kind: 'refused', flag_names: ['refused_loop_weak'].concat(c[1]), k: 90, kprime: 0.01, tau_s: 400, l_s: 570, kp: null, ti_s: null, pid_range_c: null }] }));
+      const t = az.nar(pc, { kind: 'skipped', flagNames: ['refused_loop_weak'].concat(c[1]) });
+      assert(c[2].test(t), 'ATTIME: ' + c.slice(0, 2).join('/') + ' gives its own sentence: ' + t);
+      assert(!seen[t], 'ATTIME: ' + c.slice(0, 2).join('/') + ' sentence differs from the others');
+      seen[t] = true;
+    });
+    [['relay_blocked', /hand-over to the relay was blocked/], ['relay_short', /relay did not settle in time/], ['relay_time', /too little of the 16 hour limit/], ['relay_limit', /ran over the relay limit/],
+     ['relay_window', /heater windows are too long/], ['relay_skipped', /relay was not run/]].forEach(function (c) {
+      const pc = az.parse(Object.assign({}, st, { state: 'done', az_flag_names: [c[0]] }));
+      assert(c[1].test(az.nar(pc, { kind: 'skipped', flagNames: ['refused_loop_weak'] })), 'ATTIME: a run with the ' + c[0] + ' flag shows its flag text');
+    });
+    ['relay_window', 'relay_skipped'].forEach(function (n) { assert(/relay was not run/.test(az.nar(az.parse(Object.assign({}, st, { state: 'done', az_flag_names: [n] })), { kind: 'skipped', flagNames: ['refused_loop_weak'] })), 'ATTIME: ' + n + ' is a flagged run reason, named first'); });
+    assert(/did not give a result for this zone/.test(az.nar(p, { kind: 'skipped', flagNames: ['refused_loop_weak'] })), 'ATTIME: no relay flag gives the neutral sentence');
+  }
+  { // ATTIME review: the live remaining time never promises an end past the 16 hour limit
+    const a1 = az.parse(Object.assign({}, st, { state: 'running', az_phase_name: 'CLIMB', est_remaining_s: 3600, elapsed_s: 1000 }));
+    assert(/about 60 min left/.test(az.line(a1)), 'ATTIME: well inside the limit the line says about N min left');
+    const a2 = az.parse(Object.assign({}, st, { state: 'running', az_phase_name: 'CLIMB', est_remaining_s: 3600, elapsed_s: 56000 }));
+    assert(/16 hour limit/.test(az.line(a2)) && !/min left/.test(az.line(a2)), 'ATTIME: elapsed plus remaining past 16 h says the run may reach the limit, no end time');
+    const a3 = az.parse(Object.assign({}, st, { state: 'running', az_phase_name: 'CLIMB', est_remaining_s: 600, elapsed_s: 56990 }));
+    assert(/about 10 min left/.test(az.line(a3)), 'ATTIME: exactly at the limit (57600 s) is still an end time');
+  }
   const ab2 = az.parse(Object.assign({}, st, { state: 'aborted', az_flag_names: [], az_result: [{ zone: 0, kind: 'quick', flag_names: ['operator_stop'] }] }));
   assert(az.nar(ab2, { kind: 'quick' }).indexOf('operator Stop') >= 0, 'A-L1: operator_stop read from the per-zone result flags');
 }

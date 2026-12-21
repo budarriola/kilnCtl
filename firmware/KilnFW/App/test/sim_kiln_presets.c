@@ -218,6 +218,11 @@ bool sim_kiln_preset_owner(const sim_kiln_owner_params_t *p, sim_kiln_cfg_t *out
         z->ambient_c = p->ambient_c;
         z->heater_power_w = p->power_w[i];
         z->sensor_bias_p = p->bias[i];
+        if (p->zone_c_mult[i] > 0.0f) {
+            z->c_e_j_per_c *= p->zone_c_mult[i];
+            z->c_l_j_per_c *= p->zone_c_mult[i];
+            z->c_l_fixed_j_per_c *= p->zone_c_mult[i];
+        }
         if (p->tc == SIM_OWNER_TC_FIXED) {
             z->sensor_delay_s = BIG_SENSOR_DELAY_S;
             z->sensor_tau_s = BIG_SENSOR_TAU_S;
@@ -233,6 +238,25 @@ bool sim_kiln_preset_owner(const sim_kiln_owner_params_t *p, sim_kiln_cfg_t *out
         }
     }
     return true;
+}
+
+#define OWNER_REAL_Q_NOM 1750.0f
+#define OWNER_REAL_Q_FAST 1400.0f
+#define OWNER_REAL_Q_SLOW 2400.0f
+/* owner_real (docs/sim/OWNER_REAL_PRESET.md). Low-temperature values: Nelder-Mead fit to the 2026-12-19 cold trace
+ * (sim_tube_study KILN_TUBE_PART=ownerfit; RMS 0.18 / 0.09 / 0.11 C, max 0.49 / 0.25 / 0.26 C bottom / mid / top over 1480 s). Power = the measured currents x 240 V.
+ * The trace identifies the per-zone effective capacity at low temperature, the coupling-plus-bias-plus-tube lag as a combination and the
+ * first responses; it does NOT identify the loss at temperature, so the three variants differ only in q_w (loss at 1105 C, W per zone). */
+void sim_kiln_owner_params_real(sim_kiln_owner_params_t *p, sim_owner_real_t variant)
+{
+    sim_kiln_owner_params_default(p);
+    p->ambient_c = 19.0f;
+    p->zone_c_mult[0] = 2.1111f, p->zone_c_mult[1] = 1.0558f, p->zone_c_mult[2] = 1.2381f;
+    p->coupling_ratio = 1.0f; /* pinned: the trace does not identify it (0.3 .. 2.0 fit equally, RMS within 0.01 C) */
+    p->bias[0] = 0.3997f, p->bias[1] = 0.7161f, p->bias[2] = 0.9502f;
+    p->transport_s = 12.29f;
+    p->tube.tube_wire_d_mm = 2.549f;
+    p->q_w = (variant == SIM_OWNER_REAL_FAST) ? OWNER_REAL_Q_FAST : (variant == SIM_OWNER_REAL_SLOW ? OWNER_REAL_Q_SLOW : OWNER_REAL_Q_NOM);
 }
 
 bool sim_kiln_preset_big(const sim_kiln_big_params_t *p, sim_kiln_cfg_t *out)
@@ -410,6 +434,16 @@ bool sim_kiln_preset_by_name(const char *name, sim_kiln_cfg_t *out)
 {
     if (!name || !out) return false;
     if (strcmp(name, "bench_source") == 0) return sim_kiln_preset_bench_source(out);
+    if (strncmp(name, "owner_real", 10) == 0) {
+        sim_owner_real_t v = SIM_OWNER_REAL_NOMINAL;
+        if (strcmp(name, "owner_real") == 0) v = SIM_OWNER_REAL_NOMINAL;
+        else if (strcmp(name, "owner_real_fast") == 0) v = SIM_OWNER_REAL_FAST;
+        else if (strcmp(name, "owner_real_slow") == 0) v = SIM_OWNER_REAL_SLOW;
+        else return false;
+        sim_kiln_owner_params_t op;
+        sim_kiln_owner_params_real(&op, v);
+        return sim_kiln_preset_owner(&op, out);
+    }
     for (int k = 0; k < N_SIZE_POINTS; k++) {
         if (strcmp(name, k_size_points[k].name) == 0) {
             sim_kiln_size_params_t sp;

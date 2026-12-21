@@ -4644,7 +4644,7 @@ function rcModel(at, sw, atSeen, swSeen) {
       m.show = true; m.active = true; m.abort = '/api/autotune/abort';
       if (all) {
         var ph = String(at.az_phase_name || '');
-        m.text = 'All-zones autotune' + (ph ? ': ' + ph + ' phase' : '') + (Number(at.est_remaining_s) > 0 ? ', about ' + Math.round(at.est_remaining_s / 60) + ' min left' : '') + '.';
+        m.text = 'All-zones autotune' + (ph ? ': ' + ph + ' phase' : '') + (Number(at.est_remaining_s) > 0 ? (Number(at.elapsed_s) > 0 && Number(at.elapsed_s) + Number(at.est_remaining_s) > 57600 ? ', may reach the 16 hour limit before it finishes' : ', about ' + Math.round(at.est_remaining_s / 60) + ' min left') : '') + '.';
         if (ph.toLowerCase() === 'relay') m.relayWarn = 'Stopping now discards this autotune\'s result (relay phase).';
       } else {
         m.text = 'Autotune zone ' + ((Number(at.zone) || 0) + 1) + ': ' + String(at.state).replace(/_/g, ' ') + ', ' + (Number(at.elapsed_s) || 0) + ' s elapsed.';

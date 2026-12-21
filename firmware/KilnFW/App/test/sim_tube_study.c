@@ -65,10 +65,14 @@ static float s_g3k = 1.0f;      /* guard 3 context: 1 (default) = the production
  * ================================================================================================================ */
 static sim_kiln_owner_params_t s_own;
 static float s_real_scale = 1.0f; /* tcdreal: thermal-mass multiplier (real cold rate 6-7 C/min against the stock preset) */
+static const char *s_stock_name; /* KILN_OWNERREAL_STOCK: run the autotune on a stock preset (estimate study) */
+static int s_owner_variant = -1; /* -1 = the stock owner preset; 0/1/2 = owner_real nominal / fast / slow (KILN_TUBE_OWNER=real|real_fast|real_slow) */
 static void own_defaults(sim_owner_tc_t tc)
 {
     sim_kiln_owner_params_default(&s_own);
+    if (s_owner_variant >= 0) sim_kiln_owner_params_real(&s_own, (sim_owner_real_t)s_owner_variant); /* owner_real rehearsal / KILN_TUBE_OWNER */
     s_own.tc = tc;
+    if (getenv("KILN_OWNERREAL_TOP15")) s_own.power_w[2] = s_own.power_w[1]; /* top element as strong as the middle one (separates the Top-zone lag) */
     const char *e;
     if ((e = getenv("KILN_TUBE_OD"))) s_own.tube.tube_od_mm = (float)atof(e);
     if ((e = getenv("KILN_TUBE_WALL"))) s_own.tube.tube_wall_mm = (float)atof(e);
@@ -269,6 +273,9 @@ typedef struct {
 static double s_dump_t0, s_dump_t1;
 static int s_ct12_false_tot[G12_NVAR];
 static long s_ct12_usable_s, s_ct12_runs;
+static struct { double t; int ph; } s_phl[32];
+static int s_phl_n, s_phl_last = -99;
+static void ph_note(double t, int ph) { if (ph != s_phl_last && s_phl_n < 32) { s_phl[s_phl_n].t = t, s_phl[s_phl_n].ph = ph, s_phl_n++; } s_phl_last = ph; }
 static int (*s_phase_fn)(void); /* the engine's all-zones phase (-1 none); set once the engine is included */
 static float s_rl_lead_max;         /* its maximum over the relay phase of this bring-up */
 static float robust_h(const float *ring, int pos, int n)
@@ -407,7 +414,7 @@ static void guard_trace(void *vctx, float t_s, const float sp[SFE_MAX_ZONES], co
             rd[i] = ti->meas_c[i] + ti->lead_c[i];
         }
     }
-    if (g == &s_bu_g) s_bu_res = fx_result();
+    if (g == &s_bu_g) { s_bu_res = fx_result(); if (s_phase_fn) ph_note(t_s, s_phase_fn()); }
     g->t_now = t_s;
     for (int i = 0; i < g->nz; i++) g->rd[i] = rd[i], g->sp[i] = sp[i];
     dump_bins(g, t_s, sp, rd, duty);
@@ -809,6 +816,7 @@ static float tube_rl_lead(void)
 }
 static void tube_relay_tick(void)
 {
+    ph_note((double)g_test_stub_tick / 1000.0, AZ_P_RELAY);
     float v = tube_rl_lead();
     if (v > s_rl_lead_max) s_rl_lead_max = v;
 }
@@ -877,7 +885,7 @@ static void run_autotune(int ci)
     at_out_t *a = &s_at_out[ci];
     memset(a, 0, sizeof(*a));
     own_defaults(sc->tc);
-    sim_kiln_preset_owner(&s_own, &a->plant);
+    if (s_stock_name) tube_preset_by_name(s_stock_name, &a->plant); else sim_kiln_preset_owner(&s_own, &a->plant);
     s_amb_c = s_own.ambient_c;
     cmp_setup(&s_bu_cmp, sc);
     s_bu_pico_tau = sc->tau;
@@ -886,8 +894,9 @@ static void run_autotune(int ci)
     s_phase_fn = tube_phase;
     g_m1_relay_tick_hook = tube_relay_tick; /* the relay phase runs on the harness plant: the trace is not called there */
     s_rl_lead_max = 0.0f;
+    s_phl_n = 0, s_phl_last = -99;
     const char *mt = getenv("KILN_TUBE_AT_TICKS");
-    m1_run("owner", NULL, mt ? atoi(mt) : (int)AUTOTUNE_AZ_RUN_CAP_S + 600, &a->o);
+    m1_run(s_stock_name ? s_stock_name : "owner", NULL, mt ? atoi(mt) : (int)AUTOTUNE_AZ_RUN_CAP_S + 600, &a->o);
     for (int zq = 0; zq < NZ; zq++) a->res_ok[zq] = autotune_engine_get_az_result((uint8_t)zq, &a->res[zq]);
     m1_finish();
     a->ran = true;
@@ -986,6 +995,7 @@ typedef struct {
     long inj_tick;                               /* the tick of the injection */
     float fall_max[4];                           /* worst zone: largest fall of the MEASURED reading over 1 / 5 / 30 / 120 s windows that lie wholly after the injection (C) */
     bool cone_cut;                               /* F_TCD: the run was cut by a trip; cone_end is the offset at the end of the post-trip free cool, not at the end of the hold */
+    float s_peak_z[NZ], spread_max_c;            /* owner_real rehearsal: per-zone peak of the true field, largest max-min of S across the zones once any zone is over 100 C */
     float g5_max;                                /* any zone, whole run: raw + max(0, lead), what guard 5 and S1 compare */
     int false_trips;                             /* trips before injection */
     double ct_weld_delay, ct_dead_delay;         /* prototype CT evidence: seconds after injection, < 0 none */
@@ -1114,6 +1124,11 @@ static void firing(const study_cfg_t *sc, const sfe_zone_t z[SFE_MAX_ZONES], boo
         if (o->t_sp_final < 0.0 && nseg >= 2 && sfe_cur_seg(S) == nseg - 1 && sp <= seg[nseg - 1].target_c + 0.01f) o->t_sp_final = t;
         /* truth */
         float smax = -1e9f;
+        {
+            float lo = 1e9f, hi = -1e9f;
+            for (int i = 0; i < nzr; i++) { const float sv = st->zone[i].sensor_node_c; if (sv < lo) lo = sv; if (sv > hi) hi = sv; if (sv > o->s_peak_z[i]) o->s_peak_z[i] = sv; }
+            if (hi > 100.0f && hi - lo > o->spread_max_c) o->spread_max_c = hi - lo;
+        }
         for (int i = 0; i < nzr; i++) {
             float s = st->zone[i].sensor_node_c, rdv = g.rd[i];
             if (s > o->s_max_any) o->s_max_any = s;
@@ -1939,7 +1954,7 @@ static void part_blind_tc(void)
             /* pinned noisy-frozen rows (ct off; the CT-on row is the same trip): delay (s) and the highest true field (C), by plant rate. Stock plant only: guard 1 at the rail. si 1 at stock rate is the known gap below. */
             if (kinds[ki].f == F_TC_FROZEN_NOISY && (ci == 0 || ci == 3)) {
                 const bool real = getenv("KILN_TUBE_CTOT") != NULL;
-                static const double pin_t[2][3] = {{965, 0, 978}, {1003, 0, 868}}; /* stock plant, [ci==3][si]: guard 1 at the rail */
+                static const double pin_t[2][3] = {{965, 0, 1039}, {1003, 0, 868}}; /* stock plant, [ci==3][si]: guard 1 at the rail; [0][2] 978 -> 1039 with the attime default T_test (the stored gains differ) */
                 static const double pin_c[2][3] = {{424, 0, 1209}, {427, 0, 1203}};
                 const double et = real ? 0.0 : pin_t[ci == 3 ? 1 : 0][si], ec = pin_c[ci == 3 ? 1 : 0][si]; /* real rate: no pin, see known_gap */
                 if (et > 0.0) TEST_CHECK(o.tripped && !o.trip_pico && fabs(o.trip_t - et) <= 0.03 * et + 20.0 && (double)o.s_max <= ec + 15.0, "g12study: pinned row: a noisy-frozen thermocouple trips guard 1 at the pinned delay with the pinned true field (3 percent + 20 s, +15 C)");
@@ -2827,11 +2842,419 @@ static void part_tcdpins(void)
     s_tcd_hold = true;
 }
 
+/* ================================================================================================================
+ * owner_real fit (docs/sim/OWNER_REAL_PRESET.md): replay the 2026-12-19 cold trace's duty history through the owner plant and fit
+ * the low-temperature parameters with Nelder-Mead. KILN_TUBE_PART=ownerfit, KILN_OWNERFIT_TRACE=<csv path>;
+ * KILN_OWNERFIT_SMOOTH=<odd samples, default 3> is the moving average applied to the instantaneous staggered duty column.
+ * ================================================================================================================ */
+#define OF_N 64
+#define OF_NX 9
+static int of_n, of_smooth = 3;
+static double of_fix_coupling; /* KILN_OWNERFIT_COUPLING: pin the coupling ratio (profile run) */
+static float of_t_s[OF_N], of_rd[OF_N][3], of_duty[OF_N][3]; /* sim zone order: 0 = bottom (trace z2), 1 = middle, 2 = top (trace z0); readings in C */
+static float of_first_on[3];
+static const float k_of_first_json[3] = {227.0f, 141.0f, 137.0f}; /* autotune.json az_l_meas_s, bottom / middle / top */
+static int of_load(const char *path)
+{
+    FILE *f = fopen(path, "r");
+    if (!f) return 0;
+    char ln[512];
+    of_n = 0;
+    if (!fgets(ln, sizeof(ln), f)) { fclose(f); return 0; }
+    while (of_n < OF_N && fgets(ln, sizeof(ln), f)) {
+        float t, tf[3], d[3];
+        if (sscanf(ln, "%f,%f,%f,%f,%f,%f,%f", &t, &tf[0], &tf[1], &tf[2], &d[0], &d[1], &d[2]) != 7) continue;
+        of_t_s[of_n] = t;
+        for (int z = 0; z < 3; z++) { of_rd[of_n][2 - z] = (tf[z] - 32.0f) / 1.8f; of_duty[of_n][2 - z] = d[z]; }
+        of_n++;
+    }
+    fclose(f);
+    for (int z = 0; z < 3; z++) {
+        of_first_on[z] = -1.0f;
+        for (int i = 0; i < of_n; i++) if (of_duty[i][z] > 0.0f) { of_first_on[z] = of_t_s[i]; break; }
+    }
+    return of_n;
+}
+static float of_duty_at(int z, double t)
+{
+    if (t <= of_t_s[0]) return 0.0f;
+    int i = 0;
+    while (i + 1 < of_n && of_t_s[i + 1] <= t) i++;
+    float sm[2];
+    for (int k = 0; k < 2; k++) {
+        int c = i + k, h = of_smooth / 2;
+        double s = 0.0;
+        int n = 0;
+        for (int j = c - h; j <= c + h; j++) if (j >= 0 && j < of_n) { s += of_duty[j][z]; n++; }
+        sm[k] = n ? (float)(s / n) : 0.0f;
+    }
+    if (i + 1 >= of_n) return sm[0];
+    double a = (t - of_t_s[i]) / (of_t_s[i + 1] - of_t_s[i]);
+    return (float)((1.0 - a) * sm[0] + a * sm[1]);
+}
+static void of_apply(const double *x, sim_kiln_owner_params_t *p)
+{
+    sim_kiln_owner_params_real(p, SIM_OWNER_REAL_NOMINAL);
+    p->ambient_c = 19.0f;
+    for (int z = 0; z < 3; z++) p->zone_c_mult[z] = (float)exp(x[z]);
+    p->coupling_ratio = (float)x[3];
+    for (int z = 0; z < 3; z++) p->bias[z] = (float)x[4 + z];
+    p->transport_s = (float)x[7];
+    p->tube.tube_wire_d_mm = (float)x[8];
+}
+/* first response as the bring-up measures it: seconds from the zone's first duty to its reading 1 C above its starting value */
+static double of_first_resp(const float *t, const float *rd, int n, float t_on)
+{
+    if (t_on < 0.0f) return NAN;
+    float base = rd[0];
+    for (int i = 0; i < n; i++) if (t[i] >= t_on && rd[i] >= base + 1.0f) {
+        if (i == 0) return 0.0;
+        double a = (base + 1.0 - rd[i - 1]) / (double)(rd[i] - rd[i - 1]);
+        return (double)t[i - 1] + a * (double)(t[i] - t[i - 1]) - (double)t_on;
+    }
+    return NAN;
+}
+/* replay: sim readings (relative to their start) at the trace's sample times */
+static bool of_replay(const sim_kiln_owner_params_t *p, float sim_rd[OF_N][3])
+{
+    sim_kiln_cfg_t cfg;
+    if (!sim_kiln_preset_owner(p, &cfg)) return false;
+    cfg.sensor_noise_c = 0.0f;
+    sim_kiln_state_t st;
+    memset(&st, 0, sizeof(st));
+    sim_kiln_reset(&st, &cfg);
+    float r0[3];
+    for (int z = 0; z < 3; z++) r0[z] = sim_kiln_reading_c(&st, &cfg, z);
+    int k = 0;
+    for (int ts = 0; ts <= (int)of_t_s[of_n - 1]; ts++) {
+        if (k < of_n && (int)of_t_s[k] == ts) {
+            for (int z = 0; z < 3; z++) sim_rd[k][z] = sim_kiln_reading_c(&st, &cfg, z) - r0[z] + of_rd[0][z];
+            k++;
+        }
+        float d[3];
+        for (int z = 0; z < 3; z++) d[z] = of_duty_at(z, (double)ts);
+        sim_kiln_step(&st, &cfg, d, 1.0f);
+    }
+    return k == of_n;
+}
+typedef struct { double rms[3], max[3], first[3], cost; } of_score_t;
+static of_score_t of_score(const double *x)
+{
+    of_score_t s;
+    memset(&s, 0, sizeof(s));
+    sim_kiln_owner_params_t p;
+    of_apply(x, &p);
+    static float sr[OF_N][3];
+    if (!of_replay(&p, sr)) { s.cost = 1e9; return s; }
+    double tot = 0.0;
+    for (int z = 0; z < 3; z++) {
+        double ss = 0.0, mx = 0.0;
+        float col[OF_N];
+        for (int i = 0; i < of_n; i++) { double e = (double)sr[i][z] - (double)of_rd[i][z]; ss += e * e; if (fabs(e) > mx) mx = fabs(e); col[i] = sr[i][z]; }
+        s.rms[z] = sqrt(ss / of_n), s.max[z] = mx;
+        float colm[OF_N];
+        for (int i = 0; i < of_n; i++) colm[i] = of_rd[i][z];
+        double fs = of_first_resp(of_t_s, col, of_n, of_first_on[z]), fm = of_first_resp(of_t_s, colm, of_n, of_first_on[z]);
+        s.first[z] = fs;
+        double pen = isfinite(fs) && isfinite(fm) ? (fs - fm) / 60.0 : 5.0; /* 60 s weighs like 1 C */
+        tot += ss / of_n + 0.25 * pen * pen;
+    }
+    {   /* physical box (soft wall): the 25 min cold trace cannot separate bias, transport, coupling and tube wires, so a
+         * free fit parks them on non-physical corners (bias > 1, transport 0 s). */
+        static const double lo[OF_NX] = {-0.7, -0.7, -0.7, 0.1, 0.4, 0.4, 0.4, 10.0, 1.0}, hi[OF_NX] = {1.4, 1.4, 1.4, 2.0, 0.95, 0.95, 0.95, 40.0, 4.0};
+        for (int i = 0; i < OF_NX; i++) {
+            double l = lo[i], h = hi[i];
+            if (i == 3 && of_fix_coupling > 0.0) l = h = of_fix_coupling; /* profile run: coupling pinned */
+            double v = x[i] < l ? l - x[i] : (x[i] > h ? x[i] - h : 0.0);
+            tot += 400.0 * v * v / ((hi[i] - lo[i]) * (hi[i] - lo[i])) * ((i == 3 && of_fix_coupling > 0.0) ? 100.0 : 1.0);
+        }
+    }
+    s.cost = tot;
+    return s;
+}
+static void of_nm(double *x, const double *step, int iters, double *best)
+{
+    double sx[OF_NX + 1][OF_NX], f[OF_NX + 1];
+    for (int i = 0; i <= OF_NX; i++) {
+        memcpy(sx[i], x, sizeof(double) * OF_NX);
+        if (i > 0) sx[i][i - 1] += step[i - 1];
+        f[i] = of_score(sx[i]).cost;
+    }
+    for (int it = 0; it < iters; it++) {
+        int lo = 0, hi = 0;
+        for (int i = 1; i <= OF_NX; i++) { if (f[i] < f[lo]) lo = i; if (f[i] > f[hi]) hi = i; }
+        int nh = (hi == 0) ? 1 : 0;
+        for (int i = 0; i <= OF_NX; i++) if (i != hi && f[i] > f[nh]) nh = i;
+        double c[OF_NX] = {0}, xr[OF_NX], xe[OF_NX];
+        for (int i = 0; i <= OF_NX; i++) if (i != hi) for (int j = 0; j < OF_NX; j++) c[j] += sx[i][j] / OF_NX;
+        for (int j = 0; j < OF_NX; j++) xr[j] = c[j] + (c[j] - sx[hi][j]);
+        double fr = of_score(xr).cost;
+        if (fr < f[lo]) {
+            for (int j = 0; j < OF_NX; j++) xe[j] = c[j] + 2.0 * (c[j] - sx[hi][j]);
+            double fe = of_score(xe).cost;
+            if (fe < fr) { memcpy(sx[hi], xe, sizeof(xe)); f[hi] = fe; } else { memcpy(sx[hi], xr, sizeof(xr)); f[hi] = fr; }
+        } else if (fr < f[nh]) { memcpy(sx[hi], xr, sizeof(xr)); f[hi] = fr; }
+        else {
+            double xc[OF_NX];
+            for (int j = 0; j < OF_NX; j++) xc[j] = c[j] + 0.5 * (sx[hi][j] - c[j]);
+            double fc = of_score(xc).cost;
+            if (fc < f[hi]) { memcpy(sx[hi], xc, sizeof(xc)); f[hi] = fc; }
+            else for (int i = 0; i <= OF_NX; i++) if (i != lo) { for (int j = 0; j < OF_NX; j++) sx[i][j] = sx[lo][j] + 0.5 * (sx[i][j] - sx[lo][j]); f[i] = of_score(sx[i]).cost; }
+        }
+    }
+    int lo = 0;
+    for (int i = 1; i <= OF_NX; i++) if (f[i] < f[lo]) lo = i;
+    memcpy(x, sx[lo], sizeof(double) * OF_NX);
+    *best = f[lo];
+}
+/* full power from cold: time to each temperature and the plateau, on the M1 plant (power / ct at 1105 C like every all-zones run) */
+static void of_full_power(const char *label, const sim_kiln_owner_params_t *p)
+{
+    sim_kiln_cfg_t cfg;
+    if (!sim_kiln_preset_owner(p, &cfg)) return;
+    for (int z = 0; z < 3; z++) cfg.zone[z].plant.heater_power_w /= (float)m1_ct_of_t(M1_T_TEST_C);
+    cfg.sensor_noise_c = 0.0f;
+    sim_kiln_state_t st;
+    memset(&st, 0, sizeof(st));
+    cfg.zone[0].plant.ambient_c = cfg.zone[0].plant.ambient_c; /* ambient is per zone, set by the preset */
+    sim_kiln_reset(&st, &cfg);
+    const float d[3] = {1.0f, 1.0f, 1.0f};
+    static const float marks[] = {500, 800, 1000, 1100, 1200, 1250, 1300};
+    double hit[7];
+    for (int i = 0; i < 7; i++) hit[i] = -1.0;
+    double peak = 0.0, t_peak = 0.0;
+    for (int t = 0; t < 30 * 3600; t += 5) {
+        for (int k = 0; k < 5; k++) sim_kiln_step(&st, &cfg, d, 1.0f);
+        double r = sim_kiln_reading_c(&st, &cfg, 1);
+        if (r > peak + 0.02) peak = r, t_peak = t;
+        for (int i = 0; i < 7; i++) if (hit[i] < 0.0 && r >= (double)marks[i]) hit[i] = t + 5;
+    }
+    printf("  full power from 19 C (%s): ", label);
+    for (int i = 0; i < 7; i++) { if (hit[i] >= 0.0) printf("%.0f C at %.1f h, ", (double)marks[i], hit[i] / 3600.0); else printf("%.0f C never, ", (double)marks[i]); }
+    printf("plateau %.0f C (30 h run, still rising at %.1f h)\n", peak, t_peak / 3600.0);
+}
+static void part_ownerfit(void)
+{
+    printf("\n## owner_real fit: replay of the 2026-12-19 cold trace\n");
+    const char *path = getenv("KILN_OWNERFIT_TRACE");
+    if (!path) path = "../../../../docs/sim/data/owner_real_trace_2026-12-19.csv";
+    if (getenv("KILN_OWNERFIT_SMOOTH")) of_smooth = atoi(getenv("KILN_OWNERFIT_SMOOTH"));
+    if (!of_load(path)) { printf("cannot read the trace %s\n", path); TEST_CHECK(false, "ownerfit: trace readable"); return; }
+    printf("trace %s: %d samples, smoothing %d, first duty (s) bottom/mid/top %.0f / %.0f / %.0f\n", path, of_n, of_smooth, (double)of_first_on[0], (double)of_first_on[1], (double)of_first_on[2]);
+    {
+        float col[OF_N];
+        printf("trace first response (own first duty to +1 C), bottom/mid/top: ");
+        for (int z = 0; z < 3; z++) { for (int i = 0; i < of_n; i++) col[i] = of_rd[i][z]; printf("%.0f ", of_first_resp(of_t_s, col, of_n, of_first_on[z])); }
+        printf("s (autotune.json: 227 / 141 / 137)\n");
+    }
+    double x[OF_NX], step[OF_NX] = {0.3, 0.3, 0.3, 0.3, 0.08, 0.08, 0.08, 10.0, 0.4}, best = 0.0;
+    sim_kiln_owner_params_t d0;
+    sim_kiln_owner_params_real(&d0, SIM_OWNER_REAL_NOMINAL);
+    for (int z = 0; z < 3; z++) x[z] = log((double)d0.zone_c_mult[z]), x[4 + z] = d0.bias[z];
+    x[3] = d0.coupling_ratio, x[7] = d0.transport_s, x[8] = d0.tube.tube_wire_d_mm;
+    of_score_t s0 = of_score(x);
+    printf("start (the committed owner_real preset): cost %.3f, rms %.2f / %.2f / %.2f C\n", s0.cost, s0.rms[0], s0.rms[1], s0.rms[2]);
+    if (getenv("KILN_OWNERFIT_COUPLING")) { of_fix_coupling = atof(getenv("KILN_OWNERFIT_COUPLING")); x[3] = of_fix_coupling; }
+    const char *ie = getenv("KILN_OWNERFIT_ITERS");
+    const int iters = ie ? atoi(ie) : 600;
+    for (int rs = 0; rs < 4; rs++) {
+        of_nm(x, step, iters, &best);
+        for (int i = 0; i < OF_NX; i++) step[i] *= 0.5;
+        if (x[3] < 0.0) x[3] = 0.0;
+    }
+    of_score_t s = of_score(x);
+    printf("fit: cost %.4f\n  zone_c_mult bottom/mid/top %.4f / %.4f / %.4f, coupling_ratio %.4f, bias %.4f / %.4f / %.4f, transport_s %.2f, tube_wire_d_mm %.3f\n",
+           best, exp(x[0]), exp(x[1]), exp(x[2]), x[3], x[4], x[5], x[6], x[7], x[8]);
+    printf("  RMS (C) bottom/mid/top %.3f / %.3f / %.3f, max |err| %.3f / %.3f / %.3f, sim first response %.0f / %.0f / %.0f s (json 227 / 141 / 137)\n", s.rms[0], s.rms[1], s.rms[2],
+           s.max[0], s.max[1], s.max[2], s.first[0], s.first[1], s.first[2]);
+    sim_kiln_owner_params_t p;
+    of_apply(x, &p);
+    static float sr[OF_N][3];
+    if (of_replay(&p, sr) && getenv("KILN_OWNERFIT_DUMP")) {
+        printf("t_s, measured bottom/mid/top, sim bottom/mid/top (C)\n");
+        for (int i = 0; i < of_n; i++) printf("%.0f, %.2f %.2f %.2f, %.2f %.2f %.2f\n", (double)of_t_s[i], (double)of_rd[i][0], (double)of_rd[i][1], (double)of_rd[i][2], (double)sr[i][0], (double)sr[i][1], (double)sr[i][2]);
+    }
+    if (getenv("KILN_OWNERFIT_QSWEEP")) {
+        for (double q = 800.0; q <= 3200.0; q += 200.0) {
+            sim_kiln_owner_params_t pq;
+            sim_kiln_owner_params_real(&pq, SIM_OWNER_REAL_NOMINAL);
+            pq.q_w = (float)q;
+            char lab[32];
+            snprintf(lab, sizeof(lab), "q_w %.0f", q);
+            of_full_power(lab, &pq);
+        }
+    }
+    for (int v = 0; v < 3; v++) {
+        sim_kiln_owner_params_t pv;
+        sim_kiln_owner_params_real(&pv, (sim_owner_real_t)v);
+        static const char *const vn[3] = {"nominal", "fast", "slow"};
+        printf("variant %s: q_w %.0f W, rad_share %.2f, c_tot %.0f J/C\n", vn[v], (double)pv.q_w, (double)pv.rad_share, (double)pv.c_tot_j_per_c);
+        of_full_power(vn[v], &pv);
+    }
+}
+
+/* ================================================================================================================
+ * owner_real rehearsal (docs/sim/OWNER_REAL_PRESET.md): the all-zones autotune on the wizard's settings only (tube setting tau 60, no stored
+ * model), then firings with the stored result. KILN_TUBE_PART=ownerreal; KILN_OWNERREAL_VARIANTS=0,1,2 (nominal, fast, slow; default all).
+ * Trips are counted, not acted on (count mode, as in every part of this study): a real run would have ended at the FIRST one.
+ * ================================================================================================================ */
+static const char *of_ph_name(int p)
+{
+    static const char *const n[] = {"RAMP", "HOLD", "CLIMB", "SETTLE", "DWELL", "RELAY"};
+    return (p >= 0 && p < 6) ? n[p] : "?";
+}
+static float s_max_ramp_env = 0.0f; /* KILN_TUBE_MAXRAMP: the wizard max ramp for the owner_real part (default 300) */
+static void part_ownerreal(void)
+{
+    const char *ve = getenv("KILN_OWNERREAL_VARIANTS");
+    static const char *const vn[3] = {"nominal", "fast", "slow"};
+    printf("\n## owner_real rehearsal (wizard settings only: tube tau 60, no stored model)\n");
+    s_max_ramp = s_max_ramp_env > 0.0f ? s_max_ramp_env : 300.0f; /* the wizard's maximum ramp rate: the all-zones autotune ramp follows it */
+    if (getenv("KILN_MM")) { float lh = 1.0f, ph = 1.0f; sscanf(getenv("KILN_MM"), "%f,%f", &lh, &ph); sim_kiln_set_mismatch(lh, ph); printf("plant mismatch: loss x%.2f at 1300 C (from 900 C), power x%.2f at 1300 C\n", (double)lh, (double)ph); }
+    for (int v = 0; v < 3; v++) {
+        char key[2] = {(char)('0' + v), 0};
+        if (ve && !strstr(ve, key)) continue;
+        s_owner_variant = v;
+        own_defaults(SIM_OWNER_TC_TUBE);
+        printf("\n### variant %s: q_w %.0f W\n", vn[v], (double)s_own.q_w);
+        run_autotune(2);
+        const at_out_t *a = &s_at_out[2];
+        printf("autotune: state %d (%s) flags 0x%05X, ended at %d s (%.2f h), T_test %.0f C, dwell %u s, peak %.0f C, reason \"%s\"\n", (int)a->o.state,
+               a->o.state == AUTOTUNE_ENGINE_DONE ? "DONE" : "NOT DONE", (unsigned)a->o.flags, a->o.ticks, a->o.ticks / 3600.0, (double)a->o.t_test_c, (unsigned)a->o.dwell_s,
+               (double)a->o.t_peak_c, a->o.reason);
+        printf("  start estimate autotune_az_estimate_s(19, T_test, wizard max ramp) = %.2f h; actual %.2f h; est - actual %+.2f h\n", (double)autotune_az_estimate_s(s_own.ambient_c, a->o.t_test_c, s_max_ramp) / 3600.0,
+               a->o.ticks / 3600.0, (double)autotune_az_estimate_s(s_own.ambient_c, a->o.t_test_c, s_max_ramp) / 3600.0 - a->o.ticks / 3600.0);
+        if (!getenv("KILN_MM") && !getenv("KILN_TUBE_BIAS") && !getenv("KILN_OWNERREAL_TOP15") && !getenv("KILN_TUBE_NOISE") && !getenv("KILN_TUBE_TTEST") && !getenv("KILN_TUBE_MAXRAMP")) {   /* ATTIME 2026-12-20: the shipped settings on the fitted kilns (the knobs above move the plant, not these gates) */
+            const double est_h = (double)autotune_az_estimate_s(s_own.ambient_c, a->o.t_test_c, s_max_ramp) / 3600.0, act_h = a->o.ticks / 3600.0;
+            bool kept = true;
+            for (int z = 0; z < NZ; z++) kept = kept && a->o.res[z].kind != AUTOTUNE_AZ_RES_REFUSED && isfinite(a->o.res[z].kp) && isfinite(a->o.res[z].ti_s);
+            TEST_CHECK(a->o.state == AUTOTUNE_ENGINE_DONE && (a->o.flags & AUTOTUNE_AZ_FLAG_RELAY_DONE) != 0u && kept && act_h < 11.5, "owner_real: the all-zones autotune finishes inside 11.5 h with the relay stage reached and gains kept on every zone");
+            TEST_CHECK(est_h - act_h >= -0.5 && est_h - act_h <= 1.5, "owner_real: the start estimate is not short by more than 30 min nor long by more than 1.5 h");
+        }
+        printf("  phases:");
+        for (int k = 0; k < s_phl_n; k++) printf(" %s@%.0fs", of_ph_name(s_phl[k].ph), s_phl[k].t);
+        printf("; checkpoint tick %d, relay ticks %d; the engine's own estimate at the start %.1f h (cap 16 h), at the end of the run %.0f s remaining\n", a->o.seg_cp_done, a->o.relay_ticks,
+               (double)a->o.est_first / 3600.0, (double)a->o.est_last_run);
+        printf("  first responses own-relay->+1C bottom/mid/top %.0f / %.0f / %.0f s (raw %.0f / %.0f / %.0f); k' x1e3 %.3f / %.3f / %.3f; max duty-pinned stretch %u s\n", (double)a->l_meas[0], (double)a->l_meas[1],
+               (double)a->l_meas[2], (double)a->l_raw[0], (double)a->l_raw[1], (double)a->l_raw[2], 1e3 * (double)a->k_est[0], 1e3 * (double)a->k_est[1], 1e3 * (double)a->k_est[2], (unsigned)a->o.pin_run_s);
+        for (int z = 0; z < NZ; z++) {
+            const az_result_t *r = &a->o.res[z];
+            printf("  result zone %d (%s): kind %d flags 0x%05X K %.0f C tau %.0f s L %.0f s (ff_l %.0f, l_meas %.0f) Kp %.4f Ti %.0f s alpha %.3g beta %.3g\n", z, z == 0 ? "bottom" : (z == 1 ? "middle" : "top"), (int)r->kind,
+                   (unsigned)r->flags, (double)r->k, (double)r->tau_s, (double)r->l_s, (double)r->ff_l_s, (double)r->l_meas_s, (double)r->kp, (double)r->ti_s, (double)r->alpha, (double)r->beta);
+        }
+        for (int z = 0; z < NZ; z++) {
+            const az_result_t *r = &a->o.res[z];
+            printf("  detail zone %d: kprime %.3g ku %.3g tu %.0f tan_l %.0f l_use %.0f shadow kp %.4g ti %.0f kp*span %.1f\n", z, (double)r->kprime, (double)r->ku, (double)r->tu_s, (double)r->tan_l_s, (double)r->l_use_s,
+                   (double)r->shadow_kp, (double)r->shadow_ti_s, (double)r->kp * ((double)a->o.t_test_c - (double)s_own.ambient_c));
+        }
+        {   /* the loss model's predicted hold duty against the plant's true hold duty at 1200 and 1285 C (reading) */
+            sim_kiln_cfg_t pc = a->plant;
+            for (int z = 0; z < NZ; z++) pc.zone[z].plant.heater_power_w /= (float)m1_ct_of_t(1105.0);
+            static const float tt[2] = {1200.0f, 1285.0f};
+            for (int z = 0; z < NZ; z++) {
+                const az_result_t *r = &a->o.res[z];
+                printf("  hold duty zone %d:", z);
+                for (int q = 0; q < 2; q++) {
+                    float lo = 0.0f, hi = 1.5f, rd[3], d[3];
+                    for (int it = 0; it < 30; it++) {
+                        const float m = 0.5f * (lo + hi);
+                        d[0] = d[1] = d[2] = m;
+                        if (!sim_kiln_steady_state(&pc, NULL, d, NULL, rd)) break;
+                        if (rd[z] < tt[q]) lo = m; else hi = m;
+                    }
+                    const float pred = (isfinite(r->alpha) && isfinite(r->beta)) ? zone_loss_u_hold(r->alpha, r->beta, s_own.ambient_c, tt[q]) : NAN;
+                    printf(" %.0f C model %.3f / true %.3f;", (double)tt[q], (double)pred, (double)(0.5f * (lo + hi)));
+                }
+                printf("\n");
+            }
+        }
+        printf("  guard trips during the autotune (count mode; ESP+Pico): %d\n", a->g.n_ev);
+        print_trips(&a->g, 1e18);
+        if (a->o.state != AUTOTUNE_ENGINE_DONE) { printf("  autotune did not complete: no firing rehearsal for this variant\n"); continue; }
+        sfe_zone_t z[SFE_MAX_ZONES];
+        bool fz_on;
+        if (!gains_for(2, z, &fz_on)) { printf("  no accepted gains\n"); continue; }
+        printf("\n| firing | arm | peak C | finished | end of hold (h) | trips (count mode) | first trip | peak S bot/mid/top (C) | cone S bot/mid/top | cone meas bot/mid/top | cone @C bot/mid/top | max spread (C) | peak S - target (C) |\n|---|---|---|---|---|---|---|---|---|---|---|---|---|\n");
+        static const char *const an[2] = {"hold 0, ramps only", "hold 10, designed peak"};
+        for (int fi = 0; fi < 3; fi++) {
+            for (int arm = getenv("KILN_OWNERREAL_ARM1ONLY") ? 1 : 0; arm < 2; arm++) {
+                sfe_seg_t seg[6];
+                int ns = 0;
+                float pk = 0.0f;
+                const char *label = fi == 0 ? "04" : (fi == 1 ? "6" : "10");
+                const char *name = fi == 0 ? "bisque cone 04 (60 C/h to 90, 1 h, 150 C/h)" : (fi == 1 ? "glaze cone 6 (150 C/h)" : "cone 10 (80 C/h to 120, 1 h, 100 C/h)");
+                if (fi == 0) {
+                    pk = arm ? (float)design_peak(cone_index("04"), 10.0) : cone_c("04");
+                    seg[ns++] = (sfe_seg_t){60.0f, 90.0f, 3600.0f};
+                    if (arm) { seg[ns++] = (sfe_seg_t){150.0f, pk - 100.0f, 0.0f}; seg[ns++] = (sfe_seg_t){60.0f, pk, 600.0f}; }
+                    else seg[ns++] = (sfe_seg_t){150.0f, pk, 0.0f};
+                } else {
+                    ns = sched_cone(label, fi == 2, fi == 2 ? 100.0f : 150.0f, arm, &pk, seg);
+                }
+                fire_out_t o;
+                s_witness_seg = arm ? ns - 1 : -1;
+                firing(&k_cfgs[2], z, fz_on, seg, ns, NULL, 0.0, cone_index(label), 60.0, &o);
+                s_witness_seg = -1;
+                char first[120] = "-", sh[200];
+                if (o.g.n_ev) snprintf(first, sizeof(first), "%.2f h %s z%d", o.g.ev[0].t / 3600.0, o.g.ev[0].pico ? pico_reason_name(o.g.ev[0].reason) : esp_reason_name(o.g.ev[0].reason), o.g.ev[0].zone);
+                trip_summary(&o.g, -1.0, 1e18, sh, sizeof(sh));
+                printf("| %s | %s | %.0f | %s | %.2f | %s | %s | %.0f / %.0f / %.0f | %+.2f / %+.2f / %+.2f | %+.2f / %+.2f / %+.2f | %+.2f / %+.2f / %+.2f | %.0f | %+.1f |\n", name, an[arm], (double)pk, o.cone_ok ? "yes" : "NO",
+                       o.t_end / 3600.0, sh, first, (double)o.s_peak_z[0], (double)o.s_peak_z[1], (double)o.s_peak_z[2], o.cone_end[0][0], o.cone_end[0][1], o.cone_end[0][2], o.cone_end[1][0], o.cone_end[1][1],
+                       o.cone_end[1][2], o.cone_end[2][0], o.cone_end[2][1], o.cone_end[2][2], (double)o.spread_max_c, (double)(fmaxf(o.s_peak_z[0], fmaxf(o.s_peak_z[1], o.s_peak_z[2])) - pk));
+                print_trips(&o.g, 1e18);
+            }
+        }
+    }
+    s_owner_variant = -1;
+}
+
+static void part_stockest(void)
+{
+    static const char *const names[] = {"small_tau60", "size_3h_3z", "size_6h_3z"};
+    printf("\n## start estimate against the actual run, stock presets (bare TC, tau 0)\n");
+    s_max_ramp = 300.0f;
+    for (int i = 0; i < 3; i++) {
+        s_stock_name = names[i];
+        run_autotune(0);
+        const at_out_t *a = &s_at_out[0];
+        const double est = (double)autotune_az_estimate_s(s_amb_c, a->o.t_test_c, 300.0f) / 3600.0;
+        printf("STOCK %s: state %d flags 0x%X T_test %.0f est %.2f h actual %.2f h est-actual %+.2f h %s\n", names[i], (int)a->o.state, (unsigned)a->o.flags, (double)a->o.t_test_c, est,
+               a->o.ticks / 3600.0, est - a->o.ticks / 3600.0, a->o.reason);
+        {   /* ATTIME 2026-12-20: the start estimate against the run; the tau-6 h kiln is judged by the estimate re-made at its checkpoint */
+            const double act_h = a->o.ticks / 3600.0;
+            if (i < 2) {
+                TEST_CHECK(a->o.state == AUTOTUNE_ENGINE_DONE && (a->o.flags & AUTOTUNE_AZ_FLAG_RELAY_DONE) != 0u && est - act_h >= -0.5 && est - act_h <= 1.5,
+                           "stock presets small_tau60 and size_3h_3z: the run reaches the relay and the start estimate is within -30 min / +1.5 h");
+            } else {
+                const double pred_h = ((double)a->o.seg_cp_done + (double)a->o.est_cp_s) / 3600.0; /* elapsed at the checkpoint + the estimate re-made there */
+                TEST_CHECK(pred_h >= act_h - 0.5 && pred_h <= act_h + 3.0 && pred_h >= 14.0,
+                           "size_6h_3z: the estimate re-made at the checkpoint from the measured time constant is not short of the run (14.5 h, no dwell) by more than 30 min");
+            }
+        }
+        {   /* ATTIME review: the live estimate counts the settle down (a mutation that leaves it frozen drops 0 over the settle) */
+            const double drop = (double)a->o.est_settle_first - (double)a->o.est_settle_last;
+            printf("  settle: %d ticks, estimate %.0f -> %.0f s (drop %.0f s)\n", a->o.settle_ticks, (double)a->o.est_settle_first, (double)a->o.est_settle_last, drop);
+            if (a->o.settle_ticks >= 600) {
+                const double want = 0.7 * (a->o.settle_ticks < 1200 ? (double)a->o.settle_ticks : 1200.0);
+                TEST_CHECK(drop >= want, "the live estimate counts the settle down: its drop over the settle is at least 0.7 x min(settle, 1200 s)");
+            }
+        }
+        printf("  phases:");
+        for (int k = 0; k < s_phl_n; k++) printf(" %s@%.0fs", of_ph_name(s_phl[k].ph), s_phl[k].t);
+        printf("; relay ticks %d, checkpoint tick %d, tau_climb %.0f s, est at start %.2f h, est at end %.0f s\n", a->o.relay_ticks, a->o.seg_cp_done, (double)a->o.tau_climb_s, (double)a->o.est_first / 3600.0, (double)a->o.est_last_run);
+    }
+    s_stock_name = NULL;
+}
+
 int main(void)
 {
     SIM_PLANT_ASSERT_ABI_FRESH();
     s_verbose = getenv("KILN_TUBE_VERBOSE") != NULL;
+    { const char *oe = getenv("KILN_TUBE_OWNER"); if (oe) s_owner_variant = !strcmp(oe, "real_fast") ? 1 : (!strcmp(oe, "real_slow") ? 2 : (!strcmp(oe, "real") ? 0 : -1)); }
     s_at_raw = getenv("KILN_TUBE_AT_RAW") != NULL;
+    s_m1_t_test_c = 0.0f; /* the study runs the engine's own default T_test (0.70 x the kiln max) */
+    if (getenv("KILN_TUBE_TTEST")) s_m1_t_test_c = (float)atof(getenv("KILN_TUBE_TTEST")); /* explicit T_test for the owner_real part (0.85 x 1300 = 1105 reproduces the old default) */
+    if (getenv("KILN_TUBE_MAXRAMP")) s_max_ramp_env = (float)atof(getenv("KILN_TUBE_MAXRAMP"));
     if (getenv("KILN_TUBE_DUMP")) sscanf(getenv("KILN_TUBE_DUMP"), "%lf,%lf", &s_dump_t0, &s_dump_t1);
     if (getenv("KILN_TUBE_SCHED_CAP")) s_sched_cap = atof(getenv("KILN_TUBE_SCHED_CAP"));
     if (getenv("KILN_TUBE_CTDECAY")) s_ct_decay_s = (float)atof(getenv("KILN_TUBE_CTDECAY"));
@@ -2875,6 +3298,12 @@ int main(void)
     for (int v = 0; v < G12_NVAR; v++) printf(" %d |", s_ct12_false_tot[v]);
     printf("\n");
     if (part_on("faults") || part_on("all")) TEST_CHECK(s_ct12_false_tot[3] == 0 && s_ct12_false_tot[4] == 0, "g12study: the CT shadow detector (N = 20, 30) has no false fire in any firing of the study");
+    if (getenv("KILN_TUBE_PART") && strstr(getenv("KILN_TUBE_PART"), "ownerfit")) part_ownerfit();
+    {   /* the owner_real rehearsal and the estimate table run only when named or in "all" (the default host-test run would take about 2 min longer) */
+        const char *pe = getenv("KILN_TUBE_PART");
+        if (pe && *pe && (strstr(pe, "ownerreal") || !strcmp(pe, "all"))) part_ownerreal(); /* not in the default host-tier run (about 2 min): KILN_TUBE_PART=ownerreal or all */
+        if (pe && *pe && (strstr(pe, "stockest") || !strcmp(pe, "all"))) part_stockest();
+    }
     printf("\ndone (%d harness checks, %d failed)\n", g_test_count, g_test_failures);
     return g_test_failures == 0 ? 0 : 1;
 }

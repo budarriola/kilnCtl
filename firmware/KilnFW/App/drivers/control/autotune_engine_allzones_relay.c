@@ -1333,7 +1333,7 @@ static AZ_NOINLINE double az_res_kprime(const az_ws_t *w, uint8_t k)
 }
 
 /* Fills slot k: K, k', tau, loss model, the FF model and pid_range_c (everything that does not depend on the rule). */
-static AZ_NOINLINE void az_res_model(az_ws_t *w, uint8_t k, double l_s)
+static AZ_NOINLINE void az_res_model(az_ws_t *w, uint8_t k, double l_s, bool scale_tangent)
 {
     az_result_t *r = &w->rs[k];
     const double kp_ = az_res_kprime(w, k);
@@ -1346,6 +1346,9 @@ static AZ_NOINLINE void az_res_model(az_ws_t *w, uint8_t k, double l_s)
     r->l_s = (float)l_s;
     if (w->kp_held_zones & (1u << k)) r->flags |= AUTOTUNE_AZ_RF_TC_DROPOUT; /* the withheld k' and tau: thermocouple dropouts */
     if (w->tan_held_zones & (1u << k)) r->flags |= AUTOTUNE_AZ_RF_TC_DROPOUT;
+    /* ATTIME: a FULL result on the cold tangent (TANGENT_L) carries the tube lag at ambient (609-637 s against 68-85 s on relay-matched zones): the feed-forward dead time, the guard 1
+     * climb floor and the guard 3 response time read ff_l_s, so they get 0.25 x the tangent, as the no-relay rule does for its L'. l_s keeps the raw tangent. */
+    if (scale_tangent && (r->flags & AUTOTUNE_AZ_RF_TANGENT_L)) l_s *= AZ_RES_TANGENT_SCALE;
     if (w->dw_two_pt & (1u << k)) r->flags |= AUTOTUNE_AZ_RF_TWO_POINT;
     r->ff_k = r->k;
     if (kp_ > 0.0) {
@@ -1365,11 +1368,27 @@ static AZ_NOINLINE void az_res_model(az_ws_t *w, uint8_t k, double l_s)
 }
 
 /* Applies the bounds to slot k's gains; out of bounds they are withheld and the zone is REFUSED, flagged BOUNDS. */
+double az_res_bound_l_s(const az_result_t *r)
+{
+    /* A FULL result whose L is the cold-start tangent (TANGENT_L: the relay-matched FOPDT gave no positive L) carries the tube lag at ambient, not the dead time at the
+     * test temperature (437 s cold against 10-30 s hot on the owner kiln): Ti is not held against it. Every other bound, and the bound against a relay-matched L, stay. */
+    if (r->kind == AUTOTUNE_AZ_RES_FULL && (r->flags & AUTOTUNE_AZ_RF_TANGENT_L) != 0u) return (double)NAN;
+    return (double)r->l_s;
+}
+
+/* The span the kp x span bound uses: a defaulted T_test keeps the span of origin/dev (T_test was 0.85 x the kiln max, now 0.70 or the low-kiln floor), so its Kp limit does not loosen; an explicit T_test
+ * uses its own span, as on origin/dev. */
+double az_res_bound_span_c(const az_ws_t *w)
+{
+    const double t_ref = w->t_test_defaulted ? fmax((double)w->t_test_c, 0.85 * (double)w->kiln_max_c) : (double)w->t_test_c;
+    return t_ref - (double)w->t_amb_c;
+}
+
 static AZ_NOINLINE void az_res_bound(az_ws_t *w, uint8_t k)
 {
     az_result_t *r = &w->rs[k];
-    const double span = (double)w->t_test_c - (double)w->t_amb_c;
-    if (az_res_gains_ok((double)r->kp, (double)r->ti_s, (double)r->l_s, span)) return;
+    const double span = az_res_bound_span_c(w);
+    if (az_res_gains_ok((double)r->kp, (double)r->ti_s, az_res_bound_l_s(r), span)) return;
     r->flags |= AUTOTUNE_AZ_RF_BOUNDS;
     r->kind = AUTOTUNE_AZ_RES_REFUSED;
     r->kp = r->ti_s = NAN;
@@ -1401,7 +1420,7 @@ static AZ_NOINLINE void az_res_simc(az_ws_t *w, uint8_t k, uint32_t kind_flags)
         if (l > 0.0) r->flags |= AUTOTUNE_AZ_RF_TANGENT_L;
         else l = AZ_RES_L_DEFAULT_S, r->flags |= AUTOTUNE_AZ_RF_L_DEFAULT;
     }
-    az_res_model(w, k, l);
+    az_res_model(w, k, l, false);
     if (!(r->kprime > 0.0f)) { /* no k': tau unknown, no gains */
         r->kind = AUTOTUNE_AZ_RES_REFUSED;
         return;
@@ -1492,7 +1511,7 @@ static AZ_NOINLINE void az_res_full(az_ws_t *w, bool secant)
             if (l > 0.0) r->flags |= AUTOTUNE_AZ_RF_TANGENT_L;
             else l = AZ_RES_L_DEFAULT_S, r->flags |= AUTOTUNE_AZ_RF_L_DEFAULT;
         }
-        az_res_model(w, k, l);
+        az_res_model(w, k, l, true);
         r->ku = (float)w->rs_ku;
         r->tu_s = (float)w->rs_tu;
         {   /* E3u first-kiln diagnostic: the raw cold tangent, its ratio to the relay-matched L, and the no-relay SIMC set the same run would have given (shadow only, never used) */

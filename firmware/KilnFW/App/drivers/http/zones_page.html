@@ -3908,7 +3908,7 @@ function azParseStatus(s) {
   return {
     results: res,
     state: String(s.state || ''), phase: azNum(s.az_phase), phaseName: s.az_phase_name ? String(s.az_phase_name) : null,
-    flags: azNum(s.az_flags) || 0, flagNames: names, estRemainingS: azNum(s.est_remaining_s),
+    flags: azNum(s.az_flags) || 0, flagNames: names, estRemainingS: azNum(s.est_remaining_s), elapsedS: azNum(s.elapsed_s),
     tracePeriodS: azNum(s.trace_period_s), dwellS: azNum(s.az_dwell_s),
     abortReason: s.abort_reason ? String(s.abort_reason) : '',
     restored: s.az_restored === true, savedAtS: azNum(s.az_saved_at_s) || 0,
@@ -3928,10 +3928,16 @@ function azNoteLine(p) {
   return 'Notes: ' + n.map(function (x) { return AZ_NOTE_TEXT[x] || x; }).join(', ') + '.';
 }
 var azStartWarn = ''; /* AT-FIT: the start response's warning (the stored model cannot follow the bring-up schedule, and/or a predicted run time near the 16 hour limit), shown with the status until the next start */
+/* The remaining-time words: 'about N min left', or, when the elapsed time plus the estimate would pass the 16 hour limit, that the run may reach the limit (no end time past it is promised). */
+function azLeftText(rem, elapsed) {
+  if (rem === null || !(rem > 0)) return '';
+  if (elapsed !== null && elapsed > 0 && elapsed + rem > 57600) return ', may reach the 16 hour limit before it finishes';
+  return ', about ' + Math.round(rem / 60) + ' min left';
+}
 function azStatusLine(p) {
   var t = 'All zones: ' + (p.phaseName || ('phase ' + (p.phase === null ? '?' : p.phase))) + ' (' + p.state + ')';
   if (p.tTestC !== null) t += ', test ' + azTempText(p.tTestC, p.unit);
-  if (p.estRemainingS !== null && p.estRemainingS > 0) t += ', about ' + Math.round(p.estRemainingS / 60) + ' min left';
+  t += azLeftText(p.estRemainingS, p.elapsedS);
   t += '.';
   if (p.state === 'aborted' && p.abortReason) t += ' Aborted: ' + p.abortReason; /* shown through textContent (never innerHTML) */
   if (azStartWarn && p.state !== 'done' && p.state !== 'aborted') t += ' Warning: ' + azStartWarn;
@@ -3994,7 +4000,10 @@ function azNotAcceptableReason(p, r) {
   var rf = r.flagNames || [];
   if (rf.indexOf('gains_out_of_bounds') >= 0) return 'the gains are outside the allowed bounds';
   if (rf.indexOf('no_l') >= 0) return 'no usable dead time (L) was found';
-  if (rf.indexOf('refused_loop_weak') >= 0) return 'the loop was too weak to tune (the relay test was refused)';
+  if (rf.indexOf('refused_loop_weak') >= 0) {
+    var rcause = has('relay_done') ? 'the relay test ran but its result could not be fitted for this zone' : has('relay_window') ? 'the heater windows were too long for the relay test' : has('relay_limit') ? 'a zone ran over the relay limit' : 'the relay test did not give a result for this zone'; /* the other relay_* run flags are flagged run reasons (AZ_FLAG_TEXT) and never reach this line; relay_window / relay_limit can arrive on the zone result alone */
+    return rcause + ', and the fallback estimate was too weak to tune the loop, so no gains were stored; ' + azLoopWeakHint(p);
+  }
   return '';
 }
 function azAcceptEnabled(p, busy, accepted) { return !!p && p.state === 'done' && !azIsFlagged(p) && azResultsAcceptable(p) && !busy && !accepted; }

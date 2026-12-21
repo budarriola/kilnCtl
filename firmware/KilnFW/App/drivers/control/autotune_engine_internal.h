@@ -1126,20 +1126,33 @@ bool autotune_prestart_zone_checks(uint8_t zone_index, char *err_msg, size_t err
 #define AUTOTUNE_AZ_CANDLE_RATE_C_PER_HR 80.0f
 #define AUTOTUNE_AZ_CANDLE_TARGET_C 120.0f
 #define AUTOTUNE_AZ_CANDLE_HOLD_S 3600.0f
-#define AUTOTUNE_AZ_RAMP_RATE_C_PER_HR 150.0f   /* min(this, every tuned zone max_ramp) */
+#define AUTOTUNE_AZ_RAMP_RATE_C_PER_HR 150.0f   /* FALLBACK ramp rate: used when no tuned zone has a plausible wizard max_ramp (the rate is otherwise the smallest tuned zone max_ramp, up to AUTOTUNE_AZ_RAMP_RATE_MAX_C_PER_HR) */
+#define AUTOTUNE_AZ_RAMP_RATE_MAX_C_PER_HR 600.0f /* the autotune never ramps faster than this: a wizard max_ramp above it is clamped to it (up to the implausible limit below) */
+#define AUTOTUNE_AZ_RAMP_RATE_IMPLAUSIBLE_C_PER_HR 1000.0f /* a wizard max_ramp above this is implausible (a unit slip): the fallback applies; between MAX and this it is clamped to MAX */
 #define AUTOTUNE_AZ_CP_FRACTION 0.75f           /* T_cp = T_amb + f (T_test - T_amb) */
 #define AUTOTUNE_AZ_CP_SKIP_MARGIN_C 100.0f     /* checkpoint skipped within this of the candle or the start */
-#define AUTOTUNE_AZ_CP_HOLD_EXPECTED_S 2700.0f  /* expected checkpoint hold: plan time table 0.5-0.75 h and the 45 min hold the S3/S4 harnesses use (sim_autotune_ab.c), not the 60 min cap */
+#define AUTOTUNE_AZ_CP_HOLD_EXPECTED_S 3300.0f  /* expected checkpoint hold: 0.4-1.0 h measured on the owner_real kilns and the stock presets (20 min minimum, 60 min cap), 55 min kept */
+#define AUTOTUNE_AZ_SETTLE_EXPECTED_S 2700.0f   /* expected settle into the band (every zone's 5 min mean within 1.5 C of T_test): 0.15-1.3 h measured, 45 min kept; after the checkpoint the DISPLAY estimate uses the measured tau (the stop decision never does) */
+#define AUTOTUNE_AZ_SETTLE_TAU_FRAC 0.10f       /* the settle expectation after the checkpoint: this x the measured tau_climb, within [AUTOTUNE_AZ_SETTLE_MEASURED_MIN_S, MAX] */
+#define AUTOTUNE_AZ_SETTLE_MEASURED_MIN_S 1200.0f
+#define AUTOTUNE_AZ_SETTLE_MAX_EXPECTED_S 10800.0f
+#define AUTOTUNE_AZ_RAMP_ATTAIN_C_PER_HR 240.0f  /* the start estimate: a commanded ramp above this is not followed on average (owner_real at 300 C/h: candle-to-T_cp leg ran at 0.75-0.8 of it; at 150 C/h it ran at 1.0) */
+#define AUTOTUNE_AZ_CLIMB_ATTAIN_C_PER_HR 195.0f /* the same for the climb T_cp -> T_test (Q4 duty cap and the detector's two 10 min windows: 0.65 of 300 C/h at 910 C) */
 #define AUTOTUNE_AZ_DWELL_EXPECTED_S 5400.0f    /* 90 min minimum dwell */
 #define AUTOTUNE_AZ_RELAY_EXPECTED_S 3600.0f
 #define AUTOTUNE_AZ_RUN_CAP_S (16.0f * 3600.0f) /* whole-run cap, and the estimate refusal bound (Q9) */
-#define AUTOTUNE_AZ_T_TEST_DEFAULT_FRACTION 0.85f /* of the lowest tuned zone max_temp_c */
+#define AUTOTUNE_AZ_ESTIMATE_SLACK_S 5400.0f    /* the START only: a start is refused when the estimate is over the cap by MORE than this (the start estimate runs up to +0.7 h long on the owner and stock kilns, +2 h on some M1 presets), and warned whenever it is over the cap at all. The checkpoint STOP decision does not use the re-fitted estimate: it is origin/dev's rule (az_ws_est_decision_s), no slack. */
+#define AUTOTUNE_AZ_ARRIVAL_BAND_C 100.0f           /* the climb runs at no more than the arrival rate over the last this many C below T_test */
+#define AUTOTUNE_AZ_ARRIVAL_RATE_C_PER_HR 150.0f
+#define AUTOTUNE_AZ_T_TEST_LOW_KILN_C 800.0f /* the default T_test is never under min(0.85 x max, this): 765 C on a 900 C kiln, 800 C on 1000 C, unchanged 910 C on 1300 C */
+#define AUTOTUNE_AZ_T_TEST_DEFAULT_FRACTION 0.70f /* of the lowest tuned zone max_temp_c (owner_real study 2026-12-20: 9.7-11.5 h on every owner variant and mismatch, completes where 0.85 fails) */
 #define AUTOTUNE_AZ_T_TEST_MARGIN_C 100.0f      /* every tuned zone must read below T_test - this (Q19) */
 #define AUTOTUNE_AZ_S8_MARGIN 0.8f              /* commanded rate must stay under this x an enabled S8 threshold */
 
 /* Expected total run time before heat (Q9): candle, ramp to T_cp, expected checkpoint hold, ramp to T_test, 90 min dwell,
  * 1 h relay. start_c is the coldest tuned reading; max_ramp_c_per_hr the smallest configured max_ramp (0 = none set). */
 float autotune_az_estimate_s(float start_c, float t_test_c, float max_ramp_c_per_hr);
+bool autotune_az_start_refused(float est_s); /* over the cap by more than the slack */
 #define AUTOTUNE_AZ_WARN_FRAC 0.85f /* AT-FIT (a): the start response warns when the predicted run time is at or over this fraction of the 16 h cap */
 /* AT-FIT (a): the predicted total run time: the estimate with its flat relay allowance replaced by the predicted relay time. Never a refusal. */
 float autotune_az_predicted_total_s(float est_s, uint32_t relay_need_s);
@@ -1343,6 +1356,7 @@ typedef struct az_ws {
     /* E3o: checkpoint plan input (delivered u_cp, or the commanded hold when a load cap holds delivery back) and the hand-over / relay state */
     double   u_plan[AAZ_MAX_ZONES];
     float    kiln_max_c;                   /* lowest tuned max_temp_c (az_launch) */
+    bool     t_test_defaulted;             /* T_test was the default (0 at the start): the kp x span bound then keeps its 0.85 x kiln max reference (origin/dev default) */
     uint8_t  rl_st, rl_claimed;            /* AZ_RL_*; bit k: slot k's zone, relay and heat claims are held */
     bool     rl_heat, rl_hi;               /* whole-board heat claim + K4 held; the high branch is driven */
     uint8_t  rl_inv[AAZ_MAX_ZONES];
@@ -1430,6 +1444,10 @@ void  az_ws_checkpoint(az_ws_t *w, bool converged, double run_est_s);
 bool  az_ws_rate_update(az_ws_t *w, bool ramp2);
 /* Remaining expected run time (Q9 phase table at the rates now set), for est_remaining_s. */
 float az_ws_est_remaining_s(const az_ws_t *w, float mean_reading_c, bool in_candle_hold, bool in_candle_ramp);
+double az_arrival_cap(double t_test_c, double tm, double rate); /* the climb rate at mean temperature tm */
+double az_ws_arrival_rate(const az_ws_t *w, double rate); /* the climb rate over the last 100 C below T_test */
+float autotune_az_default_t_test_c(float kiln_max); /* the default T_test of a kiln maximum */
+float az_ws_est_decision_s(const az_ws_t *w, float mean_c); /* the checkpoint stop decision (origin/dev rule) */
 /* Builds the bring-up profile and the executor config into the workspace. False (and a reason) when a zone has no max. */
 bool  az_ws_build(az_ws_t *w, uint8_t tuned_mask, char *err, size_t err_cap);
 
@@ -1499,6 +1517,9 @@ extern int az_rl_vf_last_slot;
 void az_result_build(az_ws_t *w, bool ok_result);
 uint32_t az_res_refusal(uint32_t az_flags, bool ok_result, bool op_stop);
 bool az_res_gains_ok(double kp, double ti_s, double l_s, double span_c);
+/* The L the Ti >= L bound is held against: NaN (no bound) for a FULL result whose L is the cold-start tangent (flag TANGENT_L: the tube lag at ambient, not the dead time at the test temperature), else the result's L. */
+double az_res_bound_l_s(const az_result_t *r);
+double az_res_bound_span_c(const az_ws_t *w); /* the span of the kp x span bound (see the definition) */
 /* The exit funnel and the abort helpers, shared with the relay file (autotune_engine_allzones.c). */
 void az_finish(az_ws_t *w, bool ok_result, const char *reason);
 void az_abort_zone(az_ws_t *w, const char *what, uint8_t zone);

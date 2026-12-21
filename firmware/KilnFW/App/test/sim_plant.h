@@ -369,6 +369,9 @@ typedef struct {
 
 void sim_kiln_reset(sim_kiln_state_t *state, sim_kiln_cfg_t *cfg);
 
+/* Study knob, default off (1, 1): total loss x (1 -> loss_hi from 900 to 1300 C), element power x (1 -> power_hi from 20 to 1300 C). Three-node zones only. */
+void sim_kiln_set_mismatch(float loss_hi, float power_hi);
+
 /* Injects (or with SIM_ZONE_FAULT_NONE, clears) a fault on one physical
  * zone, latching the current reading for TC_FROZEN. */
 void sim_kiln_inject_fault(sim_kiln_state_t *state, const sim_kiln_cfg_t *cfg, int zone, sim_zone_fault_t fault);

@@ -410,6 +410,24 @@ static void kahan_add(float *v, float *c, float d)
     *v = t;
 }
 
+
+/* owner_real plant-mismatch study (docs/sim/OWNER_REAL_PRESET.md phase 3), default off: the total loss to ambient is multiplied by a factor
+ * rising linearly from 1 at 900 C to g_mm_loss_hi at 1300 C (element temperature), and the element power falls linearly from 1 at 20 C to
+ * g_mm_pow_hi at 1300 C. 1.0 / 1.0 = the unmodified plant (bit-identical path). */
+static float g_mm_loss_hi = 1.0f, g_mm_pow_hi = 1.0f;
+void sim_kiln_set_mismatch(float loss_hi, float power_hi) { g_mm_loss_hi = loss_hi > 0.0f ? loss_hi : 1.0f, g_mm_pow_hi = power_hi > 0.0f ? power_hi : 1.0f; }
+static double mm_loss_mult(double t)
+{
+    double x = (t - 900.0) / 400.0;
+    x = x < 0.0 ? 0.0 : (x > 1.0 ? 1.0 : x);
+    return 1.0 + ((double)g_mm_loss_hi - 1.0) * x;
+}
+static double mm_pow_mult(double t)
+{
+    double x = (t - 20.0) / 1280.0;
+    x = x < 0.0 ? 0.0 : (x > 1.0 ? 1.0 : x);
+    return 1.0 + ((double)g_mm_pow_hi - 1.0) * x;
+}
 static void sim_kiln_thermal_step(sim_kiln_state_t *state, const sim_kiln_cfg_t *cfg, const float *duty, float dt_s);
 static void sim_kiln_sensor_step(sim_kiln_state_t *state, const sim_kiln_cfg_t *cfg, float dt_s);
 
@@ -536,6 +554,11 @@ static void sim_kiln_thermal_step(sim_kiln_state_t *state, const sim_kiln_cfg_t 
             float own_adj_w = 0.0f;
             if (state->weak_fraction[i] != 1.0f) own_adj_w += (state->weak_fraction[i] - 1.0f) * u * p->heater_power_w;
             if (cfg->supply_walk_amp > 0.0f) own_adj_w += (state->supply_mult - 1.0f) * (u * p->heater_power_w + own_adj_w);
+            if (g_mm_loss_hi != 1.0f || g_mm_pow_hi != 1.0f) {
+                const double lossest = (double)rad_w + (double)p->g_ea_w_per_c * (double)(t_i - p->ambient_c) + (double)p->g_la_w_per_c * (double)(state->zone[i].load_c - p->ambient_c);
+                extra_loss_w += (float)((mm_loss_mult((double)t_i) - 1.0) * lossest);
+                own_adj_w += (float)((mm_pow_mult((double)t_i) - 1.0) * (double)u * (double)p->heater_power_w);
+            }
             three_node_deltas(&state->zone[i], p, u, power_couple_w - rad_w - extra_loss_w + own_adj_w, dt_s,
                               &d_temp_c[i], &d_load_c[i], &d_sens_c[i]);
         } else {
@@ -670,8 +693,10 @@ static double gt_net_w(const sim_kiln_cfg_t *cfg, const sim_kiln_state_t *state,
             net += (double)cfg->coupling_w_per_c[i][j] * (double)gt_eff_duty(state, duty, j) * m;
         }
     }
-    net -= gt_lin_loss(cfg, i) * (t[i] - (double)p->ambient_c);
-    net -= gt_rad(cfg, i, t[i]);
+    if (g_mm_pow_hi != 1.0f) net += (mm_pow_mult(t[i]) - 1.0) * (double)gt_eff_duty(state, duty, i) * (double)p->heater_power_w * m;
+    double loss = gt_lin_loss(cfg, i) * (t[i] - (double)p->ambient_c) + gt_rad(cfg, i, t[i]);
+    if (g_mm_loss_hi != 1.0f) loss *= mm_loss_mult(t[i]);
+    net -= loss;
     return net;
 }
 

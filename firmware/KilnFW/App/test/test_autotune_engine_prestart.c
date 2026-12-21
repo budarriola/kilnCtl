@@ -27,6 +27,7 @@
 #include <math.h>
 #include <stdbool.h>
 #include <stdint.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "test_common.h"
@@ -8992,7 +8993,7 @@ static void test_az_prestart_refusals(void)
 
     /* Q9: the estimate counts expected phase times */
     float e = autotune_az_estimate_s(20.0f, 1105.0f, 0.0f);
-    TEST_CHECK(fabsf(e - 43440.0f) <= 2.0f, "Q9: 20 -> 1105 C at 150 C/h expects exactly 43440 s (candle 8100 + ramp 17130 + checkpoint 2700 + climb 6510 + dwell 5400 + relay 3600)");
+    TEST_CHECK(fabsf(e - 46740.0f) <= 2.0f, "Q9: 20 -> 1105 C at the 150 C/h fallback expects exactly 46740 s (candle 8100 + ramp 17130 + checkpoint 3300 + climb 6510 + settle 2700 + dwell 5400 + relay 3600; was 43440 s before the 2026-12-20 estimate refit)");
     az_reset();
     s_stub_get_max_ramp_value = 20.0f;
     az_expect_refused(0.0f, "over the 16 h limit", "estimate over 16 h");
@@ -9002,6 +9003,33 @@ static void test_az_prestart_refusals(void)
                "an expected total under 16 h passes even with a slow max_ramp");
     TEST_CHECK(autotune_az_estimate_s(300.0f, 1000.0f, 0.0f) < autotune_az_estimate_s(20.0f, 1000.0f, 0.0f),
                "a warm start skips the candle and costs less");
+    {   /* ATTIME 2026-12-20: the estimate may over-predict (up to AUTOTUNE_AZ_ESTIMATE_SLACK_S), so the start is refused only when it is over the cap by MORE than the slack */
+        const float ch0 = s_stub_ch0_temp_c;
+        float r_cap = 0.0f, r_slack = 0.0f;
+        for (float r = 100.0f; r > 5.0f && r_slack == 0.0f; r -= 0.25f) {
+            const float est = autotune_az_estimate_s(ch0, 500.0f, r);
+            if (r_cap == 0.0f && est > AUTOTUNE_AZ_RUN_CAP_S) r_cap = r;
+            if (est > AUTOTUNE_AZ_RUN_CAP_S + AUTOTUNE_AZ_ESTIMATE_SLACK_S) r_slack = r;
+        }
+        TEST_CHECK(r_cap > 0.0f && r_slack > 0.0f && r_slack < r_cap, "ATTIME: the estimate scan finds a ramp rate over the cap and a slower one over the cap plus the slack");
+        az_reset();
+        s_stub_get_max_ramp_value = r_cap; /* estimate just over 16 h, within the slack: the start goes through to the launch (the stub refuses it there) */
+        TEST_CHECK(!autotune_engine_run_all(500.0f, err, sizeof(err)) && strstr(err, "not available") != NULL && strstr(err, "over the 16 h limit") == NULL,
+                   "ATTIME: an estimate over 16 h but within the 1.5 h slack is not refused on the estimate");
+        az_reset();
+        s_stub_get_max_ramp_value = r_slack;
+        TEST_CHECK(!autotune_engine_run_all(500.0f, err, sizeof(err)) && strstr(err, "over the 16 h limit") != NULL,
+                   "ATTIME: an estimate over 16 h plus the slack is refused");
+        az_reset();
+    }
+    {   /* ATTIME 2026-12-20: the refit estimate at the owner's wizard ramp (300 C/h): T_test 910 (0.70 x 1300), start 19 C = candle 7860 + ramp 568.75 C / 240 C/h + checkpoint 3300 + climb 121.25 C / 195 C/h + the last 100 C at 150 C/h + settle 2700 + dwell 5400 + relay 3600 */
+        const float tt = 0.70f * 1300.0f, tcp = 19.0f + 0.75f * (tt - 19.0f);
+        const float want = (120.0f - 19.0f) / 80.0f * 3600.0f + 3600.0f + (tcp - 120.0f) / 240.0f * 3600.0f + 3300.0f + ((tt - tcp) - 100.0f) / 195.0f * 3600.0f + 100.0f / 150.0f * 3600.0f + 2700.0f + 5400.0f + 3600.0f;
+        const float got = autotune_az_estimate_s(19.0f, tt, 300.0f);
+        TEST_CHECK(fabsf(got - want) < 2.0f && got > 9.5f * 3600.0f && got < 10.5f * 3600.0f, "ATTIME: start estimate for 19 -> 910 C at 300 C/h is about 9.9 h (owner_real runs 9.7-10.2 h, stock 9.3-9.4 h)");
+        TEST_CHECK(autotune_az_estimate_s(19.0f, tt, 300.0f) < 16.0f * 3600.0f && autotune_az_estimate_s(19.0f, tt, 150.0f) < 14.0f * 3600.0f && autotune_az_estimate_s(19.0f, tt, 150.0f) > autotune_az_estimate_s(19.0f, tt, 300.0f),
+                   "ATTIME: no estimate over the 16 h refusal bound for the owner's 300 C/h or the 150 C/h fallback, and the slower ramp costs more");
+    }
 
     /* feasibility */
     k_start();
@@ -9019,8 +9047,8 @@ static void test_az_prestart_refusals(void)
     /* S8: commanded rate over 0.8 x an enabled threshold */
     az_reset();
     s_az_s8_set = true;
-    s_az_s8_c_per_min = 3.0f; /* 150 C/h = 2.5 C/min > 2.4 */
-    az_expect_refused(0.0f, "S8 rate limit 3.00 C/min", "S8 limit");
+    s_az_s8_c_per_min = 3.0f; /* 150 C/h = 2.5 C/min > 2.4: the ramp is clamped to 144 C/h, the start is not refused (it reaches the stub executor) */
+    TEST_CHECK(!autotune_engine_run_all(0.0f, err, sizeof(err)) && strstr(err, "not available") != NULL && strstr(err, "S8") == NULL, "S8 limit: the autotune ramp is clamped to the S8 allowance, the start is not refused for it");
     s_az_s8_c_per_min = 4.0f;
     TEST_CHECK(!autotune_engine_run_all(0.0f, err, sizeof(err)) && strstr(err, "not available") != NULL, "a roomy S8 limit passes");
     s_az_s8_c_per_min = 0.0f; /* disabled */
@@ -9075,8 +9103,8 @@ static void test_az_refusals_in_fahrenheit(void)
     s_az_s8_set = true;
     s_az_s8_c_per_min = 3.0f;
     memset(err, 0, sizeof(err));
-    TEST_CHECK(!autotune_engine_run_all(0.0f, err, sizeof(err)) && strstr(err, "F/min") != NULL && strchr(err, 'C') == NULL,
-               "the S8 rate refusal is in F/min");
+    TEST_CHECK(!autotune_engine_run_all(0.0f, err, sizeof(err)) && strstr(err, "S8") == NULL && strstr(err, "not available") != NULL,
+               "a binding S8 limit clamps the ramp instead of refusing the start (also in F)");
     k_start();
     unit_pref_fake_set(UNIT_PREF_FAHRENHEIT);
     s_az_feas_zone = 0;
@@ -9199,17 +9227,17 @@ static void test_az_probe_fields_are_per_zone(void)
 
 static void test_az_default_t_test_and_order(void)
 {
-    TEST_SECTION("E3f: default T_test = 0.85 x lowest tuned max_temp_c; only 0 is default; refusal order");
+    TEST_SECTION("E3f: default T_test = 0.70 x lowest tuned max_temp_c; only 0 is default; refusal order");
     char err[200] = {0};
-    /* max_temp 1300 / 1000 / 1300: default T_test = 850, so the Q19 line is 750 */
+    /* max_temp 1300 / 1000 / 1300: default T_test = max(0.70 x 1000, min(0.85 x 1000, 800)) = 800, so the Q19 line is 700 */
     az_reset();
     s_stub_max_temp_z[0] = 1300.0f; s_stub_max_temp_z[1] = 1000.0f; s_stub_max_temp_z[2] = 1300.0f;
-    s_stub_extra_ch_temp_c[2] = 751.0f;
-    az_expect_refused(0.0f, "T_test - 100C (750.0C)", "751 C is at or above 0.85 x lowest max - 100");
-    s_stub_extra_ch_temp_c[2] = 749.0f;
+    s_stub_extra_ch_temp_c[2] = 701.0f;
+    az_expect_refused(0.0f, "T_test - 100C (700.0C)", "701 C is at or above the default T_test (800 C on a 1000 C kiln) - 100");
+    s_stub_extra_ch_temp_c[2] = 699.0f;
     reset_at_exec_stub();
     s_stub_at_run_ok = true;
-    TEST_CHECK(autotune_engine_run_all(0.0f, err, sizeof(err)), "749 C passes (the run starts)");
+    TEST_CHECK(autotune_engine_run_all(0.0f, err, sizeof(err)), "699 C passes (the run starts)");
 
     az_reset();
     az_expect_refused(-5.0f, "must be positive", "a negative T_test is refused, not defaulted");
@@ -9249,9 +9277,16 @@ static void k_start(void)
     s_stub_at_run_ok = true;
 }
 
+/* The E3k..E3o cases below feed readings at 1105 C (the T_test the engine defaulted to at 0.85 of the 1300 C stub max): k_run_all keeps that nominal for a 0 request.
+ * The default itself (0.70 x the lowest tuned max_temp_c since 2026-12-20) is run through k_run_default. */
+#define K_TT_NOMINAL_C 1105.0f
+static bool k_run_default(char *err, size_t cap)
+{
+    return autotune_engine_run_all(0.0f, err, cap);
+}
 static bool k_run_all(float t_test_c, char *err, size_t cap)
 {
-    return autotune_engine_run_all(t_test_c, err, cap);
+    return autotune_engine_run_all(t_test_c == 0.0f ? K_TT_NOMINAL_C : t_test_c, err, cap);
 }
 
 /* One 10 s executor sample (10 ticks) for the three zones with their own reading, commanded duty and delivered duty (dithered on-ticks). */
@@ -9300,7 +9335,7 @@ static void test_e3k_start_and_schedule(void)
     char err[200] = {0};
     k_start();
     const int writes0 = s_zones_write_total;
-    TEST_CHECK(k_run_all(0.0f, err, sizeof(err)), "a clean start succeeds");
+    TEST_CHECK(k_run_default(err, sizeof(err)), "a clean start succeeds");
     TEST_CHECK(s_stub_at_run_calls == 1 && k_running() && s_at.scope == AUTOTUNE_SCOPE_ALL && s_at.method == AUTOTUNE_METHOD_ALLZONES &&
                    s_at.az_tuned_mask == 0x07 && s_at.az_started && s_at.az_ws != NULL && s_at.az_phase == AUTOTUNE_AZ_BRINGUP,
                "state ALLZONES, scope ALL, all three zones, executor started, workspace owned");
@@ -9309,12 +9344,30 @@ static void test_e3k_start_and_schedule(void)
     TEST_CHECK(p->segment_count == 3 && p->zone_mask == 0x07, "candle + T_cp + T_test segments, every tuned zone");
     TEST_CHECK(p->segments[0].target_c == 120.0f && p->segments[0].ramp_c_per_hr == 80.0f && p->segments[0].dwell_min == 60u,
                "candle: 120 C at 80 C/h, 1 h hold");
-    const float t_cp = 25.0f + 0.75f * (1105.0f - 25.0f);
+    TEST_CHECK(fabsf(autotune_az_default_t_test_c(900.0f) - 765.0f) < 0.01f && fabsf(autotune_az_default_t_test_c(800.0f) - 680.0f) < 0.01f && fabsf(autotune_az_default_t_test_c(1000.0f) - 800.0f) < 0.01f &&
+                   fabsf(autotune_az_default_t_test_c(1300.0f) - 910.0f) < 0.01f && fabsf(autotune_az_default_t_test_c(1200.0f) - 840.0f) < 0.01f,
+               "ATTIME: default T_test = max(0.70 x max, min(0.85 x max, 800 C)): 765 on 900 C, 680 on 800, 800 on 1000, 910 on 1300, 840 on 1200");
+    {   /* ATTIME: the arrival rate: the last 100 C below T_test run at no more than 150 C/h, the bulk of the climb at the commanded rate */
+        az_ws_t *aw = (az_ws_t *)calloc(1, sizeof(*aw));
+        TEST_CHECK(aw != NULL, "arrival-rate fixture allocated");
+        if (aw != NULL) {
+            aw->nz = 3; aw->t_test_c = 680.0f;
+            for (int z = 0; z < 3; z++) aw->s_t[z] = 579.0f; /* 101 C below */
+            TEST_CHECK(fabs(az_ws_arrival_rate(aw, 300.0) - 300.0) < 1e-9, "ATTIME: 101 C below T_test the commanded 300 C/h stays");
+            for (int z = 0; z < 3; z++) aw->s_t[z] = 580.0f; /* exactly 100 C below */
+            TEST_CHECK(fabs(az_ws_arrival_rate(aw, 300.0) - 150.0) < 1e-9, "ATTIME: 100 C below T_test the climb is capped at 150 C/h");
+            for (int z = 0; z < 3; z++) aw->s_t[z] = 670.0f;
+            TEST_CHECK(fabs(az_ws_arrival_rate(aw, 300.0) - 150.0) < 1e-9 && fabs(az_ws_arrival_rate(aw, 90.0) - 90.0) < 1e-9, "ATTIME: near T_test 300 -> 150, and a rate already under 150 is not raised");
+            free(aw);
+        }
+    }
+    const float t_tt = AUTOTUNE_AZ_T_TEST_DEFAULT_FRACTION * 1300.0f;
+    const float t_cp = 25.0f + 0.75f * (t_tt - 25.0f);
     TEST_CHECK(fabsf(p->segments[1].target_c - t_cp) < 0.01f && p->segments[1].ramp_c_per_hr == 150.0f &&
                    p->segments[1].dwell_min == PROFILE_EXEC_AT_OPEN_DWELL_MIN,
                "T_cp = T_start + 0.75 (T_test - T_start) at 150 C/h with an open-ended hold");
-    TEST_CHECK(p->segments[2].target_c == 1105.0f && p->segments[2].ramp_c_per_hr == 150.0f && p->segments[2].dwell_min == PROFILE_EXEC_AT_OPEN_DWELL_MIN,
-               "nominal T_test (85 % of 1300 C), open-ended hold (E3l: the engine ends the climb by hold-now at the nominal or at the fired reading)");
+    TEST_CHECK(fabsf(p->segments[2].target_c - t_tt) < 0.01f && p->segments[2].ramp_c_per_hr == 150.0f && p->segments[2].dwell_min == PROFILE_EXEC_AT_OPEN_DWELL_MIN,
+               "default T_test (70 % of 1300 C, AUTOTUNE_AZ_T_TEST_DEFAULT_FRACTION), open-ended hold (E3l: the engine ends the climb by hold-now at the nominal or at the fired reading)");
     for (int z = 0; z < 3; z++) {
         TEST_CHECK(s_stub_at_cfg.zone[z].bootstrap && s_stub_at_cfg.zone[z].kp == boot_pi_start_kp(1300.0f) &&
                        s_stub_at_cfg.zone[z].pid_range_c == boot_pi_range_c(1300.0f),
@@ -9339,8 +9392,8 @@ static void test_e3k_start_and_schedule(void)
     s_stub_ch0_temp_c = 300.0f;
     s_stub_extra_ch_temp_c[1] = 300.0f;
     s_stub_extra_ch_temp_c[2] = 300.0f;
-    TEST_CHECK(k_run_all(0.0f, err, sizeof(err)) && s_stub_at_prof.segment_count == 2 &&
-                   fabsf(s_stub_at_prof.segments[0].target_c - (300.0f + 0.75f * 805.0f)) < 0.01f,
+    TEST_CHECK(k_run_default(err, sizeof(err)) && s_stub_at_prof.segment_count == 2 &&
+                   fabsf(s_stub_at_prof.segments[0].target_c - (300.0f + 0.75f * (AUTOTUNE_AZ_T_TEST_DEFAULT_FRACTION * 1300.0f - 300.0f))) < 0.01f,
                "start above the candle temperature: no candle segment");
     k_start();
     TEST_CHECK(k_run_all(150.0f, err, sizeof(err)) && s_stub_at_prof.segment_count == 2 && s_stub_at_prof.segments[0].target_c == 120.0f &&
@@ -9351,7 +9404,20 @@ static void test_e3k_start_and_schedule(void)
     s_stub_get_max_ramp_value = 60.0f;
     TEST_CHECK(k_run_all(500.0f, err, sizeof(err)) && s_stub_at_prof.segments[0].ramp_c_per_hr == 60.0f &&
                    s_stub_at_prof.segments[1].ramp_c_per_hr == 60.0f && s_stub_at_prof.segments[2].ramp_c_per_hr == 60.0f,
-               "the commanded rate is min(150, max_ramp) on the candle too");
+               "a wizard max_ramp of 60 is the commanded rate; the candle is min(80, rate) (here 60)");
+    s_stub_get_max_ramp_value = 0.0f;
+    {   /* ATTIME 2026-12-20: the ramp follows the wizard's maximum ramp rate; absent or implausible falls back to 150 C/h */
+        const float cases[][2] = {{300.0f, 300.0f}, {240.0f, 240.0f}, {600.0f, 600.0f}, {0.0f, 150.0f}, {-5.0f, 150.0f}, {601.0f, 600.0f}, {1000.0f, 600.0f}, {1001.0f, 150.0f}, {5000.0f, 150.0f}, {NAN, 150.0f}};
+        bool ok = true;
+        for (unsigned i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+            k_start();
+            s_stub_get_max_ramp_value = cases[i][0];
+            ok = ok && k_run_all(1105.0f, err, sizeof(err)) && s_stub_at_prof.segments[0].ramp_c_per_hr == 80.0f && s_stub_at_prof.segments[1].ramp_c_per_hr == cases[i][1] &&
+                 s_stub_at_prof.segments[2].ramp_c_per_hr == cases[i][1] && autotune_az_ramp_rate_c_per_hr(cases[i][0]) == cases[i][1];
+        }
+        TEST_CHECK(ok, "ATTIME: the all-zones ramp follows the wizard max_ramp (300 -> 300, 600 -> 600); 601-1000 is clamped to 600; 0, negative, NaN, over 1000 -> the 150 C/h fallback; the candle stays 80 C/h");
+        s_stub_get_max_ramp_value = 0.0f;
+    }
 
     /* the executor refuses: nothing stays claimed */
     k_start();
@@ -9369,6 +9435,55 @@ static void test_e3k_start_and_schedule(void)
     TEST_CHECK(!k_run_all(0.0f, err, sizeof(err)) && strstr(err, "memory") != NULL && s_stub_at_run_calls == 0 && s_at.state == AUTOTUNE_ENGINE_IDLE,
                "no workspace: refused before the executor is started (Q10)");
     heap_caps_malloc_test_set_fail_spiram(false);
+    az_reset();
+    {   /* ATTIME review: the arrival cap reads the MEAN of the zones (neither the hottest nor the coldest) */
+        az_ws_t *aw = (az_ws_t *)calloc(1, sizeof(*aw));
+        TEST_CHECK(aw != NULL, "arrival mean fixture allocated");
+        if (aw != NULL) {
+            aw->nz = 3; aw->t_test_c = 680.0f;
+            aw->s_t[0] = 560.0f; aw->s_t[1] = 600.0f; aw->s_t[2] = 700.0f; /* mean 620: 60 C below T_test, the coldest 120 C below, the hottest above */
+            TEST_CHECK(fabs(az_ws_arrival_rate(aw, 300.0) - 150.0) < 1e-9, "ATTIME: mean 60 C below T_test caps the climb although the coldest zone is 120 C below");
+            aw->s_t[0] = 500.0f; aw->s_t[1] = 520.0f; aw->s_t[2] = 600.0f; /* mean 540: 140 C below, the hottest 80 C below */
+            TEST_CHECK(fabs(az_ws_arrival_rate(aw, 300.0) - 300.0) < 1e-9, "ATTIME: mean 140 C below T_test does not cap although the hottest zone is 80 C below");
+            /* the kp x span reference: a defaulted T_test keeps dev's 0.85 x kiln max, an explicit one its own span */
+            aw->kiln_max_c = 1300.0f; aw->t_amb_c = 25.0f;
+            aw->t_test_c = 910.0f; aw->t_test_defaulted = true;
+            TEST_CHECK(fabs(az_res_bound_span_c(aw) - (0.85 * 1300.0 - 25.0)) < 1e-6, "ATTIME: a defaulted T_test 910 on a 1300 C kiln keeps dev's span (0.85 x max - ambient)");
+            aw->t_test_c = 700.0f; aw->t_test_defaulted = false;
+            TEST_CHECK(fabs(az_res_bound_span_c(aw) - (700.0 - 25.0)) < 1e-6, "ATTIME: an explicit T_test 700 uses its own span (dev's Kp limit)");
+            aw->t_test_c = 1200.0f;
+            TEST_CHECK(fabs(az_res_bound_span_c(aw) - (1200.0 - 25.0)) < 1e-6, "ATTIME: an explicit T_test over 0.85 x max keeps its own span too");
+            free(aw);
+        }
+    }
+    {   /* ATTIME review: the start refusal slack is a strict greater-than, the over-cap warning says what it says */
+        const float cap = AUTOTUNE_AZ_RUN_CAP_S, slk = AUTOTUNE_AZ_ESTIMATE_SLACK_S;
+        TEST_CHECK(!autotune_az_start_refused(cap) && !autotune_az_start_refused(cap + slk) && autotune_az_start_refused(cap + slk + 1.0f),
+                   "ATTIME: exactly cap + 1.5 h is accepted, one second more is refused");
+        char wtxt[240];
+        TEST_CHECK(autotune_az_start_warning(cap + 1800.0f, wtxt, sizeof(wtxt)) && strstr(wtxt, "over the 16 h limit") != NULL && strstr(wtxt, "may reach the 16 h limit before the relay step") != NULL &&
+                       strstr(wtxt, "checkpoint") == NULL,
+                   "ATTIME: an estimate over the cap warns in words and does not promise a checkpoint stop");
+        TEST_CHECK(autotune_az_start_warning(0.9f * cap, wtxt, sizeof(wtxt)) && strstr(wtxt, "or more of the 16 h limit") != NULL && strstr(wtxt, "may reach") == NULL, "ATTIME: just under the cap the near-limit text is used");
+        TEST_CHECK(!autotune_az_start_warning(0.5f * cap, wtxt, sizeof(wtxt)) && wtxt[0] == '\0', "ATTIME: well under the cap there is no warning");
+    }
+    {   /* ATTIME review: the S8 clamp sweep: limits 1.0 to 14.9 C/min in 0.1 steps, a 600 C/h wizard ramp: every start is accepted and no commanded rate is over 0.8 x limit x 60 (one ulp allowed) */
+        bool ok = true;
+        for (int li = 10; li <= 149; li++) {
+            const float lim = (float)li / 10.0f;
+            const float allowed = 0.8f * lim * 60.0f * (1.0f + 1e-6f);
+            k_start();
+            s_stub_get_max_ramp_value = 600.0f;
+            s_az_s8_set = true;
+            s_az_s8_c_per_min = lim;
+            memset(err, 0, sizeof(err));
+            const bool started = k_run_all(400.0f, err, sizeof(err));
+            ok = ok && started && s_stub_at_prof.segments[1].ramp_c_per_hr <= allowed && s_stub_at_prof.segments[2].ramp_c_per_hr <= allowed && s_stub_at_prof.segments[0].ramp_c_per_hr <= allowed;
+        }
+        TEST_CHECK(ok, "ATTIME: S8 limits 1.0 to 14.9 C/min with a 600 C/h wizard ramp: every start is accepted and the commanded rate is at most 0.8 x limit x 60");
+        s_stub_get_max_ramp_value = 0.0f;
+        az_reset();
+    }
 }
 
 static void k_expect_ended(const char *label, autotune_engine_state_t st, const char *needle)
@@ -9672,6 +9787,35 @@ static void test_e3k_fit_unit(void)
     w.ph = AZ_P_CLIMB;
     const float e_climb = az_ws_est_remaining_s(&w, 835.0f, false, false);
     TEST_CHECK(e_ramp > e_climb && e_climb > 0.0f, "est_remaining_s shrinks as the phases pass");
+    {   /* ATTIME review: the three decision points of the live estimate that a mutation used to slip through */
+        w.kramp = 0.0; /* no ramp gain: the Q4 curve cap does not apply, only the attainable rates */
+        w.ph = AZ_P_SETTLE;
+        w.cp_done = true;
+        w.tau_climb_s = 4000.0f;
+        w.settle_n = 0;
+        const float s_start = az_ws_est_remaining_s(&w, 910.0f, false, false);
+        w.settle_n = (uint16_t)(600.0f / (float)AAZ_GB_SAMPLE_S);
+        const float s_later = az_ws_est_remaining_s(&w, 910.0f, false, false);
+        TEST_CHECK(fabsf((s_start - s_later) - 600.0f) < 1.0f, "est_remaining_s in the settle counts the settle time down (600 s of settle done = 600 s less)");
+        w.settle_n = 0;
+        w.tau_climb_s = 40000.0f;
+        const float s_slow = az_ws_est_remaining_s(&w, 910.0f, false, false);
+        TEST_CHECK(s_slow - s_start > 2600.0f && s_slow - s_start < 3000.0f, "the settle expectation follows the measured climb time constant (0.10 tau: 4000 s against the 1200 s floor)");
+        w.tau_climb_s = 4000.0f;
+        w.ph = AZ_P_CLIMB;
+        w.cp_done = false;
+        w.rate_c_per_hr = 300.0f;
+        const float c300 = az_ws_est_remaining_s(&w, 835.0f, false, false);
+        w.rate_c_per_hr = 195.0f;
+        const float c195 = az_ws_est_remaining_s(&w, 835.0f, false, false);
+        w.rate_c_per_hr = 100.0f;
+        const float c100 = az_ws_est_remaining_s(&w, 835.0f, false, false);
+        TEST_CHECK(fabsf(c300 - c195) < 1.0f && c100 > c195 + 600.0f, "before the checkpoint the climb leg is estimated at the attainable 195 C/h, not the commanded 300 (a slower commanded rate still counts)");
+        w.cp_done = true;
+        w.rate_c_per_hr = 300.0f;
+        const float c300d = az_ws_est_remaining_s(&w, 835.0f, false, false);
+        TEST_CHECK(c300d < c300 - 60.0f, "after the checkpoint the commanded rate (it carries the Q4 cap) is used as it is");
+    }
 }
 
 
@@ -11536,7 +11680,8 @@ static void test_atfit(void)
         s_az_feas_zone = 0;
         s_az_feas_verdict = PROFILE_SEG_UNREACHABLE;
         err[0] = '\0';
-        TEST_CHECK(!k_run_all(0.0f, err, sizeof(err)) && strstr(err, "S8 rate limit") != NULL, "AT-FIT feas: the S8 rate refusal still refuses");
+        TEST_CHECK(k_run_all(0.0f, err, sizeof(err)) && s_at.az_ws != NULL && s_at.az_ws->rate0_c_per_hr <= 144.01f && s_at.az_ws->rate0_c_per_hr > 100.0f,
+                   "AT-FIT feas: an S8 limit under the 150 C/h plan clamps the ramp to 0.8 x the limit (144 C/h), the guard stays protected, the start is accepted");
         k_start();
     }
     /* (b) the store limit follows the predicted relay time: 2 h up to 60 min of need, then 2 x need, never over 4 h */
@@ -12536,6 +12681,38 @@ static void test_e3p_result(void)
         TEST_CHECK(c->rs[1].kind == AUTOTUNE_AZ_RES_REFUSED && (c->rs[1].flags & AUTOTUNE_AZ_RF_NO_L) != 0u && e3p_gains_nan(&c->rs[1]), "L under the 30 s floor: REFUSED NO_L");
         s_e3p_l_ovr = 150.0;
         az_result_build(c, true);
+    }
+    {   /* ATTIME 2026-12-20: a FULL result whose L fell back to the cold tangent is not held to Ti >= L (the tangent is the tube lag at ambient); every other bound stays */
+        const double K = 2000.0, tau = 6000.0;
+        s_e3u_tan_ovr = 5000.0; /* far above the relay Ti (2.2 Tu) */
+        e3p_synth_relay(c, K, tau, 120.0, 0.54, 0.1, 1.0);
+        for (unsigned n = 0; n < AZ_RELAY_N; n++) c->rl_store[n][5 + 1] = 0.54f; /* zone 1's delivered duty never moved: no ultimate gain for it, so no relay-matched L (the fit falls back to the tangent) */
+        az_result_build(c, true);
+        for (int z = 0; z < 3; z++) printf("  ATTIME tangent FULL z%d: kind %u flags 0x%X l %.0f Kp %.5f Ti %.0f\n", z, (unsigned)c->rs[z].kind, (unsigned)c->rs[z].flags, (double)c->rs[z].l_s, (double)c->rs[z].kp, (double)c->rs[z].ti_s);
+        bool all_ok = true;
+        for (int z = 1; z < 2; z++) {
+            const az_result_t *r = &c->rs[z];
+            all_ok = all_ok && r->kind == AUTOTUNE_AZ_RES_FULL && (r->flags & AUTOTUNE_AZ_RF_TANGENT_L) != 0u && (r->flags & AUTOTUNE_AZ_RF_BOUNDS) == 0u && isfinite(r->kp) && r->kp > 0.0f &&
+                     isfinite(r->ti_s) && r->ti_s > 0.0f && (double)r->ti_s < (double)r->l_s;
+        }
+        TEST_CHECK(all_ok, "ATTIME: FULL with a tangent L above Ti: kept (not BOUNDS), gains stored, TANGENT_L flagged, Ti under the tangent L");
+        TEST_CHECK(isfinite(c->rs[1].ff_l_s) && (double)c->rs[1].ff_l_s >= 0.25 * (double)c->rs[1].l_s - 1.0 && (double)c->rs[1].ff_l_s <= 0.25 * (double)c->rs[1].l_s + 200.0, "ATTIME: FULL + TANGENT_L stores 0.25 x tangent (plus the heater window, under 200 s) as ff_l_s, not the raw tangent and not half of it");
+        s_e3u_tan_ovr = 0.0;
+    }
+    {   /* the L the bound uses: NaN only for a FULL tangent result */
+        az_result_t r;
+        memset(&r, 0, sizeof(r));
+        r.l_s = 500.0f;
+        r.kind = AUTOTUNE_AZ_RES_FULL;
+        r.flags = AUTOTUNE_AZ_RF_TANGENT_L;
+        TEST_CHECK(isnan(az_res_bound_l_s(&r)), "ATTIME: FULL + TANGENT_L: no Ti >= L bound (NaN)");
+        r.flags = 0u;
+        TEST_CHECK(az_res_bound_l_s(&r) == 500.0, "ATTIME: FULL with a relay-matched L: the bound keeps the result's L");
+        r.kind = AUTOTUNE_AZ_RES_SKIPPED;
+        r.flags = AUTOTUNE_AZ_RF_TANGENT_L;
+        TEST_CHECK(az_res_bound_l_s(&r) == 500.0, "ATTIME: a no-relay (SKIPPED / QUICK) result keeps the bound whatever its L source");
+        const double span = 1000.0;
+        TEST_CHECK(!az_res_gains_ok(0.004, 300.0, 549.0, span) && az_res_gains_ok(0.004, 300.0, (double)NAN, span), "ATTIME: Ti 300 s against L 549 s is refused, with no L it passes (the bound itself is unchanged)");
     }
     free(c);
     const uint32_t quick_cases[] = {AUTOTUNE_AZ_FLAG_RELAY_BLOCKED, AUTOTUNE_AZ_FLAG_RELAY_SHORT, 0u};

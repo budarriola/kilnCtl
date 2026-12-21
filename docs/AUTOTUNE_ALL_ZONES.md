@@ -320,11 +320,11 @@ tiny. The size sweep (S1 generator, S4 gate) proves this over the whole range.
    stop for a dead or very weak zone: every option stalls on the ramp lock until the 3x timeout. The gain adaptation
    beyond A (owner decision B) is measured in section 11. The schedule:
    - **Candle.** 80 C/h to 120 C, then hold 60 min. Skipped when every tuned zone is above 120 C.
-   - **Ramp** at `min(150 C/h, every tuned zone's max_ramp)`, and the achievable rate from k' with
+   - **Ramp** at the smallest tuned zone's wizard `max_ramp` (ATTIME 2026-12-20: it used to be `min(150 C/h, max_ramp)`; 150 C/h is now only the fallback when no tuned zone has a plausible max_ramp, 0 < max_ramp <= 600), and the achievable rate from k' with
      margin if the owner agrees (section 12, Q3). No slow-down at 573 C.
-   - **Checkpoint** at `T_cp = T_amb + f (T_test - T_amb)`, f = 0.75 by default (834 C on a 1300 C
-     kiln). Skipped when `T_cp` is within 100 C of the candle or of the start temperature.
-   - **Ramp** on toward the nominal `T_test` (default 85% of the kiln max temperature, the lowest tuned zone's
+   - **Checkpoint** at `T_cp = T_amb + f (T_test - T_amb)`, f = 0.75 by default (689 C at the default T_test of 910 C on a 1300 C
+     kiln from 25 C; 834 C when T_test is 1105 C). Skipped when `T_cp` is within 100 C of the candle or of the start temperature.
+   - **Ramp** on toward the nominal `T_test` (default 70% of the kiln max temperature since ATTIME 2026-12-20, was 85%; the lowest tuned zone's
      `max_temp_c`) and **find it while climbing** (owner 2026-12-14, section 11): the first zone whose power headroom runs
      out ends the climb, judged by the online two-node grey-box detector (b') (owner 2026-12-14, section 11, "S2c"), the reading
      of that zone is `T_test`; then **dwell** (step 2).
@@ -400,7 +400,7 @@ tiny. The size sweep (S1 generator, S4 gate) proves this over the whole range.
 | Step | Time |
 |---|---|
 | Candle (to 120 C at 80 C/h, hold 60 min) | about 2.3 h |
-| Ramp 120 to 834 C at 150 C/h | about 4.8 h |
+| Ramp 120 to 834 C at 150 C/h (fallback ramp; at the owner's 300 C/h and T_test 910 C the owner_real kilns take about 2.5 h from 120 C to T_cp 689 C, 4.8 h with the candle) | about 4.8 h |
 | Checkpoint hold | 0.5-0.75 h |
 | Ramp 834 to 1105 C | about 1.8 h, plus 0.5-1.5 h stretch near the top |
 | Dwell | 1.5-4 h |
@@ -1120,16 +1120,16 @@ guard 3 on small fast kilns) are counted in E3q; the candle guard 3 belongs with
 
 ## 11. Owner decisions 2026-12-13
 
-1. **`T_test`.** Default 85% of the kiln max temperature, which is the lowest tuned zone's
-   `max_temp_c`. Editable. Refused above the kiln max temperature, which is not the Pico shutdown
+1. **`T_test`.** Default max(70% of the kiln max temperature, min(85% of it, 800 C)), the kiln max being the lowest tuned zone's
+   `max_temp_c` (910 C on 1300 C, 765 C on 900 C, 800 C on 1000 C). Editable. Refused above the kiln max temperature, which is not the Pico shutdown
    ceiling. The 85% consequences are in section 2.1.
 2. **Warm-up.**
    - candle at 80 C/h to 120 C, hold 60 min
-   - then 150 C/h, or the slowest tuned zone's max_ramp if lower
+   - then the slowest tuned zone's wizard max_ramp (150 C/h when none is plausible; ATTIME 2026-12-20, was `min(150, max_ramp)`)
    - no slow-down at 573 C
    - all values editable
-3. **Run cap.** 16 h. The estimate is shown at start, and the run is refused when the estimate is over
-   the cap.
+3. **Run cap.** 16 h. The estimate is shown at start; the run is refused when the estimate is over
+   the cap by more than 1.5 h, and a plain warning is shown whenever it is over the cap at all.
 4. **Full mode (coupling matrix)** is built only if the S4 build gate proves it.
 5. **Vents, fans and aux outputs.** Optional, default off. A start-card option leaves them on their
    normal rules, and the result is then flagged.
@@ -1603,3 +1603,5 @@ Both columns: metrics and the sim's guard copy read the MEASURED reading with th
 No accepted result over-fires more than before. Open (not caused by this change, present before and after): with a configured tau the bring-up mirror guard (g1/g3) aborts `big_dead_time_x2` and `size_20min_1z` (5 of 5) and, at 60 / 2 s, every quick-set preset; the E3q shift bounds are pinned for tau 0 and are not re-derived here. Models do not yet record the tau they were identified with (the zones-config version bump and the "model measured with a different lag setting" readiness warning are NOT part of this commit).
 
 **Identification and heat-work readers (A1/A2/L4, 2026-12-19).** Measured series (`actual_cal_c`): the autotune snapshot `reading_c` (all-zones fit, bootstrap k' and `l_meas`, cold tangent L), the bootstrap PI wire (`at_bp_pre_tick`), `adaptive_tune_zone_tick`, the witness first reading and hot-start test, heat-work (`heatwork_accumulate`, running and cooling tail) and its `peak_c`, the dwell credit (`ramp_assist_dwell_credit_tick`), the all-zones relay phase and the single-zone engine (raw + offset). Compensated series (`actual_c`, a control input): PID, feed-forward, ramp lock and stretch, arrival/settle logic, the thermal guards (which also get the lead separately), firing stats and the firing shadow score. Readers that PAIR the two and are therefore slightly inconsistent while a tube lag is configured: the witness snapshot `mean_c` (compensated temperature next to measured heat-work) and the weak-release `start_c` (compensated). They are left as they are on purpose (their consumers compare against other compensated control values); the lead is a few C at ramp rates and zero at a hold. Witness offsets learned on a tubed zone before this change used the compensated heat-work series: the meaning hash carries a salt for `tc_sheath_tau_s > 0`, so they are dropped on tubed zones only. A finished-but-not-accepted all-zones result saved by an older build is dropped too (`AZ_PERSIST_VERSION` 3).
+
+**ATTIME as built (2026-12-20, package `attime`; study `docs/sim/OWNER_REAL_PRESET.md`).** The all-zones autotune on the owner's kiln (3 zones, tubed thermocouples, wizard max ramp 300 C/h) used to end at 15.5-16 h (cap). Now 9.7-10.2 h on the three owner_real variants. (1) The ramp (candle excepted) follows the smallest tuned zone's wizard `max_ramp` (`autotune_az_ramp_rate_c_per_hr`): 601..1000 clamps to 600, a value that is absent, <= 0, NaN or over 1000 falls back to 150 C/h. The S8 start check clamps the autotune ramp to 0.8 x the S8 limit instead of refusing (`az_clamp_ramp_to_s8`). (2) The default T_test is max(0.70 x max, min(0.85 x max, 800 C)) (`autotune_az_default_t_test_c`; was 0.85 x max): 910 C on the owner's 1300 C kiln, 765 C on a 900 C kiln (630 C refused every zone of the 900 C small_tau60_pwr1p5 kiln: no dwell result), 800 C on a 1000 C kiln; an explicit T_test is unchanged; the `kp*span` bound keeps its old 0.85 x kiln max reference. (3) `az_res_bound_l_s`: a FULL result whose L is the cold tangent (TANGENT_L) is not held to `Ti >= L`; the other bounds are unchanged. Its `ff_l_s` (feed-forward dead time) stores 0.25 x the tangent (plus the heater window), not the raw tangent (bias 1.0 slow row: ff_l 609/637 s -> 197/204 s, firmware offsets unchanged within 0.02 cone). (4) No refusal of a no-relay result for its Ti (the 3000 s rule was withdrawn). When a run ends Accept-blocked with REF_LOOP_WEAK the dashboard says what happened (relay done but fit failed, skipped for time, over the limit) and what to do. (5) Estimates: start = candle + (T_cp - 120)/min(rate, 240) + checkpoint 3300 s + (T_test - T_cp)/min(rate, 195) + settle 2700 s + dwell 5400 s + relay 3600 s: 9.94 h for the owner kiln (9.7-10.2 h measured). The live estimate counts the settle down, uses the attainable 195 C/h for the climb before the checkpoint and the commanded rate after it, and once the checkpoint fitted tau uses a settle of 0.10 x tau_climb (1200..10800 s) and the Q4 curve cap rate (`az_ws_cap_rate_at`, summed over 8 slices). The live estimate can jump up at the checkpoint (+0.6 h owner nominal, up to +2.3 h); that is the measured tau replacing the start guess, not a fault. (6) The start is refused only when the estimate exceeds the 16 h cap by more than `AUTOTUNE_AZ_ESTIMATE_SLACK_S` (5400 s); any estimate over the cap shows the plain warning that the run may stop at the checkpoint. The checkpoint STOP rule is unchanged by this package: it is origin/dev's (run estimate = commanded-rate climb + dwell 5400 s + relay 3600 s against the 16 h cap, `az_ws_est_decision_s`); the re-fitted estimate (settle from tau, Q4 curve cap, 8 slices) is shown to the operator and used at the start only, because the re-made estimate over-predicts finishing runs (up to +0.64 h top-loss kilns, +2.4 h size_6h_3z, 5-8 h hold_1p10/1p20; the settle is bimodal, 0.3-0.5 ks or 5-10 ks, not tau-driven). The sim harness default max ramp (`s_max_ramp`) is 150.
