@@ -18,14 +18,15 @@ function extractFunction(source, name) {
   return lines.slice(a, b + 1).join('\n');
 }
 // A unit helper with the real +32 / x1.8 split: fmt = absolute, fmtDeltaC (the page's own) = difference.
+const escHtml = (t) => String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 function mkCtx(unit) {
   const ctx = {
     console,
-    window: { kcEscapeHtml: (t) => String(t), kcUnit: { get: () => unit, label: () => (unit === 'f' ? 'F' : 'C'),
+    window: { kcEscapeHtml: escHtml, kcUnit: { get: () => unit, label: () => (unit === 'f' ? 'F' : 'C'),
       fmt: (v) => (unit === 'f' ? (v * 9 / 5 + 32) : v).toFixed(1) + (unit === 'f' ? 'F' : 'C') } },
     zonesCache: { zones: [{ thermo_mask: 8 }] },
     document: { createElement() { return { className: '', innerHTML: '', style: {} }; } },
-    isFiringActive: (x) => x === 'running' || x === 'paused', chColor: () => '#000', zoneName: () => 'Zone 1',
+    isFiringActive: (x) => x === 'running' || x === 'paused', chColor: () => '#000', zoneName: (zi) => escHtml(zi === 7 ? 'A&B <x>' : 'Zone 1'),
   };
   vm.createContext(ctx);
   ['fmtDeltaC', 'zoneLagC', 'zoneLagTagHtml', 'coolingNoticeHtml', 'holdStartedHotHtml', 'holdClockState', 'holdClockNoticeHtml', 'zoneTileColor', 'relayNumbersForChannel', 'relayStatusHtml',
@@ -40,6 +41,7 @@ const tags = (ctx, zst, state) => { ctx.st = { state: state || 'running', zones:
 // ---- CL-03 bound notice (witness.hot_stop_zone / hot_stop_c: a temperature, shown in the selected unit)
 const hs = (ctx, state, w) => ctx.holdStartedHotHtml({ state: state, witness: w });
 assert(/Zone 1 stopped cooling at 100\.0C; the hold was started there\./.test(hs(C, 'running', { hot_stop_zone: 0, hot_stop_c: 100 })), 'hold-started notice names the zone and the temperature');
+assert(/Zone A&amp;B &lt;x&gt; stopped cooling/.test(hs(C, 'running', { hot_stop_zone: 7, hot_stop_c: 100 })) && !/&amp;amp;|&amp;lt;/.test(hs(C, 'running', { hot_stop_zone: 7, hot_stop_c: 100 })), 'the zone name is escaped exactly once');
 assert(/stopped cooling at 212\.0F/.test(hs(F, 'running', { hot_stop_zone: 0, hot_stop_c: 100 })), 'the temperature follows the selected unit');
 assert(hs(C, 'running', { hot_stop_zone: -1, hot_stop_c: 0 }) === '' && hs(C, 'running', {}) === '' && hs(C, 'done', { hot_stop_zone: 0, hot_stop_c: 100 }) === '', 'hidden with no stop, no witness object, or once the firing is over');
 assert(/holdStartedHotHtml\(st\)/.test(extractFunction(MAIN, 'renderExec')), 'run card (renderExec) renders the hold-started notice');

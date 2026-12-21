@@ -657,7 +657,7 @@ void profile_executor_get_status(profile_exec_status_t *out)
         out->dwelling = s_exec.dwelling;
         out->hold_clock = exec_hold_clock_state(&s_exec);
         out->hot_stop_c = s_exec.hot_stop_c;
-        out->hot_stop_zone = s_exec.hot_stop_zone;
+        out->hot_stop_zone = (s_exec.hot_stop_zone >= 0 && s_exec.hot_stop_seg == s_exec.segment_index) ? s_exec.hot_stop_zone : -1; /* the notice belongs to the segment it happened in */
         out->target_c = s_exec.target_c;
         out->segment_elapsed_s = s_exec.segment_elapsed_s;
         out->ramp_lock_held = s_exec.ramp_lock_held;

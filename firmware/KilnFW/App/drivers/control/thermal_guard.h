@@ -508,7 +508,10 @@ typedef struct {
     float cool_need_c;
     uint16_t cool_exempt_windows;
     bool  cool_exempt_now;
-    bool  cool_rose_prev; /* coolend: the previous tail window rose (two in a row trip) */
+    float cool_rise_prev_c; /* coolend: rise of the previous tail window when it rose by G4_TAIL_RISE_C or more, else 0 (two rising windows in a row trip) */
+    float cool_rise_c; /* coolend: rise of the last completed tail window (60 s mean at its end minus 60 s mean at its start) */
+    float cool_s0_sum, cool_s1_sum; /* coolend: sums of the readings in the first / last 60 s of the window */
+    uint16_t cool_s0_n, cool_s1_n;
     bool  cool_tail; /* coolend: this window is judged by "not rising" (model term under 0.5 C) */
     /* Guard 4's arming backstop -- cumulative time spent NOT actively
      * demanding heat (commanded_duty below progress_duty_min, the same

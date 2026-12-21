@@ -131,10 +131,95 @@ static void g4tail_tests(void)
         TEST_CHECK(g4t_run(&s, 70.0f, 0.0f, r70, 20.0f, 180) == 60 && !s.cool_tail, "coolend: model tau 14600 s, flat at 70 C (50 C over ambient, above the switch point): trips at tick 60 as on dev");
     }
     /* above the switch point nothing changed: a weld-like rise trips at tick 60 (dev), below it at tick 120 */
-    TEST_CHECK(g4t_run(&s, 300.0f, 1.0f / 6.0f, 0.0f, 20.0f, 180) == 60, "coolend: above the switch point a rising zone trips at tick 60 (identical to dev)");
+    TEST_CHECK(g4t_run(&s, 300.0f, 1.0f / 6.0f, thermal_guard_natural_cool_rate(300.0f, 20.0f, 0.0f), 20.0f, 180) == 60 && !s.cool_tail,
+               "coolend: above the switch point (real rate 0.39 C/min) a rising zone trips at tick 60 (identical to dev)");
     TEST_CHECK(g4t_run(&s, 60.0f, 1.0f / 6.0f, tail_rate, 20.0f, 180) == 120, "coolend: below it a rising zone (10 C per window) trips at tick 120");
     /* a non-finite or unknown rate keeps the fall rule (never the tail) */
     TEST_CHECK(g4t_run(&s, 60.0f, 0.0f, 0.0f, 20.0f, 180) == 60, "coolend: an unknown rate (0) keeps the 0.5 C fall rule");
+}
+
+/* coolend review: sequence runner. meas[i] / duty[i] per 10 s tick; guard 3 inert. Returns the tripping tick (1-based) or -1. */
+static int g4t_seq(thermal_guard_state_t *s, float rate, float setpoint_c, const float *meas, const float *duty, int n)
+{
+    thermal_guard_cfg_t cfg = {.max_temp_c = 1300.0f, .min_temp_c = -20.0f, .sanity_rate_c_per_min = 0.5f, .runaway_margin_c = 1e9f, .runaway_rate_c_per_min = 1e9f};
+    thermal_guard_reset(s);
+    thermal_guard_input_t in = base_input();
+    in.setpoint_c = setpoint_c;
+    in.measurement_c = setpoint_c;
+    in.commanded_duty = 0.5f;
+    (void)thermal_guard_tick(s, &cfg, &in);
+    for (int i = 0; i < n; i++) {
+        in.measurement_c = meas[i];
+        in.commanded_duty = duty ? duty[i] : 0.0f;
+        in.natural_cool_rate_c_per_min = rate;
+        if (thermal_guard_tick(s, &cfg, &in)) return i + 1;
+    }
+    return -1;
+}
+
+/* A kiln rising `r1` over the first window, `r2` over the second, `r3` over the third (linear, 10 s ticks). */
+static int g4t_rises(thermal_guard_state_t *s, float t0, float r1, float r2, float r3)
+{
+    static float m[180];
+    float t = t0;
+    for (int i = 0; i < 180; i++) {
+        float r = i < 60 ? r1 : (i < 120 ? r2 : r3);
+        t += r / 60.0f;
+        m[i] = t;
+    }
+    return g4t_seq(s, 0.1f, 20.0f, m, NULL, 180);
+}
+
+static void g4tail_review_tests(void)
+{
+    thermal_guard_state_t s;
+    /* MED-4: catch-up decays, real heating does not */
+    TEST_CHECK(g4t_rises(&s, 100.0f, 8.0f, 3.0f, 1.0f) < 0, "coolend MED-4: a decaying tube catch-up (8 C, then 3 C: under half of the first) never trips");
+    TEST_CHECK(g4t_rises(&s, 100.0f, 8.0f, 5.0f, 5.0f) == 120, "coolend MED-4: 8 C then 5 C (over half) trips at the end of the second window");
+    TEST_CHECK(g4t_rises(&s, 100.0f, 2.0f, 1.2f, 0.0f) == 120, "coolend MED-4: a slow steady rise (2 C, 1.2 C) trips: the bar is half, not equal");
+    TEST_CHECK(g4t_rises(&s, 100.0f, 2.0f, 0.9f, 0.9f) < 0, "coolend MED-4: second window under the 1.0 C bar does not trip");
+    TEST_CHECK(g4t_rises(&s, 100.0f, 8.0f, 3.9f, 0.0f) < 0 && g4t_rises(&s, 100.0f, 8.0f, 4.4f, 0.0f) == 120,
+               "coolend MED-4: the keep fraction is 0.5 of the first window's rise (the means weigh 0.9 of the linear rise)");
+    /* LOW-5: a heat-on tick or a band entry between two rising windows clears the first */
+    {
+        static float m[200], d[200];
+        float t = 100.0f;
+        for (int i = 0; i < 200; i++) { t += 1.5f / 60.0f; m[i] = t; d[i] = 0.0f; }
+        TEST_CHECK(g4t_seq(&s, 0.1f, 20.0f, m, d, 180) == 120, "coolend LOW-5: base case, two rising windows trip at tick 120");
+        TEST_CHECK(g4t_seq(&s, 0.1f, 20.0f, m, d, 70) < 0 && s.cool_rise_prev_c > 1.0f, "coolend LOW-5: base case, after one rising window the rise is remembered");
+        d[65] = 0.3f; /* one heat-on tick inside the second window voids it and forgets the first rising window (the generic drift clock still runs, so the trip tick is not the witness: the state is) */
+        TEST_CHECK(g4t_seq(&s, 0.1f, 20.0f, m, d, 70) < 0 && s.cool_rise_prev_c == 0.0f, "coolend LOW-5: a heat-on tick between two rising windows clears the first");
+        d[65] = 0.0f;
+        for (int i = 0; i < 200; i++) m[i] = 100.0f + (i + 1) * 1.5f / 60.0f;
+        m[65] = 20.0f + 10.0f; /* one tick inside the band of the setpoint (25 C) */
+        TEST_CHECK(g4t_seq(&s, 0.1f, 20.0f, m, d, 70) < 0 && s.cool_rise_prev_c == 0.0f, "coolend LOW-5: a band entry between two rising windows clears the first");
+    }
+    /* LOW-1: window ends are 60 s means, a one-sample spike at the end never counts */
+    {
+        static float m[600];
+        for (int i = 0; i < 600; i++) m[i] = 100.0f + ((i % 60) == 59 ? 1.8f : 0.0f);
+        TEST_CHECK(g4t_seq(&s, 0.1f, 20.0f, m, NULL, 600) < 0, "coolend LOW-1: a 1.8 C single-sample spike at every window end is averaged out: no trip");
+    }
+    /* LOW-7: a rising window is not an exempt window */
+    {
+        static float m[60];
+        for (int i = 0; i < 60; i++) m[i] = 100.0f + 1.5f * (i + 1) / 60.0f;
+        TEST_CHECK(g4t_seq(&s, 0.1f, 20.0f, m, NULL, 60) < 0 && s.cool_exempt_windows == 0 && !s.cool_exempt_now, "coolend LOW-7: a single rising window sets neither cool_exempt_now nor the exempt count");
+    }
+    /* MED-1: a stored tau above the no-model default cannot raise the switch point */
+    {
+        float r_big = thermal_guard_natural_cool_rate(170.0f, 20.0f, 86400.0f), r_def = thermal_guard_natural_cool_rate(170.0f, 20.0f, 0.0f);
+        TEST_CHECK(r_big == r_def, "coolend MED-1: tau 86400 s is clamped to the no-model default for the rate");
+        TEST_CHECK(g4t_run(&s, 170.0f, 0.0f, r_big, 20.0f, 180) == 60 && !s.cool_tail, "coolend MED-1: flat at 170 C with a stored tau of 86400 s is judged by the fall rule (trips at tick 60), as with no model");
+        TEST_CHECK(thermal_guard_natural_cool_rate(300.0f, 20.0f, 86400.0f) > 0.38f, "coolend MED-1: at ambient + 280 C the clamped rate is the default's");
+    }
+    /* MED-3: at or below ambient is always the tail rule */
+    {
+        float r = thermal_guard_natural_cool_rate(20.0f, 20.0f, 0.0f), r2 = thermal_guard_natural_cool_rate(15.0f, 20.0f, 14600.0f);
+        TEST_CHECK(r > 0.0f && r2 > 0.0f && thermal_guard_g4_tail(r, 600.0f) && thermal_guard_g4_tail(r2, 600.0f), "coolend MED-3: a finite reading at or below ambient has a tiny positive rate: the tail rule");
+        TEST_CHECK(thermal_guard_natural_cool_rate(NAN, 20.0f, 0.0f) == 0.0f && thermal_guard_natural_cool_rate(50.0f, NAN, 0.0f) == 0.0f, "coolend MED-3: a non-finite input stays unknown (0)");
+        TEST_CHECK(g4t_run(&s, 20.0f, 0.0f, r, -10.0f, 180) < 0 && s.cool_tail, "coolend MED-3: a target 30 C below a kiln flat at ambient: no guard 4 trip (tail rule)");
+    }
 }
 
 static void g4c_tests(void)
@@ -444,6 +529,7 @@ void run_test_thermal_guard(void)
     TEST_SECTION("thermal_guard");
     g4c_tests();
     g4tail_tests();
+    g4tail_review_tests();
     g3gate_tests();
     szct_tests();
 

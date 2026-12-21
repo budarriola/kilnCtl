@@ -1023,6 +1023,7 @@ bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap)
     s_exec.hot_ref_c = NAN;
     s_exec.hot_stop_c = 0.0f;
     s_exec.hot_stop_zone = -1;
+    s_exec.hot_stop_seg = 0;
     s_exec.segment_elapsed_s = 0;
     s_exec.segment_elapsed_rem_ms = 0;
     s_exec.ramp_lock_held = false;

@@ -85,7 +85,7 @@ vm.runInContext([fn(ZONES, 'tcSuspectBannerHtml'), fn(ZONES, 'tcSuspectChecked')
   assert(ctx.startRefusalHref('tc_suspect') === '/settings/zones', 'a suspect-thermocouple start refusal links the zones page');
   assert(ctx.startRefusalHref('tc_fault') === '/settings/zones', 'a faulted-thermocouple start refusal links the zones page');
   assert(ctx.startRefusalHref('pid_missing') === '/settings/zones', 'decision 71: a zone with no PID constants links the zones page');
-  ctx.zoneName = (zi) => (zi === 1 ? 'Top <b>' : (zi === 2 ? 'Own <i>' : 'Zone ' + (zi + 1)));
+  ctx.zoneName = (zi) => ctx.window.kcEscapeHtml(zi === 1 ? 'Top <b>' : (zi === 2 ? 'Own <i>' : 'Zone ' + (zi + 1))); /* the real zoneName() escapes its output */
   ctx.window.kcEscapeHtml = (t) => String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
   assert(ctx.rideThroughNoteHtml({ zone: 2, rt: 0 }) === '', 'decision 71: no note for a zone that is not riding through');
   assert(ctx.rideThroughNoteHtml({ zone: 2, rt: 1, rtf: 1 }).indexOf('following Top &lt;b&gt;') !== -1, 'decision 71: the note names the followed zone, escaped');

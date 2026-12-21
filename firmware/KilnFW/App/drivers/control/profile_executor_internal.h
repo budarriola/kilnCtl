@@ -866,6 +866,7 @@ typedef struct {
     float hot_ref_c;             /* CL-03 bound: the hottest above-band zone's measured reading when the no-progress window last restarted (NaN: no window) */
     float hot_win_s;             /* CL-03 bound: seconds in the window without a fall of EXEC_HOT_WAIT_FALL_C */
     float hot_stop_c;            /* CL-03 bound: the stalled zone's measured reading when the wait ended by the bound (valid when hot_stop_zone >= 0) */
+    uint8_t  hot_stop_seg;        /* CL-03 bound: the segment index the wait ended in (the notice shows only during that segment) */
     int8_t hot_stop_zone;        /* CL-03 bound: that zone's index, -1 = the wait never ended by the bound this run */
     float target_c;              /* shared setpoint, stepped incrementally each tick */
     uint32_t segment_elapsed_s;  /* shared; only advances while ramp-lock is satisfied */

@@ -439,7 +439,7 @@ float exec_zone_natural_cool_rate(const zone_runtime_t *z, float temp_c, float a
 #else
 #define HOT_NOINLINE __attribute__((noinline))
 #endif
-/* CL-03 no-progress bound (owner ruling 2026-12-20, coolend). The wait for a too-hot kiln ends when every zone holding it has its heat off, sits BELOW guard 4's switch point
+/* CL-03 no-progress bound (owner ruling 2026-12-20, coolend). The wait for a too-hot kiln ends when every zone holding it has its heat off, sits BELOW guard 4's switch point (read from guard 4's own cooling-window state)
  * (thermal_guard_g4_tail: there the model says the kiln cannot reliably fall 0.5 C per 600 s, so guard 4 judges only "not rising") and its measured reading (actual minus the lag
  * lead) neither fell nor rose for a whole EXEC_HOT_WAIT_WINDOW_S. Not a fault: the run continues, the dwell timer runs, and hot_stop_zone / hot_stop_c record where it started.
  * The reference ratchets only on a real change: a fall of EXEC_HOT_WAIT_FALL_C (progress) or a rise of EXEC_HOT_WAIT_RISE_C (that is guard 4 / guard 3's business, the wait goes on)
@@ -458,14 +458,14 @@ HOT_NOINLINE bool ramp_assist_dwell_too_hot_tick(s_exec_state_t *ex, float dt_s)
     for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
         const zone_runtime_t *z = &ex->zones[zi];
         if (!z->active || z->faulted || z->monitor_only || !profile_executor_zone_drives_run(zi)) continue;
-        if (z->rt_active || !z->actual_valid) { freeze = true; continue; }
+        if (z->rt_active) continue; /* decision 71: a ride-through zone has no reading and does not hold the wait (as ramp_assist_zones_above_band) */
+        if (!z->actual_valid) { freeze = true; continue; } /* a transient invalid reading freezes the window */
         const float above = z->actual_c - exec_zone_hot_ref_c(z, ex->target_c);
         if (above - EXEC_RAMP_LOCK_BAND_C(zi) <= 0.0f) continue;
         const float m = z->actual_c - (isfinite(z->tc_lag_corr_c) ? z->tc_lag_corr_c : 0.0f);
-        const float period = z->guard_cfg.drift_period_s;
-        /* at or below ambient the natural rate is 0 (unknown to guard 4): a kiln that cannot be cooling any further is the stalled tail, not a reason to wait on */
-        const bool tail = m <= ex->ambient_c || thermal_guard_g4_tail(exec_zone_natural_cool_rate(z, m, ex->ambient_c), period);
-        if (z->duty > 0.0f || !tail) { blocked = true; continue; }
+        /* one decision: guard 4's own state (its cooling window is open = heat off and above its band, and judged by the tail rule); not recomputed here */
+        const bool tail_judged = z->guard_state.cool_active && z->guard_state.cool_tail;
+        if (!tail_judged) { blocked = true; continue; }
         if (isnan(hot_m) || m > hot_m) { hot_m = m; hot_zone = (int)zi; }
     }
     if (blocked) { /* a holding zone has heat on or is above the switch point: this bound does not apply, the wait goes on */
@@ -486,6 +486,7 @@ HOT_NOINLINE bool ramp_assist_dwell_too_hot_tick(s_exec_state_t *ex, float dt_s)
     if (ex->hot_win_s >= EXEC_HOT_WAIT_WINDOW_S) {
         ex->hot_stop_c = hot_m;
         ex->hot_stop_zone = (int8_t)hot_zone;
+        ex->hot_stop_seg = ex->segment_index;
         ex->dwell_arrived_hot = false;
         ex->hot_win_s = 0.0f;
         ex->hot_ref_c = NAN;

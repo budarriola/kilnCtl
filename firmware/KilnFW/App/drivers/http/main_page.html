@@ -2575,7 +2575,8 @@ function coolingNoticeHtml(st) {
 function holdStartedHotHtml(st) {
   var w = st.witness || {};
   if (!isFiringActive(st.state) || typeof w.hot_stop_zone !== 'number' || w.hot_stop_zone < 0 || typeof w.hot_stop_c !== 'number') return '';
-  return '<div class="row kc-live-value">' + window.kcEscapeHtml(zoneName(w.hot_stop_zone)) + ' stopped cooling at ' + window.kcUnit.fmt(w.hot_stop_c) + '; the hold was started there.</div>';
+  var nm = zoneName(w.hot_stop_zone); /* already escaped */
+  return '<div class="row kc-live-value">' + (/^Zone\b/.test(nm) ? '' : 'Zone ') + nm + ' stopped cooling at ' + window.kcUnit.fmt(w.hot_stop_c) + '; the hold was started there.</div>';
 }
 function renderExec(st) {
   lastExecStData = st;
@@ -3887,12 +3888,12 @@ function updateProfileFeasIcon() {
 }
 
 /* Decision 71: a zone whose thermocouple failed while another still works keeps firing on a neighbour's duty (rt 1) or with heat off (rt 2);
-   zoneName() text goes through the escape helper. */
+   zoneName() output is already escaped. */
 function rideThroughNoteHtml(z) {
   if (!z || !z.rt) return '';
-  var who = window.kcEscapeHtml(zoneName(z.zone));
+  var who = zoneName(z.zone); /* already escaped */
   var txt = (z.rt === 1 && z.rtf >= 0)
-    ? 'thermocouple failed; following ' + window.kcEscapeHtml(zoneName(z.rtf))
+    ? 'thermocouple failed; following ' + zoneName(z.rtf)
     : 'thermocouple failed; heat off (no model)';
   return '<div class="row fault kc-live-value">' + who + ': ' + txt + '</div>';
 }

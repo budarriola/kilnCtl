@@ -12955,6 +12955,20 @@ static uint8_t hc_status_value(void)
 
 
 /* CL-03 no-progress bound on the too-hot dwell wait (ramp_assist_dwell_too_hot_tick), coolend ruling: only heat-off zones below guard 4's switch point (no model: ambient + 144 C). */
+/* The bound reads guard 4's own per-zone state (cool_active: heat off and above its band; cool_tail: judged by the tail rule). This stand-in sets exactly those two flags the way
+ * guard 4 does (heat off, reading above the 25 C band over the setpoint, tail = thermal_guard_g4_tail of the zone's natural rate at its reading); the real guard drives them in
+ * sim_firing_eval (test_sim_firing_eval.c) and thermal_guard's own tests. */
+static bool hot_tick(s_exec_state_t *ex, float dt_s)
+{
+    for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
+        zone_runtime_t *z = &ex->zones[zi];
+        const bool off = z->duty <= 0.0f && z->actual_valid;
+        z->guard_state.cool_active = z->active && off && z->actual_c > ex->target_c + 25.0f;
+        z->guard_state.cool_tail = z->guard_state.cool_active && thermal_guard_g4_tail(exec_zone_natural_cool_rate(z, z->actual_c, ex->ambient_c), 600.0f);
+    }
+    return ramp_assist_dwell_too_hot_tick(ex, dt_s);
+}
+
 static void hot_tick_setup(s_exec_state_t *ex, float c)
 {
     memset(ex, 0, sizeof(*ex));
@@ -12978,24 +12992,24 @@ static void test_dwell_too_hot_no_progress_bound(void)
     bool waited = true;
     for (int t = 0; t < 6 * 3600; t++) { /* 2 C/h for 6 h: 150 -> 138 C, still 98 C above target, below the 164 C switch point */
         ex.zones[0].actual_c = 150.0f - 2.0f * (float)t / 3600.0f;
-        if (!ramp_assist_dwell_too_hot_tick(&ex, 1.0f)) { waited = false; break; }
+        if (!hot_tick(&ex, 1.0f)) { waited = false; break; }
     }
     TEST_CHECK(waited && ex.dwell_arrived_hot && ex.hot_stop_zone == -1, "cooling 2 C/h for 6 h: the wait continues, no record");
     hot_tick_setup(&ex, 150.0f);
     int ended_s = -1;
     for (int t = 0; t < 3 * 3600; t++) { /* cools 1 C/min for 10 min, then stalls at 140 C */
         ex.zones[0].actual_c = t < 600 ? 150.0f - (float)t / 60.0f : 140.0f;
-        if (!ramp_assist_dwell_too_hot_tick(&ex, 1.0f)) { ended_s = t; break; }
+        if (!hot_tick(&ex, 1.0f)) { ended_s = t; break; }
     }
     TEST_CHECK(ended_s >= 600 + 1790 && ended_s <= 600 + 1810, "stalled flat zone below the switch point: the wait ends 30 min after the last 0.5 C of fall");
     TEST_CHECK(!ex.dwell_arrived_hot && ex.hot_stop_zone == 0 && fabsf(ex.hot_stop_c - 140.0f) < 0.01f, "the record: zone 0 stopped cooling at 140 C, the wait is not re-armed");
-    TEST_CHECK(!ramp_assist_dwell_too_hot_tick(&ex, 1.0f), "after the end the answer stays false");
+    TEST_CHECK(!hot_tick(&ex, 1.0f), "after the end the answer stays false");
     /* noise of +-0.2 C around a flat reading cannot keep it alive (the ref only restarts on a full 0.5 C change) */
     hot_tick_setup(&ex, 100.0f);
     ended_s = -1;
     for (int t = 0; t < 3 * 3600; t++) {
         ex.zones[0].actual_c = 100.0f + ((t * 7) % 5 - 2) * 0.1f; /* -0.2 .. +0.2 */
-        if (!ramp_assist_dwell_too_hot_tick(&ex, 1.0f)) { ended_s = t; break; }
+        if (!hot_tick(&ex, 1.0f)) { ended_s = t; break; }
     }
     TEST_CHECK(ended_s >= 1790 && ended_s <= 1810, "flat reading with +-0.2 C noise: the wait ends at 30 min");
     /* worst-case noise: the window starts on a +0.2 C peak and a -0.2 C trough only comes halfway through: 0.4 C of apparent fall, under the 0.5 C bar; the same for a 0.4 C apparent rise */
@@ -13004,7 +13018,7 @@ static void test_dwell_too_hot_no_progress_bound(void)
         ended_s = -1;
         for (int t = 0; t < 3 * 3600; t++) {
             ex.zones[0].actual_c = (t < 900) ? (v ? 99.8f : 100.2f) : 100.0f + ((t * 7) % 5 - 2) * 0.1f;
-            if (!ramp_assist_dwell_too_hot_tick(&ex, 1.0f)) { ended_s = t; break; }
+            if (!hot_tick(&ex, 1.0f)) { ended_s = t; break; }
         }
         TEST_CHECK(ended_s >= 1790 && ended_s <= 1810, v ? "a 0.4 C apparent rise (-0.2 C start, +0.2 C top) does not restart the window: ends at 30 min"
                                                        : "a 0.4 C apparent fall (+0.2 C start, -0.2 C trough) does not restart the window: ends at 30 min");
@@ -13015,7 +13029,7 @@ static void test_dwell_too_hot_no_progress_bound(void)
     for (int t = 0; t < 3 * 3600; t++) {
         ex.zones[0].tc_lag_corr_c = -(float)t / 600.0f; /* compensated reading falls 6 C/h, measured stays 100 */
         ex.zones[0].actual_c = 100.0f + ex.zones[0].tc_lag_corr_c;
-        if (!ramp_assist_dwell_too_hot_tick(&ex, 1.0f)) { ended_s = t; break; }
+        if (!hot_tick(&ex, 1.0f)) { ended_s = t; break; }
     }
     TEST_CHECK(ended_s >= 1790 && ended_s <= 1810, "flat measured reading ends the wait although the compensated reading falls");
     /* a RISING zone never ends the wait (guard 4 / guard 3's business): +1.2 C every 20 min for 6 h; a slow rise under 1 C per window does end it */
@@ -13023,25 +13037,25 @@ static void test_dwell_too_hot_no_progress_bound(void)
     waited = true;
     for (int t = 0; t < 6 * 3600; t++) {
         ex.zones[0].actual_c = 100.0f + 1.2f * (float)(t / 1200);
-        if (!ramp_assist_dwell_too_hot_tick(&ex, 1.0f)) { waited = false; break; }
+        if (!hot_tick(&ex, 1.0f)) { waited = false; break; }
     }
     TEST_CHECK(waited && ex.dwell_arrived_hot && ex.hot_stop_zone == -1, "a zone rising 1.2 C per 20 min for 6 h: the wait is never ended by the bound");
     hot_tick_setup(&ex, 100.0f);
     ended_s = -1;
     for (int t = 0; t < 4 * 3600; t++) {
         ex.zones[0].actual_c = 100.0f + 0.7f * (float)(t / 1800);
-        if (!ramp_assist_dwell_too_hot_tick(&ex, 1.0f)) { ended_s = t; break; }
+        if (!hot_tick(&ex, 1.0f)) { ended_s = t; break; }
     }
     TEST_CHECK(ended_s > 0 && ex.hot_stop_zone == 0, "a drift of 0.7 C per 30 min (under the rise bar) is a stall and ends the wait");
     /* above the switch point guard 4 still judges the fall: a flat zone at 300 C holds the wait for 6 h; 163 C (below) ends it, 165 C (above) does not */
     hot_tick_setup(&ex, 300.0f);
     waited = true;
-    for (int t = 0; t < 6 * 3600; t++) if (!ramp_assist_dwell_too_hot_tick(&ex, 1.0f)) { waited = false; break; }
+    for (int t = 0; t < 6 * 3600; t++) if (!hot_tick(&ex, 1.0f)) { waited = false; break; }
     TEST_CHECK(waited && ex.dwell_arrived_hot && ex.hot_win_s == 0.0f, "flat at 300 C (above the switch point): the wait is never ended by the bound");
     for (int v = 0; v < 2; v++) {
         hot_tick_setup(&ex, v ? 165.0f : 163.0f);
         ended_s = -1;
-        for (int t = 0; t < 3 * 3600; t++) if (!ramp_assist_dwell_too_hot_tick(&ex, 1.0f)) { ended_s = t; break; }
+        for (int t = 0; t < 3 * 3600; t++) if (!hot_tick(&ex, 1.0f)) { ended_s = t; break; }
         TEST_CHECK(v ? ended_s < 0 : (ended_s >= 1790 && ended_s <= 1810), v ? "boundary: flat at 165 C (above the no-model switch point 164 C): not ended" : "boundary: flat at 163 C (below it): ended at 30 min");
     }
     /* a stored model moves the switch point: tau 14600 s puts it at ambient + 48.7 C: 60 C flat ends, 80 C flat does not */
@@ -13050,34 +13064,34 @@ static void test_dwell_too_hot_no_progress_bound(void)
         ex.target_c = 0.0f;
         ex.zones[0].ff_enabled = true; ex.zones[0].ff_k_dc = 1000.0f; ex.zones[0].ff_tau_s = 14600.0f;
         ended_s = -1;
-        for (int t = 0; t < 3 * 3600; t++) if (!ramp_assist_dwell_too_hot_tick(&ex, 1.0f)) { ended_s = t; break; }
+        for (int t = 0; t < 3 * 3600; t++) if (!hot_tick(&ex, 1.0f)) { ended_s = t; break; }
         TEST_CHECK(v ? ended_s < 0 : (ended_s >= 1790 && ended_s <= 1810), v ? "stored model: flat at 80 C (60 C over ambient, above 48.7 C): not ended" : "stored model: flat at 60 C (below the switch point): ended at 30 min");
     }
     /* a zone with its heat on never ends the wait; one that is above the switch point blocks it for the others too */
     hot_tick_setup(&ex, 100.0f);
     ex.zones[0].duty = 0.3f;
     waited = true;
-    for (int t = 0; t < 3 * 3600; t++) if (!ramp_assist_dwell_too_hot_tick(&ex, 1.0f)) { waited = false; break; }
+    for (int t = 0; t < 3 * 3600; t++) if (!hot_tick(&ex, 1.0f)) { waited = false; break; }
     TEST_CHECK(waited && ex.hot_stop_zone == -1, "heat on (duty 0.3): the wait is never ended by the bound");
     ex.zones[0].duty = 0.0f;
     ended_s = -1;
-    for (int t = 0; t < 3 * 3600; t++) if (!ramp_assist_dwell_too_hot_tick(&ex, 1.0f)) { ended_s = t; break; }
+    for (int t = 0; t < 3 * 3600; t++) if (!hot_tick(&ex, 1.0f)) { ended_s = t; break; }
     TEST_CHECK(ended_s >= 1790 && ended_s <= 1810, "heat off again: a fresh 30 min window, then the wait ends");
     hot_tick_setup(&ex, 100.0f);
-    for (int t = 0; t < 1500; t++) (void)ramp_assist_dwell_too_hot_tick(&ex, 1.0f);
+    for (int t = 0; t < 1500; t++) (void)hot_tick(&ex, 1.0f);
     ex.zones[0].duty = 0.3f; /* heat on for a tick: the window is cleared, the 25 min already counted do not carry over */
-    (void)ramp_assist_dwell_too_hot_tick(&ex, 1.0f);
+    (void)hot_tick(&ex, 1.0f);
     ex.zones[0].duty = 0.0f;
-    for (int t = 0; t < 1000; t++) (void)ramp_assist_dwell_too_hot_tick(&ex, 1.0f);
+    for (int t = 0; t < 1000; t++) (void)hot_tick(&ex, 1.0f);
     TEST_CHECK(ex.dwell_arrived_hot && ex.hot_stop_zone == -1 && ex.hot_win_s < 1001.0f, "a blocked tick clears the window: heat back off starts a fresh 30 min");
     hot_tick_setup(&ex, 100.0f);
     ex.zones[1].active = true; ex.zones[1].actual_valid = true; ex.zones[1].actual_c = 300.0f; /* another holding zone above the switch point */
     waited = true;
-    for (int t = 0; t < 3 * 3600; t++) if (!ramp_assist_dwell_too_hot_tick(&ex, 1.0f)) { waited = false; break; }
+    for (int t = 0; t < 3 * 3600; t++) if (!hot_tick(&ex, 1.0f)) { waited = false; break; }
     TEST_CHECK(waited && ex.hot_stop_zone == -1, "one holding zone above the switch point: the stalled cold one does not end the wait");
     /* pause / resume restarts the window */
     hot_tick_setup(&ex, 100.0f);
-    for (int t = 0; t < 1500; t++) (void)ramp_assist_dwell_too_hot_tick(&ex, 1.0f);
+    for (int t = 0; t < 1500; t++) (void)hot_tick(&ex, 1.0f);
     TEST_CHECK(ex.hot_win_s > 1400.0f && ex.dwell_arrived_hot, "setup: 25 min into the window");
     {
         char *st = pe_read_control_source("profile_executor_status.c");
@@ -13093,32 +13107,29 @@ static void test_dwell_too_hot_no_progress_bound(void)
     ex.zones[1].active = true;
     ex.zones[1].actual_valid = true;
     ex.zones[1].actual_c = 50.0f;
-    for (int t = 0; t < 1000; t++) (void)ramp_assist_dwell_too_hot_tick(&ex, 1.0f);
+    for (int t = 0; t < 1000; t++) (void)hot_tick(&ex, 1.0f);
     ex.zones[1].actual_valid = false;
-    for (int t = 0; t < 5000; t++) (void)ramp_assist_dwell_too_hot_tick(&ex, 1.0f);
+    for (int t = 0; t < 5000; t++) (void)hot_tick(&ex, 1.0f);
     TEST_CHECK(ex.dwell_arrived_hot && fabsf(ex.hot_win_s - 1000.0f) < 1.5f, "another zone invalid for 5000 s: the window did not advance and the wait did not end");
     ex.zones[1].actual_valid = true;
     ex.zones[1].rt_active = true;
-    for (int t = 0; t < 5000; t++) (void)ramp_assist_dwell_too_hot_tick(&ex, 1.0f);
-    TEST_CHECK(ex.dwell_arrived_hot && fabsf(ex.hot_win_s - 1000.0f) < 1.5f, "a ride-through zone: same");
-    ex.zones[1].rt_active = false;
-    for (int t = 0; t < 801; t++) (void)ramp_assist_dwell_too_hot_tick(&ex, 1.0f);
-    TEST_CHECK(!ex.dwell_arrived_hot, "back to normal: the remaining 800 s of the window end the wait");
+    for (int t = 0; t < 5000; t++) (void)hot_tick(&ex, 1.0f);
+    TEST_CHECK(!ex.dwell_arrived_hot && ex.hot_stop_zone == 0, "a ride-through zone does not freeze the window (coolend MED-2): the remaining 800 s end the wait");
     hot_tick_setup(&ex, 100.0f);
     ex.zones[0].actual_valid = false;
-    for (int t = 0; t < 4000; t++) (void)ramp_assist_dwell_too_hot_tick(&ex, 1.0f);
+    for (int t = 0; t < 4000; t++) (void)hot_tick(&ex, 1.0f);
     TEST_CHECK(ex.dwell_arrived_hot && ex.hot_win_s == 0.0f, "the only hot zone invalid: no window, no end");
     /* a zone that arrives (inside the band) clears the window; a target below ambient behaves like any flat kiln */
     hot_tick_setup(&ex, 100.0f);
-    for (int t = 0; t < 1000; t++) (void)ramp_assist_dwell_too_hot_tick(&ex, 1.0f);
+    for (int t = 0; t < 1000; t++) (void)hot_tick(&ex, 1.0f);
     ex.zones[0].actual_c = 50.0f;
-    TEST_CHECK(!ramp_assist_dwell_too_hot_tick(&ex, 1.0f) && ex.hot_win_s == 0.0f && ex.dwell_arrived_hot && ex.hot_stop_zone == -1, "arrived inside the band: no record, window cleared");
+    TEST_CHECK(!hot_tick(&ex, 1.0f) && ex.hot_win_s == 0.0f && ex.dwell_arrived_hot && ex.hot_stop_zone == -1, "arrived inside the band: no record, window cleared");
     hot_tick_setup(&ex, 45.0f);
     ex.target_c = 0.0f; /* below ambient: the kiln flattens at 40 C */
     ended_s = -1;
     for (int t = 0; t < 7200; t++) {
         ex.zones[0].actual_c = 40.0f + 5.0f * expf(-(float)t / 300.0f);
-        if (!ramp_assist_dwell_too_hot_tick(&ex, 1.0f)) { ended_s = t; break; }
+        if (!hot_tick(&ex, 1.0f)) { ended_s = t; break; }
     }
     TEST_CHECK(ended_s > 1800 && ended_s < 7200 && ex.hot_stop_zone == 0 && ex.hot_stop_c > 39.5f && ex.hot_stop_c < 41.0f, "target below ambient: the flat kiln ends the wait at its flat temperature");
     /* item 2: an on/off zone above the band does not hold the wait (it does not follow the shared setpoint and guard 4 never watches it); a descending dwell's timer counts */
@@ -13130,15 +13141,16 @@ static void test_dwell_too_hot_no_progress_bound(void)
         TEST_CHECK(!ramp_assist_zones_above_band(&od), "on/off zone above the band: zones_above_band ignores it");
         uint32_t timer = 0;
         for (int t = 0; t < 1800; t++) { /* the executor's dwelling branch: a too-hot wait resets the timer, otherwise it counts */
-            if (ramp_assist_dwell_too_hot_tick(&od, 1.0f)) timer = 0; else timer++;
+            if (hot_tick(&od, 1.0f)) timer = 0; else timer++;
         }
         TEST_CHECK(timer == 1800u && od.dwell_arrived_hot, "descending dwell with an on/off zone at 900 C: the dwell timer counts (1800 s)");
         g_stub_zone_is_on_off[1] = false;
         timer = 0;
-        for (int t = 0; t < 1800; t++) { if (ramp_assist_dwell_too_hot_tick(&od, 1.0f)) timer = 0; else timer++; }
+        for (int t = 0; t < 1800; t++) { if (hot_tick(&od, 1.0f)) timer = 0; else timer++; }
         TEST_CHECK(timer == 0u, "the same zone as a heater zone (900 C, heat off, above the switch point) still holds the timer");
     }
-    /* source pins: the executor calls the bound, run start clears the record */
+    
+/* source pins: the executor calls the bound, run start clears the record */
     char *src = profile_executor_c_read_source();
     char *run = pe_read_control_source("profile_executor_run.c");
     if (src && run) {
