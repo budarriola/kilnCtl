@@ -1063,6 +1063,17 @@ float profile_executor_guard_drift_below_band_c(float lock_band_c, float actual_
 
 /* Guard-input wiring for one zone (H1/M1, pure so it is unit tested). Hot side of guard 4 stays at the lock-held rule; a released
  * zone gets a bounded, one-sided (below-setpoint) extension kept until the run ends. */
+/* Guard 1/2 climbing-window floor for zone zi: with a thermocouple tube declared (tc_sheath_tau_s > 0) and no operator progress window the larger of the model floor and 600 s,
+ * else the model floor (0 without a model) (thermal_guard_climb_window_floor_s). Noinline so its address-taken tube tau stays out of
+ * executor_task_entry's frame. */
+HOT_NOINLINE float exec_guard_climb_floor_s(const s_exec_state_t *ex, uint8_t zi)
+{
+    const zone_runtime_t *z = &ex->zones[zi];
+    float tube_tau_s = 0.0f;
+    (void)zones_config_get_tc_sheath_tau(zi, &tube_tau_s);
+    return thermal_guard_climb_window_floor_s(z->ff_tau_s, z->ff_dead_time_s, z->ff_enabled, tube_tau_s > 0.0f, z->guard_cfg.progress_window_s);
+}
+
 void exec_guard_wire(const s_exec_state_t *ex, uint8_t zi, bool ramp_assist_on, bool arrival_waiting, bool stretched,
                      float lock_band_c, float actual_c, float raw_c, exec_guard_wire_t *out)
 {

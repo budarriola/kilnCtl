@@ -2447,8 +2447,7 @@ void executor_task_entry(void *arg)
              * to before this field existed). Computed fresh every tick, on
              * the same per-tick local copy as sanity_rate_c_per_min above,
              * never written back to the zone's persisted guard_cfg. */
-            guard_cfg_this_tick.climb_window_floor_s = thermal_guard_derive_climb_window_floor_s(
-                z->ff_tau_s, z->ff_dead_time_s, z->ff_enabled);
+            guard_cfg_this_tick.climb_window_floor_s = exec_guard_climb_floor_s(&s_exec, zi);
 
             thermal_guard_input_t gin = {
                 .sensor_ok = sensor_ok[zi],

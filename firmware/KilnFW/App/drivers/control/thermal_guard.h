@@ -181,6 +181,9 @@ typedef struct {
  * (s8_rate_guard_estimate.c's 2026-09-10 finding). Result is clamped to
  * [120s, 900s] -- see thermal_guard.c's CLIMB_WINDOW_FLOOR_MIN_S/MAX_S. */
 float thermal_guard_derive_climb_window_floor_s(float tau_s, float dead_time_s, bool model_valid);
+/* The floor the executor passes: the derived floor when a model gives one (unchanged, larger or smaller than 600 s), else
+ * CLIMB_WINDOW_FLOOR_TUBE_S (600 s) when a thermocouple tube is declared for the zone, else 0 (bare thermocouple, nothing changes). An explicit operator progress_window_s > 0 switches the tube floor off (the operator's window is honoured unchanged); a model floor still applies. A NaN window is not an operator window. */
+float thermal_guard_climb_window_floor_s(float tau_s, float dead_time_s, bool model_valid, bool tube_declared, float progress_window_s);
 /* E3z-F3: the climb rate guard 1 demands while heating below setpoint (cfg->sanity_rate_c_per_min, 0/NaN/NULL ->
  * THERMAL_GUARD_DEFAULT_SANITY_RATE_C_PER_MIN, today 0.5 C/min = 7.5 C per 15 min). The PID held-schedule freeze
  * takes this as its minimum closing rate so the freeze never lets a zone climb slower than the guard requires. */

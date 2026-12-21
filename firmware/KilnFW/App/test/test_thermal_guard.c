@@ -3225,6 +3225,48 @@ void run_test_thermal_guard(void)
     }
 
 
+    /* --- frozentc: thermal_guard_climb_window_floor_s() -- 600 s floor for a declared tube with no stored model. */
+    {
+        /* tube + no model -> 600; the boundary: a model with a derived floor below 600 keeps its (smaller) derived floor, a derived floor above 600 wins. */
+        TEST_CHECK_NEAR(thermal_guard_climb_window_floor_s(0.0f, 0.0f, false, true, 0.0f), 600.0f, 1e-3f, "tube, no model -> 600 s");
+        TEST_CHECK_NEAR(thermal_guard_climb_window_floor_s(263.8f, 52.8f, false, true, 0.0f), 600.0f, 1e-3f, "tube, model_valid=false with stale tau/dead -> 600 s");
+        TEST_CHECK_NEAR(thermal_guard_climb_window_floor_s(-273.15f, 52.8f, true, true, 0.0f), 600.0f, 1e-3f, "tube, sentinel model (derive returns 0) -> 600 s");
+        TEST_CHECK_NEAR(thermal_guard_climb_window_floor_s(263.8f, 52.8f, true, true, 0.0f), 600.0f,
+                        1e-3f, "tube WITH a model whose derived floor (about 324 s) is below 600: lifted to 600 (the tube lag is the same with a model)");
+        TEST_CHECK_NEAR(thermal_guard_climb_window_floor_s(15.0f, 5.0f, true, true, 0.0f), 600.0f, 1e-3f, "tube with a model fitted hot (derived floor at the 120 s minimum): 600");
+        TEST_CHECK_NEAR(thermal_guard_climb_window_floor_s(800.0f, 100.0f, true, true, 0.0f), 900.0f, 1e-3f, "tube with a model whose derived floor exceeds 600: the derived floor (900 cap) wins");
+        TEST_CHECK_NEAR(thermal_guard_climb_window_floor_s(500.0f, 20.0f, true, true, 0.0f), 600.0f,
+                        1e-3f, "tube with a model: derived 560 s is lifted to 600");
+        TEST_CHECK_NEAR(thermal_guard_climb_window_floor_s(700.0f, 60.0f, true, true, 0.0f), 760.0f,
+                        1e-3f, "tube with a model: derived 760 s (above 600) wins");
+        TEST_CHECK_NEAR(thermal_guard_climb_window_floor_s(0.0f, 0.0f, false, true, NAN), 600.0f, 1e-3f, "a NaN operator window is not an operator window: tube floor 600");
+        TEST_CHECK(thermal_guard_climb_window_floor_s(0.0f, 0.0f, false, true, -5.0f) == 600.0f, "a negative operator window is not an operator window");
+        /* bare: unchanged */
+        TEST_CHECK(thermal_guard_climb_window_floor_s(0.0f, 0.0f, false, false, 0.0f) == 0.0f, "bare, no model -> 0 (no floor, as before)");
+        TEST_CHECK_NEAR(thermal_guard_climb_window_floor_s(263.8f, 52.8f, true, false, 0.0f), thermal_guard_derive_climb_window_floor_s(263.8f, 52.8f, true),
+                        1e-3f, "bare with a model -> the derived floor, as before");
+        /* an explicit operator progress window is honoured unchanged: no tube floor (the operator's value is the default's replacement, not a floor to lift) */
+        TEST_CHECK(thermal_guard_climb_window_floor_s(0.0f, 0.0f, false, true, 120.0f) == 0.0f, "tube, no model, explicit progress window 120 s -> no floor");
+        TEST_CHECK_NEAR(thermal_guard_climb_window_floor_s(263.8f, 52.8f, true, true, 120.0f), thermal_guard_derive_climb_window_floor_s(263.8f, 52.8f, true),
+                        1e-3f, "an explicit window does not change a model floor (as before)");
+        /* behaviour: a dead element at full duty trips at about the window, 300 s without the floor, 600 s with it */
+        for (int pass = 0; pass < 2; pass++) {
+            thermal_guard_state_t s;
+            thermal_guard_cfg_t cfg = {.max_temp_c = 1300.0f, .min_temp_c = -20.0f,
+                                        .climb_window_floor_s = thermal_guard_climb_window_floor_s(0.0f, 0.0f, false, pass == 1, 0.0f)};
+            thermal_guard_reset(&s);
+            thermal_guard_input_t in = base_input();
+            in.setpoint_c = 500.0f;
+            in.commanded_duty = 1.0f;
+            in.measurement_c = 100.0f;
+            int trip_s = -1;
+            for (int i = 0; i < 1000 && trip_s < 0; i++)
+                if (thermal_guard_tick(&s, &cfg, &in)) trip_s = (int)((float)(i + 1) * in.dt_s);
+            if (pass == 0) TEST_CHECK(trip_s >= 295 && trip_s <= 310, "frozentc: bare dead element at full duty trips at about the 300 s default window");
+            else TEST_CHECK(trip_s >= 595 && trip_s <= 610, "frozentc: tubed dead element with no model trips at about the 600 s floor, not at 300 s");
+        }
+    }
+
     /* --- thermal_guard_derive_climb_window_floor_s() -- pure function unit
      * tests -- docs/audits/esp_panic_after_zone0_guard_trip_2026-09-10.md. */
     {

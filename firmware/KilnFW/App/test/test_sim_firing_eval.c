@@ -38,6 +38,15 @@
 #include "sim_loss_truth.h"
 #include "../drivers/persist/zones_config_json.h"
 
+/* exec_guard_climb_floor_s() (profile_executor_ramp_assist.c) reads the declared thermocouple tube; this executable has no tube (bare thermocouple, tau 0), so no tube floor. */
+bool zones_config_get_tc_sheath_tau(uint8_t zone_index, float *out_tau_s)
+{
+    (void)zone_index;
+    if (out_tau_s) *out_tau_s = 0.0f;
+    return false;
+}
+
+
 int g_test_failures = 0;
 int g_test_count = 0;
 

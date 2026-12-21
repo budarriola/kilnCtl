@@ -1743,6 +1743,7 @@ typedef struct {
     bool slow_climb_ok;
     bool g1_defer_wait;    /* arrival-wait for the guard-1 deferral: the gate waits, or a released zone dwells (its stall window is still filling) */
 } exec_guard_wire_t;
+float exec_guard_climb_floor_s(const s_exec_state_t *ex, uint8_t zi);
 void exec_guard_wire(const s_exec_state_t *ex, uint8_t zi, bool ramp_assist_on, bool arrival_waiting, bool stretched,
                      float lock_band_c, float actual_c, float raw_c, exec_guard_wire_t *out);
 uint8_t weak_release_candidates(s_exec_state_t *ex, const bool *sensor_ok, uint8_t lagging, bool stretch_on, float dt_s);

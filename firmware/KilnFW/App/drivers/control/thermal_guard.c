@@ -86,6 +86,12 @@
  * hour. */
 #define CLIMB_WINDOW_FLOOR_MIN_S 120.0f
 #define CLIMB_WINDOW_FLOOR_MAX_S 900.0f
+/* Climbing-window floor for a zone with a declared thermocouple tube and NO stored plant model (a kiln fired on the wizard's placeholder PID
+ * before its first autotune). The default 300 s window (PROGRESS_WINDOW_S) is shorter than the cold tube lag (about 437 s: frozentc study,
+ * docs/sim/FROZENTC_STUDY.md), so guard 1 false-trips a healthy tubed zone; in the placeholder-PID rows 600 s gives zero false trips, and 900 s
+ * (CLIMB_WINDOW_FLOOR_MAX_S) buys nothing more while costing another 300 s on every lack-of-heat fault. With a tube declared the floor is the larger of this value and
+ * the model-derived floor (the tube lag is the same with or without a model); bare zones keep the derived floor only. */
+#define CLIMB_WINDOW_FLOOR_TUBE_S 600.0f
 
 float thermal_guard_derive_climb_window_floor_s(float tau_s, float dead_time_s, bool model_valid)
 {
@@ -134,6 +140,15 @@ float thermal_guard_derive_climb_window_floor_s(float tau_s, float dead_time_s, 
         floor_s = CLIMB_WINDOW_FLOOR_MAX_S;
     }
     return floor_s;
+}
+
+float thermal_guard_climb_window_floor_s(float tau_s, float dead_time_s, bool model_valid, bool tube_declared, float progress_window_s)
+{
+    const float derived = thermal_guard_derive_climb_window_floor_s(tau_s, dead_time_s, model_valid);
+    /* A declared tube with no operator window: never below the tube floor, with or without a model (a model fitted hot, or a bench-type model of
+     * 324 s, is no better a window against the cold tube lag). An explicit operator window (a NaN is not one) is honoured: the model floor only. */
+    if (tube_declared && !(progress_window_s > 0.0f)) return derived > CLIMB_WINDOW_FLOOR_TUBE_S ? derived : CLIMB_WINDOW_FLOOR_TUBE_S;
+    return derived;
 }
 
 void thermal_guard_reset(thermal_guard_state_t *state)

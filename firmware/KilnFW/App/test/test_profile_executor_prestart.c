@@ -3619,6 +3619,8 @@ static void test_f5holderfx2_retry_placement_and_pico_gate(void)
         TEST_CHECK(code && pe_count_in_range(code, code + strlen(code), "io_segs_retry_on(") == 1,
                    "LOW-4: exactly one io_segs_retry_on( call in the tick body (a second, ungated retry goes red)");
         const char *retry = code ? strstr(code, "io_segs_retry_on(") : NULL;
+        TEST_CHECK(code && strstr(code, "exec_guard_climb_floor_s(&s_exec, zi)") != NULL && strstr(code, "thermal_guard_climb_window_floor_s(") == NULL,
+                   "frozentc: executor_task_entry takes the guard climbing-window floor from exec_guard_climb_floor_s (no inline floor selection in the tick frame)");
         TEST_CHECK(retry != NULL, "MUST GO RED if the executor loop stops calling io_segs_retry_on()");
         TEST_CHECK(retry && strncmp(retry, "io_segs_retry_on(retry_pico_tripped);", 37) == 0,
                    "LOW-2: the retry uses the under-lock re-sampled Pico state");
@@ -22731,9 +22733,41 @@ static void run_test_e3g(void)
     test_e3i_module_owns_ki_and_range();
 }
 
+/* frozentc: the guard 1/2 climbing-window floor the tick hands the guard (exec_guard_climb_floor_s): tube + no model 600 s, a model keeps its
+ * derived floor, bare no floor, an operator progress window switches the tube floor off. */
+static void test_guard_climb_floor_wiring(void)
+{
+    s_exec_state_t *ex = &s_exec;
+    zone_runtime_t save = ex->zones[0];
+    g_stub_tc_sheath_tau_s[0] = 60.0f; /* what zones_config_set_tc_sheath_tau_no_save stores, through the stub getter */
+    ex->zones[0].ff_enabled = false;
+    ex->zones[0].ff_tau_s = 0.0f;
+    ex->zones[0].ff_dead_time_s = 0.0f;
+    ex->zones[0].guard_cfg.progress_window_s = 0.0f;
+    TEST_CHECK_NEAR(exec_guard_climb_floor_s(ex, 0), 600.0f, 1e-3f, "frozentc wiring: tubed zone without a model gets the 600 s floor");
+    ex->zones[0].guard_cfg.progress_window_s = 120.0f;
+    TEST_CHECK(exec_guard_climb_floor_s(ex, 0) == 0.0f, "frozentc wiring: an operator progress window switches the tube floor off");
+    ex->zones[0].guard_cfg.progress_window_s = NAN;
+    TEST_CHECK_NEAR(exec_guard_climb_floor_s(ex, 0), 600.0f, 1e-3f, "frozentc wiring: a NaN operator window is not a window");
+    ex->zones[0].guard_cfg.progress_window_s = 0.0f;
+    ex->zones[0].ff_enabled = true;
+    ex->zones[0].ff_tau_s = 263.8f;
+    ex->zones[0].ff_dead_time_s = 52.8f;
+    TEST_CHECK_NEAR(exec_guard_climb_floor_s(ex, 0), 600.0f, 1e-3f, "frozentc wiring: a tubed zone with a model (derived 324 s) is lifted to 600");
+    ex->zones[0].ff_tau_s = 800.0f;
+    TEST_CHECK_NEAR(exec_guard_climb_floor_s(ex, 0), 860.0f, 0.1f, "frozentc wiring: a tubed zone whose derived floor exceeds 600 keeps it");
+    ex->zones[0].ff_tau_s = 263.8f;
+    g_stub_tc_sheath_tau_s[0] = 0.0f;
+    TEST_CHECK(exec_guard_climb_floor_s(ex, 0) > 323.0f && exec_guard_climb_floor_s(ex, 0) < 324.5f, "frozentc wiring: a bare zone with a model keeps its derived floor");
+    ex->zones[0].ff_enabled = false;
+    TEST_CHECK(exec_guard_climb_floor_s(ex, 0) == 0.0f, "frozentc wiring: a bare zone without a model gets no floor");
+    ex->zones[0] = save;
+    g_stub_tc_sheath_tau_s[0] = 0.0f;
+}
 int main(void)
 {
     run_test_profile_executor_prestart();
+    test_guard_climb_floor_wiring();
     run_test_aux_wp3();
     run_test_e3g();
     test_task_entry_reads_before_taking_s_exec_lock();
