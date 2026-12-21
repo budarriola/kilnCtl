@@ -70,8 +70,9 @@ change the finding, which was that the restored file's hash matched its
 own pre-sabotage hash, not any particular fixed value. That refreshed
 citation is itself now superseded by a further unrelated edit, so it is
 refreshed again:
-blob:firmware/SaftyFW/src/tasks/link_frame.c`3043906a` (citation refreshed
-2026-10-11 after the SaftyFW link_frame.c edit that followed a364d1703).
+blob:firmware/SaftyFW/src/tasks/link_frame.c`3fd37341` (citation refreshed
+2026-10-11 after the SaftyFW link_frame.c edit that followed a364d1703; refreshed again 2026-12-20 after the j7ride
+(protocol 20) edit that unpacks zone byte 13 -- the finding is unchanged: it concerns only the sabotage and restore hash match, not a fixed value).
 
 **Forced full rebuild:** deleted `firmware/SaftyFW/build` entirely (not a
 reconfigure-in-place) and re-ran the check from scratch. **PASS**, exit 0,

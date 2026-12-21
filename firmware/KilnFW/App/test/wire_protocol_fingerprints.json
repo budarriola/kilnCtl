@@ -144,7 +144,7 @@
       "link_frame.h:LINK_FRAME_UPDATE_STATUS_CMD=0x14u"
     ],
     "fingerprint": "7d657c5268e202b0",
-    "version": 19
+    "version": 20
   },
   "uart": {
     "defs": [
