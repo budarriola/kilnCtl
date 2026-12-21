@@ -1245,7 +1245,7 @@ try {
             "`"$(Join-Path $testDir 'test_profile_executor_prestart.c')`" " +
             "`"$(Join-Path $testDir 'unit_pref_fake.c')`" " +
             "`"$(Join-Path $driversDir 'control/pid.c')`" `"$(Join-Path $driversDir 'control/thermal_guard.c')`" `"$(Join-Path $driversDir 'control/tc_lag_comp.c')`" " +
-            "`"$(Join-Path $driversDir 'control/heater_output.c')`" `"$(Join-Path $driversDir 'control/thermo_combine.c')`" " +
+            "`"$(Join-Path $driversDir 'control/heater_output.c')`" `"$(Join-Path $driversDir 'control/ridethru_window.c')`" `"$(Join-Path $driversDir 'control/thermo_combine.c')`" " +
             "`"$(Join-Path $driversDir 'control/thermo_channel_read.c')`" " +
             "`"$(Join-Path $driversDir 'control/heat_enable.c')`" `"$(Join-Path $driversDir 'control/pid_fuzzy.c')`" " +
             "`"$(Join-Path $driversDir 'control/pid_fuzzy_confidence.c')`" " +
@@ -3836,7 +3836,7 @@ try {
                 "`"$(Join-Path $testDir 'sim_plant.c')`" `"$(Join-Path $testDir 'sim_kiln_presets.c')`" " +
                 "`"$(Join-Path $driversDir 'control/pid.c')`" `"$(Join-Path $driversDir 'control/cone_table.c')`" " +
                 "`"$(Join-Path $driversDir 'control/heatwork_estimator.c')`" `"$(Join-Path $driversDir 'control/witness_cone.c')`" " +
-                "`"$(Join-Path $driversDir 'control/thermal_guard.c')`""
+                "`"$(Join-Path $driversDir 'control/thermal_guard.c')`" `"$(Join-Path $driversDir 'control/heater_output.c')`" `"$(Join-Path $driversDir 'control/ridethru_window.c')`""
         Invoke-HostTestExe -Name "tc_ridethrough" -ExePath $exeTcr -BuildCmd $cmdTcr
     }
 
@@ -3847,7 +3847,7 @@ try {
             "`"$(Join-Path $testDir 'sim_plant.c')`" `"$(Join-Path $testDir 'sim_kiln_presets.c')`" " +
             "`"$(Join-Path $driversDir 'control/pid.c')`" `"$(Join-Path $driversDir 'control/cone_table.c')`" " +
             "`"$(Join-Path $driversDir 'control/heatwork_estimator.c')`" `"$(Join-Path $driversDir 'control/witness_cone.c')`" " +
-            "`"$(Join-Path $driversDir 'control/thermal_guard.c')`""
+            "`"$(Join-Path $driversDir 'control/thermal_guard.c')`" `"$(Join-Path $driversDir 'control/heater_output.c')`" `"$(Join-Path $driversDir 'control/ridethru_window.c')`""
     Invoke-HostTestExe -Name "sim_tc_ridethrough_gate" -ExePath $exeTcrGate -BuildCmd $cmdTcrGate
 
     # ---- sim_scenarios.exe: docs/SCENARIO_SIMULATION.md WI-4/5/6/7

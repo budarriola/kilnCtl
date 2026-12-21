@@ -549,6 +549,12 @@ typedef struct {
 #define THERMAL_GUARD_TAU_MAX_S 43200.0f
 float thermal_guard_natural_cool_rate(float temp_c, float ambient_c, float tau_s);
 
+/* Guard 3 CT path timing (see the comment block above guard3_ct_step in thermal_guard.c). */
+#define GUARD3_CT_DECAY_S 10.0f
+#define GUARD3_CT_WAIT_S ((3.0f * GUARD3_CT_DECAY_S) > 30.0f ? (3.0f * GUARD3_CT_DECAY_S) : 30.0f) /* fully-off time before CT is judged */
+#define GUARD3_CT_STALE_RESET_S 10.0f /* L8: stale link longer than this resets the CT sustain counter */
+#define GUARD3_CT_SUSTAIN_S 60.0f /* current must then stay above threshold this long */
+
 void thermal_guard_reset(thermal_guard_state_t *state);
 
 /* AUDIT_CONTROL_EXECUTOR MED-1: re-baselines the rolling windows after a pause. While paused the guard

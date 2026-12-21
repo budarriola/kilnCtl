@@ -519,7 +519,8 @@ static GUARD3_NOINLINE void guard3_fill_input(thermal_guard_input_t *gin, uint8_
         dn++;
     }
     gin->other_zones_duty = dn > 0 ? dsum / (float)dn : 0.0f;
-    guard3_ct_apply(&s_g3, gin, zi, z->heater_state.relay_on, z->relay_commanded_on, dt_s);
+    /* rtct: while the forced CT window holds the relay off the heater decision is not relay-on time (the hold is decided later this tick, after this fill) */
+    guard3_ct_apply(&s_g3, gin, zi, z->heater_state.relay_on && !ridethru_window_open(z), z->relay_commanded_on, dt_s);
 }
 
 /* atrelayct: guard 3's CT evidence for the autotune engine (its own task; its own snapshot s_g3_at, one refresh per engine tick). The per-zone
@@ -2411,6 +2412,9 @@ void executor_task_entry(void *arg)
             };
             /* g3lag: guard 3 context (response time, coupled-zone duty, CT evidence). */
             guard3_fill_input(&gin, zi, raw_c[zi], dt_s, zone_guard_exempt);
+            /* rtct: forced CT window for a ride-through zone (no per-zone CT evidence = no window, nothing changes) */
+            (void)ridethru_window_apply(z, zones_config_zone_is_tc_less_onoff(zi), s_exec.state == PROFILE_EXEC_RUNNING, s_exec.state == PROFILE_EXEC_PAUSED, heat_blocked_for_guards, &gin, &want_relay_on[zi],
+                                        relay_on_before_tick[zi], cycles_before_tick[zi]);
             if (ridethru_maxtemp_tick(zi, raw_c[zi], sensor_ok[zi])) {
                 run_faulted_this_tick = true; /* decision 71 MED-5 */
             }

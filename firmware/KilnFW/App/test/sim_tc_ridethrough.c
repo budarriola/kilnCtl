@@ -34,6 +34,8 @@
 #include "../drivers/control/heatwork_estimator.h"
 #include "../drivers/control/heatwork_kinetics_table.h"
 #include "../drivers/control/thermal_guard.h"
+#include "../drivers/control/heater_output.h"
+#include "../drivers/control/ridethru_window.h"
 
 #define NZ 3
 #define DT_S 2.0f
@@ -124,7 +126,12 @@ typedef struct {
 static bool plant_build(plant_t *p, const char *preset, int fz, float power_scale)
 {
     memset(p, 0, sizeof *p);
-    if (!sim_kiln_preset_by_name(preset, &p->cfg)) return false;
+    if (!strcmp(preset, "owner_real")) { /* the owner kiln scaled to the real one: about 6 to 7 C/min at full power from cold (the stock owner preset is about 3x faster): 3x the capacity */
+        sim_kiln_owner_params_t op;
+        sim_kiln_owner_params_default(&op);
+        op.c_tot_j_per_c *= 3.0f;
+        if (!sim_kiln_preset_owner(&op, &p->cfg)) return false;
+    } else if (!sim_kiln_preset_by_name(preset, &p->cfg)) return false;
     p->cfg.zone[fz].plant.heater_power_w *= power_scale;
     sim_kiln_state_t st;
     sim_kiln_cfg_t tmp = p->cfg;
@@ -178,8 +185,9 @@ static double timing_sp(const profile_t *P, timing_t t)
     }
 }
 
-typedef enum { O_NONE, O_TODAY, O_C, O_B, O_B2, O_B0, O_A, O_N } opt_t;
-static const char *k_opt_name[O_N] = {"none", "today", "C", "B", "B2", "B0", "A"};
+typedef enum { O_NONE, O_TODAY, O_C, O_B, O_B2, O_B0, O_A, O_BR, O_BW, O_N } opt_t;
+// O_BR: option B with the faulted zone rendered through the real 60 s relay window (rtct control); O_BW: the same plus the rtct forced CT window and payback.
+static const char *k_opt_name[O_N] = {"none", "today", "C", "B", "B2", "B0", "A", "BR", "BW"};
 
 typedef struct {
     const profile_t *P;
@@ -193,6 +201,7 @@ typedef struct {
     bool bumpless_recover;
     float stagger_s;       // fault start delay per extra faulted zone (scenario: all lost)
     bool all_lost;         // study of the last-TC-lost rule: every zone faults, staggered
+    bool weld;             // rtct: the faulted zone's relay is welded from the fault on (BR/BW only)
 } run_t;
 
 typedef struct {
@@ -205,7 +214,11 @@ typedef struct {
     double recover_duty_jump, recover_post_err_c;
     double t_end_s;
     double peak;
+    double tmax[NZ];       // rtct: true peak temperature per zone
+    double owed_end, win_s; int win_n; // rtct: debt left at the end, hold seconds, windows opened
+    double det_t, det_d, fault_t; // rtct: CT-path detection time (-1 none), the copied duty then, the fault time
 } res_t;
+static float g_tl[100000]; // rtct: true temperature of the faulted zone per tick of the last run
 
 static void thermal_cfg_for(thermal_guard_cfg_t *g)
 {
@@ -216,6 +229,8 @@ static void thermal_cfg_for(thermal_guard_cfg_t *g)
 static bool run_one(const run_t *R, res_t *out)
 {
     memset(out, 0, sizeof *out);
+    out->det_t = -1.0;
+    out->owed_end = 0.0; out->win_s = 0.0; out->win_n = 0;
     const profile_t *P = R->P;
     static plant_t plant;
     // plant cache by (preset, scale, fz)
@@ -246,6 +261,16 @@ static bool run_one(const run_t *R, res_t *out)
         thermal_guard_reset(&gs[z]);
         thermal_cfg_for(&gcfg[z]);
     }
+    heater_output_cfg_t hcfg = {.window_ms = 60000u, .min_on_ms = 10000u, .min_off_ms = 2000u};
+    heater_output_state_t hst;
+    heater_output_reset(&hst);
+    ridethru_win_t rwin;
+    ridethru_win_reset(&rwin);
+    thermal_guard_state_t cgs;
+    thermal_guard_reset(&cgs);
+    float ct_a = 0.0f;
+    double win_hold_s = 0.0;
+    bool welded = false;
     float reading[NZ], last_duty[NZ] = {0, 0, 0}, prev_sp_arr[NZ] = {20, 20, 20};
     bool prev_have = false;
     for (int z = 0; z < NZ; z++) reading[z] = 20.0f;
@@ -385,7 +410,7 @@ static bool run_one(const run_t *R, res_t *out)
             if (nb < 0) { duty[z] = 0.0f; continue; }
             switch (R->opt) {
             case O_C: duty[z] = 0.0f; break;
-            case O_B: case O_B2: case O_B0: {
+            case O_B: case O_B2: case O_B0: case O_BR: case O_BW: {
                 float ratio = 1.0f;
                 if (R->opt != O_B0 && ffu[nb] > 1e-4f) ratio = ffu[z] / ffu[nb];
                 if (ratio < 0.5f) ratio = 0.5f;
@@ -401,6 +426,36 @@ static bool run_one(const run_t *R, res_t *out)
                 break;
             }
             default: duty[z] = 0.0f; break;
+            }
+            if (R->opt == O_BR || R->opt == O_BW) {
+                const float dd = duty[z];
+                if (R->weld && z == R->fz) welded = true;
+                const float dr = (R->opt == O_BW) ? ridethru_win_render_duty(&rwin, dd) : dd;
+                bool relay = heater_output_duty(&hst, &hcfg, dr, (uint32_t)(DT_S * 1000.0f));
+                bool hold = false;
+                if (R->opt == O_BW) {
+                    ridethru_win_in_t wi = {.running = true, .tripped = false, .ct_ok = true, .ct_below = ct_a < 1.5f, /* the production weld threshold floor */ .nat_on = relay, .d = dd, .dt_s = DT_S};
+                    wi.window_ms = 60000u; wi.min_on_ms = 10000u; wi.min_off_ms = 2000u;
+                    ridethru_win_band(60000u, 10000u, 2000u, &wi.d_min, &wi.d_max);
+                    const bool was_open = rwin.left_s > 0.0f;
+                    hold = ridethru_win_step(&rwin, &wi);
+                    if (hold) out->win_s += DT_S;
+                    if (hold && !was_open) out->win_n++;
+                    out->owed_end = rwin.owed_s;
+                    if (hold) { relay = false; win_hold_s += DT_S; } else win_hold_s = 0.0;
+                }
+                const bool phys = welded || relay;
+                ct_a += ((phys ? 14.0f : 0.0f) - ct_a) * (1.0f - expf(-DT_S / (getenv("KILN_TCR_TAU") ? (float)atof(getenv("KILN_TCR_TAU")) : 10.0f)));
+                thermal_guard_input_t ci;
+                memset(&ci, 0, sizeof ci);
+                ci.measurement_c = NAN; ci.dt_s = DT_S; ci.commanded_duty = dd;
+                ci.relay_held_off = (dd > 0.0f && dd * 60.0f < 10.0f) || hold;
+                ci.ct_evidence = true; ci.ct_current_a = ct_a; ci.ct_weld_threshold_a = 1.5f;
+                if (thermal_guard_ct_tick(&cgs, &ci)) {
+                    if (out->det_t < 0.0) { out->det_t = t; out->det_d = dd; }
+                    thermal_guard_reset(&cgs);
+                }
+                duty[z] = phys ? 1.0f : 0.0f;
             }
         }
         // recovery jump metric: duty change on the first tick of a zone back on its own TC
@@ -441,7 +496,9 @@ static bool run_one(const run_t *R, res_t *out)
         // ---- metrics on TRUE readings (next tick's reading = after the step) ----
         float tr[NZ];
         for (int z = 0; z < NZ; z++) tr[z] = sim_kiln_reading_c(&ps, &cfg, z);
-        for (int z = 0; z < NZ; z++) heatwork_accumulate(&hw[z], tr[z], true, DT_S, true);
+        for (int z = 0; z < NZ; z++) { heatwork_accumulate(&hw[z], tr[z], true, DT_S, true); if (tr[z] > out->tmax[z]) out->tmax[z] = tr[z]; }
+        { const size_t ti = (size_t)(t / DT_S); if (ti < sizeof g_tl / sizeof g_tl[0]) g_tl[ti] = tr[R->fz]; }
+        if (fault_trig && out->fault_t == 0.0) out->fault_t = t;
         const int fz = R->fz;
         if (fault_trig) {
             const double e = (double)tr[fz] - sp;
@@ -594,8 +651,64 @@ int main(void)
     return bad == 0 ? 0 : 1;
 }
 #else
+// rtct: cone effect of the forced CT window (BW) against the same relay rendering without it (BR), and weld detection with closed-loop neighbours.
+static const profile_t k_prof_rtct[] = {
+    {"cone6_BRTF6", "6", 2, {316, 111}, {1083, 1222}, 10, 111},
+    {"cone10", "10", 2, {300, 100}, {1083, 1285}, 10, 100},
+};
+// Gate on the ride-zone cone change at 10 s CT decay (production). 0.058 (owner_real cone 10) was accepted by the coordinator on 2026-12-20; owner tolerance is 0.35 cone.
+#define RTCT_GATE_MAX_CONE 0.07
+#define RTCT_GATE_MIN_CONE (-0.20)
+static int rtct_window_study(void)
+{
+    int gate_bad = 0, gate_n = 0;
+    const bool gate_on = !getenv("KILN_TCR_TAU") || atof(getenv("KILN_TCR_TAU")) == 10.0;
+    const char *pre[3] = {"size_3h_3z", "size_6h_3z", "owner_real"};
+    const char *pn[3] = {"medium", "large", "owner_real"};
+    static float tl_w[100000];
+    printf("# rtct cone effect: BW (forced CT window + payback) minus BR (same relay rendering, no window); fault at 300 C (ride-through for the whole firing), closed-loop neighbours\n");
+    printf("| profile | preset | ride zone | dcone z0/z1/z2 | dpeak C z0/z1/z2 | cone ride BR | cone ride BW | completed BR/BW | owed at end s | windows | mean window s |\n|---|---|---|---|---|---|---|---|---|---|---|\n");
+    for (size_t pi = 0; pi < 2; pi++)
+        for (int ci = 0; ci < 3; ci++)
+            for (int fz = 1; fz <= 2; fz++) {
+                run_t R = {.P = &k_prof_rtct[pi], .preset = pre[ci], .power_scale = 1.0f, .fz = fz, .nfault = 1, .timing = T_RAMP1, .opt = O_BR, .recover_after_s = -1.0f, .bumpless_recover = true};
+                res_t a, b;
+                if (!run_one(&R, &a)) { printf("plant build failed %s\n", pre[ci]); continue; }
+                R.opt = O_BW;
+                run_one(&R, &b);
+                printf("| %s | %s | %d | %+.3f/%+.3f/%+.3f | %+.1f/%+.1f/%+.1f | %+.3f | %+.3f | %d/%d | %.1f | %d | %.1f |\n", k_prof_rtct[pi].name, pn[ci], fz, b.cone[0] - a.cone[0], b.cone[1] - a.cone[1], b.cone[2] - a.cone[2],
+                       b.tmax[0] - a.tmax[0], b.tmax[1] - a.tmax[1], b.tmax[2] - a.tmax[2], a.cone[fz], b.cone[fz], a.completed, b.completed, b.owed_end, b.win_n, b.win_n ? b.win_s / b.win_n : 0.0);
+                if (gate_on) {
+                    const double dz = b.cone[fz] - a.cone[fz];
+                    gate_n++;
+                    if (dz > RTCT_GATE_MAX_CONE || dz < RTCT_GATE_MIN_CONE) {
+                        gate_bad++;
+                        printf("rtct GATE FAIL: %s %s ride zone %d dcone %+.3f outside [%+.2f, %+.2f]\n", k_prof_rtct[pi].name, pn[ci], fz, dz, RTCT_GATE_MIN_CONE, RTCT_GATE_MAX_CONE);
+                    }
+                }
+                fflush(stdout);
+            }
+    printf("\n# rtct weld, closed-loop neighbours (PID), ride-through zone welded from the fault; cone6 profile, fault at 0.75 x peak (ramp 2)\n");
+    printf("| preset | ride zone | detected after s | copied duty then | zone rise since fault at detection C | healthy twin rise C | extra C |\n|---|---|---|---|---|---|---|\n");
+    for (int ci = 0; ci < 3; ci++)
+        for (int fz = 1; fz <= 2; fz++) {
+            run_t R = {.P = &k_prof_rtct[0], .preset = pre[ci], .power_scale = 1.0f, .fz = fz, .nfault = 1, .timing = T_RAMP2, .opt = O_BW, .recover_after_s = -1.0f, .bumpless_recover = true, .weld = true};
+            res_t w, h;
+            if (!run_one(&R, &w)) continue;
+            memcpy(tl_w, g_tl, sizeof tl_w);
+            R.weld = false;
+            run_one(&R, &h);
+            const size_t i0 = (size_t)(w.fault_t / DT_S), i1 = (size_t)(w.det_t / DT_S);
+            if (w.det_t < 0.0) { printf("| %s | %d | not detected | - | - | - | - |\n", pn[ci], fz); continue; }
+            printf("| %s | %d | %.0f | %.2f | %+.1f | %+.1f | %+.1f |\n", pn[ci], fz, w.det_t - w.fault_t, w.det_d, tl_w[i1] - tl_w[i0], g_tl[i1] - g_tl[i0], tl_w[i1] - g_tl[i1]);
+        }
+    if (gate_on) printf("rtct GATE: ride-zone cells %d at 10 s decay, outside [%+.2f, %+.2f] cone: %d\n", gate_n, RTCT_GATE_MIN_CONE, RTCT_GATE_MAX_CONE, gate_bad);
+    return gate_bad == 0 ? 0 : 1;
+}
+
 int main(void)
 {
+    if (getenv("KILN_TCR_WIN")) return rtct_window_study();
     const char *only = getenv("KILN_TCR_ONLY");
     const char *csv_path = getenv("KILN_TCR_CSV");
     FILE *csv = csv_path ? fopen(csv_path, "w") : NULL;

@@ -116,7 +116,7 @@ static void test_task_delay_hook(TickType_t ticks)
 #include "../drivers/control/profile_executor_at_boot_pi.c"
 #include "../drivers/control/profile_executor_status.c"
 #include "../drivers/control/profile_executor_ramp_assist.c"
-#include "../drivers/control/profile_executor_ridethru.c"
+#include "../drivers/control/profile_executor_ridethru.c" /* also compiles ridethru_window.c (rtct) */
 
 // ---------------------------------------------------------------------------
 // Stub bodies for every extern symbol profile_executor.c references that
@@ -1220,8 +1220,10 @@ bool safety_cfg_store_get_by_index(size_t index, safety_cfg_param_t *out)
 }
 static float g_stub_ctn_norm[MAX31856_CHANNEL_COUNT];     /* ctnormdrift test: stored normal_current_a per zone */
 static bool g_stub_ctn_measured[MAX31856_CHANNEL_COUNT];  /* ctnormdrift test: normal_current_measured */
+static int g_stub_norm_calls;                             /* rtct: reads of the stored normal current */
 bool zones_config_get_normal_current(uint8_t zone_index, float *out_amps, bool *out_measured)
 {
+    g_stub_norm_calls++;
     if (zone_index >= MAX31856_CHANNEL_COUNT) return false;
     if (out_amps) *out_amps = g_stub_ctn_measured[zone_index] ? g_stub_ctn_norm[zone_index] : 0.0f;
     if (out_measured) *out_measured = g_stub_ctn_measured[zone_index];
@@ -5421,6 +5423,589 @@ static void test_d71_ridethru_enter_follow_and_last_tc_lost(void)
     s_exec.zones[2].actual_valid = false;
     TEST_CHECK(!escalate_guard_trip(1, THERMAL_GUARD_TRIP_SENSOR_INVALID, "sensor invalid") && s_exec.zones[1].rt_active, "a J7 zone with a reading is a working TC");
     g_stub_thermo_mask[0] = 0;
+}
+
+// rtct (owner 2026-12-20): forced CT sampling window of a ride-through zone, through the real ridethru_pass1 + ridethru_window_apply (the executor's one
+// call) + thermal_guard_ct_tick (via ridethru_ct_guard_tick). The CT is a first-order lag on 14 A with additive noise; the physical relay is what the
+// seam leaves in want[1]. The executor's own glue is the single seam call, so a mutation inside the seam is caught here.
+typedef struct {
+    int trip_t, windows, win_ticks, on_ticks;
+    int min_on_pulse_s, real_cycles, counted_cycles;
+    int open_t[400];
+    int reason_ticks;  /* hold ticks that carried relay_denied_reason == CT_CHECK */
+    int max_over, min_over, final_over, max_owed_run_s; /* longest stretch with a debt outstanding */ /* cumulative on-seconds of the windowed run minus plain rendering of the same duties: the repayment bound */
+    float owed_end;
+    int phantom_ticks; /* ticks where heater_state.relay_on (after the seam's rewind) differed from the physical relay */
+    int fill_phantom;  /* hold ticks on which the value guard3_fill_input reads as relay-on (heater_state.relay_on masked by the open window) was still true */
+    int cap_ticks, blocked_ticks;
+    float owed_peak;
+} rtw_res_t;
+static uint32_t rtw_rng;
+static float rtw_noise(float amp) { rtw_rng = rtw_rng * 1664525u + 1013904223u; return amp * ((float)(rtw_rng >> 8) / 8388608.0f - 1.0f); }
+static float g_rtw_on_a = 14.0f; /* the element's real on-current in the CT model */
+static uint32_t g_rtw_window_ms = 60000u, g_rtw_min_on_ms = 10000u, g_rtw_min_off_ms = 2000u;
+static float g_rtw_thr_a = 1.5f;      /* the weld threshold: the production floor max(committed present current, 1.5 A) */
+static int g_rtw_phase_s = 0;         /* PWM phase the heater and its plain twin start in */
+static int g_rtw_stale_every = 0;     /* every k-th tick carries stale CT data */
+static int g_rtw_stale_at = -1, g_rtw_stale_len = 0; /* one stale stretch starting this many seconds after the first window opened */
+static int g_rtw_block_from = -1, g_rtw_block_len = 0; /* heat blocked (K4 open): the relay is open whatever the heater decided */
+static int g_rtw_cap_from = -1, g_rtw_cap_len = 0;     /* the load cap denies this zone's relay */
+static float rtw_d_const(int t, float a, float b) { (void)t; (void)b; return a; }
+typedef float (*rtw_dfn_t)(int t, float a, float b);
+static float rtw_d_square120(int t, float a, float b) { return ((t / 120) & 1) ? b : a; }
+static float rtw_d_square300(int t, float a, float b) { return ((t / 300) & 1) ? b : a; }
+static float rtw_d_rand(int t, float a, float b)
+{
+    static float cur; static uint32_t r = 7u;
+    if (t % 30 == 0) { r = r * 1664525u + 1013904223u; cur = a + b * (((float)(r >> 8) / 8388608.0f) * 2.0f - 1.0f); }
+    return cur;
+}
+static float rtw_d_switch(int t, float a, float b) { return t >= 3600 ? b : a; }
+static float rtw_d_ramp_hold(int t, float a, float b) { return t < 3600 ? a + (1.0f - a) * ((float)t / 3600.0f) : b; } /* ramp a -> 1.0 over an hour, then hold b */
+static rtw_res_t *rtw_run_fn(rtw_dfn_t fn, float pa, float pb, bool weld, float tau, float noise_a, int secs, bool running, bool ct_ok)
+{
+    static rtw_res_t r;
+    memset(&r, 0, sizeof(r));
+    r.trip_t = -1; r.min_on_pulse_s = 1 << 30;
+    rt_setup_three_zones();
+    g_stub_model_k_dc[1] = 1000.0f; /* ratio 1.0: the zone copies the neighbour's duty */
+    s_exec.state = running ? PROFILE_EXEC_RUNNING : PROFILE_EXEC_PAUSED;
+    zone_runtime_t *z = &s_exec.zones[1];
+    z->heater_cfg.window_ms = g_rtw_window_ms; z->heater_cfg.min_on_ms = g_rtw_min_on_ms; z->heater_cfg.min_off_ms = g_rtw_min_off_ms;
+    heater_output_reset(&z->heater_state);
+    heater_output_seed_phase(&z->heater_state, g_rtw_window_ms, (uint32_t)g_rtw_phase_s * 1000u);
+    z->rt_active = true;
+    thermal_guard_reset(&z->guard_state);
+    z->guard_state.is_tripped = true; z->guard_state.reason = THERMAL_GUARD_TRIP_SENSOR_INVALID; /* the latch that sent it into ride-through */
+    float ct = 0.0f;
+    bool prev_win = false, prev_real = false;
+    int pulse = 0, cum_plain = 0, cum_win = 0, owed_run = 0;
+    heater_output_cfg_t plain_cfg = {.window_ms = g_rtw_window_ms, .min_on_ms = g_rtw_min_on_ms, .min_off_ms = g_rtw_min_off_ms};
+    heater_output_state_t plain_hs;
+    heater_output_reset(&plain_hs);
+    heater_output_seed_phase(&plain_hs, g_rtw_window_ms, (uint32_t)g_rtw_phase_s * 1000u);
+    r.max_over = -(1 << 30); r.min_over = 1 << 30;
+    rtw_rng = 12345u;
+    for (int t = 1; t <= secs; t++) {
+        const float dn = fn(t, pa, pb);
+        s_exec.zones[0].duty = dn; s_exec.zones[2].duty = dn;
+        const bool before_on = z->heater_state.relay_on;
+        const uint32_t before_cycles = z->heater_state.cycle_count;
+        bool want[MAX31856_CHANNEL_COUNT] = {0};
+        ridethru_pass1(want, 1000u);
+        const float d = z->duty;
+        thermal_guard_input_t gin;
+        memset(&gin, 0, sizeof(gin));
+        gin.dt_s = 1.0f; gin.measurement_c = NAN; gin.commanded_duty = d;
+        gin.relay_held_off = d > 0.0f && z->heater_state.window_started && z->heater_state.on_ms_this_window == 0 && !z->heater_state.relay_on;
+        const bool stale = (g_rtw_stale_every > 0 && t % g_rtw_stale_every == 0) ||
+                           (g_rtw_stale_at >= 0 && r.windows > 0 && t >= r.open_t[0] + g_rtw_stale_at && t < r.open_t[0] + g_rtw_stale_at + g_rtw_stale_len);
+        const bool blocked = g_rtw_block_from >= 0 && t >= g_rtw_block_from && t < g_rtw_block_from + g_rtw_block_len;
+        gin.ct_evidence = ct_ok; gin.ct_stale = stale; gin.ct_current_a = ct; gin.ct_weld_threshold_a = g_rtw_thr_a;
+        if (blocked) gin.commanded_duty = 0.0f;
+        z->relay_denied_reason = PROFILE_EXEC_RELAY_DENIED_NONE;
+        const bool capped = g_rtw_cap_from >= 0 && t >= g_rtw_cap_from && t < g_rtw_cap_from + g_rtw_cap_len && want[1]; /* the executor's load cap loop, as it denies a victim */
+        if (capped) {
+            want[1] = false;
+            z->deferred_on_ms += 1000.0f;
+            heater_output_note_denied(&z->heater_state, before_on, before_cycles);
+            z->relay_denied_reason = PROFILE_EXEC_RELAY_DENIED_LOAD_CAP;
+            r.cap_ticks++;
+        }
+        const bool fill_on = z->heater_state.relay_on && !ridethru_window_open(z); /* what guard3_fill_input hands the CT plausibility latch */
+        const bool held = ridethru_window_apply(z, false, running, !running, blocked, &gin, &want[1], before_on, before_cycles);
+        if (held) { r.win_ticks++; if (z->relay_denied_reason == PROFILE_EXEC_RELAY_DENIED_CT_CHECK) r.reason_ticks++; if (fill_on) r.fill_phantom++; }
+        if (blocked) { want[1] = false; r.blocked_ticks++; }
+        if (z->rt_win.left_s > 0.0f && !prev_win) { if (r.windows < 400) r.open_t[r.windows] = t; r.windows++; }
+        prev_win = z->rt_win.left_s > 0.0f;
+        const bool real = want[1];
+        cum_plain += heater_output_duty(&plain_hs, &plain_cfg, dn, 1000u) ? 1 : 0; /* zones 0 and 2 run the same duty; zone 1 copies it at ratio 1 */
+        cum_win += real ? 1 : 0;
+        if (z->rt_win.owed_s > r.owed_peak) r.owed_peak = z->rt_win.owed_s;
+        owed_run = (z->rt_win.owed_s > 0.0f) ? owed_run + 1 : 0;
+        if (owed_run > r.max_owed_run_s) r.max_owed_run_s = owed_run;
+        if (cum_win - cum_plain > r.max_over) r.max_over = cum_win - cum_plain;
+        if (cum_win - cum_plain < r.min_over) r.min_over = cum_win - cum_plain;
+        if (real) { r.on_ticks++; pulse++; }
+        else { if (prev_real && pulse < r.min_on_pulse_s) r.min_on_pulse_s = pulse; pulse = 0; }
+        if (real != prev_real) r.real_cycles++;
+        prev_real = real;
+        if (z->heater_state.relay_on != real) r.phantom_ticks++;
+        ct += (((weld || real) ? g_rtw_on_a : 0.0f) - ct) * (1.0f - expf(-1.0f / tau));
+        gin.ct_current_a = ct + (noise_a > 0.0f ? rtw_noise(noise_a) : 0.0f);
+        if (gin.ct_current_a < 0.0f) gin.ct_current_a = 0.0f;
+        if (ridethru_ct_guard_tick(z, false, &gin) && r.trip_t < 0) { r.trip_t = t; break; }
+    }
+    r.counted_cycles = (int)z->heater_state.cycle_count;
+    r.owed_end = z->rt_win.owed_s;
+    r.final_over = cum_win - cum_plain;
+    return &r;
+}
+static rtw_res_t *rtw_run(float d, bool weld, float tau, float noise_a, int secs, bool running, bool ct_ok)
+{
+    return rtw_run_fn(rtw_d_const, d, 0.0f, weld, tau, noise_a, secs, running, ct_ok);
+}
+/* plain rendering of the same duty sequence: on-seconds, for the "no heat lost" comparisons */
+static int rtw_plain_on(rtw_dfn_t fn, float pa, float pb, int secs)
+{
+    heater_output_cfg_t hc = {.window_ms = g_rtw_window_ms, .min_on_ms = g_rtw_min_on_ms, .min_off_ms = g_rtw_min_off_ms};
+    heater_output_state_t hs;
+    heater_output_reset(&hs);
+    int on = 0;
+    for (int t = 1; t <= secs; t++) on += heater_output_duty(&hs, &hc, fn(t, pa, pb), 1000u) ? 1 : 0;
+    return on;
+}
+
+static void test_rtct_window_interval_and_refusals(void)
+{
+    TEST_SECTION("rtct -- window interval N = clamp(4 d W / (1 - d), 5 min, 30 min), no window below 1/6 or at/above 0.95 (default timing)");
+    const float W = GUARD3_CT_WAIT_S + GUARD3_CT_SUSTAIN_S + RIDETHRU_WIN_MARGIN_S;
+    TEST_CHECK_NEAR(ridethru_win_length_s(), 95.0, 1e-4, "window = 30 s wait + 60 s sustain + 5 s margin (constants, not literals)");
+    TEST_CHECK_NEAR(ridethru_win_interval_s(0.3f), 300.0, 1e-3, "d 0.3: formula 163 s, clamped up to 5 min");
+    TEST_CHECK_NEAR(ridethru_win_interval_s(0.5f), 4.0 * 0.5 * W / 0.5, 1e-2, "d 0.5: 380 s (formula)");
+    TEST_CHECK_NEAR(ridethru_win_interval_s(0.7f), 4.0 * 0.7 * W / 0.3, 0.5, "d 0.7: 887 s (formula)");
+    TEST_CHECK_NEAR(ridethru_win_interval_s(0.9f), 1800.0, 1e-3, "d 0.9: formula 3420 s, clamped down to 30 min");
+    TEST_CHECK_NEAR(ridethru_win_interval_s(0.2f), 300.0, 1e-3, "d 0.2: lower clamp");
+    TEST_CHECK(ridethru_win_interval_s(0.16f) == 0.0f && ridethru_win_interval_s(0.0f) == 0.0f, "below 1/6: no forced window");
+    TEST_CHECK(ridethru_win_interval_s(0.95f) == 0.0f && ridethru_win_interval_s(1.0f) == 0.0f, "0.95 and above: no forced window");
+    TEST_CHECK(ridethru_win_interval_s(NAN) == 0.0f, "NaN duty: no window");
+
+    TEST_SECTION("rtct -- band from the zone's own heater timing (M4)");
+    float lo, hi;
+    ridethru_win_band(60000u, 10000u, 2000u, &lo, &hi);
+    TEST_CHECK_NEAR(lo, 1.0 / 6.0, 1e-4, "60 s / 10 s / 2 s: d_min 1/6");
+    TEST_CHECK_NEAR(hi, 0.95, 1e-4, "60 s / 10 s / 2 s: d_max 0.95");
+    ridethru_win_band(120000u, 10000u, 2000u, &lo, &hi);
+    TEST_CHECK_NEAR(lo, 10.0 / 120.0, 1e-4, "120 s window: d_min 10/120");
+    ridethru_win_band(600000u, 10000u, 2000u, &lo, &hi);
+    TEST_CHECK_NEAR(lo, 10.0 / 600.0, 1e-4, "600 s window: d_min 10/600");
+    ridethru_win_band(60000u, 10000u, 10000u, &lo, &hi);
+    TEST_CHECK_NEAR(hi, 1.0 - 10.0 / 60.0 - 0.01, 1e-4, "min_off 10 s: d_max drops to 1 - min_off/window - 0.01");
+    ridethru_win_band(60000u, 5000u, 2000u, &lo, &hi);
+    TEST_CHECK_NEAR(lo, 1.0 / 6.0, 1e-4, "a configured min_on under the 10 s floor is raised to it");
+    ridethru_win_band(60000u, 10000u, 55000u, &lo, &hi);
+    TEST_CHECK(!(hi > lo), "a min_off that leaves no off time at the copied duty: no window band at all");
+
+    TEST_SECTION("rtct -- no window while PAUSED, after a trip, for a zone not in ride-through, below duty 1/6 or without per-zone CT");
+    rtw_res_t *r = rtw_run(0.5f, true, 10.0f, 0.0f, 600, false, true);
+    TEST_CHECK(r->windows == 0 && r->trip_t < 0, "PAUSED: no window, no trip");
+    r = rtw_run(0.5f, true, 10.0f, 0.0f, 600, true, false);
+    TEST_CHECK(r->windows == 0 && r->trip_t < 0, "no per-zone CT evidence: no window");
+    r = rtw_run(0.10f, true, 10.0f, 0.0f, 600, true, true);
+    TEST_CHECK(r->windows == 0 && r->trip_t > 0 && r->trip_t < 120, "d 0.10: no forced window, and the existing path catches the weld by itself");
+    {
+        ridethru_win_t w; ridethru_win_reset(&w);
+        ridethru_win_in_t in = {.running = true, .tripped = true, .ct_ok = true, .nat_on = false, .d = 0.5f, .dt_s = 1.0f, .d_min = 1.0f / 6.0f, .d_max = 0.95f};
+        TEST_CHECK(!ridethru_win_step(&w, &in), "after a trip: no window");
+        in.tripped = false; in.running = false;
+        TEST_CHECK(!ridethru_win_step(&w, &in), "not running: no window");
+        in.running = true;
+        TEST_CHECK(ridethru_win_step(&w, &in), "running, evidence, natural off, due: the first window opens at once");
+        in.tripped = true;
+        TEST_CHECK(!ridethru_win_step(&w, &in) && w.left_s == 0.0f && w.owed_s == 0.0f && w.pay_duty == 0.0f, "a trip closes the window and zeroes the debt");
+        rt_setup_three_zones();
+        zone_runtime_t *z = &s_exec.zones[1];
+        z->rt_active = false;
+        thermal_guard_input_t gin; memset(&gin, 0, sizeof(gin)); gin.dt_s = 1.0f; gin.ct_evidence = true;
+        TEST_CHECK(!ridethru_window_tick(z, false, true, false, false, &gin, false, 0.5f), "a zone not in ride-through: no window");
+        { /* the seam's pause wiring: a PAUSED executor keeps the debt, a stopped one zeroes it */
+            z->rt_active = true;
+            z->rt_win.owed_s = 25.0f; z->rt_win.removed_total_s = 25.0f;
+            (void)ridethru_window_tick(z, false, false, true, false, &gin, false, 0.5f);
+            TEST_CHECK(z->rt_win.owed_s == 25.0f, "PAUSED through the seam: the debt is kept");
+            (void)ridethru_window_tick(z, false, false, false, false, &gin, false, 0.5f);
+            TEST_CHECK(z->rt_win.owed_s == 0.0f, "stopped (not RUNNING, not PAUSED) through the seam: the debt is zeroed");
+            z->rt_active = false;
+        }
+    }
+
+    TEST_SECTION("rtct -- a healthy window ends on two consecutive fresh below-threshold samples, whatever the elapsed time (change 1); a single stale tick does not end it (L1); spacing is kept (M3)");
+    {
+        ridethru_win_t w; ridethru_win_reset(&w);
+        ridethru_win_in_t in = {.running = true, .ct_ok = true, .ct_below = true, .nat_on = false, .d = 0.5f, .dt_s = 1.0f, .d_min = 1.0f / 6.0f, .d_max = 0.95f};
+        TEST_CHECK(ridethru_win_step(&w, &in), "window opens");
+        TEST_CHECK(ridethru_win_step(&w, &in) && w.left_s > 0.0f, "ONE fresh below-threshold sample does not end it");
+        TEST_CHECK(!ridethru_win_step(&w, &in) && w.left_s == 0.0f, "the second consecutive one ends it, long before the 30 s wait");
+        ridethru_win_reset(&w);
+        (void)ridethru_win_step(&w, &in); (void)ridethru_win_step(&w, &in);
+        in.ct_below = false; (void)ridethru_win_step(&w, &in);
+        in.ct_below = true;
+        TEST_CHECK(ridethru_win_step(&w, &in) && w.left_s > 0.0f, "below, at-or-above, below: not consecutive, still open");
+        in.ct_below = false;
+        for (int i = 0; i < 40; i++) (void)ridethru_win_step(&w, &in);
+        TEST_CHECK(w.left_s > 0.0f, "samples at or above the threshold never end it (a weld holds the window to its verdict)");
+        ridethru_win_reset(&w); in.ct_below = true;
+        (void)ridethru_win_step(&w, &in); (void)ridethru_win_step(&w, &in);
+        in.ct_ok = false; in.ct_stale = true; /* a stale tick carrying a below-threshold value is no sample */
+        TEST_CHECK(ridethru_win_step(&w, &in) && w.left_s > 0.0f, "below, stale(below): the stale tick is not the second sample");
+        in.ct_ok = true; in.ct_stale = false;
+        TEST_CHECK(ridethru_win_step(&w, &in) && w.left_s > 0.0f, "and it broke the run: one fresh sample after it is not enough");
+        TEST_CHECK(!ridethru_win_step(&w, &in), "two fresh ones after it end the window");
+        ridethru_win_reset(&w);
+        in.ct_below = false;
+        (void)ridethru_win_step(&w, &in);
+        in.ct_ok = false; in.ct_stale = true;
+        TEST_CHECK(ridethru_win_step(&w, &in) && w.left_s > 0.0f, "one stale tick: the window stays open");
+        for (int i = 0; i < 8; i++) (void)ridethru_win_step(&w, &in);
+        TEST_CHECK(w.left_s > 0.0f, "stale up to the tolerance keeps it open");
+        for (int i = 0; i < 3; i++) (void)ridethru_win_step(&w, &in);
+        TEST_CHECK(w.left_s == 0.0f, "a stale outage longer than GUARD3_CT_STALE_RESET_S ends it");
+        in.ct_ok = true; in.ct_stale = false;
+        TEST_CHECK(!ridethru_win_step(&w, &in), "after any window the next cannot open before N");
+        in.d = 0.99f; /* out of the band: the timer keeps counting, nothing opens */
+        for (int i = 0; i < 400; i++) (void)ridethru_win_step(&w, &in);
+        in.d = 0.5f;
+        TEST_CHECK(ridethru_win_step(&w, &in), "once N has elapsed (counted outside the band too) the next window opens");
+        in.d = 0.99f;
+        TEST_CHECK(ridethru_win_step(&w, &in) && w.left_s > 0.0f, "an open window runs on when the duty leaves the band");
+        { /* the debt is carried: not dropped at the next window, not dropped outside the band, kept over a pause, zeroed by a trip / run end */
+            ridethru_win_t v; ridethru_win_reset(&v);
+            ridethru_win_in_t q = {.running = true, .ct_ok = true, .ct_below = false, .nat_on = false, .d = 0.5f, .dt_s = 1.0f, .d_min = 1.0f / 6.0f, .d_max = 0.95f};
+            (void)ridethru_win_step(&v, &q);
+            q.nat_on = true;
+            for (int i = 0; i < 20; i++) (void)ridethru_win_step(&v, &q); /* 20 s of on-time the hold removes */
+            q.ct_below = true;
+            (void)ridethru_win_step(&v, &q); (void)ridethru_win_step(&v, &q); /* healthy end: two samples */
+            const float owed = v.owed_s;
+            TEST_CHECK(owed > 20.0f && owed < 24.0f && v.left_s == 0.0f, "a closed window leaves its removed on-seconds owed");
+            TEST_CHECK(v.pay_duty > owed / 60.0f - 1e-3f && v.pay_duty < owed / 60.0f + 1e-3f, "the debt is asked back at once: pay = owed / window (here under the headroom), not spread, not more than the debt needs");
+            { /* no credit for what the heater cannot deliver: at 0.97 it renders full on (min-off), so the relay being on repays nothing */
+                ridethru_win_t u = v; ridethru_win_in_t k = q;
+                k.window_ms = 60000u; k.min_on_ms = 10000u; k.min_off_ms = 2000u; k.d = 0.97f; k.nat_on = true; k.ct_below = false;
+                for (int i = 0; i < 100; i++) (void)ridethru_win_step(&u, &k); /* let the plain twin's PWM window turn over to 0.97 first */
+                const float before = u.owed_s;
+                for (int i = 0; i < 100; i++) (void)ridethru_win_step(&u, &k);
+                TEST_CHECK(u.owed_s > before - 0.5f, "accounting uses the heater's effective duty: at 0.97 (rendered full on) the relay being on is not a repayment");
+            }
+            q.d = 0.96f; q.ct_below = false; /* outside the band */
+            (void)ridethru_win_step(&v, &q);
+            TEST_CHECK(v.owed_s > 0.0f && v.pay_duty > 0.0f, "outside the band the debt is kept and keeps being asked for (not dropped)");
+            TEST_CHECK(v.pay_duty <= 1.0f - 0.96f + 1e-5f, "repay as fast as the headroom allows, never beyond duty 1.0 (pay <= 1 - d)");
+            { ridethru_win_t u; memset(&u, 0, sizeof u); u.owed_s = 50.0f; u.pay_duty = 0.9f;
+              TEST_CHECK(ridethru_win_render_duty(&u, 0.8f) == 1.0f, "the rendered duty is capped at 1.0"); }
+            q.d = 1.0f; q.nat_on = true; /* nothing can be repaid: the relay is on at the copied duty */
+            for (int i = 0; i < 200; i++) (void)ridethru_win_step(&v, &q);
+            const float owed2 = v.owed_s; /* after the plain twin settled on full on */
+            for (int i = 0; i < 2800; i++) (void)ridethru_win_step(&v, &q);
+            TEST_CHECK(v.owed_s > owed2 - 0.5f && owed2 > owed - 40.0f, "unrepayable for 50 min: the debt stays owed");
+            q.d = 0.5f; q.nat_on = false;
+            (void)ridethru_win_step(&v, &q); /* the next window opens */
+            TEST_CHECK(v.left_s > 0.0f && v.owed_s > owed2 - 3.0f, "the next window opening does NOT drop the debt");
+            { /* pause keeps it, run end and trip zero it */
+                ridethru_win_t u = v;
+                q.running = false; q.paused = true;
+                (void)ridethru_win_step(&u, &q);
+                TEST_CHECK(u.left_s == 0.0f && u.owed_s > owed2 - 3.0f, "a pause ends an open window without a verdict and keeps the debt");
+                q.paused = false;
+                (void)ridethru_win_step(&u, &q);
+                TEST_CHECK(u.owed_s == 0.0f, "run end (not running, not paused): debt zeroed");
+                u = v; q.running = true; q.tripped = true;
+                (void)ridethru_win_step(&u, &q);
+                TEST_CHECK(u.owed_s == 0.0f, "a trip: debt zeroed");
+            }
+        }
+    }
+}
+
+/* rtct delta review round 4 (MED-1, MED-2, L1, L2, below-D_MIN): the cases of the reviewer's scratch harness (real window + heater + guard 3 in production tick
+ * order), at the production weld threshold floor 1.5 A, with the PWM phase varied. */
+static void test_rtct_round4_review(void)
+{
+    TEST_SECTION("rtct -- MED-1: at the production threshold floor (1.5 A) and a slow CT, the on-time above plain stays within windows x 1 s + 8 s over 10 h, d 0.17 to 0.94, three PWM phases");
+    {
+        const float taus[3] = {10.0f, 15.0f, 20.0f};
+        const float ds[6] = {0.17f, 0.30f, 0.50f, 0.70f, 0.85f, 0.94f};
+        const int phases[3] = {0, 23, 41};
+        for (int ti = 0; ti < 3; ti++) {
+            int worst_slack = -(1 << 30), trips = 0, wins_tot = 0;
+            float worst_d = 0.0f;
+            for (int di = 0; di < 6; di++) for (int pi = 0; pi < 3; pi++) {
+                g_rtw_phase_s = phases[pi];
+                rtw_res_t *h = rtw_run(ds[di], false, taus[ti], 0.0f, 10 * 3600, true, true);
+                const int slack = h->max_over - h->windows;
+                if (slack > worst_slack) { worst_slack = slack; worst_d = ds[di]; }
+                trips += h->trip_t >= 0; wins_tot += h->windows;
+            }
+            g_rtw_phase_s = 0;
+            printf("  rtct MED-1 tau %.0f s, thr 1.5 A: worst (max over plain - windows) = %d s at d %.2f, trips %d, windows %d\n", (double)taus[ti], worst_slack, (double)worst_d, trips, wins_tot);
+            TEST_CHECK(worst_slack <= 8, "cumulative on-time above plain rendering <= windows x 1 s + 8 s (the debt is accounted against the plain relay, not the average duty)");
+            TEST_CHECK(trips == 0 && wins_tot > 100, "healthy: zero trips with windows really opening");
+        }
+    }
+
+    TEST_SECTION("rtct -- MED-2: a stale link does not use up the window: a weld with one 8 s stale stretch 40 s into the window, and one stale tick every 10 s, still trips");
+    {
+        g_rtw_stale_at = 40; g_rtw_stale_len = 8;
+        rtw_res_t *w = rtw_run(0.6f, true, 10.0f, 0.0f, 900, true, true);
+        g_rtw_stale_at = -1; g_rtw_stale_len = 0;
+        printf("  rtct MED-2 weld, one 8 s stale stretch 40 s into the first window: trip at %d s (first window opened at %d s)\n", w->trip_t, w->open_t[0]);
+        TEST_CHECK(w->windows >= 1 && w->trip_t > 0 && w->trip_t <= w->open_t[0] + 95 + 8 + 5, "trips inside that window (the stale seconds are not counted against it)");
+        g_rtw_stale_every = 10;
+        w = rtw_run(0.6f, true, 10.0f, 0.0f, 4 * 3600, true, true);
+        g_rtw_stale_every = 0;
+        printf("  rtct MED-2 weld, one stale tick every 10 s: trip at %d s\n", w->trip_t);
+        TEST_CHECK(w->trip_t > 0 && w->trip_t < 600, "a weld with one stale tick every 10 s trips");
+        g_rtw_stale_every = 10;
+        rtw_res_t *h = rtw_run(0.6f, false, 10.0f, 0.0f, 4 * 3600, true, true);
+        g_rtw_stale_every = 0;
+        TEST_CHECK(h->trip_t < 0, "a healthy relay with one stale tick every 10 s: no trip");
+    }
+
+    TEST_SECTION("rtct -- L1: a load-cap denial of this zone while debt is owed does not move the debt (deferred_on_ms owns that time)");
+    {
+        g_rtw_cap_from = 0; g_rtw_cap_len = 0;
+        rtw_res_t *base = rtw_run(0.9f, false, 10.0f, 0.0f, 1500, true, true);
+        const float owed_base = base->owed_peak;
+        g_rtw_cap_from = 60; g_rtw_cap_len = 600; /* denied whenever it wants on, from just after the first window closes */
+        rtw_res_t *c = rtw_run(0.9f, false, 10.0f, 0.0f, 1500, true, true);
+        g_rtw_cap_from = -1; g_rtw_cap_len = 0;
+        printf("  rtct L1: owed peak %.1f s without the cap, %.1f s with 600 s of cap denial (%d denied ticks)\n", (double)owed_base, (double)c->owed_peak, c->cap_ticks);
+        TEST_CHECK(c->cap_ticks > 100 && owed_base > 5.0f, "the cap really denied this zone, with a debt to move");
+        { ridethru_win_t v; ridethru_win_reset(&v); v.owed_s = 20.0f; v.removed_total_s = 100.0f;
+          ridethru_win_in_t q = {.running = true, .ct_ok = true, .nat_on = false, .d = 0.5f, .dt_s = 1.0f, .d_min = 1.0f / 6.0f, .d_max = 0.95f, .window_ms = 60000u, .min_on_ms = 10000u, .min_off_ms = 2000u, .skip_account = true};
+          for (int i = 0; i < 120; i++) (void)ridethru_win_step(&v, &q);
+          TEST_CHECK(v.owed_s == 20.0f, "skip_account: relay-off ticks that the cap (or a block) caused do not raise the debt");
+          q.skip_account = false;
+          for (int i = 0; i < 120; i++) (void)ridethru_win_step(&v, &q);
+          TEST_CHECK(v.owed_s != 20.0f, "without it the same relay-off ticks do move it (the test is not vacuous)"); }
+        TEST_CHECK(c->owed_peak <= owed_base + 1.0f, "cap-denied ticks neither add to nor repay the debt");
+    }
+
+    TEST_SECTION("rtct -- L2: heat blocked (K4 open): no CT sample counts, no on-time is removed or repaid, no healthy end on 0 A");
+    {
+        g_rtw_block_from = 100; g_rtw_block_len = 3 * 3600;
+        rtw_res_t *w = rtw_run(0.6f, true, 10.0f, 0.0f, 3 * 3600, true, true); /* a welded relay behind an open contactor: the 0 A proves nothing, the weld stays unjudged */
+        TEST_CHECK(w->windows <= 1 && w->owed_peak < 40.0f, "with the contactor open for hours no window opens or keeps accumulating debt");
+        g_rtw_block_from = -1; g_rtw_block_len = 0;
+        /* a window open when the contactor opens must not end healthy on the 0 A it reads */
+        ridethru_win_t v; ridethru_win_reset(&v);
+        ridethru_win_in_t q = {.running = true, .ct_ok = true, .ct_below = false, .nat_on = false, .d = 0.5f, .dt_s = 1.0f, .d_min = 1.0f / 6.0f, .d_max = 0.95f};
+        (void)ridethru_win_step(&v, &q);
+        q.ct_ok = false; q.ct_stale = true; q.ct_below = true; q.skip_account = true; /* what the seam hands over when heat is blocked */
+        for (int i = 0; i < 5; i++) (void)ridethru_win_step(&v, &q);
+        TEST_CHECK(v.left_s > 0.0f && v.below_n == 0, "blocked ticks carry no below-threshold sample: the window does not end healthy");
+        q.nat_on = true;
+        const float rem = v.removed_s;
+        for (int i = 0; i < 5; i++) (void)ridethru_win_step(&v, &q);
+        TEST_CHECK(v.removed_s == rem, "on-time on blocked ticks is not counted as removed");
+    }
+
+    TEST_SECTION("rtct -- through the seam: a cap-denied or heat-blocked tick neither moves the debt nor counts as a CT sample");
+    {
+        rt_setup_three_zones();
+        zone_runtime_t *z = &s_exec.zones[1];
+        z->rt_active = true;
+        z->heater_cfg.window_ms = 60000u; z->heater_cfg.min_on_ms = 10000u; z->heater_cfg.min_off_ms = 2000u;
+        thermal_guard_reset(&z->guard_state);
+        z->guard_state.is_tripped = true; z->guard_state.reason = THERMAL_GUARD_TRIP_SENSOR_INVALID;
+        thermal_guard_input_t gin; memset(&gin, 0, sizeof gin);
+        gin.dt_s = 1.0f; gin.ct_evidence = true; gin.ct_current_a = 0.0f; gin.ct_weld_threshold_a = 1.5f;
+        ridethru_win_reset(&z->rt_win);
+        z->rt_win.owed_s = 20.0f; z->rt_win.removed_total_s = 100.0f;
+        z->relay_denied_reason = PROFILE_EXEC_RELAY_DENIED_LOAD_CAP; /* the cap's verdict for this tick */
+        for (int i = 0; i < 120; i++) { z->relay_denied_reason = PROFILE_EXEC_RELAY_DENIED_LOAD_CAP; (void)ridethru_window_tick(z, false, true, false, false, &gin, false, 0.5f); }
+        TEST_CHECK(z->rt_win.owed_s == 20.0f, "cap-denied ticks (relay_denied_reason LOAD_CAP) do not move the debt (deferred_on_ms banks that time)");
+        z->relay_denied_reason = PROFILE_EXEC_RELAY_DENIED_NONE;
+        for (int i = 0; i < 120; i++) (void)ridethru_window_tick(z, false, true, false, false, &gin, false, 0.5f);
+        TEST_CHECK(z->rt_win.owed_s != 20.0f, "the same relay-off ticks without the cap do move it (not vacuous)");
+        ridethru_win_reset(&z->rt_win);
+        z->rt_win.owed_s = 20.0f; z->rt_win.removed_total_s = 100.0f;
+        for (int i = 0; i < 120; i++) (void)ridethru_window_tick(z, false, true, false, true, &gin, false, 0.5f);
+        TEST_CHECK(z->rt_win.owed_s == 20.0f, "heat blocked: the debt is not moved");
+        ridethru_win_reset(&z->rt_win);
+        z->rt_win.left_s = 95.0f; z->rt_win.interval_s = 380.0f;
+        for (int i = 0; i < 6; i++) (void)ridethru_window_tick(z, false, true, false, true, &gin, true, 0.5f); /* 0 A behind an open contactor */
+        TEST_CHECK(z->rt_win.left_s > 94.0f - 0.5f && z->rt_win.left_s > 0.0f && z->rt_win.below_n == 0, "heat blocked: 0 A is no CT sample (no healthy end) and the blocked seconds do not use up the window");
+        TEST_CHECK(z->rt_win.removed_s == 0.0f, "heat blocked: no on-time is counted as removed");
+        z->rt_active = false;
+    }
+
+    TEST_SECTION("rtct -- debt below D_MIN: the duty drops under 1/6 while debt is owed; the debt waits for a whole minimum pulse, then renders it");
+    {
+        ridethru_win_t v; ridethru_win_reset(&v);
+        v.owed_s = 4.0f; v.removed_total_s = 4.0f;
+        ridethru_win_in_t q = {.running = true, .ct_ok = true, .nat_on = false, .d = 0.05f, .dt_s = 1.0f, .d_min = 1.0f / 6.0f, .d_max = 0.95f, .window_ms = 60000u, .min_on_ms = 10000u, .min_off_ms = 2000u};
+        (void)ridethru_win_step(&v, &q);
+        TEST_CHECK(v.pay_duty == 0.0f && ridethru_win_render_duty(&v, 0.05f) == 0.05f, "4 s owed at d 0.05: the raise would still render off, so it waits (no overpay)");
+        v.owed_s = 14.0f; v.removed_total_s = 14.0f;
+        (void)ridethru_win_step(&v, &q);
+        TEST_CHECK(ridethru_win_render_duty(&v, 0.05f) >= 14.0f / 60.0f - 1e-3f && ridethru_win_render_duty(&v, 0.05f) <= 14.0f / 60.0f + 1e-3f, "14 s owed at d 0.05 (plain renders off): the duty is raised to exactly what delivers the 14 s, one whole pulse");
+    }
+}
+
+/* rtct MED-3: the executor's call site is pinned by source order (the seam is tested above, but only this scan notices a deleted or misplaced call):
+ * load-cap denial < guard3_fill_input < ridethru_window_apply (RUNNING and PAUSED passed) < ridethru_ct_guard_tick < apply_relay. */
+static void test_rtct_call_site_order(void)
+{
+    TEST_SECTION("rtct -- the executor calls the window seam between the load cap / guard 3 fill and the CT guard tick / relay write (source order, each marker exactly once)");
+    char *raw = profile_executor_c_read_source();
+    char *code = raw ? pe_strip_c_comments(raw) : NULL;
+    TEST_CHECK(code != NULL, "profile_executor.c readable");
+    if (!code) { free(raw); return; }
+    const char *mk[6] = {
+        "heater_output_note_denied(&s_exec.zones[victim].heater_state,",
+        "guard3_fill_input(&gin, zi, raw_c[zi],",
+        "ridethru_window_apply(z, zones_config_zone_is_tc_less_onoff(zi), s_exec.state == PROFILE_EXEC_RUNNING, s_exec.state == PROFILE_EXEC_PAUSED, heat_blocked_for_guards, &gin, &want_relay_on[zi],",
+        "ridethru_ct_guard_tick(z, zones_config_zone_is_tc_less_onoff(zi), &gin)",
+        "apply_relay(zi, want_relay_on[zi]);",
+        "guard3_ct_apply(&s_g3, gin, zi, z->heater_state.relay_on && !ridethru_window_open(z), z->relay_commanded_on, dt_s);", /* L3: the plausibility latch does not count a hold as relay-on time */
+    };
+    const char *pos[6] = {0};
+    for (int i = 0; i < 6; i++) {
+        int n = 0;
+        for (const char *q = strstr(code, mk[i]); q; q = strstr(q + 1, mk[i])) { n++; pos[i] = q; }
+        TEST_CHECK(n == 1, "marker occurs exactly once");
+    }
+    TEST_CHECK(pos[0] && pos[1] && pos[2] && pos[3] && pos[4] && pos[0] < pos[1] && pos[1] < pos[2] && pos[2] < pos[3] && pos[3] < pos[4], "order: cap note_denied < guard3_fill_input < ridethru_window_apply < ridethru_ct_guard_tick < apply_relay");
+    free(code);
+    free(raw);
+}
+
+static void test_rtct_weld_caught_and_healthy_silent(void)
+{
+    TEST_SECTION("rtct -- a welded relay on a ride-through zone is caught at every duty that gets windows; 0.95 / 1.0 get none until the duty falls");
+    const float ds[5] = {0.3f, 0.5f, 0.7f, 0.8f, 0.9f};
+    for (int k = 0; k < 5; k++) {
+        rtw_res_t *r = rtw_run(ds[k], true, 10.0f, 0.0f, 600, true, true);
+        printf("  rtct weld d=%.2f: trip at %d s, windows %d\n", (double)ds[k], r->trip_t, r->windows);
+        TEST_CHECK(r->trip_t > 0 && r->trip_t < 200 && r->windows >= 1, "weld caught inside the first window (first natural off + 95 s)");
+    }
+    rtw_res_t *r = rtw_run(0.95f, true, 10.0f, 0.0f, 3600, true, true);
+    TEST_CHECK(r->windows == 0 && r->trip_t < 0, "d 0.95: no window, no trip (documented blind band)");
+    r = rtw_run(1.0f, true, 10.0f, 0.0f, 3600, true, true);
+    TEST_CHECK(r->windows == 0 && r->trip_t < 0, "d 1.0: no window");
+    r = rtw_run_fn(rtw_d_switch, 0.95f, 0.6f, true, 10.0f, 0.0f, 3600 + 300, true, true);
+    printf("  rtct weld 0.95 -> 0.6 at 3600 s: trip at %d s\n", r->trip_t);
+    TEST_CHECK(r->trip_t > 3600 && r->trip_t < 3600 + 200, "duty falls to 0.6: the first window is due at once and the weld is caught within one window");
+
+    TEST_SECTION("rtct -- healthy relay, CT decay 10 / 20 / 35 s and 0.4 / 1.0 A noise, 3 h: zero trips");
+    const float taus[3] = {10.0f, 20.0f, 35.0f};
+    const float noises[2] = {0.4f, 1.0f};
+    const float hd[4] = {0.3f, 0.5f, 0.7f, 0.9f};
+    int trips = 0, wins = 0;
+    for (int a = 0; a < 3; a++) for (int b = 0; b < 2; b++) for (int c = 0; c < 4; c++) {
+        rtw_res_t *h = rtw_run(hd[c], false, taus[a], noises[b], 3 * 3600, true, true);
+        trips += h->trip_t >= 0; wins += h->windows;
+    }
+    printf("  rtct healthy: %d trips over 24 three-hour runs, %d windows\n", trips, wins);
+    TEST_CHECK(trips == 0 && wins > 100, "zero trips with windows really opening");
+
+    TEST_SECTION("rtct -- M2: the heater state follows the real relay: no pulse under min-on, counted cycles equal real cycles, d 0.18 to 0.92");
+    {
+        const float sweep[8] = {0.18f, 0.30f, 0.46f, 0.55f, 0.62f, 0.75f, 0.85f, 0.92f};
+        int worst_pulse = 1 << 30, cyc_diff = 0, phantom = 0, wtot = 0;
+        for (int k = 0; k < 8; k++) {
+            rtw_res_t *h = rtw_run(sweep[k], false, 10.0f, 0.0f, 3600, true, true);
+            if (h->min_on_pulse_s < worst_pulse) worst_pulse = h->min_on_pulse_s;
+            cyc_diff += abs(h->real_cycles - h->counted_cycles);
+            phantom += h->phantom_ticks + h->fill_phantom;
+            wtot += h->windows;
+            TEST_CHECK(h->reason_ticks == h->win_ticks, "every hold tick names relay_denied_reason CT_CHECK for the dashboard (L3)");
+        }
+        printf("  rtct M2: 8 duties x 1 h, windows %d, shortest real on-pulse %d s, |real - counted cycles| %d, phantom-on ticks %d\n", wtot, worst_pulse, cyc_diff, phantom);
+        TEST_CHECK(wtot >= 8 && worst_pulse >= 10, "no real on-pulse shorter than the 10 s minimum, with windows opening");
+        TEST_CHECK(cyc_diff == 0, "counted cycles equal real cycles");
+        TEST_CHECK(phantom == 0, "heater_state.relay_on equals the physical relay after the seam, AND on every hold tick the value guard3_fill_input reads (checked before the apply) is already relay-off");
+    }
+
+    TEST_SECTION("rtct -- M3: a duty crossing the band edge keeps its heat, its window spacing, and still catches a weld");
+    {
+        struct { rtw_dfn_t fn; float a, b; const char *name; } pat[3] = {
+            {rtw_d_square120, 0.93f, 0.96f, "square 0.93/0.96 at 120 s"}, {rtw_d_square300, 0.93f, 0.96f, "square 0.93/0.96 at 300 s"}, {rtw_d_rand, 0.94f, 0.02f, "0.94 +/- 0.02 random"}};
+        for (int k = 0; k < 3; k++) {
+            const int secs = 4 * 3600;
+            rtw_res_t *h = rtw_run_fn(pat[k].fn, pat[k].a, pat[k].b, false, 10.0f, 0.0f, secs, true, true);
+            const int plain = rtw_plain_on(pat[k].fn, pat[k].a, pat[k].b, secs);
+            int min_gap = 1 << 30;
+            for (int i = 1; i < h->windows && i < 400; i++) if (h->open_t[i] - h->open_t[i - 1] < min_gap) min_gap = h->open_t[i] - h->open_t[i - 1];
+            const double dev = fabs((double)h->on_ticks - (double)plain) / (double)plain;
+            printf("  rtct M3 %s: on %d vs plain %d (%.2f %%), %d windows, min spacing %d s\n", pat[k].name, h->on_ticks, plain, dev * 100.0, h->windows, min_gap);
+            TEST_CHECK(dev < 0.01, "on-time within 1 % of plain rendering");
+            TEST_CHECK(h->windows >= 1 && h->windows <= secs / 300 + 1 && (h->windows < 2 || min_gap >= 299), "window count consistent with N (spacing never under 5 min)");
+            rtw_res_t *w = rtw_run_fn(pat[k].fn, pat[k].a, pat[k].b, true, 10.0f, 0.0f, secs, true, true);
+            printf("  rtct M3 %s: weld caught at %d s\n", pat[k].name, w->trip_t);
+            TEST_CHECK(w->trip_t > 0, "a weld is caught in this pattern");
+        }
+    }
+
+    TEST_SECTION("rtct -- M4: other heater timings (120 s and 600 s windows, min_off 10 s)");
+    {
+        g_rtw_window_ms = 120000u;
+        rtw_res_t *w = rtw_run(0.5f, true, 10.0f, 0.0f, 900, true, true);
+        TEST_CHECK(w->trip_t > 0, "120 s window: weld at d 0.5 caught");
+        rtw_res_t *h = rtw_run(0.5f, false, 10.0f, 0.4f, 3 * 3600, true, true);
+        TEST_CHECK(h->trip_t < 0 && h->min_on_pulse_s >= 10 && h->real_cycles == h->counted_cycles, "120 s window: healthy zone silent, pulses and cycles consistent");
+        g_rtw_window_ms = 600000u;
+        w = rtw_run(0.5f, true, 10.0f, 0.0f, 1500, true, true);
+        TEST_CHECK(w->trip_t > 0, "600 s window: weld at d 0.5 caught");
+        h = rtw_run(0.5f, false, 10.0f, 0.4f, 3 * 3600, true, true);
+        TEST_CHECK(h->trip_t < 0 && h->min_on_pulse_s >= 10 && h->real_cycles == h->counted_cycles, "600 s window: healthy zone silent, pulses and cycles consistent");
+        g_rtw_window_ms = 60000u; g_rtw_min_off_ms = 10000u;
+        w = rtw_run(0.9f, true, 10.0f, 0.0f, 3600, true, true);
+        TEST_CHECK(w->windows == 0 && w->trip_t < 0, "min_off 10 s: d 0.9 is above the band (no natural off): no window (accepted, documented)");
+        w = rtw_run(0.7f, true, 10.0f, 0.0f, 900, true, true);
+        TEST_CHECK(w->trip_t > 0, "min_off 10 s: d 0.7 still caught");
+        g_rtw_min_off_ms = 2000u;
+    }
+
+    TEST_SECTION("rtct -- the stored normal current is never used: real 13 A against a stored 7.6 A, and a stored value 40 % too high (owner kiln, Top element replaced)");
+    {
+        const float stored[2] = {7.6f, 18.2f};
+        for (int k = 0; k < 2; k++) {
+            g_rtw_on_a = 13.0f;
+            for (int z = 0; z < MAX31856_CHANNEL_COUNT; z++) { g_stub_ctn_norm[z] = stored[k]; g_stub_ctn_measured[z] = true; }
+            g_stub_norm_calls = 0;
+            int tr = 0, wn = 0;
+            for (int d = 0; d < 3; d++) {
+                const float dd[3] = {0.3f, 0.6f, 0.9f};
+                rtw_res_t *h = rtw_run(dd[d], false, 10.0f, 0.4f, 3 * 3600, true, true);
+                tr += h->trip_t >= 0; wn += h->windows;
+            }
+            rtw_res_t *w = rtw_run(0.6f, true, 10.0f, 0.0f, 600, true, true);
+            printf("  rtct stored normal %.1f A, real 13 A: healthy trips %d (windows %d), weld caught at %d s, reads of the stored value %d\n", (double)stored[k], tr, wn, w->trip_t, g_stub_norm_calls);
+            TEST_CHECK(tr == 0 && wn > 20, "healthy zone: zero trips over 3 h at three duties, windows opening");
+            TEST_CHECK(w->trip_t > 0, "a weld is still caught");
+            TEST_CHECK(g_stub_norm_calls == 0, "nothing in the window, its verdict or the payback read the stored normal current");
+            for (int z = 0; z < MAX31856_CHANNEL_COUNT; z++) { g_stub_ctn_norm[z] = 0.0f; g_stub_ctn_measured[z] = false; }
+            g_rtw_on_a = 14.0f;
+        }
+    }
+
+    TEST_SECTION("rtct -- payback delivers what the windows removed, never more (over-fire guard)");
+    for (int k = 0; k < 4; k++) {
+        rtw_res_t *q = rtw_run(hd[k], false, 10.0f, 0.0f, 3 * 3600, true, true);
+        const int plain = rtw_plain_on(rtw_d_const, hd[k], 0.0f, 3 * 3600);
+        printf("  rtct payback d=%.2f: relay on %d s with windows+payback vs %d s plain over 3 h (%d windows)\n", (double)hd[k], q->on_ticks, plain, q->windows);
+        TEST_CHECK(q->on_ticks <= plain + 60, "payback never delivers more on-time than the plain schedule, within one PWM window");
+        TEST_CHECK(q->max_owed_run_s <= 300, "repay at once: a debt never stays outstanding longer than the headroom needs (owed / (1 - d)) plus a PWM window or two");
+        TEST_CHECK(q->on_ticks >= plain - 120, "and repays what the windows removed, within two PWM windows");
+    }
+    TEST_SECTION("rtct -- change 2 invariant: over any run, cumulative on-seconds above plain rendering never exceed what the windows removed (rendered relay on-time)");
+    {
+        struct { rtw_dfn_t fn; float a, b; int secs; const char *name; } pat[5] = {
+            {rtw_d_square120, 0.93f, 0.96f, 4 * 3600, "square 0.93/0.96 at 120 s"}, {rtw_d_square300, 0.93f, 0.96f, 4 * 3600, "square 0.93/0.96 at 300 s"},
+            {rtw_d_rand, 0.94f, 0.02f, 4 * 3600, "0.94 +/- 0.02 random"}, {rtw_d_ramp_hold, 0.9f, 0.6f, 3 * 3600, "ramp 0.9 -> 1.0 in 1 h, then hold 0.6"},
+            {rtw_d_const, 0.7f, 0.0f, 3 * 3600, "constant 0.7"}};
+        for (int k = 0; k < 5; k++) {
+            rtw_res_t *h = rtw_run_fn(pat[k].fn, pat[k].a, pat[k].b, false, 10.0f, 0.0f, pat[k].secs, true, true);
+            printf("  rtct invariant %s: max over plain %d s, min %d s, owed at end %.1f s, %d windows\n", pat[k].name, h->max_over, h->min_over, (double)h->owed_end, h->windows);
+            TEST_CHECK(h->max_over <= 12, "repaid never exceeds removed: the windowed run is never more than one minimum pulse above plain rendering");
+            TEST_CHECK((float)h->final_over >= -h->owed_end - 60.0f, "the debt is accounted truthfully: the on-time still missing at the end is not more than owed (+ one PWM window of phase), the random pattern included");
+            TEST_CHECK(h->windows >= 1, "windows actually opened");
+            if (k == 3) TEST_CHECK(h->min_over >= -60 - 120 && h->owed_end < 60.0f, "the debt left by windows at duty 0.9-1.0 is repaid in the 0.6 hold");
+        }
+        rtw_res_t *h = rtw_run(0.5f, false, 10.0f, 0.0f, 3 * 3600, true, true);
+        TEST_CHECK(h->win_ticks > 0 && h->windows > 0, "healthy zone: windows open");
+        printf("  rtct healthy mean window length (CT decay 10 s, 14 A on, thr 1.5 A): %.1f s\n", (double)h->win_ticks / (double)h->windows);
+        h = rtw_run(0.5f, false, 20.0f, 0.0f, 3 * 3600, true, true);
+        printf("  rtct healthy mean window length (CT decay 20 s): %.1f s\n", (double)h->win_ticks / (double)h->windows);
+        TEST_CHECK(h->trip_t < 0 && (double)h->win_ticks / (double)h->windows < 60.0, "a healthy window ends long before its 95 s");
+    }
+    {
+        rtw_res_t *a = rtw_run(0.7f, false, 10.0f, 0.0f, 3600, true, false);
+        const int on = rtw_plain_on(rtw_d_const, 0.7f, 0.0f, 3600);
+        TEST_CHECK(a->on_ticks == on && a->windows == 0, "no per-zone CT: the rendered relay sequence is exactly the plain heater_output one");
+    }
 }
 
 static void test_d71_ridethru_lock_recovery_flap(void)
@@ -18316,6 +18901,10 @@ void run_test_profile_executor_prestart(void)
     test_d71_pid_required_to_start();
     test_d71_ridethru_enter_follow_and_last_tc_lost();
     test_d71_ridethru_lock_recovery_flap();
+    test_rtct_window_interval_and_refusals();
+    test_rtct_weld_caught_and_healthy_silent();
+    test_rtct_round4_review();
+    test_rtct_call_site_order();
     test_d71_ridethru_guards_skipped();
     test_d71_review_fixes();
     test_d71_review2_fixes();

@@ -743,6 +743,7 @@ idf_component_register(SRCS "hw/MAX31856.c"
                        "control/profile_executor_status.c"
                        "control/profile_executor_ramp_assist.c"
                        "control/profile_executor_ridethru.c"
+                       "control/ridethru_window.c"
                        "control/profile_executor_weak_release.c"
                        "control/adaptive_tune.c"
                        # adaptive_tune.c split 2026-09-01 ("files over 1500

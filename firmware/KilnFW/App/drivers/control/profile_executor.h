@@ -366,6 +366,8 @@ typedef enum {
      * temperature rule whose thermocouple zone has no usable reading) and
      * is held at its fixed fail-safe OFF. */
     PROFILE_EXEC_RELAY_DENIED_AUX_FAILSAFE = 4,
+    /* A ride-through zone's relay is held off on purpose for guard 3's current check (rtct, ridethru_window.h): about 95 s at most, every 5 to 30 min. */
+    PROFILE_EXEC_RELAY_DENIED_CT_CHECK = 5,
 } profile_exec_relay_denied_t;
 
 #define PROFILE_EXECUTOR_DEFAULT_SANITY_RATE_C_PER_MIN THERMAL_GUARD_DEFAULT_SANITY_RATE_C_PER_MIN /* one source (thermal_guard.h) */

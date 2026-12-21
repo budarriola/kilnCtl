@@ -41,12 +41,9 @@
  * sampler (SAFTYFW_PERIOD_CURRENT_TASK_MS 50 ms, task_priorities.h), then the 0.5 s reporting filter (CS_FILTER_TAU_S), then the
  * STATUS frame the Pico pushes every 500 ms (safety_link.h, SAFETY_LINK_STALE_MS 1500 = 3 periods; the ESP's age cap here is
  * 3000 ms). That adds up to ~5 s; the owner's ~10 s is used, so the wait is 3 x 10 = 30 s. */
-#define GUARD3_CT_DECAY_S 10.0f
-#define GUARD3_CT_WAIT_S ((3.0f * GUARD3_CT_DECAY_S) > 30.0f ? (3.0f * GUARD3_CT_DECAY_S) : 30.0f) /* fully-off time before CT is judged */
-#define GUARD3_CT_STALE_RESET_S 10.0f /* L8: stale link longer than this resets the CT sustain counter */
 #define GUARD3_MARGIN_UNWIDEN_S 10.0f /* G3MARGIN: current at or above the weld threshold must be sustained this long (ct_weld_s) before the widened margin drops back */
 #define GUARD3_MARGIN_DISABLED_C 1.0e8f /* a configured margin at or above this means the path is disabled; the extra never applies */
-#define GUARD3_CT_SUSTAIN_S 60.0f /* current must then stay above threshold this long */
+/* GUARD3_CT_DECAY_S / _WAIT_S / _STALE_RESET_S / _SUSTAIN_S live in thermal_guard.h (rtct: the ride-through forced window sizes itself from them). */
 #define DRIFT_HYSTERESIS_C 25.0f
 #define DRIFT_PERIOD_S 600.0f
 /* g4cool: an above-band zone with the heat off for a whole drift window is cooling, not drifting, if it fell by at

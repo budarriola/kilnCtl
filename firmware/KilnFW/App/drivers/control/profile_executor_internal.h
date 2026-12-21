@@ -55,6 +55,7 @@
 #include "witness_record.h"  /* s_exec.witness (WP7a) */
 #include "aux_outputs_cfg.h" /* AUX_OUTPUTS_COUNT -- s_exec.aux[] below (spare-relay WP-3) */
 #include "heater_output.h"
+#include "ridethru_window.h" /* zone_runtime_t::rt_win */
 #include "heatwork_estimator.h" /* zone_runtime_t::hw */
 #include "profile_executor_weak_release.h" /* s_exec_state_t::wzr */
 #include "profile_executor_live_pickup.h" /* profile_live_pickup_result_t -- live_edit_last_refusal field below */
@@ -806,6 +807,7 @@ typedef struct {
     float    rt_ratio;        /* cached u_ff_faulted / u_ff_neighbour, clamped */
     float    rt_ratio_sp_c;   /* the setpoint rt_ratio was computed at (NaN = never) */
     int8_t   rt_ratio_nb;     /* the neighbour it was computed for */
+    ridethru_win_t rt_win;    /* rtct: forced CT sampling window + payback (ridethru_window.h); lives in PSRAM with s_exec */
 } zone_runtime_t;
 
 /* TODO relay/IO segments: per-segment runtime tracking, one slot per
@@ -2075,6 +2077,11 @@ uint8_t ridethru_mask(void);
  * The tick calls thermal_guard_tick() only when this is true. Seam for the host test. */
 bool ridethru_guards_run(const zone_runtime_t *z, bool tc_less_onoff);
 bool ridethru_ct_guard_tick(zone_runtime_t *z, bool tc_less_onoff, const thermal_guard_input_t *gin);
+/* rtct: per-tick forced CT window for a ride-through zone; true = hold this zone's relay off and present relay_held_off (see ridethru_window.h). */
+bool ridethru_window_open(const zone_runtime_t *z);
+bool ridethru_window_tick(zone_runtime_t *z, bool tc_less_onoff, bool running, bool paused, bool heat_blocked, const thermal_guard_input_t *gin, bool nat_on, float d);
+bool ridethru_window_apply(zone_runtime_t *z, bool tc_less_onoff, bool running, bool paused, bool heat_blocked, thermal_guard_input_t *gin, bool *want_relay_on, bool relay_on_before_tick,
+                           uint32_t cycles_before_tick);
 /* The zone's thermo_mask names the Pico's J7 channel: never rides through (the Pico kills the firing ~60 s after J7 dies). */
 bool ridethru_zone_uses_j7(uint8_t zi);
 /* MED-5: a valid reading of a ride-through zone at or above its max temperature (escalate MAX_TEMP). */

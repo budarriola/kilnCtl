@@ -44,6 +44,7 @@ float ridethru_duty(float neighbour_duty, float ratio)
 void ridethru_zone_reset(zone_runtime_t *z)
 {
     z->rt_active = false;
+    ridethru_win_reset(&z->rt_win);
     z->rt_latched = false;
     z->rt_faults = 0;
     z->rt_follow = -1;
@@ -176,7 +177,7 @@ void ridethru_pass1(bool *want_relay_on, uint32_t dt_ms)
         z->duty = d;
         z->rt_last_duty = d;
         z->duty_breakdown.final_commanded = d;
-        want_relay_on[zi] = heater_output_duty(&z->heater_state, &z->heater_cfg, d, dt_ms);
+        want_relay_on[zi] = heater_output_duty(&z->heater_state, &z->heater_cfg, ridethru_win_render_duty(&z->rt_win, d), dt_ms); /* rtct: payback on top of the copied duty */
     }
 }
 
@@ -230,6 +231,54 @@ RT_NOINLINE bool ridethru_ct_guard_tick(zone_runtime_t *z, bool tc_less_onoff, c
 {
     if (tc_less_onoff || !z->rt_active) return false;
     return thermal_guard_ct_tick(&z->guard_state, gin);
+}
+
+/* rtct: the forced CT sampling window (ridethru_window.h). Applies to every entry into ride-through (a hard fault today; the tcdrop package adds a
+ * fast-fall entry while the guard state is not latched): it keys on rt_active only. No per-zone CT evidence (gin->ct_evidence false) = no window. */
+RT_NOINLINE bool ridethru_window_tick(zone_runtime_t *z, bool tc_less_onoff, bool running, bool paused, bool heat_blocked, const thermal_guard_input_t *gin, bool nat_on, float d)
+{
+    if (tc_less_onoff || !z->rt_active) {
+        ridethru_win_reset(&z->rt_win);
+        return false;
+    }
+    ridethru_win_in_t in = {
+        .running = running,
+        .paused = paused,
+        .tripped = z->guard_state.is_tripped && z->guard_state.reason != THERMAL_GUARD_TRIP_SENSOR_INVALID,
+        /* heat blocked (K4 open, authority): the relay is open whatever the heater decided, so a CT sample reads 0 A for a reason that proves nothing: treat the tick like a stale one */
+        .ct_ok = gin->ct_evidence && !gin->ct_stale && !heat_blocked,
+        .ct_stale = gin->ct_stale || (gin->ct_evidence && heat_blocked),
+        .ct_below = isfinite(gin->ct_current_a) && gin->ct_current_a < gin->ct_weld_threshold_a,
+        .nat_on = nat_on,
+        .d = d,
+        .dt_s = gin->dt_s,
+        /* the cap denied this zone's relay this tick (relay_denied_reason is re-derived every tick), or heat is blocked: deferred_on_ms / the block own that time, not the debt */
+        .skip_account = heat_blocked || z->relay_denied_reason == PROFILE_EXEC_RELAY_DENIED_LOAD_CAP,
+        .heater = &z->heater_state,
+    };
+    in.window_ms = z->heater_cfg.window_ms; in.min_on_ms = z->heater_cfg.min_on_ms; in.min_off_ms = z->heater_cfg.min_off_ms;
+    ridethru_win_band(z->heater_cfg.window_ms, z->heater_cfg.min_on_ms, z->heater_cfg.min_off_ms, &in.d_min, &in.d_max); /* per-zone heater timing */
+    return ridethru_win_step(&z->rt_win, &in);
+}
+
+/* rtct: the executor's one call. A hold forces the relay off, presents relay_held_off to guard 3, rewinds the heater state to the "decided OFF"
+ * outcome (the load-cap path's heater_output_note_denied(): no phantom on-pulse for the min-on hold, no phantom cycle) and names the reason for the
+ * status (PROFILE_EXEC_RELAY_DENIED_CT_CHECK). before-tick values are the caller's snapshot from the top of the tick. true = this zone is held. */
+RT_NOINLINE bool ridethru_window_apply(zone_runtime_t *z, bool tc_less_onoff, bool running, bool paused, bool heat_blocked, thermal_guard_input_t *gin, bool *want_relay_on,
+                                       bool relay_on_before_tick, uint32_t cycles_before_tick)
+{
+    if (!ridethru_window_tick(z, tc_less_onoff, running, paused, heat_blocked, gin, *want_relay_on, z->duty)) return false;
+    gin->relay_held_off = true;
+    *want_relay_on = false;
+    heater_output_note_denied(&z->heater_state, relay_on_before_tick, cycles_before_tick);
+    z->relay_denied_reason = PROFILE_EXEC_RELAY_DENIED_CT_CHECK;
+    return true;
+}
+
+/* rtct: an open window holds the relay off, so guard 3's CT plausibility latch must not count that zone's heater decision as relay-on time (it reads about 0 A). */
+bool ridethru_window_open(const zone_runtime_t *z)
+{
+    return z->rt_active && z->rt_win.left_s > 0.0f;
 }
 
 /* MED-5: a ride-through zone whose TC reads valid again (debounce running, or flap-latched) has no guard 5 of its own; its raw reading is
