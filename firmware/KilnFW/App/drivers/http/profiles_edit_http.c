@@ -428,12 +428,15 @@ bool profiles_validate_candidate(const profile_t *candidate, profile_validate_mo
      * against every ramped segment -- a profile is only feasible if ALL of
      * its zones can sustain the requested rate, since ramp-lock will hold
      * the shared setpoint back to whichever zone is slowest anyway. */
+    float edit_prev_c = candidate->segment_count ? candidate->segments[0].target_c : 0.0f; /* segment 0 counts as rising */
     for (uint8_t i = 0; i < candidate->segment_count; i++) {
         if (candidate->segments[i].seg_kind != PROFILE_SEG_KIND_ZONE_RAMP) {
             continue; /* a relay/IO segment has no ramp rate/target to check against a zone's ceiling */
         }
         float rate = candidate->segments[i].ramp_c_per_hr;
         float target = candidate->segments[i].target_c;
+        bool edit_rises = profile_seg_rises(edit_prev_c, target);
+        edit_prev_c = target;
         for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
             if (!(candidate->zone_mask & (1u << zi))) {
                 continue;
@@ -458,8 +461,8 @@ bool profiles_validate_candidate(const profile_t *candidate, profile_validate_mo
                 }
             }
 
-            if (rate <= 0.0f) {
-                continue; /* no ramp-rate constraint on this segment (TODO.md section 5) */
+            if (rate <= 0.0f || !edit_rises) {
+                continue; /* no ramp-rate constraint on this segment (TODO.md section 5); the ceiling limits heating only (coolgate) */
             }
             unit_pref_t up_ = unit_pref_get();
             float ramp_ceiling = 0.0f;

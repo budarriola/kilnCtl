@@ -308,7 +308,9 @@ smooth proportional output: <strong>Kp</strong> sets how hard it reacts to
 the current temperature error, <strong>Ki</strong> corrects slow long-term
 drift (e.g. never quite reaching setpoint), <strong>Kd</strong> damps
 overshoot from reacting too fast. The max ramp rate below is what the Fire
-Profiles page checks a segment's ramp rate against before letting it save.
+Profiles page checks a segment's ramp rate against before letting it save. It limits HEATING segments only: a
+falling (cooling) segment after the first is never checked against it, a kiln cannot be forced to cool (the first
+segment always counts as rising when saving).
 Don't know good Kp/Ki/Kd numbers for this kiln? Use Autotune below instead
 of guessing.</p>
 

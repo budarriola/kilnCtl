@@ -1179,10 +1179,11 @@ bool zones_config_get_heater_cfg(uint8_t zone_index, float *out_window_ms, float
  * zero-rate dwell to route around this stub). Warm-start tests need a real
  * ceiling so a >0 ramp_c_per_hr segment is actually feasible. */
 static float g_stub_max_ramp_c_per_hr[MAX31856_CHANNEL_COUNT];
+static bool g_stub_max_ramp_read_ok = false; /* coolgate test only: the getter has always answered false here */
 bool zones_config_get_max_ramp(uint8_t zone_index, float *out_c_per_hr)
 {
     if (out_c_per_hr) *out_c_per_hr = (zone_index < MAX31856_CHANNEL_COUNT) ? g_stub_max_ramp_c_per_hr[zone_index] : 0.0f;
-    return false;
+    return g_stub_max_ramp_read_ok;
 }
 
 // Settable (plan step 8 cap tests) -- default 0 (unlimited), the fixed value
@@ -4181,6 +4182,7 @@ static void test_run_refuses_at_atomic_heat_claim_gate(void)
     memset(g_stub_control_mode, 0, sizeof(g_stub_control_mode));
     g_stub_max_temp_c[0] = 1300.0f;
     g_stub_control_mode[0] = ZONE_CONTROL_MODE_PID;
+    g_stub_max_ramp_c_per_hr[0] = 500.0f; /* coolgate: a driven heater zone with no ceiling refuses every start */
 
     // RED: force the atomic gate itself to refuse, simulating a sweep that
     // won the race and claimed exclusivity in the window between the early
@@ -4245,6 +4247,7 @@ static void test_run_refuses_when_update_claims_after_early_check(void)
     memset(g_stub_control_mode, 0, sizeof(g_stub_control_mode));
     g_stub_max_temp_c[0] = 1300.0f;
     g_stub_control_mode[0] = ZONE_CONTROL_MODE_PID;
+    g_stub_max_ramp_c_per_hr[0] = 500.0f; /* coolgate: a driven heater zone with no ceiling refuses every start */
 
     s_test_update_claim_after_heat_claim = true;
     char err[128] = {0};
@@ -4280,6 +4283,7 @@ static void test_run_refuses_when_zones_config_changes_during_start(void)
     memset(g_stub_control_mode, 0, sizeof(g_stub_control_mode));
     g_stub_max_temp_c[0] = 1300.0f;
     g_stub_control_mode[0] = ZONE_CONTROL_MODE_PID;
+    g_stub_max_ramp_c_per_hr[0] = 500.0f; /* coolgate: a driven heater zone with no ceiling refuses every start */
 
     s_test_zones_gen_bump_after_heat_claim = true;
     char err[128] = {0};
@@ -4315,6 +4319,7 @@ static void test_run_refuses_when_factory_reset_in_flight(void)
     memset(g_stub_control_mode, 0, sizeof(g_stub_control_mode));
     g_stub_max_temp_c[0] = 1300.0f;
     g_stub_control_mode[0] = ZONE_CONTROL_MODE_PID;
+    g_stub_max_ramp_c_per_hr[0] = 500.0f; /* coolgate: a driven heater zone with no ceiling refuses every start */
 
     s_test_reset_in_flight = true;
     char err[128] = {0};
@@ -4355,6 +4360,7 @@ static void med2_arrange_done(void)
     memset(g_stub_control_mode, 0, sizeof(g_stub_control_mode));
     g_stub_max_temp_c[0] = 1300.0f;
     g_stub_control_mode[0] = ZONE_CONTROL_MODE_PID;
+    g_stub_max_ramp_c_per_hr[0] = 500.0f; /* coolgate: a driven heater zone with no ceiling refuses every start */
     s_exec.state = PROFILE_EXEC_DONE;
     s_exec.profile_id = 7;
     s_exec.profile.zone_mask = 0x02;
@@ -4389,6 +4395,7 @@ static void test_run_refused_from_done_leaves_done_state_untouched(void)
     TEST_SECTION("MED-2 -- a start refused from DONE (no heating zone) leaves the finished run untouched");
     med2_arrange_done();
     g_stub_control_mode[0] = ZONE_CONTROL_MODE_OFF;
+    g_stub_max_ramp_c_per_hr[0] = 500.0f; /* coolgate: a driven heater zone with no ceiling refuses every start */
     ok = profile_executor_run(0, err, sizeof(err));
     TEST_CHECK(!ok, "no-heating-zone start refuses");
     med2_check_done_untouched("state stays DONE after the no-heating-zone refusal");
@@ -4508,6 +4515,7 @@ static void test_run_refuses_when_danger_mode_opens_at_commit(void)
     memset(g_stub_control_mode, 0, sizeof(g_stub_control_mode));
     g_stub_max_temp_c[0] = 1300.0f;
     g_stub_control_mode[0] = ZONE_CONTROL_MODE_PID;
+    g_stub_max_ramp_c_per_hr[0] = 500.0f; /* coolgate: a driven heater zone with no ceiling refuses every start */
 
     s_test_danger_opens_after_heat_claim = true;
     char err[128] = {0};
@@ -4555,6 +4563,7 @@ static void test_run_refuses_on_off_zone_without_any_rule(void)
     g_stub_max_temp_c[0] = 1300.0f;
     g_stub_max_temp_c[1] = 1300.0f;
     g_stub_control_mode[0] = ZONE_CONTROL_MODE_PID;
+    g_stub_max_ramp_c_per_hr[0] = 500.0f; /* coolgate: a driven heater zone with no ceiling refuses every start */
     g_stub_control_mode[1] = ZONE_CONTROL_MODE_PID; /* the bench state: typed on/off, mode still PID */
     g_stub_zone_is_on_off[1] = true;
 
@@ -4597,6 +4606,7 @@ static void test_run_refuses_on_off_zone_without_any_rule(void)
     g_stub_zone_is_on_off[1] = false;
     s_test_profiles_http_get_out.on_off_rule_count = 0;
     s_exec.state = PROFILE_EXEC_IDLE;
+    g_stub_max_ramp_c_per_hr[1] = 500.0f; /* coolgate: now a driven heater zone */
     err[0] = '\0';
     ok = profile_executor_run(0, err, sizeof(err));
     TEST_CHECK(ok, "a heater-typed zone needs no on/off rule");
@@ -24234,9 +24244,181 @@ static void test_guard_climb_floor_wiring(void)
     ex->zones[0] = save;
     g_stub_tc_sheath_tau_s[0] = 0.0f;
 }
+/* coolgate: the start gate's max_ramp_c_per_hr ceiling limits HEATING segments only. A kiln cannot be forced to cool, so a
+ * falling segment (target below the previous target; segment 0 against the start reading) is never refused for its rate.
+ * The builtin catalogue is the table: every code with the first segment that still refuses at a 300 C/h ceiling (0 = starts). */
+#include "../drivers/persist/profiles_builtin.h"
+/* renamed: other executables that include this file define the real names themselves */
+#define g_builtin_profiles g_coolgate_builtin_profiles
+#define g_builtin_profile_count g_coolgate_builtin_profile_count
+#include "../drivers/persist/profiles_builtin_table.inc"
+#undef g_builtin_profiles
+#undef g_builtin_profile_count
+
+static bool coolgate_run(const profile_t *p, float ceiling_c_per_hr, char *err, size_t cap)
+{
+    warm_start_test_setup(p, 20.0f);
+    g_stub_max_ramp_c_per_hr[0] = ceiling_c_per_hr;
+    err[0] = 0;
+    bool ok = profile_executor_run(0, err, cap);
+    if (ok) profile_executor_halt();
+    return ok;
+}
+
+static void test_coolgate_ramp_ceiling_limits_heating_only(void)
+{
+    TEST_SECTION("coolgate -- the ramp ceiling refuses a rising segment, never a falling one");
+    char err[160];
+    profile_t p;
+    memset(&p, 0, sizeof(p));
+    p.zone_mask = 0x01;
+
+    /* rising above the ceiling: refused, same text as before */
+    p.segment_count = 1;
+    p.segments[0] = zone_ramp_seg(600.0f, 500.0f, 0);
+    TEST_CHECK(!coolgate_run(&p, 300.0f, err, sizeof(err)) && strstr(err, "segment 1: ramp rate 500.0 C/hr exceeds zone 0's current 300.0 C/hr ceiling"),
+               "coolgate: a rising 500 C/h segment against a 300 C/h ceiling is refused with the usual text");
+
+    /* falling above the ceiling: starts */
+    p.segment_count = 2;
+    p.segments[0] = zone_ramp_seg(600.0f, 100.0f, 0);
+    p.segments[1] = zone_ramp_seg(100.0f, 9999.0f, 0);
+    TEST_CHECK(coolgate_run(&p, 300.0f, err, sizeof(err)), "coolgate: a falling 9999 C/h segment against a 300 C/h ceiling starts");
+
+    /* mixed: refused only for the rising one, which it names */
+    p.segment_count = 4;
+    p.segments[0] = zone_ramp_seg(600.0f, 100.0f, 0);
+    p.segments[1] = zone_ramp_seg(100.0f, 9999.0f, 0);
+    p.segments[2] = zone_ramp_seg(700.0f, 400.0f, 0);
+    p.segments[3] = zone_ramp_seg(200.0f, 999.0f, 0);
+    TEST_CHECK(!coolgate_run(&p, 300.0f, err, sizeof(err)) && strstr(err, "segment 3: ramp rate 400.0"),
+               "coolgate: a mixed profile is refused for the rising segment 3, naming it (not the falling 2 or 4)");
+
+    /* ceiling not set (0): a rising ramp is still refused with the not-commissioned text */
+    p.segment_count = 1;
+    p.segments[0] = zone_ramp_seg(600.0f, 100.0f, 0);
+    TEST_CHECK(!coolgate_run(&p, 0.0f, err, sizeof(err)) && strstr(err, "no ramp ceiling configured"),
+               "coolgate: ceiling 0 (not set) still refuses a rising ramp as before");
+
+    /* a ceiling-exact rate is not over it; falling segment 0 against a hot start reading is skipped too */
+    p.segment_count = 1;
+    p.segments[0] = zone_ramp_seg(600.0f, 300.0f, 0);
+    TEST_CHECK(coolgate_run(&p, 300.0f, err, sizeof(err)), "coolgate: a rate equal to the ceiling starts");
+    p.segments[0] = zone_ramp_seg(10.0f, 9999.0f, 0);
+    warm_start_test_setup(&p, 500.0f);
+    g_stub_max_ramp_c_per_hr[0] = 300.0f;
+    TEST_CHECK(profile_executor_run(0, err, sizeof(err)), "coolgate: segment 0 below the start reading is a cool and starts");
+    profile_executor_halt();
+
+    /* mid-firing warning (config reload): same rule, a falling running segment is not flagged */
+    memset(&p, 0, sizeof(p));
+    p.zone_mask = 0x01;
+    p.segment_count = 2;
+    p.segments[0] = zone_ramp_seg(600.0f, 100.0f, 0);
+    p.segments[1] = zone_ramp_seg(100.0f, 9999.0f, 0);
+    warm_start_test_setup(&p, 20.0f);
+    s_exec.profile = p;
+    s_exec.run_start_c = 20.0f;
+    s_exec.segment_index = 1;
+    s_exec.zones[0].max_ramp_warned = false;
+    g_stub_max_ramp_c_per_hr[0] = 300.0f;
+    g_stub_control_mode_read_ok = true; /* else reload_zone_config() returns early */
+    g_stub_max_ramp_read_ok = true;
+    reload_zone_config(0);
+    TEST_CHECK(!s_exec.zones[0].max_ramp_warned, "coolgate: a falling running segment above the ceiling raises no mid-firing warning");
+    s_exec.profile.segments[1] = zone_ramp_seg(900.0f, 9999.0f, 0);
+    reload_zone_config(0);
+    TEST_CHECK(s_exec.zones[0].max_ramp_warned, "coolgate: a rising running segment above the ceiling still does");
+    s_exec.zones[0].max_ramp_warned = false;
+    g_stub_control_mode_read_ok = false;
+    g_stub_max_ramp_read_ok = false;
+
+    /* LOW-1: a live edit of the running segment is judged against the live setpoint, not the previous programmed target */
+    memset(&p, 0, sizeof(p));
+    p.zone_mask = 0x01;
+    p.segment_count = 3;
+    p.segments[0] = zone_ramp_seg(500.0f, 100.0f, 0);
+    p.segments[1] = zone_ramp_seg(1000.0f, 100.0f, 0);
+    p.segments[2] = zone_ramp_seg(600.0f, 100.0f, 0); /* the running cool, setpoint now 700 */
+    warm_start_test_setup(&p, 20.0f);
+    g_stub_max_ramp_c_per_hr[0] = 300.0f;
+    s_exec.segment_index = 2;
+    s_exec.target_c = 700.0f;
+    p.segments[2] = zone_ramp_seg(950.0f, 999.0f, 0);
+    TEST_CHECK(live_edit_running_over_ceiling(&p, err, sizeof(err)), "coolgate: editing the running cool to a 950 C target at 999 C/h (setpoint 700, previous target 1000) is refused");
+    p.segments[2] = zone_ramp_seg(700.0f, 999.0f, 0);
+    TEST_CHECK(live_edit_running_over_ceiling(&p, err, sizeof(err)), "coolgate: a target equal to the setpoint counts as rising");
+    p.segments[2] = zone_ramp_seg(600.0f, 999.0f, 0);
+    TEST_CHECK(!live_edit_running_over_ceiling(&p, err, sizeof(err)), "coolgate: a fast cool below the setpoint is accepted");
+    p.segments[2] = zone_ramp_seg(950.0f, 200.0f, 0);
+    TEST_CHECK(!live_edit_running_over_ceiling(&p, err, sizeof(err)), "coolgate: a rising edit within the ceiling is accepted");
+    s_exec.segment_index = 0;
+
+    /* LOW-2: segment 0 is judged from the COOLEST driven zone */
+    memset(&p, 0, sizeof(p));
+    p.zone_mask = 0x03;
+    p.segment_count = 1;
+    p.segments[0] = zone_ramp_seg(121.0f, 500.0f, 0);
+    g_stub_thermo_count = 3;
+    warm_start_test_setup(&p, 130.0f);
+    d71_zone1_setup();
+    set_test_thermo_reading(1, 100.0f);
+    g_stub_max_ramp_c_per_hr[0] = 300.0f;
+    g_stub_max_ramp_c_per_hr[1] = 300.0f;
+    err[0] = 0;
+    TEST_CHECK(!profile_executor_run(0, err, sizeof(err)) && strstr(err, "segment 1: ramp rate"),
+               "coolgate: zones at 130 / 100 and segment 0 to 121 at 500 C/h is refused (the 100 C zone must heat)");
+    warm_start_test_setup(&p, 130.0f);
+    d71_zone1_setup();
+    set_test_thermo_reading(1, 130.0f);
+    g_stub_max_ramp_c_per_hr[0] = 300.0f;
+    g_stub_max_ramp_c_per_hr[1] = 300.0f;
+    TEST_CHECK(profile_executor_run(0, err, sizeof(err)), "coolgate: both zones at 130 (a cool for all) starts");
+    profile_executor_halt();
+    g_stub_thermo_count = 0;
+
+    /* LOW-5: a driven heater zone with ceiling 0 refuses every start, even an all-cool profile */
+    memset(&p, 0, sizeof(p));
+    p.zone_mask = 0x01;
+    p.segment_count = 2;
+    p.segments[0] = zone_ramp_seg(600.0f, 0.0f, 0);
+    p.segments[1] = zone_ramp_seg(100.0f, 9999.0f, 0);
+    TEST_CHECK(!coolgate_run(&p, 0.0f, err, sizeof(err)) && strstr(err, "no ramp ceiling configured"),
+               "coolgate: ceiling 0 refuses a profile with no rising rated segment");
+
+    /* the catalogue at a 300 C/h ceiling, from a cold kiln */
+    static const struct { const char *code; uint8_t first_refused; } k[] = {
+        { "03DSFF", 2 }, { "04DSDH", 0 }, { "BQ1000", 0 }, { "BRTF05", 1 }, { "BRTF6", 1 }, { "BRTS6", 0 }, { "BTFB04", 0 }, { "BTSB04", 0 },
+        { "BTSG05", 0 }, { "C04PLTP", 0 }, { "C10RPL", 0 }, { "C5DHSC", 0 }, { "C6DHSC", 0 }, { "C6IRED", 0 }, { "C6MSGL1", 0 }, { "C6PLST", 0 },
+        { "FSCG1", 3 }, { "FSCGB1", 3 }, { "FSCGCL", 3 }, { "FSCGWM", 3 }, { "FSCRGL", 3 }, { "FSHP1", 3 }, { "FSHP3", 3 }, { "FSNM5", 3 },
+        { "MDDCL", 4 }, { "PLC6CR", 2 }, { "PLC6DS", 0 }, { "QICA", 0 },
+    };
+    for (size_t i = 0; i < sizeof(k) / sizeof(k[0]); i++) {
+        const builtin_profile_t *b = NULL;
+        for (size_t j = 0; j < g_coolgate_builtin_profile_count; j++) {
+            if (strcmp(g_coolgate_builtin_profiles[j].code, k[i].code) == 0) b = &g_coolgate_builtin_profiles[j];
+        }
+        char what[96];
+        snprintf(what, sizeof(what), "coolgate: builtin %s (300 C/h ceiling) is in the catalogue", k[i].code);
+        TEST_CHECK(b != NULL, what);
+        if (!b) continue;
+        memset(&p, 0, sizeof(p));
+        p.zone_mask = 0x01;
+        p.segment_count = b->segment_count;
+        memcpy(p.segments, b->segments, sizeof(b->segments));
+        bool ok = coolgate_run(&p, 300.0f, err, sizeof(err));
+        char want[24];
+        snprintf(want, sizeof(want), "segment %u: ramp rate", (unsigned)k[i].first_refused);
+        snprintf(what, sizeof(what), "coolgate: builtin %s %s at a 300 C/h ceiling", k[i].code,
+                 k[i].first_refused ? "is refused for its heating segment" : "starts");
+        TEST_CHECK(k[i].first_refused ? (!ok && strstr(err, want) != NULL) : ok, what);
+    }
+}
+
 int main(void)
 {
     run_test_profile_executor_prestart();
+    test_coolgate_ramp_ceiling_limits_heating_only();
     test_guard_climb_floor_wiring();
     run_test_aux_wp3();
     run_test_e3g();

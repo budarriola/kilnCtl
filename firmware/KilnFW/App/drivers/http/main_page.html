@@ -3069,6 +3069,7 @@ function computeProfileLimitWarning(zones, profileData) {
   var zoneMask = profileData.zone_mask || 0;
   var worst = 'comfortable';
   var items = [];
+  var prevTargetC = null; // previous ZONE_RAMP target: a falling segment is not held to the ramp ceiling (coolgate)
   (profileData.segments || []).forEach(function (s, i) {
     // PROFILE_SEG_KIND_ZONE_RAMP=0; others carry no target_c/ramp_c_per_hr.
     // Strict !== 0 is safe because BOTH producers state seg_kind explicitly:
@@ -3079,6 +3080,8 @@ function computeProfileLimitWarning(zones, profileData) {
     // deliberately NOT treated as kind 0 here -- that would re-hide the next
     // producer that forgets it.
     if (s.seg_kind !== 0) return;
+    var segFalls = prevTargetC !== null && s.target_c < prevTargetC;
+    prevTargetC = s.target_c;
     for (var zi = 0; zi < 8; zi++) {
       if (!(zoneMask & (1 << zi))) continue;
       var z = zones[zi];
@@ -3109,7 +3112,7 @@ function computeProfileLimitWarning(zones, profileData) {
       }
       if (LIMIT_RANK[tempLevel] > LIMIT_RANK[worst]) worst = tempLevel;
 
-      if (z.max_ramp_c_per_hr > 0 && s.ramp_c_per_hr) {
+      if (z.max_ramp_c_per_hr > 0 && s.ramp_c_per_hr && !segFalls) {
         var rate = Math.abs(s.ramp_c_per_hr);
         var rampLevel = classifyMargin(z.max_ramp_c_per_hr - rate, z.max_ramp_c_per_hr * (1 - LIMIT_RAMP_NEAR_FRAC));
         if (rampLevel !== 'comfortable') {

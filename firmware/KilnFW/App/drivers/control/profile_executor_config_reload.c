@@ -303,7 +303,15 @@ bool reload_zone_config(uint8_t zi)
             (s_exec.segment_index < s_exec.profile.segment_count)
                 ? &s_exec.profile.segments[s_exec.segment_index]
                 : NULL;
-        bool now_infeasible = have_ceiling && seg && seg->ramp_c_per_hr > ceiling;
+        /* coolgate: the ceiling limits heating only; the previous ZONE_RAMP target (run start for the first) gives the direction. */
+        float prev_c = s_exec.run_start_c;
+        for (uint8_t pi = s_exec.segment_index; pi > 0u; pi--) {
+            if (s_exec.profile.segments[pi - 1u].seg_kind == PROFILE_SEG_KIND_ZONE_RAMP) {
+                prev_c = s_exec.profile.segments[pi - 1u].target_c;
+                break;
+            }
+        }
+        bool now_infeasible = have_ceiling && seg && seg->ramp_c_per_hr > ceiling && profile_seg_rises(prev_c, seg->target_c);
         if (now_infeasible && !z->max_ramp_warned) {
             ESP_LOGW(PE_TAG, "OPERATOR ACTION MID-FIRING: zone %u max_ramp_c_per_hr lowered to %.1f, below the "
                           "current segment's %.1f C/hr -- the running ramp is UNCHANGED, this only flags that "

@@ -808,6 +808,27 @@ static void reload_config_if_changed(void)
              (unsigned long)prev, (unsigned long)gen, rechecked, changed_mask);
 }
 
+/* coolgate: a live edit of the RUNNING segment is judged the way the executor will ramp it, against the live setpoint
+ * (target_c), not the previous programmed target: a segment that will climb must respect the zone ceiling. noinline: the
+ * pickup frame is at its stack budget. Returns true (and fills err) when refused. Caller holds s_exec.lock. */
+static GUARD3_NOINLINE bool live_edit_running_over_ceiling(const profile_t *cand, char *err, size_t cap)
+{
+    uint8_t si = s_exec.segment_index;
+    if (si >= cand->segment_count || cand->segments[si].seg_kind != PROFILE_SEG_KIND_ZONE_RAMP) return false;
+    float rate = cand->segments[si].ramp_c_per_hr;
+    if (rate <= 0.0f || !profile_seg_rises(s_exec.target_c, cand->segments[si].target_c)) return false;
+    for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
+        float c = 0.0f;
+        if (!(cand->zone_mask & (1u << zi)) || zone_is_monitor_only(zi)) continue;
+        zones_config_get_max_ramp(zi, &c);
+        if (rate > c) {
+            snprintf(err, cap, "running segment %u would heat at %.0f C/hr, over zone %u's %.0f C/hr ceiling", (unsigned)si + 1u, (double)rate, zi, (double)c);
+            return true;
+        }
+    }
+    return false;
+}
+
 static bool live_pickup_validate_hard(void *ctx, const profile_t *candidate, char *err_msg, size_t err_cap)
 {
     (void)ctx;
@@ -1023,6 +1044,9 @@ static void reload_live_profile_if_changed(void)
          * allowed, it just doesn't apply until resumed). */
         kind = PROFILE_LIVE_PICKUP_POLL_NOT_RUNNING;
     } else if (!candidate_valid) {
+        kind = PROFILE_LIVE_PICKUP_POLL_CHECKED;
+        result = PROFILE_LIVE_PICKUP_REFUSED_INVALID;
+    } else if (live_edit_running_over_ceiling(candidate, err_msg, sizeof(err_msg))) {
         kind = PROFILE_LIVE_PICKUP_POLL_CHECKED;
         result = PROFILE_LIVE_PICKUP_REFUSED_INVALID;
     } else if (live_edit_check_window(&s_exec.profile, candidate, s_exec.segment_index, err_msg, sizeof(err_msg))) {

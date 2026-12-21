@@ -6256,6 +6256,44 @@ static void test_validate_candidate_hard_mode_refuses_ramp_above_zone_ceiling(vo
                "absolute temperatures in the refusal text get the +32 offset in F");
 }
 
+/* coolgate: the ramp ceiling limits heating only, in the validator (edit/live paths, both modes) and in the save. */
+static void test_coolgate_validate_and_save_exempt_falling_segments(void)
+{
+    TEST_SECTION("coolgate -- a falling segment above the ramp ceiling is accepted by validate (HARD, ADVISORY) and save");
+    pcfg_reset_all();
+    size_t reaped = 0;
+    cfg_fs_init(PCFG_SCRATCH_BASE, &reaped);
+    g_fake_exec_state = PROFILE_EXEC_IDLE;
+    g_fake_exec_profile_id = 0xFF;
+    g_stub_zone_max_temp_c[0] = 400.0f;
+    g_stub_zone_max_ramp_c_per_hr[0] = 100.0f;
+    profile_t p;
+    memset(&p, 0, sizeof(p));
+    strcpy(p.name, "Cool Fast");
+    p.zone_mask = 0x01;
+    p.segment_count = 2;
+    p.segments[0].target_c = 300.0f;
+    p.segments[0].ramp_c_per_hr = 50.0f;
+    p.segments[1].target_c = 50.0f;
+    p.segments[1].ramp_c_per_hr = 999.0f; /* a cool: "as fast as it goes" (the save caps a rate at 1000) */
+    char err[224] = "";
+    TEST_CHECK(profiles_validate_candidate(&p, PROFILE_VALIDATE_HARD, NULL, 0, err, sizeof(err)), "HARD: falling 999 C/hr over a 100 C/hr ceiling is accepted");
+    TEST_CHECK(profiles_validate_candidate(&p, PROFILE_VALIDATE_ADVISORY, NULL, 0, err, sizeof(err)), "ADVISORY: same");
+    uint8_t out_id = 0xFF, warn = 0;
+    bool cg_saved = profiles_http_save(PROFILES_MAX_COUNT, &p, &out_id, &warn, err, sizeof(err));
+    TEST_CHECK(cg_saved, "save: same");
+    p.segment_count = 3;
+    p.segments[2].target_c = 350.0f;
+    p.segments[2].ramp_c_per_hr = 150.0f; /* rising again, over the ceiling */
+    TEST_CHECK(!profiles_validate_candidate(&p, PROFILE_VALIDATE_HARD, NULL, 0, err, sizeof(err)) && strstr(err, "segment 3: ramp rate 150.0") != NULL,
+               "HARD: the rising segment 3 is still refused, named");
+    TEST_CHECK(!profiles_validate_candidate(&p, PROFILE_VALIDATE_ADVISORY, NULL, 0, err, sizeof(err)) && strstr(err, "segment 3: ramp rate 150.0") != NULL,
+               "ADVISORY: same");
+    TEST_CHECK(!profiles_http_save(PROFILES_MAX_COUNT, &p, &out_id, &warn, err, sizeof(err)) && strstr(err, "segment 3: ramp rate 150.0") != NULL,
+               "save: same");
+    g_stub_zone_max_ramp_c_per_hr[0] = 1000.0f;
+}
+
 static void test_validate_candidate_hard_mode_refuses_uncommissioned_zone(void)
 {
     TEST_SECTION("profiles_validate_candidate HARD -- max_temp_c == 0 (uncommissioned) is refused, "
@@ -7228,6 +7266,7 @@ void run_test_profiles_http(void)
     test_profiles_list_marks_exceeds_ceiling();
     test_validate_candidate_hard_mode_refuses_target_above_zone_ceiling();
     test_validate_candidate_hard_mode_refuses_ramp_above_zone_ceiling();
+    test_coolgate_validate_and_save_exempt_falling_segments();
     test_validate_candidate_hard_mode_refuses_uncommissioned_zone();
     test_validate_candidate_hard_mode_20pct_ramp_band_still_only_warns();
     test_nvs_save_slot_refuses_when_calling_stack_is_external_ram();

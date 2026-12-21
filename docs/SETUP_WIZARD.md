@@ -126,7 +126,7 @@ Fields, by owner:
   `relay_type` (ssr/contactor/mercury), `ct_mask`, `control_mode`,
   `zone_type` (HEATER vs ON_OFF_DEVICE) + `failsafe_state`/`hyst_c`/`min_on_s`/`min_off_s`,
   `max_temp_c` (**0 = not set**), `min_temp_c`, `max_ramp_c_per_hr` (**0 = never
-  configured → refuse to start**), `sanity_rate_c_per_min`, `cross_zone_max_delta_c`,
+  configured → refuse to start**; limits HEATING segments only: a falling segment after the first is not checked against it. A heater zone with 0 refuses every start, whatever the profile), `sanity_rate_c_per_min`, `cross_zone_max_delta_c`,
   the eight `guard_*` thresholds, `pid_kp/ki/kd` + `model_k_dc/tau_s/dead_time_s`,
   `coupling_coeff[]/coupling_tau_s[]/coupling_dead_time_s[]`, `fuzzy_strength_pct`,
   `approach_rate_cap_c_per_hr`, `ease_off_window_mult`, `error_band_c`,

@@ -621,6 +621,13 @@ function checkRamp(input) {
   // touching layout or repainting anything -- an empty title below is the
   // "no warning" case and clears whatever the previous state left behind.
   input.title = '';
+  // The ceiling limits heating only (coolgate): a segment whose target is below the previous segment's target
+  // is a cool, which a kiln cannot be forced to do faster than it can, so it is never marked.
+  var tgts = document.getElementById('segments').querySelectorAll('.s-target');
+  var tgtIn = input.closest('.seg') ? input.closest('.seg').querySelector('.s-target') : null;
+  for (var ti = 1; tgtIn && ti < tgts.length; ti++) {
+    if (tgts[ti] === tgtIn && (window.kcUnit.readInput(tgtIn, 'abs') || 0) < (window.kcUnit.readInput(tgts[ti - 1], 'abs') || 0)) return;
+  }
   if (ceiling <= 0 || rate <= 0) return;
   if (rate > ceiling) {
     input.classList.add('over-ceiling');
@@ -755,6 +762,8 @@ function renderSegFields(fields, kind, seg) {
     fields.innerHTML = rampFieldsHtml(seg);
     var rampInput = fields.querySelector('.s-ramp');
     rampInput.addEventListener('input', function () { checkRamp(rampInput); });
+    var tgtInput = fields.querySelector('.s-target');
+    if (tgtInput) tgtInput.addEventListener('input', function () { document.getElementById('segments').querySelectorAll('.s-ramp').forEach(checkRamp); });
     checkRamp(rampInput);
   }
 }
@@ -959,7 +968,7 @@ function segmentRow(seg) {
       '<button type="button" class="small remove">&times;</button>' +
     '</div>' +
     '<div class="fields"></div>';
-  div.querySelector('.remove').addEventListener('click', function () { div.remove(); renderSegPreview(); refreshOoUi(); });
+  div.querySelector('.remove').addEventListener('click', function () { div.remove(); renderSegPreview(); refreshOoUi(); document.getElementById('segments').querySelectorAll('.s-ramp').forEach(checkRamp); });
   var fields = div.querySelector('.fields');
   renderSegFields(fields, kind, seg);
   div.querySelector('.seg-kind').addEventListener('change', function (ev) {

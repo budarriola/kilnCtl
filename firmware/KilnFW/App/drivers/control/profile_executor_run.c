@@ -702,9 +702,37 @@ bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap)
     /* Re-run TODO.md section 5's feasibility check against every
      * participating zone's *current* ceiling -- 6A.5: a profile is only
      * feasible if every one of its zones can sustain the requested rate. */
+    /* The ceiling limits heating only (coolgate): a falling segment is skipped. Direction as the executor picks it at
+     * run time: segment 0 against the start-of-run reading (the segment's own target when none, i.e. rising), the
+     * rest against the previous ZONE_RAMP target. */
+    /* Segment 0 is judged from the COOLEST driven zone's reading (what warm start uses), so no zone is asked to heat
+     * faster than its ceiling; else the baseline zone's reading; else rising. */
+    float gate_prev_c = !isnan(warm_start_coolest_captured) ? warm_start_coolest_captured
+                        : (baseline_valid ? baseline_c : p.segments[0].target_c);
+    /* A driven heater zone with no ceiling (0 = never configured) refuses the start whatever the profile holds. */
+    for (uint8_t zi = 0; !at_run && zi < MAX31856_CHANNEL_COUNT; zi++) {
+        float c0 = 0.0f;
+        if (!(p.zone_mask & (1u << zi)) || !profile_executor_zone_drives_run(zi)) continue;
+        zones_config_get_max_ramp(zi, &c0);
+        if (c0 <= 0.0f) {
+            xSemaphoreGive(s_exec.lock);
+            if (err_msg) {
+                snprintf(err_msg, err_cap,
+                         "zone %u has no ramp ceiling configured (max_ramp_c_per_hr is 0) -- "
+                         "commission the zone in Settings > Zones before firing it",
+                         zi);
+            }
+            return false;
+        }
+    }
     for (uint8_t i = 0; i < p.segment_count; i++) {
         float rate = p.segments[i].ramp_c_per_hr;
-        if (rate <= 0.0f) continue;
+        bool gate_rises = true;
+        if (p.segments[i].seg_kind == PROFILE_SEG_KIND_ZONE_RAMP) {
+            gate_rises = profile_seg_rises(gate_prev_c, p.segments[i].target_c);
+            gate_prev_c = p.segments[i].target_c;
+        }
+        if (rate <= 0.0f || !gate_rises) continue;
         for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
             if (!(p.zone_mask & (1u << zi))) continue;
             /* SPARE_RELAY_ONOFF_PLAN.md sec 10: a monitor-only zone is never

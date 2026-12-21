@@ -2960,7 +2960,7 @@ function renderStep5() {
  * min_temp_c) and the abs-max-vs-Pico-ceiling refusal. ---- */
 function step6ZoneRowHtml(i, z) {
   var rampField = (z.zone_type === 1) ? '' :
-    '<div class="wfield"><label>Max ramp rate (' + kgV('u', null, null, 'rate', '/hr') + ') -- required for a heater zone, 0 = NOT SET</label>' +
+    '<div class="wfield"><label>Max ramp rate (' + kgV('u', null, null, 'rate', '/hr') + ') -- required for a heater zone, 0 = NOT SET; limits heating segments only</label>' +
     '<input type="number" step="any" class="s6ramp" data-zone="' + i + '"' + window.kcUnit.inputAttrs(z.max_ramp_c_per_hr || 0, 'rate') + '></div>';
   return '<div class="zonecard" data-zone="' + i + '">' +
     '<h4>Zone ' + (i + 1) + (z.name ? ' -- ' + window.kcEscapeHtml(z.name) : '') + '</h4>' +

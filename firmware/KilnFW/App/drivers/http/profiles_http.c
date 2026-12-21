@@ -2078,13 +2078,16 @@ static bool profiles_http_save_impl(uint8_t requested_id, const profile_t *candi
      * runs: every participating zone's max-ramp ceiling must accommodate
      * every ramped segment, or the whole submission is rejected. */
     uint8_t warn_count = 0;
+    float save_prev_c = candidate->segment_count ? candidate->segments[0].target_c : 0.0f; /* segment 0 counts as rising */
     for (uint8_t i = 0; i < candidate->segment_count; i++) {
         if (candidate->segments[i].seg_kind != PROFILE_SEG_KIND_ZONE_RAMP) {
             continue; /* a relay/IO segment has no ramp rate to check against a zone's ceiling */
         }
         float rate = candidate->segments[i].ramp_c_per_hr;
-        if (rate <= 0.0f) {
-            continue;
+        bool save_rises = profile_seg_rises(save_prev_c, candidate->segments[i].target_c);
+        save_prev_c = candidate->segments[i].target_c;
+        if (rate <= 0.0f || !save_rises) {
+            continue; /* the ceiling limits heating only (coolgate) */
         }
         for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
             if (!(candidate->zone_mask & (1u << zi))) {

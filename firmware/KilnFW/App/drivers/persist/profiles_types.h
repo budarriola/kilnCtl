@@ -132,6 +132,15 @@ typedef struct {
                                   * Meaningful only for a RELAY_IO segment with io_blocking == 0. */
 } profile_segment_t;
 
+/* True when a ZONE_RAMP segment climbs (or holds level) from prev_target_c to target_c. The max_ramp_c_per_hr ceiling
+ * limits what the elements must deliver, so only a rising segment is held to it: a kiln cannot be forced to cool, a fast
+ * programmed cool (999 or 9999 C/hr = "as fast as it goes") just coasts. Same test the executor uses at run time to pick
+ * the setpoint direction (target >= current setpoint is rising). */
+static inline bool profile_seg_rises(float prev_target_c, float target_c)
+{
+    return target_c >= prev_target_c;
+}
+
 /* docs/ON_OFF_ZONE.md sec 3/7 (plan step 5) -- one per (profile,
  * segment, on/off zone) rule. Storage lives with the PROFILE, not the zone
  * (zone_cfg_t only holds the device's physical properties -- type,

@@ -165,6 +165,14 @@ function zoneRampSeg(targetC, rampCPerHr) {
   const s2 = vm.runInContext('computeProfileLimitWarning(zonesCache.zones, data)',
     Object.assign(ctx, { data: dataNear }));
   assert(s2 !== null && s2.level === 'near_limit', 'ramp near_limit: 860C/hr against a 900C/hr ceiling reports near_limit');
+
+  // coolgate: a falling segment is never held to the ramp ceiling; a rising one after it still is.
+  const dataCool = { zone_mask: 0x1, segments: [zoneRampSeg(600, 100), zoneRampSeg(100, 9999)] };
+  const s3 = vm.runInContext('computeProfileLimitWarning(zonesCache.zones, data)', Object.assign(ctx, { data: dataCool }));
+  assert(s3 === null || s3.items.every(function (it) { return it.kind !== 'ramp'; }), 'coolgate: a falling 9999C/hr segment reports no ramp item');
+  const dataMix = { zone_mask: 0x1, segments: [zoneRampSeg(600, 100), zoneRampSeg(100, 9999), zoneRampSeg(700, 950)] };
+  const s4 = vm.runInContext('computeProfileLimitWarning(zonesCache.zones, data)', Object.assign(ctx, { data: dataMix }));
+  assert(s4 !== null && s4.level === 'exceeds' && s4.items.some(function (it) { return it.kind === 'ramp' && it.n === 3; }), 'coolgate: the rising segment 3 after a cool still reports exceeds');
 }
 
 // ---------------------------------------------------------------------------

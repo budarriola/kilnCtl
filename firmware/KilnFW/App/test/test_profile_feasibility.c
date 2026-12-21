@@ -329,6 +329,28 @@ static profile_t profile_of(uint8_t zone_mask, const profile_segment_t *segs, ui
 // 1. The honesty rule: no model means UNKNOWN -- never OK, never red.
 // ---------------------------------------------------------------------------
 
+static void test_coolgate_policy_ceiling_is_heating_only(void)
+{
+    TEST_SECTION("coolgate -- the max_ramp policy step in the verdict applies to rising segments only");
+    stub_reset();
+    s_zones[0].max_ramp_c_per_hr = 50.0f;
+    profile_segment_t heat = seg_of(300.0f, 100.0f);
+    TEST_CHECK(profile_feasibility_segment(0, 20.0f, &heat) == PROFILE_SEG_TOO_FAST, "a rising 100 C/h over a 50 C/h ceiling is TOO_FAST");
+    profile_segment_t cool = seg_of(500.0f, 100.0f);
+    TEST_CHECK(profile_feasibility_segment(0, 600.0f, &cool) != PROFILE_SEG_TOO_FAST, "a falling 100 C/h over the same ceiling is not flagged by the policy step");
+
+    /* a relay/IO segment between two ramps has no target: the next ramp starts from the last ZONE_RAMP target */
+    profile_t pr;
+    memset(&pr, 0, sizeof(pr));
+    pr.segment_count = 3;
+    pr.segments[0] = seg_of(600.0f, 50.0f);
+    pr.segments[1].seg_kind = PROFILE_SEG_KIND_RELAY_IO; /* target_c 0 */
+    pr.segments[2] = seg_of(500.0f, 100.0f);
+    profile_seg_verdict_t out[3] = {PROFILE_SEG_OK, PROFILE_SEG_OK, PROFILE_SEG_OK};
+    (void)profile_feasibility_profile(0, &pr, out, 3);
+    TEST_CHECK(out[2] != PROFILE_SEG_TOO_FAST, "coolgate: a ramp after a relay/IO segment is judged from the last ZONE_RAMP target (a cool), not from 0");
+}
+
 static void test_no_model_is_never_ok_and_never_red(void)
 {
     TEST_SECTION("no tuned model -> UNKNOWN, never OK and never red (the honesty rule)");
@@ -1286,6 +1308,7 @@ void run_test_profile_feasibility(void)
     test_no_model_is_never_ok_and_never_red();
     test_ceiling_unreachable();
     test_heating_rate();
+    test_coolgate_policy_ceiling_is_heating_only();
     test_cooling_rate();
     test_cooling_to_ambient();
     test_no_rate_limit();

@@ -337,7 +337,7 @@ static profile_seg_verdict_t segment_verdict(uint8_t zone_index, uint8_t zone_ma
      * the physics; 0 means "never configured", which the existing code
      * already treats as "every nonzero rate is over the ceiling". */
     float max_ramp = 0.0f;
-    if (zones_config_get_max_ramp(zone_index, &max_ramp) && rate > max_ramp) {
+    if (profile_seg_rises(start_c, target) && zones_config_get_max_ramp(zone_index, &max_ramp) && rate > max_ramp) {
         return PROFILE_SEG_TOO_FAST;
     }
 
@@ -482,7 +482,7 @@ profile_seg_verdict_t profile_feasibility_profile_in_mask(uint8_t zone_index, ui
             out_segments[i] = v;
         }
         rollup = worse(rollup, v);
-        start_c = p->segments[i].target_c;
+        if (p->segments[i].seg_kind == PROFILE_SEG_KIND_ZONE_RAMP) start_c = p->segments[i].target_c; /* a relay/IO segment has no target */
     }
     return rollup;
 }
