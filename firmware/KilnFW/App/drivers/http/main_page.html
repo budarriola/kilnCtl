@@ -3924,13 +3924,15 @@ function updateProfileFeasIcon() {
 /* Decision 71: a zone whose thermocouple failed while another still works keeps firing on a neighbour's duty (rt 1) or with heat off (rt 2);
    zoneName() output is already escaped. */
 function rideThroughNoteHtml(z) {
-  if (!z || !z.rt) return '';
+  if (!z || !z.rt || z.faulted) return ''; /* rtlimit: a faulted zone shows its fault text, not a ride-through note */
   var who = zoneName(z.zone); /* already escaped */
+  /* rtlimit: only zones that count (heaters; z.rtc) are limited; a monitor-only or OFF-mode zone has no heat to ride through */
+  var lim = z.rtc ? ' for at most 15 minutes in total' : '';
   var txt = z.rtj7
-    ? "the safety board's thermocouple (J7) is lost; the firing continues on the other thermocouples; fix the connector before the next firing"
+    ? "the safety board's thermocouple (J7) is lost; the firing continues on the other thermocouples" + lim + '; fix the connector before the next firing'
     : (z.rt === 1 && z.rtf >= 0)
-    ? 'thermocouple failed; following ' + zoneName(z.rtf)
-    : 'thermocouple failed; heat off (no model)';
+    ? 'thermocouple failed; following ' + zoneName(z.rtf) + (z.rtc ? '; the firing stops after 15 minutes of this in total' : '')
+    : 'thermocouple failed; heat off (no model)' + (z.rtc ? '; the firing stops after 15 minutes of this in total' : '');
   return '<div class="row fault kc-live-value">' + who + ': ' + txt + '</div>';
 }
 

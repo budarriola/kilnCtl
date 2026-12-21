@@ -156,7 +156,7 @@ static void usage(void)
 {
     printf("sim_realexec: RX_FILE = text file with the lines the hand-mirror part prints (RXPLANT, RXZ, RXPROF; KILN_TUBE_PART=rehearse), RX_PROF = RXPROF index\n"
            "  or RX_ROW = c6h10 | c6h0 | brtf6slow | brtf6nom | dead600 | tcstep600 (phase 1 rows: fixed gains RX_KP, RX_TI_S, no model)\n"
-           "  RX_FAULT = dead | tcstep (top zone, at RX_FAULT_AT true C, default 600); RX_J7=0; RX_WITNESS=1; RX_MAX_H (default 12; 40 with RX_FILE)\n"
+           "  RX_FAULT = dead | tcstep | open (open: RX_FAULT_DUR=<s>, default permanent) (top zone, at RX_FAULT_AT true C, default 600); RX_J7=0; RX_WITNESS=1; RX_MAX_H (default 12; 40 with RX_FILE)\n"
            "  RX_TL=<seconds> prints a timeline every N s; RX_QUIET=1 hides the 10 min trace\n");
 }
 
@@ -251,7 +251,7 @@ static bool rx_pico_tick(double t, const float *meas, const float *duty, int nz)
     bool any_on = false;
     for (int z = 0; z < nz; z++) if (s_exec.zones[z].relay_commanded_on) any_on = true;
     if (any_on) s_last_cmd_on_t = t;
-    pi.tc_valid = isfinite(j7c), pi.tc_c = j7c, pi.tc_lead_c = 0.0f, pi.cj_c = 30.0f;
+    pi.tc_valid = isfinite(j7c), pi.fault_bits = isfinite(j7c) ? 0u : SAFETY_THERMO_FAULT_OPEN, pi.tc_c = j7c, pi.tc_lead_c = 0.0f, pi.cj_c = 30.0f;
     pi.heat_commanded = any_on;
     pi.context_valid = true;
     pi.zone_count = (uint8_t)nz;
@@ -324,6 +324,7 @@ static void rx_publish_readings(const float *meas_c, int nz)
     for (int z = 0; z < nz; z++) {
         MAX31856Reading *r = &s_test_thermo_readings[z];
         memset(r, 0, sizeof(*r));
+        if (!isfinite(meas_c[z])) r->fault_status = THERMO_FAULT_OPEN; /* open-circuit reading (RX_FAULT=open) */
         r->channel = (uint8_t)z;
         r->tc_temperature_c = meas_c[z];
         r->cj_temperature_c = 22.0f;
@@ -345,7 +346,8 @@ static void rx_one_tick(void)
     g_task_delay_budget = -1;
 }
 
-typedef enum { RXF_NONE = 0, RXF_DEAD_ELEMENT, RXF_TC_STEP } rx_fault_t;
+typedef enum { RXF_NONE = 0, RXF_DEAD_ELEMENT, RXF_TC_STEP, RXF_TC_OPEN } rx_fault_t;
+static double s_flt_dur_s = 1.0e12; /* RX_FAULT_DUR=<s>: length of an RX_FAULT=open dropout (default permanent) */
 
 static double rx_off(const rx_row_t *row, const heatwork_state_t *h, int z)
 {
@@ -460,11 +462,12 @@ static bool rx_fire(const rx_row_t *row, rx_fault_t fault, int fault_zone, float
         if (fault != RXF_NONE && !injected && s_ps.zone[fault_zone].sensor_node_c >= fault_at_c) {
             injected = true, inj_t = t;
             if (fault == RXF_DEAD_ELEMENT) { sim_kiln_inject_element_weak(&s_ps, &s_pc, fault_zone, 0.0f); s_elem_frac[fault_zone] = 0.0f; }
-            printf("FAULT injected at %.0f s (%.2f h): %s zone %d at true %.0f C\n", t, t / 3600.0, fault == RXF_DEAD_ELEMENT ? "dead element" : "permanent -200 C reading step", fault_zone, (double)s_ps.zone[fault_zone].sensor_node_c);
+            printf("FAULT injected at %.0f s (%.2f h): %s zone %d at true %.0f C\n", t, t / 3600.0, fault == RXF_DEAD_ELEMENT ? "dead element" : (fault == RXF_TC_OPEN ? "open-circuit reading" : "permanent -200 C reading step"), fault_zone, (double)s_ps.zone[fault_zone].sensor_node_c);
         }
         for (int z = 0; z < nz; z++) {
             meas[z] = sim_max31856_quantize_tc(sim_kiln_reading_c(&s_ps, &s_pc, z));
             if (fault == RXF_TC_STEP && injected && z == fault_zone) meas[z] -= 200.0f;
+            if (fault == RXF_TC_OPEN && injected && z == fault_zone && t - inj_t < s_flt_dur_s) meas[z] = NAN;
         }
         rx_publish_readings(meas, nz);
         if (rx_use_pico() && !pico_tripped && rx_pico_tick(t, meas, cur_duty, nz)) {
@@ -696,6 +699,9 @@ int main(void)
     const char *fl = getenv("RX_FAULT");
     if ((fl && !strcmp(fl, "dead")) || (id && !strcmp(id, "dead600"))) f = RXF_DEAD_ELEMENT;
     if ((fl && !strcmp(fl, "tcstep")) || (id && !strcmp(id, "tcstep600"))) f = RXF_TC_STEP;
+    if (fl && !strcmp(fl, "open")) f = RXF_TC_OPEN;
+    if (fl && strcmp(fl, "dead") && strcmp(fl, "tcstep") && strcmp(fl, "open")) { printf("RX_FAULT: unknown value '%s' (dead | tcstep | open)\n", fl); return 2; }
+    if (getenv("RX_FAULT_DUR")) s_flt_dur_s = atof(getenv("RX_FAULT_DUR"));
     const float at = getenv("RX_FAULT_AT") ? (float)atof(getenv("RX_FAULT_AT")) : 600.0f;
     rx_out_t o;
     const int fzone = getenv("RX_FAULT_ZONE") ? atoi(getenv("RX_FAULT_ZONE")) : 2;

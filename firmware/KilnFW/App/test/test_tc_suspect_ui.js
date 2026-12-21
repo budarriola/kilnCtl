@@ -89,6 +89,12 @@ vm.runInContext([fn(ZONES, 'tcSuspectBannerHtml'), fn(ZONES, 'tcSuspectChecked')
   ctx.window.kcEscapeHtml = (t) => String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
   assert(ctx.rideThroughNoteHtml({ zone: 2, rt: 0 }) === '', 'decision 71: no note for a zone that is not riding through');
   assert(ctx.rideThroughNoteHtml({ zone: 2, rt: 1, rtf: 1 }).indexOf('following Top &lt;b&gt;') !== -1, 'decision 71: the note names the followed zone, escaped');
+  assert(ctx.rideThroughNoteHtml({ zone: 2, rt: 1, rtf: 1, rtc: 1 }).indexOf('the firing stops after 15 minutes of this in total') !== -1, 'rtlimit: the following note states the 15 minute limit');
+  assert(ctx.rideThroughNoteHtml({ zone: 2, rt: 1, rtf: 1, rtj7: 1, rtc: 1 }).indexOf('at most 15 minutes in total') !== -1, 'rtlimit: the J7 note states the 15 minute limit');
+  assert(ctx.rideThroughNoteHtml({ zone: 2, rt: 2, rtf: -1 }).indexOf('15 minutes') === -1, 'rtlimit: a monitor-only / OFF-mode zone (no rtc) gets no 15 minute statement');
+  assert(ctx.rideThroughNoteHtml({ zone: 2, rt: 2, rtf: -1, rtc: 1 }).indexOf('15 minutes') !== -1, 'rtlimit: a heater zone with no model states the limit');
+  assert(ctx.rideThroughNoteHtml({ zone: 2, rt: 2, rtf: -1, rtj7: 1 }).indexOf('15 minutes') === -1, 'rtlimit: a J7 note for a zone that does not count (no rtc) has no 15 minute statement');
+  assert(ctx.rideThroughNoteHtml({ zone: 2, rt: 1, rtf: 1, rtc: 1, faulted: true }) === '', 'rtlimit: no ride-through note next to a FAULTED zone');
   assert(ctx.rideThroughNoteHtml({ zone: 2, rt: 1, rtf: 1 }).indexOf('Own &lt;i&gt;:') !== -1, 'decision 71: the failed zone name is escaped too');
   assert(ctx.rideThroughNoteHtml({ zone: 2, rt: 2, rtf: -1 }).indexOf('heat off (no model)') !== -1, 'decision 71: heat off note');
   assert(ctx.rideThroughNoteHtml({ zone: 2, rt: 1, rtf: 1, rtj7: 1 }).indexOf("the safety board's thermocouple (J7) is lost") !== -1, 'j7ride: a J7 zone ride-through note says so in plain words');

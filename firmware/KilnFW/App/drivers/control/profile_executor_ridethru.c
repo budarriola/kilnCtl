@@ -7,7 +7,7 @@
  * The ride-through zone's own guards (they need its TC) and its own PID are off; it leaves the ramp lock / lagging logic; the working zones
  * keep every guard and the Pico keeps watching every working TC (SaftyFW untouched). Recovery: the TC reads valid for RT_RECOVER_DEBOUNCE_S
  * continuously, then a bumpless re-seed of the zone's PID at its last ride-through duty. A TC that flaps (more than RT_MAX_FAULTS entries in
- * one firing) stays in ride-through to the end. Study: docs/WITNESS_CONE.md "Thermocouple ride-through and PID-required start".
+ * one firing) stays in ride-through until the summed limit RT_MAX_TOTAL_S (rtlimit) ends the firing. Study: docs/WITNESS_CONE.md "Thermocouple ride-through and PID-required start".
  * All functions with s_exec.lock held; no heavy math per tick (the ratio is cached per setpoint and neighbour). */
 #include "profile_executor_internal.h"
 #include "thermo_channel_read.h"
@@ -53,6 +53,7 @@ void ridethru_zone_reset(zone_runtime_t *z)
     z->rt_latched = false;
     z->rt_by_fall = false;
     z->rt_faults = 0;
+    z->rt_total_s = 0.0f;
     z->rt_follow = -1;
     z->rt_no_model = false;
     z->rt_recover_s = 0.0f;
@@ -132,12 +133,12 @@ bool ridethru_try_enter(uint8_t zi)
     /* Keep the last commanded duty as the starting point of the bumpless return. */
     z->rt_last_duty = isfinite(z->duty) ? z->duty : 0.0f;
     if (j7_zone) {
-        ESP_LOGW(PE_TAG, "zone %u: the safety board's thermocouple is lost; the firing continues on the other thermocouples; fix the connector before the next firing", (unsigned)zi + 1u);
+        ESP_LOGW(PE_TAG, "zone %u: the safety board's thermocouple is lost; the firing continues on the other thermocouples for at most 15 minutes in total; fix the connector before the next firing", (unsigned)zi + 1u);
     } else if (!heater) {
         ESP_LOGW(PE_TAG, "zone %u thermocouple failed; reading marked invalid, firing continues (no heat effect)", (unsigned)zi + 1u);
     } else {
         ESP_LOGW(PE_TAG, "zone %u thermocouple failed; riding through on the other zones' thermocouples%s", (unsigned)zi + 1u,
-                 z->rt_latched ? " (flapping: stays in ride-through for the rest of the firing)" : "");
+                 z->rt_latched ? " (flapping: stays in ride-through until the 15 min total limit)" : "");
     }
     return true;
 }
@@ -275,6 +276,9 @@ void ridethru_recovery_tick(const bool *sensor_ok, float dt_s)
 {
     for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT && zi < 8u; zi++) {
         zone_runtime_t *z = &s_exec.zones[zi];
+        /* rtlimit: every zone that drives the run counts, with or without a stored model (no model = duty 0, still unmeasured); monitor-only, on/off and OFF-mode zones have no heat to ride through and stay exempt; only, and only while RUNNING: a pause has heat off, so it adds nothing */
+        if (z->active && z->rt_active && !z->monitor_only && z->control_mode != ZONE_CONTROL_MODE_OFF && profile_executor_zone_drives_run(zi) &&
+            s_exec.state == PROFILE_EXEC_RUNNING) z->rt_total_s += dt_s;
         if (!z->active || !z->rt_active || z->rt_latched) continue;
         if (!sensor_ok[zi] || (z->rt_by_fall && !rt_near_neighbours(zi))) {
             z->rt_recover_s = 0.0f;
@@ -379,8 +383,25 @@ bool ridethru_maxtemp_trip(uint8_t zi, float raw_c, bool sensor_ok)
     return max_c > 0.0f && (raw_c + fmaxf(z->tc_lag_corr_c, 0.0f)) >= max_c; /* same sheath lead as guard 5 */
 }
 
+/* rtlimit: fault text (fault_reason is 96 bytes) naming the zone. Const strings, no stack. */
+const char *ridethru_limit_detail(uint8_t zi)
+{
+    static const char *const k_detail[MAX31856_CHANNEL_COUNT] = {
+        "Zone 1: thermocouple lost 15 min in total. Firing stopped, zone unmeasured. Check thermocouple.",
+        "Zone 2: thermocouple lost 15 min in total. Firing stopped, zone unmeasured. Check thermocouple.",
+        "Zone 3: thermocouple lost 15 min in total. Firing stopped, zone unmeasured. Check thermocouple.",
+    };
+    return k_detail[zi < MAX31856_CHANNEL_COUNT ? zi : 0];
+}
+
 /* The per-tick wiring of the MED-5 check: trip, then escalate MAX_TEMP on the global path. True = the whole run faulted. */
 bool ridethru_maxtemp_tick(uint8_t zi, float raw_c, bool sensor_ok)
 {
-    return ridethru_maxtemp_trip(zi, raw_c, sensor_ok) && escalate_guard_trip(zi, THERMAL_GUARD_TRIP_MAX_TEMP, RT_MAXTEMP_DETAIL);
+    /* MED-5 first: a reading at or above max on the same tick is recorded as MAX_TEMP. Then the rtlimit summed ride-through limit: same callees
+     * (no new frame); SENSOR_INVALID takes the global path and ridethru_try_enter refuses a zone already in ride-through. */
+    if (ridethru_maxtemp_trip(zi, raw_c, sensor_ok) && escalate_guard_trip(zi, THERMAL_GUARD_TRIP_MAX_TEMP, RT_MAXTEMP_DETAIL)) return true;
+    if (s_exec.zones[zi].rt_active && s_exec.zones[zi].rt_total_s > RT_MAX_TOTAL_S) {
+        return escalate_guard_trip(zi, THERMAL_GUARD_TRIP_SENSOR_INVALID, ridethru_limit_detail(zi));
+    }
+    return false;
 }
