@@ -1,0 +1,31 @@
+# sim_tube_study (docs/sim/TUBE_LAG_STUDY.md)
+tau(T) schedule points: 50 C -> 437 s, 1105 C -> 20 s
+
+## g12study: CT shadow detector, false fires over every firing of this run (0 firings, 0 zone-seconds of usable on-time)
+
+| N (usable on-seconds) | 5 | 10 | 15 | 20 | 30 | 45 | 60 |
+|---|---|---|---|---|---|---|---|
+| false fires | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+
+## weaktop study (owner_real, wizard settings autotune gains, ramp assist + dwell lock on; wzr = the executor's WP-WZ weak-zone release)
+
+### 7. two variants on every phase 1 row (offset of the TRUE field S, bottom / mid / top, in cones against the PLANNED heat work; end of hold in h, * = the heating was ended by the rule)
+| case | plan vs chart (cone-10 units) | label / firing ln F per cone (x, info) | off: bot / mid / top (firing-cone local cones, true field; tail = both sides through the tail to peak-150 C, hold = both sides cut at the end of the hold) | h | A zero-excess: tail ; hold | h | B equal-miss + cap 0.30: tail ; hold | h | trips off / A / B (total, before the end of the hold) | lead back-off engagements | B in the label cone (old unit) |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+  E3p truth: Ku 0.09436 (run 0.10941) Tu 143 s (run 115) L_own 40 35 36 s (run 34 23 23)
+  u_cp = 0.233 0.243 0.288 at 25922 s
+  T_test 910.0 (T* 1105.0, true hold max 0.427) dwell 5400 s K_i err 0.006 w_i err 0.003 k' 0.0736 0.1572 0.1109
+  owner: ticks=48212 (13.4 h) state=5 flags=0x4010A cp_tick=25921 peak=927 tau_climb=39204 s est_cp=19944 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/22329/25922/32847/41069/46171/48212 reason="relay measured: four settled cycles (cap suppressed 0)"
+  [autotune variant 0 top ratio 0.00: state 5, 13.39 h, flags 0x4010A, Kp 0.0226 / 0.0227 / 0.0263, Ti 253 / 253 / 253 s]
+FAULT slow C10RPL k=0: injected 1 at 30.01 h; first trip after it: G4 drift zone 2 at 30.18 h (+626 s); events before the injection 0
+FAULTT slow C10RPL k=0: true sensor node of the faulted zone at the trip 1177 C (peak after 1177 C), element 1177 C
+FAULT slow C10RPL k=1: injected 1 at 30.01 h; first trip after it: G4 drift zone 2 at 30.18 h (+626 s); events before the injection 0
+FAULTT slow C10RPL k=1: true sensor node of the faulted zone at the trip 1177 C (peak after 1177 C), element 1177 C
+FAULT slow C10RPL k=2: injected 1 at 30.01 h; first trip after it: G4 drift zone 2 at 30.18 h (+626 s); events before the injection 0
+FAULTT slow C10RPL k=2: true sensor node of the faulted zone at the trip 1177 C (peak after 1177 C), element 1177 C
+DBG slow C10RPL: finish at -0.000 h, end 0.000 h, reading-based (n=1) +0.00 / +0.00 / +0.00, node (n=2) +0.00 / +0.00 / +0.00, load (n=3) +0.00 / +0.00 / +0.00, true S +0.00 / +0.00 / +0.00
+| slow C10RPL | +2.25 | 0.40 | DID NOT FINISH | | DID NOT FINISH | | DID NOT FINISH | | 1 (0) / 1 (0) / 1 (0) | engagements A / B 0 / 0 | B label-cone local (old unit) -0.90 / -0.90 / -0.90 |
+unit: plain cone 10 plan: the rule's cone = firing cone 33 to 34, ln F per cone 0.517
+unit: C10RPL plan: the rule's cone = firing cone 35 to 36, ln F per cone 1.293
+
+done (2 harness checks, 0 failed)

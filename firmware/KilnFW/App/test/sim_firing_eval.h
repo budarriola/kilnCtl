@@ -382,6 +382,8 @@ typedef struct {
 void sfe_probe_wzr(sfe_probe_t *p);
 extern int g_sfe_wzr_engagements;
 extern int g_sfe_fin_n;
+extern float g_sfe_io_dwell_min; /* endrule2: a blocking RELAY_IO dwell (minutes) after segment g_sfe_io_after_seg in the executor's profile; after a heating end the run holds the lowered target that long before the cool (0: none) */
+extern int g_sfe_io_after_seg;
 extern double g_sfe_fin_target_c, g_sfe_fin_minrd_c, g_sfe_fin_sp_c;
 void sfe_probe_wzr_es(float *e_est, float *s_est, float *f_guard, float *f_firing_weak);
 void sfe_probe(sfe_probe_t *p);

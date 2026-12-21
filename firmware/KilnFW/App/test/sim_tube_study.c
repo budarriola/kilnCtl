@@ -1340,6 +1340,7 @@ static void firing(const study_cfg_t *sc, const sfe_zone_t z[SFE_MAX_ZONES], boo
         if (cone_idx >= 0 && !ended && nseg >= 2 && sfe_cur_seg(S) == nseg - 1 && seg[nseg - 1].target_c < seg[nseg - 2].target_c) {
             ended = true, o->t_end = t, tail_end_t = t + 3600.0;
             for (int n = 0; n < 5; n++) for (int i = 0; i < nzr; i++) o->cone_end[n][i] = cone_offset(cone_idx, hw[n][i].f[cone_idx], finish_rate); for (int n = 0; n < 5; n++) for (int i = 0; i < nzr; i++) o->fx_end[n][i] = hw[n][i].f[s_wt_xc >= 0 ? s_wt_xc : cone_idx];
+            { sfe_probe_t pf; sfe_probe(&pf); if (pf.wzr_fin && o->t_fix < 0.0) { o->t_fix = (double)pf.wzr_fin_t_s; for (int zi = 0; zi < NZ; zi++) o->coast_fc[zi] = (double)pf.wzr_coast_fc[zi]; } } /* ENDRULE2: a heating end the run continued past */
         }
         if (ended && t >= tail_end_t - 0.5 && !tail_done) {
             tail_done = true, o->cone_ok = true;
@@ -3813,6 +3814,10 @@ static const wt_prof_t k_wt_prof[] = {
     {"BRTS6", "6", 3, {{83, 121, 0}, {222, 1083, 0}, {66, 1222, 0}}},
     {"C6PLST", "6", 3, {{55, 121, 3600}, {194, 1148, 0}, {60, 1204, 600}}},
     {"C10COOL", "10", 3, {{100, 600, 0}, {60, 1285, 0}, {80, 1000, 0}}}, /* a slow cone 10 ramp, then a controlled cool: the heating end must not drag the cool segment off the lowest reading (HIGH-1) */
+    {"C10COOL300", "10", 3, {{100, 600, 0}, {60, 1285, 0}, {300, 1000, 0}}}, /* the same plan with a faster controlled cool (endrule2 forecast table) */
+    {"C10COOLIO", "10", 3, {{100, 600, 0}, {60, 1285, 1800}, {80, 1000, 0}}}, /* C10COOL with a 30 min blocking relay/IO dwell at the peak between the tail and the cool (the executor's profile has it as an IO segment) */
+    {"C10COOL60", "10", 3, {{100, 600, 0}, {60, 1285, 0}, {60, 1000, 0}}}, /* ... and a slower one */
+    {"C10COOL150", "10", 3, {{100, 600, 0}, {60, 1285, 0}, {150, 1000, 0}}}, /* a user-style cone 10 profile with a 150 C/h programmed cool to 1000 C (endrule3 real-executor table) */
     {"C10RPL", "10", 6, {{10, 120, 0}, {50, 550, 0}, {100, 980, 0}, {50, 1300, 0}, {500, 1280, 1800}, {150, 30, 0}}},
 };
 typedef struct { double cact[NZ], cfc[NZ]; double off[NZ]; float peak[NZ]; double t_end_h, t_fix_h, t_cone0_h[NZ], lock_h, dlock_h, stretch_h, arr_h, spread; unsigned wzr_mask, wzr_reason, wzr_n; int trips, trips_pre; bool trips_capped; bool ok; double offo[NZ], offf[NZ], offt[NZ], dfc[NZ]; double t_floor_h; int eng; } wt_res_t; /* offo/offf: true-field excess in the plan's FIRING cone (local cones) against the original / the run plan */
@@ -3846,7 +3851,8 @@ static wt_res_t wt_fire(const sfe_zone_t z[SFE_MAX_ZONES], bool fz_on, const wt_
     if (s_tl_n > 0) r.wzr_mask = s_tl[s_tl_n - 1].pr.wzr_mask, r.wzr_reason = s_tl[s_tl_n - 1].pr.wzr_reason, r.wzr_n = s_tl[s_tl_n - 1].pr.wzr_n_rel;
     { int tot = 0, pre = 0; for (int q = 0; q < NREASON; q++) tot += s_wt_o.g.esp_by[q]; for (int q = 0; q < NPREASON; q++) tot += s_wt_o.g.pico_by[q];
       for (int q = 0; q < s_wt_o.g.n_ev; q++) if (s_wt_o.g.ev[q].t < s_wt_o.t_end) pre++;
-      r.trips = tot, r.trips_pre = pre, r.trips_capped = tot > s_wt_o.g.n_ev; } /* honest: the counters, not the capped event buffer; trips before the end of the hold from the stored events (>= when the buffer is full) */
+      r.trips = tot, r.trips_pre = pre, r.trips_capped = tot > s_wt_o.g.n_ev;
+      if (tot > 0) { printf("  TRIPS of this run (%d, first %d listed):\n", tot, s_wt_o.g.n_ev < 6 ? s_wt_o.g.n_ev : 6); print_trips(&s_wt_o.g, 1e18); } } /* honest: the counters, not the capped event buffer; trips before the end of the hold from the stored events (>= when the buffer is full) */
     return r;
 }
 static const wt_gain_t *wt_good(void) { return wt_gains(0, 0.0f); } /* the nominal variant's FULL (relay) autotune result: good gains and model, used for every plant so the rows differ only in the plant and the mechanisms */
@@ -3957,6 +3963,7 @@ static double wt_unit(const sfe_seg_t *seg, int ns, int cone_idx)
 static void wt7_row(const wt7_case_t *c)
 {
     { const char *flt = getenv("KILN_WT7"); if (flt && !strstr(c->name, flt)) return; } /* KILN_WT7=<substring of a row name> runs only those rows */
+    g_sfe_io_dwell_min = strstr(c->name, "C10COOLIO") ? 30.0f : 0.0f, g_sfe_io_after_seg = strstr(c->name, "C10COOLIO") ? 1 : -1; /* endrule2: the IO row's blocking dwell */
     const struct { bool wzr; int mode; } vv[3] = {{false, 0}, {true, getenv("KILN_WT_A1") ? 1 : 2}, {true, 0}}; /* KILN_WT_A1=1: the A column runs with the heating-end rule ignored (weak-release alone) */
     wt_res_t r[3];
     double plan = NAN, unit = 1.0, plan_ext = NAN;
@@ -4028,9 +4035,10 @@ static void wt7_row(const wt7_case_t *c)
         { float pkr = 0.0f; for (int q = 0; q < ns; q++) if (seg_run[q].target_c > pkr) pkr = seg_run[q].target_c; if (pkr >= 1295.0f) s_kiln_max_c = pkr + WT_KILN_MARGIN_C; } /* a plan whose peak is at or above the 1300 C owner limit (C10RPL) is run with the kiln maximum above its peak */
         if (getenv("KILN_WT_FAULT")) { /* KILN_WT_FAULT=dead|half, KILN_WT_FAULT_ZONE, KILN_WT_FAULT_AT (C, the faulted zone's true field) */
             memset(&s_wt_fault_req, 0, sizeof s_wt_fault_req);
-            s_wt_fault_req.f = !strcmp(getenv("KILN_WT_FAULT"), "dead") ? F_DEAD : F_HALF;
+            s_wt_fault_req.f = !strcmp(getenv("KILN_WT_FAULT"), "dead") ? F_DEAD : (!strcmp(getenv("KILN_WT_FAULT"), "weld") ? F_WELD : F_HALF); if (s_wt_fault_req.f == F_HALF) s_wt_fault_req.frac = 0.5f; /* ENDRULE2: weld = a welded relay (zone KILN_WT_FAULT_ZONE) */
             s_wt_fault_req.zone = getenv("KILN_WT_FAULT_ZONE") ? atoi(getenv("KILN_WT_FAULT_ZONE")) : 2;
             s_wt_fault_req.at_c = getenv("KILN_WT_FAULT_AT") ? (float)atof(getenv("KILN_WT_FAULT_AT")) : 1150.0f;
+            if (getenv("KILN_WT_FAULT_AT") && !strcmp(getenv("KILN_WT_FAULT_AT"), "cool")) s_wt_fault_req.at_cool = true, s_wt_fault_req.at_c = 0.0f; /* inject when the programmed cool begins */
         }
         if (s_wt_fault_req.f != F_NONE) s_wt_fs = s_wt_fault_req, s_wt_fs_on = true;
         r[k] = wt_fire(zp, fzo, gp, seg_run, ns, ci, rate, -1);
@@ -4041,7 +4049,7 @@ static void wt7_row(const wt7_case_t *c)
             s_wt_pin_delay_s = first < 0.0 ? -1.0 : first - s_wt_o.inj_t;
             snprintf(s_wt_pin_guard, sizeof s_wt_pin_guard, "%s", first < 0.0 ? "none" : (fp ? pico_reason_name(fg) : esp_reason_name(fg)));
             if (getenv("KILN_WT_FAULT")) printf("FAULT %s k=%d: injected %d at %.2f h; first trip after it: %s zone %d at %.2f h (+%.0f s); events before the injection %d\n", c->name, k, (int)s_wt_o.injected, s_wt_o.inj_t / 3600.0,
-                   first < 0.0 ? "none" : (fp ? pico_reason_name(fg) : esp_reason_name(fg)), fzn, first / 3600.0, first - s_wt_o.inj_t, (int)s_wt_o.false_trips);
+                   first < 0.0 ? "none" : (fp ? pico_reason_name(fg) : esp_reason_name(fg)), fzn, first / 3600.0, first - s_wt_o.inj_t, (int)s_wt_o.false_trips); if (getenv("KILN_WT_FAULT")) printf("FAULTT %s k=%d: true sensor node of the faulted zone at the trip %.0f C (peak after %.0f C), element %.0f C\n", c->name, k, (double)s_wt_o.s_at_trip, (double)s_wt_o.s_max_post, (double)s_wt_o.e_at_trip);
         }
         if (getenv("KILN_WT_TRIPLOG")) for (int q = 0; q < s_wt_o.g.n_ev && q < 2; q++) printf("TRIP %s k=%d ev%d t=%.0f s (%.2f h; rule end %.2f h, hold end %.2f h) zone %d %s %s: %s\n", c->name, k, q, s_wt_o.g.ev[q].t, s_wt_o.g.ev[q].t / 3600.0, s_wt_o.t_fix / 3600.0, s_wt_o.t_end / 3600.0, s_wt_o.g.ev[q].zone, s_wt_o.g.ev[q].pico ? "pico" : "esp", s_wt_o.g.ev[q].pico ? pico_reason_name(s_wt_o.g.ev[q].reason) : esp_reason_name(s_wt_o.g.ev[q].reason), s_wt_o.g.ev[q].detail);
         s_kiln_max_c = 1300.0f;
@@ -4059,7 +4067,16 @@ static void wt7_row(const wt7_case_t *c)
             const double want = g_sfe_fin_minrd_c < g_sfe_fin_sp_c ? g_sfe_fin_minrd_c : g_sfe_fin_sp_c;
             printf("  (C10COOL heating end: setpoint after the end %.1f C, lowest reading %.1f C, schedule setpoint %.1f C)\n", g_sfe_fin_target_c, g_sfe_fin_minrd_c, g_sfe_fin_sp_c);
             /* NOTE: this row does not discriminate a stale back-off reference at the end (the end fires with a live candidate); the unit test with a planted stale wzr_low_c (test_wzr_review_delta) is the guard. */
-            TEST_CHECK(fabs(g_sfe_fin_target_c - want) <= 5.0 && g_sfe_fin_target_c <= g_sfe_fin_sp_c + 0.5, "wtop C10COOL: the heating end puts the setpoint within 5 C of the lowest reading and never commands a rise");
+            TEST_CHECK(g_sfe_fin_target_c >= want - 0.5 && g_sfe_fin_target_c <= want + WZR_LEAD_BACKOFF_C + 2.0 && g_sfe_fin_target_c <= g_sfe_fin_sp_c + 0.5, "wtop C10COOL: the heating end puts the setpoint at the leads' commanded setpoint (at most the back-off above the lowest reading) and never commands a rise");
+        }
+        if (k == 2 && c->prof >= 0 && c->v == 2 && !c->own && c->ratio == 0.0f) { /* endrule2 pins (slow variant, B column, tail frame, tolerance 0.06 cone): the end rule acts before a programmed cool */
+            const char *cd = k_wt_prof[c->prof].code;
+            if (!strcmp(cd, "C10COOL")) TEST_CHECK(fabs(r[k].offt[0] - 0.18) <= 0.06 && fabs(r[k].offt[1] - 0.20) <= 0.06 && fabs(r[k].offt[2] + 0.61) <= 0.06 && r[k].trips == 0 && g_sfe_fin_n > 0,
+                                                    "endrule2 pin: slow C10COOL, the rule ends the heating and the programmed cool follows: +0.18 / +0.20 / -0.61 cone (tail, +-0.06), 0 guard trips over the whole run");
+            if (!strcmp(cd, "C10RPL")) TEST_CHECK(fabs(r[k].offt[0] - 0.08) <= 0.06 && fabs(r[k].offt[1] - 0.09) <= 0.06 && fabs(r[k].offt[2] + 0.37) <= 0.06 && g_sfe_fin_n > 0 && r[k].trips <= 1 && r[k].trips_pre == 0,
+                                                    "endrule2 pin: slow C10RPL (150 C/h cool), +0.08 / +0.09 / -0.37 cone (tail, +-0.06; the mirror still jumps over the tail hold the forecast counts, review round 3: the real executor row is +0.20 / +0.20 / -0.21); AT MOST 1 guard trip, none before the end of the hold: guard 2 on the top zone at 33.42 h in the programmed cool (KNOWN_ISSUES WT-COOL-G12, rd 1249.2 sp 1249.3)");
+            if (!strcmp(cd, "C10COOLIO")) TEST_CHECK(fabs(r[k].offt[0] - 0.10) <= 0.08 && fabs(r[k].offt[1] - 0.12) <= 0.08 && fabs(r[k].offt[2] + 0.32) <= 0.08 && g_sfe_fin_n > 0 && r[k].trips <= 5 && r[k].trips_pre == 0,
+                                                    "endrule2 pin: slow C10COOLIO (a 30 min blocking IO dwell between the tail and the cool): +0.10 / +0.12 / -0.32 cone (tail, +-0.08); AT MOST 5 trips (none counted before the scored end of the hold): guard 1 on the top zone at 20.57 / 20.82 h (blocking IO dwell held at the lowered target, rd 1254.7 / 1256.1 sp 1261.9, the saturated weak top, same class as the off column G1 zone 2 19.14 h), guard 2 at 21.09 / 21.16 / 21.26 h in the programmed cool (WT-COOL-G12)");
         }
         s_wt_xc = -1;
         if (getenv("KILN_WT_DBG") && k == 2) printf("DBG %s: finish at %.3f h, end %.3f h, reading-based (n=1) %+.2f / %+.2f / %+.2f, node (n=2) %+.2f / %+.2f / %+.2f, load (n=3) %+.2f / %+.2f / %+.2f, true S %+.2f / %+.2f / %+.2f\n", c->name, s_wt_o.t_fix / 3600.0, s_wt_o.t_end / 3600.0, s_wt_o.cone_end[1][0], s_wt_o.cone_end[1][1], s_wt_o.cone_end[1][2], s_wt_o.cone_end[2][0], s_wt_o.cone_end[2][1], s_wt_o.cone_end[2][2], s_wt_o.cone_end[3][0], s_wt_o.cone_end[3][1], s_wt_o.cone_end[3][2], s_wt_o.cone_end[0][0], s_wt_o.cone_end[0][1], s_wt_o.cone_end[0][2]);
@@ -4244,7 +4261,7 @@ static void part_rehearse(void)
         const bool w = autotune_az_start_warning((float)a->o.est_first, wb, sizeof wb);
         printf("start warning for the engine estimate %.2f h: %s\n", (double)a->o.est_first / 3600.0, w ? wb : "(none)");
     }
-    static reh_prof_t P[16];
+    static reh_prof_t P[32];
     int np = 0;
     for (int fi = 0; fi < 3; fi++) {
         float pk, rate; const char *lab;
@@ -4269,6 +4286,46 @@ static void part_rehearse(void)
         }
     }
     { reh_prof_t *p = &P[np++]; p->name = "DRY6 (cone 6, 120 C drying hold 1 h at full rate (500 C/h) first, then 150 C/h to 1222 C)"; p->label = "6"; p->n = 2; p->s[0] = (sfe_seg_t){500.0f, 120.0f, 3600.0f}; p->s[1] = (sfe_seg_t){150.0f, 1222.0f, 0.0f}; }
+    {   /* endrule3 (test code only): KILN_REH_BUILTIN=C6DHSC,QICA,... appends those built-in profiles, read as text from profiles_builtin_table.inc (0 C/h drops and cools stay 0, as production),
+         * so the RXPROF lines name them for sim_realexec. KILN_REH_RXONLY=1 prints the RXPROF lines and skips the hand mirror's firings. */
+        const char *be = getenv("KILN_REH_BUILTIN");
+        static char s_bi_name[8][48], s_bi_label[8][8];
+        int nb = 0;
+        if (be && *be) {
+            char path[512];
+            snprintf(path, sizeof path, "%s", __FILE__);
+            char *sl = strrchr(path, '\\'); char *sl2 = strrchr(path, '/'); if (sl2 > sl) sl = sl2;
+            if (sl) { snprintf(sl + 1, sizeof path - (size_t)(sl + 1 - path), "../drivers/persist/profiles_builtin_table.inc"); }
+            FILE *fp = fopen(path, "rb");
+            if (!fp) printf("KILN_REH_BUILTIN: cannot open %s\n", path);
+            else {
+                fseek(fp, 0, SEEK_END); const long sz = ftell(fp); fseek(fp, 0, SEEK_SET);
+                char *txt = (char *)calloc((size_t)sz + 1, 1);
+                if (txt && fread(txt, 1, (size_t)sz, fp) == (size_t)sz) {
+                    char list[512]; snprintf(list, sizeof list, "%s", be);
+                    for (char *tok = strtok(list, ","); tok && nb < 8 && np < 32; tok = strtok(NULL, ",")) {
+                        char key[80]; snprintf(key, sizeof key, ".code = \"%s\"", tok);
+                        char *p = strstr(txt, key);
+                        if (!p) { printf("KILN_REH_BUILTIN: %s not in the table\n", tok); continue; }
+                        char *end = strstr(p + 8, ".code = \"");
+                        reh_prof_t *q = &P[np++];
+                        memset(q, 0, sizeof *q);
+                        int cone = 6; char *cp = strstr(p, ".cone = ");
+                        if (cp && (!end || cp < end) && strncmp(cp + 8, "PROFILES_BUILTIN_CONE_UNRATED", 29) != 0) cone = atoi(cp + 8);
+                        if (cone < 0) snprintf(s_bi_label[nb], sizeof s_bi_label[nb], "0%d", -cone); else snprintf(s_bi_label[nb], sizeof s_bi_label[nb], "%d", cone);
+                        snprintf(s_bi_name[nb], sizeof s_bi_name[nb], "BI %s", tok);
+                        q->name = s_bi_name[nb], q->label = s_bi_label[nb];
+                        for (char *sp = p; (sp = strstr(sp, ".target_c = ")) != NULL && (!end || sp < end) && q->n < 8; sp += 10) {
+                            float tc = 0.0f, rate = 0.0f; unsigned dw = 0;
+                            if (sscanf(sp, ".target_c = %ff, .ramp_c_per_hr = %ff, .dwell_min = %u", &tc, &rate, &dw) == 3) { q->s[q->n] = (sfe_seg_t){rate, tc, (float)dw * 60.0f}; q->n++; }
+                        }
+                        nb++;
+                    }
+                }
+                free(txt); fclose(fp);
+            }
+        }
+    }
     if (strstr(rows, "B")) {
         printf("\n### B: firings with this run's gains (shipped weak-zone rule, production 1 s dwell at a hold-0 peak, guards counted not acted on)\n");
         printf("| profile | - | outcome | hours run / plan | cone S at end of hold, vs plan, bot/mid/top (local cones of the plan's firing cone) | peak true S bot/mid/top (peak minus plan peak, worst zone) | trips | weak-zone executor state | reading dropouts |\n|---|---|---|---|---|---|---|---|---|\n");
@@ -4284,6 +4341,7 @@ static void part_rehearse(void)
                 for (int q = 0; q < P[i].n; q++) printf(" %.9g %.9g %.9g", (double)P[i].s[q].rate_c_per_hr, (double)P[i].s[q].target_c, (double)P[i].s[q].hold_s);
                 printf(" | %s\n", P[i].name);
             }
+            if (getenv("KILN_REH_RXONLY")) continue;
             const reh_res_t r = reh_run(g, &P[i], NULL);
             reh_print(P[i].name, "B", &r, NULL, pk);
         }
@@ -4360,6 +4418,21 @@ static void wt_g4_m2(void)
     s_g4_norelief_off = false, s_wt_wzr = false, s_owner_variant = -1;
 }
 
+/* endrule2 pins in the default run (and with KILN_TUBE_PART=wtpins): the slow variant of the three programmed-cool rows the weak-zone rule ends before the cool. About 45 s. */
+static void wt_default_pins(void)
+{
+    static const char *const codes[3] = {"C10COOL", "C10RPL", "C10COOLIO"};
+    printf("\n## endrule2 pins (slow variant; the full study is KILN_TUBE_PART=wtop)\n");
+    for (int q = 0; q < 3; q++) {
+        int bp = -1;
+        for (size_t k = 0; k < sizeof(k_wt_prof) / sizeof(k_wt_prof[0]); k++) if (!strcmp(k_wt_prof[k].code, codes[q])) bp = (int)k;
+        if (bp < 0) continue;
+        char nm[64];
+        snprintf(nm, sizeof(nm), "slow %s", codes[q]);
+        wt7_case_t c = {nm, 2, 0.0f, NULL, -1, bp, 0, false};
+        wt7_row(&c);
+    }
+}
 static void part_wtop(void)
 {
     const char *se = getenv("KILN_WT_SECTIONS");
@@ -4525,6 +4598,7 @@ int main(void)
     if (getenv("KILN_TUBE_PART") && strstr(getenv("KILN_TUBE_PART"), "rehearse")) part_rehearse();
     if (getenv("KILN_TUBE_PART") && strstr(getenv("KILN_TUBE_PART"), "wtop")) part_wtop();
     if (part_explicit("rxcmp")) part_rxcmp(); /* docs/sim/REALEXEC_HARNESS.md: only when named */
+    else if (!getenv("KILN_WT7") && part_on("wtpins")) wt_default_pins();
     printf("\ndone (%d harness checks, %d failed)\n", g_test_count, g_test_failures);
     return g_test_failures == 0 ? 0 : 1;
 }

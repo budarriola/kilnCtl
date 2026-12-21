@@ -5,6 +5,8 @@
 #include "../drivers/control/profile_executor_weak_release.h"
 
 #include <math.h>
+#include <time.h>
+#include <stdio.h>
 
 _Static_assert(WZR_BACKSTOP_EXCESS_CONE <= 0.30 + 1e-9, "the lead cap is the coordinator ruling 0.30 cone, inside the owner band 0.35");
 _Static_assert(WZR_LEAD_BACKOFF_C == 10.0f, "the lead back-off is the ruled 10 C, defined in one place");
@@ -136,10 +138,19 @@ static void test_coast(void)
     TEST_CHECK_NEAR(wzr_coast_f(cone, 1285.0, 30.0), hot, 1e-4 * hot, "a tau under the sanity floor is not trusted: the default is used");
 }
 
+/* F of the first n segments at a cone and offset 6 C (the plan the cache counts is the schedule through the tail, so tests compare against this at the cache's own cone: the cone set depends on the whole schedule) */
+static double f_at(int cone, const witness_seg_t *seg, int n)
+{
+    witness_fc_in_t in;
+    memset(&in, 0, sizeof in);
+    in.seg = seg; in.n = n; in.start_c = 20.0f; in.peak_idx = witness_peak_index(seg, n); in.peak_hold_min = seg[in.peak_idx].hold_min; in.fast_rate_c_hr = 60.0f;
+    return witness_forecast_f(cone, 0.0, 0.0, 6.0, &in);
+}
+
 static void test_forecast(void)
 {
     // Schedule: 60 C/hr to 1222 C, 20 min hold (cone-6 class), a cool-down segment that is not part of the plan.
-    static const witness_seg_t full[2] = {{1222.0f, 60.0f, 20.0f}, {500.0f, 100.0f, 0.0f}};
+    static const witness_seg_t full[2] = {{1222.0f, 60.0f, 20.0f}, {500.0f, 0.0f, 0.0f}}; /* a free cool: not part of the plan */
     wzr_cone_cache_t cache;
     memset(&cache, 0, sizeof cache);
     TEST_CHECK(wzr_cone_cache_refresh(&cache, full, 2, 6.0f), "cone set selected for the planned schedule");
@@ -154,10 +165,10 @@ static void test_forecast(void)
     wzr_cone_cache_refresh(&cache, full, 2, 6.0f);
     {
         // The plan stops at the last segment within WZR_PLAN_TAIL_C of the peak: a cool-down far below it adds nothing, a second hold near it does.
-        static const witness_seg_t tail[3] = {{1222.0f, 60.0f, 20.0f}, {1180.0f, 100.0f, 30.0f}, {500.0f, 100.0f, 0.0f}};
+        static const witness_seg_t tail[3] = {{1222.0f, 60.0f, 20.0f}, {1180.0f, 100.0f, 30.0f}, {500.0f, 0.0f, 0.0f}};
         wzr_cone_cache_t c2;
         memset(&c2, 0, sizeof c2);
-        TEST_CHECK(wzr_cone_cache_refresh(&c2, tail, 3, 6.0f) && c2.f_plan > fp, "a hold within 100 C of the peak after it is part of the plan");
+        TEST_CHECK(wzr_cone_cache_refresh(&c2, tail, 3, 6.0f) && fabs(c2.f_plan - f_at(c2.set.firing, tail, 2)) < 1e-9 * c2.f_plan && c2.f_plan > f_at(c2.set.firing, tail, 1), "a hold within 100 C of the peak after it is part of the plan (the free cool behind it is not)");
     }
 
     heatwork_state_t plan_hw, hot, cold, mid;
@@ -260,6 +271,150 @@ static void test_forecast(void)
     TEST_CHECK(!ev && !sv, "no cone scale: nothing to compute");
 }
 
+static void test_cool_forecast(void)
+{
+    TEST_SECTION("endrule2 review: the cool forecast is the larger of the trail work at the reading plus the programmed-rate work from the reading down, and the free coast; a held dwell adds its heat work");
+    const int cone = 10;
+    const double lag = 94.0; /* a stored dead time */
+    const double f_noTrail = wzr_cool_work_f(cone, 1285.0, 80.0, 1135.0, 6.0);
+    const double f_trail = wzr_cool_forecast_f(cone, 1285.0, 80.0, 1135.0, 6.0, 0.0, lag);
+    TEST_CHECK(f_trail > f_noTrail, "the zone trails a falling setpoint: the forecast adds the heat work of staying near its reading for the trail time");
+    {   /* MED-B: the trail work is k(reading - dT) x trail time, never the work above the reading (a fast cool must not count 23 C of heat the zone never reaches) */
+        const double tr = wzr_cool_trail_s(lag), want = wzr_k_per_h(cone, 1285.0 - 6.0) * tr / 3600.0 + wzr_cool_work_f(cone, 1285.0, 300.0, 1135.0, 6.0);
+        TEST_CHECK_NEAR(wzr_cool_forecast_f(cone, 1285.0, 300.0, 1135.0, 6.0, 0.0, lag), want > wzr_coast_f(cone, 1285.0, 0.0) ? want : wzr_coast_f(cone, 1285.0, 0.0), 1e-12, "trail work = k(reading - dT) x trail_s / 3600, then the cool from the reading down (no heat above the reading)");
+    }
+    TEST_CHECK_NEAR(wzr_cool_trail_s(lag), lag * WZR_COOL_TRAIL_LAG_MUL, 1e-9, "the trail is WZR_COOL_TRAIL_LAG_MUL times the stored dead time");
+    TEST_CHECK_NEAR(wzr_cool_trail_s(0.0), WZR_COOL_TRAIL_DEFAULT_S, 1e-9, "no stored dead time: the default trail");
+    const double fast = wzr_cool_forecast_f(cone, 1285.0, 20000.0, 1135.0, 6.0, 0.0, lag); /* a programmed rate no zone can follow */
+    {   /* MED-3: the zone trails the setpoint (capped trail time at this rate), then can only coast: trail work + coast, not the larger of the two */
+        const double tr_cap = WZR_COOL_TRAIL_MAX_C / 20000.0 * 3600.0, tr = wzr_cool_trail_s(lag) < tr_cap ? wzr_cool_trail_s(lag) : tr_cap;
+        TEST_CHECK_NEAR(fast, wzr_coast_f(cone, 1285.0, 0.0) + wzr_k_per_h(cone, 1285.0 - 6.0) * tr / 3600.0, 1e-12, "a cool faster than the zone's free coast: the trail work PLUS the free coast (the margin of the coast branch)");
+        TEST_CHECK(fast > wzr_coast_f(cone, 1285.0, 0.0), "the coast branch carries a margin over the bare coast");
+    }
+    {   /* L7: the closed-form cool work against the 2 C midpoint sum it replaced: within 0.5 percent over the reading/rate/offset space */
+        double worst = 0.0;
+        for (double t0 = 1180.0; t0 <= 1340.0; t0 += 13.0) for (double rate = 40.0; rate <= 400.0; rate *= 1.7) for (double dT = 0.0; dT <= 18.0; dT += 6.0) {
+            const double floor_c = t0 - 150.0 < 1135.0 ? t0 - 150.0 : 1135.0;
+            double ref = 0.0;
+            for (double t = floor_c; t < t0; t += 2.0) { const double hi = (t + 2.0 < t0) ? t + 2.0 : t0; ref += wzr_k_per_h(cone, 0.5 * (t + hi) - dT) * (hi - t) / rate; }
+            const double got = wzr_cool_work_f(cone, t0, rate, floor_c, dT);
+            if (ref > 0.0 && fabs(got / ref - 1.0) > worst) worst = fabs(got / ref - 1.0);
+        }
+        printf("   L7 closed-form cool work vs the 2 C sum: worst relative difference %.2e\n", worst);
+        TEST_CHECK(worst < 5.0e-3, "the closed-form cool work matches the 2 C midpoint sum within 0.5 percent (the cool work is a fraction of the zone F: far under 0.01 cone)");
+    }
+    TEST_CHECK(wzr_cool_forecast_f(cone, NAN, 80.0, 1135.0, 6.0, 0.0, lag) == 0.0, "no reading: nothing");
+    /* the hold of a blocking IO dwell between the tail and the cool */
+    const double h30 = wzr_hold_work_f(cone, 1285.0, 6.0, 30.0), h60 = wzr_hold_work_f(cone, 1285.0, 6.0, 60.0);
+    TEST_CHECK(h30 > 0.0 && isfinite(h30), "holding at the peak for 30 min adds heat work");
+    TEST_CHECK_NEAR(h60, 2.0 * h30, 1e-9 * h60, "and in proportion to the dwell");
+    TEST_CHECK(wzr_hold_work_f(cone, 1285.0, 6.0, 0.0) == 0.0 && wzr_hold_work_f(cone, NAN, 6.0, 30.0) == 0.0, "no dwell or no temperature: nothing");
+    TEST_CHECK(wzr_hold_work_f(cone, 1200.0, 6.0, 30.0) < h30, "a zone holding lower adds less");
+    /* wzr_forecast: the hold raises the lead's E, and is capped at the zone's own reading */
+    wzr_cone_cache_t cc;
+    static const witness_seg_t pk[2] = {{1285.0f, 60.0f, 0.0f}, {1000.0f, 80.0f, 0.0f}};
+    memset(&cc, 0, sizeof cc);
+    TEST_CHECK(wzr_cone_cache_refresh(&cc, pk, 2, 6.0f), "precondition: the cone cache for the plan");
+    heatwork_state_t hw[2];
+    for (int z = 0; z < 2; z++) { heatwork_reset(&hw[z]); for (float t = 20.0f; t < 1280.0f; t += 60.0f / 3600.0f * 10.0f) heatwork_accumulate(&hw[z], t, true, 10.0f, true); }
+    wzr_fc_in_t in;
+    memset(&in, 0, sizeof in);
+    in.cones = &cc; in.n_zones = 2;
+    for (int z = 0; z < 2; z++) { in.participates[z] = true; in.dt_c[z] = 6.0f; in.reading_c[z] = 1280.0f; in.hw[z] = &hw[z]; }
+    in.weak[1] = true;
+    double e0, s0, e1, s1;
+    bool ev, sv;
+    wzr_forecast(&in, &e0, &ev, &s0, &sv);
+    in.n_hold = 1; in.hold_seg_c[0] = 1285.0f; in.hold_seg_min[0] = 30.0f; in.hold_cap_c = 1.0e9f;
+    wzr_forecast(&in, &e1, &ev, &s1, &sv);
+    TEST_CHECK(e1 > e0 && s1 < s0, "a held IO dwell raises the lead's E and lowers the laggard's S (both zones hold)");
+    {   /* cost of the cool forecast (informational, host time): 3 zones, the worst case of about 100 exp() per zone (reading 50 C over the peak, floor peak - 150 C) */
+        wzr_fc_in_t w3 = in;
+        w3.n_zones = 3;
+        heatwork_state_t h3[3];
+        for (int z = 0; z < 3; z++) { h3[z] = hw[0]; w3.participates[z] = true; w3.dt_c[z] = 6.0f; w3.reading_c[z] = 1335.0f; w3.hw[z] = &h3[z]; w3.weak[z] = (z == 2); w3.cool_lag_s[z] = 94.0f; }
+        w3.n_hold = 0;
+        double sink = 0.0;
+        const int N = 20000;
+        w3.cool_thru = false;
+        clock_t t0 = clock();
+        for (int i = 0; i < N; i++) { double e, s; bool a, b; w3.reading_c[0] = 1335.0f + (float)(i & 3); wzr_forecast(&w3, &e, &a, &s, &b); sink += e + s; }
+        const double no_us = (double)(clock() - t0) / CLOCKS_PER_SEC / N * 1e6;
+        w3.cool_thru = true; w3.cool_rate_c_hr = 80.0f; w3.cool_floor_c = 1135.0f;
+        t0 = clock();
+        for (int i = 0; i < N; i++) { double e, s; bool a, b; w3.reading_c[0] = 1335.0f + (float)(i & 3); wzr_forecast(&w3, &e, &a, &s, &b); sink += e + s; }
+        const double thru_us = (double)(clock() - t0) / CLOCKS_PER_SEC / N * 1e6;
+        printf("   COOLCOST wzr_forecast, 3 zones, worst case: %.2f us without the cool forecast, %.2f us with it (ratio %.1f) [%g]\n", no_us, thru_us, thru_us / (no_us > 0.0 ? no_us : 1e-9), sink);
+    }
+    in.hold_cap_c = 1000.0f; /* a lower held target caps the work (the zones sit above it) */
+    double e2, s2;
+    wzr_forecast(&in, &e2, &ev, &s2, &sv);
+    TEST_CHECK(e2 < e1, "the held target caps the hold work");
+}
+
+static void test_cool_through(void)
+{
+    TEST_SECTION("endrule2: the plan and the zones' forecast run through a programmed cool (wzr_cool_work_f, wzr_cool_end_c, the cone cache, wzr_forecast cool_thru)");
+    const int cone = 10;
+    /* the heat work of a controlled cool: positive, falls with the rate, zero when the zone is at or under the end temperature */
+    const double w80 = wzr_cool_work_f(cone, 1285.0, 80.0, 1135.0, 6.0), w160 = wzr_cool_work_f(cone, 1285.0, 160.0, 1135.0, 6.0);
+    TEST_CHECK(w80 > 0.0 && isfinite(w80), "a cool from 1285 C at 80 C/h adds heat work");
+    TEST_CHECK_NEAR(w160 * 2.0, w80, 1e-9 * w80, "twice the cool rate, half the heat work");
+    TEST_CHECK(wzr_cool_work_f(cone, 1285.0, 80.0, 1135.0, 6.0) > wzr_cool_work_f(cone, 1235.0, 80.0, 1135.0, 6.0), "a zone that starts the cool hotter adds more");
+    TEST_CHECK(wzr_cool_work_f(cone, 1100.0, 80.0, 1135.0, 6.0) == 0.0 && wzr_cool_work_f(cone, NAN, 80.0, 1135.0, 6.0) == 0.0 && wzr_cool_work_f(cone, 1285.0, 0.0, 1135.0, 6.0) == 0.0,
+               "at or under the end temperature, no reading, or no rate: nothing");
+    TEST_CHECK(wzr_cool_work_f(cone, 1285.0, 80.0, 1135.0, 0.0) > w80, "a zone whose reading is hotter than the cone temperature (offset 6 C) adds less than at offset 0");
+    TEST_CHECK_NEAR(wzr_cool_end_c(1285.0f, 1000.0f), 1135.0f, 1e-3f, "a cool that ends below peak - 150 C counts down to peak - 150 C");
+    TEST_CHECK_NEAR(wzr_cool_end_c(1285.0f, 1160.0f), 1160.0f, 1e-3f, "a cool that ends above peak - 150 C counts down to its own end");
+    /* the plan: through the cool, clamped at the floor; a cool ending above the floor stops there; a free cool (rate 0) is not part of the plan */
+    static const witness_seg_t pk[2] = {{1285.0f, 60.0f, 0.0f}, {1000.0f, 80.0f, 0.0f}};
+    static const witness_seg_t hi[2] = {{1285.0f, 60.0f, 0.0f}, {1160.0f, 80.0f, 0.0f}};
+    static const witness_seg_t fr[2] = {{1285.0f, 60.0f, 0.0f}, {1000.0f, 0.0f, 0.0f}};
+    static const witness_seg_t hh[3] = {{1285.0f, 60.0f, 0.0f}, {1000.0f, 80.0f, 0.0f}, {1100.0f, 80.0f, 60.0f}}; /* the cool, then a reheat and a hold */
+    static const witness_seg_t no[1] = {{1285.0f, 60.0f, 0.0f}};
+    wzr_cone_cache_t cn, cp, ch, cf, cx;
+    memset(&cn, 0, sizeof cn); memset(&cp, 0, sizeof cp); memset(&ch, 0, sizeof ch); memset(&cf, 0, sizeof cf); memset(&cx, 0, sizeof cx);
+    TEST_CHECK(wzr_cone_cache_refresh(&cn, no, 1, 6.0f) && wzr_cone_cache_refresh(&cp, pk, 2, 6.0f) && wzr_cone_cache_refresh(&ch, hi, 2, 6.0f) && wzr_cone_cache_refresh(&cf, fr, 2, 6.0f) && wzr_cone_cache_refresh(&cx, hh, 3, 6.0f), "cone sets selected");
+    {
+        static const witness_seg_t pk_clamped[2] = {{1285.0f, 60.0f, 0.0f}, {1135.0f, 80.0f, 0.0f}};
+        static const witness_seg_t hi_end[2] = {{1285.0f, 60.0f, 0.0f}, {1160.0f, 80.0f, 0.0f}};
+        TEST_CHECK_NEAR(cp.f_plan, f_at(cp.set.firing, pk_clamped, 2), 1e-9 * cp.f_plan, "the plan with a rate-controlled cool is the schedule through the cool, clamped at peak - 150 C");
+        TEST_CHECK(cp.f_plan > f_at(cp.set.firing, pk_clamped, 1), "and that is more than the peak alone: the cool's heat work is in it");
+        TEST_CHECK_NEAR(ch.f_plan, f_at(ch.set.firing, hi_end, 2), 1e-9 * ch.f_plan, "a cool that ends above the floor ends the plan at its own end (1160 C)");
+        TEST_CHECK_NEAR(cf.f_plan, f_at(cf.set.firing, pk_clamped, 1), 1e-9 * cf.f_plan, "a free cool (rate 0) is not part of the plan: the plan stops at the tail");
+        TEST_CHECK_NEAR(cx.f_plan, cp.f_plan, 1e-9 * cp.f_plan, "a reheat and a hold after the cool are not part of the plan (their heat work is common to every zone)");
+    }
+    /* the forecast: with cool_thru the cool replaces the natural coast, for a lead and for the laggard alike; a zone with no reading adds nothing */
+    heatwork_state_t a, b;
+    follow_hw(&a, 1285.0f, 0.0f);
+    follow_hw(&b, 1285.0f, 0.0f);
+    wzr_fc_in_t in;
+    memset(&in, 0, sizeof in);
+    in.cones = &cp;
+    in.n_zones = 3;
+    for (int z = 0; z < 2; z++) { in.participates[z] = true; in.dt_c[z] = 6.0f; in.reading_c[z] = 1285.0f; }
+    in.hw[0] = &a; in.hw[1] = &b; in.weak[1] = true;
+    double e0, s0, e1, s1;
+    bool ev, sv;
+    wzr_forecast(&in, &e0, &ev, &s0, &sv);
+    in.cool_thru = true; in.cool_rate_c_hr = 80.0f; in.cool_floor_c = 1135.0f;
+    wzr_forecast(&in, &e1, &ev, &s1, &sv);
+    TEST_CHECK(ev && sv && e1 > e0, "the forecast through the cool raises the lead's E over the natural-coast forecast");
+    TEST_CHECK(s1 < s0, "and lowers the laggard's shortfall (it cools through the same programmed cool, which the plan counts)");
+    in.reading_c[0] = NAN;
+    double e2;
+    wzr_forecast(&in, &e2, &ev, &s1, &sv);
+    TEST_CHECK(ev && e2 < e1, "a lead with no live reading adds no cool heat work (a held or missing reading is never used)");
+    in.reading_c[0] = 1285.0f;
+    in.cool_from_c = 1148.0f; /* a drop-and-hold tail still to run: the cool starts there, below the reading */
+    double e3;
+    wzr_forecast(&in, &e3, &ev, &s1, &sv);
+    TEST_CHECK(ev && e3 < e1, "a tail drop still to run: the cool starts from the last tail target (less cool work than from the reading), the drop to it counted as the zone coast");
+    in.cool_from_c = 1.0e9f;
+    wzr_forecast(&in, &e3, &ev, &s1, &sv);
+    TEST_CHECK_NEAR(e3, e1, 1e-9, "no tail drop (cool_from_c at its none value): the cool starts at the reading, unchanged");
+}
+
 void run_test_weak_release(void)
 {
     TEST_SECTION("weak-zone release (WP-WZ)");
@@ -268,4 +423,6 @@ void run_test_weak_release(void)
     test_decide();
     test_forecast();
     test_coast();
+    test_cool_through();
+    test_cool_forecast();
 }

@@ -4,6 +4,59 @@
 #include <math.h>
 #include <string.h>
 
+/* Cost: one wzr_k_per_h (an exp) per WZR_COOL_NODE_C of (t0_c - floor_c) plus one: the floor is the plan peak - 150 C at the lowest, so a reading at most about 50 C above the peak is at most
+ * about 9 exp per zone (was 100 with a 2 C midpoint sum, 6.2 us a forecast on the host). Between two nodes ln k is taken linear (k is a decaying exponential there): the integral of
+ * k over dx is (ka - kb) dx / ln(ka/kb), exact for that shape; docs/sim/ENDRULE2_STUDY.md L7 compares it with the 2 C sum (test_weak_release pins it within 0.001 cone). */
+double wzr_cool_work_f(int cone, double t0_c, double rate_c_hr, double floor_c, double dt_c)
+{
+    if (!isfinite(t0_c) || !(rate_c_hr > 0.0) || !(t0_c > floor_c)) return 0.0;
+    const int n = (int)ceil((t0_c - floor_c) / WZR_COOL_NODE_C);
+    const double dx = (t0_c - floor_c) / (double)n;
+    double sum = 0.0, ka = wzr_k_per_h(cone, t0_c - dt_c);
+    for (int i = 1; i <= n; i++) {
+        const double kb = wzr_k_per_h(cone, t0_c - dx * (double)i - dt_c);
+        const double r = (ka > 0.0 && kb > 0.0 && fabs(ka - kb) > 1.0e-9 * ka) ? (ka - kb) / log(ka / kb) : (ka > kb ? ka : kb);
+        sum += r * dx / rate_c_hr;
+        ka = kb;
+    }
+    return sum;
+}
+
+double wzr_cool_trail_s(double lag_s)
+{
+    /* a zone follows a falling setpoint late by about the dead time plus the closed-loop time constant: WZR_COOL_TRAIL_LAG_MUL times its stored dead time (measured, docs/sim/ENDRULE2_STUDY.md) */
+    return (isfinite(lag_s) && lag_s > 0.0) ? lag_s * WZR_COOL_TRAIL_LAG_MUL : WZR_COOL_TRAIL_DEFAULT_S;
+}
+
+double wzr_cool_forecast_f(int cone, double reading_c, double rate_c_hr, double floor_c, double dt_c, double tau_s, double lag_s)
+{
+    if (!isfinite(reading_c)) return 0.0;
+    /* The zone stays near its current reading for the trail time (it follows a falling setpoint late), then follows the cool down from the reading. The trail is never longer than the
+     * time the setpoint needs to fall WZR_COOL_TRAIL_MAX_C: a setpoint no zone can follow (the free coast, the larger work below, takes over). */
+    double trail_s = wzr_cool_trail_s(lag_s);
+    if (rate_c_hr > 0.0 && trail_s > WZR_COOL_TRAIL_MAX_C / rate_c_hr * 3600.0) trail_s = WZR_COOL_TRAIL_MAX_C / rate_c_hr * 3600.0;
+    const double trail_w = (rate_c_hr > 0.0 && reading_c > floor_c) ? wzr_k_per_h(cone, reading_c - dt_c) * trail_s / 3600.0 : 0.0;
+    const double w = trail_w + wzr_cool_work_f(cone, reading_c, rate_c_hr, floor_c, dt_c);
+    /* A cool faster than the zone's own coast: the zone trails the setpoint (trail_w), then can only coast: the work is the trail plus the coast, not the larger of the two (the
+     * larger alone ended a fast x1.5 FSCG1 at E +0.27 with the lead finishing +0.37, docs/sim/ENDRULE2_STUDY.md MED-3). */
+    const double c = trail_w + wzr_coast_f(cone, reading_c, tau_s);
+    return w > c ? w : c;
+}
+
+double wzr_hold_work_f(int cone, double hold_c, double dt_c, double hold_min)
+{
+    if (!isfinite(hold_c) || !(hold_min > 0.0)) return 0.0;
+    return wzr_k_per_h(cone, hold_c - dt_c) * hold_min / 60.0;
+}
+
+static witness_seg_t s_wzr_plan[WZR_MAX_SEGS]; /* plan copy through the programmed cool (executor task only; .bss) */
+
+float wzr_cool_end_c(float peak_c, float cool_target_c)
+{
+    const float floor_c = peak_c - WZR_COOL_FLOOR_BELOW_PEAK_C;
+    return cool_target_c > floor_c ? cool_target_c : floor_c;
+}
+
 float wzr_pick_offset(bool own_ok, float own_c, const float *obs, int nobs, bool learned_ok, float learned_c,
                       wzr_offset_src_t *src_out)
 {
@@ -154,6 +207,16 @@ bool wzr_cone_cache_refresh_z(wzr_cone_cache_t *c, const witness_seg_t *full, in
         }
         in.peak_hold_min = in.peak_idx >= 0 ? full[in.peak_idx].hold_min : 0.0f;
         in.fast_rate_c_hr = 60.0f;
+        /* A rate-controlled cool right after the tail (endrule2): the plan runs through THAT segment down to the floor: the end of the cool segment, but not below
+         * peak - WZR_COOL_FLOOR_BELOW_PEAK_C. A cool that ends above the floor ends the plan there (a later hold or reheat is the same for every zone, and the
+         * zones' own forecast stops at the same temperature, wzr_cool_end_c). The copy is a file-scope buffer: this runs on the executor task stack. */
+        if (in.peak_idx >= 0 && in.n < n && full[in.n].target_c < full[in.peak_idx].target_c && full[in.n].rate_c_hr > 0.0f) {
+            memcpy(s_wzr_plan, full, (size_t)(in.n + 1) * sizeof s_wzr_plan[0]);
+            s_wzr_plan[in.n].target_c = wzr_cool_end_c(full[in.peak_idx].target_c, full[in.n].target_c);
+            s_wzr_plan[in.n].hold_min = 0.0f;
+            in.seg = s_wzr_plan;
+            in.n = in.n + 1;
+        }
         c->f_plan = witness_forecast_f(c->set.firing, 0.0, 0.0, (double)dt_c, &in);
         for (int i = 0; i < WZR_MAX_ZONES; i++) c->f_plan_z[i] = (i == 0 || dt_z[i] != dt_c) ? ((i == 0) ? c->f_plan : witness_forecast_f(c->set.firing, 0.0, 0.0, (double)dt_z[i], &in)) : c->f_plan;
         c->ln_per_cone = wzr_ln_per_cone(c->set.firing, c->set.guard);
@@ -211,7 +274,18 @@ void wzr_forecast(const wzr_fc_in_t *in, double *e_out, bool *e_valid, double *s
         if (!in->participates[z] || !in->hw[z]) continue;
         const double fp = isfinite(in->cones->f_plan_z[z]) ? in->cones->f_plan_z[z] : in->cones->f_plan;
         double f = zone_f(in, z);
-        if (isfinite(f) && !in->weak[z] && isfinite(in->reading_c[z])) f += wzr_coast_f(in->cones->set.firing, (double)in->reading_c[z], (double)in->cool_tau_s[z]); // the heat work the zone still adds while it cools
+        for (int h = 0; h < in->n_hold && h < WZR_HOLD_SEGS && isfinite(f) && isfinite(in->reading_c[z]); h++) { /* the programmed holds that still run after the end (tail segments, a blocking dwell): the zone holds at the least of its reading, the hold's target and the end's target */
+            double hc = (double)in->reading_c[z];
+            if (in->hold_seg_c[h] < hc) hc = (double)in->hold_seg_c[h];
+            if (in->hold_cap_c < hc) hc = (double)in->hold_cap_c;
+            f += wzr_hold_work_f(in->cones->set.firing, hc, (double)in->dt_c[z], (double)in->hold_seg_min[h]);
+        }
+        if (isfinite(f) && in->cool_thru && isfinite(in->reading_c[z]) && in->cool_from_c > 0.0f && in->cool_from_c < in->reading_c[z]) { /* a drop to a tail hold the zone still has to run: it coasts down to that hold's target (no faster than its own coast) before the cool starts there */
+            const double c0 = wzr_coast_f(in->cones->set.firing, (double)in->reading_c[z], (double)in->cool_tau_s[z]), c1 = wzr_coast_f(in->cones->set.firing, (double)in->cool_from_c, (double)in->cool_tau_s[z]);
+            if (c0 > c1) f += c0 - c1;
+        }
+        if (isfinite(f) && in->cool_thru && isfinite(in->reading_c[z])) f += wzr_cool_forecast_f(in->cones->set.firing, (double)((in->cool_from_c > 0.0f && in->cool_from_c < in->reading_c[z]) ? in->cool_from_c : in->reading_c[z]), (double)in->cool_rate_c_hr, (double)in->cool_floor_c, (double)in->dt_c[z], (double)in->cool_tau_s[z], (double)in->cool_lag_s[z]); /* endrule2: both lead and laggard cool through the programmed cool from their own reading */
+        else if (isfinite(f) && !in->weak[z] && isfinite(in->reading_c[z])) f += wzr_coast_f(in->cones->set.firing, (double)in->reading_c[z], (double)in->cool_tau_s[z]); // the heat work the zone still adds while it cools
         if (!isfinite(f)) {
             if (in->weak[z]) s_ok = false;
             continue; // a healthy zone without a heat work is skipped: the lead then is the others (a lower bound, keeps holding)

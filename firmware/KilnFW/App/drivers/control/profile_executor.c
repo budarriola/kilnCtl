@@ -1888,7 +1888,7 @@ void executor_task_entry(void *arg)
                     if (exec_credit_suppressed(s_exec.segment_index)) s_exec.dwell_credit_applied_s = 0.0f; /* WP7a sec 4.6: the witness segment */
                 }
             } else {
-                if (!s_exec.wzr_finish_req) s_exec.target_c = seg->target_c; /* weaktop: a heating end keeps the lowered shared setpoint, the cool-down starts below every zone */
+                if (!s_exec.wzr_finish_req) s_exec.target_c = seg->target_c; /* weaktop: a heating end keeps the lowered shared setpoint, the cool starts from the lowered target (lowest reading, or before a rate-controlled cool the highest lead's commanded setpoint) */
                 /* EA C3 (docs/ELEMENT_AGING_PLAN.md F2), stretch on, heating segment only: the
                  * dwell timer counts only once every driving zone has arrived (one-sided band) or
                  * settled at a steady offset. Waiting spends the stretch budget; when it runs out

@@ -1,0 +1,66 @@
+# sim_tube_study (docs/sim/TUBE_LAG_STUDY.md)
+tau(T) schedule points: 50 C -> 437 s, 1105 C -> 20 s
+
+## g12study: CT shadow detector, false fires over every firing of this run (0 firings, 0 zone-seconds of usable on-time)
+
+| N (usable on-seconds) | 5 | 10 | 15 | 20 | 30 | 45 | 60 |
+|---|---|---|---|---|---|---|---|
+| false fires | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+
+## weaktop study (owner_real, wizard settings autotune gains, ramp assist + dwell lock on; wzr = the executor's WP-WZ weak-zone release)
+
+### 7. two variants on every phase 1 row (offset of the TRUE field S, bottom / mid / top, in cones against the PLANNED heat work; end of hold in h, * = the heating was ended by the rule)
+| case | plan vs chart (cone-10 units) | label / firing ln F per cone (x, info) | off: bot / mid / top (firing-cone local cones, true field; tail = both sides through the tail to peak-150 C, hold = both sides cut at the end of the hold) | h | A zero-excess: tail ; hold | h | B equal-miss + cap 0.30: tail ; hold | h | trips off / A / B (total, before the end of the hold) | lead back-off engagements | B in the label cone (old unit) |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+  E3p truth: Ku 0.09436 (run 0.10941) Tu 143 s (run 115) L_own 40 35 36 s (run 34 23 23)
+  u_cp = 0.233 0.243 0.288 at 25922 s
+  T_test 910.0 (T* 1105.0, true hold max 0.427) dwell 5400 s K_i err 0.006 w_i err 0.003 k' 0.0736 0.1572 0.1109
+  owner: ticks=48212 (13.4 h) state=5 flags=0x4010A cp_tick=25921 peak=927 tau_climb=39204 s est_cp=19944 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/22329/25922/32847/41069/46171/48212 reason="relay measured: four settled cycles (cap suppressed 0)"
+  [autotune variant 0 top ratio 0.00: state 5, 13.39 h, flags 0x4010A, Kp 0.0226 / 0.0227 / 0.0263, Ti 253 / 253 / 253 s]
+TL2 t 28.67 h sp 1261.5 rd 1257.1/1261.4/1235.4 boff 0.0/0.0/0.0 cand 4 E 0.000 S 0.000 ok 0 held 407
+TL2 t 28.83 h sp 1266.3 rd 1263.4/1267.2/1239.4 boff 0.0/0.0/0.0 cand 4 E 0.000 S 0.000 ok 0 held 1007
+TL2 t 29.00 h sp 1270.8 rd 1269.1/1271.4/1243.0 boff 0.0/0.0/0.0 cand 4 E 0.000 S 0.000 ok 0 held 1607
+TL2 t 29.17 h sp 1274.5 rd 1273.0/1274.4/1246.8 boff 0.0/0.0/0.0 cand 4 E 0.000 S 0.000 ok 0 held 2207
+TL2 t 29.33 h sp 1277.7 rd 1277.2/1279.0/1250.0 boff 0.0/0.0/0.0 cand 4 E 0.000 S 0.000 ok 0 held 2807
+TL2 t 29.50 h sp 1280.6 rd 1281.0/1281.3/1252.8 boff 0.0/0.0/0.0 cand 4 E 0.000 S 0.000 ok 0 held 3407
+TL2 t 29.67 h sp 1283.1 rd 1283.8/1284.5/1255.4 boff 0.0/0.0/0.0 cand 4 E 0.000 S 0.000 ok 0 held 4007
+TL2 t 29.83 h sp 1285.6 rd 1285.9/1286.0/1257.8 boff 0.0/0.0/0.0 cand 4 E 0.000 S 0.000 ok 0 held 4607
+TL2 t 30.00 h sp 1287.8 rd 1288.4/1288.9/1260.1 boff 0.0/0.0/0.0 cand 4 E 0.000 S 0.000 ok 0 held 5207
+TL2 t 30.17 h sp 1289.7 rd 1289.2/1289.3/1261.9 boff 0.0/0.0/0.0 cand 4 E 0.000 S 0.000 ok 0 held 5807
+TL2 t 28.67 h sp 1260.4 rd 1245.2/1245.0/1233.8 boff -16.7/-16.7/0.0 cand 4 E -2.086 S 2.864 ok 1 held 407
+TL2 t 28.83 h sp 1263.4 rd 1243.9/1247.7/1236.6 boff -16.9/-16.9/0.0 cand 4 E -1.941 S 2.661 ok 1 held 1007
+TL2 t 29.00 h sp 1266.4 rd 1248.9/1250.9/1239.2 boff -17.2/-17.2/0.0 cand 4 E -1.794 S 2.475 ok 1 held 1607
+TL2 t 29.17 h sp 1269.2 rd 1252.4/1253.1/1241.9 boff -17.5/-17.5/0.0 cand 4 E -1.657 S 2.303 ok 1 held 2207
+TL2 t 29.33 h sp 1271.9 rd 1254.6/1255.8/1244.2 boff -17.9/-17.9/0.0 cand 4 E -1.523 S 2.144 ok 1 held 2807
+TL2 t 29.50 h sp 1274.0 rd 1256.6/1257.7/1246.2 boff -17.9/-17.9/0.0 cand 4 E -1.401 S 1.998 ok 1 held 3407
+TL2 t 29.67 h sp 1275.8 rd 1258.1/1259.6/1248.0 boff -17.9/-17.9/0.0 cand 4 E -1.283 S 1.861 ok 1 held 4007
+TL2 t 29.83 h sp 1277.6 rd 1260.1/1261.2/1249.8 boff -17.8/-17.8/0.0 cand 4 E -1.169 S 1.735 ok 1 held 4607
+TL2 t 30.00 h sp 1279.1 rd 1261.8/1263.2/1251.5 boff -17.7/-17.7/0.0 cand 4 E -1.060 S 1.614 ok 1 held 5207
+TL2 t 30.17 h sp 1280.5 rd 1262.5/1263.5/1252.7 boff -18.0/-18.0/0.0 cand 4 E -0.964 S 1.503 ok 1 held 5807
+TL2 t 30.33 h sp 1281.8 rd 1264.4/1265.0/1254.0 boff -18.0/-18.0/0.0 cand 4 E -0.865 S 1.400 ok 1 held 6407
+TL2 t 30.50 h sp 1283.0 rd 1265.0/1266.0/1255.2 boff -18.0/-18.0/0.0 cand 4 E -0.775 S 1.300 ok 1 held 7007
+TL2 t 30.67 h sp 1284.0 rd 1266.7/1267.7/1256.0 boff -18.1/-18.1/0.0 cand 4 E -0.688 S 1.209 ok 1 held 7607
+TL2 t 30.83 h sp 1285.0 rd 1267.5/1268.8/1257.1 boff -18.0/-18.0/0.0 cand 4 E -0.605 S 1.121 ok 1 held 8207
+TL2 t 31.00 h sp 1285.9 rd 1268.7/1269.8/1258.0 boff -18.1/-18.1/0.0 cand 4 E -0.527 S 1.040 ok 1 held 8807
+TL2 t 31.17 h sp 1286.7 rd 1269.1/1270.2/1258.8 boff -18.0/-18.0/0.0 cand 4 E -0.454 S 0.962 ok 1 held 9407
+TL2 t 31.33 h sp 1287.5 rd 1270.2/1271.3/1259.5 boff -18.0/-18.0/0.0 cand 4 E -0.383 S 0.889 ok 1 held 10007
+TL2 t 31.50 h sp 1288.1 rd 1270.6/1272.0/1260.1 boff -18.1/-18.1/0.0 cand 4 E -0.317 S 0.820 ok 1 held 10607
+TL2 t 31.67 h sp 1288.8 rd 1270.9/1271.9/1260.7 boff -18.1/-18.1/0.0 cand 4 E -0.254 S 0.753 ok 1 held 11207
+TL2 t 31.83 h sp 1289.3 rd 1271.0/1272.6/1261.3 boff -18.0/-18.0/0.0 cand 4 E -0.193 S 0.691 ok 1 held 11807
+TL2 t 32.00 h sp 1289.8 rd 1272.0/1273.6/1262.0 boff -18.1/-18.1/0.0 cand 4 E -0.135 S 0.631 ok 1 held 12407
+TL2 t 32.17 h sp 1290.3 rd 1272.7/1273.5/1262.3 boff -18.2/-18.2/0.0 cand 4 E -0.081 S 0.574 ok 1 held 13007
+TL2 t 32.33 h sp 1290.7 rd 1273.0/1273.8/1262.7 boff -18.0/-18.0/0.0 cand 4 E -0.029 S 0.520 ok 1 held 13607
+TL2 t 32.50 h sp 1291.1 rd 1273.1/1274.1/1262.9 boff -18.2/-18.2/0.0 cand 4 E 0.021 S 0.469 ok 1 held 14207
+TL2 t 32.67 h sp 1291.4 rd 1273.6/1274.8/1263.3 boff -18.1/-18.1/0.0 cand 4 E 0.069 S 0.419 ok 1 held 14807
+TL2 t 32.83 h sp 1291.7 rd 1273.7/1275.0/1263.6 boff -18.2/-18.2/0.0 cand 4 E 0.115 S 0.372 ok 1 held 15407
+TL2 t 33.00 h sp 1292.0 rd 1274.2/1275.2/1263.7 boff -18.2/-18.2/0.0 cand 4 E 0.159 S 0.327 ok 1 held 16007
+TL2 t 33.17 h sp 1292.3 rd 1274.6/1276.0/1264.0 boff -18.3/-18.3/0.0 cand 4 E 0.204 S 0.281 ok 1 held 16607
+WZRFIN t 119988 s seg 3 sp 1292.5 dwelling 1 reason 1 E 0.240 S 0.240 held 17195
+DBG slow C10RPL: finish at 33.330 h, end 33.330 h, reading-based (n=1) +3.26 / +3.27 / +2.46, node (n=2) +3.40 / +2.93 / +1.77, load (n=3) +2.64 / +2.19 / +1.05, true S +3.26 / +3.27 / +2.46
+| slow C10RPL | +2.25 | 0.40 | tail +1.15 / +1.15 / +0.08 ; hold +1.19 / +1.19 / +0.10 | 32.81 | tail -0.03 / -0.03 / -1.23 ; hold -0.01 / +0.01 / -1.19 | 30.22* | tail +0.22 / +0.23 / -0.23 ; hold +0.25 / +0.25 / -0.21 | 33.33* | 9 (9) / 0 (0) / 0 (0) | engagements A / B 0 / 12 | B label-cone local (old unit) +0.40 / +0.41 / +0.08 |
+COAST slow C10RPL A forecast +0.015 / +0.008 / +0.009 actual +0.042 / +0.015 / +0.013 local cone
+COAST slow C10RPL B forecast +0.019 / +0.019 / +0.020 actual +0.030 / +0.029 / +0.037 local cone
+unit: plain cone 10 plan: the rule's cone = firing cone 33 to 34, ln F per cone 0.517
+unit: C10RPL plan: the rule's cone = firing cone 35 to 36, ln F per cone 1.293
+
+done (2 harness checks, 0 failed)

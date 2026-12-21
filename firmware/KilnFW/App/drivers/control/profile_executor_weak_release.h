@@ -55,6 +55,10 @@ extern "C" {
 #define WZR_COAST_CONE 0.02
 #define WZR_COOL_TAU_DEFAULT_S 7200.0f  /* cool-down time constant when the zone has no stored model: the value that centres the forecast error on the sim tube plant (docs/sim/WEAKTOP_STUDY.md 8.2) */
 #define WZR_COOL_TAU_FRAC 0.2f          /* the stored tau is the HEATING plant constant; the cool-down constant of the sim plant measured about this fraction of it (8.2) */
+#define WZR_COOL_TRAIL_DEFAULT_S 300.0f /* how long a zone trails a falling setpoint when it has no stored dead time (endrule2: measured on the sim tube plant, docs/sim/ENDRULE2_STUDY.md) */
+#define WZR_COOL_TRAIL_LAG_MUL 3.0     /* a zone trails a falling setpoint by about this many dead times (endrule2, measured on the sim tube plant) */
+#define WZR_COOL_TRAIL_MAX_C 40.0      /* the setpoint falls at most this far during the trail (limits the trail time on a fast cool) */
+#define WZR_COOL_NODE_C 25.0            /* node spacing of the closed-form cool work (ln k linear between nodes) */
 #define WZR_COOL_TAU_MIN_S 60.0f        /* sanity floor for a stored tau (s); the stored plant tau is the best estimate of the cool-down time constant */
 #define WZR_COOL_AMBIENT_C 20.0f
 // Shortfall / excess reported when a heat work is zero (cones).
@@ -135,6 +139,8 @@ bool wzr_cone_cache_refresh(wzr_cone_cache_t *c, const witness_seg_t *full, int 
 // The same with one offset per zone (a zone following the plan has the plan's heat work at ITS cone offset, so E and S compare like with like).
 bool wzr_cone_cache_refresh_z(wzr_cone_cache_t *c, const witness_seg_t *full, int n, const float dt_z[WZR_MAX_ZONES]);
 
+#define WZR_HOLD_SEGS 6 /* programmed holds after the end that the forecast lists (more are merged into the last) */
+
 typedef struct {
     const wzr_cone_cache_t *cones;
     int n_zones;
@@ -143,12 +149,34 @@ typedef struct {
     float dt_c[WZR_MAX_ZONES];
     float reading_c[WZR_MAX_ZONES]; // controller reading (NaN: no coast forecast for the zone)
     float cool_tau_s[WZR_MAX_ZONES]; // the zone's plant time constant (<= 0: default)
+    float cool_lag_s[WZR_MAX_ZONES]; // the zone's stored dead time (<= 0: WZR_COOL_TRAIL_DEFAULT_S): how long it trails a falling setpoint
     const heatwork_state_t *hw[WZR_MAX_ZONES];
+    bool cool_thru;          // a rate-controlled cool follows the plan tail: the forecast runs through it instead of a natural coast
+    float cool_rate_c_hr;    // the programmed cool's rate
+    float cool_floor_c;      // wzr_cool_end_c: temperature below which heat work is no longer counted
+    int n_hold;              // programmed holds that still run after the end (the tail segments after the current one, a blocking relay/IO dwell before the cool/coast): MED-2, the end rule never skips them
+    float hold_seg_c[WZR_HOLD_SEGS];   // each hold's programmed target
+    float hold_seg_min[WZR_HOLD_SEGS]; // and its minutes
+    float cool_from_c;       // the programmed cool starts no hotter than this (the last tail segment still to run after the end; 1e9: none)
+    float hold_cap_c;        // the end's shared target: the zone holds at the least of its reading, the hold's target and this
 } wzr_fc_in_t;
 
 // peakfix part H: true when zone zi's heat work (hw, the firing cone, moved to the zone's cone offset like E and S) has reached frac of the plan's heat work to the end of the peak hold.
 // False when the cache is invalid, the plan or the zone's heat work is unavailable (the time end then rules).
 bool wzr_hold_work_reached(const wzr_cone_cache_t *c, int zi, const heatwork_state_t *hw, double frac);
+
+// Plan and forecast through a programmed cool (endrule2): the heat work stops at the end of the first falling segment after the plan tail, but not below peak - this.
+// Both the plan side (wzr_cone_cache_refresh_z) and every zone's forecast (wzr_cool_work_f) stop at wzr_cool_end_c, so a later hold or reheat is common to all zones.
+#define WZR_COOL_FLOOR_BELOW_PEAK_C 150.0f
+// Heat work (F, k-hours) of a controlled cool from t0_c down to floor_c at rate_c_hr, at a cone offset dt_c (the reading is hotter than the cone temperature by dt_c).
+float wzr_cool_end_c(float peak_c, float cool_target_c); // where the plan's cool stops counting
+double wzr_cool_work_f(int cone, double t0_c, double rate_c_hr, double floor_c, double dt_c);
+// The heat work a zone adds through the programmed cool, as the rule forecasts it: the larger of the work at the programmed rate (the zone stays near its reading for the trail time, 3 x the zone's stored
+// dead time ff_dead_time_s, wzr_cool_trail_s, then follows the cool down from the reading) and the trail work plus the zone's free coast (wzr_coast_f): a zone cannot cool faster than its own coast and trails a falling setpoint first (MED-3 margin).
+double wzr_cool_forecast_f(int cone, double reading_c, double rate_c_hr, double floor_c, double dt_c, double tau_s, double lag_s);
+double wzr_cool_trail_s(double lag_s); // how long a zone trails a falling setpoint (its stored dead time; WZR_COOL_TRAIL_DEFAULT_S when none), seconds
+// The heat work of holding at hold_c for hold_min minutes (a blocking relay/IO dwell), at the cone offset dt_c.
+double wzr_hold_work_f(int cone, double hold_c, double dt_c, double hold_min);
 
 // E = (the hottest non-weak zone's firing-cone F plus its coast) over the plan, cones, signed; -WZR_CONE_CLAMP for a zero heat work.
 // S = the largest shortfall of a weak zone, cones, clipped >= 0 (WZR_CONE_CLAMP for a zero heat work).

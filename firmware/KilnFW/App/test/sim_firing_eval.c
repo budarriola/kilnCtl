@@ -69,6 +69,7 @@ bool zones_config_get_coupling_diag_k_dc(uint8_t zone_index, float *out_k_dc)
 static zone_cfg_t g_fake_cfg[SFE_MAX_ZONES];
 
 int g_sfe_wzr_engagements = 0;
+float g_sfe_io_dwell_min = 0.0f; int g_sfe_io_after_seg = -1;
 int g_sfe_fin_n = 0; double g_sfe_fin_target_c = 0.0, g_sfe_fin_minrd_c = 0.0, g_sfe_fin_sp_c = 0.0; /* the heating end: the executor's setpoint after it, the lowest reading, the schedule's setpoint */ /* the lead back-off engagements of the last run (harness statistic) */
 void sfe_fake_zone_cfg_set(int zone_index, const zone_cfg_t *cfg)
 {
@@ -522,6 +523,7 @@ static void cp_apply(sfe_cfg_t *cfg, sfe_result_t *out, int nz, float wall_s, fl
 static bool s_probe_fin; /* sfe_probe(): the production heating end fired in the latest session */
 static float s_probe_fin_t_s = -1.0f;
 static float s_probe_coast[SFE_MAX_ZONES]; /* the end rule's forecast coast per zone (local cone) at the heating end */
+static bool sfe_jump_to_cool(sfe_session_t *S, int p);
 static void sfe_note_fin_coast(int nz)
 {
     const wzr_cone_cache_t *cc = &s_exec.wzr_cones;
@@ -531,7 +533,10 @@ static void sfe_note_fin_coast(int nz)
         const double f = s_exec.zones[i].hw.f[cc->set.firing];
         double tau = s_exec.zones[i].ff_tau_s;
         { static int nm = -1; if (nm < 0) nm = getenv("KILN_WT_NOMODEL") ? 1 : 0; if (nm) tau = 0.0; }
-        const double c = wzr_coast_f(cc->set.firing, (double)s_exec.zones[i].actual_c, tau);
+        double c = wzr_coast_f(cc->set.firing, (double)s_exec.zones[i].actual_c, tau);
+        { float cr, cf, hm, hc; if (weak_release_cool_params(&s_exec, &cr, &cf)) c = wzr_cool_forecast_f(cc->set.firing, (double)s_exec.zones[i].actual_c, (double)cr, (double)cf, (double)s_exec.wzr_cones.dt_z[i], tau, (double)s_exec.zones[i].ff_dead_time_s); /* the forecast through the programmed cool, as the rule makes it */
+          float hcs[WZR_HOLD_SEGS], hms[WZR_HOLD_SEGS]; int nh = weak_release_tail_holds(&s_exec, hcs, hms, WZR_HOLD_SEGS, NULL); (void)hm; (void)hc;
+          for (int k = 0; k < nh; k++) c += wzr_hold_work_f(cc->set.firing, fmin((double)s_exec.zones[i].actual_c, (double)hcs[k]), (double)s_exec.wzr_cones.dt_z[i], (double)hms[k]); }
         if (f > 0.0) s_probe_coast[i] = (float)(log((f + c) / f) / cc->ln_per_cone);
     }
 }
@@ -559,6 +564,10 @@ struct sfe_session {
     bool trace_pend_relay[SFE_MAX_ZONES];
     bool wzr_fin;      /* the production heating end fired: sfe_step ends the schedule */
     bool hold_heat_ended; /* peakfix part H: a peak hold ended on heat work (wzr_on sessions) */
+    float cool_hold_s; /* endrule2: the blocking IO dwell still to run at the lowered target before the cool */
+    int cool_phase;    /* endrule2 (the executor does this): after a heating end the run continues at this phase (the programmed cool) */
+    float cool_shift_c;/* ... its setpoint shifted down by this much (the cool starts at the lowered target) */
+    bool wzr_fin2;     /* the heating end happened and the run continued */
     float wzr_fin_t_s;
     float stretch_rate_prev;
     bool timed_out;
@@ -715,6 +724,7 @@ sfe_session_t *sfe_open(const sfe_cfg_t *cfg_in, sfe_result_t *out)
     S->wzr_on = cfgp->ramp_assist && (cfgp->weak_release_on || (getenv("KILN_SFE_WZR") && getenv("KILN_SFE_WZR")[0] == '1'));
     wzr_reset(&s_exec.wzr);
     S->wzr_fin = false;
+    S->cool_phase = -1; S->cool_shift_c = 0.0f; S->wzr_fin2 = false; S->cool_hold_s = 0.0f;
     S->wzr_fin_t_s = -1.0f;
     s_probe_fin = false;
     s_probe_fin_t_s = -1.0f;
@@ -723,12 +733,19 @@ sfe_session_t *sfe_open(const sfe_cfg_t *cfg_in, sfe_result_t *out)
     s_exec.witness_seg = cfgp->witness_seg_on ? cfgp->witness_seg : WITNESS_REC_SEG_NONE; /* the memset's 0 would name segment 0 */
     s_exec.run_start_c = start_c;
     s_exec.profile.segment_count = (uint8_t)cfgp->n_seg;
-    for (int s = 0; s < cfgp->n_seg; s++) { // the real segment table: arrival_gate_tick() reads targets, ramp rates and dwell minutes
-        profile_segment_t *sg = &s_exec.profile.segments[s];
+    for (int s = 0, d = 0; s < cfgp->n_seg; s++, d++) { // the real segment table: arrival_gate_tick() reads targets, ramp rates and dwell minutes
+        profile_segment_t *sg = &s_exec.profile.segments[d];
+        if (s == g_sfe_io_after_seg + 1 && g_sfe_io_dwell_min > 0.0f) { /* endrule2: the blocking IO segment between the tail and the cool */
+            sg->seg_kind = PROFILE_SEG_KIND_RELAY_IO, sg->io_blocking = 1, sg->dwell_min = (uint32_t)(g_sfe_io_dwell_min + 0.5f), sg->io_target = PROFILE_IO_TARGET_RELAY_BASE;
+            s_exec.profile.segment_count++;
+            d++;
+            sg = &s_exec.profile.segments[d];
+        }
         sg->seg_kind = PROFILE_SEG_KIND_ZONE_RAMP;
         sg->target_c = cfgp->seg[s].target_c;
         sg->ramp_c_per_hr = cfgp->seg[s].rate_c_per_hr;
         sg->dwell_min = (uint32_t)(cfgp->seg[s].hold_s / 60.0f + 0.5f);
+        if (s == g_sfe_io_after_seg && g_sfe_io_dwell_min > 0.0f) sg->dwell_min = (uint32_t)fmaxf(0.0f, cfgp->seg[s].hold_s / 60.0f + 0.5f - g_sfe_io_dwell_min); /* the schedule holds there for the IO dwell: it is the IO segment's in the executor's profile */
     }
     for (int i = 0; i < NZ; i++) {
         zone_runtime_t *z = &s_exec.zones[i];
@@ -764,6 +781,34 @@ static bool session_at_end(const sfe_session_t *S)
     return S->ra ? (S->sched_s >= (double)S->total_sched * (double)S->dt_s - 1e-6) : (S->sched_ticks >= S->total_sched);
 }
 
+/* endrule2: the first phase after the plan tail when it is a falling ramp with a rate. This HARNESS jumps to the cool after a heating end (the model of the scoring tools below);
+ * production no longer skips the tail (MED-2: programmed holds run after the end, see sim_realexec for the real executor). */
+static int sfe_cool_phase_after_tail(sfe_session_t *S, int p)
+{
+    const profile_segment_t *sg = s_exec.profile.segments;
+    int pk = -1, last = 0;
+    for (int i = 0; i < s_exec.profile.segment_count; i++) if (sg[i].seg_kind == PROFILE_SEG_KIND_ZONE_RAMP && (pk < 0 || sg[i].target_c > sg[pk].target_c)) pk = i;
+    int want = S->ph[p].seg + 1;
+    if (pk >= 0) {
+        last = pk;
+        for (int i = pk + 1; i < s_exec.profile.segment_count; i++) if (sg[i].seg_kind == PROFILE_SEG_KIND_ZONE_RAMP && sg[i].target_c >= sg[pk].target_c - WZR_PLAN_TAIL_C) last = i;
+        if (want <= last) want = last + 1;
+    }
+    for (int k = p + 1; k < S->nph; k++) if (S->ph[k].seg >= want) return (S->ph[k].ramp && S->ph[k].rate_c_per_s < 0.0f) ? k : -1;
+    return -1;
+}
+static bool sfe_jump_to_cool(sfe_session_t *S, int p)
+{
+    const int pc = sfe_cool_phase_after_tail(S, p);
+    if (pc < 0) return false;
+    S->cool_phase = pc;
+    S->cool_shift_c = fmaxf(0.0f, S->ph[pc].sp0 - s_exec.target_c);
+    S->sched_s = (double)S->ph[pc].t_start;
+    S->cool_hold_s = g_sfe_io_dwell_min * 60.0f;
+    s_exec.segment_index = (uint8_t)S->ph[pc].seg;
+    s_exec.dwelling = false;
+    return true;
+}
 // One tick. True while the run continues (a tick was executed); false once the schedule is finished or timed out.
 /* Harness order (g4below, H1c). profile_executor.c computes the PID duty from THIS tick's reading (about line 2192, z->duty = pid_update(... z->actual_c ...)) and only
  * then builds the guard input from z->duty and the same reading (about 2370 / 2471): a guard sees reading k together with the duty computed FROM reading k. This harness
@@ -864,7 +909,10 @@ bool sfe_step(sfe_session_t *S)
             }
         }
 
+        /* as exec_eff_seg(): the lowered-target latch ends as soon as the segment being run (the cool, once its IO dwell is over) has a programmed target at or below the lowered target */
+        if (S->cool_phase == p && S->cool_hold_s <= 0.0f && s_exec.wzr_lowered && P->target <= s_exec.wzr_lowered_c) s_exec.wzr_lowered = false;
         float sp = in_ramp ? (P->sp0 + P->rate_c_per_s * (tt - P->t_start)) : P->target;
+        if (S->cool_phase == p && S->cool_shift_c > 0.0f && in_ramp && P->rate_c_per_s < 0.0f) sp = fmaxf(sp - S->cool_shift_c, P->target); /* ENDRULE2: the programmed cool starts from the lowered target */
         // The firmware zeroes the FF rate on every tick the ramp lock holds the schedule (profile_executor.c).
         float rate_now = (in_ramp && !S->locked_prev) ? P->rate_c_per_s : 0.0f;
         if (ra && in_ramp && S->locked_prev) rate_now = S->stretched_prev ? (P->rate_c_per_s >= 0.0f ? S->stretch_rate_prev : -S->stretch_rate_prev) : 0.0f; // the stretched rate drives target_rate_c_per_s
@@ -1118,7 +1166,8 @@ bool sfe_step(sfe_session_t *S)
                     s_exec.wzr_finish_req = false;
                     s_exec.at_end_hold_req = false;
                     if (getenv("KILN_WT_DBG")) printf("WZRFIN t %.0f s seg %d sp %.1f dwelling %d reason %d E %.3f S %.3f held %.0f\n", (double)S->t * dt_s, (int)s_exec.segment_index, (double)sp, s_exec.dwelling ? 1 : 0, (int)s_exec.wzr.reason, (double)s_exec.wzr.rel_e, (double)s_exec.wzr.rel_s, (double)s_exec.wzr.rel_held_s);
-                    if (S->cfg.wzr_finish_mode == 0) { S->wzr_fin = true; S->wzr_fin_t_s = (float)S->t * dt_s; s_probe_fin = true; s_probe_fin_t_s = S->wzr_fin_t_s; sfe_note_fin_coast(NZ); }
+                    if (S->cfg.wzr_finish_mode == 0 && sfe_jump_to_cool(S, p)) { S->wzr_fin2 = true; S->wzr_fin_t_s = (float)S->t * dt_s; s_probe_fin = true; s_probe_fin_t_s = S->wzr_fin_t_s; sfe_note_fin_coast(NZ); }
+                    else if (S->cfg.wzr_finish_mode == 0) { S->wzr_fin = true; S->wzr_fin_t_s = (float)S->t * dt_s; s_probe_fin = true; s_probe_fin_t_s = S->wzr_fin_t_s; sfe_note_fin_coast(NZ); }
                     for (int i = 0; i < NZ; i++) s_exec.zones[i].lead_backoff_c = 0.0f;
                 }
                 { static int tr = -1; if (tr < 0) tr = getenv("KILN_WT_TRACE") ? atoi(getenv("KILN_WT_TRACE")) : 0; if (tr && (S->t % (tr == 2 ? 60 : 600)) == 0 && (tr != 2 || (double)S->t * dt_s > 33.0 * 3600.0)) { float e_est, s_est, f_g, f_w; sfe_probe_wzr_es(&e_est, &s_est, &f_g, &f_w); printf("    TR [firing %d guard %d lpc %.3f fplan %.4g] rel=%d t=%.2fh cand=%d held=%.0f E(nocoast)=%+.2f S=%+.2f dwelling=%d lockheld=%d rd %.0f %.0f %.0f\n", (int)s_exec.wzr_cones.set.firing, (int)s_exec.wzr_cones.set.guard, s_exec.wzr_cones.ln_per_cone, s_exec.wzr_cones.f_plan, (int)s_exec.wzr.rel_mask, (double)S->t * dt_s / 3600.0, (int)s_exec.wzr_cand, (double)s_exec.wzr.held_s, (double)e_est, (double)s_est, (int)s_exec.dwelling, (int)s_exec.ramp_lock_held, (double)s_exec.zones[0].actual_c, (double)s_exec.zones[1].actual_c, (double)s_exec.zones[2].actual_c); } }
@@ -1243,7 +1292,8 @@ bool sfe_step(sfe_session_t *S)
             S->locked_prev = !ra_advance && in_ramp;
             S->stretched_prev = ra_stretched;
             S->stretch_rate_prev = ra_stretched ? ra_srate : 0.0f;
-            if (ra_advance) S->sched_s += (double)dt_s;
+            if (S->cool_phase == p && S->cool_hold_s > 0.0f) S->cool_hold_s -= dt_s; /* the IO dwell holds the lowered target */
+            else if (ra_advance) S->sched_s += (double)dt_s;
             else if (ra_stretched && P->rate_c_per_s != 0.0f) S->sched_s += (double)dt_s * (double)(ra_srate / fabsf(P->rate_c_per_s));
             S->t++;
             return true;

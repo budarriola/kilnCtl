@@ -1773,10 +1773,12 @@ bool hold_clock_wait_tick(s_exec_state_t *ex, bool arrival_wait);     /* hold-ti
 void weak_release_exec_tick(s_exec_state_t *ex, const bool *sensor_ok, bool *lock_ok, uint8_t *lagging, bool stretch_on,
                             uint16_t stretch_max_pct, float dt_s);
 bool weak_release_zone_released(const s_exec_state_t *ex, uint8_t zi);
-void weak_release_skip_tail(s_exec_state_t *ex);
+float weak_release_fc_hold_target_c(void); /* test seam */
+int weak_release_tail_holds(const s_exec_state_t *ex, float *c, float *m, int max, float *cool_from_c); /* MED-2: the programmed holds after the current segment (tail segments, blocking IO dwells): target, minutes; *cool_from_c: the last tail segment's target after the current one (the programmed cool starts there), 1e9 when none */
+bool weak_release_cool_params(const s_exec_state_t *ex, float *rate_c_hr, float *end_c); /* endrule2: the programmed cool after the plan tail (rate, where its heat work stops counting) */
 float weak_release_zone_offset_c(const s_exec_state_t *ex, uint8_t zi); /* weaktop: the cone offset (C) the heat-work rule uses for a zone: witness own, median of observed, learned start, assumed lag */
 bool weak_release_take_end(s_exec_state_t *ex); /* weaktop: the E3h end-of-hold request is taken: clears it and the finish request, returns whether the lead rule asked for it */
-void weak_release_advance_segment(s_exec_state_t *ex, bool wzr_end, bool median_short_end); /* weaktop: the dwell is done: records the short end (lead rule or median rule), segment_index++, and a lead-rule end skips the plan tail */
+void weak_release_advance_segment(s_exec_state_t *ex, bool wzr_end, bool median_short_end); /* weaktop: the dwell is done: records the short end (lead rule or median rule), segment_index++,. A lead-rule end ends only the current segment (MED-2) */
 void weak_release_record_end(s_exec_state_t *ex); /* weaktop: records the shortfall the lead-rule heating end leaves (the reason is ex->wzr.reason, not the median rule's) */ /* weaktop: after a heating end, go on past the plan tail */
 bool weak_release_g1_defer_tick(s_exec_state_t *ex, uint8_t zi, float dt_s); /* weaktop: guard 1 is not judged on a laggard the rule is managing (back-off engaged or an end pending), capped at WZR_G1_DEFER_MAX_S */
 void weak_release_lead_tick(s_exec_state_t *ex, const bool *sensor_ok, float dt_s); /* weaktop: lead back-off and the heating end, right after weak_release_exec_tick */
