@@ -305,6 +305,9 @@ typedef struct {
      * Guard 4 derives the fall it requires of an above-band, heat-off zone from it (thermal_guard_natural_cool_rate fills it, with the
      * no-model constant when the zone has no usable tau); 0 = unknown, the 0.5 C floor alone. */
     float natural_cool_rate_c_per_min;
+    /* coolend: the same rate with the stored tau clamped to THERMAL_GUARD_TAU_MAX_S (thermal_guard_natural_cool_rate_tail): decides which rule judges (the switch point);
+     * 0 = the producer does not supply it, natural_cool_rate_c_per_min decides. The fall rule's requirement always comes from natural_cool_rate_c_per_min. */
+    float natural_cool_rate_tail_c_per_min;
     bool  ct_evidence;
     bool  ct_veto;
     bool  ct_stale;
@@ -512,6 +515,7 @@ typedef struct {
     float cool_rise_c; /* coolend: rise of the last completed tail window (60 s mean at its end minus 60 s mean at its start) */
     float cool_s0_sum, cool_s1_sum; /* coolend: sums of the readings in the first / last 60 s of the window */
     uint16_t cool_s0_n, cool_s1_n;
+    bool  drift_in_band; /* coolend: guard 4's own answer this tick: the reading is within its drift band of the setpoint (the executor bound skips such zones) */
     bool  cool_tail_live; /* coolend: heat off, above the band and judged by the tail rule: true from the window start until the zone is in band / heat on / not above (stays true between two passing windows, so the executor bound reads a stable flag) */
     bool  cool_tail; /* coolend: this window is judged by "not rising" (model term under 0.5 C) */
     /* Guard 4's arming backstop -- cumulative time spent NOT actively
@@ -554,6 +558,7 @@ typedef struct {
 #define THERMAL_GUARD_TAU_MIN_S 60.0f
 #define THERMAL_GUARD_TAU_MAX_S 43200.0f
 float thermal_guard_natural_cool_rate(float temp_c, float ambient_c, float tau_s);
+float thermal_guard_natural_cool_rate_tail(float temp_c, float ambient_c, float tau_s);
 /* coolend: guard 4's switch point -- true when the model term (0.25 x natural fall over the window) is under 0.5 C; see thermal_guard.c. period_s <= 0 -> the 600 s default. */
 bool thermal_guard_g4_tail(float natural_cool_rate_c_per_min, float period_s);
 

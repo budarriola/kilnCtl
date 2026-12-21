@@ -58,6 +58,7 @@ static void g4c_run(g4c_run_t *r, float t0, float fall_per_tick, float tau_s, fl
 
 
 /* coolend: guard 4 below its switch point (model term under 0.5 C): judged by "not rising", two consecutive rising windows trip. */
+static float s_tail_rate = 0.0f; /* natural_cool_rate_tail_c_per_min the helpers pass (0 = the producer supplies none) */
 static int g4t_run(thermal_guard_state_t *s, float t0, float delta_per_tick, float rate_c_per_min, float setpoint_c, int ticks)
 {
     thermal_guard_cfg_t cfg = {.max_temp_c = 1300.0f, .min_temp_c = -20.0f, .sanity_rate_c_per_min = 0.5f, .runaway_margin_c = 1e9f, .runaway_rate_c_per_min = 1e9f}; /* guard 3 inert: this is guard 4 alone */
@@ -72,6 +73,7 @@ static int g4t_run(thermal_guard_state_t *s, float t0, float delta_per_tick, flo
     for (int i = 1; i <= ticks; i++) {
         in.measurement_c = t;
         in.natural_cool_rate_c_per_min = rate_c_per_min;
+        in.natural_cool_rate_tail_c_per_min = s_tail_rate;
         if (thermal_guard_tick(s, &cfg, &in)) return i;
         t += delta_per_tick;
     }
@@ -152,6 +154,7 @@ static int g4t_seq(thermal_guard_state_t *s, float rate, float setpoint_c, const
         in.measurement_c = meas[i];
         in.commanded_duty = duty ? duty[i] : 0.0f;
         in.natural_cool_rate_c_per_min = rate;
+        in.natural_cool_rate_tail_c_per_min = s_tail_rate;
         if (thermal_guard_tick(s, &cfg, &in)) return i + 1;
     }
     return -1;
@@ -206,35 +209,65 @@ static void g4tail_review_tests(void)
         for (int i = 0; i < 60; i++) m[i] = 100.0f + 1.5f * (i + 1) / 60.0f;
         TEST_CHECK(g4t_seq(&s, 0.1f, 20.0f, m, NULL, 60) < 0 && s.cool_exempt_windows == 0 && !s.cool_exempt_now, "coolend LOW-7: a single rising window sets neither cool_exempt_now nor the exempt count");
     }
-    /* MED-1: a stored tau above the no-model default cannot raise the switch point */
+    /* MED-1: a stored tau above the no-model default cannot raise the switch point (the tail rate is clamped); the fall rule's rate is not */
     {
         float r_big = thermal_guard_natural_cool_rate(170.0f, 20.0f, 86400.0f), r_def = thermal_guard_natural_cool_rate(170.0f, 20.0f, 0.0f);
-        TEST_CHECK(r_big == r_def, "coolend MED-1: tau 86400 s is clamped to the no-model default for the rate");
-        TEST_CHECK(g4t_run(&s, 170.0f, 0.0f, r_big, 20.0f, 180) == 60 && !s.cool_tail, "coolend MED-1: flat at 170 C with a stored tau of 86400 s is judged by the fall rule (trips at tick 60), as with no model");
-        TEST_CHECK(thermal_guard_natural_cool_rate(300.0f, 20.0f, 86400.0f) > 0.38f, "coolend MED-1: at ambient + 280 C the clamped rate is the default's");
+        float t_big = thermal_guard_natural_cool_rate_tail(170.0f, 20.0f, 86400.0f);
+        TEST_CHECK(t_big == r_def && r_big < r_def * 0.51f, "coolend MED-1: tau 86400 s: the tail rate is clamped to the no-model default, the fall rule's rate is the stored tau's (half of it)");
+        s_tail_rate = t_big;
+        TEST_CHECK(g4t_run(&s, 170.0f, 0.0f, r_big, 20.0f, 180) == 60 && !s.cool_tail && fabsf(s.cool_need_c - 0.5f) < 0.001f,
+                   "coolend MED-1: flat at 170 C with a stored tau of 86400 s is judged by the fall rule (trips at tick 60); its need is the unclamped 0.5 C");
+        s_tail_rate = 0.0f;
+        TEST_CHECK(g4t_run(&s, 170.0f, 0.0f, r_big, 20.0f, 180) < 0 && s.cool_tail, "coolend MED-1: a producer that supplies no tail rate gets the rate itself (no clamp: documented limit of the fallback)");
+        TEST_CHECK(thermal_guard_natural_cool_rate_tail(300.0f, 20.0f, 86400.0f) > 0.38f, "coolend MED-1: at ambient + 280 C the clamped tail rate is the default's");
+        /* the fall rule's need is exactly what it was before coolend: from the unclamped stored tau */
+        float r_fall = thermal_guard_natural_cool_rate(400.0f, 20.0f, 86400.0f);
+        s_tail_rate = thermal_guard_natural_cool_rate_tail(400.0f, 20.0f, 86400.0f);
+        (void)g4t_run(&s, 400.0f, -1.0f, r_fall, 20.0f, 3);
+        TEST_CHECK(fabsf(s.cool_need_c - (0.25f * r_fall / 60.0f * 600.0f)) < 0.001f, "coolend MED-1: need comes from the unclamped stored tau (no doubling)");
+        s_tail_rate = 0.0f;
     }
-
-    {   /* the executor bound reads cool_tail_live: it stays set between two passing windows, drops with heat on, a band entry or a reading above the switch point */
-        static float m[200], d[200];
-        for (int i = 0; i < 200; i++) { m[i] = 100.0f; d[i] = 0.0f; }
-        int live_ticks = 0;
+    /* M1 part 2: the fall rule compares 60 s means, not single samples */
+    {
+        static float m[120];
+        for (int i = 0; i < 120; i++) m[i] = 800.0f - ((i % 60) == 59 ? 1.5f : 0.0f); /* a flat kiln with one low sample at the end of each window */
+        TEST_CHECK(g4t_seq(&s, 0.0f, 20.0f, m, NULL, 120) == 60, "coolend M1: a flat kiln above the band with one low end sample per window trips at tick 60 (a single-sample fall would have passed)");
+        for (int i = 0; i < 120; i++) m[i] = 800.0f - (float)i * (0.7f / 60.0f); /* 0.7 C per window, over the 0.5 C bar on the means (0.63) */
+        TEST_CHECK(g4t_seq(&s, 0.0f, 20.0f, m, NULL, 120) < 0, "coolend M1: a steady 0.7 C fall per window passes on the means");
+    }
+    /* L1: guard 4 exports 'in band this tick' */
+    {
+        thermal_guard_cfg_t cfg = {.max_temp_c = 1300.0f, .min_temp_c = -20.0f, .sanity_rate_c_per_min = 0.5f, .runaway_margin_c = 1e9f, .runaway_rate_c_per_min = 1e9f, .drift_hysteresis_c = 40.0f};
+        thermal_guard_reset(&s);
+        thermal_guard_input_t in = base_input();
+        in.setpoint_c = 100.0f; in.measurement_c = 100.0f; in.commanded_duty = 0.0f;
+        (void)thermal_guard_tick(&s, &cfg, &in);
+        TEST_CHECK(s.drift_in_band, "coolend L1: in band at the setpoint");
+        in.measurement_c = 135.0f; /* 35 C over: inside a configured 40 C band, outside the executor's 25 C line */
+        (void)thermal_guard_tick(&s, &cfg, &in);
+        TEST_CHECK(s.drift_in_band, "coolend L1: 35 C over with a configured 40 C band: guard 4 says in band");
+        in.measurement_c = 145.0f;
+        (void)thermal_guard_tick(&s, &cfg, &in);
+        TEST_CHECK(!s.drift_in_band, "coolend L1: 45 C over: out of band");
+    }
+    /* L4: cool_tail_live clears on band entry and on restart_windows (pause / resume) */
+    {
         thermal_guard_cfg_t cfg = {.max_temp_c = 1300.0f, .min_temp_c = -20.0f, .sanity_rate_c_per_min = 0.5f, .runaway_margin_c = 1e9f, .runaway_rate_c_per_min = 1e9f};
         thermal_guard_reset(&s);
         thermal_guard_input_t in = base_input();
         in.setpoint_c = 20.0f; in.measurement_c = 20.0f; in.commanded_duty = 0.5f;
         (void)thermal_guard_tick(&s, &cfg, &in);
         in.commanded_duty = 0.0f; in.measurement_c = 100.0f; in.natural_cool_rate_c_per_min = 0.1f;
-        for (int i = 0; i < 200; i++) { (void)thermal_guard_tick(&s, &cfg, &in); if (s.cool_tail_live) live_ticks++; }
-        TEST_CHECK(live_ticks == 200, "coolend MED-3: cool_tail_live is true on every tick from the window start, also on the tick between two passing windows");
-        in.commanded_duty = 0.3f;
-        (void)thermal_guard_tick(&s, &cfg, &in);
-        TEST_CHECK(!s.cool_tail_live, "coolend MED-3: heat on drops cool_tail_live");
-        thermal_guard_reset(&s);
-        in.commanded_duty = 0.5f; in.measurement_c = 20.0f;
-        (void)thermal_guard_tick(&s, &cfg, &in);
-        in.commanded_duty = 0.0f; in.measurement_c = 100.0f; in.natural_cool_rate_c_per_min = 0.5f; /* above the switch point: the fall rule */
         for (int i = 0; i < 5; i++) (void)thermal_guard_tick(&s, &cfg, &in);
-        TEST_CHECK(s.cool_active && !s.cool_tail_live && !s.is_tripped, "coolend MED-3: a window judged by the fall rule is not tail-live");
+        TEST_CHECK(s.cool_tail_live, "coolend L4: setup, tail window live");
+        in.measurement_c = 30.0f; /* band entry */
+        (void)thermal_guard_tick(&s, &cfg, &in);
+        TEST_CHECK(!s.cool_tail_live, "coolend L4: band entry clears cool_tail_live");
+        in.measurement_c = 100.0f;
+        for (int i = 0; i < 5; i++) (void)thermal_guard_tick(&s, &cfg, &in);
+        TEST_CHECK(s.cool_tail_live, "coolend L4: live again");
+        thermal_guard_restart_windows(&s);
+        TEST_CHECK(!s.cool_tail_live && !s.cool_active, "coolend L4: restart_windows (pause / resume) clears cool_tail_live");
     }
     /* MED-3: at or below ambient is always the tail rule */
     {

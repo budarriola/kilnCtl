@@ -1941,6 +1941,7 @@ bool ramp_assist_dwell_too_hot(const s_exec_state_t *ex);
 #define EXEC_HOT_WAIT_FALL_C 0.5f
 #define EXEC_HOT_WAIT_RISE_C 1.0f /* a rise this big restarts the window (the wait goes on: rising is guard 4's and guard 3's business) */
 float exec_zone_natural_cool_rate(const zone_runtime_t *z, float temp_c, float ambient_c);
+float exec_zone_natural_cool_rate_tail(const zone_runtime_t *z, float temp_c, float ambient_c);
 bool ramp_assist_dwell_too_hot_tick(s_exec_state_t *ex, float dt_s);
 
 /* Pure predicate behind it: any active, unfaulted, non-monitor zone with a valid reading above target_c by

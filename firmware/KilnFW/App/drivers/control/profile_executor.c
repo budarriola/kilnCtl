@@ -502,6 +502,7 @@ static GUARD3_NOINLINE void guard3_fill_input(thermal_guard_input_t *gin, uint8_
     gin->response_time_s = guard3_response_time(z, zi);
     gin->full_power_rate_c_per_min = guard3_full_power_rate(z, temp_c, s_exec.ambient_c);
     gin->natural_cool_rate_c_per_min = exec_zone_natural_cool_rate(z, temp_c, s_exec.ambient_c);
+    gin->natural_cool_rate_tail_c_per_min = exec_zone_natural_cool_rate_tail(z, temp_c, s_exec.ambient_c);
     float dsum = 0.0f;
     int dn = 0;
     for (uint8_t zj = 0; zj < MAX31856_CHANNEL_COUNT; zj++) {

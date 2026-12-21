@@ -141,13 +141,26 @@ void thermal_guard_reset(thermal_guard_state_t *state)
     memset(state, 0, sizeof(*state));
 }
 
-float thermal_guard_natural_cool_rate(float temp_c, float ambient_c, float tau_s)
+static float cool_rate(float temp_c, float ambient_c, float tau_s, bool clamp)
 {
     if (!isfinite(temp_c) || !isfinite(ambient_c)) return 0.0f;
     if (!(temp_c > ambient_c)) return G4_RATE_AT_AMBIENT; /* coolend: at or below ambient the kiln cannot fall: the tail rule, never the fall rule */
-    /* coolend: a stored tau above the no-model default can only make the kiln look slower; clamped so the switch point never rises above ambient + 144 C */
-    if (!isfinite(tau_s) || tau_s < THERMAL_GUARD_TAU_MIN_S || tau_s > THERMAL_GUARD_TAU_MAX_S) tau_s = THERMAL_GUARD_TAU_MAX_S;
+    if (!isfinite(tau_s) || tau_s < THERMAL_GUARD_TAU_MIN_S) tau_s = THERMAL_GUARD_TAU_MAX_S;
+    if (clamp && tau_s > THERMAL_GUARD_TAU_MAX_S) tau_s = THERMAL_GUARD_TAU_MAX_S;
     return 60.0f * (temp_c - ambient_c) / tau_s;
+}
+
+/* the fall rule's rate: the stored tau as is (exactly as before coolend) */
+float thermal_guard_natural_cool_rate(float temp_c, float ambient_c, float tau_s)
+{
+    return cool_rate(temp_c, ambient_c, tau_s, false);
+}
+
+/* coolend: the rate that decides WHICH rule judges (the switch point): a stored tau above the no-model default can only make the kiln look slower, so it is clamped to
+ * THERMAL_GUARD_TAU_MAX_S: a stored model can only lower the switch point below ambient + 144 C, never raise it. */
+float thermal_guard_natural_cool_rate_tail(float temp_c, float ambient_c, float tau_s)
+{
+    return cool_rate(temp_c, ambient_c, tau_s, true);
 }
 
 /* The one place the tail rule measures a window (tcdrop: re-check against held readings here). True when the reading rose by at least G4_TAIL_RISE_C. */
@@ -182,6 +195,7 @@ void thermal_guard_restart_windows(thermal_guard_state_t *state)
     state->cool_exempt_now = false;
     state->cool_tail = false;
     state->cool_tail_live = false;
+    state->drift_in_band = false;
     state->cool_rise_prev_c = 0.0f;
     state->cool_rise_c = 0.0f;
     state->progress_window_active = false;
@@ -890,6 +904,7 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t 
         }
         float drift_period_cfg = effective_f(cfg->drift_period_s, DRIFT_PERIOD_S);
         bool settled_or_timed_out = state->at_setpoint_window_active || (state->idle_elapsed_s >= drift_period_cfg);
+        state->drift_in_band = abs_error <= drift_band_c;
         if (abs_error <= drift_band_c) {
             state->at_setpoint_window_active = true;
             state->at_setpoint_elapsed_s = 0.0f;
@@ -917,7 +932,9 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t 
                     if (isfinite(rate) && rate > 0.0f) {
                         float m = g4_model_term(rate, drift_period_cfg);
                         if (m > need) need = m;
-                        tail = thermal_guard_g4_tail(rate, drift_period_cfg); /* coolend: below the switch point, judged by "not rising" */
+                        /* coolend: below the switch point, judged by "not rising"; the switch point uses the clamped rate when the producer supplies one */
+                        const float trate = (isfinite(in->natural_cool_rate_tail_c_per_min) && in->natural_cool_rate_tail_c_per_min > 0.0f) ? in->natural_cool_rate_tail_c_per_min : rate;
+                        tail = thermal_guard_g4_tail(trate, drift_period_cfg);
                     }
                     state->cool_tail = tail;
                     state->cool_tail_live = tail;
@@ -936,15 +953,15 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t 
                     if (state->cool_elapsed_s >= drift_period_cfg) {
                         bool pass;
                         bool rose = false;
+                        const float rise = g4_tail_rise(state, in->measurement_c); /* 60 s mean at the end minus 60 s mean at the start: rise > 0, fall < 0 (both rules) */
+                        state->cool_rise_c = rise;
                         if (state->cool_tail) { /* two consecutive rising windows trip, the second at least half as steep as the first (one noisy window or a decaying tube catch-up never does) */
-                            const float rise = g4_tail_rise(state, in->measurement_c);
                             const float prev = state->cool_rise_prev_c;
                             rose = rise >= G4_TAIL_RISE_C;
                             pass = !(rose && prev >= G4_TAIL_RISE_C && rise >= G4_TAIL_KEEP_FRAC * prev);
-                            state->cool_rise_c = rise;
                             state->cool_rise_prev_c = rose ? rise : 0.0f;
                         } else {
-                            pass = state->cool_start_c - in->measurement_c >= state->cool_need_c;
+                            pass = -rise >= state->cool_need_c; /* means, not single samples */
                             state->cool_rise_prev_c = 0.0f;
                         }
                         if (pass) {
@@ -967,7 +984,7 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t 
             }
             if (state->at_setpoint_elapsed_s >= drift_period_cfg) {
                 if (cool_failed) {
-                    const float fell = state->cool_start_c - in->measurement_c;
+                    const float fell = -state->cool_rise_c;
                     if (state->cool_tail) {
                         trip(state, THERMAL_GUARD_TRIP_DRIFT,
                              "heat off but temperature rose again (%.1fC in the last %.0fs): >%.0fC above setpoint", (double)state->cool_rise_c,

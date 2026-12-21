@@ -245,8 +245,10 @@ static void run_case(kiln_t *k, float amb, float target, bool weld, bool tau_mod
                     float rate_c_per_s = fall / 600.0f; /* the plant's own local cooling = what a perfect model reports */
                     float tau = (rd[z] - amb) / rate_c_per_s;
                     in.natural_cool_rate_c_per_min = thermal_guard_natural_cool_rate(rd[z], amb, tau);
+                    in.natural_cool_rate_tail_c_per_min = thermal_guard_natural_cool_rate_tail(rd[z], amb, tau);
                 } else {
                     in.natural_cool_rate_c_per_min = thermal_guard_natural_cool_rate(rd[z], amb, 0.0f);
+                    in.natural_cool_rate_tail_c_per_min = thermal_guard_natural_cool_rate_tail(rd[z], amb, 0.0f);
                 }
                 if (m == M_FULL_CT) {
                     in.ct_evidence = true, in.ct_veto = true, in.ct_weld_threshold_a = 3.0f;
@@ -394,6 +396,7 @@ static void part_flat(void)
                     if (true_c < 45.0f) true_c = 45.0f;
                     in.measurement_c = true_c + (noise[ni] > 0.0f ? noise[ni] * urand() : -noise[ni] * grand());
                     in.natural_cool_rate_c_per_min = thermal_guard_natural_cool_rate(in.measurement_c, 20.0f, mi ? 14600.0f : 0.0f);
+                    in.natural_cool_rate_tail_c_per_min = thermal_guard_natural_cool_rate_tail(in.measurement_c, 20.0f, mi ? 14600.0f : 0.0f);
                     if (thermal_guard_tick(&s, &cfg, &in)) { trips++; hrs = k * DT / 3600.0; printf("  (trip: %s)\n", s.detail); break; }
                 }
                 printf("| %s | %s%.1f | %s | %.1f C | %.0f | %d |\n", si == 0 ? "flat 60 C" : (si == 1 ? "-0.1 C/h" : "-0.5 C/h"), noise[ni] < 0 ? "gauss sigma " : "p-p ", (double)fabsf(noise[ni]), mi ? "tau 14600" : "none", (double)G4_TAIL_RISE_C_DISPLAY, trips ? hrs : 200.0, trips);
@@ -466,6 +469,7 @@ static void catchup_case(const char *kiln, float held, float late_s, float tau_m
                 memset(&in, 0, sizeof(in));
                 in.sensor_ok = true, in.dt_s = DT, in.measurement_c = r, in.setpoint_c = (i * DT < late_s) ? held : 60.0f, in.commanded_duty = 0.0f;
                 in.natural_cool_rate_c_per_min = thermal_guard_natural_cool_rate(r, 20.0f, tau_model);
+                in.natural_cool_rate_tail_c_per_min = thermal_guard_natural_cool_rate_tail(r, 20.0f, tau_model);
                 if (thermal_guard_tick(&gs[m][z], &gc[m][z], &in)) snprintf(o->res[m], sizeof(o->res[m]), "z%d TRIP %.0f s at %.1f C (cut %.1f): %.50s", z, i * DT, (double)r, (double)r0z[z], gs[m][z].detail);
             }
         }
@@ -528,13 +532,33 @@ static int gate_flat_trips(float noise_pp, float sigma, bool model)
     for (long k = 0; k < 200L * 360L; k++) {
         in.measurement_c = 60.0f + (sigma > 0.0f ? sigma * grand() : noise_pp * urand());
         in.natural_cool_rate_c_per_min = thermal_guard_natural_cool_rate(in.measurement_c, 20.0f, model ? 14600.0f : 0.0f);
+        in.natural_cool_rate_tail_c_per_min = thermal_guard_natural_cool_rate_tail(in.measurement_c, 20.0f, model ? 14600.0f : 0.0f);
         if (thermal_guard_tick(&s, &cfg, &in)) return 1;
     }
     return 0;
 }
 
+static void gate_cool(const char *kiln, float amb, float target, float noise, bool model, const char *what)
+{
+    const float save = s_noise_c;
+    s_noise_c = noise;
+    kiln_t k;
+    build(kiln, amb, &k);
+    res_t r[M_N];
+    run_case(&k, amb, target, false, model, 1.0f, r);
+    s_noise_c = save;
+    char msg[200];
+    snprintf(msg, sizeof(msg), "cool-down tail %s: no guard 4 trip (got %s at %.1f h, %.1f C)", what, r[0].tripped ? "TRIP" : "none", r[0].t_s / 3600.0, (double)r[0].temp_c);
+    TEST_CHECK(!r[0].tripped, msg);
+}
+
 static void part_gate(void)
 {
+    /* M1: the model-fed cool-down tail (size_12h_3z: stored tau about 96000 s) must not trip at 0.5 C p-p noise; the original size_6h_3z false trip stays gone */
+    gate_cool("size_12h_3z", 13.0f, 100.0f, 0.5f, true, "size_12h_3z, model, noise 0.5, ambient 13, target 100");
+    gate_cool("size_12h_3z", 20.0f, 60.0f, 0.5f, true, "size_12h_3z, model, noise 0.5, ambient 20, target 60");
+    gate_cool("size_12h_3z", 35.0f, 150.0f, 0.5f, true, "size_12h_3z, model, noise 0.5, ambient 35, target 150");
+    gate_cool("size_6h_3z", 20.0f, 25.0f, 0.0f, false, "size_6h_3z, no model, ambient 20, target 25");
     TEST_CHECK(gate_flat_trips(0.0f, 0.5f, false) == 0 && gate_flat_trips(0.0f, 0.5f, true) == 0, "200 h flat tail, gaussian sigma 0.5 C white reading noise, with and without a model: zero trips (60 s means)");
     TEST_CHECK(gate_flat_trips(1.0f, 0.0f, false) == 0, "200 h flat tail, 1.0 C p-p uniform noise, no model: zero trips");
     /* full welds, owner kiln, no stored model: above the switch point (150 C target, weld at 190 C) guard 4 alone is exactly dev's 310 s; below it (60 C target) two rising windows */

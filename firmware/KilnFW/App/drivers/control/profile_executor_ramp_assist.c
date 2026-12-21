@@ -434,6 +434,13 @@ float exec_zone_natural_cool_rate(const zone_runtime_t *z, float temp_c, float a
     return thermal_guard_natural_cool_rate(temp_c, ambient_c, model ? z->ff_tau_s : 0.0f);
 }
 
+/* coolend: the same with the tau clamped to the no-model default: decides which of guard 4's rules judges (the switch point). */
+float exec_zone_natural_cool_rate_tail(const zone_runtime_t *z, float temp_c, float ambient_c)
+{
+    const bool model = z->ff_enabled && z->ff_k_dc > 0.0f;
+    return thermal_guard_natural_cool_rate_tail(temp_c, ambient_c, model ? z->ff_tau_s : 0.0f);
+}
+
 #if defined(_MSC_VER)
 #define HOT_NOINLINE
 #else
@@ -462,6 +469,7 @@ HOT_NOINLINE bool ramp_assist_dwell_too_hot_tick(s_exec_state_t *ex, float dt_s)
         if (!z->actual_valid) { freeze = true; continue; } /* a transient invalid reading freezes the window */
         const float above = z->actual_c - exec_zone_hot_ref_c(z, ex->target_c);
         if (above - EXEC_RAMP_LOCK_BAND_C(zi) <= 0.0f) continue;
+        if (z->guard_state.drift_in_band) continue; /* guard 4 says this zone is in its band (calibration offset, configured band): guard 4 never judges it, so it cannot hold this wait either */
         const float m = z->actual_c - (isfinite(z->tc_lag_corr_c) ? z->tc_lag_corr_c : 0.0f);
         /* one decision: guard 4's own state (cool_tail_live: heat off, above its band, judged by the tail rule); not recomputed here */
         const bool tail_judged = z->guard_state.cool_tail_live;

@@ -12955,16 +12955,36 @@ static uint8_t hc_status_value(void)
 
 
 /* CL-03 no-progress bound on the too-hot dwell wait (ramp_assist_dwell_too_hot_tick), coolend ruling: only heat-off zones below guard 4's switch point (no model: ambient + 144 C). */
-/* The bound reads guard 4's own per-zone state (cool_tail_live: heat off, above its band and judged by the tail rule). This stand-in sets exactly that flag the way
- * guard 4 does (heat off, reading above the 25 C band over the setpoint, tail = thermal_guard_g4_tail of the zone's natural rate at its reading); the real guard drives them in
- * sim_firing_eval (test_sim_firing_eval.c) and thermal_guard's own tests. */
+/* The bound reads guard 4's own per-zone state. hot_tick runs the REAL thermal_guard_tick on every active zone first (heat from the zone's duty, setpoint = the hold target,
+ * natural and tail rates from the executor's own functions, guard 3 inert), so the arm delay (600 s of idle before guard 4 judges), the per-window latch and the in-band flag are
+ * the guard's. Only a guard trip is cleared again each tick (a flat zone with heat on trips guard 1; this test drives the bound, not the trips). s_hot_cal_offset: the guard sees
+ * the raw reading, the executor's actual_c is raw + offset (a calibration offset). s_hot_drift_band: the configured drift band (0 = the 25 C default). */
+static float s_hot_cal_offset = 0.0f, s_hot_drift_band = 0.0f;
+static thermal_guard_cfg_t hot_guard_cfg(void)
+{
+    thermal_guard_cfg_t cfg = {.max_temp_c = 1400.0f, .min_temp_c = -50.0f, .sanity_rate_c_per_min = 1e9f, .runaway_margin_c = 1e9f, .runaway_rate_c_per_min = 1e9f,
+                               .drift_hysteresis_c = s_hot_drift_band};
+    return cfg;
+}
+static void hot_guard_tick_zone(s_exec_state_t *ex, uint8_t zi, float dt_s, float meas_c, float duty)
+{
+    zone_runtime_t *z = &ex->zones[zi];
+    thermal_guard_cfg_t cfg = hot_guard_cfg();
+    thermal_guard_input_t in;
+    memset(&in, 0, sizeof(in));
+    in.sensor_ok = true; in.dt_s = dt_s; in.measurement_c = meas_c; in.setpoint_c = ex->target_c; in.commanded_duty = duty;
+    in.on_off_zone = g_stub_zone_is_on_off[zi];
+    in.natural_cool_rate_c_per_min = exec_zone_natural_cool_rate(z, meas_c, ex->ambient_c);
+    in.natural_cool_rate_tail_c_per_min = exec_zone_natural_cool_rate_tail(z, meas_c, ex->ambient_c);
+    (void)thermal_guard_tick(&z->guard_state, &cfg, &in);
+    z->guard_state.is_tripped = false;
+}
 static bool hot_tick(s_exec_state_t *ex, float dt_s)
 {
     for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
         zone_runtime_t *z = &ex->zones[zi];
-        const bool off = z->duty <= 0.0f && z->actual_valid;
-        const bool open = z->active && off && z->actual_c > ex->target_c + 25.0f;
-        z->guard_state.cool_tail_live = open && thermal_guard_g4_tail(exec_zone_natural_cool_rate(z, z->actual_c, ex->ambient_c), 600.0f);
+        if (!z->active || !z->actual_valid) continue;
+        hot_guard_tick_zone(ex, zi, dt_s, z->actual_c - s_hot_cal_offset, z->duty);
     }
     return ramp_assist_dwell_too_hot_tick(ex, dt_s);
 }
@@ -12982,6 +13002,8 @@ static void hot_tick_setup(s_exec_state_t *ex, float c)
     ex->zones[0].actual_valid = true;
     ex->zones[0].actual_c = c;
     ex->zones[0].duty = 0.0f;
+    s_hot_cal_offset = 0.0f; s_hot_drift_band = 0.0f;
+    hot_guard_tick_zone(ex, 0, 1.0f, ex->target_c, 0.5f); /* settle guard 4 at the setpoint (a settled run: its arm delay is covered by its own test) */
 }
 
 static void test_dwell_too_hot_no_progress_bound(void)
@@ -13162,7 +13184,7 @@ static void test_dwell_too_hot_no_progress_bound(void)
         hot_tick_setup(&ex, v == 0 ? 166.0f : 150.0f); /* v0: calibrated reading 166 C (raw 161, offset +5): the guard (raw) is in the tail */
         ended_s = -1;
         for (int t = 0; t < 3 * 3600; t++) {
-            ex.zones[0].guard_state.cool_tail_live = (v == 0); /* v1: guard 4 judges it by the fall rule; v2: it has no open cooling window */
+            ex.zones[0].guard_state.drift_in_band = false; ex.zones[0].guard_state.cool_tail_live = (v == 0); /* v1: guard 4 judges it by the fall rule; v2: it has no open cooling window */
             if (!ramp_assist_dwell_too_hot_tick(&ex, 1.0f)) { ended_s = t; break; }
         }
         if (v == 0) TEST_CHECK(ended_s >= 1790 && ended_s <= 1810, "MED-3: calibration offset +5 C, raw 161 C: guard 4 judges the tail, so the bound ends the wait at 30 min (never a silent wait to the run cap)");
@@ -13173,13 +13195,37 @@ static void test_dwell_too_hot_no_progress_bound(void)
     ended_s = -1;
     for (int t = 0; t < 3 * 3600; t++) if (!hot_tick(&ex, 1.0f)) { ended_s = t; break; }
     TEST_CHECK(ended_s >= 1790 && ended_s <= 1810 && ex.zones[0].guard_state.cool_tail_live, "MED-3: flat at ambient with the target 30 C lower: tail rule (tiny rate), the bound ends the wait at 30 min");
-    /* MED-1: a stored (or loss-model) tau above the no-model default cannot move the switch point up */
+    /* MED-1: a stored (or loss-model) tau above the no-model default cannot move the switch point up (the tail rate is clamped, the fall rule's is not) */
     hot_tick_setup(&ex, 170.0f);
     ex.zones[0].ff_enabled = true; ex.zones[0].ff_k_dc = 1000.0f; ex.zones[0].ff_tau_s = 90000.0f;
     waited = true;
     for (int t = 0; t < 3 * 3600; t++) if (!hot_tick(&ex, 1.0f)) { waited = false; break; }
-    TEST_CHECK(waited && ex.hot_stop_zone == -1 && exec_zone_natural_cool_rate(&ex.zones[0], 170.0f, 20.0f) == thermal_guard_natural_cool_rate(170.0f, 20.0f, 0.0f),
-               "MED-1: tau 90000 s (a loss model cooling to 40 C): the rate is the no-model default's, 170 C flat is above the switch point, the wait goes on");
+    TEST_CHECK(waited && ex.hot_stop_zone == -1 && exec_zone_natural_cool_rate_tail(&ex.zones[0], 170.0f, 20.0f) == thermal_guard_natural_cool_rate(170.0f, 20.0f, 0.0f) &&
+                   exec_zone_natural_cool_rate(&ex.zones[0], 170.0f, 20.0f) < 0.6f * thermal_guard_natural_cool_rate(170.0f, 20.0f, 0.0f),
+               "MED-1: tau 90000 s (a loss model cooling to 40 C): the tail rate is the no-model default's, 170 C flat is above the switch point (real guard: fall rule), the wait goes on");
+    /* L4: the arm delay and the per-window latch come from the real guard */
+    hot_tick_setup(&ex, 100.0f);
+    memset(&ex.zones[0].guard_state, 0, sizeof(ex.zones[0].guard_state)); /* a guard that has not settled: it arms after 600 s of idle */
+    ended_s = -1;
+    int unlatched = 0;
+    for (int t = 0; t < 3 * 3600; t++) {
+        const bool w = hot_tick(&ex, 1.0f);
+        if (t > 700 && w && !ex.zones[0].guard_state.cool_tail_live) unlatched++;
+        if (!w) { ended_s = t; break; }
+    }
+    TEST_CHECK(ended_s >= 2380 && ended_s <= 2430, "L4: an unsettled guard 4 arms after 600 s of idle, the 30 min window starts then: the wait ends near 2400 s");
+    TEST_CHECK(unlatched == 0, "L4: cool_tail_live holds on every tick between two guard windows (no one-tick gap that would clear the bound's window)");
+    /* L1: a zone stalled just above the bound's 25 C line but in guard 4's band (calibration offset, configured band) does not hold the wait */
+    hot_tick_setup(&ex, 66.0f); /* target 40: the bound's line is 65 C */
+    s_hot_cal_offset = 5.0f; /* the guard sees 61 C: 21 C over, in band */
+    bool held = true;
+    for (int t = 0; t < 600; t++) if (!hot_tick(&ex, 1.0f)) { held = false; break; }
+    TEST_CHECK(!held && ex.zones[0].guard_state.drift_in_band, "L1: +5 C calibration offset, zone at 66 C (guard 4 sees 61 C, in band): the bound skips it, the wait does not hang");
+    hot_tick_setup(&ex, 80.0f);
+    s_hot_drift_band = 40.0f; /* 40 C over: in band for a configured 40 C band */
+    held = true;
+    for (int t = 0; t < 600; t++) if (!hot_tick(&ex, 1.0f)) { held = false; break; }
+    TEST_CHECK(!held && ex.zones[0].guard_state.drift_in_band, "L1: configured drift band 40 C, zone 40 C over the target: in guard 4's band, the wait does not hang");
     /* LOW-3: the record belongs to its segment (through the real get_status) */
     {
         static profile_exec_status_t pst;
