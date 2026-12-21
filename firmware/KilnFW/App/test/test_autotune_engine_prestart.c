@@ -8357,6 +8357,72 @@ static void test_e3o_review_cases(void);
 static void test_atrelay_ct_seam(void);
 static void test_atrelay_ct_single_zone(void);
 static void test_e3p_refusals_and_bounds(void);
+/* CKPT W: the kp x span clamp. span 1024 so 40 / 1024 is exact in a float; 1.5 x the bound is clamped, anything beyond is refused as before. */
+static void ckpt_clamp_cases(void)
+{
+    TEST_SECTION("CKPT W: the kp x span clamp (FULL only, up to 1.5 x the bound)");
+    az_ws_t *c = (az_ws_t *)calloc(1, sizeof(*c));
+    c->t_test_defaulted = false;
+    c->t_test_c = 1124.0f;
+    c->t_amb_c = 100.0f;
+    const float edge = (float)(AZ_RES_KP_SPAN_MAX / 1024.0);
+    struct { float kp; int expect; const char *what; } k[] = {
+        {edge, 0, "kp x span exactly at the bound: untouched, unflagged"},
+        {nextafterf(edge, 1.0f), 1, "just above the bound: clamped to it, flagged"},
+        {(float)(1.4 * edge), 1, "1.4 x the bound: clamped, flagged"},
+        {(float)(1.5 * edge), 1, "exactly 1.5 x the bound: clamped, flagged"},
+        {nextafterf((float)(1.5 * edge), 1.0e9f), 2, "just beyond 1.5 x the bound: refused BOUNDS, not clamped"},
+        {(float)(1.6 * edge), 2, "1.6 x the bound: refused BOUNDS, not clamped"},
+    };
+    for (unsigned i = 0; i < sizeof(k) / sizeof(k[0]); i++) {
+        c->rs[0] = (az_result_t){0};
+        c->rs[0].kind = AUTOTUNE_AZ_RES_FULL;
+        c->rs[0].l_s = 100.0f;
+        c->rs[0].ti_s = 1000.0f;
+        c->rs[0].kp = k[i].kp;
+        az_res_bound(c, 0);
+        const az_result_t *r = &c->rs[0];
+        bool ok;
+        if (k[i].expect == 0) ok = r->kind == AUTOTUNE_AZ_RES_FULL && r->flags == 0u && r->kp == k[i].kp;
+        else if (k[i].expect == 1) ok = r->kind == AUTOTUNE_AZ_RES_FULL && (r->flags & AUTOTUNE_AZ_RF_KP_CLAMPED) != 0u && (r->flags & (AUTOTUNE_AZ_RF_LOW_CONF | AUTOTUNE_AZ_RF_CONSERVATIVE)) == 0u && (r->flags & AUTOTUNE_AZ_RF_BOUNDS) == 0u &&
+                                       (double)r->kp * 1024.0 <= AZ_RES_KP_SPAN_MAX && (double)r->kp * 1024.0 > 0.999 * AZ_RES_KP_SPAN_MAX;
+        else ok = r->kind == AUTOTUNE_AZ_RES_REFUSED && (r->flags & AUTOTUNE_AZ_RF_BOUNDS) != 0u && (r->flags & AUTOTUNE_AZ_RF_KP_CLAMPED) == 0u && !isfinite(r->kp);
+        TEST_CHECK(ok, k[i].what);
+    }
+    for (int kd = 0; kd < 2; kd++) { /* a no-relay (SIMC) result over the bound is refused as before: only FULL is clamped */
+        c->rs[0] = (az_result_t){0};
+        c->rs[0].kind = kd ? AUTOTUNE_AZ_RES_SKIPPED : AUTOTUNE_AZ_RES_QUICK;
+        c->rs[0].l_s = 100.0f;
+        c->rs[0].ti_s = 1000.0f;
+        c->rs[0].kp = (float)(1.2 * edge);
+        az_res_bound(c, 0);
+        TEST_CHECK(c->rs[0].kind == AUTOTUNE_AZ_RES_REFUSED && (c->rs[0].flags & AUTOTUNE_AZ_RF_BOUNDS) != 0u && (c->rs[0].flags & AUTOTUNE_AZ_RF_KP_CLAMPED) == 0u && !isfinite(c->rs[0].kp), kd ? "CKPT W: a SKIPPED (SIMC) result at 1.2 x the bound is refused, not clamped" : "CKPT W: a QUICK (SIMC) result at 1.2 x the bound is refused, not clamped");
+    }
+    c->rs[0] = (az_result_t){0};
+    c->rs[0].kind = AUTOTUNE_AZ_RES_FULL;
+    c->rs[0].l_s = 100.0f;
+    c->rs[0].kp = (float)(1.2 * edge);
+    c->rs[0].ti_s = 17.0f * 3600.0f; /* the Ti bound is not a gain range: still refused */
+    az_res_bound(c, 0);
+    TEST_CHECK(c->rs[0].kind == AUTOTUNE_AZ_RES_REFUSED && (c->rs[0].flags & AUTOTUNE_AZ_RF_BOUNDS) != 0u && (c->rs[0].flags & AUTOTUNE_AZ_RF_KP_CLAMPED) == 0u, "CKPT W: Ti over 16 h with a kp over the bound is still refused");
+    { /* float rounding: for every span the clamped kp x span stays at or under the bound */
+        bool all_under = true;
+        for (int sp = 700; sp <= 1400; sp++) {
+            c->t_amb_c = 100.0f;
+            c->t_test_c = 100.0f + (float)sp;
+            c->rs[0] = (az_result_t){0};
+            c->rs[0].kind = AUTOTUNE_AZ_RES_FULL;
+            c->rs[0].l_s = 100.0f;
+            c->rs[0].ti_s = 1000.0f;
+            c->rs[0].kp = (float)(1.3 * AZ_RES_KP_SPAN_MAX / (double)sp);
+            az_res_bound(c, 0);
+            all_under = all_under && c->rs[0].kind == AUTOTUNE_AZ_RES_FULL && (double)c->rs[0].kp * (double)sp <= AZ_RES_KP_SPAN_MAX;
+        }
+        TEST_CHECK(all_under, "CKPT W: float rounding never leaves the clamped kp x span over the bound (spans 700 to 1400 C)");
+    }
+    free(c);
+}
+
 static void test_e3p_result(void);
 static void test_e5_accept_wrapper(void);
 static void test_az_persist_engine(void);
@@ -12396,6 +12462,7 @@ static void e3p_synth_relay(az_ws_t *c, double K, double tau, double L, double u
 
 static void test_e3p_result(void)
 {
+    ckpt_clamp_cases();
     TEST_SECTION("E3p: the per-zone result: relay fit, TL gains, fallbacks (secant K, SIMC), Quick result, refusals and bounds");
     const float u3[3] = {0.55f, 0.55f, 0.55f};
     TEST_CHECK(o_to_relay(u3), "to the relay");
@@ -12491,7 +12558,7 @@ static void test_e3p_result(void)
         {   /* MED-4: every AUTOTUNE_AZ_RF_* bit is its own single bit, pairwise disjoint */
             static const uint32_t k_rf[] = {AUTOTUNE_AZ_RF_SECANT_K, AUTOTUNE_AZ_RF_TANGENT_L, AUTOTUNE_AZ_RF_L_DEFAULT, AUTOTUNE_AZ_RF_NO_KPRIME, AUTOTUNE_AZ_RF_NO_RELAY_FIT, AUTOTUNE_AZ_RF_BOUNDS, AUTOTUNE_AZ_RF_NO_DWELL,
                 AUTOTUNE_AZ_RF_REF_UNSOAKED, AUTOTUNE_AZ_RF_REF_REACH, AUTOTUNE_AZ_RF_REF_TEST, AUTOTUNE_AZ_RF_REF_DWELLNONE, AUTOTUNE_AZ_RF_REF_HOLD, AUTOTUNE_AZ_RF_RELAY_LIMIT, AUTOTUNE_AZ_RF_REF_ABORTED,
-                AUTOTUNE_AZ_RF_OP_STOP, AUTOTUNE_AZ_RF_CONSERVATIVE, AUTOTUNE_AZ_RF_NO_L, AUTOTUNE_AZ_RF_LOW_CONF, AUTOTUNE_AZ_RF_RELAY_WINDOW, AUTOTUNE_AZ_RF_TWO_POINT, AUTOTUNE_AZ_RF_REF_LOOP_WEAK};
+                AUTOTUNE_AZ_RF_OP_STOP, AUTOTUNE_AZ_RF_CONSERVATIVE, AUTOTUNE_AZ_RF_NO_L, AUTOTUNE_AZ_RF_LOW_CONF, AUTOTUNE_AZ_RF_RELAY_WINDOW, AUTOTUNE_AZ_RF_TWO_POINT, AUTOTUNE_AZ_RF_REF_LOOP_WEAK, AUTOTUNE_AZ_RF_KP_CLAMPED, AUTOTUNE_AZ_RF_TC_DROPOUT};
             bool ok_rf = true;
             uint32_t seen = 0u;
             for (unsigned i = 0; i < sizeof(k_rf) / sizeof(k_rf[0]); i++) {

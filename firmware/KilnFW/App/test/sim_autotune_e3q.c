@@ -1132,7 +1132,7 @@ static void e3q_engine_run_checks(const char *preset, unsigned seed, const m1_ou
         snprintf(m, sizeof(m), "%s seed %u zone %d: finite gains inside the over-fire bounds, never a refusal after a measured dwell (kind %u)", preset, seed, z, (unsigned)o->res[z].kind);
         const bool lw = s_nr && o->res[z].kind == AUTOTUNE_AZ_RES_REFUSED && (o->res[z].flags & AUTOTUNE_AZ_RF_REF_LOOP_WEAK) != 0u && !isfinite(o->res[z].kp) && !isfinite(o->res[z].ti_s);
         if (lw) P->n_loopweak++;
-        TEST_CHECK(lw || (isfinite(o->res[z].kp) && o->res[z].kp > 0.0f && isfinite(o->res[z].ti_s) && (o->res[z].flags & AUTOTUNE_AZ_RF_BOUNDS) == 0u &&
+        TEST_CHECK(lw || (isfinite(o->res[z].kp) && o->res[z].kp > 0.0f && isfinite(o->res[z].ti_s) && (o->res[z].flags & (AUTOTUNE_AZ_RF_BOUNDS | AUTOTUNE_AZ_RF_KP_CLAMPED)) == 0u &&
                        o->res[z].kind != AUTOTUNE_AZ_RES_REFUSED), m);
         for (size_t pi = 0; s_stress && k_nr_pin[pi].preset; pi++) {
             if (strcmp(k_nr_pin[pi].preset, preset) || k_nr_pin[pi].seed != (int)seed) continue;

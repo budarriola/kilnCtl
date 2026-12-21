@@ -556,7 +556,7 @@ static void m1_result_checks(const m1_out_t *o, const char *what)
     for (int z = 0; z < s_nz; z++) {
         const az_result_t *r = &o->res[z];
         fin = fin && isfinite(r->kp) && r->kp > 0.0f && isfinite(r->ti_s) && r->ti_s > 0.0f && isfinite(r->k) && isfinite(r->tau_s) && r->zone == (uint8_t)z &&
-              (r->flags & (AUTOTUNE_AZ_RF_BOUNDS | AUTOTUNE_AZ_RF_NO_DWELL)) == 0u && r->pid_range_c >= 25.0f;
+              (r->flags & (AUTOTUNE_AZ_RF_BOUNDS | AUTOTUNE_AZ_RF_KP_CLAMPED | AUTOTUNE_AZ_RF_NO_DWELL)) == 0u && r->pid_range_c >= 25.0f;
         all_full = all_full && r->kind == AUTOTUNE_AZ_RES_FULL;
     }
     snprintf(m, sizeof(m), "%s: every zone has finite gains inside the over-fire bounds, K, tau and a range of at least 25 C", what);

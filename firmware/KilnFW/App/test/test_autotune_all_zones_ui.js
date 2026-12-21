@@ -201,6 +201,8 @@ assert(/Recommended: <a href="\/settings\/zones#azAutotuneCard">/.test(W), 'wiza
   assert(hf.indexOf('low confidence') < 0, 'no low-confidence note without the flag');
   const lowc = az.html(az.parse(Object.assign({}, st2, { az_result: [Object.assign({}, st2.az_result[0], { flag_names: ['low_confidence'] }), st2.az_result[1]] })), esc);
   assert(/low confidence for zone 1 /.test(lowc), 'a low_confidence zone gets the note naming the zone');
+  const clamped = az.html(az.parse(Object.assign({}, st2, { az_result: [Object.assign({}, st2.az_result[0], { kind: 'full', flag_names: ['kp_clamped', 'low_confidence'] }), st2.az_result[1]] })), esc);
+  assert(/gains limited for zone 1: .*No action needed/.test(clamped) && !/low confidence for zone 1/.test(clamped) && !/gains limited/.test(lowc), 'CKPT W: a kp_clamped zone shows the clamp note only (not the low-confidence note), a plain low_confidence zone does not show it');
   const noloss = az.html(az.parse(Object.assign({}, st2, { az_result: [Object.assign({}, st2.az_result[0], { kind: 'full', flag_names: [] }), Object.assign({}, st2.az_result[1], { kind: 'full', flag_names: ['two_point'] })] })), esc);
   assert(/no loss model for zone 1 /.test(noloss) && !/no loss model for zone 1, 2/.test(noloss) && !/no loss model for zone 2/.test(noloss), 'E5: a tuned zone without the two_point flag gets the no-loss-model note, one with it does not');
 }

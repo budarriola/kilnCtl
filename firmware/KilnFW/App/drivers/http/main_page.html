@@ -4628,13 +4628,15 @@ function rcAzVerdict(at) {
 function rcAzNotes(at) {
   var t = '';
   if (at.az_restored === true) t += ' This result is from before the restart' + (Number(at.az_saved_at_s) > 0 ? ' (finished ' + new Date(Number(at.az_saved_at_s) * 1000).toLocaleString() + ')' : '') + '.';
-  var lc = [], nl = [];
+  var lc = [], nl = [], kc = [];
   (Array.isArray(at.az_result) ? at.az_result : []).forEach(function (r) {
     if (!r || rcNum(r.zone) === null || r.kind === 'none') return;
     var f = Array.isArray(r.flag_names) ? r.flag_names : [];
-    if (f.indexOf('low_confidence') >= 0) lc.push(Number(r.zone) + 1);
+    if (f.indexOf('kp_clamped') >= 0) kc.push(Number(r.zone) + 1);
+    else if (f.indexOf('low_confidence') >= 0) lc.push(Number(r.zone) + 1);
     if ((r.kind === 'full' || r.kind === 'skipped' || r.kind === 'quick') && f.indexOf('two_point') < 0) nl.push(Number(r.zone) + 1);
   });
+  if (kc.length) t += ' Gains limited for zone ' + kc.join(', ') + ': the measured gain was above the safe limit, so a lower gain is stored. The zone may respond a little more slowly. No action needed.';
   if (lc.length) t += ' Low confidence for zone ' + lc.join(', ') + ': the gains are the middle estimate, capped at the relay point.';
   if (nl.length) t += ' No loss model for zone ' + nl.join(', ') + ': Accept saves one K for it, so its hold feedforward is less accurate away from the test temperature.';
   return t;

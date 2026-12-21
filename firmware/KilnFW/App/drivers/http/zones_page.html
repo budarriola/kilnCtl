@@ -4041,11 +4041,13 @@ function azResultsHtml(p, esc) {
         '</td><td>' + f(azPerD2U(r.kp, p.unit)) + '</td><td>' + f(r.ti) + '</td><td>' + f(azD2U(r.range, p.unit)) + '</td><td>' + esc(r.flagNames.join(', ')) + '</td></tr>';
     });
     h += '</table>';
-    var lc = zs.filter(function (z) { return p.results[z].flagNames.indexOf('low_confidence') >= 0; }).map(function (z) { return Number(z) + 1; });
+    var lc = zs.filter(function (z) { return p.results[z].flagNames.indexOf('low_confidence') >= 0 && p.results[z].flagNames.indexOf('kp_clamped') < 0; }).map(function (z) { return Number(z) + 1; });
     var nl2 = zs.filter(function (z) { var r = p.results[z]; return (r.kind === 'full' || r.kind === 'skipped' || r.kind === 'quick') && r.flagNames.indexOf('two_point') < 0; }).map(function (z) { return Number(z) + 1; });
     if (nl2.length) h += '<p>Note: no loss model for zone ' + nl2.join(', ') + ' (the dwell could not refit it exactly). Accept saves one K for that zone, used at every temperature, so its hold feedforward is less accurate away from the test temperature.</p>';
     var lw = zs.filter(function (z) { return p.results[z].flagNames.indexOf('refused_loop_weak') >= 0; }).map(function (z) { return Number(z) + 1; });
     if (lw.length) h += '<p>Note: zone ' + lw.join(', ') + ' needs the relay test for usable gains (its no-relay gains were refused as too weak); ' + azLoopWeakHint(p) + ' No zone\'s gains are saved; the current gains stay.</p>';
+    var kc = zs.filter(function (z) { return p.results[z].flagNames.indexOf('kp_clamped') >= 0; }).map(function (z) { return Number(z) + 1; });
+    if (kc.length) h += '<p>Note: gains limited for zone ' + kc.join(', ') + ': the measured gain was above the safe limit, so a lower gain is stored. The zone may respond a little more slowly. No action needed.</p>';
     if (lc.length) h += '<p>Note: low confidence for zone ' + lc.join(', ') + ' (the three gain estimates disagree by more than 2x, or the zones heater weights differ by more than 1.3x). The gains are accepted and are the middle estimate, capped at the relay point; check how the firing tracks.</p>';
   }
   return h;

@@ -1143,7 +1143,7 @@ void az_relay_tick(az_ws_t *w)
  * ultimate point (Ku, Tu), Tyreus-Luyben per zone kp_i = w_i Ku / 2.2, Ti = 2.2 Tu (the S4 rule; not the describing-function Ku). A refused two-point refit falls
  * back to the secant K (flag SECANT_K). No usable relay (skipped, blocked, short, fit failed): SIMC PI on the secant K, tau = K / k' and the cold-start tangent L
  * (30 s floor in the rule, 60 s default when no tangent), flagged; the kind says why (SKIPPED by the plan's skip rules, QUICK when a relay was due and ended
- * without a result). The gains then go through az_res_gains_ok: out of bounds they are WITHHELD (flag BOUNDS), never clamped. */
+ * without a result). The gains then go through az_res_gains_ok: out of bounds they are WITHHELD (flag BOUNDS), never clamped. Only a FULL (relay) result is clamped, and only up to 1.5 x the kp x span bound (az_res_bound): a SIMC result over the bound is withheld as before. */
 
 /* Test hook: a host harness may inject the plant's true dead time for slot k (0 = none, the normal case); production never defines it. */
 #if defined(ESP_PLATFORM) && defined(AZ_RES_L_OVERRIDE_S)
@@ -1170,6 +1170,7 @@ void az_relay_tick(az_ws_t *w)
 #define AZ_RES_KP_SPAN_MAX 40.0     /* kp x (T_test - T_amb) <= this: a proportional band no narrower than 2.5 % of the span. The S4 sweep's oracle gains span 7-25 (kp x span); 40 leaves margin above the largest and refuses a gain that is not even the right order */
 #define AZ_RES_SIMC_TAU_FRAC 0.034   /* no-relay SIMC: the closed-loop time constant is at least this fraction of tau (E3u: 0.034, was 0.053: with the shorter L' the old floor left Kp at 0.5x the oracle on the 3-zone kilns; 0.032 is the smallest that holds Kp <= 1.5 of the oracle at a 3x tau over-estimate, size_20min_1z; 0.01 refuses firings on the kp x span bound) */
 #define AZ_RES_SIMC_TI_L 8.0        /* no-relay SIMC: Ti = max(this x L', AZ_RES_SIMC_TI_TAU x tau) (E3u; was 13 L) */
+#define AZ_RES_KP_CLAMP_RATIO 1.5   /* CKPT W: a Kp up to this many times the kp x span bound is clamped to it (flagged KP_CLAMPED); beyond it the result is refused as before */
 #define AZ_RES_TI_MAX_S (16.0 * 3600.0)
 #define AZ_RES_RANGE_FLOOR_C 25.0
 #define AZ_RES_TANGENT_SCALE 0.25   /* E3u: L' = this x the cold tangent L. SIM-DERIVED: the tangent runs 3.4-3.8x the true L on every sim plant (E3t); the real kiln's tangent bias is unknown */
@@ -1389,6 +1390,17 @@ static AZ_NOINLINE void az_res_bound(az_ws_t *w, uint8_t k)
     az_result_t *r = &w->rs[k];
     const double span = az_res_bound_span_c(w);
     if (az_res_gains_ok((double)r->kp, (double)r->ti_s, az_res_bound_l_s(r), span)) return;
+    /* CKPT W: the one bound that is a gain range, not a safety limit (kp x span, the over-fire band), is clamped to the limit (when over it by at most 1.5 times) and the zone flagged
+     * KP_CLAMPED (a FULL result only; the pages show that note alone for the zone) instead of withholding the whole result; a Ti or L bound failure, or a clamped gain that still fails, keeps the refusal below. */
+    if (isfinite(r->kp) && r->kp > 0.0f && isfinite(span) && span > 0.0 && r->kind == AUTOTUNE_AZ_RES_FULL && (double)r->kp * span > AZ_RES_KP_SPAN_MAX && (double)r->kp * span <= AZ_RES_KP_CLAMP_RATIO * AZ_RES_KP_SPAN_MAX) {
+        float kc = (float)(AZ_RES_KP_SPAN_MAX / span);
+        while ((double)kc * span > AZ_RES_KP_SPAN_MAX) kc = nextafterf(kc, 0.0f); /* float rounding must not leave it over the limit */
+        if (az_res_gains_ok((double)kc, (double)r->ti_s, az_res_bound_l_s(r), span)) {
+            r->kp = kc;
+            r->flags |= AUTOTUNE_AZ_RF_KP_CLAMPED;
+            return;
+        }
+    }
     r->flags |= AUTOTUNE_AZ_RF_BOUNDS;
     r->kind = AUTOTUNE_AZ_RES_REFUSED;
     r->kp = r->ti_s = NAN;

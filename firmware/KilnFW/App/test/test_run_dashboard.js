@@ -253,6 +253,8 @@ const J = JSON.stringify;
   // LOW-5: restart and notes
   m = run('rcModel(' + J(Object.assign({}, AZ_OK, { az_restored: true, az_saved_at_s: 1800000000, az_result: [{ zone: 0, kind: 'full', kp: 5, ti_s: 100, flag_names: ['low_confidence'] }] })) + ',null,false,false)');
   assert(/from before the restart \(finished /.test(m.text) && /Low confidence for zone 1/.test(m.text) && /No loss model for zone 1/.test(m.text), 'done text carries the restart, low-confidence and no-loss-model notes');
+  m = run('rcModel(' + J(Object.assign({}, AZ_OK, { az_result: [{ zone: 0, kind: 'full', kp: 5, ti_s: 100, flag_names: ['kp_clamped', 'low_confidence'] }] })) + ',null,false,false)');
+  assert(/Gains limited for zone 1: .*No action needed/.test(m.text) && !/Low confidence for zone 1/.test(m.text), 'CKPT W: a kp_clamped zone shows the clamp note only, not the low-confidence note');
   m = run('rcModel(' + J(Object.assign({}, AZ_OK, { az_result: [{ zone: 0, kp: 5, ti_s: 100 }] })) + ',null,false,false)');
   assert(!/undefined/.test(m.text), 'a missing result kind does not print "undefined"');
   // LOW-2/3/4: tick schedules first; interval skips while fast timer pending; logout clears
