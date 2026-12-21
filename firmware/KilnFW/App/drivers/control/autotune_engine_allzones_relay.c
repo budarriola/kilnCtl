@@ -432,6 +432,7 @@ static AZ_NOINLINE void az_rl_init_drive(az_ws_t *w)
     az_rl_et_push(w);
     w->rl_raw_n = w->rl_raw_pos = 0u;
     w->rl_cyc_ok = 0u;
+    w->rl_cyc_held = false;
     for (uint8_t k = 0; k < w->nz; k++) {
         w->rl_inv[k] = 0u;
         w->rl_acc_t[k] = w->rl_acc_on[k] = 0.0f;
@@ -574,7 +575,13 @@ static AZ_NOINLINE bool az_rl_read(az_ws_t *w)
         uint8_t tmask = 0u;
         bool ok = false;
         float c = NAN;
-        if (zones_config_get_thermo_mask(w->zi[k], &tmask)) c = thermo_combine(w->rl_snap.raw_c, w->rl_snap.ok, THERMO_SNAPSHOT_CHANNELS, tmask, &ok);
+        if (zones_config_get_thermo_mask(w->zi[k], &tmask)) {
+            c = thermo_combine(w->rl_snap.raw_c, w->rl_snap.ok, THERMO_SNAPSHOT_CHANNELS, tmask, &ok);
+            w->rl_held_mask = (uint8_t)(w->rl_held_mask & ~(1u << k));
+            for (uint8_t hc = 0; hc < THERMO_SNAPSHOT_CHANNELS; hc++) {
+                if (ok && (tmask & (1u << hc)) != 0u && w->rl_snap.held[hc]) { w->rl_cyc_held = true; w->rl_held_mask = (uint8_t)(w->rl_held_mask | (1u << k)); } /* tcdrop M4: valid for the guards, never for a cycle */
+            }
+        }
         w->rl_peer_ok[k] = ok && isfinite(c);
         if (ok && isfinite(c)) {
             w->rl_raw_c[k] = c;
@@ -583,7 +590,8 @@ static AZ_NOINLINE bool az_rl_read(az_ws_t *w)
                 float tau_s = 0.0f;
                 bool lag_reset = false;
                 (void)zones_config_get_tc_sheath_tau(w->zi[k], &tau_s);
-                (void)tc_lag_comp_step(&w->rl_tcl[k], tau_s, w->last_good_c[k], true, 1.0f, &lag_reset);
+                if ((w->rl_held_mask & (1u << k)) != 0u && tau_s > 0.0f) (void)tc_lag_comp_hold(&w->rl_tcl[k], w->last_good_c[k], 1.0f); /* tcdrop LOW 4: frozen on a held reading */
+                else (void)tc_lag_comp_step(&w->rl_tcl[k], tau_s, w->last_good_c[k], true, 1.0f, &lag_reset);
                 w->rl_lead_c[k] = w->rl_tcl[k].corr_c;
             }
             w->rl_inv[k] = 0u;
@@ -812,6 +820,7 @@ static AZ_NOINLINE bool az_rl_guard_zone(az_ws_t *w, uint8_t k, bool hi)
     g->peer_ok = w->rl_peer_ok;
     g->peer_count = w->nz;
     g->peer_index_self = k;
+    g->reading_held = ok && (w->rl_held_mask & (1u << k)) != 0u; /* tcdrop LOW 5: guard 7 pauses and the rate windows end on live ticks, as in the executor */
     g->dt_s = 1.0f;
     /* atrelayct: the executor's CT evidence (same code, latch and drift advice): a CT reading current with this window rendered fully off (relay_held_off, or the
      * verification window with every relay commanded off) trips guard 3 after its 30 s wait and 60 s sustain; the CT's own fall of about 10 s after a window ends is inside that wait. */
@@ -969,6 +978,17 @@ static AZ_NOINLINE void az_rl_sample(az_ws_t *w)
 /* A rising edge ends a cycle: the amplitude of the mean reading over it decides whether d grows (aaz_relay_next_d); four settled cycles end the relay. */
 static AZ_NOINLINE bool az_rl_edge(az_ws_t *w)
 {
+    if (w->rl_cyc_held) { /* tcdrop M4: a held (not measured) reading fell in the cycle that just ended: it is not used. The settled-cycle count starts over, so the
+                           * fit window (the last four whole cycles) lies entirely after it and the relay measures another cycle in its place. */
+        if (w->rl_disc < 255u) w->rl_disc++;
+        w->flags |= AUTOTUNE_AZ_FLAG_TC_DISCARD; /* tcdrop LOW 7: a discarded relay cycle says so itself (info only) */
+        w->rl_cyc_held = false;
+        w->rl_pmin = w->rl_pmax = w->t_test_c;
+        w->rl_cyc_ok = 0u;
+        w->rl_edges++;
+        az_rl_et_push(w);
+        return false;
+    }
     const double a = 0.5 * (double)(w->rl_pmax - w->rl_pmin); /* the cycle's amplitude of the mean reading */
     w->rl_a = (float)a;
     const double nd = aaz_relay_next_d((double)w->rl_d, a, (double)w->rl_h, (double)w->rl_dmax);
@@ -1296,6 +1316,7 @@ static AZ_NOINLINE double az_res_tangent_l(az_ws_t *w, uint8_t k)
     if (AZ_RES_TANGENT_OVERRIDE_S(w, k) > 0.0) return AZ_RES_TANGENT_OVERRIDE_S(w, k);
     if (w->tan_n < 2u * AZ_RES_TANGENT_WIN) return 0.0;
     const int n = (int)w->tan_n;
+    for (int i = 0; i < n; i++) if (w->tan_h[i] & (1u << k)) { w->tan_held_zones |= (uint8_t)(1u << k); return 0.0; } /* tcdrop H1: a squeezed time axis would give a short L */
     for (int i = 0; i < n; i++) w->dwd[i] = (double)w->tan_t[k][i];
     double l = 0.0, sl = 0.0;
     if (!aaz_tangent_l(w->dwd, n, (double)AAZ_GB_SAMPLE_S, w->dwd[0], AZ_RES_TANGENT_WIN, &l, &sl)) return 0.0;
@@ -1322,6 +1343,8 @@ static AZ_NOINLINE void az_res_model(az_ws_t *w, uint8_t k, double l_s)
         r->beta = (float)w->loss[k].beta;
     }
     r->l_s = (float)l_s;
+    if (w->kp_held_zones & (1u << k)) r->flags |= AUTOTUNE_AZ_RF_TC_DROPOUT; /* the withheld k' and tau: thermocouple dropouts */
+    if (w->tan_held_zones & (1u << k)) r->flags |= AUTOTUNE_AZ_RF_TC_DROPOUT;
     if (w->dw_two_pt & (1u << k)) r->flags |= AUTOTUNE_AZ_RF_TWO_POINT;
     r->ff_k = r->k;
     if (kp_ > 0.0) {

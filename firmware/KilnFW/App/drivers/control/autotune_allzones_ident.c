@@ -406,6 +406,9 @@ static void gb_merge(aaz_gb_zone_t *z)
     const double l = z->blen, sxx_h = l * (l * l - 1.0) / 12.0, sxx = 2.0 * l * (4.0 * l * l - 1.0) / 12.0;
     for (int b = 0; b < AAZ_GB_MAX_BINS / 2; b++) {
         const int a = 2 * b, c = 2 * b + 1;
+        const unsigned char bad = (unsigned char)(z->bb[a] | z->bb[c]);
+        if (bad) { z->bb[b] = 1, z->tb[b] = z->ub[b] = z->rb[b] = 0.0f; for (int j = 0; j < AAZ_GB_NTAU; j++) z->yb[j][b] = 0.0f; continue; }
+        z->bb[b] = 0;
         double m1 = z->tb[a], m2 = z->tb[c];
         double sxy = (z->rb[a] + z->rb[c]) * sxx_h * z->dt_s + 0.5 * l * l * (m2 - m1);
         z->tb[b] = (float)(0.5 * (m1 + m2)), z->ub[b] = (float)(0.5 * ((double)z->ub[a] + z->ub[c])), z->rb[b] = (float)(sxy / sxx / z->dt_s);
@@ -414,9 +417,25 @@ static void gb_merge(aaz_gb_zone_t *z)
     z->nbins = AAZ_GB_MAX_BINS / 2, z->blen *= 2, z->decim++;
 }
 
+void aaz_gb_mark_held(aaz_gb_zone_t *z)
+{
+    if (z && z->cfg_ok) { z->held_now = true; if (z->started) z->bin_bad = true; }
+}
+
 void aaz_gb_tick(aaz_gb_zone_t *z, double t_c, double u_cmd)
 {
     if (!z || !z->cfg_ok) return;
+    if (z->held_now) { /* tcdrop L1/MED-3: a held value is not a sample: no filter step, no tick, but the ring advances with a marked slot (the time axis stays true) */
+        z->held_now = false;
+        const int hp = z->rpos;
+        if (z->rh[hp]) z->rheld--;
+        z->rt[hp] = z->rc[hp] = 0.0f;
+        for (int j = 0; j < AAZ_GB_NTAU; j++) z->ry[j][hp] = 0.0f;
+        z->rh[hp] = 1, z->rheld++;
+        z->rpos = (hp + 1) % z->win_n;
+        if (z->rn < z->win_n) z->rn++;
+        return;
+    }
     if (!isfinite(t_c) || !isfinite(u_cmd)) { z->bad = true; return; } /* fail closed: no model for the rest of the run */
     if (z->ticks == 0)
         for (int j = 0; j < AAZ_GB_NTAU; j++) z->lp[j] = t_c;
@@ -427,6 +446,7 @@ void aaz_gb_tick(aaz_gb_zone_t *z, double t_c, double u_cmd)
         y[j] = t_c - z->lp[j];
     }
     int p = z->rpos;
+    if (z->rh[p]) { z->rh[p] = 0; z->rheld--; }
     z->rt[p] = (float)t_c, z->rc[p] = (float)u_cmd;
     for (int j = 0; j < AAZ_GB_NTAU; j++) z->ry[j][p] = (float)y[j];
     z->rpos = (p + 1) % z->win_n;
@@ -437,8 +457,18 @@ void aaz_gb_tick(aaz_gb_zone_t *z, double t_c, double u_cmd)
     for (int j = 0; j < AAZ_GB_NTAU; j++) z->s_y[j] += y[j];
     if (!z->blen) z->blen = z->bin_n;
     if (++z->in_bin < z->blen) return;
+    if (z->bin_bad) { /* tcdrop M4/LOW 1: a held sample fell in this bin: it is not a measurement; the bin keeps its index, flagged, and is dropped from the fit and the merge */
+        const int bi = z->nbins++;
+        z->bin_bad = false, z->bb[bi] = 1, z->tb[bi] = z->ub[bi] = z->rb[bi] = 0.0f;
+        for (int j = 0; j < AAZ_GB_NTAU; j++) z->yb[j][bi] = 0.0f;
+        if (z->nbins == AAZ_GB_MAX_BINS) gb_merge(z);
+        z->in_bin = 0, z->s_t = z->s_u = z->s_kt = 0.0;
+        for (int j = 0; j < AAZ_GB_NTAU; j++) z->s_y[j] = 0.0;
+        return;
+    }
     const double n = z->blen, kbar = 0.5 * (n - 1.0), sxx = n * (n * n - 1.0) / 12.0;
     int b = z->nbins++;
+    z->bb[b] = 0;
     z->tb[b] = (float)(z->s_t / n), z->ub[b] = (float)(z->s_u / n);
     z->rb[b] = (float)((z->s_kt - kbar * z->s_t) / sxx / z->dt_s);
     for (int j = 0; j < AAZ_GB_NTAU; j++) z->yb[j][b] = (float)(z->s_y[j] / n); /* the mean of the per-sample Y */
@@ -507,7 +537,9 @@ static bool gb_solve(const gb_base_t *bs, const double col[5], double a[4], doub
 bool aaz_gb_refit(aaz_gb_zone_t *z)
 {
     if (!z || !z->cfg_ok || z->bad || z->nbins < 8) return false;
-    const int nb = z->nbins;
+    int nb = 0; /* tcdrop LOW 1: valid bins only */
+    for (int b = 0; b < z->nbins; b++) if (!z->bb[b]) nb++;
+    if (nb < 8) return false;
     const double tau_cap = z->tau_cap_frac * (double)z->ticks * z->dt_s;
     const double ta = z->t_amb_c, ta4 = gb_k4(ta);
     bool use[AAZ_GB_NTAU];
@@ -516,7 +548,8 @@ bool aaz_gb_refit(aaz_gb_zone_t *z)
     double cs[AAZ_GB_NTAU][5];
     memset(&bs, 0, sizeof bs);
     memset(cs, 0, sizeof cs);
-    for (int b = 0; b < nb; b++) { /* one pass over the bins: the base block once, one Y column per tau */
+    for (int b = 0; b < z->nbins; b++) { /* one pass over the bins: the base block once, one Y column per tau */
+        if (z->bb[b]) continue;
         const double tb = z->tb[b], x[3] = {tb - ta, (gb_k4(tb) - ta4) * 1e-9, z->rb[b]}, y = z->ub[b];
         for (int r = 0; r < 3; r++) {
             for (int c = r; c < 3; c++) bs.g[r][c] += x[r] * x[c];
@@ -557,6 +590,7 @@ bool aaz_gb_metric(const aaz_gb_zone_t *z, double *metric_out)
     if (!z || !z->cfg_ok) return false;
     if (z->bad) return true; /* a NaN sample disabled the model: headroom is gone (NaN metric), the climb ends at the last finite reading */
     if (!z->fit.ok || z->rn < z->win_n) return false;
+    if (z->rheld > 0) return false; /* tcdrop MED-3: a held slot is in the window: no metric, the caller falls back to detector (i) */
     const int w = z->win_n, j = z->fit.tau_idx;
     double uc = 0.0, yc = 0.0, tm = 0.0, sxt = 0.0;
     const double xm = 0.5 * (w - 1);

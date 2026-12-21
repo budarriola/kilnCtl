@@ -53,6 +53,9 @@ void fx_set_template(const sfe_cfg_t *tmpl, float max_temp_c, float max_ramp_c_p
 /* Optional (tube study): rewrites the reading the engine's snapshot carries for zone z (NULL = the executor's own reading). */
 typedef float (*fx_snap_reading_hook_t)(int zone, float reading_c);
 extern fx_snap_reading_hook_t g_fx_snap_reading_hook;
+/* Optional (tube study, tcdrop): called last on every snapshot the engine takes, may rewrite readings and set reading_valid / reading_held. */
+typedef void (*fx_snap_post_hook_t)(profile_exec_at_snapshot_t *snap);
+extern fx_snap_post_hook_t g_fx_snap_post_hook;
 const profile_exec_at_cfg_t *fx_last_cfg(void);
 const profile_t *fx_last_prof(void);
 int fx_halt_calls(void);

@@ -168,6 +168,17 @@ typedef void (*sfe_trace_cb)(void *ctx, float t_s, const float setpoint_c[SFE_MA
  * a TC fault that rewrites the reading). NULL = the reading unchanged (the default, bit-identical). */
 typedef float (*sfe_reading_hook_t)(void *ctx, int zone, float reading_c, float dt_s);
 
+/* tcdrop: the answer of a zone gate (see sfe_cfg_t::zone_gate). */
+typedef struct {
+    bool  override;      /* use `duty` for this zone this tick instead of feedforward + PID */
+    float duty;
+    bool  hold_lock;     /* the zone holds the ramp lock this tick (production: !sensor_ok, unless the zone is in ride-through) */
+    bool  reseed;        /* bumpless PID re-seed at reseed_duty before this tick's PID (ridethru_recovery_tick) */
+    float reseed_duty;
+    bool  rt;            /* the zone is in ride-through this tick (s_exec.zones[].rt_active: the real arrival gate and ramp assist skip it, the ramp lock ignores it) */
+    bool  rederive;      /* only re-base the PID derivative (pid_reseed_derivative: the zone's reading came back after an outage too short to ride through) */
+} sfe_gate_t;
+
 typedef struct {
     sim_kiln_cfg_t plant;        /* zone_count 1..3 */
     sfe_zone_t     zone[SFE_MAX_ZONES];
@@ -233,6 +244,16 @@ typedef struct {
     void          *trace_ctx;
     sfe_reading_hook_t reading_hook; /* NULL = none (see the typedef) */
     void          *reading_hook_ctx;
+    /* tcdrop: called once per tick with every zone's reading after the per-zone reading_hook, before any metric or controller sees them (so a cross-zone rule can see all zones together); may rewrite q[] (NaN = invalid). NULL = none. */
+    void         (*readings_post)(void *ctx, float *q, int nz, float dt_s);
+    void          *readings_post_ctx;
+    /* tcdrop (thermocouple drop study): a reading hook may return NaN = "this zone's reading is INVALID this tick" (an open circuit, a fault bit,
+     * an age-expired sample). The metrics and the lag filter hold/reset exactly as profile_executor.c does (tc_lag_comp_step valid=false); the
+     * controller consults zone_gate at the top of every zone's stage 2 with the invalid flag of the reading it would control on, and the gate
+     * may replace the zone's duty (override: no feedforward, no PID this tick), hold the ramp lock (hold_lock), or request a bumpless re-seed
+     * (reseed at reseed_duty, as ridethru_recovery_tick). NULL = none (bit-identical). */
+    void (*zone_gate)(void *ctx, int zone, bool invalid, const float duty_out[SFE_MAX_ZONES], sfe_gate_t *gate);
+    void          *zone_gate_ctx;
 } sfe_cfg_t;
 
 typedef struct {
@@ -328,8 +349,9 @@ typedef struct {
      * should score) and the sheath lead (controller reading minus measured, 0 at tau 0). The trace callback's reading_c is the identification series:
      * the measured one, or the compensated one in tc_ident_legacy mode. */
     bool  meas_valid;
-    float meas_c[SFE_MAX_ZONES];
+    float meas_c[SFE_MAX_ZONES];     /* NaN for a zone whose reading is invalid this tick (tcdrop) */
     float lead_c[SFE_MAX_ZONES];
+    bool  meas_invalid[SFE_MAX_ZONES];
 } sfe_tick_info_t;
 const sfe_tick_info_t *sfe_tick_info(void);
 

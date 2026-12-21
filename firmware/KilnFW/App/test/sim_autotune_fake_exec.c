@@ -167,6 +167,7 @@ bool profile_executor_at_set_rate(float r)
 }
 
 fx_snap_reading_hook_t g_fx_snap_reading_hook;
+fx_snap_post_hook_t g_fx_snap_post_hook;
 
 bool profile_executor_at_snapshot(profile_exec_at_snapshot_t *out)
 {
@@ -201,6 +202,7 @@ bool profile_executor_at_snapshot(profile_exec_at_snapshot_t *out)
         out->zone[z].kprime_c_per_s = fx.s ? sfe_kprime(fx.s, z) : 0.0f;
         out->zone[z].l_meas_s = fx.s ? sfe_l_meas(fx.s, z) : 0.0f;
     }
+    if (g_fx_snap_post_hook) g_fx_snap_post_hook(out);
     fx.ticks = 0;
     memset(fx.on_ticks, 0, sizeof(fx.on_ticks));
     return true;

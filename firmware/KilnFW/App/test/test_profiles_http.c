@@ -694,7 +694,7 @@ esp_err_t firing_stats_erase(uint8_t profile_id)
 // refuse to delete the slot the executor is currently running/paused on.
 // Defaults to IDLE (nothing running); tests that need a "delete refused"
 // case set g_fake_exec_state/g_fake_exec_profile_id first.
-_Static_assert(sizeof(profile_exec_status_t) == 1792, "profile_exec_status_t size (1768 B with the ct_drift mask; 1752 B before WP7b added the witness anchoring/pin/cone-set snapshot fields; comments across drivers/ cite ~1752 B)");
+_Static_assert(sizeof(profile_exec_status_t) == 1800, "profile_exec_status_t size (1800 B with coolend + tcdrop per-zone fields; 1792 each alone; 1768 B with the ct_drift mask; 1752 B before WP7b added the witness anchoring/pin/cone-set snapshot fields; comments across drivers/ cite ~1752 B)");
 static profile_exec_state_t g_fake_exec_state = PROFILE_EXEC_IDLE;
 static uint8_t              g_fake_exec_profile_id = 0xFF;
 void profile_executor_get_status(profile_exec_status_t *out)

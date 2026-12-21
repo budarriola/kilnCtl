@@ -376,7 +376,9 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t 
      * window never completed -- confirmed on the bench: readings moved every
      * single second for 6 minutes straight. See FROZEN_EPS_C's own comment
      * above for the exact value and why. */
-    if (in->commanded_duty > 0.0f) {
+    if (in->reading_held) {
+        /* tcdrop L5: a held value is constant by construction: the frozen timer neither advances nor restarts on it */
+    } else if (in->commanded_duty > 0.0f) {
         if (!state->frozen_window_active || fabsf(in->measurement_c - state->frozen_last_c) > effective_f(cfg->frozen_eps_c, FROZEN_EPS_C)) {
             state->frozen_window_active = true;
             state->frozen_last_c = in->measurement_c;
@@ -710,6 +712,8 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t 
          *    down. The absolute margin stays the hard backstop in every case. */
         const float off_settle_s = effective_f(cfg->off_settle_s, OFF_SETTLE_S);
         if (!state->off_window_active) {
+            /* tcdrop LOW 4: no baseline on a held tick (a held value can sit above the true reading and hide a rise): the window starts on the next live tick */
+            if (!in->reading_held) {
             float resp = in->response_time_s;
             float want_s = (isfinite(resp) && resp > 0.0f) ? 2.0f * resp : 0.0f;
             if (want_s < GUARD3_UNKNOWN_SETTLE_S) {
@@ -745,6 +749,7 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t 
             state->ct_stale_s = 0.0f;
             state->runaway_rate_baseline_valid = false;
             state->runaway_prev_rate_valid = false;
+            }
         } else {
             state->off_window_elapsed_s += in->dt_s;
             if (guard3_ct_step(state, in)) return true;
@@ -780,15 +785,21 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t 
             if (state->off_window_elapsed_s >= state->runaway_rate_settle_s) {
                 /* Re-baseline once at the end of the rate settle (see the 2026-08-12 false positive: rise and
                  * elapsed time must cover the same interval). The margin keeps the ORIGINAL baseline. */
+                /* tcdrop M1: a rate window is defined by LIVE end points: it starts on a live tick and ends on the first live tick at least the window length later (the rate uses the
+                 * real elapsed time); a held tick in between does not matter and a deferral never resets runaway_prev_rate_valid. */
                 if (!state->runaway_rate_baseline_valid) {
-                    state->runaway_rate_baseline_valid = true;
-                    state->runaway_rate_baseline_c = in->measurement_c;
-                    state->runaway_rate_elapsed_s = 0.0f;
-                    state->runaway_prev_rate_valid = false;
+                    if (!in->reading_held) {
+                        state->runaway_rate_baseline_valid = true;
+                        state->runaway_rate_baseline_c = in->measurement_c;
+                        /* tcdrop LOW2: the held-tick start check here and the end check at the window-close test are behaviourally redundant (negtest: removing either is not caught: the first window never trips, and phase-locked window ends cancel); kept for intent, not pinned by a test */
+                        state->runaway_rate_elapsed_s = 0.0f;
+                        state->runaway_prev_rate_valid = false;
+                    }
                 } else {
                     state->runaway_rate_elapsed_s += in->dt_s;
                 }
-                if (state->runaway_rate_elapsed_s >= GUARD3_RATE_WINDOW_S) {
+                if (state->runaway_rate_baseline_valid && state->runaway_rate_elapsed_s >= GUARD3_RATE_WINDOW_S && !in->reading_held) {
+                    {
                     float rate = (in->measurement_c - state->runaway_rate_baseline_c) /
                                  (state->runaway_rate_elapsed_s / 60.0f);
                     bool decaying = state->runaway_prev_rate_valid && rate < GUARD3_DECAY_KEEP * state->runaway_prev_rate_c_per_min;
@@ -810,6 +821,7 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t 
                              "heat commanded off %.0fs but temperature rose %.1fC (rate %.2fC/min) -- possible welded relay",
                              (double)tripped_s, (double)delta, (double)rate);
                         return true;
+                    }
                     }
                 }
             }

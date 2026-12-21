@@ -175,6 +175,8 @@ static void autotune_engine_tick_locked_impl(const ThermoChannelSnapshot *pre_lo
 
     float raw_c = NAN;
     bool sensor_ok = false;
+    bool tick_held = false; /* tcdrop M4: the tested zone's reading this tick is a held (last trusted) value: valid for the guards and control, never identification */
+    s_at.tick_held_ch = 0u;
     /* Cold-junction reference for this tick's tested-zone channel, captured
      * alongside the TC reading below -- used ONLY to set s_at.step_ambient_c
      * at the SETTLING->STEPPING transition (see that transition's own
@@ -253,6 +255,8 @@ static void autotune_engine_tick_locked_impl(const ThermoChannelSnapshot *pre_lo
         bool combined_valid = false;
         float combined_c = thermo_combine(pre_lock_snap->raw_c, pre_lock_snap->ok,
                                            THERMO_SNAPSHOT_CHANNELS, tmask, &combined_valid);
+        for (uint8_t hc = 0; hc < THERMO_SNAPSHOT_CHANNELS; hc++) tick_held = tick_held || ((tmask & (1u << hc)) != 0u && pre_lock_snap->held[hc]);
+        for (uint8_t hc = 0; hc < THERMO_SNAPSHOT_CHANNELS && hc < 8u; hc++) if (pre_lock_snap->held[hc]) s_at.tick_held_ch |= (uint8_t)(1u << hc);
         raw_by_zone[s_at.zone_index] = combined_c;
         ok_by_zone[s_at.zone_index] = combined_valid;
         raw_c = combined_c;
@@ -484,8 +488,14 @@ static void autotune_engine_tick_locked_impl(const ThermoChannelSnapshot *pre_lo
      * comment) already tolerates. */
     float step_test_guard_headroom_c = autotune_scale_threshold_c(STEP_TEST_GUARD_HEADROOM_C, s_at.probe_k_rough);
 
+    /* tcdrop LOW 5: the zone's reading is a held value this tick: guard 7 pauses and guard 3's rate windows end on live ticks, as in the executor */
+    uint8_t at_zone_tc_mask = 0u;
+    (void)zones_config_get_thermo_mask(s_at.zone_index, &at_zone_tc_mask);
+    const bool at_reading_held = sensor_ok && (at_zone_tc_mask & s_at.tick_held_ch) != 0u;
+
     thermal_guard_input_t gin = {
         .sensor_ok = sensor_ok,
+        .reading_held = at_reading_held,
         .measurement_c = raw_c,
         .natural_cool_rate_c_per_min = thermal_guard_natural_cool_rate(raw_c, AUTOTUNE_FALLBACK_AMBIENT_C, 0.0f), /* g4cool: no model here: the slowest assumed tau */
         /* guard 2 overshoot exemption compares in the calibrated frame (setpoint_c is calibrated) */
@@ -727,7 +737,7 @@ static void autotune_engine_tick_locked_impl(const ThermoChannelSnapshot *pre_lo
         if (at_ticks_to_s(now - s_at.last_sample_tick) >= AUTOTUNE_ENGINE_SAMPLE_PERIOD_S) {
             /* A0b: the rest window is sampled like the step so its LS slope and noise can be measured. */
             s_at.last_sample_tick = now;
-            if (s_at.actual_valid) record_trace_sample(raw_by_zone, ok_by_zone);
+            if (s_at.actual_valid) record_trace_sample(raw_by_zone, ok_by_zone); /* tcdrop H1: a held sample keeps its slot (sentinel) so the time axis is not squeezed */
         }
         if (autotune_rest_ready_locked()) {
             autotune_rest_measure_noise_locked(); /* before the trace restarts: the rest sigma sizes onset/spread */
@@ -803,7 +813,7 @@ static void autotune_engine_tick_locked_impl(const ThermoChannelSnapshot *pre_lo
              * momentary bad read of their own, so a single dropped reading
              * on a non-tested zone can't shift its trace out of alignment
              * with the tested zone's t_s. */
-            if (s_at.actual_valid) {
+            if (s_at.actual_valid) { /* tcdrop H1: a held sample keeps its slot, written as the invalid sentinel (time is the index) */
                 record_trace_sample(raw_by_zone, ok_by_zone);
             }
 
@@ -881,6 +891,8 @@ static void autotune_engine_tick_locked_impl(const ThermoChannelSnapshot *pre_lo
             s_at.trace_count = 0;
             s_at.relay_cycles_seen = 0;
             s_at.relay_last_edge_s = 0.0f; /* the cycling phase's own clock starts here */
+            s_at.relay_cycle_held = false;
+            s_at.relay_cyc_trace_start = 0u;
             s_at.relay_u_acc = s_at.relay_u_n = 0u;
             for (uint8_t z = 0; z < MAX31856_CHANNEL_COUNT; z++) {
                 s_at.zone_last_valid_c[z] = ok_by_zone[z] ? zones_config_apply_cal(z, raw_by_zone[z]) : NAN;
@@ -894,6 +906,19 @@ static void autotune_engine_tick_locked_impl(const ThermoChannelSnapshot *pre_lo
          * completes its last cycle on the same tick the budget expires is
          * treated as the success it is. */
         if (relay_edge && s_at.relay_cycles_seen < UINT16_MAX) {
+            if (s_at.relay_cycle_held) {
+                /* tcdrop M4: the cycle that just ended contained a held (not measured) reading: it is not used. The trace goes back to the
+                 * cycle's first sample, the cycle is not counted, so the run measures another one in its place. */
+                if (s_at.relay_cyc_trace_start <= s_at.trace_count) s_at.trace_count = s_at.relay_cyc_trace_start;
+                if (s_at.relay_cycles_discarded < 255u) s_at.relay_cycles_discarded++;
+                s_at.relay_cycle_held = false;
+                s_at.relay_last_edge_s = relay_trace_clock_s(now);
+                s_at.relay_sum_t = s_at.relay_sum_u = 0.0f;
+                s_at.relay_sum_n = 0u;
+                s_at.relay_u_acc = s_at.relay_u_n = 0u;
+                ESP_LOGW(AT_TAG, "autotune zone %u: relay cycle discarded (a thermocouple reading was held during it)", s_at.zone_index);
+            } else {
+            s_at.relay_cyc_trace_start = s_at.trace_count;
             s_at.relay_cycles_seen++;
             if (s_at.relay_sum_n > 0u) { /* C2: close the whole cycle that just ended */
                 const unsigned slot = s_at.relay_cycles_closed % 4u;
@@ -909,9 +934,11 @@ static void autotune_engine_tick_locked_impl(const ThermoChannelSnapshot *pre_lo
             s_at.relay_sum_n = 0u;
             ESP_LOGI(AT_TAG, "autotune zone %u: relay cycle %u of %u complete", s_at.zone_index,
                      (unsigned)s_at.relay_cycles_seen, (unsigned)AUTOTUNE_RELAY_TARGET_CYCLES);
+            }
         }
 
-        if (s_at.actual_valid) {
+        if (tick_held && s_at.state == AUTOTUNE_ENGINE_RELAY_CYCLING) s_at.relay_cycle_held = true; /* tcdrop M4: the cycle in progress is not used */
+        if (s_at.actual_valid && !tick_held) {
             /* C2: per-tick sums for the whole-cycle means. The duty summed is what the heater ACTUALLY
              * received (the relay state autotune_apply_relay() was handed: 0 or 1), not the commanded
              * branch duty -- heater_output's minimum-on floor turns the 0.15 low branch into 0, so the
@@ -922,7 +949,7 @@ static void autotune_engine_tick_locked_impl(const ThermoChannelSnapshot *pre_lo
             s_at.relay_sum_n++;
         }
 
-        if (at_ticks_to_s(now - s_at.last_sample_tick) >= AUTOTUNE_ENGINE_SAMPLE_PERIOD_S && s_at.actual_valid) {
+        if (at_ticks_to_s(now - s_at.last_sample_tick) >= AUTOTUNE_ENGINE_SAMPLE_PERIOD_S && s_at.actual_valid && !tick_held) {
             /* A sample due on a tick with no valid reading is NOT consumed: it stays due and is taken on the
              * next valid tick, so sample i keeps its place on the trace clock (the sample after a gap covers the
              * on-ticks since the previous sample, normalised by their count). The clock is anchored: last_sample_tick
@@ -949,7 +976,7 @@ static void autotune_engine_tick_locked_impl(const ThermoChannelSnapshot *pre_lo
         }
         /* After the sample block: this tick's relay state belongs to the NEXT sample interval (the sample taken
          * above sits at the end of the interval whose ticks were counted before it). */
-        if (s_at.actual_valid) {
+        if (s_at.actual_valid && !tick_held) {
             if (s_at.relay_u_n < UINT16_MAX) s_at.relay_u_n++;
             if (want_relay_on && s_at.relay_u_acc < UINT16_MAX) s_at.relay_u_acc++;
         }
@@ -1674,6 +1701,9 @@ bool autotune_begin_run_locked(uint8_t zone_index, char *err_msg, size_t err_cap
     s_at.relay_sum_t = s_at.relay_sum_u = 0.0f;
     s_at.relay_sum_n = 0u;
     s_at.relay_cycles_closed = 0u;
+    s_at.relay_cycle_held = false;
+    s_at.relay_cycles_discarded = 0u;
+    s_at.relay_cyc_trace_start = 0u;
     memset(&s_at.relay_ring, 0, sizeof(s_at.relay_ring));
     memset(s_at.relay_cyc_start_s, 0, sizeof(s_at.relay_cyc_start_s));
     memset(s_at.relay_cyc_end_s, 0, sizeof(s_at.relay_cyc_end_s));
@@ -1822,6 +1852,7 @@ bool autotune_begin_run_locked(uint8_t zone_index, char *err_msg, size_t err_cap
      * AUTOTUNE_ENGINE_WHOLE_RUN_MAX_DURATION_S's own comment. */
     s_at.run_start_tick = now;
     /* Lock stays held -- caller sets method, method-specific fields, state. */
+    tc_hold_bank_reset(); /* tcdrop: a run starts with a full hold allowance and no trusted value */
     return true;
 }
 

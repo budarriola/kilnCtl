@@ -86,7 +86,7 @@ void autotune_finalize_fit(void)
         ESP_LOGW(AT_TAG, "autotune zone %u: %s", s_at.zone_index, s_at.abort_reason);
         return;
     }
-    s_at.model = pid_autotune_fit_fopdt(scratch, s_at.trace_count, baseline_c, s_at.step_duty);
+    s_at.model = pid_autotune_fit_fopdt(scratch, (int)autotune_compact_trace(scratch, s_at.trace_count), baseline_c, s_at.step_duty);
     free(scratch);
     if (!s_at.model.valid) {
         force_relays_off();
@@ -381,7 +381,7 @@ void autotune_finalize_fit(void)
                      s_at.zone_index, j);
             continue;
         }
-        fopdt_model_t m = pid_autotune_fit_fopdt(peer, s_at.trace_count, s_at.zone_baseline_c[j], s_at.step_duty);
+        fopdt_model_t m = pid_autotune_fit_fopdt(peer, (int)autotune_compact_trace(peer, s_at.trace_count), s_at.zone_baseline_c[j], s_at.step_duty);
         free(peer);
         cell->model = m;
         cell->valid = m.valid;
@@ -783,7 +783,7 @@ void handle_probe_done_locked(void)
         ESP_LOGW(AT_TAG, "autotune zone %u: %s", s_at.zone_index, s_at.abort_reason);
         return;
     }
-    fopdt_model_t probe = pid_autotune_fit_fopdt(scratch, s_at.trace_count, baseline_c, s_at.step_duty);
+    fopdt_model_t probe = pid_autotune_fit_fopdt(scratch, (int)autotune_compact_trace(scratch, s_at.trace_count), baseline_c, s_at.step_duty);
     free(scratch);
     if (!probe.valid) {
         force_relays_off();
@@ -953,8 +953,11 @@ void record_trace_sample(const float *raw_by_zone, const bool *ok_by_zone)
         return;
     }
     for (uint8_t z = 0; z < MAX31856_CHANNEL_COUNT; z++) {
-        float c = ok_by_zone[z] ? zones_config_apply_cal(z, raw_by_zone[z]) : s_at.zone_last_valid_c[z];
-        if (ok_by_zone[z]) s_at.zone_last_valid_c[z] = c;
+        uint8_t zm = 0u;
+        zones_config_get_thermo_mask(z, &zm);
+        const bool zone_held = (zm & s_at.tick_held_ch) != 0u; /* tcdrop H1/L2: a held reading is not a measurement: its slot stays, as the sentinel */
+        float c = (ok_by_zone[z] && !zone_held) ? zones_config_apply_cal(z, raw_by_zone[z]) : (zone_held ? NAN : s_at.zone_last_valid_c[z]);
+        if (ok_by_zone[z] && !zone_held) s_at.zone_last_valid_c[z] = c;
         /* Packed: t is implicit in the index (see autotune_engine.h),
          * temperature is 0.1degC. */
         int16_t dc;
@@ -1073,7 +1076,7 @@ AUTOTUNE_STEP_NOINLINE static bool autotune_settle_confirm_fit_locked(void)
 {
     autotune_sample_t *scratch = autotune_unpack_zone_trace(s_at.zone_index, s_at.trace_count);
     if (!scratch) return false; /* OOM: not settled, the budget remains the backstop */
-    fopdt_model_t fit = pid_autotune_fit_fopdt(scratch, s_at.trace_count, s_at.zone_baseline_c[s_at.zone_index],
+    fopdt_model_t fit = pid_autotune_fit_fopdt(scratch, (int)autotune_compact_trace(scratch, s_at.trace_count), s_at.zone_baseline_c[s_at.zone_index],
                                                s_at.step_duty);
     free(scratch);
     if (!fit.valid) return false;
@@ -1279,7 +1282,7 @@ bool probe_gain_converged_locked(void)
         return false; /* OOM -- treat as not-yet-converged, the whole-run/phase budgets remain the backstop */
     }
     float baseline_c = s_at.zone_baseline_c[s_at.zone_index];
-    fopdt_model_t fit = pid_autotune_fit_fopdt(scratch, s_at.trace_count, baseline_c, s_at.step_duty);
+    fopdt_model_t fit = pid_autotune_fit_fopdt(scratch, (int)autotune_compact_trace(scratch, s_at.trace_count), baseline_c, s_at.step_duty);
     free(scratch);
     if (!fit.valid || !(fit.k_gain_c_per_duty > 0.0f)) {
         s_at.probe_stable_checks = 0u;

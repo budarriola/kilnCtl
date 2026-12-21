@@ -315,6 +315,19 @@ autotune_sample_t *autotune_unpack_zone_trace(uint8_t zone, size_t count)
     return out;
 }
 
+/* tcdrop MED-2: the step fit reads (t_s, measurement_c) rows and cannot read the held-sample sentinel (NaN). Drops the NaN rows in place, keeping every
+ * surviving row's own explicit time, so the time axis stays true; returns the compacted count. No extra stack or RAM. */
+size_t autotune_compact_trace(autotune_sample_t *s, size_t n)
+{
+    size_t o = 0;
+    for (size_t i = 0; i < n; i++) {
+        if (!isfinite(s[i].measurement_c)) continue;
+        if (o != i) s[o] = s[i];
+        o++;
+    }
+    return o;
+}
+
 /* SL3-R2 A2: watchdog variant. The guard-9 task must never block on s_at.lock (the start path holds it
  * across a long section). Returns true if no autotune is running or the abort was applied; false if the
  * lock was not obtained within timeout_ms (caller retries next tick). */

@@ -31,6 +31,7 @@
 #include "readiness_http.h" /* readiness_ct_attribution_fact_t -- pure inline header */
 #include "stack_margin.h"
 #include "dram_watch.h"
+#include "tc_reading_hold.h" /* tcdrop M3: reset the hold bank at a sweep start */
 
 /* Bounded settle after the sweep forces relays off, before the CT-map commit: the Pico refuses a
  * durable write while ARMED until its 2 s enable-recent window has passed. Once, this task only. */
@@ -2811,6 +2812,7 @@ zone_sweep_refusal_t zones_current_sweep_start(void)
     s_sweep.nameplate_mismatch_mask = 0;
     s_sweep.nameplate_reason[0] = '\0';
 
+    tc_hold_bank_reset(); /* tcdrop M3: the sweep starts on live readings, never on a held value from before */
     dram_watch_log_task("zone_sweep", "before-create");
     BaseType_t created = dram_watch_task_after(
         "zone_sweep", xTaskCreate(zone_sweep_task, "zone_sweep", 5120, NULL, tskIDLE_PRIORITY + 2, &s_sweep.task));

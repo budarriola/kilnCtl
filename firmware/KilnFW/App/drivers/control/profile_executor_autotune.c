@@ -174,6 +174,7 @@ bool profile_executor_at_snapshot(profile_exec_at_snapshot_t *out)
             out->zone[zi].active = z->active;
             out->zone[zi].faulted = z->faulted;
             out->zone[zi].reading_valid = z->actual_valid;
+            out->zone[zi].reading_held = (s_exec.at_held_mask & (1u << zi)) != 0u;
             out->zone[zi].lagging = (s_exec.ramp_lock_lagging_mask & (1u << zi)) != 0;
             out->zone[zi].lag_sustained = z->lag_sustained;
             out->zone[zi].setpoint_c = zone_commanded_setpoint_c(z, zi);
@@ -184,6 +185,7 @@ bool profile_executor_at_snapshot(profile_exec_at_snapshot_t *out)
             out->zone[zi].l_meas_s = s_exec.at_bp[zi].enabled ? s_exec.at_bp[zi].bp.resp.l_meas_s : 0.0f;
         }
         memset(s_exec.at_on_ticks, 0, sizeof(s_exec.at_on_ticks));
+        s_exec.at_held_mask = 0;
         s_exec.at_ticks = 0;
         s_exec.at_last_snap_tick = xTaskGetTickCount();
     }

@@ -69,5 +69,29 @@ assert(/rcCtMask = st \? \(st\.ct_drift \| 0\) : 0; rcCtMeans = st && st\.ct_dri
 assert(!/rcCtCur/.test(SRC), 'the live /api/status current is not used for the notice');
 assert(/document\.getElementById\('runCard'\)\.hidden = !\(m\.show \|\| rcMsg \|\| rcNotice \|\| ctd\);/.test(SRC), 'the run card shows for the notice alone');
 
+
+// tcdrop: the reading-dropout notice. "tc_drops" = held events this run per zone, "tc_drop_s" = the longest, seconds. Shown from 1 event on; advice only.
+const tcl = (n, s, names, f) => { ctx.tn_ = n; ctx.ts_ = s; ctx.tnm = names || ZONES; ctx.tf_ = f | 0; ctx.zonesCache.zones = ctx.tnm; return vm.runInContext('tcDropLine(tn_, ts_, tnm, tf_)', ctx); };
+assert(tcl([0, 0, 0], [0, 0, 0]) === '' && tcl(null, null) === '', 'tcdrop: no events, no line');
+assert(tcl([0, 3, 0], [0, 11, 0]) === 'Zone Bottom thermocouple reading dropped out 3 times this run (longest 11 s). Check its connector.', 'tcdrop: exact wording');
+assert(tcl([1, 0, 0], [2, 0, 0]).indexOf('dropped out 1 time this run (longest 2 s)') > 0, 'tcdrop: one event is singular');
+assert(tcl([0, 0, 2], [0, 0, 4]).indexOf('Zone 3 thermocouple') === 0, 'tcdrop: an unnamed zone is shown by its number');
+assert(tcl([1, 0, 5], [2, 0, 9]).split('Check its connector.').length === 3, 'tcdrop: two zones, two sentences');
+assert(tcl([1], [2], [{ name: 'A&B <x>' }]).indexOf('Zone A&amp;B &lt;x&gt; thermocouple') === 0, 'tcdrop: names are escaped');
+assert(tcl([0, 2, 0], [0, 7, 0], null, 2) === 'Zone Bottom thermocouple reading dropped 2 times this run (longest 7 s). Check its connector.', 'tcdrop: a fast-fall event says "reading dropped"');
+assert(tcl([1, 2, 0], [3, 7, 0], null, 2).indexOf('Zone Top thermocouple reading dropped out 1 time') === 0 && tcl([1, 2, 0], [3, 7, 0], null, 2).indexOf('Zone Bottom thermocouple reading dropped 2 times') > 0, 'tcdrop: a zone without a fall keeps "dropped out" next to one with a fall');
+const heldTag = (st, zi) => { ctx.ht_ = st; ctx.hz_ = zi; return vm.runInContext('tcHeldTag(ht_, hz_)', ctx); };
+assert(heldTag({ tc_held: 2 }, 1).indexOf('(held)') > 0 && heldTag({ tc_held: 2 }, 0) === '' && heldTag({}, 1) === '' && heldTag(null, 1) === '' && heldTag({ tc_held: 3 }, null) === '', 'tcdrop: the (held) tag shows only on a zone whose bit is set');
+assert(/label \+ tcHeldTag\(st, zi\) \+ '<\/span><span class="temp">'/.test(SRC) && /zoneName\(zi\) \+ '<\/span>' \+ tcHeldTag\(st, zi\)/.test(SRC), 'tcdrop: both the channel tile and the J7 tile carry the held tag');
+assert(SRC.indexOf('rcTcdF = st ? (st.tc_fall | 0) : 0;') > 0, 'tcdrop: the poll feeds tc_fall');
+ctx.zonesCache.zones = ZONES;
+vm.runInContext('rcCtMask = 0; rcCtMeans = null; rcTcdN = [2, 0, 0]; rcTcdS = [7, 0, 0]; runCardRender();', ctx);
+assert(els.runCard.hidden === false && els.runCardCtDrift.innerHTML.indexOf('Zone Top thermocouple reading dropped out 2 times') === 0, 'tcdrop: the card shows for the notice alone (also idle)');
+vm.runInContext('rcCtMask = 1; rcCtMeans = [13, 0, 0]; runCardRender();', ctx);
+assert(els.runCardCtDrift.innerHTML.indexOf('Zone Top draws 13.0 A') === 0 && els.runCardCtDrift.innerHTML.indexOf('dropped out 2 times') > 0, 'tcdrop: both notices can show together');
+vm.runInContext('rcCtMask = 0; rcCtMeans = null; rcTcdN = null; rcTcdS = null; runCardRender();', ctx);
+assert(els.runCard.hidden === true, 'tcdrop: cleared when the status carries no events');
+assert(/rcTcdN = st && st\.tc_drops \? st\.tc_drops : null; rcTcdS = st && st\.tc_drop_s \? st\.tc_drop_s : null;/.test(SRC), 'tcdrop: renderExec feeds the arrays with no idle zeroing');
+
 console.log('\n' + passed + ' passed, ' + failed + ' failed');
 process.exit(failed > 0 ? 1 : 0);

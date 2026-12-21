@@ -291,6 +291,24 @@ void run_test_tc_lag_comp(void)
 {
     TEST_SECTION("tc_lag_comp");
 
+    /* tcdrop LOW 4: a held tick freezes the filter (no rate from a repeated value); the next live tick's rate spans the held time */
+    {
+        tc_lag_comp_state_t st;
+        memset(&st, 0, sizeof(st));
+        float m = 100.0f;
+        for (int i = 0; i < 400; i++, m += 0.3f) (void)tc_lag_comp_step(&st, 60.0f, m, true, 1.0f, NULL);
+        const float corr0 = st.corr_c;
+        TEST_CHECK(corr0 > 5.0f, "setup: a 0.3 C/s ramp on a 60 s tube has a clear lead correction (below the correction clamp)");
+        const float held_m = m - 1.0f;
+        float est = 0.0f;
+        for (int i = 0; i < 4; i++) est = tc_lag_comp_hold(&st, held_m, 1.0f);
+        TEST_CHECK(fabsf(st.corr_c - corr0) < 1e-6f && fabsf(est - (held_m + corr0)) < 1e-4f, "held ticks keep the correction and the filter state (the estimate carries on)");
+        m += 4.0f * 0.3f;
+        bool rst = false;
+        (void)tc_lag_comp_step(&st, 60.0f, m, true, 1.0f, &rst);
+        TEST_CHECK(!rst && fabsf(st.corr_c - corr0) < 0.002f * corr0, "the next live tick's rate spans the held time: the correction is still the ramp's, not collapsed by 4 zero-rate samples");
+    }
+
     /* tau 0: exact passthrough, correction stays 0, never primes. */
     {
         tc_lag_comp_state_t st;

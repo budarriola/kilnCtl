@@ -65,7 +65,8 @@ AT_BP_NOINLINE void at_bp_pre_tick(zone_runtime_t *z, uint8_t zi, bool sensor_ok
      * reading is the one that tick's heating produced: the same pairing sim_firing_eval makes after its plant step. An
      * invalid reading goes in as NaN (the module taints the block and skips the tick); a held ramp lock taints it too. */
     if (s_exec.at_bp[zi].primed) { /* l_meas is timed at AT_BP_NOMINAL_DT_S (the nominal tick, same as k') */
-        const float q = (sensor_ok && z->actual_valid) ? z->actual_cal_c : NAN; /* A1: measured temperature, not the lag-compensated control value */
+        const float q = (sensor_ok && z->actual_valid && !z->tc_held) ? z->actual_cal_c : NAN; /* tcdrop M2: a held sample is NaN to boot_pi (l_meas, k_est) */
+        /* A1: measured temperature, not the lag-compensated control value */
         const unsigned r = at_bp_wire_tick(&s_exec.at_bp[zi].bp, z, zi, q, z->relay_commanded_on, z->duty,
                                            s_exec.ramp_lock_held, AT_BP_NOMINAL_DT_S, s_exec.ambient_c);
         if (r & BOOT_PI_R_GAINS) { /* the engine and a reload read the gains this run is using */

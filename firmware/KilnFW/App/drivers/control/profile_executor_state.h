@@ -405,6 +405,12 @@ typedef struct {
     uint8_t  witness_placed_mask;  /* zones with a placed set */
     uint8_t  ct_norm_drift_mask;   /* ctnormdrift: zones whose measured on-current differs from the stored normal_current_a (advice only; kept after the run ends, until the next start) */
     float    ct_norm_drift_a[MAX31856_CHANNEL_COUNT]; /* ctnormdrift: the window mean current behind each set bit (0 when clear) */
+    /* tcdrop: per zone, thermocouple reading dropouts this run (held events, tc_reading_hold.h) and the longest one, seconds. Advice only; independent of the
+     * state (kept after the run ends until the next start). Nothing in start, control or guard paths reads these (test_tc_drop_notice_never_gates). */
+    uint16_t tc_drop_n[MAX31856_CHANNEL_COUNT];
+    uint16_t tc_drop_s[MAX31856_CHANNEL_COUNT];
+    uint8_t  tc_held_mask;   /* tcdrop L6: zones whose thermocouple reading is being held right now (RUNNING only) */
+    uint8_t  tc_fall_mask;   /* tcdrop L6: zones that had a fast-fall episode this run (the notice says "reading dropped", else "dropped out") */
     uint8_t  witness_observed_mask;
     int16_t  witness_scheduled_dwell_min;
     int16_t  witness_added_min;

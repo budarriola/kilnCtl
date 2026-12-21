@@ -5,6 +5,9 @@
 
 #include "sim_backend.h"
 #include "thermo_combine.h"
+#include "tc_reading_hold.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 #include "../common/uart_task_ids.h" /* SAFETY_FLAG_TEMP_VALID / _TC_NOT_INSTALLED / _TC_INJECTED */
 #include "../persist/zones_thermo_mask.h" /* THERMO_MASK_SAFETY_TC */
 
@@ -89,12 +92,13 @@ bool thermo_channel_cal_applies(uint8_t channel, uint8_t zone_thermo_mask)
     return channel < 8u && zone_thermo_mask == (uint8_t)(1u << channel);
 }
 
-void thermo_channels_read(MAX31856BusClass *bus, ThermoChannelSnapshot *out)
+void thermo_channels_read_live(MAX31856BusClass *bus, ThermoChannelSnapshot *out)
 {
     for (uint8_t ci = 0; ci < THERMO_SNAPSHOT_CHANNELS; ci++) {
         out->raw_c[ci] = NAN;
         out->ok[ci] = false;
         out->cj_c[ci] = NAN;
+        out->held[ci] = false;
     }
     /* Virtual channel 3 (J7): a lock-brief copy from the safety link, taken here -- before any
      * caller module lock -- and independent of the MAX31856 bus being usable. */
@@ -124,4 +128,20 @@ void thermo_channels_read(MAX31856BusClass *bus, ThermoChannelSnapshot *out)
             out->cj_c[ci] = readings[i].cj_temperature_c;
         }
     }
+}
+
+/* tcdrop: every reading path takes its snapshot here, so the short last-trusted-value hold (tc_reading_hold.h) sits here once.
+ * The Pico context frame reads its own raw readings (safety_link_frames.c) and is not affected. */
+void thermo_channels_read(MAX31856BusClass *bus, ThermoChannelSnapshot *out)
+{
+    thermo_channels_read_live(bus, out);
+    tc_hold_bank_apply(out->raw_c, out->ok, out->held, THERMO_SNAPSHOT_CHANNELS, (uint32_t)(xTaskGetTickCount() * portTICK_PERIOD_MS));
+}
+
+/* Run-start read: the hold is cleared (no trusted value yet, counters zero) and the start gate sees the LIVE readings, so a
+ * thermocouple that has just dropped can never be masked into a start. */
+void thermo_channels_read_start(MAX31856BusClass *bus, ThermoChannelSnapshot *out)
+{
+    tc_hold_bank_reset();
+    thermo_channels_read_live(bus, out);
 }

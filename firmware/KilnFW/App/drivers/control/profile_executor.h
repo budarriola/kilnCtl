@@ -578,6 +578,7 @@ typedef struct {
         bool active;
         bool faulted;           /* this zone's own guard trip */
         bool reading_valid;
+        bool reading_held;      /* tcdrop: some tick since the previous snapshot read a held (last trusted) value of this zone: identification must not use this sample window */
         bool lagging;           /* ramp-lock lagging bit */
         bool lag_sustained;
         float setpoint_c;       /* shared target_c */

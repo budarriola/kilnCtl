@@ -27,6 +27,7 @@
 #include "relay_cycles.h"
 #include "run_state.h"
 #include "zones_config_accessors.h"
+#include "tc_reading_hold.h"
 
 /* Hand-declared rather than #include "uart_bridge.h" -- same reasoning as
  * relay_cycles.c's/safety_cfg_store.c's identical block: that header pulls
@@ -648,6 +649,13 @@ void profile_executor_get_status(profile_exec_status_t *out)
     /* ctnormdrift: independent of the state on purpose; the notice stays after Stop/DONE until the next run start clears it. */
     out->ct_norm_drift_mask = s_exec.ctn_mask;
     memcpy(out->ct_norm_drift_a, s_exec.ctn_mean_a, sizeof(out->ct_norm_drift_a));
+    for (uint8_t tzi = 0; tzi < MAX31856_CHANNEL_COUNT; tzi++) { /* tcdrop: also independent of the state */
+        uint8_t tcm = 0;
+        (void)zones_config_get_thermo_mask(tzi, &tcm);
+        tc_hold_bank_counters(tcm, &out->tc_drop_n[tzi], &out->tc_drop_s[tzi]);
+        if ((tc_hold_bank_held_mask() & tcm) && s_exec.state == PROFILE_EXEC_RUNNING) out->tc_held_mask = (uint8_t)(out->tc_held_mask | (1u << tzi));
+        if (tc_hold_bank_fall_mask() & tcm) out->tc_fall_mask = (uint8_t)(out->tc_fall_mask | (1u << tzi));
+    }
     if (s_exec.state != PROFILE_EXEC_IDLE) {
         out->profile_id = s_exec.profile_id;
         strncpy(out->profile_name, s_exec.profile.name, sizeof(out->profile_name) - 1);

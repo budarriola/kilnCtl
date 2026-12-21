@@ -218,7 +218,7 @@ static float s_az_start_hot_c; /* the hottest tuned zone's start reading, set by
 static AZ_NOINLINE bool az_check_readings(uint8_t mask, float t_test_c, float *start_c, float *amb_c, char *err_msg, size_t err_cap)
 {
     ThermoChannelSnapshot snap;
-    thermo_channels_read(s_at.thermo_bus, &snap);
+    thermo_channels_read_live(s_at.thermo_bus, &snap); /* tcdrop M3: a start gate reads LIVE (never the hold) */
     float coldest = INFINITY, hottest = -INFINITY;
     float cj_sum = 0.0f;
     unsigned cj_n = 0;
@@ -560,6 +560,7 @@ static AZ_NOINLINE void az_unclaim(void)
 static AZ_NOINLINE bool az_launch(uint8_t mask, float start_c, float amb_c, float t_test_c, float max_ramp, float kiln_max_c, uint32_t zones_gen,
                                   char *err_msg, size_t err_cap)
 {
+    tc_hold_bank_reset(); /* tcdrop M3: the start read (az_check_readings) was live; the run starts with a full hold allowance */
     az_ws_t *w = (az_ws_t *)heap_caps_malloc(sizeof(*w), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     if (!w) {
         if (err_msg) snprintf(err_msg, err_cap, "not enough memory for the all-zones workspace (%u kB)", (unsigned)(sizeof(*w) / 1024u));

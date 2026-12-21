@@ -128,6 +128,7 @@ try {
         (Join-Path $testDir "test_heat_enable.c"),
         (Join-Path $testDir "test_safety_cfg_persist_verdict.c"),
         (Join-Path $testDir "test_thermo_combine.c"),
+        (Join-Path $testDir "test_tc_reading_hold.c"),
         (Join-Path $testDir "test_profile_feasibility.c"),
         (Join-Path $testDir "test_profile_plan_curve.c"),
         # test_wifi_prov.c moved OUT of "main" 2026-09-28 (owner request: AP
@@ -342,6 +343,7 @@ try {
         (Join-Path $driversDir "control/heat_interlock.c"),
         (Join-Path $driversDir "control/heat_enable.c"),
         (Join-Path $driversDir "control/thermo_combine.c"),
+        (Join-Path $driversDir "control/tc_reading_hold.c"),
         (Join-Path $driversDir "control/profile_feasibility.c"),
         (Join-Path $driversDir "ui/ui_page_home_graph.c"),
         (Join-Path $driversDir "ui/ui_page_home_rail.c"),
@@ -1021,7 +1023,7 @@ try {
             # MAX31856 fault-bit filter inline -- link the real object in, same
             # convention as exe4/test_profile_executor_prestart.c's own link of
             # this file for the same helper.
-            "`"$(Join-Path $driversDir 'control/thermo_channel_read.c')`" " +
+            "`"$(Join-Path $driversDir 'control/thermo_channel_read.c')`" `"$(Join-Path $driversDir 'control/tc_reading_hold.c')`" `"$(Join-Path $driversDir 'control/thermal_guard.c')`" " +
             # the sweep's K4 energize binding (zone_sweep_hw_energize_k4) runs the guided-cal glue's sequence.
             "`"$(Join-Path $driversDir 'control/ct_guided_cal_glue.c')`" " +
             "`"$(Join-Path $driversDir 'control/zone_ct_plan.c')`" `"$(Join-Path $driversDir 'safety/ct_param_unstage.c')`" " +
@@ -1246,7 +1248,7 @@ try {
             "`"$(Join-Path $testDir 'unit_pref_fake.c')`" " +
             "`"$(Join-Path $driversDir 'control/pid.c')`" `"$(Join-Path $driversDir 'control/thermal_guard.c')`" `"$(Join-Path $driversDir 'control/tc_lag_comp.c')`" " +
             "`"$(Join-Path $driversDir 'control/heater_output.c')`" `"$(Join-Path $driversDir 'control/ridethru_window.c')`" `"$(Join-Path $driversDir 'control/thermo_combine.c')`" " +
-            "`"$(Join-Path $driversDir 'control/thermo_channel_read.c')`" " +
+            "`"$(Join-Path $driversDir 'control/thermo_channel_read.c')`" `"$(Join-Path $driversDir 'control/tc_reading_hold.c')`" " +
             "`"$(Join-Path $driversDir 'control/heat_enable.c')`" `"$(Join-Path $driversDir 'control/pid_fuzzy.c')`" " +
             "`"$(Join-Path $driversDir 'control/pid_fuzzy_confidence.c')`" " +
             "`"$(Join-Path $driversDir 'common/stack_margin.c')`" `"$(Join-Path $driversDir 'common/startup_faults.c')`" `"$(Join-Path $driversDir 'control/zone_coupling_solve.c')`" " +
@@ -1365,7 +1367,7 @@ try {
             "`"$(Join-Path $testDir 'unit_pref_fake.c')`" `"$(Join-Path $testDir 'sim_plant.c')`" `"$(Join-Path $testDir 'sim_kiln_presets.c')`" " +
             "`"$(Join-Path $driversDir 'control/thermal_guard.c')`" `"$(Join-Path $driversDir 'control/tc_lag_comp.c')`" `"$(Join-Path $driversDir 'control/heater_output.c')`" " +
             "`"$(Join-Path $driversDir 'control/thermo_combine.c')`" `"$(Join-Path $driversDir 'control/pid_autotune.c')`" " +
-            "`"$(Join-Path $driversDir 'control/thermo_channel_read.c')`" " +
+            "`"$(Join-Path $driversDir 'control/thermo_channel_read.c')`" `"$(Join-Path $driversDir 'control/tc_reading_hold.c')`" " +
             "`"$(Join-Path $driversDir 'control/autotune_allzones_ident.c')`" `"$(Join-Path $driversDir 'control/autotune_boot_pi.c')`" " +
             "`"$(Join-Path $driversDir 'control/heat_enable.c')`" `"$(Join-Path $driversDir 'common/stack_margin.c')`" " +
             # Slice 2 (docs/SYSTEM_MODE_GATE.md section 3.6, 2026-09-27):
@@ -2352,7 +2354,7 @@ try {
             "`"$(Join-Path $testDir 'unit_pref_fake.c')`" `"$(Join-Path $testDir 'sim_plant.c')`" `"$(Join-Path $testDir 'sim_kiln_presets.c')`" " +
             "`"$(Join-Path $driversDir 'control/thermal_guard.c')`" `"$(Join-Path $driversDir 'control/tc_lag_comp.c')`" `"$(Join-Path $driversDir 'control/heater_output.c')`" " +
             "`"$(Join-Path $driversDir 'control/thermo_combine.c')`" `"$(Join-Path $driversDir 'control/pid_autotune.c')`" " +
-            "`"$(Join-Path $driversDir 'control/thermo_channel_read.c')`" " +
+            "`"$(Join-Path $driversDir 'control/thermo_channel_read.c')`" `"$(Join-Path $driversDir 'control/tc_reading_hold.c')`" " +
             "`"$(Join-Path $driversDir 'control/autotune_allzones_ident.c')`" `"$(Join-Path $driversDir 'control/autotune_boot_pi.c')`" " +
             "`"$(Join-Path $driversDir 'control/heat_enable.c')`" `"$(Join-Path $driversDir 'common/stack_margin.c')`" " +
             "`"$(Join-Path $driversDir 'safety/system_mode_gate.c')`""
@@ -2371,7 +2373,7 @@ try {
             "`"$(Join-Path $testDir 'unit_pref_fake.c')`" `"$(Join-Path $testDir 'sim_plant.c')`" `"$(Join-Path $testDir 'sim_kiln_presets.c')`" " +
             "`"$(Join-Path $driversDir 'control/thermal_guard.c')`" `"$(Join-Path $driversDir 'control/tc_lag_comp.c')`" `"$(Join-Path $driversDir 'control/heater_output.c')`" " +
             "`"$(Join-Path $driversDir 'control/thermo_combine.c')`" `"$(Join-Path $driversDir 'control/pid_autotune.c')`" " +
-            "`"$(Join-Path $driversDir 'control/thermo_channel_read.c')`" " +
+            "`"$(Join-Path $driversDir 'control/thermo_channel_read.c')`" `"$(Join-Path $driversDir 'control/tc_reading_hold.c')`" " +
             "`"$(Join-Path $driversDir 'control/autotune_allzones_ident.c')`" `"$(Join-Path $driversDir 'control/autotune_boot_pi.c')`" " +
             "`"$(Join-Path $driversDir 'control/heat_enable.c')`" `"$(Join-Path $driversDir 'common/stack_margin.c')`" " +
             "`"$(Join-Path $driversDir 'safety/system_mode_gate.c')`""
@@ -2408,7 +2410,7 @@ try {
             "`"$(Join-Path $driversDir 'control/profile_executor_weak_release.c')`" `"$(Join-Path $driversDir 'control/witness_cone.c')`" `"$(Join-Path $driversDir 'control/heatwork_estimator.c')`" " +
             "`"$(Join-Path $driversDir 'control/thermal_guard.c')`" `"$(Join-Path $driversDir 'control/tc_lag_comp.c')`" " +
             "`"$(Join-Path $driversDir 'control/thermo_combine.c')`" `"$(Join-Path $driversDir 'control/pid_autotune.c')`" " +
-            "`"$(Join-Path $driversDir 'control/thermo_channel_read.c')`" `"$(Join-Path $driversDir 'control/autotune_allzones_ident.c')`" " +
+            "`"$(Join-Path $driversDir 'control/thermo_channel_read.c')`" `"$(Join-Path $driversDir 'control/tc_reading_hold.c')`" `"$(Join-Path $driversDir 'control/autotune_allzones_ident.c')`" " +
             "`"$(Join-Path $driversDir 'control/heat_enable.c')`" `"$(Join-Path $driversDir 'common/stack_margin.c')`" " +
             "`"$(Join-Path $driversDir 'safety/system_mode_gate.c')`""
     Invoke-HostTestExe -Name "sim_at_m1" -ExePath $exeM1 -BuildCmd $cmdM1
@@ -2429,7 +2431,7 @@ try {
             "`"$(Join-Path $driversDir 'control/profile_executor_weak_release.c')`" `"$(Join-Path $driversDir 'control/witness_cone.c')`" `"$(Join-Path $driversDir 'control/heatwork_estimator.c')`" " +
             "`"$(Join-Path $driversDir 'control/thermal_guard.c')`" `"$(Join-Path $driversDir 'control/tc_lag_comp.c')`" " +
             "`"$(Join-Path $driversDir 'control/thermo_combine.c')`" `"$(Join-Path $driversDir 'control/pid_autotune.c')`" " +
-            "`"$(Join-Path $driversDir 'control/thermo_channel_read.c')`" `"$(Join-Path $driversDir 'control/autotune_allzones_ident.c')`" " +
+            "`"$(Join-Path $driversDir 'control/thermo_channel_read.c')`" `"$(Join-Path $driversDir 'control/tc_reading_hold.c')`" `"$(Join-Path $driversDir 'control/autotune_allzones_ident.c')`" " +
             "`"$(Join-Path $driversDir 'control/heat_enable.c')`" `"$(Join-Path $driversDir 'common/stack_margin.c')`" " +
             "`"$(Join-Path $driversDir 'safety/system_mode_gate.c')`""
     Invoke-HostTestExe -Name "sim_at_e3q" -ExePath $exeE3q -BuildCmd $cmdE3q
@@ -2450,7 +2452,7 @@ try {
             "`"$(Join-Path $driversDir 'control/profile_executor_weak_release.c')`" `"$(Join-Path $driversDir 'control/witness_cone.c')`" `"$(Join-Path $driversDir 'control/heatwork_estimator.c')`" " +
             "`"$(Join-Path $driversDir 'control/thermal_guard.c')`" `"$(Join-Path $driversDir 'control/tc_lag_comp.c')`" " +
             "`"$(Join-Path $driversDir 'control/thermo_combine.c')`" `"$(Join-Path $driversDir 'control/pid_autotune.c')`" " +
-            "`"$(Join-Path $driversDir 'control/thermo_channel_read.c')`" `"$(Join-Path $driversDir 'control/autotune_allzones_ident.c')`" " +
+            "`"$(Join-Path $driversDir 'control/thermo_channel_read.c')`" `"$(Join-Path $driversDir 'control/tc_reading_hold.c')`" `"$(Join-Path $driversDir 'control/autotune_allzones_ident.c')`" " +
             "`"$(Join-Path $driversDir 'control/heat_enable.c')`" `"$(Join-Path $driversDir 'common/stack_margin.c')`" " +
             "`"$(Join-Path $driversDir 'safety/system_mode_gate.c')`" `"$(Join-Path $testDir '..\..\..\SaftyFW\src\safety_guards.c')`""
     Invoke-HostTestExe -Name "sim_tube_study" -ExePath $exeTube -BuildCmd $cmdTube
@@ -2769,7 +2771,7 @@ try {
             "/Fo:`"$max31856ObjDir\\`" /Fe:`"$exe25`" " +
             "`"$(Join-Path $testDir 'test_max31856_hal_spi.c')`" " +
             "`"$(Join-Path $driversDir 'hw/MAX31856.c')`" `"$(Join-Path $driversDir 'hw/max31856_codec.c')`" " +
-            "`"$(Join-Path $driversDir 'control/thermo_channel_read.c')`" `"$(Join-Path $driversDir 'control/thermo_combine.c')`" " +
+            "`"$(Join-Path $driversDir 'control/thermo_channel_read.c')`" `"$(Join-Path $driversDir 'control/tc_reading_hold.c')`" `"$(Join-Path $driversDir 'control/thermal_guard.c')`" `"$(Join-Path $driversDir 'control/thermo_combine.c')`" " +
             "`"$(Join-Path $hwAbsDir 'host/fake_spi.c')`" `"$(Join-Path $hwAbsDir 'host/fake_time.c')`" " +
             "`"$(Join-Path $hwAbsDir 'common/hal_status.c')`""
 

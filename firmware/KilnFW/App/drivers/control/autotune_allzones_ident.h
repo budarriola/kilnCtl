@@ -233,12 +233,17 @@ typedef struct {
     long ticks;
     bool bad; /* a NaN sample was seen: no model for the rest of the run */
     double lp[AAZ_GB_NTAU];
+    int rheld; /* tcdrop MED-3: held slots now in the ring (a held tick advances the ring with a marked slot, so the time axis stays true) */
+    unsigned char rh[AAZ_GB_MAX_WIN];
     int rn, rpos;
     float rt[AAZ_GB_MAX_WIN], rc[AAZ_GB_MAX_WIN], ry[AAZ_GB_NTAU][AAZ_GB_MAX_WIN];
     /* bins */
     bool started;
     int in_bin, nbins, blen, decim; /* blen: samples per bin now (bin_n, doubled by each merge), decim: merges so far */
+    bool bin_bad; /* tcdrop M4: a held sample fell in the bin being filled: the bin is discarded when it closes */
+    bool held_now; /* tcdrop L1: this tick's sample is a held value: it is not fed to the filters and the ring */
     double s_t, s_u, s_kt, s_y[AAZ_GB_NTAU];
+    unsigned char bb[AAZ_GB_MAX_BINS]; /* tcdrop LOW 1: 1 = a held sample fell in this bin: it keeps its index (neighbours stay adjacent) but is dropped from the fit and the merge */
     float tb[AAZ_GB_MAX_BINS], ub[AAZ_GB_MAX_BINS], rb[AAZ_GB_MAX_BINS], yb[AAZ_GB_NTAU][AAZ_GB_MAX_BINS];
     aaz_gb_fit_t fit;
 } aaz_gb_zone_t;
@@ -247,6 +252,8 @@ typedef struct {
  * duty (<= 0 or non-finite: no a3 plausibility clamp). False (and an unusable zone) on bad arguments. */
 bool aaz_gb_init(aaz_gb_zone_t *z, double dt_s, int bin_n, int win_n, double t_amb_c, double t_start_c, double tau_cap_frac, double kprime_cold);
 void aaz_gb_tick(aaz_gb_zone_t *z, double t_c, double u_cmd);
+/* tcdrop M4: the sample about to be ticked is a held (not measured) value: the bin it falls in is discarded when it closes. */
+void aaz_gb_mark_held(aaz_gb_zone_t *z);
 /* Refit. True when this call produced a model. On failure the zone's fit is CLEARED (fit.ok false: the caller uses (i) for the zone). */
 bool aaz_gb_refit(aaz_gb_zone_t *z);
 /* The measured-duty metric over the last win_n samples. False: the zone has no model (metric_out NaN). True and metric_out NaN: a NaN sample

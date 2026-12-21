@@ -44,6 +44,8 @@ typedef struct {
                                             * is false (a faulted channel keeps its finite
                                             * value) -- always read it together with `ok`. */
     bool  ok[THERMO_SNAPSHOT_CHANNELS];     /* thermo_reading_ok(): !spi_failed && !isnan && !fault_bits_bad && !too_old */
+    bool  held[THERMO_SNAPSHOT_CHANNELS];   /* tcdrop: raw_c/ok carry the last trusted value (a reading hold), not the live reading. Identification
+                                            * (autotune fits, relay cycles, step windows) must not use a held sample. NOT set by the live read. */
     float cj_c[THERMO_SNAPSHOT_CHANNELS];   /* cold-junction reading, NAN where unavailable;
                                             * not gated by `ok` -- callers that use it
                                             * (autotune's SETTLING->STEPPING transition)
@@ -114,6 +116,11 @@ bool thermo_channel_cal_applies(uint8_t channel, uint8_t zone_thermo_mask);
  * before this extraction. Performs no I/O beyond the one bus scan -- must be
  * called BEFORE taking any module lock, never while holding one. */
 void thermo_channels_read(MAX31856BusClass *bus, ThermoChannelSnapshot *out);
+/* tcdrop (M3): the live, un-held readings WITHOUT touching the hold bank. Every start gate (does a thermocouple work right now?)
+ * reads through this, never through thermo_channels_read(), so a thermocouple that dropped a moment ago is never masked into a start. */
+void thermo_channels_read_live(MAX31856BusClass *bus, ThermoChannelSnapshot *out);
+/* tcdrop: run-start variant -- clears the reading hold (and its per-run counters) and returns the live, un-held readings. */
+void thermo_channels_read_start(MAX31856BusClass *bus, ThermoChannelSnapshot *out);
 
 #ifdef __cplusplus
 }

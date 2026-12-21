@@ -799,6 +799,8 @@ typedef struct {
      * least one other zone TC still works keeps firing open loop at a neighbour-scaled duty instead of faulting the whole run. */
     bool     rt_active;       /* in ride-through: its own PID and guards are off, duty follows rt_follow */
     bool     rt_latched;      /* flapped (> RT_MAX_FAULTS faults this firing): stays in ride-through to the end */
+    bool     rt_by_fall;      /* tcdrop: entered on a reading that fell implausibly fast (tc_reading_hold.h); returns by the neighbour rule, not by the validity debounce */
+    bool     tc_held;         /* tcdrop: this tick's reading of the zone is a held (last trusted) value; set by the control tick, read by guards 7/3 and the autotune snapshot */
     uint8_t  rt_faults;       /* ride-through entries this firing */
     int8_t   rt_follow;       /* zone followed last tick, -1 = none (heat off) */
     bool     rt_no_model;     /* this zone or its neighbour has no valid persisted model: heat off (option C) */
@@ -978,6 +980,7 @@ typedef struct {
     /* E3h: per-zone delivered on-ticks (relay actually commanded on after min-on, load cap and authority) and the
      * RUNNING tick count since the last profile_executor_at_snapshot(); stretch flag of the last tick. */
     uint16_t at_on_ticks[MAX31856_CHANNEL_COUNT];
+    uint8_t at_held_mask;                    /* tcdrop M4: zones that read a held value since the last profile_executor_at_snapshot() */
     uint16_t at_ticks;
     bool at_stretching;
     bool at_end_hold_req;
@@ -2076,6 +2079,8 @@ bool exec_handle_mode_state_violation(uint32_t mode_violations, const char *firs
 #define RT_RATIO_MIN 0.5f
 #define RT_RATIO_MAX 1.5f
 void ridethru_zone_reset(zone_runtime_t *z);
+/* tcdrop: once per tick after the readings. Pushes the fall thresholds to the reading hold and turns a latched "dropped" reading of a non-J7 zone with a working neighbour into a ride-through entry (reason: thermocouple reading dropped). */
+void ridethru_tc_hold_tick(void);
 /* A SENSOR_INVALID trip on zone zi: true = handled as ride-through (run continues, no safety-link fault); false = no other zone TC works (or a
  * state that cannot ride through), take the unchanged GLOBAL path. */
 bool ridethru_try_enter(uint8_t zi);

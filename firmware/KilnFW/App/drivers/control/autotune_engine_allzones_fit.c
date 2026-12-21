@@ -51,6 +51,7 @@ bool az_ws_feed(az_ws_t *w, const profile_exec_at_snapshot_t *sn)
     for (uint8_t k = 0; k < w->nz; k++) {
         const uint8_t z = w->zi[k];
         const bool ok = sn->zone[z].reading_valid && isfinite(sn->zone[z].reading_c);
+        if (ok && sn->zone[z].reading_held) w->acc_held = (uint8_t)(w->acc_held | (1u << k)); /* tcdrop M4: valid for guards and the abort rule, never for identification */
         if (ok) {
             w->last_good_c[k] = sn->zone[z].reading_c;
             w->invalid_ticks[k] = 0u;
@@ -65,6 +66,8 @@ bool az_ws_feed(az_ws_t *w, const profile_exec_at_snapshot_t *sn)
     w->acc_w = (uint16_t)(w->acc_w + sn->ticks);
     if (w->acc_w < AZ_SAMPLE_TICKS) return false;
     const float inv = 1.0f / (float)w->acc_w;
+    w->s_held = w->acc_held;
+    w->acc_held = 0u;
     for (uint8_t k = 0; k < w->nz; k++) {
         w->s_t[k] = w->acc_t[k] * inv;
         w->s_c[k] = az_clamp01(w->acc_c[k] * inv);
@@ -86,21 +89,31 @@ bool az_ws_feed(az_ws_t *w, const profile_exec_at_snapshot_t *sn)
 void az_ws_sample(az_ws_t *w, bool record_ramp)
 {
     w->n_samples++;
-    if (w->tan_n < AZ_TAN_N) { /* E3p: the cold start, for the tangent L of a run that skips the relay */
+    if (w->s_held != 0u) w->flags |= AUTOTUNE_AZ_FLAG_TC_DISCARD;
+    if (w->tan_n < AZ_TAN_N) { /* E3p: the cold start, for the tangent L of a run that skips the relay */ /* tcdrop H1: a held slot is kept (true time position), marked */
         for (uint8_t k = 0; k < w->nz; k++) w->tan_t[k][w->tan_n] = w->s_t[k];
+        w->tan_h[w->tan_n] = w->s_held;
         w->tan_n++;
     }
     az_ws_win_push(w);
-    for (uint8_t k = 0; k < w->nz; k++) aaz_gb_tick(&w->gb[k], (double)w->s_t[k], (double)w->s_c[k]);
-    if (!w->win_frozen) {
+    for (uint8_t k = 0; k < w->nz; k++) {
+        if (w->s_held & (1u << k)) aaz_gb_mark_held(&w->gb[k]); /* tcdrop M4: the bin it falls in is discarded */
+        aaz_gb_tick(&w->gb[k], (double)w->s_t[k], (double)w->s_c[k]);
+    }
+    if (!w->win_frozen) { /* tcdrop H1: a held slot stays in the ring (spacing kept), marked: the k' fit refuses a window that holds one */
         for (uint8_t k = 0; k < w->nz; k++) {
             w->win_t[k][w->win_pos] = w->s_t[k];
             w->win_u[k][w->win_pos] = w->s_d[k];
         }
+        w->win_h[w->win_pos] = w->s_held;
         w->win_pos = (uint16_t)((w->win_pos + 1u) % AZ_WIN_N);
         if (w->win_n < AZ_WIN_N) w->win_n++;
     }
     if (!record_ramp) {
+        w->ramp_acc_n = 0u;
+        return;
+    }
+    if (w->s_held != 0u) { /* tcdrop M4: the ramp block being averaged is not a measurement: start it again */
         w->ramp_acc_n = 0u;
         return;
     }
@@ -206,6 +219,7 @@ AZF_NOINLINE bool az_ws_hold_conv_step(az_ws_t *w, bool *conv_out)
 static AZF_NOINLINE bool az_win_kprime(az_ws_t *w, uint8_t k, double u_hold0, double t_hold_c, double du_dt, double *kp_out)
 {
     if (w->win_n < AZ_WIN_N) return false;
+    for (uint16_t j = 0; j < AZ_WIN_N; j++) if (w->win_h[j] & (1u << k)) { w->kp_held_zones |= (uint8_t)(1u << k); return false; } /* tcdrop H1: no value while a held slot is in the window */
     for (uint16_t j = 0; j < AZ_WIN_N; j++) {
         const uint16_t src = (uint16_t)((w->win_pos + j) % AZ_WIN_N);
         w->dscr[0][j] = (double)w->win_t[k][src];
@@ -461,6 +475,7 @@ bool az_ws_build(az_ws_t *w, uint8_t tuned_mask, char *err, size_t err_cap)
 
 void az_ws_win_push(az_ws_t *w)
 {
+    w->cw_h[w->cw_pos] = w->s_held;
     for (uint8_t k = 0; k < w->nz; k++) {
         w->cw_t[k][w->cw_pos] = w->s_t[k];
         w->cw_d[k][w->cw_pos] = w->s_d[k];
@@ -506,6 +521,7 @@ void az_ws_freeze_kw(az_ws_t *w)
             const uint16_t src = (uint16_t)((w->cw_pos + j) % AZ_WIN_N);
             w->kw_t[k][j] = w->cw_t[k][src];
             w->kw_d[k][j] = w->cw_d[k][src];
+            w->kw_h[j] = w->cw_h[src];
         }
     }
 }
@@ -661,6 +677,9 @@ AZF_NOINLINE bool az_ws_dwell_result(az_ws_t *w)
         w->has_curve[k] = true;
         w->dw_two_pt |= (uint8_t)(1u << k);
         if (!w->kw_ok) continue;
+        bool kw_held = false;
+        for (uint16_t j = 0; j < AZ_WIN_N; j++) if (w->kw_h[j] & (1u << k)) kw_held = true;
+        if (kw_held) { w->kp_held_zones |= (uint8_t)(1u << k); continue; } /* tcdrop H1: the dwell-entry k' is withheld, never biased */
         double tw = 0.0, um = 0.0, kd = 0.0;
         for (uint16_t j = 0; j < AZ_WIN_N; j++) {
             w->dwd[j] = (double)w->kw_t[k][j];

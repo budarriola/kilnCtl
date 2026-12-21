@@ -538,6 +538,8 @@ struct sfe_session {
     float lag_gain_s[SFE_MAX_ZONES], lag_pow_s[SFE_MAX_ZONES];
     bool adapt_on;
     float last_reading[SFE_MAX_ZONES];
+    bool invalid[SFE_MAX_ZONES];      /* tcdrop: the reading hook returned NaN this tick (consulted by the next tick's zone gate) */
+    bool gate_lock[SFE_MAX_ZONES];    /* tcdrop: the zone gate holds the ramp lock for this zone */
     float ctl_reading[SFE_MAX_ZONES]; /* what the controller reads: last_reading through tc_lag_comp (== last_reading at tau 0) */
     tc_lag_comp_state_t tcl[SFE_MAX_ZONES];
     bool prev_cmd[SFE_MAX_ZONES];
@@ -813,7 +815,7 @@ bool sfe_step(sfe_session_t *S)
         // Stage 1: publish every zone's reading (and the neighbour low-pass) before any zone's FF runs.
         for (int i = 0; i < NZ; i++) {
             s_exec.zones[i].actual_c = S->ctl_reading[i]; s_exec.zones[i].actual_cal_c = S->last_reading[i];
-            s_exec.zones[i].actual_valid = true;
+            s_exec.zones[i].actual_valid = !S->invalid[i];
             if (S->cfg.use_phase3b) coupling_filter_tick(&s_exec.zones[i], true, dt_s);
         }
 
@@ -824,6 +826,24 @@ bool sfe_step(sfe_session_t *S)
         bool relay_cmd[SFE_MAX_ZONES] = { false, false, false };
         for (int i = 0; i < NZ; i++) {
             zone_runtime_t *z = &s_exec.zones[i];
+            S->gate_lock[i] = false;
+            if (S->cfg.zone_gate) { // tcdrop: invalid reading / ride-through / recovery, decided by the caller's policy
+                sfe_gate_t gt;
+                memset(&gt, 0, sizeof(gt));
+                S->cfg.zone_gate(S->cfg.zone_gate_ctx, i, S->invalid[i], S->duty_out, &gt);
+                S->gate_lock[i] = gt.hold_lock;
+                z->rt_active = gt.rt;
+                if (gt.reseed) { seed_bumpless_with_ff(z, (uint8_t)i, gt.reseed_duty); pid_reseed_derivative(&z->pid_state, z->actual_c); }
+                else if (gt.rederive) pid_reseed_derivative(&z->pid_state, z->actual_c);
+                if (gt.override) {
+                    z->duty = gt.duty;
+                    S->duty_out[i] = gt.duty;
+                    relay_cmd[i] = heater_output_duty(&S->hs[i], &S->hcfg, gt.duty, dt_ms);
+                    if (relay_cmd[i] && !S->prev_cmd[i]) { out->relay_cycles++; out->relay_cycles_zone[i]++; }
+                    S->prev_cmd[i] = relay_cmd[i];
+                    continue;
+                }
+            }
             float ff_rate = rate_now;
             if (S->cfg.use_taper && !s_exec.dwelling && ff_rate != 0.0f) {
                 ff_rate = zone_taper_climb_rate(z, (uint8_t)i, sp, ff_rate, P->target);
@@ -902,9 +922,17 @@ bool sfe_step(sfe_session_t *S)
         // Stage 4: readings (quantised) and every metric, all on the readings.
         float rmax = -1.0e9f, rmin = 1.0e9f;
         bool all_at_peak = true;
+        float qh[SFE_MAX_ZONES] = { 0, 0, 0 };
         for (int i = 0; i < NZ; i++) {
             float q = sim_max31856_quantize_tc(sim_kiln_reading_c(&S->sim, &S->pcfg, i));
             if (S->cfg.reading_hook) q = S->cfg.reading_hook(S->cfg.reading_hook_ctx, i, q, dt_s);
+            qh[i] = q;
+        }
+        if (S->cfg.readings_post) S->cfg.readings_post(S->cfg.readings_post_ctx, qh, NZ, dt_s);
+        for (int i = 0; i < NZ; i++) {
+            float q = qh[i];
+            S->invalid[i] = !isfinite(q);
+            if (S->invalid[i]) q = (S->t == 0) ? 0.0f : S->last_reading[i]; // tcdrop: every metric holds the last good value (the controller does not use it)
             float rate_c_per_min = fabsf(q - S->last_reading[i]) / dt_s * 60.0f;
             if (rate_c_per_min > out->max_rate_c_per_min) out->max_rate_c_per_min = rate_c_per_min;
             // S8 as SaftyFW runs it: whole 60 s windows, net rise only, two consecutive over-limit windows trip.
@@ -922,7 +950,7 @@ bool sfe_step(sfe_session_t *S)
             S->last_reading[i] = q;
             {   // the controller's reading: the configured sheath lag compensation (tau 0 = exact passthrough), as profile_executor.c does per tick
                 bool rst = false;
-                S->ctl_reading[i] = tc_lag_comp_step(&S->tcl[i], S->cfg.tc_cfg_tau_s, q, true, dt_s, &rst);
+                S->ctl_reading[i] = tc_lag_comp_step(&S->tcl[i], S->cfg.tc_cfg_tau_s, q, !S->invalid[i], dt_s, &rst);
                 if (rst) s_exec.zones[i].pid_sensor_outage = true;
             }
             const float qi = S->cfg.tc_ident_legacy ? S->ctl_reading[i] : q; // what identification sees (A1: the measured reading unless legacy)
@@ -1002,7 +1030,8 @@ bool sfe_step(sfe_session_t *S)
             for (int i = 0; i < NZ; i++) {
                 s_exec.zones[i].actual_c = S->ctl_reading[i]; s_exec.zones[i].actual_cal_c = S->last_reading[i]; // this tick's reading (profile_executor.c reads before the lock/lag update)
                 s_exec.zones[i].duty = S->duty_out[i];
-                if (S->cfg.ramp_lock_band_c > 0.0f && (sp - S->ctl_reading[i]) > band) lagging |= (uint8_t)(1u << i);
+                if (s_exec.zones[i].rt_active) continue; // tcdrop: ride-through zone (ridethru_filter_lock): its dead reading holds nothing
+                if (S->gate_lock[i] || (S->cfg.ramp_lock_band_c > 0.0f && (sp - S->ctl_reading[i]) > band)) lagging |= (uint8_t)(1u << i);
             }
             const bool lock_ok = (lagging == 0);
             for (int i = 0; i < NZ; i++) {
@@ -1091,8 +1120,9 @@ bool sfe_step(sfe_session_t *S)
 
         g_tick_info.meas_valid = true;
         for (int i = 0; i < SFE_MAX_ZONES; i++) {
-            g_tick_info.meas_c[i] = (i < NZ) ? S->last_reading[i] : 0.0f;
-            g_tick_info.lead_c[i] = (i < NZ) ? S->ctl_reading[i] - S->last_reading[i] : 0.0f;
+            g_tick_info.meas_invalid[i] = (i < NZ) && S->invalid[i];
+            g_tick_info.meas_c[i] = (i < NZ) ? (S->invalid[i] ? NAN : S->last_reading[i]) : 0.0f;
+            g_tick_info.lead_c[i] = (i < NZ) ? (S->invalid[i] ? 0.0f : S->ctl_reading[i] - S->last_reading[i]) : 0.0f;
         }
         if (S->cfg.trace) S->cfg.trace(S->cfg.trace_ctx, wall_s, S->sp_arr, S->cfg.tc_ident_legacy ? S->ctl_reading : S->last_reading, S->duty_out, S->relay_state);
 
@@ -1113,7 +1143,7 @@ bool sfe_step(sfe_session_t *S)
         // independent of ramp_assist); that is modelled only when cfg.dwell_lock is set (S3 pins stay freeze-only on ramps).
         bool locked = false;
         if ((in_ramp || S->cfg.dwell_lock) && S->cfg.ramp_lock_band_c > 0.0f) {
-            for (int i = 0; i < NZ; i++) if ((sp - S->last_reading[i]) > S->cfg.ramp_lock_band_c) locked = true;
+            for (int i = 0; i < NZ; i++) if (!s_exec.zones[i].rt_active && (S->gate_lock[i] || (sp - S->last_reading[i]) > S->cfg.ramp_lock_band_c)) locked = true;
         }
         S->locked_prev = locked && in_ramp;
         if (locked) { if (in_ramp) out->ramp_lock_s += dt_s; else out->dwell_lock_s += dt_s; } else S->sched_ticks++;

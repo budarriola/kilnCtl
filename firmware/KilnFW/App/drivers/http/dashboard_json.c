@@ -385,6 +385,20 @@ size_t append_exec_witness_zones_json(char *json, size_t cap, size_t o, const pr
         o = json_append_clamped(json, cap, o, "%s%.1f", zi ? "," : "", a);
     }
     o = json_append_clamped(json, cap, o, "],");
+    /* tcdrop: per-zone thermocouple reading dropouts this run and the longest, seconds; present only once a zone had one (<= ~70 B). */
+    {
+        bool tcd_any = false;
+        for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) tcd_any = tcd_any || st->tc_drop_n[zi] != 0u;
+        if (tcd_any) {
+            o = json_append_clamped(json, cap, o, "\"tc_drops\":[");
+            for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) o = json_append_clamped(json, cap, o, "%s%u", zi ? "," : "", (unsigned)st->tc_drop_n[zi]);
+            o = json_append_clamped(json, cap, o, "],\"tc_drop_s\":[");
+            for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) o = json_append_clamped(json, cap, o, "%s%u", zi ? "," : "", (unsigned)st->tc_drop_s[zi]);
+            o = json_append_clamped(json, cap, o, "],");
+            if (st->tc_fall_mask != 0u) o = json_append_clamped(json, cap, o, "\"tc_fall\":%u,", (unsigned)st->tc_fall_mask);
+        }
+        if (st->tc_held_mask != 0u) o = json_append_clamped(json, cap, o, "\"tc_held\":%u,", (unsigned)st->tc_held_mask);
+    }
     return append_zone_status_json(json, cap, o, st, false);
 }
 

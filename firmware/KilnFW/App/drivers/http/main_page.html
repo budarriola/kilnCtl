@@ -1252,7 +1252,7 @@ function j7ZoneRows(data, st) {
     }
     div.style.borderLeft = '4px solid ' + zoneTileColor(zi, zi);
     div.innerHTML = '<span><span class="ch-swatch" style="background:' + zoneTileColor(zi, zi) + '"></span>' +
-      '<span title="J7 (Pico safety thermocouple)">' + zoneName(zi) + '</span></span><span class="temp">' + t +
+      '<span title="J7 (Pico safety thermocouple)">' + zoneName(zi) + '</span>' + tcHeldTag(st, zi) + '</span><span class="temp">' + t +
       zoneLoadTagsHtml(data, st, zi) + relayStatusHtml(3, data.relays) + '</span>';
     var hwHtml = zoneHeatworkHtml(st, zi);
     if (hwHtml) { div.className = 'card hw'; div.innerHTML += hwHtml; }
@@ -1355,7 +1355,7 @@ function renderChannels(data, st) {
       : '<span title="Channel ' + ch.channel + '">' + zoneName(zi) + '</span>';
     div.style.borderLeft = '4px solid ' + zoneTileColor(zi, ch.channel);
     div.innerHTML = '<span><span class="ch-swatch" style="background:' + zoneTileColor(zi, ch.channel) + '"></span>' +
-      label + '</span><span class="temp">' + detail + '</span>';
+      label + tcHeldTag(st, zi) + '</span><span class="temp">' + detail + '</span>';
     var hwHtml = zoneHeatworkHtml(st, zi);
     if (hwHtml) { div.className = 'card hw'; div.innerHTML += hwHtml; }
     // Press-and-hold opens the PID popup -- only for a channel that IS a
@@ -2581,7 +2581,7 @@ function holdStartedHotHtml(st) {
 function renderExec(st) {
   lastExecStData = st;
   renderWitnessIcon(st);
-  rcCtMask = st ? (st.ct_drift | 0) : 0; rcCtMeans = st && st.ct_drift_a ? st.ct_drift_a : null; runCardRender();
+  rcCtMask = st ? (st.ct_drift | 0) : 0; rcCtMeans = st && st.ct_drift_a ? st.ct_drift_a : null; rcTcdN = st && st.tc_drops ? st.tc_drops : null; rcTcdS = st && st.tc_drop_s ? st.tc_drop_s : null; rcTcdF = st ? (st.tc_fall | 0) : 0; runCardRender();
   const card = document.getElementById('execCard');
   const picker = document.getElementById('runPicker');
   // #kilnConfigIndicator is read-only (no action to invite refusal of, see
@@ -4566,7 +4566,7 @@ var RC_FLAG_TEXT = {
   relay_window: 'the heater windows are too long for a relay test (relay window), so the relay was not run or was ended early and the result is the dwell measurement only',
   relay_time: 'too little of the 16 hour limit was left for a relay (relay time), so the relay was not run and the result is the dwell measurement only',
   pinned_low: 'a zone stayed above the test band with its heater off for 30 minutes (pinned low: the other zones keep it hot), so it cannot be identified; the run ended there with no dwell and the result is not accepted',
-  t_test_budget: 'the test temperature was lowered to the slowest zone\'s reading because the climb was too slow for the 16 hour limit (test temperature budget); a dwell was measured there if time allowed, otherwise the run ended without one, and the result is not accepted'
+  t_test_budget: 'the test temperature was lowered to the slowest zone\'s reading because the climb was too slow for the 16 hour limit (test temperature budget); a dwell was measured there if time allowed, otherwise the run ended without one, and the result is not accepted',
 };
 var rcAtSeen = false, rcSwSeen = false;   // per-run: this page saw that run active and has not resolved its result yet
 var rcBusy = false, rcMsg = '', rcNotice = '', rcNoticeShown = false, rcSeq = 0;
@@ -4690,9 +4690,28 @@ function ctDriftLine(mask, means, zones) {
   }
   return parts.join(' ');
 }
+// tcdrop: /api/profile_exec "tc_drops" (per zone, thermocouple reading dropouts this run, held by the 15 s hold) and "tc_drop_s" (the longest, seconds); the
+// keys are present only once a zone had one. Advice only; kept after the run ends until the next start. Same escaping as ctDriftLine (zoneName() escapes).
+var rcTcdN = null, rcTcdS = null, rcTcdF = 0;
+// "tc_held" (zone bit mask, only while a zone's reading is being held) puts a short "(held)" tag on that zone's tile; "tc_fall" marks zones whose episodes were fast falls (the line then says "reading dropped" instead of "dropped out").
+function tcHeldTag(st, zi) {
+  return (st && zi !== null && zi !== undefined && ((st.tc_held | 0) & (1 << zi))) ? ' <span class="stale">(held)</span>' : '';
+}
+function tcDropLine(counts, longest, names, fallMask) {
+  var parts = [];
+  for (var zi = 0; counts && zi < counts.length; zi++) {
+    var n = counts[zi] | 0;
+    if (n < 1) continue;
+    var who = 'Zone ' + (names && names[zi] && names[zi].name ? zoneName(zi) : String(zi + 1));
+    parts.push(who + ' thermocouple reading dropped' + (((fallMask | 0) & (1 << zi)) ? '' : ' out') + ' ' + n + (n === 1 ? ' time' : ' times') + ' this run (longest ' + ((longest && longest[zi]) | 0) + ' s). Check its connector.');
+  }
+  return parts.join(' ');
+}
 function runCardRender() {
   var m = rcModel(rcLastAt, rcLastSw, rcAtSeen, rcSwSeen);
   var ctd = ctDriftLine(rcCtMask, rcCtMeans, typeof zonesCache !== 'undefined' ? zonesCache.zones : null);
+  var tcd = tcDropLine(rcTcdN, rcTcdS, typeof zonesCache !== 'undefined' ? zonesCache.zones : null, rcTcdF);
+  if (tcd) ctd = ctd ? ctd + ' ' + tcd : tcd;
   var ctel = document.getElementById('runCardCtDrift');
   ctel.innerHTML = ctd; ctel.hidden = !ctd;
   if (m.active) rcNoticeShown = true; else if (rcNoticeShown) { rcNotice = ''; rcNoticeShown = false; }

@@ -712,6 +712,7 @@ bool autotune_engine_run_all(float t_test_c, char *err_msg, size_t err_cap);
 #define AUTOTUNE_AZ_FLAG_RELAY_SHORT    0x80000u
 #define AUTOTUNE_AZ_FLAG_RELAY_TIME    0x400000u /* E3s: the relay was skipped up front: less than AZ_RELAY_MIN_S of the 16 h cap is left, a relay started now could not finish (Quick result) */
 #define AUTOTUNE_AZ_FLAG_T_TEST_BUDGET 0x800000u /* E3v: the climb was still short of the nominal T_test at cap - (30 min settle + 90 min dwell): the hold was taken at the lagging zone's reading and a dwell measured there (lowered T_test, flagged, relay skipped for time) */
+#define AUTOTUNE_AZ_FLAG_TC_DISCARD   0x2000000u /* tcdrop L3: a relay cycle, gain bin or fit window was discarded because a thermocouple reading was held (dropout) */
 #define AUTOTUNE_AZ_FLAG_PINNED_LOW   0x1000000u /* AT-FIT (c): in the settle a zone stayed above the band with its duty at 0 for 30 min (heated by its neighbours): it cannot be identified, the run ends there flagged, no dwell (not a trip) */
 #define AUTOTUNE_AZ_FLAG_RELAY_WINDOW  0x200000u /* the relay was skipped up front: its predicted period is under 2.4 heater windows (SKIPPED, no-relay gains) */
 
@@ -742,6 +743,7 @@ bool autotune_engine_run_all(float t_test_c, char *err_msg, size_t err_cap);
 #define AUTOTUNE_AZ_RF_OP_STOP      0x4000u /* an operator Stop after a valid dwell: QUICK from the dwell result, the relay data discarded */
 #define AUTOTUNE_AZ_RF_TWO_POINT    0x80000u /* the dwell's two-point loss refit succeeded for this zone: alpha and beta are the exact model of K (else a checkpoint curve or none) */
 #define AUTOTUNE_AZ_RF_RELAY_WINDOW 0x40000u /* SKIPPED because the predicted relay period is under 2.4 heater windows (the zone's windows are too long for a relay test) */
+#define AUTOTUNE_AZ_RF_TC_DROPOUT   0x200000u /* tcdrop H1: the k' (tau) or the tangent L was withheld because thermocouple dropouts (held readings) fell in its window: never a biased number */
 #define AUTOTUNE_AZ_RF_NO_L         0x10000u /* no-relay result REFUSED: no measured dead time (60 s default) or a tangent L under the 30 s floor; model fields kept, gains withheld */
 #define AUTOTUNE_AZ_RF_REF_LOOP_WEAK 0x100000u /* E3u: no-relay result REFUSED: the loop gain Kp x K of the SIMC gains is under AZ_RES_LOOP_MIN, where the first-ramp start-up crawl trips guard 4 (small kilns); model fields kept, gains withheld */
 #define AUTOTUNE_AZ_RF_LOW_CONF     0x20000u /* FULL: the three gain candidates disagree by more than 2x, or the zones' weights differ by more than 1.3x: accepted, shown as a note */

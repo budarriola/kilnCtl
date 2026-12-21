@@ -65,6 +65,7 @@ extern bool profiles_validate_candidate(const profile_t *candidate, int mode, ch
                            * (solve_hold_for_zone()/gauss_solve_partial_pivot()) is trusted on
                            * hardware. */
 #include "thermo_channel_read.h"
+#include "tc_reading_hold.h"
 #include "thermo_combine.h"
 #include "zone_coupling_solve.h"
 #include "zones_config_accessors.h"
@@ -1217,6 +1218,7 @@ void executor_task_entry(void *arg)
         }
 
         if (s_exec.state != PROFILE_EXEC_RUNNING) {
+            tc_hold_bank_clear_thresholds(); /* tcdrop L2: no stale fast-fall detection outside a running firing */
             if (s_exec.hw_live && (peek_running || peek_hw_cool)) {
                 heatwork_cooling_tick(now, &pre_lock_snap);
             }
@@ -1395,6 +1397,12 @@ void executor_task_entry(void *arg)
             float combined = thermo_combine(ch_raw_c, ch_sensor_ok, THERMO_SNAPSHOT_CHANNELS, tmask, &valid);
             raw_c[zi] = combined;
             sensor_ok[zi] = valid;
+            {
+                bool zh = false;
+                for (uint8_t hc = 0; hc < THERMO_SNAPSHOT_CHANNELS; hc++) zh = zh || ((tmask & (1u << hc)) != 0u && pre_lock_snap.held[hc]);
+                s_exec.zones[zi].tc_held = valid && zh; /* tcdrop */
+                if (valid && zh) s_exec.at_held_mask = (uint8_t)(s_exec.at_held_mask | (1u << zi));
+            }
             peer_ok[zi] = valid && !s_exec.zones[zi].rt_active;
             s_exec.zones[zi].actual_valid = valid;
             {
@@ -1406,7 +1414,10 @@ void executor_task_entry(void *arg)
                 float tau_s = 0.0f;
                 zones_config_get_tc_sheath_tau(zi, &tau_s);
                 bool lag_reset = false;
-                float est_c = tc_lag_comp_step(&zr->tc_lag, tau_s, cal_c, valid, dt_s, &lag_reset);
+                /* tcdrop LOW 4: a held reading is not a sample: the lag filter is frozen on it (no rate from a repeated value), the time is banked */
+                float est_c = (valid && s_exec.zones[zi].tc_held && tau_s > 0.0f)
+                                  ? tc_lag_comp_hold(&zr->tc_lag, cal_c, dt_s)
+                                  : tc_lag_comp_step(&zr->tc_lag, tau_s, cal_c, valid, dt_s, &lag_reset);
                 if (lag_reset) {
                     zr->pid_sensor_outage = true; /* re-base the PID derivative with the filter */
                 }
@@ -1436,6 +1447,7 @@ void executor_task_entry(void *arg)
          * is already reflected in s_exec.profile by the time this line
          * runs, same "visible to this tick's control math" property this
          * comment already documents for the config reload below. */
+        ridethru_tc_hold_tick(); /* tcdrop: reading-hold thresholds + dropped-reading ride-through entry */
         ridethru_recovery_tick(sensor_ok, dt_s); /* decision 71: 30 s valid reading -> back to the zone's own PID, bumpless */
         reload_config_if_changed();
 
@@ -2382,6 +2394,7 @@ void executor_task_entry(void *arg)
                 .dt_s = dt_s,
                 /* SR-10: positive duty rendered as relay OFF for the whole
                  * window (below the minimum on-time) still arms guard 3. */
+                .reading_held = z->tc_held, /* tcdrop L5 */
                 .relay_held_off = heater_zone_applies_relay && !heat_blocked_for_guards && z->duty > 0.0f &&
                                   z->heater_state.window_started && z->heater_state.on_ms_this_window == 0 &&
                                   !z->heater_state.relay_on,

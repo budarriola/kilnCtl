@@ -1400,17 +1400,23 @@ bool pid_autotune_overrun_anticipated(const int16_t *dc, uint32_t n, uint32_t pe
 AT_PROV_NOINLINE static bool dc_crossing_s(const int16_t *dc, uint32_t n, uint32_t period_s, int16_t invalid,
                                            float level_c, float *out_t)
 {
-    for (uint32_t i = 1; i < n; i++) {
-        if (dc[i] == invalid || dc[i - 1] == invalid) continue;
-        const float a = (float)dc[i - 1] / 10.0f, b = (float)dc[i] / 10.0f;
-        if (a <= level_c && b >= level_c) {
-            const float span = b - a;
-            float f = (span > 1e-6f) ? (level_c - a) / span : 0.0f;
-            if (f < 0.0f) f = 0.0f;
-            if (f > 1.0f) f = 1.0f;
-            *out_t = ((float)(i - 1) + f) * (float)period_s;
-            return true;
+    /* tcdrop MED-2: a held (sentinel) slot is skipped, not a barrier: the crossing is interpolated between the neighbouring valid samples at their true times,
+     * so a dropout straddling a crossing cannot make the settle check wait forever. */
+    uint32_t lj = n; /* index of the previous valid sample; n = none yet */
+    for (uint32_t i = 0; i < n; i++) {
+        if (dc[i] == invalid) continue;
+        if (lj < n) {
+            const float a = (float)dc[lj] / 10.0f, b = (float)dc[i] / 10.0f;
+            if (a <= level_c && b >= level_c) {
+                const float span = b - a;
+                float f = (span > 1e-6f) ? (level_c - a) / span : 0.0f;
+                if (f < 0.0f) f = 0.0f;
+                if (f > 1.0f) f = 1.0f;
+                *out_t = ((float)lj + f * (float)(i - lj)) * (float)period_s;
+                return true;
+            }
         }
+        lj = i;
     }
     return false;
 }

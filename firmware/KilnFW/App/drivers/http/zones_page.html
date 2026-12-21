@@ -3878,13 +3878,13 @@ var AZ_FLAG_TEXT = {
   relay_window: 'the heater windows are too long for a relay test (relay window), so the relay was not run or was ended early and the result is the dwell measurement only',
   relay_time: 'too little of the 16 hour limit was left for a relay (relay time), so the relay was not run and the result is the dwell measurement only',
   pinned_low: 'a zone stayed above the test band with its heater off for 30 minutes (pinned low: the other zones keep it hot), so it cannot be identified; the run ended there with no dwell and the result is not accepted',
-  t_test_budget: 'the test temperature was lowered to the slowest zone\'s reading because the climb was too slow for the 16 hour limit (test temperature budget); a dwell was measured there if time allowed, otherwise the run ended without one, and the result is not accepted'
+  t_test_budget: 'the test temperature was lowered to the slowest zone\'s reading because the climb was too slow for the 16 hour limit (test temperature budget); a dwell was measured there if time allowed, otherwise the run ended without one, and the result is not accepted',
 };
 var AZ_NOTE_TEXT = {
   cp_unconverged: 'checkpoint not converged', cp_no_curve: 'no checkpoint curve', climb_done: 'climb done',
   cp_headroom: 'checkpoint headroom', cp_estimate: 'checkpoint estimate', hr_fired: 'climb detector fired',
   dwell_done: 'dwell measured', not_soaked: 'not fully soaked', mismatch: 'hold differs from the checkpoint model',
-  aux_restart: 'dwell restarted by an aux change', trace_full: 'trace full', relay_done: 'relay measured'
+  aux_restart: 'dwell restarted by an aux change', trace_full: 'trace full', relay_done: 'relay measured', tc_discard: 'thermocouple dropout: affected windows measured again'
 };
 function azNum(v) { return (v === null || v === undefined || v === '' || isNaN(v)) ? null : Number(v); }
 function azC2U(c, unit) { c = azNum(c); if (c === null) return null; return unit === 'f' ? c * 9 / 5 + 32 : c; }

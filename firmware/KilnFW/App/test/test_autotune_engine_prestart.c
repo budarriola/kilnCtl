@@ -948,6 +948,29 @@ static void test_cl02_refused_gains_abort_and_accept_refuses(void)
     s_stub_set_pid_result = false;
 }
 
+// tcdrop MED-2: a peer zone's trace with a held (sentinel) slot in its last 15 % gives the same cross-gain cell as the clean trace.
+static void test_tcdrop_cross_gain_with_sentinel_slot(void)
+{
+    TEST_SECTION("tcdrop MED-2: the cross-gain cell fitted from a peer trace with a held slot equals the clean one within 2 %");
+    float k0 = 0.0f;
+    for (int pass = 0; pass < 2; pass++) {
+        memset(&s_at, 0, sizeof(s_at));
+        reset_coupling_cell_calls();
+        s_stub_thermo_count = 3;
+        s_at.zone_index = 1;
+        s_at.step_rule = AUTOTUNE_RULE_SIMC;
+        s_at.step_settled = true;
+        write_synthetic_fopdt_trace_for_zone(1, 25.0f, 50.0f, 200.0f, 20.0f, 1.0f, 120);
+        write_synthetic_fopdt_trace_for_zone(0, 22.0f, 5.0f, 150.0f, 15.0f, 1.0f, 120);
+        s_at.zone_baseline_valid[2] = false;
+        if (pass == 1) s_at.zone_trace[0][115] = (autotune_trace_sample_t)AUTOTUNE_TRACE_TEMP_INVALID;
+        finalize_fit_then_flush_coupling();
+        TEST_CHECK(s_at.coupling.cell[1][0].valid && isfinite(s_at.coupling.cell[1][0].model.k_gain_c_per_duty), "the cross-gain cell is valid and its gain is a finite number");
+        if (pass == 0) k0 = s_at.coupling.cell[1][0].model.k_gain_c_per_duty;
+        else TEST_CHECK_NEAR(s_at.coupling.cell[1][0].model.k_gain_c_per_duty / (k0 > 0.0f ? k0 : 1.0f), 1.0, 0.02, "the cross-gain with a held slot in the last 15 % equals the clean one");
+    }
+}
+
 // 2026-08-30 (ZONES_CFG_VERSION 10->11): autotune_finalize_fit()'s new persist step
 // -- see that function's own comment in autotune_engine.c. Runs a real
 // three-zone step test white-box (zone 1 stepped, zones 0 and 2 as peers,
@@ -2306,6 +2329,10 @@ static void start_relay_approach_run(float max_temp_c, float setpoint_c)
 // relay state the engine actually applied that tick (s_at.duty > 0), not the commanded branch duty.
 static uint32_t s_plant_tick_ms = 1000u; /* effective tick length; 1010 models a slow scheduler */
 static int s_plant_invalid_tick = -1;    /* tick index at which the sensor reads invalid, or -1 */
+static int s_plant_invalid_len = 1;      /* ticks the sensor stays invalid from that tick (tcdrop: a dropout of several seconds) */
+static int s_plant_invalid_after_step = -1; /* tcdrop H1: >= 0: the sensor reads invalid for s_plant_invalid_len ticks starting this many ticks after the STEPPING state begins */
+static int s_plant_step_tick0 = -1;
+static float s_plant_wobble_c = 0.0f; /* tcdrop MED-2: a square wobble of this amplitude (30 s half period) on the sensor, so a flat plateau is not a frozen sensor to guard 7 in a noise-free plant */
 static void run_relay_fopdt_plant(double k, double tau_s, int dead_ticks, double amb_c, double start_c, int max_ticks)
 {
     static double hist[20000];
@@ -2320,8 +2347,10 @@ static void run_relay_fopdt_plant(double k, double tau_s, int dead_ticks, double
             break;
         }
         g_test_stub_tick = pdMS_TO_TICKS((uint32_t)(i + 1) * s_plant_tick_ms); /* so elapsed_s and the trace sampler run */
-        s_stub_ch0_ok = (i != s_plant_invalid_tick);
-        s_stub_ch0_temp_c = (float)temp;
+        if (s_plant_step_tick0 < 0 && s_at.state == AUTOTUNE_ENGINE_STEPPING) s_plant_step_tick0 = i;
+        s_stub_ch0_ok = !(s_plant_invalid_tick >= 0 && i >= s_plant_invalid_tick && i < s_plant_invalid_tick + s_plant_invalid_len);
+        if (s_plant_invalid_after_step >= 0 && s_plant_step_tick0 >= 0 && i >= s_plant_step_tick0 + s_plant_invalid_after_step && i < s_plant_step_tick0 + s_plant_invalid_after_step + s_plant_invalid_len) s_stub_ch0_ok = false;
+        s_stub_ch0_temp_c = (float)temp + s_plant_wobble_c * ((((i / 30) & 1) != 0) ? 1.0f : -1.0f);
         s_at.other_zone_profile_active_hint = other_zone_active_hint;
         autotune_engine_tick_locked();
         hist[dead_ticks + i] = (s_at.duty > 0.0f) ? 1.0 : 0.0;
@@ -2332,6 +2361,10 @@ static void run_relay_fopdt_plant(double k, double tau_s, int dead_ticks, double
     s_stub_ch0_ok = true;
     s_plant_tick_ms = 1000u;
     s_plant_invalid_tick = -1;
+    s_plant_invalid_len = 1;
+    s_plant_invalid_after_step = -1;
+    s_plant_step_tick0 = -1;
+    s_plant_wobble_c = 0.0f;
 }
 
 static void relay_model_test_reset_stubs(void)
@@ -2440,6 +2473,80 @@ static void test_relay_run_model_survives_invalid_tick_and_tick_jitter(void)
     TEST_CHECK_NEAR(s_at.relay_fopdt.tau_s / 1212.0, 1.0, 0.05, "jitter: tau");
     TEST_CHECK_NEAR(s_at.relay_fopdt.dead_time_s / 121.2, 1.0, 0.05, "jitter: L");
     relay_model_test_reset_stubs();
+}
+
+/* tcdrop M4: a 10 s dropout of the tested zone's thermocouple in the middle of a relay half-cycle is held (no abort, no invalid tick), the cycle it fell in is
+ * discarded (trace rewound, not counted) and the stored model equals the undisturbed run's. A dropout of the same zone that outlasts the hold is today's rule. */
+static void test_tcdrop_single_zone_relay_cycle_discard(void)
+{
+    TEST_SECTION("tcdrop M4: single-zone relay -- a 10 s held dropout discards the cycle it fell in; the stored model equals the undisturbed run's");
+    relay_model_test_reset_stubs();
+    start_relay_approach_run(500.0f, 60.0f);
+    run_relay_fopdt_plant(100.0, 1200.0, 120, 25.0, 25.0, 19000);
+    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_DONE && s_at.relay_model_ok && s_at.relay_cycles_discarded == 0u, "baseline: done with a model, no discarded cycle");
+    const float k0 = s_at.relay_fopdt.k_gain_c_per_duty, tau0 = s_at.relay_fopdt.tau_s, l0 = s_at.relay_fopdt.dead_time_s;
+    const unsigned seen0 = s_at.relay_cycles_seen;
+    relay_model_test_reset_stubs();
+    start_relay_approach_run(500.0f, 60.0f);
+    s_plant_invalid_tick = 2300;
+    s_plant_invalid_len = 10;
+    run_relay_fopdt_plant(100.0, 1200.0, 120, 25.0, 25.0, 19000);
+    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_DONE && s_at.relay_model_ok, "10 s dropout: not aborted, done with a model");
+    TEST_CHECK(s_at.relay_cycles_discarded >= 1u, "the cycle that contained the held reading was discarded");
+    TEST_CHECK_NEAR(s_at.relay_fopdt.k_gain_c_per_duty / k0, 1.0, 0.03, "K equals the undisturbed run's");
+    TEST_CHECK_NEAR(s_at.relay_fopdt.tau_s / tau0, 1.0, 0.03, "tau equals the undisturbed run's");
+    TEST_CHECK_NEAR(s_at.relay_fopdt.dead_time_s / l0, 1.0, 0.03, "L equals the undisturbed run's");
+    TEST_CHECK(s_at.relay_cycles_seen >= seen0, "another cycle was measured in its place (the discarded one is not counted)");
+    relay_model_test_reset_stubs();
+    /* a dropout that outlasts the 15 s hold is today's rule (3 invalid ticks end the run) */
+    start_relay_approach_run(500.0f, 60.0f);
+    s_plant_invalid_tick = 2300;
+    s_plant_invalid_len = 40;
+    run_relay_fopdt_plant(100.0, 1200.0, 120, 25.0, 25.0, 19000);
+    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_ABORTED, "a 40 s dropout: the hold runs out and the run aborts as before");
+    relay_model_test_reset_stubs();
+}
+
+/* tcdrop H1: the step trace keeps time in its index. A held sample (the reading is the last trusted value) must keep its slot, written as the invalid sentinel; skipping it
+ * squeezed the time axis and the fitted L came out short by the dropout. A 10 s dropout in the dead time leaves K, tau and L where the undisturbed run puts them. */
+static void test_tcdrop_single_zone_step_dropout_in_dead_time(void)
+{
+    TEST_SECTION("tcdrop H1: single-zone step -- a 10 s held dropout in the dead time leaves K, tau and L within tolerance of the undisturbed run");
+    float k0 = 0.0f, tau0 = 0.0f, l0 = 0.0f;
+    int after_ticks[8] = {0};
+    int n_after = 2;
+    unsigned clean_trace = 0u;
+    for (int pass = 0; pass < n_after + 1 && pass < 8; pass++) {
+        s_stub_thermo_count = 1;
+        start_settling_run(500.0f, 1.0f);
+        if (pass >= 1) { s_plant_invalid_after_step = after_ticks[pass - 1]; s_plant_invalid_len = 10; }
+        s_plant_wobble_c = 0.15f;
+        run_relay_fopdt_plant(100.0, 300.0, 120, 25.0, 25.0, 9000);
+        printf("  step run pass %d: state %d model.valid %d trace %u K=%.2f tau=%.1f L=%.1f [%s]\n", pass, (int)s_at.state, (int)s_at.model.valid, (unsigned)s_at.trace_count, (double)s_at.model.k_gain_c_per_duty, (double)s_at.model.tau_s, (double)s_at.model.dead_time_s, s_at.abort_reason);
+        const bool fitted = s_at.model.valid;
+        if (pass == 0) {
+            TEST_CHECK(fitted, "baseline step run produced a model");
+            k0 = s_at.model.k_gain_c_per_duty, tau0 = s_at.model.tau_s, l0 = s_at.model.dead_time_s;
+            clean_trace = s_at.trace_count;
+            /* tcdrop MED-2: dropouts (1 sample) at 30 ticks, in the last 15 %, at the very end, and straddling the 28.3 % and 63.2 % crossings (dead time 120 s, tau 300 s) */
+            after_ticks[0] = 30;
+            after_ticks[1] = (int)(clean_trace * AUTOTUNE_ENGINE_SAMPLE_PERIOD_S * 0.92);
+            after_ticks[2] = (int)(clean_trace * AUTOTUNE_ENGINE_SAMPLE_PERIOD_S) - 12;
+            after_ticks[3] = 120 + 100 - 5;
+            after_ticks[4] = 120 + 300 - 5;
+            n_after = 5;
+        } else {
+            TEST_CHECK(fitted && s_at.state != AUTOTUNE_ENGINE_ABORTED, "dropout run: not aborted, produced a model");
+            { unsigned inv = 0; for (unsigned ti = 0; ti < s_at.trace_count; ti++) if (s_at.zone_trace[0][ti] == AUTOTUNE_TRACE_TEMP_INVALID) inv++;
+              TEST_CHECK(inv >= 1u, "the held slots stay in the trace as the invalid sentinel (not skipped, not the held value)"); }
+            { const double tol = (pass == 1) ? 0.05 : 0.02;
+              TEST_CHECK(isfinite(s_at.model.k_gain_c_per_duty) && isfinite(s_at.model.tau_s), "K and tau are finite numbers");
+            TEST_CHECK_NEAR(s_at.model.k_gain_c_per_duty / (k0 > 0.0f ? k0 : 1.0f), 1.0, tol, "K within tolerance of the undisturbed run (a sentinel the fit cannot read would give NaN or abort)");
+              TEST_CHECK_NEAR(s_at.model.tau_s / (tau0 > 0.0f ? tau0 : 1.0f), 1.0, tol, "tau within tolerance of the undisturbed run"); }
+            TEST_CHECK(fabsf(s_at.model.dead_time_s - l0) <= 3.0f, "L within 3 s of the undisturbed run (a skipped slot would make it about 10 s short)");
+        }
+        relay_model_test_reset_stubs();
+    }
 }
 
 static void test_relay_run_warm_start_needs_the_override_to_save_the_model(void)
@@ -5322,6 +5429,43 @@ static void test_model_settled_flag_reflects_step_settled(void)
 //     start_stepping_run_rule() above.
 // ---------------------------------------------------------------------------
 
+// tcdrop LOW 5: both autotune producers of the guard input must carry the held flag (guard 7 pauses, guard 3 rate windows end on live ticks), as the executor does.
+static void test_tcdrop_autotune_guard_inputs_carry_reading_held(void)
+{
+    TEST_SECTION("tcdrop LOW 5: the single-zone autotune guard input and the all-zones relay guard input set reading_held");
+    static const char *const cand_a[] = {"../drivers/control/autotune_engine.c", "App/drivers/control/autotune_engine.c", "firmware/KilnFW/App/drivers/control/autotune_engine.c"};
+    static const char *const cand_r[] = {"../drivers/control/autotune_engine_allzones_relay.c", "App/drivers/control/autotune_engine_allzones_relay.c",
+                                         "firmware/KilnFW/App/drivers/control/autotune_engine_allzones_relay.c"};
+    char *a = test_read_source_anchored(__FILE__, "../drivers/control/autotune_engine.c", cand_a, sizeof(cand_a) / sizeof(cand_a[0]));
+    char *r = test_read_source_anchored(__FILE__, "../drivers/control/autotune_engine_allzones_relay.c", cand_r, sizeof(cand_r) / sizeof(cand_r[0]));
+    TEST_CHECK(a != NULL && r != NULL, "both sources are readable");
+    if (a) { TEST_CHECK(strstr(a, ".reading_held = ") != NULL, "single-zone autotune: the guard input carries reading_held"); free(a); }
+    if (r) { TEST_CHECK(strstr(r, "g->reading_held = ") != NULL, "all-zones relay: rl_gin carries reading_held"); free(r); }
+}
+
+// tcdrop MED-2: a held reading in the probe trace is a sentinel slot; the rough fit must read the trace with its time axis intact (a NaN in the last 15 % made
+// K = nan, a sentinel at the very end gave "never reaches 28.3 %"). Same K=41, tau=270 s, L=20 s probe as above, sentinel at each position.
+static void test_tcdrop_probe_trace_with_sentinel_slots(void)
+{
+    TEST_SECTION("tcdrop MED-2: handle_probe_done_locked() with a held (sentinel) slot at the end, in the last 15 %, and across the 28.3 % / 63.2 % crossings gives the clean K within 2 %");
+    const int n_samples = (int)(AUTOTUNE_ENGINE_PROBE_DURATION_S / AUTOTUNE_ENGINE_SAMPLE_PERIOD_S);
+    const int at_idx[5] = { -1, n_samples - 1, n_samples - 6, 9, 20 };
+    float k_clean = 0.0f;
+    for (int c = 0; c < 5; c++) {
+        memset(&s_at, 0, sizeof(s_at));
+        s_at.zone_index = 0;
+        AT_ZR().heater_cfg = (heater_output_cfg_t){.window_ms = 60000u, .min_on_ms = 10000u, .min_off_ms = 10000u};
+        const float baseline_c = 30.6f;
+        write_synthetic_fopdt_trace_for_zone(0, baseline_c, 41.0f, 270.0f, 20.0f, AUTOTUNE_ENGINE_PROBE_DUTY, (uint16_t)n_samples);
+        s_at.target_c = baseline_c + 15.0f;
+        if (at_idx[c] >= 0) s_at.zone_trace[0][at_idx[c]] = (autotune_trace_sample_t)AUTOTUNE_TRACE_TEMP_INVALID;
+        handle_probe_done_locked();
+        TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_SETTLING && s_at.probe_k_rough > 0.0f && isfinite(s_at.probe_k_rough), "the probe fit is valid with a held slot (no abort, no NaN)");
+        if (c == 0) k_clean = s_at.probe_k_rough;
+        else TEST_CHECK_NEAR(s_at.probe_k_rough / (k_clean > 0.0f ? k_clean : 1.0f), 1.0, 0.02, "probe K within 2 % of the clean trace");
+    }
+}
+
 // K=41 degC/duty, tau=270s, L=20s, probe duty 0.15, 60 samples (600s ==
 // AUTOTUNE_ENGINE_PROBE_DURATION_S) -- the exact numbers measured on zone 0
 // the night this task was written (see autotune_engine.c's own comment on
@@ -7274,6 +7418,30 @@ static void test_probe_gain_converged_fires_before_the_full_probe_budget(void)
                                                     "path");
 }
 
+// tcdrop MED-2: the probe's convergence fit (probe_gain_converged_locked) reads a sentinel slot in the last 15 % of the trace like a clean trace: it converges
+// at about the same sample count (a fit that cannot read the slot is invalid, which resets the stable-check count every time).
+static void test_tcdrop_probe_convergence_with_sentinel_slot(void)
+{
+    TEST_SECTION("tcdrop MED-2: probe_gain_converged_locked() with a held (sentinel) slot just behind the end converges within 3 samples of the clean trace");
+    const uint16_t full = (uint16_t)(AUTOTUNE_ENGINE_PROBE_DURATION_S / AUTOTUNE_ENGINE_SAMPLE_PERIOD_S);
+    uint16_t conv[2] = {0, 0};
+    for (int pass = 0; pass < 2; pass++) {
+        memset(&s_at, 0, sizeof(s_at));
+        s_at.zone_index = 0;
+        write_synthetic_fopdt_trace_for_zone(0, 30.6f, 41.0f, 270.0f, 20.0f, AUTOTUNE_ENGINE_PROBE_DUTY, full);
+        for (uint16_t n = MIN_STEPPING_SAMPLES_BEFORE_SETTLE_CHECK; n <= full; n++) {
+            if (pass == 1) {
+                /* the held slot sits two samples behind the end of the window being judged, every time */
+                write_synthetic_fopdt_trace_for_zone(0, 30.6f, 41.0f, 270.0f, 20.0f, AUTOTUNE_ENGINE_PROBE_DUTY, full);
+                if (n >= 3u) s_at.zone_trace[0][n - 3u] = (autotune_trace_sample_t)AUTOTUNE_TRACE_TEMP_INVALID;
+            }
+            s_at.trace_count = n;
+            if (probe_gain_converged_locked()) { conv[pass] = n; break; }
+        }
+    }
+    TEST_CHECK(conv[0] > 0 && conv[1] > 0 && conv[1] <= conv[0] + 3u, "the probe converges with a held slot behind the end, about when the clean trace does");
+}
+
 // E3a MED-1: the probe fit divides by the duty the probe really ran at (the floored one, not the 0.15 constant).
 static void test_probe_gain_converged_fits_at_the_floored_duty(void)
 {
@@ -8165,6 +8333,7 @@ static void test_az_status_and_activity(void);
 static void test_e3k_start_and_schedule(void);
 static void test_e3k_abort_paths(void);
 static void test_e3k_checkpoint(void);
+static void test_tcdrop_checkpoint_hold_with_dropouts(void);
 static void test_e3k_fit_unit(void);
 static void test_e3k_ownership_and_exit(void);
 static void test_e3k_backstops_and_claim(void);
@@ -8173,6 +8342,9 @@ static void test_e3m_guards(void);
 static void test_e3o_loadcap_checkpoint(void);
 static void test_e3o_handover_case3(void);
 static void o_cleanup(void);
+static void test_tcdrop_az_start_gate_reads_live(void);
+static void test_tcdrop_az_step_held_sample_excluded(void);
+static void test_tcdrop_az_relay_cycle_discard(void);
 static void test_e3o_relay_guards_case6(void);
 static void test_e3o_excluded_case8(void);
 static void test_e3o_loadcap_case15(void);
@@ -8227,6 +8399,7 @@ void run_test_autotune_engine_prestart(void)
     test_blocked_during_measure_aborts_instead_of_done();
     test_finalize_fit_uses_the_requested_rule();
     test_finalize_fit_persists_valid_cross_gain_cells();
+    test_tcdrop_cross_gain_with_sentinel_slot();
     test_finalize_fit_persists_cross_gain_tau_dead_time_in_correct_orientation();
     test_finalize_fit_does_not_persist_tau_dead_time_for_invalid_peer();
     test_finalize_fit_routes_persist_through_flash_worker();
@@ -8333,6 +8506,8 @@ void run_test_autotune_engine_prestart(void)
     test_relay_run_guard1_large_hysteresis_scenario_does_not_trip();
     test_relay_run_cold_start_accept_writes_isolated_model_with_paired_writes();
     test_relay_run_model_survives_invalid_tick_and_tick_jitter();
+    test_tcdrop_single_zone_relay_cycle_discard();
+    test_tcdrop_single_zone_step_dropout_in_dead_time();
     test_relay_run_warm_start_needs_the_override_to_save_the_model();
     test_relay_accept_model_rejection_keeps_gains_and_busy_does_not_retry();
 
@@ -8360,6 +8535,7 @@ void run_test_autotune_engine_prestart(void)
     test_e3k_start_and_schedule();
     test_e3k_abort_paths();
     test_e3k_checkpoint();
+    test_tcdrop_checkpoint_hold_with_dropouts();
     test_e3k_fit_unit();
     test_e3k_ownership_and_exit();
     test_e3k_backstops_and_claim();
@@ -8369,6 +8545,9 @@ void run_test_autotune_engine_prestart(void)
     test_e3m_guards();
     test_e3o_loadcap_checkpoint();
     test_e3o_handover_case3();
+    test_tcdrop_az_start_gate_reads_live();
+    test_tcdrop_az_step_held_sample_excluded();
+    test_tcdrop_az_relay_cycle_discard();
     test_e3o_relay_guards_case6();
     test_e3o_excluded_case8();
     test_e3o_loadcap_case15();
@@ -8415,6 +8594,8 @@ void run_test_autotune_engine_prestart(void)
     // Target-temperature step mode (slice 1) -- order-independent, each
     // re-zeroes s_at via its own helper.
     test_probe_done_computes_identify_duty_and_rewinds_to_settling();
+    test_tcdrop_probe_trace_with_sentinel_slots();
+    test_tcdrop_autotune_guard_inputs_carry_reading_held();
     test_probe_done_refuses_unreachable_target();
     test_probe_done_refuses_target_not_above_baseline();
     test_probe_done_refuses_identify_duty_below_the_progress_duty_min_floor();
@@ -8446,6 +8627,7 @@ void run_test_autotune_engine_prestart(void)
     // PHASE 1 (probe) self-termination -- order-independent.
     test_probe_gain_converged_requires_the_min_samples_floor();
     test_probe_gain_converged_fires_before_the_full_probe_budget();
+    test_tcdrop_probe_convergence_with_sentinel_slot();
     test_probe_gain_never_converges_on_a_trace_whose_shape_keeps_changing();
     test_probe_terminates_early_through_the_real_tick_loop();
 
@@ -9073,6 +9255,7 @@ static bool k_run_all(float t_test_c, char *err, size_t cap)
 }
 
 /* One 10 s executor sample (10 ticks) for the three zones with their own reading, commanded duty and delivered duty (dithered on-ticks). */
+static uint8_t s_k_held_mask; /* tcdrop M4: zones whose snapshot sample reports a held reading */
 static void k_feed3(uint8_t seg, bool dwelling, const float *t, const float *u_cmd, const float *u_del)
 {
     profile_exec_at_snapshot_t *s = &s_stub_at_snap;
@@ -9086,6 +9269,7 @@ static void k_feed3(uint8_t seg, bool dwelling, const float *t, const float *u_c
         s->zone[z].active = true;
         s->zone[z].reading_valid = true;
         s->zone[z].reading_c = t[z];
+        s->zone[z].reading_held = ((s_k_held_mask >> z) & 1u) != 0u;
         s->zone[z].duty = u_cmd[z];
         s_k_dither[z] += 10.0f * u_del[z];
         int on = (int)floorf(s_k_dither[z] + 0.5f);
@@ -9331,6 +9515,7 @@ static void test_e3k_abort_paths(void)
 /* Drives the real engine through ramp 1 to T_cp and the checkpoint hold with synthetic delivered duty. `tau_s`, `u_inf`,
  * `b` shape the hold duty u(t) = u_inf + b exp(-t/tau); `hold_samples` is how many 10 s samples to feed. Returns after the
  * run ended or the samples ran out. */
+static int s_k_flap_period; /* tcdrop MED-1: > 0: every period-th hold sample reports a held reading */
 static void k_ramp1_and_hold(float u_inf, float b, float tau_s, int hold_samples)
 {
     const float t_cp = 25.0f + 0.75f * (1105.0f - 25.0f);
@@ -9343,8 +9528,10 @@ static void k_ramp1_and_hold(float u_inf, float b, float tau_s, int hold_samples
     }
     for (int j = 0; j < hold_samples && k_running() && s_at.az_ws && s_at.az_ws->ph != AZ_P_CLIMB; j++) {
         const float u = u_inf + b * expf(-(float)j * 10.0f / tau_s) + s_k_b2 * expf(-(float)j * 10.0f / 4000.0f);
+        s_k_held_mask = (s_k_flap_period > 0 && (j % s_k_flap_period) == s_k_flap_period - 1) ? 0x07u : 0u; /* tcdrop MED-1: a held reading on every tuned zone */
         k_feed(1, true, t_cp, u, u);
     }
+    s_k_held_mask = 0u;
 }
 
 static void test_e3k_checkpoint(void)
@@ -9395,6 +9582,46 @@ static void test_e3k_checkpoint(void)
                    s_stub_at_end_hold_calls >= 1,
                "owner rule: an unsettled checkpoint flags, never stops (the hold ends at the 60 min cap and the climb goes on)");
     TEST_CHECK(s_at.az_ws && s_at.az_ws->hold_n * 10 >= (int)AZ_CP_HOLD_MAX_S - 10, "the hold ran to the 60 min cap");
+}
+
+/* tcdrop MED-1: the checkpoint hold store is index-timed (10 s per sample) and holds the DELIVERED relay on-fraction, which is real while the reading is held.
+ * A held sample must not be skipped: a 1 s dropout every 2 min leaves the fitted hold duty unchanged, and sustained 1-in-5 flapping still reaches the 20 min
+ * first check (converged hold) and the 60 min cap (unconverged hold). */
+static void test_tcdrop_checkpoint_hold_with_dropouts(void)
+{
+    TEST_SECTION("tcdrop MED-1: checkpoint hold under held readings -- same u_cp with a 1 s dropout every 2 min; 1-in-5 flapping still reaches the 20 min check and the 60 min cap");
+    char err[200] = {0};
+    float u_cp_clean = 0.0f;
+    int hold_clean = 0;
+    for (int pass = 0; pass < 3; pass++) {
+        s_k_flap_period = (pass == 1) ? 12 : (pass == 2) ? 5 : 0;
+        k_start();
+        TEST_CHECK(k_run_all(0.0f, err, sizeof(err)), "start");
+        k_ramp1_and_hold(0.45f, 0.20f, 600.0f, 400);
+        s_k_flap_period = 0;
+        TEST_CHECK(k_running() && s_at.az_ws && s_at.az_ws->ph == AZ_P_CLIMB && s_at.az_ws->cp_done, "the converged hold ends and the climb begins (a held sample does not freeze the hold store)");
+        if (pass == 0) {
+            u_cp_clean = (float)s_at.az_ws->u_cp[0];
+            hold_clean = s_at.az_ws->hold_n;
+        } else {
+            TEST_CHECK_NEAR(s_at.az_ws->u_cp[0], u_cp_clean, 0.005, "the fitted hold duty equals the undisturbed run's");
+            TEST_CHECK(s_at.az_ws->hold_n * 10 >= (int)AZ_CP_HOLD_MIN_S && s_at.az_ws->hold_n >= hold_clean - 12, "the hold reached the 20 min first check and about the clean run's length");
+        }
+        autotune_engine_abort("end");
+        (void)autotune_az_task_tick();
+        o_cleanup();
+    }
+    s_k_flap_period = 5;
+    k_start();
+    TEST_CHECK(k_run_all(0.0f, err, sizeof(err)), "start (unconverged hold)");
+    s_k_b2 = 0.25f;
+    k_ramp1_and_hold(0.60f, 0.10f, 300.0f, 400);
+    s_k_b2 = 0.0f;
+    s_k_flap_period = 0;
+    TEST_CHECK(k_running() && s_at.az_ws && s_at.az_ws->hold_n * 10 >= (int)AZ_CP_HOLD_MAX_S - 10 && s_at.az_ws->ph == AZ_P_CLIMB, "1-in-5 flapping on an unsettled hold: the hold still runs to the 60 min cap and the climb goes on");
+    autotune_engine_abort("end");
+    (void)autotune_az_task_tick();
+    o_cleanup();
 }
 
 static void test_e3k_fit_unit(void)
@@ -10510,6 +10737,99 @@ static void test_e3o_loadcap_checkpoint(void)
     }
 }
 
+/* tcdrop M3: a start gate reads LIVE. A thermocouple that dropped 5 s ago with a trusted value in the bank is held for everything that runs, but the start is still refused. */
+static void test_tcdrop_az_start_gate_reads_live(void)
+{
+    TEST_SECTION("tcdrop M3: the all-zones start gate (az_check_readings) reads the live readings, never the hold; the launch clears the hold");
+    az_reset();
+    tc_hold_bank_reset();
+    ThermoChannelSnapshot snap;
+    g_test_stub_tick = 1000u;
+    for (int i = 0; i < 20; i++) { g_test_stub_tick += 1000u; thermo_channels_read(s_at.thermo_bus, &snap); }
+    s_stub_extra_ch_ok[2] = false;
+    for (int i = 0; i < 5; i++) { g_test_stub_tick += 1000u; thermo_channels_read(s_at.thermo_bus, &snap); }
+    TEST_CHECK(snap.ok[2] && snap.held[2], "setup: channel 2 dropped 5 s ago and is held for every running reader");
+    az_expect_refused(0.0f, "zone 3 has no valid thermocouple reading", "a held channel is still refused at the start gate");
+    thermo_channels_read(s_at.thermo_bus, &snap);
+    TEST_CHECK(snap.held[2], "the refused start did not clear or consume the hold");
+    g_test_stub_tick = 0;
+    tc_hold_bank_reset();
+    az_reset();
+}
+
+/* tcdrop M4: a held sample is excluded from every fit store of the all-zones step phases: the gb bin it falls in is discarded, nothing else sees it. */
+static void test_tcdrop_az_step_held_sample_excluded(void)
+{
+    TEST_SECTION("tcdrop M4: all-zones ramp/hold -- a fit sample window with a held tick is excluded (bin discarded), the run is not aborted");
+    char err[200] = {0};
+    int bins[2] = { 0, 0 }, hold_n[2] = { 0, 0 };
+    int all_bins[2] = { 0, 0 };
+    for (int pass = 0; pass < 2; pass++) {
+        k_start();
+        TEST_CHECK(k_run_all(0.0f, err, sizeof(err)), "start");
+        const float t_cp = 25.0f + 0.75f * (1105.0f - 25.0f);
+        for (int i = 0; i < 3; i++) k_feed(0, false, 40.0f + (float)i, 0.5f, 0.5f);
+        for (int i = 0; i < 200 && k_running(); i++) {
+            const float t = 300.0f + (t_cp - 300.0f) * (float)i / 359.0f;
+            const float u = 0.05f + 0.0004f * (t - 25.0f) + 0.2f;
+            s_k_held_mask = (pass == 1 && i >= 100 && i < 102) ? 0x01u : 0u;
+            k_feed(1, false, t, u, u);
+        }
+        s_k_held_mask = 0u;
+        TEST_CHECK(k_running(), "a held reading never aborts the run (the abort rule counts invalid ticks only)");
+        bins[pass] = -1;
+        if (s_at.az_ws) { bins[pass] = 0; for (int bi = 0; bi < s_at.az_ws->gb[0].nbins; bi++) if (!s_at.az_ws->gb[0].bb[bi]) bins[pass]++; all_bins[pass] = s_at.az_ws->gb[0].nbins; }
+        hold_n[pass] = s_at.az_ws ? (int)s_at.az_ws->invalid_ticks[0] : -1;
+        autotune_engine_abort("end");
+        (void)autotune_az_task_tick();
+    }
+    TEST_CHECK(bins[0] > 3 && bins[1] == bins[0] - 1 && all_bins[1] == all_bins[0], "exactly the bin that contained the held samples is flagged invalid and dropped from the fit; it keeps its index (tcdrop LOW 1)");
+    TEST_CHECK(hold_n[0] == 0 && hold_n[1] == 0, "no invalid tick was counted for the held reading");
+}
+
+/* tcdrop M4: the all-zones relay. A 10 s dropout of one tuned zone mid half-cycle is held; the cycle it fell in is discarded, the settled-cycle count starts over,
+ * and the stored per-zone result (Ku, Tu, gains) equals the undisturbed run's. */
+static void o_relay_full_run(int drop_n0, int drop_len, az_result_t res[3], unsigned *discarded)
+{
+    const float u3[3] = {0.55f, 0.55f, 0.55f};
+    tc_hold_bank_reset();
+    if (!o_to_relay(u3)) { TEST_CHECK(false, "tcdrop relay run: to the relay"); return; }
+    s_at.az_ws->rl_h = 1.0f;
+    o_tick();
+    unsigned dm = 0;
+    int n = 0;
+    for (; n < 20000 && k_running(); n++) {
+        s_stub_extra_ch_ok[1] = !(drop_n0 >= 0 && n >= drop_n0 && n < drop_n0 + drop_len);
+        o_tick();
+        if (s_at.az_ws && s_at.az_ws->rl_disc > dm) dm = s_at.az_ws->rl_disc;
+    }
+    s_stub_extra_ch_ok[1] = true;
+    for (int z = 0; z < 3; z++) res[z] = s_at.az_res[z];
+    *discarded = dm;
+}
+
+static void test_tcdrop_az_relay_cycle_discard(void)
+{
+    TEST_SECTION("tcdrop M4: all-zones relay -- a 10 s held dropout mid half-cycle discards the cycle; the stored result equals the undisturbed run's");
+    az_result_t base[3], dist[3];
+    unsigned d0 = 0, d1 = 0;
+    o_relay_full_run(-1, 0, base, &d0);
+    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_DONE && (s_at.az_flags & AUTOTUNE_AZ_FLAG_RELAY_DONE) != 0 && d0 == 0u, "baseline: relay done, no discarded cycle");
+    TEST_CHECK((s_at.az_flags & AUTOTUNE_AZ_FLAG_TC_DISCARD) == 0u, "baseline: no tc_discard flag");
+    o_cleanup();
+    o_relay_full_run(700, 10, dist, &d1);
+    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_DONE && (s_at.az_flags & AUTOTUNE_AZ_FLAG_RELAY_DONE) != 0, "10 s dropout: the run is not aborted and the relay completes");
+    TEST_CHECK(d1 >= 1u, "the cycle that contained the held reading was discarded (relay cycles discarded >= 1)");
+    TEST_CHECK((s_at.az_flags & AUTOTUNE_AZ_FLAG_TC_DISCARD) != 0u, "tcdrop LOW 7: a discarded relay cycle sets the tc_discard flag itself");
+    for (int z = 0; z < 3; z++) {
+        TEST_CHECK(base[z].kind == dist[z].kind, "the same result kind per zone");
+        if (isfinite(base[z].ku) && isfinite(dist[z].ku)) TEST_CHECK_NEAR(dist[z].ku / base[z].ku, 1.0, 0.05, "Ku equals the undisturbed run's");
+        if (isfinite(base[z].tu_s) && isfinite(dist[z].tu_s)) TEST_CHECK_NEAR(dist[z].tu_s / base[z].tu_s, 1.0, 0.05, "Tu equals the undisturbed run's");
+        if (isfinite(base[z].kp) && isfinite(dist[z].kp)) TEST_CHECK_NEAR(dist[z].kp / base[z].kp, 1.0, 0.05, "Kp equals the undisturbed run's");
+    }
+    o_cleanup();
+}
+
 static void test_e3o_handover_case3(void)
 {
     TEST_SECTION("E3o case 3: the engine claims the tuned zones within 5 s of the executor stop; a claimant in the gap ends the run with the Quick result");
@@ -10595,6 +10915,7 @@ static void test_e3o_relay_guards_case6(void)
         TEST_CHECK(lead1 > 1.0f && rw->rl_gin.lead_c == lead1, "A5: a rising reading through a 60 s tube gives guard 5 a positive lead in the relay, and that lead is what the guard input carries");
         TEST_CHECK(lead0 == 0.0f, "A5: a zone with no tube has exactly 0 lead (identification and guards unchanged)");
         {   /* L2: an invalid reading resets the filter at once: no stale lead survives into the next valid reading */
+            tc_hold_bank_reset(); /* tcdrop: this case is about the live invalid-reading rule (a held reading is the next package's tests) */
             s_stub_extra_ch_ok[2] = false;
             s_o_t[2] += 0.2f; o_stub_temps();
             (void)autotune_az_task_tick();
@@ -11621,6 +11942,7 @@ static void test_e3o_review_cases(void)
     {
         az_ws_t *iw = s_at.az_ws;
         iw->smp_inv = 0u;
+        tc_hold_bank_reset(); /* tcdrop: live invalid-reading rule */
         s_stub_extra_ch_ok[1] = false;
         o_tick();
         TEST_CHECK(k_running() && (iw->smp_inv & 0x02u) != 0u && (iw->smp_inv & 0x05u) == 0u, "E6b: an invalid relay tick marks that zone's slot for the trace, the others stay clean");
@@ -11642,7 +11964,9 @@ static void test_e3o_review_cases(void)
     TEST_CHECK(o_to_relay(u3), "to the relay");
     o_tick();
     s_stub_extra_ch_ok[1] = false;
-    for (int i = 0; i < (int)AZ_SENSOR_INVALID_TICKS + 5 && k_running(); i++) o_tick();
+    for (int i = 0; i < 10; i++) o_tick();
+    TEST_CHECK(k_running(), "tcdrop: a thermocouple that drops out for 10 s is held: the relay run goes on (no abort, no invalid tick counted)");
+    for (int i = 0; i < 20 && k_running(); i++) o_tick(); /* the 15 s hold is spent: today's rule, AZ_SENSOR_INVALID_TICKS invalid ticks */
     TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_ABORTED && strstr(s_at.abort_reason, "zone 2: thermocouple reading invalid") != NULL && s_stub_relay_state == 0,
                "an invalid thermocouple: ABORTED naming the zone, relays off");
     o_cleanup();

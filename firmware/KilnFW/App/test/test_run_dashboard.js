@@ -175,7 +175,7 @@ const J = JSON.stringify;
       isFiringActive: () => false, chColor: (n) => vm.runInContext('chColor(' + n + ')', c2), zoneTileColor: (a, b) => vm.runInContext('zoneTileColor(' + (a === null ? 'null' : a) + ',' + b + ')', c2),
       zoneName: (zi) => 'Zone ' + (zi + 1), faultText: () => 'x', console, lastChannelsData: null, lastJ7St: null, attachLongPress() {}, renderSafetyCard() { return null; }, renderCurrentCard() { return null; }, setTimeout, clearTimeout };
     vm.createContext(rc);
-    ['relayNumbersForChannel', 'relayStatusHtml', 'singleZoneCtTag', 'zoneLoadTagsHtml', 'hwConeLabel', 'heatworkBarHtml', 'zoneHeatworkHtml', 'zoneIndexForChannel', 'j7ZoneRows', 'zoneOrderedRows', 'renderChannels']
+    ['relayNumbersForChannel', 'relayStatusHtml', 'singleZoneCtTag', 'zoneLoadTagsHtml', 'hwConeLabel', 'heatworkBarHtml', 'zoneHeatworkHtml', 'zoneIndexForChannel', 'j7ZoneRows', 'zoneOrderedRows', 'tcHeldTag', 'renderChannels']
       .forEach((n) => vm.runInContext(extractFunction(MAIN, n), rc));
     rc.data = { thermo_ready: true, relays: [], safety_temp_c: 400, channels: [{ channel: 1, valid: true, temp_c: 250, cj_c: 20, fault_status: 0, spi_failed: false, stale: false, age_ms: 100 }, { channel: 2, valid: true, temp_c: 260, cj_c: 20, fault_status: 0, spi_failed: false, stale: false, age_ms: 100 }] };
     vm.runInContext('renderChannels(data, null)', rc);

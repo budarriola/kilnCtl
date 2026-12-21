@@ -11,6 +11,9 @@
  * All functions with s_exec.lock held; no heavy math per tick (the ratio is cached per setpoint and neighbour). */
 #include "profile_executor_internal.h"
 #include "thermo_channel_read.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "tc_reading_hold.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -46,6 +49,7 @@ void ridethru_zone_reset(zone_runtime_t *z)
     z->rt_active = false;
     ridethru_win_reset(&z->rt_win);
     z->rt_latched = false;
+    z->rt_by_fall = false;
     z->rt_faults = 0;
     z->rt_follow = -1;
     z->rt_no_model = false;
@@ -97,7 +101,9 @@ bool ridethru_try_enter(uint8_t zi)
      * and the firing continues. A heater zone needs at least one OTHER heating zone with a working TC (OFF-mode zones do not count). */
     const bool heater = !z->monitor_only && profile_executor_zone_drives_run(zi);
     if (heater && (rt_working_mask() & (uint8_t)~(1u << zi) & 0xFFu) == 0u) return false;
+    ridethru_win_reset(&z->rt_win); /* rtct: a ride-through starts with a closed window and no payback debt */
     z->rt_active = true;
+    z->rt_by_fall = false;
     z->rt_faults++;
     if (z->rt_faults > RT_MAX_FAULTS) z->rt_latched = true;
     z->rt_recover_s = 0.0f;
@@ -181,12 +187,77 @@ void ridethru_pass1(bool *want_relay_on, uint32_t dt_ms)
     }
 }
 
+/* tcdrop: a fall-entered zone returns only when its reading has stayed within TC_HOLD_RECOVER_BAND_C of the median of the working
+ * neighbours' readings (the same 30 s debounce); with no working neighbour it cannot return (it also could not have entered). */
+static bool rt_near_neighbours(uint8_t zi)
+{
+    float v[8];
+    uint8_t n = 0;
+    const uint8_t m = rt_working_mask();
+    for (uint8_t j = 0; j < MAX31856_CHANNEL_COUNT && j < 8u; j++) {
+        if (j != zi && (m & (1u << j)) && isfinite(s_exec.zones[j].actual_cal_c)) v[n++] = s_exec.zones[j].actual_cal_c;
+    }
+    if (n == 0u || !isfinite(s_exec.zones[zi].actual_cal_c)) return false;
+    for (uint8_t a = 1; a < n; a++) {
+        float t = v[a];
+        int8_t b = (int8_t)a - 1;
+        while (b >= 0 && v[b] > t) { v[b + 1] = v[b]; b--; }
+        v[b + 1] = t;
+    }
+    const float med = (n & 1u) ? v[n / 2u] : 0.5f * (v[n / 2u - 1u] + v[n / 2u]);
+    return fabsf(s_exec.zones[zi].actual_cal_c - med) <= TC_HOLD_RECOVER_BAND_C;
+}
+
+#if defined(_MSC_VER)
+#define RT_NOINLINE
+#else
+#define RT_NOINLINE __attribute__((noinline))
+#endif
+RT_NOINLINE void ridethru_tc_hold_tick(void)
+{
+    const uint32_t now_ms = (uint32_t)(xTaskGetTickCount() * portTICK_PERIOD_MS);
+    /* L2/M5: fast-fall detection and its ride-through entry exist only in a RUNNING firing. Anywhere else (PAUSED, an autotune run,
+     * a finished run) the thresholds are cleared and the fall latches dropped; the dropout hold itself is unaffected. */
+    if (s_exec.state != PROFILE_EXEC_RUNNING || s_exec.at_run) {
+        tc_hold_bank_clear_thresholds();
+        tc_hold_bank_refresh_longest(now_ms);
+        return;
+    }
+    /* L3: the peers of the shared-fall check are the heating zones with a working thermocouple (the ride-through working set); a
+     * monitor-only, on/off, OFF-mode, ride-through or faulted zone has no threshold and so is neither detected nor a peer. */
+    float thr[TC_HOLD_CH] = { 0 };
+    const uint8_t working = rt_working_mask();
+    for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT && zi < 8u; zi++) {
+        zone_runtime_t *z = &s_exec.zones[zi];
+        uint8_t tm = 0;
+        if (!(working & (1u << zi)) || !zones_config_get_thermo_mask(zi, &tm)) continue;
+        const float t = tc_hold_threshold_c(isfinite(z->actual_cal_c) ? z->actual_cal_c : 0.0f, s_exec.ambient_c,
+                                            z->ff_tau_s, z->ff_enabled && z->ff_k_dc > 0.0f);
+        for (uint8_t c = 0; c < TC_HOLD_CH; c++) {
+            if ((tm & (1u << c)) && t > thr[c]) thr[c] = t;
+        }
+    }
+    const uint8_t dropped = tc_hold_bank_take_dropped();
+    for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT && zi < 8u; zi++) {
+        zone_runtime_t *z = &s_exec.zones[zi];
+        uint8_t tm = 0;
+        if (!z->active || !(dropped & 0x1Fu) || !zones_config_get_thermo_mask(zi, &tm) || !(tm & dropped)) continue;
+        if (!z->rt_active && !ridethru_zone_uses_j7(zi) && ridethru_try_enter(zi)) {
+            z->rt_by_fall = true;
+            ESP_LOGW(PE_TAG, "zone %u thermocouple reading dropped; riding through on the other zones until it matches them again",
+                     (unsigned)zi + 1u);
+        }
+    }
+    tc_hold_bank_set_thresholds(thr, TC_HOLD_CH);
+    tc_hold_bank_refresh_longest(now_ms);
+}
+
 void ridethru_recovery_tick(const bool *sensor_ok, float dt_s)
 {
     for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT && zi < 8u; zi++) {
         zone_runtime_t *z = &s_exec.zones[zi];
         if (!z->active || !z->rt_active || z->rt_latched) continue;
-        if (!sensor_ok[zi]) {
+        if (!sensor_ok[zi] || (z->rt_by_fall && !rt_near_neighbours(zi))) {
             z->rt_recover_s = 0.0f;
             continue;
         }
@@ -200,7 +271,9 @@ void ridethru_recovery_tick(const bool *sensor_ok, float dt_s)
         z->pid_sensor_outage = false;
         z->fuzzy_prev_effective_ki = z->pid_cfg.ki;
         thermal_guard_reset(&z->guard_state); /* fresh windows: the dead period must not count against guards 1-4, 7 */
+        ridethru_win_reset(&z->rt_win); /* rtct: ride-through ends: drop the window state */
         z->rt_active = false;
+        z->rt_by_fall = false;
         z->rt_recover_s = 0.0f;
         z->rt_follow = -1;
         ESP_LOGW(PE_TAG, "zone %u thermocouple recovered; own PID resumed at duty %.2f", (unsigned)zi + 1u, (double)z->rt_last_duty);
@@ -220,11 +293,6 @@ bool ridethru_guards_run(const zone_runtime_t *z, bool tc_less_onoff)
     return !tc_less_onoff && !z->rt_active;
 }
 
-#if defined(__GNUC__)
-#define RT_NOINLINE __attribute__((noinline))
-#else
-#define RT_NOINLINE
-#endif
 /* g3gate: a ride-through zone has no trusted reading, but its relay still switches, so guard 3's CT path still runs (and only that path).
  * true = this call newly tripped the zone's guard state. noinline: its own small frame (it calls thermal_guard_ct_tick, so not a leaf), which the checked executor stack path measured at no increase. */
 RT_NOINLINE bool ridethru_ct_guard_tick(zone_runtime_t *z, bool tc_less_onoff, const thermal_guard_input_t *gin)

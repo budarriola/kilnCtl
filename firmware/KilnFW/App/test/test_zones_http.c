@@ -224,6 +224,7 @@ bool uart_bridge_ext_is_on_flash_worker(void) { return g_stub_on_flash_worker; }
 #include "../drivers/http/http_async_job.h"
 #include "../drivers/http/zones_http_post.c"
 #include "../drivers/http/zones_http_pid.c"
+#include "../drivers/control/tc_reading_hold.h"
 #include "../drivers/control/zones_current_sweep_engine.c"
 #include "../drivers/control/zones_current_sweep_task.c"
 
@@ -12326,7 +12327,7 @@ static void test_zone_sweep_hw_read_temp_filters_bad_fault_bits(void)
     float c;
     bool valid;
 
-    reset_test_thermo_readings();
+    reset_test_thermo_readings(); tc_hold_bank_reset();
     set_test_thermo_reading(0, 500.0f, false, 0x00u);
     c = NAN; valid = false;
     zone_sweep_hw_read_temp(NULL, 0, &c, &valid);
@@ -12336,19 +12337,19 @@ static void test_zone_sweep_hw_read_temp_filters_bad_fault_bits(void)
     // The three bits thermo_channel_read.c treats as fault-bad, one at a
     // time -- each must invalidate the reading even though spi_failed is
     // false and the reported temperature is itself a plausible number.
-    reset_test_thermo_readings();
+    reset_test_thermo_readings(); tc_hold_bank_reset();
     set_test_thermo_reading(0, 500.0f, false, 0x01u);
     c = NAN; valid = true;
     zone_sweep_hw_read_temp(NULL, 0, &c, &valid);
     TEST_CHECK(!valid, "fault_status 0x01 set -> invalid, matching thermo_channels_read()'s filter");
 
-    reset_test_thermo_readings();
+    reset_test_thermo_readings(); tc_hold_bank_reset();
     set_test_thermo_reading(0, 500.0f, false, 0x02u);
     c = NAN; valid = true;
     zone_sweep_hw_read_temp(NULL, 0, &c, &valid);
     TEST_CHECK(!valid, "fault_status 0x02 set -> invalid");
 
-    reset_test_thermo_readings();
+    reset_test_thermo_readings(); tc_hold_bank_reset();
     set_test_thermo_reading(0, 500.0f, false, 0x40u);
     c = NAN; valid = true;
     zone_sweep_hw_read_temp(NULL, 0, &c, &valid);
@@ -12356,7 +12357,7 @@ static void test_zone_sweep_hw_read_temp_filters_bad_fault_bits(void)
 
     // A fault bit OUTSIDE the 0x01/0x02/0x40 mask must not be treated as bad
     // -- proves this isn't just "any nonzero fault_status invalidates".
-    reset_test_thermo_readings();
+    reset_test_thermo_readings(); tc_hold_bank_reset();
     set_test_thermo_reading(0, 500.0f, false, 0x04u);
     c = NAN; valid = false;
     zone_sweep_hw_read_temp(NULL, 0, &c, &valid);
@@ -12364,7 +12365,7 @@ static void test_zone_sweep_hw_read_temp_filters_bad_fault_bits(void)
               "a fault bit outside 0x01/0x02/0x40/0x80 does not invalidate the reading");
 
     // ZR-15: CJRANGE (0x80) with a finite temperature is invalid too.
-    reset_test_thermo_readings();
+    reset_test_thermo_readings(); tc_hold_bank_reset();
     set_test_thermo_reading(0, 500.0f, false, 0x80u);
     c = NAN; valid = true;
     zone_sweep_hw_read_temp(NULL, 0, &c, &valid);
@@ -12372,7 +12373,7 @@ static void test_zone_sweep_hw_read_temp_filters_bad_fault_bits(void)
 
     // Recovery: clearing the fault bit on a later poll reads valid again --
     // the filter is per-poll, not a latch.
-    reset_test_thermo_readings();
+    reset_test_thermo_readings(); tc_hold_bank_reset();
     set_test_thermo_reading(0, 501.0f, false, 0x00u);
     c = NAN; valid = false;
     zone_sweep_hw_read_temp(NULL, 0, &c, &valid);

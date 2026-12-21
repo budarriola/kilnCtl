@@ -30,7 +30,7 @@ function mkCtx(unit) {
   };
   vm.createContext(ctx);
   ['fmtDeltaC', 'zoneLagC', 'zoneLagTagHtml', 'coolingNoticeHtml', 'holdStartedHotHtml', 'holdClockState', 'holdClockNoticeHtml', 'zoneTileColor', 'relayNumbersForChannel', 'relayStatusHtml',
-   'singleZoneCtTag', 'zoneLoadTagsHtml', 'hwConeLabel', 'heatworkBarHtml', 'zoneHeatworkHtml', 'j7ZoneRows']
+   'singleZoneCtTag', 'zoneLoadTagsHtml', 'hwConeLabel', 'heatworkBarHtml', 'zoneHeatworkHtml', 'j7ZoneRows', 'tcHeldTag']
     .forEach((n) => vm.runInContext(extractFunction(MAIN, n), ctx));
   vm.runInContext(MAIN.split(/\r?\n/).filter((l) => l.indexOf('var HOLD_RUNNING_TEXT') === 0).join('\n'), ctx);
   return ctx;

@@ -249,6 +249,10 @@ typedef struct {
      * wait and sustain, restarted by any written-on tick); the margin and rate paths stay unarmed, because a kiln coasts upward after its heat is cut.
      * Default false = unchanged behaviour for every other producer. */
     bool relay_written_off;
+    /* tcdrop L5: this tick's measurement is a held (last trusted) value, not a live sample. Guard 7 pauses its frozen timer on it (a held
+     * value is constant by construction, not a frozen sensor); guard 3's rate windows start and end on live ticks only (a held tick
+     * is never an end point; a deferral keeps the previous rate), and its heat-off window takes no baseline on one (the CT path and the absolute margin are unchanged). Default false = unchanged for every producer that omits it. */
+    bool reading_held;
 
     /* Guard 8's view of the other zones this tick, from the SAME snapshot
      * (profile_executor.c reads every channel once per tick precisely so
@@ -594,7 +598,8 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t 
 
 /* g3gate: guard 3's CT path only (current flowing with the relay off), for a ride-through zone whose thermocouple is dead:
  * no temperature path runs, the relay still switches so the CT evidence stands. Same window, 30 s wait and 60 s sustain as the tick.
- * A zone enters ride-through through guard 6's SENSOR_INVALID trip, which leaves is_tripped set: that latch (and only that reason) does not stop this tick. */
+ * A zone enters ride-through by one of two paths: guard 6 SENSOR_INVALID trip (leaves is_tripped set: that latch, and only that reason, does not stop this tick),
+ * or a fast-fall hold that outlasted its allowance (no trip, is_tripped clear). Either way this tick runs for the whole ride-through. */
 bool thermal_guard_ct_tick(thermal_guard_state_t *state, const thermal_guard_input_t *in);
 
 #ifdef __cplusplus

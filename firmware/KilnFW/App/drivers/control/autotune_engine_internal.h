@@ -97,6 +97,7 @@
 #include "stack_margin.h"
 #include "system_mode_gate.h"
 #include "thermo_channel_read.h"
+#include "tc_reading_hold.h"
 #include "thermo_combine.h"
 #include "zones_config_accessors.h"
 
@@ -859,6 +860,10 @@ typedef struct {
     relay_cycle_means_t relay_ring; /* last 4 closed cycles, slot = closed % 4 (not oldest-first) */
     float    relay_cyc_start_s[4], relay_cyc_end_s[4]; /* each ring cycle's edge times (elapsed_s in the cycling phase) */
     float    relay_last_edge_s;     /* elapsed_s of the previous edge (0 = start of cycling) */
+    bool     relay_cycle_held;      /* tcdrop M4: a held tick fell in the cycle in progress: at its closing edge the cycle is discarded (trace rewound, not counted) */
+    uint8_t  tick_held_ch;          /* tcdrop H1: bit per thermocouple channel whose reading this tick is a held (last trusted) value */
+    uint8_t  relay_cycles_discarded; /* tcdrop M4: relay cycles dropped because a reading was held during them (this run) */
+    uint16_t relay_cyc_trace_start; /* trace_count at the cycle's opening edge */
     /* Delivered relay state per trace sample: heater-on ticks since the previous sample (normally 10 of
      * AUTOTUNE_ENGINE_SAMPLE_PERIOD_S ticks). One byte a sample (1.4 KB) next to the trace, so the Fourier sums
      * at the measured Tu are EXACT over stored data; Tu is unknown until the run ends, so per-tick accumulation
@@ -1049,6 +1054,7 @@ void autotune_escalate_and_abort(thermal_guard_trip_t reason, const char *detail
 void clear_block_if_any(void);
 void abort_locked(const char *reason);
 autotune_sample_t *autotune_unpack_zone_trace(uint8_t zone, size_t count);
+size_t autotune_compact_trace(autotune_sample_t *s, size_t n); /* tcdrop MED-2: drop sentinel rows, keep each row's time */
 
 /* ---- coupling-matrix cross-gain persistence (autotune_engine_coupling.c) --
  * coupling_persist_job_t itself is declared above s_at_t (s_at carries the
@@ -1258,12 +1264,19 @@ typedef struct az_ws {
     float    s_t[AAZ_MAX_ZONES], s_c[AAZ_MAX_ZONES], s_d[AAZ_MAX_ZONES];
     float    s_on[AAZ_MAX_ZONES];          /* E6b: the raw delivered (relay on) fraction of the sample's ticks, what the trace's duty column records (s_d is a 60 s boxcar) */
     uint8_t  smp_inv;                      /* E6b: slot bits with an invalid-reading tick since the last trace push */
+    uint8_t  rl_disc;                      /* tcdrop M4: relay cycles discarded because a reading was held during them (this run) */
+    uint8_t  acc_held;                     /* tcdrop M4: slot bits whose current fit-sample window contains a held tick */
+    uint8_t  s_held;                       /* tcdrop M4: slot bits whose latest completed fit sample contained a held tick (excluded from every fit store) */
+    bool     rl_cyc_held;                  /* tcdrop M4: a held tick fell in the relay cycle in progress: it is discarded at its closing edge */
     uint32_t n_samples;
     /* ramp 1 store (2 min means) and the last-10-min window ring */
     float    ramp_t[AAZ_MAX_ZONES][AZ_RAMP_N], ramp_u[AAZ_MAX_ZONES][AZ_RAMP_N];
     uint16_t ramp_n, ramp_acc_n;
     float    ramp_acc_t[AAZ_MAX_ZONES], ramp_acc_u[AAZ_MAX_ZONES];
     float    win_t[AAZ_MAX_ZONES][AZ_WIN_N], win_u[AAZ_MAX_ZONES][AZ_WIN_N];
+    uint8_t  win_h[AZ_WIN_N], cw_h[AZ_WIN_N], kw_h[AZ_WIN_N]; /* tcdrop H1: per slot, the zones whose sample in that slot is a held value (the slot is kept: the ring spacing stays 10 s) */
+    uint8_t  tan_h[AZ_TAN_N];      /* the same for the cold-start tangent store */
+    uint8_t  kp_held_zones, tan_held_zones; /* zones whose k' / tangent L was withheld because of held slots (-> result flag TC_DROPOUT) */
     uint16_t win_n, win_pos;
     bool     win_frozen;
     /* checkpoint hold */
@@ -1333,6 +1346,7 @@ typedef struct az_ws {
     uint8_t  rl_st, rl_claimed;            /* AZ_RL_*; bit k: slot k's zone, relay and heat claims are held */
     bool     rl_heat, rl_hi;               /* whole-board heat claim + K4 held; the high branch is driven */
     uint8_t  rl_inv[AAZ_MAX_ZONES];
+    uint8_t  rl_held_mask;                 /* tcdrop LOW 5: slot bits whose reading this relay tick is a held value (guard input reading_held) */
     bool     rl_cap_lim;                   /* the load cap reduced d_max (the relay's levels are limited by it) */
     bool     rl_fast;                      /* the relay ended early: two measured cycles under the period multiple (3) of the heater window (QUICK, NO_RELAY_FIT) */
     bool     rl_k4, rl_fin, rl_fin_ok;     /* the AUTOTUNE K4 claim is held (taken before the stop); a helper asked az_relay_tick to end the run (az_finish once) */

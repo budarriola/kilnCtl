@@ -580,12 +580,116 @@ static void szct_tests(void)
     TEST_CHECK(tripped && back >= 90 && back <= 95, "szct (e) a new stretch after a heat-off window needs the full wait and sustain again");
 }
 
+
+/* tcdrop L5: a held reading is not a measurement: guard 7 does not count it as a frozen sample, guard 3's rate path does not judge a window that contains one. */
+static void test_tcdrop_l5_held_ticks(void)
+{
+    TEST_SECTION("tcdrop L5: guard 7 timer pauses on held ticks; guard 3 rate path skips a window with a held tick; the CT path and margin are unchanged");
+    {   /* guard 7: 30 held ticks of a frozen value, then 40 live ones: 400 s of live freeze < 600 s, no trip */
+        for (int held_mode = 0; held_mode < 2; held_mode++) {
+            thermal_guard_state_t s;
+            thermal_guard_cfg_t cfg = {.max_temp_c = 1300.0f, .min_temp_c = -20.0f, .sanity_rate_c_per_min = 0.0f};
+            thermal_guard_reset(&s);
+            thermal_guard_input_t in = base_input();
+            in.commanded_duty = 1.0f;
+            in.measurement_c = 300.0f;
+            bool tripped = false;
+            for (int i = 0; i < 70 && !tripped; i++) {
+                in.reading_held = (held_mode == 1) && i < 30;
+                tripped = thermal_guard_tick(&s, &cfg, &in);
+            }
+            if (held_mode == 0) TEST_CHECK(tripped && s.reason == THERMAL_GUARD_TRIP_FROZEN, "L5 control: 70 live frozen ticks (700 s) trip guard 7");
+            else TEST_CHECK(!tripped, "L5: the same 700 s with 300 s of it held does not trip guard 7 (held ticks are not frozen samples)");
+        }
+    }
+    {   /* guard 3 rate path: a welded-looking climb with heat off; margin set out of reach so only the rate path can trip */
+        for (int held_mode = 0; held_mode < 2; held_mode++) {
+            thermal_guard_state_t s;
+            thermal_guard_cfg_t cfg = {.max_temp_c = 1300.0f, .min_temp_c = -20.0f, .sanity_rate_c_per_min = 0.0f,
+                                       .off_settle_s = 30.0f, .runaway_rate_c_per_min = 10.0f, .runaway_margin_c = 5000.0f};
+            thermal_guard_reset(&s);
+            thermal_guard_input_t in = base_input();
+            in.setpoint_c = 100.0f;
+            in.measurement_c = 100.0f;
+            in.commanded_duty = 0.0f;
+            bool tripped = false;
+            for (int i = 0; i < 58 && !tripped; i++) {
+                in.reading_held = (held_mode == 1) && (i % 3 == 0);
+                if (!in.reading_held) in.measurement_c += 3.0f; /* a held tick repeats the last trusted value */
+                tripped = thermal_guard_tick(&s, &cfg, &in);
+            }
+            if (held_mode == 0) TEST_CHECK(tripped && s.reason == THERMAL_GUARD_TRIP_RUNAWAY, "L5 control: the rate path alone trips a live 18 C/min climb");
+            if (held_mode == 1) TEST_CHECK(tripped && s.reason == THERMAL_GUARD_TRIP_RUNAWAY, "L5/M1: a held tick in every rate window does not switch the rate path off (windows end on live ticks, real elapsed time)");
+        }
+    }
+}
+
+/* tcdrop M1/LOW 2: a rate window is defined by LIVE end points. A held tick repeats the last trusted value (it does not rise), so a window that ended or started on a held
+ * tick would carry a stale value: its own rate is understated and the next window's overstated. 15 s held runs (the longest the hold allows) every 60 s, at every offset against
+ * the window ends: a weld just over the limit (10.14 C/min against 10) is still caught within about one window of the undisturbed time, and a slow healthy rise just under it (9.8 C/min)
+ * never trips (an end on a held tick makes the next window read 9.8 + 2.45 C/min). */
+static void test_tcdrop_m1_rate_window_live_end_points(void)
+{
+    TEST_SECTION("tcdrop M1: guard 3 rate path with 15 s held runs every 47 s at every offset -- a weld is still caught within one extra window; a slow healthy rise never trips");
+    int trip_tick[14];
+    for (int mode = 0; mode < 14; mode++) { /* 0 undisturbed weld, 1..12 weld with held runs at offsets 0,5..55 against the window ends, 13 slow healthy rise with held runs */
+        thermal_guard_state_t s;
+        thermal_guard_cfg_t cfg = {.max_temp_c = 1300.0f, .min_temp_c = -20.0f, .sanity_rate_c_per_min = 0.0f,
+                                   .off_settle_s = 30.0f, .runaway_rate_c_per_min = 10.0f, .runaway_margin_c = 5000.0f};
+        thermal_guard_reset(&s);
+        thermal_guard_input_t in = base_input();
+        in.setpoint_c = 1000.0f;
+        in.measurement_c = 100.0f;
+        in.commanded_duty = 0.0f;
+        bool tripped = false;
+        trip_tick[mode] = -1;
+        const float step = (mode == 13) ? 0.1633f : 0.169f;
+        for (int i = 0; i < 700 && !tripped; i++) {
+            in.reading_held = (mode != 0) && ((i + 5 * (mode - 1)) % 47) < 15; /* a period that is not the window length, so the window ends drift against the held runs */
+            if (!in.reading_held) in.measurement_c = 100.0f + step * (float)i; /* a held tick repeats the last trusted value */
+            if (mode == 13) in.setpoint_c = in.measurement_c; /* the healthy rise follows its setpoint (guard 4 is not what this test is about) */
+            tripped = thermal_guard_tick(&s, &cfg, &in);
+            if (tripped) { trip_tick[mode] = i; if (mode == 13) printf("  note: slow healthy rise tripped at %d [%s]\n", i, s.detail); }
+        }
+    }
+    TEST_CHECK(trip_tick[0] >= 0, "control: the undisturbed weld is caught by the rate path");
+    for (int mode = 1; mode <= 12; mode++) {
+        char msg[120];
+        snprintf(msg, sizeof msg, "the weld with 15 s held runs at offset %d is caught within one extra window of the undisturbed time", 5 * (mode - 1));
+        TEST_CHECK(trip_tick[mode] >= 0 && trip_tick[mode] <= trip_tick[0] + 60, msg);
+    }
+    TEST_CHECK(trip_tick[13] < 0, "a slow healthy rise (9.8 C/min against a 10 limit) with the same held runs does not trip");
+}
+/* tcdrop LOW 4: guard 3's heat-off window takes no baseline on a held tick. A held value can sit above the true reading (the last trusted value): a baseline taken
+ * on it would hide a real rise. The kiln heats at 1 C/s from 100 C with the heat off (a weld); the first tick's reading is held at a stale 140 C. */
+static void test_tcdrop_low4_margin_baseline_not_taken_on_held_tick(void)
+{
+    TEST_SECTION("tcdrop LOW 4: no heat-off baseline on a held tick -- the welded rise is still caught by the margin at about 20 C above the live start");
+    thermal_guard_state_t s;
+    thermal_guard_cfg_t cfg = {.max_temp_c = 1300.0f, .min_temp_c = -20.0f, .sanity_rate_c_per_min = 0.0f,
+                               .off_settle_s = 30.0f, .runaway_rate_c_per_min = 5000.0f, .runaway_margin_c = 20.0f};
+    thermal_guard_reset(&s);
+    thermal_guard_input_t in = base_input();
+    in.setpoint_c = 1000.0f;
+    in.commanded_duty = 0.0f;
+    int trip_at = -1;
+    for (int i = 0; i < 120 && trip_at < 0; i++) {
+        in.reading_held = (i == 0);
+        in.measurement_c = in.reading_held ? 140.0f : 100.0f + (float)i;
+        if (thermal_guard_tick(&s, &cfg, &in)) trip_at = i;
+    }
+    TEST_CHECK(trip_at >= 0 && trip_at <= 45, "the margin trips about 20 C above the first LIVE reading (a baseline of the stale 140 C would hide the first 40 C of the rise)");
+}
+
 void run_test_thermal_guard(void)
 {
     TEST_SECTION("thermal_guard");
     g4c_tests();
     g4tail_tests();
     g4tail_review_tests();
+    test_tcdrop_l5_held_ticks();
+    test_tcdrop_m1_rate_window_live_end_points();
+    test_tcdrop_low4_margin_baseline_not_taken_on_held_tick();
     g3gate_tests();
     szct_tests();
 

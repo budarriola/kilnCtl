@@ -1960,6 +1960,7 @@ static void test_supply_normalisation(trace_t *trace)
 /* ---- the online grey-box detector (b') as pure functions: synthetic records (S2c) ---- */
 #define GBS_TA 20.0
 /* A rising record T_k = Ta + 780 (1 - exp(-t / 30000 s)) and the duty u = a1 x1 + a2 x2 + a3 r + a4 Y_tau_true built from it per sample. */
+static int g_gb_synth_held_k = -1; /* tcdrop LOW 1: >= 0: this sample index reports a held reading */
 static void gb_synth(aaz_gb_zone_t *z, int n, double tau_true, const double a[4], double *u_last_mean, int mean_n)
 {
     double lp = 0.0;
@@ -1971,6 +1972,7 @@ static void gb_synth(aaz_gb_zone_t *z, int n, double tau_true, const double a[4]
         double k4 = (tk + 273.15) * (tk + 273.15) * (tk + 273.15) * (tk + 273.15), k4a = (GBS_TA + 273.15) * (GBS_TA + 273.15) * (GBS_TA + 273.15) * (GBS_TA + 273.15);
         double u = a[0] * (tk - GBS_TA) + a[1] * (k4 - k4a) * 1e-9 + a[2] * rate + a[3] * (tk - lp);
         if (k >= n - mean_n) *u_last_mean += u / mean_n;
+        if (k == g_gb_synth_held_k) aaz_gb_mark_held(z);
         aaz_gb_tick(z, tk, u);
     }
 }
@@ -2059,6 +2061,68 @@ static void test_gb_units(void)
     TEST_CHECK(aaz_gb_init(z, 10.0, 30, 60, GBS_TA, 100.0, AAZ_GB_TAU_CAP_FRAC, 0.0), "init for a record whose first sample is NaN");
     aaz_gb_tick(z, NAN, 0.5);
     TEST_CHECK(aaz_gb_metric(z, &m) && isnan(m), "a NaN before any fit: headroom gone as well (a sensor that reads NaN is never judged by (i))");
+    /* tcdrop L1 / MED-3: a held sample is not a sample (no lp filter step, no tick), but its ring slot is kept (marked) so the window's time axis stays true;
+     * while a held slot is in the window the metric is false (the caller falls back to detector (i)), and it returns once the slot has left the window */
+    TEST_CHECK(aaz_gb_init(z, 10.0, 30, 60, GBS_TA, 100.0, AAZ_GB_TAU_CAP_FRAC, 0.0), "init for the held-sample record");
+    gb_synth(z, 1800, 3600.0, at, &ulast, 60);
+    TEST_CHECK(aaz_gb_refit(z) && aaz_gb_metric(z, &m) && isfinite(m), "a clean record fits and has a metric");
+    {
+        const int rn0 = z->rn, rp0 = z->rpos;
+        const long tk0 = (long)z->ticks;
+        double lp0[AAZ_GB_NTAU];
+        for (int j = 0; j < AAZ_GB_NTAU; j++) lp0[j] = z->lp[j];
+        aaz_gb_mark_held(z);
+        aaz_gb_tick(z, 500.0, 0.5);
+        int same = (long)z->ticks == tk0;
+        for (int j = 0; j < AAZ_GB_NTAU; j++) same = same && z->lp[j] == lp0[j];
+        TEST_CHECK(same, "tcdrop L1: a held sample moves neither the lp filter state nor the tick count");
+        TEST_CHECK(z->rpos == (rp0 + 1) % z->win_n && z->rn == (rn0 < z->win_n ? rn0 + 1 : rn0) && z->rheld == 1, "tcdrop MED-3: the held sample keeps its ring slot (the ring advances, the slot is marked)");
+        TEST_CHECK(z->fit.ok && !aaz_gb_metric(z, &m), "tcdrop MED-3: with a held slot in the window the metric is false (detector (i) judges), although the fit stands");
+        for (int k = 0; k < z->win_n - 1; k++) aaz_gb_tick(z, GBS_TA + 700.0, 0.5);
+        TEST_CHECK(!aaz_gb_metric(z, &m), "tcdrop MED-3: still false while the held slot is the oldest in the window");
+        aaz_gb_tick(z, GBS_TA + 700.0, 0.5);
+        TEST_CHECK(z->rheld == 0 && aaz_gb_metric(z, &m), "tcdrop MED-3: the metric is back once the held slot has left the window");
+        /* sustained flapping: every other tick held: the ring keeps advancing, the stale metric is never offered */
+        for (int k = 0; k < 4 * z->win_n; k++) { if (k & 1) aaz_gb_mark_held(z); aaz_gb_tick(z, GBS_TA + 700.0, 0.5); }
+        TEST_CHECK(z->rheld > 0 && !aaz_gb_metric(z, &m), "tcdrop MED-3: under sustained flapping the ring does not freeze on a stale metric");
+    }
+    /* tcdrop LOW 1: the bin that held a held sample is flagged and left out of the fit: the fit equals the clean record's (a zeroed row in the sums would not) */
+    {
+        double a_clean[4] = {0, 0, 0, 0};
+        for (int pass = 0; pass < 2; pass++) {
+            TEST_CHECK(aaz_gb_init(z, 10.0, 30, 60, GBS_TA, 100.0, AAZ_GB_TAU_CAP_FRAC, 0.0), "init for the flagged-bin fit record");
+            g_gb_synth_held_k = (pass == 1) ? 700 : -1;
+            gb_synth(z, 1800, 3600.0, at, &ulast, 60);
+            g_gb_synth_held_k = -1;
+            TEST_CHECK(aaz_gb_refit(z), "the record fits");
+            if (pass == 0) { for (int j = 0; j < 4; j++) a_clean[j] = z->fit.a[j]; }
+            else {
+                int nbad = 0;
+                for (int b = 0; b < z->nbins; b++) nbad += z->bb[b] ? 1 : 0;
+                TEST_CHECK(nbad == 1, "exactly one bin is flagged");
+                TEST_CHECK(fabs(z->fit.a[2] - a_clean[2]) <= 0.02 * fabs(a_clean[2]) && fabs(z->fit.a[0] - a_clean[0]) <= 0.05 * fabs(a_clean[0]) + 1e-6,
+                           "tcdrop LOW 1: the fit with a flagged bin equals the clean fit (the flagged bin is not in the sums)");
+            }
+        }
+    }
+    /* tcdrop LOW 1: a bin with a held sample keeps its index (flagged), so the pairwise merge does not join non-adjacent bins: on a straight ramp every
+     * valid merged bin has the ramp's own slope (the old gap made one merged bin about 75 % too steep) */
+    TEST_CHECK(aaz_gb_init(z, 10.0, 30, 60, GBS_TA, 100.0, AAZ_GB_TAU_CAP_FRAC, 0.0), "init for the merge-gap record");
+    {
+        const double slope_c_s = 0.005;
+        int bad_bins = 0, good_bins = 0, wrong = 0;
+        for (int k = 0; k < 30 * AAZ_GB_MAX_BINS + 30; k++) {
+            if (k == 30 * 5 + 7) aaz_gb_mark_held(z);
+            aaz_gb_tick(z, 150.0 + slope_c_s * 10.0 * k, 0.5);
+        }
+        for (int b = 0; b < z->nbins; b++) {
+            if (z->bb[b]) { bad_bins++; continue; }
+            good_bins++;
+            if (fabs((double)z->rb[b] - slope_c_s) > 0.02 * slope_c_s) wrong++;
+        }
+        TEST_CHECK(z->decim == 1 && bad_bins == 1 && good_bins == z->nbins - 1 && wrong == 0,
+                   "tcdrop LOW 1: after a merge the held bin is flagged, its neighbours stay adjacent and every valid bin keeps the true ramp slope");
+    }
     /* bins full: neighbours merge exactly. Hand-computed from the raw samples: the merged tb, ub, rb and yb of bin 0 are the mean, mean, LS slope and
      * mean-of-Y of its own 60 samples, and a SECOND merge (bins full again 5760 samples later) gives the same over the first 120 samples. */
     TEST_CHECK(aaz_gb_init(z, 10.0, 30, 60, -1000.0, -1000.0, AAZ_GB_TAU_CAP_FRAC, 0.0), "init for the decimation record");

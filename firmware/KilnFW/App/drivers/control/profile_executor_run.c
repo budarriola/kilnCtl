@@ -169,7 +169,7 @@ static void profile_executor_capture_baseline(uint8_t zone_mask,
     int8_t first_active = profile_executor_baseline_zone(zone_mask);
 
     ThermoChannelSnapshot snap;
-    thermo_channels_read(s_exec.thermo_bus, &snap);
+    thermo_channels_read_start(s_exec.thermo_bus, &snap);
     {   /* decision 70: a zone whose thermocouple is faulted (OPEN, out of range, MAX31856 fault, stale; the Pico J7 TC used as a zone too) refuses the START */
         uint8_t tm[MAX31856_CHANNEL_COUNT];
         for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
@@ -1009,6 +1009,7 @@ bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap)
     s_exec.at_aux_enabled = at_run && at_cfg != NULL && at_cfg->aux_enabled;
     memset(s_exec.at_zone, 0, sizeof(s_exec.at_zone));
     memset(s_exec.at_on_ticks, 0, sizeof(s_exec.at_on_ticks)); /* E3h */
+    s_exec.at_held_mask = 0;
     s_exec.at_ticks = 0;
     s_exec.at_last_snap_tick = xTaskGetTickCount();
     s_exec.at_hb_tick = 0; /* E3o (M1) */

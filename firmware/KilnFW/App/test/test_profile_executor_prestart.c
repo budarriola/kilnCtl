@@ -65,6 +65,7 @@ int g_test_count = 0;
 // Declared here, ahead of both #includes, and the #define placed AFTER this
 // function body so the call inside it still reaches the real symbol instead
 // of recursing into itself.
+#include "../drivers/control/tc_reading_hold.h"
 #include "../drivers/control/adaptive_tune.h"
 #include "../drivers/control/adaptive_tune_internal.h" /* adaptive_tune_zones[] -- sec 3 gate test setup */
 static int s_run_end_call_count = 0;
@@ -6059,6 +6060,425 @@ static void test_d71_ridethru_lock_recovery_flap(void)
     reset_relay_claim_test_state();
 }
 
+/* ---- tcdrop (owner 2026-12-20): the reading hold, driven through the REAL thermo_channels_read() (the one place every reading path takes its
+ * readings from) plus the real ridethru entry/recovery. The tick loop has no seam (see above), so the zone-level policy (guard 6 debounce,
+ * escalate_guard_trip) is represented by what it reads: the channel `ok` bool, exactly the sensor_ok it is fed. ---- */
+static thermo_j7_sample_t s_tcd_j7;
+static bool tcd_j7_provider(thermo_j7_sample_t *out)
+{
+    *out = s_tcd_j7;
+    return true;
+}
+
+static bool s_tcd_feed_start; /* tcdrop M3: read through the run-start variant (live, resets the hold) */
+static void tcd_feed(float c0, bool ok0, float c1, bool ok1, float c2, bool ok2, ThermoChannelSnapshot *snap)
+{
+    static MAX31856BusClass bus;
+    bus.initialized = true;
+    reset_test_thermo_readings();
+    set_test_thermo_reading(0, c0);
+    s_test_thermo_readings[0].spi_failed = !ok0;
+    set_test_thermo_reading(1, 20.0f);
+    s_test_thermo_readings[1].spi_failed = true; /* channel 1 is unused (zone 2 is the J7 zone) */
+    set_test_thermo_reading(2, c2);
+    s_test_thermo_readings[2].spi_failed = !ok2;
+    s_tcd_j7.link_up = true; s_tcd_j7.peer_known = true; s_tcd_j7.peer_version_compatible = true; s_tcd_j7.peer_protocol = 19;
+    s_tcd_j7.flags = SAFETY_FLAG_TEMP_VALID; s_tcd_j7.tc_temp_c = c1; s_tcd_j7.age_ms = 100;
+    if (!ok1) s_tcd_j7.flags = 0;
+    if (s_tcd_feed_start) thermo_channels_read_start(&bus, snap); else thermo_channels_read(&bus, snap);
+}
+
+/* Runs `secs` one-second ticks; returns the number of ticks on which the zone channel read not-ok. */
+static unsigned tcd_run(unsigned secs, float c0, bool ok0, float c1, bool ok1, float c2, bool ok2, unsigned *ok_false_ch)
+{
+    unsigned bad = 0;
+    for (unsigned i = 0; i < secs; i++) {
+        g_test_stub_tick += 1000u;
+        ThermoChannelSnapshot snap;
+        tcd_feed(c0, ok0, c1, ok1, c2, ok2, &snap);
+        if (!snap.ok[0] || !snap.ok[3] || !snap.ok[2]) bad++;
+        if (ok_false_ch) { ok_false_ch[0] += !snap.ok[0]; ok_false_ch[1] += !snap.ok[3]; ok_false_ch[2] += !snap.ok[2]; }
+    }
+    return bad;
+}
+
+static void tcd_prime(void)
+{
+    thermo_channels_set_j7_provider(tcd_j7_provider);
+    tc_hold_bank_reset();
+    g_test_stub_tick = 1000000u;
+    (void)tcd_run(20, 900.0f, true, 900.0f, true, 900.0f, true, NULL);
+}
+
+static void test_tcdrop_hold_through_the_real_read(void)
+{
+    TEST_SECTION("tcdrop -- 10 s dropout on the J7 zone, on every zone and on a one-zone kiln: no invalid tick; 20 s: invalid from the 15th");
+    {   /* the J7 zone alone */
+        tcd_prime();
+        unsigned okf[3] = { 0, 0, 0 };
+        unsigned bad = tcd_run(10, 900.0f, true, NAN, false, 900.0f, true, okf);
+        TEST_CHECK(bad == 0, "J7 channel invalid for 10 s: every tick still reads OK (guard 6 / escalate never see it)");
+        bad = tcd_run(10, 900.0f, true, NAN, false, 900.0f, true, okf);
+        TEST_CHECK(okf[1] == 6, "J7 invalid for 20 s: invalid from the 15th second (6 invalid ticks), then today's policy applies");
+    }
+    {   /* every zone */
+        tcd_prime();
+        unsigned bad = tcd_run(10, 900.0f, false, NAN, false, 900.0f, false, NULL);
+        TEST_CHECK(bad == 0, "all zones invalid for 10 s: no invalid tick");
+        bad = tcd_run(10, 900.0f, false, NAN, false, 900.0f, false, NULL);
+        TEST_CHECK(bad == 6, "all zones invalid for 20 s: invalid from the 15th second");
+    }
+    {   /* one-zone kiln: only channel 0 configured */
+        tcd_prime();
+        tc_hold_bank_set_threshold(0, 100.0f);
+        unsigned bad = tcd_run(10, 900.0f, false, 900.0f, true, 900.0f, true, NULL);
+        TEST_CHECK(bad == 0, "one-zone kiln, 10 s dropout: no invalid tick");
+    }
+    TEST_SECTION("tcdrop -- over-temperature is never delayed by the hold");
+    {
+        tcd_prime();
+        ThermoChannelSnapshot snap;
+        g_test_stub_tick += 1000u;
+        tcd_feed(1300.0f, true, 900.0f, true, 900.0f, true, &snap);
+        TEST_CHECK(snap.ok[0] && snap.raw_c[0] == 1300.0f, "a rise is live on the very tick (the hold only ever substitutes a value >= the live one)");
+        tc_hold_bank_set_threshold(0, 100.0f); tc_hold_bank_set_threshold(2, 100.0f); tc_hold_bank_set_threshold(3, 100.0f);
+        g_test_stub_tick += 1000u;
+        tcd_feed(1100.0f, true, 900.0f, true, 900.0f, true, &snap);
+        TEST_CHECK(snap.ok[0] && snap.raw_c[0] >= 1100.0f, "while a false-low is held, the value guard 5 sees is >= the live reading");
+        g_test_stub_tick += 1000u;
+        tcd_feed(NAN, false, 900.0f, true, 900.0f, true, &snap);
+        TEST_CHECK(snap.ok[0] && snap.raw_c[0] == 1300.0f, "while a dropout is held, guard 5 sees the last trusted (highest) value, never a lower one");
+    }
+}
+
+static void test_tcdrop_fast_fall_ride_through(void)
+{
+    TEST_SECTION("tcdrop -- fast fall on a non-J7 zone ends in ride-through by the neighbour rule; the J7 zone never rides through");
+    rt_setup_three_zones();
+    for (uint8_t zi = 0; zi < 3; zi++) {
+        s_exec.zones[zi].actual_valid = true;
+        s_exec.zones[zi].actual_c = 900.0f;
+        s_exec.zones[zi].actual_cal_c = 900.0f;
+        s_exec.zones[zi].ff_enabled = false;
+    }
+    g_stub_thermo_mask[0] = 0x01; g_stub_thermo_mask[1] = 0x08; g_stub_thermo_mask[2] = 0x04;
+    tcd_prime();
+    ridethru_tc_hold_tick(); /* the executor tick has been running: thresholds are already pushed before the fall */
+    s_exec.zones[0].duty = 0.4f; s_exec.zones[2].duty = 0.4f;
+    ThermoChannelSnapshot snap;
+    bool entered = false;
+    for (unsigned i = 0; i < 30; i++) {
+        g_test_stub_tick += 1000u;
+        tcd_feed(500.0f, true, 900.0f, true, 900.0f, true, &snap);
+        s_exec.zones[0].actual_cal_c = 500.0f;
+        ridethru_tc_hold_tick();
+        if (i < 14) TEST_CHECK(!s_exec.zones[0].rt_active, "inside the 15 s hold: no ride-through entry");
+        if (s_exec.zones[0].rt_active) entered = true;
+    }
+    TEST_CHECK(entered && s_exec.zones[0].rt_by_fall && !s_exec.zones[0].faulted, "still low after the hold: ride-through with the fall reason, no fault");
+    bool ok[3] = { true, true, true };
+    for (int i = 0; i < 200; i++) ridethru_recovery_tick(ok, 1.0f);
+    TEST_CHECK(s_exec.zones[0].rt_active, "still 400 C below the neighbours: does not return");
+    s_exec.zones[0].actual_cal_c = 860.0f;
+    for (int i = 0; i < 29; i++) ridethru_recovery_tick(ok, 1.0f);
+    TEST_CHECK(s_exec.zones[0].rt_active, "within 75 C of the neighbours' median, 29 s: still riding");
+    ridethru_recovery_tick(ok, 1.0f);
+    TEST_CHECK(!s_exec.zones[0].rt_active && !s_exec.zones[0].rt_by_fall, "30 s within the band: back on its own PID");
+
+    /* the J7 zone (mask bit 3): accepted after the hold, never ride-through, never a fault */
+    rt_setup_three_zones();
+    for (uint8_t zi = 0; zi < 3; zi++) { s_exec.zones[zi].actual_valid = true; s_exec.zones[zi].actual_cal_c = 900.0f; s_exec.zones[zi].ff_enabled = false; }
+    g_stub_thermo_mask[0] = 0x01; g_stub_thermo_mask[1] = 0x08; g_stub_thermo_mask[2] = 0x04;
+    tcd_prime();
+    ridethru_tc_hold_tick(); /* the executor tick has been running: thresholds are already pushed before the fall */
+    for (unsigned i = 0; i < 30; i++) {
+        g_test_stub_tick += 1000u;
+        tcd_feed(900.0f, true, 500.0f, true, 900.0f, true, &snap);
+        ridethru_tc_hold_tick();
+    }
+    TEST_CHECK(!s_exec.zones[1].rt_active && !s_exec.zones[1].faulted && snap.ok[3] && snap.raw_c[3] == 500.0f,
+               "J7 zone: reading accepted as real after the hold, no ride-through, no fault (guard 4 is the backstop)");
+    /* a one-zone kiln: no cross-check, detector off */
+    rt_setup_three_zones();
+    for (uint8_t zi = 0; zi < 3; zi++) s_exec.zones[zi].active = (zi == 0);
+    g_stub_thermo_mask[0] = 0x01; g_stub_thermo_mask[1] = 0; g_stub_thermo_mask[2] = 0;
+    tcd_prime();
+    ridethru_tc_hold_tick(); /* the executor tick has been running: thresholds are already pushed before the fall */
+    for (unsigned i = 0; i < 30; i++) {
+        g_test_stub_tick += 1000u;
+        tcd_feed(500.0f, true, 900.0f, true, 900.0f, true, &snap);
+        ridethru_tc_hold_tick();
+    }
+    TEST_CHECK(!s_exec.zones[0].rt_active && snap.raw_c[0] == 500.0f, "one-zone kiln: no cross-check, fast-fall detector off, reading passes");
+    tc_hold_bank_reset();
+    thermo_channels_set_j7_provider(NULL);
+}
+
+/* ---- tcdrop review round 1 (M3, M5, L2, L3): gates read live; the real tick wiring; entry only in a RUNNING firing; a lid with one peer already holding ---- */
+static bool tcd_fall_enters(int mode)
+{
+    /* mode 0: RUNNING firing; 1: an executor autotune run (at_run); 2: PAUSED from the start; 3: PAUSED just before the hold runs out */
+    rt_setup_three_zones();
+    for (uint8_t zi = 0; zi < 3; zi++) {
+        s_exec.zones[zi].actual_valid = true;
+        s_exec.zones[zi].actual_c = 900.0f;
+        s_exec.zones[zi].actual_cal_c = 900.0f;
+        s_exec.zones[zi].ff_enabled = false;
+    }
+    g_stub_thermo_mask[0] = 0x01; g_stub_thermo_mask[1] = 0x08; g_stub_thermo_mask[2] = 0x04;
+    s_exec.at_run = (mode == 1);
+    tcd_prime();
+    s_exec.state = (mode == 2) ? PROFILE_EXEC_PAUSED : PROFILE_EXEC_RUNNING;
+    ridethru_tc_hold_tick();
+    ThermoChannelSnapshot snap;
+    for (unsigned i = 0; i < 30; i++) {
+        if (mode == 3 && i == 10) s_exec.state = PROFILE_EXEC_PAUSED;
+        g_test_stub_tick += 1000u;
+        tcd_feed(500.0f, true, 900.0f, true, 900.0f, true, &snap);
+        s_exec.zones[0].actual_cal_c = 500.0f;
+        ridethru_tc_hold_tick();
+    }
+    const bool entered = s_exec.zones[0].rt_active;
+    s_exec.at_run = false;
+    s_exec.state = PROFILE_EXEC_RUNNING;
+    tc_hold_bank_reset();
+    thermo_channels_set_j7_provider(NULL);
+    return entered;
+}
+
+/* tcdrop x rtct: a held (dropout) tick on a ride-through zone must not change the forced current window: same debt, same samples. The window is keyed on
+ * the zone's own CT inputs, never on tc_held. Two copies of the zone run the same CT feed, one with tc_held on every 3rd tick. */
+static void test_tcdrop_rtct_window_ignores_held_ticks(void)
+{
+    TEST_SECTION("tcdrop x rtct: held ticks do not count as current samples and do not lose the window's payback debt; entry and exit reset the window");
+    static zone_runtime_t za, zb;
+    memset(&za, 0, sizeof za);
+    za.rt_active = true;
+    za.heater_cfg.window_ms = 60000u; za.heater_cfg.min_on_ms = 10000u; za.heater_cfg.min_off_ms = 2000u;
+    za.duty = 0.5f;
+    memcpy(&zb, &za, sizeof za);
+    thermal_guard_input_t gin;
+    memset(&gin, 0, sizeof gin);
+    gin.ct_evidence = true; gin.ct_current_a = 14.0f; gin.ct_weld_threshold_a = 3.0f; gin.dt_s = 1.0f;
+    bool opened = false, same = true;
+    for (int i = 0; i < 4000; i++) {
+        gin.ct_current_a = (ridethru_window_open(&za) ? 0.0f : 14.0f);
+        zb.tc_held = (i % 3) == 0;
+        za.tc_held = false;
+        const bool ha = ridethru_window_tick(&za, false, true, false, false, &gin, (i / 7) % 2 == 0, za.duty);
+        const bool hb = ridethru_window_tick(&zb, false, true, false, false, &gin, (i / 7) % 2 == 0, zb.duty);
+        if (ha != hb || memcmp(&za.rt_win, &zb.rt_win, sizeof za.rt_win) != 0) same = false;
+        if (ha) opened = true;
+    }
+    TEST_CHECK(opened, "the window opened during the run (the comparison is not vacuous)");
+    TEST_CHECK(same, "held ticks leave the window state (samples, debt) identical to live ticks");
+    za.rt_win.left_s = 5.0f;
+    za.rt_active = false;
+    (void)ridethru_window_tick(&za, false, true, false, false, &gin, false, 0.5f);
+    TEST_CHECK(za.rt_win.left_s == 0.0f, "ride-through ended: the window state is cleared");
+}
+
+static void test_tcdrop_review_round1(void)
+{
+    TEST_SECTION("tcdrop M5: the executor tick calls the hold tick between the reading and the guard pass; fast-fall entry exists only in a RUNNING, non-autotune firing");
+    {
+        char *text = profile_executor_c_read_source();
+        TEST_CHECK(text != NULL, "the executor source is readable");
+        if (text) {
+            char *code = pe_strip_c_comments(text);
+            free(text);
+            TEST_CHECK(code != NULL, "comments stripped");
+            if (code) {
+                const char *p_read = strstr(code, "thermo_channels_read(s_exec.thermo_bus, &pre_lock_snap)");
+                const char *p_hold = strstr(code, "ridethru_tc_hold_tick();");
+                const char *p_rec = strstr(code, "ridethru_recovery_tick(");
+                const char *p_guard = strstr(code, "thermal_guard_tick(&z->guard_state");
+                const char *p_nr = strstr(code, "if (s_exec.state != PROFILE_EXEC_RUNNING) {");
+                const char *p_clr = strstr(code, "tc_hold_bank_clear_thresholds();");
+                TEST_CHECK(p_read && p_hold && p_rec && p_guard && p_read < p_hold && p_hold < p_rec && p_rec < p_guard,
+                           "tick order: the (held) snapshot read, then ridethru_tc_hold_tick(), then the recovery tick, then the guard pass");
+                {   /* tcdrop L4: every marker is unique, so "first occurrence" cannot be satisfied by an unrelated earlier copy */
+                    const char *marks[] = {"thermo_channels_read(s_exec.thermo_bus, &pre_lock_snap)", "ridethru_tc_hold_tick();", "ridethru_recovery_tick(", "thermal_guard_tick(&z->guard_state", "tc_hold_bank_clear_thresholds();"};
+                    for (size_t mi = 0; mi < sizeof(marks) / sizeof(marks[0]); mi++) {
+                        unsigned cnt = 0;
+                        for (const char *q = strstr(code, marks[mi]); q; q = strstr(q + 1, marks[mi])) cnt++;
+                        TEST_CHECK(cnt == 1u, marks[mi]);
+                    }
+                }
+                TEST_CHECK(p_hold && strstr(p_hold + 1, "ridethru_tc_hold_tick();") == NULL, "the hold tick is called exactly once");
+                TEST_CHECK(strstr(code, "thermo_channels_read_live") == NULL && strstr(code, "thermo_channels_read_start") == NULL, "the tick never reads around the hold");
+                TEST_CHECK(p_nr && p_clr && p_nr < p_clr && p_clr - p_nr < 400, "the not-RUNNING branch clears the fast-fall thresholds (L2)");
+                TEST_CHECK(strstr(code, ".reading_held = z->tc_held") != NULL, "the guard input carries the held flag (L5)");
+                TEST_CHECK(strstr(code, "pre_lock_snap.held[hc]") != NULL, "the zone's held flag comes from the snapshot");
+                TEST_CHECK(strstr(code, "tc_lag_comp_hold(&zr->tc_lag") != NULL, "tcdrop LOW 4: a held reading freezes the sheath-lag filter (tc_lag_comp_hold)");
+                free(code);
+            }
+        }
+    }
+    TEST_CHECK(tcd_fall_enters(0), "RUNNING firing: a fall that outlasts the allowance enters ride-through");
+    TEST_CHECK(!tcd_fall_enters(1), "executor autotune run (at_run): no fast-fall entry");
+    TEST_CHECK(!tcd_fall_enters(2), "PAUSED: no fast-fall entry");
+    TEST_CHECK(!tcd_fall_enters(3), "paused just before the hold ran out: the latch is dropped, no entry on resume");
+
+    TEST_SECTION("tcdrop L2: leaving RUNNING clears the pushed thresholds; the next RUNNING tick pushes them again");
+    {
+        rt_setup_three_zones();
+        for (uint8_t zi = 0; zi < 3; zi++) { s_exec.zones[zi].actual_valid = true; s_exec.zones[zi].actual_cal_c = 900.0f; s_exec.zones[zi].ff_enabled = false; }
+        g_stub_thermo_mask[0] = 0x01; g_stub_thermo_mask[1] = 0x08; g_stub_thermo_mask[2] = 0x04;
+        tcd_prime();
+        ThermoChannelSnapshot snap;
+        ridethru_tc_hold_tick();
+        s_exec.state = PROFILE_EXEC_PAUSED;
+        ridethru_tc_hold_tick();
+        g_test_stub_tick += 1000u;
+        tcd_feed(500.0f, true, 900.0f, true, 900.0f, true, &snap);
+        TEST_CHECK(!snap.held[0] && snap.raw_c[0] == 500.0f, "thresholds cleared while PAUSED: a fall is not detected (passes)");
+        s_exec.state = PROFILE_EXEC_RUNNING;
+        tcd_prime();
+        ridethru_tc_hold_tick();
+        g_test_stub_tick += 1000u;
+        tcd_feed(500.0f, true, 900.0f, true, 900.0f, true, &snap);
+        TEST_CHECK(snap.held[0] && snap.raw_c[0] == 900.0f, "back in RUNNING: detection is armed again");
+        tc_hold_bank_reset();
+        thermo_channels_set_j7_provider(NULL);
+    }
+
+    TEST_SECTION("tcdrop L3: a lid opening while one zone is already in a hold is exempt (a holding peer counts as fallen); a monitor-only zone is no peer");
+    {
+        rt_setup_three_zones();
+        for (uint8_t zi = 0; zi < 3; zi++) { s_exec.zones[zi].actual_valid = true; s_exec.zones[zi].actual_cal_c = 900.0f; s_exec.zones[zi].ff_enabled = false; }
+        g_stub_thermo_mask[0] = 0x01; g_stub_thermo_mask[1] = 0x08; g_stub_thermo_mask[2] = 0x04;
+        tcd_prime();
+        ridethru_tc_hold_tick();
+        ThermoChannelSnapshot snap;
+        for (unsigned i = 0; i < 3; i++) { g_test_stub_tick += 1000u; tcd_feed(500.0f, true, 900.0f, true, 900.0f, true, &snap); ridethru_tc_hold_tick(); }
+        TEST_CHECK(snap.held[0], "setup: zone 0 fell alone and is held");
+        for (unsigned i = 0; i < 25; i++) { g_test_stub_tick += 1000u; tcd_feed(500.0f, true, 500.0f, true, 500.0f, true, &snap); ridethru_tc_hold_tick(); }
+        TEST_CHECK(!s_exec.zones[0].rt_active && !s_exec.zones[1].rt_active && !s_exec.zones[2].rt_active && snap.raw_c[0] == 500.0f && snap.raw_c[2] == 500.0f && snap.raw_c[3] == 500.0f,
+                   "then every zone falls (lid): nothing rides through, every reading is live");
+        /* a monitor-only zone on channel 2 is not a peer: zone 0 falling together with it alone is NOT a shared fall */
+        tc_hold_bank_reset();
+        tcd_prime();
+        s_exec.zones[2].monitor_only = true;
+        ridethru_tc_hold_tick();
+        g_test_stub_tick += 1000u;
+        tcd_feed(500.0f, true, 900.0f, true, 500.0f, true, &snap);
+        TEST_CHECK(snap.held[0] && snap.raw_c[0] == 900.0f, "zone 0 and the monitor-only zone fall; the monitor-only one is not a peer, zone 1 (J7) did not: held");
+        s_exec.zones[2].monitor_only = false;
+        tc_hold_bank_reset();
+        thermo_channels_set_j7_provider(NULL);
+    }
+
+    TEST_SECTION("tcdrop M5: guard 5 receives the held value through the real read (never lower than the trusted one)");
+    {
+        tcd_prime();
+        ThermoChannelSnapshot snap;
+        g_test_stub_tick += 1000u;
+        tcd_feed(1290.0f, true, 900.0f, true, 900.0f, true, &snap);
+        g_test_stub_tick += 1000u;
+        tcd_feed(NAN, false, 900.0f, true, 900.0f, true, &snap);
+        thermal_guard_cfg_t cfg;
+        memset(&cfg, 0, sizeof(cfg));
+        cfg.max_temp_c = 1250.0f;
+        thermal_guard_state_t gs;
+        thermal_guard_reset(&gs);
+        thermal_guard_input_t in;
+        memset(&in, 0, sizeof(in));
+        in.sensor_ok = snap.ok[0];
+        in.measurement_c = snap.raw_c[0];
+        in.setpoint_c = 1250.0f;
+        in.commanded_duty = 0.5f;
+        in.dt_s = 1.0f;
+        in.reading_held = snap.held[0];
+        const bool tripped = thermal_guard_tick(&gs, &cfg, &in);
+        TEST_CHECK(snap.held[0] && snap.raw_c[0] == 1290.0f && tripped && gs.reason == THERMAL_GUARD_TRIP_MAX_TEMP,
+                   "a dropout while at 1290 C: guard 5 sees 1290 (the held value), not an invalid reading and not a lower one");
+        tc_hold_bank_reset();
+        thermo_channels_set_j7_provider(NULL);
+    }
+
+    TEST_SECTION("tcdrop M3: the run-start gate reads LIVE even with a trusted value and a hold in the bank, and clears the bank");
+    {
+        tcd_prime();
+        (void)tcd_run(5, NAN, false, 900.0f, true, 900.0f, true, NULL);
+        ThermoChannelSnapshot snap;
+        g_test_stub_tick += 1000u;
+        tcd_feed(NAN, false, 900.0f, true, 900.0f, true, &snap);
+        TEST_CHECK(snap.ok[0] && snap.held[0], "setup: a thermocouple dropped 6 s ago is held for the running readers");
+        s_tcd_feed_start = true;
+        g_test_stub_tick += 1000u;
+        tcd_feed(NAN, false, 900.0f, true, 900.0f, true, &snap);
+        s_tcd_feed_start = false;
+        TEST_CHECK(!snap.ok[0] && !snap.held[0], "the start-gate read is live: the dropped thermocouple is refused");
+        g_test_stub_tick += 1000u;
+        tcd_feed(NAN, false, 900.0f, true, 900.0f, true, &snap);
+        TEST_CHECK(!snap.ok[0] && !snap.held[0], "and the hold was cleared by it (no trusted value yet: today's behaviour)");
+        tc_hold_bank_reset();
+        thermo_channels_set_j7_provider(NULL);
+    }
+
+    TEST_SECTION("tcdrop L6: status carries the zone masks of held readings (RUNNING only) and of zones that had a fast-fall episode");
+    {
+        rt_setup_three_zones();
+        for (uint8_t zi = 0; zi < 3; zi++) { s_exec.zones[zi].actual_valid = true; s_exec.zones[zi].actual_cal_c = 900.0f; s_exec.zones[zi].ff_enabled = false; }
+        g_stub_thermo_mask[0] = 0x01; g_stub_thermo_mask[1] = 0x08; g_stub_thermo_mask[2] = 0x04;
+        s_exec.lock = xSemaphoreCreateMutex();
+        tcd_prime();
+        ridethru_tc_hold_tick();
+        ThermoChannelSnapshot snap;
+        g_test_stub_tick += 1000u;
+        tcd_feed(NAN, false, 900.0f, true, 900.0f, true, &snap);
+        profile_exec_status_t st;
+        memset(&st, 0, sizeof(st));
+        profile_executor_get_status(&st);
+        TEST_CHECK(st.tc_held_mask == 0x01u && st.tc_fall_mask == 0u, "dropout held: zone 0 bit in tc_held_mask, no fall bit");
+        s_exec.state = PROFILE_EXEC_DONE;
+        memset(&st, 0, sizeof(st));
+        profile_executor_get_status(&st);
+        TEST_CHECK(st.tc_held_mask == 0u, "not RUNNING: no held tag (the bank is not being read)");
+        s_exec.state = PROFILE_EXEC_RUNNING;
+        tc_hold_bank_reset();
+        tcd_prime();
+        ridethru_tc_hold_tick();
+        g_test_stub_tick += 1000u;
+        tcd_feed(500.0f, true, 900.0f, true, 900.0f, true, &snap);
+        memset(&st, 0, sizeof(st));
+        profile_executor_get_status(&st);
+        TEST_CHECK(st.tc_held_mask == 0x01u && st.tc_fall_mask == 0x01u, "fast-fall hold: held bit and fall bit for zone 0");
+        tc_hold_bank_reset();
+        thermo_channels_set_j7_provider(NULL);
+    }
+}
+
+/* tcdrop delta review: M2 (a held sample is NaN to boot_pi) and M3 (a sweep starts on live readings) are wiring in files the host build does not drive: source scans. */
+static void test_tcdrop_delta_sources(void)
+{
+    TEST_SECTION("tcdrop M2: at_bp_pre_tick hands boot_pi NaN for a held sample; M3: the current sweep resets the hold bank before its task starts");
+    {
+        static const char *const c1[] = {"../drivers/control/profile_executor_at_boot_pi.c", "App/drivers/control/profile_executor_at_boot_pi.c", "firmware/KilnFW/App/drivers/control/profile_executor_at_boot_pi.c"};
+        char *t = test_read_source_anchored(__FILE__, "../drivers/control/profile_executor_at_boot_pi.c", c1, 3);
+        TEST_CHECK(t != NULL, "boot_pi wiring source readable");
+        if (t) {
+            char *code = pe_strip_c_comments(t);
+            free(t);
+            const char *q = code ? strstr(code, "const float q = (sensor_ok && z->actual_valid && !z->tc_held) ? z->actual_cal_c : NAN;") : NULL;
+            TEST_CHECK(q != NULL, "the boot_pi measurement is NaN when the reading is held");
+            free(code);
+        }
+        static const char *const c2[] = {"../drivers/control/zones_current_sweep_task.c", "App/drivers/control/zones_current_sweep_task.c", "firmware/KilnFW/App/drivers/control/zones_current_sweep_task.c"};
+        t = test_read_source_anchored(__FILE__, "../drivers/control/zones_current_sweep_task.c", c2, 3);
+        TEST_CHECK(t != NULL, "sweep task source readable");
+        if (t) {
+            char *code = pe_strip_c_comments(t);
+            free(t);
+            const char *r = code ? strstr(code, "tc_hold_bank_reset();") : NULL;
+            const char *x = code ? strstr(code, "xTaskCreate(zone_sweep_task") : NULL;
+            TEST_CHECK(r && x && r < x, "tc_hold_bank_reset() runs before the sweep task is created");
+            free(code);
+        }
+    }
+}
+
 static void test_d71_ridethru_guards_skipped(void)
 {
     TEST_SECTION("decision 71 -- a ride-through zone's guards (they need its dead TC) trip nothing on a dead or frozen reading; a working zone with the same input still trips");
@@ -11574,6 +11994,110 @@ static void test_g3gate_followups(void)
         if (ridethru_ct_guard_tick(z, false, &in)) trip = t;
     }
     TEST_CHECK(trip >= 125 && trip <= 135, "pause/resume at 40 s restarts the window: the trip comes about 90 s after the resume");
+}
+
+static void test_tc_drop_notice_never_gates(void)
+{
+    TEST_SECTION("tcdrop: no start gate, guard, control or trip path reads the dropout counters (every source under drivers/)");
+    /* Every .c under drivers/ is scanned for the three names. Allowed lines (comment-stripped, whitespace-collapsed) are the known writers and the
+     * status / JSON copies; anything else is a read that could gate something. */
+    static const char *const names[] = {"tc_drop_n", "tc_drop_s", "tc_hold_bank_counters", "tc_held_mask", "tc_fall_mask", "tc_hold_bank_held_mask", "tc_hold_bank_fall_mask"};
+    static const char *const allowed[] = {
+        "tc_hold_bank_counters(tcm, &out->tc_drop_n[tzi], &out->tc_drop_s[tzi]);",
+        "if ((tc_hold_bank_held_mask() & tcm) && s_exec.state == PROFILE_EXEC_RUNNING) out->tc_held_mask = (uint8_t)(out->tc_held_mask | (1u << tzi));",
+        "if (tc_hold_bank_fall_mask() & tcm) out->tc_fall_mask = (uint8_t)(out->tc_fall_mask | (1u << tzi));",
+        "if (st->tc_fall_mask != 0u) o = json_append_clamped(json, cap, o, \"\\\"tc_fall\\\":%u,\", (unsigned)st->tc_fall_mask);",
+        "if (st->tc_held_mask != 0u) o = json_append_clamped(json, cap, o, \"\\\"tc_held\\\":%u,\", (unsigned)st->tc_held_mask);",
+        "uint8_t tc_hold_bank_held_mask(void)",
+        "uint8_t tc_hold_bank_fall_mask(void)",
+        "o = json_append_clamped(json, cap, o, \"],\\\"tc_drop_s\\\":[\");",
+        "for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) tcd_any = tcd_any || st->tc_drop_n[zi] != 0u;",
+        "for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) o = json_append_clamped(json, cap, o, \"%s%u\", zi ? \",\" : \"\", (unsigned)st->tc_drop_n[zi]);",
+        "for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) o = json_append_clamped(json, cap, o, \"%s%u\", zi ? \",\" : \"\", (unsigned)st->tc_drop_s[zi]);",
+        "void tc_hold_bank_counters(uint8_t thermo_mask, uint16_t *events, uint16_t *longest_s)",
+    };
+    size_t files_scanned = 0;
+    bool bad = false;
+    /* enumerate via the known path candidates for drivers/ (the source reader is anchored to this file) */
+    static const char *const files[] = {
+        "control/profile_executor.c", "control/profile_executor_run.c", "control/profile_executor_start.c", "control/profile_executor_status.c",
+        "control/profile_executor_pid_tick.c", "control/profile_executor_relay_io.c", "control/profile_executor_feedforward.c",
+        "control/profile_executor_autotune.c", "control/profile_executor_config_reload.c", "control/profile_executor_ramp_assist.c",
+        "control/profile_executor_ridethru.c", "control/tc_reading_hold.c", "control/thermo_channel_read.c", "control/profile_executor_live_pickup.c", "control/profile_executor_weak_release.c",
+        "control/profile_executor_at_boot_pi.c", "control/profile_executor_firing_stats.c", "control/thermal_guard.c",
+        "control/autotune_engine.c", "control/relay_authority.c", "http/dashboard_json.c", "http/dashboard_exec_http.c",
+        "http/dashboard_status_http.c", "http/profiles_http.c", "http/profiles_live_witness_http.c",
+    };
+    for (size_t f = 0; f < sizeof files / sizeof files[0]; f++) {
+        char rel[96], a[128], b[128], c[160];
+        snprintf(rel, sizeof(rel), "../drivers/%s", files[f]);
+        snprintf(a, sizeof(a), "../drivers/%s", files[f]);
+        snprintf(b, sizeof(b), "App/drivers/%s", files[f]);
+        snprintf(c, sizeof(c), "firmware/KilnFW/App/drivers/%s", files[f]);
+        const char *cands[] = {a, b, c};
+        char *text = test_read_source_anchored(__FILE__, rel, cands, 3);
+        if (!text) continue; /* a file this tree does not have */
+        char *code = pe_strip_c_comments(text);
+        free(text);
+        if (!code) { TEST_CHECK(false, "strip failed"); continue; }
+        files_scanned++;
+        /* line by line: a line naming one of the fields must contain an allowed statement and nothing else of value */
+        for (char *line = code; line && *line;) {
+            char *nlp = strchr(line, '\n');
+            size_t len = nlp ? (size_t)(nlp - line) : strlen(line);
+            char buf[512];
+            if (len >= sizeof buf) len = sizeof buf - 1;
+            memcpy(buf, line, len);
+            buf[len] = '\0';
+            bool names_it = false;
+            for (size_t n = 0; n < sizeof names / sizeof names[0]; n++) if (strstr(buf, names[n])) names_it = true;
+            if (names_it) {
+                bool ok = false;
+                char *tb = buf;
+                while (*tb == ' ' || *tb == '\t') tb++;
+                size_t tl = strlen(tb);
+                while (tl > 0 && (tb[tl - 1] == ' ' || tb[tl - 1] == '\t' || tb[tl - 1] == '\r')) tb[--tl] = '\0';
+                /* the WHOLE trimmed line must be a listed statement: a listed statement with an extra read on the same line is not allowed */
+                for (size_t k = 0; k < sizeof allowed / sizeof allowed[0]; k++) if (strcmp(tb, allowed[k]) == 0) ok = true;
+                /* declarations / copies of the fields in the executor and status headers are not .c lines; a .c line naming the field must be allowed */
+                if (!ok) { bad = true; printf("  unlisted use of the dropout counters in %s: %s\n", files[f], buf); }
+            }
+            line = nlp ? nlp + 1 : NULL;
+        }
+        free(code);
+    }
+    TEST_CHECK(files_scanned >= 12, "the scan found the source files (a vacuous scan would pass)");
+    TEST_CHECK(!bad, "every use of the notice fields in drivers/ is a known writer or the status / JSON copy (an unlisted use could gate something)");
+}
+
+static void test_tcdrop_status_counters(void)
+{
+    TEST_SECTION("tcdrop: the status snapshot carries the per-zone dropout count and the longest one; kept while IDLE; cleared by the next start read");
+    rt_setup_three_zones();
+    g_stub_thermo_mask[0] = 0x01; g_stub_thermo_mask[1] = 0x08; g_stub_thermo_mask[2] = 0x04;
+    s_exec.lock = xSemaphoreCreateMutex();
+    tcd_prime();
+    (void)tcd_run(9, 900.0f, true, NAN, false, 900.0f, true, NULL);
+    (void)tcd_run(5, 900.0f, true, 900.0f, true, 900.0f, true, NULL);
+    (void)tcd_run(4, 900.0f, false, 900.0f, true, 900.0f, true, NULL);
+    (void)tcd_run(3, 900.0f, true, 900.0f, true, 900.0f, true, NULL);
+    profile_exec_status_t st;
+    memset(&st, 0, sizeof(st));
+    profile_executor_get_status(&st);
+    TEST_CHECK(st.tc_drop_n[1] == 1 && st.tc_drop_s[1] >= 9 && st.tc_drop_s[1] <= 10, "J7 zone: one drop of about 9 s");
+    TEST_CHECK(st.tc_drop_n[0] == 1 && st.tc_drop_s[0] >= 4 && st.tc_drop_s[0] <= 5, "zone 0: one drop of about 4 s");
+    TEST_CHECK(st.tc_drop_n[2] == 0, "an untouched zone has no events");
+    s_exec.state = PROFILE_EXEC_IDLE;
+    memset(&st, 0, sizeof(st));
+    profile_executor_get_status(&st);
+    TEST_CHECK(st.tc_drop_n[1] == 1, "kept while IDLE until the next start");
+    ThermoChannelSnapshot snap;
+    thermo_channels_read_start(NULL, &snap);
+    memset(&st, 0, sizeof(st));
+    profile_executor_get_status(&st);
+    TEST_CHECK(st.tc_drop_n[1] == 0 && st.tc_drop_n[0] == 0, "the run-start read clears the counters");
+    tc_hold_bank_reset();
+    thermo_channels_set_j7_provider(NULL);
 }
 
 static void test_guard3_executor_wiring(void)
@@ -19208,6 +19732,11 @@ void run_test_profile_executor_prestart(void)
     test_rtct_round4_review();
     test_rtct_call_site_order();
     test_d71_ridethru_guards_skipped();
+    test_tcdrop_hold_through_the_real_read();
+    test_tcdrop_fast_fall_ride_through();
+    test_tcdrop_review_round1();
+    test_tcdrop_rtct_window_ignores_held_ticks();
+    test_tcdrop_delta_sources();
     test_d71_review_fixes();
     test_d71_review2_fixes();
     test_configured_progress_band_c_reaches_zone_guard_cfg();
@@ -19242,6 +19771,8 @@ void run_test_profile_executor_prestart(void)
     test_atrelay_ct_no_false_trip();
     test_szct_stored_normal_not_a_ratio();
     test_atrelay_ct_handover_and_drift();
+    test_tc_drop_notice_never_gates();
+    test_tcdrop_status_counters();
     test_healthy_ramp_lag_does_not_false_trip_guard1();
     test_healthy_ramp_lag_still_trips_without_the_rate_cap();
     test_dwell_lag_still_requires_the_full_configured_rate();
@@ -20250,6 +20781,7 @@ static void test_thermo_channels_read_fault_filter(void)
     static const uint8_t bits[] = { 0x01u, 0x02u, 0x40u, 0x04u, 0x00u };
     static const bool expect_ok[] = { false, false, false, true, true };
     for (size_t k = 0; k < sizeof(bits) / sizeof(bits[0]); k++) {
+        tc_hold_bank_reset(); /* tcdrop: this test is about the live validity rule, not the hold */
         reset_test_thermo_readings();
         set_test_thermo_reading(0, 123.0f);
         s_test_thermo_readings[0].fault_status = bits[k];
@@ -20263,12 +20795,14 @@ static void test_thermo_channels_read_fault_filter(void)
         TEST_CHECK(snap.cj_c[0] == 22.0f, "cj_c carries the cold junction when the SPI read succeeded");
     }
 
+    tc_hold_bank_reset();
     reset_test_thermo_readings();
     set_test_thermo_reading(0, 123.0f);
     s_test_thermo_readings[0].spi_failed = true;
     ThermoChannelSnapshot snap;
     thermo_channels_read(&bus, &snap);
     TEST_CHECK(!snap.ok[0] && isnan(snap.cj_c[0]), "spi_failed -> ok=false and cj_c NAN");
+    tc_hold_bank_reset();
     reset_test_thermo_readings();
 }
 

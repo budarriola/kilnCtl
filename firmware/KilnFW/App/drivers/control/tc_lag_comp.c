@@ -131,3 +131,10 @@ float tc_lag_comp_step(tc_lag_comp_state_t *st, float tau_s, float meas_c, bool 
     st->corr_c = corr;
     return meas_c + corr;
 }
+
+float tc_lag_comp_hold(tc_lag_comp_state_t *st, float meas_c, float dt_s)
+{
+    if (!st->primed || !isfinite(meas_c)) return meas_c;
+    if (dt_s > 0.0f) st->held_dt_s += dt_s;
+    return meas_c + st->corr_c;
+}

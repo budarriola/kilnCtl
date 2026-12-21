@@ -129,6 +129,11 @@ float tc_lag_comp_filter_tau_s(float tau_s);
 float tc_lag_comp_step(tc_lag_comp_state_t *st, float tau_s, float meas_c, bool valid, float dt_s,
                        bool *out_reset);
 
+/* tcdrop LOW 4: a held tick (the reading is the last trusted value, not a sample): the filter is frozen the way the glitch hold freezes it. The elapsed time
+ * is banked so the next live tick's rate spans it; the correction and the estimate carry on unchanged. Returns the estimate to use (meas_c + the kept
+ * correction). */
+float tc_lag_comp_hold(tc_lag_comp_state_t *st, float meas_c, float dt_s);
+
 #ifdef __cplusplus
 }
 #endif

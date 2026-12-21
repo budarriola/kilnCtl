@@ -1786,6 +1786,8 @@ static size_t whole_doc_render(char *json, size_t cap, bool faulted, size_t *out
     st.witness_look_due = 3; st.witness_look_eta_min = 32000; st.witness_look_note = 1; st.hold_clock = 2; st.hot_stop_zone = 2; st.hot_stop_c = 9999.9f;
     for (int i = 0; i < 3; i++) st.witness_cone_set[i] = 2;
     st.ct_norm_drift_mask = 0x07;
+    for (uint8_t tz = 0; tz < MAX31856_CHANNEL_COUNT; tz++) { st.tc_drop_n[tz] = 65535u; st.tc_drop_s[tz] = 65535u; } /* tcdrop: the widest values */
+    st.tc_fall_mask = 255u; st.tc_held_mask = 255u; /* tcdrop LOW 6: the tags are part of the real worst case */
     for (int z = 0; z < MAX31856_CHANNEL_COUNT; z++) {
         st.zones[z].duty_mean_valid = true; st.zones[z].duty_mean_300s = 0.999f;
         st.zones[z].own_setpoint_c = -1234.56f; st.zones[z].trim_applied_c = -25.0f;
@@ -1839,6 +1841,8 @@ static void test_exec_whole_document_worst_case_fits_buffer(void)
             const char *pz = pw ? strstr(pw, "\"zones\":[") : NULL;
             TEST_CHECK(pw && ph && pz && pw < ph && ph < pz && strstr(ph + 1, "\"hold_clock\"") == NULL, "hold_clock is inside the witness object (witness.hold_clock), exactly once");
         }
+        TEST_CHECK(strstr(json, "\"tc_drops\":[65535,65535,65535],\"tc_drop_s\":[65535,65535,65535],\"zones\"") != NULL || strstr(json, "\"tc_drops\":[65535,65535,65535],\"tc_drop_s\":[65535,65535,65535],") != NULL, "tcdrop: the dropout arrays are present (widest values) before the zones");
+        TEST_CHECK(strstr(json, "\"tc_fall\":255,") != NULL && strstr(json, "\"tc_held\":255,") != NULL, "tcdrop LOW 6: the worst-case document carries both tc_fall and tc_held (the margin is the real one)");
         TEST_CHECK(n + 256 <= (size_t)DASHBOARD_JSON_PROFILE_EXEC_BUF_SIZE, "worst case fits with at least 256 B of margin");
     }
     /* the check can fail: the same document into a buffer 40 B short of its own length loses part of the aux array */
@@ -1938,6 +1942,12 @@ static void test_exec_tail_order_and_full_document(void)
     json[o++] = '}';
     json[o] = '\0';
     TEST_CHECK(json_looks_complete(json) && strstr(json, "\"ct_drift\":5,\"ct_drift_a\":[13.0,0.0,5.0],\"zones\":[") != NULL, "ctnormdrift: the means print with one decimal, NaN prints 0.0");
+    st.tc_drop_n[0] = 2; st.tc_drop_n[1] = 0; st.tc_drop_n[2] = 1; st.tc_drop_s[0] = 7; st.tc_drop_s[1] = 0; st.tc_drop_s[2] = 4;
+    o = (size_t)snprintf(json, sizeof json, "{");
+    o = append_exec_witness_zones_json(json, sizeof json, o, &st, fake_cone_label, 0, 0, 0);
+    json[o++] = '}';
+    json[o] = '\0';
+    TEST_CHECK(json_looks_complete(json) && strstr(json, "\"ct_drift_a\":[13.0,0.0,5.0],\"tc_drops\":[2,0,1],\"tc_drop_s\":[7,0,4],\"zones\":[") != NULL, "tcdrop: the arrays follow ct_drift_a, before the zones");
 }
 
 static void test_trim_drop_json(void)

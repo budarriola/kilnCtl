@@ -47,6 +47,7 @@ void run_test_heat_interlock(void);
 void run_test_heat_enable(void);
 void run_test_safety_cfg_persist_verdict(void);
 void run_test_thermo_combine(void);
+void run_test_tc_reading_hold(void);
 void run_test_cone_table(void);
 void run_test_heatwork_estimator(void);
 void run_test_witness_cone(void);
@@ -219,6 +220,7 @@ int main(void)
     run_test_heat_enable();
     run_test_safety_cfg_persist_verdict();
     run_test_thermo_combine();
+    run_test_tc_reading_hold();
     run_test_cone_table();
     run_test_heatwork_estimator();
     run_test_witness_cone();

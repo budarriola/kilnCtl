@@ -40,6 +40,7 @@ int g_test_count = 0;
 #include "MAX31856.h"
 #include "fake_spi.h"
 #include "control/thermo_channel_read.h"
+#include "control/tc_reading_hold.h"
 #include "control/thermo_combine.h"
 #include "common/uart_task_ids.h"
 #include "persist/zones_thermo_mask.h"
@@ -205,11 +206,11 @@ static void test_j7_virtual_channel(void)
     TEST_CHECK(snap.ok[THERMO_J7_CHANNEL] && snap.raw_c[THERMO_J7_CHANNEL] == 812.5f,
                "provider: J7 channel carries the Pico sample even with no bus");
     TEST_CHECK(isnan(snap.cj_c[THERMO_J7_CHANNEL]), "J7 channel has no cold junction");
-    s_j7.flags |= SAFETY_FLAG_TC_INJECTED;
+    tc_hold_bank_reset(); s_j7.flags |= SAFETY_FLAG_TC_INJECTED;
     thermo_channels_read(NULL, &snap);
     TEST_CHECK(!snap.ok[THERMO_J7_CHANNEL], "injected sample marks the channel not ok");
     j7_good();
-    s_j7_provider_result = false;
+    tc_hold_bank_reset(); s_j7_provider_result = false;
     thermo_channels_read(NULL, &snap);
     TEST_CHECK(!snap.ok[THERMO_J7_CHANNEL] && isnan(snap.raw_c[THERMO_J7_CHANNEL]),
                "unreadable link: J7 channel invalid");
