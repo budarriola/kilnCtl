@@ -24,5 +24,7 @@ void at_bp_run_init(const profile_exec_at_cfg_t *cfg, uint32_t zone_mask);
 void at_bp_pre_tick(zone_runtime_t *z, uint8_t zi, bool sensor_ok, float measured_dt_s);
 /* After pid_update_terms(): the cold cap (duty itself for a non-bootstrap zone or once k' is known). */
 float at_bp_cap_duty(uint8_t zi, float duty);
+/* First-heat limit within a heater window: duty capped so the window cannot overspend the on-seconds budget (identity otherwise). */
+float at_bp_window_cap(uint8_t zi, float duty, uint32_t window_ms, uint32_t min_on_ms);
 
 #endif

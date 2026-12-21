@@ -976,6 +976,36 @@ bool zones_config_set_tc_sheath_tau(uint8_t zone_index, float tau_s)
     return true;
 }
 
+/* WIZSIZE: the entered kiln size and the zones' own power (the first-heat estimate reads them); no measured normal current. */
+static float s_stub_coil_power_w[MAX31856_CHANNEL_COUNT];
+static uint16_t s_stub_kiln_volume_dl = 0;
+bool zones_config_get_coil_power_w(uint8_t zone_index, float *out_power_w)
+{
+    if (zone_index >= MAX31856_CHANNEL_COUNT || !out_power_w) return false;
+    *out_power_w = s_stub_coil_power_w[zone_index];
+    return true;
+}
+bool zones_config_set_coil_power_w_no_save(uint8_t zone_index, float power_w)
+{
+    if (zone_index >= MAX31856_CHANNEL_COUNT) return false;
+    s_stub_coil_power_w[zone_index] = power_w;
+    return true;
+}
+uint16_t zones_config_get_kiln_volume_dl(void) { return s_stub_kiln_volume_dl; }
+bool zones_config_set_kiln_volume_dl_no_save(uint16_t dl)
+{
+    s_stub_kiln_volume_dl = dl;
+    return true;
+}
+static float s_az_normal_a[MAX31856_CHANNEL_COUNT]; /* programmable: stored measured current, 0 = not measured */
+bool zones_config_get_normal_current(uint8_t zone_index, float *out_amps, bool *out_measured)
+{
+    if (zone_index >= MAX31856_CHANNEL_COUNT || !out_amps || !out_measured) return false;
+    *out_amps = s_az_normal_a[zone_index];
+    *out_measured = s_az_normal_a[zone_index] > 0.0f;
+    return true;
+}
+
 bool zones_config_get_thermo_mask(uint8_t zone_index, uint8_t *out_mask)
 {
     /* The configurable mask is the zone under test (zone 0). A6: the engine now reads every PEER
@@ -1394,14 +1424,18 @@ bool zones_config_get_control_mode(uint8_t zone_index, zone_control_mode_t *out_
 // test so every includer of the engine files links. Programmable: the s_az_* statics.
 static bool  s_az_s8_set = false;
 static float s_az_s8_c_per_min = 0.0f;
-size_t safety_cfg_store_param_count(void) { return 2u; }
+/* First-heat power sources (wizsize): the Pico nameplate power (0x0319) and mains voltage (0x030E); 0 = never set. */
+static float s_az_nameplate_w = 0.0f;
+static float s_az_mains_v = 0.0f;
+size_t safety_cfg_store_param_count(void) { return 4u; }
 bool safety_cfg_store_get_by_index(size_t index, safety_cfg_param_t *out)
 {
-    if (index >= 2u || out == NULL) return false;
+    if (index >= 4u || out == NULL) return false;
     memset(out, 0, sizeof(*out));
-    out->param_id = (index == 0u) ? 0x0100 : 0x0204;
-    out->set = (index == 0u) ? true : s_az_s8_set;
-    out->value.f32_val = (index == 0u) ? 1.0f : s_az_s8_c_per_min;
+    static const uint16_t ids[4] = {0x0100, 0x0204, 0x0319, 0x030E};
+    out->param_id = ids[index];
+    out->set = (index == 0u) ? true : (index == 1u) ? s_az_s8_set : (index == 2u) ? (s_az_nameplate_w > 0.0f) : (s_az_mains_v > 0.0f);
+    out->value.f32_val = (index == 0u) ? 1.0f : (index == 1u) ? s_az_s8_c_per_min : (index == 2u) ? s_az_nameplate_w : s_az_mains_v;
     return true;
 }
 static uint8_t s_az_feas_zone = 0xFFu;

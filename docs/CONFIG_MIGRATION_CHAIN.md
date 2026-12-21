@@ -445,6 +445,17 @@ unusable (it is refused as too old, never partially trusted); a board that old m
 claimed by exactly one owner or explicitly by none, enforced by §5's check
 rather than by reading.
 
+At 30 (wizsize: the kiln's inside volume, `kiln_volume_dl`, tenths of a liter, 0 = not entered) the step is
+`zones_cfg_step_v29_to_v30`. The new field sits in the two padding bytes at offset 6 of the header, so `sizeof(zones_cfg_t)` and
+every other offset are unchanged. The bytes of a v29 blob there are undefined, so the step copies every top-level field by name and
+sets the size to 0 explicitly; it never reads the padding. v28 becomes a tail case (loss model set to none, size 0), v27 and v26
+stay tail cases, the expiry floor (version - 8) moves to 22 and tail case 21 is deleted. The step's input type is the frozen
+`zones_cfg_v29_t`; the new fixture is `cfg_blobs/zones_v29.bin` (its padding is 0xFF on purpose). A kiln-config slot or backup
+that holds a v29 blob loads with the size unknown; applying a saved kiln that has no size therefore clears the live size to unknown
+(a slot is a whole configuration). The kiln package canonical form gains the field, so packages hashed by v29 firmware verify through
+`zones_config_export_canonical_pre_v30` (older forms drop it too). D2 consequence: a saved slot or backup holding a v21 zones blob is
+now refused as too old.
+
 ### 4.1a The kiln-config swap record (`swap_pend`, `kiln_cfg` namespace of `kiln_nvs`)
 
 Not a governed store (no `*_VERSION` symbol the check tracks), but it embeds a `ZONES_CONFIG_BLOB_MAX_SIZE` array

@@ -387,6 +387,8 @@ void sfe_probe(sfe_probe_t *p);
 /* Firmware defaults: 3x{no model, bootstrap-free zero gains}, firmware fidelity switches on, 60 s window,
  * 0.5 s relay lag, 1 s tick. The caller sets plant, zone[] and the profile. */
 void sfe_cfg_default(sfe_cfg_t *cfg);
+/* The estimated first-heat rate (C/min) the evaluator hands the bootstrap PI of every later run (0 = unknown: no limit). Sim only. */
+void sfe_set_first_heat_rate_cpm(float rate_cpm);
 
 /* Plan sec 7.3 profile: 150 C/h to 600 C, 30 min hold, 300 C/h to peak_c, 15 min hold. */
 void sfe_profile_standard(sfe_cfg_t *cfg, float peak_c);

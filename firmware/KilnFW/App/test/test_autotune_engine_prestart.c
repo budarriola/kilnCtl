@@ -8425,6 +8425,7 @@ static void ckpt_clamp_cases(void)
 
 static void test_e3p_result(void);
 static void test_e5_accept_wrapper(void);
+static void test_az_first_heat_note(void);
 static void test_az_persist_engine(void);
 static void test_az_persist_review_fixes(void);
 static void test_e6b_trace(void);
@@ -8599,6 +8600,7 @@ void run_test_autotune_engine_prestart(void)
     test_az_prestart_refusals();
     test_az_refusals_in_fahrenheit();
     test_az_status_and_activity();
+    test_az_first_heat_note();
     test_e3k_start_and_schedule();
     test_e3k_abort_paths();
     test_e3k_checkpoint();
@@ -9191,6 +9193,59 @@ static void test_az_refusals_in_fahrenheit(void)
     unit_pref_fake_set(UNIT_PREF_FAHRENHEIT);
     s_stub_at_run_ok = false;
     unit_pref_fake_set(UNIT_PREF_CELSIUS);
+}
+
+/* wizsize: the first-heat sentence in the start text. The rate is 120 x kW / liters; the limit (and the sentence) exists only above
+ * 20 C/min, only with a size entered and a known power; the power comes from the zones, then the Pico nameplate, then mains x current. */
+static bool s_fh_partial_zone_power; /* only zone 0 has its own power value */
+static bool fh_note_for(unsigned dl, float zone_w, float nameplate_w, float mains_v, float amps_each)
+{
+    k_start();
+    const uint8_t n = zones_config_get_thermo_count();
+    for (uint8_t z = 0; z < MAX31856_CHANNEL_COUNT; z++) {
+        s_stub_coil_power_w[z] = (z < n) ? zone_w : 0.0f;
+        s_az_normal_a[z] = (z < n) ? amps_each : 0.0f;
+    }
+    if (s_fh_partial_zone_power) {
+        for (uint8_t z = 1; z < MAX31856_CHANNEL_COUNT; z++) s_stub_coil_power_w[z] = 0.0f;
+    }
+    s_az_nameplate_w = nameplate_w;
+    s_az_mains_v = mains_v;
+    s_stub_kiln_volume_dl = (uint16_t)dl;
+    char err[640];
+    memset(err, 0, sizeof(err));
+    const bool ok = autotune_engine_run_all(0.0f, err, sizeof(err));
+    TEST_CHECK(ok, "first-heat note case: the start is never refused");
+    return strstr(err, "first heating is done in short pulses") != NULL;
+}
+
+static void test_az_first_heat_note(void)
+{
+    TEST_SECTION("first-heat limit in the start text -- gate at 20 C/min, size unknown, each power source, all missing");
+    const uint8_t n = zones_config_get_thermo_count();
+    TEST_CHECK(n >= 1u, "stub kiln has zones");
+    const float zw = 10500.0f / (float)n; /* 10.5 kW whole kiln */
+    TEST_CHECK(fh_note_for(300u, zw, 0, 0, 0), "10.5 kW in 30 L is 42 C/min: the limit is announced");
+    TEST_CHECK(!fh_note_for(0u, zw, 0, 0, 0), "size not entered: no limit, no sentence (today's start)");
+    TEST_CHECK(!fh_note_for(630u, zw, 0, 0, 0), "exactly 20 C/min is not above the gate");
+    TEST_CHECK(fh_note_for(629u, zw, 0, 0, 0), "just above 20 C/min is limited");
+    TEST_CHECK(!fh_note_for(1000u, zw, 0, 0, 0), "a big slow kiln is not limited");
+    TEST_CHECK(fh_note_for(300u, 0.0f, 10500.0f, 0, 0), "no zone power: the Pico nameplate is the source");
+    TEST_CHECK(fh_note_for(300u, 0.0f, 10500.0f, 240.0f, 1.0f), "nameplate wins over the measured current");
+    TEST_CHECK(!fh_note_for(300u, 0.0f, 0.0f, 240.0f, 10500.0f / 240.0f / (float)n), "no nameplate: mains voltage x stored current is NOT a source (stored normal current is not trusted)");
+    TEST_CHECK(!fh_note_for(300u, 0.0f, 0.0f, 240.0f, 0.0f), "mains voltage but no measured current: unknown power, no limit");
+    TEST_CHECK(!fh_note_for(300u, 0.0f, 0.0f, 0.0f, 20.0f), "current but no mains voltage: unknown power, no limit");
+    TEST_CHECK(!fh_note_for(300u, 0.0f, 0.0f, 0.0f, 0.0f), "every source missing: no limit");
+    TEST_CHECK(fh_note_for(300u, zw, 99.0f, 0, 0), "zone powers win over a different nameplate");
+    s_fh_partial_zone_power = true;
+    TEST_CHECK(fh_note_for(300u, zw, 10500.0f, 0, 0), "only zone 0 has a power value: a partial sum is not the kiln power, the nameplate is used");
+    TEST_CHECK(!fh_note_for(300u, zw, 0.0f, 0, 0), "only zone 0 has a power value and nothing else: unknown power, no limit (a partial sum never stands in)");
+    s_fh_partial_zone_power = false;
+    s_stub_kiln_volume_dl = 0;
+    s_az_nameplate_w = 0.0f;
+    s_az_mains_v = 0.0f;
+    memset(s_stub_coil_power_w, 0, sizeof(s_stub_coil_power_w));
+    memset(s_az_normal_a, 0, sizeof(s_az_normal_a));
 }
 
 static void test_az_status_and_activity(void)

@@ -99,6 +99,17 @@ ALLOWED_FILES = {
     # arithmetic with the sentinel meaning of 0.0f. Reviewed: no new
     # producer/consumer, no sentinel hazard.
     "firmware/KilnFW/App/test/test_zones_blob_golden.c",
+    # 2026-12-21 (wizsize, first-heat limit): autotune_engine_allzones.c az_kiln_power_w() reads the per-zone power through
+    # zones_config_get_coil_power_w() ONLY to estimate the whole-kiln heating power for the first-heat rate estimate. It honours
+    # the sentinel: a zone whose value is not above 0 W means "not overridden", so the zone-sum source is skipped entirely (it never
+    # sums a 0.0f as a real zero-watt coil) and the next source (Pico nameplate, then mains x measured current) is used. The
+    # estimate is for that start-time limit only: it never feeds a trip, a ratio check or the CT expected-current path. The three test
+    # files below only program that getter through stubs (autotune_engine_host_stubs.h, sim_autotune_e3q.c's wizsize setup,
+    # test_autotune_engine_prestart.c's source-order test). Reviewed: no new sentinel hazard.
+    "firmware/KilnFW/App/drivers/control/autotune_engine_allzones.c",
+    "firmware/KilnFW/App/test/autotune_engine_host_stubs.h",
+    "firmware/KilnFW/App/test/sim_autotune_e3q.c",
+    "firmware/KilnFW/App/test/test_autotune_engine_prestart.c",
 }
 
 # The one file that actually consumes the value (does arithmetic with it,

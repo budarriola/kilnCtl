@@ -234,6 +234,39 @@ bool zones_config_set_tc_sheath_tau(uint8_t zone_index, float tau_s)
     return nvs_save() == ESP_OK;
 }
 
+/* zones_cfg_t::kiln_volume_dl (ZONES_CFG_VERSION 29->30): tenths of a liter, 0 = not entered. */
+uint16_t zones_config_get_kiln_volume_dl(void)
+{
+    return s_zones.cfg.kiln_volume_dl;
+}
+
+bool zones_config_set_kiln_volume_dl_no_save(uint16_t dl)
+{
+    if (dl != 0u && (dl < KILN_VOLUME_DL_MIN || dl > KILN_VOLUME_DL_MAX)) {
+        return false;
+    }
+    zones_cfg_lock();
+    if (zones_config_is_undecided()) {
+        zones_cfg_unlock();
+        return false;
+    }
+    s_zones.cfg.kiln_volume_dl = dl;
+    s_config_generation++;
+    zones_cfg_unlock();
+    return true;
+}
+
+bool zones_config_set_kiln_volume_dl(uint16_t dl)
+{
+    if (zones_config_is_undecided()) {
+        return false;
+    }
+    if (!zones_config_set_kiln_volume_dl_no_save(dl)) {
+        return false;
+    }
+    return nvs_save() == ESP_OK;
+}
+
 /* PID_EXPANSION_PLAN.md 3.3 consolidation -- see zones_http.h's own doc
  * comment on this pair. zone_index >= thermo_count reads as "not enabled",
  * same convention every other simple getter in this file uses (see
@@ -3567,6 +3600,7 @@ static bool zones_config_import_blob_impl(const void *blob, size_t len, char *re
     F(U8, max_simultaneous_relays, 1)                                    \
     F(U8, continue_on_zone_trip, 1)                                      \
     F(U8, safety_tc_type, 1)                                             \
+    F(U16, kiln_volume_dl, 1)                                            \
     F(ZONEARR, zones, MAX31856_CHANNEL_COUNT)                            \
     F(U8, timing_profile_count, 1)                                       \
     F(TPARR, timing_profiles, MAX31856_CHANNEL_COUNT)                    \
@@ -3877,7 +3911,7 @@ static void flip_f32_bits(float *f)
  * those fields bit-flipped, and keep only the bytes that agree (exactly the flipped fields' bytes
  * differ, since nothing else changed). */
 static bool export_canonical_without(const void *cfg, uint8_t *out, size_t out_cap, size_t *out_len, bool drop_tau,
-                                     bool drop_model_source)
+                                     bool drop_model_source, bool drop_loss)
 {
     if (!cfg || !out || !out_len || out_cap < zones_config_canonical_max_size()) {
         return false;
@@ -3898,13 +3932,17 @@ static bool export_canonical_without(const void *cfg, uint8_t *out, size_t out_c
             flipped->zones[i].model_source ^= 0xFFu;
         }
         /* The loss model (v29) is dropped from EVERY pre-v29 form, including pre-v27 and pre-v28. */
-        flip_f32_bits(&flipped->zones[i].loss_alpha);
-        flip_f32_bits(&flipped->zones[i].loss_beta);
-        flip_f32_bits(&flipped->zones[i].loss_t_amb_c);
-        flip_f32_bits(&flipped->zones[i].loss_t_lo_c);
-        flip_f32_bits(&flipped->zones[i].loss_t_hi_c);
-        flipped->zones[i].loss_source ^= 0xFFu;
+        if (drop_loss) {
+            flip_f32_bits(&flipped->zones[i].loss_alpha);
+            flip_f32_bits(&flipped->zones[i].loss_beta);
+            flip_f32_bits(&flipped->zones[i].loss_t_amb_c);
+            flip_f32_bits(&flipped->zones[i].loss_t_lo_c);
+            flip_f32_bits(&flipped->zones[i].loss_t_hi_c);
+            flipped->zones[i].loss_source ^= 0xFFu;
+        }
     }
+    /* kiln_volume_dl (v30) is dropped from EVERY pre-v30 form (all of them go through this function). */
+    flipped->kiln_volume_dl ^= 0xFFFFu;
     uint8_t *p = out;
     encode_zones_cfg(&p, (const zones_cfg_t *)cfg);
     size_t len = (size_t)(p - out);
@@ -3926,28 +3964,34 @@ bool zones_config_export_canonical_pre_v27(const void *cfg, uint8_t *out, size_t
 {
     /* The v26 canonical form is today's minus every zone's tc_sheath_tau_s (2 bytes each) and
      * model_source (v28, 1 byte each). */
-    return export_canonical_without(cfg, out, out_cap, out_len, true, true);
+    return export_canonical_without(cfg, out, out_cap, out_len, true, true, true);
 }
 
 bool zones_config_export_canonical_pre_v28(const void *cfg, uint8_t *out, size_t out_cap, size_t *out_len)
 {
     /* The v27 canonical form is today's minus every zone's model_source and loss model. */
-    return export_canonical_without(cfg, out, out_cap, out_len, false, true);
+    return export_canonical_without(cfg, out, out_cap, out_len, false, true, true);
 }
 
 bool zones_config_export_canonical_pre_v29(const void *cfg, uint8_t *out, size_t out_cap, size_t *out_len)
 {
     /* The v28 canonical form is today's minus every zone's loss model (v29). */
-    return export_canonical_without(cfg, out, out_cap, out_len, false, false);
+    return export_canonical_without(cfg, out, out_cap, out_len, false, false, true);
+}
+
+bool zones_config_export_canonical_pre_v30(const void *cfg, uint8_t *out, size_t out_cap, size_t *out_len)
+{
+    /* The v29 canonical form is today's minus kiln_volume_dl (v30). */
+    return export_canonical_without(cfg, out, out_cap, out_len, false, false, false);
 }
 
 /* The canonical forms OLDER firmware hashed a package's ESP half in, for a config whose raw blob was written at an
  * older zones version. `decoded` is the blob run through zones_config_json_decode_blob() (current layout);
  * `raw_blob`/`raw_len` are its stored bytes (byte 0 = the version that wrote them). form 0 is the form of the
- * version that wrote it (v28: minus the loss model; v27: also minus model_source; v26 and older: also minus
+ * version that wrote it (v29: minus kiln_volume_dl; v28: minus the loss model; v27: also minus model_source; v26 and older: also minus
  * tc_sheath_tau_s). form 1 exists only for a v26 blob: the pre-C1 v27 firmware hashed it with the RAW
  * tc_sheath_tau_s padding bytes (no model_source), so that form is rebuilt from the decoded struct plus those raw
- * bytes. False when the form does not exist (v29 and newer have none, form >= 2). */
+ * bytes. False when the form does not exist (v30 and newer have none, form >= 2). */
 bool zones_config_export_canonical_older_firmware(const void *decoded, const void *raw_blob, size_t raw_len,
                                                   unsigned form, uint8_t *out, size_t out_cap, size_t *out_len)
 {
@@ -3980,7 +4024,8 @@ bool zones_config_export_canonical_older_firmware(const void *decoded, const voi
     const bool ok = (form == 1 || src_version == 27)
                         ? zones_config_export_canonical_pre_v28(tmp, out, out_cap, out_len)
                         : (src_version < 27 ? zones_config_export_canonical_pre_v27(tmp, out, out_cap, out_len)
-                                            : zones_config_export_canonical_pre_v29(tmp, out, out_cap, out_len));
+                                            : (src_version == 28 ? zones_config_export_canonical_pre_v29(tmp, out, out_cap, out_len)
+                                                                 : zones_config_export_canonical_pre_v30(tmp, out, out_cap, out_len)));
     free(tmp);
     return ok;
 }

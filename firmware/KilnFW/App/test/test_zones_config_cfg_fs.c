@@ -470,9 +470,9 @@ static void test_file_migration_matches_direct_blob_decode_v21(void)
     reset_all();
     TEST_CHECK(cfg_fs_init(SCRATCH_BASE, NULL) == ESP_OK, "cfg_fs mounts");
 
-    zones_cfg_v21_t v21;
+    zones_cfg_v22_t v21;
     memset(&v21, 0, sizeof(v21));
-    v21.version = 21;
+    v21.version = 22;
     v21.thermo_count = 1;
     v21.relay_count = 1;
     v21.max_simultaneous_relays = 1;
@@ -661,9 +661,9 @@ static void test_file_wins_after_migration_writes_back_to_nvs(void)
     // directly into the file at rev 7 -- same staging technique test 5
     // above uses, bypassing zones_config_cfg_fs_save() (which always writes
     // CURRENT version) because this test wants an old on-disk file version.
-    zones_cfg_v21_t v21;
+    zones_cfg_v22_t v21;
     memset(&v21, 0, sizeof(v21));
-    v21.version = 21;
+    v21.version = 22;
     v21.thermo_count = 1;
     v21.relay_count = 1;
     v21.max_simultaneous_relays = 1;
@@ -736,9 +736,9 @@ static void test_file_won_migration_persist_fault_names_real_file_version(void)
     prime_rev_to_zero();
 
     // Same v21 staging technique as test 8 above.
-    zones_cfg_v21_t v21;
+    zones_cfg_v22_t v21;
     memset(&v21, 0, sizeof(v21));
-    v21.version = 21;
+    v21.version = 22;
     v21.thermo_count = 1;
     v21.relay_count = 1;
     v21.max_simultaneous_relays = 1;
@@ -791,10 +791,10 @@ static void test_file_won_migration_persist_fault_names_real_file_version(void)
 
     TEST_CHECK(zones_config_get_migration_persist_fault(&fault),
               "a file-sourced write-back that lies on both attempts must latch the migration-persist fault");
-    TEST_CHECK(fault.on_disk_version == 21,
+    TEST_CHECK(fault.on_disk_version == 22,
               "THE FIX (a03ead6c): the latched fault must name the FILE blob's real pre-migration version "
-              "(21) -- it used to be hardcoded to 0 on this call site, which read as a meaningless "
-              "\"on-disk v0\" to an operator even though v21 really was on disk, in the file");
+              "(22) -- it used to be hardcoded to 0 on this call site, which read as a meaningless "
+              "\"on-disk v0\" to an operator even though v22 really was on disk, in the file");
     TEST_CHECK(fault.fw_version == ZONES_CFG_VERSION,
               "the latched fault must name the firmware version the migration was TO, not a stale value");
 }
@@ -895,9 +895,9 @@ static void test_file_sourced_writeback_happens_once_not_every_boot(void)
 
     // Same staging as test 8: an old-version (v21) blob in the file, NVS
     // empty, so the first load migrates in RAM and writes back.
-    zones_cfg_v21_t v21;
+    zones_cfg_v22_t v21;
     memset(&v21, 0, sizeof(v21));
-    v21.version = 21;
+    v21.version = 22;
     v21.thermo_count = 1;
     v21.relay_count = 1;
     v21.max_simultaneous_relays = 1;
@@ -1059,10 +1059,10 @@ static void scratch_oom_disarm(void)
     persist_scratch_test_fail_nth = 0;
 }
 
-static void fill_v21_fixture(zones_cfg_v21_t *v21)
+static void fill_v21_fixture(zones_cfg_v22_t *v21)
 {
     memset(v21, 0, sizeof(*v21));
-    v21->version = 21;
+    v21->version = 22;
     v21->thermo_count = 1;
     v21->relay_count = 1;
     v21->max_simultaneous_relays = 1;
@@ -1208,7 +1208,7 @@ static void test_nvs_conversion_scratch_oom_is_not_corrupt(void)
                  "UNREADABLE fault, leaves the newer file alone (fcdfc823 review HIGH2, NVS side)");
     oom_setup_file_rev5_and_stale_nvs();
     // Replace the stale current-version NVS blob with a v21 one.
-    zones_cfg_v21_t v21;
+    zones_cfg_v22_t v21;
     fill_v21_fixture(&v21);
     {
         hal_kv_handle_t h;
@@ -1244,7 +1244,7 @@ static void test_file_conversion_scratch_oom_does_not_overwrite_file(void)
                  "file is not replaced by the legacy NVS blob (fcdfc823 review HIGH2, file side)");
     reset_all();
     TEST_CHECK(cfg_fs_init(SCRATCH_BASE, NULL) == ESP_OK, "cfg_fs mounts");
-    zones_cfg_v21_t v21;
+    zones_cfg_v22_t v21;
     fill_v21_fixture(&v21);
     uint8_t filebuf[4 + sizeof(v21)];
     filebuf[0] = 5; filebuf[1] = 0; filebuf[2] = 0; filebuf[3] = 0;

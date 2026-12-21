@@ -2383,6 +2383,7 @@ function renderStep2() {
     var html = '<div class="wfield"><label for="s2count">Zones (1-' + THERMO_COUNT_MAX + ')</label>' +
       '<input type="number" id="s2count" min="1" max="' + THERMO_COUNT_MAX + '" value="' + (thermoCount || 1) + '"></div>';
     html += '<div id="s2zones"></div>';
+    if (window.kcKiln) html += window.kcKiln.sectionHtml(typeof data.kiln_volume_l === 'number' ? data.kiln_volume_l : 0);
     html += '<div id="step2Err"></div><div id="step2Ok"></div>';
     html += '<div class="gnav"><button type="button" id="s2rebuild">Apply channel count</button>' +
       '<button type="button" id="step2Save">Save &amp; mark done</button></div>';
@@ -2407,6 +2408,7 @@ function renderStep2() {
       if (!step2Poll) step2Poll = setInterval(step2PollLive, 3000);
     }
     rebuild(thermoCount || 1);
+    var kilnFields = window.kcKiln ? window.kcKiln.wireUp(zones) : null;
 
     document.getElementById('s2rebuild').addEventListener('click', function () {
       var n = parseInt(document.getElementById('s2count').value, 10);
@@ -2432,6 +2434,8 @@ function renderStep2() {
       var okEl = document.getElementById('step2Ok');
       okEl.innerHTML = '';
       if (!v.valid) { renderErrList(errEl, v.errors); return; }
+      var ks = kilnFields ? window.kcKiln.read(kilnFields()) : { error: [], extra: [], liters: null };
+      if (ks.error.length) { renderErrList(errEl, ks.error); return; }
       renderErrList(errEl, []);
       // Whole-page submit (this file's own zoneToPostParams()/
       // submitZonesConfig() comment): zones_http_post_parse.c requires most
@@ -2453,13 +2457,14 @@ function renderStep2() {
       }
       var unlock2 = lockSave('step2Save');
       if (!unlock2) return;
-      submitZonesConfig(dataCopy, mergedZones).then(function () {
+      submitZonesConfig(dataCopy, mergedZones, ks.extra).then(function () {
         data.generation = dataCopy.generation; // adopt the post-save generation (submitZonesConfig)
         return postStepStateOrThrow(2, 'done');
       }).then(function () {
         armStepMessage(2, function () {
           var ok2 = document.getElementById('step2Ok');
-          if (ok2) ok2.innerHTML = '<p class="wok">Saved.</p>';
+          if (ok2) ok2.innerHTML = '<p class="wok">Saved.' + (ks.cleared ? ' Kiln size cleared. Autotune uses its standard start.' :
+            (ks.liters ? ' Kiln size saved: ' + window.kcKiln.describe(ks.liters) + '. Autotune will use it for the first heating.' : '')) + '</p>';
         });
         loadAll();
       }).catch(function (e) {

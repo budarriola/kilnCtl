@@ -7,6 +7,7 @@
   "continue_on_zone_trip": false,
   "safety_tc_type": 3,
   "pc_link_abort_silence_ms": 0,
+  "kiln_volume_l": 0,
   "relay_zone_owned_mask": 7,
   "safety_wiring": {
     "link_up": true,

@@ -451,6 +451,10 @@ static bool zones_config_json_validate_impl(const zones_cfg_t *cand, const char 
         *err_reason = "safety_tc_type out of range";
         return false;
     }
+    if (cand->kiln_volume_dl != 0u && (cand->kiln_volume_dl < KILN_VOLUME_DL_MIN || cand->kiln_volume_dl > KILN_VOLUME_DL_MAX)) {
+        *err_reason = "kiln_volume_dl out of range";
+        return false;
+    }
     if (!isfinite(cand->pc_link_abort_silence_ms) || cand->pc_link_abort_silence_ms < 0.0f ||
         cand->pc_link_abort_silence_ms > ZONE_PC_LINK_SILENCE_MS_MAX) {
         *err_reason = "pc_link_abort_silence_ms out of range";

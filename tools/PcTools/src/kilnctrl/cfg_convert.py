@@ -147,7 +147,7 @@ V4_COUPLING_KEY_PREFIX = "coupling_c"
 # "tc_suspect": [{"s", "m"}] -- decision 70 suspect-thermocouple latch (s 0 none / 1 warn / 2 blocks the next start), same stamp rule.
 ADDITIVE_TOP_LEVEL_KEYS = ("relay_cycles", "unit", "ramp_assist", "display_power",
                            "hidden_builtin_profiles", "tz", "relay_names", "stale_or_unknown_stores",
-                           "ramp_assist_stretch_max_pct", "witness_offsets", "tc_suspect")
+                           "ramp_assist_stretch_max_pct", "witness_offsets", "tc_suspect", "kiln_volume_l")
 
 # ELEMENT_AGING C2 (firmware d77dd32d3): ramp-assist stretch cap in percent, firmware range 0..300
 # (RAMP_ASSIST_STRETCH_MAX_PCT_LIMIT), firmware default 100. Top-level, additive, absent in older
@@ -166,6 +166,9 @@ KNOWN_ADDITIVE_ZONE_KEYS = frozenset({
     # 2026-09-16 backup-round-trip-gap closure, group 1/2: ordinary
     # per-zone scalars, same shape as ease_off_window_mult etc. above.
     "failsafe_state", "hyst_c", "min_on_s", "min_off_s",
+    # 2026-12-21 wizsize: the TOP-LEVEL kiln inside volume in liters (ADDITIVE_TOP_LEVEL_KEYS carries it); listed here only because the
+    # mirror-drift check's extraction does not tell a zone key from a top-level key in the same file.
+    "kiln_volume_l",
     # Group 3: a zone's index into the top-level timing_profiles[] bundle,
     # and the bundle's own per-entry field vocabulary (the mirror-drift
     # check's extraction regex does not distinguish a per-zone key from a

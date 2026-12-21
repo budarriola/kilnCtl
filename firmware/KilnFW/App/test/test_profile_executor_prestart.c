@@ -24042,6 +24042,27 @@ static void test_l3_identification_inputs_use_measured_series(void)
     }
 }
 
+/* WIZSIZE: the first-heat limit must hold INSIDE the heater window (the executor latches the duty at the window start). A 300 s window
+ * on a limited bootstrap zone: without the at_bp_window_cap call in profile_executor_pid_tick.c the windows latch the full cold-cap pulse (51 s in the first window alone). */
+static void test_wizsize_first_heat_cap_inside_heater_window(void)
+{
+    TEST_SECTION("WIZSIZE: first-heat limit caps the pulse inside a 300 s heater window (executor path)");
+    char err[160] = {0};
+    bool ok = false;
+    e3i_start(true, ATP_MAX_TEMP_C, err, sizeof(err), &ok);
+    TEST_CHECK(ok, "bootstrap run starts");
+    boot_pi_set_expected_rate(&s_exec.at_bp[0].bp, 120.0f); /* limited: 3 s per 120 s round */
+    s_exec.zones[0].heater_cfg.window_ms = 300000u; /* 300 s: the harness renders no pulse at all with a 600 s window, even unlimited */
+    memset(&s_exec.zones[0].heater_state, 0, sizeof(s_exec.zones[0].heater_state));
+    s_exec.zones[0].heater_cfg.min_on_ms = 10000u; /* the heater floor: a pulse is at least this */
+    int on = 0;
+    for (int k = 0; k < 1800; k++) { /* a flat reading: no response, so the limit stays on (a rising plant would end it at 1 C) */
+        (void)e3i_tick(g_e3i_t0_c - 15.0f, &on); /* 15 C under the setpoint: the PID asks for the cold cap at every window start */
+    }
+    TEST_CHECK(on >= 10 && on <= 40, "on-seconds in 1800 s on a flat reading stay at the minimum pulses the allowance leaves (30 s; without the window cap the first window alone delivers 51 s)");
+    profile_executor_halt();
+}
+
 static void test_e3i_parity_with_sfe(void)
 {
     TEST_SECTION("E3i parity: the real executor tick on the readings of a real sfe session gives the sfe Kp / Ti / duty sequence");
@@ -24408,6 +24429,7 @@ static void run_test_e3g(void)
     test_a1_identification_reads_measured_temperature();
     test_l1_dwell_credit_reads_measured_temperature();
     test_l3_identification_inputs_use_measured_series();
+    test_wizsize_first_heat_cap_inside_heater_window();
     test_e3h_snapshot_delivered_not_commanded();
     test_e3h_stop_for_handover();
     test_e3k_snapshot_watchdog_backstop();

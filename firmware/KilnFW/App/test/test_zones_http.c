@@ -2354,6 +2354,7 @@ static void strict_zones_seed(void)
     s_zones.cfg.max_simultaneous_relays = 3;
     s_zones.cfg.continue_on_zone_trip = 1;
     s_zones.cfg.pc_link_abort_silence_ms = 1234.0f;
+    s_zones.cfg.kiln_volume_dl = 1970; /* wizsize: 197 L entered */
     s_relay_names.cfg.types[0] = 2;
 }
 
@@ -2364,7 +2365,8 @@ static void strict_zones_expect_400_untouched(const char *body, const char *what
     TEST_CHECK(s_test_err_called, what);
     TEST_CHECK(!s_test_ok_called, "a rejected strict-parse POST must not report success");
     TEST_CHECK(s_zones.cfg.max_simultaneous_relays == 3 && s_zones.cfg.continue_on_zone_trip == 1 &&
-                   s_zones.cfg.pc_link_abort_silence_ms == 1234.0f && s_relay_names.cfg.types[0] == 2,
+                   s_zones.cfg.pc_link_abort_silence_ms == 1234.0f && s_relay_names.cfg.types[0] == 2 &&
+                   s_zones.cfg.kiln_volume_dl == 1970,
                "a rejected strict-parse POST must leave the stored config untouched");
 }
 
@@ -2387,6 +2389,12 @@ static void test_zones_post_strict_optional_keys(void)
     strict_zones_expect_400_untouched(STRICT_BASE "&max_simultaneous_relays=0%00", "max_simultaneous_relays=0%00 -> 400");
     strict_zones_expect_400_untouched(STRICT_BASE "&continue_on_zone_trip=1%00", "continue_on_zone_trip=1%00 -> 400");
     strict_zones_expect_400_untouched(STRICT_BASE "&continue_on_zone_trip=0%00", "continue_on_zone_trip=0%00 -> 400");
+    /* wizsize: the kiln size is optional, 0 = not entered, 1..5000 liters; anything else is refused with the config untouched */
+    strict_zones_expect_400_untouched(STRICT_BASE "&kiln_volume_l=abc", "garbage kiln_volume_l -> 400");
+    strict_zones_expect_400_untouched(STRICT_BASE "&kiln_volume_l=-5", "negative kiln_volume_l -> 400");
+    strict_zones_expect_400_untouched(STRICT_BASE "&kiln_volume_l=5000.5", "kiln_volume_l above 5000 liters -> 400");
+    strict_zones_expect_400_untouched(STRICT_BASE "&kiln_volume_l=0.04", "kiln_volume_l below one liter (not zero) -> 400");
+    strict_zones_expect_400_untouched(STRICT_BASE "&kiln_volume_l=1e999", "non-finite kiln_volume_l -> 400");
 
     TEST_SECTION("zones_post_handler -- valid optional keys are accepted and applied");
     strict_zones_seed();
@@ -2396,6 +2404,18 @@ static void test_zones_post_strict_optional_keys(void)
     TEST_CHECK(s_zones.cfg.continue_on_zone_trip == 0, "continue_on_zone_trip applied");
     TEST_CHECK(s_zones.cfg.pc_link_abort_silence_ms == 500.0f, "pc_link_abort_silence_ms applied");
     TEST_CHECK(s_relay_names.cfg.types[0] == 3, "relay1_type applied");
+    strict_zones_seed();
+    run_zones_post(STRICT_BASE "&kiln_volume_l=197.5");
+    TEST_CHECK(!s_test_err_called && s_test_ok_called && s_zones.cfg.kiln_volume_dl == 1975, "kiln_volume_l=197.5 stores 1975 tenths of a liter");
+    strict_zones_seed();
+    run_zones_post(STRICT_BASE "&kiln_volume_l=5000");
+    TEST_CHECK(!s_test_err_called && s_zones.cfg.kiln_volume_dl == 50000, "kiln_volume_l=5000 (the ceiling) is accepted");
+    strict_zones_seed();
+    run_zones_post(STRICT_BASE "&kiln_volume_l=0");
+    TEST_CHECK(!s_test_err_called && s_zones.cfg.kiln_volume_dl == 0, "kiln_volume_l=0 clears the size (not entered)");
+    strict_zones_seed();
+    run_zones_post(STRICT_BASE "&kiln_volume_l=");
+    TEST_CHECK(!s_test_err_called && s_zones.cfg.kiln_volume_dl == 1970, "a blank kiln_volume_l keeps the stored size");
 
     TEST_SECTION("zones_post_handler -- omitted optional keys are accepted; pc_link and relay type preserve, "
                  "max_simultaneous_relays/continue_on_zone_trip fall to their documented 0 default");
@@ -2403,6 +2423,7 @@ static void test_zones_post_strict_optional_keys(void)
     run_zones_post(STRICT_BASE);
     TEST_CHECK(!s_test_err_called && s_test_ok_called, "omitting every optional key must be accepted");
     TEST_CHECK(s_zones.cfg.pc_link_abort_silence_ms == 1234.0f, "omitted pc_link_abort_silence_ms preserves the stored value");
+    TEST_CHECK(s_zones.cfg.kiln_volume_dl == 1970, "an omitted kiln_volume_l preserves the stored kiln size");
     TEST_CHECK(s_relay_names.cfg.types[0] == 2, "omitted relay1_type preserves the stored type");
     TEST_CHECK(s_zones.cfg.max_simultaneous_relays == 0 && s_zones.cfg.continue_on_zone_trip == 0,
                "omitted max_simultaneous_relays/continue_on_zone_trip take the documented 0 default");
@@ -3524,8 +3545,22 @@ static void test_c3_validate_loss_model_and_round_trips(void)
                "a changed loss_alpha reaches the canonical form (the kiln package hash covers it)");
     uint8_t p29[ZONES_CONFIG_BLOB_MAX_SIZE];
     size_t l29 = 0;
-    TEST_CHECK(zones_config_export_canonical_pre_v29(&a, p29, sizeof(p29), &l29) && len > l29 && (len - l29) % 21u == 0,
-               "the pre-v29 canonical form is exactly the current one minus 21 bytes per zone (five floats + source)");
+    TEST_CHECK(zones_config_export_canonical_pre_v29(&a, p29, sizeof(p29), &l29) && len > l29 && (len - l29) % 21u == 2u,
+               "the pre-v29 canonical form is exactly the current one minus 21 bytes per zone (five floats + source) and the 2-byte kiln size");
+    uint8_t p30[ZONES_CONFIG_BLOB_MAX_SIZE];
+    size_t l30 = 0;
+    a.kiln_volume_dl = 1970;
+    TEST_CHECK(zones_config_export_canonical(&a, buf, sizeof(buf), &len), "canonical export with a kiln size");
+    TEST_CHECK(zones_config_export_canonical_pre_v30(&a, p30, sizeof(p30), &l30) && len - l30 == 2u,
+               "the pre-v30 canonical form is exactly the current one minus the 2-byte kiln size");
+    zones_cfg_t a3 = a;
+    a3.kiln_volume_dl = 4321;
+    uint8_t buf3[ZONES_CONFIG_BLOB_MAX_SIZE], p30b[ZONES_CONFIG_BLOB_MAX_SIZE];
+    size_t len3 = 0, l30b = 0;
+    TEST_CHECK(zones_config_export_canonical(&a3, buf3, sizeof(buf3), &len3) && len3 == len && memcmp(buf, buf3, len) != 0,
+               "a changed kiln size reaches the canonical form (the kiln package hash covers it)");
+    TEST_CHECK(zones_config_export_canonical_pre_v30(&a3, p30b, sizeof(p30b), &l30b) && l30b == l30 && memcmp(p30, p30b, l30) == 0,
+               "and the pre-v30 form ignores it: a package hashed by v29 firmware still verifies whatever size is stored");
     zones_cfg_t b = a;
     b.zones[1].loss_alpha = 7.0e-4f; b.zones[2].loss_source = 0; b.zones[2].loss_alpha = 0; b.zones[2].loss_beta = 0;
     b.zones[2].loss_t_amb_c = 0; b.zones[2].loss_t_lo_c = 0; b.zones[2].loss_t_hi_c = 0;
@@ -4484,6 +4519,65 @@ static void test_import_blob_pass1_accepts_acyclic_settings_source(void)
     TEST_CHECK(s_zones_config_valid, "and marked valid/committed");
     TEST_CHECK(s_zones.cfg.zones[0].settings_source[SRC_GROUP_LIMITS] == 1,
               "the imported link is actually live in the committed config");
+}
+
+// wizsize: applying a saved kiln (a slot, the whole-blob import) carries the kiln size with it. A slot written
+// before the size existed holds a v29 blob: it migrates to "size not entered" and so clears the live size, by design
+// (a slot is a whole configuration; docs/sim/WIZSIZE_STUDY.md). A v30 slot restores its own size exactly.
+static void test_import_blob_kiln_size_from_old_and_new_slots(void)
+{
+    TEST_SECTION("zones_config_import_blob -- kiln size: a v29 slot leaves it unknown, a v30 slot restores its own value");
+    memset(&s_zones.cfg, 0, sizeof(s_zones.cfg));
+    s_zones.cfg.thermo_count = 2;
+    s_zones.cfg.timing_profile_count = 1;
+    s_zones.cfg.kiln_volume_dl = 1970;
+    s_zones_config_valid = false;
+
+    zones_cfg_v29_t old;
+    memset(&old, 0, sizeof(old));
+    old.version = 29;
+    old.thermo_count = 2;
+    old.timing_profile_count = 1;
+    old.pad_v29[0] = 0xFF; /* undefined padding on a real v29 board */
+    old.pad_v29[1] = 0xFF;
+    old.zones[0].thermo_mask = 0x01;
+    old.zones[1].thermo_mask = 0x02;
+    for (uint8_t z = 0; z < MAX31856_CHANNEL_COUNT; z++) {
+        for (uint8_t g = 0; g < SRC_GROUP_COUNT; g++) {
+            old.zones[z].settings_source[g] = ZONE_SETTINGS_SOURCE_CUSTOM;
+        }
+    }
+    {
+        static const uint8_t zero4[sizeof(uint32_t)] = {0};
+        uint32_t crc = esp_crc32_le(0, (const uint8_t *)&old, offsetof(zones_cfg_v29_t, crc32));
+        old.crc32 = esp_crc32_le(crc, zero4, sizeof(zero4));
+    }
+    char reason[128];
+    reason[0] = '\0';
+    TEST_CHECK(zones_config_import_blob(&old, sizeof(old), reason, sizeof(reason)), "a v29 slot imports");
+    TEST_CHECK(s_zones.cfg.kiln_volume_dl == 0, "and leaves the kiln size unknown (the live 197 L is not kept, the padding is not adopted)");
+
+    zones_cfg_t cur;
+    memset(&cur, 0, sizeof(cur));
+    cur.version = ZONES_CFG_VERSION;
+    cur.thermo_count = 2;
+    cur.timing_profile_count = 1;
+    cur.kiln_volume_dl = 2345;
+    cur.zones[0].thermo_mask = 0x01;
+    cur.zones[1].thermo_mask = 0x02;
+    for (uint8_t z = 0; z < MAX31856_CHANNEL_COUNT; z++) {
+        for (uint8_t g = 0; g < SRC_GROUP_COUNT; g++) {
+            cur.zones[z].settings_source[g] = ZONE_SETTINGS_SOURCE_CUSTOM;
+        }
+    }
+    cur.crc32 = zones_config_json_compute_crc(&cur);
+    TEST_CHECK(zones_config_import_blob(&cur, sizeof(cur), reason, sizeof(reason)), "a v30 slot imports");
+    TEST_CHECK(s_zones.cfg.kiln_volume_dl == 2345, "and restores its own kiln size exactly");
+    cur.kiln_volume_dl = 60000;
+    cur.crc32 = zones_config_json_compute_crc(&cur);
+    TEST_CHECK(!zones_config_import_blob(&cur, sizeof(cur), reason, sizeof(reason)) && strstr(reason, "kiln_volume_dl") != NULL,
+               "an out-of-range size in a slot is refused by name");
+    TEST_CHECK(s_zones.cfg.kiln_volume_dl == 2345, "and the live size is untouched");
 }
 
 static void test_nvs_load_from_newer_than_firmware_is_found_but_not_valid(void)
@@ -6642,6 +6736,22 @@ static void test_validate_rejects_out_of_range_v8_fields(void)
         const char *reason = NULL;
         TEST_CHECK(!zones_config_json_validate(&cfg, &reason), "pc_link_abort_silence_ms past its ceiling is rejected");
     }
+    {   /* wizsize: kiln_volume_dl is 0 (not entered) or KILN_VOLUME_DL_MIN..MAX */
+        zones_cfg_t cfg;
+        const char *reason = NULL;
+        make_minimal_valid_cfg(&cfg);
+        cfg.kiln_volume_dl = 0;
+        TEST_CHECK(zones_config_json_validate(&cfg, &reason), "kiln_volume_dl 0 (not entered) validates");
+        cfg.kiln_volume_dl = KILN_VOLUME_DL_MIN;
+        TEST_CHECK(zones_config_json_validate(&cfg, &reason), "kiln_volume_dl at its floor validates");
+        cfg.kiln_volume_dl = KILN_VOLUME_DL_MAX;
+        TEST_CHECK(zones_config_json_validate(&cfg, &reason), "kiln_volume_dl at its ceiling validates");
+        cfg.kiln_volume_dl = KILN_VOLUME_DL_MIN - 1u;
+        TEST_CHECK(!zones_config_json_validate(&cfg, &reason) && reason && strstr(reason, "kiln_volume_dl") != NULL,
+                   "kiln_volume_dl below its floor is rejected and named");
+        cfg.kiln_volume_dl = KILN_VOLUME_DL_MAX + 1u;
+        TEST_CHECK(!zones_config_json_validate(&cfg, &reason), "kiln_volume_dl above its ceiling is rejected");
+    }
     /* ZONES_CFG_VERSION 15->16: ease_off_window_mult's range check --
      * NEGATIVE tests on both ceiling and floor (a zero-or-negative window
      * multiplier would disable or invert the taper -- see this field's own
@@ -6862,41 +6972,6 @@ static void test_validate_rejects_out_of_range_v8_fields(void)
 
 
 
-
-static void corpus_migrate_case_v21(void)
-{
-    zones_cfg_v21_t src;
-    memset(&src, 0, sizeof(src));
-    src.version = 21;
-    src.thermo_count = 2;
-    src.relay_count = 2;
-    src.max_simultaneous_relays = 2;
-    snprintf(src.zones[0].name, sizeof(src.zones[0].name), "ZoneA");
-    src.zones[0].relay_mask = 0x01;
-    src.zones[0].pid_kp = 3.5f;
-    src.zones[0].max_temp_c = 1150.0f;
-    src.timing_profile_count = 1;
-    zones_cfg_t out;
-    const char *reason = "";
-    zones_decode_result_t r = zones_config_json_decode_blob(&src, sizeof(src), &out, &reason);
-    char msg[192];
-    snprintf(msg, sizeof(msg), "v21 blob must migrate forward to current cleanly (decode_blob "
-             "reason if not: %s)", reason);
-    if (r != ZONES_DECODE_OK) {
-        printf("    v21 decode reason: %s\n", reason);
-    }
-    TEST_CHECK(r == ZONES_DECODE_OK, msg);
-    if (r == ZONES_DECODE_OK) {
-        TEST_CHECK(out.version == ZONES_CFG_VERSION, "v21 migrated result stamped current version");
-        TEST_CHECK(out.thermo_count == 2 && out.relay_count == 2,
-                  "v21 top-level thermo_count/relay_count survive migration");
-        TEST_CHECK(strcmp(out.zones[0].name, "ZoneA") == 0, "v21 zone name survives migration");
-        TEST_CHECK(out.zones[0].relay_mask == 0x01, "v21 zones[0].relay_mask survives migration");
-        TEST_CHECK_NEAR(out.zones[0].pid_kp, 3.5f, 1e-6, "v21 zones[0].pid_kp survives migration");
-        TEST_CHECK_NEAR(out.zones[0].max_temp_c, 1150.0f, 1e-6,
-                        "v21 zones[0].max_temp_c survives migration");
-    }
-}
 
 static void corpus_migrate_case_v22(void)
 {
@@ -7222,9 +7297,50 @@ static void corpus_migrate_case_v28(void)
     TEST_CHECK(r == ZONES_DECODE_CORRUPT, "v28 blob with a flipped byte fails the v28 CRC gate");
 }
 
+static void corpus_migrate_case_v29(void)
+{
+    zones_cfg_v29_t src;
+    memset(&src, 0, sizeof(src));
+    src.version = 29;
+    src.thermo_count = 2;
+    src.relay_count = 2;
+    src.max_simultaneous_relays = 2;
+    src.pad_v29[0] = 0xFF; /* v29 padding is undefined: the migration must never adopt it as kiln_volume_dl */
+    src.pad_v29[1] = 0xFF;
+    snprintf(src.zones[0].name, sizeof(src.zones[0].name), "ZoneA");
+    src.zones[0].relay_mask = 0x01;
+    src.zones[0].pid_kp = 3.5f;
+    src.zones[0].max_temp_c = 1150.0f;
+    src.zones[0].loss_alpha = 2.0e-4f; src.zones[0].loss_beta = 1.0e-13f; src.zones[0].loss_t_amb_c = 20.0f;
+    src.zones[0].loss_t_lo_c = 300.0f; src.zones[0].loss_t_hi_c = 1100.0f; src.zones[0].model_fit_temp_c = 800.0f;
+    src.zones[0].loss_source = ZONE_LOSS_SOURCE_CHECKPOINT;
+    src.zones[0].tc_sheath_tau_s = 90;
+    src.timing_profile_count = 1;
+    {
+        static const uint8_t zero4[sizeof(uint32_t)] = {0};
+        uint32_t crc = esp_crc32_le(0, (const uint8_t *)&src, offsetof(zones_cfg_v29_t, crc32));
+        src.crc32 = esp_crc32_le(crc, zero4, sizeof(zero4));
+    }
+    zones_cfg_t out;
+    const char *reason = "";
+    zones_decode_result_t r = zones_config_json_decode_blob(&src, sizeof(src), &out, &reason);
+    TEST_CHECK(r == ZONES_DECODE_OK, "v29 blob must migrate forward through the D1 step cleanly");
+    if (r == ZONES_DECODE_OK) {
+        TEST_CHECK(out.version == ZONES_CFG_VERSION, "v29 migrated result stamped current version");
+        TEST_CHECK(out.kiln_volume_dl == 0, "v29 -> v30: kiln size is unknown (the undefined padding is never adopted)");
+        TEST_CHECK(out.zones[0].loss_alpha == 2.0e-4f && out.zones[0].tc_sheath_tau_s == 90 && out.zones[0].pid_kp == 3.5f &&
+                       strcmp(out.zones[0].name, "ZoneA") == 0 && out.thermo_count == 2 && out.max_simultaneous_relays == 2,
+                   "v29 -> v30: the real v29 fields (loss model, sheath tau, gains, name, counts) are carried");
+    }
+    ((uint8_t *)&src)[30] ^= 0x01u;
+    r = zones_config_json_decode_blob(&src, sizeof(src), &out, &reason);
+    TEST_CHECK(r == ZONES_DECODE_CORRUPT, "v29 blob with a flipped byte fails the v29 CRC gate");
+}
+
 /* D2 expiry (docs/CONFIG_MIGRATION_CHAIN.md sec 4.2): ZONES_CFG_VERSION 27
  * put ZONES_CFG_MIGRATION_EXPIRY_FLOOR at 19 and deleted the v1..v18 tail
- * converters; the 27->28 bump moved it to 20 and deleted v19; the 28->29 bump moved it to 21 and deleted v20
+ * converters; the 27->28 bump moved it to 20 and deleted v19; the 28->29 bump moved it to 21 and deleted v20;
+ * the 29->30 bump moved it to 22 and deleted v21
  * converters (and the per-version migration tests that went with them). Each
  * of those versions, at its own correct length, is now refused as too old to
  * consume, never migrated and never treated as a fresh default. */
@@ -7250,10 +7366,9 @@ static void corpus_expired_versions_refused(void)
 static void test_zones_config_migration_corpus_every_historical_version_forward(void)
 {
     TEST_SECTION("zones_config_json_decode_blob -- release-hardening corpus: every historical "
-                 "zones_cfg version v21..v28 migrates (v1..v20 refused) forward to current cleanly, not just the "
+                 "zones_cfg version v22..v29 migrates (v1..v21 refused) forward to current cleanly, not just the "
                  "individually-named versions other tests exercise");
     corpus_expired_versions_refused();
-    corpus_migrate_case_v21();
     corpus_migrate_case_v22();
     corpus_migrate_case_v23();
     corpus_migrate_case_v24();
@@ -7261,12 +7376,13 @@ static void test_zones_config_migration_corpus_every_historical_version_forward(
     corpus_migrate_case_v26();
     corpus_migrate_case_v27();
     corpus_migrate_case_v28();
+    corpus_migrate_case_v29();
 
     /* This corpus must actually track ZONES_CFG_VERSION rather than silently
      * going stale the next time it bumps: fail loudly, at test-run time, the
      * day a v26 (or later) historical layout exists and this file has not
      * been extended to cover it. */
-    _Static_assert(ZONES_CFG_VERSION == 29,
+    _Static_assert(ZONES_CFG_VERSION == 30,
                    "a new zones_cfg version was added -- extend this corpus with a new "
                    "corpus_migrate_case_vN() for the version that just became historical, then "
                    "update this assert to the new ZONES_CFG_VERSION");
@@ -8622,6 +8738,7 @@ static void test_zones_get_handler_max_width_response_fits_json_cap(void)
     s_zones.cfg.max_simultaneous_relays = 255;
     s_zones.cfg.continue_on_zone_trip = true;
     s_zones.cfg.safety_tc_type = 255;
+    s_zones.cfg.kiln_volume_dl = 50000; /* widest: 5000.0 liters */
     s_zones.cfg.pc_link_abort_silence_ms = 600000.0f;
 
     for (uint8_t r = 0; r < KILN_IO_RELAY_COUNT; r++) {
@@ -8990,6 +9107,14 @@ static void test_zones_get_handler_succeeds_when_malloc_does_not_fail(void)
               "the heap-allocated buffer must render real config, same as the stack version did");
     TEST_CHECK(strstr(s_last_resp_body, "Kiln Zone") != NULL,
               "a real zone name set just above must actually appear in the rendered JSON");
+    TEST_CHECK(strstr(s_last_resp_body, "\"kiln_volume_l\":0.0") != NULL, "no kiln size entered: kiln_volume_l is 0.0");
+    s_zones.cfg.kiln_volume_dl = 1975;
+    s_last_resp_body[0] = '\0';
+    s_last_resp_len = 0;
+    err = zones_get_handler(&req);
+    TEST_CHECK(err == ESP_OK && strstr(s_last_resp_body, "\"kiln_volume_l\":197.5") != NULL,
+               "GET reports the kiln size in liters with one decimal (stored tenths / 10)");
+    s_zones.cfg.kiln_volume_dl = 0;
 }
 
 // Finds `"<key>":<number>` in body and parses the number with strtod(). Not a
@@ -10227,77 +10352,6 @@ static void test_NEGATIVE_wrong_zone_progress_band_read_is_caught(void)
     nvs_test_clear();
 }
 
-static void test_nvs_load_from_v21_blob_defaults_progress_band_c_to_default(void)
-{
-    TEST_SECTION("nvs_load_from -- a v21 blob upconverts to v22: every zone's new progress_band_c "
-                 "lands on the 0 sentinel, resolved by the REAL accessor to the 3.0 firmware default "
-                 "-- while error_band_c/rate_band_c_per_s/relay_type/settings_source/etc survive unchanged");
-    nvs_test_enable(true);
-    nvs_test_clear();
-
-    zones_cfg_v21_t src;
-    memset(&src, 0, sizeof(src));
-    src.version = 21;
-    src.thermo_count = 2;
-    src.relay_count = 2;
-    src.safety_tc_type = 3;
-    src.pc_link_abort_silence_ms = 45000.0f;
-    src.timing_profile_count = 1;
-    snprintf(src.timing_profiles[0].name, sizeof(src.timing_profiles[0].name), "Default");
-
-    src.zones[0].relay_mask = 0x01;
-    src.zones[0].thermo_mask = 0x01;
-    src.zones[0].max_temp_c = 1300.0f;
-    src.zones[0].error_band_c = 15.0f; /* a REAL, non-default sibling field -- must survive untouched */
-    src.zones[0].relay_type = 1; /* RELAY_TYPE_CONTACTOR -- must also survive untouched */
-    for (uint8_t g = 0; g < SRC_GROUP_COUNT; g++) {
-        src.zones[0].settings_source[g] = ZONE_SETTINGS_SOURCE_CUSTOM;
-    }
-
-    src.zones[1].relay_mask = 0x02;
-    src.zones[1].thermo_mask = 0x02;
-    src.zones[1].max_temp_c = 1250.0f;
-    for (uint8_t g = 0; g < SRC_GROUP_COUNT; g++) {
-        src.zones[1].settings_source[g] = ZONE_SETTINGS_SOURCE_CUSTOM;
-    }
-
-    src.crc32 = 0; // v21's own CRC is not checked on the old-version path
-
-    stage_zones_blob(&src, sizeof(src));
-
-    zones_cfg_t out_cfg;
-    bool found = false, valid = false;
-    esp_err_t err = nvs_load_from("kiln_nvs", &out_cfg, &found, &valid);
-
-    TEST_CHECK(err == ESP_OK, "no NVS error");
-    TEST_CHECK(found && valid, "a well-formed v21 blob must migrate to a valid current (v22) config");
-    TEST_CHECK(out_cfg.version == ZONES_CFG_VERSION, "migrated config is stamped the current version");
-
-    for (uint8_t j = 0; j < 2; j++) {
-        TEST_CHECK_NEAR(out_cfg.zones[j].progress_band_c, 0.0f, 1e-9,
-                        "v21 has no progress_band_c -- the raw migrated field lands on the 0 sentinel");
-    }
-    TEST_CHECK_NEAR(out_cfg.zones[0].error_band_c, 15.0f, 1e-6, "sibling error_band_c survives the hop unchanged");
-    TEST_CHECK(out_cfg.zones[0].relay_type == 1, "sibling relay_type survives the hop unchanged");
-
-    s_zones.cfg = out_cfg;
-    float got = -1.0f;
-    TEST_CHECK(zones_config_get_progress_band_c(0, &got) && fabsf(got - ZONE_PROGRESS_BAND_C_DEFAULT) < 1e-6,
-              "CAUGHT (would fail if the accessor stopped resolving the sentinel): the REAL accessor "
-              "resolves the migrated 0 sentinel to the 3.0 firmware default, not the raw 0.0 -- a "
-              "board upgrading from v21 gets today's guard-1 arrival-band behaviour, not a near-zero "
-              "band that demands a rise the moment it settles");
-
-    nvs_test_enable(false);
-    nvs_test_clear();
-}
-
-// ---------------------------------------------------------------------------
-// docs/ON_OFF_ZONE.md step 1 (ZONES_CFG_VERSION 22->23): zone_type/
-// failsafe_state/hyst_c/min_on_s/min_off_s, tail-appended after
-// progress_band_c. Same shape as the progress_band_c tests just above.
-
-// Accessor pair for zone_cfg_t::zone_type.
 static void test_zone_type_accessor_get_set_and_range(void)
 {
     TEST_SECTION("zones_config_get/set_zone_type() -- round trip, per-zone isolation, "
@@ -17396,6 +17450,7 @@ static void make_fully_populated_cfg_poisoned(zones_cfg_t *cfg, uint8_t poison)
     cfg->safety_tc_type = 3;
     cfg->timing_profile_count = MAX31856_CHANNEL_COUNT;
     cfg->pc_link_abort_silence_ms = 30000.5f;
+    cfg->kiln_volume_dl = 1970; /* a real field now, not padding */
 
     for (uint8_t z = 0; z < MAX31856_CHANNEL_COUNT; z++) {
         zone_cfg_t *zc = &cfg->zones[z];
@@ -18260,6 +18315,7 @@ void run_test_zones_http(void)
     test_nvs_load_from_zero_one_cycle_keeps_zero_resets_one();
     test_nvs_load_from_three_cycle_keeps_zero_and_one_resets_two();
     test_import_blob_pass1_rejects_cyclic_settings_source();
+    test_import_blob_kiln_size_from_old_and_new_slots();
     test_import_blob_pass1_accepts_acyclic_settings_source();
     test_nvs_load_from_newer_than_firmware_is_found_but_not_valid();
     test_nvs_load_from_newer_than_firmware_latches_real_load_fault();
@@ -18348,7 +18404,6 @@ void run_test_zones_http(void)
     test_fuzzy_bands_accessor_get_set_and_range();
     test_progress_band_c_accessor_get_set_and_range();
     test_NEGATIVE_wrong_zone_progress_band_read_is_caught();
-    test_nvs_load_from_v21_blob_defaults_progress_band_c_to_default();
     test_zone_type_accessor_get_set_and_range();
     test_zero_initialized_zone_cfg_is_heater_and_failsafe_off();
     test_nvs_load_from_v22_blob_defaults_zone_type_and_failsafe_to_zero();

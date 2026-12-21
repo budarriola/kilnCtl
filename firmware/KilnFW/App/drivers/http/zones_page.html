@@ -350,6 +350,7 @@ is refused if a firing is running or if any zone about to be disabled is
 still hot or has a relay commanded on -- turn the heat off and let it cool
 first.</label>
 <div id="zoneEnableToggles"></div>
+<div id="kilnSizeBox"></div>
 <!-- Any of the 4 hardware relays can serve any zone (owner 2026-11-29); the count is no longer a setting. -->
 <input type="hidden" id="relayCount" value="4">
 <label for="maxSimultaneous">Max relays energized at once (0 = unlimited) -- if your
@@ -3101,6 +3102,10 @@ function loadCurrent() {
       document.getElementById('relayCount').value = data.relay_count;
       document.getElementById('maxSimultaneous').value = data.max_simultaneous_relays || 0;
       document.getElementById('continueOnZoneTrip').checked = !!data.continue_on_zone_trip;
+      if (window.kcKiln) {
+        document.getElementById('kilnSizeBox').innerHTML = window.kcKiln.sectionHtml(typeof data.kiln_volume_l === 'number' ? data.kiln_volume_l : 0);
+        kilnFieldsGet = window.kcKiln.wireUp(data.zones);
+      }
       renderSafetyTcType(data.safety_tc_type, data.safety_tc_type_known);
       renderZones();
       populateAutotuneZones();
@@ -3215,6 +3220,7 @@ function handleSaveAbort(e, msgEl) {
   tcEl.addEventListener('input', markSafetyTcDirty);
   tcEl.addEventListener('change', markSafetyTcDirty);
 })();
+var kilnFieldsGet = null; /* reads the kiln size section (app.js kcKiln) */
 document.getElementById('saveBtn').addEventListener('click', function () {
   var msg = document.getElementById('msg');
   var saveBtnEl = document.getElementById('saveBtn');
@@ -3230,6 +3236,10 @@ document.getElementById('saveBtn').addEventListener('click', function () {
   var params = ['thermo_count=' + thermoCount, 'relay_count=' + relayCount,
                  'max_simultaneous_relays=' + maxSimultaneous,
                  'continue_on_zone_trip=' + continueOnZoneTrip];
+  /* kiln size: omitted unless typed or cleared (the board keeps the stored value) */
+  var kilnRead = kilnFieldsGet ? window.kcKiln.read(kilnFieldsGet()) : { error: [], extra: [] };
+  if (kilnRead.error.length) { msg.textContent = 'Not saved: ' + kilnRead.error[0]; return; }
+  kilnRead.extra.forEach(function (p) { params.push(p); });
   var blocks = document.getElementById('zones').querySelectorAll('.zone');
   /* PID_EXPANSION_PLAN.md 3.5: the firmware stores one flat config per zone
      and knows nothing about "same as" -- so a zone in inherited mode must

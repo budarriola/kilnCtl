@@ -904,6 +904,8 @@ esp_err_t backup_export_get_handler(httpd_req_t *req)
         safety_tc_type = 0;
     }
     backup_stream_printf(&s, ",\"safety_tc_type\":%u", safety_tc_type);
+    /* ZONES_CFG_VERSION 29->30: the kiln's inside volume, liters with one decimal, 0 = not entered. */
+    backup_stream_printf(&s, ",\"kiln_volume_l\":%.1f", (double)zones_config_get_kiln_volume_dl() / 10.0);
 
     /* docs/KILN_PROFILES_PLAN.md item 17 follow-up: every SAVED kiln config
      * slot (not just the live/active one, which is already fully covered by

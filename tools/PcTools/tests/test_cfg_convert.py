@@ -340,5 +340,16 @@ def test_ramp_assist_stretch_max_pct_kept_and_validated():
             cfg_convert.convert(dict(base, ramp_assist_stretch_max_pct=bad), 4)
 
 
+def test_kiln_volume_l_kept_unchanged_and_never_fabricated():
+    base = json.loads((FIXTURES / "v1_synthesized.json").read_text(encoding="utf-8"))
+    for liters in (0, 197.5, 5000):
+        doc = dict(base, kiln_volume_l=liters)
+        for target in (1, 4, int(doc["version"])):
+            out, _ = cfg_convert.convert(doc, target)
+            assert out["kiln_volume_l"] == liters, (liters, target)
+    out, _ = cfg_convert.convert(dict(base), 4)
+    assert "kiln_volume_l" not in out  # an older backup: no size is invented (the board keeps what it has)
+
+
 def test_relay_not_a_known_zone_key():
     assert "relay" not in cfg_convert.KNOWN_ADDITIVE_ZONE_KEYS

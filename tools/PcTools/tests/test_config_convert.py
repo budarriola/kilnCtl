@@ -934,6 +934,7 @@ def _make_zones_fields(**overrides):
         "max_simultaneous_relays": 0,
         "continue_on_zone_trip": 0,
         "safety_tc_type": 3,
+        "kiln_volume_dl": 1970,
         "zones": [zone, zone, zone],
         "timing_profile_count": 1,
         "timing_profiles": [tp, tp, tp],

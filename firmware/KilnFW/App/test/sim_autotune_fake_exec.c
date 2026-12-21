@@ -272,6 +272,7 @@ bool profile_executor_run_autotune(const profile_t *prof, const profile_exec_at_
     }
     fxr.last_prof = *prof;
     fxr.last_cfg = *cfg;
+    sfe_set_first_heat_rate_cpm(cfg->first_heat_rate_cpm); /* the engine's estimate from the entered kiln size and power (0 = unknown) */
     sfe_cfg_t c = fxr.tmpl;
     memset(c.seg, 0, sizeof(c.seg));
     c.n_seg = prof->segment_count;

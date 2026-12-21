@@ -99,6 +99,7 @@ function buildContext(fetchImpl, hash, documentOverride) {
   sandbox.window.dispatchEvent = function () {};
   vm.createContext(sandbox);
   vm.runInContext(appSrc.slice(ks, ke), sandbox);
+  { const kk = appSrc.indexOf('window.kcKiln = (function () {'); const ke2 = appSrc.indexOf('\n  })();', kk) + '\n  })();'.length; vm.runInContext(appSrc.slice(kk, ke2), sandbox); }
   sandbox.window.addEventListener = (type, fn) => { if (type === 'hashchange') hashListeners.push(fn); };
   sandbox.globalThis = sandbox;
   sandbox.__hashListeners = hashListeners;

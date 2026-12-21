@@ -565,6 +565,9 @@ typedef struct {
 typedef struct {
     profile_exec_at_zone_cfg_t zone[MAX31856_CHANNEL_COUNT];
     bool aux_enabled;
+    /* WIZSIZE: the estimated full-power rate (C/min) of the kiln from its entered size and power; above the gate the bootstrap zones run the
+     * first-heat on-seconds budget until the first response (autotune_boot_pi.h). 0 = unknown: today's behaviour. */
+    float first_heat_rate_cpm;
 } profile_exec_at_cfg_t;
 bool profile_executor_run_autotune(const profile_t *prof, const profile_exec_at_cfg_t *cfg, char *err_msg,
                                    size_t err_cap);

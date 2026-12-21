@@ -27,6 +27,8 @@
 s_exec_state_t s_exec;
 const char *PE_TAG = "sim_firing_eval";
 
+static float s_sfe_first_heat_rate_cpm = 0.0f; // WIZSIZE: see sfe_set_first_heat_rate_cpm()
+void sfe_set_first_heat_rate_cpm(float rate_cpm) { s_sfe_first_heat_rate_cpm = rate_cpm; }
 static const sfe_cfg_t *g_cur = NULL; // run in progress (the fakes below read it)
 
 // ---- symbols profile_executor_ramp_assist.c needs (linked for real: the ramp_assist model) ---------------------
@@ -264,8 +266,10 @@ static void adapt_init(adapt_t *a, const sfe_adapt_t *c, zone_runtime_t *z, floa
                 c->up_step_max == BOOT_PI_UP_STEP && a->kp_min == a->kp_start / BOOT_PI_KP_FLOOR_DIV && a->kp_max == a->kp_start;
     boot_pi_resp_init(&a->resp);
     if (a->use_bp) {
-        if (boot_pi_init(&a->bp, a->kp_start, SFE_BP_MAX_TEMP_C, ambient_c)) a->ti = a->bp.ti;
-        else a->use_bp = false;
+        if (boot_pi_init(&a->bp, a->kp_start, SFE_BP_MAX_TEMP_C, ambient_c)) {
+            a->ti = a->bp.ti;
+            boot_pi_set_expected_rate(&a->bp, s_sfe_first_heat_rate_cpm);
+        } else a->use_bp = false;
     }
     z->pid_cfg.kp = a->kp;
     z->pid_cfg.ki = a->kp / a->ti;

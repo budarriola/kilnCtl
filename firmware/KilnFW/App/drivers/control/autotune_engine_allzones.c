@@ -5,6 +5,7 @@
 #include "thermo_channel_read.h"
 #include "thermo_combine.h"
 #include "unit_pref.h"
+#include "autotune_boot_pi.h"
 
 /* All-zones (M1) autotune, E3f skeleton (docs/AUTOTUNE_ALL_ZONES.md, "E3 split"): the tuned set, the start estimate
  * and the refusals decided before any heat. There is no heat path yet; a start that passes every refusal returns "not
@@ -374,6 +375,69 @@ static AZ_NOINLINE size_t az_write_model_warning(char *out, size_t cap, const az
     return az_w_str(out, cap, n, "; the tune measures the real kiln and replaces it.");
 }
 
+/* ---- First heat limit (docs/sim/WIZSIZE_STUDY.md): the kiln's expected full-power rate from its entered size and power ---- */
+#define AZ_PARAM_MAINS_VOLTAGE_V ((uint16_t)0x030Eu)  /* Pico mains_voltage_v */
+#define AZ_PARAM_MAX_EXPECTED_POWER_W ((uint16_t)0x0319u) /* Pico whole-kiln nameplate power */
+
+/* A float parameter of the safety processor's committed-parameter cache; false when absent or never set. */
+static AZ_NOINLINE bool az_committed_f32(uint16_t param_id, float *out)
+{
+    const size_t count = safety_cfg_store_param_count();
+    for (size_t i = 0; i < count; i++) {
+        safety_cfg_param_t row;
+        memset(&row, 0, sizeof(row));
+        if (!safety_cfg_store_get_by_index(i, &row) || row.param_id != param_id) continue;
+        if (!row.set) return false;
+        *out = row.value.f32_val;
+        return true;
+    }
+    return false;
+}
+
+/* The whole-kiln heating power in watts, 0 = unknown. First source that exists wins: (1) the sum of every zone's own power when
+ * all zones have one; (2) the safety processor's whole-kiln nameplate. There is no mains x stored-current source: the stored normal
+ * current is not trusted (owner 2026-12-20). Used for this estimate only, never for a trip or a ratio check. */
+static AZ_NOINLINE float az_kiln_power_w(void)
+{
+    float sum_w = 0.0f;
+    bool all_set = true;
+    const uint8_t n = zones_config_get_thermo_count();
+    for (uint8_t z = 0; z < n; z++) {
+        float w = 0.0f;
+        if (!zones_config_get_coil_power_w(z, &w) || !(w > 0.0f)) { all_set = false; break; }
+        sum_w += w;
+    }
+    if (n > 0u && all_set && sum_w > 0.0f) return sum_w;
+    float p = 0.0f;
+    if (az_committed_f32(AZ_PARAM_MAX_EXPECTED_POWER_W, &p) && isfinite(p) && p > 0.0f) return p;
+    return 0.0f; /* no mains x stored-normal-current source: the stored normal current is not trusted (owner 2026-12-20) */
+}
+
+/* The estimated first-heat rate (C/min); 0 = unknown (no size, or no power): the limit is off, today's behaviour. */
+static AZ_NOINLINE float az_first_heat_rate_cpm(void)
+{
+    const uint16_t dl = zones_config_get_kiln_volume_dl();
+    if (dl == 0u) return 0.0f;
+    return boot_pi_expected_rate_cpm(az_kiln_power_w(), (float)dl);
+}
+static float s_az_first_heat_rate_cpm; /* of the run just launched, for the start warning */
+
+/* The first-heat sentence (only when the limit applies): plain words, not a refusal; the rate is shown in the selected unit. */
+static AZ_NOINLINE void az_append_first_heat_note(char *out, size_t cap)
+{
+    const float rate = s_az_first_heat_rate_cpm;
+    if (!(rate > BOOT_PI_FH_GATE_CPM)) return;
+    size_t n = strnlen(out, cap);
+    if (n > 0u && n + 2u < cap) out[n++] = ' ';
+    const unit_pref_t up = unit_pref_get();
+    const float shown = unit_pref_convert(rate, up, UNIT_PREF_KIND_RATE);
+    n = az_w_str(out, cap, n, "This kiln looks small and fast for its heater power (about ");
+    n = az_w_uint(out, cap, n, shown > 0.0f ? (unsigned)(shown + 0.5f) : 0u);
+    n = az_w_str(out, cap, n, up == UNIT_PREF_FAHRENHEIT ? " F" : " C");
+    n = az_w_str(out, cap, n, " per minute expected). To avoid heating too hard before the controller has seen the kiln respond, the first heating is done in short pulses. The first step takes a few minutes longer.");
+    (void)n;
+}
+
 /* After a successful launch: the text slot gets the stored-model warning first, then the AT-FIT 85 % text (each a sentence; empty when
  * neither applies). The feasibility check is pure, so it runs here (after the launch) and its result struct is not in the start path's
  * frame during the launch descent (httpd stack). */
@@ -392,6 +456,7 @@ static AZ_NOINLINE void az_finish_start_warning(uint8_t mask, float start_c, flo
     } else if (n == 0u) {
         (void)autotune_az_start_warning(total_s, err_msg, err_cap);
     }
+    az_append_first_heat_note(err_msg, err_cap);
 }
 
 static AZ_NOINLINE bool az_check_idle(char *err_msg, size_t err_cap)
@@ -584,6 +649,8 @@ static AZ_NOINLINE bool az_launch(uint8_t mask, float start_c, float amb_c, floa
         free(w);
         return false;
     }
+    s_az_first_heat_rate_cpm = az_first_heat_rate_cpm();
+    w->cfg.first_heat_rate_cpm = s_az_first_heat_rate_cpm;
     w->kiln_max_c = kiln_max_c;
     w->t_test_defaulted = t_test_defaulted;
     w->start_tick = xTaskGetTickCount();

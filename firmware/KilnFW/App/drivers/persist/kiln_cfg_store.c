@@ -2788,16 +2788,16 @@ static bool validate_package_json_common(const char *json, kiln_cfg_import_scrat
     if (!kiln_package_compute_hash(pkg_schema, s->canonical, (uint16_t)canonical_len, &s->pico, &recomputed)) {
         IMPORT_REFUSE("internal error: hash computation failed");
     }
-    if (recomputed != declared_hash && src_version < 29) {
+    if (recomputed != declared_hash && src_version < 30) {
         /* BW-06 follow-up: a package exported before zones v27 hashed the canonical form without
-         * tc_sheath_tau_s, before v28 without model_source, and before v29 (C3) without the loss model. Verify
+         * tc_sheath_tau_s, before v28 without model_source, before v29 (C3) without the loss model, and before v30 without kiln_volume_dl. Verify
          * against the form of the version that wrote it, then re-hash in the current form. The candidate is the
          * DECODED (migrated) config, so import, store, boot rehash and export all hash the same bytes. */
         size_t legacy_len = 0;
         uint32_t legacy = 0;
         bool matched = false;
         /* Forms older firmware hashed this config in, picked by the version that WROTE the package (src_version, byte 0
-         * of the raw blob), built from the decoded candidate: v28 = current minus the loss model; v27 also minus
+         * of the raw blob), built from the decoded candidate: v29 = current minus kiln_volume_dl; v28 = current minus the loss model; v27 also minus
          * model_source; v26 and older also minus tc_sheath_tau_s; and for v26 the pre-C1 form with raw tau padding. */
         for (unsigned form = 0; form < 2 && !matched; form++) {
             if (zones_config_export_canonical_older_firmware(&s->cand, s->esp_blob, esp_blob_len, form, s->canonical,

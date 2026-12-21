@@ -44,6 +44,7 @@ void at_bp_run_init(const profile_exec_at_cfg_t *cfg, uint32_t zone_mask)
         /* A refusal here cannot happen after at_bp_start_check(); if it did, the state is left refused: enabled, the cap
          * returns 0 duty (fail closed) and nothing accumulates. */
         (void)boot_pi_init(&s_exec.at_bp[zi].bp, cfg->zone[zi].kp, max_c, s_exec.ambient_c);
+        boot_pi_set_expected_rate(&s_exec.at_bp[zi].bp, cfg->first_heat_rate_cpm);
         s_exec.at_bp[zi].enabled = true;
         /* The module owns a bootstrap zone's integral gain and range (Ti = BOOT_PI_TI_S until k' is known, range from the
          * kiln maximum): never trust the caller's ki / pid_range_c. Also what the E3g run-start override (and a reload)
@@ -96,4 +97,11 @@ AT_BP_NOINLINE float at_bp_cap_duty(uint8_t zi, float duty)
 {
     if (zi >= MAX31856_CHANNEL_COUNT || !s_exec.at_bp[zi].enabled) return duty;
     return boot_pi_cap_duty(&s_exec.at_bp[zi].bp, duty);
+}
+
+/* First-heat limit inside the heater window (the budget is otherwise enforced only at window boundaries). */
+AT_BP_NOINLINE float at_bp_window_cap(uint8_t zi, float duty, uint32_t window_ms, uint32_t min_on_ms)
+{
+    if (zi >= MAX31856_CHANNEL_COUNT || !s_exec.at_bp[zi].enabled) return duty;
+    return boot_pi_window_cap(&s_exec.at_bp[zi].bp, duty, (float)window_ms * 0.001f, (float)min_on_ms * 0.001f);
 }

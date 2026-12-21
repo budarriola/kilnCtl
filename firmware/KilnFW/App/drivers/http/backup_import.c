@@ -2883,6 +2883,13 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
         snprintf(err_msg, err_cap, "safety_tc_type out of range (0-7)");
         return false;
     }
+    /* ZONES_CFG_VERSION 29->30: optional, absent (a v29 or older backup) leaves the live value alone. */
+    double dvol = 0.0;
+    const bool has_vol = backup_json_field_num(body, "kiln_volume_l", &dvol);
+    if ((has_vol && !(dvol == 0.0 || (dvol >= 1.0 && dvol <= 5000.0))) || (!has_vol && strstr(body, "\"kiln_volume_l\"") != NULL)) {
+        snprintf(err_msg, err_cap, "kiln_volume_l must be 0 (not entered) or from 1 to 5000 liters");
+        return false;
+    }
     if (parse_only) {
         return true; /* DEV_REVIEW_13 F8: every parse/validate refusal above happens before any write */
     }
@@ -3590,6 +3597,11 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
      * door immediately after. has_safety_tc/dsafety are still parsed and
      * range-checked above so an out-of-range value in an old backup still
      * fails the import loudly, rather than being silently ignored. */
+    if (has_vol && !zones_config_set_kiln_volume_dl_no_save((uint16_t)lrint(dvol * 10.0))) {
+        zones_config_restore_snapshot_no_save(&zones_snapshot);
+        snprintf(err_msg, err_cap, "kiln_volume_l rejected at commit");
+        return false;
+    }
     /* Spare-relay aux conflict (docs/SPARE_RELAY_ONOFF_PLAN.md WP-2): the _no_save()
      * setters above never run zones_config_json_validate(), so its aux hook did not
      * see the relay_masks this batch just wrote. Check the post-loop live config

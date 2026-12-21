@@ -345,6 +345,16 @@ bool zones_config_export_canonical_pre_v27(const void *cfg, uint8_t *out, size_t
     return true;
 }
 
+// Pre-v30 canonical form stub (drops kiln_volume_dl in the real one): same trick, two bytes shorter.
+bool zones_config_export_canonical_pre_v30(const void *cfg, uint8_t *out, size_t out_cap, size_t *out_len)
+{
+    if (!zones_config_export_canonical(cfg, out, out_cap, out_len) || *out_len < 2) {
+        return false;
+    }
+    *out_len -= 2;
+    return true;
+}
+
 // Pre-v29 canonical form stub (drops the loss model in the real one): same trick, three bytes shorter.
 bool zones_config_export_canonical_pre_v29(const void *cfg, uint8_t *out, size_t out_cap, size_t *out_len)
 {
@@ -475,7 +485,8 @@ bool zones_config_export_canonical_older_firmware(const void *decoded, const voi
     } else {
         ok = ver < 27   ? zones_config_export_canonical_pre_v27(tmp, out, out_cap, out_len)
              : ver < 28 ? zones_config_export_canonical_pre_v28(tmp, out, out_cap, out_len)
-                        : zones_config_export_canonical_pre_v29(tmp, out, out_cap, out_len);
+             : ver < 29 ? zones_config_export_canonical_pre_v29(tmp, out, out_cap, out_len)
+                        : zones_config_export_canonical_pre_v30(tmp, out, out_cap, out_len);
     }
     free(tmp);
     return ok;

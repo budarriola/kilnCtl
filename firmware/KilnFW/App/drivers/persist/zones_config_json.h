@@ -61,7 +61,7 @@ extern "C" {
  * value. Shared because both files must agree on what "the current version"
  * means: nvs_save() writes it, decode_zones_blob() decides whether a stored
  * blob needs migrating against it. */
-#define ZONES_CFG_VERSION 29
+#define ZONES_CFG_VERSION 30
 
 /* Zone thermo_mask bit 3: the Pico's own J7 safety thermocouple as the zone's sensor
  * (docs/ZONE_SENSOR_RELAY_FLEX_PLAN.md A1). Define only (WP-0): validators still refuse bit 3
@@ -2560,6 +2560,13 @@ typedef struct {
      * that already round-trips correctly; do not add a new write path for
      * it without revisiting this decision. */
     uint8_t safety_tc_type;
+    /* ZONES_CFG_VERSION 29->30 (2026-12-21, docs/sim/WIZSIZE_STUDY.md): the inside volume of the kiln, tenths of a liter,
+     * 0 = not entered (every kiln set up before this field exists). Valid 10..50000 (1..5000 L), KILN_VOLUME_DL_MIN/MAX.
+     * Entered in the setup wizard / zones page as shape + dimensions (the page computes the volume). Used ONLY to estimate the
+     * kiln's heating rate for the first heat of an all-zones autotune (autotune_boot_pi.c); no trip, guard or ratio reads it.
+     * LAYOUT: these two bytes were alignment padding between safety_tc_type and zones[] on v29, so sizeof(zones_cfg_t) and every
+     * other offset are unchanged (asserted below). v29 blobs hold undefined bytes there: the 29->30 step zeroes the field. */
+    uint16_t kiln_volume_dl;
     zone_cfg_t zones[MAX31856_CHANNEL_COUNT];
     /* 2026-08-27 (ZONES_CFG_VERSION 8->9): how many of timing_profiles[]
      * below's MAX31856_CHANNEL_COUNT slots actually hold a profile. Sized to
@@ -2606,6 +2613,12 @@ typedef struct {
      * claimed-version check plus validate_zones_cfg(), not a CRC. */
     uint32_t crc32;
 } zones_cfg_t;
+_Static_assert(offsetof(zones_cfg_t, kiln_volume_dl) == 6, "kiln_volume_dl must occupy v29's padding at offset 6");
+_Static_assert(offsetof(zones_cfg_t, zones) == 8, "zones[] must stay at byte offset 8");
+
+/* Bounds for zones_cfg_t::kiln_volume_dl (tenths of a liter; 0 = not entered). */
+#define KILN_VOLUME_DL_MIN 10u
+#define KILN_VOLUME_DL_MAX 50000u
 
 /* Whole-struct snapshot/restore pair -- see zones_config_accessors.c's header
  * comment on the pair for why a batched multi-setter caller (backup_import.c)
@@ -3580,6 +3593,26 @@ typedef struct {
 } zones_cfg_v24_t; /* v24 -- what zones_cfg_t looked like immediately before v24->25;
                      * predates coil_power_w. */
 
+/* Frozen v29 layout -- what zones_cfg_t looked like immediately before THIS pass (ZONES_CFG_VERSION 29->30): the same
+ * bytes, with the two padding bytes at offset 6 explicit and never read (their content was undefined on v29). */
+typedef struct {
+    uint8_t version;
+    uint8_t thermo_count;
+    uint8_t relay_count;
+    uint8_t max_simultaneous_relays;
+    uint8_t continue_on_zone_trip;
+    uint8_t safety_tc_type;
+    uint8_t pad_v29[2];
+    zone_cfg_t zones[MAX31856_CHANNEL_COUNT];
+    uint8_t timing_profile_count;
+    zone_timing_profile_t timing_profiles[MAX31856_CHANNEL_COUNT];
+    float pc_link_abort_silence_ms;
+    uint32_t crc32;
+} zones_cfg_v29_t; /* v29 -- predates kiln_volume_dl. */
+_Static_assert(sizeof(zone_cfg_t) == 272, "sizeof(zone_cfg_v29_t) == 272: the v29 zone element is the current one, unchanged in v30");
+_Static_assert(sizeof(zones_cfg_v29_t) == sizeof(zones_cfg_t), "v29 -> v30 reuses padding: same size");
+_Static_assert(offsetof(zones_cfg_v29_t, crc32) == offsetof(zones_cfg_t, crc32), "v29 -> v30 reuses padding: crc32 does not move");
+
 /* Frozen v28 layout -- what zones_cfg_t looked like immediately before THIS pass
  * (ZONES_CFG_VERSION 28->29): zones[] is zone_cfg_v28_t (predates the loss model). 896 bytes. */
 typedef struct {
@@ -3651,26 +3684,6 @@ typedef struct {
 } zones_cfg_v25_t; /* v25 -- what zones_cfg_t looked like immediately before THIS
                      * pass; predates autotune_baseline_k_dc. */
 
-/* Frozen v21 layout -- what zones_cfg_t looked like immediately before THIS
- * pass (ZONES_CFG_VERSION 21->22): zones[] is the per-zone shape that
- * predates progress_band_c (zone_cfg_v21_t, frozen above). This is what a
- * LIVE, already-commissioned v21 board looks like on flash right now -- the
- * exact blob a v21->v22 upgrade must read. */
-typedef struct {
-    uint8_t version;
-    uint8_t thermo_count;
-    uint8_t relay_count;
-    uint8_t max_simultaneous_relays;
-    uint8_t continue_on_zone_trip;
-    uint8_t safety_tc_type;
-    zone_cfg_v21_t zones[MAX31856_CHANNEL_COUNT];
-    uint8_t timing_profile_count;
-    zone_timing_profile_t timing_profiles[MAX31856_CHANNEL_COUNT];
-    float pc_link_abort_silence_ms;
-    uint32_t crc32;
-} zones_cfg_v21_t; /* v21 -- what zones_cfg_t looked like immediately before THIS
-                     * pass; predates progress_band_c. */
-
 /* The conversion scratch (persist_scratch_alloc(sizeof(zones_cfg_t)) in zones_config_migrate.c) holds a
  * copy of the OLD blob, so every historical layout must fit in the current struct's size. */
 _Static_assert(sizeof(zones_cfg_v1_t) <= sizeof(zones_cfg_t), "v1 blob must fit the zones_cfg_t conversion scratch");
@@ -3693,7 +3706,6 @@ _Static_assert(sizeof(zones_cfg_v17_t) <= sizeof(zones_cfg_t), "v17 blob must fi
 _Static_assert(sizeof(zones_cfg_v18_t) <= sizeof(zones_cfg_t), "v18 blob must fit the zones_cfg_t conversion scratch");
 _Static_assert(sizeof(zones_cfg_v19_t) <= sizeof(zones_cfg_t), "v19 blob must fit the zones_cfg_t conversion scratch");
 _Static_assert(sizeof(zones_cfg_v20_t) <= sizeof(zones_cfg_t), "v20 blob must fit the zones_cfg_t conversion scratch");
-_Static_assert(sizeof(zones_cfg_v21_t) <= sizeof(zones_cfg_t), "v21 blob must fit the zones_cfg_t conversion scratch");
 _Static_assert(sizeof(zones_cfg_v22_t) <= sizeof(zones_cfg_t), "v22 blob must fit the zones_cfg_t conversion scratch");
 _Static_assert(sizeof(zones_cfg_v23_t) <= sizeof(zones_cfg_t), "v23 blob must fit the zones_cfg_t conversion scratch");
 _Static_assert(sizeof(zones_cfg_v24_t) <= sizeof(zones_cfg_t), "v24 blob must fit the zones_cfg_t conversion scratch");

@@ -1474,6 +1474,14 @@ bool zones_config_get_model_fit_context(uint8_t zone_index, float *out_fit_temp_
     *out_fit_ambient_c = s_writes[zone_index].model_fit_ambient_c;
     return true;
 }
+static uint16_t s_stub_kiln_volume_dl;
+uint16_t zones_config_get_kiln_volume_dl(void) { return s_stub_kiln_volume_dl; }
+bool zones_config_set_kiln_volume_dl_no_save(uint16_t dl)
+{
+    if (dl != 0u && (dl < KILN_VOLUME_DL_MIN || dl > KILN_VOLUME_DL_MAX)) return false;
+    s_stub_kiln_volume_dl = dl;
+    return true;
+}
 bool zones_config_get_coil_power_w(uint8_t zone_index, float *out_power_w)
 {
     if (!out_power_w || zone_index >= STUB_ZONE_COUNT) return false;
@@ -9639,6 +9647,44 @@ static void test_prefs_invalid_refuses_whole_restore(void)
     }
 }
 
+static void test_kiln_size_backup(void)
+{
+    TEST_SECTION("backup_import_apply / export -- kiln_volume_l: set, absent preserves, invalid refuses the whole restore, exact round trip");
+    char err[200] = "";
+    reset_stub_state();
+    pf_reset();
+    s_stub_kiln_volume_dl = 0;
+    TEST_CHECK(wp9_import_with(",\"kiln_volume_l\":197.5", err, sizeof(err)) && s_stub_kiln_volume_dl == 1975,
+               "kiln_volume_l 197.5 stores 1975 tenths of a liter");
+    TEST_CHECK(wp9_import_with("", err, sizeof(err)) && s_stub_kiln_volume_dl == 1975,
+               "a backup without the key (any older backup) leaves the size as it was; on a fresh board that is unknown");
+    TEST_CHECK(wp9_import_with(",\"kiln_volume_l\":0", err, sizeof(err)) && s_stub_kiln_volume_dl == 0, "0 clears the size");
+    static const char *bad[] = { ",\"kiln_volume_l\":5000.5", ",\"kiln_volume_l\":-1", ",\"kiln_volume_l\":0.5", ",\"kiln_volume_l\":0.97",
+                                 ",\"kiln_volume_l\":\"197\"" };
+    for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
+        reset_stub_state();
+        pf_reset();
+        s_stub_kiln_volume_dl = 1234;
+        err[0] = '\0';
+        TEST_CHECK(!wp9_import_with(bad[i], err, sizeof(err)) && err[0] != '\0', "an invalid kiln_volume_l refuses the restore with a message");
+        TEST_CHECK(s_stub_kiln_volume_dl == 1234, "and nothing was written");
+    }
+    reset_stub_state();
+    pf_reset();
+    s_stub_kiln_volume_dl = 1970;
+    TEST_CHECK(run_export() == ESP_OK && strstr(s_export_body, ",\"kiln_volume_l\":197.0") != NULL, "export carries the size");
+    s_stub_kiln_volume_dl = 12345;
+    TEST_CHECK(run_export() == ESP_OK && strstr(s_export_body, ",\"kiln_volume_l\":1234.5") != NULL, "export keeps the tenth exactly");
+    char *saved = strdup(s_export_body);
+    TEST_CHECK(saved != NULL, "copy the document");
+    if (saved != NULL) {
+        s_stub_kiln_volume_dl = 0;
+        TEST_CHECK(test_backup_import_apply(saved, err, sizeof(err)) && s_stub_kiln_volume_dl == 12345, "the exported document restores the same size");
+        TEST_CHECK(run_export() == ESP_OK && strstr(s_export_body, ",\"kiln_volume_l\":1234.5") != NULL, "and re-exports byte-identical for this field");
+        free(saved);
+    }
+}
+
 static void test_prefs_export_round_trip(void)
 {
     TEST_SECTION("backup_export_get_handler -- the six preference keys round-trip export, import, export");
@@ -9793,6 +9839,7 @@ void run_test_backup_import(void)
     test_prefs_import_applies_each_key();
     test_prefs_hidden_past_eighth_builtin();
     test_prefs_absent_keys_preserve();
+    test_kiln_size_backup();
     test_prefs_invalid_refuses_whole_restore();
     test_prefs_export_round_trip();
     g_pf_ids_valid = false;

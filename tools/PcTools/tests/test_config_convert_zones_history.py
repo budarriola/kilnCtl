@@ -323,3 +323,27 @@ def test_pre_v28_blob_backfills_model_source_like_firmware(cur, version):
     src, fields = cc.decode_zones_blob(_stamp(bytes(blob)))
     assert src == version
     assert [z["model_source"] for z in fields["zones"]] == [1, 0, 1]
+
+
+# ---- wizsize: kiln_volume_dl (zones config 29 -> 30) ---------------------------------------------
+
+BLOBS = REPO / "firmware" / "KilnFW" / "App" / "test" / "cfg_blobs"
+
+
+def test_v29_blob_decodes_with_the_kiln_size_unknown_whatever_its_padding_holds():
+    blob = (BLOBS / "zones_v29.bin").read_bytes()
+    assert blob[0] == 29 and blob[6:8] == b"\xff\xff"  # the undefined v29 padding, dirty on purpose
+    src_version, fields = cc.decode_zones_blob(blob)
+    assert src_version == 29
+    assert fields["kiln_volume_dl"] == 0  # never adopted from the padding
+
+
+def test_v30_blob_round_trips_the_kiln_size_exactly():
+    _src, fields = cc.decode_zones_blob((BLOBS / "zones_v29.bin").read_bytes())
+    fields["kiln_volume_dl"] = 1975
+    again = cc.encode_zones_blob(fields)
+    assert again[0] == cc.ZONES_CFG_VERSION == 30
+    assert struct.unpack_from("<H", again, 6)[0] == 1975
+    _v, back = cc.decode_zones_blob(again)
+    assert back["kiln_volume_dl"] == 1975
+    assert cc.encode_zones_blob(back) == again

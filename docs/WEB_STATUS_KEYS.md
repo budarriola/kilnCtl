@@ -49,3 +49,11 @@ Stored per zone: the MEASURED temperature (calibrated, NOT lag-compensated: the 
 
 ## GET /api/profile_exec: ct_none
 - `ct_none` (integer, present only when non-zero): the "relay is on but no current flows" notice. Bits 0 to 2 are zones (bit n = zone n+1): the zone's relay was commanded on, K4 was known closed, the link and the zone's own current sensor were fresh, and for 20 usable seconds the current stayed below the weld threshold. Bit 7 (128) is added when at least two zones show it and every zone that had a usable current sensor this run shows it: name the main contactor or the supply, not the elements. Bit 6 (64) is added with bit 7 when the safety E-stop flag was set while the notice was raised: the page names the emergency stop as the likely cause. Advice only: it never trips, never gates a start and never changes guard 1, 2, 7 or the Pico. It is kept after the run ends until the next start, so an idle status can still carry it. Absent means no notice, or no zone has a usable per-zone current sensor.
+
+## GET /api/zones: kiln_volume_l
+- `kiln_volume_l` (number, liters, one decimal): the kiln's inside volume the owner entered in the setup wizard or on the Zones page. `0` means
+  not entered. It is stored in tenths of a liter (`kiln_volume_dl` in the zones config, version 30), always liters on the wire whatever the display unit
+  (the pages convert to cubic feet and inches for Fahrenheit). `POST /api/zones` takes the same key: omitted or blank keeps the stored value, `0` clears it,
+  `1` to `5000` sets it, anything else is a 400. It is optional: it never blocks a start and is not a readiness item. Autotune reads it only to decide
+  whether a very small, fast kiln needs the short-pulse first heat (`docs/AUTOTUNE_ALL_ZONES.md`, wizsize). The backup carries it as `kiln_volume_l`
+  (absent in older backups: the stored value is left alone).

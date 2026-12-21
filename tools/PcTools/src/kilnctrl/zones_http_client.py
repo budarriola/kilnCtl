@@ -681,6 +681,7 @@ _TOP_FIELD_FORM_KEY = {
     "max_simultaneous_relays": "max_simultaneous_relays",
     "continue_on_zone_trip": "continue_on_zone_trip",
     "pc_link_abort_silence_ms": "pc_link_abort_silence_ms",
+    "kiln_volume_l": "kiln_volume_l",
     # ease_off_window_mult was HERE (ZONES_CFG_VERSION 15->16) -- REMOVED at
     # 16->17 (2026-09-04): the field moved per-zone (see _ZONE_FIELD_FORM_KEY's
     # own entry). A GET no longer emits a top-level "ease_off_window_mult" at
@@ -1325,6 +1326,7 @@ _FLOAT_FIELD_PRINT_FORMAT = {
     "max_ramp_c_per_hr": "%.9g", "sanity_rate_c_per_min": "%.9g",
     "max_temp_c": "%.9g", "min_temp_c": "%.9g", "coupling_diag_k_dc": "%.9g",
     "pc_link_abort_silence_ms": "%.0f",
+    "kiln_volume_l": "%.1f",
     "heater_window_ms": "%.0f", "heater_min_on_ms": "%.0f", "heater_min_off_ms": "%.0f",
     "guard_sensor_fault_debounce_ticks": "%.0f",
     "guard_wrong_dir_window_s": "%.1f", "guard_off_settle_s": "%.1f",

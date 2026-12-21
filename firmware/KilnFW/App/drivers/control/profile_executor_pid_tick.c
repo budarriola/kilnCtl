@@ -366,6 +366,7 @@ float pid_family_zone_tick(zone_runtime_t *z, uint8_t zi, const pid_cfg_t *cfg,
         boosted_duty += credit_ms / window_ms_f;
     }
     boosted_duty = at_bp_cap_duty(zi, boosted_duty); /* E3i: the cold cap is hard for a bootstrap zone, the load-cap credit boost included */
+    boosted_duty = at_bp_window_cap(zi, boosted_duty, z->heater_cfg.window_ms, z->heater_cfg.min_on_ms); /* first-heat limit: the pulse itself, not only the window count */
     /* ROADMAP.md M15 B4: Stage C/final -- read-only. boosted_duty is fully
      * settled at this point (nothing below changes it before it's handed to
      * heater_output_duty()). */

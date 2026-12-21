@@ -1330,6 +1330,12 @@ bool zones_config_get_tc_sheath_tau(uint8_t zone_index, float *out_tau_s);
 bool zones_config_set_tc_sheath_tau(uint8_t zone_index, float tau_s);
 bool zones_config_set_tc_sheath_tau_no_save(uint8_t zone_index, float tau_s);
 
+/* The kiln's inside volume, tenths of a liter (ZONES_CFG_VERSION 29->30; 0 = not entered). Set refuses a value that is
+ * neither 0 nor within KILN_VOLUME_DL_MIN..MAX. Used only to estimate the first-heat rate of an all-zones autotune. */
+uint16_t zones_config_get_kiln_volume_dl(void);
+bool zones_config_set_kiln_volume_dl(uint16_t dl);
+bool zones_config_set_kiln_volume_dl_no_save(uint16_t dl);
+
 /* TODO.md 6A.1's control modes. OFF: never commands heat (safe default, and
  * what a zone the board supports but the kiln doesn't use should be set to).
  * BANGBANG: relay on/off around setpoint with a fixed hysteresis band, no
@@ -1951,10 +1957,12 @@ bool zones_config_export_canonical_pre_v27(const void *cfg, uint8_t *out, size_t
 bool zones_config_export_canonical_pre_v28(const void *cfg, uint8_t *out, size_t out_cap, size_t *out_len);
 /* Same, in the pre-v29 canonical form (no loss model per zone). Verification only. */
 bool zones_config_export_canonical_pre_v29(const void *cfg, uint8_t *out, size_t out_cap, size_t *out_len);
+/* Same, in the pre-v30 canonical form (no kiln_volume_dl). Verification only. */
+bool zones_config_export_canonical_pre_v30(const void *cfg, uint8_t *out, size_t out_cap, size_t *out_len);
 
 /* The canonical form older firmware hashed this config in (see the definition for the form numbering): `decoded` =
  * zones_config_json_decode_blob() of `raw_blob`, whose byte 0 is the writing version. form 0 first, form 1 only for
- * v26 blobs. False when no such form exists (v29+, form >= 2) or on out-of-memory. */
+ * v26 blobs. False when no such form exists (v30+, form >= 2) or on out-of-memory. */
 bool zones_config_export_canonical_older_firmware(const void *decoded, const void *raw_blob, size_t raw_len,
                                                   unsigned form, uint8_t *out, size_t out_cap, size_t *out_len);
 

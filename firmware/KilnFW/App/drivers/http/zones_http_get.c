@@ -278,6 +278,7 @@ esp_err_t zones_get_handler(httpd_req_t *req)
            "\"thermo_count\":%u,\"relay_count\":%u,\"max_simultaneous_relays\":%u,"
            "\"continue_on_zone_trip\":%s,\"safety_tc_type\":%u,\"safety_tc_type_known\":%s,"
            "\"pc_link_abort_silence_ms\":%.0f,"
+           "\"kiln_volume_l\":%.1f,"
            /* docs/ON_OFF_ZONE.md step 6: the resolved-default numbers
             * zones_config_get_hyst_c()/_min_on_s()/_min_off_s() substitute
             * for a stored 0, derived from the SAME ZONE_HYST_C_DEFAULT/
@@ -316,6 +317,7 @@ esp_err_t zones_get_handler(httpd_req_t *req)
            s_zones.cfg.continue_on_zone_trip ? "true" : "false", live_pico_tc_type,
            live_pico_tc_type_known ? "true" : "false",
            (double)s_zones.cfg.pc_link_abort_silence_ms,
+           (double)s_zones.cfg.kiln_volume_dl / 10.0,
            (double)ZONE_HYST_C_DEFAULT, (unsigned)ZONE_MIN_ON_OFF_S_DEFAULT,
            zone_owned_relay_mask(&s_zones.cfg),
            safety_wiring.link_up ? "true" : "false", safety_wiring.tc_temp_valid ? "true" : "false",

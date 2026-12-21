@@ -1,0 +1,66 @@
+== ok: runs 70 aborts 0 (base 40); text identical to base apart from FH lines: False; runs differing: 63
+== size_half: runs 70 aborts 0 (base 40); text identical to base apart from FH lines: False; runs differing: 64
+== size_double: runs 70 aborts 1 (base 40); text identical to base apart from FH lines: False; runs differing: 59
+== pwr_p30: runs 70 aborts 0 (base 40); text identical to base apart from FH lines: False; runs differing: 64
+== worst_over: runs 70 aborts 0 (base 40); text identical to base apart from FH lines: False; runs differing: 64
+== worst_under: runs 70 aborts 1 (base 40); text identical to base apart from FH lines: False; runs differing: 49
+== over4: runs 70 aborts 0 (base 40); text identical to base apart from FH lines: False; runs differing: 64
+== under4: runs 70 aborts 20 (base 40); text identical to base apart from FH lines: False; runs differing: 20
+== under10: runs 70 aborts 40 (base 40); text identical to base apart from FH lines: True; runs differing: 0
+== unknown: runs 70 aborts 40 (base 40); text identical to base apart from FH lines: True; runs differing: 0
+baseline base: runs 15 aborts 3
+== ok: runs 15 aborts 0 (base 3); text identical to base apart from FH lines: False; runs differing: 6
+   small_tau30: 3 differ (state change) dover mean -2.70 states [(6, 5)]
+   small_tau60: 3 differ; dhours mean -0.63 max +0.90 dover mean -0.50 states [(5, 5)]
+== unknown: runs 15 aborts 3 (base 3); text identical to base apart from FH lines: True; runs differing: 0
+== worst_over: runs 15 aborts 0 (base 3); text identical to base apart from FH lines: False; runs differing: 6
+   small_tau30: 3 differ (state change) dover mean -2.70 states [(6, 5)]
+   small_tau60: 3 differ; dhours mean -0.63 max +0.90 dover mean -0.50 states [(5, 5)]
+== over4: runs 15 aborts 0 (base 3); text identical to base apart from FH lines: False; runs differing: 9
+   owner_real: 1 differ; dhours mean -0.70 max -0.70 dover mean +0.00 states [(5, 5)]
+   owner_real_slow: 2 differ; dhours mean -1.10 max -1.10 dover mean +0.00 states [(5, 5)]
+   small_tau30: 3 differ (state change) dover mean -2.70 states [(6, 5)]
+   small_tau60: 3 differ; dhours mean -0.63 max +0.90 dover mean -0.50 states [(5, 5)]
+baseline base: runs 78 aborts 12
+== ok: runs 78 aborts 0 (base 12); text identical to base apart from FH lines: False; runs differing: 20
+   size_20min_1z: 3 differ; dhours mean -0.60 max +0.10 dover mean +0.66 states [(5, 5)]
+   small_tau15: 3 differ (state change) dover mean -4.54 states [(6, 5)]
+   small_tau15_b20: 3 differ (state change) dover mean -7.24 states [(6, 5)]
+   small_tau30_b50: 3 differ (state change) dover mean -4.66 states [(6, 5)]
+   small_tau30_pwr0p7: 2 differ; dhours mean +0.25 max +0.70 dover mean -0.39 states [(5, 5)]
+   small_tau30_pwr1p5: 3 differ (state change) dover mean -9.81 states [(6, 5)]
+   small_tau60_pwr0p7: 1 differ; dhours mean -0.70 max -0.70 dover mean -14.10 states [(5, 5)]
+   small_tau60_pwr1p5: 2 differ; dhours mean +1.65 max +2.30 dover mean -0.95 states [(5, 5)]
+== unknown: runs 78 aborts 12 (base 12); text identical to base apart from FH lines: True; runs differing: 0
+== worst_over: runs 78 aborts 0 (base 12); text identical to base apart from FH lines: False; runs differing: 48
+   big_uncoupled: 3 differ; dhours mean +0.00 max +0.10 dover mean +0.00 states [(5, 5)]
+   big_uneven_power70: 1 differ; dhours mean -0.10 max -0.10 dover mean +0.00 states [(5, 5)]
+   big_top_loss_x1p5: 3 differ; dhours mean -0.00 max +0.40 dover mean +0.00 states [(5, 5)]
+   big_dead_time_x2: 2 differ; dhours mean +0.00 max +0.20 dover mean +0.00 states [(5, 5)]
+   big_underpowered_top: 3 differ; dhours mean -0.00 max +0.10 dover mean +0.00 states [(5, 5)]
+   big_coupling_strong: 1 differ; dhours mean +1.30 max +1.30 dover mean +0.00 states [(5, 5)]
+   big_coupling_vstrong: 3 differ; dhours mean +0.17 max +0.20 dover mean +0.00 states [(5, 5)]
+   asym_unc_power70: 3 differ; dhours mean -0.17 max +0.10 dover mean -0.80 states [(5, 5)]
+   asym_unc_toploss: 3 differ; dhours mean +0.07 max +0.70 dover mean -0.40 states [(5, 5)]
+   size_20min_1z: 3 differ; dhours mean -0.60 max +0.10 dover mean +0.66 states [(5, 5)]
+   small_tau15: 3 differ (state change) dover mean -4.54 states [(6, 5)]
+   small_tau15_b20: 3 differ (state change) dover mean -7.24 states [(6, 5)]
+   small_tau30_b50: 3 differ (state change) dover mean -4.66 states [(6, 5)]
+   small_tau30_pwr0p7: 2 differ; dhours mean +0.25 max +0.70 dover mean -0.39 states [(5, 5)]
+   small_tau30_pwr1p5: 3 differ (state change) dover mean -9.81 states [(6, 5)]
+   small_tau60_pwr0p7: 2 differ; dhours mean -0.40 max -0.10 dover mean -9.05 states [(5, 5)]
+   small_tau60_pwr1p5: 2 differ; dhours mean +1.65 max +2.30 dover mean -2.38 states [(5, 5)]
+   size_90min_3z: 2 differ; dhours mean -0.05 max +0.20 dover mean -0.61 states [(5, 5)]
+   size_3h_3z: 1 differ; dhours mean +1.50 max +1.50 dover mean +0.00 states [(5, 5)]
+   size_6h_3z: 2 differ; dhours mean +0.25 max +1.10 dover mean +0.00 states [(5, 5)]
+== size_half: runs 78 aborts 0 (base 12); text identical to base apart from FH lines: False; runs differing: 26
+   big_dead_time_x2: 2 differ; dhours mean +0.00 max +0.20 dover mean +0.00 states [(5, 5)]
+   size_20min_1z: 3 differ; dhours mean -0.60 max +0.10 dover mean +0.66 states [(5, 5)]
+   small_tau15: 3 differ (state change) dover mean -4.54 states [(6, 5)]
+   small_tau15_b20: 3 differ (state change) dover mean -7.24 states [(6, 5)]
+   small_tau30_b50: 3 differ (state change) dover mean -4.66 states [(6, 5)]
+   small_tau30_pwr0p7: 2 differ; dhours mean +0.25 max +0.70 dover mean -0.39 states [(5, 5)]
+   small_tau30_pwr1p5: 3 differ (state change) dover mean -9.81 states [(6, 5)]
+   small_tau60_pwr0p7: 2 differ; dhours mean -0.40 max -0.10 dover mean -9.05 states [(5, 5)]
+   small_tau60_pwr1p5: 2 differ; dhours mean +1.65 max +2.30 dover mean -2.38 states [(5, 5)]
+   size_90min_3z: 3 differ; dhours mean -0.13 max -0.10 dover mean -0.63 states [(5, 5)]

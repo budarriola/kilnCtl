@@ -77,7 +77,7 @@ ZONES_CFG_T / KILN_PACKAGE (landed 2026-09-24, see the "zones_blob store" and
 "kiln_package store" section comments below for the full derivation):
   - "zones_blob" (kind "kilnctl_zones_blob"): the ESP's raw zones_cfg_t
     NVS/blob record (firmware/KilnFW/App/drivers/persist/
-    zones_config_json.h, ZONES_CFG_VERSION, currently 29). STAGE 1:
+    zones_config_json.h, ZONES_CFG_VERSION, currently 30). STAGE 1:
     decodes/encodes the CURRENT version byte-exactly (offsets cross-checked
     against zone_cfg_v25_t's real `_Static_assert`s, and pinned field by
     field by a firmware-generated golden: KilnFW's host test
@@ -1041,7 +1041,7 @@ def convert_safety_config_blob(blob: bytes, target_version: int) -> "tuple[bytes
 # and v1..v6 predate crc32).
 # ---------------------------------------------------------------------------
 
-ZONES_CFG_VERSION = 29  # zones_config_json.h ZONES_CFG_VERSION
+ZONES_CFG_VERSION = 30  # zones_config_json.h ZONES_CFG_VERSION
 ZONE_NAME_MAX_LEN = 15  # zones_config_accessors.h ZONE_NAME_MAX_LEN
 TIMING_PROFILE_NAME_MAX_LEN = 7  # zones_config_accessors.h TIMING_PROFILE_NAME_MAX_LEN
 SRC_GROUP_COUNT = 5  # zones_config_accessors.h SRC_GROUP_COUNT
@@ -1140,8 +1140,8 @@ _TIMING_PROFILE_FLOAT_FIELDS = (
 )
 assert len(_TIMING_PROFILE_FLOAT_FIELDS) == 9
 
-# zones_cfg_t header, 6 bytes + 2 pad, before zones[THERMO_CHANNEL_COUNT].
-_ZONES_HEADER_FMT = "<6B2x"
+# zones_cfg_t header, 6 bytes + kiln_volume_dl (uint16, v30; padding before), before zones[THERMO_CHANNEL_COUNT].
+_ZONES_HEADER_FMT = "<6BH"  # v30: kiln_volume_dl in the 2 bytes that were padding (undefined before v30)
 _ZONES_HEADER_STRUCT = struct.Struct(_ZONES_HEADER_FMT)
 # Tail after zones[]: timing_profile_count (1B) + 3 pad, before
 # timing_profiles[THERMO_CHANNEL_COUNT], then pc_link_abort_silence_ms (f) + crc32 (I).
@@ -1356,6 +1356,7 @@ def _decode_zones_blob_any(blob: bytes) -> "tuple[int, dict, list]":
         "max_simultaneous_relays": header[3],
         "continue_on_zone_trip": header[4],
         "safety_tc_type": header[5],
+        "kiln_volume_dl": header[6] if version >= 30 else 0,  # padding (undefined) before v30: unknown, like the firmware step
         "zones": zones,
         "timing_profile_count": timing_profile_count,
         "timing_profiles": timing_profiles,
@@ -1401,6 +1402,7 @@ def encode_zones_blob(fields: dict) -> bytes:
     header = _ZONES_HEADER_STRUCT.pack(
         fields["version"], fields["thermo_count"], fields["relay_count"],
         fields["max_simultaneous_relays"], fields["continue_on_zone_trip"], fields["safety_tc_type"],
+        fields["kiln_volume_dl"],
     )
     zones_bytes = b"".join(_encode_zone_cfg(z) for z in fields["zones"])
     if len(fields["zones"]) != THERMO_CHANNEL_COUNT:

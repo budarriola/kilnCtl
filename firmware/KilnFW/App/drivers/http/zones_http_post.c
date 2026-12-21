@@ -585,6 +585,26 @@ static ZONES_POST_NOINLINE esp_err_t zones_post_apply_body(httpd_req_t *req, cha
         }
     }
 
+    /* ZONES_CFG_VERSION 29->30: the kiln's inside volume in liters (0 = not entered). OPTIONAL: omitted or blank keeps the
+     * CURRENT live value (a whole-page submit from an older client must not erase it); a present value must be 0 or
+     * 1..5000 L, stored as tenths of a liter. */
+    {
+        char val[16];
+        int len = http_form_find_field(body, "kiln_volume_l", val, sizeof(val));
+        tmp->kiln_volume_dl = s_zones.cfg.kiln_volume_dl;
+        if (len != -1 && len != 0) { /* -2 overflow still hits the 400 */
+            float liters = 0.0f;
+            if (!zones_config_json_parse_float_field(body, "kiln_volume_l", 0.0f, KILN_VOLUME_DL_MAX / 10.0f, &liters) ||
+                (liters != 0.0f && liters < KILN_VOLUME_DL_MIN / 10.0f)) {
+                httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST,
+                                    "kiln_volume_l must be 0 (not entered) or from 1 to 5000 liters");
+                free(body);
+                return ESP_OK;
+            }
+            tmp->kiln_volume_dl = (uint16_t)lrintf(liters * 10.0f);
+        }
+    }
+
     /* ZONES_CFG_VERSION 16->17: ease_off_window_mult moved per-zone -- see
      * zone_cfg_t::ease_off_window_mult's own comment. Parsed per zone as
      * z%u_easeoffmult inside zones_http_parse_zone_fields()

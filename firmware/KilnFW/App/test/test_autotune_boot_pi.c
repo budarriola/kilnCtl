@@ -254,6 +254,151 @@ static void test_init_refusals(void)
     TEST_CHECK(p.nb == 0 && p.k_est == 0.0f && boot_pi_cap_duty(&p, 0.5f) == 0.0f, "a refused state never ticks and commands 0 duty");
 }
 
+static void test_first_heat_limit(void)
+{
+    TEST_SECTION("first-heat limit: rate estimate, gate at 20 C/min, on-seconds budget until the first response (WIZSIZE)");
+    // 197 L (1970 dl) and 10.5 kW: the owner kiln, 6.4 C/min.
+    TEST_CHECK_NEAR(boot_pi_expected_rate_cpm(10500.0f, 1970.0f), 120.0f * 10.5f / 197.0f, 1e-4, "rate = 120 x kW / liters (owner kiln 6.4 C/min)");
+    TEST_CHECK(boot_pi_expected_rate_cpm(0.0f, 1970.0f) == 0.0f && boot_pi_expected_rate_cpm(10500.0f, 0.0f) == 0.0f &&
+                   boot_pi_expected_rate_cpm(NAN, 1970.0f) == 0.0f && boot_pi_expected_rate_cpm(10500.0f, NAN) == 0.0f &&
+                   boot_pi_expected_rate_cpm(-5.0f, 100.0f) == 0.0f && boot_pi_expected_rate_cpm(INFINITY, 100.0f) == 0.0f,
+               "a missing, zero, negative or non-finite power or size gives rate 0 (unknown)");
+    // The gate: exactly 20 C/min is not limited, a hair above is.
+    boot_pi_t p; boot_pi_init(&p, 0.02f, 1320.0f, AMB);
+    boot_pi_set_expected_rate(&p, 20.0f);
+    TEST_CHECK(p.fh_budget_s == 0.0f, "exactly 20 C/min: no limit");
+    boot_pi_set_expected_rate(&p, 19.99f);
+    TEST_CHECK(p.fh_budget_s == 0.0f, "just below 20 C/min: no limit");
+    boot_pi_set_expected_rate(&p, 20.01f);
+    TEST_CHECK(p.fh_budget_s > 0.0f, "just above 20 C/min: limited");
+    boot_pi_set_expected_rate(&p, 60.0f);
+    TEST_CHECK_NEAR(p.fh_budget_s, 6.0f, 1e-5, "budget = 6 C / (rate/60) s: 6 s at 60 C/min");
+    boot_pi_set_expected_rate(&p, 1000.0f);
+    TEST_CHECK_NEAR(p.fh_budget_s, 1.0f, 1e-5, "budget never below 1 s");
+    boot_pi_set_expected_rate(&p, NAN);
+    TEST_CHECK(p.fh_budget_s == 0.0f, "NaN rate: no limit");
+    boot_pi_set_expected_rate(&p, 0.0f);
+    TEST_CHECK(p.fh_budget_s == 0.0f, "rate 0 (unknown): no limit");
+
+    // The budget in action: rate 120 C/min -> 3 s per 120 s round. A 1 s tick relay: the first pulse is always allowed (the clock is
+    // not started), after it the duty is 0 until the allowance (3 s x rounds) exceeds the on-seconds delivered.
+    boot_pi_t a; boot_pi_init(&a, 0.02f, 1320.0f, AMB);
+    boot_pi_t b; boot_pi_init(&b, 0.02f, 1320.0f, AMB);
+    boot_pi_set_expected_rate(&a, 120.0f);
+    float qa = AMB, qb = AMB;
+    TEST_CHECK(boot_pi_cap_duty(&a, 0.17f) == 0.17f, "before the first relay-on the first pulse is allowed");
+    int on_a = 0, on_b = 0;
+    for (int t = 0; t < 600; t++) {
+        const float da = boot_pi_cap_duty(&a, 0.17f);
+        const float db = boot_pi_cap_duty(&b, 0.17f);
+        const bool ra = da > 0.0f && (t % 6) == 0;   // relay on for 1 s in 6 when allowed
+        const bool rb = db > 0.0f && (t % 6) == 0;
+        on_a += ra ? 1 : 0; on_b += rb ? 1 : 0;
+        boot_pi_tick(&a, qa, ra, da, false, 1.0f, AMB);
+        boot_pi_tick(&b, qb, rb, db, false, 1.0f, AMB); // b has no limit (rate unknown)
+    }
+    TEST_CHECK(on_b >= 99 && on_b <= 101, "unlimited (size unknown): 1 s in 6, i.e. 100 s of on-time in 600 s");
+    TEST_CHECK(on_a >= 12 && on_a <= 18, "limited at 120 C/min: 3 s per 120 s round, 3 x (1 + 4 rounds) = 15 s at most in 600 s (no first response yet), against 100 s unlimited");
+
+    // The budget ends at the first response: reading up 1 C after the relay-on -> the cap is today's cold cap again.
+    boot_pi_t c; boot_pi_init(&c, 0.02f, 1320.0f, AMB);
+    boot_pi_set_expected_rate(&c, 120.0f);
+    float qc = AMB;
+    for (int t = 0; t < 4; t++) boot_pi_tick(&c, qc, true, 0.17f, false, 1.0f, AMB); // first relay-on starts the clock; 4 s on is over the 3 s budget
+    for (int t = 0; t < 30; t++) boot_pi_tick(&c, qc, false, 0.0f, false, 1.0f, AMB);
+    TEST_CHECK(boot_pi_cap_duty(&c, 0.17f) == 0.0f, "before the first response and over budget: duty 0");
+    qc += 1.0f;
+    boot_pi_tick(&c, qc, false, 0.0f, false, 1.0f, AMB);           // the reading is up 1 C: first response measured
+    TEST_CHECK(c.resp.l_meas_s > 0.0f, "the first response is measured");
+    TEST_CHECK(boot_pi_cap_duty(&c, 0.17f) == 0.17f && boot_pi_cap_duty(&c, 0.5f) == BOOT_PI_COLD_CAP, "after the first response the budget never applies again (cold cap only, as today)");
+    for (int t = 0; t < 2000; t++) boot_pi_tick(&c, qc, true, 0.17f, false, 1.0f, AMB);
+    TEST_CHECK(boot_pi_cap_duty(&c, 0.17f) == 0.17f, "and it stays off however much on-time is delivered afterwards");
+    // A refused state still commands 0 whatever the rate.
+    boot_pi_t r; boot_pi_init(&r, 0.0f, 1320.0f, AMB);
+    boot_pi_set_expected_rate(&r, 120.0f);
+    TEST_CHECK(boot_pi_cap_duty(&r, 0.17f) == 0.0f, "a refused state is still 0");
+    // Unknown size is identical to today: every duty equals the unlimited state's, tick for tick.
+    boot_pi_t u1; boot_pi_init(&u1, 0.02f, 1320.0f, AMB);
+    boot_pi_t u2; boot_pi_init(&u2, 0.02f, 1320.0f, AMB);
+    boot_pi_set_expected_rate(&u2, boot_pi_expected_rate_cpm(0.0f, 0.0f));
+    float q1 = AMB, q2 = AMB;
+    bool same = true;
+    for (int t = 0; t < 900; t++) {
+        const bool on = (t % 20) < 4;
+        q1 += 0.01f; q2 += 0.01f;
+        unsigned r1 = boot_pi_tick(&u1, q1, on, 0.3f, false, 1.0f, AMB);
+        unsigned r2 = boot_pi_tick(&u2, q2, on, 0.3f, false, 1.0f, AMB);
+        if (r1 != r2 || boot_pi_cap_duty(&u1, 0.3f) != boot_pi_cap_duty(&u2, 0.3f) || u1.kp != u2.kp || u1.k_est != u2.k_est) same = false;
+    }
+    TEST_CHECK(same, "size unknown (rate 0): the state evolves exactly as with no first-heat code");
+}
+
+static void test_first_heat_limit_review_fixes(void)
+{
+    TEST_SECTION("first-heat limit: cold start only, 1 C rise from the running minimum, pulse cap inside the window, NaN-before-first-reading (WIZSIZE review)");
+    // MED 1a: a warm restart (first reading 300 C) never arms the limit, however much on-time is delivered.
+    boot_pi_t w; boot_pi_init(&w, 0.02f, 1320.0f, AMB);
+    boot_pi_set_expected_rate(&w, 120.0f);
+    for (int t = 0; t < 20; t++) boot_pi_tick(&w, 300.0f, true, 0.17f, false, 1.0f, AMB);
+    TEST_CHECK(!w.fh_armed && boot_pi_cap_duty(&w, 0.17f) == 0.17f, "warm start (300 C, over the 40 C cold band): the limit does not arm; 20 s on is not cut");
+    TEST_CHECK(boot_pi_window_cap(&w, 0.17f, 120.0f, 1.0f) == 0.17f, "and the window cap leaves the duty alone");
+    boot_pi_t u0; boot_pi_init(&u0, 0.02f, 1320.0f, AMB); boot_pi_set_expected_rate(&u0, 120.0f);
+    TEST_CHECK(boot_pi_window_cap(&u0, 0.17f, 600.0f, 1.0f) < 0.17f, "before the first reading (undecided) the very first window is already capped");
+    // Ambient 20 C + 40 C band = 60 C: 59 C is cold, 61 C is not.
+    boot_pi_t e1; boot_pi_init(&e1, 0.02f, 1320.0f, AMB); boot_pi_set_expected_rate(&e1, 120.0f);
+    boot_pi_tick(&e1, 59.0f, false, 0.0f, false, 1.0f, AMB);
+    boot_pi_t e2; boot_pi_init(&e2, 0.02f, 1320.0f, AMB); boot_pi_set_expected_rate(&e2, 120.0f);
+    boot_pi_tick(&e2, 61.0f, false, 0.0f, false, 1.0f, AMB);
+    TEST_CHECK(e1.fh_armed && !e2.fh_armed, "the cold band edge: 59 C arms, 61 C does not (ambient 20 C, band 40 C)");
+    // MED 1b: armed, over budget, the kiln cools to 18 C and then rises: a 1 C rise from the running minimum ends the limit
+    // (the old rule needed 21 C, i.e. 1 C above the reading at the first relay-on, which a cooling kiln never reaches).
+    boot_pi_t c; boot_pi_init(&c, 0.02f, 1320.0f, AMB); boot_pi_set_expected_rate(&c, 120.0f);
+    for (int t = 0; t < 4; t++) boot_pi_tick(&c, AMB, true, 0.17f, false, 1.0f, AMB);
+    boot_pi_tick(&c, 18.0f, false, 0.0f, false, 1.0f, AMB);
+    TEST_CHECK(c.fh_armed && boot_pi_cap_duty(&c, 0.17f) == 0.0f, "armed and over budget: 0");
+    boot_pi_tick(&c, 18.9f, false, 0.0f, false, 1.0f, AMB);
+    TEST_CHECK(boot_pi_cap_duty(&c, 0.17f) == 0.0f, "0.9 C above the running minimum: still limited");
+    boot_pi_tick(&c, 19.0f, false, 0.0f, false, 1.0f, AMB);
+    TEST_CHECK(c.fh_ended && boot_pi_cap_duty(&c, 0.17f) == 0.17f, "1 C above the running minimum (19 C, below the 21 C the old rule needed): the limit ends");
+    boot_pi_tick(&c, 10.0f, false, 0.0f, false, 1.0f, AMB);
+    TEST_CHECK(boot_pi_cap_duty(&c, 0.17f) == 0.17f, "and stays ended when the kiln cools again");
+    // MED 2: the cap inside a heater window. Rate 120 C/min: 3 s budget; 1 s delivered -> 2 s left.
+    boot_pi_t m; boot_pi_init(&m, 0.02f, 1320.0f, AMB); boot_pi_set_expected_rate(&m, 120.0f);
+    boot_pi_tick(&m, AMB, true, 0.17f, false, 1.0f, AMB);
+    boot_pi_tick(&m, AMB, false, 0.0f, false, 1.0f, AMB);
+    const float w120 = boot_pi_window_cap(&m, 0.17f, 120.0f, 0.5f), w600 = boot_pi_window_cap(&m, 0.17f, 600.0f, 0.5f);
+    TEST_CHECK_NEAR(w120 * 120.0f, 2.0f, 1e-3, "120 s window: the pulse is at most the 2 s left (not 0.17 x 120 = 20 s)");
+    TEST_CHECK_NEAR(w600 * 600.0f, 2.0f, 1e-3, "600 s window: the pulse is at most the 2 s left (not 0.17 x 600 = 102 s)");
+    TEST_CHECK(boot_pi_window_cap(&m, 0.001f, 120.0f, 0.5f) == 0.001f, "a duty already below the cap is kept");
+    TEST_CHECK_NEAR(boot_pi_window_cap(&m, 0.17f, 120.0f, 5.0f) * 120.0f, 5.0f, 1e-3, "floored at the minimum on-time when the remaining seconds are below it");
+    for (int t = 0; t < 3; t++) boot_pi_tick(&m, AMB, true, 0.17f, false, 1.0f, AMB); // budget spent
+    TEST_CHECK(boot_pi_window_cap(&m, 0.17f, 120.0f, 5.0f) == 0.0f && boot_pi_window_cap(&m, 0.17f, 600.0f, 5.0f) == 0.0f, "budget spent: 0 in either window, whatever the minimum on-time");
+    // MED 2 end to end: simulate heater windows (the pulse is latched at the window start) and count the on-seconds delivered in the first 600 s.
+    for (int pass = 0; pass < 2; pass++) {
+        const float win = pass ? 600.0f : 120.0f;
+        boot_pi_t s; boot_pi_init(&s, 0.02f, 1320.0f, AMB); boot_pi_set_expected_rate(&s, 120.0f);
+        float on_total = 0.0f, pulse_left = 0.0f;
+        for (int t = 0; t < 600; t++) {
+            if (fmodf((float)t, win) == 0.0f) {
+                float d = boot_pi_window_cap(&s, boot_pi_cap_duty(&s, 0.17f), win, 1.0f);
+                pulse_left = d * win;
+            }
+            const bool on = pulse_left > 0.5f;
+            if (on) { pulse_left -= 1.0f; on_total += 1.0f; }
+            boot_pi_tick(&s, AMB, on, 0.17f, false, 1.0f, AMB);
+        }
+        TEST_CHECK(on_total <= 3.0f * (1.0f + 600.0f / 120.0f) + 1.0f, pass ? "600 s window: on-seconds in 600 s stay within the 3 s x rounds allowance (not ~100 s)" : "120 s window: on-seconds in 600 s stay within the allowance (not ~100 s)");
+        TEST_CHECK(on_total >= 1.0f, "and the first pulse still happens");
+    }
+    // Mutant (a): NaN readings with the relay on for longer than the budget, before the first finite reading, must not count
+    // against the allowance clock (the clock starts only at the zone's own first finite relay-on).
+    boot_pi_t n; boot_pi_init(&n, 0.02f, 1320.0f, AMB); boot_pi_set_expected_rate(&n, 120.0f);
+    for (int t = 0; t < 10; t++) boot_pi_tick(&n, NAN, true, 0.17f, false, 1.0f, AMB);
+    boot_pi_tick(&n, AMB, false, 0.0f, false, 1.0f, AMB);
+    TEST_CHECK(n.fh_armed && n.resp.t_on_s < 0.0f && n.fh_on_s > 3.0f && boot_pi_cap_duty(&n, 0.17f) == 0.17f,
+               "10 s of relay-on with NaN readings, then a finite reading with the relay off: the first pulse is still allowed (no clock started)");
+}
+
 int main(void)
 {
     test_start_gains();
@@ -271,6 +416,8 @@ int main(void)
     test_nan_guard();
     test_cap_nan();
     test_init_refusals();
+    test_first_heat_limit();
+    test_first_heat_limit_review_fixes();
     printf("autotune_boot_pi: %d/%d checks passed\n", g_test_count - g_test_failures, g_test_count);
     return g_test_failures == 0 ? 0 : 1;
 }

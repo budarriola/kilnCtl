@@ -227,7 +227,8 @@ float profile_executor_guard_commanded_duty(bool heat_blocked, float intended_du
 
 /* G12: the zone's effective upper duty limit THIS tick, for guards 1/2 (thermal_guard_input_t.duty_rail). The only cap that holds a
  * zone's INTENDED duty (z->duty) below 1.0 is the bootstrap cold cap (at_bp_cap_duty -> boot_pi_cap_duty, BOOT_PI_COLD_CAP while no
- * k' exists; 0 when refused). The PID output clamp is [0,1] (pid.c), a ride-through follower's duty clamps at 1 (ridethru_duty), and
+ * k' exists; 0 when refused; also 0 while the first-heat limit's on-seconds budget is spent. thermal_guard.c reads a rail of 0 as "unset" and
+ * falls back to 1.0, so during the limit's pauses guards 1/2 judge against rail 1.0, i.e. they never fire on the zone's low duty). The PID output clamp is [0,1] (pid.c), a ride-through follower's duty clamps at 1 (ridethru_duty), and
  * the load cap and PWM windowing act on the relay AFTER z->duty is read for the guards, so none of those lower the rail. No zone
  * configuration holds the duty lower (there is no per-zone duty cap field). */
 float profile_executor_guard_duty_rail(uint8_t zi)

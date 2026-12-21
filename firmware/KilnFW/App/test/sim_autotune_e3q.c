@@ -303,9 +303,57 @@ static bool e3q_fx_tick(void)
     return fx_tick();
 }
 
+/* ---- WIZSIZE: the entered kiln size and power, as the wizard would store them (sim only; default = size unknown, today) ----
+ * KILN_WZ=1 enters a size: the sim has no real volume, so the entered volume is the one that gives the plant's TRUE full-power rate
+ * at the entered power (10.5 kW over the zones, the owner kiln). KILN_WZ_PERR / KILN_WZ_SERR scale the entered power / volume
+ * (a wrong entry); the estimate the engine then derives is true rate x PERR / SERR. KILN_WZ_SRC=0 power from every zone's own value,
+ * 1 only the Pico nameplate (not exercised here), default 0. Everything else goes through the production accessors and the engine's
+ * own estimate (az_first_heat_rate_cpm). */
+#include "../drivers/control/autotune_boot_pi.h"
+static bool s_wz_on; /* a size is entered (KILN_WZ): see e3q_wz_limited() */
+static float wz_full_rate_cpm(const sim_kiln_cfg_t *cfg0)
+{
+    sim_kiln_cfg_t cfg = *cfg0;
+    cfg.sensor_noise_c = 0.0f;
+    cfg.supply_walk_amp = 0.0f;
+    static sim_kiln_state_t st;
+    sim_kiln_reset(&st, &cfg);
+    float duty[SIM_KILN_MAX_ZONES];
+    for (int i = 0; i < SIM_KILN_MAX_ZONES; i++) duty[i] = 1.0f;
+    double a = 0.0, b = 0.0;
+    for (int t = 0; t < 360; t++) {
+        sim_kiln_step(&st, &cfg, duty, 1.0f);
+        if (t == 299) for (int z = 0; z < cfg.zone_count; z++) a += sim_kiln_reading_c(&st, &cfg, z);
+    }
+    for (int z = 0; z < cfg.zone_count; z++) b += sim_kiln_reading_c(&st, &cfg, z);
+    return (float)((b - a) / cfg.zone_count);
+}
+static void wz_configure(const sim_kiln_cfg_t *plant)
+{
+    const char *e = getenv("KILN_WZ");
+    uint16_t dl = 0;
+    float zone_w = 0.0f;
+    s_wz_on = (e != NULL && atoi(e) != 0);
+    if (e != NULL && atoi(e) != 0) {
+        const float perr = getenv("KILN_WZ_PERR") ? (float)atof(getenv("KILN_WZ_PERR")) : 1.0f;
+        const float serr = getenv("KILN_WZ_SERR") ? (float)atof(getenv("KILN_WZ_SERR")) : 1.0f;
+        const float p_w = 10500.0f * perr;
+        const float r_true = wz_full_rate_cpm(plant);
+        float dlf = BOOT_PI_FH_K_CPM_L_PER_KW * (10500.0f / 1000.0f) / r_true * 10.0f * serr; /* volume that gives r_true at the TRUE power */
+        if (dlf < (float)KILN_VOLUME_DL_MIN) dlf = (float)KILN_VOLUME_DL_MIN;
+        if (dlf > (float)KILN_VOLUME_DL_MAX) dlf = (float)KILN_VOLUME_DL_MAX;
+        dl = (uint16_t)lrintf(dlf);
+        zone_w = p_w / (float)plant->zone_count;
+        if (getenv("KILN_FH_PRINT")) printf("  WZ true %.2f C/min entered volume %.1f L power %.0f W\n", (double)r_true, (double)dl / 10.0, (double)p_w);
+    }
+    for (uint8_t z = 0; z < MAX31856_CHANNEL_COUNT; z++) (void)zones_config_set_coil_power_w_no_save(z, z < plant->zone_count ? zone_w : 0.0f);
+    (void)zones_config_set_kiln_volume_dl_no_save(dl);
+}
+
 static void e3q_set_template(const sfe_cfg_t *t, float max_temp_c, float max_ramp)
 {
     sfe_cfg_t c = *t;
+    wz_configure(&c.plant);
     if (s_e3q_seed) {
         c.plant.supply_walk_amp = s_e3q_walk;
         c.plant.supply_walk_seed = s_e3q_seed * 77u;
@@ -960,6 +1008,19 @@ static const e3q_exp_ff_t k_exp_ff[] = {
 static int s_shift_hits, s_gen;
 static bool s_fire_on = true; /* the closed-loop firings are on (KILN_E3Q_FIRE != 0) */
 static bool s_nr;     /* a no-relay-gain pass (tangent SIMC gains): the report-only stress pass or the gated fit-failed pass */
+/* wizsize: with a size entered (KILN_WZ) the first heat of a fast small kiln is limited, so those presets FINISH where the size-unknown tables pin them as ABORTED
+ * (AUZ-01) and their closed-loop numbers are the numbers of a different, new population. They (and the pooled rows that include them) are REPORT rows in that
+ * mode; every other preset keeps its full gate, and the size-unknown run (no KILN_WZ) is unchanged. */
+static bool e3q_wz_limited(const char *preset)
+{
+    static const char *const k_names[] = {"small_tau15", "small_tau15_b20", "small_tau30_b50", "small_tau30_pwr0p7", "small_tau30_pwr1p5", "small_tau60_pwr1p5", "size_20min_1z", "ALL", NULL};
+    if (!s_wz_on || !preset) return false;
+    for (size_t i = 0; k_names[i]; i++) {
+        const size_t n = strlen(k_names[i]);
+        if (!strncmp(preset, k_names[i], n) && (preset[n] == '\0' || preset[n] == '@')) return true;
+    }
+    return false;
+}
 static bool s_stress; /* E3w MED-1: the relay-off STRESS pass: report only (production refuses every one of its results: az_relay_begin sets RELAY_SKIPPED); metrics tagged "@norelay" */
 static bool s_ff;     /* E3w MED-1: the fit-failed pass (relay ran to RELAY_DONE, its fit failed: NO_RELAY_FIT, QUICK gains): the population Accept can take; gated, tagged "@fitfail" */
 static int s_ff_pop;  /* fit-failed pass: zone results that carry NO_RELAY_FIT and are storable */
@@ -1009,6 +1070,10 @@ static void e3q_metric(const char *preset_in, const char *metric, double value, 
     }
     if (s_stress) { /* report only: Accept never stores these results */
         if (value > limit || isnan(value)) printf("  E3Q STRESS REPORT %s %s: %.4f beyond %.4f (relay-off stress pass, not gated)\n", preset, metric, value, limit);
+        return;
+    }
+    if (e3q_wz_limited(preset)) { /* size entered: a first-heat-limited preset, REPORT only (see s_wz_on) */
+        if (value > limit || isnan(value)) printf("  E3Q REPORT %s %s: %.4f beyond %.4f (size entered, first heat limited: not gated)\n", preset, metric, value, limit);
         return;
     }
     if (isnan(value)) {
@@ -1136,6 +1201,7 @@ static void e3q_engine_run_checks(const char *preset, unsigned seed, const m1_ou
                        o->res[z].kind != AUTOTUNE_AZ_RES_REFUSED), m);
         for (size_t pi = 0; s_stress && k_nr_pin[pi].preset; pi++) {
             if (strcmp(k_nr_pin[pi].preset, preset) || k_nr_pin[pi].seed != (int)seed) continue;
+            if (e3q_wz_limited(preset)) continue; /* size entered: a limited preset's relay-off outcome is REPORT only */
             snprintf(m, sizeof(m), "%s seed %u zone %d (relay off): pinned %s (loop gain %.2f, kind %u, flags 0x%X)", preset, seed, z, k_nr_pin[pi].refused ? "REFUSED + REF_LOOP_WEAK with no gains, no firing" : "kept (SKIPPED/QUICK with gains)",
                      (double)(o->res[z].kp * o->res[z].k), (unsigned)o->res[z].kind, (unsigned)o->res[z].flags);
             TEST_CHECK(lw == k_nr_pin[pi].refused, m);
@@ -1284,7 +1350,7 @@ static void e3q_preset_gates(const e3q_preset_t *ps, const e3q_pre_t *P)
             for (size_t i = 0; k_exp_ff[i].preset; i++) if (!strcmp(k_exp_ff[i].preset, ps->name)) e = &k_exp_ff[i];
             snprintf(m, sizeof(m), "%s@fitfail: an expected fired / unacceptable count is listed", ps->name);
             TEST_CHECK(e != NULL, m);
-            if (e) {
+            if (e && !e3q_wz_limited(ps->name)) {
                 snprintf(m, sizeof(m), "%s@fitfail: at least %d gated closed-loop firings (got %d)", ps->name, e->fired, P->nf);
                 TEST_CHECK(P->nf >= e->fired, m);
                 snprintf(m, sizeof(m), "%s@fitfail: exactly %d fired runs Accept would refuse (got %d)", ps->name, e->unacc, P->n_unacc_fired);
@@ -1303,7 +1369,7 @@ static void e3q_preset_gates(const e3q_preset_t *ps, const e3q_pre_t *P)
             for (size_t i = 0; k_exp[i].preset; i++) if (!strcmp(k_exp[i].preset, ps->name)) e = &k_exp[i];
             snprintf(m, sizeof(m), "%s: an expected dwell / gated count is listed", ps->name);
             TEST_CHECK(e != NULL, m);
-            if (e) {
+            if (e && !e3q_wz_limited(ps->name)) {
                 e3q_metric(ps->name, "dwell_short", (double)(e->dwell > P->n_dwell ? e->dwell - P->n_dwell : 0), 0.0, true);
                 e3q_metric(ps->name, "gated_short", (double)(e->gated > gated ? e->gated - gated : 0), 0.0, true);
                 /* E3w LOW-4: a regression that flags every run (nf == 0 returns below) must fail, not empty the gates silently: a floor on the gated firings and an exact pin of the unacceptable count */
@@ -1466,7 +1532,7 @@ static void case_sweep(void)
     }
     /* E3y MED-6: a preset whose runs are all refused by Accept (or never reach a gated firing) is not acceptance coverage */
     printf("  E3Q ungated presets (no gated closed-loop firing, NOT counted as acceptance coverage): %s\n  E3Q acceptance coverage: %d of %d presets have gated firings\n", ungated[0] ? ungated : "none", n_covered, n_presets);
-    if (fire && !only && s_nseeds_run == 5 && full) TEST_CHECK(n_covered == E3Q_COVERED_PRESETS, "the number of presets with gated firings is the pinned coverage (an ungated preset is not coverage)");
+    if (fire && !only && s_nseeds_run == 5 && full && !s_wz_on) TEST_CHECK(n_covered == E3Q_COVERED_PRESETS, "the number of presets with gated firings is the pinned coverage (an ungated preset is not coverage)");
     printf("  E3Q loss model carried into %d of the gated M1 firings (the TWO_POINT dwell refit Accept stores)\n", n_loss);
     if (fire && !only && full) TEST_CHECK(n_loss == n_loss_short, "E3y MED-7: every loss-carrying run hands the model to both M1 firings (long and short hold)");
     if (fire && !only && full) { char mm[200]; snprintf(mm, sizeof mm, "E3y M3: ORACLE carries the true plant loss curve in every gated firing (%d of %d)", n_orc_loss, n_gated); TEST_CHECK(n_orc_loss == n_gated, mm); }
@@ -1553,7 +1619,7 @@ static void case_sweep(void)
     printf("  E3Q known shifts hit: %d\n", s_shift_hits);
     printf("  E3Q KNOWN FAIL list (gates M1 fails today, bound = measured x 1.2, TODO coordinator ruling): %d\n", s_kf_hits);
     for (int k = 0; k < s_kf_hits && k < 160; k++) printf("  E3Q KNOWN FAIL #%d %s\n", k + 1, s_kf_list[k]);
-    if (nseeds == 5 && full && !only && fire && !s_gen) { /* M4: like sim_witness, a listed KNOWN_FAIL no run reaches any more fails (remove it: the gate is resolved) */
+    if (nseeds == 5 && full && !only && fire && !s_gen && !s_wz_on) { /* M4: like sim_witness, a listed KNOWN_FAIL no run reaches any more fails (remove it: the gate is resolved) */
         for (size_t k = 0; k_shift[k].preset && k < 256; k++) {
             char mm[220];
             snprintf(mm, sizeof(mm), "k_shift %s %s has a hit (not resolved-but-listed: remove the entry)", k_shift[k].preset, k_shift[k].metric);

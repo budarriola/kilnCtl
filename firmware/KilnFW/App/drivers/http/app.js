@@ -1640,6 +1640,139 @@
       updateFromStatus: updateFromStatus,
     };
   })();
+  // Kiln size (setup wizard step 2, zones page): lengths follow the selected temperature unit the way temperatures do (F: inches and
+  // cubic feet, C: centimeters and liters). The board stores and speaks liters only (kiln_volume_l, 0 = not entered); these helpers are
+  // pure apart from reading the selected unit, and test_kiln_size.js pins them.
+  window.kcKiln = (function () {
+    var CM_PER_IN = 2.54, L_PER_CUFT = 28.316846592;
+    var MIN_L = 1, MAX_L = 5000;
+    function isF() { return window.kcUnit && window.kcUnit.get() === 'f'; }
+    function lengthLabel() { return isF() ? 'in' : 'cm'; }
+    function volumeLabel() { return isF() ? 'cubic feet' : 'liters'; }
+    function posNum(x) { return typeof x === 'number' && isFinite(x) && x > 0; }
+    // Inside size in the shown length unit -> liters. shape 'round' (round or many-sided, width = across the inside) or 'rect' (width x depth).
+    function toLiters(shape, w, d, h) {
+      var f = isF() ? CM_PER_IN : 1;
+      if (!posNum(w) || !posNum(h) || (shape === 'rect' && !posNum(d))) return NaN;
+      var cm3 = shape === 'rect' ? (w * f) * (d * f) * (h * f) : Math.PI / 4 * (w * f) * (w * f) * (h * f);
+      return cm3 / 1000;
+    }
+    // A volume typed in the shown volume unit -> liters.
+    function volumeToLiters(v) { return posNum(v) ? (isF() ? v * L_PER_CUFT : v) : NaN; }
+    function litersToVolume(l) { return isF() ? l / L_PER_CUFT : l; }
+    // '' when l is acceptable (0 = not entered), else plain words.
+    function check(l) {
+      if (l === 0) return '';
+      if (typeof l !== 'number' || !isFinite(l) || l < MIN_L || l > MAX_L) {
+        return 'That size does not look right. Measure the inside of the kiln, wall to wall, and enter ' +
+          (isF() ? 'inches' : 'centimeters') + '. The volume must be between 1 and 5000 liters (0.04 to 177 cubic feet).';
+      }
+      return '';
+    }
+    function describe(l) {
+      if (!posNum(l)) return 'not entered';
+      var liters = Math.round(l * 10) / 10;
+      var cuft = (Math.round(l / L_PER_CUFT * 10) / 10).toFixed(1);
+      var lt = (liters >= 100 ? String(Math.round(liters)) : String(liters));
+      return isF() ? 'about ' + cuft + ' cubic feet (' + lt + ' liters)' : 'about ' + lt + ' liters (' + cuft + ' cubic feet)';
+    }
+    // The value POSTed: liters with one decimal (what the board stores, tenths of a liter).
+    function postValue(l) { return (Math.round(l * 10) / 10).toFixed(1); }
+    var api = { toLiters: toLiters, volumeToLiters: volumeToLiters, litersToVolume: litersToVolume, check: check, describe: describe,
+             postValue: postValue, lengthLabel: lengthLabel, volumeLabel: volumeLabel, MIN_L: MIN_L, MAX_L: MAX_L };
+    // The "Kiln size (optional)" section shared by setup wizard step 2 and the zones page (ids ks*).
+    function sectionHtml(curL) {
+      var K = api;
+      return '<div class="wfield" id="ksBox"><h4>Kiln size (optional)</h4>' +
+        '<p class="hint">How big is the inside of your kiln? The controller uses this at the very start of the first autotune, before it has seen how fast ' +
+        'your kiln heats, to avoid pushing too much heat in. You can skip it; autotune then uses its standard start.</p>' +
+        '<p><label><input type="radio" name="ksShape" value="round" checked> Round or many-sided, loaded from the top</label><br>' +
+        '<label><input type="radio" name="ksShape" value="rect"> Square or rectangular, loaded from the front</label></p>' +
+        '<label for="ksW" id="ksWLabel">Width across the inside, wall to wall (<span class="ksLen">' + K.lengthLabel() + '</span>)</label>' +
+        '<input type="number" id="ksW" min="0" step="any" inputmode="decimal">' +
+        '<div id="ksDWrap" style="display:none"><label for="ksD">Depth, front to back (<span class="ksLen">' + K.lengthLabel() + '</span>)</label>' +
+        '<input type="number" id="ksD" min="0" step="any" inputmode="decimal"></div>' +
+        '<label for="ksH">Height inside (<span class="ksLen">' + K.lengthLabel() + '</span>)</label>' +
+        '<input type="number" id="ksH" min="0" step="any" inputmode="decimal">' +
+        '<p><label><input type="checkbox" id="ksVolChk"> I know the volume</label> ' +
+        '<input type="number" id="ksVol" min="0" step="any" inputmode="decimal" disabled> <span class="ksVolU">' + K.volumeLabel() + '</span></p>' +
+        '<p class="hint" id="ksOut" aria-live="polite">' + (curL > 0 ? 'Saved: ' + K.describe(curL) + '.' : 'Not entered.') + '</p>' +
+        '<p class="hint" id="ksPower"></p>' +
+        '<button type="button" id="ksClear">I do not know</button></div>';
+    }
+    /* What the operator typed -> { error: [text], extra: ['kiln_volume_l=..'] | [], liters, cleared }. nothing typed and not cleared = unchanged (omit). */
+    function read(f) {
+      var K = api;
+      if (f.cleared) return { error: [], extra: ['kiln_volume_l=0'], liters: 0, cleared: true };
+      var l;
+      if (f.useVolume) {
+        if (f.vol === '' || f.vol === null) return { error: [], extra: [], liters: null };
+        l = K.volumeToLiters(Number(f.vol));
+      } else {
+        if (f.w === '' && f.h === '' && (f.shape !== 'rect' || f.d === '')) return { error: [], extra: [], liters: null };
+        l = K.toLiters(f.shape, f.w === '' ? NaN : Number(f.w), f.d === '' ? NaN : Number(f.d), f.h === '' ? NaN : Number(f.h));
+      }
+      var msg = (typeof l === 'number' && isFinite(l)) ? K.check(l) : K.check(NaN);
+      if (msg) return { error: [msg], extra: [], liters: l };
+      return { error: [], extra: ['kiln_volume_l=' + K.postValue(l)], liters: l };
+    }
+    function wireUp(zones) {
+      var K = api;
+      var st = { cleared: false };
+      function val(id) { var e = document.getElementById(id); return e ? e.value : ''; }
+      function fields() {
+        var shapeEl = document.querySelector('input[name="ksShape"]:checked');
+        var chk = document.getElementById('ksVolChk');
+        return { shape: shapeEl ? shapeEl.value : 'round', w: val('ksW'), d: val('ksD'), h: val('ksH'),
+                 useVolume: !!(chk && chk.checked), vol: val('ksVol'), cleared: st.cleared };
+      }
+      function refresh() {
+        if (!document.getElementById('ksOut')) return; /* the section was re-rendered away */
+        var f = fields(), out = document.getElementById('ksOut');
+        document.getElementById('ksDWrap').style.display = (f.shape === 'rect' && !f.useVolume) ? '' : 'none';
+        ['ksW', 'ksH', 'ksD'].forEach(function (id) { var e = document.getElementById(id); if (e) e.disabled = f.useVolume; });
+        document.getElementById('ksVol').disabled = !f.useVolume;
+        var r = read(f);
+        if (r.error.length) out.textContent = r.error[0];
+        else if (r.liters) out.textContent = 'That is ' + K.describe(r.liters) + '.';
+        else if (st.cleared) out.textContent = 'Will be cleared when you save.';
+        var unitSp = document.getElementsByClassName('ksLen'); for (var i = 0; i < unitSp.length; i++) unitSp[i].textContent = K.lengthLabel();
+        var vu = document.getElementsByClassName('ksVolU'); for (var j = 0; j < vu.length; j++) vu[j].textContent = K.volumeLabel();
+      }
+      var pw = document.getElementById('ksPower');
+      var sumW = 0, all = (zones || []).length > 0;
+      (zones || []).forEach(function (z) { if (z && z.coil_power_w > 0) sumW += z.coil_power_w; else all = false; });
+      pw.textContent = all ? 'Heater power: ' + (Math.round(sumW / 100) / 10) + ' kW (from your zone settings).'
+        : 'Heater power is not set per zone here. The kiln size is used when each zone\'s heater power is entered on the Zones page, or when the whole kiln\'s power is set on the Safety commissioning page (the controller uses whichever it finds).';
+      ['ksW', 'ksD', 'ksH', 'ksVol', 'ksVolChk'].forEach(function (id) {
+        var e = document.getElementById(id); if (e) { e.addEventListener('input', function () { st.cleared = false; refresh(); }); e.addEventListener('change', function () { st.cleared = false; refresh(); }); }
+      });
+      Array.prototype.forEach.call(document.querySelectorAll('input[name="ksShape"]'), function (e) { e.addEventListener('change', refresh); });
+      document.getElementById('ksClear').addEventListener('click', function () {
+        st.cleared = true;
+        ['ksW', 'ksD', 'ksH', 'ksVol'].forEach(function (id) { document.getElementById(id).value = ''; });
+        refresh();
+      });
+      // A unit flip relabels the boxes; the typed numbers must follow (inches <-> cm, cubic feet <-> liters) or the volume changes 16x / 28x.
+      var lastF = (window.kcUnit && window.kcUnit.get() === 'f');
+      function convertTyped() {
+        var nowF = (window.kcUnit && window.kcUnit.get() === 'f');
+        if (nowF === lastF) return;
+        lastF = nowF;
+        function conv(id, factor) {
+          var e = document.getElementById(id); if (!e || e.value === '') return;
+          var v = Number(e.value); if (!isFinite(v)) return;
+          e.value = String(Math.round(v * factor * 1000) / 1000);
+        }
+        ['ksW', 'ksD', 'ksH'].forEach(function (id) { conv(id, nowF ? 1 / 2.54 : 2.54); });
+        conv('ksVol', nowF ? 1 / L_PER_CUFT : L_PER_CUFT);
+      }
+      window.addEventListener('kcunitchange', function () { convertTyped(); refresh(); });
+      return function () { return fields(); };
+    }
+    api.sectionHtml = sectionHtml; api.read = read; api.wireUp = wireUp;
+    return api;
+  })();
   // A unit change (the settings toggle, a status poll, or the first
   // /api/status read landing after a page already rendered its inputs in
   // the °C default) converts every bound input in place, so what a box

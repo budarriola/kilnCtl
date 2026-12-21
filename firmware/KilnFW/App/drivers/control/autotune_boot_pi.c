@@ -38,6 +38,18 @@ bool boot_pi_init(boot_pi_t *p, float kp_start, float max_temp_c, float ambient_
     return true;
 }
 
+float boot_pi_expected_rate_cpm(float power_w, float volume_dl)
+{
+    if (!isfinite(power_w) || !isfinite(volume_dl) || !(power_w > 0.0f) || !(volume_dl > 0.0f)) return 0.0f;
+    return BOOT_PI_FH_K_CPM_L_PER_KW * (power_w / 1000.0f) / (volume_dl / 10.0f);
+}
+
+void boot_pi_set_expected_rate(boot_pi_t *p, float rate_cpm)
+{
+    p->fh_budget_s = 0.0f;
+    if (isfinite(rate_cpm) && rate_cpm > BOOT_PI_FH_GATE_CPM) p->fh_budget_s = fmaxf(1.0f, BOOT_PI_FH_RISE_C / (rate_cpm / 60.0f));
+}
+
 // New gains from k'; true when they differ from the current ones by 5% or more.
 static bool boot_pi_gains(boot_pi_t *p)
 {
@@ -116,6 +128,17 @@ void boot_pi_resp_tick(boot_pi_resp_t *r, float q, bool relay_on, float dt_s)
 unsigned boot_pi_tick(boot_pi_t *p, float q, bool relay_on, float duty, bool bad, float dt_s, float ambient_c)
 {
     if (p->refused) return 0u;
+    if (relay_on && p->k_est <= 0.0f) p->fh_on_s += dt_s;
+    if (p->fh_budget_s > 0.0f && !p->fh_ended && isfinite(q)) { // first-heat limit: arm on a cold first reading, end on a 1 C rise from the running minimum
+        if (!p->fh_decided) {
+            p->fh_decided = true;
+            p->fh_armed = q <= ambient_c + BOOT_PI_FH_COLD_REL_C;
+            p->fh_min_q = q;
+        } else if (p->fh_armed) {
+            if (q < p->fh_min_q) p->fh_min_q = q;
+            else if (q - p->fh_min_q >= BOOT_PI_RESP_RISE_C) p->fh_ended = true;
+        }
+    }
     boot_pi_resp_tick(&p->resp, q, relay_on, dt_s); // measurement first: its clock also runs on a NaN-duty tick (as the legacy sim path does)
     // A non-finite reading or duty would poison the sums (and k' for good): taint the open block and skip the tick.
     if (!isfinite(q) || !isfinite(duty)) {
@@ -131,11 +154,36 @@ unsigned boot_pi_tick(boot_pi_t *p, float q, bool relay_on, float duty, bool bad
     return 0u;
 }
 
+// The first-heat limit is in force: armed on a cold start, no 1 C rise yet, no k', and the first pulse has started the clock.
+static bool boot_pi_fh_live(const boot_pi_t *p)
+{
+    return p->fh_budget_s > 0.0f && (p->fh_armed || !p->fh_decided) && !p->fh_ended && p->k_est <= 0.0f;
+}
+static bool boot_pi_fh_active(const boot_pi_t *p) { return boot_pi_fh_live(p) && p->resp.t_on_s >= 0.0f; }
+
+// Relay-on seconds allowed so far: one budget per elapsed round. (int) truncation = floor for a non-negative argument (no floorf: the executor stack has no room).
+static float boot_pi_fh_allowed_s(const boot_pi_t *p)
+{
+    if (p->resp.t_on_s < 0.0f) return p->fh_budget_s; // before the first pulse: the first round's allowance
+    return p->fh_budget_s * (1.0f + (float)(int)((p->resp.t_s - p->resp.t_on_s) / BOOT_PI_FH_ROUND_S));
+}
+
 float boot_pi_cap_duty(const boot_pi_t *p, float duty)
 {
     if (p->refused) return 0.0f;
+    if (boot_pi_fh_active(p) && p->fh_on_s >= boot_pi_fh_allowed_s(p)) return 0.0f;
     if (p->k_est <= 0.0f && !(duty <= BOOT_PI_COLD_CAP)) return BOOT_PI_COLD_CAP; // NaN caps too
     return duty;
+}
+
+float boot_pi_window_cap(const boot_pi_t *p, float duty, float window_s, float min_on_s)
+{
+    if (p->refused || !boot_pi_fh_live(p) || !(window_s > 0.0f)) return duty; // the first pulse is capped too (a 600 s window would otherwise latch ~100 s)
+    const float left = boot_pi_fh_allowed_s(p) - p->fh_on_s;
+    if (!(left > 0.0f)) return 0.0f;
+    float cap = left / window_s;
+    if (cap * window_s < min_on_s) cap = min_on_s / window_s;
+    return (duty < cap) ? duty : cap;
 }
 
 float boot_pi_unwind(const boot_pi_t *p, float rate_c_per_s, float ki)
