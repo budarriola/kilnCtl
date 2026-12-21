@@ -213,6 +213,29 @@ static void g4tail_review_tests(void)
         TEST_CHECK(g4t_run(&s, 170.0f, 0.0f, r_big, 20.0f, 180) == 60 && !s.cool_tail, "coolend MED-1: flat at 170 C with a stored tau of 86400 s is judged by the fall rule (trips at tick 60), as with no model");
         TEST_CHECK(thermal_guard_natural_cool_rate(300.0f, 20.0f, 86400.0f) > 0.38f, "coolend MED-1: at ambient + 280 C the clamped rate is the default's");
     }
+
+    {   /* the executor bound reads cool_tail_live: it stays set between two passing windows, drops with heat on, a band entry or a reading above the switch point */
+        static float m[200], d[200];
+        for (int i = 0; i < 200; i++) { m[i] = 100.0f; d[i] = 0.0f; }
+        int live_ticks = 0;
+        thermal_guard_cfg_t cfg = {.max_temp_c = 1300.0f, .min_temp_c = -20.0f, .sanity_rate_c_per_min = 0.5f, .runaway_margin_c = 1e9f, .runaway_rate_c_per_min = 1e9f};
+        thermal_guard_reset(&s);
+        thermal_guard_input_t in = base_input();
+        in.setpoint_c = 20.0f; in.measurement_c = 20.0f; in.commanded_duty = 0.5f;
+        (void)thermal_guard_tick(&s, &cfg, &in);
+        in.commanded_duty = 0.0f; in.measurement_c = 100.0f; in.natural_cool_rate_c_per_min = 0.1f;
+        for (int i = 0; i < 200; i++) { (void)thermal_guard_tick(&s, &cfg, &in); if (s.cool_tail_live) live_ticks++; }
+        TEST_CHECK(live_ticks == 200, "coolend MED-3: cool_tail_live is true on every tick from the window start, also on the tick between two passing windows");
+        in.commanded_duty = 0.3f;
+        (void)thermal_guard_tick(&s, &cfg, &in);
+        TEST_CHECK(!s.cool_tail_live, "coolend MED-3: heat on drops cool_tail_live");
+        thermal_guard_reset(&s);
+        in.commanded_duty = 0.5f; in.measurement_c = 20.0f;
+        (void)thermal_guard_tick(&s, &cfg, &in);
+        in.commanded_duty = 0.0f; in.measurement_c = 100.0f; in.natural_cool_rate_c_per_min = 0.5f; /* above the switch point: the fall rule */
+        for (int i = 0; i < 5; i++) (void)thermal_guard_tick(&s, &cfg, &in);
+        TEST_CHECK(s.cool_active && !s.cool_tail_live && !s.is_tripped, "coolend MED-3: a window judged by the fall rule is not tail-live");
+    }
     /* MED-3: at or below ambient is always the tail rule */
     {
         float r = thermal_guard_natural_cool_rate(20.0f, 20.0f, 0.0f), r2 = thermal_guard_natural_cool_rate(15.0f, 20.0f, 14600.0f);

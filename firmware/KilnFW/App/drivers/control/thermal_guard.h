@@ -512,6 +512,7 @@ typedef struct {
     float cool_rise_c; /* coolend: rise of the last completed tail window (60 s mean at its end minus 60 s mean at its start) */
     float cool_s0_sum, cool_s1_sum; /* coolend: sums of the readings in the first / last 60 s of the window */
     uint16_t cool_s0_n, cool_s1_n;
+    bool  cool_tail_live; /* coolend: heat off, above the band and judged by the tail rule: true from the window start until the zone is in band / heat on / not above (stays true between two passing windows, so the executor bound reads a stable flag) */
     bool  cool_tail; /* coolend: this window is judged by "not rising" (model term under 0.5 C) */
     /* Guard 4's arming backstop -- cumulative time spent NOT actively
      * demanding heat (commanded_duty below progress_duty_min, the same

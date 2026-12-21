@@ -463,8 +463,8 @@ HOT_NOINLINE bool ramp_assist_dwell_too_hot_tick(s_exec_state_t *ex, float dt_s)
         const float above = z->actual_c - exec_zone_hot_ref_c(z, ex->target_c);
         if (above - EXEC_RAMP_LOCK_BAND_C(zi) <= 0.0f) continue;
         const float m = z->actual_c - (isfinite(z->tc_lag_corr_c) ? z->tc_lag_corr_c : 0.0f);
-        /* one decision: guard 4's own state (its cooling window is open = heat off and above its band, and judged by the tail rule); not recomputed here */
-        const bool tail_judged = z->guard_state.cool_active && z->guard_state.cool_tail;
+        /* one decision: guard 4's own state (cool_tail_live: heat off, above its band, judged by the tail rule); not recomputed here */
+        const bool tail_judged = z->guard_state.cool_tail_live;
         if (!tail_judged) { blocked = true; continue; }
         if (isnan(hot_m) || m > hot_m) { hot_m = m; hot_zone = (int)zi; }
     }

@@ -12955,7 +12955,7 @@ static uint8_t hc_status_value(void)
 
 
 /* CL-03 no-progress bound on the too-hot dwell wait (ramp_assist_dwell_too_hot_tick), coolend ruling: only heat-off zones below guard 4's switch point (no model: ambient + 144 C). */
-/* The bound reads guard 4's own per-zone state (cool_active: heat off and above its band; cool_tail: judged by the tail rule). This stand-in sets exactly those two flags the way
+/* The bound reads guard 4's own per-zone state (cool_tail_live: heat off, above its band and judged by the tail rule). This stand-in sets exactly that flag the way
  * guard 4 does (heat off, reading above the 25 C band over the setpoint, tail = thermal_guard_g4_tail of the zone's natural rate at its reading); the real guard drives them in
  * sim_firing_eval (test_sim_firing_eval.c) and thermal_guard's own tests. */
 static bool hot_tick(s_exec_state_t *ex, float dt_s)
@@ -12963,8 +12963,8 @@ static bool hot_tick(s_exec_state_t *ex, float dt_s)
     for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
         zone_runtime_t *z = &ex->zones[zi];
         const bool off = z->duty <= 0.0f && z->actual_valid;
-        z->guard_state.cool_active = z->active && off && z->actual_c > ex->target_c + 25.0f;
-        z->guard_state.cool_tail = z->guard_state.cool_active && thermal_guard_g4_tail(exec_zone_natural_cool_rate(z, z->actual_c, ex->ambient_c), 600.0f);
+        const bool open = z->active && off && z->actual_c > ex->target_c + 25.0f;
+        z->guard_state.cool_tail_live = open && thermal_guard_g4_tail(exec_zone_natural_cool_rate(z, z->actual_c, ex->ambient_c), 600.0f);
     }
     return ramp_assist_dwell_too_hot_tick(ex, dt_s);
 }
@@ -13162,8 +13162,7 @@ static void test_dwell_too_hot_no_progress_bound(void)
         hot_tick_setup(&ex, v == 0 ? 166.0f : 150.0f); /* v0: calibrated reading 166 C (raw 161, offset +5): the guard (raw) is in the tail */
         ended_s = -1;
         for (int t = 0; t < 3 * 3600; t++) {
-            ex.zones[0].guard_state.cool_active = (v != 2); /* v2: guard 4 has no open cooling window */
-            ex.zones[0].guard_state.cool_tail = (v == 0);   /* v1: guard 4 judges it by the fall rule */
+            ex.zones[0].guard_state.cool_tail_live = (v == 0); /* v1: guard 4 judges it by the fall rule; v2: it has no open cooling window */
             if (!ramp_assist_dwell_too_hot_tick(&ex, 1.0f)) { ended_s = t; break; }
         }
         if (v == 0) TEST_CHECK(ended_s >= 1790 && ended_s <= 1810, "MED-3: calibration offset +5 C, raw 161 C: guard 4 judges the tail, so the bound ends the wait at 30 min (never a silent wait to the run cap)");
@@ -13173,7 +13172,7 @@ static void test_dwell_too_hot_no_progress_bound(void)
     ex.target_c = -10.0f;
     ended_s = -1;
     for (int t = 0; t < 3 * 3600; t++) if (!hot_tick(&ex, 1.0f)) { ended_s = t; break; }
-    TEST_CHECK(ended_s >= 1790 && ended_s <= 1810 && ex.zones[0].guard_state.cool_tail, "MED-3: flat at ambient with the target 30 C lower: tail rule (tiny rate), the bound ends the wait at 30 min");
+    TEST_CHECK(ended_s >= 1790 && ended_s <= 1810 && ex.zones[0].guard_state.cool_tail_live, "MED-3: flat at ambient with the target 30 C lower: tail rule (tiny rate), the bound ends the wait at 30 min");
     /* MED-1: a stored (or loss-model) tau above the no-model default cannot move the switch point up */
     hot_tick_setup(&ex, 170.0f);
     ex.zones[0].ff_enabled = true; ex.zones[0].ff_k_dc = 1000.0f; ex.zones[0].ff_tau_s = 90000.0f;

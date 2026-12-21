@@ -512,8 +512,31 @@ static void gate_weld(const char *kiln, float amb, float target, float wfrac, do
     TEST_CHECK(g4_hi < 0 ? !r[2].tripped : (r[2].tripped && r[2].t_s >= g4_lo && r[2].t_s <= g4_hi), msg);
 }
 
+static unsigned s_rng_gate = 0;
+/* 200 simulated hours of a flat 60 C tail with white reading noise, heat off, real guard 4 (guard 3 inert): trips counted */
+static int gate_flat_trips(float noise_pp, float sigma, bool model)
+{
+    thermal_guard_cfg_t cfg = {.max_temp_c = 1400.0f, .min_temp_c = -20.0f, .sanity_rate_c_per_min = 0.5f, .runaway_margin_c = 1e9f, .runaway_rate_c_per_min = 1e9f};
+    thermal_guard_state_t s;
+    thermal_guard_reset(&s);
+    thermal_guard_input_t in;
+    memset(&in, 0, sizeof(in));
+    in.sensor_ok = true, in.dt_s = DT, in.measurement_c = 60.0f, in.setpoint_c = 60.0f, in.commanded_duty = 0.5f;
+    (void)thermal_guard_tick(&s, &cfg, &in);
+    in.commanded_duty = 0.0f, in.setpoint_c = 15.0f;
+    s_rng = 12345u + s_rng_gate++;
+    for (long k = 0; k < 200L * 360L; k++) {
+        in.measurement_c = 60.0f + (sigma > 0.0f ? sigma * grand() : noise_pp * urand());
+        in.natural_cool_rate_c_per_min = thermal_guard_natural_cool_rate(in.measurement_c, 20.0f, model ? 14600.0f : 0.0f);
+        if (thermal_guard_tick(&s, &cfg, &in)) return 1;
+    }
+    return 0;
+}
+
 static void part_gate(void)
 {
+    TEST_CHECK(gate_flat_trips(0.0f, 0.5f, false) == 0 && gate_flat_trips(0.0f, 0.5f, true) == 0, "200 h flat tail, gaussian sigma 0.5 C white reading noise, with and without a model: zero trips (60 s means)");
+    TEST_CHECK(gate_flat_trips(1.0f, 0.0f, false) == 0, "200 h flat tail, 1.0 C p-p uniform noise, no model: zero trips");
     /* full welds, owner kiln, no stored model: above the switch point (150 C target, weld at 190 C) guard 4 alone is exactly dev's 310 s; below it (60 C target) two rising windows */
     gate_weld("owner_23x29", 20.0f, 150.0f, 1.0f, 70, 90, 300, 320, "full weld, target 150");
     gate_weld("owner_23x29", 20.0f, 60.0f, 1.0f, 120, 140, 950, 970, "full weld, target 60");

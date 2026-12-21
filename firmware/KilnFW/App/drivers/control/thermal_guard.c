@@ -181,6 +181,7 @@ void thermal_guard_restart_windows(thermal_guard_state_t *state)
     state->cool_need_c = 0.0f;
     state->cool_exempt_now = false;
     state->cool_tail = false;
+    state->cool_tail_live = false;
     state->cool_rise_prev_c = 0.0f;
     state->cool_rise_c = 0.0f;
     state->progress_window_active = false;
@@ -893,6 +894,7 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t 
             state->at_setpoint_window_active = true;
             state->at_setpoint_elapsed_s = 0.0f;
             state->cool_active = false;
+            state->cool_tail_live = false;
             state->cool_rise_prev_c = 0.0f;
             state->cool_exempt_now = false;
         } else if (settled_or_timed_out) {
@@ -918,6 +920,7 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t 
                         tail = thermal_guard_g4_tail(rate, drift_period_cfg); /* coolend: below the switch point, judged by "not rising" */
                     }
                     state->cool_tail = tail;
+                    state->cool_tail_live = tail;
                     state->cool_active = true;
                     state->cool_elapsed_s = in->dt_s; /* the window spans the tick's own interval, so it completes with the drift clock */
                     state->cool_start_c = in->measurement_c;
@@ -958,6 +961,7 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t 
                 }
             } else {
                 state->cool_active = false;
+                state->cool_tail_live = false;
                 state->cool_rise_prev_c = 0.0f;
                 state->cool_exempt_now = false;
             }

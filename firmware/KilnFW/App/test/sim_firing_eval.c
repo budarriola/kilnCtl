@@ -14,6 +14,7 @@
 
 #include <limits.h>
 #include <math.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -517,6 +518,7 @@ struct sfe_session {
     int nph;
     long total_sched, max_ticks, sched_ticks;
     bool ra;
+    bool cool_guard_live; /* cool_hold_wait: the per-zone guard 4 state for the bound has been initialised for this run */
     bool cool_dwell_seen; /* cool_hold_wait: the first dwell tick of this dwell has set dwell_arrived_hot */
     double sched_s;
     bool stretched_prev;
@@ -1042,6 +1044,30 @@ bool sfe_step(sfe_session_t *S)
             ra_advance = lock_ok && !timer_wait;
             if (S->cfg.cool_hold_wait && !in_ramp) {
                 for (int i = 0; i < NZ; i++) s_exec.zones[i].tc_lag_corr_c = S->ctl_reading[i] - S->last_reading[i];
+                /* the bound reads guard 4's own per-zone state: run the real guard on the raw reading (guard 3 inert, only guard 4 matters here) */
+                {
+                    static thermal_guard_state_t gstate[SFE_MAX_ZONES];
+                    static thermal_guard_cfg_t gcfg;
+                    static bool ginit = false;
+                    if (!S->cool_guard_live) {
+                        S->cool_guard_live = true;
+                        memset(&gcfg, 0, sizeof(gcfg));
+                        gcfg.max_temp_c = 1400.0f; gcfg.min_temp_c = -20.0f; gcfg.sanity_rate_c_per_min = 1e9f;
+                        gcfg.runaway_margin_c = 1e9f; gcfg.runaway_rate_c_per_min = 1e9f;
+                        for (int i = 0; i < SFE_MAX_ZONES; i++) thermal_guard_reset(&gstate[i]);
+                        ginit = true;
+                    }
+                    (void)ginit;
+                    for (int i = 0; i < NZ; i++) {
+                        thermal_guard_input_t gin;
+                        memset(&gin, 0, sizeof(gin));
+                        gin.sensor_ok = true; gin.dt_s = dt_s; gin.measurement_c = S->last_reading[i]; gin.setpoint_c = sp;
+                        gin.commanded_duty = S->duty_out[i];
+                        gin.natural_cool_rate_c_per_min = thermal_guard_natural_cool_rate(S->last_reading[i], s_exec.ambient_c > 0.0f ? s_exec.ambient_c : 20.0f, 0.0f);
+                        (void)thermal_guard_tick(&gstate[i], &gcfg, &gin);
+                        s_exec.zones[i].guard_state = gstate[i];
+                    }
+                }
                 if (ramp_assist_dwell_too_hot_tick(&s_exec, dt_s)) { ra_advance = false; out->cool_wait_s += dt_s; }
             }
             if (in_ramp && !lock_ok) out->ramp_lock_s += dt_s;
