@@ -1362,7 +1362,7 @@ try {
     New-Item -ItemType Directory -Force -Path $rxObjDir | Out-Null
     $cmdRx = $cmd4.Replace("`"$peObjDir\\`"", "`"$rxObjDir\\`"").Replace("`"$exe4`"", "`"$exeRx`"").Replace(
                  "`"$(Join-Path $testDir 'test_profile_executor_prestart.c')`" ",
-                 "`"$(Join-Path $testDir 'sim_realexec.c')`" `"$(Join-Path $testDir 'sim_plant.c')`" `"$(Join-Path $testDir 'sim_kiln_presets.c')`" `"$(Join-Path $testDir '..\..\..\SaftyFW\src\safety_guards.c')`" ")
+                 "`"$(Join-Path $testDir 'sim_realexec.c')`" `"$(Join-Path $testDir 'sim_plant.c')`" `"$(Join-Path $testDir 'sim_kiln_presets.c')`" `"$(Join-Path $testDir '..\..\..\SaftyFW\src\safety_guards.c')`" `"$(Join-Path $driversDir 'safety/s2_cool_floor.c')`" ")
     if (-not $cmdRx.Contains('/O2')) { $cmdRx = $cmdRx.Replace('/std:c11 ', '/std:c11 /O2 ') }
     if ($cmdRx -eq $cmd4 -or -not $cmdRx.Contains('sim_realexec.c')) {
         throw "sim_realexec: `$cmdRx derivation from `$cmd4 failed (Replace() no longer matches); refusing to build a renamed copy of the prestart test"
@@ -2101,6 +2101,7 @@ try {
             "`"$(Join-Path $driversDir 'common/stack_margin.c')`" `"$(Join-Path $driversDir 'safety/safety_trip_decision.c')`" " +
             "`"$(Join-Path $driversDir 'safety/safety_link_frame.c')`" " +
             "`"$(Join-Path $driversDir 'safety/heat_owner_active_decide.c')`" " +
+            "`"$(Join-Path $driversDir 'safety/s2_cool_floor.c')`" " +
             "`"$(Join-Path $testDir 'fake_danger_mode_for_safety_link.c')`" " +
             "`"$(Join-Path $hwAbsDir 'host/fake_gpio.c')`" `"$(Join-Path $hwAbsDir 'host/fake_time.c')`" " +
             "`"$(Join-Path $hwAbsDir 'host/fake_sysinfo.c')`" " +
@@ -3259,6 +3260,14 @@ try {
 
     Invoke-HostTestExe -Name "heat_owner_active_decide" -ExePath $exe42 -BuildCmd $cmd42
 
+    # ---- test_s2_cool_floor.c: S2-COOL setpoint floor (pure function, own executable) ----
+    $exeS2c = Join-Path $outDir "kilnctl_host_tests_s2_cool_floor.exe"
+    $s2cObjDir = Join-Path $outDir "s2cool"
+    New-Item -ItemType Directory -Force -Path $s2cObjDir | Out-Null
+    $cmdS2c = "cl @`"$hostTestsRsp`" /std:c11 " +
+            "/Fo:`"$s2cObjDir\\`" /Fe:`"$exeS2c`" `"$(Join-Path $testDir 'test_s2_cool_floor.c')`""
+    Invoke-HostTestExe -Name "s2_cool_floor" -ExePath $exeS2c -BuildCmd $cmdS2c
+
     # ---- test_danger_mode.c: own executable (HOST_TEST_COVERAGE_GAPS campaign 6) ----
     # #includes danger_mode.c directly with a fake tick clock; the real
     # danger_mode.c cannot join exe14 (which links a fixed-false fake of it).
@@ -4392,7 +4401,8 @@ try {
     # 123 -> 124: sim_autotune_szct (single-zone relay CT evidence in the low half-cycles)
     # 124 -> 125: sim_cooldown_g4 (CL-03 / coolend guard 4 cool-down tail measurement harness)
     # 125 -> 126: sim_realexec (the real profile executor on the sim plant, pinned self-check)
-    $totalExpected = 126 - $script:tierSkipped.Count
+    # 126 -> 127: s2_cool_floor (S2-COOL setpoint floor)
+    $totalExpected = 127 - $script:tierSkipped.Count
     if ($Only) {
         if ($script:onlySelected.Count -eq 0) {
             Write-Host "-Only '$Only' matched no host-test executable"

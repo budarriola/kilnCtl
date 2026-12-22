@@ -42,6 +42,7 @@
 #include "../drivers/control/heatwork_estimator.h"
 #include "../drivers/control/witness_cone.h"
 #include "../../../SaftyFW/src/safety_guards.h"
+#include "../drivers/safety/s2_cool_floor.h"
 
 #define NZ 3
 
@@ -235,6 +236,7 @@ static void rx_configure_ct(int nz, float kiln_max_c)
     s_pico_cfg.max_rate_c_per_min = 33.3f;
     for (int z = 0; z < 3; z++) s_pico_cfg.zone_ct_channel[z] = (uint8_t)z;
     s_last_cmd_on_t = -1.0e9;
+    s2_cool_floor_reset();
     memset(g_stub_ct_a, 0, sizeof(g_stub_ct_a));
     g_stub_g3_nrows = 0;
     if (!rx_use_ct()) return;
@@ -266,6 +268,15 @@ static bool rx_pico_tick(double t, const float *meas, const float *duty, int nz)
         pi.zone_ok[i] = isfinite(meas[i]);
         pi.zone_c[i] = meas[i];
         if (pi.zone_ok[i]) { nwork++; if (meas[i] > hot) hot = meas[i]; if (!isfinite(near) || fabsf(meas[i] - j7c) < fabsf(near - j7c)) near = meas[i]; }
+    }
+    /* S2-COOL: the same floor safety_link_frames.c applies to the setpoint it sends (RX_NOS2FLOOR=1 = the dev behaviour) */
+    if (getenv("RX_NOS2FLOOR") == NULL) {
+        const bool run = (s_exec.state == PROFILE_EXEC_RUNNING || s_exec.state == PROFILE_EXEC_PAUSED);
+        s2_cool_floor_begin_frame();
+        for (int z = 0; z < nz; z++) if (s_exec.zones[z].active) s2_cool_floor_note((uint8_t)z, meas[z]); /* active zones incl. J7, as safety_link_frames.c does */
+        const float rdrop = getenv("RX_S2R") ? (float)atof(getenv("RX_S2R")) : S2_COOL_RISE_DROP_C;
+        const float fl = s2_cool_floor_update(run, (uint32_t)s_exec.total_elapsed_s, s_exec.target_c, s_pico_cfg.abs_max_temp_c, rdrop);
+        if (isfinite(fl) && fl > spmax) spmax = fl;
     }
     pi.max_zone_setpoint_c = spmax;
     pi.nearest_zone_measured_c = isfinite(near) ? near : j7c;
@@ -678,6 +689,23 @@ static int rx_selfcheck(void)
         for (int i = 1; i <= 10 && !trip; i++) trip = rx_pico_tick((double)i, m, d, 3);
         printf("  Pico direct: trip %d reason %d (%s)\n", (int)trip, (int)s_pico_st.reason, s_pico_st.detail);
         rx_sc_true("Pico: J7 1350 C over a 1300 C absolute maximum trips S1", trip && (int)s_pico_st.reason == 1);
+    }
+    /* S2-COOL: C10RPL-like free cool (1280 C hold, then a ramp-0 segment to 30 C): the target drops at once, the kiln falls slowly and a
+     * relay still pulses. The floor keeps S2 silent for 600 s; a real rise of 80 C over the trailing minimum still trips S2 (reason 2). */
+    {
+        float m[3], d[3] = {1, 0, 0};
+        rx_configure_ct(3, 1400.0f); for (int zz = 0; zz < 3; zz++) s_exec.zones[zz].active = true; /* the floor is fed active zones only */
+        s_exec.state = PROFILE_EXEC_RUNNING;
+        s_exec.target_c = 1280.0f;
+        s_exec.zones[0].relay_commanded_on = true; s_exec.zones[1].relay_commanded_on = s_exec.zones[2].relay_commanded_on = false;
+        bool trip = false;
+        for (int i = 1; i <= 30 && !trip; i++) { m[0] = m[1] = m[2] = 1280.0f; trip = rx_pico_tick((double)i, m, d, 3); }
+        s_exec.target_c = 30.0f;
+        for (int i = 31; i <= 630 && !trip; i++) { m[0] = m[1] = m[2] = 1280.0f - 0.5f * (float)(i - 30); s_exec.zones[0].relay_commanded_on = (i % 10) < 3; trip = rx_pico_tick((double)i, m, d, 3); }
+        rx_sc_true("S2-COOL: C10RPL-like free cool (target 1280 -> 30 at once, falling reading, relay pulsing) does not trip S2", !trip);
+        for (int i = 631; i <= 1100 && !trip; i++) { m[0] = m[1] = m[2] = 980.0f + 0.5f * (float)(i - 630); trip = rx_pico_tick((double)i, m, d, 3); }
+        rx_sc_true("S2-COOL: a rise of 80+ C above the trailing minimum under heat evidence still trips S2", trip && (int)s_pico_st.reason == 2);
+        s_exec.state = PROFILE_EXEC_IDLE;
     }
     printf("sim_realexec selfcheck: %s (%d failed)\n", s_sc_fail ? "FAILED" : "all passed", s_sc_fail);
     return s_sc_fail ? 1 : 0;

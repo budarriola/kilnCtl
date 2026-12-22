@@ -91,14 +91,18 @@ uint8_t aux_outputs_cfg_enabled_mask(void) { return 0; } /* WP-9: safety_pico_re
 static bool s_stub_zones_active = false; /* WP6b test: report zones active with the own setpoints below */
 static float s_stub_own_sp[3] = {0.0f, 0.0f, 0.0f};
 static float s_stub_trim[3] = {0.0f, 0.0f, 0.0f};
+static float s_stub_target = 1200.0f;          /* S2-COOL test: the shared live target */
+static bool s_stub_zone_active[3] = {true, true, true};
+static profile_exec_state_t s_stub_exec_state = PROFILE_EXEC_IDLE;
 void profile_executor_get_status(profile_exec_status_t *out)
 {
     if (out) {
         memset(out, 0, sizeof(*out));
         if (s_stub_zones_active) {
-            out->target_c = 1200.0f; /* the shared target: must NOT be what the link sends per zone */
+            out->state = s_stub_exec_state;
+            out->target_c = s_stub_target; /* the shared target: must NOT be what the link sends per zone */
             for (int i = 0; i < 3; i++) {
-                out->zones[i].active = true;
+                out->zones[i].active = s_stub_zone_active[i];
                 out->zones[i].own_setpoint_c = s_stub_own_sp[i];
                 out->zones[i].trim_applied_c = s_stub_trim[i];
             }
@@ -134,6 +138,8 @@ bool zones_config_get_relay_mask(uint8_t zone_index, uint8_t *out_mask)
 }
 bool zones_config_get_safety_tc_type(uint8_t *out_tc_type) { if (out_tc_type) *out_tc_type = s_stub_safety_tc_type; return true; }
 bool zones_config_is_valid(void) { return true; }
+static float s_stub_zone_cap[3] = {1300.0f, 1300.0f, 1300.0f}; /* S2-COOL: per-zone ceiling the floor is capped at */
+float zones_config_peek_slot_max_temp_c(uint8_t zone_index) { return zone_index < 3 ? s_stub_zone_cap[zone_index] : 0.0f; }
 /* AUDIT_THERMOCOUPLE LOW-1: the context frame now resolves each zone through its thermo mask.
  * Identity mask stub (zone i -> channel i); the mask-mean logic itself is covered in
  * test_max31856_hal_spi.c against the real thermo_zone_raw_from_readings(). */
@@ -151,6 +157,14 @@ bool thermo_reading_ok(const MAX31856Reading *r)
     bool fault_bits_bad = (r->fault_status & (0x01u | 0x02u | 0x40u | 0x80u)) != 0;
     if (r->age_ms == MAX31856_READING_AGE_UNKNOWN) too_old = true;
     return !r->spi_failed && !isnan(r->tc_temperature_c) && !fault_bits_bad && !too_old;
+}
+static float s_stub_j7_c = NAN;
+static bool s_stub_j7_ok = false;
+float thermo_zone_raw_with_j7(const MAX31856Reading *readings, size_t count, uint8_t thermo_mask, bool *out_valid)
+{
+    (void)readings; (void)count; (void)thermo_mask;
+    if (out_valid) *out_valid = s_stub_j7_ok;
+    return s_stub_j7_ok ? s_stub_j7_c : NAN;
 }
 float thermo_zone_raw_from_readings(const MAX31856Reading *readings, size_t count, uint8_t thermo_mask,
                                     bool *out_valid)
@@ -704,6 +718,77 @@ static void test_context_zone_setpoint_is_own_wp6b(void)
     TEST_CHECK(ctx.zones[0].setpoint_c == 1250.0f, "a capped zone whose effective target is above the shared target sends its commanded setpoint");
     s_stub_zones_active = false;
     s_stub_trim[1] = s_stub_trim[2] = 0.0f;
+}
+
+/* S2-COOL wiring (LOW-3): the frame builder feeds s2_cool_floor from the ACTIVE zones with a valid reading (a J7 zone through the
+ * J7 value), sends max(normal, floor) capped per zone at that zone's ceiling (0 = 2500 C fallback), and only to active zones. */
+static void s2c_frame(SafetyLinkClass *link, kilnlink_context_t *ctx, float target, float r0, float r1, float r2)
+{
+    s_stub_readings[0].tc_temperature_c = r0;
+    s_stub_readings[1].tc_temperature_c = r1;
+    s_stub_readings[2].tc_temperature_c = r2;
+    s_stub_target = target;
+    for (int i = 0; i < 3; i++) s_stub_own_sp[i] = target;
+    safety_build_and_send_context(link);
+    memset(ctx, 0, sizeof(*ctx));
+    (void)kilnlink_context_decode(s_stub_broadcast_last_payload, s_stub_broadcast_last_len, ctx);
+}
+
+static void test_context_s2_cool_floor_wiring(void)
+{
+    TEST_SECTION("S2-COOL: the context frame sends the floor per zone: capped at each zone's ceiling, active zones only, measured-valid only, J7 zone included");
+    SafetyLinkClass link = make_link();
+    link.context_io = (void *)&link;
+    link.context_thermo_bus = (void *)&link;
+    memset(s_stub_readings, 0, sizeof(s_stub_readings));
+    for (int i = 0; i < 3; i++) s_stub_readings[i].channel = (uint8_t)i;
+    s_stub_reading_count = 3;
+    memset(s_stub_tmask, 0, sizeof(s_stub_tmask));
+    memset(s_stub_rmask, 0, sizeof(s_stub_rmask));
+    s_stub_zones_active = true;
+    s_stub_exec_state = PROFILE_EXEC_RUNNING;
+    s_stub_broadcast_count = 0;
+    s2_cool_floor_reset();
+    kilnlink_context_t ctx;
+    s2c_frame(&link, &ctx, 1200.0f, 1200.0f, 1190.0f, 1195.0f); /* hold: converged, no floor */
+    TEST_CHECK(ctx.zones[0].setpoint_c == 1200.0f, "during the hold the setpoint is the plain target");
+    s2c_frame(&link, &ctx, 30.0f, 1198.0f, 1190.0f, 1195.0f); /* ramp-0 free cool */
+    TEST_CHECK(fabsf(ctx.zones[0].setpoint_c - 1193.0f) < 0.01f, "free cool: zone 0 (hottest, 1198) sends hottest - 5");
+    TEST_CHECK(fabsf(ctx.zones[1].setpoint_c - 1193.0f) < 0.01f && fabsf(ctx.zones[2].setpoint_c - 1193.0f) < 0.01f, "every active zone sends the floor");
+    /* per-zone cap: zone 2 has a 1000 C ceiling; zone 1 an unset ceiling (0 -> 2500 fallback, so the floor passes uncapped) */
+    s_stub_zone_cap[2] = 1000.0f;
+    s_stub_zone_cap[1] = 0.0f;
+    s2c_frame(&link, &ctx, 30.0f, 1190.0f, 1185.0f, 1180.0f);
+    TEST_CHECK(fabsf(ctx.zones[0].setpoint_c - 1185.0f) < 0.01f, "zone 0 sends the floor (1190 - 5)");
+    TEST_CHECK(ctx.zones[2].setpoint_c == 1000.0f, "zone 2's floor is capped at its own ceiling");
+    TEST_CHECK(fabsf(ctx.zones[1].setpoint_c - 1185.0f) < 0.01f, "a ceiling of 0 falls back to 2500 C: the floor is sent");
+    s_stub_zone_cap[1] = s_stub_zone_cap[2] = 1300.0f;
+    /* an inactive zone gets no setpoint and does not feed the floor */
+    s_stub_zone_active[1] = false;
+    s2c_frame(&link, &ctx, 30.0f, 1180.0f, 1500.0f, 1170.0f);
+    TEST_CHECK(isnan(ctx.zones[1].setpoint_c), "an inactive zone still sends no setpoint");
+    TEST_CHECK(fabsf(ctx.zones[0].setpoint_c - 1180.0f) < 0.01f, "an inactive zone's 1500 C reading is not fed (no rise-drop, floor from the active zones' minima)");
+    s_stub_zone_active[1] = true;
+    /* a stale/invalid reading is not noted: zone 0 fault bits make it not ok */
+    s_stub_readings[0].fault_status = 0x01u;
+    s2c_frame(&link, &ctx, 30.0f, 1900.0f, 1170.0f, 1160.0f);
+    TEST_CHECK(ctx.zones[1].setpoint_c > 1100.0f && ctx.zones[1].setpoint_c < 1200.0f, "an invalid reading (fault bit) is not fed to the floor");
+    s_stub_readings[0].fault_status = 0;
+    /* J7 zone (zone 1) is included through the J7 value */
+    s2_cool_floor_reset();
+    s_stub_tmask[1] = THERMO_MASK_SAFETY_TC;
+    s_stub_j7_c = 1210.0f;
+    s_stub_j7_ok = true;
+    s2c_frame(&link, &ctx, 1200.0f, 1000.0f, 0.0f, 1000.0f); /* converged: reference frame */
+    s_stub_j7_c = 1209.0f;
+    s2c_frame(&link, &ctx, 30.0f, 1000.0f, 0.0f, 1000.0f);
+    TEST_CHECK(fabsf(ctx.zones[0].setpoint_c - 1204.0f) < 0.01f, "the J7 zone value (1209) is the hottest and sets the floor");
+    s_stub_j7_ok = false;
+    s_stub_tmask[1] = 0;
+    s_stub_exec_state = PROFILE_EXEC_IDLE;
+    s_stub_target = 1200.0f;
+    s_stub_zones_active = false;
+    s2_cool_floor_reset();
 }
 
 static void test_context_zone_blocks_a4_b4(void)
@@ -4690,6 +4775,7 @@ int main(void)
     test_apply_status_v3_active_slot();
     test_context_zone_blocks_a4_b4();
     test_context_zone_setpoint_is_own_wp6b();
+    test_context_s2_cool_floor_wiring();
     test_context_zone_blocks_review_lows();
     test_safety_tc_is_separate_physical_sensor_predicate();
     test_apply_status_temp_valid_flag_is_sole_authority();

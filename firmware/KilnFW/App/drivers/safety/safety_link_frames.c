@@ -103,6 +103,7 @@
 #include "zones_config_accessors.h" /* zones_config_get_thermo_mask() */
 #include "zones_config_json.h"      /* THERMO_MASK_SAFETY_TC */
 #include "heat_enable.h"
+#include "s2_cool_floor.h"
 #include "danger_mode.h"
 #include "heat_owner_active_decide.h"
 
@@ -600,6 +601,11 @@ void safety_build_and_send_context(SafetyLinkClass *link)
 
     bool any_zone_faulted = (pstat->state == PROFILE_EXEC_FAULTED);
     bool heat_requested = false;
+    /* S2-COOL: the readings of the ACTIVE zones feed s2_cool_floor (a J7 zone through the J7 value the ESP already reads). This
+     * is not exactly what the Pico's S2 judges: the Pico also counts inactive working zones and its own J7 when J7 is not a
+     * zone. The difference can only cause a false S2 trip if an INACTIVE zone (or such a J7) is the hottest and climbs 70 C or
+     * more over the floor during a cool; the floor never lowers the threshold for anything else. */
+    s2_cool_floor_begin_frame();
 
     /* LOW-1: without a thermo bus there is still a zone config; send its zones (MEASURED_VALID clear) so a v19 Pico
      * keeps the per-zone RELAY_ON it needs for S14/S15. */
@@ -748,6 +754,15 @@ void safety_build_and_send_context(SafetyLinkClass *link)
             const float floor_c = pstat->target_c + pstat->zones[i].trim_applied_c;
             const float own_c = pstat->zones[i].own_setpoint_c;
             z->setpoint_c = (own_c > floor_c) ? own_c : floor_c;
+            if (measured_valid) {
+                s2_cool_floor_note(i, z->measured_c);
+            } else if (zone_safety_tc) {
+                bool j7_ok = false;
+                const float j7_c = thermo_zone_raw_with_j7(readings, reading_count, THERMO_MASK_SAFETY_TC, &j7_ok);
+                if (j7_ok) {
+                    s2_cool_floor_note(i, j7_c);
+                }
+            }
         } else {
             z->setpoint_c = NAN;
         }
@@ -765,6 +780,30 @@ void safety_build_and_send_context(SafetyLinkClass *link)
         if (zone_faulted) {
             z->flags |= KILNLINK_ZONE_FLAG_GUARD_TRIPPED;
             any_zone_faulted = true;
+        }
+    }
+
+    /* S2-COOL (s2_cool_floor.h): while the live target fell far below the hottest reading (a free cool, or a zone lagging a
+     * programmed cool) the Pico's S2 would read the fall of the target as an overshoot. Raise the sent setpoint to the trailing
+     * minimum of the zones' readings, so S2 only fires on a real RISE above it. Capped at the zone's own ceiling. Touches only
+     * ctx.zones[].setpoint_c, never the executor or guard setpoints. */
+    {
+        const bool s2_run = (pstat->state == PROFILE_EXEC_RUNNING || pstat->state == PROFILE_EXEC_PAUSED);
+        const float s2_floor = s2_cool_floor_update(s2_run, pstat->total_elapsed_s, pstat->target_c, ZONE_MAX_TEMP_C_MAX, S2_COOL_RISE_DROP_C);
+        if (isfinite(s2_floor)) {
+            for (uint8_t i = 0; i < zone_count; i++) {
+                if (!pstat->zones[i].active) {
+                    continue;
+                }
+                float cap_c = zones_config_peek_slot_max_temp_c(i);
+                if (!(cap_c > 0.0f)) {
+                    cap_c = ZONE_MAX_TEMP_C_MAX;
+                }
+                const float f = (s2_floor < cap_c) ? s2_floor : cap_c;
+                if (f > ctx.zones[i].setpoint_c) {
+                    ctx.zones[i].setpoint_c = f;
+                }
+            }
         }
     }
 
