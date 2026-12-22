@@ -477,4 +477,29 @@ void run_test_heater_output(void)
         r = heater_output_duty(&s, &cfg, 7.5f, 0);
         TEST_CHECK(r == true && s.on_ms_this_window == 60000, "finite over-range duty still clamps to a full window");
     }
+
+    /* Max allowed window (ZONE_HEATER_WINDOW_MS_MAX = 600000): delivered on-time must track duty,
+     * unphased and phased (the executor's multi-zone stagger). Phased: the first truncated window
+     * is OFF by design, so count only after one full window has passed. */
+    {
+        const float duties[3] = {0.05f, 0.5f, 0.95f};
+        for (int phased = 0; phased < 2; phased++) {
+            for (int d = 0; d < 3; d++) {
+                heater_output_state_t s = {0};
+                heater_output_cfg_t cfg = {.window_ms = 600000, .min_on_ms = 10000, .min_off_ms = 10000};
+                heater_output_reset(&s);
+                if (phased) heater_output_seed_phase(&s, cfg.window_ms, 300000);
+                uint32_t first_on = 0, on_ticks = 0, total = 0, t = 0;
+                bool seen = false;
+                for (; t < 600000u * 7u; t += 1000u) {
+                    bool r = heater_output_duty(&s, &cfg, duties[d], 1000);
+                    if (r && !seen) { seen = true; first_on = t; }
+                    if (t >= 600000u) { total++; if (r) on_ticks++; }
+                }
+                float frac = (float)on_ticks / (float)total;
+                TEST_CHECK(seen && first_on <= 600000u, "600 s window: first heater pulse within one window of start");
+                TEST_CHECK(fabsf(frac - duties[d]) <= 0.02f, "600 s window: delivered on-time fraction within 2 pct of duty");
+            }
+        }
+    }
 }
