@@ -1248,6 +1248,19 @@ void exec_guard_wire(const s_exec_state_t *ex, uint8_t zi, bool ramp_assist_on, 
     out->g1_defer_wait = arrival_waiting || (rel && ex->dwelling);
 }
 
+/* rtclosed: the number of zones in the weak-zone rule's cone set (ride-through zones are already masked out of it). noinline: its own scalar frame. */
+#if defined(_MSC_VER)
+#define WZR_NOINLINE
+#else
+#define WZR_NOINLINE __attribute__((noinline))
+#endif
+static WZR_NOINLINE uint8_t wzr_working_count(const bool *participates)
+{
+    uint8_t n = 0;
+    for (uint8_t zi = 0; zi < WZR_MAX_ZONES; zi++) if (participates[zi]) n++;
+    return n;
+}
+
 void weak_release_exec_tick(s_exec_state_t *ex, const bool *sensor_ok, bool *lock_ok, uint8_t *lagging, bool stretch_on,
                             uint16_t stretch_max_pct, float dt_s)
 {
@@ -1358,7 +1371,7 @@ void weak_release_exec_tick(s_exec_state_t *ex, const bool *sensor_ok, bool *loc
     /* An end that cannot act (autotune run, a zone riding through) is not committed either: nothing is released, nothing is counted, the dashboard says nothing. */
     /* rtclosed (owner 2026-12-22 no ride-through cap): the lead cap and the equal-miss end keep running while a zone rides through, judged on the working zones only (the
      * ride-through zones are masked out of the cone set above). With fewer than two working zones there is no lead and laggard to compare: the rule stays off then. */
-    if ((why == WZR_EQUAL_MISS || why == WZR_BACKSTOP) && (ex->at_run || (ridethru_mask() != 0 && ridethru_working_count(s_wzr_fc.participates) < 2u))) return;
+    if ((why == WZR_EQUAL_MISS || why == WZR_BACKSTOP) && (ex->at_run || (ridethru_mask() != 0 && wzr_working_count(s_wzr_fc.participates) < 2u))) return;
     wzr_commit(&ex->wzr, why, wmask, din.e, din.s, din.e_valid, din.s_valid);
     for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
         if (cand & (1u << zi)) ex->zones[zi].weak_released = true; /* no finish-short latch here: it forms through the stall + duty + corroboration rule */

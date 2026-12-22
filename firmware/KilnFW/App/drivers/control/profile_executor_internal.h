@@ -2155,7 +2155,6 @@ void ridethru_recovery_tick(const bool *sensor_ok, float dt_s);
 /* Drops ride-through zones from the ramp-lock result (their dead reading must not hold the schedule). */
 void ridethru_filter_lock(bool *lock_ok, uint8_t *lagging);
 uint8_t ridethru_mask(void);
-uint8_t ridethru_working_count(const bool *participates); /* rtclosed: how many zones of a cone-set mask (WZR_MAX_ZONES entries) are in it */
 /* The tick's per-zone guard gate: false (no guard runs) for a TC-less on/off zone or a ride-through zone (its guards 1-4, 6-8 need the dead TC).
  * The tick calls thermal_guard_tick() only when this is true. Seam for the host test. */
 bool ridethru_guards_run(const zone_runtime_t *z, bool tc_less_onoff);
