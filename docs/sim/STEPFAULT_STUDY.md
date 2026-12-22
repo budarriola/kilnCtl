@@ -309,6 +309,59 @@ Recommendation Q3: accept the gate (it is the EA-02 intent: do not count the hol
 gate time, or let the gate credit the planned dwell time of the next segment. If the owner wants hold-0 rows to land on the plan cone, the cheapest knob is the 3 C band for hold-0 vertices (a hold-0 dwell exists only to
 make the segment change event-driven). No firmware change made here.
 
+## Result: the two notices built (2026-12-22, tcstep and the no-model start warning)
+
+Both are notices, never a fault or a stop. Data: `docs/sim/data/tcstep_*.csv`, runner `tcstep_study.py`, tables `tcstep_report.py`. Same six plants, profiles and 600 C injection point as Q1; guards unchanged.
+
+### What was built
+- tcstep (executor, `profile_executor_ridethru.c tcstep_tick`, per-zone state in `zone_runtime_t`): per zone, every 10 s the reading is compared with the sample before. A change of 25 C or more is a candidate when the
+  sample before it was smooth (it moved 10 C or less; a fall or rise already under way is a fast excursion, not a step). The candidate latches a per-zone notice for the rest of the firing when, for the next six samples (60 s), the
+  reading stays on the same side of where the pre-jump trend would be, at least 15 C away, and its offset stays between 0.5 and 1.5 times the offset at the jump (the plant answers a step: a high step makes the PID cut the heat and the
+  true temperature falls about 4 C per 10 s at 1200 C, so the offset may shrink by half). A spike or excursion that fails this goes to a suppress state in which the return itself is not a candidate (up to 10 minutes, ended
+  as soon as the reading is back within 15 C of the old trend). Readings only count in a RUNNING firing; an invalid or open reading, a ride-through zone, a pause or an autotune run restarts the sampling (they have their own notes); a reading held by the
+  15 s dropout hold only pauses it (without that, the hold hid the start of every step of 50 C or less: 0 of 48 rows at first). The setpoint is never an input.
+- Output: `/api/profile_exec` `tc_step`, per zone the signed size in C (0 none), present only when a zone has one; kept after the run ends until the next start, like the other advice notes; one log line when it latches.
+  Main page run card text, the size converted as a DIFFERENCE (x 9/5 in F, no +32): "Zone N: reading jumped by -60 °C; check the thermocouple. The firing continues." No LCD line: no existing LCD notice line carries the dropout, current-drift or no-current notes either, and a new one would not fit 320x480 without scrolling. No firing-event log exists for notices; the firing log line above is the record.
+- Start warning (page side, no httpd or C change): the Start button opens its confirm popup (same one as the feasibility notice, the "Start firing anyway" button still starts) with
+  "Zone N has no heating model; run autotune for best results." for each zone of the profile that is a heater zone in PID or PID_FUZZY mode, has gains, and has no stored model with K, tau and dead time all above 0 (the executor's own feed-forward test).
+  A zone without gains keeps the start refusal; a missing loss model alone is not checked (Q2: no effect); the autotune start never goes through the Start button, so it never shows it. It is computed from `/api/zones` and the profile's `zone_mask` that the page already holds.
+
+### Measured (sim_realexec, real executor, 1296 step runs + 48 no-fault + 64 weak-Top + 324 spikes + 54 lid-style falls + 162 hold steps)
+False notices: 0 of 48 no-fault firings, 0 of 64 weak-Top firings (2 and 50 of those end in a trip, judged up to it), 0 notices on any zone other than the stepped one.
+
+| step C | zone | rows | notice | ride-through entered (own note) | neither | median s after the step |
+|---|---|---|---|---|---|---|
+| +50 / +60 / +75 / +100 | bottom, middle (J7), top | 48 each | 48 each | 0 | 0 | 64 to 66 |
+| -50 | bottom, middle (J7) | 48 each | 48 each | 0 | 0 | 66, 68 |
+| -50 | top | 48 | 47 | 1 | 0 | 67 |
+| -60 / -75 / -100 / -200 | bottom, top | 48 each | 0 | 48 each | 0 | (the existing drop check, about 20 s) |
+| -60 / -75 / -100 / -200 | middle (J7) | 48 each | 48 each | 0 | 0 | 80 (15 s dropout hold, then the 60 s) |
+
+Totals: 911 notices, 385 ride-through entries (which carry their own "reading dropped" note), 0 silent: every step of every size on every zone is announced one way or the other (before: nothing saw +50, +60 or +75, 0 of 414 rows, and the J7 zone never rides through, 0 of 92 at -100 and -200).
+Latch time 61 to 84 s after the step (10 s sample phase + 60 s persistence, +15 s on a fall the hold bridged). Reported size within 8 C of the injected step (median 1 C).
+
+| case (6 plants x 3 profiles x 3 zones) | rows | notices |
+|---|---|---|
+| spike of +80 or -80 C for 2 s | 54 + 54 | 0 |
+| spike for 30 s | 54 + 54 | 0 |
+| spike for 50 s | 54 + 54 | 0 |
+| lid-open style fall, -80 C in 20 s, linear recovery over 5 min | 54 | 0 |
+| step in the peak hold (8 C under the profile's own peak): -40 C | 54 | 54 |
+| step in the peak hold: -60 C | 54 | 31 (the other 23 rode through, 2 of them ended FAULT later) |
+| step in the peak hold: +60 C | 54 | 34 (18 end FAULT within 1 to 2 s: the step puts the reading over the ceiling, 2 end at the hold end less than 70 s later) |
+
+What the lid case does: a fast fall that a sample lands in the middle of is not a step (the sample before it already moved more than 10 C), and one it lands cleanly on does not stay within 0.5 to 1.5 times its first offset while the fall continues, so
+nothing latches at any phase of the sampling (the unit test runs 10 phases). A fall that is complete within one 10 s sample and recovers over 5 minutes WOULD latch (the offset shrinks about 16 C of 80 C in 60 s, inside the 0.5 band); that is a reading that fell 80 C in under 10 s,
+which is what a thermocouple fault looks like, not a lid, and the note is advice only.
+Two earlier persistence rules were measured and replaced: offsets within 15 C of the jump offset latched 1 of 54 lid rows (a sample pair that landed mid-fall, size -22), and all offsets within 12 C of each other left the lid at 0 of 54 but saw only 23 of 54 hold steps of +60 C (the plant's own cooling moves the offset 24 C in 60 s); the final rule above gives 0 of 54 and 34 of 54 (the other 20 end within 18 s).
+
+### Limits
+- Under 25 C, or a drift that arrives over several samples, is not seen (nor is it a step).
+- A zone in ride-through, or a step right at a hold-bridged dropout that does not stay, is not reported by this note.
+- It says the reading moved and stayed, not that it is wrong. A step the kiln really made (a door that was left open and stays open) also latches.
+- Ware results of the steps are unchanged (this is a notice); the ride-through duty copy is RTCLOSED_STUDY's.
+- Budgets (executor stack 3440/3440, httpd, .dram0): not measured here (no target build); `tcstep_tick` is a leaf-like noinline function with scalar locals plus one log call, the web change is page-only, and the JSON adds at most about 40 B to a document that has 256 B of margin at the real worst case (checked by the host test).
+
 ## Not verified
 - Profile indices 18 to 23 (built-ins) were not run; the matrix substitutes 5 profiles of the available 0 to 17.
 - Guard 8 was not run inside the executor (the stub has it off); its rows are an offline replay of the production rule on the 10 s readings. The witness-cone gross check was not measured.
