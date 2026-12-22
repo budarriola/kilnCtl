@@ -88,6 +88,7 @@ vm.runInContext([fn(ZONES, 'tcSuspectBannerHtml'), fn(ZONES, 'tcSuspectChecked')
   ctx.zoneName = (zi) => ctx.window.kcEscapeHtml(zi === 1 ? 'Top <b>' : (zi === 2 ? 'Own <i>' : 'Zone ' + (zi + 1))); /* the real zoneName() escapes its output */
   ctx.window.kcEscapeHtml = (t) => String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
   assert(ctx.rideThroughNoteHtml({ zone: 2, rt: 0 }) === '', 'decision 71: no note for a zone that is not riding through');
+  assert(ctx.rideThroughNoteHtml({ zone: 2, rt: 1, rtf: 1, faulted: true }) === '', 'no ride-through note next to a FAULTED zone');
   assert(ctx.rideThroughNoteHtml({ zone: 2, rt: 1, rtf: 1 }).indexOf('following Top &lt;b&gt;') !== -1, 'decision 71: the note names the followed zone, escaped');
   assert(ctx.rideThroughNoteHtml({ zone: 2, rt: 1, rtf: 1 }).indexOf('Own &lt;i&gt;:') !== -1, 'decision 71: the failed zone name is escaped too');
   assert(ctx.rideThroughNoteHtml({ zone: 2, rt: 2, rtf: -1 }).indexOf('heat off (no model)') !== -1, 'decision 71: heat off note');

@@ -132,12 +132,12 @@ bool ridethru_try_enter(uint8_t zi)
     /* Keep the last commanded duty as the starting point of the bumpless return. */
     z->rt_last_duty = isfinite(z->duty) ? z->duty : 0.0f;
     if (j7_zone) {
-        ESP_LOGW(PE_TAG, "zone %u: the safety board's thermocouple is lost; the firing continues on the other thermocouples for at most 15 minutes in total; fix the connector before the next firing", (unsigned)zi + 1u);
+        ESP_LOGW(PE_TAG, "zone %u: the safety board's thermocouple is lost; the firing continues on the other thermocouples; fix the connector before the next firing", (unsigned)zi + 1u);
     } else if (!heater) {
         ESP_LOGW(PE_TAG, "zone %u thermocouple failed; reading marked invalid, firing continues (no heat effect)", (unsigned)zi + 1u);
     } else {
         ESP_LOGW(PE_TAG, "zone %u thermocouple failed; riding through on the other zones' thermocouples%s", (unsigned)zi + 1u,
-                 z->rt_latched ? " (flapping: stays in ride-through until the 15 min total limit)" : "");
+                 z->rt_latched ? " (flapping: stays in ride-through for the rest of the firing)" : "");
     }
     return true;
 }

@@ -12706,10 +12706,10 @@ static void test_j7ride_tcdrop_hold_interaction(void)
  * NOT driven: thermal_guard_tick (guard 6's debounce is emulated as three consecutive bad reads), the PID/feed-forward tick of the working zones
  * (their duties are fixed inputs), apply_relay / the heater windows, the load cap, and the Pico's code (no loop with both CPUs exists).
  * All long-ride-through durations are in the one table below (J7D_*). owner 2026-12-22: no time cap on ride-through (rtlimit removed);
- * J7D_LIMIT_DROP_S is a 1800 s drop that must also never fault. */
+ * J7D_LONG_DROP_S is a 1800 s drop that must also never fault. */
 static const unsigned J7D_DROP_S[] = { 5u, 20u, 60u, 300u, 600u }; /* single drops that never fault; > 14 s is past the 15 s reading hold */
-static const unsigned J7D_LIMIT_DROP_S = 1800u; /* a single long drop: still no fault */
-static const unsigned J7D_FOUR_DROPS_N = 4u;  /* separate drops in one firing: the fourth latches (until the summed limit) */
+static const unsigned J7D_LONG_DROP_S = 1800u; /* a single long drop: still no fault */
+static const unsigned J7D_FOUR_DROPS_N = 4u;  /* separate drops in one firing: the fourth latches for the rest of the firing */
 static const unsigned J7D_FOUR_DROP_S = 20u;  /* each of the four */
 static const unsigned J7D_RECOVER_GAP_S = 45u; /* healthy time between the four drops (debounce is 30 s) */
 typedef struct {
@@ -12851,7 +12851,7 @@ static void test_j7drop_long_drop_never_faults(void)
         j7d_run(&d, 10, true);
         j7d_run(&d, 800, false);
         TEST_CHECK(!d.fault_seen && s_exec.state == PROFILE_EXEC_RUNNING && s_exec.zones[1].rt_active, "j7drop 800 s: still riding through, no fault");
-        j7d_run(&d, J7D_LIMIT_DROP_S - 800u, false);
+        j7d_run(&d, J7D_LONG_DROP_S - 800u, false);
         TEST_CHECK(!d.fault_seen && !d.escalated_true && s_exec.state == PROFILE_EXEC_RUNNING && s_exec.zones[1].rt_active, "j7drop 1800 s: still riding through, no fault");
         j7d_cleanup();
     }
@@ -19675,7 +19675,7 @@ static void rtnocap_run_s(int seconds, const bool *ok, uint8_t zi)
 
 static void test_rtnocap_long_ride_through_never_faults(void)
 {
-    TEST_SECTION("rtnocap -- a zone's thermocouple dead for 2 h while another works: rides through on the neighbour with the model ratio, no fault; all dead still stops");
+    TEST_SECTION("rtnocap -- a zone's thermocouple dead for 2 h while another works: rides through on the neighbour with the model ratio, no fault (the all-TCs-dead stop is pinned in test_d71_ridethru_enter_follow_and_last_tc_lost)");
     bool bad[MAX31856_CHANNEL_COUNT];
     for (int i = 0; i < MAX31856_CHANNEL_COUNT; i++) bad[i] = (i != 1);
     rt_setup_three_zones();
@@ -19696,6 +19696,40 @@ static void test_rtnocap_long_ride_through_never_faults(void)
         TEST_CHECK((stt.zones[1].ridethru & 8u) == 0u && (stt.zones[1].ridethru & 3u) == 1u, "status: following form, no limit bit");
     }
     /* the other stops are unchanged: no zone TC left = global fault is pinned at "no zone TC left: FAULTED" above */
+    reset_relay_claim_test_state();
+}
+
+static void test_rtnocap_cascade_and_pause(void)
+{
+    TEST_SECTION("rtnocap -- cascade: zone 1 follows zone 2, zone 2 dies, both re-follow zone 3; zone 3 dies, FAULTED; pause keeps ride-through");
+    bool bad[MAX31856_CHANNEL_COUNT];
+    for (int i = 0; i < MAX31856_CHANNEL_COUNT; i++) bad[i] = false;
+    rt_setup_three_zones();
+    s_exec.zones[1].actual_valid = true;
+    s_exec.zones[1].actual_c = 590.0f;
+    s_exec.zones[1].duty = 0.40f;
+    s_exec.zones[2].duty = 0.40f;
+    s_exec.zones[0].actual_valid = false;
+    s_exec.zones[0].actual_c = NAN;
+    TEST_CHECK(!escalate_guard_trip(0, THERMAL_GUARD_TRIP_SENSOR_INVALID, "x") && s_exec.zones[0].rt_active, "zone 1 rides through");
+    bool want[MAX31856_CHANNEL_COUNT] = {0};
+    ridethru_pass1(want, 1000u);
+    TEST_CHECK(s_exec.zones[0].rt_follow == 1, "zone 1 follows zone 2 (nearest)");
+    s_exec.state = PROFILE_EXEC_PAUSED;
+    for (int i = 0; i < 100; i++) ridethru_recovery_tick(bad, 1.0f);
+    s_exec.state = PROFILE_EXEC_RUNNING;
+    TEST_CHECK(s_exec.zones[0].rt_active && s_exec.state == PROFILE_EXEC_RUNNING, "pause then resume: ride-through still active, no fault");
+    s_exec.zones[1].actual_valid = false;
+    s_exec.zones[1].actual_c = NAN;
+    TEST_CHECK(!escalate_guard_trip(1, THERMAL_GUARD_TRIP_SENSOR_INVALID, "x") && s_exec.state == PROFILE_EXEC_RUNNING, "second zone lost, one TC left: continues");
+    ridethru_pass1(want, 1000u);
+    TEST_CHECK(s_exec.zones[0].rt_follow == 2 && s_exec.zones[1].rt_follow == 2, "both ride-through zones now follow zone 3");
+    TEST_CHECK_NEAR(s_exec.zones[0].duty, 0.40 * s_exec.zones[0].rt_ratio, 1e-4, "zone 1 duty = neighbour duty x new ratio");
+    TEST_CHECK_NEAR(s_exec.zones[1].duty, 0.40 * s_exec.zones[1].rt_ratio, 1e-4, "zone 2 duty = neighbour duty x new ratio");
+    TEST_CHECK_NEAR(s_exec.zones[1].rt_ratio, 1.25, 1e-4, "zone 2 ratio against zone 3 is the model ratio 1.25");
+    s_exec.zones[2].actual_valid = false;
+    s_exec.zones[2].actual_c = NAN;
+    TEST_CHECK(escalate_guard_trip(2, THERMAL_GUARD_TRIP_SENSOR_INVALID, "x") && s_exec.state == PROFILE_EXEC_FAULTED, "last thermocouple lost: FAULTED");
     reset_relay_claim_test_state();
 }
 
@@ -22105,6 +22139,7 @@ void run_test_profile_executor_prestart(void)
     test_tcdrop_delta_sources();
     test_d71_review_fixes();
     test_rtnocap_long_ride_through_never_faults();
+    test_rtnocap_cascade_and_pause();
     test_d71_review2_fixes();
     test_configured_progress_band_c_reaches_zone_guard_cfg();
     test_warm_start_mid_ramp_entry_never_below_current();

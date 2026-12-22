@@ -3935,7 +3935,7 @@ function updateProfileFeasIcon() {
 /* Decision 71: a zone whose thermocouple failed while another still works keeps firing on a neighbour's duty (rt 1) or with heat off (rt 2);
    zoneName() output is already escaped. */
 function rideThroughNoteHtml(z) {
-  if (!z || !z.rt) return '';
+  if (!z || !z.rt || z.faulted) return ''; /* a faulted zone shows its fault text, not a ride-through note */
   var who = zoneName(z.zone); /* already escaped */
   var txt = z.rtj7
     ? "the safety board's thermocouple (J7) is lost; the firing continues on the other thermocouples; fix the connector before the next firing"
