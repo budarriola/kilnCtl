@@ -2582,6 +2582,7 @@ void executor_task_entry(void *arg)
             /* rtct: forced CT window for a ride-through zone (no per-zone CT evidence = no window, nothing changes) */
             (void)ridethru_window_apply(z, zones_config_zone_is_tc_less_onoff(zi), s_exec.state == PROFILE_EXEC_RUNNING, s_exec.state == PROFILE_EXEC_PAUSED, heat_blocked_for_guards, &gin, &want_relay_on[zi],
                                         relay_on_before_tick[zi], cycles_before_tick[zi]);
+            tcstep_tick(zi, raw_c[zi], sensor_ok[zi], dt_s); /* tcstep: persisting reading-step notice, advice only */
             if (ridethru_maxtemp_tick(zi, raw_c[zi], sensor_ok[zi])) {
                 run_faulted_this_tick = true; /* decision 71 MED-5 */
             }

@@ -2582,7 +2582,7 @@ function holdStartedHotHtml(st) {
 function renderExec(st) {
   lastExecStData = st;
   renderWitnessIcon(st);
-  rcCtMask = st ? (st.ct_drift | 0) : 0; rcCtMeans = st && st.ct_drift_a ? st.ct_drift_a : null; rcTcdN = st && st.tc_drops ? st.tc_drops : null; rcTcdS = st && st.tc_drop_s ? st.tc_drop_s : null; rcTcdF = st ? (st.tc_fall | 0) : 0; rcCtNone = st ? (st.ct_none | 0) : 0; runCardRender();
+  rcCtMask = st ? (st.ct_drift | 0) : 0; rcCtMeans = st && st.ct_drift_a ? st.ct_drift_a : null; rcTcdN = st && st.tc_drops ? st.tc_drops : null; rcTcdS = st && st.tc_drop_s ? st.tc_drop_s : null; rcTcdF = st ? (st.tc_fall | 0) : 0; rcCtNone = st ? (st.ct_none | 0) : 0; rcTcStep = st && st.tc_step ? st.tc_step : null; runCardRender();
   const card = document.getElementById('execCard');
   const picker = document.getElementById('runPicker');
   // #kilnConfigIndicator is read-only (no action to invite refusal of, see
@@ -3248,9 +3248,35 @@ function openFeasInfoPopup() {
 // when the selected profile has a non-OK verdict. onProceed only runs if the
 // operator clicks "Start firing anyway" -- Cancel (or the popup's Close-
 // equivalent) leaves proceedToStart() uncalled, so no POST goes out.
-function openFeasStartPopup(name, summary, onProceed) {
+// tcstep / start warning (STEPFAULT_STUDY Q2): a heater zone of the profile that has PID constants but no stored heating (feed-forward) model fires late in some
+// firings (late guard 1 faults, up to +2.2 h). A WARNING only (the start is never refused); a missing loss model alone does not matter and is not checked.
+// Client-side over GET /api/zones, like the configured-limit warning; the autotune start never goes through the Start button, so it never shows it.
+// Same validity as the executor's feed-forward switch (profile_executor_feedforward.c): model K, tau and dead time all above 0.
+function computeNoModelZones(zones, profileData) {
+  var out = [];
+  var zoneMask = profileData ? (profileData.zone_mask | 0) : 0;
+  for (var zi = 0; zi < 8; zi++) {
+    if (!(zoneMask & (1 << zi))) continue;
+    var z = zones && zones[zi];
+    if (!z || (z.zone_type | 0) !== 0) continue;                   // on/off zone: no loop
+    if (z.control_mode !== 2 && z.control_mode !== 3) continue;     // PID / PID_FUZZY only
+    if (!(z.pid_kp > 0 || z.pid_ki > 0)) continue;                  // no gains: the start refuses it with its own message
+    if (z.model_k_dc > 0 && z.model_tau_s > 0 && z.model_dead_time_s > 0) continue;
+    out.push(zi);
+  }
+  return out;
+}
+function noModelBodyHtml(list) {
+  var html = '';
+  (list || []).forEach(function (zi) {
+    html += '<p class="warn">Zone ' + (zonesCache.zones[zi] && zonesCache.zones[zi].name ? zoneName(zi) : String(zi + 1)) + ' has no heating model; run autotune for best results.</p>';
+  });
+  return html;
+}
+
+function openFeasStartPopup(name, summary, onProceed, extraHtml) {
   var box = document.getElementById('feasPopupBox');
-  box.innerHTML = '<h3>Start "' + window.kcEscapeHtml(name) + '" anyway?</h3>' + feasBodyHtml(summary) +
+  box.innerHTML = '<h3>Start "' + window.kcEscapeHtml(name) + '" anyway?</h3>' + (summary ? feasBodyHtml(summary) : '') + (extraHtml || '') +
     '<div class="btnrow"><button type="button" id="feasPopupCancelBtn">Cancel</button>' +
     '<button type="button" id="feasPopupProceedBtn" class="primary">Start firing anyway</button></div>';
   document.getElementById('feasPopupOverlay').removeAttribute('hidden');
@@ -4020,8 +4046,9 @@ document.getElementById('runBtn').addEventListener('click', function () {
   const startName = profileTitleById[id] || ('profile ' + id);
   fetchProfileFeas(id).then(function (data) {
     var summary = feasSummarize(data);
-    if (summary) {
-      openFeasStartPopup(startName, summary, function () { proceedToStart(id, startName); });
+    var noModel = noModelBodyHtml(computeNoModelZones(zonesCache.zones || [], data));
+    if (summary || noModel) {
+      openFeasStartPopup(startName, summary, function () { proceedToStart(id, startName); }, noModel);
     } else {
       proceedToStart(id, startName);
     }
@@ -4760,6 +4787,21 @@ function tcDropLine(counts, longest, names, fallMask) {
 // G12: /api/profile_exec "ct_none" (present only when non-zero): bit zi = zone zi's relay is on but its own CT shows no current; bit 7 = every zone with a usable CT
 // shows it (the main contactor or the supply). Advice only; kept after the run ends until the next start. Returns escaped HTML (zoneName() escapes).
 var rcCtNone = 0;
+// tcstep: /api/profile_exec "tc_step" (present only when non-zero): per zone the signed size, in C, of a thermocouple reading step that persisted for a minute this firing
+// (one that returns, such as a lid opening, is not reported). Advice only; kept after the run ends until the next start. The size is a DIFFERENCE, so it converts with
+// the delta rule (x 9/5 in F, no +32). Returns escaped HTML (zoneName() escapes).
+var rcTcStep = null;
+function tcStepLine(steps, zones) {
+  var parts = [];
+  for (var zi = 0; steps && zi < steps.length; zi++) {
+    var c = steps[zi] | 0;
+    if (!c) continue;
+    var who = 'Zone ' + (zones && zones[zi] && zones[zi].name ? zoneName(zi) : String(zi + 1));
+    var v = window.kcUnit.toDisplay(Math.abs(c), 'delta');
+    parts.push(who + ': reading jumped by ' + (c < 0 ? '-' : '+') + Math.round(v) + ' ' + window.kcUnit.label() + '; check the thermocouple. The firing continues.');
+  }
+  return parts.join(' ');
+}
 function ctNoneLine(mask, zones) {
   if (!mask) return '';
   if (mask & 128) return (mask & 64) ? 'No zone draws current: the emergency stop is pressed, which is the likely cause. Otherwise check the main contactor and the supply.' : 'No zone draws current: check the main contactor and the supply.';
@@ -4779,6 +4821,8 @@ function runCardRender() {
   var ctd = ctDriftLine(rcCtMask, rcCtMeans, typeof zonesCache !== 'undefined' ? zonesCache.zones : null);
   var tcd = tcDropLine(rcTcdN, rcTcdS, typeof zonesCache !== 'undefined' ? zonesCache.zones : null, rcTcdF);
   if (tcd) ctd = ctd ? ctd + ' ' + tcd : tcd;
+  var tcs = tcStepLine(rcTcStep, typeof zonesCache !== 'undefined' ? zonesCache.zones : null);
+  if (tcs) ctd = ctd ? ctd + ' ' + tcs : tcs;
   var ctel = document.getElementById('runCardCtDrift');
   ctel.innerHTML = ctd; ctel.hidden = !ctd;
   if (m.active) rcNoticeShown = true; else if (rcNoticeShown) { rcNotice = ''; rcNoticeShown = false; }

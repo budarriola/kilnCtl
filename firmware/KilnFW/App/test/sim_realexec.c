@@ -162,7 +162,7 @@ static void usage(void)
            "  or RX_ROW = c6h10 | c6h0 | brtf6slow | brtf6nom | dead600 | tcstep600 (phase 1 rows: fixed gains RX_KP, RX_TI_S, no model)\n"
            "  RX_FAULT = dead | tcstep | open | frozen | weld | detached | k4 | weak | nstuck | slide | pulled (open: RX_FAULT_DUR=<s>, default permanent; weak: RX_FAULT_FRAC=<f>; slide: RX_SLIDE_CPM=<C/min>; nstuck: RX_STUCK_BELOW_C=<C>; RX_FAULT_HOLD=1 injects at the start of the peak hold instead of at RX_FAULT_AT) (top zone, at RX_FAULT_AT true C, default 600); RX_J7=0; RX_WITNESS=1; RX_MAX_H (default 12; 40 with RX_FILE)\n"
            "  RX_TL=<seconds> prints a timeline every N s; RX_QUIET=1 hides the 10 min trace\n"
-           "  study switches (all default off; docs/sim/STEPFAULT_STUDY.md): RX_STEP_C=<C> step size (default -200), RX_TRACE=<csv> 10 s trace, RX_WEAK_FRAC=<f> [RX_WEAK_ZONE], RX_NOMODEL / RX_NOLOSS = zone mask 1|2|4, RX_NORAMP=1 ramp assist off\n");
+           "  study switches (all default off; docs/sim/STEPFAULT_STUDY.md): RX_STEP_C=<C> step size (default -200) [RX_STEP_DUR=<s> spike length, RX_STEP_FALL_S / RX_STEP_REC_S lid-style fall and recovery], RX_TRACE=<csv> 10 s trace, RX_WEAK_FRAC=<f> [RX_WEAK_ZONE], RX_NOMODEL / RX_NOLOSS = zone mask 1|2|4, RX_NORAMP=1 ramp assist off\n");
 }
 
 static const char *rx_guard_name(int g)
@@ -227,6 +227,8 @@ static float s_elem_frac[NZ] = {1.0f, 1.0f, 1.0f};
 static safety_guard_state_t s_pico_st;
 static safety_guard_cfg_t s_pico_cfg;
 static double s_last_cmd_on_t = -1.0e9;
+static double s_step_dur_s, s_step_fall_s, s_step_rec_s; /* tcstep study switches: RX_STEP_DUR / RX_STEP_FALL_S / RX_STEP_REC_S, 0 = off */
+static double s_ts_first_s[NZ]; /* first second each zone's persisting-step notice latched (tcstep), -1 none */
 static bool rx_use_ct(void) { return getenv("RX_NOCT") == NULL; }
 static bool rx_use_pico(void) { return getenv("RX_NOPICO") == NULL; }
 static void rx_configure_ct(int nz, float kiln_max_c)
@@ -478,6 +480,7 @@ static bool rx_fire(const rx_row_t *row, rx_fault_t fault, int fault_zone, float
     double inj_t = -1.0;
     float stuck_c = 0.0f; unsigned rng = 12345u; /* nstuck / pulled study faults: the held value and a deterministic +-0.3 C noise source */
     const float slide_cpm = getenv("RX_SLIDE_CPM") ? (float)atof(getenv("RX_SLIDE_CPM")) : 0.3f;
+    for (int z = 0; z < NZ; z++) s_ts_first_s[z] = -1.0;
     const float step_c = getenv("RX_STEP_C") ? (float)atof(getenv("RX_STEP_C")) : -200.0f;
     FILE *trace = getenv("RX_TRACE") ? fopen(getenv("RX_TRACE"), "wb") : NULL; /* RX_TRACE=<file>: one CSV row per 10 s for offline detector studies (STEPFAULT_STUDY.md); off by default */
     double tr_on[NZ] = {0, 0, 0}, tr_ct[NZ] = {0, 0, 0}, tr_n = 0.0;
@@ -597,7 +600,16 @@ static bool rx_fire(const rx_row_t *row, rx_fault_t fault, int fault_zone, float
         float meas_pico[NZ];
         for (int z = 0; z < nz; z++) {
             meas[z] = sim_max31856_quantize_tc(sim_kiln_reading_c(&s_ps, &s_pc, z));
-            if (fault == RXF_TC_STEP && injected && z == fault_zone) meas[z] += step_c; /* RX_STEP_C=<C> (default -200): the size of the permanent reading step, sign included */
+            if (fault == RXF_TC_STEP && injected && z == fault_zone) {
+                /* RX_STEP_C=<C> (default -200): the size of the reading step, sign included. Permanent by default. Tcstep switches (default off): RX_STEP_DUR=<s> the step ends after that many
+                 * seconds (a spike that returns); RX_STEP_FALL_S=<s> the step arrives linearly over that time instead of at once; RX_STEP_REC_S=<s> after the fall it recovers linearly to 0 over that time (a lid opening). */
+                const double ts = t - inj_t;
+                float off = step_c;
+                if (s_step_fall_s > 0.0 && ts < s_step_fall_s) off = (float)(step_c * (ts / s_step_fall_s));
+                else if (s_step_rec_s > 0.0) off = (float)(step_c * (1.0 - (ts - s_step_fall_s) / s_step_rec_s)), off = (ts - s_step_fall_s) >= s_step_rec_s ? 0.0f : off;
+                else if (s_step_dur_s > 0.0 && ts >= s_step_dur_s) off = 0.0f;
+                meas[z] += off;
+            }
             if (fault == RXF_TC_OPEN && injected && z == fault_zone && t - inj_t < s_flt_dur_s) meas[z] = NAN;
             if (injected && z == fault_zone && (fault == RXF_NSTUCK || fault == RXF_PULLED || fault == RXF_SLIDE)) {
                 rng = rng * 1664525u + 1013904223u;
@@ -646,6 +658,7 @@ static bool rx_fire(const rx_row_t *row, rx_fault_t fault, int fault_zone, float
             if (!hold_noted) { hold_noted = true, o->t_hold_end_s = t; for (int z = 0; z < nz; z++) o->off_end[z] = rx_off(row, hw, z); }
             break;
         }
+        for (int z = 0; z < nz; z++) if (s_exec.zones[z].ts_step_c != 0 && s_ts_first_s[z] < 0.0) { s_ts_first_s[z] = t; printf("TCSTEP zone %d notice at %.0f s (%.2f h), size %d C, %.0f s after the injection\n", z, t, t / 3600.0, (int)s_exec.zones[z].ts_step_c, injected ? t - inj_t : -1.0); }
         for (int z = 0; z < nz; z++) if (s_exec.zones[z].faulted && !zone_seen_fault[z]) { zone_seen_fault[z] = true; rx_note_trip(t, z, (int)s_exec.zones[z].fault_guard, s_exec.zones[z].fault_reason, false); }
         if (s_exec.state == PROFILE_EXEC_FAULTED && !run_fault_noted) {
             run_fault_noted = true; rx_note_trip(t, s_exec.fault_zone, (int)s_exec.fault_guard, s_exec.fault_reason, true);
@@ -825,7 +838,7 @@ static double rx_sc_first_trip_s(bool run_fault, int guard)
 typedef struct { const char *id; bool dead; float ramp_ceiling; double hours; double cone[3]; int guard; double trip_s; } rx_sc_row_t;
 static int rx_selfcheck(void)
 {
-    if (getenv("RX_NOCT") || getenv("RX_NOPICO") || getenv("RX_NODRDY") || getenv("RX_MAX_RAMP") || getenv("RX_NORAMP") || getenv("RX_NOMODEL") || getenv("RX_NOLOSS") || getenv("RX_WEAK_FRAC") || getenv("RX_STEP_C") || getenv("RX_TRACE")) { printf("  FAIL the self-check needs the CT feed, the Pico, the DRDY provider and the default ramp gate\n"); return 1; }
+    if (getenv("RX_NOCT") || getenv("RX_NOPICO") || getenv("RX_NODRDY") || getenv("RX_MAX_RAMP") || getenv("RX_NORAMP") || getenv("RX_NOMODEL") || getenv("RX_NOLOSS") || getenv("RX_WEAK_FRAC") || getenv("RX_STEP_C") || getenv("RX_STEP_DUR") || getenv("RX_STEP_FALL_S") || getenv("RX_STEP_REC_S") || getenv("RX_TRACE")) { printf("  FAIL the self-check needs the CT feed, the Pico, the DRDY provider and the default ramp gate\n"); return 1; }
     _putenv("RX_QUIET=1");
     /* ramp_ceiling: the zone max ramp for the row (the BRTF6 plans carry 316 C/h, over the owner kiln's 300) */
     static const rx_sc_row_t rows[] = {
@@ -941,6 +954,9 @@ int main(void)
     if (fl && !strcmp(fl, "pulled")) f = RXF_PULLED;
     if (fl && strcmp(fl, "dead") && strcmp(fl, "tcstep") && strcmp(fl, "open") && strcmp(fl, "frozen") && strcmp(fl, "weld") && strcmp(fl, "detached") && strcmp(fl, "k4") && strcmp(fl, "weak") && strcmp(fl, "nstuck") && strcmp(fl, "slide") && strcmp(fl, "pulled")) { printf("RX_FAULT: unknown value '%s' (dead | tcstep | open | frozen | weld | detached | k4 | weak | nstuck | slide | pulled)\n", fl); return 2; }
     if (getenv("RX_FAULT_DUR")) s_flt_dur_s = atof(getenv("RX_FAULT_DUR"));
+    if (getenv("RX_STEP_DUR")) s_step_dur_s = atof(getenv("RX_STEP_DUR"));
+    if (getenv("RX_STEP_FALL_S")) s_step_fall_s = atof(getenv("RX_STEP_FALL_S"));
+    if (getenv("RX_STEP_REC_S")) s_step_rec_s = atof(getenv("RX_STEP_REC_S"));
     const float at = getenv("RX_FAULT_AT") ? (float)atof(getenv("RX_FAULT_AT")) : 600.0f;
     rx_out_t o;
     const int fzone = getenv("RX_FAULT_ZONE") ? atoi(getenv("RX_FAULT_ZONE")) : 2;

@@ -12649,6 +12649,211 @@ static void test_tcdrop_status_counters(void)
     thermo_channels_set_j7_provider(NULL);
 }
 
+/* tcstep: the persisting reading-step notice (tcstep_tick, profile_executor_ridethru.c). Feeds one zone's reading at 1 Hz. */
+static void ts_feed(uint8_t zi, int secs, float v)
+{
+    for (int i = 0; i < secs; i++) tcstep_tick(zi, v, true, 1.0f);
+}
+
+static void ts_prime(void)
+{
+    rt_setup_three_zones();
+    for (uint8_t zi = 0; zi < 3; zi++) { s_exec.zones[zi].actual_valid = true; s_exec.zones[zi].tc_held = false; }
+    s_exec.at_run = false;
+}
+
+static void test_tcstep_notice(void)
+{
+    TEST_SECTION("tcstep: a reading step of 25 C or more that stays for 60 s latches a notice (never a fault); a spike that returns, ride-through, a setpoint jump, invalid readings do not");
+    /* a permanent -60 C step */
+    ts_prime();
+    ts_feed(0, 120, 600.0f);
+    TEST_CHECK(s_exec.zones[0].ts_step_c == 0, "flat reading: no notice");
+    ts_feed(0, 55, 540.0f);
+    TEST_CHECK(s_exec.zones[0].ts_step_c == 0, "55 s after the step: not yet (60 s persistence)");
+    ts_feed(0, 40, 540.0f);
+    TEST_CHECK(s_exec.zones[0].ts_step_c >= -62 && s_exec.zones[0].ts_step_c <= -58, "a -60 C step that stays latches about -60");
+    TEST_CHECK(s_exec.state == PROFILE_EXEC_RUNNING && !s_exec.zones[0].faulted && !s_exec.zones[0].rt_active, "the notice is no fault, no stop and no ride-through");
+    ts_feed(0, 200, 600.0f);
+    TEST_CHECK(s_exec.zones[0].ts_step_c != 0, "latched for the rest of the firing even when the reading returns");
+    TEST_CHECK(s_exec.zones[1].ts_step_c == 0 && s_exec.zones[2].ts_step_c == 0, "other zones unaffected");
+    profile_exec_status_t st;
+    memset(&st, 0, sizeof(st));
+    s_exec.lock = xSemaphoreCreateMutex();
+    profile_executor_get_status(&st);
+    TEST_CHECK(st.tc_step_c[0] != 0 && st.tc_step_c[1] == 0, "status carries the per-zone size");
+    ridethru_zone_reset(&s_exec.zones[0]);
+    TEST_CHECK(s_exec.zones[0].ts_step_c == 0 && s_exec.zones[0].ts_state == 0, "the next start clears it");
+    /* the sizes the study listed, both directions, a ramping plant */
+    static const float sizes[] = {50.0f, 60.0f, 75.0f, 100.0f, -50.0f, -60.0f, -75.0f, -100.0f, -200.0f, 30.0f, -30.0f};
+    for (size_t k = 0; k < sizeof sizes / sizeof sizes[0]; k++) {
+        ts_prime();
+        float base = 400.0f;
+        for (int i = 0; i < 100; i++) { base += 0.28f; tcstep_tick(1, base, true, 1.0f); } /* 1000 C/h */
+        for (int i = 0; i < 100; i++) { base += 0.28f; tcstep_tick(1, base + sizes[k], true, 1.0f); }
+        const int v = s_exec.zones[1].ts_step_c;
+        TEST_CHECK(v != 0 && (sizes[k] > 0.0f) == (v > 0) && fabsf((float)v - sizes[k]) <= 6.0f, "a step of the listed size on a 1000 C/h ramp latches its sign and size within 6 C");
+    }
+    /* a spike that returns: 2 s, 30 s and 50 s */
+    static const int spike_s[] = {2, 30, 50};
+    for (size_t k = 0; k < 3; k++) {
+        ts_prime();
+        ts_feed(2, 120, 800.0f);
+        ts_feed(2, spike_s[k], 880.0f);
+        ts_feed(2, 400, 800.0f);
+        TEST_CHECK(s_exec.zones[2].ts_step_c == 0, "a spike that returns does not latch (the return jump is not a candidate either)");
+        ts_feed(2, 100, 740.0f);
+        TEST_CHECK(s_exec.zones[2].ts_step_c != 0, "after the spike, a real step still latches (the detector is not stuck)");
+    }
+    /* a negative spike and a drop-out to ambient that returns */
+    ts_prime();
+    ts_feed(0, 120, 900.0f);
+    ts_feed(0, 40, 25.0f);
+    ts_feed(0, 300, 900.0f);
+    TEST_CHECK(s_exec.zones[0].ts_step_c == 0, "a 40 s fall to ambient that returns does not latch");
+    /* lid-open: -80 C in 20 s, recovering over 5 min, at every phase of the 10 s sampling (a sample pair that lands mid-fall must not read as a step from the mid-fall level) */
+    {
+        bool any = false;
+        for (int ph = 0; ph < 10; ph++) {
+            ts_prime();
+            ts_feed(1, 120 + ph, 900.0f);
+            for (int i = 1; i <= 20; i++) tcstep_tick(1, 900.0f - 80.0f * (float)i / 20.0f, true, 1.0f);
+            for (int i = 1; i <= 300; i++) tcstep_tick(1, 820.0f + 80.0f * (float)i / 300.0f, true, 1.0f);
+            ts_feed(1, 200, 900.0f);
+            any = any || s_exec.zones[1].ts_step_c != 0;
+        }
+        TEST_CHECK(!any, "a lid-style fall of 80 C in 20 s recovering over 5 min does not latch, at any phase of the sampling");
+    }
+    /* a step during the peak hold (flat reading, setpoint constant) */
+    ts_prime();
+    s_exec.dwelling = true;
+    ts_feed(2, 600, 1222.0f);
+    ts_feed(2, 120, 1162.0f);
+    TEST_CHECK(s_exec.zones[2].ts_step_c <= -58 && s_exec.zones[2].ts_step_c >= -62, "a -60 C step during the peak hold latches");
+    /* the plant answers a +60 C step at a 1200 C hold: the PID cuts the heat and the true temperature falls 4 C per 10 s, so the offset shrinks 24 C in the 60 s */
+    ts_prime();
+    ts_feed(2, 600, 1222.0f);
+    for (int i = 0; i < 120; i++) tcstep_tick(2, 1282.0f - 0.4f * (float)i, true, 1.0f);
+    TEST_CHECK(s_exec.zones[2].ts_step_c >= 30 && s_exec.zones[2].ts_step_c <= 62, "a +60 C step whose offset shrinks to about 36 C as the plant cools still latches");
+    s_exec.dwelling = false;
+    /* a setpoint jump changes nothing the detector looks at */
+    ts_prime();
+    ts_feed(0, 100, 500.0f);
+    s_exec.target_c = 900.0f; s_exec.zones[0].effective_target_c = 900.0f;
+    ts_feed(0, 200, 500.0f);
+    TEST_CHECK(s_exec.zones[0].ts_step_c == 0, "a setpoint jump with a steady reading does not latch");
+    /* ride-through zone, invalid reading, held reading, pause, autotune run: no notice */
+    ts_prime();
+    ts_feed(0, 60, 600.0f);
+    s_exec.zones[0].rt_active = true;
+    ts_feed(0, 200, 540.0f);
+    s_exec.zones[0].rt_active = false;
+    ts_feed(0, 5, 540.0f);
+    TEST_CHECK(s_exec.zones[0].ts_step_c == 0, "a ride-through zone is excluded; the first samples after it only prime the detector");
+    ts_prime();
+    ts_feed(0, 60, 600.0f);
+    for (int i = 0; i < 20; i++) tcstep_tick(0, NAN, false, 1.0f);
+    ts_feed(0, 200, 540.0f);
+    TEST_CHECK(s_exec.zones[0].ts_step_c == 0, "an invalid or open reading is not a jump (the jump across the gap is not seen)");
+    ts_prime();
+    ts_feed(0, 60, 600.0f);
+    s_exec.state = PROFILE_EXEC_PAUSED;
+    ts_feed(0, 100, 540.0f);
+    s_exec.state = PROFILE_EXEC_RUNNING;
+    ts_feed(0, 200, 540.0f);
+    TEST_CHECK(s_exec.zones[0].ts_step_c == 0, "a pause restarts the sampling: the kiln cooled while paused");
+    /* the 15 s dropout hold bridges the start of a step: the held seconds only pause the sampling, the first fresh reading is compared with the last one before the hold */
+    ts_prime();
+    ts_feed(0, 120, 600.0f);
+    s_exec.zones[0].tc_held = true;
+    ts_feed(0, 15, 600.0f);
+    s_exec.zones[0].tc_held = false;
+    ts_feed(0, 120, 550.0f);
+    TEST_CHECK(s_exec.zones[0].ts_step_c <= -45 && s_exec.zones[0].ts_step_c >= -55, "a -50 C step whose first 15 s were held by the dropout hold still latches");
+    ts_prime();
+    s_exec.at_run = true;
+    ts_feed(0, 60, 600.0f);
+    ts_feed(0, 200, 540.0f);
+    s_exec.at_run = false;
+    TEST_CHECK(s_exec.zones[0].ts_step_c == 0, "an autotune run has no notice");
+    /* the hold-fault limit: noise and a slow fall do not trip it */
+    ts_prime();
+    for (int i = 0; i < 3000; i++) tcstep_tick(2, 700.0f - 0.4f * (float)i + ((i % 7) - 3) * 0.2f, true, 1.0f);
+    TEST_CHECK(s_exec.zones[2].ts_step_c == 0, "a fast but smooth fall (0.4 C/s, 1440 C/h) with noise does not latch");
+}
+
+static void test_tcstep_wiring(void)
+{
+    TEST_SECTION("tcstep: wired in the guard section; the size feeds only the status copy and the log (never a guard, a start gate or control)");
+    char *src = profile_executor_c_read_source();
+    TEST_CHECK(src != NULL, "profile_executor.c source readable for the wiring pin");
+    if (src) {
+        const char *tick = strstr(src, "tcstep_tick(zi, raw_c[zi], sensor_ok[zi], dt_s);");
+        const char *mt = strstr(src, "if (ridethru_maxtemp_tick(zi, raw_c[zi], sensor_ok[zi])) {");
+        TEST_CHECK(tick && mt && tick < mt, "tcstep_tick runs on the guard reading, right before the max-temp tick");
+        free(src);
+    }
+    static const char *const names[] = {"ts_step_c", "tc_step_c"};
+    static const char *const allowed[] = {
+        "z->ts_step_c = 0;",
+        "z->ts_step_c = (int16_t)(r >= 0.0f ? r + 0.5f : r - 0.5f);",
+        "ESP_LOGW(PE_TAG, \"zone %u thermocouple reading jumped by %d C and stayed; check the thermocouple, the firing continues\", (unsigned)zi + 1u, (int)z->ts_step_c);",
+        "out->tc_step_c[tzi] = s_exec.zones[tzi].ts_step_c; /* tcstep */",
+        "for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) tcs_any = tcs_any || st->tc_step_c[zi] != 0;",
+        "for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) o = json_append_clamped(json, cap, o, \"%s%d\", zi ? \",\" : \"\", (int)st->tc_step_c[zi]);",
+    };
+    static const char *const files[] = {
+        "control/profile_executor.c", "control/profile_executor_run.c", "control/profile_executor_start.c", "control/profile_executor_status.c",
+        "control/profile_executor_pid_tick.c", "control/profile_executor_relay_io.c", "control/profile_executor_feedforward.c",
+        "control/profile_executor_autotune.c", "control/profile_executor_config_reload.c", "control/profile_executor_ramp_assist.c",
+        "control/profile_executor_ridethru.c", "control/profile_executor_live_pickup.c", "control/profile_executor_weak_release.c",
+        "control/profile_executor_at_boot_pi.c", "control/profile_executor_firing_stats.c", "control/thermal_guard.c",
+        "control/autotune_engine.c", "control/relay_authority.c", "http/dashboard_json.c", "http/dashboard_exec_http.c",
+        "http/dashboard_status_http.c", "http/profiles_http.c",
+    };
+    size_t files_scanned = 0;
+    bool bad = false;
+    for (size_t f = 0; f < sizeof files / sizeof files[0]; f++) {
+        char rel[96], a[128], b[128], c[160];
+        snprintf(rel, sizeof(rel), "../drivers/%s", files[f]);
+        snprintf(a, sizeof(a), "../drivers/%s", files[f]);
+        snprintf(b, sizeof(b), "App/drivers/%s", files[f]);
+        snprintf(c, sizeof(c), "firmware/KilnFW/App/drivers/%s", files[f]);
+        const char *cands[] = {a, b, c};
+        char *text = test_read_source_anchored(__FILE__, rel, cands, 3);
+        if (!text) continue;
+        char *code = pe_strip_c_comments(text);
+        free(text);
+        if (!code) { TEST_CHECK(false, "strip failed"); continue; }
+        files_scanned++;
+        for (char *line = code; line && *line;) {
+            char *nlp = strchr(line, '\n');
+            size_t len = nlp ? (size_t)(nlp - line) : strlen(line);
+            char buf[512];
+            if (len >= sizeof buf) len = sizeof buf - 1;
+            memcpy(buf, line, len);
+            buf[len] = '\0';
+            bool names_it = false;
+            for (size_t n = 0; n < sizeof names / sizeof names[0]; n++) if (strstr(buf, names[n])) names_it = true;
+            if (names_it) {
+                bool ok = false;
+                char *tb = buf;
+                while (*tb == ' ' || *tb == '\t') tb++;
+                size_t tl = strlen(tb);
+                while (tl > 0 && (tb[tl - 1] == ' ' || tb[tl - 1] == '\t' || tb[tl - 1] == '\r')) tb[--tl] = '\0';
+                for (size_t k = 0; k < sizeof allowed / sizeof allowed[0]; k++) if (strcmp(tb, allowed[k]) == 0) ok = true;
+                /* the comment-stripped status line keeps no trailing comment */
+                if (!ok && strncmp(tb, "out->tc_step_c[tzi] = s_exec.zones[tzi].ts_step_c;", 49) == 0) ok = true;
+                if (!ok) { bad = true; printf("  unlisted use of the tcstep size in %s: %s\n", files[f], buf); }
+            }
+            line = nlp ? nlp + 1 : NULL;
+        }
+        free(code);
+    }
+    TEST_CHECK(files_scanned >= 12, "the scan found the source files (a vacuous scan would pass)");
+    TEST_CHECK(!bad, "every use of the tcstep size in drivers/ is the latch, the log, the status copy or the JSON (an unlisted use could gate something)");
+}
+
 /* j7ride x tcdrop: the J7 channel against the reading hold. A J7 open that the 15 s hold bridges starts no ride-through and no fault; a held J7
  * reading is never proof for the Pico (the zone frame is built from the MAX31856 channel readings only, never from the held snapshot). */
 static void test_j7ride_tcdrop_hold_interaction(void)
@@ -22257,6 +22462,8 @@ void run_test_profile_executor_prestart(void)
     test_atrelay_ct_handover_and_drift();
     test_tc_drop_notice_never_gates();
     test_tcdrop_status_counters();
+    test_tcstep_notice();
+    test_tcstep_wiring();
     test_j7ride_tcdrop_hold_interaction();
     test_j7drop_never_faults_a_firing();
     test_j7drop_long_drop_never_faults();

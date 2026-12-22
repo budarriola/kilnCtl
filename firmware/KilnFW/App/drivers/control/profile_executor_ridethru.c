@@ -60,6 +60,11 @@ void ridethru_zone_reset(zone_runtime_t *z)
     z->rt_ratio = 1.0f;
     z->rt_ratio_sp_c = NAN;
     z->rt_ratio_nb = -1;
+    z->ts_acc_s = 0.0f; /* tcstep: the notice is per firing */
+    z->ts_prev_c = NAN;
+    z->ts_slope_c = z->ts_base_c = z->ts_d1_c = z->ts_move_c = 0.0f;
+    z->ts_step_c = 0;
+    z->ts_state = z->ts_k = 0;
 }
 
 /* HEATING zones with a working TC (control mode not OFF, drives the run, not monitor-only, not in ride-through): the possible neighbours,
@@ -269,6 +274,81 @@ RT_NOINLINE void ridethru_tc_hold_tick(void)
     }
     tc_hold_bank_set_thresholds(thr, TC_HOLD_CH);
     tc_hold_bank_refresh_longest(now_ms);
+}
+
+/* tcstep (owner 2026-12-22, docs/sim/STEPFAULT_STUDY.md): a reading that jumps by TS_JUMP_C or more between two samples TS_SAMPLE_S apart and STAYS there raises a
+ * notice (never a fault, never a stop, never an input to a guard or a start). A clean step needs a smooth reading before it (the sample before moved
+ * TS_PRE_C or less); a fall or rise already under way is a fast excursion, not a step. Persistence: for TS_CONFIRM_N - 1 more samples (60 s) the reading
+ * must keep the same side of where the pre-jump trend would be, at least TS_KEEP_C away, and its offset must stay within 0.5 to 1.5 times the offset at the
+ * jump (the plant answers a step: a high step makes the PID cut the heat and the true temperature falls on its own, so the offset may shrink by half). A
+ * spike that returns, or a fast excursion that recovers, fails that and moves to the suppress state, in which the return itself is not a candidate (up to
+ * TS_SUPPRESS_N samples, ended as soon as the reading is back near the old trend). Only readings of a RUNNING firing count; an invalid reading, a
+ * ride-through zone, pause or an autotune run restarts the sampling; a reading held by the 15 s dropout hold only pauses it (its recovery has its own
+ * note). The reading only: a setpoint jump does not trigger. Executor task, lock held. Scalar locals only: this sits on the executor's checked stack path. */
+#define TS_JUMP_C 25.0f
+#define TS_PRE_C 10.0f
+#define TS_KEEP_C 15.0f
+#define TS_SAMPLE_S 10.0f
+#define TS_CONFIRM_N 7u   /* the jump sample is k = 1; confirmed at k = 7, 60 s later */
+#define TS_SUPPRESS_N 60u
+#define TS_SLOPE_MAX_C 3.0f
+RT_NOINLINE void tcstep_tick(uint8_t zi, float v, bool ok, float dt_s)
+{
+    zone_runtime_t *z = &s_exec.zones[zi];
+    if (z->ts_state == 3u) return;
+    if (z->active && z->tc_held && s_exec.state == PROFILE_EXEC_RUNNING && !z->rt_active) return; /* a held reading (the 15 s dropout hold) is not a reading: the sampling waits, and the first fresh reading is compared with the last one before the hold */
+    if (s_exec.state != PROFILE_EXEC_RUNNING || s_exec.at_run || !z->active || z->rt_active || !ok || !isfinite(v) || !isfinite(dt_s)) {
+        z->ts_acc_s = 0.0f;
+        z->ts_prev_c = NAN;
+        z->ts_state = 0u;
+        return;
+    }
+    z->ts_acc_s += dt_s;
+    if (z->ts_acc_s < TS_SAMPLE_S) return;
+    z->ts_acc_s = z->ts_acc_s > 3.0f * TS_SAMPLE_S ? 0.0f : z->ts_acc_s - TS_SAMPLE_S;
+    const float prev = z->ts_prev_c;
+    z->ts_prev_c = v;
+    if (z->ts_state == 0u) {
+        if (!isfinite(prev)) return;
+        const float mv = v - prev;
+        if (fabsf(mv) >= TS_JUMP_C) {
+            const float pre = z->ts_move_c; /* prev - the sample before it */
+            z->ts_k = 1u;
+            if (fabsf(pre) > TS_PRE_C) { /* already moving fast: not a step; wait for the reading to come back to where it was */
+                z->ts_base_c = prev - pre;
+                z->ts_slope_c = 0.0f;
+                z->ts_state = 2u;
+            } else {
+                z->ts_base_c = prev;
+                z->ts_d1_c = v - (prev + z->ts_slope_c);
+                z->ts_state = 1u;
+            }
+        } else {
+            z->ts_move_c = mv;
+            z->ts_slope_c = mv > TS_SLOPE_MAX_C ? TS_SLOPE_MAX_C : (mv < -TS_SLOPE_MAX_C ? -TS_SLOPE_MAX_C : mv);
+        }
+        return;
+    }
+    z->ts_k++;
+    const float d = v - (z->ts_base_c + z->ts_slope_c * (float)z->ts_k);
+    if (z->ts_state == 1u) {
+        const float m = fabsf(d), m1 = fabsf(z->ts_d1_c);
+        if (((d > 0.0f) == (z->ts_d1_c > 0.0f)) && m >= TS_KEEP_C && m >= 0.5f * m1 && m <= 1.5f * m1) {
+            if (z->ts_k >= TS_CONFIRM_N) {
+                const float r = d > 999.0f ? 999.0f : (d < -999.0f ? -999.0f : d);
+                z->ts_step_c = (int16_t)(r >= 0.0f ? r + 0.5f : r - 0.5f);
+                z->ts_state = 3u;
+                ESP_LOGW(PE_TAG, "zone %u thermocouple reading jumped by %d C and stayed; check the thermocouple, the firing continues", (unsigned)zi + 1u, (int)z->ts_step_c);
+            }
+            return;
+        }
+        z->ts_state = 2u;
+    }
+    if (fabsf(d) <= TS_KEEP_C || z->ts_k >= TS_SUPPRESS_N) {
+        z->ts_state = 0u;
+        z->ts_slope_c = 0.0f; /* the sample pair across the return says nothing about the trend */
+        z->ts_move_c = 0.0f;
+    }
 }
 
 void ridethru_recovery_tick(const bool *sensor_ok, float dt_s)

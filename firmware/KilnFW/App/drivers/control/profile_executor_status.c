@@ -661,6 +661,7 @@ void profile_executor_get_status(profile_exec_status_t *out)
         (void)zones_config_get_thermo_mask(tzi, &tcm);
         tc_hold_bank_counters(tcm, &out->tc_drop_n[tzi], &out->tc_drop_s[tzi]);
         if ((tc_hold_bank_held_mask() & tcm) && s_exec.state == PROFILE_EXEC_RUNNING) out->tc_held_mask = (uint8_t)(out->tc_held_mask | (1u << tzi));
+        out->tc_step_c[tzi] = s_exec.zones[tzi].ts_step_c; /* tcstep */
         if (tc_hold_bank_fall_mask() & tcm) out->tc_fall_mask = (uint8_t)(out->tc_fall_mask | (1u << tzi));
     }
     /* G12 "no current" notice: the zone bits, plus 0x80 when at least two zones show it and every zone that had a usable CT this run shows it (the contactor or the supply). */

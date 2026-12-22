@@ -399,6 +399,15 @@ size_t append_exec_witness_zones_json(char *json, size_t cap, size_t o, const pr
             if (st->tc_fall_mask != 0u) o = json_append_clamped(json, cap, o, "\"tc_fall\":%u,", (unsigned)st->tc_fall_mask);
         }
         if (st->tc_held_mask != 0u) o = json_append_clamped(json, cap, o, "\"tc_held\":%u,", (unsigned)st->tc_held_mask);
+        {
+            bool tcs_any = false;
+            for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) tcs_any = tcs_any || st->tc_step_c[zi] != 0;
+            if (tcs_any) { /* tcstep: signed size in C of a reading step that persisted; <= ~40 B */
+                o = json_append_clamped(json, cap, o, "\"tc_step\":[");
+                for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) o = json_append_clamped(json, cap, o, "%s%d", zi ? "," : "", (int)st->tc_step_c[zi]);
+                o = json_append_clamped(json, cap, o, "],");
+            }
+        }
     }
     if (st->ct_none_mask) o = json_append_clamped(json, cap, o, "\"ct_none\":%u,", (unsigned)st->ct_none_mask); /* G12: zones whose relay is on but no current flows (bit 7: every measured zone, the contactor); emitted only when non-zero */
     return append_zone_status_json(json, cap, o, st, false);

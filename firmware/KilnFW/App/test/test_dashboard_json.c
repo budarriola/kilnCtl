@@ -1809,6 +1809,7 @@ static size_t whole_doc_render(char *json, size_t cap, bool faulted, size_t *out
     st.ct_norm_drift_mask = 0x07;
     for (uint8_t tz = 0; tz < MAX31856_CHANNEL_COUNT; tz++) { st.tc_drop_n[tz] = 65535u; st.tc_drop_s[tz] = 65535u; } /* tcdrop: the widest values */
     st.tc_fall_mask = 255u; st.tc_held_mask = 255u; /* tcdrop LOW 6: the tags are part of the real worst case */
+    for (uint8_t tz = 0; tz < MAX31856_CHANNEL_COUNT; tz++) st.tc_step_c[tz] = -999; /* tcstep: the widest values are part of the real worst case */
     st.ct_none_mask = 0x87; /* G12: present in the worst-case document */
     for (int z = 0; z < MAX31856_CHANNEL_COUNT; z++) {
         st.zones[z].duty_mean_valid = true; st.zones[z].duty_mean_300s = 0.999f;
@@ -1865,6 +1866,7 @@ static void test_exec_whole_document_worst_case_fits_buffer(void)
         }
         TEST_CHECK(strstr(json, "\"tc_drops\":[65535,65535,65535],\"tc_drop_s\":[65535,65535,65535],\"zones\"") != NULL || strstr(json, "\"tc_drops\":[65535,65535,65535],\"tc_drop_s\":[65535,65535,65535],") != NULL, "tcdrop: the dropout arrays are present (widest values) before the zones");
         TEST_CHECK(strstr(json, "\"tc_fall\":255,") != NULL && strstr(json, "\"tc_held\":255,") != NULL, "tcdrop LOW 6: the worst-case document carries both tc_fall and tc_held (the margin is the real one)");
+        TEST_CHECK(strstr(json, "\"tc_step\":[-999,-999,-999],") != NULL, "tcstep: the worst-case document carries the step sizes (the margin below is the real one)");
         TEST_CHECK(n + 256 <= (size_t)DASHBOARD_JSON_PROFILE_EXEC_BUF_SIZE, "worst case fits with at least 256 B of margin");
     }
     /* the check can fail: the same document into a buffer 40 B short of its own length loses part of the aux array */
@@ -1978,6 +1980,13 @@ static void test_exec_tail_order_and_full_document(void)
     json[o++] = '}';
     json[o] = '\0';
     TEST_CHECK(json_looks_complete(json) && strstr(json, "\"ct_drift_a\":[13.0,0.0,5.0],\"tc_drops\":[2,0,1],\"tc_drop_s\":[7,0,4],\"zones\":[") != NULL, "tcdrop: the arrays follow ct_drift_a, before the zones");
+    TEST_CHECK(strstr(json, "tc_step") == NULL, "tcstep: absent when no zone has a persisting step");
+    st.tc_step_c[1] = -60;
+    o = (size_t)snprintf(json, sizeof json, "{");
+    o = append_exec_witness_zones_json(json, sizeof json, o, &st, fake_cone_label, 0, 0, 0);
+    json[o++] = '}';
+    json[o] = '\0';
+    TEST_CHECK(json_looks_complete(json) && strstr(json, "\"tc_drop_s\":[7,0,4],\"tc_step\":[0,-60,0],\"zones\":[") != NULL, "tcstep: the signed sizes follow the dropout arrays, before the zones");
 }
 
 static void test_trim_drop_json(void)
