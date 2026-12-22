@@ -1582,6 +1582,7 @@ typedef struct {
     float duty;
     float meas_c;          /* this zone's reading at the window start */
     float fall_per_tick;   /* reading change per tick (negative = falling) */
+    int fall_from;         /* the fall starts after this tick (0 = from the start) */
     bool have_sp;          /* hand the peers' setpoints to the guard */
     float peer1_sp, peer2_sp;
     float thr_g4, thr_weld;
@@ -1615,7 +1616,7 @@ static int g1ct_go(const g1ct_opt_t *o, int nticks)
     in.ct_g4_threshold_a = o->thr_g4;
     in.ct_weld_threshold_a = o->thr_weld;
     for (int i = 1; i <= nticks; i++) {
-        in.measurement_c = o->meas_c + o->fall_per_tick * (float)i;
+        in.measurement_c = o->meas_c + o->fall_per_tick * (float)(i > o->fall_from ? i - o->fall_from : 0);
         peers[0] = in.measurement_c;
         in.commanded_duty = (o->duty_off_from > 0 && i >= o->duty_off_from && i <= o->duty_off_to) ? 0.0f : o->duty;
         in.ct_evidence = o->ct_evidence;
@@ -1667,6 +1668,12 @@ static void test_g1ct(void)
     TEST_CHECK(g1ct_go(&o, 200) == -1, "g1ct G-F: a window slope of -0.3 C/min (the measured grid ripple is down to -0.37) is still relieved");
     o = base; o.fall_per_tick = -0.01f;  /* -0.6 C/min */
     TEST_CHECK(g1ct_go(&o, 200) > 0, "g1ct G-F: a window slope of -0.6 C/min (a reading that is falling) is not relieved");
+    /* the slope sums belong to ONE window: window 1 flat (relieved), window 2 falling at -0.72 C/min must still be denied and trip */
+    o = base; o.fall_per_tick = -0.012f; o.fall_from = 30;
+    {
+        const int t = g1ct_go(&o, 200);
+        TEST_CHECK(t > 0 && t <= 75, "g1ct G-F: a falling second window is judged on its own samples (the slope sums restart with the window)");
+    }
     /* G-P: a peer reading 8 C above its OWN setpoint is over-fired */
     o = base; o.peer1_c = 720.0f; o.peer1_sp = 712.0f;
     TEST_CHECK(g1ct_go(&o, 200) > 0, "g1ct G-P: a peer 8 C over its own setpoint denies the relief");
