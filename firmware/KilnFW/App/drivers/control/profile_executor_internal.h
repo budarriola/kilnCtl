@@ -815,7 +815,7 @@ typedef struct {
     ridethru_win_t rt_win;    /* rtct: forced CT sampling window + payback (ridethru_window.h); lives in PSRAM with s_exec */
     /* tcstep (owner 2026-12-22): persisting reading-step NOTICE, profile_executor_ridethru.c tcstep_tick(). Never a fault, never gates anything. A reading that moves >= 25 C between two
      * 10 s samples and stays there for 60 s (against the pre-jump trend) latches ts_step_c (the signed size, C; 0 = none) for the rest of the firing; kept after the run ends until the next start. */
-    float    ts_acc_s, ts_prev_c, ts_slope_c, ts_base_c, ts_d1_c, ts_move_c; /* seconds toward the next 10 s sample, the last sample (NaN none), the last sample-to-sample move (clamped, the trend), the pre-jump level, the offset at the jump sample, the last move unclamped */
+    float    ts_acc_s, ts_prev_c, ts_slope_c, ts_base_c, ts_d1_c, ts_move_c, ts_dmv_c; /* ts_dmv_c: the move of THIS tick's sample (0 on a tick that did not sample), read by the other zones' lid-versus-step test; seconds toward the next 10 s sample, the last sample (NaN none), the last sample-to-sample move (clamped, the trend), the pre-jump level, the offset at the jump sample, the last move unclamped */
     int16_t  ts_step_c;       /* latched notice: signed size in C, 0 = none */
     uint8_t  ts_state, ts_k;  /* 0 idle, 1 candidate, 2 spike returned or lid-style fall (suppress), 3 latched; samples since ts_base_c */
 } zone_runtime_t;
@@ -2177,7 +2177,7 @@ bool ridethru_j7_pico_ready(void);
 /* MED-5: a valid reading of a ride-through zone at or above its max temperature (escalate MAX_TEMP). */
 bool ridethru_maxtemp_trip(uint8_t zi, float raw_c, bool sensor_ok);
 bool ridethru_maxtemp_tick(uint8_t zi, float raw_c, bool sensor_ok);
-void tcstep_tick(uint8_t zi, float reading_c, bool ok, float dt_s); /* tcstep: persisting reading-step notice (advice only) */
+void tcstep_tick(uint8_t zi, const float *raw_c, const bool *ok, float dt_s); /* tcstep: persisting reading-step notice (advice only) */
 #define RT_J7_DETAIL "safety thermocouple (J7) failed; the safety processor cannot watch that zone"
 #define RT_MAXTEMP_DETAIL "ride-through zone reads at or above its max temperature"
 /* Pure pieces (host-testable): nearest working zone by index (ties to the lower), and the clamped feed-forward ratio. */

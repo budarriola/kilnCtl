@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """TCSTEP measurement runner (docs/sim/STEPFAULT_STUDY.md, result section). Fires sim_realexec (the real executor, which now carries tcstep_tick) and reads its
 "TCSTEP zone ... notice at ... s after the injection" lines. One CSV line per firing.
-  python tcstep_study.py --exe <sim_realexec.exe> --plants <rtclosed_plants dir> --out <csv> --suite steps|nofault|weak|spike|lid|hold [--jobs N]
+  python tcstep_study.py --exe <sim_realexec.exe> --plants <rtclosed_plants dir> --out <csv> --suite steps|nofault|weak|spike|lid|alllid|hold [--jobs N]
 """
 import argparse, csv, itertools, os, re, subprocess, sys
 from concurrent.futures import ThreadPoolExecutor
@@ -58,6 +58,10 @@ def build_jobs(suite):
     elif suite == "lid":
         for pl, pr, z in itertools.product(PLANTS, SPIKE_PROFS, (0, 1, 2)):
             jobs.append((pl, pr, {"RX_FAULT": "tcstep", "RX_FAULT_AT": 600, "RX_FAULT_ZONE": z, "RX_STEP_C": -80, "RX_STEP_FALL_S": 20, "RX_STEP_REC_S": 300}, dict(suite=suite, zone=z, step=-80, case="lid -80 C in 20 s, back in 5 min")))
+    elif suite == "alllid":
+        # M2: a lid or door left open: EVERY zone falls 40 C in 10 s and stays (RX_STEP_ALL=1); also the same fall at -30 C and +40 C (a door closing on a hot kiln is not modelled)
+        for pl, pr, st in itertools.product(PLANTS, SPIKE_PROFS, (-40, -30)):
+            jobs.append((pl, pr, {"RX_FAULT": "tcstep", "RX_FAULT_AT": 600, "RX_FAULT_ZONE": 0, "RX_STEP_C": st, "RX_STEP_FALL_S": 10, "RX_STEP_ALL": 1}, dict(suite=suite, zone=-1, step=st, case="all zones fall %d C in 10 s and stay" % -st)))
     elif suite == "hold":
         # a -60 / +60 step 8 C under each profile's own peak (the start of the peak hold); the peak is the no-fault run's peakS of the zone
         for pl, pr, z, st in itertools.product(PLANTS, SPIKE_PROFS, (0, 1, 2), (-60, 60, -40)):

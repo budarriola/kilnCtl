@@ -26,7 +26,7 @@ const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replac
 let unit = 'c';
 const kcUnit = {
   get: () => unit,
-  label: () => (unit === 'f' ? 'Â°F' : 'Â°C'),
+  label: () => (unit === 'f' ? '°F' : '°C'),
   toDisplay: (c, kind) => (unit === 'f' ? (kind === 'delta' || kind === 'rate' ? c * 9 / 5 : c * 9 / 5 + 32) : c),
 };
 const ctx = {
@@ -39,18 +39,18 @@ vm.createContext(ctx);
 vm.runInContext('function zoneName(zi) { var raw = (zonesCache.zones[zi] && zonesCache.zones[zi].name) || ("Zone " + zi); return window.kcEscapeHtml(raw); }', ctx);
 // the run card section (runCardRender and the notice lines) and the start-warning helpers
 vm.runInContext(slice('// Run card: an autotune', 'function isAutotuneActive(state) {'), ctx);
-vm.runInContext(slice('function computeNoModelZones(zones, profileData) {', 'function openFeasStartPopup('), ctx);
+vm.runInContext(slice('function computeNoModelZones(zones, profileData, thermoCount) {', 'function openFeasStartPopup('), ctx);
 
 const ZONES = [{ name: 'Top' }, { name: 'Bottom' }, {}];
 const line = (steps, zones) => { ctx.s = steps; ctx.z = zones; ctx.zonesCache.zones = zones || []; return vm.runInContext('tcStepLine(s, z)', ctx); };
 
 assert(line(null, ZONES) === '' && line([0, 0, 0], ZONES) === '', 'no step: no line');
-assert(line([-60, 0, 0], ZONES) === 'Zone Top: reading jumped by -60 Â°C; check the thermocouple. The firing continues.', 'exact wording, negative step in C');
-assert(line([0, 75, 0], ZONES) === 'Zone Bottom: reading jumped by +75 Â°C; check the thermocouple. The firing continues.', 'positive step shows a plus sign');
+assert(line([-60, 0, 0], ZONES) === 'Zone Top: reading jumped by -60 °C; check the thermocouple. The firing continues.', 'exact wording, negative step in C');
+assert(line([0, 75, 0], ZONES) === 'Zone Bottom: reading jumped by +75 °C; check the thermocouple. The firing continues.', 'positive step shows a plus sign');
 assert(line([0, 0, -50], ZONES).indexOf('Zone 3: reading jumped by -50') === 0, 'an unnamed zone is shown by its number');
 unit = 'f';
-assert(line([-60, 0, 0], ZONES) === 'Zone Top: reading jumped by -108 Â°F; check the thermocouple. The firing continues.', 'Fahrenheit: a difference, 60 C = 108 F, not 140 F');
-assert(line([0, 50, 0], ZONES).indexOf('+90 Â°F') > 0, '+50 C reads +90 F (no +32 offset)');
+assert(line([-60, 0, 0], ZONES) === 'Zone Top: reading jumped by -108 °F; check the thermocouple. The firing continues.', 'Fahrenheit: a difference, 60 C = 108 F, not 140 F');
+assert(line([0, 50, 0], ZONES).indexOf('+90 °F') > 0, '+50 C reads +90 F (no +32 offset)');
 unit = 'c';
 assert(line([-60, 0, -25], ZONES).indexOf('Zone Top:') === 0 && line([-60, 0, -25], ZONES).indexOf('Zone 3: reading jumped by -25') > 0, 'two zones: both in zone order');
 assert(line([-60, 0, 0], [{ name: 'A&B <x>' }]).indexOf('Zone A&amp;B &lt;x&gt;:') === 0, 'the zone name is escaped');
@@ -64,8 +64,8 @@ assert(SRC.indexOf("rcTcStep = st && st.tc_step ? st.tc_step : null;") > 0, 'ren
 
 // start warning
 const P = (mask) => ({ zone_mask: mask, segments: [] });
-const Z = (over) => Object.assign({ zone_type: 0, control_mode: 2, pid_kp: 5, pid_ki: 0.01, pid_kd: 0, model_k_dc: 1000, model_tau_s: 300, model_dead_time_s: 30, name: 'Top' }, over || {});
-const nm = (zones, mask) => { ctx.zz = zones; ctx.pp = P(mask); return vm.runInContext('computeNoModelZones(zz, pp)', ctx).join(','); };
+const Z = (over) => Object.assign({ zone_type: 0, relay_mask: 1, control_mode: 2, pid_kp: 5, pid_ki: 0.01, pid_kd: 0, model_k_dc: 1000, model_tau_s: 300, model_dead_time_s: 30, name: 'Top' }, over || {});
+const nm = (zones, mask, tcn) => { ctx.zz = zones; ctx.pp = P(mask); ctx.tn = tcn; return vm.runInContext('computeNoModelZones(zz, pp, tn)', ctx).join(','); };
 assert(nm([Z(), Z(), Z()], 7) === '', 'all models stored: no warning');
 assert(nm([Z(), Z({ model_k_dc: 0, model_tau_s: 0, model_dead_time_s: 0 }), Z()], 7) === '1', 'PID gains but no model: warns for that zone');
 assert(nm([Z({ model_dead_time_s: 0 }), Z(), Z()], 7) === '0', 'a model without a dead time is not a usable model (the executor needs all three)');
@@ -74,6 +74,11 @@ assert(nm([Z(), Z({ model_k_dc: 0, model_tau_s: 0, model_dead_time_s: 0 }), Z()]
 assert(nm([Z({ pid_kp: 0, pid_ki: 0, model_k_dc: 0 }), Z(), Z()], 7) === '', 'no PID constants: the start refuses with its own message, no model warning');
 assert(nm([Z({ control_mode: 1, model_k_dc: 0 }), Z({ control_mode: 0, model_k_dc: 0 }), Z({ zone_type: 1, model_k_dc: 0 })], 7) === '', 'bang-bang, OFF and on/off zones have no loop to model');
 assert(nm([Z({ control_mode: 3, model_k_dc: 0 }), Z(), Z()], 7) === '0', 'PID_FUZZY counts as PID');
+const NOM = { model_k_dc: 0, model_tau_s: 0, model_dead_time_s: 0 };
+assert(nm([Z(NOM), Z(NOM), Z(NOM)], 7, 3) === '0,1,2', 'every zone has a thermocouple: all named');
+assert(nm([Z(NOM), Z(Object.assign({ relay_mask: 0 }, NOM)), Z()], 7, 3) === '0', 'a monitor-only PID zone (relay_mask 0) is not named');
+assert(nm([Z(NOM), Z(NOM), Z(NOM)], 7, 2) === '0,1', 'a zone index at or past the thermocouple count is not named');
+assert(nm([Z(NOM), Z(NOM), Z(NOM)], 7, undefined) === '0,1,2', 'no count known: no limit');
 // only the loss model is not part of the zones JSON the check reads: a loss-less zone with a model gives nothing
 assert(nm([Z({ loss_source: 0 }), Z(), Z()], 7) === '', 'a missing loss model alone gives no warning');
 ctx.zonesCache.zones = [Z({ name: 'Top' }), Z({ name: '' }), Z({ name: '' })];

@@ -3252,13 +3252,16 @@ function openFeasInfoPopup() {
 // firings (late guard 1 faults, up to +2.2 h). A WARNING only (the start is never refused); a missing loss model alone does not matter and is not checked.
 // Client-side over GET /api/zones, like the configured-limit warning; the autotune start never goes through the Start button, so it never shows it.
 // Same validity as the executor's feed-forward switch (profile_executor_feedforward.c): model K, tau and dead time all above 0.
-function computeNoModelZones(zones, profileData) {
+// A zone past the thermocouple count has no model to read (zones_config_get_model false), and a monitor-only PID zone (no relay) drives nothing: neither is named.
+function computeNoModelZones(zones, profileData, thermoCount) {
   var out = [];
   var zoneMask = profileData ? (profileData.zone_mask | 0) : 0;
   for (var zi = 0; zi < 8; zi++) {
     if (!(zoneMask & (1 << zi))) continue;
+    if (thermoCount !== undefined && zi >= (thermoCount | 0)) continue;
     var z = zones && zones[zi];
-    if (!z || (z.zone_type | 0) !== 0) continue;                   // on/off zone: no loop
+    if (!z || (z.zone_type | 0) !== 0) continue;
+    if (!((z.relay_mask | 0) !== 0)) continue;                     // monitor-only: drives no relay                   // on/off zone: no loop
     if (z.control_mode !== 2 && z.control_mode !== 3) continue;     // PID / PID_FUZZY only
     if (!(z.pid_kp > 0 || z.pid_ki > 0)) continue;                  // no gains: the start refuses it with its own message
     if (z.model_k_dc > 0 && z.model_tau_s > 0 && z.model_dead_time_s > 0) continue;
@@ -4046,7 +4049,7 @@ document.getElementById('runBtn').addEventListener('click', function () {
   const startName = profileTitleById[id] || ('profile ' + id);
   fetchProfileFeas(id).then(function (data) {
     var summary = feasSummarize(data);
-    var noModel = noModelBodyHtml(computeNoModelZones(zonesCache.zones || [], data));
+    var noModel = noModelBodyHtml(computeNoModelZones(zonesCache.zones || [], data, zonesCache.thermo_count));
     if (summary || noModel) {
       openFeasStartPopup(startName, summary, function () { proceedToStart(id, startName); }, noModel);
     } else {

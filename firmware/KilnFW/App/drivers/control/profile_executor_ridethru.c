@@ -62,7 +62,7 @@ void ridethru_zone_reset(zone_runtime_t *z)
     z->rt_ratio_nb = -1;
     z->ts_acc_s = 0.0f; /* tcstep: the notice is per firing */
     z->ts_prev_c = NAN;
-    z->ts_slope_c = z->ts_base_c = z->ts_d1_c = z->ts_move_c = 0.0f;
+    z->ts_slope_c = z->ts_base_c = z->ts_d1_c = z->ts_move_c = z->ts_dmv_c = 0.0f;
     z->ts_step_c = 0;
     z->ts_state = z->ts_k = 0;
 }
@@ -283,8 +283,8 @@ RT_NOINLINE void ridethru_tc_hold_tick(void)
  * jump (the plant answers a step: a high step makes the PID cut the heat and the true temperature falls on its own, so the offset may shrink by half). A
  * spike that returns, or a fast excursion that recovers, fails that and moves to the suppress state, in which the return itself is not a candidate (up to
  * TS_SUPPRESS_N samples, ended as soon as the reading is back near the old trend). Only readings of a RUNNING firing count; an invalid reading, a
- * ride-through zone, pause or an autotune run restarts the sampling; a reading held by the 15 s dropout hold only pauses it (its recovery has its own
- * note). The reading only: a setpoint jump does not trigger. Executor task, lock held. Scalar locals only: this sits on the executor's checked stack path. */
+ * ride-through zone or an autotune run restarts the sampling (a pause skips this tick, so profile_executor_resume() restarts it: the kiln cools while paused); a reading held by the 15 s dropout hold only pauses it (its recovery has its own
+ * note). The reading only: a setpoint jump does not trigger. A lid or door event moves every zone: a candidate is dropped (suppress state) when another valid running zone moved 10 C or more the same way over the same sample (a single-zone kiln keeps the plain rule). Executor task, lock held. Scalar locals only: this sits on the executor's checked stack path. */
 #define TS_JUMP_C 25.0f
 #define TS_PRE_C 10.0f
 #define TS_KEEP_C 15.0f
@@ -292,30 +292,50 @@ RT_NOINLINE void ridethru_tc_hold_tick(void)
 #define TS_CONFIRM_N 7u   /* the jump sample is k = 1; confirmed at k = 7, 60 s later */
 #define TS_SUPPRESS_N 60u
 #define TS_SLOPE_MAX_C 3.0f
-RT_NOINLINE void tcstep_tick(uint8_t zi, float v, bool ok, float dt_s)
+/* M2: a lid or door event moves EVERY zone; a real thermocouple step moves one. True when another valid running zone moved TS_PEER_C or more the same way over this
+ * sample. A peer earlier in the zone loop has already sampled this tick (its ts_dmv_c is this tick's move, 0 if it did not sample); a peer later has not, so its
+ * move is judged from its raw reading against its ts_prev_c. A zone that is latched, held, in ride-through, invalid or not running is no evidence. */
+#define TS_PEER_C 10.0f
+RT_NOINLINE static bool tcstep_peer_moved(uint8_t zi, float mv, const float *raw_c, const bool *ok)
+{
+    for (uint8_t p = 0; p < MAX31856_CHANNEL_COUNT && p < 8u; p++) {
+        const zone_runtime_t *q = &s_exec.zones[p];
+        if (p == zi || !q->active || q->rt_active || q->tc_held || q->ts_state == 3u || !ok[p] || !isfinite(raw_c[p])) continue;
+        const float m = p < zi ? q->ts_dmv_c : (isfinite(q->ts_prev_c) ? raw_c[p] - q->ts_prev_c : 0.0f);
+        if (fabsf(m) >= TS_PEER_C && ((m > 0.0f) == (mv > 0.0f))) return true;
+    }
+    return false;
+}
+
+RT_NOINLINE void tcstep_tick(uint8_t zi, const float *raw_c, const bool *sensor_ok, float dt_s)
 {
     zone_runtime_t *z = &s_exec.zones[zi];
+    const float v = raw_c[zi];
+    const bool ok = sensor_ok[zi];
     if (z->ts_state == 3u) return;
     if (z->active && z->tc_held && s_exec.state == PROFILE_EXEC_RUNNING && !z->rt_active) return; /* a held reading (the 15 s dropout hold) is not a reading: the sampling waits, and the first fresh reading is compared with the last one before the hold */
     if (s_exec.state != PROFILE_EXEC_RUNNING || s_exec.at_run || !z->active || z->rt_active || !ok || !isfinite(v) || !isfinite(dt_s)) {
         z->ts_acc_s = 0.0f;
         z->ts_prev_c = NAN;
         z->ts_state = 0u;
+        z->ts_move_c = z->ts_slope_c = z->ts_dmv_c = 0.0f; /* L2: no stale trend survives an invalid / ride-through / recovery gap */
         return;
     }
     z->ts_acc_s += dt_s;
+    z->ts_dmv_c = 0.0f;
     if (z->ts_acc_s < TS_SAMPLE_S) return;
     z->ts_acc_s = z->ts_acc_s > 3.0f * TS_SAMPLE_S ? 0.0f : z->ts_acc_s - TS_SAMPLE_S;
     const float prev = z->ts_prev_c;
     z->ts_prev_c = v;
+    z->ts_dmv_c = isfinite(prev) ? v - prev : 0.0f;
     if (z->ts_state == 0u) {
         if (!isfinite(prev)) return;
         const float mv = v - prev;
         if (fabsf(mv) >= TS_JUMP_C) {
             const float pre = z->ts_move_c; /* prev - the sample before it */
             z->ts_k = 1u;
-            if (fabsf(pre) > TS_PRE_C) { /* already moving fast: not a step; wait for the reading to come back to where it was */
-                z->ts_base_c = prev - pre;
+            if (fabsf(pre) > TS_PRE_C || tcstep_peer_moved(zi, mv, raw_c, sensor_ok)) { /* already moving fast, or the other zones moved with it (lid, door): not a step; wait for the reading to come back to where it was */
+                z->ts_base_c = prev - (fabsf(pre) > TS_PRE_C ? pre : 0.0f);
                 z->ts_slope_c = 0.0f;
                 z->ts_state = 2u;
             } else {
@@ -347,7 +367,7 @@ RT_NOINLINE void tcstep_tick(uint8_t zi, float v, bool ok, float dt_s)
     if (fabsf(d) <= TS_KEEP_C || z->ts_k >= TS_SUPPRESS_N) {
         z->ts_state = 0u;
         z->ts_slope_c = 0.0f; /* the sample pair across the return says nothing about the trend */
-        z->ts_move_c = 0.0f;
+        z->ts_move_c = fabsf(d) <= TS_KEEP_C ? 0.0f : z->ts_dmv_c; /* L1: a timeout with the reading still offset keeps the real last move, so the smooth-before check is not bypassed */
     }
 }
 

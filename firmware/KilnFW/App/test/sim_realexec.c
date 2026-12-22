@@ -162,7 +162,7 @@ static void usage(void)
            "  or RX_ROW = c6h10 | c6h0 | brtf6slow | brtf6nom | dead600 | tcstep600 (phase 1 rows: fixed gains RX_KP, RX_TI_S, no model)\n"
            "  RX_FAULT = dead | tcstep | open | frozen | weld | detached | k4 | weak | nstuck | slide | pulled (open: RX_FAULT_DUR=<s>, default permanent; weak: RX_FAULT_FRAC=<f>; slide: RX_SLIDE_CPM=<C/min>; nstuck: RX_STUCK_BELOW_C=<C>; RX_FAULT_HOLD=1 injects at the start of the peak hold instead of at RX_FAULT_AT) (top zone, at RX_FAULT_AT true C, default 600); RX_J7=0; RX_WITNESS=1; RX_MAX_H (default 12; 40 with RX_FILE)\n"
            "  RX_TL=<seconds> prints a timeline every N s; RX_QUIET=1 hides the 10 min trace\n"
-           "  study switches (all default off; docs/sim/STEPFAULT_STUDY.md): RX_STEP_C=<C> step size (default -200) [RX_STEP_DUR=<s> spike length, RX_STEP_FALL_S / RX_STEP_REC_S lid-style fall and recovery], RX_TRACE=<csv> 10 s trace, RX_WEAK_FRAC=<f> [RX_WEAK_ZONE], RX_NOMODEL / RX_NOLOSS = zone mask 1|2|4, RX_NORAMP=1 ramp assist off\n");
+           "  study switches (all default off; docs/sim/STEPFAULT_STUDY.md): RX_STEP_C=<C> step size (default -200) [RX_STEP_DUR=<s> spike length, RX_STEP_FALL_S / RX_STEP_REC_S lid-style fall and recovery, RX_STEP_ALL=1 on every zone (a lid left open)], RX_TRACE=<csv> 10 s trace, RX_WEAK_FRAC=<f> [RX_WEAK_ZONE], RX_NOMODEL / RX_NOLOSS = zone mask 1|2|4, RX_NORAMP=1 ramp assist off\n");
 }
 
 static const char *rx_guard_name(int g)
@@ -227,6 +227,7 @@ static float s_elem_frac[NZ] = {1.0f, 1.0f, 1.0f};
 static safety_guard_state_t s_pico_st;
 static safety_guard_cfg_t s_pico_cfg;
 static double s_last_cmd_on_t = -1.0e9;
+static int s_step_all; /* RX_STEP_ALL=1: the reading step / fall lands on EVERY zone at once (a lid or door left open), not only RX_FAULT_ZONE */
 static double s_step_dur_s, s_step_fall_s, s_step_rec_s; /* tcstep study switches: RX_STEP_DUR / RX_STEP_FALL_S / RX_STEP_REC_S, 0 = off */
 static double s_ts_first_s[NZ]; /* first second each zone's persisting-step notice latched (tcstep), -1 none */
 static bool rx_use_ct(void) { return getenv("RX_NOCT") == NULL; }
@@ -600,7 +601,7 @@ static bool rx_fire(const rx_row_t *row, rx_fault_t fault, int fault_zone, float
         float meas_pico[NZ];
         for (int z = 0; z < nz; z++) {
             meas[z] = sim_max31856_quantize_tc(sim_kiln_reading_c(&s_ps, &s_pc, z));
-            if (fault == RXF_TC_STEP && injected && z == fault_zone) {
+            if (fault == RXF_TC_STEP && injected && (z == fault_zone || s_step_all)) {
                 /* RX_STEP_C=<C> (default -200): the size of the reading step, sign included. Permanent by default. Tcstep switches (default off): RX_STEP_DUR=<s> the step ends after that many
                  * seconds (a spike that returns); RX_STEP_FALL_S=<s> the step arrives linearly over that time instead of at once; RX_STEP_REC_S=<s> after the fall it recovers linearly to 0 over that time (a lid opening). */
                 const double ts = t - inj_t;
@@ -954,6 +955,7 @@ int main(void)
     if (fl && !strcmp(fl, "pulled")) f = RXF_PULLED;
     if (fl && strcmp(fl, "dead") && strcmp(fl, "tcstep") && strcmp(fl, "open") && strcmp(fl, "frozen") && strcmp(fl, "weld") && strcmp(fl, "detached") && strcmp(fl, "k4") && strcmp(fl, "weak") && strcmp(fl, "nstuck") && strcmp(fl, "slide") && strcmp(fl, "pulled")) { printf("RX_FAULT: unknown value '%s' (dead | tcstep | open | frozen | weld | detached | k4 | weak | nstuck | slide | pulled)\n", fl); return 2; }
     if (getenv("RX_FAULT_DUR")) s_flt_dur_s = atof(getenv("RX_FAULT_DUR"));
+    if (getenv("RX_STEP_ALL")) s_step_all = atoi(getenv("RX_STEP_ALL"));
     if (getenv("RX_STEP_DUR")) s_step_dur_s = atof(getenv("RX_STEP_DUR"));
     if (getenv("RX_STEP_FALL_S")) s_step_fall_s = atof(getenv("RX_STEP_FALL_S"));
     if (getenv("RX_STEP_REC_S")) s_step_rec_s = atof(getenv("RX_STEP_REC_S"));

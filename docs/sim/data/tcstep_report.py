@@ -31,7 +31,7 @@ def main():
     # a notice on another zone than the stepped one
     other = [r for r in st if int(r["n_notices"]) > 0 and any(not n.startswith("z%s@" % r["zone"]) for n in r["notices"].split(";"))]
     print("rows with a notice on a zone other than the stepped one:", len(other))
-    for name in ("spike", "lid", "hold"):
+    for name in ("spike", "lid", "alllid", "hold"):
         rs = [r for r in load(name) if r["ok"] == "1"]
         print("\n##", name, "rows", len(rs))
         grp = defaultdict(list)

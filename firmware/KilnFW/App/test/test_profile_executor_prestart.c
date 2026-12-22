@@ -12650,9 +12650,27 @@ static void test_tcdrop_status_counters(void)
 }
 
 /* tcstep: the persisting reading-step notice (tcstep_tick, profile_executor_ridethru.c). Feeds one zone's reading at 1 Hz. */
+static void ts_tick(uint8_t zi, float v, bool ok) /* one second of one zone; the other zones are not valid, so they are no evidence for the lid test */
+{
+    float raw[MAX31856_CHANNEL_COUNT];
+    bool oks[MAX31856_CHANNEL_COUNT];
+    for (int i = 0; i < MAX31856_CHANNEL_COUNT; i++) { raw[i] = NAN; oks[i] = false; }
+    raw[zi] = v;
+    oks[zi] = ok;
+    tcstep_tick(zi, raw, oks, 1.0f);
+}
+
 static void ts_feed(uint8_t zi, int secs, float v)
 {
-    for (int i = 0; i < secs; i++) tcstep_tick(zi, v, true, 1.0f);
+    for (int i = 0; i < secs; i++) ts_tick(zi, v, true);
+}
+
+static void ts_feed3(int secs, float v0, float v1, float v2) /* all three zones, in the executor's order, one second per round */
+{
+    const float raw[MAX31856_CHANNEL_COUNT] = {v0, v1, v2};
+    const bool oks[MAX31856_CHANNEL_COUNT] = {true, true, true};
+    for (int i = 0; i < secs; i++)
+        for (uint8_t zi = 0; zi < 3; zi++) tcstep_tick(zi, raw, oks, 1.0f);
 }
 
 static void ts_prime(void)
@@ -12689,8 +12707,8 @@ static void test_tcstep_notice(void)
     for (size_t k = 0; k < sizeof sizes / sizeof sizes[0]; k++) {
         ts_prime();
         float base = 400.0f;
-        for (int i = 0; i < 100; i++) { base += 0.28f; tcstep_tick(1, base, true, 1.0f); } /* 1000 C/h */
-        for (int i = 0; i < 100; i++) { base += 0.28f; tcstep_tick(1, base + sizes[k], true, 1.0f); }
+        for (int i = 0; i < 100; i++) { base += 0.28f; ts_tick(1, base, true); } /* 1000 C/h */
+        for (int i = 0; i < 100; i++) { base += 0.28f; ts_tick(1, base + sizes[k], true); }
         const int v = s_exec.zones[1].ts_step_c;
         TEST_CHECK(v != 0 && (sizes[k] > 0.0f) == (v > 0) && fabsf((float)v - sizes[k]) <= 6.0f, "a step of the listed size on a 1000 C/h ramp latches its sign and size within 6 C");
     }
@@ -12717,8 +12735,8 @@ static void test_tcstep_notice(void)
         for (int ph = 0; ph < 10; ph++) {
             ts_prime();
             ts_feed(1, 120 + ph, 900.0f);
-            for (int i = 1; i <= 20; i++) tcstep_tick(1, 900.0f - 80.0f * (float)i / 20.0f, true, 1.0f);
-            for (int i = 1; i <= 300; i++) tcstep_tick(1, 820.0f + 80.0f * (float)i / 300.0f, true, 1.0f);
+            for (int i = 1; i <= 20; i++) ts_tick(1, 900.0f - 80.0f * (float)i / 20.0f, true);
+            for (int i = 1; i <= 300; i++) ts_tick(1, 820.0f + 80.0f * (float)i / 300.0f, true);
             ts_feed(1, 200, 900.0f);
             any = any || s_exec.zones[1].ts_step_c != 0;
         }
@@ -12733,7 +12751,7 @@ static void test_tcstep_notice(void)
     /* the plant answers a +60 C step at a 1200 C hold: the PID cuts the heat and the true temperature falls 4 C per 10 s, so the offset shrinks 24 C in the 60 s */
     ts_prime();
     ts_feed(2, 600, 1222.0f);
-    for (int i = 0; i < 120; i++) tcstep_tick(2, 1282.0f - 0.4f * (float)i, true, 1.0f);
+    for (int i = 0; i < 120; i++) ts_tick(2, 1282.0f - 0.4f * (float)i, true);
     TEST_CHECK(s_exec.zones[2].ts_step_c >= 30 && s_exec.zones[2].ts_step_c <= 62, "a +60 C step whose offset shrinks to about 36 C as the plant cools still latches");
     s_exec.dwelling = false;
     /* a setpoint jump changes nothing the detector looks at */
@@ -12752,16 +12770,34 @@ static void test_tcstep_notice(void)
     TEST_CHECK(s_exec.zones[0].ts_step_c == 0, "a ride-through zone is excluded; the first samples after it only prime the detector");
     ts_prime();
     ts_feed(0, 60, 600.0f);
-    for (int i = 0; i < 20; i++) tcstep_tick(0, NAN, false, 1.0f);
+    for (int i = 0; i < 20; i++) ts_tick(0, NAN, false);
     ts_feed(0, 200, 540.0f);
     TEST_CHECK(s_exec.zones[0].ts_step_c == 0, "an invalid or open reading is not a jump (the jump across the gap is not seen)");
+    /* a pause goes through pause()/resume(): no sample is taken while PAUSED, the kiln cools 40 C, and the first sample after resume must not be compared with the pre-pause one */
     ts_prime();
-    ts_feed(0, 60, 600.0f);
-    s_exec.state = PROFILE_EXEC_PAUSED;
-    ts_feed(0, 100, 540.0f);
-    s_exec.state = PROFILE_EXEC_RUNNING;
-    ts_feed(0, 200, 540.0f);
-    TEST_CHECK(s_exec.zones[0].ts_step_c == 0, "a pause restarts the sampling: the kiln cooled while paused");
+    s_exec.lock = xSemaphoreCreateMutex();
+    ts_feed(0, 61, 600.0f);
+    TEST_CHECK(profile_executor_pause(), "pause from RUNNING");
+    TEST_CHECK(profile_executor_resume(), "resume from PAUSED");
+    ts_feed(0, 200, 560.0f);
+    TEST_CHECK(s_exec.zones[0].ts_step_c == 0, "a pause then resume restarts the sampling: the kiln cooled 40 C while paused, no notice");
+    /* lid / door: every zone falls 30 C inside one sample and stays (lid left open): no notice on any zone; a single zone's step still latches */
+    ts_prime();
+    ts_feed3(120, 600.0f, 600.0f, 600.0f);
+    ts_feed3(150, 570.0f, 570.0f, 570.0f);
+    TEST_CHECK(s_exec.zones[0].ts_step_c == 0 && s_exec.zones[1].ts_step_c == 0 && s_exec.zones[2].ts_step_c == 0, "an all-zone fall of 30 C that stays (lid left open) latches no notice on any zone");
+    ts_prime();
+    ts_feed3(120, 600.0f, 600.0f, 600.0f);
+    ts_feed3(120, 600.0f, 540.0f, 600.0f);
+    TEST_CHECK(s_exec.zones[1].ts_step_c <= -58 && s_exec.zones[1].ts_step_c >= -62 && s_exec.zones[0].ts_step_c == 0 && s_exec.zones[2].ts_step_c == 0, "one zone's step with the peers steady latches on that zone only");
+    ts_prime();
+    ts_feed3(120, 600.0f, 600.0f, 600.0f);
+    ts_feed3(120, 595.0f, 540.0f, 595.0f);
+    TEST_CHECK(s_exec.zones[1].ts_step_c <= -58 && s_exec.zones[1].ts_step_c >= -62, "one zone's step while the peers move 5 C still latches (below the 10 C lid threshold)");
+    ts_prime();
+    ts_feed3(120, 600.0f, 600.0f, 600.0f);
+    ts_feed3(120, 600.0f, 600.0f, 540.0f);
+    TEST_CHECK(s_exec.zones[2].ts_step_c <= -58 && s_exec.zones[2].ts_step_c >= -62, "the step on the LAST zone of the loop latches too (earlier peers steady)");
     /* the 15 s dropout hold bridges the start of a step: the held seconds only pause the sampling, the first fresh reading is compared with the last one before the hold */
     ts_prime();
     ts_feed(0, 120, 600.0f);
@@ -12778,7 +12814,7 @@ static void test_tcstep_notice(void)
     TEST_CHECK(s_exec.zones[0].ts_step_c == 0, "an autotune run has no notice");
     /* the hold-fault limit: noise and a slow fall do not trip it */
     ts_prime();
-    for (int i = 0; i < 3000; i++) tcstep_tick(2, 700.0f - 0.4f * (float)i + ((i % 7) - 3) * 0.2f, true, 1.0f);
+    for (int i = 0; i < 3000; i++) ts_tick(2, 700.0f - 0.4f * (float)i + ((i % 7) - 3) * 0.2f, true);
     TEST_CHECK(s_exec.zones[2].ts_step_c == 0, "a fast but smooth fall (0.4 C/s, 1440 C/h) with noise does not latch");
 }
 
@@ -12788,7 +12824,7 @@ static void test_tcstep_wiring(void)
     char *src = profile_executor_c_read_source();
     TEST_CHECK(src != NULL, "profile_executor.c source readable for the wiring pin");
     if (src) {
-        const char *tick = strstr(src, "tcstep_tick(zi, raw_c[zi], sensor_ok[zi], dt_s);");
+        const char *tick = strstr(src, "tcstep_tick(zi, raw_c, sensor_ok, dt_s);");
         const char *mt = strstr(src, "if (ridethru_maxtemp_tick(zi, raw_c[zi], sensor_ok[zi])) {");
         TEST_CHECK(tick && mt && tick < mt, "tcstep_tick runs on the guard reading, right before the max-temp tick");
         free(src);
