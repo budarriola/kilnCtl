@@ -122,3 +122,23 @@ v0 is the nominal plant, v2 the slow one. Relay open has the same plant and CT s
 13 C10RPL (150 C/h cool), 15 h10 cone 6, 18 C6DHSC, 19 C5DHSC, 20 QICA, 21 C6IRED, 22 FSCG1, 23 built-in C10RPL (free cool); 18 to 22 come from
 `KILN_REH_BUILTIN=C6DHSC,C5DHSC,QICA,C6IRED,FSCG1 KILN_REH_RXONLY=1 KILN_TUBE_PART=rehearse`. The candidate
 selector patch is `g1slow_study_modes.patch` (applies to the commit before this change).
+
+## 8. Second round: fixing the measurement (averaged endpoints), 2026-12-22
+Candidate C6: guard 1's rise is the mean of the last N..2N s of the window minus the mean of the first N s (running sums in the guard state, bar unchanged). C7 = C6 + g1ct. C8 = C6 +
+g1ct only when the window-average duty is >= 0.95. N = 60 s (one heater window) and 120 s. Same exe, selector patch `g1slow_study_modes_c6c8.patch`; data `g1slow_*_c6n60 ... c8n120.csv`
+(`grid`, `gridnoct` = RX_NOCT=1, `faults`, `matrix`).
+| candidate | grid false trips (of 9) | grid, no current sensor | matrix guard 1 runs | matrix rows faulted or outside +/-0.35 | C10RPL slow x1 / x1.5 | half-power element v0 / v2 at 1000 C |
+|---|---|---|---|---|---|---|
+| C0 today | 7 | 7 | 2 | 12 | guard 1 33.273 / 34.306 h | g1 861 s / g1 509 s |
+| C1 g1ct (built) | 0 | 7 | 0 | 10 | finish | g4 34203 s / g4 1158 s |
+| C6 N=60 | 6 | 6 | 2 | 13 | guard 1 | g1 861 s / g1 509 s |
+| C6 N=120 | 5 | 5 | 2 | 12 | guard 1 | g1 861 s / g1 509 s |
+| C7 N=60 | 0 | 6 | 0 | 11 | finish | as C1 |
+| C7 N=120 | 0 | 5 | 0 | 10 | finish | as C1 |
+| C8 N=60 | 5 | 6 | 0 | 11 | finish | as C1 |
+| C8 N=120 | 5 | 5 | 0 | 10 | finish | as C1 |
+Dead element, K4 open, frozen thermocouple and detached thermocouple at 1000 C (slow plant, guard 1 at 509 s) have the same detection times in every candidate as today and as C1 (the faults csv files).
+Findings: averaging the endpoints alone clears only 1 to 2 of the 7 cells and none of the C10RPL rows: the ripple is a limit cycle with a period of minutes, so a 60 to 120 s mean at each
+end does not remove it, and the parked C10RPL zone is a real near-stall (0.03 C/min), not aliasing. It keeps the half-power element on guard 1 (861 / 509 s), at the price of leaving the false trips.
+C8 clears the parked rows (the brtf6 cells run at 0.78 to 0.92 duty, below its 0.95 gate) but not the grid, and sends the half-power element to guard 4 exactly like C1. C7 only adds the
+averaging cost (more state) to C1 for a 1 to 2 cell gain with no current sensor. Recommendation: keep C1 (g1ct) unchanged. Where no current sensor exists the false trip remains in all candidates (5 to 6 of 9 with averaging, 7 of 9 without).
