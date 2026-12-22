@@ -462,6 +462,15 @@ static bool rx_fire(const rx_row_t *row, rx_fault_t fault, int fault_zone, float
     const double tl_s = getenv("RX_TL") ? atof(getenv("RX_TL")) : 0.0;
     bool injected = false;
     double inj_t = -1.0;
+    const int est_mode = getenv("RX_EST") ? atoi(getenv("RX_EST")) : 0;
+    int est_min = getenv("RX_EST_N") ? atoi(getenv("RX_EST_N")) : 10;
+    if (est_min < 1) est_min = 1;
+    if (est_min > 16) est_min = 16;
+    float est_d[16] = {0}, est_r[16] = {0}, est_off = 0.0f, est_rat = 1.0f;
+    int est_n = 0;
+    bool est_frozen = false;
+    float est_sp0 = 0.0f, est_win_d = 0.0f;
+    (void)est_sp0;
     clock_t c0 = clock();
     double t = 0.0;
     float prev_target = -1.0f;
@@ -473,16 +482,53 @@ static bool rx_fire(const rx_row_t *row, rx_fault_t fault, int fault_zone, float
         g_test_stub_tick += 1000;
         fake_time_advance_ms(1000);
         rx_one_tick();
+        /* RX_EST=3|4 (rtclosed study, sim only): the dead zone's relay is driven by the harness, open loop, at the neighbour's commanded duty times the duty ratio
+         * LEARNED before the loss (trailing mean of the one-minute samples, frozen at the loss). 4 also rescales it by the model ratio u_ff(dead)/u_ff(neighbour) at the
+         * setpoint now over the same at the loss (clamped 0.5..1.5). The executor still runs its ride-through (end rule off), its own output for that zone is discarded. */
+        bool cmd_override = false, cmd_ov_on = false;
+        if (est_mode >= 3 && fault == RXF_TC_OPEN) {
+            const int nbz = ridethru_pick_neighbor((uint8_t)fault_zone, (uint8_t)(0x07 & ~(1u << fault_zone)), 3);
+            if (!injected && nbz >= 0 && ((long)t % 60) == 0 && s_exec.state == PROFILE_EXEC_RUNNING && s_exec.zones[nbz].duty > 0.05f) {
+                est_d[est_n % 16] = s_exec.zones[fault_zone].duty / s_exec.zones[nbz].duty;
+                est_n++;
+            }
+            if (injected && nbz >= 0) {
+                if (!est_frozen) {
+                    int k = est_n < est_min ? est_n : est_min;
+                    double sd = 0.0;
+                    for (int i = 1; i <= k; i++) sd += est_d[(est_n - i) % 16];
+                    est_rat = k ? (float)(sd / k) : 1.0f, est_frozen = true;
+                    float k0, k1, t0, t1, l0, l1;
+                    est_off = 1.0f;
+                    if (zone_model_at((uint8_t)fault_zone, s_exec.target_c, &k0, &t0, &l0) && zone_model_at((uint8_t)nbz, s_exec.target_c, &k1, &t1, &l1) && k0 > 0.0f && k1 > 0.0f) est_off = k1 / k0; /* u_ff ratio d/n = k_n/k_d */
+                    est_sp0 = s_exec.target_c;
+                    printf("EST frozen at %.0f s: zone %d follows %d, learned duty ratio %.3f (mean of %d one-minute samples), model ratio at loss %.3f\n", t, fault_zone, nbz, (double)est_rat, k, (double)est_off);
+                }
+                float r = est_rat;
+                if (est_mode == 4) {
+                    float k0, k1, t0, t1, l0, l1;
+                    const float ref = est_off;
+                    if (zone_model_at((uint8_t)fault_zone, s_exec.target_c, &k0, &t0, &l0) && zone_model_at((uint8_t)nbz, s_exec.target_c, &k1, &t1, &l1) && k0 > 0.0f && k1 > 0.0f) {
+                        const float c = (k1 / k0) / ref;
+                        r *= c < 0.5f ? 0.5f : (c > 1.5f ? 1.5f : c);
+                    }
+                }
+                float dd = s_exec.zones[nbz].duty * r;
+                dd = dd < 0.0f ? 0.0f : (dd > 1.0f ? 1.0f : dd);
+                if (((long)t % 60) == 0) est_win_d = dd;
+                cmd_override = true, cmd_ov_on = (double)((long)t % 60) < (double)est_win_d * 60.0;
+            }
+        }
         if (s_exec.state == PROFILE_EXEC_RUNNING) for (int z = 0; z < nz; z += 2) if (s_exec.zones[z].actual_valid && fabsf(s_exec.zones[z].actual_cal_c - meas[z]) > 0.01f) o->read_mismatch++;
         for (int z = 0; z < nz; z++) if (o->first_on_s[z] < 0.0 && s_exec.zones[z].relay_commanded_on) o->first_on_s[z] = t;
         float duty[NZ] = {0, 0, 0};
         for (int z = 0; z < nz; z++) {
-            const bool cmd = s_exec.zones[z].relay_commanded_on;
+            const bool cmd = (cmd_override && z == fault_zone) ? cmd_ov_on : s_exec.zones[z].relay_commanded_on;
             tl_on[z] += cmd ? 1.0 : 0.0;
             duty[z] = sim_relay_lag_step(&s_lag[z], cmd, 0.5f, 1.0f) ? 1.0f : 0.0f;
         }
         sim_kiln_step(&s_ps, &s_pc, duty, 1.0f);
-        if (rx_use_ct()) for (int z = 0; z < nz; z++) g_stub_ct_a[z] = duty[z] > 0.5f ? RX_CT_ON_A * s_elem_frac[z] : 0.0f;
+        if (rx_use_ct()) for (int z = 0; z < nz; z++) g_stub_ct_a[z] = ((cmd_override && z == fault_zone) ? s_exec.zones[z].relay_commanded_on : duty[z] > 0.5f) ? RX_CT_ON_A * s_elem_frac[z] : 0.0f; /* RX_EST 3|4: the CT follows the executor's own command so guard 3 is not exercised on the overridden zone (study artefact) */
         cur_duty[0] = duty[0], cur_duty[1] = duty[1], cur_duty[2] = duty[2];
         for (int z = 0; z < nz; z++) {
             const float s = s_ps.zone[z].sensor_node_c;
@@ -512,13 +558,35 @@ static bool rx_fire(const rx_row_t *row, rx_fault_t fault, int fault_zone, float
             if (fault == RXF_DEAD_ELEMENT) { sim_kiln_inject_element_weak(&s_ps, &s_pc, fault_zone, 0.0f); s_elem_frac[fault_zone] = 0.0f; }
             printf("FAULT injected at %.0f s (%.2f h): %s zone %d at true %.0f C\n", t, t / 3600.0, fault == RXF_DEAD_ELEMENT ? "dead element" : (fault == RXF_TC_OPEN ? "open-circuit reading" : "permanent -200 C reading step"), fault_zone, (double)s_ps.zone[fault_zone].sensor_node_c);
         }
+        float meas_pico[NZ];
         for (int z = 0; z < nz; z++) {
             meas[z] = sim_max31856_quantize_tc(sim_kiln_reading_c(&s_ps, &s_pc, z));
             if (fault == RXF_TC_STEP && injected && z == fault_zone) meas[z] -= 200.0f;
             if (fault == RXF_TC_OPEN && injected && z == fault_zone && t - inj_t < s_flt_dur_s) meas[z] = NAN;
         }
+        for (int z = 0; z < nz; z++) meas_pico[z] = meas[z];
+        /* RX_EST (rtclosed study, sim only, no production code): the dead zone's reading the EXECUTOR sees is an estimate (live neighbour + learned offset),
+         * so its real PID, guards and end rule run closed loop on it; the Pico keeps the real (open) reading. 1 = additive offset, 2 = ratio of the rise above ambient. */
+        if ((est_mode == 1 || est_mode == 2) && fault == RXF_TC_OPEN) {
+            const int nbz = ridethru_pick_neighbor((uint8_t)fault_zone, (uint8_t)(0x07 & ~(1u << fault_zone)), 3);
+            if (!injected && nbz >= 0 && ((long)t % 60) == 0 && isfinite(meas[fault_zone]) && isfinite(meas[nbz])) {
+                est_d[est_n % 16] = meas[fault_zone] - meas[nbz];
+                est_r[est_n % 16] = (meas[nbz] - p.ambient_c) > 5.0f ? (meas[fault_zone] - p.ambient_c) / (meas[nbz] - p.ambient_c) : 1.0f;
+                est_n++;
+            }
+            if (injected && nbz >= 0 && t - inj_t < s_flt_dur_s && isfinite(meas[nbz])) {
+                if (!est_frozen) {
+                    int k = est_n < est_min ? est_n : est_min;
+                    double sd = 0.0, sr = 0.0;
+                    for (int i = 1; i <= k; i++) { sd += est_d[(est_n - i) % 16]; sr += est_r[(est_n - i) % 16]; }
+                    est_off = k ? (float)(sd / k) : 0.0f, est_rat = k ? (float)(sr / k) : 1.0f, est_frozen = true;
+                    printf("EST frozen at %.0f s: zone %d follows %d, offset %+.2f C, ratio %.4f (mean of %d one-minute samples)\n", t, fault_zone, nbz, (double)est_off, (double)est_rat, k);
+                }
+                meas[fault_zone] = est_mode == 1 ? meas[nbz] + est_off : p.ambient_c + (meas[nbz] - p.ambient_c) * est_rat;
+            }
+        }
         rx_publish_readings(meas, nz);
-        if (rx_use_pico() && !pico_tripped && rx_pico_tick(t, meas, cur_duty, nz)) {
+        if (rx_use_pico() && !pico_tripped && rx_pico_tick(t, meas_pico, cur_duty, nz)) {
             pico_tripped = true;
             rx_note_trip(t, -1, 100 + (int)s_pico_st.reason, s_pico_st.detail, true);
             o->faulted = true; o->t_end_s = t;

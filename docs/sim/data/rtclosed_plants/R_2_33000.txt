@@ -1,0 +1,95 @@
+# sim_tube_study (docs/sim/TUBE_LAG_STUDY.md)
+tau(T) schedule points: 50 C -> 437 s, 1105 C -> 20 s
+
+## g12study: CT shadow detector, false fires over every firing of this run (0 firings, 0 zone-seconds of usable on-time)
+
+| N (usable on-seconds) | 5 | 10 | 15 | 20 | 30 | 45 | 60 |
+|---|---|---|---|---|---|---|---|
+| false fires | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+
+## rehearsal: variant slow, KILN_TUBE_CTOT=33000, CT path on
+  E3p truth: Ku 0.13599 (run 0.17087) Tu 145 s (run 100) L_own 40 35 36 s (run 31 18 19)
+  u_cp = 0.380 0.348 0.394 at 25372 s
+  T_test 910.0 (T* 1105.0, true hold max 0.586) dwell 5400 s K_i err 0.043 w_i err 0.021 k' 0.0000 0.0993 0.0737
+  owner: ticks=40872 (11.4 h) state=5 flags=0x4010E cp_tick=25371 peak=918 tau_climb=30712 s est_cp=16081 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/21779/25372/33276/34299/39401/40872 reason="relay measured: four settled cycles (cap suppressed 0)"
+  [autotune variant 2 top ratio 0.00: state 5, 11.35 h, flags 0x4010E, Kp 0.0257 / 0.0264 / 0.0308, Ti 280 / 280 / 280 s]
+RXPLANT variant 2 ctot 33000 ct 1 maxramp 300
+RXZ 0 kp 0.0256643817 ki 9.1658505e-05 kd 0 dtau 30 b 1 range 25 derive 1 ffon 1 k 1840.26843 tau 32111.666 dead 90.987854 fzon 1 fit_t 910 fit_a 19 lsrc 0 alpha 0 beta 0 tamb 0 tlo 0 thi 0
+RXZ 1 kp 0.0264416244 ki 9.44343701e-05 kd 0 dtau 30 b 1 range 25 derive 1 ffon 1 k 1786.17444 tau 17704.0898 dead 78.177681 fzon 1 fit_t 910 fit_a 19 lsrc 2 alpha 0.00046780202 beta 4.20123802e-14 tamb 19 tlo 687.25 thi 910
+RXZ 2 kp 0.0308250468 ki 0.000110089451 kd 0 dtau 30 b 1 range 25 derive 1 ffon 1 k 1532.17444 tau 20122.8008 dead 78.6145706 fzon 1 fit_t 910 fit_a 19 lsrc 2 alpha 0.000504632131 beta 6.75616925e-14 tamb 19 tlo 687.25 thi 910
+A-detail zone 0: w 0.928 ku 0.1709 kp 0.0257 tl_kp 0.0721 flags 0x28001
+A-detail zone 1: w 0.957 ku 0.1709 kp 0.0264 tl_kp 0.0743 flags 0xA8001
+A-detail zone 2: w 1.115 ku 0.1709 kp 0.0308 tl_kp 0.0866 flags 0xA8001
+start warning for the engine estimate 10.11 h: (none)
+
+### B: firings with this run's gains (shipped weak-zone rule, production 1 s dwell at a hold-0 peak, guards counted not acted on)
+| profile | - | outcome | hours run / plan | cone S at end of hold, vs plan, bot/mid/top (local cones of the plan's firing cone) | peak true S bot/mid/top (peak minus plan peak, worst zone) | trips | weak-zone executor state | reading dropouts |
+|---|---|---|---|---|---|---|---|---|
+RXPROF 0 cone 19 xc 19 lpc 1.82530647 planf 0.357518759 n 2 | 60 90 3600 150 1062.80005 0 | plain cone 04 (60 C/h to 90, 1 h, 150 C/h, hold 0)
+ROWSTART plain cone 04 (60 C/h to 90, 1 h, 150 C/h, hold 0)
+| plain cone 04 (60 C/h to 90, 1 h, 150 C/h, hold 0) | B | finished | 10.16 / 8.65 | -0.20 / +0.21 / +0.13 | 1048 / 1061 / 1056 (-2) | trips 0 (pre-end 0) first: - | wzr mask 0 reason 0, lock 3.74 h dwell-lock 0.04 h stretch 3.73 h gate 0.14 h fix 10.16 h, spread 34 C | rt 0 held 0/0 s |
+RXPROF 1 cone 29 xc 29 lpc 0.604096545 planf 1.03168692 n 2 | 150 1122.19995 0 60 1222.19995 0 | plain cone 6 (150 C/h, hold 0)
+ROWSTART plain cone 6 (150 C/h, hold 0)
+| plain cone 6 (150 C/h, hold 0) | B | finished | 11.36 / 9.01 | -0.70 / -0.25 / -0.82 | 1202 / 1205 / 1194 (-17) | trips 0 (pre-end 0) first: - | wzr mask 0 reason 0, lock 6.80 h dwell-lock 0.00 h stretch 6.79 h gate 0.00 h fix -0.00 h, spread 34 C | rt 0 held 0/0 s |
+RXPROF 2 cone 33 xc 33 lpc 0.516750028 planf 1.0170986 n 3 | 80 120 3600 100 1185 0 60 1285 0 | plain cone 10 (80 to 120, 1 h, 100 C/h, hold 0)
+ROWSTART plain cone 10 (80 to 120, 1 h, 100 C/h, hold 0)
+| plain cone 10 (80 to 120, 1 h, 100 C/h, hold 0) | B | finished | 17.92 / 14.57 | +0.23 / +0.28 / -0.55 | 1255 / 1256 / 1245 (-29) | trips 0 (pre-end 0) first: - | wzr mask 0 reason 0, lock 6.46 h dwell-lock 0.00 h stretch 6.46 h gate 0.02 h fix 17.92 h, spread 30 C | rt 0 held 0/0 s |
+RXPROF 3 cone 19 xc 19 lpc 1.82530647 planf 0.842875677 n 5 | 66 121 0 166 537 0 83 593 0 100 923 0 60 1062 0 | BTFB04
+ROWSTART BTFB04
+| BTFB04 | B | finished | 10.34 / 10.33 | +0.00 / +0.01 / +0.01 | 1061 / 1064 / 1062 (+2) | trips 0 (pre-end 0) first: - | wzr mask 0 reason 0, lock 0.00 h dwell-lock 0.00 h stretch 0.00 h gate 0.00 h fix -0.00 h, spread 23 C | rt 0 held 0/0 s |
+RXPROF 4 cone 19 xc 19 lpc 1.82530647 planf 0.544326942 n 5 | 44 121 0 111 537 0 55 593 0 100 913 0 44 1052 0 | BTSB04
+ROWSTART BTSB04
+| BTSB04 | B | finished | 13.44 / 13.42 | +0.00 / +0.01 / +0.01 | 1052 / 1054 / 1053 (+2) | trips 0 (pre-end 0) first: - | wzr mask 0 reason 0, lock 0.00 h dwell-lock 0.00 h stretch 0.00 h gate 0.00 h fix -0.00 h, spread 13 C | rt 0 held 0/0 s |
+RXPROF 5 cone 29 xc 29 lpc 0.604096545 planf 0.557490945 n 2 | 316 1083 0 111 1222 0 | BRTF6
+ROWSTART BRTF6
+  TRIPS of this run (1, first 1 listed):
+    false trip t=33982 s (9.44 h) ESP zone 1: G2 wrong direction -- heating commanded but temperature falling 1.08C/min (2nd window) | rd 1178.1 sp 1179.2 duty 1.00; window 120 s avg duty 0.86 min duty 0.70 rise 1.55; slow_climb_ok 1 g1_defer 0 finish_short 0
+| BRTF6 | B | finished | 9.75 / 4.62 | -2.36 / -0.30 / -1.06 | 1168 / 1197 / 1180 (-25) | trips 1 (pre-end 1) first: 33982 s (9.44 h) ESP G2 wrong direction zone 1: heating commanded but temperature falling 1.08C/min (2nd window) | rd 1178.1 sp 1179.2 duty 1.00; window 120 s avg duty 0.86 min duty 0.70 rise 1.55; slow_climb_ok 1 g1_defer 0 finish_short 0 | wzr mask 5 reason 3, lock 9.27 h dwell-lock 0.00 h stretch 9.24 h gate 0.00 h fix -0.00 h, spread 79 C | rt 0 held 0/0 s | AT ABORT (first trip, heat off): 9.44 h, true S 1152 / 1180 / 1169 C (5 min row); the hours, cone and peak columns of this row are COUNT MODE, i.e. what the row reaches IF THE TRIP DID NOT HAPPEN |
+RXPROF 6 cone 29 xc 29 lpc 0.604096545 planf 0.937592004 n 3 | 83 121 0 222 1083 0 66 1222 0 | BRTS6
+ROWSTART BRTS6
+| BRTS6 | B | finished | 11.47 / 7.66 | -0.88 / +0.00 / -0.71 | 1198 / 1206 / 1194 (-16) | trips 0 (pre-end 0) first: - | wzr mask 1 reason 3, lock 8.85 h dwell-lock 0.00 h stretch 8.83 h gate 0.00 h fix -0.00 h, spread 36 C | rt 0 held 0/0 s |
+RXPROF 7 cone 29 xc 29 lpc 0.604096545 planf 0.676256793 n 3 | 55 121 3600 194 1148 0 60 1204 600 | C6PLST
+ROWSTART C6PLST
+| C6PLST | B | finished | 13.25 / 9.23 | -0.21 / +0.25 / -0.36 | 1199 / 1203 / 1192 (-1) | trips 0 (pre-end 0) first: - | wzr mask 5 reason 2, lock 8.70 h dwell-lock 0.09 h stretch 8.69 h gate 0.44 h fix 13.25 h, spread 37 C | rt 0 held 0/0 s |
+RXPROF 8 cone 33 xc 34 lpc 0.633652725 planf 0.526416782 n 3 | 100 600 0 60 1285 0 80 1000 0 | C10COOL
+ROWSTART C10COOL
+| C10COOL | B | finished | 20.80 / 20.78 | +0.94 / +0.94 / +0.07 | 1263 / 1264 / 1253 (-21) | trips 0 (pre-end 0) first: - | wzr mask 0 reason 0, lock 4.92 h dwell-lock 0.00 h stretch 4.92 h gate 0.00 h fix 20.80 h, spread 25 C | rt 0 held 0/0 s |
+RXPROF 9 cone 33 xc 33 lpc 0.516750028 planf 1.02168467 n 3 | 100 600 0 60 1285 0 300 1000 0 | C10COOL300
+ROWSTART C10COOL300
+| C10COOL300 | B | finished | 19.77 / 18.17 | +0.48 / +0.50 / -0.35 | 1256 / 1258 / 1246 (-27) | trips 0 (pre-end 0) first: - | wzr mask 0 reason 0, lock 3.89 h dwell-lock 0.00 h stretch 3.89 h gate 0.00 h fix 19.77 h, spread 81 C | rt 0 held 0/0 s |
+RXPROF 10 cone 33 xc 35 lpc 1.29290196 planf 0.708362757 n 3 | 100 600 0 60 1285 1800 80 1000 0 | C10COOLIO
+ROWSTART C10COOLIO
+  TRIPS of this run (3, first 3 listed):
+    false trip t=79166 s (21.99 h) ESP zone 2: G1 heating failed -- heating but rose only 1.05C in 15.0min (need >=2.25C) | rd 1257.9 sp 1285.0 duty 1.00; window 900 s avg duty 1.00 min duty 1.00 rise 1.05; slow_climb_ok 1 g1_defer 0 finish_short 0
+    false trip t=80067 s (22.24 h) ESP zone 2: G1 heating failed -- heating but rose only 0.87C in 15.0min (need >=2.25C) | rd 1258.6 sp 1285.0 duty 1.00; window 900 s avg duty 1.00 min duty 1.00 rise 0.88; slow_climb_ok 1 g1_defer 0 finish_short 0
+    false trip t=80968 s (22.49 h) ESP zone 2: G1 heating failed -- heating but rose only 0.71C in 15.0min (need >=2.25C) | rd 1259.3 sp 1285.0 duty 1.00; window 900 s avg duty 1.00 min duty 1.00 rise 0.72; slow_climb_ok 1 g1_defer 0 finish_short 0
+| C10COOLIO | B | finished | 22.82 / 21.28 | +0.34 / +0.34 / -0.11 | 1271 / 1272 / 1260 (-13) | trips 3 (pre-end 3) first: 79166 s (21.99 h) ESP G1 heating failed zone 2: heating but rose only 1.05C in 15.0min (need >=2.25C) | rd 1257.9 sp 1285.0 duty 1.00; window 900 s avg duty 1.00 min duty 1.00 rise 1.05; slow_climb_ok 1 g1_defer 0 finish_short 0 | wzr mask 0 reason 0, lock 5.86 h dwell-lock 1.00 h stretch 5.86 h gate 0.05 h fix 22.82 h, spread 25 C | rt 0 held 0/0 s | AT ABORT (first trip, heat off): 21.99 h, true S 1267 / 1268 / 1258 C (5 min row); the hours, cone and peak columns of this row are COUNT MODE, i.e. what the row reaches IF THE TRIP DID NOT HAPPEN |
+RXPROF 11 cone 33 xc 34 lpc 0.633652725 planf 0.526416782 n 3 | 100 600 0 60 1285 0 60 1000 0 | C10COOL60
+ROWSTART C10COOL60
+| C10COOL60 | B | finished | 21.00 / 21.97 | +1.11 / +1.11 / +0.23 | 1265 / 1265 / 1254 (-20) | trips 0 (pre-end 0) first: - | wzr mask 0 reason 0, lock 5.12 h dwell-lock 0.00 h stretch 5.12 h gate 0.00 h fix 21.00 h, spread 25 C | rt 0 held 0/0 s |
+RXPROF 12 cone 33 xc 34 lpc 0.633652725 planf 0.526416782 n 3 | 100 600 0 60 1285 0 150 1000 0 | C10COOL150
+ROWSTART C10COOL150
+  TRIPS of this run (1, first 1 listed):
+    false trip t=73766 s (20.49 h) ESP zone 2: G1 heating failed -- heating but rose only 1.59C in 15.0min (need >=7.50C) | rd 1250.9 sp 1257.7 duty 0.73; window 900 s avg duty 0.98 min duty 0.72 rise 1.59; slow_climb_ok 0 g1_defer 0 finish_short 0
+| C10COOL150 | B | finished | 20.47 / 19.12 | +0.65 / +0.65 / -0.23 | 1262 / 1263 / 1251 (-22) | trips 1 (pre-end 0) first: 73766 s (20.49 h) ESP G1 heating failed zone 2: heating but rose only 1.59C in 15.0min (need >=7.50C) | rd 1250.9 sp 1257.7 duty 0.73; window 900 s avg duty 0.98 min duty 0.72 rise 1.59; slow_climb_ok 0 g1_defer 0 finish_short 0 | wzr mask 0 reason 0, lock 4.59 h dwell-lock 0.00 h stretch 4.59 h gate 0.00 h fix 20.47 h, spread 25 C | rt 0 held 0/0 s | AT ABORT (first trip, heat off): 20.49 h, true S 1260 / 1261 / 1251 C (5 min row); the hours, cone and peak columns of this row are COUNT MODE, i.e. what the row reaches IF THE TRIP DID NOT HAPPEN |
+RXPROF 13 cone 33 xc 35 lpc 1.29290196 planf 1.1214345 n 6 | 10 120 0 50 550 0 100 980 0 50 1300 0 500 1280 1800 150 30 0 | C10RPL
+ROWSTART C10RPL
+  TRIPS of this run (3, first 3 listed):
+    false trip t=122848 s (34.12 h) ESP zone 2: G1 heating failed -- heating but rose only 0.64C in 15.0min (need >=2.25C) | rd 1260.2 sp 1288.4 duty 1.00; window 900 s avg duty 1.00 min duty 1.00 rise 0.64; slow_climb_ok 1 g1_defer 0 finish_short 0
+    false trip t=123749 s (34.37 h) ESP zone 2: G1 heating failed -- heating but rose only 0.56C in 15.0min (need >=2.25C) | rd 1260.7 sp 1288.9 duty 1.00; window 900 s avg duty 1.00 min duty 1.00 rise 0.56; slow_climb_ok 1 g1_defer 0 finish_short 0
+    false trip t=124650 s (34.62 h) ESP zone 2: G1 heating failed -- heating but rose only 0.67C in 15.0min (need >=2.25C) | rd 1261.4 sp 1289.5 duty 1.00; window 900 s avg duty 1.00 min duty 1.00 rise 0.67; slow_climb_ok 1 g1_defer 0 finish_short 0
+| C10RPL | B | finished | 34.65 / 38.17 | +0.12 / +0.13 / -0.32 | 1272 / 1273 / 1261 (-27) | trips 3 (pre-end 3) first: 122848 s (34.12 h) ESP G1 heating failed zone 2: heating but rose only 0.64C in 15.0min (need >=2.25C) | rd 1260.2 sp 1288.4 duty 1.00; window 900 s avg duty 1.00 min duty 1.00 rise 0.64; slow_climb_ok 1 g1_defer 0 finish_short 0 | wzr mask 0 reason 0, lock 6.74 h dwell-lock 0.00 h stretch 6.74 h gate 0.00 h fix 34.65 h, spread 26 C | rt 0 held 0/0 s | AT ABORT (first trip, heat off): 34.12 h, true S 1270 / 1270 / 1260 C (5 min row); the hours, cone and peak columns of this row are COUNT MODE, i.e. what the row reaches IF THE TRIP DID NOT HAPPEN |
+RXPROF 14 cone 19 xc 19 lpc 1.82530647 planf 0.999968349 n 3 | 60 90 3600 150 956.798828 0 60 1056.79883 600 | h10 cone 04
+ROWSTART h10 cone 04
+| h10 cone 04 | B | finished | 10.48 / 9.78 | -0.04 / +0.02 / +0.02 | 1059 / 1061 / 1060 (+4) | trips 0 (pre-end 0) first: - | wzr mask 0 reason 0, lock 2.50 h dwell-lock 0.00 h stretch 2.49 h gate 0.06 h fix 10.48 h, spread 34 C | rt 0 held 0/0 s |
+RXPROF 15 cone 29 xc 29 lpc 0.604096545 planf 0.997895115 n 2 | 150 1112.79333 0 60 1212.79333 600 | h10 cone 6
+ROWSTART h10 cone 6
+| h10 cone 6 | B | finished | 11.56 / 9.12 | -0.10 / +0.25 / -0.37 | 1209 / 1211 / 1199 (-2) | trips 0 (pre-end 0) first: - | wzr mask 0 reason 0, lock 6.49 h dwell-lock 0.10 h stretch 6.47 h gate 0.42 h fix 11.56 h, spread 34 C | rt 0 held 0/0 s |
+RXPROF 16 cone 33 xc 33 lpc 0.516750028 planf 0.999995235 n 3 | 80 120 3600 100 1176.18384 0 60 1276.18384 600 | h10 cone 10
+ROWSTART h10 cone 10
+| h10 cone 10 | B | finished | 17.91 / 14.65 | +0.24 / +0.28 / -0.55 | 1254 / 1255 / 1244 (-21) | trips 0 (pre-end 0) first: - | wzr mask 0 reason 0, lock 6.46 h dwell-lock 0.00 h stretch 6.45 h gate 0.02 h fix 17.91 h, spread 30 C | rt 0 held 0/0 s |
+RXPROF 17 cone 29 xc 27 lpc 1.5520968 planf 1.96141679 n 2 | 500 120 3600 150 1222 0 | DRY6 (cone 6, 120 C drying hold 1 h at full rate (500 C/h) first, then 150 C/h to 1222 C)
+ROWSTART DRY6 (cone 6, 120 C drying hold 1 h at full rate (500 C/h) first, then 150 C/h to 1222 C)
+| DRY6 (cone 6, 120 C drying hold 1 h at full rate (500 C/h) first, then 150 C/h to 1222 C) | B | finished | 12.12 / 8.55 | -0.11 / +0.13 / -0.14 | 1192 / 1198 / 1186 (-24) | trips 0 (pre-end 0) first: - | wzr mask 0 reason 0, lock 6.92 h dwell-lock 0.00 h stretch 6.90 h gate 0.28 h fix 12.12 h, spread 41 C | rt 0 held 0/0 s |
+
+done (2 harness checks, 0 failed)

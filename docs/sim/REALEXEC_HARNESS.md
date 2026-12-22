@@ -26,6 +26,7 @@ Scoring: true sensor node S heat work, the tube study's cone scorer (copied; kee
   Mirror side: `KILN_TUBE_PART=rehearse KILN_TUBE_CT=1 KILN_OWNERREAL_VARIANTS=<0 nominal|1 fast|2 slow> [KILN_TUBE_CTOT=33000 for x1.5] KILN_REH_ROWS=B`.
 - Others: `RX_FAULT=dead|tcstep|open` (open = open-circuit reading, NaN with the MAX31856 OPEN fault bit and the Pico's OPEN bit; `RX_FAULT_DUR=<s>` ends it, default permanent; any other RX_FAULT value is refused; rtlimit was removed 2026-12-22 (no ride-through cap): a permanent open of one zone no longer stops the run at 918 s, it rides through to the end (the 918 s result of 2026-12-21 is historical); 300 s and 600 s dropouts finish; zone selected by `RX_FAULT_ZONE`) (top zone at `RX_FAULT_AT` true C, default 600), `RX_VARIANT`, `RX_J7=0`, `RX_WITNESS=1`, `RX_MAX_H`,
   `RX_TL=<s>` (true S timeline after the fault), `RX_DUMP=t0,t1`, `RX_QUIET=1`, `RX_CTDBG=1`.
+- `RX_EST=1|2|3|4` (with `RX_FAULT=open`; `RX_EST_N` = minutes of trailing mean, default 10): the rtclosed study switches (docs/sim/RTCLOSED_STUDY.md), sim only: 1/2 publish a neighbour-based estimate as the dead zone's reading, 3/4 drive its relay at a learned duty ratio. Default off.
 One firing per process for the file-driven mode; the self-check runs four in one process.
 
 ## CORRECTION (phase 1 text withdrawn)
