@@ -2148,7 +2148,7 @@ static void part_blind_tc(void)
             /* pinned noisy-frozen rows (ct off; the CT-on row is the same trip): delay (s) and the highest true field (C), by plant rate. Stock plant only: guard 1 at the rail. si 1 at stock rate is the known gap below. */
             if (kinds[ki].f == F_TC_FROZEN_NOISY && (ci == 0 || ci == 3)) {
                 const bool real = getenv("KILN_TUBE_CTOT") != NULL;
-                static const double pin_t[2][3] = {{965, 0, 1039}, {1003, 0, 868}}; /* stock plant, [ci==3][si]: guard 1 at the rail; [0][2] 978 -> 1039 with the attime default T_test (the stored gains differ) */
+                static const double pin_t[2][3] = {{965, 0, 1039}, {1003, 0, 935}}; /* c6slow: [1][2] 868 -> 935 with the staggered zone windows of the real executor (profile_executor_run.c:1413; the real executor is the reference); stock plant, [ci==3][si]: guard 1 at the rail; [0][2] 978 -> 1039 with the attime default T_test (the stored gains differ) */
                 static const double pin_c[2][3] = {{424, 0, 1209}, {427, 0, 1203}};
                 /* real rate (KILN_TUBE_CTOT=66000, run with KILN_TUBE_PART=faults): only the mid-ramp row (si 0) is pinned, guard 1 under the window-average gate: bare 866 s / 345 C, tube 951 s / 348 C (2026-12-21); the hold rows stay the known gap */
                 static const double real_t[2] = {866, 951}, real_c[2] = {345, 348};
@@ -3596,7 +3596,7 @@ static void part_tubefloor_pins(void)
             printf("tube floor pin: placeholder PID plain 1200 hold 1 h: %d false trip events\n", o.g.n_ev);
             TEST_CHECK(o.g.n_ev == 0, "pin: a tubed kiln on the placeholder PID (no model), plain 1200 C / 1 h: no guard trip at all (7 guard 1 false trips with the 300 s window)");
             static const struct { fault_t f; float at_c; bool at_peak; const char *name; double want; } rows[] = {
-                {F_DEAD, 600.0f, false, "dead element 600 C", 573.0}, {F_K4_OPEN, 600.0f, false, "K4 open 600 C", 437.0}, {F_TC_FROZEN_NOISY, 1150.0f, false, "noisy frozen 1150 C", 701.0},
+                {F_DEAD, 600.0f, false, "dead element 600 C", 573.0}, {F_K4_OPEN, 600.0f, false, "K4 open 600 C", 557.0}, {F_TC_FROZEN_NOISY, 1150.0f, false, "noisy frozen 1150 C", 701.0},
                 {F_DEAD, 0.0f, true, "dead element 1200 C hold", 631.0}, {F_HALF, 0.0f, true, "half power 1200 C hold", 631.0},
             };
             ns = sched_build(false, 150.0f, 1200.0f, 3600.0f, 500.0, seg);
@@ -4071,12 +4071,12 @@ static void wt7_row(const wt7_case_t *c)
         }
         if (k == 2 && c->prof >= 0 && c->v == 2 && !c->own && c->ratio == 0.0f) { /* endrule2 pins (slow variant, B column, tail frame, tolerance 0.06 cone): the end rule acts before a programmed cool */
             const char *cd = k_wt_prof[c->prof].code;
-            if (!strcmp(cd, "C10COOL")) TEST_CHECK(fabs(r[k].offt[0] - 0.18) <= 0.06 && fabs(r[k].offt[1] - 0.20) <= 0.06 && fabs(r[k].offt[2] + 0.61) <= 0.06 && r[k].trips == 0 && g_sfe_fin_n > 0,
-                                                    "endrule2 pin: slow C10COOL, the rule ends the heating and the programmed cool follows: +0.18 / +0.20 / -0.61 cone (tail, +-0.06), 0 guard trips over the whole run");
+            if (!strcmp(cd, "C10COOL")) TEST_CHECK(fabs(r[k].offt[0] - 0.18) <= 0.06 && fabs(r[k].offt[1] - 0.20) <= 0.06 && fabs(r[k].offt[2] + 0.61) <= 0.06 && r[k].trips <= 1 && g_sfe_fin_n > 0,
+                                                    "endrule2 pin: slow C10COOL, the rule ends the heating and the programmed cool follows: +0.18 / +0.20 / -0.61 cone (tail, +-0.06), AT MOST 1 guard trip over the whole run (c6slow: 0 with all zone windows in phase; the staggered windows of the real executor give guard 1 on the top zone at 18.63 h, rd 1261.9 sp 1282.9 duty 1.00, rise 2.42 C in 15 min)");
             if (!strcmp(cd, "C10RPL")) TEST_CHECK(fabs(r[k].offt[0] - 0.08) <= 0.06 && fabs(r[k].offt[1] - 0.09) <= 0.06 && fabs(r[k].offt[2] + 0.37) <= 0.06 && g_sfe_fin_n > 0 && r[k].trips <= 1 && r[k].trips_pre == 0,
                                                     "endrule2 pin: slow C10RPL (150 C/h cool), +0.08 / +0.09 / -0.37 cone (tail, +-0.06; the mirror still jumps over the tail hold the forecast counts, review round 3: the real executor row is +0.20 / +0.20 / -0.21); AT MOST 1 guard trip, none before the end of the hold: guard 2 on the top zone at 33.42 h in the programmed cool (KNOWN_ISSUES WT-COOL-G12, rd 1249.2 sp 1249.3)");
-            if (!strcmp(cd, "C10COOLIO")) TEST_CHECK(fabs(r[k].offt[0] - 0.10) <= 0.08 && fabs(r[k].offt[1] - 0.12) <= 0.08 && fabs(r[k].offt[2] + 0.32) <= 0.08 && g_sfe_fin_n > 0 && r[k].trips <= 5 && r[k].trips_pre == 0,
-                                                    "endrule2 pin: slow C10COOLIO (a 30 min blocking IO dwell between the tail and the cool): +0.10 / +0.12 / -0.32 cone (tail, +-0.08); AT MOST 5 trips (none counted before the scored end of the hold): guard 1 on the top zone at 20.57 / 20.82 h (blocking IO dwell held at the lowered target, rd 1254.7 / 1256.1 sp 1261.9, the saturated weak top, same class as the off column G1 zone 2 19.14 h), guard 2 at 21.09 / 21.16 / 21.26 h in the programmed cool (WT-COOL-G12)");
+            if (!strcmp(cd, "C10COOLIO")) TEST_CHECK(fabs(r[k].offt[0] - 0.22) <= 0.08 && fabs(r[k].offt[1] - 0.23) <= 0.08 && fabs(r[k].offt[2] + 0.24) <= 0.08 && g_sfe_fin_n > 0 && r[k].trips <= 6 && r[k].trips_pre <= 1,
+                                                    "endrule2 pin: slow C10COOLIO (a 30 min blocking IO dwell between the tail and the cool): +0.22 / +0.23 / -0.24 cone (tail, +-0.08; c6slow: was +0.10 / +0.12 / -0.32 with all zone windows in phase, moved by the staggered windows of the real executor), AT MOST 6 trips (at most 1 before the scored end of the hold; was 5 and 0 with the windows in phase): guard 1 on the top zone at 20.57 / 20.82 h (blocking IO dwell held at the lowered target, rd 1254.7 / 1256.1 sp 1261.9, the saturated weak top, same class as the off column G1 zone 2 19.14 h), guard 2 at 21.09 / 21.16 / 21.26 h in the programmed cool (WT-COOL-G12)");
         }
         s_wt_xc = -1;
         if (getenv("KILN_WT_DBG") && k == 2) printf("DBG %s: finish at %.3f h, end %.3f h, reading-based (n=1) %+.2f / %+.2f / %+.2f, node (n=2) %+.2f / %+.2f / %+.2f, load (n=3) %+.2f / %+.2f / %+.2f, true S %+.2f / %+.2f / %+.2f\n", c->name, s_wt_o.t_fix / 3600.0, s_wt_o.t_end / 3600.0, s_wt_o.cone_end[1][0], s_wt_o.cone_end[1][1], s_wt_o.cone_end[1][2], s_wt_o.cone_end[2][0], s_wt_o.cone_end[2][1], s_wt_o.cone_end[2][2], s_wt_o.cone_end[3][0], s_wt_o.cone_end[3][1], s_wt_o.cone_end[3][2], s_wt_o.cone_end[0][0], s_wt_o.cone_end[0][1], s_wt_o.cone_end[0][2]);

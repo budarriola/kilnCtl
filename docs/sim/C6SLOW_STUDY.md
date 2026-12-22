@@ -34,14 +34,16 @@ Rule (s_exec.wzr at the end, sim_realexec WZR line): the four slow rows ended by
 ## 4. Candidate prototypes (stopped at the coordinator's request; results on the OLD mirror, so only the direction counts)
 End-of-hold extension (a, b) never acts: the arrival gate plus the lead cap already hold the dwell until E reaches +0.30, so no row changed (env KILN_C6_EXT=a|b). A narrower lag band near the peak (KILN_C6_PEAKBAND) moved old-mirror slow x1 cone 6 to +0.03 / +0.27 / -0.34 but left cone 10 slow unchanged and blew up the slow C10COOL / C10RPL rows when a programmed cool follows (excluded since). Mode c (leads off after the rule's end, laggards go on, KILN_C6_EXT=c) lifted the top 0.3 cone at the price of the lead rising to +0.38. None was re-run on the fixed mirror; none is recommended.
 
-## 5. Default sims that move because of the fix (old = KILN_SFE_OLDMIRROR=1, new = default; no expectation edited)
-sim_firing_eval 581/581 both, byte-identical output. sim_autotune_ab 89/89, sim_at_fake_exec 44566/44566, sim_at_m1 5384/5384: byte-identical. sim_at_e3q: not compared (the run hit my 500 s limit). sim_tube_study: 286 checks, 3 fail (old 0), 505 changed output lines (every ramp-assist firing row has staggered windows now; hold-0 peaks and intermediate corners run their dwell). The three failing pins:
-| pin | old | new |
-|---|---|---|
-| sim_tube_study.c:3491 "K4 open 600 C" (floor pin, want 437 s +-30) | 437 s | 556 s |
-| sim_tube_study.c:2071 g12study noisy-frozen, tube tau(T) 1150 C last ramp + hold, CT off | 866 s / 1204 C (pin 868 s / 1203 C) | 934 s / 1208 C |
-| same, CT on | 866 s / 1204 C | 934 s / 1208 C |
-Also moved inside tolerance: floor pin dead element 573 -> 574 s, noisy frozen 701 -> 700 s. The three pins are to be re-pinned by whoever owns the G12 and K4 studies after review; I did not edit them.
+## 5. Default sims that move because of the fix (rebased onto dev 565cd07f6, 2026-12-22)
+The three mirror fixes are separately switchable for comparison: KILN_SFE_OLDMIRROR=1 turns all off, or letters d (dwell at every hold-0 segment end), t (dwell tick kept), s (staggered zone windows). Measured on sim_tube_study (the only executable whose output moves; sim_firing_eval, sim_autotune_ab, sim_at_fake_exec and sim_at_m1 are byte-identical, they do not set dwell1s_on or stagger_windows together): every pin move below disappears with s switched off and none moves with only d or t switched off, so the cause of every moved pin is the staggered zone windows of profile_executor_run.c:1413 (the tube study firing now uses them; the dwell fixes move the cone tables a little but no pin). Old = dev tip, new = this change.
+| pin | old | new | cause |
+|---|---|---|---|
+| "K4 open 600 C" floor pin (want 437 s +-30) | 437 s | 557 s (want re-pinned 557) | staggered windows; coordinator ruling 2026-12-22 (437 -> 556) |
+| g12study noisy-frozen, tube tau(T) 1150 C last ramp + hold, CT off and on | 867 s / 1204 C (pin 868 s / 1203 C) | 935 s / 1208 C (pin 935 s / 1203 C, +15 C unchanged) | staggered windows; coordinator ruling (866 -> 934, 1204 -> 1208) |
+| endrule2 pin slow C10COOL (B column), trips over the whole run | 0 | 1: guard 1 on the top zone at 18.63 h, rd 1261.9 sp 1282.9 duty 1.00, rose 2.42 C in 15 min (need 7.5 C); tail cone +0.18 / +0.20 / -0.61 unchanged | staggered windows (with all windows in phase the zone never trips). Pin loosened to AT MOST 1. FINDING: a guard 1 trip on a slow plant in the plan tail at the duty rail |
+| endrule2 pin slow C10COOLIO tail cone | +0.10 / +0.12 / -0.32 | +0.22 / +0.23 / -0.24 | staggered windows; pin centre moved, tolerance +-0.08 kept |
+| same row, trips (before the scored end) | 5 (0) | 6 (1) | staggered windows; pin loosened to at most 6 and at most 1 before the end. FINDING: the extra trip is before the end of the hold |
+Also moved inside tolerance: dead element 573 -> 575 s, noisy frozen 701 -> 701 s (tube floor pins). Table rows of slow C10RPL, C10COOL (A/B tails) and others shift by 0.01 to 0.1 cone; the new numbers are in the sim_tube_study output (compare with KILN_SFE_OLDMIRROR=1).
 
 ## Not done
 Question 5 of phase 1 (the user text at the end of a short firing) and the cool-profile candidate rows; sim_at_e3q comparison; every cone 10 mirror gap above 0.06; the 5-minute timelines for the other five plants; any real-kiln data.
