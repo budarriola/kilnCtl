@@ -15934,12 +15934,13 @@ static void test_wzr_review_round(void)
         }
         { /* rtclosed (owner 2026-12-22): three zones, one riding through: the ride-through zone is NOT in the cone set (its dead reading and empty heat work must not
            * drive the rule) and the lead cap / equal-miss end still act on the two working zones. The same setup without the ride-through zone is the control. */
-            for (int rtz = 0; rtz < 2; rtz++) { /* 0 control (zone 2 working, a real laggard-free third zone), 1 zone 2 rides through with a dead reading and no heat work */
+            for (int rtz = 0; rtz < 3; rtz++) { /* 2: as 1, but the dead zone is a remembered laggard candidate with low heat work: the mask alone keeps its shortfall out; 0 control (zone 2 working, a real laggard-free third zone), 1 zone 2 rides through with a dead reading and no heat work */
                 wzr_make_run(&ex, 1222.0f, 1222.0f);
                 wzr_hot_leads(&ex, 10, 10);
                 ex.zones[2].active = true; ex.zones[2].actual_valid = true; ex.zones[2].duty = 1.0f; ex.zones[2].actual_c = 1222.0f;
                 for (float tt = 20.0f; tt < 1222.0f; tt += 60.0f / 3600.0f * 10.0f) heatwork_accumulate(&ex.zones[2].hw, tt, true, 10.0f, true);
                 for (int s2 = 0; s2 < 10 * 60; s2 += 10) heatwork_accumulate(&ex.zones[2].hw, 1222.0f, true, 10.0f, true);
+                if (rtz == 2) ex.wzr_cand_seen = 0x4;
                 if (rtz) { ex.zones[2].rt_active = true; s_exec.zones[2].active = true; s_exec.zones[2].rt_active = true; ex.zones[2].actual_c = 20.0f; heatwork_reset(&ex.zones[2].hw); }
                 ex.wzr.held_s = 400.0f;
                 ex.zones[1].lag_held_s = 100.0f;
@@ -15951,7 +15952,17 @@ static void test_wzr_review_round(void)
                     if (ex.wzr_finish_req) fin4 = true;
                 }
                 TEST_CHECK(fin4, rtz ? "rtclosed: a zone rides through, two zones work: the lead cap / equal-miss end still ends the heating on the working zones" : "rtclosed control: the same three zones without a ride-through end the heating");
-                TEST_CHECK(!rtz || (ex.wzr.rel_mask & 0x4u) == 0, "rtclosed: the ride-through zone is never in the released set");
+                TEST_CHECK(s_wzr_fc.participates[2] == (rtz == 0), rtz ? "rtclosed: the ride-through zone (a remembered laggard with low heat work) is masked out of the cone set" : "rtclosed control: the working third zone is in the cone set"); /* the lead cap ends the heating either way, so the cone set itself is what pins the mask */
+                TEST_CHECK(rtz != 1 || (ex.wzr.rel_mask & 0x4u) == 0, "rtclosed: the ride-through zone is never in the released set");
+                if (rtz) { /* a ride-through zone with a VALID reading (untrusted: debounce / latch) is never a candidate */
+                    ex.zones[2].actual_c = 1100.0f; ex.zones[2].lag_held_s = 100.0f; ex.wzr_cand_seen = 0; ex.wzr.rel_mask = 0; ex.wzr.n_rel = 0; ex.wzr.released = false;
+                    uint8_t cd = weak_release_candidates(&ex, ok3, 0x4, false, 1.0f);
+                    TEST_CHECK((cd & 0x4u) == 0, "rtclosed: a ride-through zone with a valid reading never becomes a weak-release candidate");
+                    ex.zones[2].rt_active = false;
+                    cd = weak_release_candidates(&ex, ok3, 0x4, false, 1.0f);
+                    TEST_CHECK((cd & 0x4u) != 0, "rtclosed control: the same lagging zone without ride-through is a candidate");
+                }
+                ex.wzr_cand_seen = 0;
                 s_exec.zones[2].rt_active = false; ex.zones[2].rt_active = false; ex.zones[2].active = false;
             }
         }

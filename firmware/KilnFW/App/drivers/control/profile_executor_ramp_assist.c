@@ -1190,7 +1190,7 @@ uint8_t weak_release_candidates(s_exec_state_t *ex, const bool *sensor_ok, uint8
     for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
         zone_runtime_t *z = &ex->zones[zi];
         bool arr_hold = false;
-        if (z->active && !z->faulted && profile_executor_zone_drives_run(zi) && sensor_ok[zi] && !isnan(z->actual_c) && !z->tc_held &&
+        if (z->active && !z->faulted && profile_executor_zone_drives_run(zi) && sensor_ok[zi] && !isnan(z->actual_c) && !z->tc_held && !z->rt_active &&
             !weak_release_zone_released(ex, zi)) { /* tcdrop: a held (last trusted) value is no progress evidence: never a candidate */
             driving |= (uint8_t)(1u << zi);
             if (ex->dwelling && stretch_on) {

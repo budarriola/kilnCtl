@@ -3,7 +3,7 @@
 Question (owner 2026-12-22, ride-through time cap removed): "if there is another thermocouple that is working then use that, hopefully keeping the temperature
 model difference so the lost zone fires as expected in relation to the nearest one." Today (commit 117c1089c, `profile_executor_ridethru.c`) the dead zone runs open
 loop at the nearest live neighbour's commanded duty times u_ff(dead)/u_ff(neighbour) (clamped 0.5..1.5), and while `ridethru_mask() != 0` the end rule's +0.30
-lead cap and equal-miss end are off (`profile_executor_ramp_assist.c:1359`, KNOWN_ISSUES WT-RIDETHRU). This study measures a closed-loop alternative and two
+lead cap and equal-miss end are off (`profile_executor_ramp_assist.c`, the end gate in `weak_release_exec_tick`, KNOWN_ISSUES WT-RIDETHRU). This study measures a closed-loop alternative and two
 neighbours of it. NO firmware behaviour was changed: everything below is in the sim harness (`firmware/KilnFW/App/test/sim_realexec.c`, env switches `RX_EST`, `RX_EST_N`,
 default off, the pinned self-check still passes), on the REAL executor, Pico guards and CT feed of that harness.
 
@@ -57,7 +57,7 @@ Raw data: `data/rtclosed_matrix.csv` (720 rows), runner `data/rtclosed_run.ps1`,
 1. Do not build the estimate as a reading for the dead zone's PID (modes 1/2): it is the same open loop with a harder failure mode (guards judging a made-up reading) and wider extremes.
 2. Build the part that does help: let the lead cap and the equal-miss end run while a zone rides through, judged on the working zones only, with the dead zone excluded from the forecast
    and the ride-through zone's heat work taken from the neighbour-offset estimate only for display (it must not hold the end back, and it must not trigger it). Measure first with the
-   harness: a sim-only switch that keeps `weak_release_exec_tick` running with the `rt_active` zone masked out of the cone set (about 20 lines, `profile_executor_ramp_assist.c:1359` and `:1379`),
+   harness: a sim-only switch that keeps `weak_release_exec_tick` running with the `rt_active` zone masked out of the cone set (about 20 lines, `profile_executor_ramp_assist.c`: the `participates` line and the end gate in `weak_release_exec_tick`),
    to separate "rule on" from "PID on the estimate", which this study could not do (modes 1/2 change both at once; modes 3/4 change neither).
 3. For the dead zone's duty, the model ratio (mode 0) and the learned ratio (mode 3/4) have the same size of error; the learned one has lower spread on bottom and mid and higher on top, so there is
    no reason to add the learning state for the gain measured here.
@@ -91,8 +91,8 @@ Raw data: `data/rtclosed_matrix.csv` (720 rows), runner `data/rtclosed_run.ps1`,
 
 Coordinator ruling after this study: no estimated reading for the dead zone's PID; keep the model-ratio copy for its duty; build recommendation 2. Change (firmware,
 `profile_executor_ramp_assist.c`): the weak-zone rule's cone set (`s_wzr_fc.participates`) excludes a zone with `rt_active`, and the gate that refused a
-lead-cap / equal-miss end while `ridethru_mask() != 0` now refuses only when fewer than two zones are in the set (`ridethru_working_count`, a small noinline helper in
-`profile_executor_ridethru.c`). Choice for "all but one zone ride through": the rule stays OFF, because with one working zone there is no lead and no laggard to compare. No new
+lead-cap / equal-miss end while `ridethru_mask() != 0` now refuses only when fewer than two zones are in the set (`wzr_working_count`, a small `static` noinline helper in
+`profile_executor_ramp_assist.c`; the sim executables link ramp_assist without ridethru.c). Choice for "all but one zone ride through": the rule stays OFF, because with one working zone there is no lead and no laggard to compare. No new
 state (no s_exec field), so no PSRAM/DRAM cost; the helper has scalar locals only.
 
 Mode 5 = mode 0 (as built ride-through, model-ratio copy) with that change, same matrix (137 injected cells, 6 plants, 2 profiles, 3 zones, 4 loss times):
@@ -103,8 +103,12 @@ Mode 5 = mode 0 (as built ride-through, model-ratio copy) with that change, same
 | 5 after | 137 | 137 | 0 | -134 / +16.2 / +108 | 23 of 137 | 0.90 | 114 of 137 |
 
 By zone lost, worst live-zone change before -> after: bottom 2.69 -> 0.46, mid(J7) 1.75 -> 0.75, top 1.91 -> 0.90. The three guard 1 faults (zone 2, slow x1.5 plant) are gone and the
-live zones of that plant go from 0 of 17 to 10 of 20 inside 0.35. The dead zone itself is not improved: on slow x1.5 its true peak over plan goes from -9.9 to -24.9 C mean
-(-61 .. +38 before, -87 .. +34 after) and its cone change from -3.20 .. +3.70 to -5.38 .. +2.30, because the rule's end lowers the shared setpoint and the dead zone copies a neighbour.
+live zones of that plant go from 0 of 17 to 10 of 20 inside 0.35. The dead zone itself is not improved. Paired comparison (each mode 0 row with its mode 5 row: same plant, profile, zone and loss point; 134 pairs, the 3 mode 0 rows that faulted have no
+finished partner): the dead zone's cone changed in 62 pairs, in all of them toward colder (no pair moved warmer). 26 got worse by |cone| (summed +27.2 cone), 36 got better (summed -15.1); 7 pairs moved
+from inside to outside +/-0.35 and 4 from outside to inside. The worst single shift is -3.63 cone (slow x1.5, c10h0, bottom zone lost at 600 C: -1.54 -> -5.17). The paired mean peak shift is
+-10.7 C on the slow x1.5 plant (17 pairs; -5.9 C on the slow x1.0 plant, 21 pairs; at most -1.1 C on the others). Total absolute cone error over all three zones, same 134 pairs: 451.6 -> 408.9
+(all finished rows: 451.6 over 134 before, 419.9 over 137 after). The shift is always colder because the rule now ends the firing on time; before, the long firing kept heating the dead zone,
+which copies a neighbour's duty, so it ran warmer. The unpaired table row (-9.9 -> -24.9 C) compared 17 finished rows with 20 and overstated it; use the paired figures.
 Dead zone in the hold: 19 of 29 rows within +/-0.35 (was 15). Early losses are unchanged (1 of 36 inside, mean abs cone 4.3).
 
 Undisturbed runs: 72 rows (6 plants x RXPROF 3, 5-13, 15, 16, no fault) compared RESULT and TRIP lines before and after: 72 identical. The sim_realexec self-check (four pinned rows including
