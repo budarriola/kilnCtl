@@ -1,0 +1,10 @@
+kp,ti_s,end,hours,cone_bot,cone_mid,cone_top,detail
+0.02,600,fault,10.306,-0.41,-0.48,-0.34,t=37102 z2 g1 heating but rose only 1.04C in 1
+0.02,900,done,10.043,-0.40,-0.47,-0.37,
+0.02,1200,done,9.916,-0.41,-0.48,-0.41,
+0.025,600,done,9.988,-0.41,-0.44,-0.42,
+0.025,900,done,10.112,-0.44,-0.42,-0.47,
+0.025,1200,fault,9.494,-0.72,-0.68,-0.75,t=34177 z1 g1 heating but rose only 2.12C in 1
+0.03,600,done,7.796,-0.58,-0.38,-0.63,
+0.03,900,fault,7.017,-2.53,-2.33,-2.56,t=25261 z0 g1 heating but rose only 1.17C in 1
+0.03,1200,fault,9.033,-0.83,-0.88,-0.83,t=32519 z0 g1 heating but rose only 1.83C in 1
