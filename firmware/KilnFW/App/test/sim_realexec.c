@@ -161,7 +161,8 @@ static void usage(void)
     printf("sim_realexec: RX_FILE = text file with the lines the hand-mirror part prints (RXPLANT, RXZ, RXPROF; KILN_TUBE_PART=rehearse), RX_PROF = RXPROF index\n"
            "  or RX_ROW = c6h10 | c6h0 | brtf6slow | brtf6nom | dead600 | tcstep600 (phase 1 rows: fixed gains RX_KP, RX_TI_S, no model)\n"
            "  RX_FAULT = dead | tcstep | open (open: RX_FAULT_DUR=<s>, default permanent) (top zone, at RX_FAULT_AT true C, default 600); RX_J7=0; RX_WITNESS=1; RX_MAX_H (default 12; 40 with RX_FILE)\n"
-           "  RX_TL=<seconds> prints a timeline every N s; RX_QUIET=1 hides the 10 min trace\n");
+           "  RX_TL=<seconds> prints a timeline every N s; RX_QUIET=1 hides the 10 min trace\n"
+           "  study switches (all default off; docs/sim/STEPFAULT_STUDY.md): RX_STEP_C=<C> step size (default -200), RX_TRACE=<csv> 10 s trace, RX_WEAK_FRAC=<f> [RX_WEAK_ZONE], RX_NOMODEL / RX_NOLOSS = zone mask 1|2|4, RX_NORAMP=1 ramp assist off\n");
 }
 
 static const char *rx_guard_name(int g)
@@ -316,7 +317,8 @@ static void rx_configure_zones(int nz, float kiln_max_c)
         g_stub_coupling_present[z] = false; /* an autotune accept stores no coupling row */
     }
     g_stub_peek_max_c = kiln_max_c;
-    g_stub_ramp_assist_enabled = true; /* the firmware default (ramp_assist_cfg_enabled() true): stretch, dwell credit, arrival gate. The prestart stub defaults it OFF. */
+    g_stub_ramp_assist_enabled = getenv("RX_NORAMP") == NULL; /* RX_NORAMP=1 (study switch, default off): ramp assist OFF (no stretch, dwell credit, arrival gate, weak-zone release), to attribute time and cone to it. */
+    (void)0; /* the firmware default (ramp_assist_cfg_enabled() true): stretch, dwell credit, arrival gate. The prestart stub defaults it OFF. */
     g_stub_stretch_max_pct = 100;
     g_stub_thermo_count = (uint8_t)nz;
     if (s_j7) { thermo_channels_set_j7_provider(rx_j7_provider); g_stub_peer_protocol = 20; }
@@ -328,8 +330,9 @@ static void rx_configure_zones(int nz, float kiln_max_c)
         if (!s_zin[z].have) continue;
         g_stub_pid_zone_on[z] = true, g_stub_pid_zone_gains[z][0] = s_zin[z].kp, g_stub_pid_zone_gains[z][1] = s_zin[z].ki, g_stub_pid_zone_gains[z][2] = s_zin[z].kd;
         const rx_zin_t *q = &s_zin[z];
-        if (q->ffon) g_stub_model_k_dc[z] = q->k, g_stub_model_tau_s[z] = q->tau, g_stub_model_dead_s[z] = q->dead;
-        if (q->fzon) {
+        const bool nomodel = getenv("RX_NOMODEL") && ((atoi(getenv("RX_NOMODEL")) >> z) & 1), noloss = nomodel || (getenv("RX_NOLOSS") && ((atoi(getenv("RX_NOLOSS")) >> z) & 1)); /* RX_NOMODEL / RX_NOLOSS = zone bit mask (1 bottom, 2 middle, 4 top): drop the stored FF model and loss model / only the loss model; off by default */
+        if (q->ffon && !nomodel) g_stub_model_k_dc[z] = q->k, g_stub_model_tau_s[z] = q->tau, g_stub_model_dead_s[z] = q->dead;
+        if (q->fzon && !noloss) {
             g_stub_loss[z].src = (uint8_t)q->lsrc, g_stub_loss[z].alpha = q->alpha, g_stub_loss[z].beta = q->beta;
             g_stub_loss[z].t_amb = q->tamb, g_stub_loss[z].t_lo = q->tlo, g_stub_loss[z].t_hi = q->thi;
             g_stub_fit_t[z] = q->fit_t, g_stub_fit_a[z] = q->fit_a;
@@ -441,6 +444,12 @@ static bool rx_fire(const rx_row_t *row, rx_fault_t fault, int fault_zone, float
     for (int z = 0; z < nz; z++) meas[z] = sim_max31856_quantize_tc(sim_kiln_reading_c(&s_ps, &s_pc, z));
     rx_publish_readings(meas, nz);
 
+    /* RX_WEAK_FRAC=<f> [RX_WEAK_ZONE=<z>, default 2]: that zone's element at fraction f of its power from the start (the weaktop plants); off by default */
+    if (getenv("RX_WEAK_FRAC")) {
+        const int wz = getenv("RX_WEAK_ZONE") ? atoi(getenv("RX_WEAK_ZONE")) : 2;
+        const float wf = (float)atof(getenv("RX_WEAK_FRAC"));
+        if (wz >= 0 && wz < nz && wf > 0.0f && wf < 1.0f) { sim_kiln_inject_element_weak(&s_ps, &s_pc, wz, wf); s_elem_frac[wz] = wf; printf("RX_WEAK_FRAC: zone %d element x%.2f\n", wz, (double)wf); }
+    }
     char err[256] = {0};
     if (!profile_executor_run(0, err, sizeof(err))) { snprintf(s_refuse_text, sizeof s_refuse_text, "%s", err); printf("START REFUSED: %s\nRESULT %s START_REFUSED max_ramp %.0f: %s\n", err, row->name, (double)s_maxramp, err); s_refused = true; return false; }
     o->ran = true;
@@ -462,6 +471,10 @@ static bool rx_fire(const rx_row_t *row, rx_fault_t fault, int fault_zone, float
     const double tl_s = getenv("RX_TL") ? atof(getenv("RX_TL")) : 0.0;
     bool injected = false;
     double inj_t = -1.0;
+    const float step_c = getenv("RX_STEP_C") ? (float)atof(getenv("RX_STEP_C")) : -200.0f;
+    FILE *trace = getenv("RX_TRACE") ? fopen(getenv("RX_TRACE"), "wb") : NULL; /* RX_TRACE=<file>: one CSV row per 10 s for offline detector studies (STEPFAULT_STUDY.md); off by default */
+    double tr_on[NZ] = {0, 0, 0}, tr_ct[NZ] = {0, 0, 0}, tr_n = 0.0;
+    if (trace) fprintf(trace, "t,sp,seg,dwell,lock,gate,state,stretch,arrwait,rt0,rt1,rt2,m0,m1,m2,s0,s1,s2,d0,d1,d2,ct0,ct1,ct2,bo0,bo1,bo2,inj\n");
     const int est_mode = getenv("RX_EST") ? atoi(getenv("RX_EST")) : 0;
     int est_min = getenv("RX_EST_N") ? atoi(getenv("RX_EST_N")) : 10;
     if (est_min < 1) est_min = 1;
@@ -561,7 +574,7 @@ static bool rx_fire(const rx_row_t *row, rx_fault_t fault, int fault_zone, float
         float meas_pico[NZ];
         for (int z = 0; z < nz; z++) {
             meas[z] = sim_max31856_quantize_tc(sim_kiln_reading_c(&s_ps, &s_pc, z));
-            if (fault == RXF_TC_STEP && injected && z == fault_zone) meas[z] -= 200.0f;
+            if (fault == RXF_TC_STEP && injected && z == fault_zone) meas[z] += step_c; /* RX_STEP_C=<C> (default -200): the size of the permanent reading step, sign included */
             if (fault == RXF_TC_OPEN && injected && z == fault_zone && t - inj_t < s_flt_dur_s) meas[z] = NAN;
         }
         for (int z = 0; z < nz; z++) meas_pico[z] = meas[z];
@@ -586,6 +599,17 @@ static bool rx_fire(const rx_row_t *row, rx_fault_t fault, int fault_zone, float
             }
         }
         rx_publish_readings(meas, nz);
+        if (trace) {
+            tr_n += 1.0;
+            for (int z = 0; z < nz; z++) { tr_on[z] += duty[z]; tr_ct[z] += g_stub_ct_a[z]; }
+            if (((long)t % 10) == 0) {
+                fprintf(trace, "%.0f,%.1f,%d,%d,%d,%d,%d,%.0f,%.0f,%d,%d,%d,%.1f,%.1f,%.1f,%.1f,%.1f,%.1f,%.2f,%.2f,%.2f,%.1f,%.1f,%.1f,%.1f,%.1f,%.1f,%d\n", t, (double)s_exec.target_c, (int)s_exec.segment_index, (int)s_exec.dwelling, (int)s_exec.ramp_lock_held, (int)s_exec.arrival_gate_waited, (int)s_exec.state,
+                        (double)s_exec.stretch_total_s, (double)s_exec.arrival_wait_s, (int)s_exec.zones[0].rt_active, (int)s_exec.zones[1].rt_active, (int)s_exec.zones[2].rt_active, (double)meas[0], (double)meas[1], (double)meas[2],
+                        (double)s_ps.zone[0].sensor_node_c, (double)s_ps.zone[1].sensor_node_c, (double)s_ps.zone[2].sensor_node_c, tr_on[0] / tr_n, tr_on[1] / tr_n, tr_on[2] / tr_n, tr_ct[0] / tr_n, tr_ct[1] / tr_n, tr_ct[2] / tr_n,
+                        (double)s_exec.zones[0].lead_backoff_c, (double)s_exec.zones[1].lead_backoff_c, (double)s_exec.zones[2].lead_backoff_c, (int)injected);
+                tr_on[0] = tr_on[1] = tr_on[2] = tr_ct[0] = tr_ct[1] = tr_ct[2] = 0.0, tr_n = 0.0;
+            }
+        }
         if (rx_use_pico() && !pico_tripped && rx_pico_tick(t, meas_pico, cur_duty, nz)) {
             pico_tripped = true;
             rx_note_trip(t, -1, 100 + (int)s_pico_st.reason, s_pico_st.detail, true);
@@ -625,6 +649,7 @@ static bool rx_fire(const rx_row_t *row, rx_fault_t fault, int fault_zone, float
     s_sc_g3_ok = s_g3.installed && s_g3.link_ok && s_g3.link_fresh && s_exec.g3_on_a[0] >= 3.0f;
     if (getenv("RX_CTDBG")) printf("CTDBG g3 installed %d summed %d link_ok %d fresh %d i_present %.1f k_ct %.3f cur %.1f %.1f %.1f g3_on_a %.1f %.1f %.1f ct_a stub %.1f %.1f %.1f norm_calls %d\n", (int)s_g3.installed, (int)s_g3.summed, (int)s_g3.link_ok, (int)s_g3.link_fresh, (double)s_g3.i_present, (double)s_g3.k_ct[0], (double)s_g3.current_a[0], (double)s_g3.current_a[1], (double)s_g3.current_a[2], (double)s_exec.g3_on_a[0], (double)s_exec.g3_on_a[1], (double)s_exec.g3_on_a[2], (double)g_stub_ct_a[0], (double)g_stub_ct_a[1], (double)g_stub_ct_a[2], g_stub_norm_calls);
     if (!o->finished && !o->faulted) { o->t_end_s = t; if (!hold_noted) for (int z = 0; z < nz; z++) o->off_end[z] = rx_off(row, hw, z); }
+    if (trace) fclose(trace);
     o->wall_s = (double)(clock() - c0) / CLOCKS_PER_SEC;
     (void)inj_t; (void)peak;
     return true;
@@ -746,7 +771,7 @@ static double rx_sc_first_trip_s(bool run_fault, int guard)
 typedef struct { const char *id; bool dead; float ramp_ceiling; double hours; double cone[3]; int guard; double trip_s; } rx_sc_row_t;
 static int rx_selfcheck(void)
 {
-    if (getenv("RX_NOCT") || getenv("RX_NOPICO") || getenv("RX_NODRDY") || getenv("RX_MAX_RAMP")) { printf("  FAIL the self-check needs the CT feed, the Pico, the DRDY provider and the default ramp gate\n"); return 1; }
+    if (getenv("RX_NOCT") || getenv("RX_NOPICO") || getenv("RX_NODRDY") || getenv("RX_MAX_RAMP") || getenv("RX_NORAMP") || getenv("RX_NOMODEL") || getenv("RX_NOLOSS") || getenv("RX_WEAK_FRAC") || getenv("RX_STEP_C") || getenv("RX_TRACE")) { printf("  FAIL the self-check needs the CT feed, the Pico, the DRDY provider and the default ramp gate\n"); return 1; }
     _putenv("RX_QUIET=1");
     /* ramp_ceiling: the zone max ramp for the row (the BRTF6 plans carry 316 C/h, over the owner kiln's 300) */
     static const rx_sc_row_t rows[] = {
