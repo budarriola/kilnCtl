@@ -12781,6 +12781,24 @@ static void test_tcstep_notice(void)
     TEST_CHECK(profile_executor_resume(), "resume from PAUSED");
     ts_feed(0, 200, 560.0f);
     TEST_CHECK(s_exec.zones[0].ts_step_c == 0, "a pause then resume restarts the sampling: the kiln cooled 40 C while paused, no notice");
+    /* L2: a move of 10 to 25 C before an invalid gap is no "smooth before" evidence after it: the first jump after the gap is a clean step */
+    ts_prime();
+    ts_feed(0, 120, 600.0f);
+    ts_feed(0, 10, 618.0f);
+    for (int i = 0; i < 20; i++) ts_tick(0, NAN, false);
+    ts_feed(0, 10, 618.0f);
+    ts_feed(0, 110, 560.0f);
+    TEST_CHECK(s_exec.zones[0].ts_step_c <= -54 && s_exec.zones[0].ts_step_c >= -62, "L2: a step right after an invalid gap that followed a 18 C move still latches (the stale move is cleared)");
+    /* L1: a suppress state that ends by TIMEOUT while the reading is still falling keeps the real last move: the next 30 C sample is part of the fall, not a clean step */
+    ts_prime();
+    ts_feed(2, 120, 800.0f);
+    ts_feed(2, 10, 780.0f);  /* a 20 C move: the next 40 C sample is a fast excursion, suppress state */
+    ts_feed(2, 10, 740.0f);
+    ts_feed(2, 580, 740.0f);
+    ts_feed(2, 10, 710.0f);  /* the 60th sample of the suppress state: timeout, still falling 30 C per sample */
+    ts_feed(2, 10, 680.0f);
+    ts_feed(2, 200, 680.0f);
+    TEST_CHECK(s_exec.zones[2].ts_step_c == 0, "L1: a timeout end of the suppress state while the reading still falls 30 C per sample does not make the next sample a clean step");
     /* lid / door: every zone falls 30 C inside one sample and stays (lid left open): no notice on any zone; a single zone's step still latches */
     ts_prime();
     ts_feed3(120, 600.0f, 600.0f, 600.0f);
