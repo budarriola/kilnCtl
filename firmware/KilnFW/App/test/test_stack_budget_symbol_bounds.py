@@ -622,5 +622,23 @@ class MisalignedAfterTransferTest(unittest.TestCase):
                 addr_keyed.preprocess("objdump", "nonexistent.elf", "x")
 
 
+class FloatLiteralIsNotACallEdgeTest(unittest.TestCase):
+    """l32r of a float constant equal to a function address (96.0f == 0x42c00000-style) feeding
+    `wfr` is data. A later callx of the same register after a fresh l32r still resolves."""
+
+    def test_wfr_consumed_literal_is_dropped(self):
+        t = addr_keyed.LongCallTracker()
+        t.feed("13:\tc90c81        \tl32r\ta8, 00000004 <x> (00000200 <far_fn>)")
+        t.feed("16:\tfa2850        \twfr\tf2, a8")
+        self.assertIsNone(t.feed("19:\t0008e0        \tcallx8\ta8"))
+
+    def test_wfr_then_real_reload_keeps_real_edge(self):
+        t = addr_keyed.LongCallTracker()
+        t.feed("13:\tc90c81        \tl32r\ta8, 00000004 <x> (00000200 <far_fn>)")
+        t.feed("16:\tfa2850        \twfr\tf2, a8")
+        t.feed("19:\tc90c81        \tl32r\ta8, 00000008 <x> (00000300 <other_fn>)")
+        self.assertEqual(t.feed("1c:\t0008e0        \tcallx8\ta8"), ([(0x300, "other_fn")], False))
+
+
 if __name__ == "__main__":
     unittest.main()

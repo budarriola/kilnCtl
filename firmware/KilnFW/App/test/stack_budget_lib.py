@@ -119,6 +119,7 @@ CALLX_RE = re.compile(r"\bcallx(?:0|4|8|12)\b")
 # screen_idle and lvgl. parse() keys on the symbol TYPE (zero_size_marker_addrs()), not on
 # names: three aliases share _stext's address and a name list missed one (REVIEW_XIPLAND LOW-1).
 L32R_RE = re.compile(r"\tl32r\t(a\d+),\s*[0-9a-f]+(?: <[^>]*>)? \(([0-9a-f]+) <([^>]+)>\)")
+WFR_RE = re.compile(r"\twfr\tf\d+,\s*(a\d+)\b")
 CALLX_REG_RE = re.compile(r"\tcallx(?:0|4|8|12)\t(a\d+)")
 _INSN_RE = re.compile(r"^[0-9a-f]+:\t[0-9a-f ]+\t(\S+)\s+(a\d+)\b")
 _NON_WRITING = ("s32", "s16", "s8", "ssi", "ssx", "b", "j", "call", "ret", "nop", "memw",
@@ -156,6 +157,13 @@ class LongCallTracker:
             if ent is None:
                 return None
             return sorted(ent[0]), ent[1]
+        m = WFR_RE.search(line)
+        if m:
+            # `wfr fN, aM` moves the register into the FPU: the l32r literal was a float
+            # constant whose bit pattern happens to equal a flash address (40.0f = 0x42200000),
+            # not a call target. Drop only that register's pending literals.
+            self.regs.pop(m.group(1), None)
+            return None
         m = _INSN_RE.match(line)
         if m and self.regs and (m.group(1).startswith(_WRITING_EXCEPTIONS)
                                 or not m.group(1).startswith(_NON_WRITING)):
