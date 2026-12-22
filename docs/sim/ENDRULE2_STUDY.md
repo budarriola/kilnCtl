@@ -1,5 +1,41 @@
 # endrule2: end rule v2 and the guard 1 crawl (host sim, 2026-12-21)
 
+## endrule4 (2026-12-22): drop-and-hold over-fire (C6DHSC) fixed in the real-executor matrix
+
+Starting point: dev tip 565cd07f6 (S2-COOL in), real-executor matrix, 6 plants x 8 profiles, RX_MAX_RAMP=1000, scored in the CONE_TAIL frame. Rerun of endrule3's table: 11 of 48 outside +/-0.35 (the round 3 table said 11 too; four slow-plant rows differ from it because dev moved: slow x1 C10RPL now ends in a guard 1 fault at 33.27 h, slow x1 C10COOL60 / C10COOL150 no longer fault). Full rows before and after: `docs/sim/data/endrule4_matrix.txt`. Plant files: `KILN_TUBE_PART=rehearse KILN_TUBE_CT=1 KILN_OWNERREAL_VARIANTS=<0|1|2> KILN_TUBE_CTOT=<22000|33000> KILN_REH_ROWS=B KILN_REH_BUILTIN=C6DHSC,C5DHSC,QICA,C6IRED,FSCG1 KILN_REH_RXONLY=1` (RXPROF 18..22 = those five built-ins, 11/12/13 = C10COOL60 / C10COOL150 / C10RPL).
+
+Outside the band before (11): the five C6DHSC over-fires (nominal x1.5 +0.37 mid, fast x1 +0.42, fast x1.5 +0.52, slow x1 +0.51, slow x1.5 +0.60), slow C6IRED x1.5 -0.48 (top), and the five slow-plant C10 rows (C10COOL60 / C10COOL150 x1 top -0.55 / -0.62, C10COOL60 / C10COOL150 x1.5 top -0.53 / -0.62, C10RPL x1.5 fault, top -0.51). Those C10 rows and the C6IRED x1.5 top zone are the under-fire of the slow plant's weak top zone (WT-COOL-G12 / weak-zone class), not drop-and-hold, and are NOT touched here.
+
+### Cause (drop-and-hold, C6DHSC: 60 to 121 hold 1 h, 194 to 1148 hold 15 min, 60 to 1204 hold 10 min, 500 to 1148 hold 30 min, 83 to 760)
+
+1. During the peak segment the forecast was on plan: E +0.013 against S +0.012 at the last evaluation (nominal x1), the tail (the 30 min hold at 1148 C and the cool from 1148 C) counted. The peak ran to its end (the rule ends it a few minutes early at most).
+2. The first tick of the NEXT segment (the 500 C/h drop to 1148 C, a plan-tail segment, so the rule still judges it) the forecast no longer counts that segment's own hold (the rule's end skips the current segment): E jumped from +0.013 to +0.442 (slow x1 +0.672, fast x1 +0.628). It is above the 0.30 cap, so the rule ENDED THE DROP SEGMENT one second after it began. The executor then went straight to the 83 C/h cool, started from the lowered target (1199 C), skipping the 6 min drop and the 30 min hold at 1148 C: the whole cool from 1199 C down to 1048 C (1.8 h at 83 C/h) runs hot instead of from 1148 C. That is the extra heat work. Not the peak ending late, not a slow drop, not the hold itself: the programmed hold is NOT run at all in the failing rows.
+3. fast x1.5 C6DHSC (+0.52) is a second mechanism: all three zones had been a hold-back candidate at some time in the 5 h ramp lock (`wzr_cand_seen` = 7, never cleared), so every zone was "weak", `wzr_forecast` had no healthy lead, E was invalid for the whole peak and the rule never ended anything; the leads sat +0.135 over the plan at the peak end and the tail added the rest (+0.52).
+
+Heat work as a fraction of the whole plan's heat work (frac) and cone offset against the whole plan, from `RX_PHASE=1` (new, prints one line per segment change; the executor segment index is the one the line names):
+
+| plant, C6DHSC | peak end (seg 3 starts) bot/mid/top | drop + hold end (cool starts) | run end | scored (tail frame) |
+|---|---|---|---|---|
+| nominal x1 before | 0.875 / 0.907 / 0.890 (-0.22 / -0.16 / -0.19) | drop and hold SKIPPED (segment 3 lasts 1 s), cool starts at once from 1199 C | 1.248 / 1.279 / 1.250 (+0.37 / +0.41 / +0.37) | +0.30 / +0.34 / +0.30 |
+| nominal x1 after | 0.875 / 0.907 / 0.890 (same) | 1.074 / 1.051 / 1.027 (+0.12 / +0.08 / +0.04), t 38753 s | 1.117 / 1.096 / 1.070 (+0.18 / +0.15 / +0.11) | +0.11 / +0.08 / +0.04 |
+| slow x1 before | 0.958 / 0.987 / 0.821 (-0.07 / -0.02 / -0.33) | skipped | 1.402 / 1.420 / 1.244 (+0.56 / +0.58 / +0.36) | +0.49 / +0.51 / +0.29 |
+| slow x1 after | 0.958 / 0.987 / 0.821 (same) | 1.127 / 1.125 / 0.958 (+0.20 / +0.19 / -0.07), t 40878 s | 1.171 / 1.167 / 1.000 (+0.26 / +0.26 / -0.00) | +0.19 / +0.19 / -0.07 |
+| fast x1 before | 0.851 / 0.889 / 0.878 (-0.27 / -0.20 / -0.22) | skipped | 1.295 / 1.343 / 1.328 (+0.43 / +0.49 / +0.47) | +0.36 / +0.42 / +0.40 |
+| fast x1 after | same | 1.078 / 1.049 / 1.032, t 37350 s | 1.119 / 1.093 / 1.076 | +0.12 / +0.08 / +0.05 |
+
+The 30 min hold plus the 6 min drop add only 0.20 frac (nominal) to a plan that is on its line; the skipped cool from the peak adds 0.37.
+
+### The fix (two small changes, no new locals, no new data)
+
+- `weak_release_exec_tick` (profile_executor_ramp_assist.c): a FALLING plan-tail segment is not judged (`in_tail` false) when a rate-controlled cool follows the peak (`wzr_cool_follows_peak`). Ending it can only skip its programmed hold and start the slow cool from the peak; a free cool behind it (the heater just stops) keeps being judged, as before (existing MED-2 test). Segments that rise or are level stay judged.
+- `wzr_forecast` (profile_executor_weak_release.c): when no participating zone is healthy (every zone has been a candidate at some time) and a cool follows the peak, the hottest laggard's excess is E (until a healthy zone is seen it is held in the same `hi_e`; the first healthy zone replaces it), so the cap and the equal miss work again. Without a cool after the peak E stays invalid as before: using it there moved the self-check's brtf6slow pin (10.043 -> 10.010 h, cone -0.40/-0.47/-0.37 -> -0.43/-0.50/-0.39), so it is gated on `cool_thru`, and with the gate the pin is unchanged.
+
+### Result (full 48-row matrix, same plants and profiles)
+
+Outside +/-0.35: 11 of 48 -> 5 of 48. Every C6DHSC row is now inside (+0.11/+0.08/+0.04 .. +0.19/+0.19/-0.07; worst +0.33 mid on slow x1.5). Per row against before, at 0.05 cone of the largest |offset|: 13 rows pulled in (all C6DHSC and C5DHSC, slow x1.5 C6IRED), 35 within 0.05, none pushed out of the band, none worse than 0.05. The largest growth is the four C6IRED rows with a back-off (nominal x1 +0.08/-0.04/-0.09 -> +0.14/+0.08/+0.05, nominal x1.5 +0.13 -> +0.17, fast x1 +0.09 -> +0.14, fast x1.5 +0.22 -> +0.25 at the top of the print): their spread narrowed, their hottest zone is up 0.03..0.05. The five remaining rows are the slow-plant C10 under-fires listed above: slow x1 C10COOL60 / C10COOL150 (top -0.55 / -0.62), slow x1.5 C10COOL60 / C10COOL150 (top -0.53 / -0.62), slow x1.5 C10RPL (guard 1 fault, top -0.51); slow x1 C10RPL (guard 1 fault at 33.27 h) is inside the band in the tail frame but faulted both before and after. Self-check (brtf6slow pin 10.043 h, cone -0.40/-0.47/-0.37; c6h10, brtf6nom, dead600): all four rows unchanged.
+
+Not verified here: target build, executor task stack (3440/3440) and .dram0.data (24866/25000). The change adds no local variable on the executor path (one `fmax`/`log` expression in an existing branch, one extra call to the existing `wzr_cool_follows_peak` per tick), no initialized data; only a target build can confirm the stack and DRAM figures. `RX_PHASE` is a harness (test) addition.
+
 ## endrule3 round 3 (2026-12-21, Opus review rulings MED-1..3, L1..L7): READ THIS BEFORE THE TWO SECTIONS BELOW
 
 Rebased onto dev 33b2e6681 (rtlimit, coolgate, peakfix landed). All real-executor numbers below: dev tip + the S2-COOL commits (5af0ffcb2, 691fe32fb, local only, NOT in this commit) against this change + the same two; 6 plants (variant 0/1/2 x ctot 22000/33000), 8 profiles, RX_MAX_RAMP=1000. Full rows: `docs/sim/data/endrule3_r3_matrix.txt`.
