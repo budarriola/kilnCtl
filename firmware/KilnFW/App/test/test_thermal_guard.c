@@ -1565,12 +1565,87 @@ static void test_g4ct(void)
     TEST_CHECK(g4ct_go(&b, &r) < 0 || r != THERMAL_GUARD_TRIP_DRIFT, "g4ct M3: a sensor that is not usable (stale link) the whole period gives no evidence either way: the relief is kept");
 }
 
+/* g1ct (G1SLOW study, docs/sim/G1SLOW_STUDY.md): a window at the rail whose element carried current (fresh, calibrated CT at or above the absolute threshold for at least
+ * half of the window's duty seconds) AND that has a valid comparable peer zone within 35 C is a weak kiln, not a failed element: guard 1 does not trip it. Any missing piece trips as before. */
+typedef struct {
+    bool ct_evidence;      /* the zone has a usable CT this run */
+    float cur_a;           /* current while the element is on */
+    int ct_ticks;          /* the current is present on ticks 1..ct_ticks, zero after (an element that died mid-window) */
+    int npeer;             /* peers handed to the guard (self is slot 0) */
+    float peer1_c, peer2_c;
+    bool peer1_ok;
+    bool peer1_on_off;
+    float duty;
+} g1ct_opt_t;
+
+static int g1ct_go(const g1ct_opt_t *o, int nticks)
+{
+    thermal_guard_state_t s;
+    thermal_guard_cfg_t cfg = {.max_temp_c = 1300.0f, .min_temp_c = -20.0f, .sanity_rate_c_per_min = 5.0f, .progress_window_s = 30.0f, .progress_duty_min = 0.1f};
+    thermal_guard_reset(&s);
+    thermal_guard_input_t in = base_input();
+    float peers[3] = {100.0f, o->peer1_c, o->peer2_c};
+    bool ok[3] = {true, o->peer1_ok, true};
+    bool onoff[3] = {false, o->peer1_on_off, false};
+    in.commanded_duty = o->duty;
+    in.setpoint_c = 500.0f;
+    in.measurement_c = 100.0f; /* a stalled zone: it never rises */
+    in.dt_s = 1.0f;
+    in.peer_c = peers;
+    in.peer_ok = ok;
+    in.peer_is_on_off = onoff;
+    in.peer_count = (uint8_t)o->npeer;
+    in.peer_index_self = 0;
+    in.ct_g4_threshold_a = 1.5f;
+    in.ct_weld_threshold_a = 5.0f;
+    for (int i = 1; i <= nticks; i++) {
+        in.ct_evidence = o->ct_evidence;
+        in.ct_current_a = i <= o->ct_ticks ? o->cur_a : 0.0f;
+        if (thermal_guard_tick(&s, &cfg, &in)) return s.reason == THERMAL_GUARD_TRIP_HEATING_FAILED ? i : -2;
+    }
+    return -1;
+}
+
+static void test_g1ct(void)
+{
+    const g1ct_opt_t base = {.ct_evidence = true, .cur_a = 14.0f, .ct_ticks = 1000, .npeer = 3, .peer1_c = 120.0f, .peer2_c = 400.0f, .peer1_ok = true, .duty = 1.0f};
+    g1ct_opt_t o = base;
+    TEST_CHECK(g1ct_go(&o, 200) == -1, "g1ct: element current present for the whole window and a peer within 35 C: a stalled zone at the rail is a weak kiln, no guard 1 trip");
+    o = base; o.ct_evidence = false;
+    TEST_CHECK(g1ct_go(&o, 200) > 0, "g1ct: a zone with no usable current sensor keeps today's guard 1 (trips)");
+    o = base; o.cur_a = 0.0f;
+    TEST_CHECK(g1ct_go(&o, 200) > 0, "g1ct: no element current (dead element, open relay, K4 open): guard 1 trips");
+    o = base; o.cur_a = 1.4f;
+    TEST_CHECK(g1ct_go(&o, 200) > 0, "g1ct: current just under the absolute 1.5 A threshold is no evidence");
+    o = base; o.cur_a = 1.5f;
+    TEST_CHECK(g1ct_go(&o, 200) == -1, "g1ct: current at the absolute threshold counts as alive");
+    o = base; o.ct_ticks = 10;
+    TEST_CHECK(g1ct_go(&o, 200) > 0, "g1ct: current for under half of the window (the element died mid-window): trips");
+    o = base; o.npeer = 1;
+    TEST_CHECK(g1ct_go(&o, 200) > 0, "g1ct: no peer zone (single zone kiln): no corroboration, trips");
+    o = base; o.peer1_c = 300.0f; o.peer2_c = 400.0f;
+    TEST_CHECK(g1ct_go(&o, 200) > 0, "g1ct: every peer more than 35 C away (a lone low reading, a slipped thermocouple): trips");
+    o = base; o.peer1_c = 135.0f; o.peer2_c = 400.0f;
+    TEST_CHECK(g1ct_go(&o, 200) == -1, "g1ct: a peer exactly 35 C away corroborates");
+    o = base; o.peer1_c = 135.1f; o.peer2_c = 400.0f;
+    TEST_CHECK(g1ct_go(&o, 200) > 0, "g1ct: a peer 35.1 C away does not");
+    o = base; o.peer1_ok = false;
+    TEST_CHECK(g1ct_go(&o, 200) > 0, "g1ct: an invalid peer reading does not corroborate");
+    o = base; o.peer1_on_off = true;
+    TEST_CHECK(g1ct_go(&o, 200) > 0, "g1ct: an on/off peer is not comparable and does not corroborate");
+    o = base; o.peer1_c = 400.0f; o.peer2_c = 110.0f;
+    TEST_CHECK(g1ct_go(&o, 200) == -1, "g1ct: any one of the peers may corroborate");
+    o = base; o.duty = 0.5f;
+    TEST_CHECK(g1ct_go(&o, 200) == -1, "g1ct: below the rail guard 1 does not judge at all (unchanged)");
+}
+
 void run_test_thermal_guard(void)
 {
     TEST_SECTION("thermal_guard");
     test_g12_at_rail();
     test_g12_phase2();
     test_g12_window_average();
+    test_g1ct();
     test_g4below();
     test_g4below_h1();
     test_g4below_persistence();
