@@ -23,7 +23,8 @@ check(h.indexOf('Top could not keep up') >= 0 && h.indexOf('about 0.4 cones shor
 check(f(w('backstop', 4, 0.2)).indexOf('about 0.2 cones short') >= 0, 'lead cap shows the same notice');
 check(f(w('backstop', 4, 12)).indexOf('far short') >= 0, 'a huge shortfall reads far short');
 check(f(w('backstop', 6, -1)).indexOf('Mid, Top could not keep up') >= 0 && f(w('backstop', 6, -1)).indexOf(' short') < 0, 'two zones named; unknown shortfall omitted');
-check(f(w('cap', 4, 0.3)) === '', 'a hold-back cap release is not this notice');
+h = f(w('cap', 4, 0.3));
+check(h.indexOf('Top could not keep up') >= 0 && h.indexOf('stretch limit') >= 0 && h.indexOf('not a fault') >= 0 && h.indexOf('cones short') < 0, 'a cap release names the zone and says the firing stopped waiting for it');
 check(f(w('none', 0, 0)) === '', 'no release, no notice');
 check(f({ state: 'idle', weak_release: { mask: 4, reason: 'equal_miss', s: 0.3 } }) === '', 'not shown while idle');
 check(f({ state: 'done', weak_release: { mask: 4, reason: 'equal_miss', s: 0.3 } }) !== '', 'still shown when the firing is done');

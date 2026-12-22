@@ -2802,14 +2802,15 @@ function holdClockState(st) {
   return st && st.witness && typeof st.witness.hold_clock === 'number' ? st.witness.hold_clock : 0;
 }
 // Lead-zone heating end (docs/sim/WEAKTOP_STUDY.md): a zone could not keep up, so the firing ended when the other zones had the planned heat work
-// (equal_miss / backstop in weak_release; e, s in cones; s -1 = not known). A "finishes short" notice, not a fault. Web only.
+// (equal_miss / backstop / cap in weak_release; e, s in cones; s -1 = not known). A "finishes short" notice, not a fault. Web only.
 function leadEndNoticeHtml(st) {
   var w = st && st.weak_release;
-  if (!w || !w.mask || (w.reason !== 'equal_miss' && w.reason !== 'backstop')) return '';
+  if (!w || !w.mask || (w.reason !== 'equal_miss' && w.reason !== 'backstop' && w.reason !== 'cap')) return '';
   if (st.state !== 'running' && st.state !== 'done') return '';
   var names = [];
   for (var zi = 0; zi < 8; zi++) if (w.mask & (1 << zi)) names.push(zoneName(zi));
   if (!names.length) return '';
+  if (w.reason === 'cap') return '<div class="row kc-live-value">' + names.join(', ') + ' could not keep up with the schedule. The firing waited for it as long as the stretch limit allows, then went on without it. This is not a fault.</div>';
   var short = (typeof w.s === 'number' && w.s >= 0) ? (w.s >= 5 ? ' far short of it' : ' about ' + w.s.toFixed(1) + ' cone' + (w.s.toFixed(1) === '1.0' ? '' : 's') + ' short') : '';
   return '<div class="row kc-live-value">' + names.join(', ') + ' could not keep up with the schedule. The firing ended when the other zones reached the cone;' +
     (short ? ' ' + names.join(', ') + ' is' + short + '.' : '') + ' This is not a fault.</div>';
