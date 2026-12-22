@@ -278,11 +278,11 @@ static void test_exec_status_json_is_complete_and_well_formed_at_3_zones(void)
         size_t o2 = append_zone_status_json(j2, sizeof(j2), (size_t)n2, &st2, false);
         j2[o2 < sizeof(j2) ? o2 : sizeof(j2) - 1] = '\0';
         TEST_CHECK(strstr(j2, "\"rt\":2") != NULL && strstr(j2, "rtj7") == NULL, "j7ride: an ordinary thermocouple ride-through zone has no rtj7 flag");
-        TEST_CHECK(strstr(j2, "rtc") == NULL, "rtlimit: a ride-through zone that does not count has no rtc flag");
+        TEST_CHECK(strstr(j2, "rtc") == NULL, "no rtc flag (the time cap was removed)");
         for (uint8_t zi = 0; zi < 3; zi++) st2.zones[zi].ridethru = 9u;
         o2 = append_zone_status_json(j2, sizeof(j2), (size_t)n2, &st2, false);
-        j2[o2 < sizeof(j2) ? o2 : sizeof(j2) - 1] = '\0';
-        TEST_CHECK(strstr(j2, "\"rt\":1,\"rtf\":-128,\"rtc\":1") != NULL, "rtlimit: a counting ride-through zone carries \"rtc\":1");
+        j2[o2 < sizeof(j2) ? o2 : sizeof(j2) - 1] = 0;
+        TEST_CHECK(strstr(j2, "rtc") == NULL, "a stray bit 8 never emits rtc");
     }
     TEST_CHECK(strstr(json, "\"ff_hold_used_matrix\"") != NULL, "must contain ff_hold_used_matrix");
     TEST_CHECK(strstr(json, "\"ff_hold_infeasible\"") != NULL, "must contain ff_hold_infeasible");

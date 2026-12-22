@@ -808,7 +808,6 @@ typedef struct {
     int8_t   rt_follow;       /* zone followed last tick, -1 = none (heat off) */
     bool     rt_no_model;     /* this zone or its neighbour has no valid persisted model: heat off (option C) */
     float    rt_recover_s;    /* continuous valid-reading time toward the 30 s recovery debounce */
-    float    rt_total_s;      /* rtlimit: summed seconds this firing spent in heating ride-through while RUNNING (a pause adds none); cleared only at run start; over RT_MAX_TOTAL_S ends the firing */
     float    rt_last_duty;    /* last ride-through duty, the bumpless re-seed target */
     float    rt_ratio;        /* cached u_ff_faulted / u_ff_neighbour, clamped */
     float    rt_ratio_sp_c;   /* the setpoint rt_ratio was computed at (NaN = never) */
@@ -2140,7 +2139,6 @@ bool exec_handle_mode_state_violation(uint32_t mode_violations, const char *firs
 
 /* ---- thermocouple ride-through (profile_executor_ridethru.c, decision 71). All s_exec.lock held. ---- */
 #define RT_RECOVER_DEBOUNCE_S 30.0f /* continuous valid reading before the zone returns to its own PID */
-#define RT_MAX_TOTAL_S 900.0f       /* rtlimit: total ride-through time per zone per firing (all entries summed); more ends the firing as a SENSOR_INVALID fault */
 #define RT_MAX_FAULTS 3u            /* more than this many entries in one firing latches ride-through */
 #define RT_RATIO_MIN 0.5f
 #define RT_RATIO_MAX 1.5f
@@ -2173,8 +2171,6 @@ bool ridethru_j7_pico_ready(void);
 /* MED-5: a valid reading of a ride-through zone at or above its max temperature (escalate MAX_TEMP). */
 bool ridethru_maxtemp_trip(uint8_t zi, float raw_c, bool sensor_ok);
 bool ridethru_maxtemp_tick(uint8_t zi, float raw_c, bool sensor_ok);
-/* rtlimit: fault text naming the zone (const, flash) */
-const char *ridethru_limit_detail(uint8_t zi);
 #define RT_J7_DETAIL "safety thermocouple (J7) failed; the safety processor cannot watch that zone"
 #define RT_MAXTEMP_DETAIL "ride-through zone reads at or above its max temperature"
 /* Pure pieces (host-testable): nearest working zone by index (ties to the lower), and the clamped feed-forward ratio. */

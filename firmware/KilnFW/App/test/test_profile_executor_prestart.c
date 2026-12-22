@@ -5492,7 +5492,7 @@ static void test_d71_ridethru_enter_follow_and_last_tc_lost(void)
     rt_setup_three_zones();
     s_exec.at_run = true;
     TEST_CHECK(escalate_guard_trip(1, THERMAL_GUARD_TRIP_SENSOR_INVALID, "sensor invalid") && s_exec.state == PROFILE_EXEC_FAULTED, "an autotune run still aborts on a TC fault");
-    TEST_CHECK(!s_exec.zones[1].rt_active && s_exec.zones[1].rt_total_s == 0.0f, "rtlimit: an autotune run faults at once, no ride-through, total 0");
+    TEST_CHECK(!s_exec.zones[1].rt_active, "an autotune run faults at once, no ride-through");
     // a J7-sourced zone with a reading is still a working TC for the others
     rt_setup_three_zones();
     g_stub_thermo_mask[0] = 0x08;
@@ -12705,10 +12705,10 @@ static void test_j7ride_tcdrop_hold_interaction(void)
  * ridethru_window_apply, ridethru_maxtemp_tick, ridethru_ct_guard_tick (2528-2541) and escalate_guard_trip (2538).
  * NOT driven: thermal_guard_tick (guard 6's debounce is emulated as three consecutive bad reads), the PID/feed-forward tick of the working zones
  * (their duties are fixed inputs), apply_relay / the heater windows, the load cap, and the Pico's code (no loop with both CPUs exists).
- * All long-ride-through durations are in the one table below (J7D_*). rtlimit (2026-12-21) put a limit of RT_MAX_TOTAL_S = 900 s on the summed ride-through time:
- * the table holds the drops that never fault (all well under the limit); J7D_LIMIT_DROP_S is the one that stops the firing. */
+ * All long-ride-through durations are in the one table below (J7D_*). owner 2026-12-22: no time cap on ride-through (rtlimit removed);
+ * J7D_LIMIT_DROP_S is a 1800 s drop that must also never fault. */
 static const unsigned J7D_DROP_S[] = { 5u, 20u, 60u, 300u, 600u }; /* single drops that never fault; > 14 s is past the 15 s reading hold */
-static const unsigned J7D_LIMIT_DROP_S = 1800u; /* a single drop that runs past RT_MAX_TOTAL_S: the firing stops */
+static const unsigned J7D_LIMIT_DROP_S = 1800u; /* a single long drop: still no fault */
 static const unsigned J7D_FOUR_DROPS_N = 4u;  /* separate drops in one firing: the fourth latches (until the summed limit) */
 static const unsigned J7D_FOUR_DROP_S = 20u;  /* each of the four */
 static const unsigned J7D_RECOVER_GAP_S = 45u; /* healthy time between the four drops (debounce is 30 s) */
@@ -12840,10 +12840,10 @@ static void test_j7drop_never_faults_a_firing(void)
     }
 }
 
-static void test_j7drop_long_drop_stops_at_the_limit(void)
+static void test_j7drop_long_drop_never_faults(void)
 {
     static const float nb_duty[] = { 0.90f, 0.30f };
-    TEST_SECTION("j7drop x rtlimit -- J7 lost for 1800 s, Pico ready: rides through up to RT_MAX_TOTAL_S, then the firing stops with the limit text");
+    TEST_SECTION("j7drop -- J7 lost for 1800 s, Pico ready: rides through the whole time, no fault (no time cap, owner 2026-12-22)");
     for (unsigned h = 0; h < 2u; h++) {
         j7d_t d; memset(&d, 0, sizeof(d));
         s_j7d_ready_mode = 0;
@@ -12852,17 +12852,14 @@ static void test_j7drop_long_drop_stops_at_the_limit(void)
         j7d_run(&d, 800, false);
         TEST_CHECK(!d.fault_seen && s_exec.state == PROFILE_EXEC_RUNNING && s_exec.zones[1].rt_active, "j7drop 800 s: still riding through, no fault");
         j7d_run(&d, J7D_LIMIT_DROP_S - 800u, false);
-        TEST_CHECK(d.escalated_true && s_exec.state == PROFILE_EXEC_FAULTED && s_exec.fault_zone == 1 &&
-                       strstr(s_exec.fault_reason, "Zone 2: thermocouple lost 15 min in total") != NULL,
-                   "j7drop 1800 s: the firing stops at the limit, zone 2 limit text");
-        TEST_CHECK(s_exec.zones[1].rt_total_s > RT_MAX_TOTAL_S && s_exec.zones[1].rt_total_s < RT_MAX_TOTAL_S + 5.0f, "j7drop 1800 s: it stopped within a few seconds of the 900 s total");
+        TEST_CHECK(!d.fault_seen && !d.escalated_true && s_exec.state == PROFILE_EXEC_RUNNING && s_exec.zones[1].rt_active, "j7drop 1800 s: still riding through, no fault");
         j7d_cleanup();
     }
 }
 
 static void test_j7drop_four_drops_latch_without_fault(void)
 {
-    TEST_SECTION("j7drop -- four separate 20 s drops in one firing: the fourth latches the zone in ride-through until the summed 900 s limit; no fault before that");
+    TEST_SECTION("j7drop -- four separate 20 s drops in one firing: the fourth latches the zone in ride-through; it stays there with no fault, no time cap");
     j7d_t d; memset(&d, 0, sizeof(d));
     s_j7d_ready_mode = 0;
     j7d_setup(0.6f);
@@ -12878,11 +12875,8 @@ static void test_j7drop_four_drops_latch_without_fault(void)
     TEST_CHECK(d.rt_zero_duty == 0u, "j7drop four drops: heat commanded on the zone on every ride-through tick");
     j7d_run(&d, 200, true);
     TEST_CHECK(s_exec.zones[1].rt_active && s_exec.state == PROFILE_EXEC_RUNNING, "j7drop four drops: latched, stays in ride-through, run continues");
-    unsigned extra = 0;
-    while (s_exec.state == PROFILE_EXEC_RUNNING && extra < 2000u) { j7d_run(&d, 1, true); extra++; }
-    TEST_CHECK(s_exec.state == PROFILE_EXEC_FAULTED && extra > 100u && extra < 1500u && s_exec.zones[1].rt_total_s > RT_MAX_TOTAL_S &&
-                   strstr(s_exec.fault_reason, "thermocouple lost 15 min in total") != NULL,
-               "j7drop four drops: latched with a healthy reading, the firing stops once the summed total passes 900 s");
+    j7d_run(&d, 7200, true);
+    TEST_CHECK(!d.fault_seen && s_exec.state == PROFILE_EXEC_RUNNING && s_exec.zones[1].rt_active, "j7drop four drops: latched with a healthy reading, 2 h more still riding through, no fault");
     j7d_cleanup();
 }
 
@@ -19670,194 +19664,38 @@ static void test_d71_review2_fixes(void)
     reset_relay_claim_test_state();
 }
 
-/* rtlimit (owner ruling 2026-12-21): summed ride-through time per zone per firing, limit RT_MAX_TOTAL_S. */
-static void rtlimit_run_s(int seconds, const bool *ok, bool check_each, uint8_t zi)
+/* No ride-through time cap (owner 2026-12-22, overrules rtlimit): a single-zone ride-through that lasts hours never faults while another TC works. */
+static void rtnocap_run_s(int seconds, const bool *ok, uint8_t zi)
 {
-    float raw = 590.0f;
     for (int i = 0; i < seconds; i++) {
         ridethru_recovery_tick(ok, 1.0f);
-        if (check_each && s_exec.state == PROFILE_EXEC_RUNNING) (void)ridethru_maxtemp_tick(zi, raw, ok[zi]);
+        if (s_exec.state == PROFILE_EXEC_RUNNING) (void)ridethru_maxtemp_tick(zi, 590.0f, ok[zi]);
     }
 }
 
-static void test_rtlimit_summed_ride_through_limit(void)
+static void test_rtnocap_long_ride_through_never_faults(void)
 {
-    TEST_SECTION("rtlimit -- a zone's summed ride-through time over RT_MAX_TOTAL_S ends the firing as a thermocouple fault; time before that changes nothing");
+    TEST_SECTION("rtnocap -- a zone's thermocouple dead for 2 h while another works: rides through on the neighbour with the model ratio, no fault; all dead still stops");
     bool bad[MAX31856_CHANNEL_COUNT];
-    bool good[MAX31856_CHANNEL_COUNT];
-    for (int i = 0; i < MAX31856_CHANNEL_COUNT; i++) { bad[i] = (i != 1); good[i] = true; }
-    TEST_CHECK_NEAR(RT_MAX_TOTAL_S, 900.0, 1e-6, "limit is 900 s");
-    /* fires at 900 s total, not before */
+    for (int i = 0; i < MAX31856_CHANNEL_COUNT; i++) bad[i] = (i != 1);
     rt_setup_three_zones();
-    TEST_CHECK(!escalate_guard_trip(1, THERMAL_GUARD_TRIP_SENSOR_INVALID, "x"), "zone 2 rides through");
-    rtlimit_run_s(900, bad, true, 1);
-    TEST_CHECK(s_exec.state == PROFILE_EXEC_RUNNING && s_exec.zones[1].rt_active, "900 s exactly: still riding through");
-    rtlimit_run_s(1, bad, true, 1);
-    TEST_CHECK(s_exec.state == PROFILE_EXEC_FAULTED && s_exec.fault_zone == 1, "past 900 s: the firing is FAULTED on zone 2");
-    TEST_CHECK(s_exec.fault_guard == THERMAL_GUARD_TRIP_SENSOR_INVALID && s_exec.global_fault_source != 0, "through the global sensor-fault path");
-    TEST_CHECK(strstr(s_exec.fault_reason, "Zone 2:") != NULL && strstr(s_exec.fault_reason, "thermocouple lost") != NULL, "the fault text names the zone");
-    TEST_CHECK(strlen(ridethru_limit_detail(0)) < sizeof(s_exec.fault_reason) && strlen(ridethru_limit_detail(2)) < sizeof(s_exec.fault_reason), "text fits fault_reason");
-    TEST_CHECK(strstr(ridethru_limit_detail(2), "Zone 3:") != NULL, "each zone has its own text");
-    /* two rides of 500 s each trip in the second */
-    rt_setup_three_zones();
-    (void)escalate_guard_trip(1, THERMAL_GUARD_TRIP_SENSOR_INVALID, "x");
-    rtlimit_run_s(500, bad, true, 1);
-    s_exec.zones[1].actual_valid = true;
-    s_exec.zones[1].actual_c = 590.0f;
-    rtlimit_run_s(31, good, true, 1);
-    TEST_CHECK(!s_exec.zones[1].rt_active && s_exec.state == PROFILE_EXEC_RUNNING, "first ride ends by recovery");
-    s_exec.zones[1].actual_valid = false;
-    TEST_CHECK(!escalate_guard_trip(1, THERMAL_GUARD_TRIP_SENSOR_INVALID, "x") && s_exec.zones[1].rt_total_s > 500.0f, "second ride starts with the first one's total");
-    rtlimit_run_s(300, bad, true, 1);
-    TEST_CHECK(s_exec.state == PROFILE_EXEC_RUNNING, "500 + 31 + 300 s: not yet");
-    rtlimit_run_s(100, bad, true, 1);
-    TEST_CHECK(s_exec.state == PROFILE_EXEC_FAULTED, "second ride passes the summed 900 s: FAULTED");
-    /* a 600 s ride then recovery: no trip, control resumes */
-    rt_setup_three_zones();
-    (void)escalate_guard_trip(1, THERMAL_GUARD_TRIP_SENSOR_INVALID, "x");
-    rtlimit_run_s(600, bad, true, 1);
-    s_exec.zones[1].actual_valid = true;
-    s_exec.zones[1].actual_c = 590.0f;
-    rtlimit_run_s(40, good, true, 1);
-    TEST_CHECK(s_exec.state == PROFILE_EXEC_RUNNING && !s_exec.zones[1].rt_active, "600 s then recovery: no trip, own PID resumed");
-    rtlimit_run_s(2000, good, true, 1);
-    TEST_CHECK(s_exec.state == PROFILE_EXEC_RUNNING, "no counting outside ride-through");
-    /* paused time does not count */
-    rt_setup_three_zones();
-    (void)escalate_guard_trip(1, THERMAL_GUARD_TRIP_SENSOR_INVALID, "x");
-    s_exec.state = PROFILE_EXEC_PAUSED;
-    rtlimit_run_s(5000, bad, false, 1);
-    TEST_CHECK(s_exec.zones[1].rt_total_s == 0.0f, "PAUSED adds nothing to the total");
-    s_exec.state = PROFILE_EXEC_RUNNING;
-    rtlimit_run_s(100, bad, true, 1);
-    TEST_CHECK(s_exec.state == PROFILE_EXEC_RUNNING && fabsf(s_exec.zones[1].rt_total_s - 100.0f) < 0.5f, "after the pause counting resumes from where it was");
-    /* a J7 zone with a ready Pico obeys the same limit */
-    rt_setup_three_zones();
-    g_stub_thermo_mask[1] = 1u << THERMO_J7_CHANNEL;
-    j7_pico_setup();
-    g_stub_peer_protocol = 20u;
-    TEST_CHECK(!escalate_guard_trip(1, THERMAL_GUARD_TRIP_SENSOR_INVALID, "x") && s_exec.zones[1].rt_active, "J7 zone rides through with a ready Pico");
-    rtlimit_run_s(901, bad, true, 1);
-    TEST_CHECK(s_exec.state == PROFILE_EXEC_FAULTED && strstr(s_exec.fault_reason, "Zone 2:") != NULL, "J7 zone: same limit, same text");
-    s_exec.safety = NULL;
-    s_exec.thermo_bus = NULL;
-    g_stub_peer_protocol = 0u;
-    g_stub_thermo_mask[1] = 0;
-    /* the flapping latch ends at the limit instead of lasting the rest of the firing */
-    rt_setup_three_zones();
-    for (int k = 0; k < (int)RT_MAX_FAULTS + 1; k++) {
-        s_exec.zones[1].rt_active = false;
-        (void)escalate_guard_trip(1, THERMAL_GUARD_TRIP_SENSOR_INVALID, "x");
+    TEST_CHECK(!escalate_guard_trip(1, THERMAL_GUARD_TRIP_SENSOR_INVALID, "x") && s_exec.zones[1].rt_active, "zone 2 rides through");
+    bool bit_ok = true;
+    for (int chunk = 0; chunk < 8; chunk++) { /* 8 x 900 s = 2 h */
+        rtnocap_run_s(900, bad, 1);
+        ridethru_pass1((bool[MAX31856_CHANNEL_COUNT]){ false }, 1000u);
+        if (s_exec.state != PROFILE_EXEC_RUNNING || !s_exec.zones[1].rt_active) bit_ok = false;
     }
-    TEST_CHECK(s_exec.zones[1].rt_latched, "latched");
-    rtlimit_run_s(901, bad, true, 1);
-    TEST_CHECK(s_exec.state == PROFILE_EXEC_FAULTED, "a latched zone ends at the limit");
-    /* a heater zone without a model (duty 0) still counts: it is unmeasured */
-    rt_setup_three_zones();
-    (void)escalate_guard_trip(1, THERMAL_GUARD_TRIP_SENSOR_INVALID, "x");
-    s_exec.zones[1].rt_no_model = true;
-    rtlimit_run_s(901, bad, true, 1);
-    TEST_CHECK(s_exec.state == PROFILE_EXEC_FAULTED && strstr(s_exec.fault_reason, "Zone 2:") != NULL, "heater zone without a model: stops at 900 s");
-    /* a monitor-only zone with a dead thermocouple for an hour does not stop the firing */
-    rt_setup_three_zones();
-    s_exec.zones[1].monitor_only = true;
-    (void)escalate_guard_trip(1, THERMAL_GUARD_TRIP_SENSOR_INVALID, "x");
-    rtlimit_run_s(3600, bad, true, 1);
-    TEST_CHECK(s_exec.state == PROFILE_EXEC_RUNNING && s_exec.zones[1].rt_total_s == 0.0f, "monitor-only zone, dead TC an hour: no stop");
-    rt_setup_three_zones();
-    s_exec.zones[1].control_mode = ZONE_CONTROL_MODE_OFF;
-    (void)escalate_guard_trip(1, THERMAL_GUARD_TRIP_SENSOR_INVALID, "x");
-    rtlimit_run_s(3600, bad, true, 1);
-    TEST_CHECK(s_exec.state == PROFILE_EXEC_RUNNING, "OFF-mode zone, dead TC an hour: no stop");
-    rt_setup_three_zones();
-    g_stub_zone_is_on_off[1] = true;
-    (void)escalate_guard_trip(1, THERMAL_GUARD_TRIP_SENSOR_INVALID, "x");
-    rtlimit_run_s(3600, bad, true, 1);
-    TEST_CHECK(s_exec.state == PROFILE_EXEC_RUNNING, "on/off zone, dead TC an hour: no stop");
-    g_stub_zone_is_on_off[1] = false;
-    /* a new run starts from zero */
-    rt_setup_three_zones();
-    (void)escalate_guard_trip(1, THERMAL_GUARD_TRIP_SENSOR_INVALID, "x");
-    rtlimit_run_s(700, bad, true, 1);
-    TEST_CHECK(s_exec.zones[1].rt_total_s > 600.0f, "total accumulated");
-    ridethru_zone_reset(&s_exec.zones[1]);
-    TEST_CHECK(s_exec.zones[1].rt_total_s == 0.0f, "run start clears the total");
-    reset_relay_claim_test_state();
-}
-
-static void test_rtlimit_review_cases(void)
-{
-    TEST_SECTION("rtlimit review -- resume keeps the total, limit during the recovery debounce, two blind zones count separately, fast-fall entry counts");
-    bool bad[MAX31856_CHANNEL_COUNT];
-    bool good[MAX31856_CHANNEL_COUNT];
-    for (int i = 0; i < MAX31856_CHANNEL_COUNT; i++) { bad[i] = (i != 1); good[i] = true; }
-    /* resume (the real profile_executor_pause / profile_executor_resume) neither clears nor resets the total, ride-through stays active */
-    rt_setup_three_zones();
-    s_exec.lock = xSemaphoreCreateMutex();
-    s_exec.claimed_relay_mask = 0x01;
-    (void)escalate_guard_trip(1, THERMAL_GUARD_TRIP_SENSOR_INVALID, "x");
-    rtlimit_run_s(400, bad, true, 1);
-    TEST_CHECK(profile_executor_pause(), "pause from RUNNING");
-    rtlimit_run_s(300, bad, false, 1);
-    TEST_CHECK(profile_executor_resume(), "resume from PAUSED");
-    TEST_CHECK(s_exec.zones[1].rt_active && fabsf(s_exec.zones[1].rt_total_s - 400.0f) < 0.5f, "resume does not clear the total (400 s kept) nor the ride-through");
-    rtlimit_run_s(500, bad, true, 1);
-    TEST_CHECK(s_exec.state == PROFILE_EXEC_RUNNING, "400 + 500 s = 900 s: still running");
-    rtlimit_run_s(2, bad, true, 1);
-    TEST_CHECK(s_exec.state == PROFILE_EXEC_FAULTED, "the total carried over the resume ends the firing past 900 s");
-    /* the limit reached during the 30 s recovery debounce: the reading is valid again but the total passes 900 s */
-    rt_setup_three_zones();
-    (void)escalate_guard_trip(1, THERMAL_GUARD_TRIP_SENSOR_INVALID, "x");
-    rtlimit_run_s(880, bad, true, 1);
-    rtlimit_run_s(10, good, true, 1);
-    TEST_CHECK(s_exec.state == PROFILE_EXEC_RUNNING && s_exec.zones[1].rt_active && s_exec.zones[1].rt_recover_s > 9.0f, "890 s total, 10 s into the debounce: still riding");
-    rtlimit_run_s(11, good, true, 1);
-    TEST_CHECK(s_exec.state == PROFILE_EXEC_FAULTED && s_exec.zones[1].rt_recover_s < RT_RECOVER_DEBOUNCE_S, "the total passes 900 s inside the debounce: the firing stops before the zone is back");
-    /* two zones blind at once count separately; the first past 900 s stops the firing */
-    rt_setup_three_zones();
-    s_exec.zones[0].actual_valid = false;
-    TEST_CHECK(!escalate_guard_trip(0, THERMAL_GUARD_TRIP_SENSOR_INVALID, "x") && s_exec.zones[0].rt_active, "zone 1 rides through");
-    bool two[MAX31856_CHANNEL_COUNT];
-    for (int i = 0; i < MAX31856_CHANNEL_COUNT; i++) two[i] = (i >= 2);
-    for (int i = 0; i < 300; i++) { ridethru_recovery_tick(two, 1.0f); (void)ridethru_maxtemp_tick(0, 590.0f, false); }
-    TEST_CHECK(s_exec.zones[1].rt_total_s == 0.0f && fabsf(s_exec.zones[0].rt_total_s - 300.0f) < 0.5f, "only the blind zone counts");
-    s_exec.zones[1].actual_valid = false;
-    TEST_CHECK(!escalate_guard_trip(1, THERMAL_GUARD_TRIP_SENSOR_INVALID, "x") && s_exec.zones[1].rt_active, "zone 2 rides through too (zone 3 still measures)");
-    for (int i = 0; i < 700 && s_exec.state == PROFILE_EXEC_RUNNING; i++) {
-        ridethru_recovery_tick(two, 1.0f);
-        if (ridethru_maxtemp_tick(0, 590.0f, false)) break;
-        if (ridethru_maxtemp_tick(1, 590.0f, false)) break;
+    TEST_CHECK(bit_ok && s_exec.state == PROFILE_EXEC_RUNNING && s_exec.zones[1].rt_active, "2 h in ride-through: still RUNNING, no fault, still riding through");
+    TEST_CHECK(s_exec.zones[1].rt_follow == 0 && fabsf(s_exec.zones[1].duty - 0.40f * 1.25f) < 0.01f, "after 2 h the zone still follows zone 1 at the neighbour duty times the model ratio (0.40 x 1.25)");
+    {   /* no status bit 8 any more */
+        profile_exec_status_t stt;
+        memset(&stt, 0, sizeof(stt));
+        s_exec.lock = xSemaphoreCreateMutex();
+        profile_executor_get_status(&stt);
+        TEST_CHECK((stt.zones[1].ridethru & 8u) == 0u && (stt.zones[1].ridethru & 3u) == 1u, "status: following form, no limit bit");
     }
-    TEST_CHECK(s_exec.state == PROFILE_EXEC_FAULTED && s_exec.fault_zone == 0 && strstr(s_exec.fault_reason, "Zone 1:") != NULL,
-               "the zone that was blind first passes 900 s first: the firing stops on zone 1");
-    TEST_CHECK(s_exec.zones[1].rt_total_s > 550.0f && s_exec.zones[1].rt_total_s < 650.0f, "the second zone's own total is separate (about 600 s)");
-    /* entry by fast fall counts (the reading is valid but implausibly low, the neighbour rule holds it in ride-through) */
-    rt_setup_three_zones();
-    for (uint8_t zi = 0; zi < 3; zi++) {
-        s_exec.zones[zi].actual_valid = true;
-        s_exec.zones[zi].actual_c = 900.0f;
-        s_exec.zones[zi].actual_cal_c = 900.0f;
-        s_exec.zones[zi].ff_enabled = false;
-    }
-    g_stub_thermo_mask[0] = 0x01; g_stub_thermo_mask[1] = 0x08; g_stub_thermo_mask[2] = 0x04;
-    tcd_prime();
-    ridethru_tc_hold_tick();
-    s_exec.zones[0].duty = 0.4f; s_exec.zones[2].duty = 0.4f;
-    ThermoChannelSnapshot snap;
-    for (unsigned i = 0; i < 30; i++) {
-        g_test_stub_tick += 1000u;
-        tcd_feed(500.0f, true, 900.0f, true, 900.0f, true, &snap);
-        s_exec.zones[0].actual_cal_c = 500.0f;
-        ridethru_tc_hold_tick();
-    }
-    TEST_CHECK(s_exec.zones[0].rt_active && s_exec.zones[0].rt_by_fall, "sanity: zone 1 is in ride-through by fall");
-    s_exec.zones[0].rt_total_s = 0.0f;
-    rtlimit_run_s(899, good, false, 0);
-    TEST_CHECK(s_exec.state == PROFILE_EXEC_RUNNING && fabsf(s_exec.zones[0].rt_total_s - 899.0f) < 0.5f, "fall entry counts while the reading is valid but wrong");
-    rtlimit_run_s(2, good, true, 0);
-    TEST_CHECK(s_exec.state == PROFILE_EXEC_FAULTED && strstr(s_exec.fault_reason, "Zone 1:") != NULL, "fall entry: stops past 900 s");
-    tc_hold_bank_reset();
-    g_stub_thermo_mask[0] = g_stub_thermo_mask[1] = g_stub_thermo_mask[2] = 0;
+    /* the other stops are unchanged: no zone TC left = global fault is pinned at "no zone TC left: FAULTED" above */
     reset_relay_claim_test_state();
 }
 
@@ -19950,7 +19788,7 @@ static void test_d71_review_fixes(void)
         s_exec.lock = xSemaphoreCreateMutex();
         profile_executor_get_status(&stt);
         TEST_CHECK((stt.zones[1].ridethru & 7u) == 5u || (stt.zones[1].ridethru & 7u) == 6u, "j7ride L4: a J7 zone in ride-through reports ridethru bit 2 (5 or 6)");
-        TEST_CHECK((stt.zones[1].ridethru & 8u) != 0u, "rtlimit: a heating zone in ride-through reports bit 3 (counts toward the limit)");
+        TEST_CHECK((stt.zones[1].ridethru & 8u) == 0u, "no limit bit in the ridethru status");
         s_exec.zones[1].rt_active = false;
         s_exec.zones[1].rt_follow = -1;
         memset(&stt, 0, sizeof(stt));
@@ -22266,8 +22104,7 @@ void run_test_profile_executor_prestart(void)
     test_g4ct_mask_clears();
     test_tcdrop_delta_sources();
     test_d71_review_fixes();
-    test_rtlimit_summed_ride_through_limit();
-    test_rtlimit_review_cases();
+    test_rtnocap_long_ride_through_never_faults();
     test_d71_review2_fixes();
     test_configured_progress_band_c_reaches_zone_guard_cfg();
     test_warm_start_mid_ramp_entry_never_below_current();
@@ -22308,7 +22145,7 @@ void run_test_profile_executor_prestart(void)
     test_tcdrop_status_counters();
     test_j7ride_tcdrop_hold_interaction();
     test_j7drop_never_faults_a_firing();
-    test_j7drop_long_drop_stops_at_the_limit();
+    test_j7drop_long_drop_never_faults();
     test_j7drop_four_drops_latch_without_fault();
     test_j7drop_pico_not_ready_faults();
     test_j7drop_ready_predicate_direct();

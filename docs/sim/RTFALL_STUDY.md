@@ -1,5 +1,7 @@
 # Ride-through over-fire study ("rtfall", phase 1: measure and explain, 2026-12-21)
 
+> Note 2026-12-22: the summed 900 s ride-through cap built from this study (rtlimit, section 13) was removed by owner decision ("no cap, use the working thermocouple"). The measurements below stand; the "with the limit" rows describe behaviour that no longer exists, the "as built" rows are the current behaviour.
+
 Question: a zone thermocouple that is lost or falls 200 C low enters ride-through (the zone copies a neighbour's duty scaled by the stored model). The real
 executor harness (`sim_realexec.c`, docs/sim/REALEXEC_HARNESS.md) shows the top zone ending 70 C above the others with nothing measuring it. Why, how wide is
 it, what protects the kiln, what could be done. No production file was changed. Everything here is the REAL executor code on the owner_real tube plant
