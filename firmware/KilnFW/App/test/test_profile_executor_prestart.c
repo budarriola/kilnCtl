@@ -15685,6 +15685,30 @@ static void test_wzr_cool_start(void)
     }
 }
 
+/* endrule4: the end rule never ends a FALLING tail segment (the drop of a drop-and-hold): ending it would skip the programmed hold and start the cool from the peak (+0.3..+0.7 cone on C6DHSC) */
+static void test_wzr_falling_tail_no_end(void)
+{
+    TEST_SECTION("endrule4: no heating end inside the falling segment of a drop-and-hold tail; a rising / level tail segment is still judged");
+    static s_exec_state_t ex;
+    const bool ok3[3] = {true, true, true};
+    for (int mode = 0; mode < 3; mode++) { /* 0 rising tail + rate cool, 1 falling tail + rate cool, 2 falling tail + free cool */
+        const int falling = mode >= 1;
+        wzr_make_run(&ex, 1222.0f, 1222.0f);
+        ex.profile.segment_count = 3;
+        memset(&ex.profile.segments[1], 0, sizeof ex.profile.segments[1]);
+        ex.profile.segments[1].seg_kind = PROFILE_SEG_KIND_ZONE_RAMP; ex.profile.segments[1].target_c = falling ? 1180.0f : 1230.0f; ex.profile.segments[1].ramp_c_per_hr = 500.0f; ex.profile.segments[1].dwell_min = 30;
+        memset(&ex.profile.segments[2], 0, sizeof ex.profile.segments[2]);
+        ex.profile.segments[2].seg_kind = PROFILE_SEG_KIND_ZONE_RAMP; ex.profile.segments[2].target_c = 30.0f; ex.profile.segments[2].ramp_c_per_hr = mode == 2 ? 0.0f : 150.0f;
+        ex.segment_index = 1;
+        wzr_hot_leads(&ex, 90, 90);
+        ex.wzr.held_s = WZR_ARM_HELD_S; ex.wzr_cand_seen = 0x2;
+        bool fin = false;
+        for (int t = 1; t <= 130 && !fin; t++) { uint8_t lg2 = 0; bool lk2 = true; weak_release_exec_tick(&ex, ok3, &lk2, &lg2, true, 100, 1.0f); fin = ex.wzr_finish_req; }
+        if (mode == 1) TEST_CHECK(!fin && ex.wzr.n_rel == 0, "a falling tail segment (the drop of a drop-and-hold) before a rate-controlled cool is never ended by the rule, however far over the leads are");
+        else TEST_CHECK(fin, mode == 0 ? "control: the same plan with a rising tail segment is judged and ended (the lead cap)" : "a falling tail segment before a FREE cool is still judged and ended (the hold is skipped, the heating stops)");
+    }
+}
+
 static void test_wzr_cool_multizone(void)
 {
     TEST_SECTION("endrule2 review: leads plus a laggard through the end and the cool: highest lead's setpoint, no rise, a trim leaves room, a blocking IO dwell");
@@ -22266,6 +22290,7 @@ void run_test_profile_executor_prestart(void)
     test_wzr_pending_end_cleared_on_advance();
     test_wzr_lowered_target_latch();
     test_wzr_cool_start();
+    test_wzr_falling_tail_no_end();
     test_wzr_cool_multizone();
     test_wzr_gate_shapes();
     test_wzr_g1_defer();

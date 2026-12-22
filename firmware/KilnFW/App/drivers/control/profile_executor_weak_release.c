@@ -293,13 +293,15 @@ void wzr_forecast(const wzr_fc_in_t *in, double *e_out, bool *e_valid, double *s
         if (!in->weak[z]) {
             n_h++;
             const double ez = (f > 0.0) ? log(f / fp) / lpc + WZR_COAST_CONE : -WZR_CONE_CLAMP; /* this zone's excess over the plan at its own offset */
-            if (ez > hi_e) hi_e = ez;
+            if (n_h == 1 || ez > hi_e) hi_e = ez; /* the first healthy zone replaces any laggard's excess held in hi_e (endrule4) */
         } else {
             any_w = true;
+            if (n_h == 0 && in->cool_thru) hi_e = fmax(hi_e, (f > 0.0) ? log(f / fp) / lpc + WZR_COAST_CONE : -WZR_CONE_CLAMP); /* endrule4: until a healthy zone is seen, the hottest laggard's excess: the lead when every zone has been held back at some time (a plan with a cool) */
             const double sz = (f > 0.0) ? log(fp / f) / lpc : WZR_CONE_CLAMP;
             if (sz > s) s = sz < WZR_CONE_CLAMP ? sz : WZR_CONE_CLAMP;
         }
     }
+    if (n_h == 0 && any_w && in->cool_thru) n_h = 1; /* endrule4: every zone is a laggard: the hottest one is the lead (hi_e) */
     if (n_h > 0) {
         *e_out = hi_e; /* the hottest participating lead: the cap and the equal miss are per zone (hottest lead against the coldest laggard) */
         if (*e_out > WZR_CONE_CLAMP) *e_out = WZR_CONE_CLAMP;

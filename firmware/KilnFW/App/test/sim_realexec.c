@@ -565,6 +565,14 @@ static bool rx_fire(const rx_row_t *row, rx_fault_t fault, int fault_zone, float
             hold_noted = true, o->t_hold_end_s = t;
             for (int z = 0; z < nz; z++) o->off_end[z] = rx_off(row, hw, z);
         }
+        if (getenv("RX_PHASE")) { /* study aid (endrule4): heat work against the whole plan at every segment change and at the heating-end request / target lowering */
+            static int ph_seg = -1; static bool ph_fin = false, ph_low = false;
+            const bool ev = (int)s_exec.segment_index != ph_seg || (s_exec.wzr_finish_req && !ph_fin) || (s_exec.wzr_lowered && !ph_low);
+            if (ev) { printf("PHASE t %.0f s seg %d sp %.1f fin %d low %d | S %.1f %.1f %.1f | cone_vs_plan %+.3f %+.3f %+.3f | frac %.3f %.3f %.3f | vs_tailplan %+.3f %+.3f %+.3f\n", t, (int)s_exec.segment_index, (double)s_exec.target_c, (int)s_exec.wzr_finish_req, (int)s_exec.wzr_lowered,
+                (double)s_ps.zone[0].sensor_node_c, (double)s_ps.zone[1].sensor_node_c, (double)s_ps.zone[2].sensor_node_c, rx_off(row, hw, 0), rx_off(row, hw, 1), rx_off(row, hw, 2),
+                exp(rx_off(row, hw, 0) * (row->lpc > 0.0 ? row->lpc : 1.0)), exp(rx_off(row, hw, 1) * (row->lpc > 0.0 ? row->lpc : 1.0)), exp(rx_off(row, hw, 2) * (row->lpc > 0.0 ? row->lpc : 1.0)),
+                log(hw[0].f[row->xc >= 0 ? row->xc : row->cone] / tail_planf) / (row->lpc > 0.0 ? row->lpc : 1.0), log(hw[1].f[row->xc >= 0 ? row->xc : row->cone] / tail_planf) / (row->lpc > 0.0 ? row->lpc : 1.0), log(hw[2].f[row->xc >= 0 ? row->xc : row->cone] / tail_planf) / (row->lpc > 0.0 ? row->lpc : 1.0)); ph_seg = (int)s_exec.segment_index; ph_fin = s_exec.wzr_finish_req; ph_low = s_exec.wzr_lowered; }
+        }
         (void)prev_target;
         if (fault != RXF_NONE && !injected && s_ps.zone[fault_zone].sensor_node_c >= fault_at_c) {
             injected = true, inj_t = t;

@@ -328,6 +328,29 @@ static void test_cool_forecast(void)
     in.n_hold = 1; in.hold_seg_c[0] = 1285.0f; in.hold_seg_min[0] = 30.0f; in.hold_cap_c = 1.0e9f;
     wzr_forecast(&in, &e1, &ev, &s1, &sv);
     TEST_CHECK(e1 > e0 && s1 < s0, "a held IO dwell raises the lead's E and lowers the laggard's S (both zones hold)");
+    {   /* endrule4: every zone has been held back at some time (all are laggards): with a cool after the peak the hottest laggard is the lead, else no lead (E invalid, as before) */
+        wzr_fc_in_t aw = in;
+        aw.n_hold = 0; aw.weak[0] = aw.weak[1] = true; aw.reading_c[0] = 1290.0f; aw.cool_thru = false;
+        double ea, sa, eo, so;
+        bool eva, sva, evo, svo;
+        wzr_forecast(&aw, &ea, &eva, &sa, &sva);
+        TEST_CHECK(!eva, "endrule4: every zone a laggard and no cool after the peak: no lead (E invalid, unchanged)");
+        aw.cool_thru = true; aw.cool_rate_c_hr = 80.0f; aw.cool_floor_c = 1135.0f;
+        wzr_forecast(&aw, &ea, &eva, &sa, &sva);
+        wzr_fc_in_t one = aw;
+        one.weak[0] = false;
+        wzr_forecast(&one, &eo, &evo, &so, &svo);
+        TEST_CHECK(eva && evo && fabs(ea - eo) < 1.0e-12, "endrule4: every zone a laggard (cool after the peak): E is the hottest zone's, as if it were the lead");
+        wzr_fc_in_t hl = aw;   /* a weak zone hotter than a healthy one: the healthy zone stays the lead (its E, not the laggard's) */
+        hl.weak[0] = true; hl.weak[1] = false; hl.reading_c[0] = 1300.0f; hl.reading_c[1] = 1280.0f;
+        wzr_fc_in_t only = hl;
+        only.participates[0] = false;
+        double eh, sh;
+        bool evh, svh;
+        wzr_forecast(&hl, &eh, &evh, &sh, &svh);
+        wzr_forecast(&only, &eo, &evo, &so, &svo);
+        TEST_CHECK(evh && evo && fabs(eh - eo) < 1.0e-12, "endrule4: a healthy lead beats a hotter laggard for E (the laggard's excess is used only when no zone is healthy)");
+    }
     {   /* cost of the cool forecast (informational, host time): 3 zones, the worst case of about 100 exp() per zone (reading 50 C over the peak, floor peak - 150 C) */
         wzr_fc_in_t w3 = in;
         w3.n_zones = 3;
