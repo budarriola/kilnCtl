@@ -20,6 +20,12 @@
 #include <math.h>
 #include <stdio.h>
 
+#if defined(_MSC_VER)
+#define RT_NOINLINE_EARLY
+#else
+#define RT_NOINLINE_EARLY __attribute__((noinline))
+#endif
+
 int ridethru_pick_neighbor(uint8_t zi, uint8_t working_mask, uint8_t n_zones)
 {
     for (uint8_t d = 1; d < n_zones; d++) {
@@ -84,6 +90,14 @@ uint8_t ridethru_mask(void)
         if (s_exec.zones[zi].active && s_exec.zones[zi].rt_active) m = (uint8_t)(m | (1u << zi));
     }
     return m;
+}
+
+/* rtclosed: the number of zones in the weak-zone rule's cone set (the ride-through zones are already masked out of it). noinline: its own scalar frame. */
+RT_NOINLINE_EARLY uint8_t ridethru_working_count(const bool *participates)
+{
+    uint8_t n = 0;
+    for (uint8_t zi = 0; zi < WZR_MAX_ZONES; zi++) if (participates[zi]) n++;
+    return n;
 }
 
 bool ridethru_zone_uses_j7(uint8_t zi)

@@ -15303,7 +15303,7 @@ static void test_wzr_lead(void)
                     for (int s2 = 0; s2 < (z == 0 ? 20 * 60 : 19 * 60); s2 += 10) heatwork_accumulate(&ex.zones[z].hw, 1222.0f, true, 10.0f, true);
                 }
                 ex.zones[1].lag_held_s = 100.0f;
-                if (mode == 0 || mode == 2) ex.zones[1].tc_held = true; if (mode == 2) { ex.wzr.held_s = 400.0f; ex.wzr_cand_seen = 0x2; } if (mode == 1) { s_exec.zones[0].active = true; s_exec.zones[0].rt_active = true; }
+                if (mode == 0 || mode == 2) ex.zones[1].tc_held = true; if (mode == 2) { ex.wzr.held_s = 400.0f; ex.wzr_cand_seen = 0x2; } if (mode == 1) { s_exec.zones[0].active = true; s_exec.zones[0].rt_active = true; ex.zones[0].rt_active = true; } /* rtclosed: one working zone left (zone 1): the rule stays off */
                 bool fin2 = false;
                 for (int t = 1; t <= 3000 && !fin2; t++) {
                     uint8_t lg3 = (mode == 2) ? 0 : 0x2; bool lk3 = (mode == 2);
@@ -15927,10 +15927,33 @@ static void test_wzr_review_round(void)
             }
             wzr_hot_leads(&ex, 90, 90);
             ex.wzr.held_s = 400.0f;
-            { s_exec.zones[0].active = true; s_exec.zones[0].rt_active = true; }
+            { s_exec.zones[0].active = true; s_exec.zones[0].rt_active = true; ex.zones[0].rt_active = true; } /* rtclosed: one working zone left: no lead to compare, the rule stays off */
             for (int t = 1; t <= 200; t++) { uint8_t lg2 = 0; bool lk2 = true; weak_release_exec_tick(&ex, ok3, &lk2, &lg2, true, 100, 1.0f); }
             TEST_CHECK(!ex.wzr_finish_req && !ex.wzr.released && ex.wzr.n_rel == 0 && ex.wzr.rel_mask == 0, mode == 0 ? "an autotune run: no end, nothing committed" : "a ride-through: no end, nothing committed, nothing counted");
-            s_exec.zones[0].rt_active = false;
+            s_exec.zones[0].rt_active = false; ex.zones[0].rt_active = false;
+        }
+        { /* rtclosed (owner 2026-12-22): three zones, one riding through: the ride-through zone is NOT in the cone set (its dead reading and empty heat work must not
+           * drive the rule) and the lead cap / equal-miss end still act on the two working zones. The same setup without the ride-through zone is the control. */
+            for (int rtz = 0; rtz < 2; rtz++) { /* 0 control (zone 2 working, a real laggard-free third zone), 1 zone 2 rides through with a dead reading and no heat work */
+                wzr_make_run(&ex, 1222.0f, 1222.0f);
+                wzr_hot_leads(&ex, 10, 10);
+                ex.zones[2].active = true; ex.zones[2].actual_valid = true; ex.zones[2].duty = 1.0f; ex.zones[2].actual_c = 1222.0f;
+                for (float tt = 20.0f; tt < 1222.0f; tt += 60.0f / 3600.0f * 10.0f) heatwork_accumulate(&ex.zones[2].hw, tt, true, 10.0f, true);
+                for (int s2 = 0; s2 < 10 * 60; s2 += 10) heatwork_accumulate(&ex.zones[2].hw, 1222.0f, true, 10.0f, true);
+                if (rtz) { ex.zones[2].rt_active = true; s_exec.zones[2].active = true; s_exec.zones[2].rt_active = true; ex.zones[2].actual_c = 20.0f; heatwork_reset(&ex.zones[2].hw); }
+                ex.wzr.held_s = 400.0f;
+                ex.zones[1].lag_held_s = 100.0f;
+                bool fin4 = false;
+                for (int t = 1; t <= 6000; t++) {
+                    uint8_t lg2 = 0x2; bool lk2 = false;
+                    heatwork_accumulate(&ex.zones[0].hw, 1222.0f, true, 1.0f, true);
+                    weak_release_exec_tick(&ex, ok3, &lk2, &lg2, true, 100, 1.0f);
+                    if (ex.wzr_finish_req) fin4 = true;
+                }
+                TEST_CHECK(fin4, rtz ? "rtclosed: a zone rides through, two zones work: the lead cap / equal-miss end still ends the heating on the working zones" : "rtclosed control: the same three zones without a ride-through end the heating");
+                TEST_CHECK(!rtz || (ex.wzr.rel_mask & 0x4u) == 0, "rtclosed: the ride-through zone is never in the released set");
+                s_exec.zones[2].rt_active = false; ex.zones[2].rt_active = false; ex.zones[2].active = false;
+            }
         }
     }
     { /* MED-4: the offsets the witness engine uses */

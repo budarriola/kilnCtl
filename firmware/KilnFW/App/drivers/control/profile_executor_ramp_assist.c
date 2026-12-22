@@ -1327,7 +1327,7 @@ void weak_release_exec_tick(s_exec_state_t *ex, const bool *sensor_ok, bool *loc
         for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT && zi < WZR_MAX_ZONES; zi++) {
             const zone_runtime_t *z = &ex->zones[zi];
             s_wzr_fc.participates[zi] = z->active && !z->faulted && profile_executor_zone_drives_run(zi) && sensor_ok[zi] &&
-                                        !isnan(z->actual_c) && !z->tc_held && (!weak_release_zone_released(ex, zi) || (wmask & (1u << zi)) != 0);
+                                        !isnan(z->actual_c) && !z->tc_held && !z->rt_active && (!weak_release_zone_released(ex, zi) || (wmask & (1u << zi)) != 0); /* rtclosed: a ride-through zone is not in the cone set (its reading is dead or untrusted) */
             s_wzr_fc.weak[zi] = (wmask & (1u << zi)) != 0;
             s_wzr_fc.hw[zi] = &z->hw;
             s_wzr_fc.dt_c[zi] = dt_z[zi];
@@ -1356,7 +1356,9 @@ void weak_release_exec_tick(s_exec_state_t *ex, const bool *sensor_ok, bool *loc
     const wzr_reason_t why = wzr_decide(&ex->wzr, &din);
     if (why == WZR_NONE) return;
     /* An end that cannot act (autotune run, a zone riding through) is not committed either: nothing is released, nothing is counted, the dashboard says nothing. */
-    if ((why == WZR_EQUAL_MISS || why == WZR_BACKSTOP) && (ex->at_run || ridethru_mask() != 0)) return;
+    /* rtclosed (owner 2026-12-22 no ride-through cap): the lead cap and the equal-miss end keep running while a zone rides through, judged on the working zones only (the
+     * ride-through zones are masked out of the cone set above). With fewer than two working zones there is no lead and laggard to compare: the rule stays off then. */
+    if ((why == WZR_EQUAL_MISS || why == WZR_BACKSTOP) && (ex->at_run || (ridethru_mask() != 0 && ridethru_working_count(s_wzr_fc.participates) < 2u))) return;
     wzr_commit(&ex->wzr, why, wmask, din.e, din.s, din.e_valid, din.s_valid);
     for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
         if (cand & (1u << zi)) ex->zones[zi].weak_released = true; /* no finish-short latch here: it forms through the stall + duty + corroboration rule */

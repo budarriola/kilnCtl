@@ -1,5 +1,5 @@
 # rtclosed study runner: one plant file per process. Usage: powershell -File rtclosed_run.ps1 -Exe <sim_realexec.exe> -Plant <R_v_ctot.txt> -Out <csv>
-param([string]$Exe, [string]$Plant, [string]$Out, [switch]$Resume)
+param([string]$Exe, [string]$Plant, [string]$Out, [switch]$Resume, [int[]]$Modes = @(0, 1, 2, 3, 4))
 $ErrorActionPreference = "Continue"
 $env:RX_FILE = $Plant; $env:RX_FAULT = "open"; $env:RX_QUIET = "1"
 $profs = @(
@@ -9,7 +9,7 @@ $plant = [IO.Path]::GetFileNameWithoutExtension($Plant)
 $have = @{}
 if ($Resume -and (Test-Path $Out)) { Get-Content $Out | Select-Object -Skip 1 | ForEach-Object { $c = $_.Split(","); $have["$($c[1])|$($c[2])|$($c[3])|$($c[4])"] = 1 } }
 else { "plant,profile,zone,at_c,mode,end,hours,cone_bot,cone_mid,cone_top,peak_bot,peak_mid,peak_top,dead_over_plan_c,max_over_plan_c,trips,first_trip" | Set-Content -Encoding ascii $Out }
-foreach ($p in $profs) { foreach ($z in 0, 1, 2) { foreach ($at in $p.ats) { foreach ($m in 0, 1, 2, 3, 4) {
+foreach ($p in $profs) { foreach ($z in 0, 1, 2) { foreach ($at in $p.ats) { foreach ($m in $Modes) {
   if ($have.ContainsKey("$($p.name)|$z|$at|$m")) { continue }
   $env:RX_PROF = "$($p.idx)"; $env:RX_FAULT_ZONE = "$z"; $env:RX_FAULT_AT = "$at"
   if ($m -gt 0) { $env:RX_EST = "$m" } else { Remove-Item Env:RX_EST -ErrorAction SilentlyContinue }
