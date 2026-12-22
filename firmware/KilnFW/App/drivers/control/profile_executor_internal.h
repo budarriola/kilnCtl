@@ -864,6 +864,7 @@ typedef struct {
     uint8_t profile_id;
 
     zone_runtime_t zones[MAX31856_CHANNEL_COUNT];
+    float guard_sp_c[MAX31856_CHANNEL_COUNT]; /* g1ct G-P: each zone's own commanded setpoint as its guard saw it last tick (peers read it; 0 = not yet written) */
 
     uint8_t segment_index;
     bool dwelling;

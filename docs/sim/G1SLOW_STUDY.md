@@ -105,7 +105,7 @@ v0 is the nominal plant, v2 the slow one. Relay open has the same plant and CT s
   no initialised data (two `#define`s), `thermal_guard_state_t` +4 B in PSRAM. The 3440/3440 stack budget and the 24866/25000 `.dram0.data` figure were NOT remeasured (no target build here).
 - Host tests: `test_g1ct` in `test_thermal_guard.c` (14 checks: alive and corroborated no trip; no CT, no current, 1.4 A, died mid-window, single zone, peers 35.1 C away, invalid peer, on/off peer,
   below the rail all behave as stated; 1.5 A and a peer exactly 35 C away count). Negative tests (tools/negtest.ps1, build_host_tests -Only test_thermal_guard, 8 mutations, all CAUGHT): drop the relief call, peer span 1000 C, on fraction 0, any current counts, no ct_evidence needed, self counts as peer, invalid peer counts, on/off peer counts.
-- `sim_realexec.c`: `RX_FAULT=frozen|weld|detached|k4|weak` (`RX_WEAK_FRAC`) and `RX_G1DBG=<t0,t1>` / `RX_G1SEC=<zone>` per-minute and per-second study printouts. Default behaviour and the four self-check pins are unchanged.
+- `sim_realexec.c`: `RX_FAULT=frozen|weld|detached|k4|weak` (`RX_FAULT_FRAC`) and `RX_G1DBG=<t0,t1>` / `RX_G1SEC=<zone>` per-minute and per-second study printouts. Default behaviour and the four self-check pins are unchanged.
 
 ## 6. Residual risk, stated plainly
 - A zone whose CT is absent or unusable keeps the false trip (no change by design).

@@ -228,6 +228,12 @@ static float g4_tail_rise(const thermal_guard_state_t *state, float now_c)
     return now_c - state->cool_start_c;
 }
 
+/* g1ct G-F: the window's slope sums restart with the window (see g1ct_tick below). */
+static void g1ct_slope_reset(thermal_guard_state_t *state)
+{
+    state->g1s_n = state->g1s_t = state->g1s_y = state->g1s_tt = state->g1s_ty = 0.0f;
+}
+
 void thermal_guard_restart_windows(thermal_guard_state_t *state)
 {
     state->cool_active = false; /* g4cool: the first window after a resume measures its own fall */
@@ -263,6 +269,7 @@ void thermal_guard_restart_windows(thermal_guard_state_t *state)
     state->progress_window_min_duty = 0.0f;
     state->progress_window_duty_s = 0.0f;
     state->progress_window_ct_s = 0.0f;
+    g1ct_slope_reset(state);
     state->g2_duty_s = 0.0f;
     state->g2_armed = false; /* reset-one-side: the armed second check belongs to the window above */
     state->g2_elapsed_s = 0.0f;
@@ -386,9 +393,13 @@ static bool g12_window_at_rail(float duty_s, float elapsed_s)
  * owner's finish-short case), not a failed element. Evidence is the zone's own CT against the ABSOLUTE floor ct_g4_threshold_a (never a ratio of a stored normal current, never the Pico's
  * i_present): a fresh, calibrated, unshared sensor read at or above it for at least THERMAL_GUARD_G1CT_ON_FRAC of the window's rail-normalised duty seconds. A zone with no usable CT, a
  * dead or open element, an open relay or K4 reads no current and keeps today's rule. Corroboration is the EA-11 cross-check applied to guard 1: another valid, comparable (not on/off) zone within
- * THERMAL_GUARD_G1CT_PEER_C of this reading, so a lone low reading (a slipped or frozen thermocouple while the element runs) and a single zone kiln still trip. */
+ * THERMAL_GUARD_G1CT_PEER_C of this reading, so a lone low reading (a slipped or frozen thermocouple while the element runs) and a single zone kiln still trip.
+ * Three gates narrow it (docs/sim/G1SLOW_STUDY.md section 9): G-T the reading is at least 600 C (a thermocouple pulled out at the start never gets relief), G-F the window's least-squares slope is at least -0.5 C/min (running sums in the guard state), G-P no valid comparable peer reads 8 C or more above its OWN effective setpoint (an over-firing neighbour). */
 #define THERMAL_GUARD_G1CT_ON_FRAC 0.5f
 #define THERMAL_GUARD_G1CT_PEER_C 35.0f
+#define THERMAL_GUARD_G1CT_MIN_C 600.0f
+#define THERMAL_GUARD_G1CT_MIN_SLOPE_C_PER_MIN (-0.5f)
+#define THERMAL_GUARD_G1CT_PEER_OVER_C 8.0f
 #if defined(_MSC_VER)
 #define G1CT_NOINLINE
 #else
@@ -397,19 +408,37 @@ static bool g12_window_at_rail(float duty_s, float elapsed_s)
 /* Leaf helpers (no locals beyond the loop index): the executor stack budget has no room for a bigger thermal_guard_tick frame. */
 static G1CT_NOINLINE void g1ct_tick(thermal_guard_state_t *state, const thermal_guard_input_t *in)
 {
-    const float thr = (isfinite(in->ct_g4_threshold_a) && in->ct_g4_threshold_a > 0.0f) ? in->ct_g4_threshold_a : in->ct_weld_threshold_a;
-    if (in->ct_evidence && isfinite(in->ct_current_a) && isfinite(thr) && in->ct_current_a >= thr) state->progress_window_ct_s += in->dt_s;
+    /* L2: ONLY the absolute guard 4 floor counts. ct_weld_threshold_a can be derived from a stored normal current (a ratio, owner rule): no absolute floor, no relief. */
+    const float thr = in->ct_g4_threshold_a;
+    if (in->ct_evidence && isfinite(in->ct_current_a) && isfinite(thr) && thr > 0.0f && in->ct_current_a >= thr) state->progress_window_ct_s += in->dt_s;
+    if (isfinite(in->measurement_c)) { /* G-F sums: t in minutes from the window start, y relative to the window's first reading */
+        const float t = state->progress_window_elapsed_s / 60.0f, y = in->measurement_c - state->progress_window_start_c;
+        state->g1s_n += 1.0f, state->g1s_t += t, state->g1s_y += y, state->g1s_tt += t * t, state->g1s_ty += t * y;
+    }
+}
+/* G-F: least-squares slope of the window's reading in C per minute from the running sums; false (deny) when there are too few samples to define one. */
+static G1CT_NOINLINE bool g1ct_not_falling(const thermal_guard_state_t *s)
+{
+    const float den = s->g1s_n * s->g1s_tt - s->g1s_t * s->g1s_t;
+    if (!(den > 1.0e-6f)) return false;
+    return (s->g1s_n * s->g1s_ty - s->g1s_t * s->g1s_y) / den >= THERMAL_GUARD_G1CT_MIN_SLOPE_C_PER_MIN;
 }
 static G1CT_NOINLINE bool g1ct_relief(const thermal_guard_state_t *state, const thermal_guard_input_t *in)
 {
+    /* L1: progress_window_ct_s counts wall seconds, progress_window_duty_s is rail-normalised: a zone whose duty rail is below 2 x THERMAL_GUARD_G1CT_ON_FRAC never reaches half and gets no relief (fails safe). */
     if (!(state->progress_window_duty_s > 0.0f) || !(state->progress_window_ct_s >= THERMAL_GUARD_G1CT_ON_FRAC * state->progress_window_duty_s)) return false;
     if (!in->peer_c || !in->peer_ok || !isfinite(in->measurement_c)) return false;
+    if (!(in->measurement_c >= THERMAL_GUARD_G1CT_MIN_C)) return false; /* G-T: a thermocouple pulled out at the start never gets relief */
+    if (!g1ct_not_falling(state)) return false; /* G-F: not falling over the window */
+    bool corroborated = false;
     for (uint8_t i = 0; i < in->peer_count; i++) {
         if (i == in->peer_index_self || !in->peer_ok[i] || !isfinite(in->peer_c[i])) continue;
         if (in->peer_is_on_off && in->peer_is_on_off[i]) continue;
-        if (fabsf(in->peer_c[i] - in->measurement_c) <= THERMAL_GUARD_G1CT_PEER_C) return true;
+        if (fabsf(in->peer_c[i] - in->measurement_c) <= THERMAL_GUARD_G1CT_PEER_C) corroborated = true;
+        /* G-P: a peer over its OWN effective setpoint (lead back-off and weak release included) is over-fired: this zone's low reading is not a weak kiln */
+        if (in->peer_setpoint_c && isfinite(in->peer_setpoint_c[i]) && in->peer_setpoint_c[i] > 0.0f && in->peer_c[i] >= in->peer_setpoint_c[i] + THERMAL_GUARD_G1CT_PEER_OVER_C) return false;
     }
-    return false;
+    return corroborated;
 }
 
 bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t *cfg,
@@ -531,6 +560,7 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t 
             state->progress_window_min_duty = isfinite(in->commanded_duty) ? in->commanded_duty : 0.0f;
             state->progress_window_duty_s = 0.0f;
             state->progress_window_ct_s = 0.0f;
+            g1ct_slope_reset(state);
             state->g2_armed = false;
         } else {
             state->progress_window_elapsed_s += in->dt_s;
@@ -602,6 +632,7 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t 
                     state->progress_window_elapsed_s = 0.0f;
                     state->progress_window_duty_s = 0.0f;
                     state->progress_window_ct_s = 0.0f;
+                    g1ct_slope_reset(state);
                     state->progress_window_min_c = in->measurement_c;
                     state->progress_window_max_c = in->measurement_c;
                 }
@@ -816,6 +847,7 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t 
                     state->progress_window_min_duty = isfinite(in->commanded_duty) ? in->commanded_duty : 0.0f;
                     state->progress_window_duty_s = 0.0f;
                     state->progress_window_ct_s = 0.0f;
+                    g1ct_slope_reset(state);
                 }
             }
         }

@@ -291,6 +291,9 @@ typedef struct {
      * NULL means "no on/off zones in this snapshot" -- every peer is treated
      * as comparable, bit-identical to before this field existed. */
     const bool  *peer_is_on_off;
+    /* g1ct gate G-P: each channel's own effective (commanded) setpoint, same indexing as peer_c; NULL or a NaN entry = unknown, no denial. A peer reading
+     * THERMAL_GUARD_G1CT_PEER_OVER_C or more above ITS setpoint is over-fired: guard 1's current relief is denied (a parked weak zone does not read over its own setpoint). */
+    const float *peer_setpoint_c;
     /* True when THIS zone (the one thermal_guard_tick() is being called for)
      * is ZONE_TYPE_ON_OFF (docs/ON_OFF_ZONE.md sec 1's guard table).
      * Guards 1 (heating-failed), 2 (wrong-direction), 3 (runaway) and 4
@@ -501,6 +504,7 @@ typedef struct {
     float progress_window_max_c;
     float progress_window_duty_s;   /* g12 gate: sum over the window ticks of (commanded duty / rail) x dt; the window-average duty fraction is this over progress_window_elapsed_s */
     float progress_window_ct_s;     /* g1ct: seconds of this window with a fresh, usable CT reading at or above the absolute threshold (ct_g4_threshold_a); the zone element carried current. Reset with the window */
+    float g1s_n, g1s_t, g1s_y, g1s_tt, g1s_ty; /* g1ct gate G-F: least-squares slope of the reading over the guard 1 window as running sums (samples, sum t, sum y, sum t^2, sum t*y; t in minutes from the window start, y relative to the window's first reading). Reset with the window */
     float progress_window_start_sp_c; /* cool: setpoint when this window started; a fall since then is the zone's own programmed fall (guards 1 and 2 judge the reading against it) */
     float sp_prev_c;                  /* setpoint at the start of the current 60 s block (guard 1/2 window active) */
     float sp_mark_s;                  /* age of that block, s */

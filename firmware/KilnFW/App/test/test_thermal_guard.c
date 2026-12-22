@@ -1566,17 +1566,33 @@ static void test_g4ct(void)
 }
 
 /* g1ct (G1SLOW study, docs/sim/G1SLOW_STUDY.md): a window at the rail whose element carried current (fresh, calibrated CT at or above the absolute threshold for at least
- * half of the window's duty seconds) AND that has a valid comparable peer zone within 35 C is a weak kiln, not a failed element: guard 1 does not trip it. Any missing piece trips as before. */
+ * half of the window's duty seconds) AND that has a valid comparable peer zone within 35 C is a weak kiln, not a failed element: guard 1 does not trip it. Narrowed by three
+ * gates: the zone's reading is at least 600 C (G-T), not falling over the window (G-F: least-squares slope at least -0.5 C/min), and no valid comparable peer reads 8 C or more above its OWN
+ * setpoint (G-P). Any missing piece trips as before. */
 typedef struct {
     bool ct_evidence;      /* the zone has a usable CT this run */
     float cur_a;           /* current while the element is on */
     int ct_ticks;          /* the current is present on ticks 1..ct_ticks, zero after (an element that died mid-window) */
+    int ct_from;           /* the current is present from this tick on (1 = from the start) */
+    int duty_off_from, duty_off_to; /* commanded duty is 0 on ticks duty_off_from..duty_off_to (the window deactivates), 0 = never */
     int npeer;             /* peers handed to the guard (self is slot 0) */
     float peer1_c, peer2_c;
     bool peer1_ok;
     bool peer1_on_off;
     float duty;
+    float meas_c;          /* this zone's reading at the window start */
+    float fall_per_tick;   /* reading change per tick (negative = falling) */
+    bool have_sp;          /* hand the peers' setpoints to the guard */
+    float peer1_sp, peer2_sp;
+    float thr_g4, thr_weld;
 } g1ct_opt_t;
+
+static g1ct_opt_t g1ct_base(void)
+{
+    g1ct_opt_t b = {.ct_evidence = true, .cur_a = 14.0f, .ct_ticks = 100000, .ct_from = 1, .npeer = 3, .peer1_c = 720.0f, .peer2_c = 1100.0f, .peer1_ok = true, .duty = 1.0f, .meas_c = 700.0f,
+                    .have_sp = true, .peer1_sp = 740.0f, .peer2_sp = 1100.0f, .thr_g4 = 1.5f, .thr_weld = 5.0f};
+    return b;
+}
 
 static int g1ct_go(const g1ct_opt_t *o, int nticks)
 {
@@ -1584,23 +1600,26 @@ static int g1ct_go(const g1ct_opt_t *o, int nticks)
     thermal_guard_cfg_t cfg = {.max_temp_c = 1300.0f, .min_temp_c = -20.0f, .sanity_rate_c_per_min = 5.0f, .progress_window_s = 30.0f, .progress_duty_min = 0.1f};
     thermal_guard_reset(&s);
     thermal_guard_input_t in = base_input();
-    float peers[3] = {100.0f, o->peer1_c, o->peer2_c};
+    float peers[3] = {o->meas_c, o->peer1_c, o->peer2_c};
+    float peer_sp[3] = {1200.0f, o->peer1_sp, o->peer2_sp};
     bool ok[3] = {true, o->peer1_ok, true};
     bool onoff[3] = {false, o->peer1_on_off, false};
-    in.commanded_duty = o->duty;
-    in.setpoint_c = 500.0f;
-    in.measurement_c = 100.0f; /* a stalled zone: it never rises */
+    in.setpoint_c = 1200.0f;
     in.dt_s = 1.0f;
     in.peer_c = peers;
     in.peer_ok = ok;
     in.peer_is_on_off = onoff;
+    in.peer_setpoint_c = o->have_sp ? peer_sp : NULL;
     in.peer_count = (uint8_t)o->npeer;
     in.peer_index_self = 0;
-    in.ct_g4_threshold_a = 1.5f;
-    in.ct_weld_threshold_a = 5.0f;
+    in.ct_g4_threshold_a = o->thr_g4;
+    in.ct_weld_threshold_a = o->thr_weld;
     for (int i = 1; i <= nticks; i++) {
+        in.measurement_c = o->meas_c + o->fall_per_tick * (float)i;
+        peers[0] = in.measurement_c;
+        in.commanded_duty = (o->duty_off_from > 0 && i >= o->duty_off_from && i <= o->duty_off_to) ? 0.0f : o->duty;
         in.ct_evidence = o->ct_evidence;
-        in.ct_current_a = i <= o->ct_ticks ? o->cur_a : 0.0f;
+        in.ct_current_a = (i <= o->ct_ticks && i >= o->ct_from) ? o->cur_a : 0.0f;
         if (thermal_guard_tick(&s, &cfg, &in)) return s.reason == THERMAL_GUARD_TRIP_HEATING_FAILED ? i : -2;
     }
     return -1;
@@ -1608,7 +1627,7 @@ static int g1ct_go(const g1ct_opt_t *o, int nticks)
 
 static void test_g1ct(void)
 {
-    const g1ct_opt_t base = {.ct_evidence = true, .cur_a = 14.0f, .ct_ticks = 1000, .npeer = 3, .peer1_c = 120.0f, .peer2_c = 400.0f, .peer1_ok = true, .duty = 1.0f};
+    const g1ct_opt_t base = g1ct_base();
     g1ct_opt_t o = base;
     TEST_CHECK(g1ct_go(&o, 200) == -1, "g1ct: element current present for the whole window and a peer within 35 C: a stalled zone at the rail is a weak kiln, no guard 1 trip");
     o = base; o.ct_evidence = false;
@@ -1623,20 +1642,65 @@ static void test_g1ct(void)
     TEST_CHECK(g1ct_go(&o, 200) > 0, "g1ct: current for under half of the window (the element died mid-window): trips");
     o = base; o.npeer = 1;
     TEST_CHECK(g1ct_go(&o, 200) > 0, "g1ct: no peer zone (single zone kiln): no corroboration, trips");
-    o = base; o.peer1_c = 300.0f; o.peer2_c = 400.0f;
+    o = base; o.peer1_c = 800.0f; o.peer2_c = 1100.0f;
     TEST_CHECK(g1ct_go(&o, 200) > 0, "g1ct: every peer more than 35 C away (a lone low reading, a slipped thermocouple): trips");
-    o = base; o.peer1_c = 135.0f; o.peer2_c = 400.0f;
+    o = base; o.peer1_c = 735.0f; o.peer1_sp = 760.0f;
     TEST_CHECK(g1ct_go(&o, 200) == -1, "g1ct: a peer exactly 35 C away corroborates");
-    o = base; o.peer1_c = 135.1f; o.peer2_c = 400.0f;
+    o = base; o.peer1_c = 735.1f; o.peer1_sp = 760.0f;
     TEST_CHECK(g1ct_go(&o, 200) > 0, "g1ct: a peer 35.1 C away does not");
     o = base; o.peer1_ok = false;
     TEST_CHECK(g1ct_go(&o, 200) > 0, "g1ct: an invalid peer reading does not corroborate");
     o = base; o.peer1_on_off = true;
     TEST_CHECK(g1ct_go(&o, 200) > 0, "g1ct: an on/off peer is not comparable and does not corroborate");
-    o = base; o.peer1_c = 400.0f; o.peer2_c = 110.0f;
+    o = base; o.peer1_c = 1100.0f; o.peer1_sp = 1100.0f; o.peer2_c = 710.0f; o.peer2_sp = 740.0f;
     TEST_CHECK(g1ct_go(&o, 200) == -1, "g1ct: any one of the peers may corroborate");
     o = base; o.duty = 0.5f;
     TEST_CHECK(g1ct_go(&o, 200) == -1, "g1ct: below the rail guard 1 does not judge at all (unchanged)");
+
+    /* G-T: no relief below 600 C (a thermocouple pulled out at the start reads ambient) */
+    o = base; o.meas_c = 599.0f; o.peer1_c = 610.0f; o.peer1_sp = 640.0f; o.peer2_c = 1100.0f;
+    TEST_CHECK(g1ct_go(&o, 200) > 0, "g1ct G-T: a reading of 599 C gets no relief");
+    o = base; o.meas_c = 600.0f; o.peer1_c = 610.0f; o.peer1_sp = 640.0f;
+    TEST_CHECK(g1ct_go(&o, 200) == -1, "g1ct G-T: a reading of exactly 600 C is relieved");
+    /* G-F: not falling over the window (least-squares slope at least -0.5 C/min) */
+    o = base; o.fall_per_tick = -0.005f; /* -0.3 C/min */
+    TEST_CHECK(g1ct_go(&o, 200) == -1, "g1ct G-F: a window slope of -0.3 C/min (the measured grid ripple is down to -0.37) is still relieved");
+    o = base; o.fall_per_tick = -0.01f;  /* -0.6 C/min */
+    TEST_CHECK(g1ct_go(&o, 200) > 0, "g1ct G-F: a window slope of -0.6 C/min (a reading that is falling) is not relieved");
+    /* G-P: a peer reading 8 C above its OWN setpoint is over-fired */
+    o = base; o.peer1_c = 720.0f; o.peer1_sp = 712.0f;
+    TEST_CHECK(g1ct_go(&o, 200) > 0, "g1ct G-P: a peer 8 C over its own setpoint denies the relief");
+    o = base; o.peer1_c = 720.0f; o.peer1_sp = 712.1f;
+    TEST_CHECK(g1ct_go(&o, 200) == -1, "g1ct G-P: a peer 7.9 C over its own setpoint does not");
+    o = base; o.peer1_c = 720.0f; o.peer1_sp = 740.0f; o.peer2_c = 1100.0f; o.peer2_sp = 1000.0f;
+    TEST_CHECK(g1ct_go(&o, 200) > 0, "g1ct G-P: a peer far over its setpoint denies even when it is not the corroborating one");
+    o = base; o.peer1_c = 1100.0f; o.peer1_sp = 700.0f; o.peer1_on_off = true; o.peer2_c = 710.0f; o.peer2_sp = 720.0f;
+    TEST_CHECK(g1ct_go(&o, 200) == -1, "g1ct G-P: an on/off peer over its setpoint is not comparable and does not deny");
+    o = base; o.peer1_c = 1100.0f; o.peer1_sp = 700.0f; o.peer1_ok = false; o.peer2_c = 710.0f; o.peer2_sp = 720.0f;
+    TEST_CHECK(g1ct_go(&o, 200) == -1, "g1ct G-P: an invalid (or ride-through) peer over its setpoint does not deny");
+    o = base; o.have_sp = false; o.peer1_c = 720.0f;
+    TEST_CHECK(g1ct_go(&o, 200) == -1, "g1ct G-P: peers' setpoints not supplied: no denial (unchanged behaviour)");
+    o = base; o.peer1_sp = 0.0f; o.peer1_c = 720.0f;
+    TEST_CHECK(g1ct_go(&o, 200) == -1, "g1ct G-P: a peer setpoint of 0 (not yet written) is unknown, no denial");
+
+    /* L2: no absolute floor supplied means no relief, even when the weld threshold (possibly a ratio of a stored normal current) is below the current */
+    o = base; o.thr_g4 = 0.0f; o.thr_weld = 5.0f;
+    TEST_CHECK(g1ct_go(&o, 200) > 0, "g1ct L2: ct_g4_threshold_a not supplied (0): no relief, the weld threshold is not a fallback");
+    o = base; o.thr_g4 = NAN; o.thr_weld = 5.0f;
+    TEST_CHECK(g1ct_go(&o, 200) > 0, "g1ct L2: ct_g4_threshold_a NaN: no relief");
+
+    /* MED-3: the CT seconds belong to ONE window. Current in window 1 only (30 s windows): window 1 is relieved, window 2 has none and trips. */
+    o = base; o.ct_ticks = 30;
+    {
+        const int t = g1ct_go(&o, 200);
+        TEST_CHECK(t > 0 && t <= 90, "g1ct MED-3: current in window 1 only: the relief does not carry over, guard 1 trips by window 2 or 3");
+    }
+    /* the window restarts after the duty dropped below the minimum: the old window's seconds are not carried into the new one */
+    o = base; o.ct_ticks = 20; o.duty_off_from = 21; o.duty_off_to = 30;
+    {
+        const int t = g1ct_go(&o, 200);
+        TEST_CHECK(t > 0 && t <= 75, "g1ct MED-3: a window restarted after a duty gap starts with zero CT seconds (trips in the first new window)");
+    }
 }
 
 void run_test_thermal_guard(void)

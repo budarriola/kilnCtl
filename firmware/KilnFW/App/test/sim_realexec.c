@@ -160,7 +160,7 @@ static void usage(void)
 {
     printf("sim_realexec: RX_FILE = text file with the lines the hand-mirror part prints (RXPLANT, RXZ, RXPROF; KILN_TUBE_PART=rehearse), RX_PROF = RXPROF index\n"
            "  or RX_ROW = c6h10 | c6h0 | brtf6slow | brtf6nom | dead600 | tcstep600 (phase 1 rows: fixed gains RX_KP, RX_TI_S, no model)\n"
-           "  RX_FAULT = dead | tcstep | open (open: RX_FAULT_DUR=<s>, default permanent) (top zone, at RX_FAULT_AT true C, default 600); RX_J7=0; RX_WITNESS=1; RX_MAX_H (default 12; 40 with RX_FILE)\n"
+           "  RX_FAULT = dead | tcstep | open | frozen | weld | detached | k4 | weak | nstuck | slide | pulled (open: RX_FAULT_DUR=<s>, default permanent; weak: RX_FAULT_FRAC=<f>; slide: RX_SLIDE_CPM=<C/min>; nstuck: RX_STUCK_BELOW_C=<C>; RX_FAULT_HOLD=1 injects at the start of the peak hold instead of at RX_FAULT_AT) (top zone, at RX_FAULT_AT true C, default 600); RX_J7=0; RX_WITNESS=1; RX_MAX_H (default 12; 40 with RX_FILE)\n"
            "  RX_TL=<seconds> prints a timeline every N s; RX_QUIET=1 hides the 10 min trace\n"
            "  study switches (all default off; docs/sim/STEPFAULT_STUDY.md): RX_STEP_C=<C> step size (default -200), RX_TRACE=<csv> 10 s trace, RX_WEAK_FRAC=<f> [RX_WEAK_ZONE], RX_NOMODEL / RX_NOLOSS = zone mask 1|2|4, RX_NORAMP=1 ramp assist off\n");
 }
@@ -367,11 +367,11 @@ static void rx_one_tick(void)
     g_task_delay_budget = -1;
 }
 
-typedef enum { RXF_NONE = 0, RXF_DEAD_ELEMENT, RXF_TC_STEP, RXF_TC_OPEN, RXF_FROZEN, RXF_WELD, RXF_DETACHED, RXF_K4, RXF_WEAK } rx_fault_t; /* G1SLOW study: frozen, weld, detached, k4 (all three elements dead, CT 0), weak (RX_WEAK_FRAC delivered power, default 0.5) */
-static int s_weld_zone = -1;
+typedef enum { RXF_NONE = 0, RXF_DEAD_ELEMENT, RXF_TC_STEP, RXF_TC_OPEN, RXF_FROZEN, RXF_WELD, RXF_DETACHED, RXF_K4, RXF_WEAK, RXF_NSTUCK, RXF_SLIDE, RXF_PULLED } rx_fault_t; /* G1SLOW study: frozen, weld, detached, k4 (all three elements dead, CT 0), weak (RX_FAULT_FRAC delivered power, default 0.5), nstuck (reading sticks at setpoint - RX_STUCK_BELOW_C (10) with +-0.3 C noise), slide (reading falls against truth at RX_SLIDE_CPM C/min, default 0.3), pulled (reading stays at ambient + noise from the injection) */
+static int s_weld_zone = -1; /* reset per rx_fire */
 static const char *rx_fault_label(rx_fault_t f)
 {
-    switch (f) { case RXF_DEAD_ELEMENT: return "dead element"; case RXF_TC_OPEN: return "open-circuit reading"; case RXF_FROZEN: return "frozen thermocouple"; case RXF_WELD: return "welded relay"; case RXF_DETACHED: return "detached thermocouple"; case RXF_K4: return "K4 open (all elements dead)"; case RXF_WEAK: return "weak element"; default: return "permanent -200 C reading step"; }
+    switch (f) { case RXF_DEAD_ELEMENT: return "dead element"; case RXF_TC_OPEN: return "open-circuit reading"; case RXF_FROZEN: return "frozen thermocouple"; case RXF_WELD: return "welded relay"; case RXF_DETACHED: return "detached thermocouple"; case RXF_K4: return "K4 open (all elements dead)"; case RXF_WEAK: return "weak element"; case RXF_NSTUCK: return "noisy stuck reading"; case RXF_SLIDE: return "sliding reading"; case RXF_PULLED: return "pulled thermocouple (ambient reading)"; default: return "permanent -200 C reading step"; }
 }
 static double s_flt_dur_s = 1.0e12; /* RX_FAULT_DUR=<s>: length of an RX_FAULT=open dropout (default permanent) */
 
@@ -409,7 +409,7 @@ static bool rx_fire(const rx_row_t *row, rx_fault_t fault, int fault_zone, float
     memset(o, 0, sizeof(*o));
     o->t_fin_req_s = -1.0, o->t_rt_first_s = -1.0; o->t_rel_s = -1.0, o->t_low_s = -1.0;
     for (int z = 0; z < NZ; z++) o->first_on_s[z] = -1.0;
-    s_pico_ticks = 0, s_sc_g3_ok = false, s_refused = false;
+    s_pico_ticks = 0, s_sc_g3_ok = false, s_refused = false, s_weld_zone = -1;
     const int nz = NZ;
     sim_kiln_owner_params_t p;
     sim_kiln_owner_params_default(&p);
@@ -476,6 +476,8 @@ static bool rx_fire(const rx_row_t *row, rx_fault_t fault, int fault_zone, float
     const double tl_s = getenv("RX_TL") ? atof(getenv("RX_TL")) : 0.0;
     bool injected = false;
     double inj_t = -1.0;
+    float stuck_c = 0.0f; unsigned rng = 12345u; /* nstuck / pulled study faults: the held value and a deterministic +-0.3 C noise source */
+    const float slide_cpm = getenv("RX_SLIDE_CPM") ? (float)atof(getenv("RX_SLIDE_CPM")) : 0.3f;
     const float step_c = getenv("RX_STEP_C") ? (float)atof(getenv("RX_STEP_C")) : -200.0f;
     FILE *trace = getenv("RX_TRACE") ? fopen(getenv("RX_TRACE"), "wb") : NULL; /* RX_TRACE=<file>: one CSV row per 10 s for offline detector studies (STEPFAULT_STUDY.md); off by default */
     double tr_on[NZ] = {0, 0, 0}, tr_ct[NZ] = {0, 0, 0}, tr_n = 0.0;
@@ -582,14 +584,14 @@ static bool rx_fire(const rx_row_t *row, rx_fault_t fault, int fault_zone, float
                 log(hw[0].f[row->xc >= 0 ? row->xc : row->cone] / tail_planf) / (row->lpc > 0.0 ? row->lpc : 1.0), log(hw[1].f[row->xc >= 0 ? row->xc : row->cone] / tail_planf) / (row->lpc > 0.0 ? row->lpc : 1.0), log(hw[2].f[row->xc >= 0 ? row->xc : row->cone] / tail_planf) / (row->lpc > 0.0 ? row->lpc : 1.0)); ph_seg = (int)s_exec.segment_index; ph_fin = s_exec.wzr_finish_req; ph_low = s_exec.wzr_lowered; }
         }
         (void)prev_target;
-        if (fault != RXF_NONE && !injected && s_ps.zone[fault_zone].sensor_node_c >= fault_at_c) {
-            injected = true, inj_t = t;
+        if (fault != RXF_NONE && !injected && (getenv("RX_FAULT_HOLD") ? (s_exec.state == PROFILE_EXEC_RUNNING && (int)s_exec.segment_index == peak_seg && s_exec.dwelling) : s_ps.zone[fault_zone].sensor_node_c >= fault_at_c)) {
+            injected = true, inj_t = t, stuck_c = s_exec.target_c - (getenv("RX_STUCK_BELOW_C") ? (float)atof(getenv("RX_STUCK_BELOW_C")) : 10.0f);
             if (fault == RXF_DEAD_ELEMENT) { sim_kiln_inject_element_weak(&s_ps, &s_pc, fault_zone, 0.0f); s_elem_frac[fault_zone] = 0.0f; }
             if (fault == RXF_FROZEN) sim_kiln_inject_fault(&s_ps, &s_pc, fault_zone, SIM_ZONE_FAULT_TC_FROZEN);
             if (fault == RXF_DETACHED) sim_kiln_inject_fault(&s_ps, &s_pc, fault_zone, SIM_ZONE_FAULT_TC_DETACHED);
             if (fault == RXF_WELD) { sim_kiln_inject_fault(&s_ps, &s_pc, fault_zone, SIM_ZONE_FAULT_RELAY_WELDED); s_weld_zone = fault_zone; }
             if (fault == RXF_K4) for (int kz = 0; kz < nz; kz++) { sim_kiln_inject_element_weak(&s_ps, &s_pc, kz, 0.0f); s_elem_frac[kz] = 0.0f; }
-            if (fault == RXF_WEAK) { const float wf = getenv("RX_WEAK_FRAC") ? (float)atof(getenv("RX_WEAK_FRAC")) : 0.5f; sim_kiln_inject_element_weak(&s_ps, &s_pc, fault_zone, wf); s_elem_frac[fault_zone] = wf; }
+            if (fault == RXF_WEAK) { const float wf = getenv("RX_FAULT_FRAC") ? (float)atof(getenv("RX_FAULT_FRAC")) : 0.5f; sim_kiln_inject_element_weak(&s_ps, &s_pc, fault_zone, wf); s_elem_frac[fault_zone] = wf; }
             printf("FAULT injected at %.0f s (%.2f h): %s zone %d at true %.0f C\n", t, t / 3600.0, rx_fault_label(fault), fault_zone, (double)s_ps.zone[fault_zone].sensor_node_c);
         }
         float meas_pico[NZ];
@@ -597,6 +599,11 @@ static bool rx_fire(const rx_row_t *row, rx_fault_t fault, int fault_zone, float
             meas[z] = sim_max31856_quantize_tc(sim_kiln_reading_c(&s_ps, &s_pc, z));
             if (fault == RXF_TC_STEP && injected && z == fault_zone) meas[z] += step_c; /* RX_STEP_C=<C> (default -200): the size of the permanent reading step, sign included */
             if (fault == RXF_TC_OPEN && injected && z == fault_zone && t - inj_t < s_flt_dur_s) meas[z] = NAN;
+            if (injected && z == fault_zone && (fault == RXF_NSTUCK || fault == RXF_PULLED || fault == RXF_SLIDE)) {
+                rng = rng * 1664525u + 1013904223u;
+                const float nz3 = ((float)((rng >> 8) & 0xFFFF) / 65535.0f - 0.5f) * 0.6f;
+                meas[z] = fault == RXF_NSTUCK ? sim_max31856_quantize_tc(stuck_c + nz3) : (fault == RXF_PULLED ? sim_max31856_quantize_tc(p.ambient_c + nz3) : meas[z] - slide_cpm * (float)((t - inj_t) / 60.0));
+            }
         }
         for (int z = 0; z < nz; z++) meas_pico[z] = meas[z];
         /* RX_EST (rtclosed study, sim only, no production code): the dead zone's reading the EXECUTOR sees is an estimate (live neighbour + learned offset),
@@ -635,11 +642,15 @@ static bool rx_fire(const rx_row_t *row, rx_fault_t fault, int fault_zone, float
             pico_tripped = true;
             rx_note_trip(t, -1, 100 + (int)s_pico_st.reason, s_pico_st.detail, true);
             o->faulted = true; o->t_end_s = t;
+            if (fault != RXF_NONE) printf("FAULTEND t=%.0f s guard %d fault-zone true S %.1f C plan sp %.1f over %+.1f C cone-vs-plan-total %+.2f (zone %d)\n", t, 100 + (int)s_pico_st.reason, (double)s_ps.zone[fault_zone].sensor_node_c, (double)s_exec.target_c, (double)(s_ps.zone[fault_zone].sensor_node_c - s_exec.target_c), rx_off(row, hw, fault_zone), fault_zone);
             if (!hold_noted) { hold_noted = true, o->t_hold_end_s = t; for (int z = 0; z < nz; z++) o->off_end[z] = rx_off(row, hw, z); }
             break;
         }
         for (int z = 0; z < nz; z++) if (s_exec.zones[z].faulted && !zone_seen_fault[z]) { zone_seen_fault[z] = true; rx_note_trip(t, z, (int)s_exec.zones[z].fault_guard, s_exec.zones[z].fault_reason, false); }
-        if (s_exec.state == PROFILE_EXEC_FAULTED && !run_fault_noted) { run_fault_noted = true; rx_note_trip(t, s_exec.fault_zone, (int)s_exec.fault_guard, s_exec.fault_reason, true); }
+        if (s_exec.state == PROFILE_EXEC_FAULTED && !run_fault_noted) {
+            run_fault_noted = true; rx_note_trip(t, s_exec.fault_zone, (int)s_exec.fault_guard, s_exec.fault_reason, true);
+            if (fault != RXF_NONE) printf("FAULTEND t=%.0f s guard %d fault-zone true S %.1f C plan sp %.1f over %+.1f C cone-vs-plan-total %+.2f (zone %d)\n", t, (int)s_exec.fault_guard, (double)s_ps.zone[fault_zone].sensor_node_c, (double)s_exec.target_c, (double)(s_ps.zone[fault_zone].sensor_node_c - s_exec.target_c), rx_off(row, hw, fault_zone), fault_zone);
+        }
         if (!quiet && (tick % 600) == 0)
             printf("  t=%6.0f s seg %d sp %.1f | S %.1f %.1f %.1f | duty %d%d%d | state %d\n", t, (int)s_exec.segment_index, (double)s_exec.target_c, (double)s_ps.zone[0].sensor_node_c, (double)s_ps.zone[1].sensor_node_c,
                    (double)s_ps.zone[2].sensor_node_c, (int)s_exec.zones[0].relay_commanded_on, (int)s_exec.zones[1].relay_commanded_on, (int)s_exec.zones[2].relay_commanded_on, (int)s_exec.state);
@@ -901,6 +912,18 @@ int main(void)
         for (int z = 0; z < NZ; z++) if (!s_zin[z].have) { printf("zone %d gains missing in %s\n", z, file); return 2; }
         s_kp = s_zin[0].kp; /* only to label the ROW line: per-zone gains are served below */
     } else if (!rx_make_phase1(id, &row)) { usage(); return 0; }
+    if (getenv("RX_PLANF_CALC")) { /* study helper: F of the ideal plan (ambient 22 C start, each segment at its programmed rate, holds), the frame of the loaded RXPROF; prints planf for a profile line */
+        heatwork_state_t h;
+        heatwork_reset(&h);
+        double tc = 22.0;
+        for (int k = 0; k < row.n; k++) {
+            const double r = row.rate[k] > 0.0f ? (double)row.rate[k] / 3600.0 : 0.0;
+            while (r > 0.0 && tc < (double)row.target[k]) { tc += r; heatwork_accumulate(&h, (float)tc, true, 1.0f, true); }
+            for (int s = 0; s < (int)row.hold_s[k]; s++) heatwork_accumulate(&h, (float)row.target[k], true, 1.0f, true);
+        }
+        printf("PLANF xc %d planf %.9f (file said %.9f)\n", row.xc, h.f[row.xc >= 0 ? row.xc : row.cone], row.planf);
+        return 0;
+    }
     if (getenv("RX_VARIANT")) { printf("RX_VARIANT overrides the plant: variant %d (file said %d)\n", atoi(getenv("RX_VARIANT")), (int)s_variant); s_variant = (sim_owner_real_t)atoi(getenv("RX_VARIANT")); }
     if (getenv("RX_MAX_RAMP")) { s_maxramp = (float)atof(getenv("RX_MAX_RAMP")); printf("RX_MAX_RAMP overrides the zone max ramp: %.0f C/h\n", (double)s_maxramp); }
     rx_fault_t f = RXF_NONE;
@@ -913,7 +936,10 @@ int main(void)
     if (fl && !strcmp(fl, "detached")) f = RXF_DETACHED;
     if (fl && !strcmp(fl, "k4")) f = RXF_K4;
     if (fl && !strcmp(fl, "weak")) f = RXF_WEAK;
-    if (fl && strcmp(fl, "dead") && strcmp(fl, "tcstep") && strcmp(fl, "open") && strcmp(fl, "frozen") && strcmp(fl, "weld") && strcmp(fl, "detached") && strcmp(fl, "k4") && strcmp(fl, "weak")) { printf("RX_FAULT: unknown value '%s' (dead | tcstep | open)\n", fl); return 2; }
+    if (fl && !strcmp(fl, "nstuck")) f = RXF_NSTUCK;
+    if (fl && !strcmp(fl, "slide")) f = RXF_SLIDE;
+    if (fl && !strcmp(fl, "pulled")) f = RXF_PULLED;
+    if (fl && strcmp(fl, "dead") && strcmp(fl, "tcstep") && strcmp(fl, "open") && strcmp(fl, "frozen") && strcmp(fl, "weld") && strcmp(fl, "detached") && strcmp(fl, "k4") && strcmp(fl, "weak") && strcmp(fl, "nstuck") && strcmp(fl, "slide") && strcmp(fl, "pulled")) { printf("RX_FAULT: unknown value '%s' (dead | tcstep | open | frozen | weld | detached | k4 | weak | nstuck | slide | pulled)\n", fl); return 2; }
     if (getenv("RX_FAULT_DUR")) s_flt_dur_s = atof(getenv("RX_FAULT_DUR"));
     const float at = getenv("RX_FAULT_AT") ? (float)atof(getenv("RX_FAULT_AT")) : 600.0f;
     rx_out_t o;

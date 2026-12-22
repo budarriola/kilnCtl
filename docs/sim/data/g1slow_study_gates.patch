@@ -1,0 +1,55 @@
+--- thermal_guard.c	2026-12-22 15:43:24.825772500 -0800
++++ /c/wt/g1s_out/tg_study.c	2026-12-22 15:43:13.569367000 -0800
+@@ -1,3 +1,4 @@
++#define G1SLOW_STUDY 1 /* TEMP study switch, not committed */
+ #include "thermal_guard.h"
+ 
+ #include "ident_floor.h" /* AUTOTUNE_L_FLOOR_MIN_S: the dead-time floor the fits carry (A0b); leaf header, no autotune dependency */
+@@ -415,27 +416,44 @@
+         state->g1s_n += 1.0f, state->g1s_t += t, state->g1s_y += y, state->g1s_tt += t * t, state->g1s_ty += t * y;
+     }
+ }
++#ifdef G1SLOW_STUDY
++#include <stdlib.h>
++#include <stdio.h>
++static int g1study_gates(void) { static int g = -1; if (g < 0) g = getenv("G1SLOW_GATES") ? atoi(getenv("G1SLOW_GATES")) : 0; return g; }
++#define G1CT_ON(bit) ((g1study_gates() & (bit)) != 0)
++#else
++#define G1CT_ON(bit) true
++#endif
+ /* G-F: least-squares slope of the window's reading in C per minute from the running sums; false (deny) when there are too few samples to define one. */
+ static G1CT_NOINLINE bool g1ct_not_falling(const thermal_guard_state_t *s)
+ {
+     const float den = s->g1s_n * s->g1s_tt - s->g1s_t * s->g1s_t;
+     if (!(den > 1.0e-6f)) return false;
++#ifdef G1SLOW_STUDY
++    if (getenv("G1SLOW_LOG")) fprintf(stderr, "G1SLOPE %.3f\n", (double)((s->g1s_n * s->g1s_ty - s->g1s_t * s->g1s_y) / den));
++#endif
++#ifdef G1SLOW_STUDY
++    if (getenv("G1SLOW_SLOPE")) return (s->g1s_n * s->g1s_ty - s->g1s_t * s->g1s_y) / den >= (float)atof(getenv("G1SLOW_SLOPE"));
++#endif
+     return (s->g1s_n * s->g1s_ty - s->g1s_t * s->g1s_y) / den >= THERMAL_GUARD_G1CT_MIN_SLOPE_C_PER_MIN;
+ }
+ static G1CT_NOINLINE bool g1ct_relief(const thermal_guard_state_t *state, const thermal_guard_input_t *in)
+ {
++#ifdef G1SLOW_STUDY
++    if (g1study_gates() & 8) return false; /* study: relief off = dev today */
++#endif
+     /* L1: progress_window_ct_s counts wall seconds, progress_window_duty_s is rail-normalised: a zone whose duty rail is below 2 x THERMAL_GUARD_G1CT_ON_FRAC never reaches half and gets no relief (fails safe). */
+     if (!(state->progress_window_duty_s > 0.0f) || !(state->progress_window_ct_s >= THERMAL_GUARD_G1CT_ON_FRAC * state->progress_window_duty_s)) return false;
+     if (!in->peer_c || !in->peer_ok || !isfinite(in->measurement_c)) return false;
+-    if (!(in->measurement_c >= THERMAL_GUARD_G1CT_MIN_C)) return false; /* G-T: a thermocouple pulled out at the start never gets relief */
+-    if (!g1ct_not_falling(state)) return false; /* G-F: not falling over the window */
++    if (G1CT_ON(1) && !(in->measurement_c >= THERMAL_GUARD_G1CT_MIN_C)) return false; /* G-T: a thermocouple pulled out at the start never gets relief */
++    if (G1CT_ON(2) && !g1ct_not_falling(state)) return false; /* G-F: not falling over the window */
+     bool corroborated = false;
+     for (uint8_t i = 0; i < in->peer_count; i++) {
+         if (i == in->peer_index_self || !in->peer_ok[i] || !isfinite(in->peer_c[i])) continue;
+         if (in->peer_is_on_off && in->peer_is_on_off[i]) continue;
+         if (fabsf(in->peer_c[i] - in->measurement_c) <= THERMAL_GUARD_G1CT_PEER_C) corroborated = true;
+         /* G-P: a peer over its OWN effective setpoint (lead back-off and weak release included) is over-fired: this zone's low reading is not a weak kiln */
+-        if (in->peer_setpoint_c && isfinite(in->peer_setpoint_c[i]) && in->peer_setpoint_c[i] > 0.0f && in->peer_c[i] >= in->peer_setpoint_c[i] + THERMAL_GUARD_G1CT_PEER_OVER_C) return false;
++        if (G1CT_ON(4) && in->peer_setpoint_c && isfinite(in->peer_setpoint_c[i]) && in->peer_setpoint_c[i] > 0.0f && in->peer_c[i] >= in->peer_setpoint_c[i] + THERMAL_GUARD_G1CT_PEER_OVER_C) return false;
+     }
+     return corroborated;
+ }

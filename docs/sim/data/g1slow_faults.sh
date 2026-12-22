@@ -1,7 +1,7 @@
 #!/bin/bash
 # G1SLOW study: fault detection rows on the real-executor harness. Usage: g1slow_faults.sh <sim_realexec.exe> <out.csv>
 # One plant per variant (22000 CT total), profile 15 (h10 cone 6, plan peak 1212.8 C), fault on zone 2 injected when its true sensor node reaches AT_C
-# (k4 = all three elements dead; relay open has the same plant and CT signature as a dead element and is not a separate row; weak = RX_WEAK_FRAC 0.5).
+# (k4 = all three elements dead; relay open has the same plant and CT signature as a dead element and is not a separate row; weak = RX_FAULT_FRAC 0.5).
 EXE="$1"; OUT="$2"
 D="$(cd "$(dirname "$0")" && pwd)/g1slow_plants"
 echo "plant,fault,at_c,inject_s,end,first_runfault_s,delay_s,guard,peak_bot,peak_mid,peak_top,detail" > "$OUT"
