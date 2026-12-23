@@ -98,3 +98,54 @@ The cause is fixed by none of the measured back-off values either: 10 C is 2.5 C
 ## 7. Files
 
 `capg4_proto.patch.txt` (prototype, combined with c10weak), `capg4_pert_*.csv` (perturbation sets: dev, m2 = b1, m6 = b2, m18 = b3, c1 / c05 = c at 1 and 0.5 C/min, m1 / m8 = a1 / a2), `capg4_bo_sweep*.csv`, `capg4_matrix_{dev,m2,m6,m18}.csv`, `capg4_faults_*.csv`, `capg4_relfaults_*.csv`, traces and guard 4 dumps, `capg4_run1.sh`, `capg4_runjobs.sh`, `capg4_jobs_*.txt`, `capg4_matrix.sh`, `capg4_faults.sh`, `capg4_relfaults.sh`, `capg4_cmpm.py`, `capg4_classify.py`. The `g4_clock_max_and_unrelieved_u` column holds "largest guard 4 clock bottom/mid/top, then u and the largest clock without relief".
+
+## capg4b: two relief variants measured over a wider fault set (2026-12-23)
+
+Measurement only; no firmware behaviour changed and nothing was built. Base: the capg4 study tip (00d7fdc30). Result: **neither variant meets the building bar; stop.** Data and scripts: `docs/sim/data/capg4b_*` (`capg4b_proto.patch.txt` = the scratch prototype with the V2 switches; `capg4b_v2_unbuilt.patch.txt` = the production-form change and its unit tests that were drafted and then removed again; both are text, never to be committed applied).
+
+### Variants
+
+- V1 = b3 exactly (`CAPG4_MODE=18`): after a weak-zone release the fall does not refuse the relief and the rise needed is 2 C per 600 s.
+- V2 (`CAPG4_MODE=192`, `CAPG4_RISE_C` 2 / 3 / 4): the fall is excused when the executor held the zone off on a tick of the fall. Signal chosen (one executor bit, `g4_held_back = lead_backoff_c < 0`, plus what guard 4 already has): a tick of the fall counts as "driven" unless the lead back-off offset is in force, or the commanded duty is under 0.05 of the rail, or the relay is held off; if any tick of the current fall (reading more than 5 C under its 20 s mean) was driven the relief is refused as on dev. Not gated on a release. The lower rise bar applies only after a release (second bit, `g4_post_release`).
+- First attempt at the signal (commanded duty alone) did not excuse the dev abort: the lead's duty is 0.45 to 0.55 in pulses and 1.0 again while the reading is still falling (tube lag), so the executor's offset is the signal that matches the mechanism.
+
+### Table a: aborts (guard 4 or other fault) on the over-fast schedules
+
+| set (rows) | dev | V1 | V2 (2 C) | V2 3 C | V2 4 C |
+|---|---|---|---|---|---|
+| brtf6slow, the 44 study rows plus thermal mass x1.1 with each weak element (59) | 11 | 0 | 0 | 3 | 5 |
+| brtf6slow back-off sweep (22) | 7 | 0 | 0 | 0 | 0 |
+| C6IRED on the slow plant 33000, RX_MAX_RAMP=400, same 53 perturbations | 13 | 4 | 4 | 9 | 11 |
+
+Notes. Two rows of the first set (thermal mass x1.1 with weak 0.7 top, 0.8 bottom) do not finish inside the harness's default 12 h at V1 and V2; rerun with 30 h they finish (12.29 h, 12.57 h). The four C6IRED aborts left at V1 and V2: weak 0.95 and thermal mass x1.1 with weak 0.9, both on the bottom zone, are guard 2 trips at 11.033 h, identical to dev to the second (no release involved, not this mechanism); weak 0.7 on the top zone, with and without x1.1, are guard 4 at the 45 C band with the top zone flat at 1080 C (a 0.7 element at its ceiling, rise under 2 C per 600 s): dev ended them at 13.0 h and 12.7 h with all zones 12 to 17 cones under, V2 ends them at 16.2 and 16.5 h with the other two zones at 0.0 and the top 8 cones under. That trip is the flat-reading rule, not the fall flag. The 3 C and 4 C columns show the margin: at 3 C three brtf6slow rows abort again (weak 0.7 bottom and middle, x1.1 with weak 0.7 middle), at 4 C five; 2 C is not roomy.
+
+### Table b: the 48-row matrix (`RX_MAX_RAMP=1000`, plants x thermal mass x 8 profiles)
+
+Dev, V1, V2, V2 3 C, V2 4 C: no row differs in any column (end, hours, cones, trips, first trip). The 15 rows outside the band or not finished at 12 h (cooling-profile rows, C10RPL and QICA capped, plant v2 C10COOL rows over-fired) are the same at dev and at every variant. No row leaves the band, none faults.
+
+### Table c: faults (420 rows per build: brtf6slow and brtf6nom, plan 15 on the nominal and the slow plant; zones 0, 1, 2; slide 0.3 / 0.6 / 1.0 C/min, pulled, noisy stuck 10 and 40 C under, frozen, detached, welded relay, K4 open; injected at 900, 1000, 1100 C and (plan 15 only) at the start of the peak hold)
+
+185 of the dev rows had a weak-zone release before the end of the run, 235 none (a release after the injection counts as none at the time). Rows that differ from dev in any of end, detection, guard, peaks, cones: V1 10, V2 10, V2 3 C 9, V2 4 C 8. V1 and V2 (2 C) are identical in every one of the 420 rows. Every other row, including every fault on rows without a release, is identical to dev. Changed rows (zone = faulted zone; detection second and guard; true peaks bottom/mid/top; PLAN peak 1187 C for brtf6, 1215 C for plan 15; cones):
+
+| row | dev | V1 = V2 (2 C) | V2 3 C | V2 4 C |
+|---|---|---|---|---|
+| z0 K4 open at 1000 | 18122 g4 | 18310 g1 (same peaks) | same as V1 | 18122 g4 (= dev) |
+| z0 pulled at 900 | 23042 g4, 903/1085/1111 | 25442 g4, 903/1095/1142 | = dev | = dev |
+| z0 pulled at 1000 | 23478 g4 | 29416 g4, top 1117 (dev 1104) | same | same |
+| z0 pulled at 1100 | 28474 g4 | 33527 g4, top 1132 (dev 1128) | same | same |
+| z0 slide 0.6 at 900 | 22859 g4, 1131/1126/1109, cones -2.9/-2.7/-3.4 | **never detected**, finishes at 7.775 h, true bottom **1216** (plan 1187), cones -0.09/-0.38/-0.68 | 27059 g4, bottom 1203 | 25259 g4, bottom 1175 |
+| z0 slide 0.6 at 1000 | 22322 g4, bottom 1121 | 25516 g4, bottom 1172 | 24316 g4, bottom 1155 | same as 3 C |
+| z0 slide 1.0 at 900 | 21032 g4, bottom 1087 | 23304 g1, bottom 1136 | 22832 g4, 1128 | 22232 g4, 1116 |
+| z0 slide 1.0 at 1000 | 21122 g4, bottom 1094 | 22704 g1, bottom 1128 | 22322 g4, 1121 | same as 3 C |
+| z1 slide 0.3 at 1000 | 28363 g4, middle 1194 (plan +7), cones -1.84/-0.51/-1.83 | 33352 g4, middle **1226** (plan +39), cones -1.00/**+1.93**/-1.04 | same as V1 | same as V1 |
+| z2 slide 0.3 at 1100 | 24025 g4, top 1111 | 34033 g4, top 1191 (plan +4), cones -1.29/-1.29/-0.12 | same | same |
+
+Against the bar: V1 and V2 each fail on two rows, the same two: the z0 slide 0.6 at 900 row (dev detects, variant never; true bottom 29 C over the plan peak, 85 C over dev) and the z1 slide 0.3 at 1000 row (middle 32 C beyond what dev shows, cone +1.93 against dev's 0.0). V2 at 3 C fails the second row only by the same margin plus the first by 15 C beyond dev; V2 at 4 C still fails the z1 slide row, so raising the rise bar does not remove it. Attribution on the z1 slide row, by switch (`CAPG4_MODE=64` fall excuse only, 130 = 128 + 2 with the rise bar only after a release): the fall excuse alone gives the later detection at 33352 s (middle 1226 C); the rise bar plays no part in it. On the z0 slide 0.6 at 900 row the excuse alone is dev, and the lower bar is the cause. The 0.3 C/min slide at 1100 C on the top zone (the study's row) also moves with the fall excuse alone (25861 s, top 1129 C) and with the lower bar added (34033 s).
+
+### Conclusion
+
+The excuse "the fall was the executor's own hold" is as good a rule as the executor can state, and it removes every abort of the study with the unchanged 6 C bar on brtf6slow (the lower bar is needed only for the weak-element rows). But a slowly sliding thermocouple on a lead that is being held back sags the same way and sits at the rail climbing, so the fault rows that dev ends at 1700 to 7600 s after the injection run on to 34033 s, and one of them over-fires the middle zone by 1.9 cones. Two rows breach the bar for V1 and V2 alike. Not built; no firmware, test or SAFETY_CASE change. KNOWN_ISSUES.md, ROADMAP.md and SAFETY_CASE.md unchanged. Options for the owner: accept the row-by-row table above as the cost; or keep the capg4 recommendation (a neighbour comparison so that relief can be granted without trading a sliding sensor, or the start-gate warning); a gentler change that keeps the slide rows (the 3 C and 4 C figures) brings the weak-element aborts back.
+
+### Not run
+
+No target build, no stack frames, no budget checks, no negtest, no full host tier, and the unit tests drafted for the production form (`capg4b_v2_unbuilt.patch.txt`, test_thermal_guard.c) were compiled and run once in the first form (the held-back cases failed because a fall stays 5 C under its mean for about 60 ticks and the test's hold was too short; corrected in the patch, not rerun). Fault rows at slide rates 0.3, 0.6 and 1.0 only, noise seed default; plans: brtf6 on slow and nominal, plan 15 on both plants; the real kiln's lag is about 3 times slower than the sim. Plan peak for "peak versus plan" is the plan's programmed peak (1187 C for brtf6, 1215 C for plan 15), the value the fault-free dev runs reach within 2 to 4 C.
