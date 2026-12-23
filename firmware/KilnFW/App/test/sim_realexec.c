@@ -219,6 +219,8 @@ typedef struct {
     float max_lag_c[NZ];     /* worst (executor target - measured reading) per zone, whole run */
     double t_lag46_s[NZ];    /* seconds with that lag above 46 C (the guard 4 band of these rows) */
     double lock_s, dwell_lock_s;
+    double defer_s[NZ]; bool defer_dropped[NZ]; /* backoff5: guard 1 deferral seconds used by the weak-zone rule (cap WZR_G1_DEFER_MAX_S) and whether the cap was reached */
+    double lsw_last_t[NZ], lsw_held_s[NZ]; long lsw_flips[NZ], lsw_fast[NZ]; uint8_t lsw_prev; /* backoff5: flips of each zone's lead back-off held / released state (wzr_backoff_mask bit), flips less than one heater window (60 s) after the last one, seconds held */
     float stretch_s, arrival_wait_s;
     double t_fin_req_s;      /* first tick the weak-zone rule asked to end the heating (-1 never) */
     unsigned wzr_mask_last;
@@ -445,6 +447,7 @@ static bool rx_fire(const rx_row_t *row, rx_fault_t fault, int fault_zone, float
     /* stuckhold robustness switches (default off): RX_NOISE_C=<p2p C> replaces the 0.3 C sensor noise; RX_SUPPLY_AMP=<f> [RX_SUPPLY_SEED=<n>] turns on the plant's mains random walk (std f after 1 h, clamped +-2f) */
     if (getenv("RX_NOISE_C")) s_pc.sensor_noise_c = (float)atof(getenv("RX_NOISE_C"));
     if (getenv("RX_SUPPLY_AMP")) { s_pc.supply_walk_amp = (float)atof(getenv("RX_SUPPLY_AMP")); if (getenv("RX_SUPPLY_SEED")) s_pc.supply_walk_seed = (uint32_t)strtoul(getenv("RX_SUPPLY_SEED"), NULL, 10); }
+    if (getenv("RX_NOISE")) s_pc.sensor_noise_c = (float)atof(getenv("RX_NOISE")); /* RX_NOISE=<C> (backoff5 study): same switch as RX_NOISE_C, kept for its runners */
     sim_kiln_reset(&s_ps, &s_pc);
     if (getenv("RX_SEED")) s_ps.rng = (uint32_t)strtoul(getenv("RX_SEED"), NULL, 0); /* capg4 study (sim only): reading-noise seed, default 0x1234567 */
     if (getenv("RX_START_C")) { /* capg4 study (sim only): every plant node starts at this temperature instead of the ambient */
@@ -611,6 +614,13 @@ static bool rx_fire(const rx_row_t *row, rx_fault_t fault, int fault_zone, float
             if (s_exec.zones[z].rt_active && !o->rt_seen[z]) { o->rt_seen[z] = true; if (o->t_rt_first_s < 0.0) o->t_rt_first_s = t; }
         }
         if (s_exec.ramp_lock_held) o->lock_s += 1.0;
+        for (int z = 0; z < nz; z++) { /* backoff5: lead back-off held / released flips per zone */
+            const bool h = (s_exec.wzr_backoff_mask >> z) & 1u, hp = (o->lsw_prev >> z) & 1u;
+            if (h) o->lsw_held_s[z] += 1.0;
+            if (h != hp) { o->lsw_flips[z]++; if (o->lsw_last_t[z] > 0.0 && t - o->lsw_last_t[z] < 60.0) o->lsw_fast[z]++; o->lsw_last_t[z] = t; }
+        }
+        o->lsw_prev = s_exec.wzr_backoff_mask;
+        for (int z = 0; z < nz; z++) { if (s_exec.zones[z].wzr_defer_s > o->defer_s[z]) o->defer_s[z] = s_exec.zones[z].wzr_defer_s; if (s_exec.zones[z].wzr_defer_dropped) o->defer_dropped[z] = true; }
         if (s_exec.wzr_finish_req && o->t_fin_req_s < 0.0) o->t_fin_req_s = t;
         if (o->t_rel_s < 0.0 && s_exec.wzr.n_rel > 0) o->t_rel_s = t;
         if (o->t_low_s < 0.0 && s_exec.wzr_lowered) o->t_low_s = t;
@@ -813,6 +823,8 @@ static void rx_report(const rx_row_t *row, const rx_out_t *o)
     printf("DIAG max lag behind target bot/mid/top %.0f %.0f %.0f C; seconds lag>46C %.0f %.0f %.0f; ramp lock %.2f h; stretch %.2f h; arrival wait %.0f s; weak-zone release mask %x; heating-end request at %.3f h; ride-through seen %d%d%d\n", (double)o->max_lag_c[0], (double)o->max_lag_c[1], (double)o->max_lag_c[2],
            o->t_lag46_s[0], o->t_lag46_s[1], o->t_lag46_s[2], o->lock_s / 3600.0, (double)o->stretch_s / 3600.0, (double)o->arrival_wait_s, o->wzr_mask_last, o->t_fin_req_s / 3600.0, (int)o->rt_seen[0], (int)o->rt_seen[1], (int)o->rt_seen[2]);
     /* endrule3: why and when the weak-zone rule ended the heating (reason 0 none, 1 equal miss, 2 lead cap backstop, 3 release only), the forecast lead excess E and laggard shortfall S (cones) at that look, hold-back seconds */
+    printf("LEADSW flips bot/mid/top %ld %ld %ld fast(<60s) %ld %ld %ld held_s %.0f %.0f %.0f lock_h %.2f\n", o->lsw_flips[0], o->lsw_flips[1], o->lsw_flips[2], o->lsw_fast[0], o->lsw_fast[1], o->lsw_fast[2], o->lsw_held_s[0], o->lsw_held_s[1], o->lsw_held_s[2], o->lock_s / 3600.0);
+    printf("G1DEFER used_s bot/mid/top %.0f %.0f %.0f of %.0f dropped %d %d %d\n", o->defer_s[0], o->defer_s[1], o->defer_s[2], (double)WZR_G1_DEFER_MAX_S, (int)o->defer_dropped[0], (int)o->defer_dropped[1], (int)o->defer_dropped[2]);
     printf("CONE_RUNEND bot/mid/top %+.2f %+.2f %+.2f (all heat work to the end of the run)\n", o->off_run[0], o->off_run[1], o->off_run[2]);
     printf("CONE_TAIL bot/mid/top %+.2f %+.2f %+.2f (heat work to peak - 150 C against the plan through the programmed cool; free cool in the plan %d)\n", o->off_tail[0], o->off_tail[1], o->off_tail[2], (int)o->tail_coast);
     printf("WZR reason %d E %+.3f S %+.3f held %.0f s releases %d mask %x first release at %.3f h, heating end (target lowered) at %.3f h\n", (int)s_exec.wzr.reason, (double)s_exec.wzr.rel_e, (double)s_exec.wzr.rel_s, (double)s_exec.wzr.rel_held_s, (int)s_exec.wzr.n_rel, s_exec.wzr.rel_mask, o->t_rel_s / 3600.0, o->t_low_s / 3600.0);
@@ -921,7 +933,7 @@ static double rx_sc_first_trip_s(bool run_fault, int guard)
 typedef struct { const char *id; bool dead; float ramp_ceiling; double hours; double cone[3]; int guard; double trip_s; } rx_sc_row_t;
 static int rx_selfcheck(void)
 {
-    if (getenv("RX_NOCT") || getenv("RX_NOPICO") || getenv("RX_NODRDY") || getenv("RX_MAX_RAMP") || getenv("RX_NORAMP") || getenv("RX_NOMODEL") || getenv("RX_NOLOSS") || getenv("RX_WEAK_FRAC") || getenv("RX_TRACE2") || getenv("RX_NOISE_C") || getenv("RX_SUPPLY_AMP") || getenv("RX_RT_AT") || getenv("RX_STEP_C") || getenv("RX_STEP_DUR") || getenv("RX_STEP_FALL_S") || getenv("RX_STEP_REC_S") || getenv("RX_TRACE") || getenv("RX_STRETCH_PCT") || getenv("C10W_BO") || getenv("C10W_CAP") || getenv("C10W_EBIAS") || getenv("C10W_TOPHOLD_MIN") || getenv("CAPG4_MODE") || getenv("RX_G4DBG") || getenv("RX_G4PEAK") || getenv("RX_CTOT_X") || getenv("RX_SEED") || getenv("RX_START_C")) { printf("  FAIL the self-check needs the CT feed, the Pico, the DRDY provider and the default ramp gate\n"); return 1; }
+    if (getenv("RX_NOCT") || getenv("RX_NOPICO") || getenv("RX_NODRDY") || getenv("RX_MAX_RAMP") || getenv("RX_NORAMP") || getenv("RX_NOMODEL") || getenv("RX_NOLOSS") || getenv("RX_WEAK_FRAC") || getenv("RX_TRACE2") || getenv("RX_NOISE_C") || getenv("RX_SUPPLY_AMP") || getenv("RX_RT_AT") || getenv("RX_STEP_C") || getenv("RX_STEP_DUR") || getenv("RX_STEP_FALL_S") || getenv("RX_STEP_REC_S") || getenv("RX_TRACE") || getenv("RX_STRETCH_PCT") || getenv("C10W_BO") || getenv("C10W_CAP") || getenv("C10W_EBIAS") || getenv("C10W_TOPHOLD_MIN") || getenv("CAPG4_MODE") || getenv("RX_G4DBG") || getenv("RX_G4PEAK") || getenv("RX_CTOT_X") || getenv("RX_SEED") || getenv("RX_START_C") || getenv("RX_NOISE")) { printf("  FAIL the self-check needs the CT feed, the Pico, the DRDY provider and the default ramp gate\n"); return 1; }
     _putenv("RX_QUIET=1");
     /* ramp_ceiling: the zone max ramp for the row (the BRTF6 plans carry 316 C/h, over the owner kiln's 300) */
     static const rx_sc_row_t rows[] = {
