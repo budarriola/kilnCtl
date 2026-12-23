@@ -4142,12 +4142,13 @@ function proceedToStart(id, startName) {
 // quietly (__kcCallerHandlesAuth: a refusal never opens the login modal), and each is abandoned after START_ADVICE_TIMEOUT_MS. Any refusal, failure, timeout or
 // throw means no slow-kiln line and the popup exactly as without it; the advice never blocks or delays a start beyond that timeout.
 var START_ADVICE_TIMEOUT_MS = 3000;
+var START_PROFILE_TIMEOUT_MS = 10000; // the profile read carries the firmware's own feasibility verdict: wait longer for it than for the advice reads before starting without it
 var startFlowPending = false;
-function startWithin(promiseOrNull, abortFn) {
+function startWithin(promiseOrNull, abortFn, ms) {
   return new Promise(function (resolve) {
     var done = false, to = null;
     var finish = function (v) { if (done) return; done = true; if (to) clearTimeout(to); resolve(v); };
-    to = setTimeout(function () { if (abortFn) { try { abortFn(); } catch (e) { /* nothing to abort */ } } finish(null); }, START_ADVICE_TIMEOUT_MS);
+    to = setTimeout(function () { if (abortFn) { try { abortFn(); } catch (e) { /* nothing to abort */ } } finish(null); }, ms || START_ADVICE_TIMEOUT_MS);
     Promise.resolve(promiseOrNull).then(finish, function () { finish(null); });
   });
 }
@@ -4165,7 +4166,7 @@ function startButtonFlow() {
   if (startFlowPending) return Promise.resolve();       // a second click while the first is still reading
   startFlowPending = true;
   const startName = profileTitleById[id] || ('profile ' + id);
-  return startWithin(fetchProfileFeas(id)).then(function (data) {
+  return startWithin(fetchProfileFeas(id), null, START_PROFILE_TIMEOUT_MS).then(function (data) {
     var worth = false;
     try { worth = slowKilnZones(zonesCache.zones || [], data, zonesCache.thermo_count).length > 0; } catch (e) { worth = false; }
     return Promise.all([data, worth ? startAdviceJson('/api/zones_diag') : null, worth ? startAdviceJson('/api/ramp_assist') : null]);
