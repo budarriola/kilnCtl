@@ -72,6 +72,8 @@
  * (a ripple of a healthy zone's relay or a noisy tick must not end the relief). While a fall is only a candidate (fewer ticks) the average is held, so a step cannot
  * pull it down before the count completes. */
 #define G4_BELOW_FELL_TICKS 3u
+/* finshort: the last current the zone's own sensor showed at or above the absolute threshold is at most this old at the trip (one 60 s heater window plus margin: at its rail the relay can be off for part of every window). A zone whose element or contactor died earlier in the drift period is a fault. */
+#define G4F_CUR_MAX_AGE_S 75.0f
 /* g4ct (owner decision 2026-12-21; docs/sim/G4DRIFT_STUDY.md): above the band with the heat off, a reading can keep rising for minutes after the heat is cut (the
  * protection tube's catch-up). Three classes of zone, decided per window:
  *  - a proven-live current sensor (usable evidence and ct_live_stretch: it showed on-current during the zone's most recent relay-on stretch; MED-2, so a sensor that
@@ -1137,6 +1139,7 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t 
             state->g4c_grace = 0u;
             state->g4f_rail_s = 0.0f; /* finshort: a band entry ends the at-rail stretch */
             state->g4f_cur = false;
+            state->g4f_nocur_s = 0.0f;
             state->cool_elapsed_s = 0.0f; /* g4below: no half-built below-band window survives a band entry */
             state->cool_s0_n = state->cool_s1_n = 0;
             state->cool_s0_sum = state->cool_s1_sum = 0.0f;
@@ -1244,10 +1247,11 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t 
             }
             if (!above && isfinite(in->measurement_c) && g12_duty_frac(in) >= THERMAL_GUARD_G12_AT_RAIL_FRAC && !in->relay_held_off) { /* finshort: an unbroken at-rail stretch below the band, with the current its own sensor showed */
                 state->g4f_rail_s += in->dt_s;
-                state->g4f_cur = state->g4f_cur || g4c_cur_tick;
+                if (g4c_cur_tick) { state->g4f_cur = true; state->g4f_nocur_s = 0.0f; } else state->g4f_nocur_s += in->dt_s;
             } else {
                 state->g4f_rail_s = 0.0f;
                 state->g4f_cur = false;
+                state->g4f_nocur_s = 0.0f;
             }
             if (!above) { /* g4below: below the band; any tick not at the rail (or relay held off) restarts the period sums, a zone that is not at its rail gets no relief */
                 if (!state->g4b_relief_ok || in->g4_no_relief || g12_duty_frac(in) < THERMAL_GUARD_G12_AT_RAIL_FRAC || in->relay_held_off || !isfinite(in->measurement_c)) {
@@ -1281,7 +1285,7 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t 
             if (state->at_setpoint_elapsed_s >= drift_period_cfg) {
                 /* finshort: decided here, read by the executor only for a below-band drift trip (never for the heat-off path, a zone above its setpoint, or without proven current evidence) */
                 state->g4f_end_ok = !cool_failed && !above && isfinite(in->measurement_c) && in->measurement_c < in->setpoint_c && state->g4f_rail_s >= drift_period_cfg &&
-                                    state->g4f_cur && g4c_have && in->ct_live_run && in->ct_live_stretch; /* the most recent relay-on stretch showed current too: a contactor or element that died inside the window is not excused */
+                                    state->g4f_cur && state->g4f_nocur_s <= G4F_CUR_MAX_AGE_S && g4c_have && in->ct_live_run; /* the current is recent: an element or contactor that died more than G4F_CUR_MAX_AGE_S before the trip is not excused */
                 if (cool_failed) {
                     const float fell = -state->cool_rise_c;
                     if (state->cool_tail) {

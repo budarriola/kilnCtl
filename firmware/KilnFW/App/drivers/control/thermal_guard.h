@@ -580,7 +580,8 @@ typedef struct {
     /* finshort: seconds the zone has been below the band at its duty rail without a break (relay not held off, reading finite); 0 inside the band, above it, or on any tick off the rail. */
     float g4f_rail_s;
     bool  g4f_cur;    /* finshort: some tick of that unbroken at-rail stretch showed current at or above the absolute threshold (own sensor usable) */
-    bool  g4f_end_ok; /* finshort: set at the moment of a below-band drift trip, never otherwise: the zone sat at its rail for the whole drift period, its sensor proven live this run and showed current, and the most recent relay-on stretch still showed it (reset with the state) */
+    float g4f_nocur_s; /* finshort: seconds since the last tick of that stretch that showed such current (0 on a tick that does) */
+    bool  g4f_end_ok; /* finshort: set at the moment of a below-band drift trip, never otherwise: the zone sat at its rail for the whole drift period, its sensor proven live this run and showed current, and the last tick with current is at most G4F_CUR_MAX_AGE_S old (reset with the state) */
     /* Guard 4's arming backstop -- cumulative time spent NOT actively
      * demanding heat (commanded_duty below progress_duty_min, the same
      * threshold guard 1 uses), accumulated regardless of at_setpoint_

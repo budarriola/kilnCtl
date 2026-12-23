@@ -1221,7 +1221,7 @@ static int g4b_go(const g4b_opt_t *o, thermal_guard_trip_t *reason)
 
 /* finshort: the guard's own part of the "finished short" decision. A below-band drift trip sets g4f_end_ok only when the zone sat at its rail through the whole drift
  * period (no tick off the rail, none held off) with its own current sensor proven live this run and showing current at or above the absolute threshold. Returns the trip
- * tick (-1 none) and *end_ok. mode bits: 1 one tick off the rail, 2 no current ever, 4 sensor not proven live this run, 8 no evidence at all, 16 zone above its setpoint (heating on), 32 the most recent relay-on stretch showed no current (an element or contactor that died inside the window). */
+ * tick (-1 none) and *end_ok. mode bits: 1 one tick off the rail, 2 no current ever, 4 sensor not proven live this run, 8 no evidence at all, 16 zone above its setpoint (heating on), 32 the element or contactor died 400 s before the trip, 64 died 50 s before it (inside the allowed age). */
 static int g4f_go(unsigned mode, bool *end_ok, thermal_guard_trip_t *reason)
 {
     thermal_guard_cfg_t cfg = {.max_temp_c = 1300.0f, .min_temp_c = -20.0f, .sanity_rate_c_per_min = 0.5f, .runaway_margin_c = 1e9f, .runaway_rate_c_per_min = 1e9f, .progress_window_s = 1.0e9f, .frozen_window_s = 1.0e9f};
@@ -1237,9 +1237,8 @@ static int g4f_go(unsigned mode, bool *end_ok, thermal_guard_trip_t *reason)
         if ((mode & 1u) && i == 30) in.commanded_duty = 0.5f;
         in.ct_evidence = !(mode & 8u);
         in.ct_g4_threshold_a = 2.0f;
-        in.ct_current_a = (mode & 2u) ? 0.0f : 14.0f;
+        in.ct_current_a = ((mode & 2u) || ((mode & 32u) && i > 20) || ((mode & 64u) && i > 55)) ? 0.0f : 14.0f; /* 32: the element died at tick 20 (of 60), 64: at tick 55 (50 s before the trip) */
         in.ct_live_run = !(mode & 4u);
-        in.ct_live_stretch = !(mode & 32u);
         if (thermal_guard_tick(&s, &cfg, &in)) {
             if (reason) *reason = s.reason;
             if (end_ok) *end_ok = s.g4f_end_ok;
@@ -1259,7 +1258,8 @@ static void test_g4_finshort_guard(void)
     TEST_CHECK(g4f_go(2u, &ok, &r) == 60 && r == THERMAL_GUARD_TRIP_DRIFT && !ok, "finshort: no current on any tick (dead element, open contactor) is not eligible");
     TEST_CHECK(g4f_go(4u, &ok, &r) == 60 && r == THERMAL_GUARD_TRIP_DRIFT && !ok, "finshort: a sensor not proven live this run is not eligible");
     TEST_CHECK(g4f_go(8u, &ok, &r) == 60 && r == THERMAL_GUARD_TRIP_DRIFT && !ok, "finshort: no current evidence at all is not eligible");
-    TEST_CHECK(g4f_go(32u, &ok, &r) == 60 && r == THERMAL_GUARD_TRIP_DRIFT && !ok, "finshort: the most recent relay-on stretch showed no current (died inside the window) is not eligible");
+    TEST_CHECK(g4f_go(32u, &ok, &r) == 60 && r == THERMAL_GUARD_TRIP_DRIFT && !ok, "finshort: an element or contactor that died 400 s before the trip is not eligible");
+    TEST_CHECK(g4f_go(64u, &ok, &r) == 60 && r == THERMAL_GUARD_TRIP_DRIFT && ok, "finshort: current last seen 50 s before the trip is still recent enough (the age limit is 75 s)");
     int t = g4f_go(16u, &ok, &r);
     TEST_CHECK(t > 0 && r == THERMAL_GUARD_TRIP_DRIFT && !ok, "finshort: a zone above its setpoint is never eligible");
 }
