@@ -156,6 +156,19 @@ static sim_kiln_cfg_t s_pc;
 static sim_kiln_state_t s_ps;
 static sim_relay_lag_t s_lag[NZ];
 
+/* c10weak study (docs/sim/C10WEAK_STUDY.md): the values a PROTOTYPE build reads. They are defined here, unconditionally, so a build with
+ * docs/sim/data/c10weak_proto.patch.txt applied (it turns WZR_LEAD_BACKOFF_C / WZR_BACKSTOP_EXCESS_CONE into these variables and adds the E bias and the
+ * weak-zone hold into the cool) links; the unpatched production sources never read them, and the defaults here are the production values. The switches
+ * C10W_BO / C10W_CAP / C10W_EBIAS / C10W_TOPHOLD_MIN are refused unless the build is a prototype build (C10W_PROTO). Default off. */
+float c10w_bo_c = 10.0f;
+double c10w_cap = 0.30;
+double c10w_ebias = 0.0;
+float c10w_tophold_s = 0.0f;
+float c10w_extra_c[3] = {0.0f, 0.0f, 0.0f};
+float c10w_hold_left_s = 0.0f;
+float c10w_hold_sp = 0.0f;
+uint8_t c10w_hold_mask = 0;
+
 static void usage(void)
 {
     printf("sim_realexec: RX_FILE = text file with the lines the hand-mirror part prints (RXPLANT, RXZ, RXPROF; KILN_TUBE_PART=rehearse), RX_PROF = RXPROF index\n"
@@ -323,7 +336,7 @@ static void rx_configure_zones(int nz, float kiln_max_c)
     g_stub_peek_max_c = kiln_max_c;
     g_stub_ramp_assist_enabled = getenv("RX_NORAMP") == NULL; /* RX_NORAMP=1 (study switch, default off): ramp assist OFF (no stretch, dwell credit, arrival gate, weak-zone release), to attribute time and cone to it. */
     (void)0; /* the firmware default (ramp_assist_cfg_enabled() true): stretch, dwell credit, arrival gate. The prestart stub defaults it OFF. */
-    g_stub_stretch_max_pct = 100;
+    g_stub_stretch_max_pct = getenv("RX_STRETCH_PCT") ? (uint16_t)atoi(getenv("RX_STRETCH_PCT")) : 100; /* RX_STRETCH_PCT=<pct> (study switch, default 100 = production default): the ramp assist stretch limit (setting stretch_max_pct) */
     g_stub_thermo_count = (uint8_t)nz;
     if (s_j7) { thermo_channels_set_j7_provider(rx_j7_provider); g_stub_peer_protocol = 20; }
     g_stub_pid_present = true;
@@ -879,7 +892,7 @@ static double rx_sc_first_trip_s(bool run_fault, int guard)
 typedef struct { const char *id; bool dead; float ramp_ceiling; double hours; double cone[3]; int guard; double trip_s; } rx_sc_row_t;
 static int rx_selfcheck(void)
 {
-    if (getenv("RX_NOCT") || getenv("RX_NOPICO") || getenv("RX_NODRDY") || getenv("RX_MAX_RAMP") || getenv("RX_NORAMP") || getenv("RX_NOMODEL") || getenv("RX_NOLOSS") || getenv("RX_WEAK_FRAC") || getenv("RX_TRACE2") || getenv("RX_NOISE_C") || getenv("RX_SUPPLY_AMP") || getenv("RX_RT_AT") || getenv("RX_STEP_C") || getenv("RX_STEP_DUR") || getenv("RX_STEP_FALL_S") || getenv("RX_STEP_REC_S") || getenv("RX_TRACE")) { printf("  FAIL the self-check needs the CT feed, the Pico, the DRDY provider and the default ramp gate\n"); return 1; }
+    if (getenv("RX_NOCT") || getenv("RX_NOPICO") || getenv("RX_NODRDY") || getenv("RX_MAX_RAMP") || getenv("RX_NORAMP") || getenv("RX_NOMODEL") || getenv("RX_NOLOSS") || getenv("RX_WEAK_FRAC") || getenv("RX_TRACE2") || getenv("RX_NOISE_C") || getenv("RX_SUPPLY_AMP") || getenv("RX_RT_AT") || getenv("RX_STEP_C") || getenv("RX_STEP_DUR") || getenv("RX_STEP_FALL_S") || getenv("RX_STEP_REC_S") || getenv("RX_TRACE") || getenv("RX_STRETCH_PCT") || getenv("C10W_BO") || getenv("C10W_CAP") || getenv("C10W_EBIAS") || getenv("C10W_TOPHOLD_MIN")) { printf("  FAIL the self-check needs the CT feed, the Pico, the DRDY provider and the default ramp gate\n"); return 1; }
     _putenv("RX_QUIET=1");
     /* ramp_ceiling: the zone max ramp for the row (the BRTF6 plans carry 316 C/h, over the owner kiln's 300) */
     static const rx_sc_row_t rows[] = {
@@ -977,6 +990,18 @@ int main(void)
         }
         printf("PLANF xc %d planf %.9f (file said %.9f)\n", row.xc, h.f[row.xc >= 0 ? row.xc : row.cone], row.planf);
         return 0;
+    }
+    if (getenv("C10W_BO") || getenv("C10W_CAP") || getenv("C10W_EBIAS") || getenv("C10W_TOPHOLD_MIN")) { /* c10weak prototypes (default off; need the patched sources) */
+#ifndef C10W_PROTO
+        printf("C10W_* switches need a prototype build (docs/sim/data/c10weak_proto.patch.txt applied to the executor sources); refused\n");
+        return 2;
+#else
+        if (getenv("C10W_BO")) c10w_bo_c = (float)atof(getenv("C10W_BO"));
+        if (getenv("C10W_CAP")) c10w_cap = atof(getenv("C10W_CAP"));
+        if (getenv("C10W_EBIAS")) c10w_ebias = atof(getenv("C10W_EBIAS"));
+        if (getenv("C10W_TOPHOLD_MIN")) c10w_tophold_s = (float)(atof(getenv("C10W_TOPHOLD_MIN")) * 60.0);
+        printf("C10W PROTOTYPE: lead back-off %.1f C, lead cap %.3f cone, E bias %.3f cone, weak-zone hold into the cool %.0f s\n", (double)c10w_bo_c, c10w_cap, c10w_ebias, (double)c10w_tophold_s);
+#endif
     }
     if (getenv("RX_VARIANT")) { printf("RX_VARIANT overrides the plant: variant %d (file said %d)\n", atoi(getenv("RX_VARIANT")), (int)s_variant); s_variant = (sim_owner_real_t)atoi(getenv("RX_VARIANT")); }
     if (getenv("RX_MAX_RAMP")) { s_maxramp = (float)atof(getenv("RX_MAX_RAMP")); printf("RX_MAX_RAMP overrides the zone max ramp: %.0f C/h\n", (double)s_maxramp); }

@@ -1,0 +1,25 @@
+== slow x1 C10COOL60: heating end t=69650 s (19.35 h), reason 2 E +0.306 S +0.647; ramp lock 16.55->19.35 h = 2.80 h
+   S at end bot/mid/top 1267.4/1263.7/1256.8; top 10.6 C behind leads; lead share-of-F-deficit by period (F_lead-F_top):
+   to lock 8%; lock to end 89%; cool first 60 min 3%; cool to floor -0%; total deficit 0.56 cone (bottom vs top, F ratio)
+   top duty mean: lock 1.00 (>=0.95 100% of the lock), first 60 min of cool 0.86; leads (bot/mid) duty in lock 0.90/0.88; top first 5C-behind at 33010.0
+   top rise in the last hour of the lock 7.4 C/h; bottom 7.1 C/h
+== slow x1 C10COOL150: heating end t=68263 s (18.96 h), reason 2 E +0.303 S +0.636; ramp lock 16.55->18.96 h = 2.41 h
+   S at end bot/mid/top 1265.1/1263.8/1254.4; top 10.7 C behind leads; lead share-of-F-deficit by period (F_lead-F_top):
+   to lock 10%; lock to end 88%; cool first 60 min 2%; cool to floor 0%; total deficit 0.63 cone (bottom vs top, F ratio)
+   top duty mean: lock 1.00 (>=0.95 100% of the lock), first 60 min of cool 0.59; leads (bot/mid) duty in lock 0.90/0.88; top first 5C-behind at 33010.0
+   top rise in the last hour of the lock 9.2 C/h; bottom 9.9 C/h
+== slow x1.5 C10COOL60: heating end t=75584 s (21.00 h), reason 2 E +0.301 S +0.616; ramp lock 15.84->21.00 h = 5.15 h
+   S at end bot/mid/top 1264.1/1263.2/1253.7; top 10.4 C behind leads; lead share-of-F-deficit by period (F_lead-F_top):
+   to lock 0%; lock to end 97%; cool first 60 min 3%; cool to floor 0%; total deficit 0.57 cone (bottom vs top, F ratio)
+   top duty mean: lock 1.00 (>=0.95 100% of the lock), first 60 min of cool 0.81; leads (bot/mid) duty in lock 0.92/0.88; top first 5C-behind at 33140.0
+   top rise in the last hour of the lock 6.0 C/h; bottom 6.2 C/h
+== slow x1.5 C10COOL150: heating end t=73696 s (20.47 h), reason 2 E +0.300 S +0.624; ramp lock 15.84->20.47 h = 4.63 h
+   S at end bot/mid/top 1261.4/1260.8/1250.9; top 10.5 C behind leads; lead share-of-F-deficit by period (F_lead-F_top):
+   to lock 0%; lock to end 97%; cool first 60 min 3%; cool to floor -0%; total deficit 0.64 cone (bottom vs top, F ratio)
+   top duty mean: lock 1.00 (>=0.95 100% of the lock), first 60 min of cool 0.45; leads (bot/mid) duty in lock 0.93/0.88; top first 5C-behind at 33140.0
+   top rise in the last hour of the lock 7.4 C/h; bottom 7.4 C/h
+== slow x1.5 C10RPL: heating end t=125374 s (34.83 h), reason 1 E +0.236 S +0.235; ramp lock 28.06->34.83 h = 6.77 h
+   S at end bot/mid/top 1271.6/1272.7/1261.4; top 11.3 C behind leads; lead share-of-F-deficit by period (F_lead-F_top):
+   to lock 1%; lock to end 87%; cool first 60 min 12%; cool to floor 0%; total deficit 0.64 cone (bottom vs top, F ratio)
+   top duty mean: lock 1.00 (>=0.95 100% of the lock), first 60 min of cool 0.81; leads (bot/mid) duty in lock 0.91/0.89; top first 5C-behind at 80310.0
+   top rise in the last hour of the lock 2.4 C/h; bottom 3.0 C/h
