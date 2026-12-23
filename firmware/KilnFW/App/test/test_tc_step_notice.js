@@ -112,6 +112,13 @@ assert(slow([SZ(), SZ(), SZ()], null, BRTF6, 100, 3) !== null, 'no loss model da
 assert(slow([SZ(), SZ(), SZ()], [SD, SD, SD], { zone_mask: 0, segments: BRTF6.segments }, 100, 3) === null, 'a zone outside the profile zone mask is not judged');
 assert(slow([SZ({ relay_mask: 0 }), SZ(), SZ()], [SD, SD, SD], { zone_mask: 1, segments: BRTF6.segments }, 100, 3) === null, 'a monitor-only zone is not judged');
 assert(slow([SZ(), SZ(), SZ()], [SD, SD, SD], { zone_mask: 7, segments: BRTF6.segments.concat([seg(500, 1200)]) }, 100, 3).extra_s === w1.extra_s, 'a falling segment after the ramp adds nothing to the predicted hold-back');
+// the predicted hold-back itself (threshold lowered to 0 so the fraction is returned): 100 C/h to 1222 on the slow plant's stored model
+const fracAt = (diags) => { vm.runInContext('SLOWKILN_BUDGET_FRAC = 0', ctx); const w = slow([SZ(), SZ(), SZ()], diags, { zone_mask: 7, segments: [seg(100, 1222)] }, 100, 3); vm.runInContext('SLOWKILN_BUDGET_FRAC = 1.75', ctx); return w ? w.frac : 0; };
+const fLoss = fracAt([SD, SD, SD]), fSingle = fracAt(null);
+assert(fLoss > 0.15 && fLoss < 0.19, 'predicted hold-back of 100 C/h to 1222 C is 0.17 of its budget (model rate 0.8 of the open-loop rate)');
+assert(fSingle > 0.12 && fSingle < 0.16 && fLoss > fSingle + 0.01, 'the loss model scales K and tau with temperature (0.17 against 0.14 on the single stored K)');
+assert(slow([SZ(), SZ(), SZ()], [SD, SD, SD], { zone_mask: 7, segments: [seg(150, 1222)] }, 100, 3) === null, '150 C/h to 1222 C is below the threshold (0.59 of its budget)');
+assert(slow([SZ(), SZ(), SZ()], [SD, SD, SD], { zone_mask: 7, segments: [seg(316, 1083)] }, 100, 3).frac > 1.9, '316 C/h to 1083 C predicts about twice its budget');
 ctx.zonesCache.zones = [SZ({ name: 'Bottom' }), SZ({ name: '' }), SZ({ name: '' })];
 const html = (w) => { ctx.ww = w; return vm.runInContext('slowKilnBodyHtml(ww)', ctx); };
 unit = 'c';
