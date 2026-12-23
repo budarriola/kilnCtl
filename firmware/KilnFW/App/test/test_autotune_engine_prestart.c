@@ -9039,8 +9039,34 @@ static void test_az_prestart_refusals(void)
     az_expect_refused(1100.0f, "above the kiln maximum 1000.0C", "T_test above the lowest tuned max");
     az_reset();
     s_stub_max_temp_z[1] = 1000.0f;
-    TEST_CHECK(!autotune_engine_run_all(1000.0f, err, sizeof(err)) && strstr(err, "not available") != NULL,
-               "T_test equal to the kiln max is accepted");
+    TEST_CHECK(!autotune_engine_run_all(980.0f, err, sizeof(err)) && strstr(err, "not available") != NULL,
+               "atpage: T_test exactly kiln max - 20 C is accepted (the run is only refused later, by the stub)");
+    az_reset();
+    s_stub_max_temp_z[1] = 1000.0f;
+    az_expect_refused(1000.0f, "Test temperature 1000 C is too close to the kiln maximum 1000 C (zone 2). The highest allowed is 980 C.", "atpage: T_test equal to the kiln max is refused with the margin message");
+    az_reset();
+    s_stub_max_temp_z[1] = 1000.0f;
+    az_expect_refused(980.5f, "The highest allowed is 980 C.", "atpage: T_test 0.5 C over kiln max - 20 C is refused");
+    az_reset();
+    s_stub_max_temp_z[1] = 1000.0f;
+    TEST_CHECK(!autotune_engine_run_all(0.0f, err, sizeof(err)) && strstr(err, "too close") == NULL && strstr(err, "not available") != NULL,
+               "atpage: a blank field (the default) is never refused for the margin");
+    az_reset();
+    s_stub_max_temp_z[1] = 1000.0f;
+    {
+        float d = 0.0f, l = 0.0f;
+        TEST_CHECK(autotune_az_t_test_bounds(&d, &l) && fabsf(d - autotune_az_default_t_test_c(1000.0f)) < 0.01f && fabsf(l - 980.0f) < 0.01f,
+                   "atpage: the bounds are the firmware's own default and kiln max - 20 C");
+    }
+    az_reset();
+    unit_pref_fake_set(UNIT_PREF_FAHRENHEIT);
+    s_stub_max_temp_z[1] = 1000.0f;
+    az_expect_refused(1000.0f, "Test temperature 1832 F is too close to the kiln maximum 1832 F (zone 2). The highest allowed is 1796 F.", "atpage: the margin message is in F");
+    az_reset();
+    unit_pref_fake_set(UNIT_PREF_FAHRENHEIT);
+    s_stub_max_temp_z[1] = 1000.0f;
+    TEST_CHECK(!autotune_engine_run_all(980.0f, err, sizeof(err)) && strstr(err, "not available") != NULL, "atpage: exactly max - 20 C is accepted in F too");
+    az_reset();
     az_reset();
     az_expect_refused(NAN, "not a number", "T_test NaN");
     az_reset();
@@ -10054,6 +10080,14 @@ static void test_e3l_climb_and_dwell(void)
         TEST_CHECK(s_stub_at_hold_now_calls == 1 && s_stub_at_hold_now_t == 905.0f, "the fired zone's last finite reading (905), not the mean of the zones (895), is T_test");
         TEST_CHECK(s_at.az_ws && s_at.az_ws->ph == AZ_P_SETTLE && (s_at.az_flags & AUTOTUNE_AZ_FLAG_HR_FIRED) != 0 && (s_at.az_flags & AUTOTUNE_AZ_FLAG_CLIMB_DONE) == 0,
                    "hold at the fired reading, flagged HR_FIRED");
+        {
+            autotune_engine_status_t sd;
+            autotune_engine_get_status(&sd);
+            TEST_CHECK(fabsf(sd.az_t_stated_c - K_TT_NOMINAL_C) < 0.01f && fabsf(sd.az_t_test_c - 905.0f) < 0.01f,
+                       "atpage: after the climb detector lowered the test the status carries both the stated level (nominal) and where it was taken (905)");
+            TEST_CHECK((AUTOTUNE_AZ_ACCEPT_BLOCK_FLAGS & AUTOTUNE_AZ_FLAG_HR_FIRED) == 0u && (AUTOTUNE_AZ_ACCEPT_BLOCK_FLAGS & AUTOTUNE_AZ_FLAG_T_TEST_BUDGET) != 0u,
+                       "atpage: accept rule unchanged: a detector-lowered test is not a blocking flag, a budget-lowered one is");
+        }
     }
     /* a refused hold-now is retried every tick with the same fired reading */
     l_climb_run(err, sizeof(err));
@@ -10641,7 +10675,10 @@ static void test_e3m_guards(void)
         w->fire_pending = true;
         w->t_fire_c = 1060.0f;
         if (bud) w->flags |= AUTOTUNE_AZ_FLAG_T_TEST_BUDGET;
+        s_at.az_t_stated_c = 1220.0f;
         (void)az_climb_end_check(w, &sn0);
+        TEST_CHECK(s_at.az_t_stated_c == 1220.0f && w->t_test_c == 1060.0f,
+                   "atpage: lowering the test (budget or detector) leaves the stated level alone: both are reported");
         TEST_CHECK(w->ph == AZ_P_SETTLE && !w->fire_pending && w->t_test_c == 1060.0f && ((w->flags & AUTOTUNE_AZ_FLAG_HR_FIRED) != 0u) == (bud == 0) &&
                        ((w->flags & AUTOTUNE_AZ_FLAG_CLIMB_DONE) != 0u) == (bud != 0),
                    bud ? "E3v: a budget hold enters the settle without HR_FIRED" : "E3v: the detector's fire enters the settle with HR_FIRED");

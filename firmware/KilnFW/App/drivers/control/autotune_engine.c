@@ -1120,6 +1120,7 @@ esp_err_t autotune_engine_start(kiln_io_t *io_or_null, MAX31856BusClass *thermo_
                                 SafetyLinkClass *safety_or_null)
 {
     memset(&s_at, 0, sizeof(s_at));
+    s_at.az_t_stated_c = NAN;
     s_at.io = io_or_null;
     s_at.thermo_bus = thermo_bus_or_null;
     s_at.safety = safety_or_null;
@@ -2128,6 +2129,7 @@ void autotune_engine_get_status(autotune_engine_status_t *out)
     out->az_flags = s_at.az_flags;
     out->trace_period_s = s_at.az_trace_period_s ? s_at.az_trace_period_s : (uint16_t)AUTOTUNE_ENGINE_SAMPLE_PERIOD_S;
     out->az_t_test_c = s_at.az_t_test_c;
+    out->az_t_stated_c = s_at.az_t_stated_c;
     for (int i = 0; i < 3; i++) {
         out->az_k_i[i] = s_at.az_k_i[i];
         out->az_w_i[i] = s_at.az_w_i[i];

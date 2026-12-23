@@ -117,6 +117,7 @@ typedef struct {
     /* E3l: the dwell's measured result (valid when AUTOTUNE_AZ_FLAG_DWELL_DONE is set; indexed by ZONE NUMBER (slot z = zone z, set only for
      * the tuned zones; every other slot is NaN = unmeasured). az_t_test_c is the T_test the climb ended on (the fired zone's last finite reading, or the nominal). */
     float    az_t_test_c;
+    float    az_t_stated_c;      /* atpage: the T_test stated at the start (or the default that was used), C; NaN = none (idle, or a result restored from flash). Compare with az_t_test_c: the climb detector or the 16 h budget can lower the test */
     float    az_k_i[3];          /* K_i = (T_test - T_amb) / u_inf,i, C per delivered duty */
     float    az_w_i[3];          /* w_i = u_inf,i / mean(u_inf) */
     float    az_kprime_dwell[3]; /* k' at dwell entry (C/s per delivered duty, 0 = none) */
@@ -675,11 +676,14 @@ void autotune_az_tuned_set(autotune_az_set_t *out);
 uint32_t autotune_az_zone_sig(uint8_t z);
 const char *autotune_az_excl_str(uint8_t reason);
 
-/* E3k: start an all-zones (M1) run at t_test_c (0: the default, 85 % of the lowest tuned zone max_temp_c). Every
+/* E3k: start an all-zones (M1) run at t_test_c (0: the default, max(0.70 x max, min(0.85 x max, 800 C)) of the lowest tuned zone max_temp_c, autotune_az_default_t_test_c). Every
  * refusal is decided before any heat, in the user's unit, and names the zone. Past the refusals the run claims the
  * engine (state ALLZONES), builds the bring-up schedule and starts it through the executor
  * (profile_executor_run_autotune), outside the engine lock. The run is then driven from the engine task (1 Hz). */
 bool autotune_engine_run_all(float t_test_c, char *err_msg, size_t err_cap);
+/* atpage: for the start form. *default_c = the value a blank T_test field uses on this kiln, *limit_c = the highest T_test a stated value may have
+ * (lowest tuned max_temp_c - AUTOTUNE_AZ_T_TEST_KILN_MARGIN_C), both C. False (outputs untouched) when no zone can be tuned. Reads the zones config only. */
+bool autotune_az_t_test_bounds(float *default_c, float *limit_c);
 
 /* E3k: az_flags bits (status). CP_STOP: the checkpoint measured no headroom (or the run estimate was over the cap) and
  * the run stopped there with a flagged checkpoint result. CP_UNCONVERGED: the checkpoint hold hit its 60 min cap with

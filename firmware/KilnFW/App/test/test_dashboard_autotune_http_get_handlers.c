@@ -32,6 +32,9 @@ static autotune_coupling_matrix_t f_matrix;
 void autotune_engine_get_coupling_matrix(autotune_coupling_matrix_t *out) { *out = f_matrix; }
 static autotune_rga_t f_rga;
 void autotune_engine_compute_rga(const autotune_coupling_matrix_t *m, autotune_rga_t *out) { (void)m; *out = f_rga; }
+static bool f_bounds_ok = true;
+static float f_bounds_def = 910.0f, f_bounds_lim = 1280.0f;
+bool autotune_az_t_test_bounds(float *d, float *l) { if (!f_bounds_ok) return false; *d = f_bounds_def; *l = f_bounds_lim; return true; }
 static uint8_t f_az_mask = 0x03u;
 static az_result_t f_az_res[3];
 bool autotune_engine_get_az_result(uint8_t z, az_result_t *out) { if (!out || z >= 3u) return false; *out = f_az_res[z]; return true; }
@@ -298,6 +301,18 @@ static void test_az_status(void)
     TEST_CHECK(strstr(s_reply, "\"az_kprime_dwell\":[0.010000,null]") != NULL, "k' with NaN as null");
     TEST_CHECK(strstr(s_reply, "\"az_l_meas_s\":[183.5,null]") != NULL, "E3z: the bring-up's measured L, NaN as null");
     TEST_CHECK(strstr(s_reply, "\"t_test_c\":1000.0") != NULL && strstr(s_reply, "\"temp_unit\":\"C\"") != NULL, "T_test in C");
+    f_status.az_t_stated_c = NAN;
+    get(autotune_status_get_handler);
+    TEST_CHECK(strstr(s_reply, "\"t_test_stated_c\":null") != NULL, "atpage: no stated value (NaN) reads null");
+    TEST_CHECK(strstr(s_reply, "\"t_test_default_c\":910.0,\"t_test_max_c\":1280.0}") != NULL, "atpage: the start form's default and highest allowed value, last in the document");
+    f_status.az_t_stated_c = 1220.0f;
+    get(autotune_status_get_handler);
+    TEST_CHECK(strstr(s_reply, "\"t_test_c\":1000.0,\"t_test_stated_c\":1220.0,\"az_tuned_zones\"") != NULL, "atpage: stated T_test reported beside the taken one");
+    f_bounds_ok = false;
+    get(autotune_status_get_handler);
+    TEST_CHECK(strstr(s_reply, "\"t_test_default_c\":null,\"t_test_max_c\":null}") != NULL && s_reply[s_reply_len - 1] == '}', "atpage: no tunable zone gives null bounds, document still closed");
+    f_bounds_ok = true;
+    f_status.az_t_stated_c = NAN;
     TEST_CHECK(strstr(s_reply, "nan") == NULL && strstr(s_reply, "NaN") == NULL, "no bare NaN token anywhere");
     /* E3p: the per-zone result block, zone-indexed, only the tuned zones, NaN as null, K and k' in Celsius per duty */
     memset(f_az_res, 0, sizeof(f_az_res));

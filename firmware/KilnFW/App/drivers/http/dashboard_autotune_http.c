@@ -188,6 +188,11 @@ static __attribute__((noinline)) int az_status_append(char *json, size_t cap, in
     o += (size_t)w;
     if (o + 24 >= cap) goto undo;
     o += (size_t)az_num(json + o, cap - o, st->az_t_test_c, (int)UNIT_PREF_KIND_ABSOLUTE, "%.1f");
+    w = snprintf(json + o, cap - o, ",\"t_test_stated_c\":"); /* atpage: what the owner asked for (or the default used); t_test_c is where the test was taken */
+    if (w < 0 || (size_t)w >= cap - o) goto undo;
+    o += (size_t)w;
+    if (o + 24 >= cap) goto undo;
+    o += (size_t)az_num(json + o, cap - o, st->az_t_stated_c, (int)UNIT_PREF_KIND_ABSOLUTE, "%.1f");
     w = snprintf(json + o, cap - o, ",\"az_tuned_zones\":[");
     if (w < 0 || (size_t)w >= cap - o) goto undo;
     o += (size_t)w;
@@ -213,6 +218,29 @@ undo:
     json[n - 1] = '}'; /* keep the legacy document intact */
     json[n] = '\0';
     return n;
+}
+
+/* atpage: appends `,"t_test_default_c":D,"t_test_max_c":L` (degrees C, like t_test_c: the page converts) for the start form: the value a blank field
+ * uses on this kiln and the highest stated value the start accepts. Both null when no zone can be tuned. Same keep-the-document-valid rule as
+ * az_status_append. noinline: its small frame is released before the send. */
+static __attribute__((noinline)) int az_hint_append(char *json, size_t cap, int n)
+{
+    if (n < 2 || (size_t)n + 8 >= cap || json[n - 1] != '}') return n;
+    float def_c = NAN, lim_c = NAN;
+    if (!autotune_az_t_test_bounds(&def_c, &lim_c)) def_c = lim_c = NAN;
+    size_t o = (size_t)n - 1;
+    int w = snprintf(json + o, cap - o, ",\"t_test_default_c\":");
+    if (w < 0 || (size_t)w >= cap - o || o + (size_t)w + 24 >= cap) { json[n - 1] = '}'; json[n] = '\0'; return n; }
+    o += (size_t)w;
+    o += (size_t)az_num(json + o, cap - o, def_c, (int)UNIT_PREF_KIND_ABSOLUTE, "%.1f");
+    w = snprintf(json + o, cap - o, ",\"t_test_max_c\":");
+    if (w < 0 || (size_t)w >= cap - o || o + (size_t)w + 24 >= cap) { json[n - 1] = '}'; json[n] = '\0'; return n; }
+    o += (size_t)w;
+    o += (size_t)az_num(json + o, cap - o, lim_c, (int)UNIT_PREF_KIND_ABSOLUTE, "%.1f");
+    if (o + 2 >= cap) { json[n - 1] = '}'; json[n] = '\0'; return n; }
+    json[o++] = '}';
+    json[o] = '\0';
+    return (int)o;
 }
 
 /* True when the engine's current/last run is an all-zones run. noinline: the ~600 B status copy lives in this frame only, never
@@ -255,6 +283,7 @@ esp_err_t autotune_status_get_handler(httpd_req_t *req)
     if (st.scope == AUTOTUNE_SCOPE_ALL && n > 0 && n < JSON_CAP) {
         n = az_status_append(json, JSON_CAP, n, &st);
     }
+    if (n > 0 && n < JSON_CAP) n = az_hint_append(json, JSON_CAP, n);
     /* snprintf-style formatters report the length they WOULD have written,
      * not the truncated length actually stored -- a caller that ever grows
      * this JSON enough to overflow JSON_CAP must not hand httpd_resp_send()
