@@ -224,8 +224,19 @@ static void telemetry_log_task(void *arg)
                          (unsigned)fst->ramp_dwell_credit_applied_s);
                 note_ptr = firing_note;
             }
+            uint8_t firing_zone = EVENT_LOG_ZONE_NONE;
+            if (firing_code == EVENT_CODE_FIRING_DONE) { /* finshort: a drift end names the zone and the guard in the note, as a warning, no trip */
+                profile_exec_weak_release_t fwr;
+                profile_executor_get_weak_release(&fwr);
+                if (fwr.reason == 4u && fwr.zone >= 0) {
+                    snprintf(firing_note, sizeof(firing_note), "g4 short z%d", (int)fwr.zone + 1);
+                    note_ptr = firing_note;
+                    firing_zone = (uint8_t)fwr.zone;
+                    sev = EVENT_LOG_SEV_WARN;
+                }
+            }
             event_log_emit(LOG_STORE_KIND_FIRING, sev, EVENT_LOG_SRC_FIRING, (event_log_code_t)firing_code,
-                            EVENT_LOG_ZONE_NONE, arg, note_ptr);
+                            firing_zone, arg, note_ptr);
         }
         firing_prev_state = fst->state;
 

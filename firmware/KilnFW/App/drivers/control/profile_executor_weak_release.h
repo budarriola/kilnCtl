@@ -69,6 +69,7 @@ typedef enum {
     WZR_EQUAL_MISS = 1,   // the heating ended: E >= S, E >= 0
     WZR_BACKSTOP = 2,     // the heating ended: E >= WZR_BACKSTOP_EXCESS_CONE
     WZR_CAP = 3,          // the weak zones were released
+    WZR_DRIFT_END = 4,    // finshort: guard 4's below-band drift check ended the firing (not a fault) on a zone the schedule had outrun after a release
 } wzr_reason_t;
 
 typedef enum {

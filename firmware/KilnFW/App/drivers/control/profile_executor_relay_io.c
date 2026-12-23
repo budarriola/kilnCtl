@@ -1764,6 +1764,30 @@ bool escalate_guard_trip(uint8_t zi, thermal_guard_trip_t reason, const char *de
     return false;
 }
 
+/* finshort: the four conditions (owner 2026-12-23) are all decided here or in the guard state; anything missing is a fault (the caller escalates).
+ *  1. a guard 4 drift trip that was judged below the setpoint (gs->g4f_end_ok, set only then, and only after a full drift period at the rail with proven current);
+ *  2. a weak-zone release earlier in this run (wzr.rel_mask, the executor's own record);
+ *  3. (in g4f_end_ok) the zone at its duty rail through the drift period with its own current sensor proven live and showing current;
+ *  4. an ordinary profile firing (not an autotune run), and the policy that would abort the whole firing (continue_on_zone_trip off).
+ * The end is the DONE transition with heat off at this tick; nothing is latched on the ESP, nothing is requested from the Pico. */
+bool finish_short_drift_end(uint8_t zi, thermal_guard_state_t *gs)
+{
+    if (gs == NULL || gs->reason != THERMAL_GUARD_TRIP_DRIFT || !gs->g4f_end_ok) return false;
+    if (s_exec.at_run || s_exec.state != PROFILE_EXEC_RUNNING || s_exec.wzr.rel_mask == 0u) return false;
+    if (zones_config_get_continue_on_zone_trip()) return false; /* that policy does not end the firing on a zone trip: unchanged */
+    s_exec.wzr.reason = WZR_DRIFT_END;
+    s_exec.wzr.released = true;
+    s_exec.wzr.last_mask = (uint8_t)(1u << zi);
+    s_exec.finish_short_run = true; /* status finish_short, excluded from adaptive tuning */
+    exec_enter_terminal_state(PROFILE_EXEC_DONE);
+    force_all_relays_off();
+    io_segs_force_all_off(false); /* an early end: no leave_on_at_end */
+    release_profile_relay_claim();
+    ESP_LOGW(PE_TAG, "zone %u fell behind the schedule: guard 4 (drift) ended the firing early, finished short, not a fault, no trip latched: %s", (unsigned)zi, gs->detail);
+    thermal_guard_clear(gs); /* the guard's own trip latch is not kept: nothing to clear afterwards */
+    return true;
+}
+
 /* Guard 9's own fault-assertion step, factored out of watchdog_task_entry()'s
  * for(;;) loop body so a host test can call it directly -- the loop itself
  * cannot be, same "no seam without restructuring the module" limit as

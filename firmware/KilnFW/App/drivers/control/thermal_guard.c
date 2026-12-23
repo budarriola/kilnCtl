@@ -1135,6 +1135,8 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t 
             state->cool_rise_prev_c = 0.0f;
             state->cool_exempt_now = false;
             state->g4c_grace = 0u;
+            state->g4f_rail_s = 0.0f; /* finshort: a band entry ends the at-rail stretch */
+            state->g4f_cur = false;
             state->cool_elapsed_s = 0.0f; /* g4below: no half-built below-band window survives a band entry */
             state->cool_s0_n = state->cool_s1_n = 0;
             state->cool_s0_sum = state->cool_s1_sum = 0.0f;
@@ -1240,6 +1242,13 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t 
                 state->cool_exempt_now = false;
                 state->g4c_grace = 0u;
             }
+            if (!above && isfinite(in->measurement_c) && g12_duty_frac(in) >= THERMAL_GUARD_G12_AT_RAIL_FRAC && !in->relay_held_off) { /* finshort: an unbroken at-rail stretch below the band, with the current its own sensor showed */
+                state->g4f_rail_s += in->dt_s;
+                state->g4f_cur = state->g4f_cur || g4c_cur_tick;
+            } else {
+                state->g4f_rail_s = 0.0f;
+                state->g4f_cur = false;
+            }
             if (!above) { /* g4below: below the band; any tick not at the rail (or relay held off) restarts the period sums, a zone that is not at its rail gets no relief */
                 if (!state->g4b_relief_ok || in->g4_no_relief || g12_duty_frac(in) < THERMAL_GUARD_G12_AT_RAIL_FRAC || in->relay_held_off || !isfinite(in->measurement_c)) {
                     state->cool_elapsed_s = 0.0f;
@@ -1270,6 +1279,9 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t 
                 }
             }
             if (state->at_setpoint_elapsed_s >= drift_period_cfg) {
+                /* finshort: decided here, read by the executor only for a below-band drift trip (never for the heat-off path, a zone above its setpoint, or without proven current evidence) */
+                state->g4f_end_ok = !cool_failed && !above && isfinite(in->measurement_c) && in->measurement_c < in->setpoint_c && state->g4f_rail_s >= drift_period_cfg &&
+                                    state->g4f_cur && g4c_have && in->ct_live_run;
                 if (cool_failed) {
                     const float fell = -state->cool_rise_c;
                     if (state->cool_tail) {

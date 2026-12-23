@@ -2592,7 +2592,9 @@ void executor_task_entry(void *arg)
             if (ridethru_guards_run(z, zones_config_zone_is_tc_less_onoff(zi)) && /* decision 71: a ride-through zone's guards need its dead TC */
                 thermal_guard_tick(&z->guard_state, &guard_cfg_this_tick, &gin)) {
                 nocur_note_trip(zi, &z->guard_state);
-                if (escalate_guard_trip(zi, z->guard_state.reason, z->guard_state.detail)) {
+                if (finish_short_drift_end(zi, &z->guard_state)) {
+                    run_faulted_this_tick = true; /* finshort: ends the loop and the tick like a trip does, but the run ends DONE (see the breadcrumb below) */
+                } else if (escalate_guard_trip(zi, z->guard_state.reason, z->guard_state.detail)) {
                     run_faulted_this_tick = true;
                 }
             } else if (ridethru_ct_guard_tick(z, zones_config_zone_is_tc_less_onoff(zi), &gin)) {
@@ -2952,7 +2954,7 @@ void executor_task_entry(void *arg)
              * "did it stop on its own terms", and a guard trip did. The
              * guard number and reason ride along so the next boot can say
              * why without the log. */
-            exec_run_state_note(RUN_STATE_PHASE_FAULTED, &tick_snap.snap);
+            exec_run_state_note(s_exec.state == PROFILE_EXEC_DONE ? RUN_STATE_PHASE_DONE : RUN_STATE_PHASE_FAULTED, &tick_snap.snap); /* finshort ends DONE */
         } else if (segment_changed) {
             exec_run_state_note(RUN_STATE_PHASE_RUNNING, &tick_snap.snap);
         } else {

@@ -29,6 +29,17 @@ check(f(w('none', 0, 0)) === '', 'no release, no notice');
 check(f({ state: 'idle', weak_release: { mask: 4, reason: 'equal_miss', s: 0.3 } }) === '', 'not shown while idle');
 check(f({ state: 'done', weak_release: { mask: 4, reason: 'equal_miss', s: 0.3 } }) !== '', 'still shown when the firing is done');
 check(f({ state: 'running' }) === '', 'older firmware without weak_release: nothing');
+const a3 = SRC.indexOf('function driftEndNoticeHtml(st) {');
+if (a3 < 0) throw new Error('driftEndNoticeHtml not found');
+vm.runInContext(SRC.slice(a3, SRC.indexOf('\n}\n', a3) + 2), ctx);
+const d = ctx.driftEndNoticeHtml;
+const dw = (zone, state, reason) => ({ state: state || 'done', weak_release: { zone, mask: 2, reason: reason || 'drift_end', held_min: 0, e: -1, s: -1 } });
+h = d(dw(2));
+check(h.indexOf('Top fell too far behind the schedule and the firing ended early.') >= 0 && h.indexOf('This is not a fault.') >= 0 && h.indexOf('The schedule asks for more than this kiln can do at that temperature.') >= 0 &&
+      h.indexOf("check that zone's thermocouple and element.") >= 0, 'finshort: the drift end names the zone and says it is not a fault');
+check(d(dw(2, 'faulted')) === '' && d(dw(2, 'running')) === '' && d(dw(2, 'idle')) === '', 'finshort: shown only when the run is done');
+check(d(dw(2, 'done', 'cap')) === '' && d(dw(-1)) === '' && d({ state: 'done' }) === '', 'finshort: other reasons, no zone, or older firmware: nothing');
+check(f(dw(2)) === '', 'finshort: the lead-end notice does not claim a drift end');
 const g = ctx.leadBackoffNoticeHtml;
 const bo = (own, mask, held) => ({ state: 'running', target_c: 1200, ramp_lock_held: held !== false, ramp_lock_lagging_mask: mask, zones: [{ zone: 0, own_setpoint_c: own, trim_applied_c: 0 }, { zone: 1, own_setpoint_c: 1200, trim_applied_c: 0 }, { zone: 2, own_setpoint_c: 1200, trim_applied_c: 0 }] });
 h = g(bo(1190, 4));

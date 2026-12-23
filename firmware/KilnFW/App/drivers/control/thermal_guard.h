@@ -577,6 +577,10 @@ typedef struct {
     uint8_t g4b_fall_n; /* g4below: consecutive finite ticks with the reading more than G4_BELOW_FELL_C under its 20 s average */
     uint8_t g4c_grace; /* g4ct: windows excused by the proven-live sensor so far in this heat-off stretch (at most G4C_LIVE_GRACE_WINDOWS) */
     bool  g4b_relief_ok; /* g4below: this excursion left the band at the rail with a reading that had not fallen; false from reset, cleared inside the band */
+    /* finshort: seconds the zone has been below the band at its duty rail without a break (relay not held off, reading finite); 0 inside the band, above it, or on any tick off the rail. */
+    float g4f_rail_s;
+    bool  g4f_cur;    /* finshort: some tick of that unbroken at-rail stretch showed current at or above the absolute threshold (own sensor usable) */
+    bool  g4f_end_ok; /* finshort: set at the moment of a below-band drift trip, never otherwise: the zone sat at its rail for the whole drift period, its sensor proven live this run and showed current (reset with the state) */
     /* Guard 4's arming backstop -- cumulative time spent NOT actively
      * demanding heat (commanded_duty below progress_duty_min, the same
      * threshold guard 1 uses), accumulated regardless of at_setpoint_

@@ -1624,6 +1624,9 @@ void io_segs_retry_on(bool pico_tripped);
  * release, which vary per site. Must be called with s_exec.lock held. */
 void exec_enter_terminal_state(profile_exec_state_t st);
 bool escalate_guard_trip(uint8_t zi, thermal_guard_trip_t reason, const char *detail);
+/* finshort: a guard 4 drift trip that is the slow-kiln case (docs/sim/CAPG4_STUDY.md) ends the firing as DONE (reason WZR_DRIFT_END, no trip, no fault) instead of FAULTED, at the same tick.
+ * Returns true when it ended the run; false = not that case, the caller escalates as before. Must be called with s_exec.lock held. */
+bool finish_short_drift_end(uint8_t zi, thermal_guard_state_t *gs);
 void guard9_assert_stale_tick_fault(void);
 /* K7 review F5: per-owner tracking for the shared SAFETY_FAULT_SRC_APP link bit (profile_executor.c). */
 extern volatile bool pe_app_owner_foreign;

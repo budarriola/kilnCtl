@@ -1219,6 +1219,49 @@ static int g4b_go(const g4b_opt_t *o, thermal_guard_trip_t *reason)
     return -1;
 }
 
+/* finshort: the guard's own part of the "finished short" decision. A below-band drift trip sets g4f_end_ok only when the zone sat at its rail through the whole drift
+ * period (no tick off the rail, none held off) with its own current sensor proven live this run and showing current at or above the absolute threshold. Returns the trip
+ * tick (-1 none) and *end_ok. mode bits: 1 one tick off the rail, 2 no current ever, 4 sensor not proven live this run, 8 no evidence at all, 16 zone above its setpoint (heating on). */
+static int g4f_go(unsigned mode, bool *end_ok, thermal_guard_trip_t *reason)
+{
+    thermal_guard_cfg_t cfg = {.max_temp_c = 1300.0f, .min_temp_c = -20.0f, .sanity_rate_c_per_min = 0.5f, .runaway_margin_c = 1e9f, .runaway_rate_c_per_min = 1e9f, .progress_window_s = 1.0e9f, .frozen_window_s = 1.0e9f};
+    thermal_guard_state_t s;
+    thermal_guard_reset(&s);
+    thermal_guard_input_t in = base_input();
+    in.setpoint_c = 200.0f; in.measurement_c = 200.0f; in.commanded_duty = 1.0f;
+    (void)thermal_guard_tick(&s, &cfg, &in); /* settled, in band */
+    for (int i = 1; i <= 130; i++) {
+        in.setpoint_c = 300.0f;
+        in.measurement_c = (mode & 16u) ? 400.0f : 200.0f;
+        in.commanded_duty = 1.0f;
+        if ((mode & 1u) && i == 30) in.commanded_duty = 0.5f;
+        in.ct_evidence = !(mode & 8u);
+        in.ct_g4_threshold_a = 2.0f;
+        in.ct_current_a = (mode & 2u) ? 0.0f : 14.0f;
+        in.ct_live_run = !(mode & 4u);
+        if (thermal_guard_tick(&s, &cfg, &in)) {
+            if (reason) *reason = s.reason;
+            if (end_ok) *end_ok = s.g4f_end_ok;
+            return i;
+        }
+    }
+    if (end_ok) *end_ok = false;
+    return -1;
+}
+
+static void test_g4_finshort_guard(void)
+{
+    bool ok = false;
+    thermal_guard_trip_t r = THERMAL_GUARD_TRIP_NONE;
+    TEST_CHECK(g4f_go(0u, &ok, &r) == 60 && r == THERMAL_GUARD_TRIP_DRIFT && ok, "finshort: a below-band drift trip at the rail with proven live current is eligible (and still trips at tick 60)");
+    TEST_CHECK(g4f_go(1u, &ok, &r) == 60 && r == THERMAL_GUARD_TRIP_DRIFT && !ok, "finshort: one tick off the rail in the drift period is not eligible");
+    TEST_CHECK(g4f_go(2u, &ok, &r) == 60 && r == THERMAL_GUARD_TRIP_DRIFT && !ok, "finshort: no current on any tick (dead element, open contactor) is not eligible");
+    TEST_CHECK(g4f_go(4u, &ok, &r) == 60 && r == THERMAL_GUARD_TRIP_DRIFT && !ok, "finshort: a sensor not proven live this run is not eligible");
+    TEST_CHECK(g4f_go(8u, &ok, &r) == 60 && r == THERMAL_GUARD_TRIP_DRIFT && !ok, "finshort: no current evidence at all is not eligible");
+    int t = g4f_go(16u, &ok, &r);
+    TEST_CHECK(t > 0 && r == THERMAL_GUARD_TRIP_DRIFT && !ok, "finshort: a zone above its setpoint is never eligible");
+}
+
 static void test_g4below(void)
 {
     thermal_guard_trip_t r = THERMAL_GUARD_TRIP_NONE;
@@ -1746,6 +1789,7 @@ void run_test_thermal_guard(void)
     test_g12_window_average();
     test_g1ct();
     test_g4below();
+    test_g4_finshort_guard();
     test_g4below_h1();
     test_g4below_persistence();
     test_g4ct();

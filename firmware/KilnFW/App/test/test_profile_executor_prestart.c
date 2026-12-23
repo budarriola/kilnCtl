@@ -2431,6 +2431,52 @@ static void test_escalate_guard_trip_abort_policy_releases_relay_claim(void)
     TEST_CHECK(g_last_release_mask == 0x01, "must release exactly claimed_relay_mask");
 }
 
+/* finshort (docs/sim/CAPG4_STUDY.md): finish_short_drift_end() ends the run DONE (no fault, no trip latched, relay claim released) only when every condition holds. */
+static void finshort_setup(thermal_guard_state_t *gs)
+{
+    reset_relay_claim_test_state();
+    reset_relay_authority_latch_stub();
+    s_exec.zones[0].active = true;
+    s_exec.zones[1].active = true;
+    s_exec.claimed_relay_mask = 0x03;
+    s_exec.state = PROFILE_EXEC_RUNNING;
+    s_exec.wzr.rel_mask = 0x02u; /* a weak-zone release earlier in this run */
+    memset(gs, 0, sizeof(*gs));
+    gs->is_tripped = true;
+    gs->reason = THERMAL_GUARD_TRIP_DRIFT;
+    gs->g4f_end_ok = true;
+    snprintf(gs->detail, sizeof(gs->detail), "drifted");
+}
+
+static void test_finish_short_drift_end(void)
+{
+    TEST_SECTION("finish_short_drift_end() -- the slow-kiln guard 4 case ends DONE, every other case stays a fault");
+    thermal_guard_state_t gs;
+    finshort_setup(&gs);
+    TEST_CHECK(finish_short_drift_end(0, &gs), "the case ends the run");
+    TEST_CHECK(s_exec.state == PROFILE_EXEC_DONE, "state DONE, not FAULTED");
+    TEST_CHECK(!s_exec.zones[0].faulted && !s_exec.zones[1].faulted && s_exec.global_fault_source == 0 && s_exec.fault_reason[0] == '\0' && s_exec.fault_guard == THERMAL_GUARD_TRIP_NONE, "no zone or run fault, no fault source");
+    TEST_CHECK(!s_test_zone_latch[0] && !s_test_zone_latch[1] && g_stub_link_fault_sources == 0, "no relay authority block latched and no safety link fault source asserted");
+    TEST_CHECK(!gs.is_tripped, "the guard's trip latch is not kept");
+    TEST_CHECK(g_relay_release_calls == 1 && g_last_release_mask == 0x03, "the relay claim is released at once: heat ends at this tick");
+    TEST_CHECK(s_exec.wzr.reason == WZR_DRIFT_END && s_exec.wzr.last_mask == 0x01u && s_exec.finish_short_run, "reason drift_end naming zone 0, finish_short set");
+    TEST_CHECK(!s_exec.dwelling && !s_exec.ramp_lock_held, "terminal-state hygiene");
+
+    finshort_setup(&gs); gs.g4f_end_ok = false;
+    TEST_CHECK(!finish_short_drift_end(0, &gs) && s_exec.state == PROFILE_EXEC_RUNNING && gs.is_tripped, "condition 1/3 (below setpoint, rail, proven current) not met: a fault, untouched");
+    finshort_setup(&gs); gs.reason = THERMAL_GUARD_TRIP_HEATING_FAILED;
+    TEST_CHECK(!finish_short_drift_end(0, &gs) && s_exec.state == PROFILE_EXEC_RUNNING, "condition 1: another guard is a fault");
+    finshort_setup(&gs); s_exec.wzr.rel_mask = 0;
+    TEST_CHECK(!finish_short_drift_end(0, &gs) && s_exec.state == PROFILE_EXEC_RUNNING, "condition 2: no weak-zone release this run is a fault");
+    finshort_setup(&gs); s_exec.at_run = true;
+    TEST_CHECK(!finish_short_drift_end(0, &gs) && s_exec.state == PROFILE_EXEC_RUNNING, "condition 4: an autotune run is a fault");
+    finshort_setup(&gs); g_continue_on_zone_trip = true;
+    TEST_CHECK(!finish_short_drift_end(0, &gs) && s_exec.state == PROFILE_EXEC_RUNNING, "the continue-on-zone-trip policy keeps today's per-zone handling");
+    finshort_setup(&gs); s_exec.state = PROFILE_EXEC_PAUSED;
+    TEST_CHECK(!finish_short_drift_end(0, &gs), "only a RUNNING run ends this way");
+    TEST_CHECK(!finish_short_drift_end(0, NULL), "a missing guard state fails closed");
+}
+
 static void test_escalate_guard_trip_all_zones_faulted_releases_relay_claim(void)
 {
     TEST_SECTION("escalate_guard_trip() per-zone trip, continue-on-trip policy -- "
@@ -22461,6 +22507,7 @@ void run_test_profile_executor_prestart(void)
     test_get_status_reports_well_formed_idle_before_start();
     test_escalate_guard_trip_global_releases_relay_claim();
     test_escalate_guard_trip_abort_policy_releases_relay_claim();
+    test_finish_short_drift_end();
     test_escalate_guard_trip_all_zones_faulted_releases_relay_claim();
     test_escalate_guard_trip_on_off_zone_excluded_from_all_faulted();
     test_escalate_guard_trip_monitor_only_zone_excluded_from_all_faulted();

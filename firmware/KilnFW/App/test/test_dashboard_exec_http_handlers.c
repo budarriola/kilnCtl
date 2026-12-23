@@ -469,6 +469,10 @@ static void test_weak_release_json(void)
     o = dashboard_exec_append_weak_release_json(buf, sizeof buf, 0, &wr);
     buf[o] = '\0';
     TEST_CHECK(strstr(buf, "\"zone\":-1") != NULL && strstr(buf, "\"reason\":\"none\"") != NULL, "no release: zone -1, reason none");
+    wr = (profile_exec_weak_release_t){.zone = 2, .mask = 0x4, .reason = 4, .held_s = 0.0f, .e = NAN, .s = NAN};
+    o = dashboard_exec_append_weak_release_json(buf, sizeof buf, 0, &wr);
+    buf[o] = '\0';
+    TEST_CHECK(strstr(buf, "\"zone\":2") != NULL && strstr(buf, "\"reason\":\"drift_end\"") != NULL, "finshort: reason 4 is named drift_end with the zone");
     wr.reason = 99;
     o = dashboard_exec_append_weak_release_json(buf, sizeof buf, 0, &wr);
     buf[o] = '\0';

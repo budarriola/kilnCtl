@@ -416,8 +416,8 @@ size_t append_exec_witness_zones_json(char *json, size_t cap, size_t o, const pr
 size_t dashboard_exec_append_weak_release_json(char *json, size_t cap, size_t o, const profile_exec_weak_release_t *wrp)
 {
     const profile_exec_weak_release_t wr = *wrp;
-    static const char *const reason_name[] = {"none", "equal_miss", "backstop", "cap"};
-    const unsigned r = wr.reason < 4u ? wr.reason : 0u;
+    static const char *const reason_name[] = {"none", "equal_miss", "backstop", "cap", "drift_end"};
+    const unsigned r = wr.reason < 5u ? wr.reason : 0u;
     const double e = isfinite(wr.e) ? (double)wr.e : -1.0;
     const double s = isfinite(wr.s) ? (double)wr.s : -1.0;
     char tail[32] = ""; /* peakfix part H: emitted only when this run's peak hold ended on heat work */
