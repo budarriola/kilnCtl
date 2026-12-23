@@ -1042,6 +1042,7 @@ int main(void)
         printf("C10W PROTOTYPE: lead back-off %.1f C, lead cap %.3f cone, E bias %.3f cone, weak-zone hold into the cool %.0f s\n", (double)c10w_bo_c, c10w_cap, c10w_ebias, (double)c10w_tophold_s);
 #endif
     }
+    if (getenv("RX_CTOT")) { s_ctot = (float)atof(getenv("RX_CTOT")); if (s_ctot == 22000.0f) s_ctot = 0.0f; printf("RX_CTOT overrides the plant heat capacity: %.0f J/C\n", (double)(s_ctot > 0.0f ? s_ctot : 22000.0f)); } /* g1noct study: x1.5 plant for the RX_ROW rows */
     if (getenv("RX_VARIANT")) { printf("RX_VARIANT overrides the plant: variant %d (file said %d)\n", atoi(getenv("RX_VARIANT")), (int)s_variant); s_variant = (sim_owner_real_t)atoi(getenv("RX_VARIANT")); }
     if (getenv("RX_MAX_RAMP")) { s_maxramp = (float)atof(getenv("RX_MAX_RAMP")); printf("RX_MAX_RAMP overrides the zone max ramp: %.0f C/h\n", (double)s_maxramp); }
     rx_fault_t f = RXF_NONE;
