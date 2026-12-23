@@ -1,0 +1,203 @@
+diff --git a/firmware/KilnFW/App/drivers/control/profile_executor.c b/firmware/KilnFW/App/drivers/control/profile_executor.c
+index 5d43c70ae..9ed75325d 100644
+--- a/firmware/KilnFW/App/drivers/control/profile_executor.c
++++ b/firmware/KilnFW/App/drivers/control/profile_executor.c
+@@ -2549,6 +2549,8 @@ void executor_task_entry(void *arg)
+                  * or a stretch active (thermal_guard.c adds duty/temperature gates). */
+                 .finish_short = wire.finish_short,
+                 .g4_no_relief = exec_g4_no_relief(s_exec.dwelling, s_exec.ramp_lock_lagging_mask, zi, arrival_waiting_this_tick), /* g4below: no relief while the hold timer waits on this zone without a bounded wait */
++                .g4_held_back = z->lead_backoff_c < 0.0f, /* capg4b: the executor's own lead back-off holds this zone off */
++                .g4_post_release = s_exec.wzr.rel_mask != 0u, /* capg4b: a weak-zone release happened this run */
+                 .g1_defer = g1_defer_this_tick, /* arrival wait, or weaktop: the laggard the rule manages is not a heating failure */
+                 .sp_cooling = exec_guard_sp_cooling(&s_exec, z), /* WT-COOL-G12: programmed cool, no back-off offset, not an autotune run */
+                 .g2_ramp_defer = !s_exec.dwelling, /* E3z-G2b: guard 2's second window defers outside the band only while ramping */
+diff --git a/firmware/KilnFW/App/drivers/control/thermal_guard.c b/firmware/KilnFW/App/drivers/control/thermal_guard.c
+index 908aa7c9d..371a96df2 100644
+--- a/firmware/KilnFW/App/drivers/control/thermal_guard.c
++++ b/firmware/KilnFW/App/drivers/control/thermal_guard.c
+@@ -62,6 +62,12 @@
+  * and must still trip at 600 s; a healthy laggard at the rail climbs 2 C/min (20 C per window). Guard 1 judges lack of heat; this only stops guard 4 calling a
+  * healthy weak zone that cannot follow a ramp a drift. Reuses the cool_* window fields (the heat-off window never runs below the band). */
+ #define G4_BELOW_RISE_C 6.0f
++/* capg4b (docs/sim/CAPG4_STUDY.md): after a weak-zone release (the kiln is already known unable to follow the schedule) the rise a below-band period needs is 2 C per 600 s, not 6.
++ * Still an absolute test, no stored normal current; a flat reading (a zone at its ceiling) is still a drift. */
++#define G4_BELOW_RISE_POST_C 2.0f
++/* capg4b: a fall of the reading is explained, and does not refuse the relief, when the executor itself held the zone off on a tick of that fall: its lead back-off offset was in force
++ * (g4_held_back) or its duty was under this fraction of the rail. A fall while the zone was driven (a false-low step, a pulled sensor) refuses as before. */
++#define G4_BELOW_UNDRIVEN_FRAC 0.05f
+ /* g4below: relief is granted only to an excursion that began with the reading NOT falling and the zone already at its rail on the tick before it left the band.
+  * At the tick the zone first leaves the band the reading is compared with its 20 s moving average (G4_BELOW_FELL_TAU_S); a reading more than G4_BELOW_FELL_C under it
+  * is a fall (a thermocouple that read low, a step), and the whole excursion gets no relief until the zone is back inside the band. 5 C: the reading noise is under 1 C, and a
+@@ -247,6 +253,7 @@ void thermal_guard_restart_windows(thermal_guard_state_t *state)
+     state->cool_s0_n = state->cool_s1_n = 0;
+     state->g4b_slow_valid = false;
+     state->g4b_fall_n = 0u;
++    state->g4b_fall_driven = false;
+     state->g4b_since = 255u;
+     state->g4b_judged = state->g4b_cur = false;
+     state->g4b_prev_rail = false;
+@@ -1098,12 +1105,17 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t
+         const bool g4c_have = in->ct_evidence && isfinite(in->ct_current_a) && isfinite(g4c_thr);
+         const bool g4c_cur_tick = g4c_have && in->ct_current_a >= g4c_thr;
+         bool g4b_fell = !isfinite(in->measurement_c);
++        bool g4b_fell_refuses = g4b_fell; /* a fall that was not the executor's own hold (capg4b); a missing reading always refuses */
+         if (isfinite(in->measurement_c)) {
+             if (!state->g4b_slow_valid) { state->g4b_slow_c = in->measurement_c; state->g4b_slow_valid = true; state->g4b_fall_n = 0u; }
+             else {
+                 const bool under = (state->g4b_slow_c - in->measurement_c) > G4_BELOW_FELL_C;
+-                if (under) { if (state->g4b_fall_n < 255u) state->g4b_fall_n++; } else state->g4b_fall_n = 0u;
++                if (under) {
++                    if (state->g4b_fall_n < 255u) state->g4b_fall_n++;
++                    if (!in->g4_held_back && (!isfinite(in->commanded_duty) || (g12_duty_frac(in) >= G4_BELOW_UNDRIVEN_FRAC && !in->relay_held_off))) state->g4b_fall_driven = true;
++                } else { state->g4b_fall_n = 0u; state->g4b_fall_driven = false; }
+                 g4b_fell = state->g4b_fall_n >= G4_BELOW_FELL_TICKS;
++                g4b_fell_refuses = g4b_fell && state->g4b_fall_driven;
+                 if (!under || g4b_fell) state->g4b_slow_c += (in->dt_s / (G4_BELOW_FELL_TAU_S + in->dt_s)) * (in->measurement_c - state->g4b_slow_c);
+             }
+         }
+@@ -1124,8 +1136,8 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t
+             state->cool_s0_sum = state->cool_s1_sum = 0.0f;
+         } else if (settled_or_timed_out) {
+             if (state->g4b_since < 255u) state->g4b_since++;
+-            if (g4b_was_in_band) { state->g4b_relief_ok = state->g4b_prev_rail && !g4b_fell; /* the tick the zone leaves the band decides whether relief starts */ state->g4b_since = 255u; }
+-            else if (g4b_fell && isfinite(in->measurement_c)) {
++            if (g4b_was_in_band) { state->g4b_relief_ok = state->g4b_prev_rail && !g4b_fell_refuses; /* the tick the zone leaves the band decides whether relief starts */ state->g4b_since = 255u; }
++            else if (g4b_fell_refuses && isfinite(in->measurement_c)) {
+                 /* a false-low step later in the excursion ends the relief for the rest of it (it could slip past the per-period rise check near a period boundary). The fall is
+                  * confirmed G4_BELOW_FELL_TICKS - 1 ticks after it began: if the period boundary that granted relief was at or after its first tick, that grant was for a period the step
+                  * already belonged to, and the period is judged now as it would have been at the boundary (third review: steps landing in the last two ticks of a period escaped it). */
+@@ -1246,7 +1258,7 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t
+                     if (state->cool_elapsed_s >= drift_period_cfg) {
+                         /* g4ct (M3, third review HIGH-1): a zone whose current sensor was proven live this run (ct_live_run, run-level evidence, not the 30 s ct_veto latch) and showed no current at the threshold
+                          * on any tick of the period, at its rail, heats nothing itself: its rise is a neighbour's heat, no relief (guard 4 then trips as on dev) */
+-                        if (state->cool_s0_n > 0 && state->cool_s1_n > 0 && !(state->g4b_judged && !state->g4b_cur) && g4_tail_rise(state, in->measurement_c) >= G4_BELOW_RISE_C) { state->at_setpoint_elapsed_s = 0.0f; state->g4b_since = 0u; }
++                        if (state->cool_s0_n > 0 && state->cool_s1_n > 0 && !(state->g4b_judged && !state->g4b_cur) && g4_tail_rise(state, in->measurement_c) >= (in->g4_post_release ? G4_BELOW_RISE_POST_C : G4_BELOW_RISE_C)) { state->at_setpoint_elapsed_s = 0.0f; state->g4b_since = 0u; }
+                         state->cool_elapsed_s = 0.0f;
+                         state->cool_s0_n = state->cool_s1_n = 0;
+                         state->cool_s0_sum = state->cool_s1_sum = 0.0f;
+diff --git a/firmware/KilnFW/App/drivers/control/thermal_guard.h b/firmware/KilnFW/App/drivers/control/thermal_guard.h
+index 878940b2d..d6d5d3b89 100644
+--- a/firmware/KilnFW/App/drivers/control/thermal_guard.h
++++ b/firmware/KilnFW/App/drivers/control/thermal_guard.h
+@@ -404,6 +404,12 @@ typedef struct {
+     /* g4below: the executor's hold timer is frozen waiting on this zone and no bounded wait is in force (a dwell, this zone holds the ramp lock, the arrival gate is not
+      * waiting): guard 4's below-band relief is refused, so a frozen hold can never wait without bound on a laggard that climbs 0.6 C/min. Default false. */
+     bool g4_no_relief;
++    /* capg4b: the executor's lead back-off offset holds this zone below the shared target (its relay is off for stretches by the executor's own choice): a fall of the reading that
++     * tick is explained and does not refuse guard 4's below-band relief. Default false = a fall always refuses. */
++    bool g4_held_back;
++    /* capg4b: a weak-zone release happened this run (the kiln cannot follow the schedule): the below-band relief needs a rise of G4_BELOW_RISE_POST_C instead of G4_BELOW_RISE_C.
++     * Default false = unchanged. */
++    bool g4_post_release;
+     /* EA-14: executor sets this while the arrival hold's stall window is still filling (bounded 300 s):
+      * a guard 1 rise shortfall is not tripped, the window just slides. Default false. */
+     bool g1_defer;
+@@ -575,6 +581,7 @@ typedef struct {
+     bool  g4b_cur;    /* g4ct (M3): below the band, some tick of this period showed current at or above the threshold */
+     uint8_t g4b_since; /* g4below: ticks since the last period boundary that granted relief (255 = none this excursion) */
+     uint8_t g4b_fall_n; /* g4below: consecutive finite ticks with the reading more than G4_BELOW_FELL_C under its 20 s average */
++    bool  g4b_fall_driven; /* capg4b: some tick of the current fall had the zone driven (not held back, duty at least G4_BELOW_UNDRIVEN_FRAC of the rail, relay not held off) */
+     uint8_t g4c_grace; /* g4ct: windows excused by the proven-live sensor so far in this heat-off stretch (at most G4C_LIVE_GRACE_WINDOWS) */
+     bool  g4b_relief_ok; /* g4below: this excursion left the band at the rail with a reading that had not fallen; false from reset, cleared inside the band */
+     /* Guard 4's arming backstop -- cumulative time spent NOT actively
+diff --git a/firmware/KilnFW/App/test/test_thermal_guard.c b/firmware/KilnFW/App/test/test_thermal_guard.c
+index efe20b103..c33193611 100644
+--- a/firmware/KilnFW/App/test/test_thermal_guard.c
++++ b/firmware/KilnFW/App/test/test_thermal_guard.c
+@@ -1181,6 +1181,9 @@ typedef struct {
+     int resume_tick;    /* thermal_guard_restart_windows before this tick, 0 = none */
+     bool healthy;       /* true: the setpoint runs away from a flat-then-climbing reading; false: the reading itself falls out of the band */
+     bool no_relief;     /* the executor flag: the hold timer waits on this zone with no bounded wait */
++    int held_ticks;     /* capg4b: g4_held_back (the executor's lead back-off holds the zone off) on ticks 1..held_ticks */
++    bool post;          /* capg4b: g4_post_release (a weak-zone release happened this run) on every tick */
++    bool dead_ct;       /* capg4b: a proven-live current sensor that reads 0 A on every tick (a dead element) */
+     int ticks;
+ } g4b_opt_t;
+ 
+@@ -1205,6 +1208,9 @@ static int g4b_go(const g4b_opt_t *o, thermal_guard_trip_t *reason)
+         in.commanded_duty = o->duty;
+         in.relay_held_off = false;
+         in.g4_no_relief = o->no_relief;
++        in.g4_held_back = i <= o->held_ticks;
++        in.g4_post_release = o->post;
++        if (o->dead_ct) { in.ct_weld_threshold_a = 3.0f; in.ct_evidence = true; in.ct_live_run = true; in.ct_current_a = 0.0f; }
+         if (i == o->low_tick) {
+             if (o->low_kind == 0) in.commanded_duty = 0.8f * (o->duty_rail > 0.0f ? o->duty_rail : 1.0f);
+             else if (o->low_kind == 1) in.relay_held_off = true;
+@@ -1268,6 +1274,68 @@ static void test_g4below(void)
+     o.no_relief = false;
+ }
+ 
++/* capg4b: the state-level view of the fall rule. The zone is in band at the rail (tick 0), the reading drops 100 C at tick 1 (the exit); `held_ticks` ticks from tick 1 carry g4_held_back (the reading stays more than 5 C under its 20 s mean for about 60 ticks, so a hold must cover those),
++ * `low_duty_ticks` ticks from tick 1 carry duty `low_duty` (or relay_held_off when low_duty < 0), the rest are at the rail. Returns g4b_relief_ok after `ticks` ticks (the fall is confirmed at tick 3). */
++static bool g4cb_relief(int held_ticks, int low_duty_ticks, float low_duty, int ticks)
++{
++    thermal_guard_cfg_t cfg = {.max_temp_c = 1300.0f, .min_temp_c = -20.0f, .sanity_rate_c_per_min = 0.5f, .runaway_margin_c = 1e9f, .runaway_rate_c_per_min = 1e9f, .progress_window_s = 1.0e9f, .frozen_window_s = 1.0e9f};
++    thermal_guard_state_t s;
++    thermal_guard_reset(&s);
++    thermal_guard_input_t in = base_input();
++    in.setpoint_c = 300.0f; in.measurement_c = 300.0f; in.commanded_duty = 1.0f;
++    (void)thermal_guard_tick(&s, &cfg, &in);
++    for (int i = 1; i <= ticks; i++) {
++        in.setpoint_c = 300.0f; in.measurement_c = 200.0f + 0.01f * (float)i; in.commanded_duty = 1.0f; in.relay_held_off = false;
++        in.g4_held_back = i <= held_ticks;
++        if (i <= low_duty_ticks) { if (low_duty < 0.0f) in.relay_held_off = true; else in.commanded_duty = low_duty; }
++        (void)thermal_guard_tick(&s, &cfg, &in);
++    }
++    return s.g4b_relief_ok;
++}
++
++static void test_g4below_capg4b(void)
++{
++    thermal_guard_trip_t r = THERMAL_GUARD_TRIP_NONE;
++    const float rise6 = 6.02f / 54.0f, rise2 = 2.02f / 54.0f, rise19 = 1.9f / 54.0f;
++    /* the fall excused by the executor's own hold */
++    g4b_opt_t o = {.slope = rise6, .duty = 1.0f, .pre_duty = -1.0f, .healthy = false, .ticks = 130};
++    TEST_CHECK(g4b_go(&o, &r) == 60 && r == THERMAL_GUARD_TRIP_DRIFT, "capg4b: a fall while the zone was driven (no back-off hold) still refuses the relief and trips at 60");
++    o.held_ticks = 100;
++    { const int t = g4b_go(&o, &r);
++      TEST_CHECK(t < 0 || r != THERMAL_GUARD_TRIP_DRIFT, "capg4b: a fall that happened under the lead back-off hold is excused: the 6 C rise at the rail keeps the relief, no drift trip"); }
++    o.held_ticks = 1;
++    TEST_CHECK(g4b_go(&o, &r) == 60 && r == THERMAL_GUARD_TRIP_DRIFT, "capg4b: one tick of the fall with the zone driven (held on tick 1 only) refuses the relief");
++    o.held_ticks = 100; o.post = false;
++    { const int t = g4b_go(&o, &r);
++      TEST_CHECK(t < 0 || r != THERMAL_GUARD_TRIP_DRIFT, "capg4b: the fall excuse needs no weak-zone release");  }
++    TEST_CHECK(g4cb_relief(100, 0, 1.0f, 8), "capg4b: state: a back-off-held fall leaves relief granted");
++    TEST_CHECK(!g4cb_relief(0, 0, 1.0f, 8), "capg4b: state: a driven fall (no hold, duty 1.0) ends the relief");
++    TEST_CHECK(g4cb_relief(0, 100, 0.0f, 8), "capg4b: state: a fall with the commanded duty 0 on every tick of it is excused");
++    TEST_CHECK(g4cb_relief(0, 100, 0.04f, 8), "capg4b: state: a fall at a duty of 0.04 of the rail (under the 0.05 limit) is excused");
++    TEST_CHECK(!g4cb_relief(0, 100, 0.06f, 8), "capg4b: state: a fall at a duty of 0.06 of the rail is a driven fall");
++    TEST_CHECK(g4cb_relief(0, 100, -1.0f, 8), "capg4b: state: a fall with the relay held off on every tick of it is excused");
++    TEST_CHECK(!g4cb_relief(0, 2, 0.0f, 8), "capg4b: state: a fall with the zone off on two ticks and driven on the third is a driven fall");
++    /* the lower rise bar only after a release */
++    o.held_ticks = 0; o.healthy = true; o.slope = rise2; o.post = false;
++    TEST_CHECK(g4b_go(&o, &r) == 60 && r == THERMAL_GUARD_TRIP_DRIFT, "capg4b: a rise of 2 C per period without a weak-zone release still trips guard 4 (6 C needed)");
++    o.post = true;
++    { const int t = g4b_go(&o, &r);
++      TEST_CHECK(t < 0 || r != THERMAL_GUARD_TRIP_DRIFT, "capg4b: after a weak-zone release a rise of 2 C per period at the rail restarts the drift clock"); }
++    o.slope = rise19;
++    TEST_CHECK(g4b_go(&o, &r) == 60 && r == THERMAL_GUARD_TRIP_DRIFT, "capg4b: after a release a rise of 1.9 C per period (under the lower bar) still trips guard 4");
++    o.slope = 0.0f;
++    TEST_CHECK(g4b_go(&o, &r) == 60 && r == THERMAL_GUARD_TRIP_DRIFT, "capg4b: after a release a flat reading (a zone at its ceiling) still trips guard 4");
++    /* no current proven live: no relief, at the lower bar too */
++    o.slope = rise2; o.dead_ct = true;
++    TEST_CHECK(g4b_go(&o, &r) == 60 && r == THERMAL_GUARD_TRIP_DRIFT, "capg4b: a proven-live current sensor reading no current gives no relief, at the lower bar after a release too");
++    o.dead_ct = false;
++    /* an excused fall does not excuse a missing current or a flat reading */
++    o.healthy = false; o.held_ticks = 100; o.slope = 0.0f; o.post = false;
++    TEST_CHECK(g4b_go(&o, &r) == 60 && r == THERMAL_GUARD_TRIP_DRIFT, "capg4b: an excused fall with a flat reading still trips guard 4");
++    o.slope = rise6; o.dead_ct = true;
++    TEST_CHECK(g4b_go(&o, &r) == 60 && r == THERMAL_GUARD_TRIP_DRIFT, "capg4b: an excused fall with a proven-live sensor reading no current still trips guard 4");
++}
++
+ /* g4below H1 (second review): once relief is granted, a false-low step later in the excursion must end it for the rest of the excursion, wherever the step falls against a period
+  * boundary. Setpoint 300, the reading climbs from 200 at the rail (relieved), optional step down at one tick, optional alternating noise. Returns the trip tick or -1. */
+ static int g4h1_go(float base, float slope, int step_tick, float step_c, float noise, int enter_tick, int ticks)
+@@ -1718,6 +1786,7 @@ void run_test_thermal_guard(void)
+     test_g12_window_average();
+     test_g1ct();
+     test_g4below();
++    test_g4below_capg4b();
+     test_g4below_h1();
+     test_g4below_persistence();
+     test_g4ct();
