@@ -15012,6 +15012,9 @@ static void test_peakfix_hold_heat_end(void)
     TEST_CHECK(!exec_hold_heat_end(&ex), "a weak-zone candidate seen this run: no heat-work end");
     ex.wzr_cand_seen = 0;
     TEST_CHECK(exec_hold_heat_end(&ex), "both cleared: the followed plan ends the hold again");
+    ex.wzr.held_s = 5.0f; /* candseen: a candidate that has since caught up left wzr_cand_seen, but the hold-back time still says a candidate was seen this run */
+    TEST_CHECK(!exec_hold_heat_end(&ex), "a hold-back time on the books (the candidate has since caught up and left wzr_cand_seen): no heat-work end");
+    ex.wzr.held_s = 0.0f;
     ex.witness_seg = 0;
     TEST_CHECK(!exec_hold_heat_end(&ex), "witness record on the segment: the witness engine owns the hold, no heat-work end");
     ex.witness_seg = WITNESS_REC_SEG_NONE;
@@ -16307,6 +16310,38 @@ static void test_wzr_review_round(void)
         TEST_CHECK(back_t < 0 || back_t - drop_t >= (int)EXEC_SUSTAINED_LAG_S - 1, "no second class change inside the sustain time after the drop");
         TEST_CHECK(back_t > 0 && changes == 2, "the zone re-enters as a candidate only after a new sustained lag, then once");
         TEST_CHECK(!fin_at_drop && held_at_drop >= WZR_ARM_HELD_S, "the drop ends nothing and leaves held_s alone");
+    }
+    { /* candseen: one set per tick. Plan with a tail hold and a rate-controlled cool, the leads 50 C under the caught zone: the end's target (hold_cap_c) depends on which zones are leads. An end that fires on the catch tick must give
+       * exactly the excess of the same evaluation with the zone never remembered (a plain lead). */
+        float rel_e[2] = {0.0f, 0.0f}; int fin_t[2] = {0, 0};
+        for (int seen = 0; seen < 2; seen++) {
+            wzr_cs_make3(&ex, 20, 90, 12);
+            ex.profile.segment_count = 3;
+            ex.profile.segments[1] = ex.profile.segments[0];
+            ex.profile.segments[1].target_c = 1180.0f; ex.profile.segments[1].dwell_min = 30;
+            ex.profile.segments[2] = ex.profile.segments[0];
+            ex.profile.segments[2].target_c = 600.0f; ex.profile.segments[2].dwell_min = 0; ex.profile.segments[2].ramp_c_per_hr = 100.0f;
+            ex.zones[0].actual_c = 1150.0f; ex.zones[2].actual_c = 1150.0f; ex.zones[1].actual_c = 1222.0f;
+            ex.wzr.held_s = WZR_ARM_HELD_S; ex.wzr_cand_seen = seen ? 0x2 : 0x0;
+            bool fin = false;
+            for (int t = 1; t <= 130 && !fin; t++) { uint8_t lg2 = 0; bool lk2 = true; weak_release_exec_tick(&ex, ok3, &lk2, &lg2, true, 100, 1.0f); fin = ex.wzr_finish_req; fin_t[seen] = t; }
+            rel_e[seen] = fin ? ex.wzr.rel_e : -99.0f;
+        }
+        TEST_CHECK(rel_e[0] > 0.0f && fin_t[0] == fin_t[1] && fabs((double)(rel_e[0] - rel_e[1])) < 1e-6, "an end on the catch tick judges the caught zone exactly as a plain lead: the forecast, the end's target and the commit use one set");
+    }
+    { /* candseen hysteresis, arrival path: a zone not arrived at the dwell gate for part of the 300 s stall window that is caught and dropped starts the window again */
+        wzr_cs_make3(&ex, 20, 22, 12);
+        ex.dwelling = true; ex.arrival_gate_waited = true; ex.zones[1].actual_c = 1210.0f;
+        ex.wzr.held_s = WZR_ARM_HELD_S; ex.wzr_cand_seen = 0x2;
+        int drop_t = -1, back_t = -1;
+        for (int t = 1; t <= 700 && back_t < 0; t++) {
+            uint8_t lg2 = 0; bool lk2 = true;
+            ex.arrival_gate_waited = true;
+            weak_release_exec_tick(&ex, ok3, &lk2, &lg2, true, 100, 1.0f);
+            if (drop_t < 0 && (ex.wzr_cand_seen & 0x2) == 0) drop_t = t;
+            else if (drop_t >= 0 && (ex.wzr_cand_seen & 0x2) != 0) back_t = t;
+        }
+        TEST_CHECK(drop_t > 0 && back_t - drop_t >= (int)EXEC_ARRIVAL_SETTLE_WINDOW_S - 1, "arrival path: the dropped zone needs a whole new stall window before it is a candidate again");
     }
     { /* LOW: the cap is not judged in the post path (held_s past the cap there must not release anything) */
         wzr_make_run(&ex, 1222.0f, 1222.0f);
