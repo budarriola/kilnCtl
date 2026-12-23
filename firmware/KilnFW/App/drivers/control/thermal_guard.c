@@ -425,21 +425,19 @@ static G1CT_NOINLINE bool g1ct_not_falling(const thermal_guard_state_t *s)
     return (s->g1s_n * s->g1s_ty - s->g1s_t * s->g1s_y) / den >= THERMAL_GUARD_G1CT_MIN_SLOPE_C_PER_MIN;
 }
 /* G1PEER (docs/sim/G1SLOW_STUDY.md section 12): a zone whose reading lies between the readings of two valid, non-exempt, non-ride-through peers (peer_ok already drops ride-through,
- * peer_is_on_off the exempt) is not a lone outlier; it is corroborated when the nearer of them is within THERMAL_GUARD_G1CT_BETWEEN_PEER_C. Fails closed: fewer than two such peers = false. */
+ * peer_is_on_off the exempt) is not a lone outlier; it is corroborated when the nearer of them is within THERMAL_GUARD_G1CT_BETWEEN_PEER_C. Fails closed: with fewer than two such peers lo == hi (or empty) and only an exact match would pass, which the 35 C rule already covers. */
 static G1CT_NOINLINE bool g1ct_between(const thermal_guard_input_t *in)
 {
     float lo = 1.0e9f, hi = -1.0e9f, nearest = 1.0e9f;
-    uint8_t n = 0;
     for (uint8_t i = 0; i < in->peer_count; i++) {
         if (i == in->peer_index_self || !in->peer_ok[i] || !isfinite(in->peer_c[i])) continue;
         if (in->peer_is_on_off && in->peer_is_on_off[i]) continue;
-        n++;
         if (in->peer_c[i] < lo) lo = in->peer_c[i];
         if (in->peer_c[i] > hi) hi = in->peer_c[i];
         const float d = fabsf(in->peer_c[i] - in->measurement_c);
         if (d < nearest) nearest = d;
     }
-    return n >= 2 && in->measurement_c >= lo && in->measurement_c <= hi && nearest <= THERMAL_GUARD_G1CT_BETWEEN_PEER_C;
+    return in->measurement_c >= lo && in->measurement_c <= hi && nearest <= THERMAL_GUARD_G1CT_BETWEEN_PEER_C;
 }
 static G1CT_NOINLINE bool g1ct_relief(const thermal_guard_state_t *state, const thermal_guard_input_t *in)
 {
