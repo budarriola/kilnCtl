@@ -1281,7 +1281,7 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t 
             if (state->at_setpoint_elapsed_s >= drift_period_cfg) {
                 /* finshort: decided here, read by the executor only for a below-band drift trip (never for the heat-off path, a zone above its setpoint, or without proven current evidence) */
                 state->g4f_end_ok = !cool_failed && !above && isfinite(in->measurement_c) && in->measurement_c < in->setpoint_c && state->g4f_rail_s >= drift_period_cfg &&
-                                    state->g4f_cur && g4c_have && in->ct_live_run;
+                                    state->g4f_cur && g4c_have && in->ct_live_run && in->ct_live_stretch; /* the most recent relay-on stretch showed current too: a contactor or element that died inside the window is not excused */
                 if (cool_failed) {
                     const float fell = -state->cool_rise_c;
                     if (state->cool_tail) {
