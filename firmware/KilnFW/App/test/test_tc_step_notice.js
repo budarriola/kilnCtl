@@ -110,7 +110,7 @@ assert(slow([SZ(), SZ(), SZ()], [SD, SD, SD], { zone_mask: 0, segments: BRTF6.se
 assert(slow([SZ({ relay_mask: 0 }), SZ(), SZ()], [SD, SD, SD], { zone_mask: 1, segments: BRTF6.segments }, 100, 3) === null, 'a monitor-only zone is not judged');
 assert(slow([SZ(), SZ(), SZ()], [SD, SD, SD], { zone_mask: 7, segments: BRTF6.segments.concat([seg(500, 1200)]) }, 100, 3).extra_s === w1.extra_s, 'a falling segment after the ramp adds nothing to the predicted hold-back');
 // the predicted hold-back itself (threshold lowered to 0 so the fraction is returned): 100 C/h to 1222 on the slow plant's stored model
-const fracAt = (diags) => { vm.runInContext('SLOWKILN_BUDGET_FRAC = 0', ctx); const w = slow([SZ(), SZ(), SZ()], diags, { zone_mask: 7, segments: [seg(100, 1222)] }, 100, 3); vm.runInContext('SLOWKILN_BUDGET_FRAC = 1.7', ctx); return w ? w.frac : 0; };
+const fracAt = (diags) => { const keepFrac = vm.runInContext('SLOWKILN_BUDGET_FRAC', ctx); vm.runInContext('SLOWKILN_BUDGET_FRAC = 0', ctx); const w = slow([SZ(), SZ(), SZ()], diags, { zone_mask: 7, segments: [seg(100, 1222)] }, 100, 3); vm.runInContext('SLOWKILN_BUDGET_FRAC = ' + keepFrac, ctx); return w ? w.frac : 0; };
 const fLoss = fracAt([SD, SD, SD]), fSingle = fracAt(null);
 assert(fLoss > 0.15 && fLoss < 0.19, 'predicted hold-back of 100 C/h to 1222 C is 0.17 of its budget (model rate 0.8 of the open-loop rate)');
 assert(fSingle > 0.12 && fSingle < 0.16 && fLoss > fSingle + 0.01, 'the loss model scales K and tau with temperature (0.17 against 0.14 on the single stored K)');
@@ -139,7 +139,7 @@ const zr = () => ZR.map((m, i) => Z({ name: ['Bottom', 'Middle', 'Top'][i], mode
 const dr = () => ZR.map((m) => ({ loss_source: 2, loss_alpha: m.alpha, loss_beta: m.beta, loss_t_amb_c: 19, loss_t_lo_c: 687.25, loss_t_hi_c: 910, model_fit_temp_c: 910, model_fit_ambient_c: 19 }));
 const BRTF6R = { zone_mask: 7, segments: [seg(316, 1083), seg(111, 1222)] };                                   // the over-fast row: 1.80 of its budget
 const FSCG1R = { zone_mask: 7, segments: [seg(100, 250), seg(200, 500), seg(500, 1270), seg(999, 1100), seg(10, 1075)] }; // the highest normal row: 1.56
-const fracOf = (zones, diags, prof) => { vm.runInContext('SLOWKILN_BUDGET_FRAC = 0', ctx); const w = slow(zones, diags, prof, 100, 3); vm.runInContext('SLOWKILN_BUDGET_FRAC = 1.7', ctx); return w ? w.frac : 0; };
+const fracOf = (zones, diags, prof) => { const keepFrac = vm.runInContext('SLOWKILN_BUDGET_FRAC', ctx); vm.runInContext('SLOWKILN_BUDGET_FRAC = 0', ctx); const w = slow(zones, diags, prof, 100, 3); vm.runInContext('SLOWKILN_BUDGET_FRAC = ' + keepFrac, ctx); return w ? w.frac : 0; };
 const fB = fracOf(zr(), dr(), BRTF6R), fF = fracOf(zr(), dr(), FSCG1R);
 assert(fB > 1.75 && fB < 1.85 && slow(zr(), dr(), BRTF6R, 100, 3) !== null, 'the over-fast row (1.80 of its budget) warns');
 assert(fF > 1.5 && fF < 1.65 && slow(zr(), dr(), FSCG1R, 100, 3) === null, 'the highest normal row (1.56 of its budget) does not warn: the threshold 1.7 sits between 1.56 and 1.80');
@@ -204,6 +204,7 @@ async function flow(prof, o) {
   await p; if (q) await q;
   return { popups: ctx.popups, started: ctx.started, calls: ctx.calls };
 }
+let finished = false;
 (async () => {
   let r = await flow(BRTF6R);
   assert(r.popups.length === 1 && r.popups[0].extra.indexOf(WARN) > 0 && r.popups[0].extra.indexOf('(Bottom)') > 0 && r.started.length === 0, 'normal path: the popup opens and carries the slow-kiln sentence (Start waits for the operator)');
@@ -214,6 +215,8 @@ async function flow(prof, o) {
   assert(r.popups.length === 0 && r.started.length === 1, 'a normal schedule (1.56 of its budget at the default stretch 100 and start 20 C): no popup, straight to the start');
   r = await flow(BRTF6R, { fetch: (u) => (u === '/api/ramp_assist' ? okJson({ enabled: false, stretch_max_pct: 100 }) : std(u)) });
   assert(r.popups.length === 0 && r.started.length === 1, 'ramp assist disabled: no warning');
+  r = await flow(FSCG1R, { fetch: (u) => (u === '/api/zones_diag' ? okJson({ zones: dr() }) : okJson({ enabled: true })) });
+  assert(r.popups.length === 0 && r.started.length === 1, 'a ramp assist answer without a stretch percentage means 100: the normal 1.56 row stays quiet (at 50 it would be 3.1)');
   r = await flow(BRTF6R, { fetch: (u) => (u === '/api/zones_diag' ? okJson({ zones: dr().map(() => Object.assign({}, SD, { loss_source: 0 })) }) : okJson({ enabled: true })) });
   assert(r.popups.length === 1 && r.popups[0].extra.indexOf(WARN) > 0, 'a ramp assist answer without a stretch percentage means the default 100');
   r = await flow(BRTF6R, { fetch: () => refuse() });
@@ -230,6 +233,8 @@ async function flow(prof, o) {
   vm.runInContext('computeSlowKilnWarn = function () { throw new Error("boom"); }', ctx);
   r = await flow(BRTF6R);
   assert(r.popups.length === 0 && r.started.length === 1, 'the computation throws: caught, no warning, the start goes on');
+  r = await flow(BRTF6R, { feas: { feasibility: 'too_fast', segments: [Object.assign(seg(316, 1083), { feasibility: 'too_fast' }), seg(111, 1222)] } });
+  assert(r.popups.length === 1 && r.popups[0].summary && !r.popups[0].notes && r.started.length === 0, 'the computation throws: the firmware verdict popup still opens (only the slow-kiln line is lost)');
   ctx.computeSlowKilnWarn = keep;
   r = await flow(BRTF6R, { second: true });
   assert(r.popups.length === 1 && r.calls.length === 2, 'a second click while the first is pending does nothing (one popup, one set of reads)');
@@ -249,6 +254,8 @@ async function flow(prof, o) {
   r = await flow(BRTF6R, { feas: tf1 });
   assert(r.popups.length === 1 && !r.popups[0].notes && r.popups[0].extra.indexOf(WARN) > 0, 'a verdict on another segment: the sentence stands as its own paragraph');
 
+  finished = true;
   console.log(passed + '/' + (passed + failed) + ' passed');
   process.exit(failed ? 1 : 0);
 })();
+process.on('exit', (code) => { if (!finished) { console.log('FAIL: the flow tests did not finish (a Start flow never settled: it would hang the button)'); process.exitCode = 1; } });
