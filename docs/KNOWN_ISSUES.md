@@ -27,6 +27,7 @@ The single list of open problems (bugs and accepted trade-offs, not planned feat
 
 ## SaftyFW
 - A5 SET_PARAM bounds | owner 2026-10-16: reject out-of-range values | SET_PARAM accepts out-of-range values | [KILNLINK_ROBUSTNESS_AUDIT](audits/KILNLINK_ROBUSTNESS_AUDIT_2026-10-09.md) | fix pending, see SR-01..SR-07 below
+- End rule `wzr_cand_seen` never cleared (ROADMAP LOW-4) | LOW | a zone that lagged once stayed a laggard for the post-hold judging, so when it later became the hottest the lead cap was judged on the other zones only (3 zones, A +0.5 cone, B 0.0, C -0.1: no end) | fixed (candseen): a remembered, unreleased zone whose heat work has reached the plan is a lead and leaves the memory; matrix: 4 rows move 0.04 cone toward the plan, none worse; self-check brtf6slow 10.043 h to 10.014 h, cone -0.03 each (under-fire, inside the pin tolerance)
 - ctfx LOW-4: uncalibrated CT presence fallback is sensitive | LOW | deliberate (S3/S9 false negatives are the dangerous direction); mitigated by readiness naming the channel | [REVIEW_FIXERS](audits/REVIEW_FIXERS_2026-10-15.md) | accepted, will not fix
 
 - ct_channel_map value 3 on a rolled-back pre-19 Pico | LOW | a v19 map with a relay id of 3 on a pre-19 Pico leaves that CT's S14/S15 silent (warn-only); on a v19 Pico an out-of-range byte now rejects the config slot on load (loud) | review of cc6227a09..946f0e0a8 (LOW-3) | accepted, document only
