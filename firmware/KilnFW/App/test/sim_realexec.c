@@ -144,6 +144,7 @@ typedef struct {
 } rx_zin_t;
 static rx_zin_t s_zin[NZ];
 static sim_owner_real_t s_variant = SIM_OWNER_REAL_NOMINAL;
+static float s_ctot_x_sc = 1.0f;
 static float s_ctot = 0.0f; /* 0 = the preset's own c_tot (22000); the x1.5 plants pass 33000, as KILN_TUBE_CTOT does */
 static float s_maxramp = 300.0f; /* the zone max_ramp_c_per_hr a wizard-configured kiln stores: there is NO default, the user types it (setup_wizard_page.html:2961-2964, 0 = NOT SET refuses a start); 300 is the owner kiln (docs/AUTOTUNE_ALL_ZONES.md:1607). RXPLANT maxramp or RX_MAX_RAMP overrides */
 static bool s_plant_seen = false;
@@ -440,6 +441,7 @@ static bool rx_fire(const rx_row_t *row, rx_fault_t fault, int fault_zone, float
     sim_kiln_owner_params_real(&p, s_variant);
     p.tc = SIM_OWNER_TC_TUBE;
     if (s_ctot > 0.0f) p.c_tot_j_per_c = s_ctot;
+    p.c_tot_j_per_c *= s_ctot_x_sc; /* finshort: the self-check's pinned guard 4 finish-short row (1.0 everywhere else) */
     if (getenv("RX_CTOT_X")) p.c_tot_j_per_c *= (float)atof(getenv("RX_CTOT_X")); /* capg4 study (sim only): thermal mass times this factor, after the variant and RX_FILE value */
     if (!sim_kiln_preset_owner(&p, &s_pc)) { printf("preset failed\n"); return false; }
     for (int i = 0; i < nz; i++) s_pc.zone[i].plant.heater_power_w /= (float)rx_ct_of_t(1105.0);
@@ -942,13 +944,16 @@ static int rx_selfcheck(void)
         {"brtf6nom", false, 400.0f, RX_PIN_BRN_H,    {RX_PIN_BRN_C0,    RX_PIN_BRN_C1,    RX_PIN_BRN_C2},    0, 0.0},
         {"brtf6slow",false, 400.0f, RX_PIN_BRS_H,    {RX_PIN_BRS_C0,    RX_PIN_BRS_C1,    RX_PIN_BRS_C2},    0, 0.0},
         {"dead600",  true,  300.0f, 0.0,             {0, 0, 0},                                              1, RX_PIN_DEAD_T},
+        {"brtf6slow",false, 400.0f, 0.0,             {0, 0, 0},                                              9, 34525.0}, /* finshort: thermal mass x1.1, guard 4 drift end after a release: finished short at the same second dev faults (docs/sim/CAPG4_STUDY.md) */
     };
     for (unsigned k = 0; k < sizeof(rows) / sizeof(rows[0]); k++) {
         rx_row_t row;
         rx_out_t o;
         s_ntrip = 0, s_refused = false, s_maxramp = rows[k].ramp_ceiling;
         s_variant = (sim_owner_real_t)0;
+        s_ctot_x_sc = rows[k].guard == 9 ? 1.1f : 1.0f;
         if (!rx_make_phase1(rows[k].id, &row) || !rx_fire(&row, rows[k].dead ? RXF_DEAD_ELEMENT : RXF_NONE, 2, 600.0f, &o)) { printf("  FAIL %s did not start\n", rows[k].id); s_sc_fail++; continue; }
+        s_ctot_x_sc = 1.0f;
         printf("selfcheck %s: end %.0f s hold end %.3f h finished %d faulted %d cone %+.2f %+.2f %+.2f trips %d\n", rows[k].id, o.t_end_s, o.t_hold_end_s / 3600.0, (int)o.finished, (int)o.faulted, o.off_end[0], o.off_end[1], o.off_end[2], s_ntrip);
         rx_sc_true("executor reads exactly the published reading every second (no delay, zones 0 and 2)", o.read_mismatch == 0);
         printf("  first relay-on seconds %.0f %.0f %.0f\n", o.first_on_s[0], o.first_on_s[1], o.first_on_s[2]);
@@ -961,6 +966,10 @@ static int rx_selfcheck(void)
             rx_sc_true("finishes with no trip at all", o.finished && !o.faulted && s_ntrip == 0);
             rx_sc_check("hours (end of hold)", o.t_hold_end_s / 3600.0, rows[k].hours, 0.05);
             for (int z = 0; z < NZ; z++) rx_sc_check("cone error (bot/mid/top)", o.off_end[z], rows[k].cone[z], 0.05);
+        } else if (rows[k].guard == 9) {
+            rx_sc_true("finshort: ends DONE (finished, not faulted), reason drift_end, no trip recorded, no run fault, heat off", o.finished && !o.faulted && (int)s_exec.wzr.reason == 4 && s_ntrip == 0 && s_exec.state == PROFILE_EXEC_DONE && s_exec.fault_reason[0] == '\0' && !s_exec.zones[0].relay_commanded_on && !s_exec.zones[1].relay_commanded_on && !s_exec.zones[2].relay_commanded_on);
+            rx_sc_check("finshort: end second (the same second dev ends it as a guard 4 fault)", o.t_end_s, rows[k].trip_s, 20.0);
+            rx_sc_true("finshort: the tripping zone is the top zone", s_exec.wzr.last_mask == 4u);
         } else {
             const double t = rx_sc_first_trip_s(true, rows[k].guard);
             rx_sc_true("run fault by the pinned guard", o.faulted && t > 0.0);
