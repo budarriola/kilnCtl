@@ -45,7 +45,7 @@ Study selector `G1SLOW_MODE` (temporary, patch kept as `g1slow_study_modes.patch
 | candidate | rule | grid false trips | matrix: guard 1 runs | matrix rows faulted or outside +/-0.35 | verdict |
 |---|---|---|---|---|---|
 | C0 | today | 7 | 2 | 12 | |
-| C1 (built) | relief when the zone's own CT read >= 1.5 A for >= half of the window's duty seconds AND a valid comparable peer is within 35 C | 0 | 0 | 10 | clears all rows |
+| C1 (built; narrowed by gates G-T, G-F, G-P in section 9) | relief when the zone's own CT read >= 1.5 A for >= half of the window's duty seconds AND a valid comparable peer is within 35 C | 0 | 0 | 10 | clears all rows |
 | C2 | C1 without the peer condition | 0 | 0 | 10 | same rows, but loses guard 1 on a detached TC at 1000 C (509 s -> guard 4 at 618 s) |
 | C3 | judge only when the window-average duty is >= 0.95 and the setpoint is not falling | 2 | 2 | 12 | clears 5 of 7 cells (the ripple lowers the average duty), not C10RPL |
 | C4 | trip only if the window's best reading is also below start + bar | 4 | 2 | 12 | clears 3 cells, not C10RPL, and makes the guard blind to a falling reading that touched the start value |
@@ -109,11 +109,16 @@ v0 is the nominal plant, v2 the slow one. Relay open has the same plant and CT s
 
 ## 6. Residual risk, stated plainly
 - A zone whose CT is absent or unusable keeps the false trip (no change by design).
-- With current flowing, a zone whose thermocouple has gone wrong but still sits within 35 C of a peer gets no guard 1 trip while the element runs. Frozen (the frozen-sensor guard, trip 8 in the harness names, about 600 s), detached
-  (guard 4, 633 / 619 s; guard 1 509 s at 1000 C on v2) and welded rows are caught at the same times; a thermocouple that reads low but alive within 35 C of a peer is guard 4's job (drift period) and the Pico's.
-- A half-power element still ends in a guard 4 trip (see section 4); making that a finish-short is a separate change.
+- With current flowing, a zone whose thermocouple has gone wrong but still sits within 35 C of a peer gets no guard 1 trip while the element runs and the gates (section 9) hold. **Guard 4's drift period and the Pico do NOT cover a low reading within 35 C**
+  (earlier text said so; wrong): guard 4 only acts outside its 30 C drift band, and the Pico's guards are absolute limits. Inside the drift band nothing on this zone trips; the bound is the peer condition (a peer within 35 C),
+  the gates (reading at least 600 C, not falling, no over-fired peer) and the coupling into the peers (an over-firing zone heats its neighbours, which G-P reads). Measured worst cases (section 9): a reading stuck 10 C under setpoint with noise ends no firing
+  in any variant, dev included (up to +95 C true over plan on the nominal plant); a reading sliding 1 C/min under truth on a ramp ends in guard 4 1.4 to 2.1 ks later and 19 to 31 C hotter than dev (worst +171 C true over plan); the pulled-at-start class is closed (identical to dev).
+  Frozen (guard 8 in the harness names, about 600 s), detached (guard 4, 633 / 619 s; guard 1 509 s at 1000 C on v2) and welded rows are caught at the same times.
+- Units: the window's CT seconds are wall seconds, the duty seconds are rail-normalised (duty / rail x dt). A zone whose duty rail is below 0.5 can never reach half and gets no relief (it fails safe, keeps today's guard 1).
+- Zones without a current sensor keep the false trip (5 to 7 of 9 grid cells in every no-CT variant measured). Follow-up: a slope-based guard 1 that needs no current sensor (the window slope is now computed for G-F).
+- A half-power element: the run continues with the relief and still ends in a guard 4 FAULT (not "finishes short"; 34203 s v0, 1158 s v2 at 1000 C; with the slope gate the v2 element at 1000 C falls back to guard 1 at 509 s); making that a finish-short is a separate change.
 - The ripple itself (reading swings 15 to 20 C inside 10 minutes at kp 0.025 on the slow plant) is a tuning property of those gains, not changed here.
-- Executor stack and DRAM budgets unmeasured on target. Only the sim and host tests were run.
+- Executor stack and DRAM budgets (round 3): measured on a target build, see section 9.
 - Matrix cones: 10 of 48 rows outside +/-0.35 before and after (C6DHSC x4 plants over by 0.33 to 0.60, slow C10COOL60 / 150 top zone -0.53 to -0.62, slow C6IRED x1.5 top -0.48): unrelated to guard 1, listed in `g1slow_matrix_final.csv`.
 
 ## 7. Rerun
@@ -142,3 +147,70 @@ Findings: averaging the endpoints alone clears only 1 to 2 of the 7 cells and no
 end does not remove it, and the parked C10RPL zone is a real near-stall (0.03 C/min), not aliasing. It keeps the half-power element on guard 1 (861 / 509 s), at the price of leaving the false trips.
 C8 clears the parked rows (the brtf6 cells run at 0.78 to 0.92 duty, below its 0.95 gate) but not the grid, and sends the half-power element to guard 4 exactly like C1. C7 only adds the
 averaging cost (more state) to C1 for a 1 to 2 cell gain with no current sensor. Recommendation: keep C1 (g1ct) unchanged. Where no current sensor exists the false trip remains in all candidates (5 to 6 of 9 with averaging, 7 of 9 without).
+
+## 9. Third round: narrowing the relief (gates G-T, G-F, G-P), 2026-12-22
+An Opus review found the code correct but the relief opens a fault class: with current flowing and a peer within 35 C, a low reading gets no guard 1 trip. Measured on the
+real-executor harness (new rows below, `g1slow_faults2.sh`, data `g1slow_r3_*.csv`; harness study switch `G1SLOW_GATES`, patch `g1slow_study_gates.patch`, applies to the commit
+that built g1ct). Variants: dev = today (no relief), built = g1ct as first built, T / F / P = one gate each on top of built, all = T + F + P (what is kept).
+Gates (all must hold on top of conditions (a) own CT and (b) a peer within 35 C): **G-T** this zone's reading is at least 600 C; **G-F** the least-squares slope of the guard 1
+window's reading is at least -0.5 C/min (running sums, `g1s_*`, five floats per zone in the guard state in PSRAM, one static noinline leaf at the judge point, no arrays);
+**G-P** no valid, non-exempt, non-ride-through peer reads 8 C or more above its OWN effective setpoint (`zone_commanded_setpoint_c`: trim and lead back-off included, so a lowered
+or released zone is judged against what it is actually driven to; the executor stores it in `s_exec.guard_sp_c[]`, one float per zone).
+
+### Existing rows per variant
+| variant | brtf6slow grid false trips | matrix guard 1 runs | matrix rows faulted or outside +/-0.35 | C10RPL slow rows (user x1, x1.5, built-in x1.5; matrix C10RPL slow x1, x1.5) | existing fault rows vs built |
+|---|---|---|---|---|---|
+| dev | 7 / 9 | 2 | 12 | guard 1 at 33.273, 34.306, 34.306 h | (reference for the table in section 4) |
+| built | 0 / 9 | 0 | 10 | finish | reference |
+| T | 0 / 9 | 0 | 10 | finish | identical |
+| P | 0 / 9 | 0 | 10 | finish | identical |
+| F (-0.5 C/min) | 0 / 9 | 0 | 10 | finish | identical except v2 half-power at 1000 C: guard 1 at 509 s (as dev) instead of guard 4 at 1158 s |
+| all | 0 / 9 | 0 | 10 | finish | as F |
+G-F margin: the delta form ("window delta >= -5 C") breaks the grid (4 of 9 cells trip: window deltas -5.1 to -8.5 C, the min of raw and lead-compensated reading is far from the
+ripple-free rise). The slope form: worst grid window slope -0.37 C/min (kp 0.025 / Ti 600 and kp 0.03 / Ti 900). Threshold -0.3: 2 of 9 cells trip; -0.5, -0.75, -1.0, -1.5: 0 of 9
+(`g1slow_r3_grid_slope*.csv`). Kept -0.5: margin 0.13 C/min to the worst measured window. This margin is thin and measured on the 9 grid cells only; the matrix and the C10RPL rows
+(0 faulted by guard 1) do not narrow it.
+G-P: no false denial on the grid, the matrix or the C10RPL rows (identical rows to built).
+
+### New fault rows (true over plan = true sensor-node temperature minus the plan setpoint at the end, C; peak = true peak of the faulted zone)
+Plants v0 nominal and v2 slow, zones Top (2) and Bottom (0). Profiles: h30 cone 6 (30 min hold, plan peak 1212.8 C), h15 cone 10 (plan peak 1276.2 C), C6PLST (55 C/h candle) and
+h10 cone 04 (60 C/h) for pulled. Full per-row data: `g1slow_r3_f2_<variant>.csv`; summary script `g1slow_f2sum.sh`.
+Pulled at start (reading = ambient + 0.3 C noise from t = 0; peers follow the plan), end / guard / true over plan:
+| plant, zone, profile | dev | built | T | P | F | all |
+|---|---|---|---|---|---|---|
+| v0 Top C6PLST | 1365 s g1, +110 C | 4812 s g3, +365 C | as dev | 3165 s g1, +252 C | as built | as dev |
+| v0 Top h10 cone 04 | 1330 s g1, +109 C | 4243 s g3, +332 C | as dev | 3130 s g1, +254 C | as built | as dev |
+| v0 Bottom C6PLST | 1365 s g1, +63 C | 5198 s g4, +290 C | as dev | 3165 s g1, +174 C | as built | as dev |
+| v2 Top C6PLST | 1332 s g1, +98 C | 3969 s g3, +283 C | as dev | 2232 s g1, +166 C | as built | as dev |
+| v2 Top h10 cone 04 | 1293 s g1, +96 C | 3982 s g3, +288 C | as dev | 2193 s g1, +167 C | as built | as dev |
+| v2 Bottom C6PLST | 1332 s g1, +58 C | 4593 s g3, +242 C | as dev | 3132 s g1, +164 C | as built | as dev |
+G-T is what closes it (identical to dev); G-P alone only shortens it (the peers heat to 8 C over their setpoint first); G-F does nothing for it (the reading is flat, not falling).
+Noisy stuck reading in the peak hold (reading sticks at setpoint - 10 C, +/-0.3 C noise), 30 min hold cone 6 and 15 min hold cone 10: **no variant ends 6 of the 8 rows; dev ends 2**
+(guard 1 does not judge a reading 10 C under a setpoint it sits near, guard 4's band is 30 C, the frozen-sensor guard 7 does not see the noise). True peak of the faulted zone (plan peak
+1212.8 C for h30 cone 6, 1276.2 C for h15 cone 10), identical in dev, built and all: v0 Top 1283 / 1313 C (+70 / +37 C), v0 Bottom 1308 / 1325 C (+95 / +49 C), v2 Top 1217 / 1252 C (+4 / -24 C),
+v2 Bottom 1237 / 1259 C (+24 / -17 C). The two rows dev ends are v2 Top h15 cone 10 (guard 1 at 58531 s, true -24 C) and v2 Bottom h30 cone 6 (guard 1 at 35067 s, true +10 C); built and all let them finish
+(true peaks 1252 and 1237 C). So the stuck-reading gap is an existing one (no guard sees a reading frozen 10 C under its setpoint with noise; up to +95 C true over plan on the nominal plant),
+and g1ct widens it by those two rows only (bounded by +24 C true over plan).
+Slide (reading falls against truth at 0.3 or 1.0 C/min), from 1000 C on a ramp and from the start of the peak hold:
+- hold, 0.3 C/min: no variant ends any row. hold, 1.0 C/min: identical to dev in every variant except v2 Bottom h30 cone 6 (dev guard 1 at 35067 s, +9 C; built and all finish, true peak 1236 C); v2 Top rows end in guard 4 (36589 s, 58323 s) in every variant.
+- ramp from 1000 C, 0.3 C/min: identical to dev except v2 Top h15 cone 10 (dev guard 1 at 50431 s, +25 C; built, T, P, F and all guard 4 at 53512 s, +37 C) and v2 Bottom h15 cone 10 (dev guard 1 at 53166 s, +56 C; others guard 4 at 59087 s, +65 C).
+- ramp from 1000 C, 1.0 C/min (the reading stays flat while the truth climbs, so G-F sees no fall): dev guard 1 -> built and all guard 4, **1.4 to 2.1 ks later and 19 to 31 C hotter** at the end, in 7 of 8 rows
+  (v0 Top h30 cone 6 is guard 4 at 32924 s in every variant): v0 Top h15 cone 10 48032 s +109 C -> 49780 s +133 C; v0 Bottom h30 33417 s +138 -> 35462 s +167; v0 Bottom h15 49993 s +140 -> 52105 s +171;
+  v2 Top h30 27723 s +41 -> 29161 s +60; v2 Top h15 43591 s +36 -> 45355 s +60; v2 Bottom h30 29600 s +65 -> 31186 s +87; v2 Bottom h15 45367 s +65 -> 46967 s +87.
+The slide-on-a-ramp class therefore stays in all gated variants: guard 4's 30 C drift band is the bound, measured worst case +171 C true over the plan setpoint at the end (nominal plant, Bottom zone,
+h15 cone 10, reading 1 C/min under truth while the ramp climbs; the reading itself is then 30 C under its setpoint).
+
+### Decision
+Kept all three gates. G-T is necessary (closes the pulled-at-start class completely, identical to dev). G-F (-0.5 C/min) and G-P have no effect on any new row; they cost no grid, matrix or
+C10RPL row, G-F returns the half-power v2 element at 1000 C to guard 1 (509 s) and thus closes the case of a reading that falls while current flows; G-P covers an over-firing
+neighbour (measured only on the pulled rows, where it shortens the run). Their margins: G-F 0.13 C/min to the worst grid window; G-P nothing near 8 C measured on a legitimate row.
+Recommendation: keep T, F, P as built; revisit F's threshold if a grid at other gains shows a worse ripple. Stack: executor deepest path still 3440 B (budget unchanged), `.dram0.data` 24866 B
+unchanged, thermal_guard_tick frame 144 B.
+
+### Verification (round 3)
+- Host: `build_host_tests.ps1 -Only test_thermal_guard` passes; full tier 127 of 127 built and passed. `test_g1ct` has 30 checks (gates, L2, per-window CT and slope reset).
+- Negative tests (`tools/negtest.ps1`, one run, 11 mutations, ALL CAUGHT): CT seconds not reset at the slide, at the window start (MED-3), slope sums not reset at the slide, G-T off, G-T floor 300, G-F off, G-F slope -5, G-P off, G-P margin 80,
+  an on/off peer allowed to deny (G-P), weld-threshold fallback restored (L2). The first round's 8 mutations (peer, fraction, evidence) were not rerun.
+- Target build (build_kilnfw_start, this tree): `check_executor_task_stack_budget` OK, deepest path 3440 B (unchanged, budget not raised); `check_all_task_stack_budgets` OK but INDETERMINATE for all tasks (unresolved indirect calls, lower bounds; autotune_engine 3136 B of 5632 B);
+  `.dram0.data` 24866 B (unchanged, limit 25000), `.dram0.bss` 63936 B; `thermal_guard_tick` frame 144 B (the dev frame was not measured); guard3_fill_input and the leaves `g1ct_relief`, `g1ct_tick`, `g1ct_not_falling` 48 B frames.
+- Harness self-check passes unchanged (brtf6slow pin 10.043 h).
