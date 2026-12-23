@@ -16132,6 +16132,19 @@ static void test_wzr_cool_multizone(void)
     }
 }
 
+/* candseen: three active zones on the 1222 C plan, each with the given minutes of hold at the peak on top of the 60 C/h ramp (20 min is the plan's own hold: E about 0) */
+static void wzr_cs_make3(s_exec_state_t *ex, int min0, int min1, int min2)
+{
+    wzr_make_run(ex, 1222.0f, 1222.0f);
+    ex->zones[2].active = true; ex->zones[2].actual_valid = true; ex->zones[2].actual_c = 1222.0f; ex->zones[2].duty = 1.0f;
+    const int mins[3] = {min0, min1, min2};
+    for (int z = 0; z < 3; z++) {
+        heatwork_reset(&ex->zones[z].hw);
+        for (float tt = 20.0f; tt < 1222.0f; tt += 60.0f / 3600.0f * 10.0f) heatwork_accumulate(&ex->zones[z].hw, tt, true, 10.0f, true);
+        for (int s2 = 0; s2 < mins[z] * 60; s2 += 10) heatwork_accumulate(&ex->zones[z].hw, 1222.0f, true, 10.0f, true);
+    }
+}
+
 static void test_wzr_review_round(void)
 {
     TEST_SECTION("weaktop review round: lead lag vs own setpoint, plan tail, arming, per-tick judging near the thresholds, offsets, suppressed ends, the end path");
@@ -16236,6 +16249,64 @@ static void test_wzr_review_round(void)
             TEST_CHECK(fin == (caught != 0), caught ? "a remembered zone that is now the hottest is the lead: the cap ends the heating" : "a remembered zone that is still short stays a laggard: no end");
             TEST_CHECK(caught ? ((ex.wzr_cand_seen & 0x2) == 0) : ((ex.wzr_cand_seen & 0x2) != 0), caught ? "the caught-up zone leaves wzr_cand_seen" : "the short zone stays in wzr_cand_seen");
         }
+    }
+    { /* LOW-4 roadmap case, 3 zones: A (zone 1) lagged early and is now far over the plan, B (zone 0) healthy at the plan, C (zone 2) a little short. The hottest zone is the lead: the rule ends, and the caught zone is not recorded as released. */
+        wzr_cs_make3(&ex, 20, 90, 12);
+        ex.wzr.held_s = WZR_ARM_HELD_S; ex.wzr_cand_seen = 0x2;
+        bool fin = false;
+        for (int t = 1; t <= 130 && !fin; t++) { uint8_t lg2 = 0; bool lk2 = true; weak_release_exec_tick(&ex, ok3, &lk2, &lg2, true, 100, 1.0f); fin = ex.wzr_finish_req; }
+        TEST_CHECK(fin && ex.wzr.reason == WZR_BACKSTOP, "3 zones, A caught up and over the plan, B at the plan, C short: the lead cap ends the heating (reason BACKSTOP)");
+        TEST_CHECK((ex.wzr.rel_mask & 0x2) == 0 && (ex.wzr.last_mask & 0x2) == 0 && (ex.wzr_cand_seen & 0x2) == 0, "one mask per tick: the caught zone is not committed as released and is out of wzr_cand_seen");
+    }
+    { /* candseen: the same end with a programmed tail hold and a rate-controlled cool, so the end's target (hold_cap_c) is in the forecast: an end that fires on the catch tick uses the post-drop set everywhere */
+        wzr_cs_make3(&ex, 20, 90, 12);
+        ex.profile.segment_count = 3;
+        ex.profile.segments[1] = ex.profile.segments[0];
+        ex.profile.segments[1].target_c = 1180.0f; ex.profile.segments[1].dwell_min = 30;
+        ex.profile.segments[2] = ex.profile.segments[0];
+        ex.profile.segments[2].target_c = 600.0f; ex.profile.segments[2].dwell_min = 0; ex.profile.segments[2].ramp_c_per_hr = 100.0f;
+        ex.wzr.held_s = WZR_ARM_HELD_S; ex.wzr_cand_seen = 0x2;
+        bool fin = false;
+        int t_fin = 0;
+        for (int t = 1; t <= 130 && !fin; t++) { uint8_t lg2 = 0; bool lk2 = true; weak_release_exec_tick(&ex, ok3, &lk2, &lg2, true, 100, 1.0f); fin = ex.wzr_finish_req; t_fin = t; }
+        TEST_CHECK(fin, "an end fires on the catch tick (tail hold and a cool after the peak)");
+        TEST_CHECK(fin && (ex.wzr.rel_mask & 0x2) == 0 && (ex.wzr_cand_seen & 0x2) == 0, "the end on the catch tick: the caught zone is neither committed as released nor still remembered");
+        (void)t_fin;
+    }
+    { /* candseen: with every zone remembered (all weak) and no cool after the peak there is no lead: the excess stays invalid, nothing is caught, nothing ends (endrule4 keeps the all-weak rule only for a plan with a cool) */
+        wzr_cs_make3(&ex, 12, 90, 12);
+        ex.wzr.held_s = WZR_ARM_HELD_S; ex.wzr_cand_seen = 0x7;
+        bool fin = false;
+        for (int t = 1; t <= 130 && !fin; t++) { uint8_t lg2 = 0; bool lk2 = true; weak_release_exec_tick(&ex, ok3, &lk2, &lg2, true, 100, 1.0f); fin = ex.wzr_finish_req; }
+        TEST_CHECK(!fin && ex.wzr_cand_seen == 0x7, "all zones remembered, no cool: no healthy lead, so no catch (wzr_cand_seen unchanged) and no end");
+    }
+    { /* candseen: a released zone is never soft: it stays weak for the evaluation and in wzr_cand_seen even when it is over the plan */
+        wzr_cs_make3(&ex, 12, 90, 12);
+        ex.wzr.held_s = WZR_ARM_HELD_S; ex.wzr_cand_seen = 0x2; ex.wzr.rel_mask = 0x2; ex.wzr.released = true;
+        bool fin = false;
+        for (int t = 1; t <= 130 && !fin; t++) { uint8_t lg2 = 0; bool lk2 = true; weak_release_exec_tick(&ex, ok3, &lk2, &lg2, true, 100, 1.0f); fin = ex.wzr_finish_req; }
+        TEST_CHECK(!fin && (ex.wzr_cand_seen & 0x2) != 0 && ex.wzr.rel_mask == 0x2, "a released zone over the plan is not caught: it stays remembered and released, no end (the old behaviour)");
+    }
+    { /* candseen: hysteresis. The caught zone lagged at the ramp lock with its flicker-held lag timer running (100 s); the evaluation tick happens to see it not lagging, so it is caught and dropped. When the lock reports it lagging again
+       * the very next tick, it must not be a candidate again before a new sustained lag (EXEC_SUSTAINED_LAG_S): at most one class change inside the sustain time. */
+        wzr_cs_make3(&ex, 20, 22, 12);
+        ex.wzr.held_s = WZR_ARM_HELD_S; ex.wzr_cand_seen = 0x2;
+        ex.zones[1].lag_held_s = 100.0f; ex.zones[1].lag_sustained = true;
+        int drop_t = -1, back_t = -1, changes = 0;
+        float held_at_drop = 0.0f; bool fin_at_drop = true;
+        uint8_t prev = ex.wzr_cand_seen & 0x2;
+        for (int t = 1; t <= 200 && back_t < 0; t++) {
+            const bool lagging_now = drop_t >= 0; /* the lock sees the zone lagging again from the tick after the drop */
+            uint8_t lg2 = lagging_now ? 0x2 : 0; bool lk2 = !lagging_now;
+            if (lagging_now) ramp_assist_zone_lag_tick_ex(&ex.zones[1], true, 1.0f, true);
+            weak_release_exec_tick(&ex, ok3, &lk2, &lg2, true, 100, 1.0f);
+            const uint8_t now = ex.wzr_cand_seen & 0x2;
+            if (now != prev) { changes++; if (drop_t < 0) { drop_t = t; held_at_drop = ex.wzr.held_s; fin_at_drop = ex.wzr_finish_req; } else back_t = t; prev = now; }
+        }
+        TEST_CHECK(drop_t > 0, "the caught zone left wzr_cand_seen (the hysteresis scenario really dropped it)");
+        TEST_CHECK(back_t < 0 || back_t - drop_t >= (int)EXEC_SUSTAINED_LAG_S - 1, "no second class change inside the sustain time after the drop");
+        TEST_CHECK(back_t > 0 && changes == 2, "the zone re-enters as a candidate only after a new sustained lag, then once");
+        TEST_CHECK(!fin_at_drop && held_at_drop >= WZR_ARM_HELD_S, "the drop ends nothing and leaves held_s alone");
     }
     { /* LOW: the cap is not judged in the post path (held_s past the cap there must not release anything) */
         wzr_make_run(&ex, 1222.0f, 1222.0f);

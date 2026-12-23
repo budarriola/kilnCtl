@@ -1261,6 +1261,43 @@ static WZR_NOINLINE uint8_t wzr_working_count(const bool *participates)
     return n;
 }
 
+/* candseen: one forecast evaluation for a given set of weak zones (wmask). Called once, and a second time with the set after a caught-up zone left the memory, so the forecast, the end's target (hold_cap_c) and the
+ * commit of one tick all see the same set. Noinline: keeps its locals out of weak_release_exec_tick's frame (the executor task stack has no headroom). */
+static WZR_NOINLINE void wzr_fc_evaluate(s_exec_state_t *ex, uint8_t wmask, wzr_decide_in_t *din)
+{
+    for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT && zi < WZR_MAX_ZONES; zi++) s_wzr_fc.weak[zi] = (wmask & (1u << zi)) != 0;
+    { float cr = 0.0f, cf = 0.0f;
+      s_wzr_fc.cool_thru = weak_release_cool_params(ex, &cr, &cf);
+      s_wzr_fc.cool_rate_c_hr = cr, s_wzr_fc.cool_floor_c = cf;
+      s_wzr_fc.n_hold = weak_release_tail_holds(ex, s_wzr_fc.hold_seg_c, s_wzr_fc.hold_seg_min, WZR_HOLD_SEGS, &s_wzr_fc.cool_from_c);
+      s_wzr_fc.hold_cap_c = 1.0e9f;
+      if (s_wzr_fc.n_hold > 0 || s_wzr_fc.cool_from_c < 1.0e8f) {
+        float lo = 1.0e9f;
+        for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) if (s_wzr_fc.participates[zi] && ex->zones[zi].actual_c - fmaxf(ex->zones[zi].trim_applied_c, 0.0f) < lo) lo = ex->zones[zi].actual_c - fmaxf(ex->zones[zi].trim_applied_c, 0.0f);
+        uint8_t el = 0;
+        for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) if (s_wzr_fc.participates[zi]) el |= (uint8_t)(1u << zi);
+        if (lo < 1.0e8f) s_wzr_fc.hold_cap_c = wzr_end_target_c(ex, el, ex->wzr_cand_seen, lo);
+        if (s_wzr_fc.cool_from_c < 1.0e8f && s_wzr_fc.hold_cap_c < s_wzr_fc.cool_from_c) s_wzr_fc.cool_from_c = s_wzr_fc.hold_cap_c; /* held at the lowered target when that is lower than the programmed tail target */
+         /* after a rule end the executor holds the lowered target (min(programmed, it)), not the tail target; the same function the end uses */
+      } }
+    wzr_forecast(&s_wzr_fc, &din->e, &din->e_valid, &din->s, &din->s_valid);
+}
+
+/* candseen: the zones the forecast found caught up (bits of wzr_forecast_caught_mask in the remembered set) leave wzr_cand_seen. Their lag timing restarts (as when a candidate first forms): they re-enter only after a new
+ * sustained lag (the hysteresis); held_s and the guard 1 deferral total stay (the 6 h cap keeps counting). */
+static WZR_NOINLINE void wzr_drop_caught(s_exec_state_t *ex, uint8_t cm)
+{
+    ex->wzr_cand_seen &= (uint8_t)~cm;
+    for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT && zi < WZR_MAX_ZONES; zi++) {
+        if (!(cm & (1u << zi))) continue;
+        zone_runtime_t *z = &ex->zones[zi];
+        z->lag_held_s = 0.0f;
+        z->lag_sustained = false;
+        z->lag_clear_s = 0.0f;
+        ex->wzr_arr_s[zi] = 0.0f;
+    }
+}
+
 void weak_release_exec_tick(s_exec_state_t *ex, const bool *sensor_ok, bool *lock_ok, uint8_t *lagging, bool stretch_on,
                             uint16_t stretch_max_pct, float dt_s)
 {
@@ -1328,7 +1365,7 @@ void weak_release_exec_tick(s_exec_state_t *ex, const bool *sensor_ok, bool *loc
         if (!(cand != 0 && ex->wzr.near_eval && !ex->at_run)) return;
         ex->wzr.since_eval_s = 0.0f;
     }
-    const uint8_t wmask = post ? (uint8_t)(ex->wzr.rel_mask | ex->wzr_cand_seen) : cand;
+    uint8_t wmask = post ? (uint8_t)(ex->wzr.rel_mask | ex->wzr_cand_seen) : cand;
 
     wzr_decide_in_t din = {.stretch_on = stretch_on && !post, .cap_s = cap_s};
     int n_full = 0;
@@ -1342,29 +1379,15 @@ void weak_release_exec_tick(s_exec_state_t *ex, const bool *sensor_ok, bool *loc
             const zone_runtime_t *z = &ex->zones[zi];
             s_wzr_fc.participates[zi] = z->active && !z->faulted && profile_executor_zone_drives_run(zi) && sensor_ok[zi] &&
                                         !isnan(z->actual_c) && !z->tc_held && !z->rt_active && (!weak_release_zone_released(ex, zi) || (wmask & (1u << zi)) != 0); /* rtclosed: a ride-through zone is not in the cone set (its reading is dead or untrusted) */
-            s_wzr_fc.weak[zi] = (wmask & (1u << zi)) != 0;
             s_wzr_fc.hw[zi] = &z->hw;
             s_wzr_fc.dt_c[zi] = dt_z[zi];
             s_wzr_fc.reading_c[zi] = z->actual_c;
             s_wzr_fc.cool_tau_s[zi] = z->ff_tau_s;
             s_wzr_fc.cool_lag_s[zi] = z->ff_dead_time_s;
         }
-        { float cr = 0.0f, cf = 0.0f;
-          s_wzr_fc.cool_thru = weak_release_cool_params(ex, &cr, &cf);
-          s_wzr_fc.cool_rate_c_hr = cr, s_wzr_fc.cool_floor_c = cf;
-          s_wzr_fc.n_hold = weak_release_tail_holds(ex, s_wzr_fc.hold_seg_c, s_wzr_fc.hold_seg_min, WZR_HOLD_SEGS, &s_wzr_fc.cool_from_c);
-          s_wzr_fc.hold_cap_c = 1.0e9f;
-          if (s_wzr_fc.n_hold > 0 || s_wzr_fc.cool_from_c < 1.0e8f) {
-            float lo = 1.0e9f;
-            for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) if (s_wzr_fc.participates[zi] && ex->zones[zi].actual_c - fmaxf(ex->zones[zi].trim_applied_c, 0.0f) < lo) lo = ex->zones[zi].actual_c - fmaxf(ex->zones[zi].trim_applied_c, 0.0f);
-            uint8_t el = 0;
-            for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) if (s_wzr_fc.participates[zi]) el |= (uint8_t)(1u << zi);
-            if (lo < 1.0e8f) s_wzr_fc.hold_cap_c = wzr_end_target_c(ex, el, ex->wzr_cand_seen, lo);
-            if (s_wzr_fc.cool_from_c < 1.0e8f && s_wzr_fc.hold_cap_c < s_wzr_fc.cool_from_c) s_wzr_fc.cool_from_c = s_wzr_fc.hold_cap_c; /* held at the lowered target when that is lower than the programmed tail target */
-             /* after a rule end the executor holds the lowered target (min(programmed, it)), not the tail target; the same function the end uses */
-          } }
-        wzr_forecast(&s_wzr_fc, &din.e, &din.e_valid, &din.s, &din.s_valid);
-        if (!ex->wzr_finish_req) ex->wzr_cand_seen &= (uint8_t)~wzr_forecast_caught_mask(); /* candseen: a remembered zone that has caught up leaves the memory (it re-enters only as a new sustained hold-back candidate) */
+        wzr_fc_evaluate(ex, wmask, &din);
+        { const uint8_t cm = (uint8_t)(wzr_forecast_caught_mask() & ex->wzr_cand_seen);
+          if (cm != 0u && !ex->wzr_finish_req) { wzr_drop_caught(ex, cm); wmask &= (uint8_t)~cm; wzr_fc_evaluate(ex, wmask, &din); } } /* candseen: the drop applies before the end's target, the forecast and the commit of this tick */
     }
     ex->wzr.near_eval = din.e_valid && (fabs(din.e - WZR_BACKSTOP_EXCESS_CONE) <= WZR_NEAR_CONE || din.e > WZR_BACKSTOP_EXCESS_CONE ||
                                         (din.s_valid && fabs(din.e - din.s) <= WZR_NEAR_CONE));

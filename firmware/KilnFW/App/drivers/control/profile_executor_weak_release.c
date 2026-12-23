@@ -262,6 +262,19 @@ bool wzr_hold_work_reached(const wzr_cone_cache_t *c, int zi, const heatwork_sta
 static uint8_t s_wzr_caught; /* candseen: see wzr_forecast_caught_mask (executor task only) */
 uint8_t wzr_forecast_caught_mask(void) { return s_wzr_caught; }
 
+/* candseen: true when a participating zone with a heat work is not weak (a lead that was never a candidate): only then is a remembered zone's catch valid. With every zone weak and a cool after the peak the
+ * lead excess is the hottest laggard's on purpose (endrule4); catching a zone there would make it valid and move the evaluation times. */
+#if defined(_MSC_VER)
+#define WZR_FC_NOINLINE
+#else
+#define WZR_FC_NOINLINE __attribute__((noinline))
+#endif
+static WZR_FC_NOINLINE bool wzr_has_healthy(const wzr_fc_in_t *in)
+{
+    for (int z = 0; z < in->n_zones && z < WZR_MAX_ZONES; z++) if (in->participates[z] && in->hw[z] && !in->weak[z]) return true;
+    return false;
+}
+
 void wzr_forecast(const wzr_fc_in_t *in, double *e_out, bool *e_valid, double *s_out, bool *s_valid)
 {
     s_wzr_caught = 0;
@@ -269,6 +282,7 @@ void wzr_forecast(const wzr_fc_in_t *in, double *e_out, bool *e_valid, double *s
     *s_out = 0.0;
     *e_valid = false;
     *s_valid = false;
+    const bool healthy = in->soft_mask != 0u && wzr_has_healthy(in);
     if (!in->cones || !in->cones->valid || !(in->cones->ln_per_cone > 0.0) || !(in->cones->f_plan > 0.0) || !isfinite(in->cones->f_plan)) return;
     const double lpc = in->cones->ln_per_cone;
     double hi_e = -1.0e9, s = 0.0;
@@ -292,7 +306,7 @@ void wzr_forecast(const wzr_fc_in_t *in, double *e_out, bool *e_valid, double *s
         if (isfinite(f) && in->cool_thru && isfinite(in->reading_c[z])) f += wzr_cool_forecast_f(in->cones->set.firing, (double)((in->cool_from_c > 0.0f && in->cool_from_c < in->reading_c[z]) ? in->cool_from_c : in->reading_c[z]), (double)in->cool_rate_c_hr, (double)in->cool_floor_c, (double)in->dt_c[z], (double)in->cool_tau_s[z], (double)in->cool_lag_s[z]); /* endrule2: both lead and laggard cool through the programmed cool from their own reading */
         else if (isfinite(f) && !in->weak[z] && isfinite(in->reading_c[z])) f += wzr_coast_f(in->cones->set.firing, (double)in->reading_c[z], (double)in->cool_tau_s[z]); // the heat work the zone still adds while it cools
         bool weak = in->weak[z];
-        if (weak && (in->soft_mask & (1u << z)) && isfinite(f) && f >= fp) { weak = false; s_wzr_caught |= (uint8_t)(1u << z); if (!in->cool_thru && isfinite(in->reading_c[z])) f += wzr_coast_f(in->cones->set.firing, (double)in->reading_c[z], (double)in->cool_tau_s[z]); } /* candseen: a remembered zone that has reached the plan is no laggard: it is a lead (its excess caps the heating) */
+        if (weak && healthy && (in->soft_mask & (1u << z)) && isfinite(f) && f >= fp) { weak = false; s_wzr_caught |= (uint8_t)(1u << z); if (!in->cool_thru && isfinite(in->reading_c[z])) f += wzr_coast_f(in->cones->set.firing, (double)in->reading_c[z], (double)in->cool_tau_s[z]); } /* candseen: a remembered zone that has reached the plan is no laggard: it is a lead (its excess caps the heating) */
         if (!isfinite(f)) {
             if (weak) s_ok = false;
             continue; // a healthy zone without a heat work is skipped: the lead then is the others (a lower bound, keeps holding)

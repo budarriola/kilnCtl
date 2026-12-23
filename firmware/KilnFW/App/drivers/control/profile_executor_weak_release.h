@@ -160,7 +160,7 @@ typedef struct {
     float hold_seg_min[WZR_HOLD_SEGS]; // and its minutes
     float cool_from_c;       // the programmed cool starts no hotter than this (the last tail segment still to run after the end; 1e9: none)
     float hold_cap_c;        // the end's shared target: the zone holds at the least of its reading, the hold's target and this
-} wzr_fc_in_t;
+} wzr_fc_in_t;
 // candseen: the zones (bit z) the last wzr_forecast found caught up (soft_mask zones whose heat work had reached the plan): the caller drops them from its remembered laggards, so they stay leads (a zone re-enters only as a new sustained hold-back candidate: the hysteresis).
 uint8_t wzr_forecast_caught_mask(void);
 
