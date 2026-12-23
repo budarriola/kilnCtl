@@ -2331,6 +2331,7 @@ void executor_task_entry(void *arg)
             }
         }
         guard3_ct_refresh(); /* H2/L6: one link status read and one param scan per tick */
+        tcstep_clock(dt_s); /* tcstep: one shared 10 s sample clock for every zone */
         for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT && !run_faulted_this_tick; zi++) {
             if (!s_exec.zones[zi].active || s_exec.zones[zi].faulted) continue;
             zone_runtime_t *z = &s_exec.zones[zi];

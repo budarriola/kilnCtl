@@ -320,26 +320,26 @@ Both are notices, never a fault or a stop. Data: `docs/sim/data/tcstep_*.csv`, r
   true temperature falls about 4 C per 10 s at 1200 C, so the offset may shrink by half). A spike or excursion that fails this goes to a suppress state in which the return itself is not a candidate (up to 10 minutes, ended
   as soon as the reading is back within 15 C of the old trend). Readings only count in a RUNNING firing; an invalid or open reading, a ride-through zone or an autotune run restarts the sampling (they have their own notes); a pause skips the executor's control block, so `profile_executor_resume()` restarts the sampling (the kiln cools while paused; the first sample after resume is not compared with the one before the pause; a latched notice is kept); a reading held by the
   15 s dropout hold only pauses it (without that, the hold hid the start of every step of 50 C or less: 0 of 48 rows at first). The setpoint is never an input.
-- Lid / door discriminator (review fix M2): a real thermocouple step affects one zone, a lid or door event moves every zone. A candidate is dropped (suppress state) when another valid running zone (not in ride-through, not held, valid reading) moved 10 C or more the same way over the same 10 s sample. A peer earlier in the zone loop has already sampled this tick (its stored `ts_dmv_c` is this tick's move); a peer later in the loop has not, so its move is its raw reading minus its own last sample. A single-zone kiln keeps the plain rule.
+- Lid / door discriminator (review fix M2): a real thermocouple step affects one zone, a lid or door event moves every zone. A candidate is dropped (suppress state) when another valid running zone (not in ride-through, not held, valid reading) moved 10 C or more the same way over the same 10 s sample. All zones sample on ONE shared 10 s clock (`s_exec.ts_clock_s`, `tcstep_clock()` once per executor tick): a zone with a dropout hold skips a sample and keeps its pre-hold previous sample, so no zone's phase shifts. With one clock a peer's move for this sample is its stored `ts_dmv_c` for zones earlier in the loop (already sampled this tick) and its raw reading minus its previous-sample value for later ones. A peer counts only when it is active, not faulted (a zone that tripped under continue_on_zone_trip keeps a valid reading but its tick stops), not in ride-through, not held, not latched, valid now, and it took the previous shared sample (and, for an earlier peer, this one too, consecutively). During the 60 s confirm window the same test is repeated at every sample: a lid fall that straddles two samples (zone -26 C while the peers moved -9, then the peers -20) goes to the suppress state. A single-zone kiln keeps the plain rule. Two consequences: a zone whose notice has latched is excluded as a peer (on a 2-zone kiln, after one zone latched a real step, a later lid left open can latch the other); and a genuine common-mode step on every zone at once is treated as a lid and is not reported.
 - Output: `/api/profile_exec` `tc_step`, per zone the signed size in C (0 none), present only when a zone has one; kept after the run ends until the next start, like the other advice notes; one log line when it latches.
   Main page run card text, the size converted as a DIFFERENCE (x 9/5 in F, no +32): "Zone N: reading jumped by -60 °C; check the thermocouple. The firing continues." No LCD line: no existing LCD notice line carries the dropout, current-drift or no-current notes either, and a new one would not fit 320x480 without scrolling. No firing-event log exists for notices; the firing log line above is the record.
 - Start warning (page side, no httpd or C change): the Start button opens its confirm popup (same one as the feasibility notice, the "Start firing anyway" button still starts) with
   "Zone N has no heating model; run autotune for best results." for each zone of the profile that is a heater zone in PID or PID_FUZZY mode, has gains, and has no stored model with K, tau and dead time all above 0 (the executor's own feed-forward test).
   A zone without gains keeps the start refusal; a missing loss model alone is not checked (Q2: no effect); the autotune start never goes through the Start button, so it never shows it. It is computed from `/api/zones` and the profile's `zone_mask` that the page already holds.
 
-### Measured (sim_realexec, real executor, 1296 step runs + 48 no-fault + 64 weak-Top + 324 spikes + 54 lid-style falls + 36 all-zone falls + 162 hold steps; re-run after the review fixes, identical results)
+### Measured (sim_realexec, real executor, 1296 step runs + 48 no-fault + 64 weak-Top + 324 spikes + 54 lid-style falls + 36 all-zone falls + 162 hold steps; re-run after the review fixes and the shared sample clock: identical counts, latch times 1 to 3 s later in places; the first shared sample after a gap (invalid reading, ride-through exit) only primes, which removed 3 false notices on 50 s spikes that the shared clock alone had let through)
 False notices: 0 of 48 no-fault firings, 0 of 64 weak-Top firings (2 and 50 of those end in a trip, judged up to it), 0 notices on any zone other than the stepped one.
 
 | step C | zone | rows | notice | ride-through entered (own note) | neither | median s after the step |
 |---|---|---|---|---|---|---|
 | +50 / +60 / +75 / +100 | bottom, middle (J7), top | 48 each | 48 each | 0 | 0 | 64 to 66 |
-| -50 | bottom, middle (J7) | 48 each | 48 each | 0 | 0 | 66, 68 |
-| -50 | top | 48 | 47 | 1 | 0 | 67 |
+| -50 | bottom, middle (J7) | 48 each | 48 each | 0 | 0 | 67, 69 |
+| -50 | top | 48 | 47 | 1 | 0 | 66 |
 | -60 / -75 / -100 / -200 | bottom, top | 48 each | 0 | 48 each | 0 | (the existing drop check, about 20 s) |
 | -60 / -75 / -100 / -200 | middle (J7) | 48 each | 48 each | 0 | 0 | 80 (15 s dropout hold, then the 60 s) |
 
 Totals: 911 notices, 385 ride-through entries (which carry their own "reading dropped" note), 0 silent: every step of every size on every zone is announced one way or the other (before: nothing saw +50, +60 or +75, 0 of 414 rows, and the J7 zone never rides through, 0 of 92 at -100 and -200).
-Latch time 61 to 84 s after the step (10 s sample phase + 60 s persistence, +15 s on a fall the hold bridged). Reported size within 8 C of the injected step (median 1 C).
+Latch time 61 to 87 s after the step (10 s sample phase + 60 s persistence, +15 s on a fall the hold bridged). Reported size within 8 C of the injected step (median 1 C).
 
 | case (6 plants x 3 profiles x 3 zones) | rows | notices |
 |---|---|---|
@@ -360,9 +360,10 @@ Two earlier persistence rules were measured and replaced: offsets within 15 C of
 ### Limits
 - Under 25 C, or a drift that arrives over several samples, is not seen (nor is it a step).
 - A zone in ride-through, or a step right at a hold-bridged dropout that does not stay, is not reported by this note.
+- A zone that tripped and a zone whose notice already latched are no peers; a common-mode step on every zone at once reads as a lid and is not reported. A fall that straddles more than two samples with the peers moving under 10 C per sample is not recognised.
 - It says the reading moved and stayed, not that it is wrong. On a one-zone kiln a step the kiln really made (a door that was left open and stays open) also latches; with two or more zones it is dropped by the peer test when the others move 10 C or more with it (36 of 36 all-zone falls silent).
 - Ware results of the steps are unchanged (this is a notice); the ride-through duty copy is RTCLOSED_STUDY's.
-- Budgets (executor stack 3440/3440, httpd, .dram0): not measured here (no target build); `tcstep_tick` is a leaf-like noinline function with scalar locals plus one log call, the web change is page-only, and the JSON adds at most about 40 B to a document that has 256 B of margin at the real worst case (checked by the host test).
+- Budgets (target build of the fix tip; the figures before the shared clock were executor_task_entry frame 688 B, deepest executor path 3440 of 3440 B, httpd 4576 of 4608 B, `.dram0.data` 24866 of 25000 B, `.dram0.bss` 63936 of 65700 B; the final figures are in the commit message): `tcstep_tick` is a leaf-like noinline function with scalar locals plus one log call, the web change is page-only, and the JSON adds at most about 40 B to a document that has 256 B of margin at the real worst case (checked by the host test).
 
 ## Not verified
 - Profile indices 18 to 23 (built-ins) were not run; the matrix substitutes 5 profiles of the available 0 to 17.

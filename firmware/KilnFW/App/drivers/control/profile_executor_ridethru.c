@@ -60,7 +60,8 @@ void ridethru_zone_reset(zone_runtime_t *z)
     z->rt_ratio = 1.0f;
     z->rt_ratio_sp_c = NAN;
     z->rt_ratio_nb = -1;
-    z->ts_acc_s = 0.0f; /* tcstep: the notice is per firing */
+    z->ts_n = 0; /* tcstep: the notice is per firing */
+    z->ts_contig = false;
     z->ts_prev_c = NAN;
     z->ts_slope_c = z->ts_base_c = z->ts_d1_c = z->ts_move_c = z->ts_dmv_c = 0.0f;
     z->ts_step_c = 0;
@@ -292,16 +293,40 @@ RT_NOINLINE void ridethru_tc_hold_tick(void)
 #define TS_CONFIRM_N 7u   /* the jump sample is k = 1; confirmed at k = 7, 60 s later */
 #define TS_SUPPRESS_N 60u
 #define TS_SLOPE_MAX_C 3.0f
-/* M2: a lid or door event moves EVERY zone; a real thermocouple step moves one. True when another valid running zone moved TS_PEER_C or more the same way over this
- * sample. A peer earlier in the zone loop has already sampled this tick (its ts_dmv_c is this tick's move, 0 if it did not sample); a peer later has not, so its
- * move is judged from its raw reading against its ts_prev_c. A zone that is latched, held, in ride-through, invalid or not running is no evidence. */
+/* One shared 10 s sample clock (s_exec, PSRAM): every zone samples on the same executor tick, so the zones' moves are over the same interval. Called once per tick
+ * in the control block, before the zone loop. A held zone skips a sample (it keeps its pre-hold ts_prev_c); an invalid or ride-through zone resets as before. */
+void tcstep_clock(float dt_s)
+{
+    s_exec.ts_due = false;
+    if (s_exec.state != PROFILE_EXEC_RUNNING || s_exec.at_run || !isfinite(dt_s)) {
+        s_exec.ts_clock_s = 0.0f;
+        return;
+    }
+    s_exec.ts_clock_s += dt_s;
+    if (s_exec.ts_clock_s < TS_SAMPLE_S) return;
+    s_exec.ts_clock_s = s_exec.ts_clock_s > 3.0f * TS_SAMPLE_S ? 0.0f : s_exec.ts_clock_s - TS_SAMPLE_S;
+    s_exec.ts_n++;
+    s_exec.ts_due = true;
+}
+
+/* M2: a lid or door event moves EVERY zone; a real thermocouple step affects one. True when another counted zone moved TS_PEER_C or more the same way (sign of mv) over this
+ * shared sample. A counted peer is active, not faulted (its tick has stopped), not in ride-through, not held, not latched, with a valid reading now and a live sampling.
+ * A peer earlier in the zone loop has already taken this sample (its ts_dmv_c, over exactly one interval: ts_contig); a later one has not, so its move is its raw reading
+ * minus its sample of the previous shared tick (it must have taken that one). */
 #define TS_PEER_C 10.0f
 RT_NOINLINE static bool tcstep_peer_moved(uint8_t zi, float mv, const float *raw_c, const bool *ok)
 {
     for (uint8_t p = 0; p < MAX31856_CHANNEL_COUNT && p < 8u; p++) {
         const zone_runtime_t *q = &s_exec.zones[p];
-        if (p == zi || !q->active || q->rt_active || q->tc_held || q->ts_state == 3u || !ok[p] || !isfinite(raw_c[p])) continue;
-        const float m = p < zi ? q->ts_dmv_c : (isfinite(q->ts_prev_c) ? raw_c[p] - q->ts_prev_c : 0.0f);
+        if (p == zi || !q->active || q->faulted || q->rt_active || q->tc_held || q->ts_state == 3u || !ok[p] || !isfinite(raw_c[p]) || !isfinite(q->ts_prev_c)) continue;
+        float m;
+        if (p < zi) {
+            if (q->ts_n != s_exec.ts_n || !q->ts_contig) continue;
+            m = q->ts_dmv_c;
+        } else {
+            if (q->ts_n != (uint16_t)(s_exec.ts_n - 1u)) continue;
+            m = raw_c[p] - q->ts_prev_c;
+        }
         if (fabsf(m) >= TS_PEER_C && ((m > 0.0f) == (mv > 0.0f))) return true;
     }
     return false;
@@ -313,19 +338,22 @@ RT_NOINLINE void tcstep_tick(uint8_t zi, const float *raw_c, const bool *sensor_
     const float v = raw_c[zi];
     const bool ok = sensor_ok[zi];
     if (z->ts_state == 3u) return;
-    if (z->active && z->tc_held && s_exec.state == PROFILE_EXEC_RUNNING && !z->rt_active) return; /* a held reading (the 15 s dropout hold) is not a reading: the sampling waits, and the first fresh reading is compared with the last one before the hold */
+    if (z->active && z->tc_held && s_exec.state == PROFILE_EXEC_RUNNING && !z->rt_active) return; /* a held reading (the 15 s dropout hold) is not a reading: the sample is skipped, and the first fresh reading is compared with the last one before the hold */
     if (s_exec.state != PROFILE_EXEC_RUNNING || s_exec.at_run || !z->active || z->rt_active || !ok || !isfinite(v) || !isfinite(dt_s)) {
-        z->ts_acc_s = 0.0f;
         z->ts_prev_c = NAN;
-        z->ts_state = 0u;
+        z->ts_state = 4u; /* priming: the first shared sample after a gap is skipped (the reading may still be settling, e.g. a ride-through exit on the tick the spike ends), the second records the level */
+        z->ts_contig = false;
         z->ts_move_c = z->ts_slope_c = z->ts_dmv_c = 0.0f; /* L2: no stale trend survives an invalid / ride-through / recovery gap */
         return;
     }
-    z->ts_acc_s += dt_s;
-    z->ts_dmv_c = 0.0f;
-    if (z->ts_acc_s < TS_SAMPLE_S) return;
-    z->ts_acc_s = z->ts_acc_s > 3.0f * TS_SAMPLE_S ? 0.0f : z->ts_acc_s - TS_SAMPLE_S;
+    if (!s_exec.ts_due) return;
+    if (z->ts_state == 4u) {
+        z->ts_state = 0u;
+        return;
+    }
     const float prev = z->ts_prev_c;
+    z->ts_contig = isfinite(prev) && z->ts_n == (uint16_t)(s_exec.ts_n - 1u);
+    z->ts_n = s_exec.ts_n;
     z->ts_prev_c = v;
     z->ts_dmv_c = isfinite(prev) ? v - prev : 0.0f;
     if (z->ts_state == 0u) {
@@ -353,7 +381,7 @@ RT_NOINLINE void tcstep_tick(uint8_t zi, const float *raw_c, const bool *sensor_
     const float d = v - (z->ts_base_c + z->ts_slope_c * (float)z->ts_k);
     if (z->ts_state == 1u) {
         const float m = fabsf(d), m1 = fabsf(z->ts_d1_c);
-        if (((d > 0.0f) == (z->ts_d1_c > 0.0f)) && m >= TS_KEEP_C && m >= 0.5f * m1 && m <= 1.5f * m1) {
+        if (((d > 0.0f) == (z->ts_d1_c > 0.0f)) && m >= TS_KEEP_C && m >= 0.5f * m1 && m <= 1.5f * m1 && !tcstep_peer_moved(zi, z->ts_d1_c, raw_c, sensor_ok)) { /* the confirm window re-checks the peers: a lid fall that straddles two samples */
             if (z->ts_k >= TS_CONFIRM_N) {
                 const float r = d > 999.0f ? 999.0f : (d < -999.0f ? -999.0f : d);
                 z->ts_step_c = (int16_t)(r >= 0.0f ? r + 0.5f : r - 0.5f);

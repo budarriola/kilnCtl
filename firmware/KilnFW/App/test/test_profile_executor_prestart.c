@@ -12657,6 +12657,7 @@ static void ts_tick(uint8_t zi, float v, bool ok) /* one second of one zone; the
     for (int i = 0; i < MAX31856_CHANNEL_COUNT; i++) { raw[i] = NAN; oks[i] = false; }
     raw[zi] = v;
     oks[zi] = ok;
+    tcstep_clock(1.0f);
     tcstep_tick(zi, raw, oks, 1.0f);
 }
 
@@ -12665,12 +12666,18 @@ static void ts_feed(uint8_t zi, int secs, float v)
     for (int i = 0; i < secs; i++) ts_tick(zi, v, true);
 }
 
-static void ts_feed3(int secs, float v0, float v1, float v2) /* all three zones, in the executor's order, one second per round */
+static void ts_feed3(int secs, float v0, float v1, float v2) /* all active zones, in the executor's order, one second per round, ONE shared clock tick per round; a faulted zone's tick is skipped (its reading is still valid) */
 {
     const float raw[MAX31856_CHANNEL_COUNT] = {v0, v1, v2};
-    const bool oks[MAX31856_CHANNEL_COUNT] = {true, true, true};
-    for (int i = 0; i < secs; i++)
-        for (uint8_t zi = 0; zi < 3; zi++) tcstep_tick(zi, raw, oks, 1.0f);
+    bool oks[MAX31856_CHANNEL_COUNT];
+    for (int i = 0; i < MAX31856_CHANNEL_COUNT; i++) oks[i] = s_exec.zones[i].active;
+    for (int i = 0; i < secs; i++) {
+        tcstep_clock(1.0f);
+        for (uint8_t zi = 0; zi < 3; zi++) {
+            if (!s_exec.zones[zi].active || s_exec.zones[zi].faulted) continue;
+            tcstep_tick(zi, raw, oks, 1.0f);
+        }
+    }
 }
 
 static void ts_prime(void)
@@ -12678,6 +12685,7 @@ static void ts_prime(void)
     rt_setup_three_zones();
     for (uint8_t zi = 0; zi < 3; zi++) { s_exec.zones[zi].actual_valid = true; s_exec.zones[zi].tc_held = false; }
     s_exec.at_run = false;
+    s_exec.ts_clock_s = 0.0f; s_exec.ts_n = 0; s_exec.ts_due = false;
 }
 
 static void test_tcstep_notice(void)
@@ -12786,7 +12794,7 @@ static void test_tcstep_notice(void)
     ts_feed(0, 120, 600.0f);
     ts_feed(0, 10, 618.0f);
     for (int i = 0; i < 20; i++) ts_tick(0, NAN, false);
-    ts_feed(0, 10, 618.0f);
+    ts_feed(0, 20, 618.0f); /* the first sample after a gap only primes, the second records the level */
     ts_feed(0, 110, 560.0f);
     TEST_CHECK(s_exec.zones[0].ts_step_c <= -54 && s_exec.zones[0].ts_step_c >= -62, "L2: a step right after an invalid gap that followed a 18 C move still latches (the stale move is cleared)");
     /* L1: a suppress state that ends by TIMEOUT while the reading is still falling keeps the real last move: the next 30 C sample is part of the fall, not a clean step */
@@ -12812,10 +12820,42 @@ static void test_tcstep_notice(void)
     ts_feed3(120, 600.0f, 600.0f, 600.0f);
     ts_feed3(120, 595.0f, 540.0f, 595.0f);
     TEST_CHECK(s_exec.zones[1].ts_step_c <= -58 && s_exec.zones[1].ts_step_c >= -62, "one zone's step while the peers move 5 C still latches (below the 10 C lid threshold)");
+    /* MED-1: a zone that tripped under continue_on_zone_trip keeps a valid, here drifting, reading but its tick has stopped: it is no evidence for the lid test */
     ts_prime();
     ts_feed3(120, 600.0f, 600.0f, 600.0f);
-    ts_feed3(120, 600.0f, 600.0f, 540.0f);
-    TEST_CHECK(s_exec.zones[2].ts_step_c <= -58 && s_exec.zones[2].ts_step_c >= -62, "the step on the LAST zone of the loop latches too (earlier peers steady)");
+    s_exec.zones[1].faulted = true;
+    for (int i = 0; i < 12; i++) ts_feed3(10, 600.0f, 600.0f - 12.0f * (float)i, 600.0f);
+    ts_feed3(120, 600.0f, 480.0f, 540.0f);
+    TEST_CHECK(s_exec.zones[2].ts_step_c <= -58 && s_exec.zones[2].ts_step_c >= -62, "MED-1: a faulted peer with a drifting reading does not suppress a real step on another zone");
+    s_exec.zones[1].faulted = false;
+    /* MED-2: one shared sample clock. A 15 s dropout hold on zone 0 earlier, then every zone falls 30 C and stays: no notice on any zone, for 3 and for 2 zones */
+    for (int nz = 3; nz >= 2; nz--) {
+        ts_prime();
+        s_exec.zones[2].active = nz == 3;
+        ts_feed3(105, 600.0f, 600.0f, 600.0f);
+        s_exec.zones[0].tc_held = true;
+        ts_feed3(15, 600.0f, 600.0f, 600.0f);
+        s_exec.zones[0].tc_held = false;
+        ts_feed3(125, 600.0f, 600.0f, 600.0f);
+        ts_feed3(200, 570.0f, 570.0f, 570.0f);
+        TEST_CHECK(s_exec.zones[0].ts_step_c == 0 && s_exec.zones[1].ts_step_c == 0 && s_exec.zones[2].ts_step_c == 0, "MED-2: an all-zone 30 C fall that stays after a dropout hold on zone 0 gives no notice (shared sample clock)");
+        s_exec.zones[2].active = true;
+    }
+    /* L-c: a lid fall that straddles two samples (zone 0 -26 while the peers moved -9, then the peers -20) is dropped by the confirm-window re-check */
+    ts_prime();
+    ts_feed3(120, 600.0f, 600.0f, 600.0f);
+    ts_feed3(10, 574.0f, 591.0f, 591.0f);
+    ts_feed3(10, 574.0f, 571.0f, 571.0f);
+    ts_feed3(150, 574.0f, 571.0f, 571.0f);
+    TEST_CHECK(s_exec.zones[0].ts_step_c == 0 && s_exec.zones[1].ts_step_c == 0 && s_exec.zones[2].ts_step_c == 0, "L-c: a lid fall straddling two samples latches no notice");
+    /* a real one-zone step right after a peer's dropout hold still latches */
+    ts_prime();
+    ts_feed3(120, 600.0f, 600.0f, 600.0f);
+    s_exec.zones[0].tc_held = true;
+    ts_feed3(15, 600.0f, 600.0f, 600.0f);
+    s_exec.zones[0].tc_held = false;
+    ts_feed3(120, 600.0f, 540.0f, 600.0f);
+    TEST_CHECK(s_exec.zones[1].ts_step_c <= -58 && s_exec.zones[1].ts_step_c >= -62, "a one-zone step right after a peer's dropout hold still latches");
     /* the 15 s dropout hold bridges the start of a step: the held seconds only pause the sampling, the first fresh reading is compared with the last one before the hold */
     ts_prime();
     ts_feed(0, 120, 600.0f);
@@ -12856,6 +12896,8 @@ static void test_tcstep_wiring(void)
         "for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) tcs_any = tcs_any || st->tc_step_c[zi] != 0;",
         "for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) o = json_append_clamped(json, cap, o, \"%s%d\", zi ? \",\" : \"\", (int)st->tc_step_c[zi]);",
     };
+    /* the sampling state (previous sample, move, state, shared clock, serials) is read and written only by tcstep_* and the resets in profile_executor_ridethru.c and the resume restart in profile_executor_status.c */
+    static const char *const state_names[] = {"ts_dmv_c", "ts_prev_c", "ts_state", "ts_clock_s", "->ts_n", ".ts_n", "ts_due", "ts_contig"};
     static const char *const files[] = {
         "control/profile_executor.c", "control/profile_executor_run.c", "control/profile_executor_start.c", "control/profile_executor_status.c",
         "control/profile_executor_pid_tick.c", "control/profile_executor_relay_io.c", "control/profile_executor_feedforward.c",
@@ -12889,6 +12931,9 @@ static void test_tcstep_wiring(void)
             buf[len] = '\0';
             bool names_it = false;
             for (size_t n = 0; n < sizeof names / sizeof names[0]; n++) if (strstr(buf, names[n])) names_it = true;
+            if (!strstr(files[f], "profile_executor_ridethru.c") && !strstr(files[f], "profile_executor_status.c")) {
+                for (size_t n = 0; n < sizeof state_names / sizeof state_names[0]; n++) if (strstr(buf, state_names[n])) { bad = true; printf("  tcstep sampling state used outside the ridethru file and the resume restart in %s: %s\n", files[f], buf); }
+            }
             if (names_it) {
                 bool ok = false;
                 char *tb = buf;

@@ -88,6 +88,7 @@ assert(vm.runInContext('noModelBodyHtml([])', ctx) === '', 'no zones: no text');
 // the Start button shows the popup for the warning alone and still proceeds (a warning, not a refusal)
 const handler = slice("document.getElementById('runBtn').addEventListener('click'", '// 2026-09-01 (owner:');
 assert(handler.indexOf('openFeasStartPopup(startName, summary, function () { proceedToStart(id, startName); }, noModel)') > 0 && handler.indexOf('summary || noModel') > 0, 'the Start handler opens the confirm popup for the warning alone and passes proceedToStart');
+assert(handler.indexOf('computeNoModelZones(zonesCache.zones || [], data, zonesCache.thermo_count)') > 0, 'the Start handler passes the thermocouple count (zonesCache.thermo_count) to computeNoModelZones');
 // the autotune start path never goes through the Start button handler
 assert(SRC.split('computeNoModelZones(').length === 3, 'computeNoModelZones is used only by its definition and the Start handler (autotune starts never show it)');
 

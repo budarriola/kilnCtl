@@ -529,7 +529,7 @@ bool profile_executor_resume(void)
              * last state through a pause (profile_executor.c), so they are deliberately not reset here. */
             z->rt_recover_s = 0.0f; /* decision 71: the recovery debounce restarts after a pause */
             /* tcstep: no sample was taken while PAUSED and the kiln cooled; the first sample after resume must not be compared with the pre-pause one. A latched notice is kept. */
-            z->ts_acc_s = 0.0f;
+            z->ts_contig = false;
             z->ts_prev_c = NAN;
             z->ts_move_c = z->ts_slope_c = z->ts_dmv_c = 0.0f;
             if (z->ts_state != 3u) z->ts_state = 0u;

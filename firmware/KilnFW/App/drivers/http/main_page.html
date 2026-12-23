@@ -3261,7 +3261,7 @@ function computeNoModelZones(zones, profileData, thermoCount) {
     if (thermoCount !== undefined && zi >= (thermoCount | 0)) continue;
     var z = zones && zones[zi];
     if (!z || (z.zone_type | 0) !== 0) continue;
-    if (!((z.relay_mask | 0) !== 0)) continue;                     // monitor-only: drives no relay                   // on/off zone: no loop
+    if (!((z.relay_mask | 0) !== 0)) continue;                     // monitor-only: drives no relay
     if (z.control_mode !== 2 && z.control_mode !== 3) continue;     // PID / PID_FUZZY only
     if (!(z.pid_kp > 0 || z.pid_ki > 0)) continue;                  // no gains: the start refuses it with its own message
     if (z.model_k_dc > 0 && z.model_tau_s > 0 && z.model_dead_time_s > 0) continue;

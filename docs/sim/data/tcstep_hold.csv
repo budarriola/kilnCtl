@@ -29,7 +29,7 @@ R_0_22000,8,hold,2,-40,step in the peak hold,1,done,17.478,61569,000,z2@61s=-41,
 R_0_33000,15,hold,0,-60,step in the peak hold,1,done,10.652,35382,100,,0,-1,-1,0
 R_0_33000,15,hold,0,60,step in the peak hold,1,done,10.107,35382,000,z0@68s=57,1,68,0,57
 R_0_33000,15,hold,0,-40,step in the peak hold,1,done,10.389,35382,000,z0@68s=-40,1,68,0,-40
-R_0_33000,15,hold,1,-60,step in the peak hold,1,fault,9.957,35240,000,z1@77s=-57,1,77,1,-57
+R_0_33000,15,hold,1,-60,step in the peak hold,1,fault,9.957,35240,000,z1@70s=-58,1,70,1,-58
 R_0_33000,15,hold,1,60,step in the peak hold,1,done,9.926,35240,000,z1@70s=52,1,70,1,52
 R_0_33000,15,hold,1,-40,step in the peak hold,1,done,10.341,35240,000,z1@70s=-38,1,70,1,-38
 R_0_33000,15,hold,2,-60,step in the peak hold,1,done,10.613,35294,001,,0,-1,-1,0
@@ -38,7 +38,7 @@ R_0_33000,15,hold,2,-40,step in the peak hold,1,done,10.345,35294,000,z2@66s=-42
 R_0_33000,6,hold,0,-60,step in the peak hold,1,done,10.706,36540,100,,0,-1,-1,0
 R_0_33000,6,hold,0,60,step in the peak hold,1,done,10.279,36540,000,z0@70s=54,1,70,0,54
 R_0_33000,6,hold,0,-40,step in the peak hold,1,done,10.507,36540,000,z0@70s=-40,1,70,0,-40
-R_0_33000,6,hold,1,-60,step in the peak hold,1,fault,10.274,36385,000,z1@68s=-58,1,68,1,-58
+R_0_33000,6,hold,1,-60,step in the peak hold,1,fault,10.274,36385,000,z1@75s=-57,1,75,1,-57
 R_0_33000,6,hold,1,60,step in the peak hold,1,done,10.112,36385,000,,0,-1,-1,0
 R_0_33000,6,hold,1,-40,step in the peak hold,1,fault,10.328,36385,000,z1@65s=-38,1,65,1,-38
 R_0_33000,6,hold,2,-60,step in the peak hold,1,done,10.671,36493,001,,0,-1,-1,0
@@ -59,7 +59,7 @@ R_1_22000,15,hold,0,-40,step in the peak hold,1,done,9.456,32620,000,z0@70s=-39,
 R_1_22000,15,hold,1,-60,step in the peak hold,1,fault,9.227,32355,000,z1@65s=-46,1,65,1,-46
 R_1_22000,15,hold,1,60,step in the peak hold,1,done,9.386,32355,000,z1@65s=66,1,65,1,66
 R_1_22000,15,hold,1,-40,step in the peak hold,1,done,9.556,32355,000,z1@65s=-26,1,65,1,-26
-R_1_22000,15,hold,2,-60,step in the peak hold,1,fault,9.221,32400,000,z2@72s=-60,1,72,2,-60
+R_1_22000,15,hold,2,-60,step in the peak hold,1,fault,9.221,32400,000,z2@70s=-61,1,70,2,-61
 R_1_22000,15,hold,2,60,step in the peak hold,1,done,9.591,32400,000,z2@70s=45,1,70,2,45
 R_1_22000,15,hold,2,-40,step in the peak hold,1,done,9.426,32400,000,z2@70s=-41,1,70,2,-41
 R_1_22000,6,hold,0,-60,step in the peak hold,1,done,8.358,28424,100,,0,-1,-1,0
@@ -83,7 +83,7 @@ R_1_22000,8,hold,2,-40,step in the peak hold,1,fault,17.29,61446,000,z2@64s=-41,
 R_1_33000,15,hold,0,-60,step in the peak hold,1,done,10.125,33889,100,,0,-1,-1,0
 R_1_33000,15,hold,0,60,step in the peak hold,1,done,9.693,33889,000,z0@61s=58,1,61,0,58
 R_1_33000,15,hold,0,-40,step in the peak hold,1,fault,9.639,33889,000,z0@61s=-39,1,61,0,-39
-R_1_33000,15,hold,1,-60,step in the peak hold,1,fault,9.597,33736,000,z1@78s=-45,1,78,1,-45
+R_1_33000,15,hold,1,-60,step in the peak hold,1,fault,9.597,33736,000,z1@84s=-44,1,84,1,-44
 R_1_33000,15,hold,1,60,step in the peak hold,1,done,9.528,33736,000,z1@64s=67,1,64,1,67
 R_1_33000,15,hold,1,-40,step in the peak hold,1,done,9.801,33736,000,z1@64s=-28,1,64,1,-28
 R_1_33000,15,hold,2,-60,step in the peak hold,1,done,9.986,33781,001,,0,-1,-1,0
@@ -92,7 +92,7 @@ R_1_33000,15,hold,2,-40,step in the peak hold,1,done,9.841,33781,000,z2@69s=-39,
 R_1_33000,6,hold,0,-60,step in the peak hold,1,done,10.196,35022,100,,0,-1,-1,0
 R_1_33000,6,hold,0,60,step in the peak hold,1,done,9.859,35022,000,z0@68s=59,1,68,0,59
 R_1_33000,6,hold,0,-40,step in the peak hold,1,fault,9.959,35022,000,z0@68s=-38,1,68,0,-38
-R_1_33000,6,hold,1,-60,step in the peak hold,1,fault,9.928,34877,000,z1@77s=-46,1,77,1,-46
+R_1_33000,6,hold,1,-60,step in the peak hold,1,fault,9.928,34877,000,z1@83s=-45,1,83,1,-45
 R_1_33000,6,hold,1,60,step in the peak hold,1,done,9.691,34877,000,,0,-1,-1,0
 R_1_33000,6,hold,1,-40,step in the peak hold,1,done,9.999,34877,000,z1@63s=-28,1,63,1,-28
 R_1_33000,6,hold,2,-60,step in the peak hold,1,done,10.112,34923,001,,0,-1,-1,0
@@ -125,7 +125,7 @@ R_2_22000,6,hold,1,-40,step in the peak hold,1,fault,8.676,30452,000,z1@68s=-43,
 R_2_22000,6,hold,2,-60,step in the peak hold,1,fault,8.876,31354,000,z2@66s=-61,1,66,2,-61
 R_2_22000,6,hold,2,60,step in the peak hold,1,done,8.885,31354,000,z2@66s=58,1,66,2,58
 R_2_22000,6,hold,2,-40,step in the peak hold,1,fault,8.876,31354,000,z2@66s=-41,1,66,2,-41
-R_2_22000,8,hold,0,-60,step in the peak hold,1,fault,17.599,62755,000,z0@67s=-60,1,67,0,-60
+R_2_22000,8,hold,0,-60,step in the peak hold,1,fault,17.599,62755,000,z0@65s=-60,1,65,0,-60
 R_2_22000,8,hold,0,60,step in the peak hold,1,fault,17.432,62755,000,,0,-1,-1,0
 R_2_22000,8,hold,0,-40,step in the peak hold,1,fault,17.599,62755,000,z0@65s=-40,1,65,0,-40
 R_2_22000,8,hold,1,-60,step in the peak hold,1,fault,17.493,62374,000,z1@66s=-63,1,66,1,-63
