@@ -294,3 +294,31 @@ Every other limit is far from tripping: CT seconds at least 1.74 x bar (445 vs 2
 1. Widen the peer corroboration from "some peer within 35 C" to "some peer within about 50 C, or the zone lies between its two valid peers' readings". A zone between a lagging and a leading peer is by construction not the lone outlier the rule exists to catch. Weakens: a lone slipped or frozen thermocouple reading 35 to 50 C low while the element runs (G-T / lone low reading class, small magnitude), and a weak zone in a spread kiln (the weak-zone rows at 0.5 to 0.75 power) would also be relieved for a larger lag. Needs the faults grid rerun (pulled, slide, stuck, weak) before use.
 2. For zones with proven element current (the CT seconds condition already met), judge the window by its fitted rise (slope x minutes, same 1.5 C bar) instead of the two end samples, as the G1NOCT candidate 1 does for zones without a sensor; here it would be +8.3 C against 1.5 C, no trip. Weakens: a reading that ripples upward while the true kiln stalls (a slow slide up, a TC being pulled in a rising direction), and any sample-noise robustness the two-sample test gave; part B showed this fit does not separate ripple from stall without a sensor, with a sensor it is untested here.
 Not run: the faults grid (g1noct_faults*.sh) with either candidate; nominal and fast plants in this neighbourhood; RX_NOCT cells (the earlier section 10 covers them); a build of the study patches on target; the full host tier.
+
+## 12. G1PEER: peer condition for a zone between a laggard and a leader, 2026-12-23
+Base: section 11 (dev 21f9791be). Study build: `g1peer_study.patch` (env switch `G1PEER` = 0 dev, 1 "Between", 2 "Wider"; not firmware). Runner `g1peer_all.sh` (grid `g1noct_grid.sh`, matrix `g1slow_matrix.sh`, faults `g1noct_faults.sh`, `g1noct_faults2.sh`, new `g1peer_mid.sh`), comparison `g1peer_diff.py`; all CSVs and the diff in `docs/sim/data/g1peer/` (`_0` dev, `_1` Between, `_2` Wider). Current sensors present.
+Candidate A "Between": the peer condition also passes when the reading lies between (inclusive) the readings of two valid, non-exempt, non-ride-through peers and the nearer is within 50 C; the 35 C rule is unchanged for every other case. Candidate B "Wider": the limit 35 C -> 50 C.
+
+### Healthy (sensors on; 144 grid cells = 4 plants x 6 kp x 6 Ti, 48 matrix rows)
+| | grid guard 1 trips | grid cells changed | matrix guard 1 / rows changed |
+|---|---|---|---|
+| dev | 1 (slow x1.5 kp 0.025 Ti 1800, 7.411 h) | | 0 / |
+| A Between | 0 | 1 (that cell: 10.225 h, cones -1.00 / -0.56 / -0.92, no trip) | 0 / 0 |
+| B Wider | 0 | 1 (the same cell, same result) | 0 / 0 |
+The RX_NOCT half of the grid (not part of this question) is identical for dev, A and B: 25 guard 1 trips in each, no row moves.
+
+### Faults (28 rows `g1noct_faults.sh`: dead, k4, frozen, detached, weld, weak, tcstep at 600 / 1000 C, v0 / v2; 48 rows `g1noct_faults2.sh`: nstuck, slide, pulled on Top and Bottom; 24 new rows `g1peer_mid.sh`: nstuck, slide, pulled on the MIDDLE zone with the Top element at 0.6 of its power)
+| set | A: rows differing from dev | B: rows differing from dev |
+|---|---|---|
+| faults (28) | 0 | 1 |
+| faults2 (48) | 0 | 0 |
+| middle zone, weak Top (24) | 0 | 0 |
+B's one row: v2 weak element at 600 C (RX_FAULT_FRAC 0.5): guard 1 at 48041 s (injected 13804 s, delay 34237 s) becomes guard 4 at 48662 s (delay 34858 s), +621 s (more than one 600 s window), true peak 889 / 893 / 845 -> 912 / 916 / 848 (+23 C bottom, +23 C middle). That is a finding against B; no tuning attempted.
+Every detection second, guard and true peak of A equals dev in all 100 fault rows. Caveat on the middle-zone rows: with the Top element at 0.6 the run is often ended by guard 4 on the weak Top (dev too) or the fault is caught before the relief matters (pulled, guard 1 at 1.4 ks, reading under the 600 C gate), so these rows do not show the relief being exercised on the faulted middle zone; the unit tests cover the logic directly (below). Not measured: a middle-zone fault in a spread kiln that the weak Top does not pre-empt.
+
+### Decision and build
+A removes the false trip (0 of 144 cells, 0 of 48 rows) and no fault row moves. B removes it too but delays one weak-element row by 621 s and changes its guard. A built.
+Firmware: `g1ct_between()` (noinline static leaf, no new state) called from `g1ct_relief` after the 35 C loop; the G-T, G-F, G-P gates, the current evidence and the peer validity flags all still apply first; `THERMAL_GUARD_G1CT_BETWEEN_PEER_C` 50. Fail closed: an invalid, exempt or ride-through peer (peer_ok false / on-off) is skipped; with fewer than two usable peers lo == hi so only an exact match passes, which the 35 C rule already covers. Tests: 11 new checks in `test_g1ct` (window relieved, 50 C boundary, below both, above both, on/off, invalid, single peer, G-P still applies, no current).
+Residual risk: a lone thermocouple that reads low while the element runs is relieved when both peers straddle it more than 35 but at most 50 C away (previously tripped); that zone sits between two peers, one at or below and one at or above its reading, the nearer within 50 C, and guard 4 and the Pico are unchanged.
+Budget (target build of this worktree, OK; recovery partition overflow warning as usual): `.dram0.data` 24866 B and `.dram0.bss` 63936 B (unchanged); app image 3755776 B (10 pct free). Xtensa frames: `g1ct_between` 32 B, `g1ct_relief` 48 B, `g1ct_not_falling` 48 B, `thermal_guard_tick` 144 B, `guard3_fill_input` 48 B; `g1ct_relief` calls `g1ct_between` and `g1ct_not_falling` as siblings, so the deepest path is the same 48 B leaf as before and the 3440 B executor figure stands (derived from the frames; the dev ELF frame of `g1ct_relief` was not compared). Host tier 127 / 127 passed, selfcheck brtf6slow 10.043 h cone -0.40 / -0.47 / -0.37. Negtest of the new checks (9 mutations CAUGHT: no call, no low bound, no high bound, no distance limit, limit 80, limit 40, peer_ok ignored, on/off counted, self counted; one MISSED: peer count >= 1 instead of >= 2, an equivalent mutant because with fewer than two peers lo == hi and an exact match is already inside 35 C, so the count was removed).
+Not run: middle-zone faults not pre-empted by the weak Top; nominal and fast plants with a weak Top; a bench run.
