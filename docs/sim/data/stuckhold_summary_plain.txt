@@ -1,0 +1,140 @@
+E0_gate_only
+  must-fire stuck      hits 64/72  delay s median   890 max  4490 | true over plan at detection C median  +21 max  +51
+  must-fire stuckdelay hits 36/36  delay s median   735 max  3480 | true over plan at detection C median  +19 max  +51
+  not-fire  matrix     rows hit   2/48
+  not-fire  grid       rows hit   0/9
+  not-fire  weak       rows hit   9/108
+  not-fire  weakother  rows hit   2/48
+  not-fire  drop       rows hit   2/64
+  not-fire  stuckclean rows hit   1/8
+  not-fire  weakhold   rows hit  76/144
+E0n_gate_nobackoff
+  must-fire stuck      hits 59/72  delay s median  1140 max  5280 | true over plan at detection C median  +24 max  +68
+  must-fire stuckdelay hits 34/36  delay s median   740 max  3480 | true over plan at detection C median  +22 max  +51
+  not-fire  matrix     rows hit   2/48
+  not-fire  grid       rows hit   0/9
+  not-fire  weak       rows hit   0/108
+  not-fire  weakother  rows hit   0/48
+  not-fire  drop       rows hit   0/64
+  not-fire  stuckclean rows hit   1/8
+  not-fire  weakhold   rows hit  49/144
+X1_peers_vs_hold_start_0.00
+  must-fire stuck      hits 56/72  delay s median   895 max  6860 | true over plan at detection C median  +24 max  +57
+  must-fire stuckdelay hits 33/36  delay s median   740 max  2290 | true over plan at detection C median  +22 max  +51
+  not-fire  matrix     rows hit   1/48
+  not-fire  grid       rows hit   0/9
+  not-fire  weak       rows hit   0/108
+  not-fire  weakother  rows hit   0/48
+  not-fire  drop       rows hit   0/64
+  not-fire  stuckclean rows hit   1/8
+  not-fire  weakhold   rows hit  75/144
+X1_peers_vs_hold_start_0.02
+  must-fire stuck      hits 48/72  delay s median  1210 max  4810 | true over plan at detection C median  +29 max  +92
+  must-fire stuckdelay hits 28/36  delay s median   690 max  1650 | true over plan at detection C median  +23 max  +51
+  not-fire  matrix     rows hit   0/48
+  not-fire  grid       rows hit   0/9
+  not-fire  weak       rows hit   0/108
+  not-fire  weakother  rows hit   0/48
+  not-fire  drop       rows hit   0/64
+  not-fire  stuckclean rows hit   0/8
+  not-fire  weakhold   rows hit  67/144
+X1n_nobackoff_0.00
+  must-fire stuck      hits 54/72  delay s median   910 max  6860 | true over plan at detection C median  +24 max  +72
+  must-fire stuckdelay hits 32/36  delay s median   735 max  3050 | true over plan at detection C median  +22 max  +51
+  not-fire  matrix     rows hit   1/48
+  not-fire  grid       rows hit   0/9
+  not-fire  weak       rows hit   0/108
+  not-fire  weakother  rows hit   0/48
+  not-fire  drop       rows hit   0/64
+  not-fire  stuckclean rows hit   1/8
+  not-fire  weakhold   rows hit  46/144
+X1n_nobackoff_0.02
+  must-fire stuck      hits 47/72  delay s median  1140 max  4810 | true over plan at detection C median  +29 max  +92
+  must-fire stuckdelay hits 27/36  delay s median   690 max  1590 | true over plan at detection C median  +23 max  +51
+  not-fire  matrix     rows hit   0/48
+  not-fire  grid       rows hit   0/9
+  not-fire  weak       rows hit   0/108
+  not-fire  weakother  rows hit   0/48
+  not-fire  drop       rows hit   0/64
+  not-fire  stuckclean rows hit   0/8
+  not-fire  weakhold   rows hit  40/144
+X2_peers_vs_prev_window_0.02
+  must-fire stuck      hits 58/72  delay s median   890 max  5550 | true over plan at detection C median  +23 max  +51
+  must-fire stuckdelay hits 16/36  delay s median   740 max  1400 | true over plan at detection C median  +11 max  +56
+  not-fire  matrix     rows hit   0/48
+  not-fire  grid       rows hit   0/9
+  not-fire  weak       rows hit   9/108
+  not-fire  weakother  rows hit   2/48
+  not-fire  drop       rows hit   1/64
+  not-fire  stuckclean rows hit   0/8
+  not-fire  weakhold   rows hit  59/144
+X3_peers_below_model_0.00
+  must-fire stuck      hits  0/72
+  must-fire stuckdelay hits  0/36
+  not-fire  matrix     rows hit   0/48
+  not-fire  grid       rows hit   0/9
+  not-fire  weak       rows hit   9/108
+  not-fire  weakother  rows hit   2/48
+  not-fire  drop       rows hit   1/64
+  not-fire  stuckclean rows hit   0/8
+  not-fire  weakhold   rows hit  25/144
+X4_peers_since_windup_0.01
+  must-fire stuck      hits  4/72  delay s median  1490 max  3680 | true over plan at detection C median  +27 max  +31
+  must-fire stuckdelay hits 26/36  delay s median   930 max  3720 | true over plan at detection C median  +36 max  +51
+  not-fire  matrix     rows hit   0/48
+  not-fire  grid       rows hit   0/9
+  not-fire  weak       rows hit   0/108
+  not-fire  weakother  rows hit   0/48
+  not-fire  drop       rows hit   1/64
+  not-fire  stuckclean rows hit   0/8
+  not-fire  weakhold   rows hit   6/144
+X4_peers_since_windup_0.02
+  must-fire stuck      hits  4/72  delay s median  1490 max  3740 | true over plan at detection C median  +27 max  +31
+  must-fire stuckdelay hits 15/36  delay s median  1620 max  3190 | true over plan at detection C median  +52 max  +70
+  not-fire  matrix     rows hit   0/48
+  not-fire  grid       rows hit   0/9
+  not-fire  weak       rows hit   0/108
+  not-fire  weakother  rows hit   0/48
+  not-fire  drop       rows hit   0/64
+  not-fire  stuckclean rows hit   0/8
+  not-fire  weakhold   rows hit   6/144
+X4n_nobackoff_0.00
+  must-fire stuck      hits  5/72  delay s median  1490 max  4490 | true over plan at detection C median  +24 max  +31
+  must-fire stuckdelay hits 27/36  delay s median   740 max  3480 | true over plan at detection C median  +23 max  +51
+  not-fire  matrix     rows hit   0/48
+  not-fire  grid       rows hit   0/9
+  not-fire  weak       rows hit   0/108
+  not-fire  weakother  rows hit   0/48
+  not-fire  drop       rows hit   0/64
+  not-fire  stuckclean rows hit   1/8
+  not-fire  weakhold   rows hit   8/144
+X4n_nobackoff_0.01
+  must-fire stuck      hits  4/72  delay s median  1490 max  4850 | true over plan at detection C median  +27 max  +31
+  must-fire stuckdelay hits 24/36  delay s median   925 max  3720 | true over plan at detection C median  +36 max  +51
+  not-fire  matrix     rows hit   0/48
+  not-fire  grid       rows hit   0/9
+  not-fire  weak       rows hit   0/108
+  not-fire  weakother  rows hit   0/48
+  not-fire  drop       rows hit   0/64
+  not-fire  stuckclean rows hit   0/8
+  not-fire  weakhold   rows hit   0/144
+X4n_nobackoff_0.02
+  must-fire stuck      hits  4/72  delay s median  1490 max  5210 | true over plan at detection C median  +27 max  +31
+  must-fire stuckdelay hits 15/36  delay s median  1620 max  3190 | true over plan at detection C median  +52 max  +70
+  not-fire  matrix     rows hit   0/48
+  not-fire  grid       rows hit   0/9
+  not-fire  weak       rows hit   0/108
+  not-fire  weakother  rows hit   0/48
+  not-fire  drop       rows hit   0/64
+  not-fire  stuckclean rows hit   0/8
+  not-fire  weakhold   rows hit   0/144
+X4n_nobackoff_0.03
+  must-fire stuck      hits  4/72  delay s median  1865 max  6100 | true over plan at detection C median  +38 max  +40
+  must-fire stuckdelay hits 10/36  delay s median  1740 max  4460 | true over plan at detection C median  +70 max  +90
+  not-fire  matrix     rows hit   0/48
+  not-fire  grid       rows hit   0/9
+  not-fire  weak       rows hit   0/108
+  not-fire  weakother  rows hit   0/48
+  not-fire  drop       rows hit   0/64
+  not-fire  stuckclean rows hit   0/8
+  not-fire  weakhold   rows hit   0/144

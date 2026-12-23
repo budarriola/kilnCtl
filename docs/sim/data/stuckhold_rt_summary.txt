@@ -1,0 +1,19 @@
+E0_gate_only
+  stuck      hits 64: stuck-zone final cone without response median +2.06 max +7.85 (within +-0.35: 7) | with ride-through from detection median +1.10 min -1.43 max +4.15 (within +-0.35: 5); peak true change median -20 C
+  stuckdelay hits 36: stuck-zone final cone without response median +1.10 max +5.41 (within +-0.35: 7) | with ride-through from detection median +0.66 min -0.80 max +1.23 (within +-0.35: 7); peak true change median -15 C
+  false positive set matrix     rows   2: cone change of the hit zone with ride-through (rt - base) median -0.02 min -0.03 max -0.02; rows with a trip only after the response: 0
+  false positive set weak       rows   9: cone change of the hit zone with ride-through (rt - base) median +1.48 min -2.11 max +2.45; rows with a trip only after the response: 0
+  false positive set weakother  rows   2: cone change of the hit zone with ride-through (rt - base) median +2.87 min +2.39 max +3.34; rows with a trip only after the response: 0
+  false positive set drop       rows   2: cone change of the hit zone with ride-through (rt - base) median +0.09 min +0.06 max +0.12; rows with a trip only after the response: 0
+  false positive set stuckclean rows   2: cone change of the hit zone with ride-through (rt - base) median -0.07 min -0.09 max -0.05; rows with a trip only after the response: 0
+  false positive set weakhold   rows  91: cone change of the hit zone with ride-through (rt - base) median +0.00 min -1.11 max +0.51; rows with a trip only after the response: 0
+X1_peers_vs_hold_start_0.02
+  stuck      hits 48: stuck-zone final cone without response median +2.59 max +7.85 (within +-0.35: 4) | with ride-through from detection median +1.43 min -1.00 max +6.41 (within +-0.35: 1); peak true change median -20 C
+  stuckdelay hits 28: stuck-zone final cone without response median +1.31 max +5.41 (within +-0.35: 6) | with ride-through from detection median +0.72 min -0.11 max +1.23 (within +-0.35: 7); peak true change median -16 C
+  false positive set weakhold   rows  72: cone change of the hit zone with ride-through (rt - base) median +0.01 min -0.98 max +0.51; rows with a trip only after the response: 0
+X4n_nobackoff_0.01
+  stuck      hits  4: stuck-zone final cone without response median +1.95 max +3.47 (within +-0.35: 0) | with ride-through from detection median +1.02 min -0.80 max +1.56 (within +-0.35: 0); peak true change median -24 C
+  stuckdelay hits 24: stuck-zone final cone without response median +1.51 max +5.41 (within +-0.35: 3) | with ride-through from detection median +0.94 min -0.39 max +1.23 (within +-0.35: 4); peak true change median -18 C
+X4n_nobackoff_0.02
+  stuck      hits  4: stuck-zone final cone without response median +1.95 max +3.47 (within +-0.35: 0) | with ride-through from detection median +1.02 min -0.75 max +1.56 (within +-0.35: 0); peak true change median -24 C
+  stuckdelay hits 15: stuck-zone final cone without response median +2.01 max +5.41 (within +-0.35: 0) | with ride-through from detection median +0.99 min +0.28 max +2.95 (within +-0.35: 1); peak true change median -16 C
