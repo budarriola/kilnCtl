@@ -3286,7 +3286,7 @@ function noModelBodyHtml(list) {
 // measurement, docs/sim/CAPG4_STUDY.md). K(T) and tau(T) are the executor's own (zone_cfg_model_at: loss model scaled, tau with K). A zone without a stored
 // model is skipped (it has its own warning); no stored normal current is used. Advice only: it never blocks the Start button.
 var SLOWKILN_RATE_FRAC = 0.8;
-var SLOWKILN_BUDGET_FRAC = 1.75;
+var SLOWKILN_BUDGET_FRAC = 1.7;
 var SLOWKILN_STEP_C = 5;
 var SLOWKILN_START_C = 20;
 function slowKilnT4(c) { var q = (c + 273.15) * (c + 273.15); return q * q; }
