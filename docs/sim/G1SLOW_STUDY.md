@@ -214,3 +214,41 @@ unchanged, thermal_guard_tick frame 144 B.
 - Target build (build_kilnfw_start, this tree): `check_executor_task_stack_budget` OK, deepest path 3440 B (unchanged, budget not raised); `check_all_task_stack_budgets` OK but INDETERMINATE for all tasks (unresolved indirect calls, lower bounds; autotune_engine 3136 B of 5632 B);
   `.dram0.data` 24866 B (unchanged, limit 25000), `.dram0.bss` 63936 B; `thermal_guard_tick` frame 144 B (the dev frame was not measured); guard3_fill_input and the leaves `g1ct_relief`, `g1ct_tick`, `g1ct_not_falling` 48 B frames.
 - Harness self-check passes unchanged (brtf6slow pin 10.043 h).
+
+## 10. G1NOCT: wider grid and a slope test for zones without a current sensor, 2026-12-23
+Dev tip 21f9791be, `sim_realexec`, RX_MAX_RAMP=1000, RX_MAX_H=24. Data `docs/sim/data/g1noct_*`; runners `g1noct_grid.sh` (new `RX_CTOT` switch for the RX_ROW rows), `g1noct_faults.sh`, `g1noct_faults2.sh`, `g1noct_weak.sh`, `g1slow_matrix.sh`;
+study patch `g1noct_study_modes.patch` (G1WIN printout of every window that would trip, and the G1NOCT candidate switch; not built into firmware).
+
+### Part A: extended healthy grid (4 plants x 6 kp x 6 Ti x current sensors on / RX_NOCT = 288 runs)
+kp 0.01 0.02 0.025 0.03 0.04 0.06 (half to double of 0.02..0.03), Ti 300 600 900 1200 1800 2400 s; plants: slow x1, slow x1.5 (RX_CTOT 33000), nominal, fast (the tube-lag variants 2 / 2 / 0 / 1). `g1noct_grid_dev.csv`.
+| plants, mode | cells | guard 1 trips | other ends |
+|---|---|---|---|
+| slow x1, sensors | 36 | 0 | 1 guard 4 (kp 0.01 Ti 300, 31030 s, an unstable low gain) |
+| slow x1.5, sensors | 36 | 1 (kp 0.025 Ti 1800, 26679 s) | 1 guard 4 (kp 0.01 Ti 600) |
+| nominal / fast, sensors | 72 | 0 | 0 |
+| slow x1, RX_NOCT | 36 | 16 | 1 guard 4 |
+| slow x1.5, RX_NOCT | 36 | 9 | 1 guard 4 |
+| nominal / fast, RX_NOCT | 72 | 0 | 0 |
+Slope of the windows g1ct relieved (24 of 144 sensor cells had one): worst (most negative) **-0.366 C/min** (slow x1, kp 0.025 Ti 600), next -0.355, -0.138, -0.112, -0.09; median of the per-cell worst +0.02, 13 of 24 below +0.05, 4 below -0.1.
+The 9-cell figure (-0.37) is therefore the worst of 144 cells too: margin to -0.5 is 0.13 C/min, the same. **The data supports leaving the gate at -0.5.** (A tighter -0.4 would leave 0.03 C/min and no cell has a window between -0.366 and -0.5, so nothing here supports moving it either way.)
+New finding with sensors on: slow x1.5 kp 0.025 Ti 1800 trips guard 1 (7.411 h, slope of the window +0.83, so not the slope gate): g1ct denied for another reason (CT seconds, peer span or G-P; not traced). Same result on dev, so it is not caused by this study.
+
+### Part B: slope test for zones without a current sensor (measurement only)
+Candidate 1 ("fit"): with no usable CT, guard 1 compares the window's least-squares fitted rise (slope x minutes, min with the lead-compensated form) with the same bar, instead of two single samples. Fails closed to dev if the slope is undefined.
+Candidate 2 ("fit -0.5"): as 1 but the bar is slope >= -0.5 C/min (the with-sensor G-F value), i.e. what the fitted slope alone can separate.
+**Healthy, RX_NOCT** (grid 144 cells, `g1noct_grid_*.csv`; matrix 48 rows, `g1noct_matrix_*_noct.csv`):
+| | grid guard 1 trips | grid other faults | matrix guard 1 runs | matrix not finished |
+|---|---|---|---|---|
+| dev | 25 | 2 (guard 4, low gain) | 2 (C10RPL slow x1, x1.5) | 9 |
+| candidate 1 | 19 | 2 | 2 | 9 |
+| candidate 2 | 0 | 2 | 0 (the two rows run past the 40 h cap) | 9 |
+Candidate 1 does NOT reach 0: a healthy slow zone does not always have a positive fitted slope. The same window that sets the sensor-path margin (zone 1, slope -0.366 C/min, fitted rise -3.7 C against a bar of +1.5 C) trips it at 7.127 h on slow x1 kp 0.025 Ti 600 (the dev trip was at 5.821 h). A ripple with a period of minutes leaves a negative fitted slope in some windows; 6 of 25 cells clear, 19 remain.
+With sensors the grid and matrix are identical in all three (the candidate acts only where `ct_evidence` is false).
+**Faults, RX_NOCT** (profile 15 rows, `g1noct_faults_*`; 28 rows: dead, k4, frozen, detached, weld, weak, tcstep at 600 / 1000 C, plants v0 / v2; and the 48 rows of `faults2`: noisy stuck, slide, pulled):
+- Candidate 1: every row has the same detection second and guard as dev except slide 1.0 C/min on a ramp from 1000 C, v2 Top h15 cone 10: guard 1 at 43591 s -> 44491 s (+900 s, more than one 600 s window). Weak element, dead, k4, frozen, detached, weld, tcstep, pulled, stuck: identical.
+- Candidate 2: later or lost: weak element v0 / v2 at 600 C guard 1 -> guard 4 +1369 s / +11421 s; pulled at start (guard 1 at 1293 to 1365 s) -> guard 3 at 1954 to 3075 s (+620 to +1800 s) in all 8 rows; slide on a ramp from 1000 C: guard 1 -> guard 4 +1.7 to +5.9 ks in 8 rows; stuck reading in the hold: v2 Top h15 cone 10 and v2 Bottom h30 cone 6 are no longer ended by guard 1 (they finish). No class is wholly lost in the sensor-free rows beyond those (dead, k4, frozen, detached, weld unchanged, as guard 4 / 8 / 3 act first), but the delays are far over one window.
+**Weak zone, RX_NOCT** (`g1noct_weak_*.csv`, Top zone at 0.5 / 0.6 / 0.75 of its power, profiles 15, h30 cone 6, C10RPL, plants v0 / v2): dev already does not finish 16 of 18 rows (guard 4 or guard 1; only v0 h10 / h30 cone 6 at 0.75 finish); candidate 1 changes 5 of 18 by a few hundred seconds and finishes none more; candidate 2 turns the v2 rows into guard 4 faults 1.8 to 2.2 h later and the C10RPL rows into runs capped at 40 h (not finished either). No candidate lets a weak kiln finish: a weak zone without a current sensor is not a guard 1 problem alone (guard 4 ends it as well).
+
+### Decision (Part C condition)
+Not met: candidate 1 leaves 19 of 144 false trips and delays one fault row by 900 s; candidate 2 reaches 0 healthy false trips but delays or loses six fault classes by far more than one window and does not make the weak rows finish. **Nothing was implemented in firmware.** Reading of the data: a fitted-slope bar equal to the rise bar cannot separate this ripple from a stall; a bar low enough to clear the ripple (-0.5 C/min) is also what a pulled or sliding reading looks like for the first half hour. A sensor-free fix needs a different signal (window length longer than the ripple period, or duty-weighted evidence), not tuning of this slope.
+Not run: weak-zone rows with sensors; candidate behaviour at other RX_FAULT_FRAC; the full host tier and target build (no firmware change was made).
