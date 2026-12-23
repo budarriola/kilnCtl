@@ -87,9 +87,6 @@ assert(vm.runInContext('noModelBodyHtml([0])', ctx) === '<p class="warn">Zone To
 assert(vm.runInContext('noModelBodyHtml([1,2])', ctx) === '<p class="warn">Zone 2 has no heating model; run autotune for best results.</p><p class="warn">Zone 3 has no heating model; run autotune for best results.</p>', 'unnamed zones by number, one line each');
 assert(vm.runInContext('noModelBodyHtml([])', ctx) === '', 'no zones: no text');
 // the Start button shows the popup for the warning alone and still proceeds (a warning, not a refusal)
-const handler = slice("document.getElementById('runBtn').addEventListener('click'", '// 2026-09-01 (owner:');
-assert(handler.indexOf('openFeasStartPopup(startName, summary, function () { proceedToStart(id, startName); }, noModel)') > 0 && handler.indexOf('summary || noModel') > 0, 'the Start handler opens the confirm popup for the warning alone and passes proceedToStart');
-assert(handler.indexOf('computeNoModelZones(zonesCache.zones || [], data, zonesCache.thermo_count)') > 0, 'the Start handler passes the thermocouple count (zonesCache.thermo_count) to computeNoModelZones');
 // the autotune start path never goes through the Start button handler
 assert(SRC.split('computeNoModelZones(').length === 3, 'computeNoModelZones is used only by its definition and the Start handler (autotune starts never show it)');
 
@@ -122,16 +119,136 @@ assert(slow([SZ(), SZ(), SZ()], [SD, SD, SD], { zone_mask: 7, segments: [seg(316
 ctx.zonesCache.zones = [SZ({ name: 'Bottom' }), SZ({ name: '' }), SZ({ name: '' })];
 const html = (w) => { ctx.ww = w; return vm.runInContext('slowKilnBodyHtml(ww)', ctx); };
 unit = 'c';
-assert(html({ zone: 0, tempC: 1222 }) === '<p class="warn">This schedule is faster than this kiln can follow near 1222 °C (Bottom). The firing will wait for the kiln and may end early. Consider a slower ramp.</p>', 'exact wording, named zone, Celsius');
+assert(html({ zone: 0, tempC: 1222 }) === '<p class="warn">This schedule is faster than this kiln can follow near 1222 °C (Bottom). The firing will wait for that zone as long as its limit allows, then go on without it; that zone may under-fire and the firing may end early. Consider a slower ramp.</p>', 'exact wording, named zone, Celsius');
 assert(html({ zone: 1, tempC: 1100 }).indexOf('(Zone 2)') > 0, 'an unnamed zone is shown by its number');
 assert(html(null) === '', 'no warning: no text');
 unit = 'f';
 assert(html({ zone: 0, tempC: 1222 }).indexOf(' near 2232 °F (Bottom).') > 0, 'Fahrenheit: 1222 C is shown as an absolute 2232 °F (not a difference)');
 unit = 'c';
-// the handler: advice only, never refuses; the warning rides in the confirm popup's extra html and Start proceeds from it
-assert(handler.indexOf('slowKilnBodyHtml(computeSlowKilnWarn(') > 0 && handler.indexOf('/api/zones_diag') > 0 && handler.indexOf('/api/ramp_assist') > 0, 'the Start handler fetches the loss model and the stretch setting and adds the slow-kiln line');
-assert(handler.indexOf('summary || noModel') > 0 && handler.indexOf('proceedToStart(id, startName)') > 0 && handler.split('return;').length === 2, 'the slow-kiln line never blocks Start (it only adds popup text, the handler has no return of its own besides the empty-id one)');
 assert(SRC.split('computeSlowKilnWarn(').length === 3, 'computeSlowKilnWarn is used only by its definition and the Start handler');
 
-console.log(passed + '/' + (passed + failed) + ' passed');
-process.exit(failed ? 1 : 0);
+
+vm.runInContext(slice('var FEAS_WHY', '// Configured-limit headroom warning'), ctx);
+// ---- startwarn2: the stored models of the real slow plant (all three zones), the rows the threshold sits between, and the flow tests ----
+const ZR = [
+  { k: 1782.06665, tau: 21062.666, dead: 90.2940903, alpha: 0.000530265737, beta: 1.40935534e-14 },
+  { k: 1772.30115, tau: 11283.0088, dead: 78.5485535, alpha: 0.000473055872, beta: 4.1614688e-14 },
+  { k: 1520.78394, tau: 12811.916, dead: 79.2392426, alpha: 0.000528221135, beta: 5.90269343e-14 },
+];
+const zr = () => ZR.map((m, i) => Z({ name: ['Bottom', 'Middle', 'Top'][i], model_k_dc: m.k, model_tau_s: m.tau, model_dead_time_s: m.dead, max_temp_c: 1300 }));
+const dr = () => ZR.map((m) => ({ loss_source: 2, loss_alpha: m.alpha, loss_beta: m.beta, loss_t_amb_c: 19, loss_t_lo_c: 687.25, loss_t_hi_c: 910, model_fit_temp_c: 910, model_fit_ambient_c: 19 }));
+const BRTF6R = { zone_mask: 7, segments: [seg(316, 1083), seg(111, 1222)] };                                   // the over-fast row: 1.80 of its budget
+const FSCG1R = { zone_mask: 7, segments: [seg(100, 250), seg(200, 500), seg(500, 1270), seg(999, 1100), seg(10, 1075)] }; // the highest normal row: 1.56
+const fracOf = (zones, diags, prof) => { vm.runInContext('SLOWKILN_BUDGET_FRAC = 0', ctx); const w = slow(zones, diags, prof, 100, 3); vm.runInContext('SLOWKILN_BUDGET_FRAC = 1.7', ctx); return w ? w.frac : 0; };
+const fB = fracOf(zr(), dr(), BRTF6R), fF = fracOf(zr(), dr(), FSCG1R);
+assert(fB > 1.75 && fB < 1.85 && slow(zr(), dr(), BRTF6R, 100, 3) !== null, 'the over-fast row (1.80 of its budget) warns');
+assert(fF > 1.5 && fF < 1.65 && slow(zr(), dr(), FSCG1R, 100, 3) === null, 'the highest normal row (1.56 of its budget) does not warn: the threshold 1.7 sits between 1.56 and 1.80');
+// the loss model rounding: /api/zones_diag prints the fit temperature with %.2f and the loss ceiling with %.9g of the same float (912.30 against 912.299988)
+const SDR = Object.assign({}, SD, { model_fit_temp_c: 912.30, loss_t_hi_c: 912.299988 });
+assert(fracAt([SDR, SDR, SDR]) > fracAt(null) + 0.01 && Math.abs(fracAt([SDR, SDR, SDR]) - fracAt([SD, SD, SD])) < 0.01, 'a non-round fit temperature printed 0.00001 above the ceiling still uses the loss model (0.01 C tolerance)');
+const SDH = Object.assign({}, SD, { model_fit_temp_c: 911 });
+assert((() => { const S0 = Object.assign({}, SD, { loss_source: 0 }); return fracAt([SDH, SDH, SDH]) === fracAt([S0, S0, S0]) && fracAt([SDH, SDH, SDH]) !== fracAt([SD, SD, SD]); })(), 'a fit temperature clearly above the ceiling (911 against 910) is not a usable loss model: the single stored K');
+// ambient: the model's fit ambient, 20 C when absent or implausible
+const SDA = (a) => Object.assign({}, SD, { model_fit_ambient_c: a });
+assert(fracAt([SDA(50), SDA(50), SDA(50)]) < fracAt([SD, SD, SD]) - 0.002, 'the fit ambient of the model is used (a warmer ambient: more headroom, smaller hold-back)');
+assert(fracAt([SDA(4), SDA(4), SDA(4)]) === fracAt([SDA(20), SDA(20), SDA(20)]), 'an implausible fit ambient falls back to 20 C');
+// zones judged
+assert(slow([SZ({ control_mode: 1 }), SZ({ control_mode: 0 }), SZ({ control_mode: 1 })], [SD, SD, SD], BRTF6, 100, 3) === null, 'bang-bang and off zones with a stale model are not judged');
+assert(slow([SZ({ control_mode: 0 }), SZ(), SZ({ control_mode: 1 })], [SD, SD, SD], BRTF6, 100, 3).zone === 1, 'only the PID zone is judged and named');
+assert(slow([SZ({ control_mode: 3 }), SZ(NOM), SZ(NOM)], [SD, SD, SD], BRTF6, 100, 3).zone === 0, 'PID_FUZZY is judged');
+assert(slow([SZ({ zone_type: 1 }), SZ({ zone_type: 1 }), SZ({ zone_type: 1 })], [SD, SD, SD], BRTF6, 100, 3) === null, 'on/off zones are not judged');
+assert(slow([SZ(NOM), SZ(NOM), SZ()], [SD, SD, SD], BRTF6, 100, 2) === null && slow([SZ(NOM), SZ(NOM), SZ()], [SD, SD, SD], BRTF6, 100, 3).zone === 2, 'a zone at or past the thermocouple count is not judged');
+assert(slow([SZ({ model_dead_time_s: 0 }), SZ({ model_dead_time_s: 0 }), SZ({ model_dead_time_s: 0 })], [SD, SD, SD], BRTF6, 100, 3) === null, 'a stored model without a dead time is no model');
+// the budget mirrors arrival_planned_lower_bound_s: ramp time plus dwells, and the dwell of a BLOCKING IO segment (a non-blocking one adds nothing, no segment but a ramp moves the prior temperature)
+const io = (blocking, dwell) => ({ seg_kind: 1, io_blocking: blocking, ramp_c_per_hr: 0, target_c: 0, dwell_min: dwell });
+const wp = (segs) => ({ zone_mask: 7, segments: segs });
+assert(slow([SZ(), SZ(), SZ()], [SD, SD, SD], wp([seg(316, 1083, 600), seg(111, 1222)]), 100, 3) === null, 'a long dwell enlarges the budget (the hold-back is no longer far above it)');
+assert(slow([SZ(), SZ(), SZ()], [SD, SD, SD], wp([seg(316, 1083), io(1, 600), seg(111, 1222)]), 100, 3) === null, 'a blocking IO segment adds its dwell to the budget (as the executor does)');
+const wIo = slow([SZ(), SZ(), SZ()], [SD, SD, SD], wp([seg(316, 1083), io(0, 600), seg(111, 1222)]), 100, 3);
+assert(wIo && Math.abs(wIo.budget_s - w1.budget_s) < 1, 'a non-blocking IO segment adds nothing and does not move the prior temperature');
+// the temperature named is the top of the worst step
+const wTop = slow([SZ(), SZ(), SZ()], [SD, SD, SD], wp([seg(600, 1220)]), 100, 3);
+assert(wTop && wTop.tempC === 1220 && wTop.seg === 1, 'the temperature and segment reported are those of the worst step (its top: 1220 C, segment 1)');
+// the popup sentence under the firmware's own verdict for the same segment
+const fb = (sum, notes) =>  { ctx.fs1 = sum; ctx.fn1 = notes; return vm.runInContext('feasBodyHtml(fs1, fn1)', ctx); };
+const tfSum = { rollup: 'too_fast', problems: [{ n: 2, v: 'too_fast' }], unknowns: [] };
+assert(fb(tfSum, { 2: 'NOTE' }).indexOf('no active cooling).<br>NOTE</li>') > 0, 'the note sits directly under the firmware verdict of its segment, inside the same bullet');
+assert(fb(tfSum, { 1: 'NOTE' }).indexOf('NOTE') < 0 && fb(tfSum, null).indexOf('<br>') < 0, 'no note for a segment without a verdict, none without notes');
+
+// ---- the Start flow, executed ----
+let timers = [];
+ctx.setTimeout = (f, ms) => { timers.push({ f, ms, live: true }); return timers.length; };
+ctx.clearTimeout = (h) => { if (timers[h - 1]) timers[h - 1].live = false; };
+const fireTimers = () => timers.filter((t) => t.live).forEach((t) => { t.live = false; t.f(); });
+const tick = () => new Promise((r) => setImmediate(r));
+els.profileSelect = { value: '3' }; els.runBtn = { addEventListener() {} };
+vm.runInContext(slice('var START_ADVICE_TIMEOUT_MS', '// 2026-09-01 (owner:'), ctx);
+ctx.profileTitleById = { 3: 'Test fire' };
+ctx.popups = []; ctx.started = []; ctx.calls = [];
+ctx.openFeasStartPopup = (name, summary, onProceed, extra, notes) => { ctx.popups.push({ name, summary, onProceed, extra, notes }); };
+ctx.proceedToStart = (id, name) => { ctx.started.push(id + ':' + name); };
+const okJson = (o) => Promise.resolve({ ok: true, json: () => Promise.resolve(o) });
+const refuse = () => Promise.resolve({ ok: false, status: 403, json: () => Promise.resolve({ error: 'insufficient_role' }) });
+const std = (url) => (url === '/api/zones_diag' ? okJson({ zones: dr() }) : okJson({ enabled: true, stretch_max_pct: 100 }));
+const WARN = 'faster than this kiln can follow';
+async function flow(prof, o) {
+  o = o || {};
+  ctx.popups = []; ctx.started = []; ctx.calls = []; timers = [];
+  ctx.zonesCache.zones = o.zones || zr(); ctx.zonesCache.thermo_count = 3;
+  ctx.fetchProfileFeas = () => Promise.resolve(Object.assign({ feasibility: 'ok' }, prof, o.feas || {}));
+  ctx.fetch = (url, init) => { ctx.calls.push({ url, init }); return (o.fetch || std)(url, init); };
+  const p = vm.runInContext('startButtonFlow()', ctx);
+  let q = null;
+  if (o.second) q = vm.runInContext('startButtonFlow()', ctx);
+  if (o.fire) { await tick(); await tick(); fireTimers(); }
+  await p; if (q) await q;
+  return { popups: ctx.popups, started: ctx.started, calls: ctx.calls };
+}
+(async () => {
+  let r = await flow(BRTF6R);
+  assert(r.popups.length === 1 && r.popups[0].extra.indexOf(WARN) > 0 && r.popups[0].extra.indexOf('(Bottom)') > 0 && r.started.length === 0, 'normal path: the popup opens and carries the slow-kiln sentence (Start waits for the operator)');
+  r.popups[0].onProceed();
+  assert(ctx.started.length === 1, 'the popup proceeds into the start');
+  assert(r.calls.length === 2 && r.calls.every((c) => c.init && c.init.__kcCallerHandlesAuth === true), 'both reads are marked so a refusal never opens the login modal');
+  r = await flow(FSCG1R);
+  assert(r.popups.length === 0 && r.started.length === 1, 'a normal schedule (1.56 of its budget at the default stretch 100 and start 20 C): no popup, straight to the start');
+  r = await flow(BRTF6R, { fetch: (u) => (u === '/api/ramp_assist' ? okJson({ enabled: false, stretch_max_pct: 100 }) : std(u)) });
+  assert(r.popups.length === 0 && r.started.length === 1, 'ramp assist disabled: no warning');
+  r = await flow(BRTF6R, { fetch: (u) => (u === '/api/zones_diag' ? okJson({ zones: dr().map(() => Object.assign({}, SD, { loss_source: 0 })) }) : okJson({ enabled: true })) });
+  assert(r.popups.length === 1 && r.popups[0].extra.indexOf(WARN) > 0, 'a ramp assist answer without a stretch percentage means the default 100');
+  r = await flow(BRTF6R, { fetch: () => refuse() });
+  assert(r.popups.length === 0 && r.started.length === 1 && r.calls.length === 2, 'both reads refused (user role, 403): no warning, the popup exactly as without it');
+  r = await flow(BRTF6R, { fetch: () => Promise.reject(new Error('net')) });
+  assert(r.popups.length === 0 && r.started.length === 1, 'fetch failure: no warning');
+  r = await flow(BRTF6R, { fetch: (u) => (u === '/api/zones_diag' ? okJson({ zones: 'x' }) : okJson({ enabled: true })) });
+  assert(r.popups.length === 0 && r.started.length === 1, 'unexpected shape (zones not an array): no warning');
+  r = await flow(BRTF6R, { fetch: (u) => (u === '/api/zones_diag' ? okJson(null) : okJson(7)) });
+  assert(r.popups.length === 0 && r.started.length === 1, 'unexpected shape (null and a number): no warning');
+  r = await flow(BRTF6R, { fetch: () => new Promise(() => {}), fire: true });
+  assert(r.popups.length === 0 && r.started.length === 1 && timers.some((t) => t.ms === 3000), 'fetches that never answer: after the 3 s timeout the start goes on without the warning');
+  const keep = vm.runInContext('computeSlowKilnWarn', ctx);
+  vm.runInContext('computeSlowKilnWarn = function () { throw new Error("boom"); }', ctx);
+  r = await flow(BRTF6R);
+  assert(r.popups.length === 0 && r.started.length === 1, 'the computation throws: caught, no warning, the start goes on');
+  ctx.computeSlowKilnWarn = keep;
+  r = await flow(BRTF6R, { second: true });
+  assert(r.popups.length === 1 && r.calls.length === 2, 'a second click while the first is pending does nothing (one popup, one set of reads)');
+  r = await flow(BRTF6R);
+  assert(r.popups.length === 1, 'after the first flow finished a new click works again');
+  r = await flow(BRTF6R, { zones: [] });
+  assert(r.calls.length === 0 && r.started.length === 1, 'a user-role page (empty zones cache): no admin-tier read is made at all');
+  r = await flow(BRTF6R, { zones: zr().map((z) => Object.assign(z, { control_mode: 1 })) });
+  assert(r.calls.length === 0, 'no zone of the profile that can be judged: no read is made');
+  r = await flow(BRTF6R, { zones: zr().map((z) => Object.assign(z, { model_k_dc: 0 })) });
+  assert(r.calls.length === 0, 'no stored model: no read is made');
+  const tf = { feasibility: 'too_fast', segments: [Object.assign(seg(316, 1083), { feasibility: 'too_fast' }), Object.assign(seg(111, 1222), { feasibility: 'ok' })] };
+  r = await flow(BRTF6R, { feas: tf });
+  assert(r.popups.length === 1 && r.popups[0].notes && r.popups[0].notes[1].indexOf(WARN) >= 0, 'with a firmware verdict on the same segment the sentence is attached to it');
+  assert(r.popups.length === 1 && r.popups[0].extra.indexOf(WARN) < 0, 'the sentence is not repeated in the extra paragraphs when attached to the verdict');
+  const tf1 = { feasibility: 'too_fast', segments: [Object.assign(seg(316, 1083), { feasibility: 'ok' }), Object.assign(seg(111, 1222), { feasibility: 'too_fast' })] };
+  r = await flow(BRTF6R, { feas: tf1 });
+  assert(r.popups.length === 1 && !r.popups[0].notes && r.popups[0].extra.indexOf(WARN) > 0, 'a verdict on another segment: the sentence stands as its own paragraph');
+
+  console.log(passed + '/' + (passed + failed) + ' passed');
+  process.exit(failed ? 1 : 0);
+})();

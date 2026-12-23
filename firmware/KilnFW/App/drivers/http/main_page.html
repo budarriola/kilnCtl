@@ -2974,13 +2974,13 @@ function feasSummarize(data) {
 
 // Shared body for both the info popup and the start-confirmation popup, so
 // the two never drift apart on wording.
-function feasBodyHtml(summary) {
+function feasBodyHtml(summary, segNotes) {
   var html = '';
   if (summary.problems.length) {
     html += '<p class="warn">The tuned model says this profile is not achievable as written:</p><ul>';
     summary.problems.forEach(function (p) {
       var label = p.v === 'too_fast' ? 'too fast' : 'unreachable';
-      html += '<li>Segment ' + p.n + ': <b>' + label + '</b> — ' + FEAS_WHY[p.v] + '.</li>';
+      html += '<li>Segment ' + p.n + ': <b>' + label + '</b> — ' + FEAS_WHY[p.v] + '.' + ((segNotes && segNotes[p.n]) ? '<br>' + segNotes[p.n] : '') + '</li>';
     });
     html += '</ul>';
   }
@@ -3289,12 +3289,13 @@ var SLOWKILN_RATE_FRAC = 0.8;
 var SLOWKILN_BUDGET_FRAC = 1.7;
 var SLOWKILN_STEP_C = 5;
 var SLOWKILN_START_C = 20;
+var SLOWKILN_PRINT_TOL_C = 0.01;   // /api/zones_diag prints model_fit_temp_c with %.2f and loss_t_hi_c with %.9g of the same float: the two can differ by rounding alone
 function slowKilnT4(c) { var q = (c + 273.15) * (c + 273.15); return q * q; }
 function slowKilnModelAt(z, d, tc) {
   var k = z.model_k_dc, tau = z.model_tau_s;
   var amb = 20;
   if (d && isFinite(d.model_fit_ambient_c) && d.model_fit_ambient_c >= 5 && d.model_fit_ambient_c <= 60) amb = d.model_fit_ambient_c;
-  if (d && (d.loss_source | 0) > 0 && d.loss_t_hi_c > d.loss_t_amb_c && d.model_fit_temp_c >= d.loss_t_amb_c + 5 && d.model_fit_temp_c <= d.loss_t_hi_c) {
+  if (d && (d.loss_source | 0) > 0 && d.loss_t_hi_c > d.loss_t_amb_c && d.model_fit_temp_c >= d.loss_t_amb_c + 5 && d.model_fit_temp_c <= d.loss_t_hi_c + SLOWKILN_PRINT_TOL_C) {
     var cap = (z.max_temp_c > d.loss_t_hi_c) ? Math.min(z.max_temp_c, 1500) : d.loss_t_hi_c;
     var sAt = function (t, hi) {
       t = Math.max(Math.min(t, hi), d.loss_t_amb_c + 5);
@@ -3306,29 +3307,44 @@ function slowKilnModelAt(z, d, tc) {
   }
   return { k: k, tau: tau, amb: amb };
 }
-function computeSlowKilnWarn(zones, diags, profileData, thermoCount, stretchPct, startC) {
-  if (!profileData || !profileData.segments || !(stretchPct > 0)) return null;
-  var zoneMask = profileData.zone_mask | 0;
-  var segs = profileData.segments;
-  var plan = 0, prior = startC;
-  segs.forEach(function (s) {
-    if ((s.seg_kind | 0) !== 0) return;
-    if (s.ramp_c_per_hr > 0) plan += Math.abs(s.target_c - prior) / s.ramp_c_per_hr * 3600;
-    plan += (s.dwell_min | 0) * 60;
-    prior = s.target_c;
-  });
-  var budget = plan * stretchPct / 100;
-  if (!(budget > 0)) return null;
-  var best = null;
+// The zones the warning may judge (the same ones computeNoModelZones looks at, but with a stored model): in the profile, with a thermocouple, a relay-driven
+// temperature zone in PID or PID_FUZZY mode, and a complete stored model.
+function slowKilnZones(zones, profileData, thermoCount) {
+  var out = [], zoneMask = profileData ? (profileData.zone_mask | 0) : 0;
   for (var zi = 0; zi < 8; zi++) {
     if (!(zoneMask & (1 << zi))) continue;
     if (thermoCount !== undefined && zi >= (thermoCount | 0)) continue;
     var z = zones && zones[zi];
     if (!z || (z.zone_type | 0) !== 0 || !((z.relay_mask | 0) !== 0)) continue;
+    if (z.control_mode !== 2 && z.control_mode !== 3) continue;     // PID / PID_FUZZY only
     if (!(z.model_k_dc > 0 && z.model_tau_s > 0 && z.model_dead_time_s > 0)) continue;
+    out.push(zi);
+  }
+  return out;
+}
+function computeSlowKilnWarn(zones, diags, profileData, thermoCount, stretchPct, startC) {
+  if (!profileData || !profileData.segments || !(stretchPct > 0)) return null;
+  var segs = profileData.segments;
+  var plan = 0, prior = startC;
+  // arrival_planned_lower_bound_s (profile_executor_ramp_assist.c): ramps at their rate plus their dwell; a blocking IO segment adds its dwell only
+  segs.forEach(function (s) {
+    if ((s.seg_kind | 0) === 0) {
+      if (s.ramp_c_per_hr > 0) plan += Math.abs(s.target_c - prior) / s.ramp_c_per_hr * 3600;
+      plan += (s.dwell_min | 0) * 60;
+      prior = s.target_c;
+    } else if (s.io_blocking) {
+      plan += (s.dwell_min | 0) * 60;
+    }
+  });
+  var budget = plan * stretchPct / 100;
+  if (!(budget > 0)) return null;
+  var best = null;
+  var cand = slowKilnZones(zones, profileData, thermoCount);
+  for (var ci = 0; ci < cand.length; ci++) {
+    var zi = cand[ci], z = zones[zi];
     var d = diags && diags[zi];
-    var extra = 0, worstT = null, worstR = 0, from = startC;
-    segs.forEach(function (s) {
+    var extra = 0, worstT = null, worstR = 0, worstSeg = 0, from = startC;
+    segs.forEach(function (s, si) {
       if ((s.seg_kind | 0) !== 0) return;
       var to = s.target_c, rate = s.ramp_c_per_hr;
       if (rate > 0 && to > from) {
@@ -3338,26 +3354,27 @@ function computeSlowKilnWarn(zones, diags, profileData, thermoCount, stretchPct,
           var follow = SLOWKILN_RATE_FRAC * (m.k - (t - m.amb)) / m.tau * 3600;
           if (!(follow > 0) || follow >= rate) continue;       // an unreachable step is the feasibility verdict's business
           extra += dT / follow * 3600;
-          if (rate / follow > worstR) { worstR = rate / follow; worstT = t + dT / 2; }
+          if (rate / follow > worstR) { worstR = rate / follow; worstT = t + dT / 2; worstSeg = si + 1; }
         }
       }
       from = to;
     });
     var frac = extra / budget;
-    if (frac >= SLOWKILN_BUDGET_FRAC && (!best || frac > best.frac)) best = { zone: zi, tempC: worstT, frac: frac, extra_s: extra, budget_s: budget };
+    if (frac >= SLOWKILN_BUDGET_FRAC && (!best || frac > best.frac)) best = { zone: zi, tempC: worstT, seg: worstSeg, frac: frac, extra_s: extra, budget_s: budget };
   }
   return best;
 }
-function slowKilnBodyHtml(w) {
+function slowKilnText(w) {
   if (!w) return '';
   var zn = (zonesCache.zones[w.zone] && zonesCache.zones[w.zone].name) ? zoneName(w.zone) : ('Zone ' + (w.zone + 1));
-  return '<p class="warn">This schedule is faster than this kiln can follow near ' + window.kcUnit.fmt(w.tempC, 0) + ' (' + zn +
-    '). The firing will wait for the kiln and may end early. Consider a slower ramp.</p>';
+  return 'This schedule is faster than this kiln can follow near ' + window.kcUnit.fmt(w.tempC, 0) + ' (' + zn +
+    '). The firing will wait for that zone as long as its limit allows, then go on without it; that zone may under-fire and the firing may end early. Consider a slower ramp.';
 }
+function slowKilnBodyHtml(w) { return w ? '<p class="warn">' + slowKilnText(w) + '</p>' : ''; }
 
-function openFeasStartPopup(name, summary, onProceed, extraHtml) {
+function openFeasStartPopup(name, summary, onProceed, extraHtml, segNotes) {
   var box = document.getElementById('feasPopupBox');
-  box.innerHTML = '<h3>Start "' + window.kcEscapeHtml(name) + '" anyway?</h3>' + (summary ? feasBodyHtml(summary) : '') + (extraHtml || '') +
+  box.innerHTML = '<h3>Start "' + window.kcEscapeHtml(name) + '" anyway?</h3>' + (summary ? feasBodyHtml(summary, segNotes) : '') + (extraHtml || '') +
     '<div class="btnrow"><button type="button" id="feasPopupCancelBtn">Cancel</button>' +
     '<button type="button" id="feasPopupProceedBtn" class="primary">Start firing anyway</button></div>';
   document.getElementById('feasPopupOverlay').removeAttribute('hidden');
@@ -4121,25 +4138,65 @@ function proceedToStart(id, startName) {
   });
 }
 
-document.getElementById('runBtn').addEventListener('click', function () {
+// The Start button. The slow-kiln advice needs two admin-tier reads (/api/zones_diag, /api/ramp_assist); they are made only when a zone of the profile can be judged,
+// quietly (__kcCallerHandlesAuth: a refusal never opens the login modal), and each is abandoned after START_ADVICE_TIMEOUT_MS. Any refusal, failure, timeout or
+// throw means no slow-kiln line and the popup exactly as without it; the advice never blocks or delays a start beyond that timeout.
+var START_ADVICE_TIMEOUT_MS = 3000;
+var startFlowPending = false;
+function startWithin(promiseOrNull, abortFn) {
+  return new Promise(function (resolve) {
+    var done = false, to = null;
+    var finish = function (v) { if (done) return; done = true; if (to) clearTimeout(to); resolve(v); };
+    to = setTimeout(function () { if (abortFn) { try { abortFn(); } catch (e) { /* nothing to abort */ } } finish(null); }, START_ADVICE_TIMEOUT_MS);
+    Promise.resolve(promiseOrNull).then(finish, function () { finish(null); });
+  });
+}
+function startAdviceJson(url) {
+  var ac = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  var init = { __kcCallerHandlesAuth: true };
+  if (ac) init.signal = ac.signal;
+  var p;
+  try { p = fetch(url, init).then(function (r) { return r.ok ? r.json() : null; }); } catch (e) { return Promise.resolve(null); }
+  return startWithin(p, ac ? function () { ac.abort(); } : null);
+}
+function startButtonFlow() {
   const id = document.getElementById('profileSelect').value;
-  if (id === undefined || id === '') return;
+  if (id === undefined || id === '') return Promise.resolve();
+  if (startFlowPending) return Promise.resolve();       // a second click while the first is still reading
+  startFlowPending = true;
   const startName = profileTitleById[id] || ('profile ' + id);
-  var optJson = function (url) { return fetch(url).then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; }); };
-  Promise.all([fetchProfileFeas(id), optJson('/api/zones_diag'), optJson('/api/ramp_assist')]).then(function (res) {
+  return startWithin(fetchProfileFeas(id)).then(function (data) {
+    var worth = false;
+    try { worth = slowKilnZones(zonesCache.zones || [], data, zonesCache.thermo_count).length > 0; } catch (e) { worth = false; }
+    return Promise.all([data, worth ? startAdviceJson('/api/zones_diag') : null, worth ? startAdviceJson('/api/ramp_assist') : null]);
+  }).then(function (res) {
     var data = res[0];
     var summary = feasSummarize(data);
     // noModel carries every advisory paragraph of the popup (the no-model lines, then the slow-kiln line); none of them refuses the start.
     var noModel = noModelBodyHtml(computeNoModelZones(zonesCache.zones || [], data, zonesCache.thermo_count));
-    var ra = res[2], stretchPct = (ra && ra.enabled === false) ? 0 : ((ra && ra.stretch_max_pct >= 0) ? ra.stretch_max_pct : 100);
-    noModel += slowKilnBodyHtml(computeSlowKilnWarn(zonesCache.zones || [], res[1] && res[1].zones, data, zonesCache.thermo_count, stretchPct, SLOWKILN_START_C));
+    var segNotes = null;
+    try {
+      var ra = res[2], stretchPct = (ra && ra.enabled === false) ? 0 : ((ra && ra.stretch_max_pct >= 0) ? ra.stretch_max_pct : 100);
+      var diags = res[1] && Array.isArray(res[1].zones) ? res[1].zones : null;   // a refused or malformed answer: no warning
+      var w = (diags && ra && typeof ra === 'object') ? computeSlowKilnWarn(zonesCache.zones || [], diags, data, zonesCache.thermo_count, stretchPct, SLOWKILN_START_C) : null;
+      if (w) {
+        // under the firmware's own verdict for the same segment, so the two read as one explanation
+        var onSeg = summary && summary.problems.some(function (p) { return p.n === w.seg; });
+        if (onSeg) { segNotes = {}; segNotes[w.seg] = slowKilnText(w); } else { noModel += slowKilnBodyHtml(w); }
+      }
+    } catch (e) { segNotes = null; }
+    startFlowPending = false;
     if (summary || noModel) {
-      openFeasStartPopup(startName, summary, function () { proceedToStart(id, startName); }, noModel);
+      openFeasStartPopup(startName, summary, function () { proceedToStart(id, startName); }, noModel, segNotes);
     } else {
       proceedToStart(id, startName);
     }
+  }).catch(function () {
+    startFlowPending = false;
+    proceedToStart(id, startName);                       // never a silent nothing
   });
-});
+}
+document.getElementById('runBtn').addEventListener('click', startButtonFlow);
 
 // 2026-09-01 (owner: "the duty cycle and all of the zones are not always
 // visible on the web graph" / "sometimes the legends are there and the plot
