@@ -799,6 +799,16 @@ static AZ_NOINLINE bool az_rl_limit(az_ws_t *w)
     return true;
 }
 
+/* atswing: the relay swing bar for the guard: 2 h (the hysteresis band) at and under AZ_RL_SWING_TAPER_LO_C, 1 h from AZ_RL_SWING_TAPER_HI_C, linear between.
+ * Fails closed: a test temperature that is not a number gives 2 h (the comparison is false for NaN). */
+static AZ_NOINLINE float az_rl_swing_bar(const az_ws_t *w)
+{
+    const float t = w->t_test_c;
+    if (!(t > AZ_RL_SWING_TAPER_LO_C)) return 2.0f * w->rl_h;
+    const float f = t >= AZ_RL_SWING_TAPER_HI_C ? 1.0f : (t - AZ_RL_SWING_TAPER_LO_C) / (AZ_RL_SWING_TAPER_HI_C - AZ_RL_SWING_TAPER_LO_C);
+    return (2.0f - f) * w->rl_h;
+}
+
 /* The guard input for slot k (the raw reading, the peers, the held-off relay), then the zone's own guard state. True when it tripped. */
 static AZ_NOINLINE bool az_rl_guard_zone(az_ws_t *w, uint8_t k, bool hi)
 {
@@ -826,7 +836,7 @@ static AZ_NOINLINE bool az_rl_guard_zone(az_ws_t *w, uint8_t k, bool hi)
     /* atrelayct: the executor's CT evidence (same code, latch and drift advice): a CT reading current with this window rendered fully off (relay_held_off, or the
      * verification window with every relay commanded off) trips guard 3 after its 30 s wait and 60 s sustain; the CT's own fall of about 10 s after a window ends is inside that wait. */
     profile_executor_at_g3_evidence(g, zi, zr->heater_state.relay_on, g->dt_s);
-    g->relay_min_swing_c = 2.0f * w->rl_h;
+    g->relay_min_swing_c = az_rl_swing_bar(w);
     /* E3r: guard 3 (heat commanded off, temperature rose) judges the rise from where the off window began. In the relay a zone commanded to its low
      * level (a duty under the heater's minimum on-time renders OFF) coasts and takes its neighbours' heat inside the band the relay itself allows (M4's
      * band); with readings that wobble the relay's levels grow and that excursion passes the stock 20 C. Guard 3's own margin therefore follows the band

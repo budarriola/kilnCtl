@@ -11211,6 +11211,47 @@ static void test_e3o_relay_guards_case6(void)
         TEST_CHECK(fabsf(rw->rl_g3_used - fmaxf(base > 0.0f ? base : 20.0f, band + 2.0f * rw->rl_h)) < 0.01f, "E3r: with a relay band, guard 3's margin is exactly max(configured, band + 2 h)");
         TEST_CHECK(s_at.zr[rw->zi[1]].guard_cfg.runaway_margin_c == stored, "E3r: the stored guard configuration is never written (a per-tick copy carries the margin)");
     }
+    {   /* atswing: the relay swing bar is 2 h up to 1000 C, falls linearly to 1 h at 1100 C, and is dev's 2 h for a test temperature that is not a number */
+        TEST_CHECK(o_to_relay(u3), "to the relay");
+        o_tick();
+        az_ws_t *rw = s_at.az_ws;
+        rw->rl_h = 3.0f;
+        const float tt[7] = {900.0f, 1000.0f, 1050.0f, 1100.0f, 1300.0f, NAN, -50.0f};
+        const float want[7] = {6.0f, 6.0f, 4.5f, 3.0f, 3.0f, 6.0f, 6.0f};
+        for (int q = 0; q < 7; q++) {
+            rw->t_test_c = tt[q];
+            rw->rl_wtick = 0u;
+            o_tick();
+            char m[96];
+            snprintf(m, sizeof(m), "atswing: bar at test %.0f C is %.2f (h 3.0): got %.3f", (double)tt[q], (double)want[q], (double)rw->rl_gin.relay_min_swing_c);
+            TEST_CHECK(fabsf(rw->rl_gin.relay_min_swing_c - want[q]) < 1e-3f, m);
+        }
+        o_cleanup();
+    }
+    {   /* atswing: at 1220 C a healthy relay whose zone swings 5 C (h 4: between 1 h and 2 h) is not ended by the swing guard; a collapsed swing (flat) still is; at 910 C the same 5 C swing is ended (dev's bar) */
+        for (int sc = 0; sc < 3; sc++) {
+            TEST_CHECK(o_to_relay(u3), "to the relay");
+            o_tick();
+            az_ws_t *rw = s_at.az_ws;
+            rw->rl_h = 4.0f;
+            rw->t_test_c = sc == 2 ? 910.0f : 1220.0f;
+            for (int q = 0; q < 3; q++) s_at.zr[rw->zi[q]].guard_cfg.max_temp_c = 5000.0f;
+            rw->kiln_max_c = 5000.0f;
+            bool stalled = false;
+            for (int i = 0; i < 4000 && k_running() && !stalled; i++) {
+                const float wave = (sc == 1 ? 0.3f : 2.5f) * sinf((float)i * 0.02f);
+                for (int q = 0; q < 3; q++) s_o_t[q] = rw->t_test_c + wave;
+                o_stub_temps();
+                rw->rl_wtick = 0u;
+                o_tick();
+                if (s_at.state == AUTOTUNE_ENGINE_ABORTED && strstr(s_at.abort_reason, "relay cycling but only") != NULL) stalled = true;
+            }
+            if (sc == 0) TEST_CHECK(!stalled, "atswing: 1220 C, swing 5 C (1 h .. 2 h): the swing guard does not end a healthy relay");
+            if (sc == 1) TEST_CHECK(stalled, "atswing: 1220 C, flat reading (a collapsed swing): the swing guard still ends the run");
+            if (sc == 2) TEST_CHECK(stalled, "atswing: 910 C, swing 5 C under the 2 h bar of 8 C: the swing guard ends the run as before");
+            o_cleanup();
+        }
+    }
     {   /* E3r: a zone past its band: every zone is commanded OFF and the zone is watched for AZ_RL_VERIFY_S; its slope (C/min) over the window decides weld or overdrive */
         const float slope_cs[3] = {0.0f, 0.012f, 0.002f}; /* C per s: flat, 0.72 C/min (weld), 0.12 C/min (under the 0.2 threshold) */
         for (int sc = 0; sc < 3; sc++) {

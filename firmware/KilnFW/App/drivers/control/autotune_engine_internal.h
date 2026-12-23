@@ -1223,6 +1223,9 @@ typedef enum { AZ_P_RAMP = 0, AZ_P_HOLD, AZ_P_CLIMB, AZ_P_SETTLE, AZ_P_DWELL, AZ
 #define AZ_RL_RAW_MAX 60u                  /* the raw on-fraction ring: the longest delivered boxcar, one heater window of up to 600 s in 10 s samples */
 #define AZ_RELAY_CYCLES 4u                 /* settled whole cycles (5 rising edges) before the relay is done */
 #define AZ_RELAY_H_FLOOR_C 0.1f            /* hysteresis floor when the measured noise is tiny */
+/* atswing: the relay swing bar (thermal guard 1/2 relay branch) is 2 x h up to AZ_RL_SWING_TAPER_LO_C and falls linearly to 1 x h at AZ_RL_SWING_TAPER_HI_C: near the top of the range a healthy zone swings only 0.9-1.0 x the 2 h band in its first 15 min window (ATHIGH_STUDY.md atswing) */
+#define AZ_RL_SWING_TAPER_LO_C 1000.0f
+#define AZ_RL_SWING_TAPER_HI_C 1100.0f
 #define AZ_RELAY_MARGIN_C 50.0f            /* skip the relay when T_test is above the kiln max less this (0.25 of the span on small spans) */
 #define AZ_RELAY_MARGIN_SPAN_FRAC 0.25f
 #define AZ_CP_CMD_GAP 0.05                 /* E3o load cap: commanded hold duty above the delivered one by more than this is the cap (or min-on) holding it back */
