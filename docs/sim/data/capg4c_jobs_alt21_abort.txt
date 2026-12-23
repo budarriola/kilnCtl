@@ -1,0 +1,13 @@
+ctot1.1_weak0.7_z0|RX_FILE=/c/wt/capg4_giphbk/docs/sim/data/g1slow_plants/R_2_33000.txt RX_PROF=21 RX_MAX_H=30 RX_MAX_RAMP=400 RX_CTOT_X=1.1 RX_WEAK_FRAC=0.7 RX_WEAK_ZONE=0
+ctot1.1_weak0.7_z1|RX_FILE=/c/wt/capg4_giphbk/docs/sim/data/g1slow_plants/R_2_33000.txt RX_PROF=21 RX_MAX_H=30 RX_MAX_RAMP=400 RX_CTOT_X=1.1 RX_WEAK_FRAC=0.7 RX_WEAK_ZONE=1
+ctot1.1_weak0.7_z2|RX_FILE=/c/wt/capg4_giphbk/docs/sim/data/g1slow_plants/R_2_33000.txt RX_PROF=21 RX_MAX_H=30 RX_MAX_RAMP=400 RX_CTOT_X=1.1 RX_WEAK_FRAC=0.7 RX_WEAK_ZONE=2
+ctot1.1_weak0.8_z0|RX_FILE=/c/wt/capg4_giphbk/docs/sim/data/g1slow_plants/R_2_33000.txt RX_PROF=21 RX_MAX_H=30 RX_MAX_RAMP=400 RX_CTOT_X=1.1 RX_WEAK_FRAC=0.8 RX_WEAK_ZONE=0
+ctot1.1_weak0.8_z2|RX_FILE=/c/wt/capg4_giphbk/docs/sim/data/g1slow_plants/R_2_33000.txt RX_PROF=21 RX_MAX_H=30 RX_MAX_RAMP=400 RX_CTOT_X=1.1 RX_WEAK_FRAC=0.8 RX_WEAK_ZONE=2
+ctot1.1_weak0.9_z0|RX_FILE=/c/wt/capg4_giphbk/docs/sim/data/g1slow_plants/R_2_33000.txt RX_PROF=21 RX_MAX_H=30 RX_MAX_RAMP=400 RX_CTOT_X=1.1 RX_WEAK_FRAC=0.9 RX_WEAK_ZONE=0
+ctot1.1_weak0.9_z2|RX_FILE=/c/wt/capg4_giphbk/docs/sim/data/g1slow_plants/R_2_33000.txt RX_PROF=21 RX_MAX_H=30 RX_MAX_RAMP=400 RX_CTOT_X=1.1 RX_WEAK_FRAC=0.9 RX_WEAK_ZONE=2
+weak0.7_z0|RX_FILE=/c/wt/capg4_giphbk/docs/sim/data/g1slow_plants/R_2_33000.txt RX_PROF=21 RX_MAX_H=30 RX_MAX_RAMP=400 RX_WEAK_FRAC=0.7 RX_WEAK_ZONE=0
+weak0.7_z1|RX_FILE=/c/wt/capg4_giphbk/docs/sim/data/g1slow_plants/R_2_33000.txt RX_PROF=21 RX_MAX_H=30 RX_MAX_RAMP=400 RX_WEAK_FRAC=0.7 RX_WEAK_ZONE=1
+weak0.7_z2|RX_FILE=/c/wt/capg4_giphbk/docs/sim/data/g1slow_plants/R_2_33000.txt RX_PROF=21 RX_MAX_H=30 RX_MAX_RAMP=400 RX_WEAK_FRAC=0.7 RX_WEAK_ZONE=2
+weak0.8_z0|RX_FILE=/c/wt/capg4_giphbk/docs/sim/data/g1slow_plants/R_2_33000.txt RX_PROF=21 RX_MAX_H=30 RX_MAX_RAMP=400 RX_WEAK_FRAC=0.8 RX_WEAK_ZONE=0
+weak0.8_z2|RX_FILE=/c/wt/capg4_giphbk/docs/sim/data/g1slow_plants/R_2_33000.txt RX_PROF=21 RX_MAX_H=30 RX_MAX_RAMP=400 RX_WEAK_FRAC=0.8 RX_WEAK_ZONE=2
+weak0.95_z0|RX_FILE=/c/wt/capg4_giphbk/docs/sim/data/g1slow_plants/R_2_33000.txt RX_PROF=21 RX_MAX_H=30 RX_MAX_RAMP=400 RX_WEAK_FRAC=0.95 RX_WEAK_ZONE=0

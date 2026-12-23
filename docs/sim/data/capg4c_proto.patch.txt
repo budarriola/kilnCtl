@@ -1,0 +1,237 @@
+diff --git a/firmware/KilnFW/App/drivers/control/profile_executor.c b/firmware/KilnFW/App/drivers/control/profile_executor.c
+index 5d43c70ae..420559313 100644
+--- a/firmware/KilnFW/App/drivers/control/profile_executor.c
++++ b/firmware/KilnFW/App/drivers/control/profile_executor.c
+@@ -1,3 +1,4 @@
++extern int capg4_mode; /* CAPG4 prototype, defined in sim_realexec.c */
+ #include "zones_thermo_mask.h"
+ #include "esp_attr.h" /* EXT_RAM_BSS_ATTR (RAM-04, 2026-10-16: task-only data, no ISR/DMA/cache-off access) */
+ #include "profile_executor.h"
+@@ -1652,6 +1653,7 @@ void executor_task_entry(void *arg)
+         s_exec.ramp_lock_lagging_mask = lagging;
+         /* Stretch gap cap (owner 2026-12-14): min over lagging zones with a valid reading of actual + guard 4's limit - 2 C. */
+         float stretch_cap_c;
++        float capg4_cap_c = INFINITY; /* CAPG4 prototype: guard 4 safe cap over EVERY unreleased zone after a weak-zone release */
+         {
+             float cap_actual[MAX31856_CHANNEL_COUNT], cap_cfg[MAX31856_CHANNEL_COUNT], cap_band[MAX31856_CHANNEL_COUNT], cap_off[MAX31856_CHANNEL_COUNT];
+             uint8_t cap_valid = 0;
+@@ -1663,6 +1665,7 @@ void executor_task_entry(void *arg)
+                 if (sensor_ok[zi]) cap_valid |= (uint8_t)(1u << zi);
+             }
+             stretch_cap_c = ramp_assist_stretch_cap_c(lagging, cap_valid, MAX31856_CHANNEL_COUNT, cap_actual, cap_cfg, cap_band, cap_off);
++            if ((capg4_mode & 9) && s_exec.wzr.rel_mask != 0) capg4_cap_c = ramp_assist_stretch_cap_c((uint8_t)(~s_exec.wzr.rel_mask & 0x07u), cap_valid, MAX31856_CHANNEL_COUNT, cap_actual, cap_cfg, cap_band, cap_off);
+         }
+ 
+         /* Read once per tick, reused below by both the segment-stepping
+@@ -1827,6 +1830,8 @@ void executor_task_entry(void *arg)
+                     } else {
+                         new_target = s_exec.target_c + direction * rate_c_per_hr * (dt_s / 3600.0f);
+                     }
++                    if ((capg4_mode & 1) && direction > 0.0f && new_target > capg4_cap_c) new_target = (capg4_cap_c > s_exec.target_c) ? capg4_cap_c : s_exec.target_c; /* CAPG4 a1: never advance past every unreleased zone's guard 4 cap */
++                    if ((capg4_mode & 8) && direction > 0.0f && isfinite(capg4_cap_c) && new_target > capg4_cap_c) new_target = capg4_cap_c; /* CAPG4 a2: the schedule goes on from the zones' own temperature (pulled back to the cap) */
+                     bool reached = (direction > 0.0f) ? (new_target >= seg->target_c) : (new_target <= seg->target_c);
+                     if (reached) {
+                         new_target = seg->target_c;
+@@ -2549,6 +2554,8 @@ void executor_task_entry(void *arg)
+                  * or a stretch active (thermal_guard.c adds duty/temperature gates). */
+                 .finish_short = wire.finish_short,
+                 .g4_no_relief = exec_g4_no_relief(s_exec.dwelling, s_exec.ramp_lock_lagging_mask, zi, arrival_waiting_this_tick), /* g4below: no relief while the hold timer waits on this zone without a bounded wait */
++                .g4_post_release = s_exec.wzr.rel_mask != 0, /* CAPG4 prototype */
++                .g4_held_back = z->lead_backoff_c < 0.0f, /* CAPG4 V2 prototype */
+                 .g1_defer = g1_defer_this_tick, /* arrival wait, or weaktop: the laggard the rule manages is not a heating failure */
+                 .sp_cooling = exec_guard_sp_cooling(&s_exec, z), /* WT-COOL-G12: programmed cool, no back-off offset, not an autotune run */
+                 .g2_ramp_defer = !s_exec.dwelling, /* E3z-G2b: guard 2's second window defers outside the band only while ramping */
+diff --git a/firmware/KilnFW/App/drivers/control/profile_executor_pid_tick.c b/firmware/KilnFW/App/drivers/control/profile_executor_pid_tick.c
+index c97077ca6..403c2fc6c 100644
+--- a/firmware/KilnFW/App/drivers/control/profile_executor_pid_tick.c
++++ b/firmware/KilnFW/App/drivers/control/profile_executor_pid_tick.c
+@@ -52,7 +52,7 @@ float zone_base_setpoint_c(const zone_runtime_t *z, uint8_t zi)
+  * trim. trim_applied_c is 0.0f for every zone without a trim, so this is exactly zone_base_setpoint_c() then. */
+ float zone_commanded_setpoint_c(const zone_runtime_t *z, uint8_t zi)
+ {
+-    return zone_base_setpoint_c(z, zi) + z->trim_applied_c + z->lead_backoff_c; /* lead_backoff_c: weaktop lead back-off, <= 0, 0 unless a lagging zone holds the schedule */
++    return zone_base_setpoint_c(z, zi) + z->trim_applied_c + z->lead_backoff_c + (zi < 3u ? c10w_extra_c[zi] : 0.0f); /* lead_backoff_c: weaktop lead back-off, <= 0, 0 unless a lagging zone holds the schedule */
+ }
+ 
+ /* Decision 69 (TC-fault option 1, executor parts): zone zi is latched odd (flagged BEHIND / UPRIGHT_LB by witness_tc at a look of
+diff --git a/firmware/KilnFW/App/drivers/control/profile_executor_ramp_assist.c b/firmware/KilnFW/App/drivers/control/profile_executor_ramp_assist.c
+index d0c3d188e..bc3308104 100644
+--- a/firmware/KilnFW/App/drivers/control/profile_executor_ramp_assist.c
++++ b/firmware/KilnFW/App/drivers/control/profile_executor_ramp_assist.c
+@@ -1,3 +1,4 @@
++extern int capg4_mode; extern float capg4_rel_cpm; static float capg4_rel_t[3], capg4_rel_b0[3]; /* CAPG4 prototype, defined in sim_realexec.c */
+ // profile_executor_ramp_assist -- PID_EXPANSION_PLAN.md sec 7.1/7.2/7.3/7.4:
+ // sustained-lag detection, auto-stretch INSTRUMENTATION, and sec 7.3's dwell
+ // credit, all built on top of the ramp-lock machinery that already lives in
+@@ -1363,6 +1364,7 @@ void weak_release_exec_tick(s_exec_state_t *ex, const bool *sensor_ok, bool *loc
+              /* after a rule end the executor holds the lowered target (min(programmed, it)), not the tail target; the same function the end uses */
+           } }
+         wzr_forecast(&s_wzr_fc, &din.e, &din.e_valid, &din.s, &din.s_valid);
++        if (din.e_valid) din.e -= c10w_ebias; /* C10W prototype: forecast bias */
+     }
+     ex->wzr.near_eval = din.e_valid && (fabs(din.e - WZR_BACKSTOP_EXCESS_CONE) <= WZR_NEAR_CONE || din.e > WZR_BACKSTOP_EXCESS_CONE ||
+                                         (din.s_valid && fabs(din.e - din.s) <= WZR_NEAR_CONE));
+@@ -1435,20 +1437,38 @@ void weak_release_lead_tick(s_exec_state_t *ex, const bool *sensor_ok, float dt_
+          * held back stays so (it sits below the target because of the back-off) until it is within half the back-off of the lowest reading. */
+         const bool keeps_up = (ex->target_c + fminf(z->trim_applied_c, 0.0f) - z->actual_c) <= EXEC_RAMP_LOCK_BAND_C(zi);
+         const bool was = (ex->wzr_backoff_mask & (1u << zi)) != 0;
+-        if ((cand_now || grace) && near_peak && !ex->at_run && n >= 2 && (elig & (1u << zi)) && !(ex->wzr_cand & (1u << zi)) &&
++        if ((capg4_mode & 2048) && ex->wzr.rel_mask != 0 && ex->wzr.reason == WZR_CAP) z->lead_backoff_c = 0.0f; /* CAPG4 g: and the offset in force goes at once */
++        if ((cand_now || grace) && near_peak && !ex->at_run && n >= 2 && !((capg4_mode & 3072) && ex->wzr.rel_mask != 0 && ex->wzr.reason == WZR_CAP) && /* CAPG4 f/g: no lead back-off after a cap-path release */ (elig & (1u << zi)) && !(ex->wzr_cand & (1u << zi)) &&
+             ((!grace && keeps_up && z->actual_c > low + WZR_LEAD_BACKOFF_C) || (was && z->actual_c > low + 0.5f * WZR_LEAD_BACKOFF_C))) {
+             const float sp = zone_base_setpoint_c(z, zi) + z->trim_applied_c;
+             const float want = low + WZR_LEAD_BACKOFF_C;
+             if (want < sp) { b = want - sp; engaged |= (uint8_t)(1u << zi); }
+         }
+         /* the offset comes back slowly: a lead that was held 19 C down must not see the setpoint jump (guard 1 reads that as a heating failure) */
+-        if (b > z->lead_backoff_c) { const float up = WZR_LEAD_RELEASE_C_PER_S * dt_s; b = (b - z->lead_backoff_c > up) ? z->lead_backoff_c + up : b; }
++        if (b > z->lead_backoff_c) { const float up = ((capg4_mode & 32) ? capg4_rel_cpm / 60.0f : WZR_LEAD_RELEASE_C_PER_S) * dt_s; /* CAPG4 c: slower release of the back-off offset */ b = (b - z->lead_backoff_c > up) ? z->lead_backoff_c + up : b; }
++        if ((capg4_mode & 256) && b < z->lead_backoff_c) { const float dn = WZR_LEAD_RELEASE_C_PER_S * dt_s; b = (z->lead_backoff_c - b > dn) ? z->lead_backoff_c - dn : b; } /* CAPG4 d: engage slewed */
++        if ((capg4_mode & 512) && z->lead_backoff_c < 0.0f && b > z->lead_backoff_c && zi < 3u) { /* CAPG4 e: release follows the zone */
++            if (capg4_rel_t[zi] <= 0.0f) { capg4_rel_b0[zi] = -z->lead_backoff_c; capg4_rel_t[zi] = 1.0e-3f; }
++            capg4_rel_t[zi] += dt_s;
++            if (capg4_rel_t[zi] < capg4_rel_b0[zi] / WZR_LEAD_RELEASE_C_PER_S + 1200.0f) {
++                const float capb = z->actual_c + 20.0f - (zone_base_setpoint_c(z, zi) + z->trim_applied_c);
++                const float lim = fmaxf(capb, z->lead_backoff_c);
++                if (b > lim) b = lim;
++            }
++        } else if (zi < 3u && b <= z->lead_backoff_c) capg4_rel_t[zi] = 0.0f;
+         z->lead_backoff_c = b;
+     }
+     ex->wzr_backoff_mask = engaged;
++    for (uint8_t zi = 0; zi < 3u; zi++) { c10w_extra_c[zi] = 0.0f; if (c10w_hold_left_s > 0.0f && (c10w_hold_mask & (1u << zi)) && c10w_hold_sp > ex->target_c) c10w_extra_c[zi] = c10w_hold_sp - ex->target_c; } /* C10W prototype */
++    if (c10w_hold_left_s > 0.0f) c10w_hold_left_s -= dt_s;
+     if (ex->wzr_finish_req && have_low) { /* no usable zone this tick: the end waits for one (the target is never set from a stale value) */
+         ex->wzr_backoff_mask = 0;
+-        { const float nt = wzr_end_target_c(ex, elig, ex->wzr_cand_seen, elig_low); if (nt < ex->target_c) ex->target_c = nt; }
++        { const float nt = wzr_end_target_c(ex, elig, ex->wzr_cand_seen, elig_low); const float old_t = ex->target_c; if (nt < ex->target_c) ex->target_c = nt;
++          if (c10w_tophold_s > 0.0f && wzr_cool_follows_peak(ex)) { /* C10W prototype: only a plan whose cool follows the peak at once (no tail hold, no drop to a hold), held at no more than the programmed peak */
++              float hs[WZR_HOLD_SEGS], hm[WZR_HOLD_SEGS], cf = 1.0e9f; int pk = 0, last = 0;
++              const int nh = weak_release_tail_holds(ex, hs, hm, WZR_HOLD_SEGS, &cf);
++              if (nh == 0 && cf >= 1.0e8f && wzr_tail_span(ex, &pk, &last)) { c10w_hold_left_s = c10w_tophold_s; c10w_hold_sp = fminf(old_t, ex->profile.segments[pk].target_c); c10w_hold_mask = ex->wzr_cand_seen; }
++          } }
+         /* a zone with an approach-rate cap follows a drop of the shared target only at the cap rate: its base setpoint (effective_target_c) must not sit above
+          * the new target when the offsets go to 0, or a backed-off lead re-heats toward the old peak */
+         for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
+diff --git a/firmware/KilnFW/App/drivers/control/profile_executor_weak_release.h b/firmware/KilnFW/App/drivers/control/profile_executor_weak_release.h
+index 4c1a6d424..6f06e0914 100644
+--- a/firmware/KilnFW/App/drivers/control/profile_executor_weak_release.h
++++ b/firmware/KilnFW/App/drivers/control/profile_executor_weak_release.h
+@@ -30,16 +30,19 @@
+ extern "C" {
+ #endif
+ 
++#define C10W_PROTO 1
++extern float c10w_bo_c; extern double c10w_cap; extern double c10w_ebias; extern float c10w_tophold_s; extern float c10w_extra_c[3]; extern float c10w_hold_left_s; extern float c10w_hold_sp; extern uint8_t c10w_hold_mask;
+ #define WZR_MAX_ZONES 3
+ #define WZR_MAX_SEGS 13                 // PROFILE_MAX_SEGMENTS + the trailing free-cool segment
+ #define WZR_EVAL_PERIOD_S 60.0f
+ #define WZR_ASSUMED_LAG_C 6.0f          // cone lag assumed when no cone information exists (owner 2026-12-14)
+ // Lead excess (cones) at which the heating ends whatever the laggard's shortfall (coordinator ruling 2026-12-20; the owner's band is 0.35).
+-#define WZR_BACKSTOP_EXCESS_CONE 0.30
++#define WZR_BACKSTOP_EXCESS_CONE_PROD 0.30
++#define WZR_BACKSTOP_EXCESS_CONE c10w_cap /* C10W prototype */
+ // Lead back-off (coordinator ruling 2026-12-20, the only place this number lives): while a lagging zone holds the schedule, a zone
+ // reading more than this above the lowest valid controlling reading is controlled to that lowest reading + this (never above its own
+ // setpoint). C.
+-#define WZR_LEAD_BACKOFF_C 10.0f
++#define WZR_LEAD_BACKOFF_C c10w_bo_c /* C10W prototype (production 10.0f) */
+ // The back-off acts only while the schedule's commanded temperature is within this of the plan's highest setpoint (coordinator ruling 2026-12-21: lower down it saves
+ // no heat work and starves the laggard of coupled heat). An active offset releases at WZR_LEAD_RELEASE_C_PER_S when the schedule leaves the span. C.
+ #define WZR_BACKOFF_NEAR_PEAK_C 100.0f
+diff --git a/firmware/KilnFW/App/drivers/control/thermal_guard.c b/firmware/KilnFW/App/drivers/control/thermal_guard.c
+index 908aa7c9d..93b5021e2 100644
+--- a/firmware/KilnFW/App/drivers/control/thermal_guard.c
++++ b/firmware/KilnFW/App/drivers/control/thermal_guard.c
+@@ -1,3 +1,4 @@
++extern int capg4_mode; extern float capg4_rise_c; /* CAPG4 prototype, defined in sim_realexec.c */
+ #include "thermal_guard.h"
+ 
+ #include "ident_floor.h" /* AUTOTUNE_L_FLOOR_MIN_S: the dead-time floor the fits carry (A0b); leaf header, no autotune dependency */
+@@ -246,7 +247,7 @@ void thermal_guard_restart_windows(thermal_guard_state_t *state)
+     state->cool_s0_sum = state->cool_s1_sum = 0.0f; /* g4below: the first period after a resume holds no pre-pause samples */
+     state->cool_s0_n = state->cool_s1_n = 0;
+     state->g4b_slow_valid = false;
+-    state->g4b_fall_n = 0u;
++    state->g4b_fall_n = 0u; state->g4b_fall_drv = false;
+     state->g4b_since = 255u;
+     state->g4b_judged = state->g4b_cur = false;
+     state->g4b_prev_rail = false;
+@@ -1098,12 +1099,14 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t
+         const bool g4c_have = in->ct_evidence && isfinite(in->ct_current_a) && isfinite(g4c_thr);
+         const bool g4c_cur_tick = g4c_have && in->ct_current_a >= g4c_thr;
+         bool g4b_fell = !isfinite(in->measurement_c);
++        bool g4b_fell_x = g4b_fell;
+         if (isfinite(in->measurement_c)) {
+             if (!state->g4b_slow_valid) { state->g4b_slow_c = in->measurement_c; state->g4b_slow_valid = true; state->g4b_fall_n = 0u; }
+             else {
+                 const bool under = (state->g4b_slow_c - in->measurement_c) > G4_BELOW_FELL_C;
+-                if (under) { if (state->g4b_fall_n < 255u) state->g4b_fall_n++; } else state->g4b_fall_n = 0u;
++                if (under) { if (state->g4b_fall_n < 255u) state->g4b_fall_n++; if (!in->g4_held_back && (!(isfinite(in->commanded_duty)) || (g12_duty_frac(in) >= 0.05f && !in->relay_held_off))) state->g4b_fall_drv = true; } else { state->g4b_fall_n = 0u; state->g4b_fall_drv = false; }
+                 g4b_fell = state->g4b_fall_n >= G4_BELOW_FELL_TICKS;
++                g4b_fell_x = g4b_fell; if ((capg4_mode & 64) && !state->g4b_fall_drv) g4b_fell_x = false; /* CAPG4 V2: a fall with no drive is the executor's own hold */
+                 if (!under || g4b_fell) state->g4b_slow_c += (in->dt_s / (G4_BELOW_FELL_TAU_S + in->dt_s)) * (in->measurement_c - state->g4b_slow_c);
+             }
+         }
+@@ -1124,8 +1127,8 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t
+             state->cool_s0_sum = state->cool_s1_sum = 0.0f;
+         } else if (settled_or_timed_out) {
+             if (state->g4b_since < 255u) state->g4b_since++;
+-            if (g4b_was_in_band) { state->g4b_relief_ok = state->g4b_prev_rail && !g4b_fell; /* the tick the zone leaves the band decides whether relief starts */ state->g4b_since = 255u; }
+-            else if (g4b_fell && isfinite(in->measurement_c)) {
++            if (g4b_was_in_band) { state->g4b_relief_ok = state->g4b_prev_rail && (!g4b_fell_x || ((capg4_mode & 2) && in->g4_post_release)); /* the tick the zone leaves the band decides whether relief starts */ state->g4b_since = 255u; }
++            else if (g4b_fell_x && isfinite(in->measurement_c) && !((capg4_mode & 2) && in->g4_post_release)) {
+                 /* a false-low step later in the excursion ends the relief for the rest of it (it could slip past the per-period rise check near a period boundary). The fall is
+                  * confirmed G4_BELOW_FELL_TICKS - 1 ticks after it began: if the period boundary that granted relief was at or after its first tick, that grant was for a period the step
+                  * already belonged to, and the period is judged now as it would have been at the boundary (third review: steps landing in the last two ticks of a period escaped it). */
+@@ -1246,7 +1249,7 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t
+                     if (state->cool_elapsed_s >= drift_period_cfg) {
+                         /* g4ct (M3, third review HIGH-1): a zone whose current sensor was proven live this run (ct_live_run, run-level evidence, not the 30 s ct_veto latch) and showed no current at the threshold
+                          * on any tick of the period, at its rail, heats nothing itself: its rise is a neighbour's heat, no relief (guard 4 then trips as on dev) */
+-                        if (state->cool_s0_n > 0 && state->cool_s1_n > 0 && !(state->g4b_judged && !state->g4b_cur) && g4_tail_rise(state, in->measurement_c) >= G4_BELOW_RISE_C) { state->at_setpoint_elapsed_s = 0.0f; state->g4b_since = 0u; }
++                        if (state->cool_s0_n > 0 && state->cool_s1_n > 0 && !(state->g4b_judged && !state->g4b_cur) && g4_tail_rise(state, in->measurement_c) >= (((capg4_mode & 4) && in->g4_post_release) ? 0.0f : (((capg4_mode & 16) && in->g4_post_release) ? 2.0f : (((capg4_mode & 128) && in->g4_post_release) ? capg4_rise_c : G4_BELOW_RISE_C)))) { state->at_setpoint_elapsed_s = 0.0f; state->g4b_since = 0u; }
+                         state->cool_elapsed_s = 0.0f;
+                         state->cool_s0_n = state->cool_s1_n = 0;
+                         state->cool_s0_sum = state->cool_s1_sum = 0.0f;
+diff --git a/firmware/KilnFW/App/drivers/control/thermal_guard.h b/firmware/KilnFW/App/drivers/control/thermal_guard.h
+index 878940b2d..c0081108f 100644
+--- a/firmware/KilnFW/App/drivers/control/thermal_guard.h
++++ b/firmware/KilnFW/App/drivers/control/thermal_guard.h
+@@ -27,6 +27,7 @@
+ // when the underlying condition clears.
+ #ifndef THERMAL_GUARD_H
+ #define THERMAL_GUARD_H
++#define CAPG4_PROTO 1 /* CAPG4 prototype build marker */
+ 
+ #include <stdbool.h>
+ #include <stdint.h>
+@@ -404,6 +405,8 @@ typedef struct {
+     /* g4below: the executor's hold timer is frozen waiting on this zone and no bounded wait is in force (a dwell, this zone holds the ramp lock, the arrival gate is not
+      * waiting): guard 4's below-band relief is refused, so a frozen hold can never wait without bound on a laggard that climbs 0.6 C/min. Default false. */
+     bool g4_no_relief;
++    bool g4_held_back; /* CAPG4 V2 prototype: the executor's lead back-off holds this zone below the shared target */
++    bool g4_post_release; /* CAPG4 prototype: a weak-zone release happened this run */
+     /* EA-14: executor sets this while the arrival hold's stall window is still filling (bounded 300 s):
+      * a guard 1 rise shortfall is not tripped, the window just slides. Default false. */
+     bool g1_defer;
+@@ -568,6 +571,7 @@ typedef struct {
+     bool  cool_tail; /* coolend: this window is judged by "not rising" (model term under 0.5 C) */
+     float g4b_slow_c; /* g4below: 20 s moving average of the reading; the tick the zone leaves the band is compared with it (a reading that fell is no slow zone) */
+     bool  g4b_slow_valid;
++    bool  g4b_fall_drv; /* CAPG4 V2 prototype: some tick of the current fall was driven */
+     bool  g4b_prev_rail; /* g4below: the last in-band tick was at the rail (duty / rail >= THERMAL_GUARD_G12_AT_RAIL_FRAC, relay not held off) */
+     bool  g4c_proof; /* g4ct: above the band, every settled tick of this window had usable evidence, ct_live_stretch, and a reading under ct_weld_threshold_a */
+     bool  g4c_cur;   /* g4ct: some settled tick (age >= GUARD3_CT_WAIT_S) of this above-band window showed current at or above the threshold */
+diff --git a/firmware/KilnFW/App/test/sim_realexec.c b/firmware/KilnFW/App/test/sim_realexec.c
+index b997d4e9b..1f8b647d8 100644
+--- a/firmware/KilnFW/App/test/sim_realexec.c
++++ b/firmware/KilnFW/App/test/sim_realexec.c
+@@ -160,7 +160,7 @@ static sim_relay_lag_t s_lag[NZ];
+  * docs/sim/data/c10weak_proto.patch.txt applied (it turns WZR_LEAD_BACKOFF_C / WZR_BACKSTOP_EXCESS_CONE into these variables and adds the E bias and the
+  * weak-zone hold into the cool) links; the unpatched production sources never read them, and the defaults here are the production values. The switches
+  * C10W_BO / C10W_CAP / C10W_EBIAS / C10W_TOPHOLD_MIN are refused unless the build is a prototype build (C10W_PROTO). Default off. */
+-int capg4_mode = 0; /* capg4 study prototype switch (CAPG4_MODE bit mask), 0 = production; read only by a prototype build */
++float capg4_rise_c = 2.0f; int capg4_mode = 0; /* capg4 study prototype switch (CAPG4_MODE bit mask), 0 = production; read only by a prototype build */
+ float capg4_rel_cpm = 3.0f; /* capg4 prototype: lead back-off release rate (C/min) when CAPG4_MODE bit 32 is set; 3.0 = production WZR_LEAD_RELEASE_C_PER_S */
+ float c10w_bo_c = 10.0f;
+ double c10w_cap = 0.30;
