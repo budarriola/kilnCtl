@@ -1,0 +1,85 @@
+diff --git a/firmware/KilnFW/App/drivers/control/autotune_engine_allzones.c b/firmware/KilnFW/App/drivers/control/autotune_engine_allzones.c
+index 44ab9b312..41e4cfed8 100644
+--- a/firmware/KilnFW/App/drivers/control/autotune_engine_allzones.c
++++ b/firmware/KilnFW/App/drivers/control/autotune_engine_allzones.c
+@@ -1078,6 +1078,7 @@ static AZ_NOINLINE bool az_settle_sample(az_ws_t *w)
+     w->settle_n++;
+     if (w->fire_pending) return true; /* a hold-now is still to be taken (refused, retried): never start the dwell at the old T_test meanwhile */
+     if (az_ws_band_step(w, w->t_test_c)) {
++        az_atlow_dwell_entry(at_ticks_to_s(xTaskGetTickCount() - w->start_tick));
+         w->ph = AZ_P_DWELL;
+         return true;
+     }
+diff --git a/firmware/KilnFW/App/drivers/control/autotune_engine_allzones_guard.c b/firmware/KilnFW/App/drivers/control/autotune_engine_allzones_guard.c
+index 4151237df..4be752914 100644
+--- a/firmware/KilnFW/App/drivers/control/autotune_engine_allzones_guard.c
++++ b/firmware/KilnFW/App/drivers/control/autotune_engine_allzones_guard.c
+@@ -1,4 +1,20 @@
+ #include "autotune_engine_internal.h"
++#include <stdlib.h>
++static uint32_t s_atlow_dmin_n = 540u;
++static uint32_t atlow_env(const char *k, uint32_t d) { const char *e = getenv(k); return e ? (uint32_t)atoi(e) : d; }
++uint32_t az_atlow_dfloor(void) { const uint32_t f = atlow_env("ATLOW_DWELL_SHORT_S", 0u); return f ? f / 10u : 540u; }
++uint32_t az_atlow_dmin(void) { return s_atlow_dmin_n; }
++uint32_t az_atlow_late(void) { return atlow_env("ATLOW_BUDGET_LATE_S", 600u); }
++uint32_t az_atlow_settle(void) { return atlow_env("ATLOW_BUDGET_SETTLE_S", 1800u); }
++void az_atlow_dwell_entry(uint32_t elapsed_s)
++{
++    s_atlow_dmin_n = 540u;
++    const uint32_t fl = az_atlow_dfloor();
++    if (fl >= 540u) return;
++    if (atlow_env("ATLOW_DWELL_ALL", 0u)) { s_atlow_dmin_n = fl; return; }
++    const uint32_t cap = (uint32_t)AUTOTUNE_AZ_RUN_CAP_S - 600u;
++    if (elapsed_s + 5400u > cap) { const uint32_t left = elapsed_s < cap ? (cap - elapsed_s) / 10u : 0u; s_atlow_dmin_n = left < fl ? fl : (left < 540u ? left : 540u); }
++}
+ 
+ /* All-zones (M1) autotune, E3m: the weak / dead element aborts (docs/AUTOTUNE_ALL_ZONES.md section 2.2, "Weak or dead element").
+  * Pure functions on the PSRAM workspace az_ws_t, called once per completed 10 s sample from the engine tick (autotune_engine_allzones.c),
+@@ -221,7 +237,7 @@ bool az_guard_budget_out(const az_ws_t *w, uint32_t elapsed_s)
+ {
+     const bool nocp_ramp = w->ph == AZ_P_RAMP && w->seg_cp == AZ_SEG_NONE;
+     if (w->ph != AZ_P_CLIMB && w->ph != AZ_P_SETTLE && !nocp_ramp) return false;
+-    return elapsed_s + AZ_DWELL_MIN_SAMPLES * (uint32_t)AAZ_GB_SAMPLE_S >= (uint32_t)AUTOTUNE_AZ_RUN_CAP_S;
++    return elapsed_s + (az_atlow_dfloor() < 540u ? az_atlow_dfloor() : 540u) * (uint32_t)AAZ_GB_SAMPLE_S >= (uint32_t)AUTOTUNE_AZ_RUN_CAP_S;
+ }
+ 
+ /* 10 min least-squares slope of zone k's reading, C per second (oldest at cw_pos), as az_ws_pinned_out_of_band reads it. NaN when it cannot be told. */
+diff --git a/firmware/KilnFW/App/drivers/control/autotune_engine_internal.h b/firmware/KilnFW/App/drivers/control/autotune_engine_internal.h
+index b419b2798..7a9d8cddc 100644
+--- a/firmware/KilnFW/App/drivers/control/autotune_engine_internal.h
++++ b/firmware/KilnFW/App/drivers/control/autotune_engine_internal.h
+@@ -1200,7 +1200,9 @@ float autotune_az_ramp_rate_c_per_hr(float max_ramp_c_per_hr);
+ #define AZ_LOW_PIN_SAMPLES 180u              /* ... for 30 min in a row (3 x the 10 min window and over any heater window, 600 s at most; a zone that is only coasting down into the band falls at the slope below) */
+ #define AZ_PIN_SLOPE_C_MIN 0.05f             /* ... and the zone's 10 min least-squares slope is at or under this (a lagging zone still rising can get there) */
+ #define AZ_HOLD_REFUSE_MAX 30u               /* consecutive hold_now refusals that abort the run */
+-#define AZ_DWELL_MIN_SAMPLES 540u            /* 90 min minimum dwell (never shortened, plan) */
++#define AZ_DWELL_MIN_SAMPLES_FULL 540u
++#define AZ_DWELL_MIN_SAMPLES az_atlow_dmin()
++#define AZ_DWELL_MIN_SAMPLES_OLD 540u            /* 90 min minimum dwell (never shortened, plan) */
+ #define AZ_DWELL_CHECK_SAMPLES 60u           /* stop rule checked every 10 min after the minimum */
+ #define AZ_DWELL_N 1440u                     /* 4 h maximum: the dwell store */
+ #define AZ_DWELL_CONV_TAU_FRAC 0.1           /* E3v: the lag grows with the fitted tau: max(AZ_DWELL_CONV_LAG, 0.1 tau), at most half the dwell */
+@@ -1485,14 +1487,21 @@ void az_trace_gap_tick(az_ws_t *w, uint8_t segment_index); /* E6b: one engine ti
+  * ends the run flagged at w->reach_c (the zone cannot hold the checkpoint setpoint at full command). az_guard_budget_out: the 90 min dwell
+  * minimum no longer fits before the 16 h cap while the climb or the settle still runs. */
+ typedef enum { AZG_NONE = 0, AZG_ABORT, AZG_REACH, AZG_REACH_PROJ } az_guard_t; /* REACH_PROJ: the ramp-1 projection stop (early, on projected time) */
++/* ATLOW prototype (host sim only): runtime knobs. ATLOW_DWELL_SHORT_S = shortened dwell floor (0 = off); ATLOW_DWELL_ALL=1 shortens always,
++ * otherwise only when the full 90 min dwell no longer fits before cap - 10 min at dwell entry. ATLOW_BUDGET_SETTLE_S / ATLOW_BUDGET_LATE_S move the budget-hold window. */
++uint32_t az_atlow_dmin(void);
++uint32_t az_atlow_dfloor(void);
++uint32_t az_atlow_late(void);
++uint32_t az_atlow_settle(void);
++void az_atlow_dwell_entry(uint32_t elapsed_s);
+ az_guard_t az_guard_sample(az_ws_t *w, const profile_exec_at_snapshot_t *sn, uint32_t elapsed_s, uint8_t *zone_out);
+ bool az_guard_budget_out(const az_ws_t *w, uint32_t elapsed_s);
+ /* E3v: the budget hold. During the climb (or the single no-checkpoint ramp, or a settle that has not got into band, once), at cap - (30 min settle + 90 min dwell) a lowered T_test at lo_c (the lagging zone's
+  * reading) is taken when it passes the T_test rules: finite, not above the nominal T_test or the kiln maximum, at least AUTOTUNE_AZ_T_TEST_MARGIN_C above the
+  * coldest start reading, above the checkpoint temperature. False keeps today's REACH_STOP at cap - 90 min. */
+ bool az_guard_budget_hold(const az_ws_t *w, uint32_t elapsed_s, float lo_c);
+-#define AZ_BUDGET_LATE_S 600u /* E3v: no budget hold when under this plus the 90 min dwell is left */
+-#define AZ_BUDGET_SETTLE_S 1800u /* E3v: the settle allowance of the budget hold trigger */
++#define AZ_BUDGET_LATE_S az_atlow_late() /* E3v: no budget hold when under this plus the 90 min dwell is left */
++#define AZ_BUDGET_SETTLE_S az_atlow_settle() /* E3v: the settle allowance of the budget hold trigger */
+ /* autotune_engine_allzones_relay.c (E3o). az_relay_begin: after the dwell result, decide go / skip; true = the relay phase begins (ph RELAY, the
+  * executor stop is retried by az_relay_tick), false = no relay (flag RELAY_SKIPPED when the hook is on): the caller finishes the run. az_relay_tick:
+  * one 1 Hz tick of the hand-over and the drive, engine task, no lock held. az_relay_release: relays off, every claim released (idempotent; the exit funnel). */

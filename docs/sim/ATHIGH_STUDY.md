@@ -160,3 +160,6 @@ Proposed wording for KNOWN_ISSUES (not applied): "All-zones autotune at a stated
 
 ## 8. What was not run
 The real kiln and any hardware; the engine's own heat-up through the real executor (the stand-in profile was used for guards, section 3); stored-model second runs (every row is a first autotune, wizard settings only); the single-zone autotune; kiln maximums other than 1300 C; mismatch plants (`KILN_MM`); two profile B guard rows (slow x3, Top 0.70, relief on, 1100 and 1250 C); every fix above; `sim_at_m1`, `sim_at_e3q`, SaftyFW and the full check suite (agents do not run them). The Top-weaker-than-0.70 plants and a measured loss at 1250 C and above on the real kiln are the main open uncertainties: the loss model is the sims' and the real kiln's hot capacity may be larger, which lengthens every row.
+
+## 9. ATLOW follow-up (2026-12-23)
+The quality of a lowered test, acceptance rules, the start estimate, x2/x3 and guard 4 in the settle are measured in `ATLOW_STUDY.md` (data `docs/sim/data/athigh/atlow_*`).
