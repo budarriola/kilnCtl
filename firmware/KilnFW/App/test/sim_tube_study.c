@@ -593,6 +593,11 @@ static void guard_trace(void *vctx, float t_s, const float sp[SFE_MAX_ZONES], co
         }
         in.relay_held_off = duty[i] > 0.0f && duty[i] * 60.0f < 10.0f; /* under the 10 s minimum on-time of a 60 s window */
         in.peer_c = raw, in.peer_ok = pok, in.peer_count = (uint8_t)g->nz, in.peer_index_self = (uint8_t)i;
+        { /* ATHIGH (docs/sim/ATHIGH_STUDY.md), default off: KILN_ATHIGH_RELIEF=1 (with KILN_TUBE_CT=1) gives this mirror the executor's guard 1 current-relief inputs: the 1.5 A absolute CT floor (the executor's max(i_present, 1.5 A)) and every channel's own setpoint for the peer-over-setpoint gate. Without it the relief is inert here (G1SLOW_STUDY.md section 13). */
+            static int athigh_relief = -1;
+            if (athigh_relief < 0) athigh_relief = getenv("KILN_ATHIGH_RELIEF") ? 1 : 0;
+            if (athigh_relief) in.ct_g4_threshold_a = 1.5f, in.peer_setpoint_c = sp;
+        }
         if (ti->valid) {
             in.finish_short = ti->finish_short[i], in.g1_defer = ti->g1_defer[i], in.g2_ramp_defer = !ti->dwelling;
             in.g4_no_relief = ti->g4_no_relief[i] && !s_g4_norelief_off;
