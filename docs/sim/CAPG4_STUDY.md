@@ -149,3 +149,61 @@ The excuse "the fall was the executor's own hold" is as good a rule as the execu
 ### Not run
 
 No target build, no stack frames, no budget checks, no negtest, no full host tier, and the unit tests drafted for the production form (`capg4b_v2_unbuilt.patch.txt`, test_thermal_guard.c) were compiled and run once in the first form (the held-back cases failed because a fall stays 5 C under its mean for about 60 ticks and the test's hold was too short; corrected in the patch, not rerun). Fault rows at slide rates 0.3, 0.6 and 1.0 only, noise seed default; plans: brtf6 on slow and nominal, plan 15 on both plants; the real kiln's lag is about 3 times slower than the sim. Plan peak for "peak versus plan" is the plan's programmed peak (1187 C for brtf6, 1215 C for plan 15), the value the fault-free dev runs reach within 2 to 4 C.
+
+## capg4c: four executor-side lead back-off candidates (2026-12-23)
+
+Measurement only; no firmware behaviour changed and nothing was built. Base: capg4b tip (599619583). **No candidate meets the building bar; stop.** Guard 4 untouched. Data and scripts: `docs/sim/data/capg4c_*` (`capg4c_proto.patch.txt` = the scratch prototype: the capg4b prototype plus the switches below, never committed applied). Dev figures are the capg4b dev files (same harness, same sim).
+
+### Candidates (`CAPG4_MODE` bits, `weak_release_lead_tick`)
+
+- d = 256: the lead back-off offset is applied at 3 C/min instead of at once.
+- e = 512: while the offset is released, the zone's own setpoint is never more than 20 C above its reading; the follow ends after (offset / 3 C/min) + 1200 s, then the old rate.
+- f = 1024: no new lead back-off once a cap-path release (reason 3) happened; an offset in force still releases at 3 C/min.
+- g = 2048: f, and the offset in force goes to 0 at once.
+- d+e = 768 (extra row).
+
+P1 = a dev abort that the fall excuse alone (capg4b `CAPG4_MODE=64`, rise bar 6 C kept) clears; P2/other = everything else. By that definition dev has: brtf6slow 59 rows 11 aborts (P1 2: thermal mass x1.1, x1.1 with weak 0.9 on the middle zone; P2/other 9); back-off sweep 7 aborts (P1 7); C6IRED 53 rows 13 aborts (P1 0, all P2/other: the fall excuse does not clear any).
+
+### Table a: aborts (P1 / P2 and other), new aborts, final cones
+
+| set | dev | d | e | f | g | d+e |
+|---|---|---|---|---|---|---|
+| brtf6slow (59): aborts | 11 (P1 2) | 6 (P1 0) | 23 (P1 1) | 6 (P1 0) | 6 (P1 0) | 6 (P1 0) |
+| brtf6slow: new aborts | | 0 | 13 (gain cells, seeds, start 20, weak 0.9 to 0.95) | 0 | 0 | 0 |
+| back-off sweep (22) | 7 (P1 7) | 0 | 9 (P1 3, 6 new: 6, 6.5, 9, 9.5, 13, 14) | 0 | 0 | 0 |
+| C6IRED 33000 (53) | 13 (P1 0) | 12 | 13 | 13 | 13 | 12 |
+| self-check pin brtf6slow base (dev 10.043 h, -0.40 / -0.47 / -0.37) | | 7.776 h, -0.64 / -0.38 / -0.69 | 10.591 h, -0.43 / -0.47 / -0.31 | 7.357 h, -1.17 / -0.40 / -1.21 | same as f | 7.776 h, -0.64 / -0.38 / -0.69 |
+
+- d, f, g clear the P1 rows (and all 7 sweep aborts) but move almost every finishing brtf6slow row: d and d+e finish about 2.3 h earlier with the outer zones at -0.65 to -0.70 (dev -0.40, -0.37); f and g finish early with the outer zones at -1.17 / -1.21. The pin moves by design in every candidate except e; in d and f/g it is worse than dev (outer zones further under, middle zone better in d). Only the run-end frame was measured; the tail frame was not.
+- e adds 13 aborts on brtf6slow (the offset held up longer sags the lead the same way) and one row that is capped at 12 h finishes in 30 h (`capg4c_cap_rerun.txt`: 12.860 h, +0.28 / -0.44 / -0.09). Rejected.
+- The one P2 row d, d+e clear is weak 0.95 on the bottom zone of C6IRED (not this mechanism, not chased); the brtf6slow rows with weak elements that abort at dev stay aborted at d, f, g (6 rows: P2).
+- Rows that do not finish in the harness cap: only the e row above.
+
+### Table b: the 48-row matrix (`RX_MAX_RAMP=1000`)
+
+| | d | e | f | g | d+e |
+|---|---|---|---|---|---|
+| rows outside +/-0.35 (dev 6) | 7 | 7 | 7 | 7 | 8 |
+| faults (dev 0) | 0 | 0 | 0 | 0 | 0 |
+| rows that move | 13 | 2 | 1 | 1 | 13 |
+| worst row | FSCG1 plant 1 22000 mid +0.10 to +0.24; FSCG1 plant 2 33000 top -0.32 to -0.36 (leaves the band) | FSCG1 plant 2 33000 top -0.32 to -0.36 (leaves the band) | FSCG1 plant 2 33000 -0.14 / +0.31 / -0.32 to -1.08 / +0.29 / -1.00 | same as f | FSCG1 plant 2 33000 top -0.43 |
+
+All other moves are 0.02 to 0.20 cone toward plan or tiny. Bar failed by every candidate (a row leaves the band; f and g by 0.7 cone).
+
+### Table c: the 420 fault rows (rows differing from dev / detection later than dev / rows breaching the bar)
+
+| | d | e | f | g | d+e |
+|---|---|---|---|---|---|
+| rows differing | 130 | 34 | 46 | 48 | 130 |
+| detects later than dev | 29 | 11 | 22 | 22 | 30 |
+| bar violations | 14 | 3 | 18 | 18 | 13 |
+
+Representative breaches (peak = true faulted-zone peak; plan peak 1187 C): brtf6slow z1 slide 0.3 at 1000: dev middle 1194 C, cone 0.0, detected; d 1243 C, +2.23 cone, never detected; f and g 1244 C, +2.69, never detected. z0 and z2 welded relay at 1100: dev detects with peaks 1114 and 1118 C; d never detects (1209 and 1194 C); f and g never detect (z0 at 900, 1000 and 1100). z2 slide 0.3 at 1100: dev detects with top 1111 C; d, f and g reach 1207 / 1197 C and finish. e breaches: z0 slide 0.3 at 1000, top 1253 vs dev 1232 C, +3.91 cone vs dev +1.73; z0 slide 0.3 at 900 +1.67 vs +1.47; z2 noisy stuck 10 at 1100 +2.09 vs +1.75. Full list: `python capg4c_cmpC2.py 256 512 1024 2048 768`. The lead back-off protects against more than the abort: an offset applied slowly or dropped after the release lets a leading zone fire at its own setpoint, so a sliding or welded zone is no longer held and detected sooner.
+
+### Conclusion
+
+The executor can remove the P1 aborts (d, f, g all clear the 7 sweep aborts and the 2 brtf6slow P1 rows), but only by changing how the leads are fired on every cap-path or back-off row: the 48-row matrix leaves the band, the pin row moves 0.3 to 0.8 cone, and the fault set loses detections (welded relay, 0.3 C/min slides) with the true peak 25 to 100 C over dev's. e (follow the zone) is the least invasive on the faults but adds 13 aborts on the perturbation set. P2 (weak elements climbing under 6 C per 600 s after a release) is unchanged by every candidate. Nothing built; no firmware, test, KNOWN_ISSUES, ROADMAP or SAFETY_CASE change.
+
+### Not run
+
+No candidate g beyond f's immediate-zero variant; no tail frame of the pin; no target build, frames, budget checks, negtest or host tier (nothing built). Fault rows only the 420 of capg4b set c; the P1 definition uses the capg4b fall-excuse switch (`capg4c_P1_*_m64.csv`) because the capg4 study's b1 isolates only 1 of the first 6. The real kiln's lag is about 3 times slower than the sim.
