@@ -86,6 +86,7 @@ static void own_defaults(sim_owner_tc_t tc)
     s_own.tc = tc;
     if (getenv("KILN_OWNERREAL_TOP15")) s_own.power_w[2] = s_own.power_w[1]; /* top element as strong as the middle one (separates the Top-zone lag) */
     if (s_wt_top_ratio > 0.0f) s_own.power_w[2] = s_wt_top_ratio * s_own.power_w[1];
+    if (getenv("KILN_G1AT_TOPRATIO")) s_own.power_w[2] = (float)atof(getenv("KILN_G1AT_TOPRATIO")) * s_own.power_w[1]; /* G1AT study (default off): the Top element at this fraction of the Mid element (stock owner_real 0.855) */
     const char *e;
     if ((e = getenv("KILN_TUBE_OD"))) s_own.tube.tube_od_mm = (float)atof(e);
     if ((e = getenv("KILN_TUBE_WALL"))) s_own.tube.tube_wall_mm = (float)atof(e);
@@ -3383,6 +3384,7 @@ static void part_ownerreal(void)
         }
         printf("  guard trips during the autotune (count mode; ESP+Pico): %d\n", a->g.n_ev);
         print_trips(&a->g, 1e18);
+        if (getenv("KILN_G1AT_ATONLY")) continue; /* G1AT study (default off): the autotune only, no firing rehearsal */
         if (a->o.state != AUTOTUNE_ENGINE_DONE) { printf("  autotune did not complete: no firing rehearsal for this variant\n"); continue; }
         sfe_zone_t z[SFE_MAX_ZONES];
         bool fz_on;
