@@ -16225,6 +16225,18 @@ static void test_wzr_review_round(void)
             TEST_CHECK(fin == (armed != 0), armed ? "a hold-back of 300 s arms the post-hold judging" : "a 60 s corner lag never arms it: the run ends as with the rule off");
         }
     }
+    { /* LOW-4 (candseen): a zone that lagged once and later became the hottest is a laggard no more. Zone 1 is remembered (wzr_cand_seen) and now far over the plan; zone 0 is a little short of the plan (E < 0):
+       * the hottest zone is the lead, so the cap ends the heating (before: the remembered zone stayed a laggard, the only lead was zone 0 short of the plan and nothing ended). A zone that is still short stays a laggard. */
+        for (int caught = 0; caught < 2; caught++) {
+            wzr_make_run(&ex, 1222.0f, 1222.0f);
+            wzr_hot_leads(&ex, 12, caught ? 90 : 5);
+            ex.wzr.held_s = WZR_ARM_HELD_S; ex.wzr_cand_seen = 0x2;
+            bool fin = false;
+            for (int t = 1; t <= 130 && !fin; t++) { uint8_t lg2 = 0; bool lk2 = true; weak_release_exec_tick(&ex, ok3, &lk2, &lg2, true, 100, 1.0f); fin = ex.wzr_finish_req; }
+            TEST_CHECK(fin == (caught != 0), caught ? "a remembered zone that is now the hottest is the lead: the cap ends the heating" : "a remembered zone that is still short stays a laggard: no end");
+            TEST_CHECK(caught ? ((ex.wzr_cand_seen & 0x2) == 0) : ((ex.wzr_cand_seen & 0x2) != 0), caught ? "the caught-up zone leaves wzr_cand_seen" : "the short zone stays in wzr_cand_seen");
+        }
+    }
     { /* LOW: the cap is not judged in the post path (held_s past the cap there must not release anything) */
         wzr_make_run(&ex, 1222.0f, 1222.0f);
         wzr_hot_leads(&ex, 5, 5);

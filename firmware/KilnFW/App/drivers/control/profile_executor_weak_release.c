@@ -259,8 +259,12 @@ bool wzr_hold_work_reached(const wzr_cone_cache_t *c, int zi, const heatwork_sta
     return isfinite(f) && f >= frac * fp;
 }
 
+static uint8_t s_wzr_caught; /* candseen: see wzr_forecast_caught_mask (executor task only) */
+uint8_t wzr_forecast_caught_mask(void) { return s_wzr_caught; }
+
 void wzr_forecast(const wzr_fc_in_t *in, double *e_out, bool *e_valid, double *s_out, bool *s_valid)
 {
+    s_wzr_caught = 0;
     *e_out = 0.0;
     *s_out = 0.0;
     *e_valid = false;
@@ -287,11 +291,13 @@ void wzr_forecast(const wzr_fc_in_t *in, double *e_out, bool *e_valid, double *s
         }
         if (isfinite(f) && in->cool_thru && isfinite(in->reading_c[z])) f += wzr_cool_forecast_f(in->cones->set.firing, (double)((in->cool_from_c > 0.0f && in->cool_from_c < in->reading_c[z]) ? in->cool_from_c : in->reading_c[z]), (double)in->cool_rate_c_hr, (double)in->cool_floor_c, (double)in->dt_c[z], (double)in->cool_tau_s[z], (double)in->cool_lag_s[z]); /* endrule2: both lead and laggard cool through the programmed cool from their own reading */
         else if (isfinite(f) && !in->weak[z] && isfinite(in->reading_c[z])) f += wzr_coast_f(in->cones->set.firing, (double)in->reading_c[z], (double)in->cool_tau_s[z]); // the heat work the zone still adds while it cools
+        bool weak = in->weak[z];
+        if (weak && (in->soft_mask & (1u << z)) && isfinite(f) && f >= fp) { weak = false; s_wzr_caught |= (uint8_t)(1u << z); if (!in->cool_thru && isfinite(in->reading_c[z])) f += wzr_coast_f(in->cones->set.firing, (double)in->reading_c[z], (double)in->cool_tau_s[z]); } /* candseen: a remembered zone that has reached the plan is no laggard: it is a lead (its excess caps the heating) */
         if (!isfinite(f)) {
-            if (in->weak[z]) s_ok = false;
+            if (weak) s_ok = false;
             continue; // a healthy zone without a heat work is skipped: the lead then is the others (a lower bound, keeps holding)
         }
-        if (!in->weak[z]) {
+        if (!weak) {
             n_h++;
             const double ez = (f > 0.0) ? log(f / fp) / lpc + WZR_COAST_CONE : -WZR_CONE_CLAMP; /* this zone's excess over the plan at its own offset */
             if (n_h == 1 || ez > hi_e) hi_e = ez; /* the first healthy zone replaces any laggard's excess held in hi_e (endrule4) */

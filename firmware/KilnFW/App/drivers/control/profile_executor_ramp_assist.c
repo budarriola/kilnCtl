@@ -1138,7 +1138,7 @@ bool exec_hold_heat_end(s_exec_state_t *ex)
     const profile_segment_t *segs = ex->profile.segments;
     const uint8_t si = ex->segment_index;
     if (!hh_peak_dwell(ex)) return false;
-    if (ex->wzr.rel_mask != 0u || ex->wzr_cand_seen != 0u) return false;
+    if (ex->wzr.rel_mask != 0u || ex->wzr_cand_seen != 0u || ex->wzr.held_s > 0.0f) return false; /* candseen: held_s > 0 keeps 'a candidate this run' true after a caught-up zone left wzr_cand_seen */
     int n_full = 0;
     float dt_z[WZR_MAX_ZONES];
     for (uint8_t zi = 0; zi < WZR_MAX_ZONES; zi++) dt_z[zi] = weak_release_zone_offset_c(ex, zi);
@@ -1337,6 +1337,7 @@ void weak_release_exec_tick(s_exec_state_t *ex, const bool *sensor_ok, bool *loc
     if (wzr_build_schedule(ex, &n_full) && wzr_cone_cache_refresh_z(&ex->wzr_cones, s_wzr_full, n_full, dt_z)) { /* no cone-set data in the executor yet (WP7): every zone uses the assumed lag */
         s_wzr_fc.cones = &ex->wzr_cones;
         s_wzr_fc.n_zones = MAX31856_CHANNEL_COUNT;
+        s_wzr_fc.soft_mask = post ? (uint8_t)(ex->wzr_cand_seen & ~ex->wzr.rel_mask) : 0u; /* candseen: remembered zones judged on their present heat work */
         for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT && zi < WZR_MAX_ZONES; zi++) {
             const zone_runtime_t *z = &ex->zones[zi];
             s_wzr_fc.participates[zi] = z->active && !z->faulted && profile_executor_zone_drives_run(zi) && sensor_ok[zi] &&
@@ -1363,6 +1364,7 @@ void weak_release_exec_tick(s_exec_state_t *ex, const bool *sensor_ok, bool *loc
              /* after a rule end the executor holds the lowered target (min(programmed, it)), not the tail target; the same function the end uses */
           } }
         wzr_forecast(&s_wzr_fc, &din.e, &din.e_valid, &din.s, &din.s_valid);
+        if (!ex->wzr_finish_req) ex->wzr_cand_seen &= (uint8_t)~wzr_forecast_caught_mask(); /* candseen: a remembered zone that has caught up leaves the memory (it re-enters only as a new sustained hold-back candidate) */
     }
     ex->wzr.near_eval = din.e_valid && (fabs(din.e - WZR_BACKSTOP_EXCESS_CONE) <= WZR_NEAR_CONE || din.e > WZR_BACKSTOP_EXCESS_CONE ||
                                         (din.s_valid && fabs(din.e - din.s) <= WZR_NEAR_CONE));

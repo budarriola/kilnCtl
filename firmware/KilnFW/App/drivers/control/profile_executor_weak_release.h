@@ -146,6 +146,7 @@ typedef struct {
     int n_zones;
     bool participates[WZR_MAX_ZONES];
     bool weak[WZR_MAX_ZONES];   // lagging, held back, reading valid
+    uint8_t soft_mask;          // candseen: bit z = zone z is weak only because it was a hold-back candidate earlier in the run (not released): it counts as a laggard while it is still short of the plan and as a lead once its heat work has reached the plan
     float dt_c[WZR_MAX_ZONES];
     float reading_c[WZR_MAX_ZONES]; // controller reading (NaN: no coast forecast for the zone)
     float cool_tau_s[WZR_MAX_ZONES]; // the zone's plant time constant (<= 0: default)
@@ -159,7 +160,9 @@ typedef struct {
     float hold_seg_min[WZR_HOLD_SEGS]; // and its minutes
     float cool_from_c;       // the programmed cool starts no hotter than this (the last tail segment still to run after the end; 1e9: none)
     float hold_cap_c;        // the end's shared target: the zone holds at the least of its reading, the hold's target and this
-} wzr_fc_in_t;
+} wzr_fc_in_t;
+// candseen: the zones (bit z) the last wzr_forecast found caught up (soft_mask zones whose heat work had reached the plan): the caller drops them from its remembered laggards, so they stay leads (a zone re-enters only as a new sustained hold-back candidate: the hysteresis).
+uint8_t wzr_forecast_caught_mask(void);
 
 // peakfix part H: true when zone zi's heat work (hw, the firing cone, moved to the zone's cone offset like E and S) has reached frac of the plan's heat work to the end of the peak hold.
 // False when the cache is invalid, the plan or the zone's heat work is unavailable (the time end then rules).
