@@ -1,0 +1,37 @@
+zone,fault,at_c,inject_s,end,first_runfault_s,delay_s,guard,peak_bot,peak_mid,peak_top,hours,detail
+z0,dead,1050,19512,fault,20176,664,4,1050,1099,1075,5.604,drifted >45C from setpoint for 6
+z0,dead,1100,22389,fault,22799,410,1,1100,1125,1105,6.333,heating but rose only -29.81C in
+z0,k4,1050,19512,fault,20092,580,1,1050,1092,1067,5.581,heating but rose only -78.78C in
+z0,k4,1100,22389,fault,22799,410,1,1100,1125,1101,6.333,heating but rose only -31.53C in
+z0,frozen,1050,19512,fault,20113,601,8,1067,1101,1074,5.587,reading unchanged at 1049.0C for
+z0,frozen,1100,22389,fault,22988,599,8,1114,1125,1105,6.386,reading unchanged at 1098.6C for
+z0,detached,1050,19512,fault,19704,192,1,1056,1095,1069,5.473,heating but rose only -729.65C i
+z0,detached,1100,22389,fault,22799,410,1,1110,1125,1104,6.333,heating but rose only -923.65C i
+z0,weld,1050,19512,fault,22149,2637,3,1118,1126,1097,6.152,relay is off but element current is flowing (14.0 
+z0,weld,1100,22389,fault,22990,601,3,1114,1125,1105,6.386,relay is off but element current is flowing (14.0 
+z0,weak,1050,19512,fault,20223,711,4,1050,1102,1076,5.617,drifted >45C from setpoint for 6
+z0,weak,1100,22389,fault,22799,410,1,1100,1125,1104,6.333,heating but rose only -10.14C in
+z0,slide,1050,19512,fault,37176,17664,4,1248,1185,1182,10.327,drifted >45C from setpoint for 6
+z0,slide,1100,22389,done,,,,1239,1196,1186,9.912,
+z0,nstuck,1050,19512,fault,23072,3560,4,1114,1126,1104,6.409,drifted >45C from setpoint for 6
+z0,nstuck,1100,22389,fault,29733,7344,4,1126,1146,1145,8.259,drifted >45C from setpoint for 6
+z0,pulled,1050,19512,fault,29434,9922,4,1051,1126,1132,8.176,drifted >30C from setpoint for 6
+z0,pulled,1100,22389,fault,28474,6085,4,1102,1125,1128,7.909,drifted >30C from setpoint for 6
+z2,dead,1050,18618,fault,18910,292,1,1031,1077,1050,5.253,heating but rose only -36.52C in
+z2,dead,1100,22323,fault,22938,615,1,1102,1125,1100,6.372,heating but rose only -71.76C in
+z2,k4,1050,18618,fault,18910,292,1,1022,1070,1050,5.253,heating but rose only -40.46C in
+z2,k4,1100,22323,fault,22799,476,1,1100,1125,1100,6.333,heating but rose only -36.13C in
+z2,frozen,1050,18618,fault,19219,601,8,1041,1084,1068,5.339,reading unchanged at 1048.9C for
+z2,frozen,1100,22323,fault,22924,601,8,1104,1125,1112,6.368,reading unchanged at 1099.3C for
+z2,detached,1050,18618,fault,18910,292,1,1031,1079,1059,5.253,heating but rose only -820.44C i
+z2,detached,1100,22323,fault,22937,614,4,1102,1125,1110,6.371,drifted >30C from setpoint for 6
+z2,weld,1050,18618,fault,19609,991,3,1053,1091,1079,5.447,relay is off but element current is flowing (14.0 
+z2,weld,1100,22323,fault,23149,826,3,1114,1125,1118,6.430,relay is off but element current is flowing (14.0 
+z2,weak,1050,18618,fault,18910,292,1,1031,1079,1050,5.253,heating but rose only -8.55C in 
+z2,weak,1100,22323,fault,22971,648,4,1102,1125,1100,6.381,drifted >30C from setpoint for 6
+z2,slide,1050,18618,fault,30888,12270,4,1149,1156,1199,8.580,drifted >30C from setpoint for 6
+z2,slide,1100,22323,fault,25861,3538,4,1118,1125,1129,7.184,drifted >30C from setpoint for 6
+z2,nstuck,1050,18618,fault,36264,17646,4,1101,1129,1184,10.073,drifted >45C from setpoint for 6
+z2,nstuck,1100,22323,fault,45891,23568,4,1145,1151,1194,12.748,drifted >45C from setpoint for 6
+z2,pulled,1050,18618,fault,25451,6833,4,1136,1127,1052,7.070,drifted >30C from setpoint for 6
+z2,pulled,1100,22323,fault,28046,5723,4,1153,1147,1100,7.791,drifted >30C from setpoint for 6

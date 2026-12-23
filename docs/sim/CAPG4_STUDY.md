@@ -1,0 +1,100 @@
+# capg4: the cap path and the guard 4 abort on a slow tubed kiln (2026-12-23)
+
+Measurement study. No firmware behaviour changed; the harness (`firmware/KilnFW/App/test/sim_realexec.c`) got default-off study switches, listed in REALEXEC_HARNESS.md. Base: commit 3da7df8a2 (dev 21f9791be plus the c10weak study). Real-executor harness, sim only: no target build, no bench, no real kiln. Prototype patch `docs/sim/data/capg4_proto.patch.txt` (combined with the c10weak prototype, applies to a clean tree at 3da7df8a2; never commit it applied). Data and scripts: `docs/sim/data/capg4_*`.
+
+The row is "brtf6slow" with `RX_MAX_RAMP=400`: a 316 C/h cone 6 schedule on the slow tubed plant. The plant climbs about 50 C/h near 1150 C at full power; the owner's kiln has a 300 C/h max ramp, which the start gate would refuse for this plan, so the row only exists for a user who typed a larger max ramp. At dev (10 C) the row finishes at 10.043 h at cone -0.40 / -0.47 / -0.37, which is already outside the +/-0.35 band: the schedule is far over what the plant can follow, so "finishes" here means "finishes short".
+
+## 1. Reproduction
+
+- Self-check row (unpatched build): 10.043 h, -0.40 / -0.47 / -0.37, no trip. The c10weak prototype build with no switch gives the same line.
+- `C10W_BO=7`: first release at 17199 s (4.777 h), reason 3, E -16.689, S +19.774, then guard 4 at t=28163 s (7.823 h), cones -2.13 / -1.96 / -2.18. Reproduced exactly. `C10W_BO=4`: guard 4 at 29664 s, 8.240 h. Reproduced.
+- A finer sweep of the back-off (`capg4_bo_sweep.csv`, 22 values from 3 to 15 C): aborts at 3, 3.5, 4, 4.5, 5.5, 7, 7.5 C (7 of 22, all guard 4); finishes at 5, 6, 6.5, 8, 8.5, 9, 9.5, 10 and everything from 10.5 to 15 C. The outcome is not monotonic in the constant (5 finishes, 5.5 aborts). 10 C sits in a run of finishing values (8 to 15 C), 2.5 C above the nearest abort value.
+
+## 2. Mechanism
+
+Traces: `capg4_trace_bo10.csv` / `capg4_trace_bo7.csv` (every 60 s, 13200 to 28200 s), `capg4_g4dbg_bo7.txt` / `capg4_g4dbg_bo10.txt` (guard 4 state per zone), `capg4_g4dbg_ctot1.1.txt` (the dev abort, section 3).
+
+**The cap path is taken at every back-off value, not only at 7 and 4 C.** The 10 C, 7 C, 6 C, 5 C and 4 C runs have an identical first release: 17199 s, seg 0, reason 3 (WZR_CAP), zone mask 1 (bottom), E -16.689, S +19.774. The arithmetic: the schedule was held for the laggard 16629 s of the first 17199 s; the stretch budget `cap_s` is the plan's planned lower bound (16628 s) times the stretch percent (100), and `held_s >= cap_s` is the whole test in `wzr_decide`. So the bottom zone is released the moment the hold-back has spent the whole budget, 1 s over, 4.777 h in, at 1000 C, with the bottom 28 C behind. This is a property of the row (the plant needs more than twice the plan time), the back-off size has no part in it. The first difference between the 10 C and 7 C traces is at 22060 s, the size of the lead back-off offset on the middle zone (-9.7 vs -12.7 at 22600 s); everything before is bit-identical. After 22060 s the two runs are different firings.
+
+**Why 7 C aborts and 10 C does not.** The tripping zone is the top zone (zone 2), alone: zones 0 and 1 are latched as abort copies of its trip (`zone latch (abort copy)`, whole firing aborted per policy). Not all three zones drifted: at the trip the bottom and middle errors were 24 and 32 C and the clock of zone 1 was 24 s. Sequence at 7 C, from `capg4_g4dbg_bo7.txt`:
+
+1. The top zone is a lead held back by the back-off: its own setpoint is the lowest laggard reading plus 7 C, 34 C under the shared target at 27120 s, its relay is off for stretches (CT 0 A) and its reading sags.
+2. At about 27560 s the held-back offset has been released upward (3 C/min, `WZR_LEAD_RELEASE_C_PER_S`) to 13 C and the top zone's reading falls 13.3 C in 60 s (1118.9 to 1105.6 C, relay off). Its own setpoint (shared 1158.1 plus the remaining offset) gives an error of 42 C. Guard 4's band for it is 30 C (25 C plus the lock widening; the executor's actual is 0.3 C above the raw reading, so 30.3 C). The zone leaves the band on that tick.
+3. Guard 4's below-band relief is decided on the tick the zone leaves the band. Its conditions, as the trace shows them for the top zone: at the rail on the tick before (yes, duty 1.00, `prev_rail` 1); current proven live and seen (yes, 14 A on the sensor, absolute threshold only); climbing at least 6 C per 600 s (yes, about 8 C: 1118.9 at 27540 s to 1127.3 at 28160 s); not in a dwell lag (yes); **entered-band rule: failed**. The reading was more than 5 C under its 20 s mean for three ticks at the exit (`G4_BELOW_FELL_C`, `G4_BELOW_FELL_TICKS`), so relief was refused for the whole excursion (`relief 0`, `cool_el 0` for 600 s). The fall was caused by the executor's own back-off hold, not by the element.
+4. The zone sat at the rail, duty 1.00, current 14 A, climbing 0.8 C/min, while its own setpoint stayed 31 to 36 C above it. The error was 30.8 C at the end of the 600 s window; the reading was gaining about 0.1 C per 10 s, so it would have entered the band about 40 s later. The clock (`at_setpoint_elapsed_s`) reached 600 s and the firing was aborted.
+
+So guard 4 does not trip "every zone although all are at the rail": one zone trips, at the rail and climbing, by under 1 C of band, because a refusal built to catch a falling (failed) reading was triggered by the executor's own back-off cooling of that zone.
+
+At 10 C the same events happen in different places: the largest guard 4 clock that ran without relief was 2 / 148 / 124 s (bottom / middle / top) over the whole firing, nowhere near 600. The bottom zone's clock reaches 599 s in every run, which is not a near miss: it is the below-band relief working (period boundary reset one tick before the trip check); `RX_G4PEAK` therefore also reports the clock counted only while relief is not running (`u` figures).
+
+The cause is not the back-off value. A held-back lead that is released at 3 C/min returns to a shared target that, in a row like this, has run ahead of what the lead can follow (0.8 C/min at full power at 1150 C), and a reading fall during the hold-back disables the only guard 4 relief that could cover the gap. Which minute the fall lands in is set by the dynamics, which is why 1 C of back-off flips the row.
+
+## 3. Is dev fragile at 10 C: yes
+
+Perturbation set on brtf6slow, dev firmware (`capg4_pert_dev.csv`; `RX_G4PEAK` and `RX_PHASE` in every row). 44 rows, of which `ramp350..500` are four copies of the base (the ramp ceiling has no effect above the plan's 316 C/h; `ramp300` is refused by the start gate and is not counted), so 40 distinct perturbations. All 40 take the cap path as their first release (release reason 3, `RX_PHASE` WZRCOMMIT).
+
+| outcome at 10 C dev | rows |
+|---|---|
+| finishes, all zones inside +/-0.35 | 0 (the base row itself is outside: -0.40 / -0.47 / -0.37) |
+| finishes, out of band | 34 |
+| aborted by guard 4 | 6 |
+| other fault, capped, refused | 0 |
+
+Aborted rows (guard 4 on the zone named, whole firing aborted; cones bottom / middle / top):
+
+| perturbation | abort second | cones |
+|---|---|---|
+| thermal mass x1.1 (top zone) | 34525 | -0.94 / -1.00 / -1.06 |
+| top weak element 0.7 of power on the bottom zone | 30653 | -5.43 / -2.38 / -2.65 |
+| weak 0.7 on the middle zone | 36460 | -1.72 / -1.94 / -1.46 |
+| weak 0.7 on the top zone | 39524 | -0.85 / -0.83 / -4.24 |
+| weak 0.8 on the bottom zone | 30074 | -3.68 / -2.39 / -2.80 |
+| weak 0.8 on the top zone | 36874 | -2.46 / -1.90 / -2.68 |
+
+Finishing rows: thermal mass x0.8, 0.9, 0.95, 1.05, 1.2, 1.5; weak 0.95 (three zones), 0.9 (three), 0.8 on the middle; the nine gain cells; ten noise seeds; start 20 and 40 C; the nominal plant (6.059 h, -1.21 / -0.45 / -0.46) and the fast plant (`RX_VARIANT=1`, 6.064 h, -1.24 / -0.47 / -0.47; both take the cap path as well, so the cap path alone is not what makes a row abort). The only pure-kiln abort is the thermal mass +10% row (1.05 and 1.2 finish); the five others are a deliberately weakened element on a plant that was already unable to follow.
+
+Closest approach among the 38 finishing rows (largest guard 4 clock without relief): 457 s (start 20 C), 428 (kp 0.025 Ti 900), 416 (weak 0.95 bottom), 408 (start 40 C), 387, 387, 364, 349; 8 rows at 300 s or more, none at 500. In about one finishing row in five (8 of 38) the clock without relief passes half of the 600 s a trip needs.
+
+The same mechanism trips the dev abort at thermal mass x1.1 (`capg4_g4dbg_ctot1.1.txt`): the top zone, a held-back lead, sags 13.6 C at 33940 s (1157.9 to 1144.3), no relief, error 33 to 35 C for 600 s, ending 30.7 C at the trip (34525 s).
+
+Nominal 48-row matrix on dev (`capg4_matrix_dev.csv`, identical to `c10weak_baseline.csv` in every column compared): 16 rows have no release at all, 24 end by an equal miss, 7 by the lead cap (reason 2); exactly one row takes the cap path: slow x1.5 FSCG1 (release at 39416 s, reason 3, E -3.058, S +4.493; held 27969 s against `cap_s` 27968 s), then the lead cap ends it (reason 2, E +0.300) at 12.800 h, finished, cones -0.14 / +0.31 / -0.32, no trip. List: `capg4_matrix_dev_releases.txt`. So in the matrix as it stands the cap path is rare (1 of 48) and benign; it becomes the whole story only on a schedule far over the plant, which the start gate normally prevents.
+
+## 4. Candidates
+
+All measured in scratch builds (`CAPG4_MODE` bit mask; the patch is `capg4_proto.patch.txt`). Perturbation set = the 44 rows of section 3; back-off sweep = the 22 values of section 1; matrix = 48 rows (`RX_MAX_RAMP=1000`); fault rows = `g1slow_faults.sh` rows (dead, k4, frozen, detached, weld, weak, tcstep) plus slide, nstuck, pulled, at 600 / 1000 C, plants 0 and 2 (profile 15, 40 rows), and the same faults injected AFTER the release on brtf6slow, bottom and top zone, at 1050 and 1100 C (36 rows; `capg4_relfaults_*.csv`).
+
+| candidate | perturbation aborts | back-off sweep aborts | matrix | fault rows, plan 15 | fault rows after release |
+|---|---|---|---|---|---|
+| dev | 6 | 7 | 4 outside band, 0 faults | reference | reference |
+| a1: after a release the schedule never advances past any unreleased zone's guard 4 limit (actual + 28 C) | 6 aborts and 19 rows never reach the peak in 12 h | not run | not run | not run | not run |
+| a2: same, pulling the target back to that limit | 0 aborts, 43 of 44 rows never reach the peak in 12 h | not run | not run | not run | not run |
+| b1: relief ignores the fall once a release happened (rise 6 C kept) | 5 | not run | 0 rows change | 0 rows change | 1 row later: top slide 1100 C, +1836 s, true top 1111 to 1129 C |
+| b2: b1 and the rise needed is 0 C | 0 | not run | 0 rows change | 2 rows change (50% element no longer aborts, finishes), see below | 5 rows later, up to +10008 s, true temperature up to +80 C |
+| b3: b1 and the rise needed is 2 C per 600 s (0.2 C/min) | 0 | 0 | 0 rows change | same 2 rows as b2 | 2 rows later: bottom pulled 1100 C +5053 s (true temperature +0 to +4 C), top slide 1100 C +10008 s (true top 1111 to 1191 C) |
+| c: lead back-off released at 1 or 0.5 C/min instead of 3 | 7 or 5, plus 1 never reaching the peak | not run | not run | not run | not run |
+
+- a1 and a2 are rejected: with the schedule held at every unreleased zone's limit the plant paces the firing and it does not arrive in 12 h on 19 to 43 of 44 rows. The stretch budget the cap path exists to bound is exactly what this removes.
+- c is rejected: no fewer aborts, new aborts at two gain cells at 1 C/min (kp 0.025 Ti 900, kp 0.03 Ti 600) and a never-arriving row (thermal mass x0.8).
+- b1 removes only the thermal-mass abort; the five weak-element aborts need the rise condition relaxed as well (b2, b3).
+- b3 (`CAPG4_MODE=18`): `thermal_guard.c`, three lines: after any weak-zone release (`rel_mask != 0`, new input `g4_post_release`) the fall at the exit tick does not refuse relief, and the period rise needed is 2 C instead of 6 C. All other relief conditions stay (at the rail on every tick of the period, current seen on the zone's own sensor against the absolute threshold when the sensor is proven live, not in a dwell wait). No stored normal current is used. Perturbation set: 44 of 44 rows finish, the six dev aborts at thermal mass x1.1 (-0.37 / -0.45 / -0.39, 10.526 h) and weak 0.7 bottom (-2.31 / -0.43 / -0.45, 11.741 h), 0.7 middle (-0.37 / -1.19 / -0.35), 0.7 top (-0.59 / -0.58 / -4.05), 0.8 bottom (-0.69 / -0.47 / -0.36), 0.8 top (-1.27 / -0.69 / -2.23): the weak zone ends where it can reach, the firing completes. Back-off sweep: 22 of 22 finish, -0.37 to -0.48 cone for every value. Matrix: no row changes (cones, hours, trips identical). Plan-15 fault rows: identical to dev except plant 0 with the 50% element (`weak`, 600 and 1000 C): dev aborts at 49381 s and 57678 s (delay 35587 s and 34203 s, guard 4 at the 45 C band, whole firing cones about -10); b3 finishes the firing with the leads at +0.22 / +0.23 and the weak top at -8.71 (it reaches 1080 C against 1215 C). That is the owner's "slow kiln finishes short" outcome, not a regression.
+- **Findings against b2 and b3, to report, not to tune away.** After a release the relief now stands down for a zone that is at the rail, showing current and climbing at 0.2 C/min or more. A sliding or pulled reading looks exactly like that: the true temperature is rising and the reading, though low, is rising too. Rows that detect later than dev (`capg4_relfaults_dev.csv` against `_m18.csv`, `_m6.csv`): top zone sliding thermocouple at 1100 C, dev guard 4 at 24025 s (delay 1702 s, true top 1111 C), b3 at 34033 s (delay 11710 s, true top 1191 C, the plan peak is 1187 C); bottom zone pulled thermocouple at 1100 C, dev 28474 s (6085 s), b3 33527 s (11138 s), true peak unchanged. b2 (rise 0) adds three more: bottom slide at 1050 C (dev guard 4 at 37176 s with the bottom at 1248 C; b2 never detects it, firing ends at 10.49 h, bottom 1252 C), bottom noisy-stuck at 1050 C (dev 23072 s at 1114 C, b2 25349 s at 1156 C by guard 1), top noisy-stuck at 1050 C (+489 s, true +3 C). Both are later by more than one guard window (600 s). The existing detection of a sliding or stuck reading by guard 4 is already slow in dev (17664 s and 12270 s for the bottom and top slide at 1050 C) and relies on guard 5 and the Pico S1 ceiling as the absolute backstops; none of those were changed or tested here beyond the rows above.
+
+## 5. Recommendation
+
+No candidate qualifies as it stands. The fault rows are the finding: any rule loose enough to let a zone that is slow at the rail ride through an excursion also lets a sliding or pulled thermocouple ride through the same excursion, because guard 4 alone cannot tell a weak element from a low-reading sensor. b3 is the smallest change that removes every abort in this study (6 of 40 perturbations and 7 of 22 back-off values to 0, nothing moves in the 48-row matrix) and its cost is two measured later detections after a release, 5053 s and 10008 s, one of them with the true temperature 80 C higher at the moment the dev firing would have stopped (but equal to the plan peak). Whether that trade is acceptable is the owner's decision (it contradicts "a sliding sensor is a fault guard 4 exists to catch" for firings that already had a cap release; it follows "a slow kiln finishes short"). If the owner accepts it, the change is the three lines of b3 plus one wiring line in `profile_executor.c` and a host test that a post-release fall at the exit tick still grants relief and that a zone with no current seen does not. If not, the alternatives not measured here: a neighbour check (a zone whose reading falls against its neighbours while its current is live is a sensor fault, guard 8 territory) so that relief can be granted without an owner trade, and a start-gate warning when the plan's ramp is more than twice what the zones' stored models say they can follow.
+
+The cause is fixed by none of the measured back-off values either: 10 C is 2.5 C above the lowest aborting back-off and eight consecutive values finish, but a kiln 10% heavier aborts at 10 C, so choosing the constant is not a protection.
+
+## 6. Not run
+
+- No target build, no bench, no real kiln, no host unit tests of guard 4 or of the executor with the prototype.
+- Candidate sweeps a1, a2, c: perturbation set only (no matrix, faults, back-off sweep). b1, b2: no back-off sweep.
+- No second plant in the perturbation set beyond the nominal and fast controls; no real-kiln lag values (the sim climbs about 3 times faster than the real kiln).
+- Fault rows were run at the plan-15 temperatures of the g1slow study and at 1050 / 1100 C after the release only; slide at the default 0.3 C/min only. "True temperature at detection" in the fault tables is the peak true sensor temperature of the run up to the stop (`peakS`), which equals the temperature at detection when a fault stops the firing.
+- The perturbation set used one plan (brtf6slow); the other profiles with short peak holds were covered only through the 48-row matrix (the cap path is taken in 1 of them at the matrix ramp ceiling).
+- Guard 4 relief with a neighbour comparison, a change to the stretch budget and a start-gate warning were not measured.
+- Noise seeds: ten, plus the nominal sequence; no seed sweep for the faults rows.
+
+## 7. Files
+
+`capg4_proto.patch.txt` (prototype, combined with c10weak), `capg4_pert_*.csv` (perturbation sets: dev, m2 = b1, m6 = b2, m18 = b3, c1 / c05 = c at 1 and 0.5 C/min, m1 / m8 = a1 / a2), `capg4_bo_sweep*.csv`, `capg4_matrix_{dev,m2,m6,m18}.csv`, `capg4_faults_*.csv`, `capg4_relfaults_*.csv`, traces and guard 4 dumps, `capg4_run1.sh`, `capg4_runjobs.sh`, `capg4_jobs_*.txt`, `capg4_matrix.sh`, `capg4_faults.sh`, `capg4_relfaults.sh`, `capg4_cmpm.py`, `capg4_classify.py`. The `g4_clock_max_and_unrelieved_u` column holds "largest guard 4 clock bottom/mid/top, then u and the largest clock without relief".

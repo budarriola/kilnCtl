@@ -160,6 +160,8 @@ static sim_relay_lag_t s_lag[NZ];
  * docs/sim/data/c10weak_proto.patch.txt applied (it turns WZR_LEAD_BACKOFF_C / WZR_BACKSTOP_EXCESS_CONE into these variables and adds the E bias and the
  * weak-zone hold into the cool) links; the unpatched production sources never read them, and the defaults here are the production values. The switches
  * C10W_BO / C10W_CAP / C10W_EBIAS / C10W_TOPHOLD_MIN are refused unless the build is a prototype build (C10W_PROTO). Default off. */
+int capg4_mode = 0; /* capg4 study prototype switch (CAPG4_MODE bit mask), 0 = production; read only by a prototype build */
+float capg4_rel_cpm = 3.0f; /* capg4 prototype: lead back-off release rate (C/min) when CAPG4_MODE bit 32 is set; 3.0 = production WZR_LEAD_RELEASE_C_PER_S */
 float c10w_bo_c = 10.0f;
 double c10w_cap = 0.30;
 double c10w_ebias = 0.0;
@@ -244,6 +246,8 @@ static double s_last_cmd_on_t = -1.0e9;
 static int s_step_all; /* RX_STEP_ALL=1: the reading step / fall lands on EVERY zone at once (a lid or door left open), not only RX_FAULT_ZONE */
 static double s_step_dur_s, s_step_fall_s, s_step_rec_s; /* tcstep study switches: RX_STEP_DUR / RX_STEP_FALL_S / RX_STEP_REC_S, 0 = off */
 static double s_ts_first_s[NZ]; /* first second each zone's persisting-step notice latched (tcstep), -1 none */
+static double s_g4pk_s[NZ]; /* capg4: largest guard 4 sustained-excursion clock (at_setpoint_elapsed_s) each zone reached; printed as G4PEAK when RX_G4PEAK=1 (the trip is at 600 s) */
+static double s_g4pu_s[NZ]; /* capg4: the same clock, counted only on ticks where below-band relief is not running (relief not granted); the zone trips at 600 */
 static bool rx_use_ct(void) { return getenv("RX_NOCT") == NULL; }
 static bool rx_use_pico(void) { return getenv("RX_NOPICO") == NULL; }
 static void rx_configure_ct(int nz, float kiln_max_c)
@@ -424,6 +428,7 @@ static double rx_plan_tail_f(const rx_row_t *row, bool *coast)
 static bool rx_fire(const rx_row_t *row, rx_fault_t fault, int fault_zone, float fault_at_c, rx_out_t *o)
 {
     memset(o, 0, sizeof(*o));
+    for (int z = 0; z < NZ; z++) s_g4pk_s[z] = s_g4pu_s[z] = 0.0;
     o->t_fin_req_s = -1.0, o->t_rt_first_s = -1.0; o->t_rel_s = -1.0, o->t_low_s = -1.0;
     for (int z = 0; z < NZ; z++) o->first_on_s[z] = -1.0;
     s_pico_ticks = 0, s_sc_g3_ok = false, s_refused = false, s_weld_zone = -1;
@@ -433,6 +438,7 @@ static bool rx_fire(const rx_row_t *row, rx_fault_t fault, int fault_zone, float
     sim_kiln_owner_params_real(&p, s_variant);
     p.tc = SIM_OWNER_TC_TUBE;
     if (s_ctot > 0.0f) p.c_tot_j_per_c = s_ctot;
+    if (getenv("RX_CTOT_X")) p.c_tot_j_per_c *= (float)atof(getenv("RX_CTOT_X")); /* capg4 study (sim only): thermal mass times this factor, after the variant and RX_FILE value */
     if (!sim_kiln_preset_owner(&p, &s_pc)) { printf("preset failed\n"); return false; }
     for (int i = 0; i < nz; i++) s_pc.zone[i].plant.heater_power_w /= (float)rx_ct_of_t(1105.0);
     s_pc.sensor_noise_c = 0.3f;
@@ -440,6 +446,16 @@ static bool rx_fire(const rx_row_t *row, rx_fault_t fault, int fault_zone, float
     if (getenv("RX_NOISE_C")) s_pc.sensor_noise_c = (float)atof(getenv("RX_NOISE_C"));
     if (getenv("RX_SUPPLY_AMP")) { s_pc.supply_walk_amp = (float)atof(getenv("RX_SUPPLY_AMP")); if (getenv("RX_SUPPLY_SEED")) s_pc.supply_walk_seed = (uint32_t)strtoul(getenv("RX_SUPPLY_SEED"), NULL, 10); }
     sim_kiln_reset(&s_ps, &s_pc);
+    if (getenv("RX_SEED")) s_ps.rng = (uint32_t)strtoul(getenv("RX_SEED"), NULL, 0); /* capg4 study (sim only): reading-noise seed, default 0x1234567 */
+    if (getenv("RX_START_C")) { /* capg4 study (sim only): every plant node starts at this temperature instead of the ambient */
+        const float sc = (float)atof(getenv("RX_START_C"));
+        for (int i = 0; i < nz; i++) {
+            sim_plant_state_t *ps = &s_ps.zone[i];
+            ps->element_c = ps->sensor_c = ps->dist_src_prev = ps->tube_wall_c = ps->tube_bead_c = ps->load_c = ps->sensor_node_c = sc;
+            for (int k = 0; k < SIM_PLANT_DELAY_MAX_STEPS; k++) ps->delay_ring[k] = sc;
+            for (int k = 0; k < SIM_PLANT_DIST_MAX; k++) ps->dist_c[k] = sc;
+        }
+    }
     memset(s_lag, 0, sizeof(s_lag));
 
     profile_t prof;
@@ -608,7 +624,7 @@ static bool rx_fire(const rx_row_t *row, rx_fault_t fault, int fault_zone, float
         if (getenv("RX_PHASE")) { /* study aid (endrule4): heat work against the whole plan at every segment change and at the heating-end request / target lowering */
             static int ph_seg = -1, ph_nrel = 0; static bool ph_fin = false, ph_low = false;
             if (t < 1.5) { ph_seg = -1; ph_nrel = 0; ph_fin = false; ph_low = false; } /* the statics are per firing (the self-check fires four rows in one process) */
-            if ((int)s_exec.wzr.n_rel != ph_nrel || (s_exec.wzr_finish_req && !ph_fin)) { printf("WZRCOMMIT t %.0f s seg %d dwelling %d reason %d E %+.3f S %+.3f n_rel %d mask %x finish_req %d\n", t, (int)s_exec.segment_index, (int)s_exec.dwelling, (int)s_exec.wzr.reason, (double)s_exec.wzr.rel_e, (double)s_exec.wzr.rel_s, (int)s_exec.wzr.n_rel, (unsigned)s_exec.wzr.rel_mask, (int)s_exec.wzr_finish_req); ph_nrel = (int)s_exec.wzr.n_rel; }
+            if ((int)s_exec.wzr.n_rel != ph_nrel || (s_exec.wzr_finish_req && !ph_fin)) { printf("WZRCOMMIT t %.0f s seg %d dwelling %d reason %d E %+.3f S %+.3f n_rel %d mask %x finish_req %d\n", t, (int)s_exec.segment_index, (int)s_exec.dwelling, (int)s_exec.wzr.reason, (double)s_exec.wzr.rel_e, (double)s_exec.wzr.rel_s, (int)s_exec.wzr.n_rel, (unsigned)s_exec.wzr.rel_mask, (int)s_exec.wzr_finish_req); ph_nrel = (int)s_exec.wzr.n_rel; { const float pl = arrival_planned_lower_bound_s(s_exec.profile.segments, s_exec.profile.segment_count, s_exec.run_start_c); printf("WZRCAP t %.0f s held_before_release %.0f s cap_s %.0f s (planned lower bound %.0f s x stretch %u pct) stretch_total %.0f s arrival_wait %.0f s\n", t, (double)s_exec.wzr.rel_held_s, (double)arrival_budget_s(pl, g_stub_stretch_max_pct), (double)pl, (unsigned)g_stub_stretch_max_pct, (double)s_exec.stretch_total_s, (double)s_exec.arrival_wait_s); } }
             const bool ev = (int)s_exec.segment_index != ph_seg || (s_exec.wzr_finish_req && !ph_fin) || (s_exec.wzr_lowered && !ph_low);
             if (ev) { printf("PHASE t %.0f s seg %d sp %.1f fin %d low %d | S %.1f %.1f %.1f | cone_vs_plan %+.3f %+.3f %+.3f | frac %.3f %.3f %.3f | vs_tailplan %+.3f %+.3f %+.3f\n", t, (int)s_exec.segment_index, (double)s_exec.target_c, (int)s_exec.wzr_finish_req, (int)s_exec.wzr_lowered,
                 (double)s_ps.zone[0].sensor_node_c, (double)s_ps.zone[1].sensor_node_c, (double)s_ps.zone[2].sensor_node_c, rx_off(row, hw, 0), rx_off(row, hw, 1), rx_off(row, hw, 2),
@@ -665,6 +681,18 @@ static bool rx_fire(const rx_row_t *row, rx_fault_t fault, int fault_zone, float
                     printf("EST frozen at %.0f s: zone %d follows %d, offset %+.2f C, ratio %.4f (mean of %d one-minute samples)\n", t, fault_zone, nbz, (double)est_off, (double)est_rat, k);
                 }
                 meas[fault_zone] = est_mode == 1 ? meas[nbz] + est_off : p.ambient_c + (meas[nbz] - p.ambient_c) * est_rat;
+            }
+        }
+        if (getenv("RX_G4PEAK")) for (int z = 0; z < nz; z++) if ((double)s_exec.zones[z].guard_state.at_setpoint_elapsed_s > s_g4pk_s[z]) s_g4pk_s[z] = (double)s_exec.zones[z].guard_state.at_setpoint_elapsed_s;
+        if (getenv("RX_G4PEAK")) for (int z = 0; z < nz; z++) { const thermal_guard_state_t *gq = &s_exec.zones[z].guard_state; if (!(gq->g4b_relief_ok && gq->cool_elapsed_s > 0.0f) && (double)gq->at_setpoint_elapsed_s > s_g4pu_s[z]) s_g4pu_s[z] = (double)gq->at_setpoint_elapsed_s; }
+        if (getenv("RX_G4DBG") && ((long)t % 10) == 0) { /* capg4 study (sim only): guard 4 state per zone every 10 s between the bounds RX_G4DBG=t0,t1 */
+            double q0 = 0, q1 = 1e9; sscanf(getenv("RX_G4DBG"), "%lf,%lf", &q0, &q1);
+            if (t >= q0 && t <= q1) for (int z = 0; z < nz; z++) {
+                const thermal_guard_state_t *g = &s_exec.zones[z].guard_state;
+                const float sp = zone_commanded_setpoint_c(&s_exec.zones[z], (uint8_t)z);
+                printf("G4DBG t=%.0f z%d meas %.1f sp %.1f err %.1f act %.1f settled %d inband %d elapsed %.0f relief %d prev_rail %d cool_el %.0f since %u judged %d cur %d duty %.2f ct %.1f lagmask %d dwell %d lead_bo %.1f\n", t, z, (double)meas[z], (double)sp, (double)(sp - meas[z]),
+                       (double)s_exec.zones[z].actual_c, (int)g->at_setpoint_window_active, (int)g->drift_in_band, (double)g->at_setpoint_elapsed_s, (int)g->g4b_relief_ok, (int)g->g4b_prev_rail, (double)g->cool_elapsed_s, (unsigned)g->g4b_since,
+                       (int)g->g4b_judged, (int)g->g4b_cur, (double)s_exec.zones[z].duty, (double)g_stub_ct_a[z], (int)s_exec.ramp_lock_lagging_mask, (int)s_exec.dwelling, (double)s_exec.zones[z].lead_backoff_c);
             }
         }
         rx_publish_readings(meas, nz);
@@ -781,6 +809,7 @@ static void rx_report(const rx_row_t *row, const rx_out_t *o)
            (int)o->finished, (int)o->faulted, o->wall_s, o->ticks);
     printf("RESULT %s hours %.3f cone_bot_mid_top %+.2f %+.2f %+.2f peakS %.0f %.0f %.0f trips %d\n", row->name, o->t_hold_end_s / 3600.0, o->off_end[0], o->off_end[1], o->off_end[2], (double)o->peak_s[0], (double)o->peak_s[1], (double)o->peak_s[2], s_ntrip);
     printf("WZR reason %d (1 equal miss, 2 lead cap, 3 hold-back cap) E %.3f S %.3f held %.0f s n_rel %d mask %x\n", (int)s_exec.wzr.reason, (double)s_exec.wzr.rel_e, (double)s_exec.wzr.rel_s, (double)s_exec.wzr.rel_held_s, (int)s_exec.wzr.n_rel, (unsigned)s_exec.wzr.rel_mask);
+    if (getenv("RX_G4PEAK")) printf("G4PEAK bot/mid/top %.0f %.0f %.0f s of 600 (unrelieved %.0f %.0f %.0f)\n", s_g4pk_s[0], s_g4pk_s[1], s_g4pk_s[2], s_g4pu_s[0], s_g4pu_s[1], s_g4pu_s[2]);
     printf("DIAG max lag behind target bot/mid/top %.0f %.0f %.0f C; seconds lag>46C %.0f %.0f %.0f; ramp lock %.2f h; stretch %.2f h; arrival wait %.0f s; weak-zone release mask %x; heating-end request at %.3f h; ride-through seen %d%d%d\n", (double)o->max_lag_c[0], (double)o->max_lag_c[1], (double)o->max_lag_c[2],
            o->t_lag46_s[0], o->t_lag46_s[1], o->t_lag46_s[2], o->lock_s / 3600.0, (double)o->stretch_s / 3600.0, (double)o->arrival_wait_s, o->wzr_mask_last, o->t_fin_req_s / 3600.0, (int)o->rt_seen[0], (int)o->rt_seen[1], (int)o->rt_seen[2]);
     /* endrule3: why and when the weak-zone rule ended the heating (reason 0 none, 1 equal miss, 2 lead cap backstop, 3 release only), the forecast lead excess E and laggard shortfall S (cones) at that look, hold-back seconds */
@@ -892,7 +921,7 @@ static double rx_sc_first_trip_s(bool run_fault, int guard)
 typedef struct { const char *id; bool dead; float ramp_ceiling; double hours; double cone[3]; int guard; double trip_s; } rx_sc_row_t;
 static int rx_selfcheck(void)
 {
-    if (getenv("RX_NOCT") || getenv("RX_NOPICO") || getenv("RX_NODRDY") || getenv("RX_MAX_RAMP") || getenv("RX_NORAMP") || getenv("RX_NOMODEL") || getenv("RX_NOLOSS") || getenv("RX_WEAK_FRAC") || getenv("RX_TRACE2") || getenv("RX_NOISE_C") || getenv("RX_SUPPLY_AMP") || getenv("RX_RT_AT") || getenv("RX_STEP_C") || getenv("RX_STEP_DUR") || getenv("RX_STEP_FALL_S") || getenv("RX_STEP_REC_S") || getenv("RX_TRACE") || getenv("RX_STRETCH_PCT") || getenv("C10W_BO") || getenv("C10W_CAP") || getenv("C10W_EBIAS") || getenv("C10W_TOPHOLD_MIN")) { printf("  FAIL the self-check needs the CT feed, the Pico, the DRDY provider and the default ramp gate\n"); return 1; }
+    if (getenv("RX_NOCT") || getenv("RX_NOPICO") || getenv("RX_NODRDY") || getenv("RX_MAX_RAMP") || getenv("RX_NORAMP") || getenv("RX_NOMODEL") || getenv("RX_NOLOSS") || getenv("RX_WEAK_FRAC") || getenv("RX_TRACE2") || getenv("RX_NOISE_C") || getenv("RX_SUPPLY_AMP") || getenv("RX_RT_AT") || getenv("RX_STEP_C") || getenv("RX_STEP_DUR") || getenv("RX_STEP_FALL_S") || getenv("RX_STEP_REC_S") || getenv("RX_TRACE") || getenv("RX_STRETCH_PCT") || getenv("C10W_BO") || getenv("C10W_CAP") || getenv("C10W_EBIAS") || getenv("C10W_TOPHOLD_MIN") || getenv("CAPG4_MODE") || getenv("RX_G4DBG") || getenv("RX_G4PEAK") || getenv("RX_CTOT_X") || getenv("RX_SEED") || getenv("RX_START_C")) { printf("  FAIL the self-check needs the CT feed, the Pico, the DRDY provider and the default ramp gate\n"); return 1; }
     _putenv("RX_QUIET=1");
     /* ramp_ceiling: the zone max ramp for the row (the BRTF6 plans carry 316 C/h, over the owner kiln's 300) */
     static const rx_sc_row_t rows[] = {
@@ -990,6 +1019,16 @@ int main(void)
         }
         printf("PLANF xc %d planf %.9f (file said %.9f)\n", row.xc, h.f[row.xc >= 0 ? row.xc : row.cone], row.planf);
         return 0;
+    }
+    if (getenv("CAPG4_MODE")) { /* capg4 prototypes (default off; need CAPG4_PROTO, the scratch-build patch docs/sim/data/capg4_proto.patch.txt applied on top of c10weak_proto.patch.txt) */
+#ifndef CAPG4_PROTO
+        printf("CAPG4_MODE needs a prototype build (docs/sim/data/capg4_proto.patch.txt applied to the executor sources); refused\n");
+        return 2;
+#else
+        capg4_mode = atoi(getenv("CAPG4_MODE"));
+        if (getenv("CAPG4_REL_CPM")) capg4_rel_cpm = (float)atof(getenv("CAPG4_REL_CPM"));
+        printf("CAPG4 PROTOTYPE: mode %d (1 a1 cap over every unreleased zone, 8 a2 pull back to it, 2 b1 relief ignores the fall after a release, 4 b2 relief needs rise >= 0 instead of 6 C, 16 b3 rise >= 2 C, 32 c back-off release at CAPG4_REL_CPM C/min)\n", capg4_mode);
+#endif
     }
     if (getenv("C10W_BO") || getenv("C10W_CAP") || getenv("C10W_EBIAS") || getenv("C10W_TOPHOLD_MIN")) { /* c10weak prototypes (default off; need the patched sources) */
 #ifndef C10W_PROTO
