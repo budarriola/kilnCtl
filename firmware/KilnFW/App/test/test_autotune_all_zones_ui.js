@@ -229,6 +229,7 @@ assert(/azStartWarn = azStartWarning\(t\); window\.kcRunStarted\(azStartWarn/.te
   const ab = function (extra) { return az.parse(Object.assign({}, st, { state: 'aborted' }, extra)); };
   assert(az.endReason(ab({})) === 'The run ended without a result and the board gave no reason.', 'atpage: an aborted run with no reason and no flag says the board gave none');
   assert(az.endReason(ab({ abort_reason: 'x' })) === '' && az.endReason(ab({ az_flag_names: ['reach_stop'] })) === '' && az.endReason(az.parse(st)) === '', 'atpage: no extra sentence when a reason, a flag, or a normal finish exists');
+  assert(/then\(function \(s\) \{\s*azHintS = s; azHintRender\(\);/.test(Z), 'atpage: every status poll refreshes the hint');
   assert(/azFlagLine\(p\) \|\| azEndReason\(p\)/.test(Z), 'atpage: the render shows the end reason when no flag line exists');
   assert(az.FLAGGED.every(function (n) { return typeof az.FLAGTEXT[n] === 'string' && az.FLAGTEXT[n].length > 10; }), 'atpage: every blocking flag has its own sentence');
 }
