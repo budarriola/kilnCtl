@@ -1,0 +1,1 @@
+set B: 166 completed pairs, 0 differ (2 further pairs, B_2_22000_w0x0.7_p25_slide{0.3,1.0}_hold, have no new-side result: the run was killed, not counted)
