@@ -268,10 +268,11 @@ void wzr_forecast(const wzr_fc_in_t *in, double *e_out, bool *e_valid, double *s
     if (!in->cones || !in->cones->valid || !(in->cones->ln_per_cone > 0.0) || !(in->cones->f_plan > 0.0) || !isfinite(in->cones->f_plan)) return;
     const double lpc = in->cones->ln_per_cone;
     double hi_e = -1.0e9, s = 0.0;
-    int n_h = 0;
+    int n_h = 0, n_p = 0;
     bool any_w = false, s_ok = true;
     for (int z = 0; z < in->n_zones && z < WZR_MAX_ZONES; z++) {
         if (!in->participates[z] || !in->hw[z]) continue;
+        n_p++;
         const double fp = isfinite(in->cones->f_plan_z[z]) ? in->cones->f_plan_z[z] : in->cones->f_plan;
         double f = zone_f(in, z);
         for (int h = 0; h < in->n_hold && h < WZR_HOLD_SEGS && isfinite(f) && isfinite(in->reading_c[z]); h++) { /* the programmed holds that still run after the end (tail segments, a blocking dwell): the zone holds at the least of its reading, the hold's target and the end's target */
@@ -301,7 +302,7 @@ void wzr_forecast(const wzr_fc_in_t *in, double *e_out, bool *e_valid, double *s
             if (sz > s) s = sz < WZR_CONE_CLAMP ? sz : WZR_CONE_CLAMP;
         }
     }
-    if (n_h == 0 && any_w && in->cool_thru) n_h = 1; /* endrule4: every zone is a laggard: the hottest one is the lead (hi_e) */
+    if (n_h == 0 && any_w && in->cool_thru && n_p >= 2) n_h = 1; /* endrule4: every zone is a laggard: the hottest one is the lead (hi_e); a single participating zone is no lead AND laggard (an equal miss would fire at E >= 0) */
     if (n_h > 0) {
         *e_out = hi_e; /* the hottest participating lead: the cap and the equal miss are per zone (hottest lead against the coldest laggard) */
         if (*e_out > WZR_CONE_CLAMP) *e_out = WZR_CONE_CLAMP;

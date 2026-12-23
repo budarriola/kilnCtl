@@ -566,7 +566,9 @@ static bool rx_fire(const rx_row_t *row, rx_fault_t fault, int fault_zone, float
             for (int z = 0; z < nz; z++) o->off_end[z] = rx_off(row, hw, z);
         }
         if (getenv("RX_PHASE")) { /* study aid (endrule4): heat work against the whole plan at every segment change and at the heating-end request / target lowering */
-            static int ph_seg = -1; static bool ph_fin = false, ph_low = false;
+            static int ph_seg = -1, ph_nrel = 0; static bool ph_fin = false, ph_low = false;
+            if (t < 1.5) { ph_seg = -1; ph_nrel = 0; ph_fin = false; ph_low = false; } /* the statics are per firing (the self-check fires four rows in one process) */
+            if ((int)s_exec.wzr.n_rel != ph_nrel || (s_exec.wzr_finish_req && !ph_fin)) { printf("WZRCOMMIT t %.0f s seg %d dwelling %d reason %d E %+.3f S %+.3f n_rel %d mask %x finish_req %d\n", t, (int)s_exec.segment_index, (int)s_exec.dwelling, (int)s_exec.wzr.reason, (double)s_exec.wzr.rel_e, (double)s_exec.wzr.rel_s, (int)s_exec.wzr.n_rel, (unsigned)s_exec.wzr.rel_mask, (int)s_exec.wzr_finish_req); ph_nrel = (int)s_exec.wzr.n_rel; }
             const bool ev = (int)s_exec.segment_index != ph_seg || (s_exec.wzr_finish_req && !ph_fin) || (s_exec.wzr_lowered && !ph_low);
             if (ev) { printf("PHASE t %.0f s seg %d sp %.1f fin %d low %d | S %.1f %.1f %.1f | cone_vs_plan %+.3f %+.3f %+.3f | frac %.3f %.3f %.3f | vs_tailplan %+.3f %+.3f %+.3f\n", t, (int)s_exec.segment_index, (double)s_exec.target_c, (int)s_exec.wzr_finish_req, (int)s_exec.wzr_lowered,
                 (double)s_ps.zone[0].sensor_node_c, (double)s_ps.zone[1].sensor_node_c, (double)s_ps.zone[2].sensor_node_c, rx_off(row, hw, 0), rx_off(row, hw, 1), rx_off(row, hw, 2),

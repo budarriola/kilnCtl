@@ -1301,7 +1301,7 @@ void weak_release_exec_tick(s_exec_state_t *ex, const bool *sensor_ok, bool *loc
     {
         int pk = 0, last = 0;
         if (wzr_tail_span(ex, &pk, &last) && (int)ex->segment_index > pk && (int)ex->segment_index <= last &&
-            ex->profile.segments[ex->segment_index].seg_kind == PROFILE_SEG_KIND_ZONE_RAMP && (ex->profile.segments[ex->segment_index].target_c >= ex->profile.segments[ex->segment_index - 1].target_c || !wzr_cool_follows_peak(ex))) in_tail = true; /* weaktop: the plan tail still heats and f_plan counts it; endrule4: before a rate-controlled cool not a FALLING tail segment (the drop of a drop-and-hold): ending it would skip its programmed hold and start the slow cool from the peak, +0.3..+0.7 cone */
+            ex->profile.segments[ex->segment_index].seg_kind == PROFILE_SEG_KIND_ZONE_RAMP && (!arrival_segment_is_cooling(ex->profile.segments, ex->profile.segment_count, ex->segment_index, ex->run_start_c) || !wzr_cool_follows_peak(ex))) in_tail = true; /* weaktop: the plan tail still heats and f_plan counts it; endrule4: before a rate-controlled cool a falling tail segment (the drop of a drop-and-hold, its ramp AND its hold) is not judged: an end there leaves the drop and its programmed hold unfinished and starts the cool from the lowered target, hotter than the plan assumed (also for a fast drop like 555 C/h). Judging the dwell was measured (slow x1.5: the lead cap ends the hold on its first tick, C6DHSC top -0.38, C6IRED -0.40) and dropped */
     }
     if (ex->state != PROFILE_EXEC_RUNNING ||
         !(in_tail || arrival_segment_is_heating(ex->profile.segments, ex->profile.segment_count, ex->segment_index, ex->run_start_c))) {

@@ -350,6 +350,10 @@ static void test_cool_forecast(void)
         wzr_forecast(&hl, &eh, &evh, &sh, &svh);
         wzr_forecast(&only, &eo, &evo, &so, &svo);
         TEST_CHECK(evh && evo && fabs(eh - eo) < 1.0e-12, "endrule4: a healthy lead beats a hotter laggard for E (the laggard's excess is used only when no zone is healthy)");
+        wzr_fc_in_t sg = aw;   /* LOW-3: a single participating zone (the other excluded) is both lead and laggard: no lead, E invalid */
+        sg.participates[0] = false;
+        wzr_forecast(&sg, &eh, &evh, &sh, &svh);
+        TEST_CHECK(!evh, "endrule4 LOW-3: one participating laggard only (the other excluded): no lead, E invalid (no equal miss against itself)");
     }
     {   /* cost of the cool forecast (informational, host time): 3 zones, the worst case of about 100 exp() per zone (reading 50 C over the peak, floor peak - 150 C) */
         wzr_fc_in_t w3 = in;
