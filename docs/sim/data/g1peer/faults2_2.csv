@@ -1,0 +1,49 @@
+plant,zone,profile,fault,param,gates,end,t_end_s,guard,true_over_plan_c,cone_vs_plan_total,peak_true_fz,cone_final_fz,detail
+v0,2,24,nstuck,hold,8,done,35212,,,,1283,+2.64,
+v0,2,25,nstuck,hold,8,done,54095,,,,1313,+1.57,
+v0,2,24,slide,ramp1000_0.3,8,done,34370,,,,1270,+2.81,
+v0,2,24,slide,hold_0.3,8,done,34368,,,,1226,+0.16,
+v0,2,24,slide,ramp1000_1.0,8,fault,32924,4,+124.7,+3.45,1287,+3.45,drifted >30C from setpoint for 6
+v0,2,24,slide,hold_1.0,8,done,34409,,,,1246,+0.66,
+v0,2,25,slide,ramp1000_0.3,8,done,53629,,,,1344,+4.60,
+v0,2,25,slide,hold_0.3,8,done,53477,,,,1285,+0.07,
+v0,2,25,slide,ramp1000_1.0,8,fault,49780,4,+133.3,+0.66,1294,+0.66,drifted >30C from setpoint for 6
+v0,2,25,slide,hold_1.0,8,done,53514,,,,1292,+0.29,
+v0,2,7,pulled,t0,8,fault,1365,1,+109.7,-,150,,heating but rose only -0.50C in 
+v0,2,14,pulled,t0,8,fault,1330,1,+108.8,-,150,,heating but rose only 0.19C in 1
+v0,0,24,nstuck,hold,8,done,36690,,,,1308,+4.20,
+v0,0,25,nstuck,hold,8,done,54802,,,,1325,+2.54,
+v0,0,24,slide,ramp1000_0.3,8,done,34815,,,,1271,+2.93,
+v0,0,24,slide,hold_0.3,8,done,34379,,,,1224,+0.16,
+v0,0,24,slide,ramp1000_1.0,8,fault,35462,4,+167.1,+5.15,1316,+5.15,drifted >30C from setpoint for 6
+v0,0,24,slide,hold_1.0,8,done,34470,,,,1245,+0.69,
+v0,0,25,slide,ramp1000_0.3,8,done,53539,,,,1346,+4.73,
+v0,0,25,slide,hold_0.3,8,done,53496,,,,1282,+0.07,
+v0,0,25,slide,ramp1000_1.0,8,fault,52105,4,+171.0,+2.96,1323,+2.96,drifted >30C from setpoint for 6
+v0,0,25,slide,hold_1.0,8,done,53561,,,,1292,+0.31,
+v0,0,7,pulled,t0,8,fault,1365,1,+63.0,-,103,,heating but rose only -0.50C in 
+v0,0,14,pulled,t0,8,fault,1320,1,+61.2,-,102,,heating but rose only -0.20C in 
+v2,2,24,nstuck,hold,8,done,36387,,,,1217,-0.09,
+v2,2,25,nstuck,hold,8,done,58580,,,,1252,-0.61,
+v2,2,24,slide,ramp1000_0.3,8,fault,36480,4,+32.5,-0.73,1196,-0.73,drifted >30C from setpoint for 6
+v2,2,24,slide,hold_0.3,8,done,36399,,,,1217,-0.08,
+v2,2,24,slide,ramp1000_1.0,8,fault,29161,4,+59.7,-7.13,1126,-7.13,drifted >30C from setpoint for 6
+v2,2,24,slide,hold_1.0,8,fault,36589,4,+1.5,-0.01,1214,-0.01,drifted >30C from setpoint for 6
+v2,2,25,slide,ramp1000_0.3,8,fault,53512,4,+37.2,-4.70,1209,-4.70,drifted >30C from setpoint for 6
+v2,2,25,slide,hold_0.3,8,done,58727,,,,1251,-0.56,
+v2,2,25,slide,ramp1000_1.0,8,fault,45355,4,+60.2,-14.43,1125,-14.43,drifted >30C from setpoint for 6
+v2,2,25,slide,hold_1.0,8,fault,58323,4,-27.0,-0.73,1249,-0.73,drifted >30C from setpoint for 6
+v2,2,7,pulled,t0,8,fault,1332,1,+97.8,-,137,,heating but rose only -0.05C in 
+v2,2,14,pulled,t0,8,fault,1293,1,+96.1,-,137,,heating but rose only -0.14C in 
+v2,0,24,nstuck,hold,8,done,36351,,,,1237,+0.68,
+v2,0,25,nstuck,hold,8,done,58356,,,,1259,+0.01,
+v2,0,24,slide,ramp1000_0.3,8,fault,42897,4,+63.0,+3.88,1267,+3.88,drifted >30C from setpoint for 6
+v2,0,24,slide,hold_0.3,8,done,36313,,,,1224,+0.36,
+v2,0,24,slide,ramp1000_1.0,8,fault,31186,4,+86.9,-5.14,1154,-5.14,drifted >30C from setpoint for 6
+v2,0,24,slide,hold_1.0,8,done,36313,,,,1236,+0.63,
+v2,0,25,slide,ramp1000_0.3,8,fault,59087,4,+64.9,+0.77,1269,+0.77,drifted >30C from setpoint for 6
+v2,0,25,slide,hold_0.3,8,done,58592,,,,1266,+0.27,
+v2,0,25,slide,ramp1000_1.0,8,fault,46967,4,+87.3,-11.68,1154,-11.68,drifted >30C from setpoint for 6
+v2,0,25,slide,hold_1.0,8,done,58592,,,,1267,+0.30,
+v2,0,7,pulled,t0,8,fault,1332,1,+57.8,-,97,,heating but rose only -0.05C in 
+v2,0,14,pulled,t0,8,fault,1288,1,+56.0,-,97,,heating but rose only -0.25C in 

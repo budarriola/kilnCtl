@@ -1,0 +1,16 @@
+== grid mode 1: rows 288, changed 1 ct-mode g1 trips dev 1 cand 0; noct dev 25 cand 25
+  DEV  s15,0.025,1800,ct,fault,7.411,-6.39,-4.14,-4.97,t=26679 z2 g1,0,,
+  CAND s15,0.025,1800,ct,done,10.225,-1.00,-0.56,-0.92,,0,,
+== grid mode 2: rows 288, changed 1 ct-mode g1 trips dev 1 cand 0; noct dev 25 cand 25
+  DEV  s15,0.025,1800,ct,fault,7.411,-6.39,-4.14,-4.97,t=26679 z2 g1,0,,
+  CAND s15,0.025,1800,ct,done,10.225,-1.00,-0.56,-0.92,,0,,
+== matrix mode 1: rows 48, changed 0
+== matrix mode 2: rows 48, changed 0
+== faults mode 1: rows 28, changed 0
+== faults mode 2: rows 28, changed 1
+  DEV  v2,weak,600,13804,fault,48041,34237,1,889,893,845,heating but rose only 2.08C in 1
+  CAND v2,weak,600,13804,fault,48662,34858,4,912,916,848,drifted >45C from setpoint for 6
+== faults2 mode 1: rows 48, changed 0
+== faults2 mode 2: rows 48, changed 0
+== mid mode 1: rows 24, changed 0
+== mid mode 2: rows 24, changed 0
