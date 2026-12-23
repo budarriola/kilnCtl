@@ -207,3 +207,65 @@ The executor can remove the P1 aborts (d, f, g all clear the 7 sweep aborts and 
 ### Not run
 
 No candidate g beyond f's immediate-zero variant; no tail frame of the pin; no target build, frames, budget checks, negtest or host tier (nothing built). Fault rows only the 420 of capg4b set c; the P1 definition uses the capg4b fall-excuse switch (`capg4c_P1_*_m64.csv`) because the capg4 study's b1 isolates only 1 of the first 6. The real kiln's lag is about 3 times slower than the sim.
+
+## startwarn: a start warning for a schedule far above the stored models (2026-12-23)
+
+Owner decision 2026-12-23: advice before the firing starts, never a refusal (a start above the stored max ramp is refused as before), nothing changes in the firing. Page-side change only (`main_page.html`, Start popup); no firmware, executor, guard or safety-case change. Measurement on the capg4 data with the page's own function (`docs/sim/data/startwarn_eval.js` slices `computeSlowKilnWarn` out of `main_page.html` and runs it on each row's stored models). Nothing in the executor was re-run: the outcomes (cap-path release yes or no, end, cones) are the dev rows already recorded in `capg4b_A_pert_dev.csv`, `capg4b_A_alt21_dev.csv`, `capg4_matrix_dev.csv` and `capg4_matrix_dev_releases.txt` (same dev firmware; the harness self-check pin brtf6slow 10.043 h, -0.40 / -0.47 / -0.37 was rerun in the host tier, see Not run).
+
+### What existed
+
+- The profile detail response carries a per-segment feasibility verdict (`profile_feasibility.c`): TOO_FAST when the planned rate is above 0.9 of the model's open-loop rate `(K(target) - (target - ambient)) / tau(target)`, UNREACHABLE above the steady-state ceiling, UNKNOWN for a zone with no model. It says nothing about time and knows no stretch budget; the Start popup shows it as "not achievable as written".
+- The AT-FIT start warnings ("Predicted run time ... of the 16 h limit", the 85 pct threshold, the model-based start total) are all autotune start text (`autotune_engine_allzones.c`); they predict an autotune run, not a profile firing.
+- The profile Start popup had one model warning: a PID zone with gains and no stored model (`computeNoModelZones`).
+
+So there was no prediction of the time a profile firing will wait for the kiln. The extension answers "will the firing spend its stretch budget waiting".
+
+### What was added
+
+`computeSlowKilnWarn(zones, diags, profile, thermoCount, stretchPct, startC)` in the Start popup code. For each zone of the profile that has a stored model (K, tau and dead time above 0, a relay, zone type heater; others skipped) and each heating ramp, in 5 C steps from the previous target: the zone's follow rate is `0.8 * (K(T) - (T - ambient)) / tau(T)` (K and tau scaled with temperature by the stored loss model exactly as the executor's `zone_cfg_model_at`; ambient = the model's fit ambient, 20 C when unknown). Where the planned rate is above the follow rate, the schedule is held back by the ramp lock for as long as the zone needs at its own rate, so the predicted hold-back is the sum of `dT / follow rate` over those steps. The executor's budget is `cap_s = (every ramp at its rate plus every dwell) * stretch_max_pct / 100`, and the cap path releases when the held time reaches it, so the prediction is compared with the same budget (the page reads `stretch_max_pct` and the enabled flag from `/api/ramp_assist`, the loss model from `/api/zones_diag`; a failed fetch falls back to the stored single K and stretch 100; ramp assist off = no warning). The warning shows when the largest zone's hold-back reaches `SLOWKILN_BUDGET_FRAC` times the budget; the temperature named is the step with the largest ratio of planned to follow rate. No stored normal current is used. Text: "This schedule is faster than this kiln can follow near <temperature> (<zone name>). The firing will wait for the kiln and may end early. Consider a slower ramp." (temperature in the selected unit).
+
+The first version counted only the EXTRA time over the plan (`dT/follow - dT/plan`). It reached only 0.6 of the budget on the brtf6slow rows, which spend it: the ramp lock holds the schedule for nearly the whole of the rate-limited stretch (the capg4 reproduction holds 16629 s of the first 17199 s), not only for the extra. The time at the zone's own rate is the quantity the held time follows.
+
+Fixed constants: rate fraction 0.8 (follow rate = 0.8 of the open-loop rate; the feasibility verdict uses 0.9), 5 C steps, start temperature 20 C (the page does not read the live temperature; a start from a hot kiln over-counts both the prediction and the budget).
+
+### Rows and what "stored model" means
+
+- brtf6slow rows (58: the 59 rows of `capg4b_A_pert_dev.csv` without the refused ramp300 row): the phase 1 row has no stored model of its own (fixed gains), so the stored model is that of the unperturbed slow plant (`g1slow_plants/R_2_22000.txt`, plan RXPROF 5 = BRTF6, 316 C/h to 1083 C then 111 C/h to 1222 C); the nominal row uses `R_0_22000`. The perturbations (thermal mass, weak element, gains, seeds, start) change the plant, never the stored model, which is the stale model of a real kiln. All 58 take the cap path.
+- C6IRED400 rows (53, `capg4b_A_alt21_dev.csv`): `R_2_33000`, profile 21, `RX_MAX_RAMP=400`. 18 take the cap path, 35 do not (the base row finishes at -0.13 / +0.33 / -0.32 without one).
+- matrix48 (`capg4_matrix_dev.csv`, ramp ceiling 1000): each row's own plant file and profile. One row takes the cap path (slow x1.5 FSCG1). "Normal" rows = finished inside +/-0.35 cone with no cap-path release: 32 of the 47 rows that start.
+- Cap path = release reason 3 in the row's release list.
+
+### Predicted hold-back as a fraction of the budget (rate fraction 0.8)
+
+| rows | prediction |
+|---|---|
+| brtf6slow, 57 rows | 1.80 |
+| brtf6slow nominal plant | 1.38 |
+| C6IRED400, all 53 rows (identical: same stored model and plan) | 1.11 |
+| matrix FSCG1 slow x1.5 (the one cap-path row) | 2.95 |
+| matrix normal rows, highest | FSCG1 slow x1 1.56, FSCG1 fast x1.5 1.29, FSCG1 nominal x1.5 1.22, C6IRED slow x1.5 1.11, C10COOL150 slow 0.94 |
+| every other matrix row | under 0.9 |
+
+### Confusion tables (rate fraction 0.8; `startwarn_tables.txt`; yes / no = cap-path release, W / N = warned / not warned)
+
+| threshold | brtf6slow yes W/N | C6IRED400 yes W/N | C6IRED400 no W/N | matrix yes W/N | matrix no W/N | matrix normal rows warned |
+|---|---|---|---|---|---|---|
+| 1.0 | 58 / 0 | 18 / 0 | 35 / 0 | 1 / 0 | 4 / 43 | 4 of 32 |
+| 1.25 | 58 / 0 | 0 / 18 | 0 / 35 | 1 / 0 | 2 / 45 | 2 of 32 |
+| 1.5 | 57 / 1 | 0 / 18 | 0 / 35 | 1 / 0 | 1 / 46 | 1 of 32 |
+| **1.7 (chosen)** | **57 / 1** | **0 / 18** | **0 / 35** | **1 / 0** | **0 / 47** | **0 of 32** |
+| 2.0 | 0 / 58 | 0 / 18 | 0 / 35 | 1 / 0 | 0 / 47 | 0 of 32 |
+
+Sensitivity to the rate fraction (`startwarn_tables.txt`): at 0.9 the best threshold is 1.5 (same counts as 1.7 here, but the highest normal row is 1.39 against 1.60 for brtf6slow, a 0.2 margin); at 0.7 a threshold of 1.7 warns a normal row (FSCG1 slow x1, 1.79). 0.8 / 1.7 has the widest gap between the highest normal row (1.56) and the lowest warned row (1.80), 0.24.
+
+### Chosen: rate fraction 0.8, threshold 1.7
+
+- Warns: 57 of 58 brtf6slow rows (every perturbation, including the ones that abort, which are the over-fast rows the owner wants named) and the one cap-path matrix row.
+- Zero warnings on the 32 normal matrix rows and on every one of the 47 matrix rows that do not release by the cap path. The margin is small: the highest normal row is 1.56, a 0.14 gap to the threshold; the lowest warned brtf6slow row is 1.80.
+- Misses: the brtf6slow nominal-plant row (1.38; it takes the cap path too, so a miss), and all 18 C6IRED400 cap-path rows. The C6IRED rows cannot be separated by a model-only prediction at all: the 18 cap-path rows and the 35 without one (the base row finishes inside the band) have the same stored model and plan, so the prediction is identical (1.11); any threshold that warns the 18 warns the 35 and the base row. A threshold of 1.0 does that (rows C6IRED400 18 / 0 and 35 / 0 above) and also warns 4 normal matrix rows; rejected, a needless warning on a normal firing is the worse error. At this threshold a C6IRED start on that kiln gets no warning and behaves as today.
+- Needless warnings: none on the 48 rows. Not covered by the rows: a real kiln's stored model is not that of the harness plant; the threshold is a measurement against the harness plants, whose model tau is far above the plant's true response (the model at 910 C follows 152 C/h open loop, the plant about 50 C/h near 1150 C), which is why the prediction has to exceed the budget (1.7) before the cap path happens.
+- A wrong fetch (diag or ramp-assist failing) never blocks the start: both fall back and the popup text is only added.
+
+### Not run
+
+No target build change (page text only, the page is served from the existing HTML; the budget checks named in CHECKS.md are run after the target build, see the report), no real kiln, no new executor rows (outcomes are the recorded dev rows; the matrix `done` / cones come from `capg4_matrix_dev.csv`). The rows have one stored model per plant file, so the perturbation sets differ only in the outcome, not in the prediction; a perturbation of the STORED model (an aged or mis-fitted model) was not measured. A start from a hot kiln, ramp assist with a stretch percentage other than 100, and plans with relay or IO segments were not measured (the budget arithmetic follows the executor's, but only 100 pct was run). The data files: `startwarn_eval.js`, `startwarn_table.js`, `startwarn_rows.csv` (every row with its prediction per zone), `startwarn_tables.txt`.
