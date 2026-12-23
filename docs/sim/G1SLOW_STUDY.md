@@ -252,3 +252,45 @@ With sensors the grid and matrix are identical in all three (the candidate acts 
 ### Decision (Part C condition)
 Not met: candidate 1 leaves 19 of 144 false trips and delays one fault row by 900 s; candidate 2 reaches 0 healthy false trips but delays or loses six fault classes by far more than one window and does not make the weak rows finish. **Nothing was implemented in firmware.** Reading of the data: a fitted-slope bar equal to the rise bar cannot separate this ripple from a stall; a bar low enough to clear the ripple (-0.5 C/min) is also what a pulled or sliding reading looks like for the first half hour. A sensor-free fix needs a different signal (window length longer than the ripple period, or duty-weighted evidence), not tuning of this slope.
 Not run: weak-zone rows with sensors; candidate behaviour at other RX_FAULT_FRAC; the full host tier and target build (no firmware change was made).
+
+## 11. G1CELL: why slow x1.5 kp 0.025 Ti 1800 trips guard 1 with current sensors, 2026-12-23
+Measurement only; no firmware change. Base 48b485880 (dev 21f9791be + G1NOCT study commits). Throwaway build: `g1noct_study_modes.patch` plus `g1cell_study_debug.patch` (a `G1ALL` line for every climbing guard 1 window with all inputs of the decision and of `g1ct_relief`; `G1OFF` skips the guard 1 trip). Data `docs/sim/data/g1cell_*` (`_cells.csv` 18 cells, `_ctwindows.csv` every window that needed the current relief, `_trip_windows.txt` the raw lines of the cell below, `_study_debug.patch`). Environment exactly as `g1noct_grid.sh`: `RX_ROW=brtf6slow RX_VARIANT=2 RX_CTOT=33000 RX_MAX_RAMP=1000 RX_KP=0.025 RX_TI_S=1800 RX_QUIET=1 RX_MAX_H=24`, current sensors on. Reproduced: guard 1, zone index 2 (reported "zone 3"), t=26679 s = 7.411 h, rise -0.92 C against a bar of 1.50 C.
+
+### Step 2: the tripping window and the two before it (zone 2, setpoint = every peer's effective setpoint)
+| | window 1 | window 2 | window 3 (trip) |
+|---|---|---|---|
+| window (end time) | 24879..25479 s | 25479..26079 s | 26079..26679 s |
+| reading start / end | 1019.93 / 1034.08 | 1034.08 / 1048.09 | 1048.09 / 1050.03 |
+| setpoint (end) | 1062.7 | 1076.4 | 1083.0 |
+| window length, duty seconds (rail-normalised) | 600, 600.0 | 600, 600.0 | 600, 564.4 (min duty 0.59) |
+| progress figure, bar (rate 0.15 C/min x 10 min) | +14.08 vs 1.50 | +14.02 vs 1.50 | **-0.92 vs 1.50** |
+| rule (d) g1_relief (min duty >= 0.6 and rise >= 0.2 C/min) | yes | yes | no (rise negative; min duty 0.59 also under 0.6) |
+| current-sensor seconds vs bar (0.5 x duty seconds) | 600 vs 300 | 600 vs 300 | 555 vs 282.2 (pass, 1.97 x) |
+| reading >= 600 C | 1034 pass | 1048 pass | 1050 pass |
+| window slope (bar -0.5 C/min) | +1.435 pass | +1.373 pass | +0.828 pass |
+| peer 0: reading, valid, on/off, distance, vs own setpoint | 984.5 ok no, 49.6, -78.2 | 999.4 ok no, 48.7, -77.0 | 1013.6 ok no, **36.4**, -69.4 |
+| peer 1: reading, valid, on/off, distance, vs own setpoint | 1061.8 ok no, **27.7**, -0.9 | 1075.5 ok no, **27.4**, -0.9 | 1085.5 ok no, **35.5**, +2.5 |
+| peer within 35 C | peer 1 yes | peer 1 yes | **none** (36.4, 35.5) |
+| no peer 8 C or more over its own setpoint | pass | pass | pass (+2.5 worst) |
+| g1ct_relief | true | true | **false** |
+Result: the relief WAS consulted (window at rail, not relaxed, not finish-short, not deferred, rise under the bar, rule (d) false). Every condition passes except the peer corroboration: the zone sits between a lagging peer 36.4 C below and a leading peer 35.5 C above, both just outside the 35 C limit (0.5 C miss). Two windows earlier the leader was 27.7 C away. The other 12 conditions are met with margin (CT 1.97 x its bar, slope +0.83 against -0.5, peers not over-fired).
+Why the rise is negative although the fit slope is +0.83: the zone climbed 1.3 C/min to 1059.1 C at 26588 s, then the reading fell 9 C in the last 90 s (relay off at 26580 s, ramp lock back on at 26612 s, true sensor node S down 14 C to 1045 C, then recovering) and ended the window at 1050.03, 2 C above the window start. The bar compares two single samples.
+
+### Step 3: false trip?
+Yes. G1OFF run (guard 1 skipped, all else identical): the firing finishes at 10.225 h, 0 trips, cones -1.00 / -0.56 / -0.92 (bottom/mid/top), the same result as the neighbour cells (kp 0.025 Ti 2400: 10.224 h, -1.00 / -0.55 / -0.90; Ti 1200: 10.212 h, -1.02 / -0.61 / -0.97). With the trip: 7.411 h, cones -6.39 / -4.14 / -4.97, firing aborted. The zone was climbing (+0.83 C/min fitted, +1.3 C/min in the last quiet minutes) and all three zones were within 70 C of each other.
+
+### Step 4: how wide (kp 0.02 / 0.025 / 0.03 x Ti 1200 / 1800 / 2400, slow x1 and x1.5, sensors on: 18 cells)
+2174 climbing windows; 52 needed the current relief (rule (d) did not clear them). Flags: CT seconds under 1.2 x bar, peer distance 28 C or more, slope -0.4 or lower, peer over its own setpoint 6.4 C or more. No window of the 52 had any flag except the peer distance:
+| cell | zone 2 reading | peer distances | outcome |
+|---|---|---|---|
+| s15 0.025 / 1800 | 1050.0 | 36.4, 35.5 | trip (this cell) |
+| s15 0.025 / 1200 | 1047.9 | 34.7 (leader 1086.2) | relieved, 0.3 C inside the limit (99 percent) |
+| s15 0.03 / 2400 | 1058.2 | 31.1 (leader 1089.3) | relieved (89 percent) |
+| s15 0.025 / 2400 | 1054.2 | 28.5 (leader 1090.0) | relieved (81 percent) |
+All four: zone 2 at 1048 to 1058 C, setpoint 1083 to 1088 C, leader (peer 1) already at its setpoint, laggard (peer 0) 1014 to 1026 C: the spread of the other two is 70 to 77 C. Only slow x1.5, only zone 2, all in the 1047..1058 C arrival at the first plateau, none for slow x1 (worst peer distance of its 18 current-relief windows below 14 C) and none at kp 0.02. 3 of 18 cells have a window within 20 percent besides the tripped one; the tripped cell is 1 of 18.
+Every other limit is far from tripping: CT seconds at least 1.74 x bar (445 vs 255.4), slope at least -0.09 (bar -0.5), peers over setpoint at most +3.2 C (bar +8).
+
+### Step 5: candidate changes (not implemented)
+1. Widen the peer corroboration from "some peer within 35 C" to "some peer within about 50 C, or the zone lies between its two valid peers' readings". A zone between a lagging and a leading peer is by construction not the lone outlier the rule exists to catch. Weakens: a lone slipped or frozen thermocouple reading 35 to 50 C low while the element runs (G-T / lone low reading class, small magnitude), and a weak zone in a spread kiln (the weak-zone rows at 0.5 to 0.75 power) would also be relieved for a larger lag. Needs the faults grid rerun (pulled, slide, stuck, weak) before use.
+2. For zones with proven element current (the CT seconds condition already met), judge the window by its fitted rise (slope x minutes, same 1.5 C bar) instead of the two end samples, as the G1NOCT candidate 1 does for zones without a sensor; here it would be +8.3 C against 1.5 C, no trip. Weakens: a reading that ripples upward while the true kiln stalls (a slow slide up, a TC being pulled in a rising direction), and any sample-noise robustness the two-sample test gave; part B showed this fit does not separate ripple from stall without a sensor, with a sensor it is untested here.
+Not run: the faults grid (g1noct_faults*.sh) with either candidate; nominal and fast plants in this neighbourhood; RX_NOCT cells (the earlier section 10 covers them); a build of the study patches on target; the full host tier.
