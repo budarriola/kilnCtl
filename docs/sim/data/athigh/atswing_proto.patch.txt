@@ -1,0 +1,119 @@
+diff --git a/firmware/KilnFW/App/drivers/control/autotune_engine_allzones_relay.c b/firmware/KilnFW/App/drivers/control/autotune_engine_allzones_relay.c
+index 1a9d3f867..7717236fa 100644
+--- a/firmware/KilnFW/App/drivers/control/autotune_engine_allzones_relay.c
++++ b/firmware/KilnFW/App/drivers/control/autotune_engine_allzones_relay.c
+@@ -46,6 +46,15 @@
+ #define AZ_RL_PERIOD_MULT 3.0 /* ONE multiple of the heater window: the fit gate refuses a period under it, the backstop ends the relay under it, the prediction skips the relay under it */
+ #endif
+ 
++#ifndef ESP_PLATFORM
++#include <stdio.h>
++#include <stdlib.h>
++#define ATSW_TR(tag) do { if (getenv("ATSW_TRACE")) printf("ATSW %s rl_s %u h %.3f d %.3f dmax %.3f a %.3f uhold %.3f hi0 %.3f lo0 %.3f hi1 %.3f lo1 %.3f hi2 %.3f lo2 %.3f mean %.2f nz %u\n", tag, (unsigned)w->rl_s, (double)w->rl_h, (double)w->rl_d, (double)w->rl_dmax, (double)w->rl_a, (double)w->rl_uhold, (double)w->rl_hi_u[0], (double)w->rl_lo_u[0], (double)w->rl_hi_u[1], (double)w->rl_lo_u[1], (double)w->rl_hi_u[2], (double)w->rl_lo_u[2], (double)mean_c_dbg(w), (unsigned)w->nz); } while (0)
++static float mean_c_dbg(const az_ws_t *w) { float m = 0.0f; for (uint8_t k = 0; k < w->nz; k++) m += w->last_good_c[k]; return m / (float)w->nz; }
++#else
++#define ATSW_TR(tag) ((void)0)
++#endif
++
+ /* The levels at half amplitude d (already clamped to rl_dmax by the caller) into the float stores. */
+ static AZ_NOINLINE bool az_rl_levels(az_ws_t *w, double d)
+ {
+@@ -799,6 +808,46 @@ static AZ_NOINLINE bool az_rl_limit(az_ws_t *w)
+     return true;
+ }
+ 
++#ifndef ESP_PLATFORM
++/* ATSWING prototype (not production): ATSW_CAND selects the relay swing bar; 0 = dev (2 h). */
++static float s_sw_min[3], s_sw_max[3], s_sw_ref[3];
++static uint32_t s_sw_win;
++static AZ_NOINLINE float az_rl_swing_bar_proto(az_ws_t *w, uint8_t k)
++{
++    const char *e = getenv("ATSW_CAND");
++    const int cand = e ? atoi(e) : 0;
++    const float h = w->rl_h;
++    const bool hot = w->t_test_c > 1000.0f;
++    float head = w->rl_dmax / 0.38f;
++    head = head > 1.0f ? 1.0f : (head < 0.5f ? 0.5f : head);
++    if (!(w->rl_dmax > 0.0f)) head = 1.0f;
++    switch (cand) {
++    case 1: return 2.0f * h * head;
++    case 2: return hot ? 2.0f * h * head : 2.0f * h;
++    case 3: return hot ? 1.5f * h : 2.0f * h;
++    case 4: return hot ? 1.0f * h : 2.0f * h;
++    case 5: {
++        if (w->rl_s == 0u) { s_sw_win = 0u; for (int i = 0; i < 3; i++) { s_sw_ref[i] = 0.0f; s_sw_min[i] = 1e9f; s_sw_max[i] = -1e9f; } }
++        const float v = w->rl_raw_c[k];
++        if (v < s_sw_min[k]) s_sw_min[k] = v;
++        if (v > s_sw_max[k]) s_sw_max[k] = v;
++        const float bar = s_sw_ref[k] > 0.0f ? 0.5f * s_sw_ref[k] : 1.0f * h;
++        if (k + 1u == w->nz && w->rl_s / 900u > s_sw_win) { /* window boundary passed: record */
++            s_sw_win = w->rl_s / 900u;
++            for (uint8_t i = 0; i < w->nz; i++) { const float sw = s_sw_max[i] - s_sw_min[i]; if (sw > s_sw_ref[i]) s_sw_ref[i] = sw; s_sw_min[i] = 1e9f; s_sw_max[i] = -1e9f; }
++        }
++        return bar;
++    }
++    case 6: return 0.001f; /* reference: the swing check effectively off */
++    case 7: { float f = (w->t_test_c - 1000.0f) / 100.0f; f = f < 0.0f ? 0.0f : (f > 1.0f ? 1.0f : f); return (2.0f - f) * h; }
++    default: return 2.0f * h;
++    }
++}
++#define AZ_SWING_BAR(w, k) az_rl_swing_bar_proto((w), (k))
++#else
++#define AZ_SWING_BAR(w, k) (2.0f * (w)->rl_h)
++#endif
++
+ /* The guard input for slot k (the raw reading, the peers, the held-off relay), then the zone's own guard state. True when it tripped. */
+ static AZ_NOINLINE bool az_rl_guard_zone(az_ws_t *w, uint8_t k, bool hi)
+ {
+@@ -826,7 +875,7 @@ static AZ_NOINLINE bool az_rl_guard_zone(az_ws_t *w, uint8_t k, bool hi)
+     /* atrelayct: the executor's CT evidence (same code, latch and drift advice): a CT reading current with this window rendered fully off (relay_held_off, or the
+      * verification window with every relay commanded off) trips guard 3 after its 30 s wait and 60 s sustain; the CT's own fall of about 10 s after a window ends is inside that wait. */
+     profile_executor_at_g3_evidence(g, zi, zr->heater_state.relay_on, g->dt_s);
+-    g->relay_min_swing_c = 2.0f * w->rl_h;
++    g->relay_min_swing_c = AZ_SWING_BAR(w, k);
+     /* E3r: guard 3 (heat commanded off, temperature rose) judges the rise from where the off window began. In the relay a zone commanded to its low
+      * level (a duty under the heater's minimum on-time renders OFF) coasts and takes its neighbours' heat inside the band the relay itself allows (M4's
+      * band); with readings that wobble the relay's levels grow and that excursion passes the stock 20 C. Guard 3's own margin therefore follows the band
+@@ -878,10 +927,12 @@ static AZ_NOINLINE bool az_rl_guards(az_ws_t *w, bool hi)
+ static AZ_NOINLINE bool az_rl_branch(az_ws_t *w, float mean_c)
+ {
+     if (w->rl_hi && mean_c > w->t_test_c + w->rl_h) {
++        ATSW_TR("flip hi->lo");
+         w->rl_hi = false;
+         return true;
+     }
+     if (!w->rl_hi && mean_c < w->t_test_c - w->rl_h) {
++        ATSW_TR("flip lo->hi");
+         w->rl_hi = true;
+         return true;
+     }
+@@ -992,6 +1043,7 @@ static AZ_NOINLINE bool az_rl_edge(az_ws_t *w)
+     }
+     const double a = 0.5 * (double)(w->rl_pmax - w->rl_pmin); /* the cycle's amplitude of the mean reading */
+     w->rl_a = (float)a;
++    ATSW_TR("edge");
+     const double nd = aaz_relay_next_d((double)w->rl_d, a, (double)w->rl_h, (double)w->rl_dmax);
+     w->rl_pmin = w->rl_pmax = w->t_test_c;
+     if (nd > (double)w->rl_d + 1e-9) { /* too small a swing: grow d, the settled-cycle count starts over from this edge */
+diff --git a/firmware/KilnFW/App/drivers/control/thermal_guard.c b/firmware/KilnFW/App/drivers/control/thermal_guard.c
+index 8c58fdb8f..4ce476af2 100644
+--- a/firmware/KilnFW/App/drivers/control/thermal_guard.c
++++ b/firmware/KilnFW/App/drivers/control/thermal_guard.c
+@@ -1,3 +1,7 @@
++#ifndef ESP_PLATFORM
++#include <stdlib.h>
++#include <stdio.h>
++#endif
+ #include "thermal_guard.h"
+ 
+ #include "ident_floor.h" /* AUTOTUNE_L_FLOOR_MIN_S: the dead-time floor the fits carry (A0b); leaf header, no autotune dependency */
+@@ -634,6 +638,9 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t
+                 }
+                 if (state->progress_window_elapsed_s >= window_s) {
+                     float swing = state->progress_window_max_c - state->progress_window_min_c;
++#ifndef ESP_PLATFORM
++                    if (getenv("ATSW_TRACE")) printf("ATSW swingwin sp %.1f swing %.3f bar %.3f win_s %.0f duty %.3f\n", (double)in->setpoint_c, (double)swing, (double)in->relay_min_swing_c, (double)state->progress_window_elapsed_s, (double)in->commanded_duty);
++#endif
+                     if (swing < in->relay_min_swing_c) {
+                         float elapsed_min = state->progress_window_elapsed_s / 60.0f;
+                         trip(state, THERMAL_GUARD_TRIP_RELAY_STALLED,
