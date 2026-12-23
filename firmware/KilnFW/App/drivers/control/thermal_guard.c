@@ -102,8 +102,8 @@
 /* Guard 1's climbing-branch window floor -- see thermal_guard_derive_climb_
  * window_floor_s()'s own comment (thermal_guard.h) for the derivation.
  * Bounds exist for the same reason S8's estimate has them
- * (s8_rate_guard_estimate.h): a degenerate model (near-zero tau/dead_time
- * from a bad fit) must not silently produce a near-zero floor that is
+ * (s8_rate_guard_estimate.h): a degenerate model (nearest-zero tau/dead_time
+ * from a bad fit) must not silently produce a nearest-zero floor that is
  * effectively no floor at all, and a wildly large one must not silently
  * disarm the guard by making the window practically infinite. FLOOR_MIN_S
  * matches WRONG_DIR_WINDOW_S (120s) -- never derive a floor shorter than the
@@ -397,6 +397,7 @@ static bool g12_window_at_rail(float duty_s, float elapsed_s)
  * Three gates narrow it (docs/sim/G1SLOW_STUDY.md section 9): G-T the reading is at least 600 C (a thermocouple pulled out at the start never gets relief), G-F the window's least-squares slope is at least -0.5 C/min (running sums in the guard state), G-P no valid comparable peer reads 8 C or more above its OWN effective setpoint (an over-firing neighbour). */
 #define THERMAL_GUARD_G1CT_ON_FRAC 0.5f
 #define THERMAL_GUARD_G1CT_PEER_C 35.0f
+#define THERMAL_GUARD_G1CT_BETWEEN_PEER_C 50.0f
 #define THERMAL_GUARD_G1CT_MIN_C 600.0f
 #define THERMAL_GUARD_G1CT_MIN_SLOPE_C_PER_MIN (-0.5f)
 #define THERMAL_GUARD_G1CT_PEER_OVER_C 8.0f
@@ -423,6 +424,23 @@ static G1CT_NOINLINE bool g1ct_not_falling(const thermal_guard_state_t *s)
     if (!(den > 1.0e-6f)) return false;
     return (s->g1s_n * s->g1s_ty - s->g1s_t * s->g1s_y) / den >= THERMAL_GUARD_G1CT_MIN_SLOPE_C_PER_MIN;
 }
+/* G1PEER (docs/sim/G1SLOW_STUDY.md section 12): a zone whose reading lies between the readings of two valid, non-exempt, non-ride-through peers (peer_ok already drops ride-through,
+ * peer_is_on_off the exempt) is not a lone outlier; it is corroborated when the nearer of them is within THERMAL_GUARD_G1CT_BETWEEN_PEER_C. Fails closed: fewer than two such peers = false. */
+static G1CT_NOINLINE bool g1ct_between(const thermal_guard_input_t *in)
+{
+    float lo = 1.0e9f, hi = -1.0e9f, nearest = 1.0e9f;
+    uint8_t n = 0;
+    for (uint8_t i = 0; i < in->peer_count; i++) {
+        if (i == in->peer_index_self || !in->peer_ok[i] || !isfinite(in->peer_c[i])) continue;
+        if (in->peer_is_on_off && in->peer_is_on_off[i]) continue;
+        n++;
+        if (in->peer_c[i] < lo) lo = in->peer_c[i];
+        if (in->peer_c[i] > hi) hi = in->peer_c[i];
+        const float d = fabsf(in->peer_c[i] - in->measurement_c);
+        if (d < nearest) nearest = d;
+    }
+    return n >= 2 && in->measurement_c >= lo && in->measurement_c <= hi && nearest <= THERMAL_GUARD_G1CT_BETWEEN_PEER_C;
+}
 static G1CT_NOINLINE bool g1ct_relief(const thermal_guard_state_t *state, const thermal_guard_input_t *in)
 {
     /* L1: progress_window_ct_s counts wall seconds, progress_window_duty_s is rail-normalised: a zone whose duty rail is below 2 x THERMAL_GUARD_G1CT_ON_FRAC never reaches half and gets no relief (fails safe). */
@@ -438,7 +456,7 @@ static G1CT_NOINLINE bool g1ct_relief(const thermal_guard_state_t *state, const 
         /* G-P: a peer over its OWN effective setpoint (lead back-off and weak release included) is over-fired: this zone's low reading is not a weak kiln */
         if (in->peer_setpoint_c && isfinite(in->peer_setpoint_c[i]) && in->peer_setpoint_c[i] > 0.0f && in->peer_c[i] >= in->peer_setpoint_c[i] + THERMAL_GUARD_G1CT_PEER_OVER_C) return false;
     }
-    return corroborated;
+    return corroborated || g1ct_between(in);
 }
 
 bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t *cfg,
@@ -793,7 +811,7 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t 
                          * delta == expected means the zone cleared the bar
                          * exactly and must NOT trip (see the test pinning this
                          * boundary). %.2f below (not %.1f) is deliberate too: a
-                         * genuine near-miss like delta=0.494C/expected=0.500C
+                         * genuine nearest-miss like delta=0.494C/expected=0.500C
                          * used to both round to "0.5C" at one decimal, so the
                          * logged "rose only 0.5C ... need >=0.5C" read as an
                          * inclusive-boundary bug when the actual numbers were
@@ -1126,7 +1144,7 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t 
             if (state->g4b_since < 255u) state->g4b_since++;
             if (g4b_was_in_band) { state->g4b_relief_ok = state->g4b_prev_rail && !g4b_fell; /* the tick the zone leaves the band decides whether relief starts */ state->g4b_since = 255u; }
             else if (g4b_fell && isfinite(in->measurement_c)) {
-                /* a false-low step later in the excursion ends the relief for the rest of it (it could slip past the per-period rise check near a period boundary). The fall is
+                /* a false-low step later in the excursion ends the relief for the rest of it (it could slip past the per-period rise check nearest a period boundary). The fall is
                  * confirmed G4_BELOW_FELL_TICKS - 1 ticks after it began: if the period boundary that granted relief was at or after its first tick, that grant was for a period the step
                  * already belonged to, and the period is judged now as it would have been at the boundary (third review: steps landing in the last two ticks of a period escaped it). */
                 if (state->g4b_relief_ok && state->g4b_since < G4_BELOW_FELL_TICKS) state->at_setpoint_elapsed_s += drift_period_cfg;
