@@ -12821,13 +12821,34 @@ static void test_tcstep_notice(void)
     ts_feed3(120, 595.0f, 540.0f, 595.0f);
     TEST_CHECK(s_exec.zones[1].ts_step_c <= -58 && s_exec.zones[1].ts_step_c >= -62, "one zone's step while the peers move 5 C still latches (below the 10 C lid threshold)");
     /* MED-1: a zone that tripped under continue_on_zone_trip keeps a valid, here drifting, reading but its tick has stopped: it is no evidence for the lid test */
-    ts_prime();
-    ts_feed3(120, 600.0f, 600.0f, 600.0f);
-    s_exec.zones[1].faulted = true;
-    for (int i = 0; i < 12; i++) ts_feed3(10, 600.0f, 600.0f - 12.0f * (float)i, 600.0f);
-    ts_feed3(120, 600.0f, 480.0f, 540.0f);
-    TEST_CHECK(s_exec.zones[2].ts_step_c <= -58 && s_exec.zones[2].ts_step_c >= -62, "MED-1: a faulted peer with a drifting reading does not suppress a real step on another zone");
-    s_exec.zones[1].faulted = false;
+    for (int fz = 2; fz >= 1; fz -= 1) {
+        const int sz = fz == 2 ? 0 : 2; /* the stepped zone: earlier or later in the loop than the faulted one */
+        float a3[3], b3[3];
+        ts_prime();
+        ts_feed3(120, 600.0f, 600.0f, 600.0f);
+        s_exec.zones[fz].faulted = true;
+        for (int i = 0; i < 12; i++) { for (int k = 0; k < 3; k++) a3[k] = 600.0f; a3[fz] = 600.0f - 12.0f * (float)i; ts_feed3(10, a3[0], a3[1], a3[2]); }
+        for (int k = 0; k < 3; k++) b3[k] = 600.0f;
+        b3[fz] = 480.0f; b3[sz] = 540.0f;
+        ts_feed3(120, b3[0], b3[1], b3[2]);
+        TEST_CHECK(s_exec.zones[sz].ts_step_c <= -58 && s_exec.zones[sz].ts_step_c >= -62, "MED-1: a faulted peer with a drifting reading does not suppress a real step on another zone (stepped zone before and after the faulted one)");
+        s_exec.zones[fz].faulted = false;
+    }
+    /* MED-2: a peer that skipped the previous shared sample (dropout hold, released just before this one) moved 20 C over the longer interval: not evidence for a step on another zone */
+    for (int hz = 2; hz >= 0; hz -= 2) {
+        const int sz = hz == 2 ? 0 : 2;
+        float a3[3], b3[3];
+        ts_prime();
+        ts_feed3(120, 600.0f, 600.0f, 600.0f);
+        s_exec.zones[hz].tc_held = true;
+        ts_feed3(15, 600.0f, 600.0f, 600.0f);
+        s_exec.zones[hz].tc_held = false;
+        for (int k = 0; k < 3; k++) { a3[k] = 600.0f; b3[k] = 600.0f; }
+        a3[hz] = 580.0f; a3[sz] = 540.0f;
+        b3[hz] = 580.0f; b3[sz] = 540.0f;
+        ts_feed3(120, a3[0], a3[1], a3[2]);
+        TEST_CHECK(s_exec.zones[sz].ts_step_c <= -58 && s_exec.zones[sz].ts_step_c >= -62, "MED-2: a peer that missed the previous shared sample (held, just released) does not count against a real step on another zone");
+    }
     /* MED-2: one shared sample clock. A 15 s dropout hold on zone 0 earlier, then every zone falls 30 C and stays: no notice on any zone, for 3 and for 2 zones */
     for (int nz = 3; nz >= 2; nz--) {
         ts_prime();
