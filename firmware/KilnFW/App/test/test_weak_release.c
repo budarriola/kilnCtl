@@ -195,6 +195,7 @@ static void test_forecast(void)
     { /* candseen: a remembered (soft) weak zone that has reached the plan is a lead once a healthy lead exists in the evaluation */
         wzr_fc_in_t sc = in;
         sc.weak[2] = true;
+        sc.healthy = true; /* the executor sets it: a participating zone that is not weak */
         double es, ss;
         bool evs, svs;
         wzr_forecast(&sc, &es, &evs, &ss, &svs);
@@ -202,10 +203,10 @@ static void test_forecast(void)
         sc.soft_mask = 0x4;
         wzr_forecast(&sc, &es, &evs, &ss, &svs);
         TEST_CHECK(evs && wzr_forecast_caught_mask() == 0x4 && fabs(es - e) < 1e-9, "a soft zone over the plan with a healthy lead is a lead: caught, and its excess is the lead excess");
-        sc.weak[0] = true;
+        sc.weak[0] = true; sc.healthy = false;
         wzr_forecast(&sc, &es, &evs, &ss, &svs);
         TEST_CHECK(wzr_forecast_caught_mask() == 0u && !evs, "no healthy lead (every zone weak, no cool after the peak): nothing is caught and the lead excess stays invalid");
-        sc.weak[0] = false; sc.hw[2] = &mid; /* a soft zone still short of the plan stays a laggard */
+        sc.weak[0] = false; sc.healthy = true; sc.hw[2] = &mid; /* a soft zone still short of the plan stays a laggard */
         wzr_forecast(&sc, &es, &evs, &ss, &svs);
         TEST_CHECK(wzr_forecast_caught_mask() == 0u, "a soft zone short of the plan is not caught");
     }

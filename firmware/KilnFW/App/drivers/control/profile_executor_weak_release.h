@@ -146,6 +146,7 @@ typedef struct {
     int n_zones;
     bool participates[WZR_MAX_ZONES];
     bool weak[WZR_MAX_ZONES];   // lagging, held back, reading valid
+    bool healthy;               // candseen: a participating zone that is not weak exists (the caller sets it): only then is a soft zone's catch valid (every zone weak and a cool after the peak: the lead excess is the hottest laggard's on purpose, endrule4)
     uint8_t soft_mask;          // candseen: bit z = zone z is weak only because it was a hold-back candidate earlier in the run (not released): it counts as a laggard while it is still short of the plan and as a lead once its heat work has reached the plan
     float dt_c[WZR_MAX_ZONES];
     float reading_c[WZR_MAX_ZONES]; // controller reading (NaN: no coast forecast for the zone)
