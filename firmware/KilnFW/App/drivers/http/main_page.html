@@ -3277,6 +3277,84 @@ function noModelBodyHtml(list) {
   return html;
 }
 
+// startwarn (docs/sim/CAPG4_STUDY.md, startwarn section; owner 2026-12-23): advice before a start when the schedule is far above what the stored heating models
+// say the kiln can follow. For each heating ramp the model's open-loop rate at the temperature, (K(T) - (T - ambient)) / tau(T) times SLOWKILN_RATE_FRAC, is the
+// fastest the zone can follow; every second the plan is faster than that the ramp lock holds the schedule back, so the predicted hold-back is the time the zone
+// needs at its own rate over those temperatures (dT / follow rate, summed). The executor's stretch budget is the plan's lower bound (ramps at their rate plus
+// dwells) times the stretch percentage, and the cap path releases a zone once the held time reaches it. The warning shows when the largest zone's predicted
+// hold-back reaches SLOWKILN_BUDGET_FRAC times that budget (above 1: the stored model is pessimistic against the real kiln; the two constants were set by
+// measurement, docs/sim/CAPG4_STUDY.md). K(T) and tau(T) are the executor's own (zone_cfg_model_at: loss model scaled, tau with K). A zone without a stored
+// model is skipped (it has its own warning); no stored normal current is used. Advice only: it never blocks the Start button.
+var SLOWKILN_RATE_FRAC = 0.8;
+var SLOWKILN_BUDGET_FRAC = 1.75;
+var SLOWKILN_STEP_C = 5;
+var SLOWKILN_START_C = 20;
+function slowKilnT4(c) { var q = (c + 273.15) * (c + 273.15); return q * q; }
+function slowKilnModelAt(z, d, tc) {
+  var k = z.model_k_dc, tau = z.model_tau_s;
+  var amb = 20;
+  if (d && isFinite(d.model_fit_ambient_c) && d.model_fit_ambient_c >= 5 && d.model_fit_ambient_c <= 60) amb = d.model_fit_ambient_c;
+  if (d && (d.loss_source | 0) > 0 && d.loss_t_hi_c > d.loss_t_amb_c && d.model_fit_temp_c >= d.loss_t_amb_c + 5 && d.model_fit_temp_c <= d.loss_t_hi_c) {
+    var cap = (z.max_temp_c > d.loss_t_hi_c) ? Math.min(z.max_temp_c, 1500) : d.loss_t_hi_c;
+    var sAt = function (t, hi) {
+      t = Math.max(Math.min(t, hi), d.loss_t_amb_c + 5);
+      var u = d.loss_alpha * (t - d.loss_t_amb_c) + d.loss_beta * (slowKilnT4(t) - slowKilnT4(d.loss_t_amb_c));
+      return u > 0 ? (t - d.loss_t_amb_c) / u : 0;
+    };
+    var sRef = sAt(d.model_fit_temp_c, d.loss_t_hi_c), sT = sAt(tc, cap);
+    if (sRef > 0 && sT > 0) { var kAt = k * sT / sRef; tau = tau * kAt / k; k = kAt; }
+  }
+  return { k: k, tau: tau, amb: amb };
+}
+function computeSlowKilnWarn(zones, diags, profileData, thermoCount, stretchPct, startC) {
+  if (!profileData || !profileData.segments || !(stretchPct > 0)) return null;
+  var zoneMask = profileData.zone_mask | 0;
+  var segs = profileData.segments;
+  var plan = 0, prior = startC;
+  segs.forEach(function (s) {
+    if ((s.seg_kind | 0) !== 0) return;
+    if (s.ramp_c_per_hr > 0) plan += Math.abs(s.target_c - prior) / s.ramp_c_per_hr * 3600;
+    plan += (s.dwell_min | 0) * 60;
+    prior = s.target_c;
+  });
+  var budget = plan * stretchPct / 100;
+  if (!(budget > 0)) return null;
+  var best = null;
+  for (var zi = 0; zi < 8; zi++) {
+    if (!(zoneMask & (1 << zi))) continue;
+    if (thermoCount !== undefined && zi >= (thermoCount | 0)) continue;
+    var z = zones && zones[zi];
+    if (!z || (z.zone_type | 0) !== 0 || !((z.relay_mask | 0) !== 0)) continue;
+    if (!(z.model_k_dc > 0 && z.model_tau_s > 0 && z.model_dead_time_s > 0)) continue;
+    var d = diags && diags[zi];
+    var extra = 0, worstT = null, worstR = 0, from = startC;
+    segs.forEach(function (s) {
+      if ((s.seg_kind | 0) !== 0) return;
+      var to = s.target_c, rate = s.ramp_c_per_hr;
+      if (rate > 0 && to > from) {
+        var n = Math.max(1, Math.ceil((to - from) / SLOWKILN_STEP_C)), dT = (to - from) / n;
+        for (var i = 0; i < n; i++) {
+          var t = from + (i + 0.5) * dT, m = slowKilnModelAt(z, d, t);
+          var follow = SLOWKILN_RATE_FRAC * (m.k - (t - m.amb)) / m.tau * 3600;
+          if (!(follow > 0) || follow >= rate) continue;       // an unreachable step is the feasibility verdict's business
+          extra += dT / follow * 3600;
+          if (rate / follow > worstR) { worstR = rate / follow; worstT = t + dT / 2; }
+        }
+      }
+      from = to;
+    });
+    var frac = extra / budget;
+    if (frac >= SLOWKILN_BUDGET_FRAC && (!best || frac > best.frac)) best = { zone: zi, tempC: worstT, frac: frac, extra_s: extra, budget_s: budget };
+  }
+  return best;
+}
+function slowKilnBodyHtml(w) {
+  if (!w) return '';
+  var zn = (zonesCache.zones[w.zone] && zonesCache.zones[w.zone].name) ? zoneName(w.zone) : ('Zone ' + (w.zone + 1));
+  return '<p class="warn">This schedule is faster than this kiln can follow near ' + window.kcUnit.fmt(w.tempC, 0) + ' (' + zn +
+    '). The firing will wait for the kiln and may end early. Consider a slower ramp.</p>';
+}
+
 function openFeasStartPopup(name, summary, onProceed, extraHtml) {
   var box = document.getElementById('feasPopupBox');
   box.innerHTML = '<h3>Start "' + window.kcEscapeHtml(name) + '" anyway?</h3>' + (summary ? feasBodyHtml(summary) : '') + (extraHtml || '') +
@@ -4047,9 +4125,14 @@ document.getElementById('runBtn').addEventListener('click', function () {
   const id = document.getElementById('profileSelect').value;
   if (id === undefined || id === '') return;
   const startName = profileTitleById[id] || ('profile ' + id);
-  fetchProfileFeas(id).then(function (data) {
+  var optJson = function (url) { return fetch(url).then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; }); };
+  Promise.all([fetchProfileFeas(id), optJson('/api/zones_diag'), optJson('/api/ramp_assist')]).then(function (res) {
+    var data = res[0];
     var summary = feasSummarize(data);
+    // noModel carries every advisory paragraph of the popup (the no-model lines, then the slow-kiln line); none of them refuses the start.
     var noModel = noModelBodyHtml(computeNoModelZones(zonesCache.zones || [], data, zonesCache.thermo_count));
+    var ra = res[2], stretchPct = (ra && ra.enabled === false) ? 0 : ((ra && ra.stretch_max_pct >= 0) ? ra.stretch_max_pct : 100);
+    noModel += slowKilnBodyHtml(computeSlowKilnWarn(zonesCache.zones || [], res[1] && res[1].zones, data, zonesCache.thermo_count, stretchPct, SLOWKILN_START_C));
     if (summary || noModel) {
       openFeasStartPopup(startName, summary, function () { proceedToStart(id, startName); }, noModel);
     } else {

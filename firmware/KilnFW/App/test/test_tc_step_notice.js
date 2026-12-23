@@ -27,6 +27,7 @@ let unit = 'c';
 const kcUnit = {
   get: () => unit,
   label: () => (unit === 'f' ? '°F' : '°C'),
+  fmt: (c, d, kind) => (kcUnit.toDisplay(c, kind || 'abs')).toFixed(d === undefined ? 1 : d) + ' ' + kcUnit.label(),
   toDisplay: (c, kind) => (unit === 'f' ? (kind === 'delta' || kind === 'rate' ? c * 9 / 5 : c * 9 / 5 + 32) : c),
 };
 const ctx = {
@@ -91,6 +92,39 @@ assert(handler.indexOf('openFeasStartPopup(startName, summary, function () { pro
 assert(handler.indexOf('computeNoModelZones(zonesCache.zones || [], data, zonesCache.thermo_count)') > 0, 'the Start handler passes the thermocouple count (zonesCache.thermo_count) to computeNoModelZones');
 // the autotune start path never goes through the Start button handler
 assert(SRC.split('computeNoModelZones(').length === 3, 'computeNoModelZones is used only by its definition and the Start handler (autotune starts never show it)');
+
+// startwarn: the slow-kiln start warning (CAPG4_STUDY.md startwarn section). Stored models of the harness's slow plant (g1slow_plants/R_2_22000.txt, zone 0 and 2).
+const SZ = (over) => Z(Object.assign({ model_k_dc: 1782.06665, model_tau_s: 21062.666, model_dead_time_s: 90.29, max_temp_c: 1300, name: 'Bottom' }, over || {}));
+const SD = { loss_source: 2, loss_alpha: 0.000530265737, loss_beta: 1.40935534e-14, loss_t_amb_c: 19, loss_t_lo_c: 687.25, loss_t_hi_c: 910, model_fit_temp_c: 910, model_fit_ambient_c: 19 };
+const seg = (rate, target, dwell) => ({ seg_kind: 0, ramp_c_per_hr: rate, target_c: target, dwell_min: dwell || 0 });
+const BRTF6 = { zone_mask: 7, segments: [seg(316, 1083), seg(111, 1222)] };           // 316 C/h cone 6: the slow-kiln row of CAPG4_STUDY
+const SLOW = { zone_mask: 7, segments: [seg(60, 1222, 10)] };                        // 60 C/h: the kiln follows it
+const slow = (zones, diags, prof, pct, tcn) => { ctx.sz = zones; ctx.sd = diags; ctx.sp = prof; ctx.spct = pct; ctx.stn = tcn; return vm.runInContext('computeSlowKilnWarn(sz, sd, sp, stn, spct, 20)', ctx); };
+const w1 = slow([SZ(), SZ(), SZ()], [SD, SD, SD], BRTF6, 100, 3);
+assert(w1 && w1.zone >= 0 && w1.frac >= 1.75, 'an over-fast schedule with stored models warns (hold-back at least 1.75 times the budget)');
+assert(w1 && w1.tempC > 1000 && w1.tempC < 1230, 'the temperature named is where the schedule outruns the kiln most (high end of the ramp)');
+assert(slow([SZ(), SZ(), SZ()], [SD, SD, SD], SLOW, 100, 3) === null, 'a schedule the model can follow does not warn');
+assert(slow([SZ(NOM), SZ(NOM), SZ(NOM)], [SD, SD, SD], BRTF6, 100, 3) === null, 'zones without a stored model are skipped (they have their own warning)');
+const wMix = slow([SZ(NOM), SZ(), SZ(NOM)], [SD, SD, SD], BRTF6, 100, 3);
+assert(wMix && wMix.zone === 1, 'only the zone with a model is judged and named');
+assert(slow([SZ(), SZ(), SZ()], [SD, SD, SD], BRTF6, 0, 3) === null, 'ramp assist off (stretch 0): no stretch budget, no warning');
+assert(slow([SZ(), SZ(), SZ()], null, BRTF6, 100, 3) !== null, 'no loss model data (the diag fetch failed): still evaluated on the stored single K');
+assert(slow([SZ(), SZ(), SZ()], [SD, SD, SD], { zone_mask: 0, segments: BRTF6.segments }, 100, 3) === null, 'a zone outside the profile zone mask is not judged');
+assert(slow([SZ({ relay_mask: 0 }), SZ(), SZ()], [SD, SD, SD], { zone_mask: 1, segments: BRTF6.segments }, 100, 3) === null, 'a monitor-only zone is not judged');
+assert(slow([SZ(), SZ(), SZ()], [SD, SD, SD], { zone_mask: 7, segments: BRTF6.segments.concat([seg(500, 1200)]) }, 100, 3).extra_s === w1.extra_s, 'a falling segment after the ramp adds nothing to the predicted hold-back');
+ctx.zonesCache.zones = [SZ({ name: 'Bottom' }), SZ({ name: '' }), SZ({ name: '' })];
+const html = (w) => { ctx.ww = w; return vm.runInContext('slowKilnBodyHtml(ww)', ctx); };
+unit = 'c';
+assert(html({ zone: 0, tempC: 1222 }) === '<p class="warn">This schedule is faster than this kiln can follow near 1222 °C (Bottom). The firing will wait for the kiln and may end early. Consider a slower ramp.</p>', 'exact wording, named zone, Celsius');
+assert(html({ zone: 1, tempC: 1100 }).indexOf('(Zone 2)') > 0, 'an unnamed zone is shown by its number');
+assert(html(null) === '', 'no warning: no text');
+unit = 'f';
+assert(html({ zone: 0, tempC: 1222 }).indexOf(' near 2232 °F (Bottom).') > 0, 'Fahrenheit: 1222 C is shown as an absolute 2232 °F (not a difference)');
+unit = 'c';
+// the handler: advice only, never refuses; the warning rides in the confirm popup's extra html and Start proceeds from it
+assert(handler.indexOf('slowKilnBodyHtml(computeSlowKilnWarn(') > 0 && handler.indexOf('/api/zones_diag') > 0 && handler.indexOf('/api/ramp_assist') > 0, 'the Start handler fetches the loss model and the stretch setting and adds the slow-kiln line');
+assert(handler.indexOf('summary || noModel') > 0 && handler.indexOf('proceedToStart(id, startName)') > 0 && handler.split('return;').length === 2, 'the slow-kiln line never blocks Start (it only adds popup text, the handler has no return of its own besides the empty-id one)');
+assert(SRC.split('computeSlowKilnWarn(').length === 3, 'computeSlowKilnWarn is used only by its definition and the Start handler');
 
 console.log(passed + '/' + (passed + failed) + ' passed');
 process.exit(failed ? 1 : 0);
