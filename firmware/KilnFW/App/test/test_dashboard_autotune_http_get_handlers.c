@@ -313,6 +313,14 @@ static void test_az_status(void)
     TEST_CHECK(strstr(s_reply, "\"t_test_default_c\":null,\"t_test_max_c\":null}") != NULL && s_reply[s_reply_len - 1] == '}', "atpage: no tunable zone gives null bounds, document still closed");
     f_bounds_ok = true;
     f_status.az_t_stated_c = NAN;
+    {
+        const autotune_scope_t keep = f_status.scope;
+        f_status.scope = AUTOTUNE_SCOPE_ZONE;
+        get(autotune_status_get_handler);
+        TEST_CHECK(strstr(s_reply, "\"t_test_default_c\":910.0,\"t_test_max_c\":1280.0}") != NULL && strstr(s_reply, "\"scope\":\"all\"") == NULL,
+                   "atpage: the start form's default and maximum are in the status of an idle (non all-zones) engine too");
+        f_status.scope = keep;
+    }
     TEST_CHECK(strstr(s_reply, "nan") == NULL && strstr(s_reply, "NaN") == NULL, "no bare NaN token anywhere");
     /* E3p: the per-zone result block, zone-indexed, only the tuned zones, NaN as null, K and k' in Celsius per duty */
     memset(f_az_res, 0, sizeof(f_az_res));
