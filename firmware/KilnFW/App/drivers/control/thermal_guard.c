@@ -102,8 +102,8 @@
 /* Guard 1's climbing-branch window floor -- see thermal_guard_derive_climb_
  * window_floor_s()'s own comment (thermal_guard.h) for the derivation.
  * Bounds exist for the same reason S8's estimate has them
- * (s8_rate_guard_estimate.h): a degenerate model (nearest-zero tau/dead_time
- * from a bad fit) must not silently produce a nearest-zero floor that is
+ * (s8_rate_guard_estimate.h): a degenerate model (near-zero tau/dead_time
+ * from a bad fit) must not silently produce a near-zero floor that is
  * effectively no floor at all, and a wildly large one must not silently
  * disarm the guard by making the window practically infinite. FLOOR_MIN_S
  * matches WRONG_DIR_WINDOW_S (120s) -- never derive a floor shorter than the
@@ -809,7 +809,7 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t 
                          * delta == expected means the zone cleared the bar
                          * exactly and must NOT trip (see the test pinning this
                          * boundary). %.2f below (not %.1f) is deliberate too: a
-                         * genuine nearest-miss like delta=0.494C/expected=0.500C
+                         * genuine near-miss like delta=0.494C/expected=0.500C
                          * used to both round to "0.5C" at one decimal, so the
                          * logged "rose only 0.5C ... need >=0.5C" read as an
                          * inclusive-boundary bug when the actual numbers were
@@ -1142,7 +1142,7 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t 
             if (state->g4b_since < 255u) state->g4b_since++;
             if (g4b_was_in_band) { state->g4b_relief_ok = state->g4b_prev_rail && !g4b_fell; /* the tick the zone leaves the band decides whether relief starts */ state->g4b_since = 255u; }
             else if (g4b_fell && isfinite(in->measurement_c)) {
-                /* a false-low step later in the excursion ends the relief for the rest of it (it could slip past the per-period rise check nearest a period boundary). The fall is
+                /* a false-low step later in the excursion ends the relief for the rest of it (it could slip past the per-period rise check near a period boundary). The fall is
                  * confirmed G4_BELOW_FELL_TICKS - 1 ticks after it began: if the period boundary that granted relief was at or after its first tick, that grant was for a period the step
                  * already belonged to, and the period is judged now as it would have been at the boundary (third review: steps landing in the last two ticks of a period escaped it). */
                 if (state->g4b_relief_ok && state->g4b_since < G4_BELOW_FELL_TICKS) state->at_setpoint_elapsed_s += drift_period_cfg;

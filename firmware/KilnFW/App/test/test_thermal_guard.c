@@ -1676,6 +1676,11 @@ static void test_g1ct(void)
     TEST_CHECK(g1ct_go(&o, 200) > 0, "g1ct between: G-P still applies (the leader 40 C over its own setpoint)");
     o = base; o.peer1_c = 640.0f; o.peer1_sp = 640.0f; o.peer2_c = 740.0f; o.peer2_sp = 740.0f; o.cur_a = 0.0f;
     TEST_CHECK(g1ct_go(&o, 200) > 0, "g1ct between: without element current there is no relief at all");
+    /* ordering of the between path against the other gates: G-T and G-F still decide first */
+    o = base; o.meas_c = 590.0f; o.peer1_c = 540.0f; o.peer1_sp = 540.0f; o.peer2_c = 640.0f; o.peer2_sp = 640.0f;
+    TEST_CHECK(g1ct_go(&o, 200) > 0, "g1ct between: a reading under 600 C between two peers (nearer 50 C) is not relieved (G-T first)");
+    o = base; o.peer1_c = 640.0f; o.peer1_sp = 640.0f; o.peer2_c = 740.0f; o.peer2_sp = 740.0f; o.fall_per_tick = -0.01f; /* -0.6 C/min */
+    TEST_CHECK(g1ct_go(&o, 200) > 0, "g1ct between: a falling reading (-0.6 C/min) between two peers is not relieved (G-F first)");
     o = base; o.peer1_c = 1100.0f; o.peer1_sp = 1100.0f; o.peer2_c = 710.0f; o.peer2_sp = 740.0f;
     TEST_CHECK(g1ct_go(&o, 200) == -1, "g1ct: any one of the peers may corroborate");
     o = base; o.duty = 0.5f;
