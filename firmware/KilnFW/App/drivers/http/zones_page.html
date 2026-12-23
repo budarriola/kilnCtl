@@ -540,6 +540,7 @@ firing or autotune runs).</p>
 <p class="hint">Every element heats together like a firing; furniture only, no ware, kiln empty and attended. Tunes every heater zone in one run and reports per-zone results. A FULL, QUICK or SKIPPED zone result can be accepted; a run that blocked or cut short the relay (flags BLOCKED, SHORT, LIMIT, WINDOW or TIME) shows its gains for information only, with the reason. Stopping during the relay phase discards the result. Refused while a firing or autotune runs.</p>
 <label for="azTTest">Test temperature (<span class="kgu">&deg;C</span>, blank = default):
 <input type="number" id="azTTest" data-tkind="abs" data-tunit="c" data-cmin="0" data-cmax="1400" data-cstep="1" min="0" max="1400" step="1" placeholder="default"></label>
+<span id="azTTestHint" class="hint"></span>
 <button id="azStartBtn" type="button">Start all-zones autotune</button>
 <button id="azAbortBtn" type="button">Abort</button>
 <button id="azAcceptBtn" type="button" disabled>Accept all</button>
@@ -3924,15 +3925,36 @@ function azParseStatus(s) {
     tracePeriodS: azNum(s.trace_period_s), dwellS: azNum(s.az_dwell_s),
     abortReason: s.abort_reason ? String(s.abort_reason) : '',
     restored: s.az_restored === true, savedAtS: azNum(s.az_saved_at_s) || 0,
-    unit: s.temp_unit === 'F' || s.temp_unit === 'f' ? 'f' : 'c', tTestC: azNum(s.t_test_c), rows: rows
+    unit: s.temp_unit === 'F' || s.temp_unit === 'f' ? 'f' : 'c', tTestC: azNum(s.t_test_c), tStatedC: azNum(s.t_test_stated_c), rows: rows
   };
 }
 function azFlaggedNames(p) { return p.flagNames.filter(function (n) { return AZ_FLAGGED.indexOf(n) >= 0; }); }
 function azIsFlagged(p) { return azFlaggedNames(p).length > 0; }
+/* Why the checkpoint stopped the run, from the two notes the status carries with cp_stop ('' when it carries neither). */
+function azCpWhy(p) {
+  if (p.flagNames.indexOf('cp_estimate') >= 0) return ': the run was predicted to take longer than the 16 hour limit at this test temperature, so try a lower one';
+  if (p.flagNames.indexOf('cp_headroom') >= 0) return ': a zone has too little spare heater power to hold this test temperature, so try a lower one';
+  return '';
+}
 function azFlagLine(p) {
   var f = azFlaggedNames(p);
   if (!f.length) return '';
-  return 'Result flagged, not a normal success: ' + f.map(function (n) { return AZ_FLAG_TEXT[n]; }).join('; ') + '.';
+  return 'Result flagged, not a normal success: ' + f.map(function (n) { return AZ_FLAG_TEXT[n] + (n === 'cp_stop' ? azCpWhy(p) : ''); }).join('; ') + '.';
+}
+/* A run that ended with no result and no flag or reason from the board says so rather than showing nothing. */
+function azEndReason(p) {
+  if (p.state !== 'aborted' || p.abortReason || azFlaggedNames(p).length) return '';
+  return 'The run ended without a result and the board gave no reason.';
+}
+/* The stated test temperature against the one it was taken at (the climb detector and the 16 hour budget both lower it); '' when they agree within 5 C or either is unknown. */
+function azStatedLine(p) {
+  if (p.tStatedC === null || p.tTestC === null || !(p.tStatedC > 0) || Math.abs(p.tStatedC - p.tTestC) <= 5) return '';
+  return 'You asked for ' + azTempText(p.tStatedC, p.unit) + '. The kiln climbed too slowly to reach it in the time allowed, so the test was taken at ' + azTempText(p.tTestC, p.unit) + '.';
+}
+/* The start form's hint: what a blank field uses on this kiln and the highest value the start accepts (status fields t_test_default_c, t_test_max_c; '' when absent). */
+function azDefaultHint(s, unit) {
+  if (!s || azNum(s.t_test_default_c) === null || azNum(s.t_test_max_c) === null) return '';
+  return 'Blank = ' + azTempText(s.t_test_default_c, unit) + ' on this kiln. Highest allowed: ' + azTempText(s.t_test_max_c, unit) + '.';
 }
 function azNoteLine(p) {
   var n = p.flagNames.filter(function (x) { return AZ_FLAGGED.indexOf(x) < 0; });
@@ -3951,6 +3973,8 @@ function azStatusLine(p) {
   if (p.tTestC !== null) t += ', test ' + azTempText(p.tTestC, p.unit);
   t += azLeftText(p.estRemainingS, p.elapsedS);
   t += '.';
+  var sl = azStatedLine(p);
+  if (sl) t += ' ' + sl;
   if (p.state === 'aborted' && p.abortReason) t += ' Aborted: ' + p.abortReason; /* shown through textContent (never innerHTML) */
   if (azStartWarn && p.state !== 'done' && p.state !== 'aborted') t += ' Warning: ' + azStartWarn;
   if (p.restored) t += ' This result is from before the restart' + (p.savedAtS > 0 ? ' (finished ' + new Date(p.savedAtS * 1000).toLocaleString() + ')' : '') + '.';
@@ -4087,7 +4111,7 @@ function azRender() {
   rsw.textContent = rsm; rsw.style.display = rsm ? '' : 'none';
   var fin = p.state === 'done' || p.state === 'aborted';
   var fl = document.getElementById('azFlags'), nt = document.getElementById('azNotes');
-  var line = fin ? azFlagLine(p) : '';
+  var line = fin ? (azFlagLine(p) || azEndReason(p)) : '';
   if (p.state === 'aborted' && p.rows.length) line = (line ? line + ' ' : '') + 'Accept is unavailable: ' + (azNotAcceptableReason(p, { kind: 'none' }) || 'the run did not finish') + '.';
   var note = fin ? azNoteLine(p) : '';
   fl.textContent = line; fl.style.display = line ? '' : 'none';
@@ -4146,8 +4170,12 @@ document.getElementById('azAcceptBtn').addEventListener('click', function () {
     .catch(function () { azBusy = false; azRender(); st.textContent = 'Accept failed: could not reach the board.'; });
 });
 
+var azHintS = null;
+function azHintRender() { var e = document.getElementById('azTTestHint'); if (e) e.textContent = azDefaultHint(azHintS, window.kcUnit.get()); }
+window.addEventListener('kcunitchange', azHintRender);
 function pollAutotune() {
   fetch('/api/autotune').then(function (r) { return r.json(); }).then(function (s) {
+    azHintS = s; azHintRender();
     if (azUpdate(s)) { azClearSingleZone(); document.getElementById('atStatus').textContent = 'All-zones autotune: see the card below.'; return; }
     var el = document.getElementById('atStatus');
     var refusalEl = document.getElementById('atRefusal');
