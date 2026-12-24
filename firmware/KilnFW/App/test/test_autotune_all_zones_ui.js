@@ -319,6 +319,8 @@ assert(/azStartWarn = azStartWarning\(t\); window\.kcRunStarted\(azStartWarn/.te
     assert((fl.match(/relay step did not run/g) || []).length === 1 && fl !== NOTE && fl.indexOf('Result flagged') < 0, 'atbudget2: one note, not the generic one stacked');
     const f = mb(['dwell_done', 't_test_budget', 'relay_skipped', 'relay_time'], { temp_unit: 'F' });
     assert(/tested at 1652 \S+ instead of 1832 \S+/.test(az.flagLine(f)), 'atbudget2: the note is in the user unit');
+    assert(az.stated(b) === '' && /instead of/.test(az.flagLine(b)), 'atbudget2: the lowering is stated once, in the save note, not also in the stated line');
+    assert(az.stated(mb(['dwell_done', 't_test_budget', 'relay_skipped', 'relay_window'])) !== '', 'atbudget2: stated line kept when the note is not shown');
     assert(az.flagLine(mk(['dwell_done', 't_test_budget', 'relay_skipped'])) === NOTE, 'atbudget2: without the two levels the generic saveable note shows');
     ['reach_stop', 'relay_limit', 'relay_window', 'cp_stop', 'dwell_none', 'pinned_low', 'not_soaked'].forEach(function (x) {
       const q = mb(['dwell_done', 't_test_budget', 'relay_skipped', x]);
