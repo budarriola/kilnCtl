@@ -761,6 +761,40 @@ static void test_net_min_estimate_and_partial_recovery(void)
     }
 }
 
+
+static void test_net_switch_no_double_count(void)
+{
+    TEST_SECTION("run_energy HIGH-1: switches continue the counter's series (no gap, no double count); a link outage empties the window");
+    /* collapse at full power, heaters off while still on the estimate, run carries on 300 s: the averaged estimate delivers the tail the Pico
+     * would have delivered (nothing is left in the window at the end) */
+    {
+        sim_t s; rig_t r;
+        rig_start(&s, &r, true, 300u);
+        for (uint32_t t = 0; t < 1800u; t++) { rig_sec(&s, &r, true, 10800.0, 1.0, true); }
+        for (uint32_t t = 0; t < 400u; t++) { rig_sec(&s, &r, true, 10800.0, 0.0, true); }
+        for (uint32_t t = 0; t < 300u; t++) { rig_sec(&s, &r, false, 10800.0, 0.0, true); }
+        run_energy_get_snapshot(&s_snap);
+        const double err = (double)s_snap.total_wh - r.true_wh;
+        printf("  [case] low mode, heaters off, +300 s: true %.0f counted %u err %+.0f Wh\n", r.true_wh, (unsigned)s_snap.total_wh, err);
+        TEST_CHECK((s_snap.flags & RUN_ENERGY_FLAG_MEASURED_LOW) != 0, "low mode was used");
+        /* the loss is the detection delay of the collapse (about 263 Wh); the 180 Wh tail (60 s x 10.8 kW) of the averaged estimate after the heaters stop is counted, so the
+         * total is within [-300, +10] Wh; an instant estimate would end at about -442 Wh */
+        TEST_CHECK(err >= -300.0 && err <= 10.0, "the estimate's tail after the heaters stop is counted once (error between -300 and +10 Wh)");
+    }
+    /* dead sensor 100 s, a 5 s outage, dead 20 s: the window was emptied by the outage, so no switch yet */
+    {
+        sim_t s; rig_t r;
+        rig_start(&s, &r, true, 300u);
+        for (uint32_t t = 0; t < 100u; t++) { rig_sec(&s, &r, true, 10800.0, 0.0, true); }
+        s.pico_valid = false;
+        for (uint32_t t = 0; t < 5u; t++) { rig_sec(&s, &r, true, 10800.0, 0.0, true); }
+        s.pico_valid = true;
+        for (uint32_t t = 0; t < 20u; t++) { rig_sec(&s, &r, true, 10800.0, 0.0, true); }
+        run_energy_get_snapshot(&s_snap);
+        TEST_CHECK((s_snap.flags & RUN_ENERGY_FLAG_MEASURED_LOW) == 0, "a short outage empties the window: no switch on the 100 s that came before it");
+    }
+}
+
 /* ---- MEDIUM-1: the order of refresh and link read ---- */
 typedef struct { int calls; int refresh_seq; int counter_seq; bool trusted; run_energy_counter_t c; } gather_ctx_t;
 static bool g_refresh(void *ctx) { gather_ctx_t *g = (gather_ctx_t *)ctx; g->refresh_seq = ++g->calls; return g->trusted; }
@@ -897,6 +931,7 @@ int main(void)
     test_net_collapse_and_recovery();
     test_net_never_at_start_or_after_outage();
     test_net_min_estimate_and_partial_recovery();
+    test_net_switch_no_double_count();
     test_m1_first_tick_trust();
     test_l1_partial_nameplate_jump_bound();
     test_l5_pure_rules();
