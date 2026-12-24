@@ -56,6 +56,7 @@ void run_test_autotune_allzones_ident(void);
 void run_test_witness_learn(void);
 void run_test_witness_offsets_store(void);
 void run_test_tc_suspect_store(void);
+void run_test_energy_rates(void);
 void run_test_witness_run_store(void);
 void run_test_witness_tc(void);
 void run_test_witness_hotstart(void);
@@ -229,6 +230,7 @@ int main(void)
     run_test_witness_learn();
     run_test_witness_offsets_store();
     run_test_tc_suspect_store();
+    run_test_energy_rates();
     run_test_witness_run_store();
     run_test_witness_tc();
     run_test_witness_hotstart();

@@ -74,6 +74,7 @@
 #include "uart_protocol.h"
 #include "kiln_cfg_http.h"
 #include "aux_outputs_http.h"
+#include "energy_rates_http.h"
 #include "safety_cfg_http.h"
 #include "ct_guided_cal_http.h"
 #include "ct_leak_alarm_service.h"
@@ -876,6 +877,14 @@ void main_network_http_bringup(main_boot_ctx_t *ctx)
     if (aux_outputs_err != ESP_OK) {
         ESP_LOGW(MAIN_TAG, "aux_outputs_http_start failed: %s -- no /api/aux_outputs routes this boot",
                  esp_err_to_name(aux_outputs_err));
+        startup_fault_note(STARTUP_FAULT_HTTP_ROUTES);
+    }
+    /* Electricity rate schedule (ROADMAP row COST r1): store + GET/POST /api/rates. Needs the cfg partition mounted
+     * (long since true here) and the HTTP server; a route failure is non-fatal, the store is live either way. */
+    esp_err_t energy_rates_err = energy_rates_http_start();
+    if (energy_rates_err != ESP_OK) {
+        ESP_LOGW(MAIN_TAG, "energy_rates_http_start failed: %s -- no /api/rates routes this boot",
+                 esp_err_to_name(energy_rates_err));
         startup_fault_note(STARTUP_FAULT_HTTP_ROUTES);
     }
     /* docs/KILN_PROFILES_PLAN.md item 5 / section 4.4. Boot recovery for an

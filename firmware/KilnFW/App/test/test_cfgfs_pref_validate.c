@@ -38,6 +38,7 @@ bool relay_cycles_file_validate(const void *b, size_t l) { return stub(b, l, 7);
 bool setup_wizard_progress_file_validate(const void *b, size_t l) { return stub(b, l, 8); }
 bool update_settings_file_validate(const void *b, size_t l) { return stub(b, l, 9); }
 bool iter_tune_store_blob_validate(const void *b, size_t l) { return stub(b, l, 10); }
+bool energy_rates_cfg_file_validate(const void *b, size_t l) { return stub(b, l, 12); }
 
 void run_test_cfgfs_pref_validate(void)
 {
@@ -48,7 +49,7 @@ void run_test_cfgfs_pref_validate(void)
     } rows[] = {
         { "ki_base.dat", 2 }, { "ramp_assist.dat", 3 }, { "tz.dat", 4 }, { "aux_out.dat", 1 },
         { "display_power.dat", 5 }, { "prof_fav.bin", 6 }, { "relay_cycles.dat", 7 },
-        { "setup_wiz.bin", 8 }, { "update_repo.dat", 9 }, { "iter_tune.bin", 10 },
+        { "setup_wiz.bin", 8 }, { "update_repo.dat", 9 }, { "iter_tune.bin", 10 }, { "energy_rates.dat", 12 },
     };
     const char *why = "";
     for (size_t i = 0; i < sizeof(rows) / sizeof(rows[0]); i++) {

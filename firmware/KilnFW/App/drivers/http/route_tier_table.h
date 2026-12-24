@@ -168,6 +168,9 @@ static const route_tier_entry_t kRouteTierTable[] = {
     ROUTE_TIER("/api/readiness", HTTP_GET, ROUTE_TIER_OPEN),
     ROUTE_TIER("/api/history.csv", HTTP_GET, ROUTE_TIER_OPEN),
     ROUTE_TIER("/api/profile_plan", HTTP_GET, ROUTE_TIER_OPEN),
+    /* The electricity rate schedule (ROADMAP row COST): cost is monitoring information shown to logged-out viewers
+     * and the schedule holds no secret, so the read is OPEN; the write is ADMIN (see the settings rows below). */
+    ROUTE_TIER("/api/rates", HTTP_GET, ROUTE_TIER_OPEN),
     /* NOTE: the plan also lists "GET /api/unit_pref" here -- that route
      * does not exist in the tree (see file header comment). No row for it. */
     ROUTE_TIER("/status", HTTP_GET, ROUTE_TIER_OPEN),
@@ -248,6 +251,7 @@ static const route_tier_entry_t kRouteTierTable[] = {
     ROUTE_TIER("/api/zones/current_sweep/abort", HTTP_POST, ROUTE_TIER_ADMIN),
     ROUTE_TIER("/api/zones/current_sweep/status", HTTP_GET, ROUTE_TIER_ADMIN),
     ROUTE_TIER("/api/settings/tz", HTTP_POST, ROUTE_TIER_ADMIN),
+    ROUTE_TIER("/api/rates", HTTP_POST, ROUTE_TIER_ADMIN),
     ROUTE_TIER("/api/settings/display_power", HTTP_POST, ROUTE_TIER_ADMIN),
     ROUTE_TIER("/api/settings/display_power", HTTP_GET, ROUTE_TIER_ADMIN),
     ROUTE_TIER("/api/aux_outputs", HTTP_GET, ROUTE_TIER_ADMIN),

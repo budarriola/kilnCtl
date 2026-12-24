@@ -1,0 +1,107 @@
+# Electricity rate schedule (ROADMAP row COST, package r1)
+
+Status: built, host-tested, not kiln-verified (2026-12-24). This package is the record, its store, `GET/POST /api/rates`
+and backup coverage. The editor page (r2), the energy buckets (e1/e2) and the dashboard cost card (d1) are separate
+packages. The firing cost itself is computed in the browser, from this schedule and the energy buckets, in the
+browser's local time; the firmware only stores and serves the schedule and never uses it for control.
+
+Code: `persist/energy_rates.{h,c}` (pure rules), `persist/energy_rates_cfg.{h,c}` (store), `http/energy_rates_http.{h,c}`
+(routes), backup in `http/backup_export.c` (`backup_export_energy_rates`) and `http/backup_import.c`
+(`backup_import_energy_rates`). Tests: `test_energy_rates.c`, `test_energy_rates_http.c`, `test_backup_import.c`
+(energy_rates section), `test_http_auth_enforce.c` (tiers).
+
+## The record (version 1)
+
+| field | rule |
+|---|---|
+| `currency` | 1 to 3 visible characters, UTF-8 (Basic Multilingual Plane only), no control characters, no blank. Default `$` |
+| `note` | 0 to 40 characters of free text, no control characters. Default empty |
+| `default_price` | price per kWh in steps of 0.0001 currency ($0.4372 is 4372), 0 to 60000. 0 means "not set": no cost is shown when it is the price that applies |
+| `entries` | 0 to 24 of the objects below |
+
+Entry: `months` (12-bit mask, bit 0 = January ... bit 11 = December, non-zero), `days` (7-bit mask, bit 0 = Monday ...
+bit 6 = Sunday, non-zero), `start_min` (0 to 1439, inclusive), `end_min` (1 to 1440, exclusive, and greater than
+`start_min`: an entry never wraps midnight, enter an evening-to-morning band as two entries), `price` (1 to 60000).
+
+An empty schedule (no entries, default 0, `$`, empty note) is valid and is the factory state.
+
+### Matching rule (the browser implements the same rule; `energy_rates_price_at()` pins it)
+
+For a given local month (1 to 12), weekday (0 = Monday ... 6 = Sunday) and minute of day (0 to 1439), the FIRST entry in
+list order whose month bit, day bit and `[start_min, end_min)` window all match wins; if none matches, `default_price`
+applies. Overlaps are allowed (list order resolves them). Holidays are not modelled in version 1. Arguments out of range
+answer `default_price`.
+
+JavaScript equivalent: `for (e of entries) if ((e.months >> (month-1) & 1) && (e.days >> weekday & 1) && minute >= e.start_min && minute < e.end_min) return e.price; return default_price;`
+(JavaScript `Date.getDay()` is 0 = Sunday: use `(getDay() + 6) % 7`, and `getMonth() + 1`.)
+
+## API
+
+### `GET /api/rates` (tier OPEN)
+
+Cost is monitoring information shown to logged-out viewers and the schedule holds no secret. Response (JSON):
+
+```
+{"v":1,"currency":"$","note":"SDG&E TOU-DR1","default_price":4372,
+ "entries":[{"months":4095,"days":127,"start_min":960,"end_min":1260,"price":6150}, ...],
+ "max_entries":24,"price_unit":0.0001}
+```
+
+`currency` and `note` are escaped: `"`, `\`, `<`, `>`, `&`, `'` and every non-ASCII character become backslash escapes
+(`\uXXXX`), so the body is plain ASCII and is safe to put in a page. Worst case (24 entries, every digit and escape at
+maximum width) is 2134 bytes; the response buffer (PSRAM scratch) is 2560 bytes and the formatter returns an error
+rather than truncate.
+
+### `POST /api/rates` (tier ADMIN)
+
+Replaces the whole schedule. Body: urlencoded form, **at most 2048 bytes** (Content-Length above that is refused 400
+before any byte is read; the worst case, 24 entries with a 40-character three-byte note, is about 1.3 KB):
+
+```
+currency=%24&note=SDG%26E+TOU&default_price=4372&n=2&e0=4095%2C127%2C960%2C1260%2C6150&e1=4095%2C127%2C0%2C960%2C3000
+```
+
+`e<i>` is `months,days,start_min,end_min,price` for `i` in `0..n-1`; fields after `n` entries are ignored; unknown fields
+are ignored. All fields except the `e<i>` beyond `n` are required (`note` may be empty). Numbers are plain digits.
+
+Results: `200 {"ok":true}`; `400` with a plain-text message naming the first bad field and entry index
+(`entries[3].end_min must be 1 to 1440 and greater than start_min`), nothing saved; `400` for a missing, oversized or
+truncated body; `503` when the cfg partition is unmounted; `409` while a backup restore is running, or when the write
+failed (nothing changed). Validation is all-or-nothing and the write is one atomic cfg file write; the live schedule is
+replaced only after the file is written.
+
+During a firing or autotune: allowed (no 409). Editing rates does not affect control, and `POST /api/settings/tz`,
+the nearest neighbour, is not gated either. (Contrast `POST /api/aux_outputs`, which is mode-gated because it changes
+relays.)
+
+## Storage
+
+One cfg-LittleFS file, `energy_rates.dat`: `<4-byte rev><379-byte record>`; the record is version 1, little-endian, with
+a CRC-32 over the first 375 bytes. cfg only (no NVS copy). A missing, wrong-size, wrong-version, CRC-failing or
+otherwise invalid file loads as the empty schedule and is kept as `energy_rates.dat.bad`; no other store is touched.
+If the file cannot be read at all at boot (an I/O error), saves are refused until the next boot instead of overwriting a
+file that may hold a newer value. The in-RAM copy is in PSRAM (the DRAM budgets are full).
+
+Factory reset: the file is in `kiln_scope_cfg_files.c`'s list, so scope kiln and scope all delete it, exactly like
+`tz.dat` (the reset reboots, so the RAM copy needs no separate clearing). `POST /api/cfgfs/file` validates it with the
+same decoder.
+
+## Backup
+
+`GET /api/backup` carries the schedule under the top-level key `energy_rates` (the same object `GET /api/rates` serves;
+the import reads `v`, `currency`, `note`, `default_price` and `entries` and ignores the rest). No `BACKUP_FORMAT_VERSION`
+bump: like `unit`, `tz`, `ramp_assist` the key is optional on import.
+
+Import behaviour (same handling as the other operator preferences):
+
+- Key absent (every older backup): the stored schedule is **kept**.
+- Key present and valid: the stored schedule is replaced (an explicit empty schedule clears it). The dry run lists the
+  restore in its plan.
+- Key present and invalid (wrong type, `v` not 1, any field out of range, more than 24 entries): pass 1 refuses the
+  **whole** restore with a message starting `energy_rates:` and nothing is written (the same behaviour as an invalid
+  `tz`, `unit` or `display_power`).
+- Key valid but the write fails at commit time: reported as a partial write ("the rate schedule could not be persisted
+  -- the rest of the restore already landed"), as for the other preferences. Profiles are committed last, so none are
+  written.
+
+`tools/PcTools` `cfg_convert.py` carries `energy_rates` verbatim (additive top-level key).

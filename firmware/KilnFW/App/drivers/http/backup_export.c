@@ -51,6 +51,7 @@
 #include "profiles_builtin.h" /* top-level "hidden_builtin_profiles" array */
 #include "ramp_assist_cfg.h" /* top-level "ramp_assist" bool */
 #include "time_sync.h" /* top-level "tz" string */
+#include "energy_rates_cfg.h" /* top-level "energy_rates" rate schedule (ROADMAP COST r1) */
 #include "unit_pref.h" /* top-level "unit" number */
 #include "kiln_cfg_store.h" /* KILN_PROFILES_PLAN.md item 17 follow-up: "kiln_configs"
                               * array below -- every saved kiln config slot, not just
@@ -351,6 +352,39 @@ static BACKUP_EXPORT_NOINLINE void backup_export_prefs(backup_stream_t *s)
                              name_escaped, (unsigned)ty);
     }
     backup_stream_printf(s, "]");
+}
+
+/* Top-level "energy_rates" (ROADMAP COST r1): the electricity rate schedule, the same object GET /api/rates serves
+ * ({"v":1,"currency":..,"note":..,"default_price":..,"entries":[..],"max_entries":24,"price_unit":0.0001}); the
+ * import reads v, currency, note, default_price and entries and ignores the rest. Optional on import (absent =
+ * keep the stored schedule), so no BACKUP_FORMAT_VERSION bump. Built in PSRAM scratch (the JSON is ~2 KB); an
+ * allocation or formatting failure fails the export loudly rather than leaving the key out. */
+typedef struct {
+    energy_rates_t rates;
+    char json[ENERGY_RATES_JSON_MAX];
+} backup_export_rates_scratch_t;
+
+static BACKUP_EXPORT_NOINLINE void backup_export_energy_rates(backup_stream_t *s)
+{
+    backup_export_rates_scratch_t *sc = heap_caps_malloc(sizeof(*sc), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (sc == NULL) {
+        if (s->err == ESP_OK) {
+            s->err = ESP_ERR_NO_MEM;
+        }
+        return;
+    }
+    energy_rates_cfg_get(&sc->rates);
+    size_t n = energy_rates_to_json(&sc->rates, sc->json, sizeof(sc->json));
+    if (n == 0) {
+        if (s->err == ESP_OK) {
+            s->err = ESP_ERR_INVALID_SIZE;
+        }
+        free(sc);
+        return;
+    }
+    backup_stream_printf(s, ",\"energy_rates\":");
+    backup_stream_raw(s, sc->json, n);
+    free(sc);
 }
 
 esp_err_t backup_export_get_handler(httpd_req_t *req)
@@ -974,6 +1008,7 @@ esp_err_t backup_export_get_handler(httpd_req_t *req)
     backup_export_tc_suspect(&s);
     backup_export_degraded_stores(&s);
     backup_export_prefs(&s);
+    backup_export_energy_rates(&s);
     backup_stream_printf(&s, "}");
 
     backup_stream_flush(&s);

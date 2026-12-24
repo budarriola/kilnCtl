@@ -261,6 +261,7 @@ profile_decode_result_t profile_decode_blob(const void *blob, size_t len, profil
 // executable; these keep the same validation contract as the real setters.
 #include "unit_pref.h"
 #include "ramp_assist_cfg.h"
+#include "energy_rates_cfg.h"
 #include "display_power_cfg.h"
 #include "time_sync.h"
 /* g_builtin_profile_count: see g_test_builtin_count above (real width 28; hidden mask is 32 bits) */
@@ -863,7 +864,8 @@ static void bi_mount_fresh_cfg(void)
     /* aux_out.dat too: it lives on the same scratch mount, and a file left by an
      * earlier test would otherwise leak aux state into the next one. */
     static const char *const files[] = { KILN_CFG_STORE_FILE_PATH, UPDATE_SETTINGS_FILE_PATH,
-                                         AUX_OUTPUTS_FILE_PATH, WITNESS_OFFSETS_FILE_PATH };
+                                         AUX_OUTPUTS_FILE_PATH, WITNESS_OFFSETS_FILE_PATH,
+                                         ENERGY_RATES_FILE_PATH };
     char path[600];
     cfg_fs_deinit();
     for (size_t i = 0; i < sizeof(files) / sizeof(files[0]); i++) {
@@ -9878,6 +9880,175 @@ static void test_gap7_candidate_oom_truncation_thermo_count(void)
     }
 }
 
+// ---- electricity rate schedule (ROADMAP COST r1): top-level "energy_rates" export, import, round trip ----
+static void er_bk_fresh(void)
+{
+    reset_stub_state();
+    pf_reset();
+    energy_rates_cfg_reset_for_test();
+    (void)energy_rates_cfg_start();
+}
+
+static void er_bk_table(energy_rates_t *r, unsigned n)
+{
+    energy_rates_init_empty(r);
+    snprintf(r->note, sizeof(r->note), "SDG&E \"TOU\" \\ \xE2\x82\xAC");
+    strcpy(r->currency, "\xE2\x82\xAC");
+    r->default_price = 4372;
+    r->count = (uint8_t)n;
+    for (unsigned i = 0; i < n; i++) {
+        r->entries[i].months = (uint16_t)(1u + i);
+        r->entries[i].days = (uint8_t)(1u + i);
+        r->entries[i].start_min = (uint16_t)(i * 20u);
+        r->entries[i].end_min = (uint16_t)(i * 20u + 10u);
+        r->entries[i].price = (uint16_t)(1000u + i);
+    }
+}
+
+static bool er_bk_same(const energy_rates_t *a, const energy_rates_t *b)
+{
+    return a->count == b->count && a->default_price == b->default_price && strcmp(a->currency, b->currency) == 0 &&
+           strcmp(a->note, b->note) == 0 && memcmp(a->entries, b->entries, a->count * sizeof(a->entries[0])) == 0;
+}
+
+static void test_energy_rates_backup_round_trip(void)
+{
+    TEST_SECTION("backup -- the rate schedule exports under energy_rates and round-trips (24 entries, escapes)");
+    er_bk_fresh();
+    energy_rates_t seeded, g;
+    er_bk_table(&seeded, ENERGY_RATES_MAX_ENTRIES);
+    TEST_CHECK(energy_rates_cfg_set(&seeded) == ESP_OK, "seed a full 24-entry schedule");
+    TEST_CHECK(run_export() == ESP_OK, "export succeeds");
+    const char *k;
+    k = strstr(s_export_body, ",\"energy_rates\":{\"v\":1,\"currency\":\"\\u20ac\",\"note\":\"SDG\\u0026E \\\"TOU\\\" \\\\ \\u20ac\",\"default_price\":4372,\"entries\":[{\"months\":1,\"days\":1,");
+    TEST_CHECK(k != NULL, "the key carries version, escaped currency and note, price and the first entry");
+    TEST_CHECK(k != NULL && strstr(k, "\"max_entries\":24,\"price_unit\":0.0001}") != NULL, "and the documented tail");
+    char *saved = strdup(s_export_body);
+    TEST_CHECK(saved != NULL, "copy the document");
+    if (saved != NULL) {
+        char first[2600] = "", second[2600] = "";
+        const char *a = strstr(saved, ",\"energy_rates\":");
+        snprintf(first, sizeof(first), "%.*s", (int)sizeof(first) - 1, a ? a : "");
+        char err[200] = "";
+        er_bk_fresh();
+        energy_rates_cfg_get(&g);
+        TEST_CHECK(g.count == 0, "the board is back to the empty schedule");
+        TEST_CHECK(test_backup_import_apply(saved, err, sizeof(err)), "the exported document imports back");
+        energy_rates_cfg_get(&g);
+        TEST_CHECK(er_bk_same(&g, &seeded), "the restored schedule equals the seeded one");
+        energy_rates_cfg_reset_for_test();
+        (void)energy_rates_cfg_start();
+        energy_rates_cfg_get(&g);
+        TEST_CHECK(er_bk_same(&g, &seeded), "and it is persisted (still there after a reboot)");
+        TEST_CHECK(run_export() == ESP_OK, "re-export succeeds");
+        a = strstr(s_export_body, ",\"energy_rates\":");
+        snprintf(second, sizeof(second), "%.*s", (int)sizeof(second) - 1, a ? a : "");
+        TEST_CHECK(first[0] != '\0' && strcmp(first, second) == 0, "the key is byte-identical after the round trip");
+        free(saved);
+    }
+    er_bk_fresh();
+}
+
+static void test_energy_rates_backup_absent_keeps(void)
+{
+    TEST_SECTION("backup -- a backup without energy_rates keeps the stored schedule (same as the other optional keys)");
+    er_bk_fresh();
+    energy_rates_t seeded, g;
+    er_bk_table(&seeded, 3);
+    TEST_CHECK(energy_rates_cfg_set(&seeded) == ESP_OK, "seed");
+    char err[200] = "";
+    TEST_CHECK(wp9_import_with("", err, sizeof(err)), "a document without the key imports");
+    energy_rates_cfg_get(&g);
+    TEST_CHECK(er_bk_same(&g, &seeded), "the stored schedule is kept");
+    TEST_CHECK(wp9_import_with(",\"energy_rates\":{\"v\":1,\"currency\":\"$\",\"note\":\"\",\"default_price\":0,\"entries\":[]}", err, sizeof(err)),
+               "an explicit empty schedule imports");
+    energy_rates_cfg_get(&g);
+    TEST_CHECK(g.count == 0 && g.default_price == 0 && strcmp(g.currency, "$") == 0, "and replaces the stored one (present key = restore)");
+}
+
+static void test_energy_rates_backup_invalid_refuses_whole_restore(void)
+{
+    TEST_SECTION("backup -- an invalid energy_rates refuses the whole restore in pass 1, nothing written");
+    static const char *bad[] = {
+        ",\"energy_rates\":5",
+        ",\"energy_rates\":{\"currency\":\"$\",\"note\":\"\",\"default_price\":0,\"entries\":[]}",
+        ",\"energy_rates\":{\"v\":2,\"currency\":\"$\",\"note\":\"\",\"default_price\":0,\"entries\":[]}",
+        ",\"energy_rates\":{\"v\":1,\"currency\":\"$$$$\",\"note\":\"\",\"default_price\":0,\"entries\":[]}",
+        ",\"energy_rates\":{\"v\":1,\"currency\":\"\",\"note\":\"\",\"default_price\":0,\"entries\":[]}",
+        ",\"energy_rates\":{\"v\":1,\"currency\":\"\\u0001\",\"note\":\"\",\"default_price\":0,\"entries\":[]}",
+        ",\"energy_rates\":{\"v\":1,\"currency\":5,\"note\":\"\",\"default_price\":0,\"entries\":[]}",
+        ",\"energy_rates\":{\"v\":1,\"currency\":\"$\",\"note\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"default_price\":0,\"entries\":[]}",
+        ",\"energy_rates\":{\"v\":1,\"currency\":\"$\",\"note\":\"\",\"default_price\":60001,\"entries\":[]}",
+        ",\"energy_rates\":{\"v\":1,\"currency\":\"$\",\"note\":\"\",\"default_price\":-1,\"entries\":[]}",
+        ",\"energy_rates\":{\"v\":1,\"currency\":\"$\",\"note\":\"\",\"default_price\":1.5,\"entries\":[]}",
+        ",\"energy_rates\":{\"v\":1,\"currency\":\"$\",\"note\":\"\",\"default_price\":0}",
+        ",\"energy_rates\":{\"v\":1,\"currency\":\"$\",\"note\":\"\",\"default_price\":0,\"entries\":{}}",
+        ",\"energy_rates\":{\"v\":1,\"currency\":\"$\",\"note\":\"\",\"default_price\":0,\"entries\":[5]}",
+        ",\"energy_rates\":{\"v\":1,\"currency\":\"$\",\"note\":\"\",\"default_price\":0,\"entries\":[{\"months\":0,\"days\":1,\"start_min\":0,\"end_min\":10,\"price\":5}]}",
+        ",\"energy_rates\":{\"v\":1,\"currency\":\"$\",\"note\":\"\",\"default_price\":0,\"entries\":[{\"months\":1,\"days\":0,\"start_min\":0,\"end_min\":10,\"price\":5}]}",
+        ",\"energy_rates\":{\"v\":1,\"currency\":\"$\",\"note\":\"\",\"default_price\":0,\"entries\":[{\"months\":1,\"days\":1,\"start_min\":10,\"end_min\":10,\"price\":5}]}",
+        ",\"energy_rates\":{\"v\":1,\"currency\":\"$\",\"note\":\"\",\"default_price\":0,\"entries\":[{\"months\":1,\"days\":1,\"start_min\":0,\"end_min\":1441,\"price\":5}]}",
+        ",\"energy_rates\":{\"v\":1,\"currency\":\"$\",\"note\":\"\",\"default_price\":0,\"entries\":[{\"months\":1,\"days\":1,\"start_min\":0,\"end_min\":10,\"price\":0}]}",
+        ",\"energy_rates\":{\"v\":1,\"currency\":\"$\",\"note\":\"\",\"default_price\":0,\"entries\":[{\"months\":1,\"days\":1,\"start_min\":0,\"end_min\":10,\"price\":60001}]}",
+        ",\"energy_rates\":{\"v\":1,\"currency\":\"$\",\"note\":\"\",\"default_price\":0,\"entries\":[{\"months\":1,\"days\":1,\"start_min\":0,\"end_min\":10}]}",
+    };
+    for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
+        er_bk_fresh();
+        energy_rates_t seeded, g;
+        er_bk_table(&seeded, 2);
+        (void)energy_rates_cfg_set(&seeded);
+        char err[200] = "";
+        char tail[1000];
+        snprintf(tail, sizeof(tail), ",\"unit\":1%s", bad[i]);
+        bool ok = wp9_import_with(tail, err, sizeof(err));
+        TEST_CHECK(!ok && strstr(err, "energy_rates") != NULL, bad[i]);
+        energy_rates_cfg_get(&g);
+        TEST_CHECK(er_bk_same(&g, &seeded) && unit_pref_get() == UNIT_PREF_CELSIUS,
+                   "nothing was written: the stored schedule and the unit key of the same document are untouched");
+    }
+    /* 25 entries */
+    er_bk_fresh();
+    {
+        energy_rates_t g;
+        char big[2400];
+        size_t o = (size_t)snprintf(big, sizeof(big), "{\"kind\":\"kilnctl_backup\",\"version\":5,\"profiles\":[],\"zones\":[],"
+                                                      "\"energy_rates\":{\"v\":1,\"currency\":\"$\",\"note\":\"\",\"default_price\":0,\"entries\":[");
+        for (int i = 0; i < 25; i++) {
+            o += (size_t)snprintf(big + o, sizeof(big) - o, "%s{\"months\":1,\"days\":1,\"start_min\":0,\"end_min\":10,\"price\":5}", i ? "," : "");
+        }
+        snprintf(big + o, sizeof(big) - o, "]}}");
+        char err[200] = "";
+        TEST_CHECK(!test_backup_import_apply(big, err, sizeof(err)) && strstr(err, "at most 24") != NULL, "25 entries refused, named");
+        energy_rates_cfg_get(&g);
+        TEST_CHECK(g.count == 0, "nothing stored");
+    }
+}
+
+static void test_energy_rates_backup_commit_failure_is_partial_write(void)
+{
+    TEST_SECTION("backup -- the schedule failing to persist at commit time is a partial write with an accurate message");
+    er_bk_fresh();
+    kiln_cfg_plan_t plan;
+    bool partial = false;
+    char err[200] = "";
+    pref_cfg_fs_set_write_fn(bi_failing_cfg_write);
+    bool ok = wp9_apply_full(",\"energy_rates\":{\"v\":1,\"currency\":\"$\",\"note\":\"\",\"default_price\":4372,\"entries\":[]}",
+                             KILN_CFG_RESTORE_MERGE, false, -1, &plan, &partial, err, sizeof(err));
+    pref_cfg_fs_reset_write_fn_for_test();
+    TEST_CHECK(!ok && partial && strstr(err, "rate schedule could not be persisted") != NULL,
+               "refused as a partial write naming the schedule");
+    energy_rates_t g;
+    energy_rates_cfg_get(&g);
+    TEST_CHECK(g.default_price == 0, "the live schedule did not change");
+    TEST_CHECK(g_profile_save_calls == 0, "profiles are committed last: none written");
+    /* the dry run lists it and writes nothing */
+    er_bk_fresh();
+    ok = wp9_apply_full(",\"energy_rates\":{\"v\":1,\"currency\":\"$\",\"note\":\"\",\"default_price\":4372,\"entries\":[]}",
+                        KILN_CFG_RESTORE_MERGE, true, -1, &plan, &partial, err, sizeof(err));
+    energy_rates_cfg_get(&g);
+    TEST_CHECK(ok && g.default_price == 0, "a dry run restores nothing");
+}
+
 void run_test_backup_import(void)
 {
     test_gap7_candidate_oom_truncation_thermo_count();
@@ -9889,6 +10060,10 @@ void run_test_backup_import(void)
     test_kiln_size_backup();
     test_prefs_invalid_refuses_whole_restore();
     test_prefs_export_round_trip();
+    test_energy_rates_backup_round_trip();
+    test_energy_rates_backup_absent_keeps();
+    test_energy_rates_backup_invalid_refuses_whole_restore();
+    test_energy_rates_backup_commit_failure_is_partial_write();
     g_pf_ids_valid = false;
     test_update_settings_http_post();
     test_update_repo_backslash_refused();

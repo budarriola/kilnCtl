@@ -248,6 +248,7 @@ try {
         (Join-Path $testDir "test_witness_learn.c"),
         (Join-Path $testDir "test_witness_offsets_store.c"),
         (Join-Path $testDir "test_tc_suspect_store.c"),
+        (Join-Path $testDir "test_energy_rates.c"),
         (Join-Path $testDir "test_witness_run_store.c"),
         (Join-Path $testDir "test_witness_tc.c"),
         (Join-Path $testDir "test_witness_hotstart.c"),
@@ -3427,6 +3428,22 @@ try {
 
     Invoke-HostTestExe -Name "aux_outputs_http_handlers" -ExePath $exeAh -BuildCmd $cmdAh
 
+    # ---- test_energy_rates_http.c: GET/POST /api/rates (ROADMAP COST r1) ----
+    # Real energy_rates.c / energy_rates_cfg.c / energy_rates_http.c #include'd over a real cfg_fs scratch dir;
+    # the httpd transport, route registrar and restore fence are fakes. backup_json.c checks the JSON is valid.
+    $exeEr = Join-Path $outDir "kilnctl_host_tests_energy_rates_http.exe"
+    $erObjDir = Join-Path $outDir "er"
+    New-Item -ItemType Directory -Force -Path $erObjDir | Out-Null
+    $cmdEr = "cl @`"$hostTestsRsp`" /std:c11 " +
+            "/Fo:`"$erObjDir\`" /Fe:`"$exeEr`" `"$(Join-Path $testDir 'test_energy_rates_http.c')`" " +
+            "`"$(Join-Path $driversDir 'persist/backup_json.c')`" " +
+            "`"$(Join-Path $driversDir 'persist/cfg_fs.c')`" `"$(Join-Path $driversDir 'persist/pref_cfg_fs.c')`" " +
+            "`"$(Join-Path $driversDir 'http/ota_image_crc.c')`" `"$(Join-Path $driversDir 'persist/cfg_fs_status.c')`" " +
+            "`"$(Join-Path $hwAbsDir 'host/fake_kv.c')`" `"$(Join-Path $hwAbsDir 'host/fake_time.c')`" " +
+            "`"$(Join-Path $hwAbsDir 'common/hal_status.c')`" `"$(Join-Path $hwAbsDir 'esp/common/hal_esp_common.c')`""
+
+    Invoke-HostTestExe -Name "energy_rates_http" -ExePath $exeEr -BuildCmd $cmdEr
+
     # ---- test_dashboard_exec_http_handlers.c: campaign 8 profile start/stop/pause ----
     $exeDe = Join-Path $outDir "kilnctl_host_tests_dashboard_exec_http_handlers.exe"
     $deObjDir = Join-Path $outDir "de"
@@ -4418,7 +4435,8 @@ try {
     # 125 -> 126: sim_realexec (the real profile executor on the sim plant, pinned self-check)
     # 126 -> 127: s2_cool_floor (S2-COOL setpoint floor)
     # 127 -> 128: dashboard_public_http (WEBAT, GET /api/dashboard_public)
-    $totalExpected = 128 - $script:tierSkipped.Count
+    # 128 -> 129: energy_rates_http (COST r1 rate schedule routes)
+    $totalExpected = 129 - $script:tierSkipped.Count
     if ($Only) {
         if ($script:onlySelected.Count -eq 0) {
             Write-Host "-Only '$Only' matched no host-test executable"

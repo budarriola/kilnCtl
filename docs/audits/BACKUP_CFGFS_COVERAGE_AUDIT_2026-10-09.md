@@ -28,6 +28,7 @@ cfg format `factory_reset.c:~280` for scope all); CONV = PC `tools/PcTools/src/k
 | relay_names (:1683) | relay_names.dat (`persist/zones_http_internal.h:163`) | NO | NO | kiln yes / all | NO |
 | aux_outputs (:1689) | aux_out.dat (`persist/aux_outputs_cfg.h:46`) | yes (`backup_export.c:210`) | yes (`backup_import.c:2868`) | kiln yes / all | NO |
 | (not a cfgfs row) iter_tune | iter_tune.bin (`persist/iter_tune_store.h:44`) | NO | NO | kiln yes / all | NO |
+| (added 2026-12-24, COST r1) energy_rates | energy_rates.dat (`persist/energy_rates_cfg.h`) | yes, top-level `energy_rates` (`backup_export.c` `backup_export_energy_rates`) | yes (`backup_import.c` `backup_import_energy_rates`) | kiln yes (kscf list, like tz.dat) / all | additive key, `cfg_convert.py` carries it verbatim |
 
 Wi-Fi scope clears only `wifi_nvs` plus `esp_wifi_restore()` (`factory_reset.c:~245-265`); it touches no cfg file, which is correct.
 Reset coverage is complete: every cfg file above appears in `kKilnScopeFiles` or the profiles scope. No reset gap found.
@@ -53,3 +54,5 @@ Minor: firing_stats history is not exported; reasonable to leave out (history, n
 - **firing_stats: documented as history, not configuration.** Not exported.
 
 Update 2026-12-21 (wizsize): the zones row also carries `kiln_volume_l` (the kiln's inside volume, zones config 30): exported as a top-level backup key, imported when present (range 0 or 1 to 5000 liters, invalid refuses the whole restore, absent leaves the stored value), reset with the kiln scope (it lives in `zones.json`), converted by `config_convert` (zones blob field `kiln_volume_dl`) and `cfg_convert` (additive top-level key). A backup without the key (any older backup) leaves the stored size alone; a kiln-size slot or old zones blob that predates the field loads with the size unknown.
+
+Update 2026-12-24 (COST r1, electricity rate schedule): `energy_rates.dat` is a new operator setting and is covered from the start: exported as the top-level `energy_rates` object (same shape as `GET /api/rates`), imported when present (absent key keeps the stored schedule; an invalid key refuses the whole restore in pass 1 with an `energy_rates:` message, nothing written; a commit-time write failure is a partial write), deleted by the kiln and all reset scopes with `tz.dat` (`kiln_scope_cfg_files.c`), and carried verbatim by `cfg_convert.py`. Round trip test: `test_backup_import.c` (energy_rates section). Details: `docs/ENERGY_RATES.md`.

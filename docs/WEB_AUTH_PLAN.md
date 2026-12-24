@@ -140,7 +140,9 @@ needed to load it:
 `GET /`, `/app.js`, `/nav.js`, `/theme.css`, `/commissioning_shared.js`,
 `GET /api/status`, `GET /api/profile_exec`, `GET /api/readiness`,
 `GET /api/ota/esp/status`, `GET /api/history.csv`,
-`GET /api/profile_plan`, and (WEBAT, 2026-12-24) `GET /api/dashboard_public`.
+`GET /api/profile_plan`, (WEBAT, 2026-12-24) `GET /api/dashboard_public`, and `GET /api/rates` (the electricity rate schedule,
+ROADMAP row COST r1: cost is monitoring information shown to logged-out viewers
+and the schedule holds no secret; the write, `POST /api/rates`, is ADMIN below).
 `GET /api/dashboard_public` is the display-only subset the dashboard draws for a viewer with no session (owner: "all dashboard info that could be useful while monitoring the kiln should be shown even while logged out"): zone name, type and thermocouple / relay / current-sensor mapping, relay names, enabled aux relay numbers, the active kiln config name, and whether an autotune is running. No limits, gains, calibration, credentials, network, backup or update data. `/api/zones`, `/api/aux_outputs`, `/api/kiln_configs`, `/api/profiles` and `/api/autotune` stay gated, and every write and the Stop button stay behind login.
 (`GET /api/board_temps` and `GET /api/firing_history` were originally listed
 here but are now ADMIN tier -- see the ambiguous-routes table below.)
@@ -174,7 +176,7 @@ to infer the set:
 
 *Config and zones:* `POST /api/zones`, `/api/zones/pid`,
 `/api/zones/current_sweep/start`, `/api/zones/current_sweep/abort`,
-`/api/settings/tz`, `/api/settings/display_power`, `/api/unit_pref`,
+`/api/settings/tz`, `/api/rates`, `/api/settings/display_power`, `/api/unit_pref`,
 `/api/watchdog_cfg`, `/api/ramp_assist`, `/api/sim`, `/api/setup/progress`;
 and the reads `GET /api/zones`, `/api/zones/ct_channel_map`,
 `/api/zones_diag`, `/api/zones/current_sweep/status`, `/api/control`,

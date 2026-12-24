@@ -11,6 +11,7 @@
 #include "persist_scratch.h"
 #include "profiles_builtin.h"
 #include "profiles_favorites.h"
+#include "energy_rates_cfg.h"
 #include "ramp_assist_cfg.h"
 #include "relay_cycles.h"
 #include "setup_wizard_progress.h"
@@ -76,6 +77,7 @@ static const pref_file_rule_t PREF_FILE_RULES[] = {
     { ADAPTIVE_TUNE_KIBASE_FILE_PATH, adaptive_tune_kibase_file_validate, "ki_base.dat fails validation" },
     { RAMP_ASSIST_FILE_PATH, ramp_assist_cfg_file_validate, "ramp_assist.dat fails validation" },
     { TIME_SYNC_TZ_FILE_PATH, time_sync_tz_file_validate, "tz.dat fails validation" },
+    { ENERGY_RATES_FILE_PATH, energy_rates_cfg_file_validate, "energy_rates.dat fails validation" },
     { AUX_OUTPUTS_FILE_PATH, aux_outputs_post_validate, "aux_out.dat fails validation" },
     { DISPLAY_POWER_FILE_PATH, display_power_cfg_file_validate, "display_power.dat fails validation" },
     { PROFILES_FAVORITES_FILE_PATH, profiles_favorites_file_validate, "prof_fav.bin fails validation" },

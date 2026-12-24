@@ -89,6 +89,7 @@
 #include "profiles_builtin.h" /* top-level "hidden_builtin_profiles" */
 #include "ramp_assist_cfg.h" /* top-level "ramp_assist" */
 #include "time_sync.h" /* top-level "tz" */
+#include "energy_rates_cfg.h" /* top-level "energy_rates" rate schedule (ROADMAP COST r1) */
 #include "unit_pref.h" /* top-level "unit" */
 #include "zones_config_accessors.h"
 #include "zones_config_json.h" /* relay_type/ease_off_window_mult/approach_rate_cap/
@@ -1217,6 +1218,8 @@ static bool backup_import_relay_cycles(const char *body, bool commit, kiln_cfg_p
                                        size_t err_cap);
 static bool backup_import_prefs(const char *body, bool commit, kiln_cfg_plan_t *plan, char *err_msg,
                                size_t err_cap);
+static bool backup_import_energy_rates(const char *body, bool commit, kiln_cfg_plan_t *plan, char *err_msg,
+                                       size_t err_cap);
 static bool backup_import_witness_offsets(const char *body, bool commit, char *err_msg, size_t err_cap);
 static bool backup_import_tc_suspect(const char *body, bool commit, char *err_msg, size_t err_cap);
 static bool backup_import_aux_outputs_commit(const char *body, bool enable_phase, bool *wrote, char *err_msg,
@@ -3725,6 +3728,9 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
     if (!backup_import_prefs(body, true, NULL, err_msg, err_cap)) {
         return false; // zones already landed: reported as a partial write by the caller
     }
+    if (!backup_import_energy_rates(body, true, NULL, err_msg, err_cap)) {
+        return false; // zones already landed: reported as a partial write by the caller
+    }
     /* ---- Pass 2: everything validated -- commit profiles ---- */
     for (size_t i = 0; i < candidate_count; i++) {
         profile_candidate_t *c = &candidates[i];
@@ -4287,6 +4293,119 @@ static BACKUP_IMPORT_NOINLINE bool backup_import_prefs(const char *body, bool co
     if (!ok) {
         snprintf(err_msg, err_cap, "a preference could not be persisted -- the rest of the restore already landed");
     }
+    return ok;
+}
+
+/* Top-level "energy_rates" (ROADMAP COST r1): the electricity rate schedule backup_export_energy_rates() writes.
+ * Absent key = keep the stored schedule (every older backup). Present = held to the same rules as POST /api/rates
+ * (energy_rates_validate(): currency 1-3 visible characters, note <= 40, default_price 0..60000, <= 24 entries each
+ * with non-zero months/days masks, start_min 0..1439, end_min 1..1440 and > start_min, price 1..60000; "v" must be
+ * 1); ANY invalid content refuses the WHOLE restore in pass 1 (commit=false), nothing written, like the other
+ * preferences. Commit writes the one file through energy_rates_cfg_set(). Scratch in PSRAM; NOINLINE for the
+ * http_async_job stack budget. */
+static BACKUP_IMPORT_NOINLINE bool backup_import_rates_num(const char *obj, const char *key, double max, double *out,
+                                                           char *err_msg, size_t err_cap)
+{
+    double d = 0.0;
+    if (!backup_json_field_num(obj, key, &d) || d < 0.0 || d > max || d != (double)(long long)d) {
+        snprintf(err_msg, err_cap, "energy_rates: %s is missing or not a whole number in range", key);
+        return false;
+    }
+    *out = d;
+    return true;
+}
+
+static BACKUP_IMPORT_NOINLINE bool backup_import_rates_parse(const char *obj, energy_rates_t *r, char *err_msg,
+                                                             size_t err_cap)
+{
+    double d = 0.0;
+    memset(r, 0, sizeof(*r));
+    if (*backup_json_skip_ws(obj) != '{') {
+        snprintf(err_msg, err_cap, "energy_rates must be an object");
+        return false;
+    }
+    if (!backup_json_field_num(obj, "v", &d) || d != (double)ENERGY_RATES_VERSION) {
+        snprintf(err_msg, err_cap, "energy_rates: version missing or not %u", (unsigned)ENERGY_RATES_VERSION);
+        return false;
+    }
+    if (!backup_json_field_str(obj, "currency", r->currency, sizeof(r->currency))) {
+        snprintf(err_msg, err_cap, "energy_rates: currency must be a string of 1 to 3 visible characters");
+        return false;
+    }
+    if (!backup_json_field_str(obj, "note", r->note, sizeof(r->note))) {
+        snprintf(err_msg, err_cap, "energy_rates: note must be a string of at most 40 characters");
+        return false;
+    }
+    if (!backup_import_rates_num(obj, "default_price", 65535.0, &d, err_msg, err_cap)) {
+        return false;
+    }
+    r->default_price = (uint16_t)d;
+    const char *arr = backup_json_obj_find(obj, "entries");
+    if (arr == NULL || *backup_json_skip_ws(arr) != '[') {
+        snprintf(err_msg, err_cap, "energy_rates: entries must be an array");
+        return false;
+    }
+    unsigned n = 0;
+    for (const char *e = backup_json_arr_first(arr); e != NULL; e = backup_json_arr_next(e), n++) {
+        if (n >= ENERGY_RATES_MAX_ENTRIES) {
+            snprintf(err_msg, err_cap, "energy_rates: entries: at most %u allowed", (unsigned)ENERGY_RATES_MAX_ENTRIES);
+            return false;
+        }
+        if (*backup_json_skip_ws(e) != '{') {
+            snprintf(err_msg, err_cap, "energy_rates: entries[%u] must be an object", n);
+            return false;
+        }
+        double mo, da, st, en, pr;
+        if (!backup_import_rates_num(e, "months", 65535.0, &mo, err_msg, err_cap) ||
+            !backup_import_rates_num(e, "days", 255.0, &da, err_msg, err_cap) ||
+            !backup_import_rates_num(e, "start_min", 65535.0, &st, err_msg, err_cap) ||
+            !backup_import_rates_num(e, "end_min", 65535.0, &en, err_msg, err_cap) ||
+            !backup_import_rates_num(e, "price", 65535.0, &pr, err_msg, err_cap)) {
+            size_t len = strlen(err_msg);
+            snprintf(err_msg + len, err_cap > len ? err_cap - len : 0, " (entries[%u])", n);
+            return false;
+        }
+        r->entries[n].months = (uint16_t)mo;
+        r->entries[n].days = (uint8_t)da;
+        r->entries[n].start_min = (uint16_t)st;
+        r->entries[n].end_min = (uint16_t)en;
+        r->entries[n].price = (uint16_t)pr;
+    }
+    r->count = (uint8_t)n;
+    char verr[ENERGY_RATES_ERR_MAX];
+    if (!energy_rates_validate(r, verr, sizeof(verr))) {
+        snprintf(err_msg, err_cap, "energy_rates: %s", verr);
+        return false;
+    }
+    return true;
+}
+
+static BACKUP_IMPORT_NOINLINE bool backup_import_energy_rates(const char *body, bool commit, kiln_cfg_plan_t *plan,
+                                                              char *err_msg, size_t err_cap)
+{
+    const char *obj = backup_json_obj_find(body, "energy_rates");
+    if (obj == NULL) {
+        return true; /* absent = keep the stored schedule */
+    }
+    energy_rates_t *r = heap_caps_malloc(sizeof(*r), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (r == NULL) {
+        snprintf(err_msg, err_cap, "energy_rates: out of memory -- nothing was restored");
+        return false;
+    }
+    bool ok = backup_import_rates_parse(obj, r, err_msg, err_cap);
+    if (ok && !commit) {
+        if (plan != NULL) {
+            kiln_cfg_plan_add(plan, "the electricity rate schedule in this backup is restored; a backup without "
+                                    "one keeps the stored schedule");
+        }
+    } else if (ok) {
+        if (energy_rates_cfg_set(r) != ESP_OK) {
+            snprintf(err_msg, err_cap,
+                     "the rate schedule could not be persisted -- the rest of the restore already landed");
+            ok = false;
+        }
+    }
+    free(r);
     return ok;
 }
 
@@ -4886,6 +5005,9 @@ static BACKUP_IMPORT_NOINLINE bool backup_import_apply_body(const char *body, co
     }
     if (!backup_import_prefs(body, false, plan, err_msg, err_cap)) {
         return false; // pass 1: an invalid preference refuses the WHOLE restore, nothing written
+    }
+    if (!backup_import_energy_rates(body, false, plan, err_msg, err_cap)) {
+        return false; // pass 1: an invalid rate schedule refuses the WHOLE restore, nothing written
     }
     if (!backup_import_aux_outputs_validate(body, plan, err_msg, err_cap)) {
         return false; // pass 1: malformed/conflicting aux_outputs refuses the WHOLE restore, nothing written

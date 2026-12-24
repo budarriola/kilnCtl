@@ -87,7 +87,9 @@ NON_ZONE_STRUCTURAL_KEYS = {"kind", "version", "profiles", "zones", "id", "segme
                             "brightness_percent", "timeout_setting", "keep_on_while_firing",
                             "display_on_error", "hidden_builtin_profiles", "tz", "relay_names",
                             # WITNESS_CONE WP8: top-level learned-offset array, carried verbatim.
-                            "witness_offsets", "tc_suspect"}
+                            "witness_offsets", "tc_suspect",
+                            # ROADMAP COST r1: top-level electricity rate schedule object, carried verbatim.
+                            "energy_rates"}
 
 # Generic key names that are legitimate ONLY inside one export function (sweep INFO-3). Exempting them
 # globally would silently skip a future zone field of the same name; scoped, a zone key "type"/"unit"/"c"

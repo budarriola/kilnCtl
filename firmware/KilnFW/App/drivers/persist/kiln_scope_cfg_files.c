@@ -11,6 +11,7 @@
 #include "cfg_fs.h"
 #include "ct_verify_store.h"
 #include "display_power_cfg.h"
+#include "energy_rates_cfg.h"
 #include "iter_tune_store.h"
 #include "kiln_cfg_store_cfg_fs.h"
 #include "ramp_assist_cfg.h"
@@ -37,6 +38,7 @@ static const char *const kKilnScopeFiles[] = {
     UNIT_PREF_FILE_PATH,             /* temperature unit preference */
     DISPLAY_POWER_FILE_PATH,         /* display power policy */
     TIME_SYNC_TZ_FILE_PATH,          /* timezone */
+    ENERGY_RATES_FILE_PATH,          /* electricity rate schedule (COST r1) */
     ADAPTIVE_TUNE_KIBASE_FILE_PATH,  /* adaptive-tune Ki baseline (ADAPTIVE_TUNE_NVS_PARTITION == kiln_nvs) */
     ITER_TUNE_CFG_FILE_PATH,         /* iterative-tune store */
     AUX_OUTPUTS_FILE_PATH,           /* spare-relay aux outputs */

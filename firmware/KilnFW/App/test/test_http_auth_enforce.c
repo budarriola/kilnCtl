@@ -913,7 +913,27 @@ static void test_f5_shared_helpers(void) {
     TEST_CHECK(n == -2, "%00 is refused by the decoder (-2), never decoded to an embedded NUL");
 }
 
+/* ROADMAP COST r1: the rate schedule is monitoring information (GET OPEN, a logged-out viewer sees the cost) but
+ * editing it is ADMIN. Looked up in the REAL table and run through the REAL decision with auth ON and no session. */
+static void test_rates_routes_tiers_and_enforcement(void) {
+    TEST_SECTION("route tiers -- GET /api/rates is OPEN, POST /api/rates is ADMIN, enforced with no session");
+    route_tier_t get_tier = ROUTE_TIER_ADMIN, post_tier = ROUTE_TIER_OPEN;
+    TEST_CHECK(http_auth_lookup_tier("/api/rates", HTTP_GET, &get_tier) && get_tier == ROUTE_TIER_OPEN,
+               "GET /api/rates is OPEN in route_tier_table.h");
+    TEST_CHECK(http_auth_lookup_tier("/api/rates", HTTP_POST, &post_tier) && post_tier == ROUTE_TIER_ADMIN,
+               "POST /api/rates is ADMIN in route_tier_table.h");
+    TEST_CHECK(http_auth_check(get_tier, HTTP_AUTH_ROLE_NONE, true, false, false) == HTTP_AUTH_DECISION_ALLOW,
+               "auth ON, no session: GET /api/rates is allowed");
+    TEST_CHECK(http_auth_check(post_tier, HTTP_AUTH_ROLE_NONE, true, false, false) == HTTP_AUTH_DECISION_DENY_NO_SESSION,
+               "auth ON, no session: POST /api/rates is refused by the tier (401)");
+    TEST_CHECK(http_auth_check(post_tier, HTTP_AUTH_ROLE_USER, true, false, false) == HTTP_AUTH_DECISION_DENY_INSUFFICIENT,
+               "auth ON, a USER session: POST /api/rates is refused (403)");
+    TEST_CHECK(http_auth_check(post_tier, HTTP_AUTH_ROLE_ADMIN, true, false, false) == HTTP_AUTH_DECISION_ALLOW,
+               "auth ON, an administrator: POST /api/rates is allowed");
+}
+
 void run_test_http_auth_enforce(void) {
+    test_rates_routes_tiers_and_enforcement();
     test_f5_shared_helpers();
     test_origin_check();
     test_host_allowlist();
