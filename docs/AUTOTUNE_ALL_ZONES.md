@@ -395,6 +395,24 @@ tiny. The size sweep (S1 generator, S4 gate) proves this over the whole range.
    Stop in the relay phase, shows such gains as "for information, cannot be accepted" with the flag's reason,
    and says why Accept is unavailable after an abort.
 
+   **Saveable on request (atrelay, owner decision 2026-12-23: "show it, I choose to save").** A finished run
+   whose only blocking flags are RELAY_SKIPPED or RELAY_TIME, with the dwell done (DWELL_DONE) and the
+   plant soaked (NOT_SOAKED clear), is shown with its gains and a note, and Accept is offered. The engine
+   rule is `autotune_az_flags_save_on_request()`; Accept and the persist step use
+   `autotune_az_flags_accept_ok()`, which allows the same flags. The server checks again, so a page that
+   offers the control wrongly gets a 409. `AUTOTUNE_AZ_ACCEPT_BLOCK_FLAGS` is unchanged, so the saved
+   result layout and its fingerprint are unchanged. Nothing is ever applied by itself: the operator
+   presses Accept or Discard. The status field `az_save_on_request` is true exactly when the result is in
+   this class. The result is persisted like any other, so it survives a reboot and the field stays true
+   after a restore. An old stored result loads as before. Any other blocker set with these two flags
+   (RELAY_BLOCKED, SHORT, LIMIT, WINDOW, T_TEST_BUDGET, PINNED_LOW and the dwell and reach stops) still
+   blocks, and so does a result with no dwell or an unsoaked plant. The per-zone refusals still apply, so a
+   zone whose own result is refused is not written. What saving writes is what any accepted result writes:
+   the model K, tau and L per zone (L is `ff_l_s` when finite, else `l_s`), the gains, and the loss model
+   only when the run had two points. The note says the relay step did not run (most often because the
+   run ran out of time), that the values come from the hold alone and were not cross-checked, and that the
+   operator may save or discard and run again at a lower test temperature.
+
 **Run time, big kiln (1300 C max, T_test 1105 C, T_cp 834 C):**
 
 | Step | Time |

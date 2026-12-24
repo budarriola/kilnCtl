@@ -270,7 +270,7 @@ assert(/azStartWarn = azStartWarning\(t\); window\.kcRunStarted\(azStartWarn/.te
   assert(az.FLAGGED.every(function (n) { return typeof az.FLAGTEXT[n] === 'string' && az.FLAGTEXT[n].length > 10; }), 'atpage: every blocking flag has its own sentence');
 }
 { // atrelay (owner 2026-12-23): a result whose only blocking flags are relay_skipped / relay_time (dwell done, soaked, server says az_save_on_request) is saveable on request
-  const NOTE = 'The run ran out of time before the relay step, so these values come from the hold at the test temperature alone. They are usually close, but they were not cross-checked. You can save them, or discard them and run again at a lower test temperature.';
+  const NOTE = 'The relay step did not run (most often because the run ran out of time), so these values come from the hold at the test temperature alone. They are usually close, but they were not cross-checked. You can save them, or discard them and run again at a lower test temperature.';
   const res = [{ zone: 0, kind: 'skipped', kp: 5, ti_s: 100, flag_names: [] }, { zone: 2, kind: 'quick', kp: 4, ti_s: 90, flag_names: [] }];
   const mk = function (names, over) { return az.parse(Object.assign({}, st, { az_flags: 1, az_save_on_request: true, az_flag_names: names, az_result: res }, over || {})); };
   const ok1 = mk(['dwell_done', 'relay_skipped']), ok2 = mk(['dwell_done', 'relay_skipped', 'relay_time']);
@@ -280,11 +280,11 @@ assert(/azStartWarn = azStartWarning\(t\); window\.kcRunStarted\(azStartWarn/.te
   assert(az.nar(ok1, { kind: 'skipped', flagNames: [] }) === '', 'atrelay: no "cannot be accepted" reason beside the gains');
   assert(!/relay_skipped|relay_time|skipped|flag/i.test(NOTE), 'atrelay: no flag names in the note');
   const norm = az.parse(Object.assign({}, st, { az_flags: 0, az_save_on_request: false, az_flag_names: ['dwell_done', 'relay_done'], az_result: res }));
-  assert(!az.sor(norm) && az.flagLine(norm).indexOf('run ran out of time') < 0 && az.accEn(norm, false, false) === true, 'atrelay: an accepted result shows no note and still saves');
+  assert(!az.sor(norm) && az.flagLine(norm).indexOf('The relay step did not run') < 0 && az.accEn(norm, false, false) === true, 'atrelay: an accepted result shows no note and still saves');
   const blk = [['dwell_done', 'relay_skipped', 'relay_limit'], ['dwell_done', 'relay_skipped', 'relay_window'], ['dwell_done', 'relay_skipped', 't_test_budget'], ['dwell_done', 'relay_skipped', 'reach_stop'], ['relay_skipped'], ['dwell_done', 'relay_skipped', 'not_soaked'], ['dwell_done', 'relay_skipped', 'pinned_low']];
   blk.forEach(function (n) {
     const q = mk(n);
-    assert(!az.sor(q) && az.flagLine(q).indexOf('run ran out of time') < 0 && az.accEn(q, false, false) === false, 'atrelay: ' + n.join('+') + ' stays blocked, no note, no save control');
+    assert(!az.sor(q) && az.flagLine(q).indexOf('The relay step did not run') < 0 && az.accEn(q, false, false) === false, 'atrelay: ' + n.join('+') + ' stays blocked, no note, no save control');
   });
   const noSrv = mk(['dwell_done', 'relay_skipped'], { az_save_on_request: false });
   assert(!az.sor(noSrv) && az.accEn(noSrv, false, false) === false, 'atrelay: without the server field the page does not offer save');

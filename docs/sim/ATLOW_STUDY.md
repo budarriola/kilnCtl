@@ -310,3 +310,31 @@ Review fix items:
 
 ### Not run
 The real kiln; the planned lowering through the real executor (the sim's fake executor honours the hold-now at the planned setpoint); a trigger on the scaled estimate instead of the origin estimate; the `main_page.html` note text.
+
+## 12. Package atrelay, 2026-12-23: results with the relay skipped are saveable on request
+Owner decision 2026-12-23: show the result when time runs out before the relay step, the owner chooses to save. Built: a result whose only blockers are RELAY_SKIPPED or RELAY_TIME, with the dwell done and soaked, is offered with Accept and Discard and a note, never saved by itself (see AUTOTUNE_ALL_ZONES.md, "Saveable on request"). Measured on the committed athigh grids with `data/athigh/atrelay_measure.py` (output `data/athigh/atrelay_measure_out.txt`); the main grid uses the atswing rows (c7 grid) in place of the old rows, and 1290 C rows are left out.
+
+The earlier "34 of 108 blocked" figure was measured before package atswing. On current dev 31 of 108 are blocked.
+
+| grid | rows | accepted today | saveable on request | still blocked |
+|---|---|---|---|---|
+| main (x1) | 108 | 77 | 7 | 24 |
+| x2 and x3 | 48 | 1 | 1 | 46 |
+
+Still blocked on the main grid: 5 checkpoint stops, 4 reach stops, 8 reach stops with a budget-lowered test, 1 relay limit, 3 relay skipped with no gains and not soaked, 3 relay skipped plus relay time plus budget-lowered test. If a budget-lowered test were not a blocker, 3 more main-grid rows would be saveable and none on x2 and x3.
+
+Firing error of the 7 saveable main-grid rows (C, one value per zone, with a 10 min hold, cone 6 then cone 10):
+
+| plant, capacity, Top power, stated C | flags | cone 6 | cone 10 |
+|---|---|---|---|
+| slow, 33000, 0.7, 910 | skipped, time | +2.94 / +2.89 / +0.90 | -0.46 / -0.46 / -1.69 |
+| nominal, 33000, 0.7, 1000 | skipped, time | +0.22 / +0.11 / -0.63 | +1.10 / +0.85 / -0.61 |
+| fast, 33000, 0.7, 1000 | skipped, time | +0.15 / +0.03 / +0.09 | +0.30 / +0.01 / -0.02 |
+| nominal, 33000, stock, 1100 | skipped | -0.04 / +0.10 / +0.01 | -0.08 / +0.20 / +0.17 |
+| fast, 33000, 1.0, 1100 | skipped, time | -0.01 / +0.05 / -0.04 | +0.02 / +0.14 / +0.13 |
+| nominal, 22000, 1.0, 1250 | skipped, time | -0.01 / -0.03 / -0.04 | -0.07 / -0.03 / -0.04 |
+| nominal, 22000, 0.7, 1250 | skipped | +0.09 / +0.16 / +0.04 | +0.10 / +0.16 / -0.39 |
+
+Within 0.35 C: cone 6 on 5 of 7, cone 10 on 4 of 7. Two rows fire outside at cone 6 (the slow row and the nominal 1000 C row), which is why the operator chooses. The one saveable row on the x2 and x3 grid (nominal, capacity 44000, stock, 910) fires -0.21 / +0.44 / +0.39 at cone 6 and is outside at cone 10.
+
+Checks run: see the package report; the C negative test caught all 7 mutations (request list emptied, other-blocker check removed, soaked check removed, dwell-done check removed, server re-check removed, persist on the old rule, status field forced false).

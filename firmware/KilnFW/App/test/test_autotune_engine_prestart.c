@@ -13914,6 +13914,37 @@ static void test_e5_accept_wrapper(void)
             s_e5_commit_calls = 0;
             TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_DONE && (s_at.az_flags & AUTOTUNE_AZ_FLAG_RELAY_SKIPPED) && autotune_engine_accept_allzones(&r) && r.status == AZ_ACC_OK && s_e5_commit_calls == 1,
                        "atrelay: the restored saveable-on-request result is saved on request");
+            { /* reboot path: the status the page reads (az_flags of the snapshot, what az_save_on_request is computed from) still says saveable after a restore */
+                e5_make_done();
+                s_at.az_flags = base | AUTOTUNE_AZ_FLAG_RELAY_SKIPPED | AUTOTUNE_AZ_FLAG_RELAY_TIME;
+                az_persist_save_done();
+                azp_reboot();
+                azp_restore();
+                autotune_engine_status_t st;
+                autotune_engine_get_status(&st);
+                TEST_CHECK(st.state == AUTOTUNE_ENGINE_DONE && autotune_az_flags_save_on_request(st.az_flags), "atrelay: after a restore the status still says az_save_on_request");
+                /* an old blob (written before atrelay: flags without the new meaning, same layout and version) loads and behaves as before */
+                e5_make_done();
+                s_at.az_flags = base | AUTOTUNE_AZ_FLAG_RELAY_DONE;
+                az_persist_save_done();
+                azp_reboot();
+                azp_restore();
+                autotune_engine_get_status(&st);
+                s_e5_commit_calls = 0;
+                TEST_CHECK(st.state == AUTOTUNE_ENGINE_DONE && !autotune_az_flags_save_on_request(st.az_flags) && autotune_engine_accept_allzones(&r) && r.status == AZ_ACC_OK && s_e5_commit_calls == 1,
+                           "atrelay: an old accepted blob restores as before: not a request result, Accept works");
+                e5_make_done();
+                s_at.az_flags = base | AUTOTUNE_AZ_FLAG_RELAY_DONE;
+                az_persist_save_done();
+                s_azp_file.flags = base | AUTOTUNE_AZ_FLAG_RELAY_LIMIT; /* a blob carrying an old blocker: restores, never saveable, Accept refuses */
+                az_persist_seal(&s_azp_file);
+                azp_reboot();
+                azp_restore();
+                autotune_engine_get_status(&st);
+                s_e5_commit_calls = 0;
+                TEST_CHECK(st.state == AUTOTUNE_ENGINE_DONE && !autotune_az_flags_save_on_request(st.az_flags) && !autotune_engine_accept_allzones(&r) && r.status == AZ_ACC_NOT_ACCEPTABLE && s_e5_commit_calls == 0,
+                           "atrelay: an old blob with a blocker restores as before: blocked, Accept refuses");
+            }
             e5_make_done();
             s_at.az_flags = base | AUTOTUNE_AZ_FLAG_RELAY_SKIPPED | AUTOTUNE_AZ_FLAG_RELAY_LIMIT;
             s_azp_writes = 0;
