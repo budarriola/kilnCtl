@@ -478,7 +478,7 @@ void run_test_heater_output(void)
         TEST_CHECK(r == true && s.on_ms_this_window == 60000, "finite over-range duty still clamps to a full window");
     }
 
-    /* Max allowed window (ZONE_HEATER_WINDOW_MS_MAX = 600000): delivered on-time must track duty,
+    /* Max allowed window (ZONE_HEATER_WINDOW_MS_LOAD_MAX = 600000, the largest a stored config can hold): delivered on-time must track duty,
      * unphased and phased (the executor's multi-zone stagger). Phased: the first truncated window
      * is OFF by design, so count only after one full window has passed. */
     {

@@ -192,6 +192,15 @@ var PASSTHROUGH = [
   ['k', 'model_k_dc', false], ['tau', 'model_tau_s', false], ['deadtime', 'model_dead_time_s', false],
 ];
 
+/* HWINDOW-G3: re-post a stored window above 60 s clamped (min on/off to 1/3), as the kiln uses it. */
+function passthroughClamped(z, p, v) {
+  if ((z.heater_window_ms || 0) > 60000) {
+    if (p[0] === 'window') v = 60000;
+    else if ((p[0] === 'minon' || p[0] === 'minoff') && v > 20000) v = 20000;
+  }
+  return v;
+}
+
 // esc() used to be a local copy of this escape (missing the single-quote
 // replacement app.js's kcEscapeHtml has always had -- see
 // docs/audits/web_code_duplication_drift_2026-09-18.md section 2.4). app.js
@@ -404,11 +413,7 @@ document.getElementById('save').addEventListener('click', function () {
     PASSTHROUGH.forEach(function (p) {
       var v = z[p[1]];
       if (v === undefined || v === null) v = p[2] ? '' : 0;
-      /* HWINDOW-G3: re-post a stored window above 60 s clamped (min on/off to 1/3), as the kiln uses it. */
-      if ((z.heater_window_ms || 0) > 60000) {
-        if (p[0] === 'window') v = 60000;
-        else if ((p[0] === 'minon' || p[0] === 'minoff') && v > 20000) v = 20000;
-      }
+      v = passthroughClamped(z, p, v);
       params.push('z' + i + '_' + p[0] + '=' + encodeURIComponent(v));
     });
     var profileSel = div.querySelector('.tprofile');

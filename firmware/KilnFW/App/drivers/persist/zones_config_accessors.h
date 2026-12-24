@@ -426,7 +426,10 @@ static inline float zone_required_window_ms(float min_on_ms)
  * and the host sim stub calls it too). A stored window above the use limit (older config, load limit 600 s)
  * is used as 60 s. The rule window >= 3 x max(min_on, floor) must keep holding, so when the clamp fires
  * min_on and min_off are cut to window/3 (20 s at 60 s, never below the 10 s floor: a pulse of one third of
- * the window always renders, so the zone can still heat at every duty). 0 = not configured stays 0 (the
+ * the window renders, but heater_output.c drops a pulse shorter than min on: at 60 s / 20 s a duty below
+ * one third does not fire in that window; a kiln stored at 180 s / 30 s goes from a smallest firing duty of
+ * 0.167 to 0.333; a stored min on above 20 s, for example one chosen to protect a contactor, becomes 20 s).
+ * 0 = not configured stays 0 (the
  * caller substitutes the 60 s default). Nothing changes when the window is at or below the use limit. */
 static inline void zone_heater_cfg_clamp_for_use(float *window_ms, float *min_on_ms, float *min_off_ms)
 {

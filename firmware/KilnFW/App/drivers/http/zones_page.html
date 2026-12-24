@@ -1272,7 +1272,7 @@ function heaterWindowView(z, maxMs) {
   var note = '';
   if (maxMs > 0 && w > maxMs) {
     note = 'Stored value ' + Math.round(w / 1000) + ' s is above the limit; the kiln uses ' +
-      Math.round(maxMs / 1000) + ' s. Save to keep ' + Math.round(maxMs / 1000) + ' s.';
+      Math.round(maxMs / 1000) + ' s, and minimum on and off times are limited to ' + Math.round(maxMs / 3000) + ' s. Save to keep ' + Math.round(maxMs / 1000) + ' s.';
     w = maxMs;
     if (on > maxMs / 3) on = maxMs / 3;
     if (off > maxMs / 3) off = maxMs / 3;
@@ -1739,12 +1739,12 @@ function zoneBlock(z, i, relayCount, thermoCount) {
     infoDetailsHtml('relayTiming', 'relay timing') +
     '</label>' +
     '<div class="row2">' +
-      '<div><label>Window (30000 to 60000, &ge; 3x min on)</label><input type="number" step="1000" min="30000" max="60000" class="window" value="' + hwv.w + '"></div>' +
+      '<div><label>Window (ms, 30000 to 60000, &ge; 3x min on)</label><input type="number" step="1000" min="30000" max="60000" class="window" value="' + hwv.w + '"></div>' +
       '<div><label>Min on (&ge; 10000)</label><input type="number" step="1000" min="10000" class="minon" value="' + hwv.on + '"></div>' +
       '<div><label>Min off</label><input type="number" step="100" class="minoff" value="' + hwv.off + '"></div>' +
     '</div>' +
     '<p class="hint windowClampNote"' + (hwv.note ? '' : ' hidden') + '>' + hwv.note + '</p>' +
-    '<p class="hint">Heater window must be between 30 and 60 seconds (0 = firmware default, 60 s).</p>' +
+    '<p class="hint">Heater window must be between 30000 and 60000 ms (30 to 60 seconds); 0 = firmware default, 60000 ms (60 s).</p>' +
     '</div>' +
     '</details>' +
     '<details class="groupFrame" data-group="guards"><summary class="groupFrameTitle">Guards (the 8 thresholds + cross-zone)</summary>' +

@@ -175,6 +175,21 @@ class BuildPostBodyTest(unittest.TestCase):
         body = zh.build_post_body(current, {"name": "p", "zones": []})
         self.assertNotIn("heater_window_ms_max", body)
 
+    def test_stored_long_window_is_resent_clamped(self):
+        """HWINDOW-G3 L5: a stored 180 s window re-posts as 60 s, min on/off at a third (20 s); a 60 s window and
+        its own min values are untouched; a preset that sets the window itself is not silently clamped."""
+        current = _sample_get_response()
+        z = current["zones"][0]
+        z["heater_window_ms"], z["heater_min_on_ms"], z["heater_min_off_ms"] = 180000, 30000, 45000
+        f = _decode_body(zh.build_post_body(current, {"name": "p", "zones": []}))
+        self.assertEqual(tuple(float(f[k]) for k in ("z0_window", "z0_minon", "z0_minoff")), (60000.0, 20000.0, 20000.0))
+        z["heater_window_ms"], z["heater_min_on_ms"], z["heater_min_off_ms"] = 60000, 15000, 12000
+        f = _decode_body(zh.build_post_body(current, {"name": "p", "zones": []}))
+        self.assertEqual(tuple(float(f[k]) for k in ("z0_window", "z0_minon", "z0_minoff")), (60000.0, 15000.0, 12000.0))
+        z["heater_window_ms"] = 180000
+        f = _decode_body(zh.build_post_body(current, {"name": "p", "zones": [{"index": 0, "heater_window_ms": 90000}]}))
+        self.assertEqual(float(f["z0_window"]), 90000.0)
+
     def test_echoes_every_current_field_when_preset_overrides_nothing(self):
         current = _sample_get_response()
         preset = {"name": "empty", "zones": []}

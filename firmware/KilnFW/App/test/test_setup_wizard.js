@@ -463,6 +463,14 @@ const noopFetch = makeFetch(() => ({ ok: true, status: 200, body: { items: [] } 
   assert(ctx.SHEATH_TAU_MIN_S === 0 && ctx.SHEATH_TAU_MAX_S === 600 && ctx.SHEATH_TAU_TUBED_DEFAULT_S === 60,
     'step3: sheath tau bounds/default');
   const base = { name: 'Z', cal_offset_c: 0 };
+  // HWINDOW-G3: executed clamp of a stored long heater window (not a source regex).
+  const hq = (w, on, off) => ctx.zoneToPostParams({ heater_window_ms: w, heater_min_on_ms: on, heater_min_off_ms: off }, 0).join('&');
+  const hl = hq(180000, 30000, 45000);
+  assert(/z0_window=60000(&|$)/.test(hl) && /z0_minon=20000(&|$)/.test(hl) && /z0_minoff=20000(&|$)/.test(hl),
+    'zoneToPostParams: stored 180000/30000/45000 re-posts as 60000/20000/20000');
+  const hk = hq(60000, 15000, 12000);
+  assert(/z0_window=60000(&|$)/.test(hk) && /z0_minon=15000(&|$)/.test(hk) && /z0_minoff=12000(&|$)/.test(hk),
+    'zoneToPostParams: a 60000 window keeps its own min on/off');
   const q0 = ctx.zoneToPostParams(base, 0).join('&');
   assert(q0.indexOf('sheath_tau') < 0, 'zoneToPostParams: absent tau is omitted (preserved), never replayed as 0');
   const q1 = ctx.zoneToPostParams(Object.assign({}, base, { tc_sheath_tau_s: 180 }), 0).join('&');

@@ -1283,6 +1283,19 @@ def build_post_body(current: dict, preset: dict) -> str:
                         "-- refusing to silently drop it from the POST (see this module's "
                         "docstring and the cross_zone_max_delta_c incident noted on "
                         "_PRESET_ZONE_OVERRIDE_FIELDS)")
+        # HWINDOW-G3: a stored window above the served use limit would be refused on re-post. When the window
+        # came from GET (the preset did not set it) re-send it clamped, min on/off to a third of the limit,
+        # the same rule as zones_config_get_heater_cfg().
+        limit = current.get("heater_window_ms_max")
+        if (isinstance(limit, (int, float)) and not isinstance(limit, bool) and limit > 0
+                and not (override and "heater_window_ms" in override)):
+            w = merged.get("heater_window_ms")
+            if isinstance(w, (int, float)) and not isinstance(w, bool) and w > limit:
+                merged["heater_window_ms"] = int(limit)
+                for k in ("heater_min_on_ms", "heater_min_off_ms"):
+                    v = merged.get(k)
+                    if isinstance(v, (int, float)) and not isinstance(v, bool) and v > limit / 3:
+                        merged[k] = int(limit // 3)
         fields.update(_encode_zone(idx, merged))
         merged_masks.append((idx, merged.get("relay_mask")))
 

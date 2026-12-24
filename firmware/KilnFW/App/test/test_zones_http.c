@@ -8785,7 +8785,7 @@ static void test_zones_get_handler_max_width_response_fits_json_cap(void)
         z->control_mode = 255;
         z->max_temp_c = -1.23456793e-5f;
         z->min_temp_c = -1.23456793e-5f;
-        z->heater_window_ms = ZONE_HEATER_WINDOW_MS_USE_MAX;
+        z->heater_window_ms = ZONE_HEATER_WINDOW_MS_LOAD_MAX; /* a stored window can be 600000 */
         z->heater_min_on_ms = ZONE_HEATER_MIN_ON_OFF_MS_MAX;
         z->heater_min_off_ms = ZONE_HEATER_MIN_ON_OFF_MS_MAX;
         z->guard_wrong_dir_window_s = ZONE_GUARD_TIME_S_MAX;
@@ -17337,6 +17337,23 @@ static void test_hwindow_use_limit(void)
     TEST_CHECK(reason && strstr(reason, "between 30 and 60 seconds") != NULL, "the refusal says 30 to 60 seconds");
     TEST_CHECK(!post_body_with_window("180000", "0", &reason), "POST window 180000 refused");
     TEST_CHECK(!post_body_with_window("600000", "0", &reason), "POST window 600000 refused");
+
+    /* A missing or non-numeric field keeps its own message; the range message is only for out-of-range. */
+    TEST_CHECK(!post_body_with_window("abc", "0", &reason), "POST window abc refused");
+    TEST_CHECK(reason && strstr(reason, "missing or not a number") != NULL && strstr(reason, "between 30") == NULL,
+               "a non-numeric window says missing or not a number, not the range");
+    {
+        const char *body_nowin =
+            "z0_name=Top&z0_tctype=2&z0_relay_mask=1&z0_thermo_mask=1&"
+            "z0_cal=0&z0_kp=1&z0_ki=0&z0_kd=0&z0_ramp=100&z0_sanity=0&z0_mode=0&"
+            "z0_maxtemp=1300&z0_mintemp=-20&z0_minon=0&z0_minoff=2000&z0_timingprofile=0";
+        zone_cfg_t cur = make_stored_zone();
+        zone_cfg_t o;
+        memset(&o, 0, sizeof(o));
+        const char *why = "unset";
+        TEST_CHECK(!zones_http_parse_zone_fields(body_nowin, 0, 1, 4, 1, &cur, &o, &why), "POST without z0_window refused");
+        TEST_CHECK(why && strstr(why, "missing or not a number") != NULL, "a missing window says so, not the range");
+    }
 
     /* Setter door (any non-HTTP writer). */
     zones_cfg_t saved = s_zones.cfg;

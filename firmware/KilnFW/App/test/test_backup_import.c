@@ -1240,6 +1240,8 @@ bool zones_config_get_heater_cfg(uint8_t zone_index, float *out_window_ms, float
     *out_window_ms = s_writes[zone_index].heater_window_ms;
     *out_min_on_ms = s_writes[zone_index].heater_min_on_ms;
     *out_min_off_ms = s_writes[zone_index].heater_min_off_ms;
+    /* The real getter clamps at use (HWINDOW-G3); this stub runs the same inline helper. */
+    zone_heater_cfg_clamp_for_use(out_window_ms, out_min_on_ms, out_min_off_ms);
     return true;
 }
 
@@ -5847,6 +5849,19 @@ static esp_err_t run_export(void)
     return backup_export_get_handler(&req);
 }
 
+/* HWINDOW-G3 L1: the export reads the clamped getter, so a stored 180 s / 30 s / 45 s heater config is exported
+ * as the values the kiln uses (60000 / 20000 / 20000). Ruled intentional: the backup carries the values in use. */
+static void test_export_heater_cfg_is_the_clamped_value(void)
+{
+    TEST_SECTION("backup_export_get_handler -- HWINDOW-G3: a stored 180000/30000/45000 heater config exports clamped");
+    reset_stub_state();
+    TEST_CHECK(zones_config_set_heater_cfg_no_save(1, 180000.0f, 30000.0f, 45000.0f), "seed stored 180000/30000/45000");
+    TEST_CHECK(run_export() == ESP_OK, "export ok");
+    TEST_CHECK(s_export_body != NULL &&
+                   strstr(s_export_body, "\"heater_window_ms\":60000,\"heater_min_on_ms\":20000,\"heater_min_off_ms\":20000") != NULL,
+               "export carries the clamped 60000/20000/20000, not the stored values");
+}
+
 static void test_export_emits_expected_keys_and_values_for_a_known_config(void)
 {
     TEST_SECTION("backup_export_get_handler -- emits the expected top-level shape, a known profile, "
@@ -9996,6 +10011,7 @@ void run_test_backup_import(void)
     test_backup_import_success_tracks_pico_ceiling_down_to_new_max();
     test_backup_import_rollback_tracks_pico_ceiling_back_to_restored_max();
 
+    test_export_heater_cfg_is_the_clamped_value();
     test_export_emits_expected_keys_and_values_for_a_known_config();
     test_export_import_roundtrips_relay_io_segments_and_onoff_rules();
     test_export_import_roundtrips_profile_trims();
