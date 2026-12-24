@@ -234,3 +234,79 @@ The real kiln and any hardware. The engine's own heat-up through the real execut
 
 ## 10. Reproduce
 Build `sim_tube_study` as in ATHIGH section 6 (for the prototype: apply `atlow_dwell_budget.patch.txt` in a scratch worktree first). `python atlow_run.py <exe> <out> <csv> --grid q1|list|main|real --firing` (`ATLOW_ENV="K=V,K=V"` passes extra environment, `ATLOW_JOBS="v:ct:top:T;..."` for `--grid list`); `python atlow_rules.py athigh_main.csv athigh_real.csv` (Q2); `python atlow_q3.py <raw dirs>` then `atlow_q3_tables.py` and `atlow_q3_behaviour.py main.csv real.csv q3_raw.csv` (Q3); `python atlow_q4_tables.py name=csv ...` (Q4). Data: `atlow_q1.csv` (36 rows), `atlow_q3_raw.csv` (182), `atlow_q4.csv` (192: 8 settings x 24), `atlow_q4_main.csv` (378: 3 settings x 126), `atlow_dwell_budget.patch.txt`.
+
+## 11. atplan (2026-12-23): planned lowering and dwell floor, measured, not landed
+Status: the firmware change was built, host-simulated and reviewed, and it is NOT landed. It is parked for two owner rulings (below). Dev carries only these measurements and the change as a patch text file, `docs/sim/data/athigh/atplan_unlanded.patch.txt` (made with `git format-patch` from the package's firmware and test commit). Built on 9cf4ea43f (atpage on top of ATHIGH). Data: `docs/sim/data/athigh/atplan_*` (`atplan_before_main.csv`, `atplan_after_main.csv`, the same for `real`, margin variants `atplan_margin0_main.csv` and `atplan_margin1h_main.csv`, driver `atplan_run.py`, tables `atplan_tables.py`). Same sim and switches as the study (`sim_tube_study ownerreal`, `--firing`, `KILN_TUBE_CT=1 KILN_ATHIGH_RELIEF=1`); "before" is a rerun of the base commit, which includes atpage's start refusal, so the 18 rows stated at 1290 C are refused in both (61 accepted, not the study's 63).
+
+### Why it is parked
+- Part A (planned lowering at the checkpoint) conflicts with the owner decision of 2026-12-14: a lowered test level is found by measurement while climbing, not predicted at the checkpoint. A predicts the lowered level from a first-leg-scaled time estimate. It only acts where dev stops with no result at all, and the climb detector still lowers by measurement below the planned level, but this is an exception that needs an owner ruling. Measured gain: accepted rows 61 to 63 of 126 (two rows). The study's splice had predicted 63 to 85.
+- The plant of those two rows (slow variant, mass 33000, x1.5, Top stock) over-fires with any gains: cone 6 +0.30 / +1.33 / +0.28, cone 10 +1.59 / +2.13 / -0.06, identical to its 910 C control. The new results therefore add no over-fire risk beyond today's default run, but they are outside 0.35 cone anyway.
+- Part B (dwell floor of 45 min, reach stop moved from cap minus 90 min to cap minus 45 min) cannot produce a stored result under today's accept rules. A shortened dwell ends at or after about cap minus 15 min, which leaves less than the 45 min the relay phase needs, so RELAY_TIME or RELAY_SKIPPED is always set, and both block storage.
+- Of the 25 rows B changes across both grids: 15 just stop 45 min later with no dwell; 6 are NOT_SOAKED and refused; 4 give displayable but unstorable gains (nominal x1.5 stock 1200 and fast x1.5 stock 1250 fire within 0.14 cone but also carry T_TEST_BUDGET; slow x2 stock 1000 fires +1.80 cone 6 and +2.68 cone 10; nominal x2 stock 1100 fires +0.68 at cone 10). Cost: 0.75 to 1.5 h more heating; one row's peak rose from 984 to 1026 C; no new guard trips.
+- B waits for the owner's decision on whether results whose relay phase was skipped for time may be stored.
+- atplan changes nothing on a kiln 2 to 3 times slower: 55 of 56 rows still end with no stored result; the one stored result (slow x2, 910 C) over-fires +1.76 cone 6.
+
+Owner rulings needed:
+1. May the checkpoint plan a lower test level when the run would otherwise stop with nothing? (exception to the 2026-12-14 decision)
+2. May results be stored when the relay phase was skipped for time? (needed before the dwell floor is worth landing)
+
+### What the change did
+- A. At the checkpoint, when the run estimate (the unchanged origin rule) is over 16 h and there is no headroom finding (CP_HEADROOM not set, estimate finite), `az_ws_checkpoint_replan` finds the highest level up to the stated one whose first-leg-scaled estimate (the study's candidate 2: elapsed time at the checkpoint plus the model's climb, settle, dwell and relay from the checkpoint, scaled by measured over modelled first leg) fits 16 h minus 0.5 h. The run goes on aiming at it (`w->t_test_c` is the level; the executor's ramp still aims at the stated one and the engine ends the climb with the hold-now when the setpoint reaches the planned level), with full settle and dwell. If the scaled estimate says the stated level fits, the run simply goes on at the stated level (dev stopped there). The later E3v budget hold stays the backstop.
+- Margin 0.5 h. The first-leg-scaled estimate is short by 0.7 h on average (median 1.0 h, worst 3.5 h, over 103 runs). Measured on the 5 main-grid checkpoint stops: margin 0 planned 4 (3 accepted, 1 finished but blocked by RELAY_TIME at 15.7 h); 0.5 h planned 2 (both accepted, 13.8 h and 13.5 h); 1 h planned 1. No planned run in any setting ran over the cap.
+- Usable level: not below the kiln's default test temperature (910 C on a 1300 C kiln, `autotune_az_default_t_test_c`) and not within 50 C of the checkpoint temperature. Evidence, the loss model's worst hold-duty error against the plant over every study row with a dwell, by taken level: under 900 C median 0.32 (n = 8, worst 0.66); 900 to 920 C 0.15 (n = 63); 960 to 1100 C 0.13; over 1100 C 0.04. When no level fits the run stops as today with CP_STOP and CP_ESTIMATE.
+- Flag: new bit `AUTOTUNE_AZ_FLAG_T_TEST_PLANNED` 0x4000000, not in `AUTOTUNE_AZ_ACCEPT_BLOCK_FLAGS`. Correction to the first write-up: the az flags are not status only. `flags` is stored in `at_az_res.bin` (`drivers/persist/autotune_az_persist.h`); the new bit would ride in the same uint32 with no layout change. Correction on the page: `main_page.html` uses `az_flag_names` only to filter, so a non-blocking flag shows nothing; a sentence would have to be added in `rcAzNotes`.
+- B. Dwell floor: at dwell entry, when the full 90 min no longer ends before cap minus 10 min, the dwell minimum is what is left up to that point, never under 45 min (270 samples). `az_guard_budget_out` (the reach stop) moved from cap minus 90 min to cap minus 45 min. Two new PSRAM workspace fields (`t_plan_c`, `dwell_short_n`); no persisted layout.
+
+### Before and after
+Main grid (126 rows):
+
+| class | before | after |
+|---|---|---|
+| A accepted at the stated level | 55 | 55 |
+| L accepted, taken lower | 6 | 8 |
+| B finished, blocked by a flag | 25 | 25 |
+| S checkpoint stop (no result) | 5 | 3 |
+| N not done | 17 | 17 |
+| R refused at the start | 18 | 18 |
+| accepted total | 61 | 63 |
+
+Rows whose outcome class changed: 2, from S to L. The 55 rows accepted at the stated level on dev are identical after (class, taken level, flags, end time, gains). No run over 16 h before or after. Guard trips in the autotune are unchanged (the same 2 rows). Largest worsening of any accepted row against its 910 C control: +0.21 cone (a row accepted on dev too); no row over 0.25.
+
+The two changed rows (slow plant, mass 33000, stock Top), with the stated 910 control and the directly stated lowered levels for comparison:
+
+| run | taken | end h | Kp (3 zones) | Ti s | result |
+|---|---|---|---|---|---|
+| stated 910 (control) | 910 | 11.35 | .0257 / .0264 / .0308 | 280 | stored |
+| stated 1053 directly | 1053 | 13.65 | .0261 / .0267 / .0311 | 262 | stored |
+| stated 1220, planned to 1053 | 1053 | 13.77 | .0245 / .0248 / .0288 | 300 | stored |
+| stated 1033 directly | none | 16.0 | none | | NOT_SOAKED, RELAY_SKIPPED, no stored result |
+| stated 1250, planned to 1033 | 1033 | 13.47 | .0295 / .0298 / .0347 | 242 | stored |
+
+Cones are identical to two decimals under every gain set above.
+
+x2/x3 grid (56 rows): 1 accepted before and after; 22 finished but blocked; 25 checkpoint stops; 8 refused at the start. Nothing changed class.
+
+Why +2 and not the splice's +22: (1) the real trigger is the existing stop (origin estimate over 16 h), which fires on only 5 of the 126 main rows; the splice planned a lowering on every row without a result, including the 17 relay-swing failures and the 25 budget, reach and relay-blocked finishes; (2) the splice took the outcome of a lower stated run, with a lower and earlier checkpoint; the real run keeps its high checkpoint (75 % of the stated level) and cannot plan under checkpoint plus 50 C; (3) 3 of the 5 stops have their checkpoint at 10 h or later, where no level fits under the margin. On x2/x3 all 25 stops have the checkpoint at 10 to 14 h and even 910 C does not fit.
+
+Rows changed by B on the main grid: 12 (the earlier count of 14 included the 2 rows changed by A). The split of all 25 rows across both grids is in the list above.
+
+### Pinned sims, as built (not landed)
+These were run on the unlanded package, not on dev.
+- `test_autotune_engine_prestart` and `sim_at_m1` passed with edited expectations for the seed with the 94 C/h estimate-only case and the weak-top x0.62 row. `sim_at_e3q` passed only after adding `k_shift` entries for `size_6h_3z`; the review found that wrong (see below).
+- Negtest on the prestart tier: 15 of 15 CAUGHT. The review found 3 further surviving mutations (listed below).
+- Target build was OK in the package worktree. Not re-run for this docs commit.
+
+### If this is taken up again
+Review fix items:
+- e3q: leave T_TEST_PLANNED runs out of `det_out` and `false_trigger` instead of adding `k_shift` entries for `size_6h_3z`.
+- Page sentence order, merged into atpage2's `azStatedCause`: reach stop or no dwell first, then budget, then climb detector, then planned alone.
+- Publish the planned level to the status during the climb.
+- Stale "90 min" texts: the reach-stop message in `autotune_engine_allzones.c`, comments in `autotune_engine_allzones_guard.c` and `autotune_engine_internal.h`, and `sim_autotune_m1.c`.
+- `docs/AUTOTUNE_ALL_ZONES.md` was not updated.
+- The dwell entry shortens about 5 min more than needed.
+- Three surviving mutations: the dwell stop-rule check reverted to 540 samples; the planned hold tolerance changed from 0.5 to 15 C; the CLIMB phase guard on the planned hold removed.
+- A cleared checkpoint stop leaves no trace when the scaled estimate says the stated level fits.
+- No sim pins "no level fits, still stops".
+
+### Not run
+The real kiln; the planned lowering through the real executor (the sim's fake executor honours the hold-now at the planned setpoint); a trigger on the scaled estimate instead of the origin estimate; the `main_page.html` note text.

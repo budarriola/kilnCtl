@@ -1,0 +1,517 @@
+From 33908dcc4e13051a974510682428c69648f327f9 Mon Sep 17 00:00:00 2001
+From: budarriola <budarriola@gmail.com>
+Date: Wed, 23 Dec 2026 17:26:30 -0800
+Subject: [PATCH] atplan: planned lowering at the checkpoint (T_TEST_PLANNED)
+ and the conditional 45 min dwell floor, with tests
+
+At the checkpoint, when only the run estimate is over 16 h, the test is aimed at the highest level whose first-leg-scaled estimate fits 16 h minus 0.5 h (not under the default level, not within 50 C of the checkpoint); no usable level still stops. A planned run with settle and dwell done is accepted like a climb-detector lowering. The dwell minimum shrinks to what is left (floor 45 min) only when 90 min no longer fit at dwell entry.
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+---
+ .../App/drivers/control/autotune_engine.h     |   1 +
+ .../control/autotune_engine_allzones.c        |  17 +-
+ .../control/autotune_engine_allzones_fit.c    |  54 +++++++
+ .../control/autotune_engine_allzones_guard.c  |   2 +-
+ .../control/autotune_engine_internal.h        |  13 +-
+ .../drivers/http/dashboard_autotune_http.c    |   1 +
+ .../KilnFW/App/drivers/http/zones_page.html   |   3 +-
+ firmware/KilnFW/App/test/sim_autotune_e3q.c   |   8 +-
+ firmware/KilnFW/App/test/sim_autotune_m1.c    |  10 +-
+ .../App/test/test_autotune_all_zones_ui.js    |   5 +
+ .../App/test/test_autotune_engine_prestart.c  | 147 +++++++++++++++++-
+ 11 files changed, 247 insertions(+), 14 deletions(-)
+
+diff --git a/firmware/KilnFW/App/drivers/control/autotune_engine.h b/firmware/KilnFW/App/drivers/control/autotune_engine.h
+index 65bdb43c2..e3bdc7f3d 100644
+--- a/firmware/KilnFW/App/drivers/control/autotune_engine.h
++++ b/firmware/KilnFW/App/drivers/control/autotune_engine.h
+@@ -716,6 +716,7 @@ bool autotune_az_t_test_bounds(float *default_c, float *limit_c);
+ #define AUTOTUNE_AZ_FLAG_RELAY_SHORT    0x80000u
+ #define AUTOTUNE_AZ_FLAG_RELAY_TIME    0x400000u /* E3s: the relay was skipped up front: less than AZ_RELAY_MIN_S of the 16 h cap is left, a relay started now could not finish (Quick result) */
+ #define AUTOTUNE_AZ_FLAG_T_TEST_BUDGET 0x800000u /* E3v: the climb was still short of the nominal T_test at cap - (30 min settle + 90 min dwell): the hold was taken at the lagging zone's reading and a dwell measured there (lowered T_test, flagged, relay skipped for time) */
++#define AUTOTUNE_AZ_FLAG_T_TEST_PLANNED 0x4000000u /* atplan: at the checkpoint the run estimate (scaled by the first leg) did not fit the stated T_test in 16 h: the test was aimed at a lower level on purpose, with the full settle and dwell. A note, not a blocker: a proper test at a lower level, accepted like a climb-detector lowering */
+ #define AUTOTUNE_AZ_FLAG_TC_DISCARD   0x2000000u /* tcdrop L3: a relay cycle, gain bin or fit window was discarded because a thermocouple reading was held (dropout) */
+ #define AUTOTUNE_AZ_FLAG_PINNED_LOW   0x1000000u /* AT-FIT (c): in the settle a zone stayed above the band with its duty at 0 for 30 min (heated by its neighbours): it cannot be identified, the run ends there flagged, no dwell (not a trip) */
+ #define AUTOTUNE_AZ_FLAG_RELAY_WINDOW  0x200000u /* the relay was skipped up front: its predicted period is under 2.4 heater windows (SKIPPED, no-relay gains) */
+diff --git a/firmware/KilnFW/App/drivers/control/autotune_engine_allzones.c b/firmware/KilnFW/App/drivers/control/autotune_engine_allzones.c
+index 32df5ceba..de20968a6 100644
+--- a/firmware/KilnFW/App/drivers/control/autotune_engine_allzones.c
++++ b/firmware/KilnFW/App/drivers/control/autotune_engine_allzones.c
+@@ -1096,6 +1096,16 @@ static AZ_NOINLINE void az_enter_settle(az_ws_t *w, float t_c, bool fired)
+     az_ws_freeze_kw(w); /* k' at dwell entry is read on the last window of the ramp */
+ }
+ 
++/* atplan: at dwell entry, when the full 90 min minimum no longer fits before 10 min under the cap, the minimum is shortened to what is left, never under the 45 min floor; when it fits nothing changes. */
++static AZ_NOINLINE void az_dwell_entry(az_ws_t *w)
++{
++    const uint32_t el = at_ticks_to_s(xTaskGetTickCount() - w->start_tick), cap = (uint32_t)AUTOTUNE_AZ_RUN_CAP_S - 600u;
++    w->dwell_short_n = 0u;
++    if (el + AZ_DWELL_MIN_SAMPLES * (uint32_t)AAZ_GB_SAMPLE_S <= cap) return;
++    const uint32_t left = el < cap ? (cap - el) / (uint32_t)AAZ_GB_SAMPLE_S : 0u;
++    w->dwell_short_n = (uint16_t)(left < AZ_DWELL_FLOOR_SAMPLES ? AZ_DWELL_FLOOR_SAMPLES : left);
++}
++
+ /* After the hold-now: wait for every zone to read within the band of T_test (the dwell counts from the start of that stretch). A zone
+  * pinned at full command that cannot get there ends the run at T_test (test_stop), flagged; four hours without settling is flagged too. */
+ static AZ_NOINLINE bool az_settle_sample(az_ws_t *w)
+@@ -1103,6 +1113,7 @@ static AZ_NOINLINE bool az_settle_sample(az_ws_t *w)
+     w->settle_n++;
+     if (w->fire_pending) return true; /* a hold-now is still to be taken (refused, retried): never start the dwell at the old T_test meanwhile */
+     if (az_ws_band_step(w, w->t_test_c)) {
++        az_dwell_entry(w);
+         w->ph = AZ_P_DWELL;
+         return true;
+     }
+@@ -1144,7 +1155,7 @@ static AZ_NOINLINE void az_dwell_finish(az_ws_t *w, bool soaked, const char *why
+ static AZ_NOINLINE bool az_dwell_sample(az_ws_t *w)
+ {
+     az_ws_dwell_add(w);
+-    if (w->dwell_pending == 0u && w->dwell_n >= AZ_DWELL_MIN_SAMPLES && w->dwell_n % AZ_DWELL_CHECK_SAMPLES == 0u) {
++    if (w->dwell_pending == 0u && w->dwell_n >= az_dwell_min_n(w) && w->dwell_n % AZ_DWELL_CHECK_SAMPLES == 0u) {
+         w->dwell_pending = (uint8_t)((1u << w->nz) - 1u); /* the stop rule's fits run one zone per tick */
+     }
+     return true;
+@@ -1197,6 +1208,8 @@ static AZ_NOINLINE bool az_climb_end_check(az_ws_t *w, const profile_exec_at_sna
+     if (w->fire_pending) {
+         t_c = w->t_fire_c;
+         fired = true;
++    } else if (w->t_plan_c > 0.0f && w->ph == AZ_P_CLIMB && !sn->dwelling && sn->segment_index == w->seg_final && sn->zone[w->zi[0]].setpoint_c >= w->t_plan_c - 0.5f) {
++        t_c = w->t_plan_c; /* atplan: the setpoint reached the planned level (the executor's ramp still aims at the stated one): the same arrival as at the nominal T_test */
+     } else if ((w->ph == AZ_P_CLIMB || (w->ph == AZ_P_RAMP && w->seg_cp == AZ_SEG_NONE)) && sn->dwelling && sn->segment_index == w->seg_final) {
+         t_c = w->t_test_c; /* the ramp arrived at the nominal T_test and the open dwell began */
+     } else {
+@@ -1295,7 +1308,7 @@ static AZ_NOINLINE void az_tick_body(az_ws_t *w)
+         return;
+     }
+     if (at_ticks_to_s(xTaskGetTickCount() - w->start_tick) >= (uint32_t)AUTOTUNE_AZ_RUN_CAP_S) {
+-        if (w->ph == AZ_P_DWELL && w->dwell_n >= AZ_DWELL_MIN_SAMPLES) { /* the minimum dwell is in: end with what it measured (flagged), the fits one zone per tick */
++        if (w->ph == AZ_P_DWELL && w->dwell_n >= az_dwell_min_n(w)) { /* the minimum dwell is in: end with what it measured (flagged), the fits one zone per tick */
+             if (!w->cap_fin) {
+                 w->cap_fin = true;
+                 w->dwell_pending = (uint8_t)((1u << w->nz) - 1u);
+diff --git a/firmware/KilnFW/App/drivers/control/autotune_engine_allzones_fit.c b/firmware/KilnFW/App/drivers/control/autotune_engine_allzones_fit.c
+index 04451ecba..1cc82a47e 100644
+--- a/firmware/KilnFW/App/drivers/control/autotune_engine_allzones_fit.c
++++ b/firmware/KilnFW/App/drivers/control/autotune_engine_allzones_fit.c
+@@ -320,6 +320,59 @@ static void az_ws_checkpoint_fit(az_ws_t *w, bool converged)
+     }
+ }
+ 
++/* atplan: the first leg's model time (candle, ramp to T_cp, expected checkpoint hold): what the measured time to the checkpoint is scaled against. */
++static AZF_NOINLINE float az_ws_first_leg_model_s(const az_ws_t *w)
++{
++    float t = 0.0f, at = w->start_c;
++    if (w->seg_cand != AZ_SEG_NONE) {
++        t += (AUTOTUNE_AZ_CANDLE_TARGET_C - at) / (w->candle_rate_c_per_hr > 1.0f ? w->candle_rate_c_per_hr : 1.0f) * 3600.0f + AUTOTUNE_AZ_CANDLE_HOLD_S;
++        at = AUTOTUNE_AZ_CANDLE_TARGET_C;
++    }
++    if (w->seg_cp != AZ_SEG_NONE) t += (w->t_cp_c - at) / fminf(w->rate0_c_per_hr, AUTOTUNE_AZ_RAMP_ATTAIN_C_PER_HR) * 3600.0f + AUTOTUNE_AZ_CP_HOLD_EXPECTED_S;
++    return t;
++}
++
++/* atplan: the first-leg-scaled total run time if the test is taken at t_c (the ATLOW study's candidate 2: mean error 1.2 h, +1.6 / -3.5 h). */
++static AZF_NOINLINE float az_ws_plan_total_s(const az_ws_t *w, float t_c, float scale)
++{
++    const float rc = fminf(w->rate0_c_per_hr, AUTOTUNE_AZ_CLIMB_ATTAIN_C_PER_HR);
++    const float bulk_end = fmaxf(w->t_cp_c, t_c - AUTOTUNE_AZ_ARRIVAL_BAND_C);
++    const float climb = (bulk_end - w->t_cp_c) / rc * 3600.0f + (t_c - bulk_end) / fminf(rc, AUTOTUNE_AZ_ARRIVAL_RATE_C_PER_HR) * 3600.0f;
++    return (float)w->cp_s + scale * (climb + AUTOTUNE_AZ_SETTLE_EXPECTED_S + AUTOTUNE_AZ_DWELL_EXPECTED_S + AUTOTUNE_AZ_RELAY_EXPECTED_S);
++}
++
++float az_ws_plan_level_c(const az_ws_t *w)
++{
++    const float leg = az_ws_first_leg_model_s(w);
++    if (!(leg > 0.0f) || w->cp_s == 0u) return 0.0f;
++    const float scale = (float)w->cp_s / leg, fit = AUTOTUNE_AZ_RUN_CAP_S - AZ_PLAN_MARGIN_S;
++    float hi = w->t_test_c, lo = autotune_az_default_t_test_c(w->kiln_max_c);
++    if (!isfinite(az_ws_plan_total_s(w, hi, scale))) return 0.0f;
++    if (az_ws_plan_total_s(w, hi, scale) <= fit) return hi;
++    if (w->t_cp_c + AZ_PLAN_ABOVE_CP_C > lo) lo = w->t_cp_c + AZ_PLAN_ABOVE_CP_C;
++    if (!(lo < hi) || az_ws_plan_total_s(w, lo, scale) > fit) return 0.0f;
++    for (int i = 0; i < 12; i++) {
++        const float mid = 0.5f * (lo + hi);
++        if (az_ws_plan_total_s(w, mid, scale) <= fit) lo = mid;
++        else hi = mid;
++    }
++    return floorf(lo);
++}
++
++/* atplan: the checkpoint stopped on the run estimate alone (no headroom finding): aim the test at the highest level that fits, or keep the stop when none does. */
++static AZF_NOINLINE void az_ws_checkpoint_replan(az_ws_t *w)
++{
++    const float t = az_ws_plan_level_c(w);
++    if (!(t > 0.0f)) return;
++    w->cp_stop = false;
++    w->flags &= ~(AUTOTUNE_AZ_FLAG_CP_STOP | AUTOTUNE_AZ_FLAG_CP_ESTIMATE);
++    if (t < w->t_test_c - 0.5f) {
++        w->t_plan_c = t;
++        w->t_test_c = t;
++        w->flags |= AUTOTUNE_AZ_FLAG_T_TEST_PLANNED;
++    }
++}
++
+ static void az_ws_checkpoint_plan(az_ws_t *w, bool converged, double run_est_s)
+ {
+     aaz_cp_plan_t plan;
+@@ -344,6 +397,7 @@ static void az_ws_checkpoint_plan(az_ws_t *w, bool converged, double run_est_s)
+         if (estimate) w->flags |= AUTOTUNE_AZ_FLAG_CP_ESTIMATE;
+     }
+     if (plan.unconverged) w->flags |= AUTOTUNE_AZ_FLAG_CP_UNCONVERGED;
++    if (w->cp_stop && (w->flags & AUTOTUNE_AZ_FLAG_CP_ESTIMATE) && !(w->flags & AUTOTUNE_AZ_FLAG_CP_HEADROOM) && isfinite(run_est_s)) az_ws_checkpoint_replan(w); /* atplan: the estimate alone stopped it */
+     w->cp_done = true;
+ }
+ 
+diff --git a/firmware/KilnFW/App/drivers/control/autotune_engine_allzones_guard.c b/firmware/KilnFW/App/drivers/control/autotune_engine_allzones_guard.c
+index 4151237df..c1c876cb9 100644
+--- a/firmware/KilnFW/App/drivers/control/autotune_engine_allzones_guard.c
++++ b/firmware/KilnFW/App/drivers/control/autotune_engine_allzones_guard.c
+@@ -221,7 +221,7 @@ bool az_guard_budget_out(const az_ws_t *w, uint32_t elapsed_s)
+ {
+     const bool nocp_ramp = w->ph == AZ_P_RAMP && w->seg_cp == AZ_SEG_NONE;
+     if (w->ph != AZ_P_CLIMB && w->ph != AZ_P_SETTLE && !nocp_ramp) return false;
+-    return elapsed_s + AZ_DWELL_MIN_SAMPLES * (uint32_t)AAZ_GB_SAMPLE_S >= (uint32_t)AUTOTUNE_AZ_RUN_CAP_S;
++    return elapsed_s + AZ_DWELL_FLOOR_SAMPLES * (uint32_t)AAZ_GB_SAMPLE_S >= (uint32_t)AUTOTUNE_AZ_RUN_CAP_S; /* atplan: not even the 45 min floor of the dwell fits (the dwell is shortened at entry when 90 min do not) */
+ }
+ 
+ /* 10 min least-squares slope of zone k's reading, C per second (oldest at cw_pos), as az_ws_pinned_out_of_band reads it. NaN when it cannot be told. */
+diff --git a/firmware/KilnFW/App/drivers/control/autotune_engine_internal.h b/firmware/KilnFW/App/drivers/control/autotune_engine_internal.h
+index 10fa3078c..520eabfe7 100644
+--- a/firmware/KilnFW/App/drivers/control/autotune_engine_internal.h
++++ b/firmware/KilnFW/App/drivers/control/autotune_engine_internal.h
+@@ -1203,7 +1203,10 @@ float autotune_az_ramp_rate_c_per_hr(float max_ramp_c_per_hr);
+ #define AZ_LOW_PIN_SAMPLES 180u              /* ... for 30 min in a row (3 x the 10 min window and over any heater window, 600 s at most; a zone that is only coasting down into the band falls at the slope below) */
+ #define AZ_PIN_SLOPE_C_MIN 0.05f             /* ... and the zone's 10 min least-squares slope is at or under this (a lagging zone still rising can get there) */
+ #define AZ_HOLD_REFUSE_MAX 30u               /* consecutive hold_now refusals that abort the run */
+-#define AZ_DWELL_MIN_SAMPLES 540u            /* 90 min minimum dwell (never shortened, plan) */
++#define AZ_DWELL_MIN_SAMPLES 540u            /* 90 min minimum dwell; shortened (atplan) only when it no longer fits the 16 h cap at dwell entry, down to the floor below */
++#define AZ_DWELL_FLOOR_SAMPLES 270u          /* atplan: 45 min floor of the shortened dwell (ATLOW study: the loss model does not degrade at 45 min, 30 min buys nothing more) */
++#define AZ_PLAN_MARGIN_S 1800.0f             /* atplan: the planned level's estimate must fit the cap with this much to spare. The first-leg-scaled estimate is short by 0.7 h on average and by up to 3.5 h (103 rows, ATLOW study); 0.5 h is the study's own margin, chosen between the margins measured on the 5 main-grid checkpoint stops (0: 4 planned, 1 h: 1 planned). The alternative to a plan is the stop (no result), and a planned run that still overruns ends at the E3v budget hold, so a thin margin costs hours, not results */
++#define AZ_PLAN_ABOVE_CP_C 50.0f             /* atplan: the planned level is at least this far above the checkpoint temperature (no cooling down to it) */
+ #define AZ_DWELL_CHECK_SAMPLES 60u           /* stop rule checked every 10 min after the minimum */
+ #define AZ_DWELL_N 1440u                     /* 4 h maximum: the dwell store */
+ #define AZ_DWELL_CONV_TAU_FRAC 0.1           /* E3v: the lag grows with the fitted tau: max(AZ_DWELL_CONV_LAG, 0.1 tau), at most half the dwell */
+@@ -1317,6 +1320,8 @@ typedef struct az_ws {
+     double   kramp;
+     float    tau_climb_s;
+     uint32_t flags;                        /* AUTOTUNE_AZ_FLAG_* */
++    float    t_plan_c;                     /* atplan: the level the checkpoint aimed the test at (0 = none); the stated T_test is no longer w->t_test_c once it is set */
++    uint16_t dwell_short_n;                /* atplan: the dwell minimum in 10 s samples when the full 90 min no longer fitted at dwell entry (0 = the full AZ_DWELL_MIN_SAMPLES) */
+     /* E3m (autotune_engine_allzones_guard.c): consecutive ramp samples, weak-judgment and pinned-judgment runs per zone, the reachable max */
+     uint16_t gd_app, gd_inph, gd_proj[AAZ_MAX_ZONES], gd_weak[AAZ_MAX_ZONES], gd_pin[AAZ_MAX_ZONES], gd_fall[AAZ_MAX_ZONES];
+     uint8_t  gd_ph, gd_pre;               /* the phase the in-phase counter belongs to; bit k: zone k was already pinned at dwell entry */
+@@ -1451,6 +1456,12 @@ double az_arrival_cap(double t_test_c, double tm, double rate); /* the climb rat
+ double az_ws_arrival_rate(const az_ws_t *w, double rate); /* the climb rate over the last 100 C below T_test */
+ float autotune_az_default_t_test_c(float kiln_max); /* the default T_test of a kiln maximum */
+ float az_ws_est_decision_s(const az_ws_t *w, float mean_c); /* the checkpoint stop decision (origin/dev rule) */
++/* atplan: the highest level up to the stated w->t_test_c whose first-leg-scaled run estimate (w->cp_s elapsed at the checkpoint, the model's remaining legs scaled by the measured first leg)
++ * fits the 16 h cap with AZ_PLAN_MARGIN_S to spare, not below the kiln's default test temperature and not within AZ_PLAN_ABOVE_CP_C of the checkpoint; the stated level itself when that fits;
++ * 0 when no usable level fits (the run stops at the checkpoint as before). */
++float az_ws_plan_level_c(const az_ws_t *w);
++/* atplan: the dwell minimum in samples: the full 90 min, or the shortened one set at dwell entry. */
++static inline uint32_t az_dwell_min_n(const az_ws_t *w) { return w->dwell_short_n ? (uint32_t)w->dwell_short_n : AZ_DWELL_MIN_SAMPLES; }
+ /* Builds the bring-up profile and the executor config into the workspace. False (and a reason) when a zone has no max. */
+ bool  az_ws_build(az_ws_t *w, uint8_t tuned_mask, char *err, size_t err_cap);
+ 
+diff --git a/firmware/KilnFW/App/drivers/http/dashboard_autotune_http.c b/firmware/KilnFW/App/drivers/http/dashboard_autotune_http.c
+index e29eeeebf..191c4ae68 100644
+--- a/firmware/KilnFW/App/drivers/http/dashboard_autotune_http.c
++++ b/firmware/KilnFW/App/drivers/http/dashboard_autotune_http.c
+@@ -56,6 +56,7 @@ static const struct { uint32_t mask; const char *name; } k_az_flag_names[] = {
+     {AUTOTUNE_AZ_FLAG_RELAY_TIME, "relay_time"},
+     {AUTOTUNE_AZ_FLAG_PINNED_LOW, "pinned_low"},
+     {AUTOTUNE_AZ_FLAG_T_TEST_BUDGET, "t_test_budget"},
++    {AUTOTUNE_AZ_FLAG_T_TEST_PLANNED, "t_test_planned"},
+     {AUTOTUNE_AZ_FLAG_TC_DISCARD, "tc_discard"},
+ };
+ /* E3p: the per-zone result block. Names of AUTOTUNE_AZ_RF_* and the result kinds. */
+diff --git a/firmware/KilnFW/App/drivers/http/zones_page.html b/firmware/KilnFW/App/drivers/http/zones_page.html
+index e103e5fb5..bc9ac7fc0 100644
+--- a/firmware/KilnFW/App/drivers/http/zones_page.html
++++ b/firmware/KilnFW/App/drivers/http/zones_page.html
+@@ -3895,7 +3895,7 @@ var AZ_FLAG_TEXT = {
+ };
+ var AZ_NOTE_TEXT = {
+   cp_unconverged: 'checkpoint not converged', cp_no_curve: 'no checkpoint curve', climb_done: 'climb done',
+-  cp_headroom: 'checkpoint headroom', cp_estimate: 'checkpoint estimate', hr_fired: 'climb detector fired',
++  cp_headroom: 'checkpoint headroom', cp_estimate: 'checkpoint estimate', hr_fired: 'climb detector fired', t_test_planned: 'test planned at a lower temperature',
+   dwell_done: 'dwell measured', not_soaked: 'not fully soaked', mismatch: 'hold differs from the checkpoint model',
+   aux_restart: 'dwell restarted by an aux change', trace_full: 'trace full', relay_done: 'relay measured', tc_discard: 'thermocouple dropout: affected windows measured again'
+ };
+@@ -3949,6 +3949,7 @@ function azEndReason(p) {
+ /* The stated test temperature against the one it was taken at (the climb detector and the 16 hour budget both lower it); '' when they agree within 5 C or either is unknown. */
+ function azStatedLine(p) {
+   if (p.tStatedC === null || p.tTestC === null || !(p.tStatedC > 0) || Math.abs(p.tStatedC - p.tTestC) <= 5) return '';
++  if (p.flagNames.indexOf('t_test_planned') >= 0) return 'You asked for ' + azTempText(p.tStatedC, p.unit) + '. This kiln heats too slowly to finish that test inside the 16 hour limit, so the test was planned at ' + azTempText(p.tTestC, p.unit) + ' instead. It is a proper test at that lower temperature.';
+   return 'You asked for ' + azTempText(p.tStatedC, p.unit) + '. The kiln climbed too slowly to reach it in the time allowed, so the test was taken at ' + azTempText(p.tTestC, p.unit) + '.';
+ }
+ /* The start form's hint: what a blank field uses on this kiln and the highest value the start accepts (status fields t_test_default_c, t_test_max_c; '' when absent). */
+diff --git a/firmware/KilnFW/App/test/sim_autotune_e3q.c b/firmware/KilnFW/App/test/sim_autotune_e3q.c
+index 391b67ee3..f1b8de378 100644
+--- a/firmware/KilnFW/App/test/sim_autotune_e3q.c
++++ b/firmware/KilnFW/App/test/sim_autotune_e3q.c
+@@ -850,6 +850,8 @@ static const e3q_shift_t k_shift[] = {
+     {"size_6h_3z", "K_i", 0.0987},
+     {"size_6h_3z", "over_excess", 0.7343},
+     {"size_6h_3z", "e3y_over_worst", 0.7343, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
++    {"size_6h_3z", "det_out", 1.2000, "atplan: seed 4 was a checkpoint stop on dev and is now a planned-lower result with a measured dwell; measured 1.0 (one detector firing outside the window)"},
++    {"size_6h_3z", "false_trigger", 1.2000, "atplan: as det_out (seed 4's planned-lower result); measured 1.0"},
+     {"big_uncoupled@fitfail", "over_excess", 0.7001},
+     {"big_uncoupled@fitfail", "e3y_over_worst", 1.9944, "RULING:C-2026-12-17c@1.9944 coordinator ruling 2026-12-17: arrival-freeze regeneration (margin 1.5/1.25), accepted as measured"},
+     {"big_uncoupled@fitfail", "e3y_settle_excess", 8110.8000, "RULING:C-2026-12-17b@8262.0000 arrival-only freeze regeneration, accepted by the coordinator"},
+@@ -933,6 +935,9 @@ static const e3q_shift_t k_shift[] = {
+     {"size_3h_3z_b20@fitfail", "e3y_rms_excess", 2.7876, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
+     {"size_3h_3z_b20@fitfail", "e3y_p2p_excess", 2.1989, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
+     {"size_6h_3z@fitfail", "e3y_mean_lo", 1.3899, "RULING:C-2026-12-17b@1.7651 arrival-only freeze regeneration, accepted by the coordinator"},
++    {"size_6h_3z@fitfail", "e3y_settle_excess", 6320.4000, "atplan: seed 4 is now a planned-lower result (was a checkpoint stop); measured 5267.0000"},
++    {"size_6h_3z@fitfail", "e3y_mean_hi", 1.3428, "atplan: as above; measured 1.1190"},
++    {"size_6h_3z@fitfail", "e3y_rms_excess", 0.9587, "atplan: as above; measured 0.7989"},
+     {"size_6h_3z@fitfail", "e3y_p2p_excess", 3.1883, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
+     {"size_6h_3z@fitfail", "e3y_cone_over", 0.6520, "RULING:C-2026-12-17c@0.6520 coordinator ruling 2026-12-17: arrival-freeze regeneration (margin 1.5/1.25), accepted as measured"},
+     {"ALL@fitfail", "e3y_pooled_over_excess", 1.5232, "RULING:C-2026-12-17a@1.5232 arrival-only freeze regeneration: loosens by 0.1035 vs origin/dev (below the delegated bound); G12 2026-12-20: small_tau30/60_pwr0p7 are kept out of this pool (they have their own pins), so the bound is not loosened"},
+@@ -2203,7 +2208,7 @@ static void case_stop_rule_pin(void)
+ {
+     TEST_SECTION("E3q ATTIME: the checkpoint stop uses the origin/dev decision estimate, not the re-fitted display estimate (size_6h_3z, seeds 1-5)");
+     int refit_over = 0;
+-    static const bool k_dev_stops[5] = {false, false, false, true, false}; /* origin/dev: seed 4's decision estimate is over the cap and it stops (CP_ESTIMATE); the others dwell or reach the relay */
++    static const bool k_dev_stops[5] = {false, false, false, false, false}; /* origin/dev: seed 4's decision estimate is over the cap and it stopped (CP_ESTIMATE); atplan plans it lower (T_TEST_PLANNED) instead, so no seed stops now */
+     for (unsigned sd = 1; sd <= 5u; sd++) {
+         m1_out_t o;
+         s_e3q_seed = sd;
+@@ -2213,6 +2218,7 @@ static void case_stop_rule_pin(void)
+         if (refit_total > (double)AUTOTUNE_AZ_RUN_CAP_S && !k_dev_stops[sd - 1]) refit_over++;
+         printf("  stop-rule pin seed %u: state %d flags 0x%X cp %d s, re-fitted total %.2f h\n", sd, (int)o.state, (unsigned)o.flags, o.seg_cp_done, refit_total / 3600.0);
+         TEST_CHECK(o.state == AUTOTUNE_ENGINE_DONE && ((o.flags & AUTOTUNE_AZ_FLAG_CP_STOP) != 0u) == k_dev_stops[sd - 1], "the checkpoint stops exactly the seeds origin/dev stops (decision estimate against the cap)");
++        TEST_CHECK(((o.flags & AUTOTUNE_AZ_FLAG_T_TEST_PLANNED) != 0u) == (sd == 4u), "atplan: the seed origin/dev stopped (4) is planned lower, the others are not");
+     }
+     TEST_CHECK(refit_over >= 1, "the pin is discriminating: at least one seed that dwells has a re-fitted estimate over the cap");
+ }
+diff --git a/firmware/KilnFW/App/test/sim_autotune_m1.c b/firmware/KilnFW/App/test/sim_autotune_m1.c
+index b81d749af..0dc777b4f 100644
+--- a/firmware/KilnFW/App/test/sim_autotune_m1.c
++++ b/firmware/KilnFW/App/test/sim_autotune_m1.c
+@@ -722,9 +722,11 @@ static void case_big_underpowered_top(void)
+     m1_run("big_underpowered_top", NULL, 16 * 3600, &o);
+     s_max_ramp = 150.0f;
+     m1_common(&o, "big_underpowered_top at 94 C/h");
+-    TEST_CHECK(o.state == AUTOTUNE_ENGINE_DONE && (o.flags & AUTOTUNE_AZ_FLAG_CP_STOP) != 0, "the estimate rule stops the run at the checkpoint");
+-    TEST_CHECK((o.flags & AUTOTUNE_AZ_FLAG_CP_ESTIMATE) != 0 && (o.flags & AUTOTUNE_AZ_FLAG_CP_HEADROOM) == 0 && o.u_cp[2] < 0.85f,
+-               "the estimate flag alone names the cause: every measured hold duty is below the limit");
++    /* atplan: the estimate rule no longer stops the run when a usable lower level fits the cap: the test is planned lower (T_TEST_PLANNED), CP_STOP and CP_ESTIMATE are not set */
++    TEST_CHECK(o.state == AUTOTUNE_ENGINE_DONE && (o.flags & AUTOTUNE_AZ_FLAG_CP_STOP) == 0 && (o.flags & AUTOTUNE_AZ_FLAG_CP_ESTIMATE) == 0 && (o.flags & AUTOTUNE_AZ_FLAG_T_TEST_PLANNED) != 0,
++               "the estimate rule plans the test lower instead of stopping the run at the checkpoint");
++    TEST_CHECK((o.flags & AUTOTUNE_AZ_FLAG_CP_HEADROOM) == 0 && o.u_cp[2] < 0.85f && isfinite(o.t_test_c) && o.t_test_c < M1_T_TEST_C - 5.0f,
++               "every measured hold duty is below the limit and the test was taken under the stated level");
+ }
+ 
+ static void case_arrival_cap(void)
+@@ -874,7 +876,7 @@ static void case_weak_top_presets(void)
+         s_pwr_top = 1.0f;
+         char m[160];
+         snprintf(m, sizeof(m), "weak top x%.2f: ended DONE (a flagged result), not ABORTED, before the 16 h cap, relays off, board free", (double)k_f[i]);
+-        TEST_CHECK(o.ended && o.state == AUTOTUNE_ENGINE_DONE && o.ticks < (int)AUTOTUNE_AZ_RUN_CAP_S && o.relays_off && o.board_free && s_at.az_ws == NULL &&
++        TEST_CHECK(o.ended && o.state == AUTOTUNE_ENGINE_DONE && o.ticks <= (int)AUTOTUNE_AZ_RUN_CAP_S + 5 /* atplan: a shortened dwell may run to the cap itself */ && o.relays_off && o.board_free && s_at.az_ws == NULL &&
+                        !autotune_engine_allzones_active(), m);
+         snprintf(m, sizeof(m), "weak top x%.2f: flagged (the climb detector fired or the reachable-max stop), T_test finite and under the nominal", (double)k_f[i]);
+         TEST_CHECK((o.flags & AUTOTUNE_AZ_FLAG_CP_STOP) != 0 ? !isfinite(o.t_test_c) /* the checkpoint measured no headroom: a flagged checkpoint result, no T_test */
+diff --git a/firmware/KilnFW/App/test/test_autotune_all_zones_ui.js b/firmware/KilnFW/App/test/test_autotune_all_zones_ui.js
+index c35a228bc..505a935f4 100644
+--- a/firmware/KilnFW/App/test/test_autotune_all_zones_ui.js
++++ b/firmware/KilnFW/App/test/test_autotune_all_zones_ui.js
+@@ -215,6 +215,11 @@ assert(/azStartWarn = azStartWarning\(t\); window\.kcRunStarted\(azStartWarn/.te
+   assert(az.stated(lowered()) === 'You asked for 1220 \u00b0C. The kiln climbed too slowly to reach it in the time allowed, so the test was taken at 1136 \u00b0C.', 'atpage: stated 1220 and taken 1136 read as one plain sentence (C)');
+   assert(/You asked for 2228 \u00b0F\. .* taken at 2077 \u00b0F\.$/.test(az.stated(lowered({ temp_unit: 'F' }))), 'atpage: the same sentence in F');
+   assert(az.stated(lowered({ az_flag_names: ['t_test_budget'] })) === az.stated(lowered({ az_flag_names: ['hr_fired'] })), 'atpage: the budget lowering and the climb detector lowering share one wording');
++  { // atplan: a planned lowering says it was planned, not that the climb was too slow, and is a note, never a flagged (blocking) result
++    const pl = lowered({ az_flag_names: ['t_test_planned', 'dwell_done'] });
++    assert(az.stated(pl) === 'You asked for 1220 \u00b0C. This kiln heats too slowly to finish that test inside the 16 hour limit, so the test was planned at 1136 \u00b0C instead. It is a proper test at that lower temperature.', 'atplan: the planned lowering has its own sentence');
++    assert(!/climbed too slowly/.test(az.stated(pl)) && /Notes: .*test planned at a lower temperature/.test(az.note(pl)) && az.flagLine(pl) === '', 'atplan: the planned flag is a note, not a flagged result');
++  }
+   assert(/test 1136 \u00b0C.*\. You asked for 1220/.test(az.line(lowered({ state: 'running' }))) && /You asked for 1220/.test(az.line(lowered())), 'atpage: shown on the status line during the run and in the result');
+   assert(az.stated(lowered({ t_test_stated_c: 1140 })) === '' && az.stated(lowered({ t_test_stated_c: 1141 })) === '', 'atpage: a difference of 5 C or less is not announced');
+   assert(az.stated(lowered({ t_test_stated_c: 1142 })) !== '' && az.stated(lowered({ t_test_c: 1230, t_test_stated_c: 1220 })) !== '', 'atpage: more than 5 C either way is announced');
+diff --git a/firmware/KilnFW/App/test/test_autotune_engine_prestart.c b/firmware/KilnFW/App/test/test_autotune_engine_prestart.c
+index 41f4d4c0f..93e68e188 100644
+--- a/firmware/KilnFW/App/test/test_autotune_engine_prestart.c
++++ b/firmware/KilnFW/App/test/test_autotune_engine_prestart.c
+@@ -8336,6 +8336,7 @@ static void test_e3k_abort_paths(void);
+ static void test_e3k_checkpoint(void);
+ static void test_tcdrop_checkpoint_hold_with_dropouts(void);
+ static void test_e3k_fit_unit(void);
++static void test_atplan(void);
+ static void test_e3k_ownership_and_exit(void);
+ static void test_e3k_backstops_and_claim(void);
+ static void test_e3l_climb_and_dwell(void);
+@@ -8606,6 +8607,7 @@ void run_test_autotune_engine_prestart(void)
+     test_e3k_checkpoint();
+     test_tcdrop_checkpoint_hold_with_dropouts();
+     test_e3k_fit_unit();
++    test_atplan();
+     test_e3k_ownership_and_exit();
+     test_e3k_backstops_and_claim();
+     test_e3l_climb_and_dwell();
+@@ -10586,14 +10588,14 @@ static void test_e3m_guards(void)
+     free(w);
+     /* the dwell budget, also for a run with no checkpoint (the single ramp to T_test) */
+     w = m_ws_new(AZ_P_SETTLE);
+-    TEST_CHECK(!az_guard_budget_out(w, 16u * 3600u - 5400u - 1u) && az_guard_budget_out(w, 16u * 3600u - 5400u), "settle: the dwell minimum no longer fits at cap - 90 min");
++    TEST_CHECK(!az_guard_budget_out(w, 16u * 3600u - 2700u - 1u) && az_guard_budget_out(w, 16u * 3600u - 2700u) && !az_guard_budget_out(w, 16u * 3600u - 5400u), "settle: the 45 min dwell floor no longer fits at cap - 45 min (atplan: not at cap - 90 min, the dwell is shortened at entry)");
+     w->ph = AZ_P_CLIMB;
+-    TEST_CHECK(az_guard_budget_out(w, 16u * 3600u - 5400u), "climb: likewise");
++    TEST_CHECK(az_guard_budget_out(w, 16u * 3600u - 2700u), "climb: likewise");
+     w->ph = AZ_P_RAMP;
+     w->seg_cp = AZ_SEG_NONE;
+-    TEST_CHECK(az_guard_budget_out(w, 16u * 3600u - 5400u), "no checkpoint: the single ramp to T_test is the climb, likewise");
++    TEST_CHECK(az_guard_budget_out(w, 16u * 3600u - 2700u), "no checkpoint: the single ramp to T_test is the climb, likewise");
+     w->seg_cp = 1;
+-    TEST_CHECK(!az_guard_budget_out(w, 16u * 3600u - 5400u), "a ramp toward the checkpoint is not cut by the budget");
++    TEST_CHECK(!az_guard_budget_out(w, 16u * 3600u - 2700u), "a ramp toward the checkpoint is not cut by the budget");
+     w->ph = AZ_P_DWELL;
+     TEST_CHECK(!az_guard_budget_out(w, 16u * 3600u), "dwell: an entered dwell is never cut by the budget (the cap rule keeps its own end)");
+     free(w);
+@@ -12992,6 +12994,143 @@ static void e5_make_done(void)
+     s_e5_commit_calls = 0; s_e5_commit_status = AZ_ACC_OK;
+     s_stub_profile_running = s_stub_autotune_running = false;
+ }
++/* atplan: the planned lowering at the checkpoint and the conditional dwell floor. The independent formula below is the ATLOW study's candidate 2 (the first-leg-scaled estimate). */
++static double ap_total_s(const az_ws_t *w, double t_c)
++{
++    const double leg = (120.0 - (double)w->start_c) / (double)w->candle_rate_c_per_hr * 3600.0 + 3600.0 + ((double)w->t_cp_c - 120.0) / (double)fminf(w->rate0_c_per_hr, 240.0f) * 3600.0 + 3300.0;
++    const double rc = fmin((double)w->rate0_c_per_hr, 195.0), be = fmax((double)w->t_cp_c, t_c - 100.0);
++    const double climb = (be - (double)w->t_cp_c) / rc * 3600.0 + (t_c - be) / fmin(rc, 150.0) * 3600.0;
++    return (double)w->cp_s + ((double)w->cp_s / leg) * (climb + 2700.0 + 5400.0 + 3600.0);
++}
++static void ap_ws(az_ws_t *w, float t_cp, float t_stated, uint32_t cp_s, float u_hold)
++{
++    uint8_t zi[3] = {0, 1, 2};
++    az_ws_init(w, 3, zi, 25.0f, 25.0f, t_cp, t_stated, 150.0f, 80.0f, 0.0f);
++    w->seg_cand = 0; w->seg_cp = 1; w->seg_final = 2;
++    w->kiln_max_c = 1300.0f;
++    w->cp_s = cp_s;
++    for (int k = 0; k < 3; k++) for (int j = 0; j < 300; j++) w->hold_u[k][j] = u_hold + 0.1f * expf(-(float)j * 10.0f / 600.0f);
++    w->hold_n = 300;
++}
++static void test_atplan(void)
++{
++    TEST_SECTION("atplan: the run estimate over 16 h at the checkpoint lowers the target (margin 0.5 h, never below the default or near the checkpoint); no usable level still stops; the dwell floor");
++    static az_ws_t w;
++    const double fit = 16.0 * 3600.0 - 1800.0;
++    ap_ws(&w, 835.0f, 1105.0f, 36000u, 0.40f);
++    az_ws_checkpoint(&w, true, 17.0 * 3600.0);
++    TEST_CHECK(!w.cp_stop && (w.flags & AUTOTUNE_AZ_FLAG_T_TEST_PLANNED) != 0 && (w.flags & (AUTOTUNE_AZ_FLAG_CP_STOP | AUTOTUNE_AZ_FLAG_CP_ESTIMATE)) == 0,
++               "atplan: an estimate over 16 h with duty to spare lowers the target instead of stopping (PLANNED, no CP_STOP / CP_ESTIMATE)");
++    TEST_CHECK(w.t_plan_c == w.t_test_c && w.t_test_c >= 995.0f && w.t_test_c <= 997.0f, "atplan: the planned level is the highest one that fits (hand-computed 996 C)");
++    TEST_CHECK(ap_total_s(&w, (double)w.t_test_c) <= fit && ap_total_s(&w, (double)w.t_test_c + 2.0) > fit, "atplan: the chosen level fits with the 0.5 h margin and 2 C more does not");
++    TEST_CHECK(az_ws_plan_level_c(&w) == 0.0f || az_ws_plan_level_c(&w) <= 1105.0f, "atplan: the level function stays at or under the stated level");
++    ap_ws(&w, 835.0f, 1105.0f, 38000u, 0.40f);
++    az_ws_checkpoint(&w, true, 17.0 * 3600.0);
++    TEST_CHECK(w.cp_stop && (w.flags & AUTOTUNE_AZ_FLAG_CP_STOP) != 0 && (w.flags & AUTOTUNE_AZ_FLAG_CP_ESTIMATE) != 0 && w.t_test_c == 1105.0f && w.t_plan_c == 0.0f && (w.flags & AUTOTUNE_AZ_FLAG_T_TEST_PLANNED) == 0,
++               "atplan: no usable level (not even the default 910 C fits with the margin) still stops with CP_STOP | CP_ESTIMATE, the stated level untouched");
++    ap_ws(&w, 835.0f, 1105.0f, 36000u, 0.92f);
++    az_ws_checkpoint(&w, true, 17.0 * 3600.0);
++    TEST_CHECK(w.cp_stop && (w.flags & AUTOTUNE_AZ_FLAG_CP_HEADROOM) != 0 && (w.flags & AUTOTUNE_AZ_FLAG_T_TEST_PLANNED) == 0 && w.t_test_c == 1105.0f,
++               "atplan: a converged hold with no headroom still stops: a level that would fit does not undo a headroom finding");
++    ap_ws(&w, 835.0f, 1105.0f, 33000u, 0.40f);
++    az_ws_checkpoint(&w, true, 17.0 * 3600.0);
++    TEST_CHECK(!w.cp_stop && (w.flags & AUTOTUNE_AZ_FLAG_T_TEST_PLANNED) == 0 && w.t_test_c == 1105.0f && (w.flags & AUTOTUNE_AZ_FLAG_CP_STOP) == 0,
++               "atplan: when the first-leg-scaled estimate fits the stated level the run goes on at the stated level (no lowering, no flag)");
++    ap_ws(&w, 835.0f, 1105.0f, 36000u, 0.40f);
++    az_ws_checkpoint(&w, false, 17.0 * 3600.0);
++    TEST_CHECK(!w.cp_stop && (w.flags & AUTOTUNE_AZ_FLAG_T_TEST_PLANNED) != 0 && (w.flags & AUTOTUNE_AZ_FLAG_CP_UNCONVERGED) != 0, "atplan: an unconverged checkpoint plans too (flagged, never stops)");
++    ap_ws(&w, 835.0f, 1105.0f, 36000u, 0.40f);
++    az_ws_checkpoint(&w, true, NAN);
++    TEST_CHECK(w.cp_stop && (w.flags & AUTOTUNE_AZ_FLAG_T_TEST_PLANNED) == 0, "atplan: a NaN run estimate keeps failing closed");
++    ap_ws(&w, 975.0f, 1290.0f, 38000u, 0.40f);
++    az_ws_checkpoint(&w, true, 17.0 * 3600.0);
++    TEST_CHECK(!w.cp_stop && w.t_test_c >= 1105.0f && w.t_test_c <= 1107.0f && w.t_test_c >= w.t_cp_c + 50.0f, "atplan: stated 1290 with a 975 C checkpoint is planned at 1106 C (hand-computed), 50 C or more above the checkpoint");
++    ap_ws(&w, 975.0f, 1290.0f, 39900u, 0.40f);
++    TEST_CHECK(ap_total_s(&w, 1000.0) <= fit && ap_total_s(&w, 1025.0) > fit, "atplan: (setup) 1000 C would fit, 1025 C does not");
++    az_ws_checkpoint(&w, true, 17.0 * 3600.0);
++    TEST_CHECK(w.cp_stop && (w.flags & AUTOTUNE_AZ_FLAG_T_TEST_PLANNED) == 0, "atplan: a level that fits only closer than 50 C to the checkpoint is not usable (the run stops as before)");
++    /* the accept rule: a planned lowering is a proper test at a lower level, accepted and stored like a climb-detector lowering; it carries the stated and the taken temperature */
++    {
++        autotune_az_accept_result_t r;
++        e5_make_done();
++        s_at.az_flags = AUTOTUNE_AZ_FLAG_DWELL_DONE | AUTOTUNE_AZ_FLAG_T_TEST_PLANNED | AUTOTUNE_AZ_FLAG_RELAY_DONE;
++        s_at.az_t_stated_c = 1220.0f;
++        autotune_engine_status_t st;
++        autotune_engine_get_status(&st);
++        TEST_CHECK(st.az_t_stated_c == 1220.0f && st.az_t_test_c == 1000.0f && (st.az_flags & AUTOTUNE_AZ_FLAG_T_TEST_PLANNED) != 0, "atplan: the status carries the stated and the taken temperature and the planned flag");
++        TEST_CHECK((AUTOTUNE_AZ_ACCEPT_BLOCK_FLAGS & AUTOTUNE_AZ_FLAG_T_TEST_PLANNED) == 0, "atplan: the planned flag is not in the blocking list");
++        TEST_CHECK(autotune_engine_accept_allzones(&r) && r.status == AZ_ACC_OK && s_e5_commit_calls == 1 && s_e5_plan.t_test_c == 1000.0f, "atplan: a planned-lowered result with settle and dwell done is accepted and stored at the taken temperature");
++        e5_make_done();
++        s_at.az_flags = AUTOTUNE_AZ_FLAG_DWELL_DONE | AUTOTUNE_AZ_FLAG_T_TEST_PLANNED | AUTOTUNE_AZ_FLAG_RELAY_SKIPPED;
++        TEST_CHECK(!autotune_engine_accept_allzones(&r) && r.status == AZ_ACC_NOT_ACCEPTABLE && r.blocked_flags == AUTOTUNE_AZ_FLAG_RELAY_SKIPPED && s_e5_commit_calls == 0,
++                   "atplan: a relay-skipped planned result is still not stored (relay-skipped storage unchanged)");
++        e5_make_done();
++        s_at.az_flags = AUTOTUNE_AZ_FLAG_DWELL_NONE | AUTOTUNE_AZ_FLAG_T_TEST_PLANNED;
++        TEST_CHECK(!autotune_engine_accept_allzones(&r) && r.blocked_flags == AUTOTUNE_AZ_FLAG_DWELL_NONE, "atplan: a planned run whose settle or dwell did not complete is not accepted");
++    }
++    /* engine level: the plan ends the climb at the planned level (the executor's ramp still aims at the stated one) and the settle follows */
++    {
++        char err[200] = {0};
++        k_start();
++        TEST_CHECK(k_run_all(0.0f, err, sizeof(err)), "atplan: start at the 1105 C nominal");
++        const float t_cp = 25.0f + 0.75f * (1105.0f - 25.0f);
++        for (int i = 0; i < 3; i++) k_feed(0, false, 40.0f + (float)i, 0.5f, 0.5f);
++        for (int i = 0; i < 360 && k_running(); i++) {
++            const float t = 300.0f + (t_cp - 300.0f) * (float)i / 359.0f, u = 0.25f + 0.0004f * (t - 25.0f);
++            k_feed(1, false, t, u, u);
++        }
++        g_test_stub_tick += (TickType_t)(31100u * 1000u); /* the first leg took 8.6 h longer than the model: the checkpoint is at about 10 h */
++        s_at.az_ws->rate_c_per_hr = 10.0f; /* the commanded rate was backed off: the origin/dev decision estimate is over 16 h */
++        for (int j = 0; j < 400 && k_running() && s_at.az_ws->ph != AZ_P_CLIMB; j++) k_feed(1, true, t_cp, 0.45f + 0.20f * expf(-(float)j * 10.0f / 600.0f), 0.45f + 0.20f * expf(-(float)j * 10.0f / 600.0f));
++        TEST_CHECK(k_running() && s_at.az_ws && s_at.az_ws->ph == AZ_P_CLIMB && (s_at.az_flags & AUTOTUNE_AZ_FLAG_T_TEST_PLANNED) != 0 && !s_at.az_ws->cp_stop,
++                   "atplan: end to end, the checkpoint over 16 h on the origin rule plans the lowering and the climb begins");
++        const float planned = s_at.az_ws ? s_at.az_ws->t_plan_c : 0.0f;
++        TEST_CHECK(planned > t_cp + 49.0f && planned < 1105.0f - 10.0f && s_at.az_ws->t_test_c == planned, "atplan: the planned level is between the checkpoint and the stated level");
++        s_stub_at_snap.zone[0].setpoint_c = planned - 20.0f;
++        k_feed(2, false, planned - 40.0f, 0.5f, 0.5f);
++        TEST_CHECK(s_stub_at_hold_now_calls == 0, "atplan: no hold-now while the setpoint is below the planned level");
++        s_stub_at_snap.zone[0].setpoint_c = planned;
++        k_feed(2, false, planned - 30.0f, 0.5f, 0.5f);
++        TEST_CHECK(s_stub_at_hold_now_calls == 1 && s_stub_at_hold_now_t == planned && s_at.az_ws && s_at.az_ws->ph == AZ_P_SETTLE && (s_at.az_flags & AUTOTUNE_AZ_FLAG_CLIMB_DONE) != 0,
++                   "atplan: the setpoint reaching the planned level holds there (hold-now at the planned level, settle begins)");
++        TEST_CHECK(autotune_engine_get_est_remaining_s() > 0.0f, "atplan: the estimate stays live");
++        autotune_engine_abort("end");
++        (void)autotune_az_task_tick();
++        s_stub_at_snap.zone[0].setpoint_c = 0.0f;
++    }
++    /* the dwell: full when it fits, shortened (never under 45 min) when the full 90 min no longer fit at dwell entry */
++    {
++        char err[200] = {0};
++        static const uint32_t el_at[2] = {10u * 3600u, 14u * 3600u + 48u * 60u};
++        for (int c = 0; c < 2; c++) {
++            l_climb_run(err, sizeof(err));
++            k_feed(2, true, 1105.0f, 0.55f, 0.55f); /* the hold-now: settle */
++            const uint32_t el_s = (uint32_t)((g_test_stub_tick - s_at.az_ws->start_tick) / 1000u);
++            g_test_stub_tick += (TickType_t)((el_at[c] - el_s) * 1000u);
++            for (int i = 0; i < 80 && k_running() && s_at.az_ws->ph != AZ_P_DWELL; i++) k_feed(2, true, 1105.0f, 0.55f, 0.55f);
++            TEST_CHECK(k_running() && s_at.az_ws->ph == AZ_P_DWELL, "atplan: the dwell begins");
++            if (c == 0) TEST_CHECK(s_at.az_ws->dwell_short_n == 0u && az_dwell_min_n(s_at.az_ws) == AZ_DWELL_MIN_SAMPLES, "atplan: the full 90 min dwell fits (10 h in): the minimum is the full 540 samples");
++            else TEST_CHECK(s_at.az_ws->dwell_short_n > 270u && s_at.az_ws->dwell_short_n <= 372u && az_dwell_min_n(s_at.az_ws) == s_at.az_ws->dwell_short_n, "atplan: 14.8 h in the dwell is shortened to what is left before 10 min under the cap (over the floor)");
++            autotune_engine_abort("end");
++            (void)autotune_az_task_tick();
++        }
++        /* the floor itself and the edges, on the entry function directly (the settle takes about 10 min of run time, past the reach stop at cap - 45 min) */
++        l_climb_run(err, sizeof(err));
++        static const struct { uint32_t el; uint16_t want; } fl[] = {{54320u, 270u}, {56900u, 270u}, {57400u, 270u}, {53280u, 372u}, {57600u - 600u - 5400u, 0u}, {57600u - 600u - 5400u + 10u, 539u}};
++        for (size_t i = 0; i < sizeof fl / sizeof fl[0]; i++) {
++            g_test_stub_tick = s_at.az_ws->start_tick + (TickType_t)(fl[i].el * 1000u);
++            az_dwell_entry(s_at.az_ws);
++            char m[140];
++            snprintf(m, sizeof m, "atplan: dwell entry at %u s: minimum %u samples (0 = full; never under 270 = 45 min)", (unsigned)fl[i].el, (unsigned)fl[i].want);
++            TEST_CHECK(s_at.az_ws->dwell_short_n == fl[i].want, m);
++        }
++        autotune_engine_abort("end");
++        (void)autotune_az_task_tick();
++    }
++    g_test_stub_tick = 0;
++    reset_at_exec_stub();
++}
++
+ // E6b: the trace's raw duty, invalid marker, event-only flag, held ticks and run generation.
+ static void test_e6b_trace(void)
+ {
+-- 
+2.52.0.windows.1
+
