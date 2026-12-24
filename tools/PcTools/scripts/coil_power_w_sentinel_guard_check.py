@@ -110,6 +110,18 @@ ALLOWED_FILES = {
     "firmware/KilnFW/App/test/autotune_engine_host_stubs.h",
     "firmware/KilnFW/App/test/sim_autotune_e3q.c",
     "firmware/KilnFW/App/test/test_autotune_engine_prestart.c",
+    # 2026-12-24 (g4follow3, guard 4 true follow, rule E): profile_executor_ridethru.c g4follow_weak_element() reads the per-zone
+    # power through zones_config_get_coil_power_w() ONLY to normalise measured element current (amps / nameplate watts) when
+    # comparing a stalled zone with its working peers. It honours the sentinel: g4follow_rule_e() takes the normalised branch only
+    # when the own value and every compared peer value is finite and above 0 W; a single 0.0f ("not overridden") switches the whole
+    # comparison to plain currents with the stricter fallback ratio, so a 0.0f is never divided by and never read as a zero-watt
+    # coil. profile_executor_internal.h only names the field in the comments of the two ratio constants. The two test files program
+    # the getter through stubs (sim_realexec.c RX_COIL_W, default off; test_profile_executor_prestart.c rule E boundary tests,
+    # including the mixed set that must fall back). Reviewed twice by Opus (2026-12-24): no new sentinel hazard.
+    "firmware/KilnFW/App/drivers/control/profile_executor_ridethru.c",
+    "firmware/KilnFW/App/drivers/control/profile_executor_internal.h",
+    "firmware/KilnFW/App/test/sim_realexec.c",
+    "firmware/KilnFW/App/test/test_profile_executor_prestart.c",
 }
 
 # The one file that actually consumes the value (does arithmetic with it,
