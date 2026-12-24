@@ -11216,9 +11216,9 @@ static void test_e3o_relay_guards_case6(void)
         o_tick();
         az_ws_t *rw = s_at.az_ws;
         rw->rl_h = 3.0f;
-        const float tt[7] = {900.0f, 1000.0f, 1050.0f, 1100.0f, 1300.0f, NAN, -50.0f};
-        const float want[7] = {6.0f, 6.0f, 4.5f, 3.0f, 3.0f, 6.0f, 6.0f};
-        for (int q = 0; q < 7; q++) {
+        const float tt[8] = {900.0f, 1000.0f, 1050.0f, 1100.0f, 1300.0f, NAN, -50.0f, INFINITY};
+        const float want[8] = {6.0f, 6.0f, 4.5f, 3.0f, 3.0f, 6.0f, 6.0f, 3.0f};
+        for (int q = 0; q < 8; q++) {
             rw->t_test_c = tt[q];
             rw->rl_wtick = 0u;
             o_tick();
@@ -11247,6 +11247,7 @@ static void test_e3o_relay_guards_case6(void)
                 if (s_at.state == AUTOTUNE_ENGINE_ABORTED && strstr(s_at.abort_reason, "relay cycling but only") != NULL) stalled = true;
             }
             if (sc == 0) TEST_CHECK(!stalled, "atswing: 1220 C, swing 5 C (1 h .. 2 h): the swing guard does not end a healthy relay");
+            if (sc == 0) TEST_CHECK(k_running(), "atswing: 1220 C, swing 5 C: the run is still running (not ended by any guard)");
             if (sc == 1) TEST_CHECK(stalled, "atswing: 1220 C, flat reading (a collapsed swing): the swing guard still ends the run");
             if (sc == 2) TEST_CHECK(stalled, "atswing: 910 C, swing 5 C under the 2 h bar of 8 C: the swing guard ends the run as before");
             o_cleanup();

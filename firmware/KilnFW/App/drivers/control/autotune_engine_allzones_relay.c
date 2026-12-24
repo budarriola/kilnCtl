@@ -805,7 +805,7 @@ static AZ_NOINLINE float az_rl_swing_bar(const az_ws_t *w)
 {
     const float t = w->t_test_c;
     if (!(t > AZ_RL_SWING_TAPER_LO_C)) return 2.0f * w->rl_h;
-    const float f = t >= AZ_RL_SWING_TAPER_HI_C ? 1.0f : (t - AZ_RL_SWING_TAPER_LO_C) / (AZ_RL_SWING_TAPER_HI_C - AZ_RL_SWING_TAPER_LO_C);
+    const float f = t >= AZ_RL_SWING_TAPER_HI_C ? 1.0f : (t - AZ_RL_SWING_TAPER_LO_C) * (1.0f / (AZ_RL_SWING_TAPER_HI_C - AZ_RL_SWING_TAPER_LO_C)); /* the reciprocal folds at compile time: no __divsf3 */
     return (2.0f - f) * w->rl_h;
 }
 
