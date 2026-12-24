@@ -4583,6 +4583,7 @@ int main(void)
     if (getenv("KILN_G4_DUMP")) sscanf(getenv("KILN_G4_DUMP"), "%lf,%lf", &s_g4d_t0, &s_g4d_t1);
     if (getenv("KILN_TUBE_DUMP")) sscanf(getenv("KILN_TUBE_DUMP"), "%lf,%lf", &s_dump_t0, &s_dump_t1);
     if (getenv("KILN_TUBE_SCHED_CAP")) s_sched_cap = atof(getenv("KILN_TUBE_SCHED_CAP"));
+    if (getenv("KILN_TUBE_RELAYCAP")) s_m1_cap = (unsigned)atoi(getenv("KILN_TUBE_RELAYCAP")); /* atswrev2 fix round: max simultaneous relays for the autotune relay (0 = unlimited, the default): the load cap regime */
     if (getenv("KILN_TUBE_CTDECAY")) s_ct_decay_s = (float)atof(getenv("KILN_TUBE_CTDECAY"));
     if (getenv("KILN_TUBE_MARGIN")) s_margin_mode = atoi(getenv("KILN_TUBE_MARGIN"));
     if (getenv("KILN_TUBE_MLOOK")) s_margin_look_s = (float)atof(getenv("KILN_TUBE_MLOOK"));
