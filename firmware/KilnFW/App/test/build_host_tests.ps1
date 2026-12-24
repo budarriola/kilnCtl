@@ -4417,7 +4417,8 @@ try {
     # 124 -> 125: sim_cooldown_g4 (CL-03 / coolend guard 4 cool-down tail measurement harness)
     # 125 -> 126: sim_realexec (the real profile executor on the sim plant, pinned self-check)
     # 126 -> 127: s2_cool_floor (S2-COOL setpoint floor)
-    $totalExpected = 127 - $script:tierSkipped.Count
+    # 127 -> 128: dashboard_public_http (WEBAT, GET /api/dashboard_public)
+    $totalExpected = 128 - $script:tierSkipped.Count
     if ($Only) {
         if ($script:onlySelected.Count -eq 0) {
             Write-Host "-Only '$Only' matched no host-test executable"
