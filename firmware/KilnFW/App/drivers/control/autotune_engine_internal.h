@@ -1159,9 +1159,12 @@ float autotune_az_estimate_best_case_s(float start_c, float t_test_c, float max_
 bool autotune_az_start_refused(float est_s); /* over the cap by more than the slack; takes the BEST-CASE estimate */
 /* ATEST (SIZEPOW question 3): the honest estimate for the warning and the displayed time. The best case's schedule part (candle, ramp to T_cp, hold)
  * plus a climb at the net rate the kiln's own first-heat rate allows, plus settle + dwell + relay as AUTOTUNE_AZ_FIT_TAU_FRAC x the kiln's heat-loss time
- * constant. first_heat_cpm (C/min, 0 = size or power unknown) and kiln_max_c (the lowest tuned maximum) must be known; else the best case is returned.
- * Never a refusal. */
+ * constant. first_heat_cpm (C/min, 0 = size or power unknown) falls back to AUTOTUNE_AZ_FIT_DEFAULT_CPM; kiln_max_c (the lowest tuned maximum) must be valid, else the best case
+ * is returned. Never below the best case, never above AUTOTUNE_AZ_FIT_MAX_S (unless the best case is). Never a refusal. */
 float autotune_az_estimate_s(float start_c, float t_test_c, float max_ramp_c_per_hr, float kiln_max_c, float first_heat_cpm);
+float autotune_az_displayed_remaining_s(float in_run_s, float honest_total_s, float elapsed_s); /* ATEST, display only: max(in-run estimate, honest total - elapsed), never negative */
+#define AUTOTUNE_AZ_FIT_DEFAULT_CPM 6.4f     /* ATEST: first-heat rate used when size or power is unknown: the rate of every plant the fit was made on */
+#define AUTOTUNE_AZ_FIT_MAX_S (10.0f * AUTOTUNE_AZ_RUN_CAP_S) /* ATEST: the largest value the fit may return (the best case may still be larger) */
 #define AUTOTUNE_AZ_FIT_DMAX 0.6f            /* ATEST: duty at which the rated power holds the kiln maximum (the loss prior): fitted on the 83 main-grid runs that ran their course */
 #define AUTOTUNE_AZ_FIT_TAU_FRAC 0.45f       /* ATEST: settle + dwell + relay = this x tau, tau = 60 (Tmax - 20) / (R x DMAX) seconds (5.56 h on the owner kiln) */
 #define AUTOTUNE_AZ_FIT_RAMP_CAP_C_PER_HR 150.0f /* ATEST: the candle-to-T_cp and the climb run at no more than this on average (the sims at a 300 C/h wizard ramp attain this) */
@@ -1283,6 +1286,7 @@ typedef struct az_ws {
     float    rate0_c_per_hr, rate_c_per_hr, rate_scale; /* commanded ramp rate, the rate now set, the Q4 backoff scale (1 = none) */
     float    candle_rate_c_per_hr, max_ramp_c_per_hr;
     TickType_t start_tick;
+    float    honest_total_s;               /* ATEST: the honest total shown at launch (display only; 0 = none, the in-run estimate is shown as is) */
     az_p_t   ph;
     /* per-tick accumulation into the 10 s sample */
     uint16_t acc_w;                        /* executor ticks accumulated */

@@ -134,12 +134,16 @@ float autotune_az_estimate_best_case_s(float start_c, float t_test_c, float max_
 }
 
 /* ATEST (docs/sim/SIZEPOW_STUDY.md question 3): the honest estimate. Fitted on the 83 main-grid sim runs that ran their course (owner kiln 197 L, 10.5 kW,
- * 1300 C, wizard ramp 300 C/h): mean error -0.34 h, mean absolute 1.42 h, worst -3.54 h (the best case: -2.65 / 2.79 / -5.17 h). Blind to kiln mass: a kiln
- * 2 to 3 times slower than the fit kiln is still under-estimated. Pure: no allocation, floats only (httpd stack). */
+ * 1300 C, wizard ramp 300 C/h). This firmware function scored against the current dev sim outcomes (atswing rows substituted, 1290 C rows excluded,
+ * 102 runs): mean error -0.07 h, mean absolute 1.32 h (docs/sim/SIZEPOW_STUDY.md). Blind to kiln mass: a kiln 2 to 3 times slower than the fit kiln is
+ * still under-estimated. Never more optimistic than the best case and never above AUTOTUNE_AZ_FIT_MAX_S. An unknown first-heat rate (size or power not
+ * entered) uses AUTOTUNE_AZ_FIT_DEFAULT_CPM, the rate of every plant the fit was made on; only an unknown or invalid kiln maximum falls back to the
+ * best case. Pure: no allocation, floats only (httpd stack). */
 float autotune_az_estimate_s(float start_c, float t_test_c, float max_ramp_c_per_hr, float kiln_max_c, float first_heat_cpm)
 {
-    if (!(first_heat_cpm > 0.0f) || !isfinite(first_heat_cpm) || !(kiln_max_c > 20.0f) || !isfinite(kiln_max_c) || !isfinite(start_c) || !isfinite(t_test_c))
-        return autotune_az_estimate_best_case_s(start_c, t_test_c, max_ramp_c_per_hr);
+    const float bc = autotune_az_estimate_best_case_s(start_c, t_test_c, max_ramp_c_per_hr);
+    if (!(kiln_max_c > 20.0f) || !isfinite(kiln_max_c) || !isfinite(start_c) || !isfinite(t_test_c)) return bc;
+    if (!(first_heat_cpm > 0.0f) || !isfinite(first_heat_cpm)) first_heat_cpm = AUTOTUNE_AZ_FIT_DEFAULT_CPM;
     az_sched_t s;
     az_sched(&s, start_c, t_test_c, max_ramp_c_per_hr);
     const float rate = fminf(s.rate, AUTOTUNE_AZ_FIT_RAMP_CAP_C_PER_HR);
@@ -149,27 +153,30 @@ float autotune_az_estimate_s(float start_c, float t_test_c, float max_ramp_c_per
         t += (AUTOTUNE_AZ_CANDLE_TARGET_C - start_c) / s.candle_rate * 3600.0f + AUTOTUNE_AZ_CANDLE_HOLD_S;
         at = AUTOTUNE_AZ_CANDLE_TARGET_C;
     }
-    if (s.cp) {
-        t += (s.t_cp - at) / rate * 3600.0f + AUTOTUNE_AZ_CP_HOLD_EXPECTED_S;
-        at = s.t_cp;
-    }
     const float span = kiln_max_c - 20.0f;
-    const float arrive = fmaxf(at, t_test_c - AUTOTUNE_AZ_FIT_ARRIVAL_C); /* the climb is in 5 C steps up to here and one closed step after it (no step-size jitter in the estimate) */
+    const float cp_end = s.cp ? s.t_cp : at;
     float x = at;
-    for (int pass = 0; pass < 2; pass++) {
-        const float stop = pass == 0 ? arrive : t_test_c;
-        while (x < stop) { /* at most 300 steps */
-            const float step = pass == 0 ? fminf(5.0f, stop - x) : stop - x;
+    for (int leg = 0; leg < 3; leg++) { /* 0: to the checkpoint, 1: the climb in 5 C steps, 2: the closed arrival step. Every leg follows the same net-rate limit. */
+        float stop;
+        if (leg == 0) stop = cp_end;
+        else if (leg == 1) stop = fmaxf(cp_end, t_test_c - AUTOTUNE_AZ_FIT_ARRIVAL_C);
+        else stop = t_test_c;
+        while (x < stop) { /* at most 300 steps in all */
+            const float step = leg == 2 ? stop - x : fminf(5.0f, stop - x);
             const float q = AUTOTUNE_AZ_FIT_DMAX * (x - 20.0f) / span; /* heat loss as a fraction of the rated power */
             const float net = fmaxf(first_heat_cpm * 60.0f * (1.0f - q), AUTOTUNE_AZ_FIT_NET_MIN_C_PER_HR);
             float r = fminf(rate, AUTOTUNE_AZ_FIT_CLIMB_NET_FRAC * net);
-            if (pass == 1) r = fminf(r, AUTOTUNE_AZ_FIT_ARRIVAL_RATE_C_PER_HR);
+            if (leg == 2) r = fminf(r, AUTOTUNE_AZ_FIT_ARRIVAL_RATE_C_PER_HR);
             t += step / r * 3600.0f;
             x += step;
         }
+        if (leg == 0 && s.cp) t += AUTOTUNE_AZ_CP_HOLD_EXPECTED_S;
     }
     const float tau_s = 60.0f * span / (first_heat_cpm * AUTOTUNE_AZ_FIT_DMAX);
-    return t + AUTOTUNE_AZ_FIT_TAU_FRAC * tau_s;
+    float fit = t + AUTOTUNE_AZ_FIT_TAU_FRAC * tau_s;
+    if (!isfinite(fit)) return bc;
+    fit = fminf(fit, AUTOTUNE_AZ_FIT_MAX_S);
+    return fmaxf(fit, bc);
 }
 
 float autotune_az_predicted_total_s(float est_s, uint32_t relay_need_s)
@@ -202,21 +209,24 @@ bool autotune_az_start_warning(float total_s, char *out, size_t cap)
     out[0] = '\0';
     if (!(total_s >= AUTOTUNE_AZ_WARN_FRAC * AUTOTUNE_AZ_RUN_CAP_S)) return false;
     const unsigned tenths = (unsigned)(total_s / 360.0f + 0.5f);
-    size_t n = az_w_str(out, cap, 0u, "Predicted run time ");
+    /* Conditional wording (ATEST): the estimate cannot see kiln mass, and on current dev a fit-plant kiln completes at 1200 and 1220 C while a kiln 1.5 times heavier mostly does not. */
+    if (total_s > AUTOTUNE_AZ_RUN_CAP_S) { /* over the cap (the start allows up to AUTOTUNE_AZ_ESTIMATE_SLACK_S of it) */
+        size_t n = az_w_str(out, cap, 0u, "Predicted run time ");
+        n = az_w_uint(out, cap, n, tenths / 10u);
+        n = az_w_str(out, cap, n, ".");
+        n = az_w_uint(out, cap, n, tenths % 10u);
+        n = az_w_str(out, cap, n, " h is over the ");
+        n = az_w_uint(out, cap, n, (unsigned)(AUTOTUNE_AZ_RUN_CAP_S / 3600.0f));
+        (void)az_w_str(out, cap, n, " h limit: this level will probably not finish on this kiln, and a run that does not finish stores nothing. A lower test temperature is more likely to give a result.");
+        return true;
+    }
+    size_t n = az_w_str(out, cap, 0u, "Predicted run time is about ");
     n = az_w_uint(out, cap, n, tenths / 10u);
     n = az_w_str(out, cap, n, ".");
     n = az_w_uint(out, cap, n, tenths % 10u);
-    if (total_s > AUTOTUNE_AZ_RUN_CAP_S) { /* over the cap (the start allows up to AUTOTUNE_AZ_ESTIMATE_SLACK_S of it): say what may happen, the checkpoint decides */
-        n = az_w_str(out, cap, n, " h is over the ");
-        n = az_w_uint(out, cap, n, (unsigned)(AUTOTUNE_AZ_RUN_CAP_S / 3600.0f));
-        (void)az_w_str(out, cap, n, " h limit: this level may not finish inside the 16 h limit on this kiln and may be cut off before the relay step. A run that does not finish stores nothing, and a lower test temperature is more likely to give a result.");
-        return true;
-    }
-    n = az_w_str(out, cap, n, " h is ");
-    n = az_w_uint(out, cap, n, (unsigned)(AUTOTUNE_AZ_WARN_FRAC * 100.0f + 0.5f));
-    n = az_w_str(out, cap, n, "% or more of the ");
+    n = az_w_str(out, cap, n, " h of the ");
     n = az_w_uint(out, cap, n, (unsigned)(AUTOTUNE_AZ_RUN_CAP_S / 3600.0f));
-    (void)az_w_str(out, cap, n, " h limit: this level may not finish inside the 16 h limit on this kiln. A run that does not finish stores nothing, and a lower test temperature is more likely to give a result.");
+    (void)az_w_str(out, cap, n, " h limit. If this kiln heats slower than expected the run may not finish, and a run that does not finish stores nothing. A lower test temperature leaves more margin.");
     return true;
 }
 
@@ -706,6 +716,7 @@ static AZ_NOINLINE bool az_launch(uint8_t mask, float start_c, float amb_c, floa
     w->t_test_defaulted = t_test_defaulted;
     w->start_tick = xTaskGetTickCount();
     const float est_s = autotune_az_estimate_s(start_c, t_test_c, max_ramp, kiln_max_c, s_az_first_heat_rate_cpm); /* ATEST: the displayed time */
+    w->honest_total_s = est_s; /* display only (az_status_update); a run built any other way keeps 0 and shows the in-run estimate as before */
     if (!az_claim(w, mask, est_s, zones_gen, err_msg, err_cap)) {
         free(w);
         return false;
@@ -1050,6 +1061,15 @@ static AZ_NOINLINE void az_reach_stop(az_ws_t *w, float t_c, uint8_t zone, const
     az_finish(w, true, w->msg);
 }
 
+/* ATEST, display only: the remaining time shown. The honest total of the launched run counts down with the elapsed time, and the in-run estimate takes over when it is larger.
+ * honest_total_s 0 (a run with no honest total) shows the in-run estimate exactly. Never negative. Read only by the status and the dashboard. */
+float autotune_az_displayed_remaining_s(float in_run_s, float honest_total_s, float elapsed_s)
+{
+    if (!(honest_total_s > 0.0f)) return in_run_s;
+    const float left = fmaxf(0.0f, honest_total_s - elapsed_s);
+    return fmaxf(in_run_s, left);
+}
+
 static AZ_NOINLINE void az_status_update(az_ws_t *w, const profile_exec_at_snapshot_t *sn)
 {
     float mean_c = 0.0f, mean_u = 0.0f;
@@ -1062,10 +1082,12 @@ static AZ_NOINLINE void az_status_update(az_ws_t *w, const profile_exec_at_snaps
     const bool cand = w->seg_cand != AZ_SEG_NONE && sn->segment_index == w->seg_cand;
     const float est = az_ws_est_remaining_s(w, mean_c, cand && sn->dwelling, cand && !sn->dwelling);
     const uint32_t el = at_ticks_to_s(xTaskGetTickCount() - w->start_tick);
+    /* ATEST, display only: the launch showed the honest total, so the first tick must not drop to the in-run estimate. No decision reads this value. */
+    const float shown = autotune_az_displayed_remaining_s(est, w->honest_total_s, (float)el);
     xSemaphoreTake(s_at.lock, portMAX_DELAY);
     s_at.az_phase = (w->ph == AZ_P_HOLD) ? AUTOTUNE_AZ_CHECKPOINT : ((w->ph == AZ_P_SETTLE || w->ph == AZ_P_DWELL) ? AUTOTUNE_AZ_DWELL : AUTOTUNE_AZ_BRINGUP);
     if (w->ph >= AZ_P_SETTLE) s_at.az_t_test_c = w->t_test_c;
-    s_at.est_remaining_s = est;
+    s_at.est_remaining_s = shown;
     s_at.tau_climb_s = w->tau_climb_s;
     s_at.az_flags = w->flags;
     if (w->cp_done) {

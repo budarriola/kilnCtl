@@ -9,7 +9,7 @@ let failed = 0;
 function assert(c, l) { if (c) console.log('PASS: ' + l); else { failed++; console.log('FAIL: ' + l); } }
 const m = Z.match(/\/\/ AZ_PURE_BEGIN\r?\n([\s\S]*?)\/\/ AZ_PURE_END/);
 assert(!!m, 'found AZ_PURE block');
-const az = new Function(m[1] + '; return {parse:azParseStatus,text:azTempText,flagLine:azFlagLine,note:azNoteLine,isFlagged:azIsFlagged,accEn:azAcceptEnabled,FLAGGED:AZ_FLAGGED,FLAGTEXT:AZ_FLAG_TEXT,NOTE:AZ_NOTE_TEXT,flagged:azFlaggedNames,body:azStartBody,err:azErrorText,html:azResultsHtml,line:azStatusLine,acc:azAcceptedText,nextMsg:azNextAcceptedMsg,shown:azShownStatus,relayWarn:azRelayStopWarn,startWarn:azStartWarning,nar:azNotAcceptableReason,stated:azStatedLine,endReason:azEndReason,hint:azDefaultHint,limit:azLimitShown};')();
+const az = new Function(m[1] + '; return {parse:azParseStatus,text:azTempText,flagLine:azFlagLine,note:azNoteLine,isFlagged:azIsFlagged,accEn:azAcceptEnabled,FLAGGED:AZ_FLAGGED,FLAGTEXT:AZ_FLAG_TEXT,NOTE:AZ_NOTE_TEXT,flagged:azFlaggedNames,body:azStartBody,err:azErrorText,html:azResultsHtml,line:azStatusLine,acc:azAcceptedText,nextMsg:azNextAcceptedMsg,shown:azShownStatus,relayWarn:azRelayStopWarn,startWarn:azStartWarning,nar:azNotAcceptableReason,stated:azStatedLine,setWarn:function (v) { azStartWarn = v; },endReason:azEndReason,hint:azDefaultHint,limit:azLimitShown};')();
 const esc = function (s) { return s; };
 const st = { state: 'done', method: 'allzones', az_phase: 7, az_phase_name: 'DWELL', az_flags: 0, az_flag_names: [], est_remaining_s: 600,
   trace_period_s: 40, az_dwell_s: 900, temp_unit: 'F', t_test_c: 100, az_tuned_zones: [0, 2], az_k_i: [1.5, null], az_w_i: [0.5, 0.25], az_kprime_dwell: [null, 2] };
@@ -88,7 +88,7 @@ assert(/still hold measured coupling data/.test(az.acc('{"ok":true,"zones_writte
 assert(/\(saved \(readback warning\)\)/.test(az.acc('{"ok":true,"zones_written":3,"warning":"saved (readback warning)"}')), 'E5: a readback warning is shown');
 { // behaviour across polls: the message is shown on the idle status after the write, stays over repeated polls, goes when a new run is in flight
   const msg = az.acc('{"ok":true,"zones_written":2}');
-  const idle = az.parse(Object.assign({}, st, { state: 'idle' })), running = az.parse(Object.assign({}, st, { state: 'allzones' }));
+  const idle = az.parse(Object.assign({}, st, { state: 'idle' })), running = az.parse(Object.assign({}, st, { state: 'running' }));
   let m = az.nextMsg(idle, msg);
   assert(m === msg && az.shown(idle, m) === msg, 'E5: the accepted message is shown on the idle poll after the write');
   m = az.nextMsg(idle, m);
@@ -131,7 +131,7 @@ for (const f of ['reach_stop', 'test_stop', 'dwell_none', 'cp_stop', 'hold_refus
 const okRes = [{ zone: 0, kind: 'full', flag_names: [], k: 100, kprime: 0.01, tau_s: 1000, l_s: 90, kp: 0.01, ti_s: 800 }, { zone: 2, kind: 'quick', flag_names: [], k: 90, kprime: 0.01, tau_s: 900, l_s: 90, kp: 0.02, ti_s: 700 }];
 const ben = az.parse(Object.assign({}, st, { az_flag_names: ['climb_done', 'hr_fired', 'dwell_done', 'cp_estimate'], az_result: okRes }));
 assert(az.flagLine(ben) === '' && !az.isFlagged(ben) && /^Notes: climb done, climb detector fired, dwell measured/.test(az.note(ben)) && az.accEn(ben, false, false), 'benign flags are neutral notes, Accept stays enabled');
-assert(!az.accEn(ben, true, false) && !az.accEn(ben, false, true) && !az.accEn(Object.assign({}, ben, { state: 'allzones' }), false, false), 'Accept off while in flight, after accept, and while running');
+assert(!az.accEn(ben, true, false) && !az.accEn(ben, false, true) && !az.accEn(Object.assign({}, ben, { state: 'running' }), false, false), 'Accept off while in flight, after accept, and while running');
 assert(az.body('2600', 'c') === null && az.body('-1', 'c') === null && az.body('Infinity', 'c') === null && az.body('2600', 'f') === null && az.body('1400', 'c') !== null, 'T_test validated to 0..1400 C');
 { // E5: Accept follows the result kinds, not only the run flags (no flagged run flag is set in any of these)
   const mk = function (r2) { return az.parse(Object.assign({}, st, { az_flag_names: [], az_result: [okRes[0], r2] })); };
@@ -208,10 +208,15 @@ assert(/Recommended: <a href="\/settings\/zones#azAutotuneCard">/.test(W), 'wiza
 }
 assert(/id="azDiscardBtn"/.test(Z) && /getElementById\('azDiscardBtn'\)\.addEventListener\('click'[\s\S]{0,200}fetch\('\/api\/autotune\/abort', \{ method: 'POST', headers: [^}]*\}, body: 'dismiss=1' \}\)/.test(Z), 'L6: the Discard result button posts the existing abort route with dismiss=1 (no new URI)');
 assert(/azDiscardBtn'\)\.disabled = !\(fin && !azBusy\)/.test(Z), 'L6: Discard is enabled only for a finished (done / aborted) result');
-{ // ATEST: the firmware's do-not-finish warning reaches the status line whole
-  const w = 'Predicted run time 14.3 h is 85% or more of the 16 h limit: this level may not finish inside the 16 h limit on this kiln. A run that does not finish stores nothing, and a lower test temperature is more likely to give a result.';
+{ // ATEST: the firmware's start warning reaches the status line whole, through what the page renders from a status payload
+  const w = 'Predicted run time is about 14.3 h of the 16 h limit. If this kiln heats slower than expected the run may not finish, and a run that does not finish stores nothing. A lower test temperature leaves more margin.';
   assert(az.startWarn(JSON.stringify({ ok: true, scope: 'all', warning: w })) === w, 'ATEST: the warning text is passed to the page unchanged');
-  assert(/may not finish inside the 16 h limit/.test(w) && /stores nothing/.test(w) && /lower test temperature/.test(w), 'ATEST: the wording says it may not finish, nothing is stored, and a lower temperature is more likely to work');
+  az.setWarn(az.startWarn(JSON.stringify({ ok: true, scope: 'all', warning: w })));
+  const running = az.line(az.parse(Object.assign({}, st, { state: 'running', est_remaining_s: 3600 })));
+  assert(running.indexOf(' Warning: ' + w) >= 0 && /may not finish/.test(running) && /stores nothing/.test(running) && /lower test temperature leaves more margin\.$/.test(running), 'ATEST: a running status line carries the whole warning, wording included');
+  assert(az.line(az.parse(st)).indexOf('Warning:') < 0, 'ATEST: a finished (done) status line does not show the start warning');
+  az.setWarn('');
+  assert(az.line(az.parse(Object.assign({}, st, { state: 'running' }))).indexOf('Warning:') < 0, 'ATEST: no start warning, no Warning text on the status line');
 }
 assert(az.startWarn('{"ok":true,"scope":"all","warning":"predicted run 14.2 h"}') === 'predicted run 14.2 h' && az.startWarn('{"ok":true,"scope":"all"}') === '' && az.startWarn('not json') === '', 'AT-FIT: the start response warning is read, absent or unreadable gives none');
 assert(/azStartWarn = azStartWarning\(t\); window\.kcRunStarted\(azStartWarn/.test(Z) && /' Warning: ' \+ azStartWarn/.test(Z), 'AT-FIT: the start warning is kept and shown on the status line while the run is active');

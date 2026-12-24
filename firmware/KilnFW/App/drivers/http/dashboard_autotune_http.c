@@ -680,10 +680,10 @@ static __attribute__((noinline)) esp_err_t autotune_start_single(httpd_req_t *re
     return httpd_resp_sendstr(req, "{\"ok\":true}");
 }
 
-/* The all-zones start's scratch block: request body, the engine's text slot (a started run: model warning + 85 % warning, at most 286 chars
- * joined; a refusal is cut to READINESS_GATE_MSG_CAP - 1 before it is sent), the reply. */
+/* The all-zones start's scratch block: request body, the engine's text slot (a started run: model warning + run-time warning + first-heat note, see
+ * AUTOTUNE_AZ_START_TEXT_MAX; a refusal is cut to READINESS_GATE_MSG_CAP - 1 before it is sent), the reply. */
 #define AZ_BODY_CAP 193u
-#define AZ_WARN_CAP 560u /* model warning + 85 % warning (286) + first-heat sentence (about 250) */
+#define AZ_WARN_CAP AUTOTUNE_AZ_START_TEXT_MAX /* model warning + run-time sentence + first-heat note: the worst joined text is pinned in test_autotune_engine_prestart.c (ATEST) */
 #define AZ_REPLY_CAP (36u + AZ_WARN_CAP + 3u)
 _Static_assert(AZ_REPLY_CAP >= sizeof("{\"ok\":true,\"scope\":\"all\",\"warning\":\"") - 1u + AZ_WARN_CAP + 3u, "the reply area holds the prefix, a full warning and the closing quote, brace and NUL");
 

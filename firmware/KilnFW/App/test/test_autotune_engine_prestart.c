@@ -9662,10 +9662,11 @@ static void test_e3k_start_and_schedule(void)
         TEST_CHECK(!autotune_az_start_refused(cap) && !autotune_az_start_refused(cap + slk) && autotune_az_start_refused(cap + slk + 1.0f),
                    "ATTIME: exactly cap + 1.5 h is accepted, one second more is refused");
         char wtxt[320];
-        TEST_CHECK(autotune_az_start_warning(cap + 1800.0f, wtxt, sizeof(wtxt)) && strstr(wtxt, "over the 16 h limit") != NULL && strstr(wtxt, "may be cut off before the relay step") != NULL &&
-                       strstr(wtxt, "checkpoint") == NULL,
-                   "ATTIME: an estimate over the cap warns in words and does not promise a checkpoint stop");
-        TEST_CHECK(autotune_az_start_warning(0.9f * cap, wtxt, sizeof(wtxt)) && strstr(wtxt, "or more of the 16 h limit") != NULL && strstr(wtxt, "cut off") == NULL, "ATTIME: just under the cap the near-limit text is used");
+        TEST_CHECK(autotune_az_start_warning(cap + 1800.0f, wtxt, sizeof(wtxt)) && strstr(wtxt, "over the 16 h limit") != NULL && strstr(wtxt, "will probably not finish on this kiln") != NULL &&
+                       strstr(wtxt, "stores nothing") != NULL && strstr(wtxt, "is more likely to give a result") != NULL && strstr(wtxt, "checkpoint") == NULL,
+                   "ATTIME: an estimate over the cap warns in words (probably not finish, stores nothing) and does not promise a checkpoint stop");
+        TEST_CHECK(autotune_az_start_warning(0.9f * cap, wtxt, sizeof(wtxt)) && strstr(wtxt, "Predicted run time is about ") != NULL && strstr(wtxt, " h of the 16 h limit.") != NULL && strstr(wtxt, "If this kiln heats slower than expected the run may not finish") != NULL &&
+                       strstr(wtxt, "leaves more margin.") != NULL && strstr(wtxt, "over the") == NULL && strstr(wtxt, "probably") == NULL, "ATTIME: just under the cap the near-limit text is used (conditional, no prediction of failure)");
         TEST_CHECK(!autotune_az_start_warning(0.5f * cap, wtxt, sizeof(wtxt)) && wtxt[0] == '\0', "ATTIME: well under the cap there is no warning");
     }
     {   /* ATTIME review: the S8 clamp sweep: limits 1.0 to 14.9 C/min in 0.1 steps, a 600 C/h wizard ramp: every start is accepted and no commanded rate is over 0.8 x limit x 60 (one ulp allowed) */
@@ -11779,18 +11780,18 @@ static void test_atfit(void)
         TEST_CHECK(fabsf(autotune_az_predicted_total_s(est, 7200u) - 12.0f * 3600.0f) < 1.0f, "AT-FIT a: total = estimate - flat relay allowance + predicted relay time");
         {   /* ATEST (SIZEPOW question 3): the honest estimate for the warning and the displayed time; the refusal stays on the best case */
             const float Tt[5] = {910.0f, 1000.0f, 1100.0f, 1200.0f, 1280.0f};
-            const float want_h[5] = {11.78f, 12.46f, 13.26f, 14.12f, 14.85f}; /* the SIZEPOW fit on the owner kiln: 197 L, 10.5 kW (6.4 C/min), 1300 C, wizard ramp 300 C/h */
+            const float want_h[5] = {11.778f, 12.456f, 13.271f, 14.166f, 14.950f}; /* the firmware fit on the owner kiln: 197 L, 10.5 kW (6.4 C/min), 1300 C, wizard ramp 300 C/h (the study function: 11.78 / 12.46 / 13.26 / 14.12 / 14.85 h; the checkpoint leg now follows the net rate too) */
             bool table_ok = true, mono = true;
             for (int i = 0; i < 5; i++) {
                 const float h = autotune_az_estimate_s(19.0f, Tt[i], 300.0f, 1300.0f, 6.4f) / 3600.0f;
-                if (fabsf(h - want_h[i]) > 0.06f) table_ok = false;
+                if (fabsf(h - want_h[i]) > 0.01f) table_ok = false;
                 if (i > 0 && !(h > autotune_az_estimate_s(19.0f, Tt[i - 1], 300.0f, 1300.0f, 6.4f) / 3600.0f)) mono = false;
             }
             if (getenv("ATEST_TABLE")) { /* the measurement table (docs/sim/data/sizepow/atest_measure.py reads these lines): firmware values for the owner kiln, wizard ramp 300 C/h */
                 for (int t = 500; t <= 1290; t += 10) printf("ATESTROW %d %.5f %.5f\n", t, (double)autotune_az_estimate_s(19.0f, (float)t, 300.0f, 1300.0f, 6.4f) / 3600.0, (double)autotune_az_estimate_best_case_s(19.0f, (float)t, 300.0f) / 3600.0);
                 for (int t = 1210; t <= 1290; t += 10) printf("ATESTROW %d %.5f %.5f\n", t, (double)autotune_az_estimate_s(19.0f, (float)t, 300.0f, 1300.0f, 6.4f) / 3600.0, (double)autotune_az_estimate_best_case_s(19.0f, (float)t, 300.0f) / 3600.0);
             }
-            TEST_CHECK(table_ok, "ATEST: the estimate at 910 / 1000 / 1100 / 1200 / 1280 C on the owner kiln matches the fitted table (11.78 / 12.46 / 13.26 / 14.12 / 14.85 h; the SIZEPOW study function within 0.12 h)");
+            TEST_CHECK(table_ok, "ATEST: the estimate at 910 / 1000 / 1100 / 1200 / 1280 C on the owner kiln matches the firmware table (11.78 / 12.46 / 13.27 / 14.17 / 14.95 h; the SIZEPOW study function within 0.1 h)");
             for (float t = 600.0f; t < 1290.0f; t += 10.0f) {
                 if (!(autotune_az_estimate_s(19.0f, t + 10.0f, 300.0f, 1300.0f, 6.4f) > autotune_az_estimate_s(19.0f, t, 300.0f, 1300.0f, 6.4f))) mono = false;
             }
@@ -11798,9 +11799,79 @@ static void test_atfit(void)
             TEST_CHECK(autotune_az_estimate_s(19.0f, 1100.0f, 300.0f, 1300.0f, 3.0f) > autotune_az_estimate_s(19.0f, 1100.0f, 300.0f, 1300.0f, 6.4f), "ATEST: a slower first heat (smaller kiln-power per volume) gives a longer estimate");
             TEST_CHECK(autotune_az_estimate_s(19.0f, 1100.0f, 60.0f, 1300.0f, 6.4f) > autotune_az_estimate_s(19.0f, 1100.0f, 300.0f, 1300.0f, 6.4f), "ATEST: a slower configured ramp gives a longer estimate");
             const float bc = autotune_az_estimate_best_case_s(19.0f, 1100.0f, 300.0f);
-            TEST_CHECK(autotune_az_estimate_s(19.0f, 1100.0f, 300.0f, 1300.0f, 0.0f) == bc && autotune_az_estimate_s(19.0f, 1100.0f, 300.0f, 0.0f, 6.4f) == bc &&
-                           autotune_az_estimate_s(19.0f, 1100.0f, 300.0f, NAN, 6.4f) == bc && autotune_az_estimate_s(19.0f, 1100.0f, 300.0f, 1300.0f, NAN) == bc && isnan(autotune_az_estimate_s(NAN, 1100.0f, 300.0f, 1300.0f, 6.4f)) == isnan(autotune_az_estimate_best_case_s(NAN, 1100.0f, 300.0f)),
-                       "ATEST: size or power unknown (rate 0 or NaN), kiln maximum 0 or NaN: the best case, as before");
+            TEST_CHECK(autotune_az_estimate_s(19.0f, 1100.0f, 300.0f, 0.0f, 6.4f) == bc && autotune_az_estimate_s(19.0f, 1100.0f, 300.0f, NAN, 6.4f) == bc &&
+                           autotune_az_estimate_s(19.0f, 1100.0f, 300.0f, INFINITY, 6.4f) == bc && isnan(autotune_az_estimate_s(NAN, 1100.0f, 300.0f, 1300.0f, 6.4f)) == isnan(autotune_az_estimate_best_case_s(NAN, 1100.0f, 300.0f)),
+                       "ATEST: an unknown or invalid kiln maximum (0, NaN, inf): the best case");
+            {   /* the fallback threshold kiln_max_c > 20 is pinned: at and under 20 C the best case, just over it the fit */
+                TEST_CHECK(autotune_az_estimate_s(19.0f, 1100.0f, 300.0f, 20.0f, 6.4f) == bc && autotune_az_estimate_s(19.0f, 1100.0f, 300.0f, 10.0f, 6.4f) == bc &&
+                               autotune_az_estimate_s(19.0f, 1100.0f, 300.0f, -5.0f, 6.4f) == bc && autotune_az_estimate_s(19.0f, 1100.0f, 300.0f, 20.5f, 6.4f) > bc,
+                           "ATEST: the kiln maximum threshold is 20 C: 20, 10 and -5 give the best case, 20.5 gives the fit");
+            }
+            {   /* the default rate: size or power unknown (0, NaN, negative) is the fit rate 6.4 C/min, not the best case */
+                const float f64 = autotune_az_estimate_s(19.0f, 1100.0f, 300.0f, 1300.0f, 6.4f);
+                TEST_CHECK(AUTOTUNE_AZ_FIT_DEFAULT_CPM == 6.4f && autotune_az_estimate_s(19.0f, 1100.0f, 300.0f, 1300.0f, 0.0f) == f64 && autotune_az_estimate_s(19.0f, 1100.0f, 300.0f, 1300.0f, NAN) == f64 &&
+                               autotune_az_estimate_s(19.0f, 1100.0f, 300.0f, 1300.0f, -1.0f) == f64 && f64 > bc,
+                           "ATEST: an unknown first-heat rate uses the default 6.4 C/min (the fit plants), not the best case");
+            }
+            {   /* a fast kiln: the fit is never under the best case; up to 900 C (where the fit's settle term is below the best case's flat allowance) the result is exactly the best case */
+                bool fast_eq = true, fast_ge = true;
+                const float rates[2] = {20.0f, 40.0f};
+                for (int ri = 0; ri < 2; ri++)
+                    for (float t = 400.0f; t <= 1280.0f; t += 40.0f) {
+                        const float v = autotune_az_estimate_s(19.0f, t, 300.0f, 1300.0f, rates[ri]), b0 = autotune_az_estimate_best_case_s(19.0f, t, 300.0f);
+                        if (v < b0) fast_ge = false;
+                        if (t <= 900.0f && v != b0) fast_eq = false;
+                    }
+                TEST_CHECK(fast_eq, "ATEST: a fast kiln (20 and 40 C/min first heat) up to 900 C gets exactly the best case");
+                TEST_CHECK(fast_ge, "ATEST: a fast kiln is never estimated under the best case at any level");
+            }
+            {   /* a coarse sweep: never NaN, inf, negative or under the best case, never above the clamp (unless the best case is) */
+                const float maxes[4] = {600.0f, 1000.0f, 1300.0f, 1500.0f};
+                const float ramps[6] = {0.0f, 1.0f, 30.0f, 150.0f, 300.0f, 900.0f};
+                const float lvls[6] = {300.0f, 600.0f, 900.0f, 1100.0f, 1250.0f, 1400.0f};
+                const float starts[4] = {-10.0f, 19.0f, 300.0f, 800.0f};
+                const float rts[7] = {-3.0f, 0.0f, 0.3f, 2.0f, 6.4f, 20.0f, 60.0f};
+                int n = 0, bad = 0;
+                for (int a = 0; a < 4; a++) for (int b = 0; b < 6; b++) for (int c = 0; c < 6; c++) for (int d = 0; d < 4; d++) for (int e = 0; e < 7; e++) {
+                    const float st = starts[d], lv = lvls[c];
+                    const float v = autotune_az_estimate_s(st, lv, ramps[b], maxes[a], rts[e]);
+                    const float bcv = autotune_az_estimate_best_case_s(st, lv, ramps[b]);
+                    n++;
+                    if (!isfinite(v) || v < 0.0f || v < bcv || (v > AUTOTUNE_AZ_FIT_MAX_S && v != bcv)) bad++;
+                }
+                TEST_CHECK(n == 4 * 6 * 6 * 4 * 7 && bad == 0, "ATEST: over a sweep of kiln maximum, ramp, start, level and rate the estimate is finite, not negative, not under the best case and not above the clamp");
+                /* an absurd kiln (rate 0.01 C/min, 1500 C) is clamped, not converted from a huge float */
+                const float absurd = autotune_az_estimate_s(19.0f, 1250.0f, 300.0f, 1500.0f, 0.01f);
+                TEST_CHECK(absurd == AUTOTUNE_AZ_FIT_MAX_S, "ATEST: an absurdly slow kiln returns the clamp (10 x the cap)");
+            }
+            {   /* monotonic: non-decreasing in the level, non-increasing in the start temperature, rates 2 to 40 C/min, kiln max 1300 C */
+                const float rts[7] = {2.0f, 3.0f, 4.5f, 6.4f, 10.0f, 20.0f, 40.0f};
+                const float ramps[3] = {0.0f, 150.0f, 300.0f};
+                const float maxes[3] = {1000.0f, 1300.0f, 1500.0f};
+                int bad_lvl = 0, bad_start = 0;
+                for (int e = 0; e < 7; e++) for (int b = 0; b < 3; b++) for (int a = 0; a < 3; a++) {
+                    for (float st = 19.0f; st <= 1100.0f; st += 81.0f) {
+                        float prev = -1.0f;
+                        for (float lv = st + 5.0f; lv <= maxes[a] - 20.0f; lv += 15.0f) {
+                            const float v = autotune_az_estimate_s(st, lv, ramps[b], maxes[a], rts[e]);
+                            if (prev >= 0.0f && v < prev - 0.5f) bad_lvl++;
+                            prev = v;
+                        }
+                    }
+                    for (float lv = 600.0f; lv <= maxes[a] - 20.0f; lv += 100.0f) {
+                        float prev = -1.0f;
+                        for (float st = 19.0f; st <= lv; st += 20.0f) {
+                            const float v = autotune_az_estimate_s(st, lv, ramps[b], maxes[a], rts[e]);
+                            if (prev >= 0.0f && v > prev + 0.5f) bad_start++;
+                            prev = v;
+                        }
+                    }
+                }
+                TEST_CHECK(bad_lvl == 0, "ATEST: the estimate never falls as the test level rises (rates 2 to 40 C/min, starts up to the level)");
+                TEST_CHECK(bad_start == 0, "ATEST: the estimate never rises as the start temperature rises (rates 2 to 40 C/min)");
+                /* the reviewer's worst point: max 1260, fallback ramp, 2 C/min, start 1100 C: the level 1235 C is not below the level 1200 C */
+                TEST_CHECK(autotune_az_estimate_s(1100.0f, 1235.0f, 0.0f, 1260.0f, 2.0f) >= autotune_az_estimate_s(1100.0f, 1200.0f, 0.0f, 1260.0f, 2.0f), "ATEST: a slow kiln with a warm start: a higher level is not estimated shorter (checkpoint leg net-rate limited)");
+            }
             TEST_CHECK(autotune_az_estimate_s(19.0f, 1280.0f, 300.0f, 1300.0f, 6.4f) / 3600.0f > 0.85f * 16.0f && autotune_az_estimate_s(19.0f, 1100.0f, 300.0f, 1300.0f, 6.4f) / 3600.0f < 0.85f * 16.0f,
                        "ATEST: on the owner kiln the warning threshold (13.6 h) falls between 1100 and 1280 C");
             /* the refusal boundary is the best case's, unchanged: a start the best case accepts is accepted whatever the honest estimate says */
@@ -11818,7 +11889,7 @@ static void test_atfit(void)
             s_stub_kiln_volume_dl = 1970u; /* 197 L, 10.5 kW: 6.4 C/min */
             e2[0] = '\0';
             const bool ok_a = k_run_all(1250.0f, e2, sizeof(e2));
-            const bool warned_a = strstr(e2, "may not finish inside the 16 h limit on this kiln") != NULL && strstr(e2, "stores nothing") != NULL && strstr(e2, "lower test temperature") != NULL;
+            const bool warned_a = strstr(e2, "may not finish") != NULL && strstr(e2, "stores nothing") != NULL && strstr(e2, "lower test temperature") != NULL && strstr(e2, "will probably") == NULL;
             k_start();
             s_stub_get_max_ramp_value = 300.0f; /* the owner's wizard ramp */
             for (uint8_t z = 0; z < MAX31856_CHANNEL_COUNT; z++) s_stub_coil_power_w[z] = (z < nz) ? 10500.0f / (float)nz : 0.0f;
@@ -11834,17 +11905,84 @@ static void test_atfit(void)
             memset(s_stub_coil_power_w, 0, sizeof(s_stub_coil_power_w));
             e2[0] = '\0';
             const bool ok_c = k_run_all(1250.0f, e2, sizeof(e2));
-            TEST_CHECK(ok_c && strstr(e2, "may not finish") == NULL, "ATEST: with no size entered the start text is today's (the best case, no warning)");
+            TEST_CHECK(ok_c && strstr(e2, "may not finish") != NULL && strstr(e2, "stores nothing") != NULL, "ATEST: with no size entered the default rate 6.4 C/min gives the same honest warning as the fit plants");
             k_start();
             s_stub_get_max_ramp_value = 300.0f;
             for (uint8_t z = 0; z < MAX31856_CHANNEL_COUNT; z++) s_stub_coil_power_w[z] = (z < nz) ? 10500.0f / (float)nz : 0.0f;
             s_stub_kiln_volume_dl = 30000u; /* 3000 L on 10.5 kW: 0.42 C/min, the honest estimate is far over the cap plus the slack */
             e2[0] = '\0';
-            TEST_CHECK(k_run_all(1100.0f, e2, sizeof(e2)) && strstr(e2, "over the 16 h limit: lower T_test") == NULL && strstr(e2, "may not finish") != NULL,
+            TEST_CHECK(k_run_all(1100.0f, e2, sizeof(e2)) && strstr(e2, "over the 16 h limit: lower T_test") == NULL && strstr(e2, "will probably not finish on this kiln") != NULL,
                        "ATEST: a start the best case accepts is never refused on the honest estimate, even when that is far over the 16 h limit: it starts with the warning");
             s_stub_kiln_volume_dl = 0u;
             memset(s_stub_coil_power_w, 0, sizeof(s_stub_coil_power_w));
             s_stub_get_max_ramp_value = ramp_keep;
+        }
+        {   /* ATEST: the displayed remaining time stays consistent for the whole run (display only) */
+            const float ramp_keep = s_stub_get_max_ramp_value;
+            k_start();
+            s_stub_get_max_ramp_value = 300.0f;
+            const uint8_t nz = zones_config_get_thermo_count();
+            for (uint8_t z = 0; z < MAX31856_CHANNEL_COUNT; z++) s_stub_coil_power_w[z] = (z < nz) ? 10500.0f / (float)nz : 0.0f;
+            s_stub_kiln_volume_dl = 1970u;
+            char e3[640];
+            e3[0] = '\0';
+            const bool ok = k_run_all(1200.0f, e3, sizeof(e3));
+            const float launch_s = s_at.est_remaining_s;
+            const float honest_s = s_at.az_ws ? s_at.az_ws->honest_total_s : 0.0f;
+            TEST_CHECK(ok && honest_s > 13.0f * 3600.0f && launch_s == honest_s, "ATEST display: at launch the shown time is the honest total of the run (owner kiln, 1200 C: over 13 h)");
+            profile_exec_at_snapshot_t sn;
+            memset(&sn, 0, sizeof(sn));
+            sn.segment_index = 200u; /* not the candle segment: the in-run estimate below is the plain phase one */
+            g_test_stub_tick += 10000u;
+            if (s_at.az_ws) az_status_update(s_at.az_ws, &sn);
+            const float tick1_s = s_at.est_remaining_s;
+            TEST_CHECK(fabsf((launch_s - tick1_s) - 10.0f) < 1.5f, "ATEST display: after the first 10 s tick the shown time dropped by about the tick, not by hours");
+            const float in_run_s = s_at.az_ws ? az_ws_est_remaining_s(s_at.az_ws, 0.0f, false, false) : 0.0f;
+            TEST_CHECK(in_run_s > 0.0f && in_run_s < tick1_s - 3600.0f, "ATEST display: the in-run estimate is far below the honest total (the premise of the fix)");
+            /* a run with no honest total shows exactly the in-run value of today */
+            if (s_at.az_ws) {
+                s_at.az_ws->honest_total_s = 0.0f;
+                az_status_update(s_at.az_ws, &sn);
+                float mean_lg = 0.0f;
+                for (uint8_t k = 0; k < s_at.az_ws->nz; k++) mean_lg += s_at.az_ws->last_good_c[k];
+                mean_lg /= (float)s_at.az_ws->nz;
+                TEST_CHECK(s_at.est_remaining_s == az_ws_est_remaining_s(s_at.az_ws, mean_lg, false, false), "ATEST display: a run without an honest total shows exactly the in-run estimate");
+            }
+            /* the pure rule */
+            TEST_CHECK(autotune_az_displayed_remaining_s(5000.0f, 0.0f, 100.0f) == 5000.0f && autotune_az_displayed_remaining_s(5000.0f, NAN, 100.0f) == 5000.0f && autotune_az_displayed_remaining_s(5000.0f, -1.0f, 100.0f) == 5000.0f,
+                       "ATEST display: no honest total (0, NaN, negative) shows the in-run value as is");
+            TEST_CHECK(autotune_az_displayed_remaining_s(100.0f, 50000.0f, 60000.0f) == 100.0f && autotune_az_displayed_remaining_s(0.0f, 50000.0f, 60000.0f) == 0.0f && autotune_az_displayed_remaining_s(0.0f, 50000.0f, 50000.0f) == 0.0f,
+                       "ATEST display: elapsed past the honest total is never negative (the in-run value stands)");
+            bool no_rise = true, cap_ok = true;
+            for (float el = 0.0f; el <= 70000.0f; el += 700.0f)
+                for (float e1 = 0.0f; e1 <= 30000.0f; e1 += 1500.0f)
+                    for (float d = 0.0f; d <= 9000.0f; d += 1500.0f) {
+                        const float a = autotune_az_displayed_remaining_s(e1, 50000.0f, el), b = autotune_az_displayed_remaining_s(e1 + d, 50000.0f, el);
+                        if (b - a > d + 0.01f || a < 0.0f || b < a) no_rise = false;
+                        if (el > 0.0f && autotune_az_displayed_remaining_s(e1, 50000.0f, el) > autotune_az_displayed_remaining_s(e1, 50000.0f, el - 700.0f) + 0.01f) cap_ok = false;
+                    }
+            TEST_CHECK(no_rise, "ATEST display: the shown value never rises by more than the in-run estimate itself rises, and is never negative");
+            TEST_CHECK(cap_ok, "ATEST display: with the in-run estimate fixed, the shown value never rises as time passes");
+            s_stub_kiln_volume_dl = 0u;
+            memset(s_stub_coil_power_w, 0, sizeof(s_stub_coil_power_w));
+            s_stub_get_max_ramp_value = ramp_keep;
+        }
+        {   /* ATEST: the worst joined start text (model warning + over-cap sentence + first-heat note) fits the handler's text slot and is not cut mid-sentence */
+            char worst[AUTOTUNE_AZ_START_TEXT_MAX];
+            k_start();
+            s_az_feas_zone = 0;
+            s_az_feas_verdict = PROFILE_SEG_UNREACHABLE;
+            s_az_feas_target_c = 1280.0f;
+            s_az_feas_zone_b = 1; s_az_feas_verdict_b = PROFILE_SEG_UNREACHABLE; s_az_feas_target_b_c = 1280.0f;
+            s_az_first_heat_rate_cpm = 99.0f;
+            memset(worst, 0, sizeof(worst));
+            az_finish_start_warning(0x07u, 19.0f, 1280.0f, 300.0f, 160.0f * 3600.0f, worst, sizeof(worst));
+            const size_t wl = strlen(worst);
+            if (getenv("ATEST_TABLE")) printf("ATEST worst start text length %u of %u\n", (unsigned)wl, (unsigned)sizeof(worst));
+            TEST_CHECK(strstr(worst, "The stored model says") != NULL && strstr(worst, "Predicted run time 160.0 h is over the 16 h limit") != NULL && strstr(worst, "The first step takes a few minutes longer.") != NULL &&
+                           wl + 1u < sizeof(worst) && wl > 42u && strcmp(worst + wl - 42u, "The first step takes a few minutes longer.") == 0,
+                       "ATEST: the longest start text (model warning, over-cap sentence, first-heat note) fits the slot whole and ends with the last full sentence");
+            s_az_first_heat_rate_cpm = 0.0f;
         }
         /* the start-time prediction from the stored models: a slower stored tau gives a longer relay, between the floor and the 4 h store; no model = the flat allowance */
         const float tau0 = s_stub_model_tau_s, k0 = s_stub_prior_model_k_dc, win0 = s_stub_heater_window_ms;
@@ -11933,12 +12071,12 @@ static void test_atfit(void)
         s_stub_get_max_ramp_value = warn_ramp;
         err[0] = '\0';
         {
-            char big[560] = {0}; /* the handler's text slot (AZ_WARN_CAP, with the first-heat sentence still to come) */
+            char big[AUTOTUNE_AZ_START_TEXT_MAX] = {0}; /* the handler's text slot (AZ_WARN_CAP) */
             const bool ok = k_run_all(0.0f, big, sizeof(big));
             const char *a = strstr(big, "Predicted run time"), *b = strstr(big, "The stored model says");
             const size_t bl = strlen(big);
             TEST_CHECK(ok && a != NULL && b != NULL && b < a && strstr(big, "replaces it. Predicted run time") != NULL && bl > 192u && bl < 400u &&
-                           strcmp(big + bl - 9u, "a result.") == 0,
+                           strcmp(big + bl - 7u, "margin.") == 0,
                        "AT-FIT feas: with the production-size slot both full sentences arrive: the model warning first, then the run-time one, ending with a period (more than the old 192 B)");
         }
         s_stub_get_max_ramp_value = ramp0;

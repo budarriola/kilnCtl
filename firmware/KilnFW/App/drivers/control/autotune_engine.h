@@ -226,6 +226,7 @@ typedef struct {
  * 10 s sampling loses nothing a FOPDT fit can see, and it halves the trace. */
 #define AUTOTUNE_ENGINE_SAMPLE_PERIOD_S 10u
 #define AUTOTUNE_ENGINE_SETTLE_S 180u         /* baseline hold before stepping */
+#define AUTOTUNE_AZ_START_TEXT_MAX 640u /* the all-zones start's text slot (the HTTP handler's heap block): stored-model warning + run-time sentence + first-heat note, joined; ATEST pins the worst case against it */
 #define AUTOTUNE_ENGINE_DEFAULT_MAX_DURATION_S (4u * 3600u) /* TODO.md 6A.4's 4h budget */
 #define AUTOTUNE_ENGINE_MAX_SAMPLES 1440u     /* 4h at 10s/sample */
 
