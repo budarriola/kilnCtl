@@ -25,6 +25,7 @@
 #include "log_store_mount.h"
 #include "lvgl_port.h"
 #include "safety_link.h"
+#include "run_energy_feed.h"
 #include "telemetry_log.h"
 #include "uart_bridge.h"
 #include "uart_log_bridge.h"
@@ -205,6 +206,7 @@ void main_bridges_bringup(main_boot_ctx_t *ctx)
         // nothing until an operator calls telemetry_log_set_enabled() -- see
         // telemetry_log.h's file banner for why THAT default is OFF; the
         // flash persistence path has no such gate.
+        run_energy_feed_set_link(ctx->safety_err == ESP_OK ? ctx->safety : NULL); // cost-e1: Frame E energy counter for the run energy accounting
         if (telemetry_log_start() != ESP_OK) {
             ESP_LOGE(MAIN_TAG, "Failed to start telemetry_log task -- no firing/autotune UART telemetry this boot");
             startup_fault_note(STARTUP_FAULT_TELEMETRY_LOG);

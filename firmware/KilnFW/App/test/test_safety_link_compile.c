@@ -78,6 +78,7 @@
 #include "kilnlink/kilnlink_context.h"
 #include "safety_cfg_store.h"
 #include "kilnlink/kilnlink_fw_version.h" /* Frame C drift pin: CommonFW codec as reference */
+#include "kilnlink/kilnlink_power.h" /* cost-e1: Frame E energy_wh, encoded by the CommonFW codec */
 
 MAX31856Class *MAX31856_bus_channel(MAX31856BusClass *bus, uint8_t channel)
 { (void)bus; (void)channel; return NULL; }
@@ -1089,6 +1090,78 @@ static void set_power_frame_v2(uint8_t *p, uint8_t flags, uint16_t c0, uint16_t 
     memcpy(&p[55], &c0, sizeof(uint16_t));
     memcpy(&p[57], &c1, sizeof(uint16_t));
     memcpy(&p[59], &c2, sizeof(uint16_t));
+}
+
+// cost-e1: the Frame E energy counter is cached and served by safety_link_get_power_energy(). The frame is produced by the CommonFW
+// ENCODER (the reference layout), so a drift in either side's byte offset turns this red.
+static void power_energy_apply(SafetyLinkClass *link, double energy_wh, float p_total_w)
+{
+    kilnlink_power_t pw;
+    memset(&pw, 0, sizeof(pw));
+    pw.power_window_s = 120;
+    pw.mains_voltage_v = 240.0f;
+    pw.p_total_w = p_total_w;
+    pw.energy_wh = energy_wh;
+    uint8_t wire[KILNLINK_POWER_LEN_V2];
+    kilnlink_power_status_t st = KILNLINK_POWER_ERR_BUFFER_TOO_SMALL;
+    size_t len = kilnlink_power_encode(&pw, wire, sizeof(wire), &st);
+    TEST_CHECK(len == KILNLINK_POWER_LEN_V2 && st == KILNLINK_POWER_OK, "codec encodes a Frame E");
+    uart_proto_message_t msg;
+    memset(&msg, 0, sizeof(msg));
+    memcpy(msg.payload, wire, len);
+    msg.length = (uint8_t)len;
+    msg.rx_ms = uart_proto_rx_stamp_ms(s_fake_tick_count);
+    TEST_CHECK(safety_apply_power(link, &msg) == true, "the encoded Frame E is accepted");
+    link->ever_received = true;
+    link->cached_tick = s_fake_tick_count;
+}
+
+static void test_power_energy_cached_and_gated_on_link_and_freshness(void)
+{
+    TEST_SECTION("cost-e1: Frame E energy_wh round-trips from an encoded frame; invalid when the link is down or the frame is stale");
+    SafetyLinkClass link = make_link();
+    link.initialized = true;
+    bool valid = true;
+    double e = -1.0;
+    float p = 0.0f;
+    TEST_CHECK(safety_link_get_power_energy(&link, &valid, &e, &p) == ESP_OK && !valid && e == 0.0, "no frame yet: invalid, energy 0");
+
+    power_energy_apply(&link, 1234.5678, 900.0f);
+    TEST_CHECK(safety_link_get_power_energy(&link, &valid, &e, &p) == ESP_OK, "getter ok");
+    TEST_CHECK(valid && e == 1234.5678 && p == 900.0f, "fresh frame, link up: energy and total power round-trip exactly");
+
+    power_energy_apply(&link, 0.0, NAN);
+    (void)safety_link_get_power_energy(&link, &valid, &e, &p);
+    TEST_CHECK(valid && e == 0.0 && isnan(p), "a zero counter is valid (non-negative); NaN power is passed through for the caller to judge");
+
+    power_energy_apply(&link, -5.0, 100.0f);
+    (void)safety_link_get_power_energy(&link, &valid, &e, &p);
+    TEST_CHECK(!valid && e == 0.0, "a negative counter is invalid");
+
+    power_energy_apply(&link, (double)NAN, 100.0f);
+    (void)safety_link_get_power_energy(&link, &valid, &e, &p);
+    TEST_CHECK(!valid, "a NaN counter is invalid");
+
+    power_energy_apply(&link, 50.0, 100.0f);
+    (void)safety_link_get_power_energy(&link, &valid, &e, &p);
+    TEST_CHECK(valid && e == 50.0, "valid again after a good frame");
+
+    /* stale frame, link still up: the link's own status frame keeps arriving, the POWER frame does not */
+    const uint32_t t0 = uart_proto_rx_stamp_ms(s_fake_tick_count);
+    while ((uint32_t)(uart_proto_rx_stamp_ms(s_fake_tick_count) - t0) < SAFETY_LINK_POWER_FRESH_MS + 500u) {
+        s_fake_tick_count += 10;
+    }
+    link.cached_tick = s_fake_tick_count; /* link up (a status frame just arrived) */
+    (void)safety_link_get_power_energy(&link, &valid, &e, &p);
+    TEST_CHECK(!valid && e == 0.0, "frame older than SAFETY_LINK_POWER_FRESH_MS with the link up: invalid");
+
+    /* link down, frame fresh: a long silence on the status frames */
+    power_energy_apply(&link, 60.0, 100.0f);
+    link.ever_received = false; /* a link that never received a status frame is down */
+    (void)safety_link_get_power_energy(&link, &valid, &e, &p);
+    TEST_CHECK(!valid, "link down: invalid even though a POWER frame is cached");
+
+    TEST_CHECK(safety_link_get_power_energy(NULL, &valid, &e, &p) == ESP_ERR_INVALID_ARG, "null link refused");
 }
 
 static void test_apply_power_accepts_v1_and_v2_lengths_and_gates_counts_on_flag(void)
@@ -4770,6 +4843,7 @@ int main(void)
 
     test_apply_status_accepts_v1_and_v2_lengths();
     test_apply_power_accepts_v1_and_v2_lengths_and_gates_counts_on_flag();
+    test_power_energy_cached_and_gated_on_link_and_freshness();
     test_apply_status_v3_borrowed();
     test_apply_status_v3_tc_config_reasserted();
     test_apply_status_v3_active_slot();

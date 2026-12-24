@@ -1452,6 +1452,11 @@ typedef struct {
      * Becomes safety_link_status_t::diag_frame_age_ms. Meaningless until diag_ever_received. */
     bool                  diag_stale_latched; /* REBOOTFX7 LOW-1: set once the DIAG age was seen past SAFETY_LINK_DIAG_FRESH_MS; cleared only by the next DIAG apply */
     uint32_t              diag_tick; /* ms receive stamp (uart_proto_message_t::rx_ms), not a tick count */
+    /* cost-e1: Frame E energy_wh (f64 at bytes 47..54, Wh since the Pico last booted) and the ms receive stamp of the frame that carried it.
+     * Kept out of `cached` so safety_link_status_t does not grow. Read only through safety_link_get_power_energy(). */
+    double                power_energy_wh;
+    uint32_t              power_energy_rx_ms;
+    bool                  power_energy_known;
 
     /* Last CONFIG_PAGE (0x1F) frame that arrived while NOBODY was waiting for
      * one, kept so safety_link_get_config_page() can still find it.
@@ -1904,6 +1909,16 @@ esp_err_t safety_link_get_status(SafetyLinkClass *link, safety_link_status_t *ou
  * the link is up). *out_reason is 0 when not fresh. Same locking as
  * safety_link_get_status() without copying the large status struct. */
 esp_err_t safety_link_get_diag_trip_reason(SafetyLinkClass *link, bool *out_fresh, uint8_t *out_reason);
+
+/* A frame older than this is not trusted as a live energy counter (Pico sends Frame E every 2 s; three missed pushes). */
+#define SAFETY_LINK_POWER_FRESH_MS 6500u
+
+/* cost-e1: the Pico's Frame E energy counter (Wh since the Pico last booted; resets on its reboot) and the 120 s average total power
+ * (NaN if a contributing channel is invalid or mains voltage is unset). *out_valid is true only when the link is up, a POWER frame
+ * arrived within SAFETY_LINK_POWER_FRESH_MS and the counter is finite and non-negative; otherwise *out_energy_wh is 0. Short lock,
+ * no status-struct copy. */
+esp_err_t safety_link_get_power_energy(SafetyLinkClass *link, bool *out_valid, double *out_energy_wh, float *out_power_total_w);
+
 
 /* A2 (ZONE_SENSOR_RELAY_FLEX_PLAN): the Pico J7 sample for the virtual thermocouple channel
  * (control/thermo_channel_read.c provider), copied under the link lock without the large status

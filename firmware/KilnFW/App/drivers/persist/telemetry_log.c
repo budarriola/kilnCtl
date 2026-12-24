@@ -18,6 +18,7 @@
 #include "event_log.h"
 #include "profile_executor.h"
 #include "profile_executor_weak_release.h" /* WZR_DRIFT_END */
+#include "run_energy_feed.h" /* cost-e1: once-per-second run energy accounting */
 #include "stack_margin.h"
 #include "telemetry_format.h"
 #include "telemetry_time_sync.h"
@@ -255,6 +256,9 @@ static void telemetry_log_task(void *arg)
 
         /* FD-04/FQ-01..03/BH-02: SYS_BOOT marker, TIME_SYNC event, boot_history wall-time backfill. */
         telemetry_time_sync_service((uint32_t)(hal_time_now_us() / 1000000));
+
+        /* cost-e1: run energy accounting (run_energy.c). No new large local: fst is the static above, the feed keeps its own small statics. */
+        run_energy_feed_service(fst);
 
         /* FD-05: persist any Pico trips the link RX task queued (flash hop, not the RX context). */
         (void)trip_history_flush();

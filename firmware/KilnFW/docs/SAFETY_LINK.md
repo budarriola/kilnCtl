@@ -726,3 +726,23 @@ policy is on); answer with a 22-byte frame and confirm it is rejected and
 counted rather than partially applied; answer with bits 0/1 set in flags and
 confirm the ESP clears them; push an unsolicited status and confirm the cache
 picks it up without a request.
+
+## Run energy accounting (COST e1)
+
+The Pico's Frame E carries `energy_wh` (f64, Wh since the Pico last booted, bytes 47..54; no protocol change). `safety_link_frames.c`
+caches it, with the frame's receive stamp, outside `safety_link_status_t`; `safety_link_get_power_energy()` returns it with a validity
+bit (link up, a POWER frame within `SAFETY_LINK_POWER_FRESH_MS` = 6500 ms, finite, non-negative) and the 120 s average total power.
+
+`persist/run_energy.c` (host-tested, `test_run_energy.c`) counts the energy of one run, a profile firing or an executor autotune run, in
+`RUN_ENERGY_BUCKETS` = 192 buckets of 15 minutes relative to the run start (48 h), as u16 Wh. `persist/run_energy_feed.c` calls it once a
+second from the telemetry task. A run start is a change of `profile_executor_run_key()` (or the executor going from idle to RUNNING).
+Per tick the source is MEASURED when the Pico counter is valid and its power is finite (the counter's increase since the last tick, spread
+over the buckets the gap spans, so a missed tick loses nothing); a decrease or an increase above 1.5 x whole-kiln nameplate x real dt + 1 Wh
+(100 kW when no nameplate) means the Pico rebooted or the counter is not trusted, so it is re-baselined and the estimate is used for that
+tick. Otherwise ESTIMATED: sum over zones of nameplate W x duty x dt, dt bounded at 10 s. A zone's nameplate is its `coil_power_w`, else an
+equal share of the whole-kiln nameplate (param 0x0319) over the zones; with neither it counts 0 and flags `NAMEPLATE_MISSING`.
+
+Energy after 48 h is in `total_wh` and `overflow_wh`, flagged, and in no bucket. A bucket stops at 65535 Wh (flag), never wraps. Frozen at
+run end and kept until the next run starts; a pause keeps integrating. Not persisted (a firing is not resumed across a reboot). State is in
+PSRAM (about 1 KB); `run_energy_get_snapshot()` copies it into a caller buffer (`run_energy_snapshot_t`, 416 bytes). Not yet served: a later
+package (e2) adds the JSON field.

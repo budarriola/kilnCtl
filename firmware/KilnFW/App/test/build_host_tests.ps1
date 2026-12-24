@@ -1564,6 +1564,15 @@ try {
             "`"$(Join-Path $hwAbsDir 'esp/common/hal_esp_common.c')`""
     Invoke-HostTestExe -Name "autotune_az_persist" -ExePath $exeAzp -BuildCmd $cmdAzp
 
+    # ---- test_run_energy.c (cost-e1): run energy accounting in 15 minute buckets; pure module, no fakes needed ----
+    $exeRe = Join-Path $outDir "kilnctl_host_tests_run_energy.exe"
+    $reObjDir = Join-Path $outDir "run_energy_obj"
+    New-Item -ItemType Directory -Force -Path $reObjDir | Out-Null
+    $cmdRe = "cl @`"$hostTestsRsp`" /std:c11 " +
+            "/Fo:`"$reObjDir\\`" /Fe:`"$exeRe`" `"$(Join-Path $testDir 'test_run_energy.c')`" " +
+            "`"$(Join-Path $driversDir 'persist/run_energy.c')`""
+    Invoke-HostTestExe -Name "run_energy" -ExePath $exeRe -BuildCmd $cmdRe
+
     # ---- test_profiles_live_http.c: its own separate executable ---------------
     # docs/LIVE_PROFILE_EDIT.md pass 2 (section 10/11 HTTP surface). Same
     # "#includes the .c directly" reason as test_live_profile.c above -- it
@@ -2097,7 +2106,7 @@ try {
                  "kilnlink_set_log_level.c", "kilnlink_set_param.c", "kilnlink_frame.c", "kilnlink_crc.c",
                  "kilnlink_param.c", "kilnlink_param_value.c", "kilnlink_ct_auto_zero_begin.c",
                  "kilnlink_get_ct_auto_zero.c", "kilnlink_ct_auto_zero_status.c",
-                 "kilnlink_stack_margin.c", "kilnlink_get_stack_margin.c", "kilnlink_fw_version.c") | ForEach-Object { "`"$(Join-Path $commonSrc $_)`"" }
+                 "kilnlink_stack_margin.c", "kilnlink_get_stack_margin.c", "kilnlink_fw_version.c", "kilnlink_power.c") | ForEach-Object { "`"$(Join-Path $commonSrc $_)`"" }
     $cmd14 = "cl @`"$hostTestsRsp`" /std:c11 " +
             "/Fo:`"$slObjDir\\`" /Fe:`"$exe14`" " +
             "`"$(Join-Path $testDir 'test_safety_link_compile.c')`" " +
@@ -4438,7 +4447,8 @@ try {
     # 126 -> 127: s2_cool_floor (S2-COOL setpoint floor)
     # 127 -> 128: dashboard_public_http (WEBAT, GET /api/dashboard_public)
     # 128 -> 129: energy_rates_http (COST r1 rate schedule routes)
-    $totalExpected = 129 - $script:tierSkipped.Count
+    # 129 -> 130: run_energy (cost-e1 run energy accounting)
+    $totalExpected = 130 - $script:tierSkipped.Count
     if ($Only) {
         if ($script:onlySelected.Count -eq 0) {
             Write-Host "-Only '$Only' matched no host-test executable"

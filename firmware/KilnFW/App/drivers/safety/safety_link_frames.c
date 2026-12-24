@@ -1078,8 +1078,8 @@ bool safety_apply_status(SafetyLinkClass *link, const uart_proto_message_t *msg)
  *   bytes7..30   3 x (i_conducting_a f32 LE, conduction_fraction f32 LE), 8 bytes each
  *   bytes31..42  3 x p_avg_w, f32 LE
  *   bytes43..46  p_total_w, f32 LE
- *   bytes47..54  energy_wh, f64 LE (accumulated since Pico boot -- not cached
- *                here; nothing in this build displays it yet)
+ *   bytes47..54  energy_wh, f64 LE (accumulated since Pico boot -- kept in
+ *                SafetyLinkClass::power_energy_wh, cost-e1)
  *   bytes55..60  3 x counts_avg, u16 LE (V2 only, 2026-09-06 -- raw ADC
  *                counts per channel, valid only when flags bit3 is set)
  * Mirrors kilnlink_power_decode() in firmware/CommonFW/src/kilnlink_power.c
@@ -1120,8 +1120,14 @@ bool safety_apply_power(SafetyLinkClass *link, const uart_proto_message_t *msg)
         link->cached.power_channel_w[ch] = safety_read_f32_le(&p[31u + (size_t)ch * 4u]);
     }
     link->cached.power_total_w = safety_read_f32_le(&p[43]);
-    /* bytes47..54 (energy_wh) intentionally not cached -- nothing in this
-     * build's dashboard/LCD reads it yet; add a field here when it does. */
+    /* bytes47..54 energy_wh (f64 LE, Wh since the Pico booted): cost-e1 keeps it outside `cached` (see SafetyLinkClass::power_energy_wh). */
+    {
+        double energy_wh;
+        memcpy(&energy_wh, &p[47], sizeof(energy_wh)); /* the frame is little-endian, as is every target of this driver */
+        link->power_energy_wh = energy_wh;
+        link->power_energy_rx_ms = msg->rx_ms;
+        link->power_energy_known = true;
+    }
     bool counts_valid = (msg->length == SAFETY_LINK_POWER_FRAME_LEN_V2) &&
                          ((flags & SAFETY_LINK_POWER_FLAG_COUNTS_VALID) != 0u);
     link->cached.power_counts_valid = counts_valid;

@@ -748,6 +748,28 @@ esp_err_t safety_link_get_diag_trip_reason(SafetyLinkClass *link, bool *out_fres
     return ESP_OK;
 }
 
+esp_err_t safety_link_get_power_energy(SafetyLinkClass *link, bool *out_valid, double *out_energy_wh, float *out_power_total_w)
+{
+    if (!link || !out_valid || !out_energy_wh || !out_power_total_w) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (!link->initialized) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    if (!safety_lock(link)) {
+        return ESP_FAIL;
+    }
+    const uint32_t age_ms = (uint32_t)(uart_proto_rx_stamp_ms(xTaskGetTickCount()) - link->power_energy_rx_ms);
+    const double e = link->power_energy_wh;
+    const bool valid = link->power_energy_known && safety_link_up_locked(link) && age_ms <= SAFETY_LINK_POWER_FRESH_MS &&
+                       isfinite(e) && e >= 0.0;
+    *out_valid = valid;
+    *out_energy_wh = valid ? e : 0.0;
+    *out_power_total_w = link->cached.power_total_w;
+    safety_unlock(link);
+    return ESP_OK;
+}
+
 esp_err_t safety_link_get_j7_sample(SafetyLinkClass *link, bool *out_link_up, bool *out_peer_known,
                                     uint16_t *out_peer_protocol, bool *out_peer_compatible,
                                     uint8_t *out_flags, float *out_tc_temp_c, uint16_t *out_age_ms)
