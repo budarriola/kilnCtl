@@ -286,7 +286,7 @@ Zone staggering: the phase offset is applied through `heater_output_seed_phase` 
 
 ### 8.7 Not measured
 The all-zones autotune with C1 / C2 (no run); the load-cap credit under a cut; a kiln-like plant (6 to 7 C/min with 137 to 227 s lag) because no preset combines them; C4 as a model-based gain rule (only scaling); C1 with relays other than the sim's min-on 10 s; different seeds per row (the phase luck above); Pico guards. PIDs: none left running (all runs were foreground or `nohup` Python jobs that finished; no other process started).
-## 8. As built (2026-12-24): candidate B
+## 9. As built (2026-12-24): candidate B (60 s use limit)
 
 Candidate B is built; candidate A is not. The largest accepted and used heater window is 60 s.
 
