@@ -418,12 +418,16 @@ tiny. The size sweep (S1 generator, S4 gate) proves this over the whole range.
    cross-check is missing. The 16 h cap case and the time case are told apart by the relay_time flag and the QUICK kind. A saveable result of
    kind SKIPPED is persisted too (the persist step counts SKIPPED when the result is saveable on request; a result that is not saveable is
    persisted exactly as before).
-   *Dwell-only dead time (atrelay review).* A dwell-only result stores the cold tangent dead time plus one heater window as the model dead
-   time: 629 to 676 s in the four reviewed runs, against 68 to 85 s for a relay-checked result on the same plant. What trusts it: the executor's
-   derived PID range, the feed-forward dead time, and guard 3's rate settle (2 x L, capped at 900 s below 600 C); guard 1's climb floor is
-   dominated by tau. The firing sims of the saveable rows still match relay-checked results on the same plant within 0.08 cone. Whether to scale
-   the dead time (as package ATTIME does for relay results that fell back to the tangent) is an open follow-up that needs a measurement (ROADMAP
-   row ATRELAY-L).
+   *Dwell-only dead time (atrelay review, built as atrelayl2 2026-12-24).* A dwell-only result stores 0.25 x the cold tangent dead time plus one
+   heater window as the model dead time (`ff_l_s`): 200 to 216 s on the sim plants, where it used to store the whole tangent plus the window (620 to
+   684 s). A relay-checked result stores 68 to 100 s and the true value is 43 to 75 s. The scale is the one package ATTIME applies to a relay result
+   that fell back to the tangent: `az_res_simc` builds the model with `az_res_model(w, k, l, true)`. The result field `l_s` keeps the raw tangent, the
+   gains path is unchanged (it already used 0.25 x the tangent, floored at 90 s), and a result with a measured dead time is unchanged. Why: the cold
+   tangent carries the tube lag at ambient (437 s cold on the owner kiln against 15 s hot), so it overstates the dead time at the test level. Who
+   trusts the stored value: the executor's derived PID range (the result's `pid_range_c` and the executor's own derivation use the same formula on
+   the same stored value), the feed-forward dead time, and guard 3's rate settle (2 x L, capped at 900 s below 600 C); guard 1's climb floor is
+   dominated by tau. A dwell-only result saved by an older build keeps the dead time it was saved with. Measured effect in the e3q sim: pooled hold
+   overshoot excess over the oracle on the saveable relay-off runs +1.40 C before, -0.03 C after (ATLOW_STUDY section 13.9).
    *Why the note says "less accurate, more so on a small, fast kiln".* The relay-off stress sim shows dwell-only gains overshoot the hold more
    than relay-checked ones, mostly on small fast kilns (table in docs/sim/ATLOW_STUDY.md section 12). "They are usually close" is not supported
    in general, so the note no longer says it.
