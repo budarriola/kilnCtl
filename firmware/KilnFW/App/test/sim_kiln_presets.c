@@ -211,6 +211,30 @@ bool sim_kiln_preset_owner(const sim_kiln_owner_params_t *p, sim_kiln_cfg_t *out
     bp.rad_share = p->rad_share;
     bp.coupling_ratio = p->coupling_ratio;
     bp.load_mass_mult = p->load_mass_mult > 0.0f ? p->load_mass_mult : 1.0f;
+    if (p->zones == 1) { /* onezone: the whole kiln as one zone (sums over the three zones; one TC at mid height) */
+        float csum = 0.0f, psum = 0.0f;
+        for (int i = 0; i < 3; i++) csum += p->c_tot_j_per_c * (p->zone_c_mult[i] > 0.0f ? p->zone_c_mult[i] : 1.0f), psum += p->power_w[i];
+        big_geom_t g1 = {1, 3.0 * (double)p->q_w, 1.0, p->bias[1]};
+        if (!build_big(&bp, &g1, (double)csum, NULL, out)) return false;
+        sim_plant_cfg_t *z = &out->zone[0].plant;
+        z->ambient_c = p->ambient_c;
+        z->heater_power_w = psum;
+        z->sensor_bias_p = p->bias[1];
+        if (p->tc == SIM_OWNER_TC_FIXED) {
+            z->sensor_delay_s = BIG_SENSOR_DELAY_S;
+            z->sensor_tau_s = BIG_SENSOR_TAU_S;
+        } else {
+            z->sensor_delay_s = p->transport_s;
+            z->sensor_tau_s = p->tip_tau_s > 0.0f ? p->tip_tau_s : 1.0f;
+        }
+        if (p->tc == SIM_OWNER_TC_TUBE) {
+            z->tube_model = SIM_TUBE_TWO_STAGE;
+            z->tube_od_mm = p->tube_od_mm_z[1] > 0.0f ? p->tube_od_mm_z[1] : p->tube.tube_od_mm, z->tube_wall_mm = p->tube.tube_wall_mm, z->tube_rho_kg_m3 = p->tube.tube_rho_kg_m3;
+            z->tube_eps = p->tube.tube_eps, z->tube_h_conv_w_m2k = p->tube.tube_h_conv_w_m2k;
+            z->tube_wire_d_mm = p->tube_wire_d_mm_z[1] > 0.0f ? p->tube_wire_d_mm_z[1] : p->tube.tube_wire_d_mm, z->tube_wire_eps = p->tube.tube_wire_eps;
+        }
+        return true;
+    }
     big_geom_t g = {3, (double)p->q_w, 1.0, BIG_SENSOR_BIAS};
     if (!build_big(&bp, &g, (double)p->c_tot_j_per_c, NULL, out)) return false;
     for (int i = 0; i < 3; i++) {

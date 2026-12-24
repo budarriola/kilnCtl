@@ -63,6 +63,13 @@ open is short:
 | Size | Item | Where |
 |---|---|---|
 | S | **Kiln run logger, 2026-12-23.** Read-only PC-side logger for the owner's first all-zones autotune on the real kiln: polls GET endpoints only, writes `logs/kilnrun_<stamp>/` (raw poll, flat CSV, events, start and end snapshots) for later comparison with the host sims. Built and unit-tested against a fake server; the live dry run is the coordinator's. | `docs/KILN_RUN_LOGGER.md`, `tools/PcTools/src/kilnctrl/kiln_run_logger.py` |
+| M | **ONEZONE: large one-zone kiln audit** - measured in sim, see docs/sim/ONEZONE_STUDY.md. Findings are open, no fix landed. Sub-rows ONEZONE-1 to ONEZONE-6. |
+| H | **ONEZONE-1 weak/aged one-zone kiln faults by guard 1** - no peer, no relief, no finish-short; 8 of 24 faulted at 0.8 elements. Fix: peer-free finish-short path. |
+| M | **ONEZONE-2 one-zone over-fire** - +0.5 to +2.2 cone on slow/heavy plants (no weak-release or heating-end rule without peer). |
+| M | **ONEZONE-3 TC open over 15 s faults one-zone run** - no ride-through without a second zone (18 s measured). |
+| M | **ONEZONE-4 false-low TC step/slide undetected in one zone** - -30 C and slides over-fire +1.8 to +2.7 cone; Pico J7 only acts at 75 C. |
+| L | **ONEZONE-5 wizard offers single-zone autotune for one zone** - old autotune_engine path reachable, not simulated. |
+| M | **ONEZONE-6 all-zones autotune on one big zone** - checkpoint stops on 22 of 60 runs, none complete at real-rate x3; start estimate 1.7-3 h short. |
 | M | **TC sheath lag compensation (KilnFW per-zone), 2026-10-16.** Landed: `tc_sheath_tau_s` 0..600 s (default 0 = off, byte-identical), offset then lag lead, guards on the conservative of raw and compensated, wizard step 3 + zones page, zones v27 (D1 step, v1..v18 expired). Pico safety TC tau landed too (SET_PARAM 0x010B, S1/S2 conservative max, safety_cfg_store v8, wizard step 7 bare/tubed default 60 s). Pending: executor-tick negtest harness | `docs/TC_SHEATH_LAG_SIM.md` |
 | M | **TC calibration run (sheath tau + offsets), owner request 2026-10-16.** Design landed: measure inside the STEP autotune (Pico vs zone TC cross-fit, opt-in hold tail) plus a standalone wizard step 10a; pyrometer optional; analytic retune from L_app - tau_s, no second autotune. Pending: owner answers to 5 questions, then `AUTOTUNE_METHOD_TC_CAL`, `tc_cal_estimate.c`, wizard/LCD screens, host-sim tests | `docs/TC_CALIBRATION_RUN_PLAN.md` |
 | S | **LCD-A: skip-unchanged LVGL redraws, landed 2026-12-18 (`f625b6537`).** Pages no longer re-set unchanged labels, so LVGL invalidates and flushes less. Host-tested; not yet bench-measured against `display_flush_us`. | `firmware/KilnFW/docs/DRAM_PSRAM_STATUS.md` |

@@ -1,0 +1,17 @@
+# sim_tube_study (docs/sim/TUBE_LAG_STUDY.md)
+tau(T) schedule points: 50 C -> 437 s, 1105 C -> 20 s
+
+## g12study: CT shadow detector, false fires over every firing of this run (0 firings, 0 zone-seconds of usable on-time)
+
+| N (usable on-seconds) | 5 | 10 | 15 | 20 | 30 | 45 | 60 |
+|---|---|---|---|---|---|---|---|
+| false fires | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+
+## rehearsal: variant nominal, KILN_TUBE_CTOT=44000, CT path on
+  u_cp = 0.256 0.273 0.315 at 31182 s
+  T_test 1000.0 (T* 1105.0, true hold max 0.493) dwell 6740 s K_i err 0.093 w_i err 0.058 k' 0.0000 0.0773 0.0560
+  owner: ticks=57602 (16.0 h) state=5 flags=0x1030E cp_tick=31181 peak=1006 tau_climb=75605 s est_cp=20607 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/27589/31182/40543/51149/0/57602 reason="whole-run limit of 16 h reached in the dwell: flagged dwell result"
+  [autotune variant 0 top ratio 0.00: state 5, 16.00 h, flags 0x1030E, Kp nan / nan / nan, Ti nan / nan / nan s]
+no accepted gains: no firings
+
+done (2 harness checks, 0 failed)

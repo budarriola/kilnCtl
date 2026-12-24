@@ -114,6 +114,7 @@ typedef struct {
     sim_plant_cfg_t tube;                /* only the tube_* fields are read (SIM_OWNER_TC_TUBE) */
     float tube_wire_d_mm_z[SIM_KILN_MAX_ZONES]; /* per-zone wire diameter override for the tube, mm (0 = use tube.tube_wire_d_mm): a slower or faster zone */
     float tube_od_mm_z[SIM_KILN_MAX_ZONES];     /* per-zone tube outer diameter override, mm (0 = use tube.tube_od_mm) */
+    int zones;                           /* 0 or 3 = the three-zone kiln (every existing caller). 1 = the WHOLE kiln as ONE zone (onezone study): loss, capacity and installed power are the sums over the three zones, one tube thermocouple weighted like the middle zone's (mid height). */
 } sim_kiln_owner_params_t;
 void sim_kiln_owner_params_default(sim_kiln_owner_params_t *p);
 bool sim_kiln_preset_owner(const sim_kiln_owner_params_t *p, sim_kiln_cfg_t *out);

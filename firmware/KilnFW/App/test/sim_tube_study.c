@@ -79,11 +79,14 @@ static float s_real_scale = 1.0f; /* tcdreal: thermal-mass multiplier (real cold
 static const char *s_stock_name; /* KILN_OWNERREAL_STOCK: run the autotune on a stock preset (estimate study) */
 static int s_owner_variant = -1; /* -1 = the stock owner preset; 0/1/2 = owner_real nominal / fast / slow (KILN_TUBE_OWNER=real|real_fast|real_slow) */
 static float s_wt_top_ratio = 0.0f; /* weaktop study: > 0 sets the Top zone element power to this fraction of the Mid zone power (own_defaults, so the autotune sees it too) */
+static int s_nzs = 3; /* zones of the owner plant of this process: 3, or 1 with KILN_ONEZONE=1 (onezone study, default off: the whole kiln as one zone, sim_kiln_owner_params_t.zones) */
 static void own_defaults(sim_owner_tc_t tc)
 {
     sim_kiln_owner_params_default(&s_own);
     if (s_owner_variant >= 0) sim_kiln_owner_params_real(&s_own, (sim_owner_real_t)s_owner_variant); /* owner_real rehearsal / KILN_TUBE_OWNER */
     s_own.tc = tc;
+    if (getenv("KILN_ONEZONE")) s_own.zones = 1;
+    s_nzs = s_own.zones == 1 ? 1 : 3;
     if (getenv("KILN_OWNERREAL_TOP15")) s_own.power_w[2] = s_own.power_w[1]; /* top element as strong as the middle one (separates the Top-zone lag) */
     if (s_wt_top_ratio > 0.0f) s_own.power_w[2] = s_wt_top_ratio * s_own.power_w[1];
     if (getenv("KILN_G1AT_TOPRATIO")) s_own.power_w[2] = (float)atof(getenv("KILN_G1AT_TOPRATIO")) * s_own.power_w[1]; /* G1AT study (default off): the Top element at this fraction of the Mid element (stock owner_real 0.855) */
@@ -995,7 +998,7 @@ static bool zones_from_at(const at_out_t *a, sfe_zone_t z[SFE_MAX_ZONES], bool *
     *fz_on = false;
     memset(s_fz, 0, sizeof(s_fz));
     bool ok = a->o.state == AUTOTUNE_ENGINE_DONE;
-    for (int i = 0; i < NZ; i++) {
+    for (int i = 0; i < s_nzs; i++) {
         const az_result_t *r = &a->o.res[i];
         z[i] = d.zone[i];
         if (!(isfinite(r->kp) && r->kp > 0.0f && isfinite(r->ti_s) && r->ti_s > 0.0f)) { ok = false; continue; }
@@ -3346,31 +3349,32 @@ static void part_ownerreal(void)
         if (!getenv("KILN_MM") && !getenv("KILN_TUBE_BIAS") && !getenv("KILN_OWNERREAL_TOP15") && !getenv("KILN_TUBE_NOISE") && !getenv("KILN_TUBE_TTEST") && !getenv("KILN_TUBE_MAXRAMP")) {   /* ATTIME 2026-12-20: the shipped settings on the fitted kilns (the knobs above move the plant, not these gates) */
             const double est_h = (double)autotune_az_estimate_best_case_s(s_own.ambient_c, a->o.t_test_c, s_max_ramp) / 3600.0, act_h = a->o.ticks / 3600.0;
             bool kept = true;
-            for (int z = 0; z < NZ; z++) kept = kept && a->o.res[z].kind != AUTOTUNE_AZ_RES_REFUSED && isfinite(a->o.res[z].kp) && isfinite(a->o.res[z].ti_s);
+            for (int z = 0; z < s_nzs; z++) kept = kept && a->o.res[z].kind != AUTOTUNE_AZ_RES_REFUSED && isfinite(a->o.res[z].kp) && isfinite(a->o.res[z].ti_s);
             TEST_CHECK(a->o.state == AUTOTUNE_ENGINE_DONE && (a->o.flags & AUTOTUNE_AZ_FLAG_RELAY_DONE) != 0u && kept && act_h < 11.5, "owner_real: the all-zones autotune finishes inside 11.5 h with the relay stage reached and gains kept on every zone");
             TEST_CHECK(est_h - act_h >= -0.5 && est_h - act_h <= 1.5, "owner_real: the start estimate is not short by more than 30 min nor long by more than 1.5 h");
         }
+        if (getenv("KILN_ONEZONE")) printf("ONEZ run: bootstrap PI on every zone %d, zones %d, checkpoint tick %d, est at the checkpoint %.2f h\n", (int)a->o.bootstrap_ok, s_nzs, a->o.seg_cp_done, (double)a->o.est_cp_s / 3600.0); /* onezone study (default off) */
         printf("  phases:");
         for (int k = 0; k < s_phl_n; k++) printf(" %s@%.0fs", of_ph_name(s_phl[k].ph), s_phl[k].t);
         printf("; checkpoint tick %d, relay ticks %d; the engine's own estimate at the start %.1f h (cap 16 h), at the end of the run %.0f s remaining\n", a->o.seg_cp_done, a->o.relay_ticks,
                (double)a->o.est_first / 3600.0, (double)a->o.est_last_run);
         printf("  first responses own-relay->+1C bottom/mid/top %.0f / %.0f / %.0f s (raw %.0f / %.0f / %.0f); k' x1e3 %.3f / %.3f / %.3f; max duty-pinned stretch %u s\n", (double)a->l_meas[0], (double)a->l_meas[1],
                (double)a->l_meas[2], (double)a->l_raw[0], (double)a->l_raw[1], (double)a->l_raw[2], 1e3 * (double)a->k_est[0], 1e3 * (double)a->k_est[1], 1e3 * (double)a->k_est[2], (unsigned)a->o.pin_run_s);
-        for (int z = 0; z < NZ; z++) {
+        for (int z = 0; z < s_nzs; z++) {
             const az_result_t *r = &a->o.res[z];
             printf("  result zone %d (%s): kind %d flags 0x%05X K %.0f C tau %.0f s L %.0f s (ff_l %.0f, l_meas %.0f) Kp %.4f Ti %.0f s alpha %.3g beta %.3g\n", z, z == 0 ? "bottom" : (z == 1 ? "middle" : "top"), (int)r->kind,
                    (unsigned)r->flags, (double)r->k, (double)r->tau_s, (double)r->l_s, (double)r->ff_l_s, (double)r->l_meas_s, (double)r->kp, (double)r->ti_s, (double)r->alpha, (double)r->beta);
         }
-        for (int z = 0; z < NZ; z++) {
+        for (int z = 0; z < s_nzs; z++) {
             const az_result_t *r = &a->o.res[z];
             printf("  detail zone %d: kprime %.3g ku %.3g tu %.0f tan_l %.0f l_use %.0f shadow kp %.4g ti %.0f kp*span %.1f\n", z, (double)r->kprime, (double)r->ku, (double)r->tu_s, (double)r->tan_l_s, (double)r->l_use_s,
                    (double)r->shadow_kp, (double)r->shadow_ti_s, (double)r->kp * ((double)a->o.t_test_c - (double)s_own.ambient_c));
         }
         {   /* the loss model's predicted hold duty against the plant's true hold duty at 1200 and 1285 C (reading) */
             sim_kiln_cfg_t pc = a->plant;
-            for (int z = 0; z < NZ; z++) pc.zone[z].plant.heater_power_w /= (float)m1_ct_of_t(1105.0);
+            for (int z = 0; z < s_nzs; z++) pc.zone[z].plant.heater_power_w /= (float)m1_ct_of_t(1105.0);
             static const float tt[2] = {1200.0f, 1285.0f};
-            for (int z = 0; z < NZ; z++) {
+            for (int z = 0; z < s_nzs; z++) {
                 const az_result_t *r = &a->o.res[z];
                 printf("  hold duty zone %d:", z);
                 for (int q = 0; q < 2; q++) {
@@ -3434,6 +3438,7 @@ static void part_ownerreal(void)
                 printf("| %s | %s | %.0f | %s | %.2f | %s | %s | %.0f / %.0f / %.0f | %+.2f / %+.2f / %+.2f | %+.2f / %+.2f / %+.2f | %+.2f / %+.2f / %+.2f | %.0f | %+.1f |\n", name, an[arm], (double)pk, o.cone_ok ? "yes" : "NO",
                        o.t_end / 3600.0, sh, first, (double)o.s_peak_z[0], (double)o.s_peak_z[1], (double)o.s_peak_z[2], o.cone_end[0][0], o.cone_end[0][1], o.cone_end[0][2], o.cone_end[1][0], o.cone_end[1][1],
                        o.cone_end[1][2], o.cone_end[2][0], o.cone_end[2][1], o.cone_end[2][2], (double)o.spread_max_c, (double)(fmaxf(o.s_peak_z[0], fmaxf(o.s_peak_z[1], o.s_peak_z[2])) - pk));
+                if (getenv("KILN_ONEZONE")) printf("ONEZ %s | %s | hold_over_true %.1f C hold_over_reading %.1f C mean60_over %.1f C ripple_p2p %.1f C n_holds %d t_end %.2f h\n", label, an[arm], (double)o.hold_over_true[0], (double)o.hold_over[0], (double)o.s_mean60_over, (double)o.s_ripple_p2p, o.n_holds, o.t_end / 3600.0); /* onezone study (default off) */
                 print_trips(&o.g, 1e18);
             }
         }
@@ -4254,14 +4259,14 @@ static void part_rehearse(void)
     if (!g) { printf("no accepted gains: no firings\n"); return; }
     /* sim_realexec input (docs/sim/REALEXEC_HARNESS.md): the accepted gains and stored model of this plant, zone order bottom/mid/top (sim and executor index 0/1/2) */
     printf("RXPLANT variant %d ctot %s ct %d maxramp %.0f\n", v, getenv("KILN_TUBE_CTOT") ? getenv("KILN_TUBE_CTOT") : "22000", getenv("KILN_TUBE_CT") ? 1 : 0, (double)s_max_ramp);
-    for (int z = 0; z < NZ; z++) {
+    for (int z = 0; z < s_nzs; z++) {
         const sfe_zone_t *q = &g->z[z];
         const zone_cfg_t *f = &g->fz[z];
         printf("RXZ %d kp %.9g ki %.9g kd %.9g dtau %.9g b %.9g range %.9g derive %d ffon %d k %.9g tau %.9g dead %.9g fzon %d fit_t %.9g fit_a %.9g lsrc %d alpha %.9g beta %.9g tamb %.9g tlo %.9g thi %.9g\n", z, (double)q->pid.kp, (double)q->pid.ki,
                (double)q->pid.kd, (double)q->pid.d_filter_tau_s, (double)q->pid.b, (double)q->pid.pid_range_c, (int)q->derive_range, (int)q->ff_enabled, (double)q->ff_k_dc, (double)q->ff_tau_s, (double)q->ff_dead_time_s, (int)g->fz_on,
                (double)f->model_fit_temp_c, (double)f->model_fit_ambient_c, (int)f->loss_source, (double)f->loss_alpha, (double)f->loss_beta, (double)f->loss_t_amb_c, (double)f->loss_t_lo_c, (double)f->loss_t_hi_c);
     }
-    for (int z = 0; z < NZ; z++) { const az_result_t *ar = &s_at_out[2].o.res[z]; printf("A-detail zone %d: w %.3f ku %.4f kp %.4f tl_kp %.4f flags 0x%X\n", z, (double)ar->w, (double)ar->ku, (double)ar->kp, (double)ar->w * (double)ar->ku / 2.2, (unsigned)ar->flags); }
+    for (int z = 0; z < s_nzs; z++) { const az_result_t *ar = &s_at_out[2].o.res[z]; printf("A-detail zone %d: w %.3f ku %.4f kp %.4f tl_kp %.4f flags 0x%X\n", z, (double)ar->w, (double)ar->ku, (double)ar->kp, (double)ar->w * (double)ar->ku / 2.2, (unsigned)ar->flags); }
     {   /* the engine's start warning for this run's own estimate */
         const at_out_t *a = &s_at_out[2];
         char wb[320];

@@ -231,6 +231,8 @@ typedef struct {
 
 static float s_kp = 0.02f, s_ti = 900.0f;
 static bool s_j7 = true;
+static int s_rx_nz = NZ;      /* RX_ONEZONE=1 (onezone study, default off): the whole kiln as ONE zone (sim_kiln_owner_params_t.zones = 1); the Pico's J7 is then its own independent thermocouple (s_j7_read) */
+static float s_j7_read = NAN; /* nz == 1: the Pico's J7 reading this second (NaN = same as the zone reading) */
 static float s_j7_c = 20.0f;
 static bool rx_j7_provider(thermo_j7_sample_t *out)
 {
@@ -281,7 +283,7 @@ static bool rx_pico_tick(double t, const float *meas, const float *duty, int nz)
     safety_guard_input_t pi;
     memset(&pi, 0, sizeof(pi));
     const int j7 = nz >= 2 ? 1 : 0;
-    const float j7c = meas[j7];
+    const float j7c = (nz == 1 && isfinite(s_j7_read)) ? s_j7_read : meas[j7];
     bool any_on = false;
     for (int z = 0; z < nz; z++) if (s_exec.zones[z].relay_commanded_on) any_on = true;
     if (any_on) s_last_cmd_on_t = t;
@@ -435,11 +437,13 @@ static bool rx_fire(const rx_row_t *row, rx_fault_t fault, int fault_zone, float
     o->t_fin_req_s = -1.0, o->t_rt_first_s = -1.0; o->t_rel_s = -1.0, o->t_low_s = -1.0;
     for (int z = 0; z < NZ; z++) o->first_on_s[z] = -1.0;
     s_pico_ticks = 0, s_sc_g3_ok = false, s_refused = false, s_weld_zone = -1;
-    const int nz = NZ;
+    const int nz = s_rx_nz;
     sim_kiln_owner_params_t p;
     sim_kiln_owner_params_default(&p);
     sim_kiln_owner_params_real(&p, s_variant);
     p.tc = SIM_OWNER_TC_TUBE;
+    if (nz == 1) p.zones = 1;
+    if (getenv("RX_PWR_X")) for (int zi = 0; zi < 3; zi++) p.power_w[zi] *= (float)atof(getenv("RX_PWR_X")); /* onezone study: all elements at this fraction of their power (aged elements), from the start */
     if (s_ctot > 0.0f) p.c_tot_j_per_c = s_ctot;
     p.c_tot_j_per_c *= s_ctot_x_sc; /* finshort: the self-check's pinned guard 4 finish-short row (1.0 everywhere else) */
     if (getenv("RX_CTOT_X")) p.c_tot_j_per_c *= (float)atof(getenv("RX_CTOT_X")); /* capg4 study (sim only): thermal mass times this factor, after the variant and RX_FILE value */
@@ -465,7 +469,7 @@ static bool rx_fire(const rx_row_t *row, rx_fault_t fault, int fault_zone, float
 
     profile_t prof;
     memset(&prof, 0, sizeof(prof));
-    prof.zone_mask = 0x07;
+    prof.zone_mask = (uint8_t)((1u << nz) - 1u);
     prof.segment_count = (uint8_t)row->n;
     float peak = 0.0f;
     int peak_seg = 0;
@@ -675,6 +679,7 @@ static bool rx_fire(const rx_row_t *row, rx_fault_t fault, int fault_zone, float
             }
         }
         for (int z = 0; z < nz; z++) meas_pico[z] = meas[z];
+        if (nz == 1) s_j7_read = getenv("RX_J7_SAME") ? NAN : sim_max31856_quantize_tc(sim_kiln_reading_c(&s_ps, &s_pc, 0)); /* one-zone kiln: the Pico's own thermocouple reads the chamber and is not touched by a fault of the zone's thermocouple (RX_J7_SAME=1: it follows the zone reading) */
         /* RX_EST (rtclosed study, sim only, no production code): the dead zone's reading the EXECUTOR sees is an estimate (live neighbour + learned offset),
          * so its real PID, guards and end rule run closed loop on it; the Pico keeps the real (open) reading. 1 = additive offset, 2 = ratio of the rise above ambient. */
         if ((est_mode == 1 || est_mode == 2) && fault == RXF_TC_OPEN) {
@@ -1025,10 +1030,11 @@ int main(void)
     if (getenv("RX_KP")) s_kp = (float)atof(getenv("RX_KP"));
     if (getenv("RX_TI_S")) s_ti = (float)atof(getenv("RX_TI_S"));
     if (getenv("RX_J7")) s_j7 = atoi(getenv("RX_J7")) != 0;
+    if (getenv("RX_ONEZONE")) s_rx_nz = 1, s_j7 = false;
     rx_row_t row;
     if (file && getenv("RX_PROF")) {
         if (!rx_load_file(file, atoi(getenv("RX_PROF")), &row)) { printf("profile %s not found in %s\n", getenv("RX_PROF"), file); return 2; }
-        for (int z = 0; z < NZ; z++) if (!s_zin[z].have) { printf("zone %d gains missing in %s\n", z, file); return 2; }
+        for (int z = 0; z < s_rx_nz; z++) if (!s_zin[z].have) { printf("zone %d gains missing in %s\n", z, file); return 2; }
         s_kp = s_zin[0].kp; /* only to label the ROW line: per-zone gains are served below */
     } else if (!rx_make_phase1(id, &row)) { usage(); return 0; }
     if (getenv("RX_PLANF_CALC")) { /* study helper: F of the ideal plan (ambient 22 C start, each segment at its programmed rate, holds), the frame of the loaded RXPROF; prints planf for a profile line */
