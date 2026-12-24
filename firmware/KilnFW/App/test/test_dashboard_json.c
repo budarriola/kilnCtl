@@ -283,6 +283,23 @@ static void test_exec_status_json_is_complete_and_well_formed_at_3_zones(void)
         o2 = append_zone_status_json(j2, sizeof(j2), (size_t)n2, &st2, false);
         j2[o2 < sizeof(j2) ? o2 : sizeof(j2) - 1] = 0;
         TEST_CHECK(strstr(j2, "rtc") == NULL, "a stray bit 8 never emits rtc");
+        for (uint8_t zi = 0; zi < 3; zi++) st2.zones[zi].ridethru = 9u; /* g4follow: mode 1 + the cause bit */
+        o2 = append_zone_status_json(j2, sizeof(j2), (size_t)n2, &st2, false);
+        j2[o2 < sizeof(j2) ? o2 : sizeof(j2) - 1] = 0;
+        TEST_CHECK(strstr(j2, "\"rt\":1") != NULL && strstr(j2, "\"rtg4\":1") != NULL && strstr(j2, "rtj7") == NULL, "g4follow: the hand-off zone carries rtg4 and no rtj7");
+        for (uint8_t zi = 0; zi < 3; zi++) st2.zones[zi].ridethru = 14u; /* J7 form and the cause: the cause wins, one flag */
+        o2 = append_zone_status_json(j2, sizeof(j2), (size_t)n2, &st2, false);
+        j2[o2 < sizeof(j2) ? o2 : sizeof(j2) - 1] = 0;
+        TEST_CHECK(strstr(j2, "\"rtg4\":1") != NULL && strstr(j2, "rtj7") == NULL, "g4follow: a J7 zone handed off by guard 4 says the guard cause, not the connector");
+        for (uint8_t zi = 0; zi < 3; zi++) st2.zones[zi].ridethru = 1u;
+        o2 = append_zone_status_json(j2, sizeof(j2), (size_t)n2, &st2, false);
+        j2[o2 < sizeof(j2) ? o2 : sizeof(j2) - 1] = 0;
+        TEST_CHECK(strstr(j2, "rtg4") == NULL, "g4follow: an ordinary lost-thermocouple ride-through never carries rtg4");
+        /* worst case: the cause flag takes the J7 flag's place, same size, so the 192-byte hw_json bound is unchanged */
+        for (uint8_t zi = 0; zi < 3; zi++) { st2.zones[zi].ridethru = 10u; st2.zones[zi].ridethru_follow = -128; }
+        o2 = append_zone_status_json(j2, sizeof(j2), (size_t)n2, &st2, false);
+        j2[o2 < sizeof(j2) ? o2 : sizeof(j2) - 1] = 0;
+        TEST_CHECK(strstr(j2, "\"rt\":2,\"rtf\":-128,\"rtg4\":1") != NULL, "g4follow: rtg4 at the widest follow value");
     }
     TEST_CHECK(strstr(json, "\"ff_hold_used_matrix\"") != NULL, "must contain ff_hold_used_matrix");
     TEST_CHECK(strstr(json, "\"ff_hold_infeasible\"") != NULL, "must contain ff_hold_infeasible");

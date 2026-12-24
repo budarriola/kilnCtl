@@ -149,6 +149,7 @@ static void telemetry_log_task(void *arg)
     float lag_prev_held_s[MAX31856_CHANNEL_COUNT] = {0};
     float lag_prev_commanded[MAX31856_CHANNEL_COUNT] = {0};
     float lag_prev_achieved[MAX31856_CHANNEL_COUNT] = {0};
+    bool g4f_prev[MAX31856_CHANNEL_COUNT] = {false}; /* g4follow: the hand-off bit seen at the last poll */
 
     for (;;) {
         vTaskDelay(pdMS_TO_TICKS(TELEMETRY_LOG_TICK_MS));
@@ -197,6 +198,16 @@ static void telemetry_log_task(void *arg)
         } else {
             firing_next_s = 0; /* re-arm so the NEXT run logs its first tick immediately */
         }
+        for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) { /* g4follow: logged BEFORE the DONE / FAULTED event of the same poll (a hand-off then a later end in one poll reads in that order). One WARN when a zone enters guard 4's hand-off (status ridethru bit 3); the bit stays to the end of the run and goes with the next start */
+            const bool g4 = fst->zones[zi].active && (fst->zones[zi].ridethru & 8u) != 0u;
+            if (g4 && !g4f_prev[zi]) {
+                char g4note[EVENT_LOG_NOTE_LEN];
+                (void)telemetry_format_g4_follow_note(g4note, sizeof(g4note), (int)zi + 1, fst->zones[zi].ridethru_follow >= 0 ? (int)fst->zones[zi].ridethru_follow + 1 : 0);
+                event_log_emit(LOG_STORE_KIND_FIRING, EVENT_LOG_SEV_WARN, EVENT_LOG_SRC_FIRING, EVENT_CODE_FIRING_G4_FOLLOW, zi, 0, g4note);
+            }
+            g4f_prev[zi] = g4;
+        }
+
         int firing_code = firing_event_code_for_transition(firing_prev_state, fst->state);
         if (firing_code >= 0 && telemetry_firing_event_allowed(firing_code, fst->profile_id)) {
             event_log_severity_t sev = (firing_code == EVENT_CODE_FIRING_FAULTED) ? EVENT_LOG_SEV_ERROR

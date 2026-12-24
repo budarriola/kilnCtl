@@ -189,6 +189,17 @@ bool telemetry_firing_event_allowed(int firing_code, uint8_t profile_id)
     return firing_code == EVENT_CODE_FIRING_FAULTED;
 }
 
+size_t telemetry_format_g4_follow_note(char *out, size_t cap, int zone1, int follow1)
+{
+    if (out == NULL || cap == 0) return 0;
+    if (zone1 < 1 || zone1 > 99) zone1 = 0;
+    int n;
+    if (follow1 >= 1 && follow1 <= 99) n = snprintf(out, cap, "g4 stall z%d>z%d", zone1, follow1);
+    else n = snprintf(out, cap, "g4 stall z%d", zone1);
+    if (n < 0) { out[0] = '\0'; return 0; }
+    return ((size_t)n < cap) ? (size_t)n : cap - 1u;
+}
+
 size_t telemetry_format_drift_end_note(char *out, size_t cap, const char *existing, int zone1)
 {
     if (out == NULL || cap == 0) return 0;

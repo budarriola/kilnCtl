@@ -802,6 +802,7 @@ typedef struct {
      * least one other zone TC still works keeps firing open loop at a neighbour-scaled duty instead of faulting the whole run. */
     bool     rt_active;       /* in ride-through: its own PID and guards are off, duty follows rt_follow */
     bool     rt_latched;      /* flapped (> RT_MAX_FAULTS faults this firing): stays in ride-through to the end */
+    bool     rt_g4;           /* g4follow: the ride-through was entered by guard 4's hand-off (not a lost thermocouple); latched, cleared with the firing; shown as bit 3 (value 8) of the status ridethru */
     bool     rt_by_fall;      /* tcdrop: entered on a reading that fell implausibly fast (tc_reading_hold.h); returns by the neighbour rule, not by the validity debounce */
     bool     tc_held;         /* tcdrop: this tick's reading of the zone is a held (last trusted) value; set by the control tick, read by guards 7/3 and the autotune snapshot */
     uint8_t  rt_faults;       /* ride-through entries this firing */
@@ -850,6 +851,20 @@ typedef struct {
     bool resume_pending;
     bool resume_on;
 } io_seg_runtime_t;
+
+/* g4follow rule E: one zone's rolling element-current window. Constants: docs/sim/G4FOLLOW_STUDY.md section 11. */
+#define G4F_WIN_BUCKETS 12          /* 12 buckets of 10 s = the last 120 s */
+#define G4F_WIN_BUCKET_S 10.0f
+#define G4E_SAMPLE_MIN_A 0.5f       /* a relay-on tick counts as an on-current sample from this current (the sim study's value) */
+#define G4E_MIN_ON_S 20.0f          /* fewer relay-on seconds than this in the window: not enough samples, the zone is not compared */
+#define G4E_CUR_FLOOR_A 1.5f        /* own and every compared peer's window mean must reach this (the existing absolute present-current floor) */
+#define G4E_WEAK_RATIO 0.85f        /* own (normalised) current at most this fraction of the peers' mean */
+typedef struct {
+    float as[G4F_WIN_BUCKETS];      /* amp-seconds of the relay-on samples in each bucket */
+    float on_s[G4F_WIN_BUCKETS];    /* relay-on seconds of the samples in each bucket */
+    float t_in_s;                   /* seconds elapsed in the newest bucket */
+    uint8_t idx;                    /* newest bucket */
+} g4f_win_t;
 
 typedef struct {
     kiln_io_t *io;
@@ -1001,6 +1016,8 @@ typedef struct {
     uint8_t ncn_mask, ncn_seen_mask, ncn_ok_mask;
     uint8_t g4_stretch_mask, g4_prevon_mask, g4_seen_mask; /* g4ct: bit zi = the sensor read on-current in the zone's most recent relay-on stretch (MED-2) / the relay was on the previous tick / the sensor read on-current with the relay on at some time this run (HIGH-1); 3 bytes in all, cleared at run start */
     bool ncn_estop; /* L2: the E-stop flag was set when a notice bit was set */
+    /* g4follow rule E (docs/sim/G4FOLLOW_STUDY.md section 11): per zone, the last 120 s of relay-on element current (12 buckets of 10 s: amp-seconds and relay-on seconds). Live data only, never the stored normal. Cleared at run start (profile_executor_ncn_run_start). PSRAM (s_exec). */
+    g4f_win_t g4f_win[MAX31856_CHANNEL_COUNT];
     float k4_closed_s;
     bool k4_seen;
     TickType_t k4_prev_tick;
@@ -1627,6 +1644,21 @@ bool escalate_guard_trip(uint8_t zi, thermal_guard_trip_t reason, const char *de
 /* finshort: a guard 4 drift trip that is the slow-kiln case (docs/sim/CAPG4_STUDY.md) ends the firing as DONE (reason WZR_DRIFT_END, no trip, no fault) instead of FAULTED, at the same tick.
  * Returns true when it ended the run; false = not that case, the caller escalates as before. Must be called with s_exec.lock held. */
 bool finish_short_drift_end(uint8_t zi, thermal_guard_state_t *gs);
+/* g4follow (owner 2026-12-23, docs/sim/G4FOLLOW_STUDY.md): a guard 4 drift trip that is not a finished-short end only because the reading does not climb puts the zone into a latched
+ * ride-through on a peer (the existing rule) and clears its guard latch; the firing carries on. false = unchanged path. Must be called with s_exec.lock held. */
+bool g4follow_try(uint8_t zi, thermal_guard_state_t *gs);
+/* g4follow rule E: feed one tick of zone zi into its 120 s current window (called from guard3_ct_apply every tick, relay on or off, dt_s > 0); on_sample = usable CT sample with the relay on. */
+void g4f_win_tick(uint8_t zi, bool on_sample, float cur_a, float dt_s);
+void g4f_win_reset(void); /* run start: every zone's window */
+/* g4follow rule E: the zone's window mean current over its relay-on samples; false when fewer than G4E_MIN_ON_S relay-on seconds. */
+bool g4f_win_mean(uint8_t zi, float *mean_a);
+/* g4follow rule E decision (pure, host-testable): own and peers' window means, nameplate powers (<= 0 = unknown). true = the zone's element is weak. */
+bool g4follow_rule_e(float own_a, float own_w, uint8_t n_peers, const float *peer_a, const float *peer_w);
+#ifndef ESP_PLATFORM
+extern int g4follow_hits, g4follow_zone, g4follow_calls; /* host harness only: count of hand-offs, the last zone, and of calls to g4follow_try (pins the call site in the guard-trip branch) */
+extern bool g4opt_zoneoff[8]; extern void (*g4opt_rt_hook)(int enter); /* g4opt study, host only: option B per-zone latch; hook that swaps in the ride-through model table */
+extern int g4follow_off; /* host harness only (RX_G4FOLLOW_OFF): 1 disables the hand-off so dev-equivalent rows can be produced */
+#endif
 void guard9_assert_stale_tick_fault(void);
 /* K7 review F5: per-owner tracking for the shared SAFETY_FAULT_SRC_APP link bit (profile_executor.c). */
 extern volatile bool pe_app_owner_foreign;

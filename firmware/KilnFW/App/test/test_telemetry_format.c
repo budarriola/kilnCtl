@@ -431,6 +431,27 @@ static void test_drift_end_note(void)
     TEST_CHECK(telemetry_format_drift_end_note(tiny, 0, NULL, 2) == 0, "cap 0 writes nothing");
 }
 
+// g4follow: the event note of guard 4's hand-off.
+static void test_g4_follow_note(void)
+{
+    char n[EVENT_LOG_NOTE_LEN];
+    TEST_SECTION("g4follow: hand-off event note");
+    (void)telemetry_format_g4_follow_note(n, sizeof(n), 2, 1);
+    TEST_CHECK(strcmp(n, "g4 stall z2>z1") == 0, "zone 2 now driven from zone 1: g4 stall z2>z1 (names both zones and the cause)");
+    (void)telemetry_format_g4_follow_note(n, sizeof(n), 3, 0);
+    TEST_CHECK(strcmp(n, "g4 stall z3") == 0, "no followed zone known yet: the zone and the cause");
+    (void)telemetry_format_g4_follow_note(n, sizeof(n), 8, 7);
+    TEST_CHECK(strcmp(n, "g4 stall z8>z7") == 0 && strlen(n) < EVENT_LOG_NOTE_LEN, "the widest real case fits the 16-byte note field");
+    (void)telemetry_format_g4_follow_note(n, sizeof(n), 99, 99);
+    TEST_CHECK(strcmp(n, "g4 stall z99>z99") != 0 && n[EVENT_LOG_NOTE_LEN - 1] == '\0', "an absurd zone number is truncated and terminated, never overruns");
+    (void)telemetry_format_g4_follow_note(n, sizeof(n), -4, 200);
+    TEST_CHECK(strcmp(n, "g4 stall z0") == 0, "out of range zones are written as 0 and no followed zone");
+    char tiny[5];
+    size_t l = telemetry_format_g4_follow_note(tiny, sizeof(tiny), 2, 1);
+    TEST_CHECK(l == 4 && tiny[4] == '\0', "a tiny buffer is truncated and terminated");
+    TEST_CHECK(telemetry_format_g4_follow_note(tiny, 0, 2, 1) == 0, "cap 0 writes nothing");
+}
+
 // B-L3: the autotune event edge. A DONE result restored after a restart is not an event of this boot (it used to log TUNE_STARTED every boot).
 static void test_autotune_event_edge_restored_done_is_silent(void)
 {
@@ -459,6 +480,7 @@ int main(void)
     test_lag_event_cleared_uses_remembered_prev_fields();
     test_firing_event_allowed_for_autotune_run();
     test_drift_end_note();
+    test_g4_follow_note();
 
     printf("\n%d/%d checks passed\n", g_test_count - g_test_failures, g_test_count);
     return g_test_failures == 0 ? 0 : 1;

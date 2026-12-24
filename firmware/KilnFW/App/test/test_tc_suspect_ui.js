@@ -95,6 +95,29 @@ vm.runInContext([fn(ZONES, 'tcSuspectBannerHtml'), fn(ZONES, 'tcSuspectChecked')
   assert(ctx.rideThroughNoteHtml({ zone: 2, rt: 1, rtf: 1, rtj7: 1 }).indexOf("the safety board's thermocouple (J7) is lost") !== -1, 'j7ride: a J7 zone ride-through note says so in plain words');
   assert(ctx.rideThroughNoteHtml({ zone: 2, rt: 1, rtf: 1, rtj7: 1 }).indexOf('fix the connector before the next firing') !== -1, 'j7ride: the J7 note tells the operator what to do');
   assert(ctx.rideThroughNoteHtml({ zone: 2, rt: 1, rtf: 1 }).indexOf('J7') === -1, 'j7ride: an ordinary zone note never mentions J7');
+  { /* g4follow (owner 2026-12-23): guard 4 handed the zone to a peer; the text must not claim a thermocouple fault and carries no numbers */
+    const g = ctx.rideThroughNoteHtml({ zone: 2, rt: 1, rtf: 1, rtg4: 1 }, 'running');
+    const plain = g.replace(/Top &lt;b&gt;|Own &lt;i&gt;|Zone \d+/g, 'ZN');
+    assert(g.indexOf('Own &lt;i&gt; is heating weakly (its element draws less current than the others). It now follows Top &lt;b&gt;\'s power so the firing can finish. Check the element.') !== -1, 'g4follow: the running text names both zones, escaped, and says the element is weak');
+    assert(!/[0-9]/.test(plain.replace(/<[^>]*>/g, '')), 'g4follow: no digits in the text apart from zone names');
+    assert(g.indexOf('thermocouple') === -1 && g.indexOf('J7') === -1 && g.indexOf('no longer trusted') === -1 && g.indexOf('lost power') === -1 && g.indexOf('cannot tell why') === -1 && g.indexOf('stopped climbing') === -1, 'g4follow: it never says a thermocouple failed, is distrusted, that power was lost, or that the cause is unknown');
+    const ended = ctx.rideThroughNoteHtml({ zone: 2, rt: 1, rtf: 1, rtg4: 1 }, 'done');
+    assert(ended.indexOf('was heating weakly (its element drew less current than the others). It followed Top &lt;b&gt;\'s power so the firing could finish. Check the element.') !== -1 && ended.indexOf('now follows') === -1, 'g4follow: after the run ended the text is in the past tense');
+    assert(ctx.rideThroughNoteHtml({ zone: 2, rt: 1, rtf: 1, rtg4: 1 }, 'faulted').indexOf('so the firing could finish.') !== -1, 'g4follow: a faulted run is an ended run');
+    assert(ctx.rideThroughNoteHtml({ zone: 2, rt: 1, rtf: 1, rtg4: 1 }, 'paused').indexOf('now follows') !== -1, 'g4follow: a paused run is still running');
+    { /* no usable follow (the peer is gone or has no model): the page must not claim the zone is driven from anything */
+      const n = ctx.rideThroughNoteHtml({ zone: 2, rt: 2, rtf: -1, rtg4: 1 }, 'running');
+      assert(n.indexOf('driven') === -1 && n.indexOf('follows') === -1 && n.indexOf('its heat is off') !== -1, 'g4follow: heat off (no usable follow): the zone is not said to be driven or followed');
+      assert(ctx.rideThroughNoteHtml({ zone: 2, rt: 2, rtf: -1, rtg4: 1 }, 'done').indexOf('its heat was off') !== -1, 'g4follow: the same after the run, in the past tense');
+    }
+    /* the abort policy marks every zone faulted; the handed-off zone is the root cause and its note must stay */
+    const f = ctx.rideThroughNoteHtml({ zone: 2, rt: 1, rtf: 1, rtg4: 1, faulted: true }, 'faulted');
+    assert(f.indexOf('Own &lt;i&gt; was heating weakly') !== -1, 'g4follow: a faulted zone still shows the hand-off note');
+    assert(ctx.rideThroughNoteHtml({ zone: 2, rt: 1, rtf: 1, faulted: true }, 'faulted') === '', 'a faulted zone in an ordinary lost-thermocouple ride-through still shows no ride-through note');
+    assert(ctx.rideThroughNoteHtml({ zone: 2, rt: 1, rtf: 1 }, 'running').indexOf('following Top &lt;b&gt;') !== -1 && ctx.rideThroughNoteHtml({ zone: 2, rt: 1, rtf: 1 }, 'done').indexOf('following Top &lt;b&gt;') !== -1, 'the lost-thermocouple note is the same whatever the run state');
+    assert(ctx.rideThroughNoteHtml({ zone: 2, rt: 1, rtf: 1 }).indexOf('heating weakly') === -1, 'g4follow: an ordinary lost-thermocouple ride-through never shows the g4follow text');
+    assert(ctx.rideThroughNoteHtml({ zone: 2, rt: 1, rtf: 1, rtj7: 1, rtg4: 1 }, 'running').indexOf('heating weakly') !== -1, 'g4follow: the cause wins over the J7 text when both are sent');
+  }
   assert(ctx.startRefusalHref('safety_trip') === '/readiness#safety_trip', 'other refusals still link their readiness item');
 
   console.log('\n' + passed + ' passed, ' + failed + ' failed');

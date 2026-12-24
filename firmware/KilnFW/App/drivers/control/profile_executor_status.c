@@ -789,7 +789,7 @@ void profile_executor_get_status(profile_exec_status_t *out)
             zo->cool_slow = s_exec.state == PROFILE_EXEC_RUNNING && !z->faulted && !z->rt_active &&
                             (z->guard_state.cool_exempt_now || z->cooling_limited) && z->cs_falling;
             /* bit 2 (value 4) = the zone's sensor is the safety board's J7 (j7ride): the dashboard says so in plain words. */
-            zo->ridethru = !z->rt_active ? 0u : (uint8_t)(((z->rt_follow >= 0 && !z->rt_no_model) ? 1u : 2u) | (ridethru_zone_uses_j7(zi) ? 4u : 0u));
+            zo->ridethru = !z->rt_active ? 0u : (uint8_t)(((z->rt_follow >= 0 && !z->rt_no_model) ? 1u : 2u) | (ridethru_zone_uses_j7(zi) ? 4u : 0u) | (z->rt_g4 ? 8u : 0u)); /* bit 3 (8): g4follow, entered by guard 4's hand-off, not a lost thermocouple */
             zo->ridethru_follow = z->rt_follow;
             zo->own_setpoint_c = zone_commanded_setpoint_c(z, zi);
             zo->trim_applied_c = z->trim_applied_c;

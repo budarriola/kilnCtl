@@ -102,6 +102,7 @@ class FiringCode(IntEnum):
     WITNESS = 7
     WITNESS_LEARN = 8
     WITNESS_TRIM = 9
+    G4_FOLLOW = 10  # g4follow: guard 4 handed a zone that stopped climbing to a peer; zone = that zone, note "g4 stall z2>z1"
 
 
 class AutotuneCode(IntEnum):

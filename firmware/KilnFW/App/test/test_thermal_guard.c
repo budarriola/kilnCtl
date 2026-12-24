@@ -1236,6 +1236,7 @@ typedef struct {
     float step_c;
 } g4f_opt_t;
 
+static bool g_g4f_follow; /* g4follow: g4f_follow_ok of the last trip g4f_go2 returned */
 static int g4f_go2(const g4f_opt_t *o, bool *end_ok, thermal_guard_trip_t *reason)
 {
     const unsigned mode = o->mode;
@@ -1270,6 +1271,7 @@ static int g4f_go2(const g4f_opt_t *o, bool *end_ok, thermal_guard_trip_t *reaso
         if (thermal_guard_tick(&s, &cfg, &in)) {
             if (reason) *reason = s.reason;
             if (end_ok) *end_ok = s.g4f_end_ok;
+            g_g4f_follow = s.g4f_follow_ok;
             return i;
         }
     }
@@ -1337,6 +1339,93 @@ static void test_g4_finshort_guard(void)
         TEST_CHECK(g4f_go2(&o, &ok, &r) == 61 && r == THERMAL_GUARD_TRIP_DRIFT && !ok, "finshort: a false-low step confirmed just after a period restart credits a whole period (trip at 61); the earlier period is not a climb of this clock: not eligible");
         o = (g4f_opt_t){.climb_c = 3.0f, .nan_start = true};
         TEST_CHECK(g4f_go2(&o, &ok, &r) == 60 && !ok, "finshort: a NaN reading on the first drift tick is not eligible (fail closed)");
+    }
+}
+
+/* g4follow (owner 2026-12-23): the guard's part of the hand-off. g4f_follow_ok is the finshort conditions without the climb clause; the hand-off needs follow_ok and not end_ok. */
+static void test_g4_follow_guard(void)
+{
+    bool ok = false;
+    thermal_guard_trip_t r = THERMAL_GUARD_TRIP_NONE;
+    g4f_opt_t o = {.climb_c = 0.0f};
+    TEST_CHECK(g4f_go2(&o, &ok, &r) == 60 && r == THERMAL_GUARD_TRIP_DRIFT && !ok && g_g4f_follow, "g4follow: a reading that does not climb at its rail with proven live current: not finished short, follow_ok set (the trip tick is unchanged: 60)");
+    o.climb_c = 3.0f;
+    TEST_CHECK(g4f_go2(&o, &ok, &r) == 60 && ok && g_g4f_follow, "g4follow: a climbing zone is finished short (end_ok), follow_ok is also set but the executor only hands off when end_ok is false");
+    o = (g4f_opt_t){.climb_c = 0.0f, .mode = 1u};
+    TEST_CHECK(g4f_go2(&o, &ok, &r) == 60 && !ok && !g_g4f_follow, "g4follow: one tick off the rail: no hand-off");
+    o.mode = 2u;
+    TEST_CHECK(g4f_go2(&o, &ok, &r) == 60 && !ok && !g_g4f_follow, "g4follow: no current on any tick (dead element or contactor): no hand-off");
+    o.mode = 4u;
+    TEST_CHECK(g4f_go2(&o, &ok, &r) == 60 && !ok && !g_g4f_follow, "g4follow: a sensor not proven live this run: no hand-off");
+    o.mode = 8u;
+    TEST_CHECK(g4f_go2(&o, &ok, &r) == 60 && !ok && !g_g4f_follow, "g4follow: no current evidence at all: no hand-off");
+    o.mode = 32u;
+    TEST_CHECK(g4f_go2(&o, &ok, &r) == 60 && !ok && !g_g4f_follow, "g4follow: an element or contactor that died 400 s before the trip: no hand-off");
+    o.mode = 16u;
+    TEST_CHECK(g4f_go2(&o, &ok, &r) > 0 && !ok && !g_g4f_follow, "g4follow: a zone above its setpoint: no hand-off");
+    o = (g4f_opt_t){.climb_c = 0.0f, .npeer = 1, .peer_c = {200.0f - 151.0f}, .peer_ok = {true}};
+    TEST_CHECK(g4f_go2(&o, &ok, &r) == 60 && !ok && !g_g4f_follow, "g4follow: a valid peer 151 C below (this zone is the odd one out): no hand-off");
+    o.peer_c[0] = 200.0f - 149.0f;
+    TEST_CHECK(g4f_go2(&o, &ok, &r) == 60 && !ok && g_g4f_follow, "g4follow: a peer 149 C below: hand-off eligible");
+}
+
+/* g4follow item 4: a momentary invalid reading around the drift clock start or the trip tick cannot add a hand-off, a fault or an end. dt 1 s so 1, 3, 10 and 20 s are real durations.
+ * kind 0: sensor_ok false for d ticks (the guard skips them); kind 1: the reading is NaN for d ticks with sensor_ok true. Returns the trip tick (-1 none) and sets *follow and *reason. */
+static int g4f_drop_go(float climb_c, int drop_from, int drop_len, int kind, bool *follow, bool *end_ok, thermal_guard_trip_t *reason)
+{
+    thermal_guard_cfg_t cfg = {.max_temp_c = 1300.0f, .min_temp_c = -20.0f, .sanity_rate_c_per_min = 0.5f, .runaway_margin_c = 1e9f, .runaway_rate_c_per_min = 1e9f, .progress_window_s = 1.0e9f, .frozen_window_s = 1.0e9f};
+    thermal_guard_state_t s;
+    thermal_guard_reset(&s);
+    thermal_guard_input_t in = base_input();
+    in.dt_s = 1.0f;
+    in.setpoint_c = 200.0f; in.measurement_c = 200.0f; in.commanded_duty = 1.0f;
+    (void)thermal_guard_tick(&s, &cfg, &in);
+    for (int i = 1; i <= 1500; i++) {
+        in.setpoint_c = 300.0f;
+        in.measurement_c = 200.0f + climb_c * (float)(i - 1) / 599.0f;
+        in.commanded_duty = 1.0f;
+        in.ct_evidence = true; in.ct_g4_threshold_a = 2.0f; in.ct_current_a = 14.0f; in.ct_live_run = true;
+        in.sensor_ok = true;
+        if (drop_len > 0 && i >= drop_from && i < drop_from + drop_len) { if (kind == 0) in.sensor_ok = false; else in.measurement_c = NAN; }
+        if (thermal_guard_tick(&s, &cfg, &in)) { *reason = s.reason; *follow = s.g4f_follow_ok; *end_ok = s.g4f_end_ok; return i; }
+    }
+    return -1;
+}
+
+static void test_g4_follow_momentary_drop(void)
+{
+    static const int dur[4] = {1, 3, 10, 20};
+    bool f = false, e = false;
+    thermal_guard_trip_t r = THERMAL_GUARD_TRIP_NONE;
+    const int base = g4f_drop_go(0.0f, 0, 0, 0, &f, &e, &r);
+    TEST_CHECK(base > 0 && r == THERMAL_GUARD_TRIP_DRIFT && f && !e, "g4follow drop: the baseline (no drop) is a drift trip with follow_ok");
+    for (int k = 0; k < 4; k++) {
+        for (int pos = 0; pos < 2; pos++) { /* 0: around the drift-clock start, 1: around the trip tick */
+            for (int kind = 0; kind < 2; kind++) {
+                const int from = pos == 0 ? 1 : base - dur[k] / 2;
+                char msg[260];
+                const char *what = kind ? "NaN reading" : "sensor_ok false";
+                bool follow = false, endok = false;
+                thermal_guard_trip_t reason = THERMAL_GUARD_TRIP_NONE;
+                const int t = g4f_drop_go(0.0f, from, dur[k], kind, &follow, &endok, &reason);
+                bool f2 = false, e2 = false;
+                thermal_guard_trip_t r2 = THERMAL_GUARD_TRIP_NONE;
+                const int t2 = g4f_drop_go(40.0f, from, dur[k], kind, &f2, &e2, &r2);
+                if (kind == 0) {
+                    /* the guard skips the invalid ticks: dev's own sensor-invalid trip (unchanged, the executor rides through or faults as today), or the same drift trip as the baseline, later by the drop */
+                    snprintf(msg, sizeof msg, "g4follow drop %d s %s %s: only dev's sensor-invalid trip, or the baseline's drift trip no earlier and with the baseline's eligibility (follow_ok, not a finished-short end)", dur[k], pos ? "at the trip tick" : "at the clock start", what);
+                    TEST_CHECK(t > 0 && (reason == THERMAL_GUARD_TRIP_SENSOR_INVALID || (reason == THERMAL_GUARD_TRIP_DRIFT && t >= base && follow && !endok)), msg);
+                    snprintf(msg, sizeof msg, "g4follow drop %d s %s %s on a zone that climbs 40 C per period: no trip from the drop at all, so no hand-off", dur[k], pos ? "at the trip tick" : "at the clock start", what);
+                    TEST_CHECK(t2 < 0 || r2 == THERMAL_GUARD_TRIP_SENSOR_INVALID, msg);
+                } else {
+                    /* a NaN reading with sensor_ok true: dev refuses the climb relief on that tick (g4below), so dev has a drift trip; it can neither hand off nor finish short */
+                    snprintf(msg, sizeof msg, "g4follow drop %d s %s %s: if a drift trip comes (dev has it too) follow_ok and end_ok are both false: no hand-off and no finished-short end", dur[k], pos ? "at the trip tick" : "at the clock start", what);
+                    TEST_CHECK(t > 0 && !(reason == THERMAL_GUARD_TRIP_DRIFT && (follow || endok)), msg);
+                    snprintf(msg, sizeof msg, "g4follow drop %d s %s %s on a zone that climbs 40 C per period: no hand-off and no finished-short end", dur[k], pos ? "at the trip tick" : "at the clock start", what);
+                    TEST_CHECK(t2 < 0 || !(r2 == THERMAL_GUARD_TRIP_DRIFT && (f2 || e2)), msg);
+                }
+            }
+        }
     }
 }
 
@@ -1868,6 +1957,8 @@ void run_test_thermal_guard(void)
     test_g1ct();
     test_g4below();
     test_g4_finshort_guard();
+    test_g4_follow_guard();
+    test_g4_follow_momentary_drop();
     test_g4below_h1();
     test_g4below_persistence();
     test_g4ct();

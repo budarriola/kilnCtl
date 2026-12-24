@@ -502,6 +502,7 @@ static GUARD3_NOINLINE void guard3_ct_apply(const g3snap_t *g, thermal_guard_inp
         }
     }
     ctn_drift_tick(zi, ok, cur_a, relay_cmd, dt_s);
+    g4f_win_tick(zi, ok && relay_on, cur_a, dt_s); /* g4follow rule E: the 120 s relay-on current window */
     gin->ct_live_stretch = ok && (s_exec.g4_stretch_mask & (uint8_t)(1u << zi)) != 0u;
     gin->ct_live_run = ok && (s_exec.g4_seen_mask & (uint8_t)(1u << zi)) != 0u; /* g4ct HIGH-1: run-level proof (on-current seen with the relay on this run), not the 30 s ct_veto latch; own bit, the G12 notice state is never a guard input */
     gin->ct_evidence = ok;
@@ -578,6 +579,7 @@ void profile_executor_ncn_run_start(void)
     EXEC_MASK_CLEAR(g4_prevon_mask, 0xFFu);
     EXEC_MASK_CLEAR(g4_seen_mask, 0xFFu);
     s_exec.ncn_estop = false;
+    g4f_win_reset(); /* g4follow rule E: the current window is per firing (a resume starts it empty) */
 }
 
 /* G12: when guard 1 trips a zone whose "no current" notice is set, say so in plain words (the trip decision is unchanged). */
@@ -2592,6 +2594,9 @@ void executor_task_entry(void *arg)
             if (ridethru_guards_run(z, zones_config_zone_is_tc_less_onoff(zi)) && /* decision 71: a ride-through zone's guards need its dead TC */
                 thermal_guard_tick(&z->guard_state, &guard_cfg_this_tick, &gin)) {
                 nocur_note_trip(zi, &z->guard_state);
+                if (g4follow_try(zi, &z->guard_state)) {
+                    /* g4follow: the zone follows a peer, the guard latch is cleared, the firing carries on */
+                } else
                 if (finish_short_drift_end(zi, &z->guard_state)) {
                     run_faulted_this_tick = true; /* finshort: ends the loop and the tick like a trip does, but the run ends DONE (see the breadcrumb below) */
                 } else if (escalate_guard_trip(zi, z->guard_state.reason, z->guard_state.detail)) {

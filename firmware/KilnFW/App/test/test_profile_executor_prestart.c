@@ -1263,6 +1263,13 @@ bool safety_cfg_store_get_by_index(size_t index, safety_cfg_param_t *out)
     out->value.u8_val = g_stub_g3_row[index].u;
     return true;
 }
+static float g_stub_coil_power_w[MAX31856_CHANNEL_COUNT];  /* g4follow rule E: per-zone coil_power_w nameplate (0 = not set, the default: the plain current comparison) */
+bool zones_config_get_coil_power_w(uint8_t zone_index, float *out_power_w)
+{
+    if (!out_power_w || zone_index >= MAX31856_CHANNEL_COUNT) return false;
+    *out_power_w = g_stub_coil_power_w[zone_index];
+    return true;
+}
 static float g_stub_ctn_norm[MAX31856_CHANNEL_COUNT];     /* ctnormdrift test: stored normal_current_a per zone */
 static bool g_stub_ctn_measured[MAX31856_CHANNEL_COUNT];  /* ctnormdrift test: normal_current_measured */
 static int g_stub_norm_calls;                             /* rtct: reads of the stored normal current */
@@ -2492,6 +2499,265 @@ static void test_finish_short_drift_end(void)
     finshort_setup(&gs); s_exec.zones[0].rt_active = true;
     TEST_CHECK(finish_short_drift_end(0, &gs), "the tripping zone's own flag is not a peer's");
     finshort_setup(&gs);
+}
+
+/* g4follow (owner 2026-12-23, variant 1): g4follow_try() hands a zone that stopped climbing at its rail to a peer. Three zones, all working, a weak-zone release earlier in the run. */
+static void rt_setup_three_zones(void); /* defined with the decision 71 tests below */
+/* g4follow rule E: fill zone zi's 120 s window with a steady on-current (the executor feeds it from guard3_ct_apply every tick) */
+static void g4f_fill(uint8_t zi, float amps, int seconds)
+{
+    for (int i = 0; i < seconds; i++) g4f_win_tick(zi, true, amps, 1.0f);
+}
+static void g4follow_setup(thermal_guard_state_t *gs)
+{
+    rt_setup_three_zones();
+    g4f_win_reset();
+    memset(g_stub_coil_power_w, 0, sizeof(g_stub_coil_power_w));
+    g4f_fill(0, 14.0f, 120); g4f_fill(1, 8.4f, 120); g4f_fill(2, 14.0f, 120); /* rule E: zone 1 draws 0.60 of its peers, nameplates unknown (plain comparison) */
+    reset_relay_authority_latch_stub();
+    g_continue_on_zone_trip = false;
+    g_stub_thermo_mask[0] = g_stub_thermo_mask[1] = g_stub_thermo_mask[2] = 0;
+    s_exec.zones[1].actual_valid = true;
+    s_exec.zones[1].actual_c = 590.0f;
+    s_exec.claimed_relay_mask = 0x07;
+    s_exec.wzr.rel_mask = 0x02u;
+    s_exec.at_run = false;
+    memset(gs, 0, sizeof(*gs));
+    gs->is_tripped = true;
+    gs->reason = THERMAL_GUARD_TRIP_DRIFT;
+    gs->g4f_end_ok = false;  /* only the climb failed */
+    gs->g4f_follow_ok = true;
+    snprintf(gs->detail, sizeof(gs->detail), "drifted");
+}
+
+#define G4F_REFUSED(msg) TEST_CHECK(!g4follow_try(1, &gs) && s_exec.state == PROFILE_EXEC_RUNNING && gs.is_tripped && !s_exec.zones[1].rt_active && !s_exec.zones[1].rt_g4 && !s_exec.zones[1].rt_latched, msg)
+
+static void test_g4follow_try(void)
+{
+    TEST_SECTION("g4follow_try() -- a guard 4 drift trip that fails finished short only for the climb hands the zone to a peer; every other case is today's outcome");
+    thermal_guard_state_t gs;
+    bool want[MAX31856_CHANNEL_COUNT] = {0};
+    g4follow_setup(&gs);
+    TEST_CHECK(g4follow_try(1, &gs), "the hand-off happens");
+    TEST_CHECK(s_exec.zones[1].rt_active && s_exec.zones[1].rt_latched && s_exec.zones[1].rt_g4 && !s_exec.zones[1].faulted, "the zone is in ride-through, latched, marked as the guard 4 cause, not faulted");
+    TEST_CHECK(s_exec.state == PROFILE_EXEC_RUNNING && s_exec.global_fault_source == 0 && g_stub_link_fault_sources == 0 && !s_exec.finish_short_run, "the firing carries on: no fault, no link fault source, not finished short");
+    TEST_CHECK(!gs.is_tripped && gs.reason == THERMAL_GUARD_TRIP_NONE, "the guard latch and state are cleared");
+    ridethru_pass1(want, 1000u);
+    TEST_CHECK(s_exec.zones[1].rt_follow == 0 && s_exec.zones[1].duty > 0.0f, "the peer is chosen by the existing rule (nearest working, lower index on a tie) and heat continues on its duty times the model ratio");
+    {
+        profile_exec_status_t stt;
+        memset(&stt, 0, sizeof(stt));
+        s_exec.lock = xSemaphoreCreateMutex();
+        profile_executor_get_status(&stt);
+        TEST_CHECK((stt.zones[1].ridethru & 8u) != 0u && (stt.zones[1].ridethru & 3u) == 1u && stt.zones[1].ridethru_follow == 0, "the status carries the cause bit (8) in the existing field, with the followed zone");
+        TEST_CHECK((stt.zones[0].ridethru & 8u) == 0u && (stt.zones[2].ridethru & 8u) == 0u, "no other zone carries it");
+        exec_enter_terminal_state(PROFILE_EXEC_DONE);
+        memset(&stt, 0, sizeof(stt));
+        profile_executor_get_status(&stt);
+        TEST_CHECK((stt.zones[1].ridethru & 8u) != 0u, "after the firing ends the status still says it happened (until the next start)");
+        s_exec.state = PROFILE_EXEC_RUNNING;
+    }
+    { /* latched: valid readings for a long time never return the zone to its own reading */
+        bool ok[MAX31856_CHANNEL_COUNT] = {true, true, true};
+        for (int i = 0; i < 400; i++) ridethru_recovery_tick(ok, 1.0f);
+        TEST_CHECK(s_exec.zones[1].rt_active && s_exec.zones[1].rt_latched, "latched: 400 s of valid readings do not return the zone to its own reading");
+    }
+    /* rule E (coordinator ruling 2026-12-24): every condition of the weak-element evidence, each negated on its own */
+    g4follow_setup(&gs); g4f_win_reset(); g4f_fill(0, 14.0f, 120); g4f_fill(1, 11.8f, 120); g4f_fill(2, 14.0f, 120);
+    TEST_CHECK(g4follow_try(1, &gs) && s_exec.zones[1].rt_g4, "rule E: own 11.8 A against peers 14.0 A (0.843, just under 0.85): hand-off");
+    g4follow_setup(&gs); g4f_win_reset(); g4f_fill(0, 14.0f, 120); g4f_fill(1, 12.0f, 120); g4f_fill(2, 14.0f, 120);
+    G4F_REFUSED("rule E: own 12.0 A against peers 14.0 A (0.857, just over 0.85): the fault stays");
+    g4follow_setup(&gs); g4f_win_reset(); g4f_fill(0, 14.0f, 120); g4f_fill(1, 14.0f, 120); g4f_fill(2, 14.0f, 120);
+    G4F_REFUSED("rule E: the zone draws as much as its peers (a false reading): the fault stays");
+    g4follow_setup(&gs); g4f_win_reset(); g4f_fill(0, 3.0f, 120); g4f_fill(1, 1.4f, 120); g4f_fill(2, 3.0f, 120);
+    G4F_REFUSED("rule E: own mean 1.4 A is under the 1.5 A absolute floor even at 0.47 of the peers: the fault stays");
+    g4follow_setup(&gs); g4f_win_reset(); g4f_fill(0, 1.4f, 120); g4f_fill(1, 0.7f, 120); g4f_fill(2, 1.4f, 120);
+    G4F_REFUSED("rule E: peers' mean under the floor (1.4 A): the comparison is not trusted, the fault stays");
+    g4follow_setup(&gs); g4f_win_reset(); g4f_fill(0, 14.0f, 120); g4f_fill(1, 1.5f, 120); g4f_fill(2, 14.0f, 120);
+    TEST_CHECK(g4follow_try(1, &gs) && s_exec.zones[1].rt_g4, "rule E: own mean exactly at the 1.5 A floor passes it");
+    g4follow_setup(&gs); g4f_win_reset(); g4f_fill(0, 14.0f, 120); g4f_fill(1, 8.4f, 120); g4f_fill(2, 1.4f, 120);
+    G4F_REFUSED("rule E: one compared peer under the floor makes the comparison untrusted even if the other peer is healthy");
+    g4follow_setup(&gs); g4f_win_reset(); g4f_fill(0, 14.0f, 120); g4f_fill(1, 8.4f, 120); /* zone 2's window stays empty: not compared */
+    TEST_CHECK(g4follow_try(1, &gs) && s_exec.zones[1].rt_g4, "rule E: a peer with no samples (off or no sensor) is skipped, one compared peer is enough");
+    g4follow_setup(&gs); g4f_win_reset(); g4f_fill(1, 8.4f, 120); /* both peers without samples */
+    G4F_REFUSED("rule E: no peer with samples: not eligible");
+    g4follow_setup(&gs); g4f_win_reset(); g4f_fill(0, 14.0f, 120); g4f_fill(2, 14.0f, 120); /* the zone itself has no sensor / samples */
+    G4F_REFUSED("rule E: the zone has no current samples (no sensor): not eligible");
+    g4follow_setup(&gs); g4f_win_reset(); g4f_fill(0, 14.0f, 120); g4f_fill(1, 8.4f, 19); g4f_fill(2, 14.0f, 120);
+    G4F_REFUSED("rule E: 19 relay-on seconds in the window (floor 20 s): not enough samples");
+    g4follow_setup(&gs); g4f_win_reset(); g4f_fill(0, 14.0f, 120); g4f_fill(1, 8.4f, 20); g4f_fill(2, 14.0f, 120);
+    TEST_CHECK(g4follow_try(1, &gs) && s_exec.zones[1].rt_g4, "rule E: 20 relay-on seconds is enough");
+    g4follow_setup(&gs); g4f_win_reset(); g4f_fill(0, 14.0f, 120); g4f_fill(2, 14.0f, 120); g4f_fill(1, 14.0f, 120); g4f_fill(1, 8.4f, 120);
+    TEST_CHECK(g4follow_try(1, &gs) && s_exec.zones[1].rt_g4, "rule E: only the last 120 s count: 14 A older than the window does not hide the weak 8.4 A");
+    /* normalised comparison (nameplates known on every zone involved) */
+    g4follow_setup(&gs); g_stub_coil_power_w[0] = 4000.0f; g_stub_coil_power_w[1] = 2800.0f; g_stub_coil_power_w[2] = 4000.0f; g4f_win_reset(); g4f_fill(0, 14.0f, 120); g4f_fill(1, 9.8f, 120); g4f_fill(2, 14.0f, 120);
+    G4F_REFUSED("rule E: a healthy 30 percent smaller element (9.8 A of 14 A, nameplate 2800 W against 4000 W) is NOT weak: the plain comparison would pass it, the normalised one faults");
+    g4follow_setup(&gs); g_stub_coil_power_w[0] = 4000.0f; g_stub_coil_power_w[1] = 2800.0f; g_stub_coil_power_w[2] = 4000.0f; g4f_win_reset(); g4f_fill(0, 14.0f, 120); g4f_fill(1, 5.88f, 120); g4f_fill(2, 14.0f, 120);
+    TEST_CHECK(g4follow_try(1, &gs) && s_exec.zones[1].rt_g4, "rule E: the same small element at 0.6 of its own nameplate (5.9 A) is weak: hand-off");
+    g4follow_setup(&gs); g_stub_coil_power_w[0] = 4000.0f; g_stub_coil_power_w[1] = 4000.0f; g_stub_coil_power_w[2] = 2800.0f; g4f_win_reset(); g4f_fill(0, 14.0f, 120); g4f_fill(1, 11.2f, 120); g4f_fill(2, 9.8f, 120);
+    TEST_CHECK(g4follow_try(1, &gs) && s_exec.zones[1].rt_g4, "rule E: a full-size zone at 0.8 of its nameplate beside a healthy smaller peer is weak (normalised 0.80; the plain comparison, 11.2 against 11.9, would miss it)");
+    g4follow_setup(&gs); g_stub_coil_power_w[0] = 4000.0f; g_stub_coil_power_w[2] = 4000.0f; /* zone 1 has no nameplate */ g4f_win_reset(); g4f_fill(0, 14.0f, 120); g4f_fill(1, 11.0f, 120); g4f_fill(2, 14.0f, 120);
+    TEST_CHECK(g4follow_try(1, &gs) && s_exec.zones[1].rt_g4, "rule E: a zone without coil_power_w falls back to the plain comparison (11.0 against 14.0 = 0.79): hand-off");
+    g4follow_setup(&gs); g_stub_coil_power_w[1] = 4000.0f; g_stub_coil_power_w[2] = 4000.0f; /* peer 0 has no nameplate */ g4f_win_reset(); g4f_fill(0, 14.0f, 120); g4f_fill(1, 13.0f, 120); g4f_fill(2, 14.0f, 120);
+    G4F_REFUSED("rule E: a peer without coil_power_w falls back to the plain comparison (13.0 against 14.0 = 0.93): the fault stays");
+    /* never the stored normal current: a stored normal that would make the zone look weak or healthy changes nothing */
+    g4follow_setup(&gs); g_stub_ctn_norm[1] = 30.0f; g_stub_ctn_measured[1] = true; g_stub_ctn_norm[0] = g_stub_ctn_norm[2] = 14.0f; g_stub_ctn_measured[0] = g_stub_ctn_measured[2] = true;
+    g4f_win_reset(); g4f_fill(0, 14.0f, 120); g4f_fill(1, 14.0f, 120); g4f_fill(2, 14.0f, 120);
+    G4F_REFUSED("rule E: a stored normal current of 30 A for the zone does not make 14 A live current look weak: the stored value is never used");
+    memset(g_stub_ctn_norm, 0, sizeof(g_stub_ctn_norm)); memset(g_stub_ctn_measured, 0, sizeof(g_stub_ctn_measured));
+    /* each eligibility condition negated: today's outcome (the caller then finishes short or faults) */
+    g4follow_setup(&gs); gs.g4f_end_ok = true;
+    G4F_REFUSED("the climb condition holds (finished short applies): no hand-off");
+    g4follow_setup(&gs); gs.g4f_follow_ok = false;
+    G4F_REFUSED("the guard's rail / current / peer conditions failed (follow_ok false): no hand-off");
+    g4follow_setup(&gs); gs.reason = THERMAL_GUARD_TRIP_HEATING_FAILED;
+    G4F_REFUSED("another guard: no hand-off");
+    g4follow_setup(&gs); s_exec.wzr.rel_mask = 0;
+    G4F_REFUSED("no weak-zone release this run: no hand-off");
+    g4follow_setup(&gs); s_exec.at_run = true;
+    G4F_REFUSED("an autotune run: no hand-off");
+    g4follow_setup(&gs); s_exec.state = PROFILE_EXEC_PAUSED;
+    TEST_CHECK(!g4follow_try(1, &gs) && !s_exec.zones[1].rt_active && gs.is_tripped, "a run that is not RUNNING: no hand-off");
+    g4follow_setup(&gs); g_continue_on_zone_trip = true;
+    G4F_REFUSED("the continue-on-zone-trip policy: no hand-off");
+    g_continue_on_zone_trip = false;
+    g4follow_setup(&gs);
+    TEST_CHECK(!g4follow_try(1, NULL) && !s_exec.zones[1].rt_active, "a missing guard state fails closed");
+    g4follow_setup(&gs); s_exec.zones[0].actual_valid = false; s_exec.zones[2].actual_valid = false;
+    G4F_REFUSED("no peer has a working reading: today's fault");
+    g4follow_setup(&gs); g_stub_thermo_mask[1] = 1u << THERMO_J7_CHANNEL; s_exec.safety = NULL;
+    G4F_REFUSED("a J7 zone without the protocol 20 Pico: today's fault");
+    /* no model, no hand-off: ride-through would give the zone duty 0 (rt_no_model) while the page says it is driven, so the trip must stay the fault */
+    g4follow_setup(&gs); g_stub_model_k_dc[1] = 0.0f; g_stub_model_tau_s[1] = 0.0f;
+    G4F_REFUSED("no stored model for the zone itself: no hand-off");
+    TEST_CHECK(escalate_guard_trip(1, THERMAL_GUARD_TRIP_DRIFT, "drifted") && s_exec.state == PROFILE_EXEC_FAULTED, "and the old fault follows (the whole run, as before)");
+    g4follow_setup(&gs); g_stub_model_dead_s[0] = 0.0f; /* zone 0 is the peer the rule picks for zone 1 (lower index on a tie) */
+    G4F_REFUSED("no valid model on the peer it would follow: no hand-off");
+    TEST_CHECK(escalate_guard_trip(1, THERMAL_GUARD_TRIP_DRIFT, "drifted") && s_exec.state == PROFILE_EXEC_FAULTED, "and the old fault follows for a peer without a model too");
+    g4follow_setup(&gs); g_stub_model_k_dc[2] = 0.0f; g_stub_model_tau_s[2] = 0.0f; /* zone 2 is not the peer (zone 0 is nearer): its model is irrelevant */
+    TEST_CHECK(g4follow_try(1, &gs) && s_exec.zones[1].rt_g4, "a model missing only on a zone that would not be followed does not stop the hand-off");
+    g4follow_setup(&gs);
+    g_stub_thermo_mask[1] = 0;
+    /* the same trip with end_ok set ends short through finish_short_drift_end and is not handed off */
+    g4follow_setup(&gs); gs.g4f_end_ok = true;
+    TEST_CHECK(finish_short_drift_end(1, &gs) && s_exec.state == PROFILE_EXEC_DONE && !s_exec.zones[1].rt_active, "a climbing zone still finishes short");
+
+    /* item 5: interaction with the existing ride-through */
+    g4follow_setup(&gs);
+    TEST_CHECK(!escalate_guard_trip(0, THERMAL_GUARD_TRIP_SENSOR_INVALID, "x") && s_exec.zones[0].rt_active && !s_exec.zones[0].rt_g4, "setup: zone 0 already rides through on a lost thermocouple (no cause bit)");
+    gs.is_tripped = true; gs.reason = THERMAL_GUARD_TRIP_DRIFT;
+    TEST_CHECK(g4follow_try(1, &gs) && s_exec.zones[1].rt_g4, "a zone already in ride-through for a lost thermocouple does not block the hand-off of another zone while a third works");
+    ridethru_pass1(want, 1000u);
+    TEST_CHECK(s_exec.zones[1].rt_follow == 2 && s_exec.zones[0].rt_follow == 2, "both follow zone 2, the only working zone (a ride-through zone is not a peer)");
+    gs.is_tripped = true; gs.reason = THERMAL_GUARD_TRIP_DRIFT; gs.g4f_follow_ok = true; gs.g4f_end_ok = false;
+    TEST_CHECK(!g4follow_try(2, &gs) && !s_exec.zones[2].rt_active && gs.is_tripped, "only one working thermocouple left: no hand-off, the trip is escalated as today");
+    TEST_CHECK(escalate_guard_trip(2, THERMAL_GUARD_TRIP_DRIFT, "drifted") && s_exec.state == PROFILE_EXEC_FAULTED, "and that escalation faults the run as before");
+    /* one hand-off per firing at most: after zone 1, a second zone's drift trip is not handed off (it faults as today) even though it is weak too and a peer works */
+    g4follow_setup(&gs);
+    TEST_CHECK(g4follow_try(1, &gs), "first hand-off (zone 1)");
+    ridethru_pass1(want, 1000u);
+    TEST_CHECK(s_exec.zones[1].rt_follow == 0, "zone 1 follows zone 0");
+    g4f_fill(0, 7.0f, 120); /* the followed zone's own element is weak too: rule E alone would now pass for zone 0 against zone 2 */
+    gs.is_tripped = true; gs.reason = THERMAL_GUARD_TRIP_DRIFT; gs.g4f_follow_ok = true; gs.g4f_end_ok = false;
+    TEST_CHECK(!g4follow_try(0, &gs) && !s_exec.zones[0].rt_g4 && !s_exec.zones[0].rt_active && gs.is_tripped, "a second drift trip in the same firing is not handed off: one hand-off per firing");
+    TEST_CHECK(escalate_guard_trip(0, THERMAL_GUARD_TRIP_DRIFT, "drifted") && s_exec.state == PROFILE_EXEC_FAULTED, "and the run faults as today");
+    /* two-zone kiln: one hand-off, the firing then runs on the one working thermocouple */
+    g4follow_setup(&gs);
+    s_exec.zones[2].active = false;
+    TEST_CHECK(g4follow_try(1, &gs) && s_exec.zones[1].rt_g4, "a two-zone kiln hands the weak zone to the other one");
+    gs.is_tripped = true; gs.reason = THERMAL_GUARD_TRIP_DRIFT; gs.g4f_follow_ok = true; gs.g4f_end_ok = false;
+    TEST_CHECK(!g4follow_try(0, &gs) && s_exec.state == PROFILE_EXEC_RUNNING && gs.is_tripped, "the last working zone trips: no peer, no hand-off, the caller escalates it (fault)");
+    TEST_CHECK(escalate_guard_trip(0, THERMAL_GUARD_TRIP_DRIFT, "drifted") && s_exec.state == PROFILE_EXEC_FAULTED, "and the run faults as today");
+    /* one-zone kiln: no peer */
+    g4follow_setup(&gs);
+    s_exec.zones[0].active = false; s_exec.zones[2].active = false;
+    G4F_REFUSED("a one-zone kiln has no peer: no hand-off");
+    /* ridethru_zone_reset (the next start) clears the cause */
+    ridethru_zone_reset(&s_exec.zones[1]);
+    TEST_CHECK(!s_exec.zones[1].rt_g4 && !s_exec.zones[1].rt_active && !s_exec.zones[1].rt_latched, "the next start clears the cause, the latch and the ride-through");
+}
+
+static void ctn_setup(float stored_a, float live_a); /* defined with the ctnormdrift tests below */
+static void ctn_run_s(int secs);
+static void g3_link(bool up, uint32_t age_ms, float c0, float c1, float c2);
+static void g3_wiring_done(void);
+/* g4follow rule E: the 120 s relay-on current window, the pure rule, the feed from guard3_ct_apply (call site) and the resume behaviour */
+static void test_g4f_window_and_rule_e(void)
+{
+    TEST_SECTION("g4follow rule E -- 120 s relay-on current window, the pure rule, the production feed, run start");
+    float m = 0.0f;
+    g4f_win_reset();
+    TEST_CHECK(!g4f_win_mean(0, &m), "an empty window has no mean");
+    g4f_fill(0, 14.0f, 120);
+    TEST_CHECK(g4f_win_mean(0, &m) && fabsf(m - 14.0f) < 1e-3f, "120 s of 14 A: mean 14.0 A");
+    g4f_fill(0, 8.0f, 120);
+    TEST_CHECK(g4f_win_mean(0, &m) && fabsf(m - 8.0f) < 1e-3f, "the next 120 s of 8 A replace the old samples: mean 8.0 A (only the last 120 s count)");
+    for (int i = 0; i < 60; i++) g4f_win_tick(0, true, 14.0f, 1.0f);
+    TEST_CHECK(g4f_win_mean(0, &m) && m > 10.0f && m < 12.0f, "60 s of 14 A after 120 s of 8 A: about half and half (10 s bucket resolution), between 10 and 12 A");
+    g4f_win_reset();
+    for (int i = 0; i < 100; i++) g4f_win_tick(0, true, 0.3f, 1.0f);
+    TEST_CHECK(!g4f_win_mean(0, &m), "samples under 0.5 A are not on-current samples");
+    g4f_win_reset();
+    for (int i = 0; i < 100; i++) g4f_win_tick(0, false, 14.0f, 1.0f);
+    TEST_CHECK(!g4f_win_mean(0, &m), "relay-off ticks add no samples");
+    g4f_win_reset();
+    g4f_fill(0, 14.0f, 30);
+    for (int i = 0; i < 120; i++) g4f_win_tick(0, false, 0.0f, 1.0f);
+    TEST_CHECK(!g4f_win_mean(0, &m), "30 s of samples followed by 120 s of relay off: the samples have left the window");
+    g4f_win_reset();
+    g4f_fill(0, 14.0f, 19);
+    TEST_CHECK(!g4f_win_mean(0, &m), "19 relay-on seconds: not enough");
+    g4f_fill(0, 14.0f, 1);
+    TEST_CHECK(g4f_win_mean(0, &m), "20 relay-on seconds: enough");
+    g4f_win_tick(0, true, 14.0f, 500.0f);
+    TEST_CHECK(g4f_win_mean(0, &m) && fabsf(m - 14.0f) < 1e-3f, "a gap of 500 s in one tick starts the window over, then counts the sample (only that one sample is left, 500 s of 14 A at one tick)");
+    g4f_win_reset();
+    g4f_win_tick(0, true, 14.0f, 0.0f); g4f_win_tick(0, true, 14.0f, -1.0f); g4f_win_tick(0, true, NAN, 1.0f); g4f_win_tick(9, true, 14.0f, 1.0f);
+    TEST_CHECK(!g4f_win_mean(0, &m) && !g4f_win_mean(9, &m) && !g4f_win_mean(0, NULL), "a zero or negative dt, a NaN current and a bad zone index are ignored");
+
+    /* the pure rule */
+    const float p14[2] = {14.0f, 14.0f}, w0[2] = {0.0f, 0.0f}, w4k[2] = {4000.0f, 4000.0f};
+    TEST_CHECK(g4follow_rule_e(8.4f, 0.0f, 2, p14, w0), "plain: 8.4 A against 14 A");
+    TEST_CHECK(g4follow_rule_e(11.8f, 0.0f, 2, p14, NULL), "plain with no nameplate array: 11.8 A against 14 A (0.843)");
+    TEST_CHECK(!g4follow_rule_e(12.0f, 0.0f, 2, p14, w0), "plain: 12.0 A against 14 A (0.857) is not weak");
+    TEST_CHECK(!g4follow_rule_e(8.4f, 0.0f, 0, p14, w0) && !g4follow_rule_e(8.4f, 0.0f, 2, NULL, NULL), "no peers: not weak");
+    TEST_CHECK(!g4follow_rule_e(NAN, 0.0f, 2, p14, w0) && !g4follow_rule_e(1.49f, 0.0f, 1, p14, w0), "NaN or under the 1.5 A floor: not weak");
+    TEST_CHECK(g4follow_rule_e(2.0f, 4000.0f, 2, p14, w4k) && !g4follow_rule_e(2.0f, 4000.0f, 2, (const float[]){14.0f, 1.0f}, w4k), "a peer under the floor spoils the comparison");
+    TEST_CHECK(!g4follow_rule_e(9.8f, 2800.0f, 2, p14, w4k) && g4follow_rule_e(9.8f, 0.0f, 2, p14, w0), "nameplate known: 9.8 A on 2800 W against 14 A on 4000 W is healthy; unknown: it would pass");
+
+    /* the production feed: guard3_ct_apply (through guard3_fill_input, the call site) fills the window from the CT while the relay is on */
+    ctn_setup(7.6f, 13.0f);
+    g4f_win_reset();
+    s_exec.zones[0].heater_state.relay_on = true;
+    ctn_run_s(130);
+    TEST_CHECK(g4f_win_mean(0, &m) && fabsf(m - 13.0f) < 0.05f, "the executor tick feeds zone 0's window from the CT: 13.0 A over 120 s (guard3_ct_apply -> g4f_win_tick pinned)");
+    TEST_CHECK(!g4f_win_mean(1, &m), "a zone that is not ticked has no samples");
+    ctn_setup(7.6f, 13.0f);
+    g4f_win_reset();
+    s_exec.zones[0].heater_state.relay_on = false;
+    s_exec.zones[0].relay_commanded_on = false;
+    ctn_run_s(130);
+    TEST_CHECK(!g4f_win_mean(0, &m), "relay off: the feed adds nothing");
+    ctn_setup(7.6f, 13.0f);
+    g3_link(true, 9000u, 13.0f, 0.0f, 0.0f);
+    g4f_win_reset();
+    s_exec.zones[0].heater_state.relay_on = true;
+    ctn_run_s(130);
+    TEST_CHECK(!g4f_win_mean(0, &m), "a stale CT link: the feed adds nothing (no usable sample)");
+
+    /* run start (a resume after a power loss goes through it): window and latch are cleared, the rule is evaluated again from empty and passes again once 20 s of samples exist */
+    thermal_guard_state_t gs;
+    g4follow_setup(&gs);
+    TEST_CHECK(g4follow_try(1, &gs) && s_exec.zones[1].rt_g4, "setup: hand-off before the 'power loss'");
+    profile_executor_ncn_run_start();
+    for (uint8_t zi = 0; zi < 3; zi++) ridethru_zone_reset(&s_exec.zones[zi]);
+    TEST_CHECK(!s_exec.zones[1].rt_g4 && !s_exec.zones[1].rt_active && !g4f_win_mean(0, &m) && !g4f_win_mean(1, &m), "run start clears the latch and every window");
+    gs.is_tripped = true; gs.reason = THERMAL_GUARD_TRIP_DRIFT; gs.g4f_follow_ok = true; gs.g4f_end_ok = false;
+    G4F_REFUSED("after the resume the first drift trip has no window yet: the fault stays (a drift period is far longer than the window)");
+    g4f_fill(0, 14.0f, 120); g4f_fill(1, 8.4f, 120); g4f_fill(2, 14.0f, 120);
+    gs.is_tripped = true; gs.reason = THERMAL_GUARD_TRIP_DRIFT; gs.g4f_follow_ok = true; gs.g4f_end_ok = false;
+    TEST_CHECK(g4follow_try(1, &gs) && s_exec.zones[1].rt_g4, "with a refilled window the same zone is handed off again");
+    g3_wiring_done();
 }
 
 static void test_escalate_guard_trip_all_zones_faulted_releases_relay_claim(void)
@@ -22525,6 +22791,7 @@ void run_test_profile_executor_prestart(void)
     test_escalate_guard_trip_global_releases_relay_claim();
     test_escalate_guard_trip_abort_policy_releases_relay_claim();
     test_finish_short_drift_end();
+    test_g4follow_try();
     test_escalate_guard_trip_all_zones_faulted_releases_relay_claim();
     test_escalate_guard_trip_on_off_zone_excluded_from_all_faulted();
     test_escalate_guard_trip_monitor_only_zone_excluded_from_all_faulted();
@@ -22754,6 +23021,7 @@ void run_test_profile_executor_prestart(void)
     test_g3gate_executor();
     test_g3gate_followups();
     test_ct_norm_drift_notice();
+    test_g4f_window_and_rule_e();
     test_ct_norm_drift_never_gates();
     test_nocur_notice();
     test_nocur_never_gates();

@@ -2620,7 +2620,7 @@ function renderExec(st) {
     if (z.faulted) {
       html += '<div class="row fault kc-live-value">' + zoneName(z.zone) + ': ' + window.kcEscapeHtml(z.fault_reason) + '</div>';
     }
-    html += rideThroughNoteHtml(z);
+    html += rideThroughNoteHtml(z, st.state);
   });
   if (st.dwelling && st.state === 'running') {
     html += '<div class="row"><span>Dwell remaining</span><span class="kc-live-value">' + (st.dwell_remaining_s >= 4294967295 ? '--' : fmtDuration(st.dwell_remaining_s)) + '</span></div>';
@@ -4067,9 +4067,18 @@ function updateProfileFeasIcon() {
 
 /* Decision 71: a zone whose thermocouple failed while another still works keeps firing on a neighbour's duty (rt 1) or with heat off (rt 2);
    zoneName() output is already escaped. */
-function rideThroughNoteHtml(z) {
-  if (!z || !z.rt || z.faulted) return ''; /* a faulted zone shows its fault text, not a ride-through note */
+function rideThroughNoteHtml(z, runState) {
+  if (!z || !z.rt) return '';
   var who = zoneName(z.zone); /* already escaped */
+  if (z.rtg4) { /* g4follow (owner 2026-12-24, rule E): guard 4's hand-off of a zone whose element draws less live current than the others, not a lost thermocouple; no numbers. Shown also for a faulted zone: a later fault of the run marks every zone faulted, and the handed-off zone is the root cause. */
+    var ended = typeof runState === 'string' && runState !== 'running' && runState !== 'paused'; /* the note stays after the run ends: past tense then */
+    var follows = z.rt === 1 && z.rtf >= 0;
+    var tail = follows
+      ? (ended ? ' It followed ' + zoneName(z.rtf) + "'s power so the firing could finish." : ' It now follows ' + zoneName(z.rtf) + "'s power so the firing can finish.")
+      : (ended ? ' No other zone could be followed, so its heat was off.' : ' No other zone can be followed, so its heat is off.');
+    return '<div class="row fault kc-live-value">' + who + (ended ? ' was heating weakly (its element drew less current than the others).' : ' is heating weakly (its element draws less current than the others).') + tail + ' Check the element.</div>';
+  }
+  if (z.faulted) return ''; /* a faulted zone shows its fault text, not a ride-through note */
   var txt = z.rtj7
     ? "the safety board's thermocouple (J7) is lost; the firing continues on the other thermocouples; fix the connector before the next firing"
     : (z.rt === 1 && z.rtf >= 0)

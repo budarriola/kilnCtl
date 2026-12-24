@@ -282,7 +282,8 @@ typedef struct {
     bool     cool_slow;
     /* Decision 71: thermocouple ride-through. 0 = off, 1 = riding through on a neighbour's duty (ridethru_follow = that zone), 2 = riding
      * through with heat off (no model, or no neighbour this tick). Bit 2 (value 4) is OR-ed in when the zone's sensor is the safety
-     * board's J7 (j7ride): 5 and 6 are the J7 forms of 1 and 2. */
+     * board's J7 (j7ride): 5 and 6 are the J7 forms of 1 and 2. Bit 3 (value 8) is OR-ed in when the ride-through was entered by guard 4's hand-off (g4follow: the zone stopped
+     * climbing at its rail; the cause is unknown, not a lost thermocouple): 9 and 10 are its forms of 1 and 2. */
     uint8_t  ridethru;
     int8_t   ridethru_follow;
     /* WP6b: this zone's real commanded setpoint, zone_commanded_setpoint_c() = (shared target, or the approach-capped effective

@@ -1302,6 +1302,9 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t 
                                     /* finshort (MED-1): the reading still climbs (a weak kiln) and no valid peer is far below (not the odd one out); fail closed on a missing or NaN start reading */
                                     state->g4f_start_valid && isfinite(state->g4f_start_c) && (in->measurement_c - state->g4f_start_c) >= fmaxf(THERMAL_GUARD_G4F_CLIMB_MIN_C, THERMAL_GUARD_G4F_CLIMB_RATE_C_PER_MIN * (drift_period_cfg / 60.0f)) &&
                                     !g4f_peer_far_below(in); /* the current is recent: an element or contactor that died more than G4F_CUR_MAX_AGE_S before the trip is not excused */
+/* g4follow (docs/sim/G4FOLLOW_STUDY.md): the same conditions without the climb clause; the executor hands the zone to a peer when only the climb failed */
+                state->g4f_follow_ok = !cool_failed && !above && isfinite(in->measurement_c) && in->measurement_c < in->setpoint_c && state->g4f_rail_s >= drift_period_cfg &&
+                                       state->g4f_cur && state->g4f_nocur_s <= G4F_CUR_MAX_AGE_S && g4c_have && in->ct_live_run && !g4f_peer_far_below(in);
                 if (cool_failed) {
                     const float fell = -state->cool_rise_c;
                     if (state->cool_tail) {

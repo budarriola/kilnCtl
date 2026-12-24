@@ -51,6 +51,7 @@ void ridethru_zone_reset(zone_runtime_t *z)
     z->rt_active = false;
     ridethru_win_reset(&z->rt_win);
     z->rt_latched = false;
+    z->rt_g4 = false;
     z->rt_by_fall = false;
     z->rt_faults = 0;
     z->rt_follow = -1;
@@ -137,7 +138,9 @@ bool ridethru_try_enter(uint8_t zi)
     z->pid_sensor_outage = true; /* if the PID resumes without a re-seed, re-base its derivative */
     /* Keep the last commanded duty as the starting point of the bumpless return. */
     z->rt_last_duty = isfinite(z->duty) ? z->duty : 0.0f;
-    if (j7_zone) {
+    if (z->rt_g4) {
+        /* g4follow: the caller logs its own line (the cause is not a lost thermocouple) */
+    } else if (j7_zone) {
         ESP_LOGW(PE_TAG, "zone %u: the safety board's thermocouple is lost; the firing continues on the other thermocouples; fix the connector before the next firing", (unsigned)zi + 1u);
     } else if (!heater) {
         ESP_LOGW(PE_TAG, "zone %u thermocouple failed; reading marked invalid, firing continues (no heat effect)", (unsigned)zi + 1u);
@@ -152,7 +155,14 @@ bool ridethru_try_enter(uint8_t zi)
 static bool rt_u_hold(uint8_t zi, float sp_c, float *out_u)
 {
     float k = 0.0f, tau = 0.0f, l = 0.0f;
-    if (!zone_model_at(zi, sp_c, &k, &tau, &l) || !isfinite(k) || !isfinite(tau) || !isfinite(l) || !(k > 0.0f) || !(tau > 0.0f) ||
+#ifndef ESP_PLATFORM
+    if (g4opt_rt_hook) g4opt_rt_hook(1); /* g4opt study (host only): the ride-through model comes from the harness's own table, the trunk keeps its stub model */
+#endif
+    const bool have_model = zone_model_at(zi, sp_c, &k, &tau, &l);
+#ifndef ESP_PLATFORM
+    if (g4opt_rt_hook) g4opt_rt_hook(0);
+#endif
+    if (!have_model || !isfinite(k) || !isfinite(tau) || !isfinite(l) || !(k > 0.0f) || !(tau > 0.0f) ||
         !(l > 0.0f)) {
         return false;
     }
@@ -160,6 +170,12 @@ static bool rt_u_hold(uint8_t zi, float sp_c, float *out_u)
     float u = (sp_c - amb) / k;
     *out_u = (isfinite(u) && u > 0.0f) ? u : 0.0f;
     return *out_u > 0.0f; /* u_ff <= 0: no basis for a ratio, treated as no model (duty 0, never a 1:1 copy) */
+}
+
+/* The model pair ride-through needs to turn a neighbour's duty into this zone's duty: u_ff hold of the zone at its setpoint sp and of neighbour nb at its own. */
+static bool rt_model_pair(uint8_t zi, int nb, float sp, float *uf, float *un)
+{
+    return rt_u_hold(zi, sp, uf) && rt_u_hold((uint8_t)nb, zone_commanded_setpoint_c(&s_exec.zones[nb], (uint8_t)nb), un);
 }
 
 static void rt_log_follow(uint8_t zi, int nb, bool no_model)
@@ -188,13 +204,23 @@ void ridethru_pass1(bool *want_relay_on, uint32_t dt_ms)
             want_relay_on[zi] = false;
             continue;
         }
+#ifndef ESP_PLATFORM
+        if (g4follow_off == 2 && g4opt_zoneoff[zi]) { /* g4opt option B (study only): the handed-off zone's heat is off for the rest of the firing */
+            z->rt_no_model = true;
+            z->duty = 0.0f;
+            z->rt_last_duty = 0.0f;
+            z->duty_breakdown.final_commanded = 0.0f;
+            want_relay_on[zi] = false;
+            continue;
+        }
+#endif
         const int nb = ridethru_pick_neighbor(zi, working, MAX31856_CHANNEL_COUNT);
         const float sp = zone_commanded_setpoint_c(z, zi);
         bool changed = (nb != z->rt_follow);
         if (nb >= 0 && (nb != z->rt_ratio_nb || !(isfinite(z->rt_ratio_sp_c) && z->rt_ratio_sp_c == sp))) {
             /* the setpoint or the neighbour moved: recompute the ratio, once */
             float uf = 0.0f, un = 0.0f;
-            const bool have = rt_u_hold(zi, sp, &uf) && rt_u_hold((uint8_t)nb, zone_commanded_setpoint_c(&s_exec.zones[nb], (uint8_t)nb), &un);
+            const bool have = rt_model_pair(zi, nb, sp, &uf, &un);
             if (have != !z->rt_no_model) changed = true;
             z->rt_no_model = !have;
             z->rt_ratio = have ? ridethru_ratio_clamp(uf, un) : 1.0f;
@@ -513,3 +539,134 @@ bool ridethru_maxtemp_tick(uint8_t zi, float raw_c, bool sensor_ok)
     /* MED-5: a reading at or above max on the same tick is recorded as MAX_TEMP (no time cap on ride-through, owner 2026-12-22). */
     return ridethru_maxtemp_trip(zi, raw_c, sensor_ok) && escalate_guard_trip(zi, THERMAL_GUARD_TRIP_MAX_TEMP, RT_MAXTEMP_DETAIL);
 }
+
+/* g4follow (owner 2026-12-23, variant 1 of docs/sim/G4FOLLOW_STUDY.md). A guard 4 drift trip that is not a finished-short end ONLY because the reading does not climb (every other
+ * finished-short condition holds: the zone at its rail the whole drift period, its own current proven live and recent, no valid peer far below, a weak-zone release earlier in the run,
+ * an ordinary firing with the abort-the-whole-firing policy) puts the zone into ride-through on a peer, found by the existing rule (ridethru_try_enter / ridethru_pick_neighbor), latched
+ * for the rest of the firing, and clears its guard latch; the firing carries on. No peer with a working reading: false, the fault stays. noinline and a small frame: the executor task
+ * stack has no headroom. */
+/* g4follow: true when ride-through can drive zone zi from a peer: a working neighbour exists (the one ridethru_pass1 would pick once zi is in ride-through) and the stored model gives
+ * the ratio for both zones (rt_model_pair, the lookup ridethru_pass1 uses). Without it ride-through gives duty 0 (rt_no_model), so the zone must fault as before instead. */
+void g4f_win_reset(void)
+{
+    memset(s_exec.g4f_win, 0, sizeof(s_exec.g4f_win));
+}
+
+RT_NOINLINE void g4f_win_tick(uint8_t zi, bool on_sample, float cur_a, float dt_s)
+{
+    if (zi >= MAX31856_CHANNEL_COUNT || !isfinite(dt_s) || dt_s <= 0.0f) return;
+    g4f_win_t *w = &s_exec.g4f_win[zi];
+    w->t_in_s += dt_s;
+    if (w->t_in_s >= G4F_WIN_BUCKET_S * (float)G4F_WIN_BUCKETS) { /* a gap as long as the window: start over */
+        memset(w, 0, sizeof(*w));
+    }
+    while (w->t_in_s >= G4F_WIN_BUCKET_S) {
+        w->t_in_s -= G4F_WIN_BUCKET_S;
+        w->idx = (uint8_t)((w->idx + 1u) % G4F_WIN_BUCKETS);
+        w->as[w->idx] = 0.0f;
+        w->on_s[w->idx] = 0.0f;
+    }
+    if (on_sample && isfinite(cur_a) && cur_a >= G4E_SAMPLE_MIN_A) {
+        w->as[w->idx] += cur_a * dt_s;
+        w->on_s[w->idx] += dt_s;
+    }
+}
+
+bool g4f_win_mean(uint8_t zi, float *mean_a)
+{
+    if (zi >= MAX31856_CHANNEL_COUNT || mean_a == NULL) return false;
+    const g4f_win_t *w = &s_exec.g4f_win[zi];
+    float as = 0.0f, on = 0.0f;
+    for (uint8_t i = 0; i < G4F_WIN_BUCKETS; i++) { as += w->as[i]; on += w->on_s[i]; }
+    if (!(on >= G4E_MIN_ON_S)) return false;
+    *mean_a = as / on;
+    return true;
+}
+
+/* Rule E (coordinator ruling 2026-12-24, docs/sim/G4FOLLOW_STUDY.md section 11): the zone's element is weak when its own window mean current reaches the floor, every peer that has
+ * enough samples also reaches it (a peer with samples but a mean under the floor makes the comparison untrustworthy: not eligible), at least one peer has samples, and own / own nameplate
+ * is at most G4E_WEAK_RATIO times the mean of peer / peer nameplate. The mains voltage cancels in that ratio, so only coil_power_w is used. If the nameplate of any zone involved is unknown,
+ * the plain currents are compared (own at most G4E_WEAK_RATIO times the peers' mean). Never uses the stored normal current. peer_a[i] <= 0 (no samples) is skipped by the caller. */
+bool g4follow_rule_e(float own_a, float own_w, uint8_t n_peers, const float *peer_a, const float *peer_w)
+{
+    if (!(isfinite(own_a) && own_a >= G4E_CUR_FLOOR_A) || n_peers == 0u || peer_a == NULL) return false;
+    float sum_a = 0.0f, sum_n = 0.0f;
+    bool norm = isfinite(own_w) && own_w > 0.0f;
+    for (uint8_t i = 0; i < n_peers; i++) {
+        if (!(isfinite(peer_a[i]) && peer_a[i] >= G4E_CUR_FLOOR_A)) return false;
+        sum_a += peer_a[i];
+        if (peer_w != NULL && isfinite(peer_w[i]) && peer_w[i] > 0.0f) sum_n += peer_a[i] / peer_w[i]; else norm = false;
+    }
+    if (norm) return (own_a / own_w) <= G4E_WEAK_RATIO * (sum_n / (float)n_peers);
+    return own_a <= G4E_WEAK_RATIO * (sum_a / (float)n_peers);
+}
+
+/* Gathers the window means of zone zi and of its working peers and applies rule E. Small frame (executor stack has no headroom): fixed arrays of MAX31856_CHANNEL_COUNT floats. */
+RT_NOINLINE static bool g4follow_weak_element(uint8_t zi)
+{
+    float own = 0.0f, own_w = 0.0f;
+    if (!g4f_win_mean(zi, &own)) return false; /* no CT samples / not enough relay-on seconds: not eligible */
+    if (!zones_config_get_coil_power_w(zi, &own_w)) own_w = 0.0f;
+    const uint8_t peers = (uint8_t)(rt_working_mask() & ~(1u << zi));
+    float pa[MAX31856_CHANNEL_COUNT], pw[MAX31856_CHANNEL_COUNT];
+    uint8_t n = 0;
+    for (uint8_t j = 0; j < MAX31856_CHANNEL_COUNT && j < 8u; j++) {
+        if (!(peers & (1u << j))) continue;
+        float m = 0.0f, w = 0.0f;
+        if (!g4f_win_mean(j, &m)) continue; /* a peer without enough relay-on samples (off, no sensor) is not compared */
+        if (!zones_config_get_coil_power_w(j, &w)) w = 0.0f;
+        pa[n] = m;
+        pw[n] = w;
+        n++;
+    }
+    return g4follow_rule_e(own, own_w, n, pa, pw);
+}
+
+RT_NOINLINE static bool g4follow_can_follow(uint8_t zi)
+{
+    const int nb = ridethru_pick_neighbor(zi, (uint8_t)(rt_working_mask() & ~(1u << zi)), MAX31856_CHANNEL_COUNT);
+    float uf = 0.0f, un = 0.0f;
+    return nb >= 0 && rt_model_pair(zi, nb, zone_commanded_setpoint_c(&s_exec.zones[zi], zi), &uf, &un);
+}
+
+#if defined(__GNUC__)
+__attribute__((noinline))
+#endif
+bool g4follow_try(uint8_t zi, thermal_guard_state_t *gs)
+{
+#ifndef ESP_PLATFORM
+    g4follow_calls++;
+    if (g4follow_off == 1) return false; /* 1 = off (option A); 2 = g4opt option B (zone off, study only) */
+#endif
+    if (gs == NULL || gs->reason != THERMAL_GUARD_TRIP_DRIFT || gs->g4f_end_ok || !gs->g4f_follow_ok) return false; /* g4f_end_ok: a climbing zone still finishes short */
+    if (s_exec.wzr.rel_mask == 0u || s_exec.at_run || s_exec.state != PROFILE_EXEC_RUNNING || zi >= MAX31856_CHANNEL_COUNT) return false;
+    if (zones_config_get_continue_on_zone_trip()) return false; /* that policy does not end the firing on a zone trip: unchanged */
+    for (uint8_t oz = 0; oz < MAX31856_CHANNEL_COUNT && oz < 8u; oz++) if (s_exec.zones[oz].active && s_exec.zones[oz].rt_g4) return false; /* one hand-off per firing at most (rt_g4 is latched until the firing ends) */
+#ifndef ESP_PLATFORM
+    if (g4follow_off != 2)
+#endif
+    if (!g4follow_weak_element(zi)) return false; /* rule E: only a zone whose own element draws clearly less live current than its peers (the cause is then known); every other drift trip faults as today */
+    if (!g4follow_can_follow(zi)) return false; /* no stored model for the zone or its peer: ride-through would give it no heat, so the fault stays */
+    zone_runtime_t *z = &s_exec.zones[zi];
+    z->rt_g4 = true; /* before the entry, so it logs no thermocouple line */
+    if (!ridethru_try_enter(zi)) { /* needs another heating zone with a working reading; a J7 zone needs the protocol 20 Pico */
+        z->rt_g4 = false;
+        return false;
+    }
+#ifndef ESP_PLATFORM
+    if (g4follow_off == 2 && zi < 8u) g4opt_zoneoff[zi] = true;
+#endif
+    z->rt_latched = true; /* stays on the peer for the rest of the firing, never returns to its own reading */
+    ESP_LOGW(PE_TAG, "zone %u stopped climbing at its rail and its element draws clearly less current than the other zones (weak or worn element): guard 4 handed it to a peer, the firing continues", (unsigned)zi + 1u);
+#ifndef ESP_PLATFORM
+    g4follow_hits++;
+    g4follow_zone = (int)zi;
+#endif
+    thermal_guard_clear(gs);
+    return true;
+}
+#ifndef ESP_PLATFORM
+int g4follow_off = 0, g4follow_hits = 0, g4follow_zone = -1, g4follow_calls = 0;
+bool g4opt_zoneoff[8];
+void (*g4opt_rt_hook)(int enter);
+#endif

@@ -102,6 +102,10 @@ typedef enum {
     EVENT_CODE_FIRING_WITNESS_LEARN = 8,
     EVENT_CODE_FIRING_WITNESS_TRIM = 9,
 
+    /* g4follow (owner 2026-12-23): guard 4's hand-off. WARN, `zone` = the zone that stopped climbing at its rail and now follows a peer, arg 0, note
+     * "g4 stall z2>z1" (telemetry_format_g4_follow_note: zone 2 now driven from zone 1; "g4 stall z2" while no followed zone is known). The cause is not known. */
+    EVENT_CODE_FIRING_G4_FOLLOW = 10,
+
     EVENT_CODE_TUNE_STARTED = 16,
     EVENT_CODE_TUNE_DONE = 17,
     EVENT_CODE_TUNE_ABORTED = 18,

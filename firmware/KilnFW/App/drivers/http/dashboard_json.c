@@ -281,7 +281,7 @@ size_t append_zone_status_json(char *json, size_t cap, size_t o, const profile_e
             if (z->ridethru != 0) { /* decision 71: only while a zone rides through; ~24 B inside hw_json's 192 */
                 size_t hl = strlen(hw_json);
                 snprintf(hw_json + hl, sizeof(hw_json) - hl, ",\"rt\":%u,\"rtf\":%d%s", (unsigned)(z->ridethru & 3u), (int)z->ridethru_follow,
-                         (z->ridethru & 4u) ? ",\"rtj7\":1" : ""); /* j7ride +9 B: inside hw_json's 192 */
+                         (z->ridethru & 8u) ? ",\"rtg4\":1" : ((z->ridethru & 4u) ? ",\"rtj7\":1" : "")); /* j7ride +9 B: inside hw_json's 192; g4follow: rtg4 takes the place of rtj7 (same size), the cause is the guard, not the connector */
             }
             n = snprintf(json + o, cap - o,
                         "%s{\"zone\":%u,\"actual_c\":%.2f,\"actual_valid\":%s,\"tc_lag_corr_cc\":%d,\"cool_slow\":%s,\"relay_on\":%s,"

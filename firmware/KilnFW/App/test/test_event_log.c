@@ -154,6 +154,7 @@ static void test_witness_codes(void)
     TEST_SECTION("event_log: witness codes 7, 8, 9 round-trip with their args and 15-character notes");
     TEST_CHECK(EVENT_CODE_FIRING_WITNESS == 7 && EVENT_CODE_FIRING_WITNESS_LEARN == 8 && EVENT_CODE_FIRING_WITNESS_TRIM == 9,
                "the code numbers are the documented 7, 8, 9");
+    TEST_CHECK(EVENT_CODE_FIRING_G4_FOLLOW == 10, "g4follow: the hand-off event code is the documented 10 (the Python decoder names it G4_FOLLOW)");
     const struct { int code; int32_t arg; const char *note; } c[3] = {
         {EVENT_CODE_FIRING_WITNESS, (int32_t)((95u << 16) | 80u), "05H 320 -14.3r"},
         {EVENT_CODE_FIRING_WITNESS_LEARN, -35, "z2 +9.0 big"},
