@@ -870,7 +870,7 @@ static AZ_NOINLINE void az_rl_resp_close(az_ws_t *w)
     if (w->rs_cyc < 0xFFu) w->rs_cyc++;
     for (uint8_t k = 0; k < w->nz; k++) {
         const float a = az_rl_resp_amp(w, k, period);
-        if (w->rs_cyc <= AZ_RL_RESP_ARM || a < 0.0f) continue;
+        if (w->rs_cyc <= AZ_RL_RESP_ARM || !(a >= 0.0f)) continue; /* not judgeable (-1) or not a number (a fit that overflowed): neither a hit nor a miss */
         if (a >= fmaxf(AZ_RL_RESP_MIN_F * w->rl_h, AZ_RL_RESP_MIN_ABS_C)) {
             w->rs_miss[k] = 0u;
         } else if (w->rs_miss[k] < 0xFFu && ++w->rs_miss[k] >= AZ_RL_RESP_N) {

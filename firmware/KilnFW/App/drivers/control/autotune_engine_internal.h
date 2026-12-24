@@ -1249,7 +1249,7 @@ typedef enum { AZ_P_RAMP = 0, AZ_P_HOLD, AZ_P_CLIMB, AZ_P_SETTLE, AZ_P_DWELL, AZ
 #define AZ_RL_SWING_TAPER_HI_C 1100.0f
 /* atswrev2: the relay response check. A zone that follows the relay shows a component at the relay period in its reading (10-sample mean), however much it lags; a stalled reading that drifts
  * shows a trend and noise only. Per zone one point every AZ_RL_RESP_STEP valid ticks is kept over the current full relay cycle (flip to high to flip to high, at most AZ_RL_RESP_PTS points);
- * at the cycle's close the straight line is removed and the amplitude A of the fundamental at the cycle period is taken (phase does not matter). A judged cycle with A under
+ * at the cycle's close a constant, a straight line and a sine and cosine at the cycle period are fitted jointly (the line is not removed first: that would take up to 61 percent of a fundamental in phase with the cycle) and the amplitude A of the fundamental is the length of the (sine, cosine) pair (phase does not matter). A judged cycle with A under
  * max(AZ_RL_RESP_MIN_F x h, AZ_RL_RESP_MIN_ABS_C) is a no-response cycle; AZ_RL_RESP_N of them in a row end the zone (RELAY_STALLED, as the swing guard ends it); a cycle with a response resets
  * the count. A cycle is judged only when it has no overflow, at least AZ_RL_RESP_MIN_PTS points and valid points covering AZ_RL_RESP_COVER_F of its length; otherwise it neither counts nor
  * resets. The first AZ_RL_RESP_ARM full cycles only arm the check. */

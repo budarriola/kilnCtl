@@ -11261,6 +11261,7 @@ static void test_e3o_handover_case3(void)
  * base + slope[k] x i + amp[k] x sin(2 pi i / period + phase[k]) + noise (a fixed pseudo-random sequence, +-noise), the 10-sample mean the check reads is the reading itself;
  * inv_from..inv_to (ticks) are invalid ticks of slot 0, and inv_all_from.. makes every slot invalid from that tick on. The tick order is the engine's: the check, then rl_s++. */
 static uint32_t s_atswrev_rng = 12345u;
+static unsigned s_atswrev_held_from, s_atswrev_held_to; /* ticks of slot 0 that are held readings (flat at the last live value, flagged in rl_held_mask, as a TC_HOLD_S drop arrives in production) */
 static float atswrev_rand(void)
 {
     s_atswrev_rng = s_atswrev_rng * 1664525u + 1013904223u;
@@ -11272,8 +11273,10 @@ static void atswrev_cycle(az_ws_t *rw, unsigned period, const float *amp, const 
         rw->rl_hi = i < period / 2u;
         for (uint8_t k = 0; k < rw->nz; k++) {
             const float y = 900.0f + slope[k] * (float)i + amp[k] * sinf(6.2831853f * (float)i / (float)period + phase[k]) + noise * atswrev_rand();
-            rw->last_good_c[k] = y;
-            for (int q = 0; q < 10; q++) rw->rl_hist[k][q] = y;
+            const bool held = k == 0u && i >= s_atswrev_held_from && i < s_atswrev_held_to;
+            if (k == 0u) rw->rl_held_mask = held ? 1u : 0u;
+            if (!held) rw->last_good_c[k] = y; /* a held reading repeats the last live value */
+            for (int q = 0; q < 10; q++) rw->rl_hist[k][q] = rw->last_good_c[k];
             rw->rl_inv[k] = (i >= inv_from && i < inv_to && (k == 0u || inv_to >= 0x10000u)) ? 1u : 0u;
         }
         rw->rl_hist_n = 10u;
@@ -11281,6 +11284,7 @@ static void atswrev_cycle(az_ws_t *rw, unsigned period, const float *amp, const 
         rw->rl_s++;
     }
     for (uint8_t k = 0; k < rw->nz; k++) rw->rl_inv[k] = 0u;
+    rw->rl_held_mask = 0u;
 }
 static void atswrev_reset(az_ws_t *rw, float h)
 {
@@ -11372,6 +11376,42 @@ static void test_atswrev_phase_check(void)
         for (unsigned c = 0; c < AZ_RL_RESP_N; c++) atswrev_cycle(rw, P, none, ph0, ramp, 0.3f, 100u, 120u);
         atswrev_cycle(rw, 2u, none, ph0, none, 0.0f, 0u, 0u);
         TEST_CHECK((rw->rs_trip & 0x01u) != 0u, "atswrev2: a stalled zone with a 20 s drop per cycle is still ended (the drop leaves the cycle judgeable)");
+    }
+    {   /* the held-reading exclusion (production: a momentary drop arrives as a held reading flagged in rl_held_mask, never as rl_inv, which stays under 3 ticks) */
+        atswrev_reset(rw, h);
+        for (unsigned c = 0; c < AZ_RL_RESP_ARM; c++) atswrev_cycle(rw, P, strong, ph0, ramp, 0.3f, 0u, 0u);
+        s_atswrev_held_from = 100u; s_atswrev_held_to = 115u; /* 15 s held in every cycle */
+        for (unsigned c = 0; c < AZ_RL_RESP_N + 2u; c++) atswrev_cycle(rw, P, strong, ph0, ramp, 0.3f, 0u, 0u);
+        atswrev_cycle(rw, 2u, none, ph0, none, 0.0f, 0u, 0u);
+        TEST_CHECK(rw->rs_trip == 0u && rw->rs_miss[0] == 0u && rw->rs_cyc == AZ_RL_RESP_ARM + AZ_RL_RESP_N + 2u, "atswrev2: a responding zone with 15 s of held readings in every cycle is never a miss and nothing ends");
+        /* the held ticks add no point: a stalled zone with the same 15 s hold is still judged (a miss each cycle) */
+        atswrev_reset(rw, h);
+        s_atswrev_held_from = s_atswrev_held_to = 0u;
+        for (unsigned c = 0; c < AZ_RL_RESP_ARM; c++) atswrev_cycle(rw, P, none, ph0, ramp, 0.3f, 0u, 0u);
+        s_atswrev_held_from = 100u; s_atswrev_held_to = 115u;
+        for (unsigned c = 0; c < AZ_RL_RESP_N - 1u; c++) atswrev_cycle(rw, P, none, ph0, ramp, 0.3f, 0u, 0u);
+        atswrev_cycle(rw, 2u, none, ph0, none, 0.0f, 0u, 0u);
+        TEST_CHECK(rw->rs_trip == 0u && rw->rs_miss[0] == AZ_RL_RESP_N - 1u, "atswrev2: a stalled zone with 15 s held per cycle is still judged: the misses count");
+        /* a cycle that is mostly held (150 of 240 s) is not judged: neither a hit (strong) nor a miss (none) */
+        atswrev_reset(rw, h);
+        s_atswrev_held_from = s_atswrev_held_to = 0u;
+        for (unsigned c = 0; c < AZ_RL_RESP_ARM; c++) atswrev_cycle(rw, P, none, ph0, ramp, 0.3f, 0u, 0u);
+        for (unsigned c = 0; c < AZ_RL_RESP_N - 1u; c++) atswrev_cycle(rw, P, none, ph0, ramp, 0.3f, 0u, 0u);
+        s_atswrev_held_from = 50u; s_atswrev_held_to = 200u;
+        atswrev_cycle(rw, P, strong, ph0, ramp, 0.3f, 0u, 0u);
+        atswrev_cycle(rw, P, none, ph0, ramp, 0.3f, 0u, 0u);
+        atswrev_cycle(rw, P, none, ph0, ramp, 0.3f, 0u, 0u);
+        s_atswrev_held_from = s_atswrev_held_to = 0u;
+        atswrev_cycle(rw, 2u, none, ph0, none, 0.0f, 0u, 0u);
+        TEST_CHECK((rw->rs_trip & 1u) == 0u && rw->rs_miss[0] == AZ_RL_RESP_N - 1u, "atswrev2: mostly held cycles (150 of 240 s) are neither hit nor miss for slot 0: the held strong cycle does not reset, the two held no-response cycles do not count; the count stays N-1, no trip");
+        s_atswrev_held_from = s_atswrev_held_to = 0u;
+    }
+    {   /* a fit that overflows (readings of 1e20: the sums of squares are not finite) is not judged: not a miss */
+        const float huge[3] = {1.0e20f, 1.0e20f, 1.0e20f};
+        atswrev_reset(rw, h);
+        for (unsigned c = 0; c < AZ_RL_RESP_ARM + AZ_RL_RESP_N + 2u; c++) atswrev_cycle(rw, P, huge, ph0, none, 0.0f, 0u, 0u);
+        atswrev_cycle(rw, 2u, none, ph0, none, 0.0f, 0u, 0u);
+        TEST_CHECK(rw->rs_trip == 0u && rw->rs_miss[0] == 0u, "atswrev2: a fit that is not a number is neither a hit nor a miss (fails safe)");
     }
     {   /* a cycle made unjudgeable (60 percent invalid, or a zone invalid for the whole cycle) neither counts nor resets */
         atswrev_reset(rw, h);
