@@ -660,6 +660,9 @@ void thermal_guard_restart_windows(thermal_guard_state_t *state);
  * every window too, so the zone starts the next run clean. */
 void thermal_guard_clear(thermal_guard_state_t *state);
 
+/* onezone1a: the guard 1 window's least-squares slope is at least -0.5 C/min (the same G-F gate guard 1's own current relief uses); false when the window is too short to define one. */
+bool thermal_guard_g1_window_not_falling(const thermal_guard_state_t *state);
+
 /* Evaluates one tick. Returns true if this call is the one that newly
  * tripped it (state->is_tripped was false, now true) -- the caller uses
  * this to log/assert the fault source exactly once, not every tick

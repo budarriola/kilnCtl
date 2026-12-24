@@ -473,6 +473,14 @@ static void test_weak_release_json(void)
     o = dashboard_exec_append_weak_release_json(buf, sizeof buf, 0, &wr);
     buf[o] = '\0';
     TEST_CHECK(strstr(buf, "\"zone\":2") != NULL && strstr(buf, "\"reason\":\"drift_end\"") != NULL, "finshort: reason 4 is named drift_end with the zone");
+    wr = (profile_exec_weak_release_t){.zone = 0, .mask = 0, .reason = 5, .held_s = 0.0f, .e = 1043.4f, .s = 1038.2f};
+    o = dashboard_exec_append_weak_release_json(buf, sizeof buf, 0, &wr);
+    buf[o] = '\0';
+    TEST_CHECK(strstr(buf, "\"zone\":0") != NULL && strstr(buf, "\"reason\":\"j7_end\"") != NULL && strstr(buf, "\"e\":1043.400,\"s\":1038.200") != NULL, "onezone1a: reason 5 is named j7_end with the zone and the two temperatures");
+    wr.reason = 6;
+    o = dashboard_exec_append_weak_release_json(buf, sizeof buf, 0, &wr);
+    buf[o] = '\0';
+    TEST_CHECK(strstr(buf, "\"reason\":\"none\"") != NULL, "onezone1a: the first unknown code after j7_end maps to none");
     wr.reason = 99;
     o = dashboard_exec_append_weak_release_json(buf, sizeof buf, 0, &wr);
     buf[o] = '\0';

@@ -2506,6 +2506,163 @@ static void test_finish_short_drift_end(void)
     finshort_setup(&gs);
 }
 
+/* onezone1a (docs/sim/ONEZONE_STUDY.md section 9, rule 1): a guard 1 trip on a one-zone kiln ends DONE (finished short) when the safety thermocouple (J7) agrees and is itself stalled.
+ * One kiln with one zone at 1000 C against a 1200 C target, J7 flat at 990 C for a full 300 s window, guard 1 window flat, the element carrying current. Each condition is then broken on its own boundary. */
+static char *pe_strip_c_comments(const char *src); /* defined below */
+static void j7w_fill_window(thermal_guard_state_t *gs, float slope_c_per_min, float ct_s, float duty_s)
+{
+    gs->g1s_n = gs->g1s_t = gs->g1s_y = gs->g1s_tt = gs->g1s_ty = 0.0f;
+    for (int i = 0; i < 30; i++) { /* 30 samples over 15 minutes */
+        const float t = (float)i * 0.5f, y = slope_c_per_min * t;
+        gs->g1s_n += 1.0f, gs->g1s_t += t, gs->g1s_y += y, gs->g1s_tt += t * t, gs->g1s_ty += t * y;
+    }
+    gs->progress_window_ct_s = ct_s;
+    gs->progress_window_duty_s = duty_s;
+}
+static void j7w_feed(float c0, float rate_c_per_min, int seconds)
+{
+    for (int i = 0; i < seconds; i++) j7w_tick(c0 + rate_c_per_min * (float)i / 60.0f, true, 1.0f);
+}
+static void j7w_setup(thermal_guard_state_t *gs)
+{
+    reset_relay_claim_test_state();
+    reset_relay_authority_latch_stub();
+    memset(&s_exec.j7w, 0, sizeof(s_exec.j7w));
+    for (uint8_t zi = 0; zi < 3; zi++) { s_exec.zones[zi].active = (zi == 0); s_exec.zones[zi].rt_active = false; s_exec.zones[zi].faulted = false; s_exec.zones[zi].trim_applied_c = 0.0f; }
+    memset(g_stub_thermo_mask, 0, sizeof(g_stub_thermo_mask));
+    memset(g_stub_zone_is_on_off, 0, sizeof(g_stub_zone_is_on_off));
+    s_exec.zones[0].actual_valid = true;
+    s_exec.zones[0].actual_c = s_exec.zones[0].actual_cal_c = 1000.0f;
+    s_exec.zones[0].guard_cfg.progress_band_c = 0.0f;
+    s_exec.target_c = 1200.0f;
+    s_exec.claimed_relay_mask = 0x01;
+    s_exec.state = PROFILE_EXEC_RUNNING;
+    s_exec.at_run = false;
+    s_exec.finish_short_run = false;
+    memset(&s_exec.wzr, 0, sizeof(s_exec.wzr));
+    g_continue_on_zone_trip = false;
+    memset(gs, 0, sizeof(*gs));
+    gs->is_tripped = true;
+    gs->reason = THERMAL_GUARD_TRIP_HEATING_FAILED;
+    snprintf(gs->detail, sizeof(gs->detail), "heating but rose only 0.1C");
+    j7w_fill_window(gs, 0.0f, 900.0f, 900.0f);
+    j7w_feed(990.0f, 0.0f, 300);
+}
+#define J7W_REFUSED(msg) TEST_CHECK(!finish_short_g1_end(0, &gs, true) && s_exec.state == PROFILE_EXEC_RUNNING && gs.is_tripped && !s_exec.finish_short_run && s_exec.wzr.reason == WZR_NONE, msg)
+static void test_finish_short_g1_end(void)
+{
+    TEST_SECTION("onezone1a: finish_short_g1_end() -- a one-zone guard 1 stall with a corroborating safety thermocouple ends DONE, every other case stays a fault");
+    thermal_guard_state_t gs;
+    j7w_setup(&gs);
+    TEST_CHECK(finish_short_g1_end(0, &gs, true), "the case ends the run");
+    TEST_CHECK(s_exec.state == PROFILE_EXEC_DONE && !s_exec.zones[0].faulted && s_exec.global_fault_source == 0 && s_exec.fault_reason[0] == '\0' && s_exec.fault_guard == THERMAL_GUARD_TRIP_NONE, "state DONE on the same call, no fault, no fault source");
+    TEST_CHECK(g_relay_release_calls == 1 && g_last_release_mask == 0x01 && !gs.is_tripped, "heat off at once (relay claim released), the trip latch is not kept");
+    TEST_CHECK(s_exec.wzr.reason == WZR_J7_END && s_exec.wzr.last_mask == 0x01u && s_exec.finish_short_run && s_exec.wzr.released, "reason j7_end naming zone 0, finish_short set");
+    TEST_CHECK(s_exec.wzr.rel_e == 1000.0f && s_exec.wzr.rel_s == 990.0f, "the notice carries the zone and the safety thermocouple temperatures");
+
+    /* the 600 C floor */
+    j7w_setup(&gs); s_exec.zones[0].actual_c = s_exec.zones[0].actual_cal_c = 599.0f; j7w_tick(590.0f, true, 1.0f); j7w_feed(590.0f, 0.0f, 300);
+    J7W_REFUSED("599 C: below the floor, a fault");
+    j7w_setup(&gs); s_exec.zones[0].actual_c = s_exec.zones[0].actual_cal_c = 600.0f; j7w_feed(590.0f, 0.0f, 300);
+    TEST_CHECK(finish_short_g1_end(0, &gs, true), "600 C: at the floor, ends short");
+    /* the 35 C disagreement */
+    j7w_setup(&gs); j7w_feed(965.0f, 0.0f, 300);
+    TEST_CHECK(finish_short_g1_end(0, &gs, true), "35 C apart: ends short");
+    j7w_setup(&gs); j7w_feed(964.0f, 0.0f, 300);
+    J7W_REFUSED("36 C apart: a fault");
+    /* the J7 rise limit, 300 s window = 270 s between the first and last 30 s means */
+    j7w_setup(&gs); j7w_feed(990.0f, 0.29f, 300);
+    TEST_CHECK(finish_short_g1_end(0, &gs, true), "J7 rising 0.29 C/min: ends short");
+    j7w_setup(&gs); j7w_feed(990.0f, 0.31f, 300);
+    J7W_REFUSED("J7 rising 0.31 C/min: a fault");
+    /* the window slope */
+    j7w_setup(&gs); j7w_fill_window(&gs, -0.4f, 900.0f, 900.0f);
+    TEST_CHECK(finish_short_g1_end(0, &gs, true), "slope -0.4 C/min: ends short");
+    j7w_setup(&gs); j7w_fill_window(&gs, -0.6f, 900.0f, 900.0f);
+    J7W_REFUSED("slope -0.6 C/min: a fault");
+    /* current evidence */
+    j7w_setup(&gs); j7w_fill_window(&gs, 0.0f, 0.0f, 900.0f);
+    J7W_REFUSED("a current sensor that shows no current while the relay is on: a fault");
+    j7w_setup(&gs); j7w_fill_window(&gs, 0.0f, 0.0f, 900.0f);
+    TEST_CHECK(finish_short_g1_end(0, &gs, false), "no usable current sensor at all: the current condition is skipped");
+    j7w_setup(&gs); j7w_fill_window(&gs, 0.0f, 450.0f, 900.0f);
+    TEST_CHECK(finish_short_g1_end(0, &gs, true), "current for half the rail seconds: ends short");
+    j7w_setup(&gs); j7w_fill_window(&gs, 0.0f, 449.0f, 900.0f);
+    J7W_REFUSED("current for under half the rail seconds: a fault");
+    j7w_setup(&gs); j7w_fill_window(&gs, 0.0f, 0.0f, 0.0f);
+    J7W_REFUSED("no rail seconds in the window with a current sensor: a fault");
+    /* J7 usability */
+    j7w_setup(&gs); j7w_tick(990.0f, false, 1.0f); /* stale (older than 3 s) or missing: the caller passes usable = false */
+    J7W_REFUSED("J7 stale for a tick (4 s old): the window is gone, a fault");
+    j7w_feed(990.0f, 0.0f, 299);
+    J7W_REFUSED("J7 back for 299 s only: not a full window, a fault");
+    j7w_feed(990.0f, 0.0f, 10);
+    TEST_CHECK(finish_short_g1_end(0, &gs, true), "J7 back for a full window: ends short");
+    j7w_setup(&gs); j7w_tick(990.0f, true, 60.0f); /* a gap of a minute (pause or task stall) */
+    J7W_REFUSED("a gap in the J7 samples clears the window");
+    j7w_setup(&gs); s_exec.j7w.nb = 5;
+    J7W_REFUSED("fewer than ten buckets: a fault");
+    /* J7 as the zone's own thermocouple, or any zone's */
+    j7w_setup(&gs); g_stub_thermo_mask[0] = THERMO_MASK_SAFETY_TC;
+    J7W_REFUSED("J7 is the tripping zone's own thermocouple: a fault");
+    /* other conditions */
+    j7w_setup(&gs); gs.reason = THERMAL_GUARD_TRIP_DRIFT;
+    J7W_REFUSED("another guard: a fault");
+    j7w_setup(&gs); s_exec.at_run = true;
+    J7W_REFUSED("an autotune run: a fault");
+    j7w_setup(&gs); g_continue_on_zone_trip = true;
+    J7W_REFUSED("the continue-on-zone-trip policy keeps today's handling");
+    j7w_setup(&gs); s_exec.zones[0].actual_c = 1198.0f; s_exec.zones[0].actual_cal_c = 1198.0f; j7w_feed(1190.0f, 0.0f, 300);
+    J7W_REFUSED("within the progress band of the target: not a stall short of it, a fault");
+    TEST_CHECK(!finish_short_g1_end(0, NULL, true), "a missing guard state fails closed");
+    /* no usable peer: any other driving zone keeps the existing peer paths in charge, working or not */
+    j7w_setup(&gs); s_exec.zones[1].active = true; s_exec.zones[2].active = true; s_exec.zones[1].actual_valid = s_exec.zones[2].actual_valid = true;
+    J7W_REFUSED("a 3-zone kiln with working peers: the rule is not used, a fault as today");
+    j7w_setup(&gs); s_exec.zones[1].active = true; s_exec.zones[1].rt_active = true;
+    J7W_REFUSED("a peer in ride-through is still a peer: not used");
+    j7w_setup(&gs); s_exec.zones[1].active = true; s_exec.zones[1].faulted = true;
+    J7W_REFUSED("a faulted peer is still a peer: not used");
+    j7w_setup(&gs); s_exec.zones[1].active = true; g_stub_zone_is_on_off[1] = true;
+    TEST_CHECK(finish_short_g1_end(0, &gs, true), "an on/off zone does not drive the run and is not a peer: the one-zone rule applies");
+    j7w_setup(&gs); s_exec.zones[1].active = true; g_stub_zone_is_on_off[1] = true; g_stub_thermo_mask[1] = THERMO_MASK_SAFETY_TC;
+    J7W_REFUSED("J7 serves another active zone as its thermocouple: not a second opinion, a fault");
+    /* the sample rule: borrowed or wrongly placed or unknown J7 is not usable */
+    {
+        thermo_j7_sample_t sm; memset(&sm, 0, sizeof(sm));
+        sm.link_up = sm.peer_known = sm.peer_version_compatible = true; sm.peer_protocol = 20; sm.flags = SAFETY_FLAG_TEMP_VALID; sm.tc_temp_c = 990.0f; sm.age_ms = 100;
+        sm.borrowed_known = true; sm.borrowed = false; sm.placement_known = true; sm.placement_chamber = true;
+        TEST_CHECK(thermo_j7_witness_ok(&sm), "a fresh separate chamber J7 is a witness");
+        sm.age_ms = 4000; TEST_CHECK(!thermo_j7_witness_ok(&sm), "stale by 4 s: not a witness"); sm.age_ms = 100;
+        sm.borrowed = true; TEST_CHECK(!thermo_j7_witness_ok(&sm), "borrowed: not a witness"); sm.borrowed = false;
+        sm.borrowed_known = false; TEST_CHECK(!thermo_j7_witness_ok(&sm), "borrowed unknown (no V3 frame): not a witness"); sm.borrowed_known = true;
+        sm.placement_chamber = false; TEST_CHECK(!thermo_j7_witness_ok(&sm), "placement external overheat: not a witness"); sm.placement_chamber = true;
+        sm.placement_known = false; TEST_CHECK(!thermo_j7_witness_ok(&sm), "placement unknown: not a witness"); sm.placement_known = true;
+        sm.flags |= SAFETY_FLAG_TC_INJECTED; TEST_CHECK(!thermo_j7_witness_ok(&sm), "injected: not a witness");
+    }
+    /* run start clears the J7 window */
+    {
+        static const char *const c1[] = {"../drivers/control/profile_executor_run.c", "App/drivers/control/profile_executor_run.c", "firmware/KilnFW/App/drivers/control/profile_executor_run.c"};
+        char *t = test_read_source_anchored(__FILE__, "../drivers/control/profile_executor_run.c", c1, 3);
+        TEST_CHECK(t != NULL, "run source readable");
+        if (t) {
+            char *code = pe_strip_c_comments(t);
+            free(t);
+            TEST_CHECK(code != NULL && strstr(code, "memset(&s_exec.j7w, 0, sizeof(s_exec.j7w));") != NULL, "profile_executor_run() clears the J7 rise window at run start");
+            free(code);
+        }
+    }
+    /* leave the shared stubs and zone flags as the next test expects them */
+    memset(g_stub_thermo_mask, 0, sizeof(g_stub_thermo_mask));
+    memset(g_stub_zone_is_on_off, 0, sizeof(g_stub_zone_is_on_off));
+    memset(&s_exec.j7w, 0, sizeof(s_exec.j7w));
+    memset(&s_exec.wzr, 0, sizeof(s_exec.wzr));
+    s_exec.finish_short_run = false;
+    s_exec.zones[0].active = s_exec.zones[1].active = true;
+    s_exec.zones[2].active = false;
+    s_exec.zones[1].rt_active = s_exec.zones[1].faulted = false;
+    s_exec.zones[0].guard_cfg.progress_band_c = 0.0f;
+}
+
 /* g4follow (owner 2026-12-23, variant 1): g4follow_try() hands a zone that stopped climbing at its rail to a peer. Three zones, all working, a weak-zone release earlier in the run. */
 static void rt_setup_three_zones(void); /* defined with the decision 71 tests below */
 /* g4follow rule E: fill zone zi's 120 s window with a steady on-current (the executor feeds it from guard3_ct_apply every tick) */
@@ -22806,6 +22963,7 @@ void run_test_profile_executor_prestart(void)
     test_escalate_guard_trip_global_releases_relay_claim();
     test_escalate_guard_trip_abort_policy_releases_relay_claim();
     test_finish_short_drift_end();
+    test_finish_short_g1_end();
     test_g4follow_try();
     test_escalate_guard_trip_all_zones_faulted_releases_relay_claim();
     test_escalate_guard_trip_on_off_zone_excluded_from_all_faulted();

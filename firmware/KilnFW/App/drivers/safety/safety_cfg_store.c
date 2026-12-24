@@ -1581,6 +1581,18 @@ bool safety_cfg_store_get_by_index(size_t index, safety_cfg_param_t *out)
     return true;
 }
 
+void safety_cfg_store_get_tc_placement(bool *out_known, bool *out_chamber)
+{
+    bool known = false, chamber = false;
+    const int idx = index_for_id(0x0103);
+    if (idx >= 0 && s_store.entries[idx].set != 0) {
+        known = true;
+        chamber = s_store.entries[idx].value.u8_val == 0u; /* CONFIG_STORE_TC_PLACEMENT_CHAMBER_AGREED */
+    }
+    if (out_known) *out_known = known;
+    if (out_chamber) *out_chamber = chamber;
+}
+
 bool safety_cfg_store_lookup(uint16_t param_id, uint8_t *out_type, const char **out_name)
 {
     int idx = index_for_id(param_id);

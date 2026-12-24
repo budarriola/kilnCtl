@@ -800,6 +800,23 @@ esp_err_t safety_link_get_j7_sample(SafetyLinkClass *link, bool *out_link_up, bo
     return ESP_OK;
 }
 
+esp_err_t safety_link_get_j7_borrowed(SafetyLinkClass *link, bool *out_known, bool *out_borrowed)
+{
+    if (!link || !out_known || !out_borrowed) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (!link->initialized) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    if (!safety_lock(link)) {
+        return ESP_FAIL;
+    }
+    *out_known = link->cached.borrowed_known;
+    *out_borrowed = link->cached.borrowed;
+    safety_unlock(link);
+    return ESP_OK;
+}
+
 esp_err_t safety_link_get_diag_flags(SafetyLinkClass *link, bool *out_ever_received, uint8_t *out_flags,
                                      uint32_t *out_diag_applied)
 {

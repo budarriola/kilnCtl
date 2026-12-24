@@ -34,6 +34,7 @@
 #include "relay_cycles.h"
 #include "safety_ceiling_sync.h"
 #include "safety_link.h"
+#include "safety_cfg_store.h" /* onezone1a: safety_cfg_store_get_tc_placement() */
 #include "zones_config_json.h" /* INFO-9: J7 peer provider */
 #include <string.h>
 #include "thermo_channel_read.h" /* A2: J7 virtual thermocouple channel provider */
@@ -63,9 +64,17 @@ static bool j7_peer_ok_from_safety_link(void)
 
 static bool j7_provider_from_safety_link(thermo_j7_sample_t *out)
 {
-    return s_j7_link &&
-           safety_link_get_j7_sample(s_j7_link, &out->link_up, &out->peer_known, &out->peer_protocol, &out->peer_version_compatible, &out->flags,
-                                     &out->tc_temp_c, &out->age_ms) == ESP_OK;
+    if (!(s_j7_link &&
+          safety_link_get_j7_sample(s_j7_link, &out->link_up, &out->peer_known, &out->peer_protocol, &out->peer_version_compatible, &out->flags,
+                                    &out->tc_temp_c, &out->age_ms) == ESP_OK)) {
+        return false;
+    }
+    /* onezone1a: the witness facts (unknown stays false = J7 not usable as a second opinion) */
+    if (safety_link_get_j7_borrowed(s_j7_link, &out->borrowed_known, &out->borrowed) != ESP_OK) {
+        out->borrowed_known = false;
+    }
+    safety_cfg_store_get_tc_placement(&out->placement_known, &out->placement_chamber);
+    return true;
 }
 
 static void main_control_bringup_all_relays_off_void(void)

@@ -63,7 +63,19 @@ typedef struct {
     uint8_t  flags;
     float    tc_temp_c;
     uint16_t age_ms;
+    /* onezone1a: facts that decide whether J7 may serve as the second opinion of a one-zone kiln (never part of the A2 validity rule above).
+     * Unknown means NOT usable: borrowed_known false (no V3 frame yet), placement_known false (Pico config not cached). */
+    bool     borrowed_known;
+    bool     borrowed;          /* the Pico reads a zone's forwarded reading instead of its own J7 */
+    bool     placement_known;
+    bool     placement_chamber; /* tc_placement_mode == CHAMBER_AGREED (J7 sits in the chamber), not EXTERNAL_OVERHEAT */
 } thermo_j7_sample_t;
+
+/* onezone1a: true when J7 may serve as a witness: the A2 sample rule (link up, protocol 19+, TEMP_VALID, not NOT_INSTALLED, not INJECTED, finite, at most 3 s old)
+ * AND confirmed not borrowed AND placement CHAMBER_AGREED. Pure; exposed for host tests. */
+bool thermo_j7_witness_ok(const thermo_j7_sample_t *s);
+/* The result of thermo_j7_witness_ok() for the sample taken by the latest thermo_channels_read_live(); false before any read, with no provider, or when the provider fails. */
+bool thermo_j7_witness_usable(void);
 
 /* A2 validity rule for the virtual J7 channel: link up, peer protocol >= 19, TEMP_VALID set,
  * TC_NOT_INSTALLED and TC_INJECTED clear, finite value, and age_ms <= MAX31856_CONTROL_MAX_AGE_MS

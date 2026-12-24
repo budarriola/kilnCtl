@@ -1507,6 +1507,8 @@ void executor_task_entry(void *arg)
          * branch). */
         const float *ch_raw_c = pre_lock_snap.raw_c;
         const bool *ch_sensor_ok = pre_lock_snap.ok;
+        /* onezone1a: the safety thermocouple as witness (fresh, valid, not borrowed, placement agreed; a held sample is not fresh) */
+        j7w_tick(ch_raw_c[THERMO_J7_CHANNEL], ch_sensor_ok[THERMO_J7_CHANNEL] && !pre_lock_snap.held[THERMO_J7_CHANNEL] && thermo_j7_witness_usable(), dt_s);
         float raw_c[MAX31856_CHANNEL_COUNT];    /* per ZONE: this zone's combined raw reading */
         bool zone_on_off[MAX31856_CHANNEL_COUNT]; /* per ZONE: docs/ON_OFF_ZONE.md sec 1 --
                                                     * snapshotted once per tick, same "one consistent
@@ -2597,7 +2599,7 @@ void executor_task_entry(void *arg)
                 if (g4follow_try(zi, &z->guard_state)) {
                     /* g4follow: the zone follows a peer, the guard latch is cleared, the firing carries on */
                 } else
-                if (finish_short_drift_end(zi, &z->guard_state)) {
+                if (finish_short_drift_end(zi, &z->guard_state) || finish_short_g1_end(zi, &z->guard_state, gin.ct_evidence)) {
                     run_faulted_this_tick = true; /* finshort: ends the loop and the tick like a trip does, but the run ends DONE (see the breadcrumb below) */
                 } else if (escalate_guard_trip(zi, z->guard_state.reason, z->guard_state.detail)) {
                     run_faulted_this_tick = true;

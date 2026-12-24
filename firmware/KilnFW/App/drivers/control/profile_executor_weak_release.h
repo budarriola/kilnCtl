@@ -69,6 +69,7 @@ typedef enum {
     WZR_EQUAL_MISS = 1,   // the heating ended: E >= S, E >= 0
     WZR_BACKSTOP = 2,     // the heating ended: E >= WZR_BACKSTOP_EXCESS_CONE
     WZR_CAP = 3,          // the weak zones were released
+    WZR_J7_END = 5,       // onezone1a: guard 1's stall on a one-zone kiln ended the firing (not a fault) because the safety thermocouple (J7) agrees; rel_e = zone C, rel_s = J7 C
     WZR_DRIFT_END = 4,    // finshort: guard 4's below-band drift check ended the firing (not a fault) on a zone the schedule had outrun after a release
 } wzr_reason_t;
 

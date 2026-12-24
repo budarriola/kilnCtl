@@ -234,11 +234,15 @@ static bool s_j7 = true;
 static int s_rx_nz = NZ;      /* RX_ONEZONE=1 (onezone study, default off): the whole kiln as ONE zone (sim_kiln_owner_params_t.zones = 1); the Pico's J7 is then its own independent thermocouple (s_j7_read) */
 static float s_j7_read = NAN; /* nz == 1: the Pico's J7 reading this second (NaN = same as the zone reading) */
 static float s_j7_c = 20.0f;
+static sim_kiln_state_t s_ps2; static sim_kiln_cfg_t s_pc2; static bool s_shadow; /* ONEZONE fs scratch: the Pico's own J7 thermocouple as a second sensor chain on the same chamber (RX_J7SRC, RX_J7_SHADOW, RX_J7_BIAS, RX_J7_WIRE, RX_J7_OD, RX_J7_TUBE) */
 static bool rx_j7_provider(thermo_j7_sample_t *out)
 {
     memset(out, 0, sizeof(*out));
     out->link_up = true, out->peer_known = true, out->peer_version_compatible = true, out->peer_protocol = 20;
     out->flags = SAFETY_FLAG_TEMP_VALID, out->tc_temp_c = s_j7_c, out->age_ms = 100;
+    /* onezone1a: the witness facts the production provider reads from the link and the Pico's config cache. RX_J7_SAME = the Pico borrows the zone's reading (RX_J7_IGNORESEP=1: the negative control that claims it is not borrowed); RX_J7_PLACE_EXT = placement EXTERNAL_OVERHEAT; RX_J7_PLACE_UNSET = unknown */
+    out->borrowed_known = true, out->borrowed = getenv("RX_J7_SAME") != NULL && getenv("RX_J7_IGNORESEP") == NULL;
+    out->placement_known = getenv("RX_J7_PLACE_UNSET") == NULL, out->placement_chamber = getenv("RX_J7_PLACE_EXT") == NULL;
     return true;
 }
 
@@ -357,7 +361,7 @@ static void rx_configure_zones(int nz, float kiln_max_c)
     (void)0; /* the firmware default (ramp_assist_cfg_enabled() true): stretch, dwell credit, arrival gate. The prestart stub defaults it OFF. */
     g_stub_stretch_max_pct = getenv("RX_STRETCH_PCT") ? (uint16_t)atoi(getenv("RX_STRETCH_PCT")) : 100; /* RX_STRETCH_PCT=<pct> (study switch, default 100 = production default): the ramp assist stretch limit (setting stretch_max_pct) */
     g_stub_thermo_count = (uint8_t)nz;
-    if (s_j7) { thermo_channels_set_j7_provider(rx_j7_provider); g_stub_peer_protocol = 20; }
+    if (s_j7 || (nz == 1 && getenv("RX_J7SRC"))) { thermo_channels_set_j7_provider(rx_j7_provider); g_stub_peer_protocol = 20; }
     g_stub_pid_present = true;
     /* zones_config_get_pid() answers per zone from the stub tables g_stub_pid_zone_on / g_stub_pid_zone_gains (set from RXZ below); with no file the
      * fixed s_kp / s_ti gains below answer for every zone. */
@@ -476,6 +480,17 @@ static bool rx_fire(const rx_row_t *row, rx_fault_t fault, int fault_zone, float
     }
     if (getenv("RX_NOISE")) s_pc.sensor_noise_c = (float)atof(getenv("RX_NOISE")); /* RX_NOISE=<C> (backoff5 study): same switch as RX_NOISE_C, kept for its runners */
     sim_kiln_reset(&s_ps, &s_pc);
+    s_shadow = nz == 1 && getenv("RX_J7SRC") && getenv("RX_J7_SHADOW");
+    if (s_shadow) {
+        s_pc2 = s_pc;
+        sim_plant_cfg_t *q = &s_pc2.zone[0].plant;
+        if (getenv("RX_J7_BIAS")) q->sensor_bias_p = (float)atof(getenv("RX_J7_BIAS"));
+        if (getenv("RX_J7_WIRE")) q->tube_wire_d_mm = (float)atof(getenv("RX_J7_WIRE"));
+        if (getenv("RX_J7_OD")) q->tube_od_mm = (float)atof(getenv("RX_J7_OD"));
+        if (getenv("RX_J7_TUBE")) q->tube_model = (uint8_t)atoi(getenv("RX_J7_TUBE"));
+        sim_kiln_reset(&s_ps2, &s_pc2);
+        s_ps2.rng ^= 0x9e3779b9u;
+    }
     if (getenv("RX_SEED")) s_ps.rng = (uint32_t)strtoul(getenv("RX_SEED"), NULL, 0); /* capg4 study (sim only): reading-noise seed, default 0x1234567 */
     if (getenv("RX_START_C")) { /* capg4 study (sim only): every plant node starts at this temperature instead of the ambient */
         const float sc = (float)atof(getenv("RX_START_C"));
@@ -525,7 +540,7 @@ static bool rx_fire(const rx_row_t *row, rx_fault_t fault, int fault_zone, float
     if (getenv("RX_WEAK_FRAC")) {
         const int wz = getenv("RX_WEAK_ZONE") ? atoi(getenv("RX_WEAK_ZONE")) : 2;
         const float wf = (float)atof(getenv("RX_WEAK_FRAC"));
-        if (wz >= 0 && wz < nz && wf > 0.0f && wf < 1.0f) { sim_kiln_inject_element_weak(&s_ps, &s_pc, wz, wf); s_elem_frac[wz] = wf; printf("RX_WEAK_FRAC: zone %d element x%.2f\n", wz, (double)wf); }
+        if (wz >= 0 && wz < nz && wf > 0.0f && wf < 1.0f) { sim_kiln_inject_element_weak(&s_ps, &s_pc, wz, wf); if (s_shadow) sim_kiln_inject_element_weak(&s_ps2, &s_pc2, wz, wf); s_elem_frac[wz] = wf; printf("RX_WEAK_FRAC: zone %d element x%.2f\n", wz, (double)wf); }
     }
     char err[256] = {0};
     if (!profile_executor_run(0, err, sizeof(err))) { snprintf(s_refuse_text, sizeof s_refuse_text, "%s", err); printf("START REFUSED: %s\nRESULT %s START_REFUSED max_ramp %.0f: %s\n", err, row->name, (double)s_maxramp, err); s_refused = true; return false; }
@@ -632,6 +647,7 @@ static bool rx_fire(const rx_row_t *row, rx_fault_t fault, int fault_zone, float
             duty[z] = sim_relay_lag_step(&s_lag[z], cmd, 0.5f, 1.0f) ? 1.0f : 0.0f;
         }
         sim_kiln_step(&s_ps, &s_pc, duty, 1.0f);
+        if (s_shadow) sim_kiln_step(&s_ps2, &s_pc2, duty, 1.0f);
         if (s_exec.state == PROFILE_EXEC_RUNNING) for (int z = 0; z < nz; z++) { /* HWINDOW instrumentation */
             const bool c = s_exec.zones[z].relay_commanded_on;
             if (c && !s_hw[z].prev) { s_hw[z].n_on += 1.0; s_hw[z].pulse_s = 0.0; }
@@ -698,12 +714,12 @@ static bool rx_fire(const rx_row_t *row, rx_fault_t fault, int fault_zone, float
         (void)prev_target;
         if ((fault != RXF_NONE && !injected) && (getenv("RX_FAULT_T") ? (t >= atof(getenv("RX_FAULT_T"))) : (getenv("RX_FAULT_HOLD") ? (s_exec.state == PROFILE_EXEC_RUNNING && (int)s_exec.segment_index == peak_seg && s_exec.dwelling && (hold_t0 < 0.0 ? (hold_t0 = t, 0.0) : t - hold_t0) >= fault_delay_s) : (s_ps.zone[fault_zone].sensor_node_c >= fault_at_c)))) {
             injected = true, inj_t = t, stuck_c = s_exec.target_c - (getenv("RX_STUCK_BELOW_C") ? (float)atof(getenv("RX_STUCK_BELOW_C")) : 10.0f);
-            if (fault == RXF_DEAD_ELEMENT) { sim_kiln_inject_element_weak(&s_ps, &s_pc, fault_zone, 0.0f); s_elem_frac[fault_zone] = 0.0f; }
+            if (fault == RXF_DEAD_ELEMENT) { if (s_shadow) sim_kiln_inject_element_weak(&s_ps2, &s_pc2, fault_zone, 0.0f); sim_kiln_inject_element_weak(&s_ps, &s_pc, fault_zone, 0.0f); s_elem_frac[fault_zone] = 0.0f; }
             if (fault == RXF_FROZEN) sim_kiln_inject_fault(&s_ps, &s_pc, fault_zone, SIM_ZONE_FAULT_TC_FROZEN);
             if (fault == RXF_DETACHED) sim_kiln_inject_fault(&s_ps, &s_pc, fault_zone, SIM_ZONE_FAULT_TC_DETACHED);
-            if (fault == RXF_WELD) { sim_kiln_inject_fault(&s_ps, &s_pc, fault_zone, SIM_ZONE_FAULT_RELAY_WELDED); s_weld_zone = fault_zone; }
-            if (fault == RXF_K4) for (int kz = 0; kz < nz; kz++) { sim_kiln_inject_element_weak(&s_ps, &s_pc, kz, 0.0f); s_elem_frac[kz] = 0.0f; }
-            if (fault == RXF_WEAK) { const float wf = getenv("RX_FAULT_FRAC") ? (float)atof(getenv("RX_FAULT_FRAC")) : 0.5f; sim_kiln_inject_element_weak(&s_ps, &s_pc, fault_zone, wf); s_elem_frac[fault_zone] = wf; }
+            if (fault == RXF_WELD) { if (s_shadow) sim_kiln_inject_fault(&s_ps2, &s_pc2, fault_zone, SIM_ZONE_FAULT_RELAY_WELDED); sim_kiln_inject_fault(&s_ps, &s_pc, fault_zone, SIM_ZONE_FAULT_RELAY_WELDED); s_weld_zone = fault_zone; }
+            if (fault == RXF_K4) for (int kz = 0; kz < nz; kz++) { if (s_shadow) sim_kiln_inject_element_weak(&s_ps2, &s_pc2, kz, 0.0f); sim_kiln_inject_element_weak(&s_ps, &s_pc, kz, 0.0f); s_elem_frac[kz] = 0.0f; }
+            if (fault == RXF_WEAK) { const float wf = getenv("RX_FAULT_FRAC") ? (float)atof(getenv("RX_FAULT_FRAC")) : 0.5f; if (s_shadow) sim_kiln_inject_element_weak(&s_ps2, &s_pc2, fault_zone, wf); sim_kiln_inject_element_weak(&s_ps, &s_pc, fault_zone, wf); s_elem_frac[fault_zone] = wf; }
             printf("FAULT injected at %.0f s (%.2f h): %s zone %d at true %.0f C\n", t, t / 3600.0, rx_fault_label(fault), fault_zone, (double)s_ps.zone[fault_zone].sensor_node_c);
         }
         float meas_pico[NZ];
@@ -727,7 +743,7 @@ static bool rx_fire(const rx_row_t *row, rx_fault_t fault, int fault_zone, float
             }
         }
         for (int z = 0; z < nz; z++) meas_pico[z] = meas[z];
-        if (nz == 1) s_j7_read = getenv("RX_J7_SAME") ? NAN : sim_max31856_quantize_tc(sim_kiln_reading_c(&s_ps, &s_pc, 0)); /* one-zone kiln: the Pico's own thermocouple reads the chamber and is not touched by a fault of the zone's thermocouple (RX_J7_SAME=1: it follows the zone reading) */
+        if (nz == 1) s_j7_read = getenv("RX_J7_SAME") ? NAN : sim_max31856_quantize_tc(sim_kiln_reading_c(s_shadow ? &s_ps2 : &s_ps, s_shadow ? &s_pc2 : &s_pc, 0)); /* one-zone kiln: the Pico's own thermocouple reads the chamber and is not touched by a fault of the zone's thermocouple (RX_J7_SAME=1: it follows the zone reading) */
         /* RX_EST (rtclosed study, sim only, no production code): the dead zone's reading the EXECUTOR sees is an estimate (live neighbour + learned offset),
          * so its real PID, guards and end rule run closed loop on it; the Pico keeps the real (open) reading. 1 = additive offset, 2 = ratio of the rise above ambient. */
         if ((est_mode == 1 || est_mode == 2) && fault == RXF_TC_OPEN) {
@@ -761,6 +777,13 @@ static bool rx_fire(const rx_row_t *row, rx_fault_t fault, int fault_zone, float
             }
         }
         rx_publish_readings(meas, nz);
+        if (nz == 1 && getenv("RX_J7SRC") && getenv("RX_J7_STEP_C") && isfinite(s_j7_read)) { /* a fault of the safety thermocouple itself: RX_J7_STEP_C=<C> from the first second the zone reads RX_J7_AT_C (default 1000), RX_J7_SLIDE_CPM=<C/min> slides it instead */
+            static double j7_t0 = -1.0;
+            if (t < 1.5) j7_t0 = -1.0;
+            if (j7_t0 < 0.0 && meas[0] >= (getenv("RX_J7_AT_C") ? (float)atof(getenv("RX_J7_AT_C")) : 1000.0f)) j7_t0 = t;
+            if (j7_t0 >= 0.0) s_j7_read += getenv("RX_J7_SLIDE_CPM") ? -(float)atof(getenv("RX_J7_SLIDE_CPM")) * (float)((t - j7_t0) / 60.0) : (float)atof(getenv("RX_J7_STEP_C"));
+        }
+        if (nz == 1 && getenv("RX_J7SRC")) s_j7_c = isfinite(s_j7_read) ? s_j7_read : meas[0]; /* the Pico's J7 as the executor sees it next tick (RX_J7_SAME: it follows the zone's own reading, faults included) */
         if (trace) {
             tr_n += 1.0;
             for (int z = 0; z < nz; z++) { tr_on[z] += duty[z]; tr_ct[z] += g_stub_ct_a[z]; }
@@ -876,6 +899,7 @@ static void rx_report(const rx_row_t *row, const rx_out_t *o)
     for (int z = 0; z < 3; z++) printf("HWSTAT zone %d ons %.0f on_s %.0f mean_pulse_s %.1f max_pulse_s %.0f cmd_duty_s %.0f delivered_s %.0f ripple_rms_S %.3f max_S %.2f ripple_rms_E %.3f max_E %.2f run_s %.0f hold_rms_S %.3f hold_max_S %.2f hold_rms_E %.3f hold_n %.0f\n", z, s_hw[z].n_on, s_hw[z].on_s, s_hw[z].n_on > 0 ? s_hw[z].on_s / s_hw[z].n_on : 0.0, s_hw[z].pulse_max, s_hw[z].cmd_s, s_hw[z].del_s, s_hw[z].n_v > 0 ? sqrt(s_hw[z].v_s / s_hw[z].n_v) : 0.0, s_hw[z].dmax_s, s_hw[z].n_v > 0 ? sqrt(s_hw[z].v_e / s_hw[z].n_v) : 0.0, s_hw[z].dmax_e, s_hw[z].runs_s, s_hw[z].nh > 0 ? sqrt(s_hw[z].vh_s / s_hw[z].nh) : 0.0, s_hw[z].dmh_s, s_hw[z].nh > 0 ? sqrt(s_hw[z].vh_e / s_hw[z].nh) : 0.0, s_hw[z].nh);
     printf("RESULT %s hours %.3f cone_bot_mid_top %+.2f %+.2f %+.2f peakS %.0f %.0f %.0f trips %d\n", row->name, o->t_hold_end_s / 3600.0, o->off_end[0], o->off_end[1], o->off_end[2], (double)o->peak_s[0], (double)o->peak_s[1], (double)o->peak_s[2], s_ntrip);
     printf("WZR reason %d (1 equal miss, 2 lead cap, 3 hold-back cap) E %.3f S %.3f held %.0f s n_rel %d mask %x\n", (int)s_exec.wzr.reason, (double)s_exec.wzr.rel_e, (double)s_exec.wzr.rel_s, (double)s_exec.wzr.rel_held_s, (int)s_exec.wzr.n_rel, (unsigned)s_exec.wzr.rel_mask);
+    if ((int)s_exec.wzr.reason == 5) printf("FINSHORT guard 1 safety thermocouple end (finished short, no trip) at %.0f s\n", o->t_end_s); /* onezone1a */
     if ((int)s_exec.wzr.reason == 4) printf("FINSHORT guard 4 drift end (finished short, no trip) zone %d at %.0f s\n", (s_exec.wzr.last_mask & 1u) ? 0 : ((s_exec.wzr.last_mask & 2u) ? 1 : 2), o->t_end_s); /* finshort: never printed by dev; tells the new end from a fault */
     if (getenv("RX_G4PEAK")) printf("G4PEAK bot/mid/top %.0f %.0f %.0f s of 600 (unrelieved %.0f %.0f %.0f)\n", s_g4pk_s[0], s_g4pk_s[1], s_g4pk_s[2], s_g4pu_s[0], s_g4pu_s[1], s_g4pu_s[2]);
     printf("DIAG max lag behind target bot/mid/top %.0f %.0f %.0f C; seconds lag>46C %.0f %.0f %.0f; ramp lock %.2f h; stretch %.2f h; arrival wait %.0f s; weak-zone release mask %x; heating-end request at %.3f h; ride-through seen %d%d%d\n", (double)o->max_lag_c[0], (double)o->max_lag_c[1], (double)o->max_lag_c[2],
@@ -1216,6 +1240,43 @@ static int rx_selfcheck(void)
         for (int i = 631; i <= 1100 && !trip; i++) { m[0] = m[1] = m[2] = 980.0f + 0.5f * (float)(i - 630); trip = rx_pico_tick((double)i, m, d, 3); }
         rx_sc_true("S2-COOL: a rise of 80+ C above the trailing minimum under heat evidence still trips S2", trip && (int)s_pico_st.reason == 2);
         s_exec.state = PROFILE_EXEC_IDLE;
+    }
+    /* onezone1a (docs/sim/ONEZONE_STUDY.md section 9, rule 1): the whole 10.5 kW kiln as ONE zone (plant v2, 22000 J/C, elements at 0.8 of their power, cone 6 at 150 C/h), the Pico's separate J7 as a second
+     * sensor chain on the same chamber. Today (J7 absent or borrowed) guard 1 faults this firing at 46217 s (12.838 h, study row v2/22000/0.8/ct/c6h0); with a separate usable J7 the firing ends DONE
+     * (finished short, reason 5) at the very same second. Written to a scratch file from the study's reh_v2_c22000 lines; the three rows run last, after which the multi-zone globals are restored. */
+    {
+        const char *fp = "rx_selfcheck_onezone.tmp";
+        FILE *ff = fopen(fp, "w");
+        if (ff) {
+            fputs("RXPLANT variant 2 ctot 22000 ct 1 maxramp 300\n"
+                  "RXZ 0 kp 0.0251438227 ki 0.000102627848 kd 0 dtau 30 b 1 range 25 derive 1 ffon 1 k 1615.99548 tau 15324.4854 dead 77.1879501 fzon 1 fit_t 1000 fit_a 19 lsrc 2 alpha 0.00043938632 beta 6.71807919e-14 tamb 19 tlo 754.75 thi 1000\n"
+                  "RXPROF 1 cone 29 xc 29 lpc 0.604096545 planf 1.03168692 n 2 | 150 1122.19995 0 60 1222.19995 0 | plain cone 6 (150 C/h, hold 0)\n", ff);
+            fclose(ff);
+        }
+        static const char *const names[3] = {"separate J7", "J7 borrowed", "J7 placement outside the chamber"};
+        for (int k = 0; k < 3; k++) {
+            rx_row_t row;
+            rx_out_t o;
+            memset(s_zin, 0, sizeof(s_zin));
+            s_plant_seen = false;
+            s_rx_nz = 1, s_j7 = false;
+            s_ntrip = 0, s_refused = false, s_maxramp = 400.0f;
+            _putenv("RX_PWR_X=0.8"); _putenv("RX_J7SRC=1"); _putenv("RX_J7_SHADOW=1");
+            _putenv(k == 1 ? "RX_J7_SAME=1" : "RX_J7_SAME="); _putenv(k == 2 ? "RX_J7_PLACE_EXT=1" : "RX_J7_PLACE_EXT=");
+            const bool started = ff != NULL && rx_load_file(fp, 1, &row) && rx_fire(&row, RXF_NONE, 0, 0.0f, &o);
+            printf("selfcheck onezone1a (%s): end %.0f s finished %d faulted %d wzr reason %d\n", names[k], o.t_end_s, (int)o.finished, (int)o.faulted, (int)s_exec.wzr.reason);
+            rx_sc_true("onezone1a: the one-zone row started", started);
+            if (k == 0) {
+                rx_sc_true("onezone1a: a separate usable J7 ends the weak one-zone firing DONE, finished short (reason 5), no fault", started && o.finished && !o.faulted && (int)s_exec.wzr.reason == 5 && s_exec.finish_short_run);
+                rx_sc_check("onezone1a: the end comes at the second today's guard 1 fault would (12.838 h)", o.t_end_s, 46215.0, 3.0);
+            } else {
+                rx_sc_true("onezone1a: veto, the guard 1 fault stays when J7 is borrowed or placed outside the chamber", started && o.faulted && !o.finished && (int)s_exec.wzr.reason == 0);
+                rx_sc_check("onezone1a: veto, the fault comes at today's second (12.838 h)", o.t_end_s, 46215.0, 3.0);
+            }
+        }
+        remove(fp);
+        _putenv("RX_PWR_X="); _putenv("RX_J7SRC="); _putenv("RX_J7_SHADOW="); _putenv("RX_J7_SAME="); _putenv("RX_J7_PLACE_EXT=");
+        s_rx_nz = NZ, s_j7 = true;
     }
     printf("sim_realexec selfcheck: %s (%d failed)\n", s_sc_fail ? "FAILED" : "all passed", s_sc_fail);
     return s_sc_fail ? 1 : 0;

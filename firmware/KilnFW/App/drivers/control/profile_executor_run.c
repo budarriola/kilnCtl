@@ -1070,6 +1070,7 @@ bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap)
     s_exec.arrival_wait_s = 0.0f;
     s_exec.arrival_gate_seg = -1;
     s_exec.finish_short_run = false;
+    memset(&s_exec.j7w, 0, sizeof(s_exec.j7w)); /* onezone1a: the J7 rise window starts empty in every run */
     wzr_reset(&s_exec.wzr); /* WP-WZ: per-run release state; the cone-set cache is keyed on the schedule */
     memset(&s_exec.wzr_cones, 0, sizeof(s_exec.wzr_cones));
     memset(s_exec.wzr_arr_s, 0, sizeof(s_exec.wzr_arr_s));

@@ -872,6 +872,21 @@ typedef struct {
     uint8_t idx;                    /* newest bucket */
 } g4f_win_t;
 
+/* onezone1a: J7 witness state (about 60 B, in s_exec which lives in PSRAM). ring = ten 30 s means of the J7 reading (the arrival_settle_tick pattern), rate = C/min across the full window once nb == 10. */
+#define EXEC_J7W_BUCKET_S 30.0f
+#define EXEC_J7W_BUCKETS 10
+#define EXEC_J7W_RISE_MAX_C_PER_MIN 0.3f /* twice THERMAL_GUARD_SLOW_CLIMB_RATE_C_PER_MIN: the study's measured stall bar (a 0.15 floor is a coin flip, ONEZONE_STUDY 9.5) */
+#define EXEC_J7W_MIN_ZONE_C 600.0f       /* the zone reading must be at least this (guard 1's own g1ct floor) */
+#define EXEC_J7W_MIN_SLOPE_C_PER_MIN (-0.5f) /* the guard 1 window slope must be at least this (not falling fast) */
+typedef struct {
+    float c;       /* the latest J7 reading while usable */
+    bool usable;   /* fresh, valid, not borrowed, placement CHAMBER_AGREED, not held: this tick */
+    uint8_t nb;    /* buckets in ring */
+    float ring[EXEC_J7W_BUCKETS];
+    float acc, acc_s;
+    float rate;    /* C/min over the full window, valid when nb == EXEC_J7W_BUCKETS */
+} j7w_state_t;
+
 typedef struct {
     kiln_io_t *io;
     MAX31856BusClass *thermo_bus;
@@ -1098,6 +1113,8 @@ typedef struct {
     /* WP-WZ weak-zone equal-miss release (profile_executor_weak_release.h). Per run; wzr.rel_mask = zones released from the
      * ramp lock / arrival gate for the rest of the run (one release per run). */
     wzr_state_t wzr;
+    /* onezone1a: the safety thermocouple (J7) as witness for the one-zone guard 1 finish-short end. Written once per executor tick by j7w_tick(), zero-initialised, cleared at run start. */
+    j7w_state_t j7w;
     wzr_cone_cache_t wzr_cones;
     uint8_t wzr_cand;          /* weaktop: this tick's sustained-lag (held back) zone mask from weak_release_candidates, 0 when none or not heating: gates the lead back-off */
     uint8_t wzr_backoff_mask;  /* weaktop: zones deliberately held back by the lead back-off this tick (set by weak_release_lead_tick): judged against their own commanded setpoint at the next ramp lock */
@@ -1650,6 +1667,11 @@ bool escalate_guard_trip(uint8_t zi, thermal_guard_trip_t reason, const char *de
 /* finshort: a guard 4 drift trip that is the slow-kiln case (docs/sim/CAPG4_STUDY.md) ends the firing as DONE (reason WZR_DRIFT_END, no trip, no fault) instead of FAULTED, at the same tick.
  * Returns true when it ended the run; false = not that case, the caller escalates as before. Must be called with s_exec.lock held. */
 bool finish_short_drift_end(uint8_t zi, thermal_guard_state_t *gs);
+/* onezone1a (docs/sim/ONEZONE_STUDY.md section 9, rule 1): a guard 1 HEATING_FAILED trip on a kiln with no other driving zone ends the firing as DONE (reason WZR_J7_END, finish_short, heat off, no fault)
+ * when the safety thermocouple corroborates a stall (see j7w_end_ok for every condition). `ct_ev` = this tick's gin.ct_evidence (the zone has a usable current sensor). Must be called with s_exec.lock held. */
+bool finish_short_g1_end(uint8_t zi, thermal_guard_state_t *gs, bool ct_ev);
+/* onezone1a: once per executor tick, before the zones are processed: `usable` = the fresh J7 sample passed thermo_j7_witness_usable() and was not a held value. A usable=false tick clears the rise window (stale = absent). */
+void j7w_tick(float c, bool usable, float dt_s);
 /* g4follow (owner 2026-12-23, docs/sim/G4FOLLOW_STUDY.md): a guard 4 drift trip that is not a finished-short end only because the reading does not climb puts the zone into a latched
  * ride-through on a peer (the existing rule) and clears its guard latch; the firing carries on. false = unchanged path. Must be called with s_exec.lock held. */
 bool g4follow_try(uint8_t zi, thermal_guard_state_t *gs);

@@ -26,6 +26,7 @@
 #include "relay_off_tracker.h"
 #include "sim_backend.h"
 #include "zones_config_accessors.h"
+#include "zones_thermo_mask.h" /* onezone1a: THERMO_MASK_SAFETY_TC */
 
 /* Relay bits switched by the ACTIVE relay-type IO segments of this run.
  * io_seg_start() claims such a relay as RELAY_OWNER_PROFILE and writes it once;
@@ -1788,6 +1789,99 @@ bool finish_short_drift_end(uint8_t zi, thermal_guard_state_t *gs)
     release_profile_relay_claim();
     ESP_LOGW(PE_TAG, "zone %u fell behind the schedule: guard 4 (drift) ended the firing early, finished short, not a fault, no trip latched: %s", (unsigned)zi, gs->detail);
     thermal_guard_clear(gs); /* the guard's own trip latch is not kept: nothing to clear afterwards */
+    return true;
+}
+
+/* onezone1a: J7 witness tick (see profile_executor_internal.h). noinline, no large locals: the executor task stack has no headroom. */
+#if defined(_MSC_VER)
+#define J7W_NOINLINE
+#else
+#define J7W_NOINLINE __attribute__((noinline))
+#endif
+J7W_NOINLINE void j7w_tick(float c, bool usable, float dt_s)
+{
+    j7w_state_t *g = &s_exec.j7w;
+    usable = usable && isfinite(c);
+    if (!(dt_s > 0.0f) || dt_s > 5.0f) { /* a gap (pause, task stall): the window must be continuous */
+        g->nb = 0;
+        g->acc = g->acc_s = g->rate = 0.0f;
+        usable = false;
+    }
+    g->usable = usable;
+    if (!usable) { /* stale, missing, borrowed, wrongly placed or held: no window (a later sample starts a fresh one) */
+        g->nb = 0;
+        g->acc = g->acc_s = g->rate = 0.0f;
+        return;
+    }
+    g->c = c;
+    g->acc += c * dt_s;
+    g->acc_s += dt_s;
+    if (g->acc_s < EXEC_J7W_BUCKET_S) return;
+    const float avg = g->acc / g->acc_s;
+    g->acc = g->acc_s = 0.0f;
+    if (g->nb >= EXEC_J7W_BUCKETS) {
+        for (uint8_t i = 1; i < EXEC_J7W_BUCKETS; i++) g->ring[i - 1] = g->ring[i];
+        g->nb = EXEC_J7W_BUCKETS - 1;
+    }
+    g->ring[g->nb++] = avg;
+    if (g->nb >= EXEC_J7W_BUCKETS) g->rate = (g->ring[EXEC_J7W_BUCKETS - 1] - g->ring[0]) / ((float)(EXEC_J7W_BUCKETS - 1) * EXEC_J7W_BUCKET_S / 60.0f);
+}
+
+/* onezone1a: true when no other zone drives the run (the peer-based finish-short paths have nobody to use) and J7 is not any zone's own thermocouple.
+ * Any other active driving zone (working, faulted or in ride-through) keeps the existing peer paths in charge: the kiln is a multi-zone kiln, this rule is off. */
+J7W_NOINLINE static bool j7w_kiln_is_one_zone(void)
+{
+    for (uint8_t pi = 0; pi < (uint8_t)(sizeof(s_exec.zones) / sizeof(s_exec.zones[0])); pi++) {
+        if (!s_exec.zones[pi].active) continue;
+        uint8_t m = 0;
+        if (zones_config_get_thermo_mask(pi, &m) && (m & THERMO_MASK_SAFETY_TC) != 0u) return false; /* J7 is a zone's control thermocouple: no second opinion */
+    }
+    return true;
+}
+J7W_NOINLINE static bool j7w_has_peer(uint8_t zi)
+{
+    for (uint8_t pi = 0; pi < (uint8_t)(sizeof(s_exec.zones) / sizeof(s_exec.zones[0])); pi++) {
+        if (pi != zi && s_exec.zones[pi].active && profile_executor_zone_drives_run(pi)) return true;
+    }
+    return false;
+}
+
+/* onezone1a: every condition of rule 1 (ONEZONE_STUDY 9.8 / candidate A+B), one place. false = guard 1 trips as today. */
+J7W_NOINLINE static bool j7w_end_ok(uint8_t zi, const thermal_guard_state_t *gs, bool ct_ev)
+{
+    const j7w_state_t *j = &s_exec.j7w;
+    const zone_runtime_t *z = &s_exec.zones[zi];
+    if (!j->usable || j->nb < EXEC_J7W_BUCKETS) return false;      /* a usable J7 with a full 300 s window */
+    if (j7w_has_peer(zi) || !j7w_kiln_is_one_zone()) return false;  /* no peer for the existing paths; J7 is not a zone */
+    if (isnan(z->actual_cal_c) || isnan(z->actual_c)) return false;
+    if (!(z->actual_c >= EXEC_J7W_MIN_ZONE_C)) return false;        /* at least 600 C */
+    const float band_c = (z->guard_cfg.progress_band_c > 0.0f) ? z->guard_cfg.progress_band_c : 3.0f;
+    if (!(z->actual_c < exec_zone_arrival_ref_c(z, s_exec.target_c) - band_c)) return false; /* really short of the target */
+    if (!thermal_guard_g1_window_not_falling(gs)) return false;     /* slope at least -0.5 C/min */
+    if (fabsf(j->c - z->actual_cal_c) > EXEC_FINISH_SHORT_PEER_C) return false; /* the two thermocouples agree within 35 C */
+    if (!(j->rate < EXEC_J7W_RISE_MAX_C_PER_MIN)) return false;     /* J7 is not climbing either */
+    /* where the zone has a usable current sensor the element carried current for at least half of the window's rail seconds (absolute floor, no stored normal) */
+    if (ct_ev && !(gs->progress_window_duty_s > 0.0f && gs->progress_window_ct_s >= 0.5f * gs->progress_window_duty_s)) return false;
+    return true;
+}
+
+bool finish_short_g1_end(uint8_t zi, thermal_guard_state_t *gs, bool ct_ev)
+{
+    if (gs == NULL || gs->reason != THERMAL_GUARD_TRIP_HEATING_FAILED || zi >= (uint8_t)(sizeof(s_exec.zones) / sizeof(s_exec.zones[0]))) return false;
+    if (s_exec.at_run || s_exec.state != PROFILE_EXEC_RUNNING || zones_config_get_continue_on_zone_trip()) return false;
+    if (!j7w_end_ok(zi, gs, ct_ev)) return false;
+    s_exec.wzr.reason = WZR_J7_END;
+    s_exec.wzr.released = true;
+    s_exec.wzr.last_mask = (uint8_t)(1u << zi);
+    s_exec.wzr.rel_e = s_exec.zones[zi].actual_c; /* the dashboard notice's two temperatures (C): the zone and the safety thermocouple */
+    s_exec.wzr.rel_s = s_exec.j7w.c;
+    s_exec.finish_short_run = true; /* status finish_short, excluded from adaptive tuning */
+    exec_enter_terminal_state(PROFILE_EXEC_DONE);
+    force_all_relays_off();
+    io_segs_force_all_off(false); /* an early end: no leave_on_at_end */
+    release_profile_relay_claim();
+    ESP_LOGW(PE_TAG, "zone %u stopped climbing at its rail: guard 1 ended the firing early, finished short (the safety thermocouple agrees), not a fault: %s", (unsigned)zi, gs->detail);
+    thermal_guard_clear(gs);
     return true;
 }
 

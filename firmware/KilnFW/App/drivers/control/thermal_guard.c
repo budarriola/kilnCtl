@@ -470,6 +470,11 @@ static G1CT_NOINLINE bool g1ct_relief(const thermal_guard_state_t *state, const 
     return corroborated || g1ct_between(in);
 }
 
+bool thermal_guard_g1_window_not_falling(const thermal_guard_state_t *state)
+{
+    return state != NULL && g1ct_not_falling(state);
+}
+
 bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t *cfg,
                         const thermal_guard_input_t *in)
 {

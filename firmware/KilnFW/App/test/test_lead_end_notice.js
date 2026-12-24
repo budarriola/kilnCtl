@@ -41,6 +41,17 @@ check(h.indexOf('Top stayed far below its setpoint with its element on full, so 
 check(d(dw(2, 'faulted')) === '' && d(dw(2, 'running')) === '' && d(dw(2, 'idle')) === '', 'finshort: shown only when the run is done');
 check(d(dw(2, 'done', 'cap')) === '' && d(dw(-1)) === '' && d({ state: 'done' }) === '', 'finshort: other reasons, no zone, or older firmware: nothing');
 check(f(dw(2)) === '', 'finshort: the lead-end notice does not claim a drift end');
+const a4 = SRC.indexOf('function j7EndNoticeHtml(st) {');
+if (a4 < 0) throw new Error('j7EndNoticeHtml not found');
+vm.runInContext(SRC.slice(a4, SRC.indexOf('\n}\n', a4) + 2), ctx);
+const j = ctx.j7EndNoticeHtml;
+const jw = (state, reason, e, s) => ({ state: state, weak_release: { zone: 0, mask: 0, reason: reason, held_min: 0, e: e, s: s } });
+h = j(jw('done', 'j7_end', 1043.4, 1038.2));
+check(h.indexOf('The kiln stopped climbing at 1043 C abs with the heater at full power.') >= 0 && h.indexOf('The safety thermocouple agrees (1038 C abs), so the firing ended as finished short instead of a fault.') >= 0 &&
+      h.indexOf('The ware is probably under-fired. Check the elements.') >= 0, 'onezone1a: the j7_end notice names both temperatures in the user unit, says finished short, not a fault, under-fired, check the elements');
+check(j(jw('faulted', 'j7_end', 1043, 1038)) === '' && j(jw('running', 'j7_end', 1043, 1038)) === '' && j(jw('done', 'drift_end', 1043, 1038)) === '' && j(jw('done', 'cap', 1043, 1038)) === '', 'onezone1a: only a done firing with reason j7_end');
+check(j(jw('done', 'j7_end', -1, 1038)) === '' && j(jw('done', 'j7_end', 1043, -1)) === '' && j({ state: 'done' }) === '', 'onezone1a: a missing temperature or older firmware shows nothing');
+check(d(jw('done', 'j7_end', 1043, 1038)) === '' && f(jw('done', 'j7_end', 1043, 1038)) === '', 'onezone1a: the drift-end and lead-end notices do not claim a j7_end');
 const g = ctx.leadBackoffNoticeHtml;
 const bo = (own, mask, held) => ({ state: 'running', target_c: 1200, ramp_lock_held: held !== false, ramp_lock_lagging_mask: mask, zones: [{ zone: 0, own_setpoint_c: own, trim_applied_c: 0 }, { zone: 1, own_setpoint_c: 1200, trim_applied_c: 0 }, { zone: 2, own_setpoint_c: 1200, trim_applied_c: 0 }] });
 h = g(bo(1190, 4));

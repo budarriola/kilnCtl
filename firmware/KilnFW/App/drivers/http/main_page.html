@@ -2733,6 +2733,7 @@ function renderExec(st) {
   html += holdClockNoticeHtml(st);
   html += leadEndNoticeHtml(st);
   html += driftEndNoticeHtml(st);
+  html += j7EndNoticeHtml(st);
   html += holdHeatEndNoticeHtml(st);
   html += leadBackoffNoticeHtml(st);
   html += renderRunQualityHeadline(st);
@@ -2919,6 +2920,14 @@ function driftEndNoticeHtml(st) {
   if (!w || w.reason !== 'drift_end' || st.state !== 'done' || typeof w.zone !== 'number' || w.zone < 0) return '';
   var zn = zoneName(w.zone);
   return '<div class="row kc-live-value">' + zn + ' stayed far below its setpoint with its element on full, so the firing was ended early. Heat is off. This is not counted as a fault, but the cause is not known: either the kiln cannot keep up with this schedule at this temperature, or a thermocouple is reading low, and then the ware can be over-fired, not under-fired. Check the ware or witness cones, and check the thermocouples (start with ' + zn + ') before firing again.</div>';
+}
+// onezone1a (docs/sim/ONEZONE_STUDY.md section 9): a one-zone kiln stopped climbing (guard 1) and the Pico's separate safety thermocouple agreed, so the firing ended as finished short, not a fault.
+// State 'done', weak_release.reason 'j7_end', weak_release.e = the zone reading (C), weak_release.s = the safety thermocouple reading (C), both at the end. Temperatures in the user's unit.
+function j7EndNoticeHtml(st) {
+  var w = st && st.weak_release;
+  if (!w || w.reason !== 'j7_end' || st.state !== 'done' || typeof w.e !== 'number' || typeof w.s !== 'number' || w.e < 0 || w.s < 0) return '';
+  return '<div class="row kc-live-value">The kiln stopped climbing at ' + window.kcUnit.fmt(w.e, 0, 'abs') + ' with the heater at full power. The safety thermocouple agrees (' + window.kcUnit.fmt(w.s, 0, 'abs') +
+    '), so the firing ended as finished short instead of a fault. The ware is probably under-fired. Check the elements.</div>';
 }
 // Peak hold ended on heat work (docs/sim/PEAKWAIT_STUDY.md): weak_release.hold_heat_end_s seconds after every zone had reached the peak, the coldest zone had the planned heat work.
 function holdHeatEndNoticeHtml(st) {

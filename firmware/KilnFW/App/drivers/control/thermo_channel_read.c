@@ -12,10 +12,21 @@
 #include "../persist/zones_thermo_mask.h" /* THERMO_MASK_SAFETY_TC */
 
 static EXT_RAM_BSS_ATTR thermo_j7_provider_fn s_j7_provider;
+static EXT_RAM_BSS_ATTR bool s_j7_witness;
 
 void thermo_channels_set_j7_provider(thermo_j7_provider_fn fn)
 {
     s_j7_provider = fn;
+}
+
+bool thermo_j7_witness_ok(const thermo_j7_sample_t *s)
+{
+    return thermo_j7_sample_ok(s) && s->borrowed_known && !s->borrowed && s->placement_known && s->placement_chamber;
+}
+
+bool thermo_j7_witness_usable(void)
+{
+    return s_j7_witness;
 }
 
 bool thermo_j7_sample_ok(const thermo_j7_sample_t *s)
@@ -102,11 +113,13 @@ void thermo_channels_read_live(MAX31856BusClass *bus, ThermoChannelSnapshot *out
     }
     /* Virtual channel 3 (J7): a lock-brief copy from the safety link, taken here -- before any
      * caller module lock -- and independent of the MAX31856 bus being usable. */
+    s_j7_witness = false;
     if (s_j7_provider) {
         thermo_j7_sample_t j7 = { 0 };
         if (s_j7_provider(&j7)) {
             out->raw_c[THERMO_J7_CHANNEL] = j7.tc_temp_c;
             out->ok[THERMO_J7_CHANNEL] = thermo_j7_sample_ok(&j7);
+            s_j7_witness = thermo_j7_witness_ok(&j7);
         }
     }
     if (!(sim_backend_enabled() || (bus && bus->initialized))) {

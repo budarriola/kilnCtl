@@ -161,6 +161,10 @@ size_t safety_cfg_store_param_count(void);
  * should use safety_cfg_store_lookup() instead. */
 bool safety_cfg_store_get_by_index(size_t index, safety_cfg_param_t *out);
 
+/* onezone1a: tri-state read of tc_placement_mode (0x0103) from this cache without copying a row. *out_known is false when the parameter was never fetched
+ * (the safety thermocouple witness rule treats that as "not usable"); *out_chamber is true only for CHAMBER_AGREED (0), false for EXTERNAL_OVERHEAT. */
+void safety_cfg_store_get_tc_placement(bool *out_known, bool *out_chamber);
+
 /* Looks up param_id's type/name without touching this cache's stored value --
  * used by safety_cfg_http.c's POST handler to learn how to parse an
  * operator-submitted value BEFORE calling safety_link_send_set_param(), and

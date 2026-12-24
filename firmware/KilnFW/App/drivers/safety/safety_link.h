@@ -1938,6 +1938,9 @@ esp_err_t safety_link_get_j7_sample(SafetyLinkClass *link, bool *out_link_up, bo
                                     uint16_t *out_peer_protocol, bool *out_peer_compatible,
                                     uint8_t *out_flags, float *out_tc_temp_c, uint16_t *out_age_ms);
 
+/* onezone1a: narrow read of the V3 borrowed fact (J7 witness rule), copied under the link lock. *out_known is false (and *out_borrowed false) until a V3 frame confirmed it. */
+esp_err_t safety_link_get_j7_borrowed(SafetyLinkClass *link, bool *out_known, bool *out_borrowed);
+
 /* Narrow DIAG read for safety_cfg_write.c's F3 persisted check: just whether a
  * DIAG was ever received and its flags byte, without copying the whole (large)
  * safety_link_status_t onto a caller's task stack. Same locking as
