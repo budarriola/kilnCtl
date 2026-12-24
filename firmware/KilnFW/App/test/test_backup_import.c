@@ -5855,6 +5855,10 @@ static void test_export_heater_cfg_is_the_clamped_value(void)
 {
     TEST_SECTION("backup_export_get_handler -- HWINDOW-G3: a stored 180000/30000/45000 heater config exports clamped");
     reset_stub_state();
+    TEST_CHECK(zones_config_set_pid(1, 5.0f, 0.6f, 0.02f), "seed zone 1 pid");
+    TEST_CHECK(zones_config_set_name(1, "Mid"), "seed zone 1 name");
+    TEST_CHECK(zones_config_set_relay_mask(1, 0x02), "seed zone 1 relay_mask");
+    TEST_CHECK(zones_config_set_thermo_mask(1, 0x02), "seed zone 1 thermo_mask");
     TEST_CHECK(zones_config_set_heater_cfg_no_save(1, 180000.0f, 30000.0f, 45000.0f), "seed stored 180000/30000/45000");
     TEST_CHECK(run_export() == ESP_OK, "export ok");
     TEST_CHECK(s_export_body != NULL &&
