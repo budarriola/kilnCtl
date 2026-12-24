@@ -43,7 +43,7 @@ bool aux_outputs_cfg_get(uint8_t r, aux_output_t *out)
 {
     if (r < 1 || r > 4) return false;
     memset(out, 0, sizeof(*out));
-    out->enabled = f_aux_enabled[r] && !f_aux_conflicted[r];
+    out->enabled = f_aux_enabled[r]; /* a conflicted entry is enabled in the fake on purpose: the handler must not rely on the store forcing it off */
     out->conflicted = f_aux_conflicted[r];
     return true;
 }
