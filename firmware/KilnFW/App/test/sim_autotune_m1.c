@@ -69,9 +69,10 @@ static unsigned s_nofit_mask = 0u; /* test knob: bit i set = zone i's grey-box s
 
 /* G1AT study (docs/sim/G1SLOW_STUDY.md, section 13), default off: KILN_G1AT_RLFAULT=<kind>:<zone>[:<rate C/min>] injects a fault KILN_G1AT_RLAT seconds (default 900) after the relay phase began.
  * kinds: dead (element of the zone), k4 (all elements: the contactor opened), weld (relay welded shut), pulled (the zone's reading falls to ambient at once), slide (the reading slides low at the rate),
- * stuck (the reading is held at its value at the injection). The CT hook reads 0 A for a dead element (and for every zone after k4). */
+ * stuck (the reading is held at its value at the injection), drift (atswrev: the reading stops following the zone: it is its value at the injection, moved by rate C/min (negative = up),
+ * plus gaussian-like noise of KILN_G1AT_NOISE C (default 0.3); the 9.5 residual of ATHIGH_STUDY.md). The CT hook reads 0 A for a dead element (and for every zone after k4). */
 static struct { bool on, injected; int kind; int zone; float rate; int at_s; int tick; float hold_c; unsigned dead_mask; float true_peak[SIM_KILN_MAX_ZONES]; int inj_tick; } s_g1at;
-enum { G1AT_DEAD = 1, G1AT_K4, G1AT_WELD, G1AT_PULLED, G1AT_SLIDE, G1AT_STUCK };
+enum { G1AT_DEAD = 1, G1AT_K4, G1AT_WELD, G1AT_PULLED, G1AT_SLIDE, G1AT_STUCK, G1AT_DRIFT };
 static void g1at_parse(void)
 {
     memset(&s_g1at, 0, sizeof(s_g1at));
@@ -81,7 +82,7 @@ static void g1at_parse(void)
     int z = 0;
     float r = 0.0f;
     sscanf(e, "%15[a-z0-9]:%d:%f", k, &z, &r);
-    s_g1at.kind = !strcmp(k, "dead") ? G1AT_DEAD : !strcmp(k, "k4") ? G1AT_K4 : !strcmp(k, "weld") ? G1AT_WELD : !strcmp(k, "pulled") ? G1AT_PULLED : !strcmp(k, "slide") ? G1AT_SLIDE : !strcmp(k, "stuck") ? G1AT_STUCK : 0;
+    s_g1at.kind = !strcmp(k, "dead") ? G1AT_DEAD : !strcmp(k, "k4") ? G1AT_K4 : !strcmp(k, "weld") ? G1AT_WELD : !strcmp(k, "pulled") ? G1AT_PULLED : !strcmp(k, "slide") ? G1AT_SLIDE : !strcmp(k, "stuck") ? G1AT_STUCK : !strcmp(k, "drift") ? G1AT_DRIFT : 0;
     s_g1at.on = s_g1at.kind != 0, s_g1at.zone = z, s_g1at.rate = r;
     s_g1at.at_s = getenv("KILN_G1AT_RLAT") ? atoi(getenv("KILN_G1AT_RLAT")) : 900;
 }
@@ -109,6 +110,13 @@ esp_err_t MAX31856_read_all(MAX31856BusClass *bus, MAX31856Reading *out, size_t 
                 if (s_g1at.kind == G1AT_PULLED) out[n].tc_temperature_c = s_amb_c;
                 else if (s_g1at.kind == G1AT_SLIDE) out[n].tc_temperature_c -= s_g1at.rate * dt_min;
                 else if (s_g1at.kind == G1AT_STUCK) out[n].tc_temperature_c = s_g1at.hold_c;
+                else if (s_g1at.kind == G1AT_DRIFT) {
+                    static uint32_t lcg = 12345u;
+                    float nz = 0.0f; /* sum of 4 uniforms, scaled to unit sigma */
+                    for (int q = 0; q < 4; q++) { lcg = lcg * 1664525u + 1013904223u; nz += (float)(lcg >> 8) / 16777216.0f - 0.5f; }
+                    nz *= 1.7320508f;
+                    out[n].tc_temperature_c = s_g1at.hold_c - s_g1at.rate * dt_min + (getenv("KILN_G1AT_NOISE") ? (float)atof(getenv("KILN_G1AT_NOISE")) : 0.3f) * nz;
+                }
             }
             out[n].cj_temperature_c = s_amb_c;
             n++;
@@ -1445,6 +1453,33 @@ static void case_e3o_relay(void)
     s_az_relay_test_on = false;
 }
 
+/* atswrev: a zone whose reading stops following the zone and drifts (0.5 C/min down, 0.3 C noise, from 300 s into the relay) is ended by the relay phase check, not accepted as a result (ATHIGH_STUDY.md 9.5; the swing guard alone
+ * ended it only in a window of 1 h; with the taper at a high test temperature, not at all). The healthy run of the same plant is DONE. */
+static void atswrev_setenv(const char *k, const char *v)
+{
+#ifdef _WIN32
+    _putenv_s(k, v ? v : "");
+#else
+    if (v) setenv(k, v, 1); else unsetenv(k);
+#endif
+}
+static void case_atswrev_drift(void)
+{
+    TEST_SECTION("atswrev: a drifting stalled reading in the relay ends the run (relay phase check)");
+    m1_out_t o;
+    s_m1_relay = true;
+    s_m1_window_ms = 0.0f;
+    atswrev_setenv("KILN_G1AT_RLFAULT", "drift:0:0.5");
+    atswrev_setenv("KILN_G1AT_RLAT", "300");
+    m1_run("big_uncoupled", NULL, 16 * 3600 + 600, &o);
+    atswrev_setenv("KILN_G1AT_RLFAULT", "");
+    atswrev_setenv("KILN_G1AT_RLAT", "");
+    char m[200];
+    snprintf(m, sizeof(m), "atswrev: drift 0.5 C/min from 300 s in the relay: the run is ended by the relay guard, not DONE (state %d, flags 0x%X, reason \"%.70s\")", (int)o.state, (unsigned)o.flags, o.reason);
+    TEST_CHECK(o.relay_seen && o.state != AUTOTUNE_ENGINE_DONE && strstr(o.reason, "did not turn") != NULL, m);
+    s_m1_window_ms = 0.0f;
+}
+
 int main(void)
 {
     if (getenv("KILN_M1_ONLY") && strstr(getenv("KILN_M1_ONLY"), "atfit")) { /* AT-FIT iteration: only the slow-loop sweep */
@@ -1470,6 +1505,7 @@ int main(void)
     case_window_sweep();
     case_atfit_slow_loops();
     case_e3o_relay();
+    case_atswrev_drift();
     printf("\n%d/%d checks passed\n", g_test_count - g_test_failures, g_test_count);
     return g_test_failures == 0 ? 0 : 1;
 }

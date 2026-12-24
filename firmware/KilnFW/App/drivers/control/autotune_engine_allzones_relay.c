@@ -809,6 +809,59 @@ static AZ_NOINLINE float az_rl_swing_bar(const az_ws_t *w)
     return (2.0f - f) * w->rl_h;
 }
 
+/* atswrev: judge the half cycle that just ended (or ran out its bound): per zone, a miss without the expected turn, reset by a turn; a half with too few valid ticks is not judged.
+ * prev_rise: the half expected a rise (it followed a flip to the high level). Sets rl_pr_trip bits. */
+static AZ_NOINLINE void az_rl_phase_judge(az_ws_t *w, bool prev_rise)
+{
+    uint8_t *miss_row = w->rl_pr_miss[prev_rise ? 1 : 0];
+    for (uint8_t k = 0; k < w->nz; k++) {
+        const uint8_t bit = (uint8_t)(1u << k);
+        if (w->rl_pr_nv[k] < AZ_RL_PHASE_MIN_VALID) continue;
+        if ((w->rl_pr_turn & bit) != 0u) {
+            miss_row[k] = 0u;
+        } else if (miss_row[k] < 0xFFu && ++miss_row[k] >= AZ_RL_PHASE_N) {
+            w->rl_pr_trip = (uint8_t)(w->rl_pr_trip | bit);
+        }
+    }
+}
+
+/* atswrev: one relay tick of the phase check (after the readings, the branch and before the guards). flipped: the branch changed this tick. Only the readings and the relay level are used. */
+static AZ_NOINLINE void az_rl_phase(az_ws_t *w, bool flipped)
+{
+    const uint32_t el = w->rl_s - w->rl_pr_s;
+    bool restart = flipped;
+    if (flipped && w->rl_pr_on) {
+        az_rl_phase_judge(w, !w->rl_hi); /* the half that ended expected a rise when the level now is low */
+        w->rl_pr_half = (uint16_t)(el > 0xFFFFu ? 0xFFFFu : el);
+    } else if (!flipped && w->rl_pr_on) {
+        float b = w->rl_pr_half != 0u ? 2.0f * (float)w->rl_pr_half + fmaxf(w->rl_lpred, 0.0f) : (float)AZ_RL_PHASE_CAP_S;
+        b = fminf(fmaxf(b, (float)AZ_RL_PHASE_FLOOR_S), (float)AZ_RL_PHASE_CAP_S);
+        if ((float)el >= b) { /* no flip inside the bound: judge the half so far, start a fresh one in the same direction */
+            az_rl_phase_judge(w, w->rl_hi);
+            restart = true;
+        }
+    }
+    if (flipped) w->rl_pr_on = true;
+    const bool rise = w->rl_hi;
+    const float delta = AZ_RL_PHASE_DELTA_F * w->rl_h;
+    for (uint8_t k = 0; k < w->nz; k++) {
+        const bool good = w->rl_inv[k] == 0u && (w->rl_held_mask & (1u << k)) == 0u && isfinite(w->last_good_c[k]); /* an invalid or held tick is skipped: it never counts as a miss */
+        const float m = az_rl_hist_mean(w, k);
+        if (restart) {
+            w->rl_pr_ext[k] = m;
+            w->rl_pr_nv[k] = 0u;
+        } else if (good && isfinite(m)) {
+            if (rise ? m < w->rl_pr_ext[k] : m > w->rl_pr_ext[k]) w->rl_pr_ext[k] = m;
+            else if (rise ? m >= w->rl_pr_ext[k] + delta : m <= w->rl_pr_ext[k] - delta) w->rl_pr_turn = (uint8_t)(w->rl_pr_turn | (1u << k));
+        }
+        if (good && w->rl_pr_nv[k] < 0xFFu) w->rl_pr_nv[k]++;
+    }
+    if (restart) {
+        w->rl_pr_turn = 0u;
+        w->rl_pr_s = w->rl_s;
+    }
+}
+
 /* The guard input for slot k (the raw reading, the peers, the held-off relay), then the zone's own guard state. True when it tripped. */
 static AZ_NOINLINE bool az_rl_guard_zone(az_ws_t *w, uint8_t k, bool hi)
 {
@@ -849,7 +902,15 @@ static AZ_NOINLINE bool az_rl_guard_zone(az_ws_t *w, uint8_t k, bool hi)
         gcl.runaway_margin_c = fmaxf(w->rl_g3_base[k] > 0.0f ? w->rl_g3_base[k] : 20.0f, m);
     }
     if (w->rl_vf) { gcl.runaway_margin_c = 1.0e9f; gcl.runaway_rate_c_per_min = 1.0e9f; } /* the verification window is the weld judge (it ends at the kiln limit at the latest): guard 3 would trip a healthy zone still coasting on its dead time */
-    const bool g3_trip = thermal_guard_tick(&zr->guard_state, &gcl, g);
+    bool g3_trip = thermal_guard_tick(&zr->guard_state, &gcl, g);
+    if (!g3_trip && (w->rl_pr_trip & (1u << k)) != 0u) { /* atswrev: the zone's reading did not turn after its last AZ_RL_PHASE_N flips of one direction: ended as the swing guard ends it */
+        thermal_guard_state_t *gs = &zr->guard_state;
+        gs->is_tripped = true;
+        gs->reason = THERMAL_GUARD_TRIP_RELAY_STALLED;
+        gs->cool_exempt_now = false;
+        snprintf(gs->detail, sizeof(gs->detail), "relay cycling but the reading did not turn after %u relay flips -- not following the zone", (unsigned)AZ_RL_PHASE_N);
+        g3_trip = true;
+    }
     /* the margin actually in force on this tick (host tests read it): the CT extra is added while the margin is widened (a disabled margin stays disabled) */
     w->rl_g3_used = gcl.runaway_margin_c + ((zr->guard_state.g3_margin_widened && gcl.runaway_margin_c < 1.0e8f) ? THERMAL_GUARD_MARGIN_CT_EXTRA_C : 0.0f);
     return g3_trip;
@@ -1084,6 +1145,7 @@ static AZ_NOINLINE void az_rl_drive(az_ws_t *w)
     if (mean_c > w->rl_pmax) w->rl_pmax = mean_c;
     if (mean_c < w->rl_pmin) w->rl_pmin = mean_c;
     const bool changed = w->rl_vf ? false : az_rl_branch(w, mean_c);
+    if (!w->rl_vf) az_rl_phase(w, changed);
     if (!az_rl_guards(w, w->rl_hi)) return;
     az_rl_write(w, off_epoch);
     if (w->rl_vf) { /* E3r: the verification window: no samples, no edges */

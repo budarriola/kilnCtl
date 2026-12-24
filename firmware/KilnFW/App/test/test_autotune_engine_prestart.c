@@ -8344,6 +8344,7 @@ static void test_e3m_guards(void);
 static void test_e3o_loadcap_checkpoint(void);
 static void test_e3o_handover_case3(void);
 static void o_cleanup(void);
+static void test_atswrev_phase_check(void);
 static void test_tcdrop_az_start_gate_reads_live(void);
 static void test_tcdrop_az_step_held_sample_excluded(void);
 static void test_tcdrop_az_relay_cycle_discard(void);
@@ -8620,6 +8621,7 @@ void run_test_autotune_engine_prestart(void)
     test_tcdrop_az_step_held_sample_excluded();
     test_tcdrop_az_relay_cycle_discard();
     test_e3o_relay_guards_case6();
+    test_atswrev_phase_check();
     test_e3o_excluded_case8();
     test_e3o_loadcap_case15();
     test_e3o_relay_skip_rules();
@@ -11253,6 +11255,120 @@ static void test_e3o_handover_case3(void)
     autotune_engine_abort("end");
     (void)autotune_az_task_tick();
     TEST_CHECK(s_stub_relay_state == 0 && !s_stub_at_board_lock, "a user abort in the relay: relays off within one tick, board free");
+}
+
+/* atswrev: drive the relay phase check directly. One half cycle: the relay level is `hi`, `flip` says whether its first tick is a flip; every slot's reading ramps from y0[k] by slope[k] C per tick
+ * (the 10-sample mean the check reads is set to the reading itself); inv_from..inv_to (ticks) are invalid ticks of slot 0. */
+static void atswrev_half(az_ws_t *rw, bool hi, bool flip, unsigned ticks, const float *y0, const float *slope, unsigned inv_from, unsigned inv_to)
+{
+    rw->rl_hi = hi;
+    for (unsigned i = 0; i < ticks; i++) {
+        for (uint8_t k = 0; k < rw->nz; k++) {
+            const float y = y0[k] + slope[k] * (float)i;
+            rw->last_good_c[k] = y;
+            for (int q = 0; q < 10; q++) rw->rl_hist[k][q] = y;
+            rw->rl_inv[k] = (k == 0u && i >= inv_from && i < inv_to) ? 1u : 0u;
+        }
+        rw->rl_hist_n = 10u;
+        rw->rl_s++;
+        az_rl_phase(rw, flip && i == 0u);
+    }
+    for (uint8_t k = 0; k < rw->nz; k++) rw->rl_inv[k] = 0u;
+}
+static void atswrev_reset(az_ws_t *rw)
+{
+    memset(rw->rl_pr_miss, 0, sizeof(rw->rl_pr_miss));
+    memset(rw->rl_pr_nv, 0, sizeof(rw->rl_pr_nv));
+    rw->rl_pr_turn = rw->rl_pr_trip = 0u;
+    rw->rl_pr_on = false;
+    rw->rl_pr_half = 0u;
+    rw->rl_pr_s = rw->rl_s;
+    rw->rl_held_mask = 0u;
+    rw->rl_h = 4.0f; /* a turn is AZ_RL_PHASE_DELTA_F x 4 C */
+    rw->rl_lpred = 20.0f;
+}
+
+static void test_atswrev_phase_check(void)
+{
+    TEST_SECTION("atswrev: the relay phase check (the reading must turn after each flip, per direction)");
+    const float u3[3] = {0.55f, 0.55f, 0.55f};
+    TEST_CHECK(o_to_relay(u3), "to the relay");
+    o_tick();
+    az_ws_t *rw = s_at.az_ws;
+    const float y0[3] = {900.0f, 900.0f, 900.0f};
+    const float rise[3] = {0.05f, 0.05f, 0.05f}, fall[3] = {-0.05f, -0.05f, -0.05f}, flat[3] = {0.0f, 0.0f, 0.0f};
+    const float delta = AZ_RL_PHASE_DELTA_F * 4.0f;
+    TEST_CHECK(delta > 0.5f && 0.05f * 100.0f > delta, "atswrev: the test slopes cross the turn size inside a 100 s half");
+    /* the tested direction's halves follow a pattern (1 = the reading turns, 0 = it moves the wrong way); the opposite direction always turns. The check is armed by the first flip. */
+    {
+        static const struct { const char *name; bool up; unsigned n; unsigned char turn[6]; bool trip; unsigned max_miss; } sc[] = {
+            {"rise expected, never turns", true, 3, {0, 0, 0}, true, 99}, {"fall expected, never turns", false, 3, {0, 0, 0}, true, 99},
+            {"rise expected: miss, turn, miss, turn", true, 5, {0, 1, 0, 1, 0}, false, 1}, {"fall expected: miss, turn, miss, turn", false, 5, {0, 1, 0, 1, 0}, false, 1},
+            {"rise expected, always turns", true, 4, {1, 1, 1, 1}, false, 0}, {"fall expected, always turns", false, 4, {1, 1, 1, 1}, false, 0},
+        };
+        for (unsigned q = 0; q < sizeof(sc) / sizeof(sc[0]); q++) {
+            atswrev_reset(rw);
+            const float *opp = sc[q].up ? fall : rise, *good = sc[q].up ? rise : fall, *bad = sc[q].up ? fall : rise;
+            atswrev_half(rw, !sc[q].up, true, 100u, y0, opp, 0u, 0u); /* arming half */
+            for (unsigned i = 0; i < sc[q].n; i++) {
+                atswrev_half(rw, sc[q].up, true, 100u, y0, sc[q].turn[i] ? good : bad, 0u, 0u);
+                atswrev_half(rw, !sc[q].up, true, 100u, y0, opp, 0u, 0u); /* the flip that closes the tested half */
+            }
+            char m[160];
+            snprintf(m, sizeof(m), "atswrev: %s: trip mask 0x%02X, misses %u (N = %u)", sc[q].name, (unsigned)rw->rl_pr_trip, (unsigned)rw->rl_pr_miss[sc[q].up ? 1 : 0][0], (unsigned)AZ_RL_PHASE_N);
+            TEST_CHECK(sc[q].trip ? (rw->rl_pr_trip == 0x07u && rw->rl_pr_miss[sc[q].up ? 1 : 0][0] >= AZ_RL_PHASE_N) : (rw->rl_pr_trip == 0u && rw->rl_pr_miss[sc[q].up ? 1 : 0][0] <= sc[q].max_miss && rw->rl_pr_miss[sc[q].up ? 0 : 1][0] == 0u), m);
+        }
+    }
+    /* the other direction's turns do not hide a missed direction (a reading that slides one way turns in half of the halves) */
+    {
+        atswrev_reset(rw);
+        atswrev_half(rw, true, true, 100u, y0, fall, 0u, 0u);
+        for (int r = 0; r < 4; r++) {
+            atswrev_half(rw, false, true, 100u, y0, fall, 0u, 0u); /* expects a fall: it falls (turn) */
+            atswrev_half(rw, true, true, 100u, y0, fall, 0u, 0u);  /* expects a rise: it keeps falling (miss) */
+        }
+        TEST_CHECK(rw->rl_pr_trip == 0x07u, "atswrev: a reading that keeps falling across flips is ended although its fall half always turns");
+    }
+    /* invalid samples are skipped, never a miss: a whole invalid half is not judged, and 20 invalid ticks inside a half that turns change nothing */
+    {
+        atswrev_reset(rw);
+        atswrev_half(rw, true, true, 100u, y0, rise, 0u, 0u);
+        for (int r = 0; r < 4; r++) {
+            atswrev_half(rw, false, true, 100u, y0, fall, 0u, 0u);
+            atswrev_half(rw, true, true, 100u, y0, flat, 0u, 100u); /* slot 0 invalid for the whole half, flat reading */
+        }
+        TEST_CHECK((rw->rl_pr_trip & 0x01u) == 0u && rw->rl_pr_miss[1][0] == 0u, "atswrev: a half with no valid tick is not judged (invalid samples are never counted as a miss)");
+        TEST_CHECK((rw->rl_pr_trip & 0x06u) == 0x06u, "atswrev: the other zones of that run, which are valid and flat, are ended");
+        atswrev_reset(rw);
+        atswrev_half(rw, true, true, 100u, y0, rise, 0u, 0u);
+        for (int r = 0; r < 4; r++) {
+            atswrev_half(rw, false, true, 100u, y0, fall, 10u, 30u);
+            atswrev_half(rw, true, true, 100u, y0, rise, 10u, 30u); /* 20 invalid ticks inside a turning half */
+        }
+        TEST_CHECK(rw->rl_pr_trip == 0u && rw->rl_pr_miss[1][0] == 0u && rw->rl_pr_miss[0][0] == 0u, "atswrev: a 20 s thermocouple drop inside a turning half is not a miss and ends nothing");
+    }
+    /* the time bound: with no flip a half is judged at 2 x its predecessor + the dead time, between the floor and the cap; before any half is known, at the cap */
+    {
+        const struct { uint16_t half; float lpred; uint32_t want; } tb[4] = {{0u, 20.0f, AZ_RL_PHASE_CAP_S}, {100u, 20.0f, AZ_RL_PHASE_FLOOR_S}, {500u, 20.0f, 1020u}, {1500u, 20.0f, AZ_RL_PHASE_CAP_S}};
+        for (int q = 0; q < 4; q++) {
+            atswrev_reset(rw);
+            atswrev_half(rw, true, true, 100u, y0, flat, 0u, 0u); /* arms the check, the half then runs on flat */
+            rw->rl_pr_half = tb[q].half;
+            rw->rl_lpred = tb[q].lpred;
+            const uint32_t s0 = rw->rl_pr_s;
+            uint32_t judged_at = 0u;
+            for (uint32_t i = 0; i < AZ_RL_PHASE_CAP_S + 400u && judged_at == 0u; i++) {
+                for (uint8_t k = 0; k < rw->nz; k++) { rw->last_good_c[k] = 900.0f; for (int z = 0; z < 10; z++) rw->rl_hist[k][z] = 900.0f; }
+                rw->rl_s++;
+                az_rl_phase(rw, false);
+                if (rw->rl_pr_miss[1][0] != 0u) judged_at = rw->rl_s - s0;
+            }
+            char m[160];
+            snprintf(m, sizeof(m), "atswrev: bound for a last half of %u s, dead time 20 s: expected %u s (floor %u, cap %u), judged at %u s", (unsigned)tb[q].half, (unsigned)tb[q].want, (unsigned)AZ_RL_PHASE_FLOOR_S, (unsigned)AZ_RL_PHASE_CAP_S, (unsigned)judged_at);
+            TEST_CHECK(judged_at == tb[q].want, m);
+        }
+    }
+    o_cleanup();
 }
 
 static void test_e3o_relay_guards_case6(void)
