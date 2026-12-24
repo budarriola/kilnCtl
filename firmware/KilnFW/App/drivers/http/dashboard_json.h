@@ -330,7 +330,7 @@ size_t json_append_clamped(char *json, size_t cap, size_t o, const char *fmt, ..
  * clamp that for httpd_resp_send(), same as the original code did). `json`
  * must be at least `cap` bytes; this never writes past `cap`. */
 /* Heap buffer the /api/autotune handler allocates (PSRAM); test_dashboard_json.c renders the worst case against it. */
-#define DASHBOARD_AUTOTUNE_STATUS_BUF_SIZE 5120 /* E6: +about 700 B for the all-zones block appended by dashboard_autotune_http.c; E3p: +about 1.5 kB for the three zone results */
+#define DASHBOARD_AUTOTUNE_STATUS_BUF_SIZE 6144 /* WEBAT: 5120 -> 6144 for the 38-entry cone table (about 650 B) the start form lists (worst case with the table 4840 B, which left 280 B of 5120; PSRAM buffer); E6: +about 700 B for the all-zones block appended by dashboard_autotune_http.c; E3p: +about 1.5 kB for the three zone results */
 int dashboard_format_autotune_status_json(char *json, size_t cap, const autotune_engine_status_t *st);
 
 /* GET /api/firing_history?profile_id=N's whole response body: up to

@@ -140,7 +140,8 @@ needed to load it:
 `GET /`, `/app.js`, `/nav.js`, `/theme.css`, `/commissioning_shared.js`,
 `GET /api/status`, `GET /api/profile_exec`, `GET /api/readiness`,
 `GET /api/ota/esp/status`, `GET /api/history.csv`,
-`GET /api/profile_plan`.
+`GET /api/profile_plan`, and (WEBAT, 2026-12-24) `GET /api/dashboard_public`.
+`GET /api/dashboard_public` is the display-only subset the dashboard draws for a viewer with no session (owner: "all dashboard info that could be useful while monitoring the kiln should be shown even while logged out"): zone name, type and thermocouple / relay / current-sensor mapping, relay names, enabled aux relay numbers, the active kiln config name, and whether an autotune is running. No limits, gains, calibration, credentials, network, backup or update data. `/api/zones`, `/api/aux_outputs`, `/api/kiln_configs`, `/api/profiles` and `/api/autotune` stay gated, and every write and the Stop button stay behind login.
 (`GET /api/board_temps` and `GET /api/firing_history` were originally listed
 here but are now ADMIN tier -- see the ambiguous-routes table below.)
 (An earlier draft also listed `GET /api/unit_pref` here — no such route

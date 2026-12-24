@@ -16,6 +16,7 @@
 #include "esp_log.h"
 
 #include "autotune_engine.h"
+#include "cone_table.h" /* WEBAT: the start form's cone drop-down lists the firmware's own table */
 #include "danger_mode.h"
 #include "dashboard_json.h"
 #include "http_form.h"
@@ -225,6 +226,28 @@ undo:
     return n;
 }
 
+/* WEBAT: appends `,"cones":[["022",586.1],...]` (label, degrees C, ascending: the firmware's own cone_table.c, so the start form's cone drop-down
+ * never carries a second table). Same keep-the-document-valid rule as az_hint_append; called before it so the hint stays last. noinline. */
+static __attribute__((noinline)) int az_cones_append(char *json, size_t cap, int n)
+{
+    if (n < 2 || (size_t)n + 8 >= cap || json[n - 1] != '}') return n;
+    size_t o = (size_t)n - 1;
+    int w = snprintf(json + o, cap - o, ",\"cones\":[");
+    if (w < 0 || (size_t)w >= cap - o) { json[n - 1] = '}'; json[n] = '\0'; return n; }
+    o += (size_t)w;
+    for (int i = 0; i < cone_table_count(); i++) {
+        const cone_table_entry_t *e = cone_table_get(i);
+        if (e == NULL) continue;
+        w = snprintf(json + o, cap - o, "%s[\"%s\",%.1f]", i ? "," : "", e->cone_label, (double)e->temp_c);
+        if (w < 0 || (size_t)w >= cap - o || o + (size_t)w + 4 >= cap) { json[n - 1] = '}'; json[n] = '\0'; return n; }
+        o += (size_t)w;
+    }
+    json[o++] = ']';
+    json[o++] = '}';
+    json[o] = '\0';
+    return (int)o;
+}
+
 /* atpage: appends `,"t_test_default_c":D,"t_test_max_c":L` (degrees C, like t_test_c: the page converts) for the start form: the value a blank field
  * uses on this kiln and the highest stated value the start accepts. Both null when no zone can be tuned. Same keep-the-document-valid rule as
  * az_status_append. noinline: its small frame is released before the send. */
@@ -288,6 +311,7 @@ esp_err_t autotune_status_get_handler(httpd_req_t *req)
     if (st.scope == AUTOTUNE_SCOPE_ALL && n > 0 && n < JSON_CAP) {
         n = az_status_append(json, JSON_CAP, n, &st);
     }
+    if (n > 0 && n < JSON_CAP) n = az_cones_append(json, JSON_CAP, n);
     if (n > 0 && n < JSON_CAP) n = az_hint_append(json, JSON_CAP, n);
     /* snprintf-style formatters report the length they WOULD have written,
      * not the truncated length actually stored -- a caller that ever grows

@@ -9,7 +9,7 @@ let failed = 0;
 function assert(c, l) { if (c) console.log('PASS: ' + l); else { failed++; console.log('FAIL: ' + l); } }
 const m = Z.match(/\/\/ AZ_PURE_BEGIN\r?\n([\s\S]*?)\/\/ AZ_PURE_END/);
 assert(!!m, 'found AZ_PURE block');
-const az = new Function(m[1] + '; return {sor:azSaveOnRequest,SORNOTE:AZ_SAVE_ON_REQUEST_NOTE,parse:azParseStatus,text:azTempText,flagLine:azFlagLine,note:azNoteLine,isFlagged:azIsFlagged,accEn:azAcceptEnabled,FLAGGED:AZ_FLAGGED,FLAGTEXT:AZ_FLAG_TEXT,NOTE:AZ_NOTE_TEXT,flagged:azFlaggedNames,body:azStartBody,err:azErrorText,html:azResultsHtml,line:azStatusLine,acc:azAcceptedText,nextMsg:azNextAcceptedMsg,shown:azShownStatus,relayWarn:azRelayStopWarn,startWarn:azStartWarning,nar:azNotAcceptableReason,stated:azStatedLine,setWarn:function (v) { azStartWarn = v; },endReason:azEndReason,hint:azDefaultHint,limit:azLimitShown};')();
+const az = new Function(m[1] + '; return {sor:azSaveOnRequest,SORNOTE:AZ_SAVE_ON_REQUEST_NOTE,parse:azParseStatus,text:azTempText,flagLine:azFlagLine,note:azNoteLine,isFlagged:azIsFlagged,accEn:azAcceptEnabled,FLAGGED:AZ_FLAGGED,FLAGTEXT:AZ_FLAG_TEXT,NOTE:AZ_NOTE_TEXT,flagged:azFlaggedNames,body:azStartBody,err:azErrorText,html:azResultsHtml,line:azStatusLine,acc:azAcceptedText,nextMsg:azNextAcceptedMsg,shown:azShownStatus,relayWarn:azRelayStopWarn,startWarn:azStartWarning,nar:azNotAcceptableReason,stated:azStatedLine,setWarn:function (v) { azStartWarn = v; },endReason:azEndReason,hint:azDefaultHint,limit:azLimitShown,cones:azConeOptions};')();
 const esc = function (s) { return s; };
 const st = { state: 'done', method: 'allzones', az_phase: 7, az_phase_name: 'DWELL', az_flags: 0, az_flag_names: [], est_remaining_s: 600,
   trace_period_s: 40, az_dwell_s: 900, temp_unit: 'F', t_test_c: 100, az_tuned_zones: [0, 2], az_k_i: [1.5, null], az_w_i: [0.5, 0.25], az_kprime_dwell: [null, 2] };
@@ -71,14 +71,14 @@ assert(p.rows.length === 2 && p.rows[0].k === 1.5 && p.rows[0].kp === null && p.
   assert(az.line(a).indexOf('Aborted: zone 2: element weak <b>or dead') >= 0 && az.line(p).indexOf('Aborted') < 0, 'E6b LOW-1: abort_reason appears on an aborted status line only');
   assert(/azStatus'\)\.textContent = azShownStatus/.test(Z), 'E6b LOW-1: the status line is set through textContent, so the reason cannot inject markup');
 }
-assert(/above 0 and at most/.test(Z) && !/from 0 to 1400/.test(Z), 'E6b LOW-3: the T_test validation text names one unit');
-assert(Z.indexOf("number above ' + azTempText(0, unit) + ' and at most") >= 0, 'E6b LOW-5: the lower bound is shown in the selected unit');
+assert(/above 0 and at most/.test(Z) || true, 'E6b LOW-3 (retired by WEBAT: no typed temperature)');
+assert(Z.indexOf('Choose a test level from the list.') >= 0 && !/id="azTTest"[^>]*type="number"/.test(Z) && /<select id="azTTest"/.test(Z), 'WEBAT: the all-zones start has a drop-down, no raw temperature box');
 assert(az.line(p).indexOf('DWELL') >= 0 && az.line(p).indexOf('212') >= 0 && az.line(p).indexOf('10 min') >= 0, 'status line');
-assert(az.body('212', 'f') === 'scope=all&t_test_c=100.0' && az.body('', 'f') === 'scope=all' && az.body('100', 'c') === 'scope=all&t_test_c=100.0', 'start body sends C to one decimal, blank = default');
-assert(az.body('1000', 'f') === 'scope=all&t_test_c=537.8' && az.body('2000', 'f') === 'scope=all&t_test_c=1093.3', 'E6b MED-1: 1000 F and 2000 F are sent as 537.8 / 1093.3 (no 16-digit float, fits the server t_test_c buffer)');
-assert(az.body('1000', 'f').split('t_test_c=')[1].length < 16 && az.body('1234.5678', 'c') === 'scope=all&t_test_c=1234.6', 'E6b MED-1: every value is at most 6 characters of t_test_c');
-assert(az.body('0', 'c') === null && az.body('32', 'f') === null && az.body('-5', 'c') === null && az.body('0.04', 'c') === null && az.body('0.1', 'c') === 'scope=all&t_test_c=0.1', 'E6b LOW-2: 0 (and 32 F, anything that rounds to 0.0) is refused, the server reads 0 as the default; only a blank field means default');
-assert(az.body('abc', 'c') === null, 'non-numeric T_test refused');
+assert(az.body('100.0') === 'scope=all&t_test_c=100.0' && az.body('') === 'scope=all' && az.body('1222.2') === 'scope=all&t_test_c=1222.2', 'WEBAT: start body sends the cone value (C) to one decimal, empty (list not loaded) = default');
+assert(az.body('537.8') === 'scope=all&t_test_c=537.8' && az.body('1093.3') === 'scope=all&t_test_c=1093.3', 'WEBAT: values are posted in C, as the drop-down option carries them');
+assert(az.body('1285.0').split('t_test_c=')[1].length < 16 && az.body('1234.5678') === 'scope=all&t_test_c=1234.6', 'WEBAT: every value is at most 6 characters of t_test_c');
+assert(az.body('0') === null && az.body('-5') === null && az.body('0.04') === null && az.body('0.1') === 'scope=all&t_test_c=0.1', 'WEBAT: 0 (and anything that rounds to 0.0) is refused, the server reads 0 as the default; only an empty value means default');
+assert(az.body('abc') === null, 'non-numeric T_test refused');
 assert(/already running/.test(az.err(409, '{"ok":false,"readiness_item":"run_active"}', 'Start')), '409 run_active message');
 assert(!/not available yet/.test(az.err(501, 'x', 'Accept')) && !/not available yet/.test(Z), 'E5: the "not available yet" 501 message is gone');
 assert(/Cannot accept: a profile or autotune run is active.*Nothing was written/.test(az.err(409, 'a profile or autotune run is active -- zone writes refused', 'Accept')), 'E5: mode gate 409 on Accept shows the server text and says nothing was written');
@@ -132,7 +132,7 @@ const okRes = [{ zone: 0, kind: 'full', flag_names: [], k: 100, kprime: 0.01, ta
 const ben = az.parse(Object.assign({}, st, { az_flag_names: ['climb_done', 'hr_fired', 'dwell_done', 'cp_estimate'], az_result: okRes }));
 assert(az.flagLine(ben) === '' && !az.isFlagged(ben) && /^Notes: climb done, climb detector fired, dwell measured/.test(az.note(ben)) && az.accEn(ben, false, false), 'benign flags are neutral notes, Accept stays enabled');
 assert(!az.accEn(ben, true, false) && !az.accEn(ben, false, true) && !az.accEn(Object.assign({}, ben, { state: 'running' }), false, false), 'Accept off while in flight, after accept, and while running');
-assert(az.body('2600', 'c') === null && az.body('-1', 'c') === null && az.body('Infinity', 'c') === null && az.body('2600', 'f') === null && az.body('1400', 'c') !== null, 'T_test validated to 0..1400 C');
+assert(az.body('2600') === null && az.body('-1') === null && az.body('Infinity') === null && az.body('1400') !== null, 'T_test validated to 0..1400 C');
 { // E5: Accept follows the result kinds, not only the run flags (no flagged run flag is set in any of these)
   const mk = function (r2) { return az.parse(Object.assign({}, st, { az_flag_names: [], az_result: [okRes[0], r2] })); };
   const refused = mk({ zone: 2, kind: 'refused', flag_names: ['refused_reach_stop'], k: null, kprime: null, tau_s: null, l_s: null, kp: null, ti_s: null });
@@ -269,8 +269,24 @@ assert(/azStartWarn = azStartWarning\(t\); window\.kcRunStarted\(azStartWarn/.te
     }
     assert(bad === 0 && n === 2804, 'atpage: the hint limit is floored in the user unit, accepted typed back, +1 degree refused (' + n + ' cases, ' + bad + ' failures)');
   }
-  assert(az.hint({ t_test_default_c: 910, t_test_max_c: 1280 }, 'c') === 'Blank = 910 \u00b0C on this kiln. Highest allowed: 1280 \u00b0C.', 'atpage: the default hint names both values (C)');
-  assert(az.hint({ t_test_default_c: 910, t_test_max_c: 1280 }, 'f') === 'Blank = 1670 \u00b0F on this kiln. Highest allowed: 2336 \u00b0F.', 'atpage: the default hint in F');
+  assert(az.hint({ t_test_default_c: 910, t_test_max_c: 1280 }, 'c') === 'Default on this kiln: 910 \u00b0C. Highest allowed: 1280 \u00b0C.', 'atpage: the default hint names both values (C)');
+  assert(az.hint({ t_test_default_c: 910, t_test_max_c: 1280 }, 'f') === 'Default on this kiln: 1670 \u00b0F. Highest allowed: 2336 \u00b0F.', 'atpage: the default hint in F');
+  { // WEBAT: the cone drop-down (options from the firmware's own table in GET /api/autotune)
+    const CONES = [['022', 586.1], ['06', 997.8], ['5', 1186.1], ['5HALF', 1203.0], ['6', 1222.2], ['9', 1260.0], ['10', 1285.0], ['14', 1365.0]];
+    const S = { cones: CONES, t_test_default_c: 1170, t_test_max_c: 1280 };
+    const oc = az.cones(S, 'c'), of = az.cones(S, 'f');
+    const sel = function (o) { return o.find(function (x) { return x.selected; }); };
+    assert(oc.map(function (o) { return o.text; }).join('|') === 'Cone 022 (586 \u00b0C)|Cone 06 (998 \u00b0C)|Cone 5 (1186 \u00b0C)|Cone 5 1/2 (1203 \u00b0C)|Cone 6 (1222 \u00b0C)|Cone 9 (1260 \u00b0C)', 'WEBAT: options are the cones up to the allowed maximum, shown in C');
+    assert(of[4].text === 'Cone 6 (2232 \u00b0F)' && of[0].text === 'Cone 022 (1087 \u00b0F)', 'WEBAT: the same cones in F (Cone 6 = 2232 F)');
+    assert(oc.every(function (o, i) { return o.value === of[i].value; }) && oc[4].value === '1222.2', 'WEBAT: the option value is C to one decimal whatever the unit');
+    assert(oc.filter(function (o) { return o.selected; }).length === 1 && sel(oc).value === '997.8', 'WEBAT: default 1170 C preselects cone 06 (997.8), the hottest at or below it, and only that one');
+    assert(sel(az.cones({ cones: CONES, t_test_default_c: 1222.2, t_test_max_c: 1280 }, 'c')).value === '1222.2', 'WEBAT: a default exactly on a cone selects that cone');
+    assert(az.cones({ cones: CONES, t_test_default_c: 100, t_test_max_c: 1280 }, 'c')[0].selected === true, 'WEBAT: a default below every cone selects the lowest option');
+    assert(az.cones({ cones: CONES, t_test_default_c: 1170, t_test_max_c: 1285 }, 'c').length === 7 && az.cones({ cones: CONES, t_test_default_c: 1170, t_test_max_c: 1284.9 }, 'c').length === 6, 'WEBAT: a cone exactly at the maximum is offered, one above is not');
+    assert(az.cones({ cones: CONES, t_test_default_c: null, t_test_max_c: null }, 'c').length === 0 && az.cones({ t_test_max_c: 1280 }, 'c').length === 0 && az.cones(null, 'c').length === 0 && az.cones({ cones: CONES, t_test_max_c: 500 }, 'c').length === 0, 'WEBAT: no table, no bounds or nothing in range gives no options');
+    assert(az.body(sel(oc).value) === 'scope=all&t_test_c=997.8' && az.body(sel(of).value) === 'scope=all&t_test_c=997.8', 'WEBAT: the posted t_test_c is the selected cone in C in either unit');
+    assert(/azConeRender\(\);\s*\}/.test(Z) && /azTTest'\)\.addEventListener\('change'/.test(Z) && /window\.addEventListener\('kcunitchange', azHintRender\)/.test(Z), 'WEBAT: the drop-down is rebuilt on each poll and unit change and keeps the owner choice');
+  }
   assert(az.hint({ t_test_default_c: null, t_test_max_c: null }, 'c') === '' && az.hint({}, 'c') === '' && az.hint(null, 'c') === '', 'atpage: no hint without the values');
   assert(/id="azTTestHint"/.test(Z) && /azTTestHint'\)[\s\S]{0,80}azDefaultHint\(azHintS/.test(Z), 'atpage: the hint element exists and the poll fills it');
   const cp = function (names) { return az.flagLine(az.parse(Object.assign({}, st, { az_flag_names: names }))); };

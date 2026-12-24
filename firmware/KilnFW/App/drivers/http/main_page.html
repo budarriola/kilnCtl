@@ -510,6 +510,10 @@
      relays array; the buttons are disabled with the server's own 409 text while a
      firing or autotune run owns the relays. -->
 <div id="auxCard" style="display:none"></div>
+<!-- WEBAT (owner 2026-12-24): a logged-out viewer sees everything useful for monitoring; changing anything or controlling the firing needs login.
+     Shown by renderLoggedOutLines() only while the session role is 'none'. -->
+<p id="loggedOutLine" class="hint" hidden>You are logged out. Log in to change settings or control the firing. <a href="/login">Log in</a></p>
+<p id="publicAutotuneNote" class="hint" hidden>An autotune run is in progress. Log in to see its details.</p>
 <div id="channels"><p class="empty">Loading…</p></div>
 <!-- FD-04: wall-clock footer from /api/status time_synced/time_now_epoch (SNTP, display only). -->
 <div id="wallClockFooter" class="empty" style="margin-top:1em;font-size:0.85em"></div>
@@ -1393,10 +1397,44 @@ function renderChannels(data, st) {
 // this join combines it with, which do belong in the fast loop and already
 // arrive via /api/status's "relays" field on every poll() tick.
 var zonesCache = { zones: [] };
-function loadZones() {
-  return fetch('/api/zones').then(function (r) { return r.json(); }).then(function (data) {
-    zonesCache = data;
+// WEBAT (owner 2026-12-24: monitoring info is shown logged out). /api/zones is admin tier (it carries every setting), so a viewer without
+// that role used to get an empty zonesCache: "Zone 0" cards, no relay chips, no currents. GET /api/dashboard_public (OPEN) carries only
+// what this page draws: zone name/type and the thermocouple, relay and current-sensor mapping, relay names, the enabled aux relays, the
+// active kiln config name and whether an autotune is running. It fills zonesCache only while no admin read has filled it (never over a
+// real config, so a blip while logged in cannot downgrade the cards); a signed-in admin sees exactly what it saw before.
+var publicView = null;
+function loadPublicView() {
+  return fetch('/api/dashboard_public').then(function (r) {
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    return r.json();
+  }).then(function (v) {
+    if (!v || !Array.isArray(v.zones)) throw new Error('malformed');
+    publicView = v;
+    if (!(zonesCache.zones && zonesCache.zones.length) || zonesCache.publicOnly) {
+      zonesCache = { publicOnly: true, zones: v.zones, thermo_count: v.thermo_count, relay_names: Array.isArray(v.relay_names) ? v.relay_names : [] };
+    }
+    auxDash.view = Array.isArray(v.aux_relays) ? v.aux_relays : [];
+    if (window.kcSessionRole === 'none' && typeof v.kiln_config_name === 'string' && v.kiln_config_name) showKilnConfigName(v.kiln_config_name);
+    renderAuxCard();
+    renderLoggedOutLines();
   }).catch(function () {});
+}
+function loadZones() {
+  return fetch('/api/zones').then(function (r) {
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    return r.json();
+  }).then(function (data) {
+    zonesCache = data;
+    publicView = null;
+  }).catch(function () { return loadPublicView(); });
+}
+// The "You are logged out" line and the autotune notice, only while the session role is 'none' (the role is known once the first session poll lands).
+function renderLoggedOutLines() {
+  var out = window.kcSessionRole === 'none';
+  var a = document.getElementById('loggedOutLine');
+  if (a) a.hidden = !out;
+  var b = document.getElementById('publicAutotuneNote');
+  if (b) b.hidden = !(out && publicView && publicView.autotune_active === true);
 }
 
 // -- Firing profile execution --------------------------------------------
@@ -1619,6 +1657,13 @@ function kcHaveWellFormedResponse(data) {
   return !!data && data.hasOwnProperty('active_id') && Array.isArray(data.configs) &&
          typeof data.max_count === 'number';
 }
+function showKilnConfigName(name) {
+  var wrap = document.getElementById('kilnConfigIndicator');
+  var nameEl = document.getElementById('kilnConfigActiveName');
+  if (!wrap || !nameEl) return;
+  nameEl.textContent = name;
+  wrap.hidden = false;
+}
 function loadKilnConfigIndicator() {
   return fetch('/api/kiln_configs').then(function (r) {
     if (!r.ok) throw 0; // 404 on older firmware -- same treatment as any other missing route
@@ -1635,6 +1680,8 @@ function loadKilnConfigIndicator() {
     nameEl.textContent = active.name;
     wrap.hidden = false;
   }).catch(function () {
+    // WEBAT: the config list is login-gated; the public body carries just the active name.
+    if (publicView && typeof publicView.kiln_config_name === 'string' && publicView.kiln_config_name) { showKilnConfigName(publicView.kiln_config_name); return; }
     document.getElementById('kilnConfigIndicator').hidden = true;
   });
 }
@@ -5653,13 +5700,20 @@ function selectProfileInPicker(id) {
 }
 // Shared by poll() and pollExec(): exec state moved to/from idle. A run
 // that ended leaves its curve on screen (activePlan already holds it).
+// WEBAT: an autotune run drives the executor with a RAM-only schedule under the pseudo profile id 255 (PROFILE_EXEC_AT_PROFILE_ID in profile_executor.h).
+// It is not in the profile store, so /api/profile_plan?id=255 is a 404 and the id is not a profile to remember or to select afterwards: no plan is requested
+// (the drawn plan is cleared, as the failed request used to leave it) and nothing is persisted for it.
+var EXEC_AT_PROFILE_ID = 255;
 function noteExecPlanChange(planId, idleNow) {
   if (idleNow) {
-    if (lastExecPlanId !== undefined) {
+    if (lastExecPlanId !== undefined && lastExecPlanId !== EXEC_AT_PROFILE_ID) {
       setPersistedLastProfileId(lastExecPlanId);
       selectProfileInPicker(lastExecPlanId);
     }
     lastExecPlanId = planId;
+  } else if (planId === EXEC_AT_PROFILE_ID) {
+    lastExecPlanId = planId;
+    setActivePlanFor(undefined);
   } else {
     lastExecPlanId = planId;
     setActivePlanFor(planId);
@@ -5817,7 +5871,7 @@ function renderRelayLife(data) {
 // Verbatim system_mode_gate.c SYS_ACTION_RAW_RELAY_DEBUG_WRITE reason (the mode gate runs
 // before the aux route's own AUX_RELAY_ERR_RUNNING check, so this is the real mid-run 409).
 var AUX_BLOCKED_TEXT = 'refused -- a firing or autotune run is active; manual relay control is not available until it ends';
-var auxDash = { admin: false, relays: [] };
+var auxDash = { admin: false, relays: [], view: [] }; // view: WEBAT, the enabled aux relay numbers from /api/dashboard_public, shown read-only without the admin read
 
 function auxBlockedReason() {
   if (lastExecStData && isFiringActive(lastExecStData.state)) return AUX_BLOCKED_TEXT;
@@ -5848,6 +5902,7 @@ function auxManualProblem(relay, on) {
 function renderAuxCard() {
   var el = document.getElementById('auxCard');
   if (!el) return;
+  if (!auxDash.admin && auxDash.view && auxDash.view.length > 0) { renderAuxReadOnly(); return; }
   if (!auxDash.admin || auxDash.relays.length === 0) {
     el.style.display = 'none';
     el.innerHTML = '';
@@ -5871,6 +5926,21 @@ function renderAuxCard() {
   var prevText = prev ? prev.textContent : '';
   el.innerHTML = html;
   document.getElementById('auxCardMsg').textContent = prevText;
+  el.style.display = '';
+}
+
+// WEBAT: the same rows without the toggle buttons, for a viewer who cannot control them (state from the polled /api/status relays, names from zonesCache).
+function renderAuxReadOnly() {
+  var el = document.getElementById('auxCard');
+  if (!el) return;
+  var names = (zonesCache && zonesCache.relay_names) || [];
+  var html = '';
+  auxDash.view.forEach(function (n) {
+    var on = auxRelayIsOn(n);
+    var label = names[n - 1] ? window.kcEscapeHtml(names[n - 1]) : ('Relay ' + n);
+    html += '<div class="card aux-row"><span><b>' + label + '</b>: ' + (on === null ? 'unknown' : (on ? 'ON' : 'OFF')) + '</span></div>';
+  });
+  el.innerHTML = html;
   el.style.display = '';
 }
 
@@ -5964,6 +6034,7 @@ function poll() {
       renderChannels(data, st);
       renderWallClockFooter(data);
       renderAuxCard();
+      renderLoggedOutLines();
       renderRelayLife(data);
       renderSpiWedged(data);
       renderZonesConfigLoadFault(data);
@@ -6087,6 +6158,7 @@ function reloadAfterLoginPickers() {
 // through, so this listener need not special-case which action triggered it.
 window.addEventListener('kc-login', reloadAfterLoginPickers);
 window.addEventListener('kc-logout', hideAuxDash);
+window.addEventListener('kc-logout', loadPublicView); // WEBAT: a session that just ended keeps the monitoring view
 
 /* Deferred: app.js is <script defer>, so window.kc* helpers do not exist while this inline script runs. */
 function bootPage() {
@@ -6111,6 +6183,8 @@ pollAutotune();
 // right away the first time it becomes admin.
 window.addEventListener('kc-admin-role', function () { pollAutotune(); rcPollSweep(); });
 setInterval(function () { if (!rcFastTimer) pollAutotune(); }, 10000); // matches AUTOTUNE_ENGINE_SAMPLE_PERIOD_S -- the trace can't move faster than that
+// WEBAT: while logged out, refresh the public view (names, aux relays, autotune notice) on the same 10 s beat; a signed-in session reads the admin bodies instead.
+setInterval(function () { if (window.kcSessionRole === 'none') loadPublicView(); }, 10000);
 document.getElementById('runAbortBtn').addEventListener('click', runCardAbort);
 document.getElementById('runAcceptBtn').addEventListener('click', runCardAccept);
 document.getElementById('runDiscardBtn').addEventListener('click', runCardDiscard);

@@ -538,8 +538,8 @@ firing or autotune runs).</p>
 <div id="azAutotuneCard" class="card">
 <h3>Autotune all zones</h3>
 <p class="hint">Every element heats together like a firing; furniture only, no ware, kiln empty and attended. Tunes every heater zone in one run and reports per-zone results. A FULL, QUICK or SKIPPED zone result can be accepted. A run whose relay step was skipped or ran out of time (flags SKIPPED or TIME) with the hold done and the kiln soaked shows its gains with a note, and you choose whether to save them. A run that blocked or cut short the relay (flags BLOCKED, SHORT, LIMIT or WINDOW) shows its gains for information only, with the reason. Stopping during the relay phase discards the result. Refused while a firing or autotune runs.</p>
-<label for="azTTest">Test temperature (<span class="kgu">&deg;C</span>, blank = default):
-<input type="number" id="azTTest" data-tkind="abs" data-tunit="c" data-cmin="0" data-cmax="1400" data-cstep="1" min="0" max="1400" step="1" placeholder="default"></label>
+<label for="azTTest">Test level (cone):
+<select id="azTTest"><option value="" selected>Loading cones...</option></select></label>
 <span id="azTTestHint" class="hint"></span>
 <button id="azStartBtn" type="button">Start all-zones autotune</button>
 <button id="azAbortBtn" type="button">Abort</button>
@@ -3982,10 +3982,31 @@ function azStatedLine(p) {
 /* The highest allowed test temperature as shown (the same rule as az_limit_shown in autotune_engine_allzones.c): floored to a whole degree in the user's unit,
  * so the number shown typed back is accepted and one whole degree more is refused. The 0.005 is float slop for a limit that is a whole degree in F. */
 function azLimitShown(c, unit) { var d = azC2U(c, unit); return d === null ? null : Math.floor(d + 0.005); }
-/* The start form's hint: what a blank field uses on this kiln and the highest value the start accepts (status fields t_test_default_c, t_test_max_c; '' when absent). */
+/* The start form's hint: the firmware default on this kiln and the highest value the start accepts (status fields t_test_default_c, t_test_max_c; '' when absent). */
 function azDefaultHint(s, unit) {
   if (!s || azNum(s.t_test_default_c) === null || azNum(s.t_test_max_c) === null) return '';
-  return 'Blank = ' + azTempText(s.t_test_default_c, unit) + ' on this kiln. Highest allowed: ' + azLimitShown(s.t_test_max_c, unit) + ' ' + azUnitLabel(unit) + '.';
+  return 'Default on this kiln: ' + azTempText(s.t_test_default_c, unit) + '. Highest allowed: ' + azLimitShown(s.t_test_max_c, unit) + ' ' + azUnitLabel(unit) + '.';
+}
+/* WEBAT: the start form's cone drop-down. s.cones is the firmware's own table (cone_table.c, [label, degrees C] ascending, sent by GET /api/autotune); an option
+ * is a cone whose temperature is above 0 and at most t_test_max_c (what the start accepts). Each shows "Cone N (T unit)" in the user's unit; its value is the
+ * temperature in C to one decimal, which is what the start posts. The selected option is the hottest cone at or below t_test_default_c (the lowest one when
+ * none is). Returns [] when the table or the bounds are absent. */
+function azConeName(label) { var l = String(label); return l.replace(/HALF$/, ' 1/2'); }
+function azConeOptions(s, unit) {
+  if (!s || !Array.isArray(s.cones) || azNum(s.t_test_max_c) === null) return [];
+  var max = azNum(s.t_test_max_c), def = azNum(s.t_test_default_c);
+  var out = [];
+  s.cones.forEach(function (c) {
+    if (!Array.isArray(c) || c.length < 2 || azNum(c[1]) === null) return;
+    var t = azNum(c[1]);
+    if (!(t > 0) || t > max) return;
+    out.push({ value: t.toFixed(1), text: 'Cone ' + azConeName(c[0]) + ' (' + azTempText(t, unit) + ')', temp: t, selected: false });
+  });
+  if (!out.length) return out;
+  var pick = 0;
+  if (def !== null) { for (var i = 0; i < out.length; i++) if (out[i].temp <= def) pick = i; }
+  out[pick].selected = true;
+  return out;
 }
 function azNoteLine(p) {
   var n = p.flagNames.filter(function (x) { return AZ_FLAGGED.indexOf(x) < 0; });
@@ -4011,15 +4032,14 @@ function azStatusLine(p) {
   if (p.restored) t += ' This result is from before the restart' + (p.savedAtS > 0 ? ' (finished ' + new Date(p.savedAtS * 1000).toLocaleString() + ')' : '') + '.';
   return t;
 }
-/* Returns the POST body, or null when the entry is not a number above 0 and at most 1400 C once converted (0 means "default" to the server, so only a blank field asks for that). The value is sent to one decimal. */
-function azStartBody(inputText, unit) {
-  var v = String(inputText === undefined || inputText === null ? '' : inputText).trim();
+/* Returns the POST body for the chosen cone's value (degrees C, as the drop-down option carries it), or null when it is not a number above 0 and at most 1400 C (0 means
+ * "default" to the server, so only an empty value, before the cone list has loaded, asks for that). Storage and API stay in C whatever unit is shown. */
+function azStartBody(valueC) {
+  var v = String(valueC === undefined || valueC === null ? '' : valueC).trim();
   var body = 'scope=all';
   if (v === '') return body;
-  var n = Number(v);
-  if (!isFinite(n)) return null;
-  var c = unit === 'f' ? (n - 32) * 5 / 9 : n;
-  if (!(c > 0) || c > 1400 || !(Number(c.toFixed(1)) > 0)) return null;
+  var c = Number(v);
+  if (!isFinite(c) || !(c > 0) || c > 1400 || !(Number(c.toFixed(1)) > 0)) return null;
   return body + '&t_test_c=' + c.toFixed(1);
 }
 /* The start response's optional warning text (the stored-model warning, then the long-run warning, each a sentence), or ''. */
@@ -4171,9 +4191,9 @@ function azClearSingleZone() {
 window.addEventListener('kcunitchange', function () { if (azLastS) azRender(); });
 document.getElementById('azStartBtn').addEventListener('click', function () {
   var unit = window.kcUnit.get();
-  var body = azStartBody(document.getElementById('azTTest').value, unit);
+  var body = azStartBody(document.getElementById('azTTest').value);
   var st = document.getElementById('azStatus');
-  if (body === null) { st.textContent = 'Test temperature must be a number above ' + azTempText(0, unit) + ' and at most ' + azTempText(1400, unit) + '.'; return; }
+  if (body === null) { st.textContent = 'Choose a test level from the list.'; return; }
   var azBtn = document.getElementById('azStartBtn');
   azBtn.disabled = true; /* L3: no second start while the POST is in flight */
   fetch('/api/autotune/start', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: body })
@@ -4202,7 +4222,17 @@ document.getElementById('azAcceptBtn').addEventListener('click', function () {
 });
 
 var azHintS = null;
-function azHintRender() { var e = document.getElementById('azTTestHint'); if (e) e.textContent = azDefaultHint(azHintS, window.kcUnit.get()); }
+var azConePicked = null; /* the value the owner chose; kept across the polls and unit changes while that cone is still offered */
+function azConeRender() {
+  var sel = document.getElementById('azTTest'); if (!sel) return;
+  var opts = azConeOptions(azHintS, window.kcUnit.get());
+  if (!opts.length) return; /* keep what is shown until a table arrives */
+  var keep = azConePicked !== null && opts.some(function (o) { return o.value === azConePicked; }) ? azConePicked : null;
+  while (sel.options.length) sel.remove(0);
+  opts.forEach(function (o) { var op = document.createElement('option'); op.value = o.value; op.textContent = o.text; op.selected = keep === null ? o.selected : o.value === keep; sel.appendChild(op); });
+}
+document.getElementById('azTTest').addEventListener('change', function () { azConePicked = this.value; });
+function azHintRender() { var e = document.getElementById('azTTestHint'); if (e) e.textContent = azDefaultHint(azHintS, window.kcUnit.get()); azConeRender(); }
 window.addEventListener('kcunitchange', azHintRender);
 function pollAutotune() {
   fetch('/api/autotune').then(function (r) { return r.json(); }).then(function (s) {

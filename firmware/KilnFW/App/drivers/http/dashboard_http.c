@@ -888,6 +888,9 @@ esp_err_t dashboard_http_start(kiln_io_t *io_or_null, MAX31856BusClass *thermo_b
     static const httpd_uri_t status_uri = {
         .uri = "/api/status", .method = HTTP_GET, .handler = dashboard_status_get_handler,
     };
+    static const httpd_uri_t dashboard_public_uri = {
+        .uri = "/api/dashboard_public", .method = HTTP_GET, .handler = dashboard_public_get_handler,
+    };
     static const httpd_uri_t exec_status_uri = {
         .uri = "/api/profile_exec", .method = HTTP_GET, .handler = profile_exec_status_get_handler,
     };
@@ -955,6 +958,11 @@ esp_err_t dashboard_http_start(kiln_io_t *io_or_null, MAX31856BusClass *thermo_b
     esp_err_t err = kiln_http_register(server, &status_uri);
     if (err != ESP_OK) {
         ESP_LOGE(DASH_TAG, "httpd_register_uri_handler(/api/status) failed: %s", esp_err_to_name(err));
+        return err;
+    }
+    err = kiln_http_register(server, &dashboard_public_uri);
+    if (err != ESP_OK) {
+        ESP_LOGE(DASH_TAG, "httpd_register_uri_handler(/api/dashboard_public) failed: %s", esp_err_to_name(err));
         return err;
     }
     err = kiln_http_register(server, &exec_status_uri);

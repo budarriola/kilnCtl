@@ -76,6 +76,9 @@ extern struct dashboard_board_objects {
 /* ---- dashboard_status_http.c ---------------------------------------------- */
 esp_err_t dashboard_status_get_handler(httpd_req_t *req);
 
+/* ---- dashboard_public_http.c (WEBAT) -------------------------------------- */
+esp_err_t dashboard_public_get_handler(httpd_req_t *req);
+
 /* ---- dashboard_settings_http.c -------------------------------------------- */
 esp_err_t unit_pref_post_handler(httpd_req_t *req);
 esp_err_t safety_log_level_post_handler(httpd_req_t *req);

@@ -160,6 +160,11 @@ static const route_tier_entry_t kRouteTierTable[] = {
     ROUTE_TIER("/commissioning_shared.js", HTTP_GET, ROUTE_TIER_ADMIN),
     ROUTE_TIER("/api/status", HTTP_GET, ROUTE_TIER_OPEN),
     ROUTE_TIER("/api/profile_exec", HTTP_GET, ROUTE_TIER_OPEN),
+    /* WEBAT (owner 2026-12-24: monitoring info is shown logged out): the display-only subset of the zone, relay-name,
+     * aux and kiln-config data the dashboard draws, so the cards carry names, relay chips and currents for a viewer
+     * with no session. No limits, gains, calibration, credentials or network detail (dashboard_public_http.c lists the
+     * exact fields); the big admin bodies it stands in for (/api/zones, /api/aux_outputs, /api/kiln_configs) stay gated. */
+    ROUTE_TIER("/api/dashboard_public", HTTP_GET, ROUTE_TIER_OPEN),
     ROUTE_TIER("/api/readiness", HTTP_GET, ROUTE_TIER_OPEN),
     ROUTE_TIER("/api/history.csv", HTTP_GET, ROUTE_TIER_OPEN),
     ROUTE_TIER("/api/profile_plan", HTTP_GET, ROUTE_TIER_OPEN),

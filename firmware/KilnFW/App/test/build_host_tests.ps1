@@ -3446,6 +3446,7 @@ try {
     $cmdDa = "cl @`"$hostTestsRsp`" /std:c11 " +
             "/Fo:`"$daObjDir\\`" /Fe:`"$exeDa`" `"$(Join-Path $testDir 'test_dashboard_autotune_http_handlers.c')`" `"$(Join-Path $testDir 'test_dashboard_autotune_http_link_stubs.c')`" " +
             "`"$(Join-Path $testDir 'unit_pref_fake.c')`" " +
+            "`"$(Join-Path $driversDir 'control/cone_table.c')`" " +
             "`"$(Join-Path $driversDir 'safety/system_mode_gate.c')`" " +
             "`"$(Join-Path $hwAbsDir 'host/fake_kv.c')`" `"$(Join-Path $hwAbsDir 'host/fake_time.c')`" " +
             "`"$(Join-Path $hwAbsDir 'common/hal_status.c')`" `"$(Join-Path $hwAbsDir 'esp/common/hal_esp_common.c')`""
@@ -3469,11 +3470,25 @@ try {
             "/Fo:`"$dgObjDir\\`" /Fe:`"$exeDg`" `"$(Join-Path $testDir 'test_dashboard_autotune_http_get_handlers.c')`" `"$(Join-Path $testDir 'test_dashboard_autotune_http_get_link_stubs.c')`" " +
             "`"$(Join-Path $testDir 'unit_pref_fake.c')`" " +
             "`"$(Join-Path $driversDir 'http/dashboard_json.c')`" " +
+            "`"$(Join-Path $driversDir 'control/cone_table.c')`" " +
             "`"$(Join-Path $driversDir 'safety/system_mode_gate.c')`" " +
             "`"$(Join-Path $hwAbsDir 'host/fake_kv.c')`" `"$(Join-Path $hwAbsDir 'host/fake_time.c')`" " +
             "`"$(Join-Path $hwAbsDir 'common/hal_status.c')`" `"$(Join-Path $hwAbsDir 'esp/common/hal_esp_common.c')`""
 
     Invoke-HostTestExe -Name "dashboard_autotune_http_get_handlers" -ExePath $exeDg -BuildCmd $cmdDg
+
+    # ---- test_dashboard_public_http.c (WEBAT): GET /api/dashboard_public, the logged-out display subset ----
+    $exeDp = Join-Path $outDir "kilnctl_host_tests_dashboard_public_http.exe"
+    $dpObjDir = Join-Path $outDir "dpub"
+    New-Item -ItemType Directory -Force -Path $dpObjDir | Out-Null
+    $cmdDp = "cl @`"$hostTestsRsp`" /std:c11 " +
+            "/Fo:`"$dpObjDir\`" /Fe:`"$exeDp`" `"$(Join-Path $testDir 'test_dashboard_public_http.c')`" " +
+            "`"$(Join-Path $driversDir 'http/dashboard_json.c')`" " +
+            "`"$(Join-Path $testDir 'unit_pref_fake.c')`" " +
+            "`"$(Join-Path $hwAbsDir 'host/fake_kv.c')`" `"$(Join-Path $hwAbsDir 'host/fake_time.c')`" " +
+            "`"$(Join-Path $hwAbsDir 'common/hal_status.c')`" `"$(Join-Path $hwAbsDir 'esp/common/hal_esp_common.c')`""
+
+    Invoke-HostTestExe -Name "dashboard_public_http" -ExePath $exeDp -BuildCmd $cmdDp
 
     # ---- test_zone_aux_convert_http.c (c78b): move_zone_to_aux adapter + real core ----
     $exeZc = Join-Path $outDir "kilnctl_host_tests_zone_aux_convert_http.exe"

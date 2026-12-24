@@ -305,6 +305,15 @@ static void test_az_status(void)
     get(autotune_status_get_handler);
     TEST_CHECK(strstr(s_reply, "\"t_test_stated_c\":null") != NULL, "atpage: no stated value (NaN) reads null");
     TEST_CHECK(strstr(s_reply, "\"t_test_default_c\":910.0,\"t_test_max_c\":1280.0}") != NULL, "atpage: the start form's default and highest allowed value, last in the document");
+    TEST_CHECK(strstr(s_reply, "\"cones\":[[\"022\",586.1],[\"021\",600.0]") != NULL && strstr(s_reply, "[\"6\",1222.2]") != NULL && strstr(s_reply, "[\"14\",1365.0]],\"t_test_default_c\"") != NULL,
+               "WEBAT: the status carries the firmware's own cone table (label, C) for the start form's drop-down, before the default and maximum");
+    {
+        int n_cones = 0;
+        const char *c = strstr(s_reply, "\"cones\":[");
+        const char *end = strstr(s_reply, "],\"t_test_default_c\"");
+        for (; c != NULL && end != NULL && c < end; c++) if (*c == '[' && c[1] == '"') n_cones++;
+        TEST_CHECK(n_cones == CONE_TABLE_COUNT && CONE_TABLE_COUNT == 38, "WEBAT: every one of the 38 cones is listed");
+    }
     f_status.az_t_stated_c = 1220.0f;
     f_status.az_t_defaulted = true;
     get(autotune_status_get_handler);
