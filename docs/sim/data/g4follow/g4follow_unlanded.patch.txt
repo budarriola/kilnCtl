@@ -1,0 +1,774 @@
+diff --git a/firmware/KilnFW/App/drivers/control/profile_executor.c b/firmware/KilnFW/App/drivers/control/profile_executor.c
+index c049ea5fa..e07b02da2 100644
+--- a/firmware/KilnFW/App/drivers/control/profile_executor.c
++++ b/firmware/KilnFW/App/drivers/control/profile_executor.c
+@@ -2592,6 +2592,9 @@ void executor_task_entry(void *arg)
+             if (ridethru_guards_run(z, zones_config_zone_is_tc_less_onoff(zi)) && /* decision 71: a ride-through zone's guards need its dead TC */
+                 thermal_guard_tick(&z->guard_state, &guard_cfg_this_tick, &gin)) {
+                 nocur_note_trip(zi, &z->guard_state);
++                if (g4follow_try(zi, &z->guard_state)) {
++                    /* g4follow: the zone follows a peer, the guard latch is cleared, the firing carries on */
++                } else
+                 if (finish_short_drift_end(zi, &z->guard_state)) {
+                     run_faulted_this_tick = true; /* finshort: ends the loop and the tick like a trip does, but the run ends DONE (see the breadcrumb below) */
+                 } else if (escalate_guard_trip(zi, z->guard_state.reason, z->guard_state.detail)) {
+diff --git a/firmware/KilnFW/App/drivers/control/profile_executor_internal.h b/firmware/KilnFW/App/drivers/control/profile_executor_internal.h
+index 2de400a2a..036a7b3a7 100644
+--- a/firmware/KilnFW/App/drivers/control/profile_executor_internal.h
++++ b/firmware/KilnFW/App/drivers/control/profile_executor_internal.h
+@@ -802,6 +802,7 @@ typedef struct {
+      * least one other zone TC still works keeps firing open loop at a neighbour-scaled duty instead of faulting the whole run. */
+     bool     rt_active;       /* in ride-through: its own PID and guards are off, duty follows rt_follow */
+     bool     rt_latched;      /* flapped (> RT_MAX_FAULTS faults this firing): stays in ride-through to the end */
++    bool     rt_g4;           /* g4follow: the ride-through was entered by guard 4's hand-off (not a lost thermocouple); latched, cleared with the firing; shown as bit 3 (value 8) of the status ridethru */
+     bool     rt_by_fall;      /* tcdrop: entered on a reading that fell implausibly fast (tc_reading_hold.h); returns by the neighbour rule, not by the validity debounce */
+     bool     tc_held;         /* tcdrop: this tick's reading of the zone is a held (last trusted) value; set by the control tick, read by guards 7/3 and the autotune snapshot */
+     uint8_t  rt_faults;       /* ride-through entries this firing */
+@@ -1627,6 +1628,13 @@ bool escalate_guard_trip(uint8_t zi, thermal_guard_trip_t reason, const char *de
+ /* finshort: a guard 4 drift trip that is the slow-kiln case (docs/sim/CAPG4_STUDY.md) ends the firing as DONE (reason WZR_DRIFT_END, no trip, no fault) instead of FAULTED, at the same tick.
+  * Returns true when it ended the run; false = not that case, the caller escalates as before. Must be called with s_exec.lock held. */
+ bool finish_short_drift_end(uint8_t zi, thermal_guard_state_t *gs);
++/* g4follow (owner 2026-12-23, docs/sim/G4FOLLOW_STUDY.md): a guard 4 drift trip that is not a finished-short end only because the reading does not climb puts the zone into a latched
++ * ride-through on a peer (the existing rule) and clears its guard latch; the firing carries on. false = unchanged path. Must be called with s_exec.lock held. */
++bool g4follow_try(uint8_t zi, thermal_guard_state_t *gs);
++#ifndef ESP_PLATFORM
++extern int g4follow_hits, g4follow_zone, g4follow_calls; /* host harness only: count of hand-offs, the last zone, and of calls to g4follow_try (pins the call site in the guard-trip branch) */
++extern int g4follow_off; /* host harness only (RX_G4FOLLOW_OFF): 1 disables the hand-off so dev-equivalent rows can be produced */
++#endif
+ void guard9_assert_stale_tick_fault(void);
+ /* K7 review F5: per-owner tracking for the shared SAFETY_FAULT_SRC_APP link bit (profile_executor.c). */
+ extern volatile bool pe_app_owner_foreign;
+diff --git a/firmware/KilnFW/App/drivers/control/profile_executor_ridethru.c b/firmware/KilnFW/App/drivers/control/profile_executor_ridethru.c
+index 3c4783fc0..be10a0fde 100644
+--- a/firmware/KilnFW/App/drivers/control/profile_executor_ridethru.c
++++ b/firmware/KilnFW/App/drivers/control/profile_executor_ridethru.c
+@@ -51,6 +51,7 @@ void ridethru_zone_reset(zone_runtime_t *z)
+     z->rt_active = false;
+     ridethru_win_reset(&z->rt_win);
+     z->rt_latched = false;
++    z->rt_g4 = false;
+     z->rt_by_fall = false;
+     z->rt_faults = 0;
+     z->rt_follow = -1;
+@@ -137,7 +138,9 @@ bool ridethru_try_enter(uint8_t zi)
+     z->pid_sensor_outage = true; /* if the PID resumes without a re-seed, re-base its derivative */
+     /* Keep the last commanded duty as the starting point of the bumpless return. */
+     z->rt_last_duty = isfinite(z->duty) ? z->duty : 0.0f;
+-    if (j7_zone) {
++    if (z->rt_g4) {
++        /* g4follow: the caller logs its own line (the cause is not a lost thermocouple) */
++    } else if (j7_zone) {
+         ESP_LOGW(PE_TAG, "zone %u: the safety board's thermocouple is lost; the firing continues on the other thermocouples; fix the connector before the next firing", (unsigned)zi + 1u);
+     } else if (!heater) {
+         ESP_LOGW(PE_TAG, "zone %u thermocouple failed; reading marked invalid, firing continues (no heat effect)", (unsigned)zi + 1u);
+@@ -162,6 +165,12 @@ static bool rt_u_hold(uint8_t zi, float sp_c, float *out_u)
+     return *out_u > 0.0f; /* u_ff <= 0: no basis for a ratio, treated as no model (duty 0, never a 1:1 copy) */
+ }
+ 
++/* The model pair ride-through needs to turn a neighbour's duty into this zone's duty: u_ff hold of the zone at its setpoint sp and of neighbour nb at its own. */
++static bool rt_model_pair(uint8_t zi, int nb, float sp, float *uf, float *un)
++{
++    return rt_u_hold(zi, sp, uf) && rt_u_hold((uint8_t)nb, zone_commanded_setpoint_c(&s_exec.zones[nb], (uint8_t)nb), un);
++}
++
+ static void rt_log_follow(uint8_t zi, int nb, bool no_model)
+ {
+     if (nb >= 0 && !no_model) {
+@@ -194,7 +203,7 @@ void ridethru_pass1(bool *want_relay_on, uint32_t dt_ms)
+         if (nb >= 0 && (nb != z->rt_ratio_nb || !(isfinite(z->rt_ratio_sp_c) && z->rt_ratio_sp_c == sp))) {
+             /* the setpoint or the neighbour moved: recompute the ratio, once */
+             float uf = 0.0f, un = 0.0f;
+-            const bool have = rt_u_hold(zi, sp, &uf) && rt_u_hold((uint8_t)nb, zone_commanded_setpoint_c(&s_exec.zones[nb], (uint8_t)nb), &un);
++            const bool have = rt_model_pair(zi, nb, sp, &uf, &un);
+             if (have != !z->rt_no_model) changed = true;
+             z->rt_no_model = !have;
+             z->rt_ratio = have ? ridethru_ratio_clamp(uf, un) : 1.0f;
+@@ -513,3 +522,49 @@ bool ridethru_maxtemp_tick(uint8_t zi, float raw_c, bool sensor_ok)
+     /* MED-5: a reading at or above max on the same tick is recorded as MAX_TEMP (no time cap on ride-through, owner 2026-12-22). */
+     return ridethru_maxtemp_trip(zi, raw_c, sensor_ok) && escalate_guard_trip(zi, THERMAL_GUARD_TRIP_MAX_TEMP, RT_MAXTEMP_DETAIL);
+ }
++
++/* g4follow (owner 2026-12-23, variant 1 of docs/sim/G4FOLLOW_STUDY.md). A guard 4 drift trip that is not a finished-short end ONLY because the reading does not climb (every other
++ * finished-short condition holds: the zone at its rail the whole drift period, its own current proven live and recent, no valid peer far below, a weak-zone release earlier in the run,
++ * an ordinary firing with the abort-the-whole-firing policy) puts the zone into ride-through on a peer, found by the existing rule (ridethru_try_enter / ridethru_pick_neighbor), latched
++ * for the rest of the firing, and clears its guard latch; the firing carries on. No peer with a working reading: false, the fault stays. noinline and a small frame: the executor task
++ * stack has no headroom. */
++/* g4follow: true when ride-through can drive zone zi from a peer: a working neighbour exists (the one ridethru_pass1 would pick once zi is in ride-through) and the stored model gives
++ * the ratio for both zones (rt_model_pair, the lookup ridethru_pass1 uses). Without it ride-through gives duty 0 (rt_no_model), so the zone must fault as before instead. */
++RT_NOINLINE static bool g4follow_can_follow(uint8_t zi)
++{
++    const int nb = ridethru_pick_neighbor(zi, (uint8_t)(rt_working_mask() & ~(1u << zi)), MAX31856_CHANNEL_COUNT);
++    float uf = 0.0f, un = 0.0f;
++    return nb >= 0 && rt_model_pair(zi, nb, zone_commanded_setpoint_c(&s_exec.zones[zi], zi), &uf, &un);
++}
++
++#if defined(__GNUC__)
++__attribute__((noinline))
++#endif
++bool g4follow_try(uint8_t zi, thermal_guard_state_t *gs)
++{
++#ifndef ESP_PLATFORM
++    g4follow_calls++;
++    if (g4follow_off) return false;
++#endif
++    if (gs == NULL || gs->reason != THERMAL_GUARD_TRIP_DRIFT || gs->g4f_end_ok || !gs->g4f_follow_ok) return false; /* g4f_end_ok: a climbing zone still finishes short */
++    if (s_exec.wzr.rel_mask == 0u || s_exec.at_run || s_exec.state != PROFILE_EXEC_RUNNING || zi >= MAX31856_CHANNEL_COUNT) return false;
++    if (zones_config_get_continue_on_zone_trip()) return false; /* that policy does not end the firing on a zone trip: unchanged */
++    if (!g4follow_can_follow(zi)) return false; /* no stored model for the zone or its peer: ride-through would give it no heat, so the fault stays */
++    zone_runtime_t *z = &s_exec.zones[zi];
++    z->rt_g4 = true; /* before the entry, so it logs no thermocouple line */
++    if (!ridethru_try_enter(zi)) { /* needs another heating zone with a working reading; a J7 zone needs the protocol 20 Pico */
++        z->rt_g4 = false;
++        return false;
++    }
++    z->rt_latched = true; /* stays on the peer for the rest of the firing, never returns to its own reading */
++    ESP_LOGW(PE_TAG, "zone %u stopped climbing at its rail: guard 4 handed it to a peer, the firing continues; cause unknown (thermocouple reading low or stuck, or the zone lost power)", (unsigned)zi + 1u);
++#ifndef ESP_PLATFORM
++    g4follow_hits++;
++    g4follow_zone = (int)zi;
++#endif
++    thermal_guard_clear(gs);
++    return true;
++}
++#ifndef ESP_PLATFORM
++int g4follow_off = 0, g4follow_hits = 0, g4follow_zone = -1, g4follow_calls = 0;
++#endif
+diff --git a/firmware/KilnFW/App/drivers/control/profile_executor_state.h b/firmware/KilnFW/App/drivers/control/profile_executor_state.h
+index 80d940c3c..1b6536103 100644
+--- a/firmware/KilnFW/App/drivers/control/profile_executor_state.h
++++ b/firmware/KilnFW/App/drivers/control/profile_executor_state.h
+@@ -282,7 +282,8 @@ typedef struct {
+     bool     cool_slow;
+     /* Decision 71: thermocouple ride-through. 0 = off, 1 = riding through on a neighbour's duty (ridethru_follow = that zone), 2 = riding
+      * through with heat off (no model, or no neighbour this tick). Bit 2 (value 4) is OR-ed in when the zone's sensor is the safety
+-     * board's J7 (j7ride): 5 and 6 are the J7 forms of 1 and 2. */
++     * board's J7 (j7ride): 5 and 6 are the J7 forms of 1 and 2. Bit 3 (value 8) is OR-ed in when the ride-through was entered by guard 4's hand-off (g4follow: the zone stopped
++     * climbing at its rail; the cause is unknown, not a lost thermocouple): 9 and 10 are its forms of 1 and 2. */
+     uint8_t  ridethru;
+     int8_t   ridethru_follow;
+     /* WP6b: this zone's real commanded setpoint, zone_commanded_setpoint_c() = (shared target, or the approach-capped effective
+diff --git a/firmware/KilnFW/App/drivers/control/profile_executor_status.c b/firmware/KilnFW/App/drivers/control/profile_executor_status.c
+index 33407de3f..58e455b5d 100644
+--- a/firmware/KilnFW/App/drivers/control/profile_executor_status.c
++++ b/firmware/KilnFW/App/drivers/control/profile_executor_status.c
+@@ -789,7 +789,7 @@ void profile_executor_get_status(profile_exec_status_t *out)
+             zo->cool_slow = s_exec.state == PROFILE_EXEC_RUNNING && !z->faulted && !z->rt_active &&
+                             (z->guard_state.cool_exempt_now || z->cooling_limited) && z->cs_falling;
+             /* bit 2 (value 4) = the zone's sensor is the safety board's J7 (j7ride): the dashboard says so in plain words. */
+-            zo->ridethru = !z->rt_active ? 0u : (uint8_t)(((z->rt_follow >= 0 && !z->rt_no_model) ? 1u : 2u) | (ridethru_zone_uses_j7(zi) ? 4u : 0u));
++            zo->ridethru = !z->rt_active ? 0u : (uint8_t)(((z->rt_follow >= 0 && !z->rt_no_model) ? 1u : 2u) | (ridethru_zone_uses_j7(zi) ? 4u : 0u) | (z->rt_g4 ? 8u : 0u)); /* bit 3 (8): g4follow, entered by guard 4's hand-off, not a lost thermocouple */
+             zo->ridethru_follow = z->rt_follow;
+             zo->own_setpoint_c = zone_commanded_setpoint_c(z, zi);
+             zo->trim_applied_c = z->trim_applied_c;
+diff --git a/firmware/KilnFW/App/drivers/control/thermal_guard.c b/firmware/KilnFW/App/drivers/control/thermal_guard.c
+index f90f7fd81..3bf0b5fdf 100644
+--- a/firmware/KilnFW/App/drivers/control/thermal_guard.c
++++ b/firmware/KilnFW/App/drivers/control/thermal_guard.c
+@@ -1302,6 +1302,9 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t
+                                     /* finshort (MED-1): the reading still climbs (a weak kiln) and no valid peer is far below (not the odd one out); fail closed on a missing or NaN start reading */
+                                     state->g4f_start_valid && isfinite(state->g4f_start_c) && (in->measurement_c - state->g4f_start_c) >= fmaxf(THERMAL_GUARD_G4F_CLIMB_MIN_C, THERMAL_GUARD_G4F_CLIMB_RATE_C_PER_MIN * (drift_period_cfg / 60.0f)) &&
+                                     !g4f_peer_far_below(in); /* the current is recent: an element or contactor that died more than G4F_CUR_MAX_AGE_S before the trip is not excused */
++/* g4follow (docs/sim/G4FOLLOW_STUDY.md): the same conditions without the climb clause; the executor hands the zone to a peer when only the climb failed */
++                state->g4f_follow_ok = !cool_failed && !above && isfinite(in->measurement_c) && in->measurement_c < in->setpoint_c && state->g4f_rail_s >= drift_period_cfg &&
++                                       state->g4f_cur && state->g4f_nocur_s <= G4F_CUR_MAX_AGE_S && g4c_have && in->ct_live_run && !g4f_peer_far_below(in);
+                 if (cool_failed) {
+                     const float fell = -state->cool_rise_c;
+                     if (state->cool_tail) {
+diff --git a/firmware/KilnFW/App/drivers/control/thermal_guard.h b/firmware/KilnFW/App/drivers/control/thermal_guard.h
+index 0ed3844c7..7594b15b6 100644
+--- a/firmware/KilnFW/App/drivers/control/thermal_guard.h
++++ b/firmware/KilnFW/App/drivers/control/thermal_guard.h
+@@ -592,6 +592,7 @@ typedef struct {
+     float g4f_nocur_s; /* finshort: seconds since the last tick of that stretch that showed such current (0 on a tick that does) */
+     float g4f_start_c;      /* finshort: the reading on the first tick of the drift clock for this trip (captured where at_setpoint_elapsed_s is 0, reset with it) */
+     bool  g4f_start_valid;  /* finshort: g4f_start_c is a finite reading of this clock (overwritten on the first drift tick of each clock; cleared where a whole period is credited) */
++    bool  g4f_follow_ok;   /* g4follow (docs/sim/G4FOLLOW_STUDY.md): at the drift trip: g4f_end_ok's conditions without the climb clause (below band, at the rail the whole period, own current proven and recent, no valid peer far below) */
+     bool  g4f_end_ok; /* finshort: set at the moment of a below-band drift trip, never otherwise: the zone sat at its rail for the whole drift period, its sensor proven live this run and showed current, and the last tick with current is at most G4F_CUR_MAX_AGE_S old (reset with the state) */
+     /* Guard 4's arming backstop -- cumulative time spent NOT actively
+      * demanding heat (commanded_duty below progress_duty_min, the same
+diff --git a/firmware/KilnFW/App/drivers/http/dashboard_json.c b/firmware/KilnFW/App/drivers/http/dashboard_json.c
+index 38e5e851c..29f304d9f 100644
+--- a/firmware/KilnFW/App/drivers/http/dashboard_json.c
++++ b/firmware/KilnFW/App/drivers/http/dashboard_json.c
+@@ -281,7 +281,7 @@ size_t append_zone_status_json(char *json, size_t cap, size_t o, const profile_e
+             if (z->ridethru != 0) { /* decision 71: only while a zone rides through; ~24 B inside hw_json's 192 */
+                 size_t hl = strlen(hw_json);
+                 snprintf(hw_json + hl, sizeof(hw_json) - hl, ",\"rt\":%u,\"rtf\":%d%s", (unsigned)(z->ridethru & 3u), (int)z->ridethru_follow,
+-                         (z->ridethru & 4u) ? ",\"rtj7\":1" : ""); /* j7ride +9 B: inside hw_json's 192 */
++                         (z->ridethru & 8u) ? ",\"rtg4\":1" : ((z->ridethru & 4u) ? ",\"rtj7\":1" : "")); /* j7ride +9 B: inside hw_json's 192; g4follow: rtg4 takes the place of rtj7 (same size), the cause is the guard, not the connector */
+             }
+             n = snprintf(json + o, cap - o,
+                         "%s{\"zone\":%u,\"actual_c\":%.2f,\"actual_valid\":%s,\"tc_lag_corr_cc\":%d,\"cool_slow\":%s,\"relay_on\":%s,"
+diff --git a/firmware/KilnFW/App/drivers/http/main_page.html b/firmware/KilnFW/App/drivers/http/main_page.html
+index 9d23cbea2..eb5052ca8 100644
+--- a/firmware/KilnFW/App/drivers/http/main_page.html
++++ b/firmware/KilnFW/App/drivers/http/main_page.html
+@@ -2620,7 +2620,7 @@ function renderExec(st) {
+     if (z.faulted) {
+       html += '<div class="row fault kc-live-value">' + zoneName(z.zone) + ': ' + window.kcEscapeHtml(z.fault_reason) + '</div>';
+     }
+-    html += rideThroughNoteHtml(z);
++    html += rideThroughNoteHtml(z, st.state);
+   });
+   if (st.dwelling && st.state === 'running') {
+     html += '<div class="row"><span>Dwell remaining</span><span class="kc-live-value">' + (st.dwell_remaining_s >= 4294967295 ? '--' : fmtDuration(st.dwell_remaining_s)) + '</span></div>';
+@@ -4067,9 +4067,18 @@ function updateProfileFeasIcon() {
+ 
+ /* Decision 71: a zone whose thermocouple failed while another still works keeps firing on a neighbour's duty (rt 1) or with heat off (rt 2);
+    zoneName() output is already escaped. */
+-function rideThroughNoteHtml(z) {
+-  if (!z || !z.rt || z.faulted) return ''; /* a faulted zone shows its fault text, not a ride-through note */
++function rideThroughNoteHtml(z, runState) {
++  if (!z || !z.rt) return '';
+   var who = zoneName(z.zone); /* already escaped */
++  if (z.rtg4) { /* g4follow (owner 2026-12-23): guard 4's hand-off, not a lost thermocouple; no numbers. Shown also for a faulted zone: a later fault of the run marks every zone faulted, and the handed-off zone is the root cause. */
++    var ended = typeof runState === 'string' && runState !== 'running' && runState !== 'paused'; /* the note stays after the run ends: past tense then */
++    var follows = z.rt === 1 && z.rtf >= 0;
++    var tail = follows
++      ? (ended ? ' Its heat followed ' + zoneName(z.rtf) + ' for the rest of the firing.' : ' Its heat now follows ' + zoneName(z.rtf) + '.')
++      : (ended ? ' No other zone could be followed, so its heat was off.' : ' No other zone can be followed, so its heat is off.');
++    return '<div class="row fault kc-live-value">' + who + ' stopped climbing at full power and fell behind. The controller cannot tell why: its elements may be too weak or worn to reach the target, or its thermocouple may be reading low or stuck.' + tail + '</div>';
++  }
++  if (z.faulted) return ''; /* a faulted zone shows its fault text, not a ride-through note */
+   var txt = z.rtj7
+     ? "the safety board's thermocouple (J7) is lost; the firing continues on the other thermocouples; fix the connector before the next firing"
+     : (z.rt === 1 && z.rtf >= 0)
+diff --git a/firmware/KilnFW/App/drivers/persist/event_log.h b/firmware/KilnFW/App/drivers/persist/event_log.h
+index 681aa4880..464ff7794 100644
+--- a/firmware/KilnFW/App/drivers/persist/event_log.h
++++ b/firmware/KilnFW/App/drivers/persist/event_log.h
+@@ -102,6 +102,10 @@ typedef enum {
+     EVENT_CODE_FIRING_WITNESS_LEARN = 8,
+     EVENT_CODE_FIRING_WITNESS_TRIM = 9,
+ 
++    /* g4follow (owner 2026-12-23): guard 4's hand-off. WARN, `zone` = the zone that stopped climbing at its rail and now follows a peer, arg 0, note
++     * "g4 stall z2>z1" (telemetry_format_g4_follow_note: zone 2 now driven from zone 1; "g4 stall z2" while no followed zone is known). The cause is not known. */
++    EVENT_CODE_FIRING_G4_FOLLOW = 10,
++
+     EVENT_CODE_TUNE_STARTED = 16,
+     EVENT_CODE_TUNE_DONE = 17,
+     EVENT_CODE_TUNE_ABORTED = 18,
+diff --git a/firmware/KilnFW/App/drivers/persist/telemetry_format.c b/firmware/KilnFW/App/drivers/persist/telemetry_format.c
+index ee6dd5365..bbd9bac77 100644
+--- a/firmware/KilnFW/App/drivers/persist/telemetry_format.c
++++ b/firmware/KilnFW/App/drivers/persist/telemetry_format.c
+@@ -189,6 +189,17 @@ bool telemetry_firing_event_allowed(int firing_code, uint8_t profile_id)
+     return firing_code == EVENT_CODE_FIRING_FAULTED;
+ }
+ 
++size_t telemetry_format_g4_follow_note(char *out, size_t cap, int zone1, int follow1)
++{
++    if (out == NULL || cap == 0) return 0;
++    if (zone1 < 1 || zone1 > 99) zone1 = 0;
++    int n;
++    if (follow1 >= 1 && follow1 <= 99) n = snprintf(out, cap, "g4 stall z%d>z%d", zone1, follow1);
++    else n = snprintf(out, cap, "g4 stall z%d", zone1);
++    if (n < 0) { out[0] = '\0'; return 0; }
++    return ((size_t)n < cap) ? (size_t)n : cap - 1u;
++}
++
+ size_t telemetry_format_drift_end_note(char *out, size_t cap, const char *existing, int zone1)
+ {
+     if (out == NULL || cap == 0) return 0;
+diff --git a/firmware/KilnFW/App/drivers/persist/telemetry_format.h b/firmware/KilnFW/App/drivers/persist/telemetry_format.h
+index a4122192e..e69b1f922 100644
+--- a/firmware/KilnFW/App/drivers/persist/telemetry_format.h
++++ b/firmware/KilnFW/App/drivers/persist/telemetry_format.h
+@@ -107,6 +107,10 @@ int telemetry_ramp_lag_event_for_transition(bool prev_sustained, bool cur_sustai
+  * ended the firing). Returns the length written (always NUL-terminated; 0 when cap is 0). */
+ size_t telemetry_format_drift_end_note(char *out, size_t cap, const char *existing, int zone1);
+ 
++/* g4follow: the event note of guard 4's hand-off, "g4 stall z<zone1>>z<follow1>" (1-based zones; follow1 <= 0 = not known yet: "g4 stall z<zone1>"). Returns the length written
++ * (always NUL-terminated; 0 when cap is 0). A zone outside 1..99 is written as 0. */
++size_t telemetry_format_g4_follow_note(char *out, size_t cap, int zone1, int follow1);
++
+ #ifdef __cplusplus
+ }
+ #endif
+diff --git a/firmware/KilnFW/App/drivers/persist/telemetry_log.c b/firmware/KilnFW/App/drivers/persist/telemetry_log.c
+index 1a6c25b7e..2cba179d0 100644
+--- a/firmware/KilnFW/App/drivers/persist/telemetry_log.c
++++ b/firmware/KilnFW/App/drivers/persist/telemetry_log.c
+@@ -149,6 +149,7 @@ static void telemetry_log_task(void *arg)
+     float lag_prev_held_s[MAX31856_CHANNEL_COUNT] = {0};
+     float lag_prev_commanded[MAX31856_CHANNEL_COUNT] = {0};
+     float lag_prev_achieved[MAX31856_CHANNEL_COUNT] = {0};
++    bool g4f_prev[MAX31856_CHANNEL_COUNT] = {false}; /* g4follow: the hand-off bit seen at the last poll */
+ 
+     for (;;) {
+         vTaskDelay(pdMS_TO_TICKS(TELEMETRY_LOG_TICK_MS));
+@@ -197,6 +198,16 @@ static void telemetry_log_task(void *arg)
+         } else {
+             firing_next_s = 0; /* re-arm so the NEXT run logs its first tick immediately */
+         }
++        for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) { /* g4follow: logged BEFORE the DONE / FAULTED event of the same poll (a hand-off then a later end in one poll reads in that order). One WARN when a zone enters guard 4's hand-off (status ridethru bit 3); the bit stays to the end of the run and goes with the next start */
++            const bool g4 = fst->zones[zi].active && (fst->zones[zi].ridethru & 8u) != 0u;
++            if (g4 && !g4f_prev[zi]) {
++                char g4note[EVENT_LOG_NOTE_LEN];
++                (void)telemetry_format_g4_follow_note(g4note, sizeof(g4note), (int)zi + 1, fst->zones[zi].ridethru_follow >= 0 ? (int)fst->zones[zi].ridethru_follow + 1 : 0);
++                event_log_emit(LOG_STORE_KIND_FIRING, EVENT_LOG_SEV_WARN, EVENT_LOG_SRC_FIRING, EVENT_CODE_FIRING_G4_FOLLOW, zi, 0, g4note);
++            }
++            g4f_prev[zi] = g4;
++        }
++
+         int firing_code = firing_event_code_for_transition(firing_prev_state, fst->state);
+         if (firing_code >= 0 && telemetry_firing_event_allowed(firing_code, fst->profile_id)) {
+             event_log_severity_t sev = (firing_code == EVENT_CODE_FIRING_FAULTED) ? EVENT_LOG_SEV_ERROR
+diff --git a/firmware/KilnFW/App/test/sim_realexec.c b/firmware/KilnFW/App/test/sim_realexec.c
+index b480feed6..4411cbacc 100644
+--- a/firmware/KilnFW/App/test/sim_realexec.c
++++ b/firmware/KilnFW/App/test/sim_realexec.c
+@@ -719,6 +719,7 @@ static bool rx_fire(const rx_row_t *row, rx_fault_t fault, int fault_zone, float
+                 tr_on[0] = tr_on[1] = tr_on[2] = tr_ct[0] = tr_ct[1] = tr_ct[2] = 0.0, tr_n = 0.0;
+             }
+         }
++        { static int hits_seen = 0; if (g4follow_hits != hits_seen) { hits_seen = g4follow_hits; printf("G4FOLLOW_ENTER at %.0f s zone %d (true S bot/mid/top %.0f %.0f %.0f C, reading z %.0f C)\n", t, g4follow_zone, (double)s_ps.zone[0].sensor_node_c, (double)s_ps.zone[1].sensor_node_c, (double)s_ps.zone[2].sensor_node_c, (double)s_exec.zones[g4follow_zone].actual_c); } }
+         if (rt_at_s >= 0.0 && !rt_forced && t >= rt_at_s && rt_zone >= 0 && rt_zone < nz) {
+             rt_forced = true;
+             const bool ok = ridethru_try_enter((uint8_t)rt_zone);
+@@ -936,7 +937,7 @@ static double rx_sc_first_trip_s(bool run_fault, int guard)
+ typedef struct { const char *id; bool dead; float ramp_ceiling; double hours; double cone[3]; int guard; double trip_s; } rx_sc_row_t;
+ static int rx_selfcheck(void)
+ {
+-    if (getenv("RX_NOCT") || getenv("RX_FAULT_T") || getenv("RX_NOPICO") || getenv("RX_NODRDY") || getenv("RX_MAX_RAMP") || getenv("RX_NORAMP") || getenv("RX_NOMODEL") || getenv("RX_NOLOSS") || getenv("RX_WEAK_FRAC") || getenv("RX_TRACE2") || getenv("RX_NOISE_C") || getenv("RX_SUPPLY_AMP") || getenv("RX_RT_AT") || getenv("RX_STEP_C") || getenv("RX_STEP_DUR") || getenv("RX_STEP_FALL_S") || getenv("RX_STEP_REC_S") || getenv("RX_TRACE") || getenv("RX_STRETCH_PCT") || getenv("C10W_BO") || getenv("C10W_CAP") || getenv("C10W_EBIAS") || getenv("C10W_TOPHOLD_MIN") || getenv("CAPG4_MODE") || getenv("RX_G4DBG") || getenv("RX_G4PEAK") || getenv("RX_CTOT_X") || getenv("RX_SEED") || getenv("RX_START_C") || getenv("RX_NOISE")) { printf("  FAIL the self-check needs the CT feed, the Pico, the DRDY provider and the default ramp gate\n"); return 1; }
++    if (getenv("RX_NOCT") || getenv("RX_FAULT_T") || getenv("RX_NOPICO") || getenv("RX_NODRDY") || getenv("RX_MAX_RAMP") || getenv("RX_NORAMP") || getenv("RX_NOMODEL") || getenv("RX_NOLOSS") || getenv("RX_WEAK_FRAC") || getenv("RX_TRACE2") || getenv("RX_NOISE_C") || getenv("RX_SUPPLY_AMP") || getenv("RX_RT_AT") || getenv("RX_STEP_C") || getenv("RX_STEP_DUR") || getenv("RX_STEP_FALL_S") || getenv("RX_STEP_REC_S") || getenv("RX_TRACE") || getenv("RX_STRETCH_PCT") || getenv("C10W_BO") || getenv("C10W_CAP") || getenv("C10W_EBIAS") || getenv("C10W_TOPHOLD_MIN") || getenv("CAPG4_MODE") || getenv("RX_G4DBG") || getenv("RX_G4FOLLOW_OFF") || getenv("RX_STUBMODEL") || getenv("RX_G4PEAK") || getenv("RX_CTOT_X") || getenv("RX_SEED") || getenv("RX_START_C") || getenv("RX_NOISE")) { printf("  FAIL the self-check needs the CT feed, the Pico, the DRDY provider and the default ramp gate\n"); return 1; }
+     _putenv("RX_QUIET=1");
+     /* ramp_ceiling: the zone max ramp for the row (the BRTF6 plans carry 316 C/h, over the owner kiln's 300) */
+     static const rx_sc_row_t rows[] = {
+@@ -977,6 +978,24 @@ static int rx_selfcheck(void)
+             rx_sc_check("first run-fault time (s)", t, rows[k].trip_s, 20.0);
+         }
+     }
++    /* g4follow: pins the production call site (g4follow_try in the guard-trip branch of the executor tick) and the model requirement end to end. brtf6slow, zone 0 reading sliding down 0.3 C/min from
++     * 1000 C: guard 4 trips at the rail. The built-in rows carry no stored model, so ride-through could give the zone no heat: g4follow_try is called (a call site that is removed or short-circuited
++     * leaves the counter at 0), refuses, and the run ends in the guard 4 fault at the second dev ends it (33861 s). The hand-off itself is pinned by test_g4follow_try (unit) with models. */
++    {
++        rx_row_t row;
++        rx_out_t o;
++        s_ntrip = 0, s_refused = false, s_maxramp = 400.0f;
++        s_variant = (sim_owner_real_t)0;
++        g4follow_hits = 0, g4follow_zone = -1, g4follow_calls = 0;
++        const bool started = rx_make_phase1("brtf6slow", &row) && rx_fire(&row, RXF_SLIDE, 0, 1000.0f, &o);
++        const double t4 = rx_sc_first_trip_s(true, 4);
++        printf("selfcheck g4follow: end %.0f s finished %d faulted %d calls %d hand-offs %d\n", o.t_end_s, (int)o.finished, (int)o.faulted, g4follow_calls, g4follow_hits);
++        rx_sc_true("g4follow: the slide row started", started);
++        rx_sc_true("g4follow: the guard 4 drift trip reaches g4follow_try through the executor tick (call site pinned)", started && g4follow_calls == 1);
++        rx_sc_true("g4follow: no stored model, no hand-off", started && g4follow_hits == 0);
++        rx_sc_true("g4follow: the run ends in the guard 4 fault dev gives", started && o.faulted && !o.finished && t4 > 0.0);
++        rx_sc_check("g4follow: fault second (dev's)", t4, 33861.0, 20.0);
++    }
+     /* the start gate: BRTF6 plans a 316 C/h ramp; a kiln whose wizard max ramp is 300 refuses it, with this text */
+     {
+         rx_row_t row;
+@@ -1043,6 +1062,14 @@ int main(void)
+         printf("PLANF xc %d planf %.9f (file said %.9f)\n", row.xc, h.f[row.xc >= 0 ? row.xc : row.cone], row.planf);
+         return 0;
+     }
++    if (getenv("RX_G4FOLLOW_OFF")) { /* study switch, default off (the hand-off is production behaviour): 1 disables guard 4's hand-off to a peer so dev-equivalent rows can still be produced */
++        g4follow_off = atoi(getenv("RX_G4FOLLOW_OFF"));
++        printf("G4FOLLOW_OFF: %d (guard 4 hand-off %s)\n", g4follow_off, g4follow_off ? "disabled" : "on");
++    }
++    if (getenv("RX_STUBMODEL")) { /* g4follow rework study switch (default off): give the three zones a stored model (k_dc = this value, tau 600 s, dead time 30 s) so ride-through can follow a peer on the built-in rows, which carry none; the feed-forward then also uses it, so compare only with RX_G4FOLLOW_OFF=1 rows made with the same value */
++        for (int mz = 0; mz < NZ; mz++) g_stub_model_k_dc[mz] = (float)atof(getenv("RX_STUBMODEL")), g_stub_model_tau_s[mz] = 600.0f, g_stub_model_dead_s[mz] = 30.0f;
++        printf("RX_STUBMODEL: k_dc %.0f on all zones\n", atof(getenv("RX_STUBMODEL")));
++    }
+     if (getenv("CAPG4_MODE")) { /* capg4 prototypes (default off; need CAPG4_PROTO, the scratch-build patch docs/sim/data/capg4_proto.patch.txt applied on top of c10weak_proto.patch.txt) */
+ #ifndef CAPG4_PROTO
+         printf("CAPG4_MODE needs a prototype build (docs/sim/data/capg4_proto.patch.txt applied to the executor sources); refused\n");
+diff --git a/firmware/KilnFW/App/test/test_dashboard_json.c b/firmware/KilnFW/App/test/test_dashboard_json.c
+index 2cbcd082e..1ef23f196 100644
+--- a/firmware/KilnFW/App/test/test_dashboard_json.c
++++ b/firmware/KilnFW/App/test/test_dashboard_json.c
+@@ -283,6 +283,23 @@ static void test_exec_status_json_is_complete_and_well_formed_at_3_zones(void)
+         o2 = append_zone_status_json(j2, sizeof(j2), (size_t)n2, &st2, false);
+         j2[o2 < sizeof(j2) ? o2 : sizeof(j2) - 1] = 0;
+         TEST_CHECK(strstr(j2, "rtc") == NULL, "a stray bit 8 never emits rtc");
++        for (uint8_t zi = 0; zi < 3; zi++) st2.zones[zi].ridethru = 9u; /* g4follow: mode 1 + the cause bit */
++        o2 = append_zone_status_json(j2, sizeof(j2), (size_t)n2, &st2, false);
++        j2[o2 < sizeof(j2) ? o2 : sizeof(j2) - 1] = 0;
++        TEST_CHECK(strstr(j2, "\"rt\":1") != NULL && strstr(j2, "\"rtg4\":1") != NULL && strstr(j2, "rtj7") == NULL, "g4follow: the hand-off zone carries rtg4 and no rtj7");
++        for (uint8_t zi = 0; zi < 3; zi++) st2.zones[zi].ridethru = 14u; /* J7 form and the cause: the cause wins, one flag */
++        o2 = append_zone_status_json(j2, sizeof(j2), (size_t)n2, &st2, false);
++        j2[o2 < sizeof(j2) ? o2 : sizeof(j2) - 1] = 0;
++        TEST_CHECK(strstr(j2, "\"rtg4\":1") != NULL && strstr(j2, "rtj7") == NULL, "g4follow: a J7 zone handed off by guard 4 says the guard cause, not the connector");
++        for (uint8_t zi = 0; zi < 3; zi++) st2.zones[zi].ridethru = 1u;
++        o2 = append_zone_status_json(j2, sizeof(j2), (size_t)n2, &st2, false);
++        j2[o2 < sizeof(j2) ? o2 : sizeof(j2) - 1] = 0;
++        TEST_CHECK(strstr(j2, "rtg4") == NULL, "g4follow: an ordinary lost-thermocouple ride-through never carries rtg4");
++        /* worst case: the cause flag takes the J7 flag's place, same size, so the 192-byte hw_json bound is unchanged */
++        for (uint8_t zi = 0; zi < 3; zi++) { st2.zones[zi].ridethru = 10u; st2.zones[zi].ridethru_follow = -128; }
++        o2 = append_zone_status_json(j2, sizeof(j2), (size_t)n2, &st2, false);
++        j2[o2 < sizeof(j2) ? o2 : sizeof(j2) - 1] = 0;
++        TEST_CHECK(strstr(j2, "\"rt\":2,\"rtf\":-128,\"rtg4\":1") != NULL, "g4follow: rtg4 at the widest follow value");
+     }
+     TEST_CHECK(strstr(json, "\"ff_hold_used_matrix\"") != NULL, "must contain ff_hold_used_matrix");
+     TEST_CHECK(strstr(json, "\"ff_hold_infeasible\"") != NULL, "must contain ff_hold_infeasible");
+diff --git a/firmware/KilnFW/App/test/test_event_log.c b/firmware/KilnFW/App/test/test_event_log.c
+index 2f08d45aa..50ee00fae 100644
+--- a/firmware/KilnFW/App/test/test_event_log.c
++++ b/firmware/KilnFW/App/test/test_event_log.c
+@@ -154,6 +154,7 @@ static void test_witness_codes(void)
+     TEST_SECTION("event_log: witness codes 7, 8, 9 round-trip with their args and 15-character notes");
+     TEST_CHECK(EVENT_CODE_FIRING_WITNESS == 7 && EVENT_CODE_FIRING_WITNESS_LEARN == 8 && EVENT_CODE_FIRING_WITNESS_TRIM == 9,
+                "the code numbers are the documented 7, 8, 9");
++    TEST_CHECK(EVENT_CODE_FIRING_G4_FOLLOW == 10, "g4follow: the hand-off event code is the documented 10 (the Python decoder names it G4_FOLLOW)");
+     const struct { int code; int32_t arg; const char *note; } c[3] = {
+         {EVENT_CODE_FIRING_WITNESS, (int32_t)((95u << 16) | 80u), "05H 320 -14.3r"},
+         {EVENT_CODE_FIRING_WITNESS_LEARN, -35, "z2 +9.0 big"},
+diff --git a/firmware/KilnFW/App/test/test_profile_executor_prestart.c b/firmware/KilnFW/App/test/test_profile_executor_prestart.c
+index 694d8ce5b..774a4caac 100644
+--- a/firmware/KilnFW/App/test/test_profile_executor_prestart.c
++++ b/firmware/KilnFW/App/test/test_profile_executor_prestart.c
+@@ -2486,6 +2486,123 @@ static void test_finish_short_drift_end(void)
+     finshort_setup(&gs);
+ }
+ 
++/* g4follow (owner 2026-12-23, variant 1): g4follow_try() hands a zone that stopped climbing at its rail to a peer. Three zones, all working, a weak-zone release earlier in the run. */
++static void rt_setup_three_zones(void); /* defined with the decision 71 tests below */
++static void g4follow_setup(thermal_guard_state_t *gs)
++{
++    rt_setup_three_zones();
++    reset_relay_authority_latch_stub();
++    g_continue_on_zone_trip = false;
++    g_stub_thermo_mask[0] = g_stub_thermo_mask[1] = g_stub_thermo_mask[2] = 0;
++    s_exec.zones[1].actual_valid = true;
++    s_exec.zones[1].actual_c = 590.0f;
++    s_exec.claimed_relay_mask = 0x07;
++    s_exec.wzr.rel_mask = 0x02u;
++    s_exec.at_run = false;
++    memset(gs, 0, sizeof(*gs));
++    gs->is_tripped = true;
++    gs->reason = THERMAL_GUARD_TRIP_DRIFT;
++    gs->g4f_end_ok = false;  /* only the climb failed */
++    gs->g4f_follow_ok = true;
++    snprintf(gs->detail, sizeof(gs->detail), "drifted");
++}
++
++#define G4F_REFUSED(msg) TEST_CHECK(!g4follow_try(1, &gs) && s_exec.state == PROFILE_EXEC_RUNNING && gs.is_tripped && !s_exec.zones[1].rt_active && !s_exec.zones[1].rt_g4 && !s_exec.zones[1].rt_latched, msg)
++
++static void test_g4follow_try(void)
++{
++    TEST_SECTION("g4follow_try() -- a guard 4 drift trip that fails finished short only for the climb hands the zone to a peer; every other case is today's outcome");
++    thermal_guard_state_t gs;
++    bool want[MAX31856_CHANNEL_COUNT] = {0};
++    g4follow_setup(&gs);
++    TEST_CHECK(g4follow_try(1, &gs), "the hand-off happens");
++    TEST_CHECK(s_exec.zones[1].rt_active && s_exec.zones[1].rt_latched && s_exec.zones[1].rt_g4 && !s_exec.zones[1].faulted, "the zone is in ride-through, latched, marked as the guard 4 cause, not faulted");
++    TEST_CHECK(s_exec.state == PROFILE_EXEC_RUNNING && s_exec.global_fault_source == 0 && g_stub_link_fault_sources == 0 && !s_exec.finish_short_run, "the firing carries on: no fault, no link fault source, not finished short");
++    TEST_CHECK(!gs.is_tripped && gs.reason == THERMAL_GUARD_TRIP_NONE, "the guard latch and state are cleared");
++    ridethru_pass1(want, 1000u);
++    TEST_CHECK(s_exec.zones[1].rt_follow == 0 && s_exec.zones[1].duty > 0.0f, "the peer is chosen by the existing rule (nearest working, lower index on a tie) and heat continues on its duty times the model ratio");
++    {
++        profile_exec_status_t stt;
++        memset(&stt, 0, sizeof(stt));
++        s_exec.lock = xSemaphoreCreateMutex();
++        profile_executor_get_status(&stt);
++        TEST_CHECK((stt.zones[1].ridethru & 8u) != 0u && (stt.zones[1].ridethru & 3u) == 1u && stt.zones[1].ridethru_follow == 0, "the status carries the cause bit (8) in the existing field, with the followed zone");
++        TEST_CHECK((stt.zones[0].ridethru & 8u) == 0u && (stt.zones[2].ridethru & 8u) == 0u, "no other zone carries it");
++        exec_enter_terminal_state(PROFILE_EXEC_DONE);
++        memset(&stt, 0, sizeof(stt));
++        profile_executor_get_status(&stt);
++        TEST_CHECK((stt.zones[1].ridethru & 8u) != 0u, "after the firing ends the status still says it happened (until the next start)");
++        s_exec.state = PROFILE_EXEC_RUNNING;
++    }
++    { /* latched: valid readings for a long time never return the zone to its own reading */
++        bool ok[MAX31856_CHANNEL_COUNT] = {true, true, true};
++        for (int i = 0; i < 400; i++) ridethru_recovery_tick(ok, 1.0f);
++        TEST_CHECK(s_exec.zones[1].rt_active && s_exec.zones[1].rt_latched, "latched: 400 s of valid readings do not return the zone to its own reading");
++    }
++    /* each eligibility condition negated: today's outcome (the caller then finishes short or faults) */
++    g4follow_setup(&gs); gs.g4f_end_ok = true;
++    G4F_REFUSED("the climb condition holds (finished short applies): no hand-off");
++    g4follow_setup(&gs); gs.g4f_follow_ok = false;
++    G4F_REFUSED("the guard's rail / current / peer conditions failed (follow_ok false): no hand-off");
++    g4follow_setup(&gs); gs.reason = THERMAL_GUARD_TRIP_HEATING_FAILED;
++    G4F_REFUSED("another guard: no hand-off");
++    g4follow_setup(&gs); s_exec.wzr.rel_mask = 0;
++    G4F_REFUSED("no weak-zone release this run: no hand-off");
++    g4follow_setup(&gs); s_exec.at_run = true;
++    G4F_REFUSED("an autotune run: no hand-off");
++    g4follow_setup(&gs); s_exec.state = PROFILE_EXEC_PAUSED;
++    TEST_CHECK(!g4follow_try(1, &gs) && !s_exec.zones[1].rt_active && gs.is_tripped, "a run that is not RUNNING: no hand-off");
++    g4follow_setup(&gs); g_continue_on_zone_trip = true;
++    G4F_REFUSED("the continue-on-zone-trip policy: no hand-off");
++    g_continue_on_zone_trip = false;
++    g4follow_setup(&gs);
++    TEST_CHECK(!g4follow_try(1, NULL) && !s_exec.zones[1].rt_active, "a missing guard state fails closed");
++    g4follow_setup(&gs); s_exec.zones[0].actual_valid = false; s_exec.zones[2].actual_valid = false;
++    G4F_REFUSED("no peer has a working reading: today's fault");
++    g4follow_setup(&gs); g_stub_thermo_mask[1] = 1u << THERMO_J7_CHANNEL; s_exec.safety = NULL;
++    G4F_REFUSED("a J7 zone without the protocol 20 Pico: today's fault");
++    /* no model, no hand-off: ride-through would give the zone duty 0 (rt_no_model) while the page says it is driven, so the trip must stay the fault */
++    g4follow_setup(&gs); g_stub_model_k_dc[1] = 0.0f; g_stub_model_tau_s[1] = 0.0f;
++    G4F_REFUSED("no stored model for the zone itself: no hand-off");
++    TEST_CHECK(escalate_guard_trip(1, THERMAL_GUARD_TRIP_DRIFT, "drifted") && s_exec.state == PROFILE_EXEC_FAULTED, "and the old fault follows (the whole run, as before)");
++    g4follow_setup(&gs); g_stub_model_dead_s[0] = 0.0f; /* zone 0 is the peer the rule picks for zone 1 (lower index on a tie) */
++    G4F_REFUSED("no valid model on the peer it would follow: no hand-off");
++    TEST_CHECK(escalate_guard_trip(1, THERMAL_GUARD_TRIP_DRIFT, "drifted") && s_exec.state == PROFILE_EXEC_FAULTED, "and the old fault follows for a peer without a model too");
++    g4follow_setup(&gs); g_stub_model_k_dc[2] = 0.0f; g_stub_model_tau_s[2] = 0.0f; /* zone 2 is not the peer (zone 0 is nearer): its model is irrelevant */
++    TEST_CHECK(g4follow_try(1, &gs) && s_exec.zones[1].rt_g4, "a model missing only on a zone that would not be followed does not stop the hand-off");
++    g4follow_setup(&gs);
++    g_stub_thermo_mask[1] = 0;
++    /* the same trip with end_ok set ends short through finish_short_drift_end and is not handed off */
++    g4follow_setup(&gs); gs.g4f_end_ok = true;
++    TEST_CHECK(finish_short_drift_end(1, &gs) && s_exec.state == PROFILE_EXEC_DONE && !s_exec.zones[1].rt_active, "a climbing zone still finishes short");
++
++    /* item 5: interaction with the existing ride-through */
++    g4follow_setup(&gs);
++    TEST_CHECK(!escalate_guard_trip(0, THERMAL_GUARD_TRIP_SENSOR_INVALID, "x") && s_exec.zones[0].rt_active && !s_exec.zones[0].rt_g4, "setup: zone 0 already rides through on a lost thermocouple (no cause bit)");
++    gs.is_tripped = true; gs.reason = THERMAL_GUARD_TRIP_DRIFT;
++    TEST_CHECK(g4follow_try(1, &gs) && s_exec.zones[1].rt_g4, "a zone already in ride-through for a lost thermocouple does not block the hand-off of another zone while a third works");
++    ridethru_pass1(want, 1000u);
++    TEST_CHECK(s_exec.zones[1].rt_follow == 2 && s_exec.zones[0].rt_follow == 2, "both follow zone 2, the only working zone (a ride-through zone is not a peer)");
++    gs.is_tripped = true; gs.reason = THERMAL_GUARD_TRIP_DRIFT; gs.g4f_follow_ok = true; gs.g4f_end_ok = false;
++    TEST_CHECK(!g4follow_try(2, &gs) && !s_exec.zones[2].rt_active && gs.is_tripped, "only one working thermocouple left: no hand-off, the trip is escalated as today");
++    TEST_CHECK(escalate_guard_trip(2, THERMAL_GUARD_TRIP_DRIFT, "drifted") && s_exec.state == PROFILE_EXEC_FAULTED, "and that escalation faults the run as before");
++    /* two zones handed off in one firing, then the followed zone trips */
++    g4follow_setup(&gs);
++    TEST_CHECK(g4follow_try(1, &gs), "first hand-off (zone 1)");
++    ridethru_pass1(want, 1000u);
++    TEST_CHECK(s_exec.zones[1].rt_follow == 0, "zone 1 follows zone 0");
++    gs.is_tripped = true; gs.reason = THERMAL_GUARD_TRIP_DRIFT; gs.g4f_follow_ok = true; gs.g4f_end_ok = false;
++    TEST_CHECK(g4follow_try(0, &gs) && s_exec.zones[0].rt_g4, "the followed zone (zone 0) trips later: it is handed off too, to the one working zone");
++    ridethru_pass1(want, 1000u);
++    TEST_CHECK(s_exec.zones[0].rt_follow == 2 && s_exec.zones[1].rt_follow == 2, "both follow zone 2 now: the followed zone is no longer a working peer, the first zone re-targets");
++    gs.is_tripped = true; gs.reason = THERMAL_GUARD_TRIP_DRIFT; gs.g4f_follow_ok = true; gs.g4f_end_ok = false;
++    TEST_CHECK(!g4follow_try(2, &gs) && s_exec.state == PROFILE_EXEC_RUNNING && gs.is_tripped, "the last working zone trips: no hand-off, the caller escalates it (fault)");
++    TEST_CHECK(escalate_guard_trip(2, THERMAL_GUARD_TRIP_DRIFT, "drifted") && s_exec.state == PROFILE_EXEC_FAULTED, "and the run faults as today");
++    /* ridethru_zone_reset (the next start) clears the cause */
++    ridethru_zone_reset(&s_exec.zones[1]);
++    TEST_CHECK(!s_exec.zones[1].rt_g4 && !s_exec.zones[1].rt_active && !s_exec.zones[1].rt_latched, "the next start clears the cause, the latch and the ride-through");
++}
++
+ static void test_escalate_guard_trip_all_zones_faulted_releases_relay_claim(void)
+ {
+     TEST_SECTION("escalate_guard_trip() per-zone trip, continue-on-trip policy -- "
+@@ -22517,6 +22634,7 @@ void run_test_profile_executor_prestart(void)
+     test_escalate_guard_trip_global_releases_relay_claim();
+     test_escalate_guard_trip_abort_policy_releases_relay_claim();
+     test_finish_short_drift_end();
++    test_g4follow_try();
+     test_escalate_guard_trip_all_zones_faulted_releases_relay_claim();
+     test_escalate_guard_trip_on_off_zone_excluded_from_all_faulted();
+     test_escalate_guard_trip_monitor_only_zone_excluded_from_all_faulted();
+diff --git a/firmware/KilnFW/App/test/test_tc_suspect_ui.js b/firmware/KilnFW/App/test/test_tc_suspect_ui.js
+index a56d780b7..5f52f490b 100644
+--- a/firmware/KilnFW/App/test/test_tc_suspect_ui.js
++++ b/firmware/KilnFW/App/test/test_tc_suspect_ui.js
+@@ -95,6 +95,29 @@ vm.runInContext([fn(ZONES, 'tcSuspectBannerHtml'), fn(ZONES, 'tcSuspectChecked')
+   assert(ctx.rideThroughNoteHtml({ zone: 2, rt: 1, rtf: 1, rtj7: 1 }).indexOf("the safety board's thermocouple (J7) is lost") !== -1, 'j7ride: a J7 zone ride-through note says so in plain words');
+   assert(ctx.rideThroughNoteHtml({ zone: 2, rt: 1, rtf: 1, rtj7: 1 }).indexOf('fix the connector before the next firing') !== -1, 'j7ride: the J7 note tells the operator what to do');
+   assert(ctx.rideThroughNoteHtml({ zone: 2, rt: 1, rtf: 1 }).indexOf('J7') === -1, 'j7ride: an ordinary zone note never mentions J7');
++  { /* g4follow (owner 2026-12-23): guard 4 handed the zone to a peer; the text must not claim a thermocouple fault and carries no numbers */
++    const g = ctx.rideThroughNoteHtml({ zone: 2, rt: 1, rtf: 1, rtg4: 1 }, 'running');
++    const plain = g.replace(/Top &lt;b&gt;|Own &lt;i&gt;|Zone \d+/g, 'ZN');
++    assert(g.indexOf('Own &lt;i&gt; stopped climbing at full power and fell behind. The controller cannot tell why: its elements may be too weak or worn to reach the target, or its thermocouple may be reading low or stuck. Its heat now follows Top &lt;b&gt;.') !== -1, 'g4follow: the running text names both zones, escaped, and lists weak elements first');
++    assert(!/[0-9]/.test(plain.replace(/<[^>]*>/g, '')), 'g4follow: no digits in the text apart from zone names');
++    assert(g.indexOf('thermocouple failed') === -1 && g.indexOf('J7') === -1 && g.indexOf('no longer trusted') === -1 && g.indexOf('lost power') === -1 && g.indexOf('firing continues') === -1, 'g4follow: it never says a thermocouple failed, is distrusted, or that power was lost, and never promises the firing continues');
++    const ended = ctx.rideThroughNoteHtml({ zone: 2, rt: 1, rtf: 1, rtg4: 1 }, 'done');
++    assert(ended.indexOf('Its heat followed Top &lt;b&gt; for the rest of the firing.') !== -1 && ended.indexOf('now follows') === -1, 'g4follow: after the run ended the text is in the past tense');
++    assert(ctx.rideThroughNoteHtml({ zone: 2, rt: 1, rtf: 1, rtg4: 1 }, 'faulted').indexOf('for the rest of the firing.') !== -1, 'g4follow: a faulted run is an ended run');
++    assert(ctx.rideThroughNoteHtml({ zone: 2, rt: 1, rtf: 1, rtg4: 1 }, 'paused').indexOf('now follows') !== -1, 'g4follow: a paused run is still running');
++    { /* no usable follow (the peer is gone or has no model): the page must not claim the zone is driven from anything */
++      const n = ctx.rideThroughNoteHtml({ zone: 2, rt: 2, rtf: -1, rtg4: 1 }, 'running');
++      assert(n.indexOf('driven') === -1 && n.indexOf('follows') === -1 && n.indexOf('its heat is off') !== -1, 'g4follow: heat off (no usable follow): the zone is not said to be driven or followed');
++      assert(ctx.rideThroughNoteHtml({ zone: 2, rt: 2, rtf: -1, rtg4: 1 }, 'done').indexOf('its heat was off') !== -1, 'g4follow: the same after the run, in the past tense');
++    }
++    /* the abort policy marks every zone faulted; the handed-off zone is the root cause and its note must stay */
++    const f = ctx.rideThroughNoteHtml({ zone: 2, rt: 1, rtf: 1, rtg4: 1, faulted: true }, 'faulted');
++    assert(f.indexOf('Own &lt;i&gt; stopped climbing at full power') !== -1, 'g4follow: a faulted zone still shows the hand-off note');
++    assert(ctx.rideThroughNoteHtml({ zone: 2, rt: 1, rtf: 1, faulted: true }, 'faulted') === '', 'a faulted zone in an ordinary lost-thermocouple ride-through still shows no ride-through note');
++    assert(ctx.rideThroughNoteHtml({ zone: 2, rt: 1, rtf: 1 }, 'running').indexOf('following Top &lt;b&gt;') !== -1 && ctx.rideThroughNoteHtml({ zone: 2, rt: 1, rtf: 1 }, 'done').indexOf('following Top &lt;b&gt;') !== -1, 'the lost-thermocouple note is the same whatever the run state');
++    assert(ctx.rideThroughNoteHtml({ zone: 2, rt: 1, rtf: 1 }).indexOf('stopped climbing') === -1, 'g4follow: an ordinary lost-thermocouple ride-through never shows the g4follow text');
++    assert(ctx.rideThroughNoteHtml({ zone: 2, rt: 1, rtf: 1, rtj7: 1, rtg4: 1 }, 'running').indexOf('stopped climbing') !== -1, 'g4follow: the cause wins over the J7 text when both are sent');
++  }
+   assert(ctx.startRefusalHref('safety_trip') === '/readiness#safety_trip', 'other refusals still link their readiness item');
+ 
+   console.log('\n' + passed + ' passed, ' + failed + ' failed');
+diff --git a/firmware/KilnFW/App/test/test_telemetry_format.c b/firmware/KilnFW/App/test/test_telemetry_format.c
+index e607a7acc..3da3e30d8 100644
+--- a/firmware/KilnFW/App/test/test_telemetry_format.c
++++ b/firmware/KilnFW/App/test/test_telemetry_format.c
+@@ -431,6 +431,27 @@ static void test_drift_end_note(void)
+     TEST_CHECK(telemetry_format_drift_end_note(tiny, 0, NULL, 2) == 0, "cap 0 writes nothing");
+ }
+ 
++// g4follow: the event note of guard 4's hand-off.
++static void test_g4_follow_note(void)
++{
++    char n[EVENT_LOG_NOTE_LEN];
++    TEST_SECTION("g4follow: hand-off event note");
++    (void)telemetry_format_g4_follow_note(n, sizeof(n), 2, 1);
++    TEST_CHECK(strcmp(n, "g4 stall z2>z1") == 0, "zone 2 now driven from zone 1: g4 stall z2>z1 (names both zones and the cause)");
++    (void)telemetry_format_g4_follow_note(n, sizeof(n), 3, 0);
++    TEST_CHECK(strcmp(n, "g4 stall z3") == 0, "no followed zone known yet: the zone and the cause");
++    (void)telemetry_format_g4_follow_note(n, sizeof(n), 8, 7);
++    TEST_CHECK(strcmp(n, "g4 stall z8>z7") == 0 && strlen(n) < EVENT_LOG_NOTE_LEN, "the widest real case fits the 16-byte note field");
++    (void)telemetry_format_g4_follow_note(n, sizeof(n), 99, 99);
++    TEST_CHECK(strcmp(n, "g4 stall z99>z99") != 0 && n[EVENT_LOG_NOTE_LEN - 1] == '\0', "an absurd zone number is truncated and terminated, never overruns");
++    (void)telemetry_format_g4_follow_note(n, sizeof(n), -4, 200);
++    TEST_CHECK(strcmp(n, "g4 stall z0") == 0, "out of range zones are written as 0 and no followed zone");
++    char tiny[5];
++    size_t l = telemetry_format_g4_follow_note(tiny, sizeof(tiny), 2, 1);
++    TEST_CHECK(l == 4 && tiny[4] == '\0', "a tiny buffer is truncated and terminated");
++    TEST_CHECK(telemetry_format_g4_follow_note(tiny, 0, 2, 1) == 0, "cap 0 writes nothing");
++}
++
+ // B-L3: the autotune event edge. A DONE result restored after a restart is not an event of this boot (it used to log TUNE_STARTED every boot).
+ static void test_autotune_event_edge_restored_done_is_silent(void)
+ {
+@@ -459,6 +480,7 @@ int main(void)
+     test_lag_event_cleared_uses_remembered_prev_fields();
+     test_firing_event_allowed_for_autotune_run();
+     test_drift_end_note();
++    test_g4_follow_note();
+ 
+     printf("\n%d/%d checks passed\n", g_test_count - g_test_failures, g_test_count);
+     return g_test_failures == 0 ? 0 : 1;
+diff --git a/firmware/KilnFW/App/test/test_thermal_guard.c b/firmware/KilnFW/App/test/test_thermal_guard.c
+index 111501696..e7eb75354 100644
+--- a/firmware/KilnFW/App/test/test_thermal_guard.c
++++ b/firmware/KilnFW/App/test/test_thermal_guard.c
+@@ -1236,6 +1236,7 @@ typedef struct {
+     float step_c;
+ } g4f_opt_t;
+ 
++static bool g_g4f_follow; /* g4follow: g4f_follow_ok of the last trip g4f_go2 returned */
+ static int g4f_go2(const g4f_opt_t *o, bool *end_ok, thermal_guard_trip_t *reason)
+ {
+     const unsigned mode = o->mode;
+@@ -1270,6 +1271,7 @@ static int g4f_go2(const g4f_opt_t *o, bool *end_ok, thermal_guard_trip_t *reaso
+         if (thermal_guard_tick(&s, &cfg, &in)) {
+             if (reason) *reason = s.reason;
+             if (end_ok) *end_ok = s.g4f_end_ok;
++            g_g4f_follow = s.g4f_follow_ok;
+             return i;
+         }
+     }
+@@ -1340,6 +1342,93 @@ static void test_g4_finshort_guard(void)
+     }
+ }
+ 
++/* g4follow (owner 2026-12-23): the guard's part of the hand-off. g4f_follow_ok is the finshort conditions without the climb clause; the hand-off needs follow_ok and not end_ok. */
++static void test_g4_follow_guard(void)
++{
++    bool ok = false;
++    thermal_guard_trip_t r = THERMAL_GUARD_TRIP_NONE;
++    g4f_opt_t o = {.climb_c = 0.0f};
++    TEST_CHECK(g4f_go2(&o, &ok, &r) == 60 && r == THERMAL_GUARD_TRIP_DRIFT && !ok && g_g4f_follow, "g4follow: a reading that does not climb at its rail with proven live current: not finished short, follow_ok set (the trip tick is unchanged: 60)");
++    o.climb_c = 3.0f;
++    TEST_CHECK(g4f_go2(&o, &ok, &r) == 60 && ok && g_g4f_follow, "g4follow: a climbing zone is finished short (end_ok), follow_ok is also set but the executor only hands off when end_ok is false");
++    o = (g4f_opt_t){.climb_c = 0.0f, .mode = 1u};
++    TEST_CHECK(g4f_go2(&o, &ok, &r) == 60 && !ok && !g_g4f_follow, "g4follow: one tick off the rail: no hand-off");
++    o.mode = 2u;
++    TEST_CHECK(g4f_go2(&o, &ok, &r) == 60 && !ok && !g_g4f_follow, "g4follow: no current on any tick (dead element or contactor): no hand-off");
++    o.mode = 4u;
++    TEST_CHECK(g4f_go2(&o, &ok, &r) == 60 && !ok && !g_g4f_follow, "g4follow: a sensor not proven live this run: no hand-off");
++    o.mode = 8u;
++    TEST_CHECK(g4f_go2(&o, &ok, &r) == 60 && !ok && !g_g4f_follow, "g4follow: no current evidence at all: no hand-off");
++    o.mode = 32u;
++    TEST_CHECK(g4f_go2(&o, &ok, &r) == 60 && !ok && !g_g4f_follow, "g4follow: an element or contactor that died 400 s before the trip: no hand-off");
++    o.mode = 16u;
++    TEST_CHECK(g4f_go2(&o, &ok, &r) > 0 && !ok && !g_g4f_follow, "g4follow: a zone above its setpoint: no hand-off");
++    o = (g4f_opt_t){.climb_c = 0.0f, .npeer = 1, .peer_c = {200.0f - 151.0f}, .peer_ok = {true}};
++    TEST_CHECK(g4f_go2(&o, &ok, &r) == 60 && !ok && !g_g4f_follow, "g4follow: a valid peer 151 C below (this zone is the odd one out): no hand-off");
++    o.peer_c[0] = 200.0f - 149.0f;
++    TEST_CHECK(g4f_go2(&o, &ok, &r) == 60 && !ok && g_g4f_follow, "g4follow: a peer 149 C below: hand-off eligible");
++}
++
++/* g4follow item 4: a momentary invalid reading around the drift clock start or the trip tick cannot add a hand-off, a fault or an end. dt 1 s so 1, 3, 10 and 20 s are real durations.
++ * kind 0: sensor_ok false for d ticks (the guard skips them); kind 1: the reading is NaN for d ticks with sensor_ok true. Returns the trip tick (-1 none) and sets *follow and *reason. */
++static int g4f_drop_go(float climb_c, int drop_from, int drop_len, int kind, bool *follow, bool *end_ok, thermal_guard_trip_t *reason)
++{
++    thermal_guard_cfg_t cfg = {.max_temp_c = 1300.0f, .min_temp_c = -20.0f, .sanity_rate_c_per_min = 0.5f, .runaway_margin_c = 1e9f, .runaway_rate_c_per_min = 1e9f, .progress_window_s = 1.0e9f, .frozen_window_s = 1.0e9f};
++    thermal_guard_state_t s;
++    thermal_guard_reset(&s);
++    thermal_guard_input_t in = base_input();
++    in.dt_s = 1.0f;
++    in.setpoint_c = 200.0f; in.measurement_c = 200.0f; in.commanded_duty = 1.0f;
++    (void)thermal_guard_tick(&s, &cfg, &in);
++    for (int i = 1; i <= 1500; i++) {
++        in.setpoint_c = 300.0f;
++        in.measurement_c = 200.0f + climb_c * (float)(i - 1) / 599.0f;
++        in.commanded_duty = 1.0f;
++        in.ct_evidence = true; in.ct_g4_threshold_a = 2.0f; in.ct_current_a = 14.0f; in.ct_live_run = true;
++        in.sensor_ok = true;
++        if (drop_len > 0 && i >= drop_from && i < drop_from + drop_len) { if (kind == 0) in.sensor_ok = false; else in.measurement_c = NAN; }
++        if (thermal_guard_tick(&s, &cfg, &in)) { *reason = s.reason; *follow = s.g4f_follow_ok; *end_ok = s.g4f_end_ok; return i; }
++    }
++    return -1;
++}
++
++static void test_g4_follow_momentary_drop(void)
++{
++    static const int dur[4] = {1, 3, 10, 20};
++    bool f = false, e = false;
++    thermal_guard_trip_t r = THERMAL_GUARD_TRIP_NONE;
++    const int base = g4f_drop_go(0.0f, 0, 0, 0, &f, &e, &r);
++    TEST_CHECK(base > 0 && r == THERMAL_GUARD_TRIP_DRIFT && f && !e, "g4follow drop: the baseline (no drop) is a drift trip with follow_ok");
++    for (int k = 0; k < 4; k++) {
++        for (int pos = 0; pos < 2; pos++) { /* 0: around the drift-clock start, 1: around the trip tick */
++            for (int kind = 0; kind < 2; kind++) {
++                const int from = pos == 0 ? 1 : base - dur[k] / 2;
++                char msg[260];
++                const char *what = kind ? "NaN reading" : "sensor_ok false";
++                bool follow = false, endok = false;
++                thermal_guard_trip_t reason = THERMAL_GUARD_TRIP_NONE;
++                const int t = g4f_drop_go(0.0f, from, dur[k], kind, &follow, &endok, &reason);
++                bool f2 = false, e2 = false;
++                thermal_guard_trip_t r2 = THERMAL_GUARD_TRIP_NONE;
++                const int t2 = g4f_drop_go(40.0f, from, dur[k], kind, &f2, &e2, &r2);
++                if (kind == 0) {
++                    /* the guard skips the invalid ticks: dev's own sensor-invalid trip (unchanged, the executor rides through or faults as today), or the same drift trip as the baseline, later by the drop */
++                    snprintf(msg, sizeof msg, "g4follow drop %d s %s %s: only dev's sensor-invalid trip, or the baseline's drift trip no earlier and with the baseline's eligibility (follow_ok, not a finished-short end)", dur[k], pos ? "at the trip tick" : "at the clock start", what);
++                    TEST_CHECK(t > 0 && (reason == THERMAL_GUARD_TRIP_SENSOR_INVALID || (reason == THERMAL_GUARD_TRIP_DRIFT && t >= base && follow && !endok)), msg);
++                    snprintf(msg, sizeof msg, "g4follow drop %d s %s %s on a zone that climbs 40 C per period: no trip from the drop at all, so no hand-off", dur[k], pos ? "at the trip tick" : "at the clock start", what);
++                    TEST_CHECK(t2 < 0 || r2 == THERMAL_GUARD_TRIP_SENSOR_INVALID, msg);
++                } else {
++                    /* a NaN reading with sensor_ok true: dev refuses the climb relief on that tick (g4below), so dev has a drift trip; it can neither hand off nor finish short */
++                    snprintf(msg, sizeof msg, "g4follow drop %d s %s %s: if a drift trip comes (dev has it too) follow_ok and end_ok are both false: no hand-off and no finished-short end", dur[k], pos ? "at the trip tick" : "at the clock start", what);
++                    TEST_CHECK(t > 0 && !(reason == THERMAL_GUARD_TRIP_DRIFT && (follow || endok)), msg);
++                    snprintf(msg, sizeof msg, "g4follow drop %d s %s %s on a zone that climbs 40 C per period: no hand-off and no finished-short end", dur[k], pos ? "at the trip tick" : "at the clock start", what);
++                    TEST_CHECK(t2 < 0 || !(r2 == THERMAL_GUARD_TRIP_DRIFT && (f2 || e2)), msg);
++                }
++            }
++        }
++    }
++}
++
+ static void test_g4below(void)
+ {
+     thermal_guard_trip_t r = THERMAL_GUARD_TRIP_NONE;
+@@ -1868,6 +1957,8 @@ void run_test_thermal_guard(void)
+     test_g1ct();
+     test_g4below();
+     test_g4_finshort_guard();
++    test_g4_follow_guard();
++    test_g4_follow_momentary_drop();
+     test_g4below_h1();
+     test_g4below_persistence();
+     test_g4ct();
+diff --git a/tools/PcTools/src/kilnctrl/event_log_decoder.py b/tools/PcTools/src/kilnctrl/event_log_decoder.py
+index 614363cf3..8e365f907 100644
+--- a/tools/PcTools/src/kilnctrl/event_log_decoder.py
++++ b/tools/PcTools/src/kilnctrl/event_log_decoder.py
+@@ -102,6 +102,7 @@ class FiringCode(IntEnum):
+     WITNESS = 7
+     WITNESS_LEARN = 8
+     WITNESS_TRIM = 9
++    G4_FOLLOW = 10  # g4follow: guard 4 handed a zone that stopped climbing to a peer; zone = that zone, note "g4 stall z2>z1"
+ 
+ 
+ class AutotuneCode(IntEnum):
+diff --git a/tools/PcTools/tests/test_event_log_decoder.py b/tools/PcTools/tests/test_event_log_decoder.py
+index f7531b640..1027445f5 100644
+--- a/tools/PcTools/tests/test_event_log_decoder.py
++++ b/tools/PcTools/tests/test_event_log_decoder.py
+@@ -210,6 +210,7 @@ def _witness_record(code: int, arg: int, note: bytes) -> eld.EventRecord:
+ 
+ def test_witness_codes_named_and_decoded():
+     assert eld.FiringCode.WITNESS == 7 and eld.FiringCode.WITNESS_LEARN == 8 and eld.FiringCode.WITNESS_TRIM == 9
++    assert eld.FiringCode.G4_FOLLOW == 10  # g4follow: pinned to EVENT_CODE_FIRING_G4_FOLLOW in event_log.h and test_event_log.c
+     r = _witness_record(7, 6226000, b"05H 320 -4.0r")  # witness_rec_event_arg_dwell(95, 80) in test_witness_record.c
+     assert eld.decode_witness_arg(r) == {"new_dwell_min": 95, "old_dwell_min": 80}
+     text = eld.format_record(r)
