@@ -115,6 +115,7 @@ typedef struct {
     float tube_wire_d_mm_z[SIM_KILN_MAX_ZONES]; /* per-zone wire diameter override for the tube, mm (0 = use tube.tube_wire_d_mm): a slower or faster zone */
     float tube_od_mm_z[SIM_KILN_MAX_ZONES];     /* per-zone tube outer diameter override, mm (0 = use tube.tube_od_mm) */
     int zones;                           /* 0 or 3 = the three-zone kiln (every existing caller). 1 = the WHOLE kiln as ONE zone (onezone study): loss, capacity and installed power are the sums over the three zones, one tube thermocouple weighted like the middle zone's (mid height). */
+    bool ownerkiln;                      /* false (every existing caller) = the generic owner builder above. true (sim_kiln_owner_params_real(SIM_OWNER_REAL_OWNERKILN)) = the plant fitted to the 2026-12-24 logged autotune run (docs/sim/OWNERKILN_MODEL.md): power_w[] (cold), ambient_c, zones, c_tot_j_per_c / 22000 (a capacity multiplier) are honoured, the rest comes from sim_ownerkiln_params_t */
 } sim_kiln_owner_params_t;
 void sim_kiln_owner_params_default(sim_kiln_owner_params_t *p);
 bool sim_kiln_preset_owner(const sim_kiln_owner_params_t *p, sim_kiln_cfg_t *out);
@@ -124,7 +125,29 @@ bool sim_kiln_preset_owner(const sim_kiln_owner_params_t *p, sim_kiln_cfg_t *out
  * identify, so three variants bracket it: NOMINAL (the stock owner loss), FAST (low loss: reaches the top temperature sooner),
  * SLOW (high loss). Default-off: nothing but sim_kiln_preset_by_name("owner_real", ...) / ("owner_real_fast") / ("owner_real_slow")
  * and the sim_tube_study KILN_TUBE_OWNER=real knob selects it. Zone 0 = bottom, 1 = middle, 2 = top. */
-typedef enum { SIM_OWNER_REAL_NOMINAL = 0, SIM_OWNER_REAL_FAST = 1, SIM_OWNER_REAL_SLOW = 2 } sim_owner_real_t;
+typedef enum { SIM_OWNER_REAL_NOMINAL = 0, SIM_OWNER_REAL_FAST = 1, SIM_OWNER_REAL_SLOW = 2, SIM_OWNER_REAL_OWNERKILN = 3 } sim_owner_real_t;
+
+/* ownerkiln (docs/sim/OWNERKILN_MODEL.md): the owner's real kiln fitted to the 2026-12-24 logged autotune run (sim_ownerkiln.c, docs/sim/data/ownerkiln/fit_ownerkiln.py).
+ * Sim zone order 0 = bottom, 1 = middle, 2 = top (the log's z2 / z1 / z0). The same three-node, exchange-coupled, tube-thermocouple plant structure as
+ * the owner presets, with every conductance and capacity given explicitly instead of derived from one loss number. */
+typedef struct {
+    float ambient_c;                        /* room temperature of the run (every node starts here) */
+    float p_hot_w[SIM_KILN_MAX_ZONES];      /* element power at its hot (>= 250 C) on-current x 240 V, W */
+    float c_tot_j_per_c[SIM_KILN_MAX_ZONES];/* per-zone total heat capacity (element + load) */
+    float elem_share;                       /* element node's share of c_tot */
+    float g_la_w_per_c[SIM_KILN_MAX_ZONES]; /* load -> ambient */
+    float ea_frac;                          /* g_ea = g_la * ea_frac / (1 - ea_frac): element -> ambient */
+    float k_rad_w_per_k4;                   /* radiative loss coefficient on the element node (W per K^4) */
+    float g_el_w_per_c[SIM_KILN_MAX_ZONES]; /* element <-> load */
+    float exch_w_per_c[2];                  /* bottom-mid, mid-top conductance between the element nodes */
+    float bias[SIM_KILN_MAX_ZONES];         /* TC weight on the element node */
+    float wire_d_mm[SIM_KILN_MAX_ZONES];    /* tube thermocouple junction diameter (sets the tube lag) */
+    float transport_s;                      /* pure sensor transport delay */
+    float heater_delay_s;                   /* REPLAY ONLY: delay of the logged duty before it heats (relay window phase); the real executor models its own window */
+} sim_ownerkiln_params_t;
+#define SIM_OWNERKILN_CT_1105 1.04238f /* the harnesses divide heater power by 1 + 0.05 (1105 - 20) / 1280; p_hot_w x this is the cold power the preset reports */
+const sim_ownerkiln_params_t *sim_ownerkiln_params_default(void);
+bool sim_kiln_preset_ownerkiln_from(const sim_ownerkiln_params_t *q, sim_kiln_cfg_t *out);
 void sim_kiln_owner_params_real(sim_kiln_owner_params_t *p, sim_owner_real_t variant);
 
 /* The bench's logged FOPDT + cross-gain matrix (sim_measured_zone_constants.h)

@@ -1,6 +1,7 @@
 #include "sim_kiln_presets.h"
 
 #include <math.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "sim_measured_zone_constants.h"
@@ -203,9 +204,87 @@ void sim_kiln_owner_params_default(sim_kiln_owner_params_t *p)
     p->tube.tube_wire_d_mm = 2.0f; /* 12 AWG-ish type K pair: matches the measured first response */
 }
 
+/* ---- ownerkiln: the owner's real kiln fitted to the 2026-12-24 logged autotune run (see sim_kiln_presets.h, docs/sim/OWNERKILN_MODEL.md) ---- */
+static const sim_ownerkiln_params_t k_ownerkiln_default =
+#include "sim_ownerkiln_values.inc"
+;
+const sim_ownerkiln_params_t *sim_ownerkiln_params_default(void) { return &k_ownerkiln_default; }
+
+#define OWNERKILN_LOAD_WARE_SHARE 0.278 /* the big presets' split of the load node: 25 / (25 + 65) is the scaled ware, the rest fixed structure */
+bool sim_kiln_preset_ownerkiln_from(const sim_ownerkiln_params_t *q, sim_kiln_cfg_t *out)
+{
+    if (!q || !out) return false;
+    memset(out, 0, sizeof(*out));
+    out->zone_count = 3;
+    out->coupling_mode = SIM_COUPLING_EXCHANGE;
+    out->compensated_accumulation = true;
+    sim_plant_cfg_t tube;
+    memset(&tube, 0, sizeof(tube));
+    sim_tube_defaults(&tube);
+    for (int i = 0; i < 3; i++) {
+        sim_plant_cfg_t *z = &out->zone[i].plant;
+        const double c = (double)q->c_tot_j_per_c[i], ce = (double)q->elem_share * c, cl = c - ce;
+        const double ef = (double)q->ea_frac;
+        z->ambient_c = q->ambient_c;
+        z->node_model = SIM_NODE_THREE;
+        z->heater_power_w = q->p_hot_w[i] * SIM_OWNERKILN_CT_1105;
+        z->c_e_j_per_c = (float)ce;
+        z->c_l_j_per_c = (float)(cl * OWNERKILN_LOAD_WARE_SHARE);
+        z->c_l_fixed_j_per_c = (float)(cl * (1.0 - OWNERKILN_LOAD_WARE_SHARE));
+        z->load_mass_mult = 1.0f;
+        z->g_el_w_per_c = q->g_el_w_per_c[i];
+        z->g_la_w_per_c = q->g_la_w_per_c[i];
+        z->g_ea_w_per_c = (float)((double)q->g_la_w_per_c[i] * ef / (1.0 - ef));
+        z->c_s_j_per_c = BIG_SENSOR_C_J_PER_C;
+        z->sensor_tau_s = 5.0f;
+        z->sensor_bias_p = q->bias[i];
+        z->sensor_delay_s = q->transport_s;
+        z->sensor_lag_tau_s = 0.0f;
+        z->tube_model = SIM_TUBE_TWO_STAGE;
+        z->tube_od_mm = tube.tube_od_mm, z->tube_wall_mm = tube.tube_wall_mm, z->tube_rho_kg_m3 = tube.tube_rho_kg_m3;
+        z->tube_eps = tube.tube_eps, z->tube_h_conv_w_m2k = tube.tube_h_conv_w_m2k;
+        z->tube_wire_d_mm = q->wire_d_mm[i], z->tube_wire_eps = tube.tube_wire_eps;
+        out->zone[i].radiative_coeff_w_per_k4 = q->k_rad_w_per_k4;
+    }
+    out->exchange_w_per_c[0][1] = out->exchange_w_per_c[1][0] = q->exch_w_per_c[0];
+    out->exchange_w_per_c[1][2] = out->exchange_w_per_c[2][1] = q->exch_w_per_c[1];
+    return true;
+}
+
+/* The ownerkiln plant for sim_kiln_owner_params_t: capacity scaled by c_tot / 22000, cold power from power_w[], one-zone = the sums over the zones. */
+static bool ownerkiln_build(const sim_kiln_owner_params_t *p, sim_kiln_cfg_t *out)
+{
+    sim_ownerkiln_params_t q = *sim_ownerkiln_params_default();
+    const float cs = p->c_tot_j_per_c / 22000.0f;
+    q.ambient_c = p->ambient_c;
+    if (getenv("KILN_OWNERKILN_KRAD")) q.k_rad_w_per_k4 = (float)(atof(getenv("KILN_OWNERKILN_KRAD")) * 1.0e-10); /* study knob, default off: the radiative coefficient the fit cannot identify (its data stops at 460 C), in 1e-10 W/K^4 */
+    for (int i = 0; i < 3; i++) q.c_tot_j_per_c[i] *= cs, q.p_hot_w[i] = p->power_w[i] / SIM_OWNERKILN_CT_1105;
+    if (!sim_kiln_preset_ownerkiln_from(&q, out)) return false;
+    if (p->zones != 1) return true;
+    /* onezone: the whole kiln as one zone, sums over the three; one tube thermocouple like the middle zone's */
+    sim_kiln_cfg_t one;
+    memset(&one, 0, sizeof(one));
+    one.zone_count = 1;
+    one.coupling_mode = SIM_COUPLING_EXCHANGE;
+    one.compensated_accumulation = true;
+    one.zone[0] = out->zone[1];
+    sim_plant_cfg_t *z = &one.zone[0].plant;
+    z->heater_power_w = z->c_e_j_per_c = z->c_l_j_per_c = z->c_l_fixed_j_per_c = z->g_el_w_per_c = z->g_la_w_per_c = z->g_ea_w_per_c = 0.0f;
+    one.zone[0].radiative_coeff_w_per_k4 = 0.0f;
+    for (int i = 0; i < 3; i++) {
+        const sim_plant_cfg_t *s = &out->zone[i].plant;
+        z->heater_power_w += s->heater_power_w, z->c_e_j_per_c += s->c_e_j_per_c, z->c_l_j_per_c += s->c_l_j_per_c, z->c_l_fixed_j_per_c += s->c_l_fixed_j_per_c;
+        z->g_el_w_per_c += s->g_el_w_per_c, z->g_la_w_per_c += s->g_la_w_per_c, z->g_ea_w_per_c += s->g_ea_w_per_c;
+        one.zone[0].radiative_coeff_w_per_k4 += out->zone[i].radiative_coeff_w_per_k4;
+    }
+    *out = one;
+    return true;
+}
+
 bool sim_kiln_preset_owner(const sim_kiln_owner_params_t *p, sim_kiln_cfg_t *out)
 {
     if (!p || !out || !(p->q_w > 0.0f) || !(p->c_tot_j_per_c > 0.0f)) return false;
+    if (p->ownerkiln) return ownerkiln_build(p, out);
     sim_kiln_big_params_t bp;
     sim_kiln_big_params_default(&bp);
     bp.rad_share = p->rad_share;
@@ -274,6 +353,12 @@ bool sim_kiln_preset_owner(const sim_kiln_owner_params_t *p, sim_kiln_cfg_t *out
 void sim_kiln_owner_params_real(sim_kiln_owner_params_t *p, sim_owner_real_t variant)
 {
     sim_kiln_owner_params_default(p);
+    if (variant == SIM_OWNER_REAL_OWNERKILN) { /* the fitted plant: only the fields ownerkiln_build reads matter */
+        const sim_ownerkiln_params_t *q = sim_ownerkiln_params_default();
+        p->ownerkiln = true, p->ambient_c = q->ambient_c, p->c_tot_j_per_c = 22000.0f;
+        for (int i = 0; i < 3; i++) p->power_w[i] = q->p_hot_w[i] * SIM_OWNERKILN_CT_1105;
+        return;
+    }
     p->ambient_c = 19.0f;
     p->zone_c_mult[0] = 2.1111f, p->zone_c_mult[1] = 1.0558f, p->zone_c_mult[2] = 1.2381f;
     p->coupling_ratio = 1.0f; /* pinned: the trace does not identify it (0.3 .. 2.0 fit equally, RMS within 0.01 C) */
@@ -458,6 +543,7 @@ bool sim_kiln_preset_by_name(const char *name, sim_kiln_cfg_t *out)
 {
     if (!name || !out) return false;
     if (strcmp(name, "bench_source") == 0) return sim_kiln_preset_bench_source(out);
+    if (strcmp(name, "ownerkiln") == 0) return sim_kiln_preset_ownerkiln_from(sim_ownerkiln_params_default(), out);
     if (strncmp(name, "owner_real", 10) == 0) {
         sim_owner_real_t v = SIM_OWNER_REAL_NOMINAL;
         if (strcmp(name, "owner_real") == 0) v = SIM_OWNER_REAL_NOMINAL;

@@ -2505,6 +2505,15 @@ try {
             "`"$(Join-Path $driversDir 'control/thermal_guard.c')`""
     Invoke-HostTestExe -Name "sim_cooldown_g4" -ExePath $exeCd -BuildCmd $cmdCd
 
+    # ---- sim_ownerkiln.c: the owner's real kiln as a sim plant ("ownerkiln"): replay of the 2026-12-24 logged run through the fitted plant, tolerance gate (docs/sim/OWNERKILN_MODEL.md).
+    # Reads docs/sim/data/ownerkiln/ownerkiln_replay.csv (found from __FILE__); OK_FIT=1 runs the fitter instead (driven by docs/sim/data/ownerkiln/fit_ownerkiln.py).
+    $exeOk = Join-Path $outDir "kilnctl_host_tests_sim_ownerkiln.exe"
+    $okObjDir = Join-Path $outDir "ownerkiln"
+    New-Item -ItemType Directory -Force -Path $okObjDir | Out-Null
+    $cmdOk = "cl @`"$hostTestsRsp`" /std:c11 /O2 " +
+            "/Fo:`"$okObjDir\\`" /Fe:`"$exeOk`" `"$(Join-Path $testDir 'sim_ownerkiln.c')`" `"$(Join-Path $testDir 'sim_plant.c')`" `"$(Join-Path $testDir 'sim_kiln_presets.c')`""
+    Invoke-HostTestExe -Name "sim_ownerkiln" -ExePath $exeOk -BuildCmd $cmdOk
+
     # ---- test_partition_info_http.c: its own TWENTY-FIRST, separate executable
     # FLASH_BUDGET.md sec 8 item 3's replacement for the broken JTAG-based
     # partition-table read: GET /api/partitions (partition_info_http.c). Own
@@ -4458,7 +4467,8 @@ try {
     # 128 -> 129: energy_rates_http (COST r1 rate schedule routes)
     # 129 -> 130: run_energy (cost-e1 run energy accounting)
     # 130 -> 131: run_energy_http (cost-e2 GET /api/run_energy)
-    $totalExpected = 131 - $script:tierSkipped.Count
+    # 130 -> 131: sim_ownerkiln (the owner's real kiln as a sim plant, replay tolerance gate)
+    $totalExpected = 132 - $script:tierSkipped.Count
     if ($Only) {
         if ($script:onlySelected.Count -eq 0) {
             Write-Host "-Only '$Only' matched no host-test executable"
