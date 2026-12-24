@@ -4018,7 +4018,7 @@ var azStartWarn = ''; /* AT-FIT: the start response's warning (the stored model 
 function azLeftText(rem, elapsed) {
   if (rem === null || !(rem > 0)) return '';
   if (elapsed !== null && elapsed > 0 && elapsed + rem > 57600) return ', may reach the 16 hour limit before it finishes';
-  return ', about ' + Math.round(rem / 60) + ' min left';
+  return ', about ' + window.kcLeftText(rem);
 }
 function azStatusLine(p) {
   var t = 'All zones: ' + (p.phaseName || ('phase ' + (p.phase === null ? '?' : p.phase))) + ' (' + p.state + ')';
@@ -4860,8 +4860,7 @@ function renderTuningQuality(zones) {
 function fmtStatsElapsed(s) {
   if (s === null || s === undefined || isNaN(s)) return 'n/a';
   s = Math.max(0, Math.round(s));
-  var m = Math.floor(s / 60), sec = s % 60;
-  return m + 'm' + (sec < 10 ? '0' : '') + sec + 's';
+  return window.kcDur(s);
 }
 
 // One row per zone. `rows` is an array of { zone, stats (firing_stats

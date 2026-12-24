@@ -89,6 +89,7 @@ function makeContext() {
     console: console,
     Math: Math,
   };
+  require('./_kcdur_loader.js').loadKcDur(ctx.window);
   vm.createContext(ctx);
   vm.runInContext(FMT_DURATION_SRC, ctx);
   vm.runInContext(ZONE_LAG_C_SRC, ctx); // the page's own zoneLagC (a one-line function)
@@ -166,7 +167,7 @@ const STATUS_ASSIST_OFF = { ramp_assist_enabled: false };
   const html = lagBannerEl.innerHTML;
   assert(html.indexOf('falling behind schedule') !== -1, 'one-zone rich lag: banner shows on FIRST tick (no extra debounce)');
   assert(html.indexOf('60') !== -1 && html.indexOf('22') !== -1, 'one-zone rich lag: shows commanded (60) and achieved (22) rates');
-  assert(html.indexOf('2m 25s') !== -1, 'one-zone rich lag: shows held duration (145s -> 2m 25s)');
+  assert(html.indexOf('2 min 25 s') !== -1, 'one-zone rich lag: shows held duration (145s -> 2 min 25 s)');
   assert(html.indexOf('stretched') !== -1, 'one-zone rich lag: mentions stretch time when ramp_assist_enabled is true');
   console.log('  emitted: ' + html.replace(/\n/g, ''));
 }
@@ -180,7 +181,7 @@ const STATUS_ASSIST_OFF = { ramp_assist_enabled: false };
   vm.runInContext('renderLagBanner(SHORT, STATUS_ASSIST_ON)', Object.assign(ctx, { SHORT, STATUS_ASSIST_ON }));
   const html = lagBannerEl.innerHTML;
   assert(html.indexOf('Target not reached by 12.3') !== -1, 'shortfall: shows "Target not reached by 12.3"');
-  assert(html.indexOf('Stretching: +2m 25s') !== -1, 'stretch: shows "Stretching: +2m 25s"');
+  assert(html.indexOf('Stretching: +2 min 25 s') !== -1, 'stretch: shows "Stretching: +2 min 25 s"');
 }
 {
   const { ctx, lagBannerEl } = makeContext();
@@ -209,7 +210,7 @@ const STATUS_ASSIST_OFF = { ramp_assist_enabled: false };
   const { ctx: c2, lagBannerEl: e2 } = makeContext();
   const HELD = Object.assign({}, ONE_ZONE_LAG, { state: 'running', witness: { hold_clock: 1 } });
   vm.runInContext('renderLagBanner(HELD, STATUS_ASSIST_ON)', Object.assign(c2, { HELD, STATUS_ASSIST_ON }));
-  assert(e2.innerHTML.indexOf('Stretching: +2m 25s') !== -1, 'hold_clock 1: the hold is stretched, the stretch text stays');
+  assert(e2.innerHTML.indexOf('Stretching: +2 min 25 s') !== -1, 'hold_clock 1: the hold is stretched, the stretch text stays');
 }
 
 // ---------------------------------------------------------------------------

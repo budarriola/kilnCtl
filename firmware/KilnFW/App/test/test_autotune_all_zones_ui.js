@@ -7,6 +7,13 @@ const Z = fs.readFileSync(resolveDriverFile(dir, 'zones_page.html'), 'utf8');
 const W = fs.readFileSync(resolveDriverFile(dir, 'setup_wizard_page.html'), 'utf8');
 let failed = 0;
 function assert(c, l) { if (c) console.log('PASS: ' + l); else { failed++; console.log('FAIL: ' + l); } }
+/* WEBAT: the pure block formats durations through app.js's kcDur / kcLeftText (the real ones, loaded here). */
+{
+  const APPJS = fs.readFileSync(resolveDriverFile(dir, 'app.js'), 'utf8');
+  const km = APPJS.match(/KCDUR_BEGIN([\s\S]*?)KCDUR_END/);
+  global.window = global.window || {};
+  new Function('window', km[1])(global.window);
+}
 const m = Z.match(/\/\/ AZ_PURE_BEGIN\r?\n([\s\S]*?)\/\/ AZ_PURE_END/);
 assert(!!m, 'found AZ_PURE block');
 const az = new Function(m[1] + '; return {sor:azSaveOnRequest,SORNOTE:AZ_SAVE_ON_REQUEST_NOTE,parse:azParseStatus,text:azTempText,flagLine:azFlagLine,note:azNoteLine,isFlagged:azIsFlagged,accEn:azAcceptEnabled,FLAGGED:AZ_FLAGGED,FLAGTEXT:AZ_FLAG_TEXT,NOTE:AZ_NOTE_TEXT,flagged:azFlaggedNames,body:azStartBody,err:azErrorText,html:azResultsHtml,line:azStatusLine,acc:azAcceptedText,nextMsg:azNextAcceptedMsg,shown:azShownStatus,relayWarn:azRelayStopWarn,startWarn:azStartWarning,nar:azNotAcceptableReason,stated:azStatedLine,setWarn:function (v) { azStartWarn = v; },endReason:azEndReason,hint:azDefaultHint,limit:azLimitShown,cones:azConeOptions};')();
@@ -48,11 +55,11 @@ const p = az.parse(st);
   }
   { // ATTIME review: the live remaining time never promises an end past the 16 hour limit
     const a1 = az.parse(Object.assign({}, st, { state: 'running', az_phase_name: 'CLIMB', est_remaining_s: 3600, elapsed_s: 1000 }));
-    assert(/about 60 min left/.test(az.line(a1)), 'ATTIME: well inside the limit the line says about N min left');
+    assert(/about 1 h left, done around \d{1,2}:\d\d (AM|PM)/.test(az.line(a1)), 'ATTIME: well inside the limit the line says about 1 h left with a completion time (60 min is never shown as minutes)');
     const a2 = az.parse(Object.assign({}, st, { state: 'running', az_phase_name: 'CLIMB', est_remaining_s: 3600, elapsed_s: 56000 }));
     assert(/16 hour limit/.test(az.line(a2)) && !/min left/.test(az.line(a2)), 'ATTIME: elapsed plus remaining past 16 h says the run may reach the limit, no end time');
     const a3 = az.parse(Object.assign({}, st, { state: 'running', az_phase_name: 'CLIMB', est_remaining_s: 600, elapsed_s: 56990 }));
-    assert(/about 10 min left/.test(az.line(a3)), 'ATTIME: exactly at the limit (57600 s) is still an end time');
+    assert(/about 10 min left, done around /.test(az.line(a3)), 'ATTIME: exactly at the limit (57600 s) is still an end time');
   }
   const ab2 = az.parse(Object.assign({}, st, { state: 'aborted', az_flag_names: [], az_result: [{ zone: 0, kind: 'quick', flag_names: ['operator_stop'] }] }));
   assert(az.nar(ab2, { kind: 'quick' }).indexOf('operator Stop') >= 0, 'A-L1: operator_stop read from the per-zone result flags');

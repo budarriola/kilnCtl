@@ -47,6 +47,7 @@ const els = {};
 });
 let calls = [], answers = [], pollAt = 0, loadZ = 0, timers = [];
 const wdw = { kcSessionRole: 'admin', sessionStorage: win.sessionStorage };
+require('./_kcdur_loader.js').loadKcDur(wdw);
 const ctx = { window: wdw, JSON, Number, Math, Promise, Date, String, isNaN, Array, Object, console,
   setTimeout: (f, ms) => { timers.push(ms); return timers.length; }, clearTimeout() {},
   document: { getElementById: (id) => els[id] },

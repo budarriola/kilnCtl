@@ -1686,9 +1686,9 @@ function loadKilnConfigIndicator() {
   });
 }
 
+// WEBAT: every duration on this page goes through app.js's kcDur ("45 min", "13 h 24 min", never 60 minutes or more as minutes only).
 function fmtDuration(s) {
-  const m = Math.floor(s / 60), sec = s % 60;
-  return m + 'm ' + sec + 's';
+  return window.kcDur(s);
 }
 
 // Compact m:ss form for chart tick labels -- fmtDuration's "12m 34s" is fine
@@ -2097,7 +2097,7 @@ function renderProgress(st) {
   fill.classList.remove('indeterminate');
   var pct = st.total_planned_s > 0 ? Math.max(0, Math.min(100, 100 * st.elapsed_s / st.total_planned_s)) : 100;
   fill.style.width = pct.toFixed(1) + '%';
-  var remText = fmtDuration(st.remaining_s) + ' left';
+  var remText = window.kcLeftText(st.remaining_s);
   remainingEl.innerHTML = st.remaining_is_estimate
     ? remText + ' <span class="estimate-tag">(estimate)</span>'
     : remText;
@@ -2875,7 +2875,7 @@ function holdHeatEndNoticeHtml(st) {
   var w = st && st.weak_release;
   if (!w || typeof w.hold_heat_end_s !== 'number' || w.hold_heat_end_s <= 0) return '';
   if (st.state !== 'running' && st.state !== 'done') return '';
-  return '<div class="row kc-live-value">Peak hold ended after ' + Math.max(1, Math.round(w.hold_heat_end_s / 60)) + ' min: the planned heat-work was reached.</div>';
+  return '<div class="row kc-live-value">Peak hold ended after ' + window.kcDur(Math.max(60, w.hold_heat_end_s)) + ': the planned heat-work was reached.</div>';
 }
 // Lead back-off (docs/sim/WEAKTOP_STUDY.md): while a zone could not keep up, a zone far above the lowest one is controlled lower (own_setpoint_c under the shared target plus its trim).
 // Say why in plain words. Web only: the status already carries zones[].own_setpoint_c, trim_applied_c, the shared target_c and the lagging mask.
@@ -4939,7 +4939,7 @@ function rcModel(at, sw, atSeen, swSeen) {
       m.show = true; m.active = true; m.abort = '/api/autotune/abort';
       if (all) {
         var ph = String(at.az_phase_name || '');
-        m.text = 'All-zones autotune' + (ph ? ': ' + ph + ' phase' : '') + (Number(at.est_remaining_s) > 0 ? (Number(at.elapsed_s) > 0 && Number(at.elapsed_s) + Number(at.est_remaining_s) > 57600 ? ', may reach the 16 hour limit before it finishes' : ', about ' + Math.round(at.est_remaining_s / 60) + ' min left') : '') + '.';
+        m.text = 'All-zones autotune' + (ph ? ': ' + ph + ' phase' : '') + (Number(at.est_remaining_s) > 0 ? (Number(at.elapsed_s) > 0 && Number(at.elapsed_s) + Number(at.est_remaining_s) > 57600 ? ', may reach the 16 hour limit before it finishes' : ', about ' + window.kcLeftText(at.est_remaining_s)) : '') + '.';
         if (ph.toLowerCase() === 'relay') m.relayWarn = 'Stopping now discards this autotune\'s result (relay phase).';
       } else {
         m.text = 'Autotune zone ' + ((Number(at.zone) || 0) + 1) + ': ' + String(at.state).replace(/_/g, ' ') + ', ' + (Number(at.elapsed_s) || 0) + ' s elapsed.';

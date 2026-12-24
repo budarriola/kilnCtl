@@ -303,6 +303,44 @@
   // failure. Exported the same way kcConfirm/kcEscapeHtml are so every page
   // checks the SAME name rather than each re-deriving `err.name ===
   // 'AuthCancelled'` by hand.
+  // KCDUR_BEGIN
+  // One formatter for every duration or remaining-time estimate the pages show (owner 2026-12-24: "dont show estimates in only minuts if it is longer
+  // than an hour"). Under 1 minute "N s", under 10 minutes "M min S s", under 1 hour "N min", from 1 hour "H h MM min" ("H h" on the hour); no value of 60
+  // minutes or more is ever shown in minutes only, and rounding to whole minutes happens BEFORE the split so "1 h 60 min" cannot appear. null,
+  // NaN, negative or non-numeric gives ''.
+  window.kcDur = function (s) {
+    if (s === null || s === undefined || s === '' || typeof s === 'boolean') return '';
+    s = Number(s);
+    if (!isFinite(s) || s < 0) return '';
+    s = Math.round(s);
+    if (s < 60) return s + ' s';
+    if (s < 600) return Math.floor(s / 60) + ' min' + (s % 60 ? ' ' + (s % 60) + ' s' : '');
+    var m = Math.round(s / 60);
+    if (m < 60) return m + ' min';
+    var h = Math.floor(m / 60), mm = m % 60;
+    return h + ' h' + (mm ? ' ' + mm + ' min' : '');
+  };
+  // Estimated completion time as a viewer-local 12-hour clock ("7:35 AM"), with the weekday ("Fri 1:10 AM") when it falls on another local day than
+  // `nowMs` (default now). The browser's own time zone, never the kiln's setting. '' for an unknown or negative remaining time.
+  window.kcDoneAround = function (remainingS, nowMs) {
+    if (remainingS === null || remainingS === undefined || remainingS === '' || typeof remainingS === 'boolean') return '';
+    var r = Number(remainingS);
+    if (!isFinite(r) || r < 0) return '';
+    var now = new Date(nowMs === undefined ? Date.now() : nowMs);
+    var d = new Date(now.getTime() + Math.round(r) * 1000);
+    var h = d.getHours(), mi = d.getMinutes();
+    var clock = (h % 12 === 0 ? 12 : h % 12) + ':' + (mi < 10 ? '0' : '') + mi + ' ' + (h < 12 ? 'AM' : 'PM');
+    var sameDay = d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth() && d.getDate() === now.getDate();
+    return (sameDay ? '' : ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][d.getDay()] + ' ') + clock;
+  };
+  // "13 h 24 min left, done around 7:35 AM" (the caller marks it as an estimate). '' when the remaining time is unknown.
+  window.kcLeftText = function (remainingS, nowMs) {
+    var t = window.kcDur(remainingS);
+    if (t === '') return '';
+    return t + ' left, done around ' + window.kcDoneAround(remainingS, nowMs);
+  };
+  // KCDUR_END
+
   window.kcIsAuthCancelled = function (err) {
     return !!(err && err.name === 'AuthCancelled');
   };
