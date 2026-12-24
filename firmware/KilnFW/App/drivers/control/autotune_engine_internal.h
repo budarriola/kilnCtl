@@ -1155,8 +1155,20 @@ bool autotune_prestart_zone_checks(uint8_t zone_index, char *err_msg, size_t err
 
 /* Expected total run time before heat (Q9): candle, ramp to T_cp, expected checkpoint hold, ramp to T_test, 90 min dwell,
  * 1 h relay. start_c is the coldest tuned reading; max_ramp_c_per_hr the smallest configured max_ramp (0 = none set). */
-float autotune_az_estimate_s(float start_c, float t_test_c, float max_ramp_c_per_hr);
-bool autotune_az_start_refused(float est_s); /* over the cap by more than the slack */
+float autotune_az_estimate_best_case_s(float start_c, float t_test_c, float max_ramp_c_per_hr); /* the BEST CASE: fixed constants, short by 2.65 h on average (SIZEPOW). The start refusal stays on it so no accepted start is ever refused. */
+bool autotune_az_start_refused(float est_s); /* over the cap by more than the slack; takes the BEST-CASE estimate */
+/* ATEST (SIZEPOW question 3): the honest estimate for the warning and the displayed time. The best case's schedule part (candle, ramp to T_cp, hold)
+ * plus a climb at the net rate the kiln's own first-heat rate allows, plus settle + dwell + relay as AUTOTUNE_AZ_FIT_TAU_FRAC x the kiln's heat-loss time
+ * constant. first_heat_cpm (C/min, 0 = size or power unknown) and kiln_max_c (the lowest tuned maximum) must be known; else the best case is returned.
+ * Never a refusal. */
+float autotune_az_estimate_s(float start_c, float t_test_c, float max_ramp_c_per_hr, float kiln_max_c, float first_heat_cpm);
+#define AUTOTUNE_AZ_FIT_DMAX 0.6f            /* ATEST: duty at which the rated power holds the kiln maximum (the loss prior): fitted on the 83 main-grid runs that ran their course */
+#define AUTOTUNE_AZ_FIT_TAU_FRAC 0.45f       /* ATEST: settle + dwell + relay = this x tau, tau = 60 (Tmax - 20) / (R x DMAX) seconds (5.56 h on the owner kiln) */
+#define AUTOTUNE_AZ_FIT_RAMP_CAP_C_PER_HR 150.0f /* ATEST: the candle-to-T_cp and the climb run at no more than this on average (the sims at a 300 C/h wizard ramp attain this) */
+#define AUTOTUNE_AZ_FIT_CLIMB_NET_FRAC 0.6f  /* ATEST: the climb follows this fraction of the net rate the first-heat rate leaves after the heat loss */
+#define AUTOTUNE_AZ_FIT_ARRIVAL_C 30.0f      /* ATEST: the last this many C of the climb run at no more than AUTOTUNE_AZ_FIT_ARRIVAL_RATE_C_PER_HR */
+#define AUTOTUNE_AZ_FIT_ARRIVAL_RATE_C_PER_HR 30.0f
+#define AUTOTUNE_AZ_FIT_NET_MIN_C_PER_HR 5.0f
 #define AUTOTUNE_AZ_WARN_FRAC 0.85f /* AT-FIT (a): the start response warns when the predicted run time is at or over this fraction of the 16 h cap */
 /* AT-FIT (a): the predicted total run time: the estimate with its flat relay allowance replaced by the predicted relay time. Never a refusal. */
 float autotune_az_predicted_total_s(float est_s, uint32_t relay_need_s);

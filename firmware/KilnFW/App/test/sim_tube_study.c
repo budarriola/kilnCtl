@@ -3341,10 +3341,10 @@ static void part_ownerreal(void)
         printf("autotune: state %d (%s) flags 0x%05X, ended at %d s (%.2f h), T_test %.0f C, dwell %u s, peak %.0f C, reason \"%s\"\n", (int)a->o.state,
                a->o.state == AUTOTUNE_ENGINE_DONE ? "DONE" : "NOT DONE", (unsigned)a->o.flags, a->o.ticks, a->o.ticks / 3600.0, (double)a->o.t_test_c, (unsigned)a->o.dwell_s,
                (double)a->o.t_peak_c, a->o.reason);
-        printf("  start estimate autotune_az_estimate_s(19, T_test, wizard max ramp) = %.2f h; actual %.2f h; est - actual %+.2f h\n", (double)autotune_az_estimate_s(s_own.ambient_c, a->o.t_test_c, s_max_ramp) / 3600.0,
-               a->o.ticks / 3600.0, (double)autotune_az_estimate_s(s_own.ambient_c, a->o.t_test_c, s_max_ramp) / 3600.0 - a->o.ticks / 3600.0);
+        printf("  start estimate autotune_az_estimate_s(19, T_test, wizard max ramp) = %.2f h; actual %.2f h; est - actual %+.2f h\n", (double)autotune_az_estimate_best_case_s(s_own.ambient_c, a->o.t_test_c, s_max_ramp) / 3600.0,
+               a->o.ticks / 3600.0, (double)autotune_az_estimate_best_case_s(s_own.ambient_c, a->o.t_test_c, s_max_ramp) / 3600.0 - a->o.ticks / 3600.0);
         if (!getenv("KILN_MM") && !getenv("KILN_TUBE_BIAS") && !getenv("KILN_OWNERREAL_TOP15") && !getenv("KILN_TUBE_NOISE") && !getenv("KILN_TUBE_TTEST") && !getenv("KILN_TUBE_MAXRAMP")) {   /* ATTIME 2026-12-20: the shipped settings on the fitted kilns (the knobs above move the plant, not these gates) */
-            const double est_h = (double)autotune_az_estimate_s(s_own.ambient_c, a->o.t_test_c, s_max_ramp) / 3600.0, act_h = a->o.ticks / 3600.0;
+            const double est_h = (double)autotune_az_estimate_best_case_s(s_own.ambient_c, a->o.t_test_c, s_max_ramp) / 3600.0, act_h = a->o.ticks / 3600.0;
             bool kept = true;
             for (int z = 0; z < NZ; z++) kept = kept && a->o.res[z].kind != AUTOTUNE_AZ_RES_REFUSED && isfinite(a->o.res[z].kp) && isfinite(a->o.res[z].ti_s);
             TEST_CHECK(a->o.state == AUTOTUNE_ENGINE_DONE && (a->o.flags & AUTOTUNE_AZ_FLAG_RELAY_DONE) != 0u && kept && act_h < 11.5, "owner_real: the all-zones autotune finishes inside 11.5 h with the relay stage reached and gains kept on every zone");
@@ -3510,7 +3510,7 @@ static void part_stockest(void)
         s_stock_name = names[i];
         run_autotune(0);
         const at_out_t *a = &s_at_out[0];
-        const double est = (double)autotune_az_estimate_s(s_amb_c, a->o.t_test_c, 300.0f) / 3600.0;
+        const double est = (double)autotune_az_estimate_best_case_s(s_amb_c, a->o.t_test_c, 300.0f) / 3600.0;
         printf("STOCK %s: state %d flags 0x%X T_test %.0f est %.2f h actual %.2f h est-actual %+.2f h %s\n", names[i], (int)a->o.state, (unsigned)a->o.flags, (double)a->o.t_test_c, est,
                a->o.ticks / 3600.0, est - a->o.ticks / 3600.0, a->o.reason);
         {   /* ATTIME 2026-12-20: the start estimate against the run; the tau-6 h kiln is judged by the estimate re-made at its checkpoint */

@@ -111,7 +111,7 @@ bool autotune_az_start_refused(float est_s)
     return est_s - AUTOTUNE_AZ_ESTIMATE_SLACK_S > AUTOTUNE_AZ_RUN_CAP_S;
 }
 
-float autotune_az_estimate_s(float start_c, float t_test_c, float max_ramp_c_per_hr)
+float autotune_az_estimate_best_case_s(float start_c, float t_test_c, float max_ramp_c_per_hr)
 {
     az_sched_t s;
     az_sched(&s, start_c, t_test_c, max_ramp_c_per_hr);
@@ -131,6 +131,45 @@ float autotune_az_estimate_s(float start_c, float t_test_c, float max_ramp_c_per
         t += (bulk_end - at) / rc * 3600.0f + (t_test_c - bulk_end) / fminf(rc, AUTOTUNE_AZ_ARRIVAL_RATE_C_PER_HR) * 3600.0f;
     }
     return t + AUTOTUNE_AZ_SETTLE_EXPECTED_S + AUTOTUNE_AZ_DWELL_EXPECTED_S + AUTOTUNE_AZ_RELAY_EXPECTED_S;
+}
+
+/* ATEST (docs/sim/SIZEPOW_STUDY.md question 3): the honest estimate. Fitted on the 83 main-grid sim runs that ran their course (owner kiln 197 L, 10.5 kW,
+ * 1300 C, wizard ramp 300 C/h): mean error -0.34 h, mean absolute 1.42 h, worst -3.54 h (the best case: -2.65 / 2.79 / -5.17 h). Blind to kiln mass: a kiln
+ * 2 to 3 times slower than the fit kiln is still under-estimated. Pure: no allocation, floats only (httpd stack). */
+float autotune_az_estimate_s(float start_c, float t_test_c, float max_ramp_c_per_hr, float kiln_max_c, float first_heat_cpm)
+{
+    if (!(first_heat_cpm > 0.0f) || !isfinite(first_heat_cpm) || !(kiln_max_c > 20.0f) || !isfinite(kiln_max_c) || !isfinite(start_c) || !isfinite(t_test_c))
+        return autotune_az_estimate_best_case_s(start_c, t_test_c, max_ramp_c_per_hr);
+    az_sched_t s;
+    az_sched(&s, start_c, t_test_c, max_ramp_c_per_hr);
+    const float rate = fminf(s.rate, AUTOTUNE_AZ_FIT_RAMP_CAP_C_PER_HR);
+    float t = 0.0f;
+    float at = start_c;
+    if (s.candle) {
+        t += (AUTOTUNE_AZ_CANDLE_TARGET_C - start_c) / s.candle_rate * 3600.0f + AUTOTUNE_AZ_CANDLE_HOLD_S;
+        at = AUTOTUNE_AZ_CANDLE_TARGET_C;
+    }
+    if (s.cp) {
+        t += (s.t_cp - at) / rate * 3600.0f + AUTOTUNE_AZ_CP_HOLD_EXPECTED_S;
+        at = s.t_cp;
+    }
+    const float span = kiln_max_c - 20.0f;
+    const float arrive = fmaxf(at, t_test_c - AUTOTUNE_AZ_FIT_ARRIVAL_C); /* the climb is in 5 C steps up to here and one closed step after it (no step-size jitter in the estimate) */
+    float x = at;
+    for (int pass = 0; pass < 2; pass++) {
+        const float stop = pass == 0 ? arrive : t_test_c;
+        while (x < stop) { /* at most 300 steps */
+            const float step = pass == 0 ? fminf(5.0f, stop - x) : stop - x;
+            const float q = AUTOTUNE_AZ_FIT_DMAX * (x - 20.0f) / span; /* heat loss as a fraction of the rated power */
+            const float net = fmaxf(first_heat_cpm * 60.0f * (1.0f - q), AUTOTUNE_AZ_FIT_NET_MIN_C_PER_HR);
+            float r = fminf(rate, AUTOTUNE_AZ_FIT_CLIMB_NET_FRAC * net);
+            if (pass == 1) r = fminf(r, AUTOTUNE_AZ_FIT_ARRIVAL_RATE_C_PER_HR);
+            t += step / r * 3600.0f;
+            x += step;
+        }
+    }
+    const float tau_s = 60.0f * span / (first_heat_cpm * AUTOTUNE_AZ_FIT_DMAX);
+    return t + AUTOTUNE_AZ_FIT_TAU_FRAC * tau_s;
 }
 
 float autotune_az_predicted_total_s(float est_s, uint32_t relay_need_s)
@@ -170,14 +209,14 @@ bool autotune_az_start_warning(float total_s, char *out, size_t cap)
     if (total_s > AUTOTUNE_AZ_RUN_CAP_S) { /* over the cap (the start allows up to AUTOTUNE_AZ_ESTIMATE_SLACK_S of it): say what may happen, the checkpoint decides */
         n = az_w_str(out, cap, n, " h is over the ");
         n = az_w_uint(out, cap, n, (unsigned)(AUTOTUNE_AZ_RUN_CAP_S / 3600.0f));
-        (void)az_w_str(out, cap, n, " h limit: this kiln may reach the 16 h limit before the relay step.");
+        (void)az_w_str(out, cap, n, " h limit: this level may not finish inside the 16 h limit on this kiln and may be cut off before the relay step. A run that does not finish stores nothing, and a lower test temperature is more likely to give a result.");
         return true;
     }
     n = az_w_str(out, cap, n, " h is ");
     n = az_w_uint(out, cap, n, (unsigned)(AUTOTUNE_AZ_WARN_FRAC * 100.0f + 0.5f));
     n = az_w_str(out, cap, n, "% or more of the ");
     n = az_w_uint(out, cap, n, (unsigned)(AUTOTUNE_AZ_RUN_CAP_S / 3600.0f));
-    (void)az_w_str(out, cap, n, " h limit: a slow kiln may run out of time, and the relay or the result may then be flagged.");
+    (void)az_w_str(out, cap, n, " h limit: this level may not finish inside the 16 h limit on this kiln. A run that does not finish stores nothing, and a lower test temperature is more likely to give a result.");
     return true;
 }
 
@@ -666,7 +705,7 @@ static AZ_NOINLINE bool az_launch(uint8_t mask, float start_c, float amb_c, floa
     w->kiln_max_c = kiln_max_c;
     w->t_test_defaulted = t_test_defaulted;
     w->start_tick = xTaskGetTickCount();
-    const float est_s = autotune_az_estimate_s(start_c, t_test_c, max_ramp);
+    const float est_s = autotune_az_estimate_s(start_c, t_test_c, max_ramp, kiln_max_c, s_az_first_heat_rate_cpm); /* ATEST: the displayed time */
     if (!az_claim(w, mask, est_s, zones_gen, err_msg, err_cap)) {
         free(w);
         return false;
@@ -1437,7 +1476,7 @@ bool autotune_engine_run_all(float t_test_c, char *err_msg, size_t err_cap)
     if (!az_check_readings(set.tuned_mask, t_test_c, &start_c, &amb_c, err_msg, err_cap)) return false;
 
     max_ramp = az_clamp_ramp_to_s8(max_ramp);
-    float est_s = autotune_az_estimate_s(start_c, t_test_c, max_ramp);
+    const float est_s = autotune_az_estimate_best_case_s(start_c, t_test_c, max_ramp); /* the refusal stays on the best case (ATEST) */
     if (autotune_az_start_refused(est_s)) {
         if (err_msg) {
             snprintf(err_msg, err_cap,
@@ -1447,7 +1486,8 @@ bool autotune_engine_run_all(float t_test_c, char *err_msg, size_t err_cap)
         return false;
     }
 
-    const float total_s = autotune_az_predicted_total_s(est_s, az_relay_need_start_s(set.tuned_mask));
+    const float fit_s = autotune_az_estimate_s(start_c, t_test_c, max_ramp, kiln_max, az_first_heat_rate_cpm()); /* ATEST: the warning and the displayed time use the honest estimate */
+    const float total_s = autotune_az_predicted_total_s(fit_s, az_relay_need_start_s(set.tuned_mask));
     if (!az_launch(set.tuned_mask, start_c, amb_c, t_test_c, max_ramp, kiln_max, t_test_defaulted, zones_gen, err_msg, err_cap)) return false;
     az_finish_start_warning(set.tuned_mask, start_c, t_test_c, max_ramp, total_s, err_msg, err_cap);
     return true;

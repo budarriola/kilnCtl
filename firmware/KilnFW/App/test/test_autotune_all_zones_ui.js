@@ -208,6 +208,11 @@ assert(/Recommended: <a href="\/settings\/zones#azAutotuneCard">/.test(W), 'wiza
 }
 assert(/id="azDiscardBtn"/.test(Z) && /getElementById\('azDiscardBtn'\)\.addEventListener\('click'[\s\S]{0,200}fetch\('\/api\/autotune\/abort', \{ method: 'POST', headers: [^}]*\}, body: 'dismiss=1' \}\)/.test(Z), 'L6: the Discard result button posts the existing abort route with dismiss=1 (no new URI)');
 assert(/azDiscardBtn'\)\.disabled = !\(fin && !azBusy\)/.test(Z), 'L6: Discard is enabled only for a finished (done / aborted) result');
+{ // ATEST: the firmware's do-not-finish warning reaches the status line whole
+  const w = 'Predicted run time 14.3 h is 85% or more of the 16 h limit: this level may not finish inside the 16 h limit on this kiln. A run that does not finish stores nothing, and a lower test temperature is more likely to give a result.';
+  assert(az.startWarn(JSON.stringify({ ok: true, scope: 'all', warning: w })) === w, 'ATEST: the warning text is passed to the page unchanged');
+  assert(/may not finish inside the 16 h limit/.test(w) && /stores nothing/.test(w) && /lower test temperature/.test(w), 'ATEST: the wording says it may not finish, nothing is stored, and a lower temperature is more likely to work');
+}
 assert(az.startWarn('{"ok":true,"scope":"all","warning":"predicted run 14.2 h"}') === 'predicted run 14.2 h' && az.startWarn('{"ok":true,"scope":"all"}') === '' && az.startWarn('not json') === '', 'AT-FIT: the start response warning is read, absent or unreadable gives none');
 assert(/azStartWarn = azStartWarning\(t\); window\.kcRunStarted\(azStartWarn/.test(Z) && /' Warning: ' \+ azStartWarn/.test(Z), 'AT-FIT: the start warning is kept and shown on the status line while the run is active');
 { // atpage: stated against taken, the start form's default hint, and an end reason for every run that ends without a result
