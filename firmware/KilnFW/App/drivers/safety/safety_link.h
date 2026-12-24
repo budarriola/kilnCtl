@@ -1453,7 +1453,7 @@ typedef struct {
     bool                  diag_stale_latched; /* REBOOTFX7 LOW-1: set once the DIAG age was seen past SAFETY_LINK_DIAG_FRESH_MS; cleared only by the next DIAG apply */
     uint32_t              diag_tick; /* ms receive stamp (uart_proto_message_t::rx_ms), not a tick count */
     /* cost-e1: Frame E energy_wh (f64 at bytes 47..54, Wh since the Pico last booted) and the ms receive stamp of the frame that carried it.
-     * Kept out of `cached` so safety_link_status_t does not grow. Read only through safety_link_get_power_energy(). */
+     * Kept out of `cached` so safety_link_status_t does not grow. Read only through safety_link_get_power_energy_ex(). */
     double                power_energy_wh;
     uint32_t              power_energy_rx_ms;
     bool                  power_energy_known;
@@ -1914,13 +1914,10 @@ esp_err_t safety_link_get_diag_trip_reason(SafetyLinkClass *link, bool *out_fres
 #define SAFETY_LINK_POWER_FRESH_MS 6500u
 
 /* cost-e1: the Pico's Frame E energy counter (Wh since the Pico last booted; resets on its reboot) and the 120 s average total power
- * (NaN if a contributing channel is invalid or mains voltage is unset). *out_valid is true only when the link is up, a POWER frame
- * arrived within SAFETY_LINK_POWER_FRESH_MS and the counter is finite and non-negative; otherwise *out_energy_wh is 0. Short lock,
- * no status-struct copy. */
-esp_err_t safety_link_get_power_energy(SafetyLinkClass *link, bool *out_valid, double *out_energy_wh, float *out_power_total_w);
-
-/* cost-e1 (review H2): the same read plus the Frame E flags the energy accounting must see before it trusts the counter. calibrated /
- * mains_configured / clipped are the Pico's own bits (flags bit2 / bit0 / bit1): calibrated is ONE bit for the whole current measurement
+ * (NaN if a contributing channel is invalid or mains voltage is unset), plus the Frame E flags the energy accounting must see before it
+ * trusts the counter. valid is true only when the link is up, a POWER frame arrived within SAFETY_LINK_POWER_FRESH_MS and the counter is
+ * finite and non-negative; otherwise energy_wh is 0. Short lock, no status-struct copy.
+ * calibrated / mains_configured / clipped are the Pico's own bits (flags bit2 / bit0 / bit1): calibrated is ONE bit for the whole current measurement
  * (the Pico reports it when its CT calibration is usable), mains_configured says power uses a configured nominal voltage. Both are false
  * when no frame arrived. *out is zeroed first; valid has the meaning above. */
 typedef struct {

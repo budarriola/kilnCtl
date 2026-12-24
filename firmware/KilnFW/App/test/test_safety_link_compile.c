@@ -1092,13 +1092,15 @@ static void set_power_frame_v2(uint8_t *p, uint8_t flags, uint16_t c0, uint16_t 
     memcpy(&p[59], &c2, sizeof(uint16_t));
 }
 
-// cost-e1: the Frame E energy counter is cached and served by safety_link_get_power_energy(). The frame is produced by the CommonFW
-// ENCODER (the reference layout), so a drift in either side's byte offset turns this red.
-static void power_energy_apply(SafetyLinkClass *link, double energy_wh, float p_total_w)
+// cost-e1: the Frame E energy counter is cached and served by safety_link_get_power_energy_ex(). The frame is produced by the CommonFW
+// ENCODER (the reference layout), so a drift in either side's byte offset or flag bit turns this red. The flags go through the codec
+// (pw.flags -> wire -> safety_apply_power), never by setting cached fields.
+static void power_energy_apply_flags(SafetyLinkClass *link, double energy_wh, float p_total_w, uint8_t flags)
 {
     kilnlink_power_t pw;
     memset(&pw, 0, sizeof(pw));
     pw.power_window_s = 120;
+    pw.flags = flags;
     pw.mains_voltage_v = 240.0f;
     pw.p_total_w = p_total_w;
     pw.energy_wh = energy_wh;
@@ -1116,47 +1118,53 @@ static void power_energy_apply(SafetyLinkClass *link, double energy_wh, float p_
     link->cached_tick = s_fake_tick_count;
 }
 
+static void power_energy_apply(SafetyLinkClass *link, double energy_wh, float p_total_w)
+{
+    power_energy_apply_flags(link, energy_wh, p_total_w, 0u);
+}
+
 static void test_power_energy_cached_and_gated_on_link_and_freshness(void)
 {
     TEST_SECTION("cost-e1: Frame E energy_wh round-trips from an encoded frame; invalid when the link is down or the frame is stale");
     SafetyLinkClass link = make_link();
     link.initialized = true;
-    bool valid = true;
-    double e = -1.0;
-    float p = 0.0f;
-    TEST_CHECK(safety_link_get_power_energy(&link, &valid, &e, &p) == ESP_OK && !valid && e == 0.0, "no frame yet: invalid, energy 0");
+    safety_link_power_energy_t pe;
+    TEST_CHECK(safety_link_get_power_energy_ex(&link, &pe) == ESP_OK && !pe.valid && pe.energy_wh == 0.0, "no frame yet: invalid, energy 0");
 
     power_energy_apply(&link, 1234.5678, 900.0f);
-    TEST_CHECK(safety_link_get_power_energy(&link, &valid, &e, &p) == ESP_OK, "getter ok");
-    TEST_CHECK(valid && e == 1234.5678 && p == 900.0f, "fresh frame, link up: energy and total power round-trip exactly");
+    TEST_CHECK(safety_link_get_power_energy_ex(&link, &pe) == ESP_OK, "getter ok");
+    TEST_CHECK(pe.valid && pe.energy_wh == 1234.5678 && pe.power_total_w == 900.0f, "fresh frame, link up: energy and total power round-trip exactly");
 
     power_energy_apply(&link, 0.0, NAN);
-    (void)safety_link_get_power_energy(&link, &valid, &e, &p);
-    TEST_CHECK(valid && e == 0.0 && isnan(p), "a zero counter is valid (non-negative); NaN power is passed through for the caller to judge");
+    (void)safety_link_get_power_energy_ex(&link, &pe);
+    TEST_CHECK(pe.valid && pe.energy_wh == 0.0 && isnan(pe.power_total_w), "a zero counter is valid (non-negative); NaN power is passed through for the caller to judge");
 
     power_energy_apply(&link, -5.0, 100.0f);
-    (void)safety_link_get_power_energy(&link, &valid, &e, &p);
-    TEST_CHECK(!valid && e == 0.0, "a negative counter is invalid");
+    (void)safety_link_get_power_energy_ex(&link, &pe);
+    TEST_CHECK(!pe.valid && pe.energy_wh == 0.0, "a negative counter is invalid");
 
     power_energy_apply(&link, (double)NAN, 100.0f);
-    (void)safety_link_get_power_energy(&link, &valid, &e, &p);
-    TEST_CHECK(!valid, "a NaN counter is invalid");
+    (void)safety_link_get_power_energy_ex(&link, &pe);
+    TEST_CHECK(!pe.valid, "a NaN counter is invalid");
 
     power_energy_apply(&link, 50.0, 100.0f);
-    (void)safety_link_get_power_energy(&link, &valid, &e, &p);
-    TEST_CHECK(valid && e == 50.0, "valid again after a good frame");
+    (void)safety_link_get_power_energy_ex(&link, &pe);
+    TEST_CHECK(pe.valid && pe.energy_wh == 50.0, "valid again after a good frame");
     {
-        /* review H2: the extended getter carries the Frame E flags the energy accounting needs, and reports them false when the counter is not valid */
-        safety_link_power_energy_t pe;
-        link.cached.power_calibrated = true;
-        link.cached.power_mains_voltage_configured = true;
-        link.cached.power_any_channel_clipped = false;
+        /* review H2 / LOW-5: the flag bits decoded through the real codec, each separately */
+        power_energy_apply_flags(&link, 50.0, 100.0f, KILNLINK_POWER_FLAG_CALIBRATED | KILNLINK_POWER_FLAG_MAINS_VOLTAGE_CONFIGURED);
         TEST_CHECK(safety_link_get_power_energy_ex(&link, &pe) == ESP_OK && pe.valid && pe.energy_wh == 50.0 && pe.calibrated && pe.mains_configured && !pe.clipped,
-                   "extended getter: counter plus calibrated / mains-configured bits");
-        link.cached.power_calibrated = false;
-        link.cached.power_any_channel_clipped = true;
+                   "codec flags CALIBRATED + MAINS_CONFIGURED: both set, clipped clear");
+        power_energy_apply_flags(&link, 50.0, 100.0f, KILNLINK_POWER_FLAG_MAINS_VOLTAGE_CONFIGURED | KILNLINK_POWER_FLAG_ANY_CHANNEL_CLIPPED);
         (void)safety_link_get_power_energy_ex(&link, &pe);
-        TEST_CHECK(pe.valid && !pe.calibrated && pe.mains_configured && pe.clipped, "extended getter follows each bit separately");
+        TEST_CHECK(pe.valid && !pe.calibrated && pe.mains_configured && pe.clipped, "codec flags MAINS + CLIPPED: calibrated clear");
+        power_energy_apply_flags(&link, 50.0, 100.0f, KILNLINK_POWER_FLAG_CALIBRATED);
+        (void)safety_link_get_power_energy_ex(&link, &pe);
+        TEST_CHECK(pe.valid && pe.calibrated && !pe.mains_configured && !pe.clipped, "codec flag CALIBRATED alone: mains-configured clear");
+        power_energy_apply_flags(&link, 50.0, 100.0f, 0u);
+        (void)safety_link_get_power_energy_ex(&link, &pe);
+        TEST_CHECK(pe.valid && !pe.calibrated && !pe.mains_configured && !pe.clipped, "no flags on the wire: all clear");
+        power_energy_apply_flags(&link, 50.0, 100.0f, KILNLINK_POWER_FLAG_CALIBRATED);
         link.ever_received = false;
         (void)safety_link_get_power_energy_ex(&link, &pe);
         TEST_CHECK(!pe.valid && !pe.calibrated && !pe.mains_configured && !pe.clipped, "link down: every flag false");
@@ -1165,21 +1173,20 @@ static void test_power_energy_cached_and_gated_on_link_and_freshness(void)
     }
 
     /* stale frame, link still up: the link's own status frame keeps arriving, the POWER frame does not */
+    power_energy_apply(&link, 50.0, 100.0f);
     const uint32_t t0 = uart_proto_rx_stamp_ms(s_fake_tick_count);
     while ((uint32_t)(uart_proto_rx_stamp_ms(s_fake_tick_count) - t0) < SAFETY_LINK_POWER_FRESH_MS + 500u) {
         s_fake_tick_count += 10;
     }
     link.cached_tick = s_fake_tick_count; /* link up (a status frame just arrived) */
-    (void)safety_link_get_power_energy(&link, &valid, &e, &p);
-    TEST_CHECK(!valid && e == 0.0, "frame older than SAFETY_LINK_POWER_FRESH_MS with the link up: invalid");
+    (void)safety_link_get_power_energy_ex(&link, &pe);
+    TEST_CHECK(!pe.valid && pe.energy_wh == 0.0, "frame older than SAFETY_LINK_POWER_FRESH_MS with the link up: invalid");
 
     /* link down, frame fresh: a long silence on the status frames */
     power_energy_apply(&link, 60.0, 100.0f);
     link.ever_received = false; /* a link that never received a status frame is down */
-    (void)safety_link_get_power_energy(&link, &valid, &e, &p);
-    TEST_CHECK(!valid, "link down: invalid even though a POWER frame is cached");
-
-    TEST_CHECK(safety_link_get_power_energy(NULL, &valid, &e, &p) == ESP_ERR_INVALID_ARG, "null link refused");
+    (void)safety_link_get_power_energy_ex(&link, &pe);
+    TEST_CHECK(!pe.valid, "link down: invalid even though a POWER frame is cached");
 }
 
 static void test_apply_power_accepts_v1_and_v2_lengths_and_gates_counts_on_flag(void)

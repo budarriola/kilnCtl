@@ -730,7 +730,7 @@ picks it up without a request.
 ## Run energy accounting (COST e1)
 
 The Pico's Frame E carries `energy_wh` (f64, Wh since the Pico last booted, bytes 47..54; no protocol change). `safety_link_frames.c`
-caches it, with the frame's receive stamp, outside `safety_link_status_t`; `safety_link_get_power_energy()` returns it with a validity
+caches it, with the frame's receive stamp, outside `safety_link_status_t`; `safety_link_get_power_energy_ex()` returns it with a validity
 bit (link up, a POWER frame within `SAFETY_LINK_POWER_FRESH_MS` = 6500 ms, finite, non-negative) and the 120 s average total power.
 
 `persist/run_energy.c` (host-tested, `test_run_energy.c`) counts the energy of one run, a profile firing or an autotune session (including the
@@ -746,9 +746,15 @@ cannot tell, measured mode is not used); the counter is valid and its power fini
 (spread over the buckets a gap spans, so a missed tick loses nothing). A decrease, or an increase above 1.5 x whole-kiln nameplate x dt + 1 Wh
 (100 kW when no nameplate), means the Pico rebooted or the counter is not trusted: it is re-baselined and the estimate is used for that tick. dt
 of that bound is the real time since the counter value last changed (Frame E arrives every 2 s against the 1 s tick, so a legitimate step is
-about 2 s of energy), never below `SAFETY_LINK_POWER_FRESH_MS` = 6.5 s. Plausibility net: over the last 120 s of measured ticks, when the estimate
-is at least 20 Wh and measured is below 30 percent of it, the estimate is used (flag MEASURED_LOW) until measured stays above 60 percent for 120 s;
-a collapse costs at most 120 s of estimated power. Measured above 150 percent of the estimate only sets MEASURED_HIGH (information).
+about 2 s of energy), never below `SAFETY_LINK_POWER_FRESH_MS` = 6.5 s. Plausibility net: the counter is a
+120 s moving average (see below), so the module keeps a per-second ring of the estimated power (`RUN_ENERGY_PICO_AVG_S` = 120, mirroring
+`CS_POWER_WINDOW_S`; the mean is over the samples seen until the ring is full, and idle seconds push 0 W, exactly as the Pico's window does) and compares
+the counter increase with the estimate passed through the same average. Over a window of at least 110 s of valid measured ticks (emptied by a
+link outage, an untrusted or rebased tick, a gap over 10 s and a run start, so the net never acts on a half-filled window), when the averaged estimate is
+at least 20 Wh and measured is below 30 percent of it, the estimate is used (flag MEASURED_LOW) until, over a full window with at least 20 Wh of averaged
+estimate, measured is at least 60 percent of it. In low mode the energy added is the averaged estimate, the series that continues the counter's, so a switch
+in either direction counts nothing twice and skips nothing. Under 20 Wh of averaged estimate the mode never changes. A collapse at full power costs at
+most 120 s of estimated power (host test: 263 Wh of 360 at 10.8 kW). Measured above 150 percent of the estimate only sets MEASURED_HIGH (information).
 
 Otherwise ESTIMATED: sum over zones of nameplate W x the fraction of the tick the zone's heater relay(s) were commanded on, dt bounded at 10 s.
 The relay state is the relay shadow (`kiln_io_get_relay_shadow()`: the post minimum-on-time, post load-cap, post-PWM state written to the
@@ -760,8 +766,11 @@ zones; with neither it counts 0 and flags `NAMEPLATE_MISSING`.
 
 Accuracy limits: measured mode needs a calibrated current sensor on every heating zone (otherwise the Pico reports 0 W and the estimate is used,
 flag MEASURED_UNTRUSTED). The Pico computes power from the configured nominal mains voltage times the measured current, so a supply 5 percent
-off nominal gives about 5 percent error (no voltage measurement). The reported `power_w` is a 120 s average, but the energy counter integrates
-the instantaneous power, so cost uses the counter. The estimate is nameplate x relay state: wrong nameplates, aging elements and sag show up
+off nominal gives about 5 percent error (no voltage measurement). The Pico's energy counter integrates the 120 s MOVING AVERAGE of power
+(`current_sense.c`: `p_avg_w` = V x conducting current x conduction fraction over 120 s, then `energy_wh += p_total_w x period`), not the instantaneous
+power, so it lags every burst by up to 120 s. The energy still inside that average when a run ends (about 60 s x the end power, at most about 0.3
+percent of a firing) is never counted; the same up to 60 s x power can be counted twice or skipped where the source switches through a link outage
+or an untrusted period (those ticks use the instant estimate and the next valid counter value is a fresh baseline). The estimate is nameplate x relay state: wrong nameplates, aging elements and sag show up
 as error. `run_start_epoch` is read once at the first tick and not corrected if the wall clock steps later (an NTP sync); `elapsed_s` is monotonic.
 
 Energy after 48 h is in `total_wh` and `overflow_wh`, flagged, and in no bucket; in every snapshot the buckets plus `overflow_wh` equal `total_wh` exactly. A bucket stops at 65535 Wh (flag), never wraps. Frozen at

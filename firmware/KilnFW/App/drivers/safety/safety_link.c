@@ -775,22 +775,6 @@ esp_err_t safety_link_get_power_energy_ex(SafetyLinkClass *link, safety_link_pow
     return ESP_OK;
 }
 
-esp_err_t safety_link_get_power_energy(SafetyLinkClass *link, bool *out_valid, double *out_energy_wh, float *out_power_total_w)
-{
-    if (!link || !out_valid || !out_energy_wh || !out_power_total_w) {
-        return ESP_ERR_INVALID_ARG;
-    }
-    safety_link_power_energy_t pe;
-    const esp_err_t err = safety_link_get_power_energy_ex(link, &pe);
-    if (err != ESP_OK) {
-        return err;
-    }
-    *out_valid = pe.valid;
-    *out_energy_wh = pe.energy_wh;
-    *out_power_total_w = pe.power_total_w;
-    return ESP_OK;
-}
-
 esp_err_t safety_link_get_j7_sample(SafetyLinkClass *link, bool *out_link_up, bool *out_peer_known,
                                     uint16_t *out_peer_protocol, bool *out_peer_compatible,
                                     uint8_t *out_flags, float *out_tc_temp_c, uint16_t *out_age_ms)

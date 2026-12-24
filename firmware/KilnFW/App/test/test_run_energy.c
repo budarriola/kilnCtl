@@ -1,4 +1,5 @@
 // Host tests for persist/run_energy.c (cost-e1): run energy accounting in 15 minute buckets.
+#include <math.h>
 #include <stdint.h>
 #include <string.h>
 
@@ -456,36 +457,6 @@ static void test_sensing_rule(void)
     TEST_CHECK(run_energy_sensing_covers_heaters(3, relay_two, ct_two, k_ok, true, false), "a zone without a heater relay needs no sensor");
 }
 
-static void test_h2_net_collapse_and_recover(void)
-{
-    TEST_SECTION("run_energy H2b: measured collapses to 0 with relays on: estimate takes over within ~84 s, loss bounded by the window, recovers");
-    sim_t s; sim_reset(&s);
-    full_power();
-    s.pico_valid = true; s.pico_wh = 0.0; s.pico_power_w = 10800.0f;
-    frames_t f = { 0.0, 0 };
-    sim_tick(&s, 1000u);
-    start_run(&s, 1);
-    frames_run(&s, &f, 600, 10800.0, 2u, 0u);       /* A: good */
-    run_energy_get_snapshot(&s_snap);
-    TEST_CHECK((s_snap.flags & RUN_ENERGY_FLAG_MEASURED_LOW) == 0 && s_snap.estimated_s == 0, "no false alarm while measured matches");
-    uint32_t est_before = s_snap.estimated_s;
-    frames_run(&s, &f, 300, 0.0, 2u, 0u);           /* B: the counter stops (sensor gone) with the relays on */
-    run_energy_get_snapshot(&s_snap);
-    TEST_CHECK((s_snap.flags & RUN_ENERGY_FLAG_MEASURED_LOW) != 0, "implausibly-low flag set");
-    TEST_CHECK(s_snap.estimated_s - est_before >= 200 && s_snap.estimated_s - est_before <= 300 - 60, "switched to the estimate within about 120 s");
-    const double true_b = 10800.0 * 900.0 / 3600.0; /* 2700 Wh over A + B */
-    TEST_CHECK(s_snap.total_wh + 360u >= (uint32_t)true_b && s_snap.total_wh <= (uint32_t)true_b + 4u,
-               "total loses at most 120 s of the estimated power (360 Wh) against the true energy");
-    frames_run(&s, &f, 400, 10800.0, 2u, 0u);       /* C: the sensor is back */
-    run_energy_get_snapshot(&s_snap);
-    const uint32_t meas_c = s_snap.measured_s;
-    frames_run(&s, &f, 100, 10800.0, 2u, 0u);
-    run_energy_get_snapshot(&s_snap);
-    TEST_CHECK(s_snap.measured_s - meas_c >= 95, "measured is used again after the recovery time");
-    const double true_all = 10800.0 * 1300.0 / 3600.0;
-    TEST_CHECK(s_snap.total_wh + 360u >= (uint32_t)(true_all + 10800.0 * 100.0 / 3600.0) && s_snap.total_wh <= (uint32_t)(true_all + 3000.0 + 8.0), "total after recovery stays within the same bound");
-}
-
 static void test_h2_high_flag_info_only(void)
 {
     TEST_SECTION("run_energy H2b: measured above 150 percent of the estimate is flagged, never discarded");
@@ -606,6 +577,303 @@ static void test_l1_buckets_add_up(void)
     TEST_CHECK(s_snap.total_wh > 1000, "the sequence did accumulate energy");
 }
 
+
+/* ---- HIGH-1: a Pico model that produces the counter the way current_sense.c does ----
+ * Per second the Pico's window (CS_POWER_WINDOW_S = 120 samples of what the sensor reads) is averaged (divided by the samples seen until the
+ * window is full) and that average is added to the counter; the counter is published every 2 s. `gain` is the sensor's gain (1 = perfect). */
+typedef struct {
+    float  ring[RUN_ENERGY_PICO_AVG_S];
+    unsigned head, n;
+    double sum;
+    double wh;          /* the Pico's counter */
+    double true_wh;     /* ground truth: what the heaters really drew */
+    unsigned sec;
+} rig_t;
+
+static void rig_init(rig_t *r, bool window_filled)
+{
+    memset(r, 0, sizeof(*r));
+    if (window_filled) { r->n = RUN_ENERGY_PICO_AVG_S; } /* the Pico has been up (idle) for longer than the window */
+}
+
+/* One second: the relays are `on` (all zones) drawing `draw_w`; the sensor reads gain x draw. */
+static void rig_sec(sim_t *s, rig_t *r, bool on, double draw_w, double gain, bool tick_link)
+{
+    const double actual = on ? draw_w : 0.0;
+    if (r->n == RUN_ENERGY_PICO_AVG_S) { r->sum -= r->ring[r->head]; } else { r->n++; }
+    r->ring[r->head] = (float)(actual * gain);
+    r->sum += (double)r->ring[r->head];
+    r->head = (r->head + 1u) % RUN_ENERGY_PICO_AVG_S;
+    r->wh += (r->sum / (double)r->n) / 3600.0;
+    r->true_wh += actual / 3600.0;
+    r->sec++;
+    if ((r->sec & 1u) == 0u) { s->pico_wh = r->wh; }
+    for (int i = 0; i < NZ; i++) { s_duty[i] = on ? 1.0f : 0.0f; } /* nameplate 3 x 3600 W */
+    if (tick_link) { sim_tick(s, 1000u); } else { s->now_ms += 1000u; }
+}
+
+typedef bool (*pattern_fn)(uint32_t t);
+static bool pat_full(uint32_t t) { (void)t; return true; }
+static bool pat_30_60(uint32_t t) { return (t % 60u) < 30u; }
+static bool pat_20_60(uint32_t t) { return (t % 60u) < 20u; }
+static bool pat_burst(uint32_t t) { return (t % 300u) < 10u; }
+
+static void rig_start(sim_t *s, rig_t *r, bool filled, uint32_t idle_s)
+{
+    sim_reset(s);
+    s->pico_valid = true; s->pico_power_w = 1.0f;
+    rig_init(r, filled);
+    for (uint32_t i = 0; i < idle_s; i++) { rig_sec(s, r, false, 0.0, 1.0, true); }
+    start_run(s, 1);
+}
+
+static double pct(double a, double b) { return b > 0.0 ? 100.0 * (a - b) / b : 0.0; }
+
+static void case_pattern(const char *name, pattern_fn pat, double draw_w, uint32_t run_s, bool filled, uint32_t idle_s, double tol_pct)
+{
+    sim_t s; rig_t r;
+    rig_start(&s, &r, filled, idle_s);
+    for (uint32_t t = 0; t < run_s; t++) { rig_sec(&s, &r, pat(t), draw_w, 1.0, true); }
+    run_energy_get_snapshot(&s_snap);
+    const double err = pct((double)s_snap.total_wh, r.true_wh);
+    printf("  [case] %-34s true %.0f Wh counted %u Wh err %+.2f%% flags 0x%04X est_s %u\n", name, r.true_wh, (unsigned)s_snap.total_wh, err,
+           (unsigned)s_snap.flags, (unsigned)s_snap.estimated_s);
+    char msg[160];
+    snprintf(msg, sizeof(msg), "%s: within %.1f percent of the true energy", name, tol_pct);
+    TEST_CHECK(fabs(err) <= tol_pct, msg);
+    snprintf(msg, sizeof(msg), "%s: MEASURED_LOW never set, no second estimated", name);
+    TEST_CHECK((s_snap.flags & RUN_ENERGY_FLAG_MEASURED_LOW) == 0 && s_snap.estimated_s == 0, msg);
+}
+
+static void test_net_pico_model_cases(void)
+{
+    TEST_SECTION("run_energy HIGH-1: against a Pico that averages power over 120 s, a correct sensor never trips the net (6 h runs, error bound 1 percent)");
+    const uint32_t six_h = 21600u;
+    case_pattern("perfect, full power, idle first", pat_full, 10800.0, six_h, true, 300u, 1.0);
+    case_pattern("perfect, full power, fresh Pico", pat_full, 10800.0, six_h, false, 0u, 1.0);
+    case_pattern("PWM 30 s of 60 s", pat_30_60, 10800.0, six_h, true, 300u, 1.0);
+    case_pattern("PWM 20 s of 60 s", pat_20_60, 10800.0, six_h, true, 300u, 1.0);
+    case_pattern("10 s bursts every 300 s", pat_burst, 10800.0, 72u * 300u + 150u, true, 300u, 1.0);
+    case_pattern("true draw 0.70 x nameplate", pat_full, 0.70 * 10800.0, six_h, true, 300u, 1.0);
+    case_pattern("true draw 0.55 x nameplate", pat_full, 0.55 * 10800.0, six_h, true, 300u, 1.0);
+    case_pattern("true draw 0.40 x nameplate", pat_full, 0.40 * 10800.0, six_h, true, 300u, 1.0);
+    case_pattern("true draw 0.55 x, PWM 30 of 60", pat_30_60, 0.55 * 10800.0, six_h, true, 300u, 1.0);
+
+    /* cold start: the very first minutes of a run after a long idle, window of zeros in the Pico */
+    {
+        sim_t s; rig_t r;
+        rig_start(&s, &r, true, 600u);
+        for (uint32_t t = 0; t < 300u; t++) { rig_sec(&s, &r, true, 10800.0, 1.0, true); }
+        run_energy_get_snapshot(&s_snap);
+        TEST_CHECK((s_snap.flags & RUN_ENERGY_FLAG_MEASURED_LOW) == 0 && s_snap.estimated_s == 0, "cold start, 300 s at full power: no MEASURED_LOW, nothing estimated");
+        /* what the counter has really delivered: the lag is inherent, the module must report the counter (within 1 Wh) */
+        TEST_CHECK(fabs((double)s_snap.total_wh - r.wh) <= 1.5, "cold start: the total is the counter's own delta");
+    }
+    /* a run shorter than the window */
+    {
+        sim_t s; rig_t r;
+        rig_start(&s, &r, true, 600u);
+        for (uint32_t t = 0; t < 90u; t++) { rig_sec(&s, &r, true, 10800.0, 1.0, true); }
+        run_energy_get_snapshot(&s_snap);
+        printf("  [case] run of 90 s: true %.0f Wh counted %u Wh\n", r.true_wh, (unsigned)s_snap.total_wh);
+        TEST_CHECK((s_snap.flags & RUN_ENERGY_FLAG_MEASURED_LOW) == 0 && s_snap.estimated_s == 0, "90 s run: net never acts (window not full), nothing estimated");
+        TEST_CHECK(fabs((double)s_snap.total_wh - r.wh) <= 1.5 && r.wh > 0.30 * r.true_wh && r.wh < 0.45 * r.true_wh, "90 s run: counter delta only (lag is 55 to 70 percent), no invented energy");
+    }
+}
+
+static void test_net_collapse_and_recovery(void)
+{
+    TEST_SECTION("run_energy HIGH-1: sensor collapses to zero at full power: low mode entered, extra error <= 360 Wh (120 s x 10.8 kW), recovers");
+    sim_t s; rig_t r;
+    rig_start(&s, &r, true, 300u);
+    for (uint32_t t = 0; t < 3600u; t++) { rig_sec(&s, &r, true, 10800.0, 1.0, true); }
+    run_energy_get_snapshot(&s_snap);
+    TEST_CHECK((s_snap.flags & RUN_ENERGY_FLAG_MEASURED_LOW) == 0, "good hour: no flag");
+    const double lag_end_good = r.true_wh - (double)s_snap.total_wh;
+    for (uint32_t t = 0; t < 3600u; t++) { rig_sec(&s, &r, true, 10800.0, 0.0, true); } /* the sensor reads 0 for an hour */
+    run_energy_get_snapshot(&s_snap);
+    TEST_CHECK((s_snap.flags & RUN_ENERGY_FLAG_MEASURED_LOW) != 0, "collapse: MEASURED_LOW set");
+    const double extra = (r.true_wh - (double)s_snap.total_wh) - lag_end_good;
+    printf("  [case] collapse hour: extra error %.0f Wh (bound 360), estimated_s %u\n", extra, (unsigned)s_snap.estimated_s);
+    TEST_CHECK(extra >= -5.0 && extra <= 360.0, "collapse: extra error (beyond the inherent lag) bounded by 360 Wh");
+    TEST_CHECK(s_snap.estimated_s >= 3600u - 170u, "collapse: the estimate is used from about 150 s after the collapse (window must fall below 30 percent)");
+    const uint32_t meas_before = s_snap.measured_s;
+    for (uint32_t t = 0; t < 3600u; t++) { rig_sec(&s, &r, true, 10800.0, 1.0, true); } /* the sensor is back */
+    run_energy_get_snapshot(&s_snap);
+    printf("  [case] recovery hour: measured_s +%u of 3600, total error %+.2f%%\n", (unsigned)(s_snap.measured_s - meas_before),
+           pct((double)s_snap.total_wh, r.true_wh));
+    TEST_CHECK(s_snap.measured_s - meas_before >= 3600u - 170u, "recovery: measured again within about 150 s of the sensor returning");
+    const double extra_all = (r.true_wh - (double)s_snap.total_wh) - lag_end_good;
+    TEST_CHECK(extra_all >= -5.0 && extra_all <= 720.0, "after recovery: extra error still bounded by 720 Wh (collapse + ramp)");
+}
+
+static void test_net_never_at_start_or_after_outage(void)
+{
+    TEST_SECTION("run_energy HIGH-1: low mode is not entered at run start or after a link outage until the window holds data on both sides");
+    sim_t s; rig_t r;
+    rig_start(&s, &r, true, 300u);
+    for (uint32_t t = 0; t < 100u; t++) { rig_sec(&s, &r, true, 10800.0, 0.0, true); } /* dead sensor from the first second */
+    run_energy_get_snapshot(&s_snap);
+    TEST_CHECK((s_snap.flags & RUN_ENERGY_FLAG_MEASURED_LOW) == 0, "dead sensor from run start: no switch within the first 100 s (window not full)");
+    for (uint32_t t = 0; t < 100u; t++) { rig_sec(&s, &r, true, 10800.0, 0.0, true); }
+    run_energy_get_snapshot(&s_snap);
+    TEST_CHECK((s_snap.flags & RUN_ENERGY_FLAG_MEASURED_LOW) != 0, "dead sensor: switched once the window is full");
+    /* healthy for 10 min, link outage 150 s, dead sensor on return */
+    rig_start(&s, &r, true, 300u);
+    for (uint32_t t = 0; t < 600u; t++) { rig_sec(&s, &r, true, 10800.0, 1.0, true); }
+    s.pico_valid = false;
+    for (uint32_t t = 0; t < 150u; t++) { rig_sec(&s, &r, true, 10800.0, 1.0, true); }
+    s.pico_valid = true;
+    for (uint32_t t = 0; t < 60u; t++) { rig_sec(&s, &r, true, 10800.0, 0.0, true); }
+    run_energy_get_snapshot(&s_snap);
+    TEST_CHECK((s_snap.flags & RUN_ENERGY_FLAG_MEASURED_LOW) == 0, "dead sensor 60 s after a link outage: no switch yet (window refilling)");
+    for (uint32_t t = 0; t < 200u; t++) { rig_sec(&s, &r, true, 10800.0, 0.0, true); }
+    run_energy_get_snapshot(&s_snap);
+    TEST_CHECK((s_snap.flags & RUN_ENERGY_FLAG_MEASURED_LOW) != 0, "dead sensor: switched after the window refilled");
+}
+
+static void test_net_min_estimate_and_partial_recovery(void)
+{
+    TEST_SECTION("run_energy HIGH-1: under 20 Wh of averaged estimate the mode does not change; recovery needs 60 percent");
+    /* a 600 W kiln, 10 s bursts every 300 s: about 1.7 Wh per window, a dead sensor reads zero: nothing to judge */
+    {
+        sim_t s; rig_t r;
+        rig_start(&s, &r, true, 300u);
+        for (int i = 0; i < NZ; i++) { s_plate[i] = 200.0f; }
+        for (uint32_t t = 0; t < 7200u; t++) { rig_sec(&s, &r, pat_burst(t), 600.0, 0.0, true); }
+        run_energy_get_snapshot(&s_snap);
+        TEST_CHECK((s_snap.flags & RUN_ENERGY_FLAG_MEASURED_LOW) == 0 && s_snap.estimated_s == 0, "estimate window under 20 Wh: mode unchanged (stays measured, no flag)");
+    }
+    /* collapse, then the sensor returns reading half: stays on the estimate; back to full: measured again */
+    {
+        sim_t s; rig_t r;
+        rig_start(&s, &r, true, 300u);
+        for (uint32_t t = 0; t < 600u; t++) { rig_sec(&s, &r, true, 10800.0, 1.0, true); }
+        for (uint32_t t = 0; t < 600u; t++) { rig_sec(&s, &r, true, 10800.0, 0.0, true); }
+        run_energy_get_snapshot(&s_snap);
+        const uint32_t m0 = s_snap.measured_s;
+        for (uint32_t t = 0; t < 900u; t++) { rig_sec(&s, &r, true, 10800.0, 0.5, true); }
+        run_energy_get_snapshot(&s_snap);
+        TEST_CHECK(s_snap.measured_s == m0, "sensor back at 50 percent (< 60): still on the estimate for 15 min");
+        for (uint32_t t = 0; t < 400u; t++) { rig_sec(&s, &r, true, 10800.0, 1.0, true); }
+        run_energy_get_snapshot(&s_snap);
+        TEST_CHECK(s_snap.measured_s > m0 + 200u, "sensor back at 100 percent: measured again within 200 s");
+    }
+}
+
+/* ---- MEDIUM-1: the order of refresh and link read ---- */
+typedef struct { int calls; int refresh_seq; int counter_seq; bool trusted; run_energy_counter_t c; } gather_ctx_t;
+static bool g_refresh(void *ctx) { gather_ctx_t *g = (gather_ctx_t *)ctx; g->refresh_seq = ++g->calls; return g->trusted; }
+static bool g_counter(void *ctx, run_energy_counter_t *out) { gather_ctx_t *g = (gather_ctx_t *)ctx; g->counter_seq = ++g->calls; *out = g->c; return true; }
+
+static void test_m1_first_tick_trust(void)
+{
+    TEST_SECTION("run_energy MEDIUM-1: the first tick of a run is judged against this run's configuration; sensing changed between runs");
+    run_energy_gather_t g; memset(&g, 0, sizeof(g));
+    gather_ctx_t c; memset(&c, 0, sizeof(c));
+    c.trusted = true;
+    c.c.valid = true; c.c.energy_wh = 10.0; c.c.power_total_w = 100.0f; c.c.calibrated = true; c.c.mains_configured = true;
+    run_energy_in_t in; memset(&in, 0, sizeof(in));
+    run_energy_gather(&g, false, g_refresh, g_counter, &c, &in); /* idle after boot */
+    TEST_CHECK(c.refresh_seq == 0 && !in.measured_trusted, "idle: no refresh, not trusted");
+    c.calls = 0;
+    run_energy_gather(&g, true, g_refresh, g_counter, &c, &in); /* first tick of the first run after boot, fully commissioned kiln */
+    TEST_CHECK(c.refresh_seq == 1 && c.counter_seq == 2, "refresh runs before the counter read");
+    TEST_CHECK(in.measured_trusted && in.pico_valid, "first run after boot on a commissioned kiln: trusted from tick one");
+    /* a whole first run through the module: no untrusted flag */
+    {
+        sim_t s; sim_reset(&s);
+        run_energy_gather_t g2; memset(&g2, 0, sizeof(g2));
+        gather_ctx_t c2 = c;
+        for (int i = 0; i < 40; i++) {
+            c2.c.energy_wh += 0.5;
+            run_energy_in_t x; memset(&x, 0, sizeof(x));
+            x.run_active = i >= 1; x.run_key = 1; x.now_ms = 1000000u + 1000u * (uint32_t)i; x.zone_count = NZ; x.zone_on = s_duty; x.zone_nameplate_w = s_plate; x.nameplate_total_w = 10800.0f;
+            run_energy_gather(&g2, x.run_active, g_refresh, g_counter, &c2, &x);
+            run_energy_tick(&x);
+        }
+        run_energy_get_snapshot(&s_snap);
+        TEST_CHECK((s_snap.flags & RUN_ENERGY_FLAG_MEASURED_UNTRUSTED) == 0 && s_snap.measured_s > 30, "first run: MEASURED_UNTRUSTED never set");
+    }
+    /* sensing changed between runs: the second run's first tick uses the new answer */
+    run_energy_gather(&g, false, g_refresh, g_counter, &c, &in); /* run ends */
+    c.trusted = false;
+    run_energy_gather(&g, true, g_refresh, g_counter, &c, &in);
+    TEST_CHECK(!in.measured_trusted, "sensing no longer covers the heaters: untrusted from the first tick of the next run");
+    c.trusted = true;
+    c.c.calibrated = false;
+    run_energy_gather(&g, false, g_refresh, g_counter, &c, &in);
+    run_energy_gather(&g, true, g_refresh, g_counter, &c, &in);
+    TEST_CHECK(!in.measured_trusted, "Pico not calibrated: untrusted");
+    c.c.calibrated = true;
+    c.trusted = false;
+    const int seq_before = c.refresh_seq;
+    run_energy_gather(&g, true, g_refresh, g_counter, &c, &in); /* same run, within 30 s: no refresh, the run keeps the configuration read at its start */
+    TEST_CHECK(c.refresh_seq == seq_before && in.measured_trusted, "same run, within 30 s: no refresh, trust kept");
+    c.c.valid = false;
+    run_energy_gather(&g, true, g_refresh, g_counter, &c, &in);
+    TEST_CHECK(!in.measured_trusted && !in.pico_valid, "counter invalid: untrusted, not valid");
+}
+
+static void test_l1_partial_nameplate_jump_bound(void)
+{
+    TEST_SECTION("run_energy LOW-1: a zone with an unknown nameplate does not shrink the jump bound");
+    const uint8_t relay[3] = { 1, 2, 4 };
+    const float plate[3] = { 1000.0f, 0.0f, 0.0f };
+    const float full[3] = { 1000.0f, 2000.0f, 3000.0f };
+    TEST_CHECK(run_energy_jump_total_w(3, relay, plate) == 0.0f, "one known zone, two unknown heater zones: whole-kiln unknown (0)");
+    TEST_CHECK(run_energy_jump_total_w(3, relay, full) == 6000.0f, "all known: the sum");
+    const uint8_t relay_two[3] = { 1, 2, 0 };
+    const float two[3] = { 1000.0f, 2000.0f, 0.0f };
+    TEST_CHECK(run_energy_jump_total_w(3, relay_two, two) == 3000.0f, "a zone without a heater relay and no nameplate is ignored");
+    sim_t s; rig_t r;
+    rig_start(&s, &r, true, 300u);
+    for (int i = 0; i < NZ; i++) { s_plate[i] = plate[i]; }
+    s.total_w = run_energy_jump_total_w(3, relay, plate);
+    for (uint32_t t = 0; t < 10800u; t++) { rig_sec(&s, &r, true, 10800.0, 1.0, true); for (int i = 0; i < NZ; i++) { s_duty[i] = 1.0f; } }
+    run_energy_get_snapshot(&s_snap);
+    printf("  [case] partial nameplates: true %.0f Wh counted %u Wh flags 0x%04X\n", r.true_wh, (unsigned)s_snap.total_wh, (unsigned)s_snap.flags);
+    TEST_CHECK(fabs(pct((double)s_snap.total_wh, r.true_wh)) <= 1.0, "one zone 1000 W, others unknown, real draw 10.8 kW: measured total within 1 percent");
+    TEST_CHECK((s_snap.flags & RUN_ENERGY_FLAG_REBASED) == 0, "no rebase");
+}
+
+static void test_l5_pure_rules(void)
+{
+    TEST_SECTION("run_energy LOW-5: equal-share rule, heat_ok composition, sensing parse (summed topology)");
+    TEST_CHECK(run_energy_zone_nameplate_w(2000.0f, true, 9000.0f, 3) == 2000.0f, "own coil power wins");
+    TEST_CHECK(run_energy_zone_nameplate_w(0.0f, true, 9000.0f, 3) == 3000.0f, "own 0 (sentinel): equal share of the kiln nameplate");
+    TEST_CHECK(run_energy_zone_nameplate_w(0.0f, false, 9000.0f, 2) == 4500.0f, "not configured: equal share across 2 zones");
+    TEST_CHECK(run_energy_zone_nameplate_w(0.0f, false, 0.0f, 3) == 0.0f, "no kiln nameplate: 0, never a divide by it");
+    TEST_CHECK(run_energy_zone_nameplate_w(0.0f, false, 9000.0f, 0) == 0.0f, "no zones: 0");
+    TEST_CHECK(run_energy_zone_nameplate_w(NAN, true, 9000.0f, 3) == 3000.0f, "NaN own power: equal share");
+    TEST_CHECK(run_energy_heat_ok(true, false, true), "io present, not blocked, granted: heat ok");
+    TEST_CHECK(!run_energy_heat_ok(false, false, true), "no relay shadow source: not ok");
+    TEST_CHECK(!run_energy_heat_ok(true, true, true), "safety side blocks relays: not ok");
+    TEST_CHECK(!run_energy_heat_ok(true, false, false), "K4 / heat enable not granted: not ok");
+
+    run_energy_sensing_t t;
+    run_energy_sensing_init(&t);
+    run_energy_sensing_add(&t, 0x0109u, 1u, 0.0f);
+    run_energy_sensing_add(&t, 0x0308u, 0u, 0.1f);
+    run_energy_sensing_add(&t, 0x0309u, 0u, 0.2f);
+    run_energy_sensing_add(&t, 0x030Au, 0u, 0.3f);
+    TEST_CHECK(t.installed && t.k_ct[0] == 0.1f && t.k_ct[1] == 0.2f && t.k_ct[2] == 0.3f, "ct_installed and k_ct parsed");
+    TEST_CHECK(!run_energy_sensing_summed(&t), "nothing about topology: not summed");
+    run_energy_sensing_add(&t, 0x031Fu, 1u, 0.0f);
+    TEST_CHECK(run_energy_sensing_summed(&t), "0x031F = 1 with the zone map not fully set: summed");
+    run_energy_sensing_add(&t, 0x0320u, 2u, 0.0f);
+    run_energy_sensing_add(&t, 0x0321u, 2u, 0.0f);
+    TEST_CHECK(run_energy_sensing_summed(&t), "two of three map entries set: 0x031F still decides");
+    run_energy_sensing_add(&t, 0x0322u, 2u, 0.0f);
+    TEST_CHECK(run_energy_sensing_summed(&t), "all three map entries 2: summed");
+    run_energy_sensing_add(&t, 0x0322u, 1u, 0.0f);
+    TEST_CHECK(!run_energy_sensing_summed(&t), "a fully set map that is not all 2 decides: not summed (even with 0x031F = 1)");
+    const uint8_t relay[3] = { 1, 2, 4 }, ct[3] = { 1, 2, 4 };
+    TEST_CHECK(run_energy_sensing_covers_heaters(3, relay, ct, t.k_ct, t.installed, run_energy_sensing_summed(&t)), "parsed config covers the heaters");
+    run_energy_sensing_add(&t, 0x0322u, 2u, 0.0f);
+    TEST_CHECK(!run_energy_sensing_covers_heaters(3, relay, ct, t.k_ct, t.installed, run_energy_sensing_summed(&t)), "summed topology parsed: not trusted");
+}
+
 int main(void)
 {
     test_measured_across_bucket_edge();
@@ -625,7 +893,13 @@ int main(void)
     test_h1_jitter_and_bogus_jump();
     test_h2_untrusted_and_nan();
     test_sensing_rule();
-    test_h2_net_collapse_and_recover();
+    test_net_pico_model_cases();
+    test_net_collapse_and_recovery();
+    test_net_never_at_start_or_after_outage();
+    test_net_min_estimate_and_partial_recovery();
+    test_m1_first_tick_trust();
+    test_l1_partial_nameplate_jump_bound();
+    test_l5_pure_rules();
     test_h2_high_flag_info_only();
     test_m1_zone_on_fractions();
     test_m2_handover();

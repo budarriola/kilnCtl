@@ -13,13 +13,23 @@
  *             its new value and the ESTIMATE is added for that tick instead (flag RUN_ENERGY_FLAG_REBASED). The bound's dt is the real time
  *             since the counter value last CHANGED on a tick (the Pico sends Frame E every 2 s against a 1 s tick, so a legitimate step is
  *             about 2 s of energy; one or two dropped frames make it 4 to 6 s), never below RUN_ENERGY_JUMP_MIN_DT_MS = SAFETY_LINK_POWER_FRESH_MS.
- *   PLAUSIBILITY NET  over the last RUN_ENERGY_NET_WINDOW_S seconds of measured ticks the accepted counter increase is compared with the estimate
- *             of the same ticks. When the estimate over the window is >= RUN_ENERGY_NET_MIN_EST_WH and measured is below
- *             RUN_ENERGY_NET_LOW_FRAC of it, the run switches to the estimate (flag RUN_ENERGY_FLAG_MEASURED_LOW) until measured has stayed above
- *             RUN_ENERGY_NET_RECOVER_FRAC of the estimate for RUN_ENERGY_NET_WINDOW_S seconds. The energy measured before the switch stays in the
- *             total, so a collapse costs at most the window's deficit (<= RUN_ENERGY_NET_WINDOW_S x estimated power). Measured above
+ *   PLAUSIBILITY NET (HIGH-1)  The Pico's counter integrates a 120 s MOVING AVERAGE of power (current_sense.c: p_avg_w = V x i_conducting x
+ *             conduction_fraction over CS_POWER_WINDOW_S = 120 s, then energy_wh += p_total_w x period), so it lags each heater burst by up to
+ *             120 s and, at a cold start, ramps up over the first window. The net therefore never compares the counter with an instant estimate:
+ *             it keeps a per-second ring of the estimated power (RUN_ENERGY_PICO_AVG_S = 120 entries, the same length and the same "mean over the
+ *             samples seen so far until the ring is full" rule as the Pico) and compares the counter increase with the estimate passed through
+ *             that same moving average. The ring follows idle seconds too (0 W), exactly as the Pico's window does, so a run that starts while
+ *             the Pico's window still holds the previous run's burst stays consistent. Over the comparison window (the last
+ *             RUN_ENERGY_NET_WINDOW_S seconds of valid measured ticks; it must span at least RUN_ENERGY_NET_FULL_SPAN_S so it holds data on both
+ *             sides, and it is emptied by a link outage, an untrusted or rebased tick, a gap over RUN_ENERGY_EST_MAX_DT_S and a run start) the net
+ *             enters low mode when the averaged estimate is >= RUN_ENERGY_NET_MIN_EST_WH and measured is below RUN_ENERGY_NET_LOW_FRAC of it, and
+ *             leaves it when, over a full window with the averaged estimate >= RUN_ENERGY_NET_MIN_EST_WH, measured is >=
+ *             RUN_ENERGY_NET_RECOVER_FRAC of it. Where the averaged estimate stays under 20 Wh nothing changes. Measured above
  *             RUN_ENERGY_NET_HIGH_FRAC of the estimate only sets RUN_ENERGY_FLAG_MEASURED_HIGH (information; a wrong nameplate never discards a
- *             measurement).
+ *             measurement). In low mode the energy added per tick is the AVERAGED estimate (the series that continues the measured one), so at a
+ *             switch in either direction nothing is counted twice and nothing is skipped. The energy still "inside" the Pico's average when the run
+ *             ends (about 60 s x the end power, at most about 0.3 percent of a firing) is never counted; so is the tail after a link outage or an
+ *             untrusted period (those ticks use the instant estimate, and a later fresh baseline can pick up to the same amount a second time).
  *   ESTIMATED otherwise (counter invalid, power NaN, not trusted, no baseline yet, net switched): sum over zones of nameplate W x the fraction of
  *             the tick that zone's heater relay(s) were commanded on (the caller samples the relay state it actually wrote, zero while heat
  *             is blocked) x dt. dt is the real time since the previous tick, bounded at RUN_ENERGY_EST_MAX_DT_S, so a stalled task never
@@ -50,10 +60,12 @@
 #define RUN_ENERGY_JUMP_CONST_WH 1.0
 #define RUN_ENERGY_JUMP_UNKNOWN_W 100000.0 /* bound power when the whole-kiln nameplate is unknown */
 #define RUN_ENERGY_JUMP_MIN_DT_MS 6500u    /* floor of the bound's dt: SAFETY_LINK_POWER_FRESH_MS (the feed asserts they match) */
-#define RUN_ENERGY_NET_WINDOW_S 120u       /* plausibility net: comparison window and recovery time */
+#define RUN_ENERGY_PICO_AVG_S 120u         /* mirrors CS_POWER_WINDOW_S in SaftyFW/src/current_sense.c (file-local there; Frame E carries it as power_window_s) */
+#define RUN_ENERGY_NET_WINDOW_S RUN_ENERGY_PICO_AVG_S /* plausibility net: comparison window (one Pico averaging window) */
+#define RUN_ENERGY_NET_FULL_SPAN_S 110u    /* the window counts as full when its entries span at least this much (1 s ticks: at most 119 s) */
 #define RUN_ENERGY_NET_MIN_EST_WH 20.0     /* the net needs at least this much estimated energy in the window */
 #define RUN_ENERGY_NET_LOW_FRAC 0.30       /* measured below this fraction of the estimate: switch to the estimate */
-#define RUN_ENERGY_NET_RECOVER_FRAC 0.60   /* measured above this fraction for NET_WINDOW_S: back to measured */
+#define RUN_ENERGY_NET_RECOVER_FRAC 0.60   /* measured at or above this fraction over a full window: back to measured */
 #define RUN_ENERGY_NET_HIGH_FRAC 1.50      /* measured above this fraction of the estimate: information flag only */
 
 #define RUN_ENERGY_FLAG_NAMEPLATE_MISSING 0x0001u /* an estimated tick had a zone with duty > 0 and no nameplate watts: it counted 0 */
@@ -113,6 +125,59 @@ bool run_energy_measured_trusted(bool counter_valid, bool pico_calibrated, bool 
  * heat_ok is false (the safety side blocks relays: E-stop, trip, link loss; or K4 / heat enable not granted); zero for a zone with heat_blocked[z]. */
 void run_energy_zone_on_fractions(uint8_t zone_count, const uint8_t *relay_mask, uint8_t relay_shadow, bool heat_ok, const bool *heat_blocked,
                                   float *out);
+
+/* ---- feed gathering, host-tested (MEDIUM-1: the order of the nameplate refresh and the link read decides the first tick's trust) ---- */
+
+#define RUN_ENERGY_NAMEPLATE_REFRESH_S 30u
+
+typedef struct {
+    bool   valid;             /* the counter is valid (link up, fresh frame, finite, non-negative) */
+    double energy_wh;
+    float  power_total_w;
+    bool   calibrated;        /* Frame E flag CALIBRATED */
+    bool   mains_configured;  /* Frame E flag MAINS_VOLTAGE_CONFIGURED */
+} run_energy_counter_t;
+
+typedef bool (*run_energy_refresh_fn)(void *ctx);                           /* re-reads the nameplates and the sensing configuration; returns the configuration half of the trust rule */
+typedef bool (*run_energy_counter_fn)(void *ctx, run_energy_counter_t *out); /* true when the link read worked */
+
+typedef struct {
+    bool     plate_known;     /* the refresh has run since the last idle period */
+    uint32_t plate_age_s;
+    bool     cfg_trusted;     /* result of the last refresh */
+} run_energy_gather_t;
+
+/* Fills in->pico_*, in->measured_trusted, and on an active run refreshes first (at run start and every RUN_ENERGY_NAMEPLATE_REFRESH_S),
+ * THEN reads the counter, so the very first tick of a run is judged against the configuration read for this run. An idle tick forgets the
+ * refresh so the next run re-reads it. The caller fills the remaining fields of *in (run_active, key, clocks, zone arrays). */
+void run_energy_gather(run_energy_gather_t *g, bool run_active, run_energy_refresh_fn refresh, run_energy_counter_fn counter, void *ctx,
+                       run_energy_in_t *in);
+
+/* Equal-share nameplate rule: the zone's own coil power when > 0 and finite, else an equal share of the whole-kiln nameplate across the
+ * zone_count zones, else 0 (unknown: never divide by it). */
+float run_energy_zone_nameplate_w(float own_w, bool own_known, float kiln_w, uint8_t zone_count);
+
+/* The whole-kiln nameplate the jump bound uses: the sum over zones, or 0 (unknown: the bound falls back to RUN_ENERGY_JUMP_UNKNOWN_W) when ANY
+ * zone with a heater relay has no nameplate (a partial sum would shrink the bound and rebase real energy away). */
+float run_energy_jump_total_w(uint8_t zone_count, const uint8_t *relay_mask, const float *zone_nameplate_w);
+
+/* heat_ok composition: the relay shadow source exists, the safety side does not block relays and heat is granted. */
+bool run_energy_heat_ok(bool io_present, bool relay_blocked, bool heat_granted);
+
+/* Sensing configuration parse: feed the committed Pico parameters one by one, then read the result. */
+#define RUN_ENERGY_PARAM_CT_INSTALLED 0x0109u
+#define RUN_ENERGY_PARAM_K_CT_BASE 0x0308u
+typedef struct {
+    bool    installed;
+    float   k_ct[3];
+    bool    topo_set;
+    uint8_t topo_val;
+    uint8_t topo_map[3];
+    uint8_t topo_mask;
+} run_energy_sensing_t;
+void run_energy_sensing_init(run_energy_sensing_t *s);
+void run_energy_sensing_add(run_energy_sensing_t *s, uint16_t param_id, uint8_t u8_val, float f32_val); /* only committed (set) rows */
+bool run_energy_sensing_summed(const run_energy_sensing_t *s);
 
 /* Forget everything (boot, tests). */
 void run_energy_init(void);
