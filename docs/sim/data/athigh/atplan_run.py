@@ -38,7 +38,7 @@ def parse(j, t):
     if m:
         r.update(state=m.group(2), flags="0x" + m.group(3), end_h=m.group(5), T_taken=m.group(6), dwell_s=m.group(7), peak_C=m.group(8), reason=m.group(9).replace(",", ";")[:90])
         f = int(m.group(3), 16)
-        names = [(0x1, "CP_STOP"), (0x2, "CP_UNCONV"), (0x4, "CP_NO_CURVE"), (0x8, "CLIMB_DONE"), (0x10, "CP_HEADROOM"), (0x20, "CP_ESTIMATE"), (0x40, "HR_FIRED"), (0x80, "TEST_STOP"), (0x100, "DWELL_DONE"), (0x200, "NOT_SOAKED"), (0x400, "MISMATCH"), (0x800, "DWELL_NONE"), (0x2000, "HOLD_REFUSED"), (0x4000, "REACH_STOP"), (0x10000, "RELAY_SKIPPED"), (0x20000, "RELAY_BLOCKED"), (0x40000, "RELAY_DONE"), (0x80000, "RELAY_SHORT"), (0x100000, "RELAY_LIMIT"), (0x200000, "RELAY_WINDOW"), (0x400000, "RELAY_TIME"), (0x800000, "T_TEST_BUDGET"), (0x1000000, "PINNED_LOW"), (0x4000000, "T_TEST_PLANNED")]
+        names = [(0x1, "CP_STOP"), (0x2, "CP_UNCONV"), (0x4, "CP_NO_CURVE"), (0x8, "CLIMB_DONE"), (0x10, "CP_HEADROOM"), (0x20, "CP_ESTIMATE"), (0x40, "HR_FIRED"), (0x80, "TEST_STOP"), (0x100, "DWELL_DONE"), (0x200, "NOT_SOAKED"), (0x400, "MISMATCH"), (0x800, "DWELL_NONE"), (0x2000, "HOLD_REFUSED"), (0x4000, "REACH_STOP"), (0x10000, "RELAY_SKIPPED"), (0x20000, "RELAY_BLOCKED"), (0x40000, "RELAY_DONE"), (0x80000, "RELAY_SHORT"), (0x100000, "RELAY_LIMIT"), (0x200000, "RELAY_WINDOW"), (0x400000, "RELAY_TIME"), (0x800000, "T_TEST_BUDGET"), (0x1000000, "PINNED_LOW"), (0x2000000, "TC_DISCARD"), (0x4000000, "T_TEST_PLANNED"), (0x8000000, "CP_CLEARED")]
         r["flag_names"] = "|".join(n for b, n in names if f & b)
         block = 0x4000 | 0x80 | 0x800 | 0x1 | 0x2000 | 0x10000 | 0x20000 | 0x80000 | 0x100000 | 0x200000 | 0x400000 | 0x800000 | 0x1000000
         r["accept_block_flags"] = "yes" if f & block else "no"

@@ -1194,6 +1194,14 @@ prediction no longer drives the stop or decision 8; it feeds only the run-time e
 from the measured hold (d_max < 0.1). Built (S2a round 4): `aaz_checkpoint_plan` stops on the measured hold only; the margins m
 and m_u and `aaz_lowered_t_test` are removed; `aaz_headroom_gone` is the detector (candidates and numbers: section "S2a round 4").
 
+### Owner ruling 2026-12-23 (atplan): the checkpoint may plan a lower level, only instead of a stop
+
+Exception to "find it while climbing" above, and only that: where the run would otherwise stop at the checkpoint with no result, it may be aimed at a lower test level instead. Everywhere else the 2026-12-14 decision stands, and the climb detector still lowers by measurement, also below the planned level.
+
+Rule (`az_ws_checkpoint_replan`, `az_ws_plan_level_c`): the origin estimate is over the 16 h cap, the stop is on the estimate alone (CP_HEADROOM not set, estimate finite). The planned level is the highest one, up to the stated level, whose first-leg-scaled estimate fits 16 h minus 0.5 h; not below the kiln's default test temperature; not within 50 C of the checkpoint temperature. If one exists the run goes on at it with full settle and dwell and sets `AUTOTUNE_AZ_FLAG_T_TEST_PLANNED` (0x4000000). If none fits, it stops as before (CP_STOP and CP_ESTIMATE). If the scaled estimate says the stated level fits, the run goes on at the stated level and sets the trace flag `AUTOTUNE_AZ_FLAG_CP_CLEARED` (0x8000000). Neither flag blocks Accept and neither is in the save-on-request list; the persisted layout fingerprint is unchanged. A run that the origin rule lets finish is untouched.
+
+Margin and evidence: 0.5 h, because the scaled estimate is short by 0.7 h on average and 3.5 h at worst (103 runs); on the 5 main-grid checkpoint stops a margin of 0 planned 4 (one of them blocked by RELAY_TIME at 15.7 h), 0.5 h planned 2 (both accepted), 1 h planned 1. The planned level is published to the status during the climb. Measured on the main grid: 2 rows change from stop to accepted, all 103 rows that finish on dev are identical, none passes 16 h (ATLOW_STUDY section 11). The dwell floor of the same package is not built.
+
 ### Owner decision 2026-12-14 (climb detector): the online two-node grey-box detector (b') replaces (i)
 
 Replace the climb headroom detector (i) (`u - r/k' >= 0.85`) with the online two-node grey-box detector (b'). The owner accepted that slow kilns
