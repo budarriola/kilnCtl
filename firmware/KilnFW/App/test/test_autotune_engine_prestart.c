@@ -11309,6 +11309,7 @@ static void test_atswrev_phase_check(void)
     const float ramp[3] = {0.05f, -0.05f, 0.03f}; /* C per tick: the 9.5 drift, 3 C/min and more over the cycle */
     const unsigned P = 240u;
     TEST_CHECK(thr > 0.0f, "atswrev2: the threshold is positive");
+    TEST_CHECK(AZ_RL_RESP_N == 3u && AZ_RL_RESP_ARM == 2u && AZ_RL_RESP_MIN_F >= 0.05f && AZ_RL_RESP_MIN_F <= 0.1f && AZ_RL_RESP_MIN_ABS_C == 0.02f, "atswrev2: the measured constants (3 cycles, 2 arming cycles, 0.07 x h within 0.05 to 0.1, 0.02 C floor; ATHIGH_STUDY.md 11.3) are not changed without a new measurement");
     {   /* a stalled reading (a trend and noise): the first cycle arms, AZ_RL_RESP_N no-response cycles end it, one fewer does not */
         for (unsigned n = AZ_RL_RESP_N - 1u; n <= AZ_RL_RESP_N; n++) {
             atswrev_reset(rw, h);
