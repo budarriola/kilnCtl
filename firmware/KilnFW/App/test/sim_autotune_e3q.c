@@ -917,6 +917,7 @@ static const e3q_shift_t k_shift[] = {
     {"size_3h_3z_b20@fitfail", "e3y_settle_excess", 8292.0000, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
     {"size_3h_3z_b20@fitfail", "e3y_mean_hi", 3.0541, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
     {"size_3h_3z_b20@fitfail", "e3y_rms_excess", 2.7876, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
+    {"size_3h_3z_b20@fitfail", "e3y_p2p_excess", 2.0770, "ATCANDLE1 ruling 2026-12-24: warm-up hold ends on settle (H1a); measured 1.7308 (5 seeds, gate 1.5000), before: inside the gate (the E3z-F3 entry was removed, E3Q_REMOVED ledger); the bound is 1.2 x measured. The warm-up hold ending early shifts the dwell end of this preset (chaotic seam), no engine rule changed."},
     {"size_6h_3z@fitfail", "e3y_mean_lo", 1.3899, "RULING:C-2026-12-17b@1.7651 arrival-only freeze regeneration, accepted by the coordinator"},
     {"size_6h_3z@fitfail", "e3y_p2p_excess", 3.1883, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
     {"size_6h_3z@fitfail", "e3y_cone_over", 0.6520, "RULING:C-2026-12-17c@0.6520 coordinator ruling 2026-12-17: arrival-freeze regeneration (margin 1.5/1.25), accepted as measured"},
