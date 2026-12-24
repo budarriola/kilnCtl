@@ -420,6 +420,15 @@ static void test_er_store(void)
     TEST_CHECK(energy_rates_cfg_set(&r) == ESP_OK && s_er_writes == 1, "a full 24-entry table saves in one write");
     energy_rates_cfg_get(&g);
     TEST_CHECK(er_same(&g, &r), "the live copy is the saved one");
+    {   /* a second start() touches nothing: delete the file under it, the live schedule must stay */
+        char sp[600];
+        snprintf(sp, sizeof(sp), "%s/%s", ER_SCRATCH_BASE, ENERGY_RATES_FILE_PATH);
+        remove(sp);
+        TEST_CHECK(energy_rates_cfg_start() == ESP_OK, "a second start returns ok");
+        energy_rates_cfg_get(&g);
+        TEST_CHECK(er_same(&g, &r), "and a second start leaves the live schedule untouched");
+        TEST_CHECK(energy_rates_cfg_set(&r) == ESP_OK, "the file is written again (rev continues)");
+    }
     er_reboot();
     energy_rates_cfg_get(&g);
     TEST_CHECK(er_same(&g, &r), "after a power cycle the table is loaded from the file");
