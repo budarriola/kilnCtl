@@ -1,0 +1,39 @@
+atplan3 e3q evidence for size_6h_3z (2026-12-24)
+Commands: build with firmware/KilnFW/App/test/build_host_tests.ps1 -OutDir <dir> -Only sim_at_e3q, then run the exe with
+  KILN_E3Q_ONLY=size_6h_3z KILN_E3Q_TABLE=1 kilnctl_host_tests_sim_at_e3q.exe        (stated 1105 C, the committed preset)
+Stated-level variants: sim_kiln_presets.h SIM_KILN_BIG_T_TEST_C changed from 1105.0f to 981.0f or 941.0f in a scratch worktree only.
+
+== A. stated 1105 C, planned run (seed 4), lines from the run above ==
+  E3Q run size_6h_3z seed 4: state 5 flags 0x404010E ticks 52082 (14.5 h) T_test 981.0 (T* 1105.0) dwell 5400 s K_i 0.027 w_i 0.000 kinds 1/1/1 reason "relay measured: four settled cycles (cap suppressed 0)"
+  E3Q fire size_6h_3z seed 4 T_test 981: M1 over 3.75 under 0.00 spread 0.01 reach 1 settle 5565 s trips 0 (other) | ORACLE over 3.17 under 0.00 spread 0.02 reach 1 settle 5363 s trips 0 (other)
+  E3Q run size_6h_3z seed 4: state 5 flags 0x400010E ticks 49382 (13.7 h) T_test 981.0 (T* 1105.0) dwell 5400 s K_i 0.027 w_i 0.000 kinds 2/2/2 reason "dwell measured at T_test (stationary, u_inf converged): K_i and w_i"
+  E3Q fire@norelay size_6h_3z seed 4 T_test 981: M1 over 3.13 under 0.00 spread 1.78 reach 1 settle 10630 s trips 0 (other) | ORACLE over 3.17 under 0.00 spread 0.02 reach 1 settle 5363 s trips 0 (other)
+  E3Q run size_6h_3z seed 4: state 5 flags 0x404010E ticks 52082 (14.5 h) T_test 981.0 (T* 1105.0) dwell 5400 s K_i 0.027 w_i 0.000 kinds 3/3/3 reason "relay measured: four settled cycles (cap suppressed 0)"
+  E3Q fire@fitfail size_6h_3z seed 4 T_test 981: M1 over 3.13 under 0.00 spread 1.78 reach 1 settle 10630 s trips 0 (other) | ORACLE over 3.17 under 0.00 spread 0.02 reach 1 settle 5363 s trips 0 (other)
+  FAIL C:\wt\atplan2_h7t8z8\firmware\KilnFW\App\test\sim_autotune_e3q.c:1107: size_6h_3z@fitfail e3y_settle_excess: 5267.0000 within its gate 1200.0000 (not a listed shift)
+  FAIL C:\wt\atplan2_h7t8z8\firmware\KilnFW\App\test\sim_autotune_e3q.c:1107: size_6h_3z@fitfail e3y_mean_hi: 1.1190 within its gate 0.5000 (not a listed shift)
+  FAIL C:\wt\atplan2_h7t8z8\firmware\KilnFW\App\test\sim_autotune_e3q.c:1107: size_6h_3z@fitfail e3y_rms_excess: 0.7989 within its gate 0.7500 (not a listed shift)
+  E3Q KNOWN FAIL size_6h_3z@fitfail e3y_p2p_excess: 2.6569 beyond its limit 1.5000 (bound 3.1883; KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept))
+  E3Q KNOWN FAIL #2 size_6h_3z@fitfail e3y_p2p_excess: 2.6569 beyond 1.5000 (bound 3.1883)
+
+Reading: relay pass (kinds 1/1/1): M1 settle 5565 s, ORACLE 5363 s, spread 0.01. Fit-failed pass (kinds 3/3/3): M1 settle 10630 s, spread 1.78, ORACLE 5363 s.
+The three gates that fail in the fitfail pass: e3y_settle_excess 5267, e3y_mean_hi 1.1190, e3y_rms_excess 0.7989.
+
+== B. stated 981 C (scratch), seed 2 is planned by the engine to 941 C (flags 0x404050A include T_TEST_PLANNED 0x4000000) ==
+  E3Q run size_6h_3z seed 2: state 5 flags 0x404050A ticks 52032 (14.5 h) T_test 941.0 (T* 981.0) dwell 5400 s K_i 0.037 w_i 0.000 kinds 1/1/1 reason "relay measured: four settled cycles (cap suppressed 0)"
+  E3Q fire size_6h_3z seed 2 T_test 941: M1 over 3.33 under 0.00 spread 0.02 reach 1 settle 5289 s trips 0 (other) | ORACLE over 2.55 under 0.00 spread 0.02 reach 1 settle 4912 s trips 0 (other)
+  E3Q run size_6h_3z seed 2: state 5 flags 0x400050A ticks 49442 (13.7 h) T_test 941.0 (T* 981.0) dwell 5400 s K_i 0.037 w_i 0.000 kinds 2/2/2 reason "dwell measured at T_test (stationary, u_inf converged): K_i and w_i"
+  E3Q fire@norelay size_6h_3z seed 2 T_test 941: M1 over 2.02 under 0.00 spread 0.08 reach 1 settle 8367 s trips 0 (other) | ORACLE over 2.55 under 0.00 spread 0.02 reach 1 settle 4912 s trips 0 (other)
+  E3Q run size_6h_3z seed 2: state 5 flags 0x404050A ticks 52032 (14.5 h) T_test 941.0 (T* 981.0) dwell 5400 s K_i 0.037 w_i 0.000 kinds 3/3/3 reason "relay measured: four settled cycles (cap suppressed 0)"
+  E3Q fire@fitfail size_6h_3z seed 2 T_test 941: M1 over 2.02 under 0.00 spread 0.08 reach 1 settle 8367 s trips 0 (other) | ORACLE over 2.55 under 0.00 spread 0.02 reach 1 settle 4912 s trips 0 (other)
+  FAIL C:\wt\atplan3diag_acmxiy\firmware\KilnFW\App\test\sim_autotune_e3q.c:1107: size_6h_3z@fitfail e3y_settle_excess: 3455.0000 within its gate 1200.0000 (not a listed shift)
+Seeds 1, 3, 4, 5 stop at the checkpoint (CP_STOP) at stated 981 C.
+
+== C. stated 941 C (scratch): every seed stops at the checkpoint (CP_STOP), so no non-planned run exists to act as a control ==
+  E3Q run size_6h_3z seed 1: state 5 flags 0x00021 ticks 41723 (11.6 h) T_test nan (T* 941.0) dwell 0 s K_i nan w_i nan kinds 0/0/0 reason "checkpoint stop: no headroom measured (or the run estimate i
+  E3Q run size_6h_3z seed 2: state 5 flags 0x00027 ticks 42913 (11.9 h) T_test nan (T* 941.0) dwell 0 s K_i nan w_i nan kinds 0/0/0 reason "checkpoint stop: no headroom measured (or the run estimate i
+  E3Q run size_6h_3z seed 3: state 5 flags 0x00023 ticks 42943 (11.9 h) T_test nan (T* 941.0) dwell 0 s K_i nan w_i nan kinds 0/0/0 reason "checkpoint stop: no headroom measured (or the run estimate i
+  E3Q run size_6h_3z seed 4: state 5 flags 0x00021 ticks 44183 (12.3 h) T_test nan (T* 941.0) dwell 0 s K_i nan w_i nan kinds 0/0/0 reason "checkpoint stop: no headroom measured (or the run estimate i
+  E3Q run size_6h_3z seed 5: state 5 flags 0x00027 ticks 43163 (12.0 h) T_test nan (T* 941.0) dwell 0 s K_i nan w_i nan kinds 0/0/0 reason "checkpoint stop: no headroom measured (or the run estimate i
+
+CORRECTION to the coordinator ruling text: the "direct 941 C seed 2" run in B is a planned run (stated 981, planned 941). The sim cannot make a non-planned run of this preset at a low level (C). B shows the same fitfail settle gate failing at a second planned level (3455 s against 1200 s); it is not a control without a plan.

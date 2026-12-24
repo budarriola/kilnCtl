@@ -726,7 +726,7 @@ static const e3q_preset_t k_set_full[] = {
 #define E3Q_RMS_EXCESS_C 0.75     /* second-half RMS above ORACLE */
 #define E3Q_P2P_EXCESS_C 1.5      /* second-half peak to peak of the smoothed error above ORACLE */
 #define E3Q_CONE_BAND 0.35        /* equivalent cone of a 15 min hold, hottest zone above / coldest zone below ORACLE (the project's +-0.35 cone) */
-#define E3Q_COVERED_PRESETS 17 /* presets with gated firings (5 seeds, full set); set after measuring */
+#define E3Q_COVERED_PRESETS 18 /* presets with gated firings (5 seeds, full set); 17 to 18 (atplan3, ruled 2026-12-24): size_6h_3z is now covered, its seed 4 is planned to a lower level and finishes with an accepted result, so it has a gated firing; set after measuring */
 #define E3Q_POOL_OVER_C 0.3       /* pooled mean M1 - ORACLE smoothed overshoot (MED-5) */
 #define E3Q_POOL_UNDER_C 0.3      /* E3y round 3 M3: pooled mean M1 - ORACLE undershoot, symmetric to the over side */
 #define E3Q_MEAN_LO_ABS_C 1.0     /* E3y round 3 M3: absolute persistent undershoot of any firing (signed mean of the hold's second half below -1.0 C) */
@@ -937,6 +937,9 @@ static const e3q_shift_t k_shift[] = {
     {"size_6h_3z@fitfail", "e3y_mean_lo", 1.3899, "RULING:C-2026-12-17b@1.7651 arrival-only freeze regeneration, accepted by the coordinator"},
     {"size_6h_3z@fitfail", "e3y_p2p_excess", 3.1883, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
     {"size_6h_3z@fitfail", "e3y_cone_over", 0.6520, "RULING:C-2026-12-17c@0.6520 coordinator ruling 2026-12-17: arrival-freeze regeneration (margin 1.5/1.25), accepted as measured"},
+    {"size_6h_3z@fitfail", "e3y_settle_excess", 6320.4000, "RULING:C-2026-12-24a@6320.4000 RULING coordinator 2026-12-24 (atplan3): pre-existing; fit-failed gains at a low test level on the 6 h plant settle slowly; first exposed when the planned lowering let this preset finish; seed 2 planned to 941 C fails the same settle gate (no non-planned run of this preset finishes in the sim, see docs/sim/data/athigh/atplan3_e3q_size6h.txt); follow-up ATQUICK-SLOW. Bound = 1.2 x measured, as the other shift bounds (measured 5267.0000)"},
+    {"size_6h_3z@fitfail", "e3y_mean_hi", 1.3428, "RULING:C-2026-12-24a@1.3428 RULING coordinator 2026-12-24 (atplan3): pre-existing; fit-failed gains at a low test level on the 6 h plant settle slowly; first exposed when the planned lowering let this preset finish; seed 2 planned to 941 C fails the same settle gate (no non-planned run of this preset finishes in the sim, see docs/sim/data/athigh/atplan3_e3q_size6h.txt); follow-up ATQUICK-SLOW. Bound = 1.2 x measured, as the other shift bounds (measured 1.1190)"},
+    {"size_6h_3z@fitfail", "e3y_rms_excess", 0.9587, "RULING:C-2026-12-24a@0.9587 RULING coordinator 2026-12-24 (atplan3): pre-existing; fit-failed gains at a low test level on the 6 h plant settle slowly; first exposed when the planned lowering let this preset finish; seed 2 planned to 941 C fails the same settle gate (no non-planned run of this preset finishes in the sim, see docs/sim/data/athigh/atplan3_e3q_size6h.txt); follow-up ATQUICK-SLOW. Bound = 1.2 x measured, as the other shift bounds (measured 0.7989)"},
     {"ALL@fitfail", "e3y_pooled_over_excess", 1.5232, "RULING:C-2026-12-17a@1.5232 arrival-only freeze regeneration: loosens by 0.1035 vs origin/dev (below the delegated bound); G12 2026-12-20: small_tau30/60_pwr0p7 are kept out of this pool (they have their own pins), so the bound is not loosened"},
     {NULL, NULL, 0.0}};
 /* Count floors (5 seeds): how many runs per preset end in a measured dwell, and how many of those are gated (soaked, with sim truth). A regression to
@@ -1173,7 +1176,7 @@ static void e3q_engine_run_checks(const char *preset, unsigned seed, const m1_ou
     if (o->state != AUTOTUNE_ENGINE_DONE || !(o->flags & AUTOTUNE_AZ_FLAG_DWELL_DONE)) return;
     P->n_dwell++;
     const bool budget = (o->flags & AUTOTUNE_AZ_FLAG_T_TEST_BUDGET) != 0u;
-    const bool planned = (o->flags & AUTOTUNE_AZ_FLAG_T_TEST_PLANNED) != 0u; /* atplan: a planned lower level is the checkpoint's own choice, not the detector's: left out of det_out and false_trigger and, below, pooled with the lowered runs */
+    const bool planned = (o->flags & AUTOTUNE_AZ_FLAG_T_TEST_PLANNED) != 0u; /* atplan: a planned lower level is the checkpoint's own choice, not the detector's: left out of det_out, false_trigger and the detector accuracy pool; its accepted result stays in the gated pools */
     if (budget) { /* E3v: the climb was cut at cap - 2 h: a flagged dwell at the lagging zone's reading, never above the nominal T_test, relay skipped for time */
         P->n_budget++;
         snprintf(m, sizeof(m), "%s seed %u: a budget dwell is at or under the nominal T_test (T_test %.1f T* %.1f), ends before the cap with its relay skipped (ticks %d flags 0x%05X)", preset, seed, (double)o->t_test_c, o->t_star, o->ticks, (unsigned)o->flags);
@@ -1190,7 +1193,7 @@ static void e3q_engine_run_checks(const char *preset, unsigned seed, const m1_ou
     if (!budget && !planned && (!isfinite(o->t_test_c) || terr < -60.0 || terr > 40.0)) P->n_det_out++; /* a budget T_test is the lagging zone's reading, not the detector's */
     if (o->u_true_max > 0.91) P->n_hold_hi++;
     if (!budget && !planned && fabs(o->t_star - (double)M1_T_TEST_C) < 0.5 && terr < -20.0) P->n_false_trig++;
-    if (isfinite(terr) && !budget && !s_nr) { acc_add(&s_terr_acc, terr); acc_add(&s_abs_acc, fabs(terr)); }
+    if (isfinite(terr) && !budget && !planned && !s_nr) { acc_add(&s_terr_acc, terr); acc_add(&s_abs_acc, fabs(terr)); }
     if (s_nz == 1 && (o->flags & AUTOTUNE_AZ_FLAG_RELAY_DONE) && isfinite(o->ku_err)) {
         if (o->ku_err > P->ku_worst) P->ku_worst = o->ku_err;
         if (o->tu_err > P->tu_worst) P->tu_worst = o->tu_err;
@@ -1232,7 +1235,7 @@ static void e3q_run_preset(const e3q_preset_t *ps, int nseeds, bool fire, bool t
             printf("  E3Q run %s%s seed %d: ABORTED by the bring-up mirror guard %s at %.0f s (\"%.80s\")\n", ps->name, s_nr ? (s_ff ? "@fitfail" : "@norelay") : "", sd, guard_name(s_bu_ctx.first_reason), s_bu_ctx.first_t, o.reason);
         }
         /* bring-up guard trips (counted, not an abort: the fake executor does not run the guards) */
-        const bool bud = (o.flags & AUTOTUNE_AZ_FLAG_T_TEST_BUDGET) != 0u || (o.flags & AUTOTUNE_AZ_FLAG_T_TEST_PLANNED) != 0u; /* atplan: a planned lower level is judged on the lowered-run report line like a budget one */
+        const bool bud = (o.flags & AUTOTUNE_AZ_FLAG_T_TEST_BUDGET) != 0u; /* a planned lower level is an accepted production result: it stays in the gated pools (only the budget hold is judged on its own line) */
         if (bud) {
             if (s_bu_ctx.trips > 0) P->bud_bu_trips++;
         } else {
@@ -1306,7 +1309,7 @@ static void e3q_run_preset(const e3q_preset_t *ps, int nseeds, bool fire, bool t
             if (fo.under > P->bud_under_o) P->bud_under_o = fo.under;
             if (fm.trips > 0) P->bud_trip_m++;
             if (fo.trips > 0) P->bud_trip_o++;
-            if (table) printf("  E3Q fire BUDGET %s seed %d T_test %.0f: M1 over %.2f under %.2f trips %d | ORACLE over %.2f under %.2f trips %d\n", ps->name, sd, (double)o.t_test_c, fm.over, fm.under, fm.trips, fo.over, fo.under, fo.trips);
+            if (table) printf("  E3Q fire %s %s seed %d T_test %.0f: M1 over %.2f under %.2f trips %d | ORACLE over %.2f under %.2f trips %d\n", bud ? "BUDGET" : ((o.flags & AUTOTUNE_AZ_FLAG_T_TEST_PLANNED) ? "PLANNED-UNACCEPTED" : "UNACCEPTED"), ps->name, sd, (double)o.t_test_c, fm.over, fm.under, fm.trips, fo.over, fo.under, fo.trips);
             continue;
         }
         const int i = P->nf++;
@@ -2235,8 +2238,8 @@ static void case_stop_rule_pin(void)
         if (refit_total > (double)AUTOTUNE_AZ_RUN_CAP_S && !k_dev_stops[sd - 1]) refit_over++;
         printf("  stop-rule pin seed %u: state %d flags 0x%X cp %d s, re-fitted total %.2f h\n", sd, (int)o.state, (unsigned)o.flags, o.seg_cp_done, refit_total / 3600.0);
         /* atplan: a seed that origin/dev stops now either still stops (no level fits) or goes on, planned lower or cleared; either way the origin rule's decision shows in the flags */
-        const bool dev_stop_seen = (o.flags & (AUTOTUNE_AZ_FLAG_CP_STOP | AUTOTUNE_AZ_FLAG_T_TEST_PLANNED | AUTOTUNE_AZ_FLAG_CP_CLEARED)) != 0u;
-        TEST_CHECK(o.state == AUTOTUNE_ENGINE_DONE && dev_stop_seen == k_dev_stops[sd - 1], "the checkpoint decides on exactly the seeds origin/dev stops (decision estimate against the cap): stopped, planned lower or cleared");
+        const bool dev_stop_seen = (o.flags & (AUTOTUNE_AZ_FLAG_CP_STOP | AUTOTUNE_AZ_FLAG_T_TEST_PLANNED)) != 0u;
+        TEST_CHECK(o.state == AUTOTUNE_ENGINE_DONE && dev_stop_seen == k_dev_stops[sd - 1], "the checkpoint decides on exactly the seeds origin/dev stops (decision estimate against the cap): stopped or planned lower");
         TEST_CHECK(((o.flags & AUTOTUNE_AZ_FLAG_T_TEST_PLANNED) != 0u) == (sd == 4u), "atplan: the seed origin/dev stopped (4) is planned lower (T_TEST_PLANNED), the others are not");
     }
     TEST_CHECK(refit_over >= 1, "the pin is discriminating: at least one seed that dwells has a re-fitted estimate over the cap");
