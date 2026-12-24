@@ -24,7 +24,7 @@ async function profilesPage() {
   const { sandbox, els } = runPageScript(rd('profiles_page.html'), {
     selectors: anySel,
     extra: {
-      setInterval: () => 0, kcEscapeHtml: esc, escapeHtml: esc, kcUnit, kcDur: require('./_kcdur_loader.js').loadKcDur({}).kcDur, kcConfirm: () => Promise.resolve(true),
+      setInterval: () => 0, kcEscapeHtml: esc, escapeHtml: esc, kcUnit, kcDur: require('./_kcdur_loader.js').loadKcDur({}).kcDur, kcDurMin: require('./_kcdur_loader.js').loadKcDur({}).kcDurMin, kcConfirm: () => Promise.resolve(true),
       kcIsAuthCancelled: () => false, fetch: () => Promise.resolve(jsonResp({})),
     },
   });
@@ -37,7 +37,7 @@ async function zonesPage() {
   const { els, sandbox } = runPageScript(rd('zones_page.html'), {
     selectors: anySel,
     extra: {
-      setInterval: () => 0, kcEscapeHtml: esc, escapeHtml: esc, kcUnit, kcDur: require('./_kcdur_loader.js').loadKcDur({}).kcDur, kcConfirm: () => Promise.resolve(true),
+      setInterval: () => 0, kcEscapeHtml: esc, escapeHtml: esc, kcUnit, kcDur: require('./_kcdur_loader.js').loadKcDur({}).kcDur, kcDurMin: require('./_kcdur_loader.js').loadKcDur({}).kcDurMin, kcConfirm: () => Promise.resolve(true),
       kcIsAuthCancelled: () => false, fetch: () => Promise.resolve(jsonResp({})),
     },
   });
@@ -66,7 +66,7 @@ async function zonesPage() {
   /* segment table dwell */
   const tbl = p.segmentTableHtml([{ ramp_c_per_hr: 100, target_c: 500, dwell_min: EVIL }]);
   ok(tbl.indexOf('<img') < 0, 'W2: segmentTableHtml escapes dwell_min');
-  ok(/<td>7<\/td><\/tr>/.test(p.segmentTableHtml([{ ramp_c_per_hr: 100, target_c: 500, dwell_min: 7 }])), 'W2: good dwell still shown');
+  ok(/<td>7 min<\/td><\/tr>/.test(p.segmentTableHtml([{ ramp_c_per_hr: 100, target_c: 500, dwell_min: 7 }])), 'W2: good dwell still shown');
 
   /* zones autotune status line */
   const z = await zonesPage();
