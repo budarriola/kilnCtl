@@ -13533,7 +13533,7 @@ static void e5_make_done(void)
     s_e5_commit_calls = 0; s_e5_commit_status = AZ_ACC_OK;
     s_stub_profile_running = s_stub_autotune_running = false;
 }
-/* atplan (owner 2026-12-23): the planned lowering at the checkpoint. The independent formula below is the ATLOW study's candidate 2 (the first-leg-scaled estimate). */
+/* atplan (owner 2026-12-23): the planned lowering at the checkpoint. The independent formula below is the ATLOW study's candidate 2 (the first-leg-scaled estimate). ATCANDLE1: the first leg is modelled with the full 3600 s warm-up hold (the production model does too), which is now the upper bound of the real hold, so a settle-ended hold makes the scaled estimate a little optimistic; the pin below is on that model, not on the hold actually taken. */
 static double ap_total_s(const az_ws_t *w, double t_c)
 {
     const double leg = (120.0 - (double)w->start_c) / (double)w->candle_rate_c_per_hr * 3600.0 + 3600.0 + ((double)w->t_cp_c - 120.0) / (double)fminf(w->rate0_c_per_hr, 240.0f) * 3600.0 + 3300.0;
