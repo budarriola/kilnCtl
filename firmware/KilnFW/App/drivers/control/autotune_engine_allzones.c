@@ -1015,6 +1015,7 @@ AZ_NOINLINE void az_finish(az_ws_t *w, bool ok_result, const char *reason)
     }
     s_at.tau_climb_s = w->tau_climb_s;
     if (w->ph >= AZ_P_SETTLE || (w->flags & AUTOTUNE_AZ_FLAG_REACH_STOP)) s_at.az_t_test_c = w->t_test_c;
+    else s_at.az_t_test_c = NAN; /* atplan: a run that ends before the test was taken shows no level (status_update may have published the planned one) */
     s_at.az_t_amb_c = w->t_amb_c;
     for (uint8_t k = 0; k < w->nz; k++) if (w->l_meas[k] > 0.0f) s_at.az_l_meas_s[w->zi[k]] = w->l_meas[k]; /* E3z */
     s_at.az_t_cp_c = w->cp_done ? w->t_cp_c : NAN;
@@ -1252,6 +1253,14 @@ static AZ_NOINLINE bool az_on_sample(az_ws_t *w, const profile_exec_at_snapshot_
     return true;
 }
 
+/* atplan: the highest setpoint over the tuned zones (an approach-rate cap on one zone must not hide the others passing the planned level). */
+static AZ_NOINLINE float az_max_setpoint_c(const az_ws_t *w, const profile_exec_at_snapshot_t *sn)
+{
+    float m = sn->zone[w->zi[0]].setpoint_c;
+    for (uint8_t k = 1; k < w->nz; k++) if (sn->zone[w->zi[k]].setpoint_c > m) m = sn->zone[w->zi[k]].setpoint_c;
+    return m;
+}
+
 /* Either the detector fired or the ramp reached the nominal T_test: rewrite the rest of the schedule into one open-ended all-zone hold at
  * that temperature (executor, no lock held). A refusal is retried next tick. */
 static AZ_NOINLINE bool az_climb_end_check(az_ws_t *w, const profile_exec_at_snapshot_t *sn)
@@ -1261,7 +1270,7 @@ static AZ_NOINLINE bool az_climb_end_check(az_ws_t *w, const profile_exec_at_sna
     if (w->fire_pending) {
         t_c = w->t_fire_c;
         fired = true;
-    } else if (w->t_plan_c > 0.0f && w->ph == AZ_P_CLIMB && !sn->dwelling && sn->segment_index == w->seg_final && sn->zone[w->zi[0]].setpoint_c >= w->t_plan_c - 0.5f) {
+    } else if (w->t_plan_c > 0.0f && w->ph == AZ_P_CLIMB && !sn->dwelling && sn->segment_index == w->seg_final && az_max_setpoint_c(w, sn) >= w->t_plan_c - 0.5f) {
         t_c = w->t_plan_c; /* atplan: the setpoint reached the planned level (the executor's ramp still aims at the stated one): the same arrival as at the nominal T_test */
     } else if ((w->ph == AZ_P_CLIMB || (w->ph == AZ_P_RAMP && w->seg_cp == AZ_SEG_NONE)) && sn->dwelling && sn->segment_index == w->seg_final) {
         t_c = w->t_test_c; /* the ramp arrived at the nominal T_test and the open dwell began */

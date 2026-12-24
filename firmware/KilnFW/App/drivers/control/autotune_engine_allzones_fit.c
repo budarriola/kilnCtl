@@ -341,39 +341,41 @@ static AZF_NOINLINE float az_ws_plan_total_s(const az_ws_t *w, float t_c, float 
     return (float)w->cp_s + scale * (climb + AUTOTUNE_AZ_SETTLE_EXPECTED_S + AUTOTUNE_AZ_DWELL_EXPECTED_S + AUTOTUNE_AZ_RELAY_EXPECTED_S);
 }
 
-float az_ws_plan_level_c(const az_ws_t *w)
+/* atplan: origin_total_s is the run estimate that triggered the stop. The plan estimate is multiplied by max(1, origin / scaled total at the stated level), so at the stated level it is the origin
+ * estimate (over the cap: the stated level never fits) and a level just under it is never judged more optimistically than the rule that stopped the run: no cliff, the search is monotonic. */
+float az_ws_plan_level_c(const az_ws_t *w, double origin_total_s)
 {
     const float leg = az_ws_first_leg_model_s(w);
     if (!(leg > 0.0f) || w->cp_s == 0u) return 0.0f;
     const float scale = (float)w->cp_s / leg, fit = AUTOTUNE_AZ_RUN_CAP_S - AZ_PLAN_MARGIN_S;
     float hi = w->t_test_c, lo = autotune_az_default_t_test_c(w->kiln_max_c);
-    if (!isfinite(az_ws_plan_total_s(w, hi, scale))) return 0.0f;
-    if (az_ws_plan_total_s(w, hi, scale) <= fit) return hi;
+    const float stated_total = az_ws_plan_total_s(w, hi, scale);
+    if (!isfinite(stated_total) || !isfinite(origin_total_s)) return 0.0f;
+    const float anchor = (stated_total > 0.0f && (float)origin_total_s > stated_total) ? (float)origin_total_s / stated_total : 1.0f;
+    if (anchor * stated_total <= fit) return 0.0f; /* the stated level fits even anchored: nothing to plan, the stop stands */
     if (w->t_cp_c + AZ_PLAN_ABOVE_CP_C > lo) lo = w->t_cp_c + AZ_PLAN_ABOVE_CP_C;
-    if (!(lo < hi) || az_ws_plan_total_s(w, lo, scale) > fit) return 0.0f;
+    if (!(lo < hi) || anchor * az_ws_plan_total_s(w, lo, scale) > fit) return 0.0f;
+    float cut = lo;
     for (int i = 0; i < 12; i++) {
-        const float mid = 0.5f * (lo + hi);
-        if (az_ws_plan_total_s(w, mid, scale) <= fit) lo = mid;
+        const float mid = 0.5f * (cut + hi);
+        if (anchor * az_ws_plan_total_s(w, mid, scale) <= fit) cut = mid;
         else hi = mid;
     }
-    return floorf(lo);
+    const float r = fminf(floorf(cut), w->t_test_c - 1.0f); /* at least 1 C under the stated level */
+    return r >= lo ? r : 0.0f;
 }
 
-/* atplan (owner 2026-12-23): the checkpoint stopped on the run estimate alone (no headroom finding): aim the test at the highest level that fits, or keep the stop when none does.
+/* atplan (owner 2026-12-23): the checkpoint stopped on the run estimate alone (no headroom finding): aim the test at the highest LOWER level that fits, or keep the stop when none does.
  * Called only where the origin rule stops, so a run that dev finishes never reaches it. */
-static AZF_NOINLINE void az_ws_checkpoint_replan(az_ws_t *w)
+static AZF_NOINLINE void az_ws_checkpoint_replan(az_ws_t *w, double run_est_s)
 {
-    const float t = az_ws_plan_level_c(w);
+    const float t = az_ws_plan_level_c(w, run_est_s);
     if (!(t > 0.0f)) return;
     w->cp_stop = false;
     w->flags &= ~(AUTOTUNE_AZ_FLAG_CP_STOP | AUTOTUNE_AZ_FLAG_CP_ESTIMATE);
-    if (t < w->t_test_c - 0.5f) {
-        w->t_plan_c = t;
-        w->t_test_c = t;
-        w->flags |= AUTOTUNE_AZ_FLAG_T_TEST_PLANNED;
-    } else {
-        w->flags |= AUTOTUNE_AZ_FLAG_CP_CLEARED; /* the scaled estimate says the stated level fits: it goes on there, with a trace */
-    }
+    w->t_plan_c = t;
+    w->t_test_c = t;
+    w->flags |= AUTOTUNE_AZ_FLAG_T_TEST_PLANNED;
 }
 
 static void az_ws_checkpoint_plan(az_ws_t *w, bool converged, double run_est_s)
@@ -400,7 +402,7 @@ static void az_ws_checkpoint_plan(az_ws_t *w, bool converged, double run_est_s)
         if (estimate) w->flags |= AUTOTUNE_AZ_FLAG_CP_ESTIMATE;
     }
     if (plan.unconverged) w->flags |= AUTOTUNE_AZ_FLAG_CP_UNCONVERGED;
-    if (w->cp_stop && (w->flags & AUTOTUNE_AZ_FLAG_CP_ESTIMATE) && !(w->flags & AUTOTUNE_AZ_FLAG_CP_HEADROOM) && isfinite(run_est_s)) az_ws_checkpoint_replan(w); /* atplan: the estimate alone stopped it */
+    if (w->cp_stop && (w->flags & AUTOTUNE_AZ_FLAG_CP_ESTIMATE) && !(w->flags & AUTOTUNE_AZ_FLAG_CP_HEADROOM) && isfinite(run_est_s)) az_ws_checkpoint_replan(w, run_est_s); /* atplan: the estimate alone stopped it */
     w->cp_done = true;
 }
 

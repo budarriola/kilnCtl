@@ -57,7 +57,6 @@ static const struct { uint32_t mask; const char *name; } k_az_flag_names[] = {
     {AUTOTUNE_AZ_FLAG_PINNED_LOW, "pinned_low"},
     {AUTOTUNE_AZ_FLAG_T_TEST_BUDGET, "t_test_budget"},
     {AUTOTUNE_AZ_FLAG_T_TEST_PLANNED, "t_test_planned"},
-    {AUTOTUNE_AZ_FLAG_CP_CLEARED, "cp_cleared"},
     {AUTOTUNE_AZ_FLAG_TC_DISCARD, "tc_discard"},
 };
 /* E3p: the per-zone result block. Names of AUTOTUNE_AZ_RF_* and the result kinds. */

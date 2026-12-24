@@ -1475,9 +1475,9 @@ double az_ws_arrival_rate(const az_ws_t *w, double rate); /* the climb rate over
 float autotune_az_default_t_test_c(float kiln_max); /* the default T_test of a kiln maximum */
 float az_ws_est_decision_s(const az_ws_t *w, float mean_c); /* the checkpoint stop decision (origin/dev rule) */
 /* atplan: the highest level up to the stated w->t_test_c whose first-leg-scaled run estimate (w->cp_s elapsed at the checkpoint, the model's remaining legs scaled by the measured first leg)
- * fits the 16 h cap with AZ_PLAN_MARGIN_S to spare, not below the kiln's default test temperature and not within AZ_PLAN_ABOVE_CP_C of the checkpoint; the stated level itself when that fits;
+ * fits the 16 h cap with AZ_PLAN_MARGIN_S to spare once the estimate is anchored to origin_total_s (the estimate that stopped the run), not below the kiln default test temperature and not within AZ_PLAN_ABOVE_CP_C of the checkpoint; always at least 1 C under the stated level;
  * 0 when no usable level fits (the run stops at the checkpoint as before). */
-float az_ws_plan_level_c(const az_ws_t *w);
+float az_ws_plan_level_c(const az_ws_t *w, double origin_total_s);
 /* Builds the bring-up profile and the executor config into the workspace. False (and a reason) when a zone has no max. */
 bool  az_ws_build(az_ws_t *w, uint8_t tuned_mask, char *err, size_t err_cap);
 

@@ -74,6 +74,20 @@ const J = JSON.stringify;
   assert(!m.accept && m.discard && m.link && /Accept is unavailable: the result is flagged/.test(m.text), 'flagged all-zones result: no Accept, reason and Zones link shown');
   m = run('rcModel(' + J(Object.assign({}, AZ_OK, { az_result: [{ zone: 0, kind: 'refused', kp: 0, ti_s: 0 }] })) + ',null,false,false)');
   assert(!m.accept && /no refused result/.test(m.text), 'a refused zone result blocks Accept');
+  { // atplan: a planned result says what level it was taken at, in the user's unit; no sentence for other causes or equal levels
+    wdw.kcUnit = { toDisplay: (c) => c, label: () => 'Â°C' };
+    const pl = (extra) => J(Object.assign({}, AZ_OK, { t_test_c: 1000, t_test_stated_c: 1105, az_flag_names: ['dwell_done', 't_test_planned'] }, extra || {}));
+    m = run('rcModel(' + pl() + ',null,false,false)');
+    assert(m.accept && /You asked for 1105 Â°C\. The run was predicted not to finish at that level inside the 16 hour limit, so it tested at 1000 Â°C\./.test(m.text), 'atplan: the dashboard result says the planned level, in the selected unit');
+    wdw.kcUnit = { toDisplay: (c) => c * 9 / 5 + 32, label: () => 'Â°F' };
+    m = run('rcModel(' + pl() + ',null,false,false)');
+    assert(/You asked for 2021 Â°F\..* tested at 1832 Â°F\./.test(m.text), 'atplan: the same sentence in Fahrenheit');
+    m = run('rcModel(' + pl({ t_test_c: 1105 }) + ',null,false,false)');
+    assert(!/predicted not to finish/.test(m.text), 'atplan: no sentence when the levels agree');
+    m = run('rcModel(' + pl({ az_flag_names: ['dwell_done', 't_test_planned', 'hr_fired'] }) + ',null,false,false)');
+    assert(!/predicted not to finish/.test(m.text), 'atplan: the climb detector wins over planned');
+    wdw.kcUnit = undefined;
+  }
   { // atrelay: saveable on request: the note, Accept offered; accepted: no note; blocked: no Accept, no note
     const NOTE = 'The relay step did not run (most often because the run ran out of time), so these values come from the hold at the test temperature alone. They were not cross-checked by the relay step and can be less accurate, more so on a small, fast kiln. You can save them, or discard them and run again at a lower test temperature.';
     const mkr = (names, extra) => Object.assign({}, AZ_OK, { az_save_on_request: true, az_flag_names: names, az_result: [{ zone: 0, kind: 'skipped', kp: 5, ti_s: 100 }] }, extra || {});

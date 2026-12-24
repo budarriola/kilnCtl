@@ -4833,6 +4833,10 @@ function rcAzNotes(at) {
   if (kc.length) t += ' Gains limited for zone ' + kc.join(', ') + ': the measured gain was above the safe limit, so a lower gain is stored. The zone may respond a little more slowly. No action needed.';
   if (lc.length) t += ' Low confidence for zone ' + lc.join(', ') + ': the gains are the middle estimate, capped at the relay point.';
   if (nl.length) t += ' No loss model for zone ' + nl.join(', ') + ': Accept saves one K for it, so its hold feedforward is less accurate away from the test temperature.';
+  var nm = Array.isArray(at.az_flag_names) ? at.az_flag_names : [];
+  if (nm.indexOf('t_test_planned') >= 0 && nm.indexOf('dwell_done') >= 0 && nm.indexOf('reach_stop') < 0 && nm.indexOf('t_test_budget') < 0 && nm.indexOf('hr_fired') < 0 && rcNum(at.t_test_c) !== null && rcNum(at.t_test_stated_c) !== null && Number(at.t_test_stated_c) - Number(at.t_test_c) > 5 && window.kcUnit) {
+    t += ' You asked for ' + Math.round(window.kcUnit.toDisplay(Number(at.t_test_stated_c), 'abs')) + ' ' + window.kcUnit.label() + '. The run was predicted not to finish at that level inside the 16 hour limit, so it tested at ' + Math.round(window.kcUnit.toDisplay(Number(at.t_test_c), 'abs')) + ' ' + window.kcUnit.label() + '.';
+  }
   return t;
 }
 function rcRelayModelSentence(at) {

@@ -13335,37 +13335,64 @@ static void ap_run_to_checkpoint(uint32_t late_s)
         k_feed(1, false, t, u, u);
     }
     g_test_stub_tick += (TickType_t)(late_s * 1000u);
-    s_at.az_ws->rate_c_per_hr = 10.0f; /* the commanded rate was backed off: the origin/dev decision estimate is over 16 h */
+    s_at.az_ws->rate_c_per_hr = (late_s > 35000u) ? 10.0f : 60.0f; /* the commanded rate was backed off: the origin/dev decision estimate is over 16 h (60 C/h: modestly over, so the anchored plan finds a lower level; 10 C/h: far over, no level) */
     for (int j = 0; j < 400 && k_running() && s_at.az_ws->ph != AZ_P_CLIMB; j++) k_feed(1, true, t_cp, 0.45f + 0.20f * expf(-(float)j * 10.0f / 600.0f), 0.45f + 0.20f * expf(-(float)j * 10.0f / 600.0f));
 }
-#define AP_FLAGS (AUTOTUNE_AZ_FLAG_CP_STOP | AUTOTUNE_AZ_FLAG_CP_ESTIMATE | AUTOTUNE_AZ_FLAG_T_TEST_PLANNED | AUTOTUNE_AZ_FLAG_CP_CLEARED)
+#define AP_FLAGS (AUTOTUNE_AZ_FLAG_CP_STOP | AUTOTUNE_AZ_FLAG_CP_ESTIMATE | AUTOTUNE_AZ_FLAG_T_TEST_PLANNED)
 static void test_atplan(void)
 {
     TEST_SECTION("atplan: the run estimate over 16 h at the checkpoint lowers the target (margin 0.5 h, never below the default or near the checkpoint); no usable level still stops");
     static az_ws_t w;
-    const double fit = 16.0 * 3600.0 - 1800.0;
+    const double fit = 16.0 * 3600.0 - 1800.0, origin = 17.0 * 3600.0;
     ap_ws(&w, 835.0f, 1105.0f, 36000u, 0.40f);
-    az_ws_checkpoint(&w, true, 17.0 * 3600.0);
+    const double anchor = origin / ap_total_s(&w, 1105.0); /* the independent anchored estimate: scaled total times max(1, origin / scaled total at the stated level) */
+    az_ws_checkpoint(&w, true, origin);
     TEST_CHECK(!w.cp_stop && (w.flags & AUTOTUNE_AZ_FLAG_T_TEST_PLANNED) != 0 && (w.flags & (AUTOTUNE_AZ_FLAG_CP_STOP | AUTOTUNE_AZ_FLAG_CP_ESTIMATE)) == 0,
                "atplan: an estimate over 16 h with duty to spare lowers the target instead of stopping (PLANNED, no CP_STOP / CP_ESTIMATE)");
-    TEST_CHECK(w.t_plan_c == w.t_test_c && w.t_test_c >= 995.0f && w.t_test_c <= 997.0f, "atplan: the planned level is the highest one that fits (hand-computed 996 C)");
-    TEST_CHECK(ap_total_s(&w, (double)w.t_test_c) <= fit && ap_total_s(&w, (double)w.t_test_c + 2.0) > fit, "atplan: the chosen level fits with the 0.5 h margin and 2 C more does not");
+    TEST_CHECK(w.t_plan_c == w.t_test_c && w.t_test_c >= 910.0f && w.t_test_c <= 1104.0f, "atplan: the planned level is a lower level, at least 1 C under the stated one and not under the default 910 C");
+    TEST_CHECK(anchor > 1.0 && anchor * ap_total_s(&w, (double)w.t_test_c) <= fit && anchor * ap_total_s(&w, (double)w.t_test_c + 2.0) > fit,
+               "atplan: the chosen level fits anchored with the 0.5 h margin and 2 C more does not (independent formula)");
+    TEST_CHECK(anchor * ap_total_s(&w, 1105.0) > fit, "atplan: (setup) the stated level never fits once anchored");
     ap_ws(&w, 835.0f, 1105.0f, 36000u, 0.40f);
-    TEST_CHECK(az_ws_plan_level_c(&w) <= 1105.0f && az_ws_plan_level_c(&w) > 0.0f, "atplan: the level function stays at or under the stated level");
+    TEST_CHECK(az_ws_plan_level_c(&w, origin) <= 1104.0f && az_ws_plan_level_c(&w, origin) > 0.0f, "atplan: the level function stays at least 1 C under the stated level");
+    {   /* the stated level is never the plan, and the result never rises with a later checkpoint or a larger origin estimate (monotonic: no cliff just under the stated level) */
+        bool never_stated = true, mono = true;
+        float prev_cp = 1.0e9f;
+        for (uint32_t cp = 20000u; cp <= 40000u; cp += 500u) {
+            ap_ws(&w, 835.0f, 1105.0f, cp, 0.40f);
+            const float lv = az_ws_plan_level_c(&w, origin);
+            if (lv > 0.0f && lv > 1104.0f) never_stated = false;
+            if (lv > prev_cp) mono = false;
+            prev_cp = lv > 0.0f ? lv : 0.0f;
+        }
+        for (float st = 960.0f; st <= 1300.0f; st += 20.0f) {
+            ap_ws(&w, 835.0f, st, 36000u, 0.40f);
+            const float lv = az_ws_plan_level_c(&w, origin);
+            if (lv > 0.0f && lv > st - 1.0f) never_stated = false;
+        }
+        float prev_o = 1.0e9f;
+        ap_ws(&w, 835.0f, 1105.0f, 36000u, 0.40f);
+        for (double o = 16.0 * 3600.0 + 60.0; o <= 22.0 * 3600.0; o += 1800.0) {
+            const float lv = az_ws_plan_level_c(&w, o);
+            if (lv > prev_o) mono = false;
+            prev_o = lv > 0.0f ? lv : 0.0f;
+        }
+        TEST_CHECK(never_stated, "atplan: the stated level is never the plan: every planned level is at least 1 C under it (cp_s and stated-level sweeps)");
+        TEST_CHECK(mono, "atplan: the planned level never rises with a later checkpoint or a larger origin estimate (monotonic, no cliff)");
+    }
     ap_ws(&w, 835.0f, 1105.0f, 38000u, 0.40f);
     az_ws_checkpoint(&w, true, 17.0 * 3600.0);
     TEST_CHECK(w.cp_stop && (w.flags & AUTOTUNE_AZ_FLAG_CP_STOP) != 0 && (w.flags & AUTOTUNE_AZ_FLAG_CP_ESTIMATE) != 0 && w.t_test_c == 1105.0f && w.t_plan_c == 0.0f &&
-                   (w.flags & (AUTOTUNE_AZ_FLAG_T_TEST_PLANNED | AUTOTUNE_AZ_FLAG_CP_CLEARED)) == 0,
+                   (w.flags & AUTOTUNE_AZ_FLAG_T_TEST_PLANNED) == 0,
                "atplan: no usable level (not even the default 910 C fits with the margin) still stops with CP_STOP | CP_ESTIMATE, the stated level untouched");
     ap_ws(&w, 835.0f, 1105.0f, 36000u, 0.92f);
     az_ws_checkpoint(&w, true, 17.0 * 3600.0);
-    TEST_CHECK(w.cp_stop && (w.flags & AUTOTUNE_AZ_FLAG_CP_HEADROOM) != 0 && (w.flags & (AUTOTUNE_AZ_FLAG_T_TEST_PLANNED | AUTOTUNE_AZ_FLAG_CP_CLEARED)) == 0 && w.t_test_c == 1105.0f,
+    TEST_CHECK(w.cp_stop && (w.flags & AUTOTUNE_AZ_FLAG_CP_HEADROOM) != 0 && (w.flags & AUTOTUNE_AZ_FLAG_T_TEST_PLANNED) == 0 && w.t_test_c == 1105.0f,
                "atplan: a converged hold with no headroom still stops: a level that would fit does not undo a headroom finding");
     ap_ws(&w, 835.0f, 1105.0f, 33000u, 0.40f);
     az_ws_checkpoint(&w, true, 17.0 * 3600.0);
-    TEST_CHECK(!w.cp_stop && (w.flags & AUTOTUNE_AZ_FLAG_T_TEST_PLANNED) == 0 && w.t_test_c == 1105.0f && w.t_plan_c == 0.0f && (w.flags & (AUTOTUNE_AZ_FLAG_CP_STOP | AUTOTUNE_AZ_FLAG_CP_ESTIMATE)) == 0,
-               "atplan: when the first-leg-scaled estimate fits the stated level the run goes on at the stated level (no lowering, no stop)");
-    TEST_CHECK((w.flags & AUTOTUNE_AZ_FLAG_CP_CLEARED) != 0 && (AUTOTUNE_AZ_ACCEPT_BLOCK_FLAGS & AUTOTUNE_AZ_FLAG_CP_CLEARED) == 0, "atplan: that cleared stop leaves a trace (CP_CLEARED), which does not block");
+    TEST_CHECK(!w.cp_stop && (w.flags & AUTOTUNE_AZ_FLAG_T_TEST_PLANNED) != 0 && w.t_test_c < 1105.0f - 0.5f && w.t_test_c == w.t_plan_c,
+               "atplan: when the first-leg-scaled estimate alone would fit the stated level the run is still not let go on there (outside the ruling): it is planned at a lower level");
     /* dev would finish: the origin estimate is under the cap, nothing at all changes */
     ap_ws(&w, 835.0f, 1105.0f, 36000u, 0.40f);
     az_ws_checkpoint(&w, true, 15.0 * 3600.0);
@@ -13378,10 +13405,10 @@ static void test_atplan(void)
     TEST_CHECK(!w.cp_stop && (w.flags & AUTOTUNE_AZ_FLAG_T_TEST_PLANNED) != 0 && (w.flags & AUTOTUNE_AZ_FLAG_CP_UNCONVERGED) != 0, "atplan: an unconverged checkpoint plans too (flagged, never stops)");
     ap_ws(&w, 835.0f, 1105.0f, 36000u, 0.40f);
     az_ws_checkpoint(&w, true, NAN);
-    TEST_CHECK(w.cp_stop && (w.flags & (AUTOTUNE_AZ_FLAG_T_TEST_PLANNED | AUTOTUNE_AZ_FLAG_CP_CLEARED)) == 0, "atplan: a NaN run estimate keeps failing closed");
+    TEST_CHECK(w.cp_stop && (w.flags & (AUTOTUNE_AZ_FLAG_T_TEST_PLANNED)) == 0, "atplan: a NaN run estimate keeps failing closed");
     ap_ws(&w, 975.0f, 1290.0f, 38000u, 0.40f);
     az_ws_checkpoint(&w, true, 17.0 * 3600.0);
-    TEST_CHECK(!w.cp_stop && w.t_test_c >= 1105.0f && w.t_test_c <= 1107.0f && w.t_test_c >= w.t_cp_c + 50.0f, "atplan: stated 1290 with a 975 C checkpoint is planned at 1106 C (hand-computed), 50 C or more above the checkpoint");
+    TEST_CHECK(!w.cp_stop && w.t_test_c <= 1289.0f && w.t_test_c >= w.t_cp_c + 50.0f && w.t_test_c >= 910.0f, "atplan: stated 1290 with a 975 C checkpoint is planned at a lower level, 50 C or more above the checkpoint");
     ap_ws(&w, 975.0f, 1290.0f, 39900u, 0.40f);
     TEST_CHECK(ap_total_s(&w, 1000.0) <= fit && ap_total_s(&w, 1025.0) > fit, "atplan: (setup) 1000 C would fit, 1025 C does not");
     az_ws_checkpoint(&w, true, 17.0 * 3600.0);
@@ -13395,7 +13422,7 @@ static void test_atplan(void)
         autotune_engine_status_t st;
         autotune_engine_get_status(&st);
         TEST_CHECK(st.az_t_stated_c == 1220.0f && st.az_t_test_c == 1000.0f && (st.az_flags & AUTOTUNE_AZ_FLAG_T_TEST_PLANNED) != 0, "atplan: the status carries the stated and the taken temperature and the planned flag");
-        TEST_CHECK((AUTOTUNE_AZ_ACCEPT_BLOCK_FLAGS & AUTOTUNE_AZ_FLAG_T_TEST_PLANNED) == 0 && (AUTOTUNE_AZ_ACCEPT_REQUEST_FLAGS & (AUTOTUNE_AZ_FLAG_T_TEST_PLANNED | AUTOTUNE_AZ_FLAG_CP_CLEARED)) == 0,
+        TEST_CHECK((AUTOTUNE_AZ_ACCEPT_BLOCK_FLAGS & AUTOTUNE_AZ_FLAG_T_TEST_PLANNED) == 0 && (AUTOTUNE_AZ_ACCEPT_REQUEST_FLAGS & (AUTOTUNE_AZ_FLAG_T_TEST_PLANNED)) == 0,
                    "atplan: neither new flag is in the blocking list or the save-on-request list");
         TEST_CHECK(autotune_engine_accept_allzones(&r) && r.status == AZ_ACC_OK && s_e5_commit_calls == 1 && s_e5_plan.t_test_c == 1000.0f, "atplan: a planned-lowered result with settle and dwell done is accepted and stored at the taken temperature");
         e5_make_done();
@@ -13404,7 +13431,7 @@ static void test_atplan(void)
     }
     /* engine level: the plan ends the climb at the planned level (the executor's ramp still aims at the stated one) and the settle follows */
     {
-        ap_run_to_checkpoint(31100u); /* the first leg took 8.6 h longer than the model: the checkpoint is at about 10 h */
+        ap_run_to_checkpoint(27250u); /* the first leg took about 7.6 h longer than the model: the checkpoint is at about 9.2 h and the origin estimate a little over 16 h */
         TEST_CHECK(k_running() && s_at.az_ws && s_at.az_ws->ph == AZ_P_CLIMB && (s_at.az_flags & AUTOTUNE_AZ_FLAG_T_TEST_PLANNED) != 0 && !s_at.az_ws->cp_stop,
                    "atplan: end to end, the checkpoint over 16 h on the origin rule plans the lowering and the climb begins");
         const float planned = s_at.az_ws ? s_at.az_ws->t_plan_c : 0.0f;
@@ -13427,7 +13454,8 @@ static void test_atplan(void)
             TEST_CHECK(s_stub_at_hold_now_calls == 0, "atplan: the planned hold is taken in the climb phase only");
             if (s_at.az_ws) s_at.az_ws->ph = AZ_P_CLIMB;
         }
-        s_stub_at_snap.zone[0].setpoint_c = planned - 0.3f;
+        s_stub_at_snap.zone[0].setpoint_c = planned - 10.0f; /* an approach-rate cap holds zone 0 back; zone 1 is the first to pass the planned level */
+        s_stub_at_snap.zone[1].setpoint_c = planned - 0.3f;
         k_feed(2, false, planned - 30.0f, 0.5f, 0.5f);
         TEST_CHECK(s_stub_at_hold_now_calls == 1 && s_stub_at_hold_now_t == planned && s_at.az_ws && s_at.az_ws->ph == AZ_P_SETTLE && (s_at.az_flags & AUTOTUNE_AZ_FLAG_CLIMB_DONE) != 0,
                    "atplan: the setpoint reaching the planned level holds there (hold-now at the planned level, settle begins)");
@@ -13435,12 +13463,25 @@ static void test_atplan(void)
         autotune_engine_abort("end");
         (void)autotune_az_task_tick();
         s_stub_at_snap.zone[0].setpoint_c = 0.0f;
+        s_stub_at_snap.zone[1].setpoint_c = 0.0f;
+    }
+    /* engine level: a planned run that ends before the test (abort in the climb) shows no level, as dev does: the planned level was never taken */
+    {
+        ap_run_to_checkpoint(27250u);
+        autotune_engine_status_t st;
+        k_feed(2, false, (s_at.az_ws ? s_at.az_ws->t_cp_c : 800.0f) + 20.0f, 0.5f, 0.5f);
+        autotune_engine_get_status(&st);
+        TEST_CHECK(s_at.az_ws && s_at.az_ws->ph == AZ_P_CLIMB && isfinite(st.az_t_test_c) && (st.az_flags & AUTOTUNE_AZ_FLAG_T_TEST_PLANNED) != 0, "atplan: (setup) the climb shows the planned level while the run goes on");
+        autotune_engine_abort("end");
+        (void)autotune_az_task_tick();
+        autotune_engine_get_status(&st);
+        TEST_CHECK(!k_running() && !isfinite(st.az_t_test_c), "atplan: a planned run aborted before the settle publishes no test level (NaN), so the page cannot say it stopped at the planned level");
     }
     /* engine level: no usable level (the first leg took 15 h): the run ends at the checkpoint exactly as today */
     {
         ap_run_to_checkpoint(40000u);
         TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_DONE && (s_at.az_flags & AUTOTUNE_AZ_FLAG_CP_STOP) != 0 && (s_at.az_flags & AUTOTUNE_AZ_FLAG_CP_ESTIMATE) != 0 &&
-                       (s_at.az_flags & (AUTOTUNE_AZ_FLAG_T_TEST_PLANNED | AUTOTUNE_AZ_FLAG_CP_CLEARED)) == 0u,
+                       (s_at.az_flags & (AUTOTUNE_AZ_FLAG_T_TEST_PLANNED)) == 0u,
                    "atplan: end to end, no level fits: the run still stops at the checkpoint with CP_STOP and CP_ESTIMATE");
         autotune_engine_abort("end");
         (void)autotune_az_task_tick();

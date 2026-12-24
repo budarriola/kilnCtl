@@ -364,6 +364,18 @@ static void test_az_status(void)
         f_status.az_flags = save_flags;
         f_az_res[0].flags = AUTOTUNE_AZ_RF_SECANT_K;
     }
+    {   /* atplan: the planned-lower-level flag is named in the status, spelled as the pages read it */
+        const uint32_t save_flags = f_status.az_flags;
+        f_status.az_flags |= AUTOTUNE_AZ_FLAG_T_TEST_PLANNED;
+        get(autotune_status_get_handler);
+        const char *nm = strstr(s_reply, "\"az_flag_names\":[");
+        const char *nm_end = nm ? strchr(nm, ']') : NULL;
+        const char *hit = nm ? strstr(nm, "\"t_test_planned\"") : NULL;
+        TEST_CHECK(hit != NULL && nm_end != NULL && hit < nm_end, "atplan: t_test_planned is named in az_flag_names");
+        f_status.az_flags = save_flags;
+        get(autotune_status_get_handler);
+        TEST_CHECK(strstr(s_reply, "t_test_planned") == NULL, "atplan: a run without the flag does not name it");
+    }
     {   /* atrelay: az_save_on_request is the engine's own rule: relay-skipped / relay-time alone with a soaked dwell is true; any other blocker, no dwell, or not soaked is false */
         const uint32_t save_flags = f_status.az_flags;
         const uint32_t cases[6] = {AUTOTUNE_AZ_FLAG_DWELL_DONE | AUTOTUNE_AZ_FLAG_RELAY_SKIPPED,
