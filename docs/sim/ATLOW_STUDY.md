@@ -323,7 +323,7 @@ The earlier "34 of 108 blocked" figure was measured before package atswing. On c
 
 Still blocked on the main grid: 5 checkpoint stops, 4 reach stops, 8 reach stops with a budget-lowered test, 1 relay limit, 3 relay skipped with no gains and not soaked, 3 relay skipped plus relay time plus budget-lowered test. If a budget-lowered test were not a blocker, 3 more main-grid rows would be saveable and none on x2 and x3.
 
-Firing error of the 7 saveable main-grid rows (C, one value per zone, with a 10 min hold, cone 6 then cone 10):
+Firing error of the 7 saveable main-grid rows (in cones, one value per zone, with a 10 min hold, cone 6 then cone 10):
 
 | plant, capacity, Top power, stated C | flags | cone 6 | cone 10 |
 |---|---|---|---|
@@ -335,6 +335,33 @@ Firing error of the 7 saveable main-grid rows (C, one value per zone, with a 10 
 | nominal, 22000, 1.0, 1250 | skipped, time | -0.01 / -0.03 / -0.04 | -0.07 / -0.03 / -0.04 |
 | nominal, 22000, 0.7, 1250 | skipped | +0.09 / +0.16 / +0.04 | +0.10 / +0.16 / -0.39 |
 
-Within 0.35 C: cone 6 on 5 of 7, cone 10 on 4 of 7. Two rows fire outside at cone 6 (the slow row and the nominal 1000 C row), which is why the operator chooses. The one saveable row on the x2 and x3 grid (nominal, capacity 44000, stock, 910) fires -0.21 / +0.44 / +0.39 at cone 6 and is outside at cone 10.
+Within 0.35 cone: cone 6 on 5 of 7, cone 10 on 4 of 7. Two rows fire outside at cone 6 (the slow row and the nominal 1000 C row), which is why the operator chooses. The one saveable row on the x2 and x3 grid (nominal, capacity 44000, stock, 910) fires -0.21 / +0.44 / +0.39 at cone 6 and is outside at cone 10.
+
+**Why the note does not say "usually close" (relay-off stress sim, sim_autotune_e3q, report only).** The stress pass fires the dwell-only gains of every preset (5 seeds). By the production predicates the 89 fired runs are 0 plainly accepted, 81 saveable on request and 8 refused. The saveable runs overshoot the hold more than the ORACLE gains: pooled excess 1.44 C over the 81 runs (the gated stress pool of the same runs read 1.20 C against a 0.30 C gate; the stress pass is report only for that reason). The saveable population is kept out of every gated metric. Excess hold overshoot, M1 minus ORACLE, per preset, in C (the undershoot excess stays within 0.16 C):
+
+| preset | saveable runs | mean | worst |
+|---|---|---|---|
+| big_uncoupled | 5 | +0.58 | +1.66 |
+| big_uneven_power70 | 5 | +0.45 | +0.62 |
+| big_top_loss_x1p5 | 5 | +0.46 | +1.02 |
+| big_dead_time_x2 | 4 | +1.34 | +1.92 |
+| big_underpowered_top | 5 | +0.82 | +1.34 |
+| big_coupling_strong | 5 | +0.46 | +1.29 |
+| big_coupling_vstrong | 5 | +0.71 | +1.55 |
+| asym_unc_power70 | 5 | +0.78 | +1.41 |
+| asym_unc_toploss | 5 | +0.36 | +1.07 |
+| size_20min_1z | 5 | +3.52 | +6.70 |
+| small_tau30_pwr0p7 | 5 | +4.25 | +8.81 |
+| small_tau60_pwr0p7 | 5 | +2.58 | +4.25 |
+| small_tau60_pwr1p5 | 4 | +2.61 | +4.10 |
+| size_90min_3z | 5 | +2.08 | +3.15 |
+| size_3h_3z | 5 | +0.26 | +0.77 |
+| size_3h_3z_b20 | 5 | +3.12 | +4.09 |
+| size_3h_3z_pwr0p7 | 2 | -0.02 | +0.06 |
+| size_6h_3z | 1 | -1.34 | -1.34 |
+
+Small, fast presets overshoot most (small_tau30_pwr0p7 4.25 C, size_20min_1z 3.52 C, size_3h_3z_b20 3.12 C, small_tau60 2.6 C, size_90min_3z 2.08 C); big kilns sit at 0.3 to 1.3 C. That is why the note says the values can be less accurate, more so on a small, fast kiln.
+
+**The worst saveable firing row is the plant, not the dwell-only gains.** Slow x1.5 (33000 J/C), Top 0.7, stated 910 C fires cone 6 at +2.94 / +2.89 / +0.90. The same plant's relay-checked result at 1000 C fires +2.86 / +2.86 / +0.89, both firings never reach the cone 6 peak, and each logs 55 guard 1 "heating failed" trips.
 
 Checks run: see the package report; the C negative test caught all 7 mutations (request list emptied, other-blocker check removed, soaked check removed, dwell-done check removed, server re-check removed, persist on the old rule, status field forced false).

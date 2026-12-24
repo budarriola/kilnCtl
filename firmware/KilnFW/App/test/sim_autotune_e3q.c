@@ -735,6 +735,8 @@ static int s_pool_nl_n;
 static int s_pool_over_n;
 typedef struct {
     int n_run, n_done, n_dwell, n_cp_stop, n_reach_stop, n_abort, n_onezone, n_cap, n_notruth, n_unsoaked, n_unsoaked_ref, n_relay_time, n_budget, n_unacc_fired;
+    int n_cls_acc, n_cls_sor, n_cls_ref; /* atrelay: fired runs by the production predicates: plain accepted / saveable on request / refused */
+    double sor_over_x, sor_over_max, sor_under_x; /* saveable-on-request runs: sum and worst of M1 - ORACLE excess hold overshoot, sum of the undershoot excess (report only) */
     int bud_fired, bud_trip_m, bud_trip_o, bud_bu_trips; /* E3v: closed-loop and bring-up numbers of the T_TEST_BUDGET runs: report only, kept out of the gated sums */
     double bud_over_m, bud_over_o, bud_under_m, bud_under_o; /* worst */
     int n_fire;
@@ -1268,6 +1270,19 @@ static void e3q_run_preset(const e3q_preset_t *ps, int nseeds, bool fire, bool t
         const uint32_t run_flags = o.flags | (s_stress ? AUTOTUNE_AZ_FLAG_RELAY_SKIPPED : 0u);
         bool acc_ok = (run_flags & AUTOTUNE_AZ_ACCEPT_BLOCK_FLAGS) == 0u;
         for (int z = 0; z < s_nz; z++) acc_ok = acc_ok && autotune_az_result_storable_inl(&o.res[z]);
+        {   /* atrelay: the three classes by the production predicates (the gated population below is unchanged) */
+            bool stor = true;
+            for (int z = 0; z < s_nz; z++) stor = stor && autotune_az_result_storable_inl(&o.res[z]);
+            if (stor && autotune_az_flags_save_on_request(run_flags)) {
+                P->n_cls_sor++;
+                const double ex = fm.over - fo.over;
+                P->sor_over_x += ex;
+                if (P->n_cls_sor == 1 || ex > P->sor_over_max) P->sor_over_max = ex;
+                P->sor_under_x += fm.under - fo.under;
+            }
+            else if (stor && autotune_az_flags_accept_ok(run_flags)) P->n_cls_acc++;
+            else P->n_cls_ref++;
+        }
         if (!acc_ok && !bud) {
             P->n_unacc_fired++;
             if (table || getenv("KILN_E3Q_UNACC") != NULL) {
@@ -1572,7 +1587,8 @@ static void case_sweep(void)
         s_m1_relay = s_ff;
         s_m1_fit_fail = s_ff;
         s_ff_pop = 0;
-        int pass_unacc = 0;
+        int pass_unacc = 0, cls_acc = 0, cls_sor = 0, cls_ref = 0;
+        double sor_x = 0.0;
         s_pool_over_x = 0.0, s_pool_under_x = 0.0, s_pool_nl_x = 0.0, s_pool_nl_n = 0, s_pool_over_n = 0;
         for (size_t i = 0; list[i].name; i++) {
             if (only && !strstr(list[i].name, only)) continue;
@@ -1580,6 +1596,10 @@ static void case_sweep(void)
             e3q_run_preset(&list[i], nseeds, fire, table, &P);
             e3q_preset_gates(&list[i], &P);
             pass_unacc += P.n_unacc_fired;
+            cls_acc += P.n_cls_acc, cls_sor += P.n_cls_sor, cls_ref += P.n_cls_ref;
+            sor_x += P.sor_over_x;
+            if (s_stress && P.n_cls_sor) printf("  E3Q relay-off saveable on request, preset %-22s %d runs: excess hold overshoot M1 - ORACLE mean %+.2f C, worst %+.2f C, undershoot excess mean %+.2f C (report only)\n", list[i].name, P.n_cls_sor,
+                                                P.sor_over_x / (double)P.n_cls_sor, P.sor_over_max, P.sor_under_x / (double)P.n_cls_sor);
         }
         s_m1_relay = true;
         s_m1_fit_fail = false;
@@ -1590,9 +1610,10 @@ static void case_sweep(void)
         }
         if (s_pool_over_n) e3q_metric("ALL", "e3y_pooled_over_excess", s_pool_over_x / (double)s_pool_over_n, E3Q_POOL_OVER_C, false), e3q_metric("ALL", "e3y_pooled_under_excess", s_pool_under_x / (double)s_pool_over_n, E3Q_POOL_UNDER_C, false);
         if (s_stress) {
-            printf("  E3Q relay-off STRESS pass: %d firings, %d of them Accept would refuse (RELAY_SKIPPED), report only\n", s_pool_n_fire, pass_unacc);
+            printf("  E3Q relay-off STRESS pass: %d firings by the production predicates: %d accepted, %d saveable on request, %d refused; saveable pooled excess hold overshoot %+.2f C (report only)\n", cls_acc + cls_sor + cls_ref, cls_acc, cls_sor, cls_ref,
+                   cls_sor ? sor_x / (double)cls_sor : 0.0);
             /* the sim must carry production's flags: every relay-off result is refused by Accept (az_relay_begin sets RELAY_SKIPPED before any skip return) */
-            if (!only && fire) TEST_CHECK(s_pool_n_fire > 0 && pass_unacc == s_pool_n_fire, "relay-off stress pass: every fired run is refused by the block-flag membership of RELAY_SKIPPED (pins AUTOTUNE_AZ_ACCEPT_BLOCK_FLAGS; the flag is set on every skip return by az_relay_begin, pinned in the prestart test)");
+            if (!only && fire) TEST_CHECK(s_pool_n_fire > 0 && cls_acc == 0 && cls_sor + cls_ref >= s_pool_n_fire, "relay-off stress pass: every fired run is refused or saveable on request, never plain accepted (pins AUTOTUNE_AZ_ACCEPT_BLOCK_FLAGS holding RELAY_SKIPPED; the flag is set on every skip return by az_relay_begin, pinned in the prestart test)");
         }
         else {
             printf("  E3Q fit-failed pass: %d gated firings, %d NO_RELAY_FIT zone results Accept can store, %d unacceptable fired\n", s_pool_n_fire, s_ff_pop, pass_unacc);

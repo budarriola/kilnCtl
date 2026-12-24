@@ -790,7 +790,8 @@ AZ_NOINLINE void az_persist_save_done(void)
     if (s_at.state == AUTOTUNE_ENGINE_DONE && s_at.scope == AUTOTUNE_SCOPE_ALL && s_at.az_tuned_mask != 0u) {
         bool any = false;
         for (uint8_t z = 0; z < 3u; z++) {
-            if ((s_at.az_tuned_mask & (1u << z)) && (s_at.az_res[z].kind == AUTOTUNE_AZ_RES_FULL || s_at.az_res[z].kind == AUTOTUNE_AZ_RES_QUICK)) any = true;
+            if ((s_at.az_tuned_mask & (1u << z)) && (s_at.az_res[z].kind == AUTOTUNE_AZ_RES_FULL || s_at.az_res[z].kind == AUTOTUNE_AZ_RES_QUICK ||
+                (s_at.az_res[z].kind == AUTOTUNE_AZ_RES_SKIPPED && autotune_az_flags_save_on_request(s_at.az_flags)))) any = true;
         }
         if (!autotune_az_flags_accept_ok(s_at.az_flags) || !any) {
             refused = true;

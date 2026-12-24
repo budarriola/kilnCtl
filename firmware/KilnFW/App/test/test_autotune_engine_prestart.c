@@ -13945,6 +13945,25 @@ static void test_e5_accept_wrapper(void)
                 TEST_CHECK(st.state == AUTOTUNE_ENGINE_DONE && !autotune_az_flags_save_on_request(st.az_flags) && !autotune_engine_accept_allzones(&r) && r.status == AZ_ACC_NOT_ACCEPTABLE && s_e5_commit_calls == 0,
                            "atrelay: an old blob with a blocker restores as before: blocked, Accept refuses");
             }
+            { /* every tuned zone of kind SKIPPED (the too-close-to-maximum and relay-sizing causes): persisted and restored when saveable on request */
+                e5_make_done();
+                for (uint8_t zz = 0; zz < 3u; zz++) if (s_at.az_tuned_mask & (1u << zz)) s_at.az_res[zz].kind = AUTOTUNE_AZ_RES_SKIPPED;
+                s_at.az_flags = base | AUTOTUNE_AZ_FLAG_RELAY_SKIPPED;
+                s_azp_have = false; s_azp_writes = s_azp_erases = 0; s_azp_fail_write = false; s_azp_bad_size = false;
+                az_persist_save_done();
+                TEST_CHECK(s_azp_have, "atrelay: a saveable-on-request result of kind SKIPPED is persisted");
+                azp_reboot();
+                azp_restore();
+                s_e5_commit_calls = 0;
+                TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_DONE && autotune_engine_accept_allzones(&r) && r.status == AZ_ACC_OK && s_e5_commit_calls == 1,
+                           "atrelay: the restored SKIPPED-kind result is saved on request");
+                e5_make_done();
+                for (uint8_t zz = 0; zz < 3u; zz++) if (s_at.az_tuned_mask & (1u << zz)) s_at.az_res[zz].kind = AUTOTUNE_AZ_RES_SKIPPED;
+                s_at.az_flags = base;
+                s_azp_writes = 0;
+                az_persist_save_done();
+                TEST_CHECK(s_azp_writes == 0 && !s_azp_have, "atrelay: a SKIPPED-kind result that is not saveable on request is still not persisted");
+            }
             e5_make_done();
             s_at.az_flags = base | AUTOTUNE_AZ_FLAG_RELAY_SKIPPED | AUTOTUNE_AZ_FLAG_RELAY_LIMIT;
             s_azp_writes = 0;

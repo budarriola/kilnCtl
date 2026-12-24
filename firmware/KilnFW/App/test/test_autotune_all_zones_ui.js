@@ -270,7 +270,7 @@ assert(/azStartWarn = azStartWarning\(t\); window\.kcRunStarted\(azStartWarn/.te
   assert(az.FLAGGED.every(function (n) { return typeof az.FLAGTEXT[n] === 'string' && az.FLAGTEXT[n].length > 10; }), 'atpage: every blocking flag has its own sentence');
 }
 { // atrelay (owner 2026-12-23): a result whose only blocking flags are relay_skipped / relay_time (dwell done, soaked, server says az_save_on_request) is saveable on request
-  const NOTE = 'The relay step did not run (most often because the run ran out of time), so these values come from the hold at the test temperature alone. They are usually close, but they were not cross-checked. You can save them, or discard them and run again at a lower test temperature.';
+  const NOTE = 'The relay step did not run (most often because the run ran out of time), so these values come from the hold at the test temperature alone. They were not cross-checked by the relay step and can be less accurate, more so on a small, fast kiln. You can save them, or discard them and run again at a lower test temperature.';
   const res = [{ zone: 0, kind: 'skipped', kp: 5, ti_s: 100, flag_names: [] }, { zone: 2, kind: 'quick', kp: 4, ti_s: 90, flag_names: [] }];
   const mk = function (names, over) { return az.parse(Object.assign({}, st, { az_flags: 1, az_save_on_request: true, az_flag_names: names, az_result: res }, over || {})); };
   const ok1 = mk(['dwell_done', 'relay_skipped']), ok2 = mk(['dwell_done', 'relay_skipped', 'relay_time']);
@@ -289,6 +289,11 @@ assert(/azStartWarn = azStartWarning\(t\); window\.kcRunStarted\(azStartWarn/.te
   const noSrv = mk(['dwell_done', 'relay_skipped'], { az_save_on_request: false });
   assert(!az.sor(noSrv) && az.accEn(noSrv, false, false) === false, 'atrelay: without the server field the page does not offer save');
   assert(!az.sor(mk(['dwell_done', 'relay_skipped'], { state: 'aborted' })), 'atrelay: an aborted run is never saveable');
+  { // a saveable run where a zone is refused: Accept is disabled, so the page must not say the values can be saved
+    const bad = [{ zone: 0, kind: 'refused', kp: 0, ti_s: 0, flag_names: ['refused_loop_weak'] }, { zone: 2, kind: 'quick', kp: 4, ti_s: 90, flag_names: [] }];
+    const q = mk(['dwell_done', 'relay_skipped'], { az_result: bad });
+    assert(az.sor(q) && az.accEn(q, false, false) === false && az.flagLine(q).indexOf('You can save them') < 0 && az.flagLine(q) !== NOTE, 'atrelay: a saveable run with a refused zone shows no save note and no Accept');
+  }
   assert(/AZ_SAVE_ON_REQUEST_FLAGS = \['relay_skipped', 'relay_time'\]/.test(Z), 'atrelay: the page request list is relay_skipped and relay_time');
 }
 process.exit(failed ? 1 : 0);
