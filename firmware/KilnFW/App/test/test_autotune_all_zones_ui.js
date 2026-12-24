@@ -271,6 +271,7 @@ assert(/azStartWarn = azStartWarning\(t\); window\.kcRunStarted\(azStartWarn/.te
   }
   assert(az.hint({ t_test_default_c: 910, t_test_max_c: 1280 }, 'c') === 'Default on this kiln: 910 \u00b0C. Highest allowed: 1280 \u00b0C.', 'atpage: the default hint names both values (C)');
   assert(az.hint({ t_test_default_c: 910, t_test_max_c: 1280 }, 'f') === 'Default on this kiln: 1670 \u00b0F. Highest allowed: 2336 \u00b0F.', 'atpage: the default hint in F');
+  assert(/azStartBody\(document\.getElementById\('azTTest'\)\.value\)/.test(Z) && /azConeOptions\(azHintS, window\.kcUnit\.get\(\)\)/.test(Z) && /keep === null \? o\.selected : o\.value === keep/.test(Z), 'WEBAT: the start posts the selected option, the list is built for the shown unit and keeps the owner choice');
   { // WEBAT: the cone drop-down (options from the firmware's own table in GET /api/autotune)
     const CONES = [['022', 586.1], ['06', 997.8], ['5', 1186.1], ['5HALF', 1203.0], ['6', 1222.2], ['9', 1260.0], ['10', 1285.0], ['14', 1365.0]];
     const S = { cones: CONES, t_test_default_c: 1170, t_test_max_c: 1280 };
