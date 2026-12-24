@@ -188,3 +188,20 @@ bool telemetry_firing_event_allowed(int firing_code, uint8_t profile_id)
     if (profile_id != 0xFFu) return true;
     return firing_code == EVENT_CODE_FIRING_FAULTED;
 }
+
+size_t telemetry_format_drift_end_note(char *out, size_t cap, const char *existing, int zone1)
+{
+    if (out == NULL || cap == 0) return 0;
+    char g4[24];
+    int gn = snprintf(g4, sizeof(g4), "g4 short z%d", zone1);
+    if (gn < 0 || (size_t)gn >= sizeof(g4)) gn = (int)(sizeof(g4) - 1u);
+    char ex[EVENT_LOG_NOTE_LEN]; /* a copy: `existing` may be `out` itself */
+    ex[0] = '\0';
+    if (existing != NULL) { strncpy(ex, existing, sizeof(ex) - 1u); ex[sizeof(ex) - 1u] = '\0'; }
+    const size_t el = strlen(ex);
+    int n;
+    if (el > 0u && el + 1u + (size_t)gn < cap) n = snprintf(out, cap, "%s %s", ex, g4);
+    else n = snprintf(out, cap, "%s", g4);
+    if (n < 0) { out[0] = '\0'; return 0; }
+    return ((size_t)n < cap) ? (size_t)n : cap - 1u;
+}

@@ -102,6 +102,11 @@ int telemetry_ramp_lag_event_for_transition(bool prev_sustained, bool cur_sustai
                                             float prev_achieved_rate, int32_t *out_arg,
                                             uint8_t out_note[EVENT_LOG_NOTE_LEN]);
 
+/* finshort: the event note of a DONE firing that ended on guard 4's drift check ("g4 short z<zone1>", zone1 = 1-based). `existing` is a note already chosen for this event
+ * (the dwell credit "dwc=<n>s") or NULL/empty. When both fit in `cap` bytes the result is "<existing> g4 short z<n>"; otherwise the g4 note wins (it is the only record that a guard
+ * ended the firing). Returns the length written (always NUL-terminated; 0 when cap is 0). */
+size_t telemetry_format_drift_end_note(char *out, size_t cap, const char *existing, int zone1);
+
 #ifdef __cplusplus
 }
 #endif

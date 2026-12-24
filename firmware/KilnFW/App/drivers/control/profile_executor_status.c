@@ -1521,6 +1521,7 @@ void profile_executor_get_weak_release(profile_exec_weak_release_t *out)
     out->s = NAN;
     if (s_exec.lock != NULL) xSemaphoreTake(s_exec.lock, portMAX_DELAY);
     out->hold_heat_end_s = s_exec.hh_end_s;
+    out->exec_state = (uint8_t)s_exec.state;
     out->held_s = s_exec.wzr.released ? s_exec.wzr.rel_held_s : s_exec.wzr.held_s;
     if (s_exec.wzr.released) {
         out->mask = s_exec.wzr.rel_mask;

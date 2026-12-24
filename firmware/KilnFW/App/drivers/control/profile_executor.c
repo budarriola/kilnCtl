@@ -2929,6 +2929,7 @@ void executor_task_entry(void *arg)
         run_snapshot_buf_t tick_snap;
         capture_run_snapshot(&tick_snap);
         bool faulted_now = run_faulted_this_tick;
+        const bool done_now = s_exec.state == PROFILE_EXEC_DONE; /* read under the lock (a finshort end is DONE, not faulted) */
         xSemaphoreGive(s_exec.lock);
         firing_trace_service(); /* FD-02: non-blocking post of a due flush, outside the lock */
 
@@ -2954,7 +2955,7 @@ void executor_task_entry(void *arg)
              * "did it stop on its own terms", and a guard trip did. The
              * guard number and reason ride along so the next boot can say
              * why without the log. */
-            exec_run_state_note(s_exec.state == PROFILE_EXEC_DONE ? RUN_STATE_PHASE_DONE : RUN_STATE_PHASE_FAULTED, &tick_snap.snap); /* finshort ends DONE */
+            exec_run_state_note(done_now ? RUN_STATE_PHASE_DONE : RUN_STATE_PHASE_FAULTED, &tick_snap.snap); /* finshort ends DONE */
         } else if (segment_changed) {
             exec_run_state_note(RUN_STATE_PHASE_RUNNING, &tick_snap.snap);
         } else {

@@ -1222,23 +1222,45 @@ static int g4b_go(const g4b_opt_t *o, thermal_guard_trip_t *reason)
 /* finshort: the guard's own part of the "finished short" decision. A below-band drift trip sets g4f_end_ok only when the zone sat at its rail through the whole drift
  * period (no tick off the rail, none held off) with its own current sensor proven live this run and showing current at or above the absolute threshold. Returns the trip
  * tick (-1 none) and *end_ok. mode bits: 1 one tick off the rail, 2 no current ever, 4 sensor not proven live this run, 8 no evidence at all, 16 zone above its setpoint (heating on), 32 the element or contactor died 400 s before the trip, 64 died 50 s before it (inside the allowed age). */
-static int g4f_go(unsigned mode, bool *end_ok, thermal_guard_trip_t *reason)
+typedef struct {
+    unsigned mode;       /* the mode bits above, plus 128: ct_evidence false on the trip tick only */
+    float period_s;      /* cfg.drift_period_s (0 = the default 600 s); ticks are 10 s */
+    float climb_c;       /* reading rise from the first drift tick to the trip tick (linear) */
+    int   die_ticks;     /* >0: the current stops this many ticks before the trip tick (overrides modes 32/64) */
+    int   npeer;         /* peers besides the zone itself (slot 0 is the zone, peers follow) */
+    float peer_c[2];     /* peer readings */
+    bool  peer_ok[2];
+    bool  nan_start;     /* the reading is NaN on the first drift tick */
+} g4f_opt_t;
+
+static int g4f_go2(const g4f_opt_t *o, bool *end_ok, thermal_guard_trip_t *reason)
 {
+    const unsigned mode = o->mode;
     thermal_guard_cfg_t cfg = {.max_temp_c = 1300.0f, .min_temp_c = -20.0f, .sanity_rate_c_per_min = 0.5f, .runaway_margin_c = 1e9f, .runaway_rate_c_per_min = 1e9f, .progress_window_s = 1.0e9f, .frozen_window_s = 1.0e9f};
+    cfg.drift_period_s = o->period_s;
+    const int ntrip = (int)((o->period_s > 0.0f ? o->period_s : 600.0f) / 10.0f);
     thermal_guard_state_t s;
     thermal_guard_reset(&s);
     thermal_guard_input_t in = base_input();
+    float peers[3];
+    bool pok[3];
     in.setpoint_c = 200.0f; in.measurement_c = 200.0f; in.commanded_duty = 1.0f;
     (void)thermal_guard_tick(&s, &cfg, &in); /* settled, in band */
     for (int i = 1; i <= 130; i++) {
         in.setpoint_c = 300.0f;
-        in.measurement_c = (mode & 16u) ? 400.0f : 200.0f;
+        in.measurement_c = (mode & 16u) ? 400.0f : 200.0f + o->climb_c * (float)(i - 1) / (float)(ntrip - 1);
+        if (o->nan_start && i == 1) in.measurement_c = NAN;
         in.commanded_duty = 1.0f;
         if ((mode & 1u) && i == 30) in.commanded_duty = 0.5f;
-        in.ct_evidence = !(mode & 8u);
+        in.ct_evidence = !(mode & 8u) && !((mode & 128u) && i == ntrip);
         in.ct_g4_threshold_a = 2.0f;
-        in.ct_current_a = ((mode & 2u) || ((mode & 32u) && i > 20) || ((mode & 64u) && i > 55)) ? 0.0f : 14.0f; /* 32: the element died at tick 20 (of 60), 64: at tick 55 (50 s before the trip) */
+        in.ct_current_a = ((mode & 2u) || ((mode & 32u) && i > 20) || ((mode & 64u) && i > 55) || (o->die_ticks > 0 && i > ntrip - o->die_ticks)) ? 0.0f : 14.0f; /* 32: the element died at tick 20 (of 60), 64: at tick 55 (50 s before the trip) */
         in.ct_live_run = !(mode & 4u);
+        if (o->npeer > 0) {
+            peers[0] = in.measurement_c; pok[0] = true; /* slot 0 is the zone itself */
+            for (int k = 0; k < o->npeer && k < 2; k++) { peers[k + 1] = o->peer_c[k]; pok[k + 1] = o->peer_ok[k]; }
+            in.peer_c = peers; in.peer_ok = pok; in.peer_count = (uint8_t)(o->npeer + 1); in.peer_index_self = 0;
+        }
         if (thermal_guard_tick(&s, &cfg, &in)) {
             if (reason) *reason = s.reason;
             if (end_ok) *end_ok = s.g4f_end_ok;
@@ -1247,6 +1269,12 @@ static int g4f_go(unsigned mode, bool *end_ok, thermal_guard_trip_t *reason)
     }
     if (end_ok) *end_ok = false;
     return -1;
+}
+
+static int g4f_go(unsigned mode, bool *end_ok, thermal_guard_trip_t *reason)
+{
+    g4f_opt_t o = {.mode = mode, .climb_c = 3.0f};
+    return g4f_go2(&o, end_ok, reason);
 }
 
 static void test_g4_finshort_guard(void)
@@ -1262,6 +1290,40 @@ static void test_g4_finshort_guard(void)
     TEST_CHECK(g4f_go(64u, &ok, &r) == 60 && r == THERMAL_GUARD_TRIP_DRIFT && ok, "finshort: current last seen 50 s before the trip is still recent enough (the age limit is 75 s)");
     int t = g4f_go(16u, &ok, &r);
     TEST_CHECK(t > 0 && r == THERMAL_GUARD_TRIP_DRIFT && !ok, "finshort: a zone above its setpoint is never eligible");
+    { /* review rework (finshort2): the period, the recent-current age, the climb and the peer conditions */
+        g4f_opt_t o = {.mode = 2u, .period_s = 60.0f, .climb_c = 1.0f};
+        TEST_CHECK(g4f_go2(&o, &ok, &r) == 6 && r == THERMAL_GUARD_TRIP_DRIFT && !ok, "finshort: drift_period_s 60 with no current seen is not eligible");
+        o = (g4f_opt_t){.mode = 0u, .period_s = 60.0f, .climb_c = 0.21f};
+        TEST_CHECK(g4f_go2(&o, &ok, &r) == 6 && r == THERMAL_GUARD_TRIP_DRIFT && ok, "finshort: drift_period_s 60 with current and a climb of 0.21 C (0.2 C/min scaled to 60 s is 0.2 C) is eligible");
+        o.climb_c = 0.19f;
+        TEST_CHECK(g4f_go2(&o, &ok, &r) == 6 && r == THERMAL_GUARD_TRIP_DRIFT && !ok, "finshort: drift_period_s 60 and a climb of 0.19 C is not eligible (the bar scales with the period)");
+        o = (g4f_opt_t){.mode = 128u, .climb_c = 3.0f, .die_ticks = 3};
+        TEST_CHECK(g4f_go2(&o, &ok, &r) == 60 && r == THERMAL_GUARD_TRIP_DRIFT && !ok, "finshort: current until 30 s before the trip with ct_evidence false on the trip tick only is not eligible");
+        o = (g4f_opt_t){.mode = 0u, .climb_c = 3.0f, .die_ticks = 7};
+        TEST_CHECK(g4f_go2(&o, &ok, &r) == 60 && ok, "finshort: current age 70 s is eligible");
+        o.die_ticks = 8;
+        TEST_CHECK(g4f_go2(&o, &ok, &r) == 60 && !ok, "finshort: current age 80 s is not eligible");
+        o = (g4f_opt_t){.climb_c = 1.9f};
+        TEST_CHECK(g4f_go2(&o, &ok, &r) == 60 && !ok, "finshort: a climb of 1.9 C over the 600 s drift period is not eligible");
+        o.climb_c = 2.1f;
+        TEST_CHECK(g4f_go2(&o, &ok, &r) == 60 && ok, "finshort: a climb of 2.1 C over the 600 s drift period is eligible");
+        o = (g4f_opt_t){.climb_c = 0.0f};
+        TEST_CHECK(g4f_go2(&o, &ok, &r) == 60 && !ok, "finshort: a reading that does not climb (sensor, dead stall) keeps the fault");
+        o = (g4f_opt_t){.period_s = 300.0f, .climb_c = 0.9f};
+        TEST_CHECK(g4f_go2(&o, &ok, &r) == 30 && !ok, "finshort: period 300 s, climb 0.9 C (bar 1.0 C) is not eligible");
+        o.climb_c = 1.1f;
+        TEST_CHECK(g4f_go2(&o, &ok, &r) == 30 && ok, "finshort: period 300 s, climb 1.1 C is eligible");
+        o = (g4f_opt_t){.climb_c = 3.0f, .npeer = 1, .peer_c = {203.0f - 151.0f}, .peer_ok = {true}};
+        TEST_CHECK(g4f_go2(&o, &ok, &r) == 60 && !ok, "finshort: a valid peer 151 C below keeps the fault (this zone reads wrong)");
+        o.peer_c[0] = 203.0f - 149.0f;
+        TEST_CHECK(g4f_go2(&o, &ok, &r) == 60 && ok, "finshort: a peer 149 C below is eligible");
+        o.peer_c[0] = 200.0f - 400.0f; o.peer_ok[0] = false;
+        TEST_CHECK(g4f_go2(&o, &ok, &r) == 60 && ok, "finshort: an invalid peer reading far below does not block eligibility");
+        o.peer_c[0] = NAN; o.peer_ok[0] = true;
+        TEST_CHECK(g4f_go2(&o, &ok, &r) == 60 && ok, "finshort: a NaN peer reading does not block eligibility");
+        o = (g4f_opt_t){.climb_c = 3.0f, .nan_start = true};
+        TEST_CHECK(g4f_go2(&o, &ok, &r) == 60 && !ok, "finshort: a NaN reading on the first drift tick is not eligible (fail closed)");
+    }
 }
 
 static void test_g4below(void)

@@ -408,6 +408,29 @@ static void test_firing_event_allowed_for_autotune_run(void)
                "a normal firing logs everything");
 }
 
+// finshort2: the event note of a drift end (the only persistent record that a guard ended the firing).
+static void test_drift_end_note(void)
+{
+    char n[EVENT_LOG_NOTE_LEN];
+    TEST_SECTION("finshort2: drift end note");
+    (void)telemetry_format_drift_end_note(n, sizeof(n), NULL, 3);
+    TEST_CHECK(strcmp(n, "g4 short z3") == 0, "no existing note: g4 short z3");
+    (void)telemetry_format_drift_end_note(n, sizeof(n), "", 1);
+    TEST_CHECK(strcmp(n, "g4 short z1") == 0, "empty existing note: g4 note alone");
+    (void)telemetry_format_drift_end_note(n, sizeof(n), "dwc=120s", 3);
+    TEST_CHECK(strcmp(n, "g4 short z3") == 0, "existing dwc= note too long to append: the g4 note wins (it is the record that a guard ended the run)");
+    char big[64];
+    (void)telemetry_format_drift_end_note(big, sizeof(big), "dwc=9s", 2);
+    TEST_CHECK(strcmp(big, "dwc=9s g4 short z2") == 0, "with room both are kept, dwc= first");
+    strcpy(n, "dwc=5s");
+    (void)telemetry_format_drift_end_note(n, sizeof(n), n, 2);
+    TEST_CHECK(strcmp(n, "g4 short z2") == 0, "aliased in/out is safe");
+    char tiny[5];
+    size_t l = telemetry_format_drift_end_note(tiny, sizeof(tiny), NULL, 2);
+    TEST_CHECK(l == 4 && tiny[4] == '\0', "a tiny buffer is truncated and terminated");
+    TEST_CHECK(telemetry_format_drift_end_note(tiny, 0, NULL, 2) == 0, "cap 0 writes nothing");
+}
+
 // B-L3: the autotune event edge. A DONE result restored after a restart is not an event of this boot (it used to log TUNE_STARTED every boot).
 static void test_autotune_event_edge_restored_done_is_silent(void)
 {
@@ -435,6 +458,7 @@ int main(void)
     test_lag_event_started_uses_current_fields();
     test_lag_event_cleared_uses_remembered_prev_fields();
     test_firing_event_allowed_for_autotune_run();
+    test_drift_end_note();
 
     printf("\n%d/%d checks passed\n", g_test_count - g_test_failures, g_test_count);
     return g_test_failures == 0 ? 0 : 1;

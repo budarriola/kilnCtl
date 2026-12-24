@@ -74,6 +74,17 @@
 #define G4_BELOW_FELL_TICKS 3u
 /* finshort: the last current the zone's own sensor showed at or above the absolute threshold is at most this old at the trip (one 60 s heater window plus margin: at its rail the relay can be off for part of every window). A zone whose element or contactor died earlier in the drift period is a fault. */
 #define G4F_CUR_MAX_AGE_S 75.0f
+/* finshort (MED-1): true when some other zone (valid reading, not on/off) reads more than THERMAL_GUARD_G4F_PEER_FAR_BELOW_C below this one: this zone is then the odd one out. */
+static bool g4f_peer_far_below(const thermal_guard_input_t *in)
+{
+    if (in->peer_c == NULL || in->peer_ok == NULL) return false;
+    for (uint8_t i = 0; i < in->peer_count; i++) {
+        if (i == in->peer_index_self || !in->peer_ok[i] || !isfinite(in->peer_c[i])) continue;
+        if (in->peer_is_on_off && in->peer_is_on_off[i]) continue;
+        if (in->measurement_c - in->peer_c[i] > THERMAL_GUARD_G4F_PEER_FAR_BELOW_C) return true;
+    }
+    return false;
+}
 /* g4ct (owner decision 2026-12-21; docs/sim/G4DRIFT_STUDY.md): above the band with the heat off, a reading can keep rising for minutes after the heat is cut (the
  * protection tube's catch-up). Three classes of zone, decided per window:
  *  - a proven-live current sensor (usable evidence and ct_live_stretch: it showed on-current during the zone's most recent relay-on stretch; MED-2, so a sensor that
@@ -1138,6 +1149,7 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t 
             state->cool_exempt_now = false;
             state->g4c_grace = 0u;
             state->g4f_rail_s = 0.0f; /* finshort: a band entry ends the at-rail stretch */
+            state->g4f_start_valid = false;
             state->g4f_cur = false;
             state->g4f_nocur_s = 0.0f;
             state->cool_elapsed_s = 0.0f; /* g4below: no half-built below-band window survives a band entry */
@@ -1151,8 +1163,10 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t 
                  * confirmed G4_BELOW_FELL_TICKS - 1 ticks after it began: if the period boundary that granted relief was at or after its first tick, that grant was for a period the step
                  * already belonged to, and the period is judged now as it would have been at the boundary (third review: steps landing in the last two ticks of a period escaped it). */
                 if (state->g4b_relief_ok && state->g4b_since < G4_BELOW_FELL_TICKS) state->at_setpoint_elapsed_s += drift_period_cfg;
+                if (state->g4b_relief_ok && state->g4b_since < G4_BELOW_FELL_TICKS) state->g4f_start_valid = false; /* finshort: a credited period is not a climb of this clock */
                 state->g4b_relief_ok = false;
             }
+            if (state->at_setpoint_elapsed_s <= 0.0f) { state->g4f_start_c = in->measurement_c; state->g4f_start_valid = isfinite(in->measurement_c); } /* finshort: first tick of this drift clock */
             state->at_setpoint_elapsed_s += in->dt_s;
             /* g4cool: above the band with the heat off for a whole window and falling is a kiln cooling slower than
              * the program asked, not a drift fault (opening the safety relay cannot help; a welded relay shows as a
@@ -1285,7 +1299,10 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t 
             if (state->at_setpoint_elapsed_s >= drift_period_cfg) {
                 /* finshort: decided here, read by the executor only for a below-band drift trip (never for the heat-off path, a zone above its setpoint, or without proven current evidence) */
                 state->g4f_end_ok = !cool_failed && !above && isfinite(in->measurement_c) && in->measurement_c < in->setpoint_c && state->g4f_rail_s >= drift_period_cfg &&
-                                    state->g4f_cur && state->g4f_nocur_s <= G4F_CUR_MAX_AGE_S && g4c_have && in->ct_live_run; /* the current is recent: an element or contactor that died more than G4F_CUR_MAX_AGE_S before the trip is not excused */
+                                    state->g4f_cur && state->g4f_nocur_s <= G4F_CUR_MAX_AGE_S && g4c_have && in->ct_live_run &&
+                                    /* finshort (MED-1): the reading still climbs (a weak kiln) and no valid peer is far below (not the odd one out); fail closed on a missing or NaN start reading */
+                                    state->g4f_start_valid && isfinite(state->g4f_start_c) && (in->measurement_c - state->g4f_start_c) >= THERMAL_GUARD_G4F_CLIMB_RATE_C_PER_MIN * (drift_period_cfg / 60.0f) &&
+                                    !g4f_peer_far_below(in); /* the current is recent: an element or contactor that died more than G4F_CUR_MAX_AGE_S before the trip is not excused */
                 if (cool_failed) {
                     const float fell = -state->cool_rise_c;
                     if (state->cool_tail) {

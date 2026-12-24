@@ -35,8 +35,9 @@ vm.runInContext(SRC.slice(a3, SRC.indexOf('\n}\n', a3) + 2), ctx);
 const d = ctx.driftEndNoticeHtml;
 const dw = (zone, state, reason) => ({ state: state || 'done', weak_release: { zone, mask: 2, reason: reason || 'drift_end', held_min: 0, e: -1, s: -1 } });
 h = d(dw(2));
-check(h.indexOf('Top fell too far behind the schedule and the firing ended early.') >= 0 && h.indexOf('This is not a fault.') >= 0 && h.indexOf('The schedule asks for more than this kiln can do at that temperature.') >= 0 &&
-      h.indexOf("check that zone's thermocouple and element.") >= 0, 'finshort: the drift end names the zone and says it is not a fault');
+check(h.indexOf('Top stayed far below its setpoint with its element on full, so the firing was ended early.') >= 0 && h.indexOf('This is not counted as a fault, but the cause is not known') >= 0 &&
+      h.indexOf('the ware can be over-fired, not under-fired.') >= 0 && h.indexOf('Check the ware or witness cones, and check the thermocouples (start with Top) before firing again.') >= 0 &&
+      h.indexOf('Heat is off.') >= 0 && !/\d/.test(h.replace(/<[^>]*>/g, '').replace(/^\s*/, '')), 'finshort: the drift end names the zone, says it is not a fault, the cause is unknown, over-fire is possible, check cones and thermocouples, no numbers');
 check(d(dw(2, 'faulted')) === '' && d(dw(2, 'running')) === '' && d(dw(2, 'idle')) === '', 'finshort: shown only when the run is done');
 check(d(dw(2, 'done', 'cap')) === '' && d(dw(-1)) === '' && d({ state: 'done' }) === '', 'finshort: other reasons, no zone, or older firmware: nothing');
 check(f(dw(2)) === '', 'finshort: the lead-end notice does not claim a drift end');

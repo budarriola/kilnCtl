@@ -2820,7 +2820,8 @@ function leadEndNoticeHtml(st) {
 function driftEndNoticeHtml(st) {
   var w = st && st.weak_release;
   if (!w || w.reason !== 'drift_end' || st.state !== 'done' || typeof w.zone !== 'number' || w.zone < 0) return '';
-  return '<div class="row kc-live-value">' + zoneName(w.zone) + ' fell too far behind the schedule and the firing ended early. This is not a fault. The schedule asks for more than this kiln can do at that temperature. If this kiln normally keeps up, check that zone\'s thermocouple and element.</div>';
+  var zn = zoneName(w.zone);
+  return '<div class="row kc-live-value">' + zn + ' stayed far below its setpoint with its element on full, so the firing was ended early. Heat is off. This is not counted as a fault, but the cause is not known: either the kiln cannot keep up with this schedule at this temperature, or a thermocouple is reading low, and then the ware can be over-fired, not under-fired. Check the ware or witness cones, and check the thermocouples (start with ' + zn + ') before firing again.</div>';
 }
 // Peak hold ended on heat work (docs/sim/PEAKWAIT_STUDY.md): weak_release.hold_heat_end_s seconds after every zone had reached the peak, the coldest zone had the planned heat work.
 function holdHeatEndNoticeHtml(st) {
