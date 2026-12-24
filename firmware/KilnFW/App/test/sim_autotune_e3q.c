@@ -1173,6 +1173,7 @@ static void e3q_engine_run_checks(const char *preset, unsigned seed, const m1_ou
     if (o->state != AUTOTUNE_ENGINE_DONE || !(o->flags & AUTOTUNE_AZ_FLAG_DWELL_DONE)) return;
     P->n_dwell++;
     const bool budget = (o->flags & AUTOTUNE_AZ_FLAG_T_TEST_BUDGET) != 0u;
+    const bool planned = (o->flags & AUTOTUNE_AZ_FLAG_T_TEST_PLANNED) != 0u; /* atplan: a planned lower level is the checkpoint's own choice, not the detector's: left out of det_out and false_trigger and, below, pooled with the lowered runs */
     if (budget) { /* E3v: the climb was cut at cap - 2 h: a flagged dwell at the lagging zone's reading, never above the nominal T_test, relay skipped for time */
         P->n_budget++;
         snprintf(m, sizeof(m), "%s seed %u: a budget dwell is at or under the nominal T_test (T_test %.1f T* %.1f), ends before the cap with its relay skipped (ticks %d flags 0x%05X)", preset, seed, (double)o->t_test_c, o->t_star, o->ticks, (unsigned)o->flags);
@@ -1186,9 +1187,9 @@ static void e3q_engine_run_checks(const char *preset, unsigned seed, const m1_ou
     TEST_CHECK(o->dwell_s >= 5400u, m);
     /* S2c detector bounds */
     const double terr = (double)o->t_test_c - o->t_star;
-    if (!budget && (!isfinite(o->t_test_c) || terr < -60.0 || terr > 40.0)) P->n_det_out++; /* a budget T_test is the lagging zone's reading, not the detector's */
+    if (!budget && !planned && (!isfinite(o->t_test_c) || terr < -60.0 || terr > 40.0)) P->n_det_out++; /* a budget T_test is the lagging zone's reading, not the detector's */
     if (o->u_true_max > 0.91) P->n_hold_hi++;
-    if (!budget && fabs(o->t_star - (double)M1_T_TEST_C) < 0.5 && terr < -20.0) P->n_false_trig++;
+    if (!budget && !planned && fabs(o->t_star - (double)M1_T_TEST_C) < 0.5 && terr < -20.0) P->n_false_trig++;
     if (isfinite(terr) && !budget && !s_nr) { acc_add(&s_terr_acc, terr); acc_add(&s_abs_acc, fabs(terr)); }
     if (s_nz == 1 && (o->flags & AUTOTUNE_AZ_FLAG_RELAY_DONE) && isfinite(o->ku_err)) {
         if (o->ku_err > P->ku_worst) P->ku_worst = o->ku_err;
@@ -1231,7 +1232,7 @@ static void e3q_run_preset(const e3q_preset_t *ps, int nseeds, bool fire, bool t
             printf("  E3Q run %s%s seed %d: ABORTED by the bring-up mirror guard %s at %.0f s (\"%.80s\")\n", ps->name, s_nr ? (s_ff ? "@fitfail" : "@norelay") : "", sd, guard_name(s_bu_ctx.first_reason), s_bu_ctx.first_t, o.reason);
         }
         /* bring-up guard trips (counted, not an abort: the fake executor does not run the guards) */
-        const bool bud = (o.flags & AUTOTUNE_AZ_FLAG_T_TEST_BUDGET) != 0u;
+        const bool bud = (o.flags & AUTOTUNE_AZ_FLAG_T_TEST_BUDGET) != 0u || (o.flags & AUTOTUNE_AZ_FLAG_T_TEST_PLANNED) != 0u; /* atplan: a planned lower level is judged on the lowered-run report line like a budget one */
         if (bud) {
             if (s_bu_ctx.trips > 0) P->bud_bu_trips++;
         } else {
@@ -2224,7 +2225,7 @@ static void case_stop_rule_pin(void)
 {
     TEST_SECTION("E3q ATTIME: the checkpoint stop uses the origin/dev decision estimate, not the re-fitted display estimate (size_6h_3z, seeds 1-5)");
     int refit_over = 0;
-    static const bool k_dev_stops[5] = {false, false, false, true, false}; /* origin/dev: seed 4's decision estimate is over the cap and it stops (CP_ESTIMATE); the others dwell or reach the relay */
+    static const bool k_dev_stops[5] = {false, false, false, true, false}; /* origin/dev: seed 4's decision estimate is over the cap and it stops (CP_ESTIMATE); the others dwell or reach the relay. atplan: seed 4 is planned lower (or cleared) instead when a usable level fits */
     for (unsigned sd = 1; sd <= 5u; sd++) {
         m1_out_t o;
         s_e3q_seed = sd;
@@ -2233,7 +2234,10 @@ static void case_stop_rule_pin(void)
         const double refit_total = (double)o.seg_cp_done + (double)o.est_cp_s - (double)AUTOTUNE_AZ_RELAY_EXPECTED_S;
         if (refit_total > (double)AUTOTUNE_AZ_RUN_CAP_S && !k_dev_stops[sd - 1]) refit_over++;
         printf("  stop-rule pin seed %u: state %d flags 0x%X cp %d s, re-fitted total %.2f h\n", sd, (int)o.state, (unsigned)o.flags, o.seg_cp_done, refit_total / 3600.0);
-        TEST_CHECK(o.state == AUTOTUNE_ENGINE_DONE && ((o.flags & AUTOTUNE_AZ_FLAG_CP_STOP) != 0u) == k_dev_stops[sd - 1], "the checkpoint stops exactly the seeds origin/dev stops (decision estimate against the cap)");
+        /* atplan: a seed that origin/dev stops now either still stops (no level fits) or goes on, planned lower or cleared; either way the origin rule's decision shows in the flags */
+        const bool dev_stop_seen = (o.flags & (AUTOTUNE_AZ_FLAG_CP_STOP | AUTOTUNE_AZ_FLAG_T_TEST_PLANNED | AUTOTUNE_AZ_FLAG_CP_CLEARED)) != 0u;
+        TEST_CHECK(o.state == AUTOTUNE_ENGINE_DONE && dev_stop_seen == k_dev_stops[sd - 1], "the checkpoint decides on exactly the seeds origin/dev stops (decision estimate against the cap): stopped, planned lower or cleared");
+        TEST_CHECK(((o.flags & AUTOTUNE_AZ_FLAG_T_TEST_PLANNED) != 0u) == (sd == 4u), "atplan: the seed origin/dev stopped (4) is planned lower (T_TEST_PLANNED), the others are not");
     }
     TEST_CHECK(refit_over >= 1, "the pin is discriminating: at least one seed that dwells has a re-fitted estimate over the cap");
 }

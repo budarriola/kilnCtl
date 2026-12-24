@@ -231,6 +231,18 @@ assert(/azStartWarn = azStartWarning\(t\); window\.kcRunStarted\(azStartWarn/.te
   assert(az.stated(lowered({ az_flag_names: ['hr_fired'], state: 'done' })).indexOf('before a test was taken') > 0, 'atpage: hr_fired without dwell_done on a finished run took no test');
   assert(az.stated(lowered({ az_flag_names: ['hr_fired'], state: 'running' })) === '', 'atpage: a running run with no dwell yet says nothing');
   assert(az.stated(lowered({ az_flag_names: ['dwell_done'] })) === '', 'atpage: a dwell with neither cause says nothing');
+  { // atplan: planned alone comes last (reach stop or no dwell, budget, climb detector, then planned), is a note and never a flagged result, and follows the unit
+    const pl = lowered({ az_flag_names: ['t_test_planned', 'dwell_done'] });
+    assert(az.stated(pl) === 'You asked for 1220 \u00b0C. The run was predicted not to finish at that level inside the 16 hour limit, so it tested at 1136 \u00b0C.', 'atplan: planned alone, sentence (C)');
+    assert(/You asked for 2228 \u00b0F\. .* so it tested at 2077 \u00b0F\.$/.test(az.stated(lowered({ az_flag_names: ['t_test_planned', 'dwell_done'], temp_unit: 'F' }))), 'atplan: the same sentence in F');
+    assert(az.stated(lowered({ az_flag_names: ['t_test_planned', 'dwell_done', 'reach_stop'] })) === az.stated(lowered({ az_flag_names: ['reach_stop'] })), 'atplan: reach stop wins over planned');
+    assert(az.stated(lowered({ az_flag_names: ['t_test_planned', 'dwell_done', 't_test_budget'] })) === az.stated(lowered(bud)), 'atplan: budget wins over planned');
+    assert(az.stated(lowered({ az_flag_names: ['t_test_planned', 'dwell_done', 'hr_fired'] })) === az.stated(lowered(hr)), 'atplan: the climb detector wins over planned');
+    assert(az.stated(lowered({ az_flag_names: ['t_test_planned'], state: 'aborted' })) === az.stated(lowered({ az_flag_names: [], state: 'aborted' })), 'atplan: a planned run that ended with no dwell took no test');
+    assert(az.stated(lowered({ az_flag_names: ['t_test_planned'], state: 'running' })) === 'You asked for 1220 \u00b0C. The run was predicted not to finish at that level inside the 16 hour limit, so it is testing at 1136 \u00b0C.', 'atplan: during the climb the page shows the level the run now aims at');
+    assert(az.stated(lowered({ az_flag_names: ['t_test_planned', 'dwell_done'], t_test_c: 1220 })) === '', 'atplan: no sentence when the levels agree');
+    assert(/Notes: .*test planned at a lower temperature/.test(az.note(pl)) && az.flagLine(pl) === '' && /cleared by the measured first leg/.test(az.note(lowered({ az_flag_names: ['cp_cleared', 'dwell_done'] }))), 'atplan: both new flags are notes, not flagged results');
+  }
   for (const e of [bud, hr, { az_flag_names: ['reach_stop'] }]) assert(!/so the test was taken at/.test(az.stated(lowered(e))) === (e.az_flag_names.indexOf('reach_stop') >= 0), 'atpage: "test was taken" appears only when a test was taken: ' + e.az_flag_names);
   assert(!/test was taken at/.test(az.line(lowered({ az_flag_names: ['reach_stop'] }))) && /before a test was taken/.test(az.line(lowered({ az_flag_names: ['reach_stop'] }))), 'atpage: the status line after a reach stop never says a test was taken at');
   assert(az.stated(lowered(Object.assign({ temp_unit: 'F' }, bud))) === 'You asked for 2228 \u00b0F. The kiln climbed too slowly to reach it in the time allowed, so the test was taken at 2077 \u00b0F.', 'atpage: budget sentence (F)');

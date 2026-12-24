@@ -1087,7 +1087,7 @@ static AZ_NOINLINE void az_status_update(az_ws_t *w, const profile_exec_at_snaps
     const float shown = autotune_az_displayed_remaining_s(est, w->honest_total_s, (float)el);
     xSemaphoreTake(s_at.lock, portMAX_DELAY);
     s_at.az_phase = (w->ph == AZ_P_HOLD) ? AUTOTUNE_AZ_CHECKPOINT : ((w->ph == AZ_P_SETTLE || w->ph == AZ_P_DWELL) ? AUTOTUNE_AZ_DWELL : AUTOTUNE_AZ_BRINGUP);
-    if (w->ph >= AZ_P_SETTLE) s_at.az_t_test_c = w->t_test_c;
+    if (w->ph >= AZ_P_SETTLE || w->t_plan_c > 0.0f) s_at.az_t_test_c = w->t_test_c; /* atplan: a planned level is shown from the checkpoint on */
     s_at.est_remaining_s = shown;
     s_at.tau_climb_s = w->tau_climb_s;
     s_at.az_flags = w->flags;
@@ -1261,6 +1261,8 @@ static AZ_NOINLINE bool az_climb_end_check(az_ws_t *w, const profile_exec_at_sna
     if (w->fire_pending) {
         t_c = w->t_fire_c;
         fired = true;
+    } else if (w->t_plan_c > 0.0f && w->ph == AZ_P_CLIMB && !sn->dwelling && sn->segment_index == w->seg_final && sn->zone[w->zi[0]].setpoint_c >= w->t_plan_c - 0.5f) {
+        t_c = w->t_plan_c; /* atplan: the setpoint reached the planned level (the executor's ramp still aims at the stated one): the same arrival as at the nominal T_test */
     } else if ((w->ph == AZ_P_CLIMB || (w->ph == AZ_P_RAMP && w->seg_cp == AZ_SEG_NONE)) && sn->dwelling && sn->segment_index == w->seg_final) {
         t_c = w->t_test_c; /* the ramp arrived at the nominal T_test and the open dwell began */
     } else {

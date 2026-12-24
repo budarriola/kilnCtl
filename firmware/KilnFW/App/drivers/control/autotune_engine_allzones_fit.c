@@ -320,6 +320,62 @@ static void az_ws_checkpoint_fit(az_ws_t *w, bool converged)
     }
 }
 
+/* atplan: the first leg's model time (candle, ramp to T_cp, expected checkpoint hold): what the measured time to the checkpoint is scaled against. */
+static AZF_NOINLINE float az_ws_first_leg_model_s(const az_ws_t *w)
+{
+    float t = 0.0f, at = w->start_c;
+    if (w->seg_cand != AZ_SEG_NONE) {
+        t += (AUTOTUNE_AZ_CANDLE_TARGET_C - at) / (w->candle_rate_c_per_hr > 1.0f ? w->candle_rate_c_per_hr : 1.0f) * 3600.0f + AUTOTUNE_AZ_CANDLE_HOLD_S;
+        at = AUTOTUNE_AZ_CANDLE_TARGET_C;
+    }
+    if (w->seg_cp != AZ_SEG_NONE) t += (w->t_cp_c - at) / fminf(w->rate0_c_per_hr, AUTOTUNE_AZ_RAMP_ATTAIN_C_PER_HR) * 3600.0f + AUTOTUNE_AZ_CP_HOLD_EXPECTED_S;
+    return t;
+}
+
+/* atplan: the first-leg-scaled total run time if the test is taken at t_c (the ATLOW study's candidate 2: mean error 1.2 h, +1.6 / -3.5 h). */
+static AZF_NOINLINE float az_ws_plan_total_s(const az_ws_t *w, float t_c, float scale)
+{
+    const float rc = fminf(w->rate0_c_per_hr, AUTOTUNE_AZ_CLIMB_ATTAIN_C_PER_HR);
+    const float bulk_end = fmaxf(w->t_cp_c, t_c - AUTOTUNE_AZ_ARRIVAL_BAND_C);
+    const float climb = (bulk_end - w->t_cp_c) / rc * 3600.0f + (t_c - bulk_end) / fminf(rc, AUTOTUNE_AZ_ARRIVAL_RATE_C_PER_HR) * 3600.0f;
+    return (float)w->cp_s + scale * (climb + AUTOTUNE_AZ_SETTLE_EXPECTED_S + AUTOTUNE_AZ_DWELL_EXPECTED_S + AUTOTUNE_AZ_RELAY_EXPECTED_S);
+}
+
+float az_ws_plan_level_c(const az_ws_t *w)
+{
+    const float leg = az_ws_first_leg_model_s(w);
+    if (!(leg > 0.0f) || w->cp_s == 0u) return 0.0f;
+    const float scale = (float)w->cp_s / leg, fit = AUTOTUNE_AZ_RUN_CAP_S - AZ_PLAN_MARGIN_S;
+    float hi = w->t_test_c, lo = autotune_az_default_t_test_c(w->kiln_max_c);
+    if (!isfinite(az_ws_plan_total_s(w, hi, scale))) return 0.0f;
+    if (az_ws_plan_total_s(w, hi, scale) <= fit) return hi;
+    if (w->t_cp_c + AZ_PLAN_ABOVE_CP_C > lo) lo = w->t_cp_c + AZ_PLAN_ABOVE_CP_C;
+    if (!(lo < hi) || az_ws_plan_total_s(w, lo, scale) > fit) return 0.0f;
+    for (int i = 0; i < 12; i++) {
+        const float mid = 0.5f * (lo + hi);
+        if (az_ws_plan_total_s(w, mid, scale) <= fit) lo = mid;
+        else hi = mid;
+    }
+    return floorf(lo);
+}
+
+/* atplan (owner 2026-12-23): the checkpoint stopped on the run estimate alone (no headroom finding): aim the test at the highest level that fits, or keep the stop when none does.
+ * Called only where the origin rule stops, so a run that dev finishes never reaches it. */
+static AZF_NOINLINE void az_ws_checkpoint_replan(az_ws_t *w)
+{
+    const float t = az_ws_plan_level_c(w);
+    if (!(t > 0.0f)) return;
+    w->cp_stop = false;
+    w->flags &= ~(AUTOTUNE_AZ_FLAG_CP_STOP | AUTOTUNE_AZ_FLAG_CP_ESTIMATE);
+    if (t < w->t_test_c - 0.5f) {
+        w->t_plan_c = t;
+        w->t_test_c = t;
+        w->flags |= AUTOTUNE_AZ_FLAG_T_TEST_PLANNED;
+    } else {
+        w->flags |= AUTOTUNE_AZ_FLAG_CP_CLEARED; /* the scaled estimate says the stated level fits: it goes on there, with a trace */
+    }
+}
+
 static void az_ws_checkpoint_plan(az_ws_t *w, bool converged, double run_est_s)
 {
     aaz_cp_plan_t plan;
@@ -344,6 +400,7 @@ static void az_ws_checkpoint_plan(az_ws_t *w, bool converged, double run_est_s)
         if (estimate) w->flags |= AUTOTUNE_AZ_FLAG_CP_ESTIMATE;
     }
     if (plan.unconverged) w->flags |= AUTOTUNE_AZ_FLAG_CP_UNCONVERGED;
+    if (w->cp_stop && (w->flags & AUTOTUNE_AZ_FLAG_CP_ESTIMATE) && !(w->flags & AUTOTUNE_AZ_FLAG_CP_HEADROOM) && isfinite(run_est_s)) az_ws_checkpoint_replan(w); /* atplan: the estimate alone stopped it */
     w->cp_done = true;
 }
 

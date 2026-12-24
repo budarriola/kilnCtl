@@ -1220,6 +1220,8 @@ float autotune_az_ramp_rate_c_per_hr(float max_ramp_c_per_hr);
 #define AZ_PIN_SLOPE_C_MIN 0.05f             /* ... and the zone's 10 min least-squares slope is at or under this (a lagging zone still rising can get there) */
 #define AZ_HOLD_REFUSE_MAX 30u               /* consecutive hold_now refusals that abort the run */
 #define AZ_DWELL_MIN_SAMPLES 540u            /* 90 min minimum dwell (never shortened, plan) */
+#define AZ_PLAN_MARGIN_S 1800.0f             /* atplan: the planned level's estimate must fit the 16 h cap with this much to spare. The first-leg-scaled estimate is short by 0.7 h on average and by up to 3.5 h (103 rows, ATLOW study section 11); 0.5 h is the margin measured on the 5 main-grid checkpoint stops (margin 0: 4 planned, one finished at 15.7 h with RELAY_TIME; 0.5 h: 2 planned, both accepted; 1 h: 1 planned). The alternative to a plan is the stop (no result), and a planned run that still overruns ends at the E3v budget hold */
+#define AZ_PLAN_ABOVE_CP_C 50.0f             /* atplan: the planned level is at least this far above the checkpoint temperature (no cooling down to it) */
 #define AZ_DWELL_CHECK_SAMPLES 60u           /* stop rule checked every 10 min after the minimum */
 #define AZ_DWELL_N 1440u                     /* 4 h maximum: the dwell store */
 #define AZ_DWELL_CONV_TAU_FRAC 0.1           /* E3v: the lag grows with the fitted tau: max(AZ_DWELL_CONV_LAG, 0.1 tau), at most half the dwell */
@@ -1337,6 +1339,7 @@ typedef struct az_ws {
     double   kramp;
     float    tau_climb_s;
     uint32_t flags;                        /* AUTOTUNE_AZ_FLAG_* */
+    float    t_plan_c;                     /* atplan: the level the checkpoint aimed the test at (0 = none); w->t_test_c holds it from then on, the stated level is in s_at.az_t_stated_c */
     /* E3m (autotune_engine_allzones_guard.c): consecutive ramp samples, weak-judgment and pinned-judgment runs per zone, the reachable max */
     uint16_t gd_app, gd_inph, gd_proj[AAZ_MAX_ZONES], gd_weak[AAZ_MAX_ZONES], gd_pin[AAZ_MAX_ZONES], gd_fall[AAZ_MAX_ZONES];
     uint8_t  gd_ph, gd_pre;               /* the phase the in-phase counter belongs to; bit k: zone k was already pinned at dwell entry */
@@ -1471,6 +1474,10 @@ double az_arrival_cap(double t_test_c, double tm, double rate); /* the climb rat
 double az_ws_arrival_rate(const az_ws_t *w, double rate); /* the climb rate over the last 100 C below T_test */
 float autotune_az_default_t_test_c(float kiln_max); /* the default T_test of a kiln maximum */
 float az_ws_est_decision_s(const az_ws_t *w, float mean_c); /* the checkpoint stop decision (origin/dev rule) */
+/* atplan: the highest level up to the stated w->t_test_c whose first-leg-scaled run estimate (w->cp_s elapsed at the checkpoint, the model's remaining legs scaled by the measured first leg)
+ * fits the 16 h cap with AZ_PLAN_MARGIN_S to spare, not below the kiln's default test temperature and not within AZ_PLAN_ABOVE_CP_C of the checkpoint; the stated level itself when that fits;
+ * 0 when no usable level fits (the run stops at the checkpoint as before). */
+float az_ws_plan_level_c(const az_ws_t *w);
 /* Builds the bring-up profile and the executor config into the workspace. False (and a reason) when a zone has no max. */
 bool  az_ws_build(az_ws_t *w, uint8_t tuned_mask, char *err, size_t err_cap);
 

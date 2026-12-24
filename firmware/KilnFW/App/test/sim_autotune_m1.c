@@ -722,9 +722,11 @@ static void case_big_underpowered_top(void)
     m1_run("big_underpowered_top", NULL, 16 * 3600, &o);
     s_max_ramp = 150.0f;
     m1_common(&o, "big_underpowered_top at 94 C/h");
-    TEST_CHECK(o.state == AUTOTUNE_ENGINE_DONE && (o.flags & AUTOTUNE_AZ_FLAG_CP_STOP) != 0, "the estimate rule stops the run at the checkpoint");
-    TEST_CHECK((o.flags & AUTOTUNE_AZ_FLAG_CP_ESTIMATE) != 0 && (o.flags & AUTOTUNE_AZ_FLAG_CP_HEADROOM) == 0 && o.u_cp[2] < 0.85f,
-               "the estimate flag alone names the cause: every measured hold duty is below the limit");
+    /* atplan (owner 2026-12-23): the estimate rule no longer stops the run when a usable lower level fits the cap: the test is planned lower (T_TEST_PLANNED), CP_STOP and CP_ESTIMATE are not set */
+    TEST_CHECK(o.state == AUTOTUNE_ENGINE_DONE && (o.flags & AUTOTUNE_AZ_FLAG_CP_STOP) == 0 && (o.flags & AUTOTUNE_AZ_FLAG_CP_ESTIMATE) == 0 && (o.flags & AUTOTUNE_AZ_FLAG_T_TEST_PLANNED) != 0,
+               "the estimate rule plans the test lower instead of stopping the run at the checkpoint");
+    TEST_CHECK((o.flags & AUTOTUNE_AZ_FLAG_CP_HEADROOM) == 0 && o.u_cp[2] < 0.85f && isfinite(o.t_test_c) && o.t_test_c < M1_T_TEST_C - 5.0f,
+               "every measured hold duty is below the limit and the test was taken under the stated level");
 }
 
 static void case_arrival_cap(void)
