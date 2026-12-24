@@ -1,0 +1,24 @@
+candidate                          hand  chg | better same worse |  zwrs newover maxover | DONE | weak row
+true_C_hand35                        35   35 |     13    4    18 |    12      11    6.26 |   34 | done 30637 cones [-0.44, -0.49, -5.04]
+true_cand_cap0                       35   35 |     19   16     0 |     0       0    0.00 |   17 | fault 30699 cones [-2.25, -2.65, -6.33]
+true_cand_cap0.1                     35   35 |     19   16     0 |     0       0    0.00 |   17 | fault 30699 cones [-2.25, -2.65, -6.33]
+true_cand_cap0.2                     35   35 |     22   13     0 |     0       1    1.77 |   22 | fault 38523 cones [-1.4, -1.68, -6.32]
+true_cand_cap0.25                    35   35 |     22   13     0 |     0       1    1.77 |   24 | fault 56136 cones [-0.66, -0.88, -6.32]
+true_cand_cap0.3                     35   35 |     22   13     0 |     0       0    0.00 |   25 | done 65113 cones [-0.31, -0.44, -6.31]
+true_cand_cap0.5                     35   35 |     19   11     5 |     1       6    3.00 |   30 | done 38910 cones [-0.42, -0.45, -6.27]
+true_cand_cap0.75                    35   35 |     22    5     8 |     5       3    0.66 |   34 | done 32382 cones [-0.43, -0.47, -5.93]
+true_cand_cap0.9                     35   35 |     18    6    11 |     9       6    3.36 |   34 | done 30627 cones [-0.44, -0.48, -5.43]
+true_cand_cap1                       35   35 |     13    5    17 |    11      11    6.08 |   34 | done 30541 cones [-0.45, -0.48, -5.04]
+true_cand_hit1                       35   35 |     13    4    18 |    12      11    6.26 |   34 | done 30637 cones [-0.44, -0.49, -5.04]
+true_cand_e1                         33   33 |     11    4    18 |    12      11    6.26 |   32 | done 30637 cones [-0.44, -0.49, -5.04]
+true_cand_e16                        34   34 |     12    4    18 |    12      11    6.26 |   33 | unchanged (fault)
+true_cand_e64                         4    4 |      1    0     3 |     2       3    1.97 |    4 | unchanged (fault)
+true_cand_e2_4_8                      0    0 |      0    0     0 |     0       0    0.00 |    0 | unchanged (fault)
+true_cand_e128                        1    1 |      1    0     0 |     0       0    0.00 |    1 | done 30637 cones [-0.44, -0.49, -5.04]
+candidate                          hand  chg | better same worse |  zwrs newover maxover | DONE | weak row
+true_cand_e2                         13   13 |      5    2     6 |     4       3    6.26 |   13 | unchanged (fault)
+true_cand_e2n                        18   18 |      6    3     9 |     6       5    6.26 |   17 | done 30637 cones [-0.44, -0.49, -5.04]
+true_cand_e2m                        26   26 |     11    3    12 |     9       6    6.26 |   25 | done 30637 cones [-0.44, -0.49, -5.04]
+true_cand_e4                         22   22 |      8    2    12 |     8       8    1.97 |   21 | done 30637 cones [-0.44, -0.49, -5.04]
+true_cand_e8                         31   31 |     11    3    17 |    12      10    6.26 |   30 | done 30637 cones [-0.44, -0.49, -5.04]
+true_cand_e6                          0    0 |      0    0     0 |     0       0    0.00 |    0 | unchanged (fault)
