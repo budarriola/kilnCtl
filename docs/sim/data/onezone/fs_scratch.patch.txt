@@ -1,0 +1,432 @@
+diff --git a/firmware/KilnFW/App/drivers/control/profile_executor.c b/firmware/KilnFW/App/drivers/control/profile_executor.c
+index c049ea5fa..c48c49186 100644
+--- a/firmware/KilnFW/App/drivers/control/profile_executor.c
++++ b/firmware/KilnFW/App/drivers/control/profile_executor.c
+@@ -1505,6 +1505,7 @@ void executor_task_entry(void *arg)
+          * branch). */
+         const float *ch_raw_c = pre_lock_snap.raw_c;
+         const bool *ch_sensor_ok = pre_lock_snap.ok;
++        j7s_tick(ch_raw_c[THERMO_J7_CHANNEL], ch_sensor_ok[THERMO_J7_CHANNEL], dt_s); /* ONEZONE fs scratch */
+         float raw_c[MAX31856_CHANNEL_COUNT];    /* per ZONE: this zone's combined raw reading */
+         bool zone_on_off[MAX31856_CHANNEL_COUNT]; /* per ZONE: docs/ON_OFF_ZONE.md sec 1 --
+                                                     * snapshotted once per tick, same "one consistent
+@@ -1544,6 +1545,7 @@ void executor_task_entry(void *arg)
+             zones_config_get_thermo_mask(zi, &tmask);
+             bool valid = false;
+             float combined = thermo_combine(ch_raw_c, ch_sensor_ok, THERMO_SNAPSHOT_CHANNELS, tmask, &valid);
++            if (zi == 0) j7s_zone_filter(&combined, &valid, pre_lock_snap.held[0], dt_s); /* ONEZONE fs scratch */
+             raw_c[zi] = combined;
+             sensor_ok[zi] = valid;
+             {
+@@ -2548,6 +2550,8 @@ void executor_task_entry(void *arg)
+                 /* EA C7: slow-climb floor only with stretch on and the lock held
+                  * or a stretch active (thermal_guard.c adds duty/temperature gates). */
+                 .finish_short = wire.finish_short,
++                .j7_relief = ((j7s_mode() & 2) != 0) && j7s_agree(raw_c[zi]), /* ONEZONE fs scratch */
++                .j7_hold = (zi == 0) && j7s_hold_tick(zi, dt_s), /* ONEZONE fs scratch */
+                 .g4_no_relief = exec_g4_no_relief(s_exec.dwelling, s_exec.ramp_lock_lagging_mask, zi, arrival_waiting_this_tick), /* g4below: no relief while the hold timer waits on this zone without a bounded wait */
+                 .g1_defer = g1_defer_this_tick, /* arrival wait, or weaktop: the laggard the rule manages is not a heating failure */
+                 .sp_cooling = exec_guard_sp_cooling(&s_exec, z), /* WT-COOL-G12: programmed cool, no back-off offset, not an autotune run */
+@@ -2592,11 +2596,14 @@ void executor_task_entry(void *arg)
+             if (ridethru_guards_run(z, zones_config_zone_is_tc_less_onoff(zi)) && /* decision 71: a ride-through zone's guards need its dead TC */
+                 thermal_guard_tick(&z->guard_state, &guard_cfg_this_tick, &gin)) {
+                 nocur_note_trip(zi, &z->guard_state);
+-                if (finish_short_drift_end(zi, &z->guard_state)) {
++                if (finish_short_drift_end(zi, &z->guard_state) || finish_short_g1_end(zi, &z->guard_state, gin.ct_evidence)) {
+                     run_faulted_this_tick = true; /* finshort: ends the loop and the tick like a trip does, but the run ends DONE (see the breadcrumb below) */
+                 } else if (escalate_guard_trip(zi, z->guard_state.reason, z->guard_state.detail)) {
+                     run_faulted_this_tick = true;
+                 }
++            } else if (zi == 0 && g_j7s.fault_req && escalate_guard_trip(zi, THERMAL_GUARD_TRIP_CROSS_ZONE, "safety thermocouple disagrees with this zone's reading (scratch)")) {
++                g_j7s.fault_req = false;
++                run_faulted_this_tick = true;
+             } else if (ridethru_ct_guard_tick(z, zones_config_zone_is_tc_less_onoff(zi), &gin)) {
+                 /* g3gate: a ride-through zone's relay still switches, so guard 3's CT path (current with the relay off) still runs and can trip */
+                 if (escalate_guard_trip(zi, z->guard_state.reason, z->guard_state.detail)) {
+diff --git a/firmware/KilnFW/App/drivers/control/profile_executor_internal.h b/firmware/KilnFW/App/drivers/control/profile_executor_internal.h
+index 2de400a2a..4f6eedf97 100644
+--- a/firmware/KilnFW/App/drivers/control/profile_executor_internal.h
++++ b/firmware/KilnFW/App/drivers/control/profile_executor_internal.h
+@@ -1627,6 +1627,30 @@ bool escalate_guard_trip(uint8_t zi, thermal_guard_trip_t reason, const char *de
+ /* finshort: a guard 4 drift trip that is the slow-kiln case (docs/sim/CAPG4_STUDY.md) ends the firing as DONE (reason WZR_DRIFT_END, no trip, no fault) instead of FAULTED, at the same tick.
+  * Returns true when it ended the run; false = not that case, the caller escalates as before. Must be called with s_exec.lock held. */
+ bool finish_short_drift_end(uint8_t zi, thermal_guard_state_t *gs);
++/* ---- ONEZONE fs scratch (study only, never committed to production) ---- */
++typedef struct {
++    float c, rate; bool ok; float ring[10]; uint8_t nb; float acc, acc_s; bool stalled;
++    float amb;
++    float off_ring[10], rat_ring[10]; uint8_t off_n, off_i; float off_acc, rat_acc, off_s;
++    float dring[24]; uint8_t dn; float dacc, dacc_s;
++    float dfast; bool dfast_init;
++    float dev_max, dabs_min, dabs_max, dev_max_all;
++    bool subst; float subst_off, subst_rat; float subst_s, subst_t0; bool by_alarm;
++    bool alarm; float alarm_t, alarm_dev; float over_s; bool fault_req;
++    float t;
++    float e_s; int e_n; float plat_s, plat_miss; bool plat_done; float big_s;
++} j7s_t;
++extern j7s_t g_j7s;
++extern bool g_j7s_separate;
++int j7s_mode(void);
++void j7s_tick(float c, bool ok, float dt_s);
++bool j7s_agree(float zone_c);
++void j7s_zone_filter(float *comb, bool *valid, bool held, float dt_s);
++bool j7s_hold_tick(uint8_t zi, float dt_s);
++bool j7s_g1_end_ok(uint8_t zi, const thermal_guard_state_t *gs, bool ct_ev);
++bool finish_short_g1_end(uint8_t zi, thermal_guard_state_t *gs, bool ct_ev);
++void j7s_report(void);
++
+ void guard9_assert_stale_tick_fault(void);
+ /* K7 review F5: per-owner tracking for the shared SAFETY_FAULT_SRC_APP link bit (profile_executor.c). */
+ extern volatile bool pe_app_owner_foreign;
+diff --git a/firmware/KilnFW/App/drivers/control/profile_executor_ramp_assist.c b/firmware/KilnFW/App/drivers/control/profile_executor_ramp_assist.c
+index ab30fdf4b..54bda3879 100644
+--- a/firmware/KilnFW/App/drivers/control/profile_executor_ramp_assist.c
++++ b/firmware/KilnFW/App/drivers/control/profile_executor_ramp_assist.c
+@@ -61,6 +61,8 @@
+ #include "profile_executor_internal.h"
+ 
+ #include <math.h>
++#include <stdio.h>
++#include <stdlib.h>
+ #include <string.h>
+ 
+ #include "cone_table.h"
+@@ -571,7 +573,7 @@ bool arrival_finish_short_corroborated(const s_exec_state_t *ex, uint8_t zi, flo
+         float band_c = (p->guard_cfg.progress_band_c > 0.0f) ? p->guard_cfg.progress_band_c : 3.0f;
+         if (arrival_zone_ok(p->actual_c, exec_zone_arrival_ref_c(p, target_c), band_c, p->settle_stalled)) return true; /* WP6b: target_c is the shared value; each peer against its own min(shared, own) */
+     }
+-    return false;
++    return ((j7s_mode() & 1) != 0) && j7s_agree(self->actual_cal_c) && g_j7s.stalled; /* ONEZONE fs scratch */
+ }
+ 
+ /* WP-WZ re-review MED: a latch that spans segments must keep the EA-11 cross-check alive. True while another valid driving zone reads
+@@ -584,7 +586,7 @@ bool arrival_finish_short_peer_near(const s_exec_state_t *ex, uint8_t zi)
+         if (pi == zi || !p->active || p->faulted || p->rt_active || isnan(p->actual_c) || !profile_executor_zone_drives_run(pi)) continue;
+         if (fabsf(p->actual_c - self->actual_c) <= EXEC_FINISH_SHORT_PEER_C) return true;
+     }
+-    return false;
++    return ((j7s_mode() & 1) != 0) && j7s_agree(self->actual_cal_c); /* ONEZONE fs scratch */
+ }
+ 
+ void arrival_finish_short_clear_all(s_exec_state_t *ex)
+@@ -1527,3 +1529,141 @@ void weak_release_advance_segment(s_exec_state_t *ex, bool wzr_end, bool median_
+     ex->segment_index++;
+     ex->wzr_finish_req = false; /* a pending end (no usable zone yet) never ends a later segment */
+ }
++
++
++/* ================= ONEZONE fs scratch module (study only) =================
++ * RX_J7R bit mask: 1 finish-short latch corroborated by J7 (+peer_near), 2 guard 1 relief with J7 as the peer, 4 direct finish-short end at the guard 1 trip,
++ * 8 direct end needs current evidence where a sensor exists, 16 ride-through on J7 (+offset) when the zone reading is invalid, 32 disagreement detector faults,
++ * 64 disagreement detector holds (follows J7 + baseline), 128 guard 4 finish-short end without a weak release when J7 agrees. */
++j7s_t g_j7s;
++bool g_j7s_separate = true;
++static float j7s_envf(const char *k, float d) { const char *v = getenv(k); return v ? (float)atof(v) : d; }
++int j7s_mode(void) { static int m = -1; if (m < 0) { const char *v = getenv("RX_J7R"); m = v ? atoi(v) : 0; } return m; }
++static float j7s_band(void) { static float b = -1.0f; if (b < 0.0f) b = j7s_envf("RX_J7_BAND", 35.0f); return b; }
++
++void j7s_tick(float c, bool ok, float dt_s)
++{
++    j7s_t *g = &g_j7s;
++    g->t += dt_s;
++    g->c = c;
++    g->ok = ok && g_j7s_separate && isfinite(c);
++    if (!g->ok) { g->nb = 0; g->acc = g->acc_s = 0.0f; g->stalled = false; return; }
++    g->acc += c * dt_s; g->acc_s += dt_s;
++    if (g->acc_s < EXEC_ARRIVAL_SETTLE_BUCKET_S) return;
++    const float avg = g->acc / g->acc_s;
++    g->acc = g->acc_s = 0.0f;
++    if (g->nb >= EXEC_ARRIVAL_SETTLE_BUCKETS) { for (uint8_t i = 1; i < EXEC_ARRIVAL_SETTLE_BUCKETS; i++) g->ring[i - 1] = g->ring[i]; g->nb = EXEC_ARRIVAL_SETTLE_BUCKETS - 1; }
++    g->ring[g->nb++] = avg;
++    if (g->nb >= EXEC_ARRIVAL_SETTLE_BUCKETS) {
++        const float span_min = (float)(EXEC_ARRIVAL_SETTLE_BUCKETS - 1) * EXEC_ARRIVAL_SETTLE_BUCKET_S / 60.0f;
++        g->rate = (g->ring[EXEC_ARRIVAL_SETTLE_BUCKETS - 1] - g->ring[0]) / span_min;
++        g->stalled = g->rate < j7s_envf("RX_J7_STALL", EXEC_ARRIVAL_STALL_RATE_C_PER_MIN);
++    } else g->stalled = false;
++}
++
++bool j7s_agree(float zone_c)
++{
++    return g_j7s.ok && isfinite(zone_c) && fabsf(g_j7s.c - zone_c) <= j7s_band();
++}
++
++/* Called per tick for zone 0 right after its raw reading is combined: learns the healthy offset, runs the disagreement detector, substitutes J7 (+offset) for an invalid or alarmed reading. */
++void j7s_zone_filter(float *comb, bool *valid, bool held, float dt_s)
++{
++    j7s_t *g = &g_j7s;
++    const int mode = j7s_mode();
++    if (!(mode & (16 | 32 | 64 | 256))) return;
++    if (g->amb == 0.0f) g->amb = j7s_envf("RX_AMB", 22.0f);
++    const float amb = g->amb;
++    const bool pair = *valid && !held && g->ok && !g->subst;
++    if (pair && *comb >= 300.0f) {
++        const float d = *comb - g->c;
++        g->off_acc += d; if (g->c - amb > 5.0f) g->rat_acc += (*comb - amb) / (g->c - amb); else g->rat_acc += 1.0f; g->off_s += dt_s;
++        if (g->off_s >= 60.0f) {
++            const float n = g->off_s / dt_s;
++            g->off_ring[g->off_i] = g->off_acc / n; g->rat_ring[g->off_i] = g->rat_acc / n;
++            g->off_i = (uint8_t)((g->off_i + 1u) % 10u); if (g->off_n < 10) g->off_n++;
++            g->off_acc = g->rat_acc = g->off_s = 0.0f;
++        }
++        g->dacc += d * dt_s; g->dacc_s += dt_s;
++        if (g->dacc_s >= 300.0f) {
++            const float m = g->dacc / g->dacc_s; g->dacc = g->dacc_s = 0.0f;
++            if (g->dn >= 24) { for (int i = 1; i < 24; i++) g->dring[i - 1] = g->dring[i]; g->dn = 23; }
++            g->dring[g->dn++] = m;
++        }
++        if (!g->dfast_init) { g->dfast = d; g->dfast_init = true; } else g->dfast += (d - g->dfast) * (dt_s / 30.0f > 1.0f ? 1.0f : dt_s / 30.0f);
++        if (g->dn >= 24 && !g->alarm) {
++            float ref = 0.0f; for (int i = 0; i < 12; i++) ref += g->dring[i]; ref /= 12.0f;
++            const float dev = g->dfast - ref;
++            if (fabsf(dev) > g->dev_max) g->dev_max = fabsf(dev);
++            if (g->dabs_min == 0.0f && g->dabs_max == 0.0f) g->dabs_min = g->dabs_max = d;
++            if (d < g->dabs_min) g->dabs_min = d; if (d > g->dabs_max) g->dabs_max = d;
++            const float th = j7s_envf("RX_J7_DTH", 25.0f), tp = j7s_envf("RX_J7_TP", 120.0f), big = j7s_envf("RX_J7_BIG", 0.0f), tpbig = j7s_envf("RX_J7_TPBIG", 5.0f);
++            const float dev_inst = d - ref;
++            const bool asym = j7s_envf("RX_J7_ASYM", 0.0f) > 0.5f; /* only the zone falling away from J7 counts: a J7 that reads low must never pull the control reading down */
++            if ((mode & (32 | 64)) && (asym ? -dev : fabsf(dev)) > th) g->over_s += dt_s; else g->over_s = 0.0f;
++            if ((mode & (32 | 64)) && big > 0.0f && (asym ? -dev_inst : fabsf(dev_inst)) > big) g->big_s += dt_s; else g->big_s = 0.0f;
++            if (g->over_s >= tp || (big > 0.0f && g->big_s >= tpbig)) { g->alarm = true; g->alarm_t = g->t; g->alarm_dev = dev; g->subst_off = ref; g->subst_rat = 1.0f; if (mode & 32) g->fault_req = true; }
++        }
++    } else if (pair && g->c >= 300.0f && g->dn >= 24 && !g->alarm && (mode & (32 | 64)) && j7s_envf("RX_J7_BIG", 0.0f) > 0.0f) {
++        /* the zone reading fell below 300 C while the safety thermocouple still reads hot (a pulled or detached junction): only the large-deviation path applies */
++        float ref = 0.0f; for (int i = 0; i < 12; i++) ref += g->dring[i]; ref /= 12.0f;
++        const float dev_inst = (*comb - g->c) - ref;
++        if (fabsf(dev_inst) > j7s_envf("RX_J7_BIG", 0.0f)) g->big_s += dt_s; else g->big_s = 0.0f;
++        if (g->big_s >= j7s_envf("RX_J7_TPBIG", 5.0f)) { g->alarm = true; g->alarm_t = g->t; g->alarm_dev = dev_inst; g->subst_off = ref; g->subst_rat = 1.0f; if (mode & 32) g->fault_req = true; }
++    }
++    if (g->subst) {
++        if (!g->by_alarm && *valid) g->subst = false; /* the reading came back */
++    } else if (!*valid && g->ok && g->off_n >= 3 && (mode & 16)) {
++        float so = 0.0f, sr = 0.0f; for (int i = 0; i < g->off_n; i++) { so += g->off_ring[i]; sr += g->rat_ring[i]; }
++        g->subst = true; g->by_alarm = false; g->subst_t0 = g->t;
++        g->subst_off = so / (float)g->off_n; g->subst_rat = sr / (float)g->off_n;
++    } else if (g->alarm && (mode & 64) && g->ok) {
++        g->subst = true; g->by_alarm = true; g->subst_t0 = g->t;
++    }
++    if (g->subst && g->ok) {
++        *comb = (j7s_envf("RX_J7_OFFRULE", 0.0f) > 0.5f && !g->by_alarm) ? amb + g->subst_rat * (g->c - amb) : g->c + g->subst_off;
++        *valid = true; g->subst_s += dt_s;
++    }
++}
++
++/* Plateau extension (mode 4 with RX_J7_PLATEAU_S > 0): while the zone is below its target, stalled, the safety thermocouple agrees and is stalled too, guard 1 is held off for that many
++ * seconds (cumulative; it forgives gaps up to 900 s); afterwards guard 1 trips as usual and the direct end takes it. */
++bool j7s_hold_tick(uint8_t zi, float dt_s)
++{
++    static float plat_p = -1.0f;
++    if (plat_p < 0.0f) plat_p = j7s_envf("RX_J7_PLATEAU_S", 0.0f);
++    j7s_t *g = &g_j7s;
++    if (!(j7s_mode() & 4) || !(plat_p > 0.0f) || g->plat_done) return false;
++    const zone_runtime_t *z = &s_exec.zones[zi];
++    const float band_c = (z->guard_cfg.progress_band_c > 0.0f) ? z->guard_cfg.progress_band_c : 3.0f;
++    const bool cond = g->ok && g->stalled && z->settle_stalled && !isnan(z->actual_cal_c) && j7s_agree(z->actual_cal_c) && z->actual_c >= 600.0f && z->actual_c < exec_zone_arrival_ref_c(z, s_exec.target_c) - band_c;
++    if (cond) { g->plat_s += dt_s; g->plat_miss = 0.0f; } else { g->plat_miss += dt_s; if (g->plat_miss > 900.0f) g->plat_s = 0.0f; }
++    if (g->plat_s >= plat_p) { g->plat_done = true; return false; }
++    return g->plat_s > 0.0f;
++}
++
++/* Direct finish-short end at a guard 1 trip (mode 4, 8): the zone is stalled at its rail below the target, J7 agrees within the band and is itself stalled, the zone is not falling,
++ * and (mode 8) where a current sensor exists it showed current for at least half of the window's rail seconds. */
++bool j7s_g1_end_ok(uint8_t zi, const thermal_guard_state_t *gs, bool ct_ev)
++{
++    const int mode = j7s_mode();
++    if (!(mode & 4) || gs->reason != THERMAL_GUARD_TRIP_HEATING_FAILED) return false;
++    const zone_runtime_t *z = &s_exec.zones[zi];
++    if (getenv("RX_J7_DBG")) printf("J7DBG g1 end: j7rate %.3f j7ok %d j7c %.1f stalled %d zstalled %d zcal %.1f zact %.1f ref %.1f ctev %d ct %.0f/%.0f\n", (double)g_j7s.rate, (int)g_j7s.ok, (double)g_j7s.c, (int)g_j7s.stalled, (int)z->settle_stalled, (double)z->actual_cal_c, (double)z->actual_c, (double)exec_zone_arrival_ref_c(z, s_exec.target_c), (int)ct_ev, (double)gs->progress_window_ct_s, (double)gs->progress_window_duty_s);
++    if (!g_j7s.ok || isnan(z->actual_cal_c)) return false;
++    if (j7s_envf("RX_J7_ZSTALL", 0.0f) > 0.5f && !z->settle_stalled) return false; /* the zone's own 300 s stall flag: off by default, the guard 1 window already judged the stall */
++    if (!g_j7s.stalled) return false;
++    if (fabsf(g_j7s.c - z->actual_cal_c) > j7s_band()) return false;
++    const float band_c = (z->guard_cfg.progress_band_c > 0.0f) ? z->guard_cfg.progress_band_c : 3.0f;
++    if (!(z->actual_c >= 600.0f && z->actual_c < exec_zone_arrival_ref_c(z, s_exec.target_c) - band_c)) return false;
++    const float den = gs->g1s_n * gs->g1s_tt - gs->g1s_t * gs->g1s_t;
++    if (!(den > 1.0e-6f) || (gs->g1s_n * gs->g1s_ty - gs->g1s_t * gs->g1s_y) / den < -0.5f) return false;
++    if ((mode & 8) && ct_ev && !(gs->progress_window_ct_s >= 0.5f * gs->progress_window_duty_s)) return false;
++    return true;
++}
++
++void j7s_report(void)
++{
++    const j7s_t *g = &g_j7s;
++    printf("J7S mode %d band %.0f | healthy d (zone - J7, >=300 C) min %+.1f max %+.1f, max |d - ref(60-120 min ago)| %.1f | subst %.0f s (alarm %d at %.0f s dev %+.1f) | endfs %d\n", j7s_mode(), (double)j7s_band(), (double)g->dabs_min, (double)g->dabs_max, (double)g->dev_max, (double)g->subst_s, (int)g->alarm, (double)g->alarm_t, (double)g->alarm_dev, g->e_n);
++}
+diff --git a/firmware/KilnFW/App/drivers/control/profile_executor_relay_io.c b/firmware/KilnFW/App/drivers/control/profile_executor_relay_io.c
+index 4d2f33f64..d76688a06 100644
+--- a/firmware/KilnFW/App/drivers/control/profile_executor_relay_io.c
++++ b/firmware/KilnFW/App/drivers/control/profile_executor_relay_io.c
+@@ -1773,7 +1773,7 @@ bool escalate_guard_trip(uint8_t zi, thermal_guard_trip_t reason, const char *de
+ bool finish_short_drift_end(uint8_t zi, thermal_guard_state_t *gs)
+ {
+     if (gs == NULL || gs->reason != THERMAL_GUARD_TRIP_DRIFT || !gs->g4f_end_ok) return false;
+-    if (s_exec.at_run || s_exec.state != PROFILE_EXEC_RUNNING || s_exec.wzr.rel_mask == 0u) return false;
++    if (s_exec.at_run || s_exec.state != PROFILE_EXEC_RUNNING || (s_exec.wzr.rel_mask == 0u && !(((j7s_mode() & 128) != 0) && j7s_agree(s_exec.zones[zi].actual_cal_c)))) return false;
+     for (uint8_t pi = 0; pi < (uint8_t)(sizeof(s_exec.zones) / sizeof(s_exec.zones[0])); pi++) {
+         if (pi != zi && s_exec.zones[pi].active && s_exec.zones[pi].rt_active) return false; /* a peer in thermocouple ride-through: the pulled zone is not counted as a peer, so the tripping zone may be the healthy one */
+     }
+@@ -1791,6 +1791,25 @@ bool finish_short_drift_end(uint8_t zi, thermal_guard_state_t *gs)
+     return true;
+ }
+ 
++/* ONEZONE fs scratch: direct finish-short end at a guard 1 trip, corroborated by the safety thermocouple (see j7s_g1_end_ok). */
++bool finish_short_g1_end(uint8_t zi, thermal_guard_state_t *gs, bool ct_ev)
++{
++    if (!j7s_g1_end_ok(zi, gs, ct_ev)) return false;
++    if (s_exec.at_run || s_exec.state != PROFILE_EXEC_RUNNING || zones_config_get_continue_on_zone_trip()) return false;
++    s_exec.wzr.reason = WZR_DRIFT_END;
++    s_exec.wzr.released = true;
++    s_exec.wzr.last_mask = (uint8_t)(1u << zi);
++    s_exec.finish_short_run = true;
++    g_j7s.e_n++;
++    exec_enter_terminal_state(PROFILE_EXEC_DONE);
++    force_all_relays_off();
++    io_segs_force_all_off(false);
++    release_profile_relay_claim();
++    ESP_LOGW(PE_TAG, "zone %u: guard 1 stall ended the firing early, finished short (safety thermocouple agrees), not a fault: %s", (unsigned)zi, gs->detail);
++    thermal_guard_clear(gs);
++    return true;
++}
++
+ /* Guard 9's own fault-assertion step, factored out of watchdog_task_entry()'s
+  * for(;;) loop body so a host test can call it directly -- the loop itself
+  * cannot be, same "no seam without restructuring the module" limit as
+diff --git a/firmware/KilnFW/App/drivers/control/thermal_guard.c b/firmware/KilnFW/App/drivers/control/thermal_guard.c
+index f90f7fd81..287f4801b 100644
+--- a/firmware/KilnFW/App/drivers/control/thermal_guard.c
++++ b/firmware/KilnFW/App/drivers/control/thermal_guard.c
+@@ -467,7 +467,7 @@ static G1CT_NOINLINE bool g1ct_relief(const thermal_guard_state_t *state, const
+         /* G-P: a peer over its OWN effective setpoint (lead back-off and weak release included) is over-fired: this zone's low reading is not a weak kiln */
+         if (in->peer_setpoint_c && isfinite(in->peer_setpoint_c[i]) && in->peer_setpoint_c[i] > 0.0f && in->peer_c[i] >= in->peer_setpoint_c[i] + THERMAL_GUARD_G1CT_PEER_OVER_C) return false;
+     }
+-    return corroborated || g1ct_between(in);
++    return corroborated || in->j7_relief || g1ct_between(in);
+ }
+ 
+ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t *cfg,
+@@ -834,7 +834,7 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t
+                          * duty/rate fails every compare = no relief. */
+                         bool g1_relief = state->progress_window_min_duty >= THERMAL_GUARD_G1_RELIEF_DUTY_MIN &&
+                                          (delta / elapsed_min) >= THERMAL_GUARD_G1_RELIEF_RATE_C_PER_MIN;
+-                        if (delta < expected && !g1_relief && !g1ct_relief(state, in) && g12_window_at_rail(state->progress_window_duty_s, state->progress_window_elapsed_s) && !in->progress_rise_check_relaxed && !in->finish_short &&
++                        if (delta < expected && !g1_relief && !g1ct_relief(state, in) && g12_window_at_rail(state->progress_window_duty_s, state->progress_window_elapsed_s) && !in->progress_rise_check_relaxed && !in->finish_short && !in->j7_hold &&
+                             !in->g1_defer) {
+                             trip(state, THERMAL_GUARD_TRIP_HEATING_FAILED,
+                                  "heating but rose only %.2fC in %.1fmin (need >=%.2fC)", (double)delta,
+diff --git a/firmware/KilnFW/App/drivers/control/thermal_guard.h b/firmware/KilnFW/App/drivers/control/thermal_guard.h
+index 0ed3844c7..30396749d 100644
+--- a/firmware/KilnFW/App/drivers/control/thermal_guard.h
++++ b/firmware/KilnFW/App/drivers/control/thermal_guard.h
+@@ -410,6 +410,8 @@ typedef struct {
+     /* EA C3 finish-short latch (owner 2026-11-19): guard 1 demands no rise from this zone. Guard 2,
+      * guard 7 and every other guard are unchanged. The executor clears it per the latch rules. */
+     bool finish_short;
++    bool j7_hold;   /* ONEZONE fs scratch: plateau extension, guard 1 does not trip while the safety thermocouple agrees and the plateau timer runs */
++    bool j7_relief; /* ONEZONE fs scratch: the safety thermocouple corroborates this zone's reading (guard 1 relief) */
+     /* g4below: the executor's hold timer is frozen waiting on this zone and no bounded wait is in force (a dwell, this zone holds the ramp lock, the arrival gate is not
+      * waiting): guard 4's below-band relief is refused, so a frozen hold can never wait without bound on a laggard that climbs 0.6 C/min. Default false. */
+     bool g4_no_relief;
+diff --git a/firmware/KilnFW/App/test/sim_realexec.c b/firmware/KilnFW/App/test/sim_realexec.c
+index bb8c1f551..15ba81e68 100644
+--- a/firmware/KilnFW/App/test/sim_realexec.c
++++ b/firmware/KilnFW/App/test/sim_realexec.c
+@@ -234,6 +234,7 @@ static bool s_j7 = true;
+ static int s_rx_nz = NZ;      /* RX_ONEZONE=1 (onezone study, default off): the whole kiln as ONE zone (sim_kiln_owner_params_t.zones = 1); the Pico's J7 is then its own independent thermocouple (s_j7_read) */
+ static float s_j7_read = NAN; /* nz == 1: the Pico's J7 reading this second (NaN = same as the zone reading) */
+ static float s_j7_c = 20.0f;
++static sim_kiln_state_t s_ps2; static sim_kiln_cfg_t s_pc2; static bool s_shadow; /* ONEZONE fs scratch: the Pico's own J7 thermocouple as a second sensor chain on the same chamber (RX_J7SRC, RX_J7_SHADOW, RX_J7_BIAS, RX_J7_WIRE, RX_J7_OD, RX_J7_TUBE) */
+ static bool rx_j7_provider(thermo_j7_sample_t *out)
+ {
+     memset(out, 0, sizeof(*out));
+@@ -347,7 +348,8 @@ static void rx_configure_zones(int nz, float kiln_max_c)
+     (void)0; /* the firmware default (ramp_assist_cfg_enabled() true): stretch, dwell credit, arrival gate. The prestart stub defaults it OFF. */
+     g_stub_stretch_max_pct = getenv("RX_STRETCH_PCT") ? (uint16_t)atoi(getenv("RX_STRETCH_PCT")) : 100; /* RX_STRETCH_PCT=<pct> (study switch, default 100 = production default): the ramp assist stretch limit (setting stretch_max_pct) */
+     g_stub_thermo_count = (uint8_t)nz;
+-    if (s_j7) { thermo_channels_set_j7_provider(rx_j7_provider); g_stub_peer_protocol = 20; }
++    if (s_j7 || (nz == 1 && getenv("RX_J7SRC"))) { thermo_channels_set_j7_provider(rx_j7_provider); g_stub_peer_protocol = 20; }
++    g_j7s_separate = getenv("RX_J7_SAME") == NULL || getenv("RX_J7_IGNORESEP") != NULL;
+     g_stub_pid_present = true;
+     /* zones_config_get_pid() answers per zone from the stub tables g_stub_pid_zone_on / g_stub_pid_zone_gains (set from RXZ below); with no file the
+      * fixed s_kp / s_ti gains below answer for every zone. */
+@@ -455,6 +457,17 @@ static bool rx_fire(const rx_row_t *row, rx_fault_t fault, int fault_zone, float
+     if (getenv("RX_SUPPLY_AMP")) { s_pc.supply_walk_amp = (float)atof(getenv("RX_SUPPLY_AMP")); if (getenv("RX_SUPPLY_SEED")) s_pc.supply_walk_seed = (uint32_t)strtoul(getenv("RX_SUPPLY_SEED"), NULL, 10); }
+     if (getenv("RX_NOISE")) s_pc.sensor_noise_c = (float)atof(getenv("RX_NOISE")); /* RX_NOISE=<C> (backoff5 study): same switch as RX_NOISE_C, kept for its runners */
+     sim_kiln_reset(&s_ps, &s_pc);
++    s_shadow = nz == 1 && getenv("RX_J7SRC") && getenv("RX_J7_SHADOW");
++    if (s_shadow) {
++        s_pc2 = s_pc;
++        sim_plant_cfg_t *q = &s_pc2.zone[0].plant;
++        if (getenv("RX_J7_BIAS")) q->sensor_bias_p = (float)atof(getenv("RX_J7_BIAS"));
++        if (getenv("RX_J7_WIRE")) q->tube_wire_d_mm = (float)atof(getenv("RX_J7_WIRE"));
++        if (getenv("RX_J7_OD")) q->tube_od_mm = (float)atof(getenv("RX_J7_OD"));
++        if (getenv("RX_J7_TUBE")) q->tube_model = (uint8_t)atoi(getenv("RX_J7_TUBE"));
++        sim_kiln_reset(&s_ps2, &s_pc2);
++        s_ps2.rng ^= 0x9e3779b9u;
++    }
+     if (getenv("RX_SEED")) s_ps.rng = (uint32_t)strtoul(getenv("RX_SEED"), NULL, 0); /* capg4 study (sim only): reading-noise seed, default 0x1234567 */
+     if (getenv("RX_START_C")) { /* capg4 study (sim only): every plant node starts at this temperature instead of the ambient */
+         const float sc = (float)atof(getenv("RX_START_C"));
+@@ -498,7 +511,7 @@ static bool rx_fire(const rx_row_t *row, rx_fault_t fault, int fault_zone, float
+     if (getenv("RX_WEAK_FRAC")) {
+         const int wz = getenv("RX_WEAK_ZONE") ? atoi(getenv("RX_WEAK_ZONE")) : 2;
+         const float wf = (float)atof(getenv("RX_WEAK_FRAC"));
+-        if (wz >= 0 && wz < nz && wf > 0.0f && wf < 1.0f) { sim_kiln_inject_element_weak(&s_ps, &s_pc, wz, wf); s_elem_frac[wz] = wf; printf("RX_WEAK_FRAC: zone %d element x%.2f\n", wz, (double)wf); }
++        if (wz >= 0 && wz < nz && wf > 0.0f && wf < 1.0f) { sim_kiln_inject_element_weak(&s_ps, &s_pc, wz, wf); if (s_shadow) sim_kiln_inject_element_weak(&s_ps2, &s_pc2, wz, wf); s_elem_frac[wz] = wf; printf("RX_WEAK_FRAC: zone %d element x%.2f\n", wz, (double)wf); }
+     }
+     char err[256] = {0};
+     if (!profile_executor_run(0, err, sizeof(err))) { snprintf(s_refuse_text, sizeof s_refuse_text, "%s", err); printf("START REFUSED: %s\nRESULT %s START_REFUSED max_ramp %.0f: %s\n", err, row->name, (double)s_maxramp, err); s_refused = true; return false; }
+@@ -605,6 +618,7 @@ static bool rx_fire(const rx_row_t *row, rx_fault_t fault, int fault_zone, float
+             duty[z] = sim_relay_lag_step(&s_lag[z], cmd, 0.5f, 1.0f) ? 1.0f : 0.0f;
+         }
+         sim_kiln_step(&s_ps, &s_pc, duty, 1.0f);
++        if (s_shadow) sim_kiln_step(&s_ps2, &s_pc2, duty, 1.0f);
+         if (rx_use_ct()) for (int z = 0; z < nz; z++) g_stub_ct_a[z] = ((cmd_override && z == fault_zone) ? s_exec.zones[z].relay_commanded_on : duty[z] > 0.5f) ? RX_CT_ON_A * s_elem_frac[z] : 0.0f; /* RX_EST 3|4: the CT follows the executor's own command so guard 3 is not exercised on the overridden zone (study artefact) */
+         if (rx_use_ct() && s_weld_zone >= 0) g_stub_ct_a[s_weld_zone] = RX_CT_ON_A; /* a welded contact carries current whatever the command */
+         cur_duty[0] = duty[0], cur_duty[1] = duty[1], cur_duty[2] = duty[2];
+@@ -650,12 +664,12 @@ static bool rx_fire(const rx_row_t *row, rx_fault_t fault, int fault_zone, float
+         (void)prev_target;
+         if ((fault != RXF_NONE && !injected) && (getenv("RX_FAULT_T") ? (t >= atof(getenv("RX_FAULT_T"))) : (getenv("RX_FAULT_HOLD") ? (s_exec.state == PROFILE_EXEC_RUNNING && (int)s_exec.segment_index == peak_seg && s_exec.dwelling && (hold_t0 < 0.0 ? (hold_t0 = t, 0.0) : t - hold_t0) >= fault_delay_s) : (s_ps.zone[fault_zone].sensor_node_c >= fault_at_c)))) {
+             injected = true, inj_t = t, stuck_c = s_exec.target_c - (getenv("RX_STUCK_BELOW_C") ? (float)atof(getenv("RX_STUCK_BELOW_C")) : 10.0f);
+-            if (fault == RXF_DEAD_ELEMENT) { sim_kiln_inject_element_weak(&s_ps, &s_pc, fault_zone, 0.0f); s_elem_frac[fault_zone] = 0.0f; }
++            if (fault == RXF_DEAD_ELEMENT) { if (s_shadow) sim_kiln_inject_element_weak(&s_ps2, &s_pc2, fault_zone, 0.0f); sim_kiln_inject_element_weak(&s_ps, &s_pc, fault_zone, 0.0f); s_elem_frac[fault_zone] = 0.0f; }
+             if (fault == RXF_FROZEN) sim_kiln_inject_fault(&s_ps, &s_pc, fault_zone, SIM_ZONE_FAULT_TC_FROZEN);
+             if (fault == RXF_DETACHED) sim_kiln_inject_fault(&s_ps, &s_pc, fault_zone, SIM_ZONE_FAULT_TC_DETACHED);
+-            if (fault == RXF_WELD) { sim_kiln_inject_fault(&s_ps, &s_pc, fault_zone, SIM_ZONE_FAULT_RELAY_WELDED); s_weld_zone = fault_zone; }
+-            if (fault == RXF_K4) for (int kz = 0; kz < nz; kz++) { sim_kiln_inject_element_weak(&s_ps, &s_pc, kz, 0.0f); s_elem_frac[kz] = 0.0f; }
+-            if (fault == RXF_WEAK) { const float wf = getenv("RX_FAULT_FRAC") ? (float)atof(getenv("RX_FAULT_FRAC")) : 0.5f; sim_kiln_inject_element_weak(&s_ps, &s_pc, fault_zone, wf); s_elem_frac[fault_zone] = wf; }
++            if (fault == RXF_WELD) { if (s_shadow) sim_kiln_inject_fault(&s_ps2, &s_pc2, fault_zone, SIM_ZONE_FAULT_RELAY_WELDED); sim_kiln_inject_fault(&s_ps, &s_pc, fault_zone, SIM_ZONE_FAULT_RELAY_WELDED); s_weld_zone = fault_zone; }
++            if (fault == RXF_K4) for (int kz = 0; kz < nz; kz++) { if (s_shadow) sim_kiln_inject_element_weak(&s_ps2, &s_pc2, kz, 0.0f); sim_kiln_inject_element_weak(&s_ps, &s_pc, kz, 0.0f); s_elem_frac[kz] = 0.0f; }
++            if (fault == RXF_WEAK) { const float wf = getenv("RX_FAULT_FRAC") ? (float)atof(getenv("RX_FAULT_FRAC")) : 0.5f; if (s_shadow) sim_kiln_inject_element_weak(&s_ps2, &s_pc2, fault_zone, wf); sim_kiln_inject_element_weak(&s_ps, &s_pc, fault_zone, wf); s_elem_frac[fault_zone] = wf; }
+             printf("FAULT injected at %.0f s (%.2f h): %s zone %d at true %.0f C\n", t, t / 3600.0, rx_fault_label(fault), fault_zone, (double)s_ps.zone[fault_zone].sensor_node_c);
+         }
+         float meas_pico[NZ];
+@@ -679,7 +693,7 @@ static bool rx_fire(const rx_row_t *row, rx_fault_t fault, int fault_zone, float
+             }
+         }
+         for (int z = 0; z < nz; z++) meas_pico[z] = meas[z];
+-        if (nz == 1) s_j7_read = getenv("RX_J7_SAME") ? NAN : sim_max31856_quantize_tc(sim_kiln_reading_c(&s_ps, &s_pc, 0)); /* one-zone kiln: the Pico's own thermocouple reads the chamber and is not touched by a fault of the zone's thermocouple (RX_J7_SAME=1: it follows the zone reading) */
++        if (nz == 1) s_j7_read = getenv("RX_J7_SAME") ? NAN : sim_max31856_quantize_tc(sim_kiln_reading_c(s_shadow ? &s_ps2 : &s_ps, s_shadow ? &s_pc2 : &s_pc, 0)); /* one-zone kiln: the Pico's own thermocouple reads the chamber and is not touched by a fault of the zone's thermocouple (RX_J7_SAME=1: it follows the zone reading) */
+         /* RX_EST (rtclosed study, sim only, no production code): the dead zone's reading the EXECUTOR sees is an estimate (live neighbour + learned offset),
+          * so its real PID, guards and end rule run closed loop on it; the Pico keeps the real (open) reading. 1 = additive offset, 2 = ratio of the rise above ambient. */
+         if ((est_mode == 1 || est_mode == 2) && fault == RXF_TC_OPEN) {
+@@ -713,6 +727,13 @@ static bool rx_fire(const rx_row_t *row, rx_fault_t fault, int fault_zone, float
+             }
+         }
+         rx_publish_readings(meas, nz);
++        if (nz == 1 && getenv("RX_J7SRC") && getenv("RX_J7_STEP_C") && isfinite(s_j7_read)) { /* a fault of the safety thermocouple itself: RX_J7_STEP_C=<C> from the first second the zone reads RX_J7_AT_C (default 1000), RX_J7_SLIDE_CPM=<C/min> slides it instead */
++            static double j7_t0 = -1.0;
++            if (t < 1.5) j7_t0 = -1.0;
++            if (j7_t0 < 0.0 && meas[0] >= (getenv("RX_J7_AT_C") ? (float)atof(getenv("RX_J7_AT_C")) : 1000.0f)) j7_t0 = t;
++            if (j7_t0 >= 0.0) s_j7_read += getenv("RX_J7_SLIDE_CPM") ? -(float)atof(getenv("RX_J7_SLIDE_CPM")) * (float)((t - j7_t0) / 60.0) : (float)atof(getenv("RX_J7_STEP_C"));
++        }
++        if (nz == 1 && getenv("RX_J7SRC")) s_j7_c = isfinite(s_j7_read) ? s_j7_read : meas[0]; /* the Pico's J7 as the executor sees it next tick (RX_J7_SAME: it follows the zone's own reading, faults included) */
+         if (trace) {
+             tr_n += 1.0;
+             for (int z = 0; z < nz; z++) { tr_on[z] += duty[z]; tr_ct[z] += g_stub_ct_a[z]; }
+@@ -825,6 +846,7 @@ static void rx_report(const rx_row_t *row, const rx_out_t *o)
+     printf("\nROW %s | variant %d ctot %.0f | end of run %.0f s = %.3f h (end of hold %.3f h) | finished %d faulted %d | wall %.2f s for %ld ticks\n", row->name, (int)s_variant, (double)(s_ctot > 0 ? s_ctot : 22000.0), o->t_end_s, o->t_end_s / 3600.0, o->t_hold_end_s / 3600.0,
+            (int)o->finished, (int)o->faulted, o->wall_s, o->ticks);
+     printf("RESULT %s hours %.3f cone_bot_mid_top %+.2f %+.2f %+.2f peakS %.0f %.0f %.0f trips %d\n", row->name, o->t_hold_end_s / 3600.0, o->off_end[0], o->off_end[1], o->off_end[2], (double)o->peak_s[0], (double)o->peak_s[1], (double)o->peak_s[2], s_ntrip);
++    if (getenv("RX_J7SRC")) j7s_report();
+     printf("WZR reason %d (1 equal miss, 2 lead cap, 3 hold-back cap) E %.3f S %.3f held %.0f s n_rel %d mask %x\n", (int)s_exec.wzr.reason, (double)s_exec.wzr.rel_e, (double)s_exec.wzr.rel_s, (double)s_exec.wzr.rel_held_s, (int)s_exec.wzr.n_rel, (unsigned)s_exec.wzr.rel_mask);
+     if ((int)s_exec.wzr.reason == 4) printf("FINSHORT guard 4 drift end (finished short, no trip) zone %d at %.0f s\n", (s_exec.wzr.last_mask & 1u) ? 0 : ((s_exec.wzr.last_mask & 2u) ? 1 : 2), o->t_end_s); /* finshort: never printed by dev; tells the new end from a fault */
+     if (getenv("RX_G4PEAK")) printf("G4PEAK bot/mid/top %.0f %.0f %.0f s of 600 (unrelieved %.0f %.0f %.0f)\n", s_g4pk_s[0], s_g4pk_s[1], s_g4pk_s[2], s_g4pu_s[0], s_g4pu_s[1], s_g4pu_s[2]);
