@@ -149,3 +149,84 @@ SSR: apply `hw_floor_proto.patch.txt` to `heater_output.h`, build into a second 
 Slow plant: `HW_CT=33000 hwindow_matrix.sh <exe> x3.csv "60000 120000 180000 240000" "" RX_CTOT_X=2`.
 Summaries: `python summarize.py <csv>`; element model: `python element_swing.py`; log: `python kiln_log_ops.py <kiln_run_dir>`.
 Data: `docs/sim/data/hwindow/*.csv, *.txt`.
+
+## 7. HWINDOW-G3: why a long window faults a healthy kiln (traced and measured 2026-12-24)
+
+Question: the config accepts a heater window of 30 s to 600 s, but section 3 showed rows ending in a fault from 180 s. Marks: MEASURED = real executor in `sim_realexec` (selfcheck "all passed" on the unmodified build and on the candidate build); READ = code reading only, not run. Base: origin/dev `cadbcf949` plus the study commit. Scripts `data/hwindow/hwg3_run.py` (rows, parallel), `hwg3_tables.py`; data `base_*.csv` (dev), `candA_*.csv` (candidate A), `fault_weld_*.csv`, `g3dbg_*.csv` (first coarse run with the overshoot trace); candidate patch `g3_window_wait_candA.patch.txt` (not applied). Plants: nom = the three g1slow plants (nominal, fast, slow) x 6 profiles = 18 rows; x3 = the same with 3 times the thermal mass (`RX_CTOT_X=2`, 18 rows); oz = the large ONEZONE kiln (`RX_ONEZONE=1`, `reh_v{0,2}_c{22000,33000,44000}`, 6 plants x 6 profiles = 36 rows; the switch is on this base).
+
+### 7.1 The mechanism (MEASURED trace, 180 s and 300 s on the nominal plant, cone 04)
+
+`heater_output_duty_ex` (`heater_output.c:100-112`) fixes the on-time of a window when the window starts and never revisits it. A PID duty that falls to 0 in the middle of a window therefore leaves the relay ON for the rest of the window (up to W seconds; at duty 0.97 the whole window). Guard 3 judges the PID duty, not the relay: its heat-off window opens when `commanded_duty <= 0 || relay_held_off` (`thermal_guard.c:373, 902`), with the relay still on and drawing current. Trace at the trip tick (180 s window, zone 1): `commanded duty 0.000, relay_on 1, on_ms_this_window 173984, window elapsed 168 s, CT 14.0 A (threshold 3.0 A), off_window_elapsed 80 s, ct_weld_s 51 s`; at 300 s: `on_ms_this_window 300000, window elapsed 298 s, off_window_elapsed 84 s, ct_weld_s 55 s`, measured temperature 495 C against a setpoint of 479 C. No weld exists: the relay is doing what the window quantizer told it to.
+
+Window-dependent assumptions in guard 3 (file:line, all verified in the code):
+1. CT path: `GUARD3_CT_WAIT_S` 30 s then `GUARD3_CT_SUSTAIN_S` 60 s of current (`thermal_guard.h:640-644`, used in `guard3_ct_step`, `thermal_guard.c:342-364`). The design holds only if the committed on-time left after the PID reaches 0 is under 30 + 60 = 90 s. At W = 60 s the leftover is at most 60 s (margin 30 s); the margin is gone at about W = 90 s and the trip needs the leftover to be that long, which is why 120 s passed by luck (see 7.3). The trip text is "relay is off but element current is flowing".
+2. Temperature path: `RUNAWAY_MARGIN_C 20 C` (`thermal_guard.c:30`, `:985`): rise above the baseline taken when the PID duty hit 0, after `off_settle_s`. Heat that is still committed raises the zone by (leftover on-time x heating rate); at about 5 C/min full power that is 20 C at a leftover of 4 min. Trip text "heat commanded off 124s but temperature rose 36.0C" (fast plant, 240 s window). Both are absolute seconds or degrees with an assumed window of at most about 60 s.
+3. The rate path (`GUARD3_RATE_WINDOW_S 60`, `:35`, `:1007-1030`) is blocked by a CT that has shown on-current (`ct_veto`) and did not trip in any row.
+4. Guard 4 above-band uses the same `GUARD3_CT_WAIT_S` for a window of current evidence (`thermal_guard.c:1202-1206`): same assumption, not seen to trip.
+
+Same kind of assumption elsewhere (READ unless noted): guard 1 and guard 2 judge window-average commanded duty against a rail (`g12_window_at_rail`, `thermal_guard.c:705-735, 854`) over a 2 to 15 minute window, while the delivered heat lags the command by up to a window: MEASURED, this is the second failure class (7.2). Guard 5 (max temp) trips on real overshoot of the hold limit cycle (MEASURED, two rows). Ramp lock band 25 C (`profile_executor_ramp_assist.c`) and the first-heat cap (`boot_pi_window_cap`, `profile_executor_at_boot_pi.c:103`) take the window or are temperature bands; no trip seen in the rows (not isolated). Zone staggering (`profile_executor_run.c:1435-1446`): offsets are `rank x W / n`, so with W = 300 s zones start 100 s apart, no trip seen. Load-cap credit (`profile_executor.c:2267-2300`): a denied zone's credit is repaid within one window; long windows lengthen the debt, not measured separately. All-zones autotune relay step (`autotune_engine_allzones_relay.c:154, 212, 347, 1231`): reads the window; NOT run with another window.
+
+### 7.2 False or real
+
+Guard 3 at 180 s (CT path): FALSE as a weld verdict (no weld, no stuck relay), measured by replacing the wait by (30 + W - 60) s, which clears all 4 nominal rows. At 240 s and above the temperature path fires and the overshoot behind it is REAL: with the PID demanding 0 and the relay still on, the measured temperature stood 19 to 31 C above the setpoint in the failing nominal rows (median 24.8 C at 240 s, 36 C in one fast-plant row), and healthy rows that did not trip reached 40 C at 180 s and 33 C at 120 s (max over the rows; setpoint overshoot during a ramp, `g3dbg_nom.csv`). So the guard is wrong about the cause and right that the loop is far from controlling the kiln: a ramp that overshoots by 25 to 40 C is not what the owner configured. Second class, guard 2 (wrong direction) at 65 to 150 s and guard 1 / guard 5: the held cone-10 and cone-04 plateaus oscillate (a 90 s window gives a +-4 C swing at the sensor, hold ripple rms 5.8 C against 2.7 C at 60 s); a dip of 6 C over the guard's 2 minute second window with commanded duty at rail trips guard 2 (trace: 90 s, slow plant, cone 04 hold 10: duty 1.0 for 40 s, temperature 1056.8 down to 1049 C, "falling 3.03 C/min (2nd window)"); at 105 s and 140 s the plateau peak reached the 1300 C ceiling (guard 5, measured 1301 C against a setpoint of about 1285 C). These are real limit cycles caused by the window delay in the loop, not false trips; they happen on the fast plants and rarely on the slow ones.
+
+### 7.3 The missing windows, 21 windows, dev build (failed rows, dev / candidate A)
+
+| W s | nominal (18) | 3x mass (18) | large one-zone (36) | guards of the dev failures | nominal hold ripple rms (median) | nominal \|cone error\|, hold 10 rows (median) |
+|---|---|---|---|---|---|---|
+| 30 | 0 / 0 | 0 / 0 | 0 / 0 | - | 1.54 | 0.14 |
+| 45 | 0 / 0 | 0 / 0 | 0 / 0 | - | 2.10 | 0.03 |
+| 50 | 0 / 0 | 0 / 0 | 0 / 0 | - | 2.22 | 0.03 |
+| 55 | 0 / 0 | 0 / 0 | 0 / 0 | - | 2.51 | 0.09 |
+| 60 | 0 / 0 | 0 / 0 | 0 / 0 | - | 2.72 | 0.14 |
+| 65 | 3 / 3 | 0 / 0 | 0 / 0 | g2 x3 | 3.44 | 0.12 |
+| 70 | 2 / 2 | 0 / 0 | 1 / 1 | g2 x3 | 3.43 | 0.10 |
+| 75 | 4 / 4 | 0 / 0 | 0 / 0 | g2 x4 | 3.74 | 0.13 |
+| 80 | 2 / 2 | 0 / 0 | 0 / 0 | g2 x2 | 4.10 | 0.22 |
+| 90 | 2 / 2 | 0 / 0 | 0 / 0 | g2 x2 | 5.81 | 0.22 |
+| 100 | 0 / 0 | 0 / 0 | 1 / 1 | g2 x1 | 5.26 | 0.31 |
+| 105 | 3 / 3 | 0 / 0 | 0 / 0 | g2 x2, g5 x1 | 7.97 | 0.35 |
+| 110 | 4 / 4 | 0 / 0 | 0 / 0 | g2 x4 | 8.41 | 0.31 |
+| 120 | 0 / 0 | 0 / 0 | 0 / 0 | - | 6.57 | 0.32 |
+| 130 | 0 / 0 | 0 / 0 | 0 / 0 | - | 7.12 | 0.27 |
+| 140 | 1 / 1 | 3 / 3 | 1 / 1 | g2 x4, g5 x1 | 7.81 | 0.31 |
+| 150 | 1 / 1 | 0 / 0 | 0 / 0 | g2 x1 | 9.30 | 0.32 |
+| 180 | 4 / 0 | 1 / 1 | 0 / 0 | g3 x4, g2 x1 | 6.64 | 0.75 |
+| 240 | 12 / 3 | 1 / 0 | 0 / 0 | g3 x13 | 4.00 | 0.27 |
+| 300 | 18 / 2 | 4 / 0 | 2 / 0 | g3 x24 | - | - |
+| 600 | 18 / 13 | 13 / 10 | 16 / 10 | g3 x44, g1 x3 | - | - |
+
+Ripple is the rms of the true tip temperature about its 10 minute centred mean in the 10 minute holds above 600 C, the same measure as section 3 (hold ripple of the 3x mass plant is about 0.8 to 1.3 C up to 120 s, of the large one-zone kiln 0.3 to 0.6 C). Findings: (1) the failures are NOT monotonic in the window: 120 s and 130 s pass all 72 rows while 65, 70, 75, 80, 90, 105, 110 fail on the nominal plants, so the study's "120 s is safe" was luck of the phase. (2) The largest window with 0 failures on every plant and every window below it is 60 s (30, 45, 50, 55 and 60 s measured, 0 of 360 row-runs failed); 65 s already fails 3 of 18 nominal rows. (3) The 3x mass and the large one-zone kiln fail later (the first failures are at 140 s and 70 s respectively, 300 s for guard 3), consistent with a cause that scales with heating rate times window. (4) The single-thermocouple one-zone kiln is the most tolerant to guard 3 (0 of 36 up to 240 s), has the smallest hold ripple, and still fails guard 2 in one row at 70, 100 and 140 s; it does not behave differently in kind.
+
+### 7.4 Pico side (READ, not run)
+
+No SaftyFW guard has a maximum relay on or off time that a 180 to 600 s window would break. S3 "load active with nothing commanded" (`safety_guards.c:1560-1585`, `stuck_on_time_s` 20 s default, 120 s max `config_params.h:172`) is armed by `relay_commanded_recently` = any relay commanded on within `correlation_window_s` 150 s (`safety_core.c:1084-1090`); a relay that is on is commanded on, and one that is legitimately off for 600 s draws no current, so a long window neither arms nor suppresses it (a weld is still seen 20 s after the relay command goes quiet for 150 s). S4 (heat commanded but load inactive) is WARN-only and uses continuous relay-on time against the same 150 s (`link_task.c:1477-1490, 3833-3840`; `safety_core.c:1090-1091`); a long window at high duty keeps the relay on longer than 150 s, only a warning if current is absent, never a trip. S14 over-current (30 s, per channel, `safety_guards.c:1646`) and S15 (WARN) compare current to a stored normal and have no on or off time input. No heat-rise or relay-stuck-off guard was found in `safety_guards.c` by search. The ESP guard 3 is the only guard with the window coupling.
+
+### 7.5 Candidate A: guard 3 waits scale with the zone's window (`g3_window_wait_candA.patch.txt`)
+
+Formula, `extra_s = max(0, W_s - 60)` with W the zone's own `heater_cfg.window_ms`, passed in a new input field `ct_wait_extra_s` (0 = old behaviour, all unit tests unchanged): CT wait = `GUARD3_CT_WAIT_S + extra_s` (guard 3 CT path and guard 4's evidence window); temperature margin = `runaway_margin + full_power_rate x extra_s / 60` (6 C/min when the rate is unknown). Rationale: after the PID reaches 0 the relay can stay on for up to one window, so the existing 30 s margin between "relay may still be on" and "judge the CT" is kept at every window. At W of 60 s or less nothing changes: MEASURED, rows 30, 60 and 120 s identical to dev (end, hours, cone error, hold ripple, pulses, delivered / commanded) on all 72 rows each.
+
+Result (table in 7.3, column "A"): the guard 3 CT trips at 180 s are cleared (4 to 0); 240 s 12 to 3, 300 s 18 to 2 (nominal), 3x mass 4 to 0, large one-zone 2 to 0; the remaining guard 3 rows are the temperature path on the fast plant, whose real overshoot is 30 to 38 C (7.2). 600 s still 13 of 18 nominal fail. A does NOT touch the guard 2, 1 and 5 failures at 65 to 150 s (the second class): with A the largest all-zero window is still 60 s. Weld detection (fault `RX_FAULT=weld`, zone 2, profile cone 6 hold 10, 3 nominal plants, seconds from injection to the guard 3 trip; dev / A):
+
+| W s | injected at 600 C | injected at 1000 C |
+|---|---|---|
+| 60 | 175 / 177 / 225 = same | 634 / 284 / 4455 = same |
+| 120 | 217 / 186 / 357 / A 277 / 246 / 417 | 973 / 211 / 4517 / A 1033 / 271 / 4577 |
+| 180 | 101 / 107 / 281 / A 221 / 159 / 401 | 342 / 163 / 4142 / A 462 / 283 / 4262 |
+| 240 | 131 / false trip before injection / 154 / A 311 / 108 / 334 | false trip / false trip / 4795 / A 570 / 392 / 4975 |
+| 300 | false trip x3 / A 347 / 91 / 396 | false trip x3 / A 669 / 498 / 5814 |
+
+The weld is detected at every window and level with A (one slow-plant row at 600 s shows a pre-injection trip); detection is later by exactly W - 60 s (60, 120 s at 120, 180 s, as the table shows), the price of the formula. On dev a weld could not even be tested at 240 s and above because the healthy run had already tripped.
+
+### 7.6 Candidate B: cut the accepted range
+
+Cut `ZONE_HEATER_WINDOW_MS_MAX` (`zones_config_accessors.h:271`, 600000) to 60000 (60 s; 30 to 60 s remains, 0 failures in all 360 row-runs measured). Healthy rows at 30 to 60 s do not change at all (no code path differs). A stored value above the new maximum on load: options and what the code does today. (a) Refuse at write only (`zones_config_set_heater_cfg_no_save`, `zones_config_accessors.c:2019`; `zones_http_post_parse.c:576`; `backup_import.c:2054`): old stored values stay and keep running at the unsafe window; do not use alone. (b) Clamp on load: today the load validator `zones_config_json_validate_load_tolerant` (`zones_config_json.c:430`, bound at `:719`) REFUSES a blob whose window exceeds `ZONE_HEATER_WINDOW_MS_MAX` and `zones_config_migrate.c:680` then returns CORRUPT, so `zones_config_store.c:398-410` logs "REJECTED ... falling back to defaults": simply lowering the constant would throw away the whole stored zones config of any kiln with a window above 60 s. The existing mechanism for a bound that is tightened later is tolerant load (the "load-tolerant" split already exists for cross-zone checks, `zones_config_json.c:412`): keep the load bound at 600000 (a separate constant) and use 60000 only for writes. (c) Clamp at use: `zones_config_get_heater_cfg` is the single reader for the executor (`profile_executor_run.c:1436`, `profile_executor_config_reload.c:166`), autotune (`autotune_engine.c:1786, 1865`, `autotune_engine_allzones_relay.c:153, 211, 346, 1230`) and backup export; one `min(window, 60000)` there covers every consumer, and the stored value is untouched until the owner next saves (so a downgrade round-trips). Recommended: write limit 60000, load limit 600000, clamp in the getter. No persisted layout, no `ZONES_CFG_VERSION` bump, no blob CRC or golden change (a validation constant, as `ZONE_MAX_TEMP_C_MAX` was changed without a bump, `zones_config_accessors.h:240-246`); the web UI inputs (`zones_page.html:1725`) and `config_presets.py:520` need the new max and the `test_zones_http` row that sets `ZONE_HEATER_WINDOW_MS_MAX` (`:8788`) and `test_heater_output.c:481` follow the constant. Cost of B: no window above 60 s, so the mechanical-relay recommendation of section 5 (90 to 120 s to halve contact operations) is withdrawn. B alone leaves guard 3 as it is, and does not change any behaviour at or below 60 s.
+
+### 7.7 Recommendation
+
+1. Do B now (write limit 60 s, clamp in the getter). It is the only change that the data supports as safe: every window up to 60 s is clean on 3 plant families, 18 + 18 + 36 rows each, and 65 s already fails. It also fixes the wording of section 5: the guard 3 fix is not enough to allow 120 s, because the guard 2, 1 and 5 failures from 65 s are real limit cycles of the loop.
+2. Keep A as a follow-up only if the owner wants windows above 60 s again: it is correct (a pure scaling that keeps the existing margin, identical at or below 60 s, weld detection still works) but it clears only the guard 3 half of the problem, and the window delay in the loop (hold ripple 5.8 C at 90 s, plateau overshoot into the 1300 C ceiling at 105 s) needs a control change first (for example re-rendering the remaining on-time of a window when the PID duty collapses, `heater_output.c`), which was not measured here.
+3. Note that the default 60 s is the edge of the safe range on the fast nominal plant (65 s fails 3 of 18). The sim is about 3 times faster in response than the kiln (section 3) and the 3x mass plant and the large one-zone kiln pass to 130 s, so the real kiln has more margin than the fast plant, unmeasured on the kiln.
+
+### 7.8 Not measured
+Guard 3 temperature-path overshoot for relay types other than the plants given; a window that differs between zones (staggering with unequal W); the all-zones autotune with a window other than 60 s; any real kiln; candidate A with the guard 2 / 1 / 5 failures; re-rendering the remaining on-time (a candidate for the second failure class); windows between the measured ones on the 3x mass and one-zone plants other than those listed; SSR floor-1 s builds at long windows; the Pico guards (read only). Process: the build used for the dev columns carries two environment-gated trace prints in `profile_executor.c` (scratch, reverted; behaviour identical, selfcheck passed); the candidate columns come from a second scratch build with `g3_window_wait_candA.patch.txt` applied. No PIDs were left running; no board or kiln was touched.
