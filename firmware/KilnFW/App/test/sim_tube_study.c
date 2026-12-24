@@ -4445,6 +4445,35 @@ static void wt_default_pins(void)
         wt7_row(&c);
     }
 }
+/* atswrev2 pin in the default run (and with KILN_TUBE_PART=atswrev): a HEALTHY owner_real kiln whose bottom zone lags far more than the real one (first response about 400 s against 140 s in the
+ * middle, slowest over middle 2.7; the real kiln is 1.6) at a test temperature above the swing-bar taper must still end its relay with the relay measured: the relay response check does not
+ * end a zone that responds weakly and late (ATHIGH_STUDY.md 11; the first build's per-half test ended such zones). Slow variant, 33000 J/C, 1100 C, bottom bias 0.06. About 20 s. */
+static void atswrev_default_pins(void)
+{
+    printf("\n## atswrev2 pin (slow variant, 33000 J/C, 1100 C, bottom bias 0.06: a healthy kiln with a very slow bottom zone)\n");
+    const char *oc = getenv("KILN_TUBE_CTOT"), *ob = getenv("KILN_TUBE_BIAS"), *ot = getenv("KILN_TUBE_CT");
+    tf_setenv("KILN_TUBE_CTOT", "33000");
+    tf_setenv("KILN_TUBE_BIAS", "0.06,0.7161,0.9502");
+    tf_setenv("KILN_TUBE_CT", "1");
+    const float old_t = s_m1_t_test_c, old_ramp = s_max_ramp;
+    s_m1_t_test_c = 1100.0f;
+    s_max_ramp = s_max_ramp_env > 0.0f ? s_max_ramp_env : 300.0f;
+    s_owner_variant = 2;
+    own_defaults(SIM_OWNER_TC_TUBE);
+    run_autotune(2);
+    const at_out_t *a = &s_at_out[2];
+    char m[260];
+    snprintf(m, sizeof(m), "atswrev2: a healthy kiln with a very slow bottom zone (first response %.0f / %.0f / %.0f s) finishes its relay measured, the response check ends nothing (state %d, flags 0x%X, reason \"%.80s\")",
+             (double)a->l_meas[0], (double)a->l_meas[1], (double)a->l_meas[2], (int)a->o.state, (unsigned)a->o.flags, a->o.reason);
+    TEST_CHECK(a->o.state == AUTOTUNE_ENGINE_DONE && (a->o.flags & AUTOTUNE_AZ_FLAG_RELAY_DONE) != 0u && strstr(a->o.reason, "no response") == NULL, m);
+    TEST_CHECK(a->l_meas[0] > 2.0 * a->l_meas[1], "atswrev2: the pin's bottom zone really is slow (first response over twice the middle zone's)");
+    s_owner_variant = -1;
+    s_m1_t_test_c = old_t;
+    s_max_ramp = old_ramp;
+    tf_setenv("KILN_TUBE_CTOT", oc);
+    tf_setenv("KILN_TUBE_BIAS", ob);
+    tf_setenv("KILN_TUBE_CT", ot);
+}
 static void part_wtop(void)
 {
     const char *se = getenv("KILN_WT_SECTIONS");
@@ -4611,6 +4640,7 @@ int main(void)
     if (getenv("KILN_TUBE_PART") && strstr(getenv("KILN_TUBE_PART"), "wtop")) part_wtop();
     if (part_explicit("rxcmp")) part_rxcmp(); /* docs/sim/REALEXEC_HARNESS.md: only when named */
     else if (!getenv("KILN_WT7") && part_on("wtpins")) wt_default_pins();
+    if (!getenv("KILN_WT7") && part_on("atswrev")) atswrev_default_pins();
     printf("\ndone (%d harness checks, %d failed)\n", g_test_count, g_test_failures);
     return g_test_failures == 0 ? 0 : 1;
 }

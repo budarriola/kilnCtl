@@ -1247,15 +1247,20 @@ typedef enum { AZ_P_RAMP = 0, AZ_P_HOLD, AZ_P_CLIMB, AZ_P_SETTLE, AZ_P_DWELL, AZ
 /* atswing: the relay swing bar (thermal guard 1/2 relay branch) is 2 x h up to AZ_RL_SWING_TAPER_LO_C and falls linearly to 1 x h at AZ_RL_SWING_TAPER_HI_C: near the top of the range a healthy zone swings only 0.9-1.0 x the 2 h band in its first 15 min window (ATHIGH_STUDY.md atswing) */
 #define AZ_RL_SWING_TAPER_LO_C 1000.0f
 #define AZ_RL_SWING_TAPER_HI_C 1100.0f
-/* atswrev: the relay phase check. After each relay flip a zone's reading (10-sample mean) must turn in the expected direction (rise after a flip to the high level, fall after a flip to the low
- * level) by AZ_RL_PHASE_DELTA_F x h from its extreme since the flip. A half cycle without that turn is a miss, counted per direction; AZ_RL_PHASE_N misses of one direction in a row end the zone
- * as the swing guard does (RELAY_STALLED). A half cycle is judged at its closing flip, or after the bound (2 x last half + predicted dead time, between AZ_RL_PHASE_FLOOR_S and
- * AZ_RL_PHASE_CAP_S; the cap alone before a first half is known) when no flip comes. A half with fewer than AZ_RL_PHASE_MIN_VALID valid ticks for the zone is not judged. */
-#define AZ_RL_PHASE_N 3u
-#define AZ_RL_PHASE_DELTA_F 0.5f
-#define AZ_RL_PHASE_FLOOR_S 600u
-#define AZ_RL_PHASE_CAP_S 1800u
-#define AZ_RL_PHASE_MIN_VALID 30u
+/* atswrev2: the relay response check. A zone that follows the relay shows a component at the relay period in its reading (10-sample mean), however much it lags; a stalled reading that drifts
+ * shows a trend and noise only. Per zone one point every AZ_RL_RESP_STEP valid ticks is kept over the current full relay cycle (flip to high to flip to high, at most AZ_RL_RESP_PTS points);
+ * at the cycle's close the straight line is removed and the amplitude A of the fundamental at the cycle period is taken (phase does not matter). A judged cycle with A under
+ * max(AZ_RL_RESP_MIN_F x h, AZ_RL_RESP_MIN_ABS_C) is a no-response cycle; AZ_RL_RESP_N of them in a row end the zone (RELAY_STALLED, as the swing guard ends it); a cycle with a response resets
+ * the count. A cycle is judged only when it has no overflow, at least AZ_RL_RESP_MIN_PTS points and valid points covering AZ_RL_RESP_COVER_F of its length; otherwise it neither counts nor
+ * resets. The first AZ_RL_RESP_ARM full cycles only arm the check. */
+#define AZ_RL_RESP_N 3u
+#define AZ_RL_RESP_STEP 5u
+#define AZ_RL_RESP_PTS 400u
+#define AZ_RL_RESP_MIN_PTS 12u
+#define AZ_RL_RESP_COVER_F 0.8f
+#define AZ_RL_RESP_ARM 2u
+#define AZ_RL_RESP_MIN_F 0.07f
+#define AZ_RL_RESP_MIN_ABS_C 0.02f
 #define AZ_RELAY_MARGIN_C 50.0f            /* skip the relay when T_test is above the kiln max less this (0.25 of the span on small spans) */
 #define AZ_RELAY_MARGIN_SPAN_FRAC 0.25f
 #define AZ_CP_CMD_GAP 0.05                 /* E3o load cap: commanded hold duty above the delivered one by more than this is the cap (or min-on) holding it back */
@@ -1444,13 +1449,15 @@ typedef struct az_ws {
     ThermoChannelSnapshot rl_snap;
     thermal_guard_input_t rl_gin;
     uint16_t rl_ncap;                      /* AT-FIT: the stored-sample limit of this relay (AZ_RELAY_N .. AZ_RELAY_N_MAX, scaled with the predicted Tu at the start); 0 = AZ_RELAY_N */
-    float    rl_pr_ext[AAZ_MAX_ZONES];     /* atswrev: the zone's extreme (10-sample mean) since the last relay flip: the minimum in a half that expects a rise, the maximum in one that expects a fall */
-    uint8_t  rl_pr_miss[2][AAZ_MAX_ZONES]; /* atswrev: consecutive halves without the expected turn; [0] after a flip to the low level (a fall expected), [1] after a flip to the high level (a rise expected) */
-    uint8_t  rl_pr_nv[AAZ_MAX_ZONES];      /* atswrev: valid ticks of the zone in the half now running (saturating) */
-    uint8_t  rl_pr_turn, rl_pr_trip;       /* atswrev: bit k: the half's turn was seen; bit k: the zone's misses reached AZ_RL_PHASE_N (the guard pass ends the run) */
-    bool     rl_pr_on;                     /* atswrev: a first flip was seen: the halves are judged from there */
-    uint16_t rl_pr_half;                   /* atswrev: seconds of the last full half cycle (0 = none yet) */
-    uint32_t rl_pr_s;                      /* atswrev: relay second the half now being judged began */
+    float    rs_r[AAZ_MAX_ZONES][AZ_RL_RESP_PTS];    /* atswrev2: the cycle's decimated 10-sample means per zone */
+    uint16_t rs_t[AAZ_MAX_ZONES][AZ_RL_RESP_PTS];    /* atswrev2: their time in relay seconds since the cycle began */
+    uint16_t rs_n[AAZ_MAX_ZONES];                    /* atswrev2: points kept */
+    uint8_t  rs_tick[AAZ_MAX_ZONES];                 /* atswrev2: valid ticks since the last point */
+    uint8_t  rs_miss[AAZ_MAX_ZONES];                 /* atswrev2: consecutive no-response cycles */
+    uint8_t  rs_over, rs_trip;                       /* atswrev2: bit k: the cycle overflowed (not judged); bit k: the zone's no-response count reached AZ_RL_RESP_N (the guard pass ends the run) */
+    uint8_t  rs_cyc;                                 /* atswrev2: full cycles closed (saturating) */
+    bool     rs_on;                                  /* atswrev2: a first flip to high was seen: the cycles are recorded from there */
+    uint32_t rs_s;                                   /* atswrev2: relay second the cycle now recorded began */
     float    rl_lpred;                     /* AT-FIT: the dead time the up-front period prediction used (s) */
     float    rl_store[AZ_RELAY_N_MAX][AZ_RELAY_COLS]; /* 52 kB, PSRAM with the rest of the workspace (never in .dram0) */
     profile_t prof;

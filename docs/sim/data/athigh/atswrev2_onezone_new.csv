@@ -1,0 +1,49 @@
+preset,T,noise,fault,at,state,flags,relay_seen,reason
+size_20min_1z,910,0.3,none,,5,4010C,1,relay measured: four settled cycles (cap suppressed 0)
+size_1h_1z_b20,910,0.3,none,,5,40108,1,relay measured: four settled cycles (cap suppressed 0)
+size_20min_1z,910,1.0,none,,5,4010C,1,relay measured: four settled cycles (cap suppressed 0)
+size_1h_1z_b20,910,1.0,none,,5,40108,1,relay measured: four settled cycles (cap suppressed 0)
+size_20min_1z,1000,0.3,none,,5,4010C,1,relay measured: four settled cycles (cap suppressed 0)
+size_1h_1z_b20,1000,0.3,none,,5,40108,1,relay measured: four settled cycles (cap suppressed 0)
+size_20min_1z,1000,1.0,none,,5,40108,1,relay measured: four settled cycles (cap suppressed 0)
+size_1h_1z_b20,1000,1.0,none,,5,40108,1,relay measured: four settled cycles (cap suppressed 0)
+size_20min_1z,1100,0.3,none,,5,4010C,1,relay measured: four settled cycles (cap suppressed 0)
+size_1h_1z_b20,1100,0.3,none,,5,40108,1,relay measured: four settled cycles (cap suppressed 0)
+size_20min_1z,1100,1.0,none,,5,40108,1,relay measured: four settled cycles (cap suppressed 0)
+size_1h_1z_b20,1100,1.0,none,,5,40108,1,relay measured: four settled cycles (cap suppressed 0)
+size_20min_1z,1200,0.3,none,,5,40108,1,relay measured: four settled cycles (cap suppressed 0)
+size_1h_1z_b20,1200,0.3,none,,5,40108,1,relay measured: four settled cycles (cap suppressed 0)
+size_20min_1z,1200,1.0,none,,5,40108,1,relay measured: four settled cycles (cap suppressed 0)
+size_1h_1z_b20,1200,1.0,none,,5,40108,1,relay measured: four settled cycles (cap suppressed 0)
+size_20min_1z,910,0.3,drift:0:0.3,300,6,10C,1,zone 1: relay guard tripped: relay cycling but only 5.62C swing in 15.0min (need >=15.21C
+size_1h_1z_b20,910,0.3,drift:0:0.3,300,6,108,1,zone 1: relay guard tripped: drifted >25C from setpoint for 600s after settling
+size_20min_1z,910,0.3,drift:0:0.3,900,6,10C,1,zone 1: relay guard tripped: relay cycling but only 5.27C swing in 15.0min (need >=15.21C
+size_1h_1z_b20,910,0.3,drift:0:0.3,900,6,108,1,zone 1: relay guard tripped: drifted >25C from setpoint for 600s after settling
+size_20min_1z,910,1.0,drift:0:0.3,300,6,10C,1,zone 1: relay guard tripped: relay cycling but only 5.62C swing in 15.0min (need >=14.88C
+size_1h_1z_b20,910,1.0,drift:0:0.3,300,5,80108,1,the relay did not settle in 2 h (store full): Quick result
+size_20min_1z,910,1.0,drift:0:0.3,900,6,10C,1,zone 1: relay guard tripped: relay cycling but only 5.27C swing in 15.0min (need >=14.88C
+size_1h_1z_b20,910,1.0,drift:0:0.3,900,6,108,1,zone 1: relay guard tripped: drifted >25C from setpoint for 600s after settling
+size_20min_1z,1000,0.3,drift:0:0.3,300,6,10C,1,zone 1: relay guard tripped: relay cycling but only 5.62C swing in 15.0min (need >=14.88C
+size_1h_1z_b20,1000,0.3,drift:0:0.3,300,6,108,1,zone 1: relay guard tripped: drifted >25C from setpoint for 600s after settling
+size_20min_1z,1000,0.3,drift:0:0.3,900,6,10C,1,zone 1: relay guard tripped: relay cycling but only 5.27C swing in 15.0min (need >=14.88C
+size_1h_1z_b20,1000,0.3,drift:0:0.3,900,6,108,1,zone 1: relay guard tripped: drifted >25C from setpoint for 600s after settling
+size_20min_1z,1000,1.0,drift:0:0.3,300,6,108,1,zone 1: relay guard tripped: relay cycling but only 5.62C swing in 15.0min (need >=14.59C
+size_1h_1z_b20,1000,1.0,drift:0:0.3,300,6,108,1,zone 1: relay guard tripped: drifted >25C from setpoint for 600s after settling
+size_20min_1z,1000,1.0,drift:0:0.3,900,6,108,1,zone 1: relay guard tripped: relay cycling but only 5.27C swing in 15.0min (need >=14.59C
+size_1h_1z_b20,1000,1.0,drift:0:0.3,900,6,108,1,zone 1: relay guard tripped: drifted >25C from setpoint for 600s after settling
+size_20min_1z,1100,0.3,drift:0:0.3,300,6,10C,1,zone 1: relay guard tripped: relay cycling but only 5.62C swing in 15.0min (need >=8.95C)
+size_1h_1z_b20,1100,0.3,drift:0:0.3,300,5,80108,1,the relay did not settle in 2 h (store full): Quick result
+size_20min_1z,1100,0.3,drift:0:0.3,900,6,10C,1,zone 1: relay guard tripped: relay cycling but only 5.27C swing in 15.0min (need >=8.95C)
+size_1h_1z_b20,1100,0.3,drift:0:0.3,900,6,108,1,zone 1: relay guard tripped: drifted >25C from setpoint for 600s after settling
+size_20min_1z,1100,1.0,drift:0:0.3,300,6,108,1,zone 1: relay guard tripped: relay cycling but only 5.62C swing in 15.0min (need >=9.11C)
+size_1h_1z_b20,1100,1.0,drift:0:0.3,300,6,108,1,zone 1: relay guard tripped: drifted >25C from setpoint for 600s after settling
+size_20min_1z,1100,1.0,drift:0:0.3,900,6,108,1,zone 1: relay guard tripped: relay cycling but only 5.27C swing in 15.0min (need >=9.11C)
+size_1h_1z_b20,1100,1.0,drift:0:0.3,900,6,108,1,zone 1: relay guard tripped: drifted >25C from setpoint for 600s after settling
+size_20min_1z,1200,0.3,drift:0:0.3,300,6,108,1,zone 1: relay guard tripped: relay cycling but only 5.62C swing in 15.0min (need >=6.88C)
+size_1h_1z_b20,1200,0.3,drift:0:0.3,300,5,80108,1,the relay did not settle in 2 h (store full): Quick result
+size_20min_1z,1200,0.3,drift:0:0.3,900,6,108,1,zone 1: relay guard tripped: relay cycling but only 5.27C swing in 15.0min (need >=6.88C)
+size_1h_1z_b20,1200,0.3,drift:0:0.3,900,6,108,1,zone 1: relay guard tripped: drifted >25C from setpoint for 600s after settling
+size_20min_1z,1200,1.0,drift:0:0.3,300,6,108,1,zone 1: relay guard tripped: relay cycling but only 5.62C swing in 15.0min (need >=7.07C)
+size_1h_1z_b20,1200,1.0,drift:0:0.3,300,6,108,1,zone 1: relay guard tripped: drifted >25C from setpoint for 600s after settling
+size_20min_1z,1200,1.0,drift:0:0.3,900,6,108,1,zone 1: relay guard tripped: relay cycling but only 5.27C swing in 15.0min (need >=7.07C)
+size_1h_1z_b20,1200,1.0,drift:0:0.3,900,6,108,1,zone 1: relay guard tripped: drifted >25C from setpoint for 600s after settling

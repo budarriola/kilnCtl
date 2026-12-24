@@ -11257,128 +11257,165 @@ static void test_e3o_handover_case3(void)
     TEST_CHECK(s_stub_relay_state == 0 && !s_stub_at_board_lock, "a user abort in the relay: relays off within one tick, board free");
 }
 
-/* atswrev: drive the relay phase check directly. One half cycle: the relay level is `hi`, `flip` says whether its first tick is a flip; every slot's reading ramps from y0[k] by slope[k] C per tick
- * (the 10-sample mean the check reads is set to the reading itself); inv_from..inv_to (ticks) are invalid ticks of slot 0. */
-static void atswrev_half(az_ws_t *rw, bool hi, bool flip, unsigned ticks, const float *y0, const float *slope, unsigned inv_from, unsigned inv_to)
+/* atswrev2: drive the relay response check directly. One full relay cycle of `period` ticks: its first tick is the flip to high, every slot's reading is
+ * base + slope[k] x i + amp[k] x sin(2 pi i / period + phase[k]) + noise (a fixed pseudo-random sequence, +-noise), the 10-sample mean the check reads is the reading itself;
+ * inv_from..inv_to (ticks) are invalid ticks of slot 0, and inv_all_from.. makes every slot invalid from that tick on. The tick order is the engine's: the check, then rl_s++. */
+static uint32_t s_atswrev_rng = 12345u;
+static float atswrev_rand(void)
 {
-    rw->rl_hi = hi;
-    for (unsigned i = 0; i < ticks; i++) {
+    s_atswrev_rng = s_atswrev_rng * 1664525u + 1013904223u;
+    return ((float)(s_atswrev_rng >> 8) / (float)(1u << 24)) * 2.0f - 1.0f;
+}
+static void atswrev_cycle(az_ws_t *rw, unsigned period, const float *amp, const float *phase, const float *slope, float noise, unsigned inv_from, unsigned inv_to)
+{
+    for (unsigned i = 0; i < period; i++) {
+        rw->rl_hi = i < period / 2u;
         for (uint8_t k = 0; k < rw->nz; k++) {
-            const float y = y0[k] + slope[k] * (float)i;
+            const float y = 900.0f + slope[k] * (float)i + amp[k] * sinf(6.2831853f * (float)i / (float)period + phase[k]) + noise * atswrev_rand();
             rw->last_good_c[k] = y;
             for (int q = 0; q < 10; q++) rw->rl_hist[k][q] = y;
-            rw->rl_inv[k] = (k == 0u && i >= inv_from && i < inv_to) ? 1u : 0u;
+            rw->rl_inv[k] = (i >= inv_from && i < inv_to && (k == 0u || inv_to >= 0x10000u)) ? 1u : 0u;
         }
         rw->rl_hist_n = 10u;
+        az_rl_phase(rw, i == 0u || i == period / 2u);
         rw->rl_s++;
-        az_rl_phase(rw, flip && i == 0u);
     }
     for (uint8_t k = 0; k < rw->nz; k++) rw->rl_inv[k] = 0u;
 }
-static void atswrev_reset(az_ws_t *rw)
+static void atswrev_reset(az_ws_t *rw, float h)
 {
-    memset(rw->rl_pr_miss, 0, sizeof(rw->rl_pr_miss));
-    memset(rw->rl_pr_nv, 0, sizeof(rw->rl_pr_nv));
-    rw->rl_pr_turn = rw->rl_pr_trip = 0u;
-    rw->rl_pr_on = false;
-    rw->rl_pr_half = 0u;
-    rw->rl_pr_s = rw->rl_s;
+    rw->rs_on = false;
+    rw->rs_cyc = 0u;
+    rw->rs_over = rw->rs_trip = 0u;
+    memset(rw->rs_miss, 0, sizeof(rw->rs_miss));
+    memset(rw->rs_n, 0, sizeof(rw->rs_n));
+    memset(rw->rs_tick, 0, sizeof(rw->rs_tick));
+    rw->rs_s = rw->rl_s;
     rw->rl_held_mask = 0u;
-    rw->rl_h = 4.0f; /* a turn is AZ_RL_PHASE_DELTA_F x 4 C */
-    rw->rl_lpred = 20.0f;
+    rw->rl_h = h;
+    rw->t_test_c = 1100.0f; /* armed only above AZ_RL_SWING_TAPER_LO_C */
 }
 
 static void test_atswrev_phase_check(void)
 {
-    TEST_SECTION("atswrev: the relay phase check (the reading must turn after each flip, per direction)");
+    TEST_SECTION("atswrev2: the relay response check (the amplitude of the reading at the relay period, any phase)");
     const float u3[3] = {0.55f, 0.55f, 0.55f};
     TEST_CHECK(o_to_relay(u3), "to the relay");
     o_tick();
     az_ws_t *rw = s_at.az_ws;
-    const float y0[3] = {900.0f, 900.0f, 900.0f};
-    const float rise[3] = {0.05f, 0.05f, 0.05f}, fall[3] = {-0.05f, -0.05f, -0.05f}, flat[3] = {0.0f, 0.0f, 0.0f};
-    const float delta = AZ_RL_PHASE_DELTA_F * 4.0f;
-    TEST_CHECK(delta > 0.5f && 0.05f * 100.0f > delta, "atswrev: the test slopes cross the turn size inside a 100 s half");
-    /* the tested direction's halves follow a pattern (1 = the reading turns, 0 = it moves the wrong way); the opposite direction always turns. The check is armed by the first flip. */
-    {
-        static const struct { const char *name; bool up; unsigned n; unsigned char turn[6]; bool trip; unsigned max_miss; } sc[] = {
-            {"rise expected, never turns", true, 3, {0, 0, 0}, true, 99}, {"fall expected, never turns", false, 3, {0, 0, 0}, true, 99},
-            {"rise expected: miss, turn, miss, turn", true, 5, {0, 1, 0, 1, 0}, false, 1}, {"fall expected: miss, turn, miss, turn", false, 5, {0, 1, 0, 1, 0}, false, 1},
-            {"rise expected, always turns", true, 4, {1, 1, 1, 1}, false, 0}, {"fall expected, always turns", false, 4, {1, 1, 1, 1}, false, 0},
-        };
-        for (unsigned q = 0; q < sizeof(sc) / sizeof(sc[0]); q++) {
-            atswrev_reset(rw);
-            const float *opp = sc[q].up ? fall : rise, *good = sc[q].up ? rise : fall, *bad = sc[q].up ? fall : rise;
-            atswrev_half(rw, !sc[q].up, true, 100u, y0, opp, 0u, 0u); /* arming half */
-            for (unsigned i = 0; i < sc[q].n; i++) {
-                atswrev_half(rw, sc[q].up, true, 100u, y0, sc[q].turn[i] ? good : bad, 0u, 0u);
-                atswrev_half(rw, !sc[q].up, true, 100u, y0, opp, 0u, 0u); /* the flip that closes the tested half */
-            }
+    const float h = 4.0f, thr = fmaxf(AZ_RL_RESP_MIN_F * h, AZ_RL_RESP_MIN_ABS_C);
+    const float none[3] = {0.0f, 0.0f, 0.0f}, ph0[3] = {0.0f, 0.0f, 0.0f};
+    const float weak[3] = {0.4f * thr, 0.4f * thr, 0.4f * thr}, strong[3] = {8.0f * thr, 8.0f * thr, 8.0f * thr};
+    const float ramp[3] = {0.05f, -0.05f, 0.03f}; /* C per tick: the 9.5 drift, 3 C/min and more over the cycle */
+    const unsigned P = 240u;
+    TEST_CHECK(thr > 0.0f, "atswrev2: the threshold is positive");
+    {   /* a stalled reading (a trend and noise): the first cycle arms, AZ_RL_RESP_N no-response cycles end it, one fewer does not */
+        for (unsigned n = AZ_RL_RESP_N - 1u; n <= AZ_RL_RESP_N; n++) {
+            atswrev_reset(rw, h);
+            for (unsigned c = 0; c < AZ_RL_RESP_ARM; c++) atswrev_cycle(rw, P, none, ph0, ramp, 0.3f, 0u, 0u); /* the arming cycles: closed, not judged */
+            for (unsigned c = 0; c < n; c++) atswrev_cycle(rw, P, none, ph0, ramp, 0.3f, 0u, 0u);
+            atswrev_cycle(rw, 2u, none, ph0, none, 0.0f, 0u, 0u); /* the flip that closes the last cycle */
             char m[160];
-            snprintf(m, sizeof(m), "atswrev: %s: trip mask 0x%02X, misses %u (N = %u)", sc[q].name, (unsigned)rw->rl_pr_trip, (unsigned)rw->rl_pr_miss[sc[q].up ? 1 : 0][0], (unsigned)AZ_RL_PHASE_N);
-            TEST_CHECK(sc[q].trip ? (rw->rl_pr_trip == 0x07u && rw->rl_pr_miss[sc[q].up ? 1 : 0][0] >= AZ_RL_PHASE_N) : (rw->rl_pr_trip == 0u && rw->rl_pr_miss[sc[q].up ? 1 : 0][0] <= sc[q].max_miss && rw->rl_pr_miss[sc[q].up ? 0 : 1][0] == 0u), m);
+            snprintf(m, sizeof(m), "atswrev2: %u no-response cycles after the arming cycles (ramp + 0.3 C noise): trip mask 0x%02X, misses %u (N = %u)", n, (unsigned)rw->rs_trip, (unsigned)rw->rs_miss[0], (unsigned)AZ_RL_RESP_N);
+            TEST_CHECK(n == AZ_RL_RESP_N ? rw->rs_trip == 0x07u : (rw->rs_trip == 0u && rw->rs_miss[0] == n), m);
         }
     }
-    /* a zone at the 0.1 C rl_h floor: the turn is 0.05 C, a healthy 0.3 C per half swing turns every half and ends nothing */
-    {
-        atswrev_reset(rw);
-        rw->rl_h = 0.1f;
-        const float srise[3] = {0.003f, 0.003f, 0.003f}, sfall[3] = {-0.003f, -0.003f, -0.003f};
-        atswrev_half(rw, true, true, 100u, y0, srise, 0u, 0u);
-        for (int r = 0; r < 6; r++) {
-            atswrev_half(rw, false, true, 100u, y0, sfall, 0u, 0u);
-            atswrev_half(rw, true, true, 100u, y0, srise, 0u, 0u);
-        }
-        TEST_CHECK(rw->rl_pr_trip == 0u && rw->rl_pr_miss[0][0] == 0u && rw->rl_pr_miss[1][0] == 0u, "atswrev: a zone at the 0.1 C rl_h floor with a 0.3 C swing per half turns every half: nothing ends");
-    }
-    /* the other direction's turns do not hide a missed direction (a reading that slides one way turns in half of the halves) */
-    {
-        atswrev_reset(rw);
-        atswrev_half(rw, true, true, 100u, y0, fall, 0u, 0u);
-        for (int r = 0; r < 4; r++) {
-            atswrev_half(rw, false, true, 100u, y0, fall, 0u, 0u); /* expects a fall: it falls (turn) */
-            atswrev_half(rw, true, true, 100u, y0, fall, 0u, 0u);  /* expects a rise: it keeps falling (miss) */
-        }
-        TEST_CHECK(rw->rl_pr_trip == 0x07u, "atswrev: a reading that keeps falling across flips is ended although its fall half always turns");
-    }
-    /* invalid samples are skipped, never a miss: a whole invalid half is not judged, and 20 invalid ticks inside a half that turns change nothing */
-    {
-        atswrev_reset(rw);
-        atswrev_half(rw, true, true, 100u, y0, rise, 0u, 0u);
-        for (int r = 0; r < 4; r++) {
-            atswrev_half(rw, false, true, 100u, y0, fall, 0u, 0u);
-            atswrev_half(rw, true, true, 100u, y0, flat, 0u, 100u); /* slot 0 invalid for the whole half, flat reading */
-        }
-        TEST_CHECK((rw->rl_pr_trip & 0x01u) == 0u && rw->rl_pr_miss[1][0] == 0u, "atswrev: a half with no valid tick is not judged (invalid samples are never counted as a miss)");
-        TEST_CHECK((rw->rl_pr_trip & 0x06u) == 0x06u, "atswrev: the other zones of that run, which are valid and flat, are ended");
-        atswrev_reset(rw);
-        atswrev_half(rw, true, true, 100u, y0, rise, 0u, 0u);
-        for (int r = 0; r < 4; r++) {
-            atswrev_half(rw, false, true, 100u, y0, fall, 10u, 30u);
-            atswrev_half(rw, true, true, 100u, y0, rise, 10u, 30u); /* 20 invalid ticks inside a turning half */
-        }
-        TEST_CHECK(rw->rl_pr_trip == 0u && rw->rl_pr_miss[1][0] == 0u && rw->rl_pr_miss[0][0] == 0u, "atswrev: a 20 s thermocouple drop inside a turning half is not a miss and ends nothing");
-    }
-    /* the time bound: with no flip a half is judged at 2 x its predecessor + the dead time, between the floor and the cap; before any half is known, at the cap */
-    {
-        const struct { uint16_t half; float lpred; uint32_t want; } tb[4] = {{0u, 20.0f, AZ_RL_PHASE_CAP_S}, {100u, 20.0f, AZ_RL_PHASE_FLOOR_S}, {500u, 20.0f, 1020u}, {1500u, 20.0f, AZ_RL_PHASE_CAP_S}};
+    {   /* a response resets the count; a lagging small sinusoid at any phase is a response, including with a trend under it */
+        const float phases[4] = {0.0f, 1.5707963f, 3.1415927f, 4.7123890f};
         for (int q = 0; q < 4; q++) {
-            atswrev_reset(rw);
-            atswrev_half(rw, true, true, 100u, y0, flat, 0u, 0u); /* arms the check, the half then runs on flat */
-            rw->rl_pr_half = tb[q].half;
-            rw->rl_lpred = tb[q].lpred;
-            const uint32_t s0 = rw->rl_pr_s;
-            uint32_t judged_at = 0u;
-            for (uint32_t i = 0; i < AZ_RL_PHASE_CAP_S + 400u && judged_at == 0u; i++) {
-                for (uint8_t k = 0; k < rw->nz; k++) { rw->last_good_c[k] = 900.0f; for (int z = 0; z < 10; z++) rw->rl_hist[k][z] = 900.0f; }
-                rw->rl_s++;
-                az_rl_phase(rw, false);
-                if (rw->rl_pr_miss[1][0] != 0u) judged_at = rw->rl_s - s0;
-            }
+            const float ph[3] = {phases[q], phases[q], phases[q]};
+            atswrev_reset(rw, h);
+            for (unsigned c = 0; c < AZ_RL_RESP_ARM; c++) atswrev_cycle(rw, P, none, ph0, ramp, 0.3f, 0u, 0u); /* the arming cycles: closed, not judged */
+            for (unsigned c = 0; c < AZ_RL_RESP_N + 2u; c++) atswrev_cycle(rw, P, strong, ph, ramp, 0.3f, 0u, 0u);
+            atswrev_cycle(rw, 2u, none, ph0, none, 0.0f, 0u, 0u);
             char m[160];
-            snprintf(m, sizeof(m), "atswrev: bound for a last half of %u s, dead time 20 s: expected %u s (floor %u, cap %u), judged at %u s", (unsigned)tb[q].half, (unsigned)tb[q].want, (unsigned)AZ_RL_PHASE_FLOOR_S, (unsigned)AZ_RL_PHASE_CAP_S, (unsigned)judged_at);
-            TEST_CHECK(judged_at == tb[q].want, m);
+            snprintf(m, sizeof(m), "atswrev2: a sinusoid of 8 x the threshold (at worst 0.39 x of it survives the line removal) at phase %d degrees on a ramp is a response: trip mask 0x%02X, misses %u", q * 90, (unsigned)rw->rs_trip, (unsigned)rw->rs_miss[0]);
+            TEST_CHECK(rw->rs_trip == 0u && rw->rs_miss[0] == 0u, m);
         }
+        atswrev_reset(rw, h);
+        for (unsigned c = 0; c < AZ_RL_RESP_ARM; c++) atswrev_cycle(rw, P, none, ph0, ramp, 0.3f, 0u, 0u); /* the arming cycles: closed, not judged */
+        for (unsigned c = 0; c < AZ_RL_RESP_N - 1u; c++) atswrev_cycle(rw, P, none, ph0, ramp, 0.3f, 0u, 0u);
+        atswrev_cycle(rw, P, strong, ph0, ramp, 0.3f, 0u, 0u); /* a response in between */
+        for (unsigned c = 0; c < AZ_RL_RESP_N - 1u; c++) atswrev_cycle(rw, P, none, ph0, ramp, 0.3f, 0u, 0u);
+        atswrev_cycle(rw, 2u, none, ph0, none, 0.0f, 0u, 0u);
+        TEST_CHECK(rw->rs_trip == 0u && rw->rs_miss[0] == AZ_RL_RESP_N - 1u, "atswrev2: a response cycle between two runs of N-1 no-response cycles resets the count: nothing ends");
+        atswrev_reset(rw, h);
+        for (unsigned c = 0; c < AZ_RL_RESP_ARM; c++) atswrev_cycle(rw, P, weak, ph0, ramp, 0.0f, 0u, 0u); /* the arming cycles: closed, not judged */
+        for (unsigned c = 0; c < AZ_RL_RESP_N; c++) atswrev_cycle(rw, P, weak, ph0, ramp, 0.0f, 0u, 0u);
+        atswrev_cycle(rw, 2u, none, ph0, none, 0.0f, 0u, 0u);
+        TEST_CHECK(rw->rs_trip == 0x07u, "atswrev2: a swing of 0.4 x the threshold (clean, on a ramp) is no response");
+    }
+    {   /* the floor at the smallest rl_h: a 0.3 C swing at h = 0.1 C is a response */
+        const float a3[3] = {0.15f, 0.15f, 0.15f};
+        atswrev_reset(rw, 0.1f);
+        for (unsigned c = 0; c < AZ_RL_RESP_ARM; c++) atswrev_cycle(rw, P, none, ph0, none, 0.02f, 0u, 0u); /* the arming cycles: closed, not judged */
+        for (unsigned c = 0; c < AZ_RL_RESP_N + 2u; c++) atswrev_cycle(rw, P, a3, ph0, none, 0.02f, 0u, 0u);
+        atswrev_cycle(rw, 2u, none, ph0, none, 0.0f, 0u, 0u);
+        TEST_CHECK(rw->rs_trip == 0u && rw->rs_miss[0] == 0u, "atswrev2: a zone at the 0.1 C rl_h floor with a 0.3 C swing is a response: nothing ends");
+        const float tiny[3] = {0.4f * AZ_RL_RESP_MIN_ABS_C, 0.4f * AZ_RL_RESP_MIN_ABS_C, 0.4f * AZ_RL_RESP_MIN_ABS_C};
+        atswrev_reset(rw, 0.1f);
+        for (unsigned c = 0; c < AZ_RL_RESP_ARM; c++) atswrev_cycle(rw, P, none, ph0, none, 0.0f, 0u, 0u); /* the arming cycles: closed, not judged */
+        for (unsigned c = 0; c < AZ_RL_RESP_N; c++) atswrev_cycle(rw, P, tiny, ph0, none, 0.0f, 0u, 0u);
+        atswrev_cycle(rw, 2u, none, ph0, none, 0.0f, 0u, 0u);
+        TEST_CHECK(rw->rs_trip == 0x07u, "atswrev2: at the 0.1 C rl_h floor the absolute floor (0.4 x AZ_RL_RESP_MIN_ABS_C swing) is still no response");
+    }
+    {   /* a 20 s thermocouple drop inside a responding cycle ends nothing and costs nothing */
+        atswrev_reset(rw, h);
+        for (unsigned c = 0; c < AZ_RL_RESP_ARM; c++) atswrev_cycle(rw, P, strong, ph0, ramp, 0.3f, 0u, 0u); /* the arming cycles: closed, not judged */
+        for (unsigned c = 0; c < AZ_RL_RESP_N + 2u; c++) atswrev_cycle(rw, P, strong, ph0, ramp, 0.3f, 100u, 120u);
+        atswrev_cycle(rw, 2u, none, ph0, none, 0.0f, 0u, 0u);
+        TEST_CHECK(rw->rs_trip == 0u && rw->rs_miss[0] == 0u, "atswrev2: a 20 s thermocouple drop in every cycle ends nothing");
+        /* and in a stalled zone it does not stop the count: the cycles are still judgeable */
+        atswrev_reset(rw, h);
+        for (unsigned c = 0; c < AZ_RL_RESP_ARM; c++) atswrev_cycle(rw, P, none, ph0, ramp, 0.3f, 0u, 0u); /* the arming cycles: closed, not judged */
+        for (unsigned c = 0; c < AZ_RL_RESP_N; c++) atswrev_cycle(rw, P, none, ph0, ramp, 0.3f, 100u, 120u);
+        atswrev_cycle(rw, 2u, none, ph0, none, 0.0f, 0u, 0u);
+        TEST_CHECK((rw->rs_trip & 0x01u) != 0u, "atswrev2: a stalled zone with a 20 s drop per cycle is still ended (the drop leaves the cycle judgeable)");
+    }
+    {   /* a cycle made unjudgeable (60 percent invalid, or a zone invalid for the whole cycle) neither counts nor resets */
+        atswrev_reset(rw, h);
+        for (unsigned c = 0; c < AZ_RL_RESP_ARM; c++) atswrev_cycle(rw, P, none, ph0, ramp, 0.3f, 0u, 0u); /* the arming cycles: closed, not judged */
+        for (unsigned c = 0; c < AZ_RL_RESP_N - 1u; c++) atswrev_cycle(rw, P, none, ph0, ramp, 0.3f, 0u, 0u);
+        atswrev_cycle(rw, P, strong, ph0, ramp, 0.3f, 0u, 150u); /* a responding cycle with 150 of 240 s invalid on slot 0: not judged: the count stays */
+        atswrev_cycle(rw, 2u, none, ph0, none, 0.0f, 0u, 0u);
+        TEST_CHECK(rw->rs_trip == 0u && rw->rs_miss[0] == AZ_RL_RESP_N - 1u && rw->rs_miss[1] == 0u, "atswrev2: an unjudgeable cycle does not reset the count (slot 0); the judged slots 1 and 2, which respond, reset");
+        atswrev_cycle(rw, P, none, ph0, ramp, 0.3f, 0u, 0u);
+        atswrev_cycle(rw, 2u, none, ph0, none, 0.0f, 0u, 0u);
+        TEST_CHECK(rw->rs_trip == 0x01u, "atswrev2: and the next judged no-response cycle after it ends slot 0 (the unjudged one did not count either)");
+        atswrev_reset(rw, h);
+        for (unsigned c = 0; c < AZ_RL_RESP_ARM; c++) atswrev_cycle(rw, P, none, ph0, ramp, 0.3f, 0u, 0u); /* the arming cycles: closed, not judged */
+        for (unsigned c = 0; c < AZ_RL_RESP_N + 3u; c++) atswrev_cycle(rw, P, none, ph0, ramp, 0.3f, 0u, 150u); /* slot 0: 62 percent of every cycle invalid */
+        atswrev_cycle(rw, 2u, none, ph0, none, 0.0f, 0u, 0u);
+        TEST_CHECK((rw->rs_trip & 0x01u) == 0u && rw->rs_miss[0] == 0u && (rw->rs_trip & 0x06u) == 0x06u, "atswrev2: a zone invalid for most of every cycle is never ended; the valid zones are");
+    }
+    {   /* a cycle longer than the buffer holds (400 points x 5 s) is not judged */
+        atswrev_reset(rw, h);
+        atswrev_cycle(rw, 2400u, none, ph0, ramp, 0.3f, 0u, 0u);
+        for (unsigned c = 0; c < AZ_RL_RESP_N + 2u; c++) atswrev_cycle(rw, 2400u, none, ph0, ramp, 0.3f, 0u, 0u);
+        atswrev_cycle(rw, 2u, none, ph0, none, 0.0f, 0u, 0u);
+        TEST_CHECK(rw->rs_trip == 0u && rw->rs_miss[0] == 0u, "atswrev2: a cycle that overflows the record (2400 s) is not judged: nothing counts, nothing ends");
+    }
+    {   /* at and under AZ_RL_SWING_TAPER_LO_C (the swing bar of 2 h is not tapered) the check is not armed: a stalled reading is left to the swing guard */
+        atswrev_reset(rw, h);
+        rw->t_test_c = AZ_RL_SWING_TAPER_LO_C;
+        for (unsigned c = 0; c < AZ_RL_RESP_ARM + AZ_RL_RESP_N + 3u; c++) atswrev_cycle(rw, P, none, ph0, ramp, 0.3f, 0u, 0u);
+        atswrev_cycle(rw, 2u, none, ph0, none, 0.0f, 0u, 0u);
+        TEST_CHECK(!rw->rs_on && rw->rs_trip == 0u, "atswrev2: at the taper start (1000 C) the response check is not armed: nothing is recorded, nothing ends");
+        rw->t_test_c = NAN;
+        for (unsigned c = 0; c < AZ_RL_RESP_ARM + AZ_RL_RESP_N + 3u; c++) atswrev_cycle(rw, P, none, ph0, ramp, 0.3f, 0u, 0u);
+        TEST_CHECK(!rw->rs_on && rw->rs_trip == 0u, "atswrev2: a test temperature that is not a number never arms it");
+    }
+    {   /* the guard pass: the trip fires only outside the verification window, with a short text; a trip left over from the window never fires */
+        atswrev_reset(rw, h);
+        rw->rs_trip = 0x01u;
+        rw->rl_vf = true;
+        const bool in_vf = az_rl_guard_zone(rw, 0u, true);
+        TEST_CHECK(!in_vf && rw->rs_trip == 0u && rw->rs_miss[0] == 0u, "atswrev2: a response trip set on the tick the verification window opens does not fire and starts over");
+        rw->rl_vf = false;
+        rw->rs_trip = 0x01u;
+        const bool out_vf = az_rl_guard_zone(rw, 0u, true);
+        const thermal_guard_state_t *gs = &s_at.zr[rw->zi[0]].guard_state;
+        TEST_CHECK(out_vf && gs->reason == THERMAL_GUARD_TRIP_RELAY_STALLED && strlen(gs->detail) <= 60u, "atswrev2: outside the window the trip ends the zone as RELAY_STALLED with a detail of 60 characters or less");
     }
     o_cleanup();
 }

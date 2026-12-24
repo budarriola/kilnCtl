@@ -424,6 +424,10 @@ static AZ_NOINLINE void az_rl_init_drive(az_ws_t *w)
     w->rl_vf = false;
     w->rl_hist_n = w->rl_hist_i = 0u;
     w->rl_s = 0u;
+    w->rs_on = false;
+    w->rs_cyc = 0u;
+    w->rs_trip = 0u;
+    memset(w->rs_miss, 0, sizeof(w->rs_miss));
     w->rl_n = 0u;
     w->rl_acc_n = 0u;
     w->rl_hi_n = 0u;
@@ -703,6 +707,7 @@ static AZ_NOINLINE void az_rl_verify_begin(az_ws_t *w, uint8_t k)
     float settle = (float)AZ_RL_SETTLE_S;
     for (uint8_t q = 0; q < w->nz; q++) settle = fmaxf(settle, az_rl_settle_s(w, q)); /* the configured guard-3 settle, floor 120 s, clamped to 300 s */
     w->rl_vf = true;
+    w->rs_over = 0xFFu; /* the window breaks the record: the cycle in progress is not judged */
     w->rl_vf_k = k;
     w->rl_vf_s = 0u;
     w->rl_vf_len = (uint16_t)(settle + (float)AZ_RL_VF_WATCH_S);
@@ -809,56 +814,99 @@ static AZ_NOINLINE float az_rl_swing_bar(const az_ws_t *w)
     return (2.0f - f) * w->rl_h;
 }
 
-/* atswrev: judge the half cycle that just ended (or ran out its bound): per zone, a miss without the expected turn, reset by a turn; a half with too few valid ticks is not judged.
- * prev_rise: the half expected a rise (it followed a flip to the high level). Sets rl_pr_trip bits. */
-static AZ_NOINLINE void az_rl_phase_judge(az_ws_t *w, bool prev_rise)
+/* atswrev2: the amplitude of the fundamental at the cycle period (period_s) in zone k's recorded points: a least-squares fit of a constant, a straight line and a sine and cosine of the
+ * period together (the line and the fundamental are fitted jointly: removing the line first would take up to 61 percent of a fundamental that starts in phase with the cycle), A = the
+ * length of the (sine, cosine) pair. Works in place on the workspace buffers (4 x 5 floats of locals). Returns -1 when the cycle is not judgeable: overflow, fewer than AZ_RL_RESP_MIN_PTS
+ * points, points covering less than AZ_RL_RESP_COVER_F of the cycle, or a singular fit. */
+static AZ_NOINLINE float az_rl_resp_amp(const az_ws_t *w, uint8_t k, float period_s)
 {
-    uint8_t *miss_row = w->rl_pr_miss[prev_rise ? 1 : 0];
+    const uint16_t n = w->rs_n[k];
+    if ((w->rs_over & (1u << k)) != 0u || n < AZ_RL_RESP_MIN_PTS || !(period_s > 0.0f)) return -1.0f;
+    if ((float)n * (float)AZ_RL_RESP_STEP < AZ_RL_RESP_COVER_F * period_s) return -1.0f;
+    const float *r = w->rs_r[k];
+    const uint16_t *t = w->rs_t[k];
+    float mr = 0.0f;
+    for (uint16_t i = 0; i < n; i++) {
+        if (!isfinite(r[i])) return -1.0f;
+        mr += r[i];
+    }
+    mr /= (float)n;
+    const float om = 6.2831853f / period_s, inv_p = 1.0f / period_s;
+    float m[4][5];
+    memset(m, 0, sizeof(m));
+    for (uint16_t i = 0; i < n; i++) {
+        const float ph = om * (float)t[i];
+        const float f[4] = {1.0f, (float)t[i] * inv_p - 0.5f, sinf(ph), cosf(ph)};
+        const float y = r[i] - mr;
+        for (int p = 0; p < 4; p++) {
+            for (int q = p; q < 4; q++) m[p][q] += f[p] * f[q];
+            m[p][4] += f[p] * y;
+        }
+    }
+    for (int p = 0; p < 4; p++)
+        for (int q = 0; q < p; q++) m[p][q] = m[q][p];
+    for (int c = 0; c < 4; c++) { /* Gauss-Jordan with partial pivoting */
+        int piv = c;
+        for (int q = c + 1; q < 4; q++)
+            if (fabsf(m[q][c]) > fabsf(m[piv][c])) piv = q;
+        if (!(fabsf(m[piv][c]) > 1.0e-6f)) return -1.0f;
+        if (piv != c)
+            for (int q = 0; q < 5; q++) { const float tmp = m[c][q]; m[c][q] = m[piv][q]; m[piv][q] = tmp; }
+        const float d = 1.0f / m[c][c];
+        for (int q = c; q < 5; q++) m[c][q] *= d;
+        for (int p = 0; p < 4; p++) {
+            if (p == c) continue;
+            const float g = m[p][c];
+            for (int q = c; q < 5; q++) m[p][q] -= g * m[c][q];
+        }
+    }
+    return sqrtf(m[2][4] * m[2][4] + m[3][4] * m[3][4]);
+}
+
+/* atswrev2: a full relay cycle closed (flip to high): judge each zone, then start the next cycle's record. */
+static AZ_NOINLINE void az_rl_resp_close(az_ws_t *w)
+{
+    const float period = (float)(w->rl_s - w->rs_s);
+    if (w->rs_cyc < 0xFFu) w->rs_cyc++;
     for (uint8_t k = 0; k < w->nz; k++) {
-        const uint8_t bit = (uint8_t)(1u << k);
-        if (w->rl_pr_nv[k] < AZ_RL_PHASE_MIN_VALID) continue;
-        if ((w->rl_pr_turn & bit) != 0u) {
-            miss_row[k] = 0u;
-        } else if (miss_row[k] < 0xFFu && ++miss_row[k] >= AZ_RL_PHASE_N) {
-            w->rl_pr_trip = (uint8_t)(w->rl_pr_trip | bit);
+        const float a = az_rl_resp_amp(w, k, period);
+        if (w->rs_cyc <= AZ_RL_RESP_ARM || a < 0.0f) continue;
+        if (a >= fmaxf(AZ_RL_RESP_MIN_F * w->rl_h, AZ_RL_RESP_MIN_ABS_C)) {
+            w->rs_miss[k] = 0u;
+        } else if (w->rs_miss[k] < 0xFFu && ++w->rs_miss[k] >= AZ_RL_RESP_N) {
+            w->rs_trip = (uint8_t)(w->rs_trip | (1u << k));
         }
     }
 }
 
-/* atswrev: one relay tick of the phase check (after the readings, the branch and before the guards). flipped: the branch changed this tick. Only the readings and the relay level are used. */
+/* atswrev2: one relay tick of the response check (after the readings, the branch and before the guards). flipped: the branch changed this tick. Only the readings and the relay level are used. */
 static AZ_NOINLINE void az_rl_phase(az_ws_t *w, bool flipped)
 {
-    const uint32_t el = w->rl_s - w->rl_pr_s;
-    bool restart = flipped;
-    if (flipped && w->rl_pr_on) {
-        az_rl_phase_judge(w, !w->rl_hi); /* the half that ended expected a rise when the level now is low */
-        w->rl_pr_half = (uint16_t)(el > 0xFFFFu ? 0xFFFFu : el);
-    } else if (!flipped && w->rl_pr_on) {
-        float b = w->rl_pr_half != 0u ? 2.0f * (float)w->rl_pr_half + fmaxf(w->rl_lpred, 0.0f) : (float)AZ_RL_PHASE_CAP_S;
-        b = fminf(fmaxf(b, (float)AZ_RL_PHASE_FLOOR_S), (float)AZ_RL_PHASE_CAP_S);
-        if ((float)el >= b) { /* no flip inside the bound: judge the half so far, start a fresh one in the same direction */
-            az_rl_phase_judge(w, w->rl_hi);
-            restart = true;
+    if (!(w->t_test_c > AZ_RL_SWING_TAPER_LO_C)) return; /* only where the swing bar is tapered (ATHIGH_STUDY.md 9.5): below it the bar of 2 h ends a stalled zone and nothing here can end a healthy one; a test temperature that is not a number never arms */
+    if (flipped && w->rl_hi) {
+        if (w->rs_on) az_rl_resp_close(w);
+        w->rs_on = true;
+        w->rs_s = w->rl_s;
+        w->rs_over = 0u;
+        for (uint8_t k = 0; k < w->nz; k++) {
+            w->rs_n[k] = 0u;
+            w->rs_tick[k] = 0u;
         }
+        return;
     }
-    if (flipped) w->rl_pr_on = true;
-    const bool rise = w->rl_hi;
-    const float delta = AZ_RL_PHASE_DELTA_F * w->rl_h;
+    if (!w->rs_on) return;
     for (uint8_t k = 0; k < w->nz; k++) {
-        const bool good = w->rl_inv[k] == 0u && (w->rl_held_mask & (1u << k)) == 0u && isfinite(w->last_good_c[k]); /* an invalid or held tick is skipped: it never counts as a miss */
-        const float m = az_rl_hist_mean(w, k);
-        if (restart) {
-            w->rl_pr_ext[k] = m;
-            w->rl_pr_nv[k] = 0u;
-        } else if (good && isfinite(m)) {
-            if (rise ? m < w->rl_pr_ext[k] : m > w->rl_pr_ext[k]) w->rl_pr_ext[k] = m;
-            else if (rise ? m >= w->rl_pr_ext[k] + delta : m <= w->rl_pr_ext[k] - delta) w->rl_pr_turn = (uint8_t)(w->rl_pr_turn | (1u << k));
+        const bool good = w->rl_inv[k] == 0u && (w->rl_held_mask & (1u << k)) == 0u && isfinite(w->last_good_c[k]); /* an invalid or held tick adds no point and never counts */
+        if (!good || ++w->rs_tick[k] < AZ_RL_RESP_STEP) continue;
+        w->rs_tick[k] = 0u;
+        if (w->rs_n[k] >= AZ_RL_RESP_PTS) {
+            w->rs_over = (uint8_t)(w->rs_over | (1u << k));
+            continue;
         }
-        if (good && w->rl_pr_nv[k] < 0xFFu) w->rl_pr_nv[k]++;
-    }
-    if (restart) {
-        w->rl_pr_turn = 0u;
-        w->rl_pr_s = w->rl_s;
+        const uint32_t dt = w->rl_s - w->rs_s;
+        w->rs_r[k][w->rs_n[k]] = az_rl_hist_mean(w, k);
+        w->rs_t[k][w->rs_n[k]] = (uint16_t)(dt > 0xFFFFu ? 0xFFFFu : dt);
+        w->rs_n[k]++;
     }
 }
 
@@ -903,12 +951,15 @@ static AZ_NOINLINE bool az_rl_guard_zone(az_ws_t *w, uint8_t k, bool hi)
     }
     if (w->rl_vf) { gcl.runaway_margin_c = 1.0e9f; gcl.runaway_rate_c_per_min = 1.0e9f; } /* the verification window is the weld judge (it ends at the kiln limit at the latest): guard 3 would trip a healthy zone still coasting on its dead time */
     bool g3_trip = thermal_guard_tick(&zr->guard_state, &gcl, g);
-    if (!g3_trip && (w->rl_pr_trip & (1u << k)) != 0u) { /* atswrev: the zone's reading did not turn after its last AZ_RL_PHASE_N flips of one direction: ended as the swing guard ends it */
+    if (w->rl_vf) { /* the verification window judges: a response trip set on the tick it opened (or before) never fires, its count starts over */
+        w->rs_trip = 0u;
+        w->rs_miss[k] = 0u;
+    } else if (!g3_trip && (w->rs_trip & (1u << k)) != 0u) { /* atswrev2: the zone's reading showed no response to the relay in its last AZ_RL_RESP_N cycles: ended as the swing guard ends it */
         thermal_guard_state_t *gs = &zr->guard_state;
         gs->is_tripped = true;
         gs->reason = THERMAL_GUARD_TRIP_RELAY_STALLED;
         gs->cool_exempt_now = false;
-        snprintf(gs->detail, sizeof(gs->detail), "relay cycling but the reading did not turn after %u relay flips -- not following the zone", (unsigned)AZ_RL_PHASE_N);
+        snprintf(gs->detail, sizeof(gs->detail), "no response to heater switching in %u relay cycles", (unsigned)AZ_RL_RESP_N);
         g3_trip = true;
     }
     /* the margin actually in force on this tick (host tests read it): the CT extra is added while the margin is widened (a disabled margin stays disabled) */

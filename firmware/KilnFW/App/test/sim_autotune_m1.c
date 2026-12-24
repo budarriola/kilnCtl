@@ -203,7 +203,7 @@ static void m1_setup(const char *preset, sim_kiln_cfg_t *plant)
     for (int z = 0; z < plant->zone_count; z++) plant->zone[z].plant.heater_power_w /= (float)m1_ct_of_t(M1_T_TEST_C);
     if (plant->zone_count == 3) plant->zone[2].plant.heater_power_w *= s_pwr_top;
     if (plant->zone_count >= 2) plant->zone[1].plant.heater_power_w *= s_pwr_z1;
-    plant->sensor_noise_c = 0.0f;
+    plant->sensor_noise_c = getenv("KILN_M1_NOISE") ? (float)atof(getenv("KILN_M1_NOISE")) : 0.0f; /* atswrev2 study (default off): reading noise (1 sigma, C) of the plant */
     s_nz = (uint8_t)plant->zone_count;
     static MAX31856BusClass bus;
     static SafetyLinkClass safety;
@@ -1453,8 +1453,9 @@ static void case_e3o_relay(void)
     s_az_relay_test_on = false;
 }
 
-/* atswrev: a zone whose reading stops following the zone and drifts (0.5 C/min down, 0.3 C noise, from 300 s into the relay) is ended by the relay phase check, not accepted as a result (ATHIGH_STUDY.md 9.5; the swing guard alone
- * ended it only in a window of 1 h; with the taper at a high test temperature, not at all). The healthy run of the same plant is DONE. */
+/* atswrev2: a zone whose reading stops following the zone and drifts (0.3 C/min down, 0.3 C noise, from 300 s into the relay) is ended by the relay response check, not accepted as a result (ATHIGH_STUDY.md
+ * 9.5 and 11; the swing guard alone ended it only in a window of 1 h; with the taper at a high test temperature, not at all). The same plant without the fault is run first and is DONE with its relay measured
+ * (the control the drift row is read against). */
 static void atswrev_setenv(const char *k, const char *v)
 {
 #ifdef _WIN32
@@ -1465,23 +1466,48 @@ static void atswrev_setenv(const char *k, const char *v)
 }
 static void case_atswrev_drift(void)
 {
-    TEST_SECTION("atswrev: a drifting stalled reading in the relay ends the run (relay phase check)");
-    m1_out_t o;
+    TEST_SECTION("atswrev2: a drifting stalled reading in the relay ends the run (relay response check)");
+    m1_out_t o, h;
     s_m1_relay = true;
     s_m1_window_ms = 0.0f;
-    atswrev_setenv("KILN_G1AT_RLFAULT", "drift:0:0.5");
+    atswrev_setenv("KILN_G1AT_RLFAULT", "");
+    m1_run("big_uncoupled", NULL, 16 * 3600 + 600, &h);
+    char m[220];
+    snprintf(m, sizeof(m), "atswrev2: the same plant without the fault is DONE with its relay measured (state %d, flags 0x%X, reason \"%.70s\")", (int)h.state, (unsigned)h.flags, h.reason);
+    TEST_CHECK(h.relay_seen && h.state == AUTOTUNE_ENGINE_DONE && (h.flags & AUTOTUNE_AZ_FLAG_RELAY_DONE) != 0u, m);
+    atswrev_setenv("KILN_G1AT_RLFAULT", "drift:0:0.3");
     atswrev_setenv("KILN_G1AT_RLAT", "300");
     m1_run("big_uncoupled", NULL, 16 * 3600 + 600, &o);
     atswrev_setenv("KILN_G1AT_RLFAULT", "");
     atswrev_setenv("KILN_G1AT_RLAT", "");
-    char m[200];
-    snprintf(m, sizeof(m), "atswrev: drift 0.5 C/min from 300 s in the relay: the run is ended by the relay guard, not DONE (state %d, flags 0x%X, reason \"%.70s\")", (int)o.state, (unsigned)o.flags, o.reason);
-    TEST_CHECK(o.relay_seen && o.state != AUTOTUNE_ENGINE_DONE && strstr(o.reason, "did not turn") != NULL, m);
+    snprintf(m, sizeof(m), "atswrev2: drift 0.3 C/min from 300 s in the relay: the run is ended by the relay guard, not DONE (state %d, flags 0x%X, reason \"%.70s\")", (int)o.state, (unsigned)o.flags, o.reason);
+    TEST_CHECK(o.relay_seen && o.state != AUTOTUNE_ENGINE_DONE && strstr(o.reason, "no response to heater switching") != NULL, m);
     s_m1_window_ms = 0.0f;
+}
+
+/* atswrev2 one-zone study (default off): KILN_M1_ONLY=atswrev1z runs the all-zones autotune on the one-zone presets size_20min_1z and size_1h_1z_b20 at KILN_M1_TTEST (default 910 C) with reading noise
+ * KILN_M1_NOISE, optionally with KILN_G1AT_RLFAULT, and prints one ATSW1Z line (state, flags, relay ticks, reason). A one-zone kiln is a common owner configuration: the response check must never end a healthy one. */
+static void case_atswrev_onezone(void)
+{
+    static const char *const pre[2] = {"size_20min_1z", "size_1h_1z_b20"};
+    const float old_t = s_m1_t_test_c;
+    s_m1_t_test_c = getenv("KILN_M1_TTEST") ? (float)atof(getenv("KILN_M1_TTEST")) : 910.0f;
+    s_m1_relay = true;
+    s_m1_window_ms = 0.0f;
+    for (int q = 0; q < 2; q++) {
+        m1_out_t o;
+        m1_run(pre[q], NULL, 16 * 3600 + 600, &o);
+        printf("ATSW1Z preset %s T %.0f state %d flags 0x%X relay_seen %d reason \"%.90s\"\n", pre[q], (double)s_m1_t_test_c, (int)o.state, (unsigned)o.flags, o.relay_seen ? 1 : 0, o.reason);
+    }
+    s_m1_t_test_c = old_t;
 }
 
 int main(void)
 {
+    if (getenv("KILN_M1_ONLY") && strstr(getenv("KILN_M1_ONLY"), "atswrev1z")) {
+        case_atswrev_onezone();
+        return 0;
+    }
     if (getenv("KILN_M1_ONLY") && strstr(getenv("KILN_M1_ONLY"), "atfit")) { /* AT-FIT iteration: only the slow-loop sweep */
         case_atfit_slow_loops();
         printf("\n%d/%d checks passed\n", g_test_count - g_test_failures, g_test_count);
