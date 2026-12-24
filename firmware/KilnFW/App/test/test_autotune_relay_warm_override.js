@@ -23,7 +23,7 @@ async function page(unit) {
   const { els, sandbox } = runPageScript(html, {
     selectors: anySel,
     extra: {
-      setInterval: () => 0, kcEscapeHtml: esc, escapeHtml: esc, kcUnit: require('./_kcunit_loader.js').loadKcUnit(unit),
+      setInterval: () => 0, kcEscapeHtml: esc, escapeHtml: esc, kcUnit: require('./_kcunit_loader.js').loadKcUnit(unit), kcDur: require('./_kcdur_loader.js').loadKcDur({}).kcDur,
       kcConfirm: () => Promise.resolve(true), kcIsAuthCancelled: () => false,
       fetch: (url, opts) => { if (opts && opts.method === 'POST') posts.push({ url, body: opts.body }); return Promise.resolve(jsonResp({})); },
     },

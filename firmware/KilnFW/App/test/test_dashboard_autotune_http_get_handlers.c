@@ -461,7 +461,46 @@ static void test_az_status(void)
         TEST_CHECK(s_reply[0] == '{' && s_reply[s_reply_len - 1] == '}' && strstr(s_reply, "\"az_result\":[") != NULL, "still one closed JSON object with the result block");
         TEST_CHECK(strstr(s_reply, "{\"zone\":2,") != NULL && strstr(s_reply, "\"ff_l_s\":-99999.9}]") != NULL, "all three zones are complete: the last field of the last zone is there");
         TEST_CHECK(strstr(s_reply, "\"tangent_l_s\":") != NULL && strstr(s_reply, "\"tangent_ratio\":") != NULL && strstr(s_reply, "\"shadow_kp\":") != NULL && strstr(s_reply, "\"shadow_ti_s\":") != NULL, "E3u: the first-kiln diagnostic fields (raw tangent L, tangent / relay L, shadow no-relay kp and Ti) are in every result");
+        {   /* L3: the cone table survives the worst case, complete and in a valid document */
+            int n_cones = 0;
+            const char *c = strstr(s_reply, "\"cones\":[");
+            const char *end = strstr(s_reply, "],\"t_test_default_c\"");
+            for (; c != NULL && end != NULL && c < end; c++) if (*c == '[' && c[1] == '"') n_cones++;
+            TEST_CHECK(strstr(s_reply, "\"cones\":[[\"022\",586.1]") != NULL && n_cones == 38 && strstr(s_reply, "[\"14\",1365.0]],\"t_test_default_c\"") != NULL,
+                       "WEBAT L3: the worst-case body still carries all 38 cone pairs, the last pair intact, before the default and maximum");
+            int depth = 0, in_str = 0, ok = 1;
+            for (size_t k = 0; k < s_reply_len; k++) {
+                char ch = s_reply[k];
+                if (in_str) { if (ch == '\\') k++; else if (ch == '"') in_str = 0; continue; }
+                if (ch == '"') in_str = 1; else if (ch == '{' || ch == '[') depth++; else if (ch == '}' || ch == ']') { if (--depth < 0) ok = 0; }
+            }
+            TEST_CHECK(ok && depth == 0 && !in_str && s_reply[0] == '{' && s_reply[s_reply_len - 1] == '}', "WEBAT L3: the worst-case body is balanced JSON (brackets and strings)");
+        }
     }
+}
+
+/* L3: what az_cones_append does when the table would not fit: the body is left exactly as it was (valid JSON, no "cones" key, never a cut-off list). */
+static void test_az_cones_no_room(void)
+{
+    TEST_SECTION("WEBAT L3 az_cones_append: a body with no room for the cone table stays valid and unchanged");
+    static const char base[] = "{\"state\":\"idle\"}";
+    const size_t caps[] = { 20, 30, 100, 300, 500 }; /* the table needs more than 500 B: every one of these is too small */
+    for (size_t i = 0; i < sizeof caps / sizeof caps[0]; i++) {
+        char *buf = (char *)malloc(caps[i]);
+        memset(buf, 'X', caps[i]);
+        strcpy(buf, base);
+        int n0 = (int)strlen(base);
+        int n = az_cones_append(buf, caps[i], n0);
+        char label[96];
+        snprintf(label, sizeof label, "cap %u: the body is untouched (same length, closed object, no cones key)", (unsigned)caps[i]);
+        TEST_CHECK(n == n0 && strcmp(buf, base) == 0 && strstr(buf, "cones") == NULL, label);
+        free(buf);
+    }
+    char *buf = (char *)malloc(1024);
+    strcpy(buf, base);
+    int n = az_cones_append(buf, 1024, (int)strlen(base));
+    TEST_CHECK(n > (int)strlen(base) && buf[n - 1] == '}' && strstr(buf, "\"cones\":[[\"022\",586.1]") != NULL, "control: with room the table is appended");
+    free(buf);
 }
 
 static void test_az_trace(void)
@@ -522,6 +561,7 @@ int main(void)
 {
     test_az_status();
     test_az_trace();
+    test_az_cones_no_room();
     test_status();
     test_matrix();
     test_trace();

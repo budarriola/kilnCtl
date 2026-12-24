@@ -104,7 +104,7 @@ function makeContext(rows, unit) {
   };
   const context = {
     document: document,
-    window: { kcEscapeHtml: (s) => String(s), kcUnit: require('./_kcunit_loader.js').loadKcUnit(unit) },
+    window: require('./_kcdur_loader.js').loadKcDur({ kcEscapeHtml: (s) => String(s), kcUnit: require('./_kcunit_loader.js').loadKcUnit(unit) }),
     console: console,
   };
   vm.createContext(context);
@@ -242,7 +242,7 @@ function mkIo(target, state, blocking, leave, dwell) {
   const mk = (src, names, unit) => {
     const store = { posts: [], confirms: [], els: {} };
     const el = (id) => (store.els[id] = store.els[id] || { id, style: {}, textContent: '', innerHTML: '', dataset: {}, disabled: false });
-    const ctx = { window: { kcEscapeHtml: (s) => String(s), kcUnit: require('./_kcunit_loader.js').loadKcUnit(unit) }, console, JSON, Promise, isFinite, Math, Number, Array,
+    const ctx = { window: require('./_kcdur_loader.js').loadKcDur({ kcEscapeHtml: (s) => String(s), kcUnit: require('./_kcunit_loader.js').loadKcUnit(unit) }), console, JSON, Promise, isFinite, Math, Number, Array,
       document: { getElementById: el }, encodeURIComponent, editSeq: 1, dirty: false, lastGen: 4, currentWorking: null, refreshLive: () => {},
       collectSegmentParams: () => ['seg_count=1', 'seg0_target=900'],
       kcConfirm: (m) => { store.confirms.push(m); return Promise.resolve(true); },

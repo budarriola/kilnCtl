@@ -320,6 +320,11 @@
     var h = Math.floor(m / 60), mm = m % 60;
     return h + ' h' + (mm ? ' ' + mm + ' min' : '');
   };
+  // The same for a count of minutes (peak hold, profile hold, one-sample-per-minute traces): 90 -> "1 h 30 min", 780 -> "13 h".
+  window.kcDurMin = function (m) {
+    if (m === null || m === undefined || m === '' || typeof m === 'boolean') return '';
+    return window.kcDur(Number(m) * 60);
+  };
   // Estimated completion time as a viewer-local 12-hour clock ("7:35 AM"), with the weekday ("Fri 1:10 AM") when it falls on another local day than
   // `nowMs` (default now). The browser's own time zone, never the kiln's setting. '' for an unknown or negative remaining time.
   window.kcDoneAround = function (remainingS, nowMs) {

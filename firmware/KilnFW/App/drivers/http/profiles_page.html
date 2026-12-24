@@ -938,7 +938,7 @@ function drawSegPreview(points) {
   ctx.fillText(window.kcUnit.fmt(vMax, 0), 2, padT + 8);
   ctx.fillText(window.kcUnit.fmt(vMin, 0), 2, padT + plotH);
   ctx.fillText('0 min', padL, cssH - 3);
-  ctx.fillText(tMax.toFixed(0) + ' min', cssW - padR - 30, cssH - 3);
+  ctx.fillText(window.kcDurMin(Math.round(tMax)), cssW - padR - 30, cssH - 3);
 
   ctx.beginPath();
   points.forEach(function (p, i) {
@@ -2054,7 +2054,7 @@ function ioSegmentText(seg) {
   var t = seg.io_target || 0;
   var name = (t >= 11) ? ('IO_' + (t - 10)) : (relayNames[t - 1] || ('Relay ' + t));
   var txt = name + ' ' + (seg.io_state ? 'ON' : 'OFF');
-  if (seg.dwell_min) txt += ' for ' + seg.dwell_min + ' min';
+  if (seg.dwell_min) txt += ' for ' + window.kcDurMin(seg.dwell_min);
   txt += (seg.io_blocking === 0) ? ' (runs with the next step)' : ' (waits here)';
   return txt;
 }

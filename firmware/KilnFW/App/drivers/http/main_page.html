@@ -1023,6 +1023,15 @@ function updatePidPopupBumplessWarning() {
   applyBtn.disabled = hazard && (!ackBox || !ackBox.checked);
 }
 
+// L6: a logged-out viewer (only the public body loaded) goes straight to the login prompt the other controls use, never to the PID popup.
+function openPidPopupOrLogin(zoneIndex) {
+  if (zonesCache && zonesCache.publicOnly && window.kcSessionRole === 'none') {
+    // the same user-initiated read the popup makes: app.js answers its 401 with the sign-in prompt; the popup opens only once it has succeeded
+    fetch('/api/zones', { __kcUserAction: true }).then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return loadZones(); }).then(function () { openPidPopup(zoneIndex); }).catch(function () {});
+    return;
+  }
+  openPidPopup(zoneIndex);
+}
 function openPidPopup(zoneIndex) {
   pidPopupZone = zoneIndex;
   var overlay = document.getElementById('pidPopupOverlay');
@@ -1370,7 +1379,7 @@ function renderChannels(data, st) {
     // per-card listener already re-attached the same way elsewhere on this
     // page (see e.g. the profile picker's own per-tick rebuild).
     if (zi !== null) {
-      attachLongPress(div, function () { openPidPopup(zi); });
+      attachLongPress(div, function () { openPidPopupOrLogin(zi); });
     }
     chRows.push({ zi: zi, div: div });
   });
@@ -1419,14 +1428,19 @@ function loadPublicView() {
     renderLoggedOutLines();
   }).catch(function () {});
 }
+// L1b: the public body stands in only when the admin read is refused for lack of a login (401 or 403, or the sign-in prompt cancelled); a network error, a 5xx or a
+// bad body for a logged-in user takes the pre-package path (nothing changes), so the public subset cannot hide a real failure.
 function loadZones() {
   return fetch('/api/zones').then(function (r) {
-    if (!r.ok) throw new Error('HTTP ' + r.status);
+    if (!r.ok) { var e = new Error('HTTP ' + r.status); e.kcStatus = r.status; throw e; }
     return r.json();
   }).then(function (data) {
     zonesCache = data;
     publicView = null;
-  }).catch(function () { return loadPublicView(); });
+  }).catch(function (err) {
+    var refused = err && (err.kcStatus === 401 || err.kcStatus === 403 || (window.kcIsAuthCancelled && window.kcIsAuthCancelled(err)));
+    if (refused) return loadPublicView();
+  });
 }
 // The "You are logged out" line and the autotune notice, only while the session role is 'none' (the role is known once the first session poll lands).
 function renderLoggedOutLines() {
@@ -1696,8 +1710,16 @@ function fmtDuration(s) {
 // once several of them share the plot width on a phone-width canvas.
 function fmtTick(s) {
   s = Math.max(0, Math.round(s));
+  if (s >= 3600) { // L5: never "780:00"; from one hour "H h" / "H h MM" (rounded to whole minutes before the split, so "1 h 60" cannot appear)
+    var tm = Math.round(s / 60), th = Math.floor(tm / 60), tmm = tm % 60;
+    return th + ' h' + (tmm ? ' ' + (tmm < 10 ? '0' : '') + tmm : '');
+  }
   var m = Math.floor(s / 60), sec = s % 60;
   return m + ':' + (sec < 10 ? '0' : '') + sec;
+}
+// Elapsed / planned time in the chart notes and the autotune line: "0 min", "45 min", "13 h 24 min" (kcDur), never minutes only from an hour.
+function fmtElapsed(s) {
+  return Math.round(Number(s)) === 0 ? '0 min' : window.kcDur(s);
 }
 
 // Freezing point, always in the raw Celsius the firmware stores and this
@@ -1787,9 +1809,9 @@ function renderChartMeta(mode, opts) {
     // tMin/actualMaxT are exactly the domain x() maps rows over below --
     // never the plan's own (possibly longer) horizon, so this can't overstate
     // how much real history is on screen.
-    note = 'Showing ' + fmtTick(opts.tMin) + '–' + fmtTick(opts.actualMaxT) + ' elapsed';
+    note = 'Showing ' + fmtElapsed(opts.tMin) + ' to ' + fmtElapsed(opts.actualMaxT) + ' elapsed';
     if (opts.totalPlannedS !== null && opts.totalPlannedS !== undefined) {
-      note += ' of ' + fmtTick(opts.totalPlannedS) + ' planned';
+      note += ' of ' + fmtElapsed(opts.totalPlannedS) + ' planned';
     }
     // Same reload-mid-run honesty as the autotune view (see that branch's
     // own comment below for the full reasoning) -- the non-representative
@@ -1822,7 +1844,7 @@ function renderChartMeta(mode, opts) {
     var phase = (st.sub_phase && AUTOTUNE_SUB_PHASE_LABEL[st.sub_phase]) ||
       AUTOTUNE_PHASE_LABEL[st.state] || st.state;
     note = 'Autotune: ' + phase + ' — ' + zoneName(st.zone) +
-      ' — elapsed ' + fmtTick(st.elapsed_s) + ' — duty ' + st.duty.toFixed(2);
+      ' — elapsed ' + fmtElapsed(st.elapsed_s) + ' — duty ' + st.duty.toFixed(2);
     if (st.state === 'aborted' && st.abort_reason) {
       note += ' — ' + st.abort_reason;
     }
@@ -1847,7 +1869,7 @@ function renderChartMeta(mode, opts) {
     if (opts.planShown) {
       items.push(chartLegendItem(SERIES_COLORS.plan, 'planned profile (preview)', true));
       note += ' — dashed line previews the selected profile, 0–' +
-        fmtTick(opts.planMaxT) + ', not started';
+        fmtElapsed(opts.planMaxT) + ', not started';
     }
     if (opts.freezingShown) items.push(chartLegendItem(opts.faultColor || '#b00', 'freezing (' + window.kcUnit.fmt(0, 0).replace(' ', '') + ')', true));
   }
@@ -1936,6 +1958,25 @@ function drawYAxis(g, yTemp, minV, maxV) {
 // 1/3) can never emit something like "33.33333333333333%" -- every label is
 // a clean integer percent.
 function fmtDutyPct(d) { return Math.round(d * 100) + '%'; }
+
+// L7: the duty axis ticks, matching the temperature axis density (drawYAxis aims for about 8 labelled ticks; the duty axis is a fixed 0-100 %, so evenly spaced
+// 0,20,40,60,80,100 % when the plot is tall enough for 6 labels 16 px apart, else 0,50,100). Pure: returns fractions 0..1.
+function dutyAxisTicks(plotH) {
+  var n = plotH >= 100 ? 5 : 2, out = [];
+  for (var i = 0; i <= n; i++) out.push(i / n);
+  return out;
+}
+// Short tick marks (no grid lines, so no second set of horizontal lines) plus "NN%" labels on the right-hand duty axis, same 10px font and colour as the temperature labels.
+function drawDutyTicks(g) {
+  var ctx = g.ctx, ticks = dutyAxisTicks(g.plotH), xr = g.cssW - g.padR;
+  ctx.fillStyle = g.muted; ctx.font = '10px sans-serif'; ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
+  ctx.strokeStyle = g.border;
+  for (var i = 0; i < ticks.length; i++) {
+    var vy = g.padT + g.plotH - ticks[i] * g.plotH;
+    ctx.beginPath(); ctx.moveTo(xr, vy); ctx.lineTo(xr + 3, vy); ctx.stroke();
+    ctx.fillText(fmtDutyPct(ticks[i]), xr + 4, ticks[i] === 1 ? g.padT + 8 : (ticks[i] === 0 ? g.padT + g.plotH : vy + 3));
+  }
+}
 
 // Sideways "Duty cycle" label for the right-hand secondary axis, conventional
 // orientation for a Y-axis title (reads bottom-to-top). Shared by
@@ -3589,7 +3630,7 @@ function witnessPlanSentence(res, plan) {
   var parts = [];
   var segTxt = 'segment ' + (Number(res.segment) + 1) + ', ' + window.kcUnit.fmt(res.target_c, 0, 'abs');
   if (plan.dwell_new_min !== res.dwell_old_min) {
-    parts.push('peak hold (' + segTxt + '): ' + res.dwell_old_min + ' min -> ' + plan.dwell_new_min + ' min for all zones');
+    parts.push('peak hold (' + segTxt + '): ' + window.kcDurMin(res.dwell_old_min) + ' -> ' + window.kcDurMin(plan.dwell_new_min) + ' for all zones');
   }
   (plan.trims_c || []).forEach(function (t, z) {
     if (t) parts.push(witnessZoneText(z) + ' peak setpoint ' + window.kcUnit.fmt(Number(res.target_c) + t, 0, 'abs') + ' (' + witnessDelta(t) + ' trim) for the rest of the hold');
@@ -3599,7 +3640,7 @@ function witnessPlanSentence(res, plan) {
 
 function witnessEndShift(res, plan) {
   var d = plan.dwell_new_min - res.dwell_old_min;
-  return d ? 'The firing ends about ' + Math.abs(d) + ' min ' + (d > 0 ? 'later' : 'earlier') + '.' : '';
+  return d ? 'The firing ends about ' + window.kcDurMin(Math.abs(d)) + ' ' + (d > 0 ? 'later' : 'earlier') + '.' : '';
 }
 
 function witnessPlanLabel(res, plan) {
@@ -3783,7 +3824,7 @@ function witnessSetupHtml(wit) {
 function witnessLearnedStartHtml(ls) {
   if (!ls || !ls.available) return '';
   var res = witnessDlg.lsPreview;
-  var h = '<div class="wls"><b>Start with the learned offsets</b><p>Your learned offsets suggest a different peak hold (' + ls.dwell_new_min + ' min).</p>';
+  var h = '<div class="wls"><b>Start with the learned offsets</b><p>Your learned offsets suggest a different peak hold (' + window.kcDurMin(ls.dwell_new_min) + ').</p>';
   if (res) {
     var plan = witnessChosenPlan(res, ls.plan);
     h += '<p>' + window.kcEscapeHtml(plan ? witnessPlanSentence(res, plan) : 'No change.') + '</p><button type="button" data-wact="ls_apply">Apply learned start</button>';
@@ -4230,7 +4271,9 @@ function startButtonFlow() {
   if (startFlowPending) return Promise.resolve();       // a second click while the first is still reading
   startFlowPending = true;
   const startName = profileTitleById[id] || ('profile ' + id);
-  return startWithin(fetchProfileFeas(id), null, START_PROFILE_TIMEOUT_MS).then(function (data) {
+  // L1a: the advice below reads zonesCache; refresh it first when only the public subset (or nothing) is loaded.
+  var zonesReady = Promise.resolve((zonesCache.publicOnly || !(zonesCache.zones && zonesCache.zones.length)) ? loadZones() : null);
+  return zonesReady.catch(function () {}).then(function () { return startWithin(fetchProfileFeas(id), null, START_PROFILE_TIMEOUT_MS); }).then(function (data) {
     var worth = false;
     try { worth = slowKilnZones(zonesCache.zones || [], data, zonesCache.thermo_count).length > 0; } catch (e) { worth = false; }
     return Promise.all([data, worth ? startAdviceJson('/api/zones_diag') : null, worth ? startAdviceJson('/api/ramp_assist') : null]);
@@ -4618,9 +4661,7 @@ function drawHistoryChart(rows) {
   function yDuty(d) { return padT + plotH - d * plotH; }
 
   drawYAxis(g, yTemp, tMinV, tMaxV);
-  ctx.fillStyle = muted; ctx.font = '10px sans-serif';
-  ctx.fillText(fmtDutyPct(1), cssW - padR + 4, padT + 8);
-  ctx.fillText(fmtDutyPct(0), cssW - padR + 4, padT + plotH);
+  drawDutyTicks(g);
   drawDutyAxisLabel(g);
 
   // Whole-kiln average duty (2026-09-02 follow-up, owner: "insted of showing
@@ -5452,9 +5493,7 @@ function drawAutotuneChart(st, trace) {
   function yDuty(d) { return g.padT + g.plotH - d * g.plotH; }
 
   drawYAxis(g, yTemp, minV, maxV);
-  ctx.fillStyle = g.muted; ctx.font = '10px sans-serif';
-  ctx.fillText(fmtDutyPct(1), g.cssW - g.padR + 4, g.padT + 8);
-  ctx.fillText(fmtDutyPct(0), g.cssW - g.padR + 4, g.padT + g.plotH);
+  drawDutyTicks(g);
   drawDutyAxisLabel(g);
 
   if (planPts.length) {
@@ -5639,7 +5678,7 @@ function getPersistedLastProfile() {
 }
 function setPersistedLastProfileId(id, nowMs) {
   try {
-    if (id === undefined || id === null || id === '') {
+    if (id === undefined || id === null || id === '' || Number(id) === 255) { /* 255 = the autotune pseudo-profile, never a profile to remember */
       window.localStorage.removeItem(LAST_PROFILE_STORAGE_KEY);
     } else {
       window.localStorage.setItem(LAST_PROFILE_STORAGE_KEY, JSON.stringify({
@@ -5665,11 +5704,13 @@ function newestFiredProfile(profiles) {
 function pickInitialProfileId(sel, execSt, profiles) {
   var haveList = Array.isArray(profiles) && profiles.length > 0;
   function known(id) {
+    if (Number(id) === 255) return false; // the autotune pseudo-profile (a last_run breadcrumb of an autotune run carries it): never selected, never planned
     return !haveList || profiles.some(function (p) { return String(p.id) === id; });
   }
   var persisted = getPersistedLastProfile();
-  if (persisted && !known(persisted.id)) persisted = undefined; // deleted since
+  if (persisted && !known(persisted.id)) persisted = undefined; // deleted since (or the pseudo-profile)
   var fired = newestFiredProfile(profiles);
+  if (fired && Number(fired.id) === 255) fired = undefined;
   if (persisted && fired) return (fired.t > persisted.t) ? fired.id : persisted.id;
   if (persisted) return persisted.id;
   if (fired) return fired.id;

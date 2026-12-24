@@ -284,15 +284,17 @@ assert(/azStartWarn = azStartWarning\(t\); window\.kcRunStarted\(azStartWarn/.te
     const S = { cones: CONES, t_test_default_c: 1170, t_test_max_c: 1280 };
     const oc = az.cones(S, 'c'), of = az.cones(S, 'f');
     const sel = function (o) { return o.find(function (x) { return x.selected; }); };
-    assert(oc.map(function (o) { return o.text; }).join('|') === 'Cone 022 (586 \u00b0C)|Cone 06 (998 \u00b0C)|Cone 5 (1186 \u00b0C)|Cone 5 1/2 (1203 \u00b0C)|Cone 6 (1222 \u00b0C)|Cone 9 (1260 \u00b0C)', 'WEBAT: options are the cones up to the allowed maximum, shown in C');
-    assert(of[4].text === 'Cone 6 (2232 \u00b0F)' && of[0].text === 'Cone 022 (1087 \u00b0F)', 'WEBAT: the same cones in F (Cone 6 = 2232 F)');
-    assert(oc.every(function (o, i) { return o.value === of[i].value; }) && oc[4].value === '1222.2', 'WEBAT: the option value is C to one decimal whatever the unit');
-    assert(oc.filter(function (o) { return o.selected; }).length === 1 && sel(oc).value === '997.8', 'WEBAT: default 1170 C preselects cone 06 (997.8), the hottest at or below it, and only that one');
-    assert(sel(az.cones({ cones: CONES, t_test_default_c: 1222.2, t_test_max_c: 1280 }, 'c')).value === '1222.2', 'WEBAT: a default exactly on a cone selects that cone');
-    assert(az.cones({ cones: CONES, t_test_default_c: 100, t_test_max_c: 1280 }, 'c')[0].selected === true, 'WEBAT: a default below every cone selects the lowest option');
-    assert(az.cones({ cones: CONES, t_test_default_c: 1170, t_test_max_c: 1285 }, 'c').length === 7 && az.cones({ cones: CONES, t_test_default_c: 1170, t_test_max_c: 1284.9 }, 'c').length === 6, 'WEBAT: a cone exactly at the maximum is offered, one above is not');
-    assert(az.cones({ cones: CONES, t_test_default_c: null, t_test_max_c: null }, 'c').length === 0 && az.cones({ t_test_max_c: 1280 }, 'c').length === 0 && az.cones(null, 'c').length === 0 && az.cones({ cones: CONES, t_test_max_c: 500 }, 'c').length === 0, 'WEBAT: no table, no bounds or nothing in range gives no options');
-    assert(az.body(sel(oc).value) === 'scope=all&t_test_c=997.8' && az.body(sel(of).value) === 'scope=all&t_test_c=997.8', 'WEBAT: the posted t_test_c is the selected cone in C in either unit');
+    const dflt = 'Default for this kiln (1170 \u00b0C)';
+    assert(oc[0].text === dflt && oc[0].value === '' && oc[0].selected === true && oc.filter(function (o) { return o.selected; }).length === 1 && sel(oc) === oc[0], 'WEBAT M1: the first option is "Default for this kiln" with an empty value and it is the only pre-selected one');
+    assert(of[0].text === 'Default for this kiln (2138 \u00b0F)' && of[0].value === '', 'WEBAT M1: the default option shows the default temperature in the user unit');
+    assert(az.body(sel(oc).value) === 'scope=all' && az.body(sel(of).value) === 'scope=all', 'WEBAT M1: leaving the default selected posts the old blank-box body (no t_test_c), so the start counts as defaulted');
+    assert(oc.slice(1).map(function (o) { return o.text; }).join('|') === 'Cone 022 (586 \u00b0C)|Cone 06 (998 \u00b0C)|Cone 5 (1186 \u00b0C)|Cone 5 1/2 (1203 \u00b0C)|Cone 6 (1222 \u00b0C)|Cone 9 (1260 \u00b0C)', 'WEBAT: options are the cones up to the allowed maximum, shown in C');
+    assert(of[5].text === 'Cone 6 (2232 \u00b0F)' && of[1].text === 'Cone 022 (1087 \u00b0F)', 'WEBAT: the same cones in F (Cone 6 = 2232 F)');
+    assert(oc.every(function (o, i) { return o.value === of[i].value; }) && oc[5].value === '1222.2', 'WEBAT: the option value is C to one decimal whatever the unit');
+    assert(az.cones({ cones: CONES, t_test_default_c: 1170, t_test_max_c: 1285 }, 'c').length === 8 && az.cones({ cones: CONES, t_test_default_c: 1170, t_test_max_c: 1284.9 }, 'c').length === 7, 'WEBAT: a cone exactly at the maximum is offered, one above is not (plus the default option)');
+    assert(az.cones({ cones: CONES, t_test_default_c: null, t_test_max_c: null }, 'c').length === 1 && az.cones({ t_test_max_c: 1280 }, 'c').length === 1 && az.cones(null, 'c').length === 1 && az.cones({ cones: CONES, t_test_max_c: 500 }, 'c').length === 1, 'WEBAT L2: no table (older firmware), no bounds or no cone in range leaves only the default option');
+    assert(az.cones({ t_test_max_c: 1280, t_test_default_c: 1170 }, 'c').length === 1 && az.cones({ t_test_max_c: 1280, t_test_default_c: 1170 }, 'c')[0].selected === true && az.body(az.cones({ t_test_max_c: 1280 }, 'c')[0].value) === 'scope=all' && az.cones({ cones: [['x', 1500]], t_test_max_c: 1280 }, 'c').length === 1 && !/Loading cones/.test(Z), 'WEBAT L2: cones missing or all above the maximum: only "Default for this kiln", Start posts the default body, never "Loading cones..."');
+    assert(az.body(oc[2].value) === 'scope=all&t_test_c=997.8' && az.body(of[2].value) === 'scope=all&t_test_c=997.8', 'WEBAT M1: choosing a cone posts that cone table value in C in either unit');
     assert(/azConeRender\(\);\s*\}/.test(Z) && /azTTest'\)\.addEventListener\('change'/.test(Z) && /window\.addEventListener\('kcunitchange', azHintRender\)/.test(Z), 'WEBAT: the drop-down is rebuilt on each poll and unit change and keeps the owner choice');
   }
   assert(az.hint({ t_test_default_c: null, t_test_max_c: null }, 'c') === '' && az.hint({}, 'c') === '' && az.hint(null, 'c') === '', 'atpage: no hint without the values');

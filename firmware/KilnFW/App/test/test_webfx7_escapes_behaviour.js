@@ -24,7 +24,7 @@ async function profilesPage() {
   const { sandbox, els } = runPageScript(rd('profiles_page.html'), {
     selectors: anySel,
     extra: {
-      setInterval: () => 0, kcEscapeHtml: esc, escapeHtml: esc, kcUnit, kcConfirm: () => Promise.resolve(true),
+      setInterval: () => 0, kcEscapeHtml: esc, escapeHtml: esc, kcUnit, kcDur: require('./_kcdur_loader.js').loadKcDur({}).kcDur, kcConfirm: () => Promise.resolve(true),
       kcIsAuthCancelled: () => false, fetch: () => Promise.resolve(jsonResp({})),
     },
   });
@@ -37,7 +37,7 @@ async function zonesPage() {
   const { els, sandbox } = runPageScript(rd('zones_page.html'), {
     selectors: anySel,
     extra: {
-      setInterval: () => 0, kcEscapeHtml: esc, escapeHtml: esc, kcUnit, kcConfirm: () => Promise.resolve(true),
+      setInterval: () => 0, kcEscapeHtml: esc, escapeHtml: esc, kcUnit, kcDur: require('./_kcdur_loader.js').loadKcDur({}).kcDur, kcConfirm: () => Promise.resolve(true),
       kcIsAuthCancelled: () => false, fetch: () => Promise.resolve(jsonResp({})),
     },
   });

@@ -194,7 +194,7 @@ function trimsText(p, names) {
 function endPromptLine(netMin, p) {
   var parts = [];
   var n = Number(netMin);
-  if (isFinite(n) && n !== 0) parts.push('peak hold ' + (n > 0 ? '+' : '-') + Math.abs(Math.round(n)) + ' min');
+  if (isFinite(n) && n !== 0) parts.push('peak hold ' + (n > 0 ? '+' : '-') + window.kcDurMin(Math.abs(Math.round(n))));
   var t = p && Array.isArray(p.zone_trim_c) ? p.zone_trim_c : [];
   var tt = trimsText({ zone_trim_c: t }, typeof zoneNamesCache !== 'undefined' ? zoneNamesCache : null);
   if (tt) parts.push(tt.replace(/, /g, ', '));

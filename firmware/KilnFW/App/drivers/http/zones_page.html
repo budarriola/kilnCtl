@@ -539,7 +539,7 @@ firing or autotune runs).</p>
 <h3>Autotune all zones</h3>
 <p class="hint">Every element heats together like a firing; furniture only, no ware, kiln empty and attended. Tunes every heater zone in one run and reports per-zone results. A FULL, QUICK or SKIPPED zone result can be accepted. A run whose relay step was skipped or ran out of time (flags SKIPPED or TIME) with the hold done and the kiln soaked shows its gains with a note, and you choose whether to save them. A run that blocked or cut short the relay (flags BLOCKED, SHORT, LIMIT or WINDOW) shows its gains for information only, with the reason. Stopping during the relay phase discards the result. Refused while a firing or autotune runs.</p>
 <label for="azTTest">Test level (cone):
-<select id="azTTest"><option value="" selected>Loading cones...</option></select></label>
+<select id="azTTest"><option value="" selected>Default for this kiln</option></select></label>
 <span id="azTTestHint" class="hint"></span>
 <button id="azStartBtn" type="button">Start all-zones autotune</button>
 <button id="azAbortBtn" type="button">Abort</button>
@@ -3993,19 +3993,18 @@ function azDefaultHint(s, unit) {
  * none is). Returns [] when the table or the bounds are absent. */
 function azConeName(label) { var l = String(label); return l.replace(/HALF$/, ' 1/2'); }
 function azConeOptions(s, unit) {
-  if (!s || !Array.isArray(s.cones) || azNum(s.t_test_max_c) === null) return [];
-  var max = azNum(s.t_test_max_c), def = azNum(s.t_test_default_c);
-  var out = [];
+  /* M1: the first option is always "Default for this kiln" with an empty value, pre-selected; it posts what the old blank box posted (no t_test_c), so the firmware
+   * still counts the start as defaulted. L2: with no cone table (older firmware, truncated body) or no cone at or below the maximum, it is the only option. */
+  var def = s ? azNum(s.t_test_default_c) : null;
+  var out = [{ value: '', text: 'Default for this kiln' + (def !== null ? ' (' + azTempText(def, unit) + ')' : ''), temp: def, selected: true }];
+  if (!s || !Array.isArray(s.cones) || azNum(s.t_test_max_c) === null) return out;
+  var max = azNum(s.t_test_max_c);
   s.cones.forEach(function (c) {
     if (!Array.isArray(c) || c.length < 2 || azNum(c[1]) === null) return;
     var t = azNum(c[1]);
     if (!(t > 0) || t > max) return;
     out.push({ value: t.toFixed(1), text: 'Cone ' + azConeName(c[0]) + ' (' + azTempText(t, unit) + ')', temp: t, selected: false });
   });
-  if (!out.length) return out;
-  var pick = 0;
-  if (def !== null) { for (var i = 0; i < out.length; i++) if (out[i].temp <= def) pick = i; }
-  out[pick].selected = true;
   return out;
 }
 function azNoteLine(p) {
@@ -4224,7 +4223,7 @@ document.getElementById('azAcceptBtn').addEventListener('click', function () {
 var azHintS = null;
 var azConePicked = null; /* the value the owner chose; kept across the polls and unit changes while that cone is still offered */
 function azConeRender() {
-  var sel = document.getElementById('azTTest'); if (!sel) return;
+  var sel = document.getElementById('azTTest'); if (!sel || !sel.options || typeof sel.remove !== 'function') return;
   var opts = azConeOptions(azHintS, window.kcUnit.get());
   if (!opts.length) return; /* keep what is shown until a table arrives */
   var keep = azConePicked !== null && opts.some(function (o) { return o.value === azConePicked; }) ? azConePicked : null;
@@ -4366,7 +4365,7 @@ function pollAutotune() {
       // Owner decision 2026-12-05: deltas are shown in the selected unit too, with the
       // delta rule (x9/5, no +32) -- kcUnit's 'delta' kind -- never the absolute rule.
       line += ' Measured Ku=' + s.relay_ku.toFixed(4) + ' duty/' + window.kcUnit.label() + ', Tu=' + s.relay_tu_s.toFixed(0) +
-              's (' + (s.relay_tu_s / 60).toFixed(1) + ' min), amplitude ±' + window.kcUnit.toDisplay(s.relay_amplitude_c, 'delta').toFixed(1) +
+              's (' + window.kcDur(s.relay_tu_s) + '), amplitude ±' + window.kcUnit.toDisplay(s.relay_amplitude_c, 'delta').toFixed(1) +
               window.kcUnit.label() + ' over ' + (Number(s.relay_cycles_used) || 0) + ' cycles. Proposed (' + window.kcEscapeHtml(String(s.rule)) + ') Kp=' +
               s.proposed_kp.toFixed(4) + ' Ki=' + s.proposed_ki.toFixed(5) + ' Kd=' + s.proposed_kd.toFixed(4) +
               '. ' + atRelayModelSentence(s) + ' ' +
@@ -4965,7 +4964,7 @@ function pollFiringTraces() {
     fs.forEach(function (f) {
       var when = f.start_epoch ? new Date(f.start_epoch * 1000).toLocaleString() : 'start time unknown';
       html += '<li><a href="/api/firing_trace?id=' + encodeURIComponent(f.id) + '" download>Firing #' +
-        kgEsc(String(f.id)) + '</a> -- ' + kgEsc(when) + ', ' + kgEsc(String(f.samples)) + ' min' +
+        kgEsc(String(f.id)) + '</a> -- ' + kgEsc(when) + ', ' + kgEsc(window.kcDurMin(f.samples)) +
         (f.closed ? '' : ' (not closed: interrupted or still running)') +
         (f.truncated ? ' (truncated at 24 h)' : '') + firingTraceKindNote(f) + '</li>';
     });

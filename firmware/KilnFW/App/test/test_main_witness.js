@@ -39,7 +39,7 @@ function makeEnv(unit, role) {
     posts, confirms, els, store, answers: [], confirmAnswers: [],
     ctx: null,
   };
-  const win = { kcUnit: loadKcUnit(unit), kcSessionRole: role };
+  const win = require('./_kcdur_loader.js').loadKcDur({ kcUnit: loadKcUnit(unit), kcSessionRole: role });
   const appCtx = { window: win };
   vm.createContext(appCtx);
   const s = APP.indexOf('window.kcEscapeHtml = function'); const e = APP.indexOf('\n  };', s) + 5;
