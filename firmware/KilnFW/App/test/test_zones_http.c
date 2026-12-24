@@ -9108,6 +9108,8 @@ static void test_zones_get_handler_succeeds_when_malloc_does_not_fail(void)
     TEST_CHECK(strstr(s_last_resp_body, "Kiln Zone") != NULL,
               "a real zone name set just above must actually appear in the rendered JSON");
     TEST_CHECK(strstr(s_last_resp_body, "\"kiln_volume_l\":0.0") != NULL, "no kiln size entered: kiln_volume_l is 0.0");
+    TEST_CHECK(strstr(s_last_resp_body, "\"heater_window_ms_max\":60000,") != NULL,
+               "HWINDOW-G3: /api/zones serves the heater window use limit for the page note");
     s_zones.cfg.kiln_volume_dl = 1975;
     s_last_resp_body[0] = '\0';
     s_last_resp_len = 0;

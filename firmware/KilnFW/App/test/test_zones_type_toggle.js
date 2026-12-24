@@ -225,6 +225,7 @@ function renderZoneFragment(zoneType, overrides) {
       ...(overrides || {}),
     },
     current: {},
+    hwv: { w: 60000, on: 10000, off: 2000, note: '' }, // HWINDOW-G3: zoneBlock()'s heaterWindowView() result
     i: 0,
     mode: 0,
     k: 0, tau: 0, dead: 0, haveModel: false,

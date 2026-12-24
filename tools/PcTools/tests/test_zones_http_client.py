@@ -124,6 +124,7 @@ def _sample_get_response(n_zones: int = 3) -> dict:
         "safety_wiring": {"link_up": True, "tc_temp_valid": False, "tc_temp_c": 0.0,
                            "tc_fault": 0, "relay_energized": False},
         "ct_warn_mask": 0,
+        "heater_window_ms_max": 60000,  # HWINDOW-G3: GET-only use limit, never POSTed
         "relay_names": ["", "", "", ""],
         "timing_profiles": [
             {"index": 0, "name": "Default", "guard_progress_duty_min": 0.0, "guard_progress_window_s": 0.0,
@@ -167,6 +168,13 @@ def _decode_body(body: str) -> dict:
 
 
 class BuildPostBodyTest(unittest.TestCase):
+    def test_heater_window_ms_max_is_read_only_and_never_posted(self):
+        """HWINDOW-G3: /api/zones serves heater_window_ms_max; the POST builder must accept and drop it."""
+        current = _sample_get_response()
+        self.assertIn("heater_window_ms_max", current)
+        body = zh.build_post_body(current, {"name": "p", "zones": []})
+        self.assertNotIn("heater_window_ms_max", body)
+
     def test_echoes_every_current_field_when_preset_overrides_nothing(self):
         current = _sample_get_response()
         preset = {"name": "empty", "zones": []}
