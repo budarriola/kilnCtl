@@ -290,3 +290,48 @@ A stored gain K 10 percent low takes the highest normal row (FSCG1 slow x1) from
 ### Not run
 
 The page is embedded in the firmware image, so the image size check is a build gate (run after the target build, see the report), no real kiln, no new executor rows (outcomes are the recorded dev rows; the matrix `done` / cones come from `capg4_matrix_dev.csv`). The rows have one stored model per plant file, so the perturbation sets differ only in the outcome, not in the prediction; a perturbation of the STORED model (an aged or mis-fitted model) was not measured. A start from a hot kiln, ramp assist with a stretch percentage other than 100, and plans with relay or IO segments were not measured (the budget arithmetic follows the executor's, but only 100 pct was run). The data files: `startwarn_eval.js`, `startwarn_table.js`, `startwarn_rows.csv` (every row with its prediction per zone), `startwarn_tables.txt`.
+
+## finshort (2026-12-23): a guard 4 drift end the kiln cannot follow finishes short
+
+Owner decision 2026-12-23. Guard 4 is not relaxed and still ends the firing at the same second. In one case the end is a finished-short end, not a fault: no trip is latched on the ESP, none is requested from the Pico, nothing has to be cleared, and the main page shows a plain notice. The case needs all four conditions at the second the drift check would trip; anything else, or missing input, is today's fault.
+
+1. The trip is guard 4's drift check with the zone below its setpoint (`g4f_end_ok`: not a cool-down failure, not above, finite reading below the setpoint).
+2. A weak-zone release happened earlier in this run (the executor's existing `s_exec.wzr.rel_mask`, no second record).
+3. The tripping zone was at its duty rail (0.85 of the rail, relay not held off) on every tick of the drift period, its own current sensor is proven live in this run (`ct_live_run`) and showed current (the absolute floor, no stored normal or ratio) on a tick no more than 75 s before the trip. No current evidence means fault.
+4. The run is an ordinary profile firing, not autotune, and the abort-whole-firing policy is in force (`continue_on_zone_trip` off).
+
+What the end does: heat off on the same tick (`force_all_relays_off`, `io_segs_force_all_off(false)`, relay claim released), the run ends DONE (not FAULTED) with `weak_release.reason` `drift_end` (new `WZR_DRIFT_END` = 4, in the existing field; `profile_exec_status_t` stays 1808 B) and `weak_release.zone` the tripping zone, the guard latch is cleared, no zone fault, no fault reason, no safety link fault source. The event log records the DONE end at warning severity with the note `g4 short z<n>` and the executor logs zone and guard. The existing finish-short paths (per dwell, per zone) keep heating through later segments, so they could not be reused. Page text: "<zone name> fell too far behind the schedule and the firing ended early. This is not a fault. The schedule asks for more than this kiln can do at that temperature. If this kiln normally keeps up, check that zone's thermocouple and element." No LCD change.
+
+Defect found and fixed during measurement: a first version asked for "any current seen in the drift window". A K4 contactor opened 149 s before the trip (brtf6slow z0 k4) changed label because pre-injection ticks satisfied it. The condition is now a recent-current age of at most 75 s. Residual (documented limit): an element or contactor that dies in the last 75 s of a drift window can still be excused.
+
+Data: `docs/sim/data/finshort_*` (dev and new CSVs for each table, `finshort_cmpA.py`, `finshort_cmpC.py`, `finshort_labelchanges.txt`). Harness: `sim_realexec`; dev is plain origin/dev, new is this change; the lead back-off sweep uses prototype builds of both.
+
+### Table a: capg4 perturbation sets
+
+| set | rows | dev guard 4 faults | now finished short (same second, same true temperatures, same cones) | other rows |
+|---|---|---|---|---|
+| brtf6slow small kiln changes | 59 | 11 | 11 | identical |
+| lead back-off sweep (3, 3.5, 4, 4.5, 5.5, 7, 7.5) | 22 | 7 | 7 | identical |
+| C6IRED | 53 | 13 | 11 | identical; the other 2 (element 0.95 z0, thermal mass 1.1 with weak 0.9 z0) are guard 2 trips at 39717 s and stay faults |
+
+### Table b: the 48-row matrix
+
+Identical to dev in every column (48 rows, 0 finished short).
+
+### Table c: the 420 fault rows of capg4b set c
+
+End second, true peaks, cones and hours identical to dev on all 420. Dev: 318 fault, 101 done, 1 capped. Now: 272 fault, 46 finished short; each of the 46 matches dev's trip zone, guard 4 and second. Label changes by fault class (full list in `finshort_labelchanges.txt`):
+
+| class | dev faults | still faults | now finished short |
+|---|---|---|---|
+| slide | 59 | 31 | 28 |
+| noisy stuck | 78 | 67 | 11 |
+| pulled thermocouple | 19 | 14 | 5 |
+| thermocouple detached | 42 | 40 | 2 |
+| welded relay | 36 | 36 | 0 |
+| frozen | 42 | 42 | 0 |
+| K4 open | 42 | 42 | 0 |
+
+No welded relay, K4 open or frozen row changes label. The set has no dead-element row (a dead element stays a guard 1 fault).
+
+Self-check pins: brtf6slow stays 10.043 h, cone -0.40 / -0.47 / -0.37. A fifth self-check row (brtf6slow, thermal mass x1.1) pins the new end: DONE, reason 4, 0 trips, relays off, second 34525.
