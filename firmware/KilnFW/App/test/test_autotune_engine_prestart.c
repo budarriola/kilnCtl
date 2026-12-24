@@ -13447,6 +13447,12 @@ static void test_atplan(void)
         s_stub_at_snap.zone[0].setpoint_c = planned - 10.0f;
         k_feed(2, false, planned - 40.0f, 0.5f, 0.5f);
         TEST_CHECK(s_stub_at_hold_now_calls == 0, "atplan: no hold-now at 10 C below the planned level (the tolerance is 0.5 C)");
+        s_stub_at_snap.zone[0].setpoint_c = planned - 1.0f;
+        k_feed(2, false, planned - 40.0f, 0.5f, 0.5f);
+        TEST_CHECK(s_stub_at_hold_now_calls == 0, "atplan: no hold-now at 1 C below the planned level (the tolerance is 0.5 C, not wider)");
+        s_stub_at_snap.zone[0].setpoint_c = planned;
+        k_feed(1, false, planned - 40.0f, 0.5f, 0.5f);
+        TEST_CHECK(s_stub_at_hold_now_calls == 0, "atplan: the planned hold is taken in the final segment only (the setpoint at the planned level in another segment takes none)");
         {   /* the CLIMB phase guard: the same setpoint in another phase (the ramp to the checkpoint is not the climb) takes no planned hold */
             s_at.az_ws->ph = AZ_P_RAMP;
             s_stub_at_snap.zone[0].setpoint_c = planned;
