@@ -45,6 +45,8 @@
  * this rate (the guard 1 relief rate, 0.2 C/min = 2 C per 600 s) times the configured drift period, so a period other than 600 s keeps the same rate. A zone at full power whose
  * reading climbs is a weak kiln; one whose reading does not climb is a sensor, element or true-stall case and keeps the fault. */
 #define THERMAL_GUARD_G4F_CLIMB_RATE_C_PER_MIN  THERMAL_GUARD_G1_RELIEF_RATE_C_PER_MIN
+/* finshort: the required rise is the larger of this floor and rate times period, so a short configured period (60 s would need 0.2 C) cannot be passed by sensor noise. */
+#define THERMAL_GUARD_G4F_CLIMB_MIN_C           2.0f
 /* finshort (MED-1): another active zone (valid reading, not on/off) reading more than this far below the tripping zone means the tripping zone is the one that reads wrong
  * (a pulled thermocouple): the fault stays. An invalid peer reading is not far below. */
 #define THERMAL_GUARD_G4F_PEER_FAR_BELOW_C      150.0f
@@ -589,7 +591,7 @@ typedef struct {
     bool  g4f_cur;    /* finshort: some tick of that unbroken at-rail stretch showed current at or above the absolute threshold (own sensor usable) */
     float g4f_nocur_s; /* finshort: seconds since the last tick of that stretch that showed such current (0 on a tick that does) */
     float g4f_start_c;      /* finshort: the reading on the first tick of the drift clock for this trip (captured where at_setpoint_elapsed_s is 0, reset with it) */
-    bool  g4f_start_valid;  /* finshort: g4f_start_c is a finite reading of this clock (cleared where the clock resets or is credited a whole period) */
+    bool  g4f_start_valid;  /* finshort: g4f_start_c is a finite reading of this clock (overwritten on the first drift tick of each clock; cleared where a whole period is credited) */
     bool  g4f_end_ok; /* finshort: set at the moment of a below-band drift trip, never otherwise: the zone sat at its rail for the whole drift period, its sensor proven live this run and showed current, and the last tick with current is at most G4F_CUR_MAX_AGE_S old (reset with the state) */
     /* Guard 4's arming backstop -- cumulative time spent NOT actively
      * demanding heat (commanded_duty below progress_duty_min, the same

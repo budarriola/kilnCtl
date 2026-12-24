@@ -2438,6 +2438,8 @@ static void finshort_setup(thermal_guard_state_t *gs)
     reset_relay_authority_latch_stub();
     s_exec.zones[0].active = true;
     s_exec.zones[1].active = true;
+    s_exec.zones[0].rt_active = s_exec.zones[1].rt_active = false;
+    s_exec.zones[0].actual_valid = s_exec.zones[1].actual_valid = true;
     s_exec.claimed_relay_mask = 0x03;
     s_exec.state = PROFILE_EXEC_RUNNING;
     s_exec.wzr.rel_mask = 0x02u; /* a weak-zone release earlier in this run */
@@ -2475,6 +2477,13 @@ static void test_finish_short_drift_end(void)
     finshort_setup(&gs); s_exec.state = PROFILE_EXEC_PAUSED;
     TEST_CHECK(!finish_short_drift_end(0, &gs), "only a RUNNING run ends this way");
     TEST_CHECK(!finish_short_drift_end(0, NULL), "a missing guard state fails closed");
+    finshort_setup(&gs); s_exec.zones[1].rt_active = true;
+    TEST_CHECK(!finish_short_drift_end(0, &gs) && s_exec.state == PROFILE_EXEC_RUNNING && gs.is_tripped, "a peer in thermocouple ride-through keeps the fault (the pulled zone is not counted as a peer)");
+    finshort_setup(&gs); s_exec.zones[1].actual_valid = false; /* a momentary drop: the reading is held, the zone is not in ride-through */
+    TEST_CHECK(finish_short_drift_end(0, &gs) && s_exec.state == PROFILE_EXEC_DONE, "a peer with a momentarily invalid reading but not in ride-through stays eligible");
+    finshort_setup(&gs); s_exec.zones[0].rt_active = true;
+    TEST_CHECK(finish_short_drift_end(0, &gs), "the tripping zone's own flag is not a peer's");
+    finshort_setup(&gs);
 }
 
 static void test_escalate_guard_trip_all_zones_faulted_releases_relay_claim(void)

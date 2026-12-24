@@ -17,6 +17,7 @@
 #include "dram_watch.h" /* dram_watch_service() -- SK-04 log lines, run here, not in the esp_timer callback */
 #include "event_log.h"
 #include "profile_executor.h"
+#include "profile_executor_weak_release.h" /* WZR_DRIFT_END */
 #include "stack_margin.h"
 #include "telemetry_format.h"
 #include "telemetry_time_sync.h"
@@ -228,7 +229,7 @@ static void telemetry_log_task(void *arg)
             if (firing_code == EVENT_CODE_FIRING_DONE) { /* finshort: a drift end names the zone and the guard in the note, as a warning, no trip */
                 profile_exec_weak_release_t fwr; /* state and release read in one lock section */
                 profile_executor_get_weak_release(&fwr);
-                if (fwr.exec_state == (uint8_t)PROFILE_EXEC_DONE && fwr.reason == 4u && fwr.zone >= 0) {
+                if (fwr.exec_state == (uint8_t)PROFILE_EXEC_DONE && fwr.reason == (uint8_t)WZR_DRIFT_END && fwr.zone >= 0) {
                     /* an existing "dwc=" note is kept and the g4 note appended when both fit the note field (they do not today: 15 chars); otherwise the g4 note wins */
                     (void)telemetry_format_drift_end_note(firing_note, sizeof(firing_note), note_ptr, (int)fwr.zone + 1);
                     note_ptr = firing_note;

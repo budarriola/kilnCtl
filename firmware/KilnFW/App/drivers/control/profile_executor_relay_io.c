@@ -1774,6 +1774,9 @@ bool finish_short_drift_end(uint8_t zi, thermal_guard_state_t *gs)
 {
     if (gs == NULL || gs->reason != THERMAL_GUARD_TRIP_DRIFT || !gs->g4f_end_ok) return false;
     if (s_exec.at_run || s_exec.state != PROFILE_EXEC_RUNNING || s_exec.wzr.rel_mask == 0u) return false;
+    for (uint8_t pi = 0; pi < (uint8_t)(sizeof(s_exec.zones) / sizeof(s_exec.zones[0])); pi++) {
+        if (pi != zi && s_exec.zones[pi].active && s_exec.zones[pi].rt_active) return false; /* a peer in thermocouple ride-through: the pulled zone is not counted as a peer, so the tripping zone may be the healthy one */
+    }
     if (zones_config_get_continue_on_zone_trip()) return false; /* that policy does not end the firing on a zone trip: unchanged */
     s_exec.wzr.reason = WZR_DRIFT_END;
     s_exec.wzr.released = true;
