@@ -10039,7 +10039,7 @@ static void test_energy_rates_backup_rejected_store_refuses_whole_restore(void)
     char err[300] = "";
     bool ok = wp9_import_with(",\"unit\":1,\"energy_rates\":{\"v\":1,\"currency\":\"$\",\"note\":\"\",\"default_price\":5,\"entries\":[]}",
                               err, sizeof(err));
-    TEST_CHECK(!ok && strstr(err, "energy_rates.dat") != NULL && strstr(err, "discard_rejected?store=energy_rates.dat") != NULL,
+    TEST_CHECK(!ok && strstr(err, "energy_rates.dat") != NULL && strstr(err, "discard_rejected?store=energy_rates.dat") != NULL && strlen(err) < 160,
                "refused, names the store and the recovery");
     TEST_CHECK(unit_pref_get() == UNIT_PREF_CELSIUS, "nothing was written: the unit key of the same document is untouched");
     err[0] = 0;
