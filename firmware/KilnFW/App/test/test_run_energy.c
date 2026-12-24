@@ -445,6 +445,11 @@ static void test_sensing_rule(void)
     TEST_CHECK(!run_energy_sensing_covers_heaters(3, relay, ct_all, k_two, true, false), "a mapped channel without k_ct: not trusted");
     TEST_CHECK(!run_energy_sensing_covers_heaters(3, relay, ct_all, k_ok, false, false), "ct not installed: not trusted");
     TEST_CHECK(!run_energy_sensing_covers_heaters(3, relay, ct_all, k_ok, true, true), "summed topology: not trusted");
+    TEST_CHECK(run_energy_measured_trusted(true, true, true, true), "Pico calibrated, mains configured, config covers heaters: trusted");
+    TEST_CHECK(!run_energy_measured_trusted(true, false, true, true), "Pico not calibrated: not trusted");
+    TEST_CHECK(!run_energy_measured_trusted(true, true, false, true), "mains voltage not configured: not trusted");
+    TEST_CHECK(!run_energy_measured_trusted(true, true, true, false), "a heater zone without a sensor: not trusted");
+    TEST_CHECK(!run_energy_measured_trusted(false, true, true, true), "counter not valid: not trusted");
     const uint8_t relay_none[3] = { 0, 0, 0 };
     TEST_CHECK(!run_energy_sensing_covers_heaters(3, relay_none, ct_all, k_ok, true, false), "no heater relay at all: not trusted");
     const uint8_t relay_two[3] = { 1, 2, 0 };

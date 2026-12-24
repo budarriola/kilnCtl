@@ -105,6 +105,10 @@ bool run_energy_run_active(bool executor_running_or_paused, bool autotune_active
 bool run_energy_sensing_covers_heaters(uint8_t zone_count, const uint8_t *relay_mask, const uint8_t *ct_mask, const float k_ct[3],
                                        bool installed, bool summed);
 
+/* H2a: measured mode is trusted only when the Pico counter is valid AND the Pico reports its current measurement calibrated AND mains voltage
+ * configured AND the configuration half (run_energy_sensing_covers_heaters) holds. */
+bool run_energy_measured_trusted(bool counter_valid, bool pico_calibrated, bool pico_mains_configured, bool config_sensing_ok);
+
 /* M1: per zone, the fraction (0..1) of its heater relay(s) (relay_mask bit N-1 = relay N, bits 0..3) that the relay shadow shows ON. All zero when
  * heat_ok is false (the safety side blocks relays: E-stop, trip, link loss; or K4 / heat enable not granted); zero for a zone with heat_blocked[z]. */
 void run_energy_zone_on_fractions(uint8_t zone_count, const uint8_t *relay_mask, uint8_t relay_shadow, bool heat_ok, const bool *heat_blocked,

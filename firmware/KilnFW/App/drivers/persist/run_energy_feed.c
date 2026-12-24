@@ -157,7 +157,7 @@ void run_energy_feed_service(const profile_exec_status_t *fst)
             in.pico_valid = pe.valid;
             in.pico_wh = pe.energy_wh;
             in.pico_power_w = pe.power_total_w;
-            in.measured_trusted = pe.valid && pe.calibrated && pe.mains_configured && s_cfg_trusted;
+            in.measured_trusted = run_energy_measured_trusted(pe.valid, pe.calibrated, pe.mains_configured, s_cfg_trusted);
         }
     }
     float on[MAX31856_CHANNEL_COUNT];

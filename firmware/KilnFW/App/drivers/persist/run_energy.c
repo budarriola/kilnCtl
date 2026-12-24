@@ -131,6 +131,11 @@ bool run_energy_run_active(bool executor_running_or_paused, bool autotune_active
     return executor_running_or_paused || autotune_active;
 }
 
+bool run_energy_measured_trusted(bool counter_valid, bool pico_calibrated, bool pico_mains_configured, bool config_sensing_ok)
+{
+    return counter_valid && pico_calibrated && pico_mains_configured && config_sensing_ok;
+}
+
 bool run_energy_sensing_covers_heaters(uint8_t zone_count, const uint8_t *relay_mask, const uint8_t *ct_mask, const float k_ct[3],
                                        bool installed, bool summed)
 {
