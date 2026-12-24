@@ -1,0 +1,74 @@
+# ATFIRSTHEAT: the dead wait before the first heater pulse of the all-zones autotune (host sim, 2026-12-24)
+
+Measurement and recommendation only. No production code changed. Base origin/dev cadbcf949. Scratch code (all candidates behind environment variables, host builds only): `docs/sim/data/atfirstheat/atfirstheat_scratch.patch.txt` (apply with `git apply`; it touches `heater_output.[ch]`, `autotune_engine_allzones.c`, `sim_firing_eval.c`, `sim_autotune_m1.c`, `sim_autotune_fake_exec.[ch]`, `sim_tube_study.c`). Drivers and data in `docs/sim/data/atfirstheat/`. Scratch builds in `C:\wt\atfirstheat_out`, not committed.
+
+## 0. Summary
+1. Measured on the real kiln (2026-12-24 run, `real_kiln_first20min.csv`): the run goes running at 18:02:20Z; the first heater current is seen 476 s (the middle zone) to 581 s (the bottom zone) later; duty sits at exactly 0.17 from about 8 to 15 min and all three zones leave 0.17 at 898 s. The host sim on the owner_real x1 plant reproduces it: first relay-on 361 to 421 s, duty leaves 0.17 at 900 s.
+2. Argued from the code, confirmed by the sim: a duty below 10 s / 60 s = 0.1667 is rendered as no pulse (`heater_output.c:105-108`), the bootstrap PI starts at a tiny duty and creeps up with the error, and the cold cap 0.17 (`BOOT_PI_COLD_CAP`) holds it until k' exists (5 to 15 minutes after the first heat).
+3. The wait is real but cheap: it costs about 7 min of first heat, 1 to 1.5 min at +20 C, and at most 3 min of a 9 to 10 h run. The long lag at 0.17 duty is the cold cap, not the dead wait.
+4. Every candidate that delivers heat earlier (a, b, c) makes the smallest kilns abort in the host sim, also kilns the engine completes today (guard 3 "heat commanded off 120 s but temperature rose", section 4). Candidate d (candle ramp 150 C/h) is the only one that shortens the run (19 min at the end of the candle phase), but it changes the stored result on small kilns. Recommendation: no production change now (section 6).
+
+## 1. Cause, with file and line (argued from code; confirmed by section 2)
+- Rendering a duty as relay time: `firmware/KilnFW/App/drivers/control/heater_output.c:98-110`. At each window start `on_ms = duty * window_ms`; `if (on_ms < min_on_ms) on_ms = 0` ("unachievably short, render as off, not rounded up", line 107-108). `min_on_ms` is the zone setting raised to `HEATER_MIN_ON_MS_FLOOR` (10 s, lines 76-84). With the zone settings of the run (window 60000 ms, min on 10000 ms) the smallest duty that gives a pulse is 0.1667. The executor path is `profile_executor_pid_tick.c:371` (`heater_output_duty`); the sim path is `sim_firing_eval.c:1028`, the same function.
+- Why duty is small first: the all-zones autotune starts every zone with the bootstrap PI (`autotune_boot_pi.h` header comment: Kp_d = 1/(0.04 span), Ti 3600 s). The setpoint starts at the reading and runs away at the bring-up ramp, so duty is Kp times a growing error (kp is the bootstrap value, not the zone's old PID).
+- Bring-up ramp rate: `autotune_engine_allzones.c:100-101`, `candle_rate = min(wizard max ramp, AUTOTUNE_AZ_CANDLE_RATE_C_PER_HR = 80 C/h)` (`autotune_engine_internal.h:1128`); the 300 C/h wizard maximum of the run is therefore cut to 80 C/h (1.33 C/min) until the candle target 120 C, then a 1 h hold.
+- Why exactly 0.17: `boot_pi_cap_duty` (`autotune_boot_pi.c`, near line 172) returns `BOOT_PI_COLD_CAP` (0.17) while `k_est <= 0`. k' is estimated only at every 5th 60 s block, needing 4 accepted 300 s windows with a mean relay duty above 0.004 (`boot_pi_close`). Duty 0.17 gives a 10.2 s pulse per 60 s window, the smallest pulse that passes the render rule, so the duties are quantised to the same thing and stay there until k' exists (real log: 898 s; sim: 900 s, or 600 s when heat started earlier).
+- Guard 3 (SR-10): `profile_executor.c:2560-2562` arms the heat-off window while duty is above 0 and the window renders no on-time. In the dead wait of the owner plant this window is open; it did not trip in the real run or in the sim (the neighbours were off too, the reading rise stayed under the margin).
+- Ordinary firings: same mechanism, measured in section 5.
+
+## 2. Reproduction, owner-like plant (measured)
+Driver `afh_run.py` (one process per row, `sim_tube_study` part `ownerreal`, autotune only, default stated level 910 C, cold start 19 C, wizard settings only; zone heater settings are the sim defaults: window 60 s, min on 10 s). The plant x1 (22000 J/C) reproduces the real first responses and cold rate (ATHIGH_STUDY section 2). x2 and x3 (44000, 66000) bracket the slow long climb. Times are the latest of the three zones, seconds from the start.
+
+Command: `python afh_run.py <sim_tube_study.exe> afh_main.csv --grid main` (54 rows) and `--grid T1222` (the owner's stated level 1222 C, 24 rows).
+
+Means over the three preset variants at mass x1, T 910 C (`afh_main.csv`):
+| candidate | first relay-on | +1 C | +5 C | +20 C | cap lifts | candle phase ends (RAMP to HOLD) | run (h) |
+|---|---|---|---|---|---|---|---|
+| dev | 421 | 656 | 997 | 1638 | 900 | 17494 | 10.20 |
+| a carry, bring-up only | 241 | 487 | 808 | 1554 | 615 | 17334 | 10.59 |
+| b carry, everywhere | 241 | 487 | 808 | 1554 | 615 | 17194 | 10.01 |
+| c floor pulse until first response | 1 | 251 | 803 | 1564 | 900 | 17588 | 10.53 |
+| d candle 150 C/h | 241 | 488 | 776 | 1214 | 600 | 16234 | 9.72 |
+The nominal variant alone: dev 421 / 659 / 992 / 1638, run 9.32 h; a 9.27; b 9.28; c 9.34; d 9.01. The run-hour means above differ by up to 0.4 h between rows that agree to 20 s at the end of the candle phase: the dwell end is chaotic by up to an hour (for example fast x1 dev 11.23 h, a 12.32, b 11.12, c 12.11, d 10.88). Only the candle-end column is a clean comparison of the first-heat effect. Real kiln for comparison (`real_kiln_first20min.csv`): first current at 476 to 581 s, cap lifted at 898 s.
+
+At mass x2 (44000) candidates a, b, c end at the 16 h cap with flags 0x1070E / 0x1010E (dev 15.18 h, flags 0x41050E) although the phase starts differ by under 30 s; the dwell converges at 7800 s in dev and not at all in the others. This is dwell chaos at the edge of the cap, not a first-heat effect. Mass x3 never completes in any row (reach stop), as in ATHIGH.
+
+Stated level 1222 C (`afh_t1222.csv`): the same first-heat times; end 14.19 h dev, 13.80 a, 14.23 b, 13.76 c, 13.46 d on nominal x1; slow x1 stores different gains for b and c (Kp 0.0164 / 0.0137 / 0.0167 and Ti about 6000 s against 0.0209 / 0.0209 / 0.0243 and 298 s in dev). So b and c can change a stored result at the owner's level.
+
+Gains and l_meas at T 910 C, nominal x1 (zone 0 / 1 / 2 Kp): dev 0.0223 / 0.0228 / 0.0265, Ti 250. a and b 0.0197 / 0.0201 / 0.0234, Ti 271 (about 12 percent lower Kp, because the single early pulse shortens `l_meas` from 190 / 124 / 117 s to 168 / 93 / 110 s). c and d: Kp and Ti identical to dev (c 0.0223 / 0.0228 / 0.0265, Ti 250; d Ti 251).
+
+## 3. Candidates (scratch code, `KILN_AFH_CAND`, `KILN_AFH_CANDLE`)
+- a: `heater_output_cfg_t.carry`, a new float `carry_ms` in the heater state; at a window start the demand duty x window plus the carry is delivered as one pulse once it reaches the minimum on-time, else carried (zero duty clears it). Switched on per zone only while k' is unknown.
+- b: the same, for every zone and every run (executor-wide, shared `heater_output.c`).
+- c: duty floored to min_on/window (0.1667) in the bootstrap path until the zone's first response (`resp.l_meas_s > 0`), then the existing cold cap and the WIZSIZE budget apply to the result (`boot_pi_cap_duty`).
+- d: `AUTOTUNE_AZ_CANDLE_RATE_C_PER_HR` 80 replaced by 150 (300 aborts the run with the reach stop in every owner row).
+
+## 4. Small and fast kilns with the WIZSIZE limit (measured, `afh_e3q_small.csv`, driver `afh_e3q_run.py`)
+`sim_autotune_e3q`, 7 small presets, 1 seed, `KILN_E3Q_ONLY`, `KILN_E3Q_TABLE=1`, with (`KILN_WZ=1`, size and power entered, limit live) and without the entered size. The run line is the first "E3Q run <preset> seed 1".
+- Dev, size not entered: small_tau15, small_tau15_b20, small_tau30_b50, small_tau30_pwr1p5 abort (guard 3, 0.2 h; as WIZSIZE_STUDY says); small_tau30_pwr0p7, small_tau60_pwr1p5, size_20min_1z complete.
+- Dev, size entered (WIZSIZE): small_tau15, tau15_b20 (budget stop only), tau30_b50, tau30_pwr1p5 complete.
+- Candidates a, b, c, size not entered: size_20min_1z, small_tau30_pwr0p7 and small_tau60_pwr1p5 now abort at 0.1 h with guard 3 ("heat commanded off 120 s but temperature rose 28 to 41 C"), which dev completes. They also abort on every row dev aborts.
+- Candidates a, b, c, size entered: small_tau15 (all three), small_tau15_b20 (a, b, c) and small_tau30_pwr1p5 (a, b, c) abort at 0.1 to 0.4 h; WIZSIZE no longer protects them. Same cause: a pulse is delivered before the PI would have asked for one, and on a kiln with a 15 to 30 s time constant one 10 s pulse already raises the reading by tens of degrees; the heat-off window that follows trips guard 3.
+- Candidate d (150 C/h): size not entered, completes where dev completes (size_20min_1z, tau30_pwr0p7, tau60_pwr1p5), but the closed-loop overshoot with the stored gains rises (M1 over 12.15 C for size_20min_1z against 2.09 C in dev; 11.94 and 7.82 C for small_tau30_b50; 6.6 and 7.0 C for tau30_pwr0p7). Size entered: small_tau15 aborts with guard 4 at 0.5 h (dev completes).
+- Overshoot of the first bring-up target (largest reading above the setpoint while the setpoint is at 100 to 120 C, `over120_c` in the CSV): dev about 14 to 52 C, c and a within a few C of it; b smaller (4 to 16 C) but only because b aborts or is quiet; none of the numbers is a pass or fail by itself. Read them with the abort column.
+The e3q known-shift table is not affected by this study (no production change). Because a, b, c change which presets complete, adopting any of them would shift the table (many rows) and need a ruling.
+Not run: the full e3q set, more than one seed, the real stack of a small kiln.
+
+## 5. Ordinary firing from cold (measured, `afh_ordinary_firing.txt`, `sim_tube_study` part `afhfire`, scratch)
+Owner plant, zone gains of the run (kp 0.0371, ki 0.0001, kd 0.7476), no feed-forward, 60 C/h to 100 C, hold 1 h, then 150 C/h to 300 C.
+| | first relay-on | +1 C | +5 C | +20 C | hold 100 C last 30 min: mean error / sd / 60 s p2p | zone 1 on-edges |
+|---|---|---|---|---|---|---|
+| dev | 221 s | 354 | 517 | 1273 | -0.00 / 0.64 / 2.2 | 139 |
+| b (carry everywhere) | 161 s | 292 | 500 | 1254 | +0.04 / 0.35 / 1.2 | 131 |
+| c | 221 s | 354 | 517 | 1273 | identical to dev | 139 |
+So yes: an ordinary firing from cold without a feed-forward model has the same dead wait (3.7 min at 60 C/h; it is the time for the error to reach 0.1667 / kp = 4.5 C). Candidate c does nothing there (it lives in the bootstrap path only). Candidate b shortens it by 1 min and, at a 100 C hold, lowers the ripple (sd 0.64 to 0.35 C, p2p 2.2 to 1.2 C) with fewer relay edges (131 against 139 on zone 1, 397 against 424 total): at low setpoints b is an improvement. b was not dropped for cost. It is dropped for the small-kiln aborts of section 4 (b is not safe as built). With a stored model, the feed-forward gives duty from the start and the wait is shorter; not measured.
+
+## 6. Guard 3 (SR-10) arming
+Dev can arm the heat-off window in the dead wait (duty above 0, no on-time in the window), and does in every dev row. It trips only when the reading rises more than the margin while the window is open for longer than the settle time. On the owner kiln and the owner-like plant it does not trip (0 trips in the dev rows). On small kilns dev trips it after the first pulse (the abort rows of section 4). Candidate c removes the open window on the big kilns (a pulse in every window) and creates the trips on the small kilns (first pulse at 1 s). Candidates a and b keep the window open between the sparse pulses; in the tube study's mirror the guard-3 feed said "held off" for every duty below 1/6 and gave 1 and 5 false trips on the fast x1 plant; I changed the mirror for the carry modes to the production meaning (no pulse in the last 60 s) and the trips went to 0 in the x1 rows. Whether the production definition (`on_ms_this_window == 0 && !relay_on`) behaves as that approximation was not measured.
+
+## 7. Recommendation
+Do not change the production firmware for this. The measured gain is small: about 7 min of first heat, 1 to 1.5 min at +20 C, at most 3 min of a 9 to 10 h run, and the cold cap (not the dead wait) is the slow part. Every candidate that adds an early or sparse pulse (a, b, c) makes small kilns abort that the engine completes today, with or without WIZSIZE; the owner plant gains nothing worth that. If the owner wants a faster start anyway, the only rule that saved real time without changing the stored gains on the owner plant is d (candle rate 150 C/h instead of 80: 19 min at the end of the candle phase, 0.3 to 0.5 h of the run on the nominal and slow x1 plants), but that is an owner decision about the candle (drying) ramp and it hurts small kilns (section 4), so it would need a gate on a known-large kiln (kiln_volume_l entered and R_est under 20 C/min; not measured). A cheaper and safer follow-up, not measured here: say in the start text that the first heat of a cold start can take 8 to 15 minutes.
+If a production change is made anyway (rule c, exact constants: floor duty = min_on_ms / window_ms = 0.1667 for zones with `at_bp` enabled and `k_est <= 0` and `resp.l_meas_s <= 0`, applied before `boot_pi_cap_duty`, only when the first-heat limit is not armed and a kiln size is entered with R_est at most 20 C/min): it touches `profile_executor_at_boot_pi.c` (`at_bp_cap_duty`) and `sim_firing_eval.c`, adds no field to the executor state if the rule is evaluated from existing `at_bp` data; budgets to re-check: executor stack 3440 of 3440 B (no headroom: the rule must not add a stack variable in `profile_executor_pid_tick.c`), `.dram0.data` 24866/25000, `.dram0.bss` 63936/65700. Candidates a and b add a float to `heater_output_state_t` per zone and a bool to the cfg, which is bss (zones) plus a layout fingerprint check. Tests to add: e3q presets small_tau15, tau15_b20, tau30_pwr1p5, size_20min_1z with and without KILN_WZ, host test for the floor, `check_e3q_shift_bounds` (the known-shift table must not change without a ruling).
+
+## 8. What was not measured
+Real ambient 8 C (sim 19 C); more than one e3q seed; the full e3q table; the production target build and its stack and RAM; candidate d gated by size; the guard-3 production definition under carry (section 6); a stored-model ordinary firing; whether the cap lifting earlier would matter on the real kiln; the guard-3 root cause of the small-kiln aborts beyond the mechanism described (the first pulse comes before the PI would have issued one).
