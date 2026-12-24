@@ -969,6 +969,7 @@ static int rx_selfcheck(void)
         } else if (rows[k].guard == 9) {
             rx_sc_true("finshort: ends DONE (finished, not faulted), reason drift_end, no trip recorded, no run fault, heat off", o.finished && !o.faulted && (int)s_exec.wzr.reason == 4 && s_ntrip == 0 && s_exec.state == PROFILE_EXEC_DONE && s_exec.fault_reason[0] == '\0' && !s_exec.zones[0].relay_commanded_on && !s_exec.zones[1].relay_commanded_on && !s_exec.zones[2].relay_commanded_on);
             rx_sc_check("finshort: end second (the same second dev ends it as a guard 4 fault)", o.t_end_s, rows[k].trip_s, 20.0);
+            rx_sc_true("finshort: the run-state breadcrumb on the end tick says DONE, not FAULTED (done_now read under the lock)", g_last_run_state_note_phase == RUN_STATE_PHASE_DONE);
             rx_sc_true("finshort: the tripping zone is the top zone", s_exec.wzr.last_mask == 4u);
         } else {
             const double t = rx_sc_first_trip_s(true, rows[k].guard);
