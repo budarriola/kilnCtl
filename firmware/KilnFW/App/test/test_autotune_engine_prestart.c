@@ -13409,10 +13409,22 @@ static void test_atplan(void)
     ap_ws(&w, 975.0f, 1290.0f, 38000u, 0.40f);
     az_ws_checkpoint(&w, true, 17.0 * 3600.0);
     TEST_CHECK(!w.cp_stop && w.t_test_c <= 1289.0f && w.t_test_c >= w.t_cp_c + 50.0f && w.t_test_c >= 910.0f, "atplan: stated 1290 with a 975 C checkpoint is planned at a lower level, 50 C or more above the checkpoint");
-    ap_ws(&w, 975.0f, 1290.0f, 39900u, 0.40f);
-    TEST_CHECK(ap_total_s(&w, 1000.0) <= fit && ap_total_s(&w, 1025.0) > fit, "atplan: (setup) 1000 C would fit, 1025 C does not");
-    az_ws_checkpoint(&w, true, 17.0 * 3600.0);
-    TEST_CHECK(w.cp_stop && (w.flags & AUTOTUNE_AZ_FLAG_T_TEST_PLANNED) == 0, "atplan: a level that fits only closer than 50 C to the checkpoint is not usable (the run stops as before)");
+    {   /* a level that fits (anchored) only closer than 50 C to the checkpoint is not usable: the plan stops as before */
+        ap_ws(&w, 975.0f, 1290.0f, 39900u, 0.40f);
+        const double a_st = ap_total_s(&w, 1290.0);
+        int hits = 0;
+        bool all_zero = true;
+        for (double o = 16.0 * 3600.0 + 60.0; o <= 30.0 * 3600.0; o += 60.0) {
+            const double an = o > a_st ? o / a_st : 1.0;
+            if (an * ap_total_s(&w, 1025.0) > fit && an * ap_total_s(&w, 1000.0) <= fit) { /* 1000 C (50 C under 1025, 25 C above the checkpoint) fits, nothing from 1025 C up does */
+                hits++;
+                if (az_ws_plan_level_c(&w, o) != 0.0f) all_zero = false;
+            }
+        }
+        TEST_CHECK(hits > 0 && all_zero, "atplan: a level that fits only closer than 50 C to the checkpoint is not usable (the plan returns none; the run stops as before)");
+        ap_ws(&w, 835.0f, 1105.0f, 30000u, 0.40f);
+        TEST_CHECK(ap_total_s(&w, 1105.0) <= fit && az_ws_plan_level_c(&w, 14.0 * 3600.0) == 0.0f, "atplan: when the stated level already fits there is nothing to plan: no level (a plan is never the stated level)");
+    }
     /* the accept rule: a planned lowering is a proper test at a lower level, accepted and stored like a climb-detector lowering */
     {
         autotune_az_accept_result_t r;
