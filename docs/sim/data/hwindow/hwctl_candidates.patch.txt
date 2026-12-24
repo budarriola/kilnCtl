@@ -1,0 +1,109 @@
+diff --git a/firmware/KilnFW/App/drivers/control/heater_output.c b/firmware/KilnFW/App/drivers/control/heater_output.c
+index d39c62716..b63eb5ac3 100644
+--- a/firmware/KilnFW/App/drivers/control/heater_output.c
++++ b/firmware/KilnFW/App/drivers/control/heater_output.c
+@@ -2,6 +2,7 @@
+ 
+ #include <math.h>
+ #include <string.h>
++#include <stdlib.h>
+ 
+ void heater_output_reset(heater_output_state_t *state)
+ {
+@@ -112,6 +113,20 @@ static bool heater_output_duty_ex(heater_output_state_t *state, const heater_out
+         state->on_ms_this_window = on_ms;
+     }
+ 
++    { /* HWCTL scratch: HW_CAND 1 = C1 early off, 2 = C2 early off + extend (env-gated, patch text only) */
++        static int cand = -1;
++        if (cand < 0) { const char *e = getenv("HW_CAND"); cand = e ? atoi(e) : 0; }
++        if (cand >= 1 && state->window_elapsed_ms > 0 && state->window_elapsed_ms < state->on_ms_this_window) {
++            uint32_t el = state->window_elapsed_ms;
++            uint32_t c = (uint32_t)(duty * (float)cfg->window_ms);
++            if (c < min_on_ms) c = 0; else if (cfg->window_ms - c < cfg->min_off_ms) c = cfg->window_ms;
++            if (c <= el) {
++                if (cfg->window_ms - el >= cfg->min_off_ms) state->on_ms_this_window = el; /* cut: relay stays off until the window ends */
++            } else if (cand >= 2 && c > state->on_ms_this_window) {
++                state->on_ms_this_window = c; /* extend the one pulse */
++            }
++        }
++    }
+     bool want_on = state->window_elapsed_ms < state->on_ms_this_window;
+ 
+     /* Running min-on hold. The window quantization above cannot cover every
+diff --git a/firmware/KilnFW/App/drivers/control/profile_executor.c b/firmware/KilnFW/App/drivers/control/profile_executor.c
+index c049ea5fa..19a58ebbe 100644
+--- a/firmware/KilnFW/App/drivers/control/profile_executor.c
++++ b/firmware/KilnFW/App/drivers/control/profile_executor.c
+@@ -2557,6 +2557,7 @@ void executor_task_entry(void *arg)
+                 /* SR-10: positive duty rendered as relay OFF for the whole
+                  * window (below the minimum on-time) still arms guard 3. */
+                 .reading_held = z->tc_held, /* tcdrop L5 */
++                .relay_cmd_on = heater_zone_applies_relay && z->heater_state.relay_on, /* HWCTL scratch */
+                 .relay_held_off = heater_zone_applies_relay && !heat_blocked_for_guards && z->duty > 0.0f &&
+                                   z->heater_state.window_started && z->heater_state.on_ms_this_window == 0 &&
+                                   !z->heater_state.relay_on,
+diff --git a/firmware/KilnFW/App/drivers/control/thermal_guard.c b/firmware/KilnFW/App/drivers/control/thermal_guard.c
+index f90f7fd81..e6f0b0849 100644
+--- a/firmware/KilnFW/App/drivers/control/thermal_guard.c
++++ b/firmware/KilnFW/App/drivers/control/thermal_guard.c
+@@ -4,6 +4,7 @@
+ 
+ #include <math.h>
+ #include <stdarg.h>
++#include <stdlib.h>
+ #include <stdio.h>
+ #include <string.h>
+ 
+@@ -339,6 +340,8 @@ static uint8_t effective_ticks(float cfg_val, uint8_t fallback)
+ }
+ 
+ /* guard 3 CT path for one tick of a heat-off window past its first tick (shared by thermal_guard_tick and thermal_guard_ct_tick). */
++static bool hwctl_c3(const thermal_guard_input_t *in) { static int c3 = -1; if (c3 < 0) { const char *e = getenv("HW_C3"); c3 = e ? atoi(e) : 0; } return c3 && in->relay_cmd_on; }
++
+ static bool guard3_ct_step(thermal_guard_state_t *state, const thermal_guard_input_t *in)
+ {
+     if (in->ct_stale) {
+@@ -370,7 +373,7 @@ bool thermal_guard_ct_tick(thermal_guard_state_t *state, const thermal_guard_inp
+     /* A ride-through zone is latched is_tripped / SENSOR_INVALID by the guard 6 trip that sent it into ride-through; that is the one latch this
+      * tick runs through (any other trip stays final). A CT trip replaces the reason with RUNAWAY, which escalates globally. */
+     if (state->is_tripped && state->reason != THERMAL_GUARD_TRIP_SENSOR_INVALID) return false;
+-    if (in->on_off_zone || !(in->commanded_duty <= 0.0f || in->relay_held_off)) {
++    if (in->on_off_zone || !(in->commanded_duty <= 0.0f || in->relay_held_off) || hwctl_c3(in)) {
+         state->off_window_active = false;
+         state->ct_weld_s = 0.0f;
+         return false;
+@@ -899,7 +902,7 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t
+         state->runaway_rate_baseline_valid = false;
+         state->runaway_prev_rate_valid = false;
+         state->ct_weld_s = 0.0f;
+-    } else if (in->commanded_duty <= 0.0f || in->relay_held_off) {
++    } else if ((in->commanded_duty <= 0.0f || in->relay_held_off) && !hwctl_c3(in)) {
+         state->ct_stretch_active = false; /* szct: the heat-off window times its own wait */
+         /* g3lag 2026-12-19 (first all-zones autotune, tubed TCs, false "welded relay" 160 s after heat-off):
+          * 1) rise/rate use the MEASURED reading only (no sheath-lead term, it amplifies noise);
+diff --git a/firmware/KilnFW/App/drivers/control/thermal_guard.h b/firmware/KilnFW/App/drivers/control/thermal_guard.h
+index 0ed3844c7..4cdfa688d 100644
+--- a/firmware/KilnFW/App/drivers/control/thermal_guard.h
++++ b/firmware/KilnFW/App/drivers/control/thermal_guard.h
+@@ -350,6 +350,7 @@ typedef struct {
+     bool  ct_stale;
+     float ct_current_a;
+     float ct_weld_threshold_a;
++    bool  relay_cmd_on; /* HWCTL scratch: the relay is commanded on this tick */
+     /* g4ct (fourth review MED-1): the current threshold guard 4's evidence uses: an ABSOLUTE floor (the executor passes GUARD3_CT_MIN_ABS_A), never a ratio of a stored
+      * normal current and not guard 3's ct_weld_threshold_a (which can be the Pico's i_present, half the smallest stored normal). NaN or not above 0 = not supplied:
+      * guard 4 then falls back to ct_weld_threshold_a (unit tests that fill only that field). */
+diff --git a/firmware/KilnFW/App/test/sim_realexec.c b/firmware/KilnFW/App/test/sim_realexec.c
+index 746e2cce2..37e43131b 100644
+--- a/firmware/KilnFW/App/test/sim_realexec.c
++++ b/firmware/KilnFW/App/test/sim_realexec.c
+@@ -354,7 +354,7 @@ static void rx_configure_zones(int nz, float kiln_max_c)
+     g_stub_pid_gains[0] = s_kp, g_stub_pid_gains[1] = s_kp / s_ti, g_stub_pid_gains[2] = 0.0f;
+     for (int z = 0; z < nz; z++) {
+         if (!s_zin[z].have) continue;
+-        g_stub_pid_zone_on[z] = true, g_stub_pid_zone_gains[z][0] = s_zin[z].kp, g_stub_pid_zone_gains[z][1] = s_zin[z].ki, g_stub_pid_zone_gains[z][2] = s_zin[z].kd;
++        g_stub_pid_zone_on[z] = true, g_stub_pid_zone_gains[z][0] = s_zin[z].kp * (getenv("RX_KP_X") ? (float)atof(getenv("RX_KP_X")) : 1.0f), g_stub_pid_zone_gains[z][1] = s_zin[z].ki * (getenv("RX_KI_X") ? (float)atof(getenv("RX_KI_X")) : 1.0f), g_stub_pid_zone_gains[z][2] = s_zin[z].kd; /* HWCTL scratch C4 */
+         const rx_zin_t *q = &s_zin[z];
+         const bool nomodel = getenv("RX_NOMODEL") && ((atoi(getenv("RX_NOMODEL")) >> z) & 1), noloss = nomodel || (getenv("RX_NOLOSS") && ((atoi(getenv("RX_NOLOSS")) >> z) & 1)); /* RX_NOMODEL / RX_NOLOSS = zone bit mask (1 bottom, 2 middle, 4 top): drop the stored FF model and loss model / only the loss model; off by default */
+         if (q->ffon && !nomodel) g_stub_model_k_dc[z] = q->k, g_stub_model_tau_s[z] = q->tau, g_stub_model_dead_s[z] = q->dead;
