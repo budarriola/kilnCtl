@@ -280,6 +280,9 @@ x2/x3 grid (56 rows): A 1, V 1, B 21, S 25, R 8, before and after. Nothing chang
 
 The earlier first-package table (base 9cf4ea43f, 61 to 63 accepted) is superseded by this one; the two changed rows are the same.
 
+### e3q outcome (atplan3)
+After the anchor, with planned runs back in the gated pools, `sim_at_e3q` reports 3 gate failures and one pin failure; it is NOT green and the pooling change is not committed (it sits as an uncommitted edit of `sim_autotune_e3q.c`). `size_6h_3z` seed 4 is planned to 981 C (ends 14.5 h in the relay pass). In the fit-failed pass its dwell-only gains give e3y_settle_excess 5267 s against 1200 s (M1 settle 10630 s, ORACLE 5363 s), e3y_mean_hi 1.119 against 0.5 and e3y_rms_excess 0.799 against 0.75. The same run in the main (relay) pass is normal: settle 5565 s, spread 0.01. The coverage pin `E3Q_COVERED_PRESETS` also reads 18 where 17 is pinned, because size_6h_3z now has a gated firing. Diagnosis: a stated-level run at 981 C is not reachable in the sim (the checkpoint temperature follows the stated level, and a stated 981 C stops at the checkpoint on that seed). A directly stated 941 C run of seed 2 of the same preset, with no plan involved, also fails the fitfail settle gate (3455 s against 1200 s). So the failure follows the low test level with dwell-only gains on that plant, not the planned path. Coordinator ruling needed (gate, known-shift entry, or engine). `hold_0p86` seed 1 is planned to about 1010 C and ends at 14.7 h with a result (dev stops it at the checkpoint at about 9.0 h).
+
 ### Not run
 The real kiln; the planned lowering through the real executor (the sim's fake executor honours the hold-now at the planned setpoint; the real executor takes the same `profile_executor_at_hold_now` call the climb detector uses, which rewrites the final segment to a step to the given level); a trigger on the scaled estimate instead of the origin estimate.
 
