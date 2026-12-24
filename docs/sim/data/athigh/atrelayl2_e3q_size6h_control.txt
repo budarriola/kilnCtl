@@ -1,0 +1,21 @@
+atrelayl2 re-run of the atplan4 unplanned control for size_6h_3z (2026-12-24)
+How it was made: the same control as atplan4_e3q_size6h_control.txt, on the atrelayl2 code (dwell-only model dead time scaled like ATTIME). A scratch worktree at the atrelayl2 commit b3d559ed2 with two host-only edits that are NOT in the commit:
+  1. autotune_engine_allzones_fit.c, az_ws_checkpoint: if getenv("KILN_NOESTSTOP") then run_est_s = 0.0 before the fits and the plan, so the checkpoint estimate never stops or plans a run.
+  2. sim_autotune_e3q.c, main: if getenv("KILN_T981") then s_m1_t_test_c = 981.0f (the stated level of the control).
+Command: KILN_NOESTSTOP=1 KILN_T981=1 KILN_E3Q_ONLY=size_6h_3z KILN_E3Q_TABLE=1, sim_at_e3q, 5 seeds. The scratch tree is removed. The sweep verdict of that run is FAIL only because the known-shift table is for the gated run (see the end).
+
+== after (atrelayl2), fit-failed pass, stated 981 C, no plan ==
+seed 1 : M1 over 1.03 under 0.79 spread 0.48 settle 5501 s | ORACLE over 2.81 settle 5175 s
+seed 2 : M1 over 1.06 under 0.17 spread 0.31 settle 4888 s | ORACLE over 3.20 settle 4996 s
+seed 3 : M1 over 1.29 under 0.26 spread 0.61 settle 4656 s | ORACLE over 3.24 settle 5476 s
+seed 4 : M1 over 0.99 under 0.41 spread 0.43 settle 4914 s | ORACLE over 3.17 settle 5363 s
+seed 5 : M1 over 0.99 under 0.97 spread 0.54 settle 5634 s | ORACLE over 2.96 settle 5212 s
+Means: M1 over 1.07 | ORACLE 3.08; worst-seed excess -1.78 (worst M1 overshoot 1.29 C, seed 3); settle 5119 | 5244 s, e3y_settle_excess 422 s; signed mean hi -0.05 | +1.09 (an excess of -1.14 C, so e3y_mean_hi passes); under 0.52 | 0.00 (excess 0.97); signed mean lo -0.52 | +1.06; RMS 1.48 | 1.59; p2p 5.80 | 3.23; cone hi +0.62 | +0.50 (excess +0.14).
+
+== before (atplan4_e3q_size6h_control.txt, same control on the pre-change code) ==
+fit-failed settle 10445, 9625, 10465, 4959, 9845 s (seed 1 to 5) against the oracle 4996 to 5476 s; worst overshoot 6.48 C (seed 2); e3y_settle_excess 5270 s; e3y_mean_hi 4.6039; e3y_rms_excess 4.1742; e3y_mean_lo 1.4581; cone excess +0.18.
+
+== reading ==
+- The slow settle and the overshoot are gone on all 5 seeds: settle 4656 to 5634 s (4 of 5 seeds were 9625 to 10465 s), worst overshoot 1.29 C (was 6.48 C), e3y_settle_excess 422 s (was 5270 s, gate 1200 s).
+- The cost is under-hold. Seed 5 undershoots 0.97 C, seed 1 0.79 C (before: 0.00 on 4 of 5). e3y_mean_lo comes out at 1.99 (gate 0.5, the 2026-12-17 ruled bound 1.3899 for the planned seed) and e3y_p2p_excess at 3.99 (bound 3.1883), both beyond those bounds. Those two bounds belong to the planned case; an unplanned run of this plant at 981 C is not in the gated sweep, so no bound was changed.
+- So the control shows the failure of the old code is removed, and a smaller one of the opposite sign appears. It is the 5-seed table of this one control, not the 10-seed result.
