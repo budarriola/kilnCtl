@@ -1,0 +1,3 @@
+RXZ 0 kp 0.0223323144 ki 8.92524404e-05 kd 0 dtau 30 b 1 range 25 derive 1 ffon 1 k 1481.8 tau 31169.3984 dead 93.3259659 fzon 0 fit_t 910 fit_a 19 lsrc 0 alpha 0.000346061453 beta 2.54586527e-14 tamb 19 tlo 687.25 thi 910
+RXZ 1 kp 0.0228088219 ki 9.1156835e-05 kd 0 dtau 30 b 1 range 25 derive 1 ffon 1 k 1754.1 tau 15778.9463 dead 82.333519 fzon 0 fit_t 910 fit_a 19 lsrc 0 alpha 0.000315427693 beta 4.33527692e-14 tamb 19 tlo 687.25 thi 910
+RXZ 2 kp 0.0265169051 ki 0.000105976411 kd 0 dtau 30 b 1 range 25 derive 1 ffon 1 k 1459.0 tau 18277.3926 dead 82.7786484 fzon 0 fit_t 910 fit_a 19 lsrc 0 alpha 0.000354209944 beta 5.61044876e-14 tamb 19 tlo 687.25 thi 910

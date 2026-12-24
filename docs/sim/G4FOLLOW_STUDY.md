@@ -7,6 +7,7 @@ Why parked (coordinator ruling 2026-12-24): the evidence behind the owner decisi
 - After the review fix "no model, no hand-off" only that 1 row still changes (section 8).
 - With a stub model so that the hand-off truly follows a peer (`RX_STUBMODEL`, in the unlanded patch; k 1400, tau 600 s, dead time 30 s, one parameter set for all zones), 24 of the same 36 rows hand off and end DONE instead of a fault: 12 end closer to plan and 12 end worse. The worse ones are mostly an over-fire of the handed-off zone (brtf6slow z1 slide 0.6 from 1000 C: +0.56 to +3.25 cone; brtf6slow z1 slide 1.0 from 1100 C: -0.25 to +2.91; brtf6nom z1 slide 1.0 from 900 C: +6.75 to +7.16). Over-firing is as bad as under-firing.
 - Limits of that measurement: one stub parameter set, ratio 1 between zones, only the 36 rows rerun.
+Update 2026-12-24 (g4opt, section 9): all three options were measured with real per-zone models on the 420 fault rows, 36 dead-element rows, 84 weak-element rows and the 160 healthy rows. B (zone off) against A: 34 of 420 fault rows change (19 better, 15 same, 0 worse; 18 end DONE, 16 end in a later fault), no zone ends further from plan, 0 healthy rows change. C (true follow, autotune models) against A: 34 rows change, 12 better, 4 same, 18 worse by the study rule, 11 rows with a newly over-fired zone (up to +6.26 cone, 1296 C), 33 end DONE, 0 healthy rows change. The follow ratio does not hold a healthy zone within a few degrees (40 to 94 C, section 9.2). K4 open, dead element, welded relay and frozen rows never hand off. One of 84 weak-element rows hands off; there C is better than B. Recommendation in 9.10: B over C, A if the owner will not accept a long run on an unexplained zone.
 Open owner choice (to be asked later, not decided):
 1. Keep the fault (dev today).
 2. Switch that zone's heat off and carry on with the others (the behaviour the 19 / 16 / 1 result actually describes).
@@ -210,3 +211,161 @@ Method as in section 7 (`docs/sim/data/g4follow/`, `RX_G4FOLLOW_OFF=1` for dev).
 - Healthy sets: brtf6slow perturbations 59 rows, C6IRED 53 rows, 48-row matrix: 0 rows change, and each equals the earlier dev file. Stall set (36 rows): 0 change now (the weak-element row that changed before is a brtf6slow row with no model). The lead back-off sweep (22 rows) is refused in the production build on both sides, as before, and was not rerun.
 - Dev rows equal the earlier dev files for all sets (0 rows differ).
 - Extra measurement, not asked for, because the finding above leaves the benefit of a hand-off with a model unmeasured. A new host-only switch `RX_STUBMODEL=<k_dc>` gives the three zones a stored model (k_dc as given, tau 600 s, dead time 30 s). Same 36 jobs (`jobs_changed36.txt`) with 1400, dev side `RX_G4FOLLOW_OFF=1`, files `rework_model_off.csv` and `rework_model_new.csv`. 24 rows change, all from fault to DONE, 12 unchanged. By the section 2 rule 12 end closer to plan (mostly zone 2 rows: bottom and middle cones from -3 or -4 to about -1 and -0.3) and 12 end worse. The worse rows are mostly over-fire of the handed-off zone: brtf6slow z1 slide 0.6 from 1000 C middle +0.56 to +3.25, slide 1.0 from 900 C middle -1.73 to +1.80 (from under-fire to over-fire), brtf6slow z1 slide 1.0 from 1100 C middle -0.25 to +2.91, brtf6nom z1 slide 1.0 from 900 C middle +6.75 to +7.16, p15s z2 stuck top +2.73 to +3.13. With the model the dev side itself changes (the feed-forward uses it), so these rows cannot be compared with the section 7 tables. One parameter set only; it shows that the benefit is not established where a hand-off really follows a peer, and the coordinator should decide whether to build it as it stands.
+
+## 9. Options A, B, C with real per-zone models, 2026-12-24
+Measured on the real-executor harness, all simulation. Nothing was run on a board or the kiln. The package answers the owner choice listed in the status block: A keep the fault (dev), B switch that zone's heat off and let the others carry on, C hand the zone to ride-through so it follows a peer, scaled by the stored models. Data and scripts: `docs/sim/data/g4follow/opt_*` (CSV per mode and set, `opt_changed_rows.csv`, `opt_side_by_side.csv`, `opt_analysis.txt`). Harness changes: `g4opt_harness.patch.txt`, a second patch to apply on top of `g4follow_unlanded.patch.txt` (dev 2246c1816 plus the parked patch, with the parked patch's test-file hunks and its decoder changes left out because they no longer apply; none of them is needed by `sim_realexec`).
+
+### 9.1 Method
+- Same executable for every option. Option A is `RX_G4FOLLOW_OFF=1`. Option C is the parked patch as it is (model required for the zone and its peer). Option B is the new host-only switch `RX_G4FOLLOW_OFF=2`: same trigger and same eligibility as C (drift trip, not finished-short eligible only because the climb condition failed, a weak-zone release earlier, a working peer), the model requirement not applied. The zone goes into the existing latched ride-through (its guards stop, as in ride-through) and its duty is latched to 0 for the rest of the firing. The other zones carry on.
+- Stored models. The built-in brtf6 rows have no stored zone model, so the ride-through ratio had nothing to use. New switch `RX_RTMODEL=<RXZ file>` gives only the ride-through lookup (`rt_u_hold`, through a host hook) its own per-zone model table. The feed-forward and the PID start keep the model they had, so the options differ in the hand-off alone. Models used:
+  - M1, the autotune result of the plant. The rehearsal mirror (`KILN_TUBE_PART=rehearse`) already stores one autotune accept per plant in `docs/sim/data/g1slow_plants/R_<variant>_<ctot>.txt` (gain, time constant, dead time and loss model, each zone its own). brtf6nom is variant 0 (R_0_22000), brtf6slow is variant 2 (R_2_22000). Values (k, tau s, dead s): nominal zones 0, 1, 2: 2488 / 31169 / 93, 2437 / 15779 / 82, 2096 / 18277 / 83; slow: 1782 / 21063 / 90, 1772 / 11283 / 79, 1521 / 12812 / 79. The p15n and p15s rows already load these files, so their trunk model is M1 and needs no switch.
+  - M3, an oracle hold-ratio model, used as a sensitivity run only. For each plant the constant K of each zone is (setpoint minus ambient) divided by that zone's mean duty over the last two hours of the healthy run (no loss model, the autotune tau and dead time kept). It is hindsight, no autotune could produce it. Files `opt_model_nom|slow|p15n|p15s.txt`.
+- Comparators. A model in ride-through also changes the existing lost-thermocouple ride-through (12 pulled rows: with M1 the pulled zone follows a peer instead of getting duty 0). That is not an effect of the hand-off. So B and C are compared with A1, which is A with the same M1 table (`RX_G4FOLLOW_OFF=1` plus `RX_RTMODEL`). C with M3 (mode X) is compared with A3 (A with M3). Option A itself (no ride-through model on the brtf6 rows) is the pin against the committed dev files.
+- Modes: A, B (no model anywhere: the 2026-12-23 condition), A1, B1, C, A3, X. Sets: the 420 fault rows (`jobs_faults.txt`), 36 dead-element rows (new, `RX_FAULT=dead`, 4 schedules, 3 zones, 900 / 1000 / 1100 C), the 36 weak-element rows (`jobs_stall.txt`), 48 more weak-element rows (36 on p15n and p15s at 0.6, 0.4, 0.2 of power from 1000 C or from the hold, 12 with the top zone weak from the start at 0.5, 0.65, 0.8), and the healthy sets (59 brtf6slow perturbations, 53 C6IRED, 48-row matrix) with modes A, B, C. Zone order bottom, middle, top. Every row targets cone 6, so the cone figures are offsets from cone 6. Plan peak for the peak columns is the true peak of the healthy run of the same schedule (`tableF.py` REF).
+- Pins. Option A rows equal the committed dev rows field for field: 420 of 420 against `C0.csv`, 59 of 59 `H0_pert.csv`, 53 of 53 `H0_alt21.csv`, 48 of 48 `HB0.csv` (end, hours, cones), 36 of 36 `S0.csv`. The clean rebuild of the scratch tree (from the committed patches, no debug code) reproduced all 34 hand-off rows of A1, B1 and C exactly. The self-check of `sim_realexec` passes in the scratch build.
+
+### 9.2 Do the models hold a healthy handed-off zone near its peer? No.
+Check: one healthy zone forced into ride-through (`RX_RT_AT`, `RX_RT_ZONE`) at 14000 s (brtf6) or 21000 s (p15n), compared with the healthy run: how far the zone moves away from its peer, and how far from its own healthy trace. Files `opt_sanity_m1.csv`, `opt_sanity_m3.csv`.
+- M1: the largest shift of (zone minus peer) is 41 to 94 C in every one of the 9 runs (for example nominal middle zone +75 C, slow bottom zone -94 C, p15n middle zone +82 C), still 22 to 79 C one hour later in 8 of 9. Two of the nine runs (p15n middle zone and top zone) ended in a trip.
+- M3 (oracle): 34 to 90 C in every run, 2 to 37 C one hour later (nominal bottom zone -2 C, but +55 C after two hours). One run (p15n top zone) ended in a trip.
+- So with either model the ride-through follow does not hold a healthy zone within a few degrees. The reason is the open loop: a copied duty with one constant ratio cannot follow the zones' different thermal masses (the bottom zone has twice the capacity of the middle one in this plant) and the coupling. I did not find a model that passes this check, so C is measured with M1 (the realistic one) and with M3 (the best ratio I could build), and both are reported.
+
+### 9.3 The 420 fault rows (and the other fault sets): B and C against A1
+"Changed" means any difference in end state, end second, peaks or cones. Rule 1 is the study rule on the worst zone (section 2: worse when a zone is over-fired by more than 0.35 cone and more than 0.35 above its A value, or the most negative zone falls more than 0.35 lower; better when the largest absolute cone is smaller by more than 0.35). Rule 2 is per zone: worse when ANY zone ends more than 0.35 cone further from plan than under A. Separate counts: rows where any zone ends over +0.35 and was not over +0.35 under A, and rows where any zone ends under -0.35 and was not under A.
+
+Option B (zone off), against A1, fault rows:
+| class | rows | hand-off rows = changed | rule 1 better / same / worse | rule 2 worse | new over-fired zone | new under-fired zone | new end DONE | new fault g4 / g1 |
+|---|---|---|---|---|---|---|---|---|
+| slide | 126 | 21 | 16 / 5 / 0 | 0 | 0 | 0 | 11 | 5 / 5 |
+| noisy stuck | 84 | 11 | 3 / 8 / 0 | 0 | 0 | 0 | 6 | 5 / 0 |
+| detached | 42 | 2 | 0 / 2 / 0 | 0 | 0 | 0 | 1 | 1 / 0 |
+| pulled, frozen, welded relay, K4 open | 168 | 0 | | | | | | |
+| total | 420 | 34 | 19 / 15 / 0 | 0 | 0 | 0 | 18 | 11 / 5 |
+
+Option C (true follow, M1), against A1, fault rows:
+| class | rows | hand-off rows = changed | rule 1 better / same / worse | rule 2 worse | new over-fired zone | new under-fired zone | new end DONE | new fault g4 / g1 |
+|---|---|---|---|---|---|---|---|---|
+| slide | 126 | 21 | 6 / 1 / 14 | 9 | 9 | 0 | 20 | 1 / 0 |
+| noisy stuck | 84 | 11 | 5 / 2 / 4 | 3 | 2 | 0 | 11 | 0 / 0 |
+| detached | 42 | 2 | 1 / 1 / 0 | 0 | 0 | 0 | 2 | 0 / 0 |
+| pulled, frozen, welded relay, K4 open | 168 | 0 | | | | | | |
+| total | 420 | 34 | 12 / 4 / 18 | 12 | 11 | 0 | 33 | 1 / 0 |
+
+Option C with the oracle model M3, against A3: 34 changed, rule 1 14 / 4 / 16, rule 2 worse 11, new over-fired zone in 10 rows, none under, 34 end DONE. The model quality does not change the picture.
+
+The other sets, for each option: dead element (36 rows, A1 / B1 / C / X): 0 hand-offs, 0 rows change. Weak element (36 rows): 1 row changes in every option (section 9.6). The 48 extra weak-element rows: 0 hand-offs, 0 rows change. Healthy sets (59 + 53 + 48 = 160 rows): 0 hand-offs, 0 rows change for B and for C, every field equal to A (the old 22-row lead back-off sweep was not rerun, see Not run).
+
+Record of the 2026-12-23 condition (zone off, no model anywhere, mode B against pinned A): 36 of 420 rows change, rule 1 19 better, 17 same, 0 worse, 19 DONE, 12 fault g4, 5 fault g1. The 36 include the 2 pulled rows the earlier note described. It is the same number as the old "36 of 420" and shows what that measurement really was.
+
+What changed in the end state. Under A every one of the 34 hand-off rows ends in a guard 4 fault at the trip second. Under B 18 end DONE, 11 fault in guard 4 and 5 in guard 1 later (median 5575 s later), and in 19 of 34 rows a second zone is handed off. Under C 33 end DONE and 1 ends in guard 4; no second hand-off happens. The first zone handed off is the injected zone in all 34 rows for every option, so the right zone is always the one that trips first. The firing under B ends a median 5080 s after the A fault second for DONE rows. Under C the end is a median 5037 s later (all 34 rows).
+
+### 9.4 Every changed row, cone per zone
+Cones bottom / middle / top at cone 6, `*` marks a handed-off zone, end: `done`, `fg4` fault guard 4, `fg1` fault guard 1, then the end second. A here means A1. Rows with a hand-off, all of them (34 fault rows and the one weak-element row). The full CSV with peaks and the X column is `opt_side_by_side.csv`; the long form with deltas per zone and the two rules per row is `opt_changed_rows.csv`.
+| row: schedule, injected zone, fault, parameter, injected from (C) | A end, s | A cones bot / mid / top | B end, s | B cones | C end, s | C cones |
+|---|---|---|---|---|---|---|
+| brtf6nom z1 nstuck 10 1000 | fg4 17947 | -5.90 / -2.92 / -5.22 | done 30891 | -0.48 / -2.79* / -0.34 | done 29051 | -0.63 / +6.26* / -0.37 |
+| brtf6nom z1 slide 1.0 900 | fg4 23608 | -1.34 / +6.12 / -1.23 | done 26626 | -0.02 / +6.22* / -0.50 | done 26778 | -0.02 / +7.84* / -0.51 |
+| brtf6nom z2 nstuck 10 1000 | fg4 18123 | -5.96 / -5.23 / -3.59 | done 28761 | -0.53 / -0.40 / -3.49* | done 33687 | -0.49 / -0.39 / +0.92* |
+| brtf6nom z2 nstuck 10 1100 | fg4 36120 | -2.03 / -1.23 / +9.00 | done 38257 | -1.13 / -0.41 / +9.00* | done 38240 | -1.14 / -0.40 / +9.00* |
+| brtf6nom z2 slide 1.0 1000 | fg4 25014 | -2.03 / -1.89 / +3.70 | done 29986 | -0.55 / -0.53 / +3.80* | done 31108 | -0.40 / -0.49 / +7.11* |
+| brtf6nom z2 slide 1.0 900 | fg4 25441 | -3.46 / -2.66 / +3.03 | done 29453 | -1.17 / -0.49 / +3.12* | done 29437 | -1.20 / -0.46 / +5.87* |
+| brtf6slow z0 detached 0 1000 | fg4 18122 | -6.86 / -5.78 / -6.04 | fg4 23499 | -6.61* / -2.76 / -3.24 | done 36326 | -1.24* / -0.49 / -0.37 |
+| brtf6slow z0 nstuck 10 1000 | fg4 20233 | -5.24 / -3.75 / -4.47 | fg4 26005 | -5.01* / -2.41 / -2.71 | done 36986 | -1.20* / -0.52 / -0.36 |
+| brtf6slow z0 nstuck 10 1100 | fg4 29733 | -2.77 / -1.74 / -1.86 | fg4 33730 | -2.64* / -1.18 / -1.21 | done 38246 | -1.13* / -0.50 / -0.35 |
+| brtf6slow z0 nstuck 40 1000 | fg4 18715 | -6.27 / -4.99 / -5.44 | fg4 23444 | -6.02* / -2.70 / -3.23 | done 37586 | -1.29* / -0.50 / -0.38 |
+| brtf6slow z0 slide 0.3 1000 | fg4 33861 | +1.73 / -0.87 / -0.89 | done 36097 | +1.90* / -0.48 / -0.41 | done 36034 | +2.38* / -0.46 / -0.41 |
+| brtf6slow z0 slide 0.6 1100 | fg4 29774 | -0.36 / -1.57 / -1.75 | done 34962 | -0.25* / -0.41 / -0.40 | done 35885 | +0.61* / -0.45 / -0.39 |
+| brtf6slow z0 slide 1.0 1100 | fg4 26710 | -1.29 / -2.16 / -2.41 | fg1 36100 | -1.17* / -0.85* / -0.79 | fg4 28292 | -0.92* / -1.90 / -2.11 |
+| brtf6slow z1 nstuck 10 1100 | fg4 49352 | -1.84 / +2.76 / -1.88 | fg4 54505 | -1.28 / +2.77* / -1.46* | done 54701 | -0.54 / +3.30* / -0.54 |
+| brtf6slow z1 slide 0.3 900 | fg4 31197 | -1.42 / +1.37 / -1.47 | done 35664 | -0.80 / +1.41* / -1.01* | done 34396 | -0.52 / +2.62* / -0.48 |
+| brtf6slow z1 slide 0.6 1000 | fg4 26021 | -2.46 / -0.36 / -2.49 | fg4 31341 | -1.58 / -0.33* / -1.81* | done 31085 | -0.44 / +1.93* / -0.46 |
+| brtf6slow z1 slide 0.6 1100 | fg4 28289 | -1.95 / -0.13 / -1.98 | fg1 32390 | -1.34 / -0.10* / -1.46* | done 32336 | -0.50 / +1.97* / -0.53 |
+| brtf6slow z1 slide 0.6 900 | fg4 24342 | -3.02 / -0.65 / -2.45 | fg1 28984 | -1.94 / -0.62* / -1.85* | done 28798 | -0.72 / +1.84* / -0.60 |
+| brtf6slow z1 slide 1.0 1000 | fg4 23673 | -4.35 / -2.00 / -4.32 | fg4 31978 | -2.87 / -1.96* / -3.07* | done 33333 | -0.53 / +0.87* / -0.55 |
+| brtf6slow z1 slide 1.0 1100 | fg4 25009 | -2.84 / -1.16 / -2.88 | fg1 29658 | -2.01 / -1.12* / -2.11* | done 30372 | -0.55 / +1.37* / -0.57 |
+| brtf6slow z1 slide 1.0 900 | fg4 21613 | -4.94 / -2.16 / -4.09 | fg1 27442 | -2.90 / -2.12* / -2.80* | done 27902 | -0.74 / +1.54* / -0.53 |
+| brtf6slow z2 detached 0 1100 | fg4 22937 | -3.44 / -2.74 / -3.27 | done 26379 | -3.41 / -2.73 / -3.23* | done 26379 | -3.41 / -2.73 / -3.23* |
+| brtf6slow z2 nstuck 10 1000 | fg4 34842 | -5.26 / -4.39 / -1.00 | fg4 43422 | -1.39 / -1.60* / -0.99* | done 39294 | -2.44 / -0.67 / -0.23* |
+| brtf6slow z2 nstuck 10 1100 | fg4 45891 | -1.03 / -1.12 / +1.75 | done 51186 | -0.15 / -0.28* / +1.76* | done 49187 | -0.39 / -0.44 / +1.91* |
+| brtf6slow z2 nstuck 40 1100 | fg4 22923 | -3.42 / -2.73 / -3.27 | done 30192 | -1.08 / -1.35* / -3.23* | done 29765 | -0.62 / -0.60 / -1.75* |
+| brtf6slow z2 slide 0.3 1000 | fg4 30480 | -1.53 / -1.25 / -0.07 | done 34355 | -0.52 / -0.38 / -0.05* | done 32786 | -1.00 / -0.40 / +0.80* |
+| brtf6slow z2 slide 0.3 900 | fg4 29815 | -2.10 / -1.77 / -0.33 | done 35623 | -0.54 / -0.60* / -0.32* | done 32752 | -1.24 / -0.42 / +0.52* |
+| brtf6slow z2 slide 0.6 1000 | fg4 26220 | -3.24 / -2.44 / -1.29 | done 32850 | -0.85 / -0.96* / -1.26* | done 30106 | -1.52 / -0.42 / -0.16* |
+| brtf6slow z2 slide 0.6 1100 | fg4 28289 | -2.26 / -2.13 / -1.21 | done 34936 | -0.73 / -0.93* / -1.19* | done 33982 | -0.50 / -0.52 / -0.77* |
+| brtf6slow z2 slide 0.6 900 | fg4 25250 | -4.26 / -3.47 / -1.79 | fg4 33435 | -1.20 / -1.44* / -1.76* | done 30090 | -1.64 / -0.42 / -0.30* |
+| brtf6slow z2 slide 1.0 1000 | fg4 22689 | -4.64 / -3.82 / -2.76 | fg4 30880 | -1.27 / -1.56* / -2.72* | done 27700 | -1.66 / -0.42 / -0.62* |
+| brtf6slow z2 slide 1.0 1100 | fg4 25213 | -2.79 / -2.47 / -2.16 | done 31879 | -0.87 / -1.10* / -2.13* | done 31145 | -0.63 / -0.61 / -1.28* |
+| brtf6slow z2 slide 1.0 900 | fg4 21912 | -6.47 / -5.67 / -3.68 | fg4 33049 | -2.04 / -2.43* / -3.64* | done 32711 | -0.57 / -0.58 / -1.82* |
+| p15s z2 nstuck 10 1100 | fg4 60279 | -2.10 / -1.94 / +2.73 | done 64495 | +0.29 / -0.05 / +2.74* | done 63835 | -0.11 / +0.13 / +3.13* |
+| weak brtf6slow z2 weak 0.6 1000 | fg4 19915 | -6.44 / -5.61 / -6.35 | fg4 30998 | -2.28 / -2.67* / -6.33* | done 30637 | -0.44 / -0.49 / -5.04* |
+
+Reading the table. Under B no zone ends further from plan than under A (the largest decrease of any zone cone is 0.00, the cone is accumulated heat work and cannot fall). B never creates an over-fire. Under C the handed-off zone over-fires: 18 zone rows end more than 0.35 cone over and more than 0.35 higher than under A; the largest rises are brtf6nom z1 stuck 10 C from 1000 C, middle zone -2.92 to +6.26 cone (true peak 1296 C), brtf6nom z2 stuck 10 C from 1000 C top zone -3.59 to +0.92 (that one is closer to plan), brtf6slow z1 slide 1.0 from 900 C middle -2.16 to +1.54, brtf6nom z2 slide 1.0 from 1000 C top +3.70 to +7.11 (true peak 1312 C), brtf6nom z2 slide 1.0 from 900 C top +3.03 to +5.87. Zone rows over +0.35 among the handed-off zones: 9 under A, 9 under B, 20 under C (35 handed-off zone rows).
+
+### 9.5 Over-fire and peaks
+Largest values in rows with a hand-off, handed-off zone and the other zones, the A1 value of the same row in brackets:
+| option | handed-off zone, largest cone | handed-off zone, largest true peak above the healthy plan peak | other zones, largest cone | other zones, largest peak above plan peak |
+|---|---|---|---|---|
+| B | +9.00 (+9.00), brtf6nom z2 stuck 10 C from 1100 C | +106 C (+106) same row | +0.29 (p15s z2 stuck 10 C from 1100 C) | +26 C (brtf6nom z1 slide 1.0 from 900 C, zone 0) |
+| C | +9.00 (+9.00) same row | +119 C (+106) same row | +0.13 | +27 C (brtf6slow z2 slide 0.6 from 1000 C, zone 1) |
+The +9.00 row is an over-fire that exists before the trip: the stuck reading makes the controller heat the zone until the guard ends it, and neither option adds to it by more than 13 C of peak under C. The largest over-fire of any row of the study is +13.77 cone (p15n z0 stuck 10 C from 1100 C) and it is the same under every option because no hand-off happens there. Over all rows of the fault, dead and weak sets the largest true peak above the healthy plan peak is +187 C (the same row) under every option.
+Largest peak rise against A1 in any zone: B +168 C (brtf6nom z2 stuck 10 C from 1000 C, bottom zone, -161 to +7 against the plan peak, toward plan) and C +212 C (brtf6slow z2 slide 1.0 from 900 C, bottom zone, toward plan). Largest peak rise of a handed-off zone: B +95 C, C +148 C.
+
+### 9.6 Genuinely weak element, thermocouple correct (the owner's top zone case)
+The weak-element set (36 rows: schedule brtf6nom or brtf6slow, zone 0, 1 or 2, element at 0.6, 0.4 or 0.2 of its power from 1000 C or from the hold) plus the 48 extra rows. Only one of the 84 weak-element rows reaches a guard 4 hand-off in any option: brtf6slow, top zone at 0.6 of its power from 1000 C. Under A the 84 rows end DONE in 34, guard 1 fault in 19, guard 4 fault in 17 and finished short in 14. The 17 guard 4 faults except that one are not handed off by any option (a follow condition is not met; I did not trace which one per row). Every one of the 12 top-zone rows of the first set is listed below; the other 24 rows (zones 0 and 1) and the 48 extra rows are equal under every option and are in the CSV.
+| weak top zone row (schedule, fraction of power, from) | end under A | end s | cones bot / mid / top under A | B, C, X equal A? |
+|---|---|---|---|---|
+| brtf6nom 0.2 from 1000 | fault g1 | 16115 | -7.35 / -6.57 / -7.06 | yes |
+| brtf6nom 0.2 from hold | done | 21812 | -1.21 / -0.45 / -0.46 | yes |
+| brtf6nom 0.4 from 1000 | fault g1 | 16115 | -7.31 / -6.53 / -6.97 | yes |
+| brtf6nom 0.4 from hold | done | 21812 | -1.21 / -0.45 / -0.46 | yes |
+| brtf6nom 0.6 from 1000 | done | 22362 | -1.21 / -0.46 / -3.76 | yes |
+| brtf6nom 0.6 from hold | done | 21812 | -1.21 / -0.45 / -0.46 | yes |
+| brtf6slow 0.2 from 1000 | fault g1 | 17737 | -7.34 / -6.54 / -6.93 | yes |
+| brtf6slow 0.2 from hold | done | 36153 | -0.40 / -0.47 / -0.37 | yes |
+| brtf6slow 0.4 from 1000 | fault g1 | 17737 | -7.32 / -6.52 / -6.88 | yes |
+| brtf6slow 0.4 from hold | done | 36153 | -0.40 / -0.47 / -0.37 | yes |
+| brtf6slow 0.6 from 1000 | fault g4 | 19915 | -6.44 / -5.61 / -6.35 | no, see the table above |
+| brtf6slow 0.6 from hold | done | 36153 | -0.40 / -0.47 / -0.37 | yes |
+
+The one row that changes (weak top zone 0.6 from 1000 C, true cones bottom / middle / top, `*` handed-off):
+- A: fault guard 4 at 19915 s, -6.44 / -5.61 / -6.35 (all zones stopped near 1000 C: the other zones are held at the weak zone's pace by the ramp lock).
+- B: the top zone is handed off at 19915 s with heat off, then the middle zone is handed off at 29183 s; fault guard 4 at 30998 s, -2.28 / -2.67* / -6.33*. Better than A, not DONE.
+- C (M1): the top zone is handed off at 19915 s, the other zones carry on, DONE at 30637 s, -0.44 / -0.49 / -5.04*. The top zone stays at 1038 C (it is weak and cannot climb); the other two reach the plan. With M3 (X): DONE at 30217 s, -0.45 / -0.48 / -4.98*.
+- So on the one weak-element row that hands off, C is the better option and B is only partly better. This is one row. It is the only evidence in the study about a real weak element behind a correct thermocouple, and the case where a follow is useful because the zone is NOT hot.
+When a zone is truly weak the follow cannot heat it more (its element is the limit), so C costs nothing there. The danger of C is the other case.
+
+### 9.7 Thermocouple wrong (slide, stuck low, detached)
+All 34 hand-off rows of the fault set are these classes, and in all 34 the first zone handed off is the injected one. Under A the injected zone is over-fired by more than 0.35 cone at the trip in 9 of the 34 rows and under-fired in the others. For that zone:
+- B: the cone change against A1 has median +0.04 and maximum +0.25; zone rows over +0.35: 9 before and 9 after. The zone's heat is off after the hand-off, so it cannot be driven further. The over-fire it already had when guard 4 tripped stays.
+- C (M1): median +1.58 cone, maximum +9.18; zone rows over +0.35: 9 before, 20 after. The follow is an open-loop copy of a peer's duty and ignores the zone's real state, so it keeps heating the zone. I did not trace the duty per row. M3 gives median +1.42, maximum +6.68, 19 zone rows over.
+- The other zones gain under both options (the largest gain of one other zone: B 5.4 cone closer to plan, C 6.0).
+
+### 9.8 Does B ever end worse in a way that matters, and does C heat a dead zone?
+- B against A1: in none of the 35 changed rows (34 fault rows and the weak row) does any zone's cone fall below its A1 value (maximum decrease 0.00, rule 2 worse 0, rule 1 worse 0). A zone cannot end colder than under A because the cone is accumulated heat and A ends the firing at the trip. What B can do is end in a later fault: 16 of 34 rows (11 guard 4, 5 guard 1), median 5575 s after the A fault, with the zone heat off.
+- C and dead zones: K4 open 42 rows (under A 25 guard 1 faults, 17 guard 4), dead element 36 rows (`RX_FAULT=dead`; 20 guard 1, 16 guard 4), welded relay 42 (36 guard 3, 6 DONE), frozen 42 (33 guard 8, 8 guard 112, 1 guard 1): 0 hand-offs in B, C and X, 0 rows changed. Where guard 4 ends such a row it stays the fault: the follow condition needs the zone's own current proven live, and a dead or open zone has none (the earlier variant study found the same). C does not heat a zone with a dead element or an open contactor in any measured row. Not tested: a contactor dead on one phase (the sim has no per-phase model).
+
+### 9.9 Limits of this measurement
+- One kiln model (owner_real nominal and slow, 3 zones), the built-in brtf6 schedule and cone 6 plan 15 (h10); J7 is zone 1. The project notes of 2026-12-19 record that this sim heats about 3 times faster than the real kiln (cold rate 6 to 7 C/min measured). Not re-measured here; it moves the ramp-lock and drift timing, so the times in this section do not transfer.
+- The ride-through model table is separate from the trunk model on the brtf6 rows, so A, B and C differ in the hand-off alone. On a real kiln a stored model also drives the feed-forward and the start gains; that is the p15 rows' situation (their trunk has the model). A full-model brtf6 run (trunk and ride-through) was not made.
+- The follow ratio does not hold a healthy zone near its peer (section 9.2). With the ratio from the models C is an open-loop copy and its handed-off zone can over-fire or under-fire by tens of degrees whatever the model.
+- 12 pulled rows change with a model in the existing lost-thermocouple ride-through (A against A1, for example brtf6slow z0 pulled from 1000 C fault guard 4 becomes DONE). That is the existing feature, not the hand-off, and it applies to every option equally; it is outside this decision.
+- The hand-off in B is the same code path as C up to the duty. Production code for B was not written or unit tested; only the host switch exists.
+- Cone scoring is cumulative heat work at the sensor node at the end of the hold, so a zone that is switched off cannot show a lower cone than it had; a zone left cold shows in the peak and in the end state.
+
+### 9.10 Recommendation
+Choose B (zone off) over A and over C, if the owner wants the firing to carry on at all; keep A (the fault) if the owner will not accept a firing that runs for hours on a zone nobody can explain.
+Reasons, all measured here:
+- B is the only option that never made any zone worse in any of the 35 changed rows (rule 1 worse 0, rule 2 worse 0, no zone more over-fired, none more under-fired, no peak higher than under A). It improves 19 of 34 fault rows by the study rule (the other zones keep heating) and the weak-element row partly.
+- C over-fires the handed-off zone: 11 rows with a newly over-fired zone, up to +6.26 cone (peak 1296 C) from a zone that was under-fired under A, and 20 of 35 handed-off zone rows over +0.35 against 9. The project rule treats over-firing as bad as under-firing. C is better only where the zone is truly weak (one row measured, top zone -5.04 against B's fault); where the thermocouple reading is wrong, which is all 34 changed fault rows, it moves the injected zone into over-fire in 11 of them (a zone that was under-fired at the trip becomes over-fired). The follow ratio that is supposed to prevent it does not hold a healthy zone (9.2), with the autotune models or with a hindsight model.
+- The cost of B is time and a later fault: the firing runs a median 1.4 to 1.6 hours longer than A with the zone off, 16 of 34 rows still end in a fault (later), and 19 of 34 hand off a second zone, after which the last working thermocouple faults at the next trip.
+- If the owner's own weak top zone matters most: in the single weak-element row measured, C gives DONE with the other zones at plan; B gives a later fault with the other zones at -2.3 and -2.7 cone. That is one row, with the weak zone shown at -5 to -6 cone either way, so it does not outweigh the 11 over-fire rows. A middle path that the data does not exclude and that was NOT measured: C only when the current evidence says the element is weak but alive (own current proven at a reduced level), B otherwise.
+The decision stays with the owner. The page text for B would have to say the zone's heat is off, not that it follows another zone.
+
+### 9.11 Not run
+- Target build, stack measurement, flash, kiln, bench.
+- Production code, unit tests and the page and LCD text for option B (only the host switch exists).
+- A brtf6 run where the trunk also carries the model (feed-forward on).
+- The 22-row lead back-off sweep (it needs the C10W prototype build; the production build refuses its switch).
+- Kiln sizes other than owner_real, one-zone and two-zone kilns, a different plan cone, the continue-on-zone-trip policy, power-loss resume.
+- A contactor dead on one phase; a thermocouple that recovers after the hand-off (the hand-off latches).
+- `run_all_checks`, `land.ps1`, any push.

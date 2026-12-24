@@ -1,0 +1,171 @@
+
+======== option B (zone off) against A, both with the autotune model in ride-through ========
+
+-- set faults: 420 rows, 34 changed, 34 with a hand-off
+class | rows | hand-off rows | changed | better/same/worse (rule 1) | rule 2 worse any zone | new over | new under | new end DONE | new fault g4/g1/other
+detached | 42 | 2 | 2 | 0/2/0 | 0 | 0 | 0 | 1 | 1/0/0
+frozen | 42 | 0 | 0 | 0/0/0 | 0 | 0 | 0 | 0 | 0/0/0
+K4 open | 42 | 0 | 0 | 0/0/0 | 0 | 0 | 0 | 0 | 0/0/0
+noisy stuck | 84 | 11 | 11 | 3/8/0 | 0 | 0 | 0 | 6 | 5/0/0
+pulled | 42 | 0 | 0 | 0/0/0 | 0 | 0 | 0 | 0 | 0/0/0
+slide | 126 | 21 | 21 | 16/5/0 | 0 | 0 | 0 | 11 | 5/5/0
+welded relay | 42 | 0 | 0 | 0/0/0 | 0 | 0 | 0 | 0 | 0/0/0
+TOTAL | 420 | 34 | 34 | 19/15/0 | 0 | 0 | 0 | 18 | 11/5/0
+rows with a hand-off, handed-off zone: largest cone +9.00 (brtf6nom|z2|nstuck|10|1100 z2) option, +9.00 (brtf6nom|z2|nstuck|10|1100 z2) base; largest true peak above plan peak +106 C (brtf6nom|z2|nstuck|10|1100 z2) option, +106 C (brtf6nom|z2|nstuck|10|1100 z2) base
+rows with a hand-off, other zones: largest cone +0.29 (p15s|z2|nstuck|10|1100 z0) option, -0.87 (brtf6slow|z0|slide|0.3|1000 z1) base; largest true peak above plan peak +26 C (brtf6nom|z1|slide|1.0|900 z0) option, -11 C (brtf6slow|z0|slide|0.3|1000 z1) base
+
+-- set dead: 36 rows, 0 changed, 0 with a hand-off
+class | rows | hand-off rows | changed | better/same/worse (rule 1) | rule 2 worse any zone | new over | new under | new end DONE | new fault g4/g1/other
+dead element | 36 | 0 | 0 | 0/0/0 | 0 | 0 | 0 | 0 | 0/0/0
+TOTAL | 36 | 0 | 0 | 0/0/0 | 0 | 0 | 0 | 0 | 0/0/0
+
+-- set stall: 36 rows, 1 changed, 1 with a hand-off
+class | rows | hand-off rows | changed | better/same/worse (rule 1) | rule 2 worse any zone | new over | new under | new end DONE | new fault g4/g1/other
+weak element | 36 | 1 | 1 | 0/1/0 | 0 | 0 | 0 | 0 | 1/0/0
+TOTAL | 36 | 1 | 1 | 0/1/0 | 0 | 0 | 0 | 0 | 1/0/0
+rows with a hand-off, handed-off zone: largest cone -2.67 (brtf6slow|z2|weak|0.6|1000 z1) option, -5.61 (brtf6slow|z2|weak|0.6|1000 z1) base; largest true peak above plan peak -91 C (brtf6slow|z2|weak|0.6|1000 z1) option, -167 C (brtf6slow|z2|weak|0.6|1000 z1) base
+rows with a hand-off, other zones: largest cone -2.28 (brtf6slow|z2|weak|0.6|1000 z0) option, -6.44 (brtf6slow|z2|weak|0.6|1000 z0) base; largest true peak above plan peak -65 C (brtf6slow|z2|weak|0.6|1000 z0) option, -193 C (brtf6slow|z2|weak|0.6|1000 z0) base
+
+-- set weakp15: 36 rows, 0 changed, 0 with a hand-off
+class | rows | hand-off rows | changed | better/same/worse (rule 1) | rule 2 worse any zone | new over | new under | new end DONE | new fault g4/g1/other
+weak element | 36 | 0 | 0 | 0/0/0 | 0 | 0 | 0 | 0 | 0/0/0
+TOTAL | 36 | 0 | 0 | 0/0/0 | 0 | 0 | 0 | 0 | 0/0/0
+
+-- set weakstart: 12 rows, 0 changed, 0 with a hand-off
+class | rows | hand-off rows | changed | better/same/worse (rule 1) | rule 2 worse any zone | new over | new under | new end DONE | new fault g4/g1/other
+weak element from the start | 12 | 0 | 0 | 0/0/0 | 0 | 0 | 0 | 0 | 0/0/0
+TOTAL | 12 | 0 | 0 | 0/0/0 | 0 | 0 | 0 | 0 | 0/0/0
+
+-- set pert: 59 rows, 0 changed, 0 with a hand-off
+
+-- set alt21: 53 rows, 0 changed, 0 with a hand-off
+
+-- set matrix: 48 rows, 0 changed, 0 with a hand-off
+
+======== option C (true follow, autotune model) against A ========
+
+-- set faults: 420 rows, 34 changed, 34 with a hand-off
+class | rows | hand-off rows | changed | better/same/worse (rule 1) | rule 2 worse any zone | new over | new under | new end DONE | new fault g4/g1/other
+detached | 42 | 2 | 2 | 1/1/0 | 0 | 0 | 0 | 2 | 0/0/0
+frozen | 42 | 0 | 0 | 0/0/0 | 0 | 0 | 0 | 0 | 0/0/0
+K4 open | 42 | 0 | 0 | 0/0/0 | 0 | 0 | 0 | 0 | 0/0/0
+noisy stuck | 84 | 11 | 11 | 5/2/4 | 3 | 2 | 0 | 11 | 0/0/0
+pulled | 42 | 0 | 0 | 0/0/0 | 0 | 0 | 0 | 0 | 0/0/0
+slide | 126 | 21 | 21 | 6/1/14 | 9 | 9 | 0 | 20 | 1/0/0
+welded relay | 42 | 0 | 0 | 0/0/0 | 0 | 0 | 0 | 0 | 0/0/0
+TOTAL | 420 | 34 | 34 | 12/4/18 | 12 | 11 | 0 | 33 | 1/0/0
+rows with a hand-off, handed-off zone: largest cone +9.00 (brtf6nom|z2|nstuck|10|1100 z2) option, +9.00 (brtf6nom|z2|nstuck|10|1100 z2) base; largest true peak above plan peak +119 C (brtf6nom|z2|nstuck|10|1100 z2) option, +106 C (brtf6nom|z2|nstuck|10|1100 z2) base
+rows with a hand-off, other zones: largest cone +0.13 (p15s|z2|nstuck|10|1100 z1) option, -0.87 (brtf6slow|z0|slide|0.3|1000 z1) base; largest true peak above plan peak +27 C (brtf6slow|z2|slide|0.6|1000 z1) option, -11 C (brtf6slow|z0|slide|0.3|1000 z1) base
+
+-- set dead: 36 rows, 0 changed, 0 with a hand-off
+class | rows | hand-off rows | changed | better/same/worse (rule 1) | rule 2 worse any zone | new over | new under | new end DONE | new fault g4/g1/other
+dead element | 36 | 0 | 0 | 0/0/0 | 0 | 0 | 0 | 0 | 0/0/0
+TOTAL | 36 | 0 | 0 | 0/0/0 | 0 | 0 | 0 | 0 | 0/0/0
+
+-- set stall: 36 rows, 1 changed, 1 with a hand-off
+class | rows | hand-off rows | changed | better/same/worse (rule 1) | rule 2 worse any zone | new over | new under | new end DONE | new fault g4/g1/other
+weak element | 36 | 1 | 1 | 1/0/0 | 0 | 0 | 0 | 1 | 0/0/0
+TOTAL | 36 | 1 | 1 | 1/0/0 | 0 | 0 | 0 | 1 | 0/0/0
+rows with a hand-off, handed-off zone: largest cone -5.04 (brtf6slow|z2|weak|0.6|1000 z2) option, -6.35 (brtf6slow|z2|weak|0.6|1000 z2) base; largest true peak above plan peak -149 C (brtf6slow|z2|weak|0.6|1000 z2) option, -187 C (brtf6slow|z2|weak|0.6|1000 z2) base
+rows with a hand-off, other zones: largest cone -0.44 (brtf6slow|z2|weak|0.6|1000 z0) option, -5.61 (brtf6slow|z2|weak|0.6|1000 z1) base; largest true peak above plan peak +12 C (brtf6slow|z2|weak|0.6|1000 z0) option, -167 C (brtf6slow|z2|weak|0.6|1000 z1) base
+
+-- set weakp15: 36 rows, 0 changed, 0 with a hand-off
+class | rows | hand-off rows | changed | better/same/worse (rule 1) | rule 2 worse any zone | new over | new under | new end DONE | new fault g4/g1/other
+weak element | 36 | 0 | 0 | 0/0/0 | 0 | 0 | 0 | 0 | 0/0/0
+TOTAL | 36 | 0 | 0 | 0/0/0 | 0 | 0 | 0 | 0 | 0/0/0
+
+-- set weakstart: 12 rows, 0 changed, 0 with a hand-off
+class | rows | hand-off rows | changed | better/same/worse (rule 1) | rule 2 worse any zone | new over | new under | new end DONE | new fault g4/g1/other
+weak element from the start | 12 | 0 | 0 | 0/0/0 | 0 | 0 | 0 | 0 | 0/0/0
+TOTAL | 12 | 0 | 0 | 0/0/0 | 0 | 0 | 0 | 0 | 0/0/0
+
+-- set pert: 59 rows, 0 changed, 0 with a hand-off
+
+-- set alt21: 53 rows, 0 changed, 0 with a hand-off
+
+-- set matrix: 48 rows, 0 changed, 0 with a hand-off
+
+======== option C with the oracle hold-ratio model against A with the same model ========
+
+-- set faults: 420 rows, 34 changed, 34 with a hand-off
+class | rows | hand-off rows | changed | better/same/worse (rule 1) | rule 2 worse any zone | new over | new under | new end DONE | new fault g4/g1/other
+detached | 42 | 2 | 2 | 1/1/0 | 0 | 0 | 0 | 2 | 0/0/0
+frozen | 42 | 0 | 0 | 0/0/0 | 0 | 0 | 0 | 0 | 0/0/0
+K4 open | 42 | 0 | 0 | 0/0/0 | 0 | 0 | 0 | 0 | 0/0/0
+noisy stuck | 84 | 11 | 11 | 5/3/3 | 1 | 2 | 0 | 11 | 0/0/0
+pulled | 42 | 0 | 0 | 0/0/0 | 0 | 0 | 0 | 0 | 0/0/0
+slide | 126 | 21 | 21 | 8/0/13 | 10 | 8 | 0 | 21 | 0/0/0
+welded relay | 42 | 0 | 0 | 0/0/0 | 0 | 0 | 0 | 0 | 0/0/0
+TOTAL | 420 | 34 | 34 | 14/4/16 | 11 | 10 | 0 | 34 | 0/0/0
+rows with a hand-off, handed-off zone: largest cone +9.00 (brtf6nom|z2|nstuck|10|1100 z2) option, +9.00 (brtf6nom|z2|nstuck|10|1100 z2) base; largest true peak above plan peak +119 C (brtf6nom|z2|nstuck|10|1100 z2) option, +106 C (brtf6nom|z2|nstuck|10|1100 z2) base
+rows with a hand-off, other zones: largest cone +0.13 (p15s|z2|nstuck|10|1100 z1) option, -0.87 (brtf6slow|z0|slide|0.3|1000 z1) base; largest true peak above plan peak +27 C (brtf6slow|z2|slide|0.6|1000 z1) option, -11 C (brtf6slow|z0|slide|0.3|1000 z1) base
+
+-- set dead: 36 rows, 0 changed, 0 with a hand-off
+class | rows | hand-off rows | changed | better/same/worse (rule 1) | rule 2 worse any zone | new over | new under | new end DONE | new fault g4/g1/other
+dead element | 36 | 0 | 0 | 0/0/0 | 0 | 0 | 0 | 0 | 0/0/0
+TOTAL | 36 | 0 | 0 | 0/0/0 | 0 | 0 | 0 | 0 | 0/0/0
+
+-- set stall: 36 rows, 1 changed, 1 with a hand-off
+class | rows | hand-off rows | changed | better/same/worse (rule 1) | rule 2 worse any zone | new over | new under | new end DONE | new fault g4/g1/other
+weak element | 36 | 1 | 1 | 1/0/0 | 0 | 0 | 0 | 1 | 0/0/0
+TOTAL | 36 | 1 | 1 | 1/0/0 | 0 | 0 | 0 | 1 | 0/0/0
+rows with a hand-off, handed-off zone: largest cone -4.98 (brtf6slow|z2|weak|0.6|1000 z2) option, -6.35 (brtf6slow|z2|weak|0.6|1000 z2) base; largest true peak above plan peak -147 C (brtf6slow|z2|weak|0.6|1000 z2) option, -187 C (brtf6slow|z2|weak|0.6|1000 z2) base
+rows with a hand-off, other zones: largest cone -0.45 (brtf6slow|z2|weak|0.6|1000 z0) option, -5.61 (brtf6slow|z2|weak|0.6|1000 z1) base; largest true peak above plan peak +11 C (brtf6slow|z2|weak|0.6|1000 z0) option, -167 C (brtf6slow|z2|weak|0.6|1000 z1) base
+
+-- set weakp15: 36 rows, 0 changed, 0 with a hand-off
+class | rows | hand-off rows | changed | better/same/worse (rule 1) | rule 2 worse any zone | new over | new under | new end DONE | new fault g4/g1/other
+weak element | 36 | 0 | 0 | 0/0/0 | 0 | 0 | 0 | 0 | 0/0/0
+TOTAL | 36 | 0 | 0 | 0/0/0 | 0 | 0 | 0 | 0 | 0/0/0
+
+-- set weakstart: 12 rows, 0 changed, 0 with a hand-off
+class | rows | hand-off rows | changed | better/same/worse (rule 1) | rule 2 worse any zone | new over | new under | new end DONE | new fault g4/g1/other
+weak element from the start | 12 | 0 | 0 | 0/0/0 | 0 | 0 | 0 | 0 | 0/0/0
+TOTAL | 12 | 0 | 0 | 0/0/0 | 0 | 0 | 0 | 0 | 0/0/0
+
+-- set pert: 59 rows, 0 changed, 0 with a hand-off
+
+-- set alt21: 53 rows, 0 changed, 0 with a hand-off
+
+-- set matrix: 48 rows, 0 changed, 0 with a hand-off
+
+======== record: zone off, no model anywhere (the 2026-12-23 measurement) against the pinned A ========
+
+-- set faults: 420 rows, 36 changed, 36 with a hand-off
+class | rows | hand-off rows | changed | better/same/worse (rule 1) | rule 2 worse any zone | new over | new under | new end DONE | new fault g4/g1/other
+detached | 42 | 2 | 2 | 0/2/0 | 0 | 0 | 0 | 1 | 1/0/0
+frozen | 42 | 0 | 0 | 0/0/0 | 0 | 0 | 0 | 0 | 0/0/0
+K4 open | 42 | 0 | 0 | 0/0/0 | 0 | 0 | 0 | 0 | 0/0/0
+noisy stuck | 84 | 11 | 11 | 3/8/0 | 0 | 0 | 0 | 6 | 5/0/0
+pulled | 42 | 2 | 2 | 0/2/0 | 0 | 0 | 0 | 1 | 1/0/0
+slide | 126 | 21 | 21 | 16/5/0 | 0 | 0 | 0 | 11 | 5/5/0
+welded relay | 42 | 0 | 0 | 0/0/0 | 0 | 0 | 0 | 0 | 0/0/0
+TOTAL | 420 | 36 | 36 | 19/17/0 | 0 | 0 | 0 | 19 | 12/5/0
+rows with a hand-off, handed-off zone: largest cone +9.00 (brtf6nom|z2|nstuck|10|1100 z2) option, +9.00 (brtf6nom|z2|nstuck|10|1100 z2) base; largest true peak above plan peak +106 C (brtf6nom|z2|nstuck|10|1100 z2) option, +106 C (brtf6nom|z2|nstuck|10|1100 z2) base
+rows with a hand-off, other zones: largest cone +0.29 (p15s|z2|nstuck|10|1100 z0) option, -0.87 (brtf6slow|z0|slide|0.3|1000 z1) base; largest true peak above plan peak +26 C (brtf6nom|z1|slide|1.0|900 z0) option, -11 C (brtf6slow|z0|slide|0.3|1000 z1) base
+
+-- set dead: 36 rows, 0 changed, 0 with a hand-off
+class | rows | hand-off rows | changed | better/same/worse (rule 1) | rule 2 worse any zone | new over | new under | new end DONE | new fault g4/g1/other
+dead element | 36 | 0 | 0 | 0/0/0 | 0 | 0 | 0 | 0 | 0/0/0
+TOTAL | 36 | 0 | 0 | 0/0/0 | 0 | 0 | 0 | 0 | 0/0/0
+
+-- set stall: 36 rows, 1 changed, 1 with a hand-off
+class | rows | hand-off rows | changed | better/same/worse (rule 1) | rule 2 worse any zone | new over | new under | new end DONE | new fault g4/g1/other
+weak element | 36 | 1 | 1 | 0/1/0 | 0 | 0 | 0 | 0 | 1/0/0
+TOTAL | 36 | 1 | 1 | 0/1/0 | 0 | 0 | 0 | 0 | 1/0/0
+rows with a hand-off, handed-off zone: largest cone -2.67 (brtf6slow|z2|weak|0.6|1000 z1) option, -5.61 (brtf6slow|z2|weak|0.6|1000 z1) base; largest true peak above plan peak -91 C (brtf6slow|z2|weak|0.6|1000 z1) option, -167 C (brtf6slow|z2|weak|0.6|1000 z1) base
+rows with a hand-off, other zones: largest cone -2.28 (brtf6slow|z2|weak|0.6|1000 z0) option, -6.44 (brtf6slow|z2|weak|0.6|1000 z0) base; largest true peak above plan peak -65 C (brtf6slow|z2|weak|0.6|1000 z0) option, -193 C (brtf6slow|z2|weak|0.6|1000 z0) base
+
+-- set pert: 59 rows, 0 changed, 0 with a hand-off
+
+-- set alt21: 53 rows, 0 changed, 0 with a hand-off
+
+-- set matrix: 48 rows, 0 changed, 0 with a hand-off
+
+======== extremes over all rows of faults+dead+stall ========
+A: largest over-fire +13.77 cone (p15n|z0|nstuck|10|1100 z0); largest true peak above the healthy plan peak +187 C (p15n|z0|nstuck|10|1100 z0)
+B: largest over-fire +13.77 cone (p15n|z0|nstuck|10|1100 z0); largest true peak above the healthy plan peak +187 C (p15n|z0|nstuck|10|1100 z0)
+A1: largest over-fire +13.77 cone (p15n|z0|nstuck|10|1100 z0); largest true peak above the healthy plan peak +187 C (p15n|z0|nstuck|10|1100 z0)
+B1: largest over-fire +13.77 cone (p15n|z0|nstuck|10|1100 z0); largest true peak above the healthy plan peak +187 C (p15n|z0|nstuck|10|1100 z0)
+C: largest over-fire +13.77 cone (p15n|z0|nstuck|10|1100 z0); largest true peak above the healthy plan peak +187 C (p15n|z0|nstuck|10|1100 z0)
+A3: largest over-fire +13.77 cone (p15n|z0|nstuck|10|1100 z0); largest true peak above the healthy plan peak +187 C (p15n|z0|nstuck|10|1100 z0)
+X: largest over-fire +13.77 cone (p15n|z0|nstuck|10|1100 z0); largest true peak above the healthy plan peak +187 C (p15n|z0|nstuck|10|1100 z0)
