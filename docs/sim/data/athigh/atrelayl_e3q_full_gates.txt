@@ -1,0 +1,63 @@
+== base: full unfiltered sim_at_e3q sweep, E3Q verdict: PASS (4509/4509 checks passed)
+   entries 'resolved-but-listed' (ruled bound no longer needed): 0
+   new failures:
+== a: full unfiltered sim_at_e3q sweep, E3Q verdict: FAIL (4433/4475 checks passed)
+   entries 'resolved-but-listed' (ruled bound no longer needed): 37
+   new failures:
+     known shift big_coupling_strong@fitfail e3y_cone_over 0.4434 stays inside its bound 0.4301
+     big_coupling_vstrong@fitfail e3y_cone_over: 0.4015 within its gate 0.3500 (not a listed shift)
+     known shift size_20min_1z@fitfail e3y_settle_excess 7547.0000 stays inside its bound 4537.2000
+     small_tau30_pwr0p7@fitfail e3y_p2p_excess: 1.5985 within its gate 1.5000 (not a listed shift)
+     small_tau60_pwr0p7@fitfail e3y_mean_lo_abs: 1.0066 within its gate 1.0000 (not a listed shift)
+== b: full unfiltered sim_at_e3q sweep, E3Q verdict: FAIL (4431/4474 checks passed)
+   entries 'resolved-but-listed' (ruled bound no longer needed): 38
+   new failures:
+     known shift big_coupling_strong@fitfail e3y_cone_over 0.4547 stays inside its bound 0.4301
+     big_coupling_vstrong@fitfail e3y_cone_over: 0.4017 within its gate 0.3500 (not a listed shift)
+     known shift size_20min_1z@fitfail e3y_settle_excess 7551.0000 stays inside its bound 4537.2000
+     size_20min_1z@fitfail e3y_mean_hi: 0.5581 within its gate 0.5000 (not a listed shift)
+     small_tau30_pwr0p7@fitfail e3y_p2p_excess: 1.7100 within its gate 1.5000 (not a listed shift)
+== c1: full unfiltered sim_at_e3q sweep, E3Q verdict: FAIL (4482/4498 checks passed)
+   entries 'resolved-but-listed' (ruled bound no longer needed): 12
+   new failures:
+     big_uneven_power70@fitfail e3y_over_worst: 0.5641 within its gate 0.5000 (not a listed shift)
+     known shift size_20min_1z@fitfail e3y_over_raw_excess 7.9141 stays inside its bound 7.0782
+     known shift small_tau30_pwr0p7@fitfail e3y_over_raw_excess 11.1719 stays inside its bound 10.1531
+     known shift small_tau60_pwr0p7@fitfail e3y_over_raw_excess 7.7031 stays inside its bound 7.4626
+== c2: full unfiltered sim_at_e3q sweep, E3Q verdict: FAIL (4482/4519 checks passed)
+   entries 'resolved-but-listed' (ruled bound no longer needed): 3
+   new failures:
+     known shift big_uncoupled@fitfail over_excess 1.0134 stays inside its bound 0.7001
+     big_uneven_power70@fitfail over_excess: 0.6028 within its gate 0.5000 (not a listed shift)
+     big_uneven_power70@fitfail e3y_over_worst: 0.8141 within its gate 0.5000 (not a listed shift)
+     known shift big_top_loss_x1p5@fitfail over_excess 0.7976 stays inside its bound 0.6333
+     known shift big_top_loss_x1p5@fitfail e3y_over_worst 1.4436 stays inside its bound 1.2231
+     known shift big_dead_time_x2@fitfail over_excess 2.3917 stays inside its bound 1.8065
+     known shift big_dead_time_x2@fitfail e3y_over_worst 2.6771 stays inside its bound 2.3045
+     big_dead_time_x2@fitfail e3y_over_raw_excess: 1.7109 within its gate 1.5000 (not a listed shift)
+     big_dead_time_x2@fitfail e3y_p2p_excess: 2.2773 within its gate 1.5000 (not a listed shift)
+     known shift big_underpowered_top@fitfail over_excess 1.1458 stays inside its bound 0.9853
+     big_underpowered_top@fitfail e3y_p2p_excess: 1.6676 within its gate 1.5000 (not a listed shift)
+     big_coupling_strong@fitfail over_excess: 0.8761 within its gate 0.5000 (not a listed shift)
+     known shift big_coupling_vstrong@fitfail over_excess 1.1660 stays inside its bound 0.8537
+     known shift big_coupling_vstrong@fitfail e3y_over_worst 2.1611 stays inside its bound 1.8570
+     known shift asym_unc_power70@fitfail over_excess 1.3160 stays inside its bound 1.2374
+     asym_unc_power70@fitfail e3y_over_raw_excess: 1.6719 within its gate 1.5000 (not a listed shift)
+     asym_unc_power70@fitfail e3y_p2p_excess: 1.6686 within its gate 1.5000 (not a listed shift)
+     known shift asym_unc_toploss@fitfail over_excess 0.8152 stays inside its bound 0.6467
+     known shift asym_unc_toploss@fitfail e3y_over_worst 1.4005 stays inside its bound 1.2884
+     known shift size_90min_3z@fitfail over_excess 3.1441 stays inside its bound 2.4991
+     known shift size_90min_3z@fitfail e3y_over_worst 4.0641 stays inside its bound 3.7828
+     known shift size_90min_3z@fitfail e3y_over_raw_excess 3.9141 stays inside its bound 3.0282
+     size_3h_3z@fitfail over_excess: 0.8584 within its gate 0.5000 (not a listed shift)
+     known shift size_3h_3z@fitfail e3y_over_worst 1.0464 stays inside its bound 0.9215
+     known shift size_3h_3z_b20@fitfail over_excess 3.9892 stays inside its bound 3.9647
+     known shift size_3h_3z_b20@fitfail e3y_over_worst 4.9648 stays inside its bound 4.9042
+     size_3h_3z_b20@fitfail e3y_over_raw_abs: 5.4141 within its gate 5.0000 (not a listed shift)
+     size_3h_3z_b20@fitfail e3y_over_raw_excess: 1.7344 within its gate 1.5000 (not a listed shift)
+     known shift size_3h_3z_b20@fitfail e3y_p2p_excess 2.6707 stays inside its bound 2.1989
+     size_6h_3z@fitfail over_excess: 0.5545 within its gate 0.5000 (not a listed shift)
+     size_6h_3z@fitfail e3y_over_worst: 1.7999 within its gate 0.5000 (not a listed shift)
+     known shift size_6h_3z@fitfail e3y_mean_hi 3.1127 stays inside its bound 1.3428
+     known shift size_6h_3z@fitfail e3y_rms_excess 2.6480 stays inside its bound 0.9587
+     known shift ALL@fitfail e3y_pooled_over_excess 1.6720 stays inside its bound 1.5232

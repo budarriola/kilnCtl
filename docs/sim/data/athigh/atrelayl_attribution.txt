@@ -1,0 +1,12 @@
+ATRELAYL attribution: which consumer of the stored dead time matters (sim_at_e3q, fit-failed pass, mean of 5 seeds)
+Switch KILN_E3Q_FIXRANGE=1 (an existing harness diagnostic) replaces the derived PID range by a fixed 25 C, so only the feed-forward dead time still reads ff_l_s.
+Columns: over_excess C, settle_excess s, mean hi C.
+preset | base, fixed range | (a), fixed range | base, derived range | (a), derived range
+size_6h_3z | -1.54, -554, +0.10 | -1.55, -590, +0.08 | -0.04, 5267, +1.06 | -1.55, -590, +0.08
+big_dead_time_x2 | 0.19, 5490, +1.46 | 0.16, 5404, +1.48 | 1.92, 5166, +2.59 | 0.16, 5404, +1.48
+size_90min_3z | 3.15, 3665, +0.76 | 0.91, 2432, +0.21 | 3.15, 3665, +0.76 | 0.91, 2432, +0.21
+small_tau60_pwr1p5 | 2.94, 7941, -0.00 | 0.17, 252, +0.01 | 4.10, 8664, -0.06 | 0.41, 8848, -0.04
+size_3h_3z_b20 | 1.75, 541, +0.66 | 2.02, 2898, +0.62 | 4.09, 6910, +1.83 | 2.02, 2898, +0.62
+Reading: with the range fixed, the base already reaches the (a) result on size_6h_3z and big_dead_time_x2, so there the derived PID range (built from ff_l_s) is the consumer that hurts.
+On size_90min_3z and small_tau60_pwr1p5 the (a) gain survives a fixed range, so there the feed-forward dead time is the consumer. On size_3h_3z_b20 a fixed range is better than both.
+Identity check of the scratch build: the unpatched exe and the patched exe without the switch print the same output (size_20min_1z, whole output identical).

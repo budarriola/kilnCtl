@@ -1,0 +1,85 @@
+diff --git a/firmware/KilnFW/App/drivers/control/autotune_engine_allzones_relay.c b/firmware/KilnFW/App/drivers/control/autotune_engine_allzones_relay.c
+index 8c309e7f6..026fb1dd0 100644
+--- a/firmware/KilnFW/App/drivers/control/autotune_engine_allzones_relay.c
++++ b/firmware/KilnFW/App/drivers/control/autotune_engine_allzones_relay.c
+@@ -1418,13 +1418,26 @@ static AZ_NOINLINE void az_res_bound(az_ws_t *w, uint8_t k)
+ 
+ /* The no-relay SIMC arithmetic on a scaled dead time l (floored at 90 s here): kp = tau / (K (tc + L')), Ti = max(8 L', 0.3 tau). Shared by the no-relay
+  * result and the FULL result's shadow set (E3u first-kiln diagnostic). */
++#ifndef ESP_PLATFORM
++#include <stdlib.h>
++#include <string.h>
++static const char *atl_mode(void) { static const char *m = (const char *)1; if (m == (const char *)1) m = getenv("KILN_ATRELAYL"); return m; }
++static double atl_f(const char *k, double d) { const char *m = atl_mode(); const char *p = m ? strstr(m, k) : NULL; return p ? atof(p + strlen(k)) : d; }
++#define ATL_SCALE_MODEL() (atl_mode() && strstr(atl_mode(), "a"))
++#define ATL_GAIN_SCALE atl_f("gs=", 0.25)
++#define ATL_TI_TAU atl_f("tt=", AZ_RES_SIMC_TI_TAU)
++#else
++#define ATL_SCALE_MODEL() 0
++#define ATL_GAIN_SCALE AZ_RES_TANGENT_SCALE
++#define ATL_TI_TAU AZ_RES_SIMC_TI_TAU
++#endif
+ static AZ_NOINLINE void az_res_simc_calc(double tau, double k_dc, double l, double *kp, double *ti, double *l_out)
+ {
+     if (l < AZ_RES_SIMC_L_FLOOR_S) l = AZ_RES_SIMC_L_FLOOR_S;
+     const double tc = l > AZ_RES_SIMC_TAU_FRAC * tau ? l : AZ_RES_SIMC_TAU_FRAC * tau;
+     *kp = tau / (k_dc * (tc + l));
+     double t = AZ_RES_SIMC_TI_L * l;
+-    if (t < AZ_RES_SIMC_TI_TAU * tau) t = AZ_RES_SIMC_TI_TAU * tau;
++    if (t < ATL_TI_TAU * tau) t = ATL_TI_TAU * tau;
+     *ti = t;
+     *l_out = l;
+ }
+@@ -1442,7 +1455,16 @@ static AZ_NOINLINE void az_res_simc(az_ws_t *w, uint8_t k, uint32_t kind_flags)
+         if (l > 0.0) r->flags |= AUTOTUNE_AZ_RF_TANGENT_L;
+         else l = AZ_RES_L_DEFAULT_S, r->flags |= AUTOTUNE_AZ_RF_L_DEFAULT;
+     }
+-    az_res_model(w, k, l, false);
++    az_res_model(w, k, l, ATL_SCALE_MODEL());
++#ifndef ESP_PLATFORM
++    if (atl_mode() && strstr(atl_mode(), "b") && (r->flags & AUTOTUNE_AZ_RF_TANGENT_L) && w->l_meas[k] > 0.0f && (double)w->l_meas[k] < l && r->kprime > 0.0f) { /* ATRELAYL (b): the bring-up first response as the stored model dead time */
++        double u = w->dz_uinf[k];
++        if (!(u < 1.0)) u = 1.0;
++        const double win = az_res_window_s(w, k);
++        r->ff_l_s = (float)((double)w->l_meas[k] + win);
++        r->pid_range_c = pid_range_from_model(r->k, r->tau_s, r->ff_l_s, (float)win, (float)u);
++    }
++#endif
+     if (!(r->kprime > 0.0f)) { /* no k': tau unknown, no gains */
+         r->kind = AUTOTUNE_AZ_RES_REFUSED;
+         return;
+@@ -1458,7 +1480,7 @@ static AZ_NOINLINE void az_res_simc(az_ws_t *w, uint8_t k, uint32_t kind_flags)
+      * trusts a short L over-fires (tc = L gave 2.2-3.8x the oracle Kp at the true L). So tc is the larger of L and a fraction of tau: at a long L the rule
+      * is the classic tc = L (unchanged), at a short L it stays safe. E3u: the tangent L is scaled by 0.25 (AZ_RES_TANGENT_SCALE) before use, L' is floored at 90 s,
+      * Ti = max(8 L', 0.3 tau). */
+-    if ((r->flags & AUTOTUNE_AZ_RF_TANGENT_L) && !(AZ_RES_L_OVERRIDE_S(w, k) > 0.0)) r->tan_l_s = (float)l, l *= AZ_RES_TANGENT_SCALE; /* E3u: after the NO_L test above, which reads the raw tangent */
++    if ((r->flags & AUTOTUNE_AZ_RF_TANGENT_L) && !(AZ_RES_L_OVERRIDE_S(w, k) > 0.0)) r->tan_l_s = (float)l, l *= ATL_GAIN_SCALE; /* E3u: after the NO_L test above, which reads the raw tangent */
+     const double tau = (double)r->tau_s * AZ_RES_TAU_SCALE(w, k);
+     double kp_n, ti_n, l_n;
+     az_res_simc_calc(tau, w->dw_k[k], l, &kp_n, &ti_n, &l_n);
+diff --git a/firmware/KilnFW/App/test/sim_tube_study.c b/firmware/KilnFW/App/test/sim_tube_study.c
+index 3122aae80..a606701fd 100644
+--- a/firmware/KilnFW/App/test/sim_tube_study.c
++++ b/firmware/KilnFW/App/test/sim_tube_study.c
+@@ -3366,6 +3366,21 @@ static void part_ownerreal(void)
+             printf("  detail zone %d: kprime %.3g ku %.3g tu %.0f tan_l %.0f l_use %.0f shadow kp %.4g ti %.0f kp*span %.1f\n", z, (double)r->kprime, (double)r->ku, (double)r->tu_s, (double)r->tan_l_s, (double)r->l_use_s,
+                    (double)r->shadow_kp, (double)r->shadow_ti_s, (double)r->kp * ((double)a->o.t_test_c - (double)s_own.ambient_c));
+         }
++        {   /* ATRELAYL scratch: the plant's true dead time at the test level (sim linearisation) and the tube lag there */
++            sim_kiln_cfg_t pc = a->plant;
++            for (int z = 0; z < NZ; z++) pc.zone[z].plant.heater_power_w /= (float)m1_ct_of_t(1105.0);
++            double u[3];
++            if (m1_hold_u(&pc, (double)a->o.t_test_c, u)) {
++                float hold[3] = {(float)fmin(u[0], 0.99), (float)fmin(u[1], 0.99), (float)fmin(u[2], 0.99)};
++                sim_kiln_linearisation_t lin;
++                if (sim_kiln_linearise(&pc, NULL, hold, &lin))
++                    for (int z = 0; z < NZ; z++) {
++                        const sim_plant_cfg_t *pz = &pc.zone[z].plant;
++                        float te = pz->tube_model ? sim_tube_tau_wall_s(pz, a->o.t_test_c) + sim_tube_tau_wire_s(pz, a->o.t_test_c) : 0.0f;
++                        printf("  truth zone %d: l_u_own %.0f s tube_lag %.0f s ktrue %.0f\n", z, (double)lin.l_u_own_s[z], (double)te, ((double)a->o.t_test_c - (double)s_own.ambient_c) / u[z]);
++                    }
++            }
++        }
+         {   /* the loss model's predicted hold duty against the plant's true hold duty at 1200 and 1285 C (reading) */
+             sim_kiln_cfg_t pc = a->plant;
+             for (int z = 0; z < NZ; z++) pc.zone[z].plant.heater_power_w /= (float)m1_ct_of_t(1105.0);

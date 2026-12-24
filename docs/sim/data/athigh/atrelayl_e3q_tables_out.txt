@@ -1,0 +1,111 @@
+E3y metrics (mean over 5 seeds, M1 gains | ORACLE): settle excess s, mean hi (signed mean over the hold), rms; pass @norelay = dwell-only gains (report only), @fitfail = fit-failed gains (gated); trips = firings that tripped (M1)
+
+### pass @norelay
+preset | base: over_exc C, under_exc C, settle_exc s, mean_hi C, rms_exc C, cone_over_exc, M1 guard trips | a: over_exc C, under_exc C, settle_exc s, mean_hi C, rms_exc C, cone_over_exc, M1 guard trips | b: over_exc C, under_exc C, settle_exc s, mean_hi C, rms_exc C, cone_over_exc, M1 guard trips | c1: over_exc C, under_exc C, settle_exc s, mean_hi C, rms_exc C, cone_over_exc, M1 guard trips | c2: over_exc C, under_exc C, settle_exc s, mean_hi C, rms_exc C, cone_over_exc, M1 guard trips
+big_uncoupled | 1.66, 0.00, 6759, +1.98, 1.39, +0.27, 0 | 0.56, 0.00, 6406, +1.16, 0.63, +0.31, 0 | 0.53, 0.00, 6145, +1.14, 0.61, +0.30, 0 | 0.87, 0.00, 6852, +1.59, 1.01, +0.26, 0 | 1.67, 0.00, 5937, +1.88, 1.36, +0.20, 0
+big_uneven_power70 | 0.62, 0.00, 1987, +1.15, 0.68, +0.09, 0 | -0.28, 0.08, 539, +0.64, 0.23, +0.15, 0 | -0.16, 0.00, 514, +0.63, 0.24, +0.16, 0 | 0.58, 0.00, 2072, +1.14, 0.66, +0.10, 0 | 0.95, 0.00, 2094, +1.03, 0.63, +0.13, 0
+big_top_loss_x1p5 | 1.02, 0.00, 4778, +1.71, 1.19, -0.01, 0 | 0.09, 0.15, 1753, +1.07, 0.59, +0.02, 0 | 0.15, 0.15, 3038, +1.07, 0.60, +0.01, 0 | 1.00, 0.00, 4438, +1.65, 1.13, -0.05, 0 | 1.44, 0.00, 3956, +1.51, 1.05, +0.02, 0
+big_dead_time_x2 | 1.92, 0.00, 5166, +2.51, 1.91, +0.29, 0 | 0.16, 0.00, 5404, +1.32, 0.77, +0.46, 0 | 0.48, 0.00, 5393, +1.55, 0.96, +0.43, 0 | 1.86, 0.00, 5173, +2.20, 1.60, +0.30, 0 | 2.68, 0.00, 4886, +2.50, 2.01, +0.25, 0
+big_underpowered_top | 1.34, 0.00, 3717, +1.59, 1.11, +0.03, 0 | 0.66, 0.00, 2182, +1.16, 0.71, +0.06, 0 | 0.58, 0.00, 2187, +1.15, 0.70, +0.06, 0 | 1.37, 0.00, 3365, +1.53, 1.06, +0.02, 0 | 1.60, 0.00, 3204, +1.24, 0.88, +0.07, 0
+big_coupling_strong | 1.29, 0.00, 6897, +1.88, 1.28, +0.36, 0 | -0.02, 0.00, 732, +1.00, 0.49, +0.44, 0 | -0.02, 0.00, 693, +1.01, 0.50, +0.45, 0 | 0.53, 0.00, 5386, +1.53, 0.96, +0.36, 0 | 1.28, 0.00, 5877, +1.83, 1.31, +0.32, 0
+big_coupling_vstrong | 1.55, 0.00, 6909, +2.03, 1.43, +0.31, 0 | 0.51, 0.00, 6035, +1.13, 0.60, +0.40, 0 | 0.52, 0.00, 6199, +1.17, 0.64, +0.40, 0 | 0.82, 0.00, 6500, +1.71, 1.13, +0.34, 0 | 2.16, 0.00, 6017, +1.97, 1.44, +0.27, 0
+asym_unc_power70 | 1.41, 0.00, 3923, +1.05, 0.57, +0.10, 0 | 0.18, 0.00, 425, +0.58, 0.22, +0.12, 0 | 0.26, 0.00, 419, +0.56, 0.20, +0.11, 0 | 1.26, 0.00, 3506, +0.97, 0.51, +0.06, 0 | 1.62, 0.00, 3098, +0.82, 0.42, +0.14, 0
+asym_unc_toploss | 1.07, 0.00, 5769, +1.57, 1.04, +0.04, 0 | 0.04, 0.00, 4028, +0.92, 0.45, +0.01, 0 | 0.07, 0.00, 4093, +0.94, 0.46, +0.03, 0 | 0.94, 0.03, 5640, +1.49, 0.97, +0.01, 0 | 1.40, 0.00, 4637, +1.46, 0.97, +0.08, 0
+size_20min_1z | 6.70, 0.37, 3781, -0.34, 0.15, +0.32, 0 | 3.43, 0.46, 7547, -0.38, 0.13, +0.13, 0 | 3.47, 0.27, 7551, -0.25, 0.12, +0.14, 0 | 4.46, -0.05, 971, -0.14, 0.00, +0.22, 0 | 6.70, 0.37, 3781, -0.34, 0.15, +0.32, 0
+small_tau15 | n/a | n/a | n/a | n/a | n/a
+small_tau15_b20 | n/a | n/a | n/a | n/a | n/a
+small_tau30_b50 | n/a | n/a | n/a | n/a | n/a
+small_tau30_pwr0p7 | 8.81, 0.32, 6091, -0.35, 0.27, +0.51, 0 | 6.30, 0.27, 4257, -0.40, 0.25, +0.36, 0 | 6.31, 0.30, 4967, -0.42, 0.30, +0.34, 0 | 7.79, 0.08, 4676, -0.17, -0.03, +0.45, 0 | 8.81, 0.32, 6091, -0.35, 0.27, +0.51, 0
+small_tau30_pwr1p5 | n/a | n/a | n/a | n/a | n/a
+small_tau60_pwr0p7 | 4.25, 0.20, 5838, -0.23, 0.13, +0.21, 0 | 0.33, 0.26, 5909, -0.24, 0.14, -0.03, 0 | 0.14, 0.23, 5462, -0.25, 0.12, -0.05, 0 | 2.89, 0.03, 1088, -0.17, -0.01, +0.13, 0 | 4.25, 0.20, 5838, -0.23, 0.13, +0.21, 0
+small_tau60_pwr1p5 | 4.10, 0.40, 8664, -0.06, 0.03, +0.23, 0 | 0.41, 0.11, 8848, -0.04, 0.01, +0.23, 0 | 0.41, 0.13, 365, -0.02, 0.02, +0.22, 0 | 1.13, 0.01, 1033, -0.04, -0.01, +0.13, 0 | 4.10, 0.40, 8664, -0.06, 0.03, +0.23, 0
+size_90min_3z | 3.15, -0.04, 3665, +0.76, 0.42, +0.07, 0 | 0.91, 0.21, 2432, +0.21, 0.17, +0.13, 0 | 0.99, 0.21, 2485, +0.21, 0.16, +0.14, 0 | 2.75, -0.04, 3413, +0.66, 0.32, +0.02, 0 | 4.06, -0.03, 3252, +0.25, 0.19, +0.06, 0
+size_3h_3z | 0.77, 0.00, 5493, +1.62, 1.05, +0.26, 0 | -0.11, 0.00, 867, +0.99, 0.49, +0.29, 0 | -0.12, 0.00, 861, +0.97, 0.48, +0.30, 0 | 0.53, 0.00, 6330, +1.56, 0.99, +0.25, 0 | 1.05, 0.00, 5745, +1.78, 1.27, +0.17, 0
+size_3h_3z_b20 | 4.09, 0.00, 6910, +1.81, 1.66, +0.19, 0 | 2.02, 0.00, 2898, +0.57, 0.53, +0.25, 0 | 1.93, 0.00, 2815, +0.58, 0.53, +0.28, 0 | 3.46, 0.00, 6370, +1.42, 1.28, +0.17, 0 | 4.96, 0.00, 5264, +1.60, 1.52, +0.19, 0
+size_3h_3z_pwr0p7 | 0.06, 0.00, 694, +0.54, 0.19, +0.27, 0 | -0.07, 0.00, 610, +0.55, 0.18, +0.25, 0 | -0.08, 0.00, 612, +0.54, 0.18, +0.25, 0 | -0.09, 0.00, 581, +0.50, 0.14, +0.25, 0 | 0.29, 0.00, 549, +0.66, 0.28, +0.26, 0
+size_6h_3z | -0.04, 0.16, 5267, +1.06, 0.34, +0.54, 0 | -1.55, 0.22, -590, +0.08, -0.35, +0.44, 0 | -1.11, 0.13, -433, +0.16, -0.27, +0.57, 0 | -0.26, 0.21, 5408, +1.00, 0.25, +0.51, 0 | 1.80, 0.00, 5008, +2.44, 1.30, +0.44, 0
+hold_0p86 | -0.11, 0.00, 624, +0.43, 0.09, +0.09, 0 | -0.11, 0.00, 643, +0.45, 0.09, +0.08, 0 | -0.15, 0.00, 598, +0.45, 0.09, +0.08, 0 | -0.24, 0.00, 572, +0.39, 0.04, +0.07, 0 | 0.05, 0.00, 519, +0.63, 0.23, +0.07, 0
+hold_1p10 | n/a | n/a | n/a | n/a | n/a
+hold_1p20 | n/a | n/a | n/a | n/a | n/a
+hold_1p10_6h | n/a | n/a | n/a | n/a | n/a
+
+### pass @fitfail
+preset | base: over_exc C, under_exc C, settle_exc s, mean_hi C, rms_exc C, cone_over_exc, M1 guard trips | a: over_exc C, under_exc C, settle_exc s, mean_hi C, rms_exc C, cone_over_exc, M1 guard trips | b: over_exc C, under_exc C, settle_exc s, mean_hi C, rms_exc C, cone_over_exc, M1 guard trips | c1: over_exc C, under_exc C, settle_exc s, mean_hi C, rms_exc C, cone_over_exc, M1 guard trips | c2: over_exc C, under_exc C, settle_exc s, mean_hi C, rms_exc C, cone_over_exc, M1 guard trips
+big_uncoupled | 1.66, 0.00, 6759, +1.98, 1.39, +0.27, 0 | 0.56, 0.00, 6406, +1.16, 0.63, +0.31, 0 | 0.53, 0.00, 6145, +1.14, 0.61, +0.30, 0 | 0.87, 0.00, 6852, +1.59, 1.01, +0.26, 0 | 1.67, 0.00, 5937, +1.88, 1.36, +0.20, 0
+big_uneven_power70 | 0.48, 0.00, 1987, +1.21, 0.72, +0.09, 0 | -0.28, 0.00, 539, +0.71, 0.29, +0.15, 0 | -0.16, 0.00, 514, +0.69, 0.29, +0.16, 0 | 0.56, 0.00, 2072, +1.19, 0.71, +0.10, 0 | 0.81, 0.00, 2094, +1.07, 0.66, +0.13, 0
+big_top_loss_x1p5 | 1.02, 0.00, 4778, +1.70, 1.18, -0.05, 0 | 0.09, 0.15, 1753, +1.07, 0.60, -0.01, 0 | 0.15, 0.15, 3038, +1.09, 0.62, -0.02, 0 | 1.00, 0.00, 4438, +1.63, 1.12, -0.05, 0 | 1.44, 0.00, 3956, +1.49, 1.04, -0.03, 0
+big_dead_time_x2 | 1.92, 0.00, 5166, +2.59, 2.02, +0.29, 0 | 0.16, 0.00, 5404, +1.48, 0.95, +0.30, 0 | 0.48, 0.00, 5393, +1.68, 1.12, +0.27, 0 | 1.86, 0.00, 5173, +2.30, 1.74, +0.27, 0 | 2.68, 0.00, 4886, +2.35, 1.90, +0.25, 0
+big_underpowered_top | 1.34, 0.00, 3717, +1.59, 1.11, +0.03, 0 | 0.66, 0.00, 2182, +1.16, 0.71, +0.06, 0 | 0.58, 0.00, 2187, +1.15, 0.70, +0.06, 0 | 1.37, 0.00, 3365, +1.53, 1.06, +0.02, 0 | 1.60, 0.00, 3204, +1.24, 0.88, +0.07, 0
+big_coupling_strong | 1.29, 0.00, 6897, +1.88, 1.28, +0.36, 0 | -0.02, 0.00, 732, +1.00, 0.49, +0.44, 0 | -0.02, 0.00, 693, +1.01, 0.50, +0.45, 0 | 0.53, 0.00, 5386, +1.53, 0.96, +0.36, 0 | 1.28, 0.00, 5877, +1.83, 1.31, +0.32, 0
+big_coupling_vstrong | 1.55, 0.00, 6909, +2.03, 1.43, +0.31, 0 | 0.51, 0.00, 6035, +1.13, 0.60, +0.40, 0 | 0.52, 0.00, 6199, +1.17, 0.64, +0.40, 0 | 0.82, 0.00, 6500, +1.71, 1.13, +0.34, 0 | 2.16, 0.00, 6017, +1.97, 1.44, +0.27, 0
+asym_unc_power70 | 1.41, -0.01, 3923, +1.24, 0.74, +0.07, 0 | 0.18, -0.01, 143, +0.70, 0.32, +0.11, 0 | 0.26, -0.01, 127, +0.67, 0.29, +0.10, 0 | 1.26, -0.01, 3506, +1.13, 0.65, +0.01, 0 | 1.62, -0.01, 3098, +0.86, 0.48, +0.09, 0
+asym_unc_toploss | 1.07, 0.00, 5769, +1.61, 1.07, -0.04, 0 | 0.04, 0.00, 4028, +1.06, 0.55, -0.03, 0 | 0.07, 0.00, 4093, +1.04, 0.54, -0.03, 0 | 0.94, 0.00, 5640, +1.55, 1.01, -0.05, 0 | 1.40, 0.00, 4637, +1.52, 1.02, -0.03, 0
+size_20min_1z | 6.70, 0.37, 3781, -0.34, 0.15, +0.32, 0 | 3.43, 0.46, 7547, -0.38, 0.13, +0.13, 0 | 3.47, 0.27, 7551, -0.25, 0.12, +0.14, 0 | 4.46, -0.05, 971, -0.14, 0.00, +0.22, 0 | 6.70, 0.37, 3781, -0.34, 0.15, +0.32, 0
+small_tau15 | n/a | n/a | n/a | n/a | n/a
+small_tau15_b20 | n/a | n/a | n/a | n/a | n/a
+small_tau30_b50 | n/a | n/a | n/a | n/a | n/a
+small_tau30_pwr0p7 | 8.81, 0.32, 6091, -0.35, 0.27, +0.51, 0 | 6.30, 0.27, 4257, -0.40, 0.25, +0.36, 0 | 6.31, 0.30, 4967, -0.42, 0.30, +0.34, 0 | 7.79, 0.08, 4676, -0.17, -0.03, +0.45, 0 | 8.81, 0.32, 6091, -0.35, 0.27, +0.51, 0
+small_tau30_pwr1p5 | n/a | n/a | n/a | n/a | n/a
+small_tau60_pwr0p7 | 4.25, 0.20, 5838, -0.23, 0.13, +0.21, 0 | 0.33, 0.26, 5909, -0.24, 0.14, -0.03, 0 | 0.14, 0.23, 5462, -0.25, 0.12, -0.05, 0 | 2.89, 0.03, 1088, -0.17, -0.01, +0.13, 0 | 4.25, 0.20, 5838, -0.23, 0.13, +0.21, 0
+small_tau60_pwr1p5 | 4.10, 0.40, 8664, -0.06, 0.03, +0.23, 0 | 0.41, 0.11, 8848, -0.04, 0.01, +0.23, 0 | 0.41, 0.13, 365, -0.02, 0.02, +0.22, 0 | 1.13, 0.01, 1033, -0.04, -0.01, +0.13, 0 | 4.10, 0.40, 8664, -0.06, 0.03, +0.23, 0
+size_90min_3z | 3.15, -0.04, 3665, +0.76, 0.42, +0.07, 0 | 0.91, 0.21, 2432, +0.21, 0.17, +0.13, 0 | 0.99, 0.21, 2485, +0.21, 0.16, +0.14, 0 | 2.75, -0.04, 3413, +0.66, 0.32, +0.02, 0 | 4.06, -0.03, 3252, +0.25, 0.19, +0.06, 0
+size_3h_3z | 0.77, 0.00, 5493, +1.62, 1.05, +0.26, 0 | -0.11, 0.00, 867, +0.99, 0.49, +0.29, 0 | -0.12, 0.00, 861, +0.97, 0.48, +0.30, 0 | 0.53, 0.00, 6330, +1.56, 0.99, +0.25, 0 | 1.05, 0.00, 5745, +1.78, 1.27, +0.17, 0
+size_3h_3z_b20 | 4.09, 0.00, 6910, +1.83, 1.68, +0.18, 0 | 2.02, 0.00, 2898, +0.62, 0.61, +0.25, 0 | 1.93, 0.00, 2815, +0.63, 0.60, +0.24, 0 | 3.46, 0.00, 6370, +1.46, 1.32, +0.16, 0 | 4.96, 0.00, 5264, +1.59, 1.51, +0.18, 0
+size_3h_3z_pwr0p7 | n/a | n/a | n/a | n/a | n/a
+size_6h_3z | -0.04, 0.16, 5267, +1.06, 0.34, +0.54, 0 | -1.55, 0.22, -590, +0.08, -0.35, +0.44, 0 | -1.11, 0.13, -433, +0.16, -0.27, +0.57, 0 | -0.26, 0.21, 5408, +1.00, 0.25, +0.51, 0 | 1.80, 0.00, 5008, +2.44, 1.30, +0.44, 0
+hold_0p86 | -0.11, 0.00, 624, +0.43, 0.09, +0.09, 0 | -0.11, 0.00, 643, +0.45, 0.09, +0.08, 0 | -0.15, 0.00, 598, +0.45, 0.09, +0.08, 0 | -0.24, 0.00, 572, +0.39, 0.04, +0.07, 0 | 0.05, 0.00, 519, +0.63, 0.23, +0.07, 0
+hold_1p10 | n/a | n/a | n/a | n/a | n/a
+hold_1p20 | n/a | n/a | n/a | n/a | n/a
+hold_1p10_6h | n/a | n/a | n/a | n/a | n/a
+
+relay-off stress pass (dwell-only gains, saveable on request runs): pooled excess hold overshoot M1 - ORACLE per candidate; presets counted once (KILN_E3Q_ONLY matches by substring, so a file also holds longer-named presets; only the preset the file is named for is read)
+base: 83 saveable runs, pooled excess +1.40 C, worst preset-worst +8.81 C
+   big_uncoupled 5 +0.58 +1.66; big_uneven_power70 5 +0.45 +0.62; big_top_loss_x1p5 5 +0.46 +1.02; big_dead_time_x2 4 +1.34 +1.92; big_underpowered_top 5 +0.82 +1.34; big_coupling_strong 5 +0.46 +1.29; big_coupling_vstrong 5 +0.71 +1.55; asym_unc_power70 5 +0.78 +1.41; asym_unc_toploss 5 +0.36 +1.07; size_20min_1z 5 +3.52 +6.70; small_tau30_pwr0p7 5 +4.25 +8.81; small_tau60_pwr0p7 5 +2.58 +4.25; small_tau60_pwr1p5 4 +2.61 +4.10; size_90min_3z 5 +2.08 +3.15; size_3h_3z 5 +0.26 +0.77; size_3h_3z_b20 5 +3.12 +4.09; size_3h_3z_pwr0p7 2 -0.02 +0.06; size_6h_3z 2 -0.69 -0.04; hold_0p86 1 -0.11 -0.11
+a: 83 saveable runs, pooled excess -0.03 C, worst preset-worst +6.30 C
+   big_uncoupled 5 -0.32 +0.56; big_uneven_power70 5 -0.41 -0.28; big_top_loss_x1p5 5 -0.38 +0.09; big_dead_time_x2 4 -0.25 +0.16; big_underpowered_top 5 +0.09 +0.66; big_coupling_strong 5 -0.51 -0.02; big_coupling_vstrong 5 -0.42 +0.51; asym_unc_power70 5 -0.03 +0.18; asym_unc_toploss 5 -0.52 +0.04; size_20min_1z 5 +0.85 +3.43; small_tau30_pwr0p7 5 +1.83 +6.30; small_tau60_pwr0p7 5 -0.26 +0.33; small_tau60_pwr1p5 4 -0.21 +0.41; size_90min_3z 5 -0.07 +0.91; size_3h_3z 5 -0.45 -0.11; size_3h_3z_b20 5 +1.18 +2.02; size_3h_3z_pwr0p7 2 -0.12 -0.07; size_6h_3z 2 -1.73 -1.55; hold_0p86 1 -0.11 -0.11
+b: 83 saveable runs, pooled excess -0.03 C, worst preset-worst +6.31 C
+   big_uncoupled 5 -0.35 +0.53; big_uneven_power70 5 -0.35 -0.16; big_top_loss_x1p5 5 -0.39 +0.15; big_dead_time_x2 4 +0.01 +0.48; big_underpowered_top 5 +0.03 +0.58; big_coupling_strong 5 -0.49 -0.02; big_coupling_vstrong 5 -0.36 +0.52; asym_unc_power70 5 -0.03 +0.26; asym_unc_toploss 5 -0.48 +0.07; size_20min_1z 5 +0.65 +3.47; small_tau30_pwr0p7 5 +1.74 +6.31; small_tau60_pwr0p7 5 -0.28 +0.14; small_tau60_pwr1p5 4 -0.19 +0.41; size_90min_3z 5 -0.06 +0.99; size_3h_3z 5 -0.44 -0.12; size_3h_3z_b20 5 +1.16 +1.93; size_3h_3z_pwr0p7 2 -0.13 -0.08; size_6h_3z 2 -1.52 -1.11; hold_0p86 1 -0.15 -0.15
+c1: 83 saveable runs, pooled excess +0.94 C, worst preset-worst +7.79 C
+   big_uncoupled 5 +0.13 +0.87; big_uneven_power70 5 +0.45 +0.58; big_top_loss_x1p5 5 +0.43 +1.00; big_dead_time_x2 4 +0.99 +1.86; big_underpowered_top 5 +0.78 +1.37; big_coupling_strong 5 +0.08 +0.53; big_coupling_vstrong 5 +0.29 +0.82; asym_unc_power70 5 +0.69 +1.26; asym_unc_toploss 5 +0.26 +0.94; size_20min_1z 5 +2.21 +4.46; small_tau30_pwr0p7 5 +3.36 +7.79; small_tau60_pwr0p7 5 +1.53 +2.89; small_tau60_pwr1p5 4 +0.67 +1.13; size_90min_3z 5 +1.87 +2.75; size_3h_3z 5 +0.14 +0.53; size_3h_3z_b20 5 +2.52 +3.46; size_3h_3z_pwr0p7 2 -0.14 -0.09; size_6h_3z 2 -0.82 -0.26; hold_0p86 1 -0.24 -0.24
+c2: 83 saveable runs, pooled excess +1.79 C, worst preset-worst +8.81 C
+   big_uncoupled 5 +1.01 +1.67; big_uneven_power70 5 +0.67 +0.95; big_top_loss_x1p5 5 +0.68 +1.44; big_dead_time_x2 4 +2.43 +2.68; big_underpowered_top 5 +1.15 +1.60; big_coupling_strong 5 +0.88 +1.28; big_coupling_vstrong 5 +1.17 +2.16; asym_unc_power70 5 +1.05 +1.62; asym_unc_toploss 5 +0.65 +1.40; size_20min_1z 5 +3.52 +6.70; small_tau30_pwr0p7 5 +4.25 +8.81; small_tau60_pwr0p7 5 +2.58 +4.25; small_tau60_pwr1p5 4 +2.61 +4.10; size_90min_3z 5 +3.14 +4.06; size_3h_3z 5 +0.86 +1.05; size_3h_3z_b20 5 +3.78 +4.96; size_3h_3z_pwr0p7 2 +0.07 +0.29; size_6h_3z 2 +0.55 +1.80; hold_0p86 1 +0.05 +0.05
+
+rows where a candidate is worse than base by more than 0.5 C on over_excess, under_excess, raw entry excess or worst M1 overshoot (mean over 5 seeds, per preset and pass), or by more than 0.35 cone on cone_over_excess
+c1 @norelay size_20min_1z raw_excess: base 5.90 -> 7.91 (+2.01)
+c1 @norelay small_tau30_pwr0p7 raw_excess: base 8.46 -> 11.17 (+2.71)
+c1 @norelay small_tau60_pwr0p7 raw_excess: base 6.22 -> 7.70 (+1.48)
+c1 @fitfail size_20min_1z raw_excess: base 5.90 -> 7.91 (+2.01)
+c1 @fitfail small_tau30_pwr0p7 raw_excess: base 8.46 -> 11.17 (+2.71)
+c1 @fitfail small_tau60_pwr0p7 raw_excess: base 6.22 -> 7.70 (+1.48)
+c2 @norelay big_dead_time_x2 over_excess: base 1.92 -> 2.68 (+0.76)
+c2 @norelay big_dead_time_x2 raw_excess: base 0.91 -> 1.71 (+0.80)
+c2 @norelay big_dead_time_x2 worst_m1: base 4.58 -> 5.34 (+0.76)
+c2 @norelay big_coupling_strong raw_excess: base -0.18 -> 0.54 (+0.72)
+c2 @norelay big_coupling_vstrong over_excess: base 1.55 -> 2.16 (+0.61)
+c2 @norelay big_coupling_vstrong raw_excess: base 0.52 -> 1.18 (+0.66)
+c2 @norelay size_90min_3z over_excess: base 3.15 -> 4.06 (+0.91)
+c2 @norelay size_90min_3z raw_excess: base 2.52 -> 3.91 (+1.39)
+c2 @norelay size_90min_3z worst_m1: base 5.03 -> 6.02 (+0.99)
+c2 @norelay size_3h_3z raw_excess: base -0.03 -> 0.60 (+0.63)
+c2 @norelay size_3h_3z_b20 over_excess: base 4.09 -> 4.96 (+0.87)
+c2 @norelay size_3h_3z_b20 raw_excess: base 0.88 -> 1.73 (+0.85)
+c2 @norelay size_3h_3z_b20 worst_m1: base 4.25 -> 5.13 (+0.88)
+c2 @norelay size_6h_3z over_excess: base -0.04 -> 1.80 (+1.84)
+c2 @norelay size_6h_3z raw_excess: base -1.49 -> 0.73 (+2.22)
+c2 @norelay size_6h_3z worst_m1: base 3.13 -> 4.97 (+1.84)
+c2 @fitfail big_dead_time_x2 over_excess: base 1.92 -> 2.68 (+0.76)
+c2 @fitfail big_dead_time_x2 raw_excess: base 0.91 -> 1.71 (+0.80)
+c2 @fitfail big_dead_time_x2 worst_m1: base 4.58 -> 5.34 (+0.76)
+c2 @fitfail big_coupling_strong raw_excess: base -0.18 -> 0.54 (+0.72)
+c2 @fitfail big_coupling_vstrong over_excess: base 1.55 -> 2.16 (+0.61)
+c2 @fitfail big_coupling_vstrong raw_excess: base 0.52 -> 1.18 (+0.66)
+c2 @fitfail size_90min_3z over_excess: base 3.15 -> 4.06 (+0.91)
+c2 @fitfail size_90min_3z raw_excess: base 2.52 -> 3.91 (+1.39)
+c2 @fitfail size_90min_3z worst_m1: base 5.03 -> 6.02 (+0.99)
+c2 @fitfail size_3h_3z raw_excess: base -0.03 -> 0.60 (+0.63)
+c2 @fitfail size_3h_3z_b20 over_excess: base 4.09 -> 4.96 (+0.87)
+c2 @fitfail size_3h_3z_b20 raw_excess: base 0.88 -> 1.73 (+0.85)
+c2 @fitfail size_3h_3z_b20 worst_m1: base 4.25 -> 5.13 (+0.88)
+c2 @fitfail size_6h_3z over_excess: base -0.04 -> 1.80 (+1.84)
+c2 @fitfail size_6h_3z raw_excess: base -1.49 -> 0.73 (+2.22)
+c2 @fitfail size_6h_3z worst_m1: base 3.13 -> 4.97 (+1.84)
