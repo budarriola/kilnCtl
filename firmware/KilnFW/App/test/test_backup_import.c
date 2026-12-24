@@ -9994,6 +9994,7 @@ static void test_energy_rates_backup_invalid_refuses_whole_restore(void)
     };
     for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
         er_bk_fresh();
+        (void)unit_pref_set(UNIT_PREF_CELSIUS);
         energy_rates_t seeded, g;
         er_bk_table(&seeded, 2);
         (void)energy_rates_cfg_set(&seeded);
@@ -10003,22 +10004,23 @@ static void test_energy_rates_backup_invalid_refuses_whole_restore(void)
         bool ok = wp9_import_with(tail, err, sizeof(err));
         TEST_CHECK(!ok && strstr(err, "energy_rates") != NULL, bad[i]);
         energy_rates_cfg_get(&g);
-        TEST_CHECK(er_bk_same(&g, &seeded) && unit_pref_get() == UNIT_PREF_CELSIUS,
-                   "nothing was written: the stored schedule and the unit key of the same document are untouched");
+        TEST_CHECK(er_bk_same(&g, &seeded), "nothing was written: the stored schedule is untouched");
+        TEST_CHECK(unit_pref_get() == UNIT_PREF_CELSIUS, "nothing was written: the unit key of the same document is untouched");
     }
     /* 25 entries */
     er_bk_fresh();
     {
         energy_rates_t g;
         char big[2400];
-        size_t o = (size_t)snprintf(big, sizeof(big), "{\"kind\":\"kilnctl_backup\",\"version\":5,\"profiles\":[],\"zones\":[],"
-                                                      "\"energy_rates\":{\"v\":1,\"currency\":\"$\",\"note\":\"\",\"default_price\":0,\"entries\":[");
+        size_t o = (size_t)snprintf(big, sizeof(big), "%s,"
+                                                      "\"energy_rates\":{\"v\":1,\"currency\":\"$\",\"note\":\"\",\"default_price\":0,\"entries\":[", WP9_BODY_HEAD);
         for (int i = 0; i < 25; i++) {
             o += (size_t)snprintf(big + o, sizeof(big) - o, "%s{\"months\":1,\"days\":1,\"start_min\":0,\"end_min\":10,\"price\":5}", i ? "," : "");
         }
         snprintf(big + o, sizeof(big) - o, "]}}");
         char err[200] = "";
-        TEST_CHECK(!test_backup_import_apply(big, err, sizeof(err)) && strstr(err, "at most 24") != NULL, "25 entries refused, named");
+        bool ok25 = test_backup_import_apply(big, err, sizeof(err));
+        TEST_CHECK(!ok25 && strstr(err, "at most 24") != NULL, "25 entries refused, named");
         energy_rates_cfg_get(&g);
         TEST_CHECK(g.count == 0, "nothing stored");
     }

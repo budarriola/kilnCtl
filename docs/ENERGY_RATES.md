@@ -49,7 +49,7 @@ Cost is monitoring information shown to logged-out viewers and the schedule hold
 
 `currency` and `note` are escaped: `"`, `\`, `<`, `>`, `&`, `'` and every non-ASCII character become backslash escapes
 (`\uXXXX`), so the body is plain ASCII and is safe to put in a page. Worst case (24 entries, every digit and escape at
-maximum width) is 2134 bytes; the response buffer (PSRAM scratch) is 2560 bytes and the formatter returns an error
+maximum width) is 2112 bytes (measured by `test_energy_rates`; a 24-entry GET with ordinary text is 1855); the response buffer (PSRAM scratch) is 2560 bytes and the formatter returns an error
 rather than truncate.
 
 ### `POST /api/rates` (tier ADMIN)

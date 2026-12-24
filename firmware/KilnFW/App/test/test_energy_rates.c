@@ -275,11 +275,11 @@ static void test_er_price_at(void)
     r.default_price = 777;
     r.count = 1;
     r.entries[0] = (energy_rate_entry_t){ .months = 1u << 5, .days = 1u << 0, .start_min = 100, .end_min = 200, .price = 5000 };
-    TEST_CHECK(energy_rates_price_at(&r, 7, 0, 150) == 5000, "June (month 6 -> bit 5), Monday (weekday 0 -> bit 0): match");
-    TEST_CHECK(energy_rates_price_at(&r, 6, 0, 150) == 777, "May does not match a June-only entry: default");
-    TEST_CHECK(energy_rates_price_at(&r, 8, 0, 150) == 777, "July does not match a June-only entry: default");
-    TEST_CHECK(energy_rates_price_at(&r, 7, 1, 150) == 777, "Tuesday does not match a Monday-only entry: default");
-    TEST_CHECK(energy_rates_price_at(&r, 7, 6, 150) == 777, "Sunday does not match a Monday-only entry: default");
+    TEST_CHECK(energy_rates_price_at(&r, 6, 0, 150) == 5000, "June (month 6 -> bit 5), Monday (weekday 0 -> bit 0): match");
+    TEST_CHECK(energy_rates_price_at(&r, 5, 0, 150) == 777, "May does not match a June-only entry: default");
+    TEST_CHECK(energy_rates_price_at(&r, 7, 0, 150) == 777, "July does not match a June-only entry: default");
+    TEST_CHECK(energy_rates_price_at(&r, 6, 1, 150) == 777, "Tuesday does not match a Monday-only entry: default");
+    TEST_CHECK(energy_rates_price_at(&r, 6, 6, 150) == 777, "Sunday does not match a Monday-only entry: default");
     r.entries[0].months = 1u << 0;
     TEST_CHECK(energy_rates_price_at(&r, 1, 0, 150) == 5000, "month 1 is bit 0 (January)");
     r.entries[0].months = 1u << 11;
@@ -521,7 +521,7 @@ static void test_er_json(void)
     TEST_CHECK(backup_json_validate_document(js, jerr, sizeof(jerr)), "the worst-case JSON is valid");
     char small[100];
     TEST_CHECK(energy_rates_to_json(&r, small, sizeof(small)) == 0, "a too-small buffer yields 0, never a truncated body");
-    char esc[8];
+    char esc[6];
     TEST_CHECK(!energy_rates_json_escape("\xE2\x82\xAC", esc, sizeof(esc)) && esc[0] == '\0', "escape that does not fit fails clean");
     TEST_CHECK(!energy_rates_json_escape("\x01", esc, sizeof(esc)), "escape refuses a control character");
 }
