@@ -1,0 +1,41 @@
+# sim_tube_study (docs/sim/TUBE_LAG_STUDY.md)
+tau(T) schedule points: 50 C -> 437 s, 1105 C -> 20 s
+
+## g12study: CT shadow detector, false fires over every firing of this run (0 firings, 0 zone-seconds of usable on-time)
+
+| N (usable on-seconds) | 5 | 10 | 15 | 20 | 30 | 45 | 60 |
+|---|---|---|---|---|---|---|---|
+| false fires | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+
+## owner_real rehearsal (wizard settings only: tube tau 60, no stored model)
+
+### variant nominal: q_w 1750 W
+  u_cp = 0.282 0.252 0.288 at 28822 s
+  T_test 910.0 (T* 1105.0, true hold max 0.427) dwell 7800 s K_i err 0.013 w_i err 0.011 k' 0.0000 0.0714 0.0525
+  owner: ticks=54652 (15.2 h) state=5 flags=0x41050E cp_tick=28821 peak=917 tau_climb=57393 s est_cp=18749 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/25229/28822/36385/47149/0/54652 reason="dwell measured at T_test (stationary, u_inf converged): K_i and w_i"
+autotune: state 5 (DONE) flags 0x41050E, ended at 54652 s (15.18 h), T_test 910 C, dwell 7800 s, peak 917 C, reason "dwell measured at T_test (stationary, u_inf converged): K_i and w_i"
+  start estimate autotune_az_estimate_s(19, T_test, wizard max ramp) = 10.09 h; actual 15.18 h; est - actual -5.09 h
+  phases: RAMP@1s HOLD@25231s CLIMB@28824s SETTLE@36387s DWELL@47151s; checkpoint tick 28821, relay ticks 0; the engine's own estimate at the start 11.8 h (cap 16 h), at the end of the run 3600 s remaining
+  first responses own-relay->+1C bottom/mid/top 245 / 152 / 146 s (raw 301 / 189 / 185); k' x1e3 38.459 / 73.045 / 57.394; max duty-pinned stretch 14450 s
+  result zone 0 (bottom): kind 3 flags 0x00002 K 2388 C tau 57909 s L 624 s (ff_l 216, l_meas 301) Kp 0.0114 Ti 17373 s alpha nan beta nan
+  result zone 1 (middle): kind 3 flags 0x80002 K 2425 C tau 32754 s L 583 s (ff_l 206, l_meas 189) Kp 0.0107 Ti 9826 s alpha 0.000331 beta 3.74e-14
+  result zone 2 (top): kind 3 flags 0x80002 K 2089 C tau 36609 s L 582 s (ff_l 205, l_meas 185) Kp 0.0126 Ti 10983 s alpha 0.000365 beta 5.21e-14
+  detail zone 0: kprime 0.0412 ku nan tu nan tan_l 624 l_use 156 shadow kp nan ti nan kp*span 10.2
+  detail zone 1: kprime 0.074 ku nan tu nan tan_l 583 l_use 146 shadow kp nan ti nan kp*span 9.6
+  detail zone 2: kprime 0.0571 ku nan tu nan tan_l 582 l_use 145 shadow kp nan ti nan kp*span 11.2
+  hold duty zone 0: 1200 C model nan / true 0.586; 1285 C model nan / true 0.663;
+  hold duty zone 1: 1200 C model 0.566 / true 0.597; 1285 C model 0.638 / true 0.676;
+  hold duty zone 2: 1200 C model 0.676 / true 0.633; 1285 C model 0.768 / true 0.720;
+  guard trips during the autotune (count mode; ESP+Pico): 0
+
+| firing | arm | peak C | finished | end of hold (h) | trips (count mode) | first trip | peak S bot/mid/top (C) | cone S bot/mid/top | cone meas bot/mid/top | cone @C bot/mid/top | max spread (C) | peak S - target (C) |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| bisque cone 04 (60 C/h to 90, 1 h, 150 C/h) | hold 0, ramps only | 1063 | yes | 11.67 | 0 | - | 1035 / 1056 / 1052 | -1.05 / -0.30 / -0.46 | -1.08 / -0.32 / -0.48 | -0.97 / -0.58 / -1.00 | 38 | -6.7 |
+| bisque cone 04 (60 C/h to 90, 1 h, 150 C/h) | hold 10, designed peak | 1057 | yes | 12.27 | 0 | - | 1048 / 1055 / 1054 | -0.21 / -0.02 / -0.04 | -0.22 / -0.03 / -0.05 | -0.13 / -0.22 / -0.45 | 38 | -1.5 |
+| glaze cone 6 (150 C/h) | hold 0, ramps only | 1222 | yes | 11.75 | 0 | - | 1199 / 1219 / 1220 | -0.62 / +0.00 / +0.09 | -0.64 / -0.01 / +0.07 | -0.55 / -0.25 / -0.45 | 34 | -2.6 |
+| glaze cone 6 (150 C/h) | hold 10, designed peak | 1213 | yes | 11.87 | 0 | - | 1195 / 1210 / 1210 | -0.53 / +0.04 / +0.10 | -0.54 / +0.02 / +0.08 | -0.45 / -0.19 / -0.39 | 34 | -2.3 |
+| cone 10 (80 C/h to 120, 1 h, 100 C/h) | hold 0, ramps only | 1285 | yes | 16.89 | 0 | - | 1257 / 1282 / 1278 | -0.97 / +0.12 / -0.02 | -0.99 / +0.09 / -0.04 | -0.87 / -0.26 / -0.63 | 31 | -3.5 |
+| cone 10 (80 C/h to 120, 1 h, 100 C/h) | hold 10, designed peak | 1276 | yes | 17.03 | G1 heating failed x1 | 16.87 h G1 heating failed z2 | 1255 / 1274 / 1273 | -0.76 / +0.26 / +0.21 | -0.78 / +0.24 / +0.19 | -0.66 / -0.15 / -0.45 | 31 | -2.3 |
+    false trip t=60744 s (16.87 h) ESP zone 2: G1 heating failed -- heating but rose only 1.60C in 15.0min (need >=7.50C) | rd 1269.6 sp 1276.2 duty 0.83; window 900 s avg duty 0.89 min duty 0.78 rise 1.60; slow_climb_ok 1 g1_defer 0 finish_short 0
+
+done (2 harness checks, 0 failed)

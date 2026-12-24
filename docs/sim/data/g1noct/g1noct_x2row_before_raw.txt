@@ -1,0 +1,40 @@
+# sim_tube_study (docs/sim/TUBE_LAG_STUDY.md)
+tau(T) schedule points: 50 C -> 437 s, 1105 C -> 20 s
+
+## g12study: CT shadow detector, false fires over every firing of this run (0 firings, 0 zone-seconds of usable on-time)
+
+| N (usable on-seconds) | 5 | 10 | 15 | 20 | 30 | 45 | 60 |
+|---|---|---|---|---|---|---|---|
+| false fires | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+
+## owner_real rehearsal (wizard settings only: tube tau 60, no stored model)
+
+### variant nominal: q_w 1750 W
+  u_cp = 0.282 0.252 0.288 at 28822 s
+  T_test 910.0 (T* 1105.0, true hold max 0.427) dwell 7800 s K_i err 0.013 w_i err 0.011 k' 0.0000 0.0714 0.0525
+  owner: ticks=54652 (15.2 h) state=5 flags=0x41050E cp_tick=28821 peak=917 tau_climb=57393 s est_cp=18749 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/25229/28822/36385/47149/0/54652 reason="dwell measured at T_test (stationary, u_inf converged): K_i and w_i"
+autotune: state 5 (DONE) flags 0x41050E, ended at 54652 s (15.18 h), T_test 910 C, dwell 7800 s, peak 917 C, reason "dwell measured at T_test (stationary, u_inf converged): K_i and w_i"
+  start estimate autotune_az_estimate_s(19, T_test, wizard max ramp) = 10.09 h; actual 15.18 h; est - actual -5.09 h
+  phases: RAMP@1s HOLD@25231s CLIMB@28824s SETTLE@36387s DWELL@47151s; checkpoint tick 28821, relay ticks 0; the engine's own estimate at the start 11.8 h (cap 16 h), at the end of the run 3600 s remaining
+  first responses own-relay->+1C bottom/mid/top 245 / 152 / 146 s (raw 301 / 189 / 185); k' x1e3 38.459 / 73.045 / 57.394; max duty-pinned stretch 14450 s
+  result zone 0 (bottom): kind 3 flags 0x00002 K 2388 C tau 57909 s L 624 s (ff_l 684, l_meas 301) Kp 0.0114 Ti 17373 s alpha nan beta nan
+  result zone 1 (middle): kind 3 flags 0x80002 K 2425 C tau 32754 s L 583 s (ff_l 643, l_meas 189) Kp 0.0107 Ti 9826 s alpha 0.000331 beta 3.74e-14
+  result zone 2 (top): kind 3 flags 0x80002 K 2089 C tau 36609 s L 582 s (ff_l 642, l_meas 185) Kp 0.0126 Ti 10983 s alpha 0.000365 beta 5.21e-14
+  detail zone 0: kprime 0.0412 ku nan tu nan tan_l 624 l_use 156 shadow kp nan ti nan kp*span 10.2
+  detail zone 1: kprime 0.074 ku nan tu nan tan_l 583 l_use 146 shadow kp nan ti nan kp*span 9.6
+  detail zone 2: kprime 0.0571 ku nan tu nan tan_l 582 l_use 145 shadow kp nan ti nan kp*span 11.2
+  hold duty zone 0: 1200 C model nan / true 0.586; 1285 C model nan / true 0.663;
+  hold duty zone 1: 1200 C model 0.566 / true 0.597; 1285 C model 0.638 / true 0.676;
+  hold duty zone 2: 1200 C model 0.676 / true 0.633; 1285 C model 0.768 / true 0.720;
+  guard trips during the autotune (count mode; ESP+Pico): 0
+
+| firing | arm | peak C | finished | end of hold (h) | trips (count mode) | first trip | peak S bot/mid/top (C) | cone S bot/mid/top | cone meas bot/mid/top | cone @C bot/mid/top | max spread (C) | peak S - target (C) |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| bisque cone 04 (60 C/h to 90, 1 h, 150 C/h) | hold 0, ramps only | 1063 | yes | 12.63 | 0 | - | 1035 / 1052 / 1051 | -1.00 / -0.39 / -0.36 | -1.02 / -0.41 / -0.38 | -0.92 / -0.64 / -0.86 | 42 | -11.1 |
+| bisque cone 04 (60 C/h to 90, 1 h, 150 C/h) | hold 10, designed peak | 1057 | yes | 13.36 | 0 | - | 1054 / 1057 / 1055 | +0.01 / +0.09 / +0.01 | +0.00 / +0.08 / -0.00 | +0.10 / -0.11 / -0.38 | 42 | +0.4 |
+| glaze cone 6 (150 C/h) | hold 0, ramps only | 1222 | yes | 12.29 | 0 | - | 1199 / 1216 / 1214 | -0.59 / -0.02 / -0.04 | -0.60 / -0.04 / -0.05 | -0.51 / -0.26 / -0.51 | 38 | -6.3 |
+| glaze cone 6 (150 C/h) | hold 10, designed peak | 1213 | yes | 12.61 | 0 | - | 1203 / 1213 / 1211 | -0.21 / +0.44 / +0.39 | -0.22 / +0.42 / +0.37 | -0.14 / +0.02 / -0.22 | 38 | +0.2 |
+| cone 10 (80 C/h to 120, 1 h, 100 C/h) | hold 0, ramps only | 1285 | yes | 16.87 | 0 | - | 1257 / 1278 / 1275 | -0.96 / -0.01 / -0.11 | -0.98 / -0.02 / -0.13 | -0.87 / -0.31 / -0.72 | 30 | -6.6 |
+| cone 10 (80 C/h to 120, 1 h, 100 C/h) | hold 10, designed peak | 1276 | yes | 17.12 | 0 | - | 1255 / 1274 / 1273 | -0.74 / +0.13 / +0.16 | -0.75 / +0.11 / +0.14 | -0.64 / -0.21 / -0.48 | 30 | -2.5 |
+
+done (2 harness checks, 0 failed)

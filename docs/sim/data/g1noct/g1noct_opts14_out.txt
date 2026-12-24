@@ -1,0 +1,13 @@
+option   G1arms  trips  maxcone   n>0.35     dmax rows with trips / cone change > 0.1 vs base
+base          5      5     2.95       30     0.00 trips@[('slow', '33000', '0.7', '910'), ('nominal', '44000', 'stock', '910')] changed@[]
+before        4      4     2.94       28     0.40 trips@[('slow', '33000', '0.7', '910')] changed@[(('fast', '33000', '0.7', '1000'), 'c10h0'), (('fast', '33000', '1.0', '1100'), 'c10h0'), (('fast', '33000', 'stock', '1220'), 'c10h0'), (('fast', '33000', 'stock', '1220'), 'c10h10'), (('nominal', '22000', '0.7', '1250'), 'c6h10'), (('nominal', '33000', '0.7', '1000'), 'c6h0'), (('nominal', '33000', '0.7', '1000'), 'c6h10'), (('nominal', '44000', 'stock', '910'), 'c10h0'), (('nominal', '44000', 'stock', '910'), 'c10h10'), (('nominal', '44000', 'stock', '910'), 'c6h0'), (('nominal', '44000', 'stock', '910'), 'c6h10')]
+base          5      5     2.95       30     0.00 trips@[('slow', '33000', '0.7', '910'), ('nominal', '44000', 'stock', '910')] changed@[]
+ts50          4      4     2.95       29     0.15 trips@[('slow', '33000', '0.7', '910')] changed@[(('nominal', '22000', '0.7', '1250'), 'c10h10')]
+ts35          5      5     2.95       30     0.12 trips@[('slow', '33000', '0.7', '910'), ('nominal', '44000', 'stock', '910')] changed@[(('nominal', '22000', '0.7', '1250'), 'c10h10')]
+rail90        4      4     2.95       30     0.00 trips@[('slow', '33000', '0.7', '910')] changed@[]
+rail95        4      4     2.95       30     0.00 trips@[('slow', '33000', '0.7', '910')] changed@[]
+gap5          5      5     2.95       30     0.00 trips@[('slow', '33000', '0.7', '910'), ('nominal', '44000', 'stock', '910')] changed@[]
+gap10         4      4     2.95       30     0.00 trips@[('slow', '33000', '0.7', '910')] changed@[]
+gap20         4      4     2.95       30     0.00 trips@[('slow', '33000', '0.7', '910')] changed@[]
+dc900         4      4     2.95       30     0.00 trips@[('slow', '33000', '0.7', '910')] changed@[]
+dc1800        4      4     2.95       30     0.00 trips@[('slow', '33000', '0.7', '910')] changed@[]

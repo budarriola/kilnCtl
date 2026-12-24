@@ -1,0 +1,6 @@
+rows 56 accepted 48
+DIFF ('nominal', '44000', 'stock', '910') before {} after {'c10h10': 'G1 heating failed x1'}
+firing arms with trips: before 1 after 2
+rows 126 accepted 108
+firing arms with trips: before 32 after 32
+before arms with a G1 trip: 32 ; all trips by arm: [(('slow', '22000', '0.7', '910'), {'c6h0': 'G1 heating failed x63', 
