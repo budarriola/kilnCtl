@@ -101,7 +101,7 @@ uint16_t energy_rates_price_at(const energy_rates_t *r, unsigned month, unsigned
 void energy_rates_encode(const energy_rates_t *r, uint8_t *out);
 /* Decodes and validates an on-disk record: wrong length, wrong version, CRC mismatch, unterminated text or any
  * validation failure returns false and leaves *r ZEROED. Decodes in place into the caller's record (no large local: this runs on
- * the httpd task via the cfgfs validator); pass scratch, never a live record. */
+ * the httpd task via the cfgfs validator); pass scratch, never a live record (energy_rates_cfg_start() decodes into scratch and copies under its spinlock). */
 bool energy_rates_decode(const uint8_t *bytes, size_t len, energy_rates_t *r);
 
 /* GET /api/rates JSON (shape in http/energy_rates_http.c). currency and note are escaped: " \ < > & ' and every

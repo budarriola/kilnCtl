@@ -4392,6 +4392,15 @@ static BACKUP_IMPORT_NOINLINE bool backup_import_energy_rates(const char *body, 
     if (obj == NULL) {
         return true; /* absent = keep the stored schedule */
     }
+    if (!commit && pref_cfg_fs_rev_unknown(ENERGY_RATES_FILE_PATH)) {
+        /* The store refuses saves (rejected or unreadable file): refuse the WHOLE restore now, before anything is
+         * written, rather than fail at the last step with zones, prefs and the rest landed and no profiles. */
+        snprintf(err_msg, err_cap,
+                 "energy_rates: the rate store (energy_rates.dat) was rejected at boot and refuses saves -- nothing "
+                 "was restored; discard it with POST /api/cfgfs/discard_rejected?store=energy_rates.dat (or restart "
+                 "if it is not listed as rejected) and retry, or restore a backup without energy_rates");
+        return false;
+    }
     energy_rates_t *r = heap_caps_malloc(sizeof(*r), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     if (r == NULL) {
         snprintf(err_msg, err_cap, "energy_rates: out of memory -- nothing was restored");

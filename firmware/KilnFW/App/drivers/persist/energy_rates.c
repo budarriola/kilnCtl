@@ -469,6 +469,8 @@ static bool parse_form_impl(const char *body, energy_rates_t *out, char *err, si
     return true;
 }
 
+/* Stack: this frame is about 160 bytes (num[48] and friends). Fine today; it matters if this path ever becomes the
+ * httpd task worst case (the httpd stack is at its budget). */
 bool energy_rates_parse_form(const char *body, energy_rates_t *out, char *err, size_t err_cap)
 {
     if (body == NULL || out == NULL) {

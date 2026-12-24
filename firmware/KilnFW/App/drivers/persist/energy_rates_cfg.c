@@ -27,6 +27,9 @@ static uint32_t s_rev;
 static portMUX_TYPE s_mux;
 static cfg_save_lock_t s_save;
 
+/* Unprotected on purpose: energy_rates_cfg_start() is the only writer and runs single-threaded on the main task
+ * before any HTTP route (and so any other caller) exists; get()/set() refuse until s_started. Same pattern as
+ * tc_suspect_store.c:36. */
 static bool s_locks_ready;
 
 static void energy_rates_cfg_init_locks(void)
@@ -53,9 +56,15 @@ bool energy_rates_cfg_file_validate(const void *bytes, size_t len)
 
 esp_err_t energy_rates_cfg_start(void)
 {
+    if (s_started) { /* idempotent: a second call touches nothing (the first one ran before any reader existed) */
+        return pref_cfg_fs_rev_unknown(ENERGY_RATES_FILE_PATH) ? ESP_ERR_INVALID_RESPONSE : ESP_OK;
+    }
     energy_rates_cfg_init_locks();
     uint8_t *blob = (uint8_t *)persist_scratch_alloc(ENERGY_RATES_BLOB_BYTES);
-    if (blob == NULL) {
+    energy_rates_t *t = (energy_rates_t *)persist_scratch_alloc(sizeof(*t));
+    if (blob == NULL || t == NULL) {
+        free(blob);
+        free(t);
         /* The file's state is unknown: refuse saves (as an unreadable file would), the empty schedule stands. */
         pref_cfg_fs_mark_rev_unknown(ENERGY_RATES_FILE_PATH);
         ESP_LOGE(TAG, "no memory to read the rate schedule -- the empty schedule stands this boot, saves refused");
@@ -73,22 +82,21 @@ esp_err_t energy_rates_cfg_start(void)
     bool used_file = false;
     bool have = pref_cfg_fs_resolve_nvs_retired(ENERGY_RATES_FILE_PATH, blob, ENERGY_RATES_BLOB_BYTES, false, 0,
                                                 energy_rates_cfg_file_validate, blob, &rev, &used_file);
-    /* Decode straight into the PSRAM record (no second scratch copy); a failed decode leaves it zeroed. */
-    portENTER_CRITICAL(&s_mux);
-    s_started = false; /* readers see the empty schedule while the record is rewritten */
-    portEXIT_CRITICAL(&s_mux);
-    bool ok = have && energy_rates_decode(blob, ENERGY_RATES_BLOB_BYTES, &s_rates);
+    /* Decode into scratch, then publish under the spinlock (a failed decode leaves t zeroed; use the empty record). */
+    bool ok = have && energy_rates_decode(blob, ENERGY_RATES_BLOB_BYTES, t);
     if (ok) {
-        ESP_LOGI(TAG, "rate schedule loaded: %u entries, default price %u (rev=%lu)", (unsigned)s_rates.count,
-                 (unsigned)s_rates.default_price, (unsigned long)rev);
+        ESP_LOGI(TAG, "rate schedule loaded: %u entries, default price %u (rev=%lu)", (unsigned)t->count,
+                 (unsigned)t->default_price, (unsigned long)rev);
     } else {
-        energy_rates_init_empty(&s_rates);
+        energy_rates_init_empty(t);
         rev = 0;
     }
     portENTER_CRITICAL(&s_mux);
+    s_rates = *t;
     s_rev = rev;
     s_started = true;
     portEXIT_CRITICAL(&s_mux);
+    free(t);
     free(blob);
     return pref_cfg_fs_rev_unknown(ENERGY_RATES_FILE_PATH) ? ESP_ERR_INVALID_RESPONSE : ESP_OK;
 }
@@ -109,7 +117,9 @@ esp_err_t energy_rates_cfg_set(const energy_rates_t *in)
     if (in == NULL || !energy_rates_validate(in, NULL, 0)) {
         return ESP_ERR_INVALID_ARG;
     }
-    energy_rates_cfg_init_locks(); /* idempotent; start() runs first at boot, host tests may save without it */
+    if (!s_started) { /* before start() the rejected-file refusal is not known yet: never save */
+        return ESP_ERR_INVALID_STATE;
+    }
     uint8_t *blob = (uint8_t *)persist_scratch_alloc(ENERGY_RATES_BLOB_BYTES);
     if (blob == NULL) {
         return ESP_ERR_NO_MEM;
@@ -126,7 +136,6 @@ esp_err_t energy_rates_cfg_set(const energy_rates_t *in)
             portENTER_CRITICAL(&s_mux);
             s_rates = *in;
             s_rev = new_rev;
-            s_started = true;
             portEXIT_CRITICAL(&s_mux);
         }
     }

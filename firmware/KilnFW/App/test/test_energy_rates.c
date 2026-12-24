@@ -401,7 +401,17 @@ static void test_er_store(void)
     TEST_SECTION("energy rates store: save, reboot, fallbacks, refusals");
     er_mount_fresh();
     energy_rates_t r, g;
+    /* before start() the rejected-file refusal is unknown: a save is refused and writes nothing */
+    energy_rates_t pre;
+    er_base(&pre);
+    TEST_CHECK(energy_rates_cfg_set(&pre) == ESP_ERR_INVALID_STATE && s_er_writes == 0, "set before start is refused, no write");
+    {
+        uint8_t chk0[4 + ENERGY_RATES_BLOB_BYTES];
+        size_t l0 = 0;
+        TEST_CHECK(cfg_fs_read(ENERGY_RATES_FILE_PATH, chk0, sizeof(chk0), &l0) != ESP_OK, "and no file was created");
+    }
     TEST_CHECK(energy_rates_cfg_start() == ESP_OK, "start with no file");
+    TEST_CHECK(energy_rates_cfg_start() == ESP_OK, "a second start is a no-op");
     energy_rates_cfg_get(&g);
     energy_rates_init_empty(&r);
     TEST_CHECK(er_same(&g, &r), "no file: the empty schedule");
@@ -480,9 +490,9 @@ static void test_er_store(void)
                "and the rejected file itself is untouched");
     /* the operator's recovery, the same as for the neighbours: POST /api/cfgfs/discard_rejected, then a save works */
     TEST_CHECK(pref_cfg_fs_discard_rejected(ENERGY_RATES_FILE_PATH) == ESP_OK, "discard_rejected removes the file");
-    er_reboot();
+    /* no reboot: the discard itself clears the rejected state */
     TEST_CHECK(!pref_cfg_fs_rev_unknown(ENERGY_RATES_FILE_PATH) && !cfg_fs_degraded_is(ENERGY_RATES_FILE_PATH),
-               "after the discard and a restart the store is healthy");
+               "right after the discard (no restart) the store is healthy");
     TEST_CHECK(energy_rates_cfg_set(&r2) == ESP_OK, "a good save now works");
     er_reboot();
     energy_rates_cfg_get(&g);

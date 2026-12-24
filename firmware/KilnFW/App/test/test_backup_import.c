@@ -9702,6 +9702,8 @@ static void test_kiln_size_backup(void)
     char err[200] = "";
     reset_stub_state();
     pf_reset();
+    energy_rates_cfg_reset_for_test();
+    (void)energy_rates_cfg_start(); /* set() refuses before start */
     s_stub_kiln_volume_dl = 0;
     TEST_CHECK(wp9_import_with(",\"kiln_volume_l\":197.5", err, sizeof(err)) && s_stub_kiln_volume_dl == 1975,
                "kiln_volume_l 197.5 stores 1975 tenths of a liter");
@@ -9739,6 +9741,8 @@ static void test_prefs_export_round_trip(void)
     TEST_SECTION("backup_export_get_handler -- the six preference keys round-trip export, import, export");
     reset_stub_state();
     pf_reset();
+    energy_rates_cfg_reset_for_test();
+    (void)energy_rates_cfg_start(); /* set() refuses before start */
     char err[200] = "";
     TEST_CHECK(wp9_import_with(PF_FULL, err, sizeof(err)), "seed all preferences");
     TEST_CHECK(run_export() == ESP_OK, "export succeeds");
@@ -10026,6 +10030,23 @@ static void test_energy_rates_backup_invalid_refuses_whole_restore(void)
     }
 }
 
+static void test_energy_rates_backup_rejected_store_refuses_whole_restore(void)
+{
+    TEST_SECTION("backup -- a rejected rate store refuses the whole restore in pass 1 (nothing written); no key still restores");
+    er_bk_fresh();
+    (void)unit_pref_set(UNIT_PREF_CELSIUS);
+    pref_cfg_fs_mark_rev_unknown(ENERGY_RATES_FILE_PATH);
+    char err[300] = "";
+    bool ok = wp9_import_with(",\"unit\":1,\"energy_rates\":{\"v\":1,\"currency\":\"$\",\"note\":\"\",\"default_price\":5,\"entries\":[]}",
+                              err, sizeof(err));
+    TEST_CHECK(!ok && strstr(err, "energy_rates.dat") != NULL && strstr(err, "discard_rejected?store=energy_rates.dat") != NULL,
+               "refused, names the store and the recovery");
+    TEST_CHECK(unit_pref_get() == UNIT_PREF_CELSIUS, "nothing was written: the unit key of the same document is untouched");
+    err[0] = 0;
+    TEST_CHECK(wp9_import_with("", err, sizeof(err)), "a backup without energy_rates still restores");
+    pref_cfg_fs_clear_rev_unknown_for_test();
+}
+
 static void test_energy_rates_backup_commit_failure_is_partial_write(void)
 {
     TEST_SECTION("backup -- the schedule failing to persist at commit time is a partial write with an accurate message");
@@ -10065,6 +10086,7 @@ void run_test_backup_import(void)
     test_energy_rates_backup_round_trip();
     test_energy_rates_backup_absent_keeps();
     test_energy_rates_backup_invalid_refuses_whole_restore();
+    test_energy_rates_backup_rejected_store_refuses_whole_restore();
     test_energy_rates_backup_commit_failure_is_partial_write();
     g_pf_ids_valid = false;
     test_update_settings_http_post();

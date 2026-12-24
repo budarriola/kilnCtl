@@ -84,7 +84,10 @@ cannot be read (an I/O error, or no memory for the boot-time read) is handled ex
 price 0 and neither boot nor a firing is blocked), a rejected file is copied to `energy_rates.dat.bad`, the file is not
 overwritten, the store is listed degraded in `GET /api/cfgfs`, and `POST /api/rates` answers 409 (store unreadable).
 Recovery is the neighbours' way: `POST /api/cfgfs/discard_rejected?store=energy_rates.dat` (admin) removes the
-rejected file (the `.bad` copy stays), after which saves work again once the store reads cleanly (restart). No other
+rejected file (the `.bad` copy stays), after which saves work again at once (no restart: the discard clears the rejected state, the next save writes rev 1). If
+instead the boot-time read had no memory (the file is good, no `.bad` copy, the store is not listed as rejected in
+`GET /api/cfgfs`), saves are refused the same way but discard would delete a valid schedule: restart the controller.
+`POST /api/rates` gives the same 409 for both cases; the `/api/cfgfs` listing tells them apart. No other
 store is touched. The in-RAM copy is in PSRAM (the DRAM budgets are full).
 
 Factory reset: the file is in `kiln_scope_cfg_files.c`'s list, so scope kiln and scope all delete it, exactly like
