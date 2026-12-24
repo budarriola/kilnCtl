@@ -11411,7 +11411,7 @@ static void test_atswrev_phase_check(void)
         atswrev_reset(rw, h);
         for (unsigned c = 0; c < AZ_RL_RESP_ARM + AZ_RL_RESP_N + 2u; c++) atswrev_cycle(rw, P, huge, ph0, none, 0.0f, 0u, 0u);
         atswrev_cycle(rw, 2u, none, ph0, none, 0.0f, 0u, 0u);
-        TEST_CHECK(rw->rs_trip == 0u && rw->rs_miss[0] == 0u, "atswrev2: a fit that is not a number is neither a hit nor a miss (fails safe)");
+        TEST_CHECK(rw->rs_trip == 0u && rw->rs_miss[0] == 0u, "atswrev2: an overflowing fit (3e38 readings) is never a miss (a NaN amplitude cannot be produced through this seam: non-finite readings are refused before the fit; the NaN guard in az_rl_resp_close is by inspection)");
     }
     {   /* a cycle made unjudgeable (60 percent invalid, or a zone invalid for the whole cycle) neither counts nor resets */
         atswrev_reset(rw, h);
