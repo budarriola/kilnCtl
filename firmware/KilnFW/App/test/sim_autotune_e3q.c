@@ -629,11 +629,6 @@ static void e3q_zones_from_result(const m1_out_t *o, int nz, sfe_zone_t z[SFE_MA
         /* E3u (MED-2): ONLY what Accept persists (az_accept_stored_l: ff_l_s, else l_s). The PID range is not persisted: the production executor derives it
          * from this model (pid_range_model.h, the engine's own formula) at the commanded setpoint, so the sim zone is flagged derive_range. */
         float l_store = (isfinite(r->ff_l_s) && r->ff_l_s > 0.0f) ? r->ff_l_s : r->l_s;
-        /* diagnostic only (E3w item 2, KILN_E3Q_SCALEDL): a tangent-L result's feed-forward dead time from the scaled gain-design L' (0.25 x tangent, floor 90 s) + the window instead of the raw tangent + window */
-        if (getenv("KILN_E3Q_SCALEDL") != NULL && (r->flags & AUTOTUNE_AZ_RF_TANGENT_L) && isfinite(r->tan_l_s) && r->tan_l_s > 0.0f && isfinite(l_store)) {
-            const float scaled = fmaxf(0.25f * r->tan_l_s, 90.0f);
-            l_store = l_store - r->tan_l_s + scaled;
-        }
         z[i].pid = (pid_cfg_t){.kp = r->kp, .ki = r->kp / r->ti_s, .kd = 0.0f, .d_filter_tau_s = 30.0f, .b = 1.0f, .pid_range_c = 25.0f};
         e3q_fake_zone_from_result(r, i, o->t_test_c, s_at.az_t_amb_c, s_at.az_t_cp_c, l_store);
         z[i].derive_range = getenv("KILN_E3Q_FIXRANGE") == NULL; /* diagnostic only: a fixed 25 C range instead of the derived one */
@@ -835,10 +830,10 @@ static const e3q_shift_t k_shift[] = {
     {"small_tau30_pwr0p7@fitfail", "e3y_settle_excess", 7309.2000, "KNOWN_FAIL G12 2026-12-20: measured 6091.0000; previously hidden by the guard 1/2 false trip, now runs to completion"},
     {"small_tau30_pwr0p7@fitfail", "e3y_mean_lo_abs", 1.9962, "KNOWN_FAIL G12 2026-12-20: measured 1.6635; previously hidden by the guard 1/2 false trip, now runs to completion"},
     {"small_tau30_pwr0p7@fitfail", "e3y_cone_over", 0.6160, "KNOWN_FAIL G12 2026-12-20: measured 0.5133; previously hidden by the guard 1/2 false trip, now runs to completion"},
-    {"small_tau30_pwr0p7@fitfail", "e3y_p2p_excess", 1.9182, "RULING:C-2026-12-24b@1.9182 coordinator 2026-12-24 (atrelayl2): the dwell-only model dead time is scaled as ATTIME scales a tangent fallback; pooled relay-off hold overshoot excess +1.40 to -0.03 C and 37 shifts removed; this metric moves the other way"},
+    {"small_tau30_pwr0p7@fitfail", "e3y_p2p_excess", 1.9182, "RULING:C-2026-12-24b@1.9182 coordinator 2026-12-24 (atrelayl2): the dwell-only model dead time is scaled as ATTIME scales a tangent fallback; pooled relay-off hold overshoot excess +1.40 to -0.03 C and 37 shifts removed; this metric moves the other way (before the change: 1.4276, measured on origin/dev)"},
     {"small_tau60_pwr0p7@fitfail", "e3y_over_raw_abs", 17.7188, "KNOWN_FAIL G12 2026-12-20: measured 14.7656; previously hidden by the guard 1/2 false trip, now runs to completion"},
     {"small_tau60_pwr0p7@fitfail", "e3y_settle_excess", 7005.6000, "KNOWN_FAIL G12 2026-12-20: measured 5838.0000; previously hidden by the guard 1/2 false trip, now runs to completion"},
-    {"small_tau60_pwr0p7@fitfail", "e3y_mean_lo_abs", 1.2079, "RULING:C-2026-12-24b@1.2079 coordinator 2026-12-24 (atrelayl2): the dwell-only model dead time is scaled as ATTIME scales a tangent fallback; pooled relay-off hold overshoot excess +1.40 to -0.03 C and 37 shifts removed; this metric moves the other way"},
+    {"small_tau60_pwr0p7@fitfail", "e3y_mean_lo_abs", 1.2079, "RULING:C-2026-12-24b@1.2079 coordinator 2026-12-24 (atrelayl2): the dwell-only model dead time is scaled as ATTIME scales a tangent fallback; pooled relay-off hold overshoot excess +1.40 to -0.03 C and 37 shifts removed; this metric moves the other way (before the change: 0.9507, measured on origin/dev)"},
     {"big_uncoupled", "e3y_over_worst", 0.8543, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
     {"big_uncoupled", "e3y_settle_excess", 2000.4000, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
     {"big_uneven_power70", "cap_runs", 1.0000},
@@ -886,12 +881,12 @@ static const e3q_shift_t k_shift[] = {
     {"big_underpowered_top@fitfail", "e3y_rms_excess", 1.6179, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
     {"big_coupling_strong@fitfail", "e3y_mean_hi", 2.7603, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
     {"big_coupling_strong@fitfail", "e3y_rms_excess", 2.3112, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
-    {"big_coupling_strong@fitfail", "e3y_cone_over", 0.5321, "RULING:C-2026-12-24b@0.5321 coordinator 2026-12-24 (atrelayl2): the dwell-only model dead time is scaled as ATTIME scales a tangent fallback; pooled relay-off hold overshoot excess +1.40 to -0.03 C and 37 shifts removed; this metric moves the other way"},
+    {"big_coupling_strong@fitfail", "e3y_cone_over", 0.5321, "RULING:C-2026-12-24b@0.5321 coordinator 2026-12-24 (atrelayl2): the dwell-only model dead time is scaled as ATTIME scales a tangent fallback; pooled relay-off hold overshoot excess +1.40 to -0.03 C and 37 shifts removed; this metric moves the other way (before the change: 0.3584, measured on origin/dev)"},
     {"big_coupling_vstrong@fitfail", "e3y_over_worst", 1.8570, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
     {"big_coupling_vstrong@fitfail", "e3y_settle_excess", 8290.8000, "RULING:C-2026-12-17c@8290.8000 coordinator ruling 2026-12-17: arrival-freeze regeneration (margin 1.5/1.25), accepted as measured"},
     {"big_coupling_vstrong@fitfail", "e3y_mean_hi", 3.1569, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
     {"big_coupling_vstrong@fitfail", "e3y_rms_excess", 2.6555, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
-    {"big_coupling_vstrong@fitfail", "e3y_cone_over", 0.4818, "RULING:C-2026-12-24b@0.4818 coordinator 2026-12-24 (atrelayl2): the dwell-only model dead time is scaled as ATTIME scales a tangent fallback; pooled relay-off hold overshoot excess +1.40 to -0.03 C and 37 shifts removed; this metric moves the other way"},
+    {"big_coupling_vstrong@fitfail", "e3y_cone_over", 0.4818, "RULING:C-2026-12-24b@0.4818 coordinator 2026-12-24 (atrelayl2): the dwell-only model dead time is scaled as ATTIME scales a tangent fallback; pooled relay-off hold overshoot excess +1.40 to -0.03 C and 37 shifts removed; this metric moves the other way (before the change: 0.3109, measured on origin/dev)"},
     {"asym_unc_power70@fitfail", "e3y_mean_hi", 1.8228, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
     {"asym_unc_toploss@fitfail", "e3y_settle_excess", 6922.8000, "RULING:C-2026-12-17c@6922.8000 coordinator ruling 2026-12-17: arrival-freeze regeneration (margin 1.5/1.25), accepted as measured"},
     {"asym_unc_toploss@fitfail", "e3y_mean_hi", 2.5433, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
@@ -899,7 +894,7 @@ static const e3q_shift_t k_shift[] = {
     {"size_20min_1z@fitfail", "over_excess", 4.2207, "RULING:C-2026-12-16a@4.4951 fair-ORACLE measurement, driven by the loss-model feed-forward (pooled +0.246 without it); E3z F3/F4 must reduce, re-rule after E3z"},
     {"size_20min_1z@fitfail", "e3y_over_worst", 8.0448, "RULING:C-2026-12-17c@8.0448 coordinator ruling 2026-12-17: arrival-freeze regeneration (margin 1.5/1.25), accepted as measured"},
     {"size_20min_1z@fitfail", "e3y_over_raw_abs", 21.9469, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
-    {"size_20min_1z@fitfail", "e3y_settle_excess", 9056.4000, "RULING:C-2026-12-24b@9056.4000 coordinator 2026-12-24 (atrelayl2): the dwell-only model dead time is scaled as ATTIME scales a tangent fallback; pooled relay-off hold overshoot excess +1.40 to -0.03 C and 37 shifts removed; this metric moves the other way"},
+    {"size_20min_1z@fitfail", "e3y_settle_excess", 9056.4000, "RULING:C-2026-12-24b@9056.4000 coordinator 2026-12-24 (atrelayl2): the dwell-only model dead time is scaled as ATTIME scales a tangent fallback; pooled relay-off hold overshoot excess +1.40 to -0.03 C and 37 shifts removed; this metric moves the other way (before the change: 3781 s, measured on origin/dev)"},
     {"size_20min_1z@fitfail", "e3y_mean_lo_abs", 1.5290, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
     {"size_20min_1z@fitfail", "e3y_p2p_excess", 2.5996, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
     {"small_tau15@fitfail", "aborted_runs", 5.0000, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
