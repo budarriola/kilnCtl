@@ -1142,6 +1142,7 @@ static void case_doctored_gate(void)
     TEST_CHECK(fabs(fisher_p(0, 5, 4, 5) - 0.0476) < 0.001 && fisher_p(2, 20, 2, 20) > 0.99 && fabs(fisher_p(0, 20, 5, 20) - 0.0471) < 0.002, "Fisher exact p-values match the S4 hand values");
 }
 static e3q_acc_t s_terr_acc, s_abs_acc;      /* pooled T_test error, detector gate */
+static int s_acc_elig, s_acc_planned;        /* atplan3: runs eligible for the detector accuracy pool, and those of them left out because they are planned (pinned below) */
 static int s_pool_trip_m[E3Q_REASONS], s_pool_trip_o[E3Q_REASONS], s_pool_n_fire, s_pool_bu[E3Q_REASONS], s_pool_bu_runs;
 
 static void e3q_engine_run_checks(const char *preset, unsigned seed, const m1_out_t *o, e3q_pre_t *P)
@@ -1193,6 +1194,7 @@ static void e3q_engine_run_checks(const char *preset, unsigned seed, const m1_ou
     if (!budget && !planned && (!isfinite(o->t_test_c) || terr < -60.0 || terr > 40.0)) P->n_det_out++; /* a budget T_test is the lagging zone's reading, not the detector's */
     if (o->u_true_max > 0.91) P->n_hold_hi++;
     if (!budget && !planned && fabs(o->t_star - (double)M1_T_TEST_C) < 0.5 && terr < -20.0) P->n_false_trig++;
+    if (isfinite(terr) && !budget && !s_nr) { s_acc_elig++; if (planned) s_acc_planned++; }
     if (isfinite(terr) && !budget && !planned && !s_nr) { acc_add(&s_terr_acc, terr); acc_add(&s_abs_acc, fabs(terr)); }
     if (s_nz == 1 && (o->flags & AUTOTUNE_AZ_FLAG_RELAY_DONE) && isfinite(o->ku_err)) {
         if (o->ku_err > P->ku_worst) P->ku_worst = o->ku_err;
@@ -1635,6 +1637,7 @@ static void case_sweep(void)
         printf("  E3Q bring-up %s: %d of %d runs tripped it first (E3d rate %.3f -> limit %.1f)\n", guard_name(r), s_pool_bu[r], s_pool_bu_runs, rate, lim);
         (void)lim; /* E3y HIGH-1: gated per preset (listed counts), the pooled number is a report */
     }
+    if (fire && !only && s_nseeds_run == 5 && full && !s_wz_on) TEST_CHECK(s_acc_planned > 0 && s_abs_acc.n == s_acc_elig - s_acc_planned, "atplan3: planned runs are left out of the detector accuracy pool (pooled runs = eligible runs minus planned runs, and at least one planned run was seen)");
     if (s_abs_acc.n) {
         printf("  E3Q detector: %d runs with truth, mean T_test error %+.1f C (min %+.1f, max %+.1f), mean absolute %.1f C\n", s_abs_acc.n, acc_mean(&s_terr_acc), s_terr_acc.min, s_terr_acc.max, acc_mean(&s_abs_acc));
         e3q_metric("ALL", "pooled_mae", acc_mean(&s_abs_acc), 15.6, false);
