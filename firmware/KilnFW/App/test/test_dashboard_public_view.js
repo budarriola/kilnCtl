@@ -30,7 +30,7 @@ const SRC = [
   fn('loadPublicView'), fn('loadZones'), fn('renderLoggedOutLines'), fn('showKilnConfigName'), fn('kcHaveWellFormedResponse'), fn('loadKilnConfigIndicator'),
   fn('ctChannelZones'), fn('singleZoneCtTag'), fn('relayNumbersForChannel'), fn('zoneIndexForChannel'), fn('relayStatusHtml'), fn('zoneName'),
   line('var EXEC_AT_PROFILE_ID'), fn('noteExecPlanChange'),
-  fn('fmtTick'), fn('fmtElapsed'), fn('dutyAxisTicks'), fn('fmtDutyPct'), fn('drawDutyTicks'), fn('openPidPopupOrLogin'),
+  fn('fmtTick'), fn('drawChartAxis'), fn('fmtElapsed'), fn('dutyY'), fn('dutyAxisTicks'), fn('fmtDutyPct'), fn('drawDutyTicks'), fn('openPidPopupOrLogin'),
   fn('startButtonFlow'), fn('witnessPlanSentence'), fn('witnessEndShift'),
 ].join('\n');
 const APPJS = fs.readFileSync(resolveDriverFile(DIR, 'app.js'), 'utf8');
@@ -201,6 +201,13 @@ const flush = async () => { for (let i = 0; i < 20; i++) await new Promise((r) =
     assert(r.calls[0] === '/api/zones' && r.order[0] === 'feas:full', 'WEBAT L1a: an empty zone list is refreshed before the start advice');
     r = await run('full', 'admin');
     assert(r.calls.length === 0 && r.order[0] === 'feas:full', 'WEBAT L1a: a loaded full config is not re-read');
+    // fix round 2: /api/zones is admin tier, so a user-role operator (public-only cache) or a logged-out viewer never triggers it from the Start click
+    r = await run('public', 'user');
+    assert(r.calls.indexOf('/api/zones') < 0 && r.order.indexOf('start') >= 0 && r.order[0] === 'feas:public', 'WEBAT fix2: a user-role Start click makes no /api/zones request (no administrator prompt) and the start goes ahead');
+    r = await run('empty', 'user');
+    assert(r.calls.indexOf('/api/zones') < 0, 'WEBAT fix2: a user-role Start click with an empty zone list makes no /api/zones request');
+    r = await run('public', 'none');
+    assert(r.calls.length === 0 && r.order.indexOf('start') >= 0, 'WEBAT fix2: logged out the Start click does not read /api/zones (the start request itself raises the login prompt)');
   }
   // ---- L4: HTML escaping on the logged-out paths
   {
@@ -288,6 +295,40 @@ const flush = async () => { for (let i = 0; i < 20; i++) await new Promise((r) =
     const texts = ops.filter((o) => o.indexOf('text:') === 0);
     assert(texts.length === 6 && texts[0] === 'text:0%@318,210' && texts[5] === 'text:100%@318,18' && ops.filter((o) => o === 'stroke').length === 6 && ops.indexOf('font:10px sans-serif') >= 0, 'WEBAT L7: 6 short tick marks and 6 labels right of the plot (x = cssW - padR + 4), same 10px font as the temperature labels, no grid lines');
     assert((MAIN.match(/drawDutyTicks\(g\);/g) || []).length === 2 && !/fillText\(fmtDutyPct\(1\)/.test(MAIN), 'WEBAT L7: both the history chart and the autotune chart draw the duty ticks');
+  }
+  // ---- fix round 2: every duty tick sits at the trace's own y for that duty; 0 % at the plot bottom, 100 % at the top
+  {
+    const t = mk({ role: 'admin', answers: {} });
+    const ys = [], texts = [];
+    const ctx = { beginPath() {}, moveTo(x, y) { ys.push(y); }, lineTo() {}, stroke() {}, fillText(l, x, y) { texts.push(l); }, set fillStyle(v) {}, set strokeStyle(v) {}, set font(v) {}, set textAlign(v) {}, set textBaseline(v) {} };
+    const g = { ctx, cssW: 360, padR: 46, padT: 10, plotH: 200, muted: '#888', border: '#ccc' };
+    t.sb.drawDutyTicks(g);
+    const want = [0, 0.2, 0.4, 0.6, 0.8, 1];
+    assert(ys.length === 6 && ys[0] === 210 && ys[5] === 10, 'WEBAT fix2: the 0 % tick is at the bottom of the plot (padT + plotH) and the 100 % tick at the top (padT)');
+    assert(want.every((d, i) => Math.abs(ys[i] - (g.padT + g.plotH - d * g.plotH)) < 1e-9 && Math.abs(ys[i] - t.sb.dutyY(g.padT, g.plotH, d)) < 1e-9), 'WEBAT fix2: every tick y equals the trace y for that duty (' + ys.join(',') + ')');
+    const ys2 = []; ctx.moveTo = (x, y) => ys2.push(y);
+    t.sb.drawDutyTicks({ ctx, cssW: 360, padR: 46, padT: 20, plotH: 80, muted: '#888', border: '#ccc' });
+    assert(ys2.join(',') === '100,60,20', 'WEBAT fix2: a short plot (padT 20, plotH 80) puts 0/50/100 % at 100/60/20');
+    assert((MAIN.match(/dutyY\(/g) || []).length >= 4 && /function yDuty\(d\) \{ return dutyY\(padT, plotH, d\); \}/.test(MAIN) && /function yDuty\(d\) \{ return dutyY\(g\.padT, g\.plotH, d\); \}/.test(MAIN), 'WEBAT fix2: both duty traces and the ticks use the one dutyY function');
+  }
+  // ---- fix round 2: kcDurMin(0) reads "0 min"
+  {
+    const t = mk({ role: 'admin', answers: {} });
+    const km = vm.runInContext('window', t.sb);
+    assert(km.kcDurMin(0) === '0 min' && km.kcDurMin('0') === '0 min' && km.kcDurMin(1) === '1 min' && km.kcDurMin(0.5) === '30 s', 'WEBAT fix2: a zero minute count reads "0 min", not "0 s"');
+  }
+  // ---- fix round 2: adjacent x-axis tick labels differ (a short window after the first hour)
+  {
+    const t = mk({ role: 'admin', answers: {} });
+    const drawn = [];
+    const ctx = { beginPath() {}, moveTo() {}, lineTo() {}, stroke() {}, fillText(l) { drawn.push(l); }, measureText: (l) => ({ width: l.length * 5 }), set fillStyle(v) {}, set strokeStyle(v) {}, set font(v) {} };
+    t.sb.drawChartAxis({ ctx, cssW: 360, cssH: 200, padT: 10, plotH: 150, muted: '#888', border: '#ccc' }, (v) => v, (v) => v, 3630, 3750);
+    assert(drawn.length === 4 && drawn.every((l, i) => i === 0 || l !== drawn[i - 1]), 'WEBAT fix2: a 2-minute window from 1 h 0 min 30 s has four different tick labels (' + drawn.join(' | ') + ')');
+    const drawn2 = [];
+    ctx.fillText = (l) => drawn2.push(l);
+    t.sb.drawChartAxis({ ctx, cssW: 360, cssH: 200, padT: 10, plotH: 150, muted: '#888', border: '#ccc' }, (v) => v, (v) => v, 0, 7200);
+    assert(drawn2.join('|') === '0:00|40:00|1 h 20|2 h', 'WEBAT fix2: a normal 2-hour window still draws four labels');
+    assert(t.sb.fmtTick(3630) === '1 h 01' && t.sb.fmtTick(3600) === '1 h' && t.sb.fmtTick(125) === '2:05', 'WEBAT fix2: the ordinary tick format is unchanged');
   }
   console.log(failed ? 'FAILED ' + failed : 'all passed');
   process.exit(failed ? 1 : 0);

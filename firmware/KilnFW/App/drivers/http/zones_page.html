@@ -541,6 +541,7 @@ firing or autotune runs).</p>
 <label for="azTTest">Test level (cone):
 <select id="azTTest"><option value="" selected>Default for this kiln</option></select></label>
 <span id="azTTestHint" class="hint"></span>
+<div id="azConeNote" class="hint"></div>
 <button id="azStartBtn" type="button">Start all-zones autotune</button>
 <button id="azAbortBtn" type="button">Abort</button>
 <button id="azAcceptBtn" type="button" disabled>Accept all</button>
@@ -4222,15 +4223,27 @@ document.getElementById('azAcceptBtn').addEventListener('click', function () {
 
 var azHintS = null;
 var azConePicked = null; /* the value the owner chose; kept across the polls and unit changes while that cone is still offered */
+var azConeSig = null; /* what the drop-down currently shows (values, texts, default flag): the options are rebuilt only when this changes, so a 10 s poll never closes an open picker */
+var azConePickedName = '';
 function azConeRender() {
   var sel = document.getElementById('azTTest'); if (!sel || !sel.options || typeof sel.remove !== 'function') return;
   var opts = azConeOptions(azHintS, window.kcUnit.get());
   if (!opts.length) return; /* keep what is shown until a table arrives */
-  var keep = azConePicked !== null && opts.some(function (o) { return o.value === azConePicked; }) ? azConePicked : null;
-  while (sel.options.length) sel.remove(0);
-  opts.forEach(function (o) { var op = document.createElement('option'); op.value = o.value; op.textContent = o.text; op.selected = keep === null ? o.selected : o.value === keep; sel.appendChild(op); });
+  var offered = azConePicked !== null && opts.some(function (o) { return o.value === azConePicked; });
+  var keep = offered ? azConePicked : null;
+  var sig = JSON.stringify(opts.map(function (o) { return [o.value, o.text, o.selected]; })) + '|' + keep;
+  if (sig !== azConeSig) {
+    azConeSig = sig;
+    while (sel.options.length) sel.remove(0);
+    opts.forEach(function (o) { var op = document.createElement('option'); op.value = o.value; op.textContent = o.text; op.selected = keep === null ? o.selected : o.value === keep; sel.appendChild(op); });
+  }
+  var note = document.getElementById('azConeNote');
+  if (note) {
+    var msg = (azConePicked !== null && azConePicked !== '' && !offered) ? 'Cone ' + (azConePickedName || '') + ' is above this kiln\'s limit; using the default.' : '';
+    if (note.textContent !== msg) note.textContent = msg;
+  }
 }
-document.getElementById('azTTest').addEventListener('change', function () { azConePicked = this.value; });
+document.getElementById('azTTest').addEventListener('change', function () { azConePicked = this.value; var o = this.options && this.options[this.selectedIndex], mm = o && /^Cone (.*) \(/.exec(o.textContent || ''); azConePickedName = mm ? mm[1] : ''; });
 function azHintRender() { var e = document.getElementById('azTTestHint'); if (e) e.textContent = azDefaultHint(azHintS, window.kcUnit.get()); azConeRender(); }
 window.addEventListener('kcunitchange', azHintRender);
 function pollAutotune() {

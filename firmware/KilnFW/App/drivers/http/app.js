@@ -323,6 +323,7 @@
   // The same for a count of minutes (peak hold, profile hold, one-sample-per-minute traces): 90 -> "1 h 30 min", 780 -> "13 h".
   window.kcDurMin = function (m) {
     if (m === null || m === undefined || m === '' || typeof m === 'boolean') return '';
+    if (Number(m) === 0) return '0 min'; // not "0 s" (a hold-0 firing, an empty trace)
     return window.kcDur(Number(m) * 60);
   };
   // Estimated completion time as a viewer-local 12-hour clock ("7:35 AM"), with the weekday ("Fri 1:10 AM") when it falls on another local day than

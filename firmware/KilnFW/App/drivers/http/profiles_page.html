@@ -2077,10 +2077,10 @@ function segmentTableHtml(segments) {
       return;
     }
     rows += '<tr' + cls + '><td>' + (i + 1) + '</td><td>' + rampText(seg.ramp_c_per_hr > 0 ? window.kcUnit.inputText(seg.ramp_c_per_hr, 'rate') : 0) +
-            '</td><td>' + window.kcUnit.toDisplay(seg.target_c).toFixed(0) + '</td><td>' + (Number(seg.dwell_min) || 0) + '</td></tr>';
+            '</td><td>' + window.kcUnit.toDisplay(seg.target_c).toFixed(0) + '</td><td>' + window.kcEscapeHtml(window.kcDurMin(Number(seg.dwell_min) || 0)) + '</td></tr>';
   });
   return '<table><tr><th>Step</th><th>Ramp ' + window.kcUnit.label() + '/hr</th><th>Target ' + window.kcUnit.label() + '</th>' +
-         '<th>Hold min</th></tr>' + rows + '</table>';
+         '<th>Hold</th></tr>' + rows + '</table>';
 }
 
 /* Saving with a builtin id means "copy into the first free user slot" (the

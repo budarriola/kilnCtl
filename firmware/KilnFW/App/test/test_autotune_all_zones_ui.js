@@ -297,6 +297,34 @@ assert(/azStartWarn = azStartWarning\(t\); window\.kcRunStarted\(azStartWarn/.te
     assert(az.body(oc[2].value) === 'scope=all&t_test_c=997.8' && az.body(of[2].value) === 'scope=all&t_test_c=997.8', 'WEBAT M1: choosing a cone posts that cone table value in C in either unit');
     assert(/azConeRender\(\);\s*\}/.test(Z) && /azTTest'\)\.addEventListener\('change'/.test(Z) && /window\.addEventListener\('kcunitchange', azHintRender\)/.test(Z), 'WEBAT: the drop-down is rebuilt on each poll and unit change and keeps the owner choice');
   }
+  { // fix round 2: azConeRender rebuilds the drop-down only when the option list changed, and says so when a chosen cone fell above a lowered maximum
+    const vm = require('vm');
+    const a = Z.indexOf('var azConeSig'), b = Z.indexOf("document.getElementById('azTTest').addEventListener");
+    const CONES = [['06', 997.8], ['6', 1222.2], ['9', 1260.0], ['10', 1285.0]];
+    let writes = 0;
+    const select = { options: [], remove(i) { writes++; this.options.splice(i, 1); }, appendChild(o) { writes++; this.options.push(o); } };
+    const note = { _t: '', get textContent() { return this._t; }, set textContent(v) { this._t = v; } };
+    const sb = { window: { kcUnit: { get: () => 'c' } }, azHintS: null, azConePicked: null, azConeOptions: az.cones,
+      document: { getElementById: (id) => (id === 'azTTest' ? select : id === 'azConeNote' ? note : null), createElement: () => ({}) } };
+    vm.createContext(sb);
+    vm.runInContext(Z.slice(a, b), sb);
+    const poll = (s) => { sb.azHintS = s; vm.runInContext('azConeRender()', sb); };
+    poll({ cones: CONES, t_test_default_c: 1170, t_test_max_c: 1280 });
+    assert(select.options.length === 4 && writes > 0, 'WEBAT fix2: the first poll builds the options');
+    const w0 = writes;
+    poll({ cones: CONES, t_test_default_c: 1170, t_test_max_c: 1280 }); poll({ cones: CONES, t_test_default_c: 1170, t_test_max_c: 1280 });
+    assert(writes === w0, 'WEBAT fix2: an unchanged poll leaves the drop-down untouched (' + (writes - w0) + ' DOM writes)');
+    sb.azConePicked = '1260.0'; sb.azConePickedName = '9';
+    poll({ cones: CONES, t_test_default_c: 1170, t_test_max_c: 1280 });
+    const w1 = writes;
+    poll({ cones: CONES, t_test_default_c: 1170, t_test_max_c: 1250 });
+    assert(writes > w1 && select.options.length === 3 && select.options[0].selected === true && /Cone 9 is above this kiln's limit; using the default\./.test(note.textContent), 'WEBAT fix2: a lowered maximum rebuilds the list, falls back to Default and shows the one-line note (' + note.textContent + ')');
+    poll({ cones: CONES, t_test_default_c: 1170, t_test_max_c: 1280 });
+    assert(select.options.length === 4 && select.options[3].selected === true && note.textContent === '', 'WEBAT fix2: the chosen cone returns, selected, when the maximum rises again, and the note clears');
+    poll({ cones: CONES, t_test_default_c: 1180, t_test_max_c: 1280 });
+    assert(select.options[0].textContent.indexOf('1180') >= 0, 'WEBAT fix2: a changed default value rebuilds the options');
+    assert(/id="azConeNote"/.test(Z), 'WEBAT fix2: the note element exists under the drop-down');
+  }
   assert(az.hint({ t_test_default_c: null, t_test_max_c: null }, 'c') === '' && az.hint({}, 'c') === '' && az.hint(null, 'c') === '', 'atpage: no hint without the values');
   assert(/id="azTTestHint"/.test(Z) && /azTTestHint'\)[\s\S]{0,80}azDefaultHint\(azHintS/.test(Z), 'atpage: the hint element exists and the poll fills it');
   const cp = function (names) { return az.flagLine(az.parse(Object.assign({}, st, { az_flag_names: names }))); };

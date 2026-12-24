@@ -33,7 +33,7 @@ const anySel = new Proxy({}, { get: (t, k) => (k === 'details' ? detailsEl : nul
   const kcUnit = loadKcUnit('F');
   const { sandbox: p, els } = runPageScript(rd('profiles_page.html'), {
     selectors: anySel,
-    extra: { setInterval: () => 0, kcEscapeHtml: esc, escapeHtml: esc, kcUnit, kcConfirm: () => Promise.resolve(true),
+    extra: { setInterval: () => 0, kcEscapeHtml: esc, escapeHtml: esc, kcUnit, kcDurMin: require('./_kcdur_loader.js').loadKcDur({}).kcDurMin, kcConfirm: () => Promise.resolve(true),
       kcIsAuthCancelled: () => false, fetch: () => Promise.resolve(jsonResp({})) },
   });
   await flush(5);
@@ -65,6 +65,10 @@ const anySel = new Proxy({}, { get: (t, k) => (k === 'details' ? detailsEl : nul
   const tbl = p.segmentTableHtml([{ target_c: 1000, ramp_c_per_hr: 100, dwell_min: 5 }]);
   ok(tbl.indexOf('Ramp \u00b0F/hr') >= 0 && tbl.indexOf('<td>180</td>') >= 0 && tbl.indexOf('<td>1832</td>') >= 0,
     'step table: ramp 180 and target 1832 under F headers');
+
+  const tbl2 = p.segmentTableHtml([{ target_c: 1000, ramp_c_per_hr: 100, dwell_min: 0 }, { target_c: 1000, ramp_c_per_hr: 100, dwell_min: 90 }, { target_c: 1000, ramp_c_per_hr: 100, dwell_min: 45 }]);
+  ok(/<th>Hold<\/th>/.test(tbl2) && !/Hold min/.test(tbl2) && tbl2.indexOf('<td>0 min</td>') >= 0 && tbl2.indexOf('<td>1 h 30 min</td>') >= 0 && tbl2.indexOf('<td>45 min</td>') >= 0,
+    'step table: the Hold column reads 0 min, 45 min, 1 h 30 min (never bare minutes from an hour)');
 
   /* --- row data for the preview chart is C (readInput), not the displayed F --- */
   const row = { querySelector: (q) => ({ '.seg-kind': { value: '0' }, '.s-target': inputFrom(html, 's-target'),

@@ -1708,8 +1708,12 @@ function fmtDuration(s) {
 // Compact m:ss form for chart tick labels -- fmtDuration's "12m 34s" is fine
 // for the progress bar's prose but is wider than a tick label has room for
 // once several of them share the plot width on a phone-width canvas.
-function fmtTick(s) {
+function fmtTick(s, withSec) {
   s = Math.max(0, Math.round(s));
+  if (s >= 3600 && withSec) { // two neighbouring ticks of a short window would print the same minute: add the seconds ("1 h 01:30")
+    var fm = Math.floor(s / 60) % 60, fs = s % 60;
+    return Math.floor(s / 3600) + ' h ' + (fm < 10 ? '0' : '') + fm + ':' + (fs < 10 ? '0' : '') + fs;
+  }
   if (s >= 3600) { // L5: never "780:00"; from one hour "H h" / "H h MM" (rounded to whole minutes before the split, so "1 h 60" cannot appear)
     var tm = Math.round(s / 60), th = Math.floor(tm / 60), tmm = tm % 60;
     return th + ' h' + (tmm ? ' ' + (tmm < 10 ? '0' : '') + tmm : '');
@@ -1888,12 +1892,15 @@ function drawChartAxis(g, x, yTemp, tMin, tMax) {
   var ctx = g.ctx;
   var tickCount = 3;
   ctx.font = '9px sans-serif';
+  var prevLabel = null;
   for (var ti = 0; ti <= tickCount; ti++) {
     var tt = tMin + (tMax - tMin) * ti / tickCount;
     var tx = x(tt);
     ctx.strokeStyle = g.border;
     ctx.beginPath(); ctx.moveTo(tx, g.padT + g.plotH); ctx.lineTo(tx, g.padT + g.plotH + 3); ctx.stroke();
     var label = fmtTick(tt);
+    if (label === prevLabel) label = fmtTick(tt, true); // adjacent ticks must read differently
+    prevLabel = label;
     var tw = ctx.measureText(label).width;
     var lx = Math.max(0, Math.min(g.cssW - tw, tx - tw / 2));
     ctx.fillStyle = g.muted;
@@ -1961,6 +1968,8 @@ function fmtDutyPct(d) { return Math.round(d * 100) + '%'; }
 
 // L7: the duty axis ticks, matching the temperature axis density (drawYAxis aims for about 8 labelled ticks; the duty axis is a fixed 0-100 %, so evenly spaced
 // 0,20,40,60,80,100 % when the plot is tall enough for 6 labels 16 px apart, else 0,50,100). Pure: returns fractions 0..1.
+// The ONE duty-to-y mapping: the duty trace (yDuty) and the axis ticks both use it, so a tick can never sit away from the trace point of the same duty.
+function dutyY(padT, plotH, d) { return padT + plotH - d * plotH; }
 function dutyAxisTicks(plotH) {
   var n = plotH >= 100 ? 5 : 2, out = [];
   for (var i = 0; i <= n; i++) out.push(i / n);
@@ -1972,7 +1981,7 @@ function drawDutyTicks(g) {
   ctx.fillStyle = g.muted; ctx.font = '10px sans-serif'; ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
   ctx.strokeStyle = g.border;
   for (var i = 0; i < ticks.length; i++) {
-    var vy = g.padT + g.plotH - ticks[i] * g.plotH;
+    var vy = dutyY(g.padT, g.plotH, ticks[i]);
     ctx.beginPath(); ctx.moveTo(xr, vy); ctx.lineTo(xr + 3, vy); ctx.stroke();
     ctx.fillText(fmtDutyPct(ticks[i]), xr + 4, ticks[i] === 1 ? g.padT + 8 : (ticks[i] === 0 ? g.padT + g.plotH : vy + 3));
   }
@@ -4272,7 +4281,7 @@ function startButtonFlow() {
   startFlowPending = true;
   const startName = profileTitleById[id] || ('profile ' + id);
   // L1a: the advice below reads zonesCache; refresh it first when only the public subset (or nothing) is loaded.
-  var zonesReady = Promise.resolve((zonesCache.publicOnly || !(zonesCache.zones && zonesCache.zones.length)) ? loadZones() : null);
+  var zonesReady = Promise.resolve((window.kcSessionRole === 'admin' && (zonesCache.publicOnly || !(zonesCache.zones && zonesCache.zones.length))) ? loadZones() : null);
   return zonesReady.catch(function () {}).then(function () { return startWithin(fetchProfileFeas(id), null, START_PROFILE_TIMEOUT_MS); }).then(function (data) {
     var worth = false;
     try { worth = slowKilnZones(zonesCache.zones || [], data, zonesCache.thermo_count).length > 0; } catch (e) { worth = false; }
@@ -4658,7 +4667,7 @@ function drawHistoryChart(rows) {
 
   function x(t) { return padL + (t - tMin) / (tMax - tMin) * plotW; }
   function yTemp(v) { return padT + plotH - (v - tMinV) / (tMaxV - tMinV) * plotH; }
-  function yDuty(d) { return padT + plotH - d * plotH; }
+  function yDuty(d) { return dutyY(padT, plotH, d); }
 
   drawYAxis(g, yTemp, tMinV, tMaxV);
   drawDutyTicks(g);
@@ -5490,7 +5499,7 @@ function drawAutotuneChart(st, trace) {
   // Secondary axis, right side, FIXED 0..1 range (0-100%) regardless of the
   // temperature range -- duty is not a temperature and must never share its
   // scale, same reasoning the running chart's own yDuty() already applies.
-  function yDuty(d) { return g.padT + g.plotH - d * g.plotH; }
+  function yDuty(d) { return dutyY(g.padT, g.plotH, d); }
 
   drawYAxis(g, yTemp, minV, maxV);
   drawDutyTicks(g);
