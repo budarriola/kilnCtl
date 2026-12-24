@@ -11406,8 +11406,8 @@ static void test_atswrev_phase_check(void)
         TEST_CHECK((rw->rs_trip & 1u) == 0u && rw->rs_miss[0] == AZ_RL_RESP_N - 1u, "atswrev2: mostly held cycles (150 of 240 s) are neither hit nor miss for slot 0: the held strong cycle does not reset, the two held no-response cycles do not count; the count stays N-1, no trip");
         s_atswrev_held_from = s_atswrev_held_to = 0u;
     }
-    {   /* a fit that overflows (readings of 1e20: the sums of squares are not finite) is not judged: not a miss */
-        const float huge[3] = {1.0e20f, 1.0e20f, 1.0e20f};
+    {   /* a fit that overflows (sine readings of 3e38: the sums overflow to infinity) is not judged: not a miss */
+        const float huge[3] = {3.0e38f, 3.0e38f, 3.0e38f};
         atswrev_reset(rw, h);
         for (unsigned c = 0; c < AZ_RL_RESP_ARM + AZ_RL_RESP_N + 2u; c++) atswrev_cycle(rw, P, huge, ph0, none, 0.0f, 0u, 0u);
         atswrev_cycle(rw, 2u, none, ph0, none, 0.0f, 0u, 0u);
