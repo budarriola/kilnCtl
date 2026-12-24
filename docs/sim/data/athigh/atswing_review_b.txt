@@ -1,0 +1,63 @@
+ROW q1_v2_c22000_top1.0_T910_n0.3 | end ('DONE', '38722', '10.76', '910', 'relay measured: four settled cycles (cap suppressed 0)') | relay_start 36553 | G1AT None
+   win1 sw 5.99/bar 4.58 sw 17.57/bar 4.58 sw 21.97/bar 4.58
+   win2 sw 8.00/bar 4.58 sw 19.10/bar 4.58 sw 23.02/bar 4.58
+ROW q1_v2_c22000_top1.0_T910_n1.0 | end ('DONE', '37782', '10.49', '910', 'relay measured: four settled cycles (cap suppressed 0)') | relay_start 35963 | G1AT None
+   win1 sw 7.76/bar 4.44 sw 17.48/bar 4.44 sw 21.44/bar 4.44
+   win2 sw 8.10/bar 4.44 sw 18.22/bar 4.44 sw 22.74/bar 4.44
+ROW q1_v2_c22000_top1.0_T910_n2.0 | end ('DONE', '36672', '10.19', '910', 'relay measured: four settled cycles (cap suppressed 0)') | relay_start 34863 | G1AT None
+   win1 sw 8.45/bar 4.57 sw 18.45/bar 4.57 sw 25.31/bar 4.57
+   win2 sw 8.55/bar 4.57 sw 18.34/bar 4.57 sw 22.51/bar 4.57
+ROW q1_v2_c33000_top1.0_T910_n0.3 | end ('DONE', '45432', '12.62', '910', 'relay measured: four settled cycles (cap suppressed 0)') | relay_start 43583 | G1AT None
+   win1 sw 4.50/bar 2.89 sw 11.36/bar 2.89 sw 13.83/bar 2.89
+   win2 sw 3.99/bar 2.89 sw 11.10/bar 2.89 sw 13.23/bar 2.89
+ROW q1_v2_c33000_top1.0_T910_n1.0 | end ('DONE', '53662', '14.91', '910', 'relay measured: four settled cycles (cap suppressed 0)') | relay_start 51493 | G1AT None
+   win1 sw 4.24/bar 2.79 sw 13.68/bar 2.79 sw 16.64/bar 2.79
+   win2 sw 5.83/bar 2.79 sw 12.82/bar 2.79 sw 15.69/bar 2.79
+ROW q1_v2_c33000_top1.0_T910_n2.0 | end ('DONE', '45292', '12.58', '910', 'relay measured: four settled cycles (cap suppressed 0)') | relay_start 43433 | G1AT None
+   win1 sw 6.54/bar 3.49 sw 13.56/bar 3.49 sw 18.44/bar 3.49
+   win2 sw 6.67/bar 3.49 sw 14.32/bar 3.49 sw 16.79/bar 3.49
+ROW q1_v2_c33000_top1.0_T1000_n0.3 | end ('DONE', '53602', '14.89', '1000', 'relay measured: four settled cycles (cap suppressed 0)') | relay_start 51423 | G1AT None
+   win1 sw 3.68/bar 3.32 sw 17.57/bar 3.32 sw 20.93/bar 3.32
+   win2 sw 5.09/bar 3.32 sw 13.09/bar 3.32 sw 15.78/bar 3.32
+ROW q1_v2_c33000_top1.0_T1000_n1.0 | end ('DONE', '51272', '14.24', '1000', 'relay measured: four settled cycles (cap suppressed 0)') | relay_start 49103 | G1AT None
+   win1 sw 5.07/bar 3.75 sw 15.11/bar 3.75 sw 18.20/bar 3.75
+   win2 sw 6.17/bar 3.75 sw 15.19/bar 3.75 sw 18.27/bar 3.75
+ROW q1_v2_c33000_top1.0_T1000_n2.0 | end ('DONE', '49642', '13.79', '1000', 'relay measured: four settled cycles (cap suppressed 0)') | relay_start 47533 | G1AT None
+   win1 sw 6.30/bar 3.96 sw 17.97/bar 3.96 sw 21.78/bar 3.96
+   win2 sw 7.58/bar 3.96 sw 17.09/bar 3.96 sw 20.42/bar 3.96
+ROW q1_v2_c44000_topstock_T910_n0.3 | end ('DONE', '55512', '15.42', '910', 'relay measured: four settled cycles (cap suppressed 0)') | relay_start 53043 | G1AT None
+   win1 sw 3.06/bar 1.82 sw 10.48/bar 1.82 sw 11.35/bar 1.82
+   win2 sw 3.95/bar 1.82 sw 9.42/bar 1.82 sw 10.35/bar 1.82
+ROW q1_v2_c44000_topstock_T910_n1.0 | end ('DONE', '57602', '16.00', '910', 'whole-run limit of 16 h reached in the dwell: flagged dwell result') | relay_start None | G1AT None
+ROW q1_v2_c44000_topstock_T910_n2.0 | end ('DONE', '54432', '15.12', '910', 'dwell measured at T_test (stationary, u_inf converged): K_i and w_i') | relay_start None | G1AT None
+ROW q2_healthy_new | end ('DONE', '50002', '13.89', '1200', 'relay measured: four settled cycles (cap suppressed 0)') | relay_start 47903 | G1AT None
+   win1 sw 9.58/bar 4.37 sw 23.74/bar 4.37 sw 26.32/bar 4.37
+   win2 sw 12.33/bar 4.37 sw 29.94/bar 4.37 sw 33.48/bar 4.37
+ROW q2_stuckdrift0.25_dev_rlat900 | end ('NOT DONE', '49703', '13.81', '1200', 'zone 1: relay guard tripped: relay cycling but only 3.96C swing in 15.0min (need >=8.74C)') | relay_start 47903 | G1AT ('6', '0', '900', '49703', '1800', '6', '10C', '1213', '1216', '1214')
+   win1 sw 9.58/bar 8.74 sw 23.74/bar 8.74 sw 26.32/bar 8.74
+   win2 sw 3.96/bar 8.74
+ROW q2_stuckdrift0.5_dev_rlat900 | end ('NOT DONE', '49703', '13.81', '1200', 'zone 1: relay guard tripped: relay cycling but only 7.68C swing in 15.0min (need >=8.74C)') | relay_start 47903 | G1AT ('6', '0', '900', '49703', '1800', '6', '10C', '1210', '1212', '1214')
+   win1 sw 9.58/bar 8.74 sw 23.74/bar 8.74 sw 26.32/bar 8.74
+   win2 sw 7.68/bar 8.74
+ROW q2_stuckdrift0.6_dev_rlat900 | end ('DONE', '49952', '13.88', '1200', 'relay measured: four settled cycles (cap suppressed 0)') | relay_start 47903 | G1AT ('6', '0', '900', '49952', '2049', '5', '4010C', '1210', '1212', '1215')
+   win1 sw 9.58/bar 8.74 sw 23.74/bar 8.74 sw 26.32/bar 8.74
+   win2 sw 9.18/bar 8.74 sw 27.66/bar 8.74 sw 32.73/bar 8.74
+ROW q2_stuckdrift0.25_new_rlat900 | end ('NOT DONE', '49703', '13.81', '1200', 'zone 1: relay guard tripped: relay cycling but only 3.96C swing in 15.0min (need >=4.37C)') | relay_start 47903 | G1AT ('6', '0', '900', '49703', '1800', '6', '10C', '1213', '1216', '1214')
+   win1 sw 9.58/bar 4.37 sw 23.74/bar 4.37 sw 26.32/bar 4.37
+   win2 sw 3.96/bar 4.37
+ROW q2_stuckdrift0.5_new_rlat900 | end ('DONE', '49902', '13.86', '1200', 'relay measured: four settled cycles (cap suppressed 0)') | relay_start 47903 | G1AT ('6', '0', '900', '49902', '1999', '5', '4010C', '1210', '1212', '1214')
+   win1 sw 9.58/bar 4.37 sw 23.74/bar 4.37 sw 26.32/bar 4.37
+   win2 sw 7.68/bar 4.37 sw 27.66/bar 4.37 sw 32.73/bar 4.37
+ROW q2_stuckdrift0.6_new_rlat900 | end ('DONE', '49952', '13.88', '1200', 'relay measured: four settled cycles (cap suppressed 0)') | relay_start 47903 | G1AT ('6', '0', '900', '49952', '2049', '5', '4010C', '1210', '1212', '1215')
+   win1 sw 9.58/bar 4.37 sw 23.74/bar 4.37 sw 26.32/bar 4.37
+   win2 sw 9.18/bar 4.37 sw 27.66/bar 4.37 sw 32.73/bar 4.37
+ROW q2b_v0top1_T1220_mid_drift04_dev | end ('NOT DONE', '49433', '13.73', '1220', 'zone 1: relay guard tripped: relay cycling but only 8.53C swing in 15.0min (need >=11.08C') | relay_start 48533 | G1AT ('6', '1', '0', '49433', '900', '6', '10E', '1226', '1229', '1232')
+   win1 sw 8.53/bar 11.08
+ROW q2b_v0top1_T1220_mid_drift04_new | end ('DONE', '51252', '14.24', '1220', 'relay measured: four settled cycles (cap suppressed 0)') | relay_start 48533 | G1AT ('6', '1', '900', '51252', '2719', '5', '4010E', '1238', '1242', '1246')
+   win1 sw 8.53/bar 5.54 sw 25.81/bar 5.54 sw 32.51/bar 5.54
+   win2 sw 18.06/bar 5.54 sw 6.19/bar 5.54 sw 47.05/bar 5.54
+   win3 sw 18.45/bar 5.54 sw 6.20/bar 5.54 sw 47.86/bar 5.54
+ROW q2b_v0top1_T1220_mid_drift04_off | end ('DONE', '51252', '14.24', '1220', 'relay measured: four settled cycles (cap suppressed 0)') | relay_start 48533 | G1AT ('6', '1', '900', '51252', '2719', '5', '4010E', '1238', '1242', '1246')
+   win1 sw 8.53/bar 0.00 sw 25.81/bar 0.00 sw 32.51/bar 0.00
+   win2 sw 18.06/bar 0.00 sw 6.19/bar 0.00 sw 47.05/bar 0.00
+   win3 sw 18.45/bar 0.00 sw 6.20/bar 0.00 sw 47.86/bar 0.00
