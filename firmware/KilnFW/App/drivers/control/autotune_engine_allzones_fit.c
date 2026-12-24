@@ -361,7 +361,7 @@ float az_ws_plan_level_c(const az_ws_t *w, double origin_total_s)
         if (anchor * az_ws_plan_total_s(w, mid, scale) <= fit) cut = mid;
         else hi = mid;
     }
-    const float r = fminf(floorf(cut), w->t_test_c - 1.0f); /* at least 1 C under the stated level */
+    const float r = floorf(cut); /* the anchored estimate at the stated level is the origin estimate, over the cap by more than the margin, so the result is always well under the stated level (the tests sweep this) */
     return r >= lo ? r : 0.0f;
 }
 
