@@ -27,6 +27,8 @@ static const kiln_io_t *s_io;
 static EXT_RAM_BSS_ATTR float s_plate_w[MAX31856_CHANNEL_COUNT];
 static EXT_RAM_BSS_ATTR uint8_t s_zone_relays[MAX31856_CHANNEL_COUNT]; /* relay mask bits 0..3 per zone (bit N-1 = relay N) */
 static EXT_RAM_BSS_ATTR float s_plate_total_w;
+static EXT_RAM_BSS_ATTR uint32_t s_idle_plate_age_s;
+static EXT_RAM_BSS_ATTR bool s_idle_plates_known;
 static EXT_RAM_BSS_ATTR run_energy_gather_t s_gather; /* refresh schedule and the configuration half of the H2 rule (run_energy_gather) */
 
 void run_energy_feed_set_link(SafetyLinkClass *link)
@@ -111,7 +113,7 @@ static void feed_zone_on(const profile_exec_status_t *fst, float *on)
 {
     bool blocked[MAX31856_CHANNEL_COUNT];
     for (uint8_t z = 0; z < MAX31856_CHANNEL_COUNT; z++) {
-        blocked[z] = fst->zones[z].heat_blocked;
+        blocked[z] = (fst != NULL) && fst->zones[z].heat_blocked; /* L1: fst is NULL while idle (relay test, zone sweep: the shadow is what counts) */
     }
     const bool heat_ok = run_energy_heat_ok(s_io != NULL, relay_authority_on_blocked(s_link, NULL), heat_enable_is_granted());
     run_energy_zone_on_fractions(MAX31856_CHANNEL_COUNT, s_zone_relays, (s_io != NULL) ? kiln_io_get_relay_shadow(s_io) : 0u, heat_ok, blocked, on);
@@ -155,7 +157,14 @@ void run_energy_feed_service(const profile_exec_status_t *fst)
         in.run_key = profile_executor_run_key();
         feed_zone_on(fst, on);
     } else {
-        memset(on, 0, sizeof(on));
+        /* L1: idle ticks feed the module's Pico-window mirror with the relay-shadow estimate (no energy is accumulated while idle). The nameplates
+         * are read at boot (first idle tick) and every RUN_ENERGY_NAMEPLATE_REFRESH_S while idle; a run start re-reads them via the gather. */
+        if (!s_idle_plates_known || ++s_idle_plate_age_s >= RUN_ENERGY_NAMEPLATE_REFRESH_S) {
+            (void)feed_refresh_nameplates();
+            s_idle_plates_known = true;
+            s_idle_plate_age_s = 0u;
+        }
+        feed_zone_on(NULL, on);
     }
     in.zone_count = MAX31856_CHANNEL_COUNT;
     in.zone_on = on;

@@ -18,15 +18,25 @@
  *             120 s and, at a cold start, ramps up over the first window. The net therefore never compares the counter with an instant estimate:
  *             it keeps a per-second ring of the estimated power (RUN_ENERGY_PICO_AVG_S = 120 entries, the same length and the same "mean over the
  *             samples seen so far until the ring is full" rule as the Pico) and compares the counter increase with the estimate passed through
- *             that same moving average. The ring follows idle seconds too (0 W), exactly as the Pico's window does, so a run that starts while
- *             the Pico's window still holds the previous run's burst stays consistent. Over the comparison window (the last
+ *             that same moving average. The ring follows idle seconds too, fed with the same relay-shadow estimate (L1: a manual relay test or a zone
+ *             sweep draws real current that the Pico's window keeps averaging; nothing is ACCUMULATED while idle), so a run that starts while
+ *             the Pico's window still holds earlier activity stays consistent. What remains: up to about 60 s x power of whatever ran just before a
+ *             run start is inside the Pico's average at the start and is credited to the new run (about 180 Wh at 10.8 kW). L2: the last valid
+ *             counter value is kept across outages and run starts; a later valid value below it means the Pico restarted (its window is empty), so
+ *             the ring is reset and a fresh baseline is taken. After an ESP restart with the Pico window full the ring starts empty (measured
+ *             above estimate: at most a MEASURED_HIGH flag, never a switch). Over the comparison window (the last
  *             RUN_ENERGY_NET_WINDOW_S seconds of valid measured ticks; it must span at least RUN_ENERGY_NET_FULL_SPAN_S so it holds data on both
  *             sides, and it is emptied by a link outage, an untrusted or rebased tick, a gap over RUN_ENERGY_EST_MAX_DT_S and a run start) the net
- *             enters low mode when the averaged estimate is >= RUN_ENERGY_NET_MIN_EST_WH and measured is below RUN_ENERGY_NET_LOW_FRAC of it, and
- *             leaves it when, over a full window with the averaged estimate >= RUN_ENERGY_NET_MIN_EST_WH, measured is >=
- *             RUN_ENERGY_NET_RECOVER_FRAC of it. Where the averaged estimate stays under 20 Wh nothing changes. Measured above
- *             RUN_ENERGY_NET_HIGH_FRAC of the estimate only sets RUN_ENERGY_FLAG_MEASURED_HIGH (information; a wrong nameplate never discards a
- *             measurement). In low mode the energy added per tick is the AVERAGED estimate (the series that continues the measured one), so at a
+ *             enters low mode when the averaged estimate is >= RUN_ENERGY_NET_MIN_EST_WH (20 Wh) and measured is below RUN_ENERGY_NET_LOW_FRAC
+ *             (10 percent) of it, and leaves it when, over a full window with the averaged estimate >= 20 Wh, measured is >=
+ *             RUN_ENERGY_NET_RECOVER_FRAC (30 percent) of it. Where the averaged estimate stays under 20 Wh nothing changes. M1: the net is only
+ *             for a sensor that has gone dead. Between 10 percent and 100 percent of the estimate (and above) the measurement is ALWAYS kept, so a
+ *             nameplate too high by a factor up to 10 (true/nameplate down to 0.10 over a window) never replaces a measurement. The one case that
+ *             still switches is a nameplate more than 10 times too high together with a working sensor (indistinguishable from a dead sensor).
+ *             Measured above RUN_ENERGY_NET_HIGH_FRAC of the estimate only sets RUN_ENERGY_FLAG_MEASURED_HIGH (information).
+ *             Operator text for the flags (for the dashboard packages): MEASURED_LOW = "the current sensors read almost nothing while the heaters
+ *             were on: check the current sensors, or the kiln power setting"; MEASURED_HIGH = "measured energy is well above the kiln power
+ *             setting: check the kiln power setting". In low mode the energy added per tick is the AVERAGED estimate (the series that continues the measured one), so at a
  *             switch in either direction nothing is counted twice and nothing is skipped. The energy still "inside" the Pico's average when the run
  *             ends (about 60 s x the end power, at most about 0.3 percent of a firing) is never counted; so is the tail after a link outage or an
  *             untrusted period (those ticks use the instant estimate, and a later fresh baseline can pick up to the same amount a second time).
@@ -64,8 +74,8 @@
 #define RUN_ENERGY_NET_WINDOW_S RUN_ENERGY_PICO_AVG_S /* plausibility net: comparison window (one Pico averaging window) */
 #define RUN_ENERGY_NET_FULL_SPAN_S 110u    /* the window counts as full when its entries span at least this much (1 s ticks: at most 119 s) */
 #define RUN_ENERGY_NET_MIN_EST_WH 20.0     /* the net needs at least this much estimated energy in the window */
-#define RUN_ENERGY_NET_LOW_FRAC 0.30       /* measured below this fraction of the estimate: switch to the estimate */
-#define RUN_ENERGY_NET_RECOVER_FRAC 0.60   /* measured at or above this fraction over a full window: back to measured */
+#define RUN_ENERGY_NET_LOW_FRAC 0.10       /* measured below this fraction of the estimate (a dead sensor): switch to the estimate */
+#define RUN_ENERGY_NET_RECOVER_FRAC 0.30   /* measured at or above this fraction over a full window: back to measured */
 #define RUN_ENERGY_NET_HIGH_FRAC 1.50      /* measured above this fraction of the estimate: information flag only */
 
 #define RUN_ENERGY_FLAG_NAMEPLATE_MISSING 0x0001u /* an estimated tick had a zone with duty > 0 and no nameplate watts: it counted 0 */
@@ -81,12 +91,12 @@ typedef struct {
     uint64_t run_key;                  /* changes at every run start: profile_executor_run_key() */
     uint32_t now_ms;                   /* monotonic milliseconds (wraps; only differences are used) */
     uint32_t now_utc;                  /* UTC epoch seconds, 0 when unknown */
-    bool     pico_valid;               /* safety_link_get_power_energy() *out_valid */
+    bool     pico_valid;               /* the counter is valid (link up, frame fresh) */
     double   pico_wh;                  /* that counter, Wh since the Pico booted */
     float    pico_power_w;             /* Pico 120 s average total power, NaN when not valid */
     bool     measured_trusted;         /* calibrated + mains voltage configured + every heater-relay zone has a current sensor (run_energy_feed.c) */
     uint8_t  zone_count;               /* entries in the two arrays below, <= RUN_ENERGY_MAX_ZONES */
-    const float *zone_on;              /* per zone fraction 0..1 of the heater relay(s) sampled ON this tick, 0 while heat is blocked or the zone is not in this run */
+    const float *zone_on;              /* per zone fraction 0..1 of the heater relay(s) sampled ON this tick, 0 while heat is blocked; idle ticks too (L1: feeds the ring only) */
     const float *zone_nameplate_w;     /* per zone nameplate watts, 0 = unknown (the caller applies the equal-share rule) */
     float    nameplate_total_w;        /* whole-kiln nameplate, 0 = unknown; only the jump bound uses it */
 } run_energy_in_t;
@@ -102,7 +112,7 @@ typedef struct {
     uint32_t measured_s;               /* seconds integrated from the Pico counter */
     uint32_t estimated_s;              /* seconds integrated from nameplate x relay state */
     uint16_t buckets[RUN_ENERGY_BUCKETS]; /* Wh per 15 min, relative to the run start */
-} run_energy_snapshot_t;                /* 416 bytes: keep it off small stacks, pass a PSRAM scratch */
+} run_energy_snapshot_t;                /* 416 bytes: keep it off small stacks (PSRAM); run_energy_get_snapshot() also needs a 768 byte scratch */
 
 /* ---- pure rules the feed uses (host-tested here; the feed only gathers their inputs) ---- */
 
@@ -185,7 +195,8 @@ void run_energy_init(void);
 /* Once per second from one task (the telemetry task). Short critical section, no allocation, no other lock. */
 void run_energy_tick(const run_energy_in_t *in);
 
-/* Copies the state into *out (caller-provided: nothing large lives on the caller's stack). Returns snapshot.valid. */
-bool run_energy_get_snapshot(run_energy_snapshot_t *out);
+/* Copies the state into *out. L3: `scratch` is a caller-provided array of RUN_ENERGY_BUCKETS uint32_t (768 bytes; the caller passes PSRAM
+ * scratch, e.g. a static EXT_RAM_BSS_ATTR buffer); this function keeps no array on the stack. NULL out or scratch returns false. Returns snapshot.valid. */
+bool run_energy_get_snapshot(run_energy_snapshot_t *out, uint32_t *scratch);
 
 #endif /* RUN_ENERGY_H */

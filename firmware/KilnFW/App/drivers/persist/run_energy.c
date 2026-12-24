@@ -35,6 +35,8 @@ typedef struct {
     double   carry_mwh;     /* sub-milliwatt-hour remainder, so rounding never drifts */
     bool     base_valid;    /* survives run starts: it follows the Pico counter while idle, too */
     double   base_wh;
+    bool     ctr_valid;     /* L2: survives link outages AND run starts: the last valid counter value, to see a Pico restart (a lower value) */
+    double   ctr_wh;
     bool     have_chg;      /* survives run starts, like the baseline: chg_ms is meaningful */
     uint32_t chg_ms;        /* tick clock at the last tick that saw the Pico counter change (H1: the jump bound's dt starts here) */
     bool     low_mode;      /* the plausibility net switched this run to the estimate (measured implausibly low) */
@@ -306,15 +308,24 @@ void run_energy_tick(const run_energy_in_t *in)
     s_re.have_last_ms = true;
 
     const bool measured_ok = in->pico_valid && isfinite(in->pico_wh) && in->pico_wh >= 0.0 && isfinite(in->pico_power_w);
+    /* L2: a valid counter value below the last valid one (kept across outages: a Pico reboot drops the link first) means the Pico restarted and its
+     * average is empty: reset the ring before this tick's sample goes in. Missed when the new counter already passed the old value (a long run). */
+    if (in->pico_valid && isfinite(in->pico_wh) && in->pico_wh >= 0.0) {
+        if (s_re.ctr_valid && in->pico_wh < s_re.ctr_wh) {
+            pavg_reset();
+        }
+        s_re.ctr_valid = true;
+        s_re.ctr_wh = in->pico_wh;
+    }
 
     if (!in->run_active) {
         /* Idle or finished: the accounting stays frozen; only follow the counter so the first tick of the next run has a baseline. */
         s_re.active = false;
-        pavg_push(0.0, (real_dt_ms_raw + 500u) / 1000u); /* the Pico's window keeps averaging while idle: zeros */
+        /* L1: the Pico's window keeps averaging while idle (a relay test or a zone sweep draws real current), so the ring gets the same relay-shadow
+         * estimate as a run does; no energy is accumulated while idle. (A caller that passes no zone arrays feeds 0 W.) */
+        bool idle_missing = false;
+        pavg_push(estimated_power_w(in, &idle_missing), (real_dt_ms_raw + 500u) / 1000u);
         if (in->pico_valid && isfinite(in->pico_wh) && in->pico_wh >= 0.0) {
-            if (s_re.base_valid && in->pico_wh < s_re.base_wh) {
-                pavg_reset(); /* the Pico rebooted: its window restarts empty */
-            }
             if (!s_re.base_valid || in->pico_wh != s_re.base_wh) {
                 s_re.chg_ms = in->now_ms;
                 s_re.have_chg = true;
@@ -336,6 +347,8 @@ void run_energy_tick(const run_energy_in_t *in)
         const bool have_last = s_re.have_last_ms;
         const uint32_t last = s_re.last_ms;
         const bool have_chg = s_re.have_chg;
+        const bool ctr_valid = s_re.ctr_valid;
+        const double ctr_wh = s_re.ctr_wh;
         const uint32_t chg = s_re.chg_ms;
         static EXT_RAM_BSS_ATTR struct { float w[RUN_ENERGY_PICO_AVG_S]; uint16_t head, n; double sum; } keep; /* task-only scratch, PSRAM */
         memcpy(keep.w, s_re.pavg_w, sizeof(keep.w));
@@ -352,6 +365,8 @@ void run_energy_tick(const run_energy_in_t *in)
         s_re.have_last_ms = have_last;
         s_re.last_ms = last;
         s_re.have_chg = have_chg;
+        s_re.ctr_valid = ctr_valid;
+        s_re.ctr_wh = ctr_wh;
         s_re.chg_ms = chg;
         s_re.valid = true;
         s_re.active = true;
@@ -405,9 +420,6 @@ void run_energy_tick(const run_energy_in_t *in)
             if (!accepted) {
                 s_re.flags |= RUN_ENERGY_FLAG_REBASED;
             }
-            if (delta < 0.0) {
-                pavg_reset(); /* the Pico rebooted: its window restarts empty */
-            }
             if (!accepted || real_dt_ms_raw > RUN_ENERGY_EST_MAX_DT_S * 1000u) {
                 win_clear(); /* no valid comparison data across a rebase or a gap */
             } else {
@@ -415,6 +427,8 @@ void run_energy_tick(const run_energy_in_t *in)
                 const double est_avg_wh = est_avg_w * ((double)real_dt_ms_raw / 1000.0) / 3600.0;
                 win_push(in->now_ms, delta, est_avg_wh);
                 if (win_full(in->now_ms) && s_re.win_est_sum >= RUN_ENERGY_NET_MIN_EST_WH) {
+                    /* M1: the net is only for a sensor that has gone dead: below 10 percent of the estimate it switches, at or above 30 percent
+                     * it returns; between 10 percent and 100 percent (and above) the measurement is always kept. */
                     const double w_meas = s_re.win_meas_sum, w_est = s_re.win_est_sum;
                     if (w_meas > RUN_ENERGY_NET_HIGH_FRAC * w_est) {
                         s_re.flags |= RUN_ENERGY_FLAG_MEASURED_HIGH;
@@ -465,17 +479,17 @@ static uint32_t mwh_to_wh_u32(uint64_t mwh)
     return (wh > 0xFFFFFFFFu) ? 0xFFFFFFFFu : (uint32_t)wh;
 }
 
-bool run_energy_get_snapshot(run_energy_snapshot_t *out)
+bool run_energy_get_snapshot(run_energy_snapshot_t *out, uint32_t *scratch)
 {
-    if (out == NULL) {
+    if (out == NULL || scratch == NULL) {
         return false;
     }
     if (!s_re_ready) {
         memset(out, 0, sizeof(*out));
         return false;
     }
-    /* LOW-3: copy under the lock (a few assignments and a 768 byte copy), compute outside it. */
-    uint32_t bucket_copy[RUN_ENERGY_BUCKETS];
+    /* LOW-3: copy under the lock (a few assignments and a 768 byte copy), compute outside it. L3: the copy goes to the caller's scratch, no array here. */
+    uint32_t *const bucket_copy = scratch;
     uint64_t total_mwh;
     uint64_t measured_ms, estimated_ms, elapsed_ms;
     portENTER_CRITICAL(&s_re_mux);
@@ -487,7 +501,7 @@ bool run_energy_get_snapshot(run_energy_snapshot_t *out)
     total_mwh = s_re.total_mwh;
     measured_ms = s_re.measured_ms;
     estimated_ms = s_re.estimated_ms;
-    memcpy(bucket_copy, s_re.bucket_mwh, sizeof(bucket_copy));
+    memcpy(bucket_copy, s_re.bucket_mwh, sizeof(s_re.bucket_mwh));
     portEXIT_CRITICAL(&s_re_mux);
     out->elapsed_s = (uint32_t)(elapsed_ms / 1000u);
     out->total_wh = mwh_to_wh_u32(total_mwh);
