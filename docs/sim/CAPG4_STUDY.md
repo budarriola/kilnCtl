@@ -299,12 +299,26 @@ Owner decision 2026-12-23. Guard 4 is not relaxed and still ends the firing at t
 2. A weak-zone release happened earlier in this run (the executor's existing `s_exec.wzr.rel_mask`, no second record).
 3. The tripping zone was at its duty rail (0.85 of the rail, relay not held off) on every tick of the drift period, its own current sensor is proven live in this run (`ct_live_run`) and showed current (the absolute floor, no stored normal or ratio) on a tick no more than 75 s before the trip. No current evidence means fault.
 4. The run is an ordinary profile firing, not autotune, and the abort-whole-firing policy is in force (`continue_on_zone_trip` off).
+5. (finshort2, review MED-1) The tripping zone's reading still climbs: at the trip it is at least `THERMAL_GUARD_G4F_CLIMB_RATE_C_PER_MIN` (0.2 C/min, the guard 1 relief rate; 2.0 C over the default 600 s, scaled by the configured drift period) above its reading on the first tick of the drift clock. The start reading lives in the per-zone guard state (`g4f_start_c`, `g4f_start_valid`) and is cleared where the drift clock resets or is credited a whole period. A missing or NaN start reading means fault.
+6. (finshort2, review MED-1) No other zone with a valid reading (not on/off) reads more than `THERMAL_GUARD_G4F_PEER_FAR_BELOW_C` (150 C) below the tripping zone. An invalid peer reading is not far below and does not block the label; only a validly far-below peer keeps the fault.
 
-What the end does: heat off on the same tick (`force_all_relays_off`, `io_segs_force_all_off(false)`, relay claim released), the run ends DONE (not FAULTED) with `weak_release.reason` `drift_end` (new `WZR_DRIFT_END` = 4, in the existing field; `profile_exec_status_t` stays 1808 B) and `weak_release.zone` the tripping zone, the guard latch is cleared, no zone fault, no fault reason, no safety link fault source. The event log records the DONE end at warning severity with the note `g4 short z<n>` and the executor logs zone and guard. The existing finish-short paths (per dwell, per zone) keep heating through later segments, so they could not be reused. Page text: "<zone name> fell too far behind the schedule and the firing ended early. This is not a fault. The schedule asks for more than this kiln can do at that temperature. If this kiln normally keeps up, check that zone's thermocouple and element." No LCD change.
+Why 5 and 6: a zone at full power whose reading still climbs is a weak kiln. A zone at full power whose reading does not climb is a sensor, element or true-stall case and keeps today's fault. A zone far above a peer names the wrong zone (a pulled thermocouple). Known consequence, not fixed: a truly stalled zone at its rail (rise under 0.2 C/min) keeps today's guard 4 fault. This is unchanged from dev and is an open owner question (ROADMAP).
+
+What the end does: heat off on the same tick (`force_all_relays_off`, `io_segs_force_all_off(false)`, relay claim released), the run ends DONE (not FAULTED) with `weak_release.reason` `drift_end` (new `WZR_DRIFT_END` = 4, in the existing field; `profile_exec_status_t` stays 1808 B) and `weak_release.zone` the tripping zone, the guard latch is cleared, no zone fault, no fault reason, no safety link fault source. The event log records the DONE end at warning severity with the note `g4 short z<n>` and the executor logs zone and guard. The existing finish-short paths (per dwell, per zone) keep heating through later segments, so they could not be reused. Page text (first version, replaced in finshort2 by the text below): "<zone name> fell too far behind the schedule and the firing ended early. This is not a fault. The schedule asks for more than this kiln can do at that temperature. If this kiln normally keeps up, check that zone's thermocouple and element." No LCD change.
 
 Defect found and fixed during measurement: a first version asked for "any current seen in the drift window". A K4 contactor opened 149 s before the trip (brtf6slow z0 k4) changed label because pre-injection ticks satisfied it. The condition is now a recent-current age of at most 75 s. Residual (documented limit): an element or contactor that dies in the last 75 s of a drift window can still be excused.
 
 Data: `docs/sim/data/finshort_*` (dev and new CSVs for each table, `finshort_cmpA.py`, `finshort_cmpC.py`, `finshort_labelchanges.txt`). Harness: `sim_realexec`; dev is plain origin/dev, new is this change; the lead back-off sweep uses prototype builds of both.
+
+### Review result and rework (finshort2)
+
+The Opus review found one HIGH: the first page text stated a weak kiln as fact, but in the reviewer's data 10 of the 46 relabelled sensor-fault rows were over-fired (+1.37 to +9.0 cone). The text is now: "<Zone> stayed far below its setpoint with its element on full, so the firing was ended early. Heat is off. This is not counted as a fault, but the cause is not known: either the kiln cannot keep up with this schedule at this temperature, or a thermocouple is reading low, and then the ware can be over-fired, not under-fired. Check the ware or witness cones, and check the thermocouples (start with <Zone>) before firing again." The last-run summary (`/api/profile_exec` `last_run.weak_release_reason`) is emitted as a number, but no page renders it for any reason (1 to 3 included), so no display was added.
+
+Conditions 5 and 6 above are the MED-1 fix. Other rework: the executor breadcrumb reads the DONE state under the lock; the event note formatter lives in `telemetry_format.c` and is host-tested (an existing "dwc=" note is kept only when both fit in the 15 character note field, which they never do, so the g4 note wins); the state and the release are read in one lock section.
+
+What the owner loses against a fault end: no acknowledgement is needed before the next start, the event is a WARN not an ERROR, no fault zone or guard shows in the status, no LCD error wake, no per-zone relay block. The next start is not blocked. Kilns without a calibrated per-zone current sensor never get the label (no current evidence means fault). Residual: an element or contactor that dies in the last 75 s of a drift window can still be excused (below, K4 open 60 s and 74 s before the trip now ends as a fault because the reading does not climb; the 75 s age limit alone would have excused it).
+
+"Welded relay, K4 open and frozen stay faults" is a result for the sampled rows, not true by construction.
 
 ### Table a: capg4 perturbation sets
 
@@ -312,7 +326,7 @@ Data: `docs/sim/data/finshort_*` (dev and new CSVs for each table, `finshort_cmp
 |---|---|---|---|---|
 | brtf6slow small kiln changes | 59 | 11 | 11 | identical |
 | lead back-off sweep (3, 3.5, 4, 4.5, 5.5, 7, 7.5) | 22 | 7 | 7 | identical |
-| C6IRED | 53 | 13 | 11 | identical; the other 2 (element 0.95 z0, thermal mass 1.1 with weak 0.9 z0) are guard 2 trips at 39717 s and stay faults |
+| C6IRED (the 13 dev faults are 11 guard 4 and 2 guard 2) | 53 | 13 | 11 | identical; the other 2 (element 0.95 z0, thermal mass 1.1 with weak 0.9 z0) are guard 2 trips at 39717 s and stay faults |
 
 ### Table b: the 48-row matrix
 
@@ -320,18 +334,31 @@ Identical to dev in every column (48 rows, 0 finished short).
 
 ### Table c: the 420 fault rows of capg4b set c
 
-End second, true peaks, cones and hours identical to dev on all 420. Dev: 318 fault, 101 done, 1 capped. Now: 272 fault, 46 finished short; each of the 46 matches dev's trip zone, guard 4 and second. Label changes by fault class (full list in `finshort_labelchanges.txt`):
+Re-measured with the finshort2 build (conditions 5 and 6). End second, true peaks, cones and hours identical to dev on all 420 (only labels change). Dev: 318 fault, 101 done, 1 capped. Now: 308 fault, 10 finished short, each at dev's trip zone, guard 4 and second. The first version relabelled 46.
 
-| class | dev faults | still faults | now finished short |
+| class | dev faults | still faults | now finished short (first version) |
 |---|---|---|---|
-| slide | 59 | 31 | 28 |
-| noisy stuck | 78 | 67 | 11 |
-| pulled thermocouple | 19 | 14 | 5 |
-| thermocouple detached | 42 | 40 | 2 |
-| welded relay | 36 | 36 | 0 |
-| frozen | 42 | 42 | 0 |
-| K4 open | 42 | 42 | 0 |
+| slide | 59 | 52 | 7 (28) |
+| noisy stuck | 78 | 78 | 0 (11) |
+| pulled thermocouple | 19 | 16 | 3 (5) |
+| thermocouple detached | 42 | 42 | 0 (2) |
+| welded relay | 36 | 36 | 0 (0) |
+| frozen | 42 | 42 | 0 (0) |
+| K4 open | 42 | 42 | 0 (0) |
+
+True peak and cone error of the 10 remaining rows (cone bot/mid/top, positive = over-fired; list in `finshort_labelchanges.txt`): 9 are under-fired in every zone (-0.5 to -9.0 cone; the pulled-thermocouple rows end near 900 to 1100 C bottom peak). One row is over-fired: z0 slide 0.3 C/min from 900 C, bottom true peak 1229 C, +1.47 cone on the bottom zone. So 1 of the 10 is over-fired and still carries the label; the notice text says so.
 
 No welded relay, K4 open or frozen row changes label. The set has no dead-element row (a dead element stays a guard 1 fault).
 
 Self-check pins: brtf6slow stays 10.043 h, cone -0.40 / -0.47 / -0.37. A fifth self-check row (brtf6slow, thermal mass x1.1) pins the new end: DONE, reason 4, 0 trips, relays off, second 34525.
+
+
+### Adversarial rows on the pinned row (brtf6slow, thermal mass x1.1, top zone trips at 34525 s)
+
+First version (reviewer): K4 open 60 s and 74 s before the trip finished short; 80 s before faulted; dead element 60 s before finished short, 120 s before faulted; welded relay on the tripping zone 500 s before finished short (a weld is invisible while the zone sits at its rail); welded relay 3000 s before finished normally with no trip.
+
+finshort2 build, same rows (`RX_FAULT_T`, scratch copy of the harness): K4 open 60, 74 and 80 s before: fault. Dead element 60 s and 120 s before: fault. Welded relay 500 s before: finished short. Welded relay 3000 s before: finished normally (35683 s), no trip. Base row: finished short at 34525 s. Thermocouple open for 1 s, 3 s (125 s before) and 1 s (400 s before) and 10 s (300 s before): finished short as the base row (a momentary drop changes nothing). The K4 and dead-element rows now fault because the reading does not climb 2 C in the period.
+
+### Re-measured tables (finshort2)
+
+(a) brtf6slow small changes: 11 dev faults, 11 still finished short. Lead back-off sweep (prototype build): 7 of 22, 7 finished short. C6IRED: 13 dev faults (11 guard 4, 2 guard 2), 11 finished short. None of the healthy rows the first version relabelled (11, 7, 11) went back to fault. Other rows identical. (b) 48-row matrix: identical to dev in every column. (c) as above. Data: `finshort_A_*_new.csv`, `finshort_B_new.csv`, `finshort_C_new.csv`.
