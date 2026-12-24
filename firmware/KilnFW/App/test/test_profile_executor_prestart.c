@@ -2563,10 +2563,14 @@ static void test_g4follow_try(void)
         TEST_CHECK(s_exec.zones[1].rt_active && s_exec.zones[1].rt_latched, "latched: 400 s of valid readings do not return the zone to its own reading");
     }
     /* rule E (coordinator ruling 2026-12-24): every condition of the weak-element evidence, each negated on its own */
+    g4follow_setup(&gs); g4f_win_reset(); g4f_fill(0, 14.0f, 120); g4f_fill(1, 9.0f, 120); g4f_fill(2, 14.0f, 120);
+    TEST_CHECK(g4follow_try(1, &gs) && s_exec.zones[1].rt_g4, "rule E: own 9.0 A against peers 14.0 A (0.643, just under the 0.65 fallback): hand-off");
+    g4follow_setup(&gs); g4f_win_reset(); g4f_fill(0, 14.0f, 120); g4f_fill(1, 9.2f, 120); g4f_fill(2, 14.0f, 120);
+    G4F_REFUSED("rule E: own 9.2 A against peers 14.0 A (0.657, just over the 0.65 fallback): the fault stays");
     g4follow_setup(&gs); g4f_win_reset(); g4f_fill(0, 14.0f, 120); g4f_fill(1, 11.8f, 120); g4f_fill(2, 14.0f, 120);
-    TEST_CHECK(g4follow_try(1, &gs) && s_exec.zones[1].rt_g4, "rule E: own 11.8 A against peers 14.0 A (0.843, just under 0.85): hand-off");
-    g4follow_setup(&gs); g4f_win_reset(); g4f_fill(0, 14.0f, 120); g4f_fill(1, 12.0f, 120); g4f_fill(2, 14.0f, 120);
-    G4F_REFUSED("rule E: own 12.0 A against peers 14.0 A (0.857, just over 0.85): the fault stays");
+    G4F_REFUSED("rule E: own 11.8 A against peers 14.0 A (0.843, the old 0.85 hand-off): the fault stays now");
+    g4follow_setup(&gs); g4f_win_reset(); g4f_fill(0, 14.0f, 120); g4f_fill(1, 9.8f, 120); g4f_fill(2, 14.0f, 120);
+    G4F_REFUSED("rule E: a correctly sized small element, 9.8 A against 14.0 A (0.70), no nameplates: the fault stays");
     g4follow_setup(&gs); g4f_win_reset(); g4f_fill(0, 14.0f, 120); g4f_fill(1, 14.0f, 120); g4f_fill(2, 14.0f, 120);
     G4F_REFUSED("rule E: the zone draws as much as its peers (a false reading): the fault stays");
     g4follow_setup(&gs); g4f_win_reset(); g4f_fill(0, 3.0f, 120); g4f_fill(1, 1.4f, 120); g4f_fill(2, 3.0f, 120);
@@ -2594,10 +2598,10 @@ static void test_g4follow_try(void)
     G4F_REFUSED("rule E: a healthy 30 percent smaller element (9.8 A of 14 A, nameplate 2800 W against 4000 W) is NOT weak: the plain comparison would pass it, the normalised one faults");
     g4follow_setup(&gs); g_stub_coil_power_w[0] = 4000.0f; g_stub_coil_power_w[1] = 2800.0f; g_stub_coil_power_w[2] = 4000.0f; g4f_win_reset(); g4f_fill(0, 14.0f, 120); g4f_fill(1, 5.88f, 120); g4f_fill(2, 14.0f, 120);
     TEST_CHECK(g4follow_try(1, &gs) && s_exec.zones[1].rt_g4, "rule E: the same small element at 0.6 of its own nameplate (5.9 A) is weak: hand-off");
-    g4follow_setup(&gs); g_stub_coil_power_w[0] = 4000.0f; g_stub_coil_power_w[1] = 4000.0f; g_stub_coil_power_w[2] = 2800.0f; g4f_win_reset(); g4f_fill(0, 14.0f, 120); g4f_fill(1, 11.2f, 120); g4f_fill(2, 9.8f, 120);
-    TEST_CHECK(g4follow_try(1, &gs) && s_exec.zones[1].rt_g4, "rule E: a full-size zone at 0.8 of its nameplate beside a healthy smaller peer is weak (normalised 0.80; the plain comparison, 11.2 against 11.9, would miss it)");
-    g4follow_setup(&gs); g_stub_coil_power_w[0] = 4000.0f; g_stub_coil_power_w[2] = 4000.0f; /* zone 1 has no nameplate */ g4f_win_reset(); g4f_fill(0, 14.0f, 120); g4f_fill(1, 11.0f, 120); g4f_fill(2, 14.0f, 120);
-    TEST_CHECK(g4follow_try(1, &gs) && s_exec.zones[1].rt_g4, "rule E: a zone without coil_power_w falls back to the plain comparison (11.0 against 14.0 = 0.79): hand-off");
+    g4follow_setup(&gs); g_stub_coil_power_w[0] = 4000.0f; g_stub_coil_power_w[1] = 4000.0f; g_stub_coil_power_w[2] = 2800.0f; g4f_win_reset(); g4f_fill(0, 14.0f, 120); g4f_fill(1, 9.8f, 120); g4f_fill(2, 9.8f, 120);
+    TEST_CHECK(g4follow_try(1, &gs) && s_exec.zones[1].rt_g4, "rule E: a full-size zone at 0.7 of its nameplate beside a healthy smaller peer is weak (normalised 0.70, under 0.75; the plain comparison, 9.8 against 11.9 = 0.82, would miss it)");
+    g4follow_setup(&gs); g_stub_coil_power_w[0] = 4000.0f; g_stub_coil_power_w[2] = 4000.0f; /* zone 1 has no nameplate */ g4f_win_reset(); g4f_fill(0, 14.0f, 120); g4f_fill(1, 8.8f, 120); g4f_fill(2, 14.0f, 120);
+    TEST_CHECK(g4follow_try(1, &gs) && s_exec.zones[1].rt_g4, "rule E: a zone without coil_power_w falls back to the plain comparison and its 0.65 (8.8 against 14.0 = 0.63): hand-off");
     g4follow_setup(&gs); g_stub_coil_power_w[1] = 4000.0f; g_stub_coil_power_w[2] = 4000.0f; /* peer 0 has no nameplate */ g4f_win_reset(); g4f_fill(0, 14.0f, 120); g4f_fill(1, 13.0f, 120); g4f_fill(2, 14.0f, 120);
     G4F_REFUSED("rule E: a peer without coil_power_w falls back to the plain comparison (13.0 against 14.0 = 0.93): the fault stays");
     /* never the stored normal current: a stored normal that would make the zone look weak or healthy changes nothing */
@@ -2718,12 +2722,18 @@ static void test_g4f_window_and_rule_e(void)
     /* the pure rule */
     const float p14[2] = {14.0f, 14.0f}, w0[2] = {0.0f, 0.0f}, w4k[2] = {4000.0f, 4000.0f};
     TEST_CHECK(g4follow_rule_e(8.4f, 0.0f, 2, p14, w0), "plain: 8.4 A against 14 A");
-    TEST_CHECK(g4follow_rule_e(11.8f, 0.0f, 2, p14, NULL), "plain with no nameplate array: 11.8 A against 14 A (0.843)");
-    TEST_CHECK(!g4follow_rule_e(12.0f, 0.0f, 2, p14, w0), "plain: 12.0 A against 14 A (0.857) is not weak");
+    TEST_CHECK(g4follow_rule_e(9.0f, 0.0f, 2, p14, NULL) && g4follow_rule_e(9.0f, 0.0f, 2, p14, w0), "plain: 9.0 A against 14 A (0.643, under the 0.65 fallback) is weak, with or without the nameplate array");
+    TEST_CHECK(!g4follow_rule_e(9.2f, 0.0f, 2, p14, w0) && !g4follow_rule_e(9.2f, 0.0f, 2, p14, NULL), "plain: 9.2 A against 14 A (0.657, over the 0.65 fallback) is not weak");
+    TEST_CHECK(!g4follow_rule_e(11.8f, 0.0f, 2, p14, w0) && !g4follow_rule_e(12.0f, 0.0f, 2, p14, w0), "plain: 11.8 A (0.843) and 12.0 A (0.857) are not weak (the old 0.85 would have passed 11.8)");
+    TEST_CHECK(g4follow_rule_e(7.25f, 2800.0f, 2, p14, w4k) && !g4follow_rule_e(7.45f, 2800.0f, 2, p14, w4k), "normalised: a 2800 W zone at 0.74 of the peers' per-watt current is weak, at 0.76 is not (0.75)");
+    {   /* a mixed nameplate set (one peer unknown) falls back to plain currents and uses 0.65: 0.70 is not weak there, but is weak (normalised 0.75) with every nameplate known */
+        const float wmix[2] = {4000.0f, 0.0f};
+        TEST_CHECK(!g4follow_rule_e(9.8f, 4000.0f, 2, p14, wmix) && g4follow_rule_e(9.8f, 4000.0f, 2, p14, w4k) && g4follow_rule_e(9.0f, 4000.0f, 2, p14, wmix) && !g4follow_rule_e(9.2f, 4000.0f, 2, p14, wmix), "mixed nameplate set: plain currents and the 0.65 fallback (9.8 A refused, 9.0 A weak, 9.2 A refused)");
+    }
     TEST_CHECK(!g4follow_rule_e(8.4f, 0.0f, 0, p14, w0) && !g4follow_rule_e(8.4f, 0.0f, 2, NULL, NULL), "no peers: not weak");
     TEST_CHECK(!g4follow_rule_e(NAN, 0.0f, 2, p14, w0) && !g4follow_rule_e(1.49f, 0.0f, 1, p14, w0), "NaN or under the 1.5 A floor: not weak");
     TEST_CHECK(g4follow_rule_e(2.0f, 4000.0f, 2, p14, w4k) && !g4follow_rule_e(2.0f, 4000.0f, 2, (const float[]){14.0f, 1.0f}, w4k), "a peer under the floor spoils the comparison");
-    TEST_CHECK(!g4follow_rule_e(9.8f, 2800.0f, 2, p14, w4k) && g4follow_rule_e(9.8f, 0.0f, 2, p14, w0), "nameplate known: 9.8 A on 2800 W against 14 A on 4000 W is healthy; unknown: it would pass");
+    TEST_CHECK(!g4follow_rule_e(8.8f, 2800.0f, 2, p14, w4k) && g4follow_rule_e(8.8f, 0.0f, 2, p14, w0), "nameplate known: 8.8 A on 2800 W against 14 A on 4000 W is healthy (0.90); unknown: it would pass (0.63)");
 
     /* the production feed: guard3_ct_apply (through guard3_fill_input, the call site) fills the window from the CT while the relay is on */
     ctn_setup(7.6f, 13.0f);

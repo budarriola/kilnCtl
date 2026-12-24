@@ -4076,7 +4076,7 @@ function rideThroughNoteHtml(z, runState) {
     var tail = follows
       ? (ended ? ' It followed ' + zoneName(z.rtf) + "'s power so the firing could finish." : ' It now follows ' + zoneName(z.rtf) + "'s power so the firing can finish.")
       : (ended ? ' No other zone could be followed, so its heat was off.' : ' No other zone can be followed, so its heat is off.');
-    return '<div class="row fault kc-live-value">' + who + (ended ? ' was heating weakly (its element drew less current than the others).' : ' is heating weakly (its element draws less current than the others).') + tail + ' Check the element.</div>';
+    return '<div class="row fault kc-live-value">' + who + (ended ? ' was heating weakly (its element drew less current than expected next to the other zones).' : ' is heating weakly (its element draws less current than expected next to the other zones).') + tail + ' Ware in ' + who + ' is probably under-fired. Check the element.</div>';
   }
   if (z.faulted) return ''; /* a faulted zone shows its fault text, not a ride-through note */
   var txt = z.rtj7

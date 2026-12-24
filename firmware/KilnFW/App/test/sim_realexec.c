@@ -469,6 +469,11 @@ static bool rx_fire(const rx_row_t *row, rx_fault_t fault, int fault_zone, float
     /* stuckhold robustness switches (default off): RX_NOISE_C=<p2p C> replaces the 0.3 C sensor noise; RX_SUPPLY_AMP=<f> [RX_SUPPLY_SEED=<n>] turns on the plant's mains random walk (std f after 1 h, clamped +-2f) */
     if (getenv("RX_NOISE_C")) s_pc.sensor_noise_c = (float)atof(getenv("RX_NOISE_C"));
     if (getenv("RX_SUPPLY_AMP")) { s_pc.supply_walk_amp = (float)atof(getenv("RX_SUPPLY_AMP")); if (getenv("RX_SUPPLY_SEED")) s_pc.supply_walk_seed = (uint32_t)strtoul(getenv("RX_SUPPLY_SEED"), NULL, 10); }
+    if (getenv("RX_WEAK_LOSS")) { /* g4follow rule E study, default off: RX_WEAK_LOSS=<f> [RX_WEAK_ZONE=<z>, default 2] scales that zone's heat loss by f, so with RX_WEAK_FRAC=f the zone is a correctly sized small element (balanced), not a weak one */
+        const int lz = getenv("RX_WEAK_ZONE") ? atoi(getenv("RX_WEAK_ZONE")) : 2;
+        const float lf = (float)atof(getenv("RX_WEAK_LOSS"));
+        if (lz >= 0 && lz < nz && lf > 0.0f) { s_pc.zone[lz].plant.loss_coeff_w_per_c *= lf; s_pc.zone[lz].plant.g_ea_w_per_c *= lf; s_pc.zone[lz].plant.g_la_w_per_c *= lf; printf("RX_WEAK_LOSS: zone %d heat loss x%.2f\n", lz, (double)lf); }
+    }
     if (getenv("RX_NOISE")) s_pc.sensor_noise_c = (float)atof(getenv("RX_NOISE")); /* RX_NOISE=<C> (backoff5 study): same switch as RX_NOISE_C, kept for its runners */
     sim_kiln_reset(&s_ps, &s_pc);
     if (getenv("RX_SEED")) s_ps.rng = (uint32_t)strtoul(getenv("RX_SEED"), NULL, 0); /* capg4 study (sim only): reading-noise seed, default 0x1234567 */
@@ -1049,7 +1054,7 @@ static bool rx_sc_load_rtmodel(void)
 typedef struct { const char *id; bool dead; float ramp_ceiling; double hours; double cone[3]; int guard; double trip_s; } rx_sc_row_t;
 static int rx_selfcheck(void)
 {
-    if (getenv("RX_NOCT") || getenv("RX_FAULT_T") || getenv("RX_NOPICO") || getenv("RX_NODRDY") || getenv("RX_MAX_RAMP") || getenv("RX_NORAMP") || getenv("RX_NOMODEL") || getenv("RX_NOLOSS") || getenv("RX_WEAK_FRAC") || getenv("RX_CT_NOISE_A") || getenv("RX_COIL_W") || getenv("RX_TRACE2") || getenv("RX_NOISE_C") || getenv("RX_SUPPLY_AMP") || getenv("RX_RT_AT") || getenv("RX_STEP_C") || getenv("RX_STEP_DUR") || getenv("RX_STEP_FALL_S") || getenv("RX_STEP_REC_S") || getenv("RX_TRACE") || getenv("RX_STRETCH_PCT") || getenv("C10W_BO") || getenv("C10W_CAP") || getenv("C10W_EBIAS") || getenv("C10W_TOPHOLD_MIN") || getenv("CAPG4_MODE") || getenv("RX_G4DBG") || getenv("RX_G4FOLLOW_OFF") || getenv("RX_STUBMODEL") || getenv("RX_RTMODEL") || getenv("RX_G4PEAK") || getenv("RX_CTOT_X") || getenv("RX_SEED") || getenv("RX_START_C") || getenv("RX_NOISE")) { printf("  FAIL the self-check needs the CT feed, the Pico, the DRDY provider and the default ramp gate\n"); return 1; }
+    if (getenv("RX_NOCT") || getenv("RX_FAULT_T") || getenv("RX_NOPICO") || getenv("RX_NODRDY") || getenv("RX_MAX_RAMP") || getenv("RX_NORAMP") || getenv("RX_NOMODEL") || getenv("RX_NOLOSS") || getenv("RX_WEAK_FRAC") || getenv("RX_WEAK_LOSS") || getenv("RX_CT_NOISE_A") || getenv("RX_COIL_W") || getenv("RX_TRACE2") || getenv("RX_NOISE_C") || getenv("RX_SUPPLY_AMP") || getenv("RX_RT_AT") || getenv("RX_STEP_C") || getenv("RX_STEP_DUR") || getenv("RX_STEP_FALL_S") || getenv("RX_STEP_REC_S") || getenv("RX_TRACE") || getenv("RX_STRETCH_PCT") || getenv("C10W_BO") || getenv("C10W_CAP") || getenv("C10W_EBIAS") || getenv("C10W_TOPHOLD_MIN") || getenv("CAPG4_MODE") || getenv("RX_G4DBG") || getenv("RX_G4FOLLOW_OFF") || getenv("RX_STUBMODEL") || getenv("RX_RTMODEL") || getenv("RX_G4PEAK") || getenv("RX_CTOT_X") || getenv("RX_SEED") || getenv("RX_START_C") || getenv("RX_NOISE")) { printf("  FAIL the self-check needs the CT feed, the Pico, the DRDY provider and the default ramp gate\n"); return 1; }
     _putenv("RX_QUIET=1");
     /* ramp_ceiling: the zone max ramp for the row (the BRTF6 plans carry 316 C/h, over the owner kiln's 300) */
     static const rx_sc_row_t rows[] = {
@@ -1147,6 +1152,33 @@ static int rx_selfcheck(void)
         rx_sc_true("g4follow veto: the drift trip reaches g4follow_try and rule E refuses (same current as the peers)", started && g4follow_calls >= 1 && g4follow_hits == 0);
         rx_sc_true("g4follow veto: the run ends in the guard 4 fault dev gives", started && o.faulted && !o.finished && t4 > 0.0);
         rx_sc_check("g4follow veto: fault second (dev's, section 9 A1 row)", t4, 26021.0, 20.0);
+    }
+    /* g4follow rule E, the second veto (coordinator ruling H1, 2026-12-24): a CORRECTLY SIZED small element (zone 2 element at 0.7 of the others' power AND its heat loss at 0.7, so it is healthy and balanced) with a
+     * false-low reading (slide 0.3 C/min from 900 C), no nameplates (the wizard-only fallback): its current is 0.7 of its peers', above the 0.65 fallback threshold, so rule E refuses and the run ends in the
+     * guard 4 fault dev gives (g4f3b_correct_A1.csv: fault at 42832 s). The old 0.85 would have handed this zone off. */
+    {
+        rx_row_t row;
+        rx_out_t o;
+        s_ntrip = 0, s_refused = false, s_maxramp = 400.0f;
+        s_variant = (sim_owner_real_t)0;
+        g4follow_hits = 0, g4follow_zone = -1, g4follow_calls = 0;
+        const bool loaded = rx_sc_load_rtmodel();
+        _putenv("RX_SLIDE_CPM=0.3");
+        _putenv("RX_WEAK_FRAC=0.7");
+        _putenv("RX_WEAK_LOSS=0.7");
+        _putenv("RX_WEAK_ZONE=2");
+        const bool started = loaded && rx_make_phase1("brtf6slow", &row) && rx_fire(&row, RXF_SLIDE, 2, 900.0f, &o);
+        _putenv("RX_SLIDE_CPM=");
+        _putenv("RX_WEAK_FRAC=");
+        _putenv("RX_WEAK_LOSS=");
+        _putenv("RX_WEAK_ZONE=");
+        g4opt_rt_hook = NULL;
+        const double t4 = rx_sc_first_trip_s(true, 4);
+        printf("selfcheck g4follow small element veto: end %.0f s finished %d faulted %d calls %d hand-offs %d\n", o.t_end_s, (int)o.finished, (int)o.faulted, g4follow_calls, g4follow_hits);
+        rx_sc_true("g4follow small element veto: the row started", started);
+        rx_sc_true("g4follow small element veto: the drift trip reaches g4follow_try and rule E refuses (0.7 of the peers' current, no nameplates, over 0.65)", started && g4follow_calls >= 1 && g4follow_hits == 0);
+        rx_sc_true("g4follow small element veto: the run ends in the guard 4 fault dev gives", started && o.faulted && !o.finished && t4 > 0.0);
+        rx_sc_check("g4follow small element veto: fault second (dev's, g4f3b_correct_A1.csv)", t4, 42832.0, 20.0);
     }
     /* the start gate: BRTF6 plans a 316 C/h ramp; a kiln whose wizard max ramp is 300 refuses it, with this text */
     {

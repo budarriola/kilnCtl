@@ -858,7 +858,13 @@ typedef struct {
 #define G4E_SAMPLE_MIN_A 0.5f       /* a relay-on tick counts as an on-current sample from this current (the sim study's value) */
 #define G4E_MIN_ON_S 20.0f          /* fewer relay-on seconds than this in the window: not enough samples, the zone is not compared */
 #define G4E_CUR_FLOOR_A 1.5f        /* own and every compared peer's window mean must reach this (the existing absolute present-current floor) */
-#define G4E_WEAK_RATIO 0.85f        /* own (normalised) current at most this fraction of the peers' mean */
+/* Coordinator ruling H1 2026-12-24: the old 0.85 sat inside normal spread (elements after a partial replacement differ 10 to 20 %, the current sensor gain is not corrected per channel,
+ * supply legs differ by a few percent), so a healthy zone with a false-low thermocouple could be handed off and over-fired (section 10: up to +6.26 cone). Anything between the old and new
+ * thresholds faults as on dev. NORM: every zone involved has a coil_power_w, current / nameplate is compared; anchors: the weak small-element rows (0.6 and 0.4 of nameplate). */
+#define G4E_WEAK_RATIO_NORM 0.75f   /* own current / nameplate at most this fraction of the peers' mean current / nameplate */
+/* FALLBACK: some zone has no coil_power_w (the wizard never sets it; 0 means equal share), plain currents are compared, and zones may have different element wattages, so the margin is wider.
+ * Anchor: the weak-element row measured 8.4 / 14.0 A = 0.60 (and the small-element rows 0.6 / 0.4 of nameplate). A correctly sized element 0.7 of the others is NOT handed off in fallback mode. */
+#define G4E_WEAK_RATIO_FALLBACK 0.65f /* own plain current at most this fraction of the peers' mean current */
 typedef struct {
     float as[G4F_WIN_BUCKETS];      /* amp-seconds of the relay-on samples in each bucket */
     float on_s[G4F_WIN_BUCKETS];    /* relay-on seconds of the samples in each bucket */

@@ -552,6 +552,8 @@ void g4f_win_reset(void)
     memset(s_exec.g4f_win, 0, sizeof(s_exec.g4f_win));
 }
 
+/* Samples at a relay edge are not settled (unlike ctn_drift_tick with CTN_SETTLE_S): a partial sample lowers a pulsing zone's mean. The caller keys on the heater decision, not relay_cmd.
+ * Effect on rule E: the own zone is at full power (continuously on, no edges) so its mean is not lowered; pulsing peers have their means lowered, which makes a hand-off LESS likely. Safe direction. */
 RT_NOINLINE void g4f_win_tick(uint8_t zi, bool on_sample, float cur_a, float dt_s)
 {
     if (zi >= MAX31856_CHANNEL_COUNT || !isfinite(dt_s) || dt_s <= 0.0f) return;
@@ -585,8 +587,8 @@ bool g4f_win_mean(uint8_t zi, float *mean_a)
 
 /* Rule E (coordinator ruling 2026-12-24, docs/sim/G4FOLLOW_STUDY.md section 11): the zone's element is weak when its own window mean current reaches the floor, every peer that has
  * enough samples also reaches it (a peer with samples but a mean under the floor makes the comparison untrustworthy: not eligible), at least one peer has samples, and own / own nameplate
- * is at most G4E_WEAK_RATIO times the mean of peer / peer nameplate. The mains voltage cancels in that ratio, so only coil_power_w is used. If the nameplate of any zone involved is unknown,
- * the plain currents are compared (own at most G4E_WEAK_RATIO times the peers' mean). Never uses the stored normal current. peer_a[i] <= 0 (no samples) is skipped by the caller. */
+ * is at most G4E_WEAK_RATIO_NORM times the mean of peer / peer nameplate. The mains voltage cancels in that ratio, so only coil_power_w is used. If the nameplate of any zone involved is unknown,
+ * the plain currents are compared (own at most G4E_WEAK_RATIO_FALLBACK times the peers' mean). Never uses the stored normal current. peer_a[i] <= 0 (no samples) is skipped by the caller. */
 bool g4follow_rule_e(float own_a, float own_w, uint8_t n_peers, const float *peer_a, const float *peer_w)
 {
     if (!(isfinite(own_a) && own_a >= G4E_CUR_FLOOR_A) || n_peers == 0u || peer_a == NULL) return false;
@@ -597,8 +599,8 @@ bool g4follow_rule_e(float own_a, float own_w, uint8_t n_peers, const float *pee
         sum_a += peer_a[i];
         if (peer_w != NULL && isfinite(peer_w[i]) && peer_w[i] > 0.0f) sum_n += peer_a[i] / peer_w[i]; else norm = false;
     }
-    if (norm) return (own_a / own_w) <= G4E_WEAK_RATIO * (sum_n / (float)n_peers);
-    return own_a <= G4E_WEAK_RATIO * (sum_a / (float)n_peers);
+    if (norm) return (own_a / own_w) <= G4E_WEAK_RATIO_NORM * (sum_n / (float)n_peers);
+    return own_a <= G4E_WEAK_RATIO_FALLBACK * (sum_a / (float)n_peers);
 }
 
 /* Gathers the window means of zone zi and of its working peers and applies rule E. Small frame (executor stack has no headroom): fixed arrays of MAX31856_CHANNEL_COUNT floats. */
