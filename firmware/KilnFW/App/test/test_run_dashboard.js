@@ -86,6 +86,12 @@ const J = JSON.stringify;
     assert(!/predicted not to finish/.test(m.text), 'atplan: no sentence when the levels agree');
     m = run('rcModel(' + pl({ az_flag_names: ['dwell_done', 't_test_planned', 'hr_fired'] }) + ',null,false,false)');
     assert(!/predicted not to finish/.test(m.text), 'atplan: the climb detector wins over planned');
+    m = run('rcModel(' + pl({ az_flag_names: ['dwell_done', 't_test_planned', 't_test_budget'] }) + ',null,false,false)');
+    assert(!/predicted not to finish/.test(m.text), 'atplan: the budget hold wins over planned');
+    m = run('rcModel(' + pl({ az_flag_names: ['dwell_done', 't_test_planned', 'reach_stop'] }) + ',null,false,false)');
+    assert(!/predicted not to finish/.test(m.text), 'atplan: a reach stop wins over planned');
+    m = run('rcModel(' + pl({ az_flag_names: ['t_test_planned'] }) + ',null,false,false)');
+    assert(!/predicted not to finish/.test(m.text), 'atplan: no sentence without a dwell (no test was taken)');
     wdw.kcUnit = undefined;
   }
   { // atrelay: saveable on request: the note, Accept offered; accepted: no note; blocked: no Accept, no note
