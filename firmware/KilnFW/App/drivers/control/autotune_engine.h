@@ -794,6 +794,16 @@ az_accept_status_t autotune_az_accept_commit(const az_accept_plan_t *p, uint8_t 
 #define AUTOTUNE_AZ_ACCEPT_BLOCK_FLAGS (AUTOTUNE_AZ_FLAG_REACH_STOP | AUTOTUNE_AZ_FLAG_TEST_STOP | AUTOTUNE_AZ_FLAG_DWELL_NONE | AUTOTUNE_AZ_FLAG_CP_STOP | \
     AUTOTUNE_AZ_FLAG_HOLD_REFUSED | AUTOTUNE_AZ_FLAG_RELAY_SKIPPED | AUTOTUNE_AZ_FLAG_RELAY_BLOCKED | AUTOTUNE_AZ_FLAG_RELAY_SHORT | AUTOTUNE_AZ_FLAG_RELAY_LIMIT | \
     AUTOTUNE_AZ_FLAG_RELAY_WINDOW | AUTOTUNE_AZ_FLAG_RELAY_TIME | AUTOTUNE_AZ_FLAG_T_TEST_BUDGET | AUTOTUNE_AZ_FLAG_PINNED_LOW)
+/* atrelay (owner 2026-12-23): a run whose ONLY blocking flags are these (the relay step was skipped, or skipped for lack of time) with the dwell measured and soaked is
+ * SAVEABLE ON REQUEST: never applied automatically, the owner chooses to save it (the same Accept) or discard it. Any other blocking flag keeps it blocked. */
+#define AUTOTUNE_AZ_ACCEPT_REQUEST_FLAGS (AUTOTUNE_AZ_FLAG_RELAY_SKIPPED | AUTOTUNE_AZ_FLAG_RELAY_TIME)
+static inline bool autotune_az_flags_save_on_request(uint32_t f)
+{
+    return (f & AUTOTUNE_AZ_ACCEPT_BLOCK_FLAGS) != 0u && (f & AUTOTUNE_AZ_ACCEPT_BLOCK_FLAGS & ~AUTOTUNE_AZ_ACCEPT_REQUEST_FLAGS) == 0u &&
+           (f & AUTOTUNE_AZ_FLAG_DWELL_DONE) != 0u && (f & AUTOTUNE_AZ_FLAG_NOT_SOAKED) == 0u;
+}
+/* The one server-side rule (Accept, the persisted copy, the status field): no blocking flag, or saveable on request. */
+static inline bool autotune_az_flags_accept_ok(uint32_t f) { return (f & AUTOTUNE_AZ_ACCEPT_BLOCK_FLAGS) == 0u || autotune_az_flags_save_on_request(f); }
 typedef struct {
     az_accept_status_t status;
     uint8_t zones_written;

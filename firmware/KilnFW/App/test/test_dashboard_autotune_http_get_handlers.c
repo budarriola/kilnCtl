@@ -364,6 +364,24 @@ static void test_az_status(void)
         f_status.az_flags = save_flags;
         f_az_res[0].flags = AUTOTUNE_AZ_RF_SECANT_K;
     }
+    {   /* atrelay: az_save_on_request is the engine's own rule: relay-skipped / relay-time alone with a soaked dwell is true; any other blocker, no dwell, or not soaked is false */
+        const uint32_t save_flags = f_status.az_flags;
+        const uint32_t cases[6] = {AUTOTUNE_AZ_FLAG_DWELL_DONE | AUTOTUNE_AZ_FLAG_RELAY_SKIPPED,
+                                   AUTOTUNE_AZ_FLAG_DWELL_DONE | AUTOTUNE_AZ_FLAG_RELAY_SKIPPED | AUTOTUNE_AZ_FLAG_RELAY_TIME,
+                                   AUTOTUNE_AZ_FLAG_DWELL_DONE | AUTOTUNE_AZ_FLAG_RELAY_SKIPPED | AUTOTUNE_AZ_FLAG_RELAY_LIMIT,
+                                   AUTOTUNE_AZ_FLAG_RELAY_SKIPPED,
+                                   AUTOTUNE_AZ_FLAG_DWELL_DONE | AUTOTUNE_AZ_FLAG_RELAY_SKIPPED | AUTOTUNE_AZ_FLAG_NOT_SOAKED,
+                                   AUTOTUNE_AZ_FLAG_DWELL_DONE};
+        const bool want[6] = {true, true, false, false, false, false};
+        for (int i = 0; i < 6; i++) {
+            char m[96];
+            f_status.az_flags = cases[i];
+            get(autotune_status_get_handler);
+            snprintf(m, sizeof(m), "atrelay: az_save_on_request case %d is %s", i, want[i] ? "true" : "false");
+            TEST_CHECK(strstr(s_reply, want[i] ? "\"az_save_on_request\":true,\"az_flag_names\"" : "\"az_save_on_request\":false,\"az_flag_names\"") != NULL, m);
+        }
+        f_status.az_flags = save_flags;
+    }
     unit_pref_fake_set(UNIT_PREF_FAHRENHEIT);
     get(autotune_status_get_handler);
     TEST_CHECK(strstr(s_reply, "\"t_test_c\":1000.0") != NULL && strstr(s_reply, "\"temp_unit\":\"F\"") != NULL, "unit F selected: JSON stays Celsius, temp_unit says F");

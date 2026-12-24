@@ -13858,7 +13858,7 @@ static void test_e5_accept_wrapper(void)
             char m[120];
             all |= blk[i].f;
             e5_make_done();
-            s_at.az_flags = blk[i].f | AUTOTUNE_AZ_FLAG_DWELL_DONE;
+            s_at.az_flags = blk[i].f | ((blk[i].f & AUTOTUNE_AZ_ACCEPT_REQUEST_FLAGS) != 0u ? 0u : AUTOTUNE_AZ_FLAG_DWELL_DONE); /* atrelay: the two request flags alone block without a dwell */
             snprintf(m, sizeof(m), "E3v: run flag %s refuses the Accept (NOT_ACCEPTABLE, named, nothing committed, result kept)", blk[i].n);
             TEST_CHECK(!autotune_engine_accept_allzones(&r) && r.status == AZ_ACC_NOT_ACCEPTABLE && r.info.zone == 0xFFu && r.blocked_flags == blk[i].f && s_e5_commit_calls == 0 &&
                            s_at.state == AUTOTUNE_ENGINE_DONE && !r.refused_by_mode_gate, m);
@@ -13867,6 +13867,63 @@ static void test_e5_accept_wrapper(void)
         e5_make_done();
         s_at.az_flags = AUTOTUNE_AZ_FLAG_DWELL_DONE | AUTOTUNE_AZ_FLAG_CLIMB_DONE | AUTOTUNE_AZ_FLAG_HR_FIRED | AUTOTUNE_AZ_FLAG_NOT_SOAKED | AUTOTUNE_AZ_FLAG_RELAY_DONE;
         TEST_CHECK(autotune_engine_accept_allzones(&r) && r.status == AZ_ACC_OK && s_e5_commit_calls == 1, "E3v: the neutral note flags do not block the Accept");
+    }
+    { /* atrelay (owner 2026-12-23): relay-skipped / relay-time alone, dwell done and soaked: saveable on request (Accept writes it); anything else with them stays blocked */
+        const uint32_t base = AUTOTUNE_AZ_FLAG_DWELL_DONE | AUTOTUNE_AZ_FLAG_CLIMB_DONE;
+        const uint32_t req[3] = {AUTOTUNE_AZ_FLAG_RELAY_SKIPPED, AUTOTUNE_AZ_FLAG_RELAY_TIME, AUTOTUNE_AZ_FLAG_RELAY_SKIPPED | AUTOTUNE_AZ_FLAG_RELAY_TIME};
+        for (int k = 0; k < 3; k++) {
+            e5_make_done();
+            s_at.az_flags = base | req[k];
+            TEST_CHECK(autotune_az_flags_save_on_request(s_at.az_flags) && autotune_az_flags_accept_ok(s_at.az_flags), "atrelay: the request flags with a soaked dwell are saveable on request");
+            TEST_CHECK(autotune_engine_accept_allzones(&r) && r.status == AZ_ACC_OK && r.zones_written == 2 && s_e5_commit_calls == 1 && s_e5_plan.res[0].kp == 0.02f && s_e5_plan.res[2].kp == 0.03f &&
+                           s_e5_plan.tuned_mask == 0x05u && s_at.state == AUTOTUNE_ENGINE_IDLE,
+                       "atrelay: Accept of a saveable-on-request result commits exactly the tuned zones' result");
+        }
+        e5_make_done(); /* not applied automatically: the engine leaves it DONE until the owner asks, and nothing is committed by finishing */
+        s_at.az_flags = base | AUTOTUNE_AZ_FLAG_RELAY_SKIPPED;
+        TEST_CHECK(s_e5_commit_calls == 0 && s_at.state == AUTOTUNE_ENGINE_DONE, "atrelay: a saveable-on-request result is not applied until Accept");
+        e5_make_done();
+        s_at.az_flags = AUTOTUNE_AZ_FLAG_RELAY_SKIPPED; /* no dwell */
+        TEST_CHECK(!autotune_az_flags_save_on_request(s_at.az_flags) && !autotune_engine_accept_allzones(&r) && r.status == AZ_ACC_NOT_ACCEPTABLE && s_e5_commit_calls == 0 && s_at.state == AUTOTUNE_ENGINE_DONE,
+                   "atrelay: relay-skipped without a dwell is blocked");
+        e5_make_done();
+        s_at.az_flags = base | AUTOTUNE_AZ_FLAG_RELAY_SKIPPED | AUTOTUNE_AZ_FLAG_NOT_SOAKED;
+        TEST_CHECK(!autotune_engine_accept_allzones(&r) && r.status == AZ_ACC_NOT_ACCEPTABLE && r.blocked_flags == AUTOTUNE_AZ_FLAG_RELAY_SKIPPED && s_e5_commit_calls == 0, "atrelay: relay-skipped with a not-soaked dwell is blocked");
+        for (size_t i = 0; i < 13u; i++) { /* every other blocker, with relay-skipped (and with relay-time): blocked, nothing committed, named */
+            static const uint32_t other[13] = {AUTOTUNE_AZ_FLAG_REACH_STOP, AUTOTUNE_AZ_FLAG_TEST_STOP, AUTOTUNE_AZ_FLAG_DWELL_NONE, AUTOTUNE_AZ_FLAG_CP_STOP, AUTOTUNE_AZ_FLAG_HOLD_REFUSED,
+                                               AUTOTUNE_AZ_FLAG_RELAY_BLOCKED, AUTOTUNE_AZ_FLAG_RELAY_SHORT, AUTOTUNE_AZ_FLAG_RELAY_LIMIT, AUTOTUNE_AZ_FLAG_RELAY_WINDOW,
+                                               AUTOTUNE_AZ_FLAG_T_TEST_BUDGET, AUTOTUNE_AZ_FLAG_PINNED_LOW, AUTOTUNE_AZ_FLAG_REACH_STOP | AUTOTUNE_AZ_FLAG_CP_STOP, AUTOTUNE_AZ_FLAG_RELAY_WINDOW | AUTOTUNE_AZ_FLAG_RELAY_TIME};
+            char m[120];
+            e5_make_done();
+            s_at.az_flags = base | AUTOTUNE_AZ_FLAG_RELAY_SKIPPED | AUTOTUNE_AZ_FLAG_RELAY_TIME | other[i];
+            snprintf(m, sizeof(m), "atrelay: relay-skipped plus other blocker #%u stays blocked (refused, nothing written)", (unsigned)i);
+            TEST_CHECK(!autotune_az_flags_save_on_request(s_at.az_flags) && !autotune_engine_accept_allzones(&r) && r.status == AZ_ACC_NOT_ACCEPTABLE && r.info.zone == 0xFFu &&
+                           (r.blocked_flags & other[i]) == other[i] && s_e5_commit_calls == 0 && s_at.state == AUTOTUNE_ENGINE_DONE, m);
+        }
+        TEST_CHECK(AUTOTUNE_AZ_ACCEPT_REQUEST_FLAGS == (AUTOTUNE_AZ_FLAG_RELAY_SKIPPED | AUTOTUNE_AZ_FLAG_RELAY_TIME) && (AUTOTUNE_AZ_ACCEPT_REQUEST_FLAGS & ~AUTOTUNE_AZ_ACCEPT_BLOCK_FLAGS) == 0u,
+                   "atrelay: the request class is exactly relay-skipped and relay-time, both inside the block list");
+        { /* persisted: a saveable-on-request result is stored (and survives a restart); a blocked one is not */
+            s_stub_thermo_count = 3;
+            e5_make_done();
+            s_at.az_flags = base | AUTOTUNE_AZ_FLAG_RELAY_SKIPPED;
+            s_azp_have = false; s_azp_writes = s_azp_erases = 0; s_azp_fail_write = false; s_azp_bad_size = false;
+            az_persist_save_done();
+            TEST_CHECK(s_azp_have, "atrelay: a saveable-on-request result is persisted");
+            azp_reboot();
+            azp_restore();
+            s_e5_commit_calls = 0;
+            TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_DONE && (s_at.az_flags & AUTOTUNE_AZ_FLAG_RELAY_SKIPPED) && autotune_engine_accept_allzones(&r) && r.status == AZ_ACC_OK && s_e5_commit_calls == 1,
+                       "atrelay: the restored saveable-on-request result is saved on request");
+            e5_make_done();
+            s_at.az_flags = base | AUTOTUNE_AZ_FLAG_RELAY_SKIPPED | AUTOTUNE_AZ_FLAG_RELAY_LIMIT;
+            s_azp_writes = 0;
+            az_persist_save_done();
+            TEST_CHECK(s_azp_writes == 0 && !s_azp_have, "atrelay: relay-skipped plus another blocker is not persisted");
+        }
+        e5_make_done(); /* leave the scenario as the next check expects it: one commit made, engine IDLE */
+        s_at.az_flags = 0u;
+        s_e5_commit_calls = 0;
+        (void)autotune_engine_accept_allzones(&r);
     }
     TEST_CHECK(!autotune_engine_accept_allzones(&r) && r.status == AZ_ACC_NOT_READY && s_e5_commit_calls == 1, "a second Accept finds nothing and writes nothing");
     e5_make_done();

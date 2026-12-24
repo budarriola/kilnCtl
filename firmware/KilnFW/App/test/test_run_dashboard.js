@@ -74,6 +74,22 @@ const J = JSON.stringify;
   assert(!m.accept && m.discard && m.link && /Accept is unavailable: the result is flagged/.test(m.text), 'flagged all-zones result: no Accept, reason and Zones link shown');
   m = run('rcModel(' + J(Object.assign({}, AZ_OK, { az_result: [{ zone: 0, kind: 'refused', kp: 0, ti_s: 0 }] })) + ',null,false,false)');
   assert(!m.accept && /no refused result/.test(m.text), 'a refused zone result blocks Accept');
+  { // atrelay: saveable on request: the note, Accept offered; accepted: no note; blocked: no Accept, no note
+    const NOTE = 'The run ran out of time before the relay step, so these values come from the hold at the test temperature alone. They are usually close, but they were not cross-checked. You can save them, or discard them and run again at a lower test temperature.';
+    const mkr = (names, extra) => Object.assign({}, AZ_OK, { az_save_on_request: true, az_flag_names: names, az_result: [{ zone: 0, kind: 'skipped', kp: 5, ti_s: 100 }] }, extra || {});
+    m = run('rcModel(' + J(mkr(['dwell_done', 'relay_skipped'])) + ',null,false,false)');
+    assert(m.accept && m.discard && m.text.indexOf(NOTE) >= 0 && !/Accept is unavailable/.test(m.text) && /not saved/.test(m.text), 'atrelay: saveable on request: note shown, Accept offered');
+    m = run('rcModel(' + J(mkr(['dwell_done', 'relay_skipped', 'relay_time'])) + ',null,false,false)');
+    assert(m.accept && m.text.indexOf(NOTE) >= 0, 'atrelay: relay_time also');
+    m = run('rcModel(' + J(AZ_OK) + ',null,false,false)');
+    assert(m.accept && m.text.indexOf('run ran out of time') < 0, 'atrelay: an accepted result shows no note');
+    m = run('rcModel(' + J(mkr(['dwell_done', 'relay_skipped', 'relay_limit'])) + ',null,false,false)');
+    assert(!m.accept && m.text.indexOf('run ran out of time') < 0 && /Accept is unavailable/.test(m.text), 'atrelay: relay_skipped plus another blocker: blocked, no note');
+    m = run('rcModel(' + J(mkr(['dwell_done', 'relay_skipped'], { az_save_on_request: false })) + ',null,false,false)');
+    assert(!m.accept && m.text.indexOf('run ran out of time') < 0, 'atrelay: without the server field no save is offered');
+    m = run('rcModel(' + J(mkr(['relay_skipped'])) + ',null,false,false)');
+    assert(!m.accept, 'atrelay: no dwell: blocked');
+  }
   // single-zone result (H2): no Discard/Accept, link, only after this page saw the run
   const SZ = { state: 'done', method: 'step', zone: 0 };
   m = run('rcModel(' + J(SZ) + ',null,true,false)');

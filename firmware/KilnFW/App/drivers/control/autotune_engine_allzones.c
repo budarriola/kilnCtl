@@ -792,7 +792,7 @@ AZ_NOINLINE void az_persist_save_done(void)
         for (uint8_t z = 0; z < 3u; z++) {
             if ((s_at.az_tuned_mask & (1u << z)) && (s_at.az_res[z].kind == AUTOTUNE_AZ_RES_FULL || s_at.az_res[z].kind == AUTOTUNE_AZ_RES_QUICK)) any = true;
         }
-        if ((s_at.az_flags & AUTOTUNE_AZ_ACCEPT_BLOCK_FLAGS) != 0u || !any) {
+        if (!autotune_az_flags_accept_ok(s_at.az_flags) || !any) {
             refused = true;
         } else {
             ok = true;

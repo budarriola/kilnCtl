@@ -9,8 +9,7 @@ let failed = 0;
 function assert(c, l) { if (c) console.log('PASS: ' + l); else { failed++; console.log('FAIL: ' + l); } }
 const m = Z.match(/\/\/ AZ_PURE_BEGIN\r?\n([\s\S]*?)\/\/ AZ_PURE_END/);
 assert(!!m, 'found AZ_PURE block');
-const az = new Function(m[1] + '; return {parse:azParseStatus,text:azTempText,flagLine:azFlagLine,note:azNoteLine,isFlagged:azIsFlagged,accEn:azAcceptEnabled,FLAGGED:AZ_FLAGGED,FLAGTEXT:AZ_FLAG_TEXT,NOTE:AZ_NOTE_TEXT,flagged:azFlaggedNames,body:azStartBody,err:azErrorText,html:azResultsHtml,line:azStatusLine,acc:azAcceptedText,nextMsg:azNextAcceptedMsg,shown:azShownStatus,relayWarn:azRelayStopWarn,startWarn:azStartWarning,nar:azNotAcceptableReason,stated:azStatedLine,setWarn:function (v) { azStartWarn = v; },endReason:azEndReason,hint:azDefaultHint,limit:azLimitShown};')();
-const esc = function (s) { return s; };
+const az = new Function(m[1] + '; return {sor:azSaveOnRequest,SORNOTE:AZ_SAVE_ON_REQUEST_NOTE,parse:azParseStatus,text:azTempText,flagLine:azFlagLine,note:azNoteLine,isFlagged:azIsFlagged,accEn:azAcceptEnabled,FLAGGED:AZ_FLAGGED,FLAGTEXT:AZ_FLAG_TEXT,NOTE:AZ_NOTE_TEXT,flagged:azFlaggedNames,body:azStartBody,err:azErrorText,html:azResultsHtml,line:azStatusLine,acc:azAcceptedText,nextMsg:azNextAcceptedMsg,shown:azShownStatus,relayWarn:azRelayStopWarn,startWarn:azStartWarning,nar:azNotAcceptableReason,stated:azStatedLine,setWarn:function (v) { azStartWarn = v; },endReason:azEndReason,hint:azDefaultHint,limit:azLimitShown};')();
 const st = { state: 'done', method: 'allzones', az_phase: 7, az_phase_name: 'DWELL', az_flags: 0, az_flag_names: [], est_remaining_s: 600,
   trace_period_s: 40, az_dwell_s: 900, temp_unit: 'F', t_test_c: 100, az_tuned_zones: [0, 2], az_k_i: [1.5, null], az_w_i: [0.5, 0.25], az_kprime_dwell: [null, 2] };
 const p = az.parse(st);
@@ -269,5 +268,27 @@ assert(/azStartWarn = azStartWarning\(t\); window\.kcRunStarted\(azStartWarn/.te
   assert(/then\(function \(s\) \{\s*azHintS = s; azHintRender\(\);/.test(Z), 'atpage: every status poll refreshes the hint');
   assert(/azFlagLine\(p\) \|\| azEndReason\(p\)/.test(Z), 'atpage: the render shows the end reason when no flag line exists');
   assert(az.FLAGGED.every(function (n) { return typeof az.FLAGTEXT[n] === 'string' && az.FLAGTEXT[n].length > 10; }), 'atpage: every blocking flag has its own sentence');
+}
+{ // atrelay (owner 2026-12-23): a result whose only blocking flags are relay_skipped / relay_time (dwell done, soaked, server says az_save_on_request) is saveable on request
+  const NOTE = 'The run ran out of time before the relay step, so these values come from the hold at the test temperature alone. They are usually close, but they were not cross-checked. You can save them, or discard them and run again at a lower test temperature.';
+  const res = [{ zone: 0, kind: 'skipped', kp: 5, ti_s: 100, flag_names: [] }, { zone: 2, kind: 'quick', kp: 4, ti_s: 90, flag_names: [] }];
+  const mk = function (names, over) { return az.parse(Object.assign({}, st, { az_flags: 1, az_save_on_request: true, az_flag_names: names, az_result: res }, over || {})); };
+  const ok1 = mk(['dwell_done', 'relay_skipped']), ok2 = mk(['dwell_done', 'relay_skipped', 'relay_time']);
+  assert(az.SORNOTE === NOTE, 'atrelay: the note is the owner wording');
+  assert(az.sor(ok1) && az.sor(ok2) && az.flagLine(ok1) === NOTE && az.flagLine(ok2) === NOTE, 'atrelay: the note shows for a saveable-on-request result');
+  assert(az.accEn(ok1, false, false) === true && az.accEn(ok2, false, false) === true && az.isFlagged(ok1) === false, 'atrelay: the save control is offered');
+  assert(az.nar(ok1, { kind: 'skipped', flagNames: [] }) === '', 'atrelay: no "cannot be accepted" reason beside the gains');
+  assert(!/relay_skipped|relay_time|skipped|flag/i.test(NOTE), 'atrelay: no flag names in the note');
+  const norm = az.parse(Object.assign({}, st, { az_flags: 0, az_save_on_request: false, az_flag_names: ['dwell_done', 'relay_done'], az_result: res }));
+  assert(!az.sor(norm) && az.flagLine(norm).indexOf('run ran out of time') < 0 && az.accEn(norm, false, false) === true, 'atrelay: an accepted result shows no note and still saves');
+  const blk = [['dwell_done', 'relay_skipped', 'relay_limit'], ['dwell_done', 'relay_skipped', 'relay_window'], ['dwell_done', 'relay_skipped', 't_test_budget'], ['dwell_done', 'relay_skipped', 'reach_stop'], ['relay_skipped'], ['dwell_done', 'relay_skipped', 'not_soaked'], ['dwell_done', 'relay_skipped', 'pinned_low']];
+  blk.forEach(function (n) {
+    const q = mk(n);
+    assert(!az.sor(q) && az.flagLine(q).indexOf('run ran out of time') < 0 && az.accEn(q, false, false) === false, 'atrelay: ' + n.join('+') + ' stays blocked, no note, no save control');
+  });
+  const noSrv = mk(['dwell_done', 'relay_skipped'], { az_save_on_request: false });
+  assert(!az.sor(noSrv) && az.accEn(noSrv, false, false) === false, 'atrelay: without the server field the page does not offer save');
+  assert(!az.sor(mk(['dwell_done', 'relay_skipped'], { state: 'aborted' })), 'atrelay: an aborted run is never saveable');
+  assert(/AZ_SAVE_ON_REQUEST_FLAGS = \['relay_skipped', 'relay_time'\]/.test(Z), 'atrelay: the page request list is relay_skipped and relay_time');
 }
 process.exit(failed ? 1 : 0);

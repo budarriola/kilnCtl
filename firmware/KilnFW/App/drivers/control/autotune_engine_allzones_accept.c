@@ -72,7 +72,7 @@ bool autotune_engine_accept_allzones(autotune_az_accept_result_t *out)
     if (az_acc_snapshot(plan, &held, &run_flags)) {
         /* the gate is read after the snapshot, so a profile that starts in between is seen before the first write */
         if (!az_acc_gate(out)) {
-        } else if ((run_flags & AUTOTUNE_AZ_ACCEPT_BLOCK_FLAGS) != 0u) { /* E3v: the server enforces what the page shows: a flagged run is not written */
+        } else if (!autotune_az_flags_accept_ok(run_flags)) { /* E3v: the server enforces what the page shows: a flagged run is not written (atrelay: except a relay-skipped-only run the owner chose to save) */
             out->status = AZ_ACC_NOT_ACCEPTABLE;
             out->info.zone = 0xFFu;
             out->blocked_flags = run_flags & AUTOTUNE_AZ_ACCEPT_BLOCK_FLAGS;

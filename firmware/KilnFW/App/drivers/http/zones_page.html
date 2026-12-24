@@ -3878,6 +3878,9 @@ function atRelayModelSentence(s) {
 // AZ_PURE_BEGIN
 /* Flag names are the server's own lowercase strings (dashboard_autotune_http.c k_az_flag_names; the test checks this list against it). */
 var AZ_FLAGGED = ['reach_stop', 'test_stop', 'dwell_none', 'cp_stop', 'hold_refused', 'relay_skipped', 'relay_blocked', 'relay_short', 'relay_limit', 'relay_window', 'relay_time', 't_test_budget', 'pinned_low'];
+/* atrelay: a finished run whose only blocking flags are these, with the dwell measured and soaked, can be saved on request (status field az_save_on_request, the server's own rule). */
+var AZ_SAVE_ON_REQUEST_FLAGS = ['relay_skipped', 'relay_time'];
+var AZ_SAVE_ON_REQUEST_NOTE = 'The run ran out of time before the relay step, so these values come from the hold at the test temperature alone. They are usually close, but they were not cross-checked. You can save them, or discard them and run again at a lower test temperature.';
 var AZ_FLAG_TEXT = {
   reach_stop: 'a zone stopped short of the test temperature (reach stop), so its result is partial',
   test_stop: 'a zone pinned at full power could not reach the test temperature (test stop), so there is no dwell',
@@ -3923,13 +3926,17 @@ function azParseStatus(s) {
     state: String(s.state || ''), phase: azNum(s.az_phase), phaseName: s.az_phase_name ? String(s.az_phase_name) : null,
     flags: azNum(s.az_flags) || 0, flagNames: names, estRemainingS: azNum(s.est_remaining_s), elapsedS: azNum(s.elapsed_s),
     tracePeriodS: azNum(s.trace_period_s), dwellS: azNum(s.az_dwell_s),
-    abortReason: s.abort_reason ? String(s.abort_reason) : '',
+    abortReason: s.abort_reason ? String(s.abort_reason) : '', saveOnRequest: s.az_save_on_request === true,
     restored: s.az_restored === true, savedAtS: azNum(s.az_saved_at_s) || 0,
     unit: s.temp_unit === 'F' || s.temp_unit === 'f' ? 'f' : 'c', tTestC: azNum(s.t_test_c), tStatedC: azNum(s.t_test_stated_c), tDefaulted: s.t_test_defaulted === true, rows: rows
   };
 }
 function azFlaggedNames(p) { return p.flagNames.filter(function (n) { return AZ_FLAGGED.indexOf(n) >= 0; }); }
-function azIsFlagged(p) { return azFlaggedNames(p).length > 0; }
+function azSaveOnRequest(p) {
+  var f = azFlaggedNames(p);
+  return !!p && p.state === 'done' && p.saveOnRequest === true && f.length > 0 && f.every(function (n) { return AZ_SAVE_ON_REQUEST_FLAGS.indexOf(n) >= 0; }) && p.flagNames.indexOf('dwell_done') >= 0 && p.flagNames.indexOf('not_soaked') < 0;
+}
+function azIsFlagged(p) { return azFlaggedNames(p).length > 0 && !azSaveOnRequest(p); }
 /* Why the checkpoint stopped the run, from the two notes the status carries with cp_stop ('' when it carries neither). */
 function azCpWhy(p) {
   if (p.flagNames.indexOf('cp_estimate') >= 0) return ': the run was predicted to take longer than the 16 hour limit at this test temperature, so try a lower one';
@@ -3939,6 +3946,7 @@ function azCpWhy(p) {
 function azFlagLine(p) {
   var f = azFlaggedNames(p);
   if (!f.length) return '';
+  if (azSaveOnRequest(p)) return AZ_SAVE_ON_REQUEST_NOTE;
   return 'Result flagged, not a normal success: ' + f.map(function (n) { return AZ_FLAG_TEXT[n] + (n === 'cp_stop' ? azCpWhy(p) : ''); }).join('; ') + '.';
 }
 /* A run that ended with no result and no flag or reason from the board says so rather than showing nothing. */
@@ -4045,7 +4053,7 @@ function azNotAcceptableReason(p, r) {
   function has(n) { return (p.flagNames || []).indexOf(n) >= 0 || Object.keys(p.results || {}).some(function (z) { return (p.results[z].flagNames || []).indexOf(n) >= 0; }); }
   if (p.state === 'aborted') return 'the run was stopped or aborted before it finished' + (has('operator_stop') ? ' (an operator Stop in the relay phase discards the result)' : '') + '; only a finished run can be accepted';
   var f = azFlaggedNames(p);
-  if (f.length) return f.map(function (n) { return AZ_FLAG_TEXT[n]; }).join('; ');
+  if (f.length && !azSaveOnRequest(p)) return f.map(function (n) { return AZ_FLAG_TEXT[n]; }).join('; ');
   if (r.kind !== 'full' && r.kind !== 'quick' && r.kind !== 'skipped') return 'this zone has no ' + r.kind + ' result to accept (only full, quick or skipped results can be accepted)';
   var rf = r.flagNames || [];
   if (rf.indexOf('gains_out_of_bounds') >= 0) return 'the gains are outside the allowed bounds';
