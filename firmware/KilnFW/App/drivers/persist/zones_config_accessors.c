@@ -2000,9 +2000,13 @@ bool zones_config_get_heater_cfg(uint8_t zone_index, float *out_window_ms, float
         return false;
     }
     const zone_cfg_t *z = &s_zones.cfg.zones[zone_index];
-    *out_window_ms = z->heater_window_ms;
-    *out_min_on_ms = z->heater_min_on_ms;
-    *out_min_off_ms = z->heater_min_off_ms;
+    float w = z->heater_window_ms;
+    float on = z->heater_min_on_ms;
+    float off = z->heater_min_off_ms;
+    zone_heater_cfg_clamp_for_use(&w, &on, &off); /* HWINDOW-G3 candidate B */
+    *out_window_ms = w;
+    *out_min_on_ms = on;
+    *out_min_off_ms = off;
     return true;
 }
 
@@ -2016,7 +2020,9 @@ bool zones_config_set_heater_cfg_no_save(uint8_t zone_index, float window_ms, fl
     if (zone_index >= s_zones.cfg.thermo_count) {
         return false;
     }
-    if (!isfinite(window_ms) || window_ms < 0.0f || window_ms > ZONE_HEATER_WINDOW_MS_MAX) {
+    if (!isfinite(window_ms) || window_ms < 0.0f || window_ms > ZONE_HEATER_WINDOW_MS_LOAD_MAX) {
+        /* Restore door: accepts up to the load limit (a backup from older firmware may hold a longer
+         * window); zones_config_set_heater_cfg() below refuses above the use limit. */
         return false;
     }
     if (!isfinite(min_on_ms) || min_on_ms < 0.0f || min_on_ms > ZONE_HEATER_MIN_ON_OFF_MS_MAX) {
@@ -2054,6 +2060,9 @@ bool zones_config_set_heater_cfg_no_save(uint8_t zone_index, float window_ms, fl
 bool zones_config_set_heater_cfg(uint8_t zone_index, float window_ms, float min_on_ms, float min_off_ms)
 {
     if (zones_config_is_undecided()) { /* persfx3 LOW-5: no RAM change while the stored config is undecided */
+        return false;
+    }
+    if (!(window_ms <= ZONE_HEATER_WINDOW_MS_USE_MAX)) { /* also refuses NaN */
         return false;
     }
     if (!zones_config_set_heater_cfg_no_save(zone_index, window_ms, min_on_ms, min_off_ms)) {

@@ -8785,7 +8785,7 @@ static void test_zones_get_handler_max_width_response_fits_json_cap(void)
         z->control_mode = 255;
         z->max_temp_c = -1.23456793e-5f;
         z->min_temp_c = -1.23456793e-5f;
-        z->heater_window_ms = ZONE_HEATER_WINDOW_MS_MAX;
+        z->heater_window_ms = ZONE_HEATER_WINDOW_MS_USE_MAX;
         z->heater_min_on_ms = ZONE_HEATER_MIN_ON_OFF_MS_MAX;
         z->heater_min_off_ms = ZONE_HEATER_MIN_ON_OFF_MS_MAX;
         z->guard_wrong_dir_window_s = ZONE_GUARD_TIME_S_MAX;
@@ -17320,6 +17320,78 @@ static void test_stored_short_window_is_raised_on_load(void)
 }
 
 /* ------------------------------------------------------------------------
+ * HWINDOW-G3 (candidate B): the heater window use limit is 60 s. Writes above it are refused, a stored
+ * value up to the 600 s load limit still loads and is clamped at use by zones_config_get_heater_cfg().
+ * ---------------------------------------------------------------------- */
+static void test_hwindow_use_limit(void)
+{
+    TEST_SECTION("HWINDOW-G3 -- write refuses > 60000, getter clamps, stored 180000 still loads");
+    const char *reason = "unset";
+
+    /* HTTP door (the zones page and the wizard both POST through it). */
+    TEST_CHECK(post_body_with_window("60000", "0", &reason), "POST window 60000 accepted");
+    TEST_CHECK(post_body_with_window("30000", "0", &reason), "POST window 30000 accepted");
+    TEST_CHECK(!post_body_with_window("60001", "0", &reason), "POST window 60001 refused");
+    TEST_CHECK(reason && strstr(reason, "between 30 and 60 seconds") != NULL, "the refusal says 30 to 60 seconds");
+    TEST_CHECK(!post_body_with_window("180000", "0", &reason), "POST window 180000 refused");
+    TEST_CHECK(!post_body_with_window("600000", "0", &reason), "POST window 600000 refused");
+
+    /* Setter door (any non-HTTP writer). */
+    zones_cfg_t saved = s_zones.cfg;
+    zones_cfg_t cfg;
+    make_minimal_valid_cfg(&cfg);
+    s_zones.cfg = cfg;
+    TEST_CHECK(zones_config_set_heater_cfg(0, 60000.0f, 10000.0f, 2000.0f), "setter accepts 60000");
+    TEST_CHECK(zones_config_set_heater_cfg(0, 30000.0f, 10000.0f, 2000.0f), "setter accepts 30000");
+    TEST_CHECK(!zones_config_set_heater_cfg(0, 60001.0f, 10000.0f, 2000.0f), "setter refuses 60001");
+    TEST_CHECK(!zones_config_set_heater_cfg(0, 180000.0f, 10000.0f, 2000.0f), "setter refuses 180000");
+
+    /* Restore door: accepts what a stored config may hold (up to the load limit). */
+    TEST_CHECK(zones_config_set_heater_cfg_no_save(0, 180000.0f, 30000.0f, 2000.0f), "restore setter accepts 180000");
+    TEST_CHECK(!zones_config_set_heater_cfg_no_save(0, 600001.0f, 30000.0f, 2000.0f), "restore setter refuses > load limit");
+
+    /* Getter clamp. */
+    float w, on, off;
+    TEST_CHECK(zones_config_get_heater_cfg(0, &w, &on, &off), "getter ok");
+    TEST_CHECK_NEAR(w, 60000.0f, 1e-6, "stored 180000 is used as 60000");
+    TEST_CHECK_NEAR(on, 20000.0f, 1e-6, "min_on 30000 is cut to window/3 so 3x min_on still fits the window");
+    TEST_CHECK_NEAR(off, 2000.0f, 1e-6, "a small min_off is untouched");
+    TEST_CHECK(w >= 3.0f * (on > 10000.0f ? on : 10000.0f), "window >= 3x effective min_on after the clamp");
+    const float in[] = {60001.0f, 180000.0f, 600000.0f, 30000.0f, 60000.0f};
+    const float want[] = {60000.0f, 60000.0f, 60000.0f, 30000.0f, 60000.0f};
+    for (unsigned i = 0; i < sizeof(in) / sizeof(in[0]); i++) {
+        s_zones.cfg.zones[0].heater_window_ms = in[i];
+        s_zones.cfg.zones[0].heater_min_on_ms = 0.0f;
+        s_zones.cfg.zones[0].heater_min_off_ms = 0.0f;
+        TEST_CHECK(zones_config_get_heater_cfg(0, &w, &on, &off), "getter ok");
+        TEST_CHECK_NEAR(w, want[i], 1e-6, "window clamped to the use limit, shorter values untouched");
+    }
+    s_zones.cfg.zones[0].heater_window_ms = 0.0f;
+    TEST_CHECK(zones_config_get_heater_cfg(0, &w, &on, &off) && w == 0.0f, "0 (not configured) stays 0");
+    s_zones.cfg.zones[0].heater_window_ms = 180000.0f;
+    s_zones.cfg.zones[0].heater_min_off_ms = 60000.0f;
+    zones_config_get_heater_cfg(0, &w, &on, &off);
+    TEST_CHECK_NEAR(off, 20000.0f, 1e-6, "a long min_off is cut to window/3 when the clamp fires");
+    s_zones.cfg = saved;
+
+    /* A stored config with a 180 s window and a 30 s min_on still loads, every other field kept. */
+    zones_cfg_t stored;
+    make_minimal_valid_cfg(&stored);
+    stored.zones[0].heater_window_ms = 180000.0f;
+    stored.zones[0].heater_min_on_ms = 30000.0f;
+    stored.zones[0].pid_kp = 1.25f;
+    stored.crc32 = 0;
+    stored.crc32 = zones_config_json_compute_crc(&stored);
+    zones_cfg_t out;
+    zones_decode_result_t r = zones_config_json_decode_blob(&stored, sizeof(stored), &out, &reason);
+    TEST_CHECK(r == ZONES_DECODE_OK, "a stored 180000 window decodes");
+    TEST_CHECK(zones_config_json_validate(&out, &reason), "and validates");
+    TEST_CHECK_NEAR(out.zones[0].heater_window_ms, 180000.0f, 1e-6, "the stored window is kept as stored");
+    TEST_CHECK_NEAR(out.zones[0].heater_min_on_ms, 30000.0f, 1e-6, "min_on kept");
+    TEST_CHECK_NEAR(out.zones[0].pid_kp, 1.25f, 1e-6, "every other field kept");
+}
+
+/* ------------------------------------------------------------------------
  * sanity_rate_c_per_min -- thermal_guard.c guard 1's minimum rise rate, the
  * dead-element check, editable per zone on the Zones page as z%u_sanity.
  * 2026-08-29: this bench's zone 0 carried 5.0 C/min (a real kiln's figure)
@@ -18436,6 +18508,7 @@ void run_test_zones_http(void)
     test_post_window_at_or_above_the_bound_is_accepted_exactly();
     test_setter_and_validate_reject_short_window();
     test_stored_short_window_is_raised_on_load();
+    test_hwindow_use_limit();
     test_stored_pre_floor_blob_is_raised_on_load_not_rejected();
 
     test_relay_name_get_set_round_trip();

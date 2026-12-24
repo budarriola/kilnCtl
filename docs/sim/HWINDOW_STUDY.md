@@ -286,3 +286,14 @@ Zone staggering: the phase offset is applied through `heater_output_seed_phase` 
 
 ### 8.7 Not measured
 The all-zones autotune with C1 / C2 (no run); the load-cap credit under a cut; a kiln-like plant (6 to 7 C/min with 137 to 227 s lag) because no preset combines them; C4 as a model-based gain rule (only scaling); C1 with relays other than the sim's min-on 10 s; different seeds per row (the phase luck above); Pico guards. PIDs: none left running (all runs were foreground or `nohup` Python jobs that finished; no other process started).
+## 8. As built (2026-12-24): candidate B
+
+Candidate B is built; candidate A is not. The largest accepted and used heater window is 60 s.
+
+- Two limits in `zones_config_accessors.h`: `ZONE_HEATER_WINDOW_MS_LOAD_MAX` 600000 (what a stored config may hold, so an older stored window still loads; lowering it would make the load validator reject the whole stored config) and `ZONE_HEATER_WINDOW_MS_USE_MAX` 60000.
+- Clamp at use in `zones_config_get_heater_cfg` (every consumer goes through it). When the clamp fires, min on and min off are cut to window/3 (20 s), so window >= 3 x max(min_on, 10 s floor) still holds and a pulse of a third of the window renders; the zone can still heat at every duty.
+- Write refusal ("Heater window must be between 30 and 60 seconds"): HTTP POST (zones page, wizard, safety page re-post), `zones_config_set_heater_cfg`, presets. A restore (`zones_config_set_heater_cfg_no_save`) of an older backup accepts up to the load limit and keeps the stored value, clamped at use.
+- The zones page shows "Stored value N s is above the limit; the kiln uses 60 s. Save to keep 60 s." and the input max is 60000; `/api/zones` serves `heater_window_ms_max` and still reports the stored window.
+- Section 5's advice of 90 to 120 s for mechanical relays is WITHDRAWN until a control fix exists (section 7.7). At 60 s a mechanical relay makes about 60 pulses per hour per zone (the wear trade stays).
+- `docs/sim/data/hwindow/hwg3_run.py` rows for a stored 180 s window now end identical to the 60 s row (`docs/sim/data/hwindow/hwmax_rows.csv`).
+

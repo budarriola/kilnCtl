@@ -1176,6 +1176,11 @@ bool zones_config_get_heater_cfg(uint8_t zone_index, float *out_window_ms, float
         if (out_window_ms) *out_window_ms = (float)atof(getenv("HW_WIN_MS"));
         if (out_min_on_ms && getenv("HW_MINON_MS")) *out_min_on_ms = (float)atof(getenv("HW_MINON_MS"));
         if (out_min_off_ms && getenv("HW_MINOFF_MS")) *out_min_off_ms = (float)atof(getenv("HW_MINOFF_MS"));
+        /* HWINDOW-G3: the same clamp the real zones_config_get_heater_cfg() applies, so a "stored" 180000 row
+         * runs as 60 s. Default (unset HW_NO_CLAMP) on; HW_NO_CLAMP=1 reproduces the pre-clamp study rows. */
+        if (out_window_ms && out_min_on_ms && out_min_off_ms && !getenv("HW_NO_CLAMP")) {
+            zone_heater_cfg_clamp_for_use(out_window_ms, out_min_on_ms, out_min_off_ms);
+        }
         return true;
     }
     return false;

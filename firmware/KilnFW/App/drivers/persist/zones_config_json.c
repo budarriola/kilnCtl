@@ -716,7 +716,7 @@ static bool zones_config_json_validate_impl(const zones_cfg_t *cand, const char 
             return false;
         }
         if (!isfinite(z->heater_window_ms) || z->heater_window_ms < 0.0f ||
-            z->heater_window_ms > ZONE_HEATER_WINDOW_MS_MAX) {
+            z->heater_window_ms > ZONE_HEATER_WINDOW_MS_LOAD_MAX) {
             *err_reason = "zone heater_window_ms out of range";
             return false;
         }

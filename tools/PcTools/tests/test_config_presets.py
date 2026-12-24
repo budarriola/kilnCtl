@@ -76,6 +76,26 @@ class PresetsDirTest(unittest.TestCase):
         self.assertTrue(os.path.isfile(os.path.join(d, "bench_fixture.json")))
 
 
+class HeaterWindowLimitTest(unittest.TestCase):
+    """HWINDOW-G3: the firmware refuses a heater window above 60 s, so a preset must too."""
+
+    def _preset(self):
+        import copy
+        return copy.deepcopy(config_presets.load_preset_data("bench_fixture"))
+
+    def test_window_above_60s_refused_30s_60s_and_zero_accepted(self):
+        for ok in (0, 30000, 45000, 60000):
+            d = self._preset()
+            d["zones"][0]["heater_window_ms"] = ok
+            config_presets._validate("t", d)
+        for bad in (60001, 180000, 600000):
+            d = self._preset()
+            d["zones"][0]["heater_window_ms"] = bad
+            with self.assertRaises(config_presets.ConfigPresetError) as cm:
+                config_presets._validate("t", d)
+            self.assertIn("heater_window_ms", str(cm.exception))
+
+
 class IntFieldFloatValueTest(unittest.TestCase):
     """REVIEW_OLDPOOLA LOW-5: an int field written as a float."""
 

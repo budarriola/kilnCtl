@@ -268,7 +268,15 @@ typedef enum {
 
 /* zone_cfg_t::heater_window_ms/heater_min_on_ms/heater_min_off_ms -- 0 = not
  * configured (caller substitutes PROFILE_EXECUTOR_DEFAULT_*_MS). */
-#define ZONE_HEATER_WINDOW_MS_MAX 600000.0f
+/* Two limits (HWINDOW-G3, candidate B). LOAD limit: what a STORED config
+ * (NVS load, backup restore) may hold; kept at 10 min so an older stored
+ * config with a longer window still loads (lowering it makes the load
+ * validator reject the whole stored config). USE limit: the largest window
+ * the firmware accepts from a write (HTTP, wizard, setter) and ever uses --
+ * zones_config_get_heater_cfg() clamps to it. Windows above 60 s make a
+ * healthy kiln fault (docs/sim/HWINDOW_STUDY.md section 7). */
+#define ZONE_HEATER_WINDOW_MS_LOAD_MAX 600000.0f
+#define ZONE_HEATER_WINDOW_MS_USE_MAX 60000.0f
 #define ZONE_HEATER_MIN_ON_OFF_MS_MAX 60000.0f
 
 /* zone_cfg_t::fuzzy_strength_pct (PID_EXPANSION_PLAN.md Phase 2/section
@@ -384,7 +392,7 @@ typedef enum {
  *
  *     ZONE_HEATER_WINDOW_MIN_MULTIPLE * max(heater_min_on_ms, floor)
  *
- * up to ZONE_HEATER_WINDOW_MS_MAX. Unlike every other bound in this file
+ * up to ZONE_HEATER_WINDOW_MS_USE_MAX (writes; a stored value up to the load limit loads and is clamped at use). Unlike every other bound in this file
  * this one is not a constant: it depends on the SAME zone's
  * heater_min_on_ms, because what it protects is the relationship between
  * the two, not either number on its own.
@@ -412,6 +420,26 @@ static inline float zone_required_window_ms(float min_on_ms)
 {
     float effective = (min_on_ms > ZONE_HEATER_MIN_ON_MS_FLOOR) ? min_on_ms : ZONE_HEATER_MIN_ON_MS_FLOOR;
     return effective * ZONE_HEATER_WINDOW_MIN_MULTIPLE;
+}
+
+/* HWINDOW-G3 candidate B: clamp at use (the one place the rule lives; zones_config_get_heater_cfg() calls it
+ * and the host sim stub calls it too). A stored window above the use limit (older config, load limit 600 s)
+ * is used as 60 s. The rule window >= 3 x max(min_on, floor) must keep holding, so when the clamp fires
+ * min_on and min_off are cut to window/3 (20 s at 60 s, never below the 10 s floor: a pulse of one third of
+ * the window always renders, so the zone can still heat at every duty). 0 = not configured stays 0 (the
+ * caller substitutes the 60 s default). Nothing changes when the window is at or below the use limit. */
+static inline void zone_heater_cfg_clamp_for_use(float *window_ms, float *min_on_ms, float *min_off_ms)
+{
+    if (*window_ms > ZONE_HEATER_WINDOW_MS_USE_MAX) {
+        *window_ms = ZONE_HEATER_WINDOW_MS_USE_MAX;
+        const float third = *window_ms / ZONE_HEATER_WINDOW_MIN_MULTIPLE;
+        if (*min_on_ms > third) {
+            *min_on_ms = third;
+        }
+        if (*min_off_ms > third) {
+            *min_off_ms = third;
+        }
+    }
 }
 
 /* zone_cfg_t's 8 named guard-threshold overrides (TODO.md 6A.3) -- 0
@@ -1547,7 +1575,7 @@ bool zones_config_get_heater_cfg(uint8_t zone_index, float *out_window_ms, float
 /* Setter for the getter above, bundled for the same "no half-updated group"
  * reason zones_config_set_temp_limits() is. Checked: parse_zone_fields()
  * validates z%u_window/z%u_minon/z%u_minoff each against their OWN
- * independent range (ZONE_HEATER_WINDOW_MS_MAX / ZONE_HEATER_MIN_ON_OFF_MS_MAX)
+ * independent range (ZONE_HEATER_WINDOW_MS_USE_MAX / ZONE_HEATER_MIN_ON_OFF_MS_MAX)
  * and does NOT check min_on_ms/min_off_ms against window_ms -- no "min_on_ms
  * + min_off_ms <= window_ms" or similar exists in that path. This setter
  * matches that exactly, on purpose (see zones_config_set_temp_limits()'s

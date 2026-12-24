@@ -573,8 +573,8 @@ bool zones_http_parse_zone_fields(const char *body, uint8_t i, uint8_t thermo_co
      * min_on/min_off is the same generosity relative to window_ms's own
      * range. */
     snprintf(key, sizeof(key), "z%u_window", i);
-    if (!zones_config_json_parse_float_field(body, key, 0.0f, ZONE_HEATER_WINDOW_MS_MAX, &z->heater_window_ms)) {
-        *err_reason = "zone heater_window_ms missing or out of range";
+    if (!zones_config_json_parse_float_field(body, key, 0.0f, ZONE_HEATER_WINDOW_MS_USE_MAX, &z->heater_window_ms)) {
+        *err_reason = "Heater window must be between 30 and 60 seconds";
         return false;
     }
     snprintf(key, sizeof(key), "z%u_minon", i);

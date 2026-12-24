@@ -841,9 +841,12 @@ function zoneToPostParams(z, i) {
   add('sanity', z.sanity_rate_c_per_min || 0);
   add('maxtemp', z.max_temp_c || 0);
   add('mintemp', (z.min_temp_c != null) ? z.min_temp_c : -20);
-  add('window', z.heater_window_ms || 0);
-  add('minon', z.heater_min_on_ms || 0);
-  add('minoff', z.heater_min_off_ms || 0);
+  /* HWINDOW-G3: the kiln uses at most 60 s; re-post a longer stored window clamped (min on/off to 1/3 of it)
+     or the firmware refuses the whole save. Mirrors zones_config_get_heater_cfg(). */
+  var hwClamp = (z.heater_window_ms || 0) > 60000;
+  add('window', hwClamp ? 60000 : (z.heater_window_ms || 0));
+  add('minon', hwClamp ? Math.min(z.heater_min_on_ms || 0, 20000) : (z.heater_min_on_ms || 0));
+  add('minoff', hwClamp ? Math.min(z.heater_min_off_ms || 0, 20000) : (z.heater_min_off_ms || 0));
   add('wrongdirwindow', z.guard_wrong_dir_window_s || 0);
   add('wrongdirrate', z.guard_wrong_dir_rate_c_per_min || 0);
   add('offsettle', z.guard_off_settle_s || 0);

@@ -4,7 +4,7 @@ The single list of open problems (bugs and accepted trade-offs, not planned feat
 
 ## KilnFW
 - One-zone kiln: guard 1 faults weak or aged kiln, no peer relief | HIGH | docs/sim/ONEZONE_STUDY.md rows 1-4 | sim-measured fix (finish short on J7), not landed, needs separate J7 | ROADMAP ONEZONE-1
-- Heater windows above 60 s fault a healthy kiln today (HWINDOW-G3, measured 2026-12-24) | HIGH | the config accepts 30 to 600 s; in sim 65 s fails 3 of 18 nominal rows (guard 2), 180 s fails 4 (guard 3 false trip: the relay is still on from the window, not welded), 300 s 18 of 18; 60 s and below 0 of 360 row-runs | docs/sim/HWINDOW_STUDY.md section 7 | ROADMAP HWINDOW-G3
+- Heater windows above 60 s faulted a healthy kiln (HWINDOW-G3, measured 2026-12-24; fixed by limit, host-simulated, not kiln-verified) | LOW | candidate B built: writes above 60 s are refused, a stored longer window is used as 60 s (`zones_config_get_heater_cfg`). Remaining trade: for mechanical relays/contactors a 60 s window means about 60 pulses per hour per zone (contact wear); longer windows need a control fix first | docs/sim/HWINDOW_STUDY.md sections 7 and 8 | ROADMAP HWINDOW-G3
 - One-zone kiln: guard 1 faults weak or aged kiln, no peer relief | HIGH | docs/sim/ONEZONE_STUDY.md rows 1-4 | ROADMAP ONEZONE-1
 - One-zone kiln: over-fire up to +2.2 cone on slow or heavy plants | MED | docs/sim/ONEZONE_STUDY.md | ROADMAP ONEZONE-2
 - One-zone kiln: TC open over 15 s faults the run | MED | docs/sim/ONEZONE_STUDY.md | sim-measured fix (control on J7), not landed, needs separate J7 | ROADMAP ONEZONE-3

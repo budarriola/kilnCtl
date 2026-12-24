@@ -1264,6 +1264,21 @@ function clearKilnGraphic() {
   });
 })();
 var current = { thermo_count: 0, relay_count: 0, zones: [] };
+// HWINDOW-G3: the heater window the kiln uses is capped (heater_window_ms_max, served by /api/zones, 60000).
+// A stored value above it is shown clamped (so Save keeps the used value) with a note. Mirrors the firmware
+// getter: min on / min off are cut to one third of the window when the clamp fires.
+function heaterWindowView(z, maxMs) {
+  var w = z.heater_window_ms || 0, on = z.heater_min_on_ms || 0, off = z.heater_min_off_ms || 0;
+  var note = '';
+  if (maxMs > 0 && w > maxMs) {
+    note = 'Stored value ' + Math.round(w / 1000) + ' s is above the limit; the kiln uses ' +
+      Math.round(maxMs / 1000) + ' s. Save to keep ' + Math.round(maxMs / 1000) + ' s.';
+    w = maxMs;
+    if (on > maxMs / 3) on = maxMs / 3;
+    if (off > maxMs / 3) off = maxMs / 3;
+  }
+  return { w: w, on: on, off: off, note: note };
+}
 
 /* MAX31856 CR1.TC[3:0] 0-7, matching uart_task_ids.h's THERMO_TC_* and
  * zones_http.c's ZONE_TC_TYPE_MAX_REAL -- the eight real thermocouple types
@@ -1473,6 +1488,7 @@ window.addEventListener('load', function () {
   });
 });
 function zoneBlock(z, i, relayCount, thermoCount) {
+  var hwv = heaterWindowView(z, current.heater_window_ms_max || 60000);
   var div = document.createElement('div');
   div.className = 'zone';
   div.dataset.index = i;
@@ -1723,10 +1739,12 @@ function zoneBlock(z, i, relayCount, thermoCount) {
     infoDetailsHtml('relayTiming', 'relay timing') +
     '</label>' +
     '<div class="row2">' +
-      '<div><label>Window (&ge; 3x min on)</label><input type="number" step="1000" min="30000" class="window" value="' + (z.heater_window_ms || 0) + '"></div>' +
-      '<div><label>Min on (&ge; 10000)</label><input type="number" step="1000" min="10000" class="minon" value="' + (z.heater_min_on_ms || 0) + '"></div>' +
-      '<div><label>Min off</label><input type="number" step="100" class="minoff" value="' + (z.heater_min_off_ms || 0) + '"></div>' +
+      '<div><label>Window (30000 to 60000, &ge; 3x min on)</label><input type="number" step="1000" min="30000" max="60000" class="window" value="' + hwv.w + '"></div>' +
+      '<div><label>Min on (&ge; 10000)</label><input type="number" step="1000" min="10000" class="minon" value="' + hwv.on + '"></div>' +
+      '<div><label>Min off</label><input type="number" step="100" class="minoff" value="' + hwv.off + '"></div>' +
     '</div>' +
+    '<p class="hint windowClampNote"' + (hwv.note ? '' : ' hidden') + '>' + hwv.note + '</p>' +
+    '<p class="hint">Heater window must be between 30 and 60 seconds (0 = firmware default, 60 s).</p>' +
     '</div>' +
     '</details>' +
     '<details class="groupFrame" data-group="guards"><summary class="groupFrameTitle">Guards (the 8 thresholds + cross-zone)</summary>' +

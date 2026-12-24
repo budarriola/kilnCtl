@@ -390,7 +390,7 @@ static void autotune_engine_tick_locked_impl(const ThermoChannelSnapshot *pre_lo
         } else {
             AT_ZR().step_death_drop_ticks = 0u;
         }
-        /* Persistence = one heater window: need ticks at 1 Hz = window_ms/1000, up to 600 s at ZONE_HEATER_WINDOW_MS_MAX. */
+        /* Persistence = one heater window: need ticks at 1 Hz = window_ms/1000, up to 60 s at ZONE_HEATER_WINDOW_MS_USE_MAX. */
         uint32_t drop_need_ticks = (AT_ZR().heater_cfg.window_ms + 999u) / 1000u;
         if (drop_need_ticks < 1u) drop_need_ticks = 1u;
         bool relative_drop = AT_ZR().step_death_drop_ticks >= drop_need_ticks;

@@ -2051,7 +2051,7 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
                         (unsigned)zone_candidate_count);
                 return false;
             }
-            if (dwin < 0 || dwin > (double)ZONE_HEATER_WINDOW_MS_MAX || don < 0 ||
+            if (dwin < 0 || dwin > (double)ZONE_HEATER_WINDOW_MS_LOAD_MAX || don < 0 ||
                 don > (double)ZONE_HEATER_MIN_ON_OFF_MS_MAX || doff < 0 ||
                 doff > (double)ZONE_HEATER_MIN_ON_OFF_MS_MAX) {
                 snprintf(err_msg, err_cap, "zone tuning entry %u: heater timing out of range",

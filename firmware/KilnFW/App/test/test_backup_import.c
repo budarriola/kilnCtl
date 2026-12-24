@@ -3385,6 +3385,34 @@ static void test_j7_thermo_mask_import(void)
     s_j7_peer_ok = true;
 }
 
+/* HWINDOW-G3: a backup made before the 60 s use limit may hold a longer window (up to the 600 s load limit);
+ * the restore must accept it (it is clamped at use by zones_config_get_heater_cfg), never fail or reset. */
+static void test_hwindow_longer_window_restores(void)
+{
+    TEST_SECTION("backup_import_apply -- HWINDOW-G3: a 180 s window restores, 600001 ms is refused");
+    static const char zfmt[] =
+        "{\"kind\":\"kilnctl_backup\",\"version\":2,\"profiles\":[],\"zones\":[{\"index\":0,\"pid_kp\":1.5,"
+        "\"pid_ki\":0.2,\"pid_kd\":0.05,\"name\":\"Z\",\"relay_mask\":1,\"thermo_mask\":1,\"cal_offset_c\":0,"
+        "\"max_ramp_c_per_hr\":100,\"sanity_rate_c_per_min\":0,\"control_mode\":0,"
+        "\"max_temp_c\":1300,\"min_temp_c\":-20,\"heater_window_ms\":%d,"
+        "\"heater_min_on_ms\":30000,\"heater_min_off_ms\":2000,"
+        "\"guard_wrong_dir_window_s\":0,\"guard_wrong_dir_rate_c_per_min\":0,\"guard_off_settle_s\":0,"
+        "\"guard_runaway_rate_c_per_min\":0,\"guard_runaway_margin_c\":0,\"guard_drift_period_s\":0,"
+        "\"guard_sensor_fault_debounce_ticks\":0,\"guard_frozen_window_s\":0,"
+        "\"cross_zone_max_delta_c\":0}]}";
+    char body[1500];
+    char err[200] = "";
+    reset_stub_state();
+    snprintf(body, sizeof(body), zfmt, 180000);
+    TEST_CHECK(test_backup_import_apply(body, err, sizeof(err)), "a backup with heater_window_ms 180000 restores");
+    TEST_CHECK(s_writes[0].set_heater_called && s_writes[0].heater_window_ms == 180000.0f,
+               "the stored window is committed unchanged (clamped at use, not at restore)");
+    reset_stub_state();
+    snprintf(body, sizeof(body), zfmt, 600001);
+    TEST_CHECK(!test_backup_import_apply(body, err, sizeof(err)), "a window above the 600 s load limit is refused");
+    TEST_CHECK(g_total_write_calls == 0, "and nothing is written");
+}
+
 /* OT-01 L1: thermo_count 0 with no zone entries restores (zone section skipped); with zone entries it is refused. */
 static void test_ot01_backup_thermo_count_zero_refused(void)
 {
@@ -9899,6 +9927,7 @@ void run_test_backup_import(void)
     test_sheath_tau_optional_and_bounded();
     test_model_source_optional_and_bounded();
     test_j7_thermo_mask_import();
+    test_hwindow_longer_window_restores();
     test_ot01_backup_thermo_count_zero_refused();
     test_backup_only_one_count_key_refused();
     test_ot01_backup_legacy_mask_warns();

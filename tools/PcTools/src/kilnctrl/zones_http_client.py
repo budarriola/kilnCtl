@@ -703,6 +703,7 @@ _TOP_POST_ONLY_FORM_KEYS = {_EXPECTED_GENERATION_KEY}
 #: field at all.
 _TOP_READONLY_OR_STRUCTURAL_KEYS = {
     "tc_suspect",  # GET-only per-zone suspect-TC array, no POST field
+    "heater_window_ms_max",  # GET-only: the heater window use limit (HWINDOW-G3), no POST field
     "relay_zone_owned_mask", "safety_wiring", "ct_warn_mask",
     # safety_tc_type (owner decision 2026-09-15, "the commissioning page owns
     # the type" -- Opus review F3): moved OUT of _TOP_FIELD_FORM_KEY here.

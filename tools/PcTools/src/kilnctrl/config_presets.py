@@ -225,6 +225,8 @@ ZONE_RANGES = {
     "min_on_s": (1, 3600, True),
     "min_off_s": (1, 3600, True),
     "approach_rate_cap_c_per_hr": (1.0, 1000.0, True),
+    # HWINDOW-G3: firmware refuses a heater window above 60 s (ZONE_HEATER_WINDOW_MS_USE_MAX).
+    "heater_window_ms": (30000, 60000, True),
 }
 
 
