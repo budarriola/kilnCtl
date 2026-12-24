@@ -796,8 +796,9 @@ az_accept_status_t autotune_az_accept_commit(const az_accept_plan_t *p, uint8_t 
     AUTOTUNE_AZ_FLAG_HOLD_REFUSED | AUTOTUNE_AZ_FLAG_RELAY_SKIPPED | AUTOTUNE_AZ_FLAG_RELAY_BLOCKED | AUTOTUNE_AZ_FLAG_RELAY_SHORT | AUTOTUNE_AZ_FLAG_RELAY_LIMIT | \
     AUTOTUNE_AZ_FLAG_RELAY_WINDOW | AUTOTUNE_AZ_FLAG_RELAY_TIME | AUTOTUNE_AZ_FLAG_T_TEST_BUDGET | AUTOTUNE_AZ_FLAG_PINNED_LOW)
 /* atrelay (owner 2026-12-23): a run whose ONLY blocking flags are these (the relay step was skipped, or skipped for lack of time) with the dwell measured and soaked is
- * SAVEABLE ON REQUEST: never applied automatically, the owner chooses to save it (the same Accept) or discard it. Any other blocking flag keeps it blocked. */
-#define AUTOTUNE_AZ_ACCEPT_REQUEST_FLAGS (AUTOTUNE_AZ_FLAG_RELAY_SKIPPED | AUTOTUNE_AZ_FLAG_RELAY_TIME)
+ * SAVEABLE ON REQUEST: never applied automatically, the owner chooses to save it (the same Accept) or discard it. Any other blocking flag keeps it blocked.
+ * atbudget2 (owner 2026-12-24): T_TEST_BUDGET joins them (the budget lowering does not change the gains, ATBUDGET_STUDY.md); such a run also carries RELAY_SKIPPED|RELAY_TIME. */
+#define AUTOTUNE_AZ_ACCEPT_REQUEST_FLAGS (AUTOTUNE_AZ_FLAG_RELAY_SKIPPED | AUTOTUNE_AZ_FLAG_RELAY_TIME | AUTOTUNE_AZ_FLAG_T_TEST_BUDGET)
 static inline bool autotune_az_flags_save_on_request(uint32_t f)
 {
     return (f & AUTOTUNE_AZ_ACCEPT_BLOCK_FLAGS) != 0u && (f & AUTOTUNE_AZ_ACCEPT_BLOCK_FLAGS & ~AUTOTUNE_AZ_ACCEPT_REQUEST_FLAGS) == 0u &&

@@ -14130,7 +14130,7 @@ static void test_e5_accept_wrapper(void)
         for (size_t i = 0; i < 13u; i++) { /* every other blocker, with relay-skipped (and with relay-time): blocked, nothing committed, named */
             static const uint32_t other[13] = {AUTOTUNE_AZ_FLAG_REACH_STOP, AUTOTUNE_AZ_FLAG_TEST_STOP, AUTOTUNE_AZ_FLAG_DWELL_NONE, AUTOTUNE_AZ_FLAG_CP_STOP, AUTOTUNE_AZ_FLAG_HOLD_REFUSED,
                                                AUTOTUNE_AZ_FLAG_RELAY_BLOCKED, AUTOTUNE_AZ_FLAG_RELAY_SHORT, AUTOTUNE_AZ_FLAG_RELAY_LIMIT, AUTOTUNE_AZ_FLAG_RELAY_WINDOW,
-                                               AUTOTUNE_AZ_FLAG_T_TEST_BUDGET, AUTOTUNE_AZ_FLAG_PINNED_LOW, AUTOTUNE_AZ_FLAG_REACH_STOP | AUTOTUNE_AZ_FLAG_CP_STOP, AUTOTUNE_AZ_FLAG_RELAY_WINDOW | AUTOTUNE_AZ_FLAG_RELAY_TIME};
+                                               AUTOTUNE_AZ_FLAG_T_TEST_BUDGET | AUTOTUNE_AZ_FLAG_REACH_STOP, AUTOTUNE_AZ_FLAG_PINNED_LOW, AUTOTUNE_AZ_FLAG_REACH_STOP | AUTOTUNE_AZ_FLAG_CP_STOP, AUTOTUNE_AZ_FLAG_RELAY_WINDOW | AUTOTUNE_AZ_FLAG_RELAY_TIME};
             char m[120];
             e5_make_done();
             s_at.az_flags = base | AUTOTUNE_AZ_FLAG_RELAY_SKIPPED | AUTOTUNE_AZ_FLAG_RELAY_TIME | other[i];
@@ -14138,8 +14138,28 @@ static void test_e5_accept_wrapper(void)
             TEST_CHECK(!autotune_az_flags_save_on_request(s_at.az_flags) && !autotune_engine_accept_allzones(&r) && r.status == AZ_ACC_NOT_ACCEPTABLE && r.info.zone == 0xFFu &&
                            (r.blocked_flags & other[i]) == other[i] && s_e5_commit_calls == 0 && s_at.state == AUTOTUNE_ENGINE_DONE, m);
         }
-        TEST_CHECK(AUTOTUNE_AZ_ACCEPT_REQUEST_FLAGS == (AUTOTUNE_AZ_FLAG_RELAY_SKIPPED | AUTOTUNE_AZ_FLAG_RELAY_TIME) && (AUTOTUNE_AZ_ACCEPT_REQUEST_FLAGS & ~AUTOTUNE_AZ_ACCEPT_BLOCK_FLAGS) == 0u,
-                   "atrelay: the request class is exactly relay-skipped and relay-time, both inside the block list");
+        TEST_CHECK(AUTOTUNE_AZ_ACCEPT_REQUEST_FLAGS == (AUTOTUNE_AZ_FLAG_RELAY_SKIPPED | AUTOTUNE_AZ_FLAG_RELAY_TIME | AUTOTUNE_AZ_FLAG_T_TEST_BUDGET) && (AUTOTUNE_AZ_ACCEPT_REQUEST_FLAGS & ~AUTOTUNE_AZ_ACCEPT_BLOCK_FLAGS) == 0u,
+                   "atbudget2: the request class is exactly relay-skipped, relay-time and t-test-budget, all inside the block list");
+        { /* atbudget2 (owner 2026-12-24): a budget run (T_TEST_BUDGET with the relay skipped for time) with a soaked dwell is saveable on request, never automatic; each other blocker or a missing dwell keeps it blocked */
+            const uint32_t bud = base | AUTOTUNE_AZ_FLAG_T_TEST_BUDGET | AUTOTUNE_AZ_FLAG_RELAY_SKIPPED | AUTOTUNE_AZ_FLAG_RELAY_TIME;
+            e5_make_done();
+            s_at.az_flags = bud;
+            TEST_CHECK(autotune_az_flags_save_on_request(bud) && autotune_az_flags_accept_ok(bud) && s_e5_commit_calls == 0 && s_at.state == AUTOTUNE_ENGINE_DONE, "atbudget2: a budget run is saveable on request and not applied by finishing");
+            TEST_CHECK(autotune_az_flags_save_on_request(base | AUTOTUNE_AZ_FLAG_T_TEST_BUDGET), "atbudget2: the budget flag alone with a dwell is saveable on request");
+            TEST_CHECK(autotune_engine_accept_allzones(&r) && r.status == AZ_ACC_OK && r.zones_written == 2 && s_e5_commit_calls == 1, "atbudget2: Accept of a budget run commits the tuned zones");
+            TEST_CHECK(!autotune_az_flags_save_on_request(bud & ~AUTOTUNE_AZ_FLAG_DWELL_DONE) && !autotune_az_flags_accept_ok(bud & ~AUTOTUNE_AZ_FLAG_DWELL_DONE), "atbudget2: no dwell stays blocked");
+            TEST_CHECK(!autotune_az_flags_accept_ok(bud | AUTOTUNE_AZ_FLAG_NOT_SOAKED), "atbudget2: not soaked stays blocked");
+            static const uint32_t bl[] = {AUTOTUNE_AZ_FLAG_REACH_STOP, AUTOTUNE_AZ_FLAG_TEST_STOP, AUTOTUNE_AZ_FLAG_DWELL_NONE, AUTOTUNE_AZ_FLAG_CP_STOP, AUTOTUNE_AZ_FLAG_HOLD_REFUSED,
+                                          AUTOTUNE_AZ_FLAG_RELAY_BLOCKED, AUTOTUNE_AZ_FLAG_RELAY_SHORT, AUTOTUNE_AZ_FLAG_RELAY_LIMIT, AUTOTUNE_AZ_FLAG_RELAY_WINDOW, AUTOTUNE_AZ_FLAG_PINNED_LOW};
+            for (size_t i = 0; i < sizeof(bl) / sizeof(bl[0]); i++) {
+                char m[96];
+                e5_make_done();
+                s_at.az_flags = bud | bl[i];
+                snprintf(m, sizeof(m), "atbudget2: budget plus blocker #%u stays blocked", (unsigned)i);
+                TEST_CHECK(!autotune_az_flags_save_on_request(s_at.az_flags) && !autotune_engine_accept_allzones(&r) && r.status == AZ_ACC_NOT_ACCEPTABLE && s_e5_commit_calls == 0, m);
+            }
+            e5_make_done(); /* keep the harness state as the following blocks expect it */
+        }
         { /* persisted: a saveable-on-request result is stored (and survives a restart); a blocked one is not */
             s_stub_thermo_count = 3;
             e5_make_done();
@@ -14161,6 +14181,17 @@ static void test_e5_accept_wrapper(void)
                 autotune_engine_status_t st;
                 autotune_engine_get_status(&st);
                 TEST_CHECK(st.state == AUTOTUNE_ENGINE_DONE && autotune_az_flags_save_on_request(st.az_flags), "atrelay: after a restore the status still says az_save_on_request");
+                e5_make_done(); /* atbudget2: a budget run is persisted and restored as the relay-skipped result is, and still saves on request */
+                s_at.az_flags = base | AUTOTUNE_AZ_FLAG_T_TEST_BUDGET | AUTOTUNE_AZ_FLAG_RELAY_SKIPPED | AUTOTUNE_AZ_FLAG_RELAY_TIME;
+                s_azp_have = false;
+                az_persist_save_done();
+                TEST_CHECK(s_azp_have, "atbudget2: a budget run is persisted");
+                azp_reboot();
+                azp_restore();
+                autotune_engine_get_status(&st);
+                s_e5_commit_calls = 0;
+                TEST_CHECK(st.state == AUTOTUNE_ENGINE_DONE && (st.az_flags & AUTOTUNE_AZ_FLAG_T_TEST_BUDGET) && autotune_az_flags_save_on_request(st.az_flags) && autotune_engine_accept_allzones(&r) && r.status == AZ_ACC_OK && s_e5_commit_calls == 1,
+                           "atbudget2: after a restore the budget run still saves on request");
                 /* an old blob (written before atrelay: flags without the new meaning, same layout and version) loads and behaves as before */
                 e5_make_done();
                 s_at.az_flags = base | AUTOTUNE_AZ_FLAG_RELAY_DONE;

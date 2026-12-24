@@ -111,6 +111,25 @@ const J = JSON.stringify;
     assert(!m.accept && m.text.indexOf('The relay step did not run') < 0, 'atrelay: not soaked: blocked, no note');
     m = run('rcModel(' + J(mkr(['relay_skipped'])) + ',null,false,false)');
     assert(!m.accept, 'atrelay: no dwell: blocked');
+    { // atbudget2: a budget run is saveable on request with one note naming both levels in the user's unit
+      const bud = (names, extra) => mkr(names, Object.assign({ t_test_c: 900, t_test_stated_c: 1000 }, extra || {}));
+      wdw.kcUnit = { toDisplay: (c) => c, label: () => '\u00b0C' };
+      m = run('rcModel(' + J(bud(['dwell_done', 't_test_budget', 'relay_skipped', 'relay_time'])) + ',null,false,false)');
+      assert(m.accept && m.discard && /tested at 900 \S+ instead of 1000 \S+/.test(m.text) && /relay step did not run, so these values come from the hold at 900 \S+ alone/.test(m.text) && /save them, or discard them/.test(m.text) && !/Accept is unavailable/.test(m.text), 'atbudget2: budget run: note with both levels, Accept offered');
+      assert((m.text.match(/relay step did not run/g) || []).length === 1 && m.text.indexOf(NOTE) < 0, 'atbudget2: one note, not stacked with the generic one');
+      wdw.kcUnit = { toDisplay: (c) => c * 9 / 5 + 32, label: () => '\u00b0F' };
+      m = run('rcModel(' + J(bud(['dwell_done', 't_test_budget', 'relay_skipped', 'relay_time'])) + ',null,false,false)');
+      assert(/tested at 1652 \S+ instead of 1832 \S+/.test(m.text), 'atbudget2: the note is in the user unit');
+      wdw.kcUnit = undefined;
+      m = run('rcModel(' + J(bud(['dwell_done', 't_test_budget', 'relay_skipped', 'relay_time'])) + ',null,false,false)');
+      assert(m.accept && m.text.indexOf(NOTE) >= 0, 'atbudget2: without the unit helper the generic saveable note shows');
+      ['reach_stop', 'relay_limit', 'relay_window', 'cp_stop', 'dwell_none', 'pinned_low', 'not_soaked'].forEach((x) => {
+        m = run('rcModel(' + J(bud(['dwell_done', 't_test_budget', 'relay_skipped', x])) + ',null,false,false)');
+        assert(!m.accept && m.text.indexOf('The run ran short of time') < 0 && /Accept is unavailable/.test(m.text), 'atbudget2: budget + ' + x + ' blocked, no note');
+      });
+      m = run('rcModel(' + J(bud(['t_test_budget', 'relay_skipped'])) + ',null,false,false)');
+      assert(!m.accept, 'atbudget2: budget without a dwell blocked');
+    }
   }
   // single-zone result (H2): no Discard/Accept, link, only after this page saw the run
   const SZ = { state: 'done', method: 'step', zone: 0 };

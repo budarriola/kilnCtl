@@ -295,7 +295,7 @@ assert(/azStartWarn = azStartWarning\(t\); window\.kcRunStarted\(azStartWarn/.te
   assert(!/relay_skipped|relay_time|skipped|flag/i.test(NOTE), 'atrelay: no flag names in the note');
   const norm = az.parse(Object.assign({}, st, { az_flags: 0, az_save_on_request: false, az_flag_names: ['dwell_done', 'relay_done'], az_result: res }));
   assert(!az.sor(norm) && az.flagLine(norm).indexOf('The relay step did not run') < 0 && az.accEn(norm, false, false) === true, 'atrelay: an accepted result shows no note and still saves');
-  const blk = [['dwell_done', 'relay_skipped', 'relay_limit'], ['dwell_done', 'relay_skipped', 'relay_window'], ['dwell_done', 'relay_skipped', 't_test_budget'], ['dwell_done', 'relay_skipped', 'reach_stop'], ['relay_skipped'], ['dwell_done', 'relay_skipped', 'not_soaked'], ['dwell_done', 'relay_skipped', 'pinned_low']];
+  const blk = [['dwell_done', 'relay_skipped', 'relay_limit'], ['dwell_done', 'relay_skipped', 'relay_window'], ['dwell_done', 'relay_skipped', 't_test_budget', 'reach_stop'], ['dwell_done', 'relay_skipped', 'reach_stop'], ['relay_skipped'], ['dwell_done', 'relay_skipped', 'not_soaked'], ['dwell_done', 'relay_skipped', 'pinned_low']];
   blk.forEach(function (n) {
     const q = mk(n);
     assert(!az.sor(q) && az.flagLine(q).indexOf('The relay step did not run') < 0 && az.accEn(q, false, false) === false, 'atrelay: ' + n.join('+') + ' stays blocked, no note, no save control');
@@ -308,6 +308,25 @@ assert(/azStartWarn = azStartWarning\(t\); window\.kcRunStarted\(azStartWarn/.te
     const q = mk(['dwell_done', 'relay_skipped'], { az_result: bad });
     assert(az.sor(q) && az.accEn(q, false, false) === false && az.flagLine(q).indexOf('You can save them') < 0 && az.flagLine(q) !== NOTE, 'atrelay: a saveable run with a refused zone shows no save note and no Accept');
   }
-  assert(/AZ_SAVE_ON_REQUEST_FLAGS = \['relay_skipped', 'relay_time'\]/.test(Z), 'atrelay: the page request list is relay_skipped and relay_time');
+  assert(/AZ_SAVE_ON_REQUEST_FLAGS = \['relay_skipped', 'relay_time', 't_test_budget'\]/.test(Z), 'atbudget2: the page request list is relay_skipped, relay_time and t_test_budget');
+  { // atbudget2 (owner 2026-12-24): a budget run is saveable on request with ONE note naming both levels, in the user's unit
+    const mb = function (names, over) { return mk(names, Object.assign({ t_test_c: 900, t_test_stated_c: 1000, temp_unit: 'C' }, over || {})); };
+    const b = mb(['dwell_done', 't_test_budget', 'relay_skipped', 'relay_time']);
+    assert(az.sor(b) && az.accEn(b, false, false) === true && az.isFlagged(b) === false, 'atbudget2: a budget run is saveable on request');
+    const fl = az.flagLine(b);
+    assert(fl.indexOf('tested at 900 \u00b0C instead of 1000 \u00b0C') >= 0 || /tested at 900 \S+ instead of 1000 \S+/.test(fl), 'atbudget2: the note names the level used and the level stated');
+    assert(/relay step did not run/.test(fl) && /hold at 900 \S+ alone/.test(fl) && /not cross-checked/.test(fl) && /save them, or discard them/.test(fl), 'atbudget2: the note says the relay step did not run and offers save or discard');
+    assert((fl.match(/relay step did not run/g) || []).length === 1 && fl !== NOTE && fl.indexOf('Result flagged') < 0, 'atbudget2: one note, not the generic one stacked');
+    const f = mb(['dwell_done', 't_test_budget', 'relay_skipped', 'relay_time'], { temp_unit: 'F' });
+    assert(/tested at 1652 \S+ instead of 1832 \S+/.test(az.flagLine(f)), 'atbudget2: the note is in the user unit');
+    assert(az.flagLine(mk(['dwell_done', 't_test_budget', 'relay_skipped'])) === NOTE, 'atbudget2: without the two levels the generic saveable note shows');
+    ['reach_stop', 'relay_limit', 'relay_window', 'cp_stop', 'dwell_none', 'pinned_low', 'not_soaked'].forEach(function (x) {
+      const q = mb(['dwell_done', 't_test_budget', 'relay_skipped', x]);
+      assert(!az.sor(q) && az.accEn(q, false, false) === false && az.flagLine(q).indexOf('The run ran short of time') < 0, 'atbudget2: budget + ' + x + ' stays blocked, no save note');
+    });
+    const nd = mb(['t_test_budget', 'relay_skipped']);
+    assert(!az.sor(nd) && az.accEn(nd, false, false) === false, 'atbudget2: budget without a dwell stays blocked');
+    assert(!az.sor(mb(['dwell_done', 't_test_budget'], { az_save_on_request: false })), 'atbudget2: without the server field no save is offered');
+  }
 }
 process.exit(failed ? 1 : 0);

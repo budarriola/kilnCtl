@@ -378,14 +378,16 @@ static void test_az_status(void)
     }
     {   /* atrelay: az_save_on_request is the engine's own rule: relay-skipped / relay-time alone with a soaked dwell is true; any other blocker, no dwell, or not soaked is false */
         const uint32_t save_flags = f_status.az_flags;
-        const uint32_t cases[6] = {AUTOTUNE_AZ_FLAG_DWELL_DONE | AUTOTUNE_AZ_FLAG_RELAY_SKIPPED,
+        const uint32_t cases[8] = {AUTOTUNE_AZ_FLAG_DWELL_DONE | AUTOTUNE_AZ_FLAG_RELAY_SKIPPED,
                                    AUTOTUNE_AZ_FLAG_DWELL_DONE | AUTOTUNE_AZ_FLAG_RELAY_SKIPPED | AUTOTUNE_AZ_FLAG_RELAY_TIME,
                                    AUTOTUNE_AZ_FLAG_DWELL_DONE | AUTOTUNE_AZ_FLAG_RELAY_SKIPPED | AUTOTUNE_AZ_FLAG_RELAY_LIMIT,
                                    AUTOTUNE_AZ_FLAG_RELAY_SKIPPED,
                                    AUTOTUNE_AZ_FLAG_DWELL_DONE | AUTOTUNE_AZ_FLAG_RELAY_SKIPPED | AUTOTUNE_AZ_FLAG_NOT_SOAKED,
-                                   AUTOTUNE_AZ_FLAG_DWELL_DONE};
-        const bool want[6] = {true, true, false, false, false, false};
-        for (int i = 0; i < 6; i++) {
+                                   AUTOTUNE_AZ_FLAG_DWELL_DONE,
+                                   AUTOTUNE_AZ_FLAG_DWELL_DONE | AUTOTUNE_AZ_FLAG_RELAY_SKIPPED | AUTOTUNE_AZ_FLAG_RELAY_TIME | AUTOTUNE_AZ_FLAG_T_TEST_BUDGET,
+                                   AUTOTUNE_AZ_FLAG_DWELL_DONE | AUTOTUNE_AZ_FLAG_T_TEST_BUDGET | AUTOTUNE_AZ_FLAG_REACH_STOP};
+        const bool want[8] = {true, true, false, false, false, false, true, false};
+        for (int i = 0; i < 8; i++) {
             char m[96];
             f_status.az_flags = cases[i];
             get(autotune_status_get_handler);

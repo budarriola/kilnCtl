@@ -4780,7 +4780,7 @@ var AUTOTUNE_SUB_PHASE_LABEL = {
 // result is reviewed and saved on the Zones page (its Accept has acknowledgements). A current
 // sweep saves its measured normals itself. The autotune status comes from pollAutotune's own fetch.
 var RC_FLAGGED = ['reach_stop', 'test_stop', 'dwell_none', 'cp_stop', 'hold_refused', 'relay_skipped', 'relay_blocked', 'relay_short', 'relay_limit', 'relay_window', 'relay_time', 't_test_budget', 'pinned_low'];
-var RC_SAVE_ON_REQUEST_FLAGS = ['relay_skipped', 'relay_time']; // atrelay: with at.az_save_on_request (the server's rule) these alone leave the result saveable on request
+var RC_SAVE_ON_REQUEST_FLAGS = ['relay_skipped', 'relay_time', 't_test_budget']; // atrelay: with at.az_save_on_request (the server's rule) these alone leave the result saveable on request
 var RC_SAVE_ON_REQUEST_NOTE = 'The relay step did not run (most often because the run ran out of time), so these values come from the hold at the test temperature alone. They were not cross-checked by the relay step and can be less accurate, more so on a small, fast kiln. You can save them, or discard them and run again at a lower test temperature.';
 var RC_FLAG_TEXT = {
   reach_stop: 'a zone stopped short of the test temperature (reach stop), so its result is partial',
@@ -4802,6 +4802,12 @@ var rcBusy = false, rcMsg = '', rcNotice = '', rcNoticeShown = false, rcSeq = 0;
 var rcShownKind = '', rcLastAt = null, rcLastSw = null, rcFastTimer = null, rcSweepTimer = null, rcSweepFastUntil = 0;
 function rcNum(v) { return (v === null || v === undefined || v === '' || isNaN(v)) ? null : Number(v); }
 function rcAtActive(at) { return !!at && !!at.state && at.state !== 'idle' && at.state !== 'done' && at.state !== 'aborted'; }
+function rcSaveNote(at) { // atbudget2: a saveable budget run gets ONE note naming the stated level and the level used
+  var nm = Array.isArray(at.az_flag_names) ? at.az_flag_names : [];
+  if (nm.indexOf('t_test_budget') < 0 || rcNum(at.t_test_c) === null || rcNum(at.t_test_stated_c) === null || !window.kcUnit) return RC_SAVE_ON_REQUEST_NOTE;
+  var y = Math.round(window.kcUnit.toDisplay(Number(at.t_test_c), 'abs')) + ' ' + window.kcUnit.label();
+  return 'The run ran short of time and tested at ' + y + ' instead of ' + Math.round(window.kcUnit.toDisplay(Number(at.t_test_stated_c), 'abs')) + ' ' + window.kcUnit.label() + '. The relay step did not run, so these values come from the hold at ' + y + ' alone. They were not cross-checked and can be less accurate. You can save them, or discard them and run again at a lower test temperature.';
+}
 function rcAzVerdict(at) {
   var names = Array.isArray(at.az_flag_names) ? at.az_flag_names.map(String) : [];
   var flagged = names.filter(function (n) { return RC_FLAGGED.indexOf(n) >= 0; });
@@ -4887,7 +4893,7 @@ function rcModel(at, sw, atSeen, swSeen) {
     if (all && at.state === 'done') {
       var v = rcAzVerdict(at);
       m.show = true; m.link = true; m.discard = true; m.accept = v.ok;
-      m.text = 'All-zones autotune finished. The result is not saved yet.' + (v.onRequest ? ' ' + RC_SAVE_ON_REQUEST_NOTE : '') + (v.ok ? '' : ' Accept is unavailable: ' + v.reason + '.') + rcAzNotes(at);
+      m.text = 'All-zones autotune finished. The result is not saved yet.' + (v.onRequest ? ' ' + rcSaveNote(at) : '') + (v.ok ? '' : ' Accept is unavailable: ' + v.reason + '.') + rcAzNotes(at);
       return m;
     }
     if (atSeen) {
