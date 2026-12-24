@@ -1,0 +1,9 @@
+  E3Q preset asym_unc_toploss       E3v: 0 flagged budget dwells (lowered T_test), report only: closed loop 0 fired, M1 over 0.00 under 0.00 | ORACLE over 0.00 under 0.00 (worst), trips M1 0 ORACLE 0, bring-up trips 0
+  E3Q preset asym_unc_toploss       E3v: 0 flagged budget dwells (lowered T_test), report only: closed loop 4 fired, M1 over 1.29 under 0.14 | ORACLE over 3.05 under 0.07 (worst), trips M1 0 ORACLE 0, bring-up trips 0
+  E3Q preset big_top_loss_x1p5      E3v: 0 flagged budget dwells (lowered T_test), report only: closed loop 0 fired, M1 over 0.00 under 0.00 | ORACLE over 0.00 under 0.00 (worst), trips M1 0 ORACLE 0, bring-up trips 0
+  E3Q preset big_top_loss_x1p5      E3v: 0 flagged budget dwells (lowered T_test), report only: closed loop 3 fired, M1 over 1.72 under 0.20 | ORACLE over 2.77 under 0.05 (worst), trips M1 0 ORACLE 0, bring-up trips 0
+  E3Q preset hold_0p86              E3v: 8 flagged budget dwells (lowered T_test), report only: closed loop 8 fired, M1 over 1.69 under 0.04 | ORACLE over 1.21 under 0.17 (worst), trips M1 0 ORACLE 0, bring-up trips 0
+  E3Q preset size_3h_3z_pwr0p7      E3v: 5 flagged budget dwells (lowered T_test), report only: closed loop 10 fired, M1 over 1.75 under 0.22 | ORACLE over 1.27 under 0.18 (worst), trips M1 0 ORACLE 0, bring-up trips 0
+  E3Q preset size_3h_3z_pwr0p7      E3v: 5 flagged budget dwells (lowered T_test), report only: closed loop 5 fired, M1 over 1.75 under 0.22 | ORACLE over 1.19 under 0.18 (worst), trips M1 0 ORACLE 0, bring-up trips 0
+  E3Q preset size_6h_3z             E3v: 2 flagged budget dwells (lowered T_test), report only: closed loop 2 fired, M1 over 2.29 under 0.00 | ORACLE over 2.98 under 0.00 (worst), trips M1 0 ORACLE 0, bring-up trips 0
+  E3Q preset size_6h_3z             E3v: 2 flagged budget dwells (lowered T_test), report only: closed loop 5 fired, M1 over 2.29 under 0.55 | ORACLE over 2.98 under 0.00 (worst), trips M1 0 ORACLE 0, bring-up trips 0
