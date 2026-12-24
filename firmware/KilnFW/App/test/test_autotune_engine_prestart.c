@@ -11319,6 +11319,18 @@ static void test_atswrev_phase_check(void)
             TEST_CHECK(sc[q].trip ? (rw->rl_pr_trip == 0x07u && rw->rl_pr_miss[sc[q].up ? 1 : 0][0] >= AZ_RL_PHASE_N) : (rw->rl_pr_trip == 0u && rw->rl_pr_miss[sc[q].up ? 1 : 0][0] <= sc[q].max_miss && rw->rl_pr_miss[sc[q].up ? 0 : 1][0] == 0u), m);
         }
     }
+    /* a zone at the 0.1 C rl_h floor: the turn is 0.05 C, a healthy 0.3 C per half swing turns every half and ends nothing */
+    {
+        atswrev_reset(rw);
+        rw->rl_h = 0.1f;
+        const float srise[3] = {0.003f, 0.003f, 0.003f}, sfall[3] = {-0.003f, -0.003f, -0.003f};
+        atswrev_half(rw, true, true, 100u, y0, srise, 0u, 0u);
+        for (int r = 0; r < 6; r++) {
+            atswrev_half(rw, false, true, 100u, y0, sfall, 0u, 0u);
+            atswrev_half(rw, true, true, 100u, y0, srise, 0u, 0u);
+        }
+        TEST_CHECK(rw->rl_pr_trip == 0u && rw->rl_pr_miss[0][0] == 0u && rw->rl_pr_miss[1][0] == 0u, "atswrev: a zone at the 0.1 C rl_h floor with a 0.3 C swing per half turns every half: nothing ends");
+    }
     /* the other direction's turns do not hide a missed direction (a reading that slides one way turns in half of the halves) */
     {
         atswrev_reset(rw);

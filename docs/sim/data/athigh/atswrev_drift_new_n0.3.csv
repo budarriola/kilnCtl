@@ -1,0 +1,235 @@
+top,T,zone,rate,rlat,state,flags,delay_s,inject,peak_max,reason
+stock,1200,0,0.0,300,NOT DONE,0x0010C,825,300,1213,zone 1: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+stock,1200,0,0.0,900,NOT DONE,0x0010C,712,900,1214,zone 1: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+stock,1200,0,0.25,300,NOT DONE,0x0010C,732,300,1213,zone 1: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+stock,1200,0,0.25,900,NOT DONE,0x0010C,707,900,1214,zone 1: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+stock,1200,0,-0.25,300,NOT DONE,0x0010C,831,300,1213,zone 1: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+stock,1200,0,-0.25,900,NOT DONE,0x0010C,709,900,1214,zone 1: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+stock,1200,0,0.3,300,NOT DONE,0x0010C,731,300,1213,zone 1: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+stock,1200,0,0.3,900,NOT DONE,0x0010C,705,900,1214,zone 1: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+stock,1200,0,-0.3,300,NOT DONE,0x0010C,831,300,1213,zone 1: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+stock,1200,0,-0.3,900,NOT DONE,0x0010C,710,900,1214,zone 1: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+stock,1200,0,0.4,300,NOT DONE,0x0010C,728,300,1213,zone 1: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+stock,1200,0,0.4,900,NOT DONE,0x0010C,676,900,1214,zone 1: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+stock,1200,0,-0.4,300,NOT DONE,0x0010C,893,300,1212,zone 1: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+stock,1200,0,-0.4,900,NOT DONE,0x0010C,712,900,1214,zone 1: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+stock,1200,0,0.5,300,NOT DONE,0x0010C,882,300,1216,zone 1: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+stock,1200,0,0.5,900,NOT DONE,0x0010C,612,900,1214,zone 1: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+stock,1200,0,-0.5,300,NOT DONE,0x0010C,894,300,1212,zone 1: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+stock,1200,0,-0.5,900,NOT DONE,0x0010C,714,900,1214,zone 1: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+stock,1200,0,0.6,300,NOT DONE,0x0010C,885,300,1216,zone 1: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+stock,1200,0,0.6,900,NOT DONE,0x0010C,609,900,1214,zone 1: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+stock,1200,0,-0.6,300,NOT DONE,0x0010C,957,300,1212,zone 1: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+stock,1200,0,-0.6,900,NOT DONE,0x0010C,716,900,1214,zone 1: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+stock,1200,0,1.0,300,NOT DONE,0x0010C,896,300,1216,zone 1: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+stock,1200,0,1.0,900,NOT DONE,0x0010C,656,900,1215,zone 1: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+stock,1200,0,-1.0,300,NOT DONE,0x0010C,927,300,1209,zone 1: possible welded relay or SSR (20.1C over T_test; still rising 1.07 C/min after 420s wit
+stock,1200,0,-1.0,900,NOT DONE,0x0010C,724,900,1214,zone 1: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+stock,1200,1,0.0,300,NOT DONE,0x0010C,1369,300,1217,zone 2: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+stock,1200,1,0.0,900,NOT DONE,0x0010C,899,900,1214,zone 2: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+stock,1200,1,0.25,300,NOT DONE,0x0010C,1312,300,1217,zone 2: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+stock,1200,1,0.25,900,NOT DONE,0x0010C,833,900,1214,zone 2: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+stock,1200,1,-0.25,300,NOT DONE,0x0010C,1536,300,1214,zone 2: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+stock,1200,1,-0.25,900,NOT DONE,0x0010C,951,900,1214,zone 2: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+stock,1200,1,0.3,300,NOT DONE,0x0010C,1376,300,1219,zone 2: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+stock,1200,1,0.3,900,NOT DONE,0x0010C,833,900,1214,zone 2: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+stock,1200,1,-0.3,300,NOT DONE,0x0010C,1496,300,1212,zone 2: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+stock,1200,1,-0.3,900,NOT DONE,0x0010C,954,900,1214,zone 2: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+stock,1200,1,0.4,300,NOT DONE,0x0010C,1323,300,1219,zone 2: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+stock,1200,1,0.4,900,NOT DONE,0x0010C,828,900,1214,zone 2: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+stock,1200,1,-0.4,300,NOT DONE,0x0010C,1711,300,1212,zone 2: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+stock,1200,1,-0.4,900,NOT DONE,0x0010C,951,900,1214,zone 2: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+stock,1200,1,0.5,300,NOT DONE,0x0010C,1324,300,1219,zone 2: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+stock,1200,1,0.5,900,NOT DONE,0x0010C,838,900,1214,zone 2: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+stock,1200,1,-0.5,300,NOT DONE,0x0010C,1824,300,1211,zone 2: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+stock,1200,1,-0.5,900,NOT DONE,0x0010C,956,900,1214,zone 2: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+stock,1200,1,0.6,300,NOT DONE,0x0010C,1392,300,1221,zone 2: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+stock,1200,1,0.6,900,NOT DONE,0x0010C,825,900,1214,zone 2: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+stock,1200,1,-0.6,300,NOT DONE,0x0010C,1960,300,1209,zone 2: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+stock,1200,1,-0.6,900,NOT DONE,0x0010C,961,900,1214,zone 2: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+stock,1200,1,1.0,300,NOT DONE,0x0010C,1384,300,1225,zone 2: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+stock,1200,1,1.0,900,NOT DONE,0x0010C,1011,900,1214,zone 2: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+stock,1200,1,-1.0,300,NOT DONE,0x0010C,2093,300,1209,zone 2: relay guard tripped: drifted >25C from setpoint for 600s after settling
+stock,1200,1,-1.0,900,NOT DONE,0x0010C,1090,900,1214,zone 2: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+stock,1200,2,0.0,300,NOT DONE,0x0010C,1500,300,1216,zone 3: relay guard tripped: relay cycling but only 1.62C swing in 15.0min (need >=4.37C)
+stock,1200,2,0.0,900,NOT DONE,0x0010C,900,900,1214,zone 3: relay guard tripped: relay cycling but only 1.73C swing in 15.0min (need >=4.37C)
+stock,1200,2,0.25,300,NOT DONE,0x0010C,1666,300,1219,zone 3: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+stock,1200,2,0.25,900,NOT DONE,0x0010C,969,900,1214,zone 3: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+stock,1200,2,-0.25,300,NOT DONE,0x0010C,1861,300,1212,zone 3: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+stock,1200,2,-0.25,900,NOT DONE,0x0010C,1032,900,1214,zone 3: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+stock,1200,2,0.3,300,NOT DONE,0x0010C,1603,300,1217,zone 3: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+stock,1200,2,0.3,900,NOT DONE,0x0010C,966,900,1214,zone 3: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+stock,1200,2,-0.3,300,NOT DONE,0x0010C,1916,300,1211,zone 3: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+stock,1200,2,-0.3,900,NOT DONE,0x0010C,971,900,1214,zone 3: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+stock,1200,2,0.4,300,NOT DONE,0x0010C,1549,300,1218,zone 3: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+stock,1200,2,0.4,900,NOT DONE,0x0010C,963,900,1214,zone 3: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+stock,1200,2,-0.4,300,NOT DONE,0x0010C,2095,300,1209,zone 3: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+stock,1200,2,-0.4,900,NOT DONE,0x0010C,980,900,1214,zone 3: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+stock,1200,2,0.5,300,NOT DONE,0x0010C,1496,300,1218,zone 3: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+stock,1200,2,0.5,900,NOT DONE,0x0010C,1188,900,1214,zone 3: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+stock,1200,2,-0.5,300,NOT DONE,0x0010C,2210,300,1209,zone 3: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+stock,1200,2,-0.5,900,NOT DONE,0x0010C,1033,900,1214,zone 3: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+stock,1200,2,0.6,300,NOT DONE,0x0010C,1558,300,1220,zone 3: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+stock,1200,2,0.6,900,NOT DONE,0x0010C,1198,900,1216,zone 3: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+stock,1200,2,-0.6,300,NOT DONE,0x0010C,2567,300,1209,zone 3: relay guard tripped: drifted >25C from setpoint for 600s after settling
+stock,1200,2,-0.6,900,NOT DONE,0x0010C,1082,900,1214,zone 3: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+stock,1200,2,1.0,300,NOT DONE,0x0010C,1665,300,1226,zone 3: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+stock,1200,2,1.0,900,NOT DONE,0x0010C,1205,900,1216,zone 3: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+stock,1200,2,-1.0,300,NOT DONE,0x0010C,1777,300,1209,zone 3: relay guard tripped: drifted >25C from setpoint for 600s after settling
+stock,1200,2,-1.0,900,NOT DONE,0x0010C,1094,900,1214,zone 3: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+1.0,1220,0,0.0,300,NOT DONE,0x0010E,600,300,1233,zone 1: relay guard tripped: relay cycling but only 5.52C swing in 15.0min (need >=5.54C)
+1.0,1220,0,0.0,900,NOT DONE,0x0010E,634,900,1240,zone 1: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+1.0,1220,0,0.25,300,NOT DONE,0x0010E,600,300,1234,zone 1: relay guard tripped: relay cycling but only 5.00C swing in 15.0min (need >=5.54C)
+1.0,1220,0,0.25,900,NOT DONE,0x0010E,623,900,1240,zone 1: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+1.0,1220,0,-0.25,300,NOT DONE,0x0010E,1021,300,1237,zone 1: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+1.0,1220,0,-0.25,900,NOT DONE,0x0010E,648,900,1240,zone 1: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+1.0,1220,0,0.3,300,NOT DONE,0x0010E,600,300,1234,zone 1: relay guard tripped: relay cycling but only 4.99C swing in 15.0min (need >=5.54C)
+1.0,1220,0,0.3,900,NOT DONE,0x0010E,621,900,1240,zone 1: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+1.0,1220,0,-0.3,300,NOT DONE,0x0010E,1081,300,1237,zone 1: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+1.0,1220,0,-0.3,900,NOT DONE,0x0010E,648,900,1240,zone 1: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+1.0,1220,0,0.4,300,NOT DONE,0x0010E,600,300,1234,zone 1: relay guard tripped: relay cycling but only 4.96C swing in 15.0min (need >=5.54C)
+1.0,1220,0,0.4,900,NOT DONE,0x0010E,620,900,1240,zone 1: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+1.0,1220,0,-0.4,300,NOT DONE,0x0010E,1018,300,1235,zone 1: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+1.0,1220,0,-0.4,900,NOT DONE,0x0010E,652,900,1240,zone 1: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+1.0,1220,0,0.5,300,NOT DONE,0x0010E,865,300,1238,zone 1: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+1.0,1220,0,0.5,900,NOT DONE,0x0010E,618,900,1240,zone 1: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+1.0,1220,0,-0.5,300,NOT DONE,0x0010E,1080,300,1235,zone 1: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+1.0,1220,0,-0.5,900,NOT DONE,0x0010E,653,900,1240,zone 1: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+1.0,1220,0,0.6,300,NOT DONE,0x0010E,862,300,1238,zone 1: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+1.0,1220,0,0.6,900,NOT DONE,0x0010E,617,900,1240,zone 1: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+1.0,1220,0,-0.6,300,NOT DONE,0x0010E,893,300,1230,zone 1: possible welded relay or SSR (13.9C over T_test; still rising 0.61 C/min after 420s wit
+1.0,1220,0,-0.6,900,NOT DONE,0x0010E,656,900,1240,zone 1: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+1.0,1220,0,1.0,300,NOT DONE,0x0010E,957,300,1240,zone 1: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+1.0,1220,0,1.0,900,NOT DONE,0x0010E,613,900,1240,zone 1: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+1.0,1220,0,-1.0,300,NOT DONE,0x0010E,714,300,1230,zone 1: possible welded relay or SSR (16.6C over T_test; still rising 0.99 C/min after 420s wit
+1.0,1220,0,-1.0,900,NOT DONE,0x0010E,662,900,1240,zone 1: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+1.0,1220,1,0.0,300,NOT DONE,0x0010E,1500,300,1233,zone 2: relay guard tripped: relay cycling but only 1.62C swing in 15.0min (need >=5.54C)
+1.0,1220,1,0.0,900,NOT DONE,0x0010E,778,900,1243,zone 2: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+1.0,1220,1,0.25,300,NOT DONE,0x0010E,1500,300,1237,zone 2: relay guard tripped: relay cycling but only 4.90C swing in 15.0min (need >=5.54C)
+1.0,1220,1,0.25,900,NOT DONE,0x0010E,900,900,1245,zone 2: relay guard tripped: relay cycling but only 4.56C swing in 15.0min (need >=5.54C)
+1.0,1220,1,-0.25,300,NOT DONE,0x0010E,1500,300,1230,zone 2: relay guard tripped: relay cycling but only 4.76C swing in 15.0min (need >=5.54C)
+1.0,1220,1,-0.25,900,NOT DONE,0x0010E,900,900,1243,zone 2: relay guard tripped: relay cycling but only 4.61C swing in 15.0min (need >=5.54C)
+1.0,1220,1,0.3,300,NOT DONE,0x0010E,1676,300,1242,zone 2: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+1.0,1220,1,0.3,900,NOT DONE,0x0010E,900,900,1245,zone 2: relay guard tripped: relay cycling but only 5.27C swing in 15.0min (need >=5.54C)
+1.0,1220,1,-0.3,300,NOT DONE,0x0010E,1500,300,1230,zone 2: relay guard tripped: relay cycling but only 5.48C swing in 15.0min (need >=5.54C)
+1.0,1220,1,-0.3,900,NOT DONE,0x0010E,838,900,1242,zone 2: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+1.0,1220,1,0.4,300,NOT DONE,0x0010E,1808,300,1244,zone 2: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+1.0,1220,1,0.4,900,NOT DONE,0x0010E,894,900,1245,zone 2: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+1.0,1220,1,-0.4,300,NOT DONE,0x0010E,2290,300,1230,zone 2: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+1.0,1220,1,-0.4,900,NOT DONE,0x0010E,842,900,1242,zone 2: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+1.0,1220,1,0.5,300,NOT DONE,0x0010E,1754,300,1244,zone 2: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+1.0,1220,1,0.5,900,NOT DONE,0x0010E,833,900,1245,zone 2: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+1.0,1220,1,-0.5,300,NOT DONE,0x0010E,2651,300,1230,zone 2: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+1.0,1220,1,-0.5,900,NOT DONE,0x0010E,845,900,1242,zone 2: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+1.0,1220,1,0.6,300,NOT DONE,0x0010E,1797,300,1246,zone 2: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+1.0,1220,1,0.6,900,NOT DONE,0x0010E,901,900,1248,zone 2: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+1.0,1220,1,-0.6,300,NOT DONE,0x0010E,2588,300,1230,zone 2: relay guard tripped: drifted >25C from setpoint for 600s after settling
+1.0,1220,1,-0.6,900,NOT DONE,0x0010E,788,900,1242,zone 2: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+1.0,1220,1,1.0,300,NOT DONE,0x0010E,1761,300,1250,zone 2: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+1.0,1220,1,1.0,900,NOT DONE,0x0010E,1045,900,1248,zone 2: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+1.0,1220,1,-1.0,300,NOT DONE,0x0010E,1782,300,1230,zone 2: relay guard tripped: drifted >25C from setpoint for 600s after settling
+1.0,1220,1,-1.0,900,NOT DONE,0x0010E,788,900,1238,zone 2: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+1.0,1220,2,0.0,300,NOT DONE,0x0010E,1500,300,1232,zone 3: relay guard tripped: relay cycling but only 1.62C swing in 15.0min (need >=5.54C)
+1.0,1220,2,0.0,900,NOT DONE,0x0010E,900,900,1245,zone 3: relay guard tripped: relay cycling but only 1.73C swing in 15.0min (need >=5.54C)
+1.0,1220,2,0.25,300,NOT DONE,0x0010E,1500,300,1235,zone 3: relay guard tripped: relay cycling but only 4.90C swing in 15.0min (need >=5.54C)
+1.0,1220,2,0.25,900,NOT DONE,0x0010E,900,900,1245,zone 3: relay guard tripped: relay cycling but only 4.56C swing in 15.0min (need >=5.54C)
+1.0,1220,2,-0.25,300,NOT DONE,0x0010E,1500,300,1230,zone 3: relay guard tripped: relay cycling but only 4.76C swing in 15.0min (need >=5.54C)
+1.0,1220,2,-0.25,900,NOT DONE,0x0010E,900,900,1245,zone 3: relay guard tripped: relay cycling but only 4.61C swing in 15.0min (need >=5.54C)
+1.0,1220,2,0.3,300,NOT DONE,0x0010E,1998,300,1241,zone 3: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+1.0,1220,2,0.3,900,NOT DONE,0x0010E,900,900,1245,zone 3: relay guard tripped: relay cycling but only 5.27C swing in 15.0min (need >=5.54C)
+1.0,1220,2,-0.3,300,NOT DONE,0x0010E,1500,300,1230,zone 3: relay guard tripped: relay cycling but only 5.48C swing in 15.0min (need >=5.54C)
+1.0,1220,2,-0.3,900,NOT DONE,0x0010E,900,900,1245,zone 3: relay guard tripped: relay cycling but only 5.33C swing in 15.0min (need >=5.54C)
+1.0,1220,2,0.4,300,NOT DONE,0x0010E,1948,300,1242,zone 3: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+1.0,1220,2,0.4,900,NOT DONE,0x0010E,960,900,1245,zone 3: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+1.0,1220,2,-0.4,300,NOT DONE,0x0010E,2647,300,1230,zone 3: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+1.0,1220,2,-0.4,900,NOT DONE,0x0010E,924,900,1242,zone 3: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+1.0,1220,2,0.5,300,NOT DONE,0x0010E,1948,300,1244,zone 3: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+1.0,1220,2,0.5,900,NOT DONE,0x0010E,959,900,1245,zone 3: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+1.0,1220,2,-0.5,300,NOT DONE,0x0010E,2783,300,1230,zone 3: relay guard tripped: drifted >25C from setpoint for 600s after settling
+1.0,1220,2,-0.5,900,NOT DONE,0x0010E,973,900,1242,zone 3: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+1.0,1220,2,0.6,300,NOT DONE,0x0010E,2035,300,1246,zone 3: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+1.0,1220,2,0.6,900,NOT DONE,0x0010E,1025,900,1249,zone 3: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+1.0,1220,2,-0.6,300,NOT DONE,0x0010E,2423,300,1230,zone 3: relay guard tripped: drifted >25C from setpoint for 600s after settling
+1.0,1220,2,-0.6,900,NOT DONE,0x0010E,979,900,1242,zone 3: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+1.0,1220,2,1.0,300,NOT DONE,0x0010E,1969,300,1252,zone 3: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+1.0,1220,2,1.0,900,NOT DONE,0x0010E,1070,900,1249,zone 3: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+1.0,1220,2,-1.0,300,NOT DONE,0x0010E,1694,300,1230,zone 3: relay guard tripped: drifted >25C from setpoint for 600s after settling
+1.0,1220,2,-1.0,900,NOT DONE,0x0010E,917,900,1242,zone 3: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+stock,1000,0,0.0,300,NOT DONE,0x0010E,600,300,1020,zone 1: relay guard tripped: relay cycling but only 3.79C swing in 15.0min (need >=7.33C)
+stock,1000,0,0.0,900,NOT DONE,0x0010E,562,900,1019,zone 1: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+stock,1000,0,0.25,300,NOT DONE,0x0010E,600,300,1020,zone 1: relay guard tripped: relay cycling but only 5.43C swing in 15.0min (need >=7.33C)
+stock,1000,0,0.25,900,NOT DONE,0x0010E,568,900,1019,zone 1: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+stock,1000,0,-0.25,300,NOT DONE,0x0010E,600,300,1020,zone 1: relay guard tripped: relay cycling but only 4.31C swing in 15.0min (need >=7.33C)
+stock,1000,0,-0.25,900,NOT DONE,0x0010E,559,900,1019,zone 1: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+stock,1000,0,0.3,300,NOT DONE,0x0010E,600,300,1020,zone 1: relay guard tripped: relay cycling but only 5.92C swing in 15.0min (need >=7.33C)
+stock,1000,0,0.3,900,NOT DONE,0x0010E,568,900,1019,zone 1: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+stock,1000,0,-0.3,300,NOT DONE,0x0010E,600,300,1020,zone 1: relay guard tripped: relay cycling but only 4.81C swing in 15.0min (need >=7.33C)
+stock,1000,0,-0.3,900,NOT DONE,0x0010E,557,900,1019,zone 1: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+stock,1000,0,0.4,300,NOT DONE,0x0010E,600,300,1020,zone 1: relay guard tripped: relay cycling but only 6.91C swing in 15.0min (need >=7.33C)
+stock,1000,0,0.4,900,NOT DONE,0x0010E,571,900,1019,zone 1: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+stock,1000,0,-0.4,300,NOT DONE,0x0010E,600,300,1020,zone 1: relay guard tripped: relay cycling but only 5.80C swing in 15.0min (need >=7.33C)
+stock,1000,0,-0.4,900,NOT DONE,0x0010E,555,900,1019,zone 1: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+stock,1000,0,0.5,300,NOT DONE,0x0010E,681,300,1018,zone 1: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+stock,1000,0,0.5,900,NOT DONE,0x0010E,571,900,1019,zone 1: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+stock,1000,0,-0.5,300,NOT DONE,0x0010E,600,300,1020,zone 1: relay guard tripped: relay cycling but only 6.80C swing in 15.0min (need >=7.33C)
+stock,1000,0,-0.5,900,NOT DONE,0x0010E,554,900,1019,zone 1: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+stock,1000,0,0.6,300,NOT DONE,0x0010E,679,300,1022,zone 1: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+stock,1000,0,0.6,900,NOT DONE,0x0010E,573,900,1019,zone 1: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+stock,1000,0,-0.6,300,NOT DONE,0x0010E,783,300,1020,zone 1: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+stock,1000,0,-0.6,900,NOT DONE,0x0010E,552,900,1019,zone 1: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+stock,1000,0,1.0,300,NOT DONE,0x0010E,750,300,1023,zone 1: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+stock,1000,0,1.0,900,NOT DONE,0x0010E,580,900,1019,zone 1: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+stock,1000,0,-1.0,300,NOT DONE,0x0010E,999,300,1020,zone 1: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+stock,1000,0,-1.0,900,NOT DONE,0x0010E,685,900,1019,zone 1: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+stock,1000,1,0.0,300,NOT DONE,0x0010E,872,300,1021,zone 2: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+stock,1000,1,0.0,900,NOT DONE,0x0010E,693,900,1027,zone 2: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+stock,1000,1,0.25,300,NOT DONE,0x0010E,934,300,1022,zone 2: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+stock,1000,1,0.25,900,NOT DONE,0x0010E,711,900,1027,zone 2: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+stock,1000,1,-0.25,300,NOT DONE,0x0010E,923,300,1020,zone 2: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+stock,1000,1,-0.25,900,NOT DONE,0x0010E,707,900,1027,zone 2: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+stock,1000,1,0.3,300,NOT DONE,0x0010E,935,300,1023,zone 2: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+stock,1000,1,0.3,900,NOT DONE,0x0010E,714,900,1027,zone 2: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+stock,1000,1,-0.3,300,NOT DONE,0x0010E,977,300,1019,zone 2: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+stock,1000,1,-0.3,900,NOT DONE,0x0010E,706,900,1027,zone 2: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+stock,1000,1,0.4,300,NOT DONE,0x0010E,936,300,1025,zone 2: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+stock,1000,1,0.4,900,NOT DONE,0x0010E,717,900,1027,zone 2: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+stock,1000,1,-0.4,300,NOT DONE,0x0010E,976,300,1019,zone 2: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+stock,1000,1,-0.4,900,NOT DONE,0x0010E,705,900,1027,zone 2: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+stock,1000,1,0.5,300,NOT DONE,0x0010E,947,300,1026,zone 2: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+stock,1000,1,0.5,900,NOT DONE,0x0010E,723,900,1028,zone 2: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+stock,1000,1,-0.5,300,NOT DONE,0x0010E,918,300,1020,zone 2: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+stock,1000,1,-0.5,900,NOT DONE,0x0010E,701,900,1027,zone 2: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+stock,1000,1,0.6,300,NOT DONE,0x0010E,927,300,1026,zone 2: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+stock,1000,1,0.6,900,NOT DONE,0x0010E,727,900,1028,zone 2: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+stock,1000,1,-0.6,300,NOT DONE,0x0010E,1252,300,1020,zone 2: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+stock,1000,1,-0.6,900,NOT DONE,0x0010E,697,900,1027,zone 2: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+stock,1000,1,1.0,300,NOT DONE,0x0010E,1002,300,1029,zone 2: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+stock,1000,1,1.0,900,NOT DONE,0x0010E,733,900,1028,zone 2: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+stock,1000,1,-1.0,300,NOT DONE,0x0010E,1961,300,1011,zone 2: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+stock,1000,1,-1.0,900,NOT DONE,0x0010E,749,900,1024,zone 2: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+stock,1000,2,0.0,300,NOT DONE,0x0010E,1062,300,1028,zone 3: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+stock,1000,2,0.0,900,NOT DONE,0x0010E,771,900,1031,zone 3: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+stock,1000,2,0.25,300,NOT DONE,0x0010E,1005,300,1031,zone 3: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+stock,1000,2,0.25,900,NOT DONE,0x0010E,781,900,1031,zone 3: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+stock,1000,2,-0.25,300,NOT DONE,0x0010E,1052,300,1021,zone 3: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+stock,1000,2,-0.25,900,NOT DONE,0x0010E,774,900,1031,zone 3: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+stock,1000,2,0.3,300,NOT DONE,0x0010E,1008,300,1031,zone 3: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+stock,1000,2,0.3,900,NOT DONE,0x0010E,781,900,1036,zone 3: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+stock,1000,2,-0.3,300,NOT DONE,0x0010E,1057,300,1021,zone 3: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+stock,1000,2,-0.3,900,NOT DONE,0x0010E,773,900,1031,zone 3: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+stock,1000,2,0.4,300,NOT DONE,0x0010E,1066,300,1024,zone 3: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+stock,1000,2,0.4,900,NOT DONE,0x0010E,787,900,1036,zone 3: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+stock,1000,2,-0.4,300,NOT DONE,0x0010E,1114,300,1020,zone 3: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+stock,1000,2,-0.4,900,NOT DONE,0x0010E,770,900,1031,zone 3: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+stock,1000,2,0.5,300,NOT DONE,0x0010E,953,300,1032,zone 3: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+stock,1000,2,0.5,900,NOT DONE,0x0010E,801,900,1037,zone 3: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+stock,1000,2,-0.5,300,NOT DONE,0x0010E,1169,300,1020,zone 3: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+stock,1000,2,-0.5,900,NOT DONE,0x0010E,766,900,1031,zone 3: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+stock,1000,2,0.6,300,NOT DONE,0x0010E,1019,300,1030,zone 3: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+stock,1000,2,0.6,900,NOT DONE,0x0010E,810,900,1044,zone 3: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+stock,1000,2,-0.6,300,NOT DONE,0x0010E,1371,300,1019,zone 3: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+stock,1000,2,-0.6,900,NOT DONE,0x0010E,873,900,1033,zone 3: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+stock,1000,2,1.0,300,NOT DONE,0x0010E,1098,300,1030,zone 3: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
+stock,1000,2,1.0,900,NOT DONE,0x0010E,831,900,1034,zone 3: relay guard tripped: drifted >25C from setpoint for 600s after settling
+stock,1000,2,-1.0,300,NOT DONE,0x0010E,1500,300,1011,zone 1: relay guard tripped: relay cycling but only 7.26C swing in 15.0min (need >=7.33C)
+stock,1000,2,-1.0,900,NOT DONE,0x0010E,822,900,1028,zone 3: relay guard tripped: relay cycling but the reading did not turn after 3 relay fli
