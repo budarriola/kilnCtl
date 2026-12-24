@@ -21,8 +21,24 @@ _Static_assert(ENERGY_RATES_BLOB_BYTES <= PREF_CFG_FS_MAX_LARGE_ITEM, "energy ra
 static EXT_RAM_BSS_ATTR energy_rates_t s_rates; /* PSRAM: DRAM bss budget */
 static bool s_started;
 static uint32_t s_rev;
-static portMUX_TYPE s_mux = portMUX_INITIALIZER_UNLOCKED;
-static cfg_save_lock_t s_save = CFG_SAVE_LOCK_INIT;
+/* Zero-initialised (.bss) and set up by energy_rates_cfg_init_locks() at start: initialised spinlocks and the save
+ * lock would sit in .data (internal DRAM, 108 bytes, budget full). Nothing takes them before start (get/set check
+ * s_started first). */
+static portMUX_TYPE s_mux;
+static cfg_save_lock_t s_save;
+
+static bool s_locks_ready;
+
+static void energy_rates_cfg_init_locks(void)
+{
+    if (s_locks_ready) { /* once: the save lock registers itself with the factory-reset barrier */
+        return;
+    }
+    s_locks_ready = true;
+    s_mux = (portMUX_TYPE)portMUX_INITIALIZER_UNLOCKED;
+    memset(&s_save, 0, sizeof(s_save));
+    s_save.mux = (portMUX_TYPE)portMUX_INITIALIZER_UNLOCKED;
+}
 
 bool energy_rates_cfg_file_validate(const void *bytes, size_t len)
 {
@@ -37,6 +53,7 @@ bool energy_rates_cfg_file_validate(const void *bytes, size_t len)
 
 esp_err_t energy_rates_cfg_start(void)
 {
+    energy_rates_cfg_init_locks();
     uint8_t *blob = (uint8_t *)persist_scratch_alloc(ENERGY_RATES_BLOB_BYTES);
     if (blob == NULL) {
         /* The file's state is unknown: refuse saves (as an unreadable file would), the empty schedule stands. */
@@ -78,12 +95,12 @@ esp_err_t energy_rates_cfg_start(void)
 
 void energy_rates_cfg_get(energy_rates_t *out)
 {
-    portENTER_CRITICAL(&s_mux);
-    if (s_started) {
-        *out = s_rates;
-    } else {
+    if (!s_started) { /* before start the locks are not initialised yet */
         energy_rates_init_empty(out);
+        return;
     }
+    portENTER_CRITICAL(&s_mux);
+    *out = s_rates;
     portEXIT_CRITICAL(&s_mux);
 }
 
@@ -92,6 +109,7 @@ esp_err_t energy_rates_cfg_set(const energy_rates_t *in)
     if (in == NULL || !energy_rates_validate(in, NULL, 0)) {
         return ESP_ERR_INVALID_ARG;
     }
+    energy_rates_cfg_init_locks(); /* idempotent; start() runs first at boot, host tests may save without it */
     uint8_t *blob = (uint8_t *)persist_scratch_alloc(ENERGY_RATES_BLOB_BYTES);
     if (blob == NULL) {
         return ESP_ERR_NO_MEM;
