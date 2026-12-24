@@ -78,6 +78,11 @@ MIN_PERIOD_S = 5.0
 REQUEST_TIMEOUT_S = 5.0
 BACKOFF_STEPS_S = (10.0, 20.0, 40.0, 60.0)
 RELOGIN_INTERVAL_S = 60.0
+#: After this many consecutive network-failed login attempts the spacing grows to SLOW_RELOGIN_INTERVAL_S.
+NET_FAIL_LIMIT = 3
+SLOW_RELOGIN_INTERVAL_S = 600.0
+#: A path that keeps answering 401 with login disabled is retried every this many cycles.
+DENIED_RETRY_CYCLES = 30
 GAP_EVENT_S = 60.0
 MAX_ERR_BODY = 2000
 MAX_TRACE_BYTES = 4 * 1024 * 1024
@@ -86,6 +91,15 @@ ZONES = 3
 
 class RefusedRequest(Exception):
     """A request that is not an allowed read-only GET."""
+
+
+class LoginDisabledError(Exception):
+    """A GET answered 401 and this run may not log in (latch set)."""
+
+    def __init__(self, endpoint: str):
+        super().__init__(f"{endpoint}: needs login, login disabled")
+        self.endpoint = endpoint
+        self.msg = "needs login, login disabled"
 
 
 class PollError(Exception):
@@ -127,6 +141,20 @@ class KilnReadClient:
         self._last_login_attempt: Optional[float] = None
         self.cookie: Optional[str] = None
         self.relogins = 0
+        self.login_disabled = False
+        self.login_disabled_reason = ""
+        self.net_fail_streak = 0
+        self.pending_events: "list[str]" = []
+
+    def session_state(self) -> str:
+        if self.login_disabled:
+            return "login-disabled"
+        return "logged-in" if self.cookie else "anonymous"
+
+    def _disable_login(self, reason: str) -> None:
+        self.login_disabled = True
+        self.login_disabled_reason = reason
+        self.pending_events.append(f"login disabled for this run: {reason}")
 
     def request(self, method: str, path: str) -> "tuple[int, bytes]":
         if str(method).upper() != "GET":
@@ -163,14 +191,35 @@ class KilnReadClient:
             return resp.status, resp.read(MAX_TRACE_BYTES + 1)
 
     def _relogin_and_get(self, path: str) -> "tuple[int, bytes]":
+        if self.login_disabled:
+            raise LoginDisabledError(path)
+        try:
+            http_auth.credentials()
+        except http_auth.HttpAuthError:
+            # Missing credentials: latch before any request is sent.
+            self._disable_login("credentials not set in the environment (no login was attempted)")
+            raise LoginDisabledError(path) from None
         now = self._clock()
-        if self._last_login_attempt is not None and now - self._last_login_attempt < self.relogin_interval_s:
-            raise PollError(path, "HTTP 401 and a login was already attempted less than a minute ago")
+        spacing = SLOW_RELOGIN_INTERVAL_S if self.net_fail_streak >= NET_FAIL_LIMIT else self.relogin_interval_s
+        spacing = max(spacing, self.relogin_interval_s)
+        if self._last_login_attempt is not None and now - self._last_login_attempt < spacing:
+            raise PollError(path, f"HTTP 401 and a login was already attempted less than {spacing:.0f} s ago")
         self._last_login_attempt = now
         try:
             self.cookie = http_auth.login(self.origin, self.timeout)
         except http_auth.HttpAuthError as exc:
-            raise PollError(path, f"login failed: {exc}") from None
+            msg = str(exc)
+            m = re.search(r"was refused: HTTP (\d+)", msg)
+            if m and 400 <= int(m.group(1)) < 500:
+                self._disable_login(f"the kiln rejected the login (HTTP {m.group(1)})")
+                raise LoginDisabledError(path) from None
+            if "returned no" in msg and "cookie" in msg:
+                self._disable_login("the kiln answered the login without a session cookie")
+                raise LoginDisabledError(path) from None
+            # Network error (or a 5xx): not a rejection, but rate-limited harder after repeats.
+            self.net_fail_streak += 1
+            raise PollError(path, f"login failed: {msg}") from None
+        self.net_fail_streak = 0
         self.relogins += 1
         try:
             return self._get(path)
@@ -178,7 +227,6 @@ class KilnReadClient:
             return exc.code, self._read_err(exc)
 
 
-# ---------------------------------------------------------------- extraction
 def _num(v: Any) -> Any:
     if isinstance(v, bool) or v is None:
         return None
@@ -415,6 +463,7 @@ class RunLogger:
         self.tracker = EventTracker()
         self.t0: Optional[float] = None
         self._last_relogins = 0
+        self._denied_until: "dict[str, int]" = {}
         self._end_written = False
         os.makedirs(out_dir, exist_ok=True)
         self.paths = {n: os.path.join(out_dir, n) for n in
@@ -453,7 +502,7 @@ class RunLogger:
             status, body = self.client.get(path)
         except RefusedRequest:
             raise
-        except PollError:
+        except (PollError, LoginDisabledError):
             raise
         except urllib.error.URLError as exc:
             raise PollError(path, f"{type(exc).__name__}: {getattr(exc, 'reason', exc)}") from None
@@ -477,14 +526,23 @@ class RunLogger:
             paths.update(SLOW_PATHS)
         lat_total = 0.0
         lats: dict[str, float] = {}
-        err: Optional[PollError] = None
+        err: Optional[Any] = None
+        denied_errs: "dict[str, str]" = {}
         try:
             for key, path in paths.items():
+                if self._denied_until.get(path, 0) > self.cycle:
+                    continue
                 try:
                     body, lat = self._fetch_json(key, path)
+                except LoginDisabledError as exc:
+                    # Keep polling the other paths; retry this one only every Nth cycle.
+                    denied_errs[path] = exc.msg
+                    self._denied_until[path] = self.cycle + DENIED_RETRY_CYCLES
+                    continue
                 except PollError as exc:
                     err = exc
                     break
+                self._denied_until.pop(path, None)
                 rec[key] = body
                 lats[key] = round(lat, 3)
                 lat_total += lat
@@ -495,9 +553,14 @@ class RunLogger:
             err = PollError("poll", f"{type(exc).__name__}: {exc}")
         if self.t0 is None:
             self.t0 = rec["t"]
-        if err is not None:
+        if err is None and denied_errs and not lats:
+            # Nothing answered at all: treat as a failed cycle (backoff).
+            err = LoginDisabledError(next(iter(denied_errs)))
+        if err is not None or denied_errs:
             self.error_count += 1
-            rec["errors"] = {err.endpoint: err.msg}
+            rec["errors"] = dict(denied_errs)
+            if err is not None:
+                rec["errors"][err.endpoint] = err.msg
         rec["lat"] = lats
         if "exec" in rec or "status" in rec:
             self._write_poll(rec)
@@ -511,6 +574,9 @@ class RunLogger:
         else:
             self._write_poll({"t": rec["t"], "cycle": self.cycle, "kind": "error", "errors": rec.get("errors", {}),
                               "lat": lats})
+        for line in self.client.pending_events:
+            self.event(line)
+        self.client.pending_events.clear()
         if err is not None:
             self.event(f"poll error: {err.endpoint}: {err.msg}"[:400])
         self._echo(self.status_line(rec, err))
@@ -521,7 +587,7 @@ class RunLogger:
         temps = "/".join("-" if row[f"z{i}_temp_c"] is None else f"{row[f'z{i}_temp_c']:.0f}" for i in range(ZONES))
         duty = "/".join("-" if row[f"z{i}_duty"] is None else f"{row[f'z{i}_duty']:.2f}" for i in range(ZONES))
         s = (f"{row['time_iso'][11:19]} cyc {self.cycle} run={row['run_state'] or '-'} T={temps} duty={duty} "
-             f"at={row['at_phase'] or '-'} errs={self.error_count}")
+             f"at={row['at_phase'] or '-'} errs={self.error_count} session={self.client.session_state()}")
         if err:
             s += f" LAST ERROR {err.endpoint}: {err.msg[:60]}"
         return s
@@ -604,6 +670,17 @@ class RunLogger:
 
 
 # ---------------------------------------------------------------- status mode
+def _session_from_events(folder: str) -> str:
+    evp = os.path.join(folder, "events.log")
+    if not os.path.isfile(evp):
+        return "anonymous"
+    with open(evp, "r", encoding="utf-8", errors="replace") as fh:
+        text = fh.read()
+    if "login disabled for this run" in text:
+        return "login-disabled"
+    return "logged-in" if "session re-login" in text else "anonymous"
+
+
 def status_from_folder(folder: str) -> str:
     """Latest state of an existing run folder. Never contacts the kiln."""
     poll = os.path.join(folder, "poll.jsonl")
@@ -640,6 +717,7 @@ def status_from_folder(folder: str) -> str:
     for i in range(ZONES):
         parts.append(f"zone {i}: temp={row[f'z{i}_temp_c']} set={row[f'z{i}_setpoint_c']} "
                      f"duty={row[f'z{i}_duty']} amps={row[f'z{i}_amps']}")
+    parts.append(f"session: {_session_from_events(folder)}")
     parts.append(f"safety tc={row['safety_tc_c']} trip={row['trip_reason_words']} uptime={row['uptime_s']}")
     parts.append(f"autotune state={row['at_state']} phase={row['at_phase']} flags={row['at_flag_names']} "
                  f"t_test stated={row['t_test_stated_c']} taken={row['t_test_taken_c']} "

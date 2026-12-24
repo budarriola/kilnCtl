@@ -51,6 +51,7 @@ class Fake:
         self.require_auth = False
         self.valid_cookie = None
         self.logins = 0
+        self.login_mode = "ok"    # "ok" or an HTTP status for the login POST
 
     def handler(self):
         fake = self
@@ -66,6 +67,11 @@ class Fake:
                     n = int(self.headers.get("Content-Length") or 0)
                     self.rfile.read(n)
                     fake.logins += 1
+                    if fake.login_mode != "ok":
+                        self.send_response(int(fake.login_mode))
+                        self.send_header("Content-Length", "0")
+                        self.end_headers()
+                        return
                     fake.valid_cookie = f"sid{fake.logins}"
                     self.send_response(200)
                     self.send_header("Set-Cookie", f"{http_auth.SESSION_COOKIE_NAME}={fake.valid_cookie}; Path=/")
@@ -428,3 +434,142 @@ def test_cli_once_end_to_end(fake, tmp_path):
     out = tmp_path / "cli"
     assert krl.main(["--host", fake.host, "--once", "--out", str(out)]) == 0
     assert (out / "poll.jsonl").exists() and (out / "snapshot_end.json").exists()
+
+
+# ---------------------------------------------------------------- login safety
+def _clocked_logger(fake, tmp_path, **kw):
+    now = {"t": 1000.0}
+    client = krl.KilnReadClient(fake.host, timeout=0.5, clock=lambda: now["t"])
+    lg = krl.RunLogger(client, str(tmp_path / "run"), period_s=0.01, sleep=lambda s: None, **kw)
+    return lg, client, now
+
+
+def _events(tmp_path):
+    with open(tmp_path / "run" / "events.log", encoding="utf-8") as fh:
+        return fh.read()
+
+
+@pytest.mark.parametrize("mode", ["401", "403", "429"])
+def test_rejected_login_latches_after_one_request(fake, tmp_path, mode):
+    fake.require_auth = True
+    fake.login_mode = mode
+    lg, client, now = _clocked_logger(fake, tmp_path)
+    for _ in range(720):              # 2 hours at 10 s
+        now["t"] += 10.0
+        lg.poll_once()
+    assert fake.logins == 1
+    assert _events(tmp_path).count("login disabled for this run") == 1
+    assert client.session_state() == "login-disabled"
+    assert "not-a-real-password" not in _events(tmp_path)
+
+
+def test_latched_401_keeps_other_paths_and_no_backoff(fake, tmp_path):
+    fake.require_auth = True
+    fake.login_mode = "401"
+    lg, client, now = _clocked_logger(fake, tmp_path)
+    open_paths = {"/api/profile_exec"}
+    orig = fake.handler
+
+    # Make one path open by making the fake skip auth for it.
+    def handler():
+        H = orig()
+        base = H._do
+
+        def _do(self, method):
+            if self.path.split("?")[0] in open_paths:
+                saved = fake.require_auth
+                fake.require_auth = False
+                try:
+                    return base(self, method)
+                finally:
+                    fake.require_auth = saved
+            return base(self, method)
+        H._do = _do
+        return H
+    fake.handler = handler
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), fake.handler())
+    srv.daemon_threads = True
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    client.origin = f"http://127.0.0.1:{srv.server_address[1]}"
+    try:
+        oks = []
+        for _ in range(62):
+            now["t"] += 10.0
+            oks.append(lg.poll_once())
+        rows = lines(tmp_path / "run" / "poll.jsonl")
+        # open endpoint recorded every cycle even though others are denied
+        assert sum(1 for r in rows if "exec" in r) == 62
+        assert all("errors" in r for r in rows[:1])
+        assert fake.logins == 1
+        # denied paths retried only every 30th cycle: 3 attempts (cycles 1, 31, 61) at most
+        status_gets = [1 for m, p in fake.requests if m == "GET" and p == "/api/control"]
+        assert len(status_gets) <= 3
+        assert lg.fail_streak == 0
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
+def test_missing_credentials_send_no_login(fake, tmp_path, monkeypatch):
+    monkeypatch.delenv(http_auth.USERNAME_ENV)
+    monkeypatch.delenv(http_auth.PASSWORD_ENV)
+    fake.require_auth = True
+    lg, client, now = _clocked_logger(fake, tmp_path)
+    for _ in range(5):
+        now["t"] += 10.0
+        lg.poll_once()
+    assert fake.logins == 0
+    assert [p for m, p in fake.requests if m == "POST"] == []
+    assert _events(tmp_path).count("login disabled for this run") == 1
+    assert "not set in the environment" in _events(tmp_path)
+
+
+def test_three_network_failures_slow_the_spacing_and_success_clears(tmp_path, monkeypatch):
+    calls = []
+    mode = {"fail": True}
+
+    def fake_login(origin, timeout=None, password_override=None):
+        calls.append(1)
+        if mode["fail"]:
+            raise http_auth.HttpAuthError("POST x/api/auth/login failed: URLError: timed out")
+        return "sidX"
+    monkeypatch.setattr(http_auth, "login", fake_login)
+    now = {"t": 0.0}
+    c = krl.KilnReadClient("127.0.0.1:1", clock=lambda: now["t"])
+    for _ in range(3):
+        now["t"] += 61
+        with pytest.raises(krl.PollError):
+            c._relogin_and_get("/api/status")
+    assert len(calls) == 3 and not c.login_disabled
+    now["t"] += 61                      # 1 min is no longer enough
+    with pytest.raises(krl.PollError):
+        c._relogin_and_get("/api/status")
+    assert len(calls) == 3
+    now["t"] += 600
+    mode["fail"] = False
+    monkeypatch.setattr(c, "_get", lambda path: (200, b"{}"))
+    assert c._relogin_and_get("/api/status")[0] == 200
+    assert c.net_fail_streak == 0 and c.session_state() == "logged-in"
+    assert len(calls) == 4
+
+
+def test_session_expiry_relogin_still_works(fake, tmp_path):
+    test_relogin_at_most_once_per_minute(fake, tmp_path)
+
+
+def test_status_line_and_status_mode_show_session(fake, tmp_path, capsys):
+    fake.require_auth = True
+    lines_out = []
+    client = krl.KilnReadClient(fake.host, timeout=0.5)
+    lg = krl.RunLogger(client, str(tmp_path / "run"), period_s=0.01, sleep=lambda s: None, echo=lines_out.append)
+    lg.poll_once()
+    assert "session=logged-in" in lines_out[-1]
+    krl.main(["--status", str(tmp_path / "run")])
+    assert "session: logged-in" in capsys.readouterr().out
+
+
+def test_never_calls_logout(fake, tmp_path, monkeypatch):
+    monkeypatch.setattr(http_auth, "logout", lambda *a, **k: pytest.fail("logout called"))
+    fake.require_auth = True
+    make_logger(fake, tmp_path).run(once=True)
+    assert all(p != http_auth.LOGOUT_PATH for m, p in fake.requests)
