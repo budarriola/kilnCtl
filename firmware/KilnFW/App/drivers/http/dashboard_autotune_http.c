@@ -193,6 +193,9 @@ static __attribute__((noinline)) int az_status_append(char *json, size_t cap, in
     o += (size_t)w;
     if (o + 24 >= cap) goto undo;
     o += (size_t)az_num(json + o, cap - o, st->az_t_stated_c, (int)UNIT_PREF_KIND_ABSOLUTE, "%.1f");
+    w = snprintf(json + o, cap - o, ",\"t_test_defaulted\":%s", st->az_t_defaulted ? "true" : "false"); /* atpage: the stated value was the default (blank field) */
+    if (w < 0 || (size_t)w >= cap - o) goto undo;
+    o += (size_t)w;
     w = snprintf(json + o, cap - o, ",\"az_tuned_zones\":[");
     if (w < 0 || (size_t)w >= cap - o) goto undo;
     o += (size_t)w;

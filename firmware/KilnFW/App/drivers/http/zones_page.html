@@ -3925,7 +3925,7 @@ function azParseStatus(s) {
     tracePeriodS: azNum(s.trace_period_s), dwellS: azNum(s.az_dwell_s),
     abortReason: s.abort_reason ? String(s.abort_reason) : '',
     restored: s.az_restored === true, savedAtS: azNum(s.az_saved_at_s) || 0,
-    unit: s.temp_unit === 'F' || s.temp_unit === 'f' ? 'f' : 'c', tTestC: azNum(s.t_test_c), tStatedC: azNum(s.t_test_stated_c), rows: rows
+    unit: s.temp_unit === 'F' || s.temp_unit === 'f' ? 'f' : 'c', tTestC: azNum(s.t_test_c), tStatedC: azNum(s.t_test_stated_c), tDefaulted: s.t_test_defaulted === true, rows: rows
   };
 }
 function azFlaggedNames(p) { return p.flagNames.filter(function (n) { return AZ_FLAGGED.indexOf(n) >= 0; }); }
@@ -3946,15 +3946,29 @@ function azEndReason(p) {
   if (p.state !== 'aborted' || p.abortReason || azFlaggedNames(p).length) return '';
   return 'The run ended without a result and the board gave no reason.';
 }
-/* The stated test temperature against the one it was taken at (the climb detector and the 16 hour budget both lower it); '' when they agree within 5 C or either is unknown. */
+/* The stated test temperature against the one the test was taken at, one branch per cause ('' when they agree within 5 C, either is unknown, or no cause is known).
+ * A run that was stopped before the dwell (flag reach_stop, or no dwell_done once the run has ended) took no test: t_test_c is then only where it stopped. */
+function azStatedCause(p, f, y) {
+  var fin = p.state === 'done' || p.state === 'aborted';
+  if (f.indexOf('reach_stop') >= 0 || (fin && f.indexOf('dwell_done') < 0)) return 'The run stopped at ' + y + ' before a test was taken.';
+  if (f.indexOf('dwell_done') < 0) return '';
+  if (f.indexOf('t_test_budget') >= 0) return 'The kiln climbed too slowly to reach it in the time allowed, so the test was taken at ' + y + '.';
+  if (f.indexOf('hr_fired') >= 0) return 'A zone stopped climbing before the kiln reached it, so the test was taken at ' + y + '.';
+  return '';
+}
 function azStatedLine(p) {
   if (p.tStatedC === null || p.tTestC === null || !(p.tStatedC > 0) || Math.abs(p.tStatedC - p.tTestC) <= 5) return '';
-  return 'You asked for ' + azTempText(p.tStatedC, p.unit) + '. The kiln climbed too slowly to reach it in the time allowed, so the test was taken at ' + azTempText(p.tTestC, p.unit) + '.';
+  var why = azStatedCause(p, p.flagNames, azTempText(p.tTestC, p.unit));
+  if (!why) return '';
+  return (p.tDefaulted ? 'The default test temperature ' + azTempText(p.tStatedC, p.unit) + ' was used.' : 'You asked for ' + azTempText(p.tStatedC, p.unit) + '.') + ' ' + why;
 }
+/* The highest allowed test temperature as shown (the same rule as az_limit_shown in autotune_engine_allzones.c): floored to a whole degree in the user's unit,
+ * so the number shown typed back is accepted and one whole degree more is refused. The 0.005 is float slop for a limit that is a whole degree in F. */
+function azLimitShown(c, unit) { var d = azC2U(c, unit); return d === null ? null : Math.floor(d + 0.005); }
 /* The start form's hint: what a blank field uses on this kiln and the highest value the start accepts (status fields t_test_default_c, t_test_max_c; '' when absent). */
 function azDefaultHint(s, unit) {
   if (!s || azNum(s.t_test_default_c) === null || azNum(s.t_test_max_c) === null) return '';
-  return 'Blank = ' + azTempText(s.t_test_default_c, unit) + ' on this kiln. Highest allowed: ' + azTempText(s.t_test_max_c, unit) + '.';
+  return 'Blank = ' + azTempText(s.t_test_default_c, unit) + ' on this kiln. Highest allowed: ' + azLimitShown(s.t_test_max_c, unit) + ' ' + azUnitLabel(unit) + '.';
 }
 function azNoteLine(p) {
   var n = p.flagNames.filter(function (x) { return AZ_FLAGGED.indexOf(x) < 0; });

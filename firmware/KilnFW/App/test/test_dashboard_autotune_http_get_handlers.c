@@ -306,8 +306,14 @@ static void test_az_status(void)
     TEST_CHECK(strstr(s_reply, "\"t_test_stated_c\":null") != NULL, "atpage: no stated value (NaN) reads null");
     TEST_CHECK(strstr(s_reply, "\"t_test_default_c\":910.0,\"t_test_max_c\":1280.0}") != NULL, "atpage: the start form's default and highest allowed value, last in the document");
     f_status.az_t_stated_c = 1220.0f;
+    f_status.az_t_defaulted = true;
     get(autotune_status_get_handler);
-    TEST_CHECK(strstr(s_reply, "\"t_test_c\":1000.0,\"t_test_stated_c\":1220.0,\"az_tuned_zones\"") != NULL, "atpage: stated T_test reported beside the taken one");
+    TEST_CHECK(strstr(s_reply, "\"t_test_stated_c\":1220.0,\"t_test_defaulted\":true,\"az_tuned_zones\"") != NULL, "atpage: the status says the stated value was the default");
+    f_status.az_t_defaulted = false;
+    get(autotune_status_get_handler);
+    TEST_CHECK(strstr(s_reply, "\"t_test_defaulted\":false,") != NULL, "atpage: and false when it was stated");
+    get(autotune_status_get_handler);
+    TEST_CHECK(strstr(s_reply, "\"t_test_c\":1000.0,\"t_test_stated_c\":1220.0,\"t_test_defaulted\":false,\"az_tuned_zones\"") != NULL, "atpage: stated T_test reported beside the taken one");
     f_bounds_ok = false;
     get(autotune_status_get_handler);
     TEST_CHECK(strstr(s_reply, "\"t_test_default_c\":null,\"t_test_max_c\":null}") != NULL && s_reply[s_reply_len - 1] == '}', "atpage: no tunable zone gives null bounds, document still closed");

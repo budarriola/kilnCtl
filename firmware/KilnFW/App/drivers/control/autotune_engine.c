@@ -2130,6 +2130,7 @@ void autotune_engine_get_status(autotune_engine_status_t *out)
     out->trace_period_s = s_at.az_trace_period_s ? s_at.az_trace_period_s : (uint16_t)AUTOTUNE_ENGINE_SAMPLE_PERIOD_S;
     out->az_t_test_c = s_at.az_t_test_c;
     out->az_t_stated_c = s_at.az_t_stated_c;
+    out->az_t_defaulted = s_at.az_t_defaulted;
     for (int i = 0; i < 3; i++) {
         out->az_k_i[i] = s_at.az_k_i[i];
         out->az_w_i[i] = s_at.az_w_i[i];

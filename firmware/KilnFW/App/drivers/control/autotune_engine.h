@@ -117,6 +117,7 @@ typedef struct {
     /* E3l: the dwell's measured result (valid when AUTOTUNE_AZ_FLAG_DWELL_DONE is set; indexed by ZONE NUMBER (slot z = zone z, set only for
      * the tuned zones; every other slot is NaN = unmeasured). az_t_test_c is the T_test the climb ended on (the fired zone's last finite reading, or the nominal). */
     float    az_t_test_c;
+    bool     az_t_defaulted;     /* atpage: az_t_stated_c is the default that was used (the field was blank) */
     float    az_t_stated_c;      /* atpage: the T_test stated at the start (or the default that was used), C; NaN = none (idle, or a result restored from flash). Compare with az_t_test_c: the climb detector or the 16 h budget can lower the test */
     float    az_k_i[3];          /* K_i = (T_test - T_amb) / u_inf,i, C per delivered duty */
     float    az_w_i[3];          /* w_i = u_inf,i / mean(u_inf) */

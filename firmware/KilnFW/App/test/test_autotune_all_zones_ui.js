@@ -9,7 +9,7 @@ let failed = 0;
 function assert(c, l) { if (c) console.log('PASS: ' + l); else { failed++; console.log('FAIL: ' + l); } }
 const m = Z.match(/\/\/ AZ_PURE_BEGIN\r?\n([\s\S]*?)\/\/ AZ_PURE_END/);
 assert(!!m, 'found AZ_PURE block');
-const az = new Function(m[1] + '; return {parse:azParseStatus,text:azTempText,flagLine:azFlagLine,note:azNoteLine,isFlagged:azIsFlagged,accEn:azAcceptEnabled,FLAGGED:AZ_FLAGGED,FLAGTEXT:AZ_FLAG_TEXT,NOTE:AZ_NOTE_TEXT,flagged:azFlaggedNames,body:azStartBody,err:azErrorText,html:azResultsHtml,line:azStatusLine,acc:azAcceptedText,nextMsg:azNextAcceptedMsg,shown:azShownStatus,relayWarn:azRelayStopWarn,startWarn:azStartWarning,nar:azNotAcceptableReason,stated:azStatedLine,endReason:azEndReason,hint:azDefaultHint};')();
+const az = new Function(m[1] + '; return {parse:azParseStatus,text:azTempText,flagLine:azFlagLine,note:azNoteLine,isFlagged:azIsFlagged,accEn:azAcceptEnabled,FLAGGED:AZ_FLAGGED,FLAGTEXT:AZ_FLAG_TEXT,NOTE:AZ_NOTE_TEXT,flagged:azFlaggedNames,body:azStartBody,err:azErrorText,html:azResultsHtml,line:azStatusLine,acc:azAcceptedText,nextMsg:azNextAcceptedMsg,shown:azShownStatus,relayWarn:azRelayStopWarn,startWarn:azStartWarning,nar:azNotAcceptableReason,stated:azStatedLine,endReason:azEndReason,hint:azDefaultHint,limit:azLimitShown};')();
 const esc = function (s) { return s; };
 const st = { state: 'done', method: 'allzones', az_phase: 7, az_phase_name: 'DWELL', az_flags: 0, az_flag_names: [], est_remaining_s: 600,
   trace_period_s: 40, az_dwell_s: 900, temp_unit: 'F', t_test_c: 100, az_tuned_zones: [0, 2], az_k_i: [1.5, null], az_w_i: [0.5, 0.25], az_kprime_dwell: [null, 2] };
@@ -211,14 +211,41 @@ assert(/azDiscardBtn'\)\.disabled = !\(fin && !azBusy\)/.test(Z), 'L6: Discard i
 assert(az.startWarn('{"ok":true,"scope":"all","warning":"predicted run 14.2 h"}') === 'predicted run 14.2 h' && az.startWarn('{"ok":true,"scope":"all"}') === '' && az.startWarn('not json') === '', 'AT-FIT: the start response warning is read, absent or unreadable gives none');
 assert(/azStartWarn = azStartWarning\(t\); window\.kcRunStarted\(azStartWarn/.test(Z) && /' Warning: ' \+ azStartWarn/.test(Z), 'AT-FIT: the start warning is kept and shown on the status line while the run is active');
 { // atpage: stated against taken, the start form's default hint, and an end reason for every run that ends without a result
-  const lowered = function (extra) { return az.parse(Object.assign({}, st, { temp_unit: 'C', t_test_c: 1136, t_test_stated_c: 1220 }, extra)); };
-  assert(az.stated(lowered()) === 'You asked for 1220 \u00b0C. The kiln climbed too slowly to reach it in the time allowed, so the test was taken at 1136 \u00b0C.', 'atpage: stated 1220 and taken 1136 read as one plain sentence (C)');
-  assert(/You asked for 2228 \u00b0F\. .* taken at 2077 \u00b0F\.$/.test(az.stated(lowered({ temp_unit: 'F' }))), 'atpage: the same sentence in F');
-  assert(az.stated(lowered({ az_flag_names: ['t_test_budget'] })) === az.stated(lowered({ az_flag_names: ['hr_fired'] })), 'atpage: the budget lowering and the climb detector lowering share one wording');
-  assert(/test 1136 \u00b0C.*\. You asked for 1220/.test(az.line(lowered({ state: 'running' }))) && /You asked for 1220/.test(az.line(lowered())), 'atpage: shown on the status line during the run and in the result');
+  const lowered = function (extra) { return az.parse(Object.assign({}, st, { temp_unit: 'C', t_test_c: 1136, t_test_stated_c: 1220, az_flag_names: ['dwell_done', 'hr_fired'] }, extra)); };
+  const bud = { az_flag_names: ['dwell_done', 't_test_budget'] }, hr = { az_flag_names: ['dwell_done', 'hr_fired'] };
+  assert(az.stated(lowered(bud)) === 'You asked for 1220 \u00b0C. The kiln climbed too slowly to reach it in the time allowed, so the test was taken at 1136 \u00b0C.', 'atpage: budget lowering, sentence (C)');
+  assert(az.stated(lowered(hr)) === 'You asked for 1220 \u00b0C. A zone stopped climbing before the kiln reached it, so the test was taken at 1136 \u00b0C.', 'atpage: climb detector lowering, sentence (C)');
+  assert(az.stated(lowered(Object.assign({ az_flag_names: ['dwell_done', 'reach_stop'] }))) === 'You asked for 1220 \u00b0C. The run stopped at 1136 \u00b0C before a test was taken.', 'atpage: reach stop, sentence (C)');
+  assert(az.stated(lowered({ az_flag_names: ['reach_stop', 'hr_fired'] })) === 'You asked for 1220 \u00b0C. The run stopped at 1136 \u00b0C before a test was taken.', 'atpage: reach stop wins over the other flags');
+  assert(az.stated(lowered({ az_flag_names: [], state: 'aborted' })) === 'You asked for 1220 \u00b0C. The run stopped at 1136 \u00b0C before a test was taken.', 'atpage: a finished run with no dwell took no test');
+  assert(az.stated(lowered({ az_flag_names: ['hr_fired'], state: 'done' })).indexOf('before a test was taken') > 0, 'atpage: hr_fired without dwell_done on a finished run took no test');
+  assert(az.stated(lowered({ az_flag_names: ['hr_fired'], state: 'running' })) === '', 'atpage: a running run with no dwell yet says nothing');
+  assert(az.stated(lowered({ az_flag_names: ['dwell_done'] })) === '', 'atpage: a dwell with neither cause says nothing');
+  for (const e of [bud, hr, { az_flag_names: ['reach_stop'] }]) assert(!/so the test was taken at/.test(az.stated(lowered(e))) === (e.az_flag_names.indexOf('reach_stop') >= 0), 'atpage: "test was taken" appears only when a test was taken: ' + e.az_flag_names);
+  assert(!/test was taken at/.test(az.line(lowered({ az_flag_names: ['reach_stop'] }))) && /before a test was taken/.test(az.line(lowered({ az_flag_names: ['reach_stop'] }))), 'atpage: the status line after a reach stop never says a test was taken at');
+  assert(az.stated(lowered(Object.assign({ temp_unit: 'F' }, bud))) === 'You asked for 2228 \u00b0F. The kiln climbed too slowly to reach it in the time allowed, so the test was taken at 2077 \u00b0F.', 'atpage: budget sentence (F)');
+  assert(az.stated(lowered(Object.assign({ temp_unit: 'F' }, hr))) === 'You asked for 2228 \u00b0F. A zone stopped climbing before the kiln reached it, so the test was taken at 2077 \u00b0F.', 'atpage: climb detector sentence (F)');
+  assert(az.stated(lowered({ temp_unit: 'F', az_flag_names: ['reach_stop'] })) === 'You asked for 2228 \u00b0F. The run stopped at 2077 \u00b0F before a test was taken.', 'atpage: reach stop sentence (F)');
+  assert(az.stated(lowered({ t_test_defaulted: true, az_flag_names: ['dwell_done', 't_test_budget'] })) === 'The default test temperature 1220 \u00b0C was used. The kiln climbed too slowly to reach it in the time allowed, so the test was taken at 1136 \u00b0C.', 'atpage: default wording with the budget (C)');
+  assert(az.stated(lowered({ t_test_defaulted: true, temp_unit: 'F', az_flag_names: ['reach_stop'] })) === 'The default test temperature 2228 \u00b0F was used. The run stopped at 2077 \u00b0F before a test was taken.', 'atpage: default wording after a reach stop (F)');
+  assert(az.stated(lowered({ t_test_defaulted: true, az_flag_names: ['dwell_done', 'hr_fired'] })).indexOf('The default test temperature 1220') === 0 && az.stated(lowered(hr)).indexOf('You asked for') === 0, 'atpage: default wording only when the status says defaulted');
+  assert(/You asked for 1220/.test(az.line(lowered())) && !/You asked for/.test(az.line(lowered({ state: 'running', az_flag_names: ['hr_fired'] }))), 'atpage: shown in the result; during the run before the dwell nothing is said');
+  assert(/You asked for 1220/.test(az.line(lowered({ state: 'running' }))), 'atpage: shown on the status line once the dwell is done');
   assert(az.stated(lowered({ t_test_stated_c: 1140 })) === '' && az.stated(lowered({ t_test_stated_c: 1141 })) === '', 'atpage: a difference of 5 C or less is not announced');
   assert(az.stated(lowered({ t_test_stated_c: 1142 })) !== '' && az.stated(lowered({ t_test_c: 1230, t_test_stated_c: 1220 })) !== '', 'atpage: more than 5 C either way is announced');
   assert(az.stated(lowered({ t_test_stated_c: null })) === '' && az.stated(lowered({ t_test_c: null })) === '' && az.stated(lowered({ t_test_stated_c: 0 })) === '', 'atpage: nothing is said when either value is unknown');
+  { // the shown limit typed back is accepted by the firmware rule (limit + 0.06 C) and one display degree more is refused: every whole-degree C and F maximum, both units
+    const f = Math.fround; let bad = 0, n = 0;
+    const maxima = []; for (let c = 900; c <= 1400; c++) maxima.push(c); for (let F = 1652; F <= 2552; F++) maxima.push((F - 32) * 5 / 9);
+    for (const mx of maxima) for (const u of ['c', 'f']) {
+      n++;
+      const L = f(f(mx) - 20), shown = az.limit(L, u);
+      const sent = function (d) { return f(Number((u === 'f' ? (d - 32) * 5 / 9 : d).toFixed(1))); };
+      const text = az.hint({ t_test_default_c: 700, t_test_max_c: L }, u);
+      if (sent(shown) > L + f(0.06) || !(sent(shown + 1) > L + f(0.06)) || text.indexOf('Highest allowed: ' + shown + ' \u00b0' + u.toUpperCase() + '.') < 0) bad++;
+    }
+    assert(bad === 0 && n === 2804, 'atpage: the hint limit is floored in the user unit, accepted typed back, +1 degree refused (' + n + ' cases, ' + bad + ' failures)');
+  }
   assert(az.hint({ t_test_default_c: 910, t_test_max_c: 1280 }, 'c') === 'Blank = 910 \u00b0C on this kiln. Highest allowed: 1280 \u00b0C.', 'atpage: the default hint names both values (C)');
   assert(az.hint({ t_test_default_c: 910, t_test_max_c: 1280 }, 'f') === 'Blank = 1670 \u00b0F on this kiln. Highest allowed: 2336 \u00b0F.', 'atpage: the default hint in F');
   assert(az.hint({ t_test_default_c: null, t_test_max_c: null }, 'c') === '' && az.hint({}, 'c') === '' && az.hint(null, 'c') === '', 'atpage: no hint without the values');

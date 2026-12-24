@@ -9016,6 +9016,45 @@ static void test_az_tuned_set_reasons(void)
     TEST_CHECK(strstr(autotune_az_excl_str(AUTOTUNE_AZ_EXCL_ON_OFF), "on/off") != NULL, "reason text");
 }
 
+/* atpage: for every whole-degree kiln maximum 900..1400 C, and every whole-degree F maximum over the same range (stored as the float C the page sends),
+ * in both units: the limit the message names, typed back the way the page sends it (0.1 C steps), is accepted; one whole display degree more is refused and
+ * the refusal names the same number. The shown number is computed here independently (floor in the user's unit). */
+static void atpage_round_trip_one(float max_c, bool f_unit, int *bad)
+{
+    char err[200];
+    const double lim_c = (double)max_c - 20.0;
+    const int shown = (int)floor((f_unit ? lim_c * 9.0 / 5.0 + 32.0 : lim_c) + 0.005);
+    for (int plus = 0; plus < 2; plus++) {
+        const double typed = shown + plus; /* in the user's unit */
+        const double c = f_unit ? (typed - 32.0) * 5.0 / 9.0 : typed;
+        const float sent = (float)(floor(c * 10.0 + 0.5) / 10.0); /* the page: c.toFixed(1) */
+        az_reset();
+        unit_pref_fake_set(f_unit ? UNIT_PREF_FAHRENHEIT : UNIT_PREF_CELSIUS);
+        for (int z = 0; z < 3; z++) s_stub_max_temp_z[z] = max_c;
+        err[0] = '\0';
+        const bool ok = autotune_engine_run_all(sent, err, sizeof(err));
+        const bool refused_for_t = strstr(err, "Test temperature") != NULL;
+        char want[48];
+        snprintf(want, sizeof(want), "The highest allowed is %d %s.", shown, f_unit ? "F" : "C");
+        if (plus == 0 ? (ok || refused_for_t) : (ok || !refused_for_t || strstr(err, want) == NULL)) {
+            if (*bad < 5) printf("  round trip: max %.4f C %s shown %d plus %d sent %.1f -> ok=%d \"%s\"\n", (double)max_c, f_unit ? "F" : "C", shown, plus, (double)sent, (int)ok, err);
+            (*bad)++;
+        }
+    }
+}
+
+static void atpage_round_trip_loop(void)
+{
+    int bad = 0, n = 0;
+    for (int f_unit = 0; f_unit < 2; f_unit++) {
+        for (int mx = 900; mx <= 1400; mx++, n++) atpage_round_trip_one((float)mx, f_unit != 0, &bad);
+        for (int mf = 1652; mf <= 2552; mf++, n++) atpage_round_trip_one((float)(((double)mf - 32.0) * 5.0 / 9.0), f_unit != 0, &bad);
+    }
+    char msg[120];
+    snprintf(msg, sizeof(msg), "atpage: the shown limit is accepted and one display degree more refused, %d maximum x unit cases, %d failures", n, bad);
+    TEST_CHECK(bad == 0, msg);
+}
+
 static void test_az_prestart_refusals(void)
 {
     TEST_SECTION("E3f: autotune_engine_run_all() refuses before heat, in the user's unit; a clean start is 'not available'");
@@ -9036,7 +9075,7 @@ static void test_az_prestart_refusals(void)
     /* case 14: T_test above the kiln max (the lowest tuned zone's max_temp_c) */
     az_reset();
     s_stub_max_temp_z[1] = 1000.0f;
-    az_expect_refused(1100.0f, "above the kiln maximum 1000.0C", "T_test above the lowest tuned max");
+    az_expect_refused(1100.0f, "Test temperature 1100 C is above the kiln maximum 1000 C (zone 2). The highest allowed is 980 C.", "T_test above the lowest tuned max");
     az_reset();
     s_stub_max_temp_z[1] = 1000.0f;
     TEST_CHECK(!autotune_engine_run_all(980.0f, err, sizeof(err)) && strstr(err, "not available") != NULL,
@@ -9067,6 +9106,8 @@ static void test_az_prestart_refusals(void)
     s_stub_max_temp_z[1] = 1000.0f;
     TEST_CHECK(!autotune_engine_run_all(980.0f, err, sizeof(err)) && strstr(err, "not available") != NULL, "atpage: exactly max - 20 C is accepted in F too");
     az_reset();
+    az_reset();
+    atpage_round_trip_loop();
     az_reset();
     az_expect_refused(NAN, "not a number", "T_test NaN");
     az_reset();
@@ -9182,7 +9223,7 @@ static void test_az_refusals_in_fahrenheit(void)
     unit_pref_fake_set(UNIT_PREF_FAHRENHEIT);
     s_stub_max_temp_z[1] = 1000.0f;
     char err[200] = {0};
-    TEST_CHECK(!autotune_engine_run_all(1100.0f, err, sizeof(err)) && strstr(err, "2012.0F") != NULL && strstr(err, "1832.0F") != NULL &&
+    TEST_CHECK(!autotune_engine_run_all(1100.0f, err, sizeof(err)) && strstr(err, "2012 F") != NULL && strstr(err, "1832 F") != NULL &&
                    strstr(err, "C") == NULL,
                "T_test refusal is in F, with no C left in the text");
     az_reset();
@@ -9546,6 +9587,19 @@ static void test_e3k_start_and_schedule(void)
     TEST_CHECK(k_run_all(150.0f, err, sizeof(err)) && s_stub_at_prof.segment_count == 2 && s_stub_at_prof.segments[0].target_c == 120.0f &&
                    s_stub_at_prof.segments[1].target_c == 150.0f && s_stub_at_prof.segments[1].dwell_min == PROFILE_EXEC_AT_OPEN_DWELL_MIN,
                "T_cp within 100 C of the candle: the checkpoint is skipped");
+    {
+        autotune_engine_status_t sd;
+        autotune_engine_get_status(&sd);
+        TEST_CHECK(!sd.az_t_defaulted && sd.az_t_stated_c == 150.0f, "atpage: a stated T_test starts a run whose status says not defaulted");
+    }
+    k_start();
+    {
+        autotune_engine_status_t sd;
+        TEST_CHECK(autotune_engine_run_all(0.0f, err, sizeof(err)), "atpage: a blank field starts");
+        autotune_engine_get_status(&sd);
+        TEST_CHECK(sd.az_t_defaulted && fabsf(sd.az_t_stated_c - autotune_az_default_t_test_c(1300.0f)) < 0.01f, "atpage: a blank field (0): the status says the stated value is the default, and carries the default");
+    }
+    k_start();
     /* Q4 / plan: min(150 C/h, max_ramp) */
     k_start();
     s_stub_get_max_ramp_value = 60.0f;
@@ -10085,6 +10139,7 @@ static void test_e3l_climb_and_dwell(void)
             autotune_engine_get_status(&sd);
             TEST_CHECK(fabsf(sd.az_t_stated_c - K_TT_NOMINAL_C) < 0.01f && fabsf(sd.az_t_test_c - 905.0f) < 0.01f,
                        "atpage: after the climb detector lowered the test the status carries both the stated level (nominal) and where it was taken (905)");
+            TEST_CHECK(!sd.az_t_defaulted, "atpage: k_run_all maps a blank to the nominal, which is a stated value");
             TEST_CHECK((AUTOTUNE_AZ_ACCEPT_BLOCK_FLAGS & AUTOTUNE_AZ_FLAG_HR_FIRED) == 0u && (AUTOTUNE_AZ_ACCEPT_BLOCK_FLAGS & AUTOTUNE_AZ_FLAG_T_TEST_BUDGET) != 0u,
                        "atpage: accept rule unchanged: a detector-lowered test is not a blocking flag, a budget-lowered one is");
         }

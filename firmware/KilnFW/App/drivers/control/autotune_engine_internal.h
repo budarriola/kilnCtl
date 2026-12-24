@@ -808,6 +808,7 @@ typedef struct {
     bool     az_restore_done; /* the one boot restore attempt has run (or was cancelled by a dismiss / new start) */
     bool     az_erase_pending; /* a single-zone start replaced the stored result under s_at.lock; the engine tick erases the file outside the lock */
     float    az_t_amb_c, az_t_cp_c; /* E5: the run's ambient and checkpoint temperature (the loss model's range), NaN = none */
+    bool     az_t_defaulted;  /* atpage: az_t_stated_c is the default (the field was blank); not persisted */
     float    az_t_stated_c;   /* atpage: the T_test the owner stated (or the default that was used) at the start; az_t_test_c is where the test was really taken (NaN = no run) */
     float    az_t_test_c;     /* E3l: the T_test the climb ended on, and the dwell result (NaN = none); copied out by the exit funnel */
     float    az_k_i[3], az_w_i[3], az_kprime_dwell[3], az_l_meas_s[3];
@@ -1148,7 +1149,7 @@ bool autotune_prestart_zone_checks(uint8_t zone_index, char *err_msg, size_t err
 #define AUTOTUNE_AZ_T_TEST_LOW_KILN_C 800.0f /* the default T_test is never under min(0.85 x max, this): 765 C on a 900 C kiln, 800 C on 1000 C, unchanged 910 C on 1300 C */
 #define AUTOTUNE_AZ_T_TEST_DEFAULT_FRACTION 0.70f /* of the lowest tuned zone max_temp_c (owner_real study 2026-12-20: 9.7-11.5 h on every owner variant and mismatch, completes where 0.85 fails) */
 #define AUTOTUNE_AZ_T_TEST_KILN_MARGIN_C 20.0f  /* atpage: a STATED T_test above (lowest tuned max_temp_c - this) is refused at the start (the dwell overshoots by up to 7 C; ATHIGH study); the default is never refused */
-#define AUTOTUNE_AZ_T_TEST_KILN_MARGIN_TOL_C 0.05f /* a limit typed in F and converted back differs from the exact C value by float rounding */
+#define AUTOTUNE_AZ_T_TEST_KILN_MARGIN_TOL_C 0.06f /* the page sends 0.1 C steps: rounding a typed value adds at most 0.05 C, plus 0.01 for float32 and the 0.005 degree floor slop. Must stay under 0.1 C: the next whole F above a limit that is a whole C is at least 0.2 F = 0.11 C away */
 #define AUTOTUNE_AZ_T_TEST_MARGIN_C 100.0f      /* every tuned zone must read below T_test - this (Q19) */
 #define AUTOTUNE_AZ_S8_MARGIN 0.8f              /* commanded rate must stay under this x an enabled S8 threshold */
 

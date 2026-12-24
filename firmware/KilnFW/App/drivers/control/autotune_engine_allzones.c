@@ -216,28 +216,28 @@ static AZ_NOINLINE bool az_limits(uint8_t mask, float *kiln_max_c, uint8_t *kiln
     return true;
 }
 
+/* atpage: the highest stated test temperature as the owner sees it (message here, hint on the zones page: ONE rule, floor to a whole degree in the
+ * user's unit). Typing this number back must be accepted and one whole display degree more must not be. The 0.005 degree is float slop for a
+ * limit that is a whole degree in F (kiln max entered in F, stored as a float C): it can read 2312.99998. */
+static float az_limit_shown(float limit_c, unit_pref_t up)
+{
+    return floorf(unit_pref_convert(limit_c, up, UNIT_PREF_KIND_ABSOLUTE) + 0.005f);
+}
+
 static AZ_NOINLINE bool az_check_t_test(float t_test_c, float kiln_max_c, uint8_t zone, bool defaulted, char *err_msg, size_t err_cap)
 {
-    if (!(t_test_c <= kiln_max_c)) {
-        if (err_msg) {
-            unit_pref_t up = unit_pref_get();
-            snprintf(err_msg, err_cap, "T_test %.1f%s is above the kiln maximum %.1f%s (zone %u max_temp_c)",
-                     (double)unit_pref_convert(t_test_c, up, UNIT_PREF_KIND_ABSOLUTE), unit_pref_suffix(up),
-                     (double)unit_pref_convert(kiln_max_c, up, UNIT_PREF_KIND_ABSOLUTE), unit_pref_suffix(up), (unsigned)zone + 1u);
-        }
-        return false;
+    const char *why = NULL;
+    if (!(t_test_c <= kiln_max_c)) why = "above";
+    else if (!defaulted && t_test_c > kiln_max_c - AUTOTUNE_AZ_T_TEST_KILN_MARGIN_C + AUTOTUNE_AZ_T_TEST_KILN_MARGIN_TOL_C) why = "too close to";
+    if (!why) return true;
+    if (err_msg) {
+        unit_pref_t up = unit_pref_get();
+        snprintf(err_msg, err_cap, "Test temperature %.0f %s is %s the kiln maximum %.0f %s (zone %u). The highest allowed is %.0f %s.",
+                 (double)unit_pref_convert(t_test_c, up, UNIT_PREF_KIND_ABSOLUTE), unit_pref_suffix(up), why,
+                 (double)unit_pref_convert(kiln_max_c, up, UNIT_PREF_KIND_ABSOLUTE), unit_pref_suffix(up), (unsigned)zone + 1u,
+                 (double)az_limit_shown(kiln_max_c - AUTOTUNE_AZ_T_TEST_KILN_MARGIN_C, up), unit_pref_suffix(up));
     }
-    if (!defaulted && t_test_c > kiln_max_c - AUTOTUNE_AZ_T_TEST_KILN_MARGIN_C + AUTOTUNE_AZ_T_TEST_KILN_MARGIN_TOL_C) {
-        if (err_msg) {
-            unit_pref_t up = unit_pref_get();
-            snprintf(err_msg, err_cap, "Test temperature %.0f %s is too close to the kiln maximum %.0f %s (zone %u). The highest allowed is %.0f %s.",
-                     (double)unit_pref_convert(t_test_c, up, UNIT_PREF_KIND_ABSOLUTE), unit_pref_suffix(up),
-                     (double)unit_pref_convert(kiln_max_c, up, UNIT_PREF_KIND_ABSOLUTE), unit_pref_suffix(up), (unsigned)zone + 1u,
-                     (double)unit_pref_convert(kiln_max_c - AUTOTUNE_AZ_T_TEST_KILN_MARGIN_C, up, UNIT_PREF_KIND_ABSOLUTE), unit_pref_suffix(up));
-        }
-        return false;
-    }
-    return true;
+    return false;
 }
 
 /* Reads every tuned zone once: returns the coldest reading in *start_c; refuses a zone with no valid reading or one at
@@ -579,7 +579,7 @@ static AZ_NOINLINE bool az_claim(az_ws_t *w, uint8_t mask, float est_s, uint32_t
 
 /* After the executor accepted the start (never before: a refused start must leave an earlier result and a guard latch
  * untouched): clear the stale trips of the tuned zones and the previous run's result. */
-static AZ_NOINLINE void az_commit_start(uint8_t mask, float stated_c)
+static AZ_NOINLINE void az_commit_start(uint8_t mask, float stated_c, bool defaulted)
 {
     xSemaphoreTake(s_at.lock, portMAX_DELAY);
     az_clear_stale_trips_locked(mask);
@@ -591,6 +591,7 @@ static AZ_NOINLINE void az_commit_start(uint8_t mask, float stated_c)
     s_at.az_cp_s = 0u;
     s_at.az_t_test_c = NAN;
     s_at.az_t_stated_c = stated_c;
+    s_at.az_t_defaulted = defaulted;
     s_at.az_t_amb_c = s_at.az_t_cp_c = NAN;
     for (int i = 0; i < 3; i++) s_at.az_k_i[i] = s_at.az_w_i[i] = s_at.az_kprime_dwell[i] = s_at.az_l_meas_s[i] = NAN;
     s_at.az_dwell_s = 0u;
@@ -677,7 +678,7 @@ static AZ_NOINLINE bool az_launch(uint8_t mask, float start_c, float amb_c, floa
         free(w);
         return false;
     }
-    az_commit_start(mask, t_test_c);
+    az_commit_start(mask, t_test_c, t_test_defaulted);
     return true;
 }
 
@@ -845,6 +846,7 @@ AZ_NOINLINE void az_persist_restore_tick(void)
                 s_at.az_cp_s = r->cp_s;
                 s_at.az_t_test_c = r->t_test_c;
                 s_at.az_t_stated_c = NAN; /* atpage: the persisted layout carries no stated value */
+                s_at.az_t_defaulted = false;
                 s_at.az_t_amb_c = r->t_amb_c;
                 s_at.az_t_cp_c = r->t_cp_c;
                 memcpy(s_at.az_k_i, r->k_i, sizeof(r->k_i));
