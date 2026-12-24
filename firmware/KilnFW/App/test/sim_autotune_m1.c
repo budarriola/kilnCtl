@@ -502,7 +502,7 @@ static void m1_run(const char *preset, const m1_inject_t *inj, int max_ticks, m1
             o->tau_climb_s = s_at.az_ws->tau_climb_s;
             if (o->est_first == 0.0f) o->est_first = s_at.est_remaining_s;
             o->est_last_run = s_at.est_remaining_s;
-            if (s_at.az_ws->ph == AZ_P_DWELL && s_at.est_remaining_s > AUTOTUNE_AZ_DWELL_EXPECTED_S + AUTOTUNE_AZ_RELAY_EXPECTED_S + 1.0f) o->est_dwell_bad = true;
+            if (s_at.az_ws->ph == AZ_P_DWELL && s_at.est_remaining_s > fmaxf(AUTOTUNE_AZ_DWELL_EXPECTED_S + AUTOTUNE_AZ_RELAY_EXPECTED_S + 1.0f, s_at.az_ws->honest_total_s - (float)i + 1.0f)) o->est_dwell_bad = true; /* ATEST: the shown value is max(in-run estimate, honest total - elapsed) */
         }
     }
     o->ticks = i;

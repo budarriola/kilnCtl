@@ -124,39 +124,47 @@ Stays unknowable from these inputs: the wall and total thermal mass (the 2 to 3 
 
 No new simulation and no host test (no firmware or sim switch was changed; no default-off switch was added, so no self-check counts exist). The ATHIGH grids have no size or power axis, so the size and power estimate cannot be verified on a kiln of another size; the sized presets exist (`sim_kiln_presets.c`) but no autotune grid was run on them. Question 5 was answered by code reading and the WIZSIZE data, not by a sim switch. The healthy-zone spread factors in section 3 are estimates. The real-rate x2/x3 plants are the sims' bracket for the owner's long climb (OWNER_REAL_PRESET.md), not the real kiln. `run_all_checks` and `land.ps1` were not run; nothing was pushed.
 
-## 5. ATEST (2026-12-23): the start estimate is fixed, the warning can fire
+## 10. ATEST (2026-12-23): the start estimate is fixed, the warning can fire
 
-Built: `autotune_az_estimate_s(start, T_test, ramp, kiln max, first-heat rate)` (the fit of section 4 with the schedule part of the engine) feeds the 85 % warning and the displayed time. The old function is now `autotune_az_estimate_best_case_s` and still decides the start refusal, so no start accepted before is refused (best case never above 11.8 h against a refusal bound of 17.5 h). Nothing the engine does during a run reads either estimate. One change against the study function: the last 30 C of the climb is one closed step instead of 5 C steps, because the step grid made the estimate jump by 0.13 h between neighbouring temperatures; this moved the table by +0.06 to +0.11 h. The firmware values were printed by `test_autotune_engine_prestart` (`ATEST_TABLE=1`, file `data/sizepow/atest_table.txt`) and joined with the ATHIGH rows by `data/sizepow/atest_measure.py`.
+Built: `autotune_az_estimate_s(start, T_test, ramp, kiln max, first-heat rate)` (the fit of section 4 with the schedule part of the engine) feeds the 85 % warning and the displayed time. The old function is now `autotune_az_estimate_best_case_s` and still decides the start refusal, so no start accepted before is refused (best case never above 11.8 h against a refusal bound of 17.5 h). Nothing the engine decides during a run reads either estimate.
 
-Owner kiln (1300 C, 197 L, 10.5 kW, wizard ramp 300 C/h), warning at 13.6 h:
+Changes after the first review. The fit is never lower than the best case and never above 10 times the 16 h cap. An unknown first-heat rate (size or power not entered) uses the default 6.4 C/min, the rate of every plant the fit was made on, so a user who skipped the optional size gets the same estimate and warning as the fit plants; entering size and power only refines it. Only an unknown or invalid kiln maximum falls back to the best case. The checkpoint leg follows the same net-rate limit as the climb, so the estimate no longer falls as the test level rises on a slow kiln with a warm start. The displayed remaining time is the larger of the in-run estimate and the honest total minus the elapsed time, so it does not drop by hours at the first tick (display only). One change against the study function: the last 30 C of the climb is one closed step, which moved the table by +0.06 to +0.11 h; the net-rate limit on the checkpoint leg adds up to +0.1 h at 1280 C. The firmware values were printed by `test_autotune_engine_prestart` (`ATEST_TABLE=1`, file `data/sizepow/atest_table.txt`) and joined with the ATHIGH rows by `data/sizepow/atest_measure.py`.
+
+Owner kiln (1300 C, 197 L, 10.5 kW, wizard ramp 300 C/h), warning at 13.6 h. Entering size and power gives 6.4 C/min, which is the default, so the column is the same with and without them.
 
 | Stated temperature | Old estimate | New estimate | Warning |
 |---|---|---|---|
 | 910 C | 10.09 h | 11.78 h | no |
 | 1000 C | 10.49 h | 12.46 h | no |
-| 1100 C | 10.93 h | 13.26 h | no |
-| 1200 C | 11.37 h | 14.12 h | yes |
-| 1220 C | 11.46 h | 14.30 h | yes |
-| 1250 C | 11.59 h | 14.57 h | yes |
-| 1280 C | 11.72 h | 14.85 h | yes |
+| 1100 C | 10.93 h | 13.27 h | no |
+| 1145 C | 11.12 h | 13.66 h | yes |
+| 1200 C | 11.37 h | 14.17 h | yes |
+| 1220 C | 11.46 h | 14.36 h | yes |
+| 1250 C | 11.59 h | 14.65 h | yes |
+| 1280 C | 11.72 h | 14.95 h | yes |
 
-Error against the actual end time, runs that ran their course:
+On a 1300 C kiln with the wizard defaults the warning starts at 1138 C.
 
-| Estimate | Grid | Mean | Mean absolute | Worst |
+The error of the firmware function against the actual end time, runs that ran their course, on current dev outcomes (the 19 rows that package atswing turned from relay-guard stops into completions are taken from `atswing_grid_c7.csv`): fit error n = 102, mean -0.04 h, mean absolute 1.34 h, worst -3.48 h (best case: -2.51 / 2.64 / -5.17 h). With the 1290 C rows left out: n = 91, mean -0.17 h, mean absolute 1.37 h. The x2/x3 plants: n = 4, firmware -3.70 h mean, best case -5.46 h.
+
+Warning at 13.6 h, 1290 C rows left out (the start now refuses them by the 20 C margin rule). No result means no stored result and an end at 10 h or later.
+
+| | No result, warned | No result, not warned | Stored, warned | Stored, not warned |
 |---|---|---|---|---|
-| Old (best case) | main, n = 83 | -2.59 h | 2.72 h | -5.17 h |
-| New | main, n = 83 | -0.25 h | 1.41 h | -3.48 h |
-| Old | x2/x3, n = 4 | -5.46 h | 5.46 h | -5.91 h |
-| New | x2/x3, n = 4 | -3.70 h | 3.70 h | -4.22 h |
+| all, firmware | 22 | 7 | 30 | 47 |
+| best case (today) | 0 | 29 | 0 | 77 |
 
-Warning at 13.6 h (bad = no stored result and the run ended at 10 h or later; good = a stored result):
+By stated level and plant mass (x1 is the fit plant, thermal mass 22000 J/C; x1.5 is 33000 J/C). Stored means a stored result; none means a run of 10 h or more without one.
 
-| Grid | Bad warned | Bad not warned | Good warned | Good not warned |
-|---|---|---|---|---|
-| main, new | 51 | 8 | 17 | 46 |
-| x2/x3, new | 28 | 23 | 0 | 1 |
-| both, old | 0 | 110 | 0 | 64 |
+| Level | Estimate | Warns | x1 stored | x1 none | x1.5 stored | x1.5 none |
+|---|---|---|---|---|---|---|
+| 910 C | 11.78 h | no | 9 | 0 | 8 | 1 |
+| 1000 C | 12.46 h | no | 9 | 0 | 7 | 2 |
+| 1100 C | 13.27 h | no | 9 | 0 | 5 | 4 |
+| 1200 C | 14.17 h | yes | 9 | 0 | 2 | 7 |
+| 1220 C | 14.36 h | yes | 9 | 0 | 1 | 7 |
+| 1250 C | 14.65 h | yes | 6 | 3 | 3 | 5 |
 
-Starts refused by the estimate: 0 of 126 and 0 of 56, before and after. The 1290 C rows are refused on both versions by the T_test margin rule (kiln maximum minus 20 C), which is not the estimate (the CSV rows predate that rule).
+The warning cannot tell a fit-plant kiln from one 1.5 times heavier. The fit plant stores a result at every level up to 1220 C in the sims (all nine runs at each of 1200 and 1220 C), while seven of nine x1.5 runs at 1200 C do not. The estimate sees no kiln mass. This is why the warning text is conditional: it says the run may not finish if this kiln heats slower than expected, not that it will fail. Over the 16 h limit the text says the level will probably not finish. The refusal count is 0 of 126 and 0 of 56 on the best case, which is the unchanged refusal code (the 1290 C rows are refused by the T_test margin rule, not by the estimate).
 
-Outcomes unchanged: 13 rows (nominal, fast and slow plants, stock, 0.7 and 1.0 top element, 22000 and 33000 mass, 910 to 1290 C, one x2 row at 1200 C) were run on this branch and on a dev build; class, start verdict, end time, level taken, flags, phases, gains and trips are identical in all 13. Residual: the estimate is blind to kiln mass; see KNOWN_ISSUES ATEST-MASS.
+Outcomes unchanged against a dev build: see the report of the rework (rows run on both builds, class, end time, level taken, flags and gains identical). Residual: the estimate is blind to kiln mass; see KNOWN_ISSUES ATEST-MASS.

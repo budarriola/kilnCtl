@@ -11791,6 +11791,12 @@ static void test_atfit(void)
                 for (int t = 500; t <= 1290; t += 10) printf("ATESTROW %d %.5f %.5f\n", t, (double)autotune_az_estimate_s(19.0f, (float)t, 300.0f, 1300.0f, 6.4f) / 3600.0, (double)autotune_az_estimate_best_case_s(19.0f, (float)t, 300.0f) / 3600.0);
                 for (int t = 1210; t <= 1290; t += 10) printf("ATESTROW %d %.5f %.5f\n", t, (double)autotune_az_estimate_s(19.0f, (float)t, 300.0f, 1300.0f, 6.4f) / 3600.0, (double)autotune_az_estimate_best_case_s(19.0f, (float)t, 300.0f) / 3600.0);
             }
+            if (getenv("ATEST_TABLE")) printf("ATESTROW 1145 %.5f %.5f\n", (double)autotune_az_estimate_s(19.0f, 1145.0f, 300.0f, 1300.0f, 6.4f) / 3600.0, (double)autotune_az_estimate_best_case_s(19.0f, 1145.0f, 300.0f) / 3600.0);
+            if (getenv("ATEST_TABLE")) { /* the level at which the warning starts on a 1300 C kiln with the wizard defaults (no size entered, default rate) */
+                for (int t = 400; t <= 1280; t++) {
+                    if (autotune_az_estimate_s(19.0f, (float)t, 300.0f, 1300.0f, 0.0f) >= AUTOTUNE_AZ_WARN_FRAC * AUTOTUNE_AZ_RUN_CAP_S) { printf("ATESTWARN first level %d C\n", t); break; }
+                }
+            }
             TEST_CHECK(table_ok, "ATEST: the estimate at 910 / 1000 / 1100 / 1200 / 1280 C on the owner kiln matches the firmware table (11.78 / 12.46 / 13.27 / 14.17 / 14.95 h; the SIZEPOW study function within 0.1 h)");
             for (float t = 600.0f; t < 1290.0f; t += 10.0f) {
                 if (!(autotune_az_estimate_s(19.0f, t + 10.0f, 300.0f, 1300.0f, 6.4f) > autotune_az_estimate_s(19.0f, t, 300.0f, 1300.0f, 6.4f))) mono = false;

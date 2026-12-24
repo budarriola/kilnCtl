@@ -17,6 +17,8 @@ Ranked defects and fixes are in section 7.
 ## 1. Question 1: can the owner start and complete a stated level? (main grid)
 Method. `sim_tube_study` part `ownerreal` (the real engine code on the sim plant, wizard-only settings: tube tau 60, no stored model, wizard max ramp 300 C/h, cold start 19 C), one process per row, `KILN_TUBE_TTEST=<stated C>`. Plants: preset variants nominal / fast / slow (q_w 1750 / 1400 / 2400 W), thermal mass 22000 and 33000 J/C (x1, x1.5), Top element at 1.0 (`KILN_G1AT_TOPRATIO=1.0`), stock 0.855 and 0.70 of Mid. 7 stated temperatures x 18 plants = 126 runs, each with the cone 04 / 6 / 10 firings of the same gains (hold 0 and hold 10 arms). Driver `athigh_run.py --grid main --firing`, data `athigh_main.csv` (flags, phases, T taken, results, hold-duty model against truth, trips, cone offsets). 910 C is the control (the engine default on this kiln).
 
+Note (ATEST 2026-12-23): the 1290 C rows of `athigh_main.csv` are now refused at the start by the 20 C margin rule (a stated level above the lowest tuned maximum minus 20 C), and the relay-swing "N" rows are superseded by `atswing_grid_c7.csv` (19 of them became completions).
+
 Classes: A accepted at the stated level; L accepted but the test was taken lower (flag HR_FIRED, no blocking flag); B finished but a blocking flag keeps it out of storage (AUTOTUNE_AZ_ACCEPT_BLOCK_FLAGS); S checkpoint stop; N not done. The cell shows hours and, for B, the blocking flags, for L the temperature actually taken.
 
 | plant (variant, mass J/C, Top element) | 910 | 1000 | 1100 | 1200 | 1220 | 1250 | 1290 |
