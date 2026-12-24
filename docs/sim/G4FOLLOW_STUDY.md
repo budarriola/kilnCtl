@@ -1,6 +1,6 @@
 # g4follow: a guard 4 end on a zone that is at its rail and not climbing, followed by a peer instead (2026-12-23)
 
-## Status: NOT LANDED, parked 2026-12-24 for an owner decision
+## Status: BUILT 2026-12-24 as rule E (section 11), host-simulated, NOT kiln-verified, not landed (sections 1 to 10 below are the history; the 'NOT LANDED, parked' text that follows is superseded by the owner's choice of true follow)
 The firmware described in sections 7 and 8 is not on dev. It exists only as the unlanded patch `docs/sim/data/g4follow/g4follow_unlanded.patch.txt` (firmware and tools only, made with `git diff origin/dev a24aa9bf3 -- firmware tools` in worktree `C:\wt\g4fbuild2_qsj7tx`; origin/dev at the time was 6d0b17483). Every name below that is marked "in the unlanded patch" (the `RX_G4FOLLOW_OFF` and `RX_STUBMODEL` switches, `test_g4follow_try`, the self-check row, the REALEXEC_HARNESS.md notes, the event code 10 pins) does not exist on dev. On dev today a guard 4 drift trip of a zone that is at full power and not climbing still faults the firing (finished short applies only while the reading still climbs).
 Why parked (coordinator ruling 2026-12-24): the evidence behind the owner decision of 2026-12-23 ("if there is another zone that could be followed then do that, otherwise fault") was wrong.
 - The variant 1 result (36 of 420 fault rows change: 19 better, 16 same, 1 worse) was measured on harness rows that have no stored zone model. Without a model, ride-through gives the handed-off zone duty 0. So 35 of the 36 rows measured "that zone's heat is switched off and the other zones carry on", not a follow. Only one row (p15s, zone 2 stuck) truly followed a peer, and it is the one worse row.
@@ -478,3 +478,45 @@ Build: `powershell -ExecutionPolicy Bypass -File firmware\KilnFW\App\test\build_
 - Combinations of reading-shape rules with rule E (rule E alone already reaches the target on the measured rows).
 - The note in 10.2 that the better z1/z2 rows end under +0.35 "by luck of the remaining schedule" is an observation of the cones, not a traced cause.
 - `run_all_checks`, `land.ps1`, any push.
+
+## 11. g4follow3: as built (production firmware, rule E), 2026-12-24
+Host simulation only; no board, no kiln. Worktree `C:\wt\g4follow3_*` on origin/dev cadbcf949 plus the g4true docs commit. Built from the unlanded patch of sections 7 and 8 (`g4follow_try`, "no model, no hand-off", status bit 8 in the `ridethru` byte, `rtg4` in `dashboard_json.c`) with the g4opt harness hook (`RX_RTMODEL`, host only) and rule E from section 10 as ruled by the coordinator (eligibility rule E, with the nameplate normalisation added).
+
+### 11.1 The rule as built (constants in `profile_executor_internal.h`)
+The existing g4follow conditions stay (drift trip, only the climb clause failed, weak-zone release earlier, zone at its rail the whole period, own current proven and recent, no valid peer 150 C below, stored model for the zone and the peer it would follow, ordinary firing, a working peer). Added, all from live current only (the stored normal current is never read):
+- Window: every executor tick (`guard3_ct_apply`, relay on and a usable CT sample, current at least `G4E_SAMPLE_MIN_A` 0.5 A) feeds a per-zone ring of 12 buckets of `G4F_WIN_BUCKET_S` 10 s (amp-seconds and relay-on seconds): the last 120 s. State `s_exec.g4f_win[]` (104 B per zone, PSRAM). Cleared at run start (`profile_executor_ncn_run_start`), so also on a warm start; a gap of 120 s or more in one tick restarts a zone's window.
+- A zone's mean is defined only with at least `G4E_MIN_ON_S` 20 relay-on seconds in the window (the sample-count floor); no CT or too few samples: not eligible.
+- Own mean at least `G4E_CUR_FLOOR_A` 1.5 A. Peers = the other working zones (`rt_working_mask`); a peer without 20 relay-on seconds is not compared; every compared peer must reach 1.5 A (one under the floor makes the comparison untrusted: not eligible); at least one compared peer must exist.
+- Normalised comparison: (own current / own `coil_power_w`) at most `G4E_WEAK_RATIO` 0.85 times the mean over the compared peers of (peer current / peer `coil_power_w`). The mains voltage divides out of this ratio (nameplate current = `coil_power_w` / V on both sides), so only `coil_power_w` is read and the executor needs no voltage. If any zone involved has no `coil_power_w` (0), the plain comparison is used: own at most 0.85 times the peers' mean current.
+- One hand-off per firing at most (`rt_g4` of any active zone blocks another; the latch lives until `ridethru_zone_reset` at the next start). A one-zone kiln has no peer and faults as today (unit test); with two zones one hand-off is possible and the firing then runs on one thermocouple (unit test: the other zone's later trip faults).
+- Interpretation notes: "no current sensor on the peers" is read as "a peer without samples is not compared, at least one compared peer is needed"; samples under 0.5 A are not on-current samples (the sim study's filter).
+Code: `g4f_win_tick`, `g4f_win_mean`, `g4follow_rule_e` (pure), `g4follow_weak_element` (noinline, small frame), the gate call in `g4follow_try` (profile_executor_ridethru.c); the feed in `guard3_ct_apply` (profile_executor.c).
+
+### 11.2 Simulation gates (measured; `sim_realexec` built from the committed tree, mode C against the committed A1 / A rows of section 9; `g4f3_E_*.csv`, `g4f3_cmp.py`)
+| set | rows | changed | hand-offs |
+|---|---|---|---|
+| fault rows | 420 | 0 | 0 |
+| dead element | 36 | 0 | 0 |
+| healthy (pert 59, alt21 53, matrix 48) | 160 | 0 | 0 |
+| weak element (stall 36, weakp15 36, weakstart 12) | 84 | 1 | 1 |
+The changed row is brtf6slow z2 weak 0.6 from 1000 C: hand-off at 19915 s, DONE at 30637 s, cones -0.44 / -0.49 / -5.04 (today: fault at 19915 s, -6.44 / -5.61 / -6.35), identical to section 10. 0 rows worse, 0 newly over-fired. Pert, alt21 and matrix equal the section 10 `true_E_*` rows field for field.
+New rows (`g4f3_jobs_unequal.txt`; plant element at 0.7 of its power on zone 2, nameplates RX_COIL_W 4000/4000/2800 W; brtf6slow and brtf6nom; faults at 900/1000/1100 C):
+- Healthy small element (30 percent smaller) with a false-low reading (slide 0.3, slide 1.0, stuck 10 C; 18 rows): with nameplates, 0 hand-offs and every row equals today's outcome (0 changed). Without nameplates (plain comparison, the fallback) 8 of the 18 rows hand off (the 0.7 element passes the 0.85 gate): that is the section 10 risk the normalisation closes; in this plant those 8 hand-offs ended better than the fault (zone really cold because of its small element), but the gate cannot know that from current alone.
+- Weak (0.6 and 0.4 of its own nameplate) small element, 4 rows: all hand off and end DONE (brtf6slow 0.6: 42148 s, cones -0.43 / -0.47 / -5.94; the same with nameplates or without).
+- CT noise: Gaussian, fixed seed, on every relay-on sample (`RX_CT_NOISE_A`). 0.3 A rms and 1.0 A rms on the 35 hand-off rows of section 10: the same single hand-off (the weak row, DONE at 30637 s, same cones), 34 false-reading rows 0 hand-offs; 0.3 A on the 18 unequal-element false-reading rows with nameplates: 0 hand-offs, 0 changed; the 4 weak small rows still hand off. The noise is small against 14 A; a CT whose noise is large against its signal near the 1.5 A floor was not simulated.
+Harness additions (host only, default off, refused by the self-check): `RX_CT_NOISE_A`, `RX_COIL_W` (nameplates for the stub); the g4opt harness hook stays in the tree (`RX_RTMODEL`, `RX_G4FOLLOW_OFF`).
+
+### 11.3 Budgets (measured on the built ELF, `build_kilnfw_start` through the MCP facade, OK)
+- Executor task stack: deepest path 3440 B cumulative, the same value as dev (the new frames are not on the deepest path: `g4f_win_tick` is a leaf, `g4follow_weak_element` is noinline with two 12-byte float arrays and a few scalars); `check_executor_task_stack_budget` OK (honest free 2508 B of 7168 B). No stack bump.
+- `.dram0.data` 24866 / 25000 B and `.dram0.bss` 63936 / 65700 B: both unchanged (the new state is in `s_exec`, PSRAM); `check_kilnfw_dram_bss_budget` PASS. httpd 4576 B cumulative unchanged, `check_httpd_task_stack_budget` OK.
+- `sizeof(profile_exec_status_t)`: no field added (the cause is bit 3 of the existing `ridethru` byte); the existing size pins in the host tests build and pass.
+
+### 11.4 Power loss, warm start, resume
+The latch and the window are not persisted. A resume goes through `profile_executor_run` (run start): `profile_executor_ncn_run_start` clears every window and `ridethru_zone_reset` clears the latch, so the zone returns to its own reading. If it still does not climb it trips guard 4 again after a drift period (600 s, far longer than the window); the first evaluation after the resume has no window yet (fewer than 20 relay-on seconds), a later one has a refilled window and rule E decides again. Unit test: `test_g4f_window_and_rule_e` (run start clears latch and windows, the first trip with an empty window faults, the same zone is handed off again once the window is refilled). Not covered: a real power loss and warm start in the sim (`sim_realexec` has no resume row).
+
+### 11.5 Page notice
+`main_page.html` `rideThroughNoteHtml`: "<Zone> is heating weakly (its element draws less current than the others). It now follows <Peer>'s power so the firing can finish. Check the element." (past tense after the run ends; "No other zone can be followed, so its heat is off." without a follow). No thermocouple claim, no "cannot tell why". Tests: `test_tc_suspect_ui.js`, `test_dashboard_json.c`.
+
+### 11.6 Tests and what is not covered
+Unit tests (`test_profile_executor_prestart.c`): every rule E condition, both nameplate fallbacks, unequal nameplates, missing sensor, the sample floor, the window, the production feed from `guard3_ct_apply`, one hand-off per firing, one and two zone kilns, resume. The sim self-check pins the `g4follow_try` call site in the executor tick. Negative tests: see the list in the commit report.
+Not covered: the kiln, any bench; a real CT's noise and offset near the 1.5 A floor; zones whose nameplate `coil_power_w` is wrong (a wrong nameplate defeats the normalisation, the fallback only covers an unset one); element currents that differ for reasons other than size (supply imbalance); weak elements between 0.85 and 1.0 of their nameplate (they fault as today); the 12 better hand-offs of option C that rule E vetoes still fault as today; a thermocouple that recovers (the hand-off latches); the continue-on-zone-trip policy (unchanged, no hand-off); a simulated power loss.

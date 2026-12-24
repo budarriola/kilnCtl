@@ -1091,6 +1091,36 @@ static int rx_selfcheck(void)
         rx_sc_true("g4follow: the run ends in the guard 4 fault dev gives", started && o.faulted && !o.finished && t4 > 0.0);
         rx_sc_check("g4follow: fault second (dev's)", t4, 33861.0, 20.0);
     }
+    /* g4follow rule E: the weak-element hand-off end to end (the study's weak row, section 10/11). brtf6slow, zone 2's element drops to 0.6 of its power at 1000 C: its own on-current is 0.6 of its peers'
+     * (8.4 A against 14 A), so rule E allows the hand-off at the guard 4 drift trip. Ride-through gets the stored models of the brtf6slow plant's autotune (R_2_22000, written to a scratch file and loaded
+     * through the g4opt hook, the trunk keeps its own). Pins the study numbers: hand-off of zone 2 at 19915 s, run DONE at 30637 s, no run fault. */
+    {
+        rx_row_t row;
+        rx_out_t o;
+        s_ntrip = 0, s_refused = false, s_maxramp = 400.0f;
+        s_variant = (sim_owner_real_t)0;
+        g4follow_hits = 0, g4follow_zone = -1, g4follow_calls = 0;
+        const char *rt_path = "rx_selfcheck_rtmodel.tmp";
+        FILE *rtf = fopen(rt_path, "w");
+        if (rtf) {
+            fputs(
+            "RXZ 0 kp 0.0251661241 ki 0.000104858853 kd 0 dtau 30 b 1 range 25 derive 1 ffon 1 k 1782.06665 tau 21062.666 dead 90.2940903 fzon 1 fit_t 910 fit_a 19 lsrc 2 alpha 0.000530265737 beta 1.40935534e-14 tamb 19 tlo 687.25 thi 910\n"
+            "RXZ 1 kp 0.0253047906 ki 0.000105436629 kd 0 dtau 30 b 1 range 25 derive 1 ffon 1 k 1772.30115 tau 11283.0088 dead 78.5485535 fzon 1 fit_t 910 fit_a 19 lsrc 2 alpha 0.000473055872 beta 4.1614688e-14 tamb 19 tlo 687.25 thi 910\n"
+            "RXZ 2 kp 0.0294898637 ki 0.000122874437 kd 0 dtau 30 b 1 range 25 derive 1 ffon 1 k 1520.78394 tau 12811.916 dead 79.2392426 fzon 1 fit_t 910 fit_a 19 lsrc 2 alpha 0.000528221135 beta 5.90269343e-14 tamb 19 tlo 687.25 thi 910\n", rtf);
+            fclose(rtf);
+        }
+        const bool loaded = rtf != NULL && rx_rt_load(rt_path);
+        remove(rt_path);
+        _putenv("RX_FAULT_FRAC=0.6"); /* the study's weak row: the element at 0.6 of its power from 1000 C */
+        const bool started = loaded && rx_make_phase1("brtf6slow", &row) && rx_fire(&row, RXF_WEAK, 2, 1000.0f, &o);
+        _putenv("RX_FAULT_FRAC=");
+        g4opt_rt_hook = NULL;
+        printf("selfcheck g4follow weak element: end %.0f s finished %d faulted %d calls %d hand-offs %d zone %d\n", o.t_end_s, (int)o.finished, (int)o.faulted, g4follow_calls, g4follow_hits, g4follow_zone);
+        rx_sc_true("g4follow weak element: the row started", started);
+        rx_sc_true("g4follow weak element: rule E hands the weak zone to a peer (one hand-off, zone 2)", started && g4follow_hits == 1 && g4follow_zone == 2);
+        rx_sc_true("g4follow weak element: the firing ends DONE, not faulted by guard 4", started && o.finished && !o.faulted);
+        rx_sc_check("g4follow weak element: end second (section 10: DONE at 30637 s)", o.t_end_s, 30637.0, 20.0);
+    }
     /* the start gate: BRTF6 plans a 316 C/h ramp; a kiln whose wizard max ramp is 300 refuses it, with this text */
     {
         rx_row_t row;
