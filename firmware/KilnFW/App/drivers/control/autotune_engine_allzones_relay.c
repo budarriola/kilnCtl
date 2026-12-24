@@ -1442,7 +1442,7 @@ static AZ_NOINLINE void az_res_simc(az_ws_t *w, uint8_t k, uint32_t kind_flags)
         if (l > 0.0) r->flags |= AUTOTUNE_AZ_RF_TANGENT_L;
         else l = AZ_RES_L_DEFAULT_S, r->flags |= AUTOTUNE_AZ_RF_L_DEFAULT;
     }
-    az_res_model(w, k, l, false);
+    az_res_model(w, k, l, true); /* ATRELAYL2: a dwell-only result scales a tangent L exactly as the FULL fallback does (ATTIME) */
     if (!(r->kprime > 0.0f)) { /* no k': tau unknown, no gains */
         r->kind = AUTOTUNE_AZ_RES_REFUSED;
         return;

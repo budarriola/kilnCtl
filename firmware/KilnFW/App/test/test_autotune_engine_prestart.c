@@ -13126,6 +13126,23 @@ static void test_e3p_result(void)
             TEST_CHECK(c->rs[1].kind == AUTOTUNE_AZ_RES_SKIPPED && (c->rs[1].flags & AUTOTUNE_AZ_RF_TANGENT_L) != 0u && fabs((double)c->rs[1].l_s - 600.0) < 1e-3 && fabs((double)c->rs[1].l_use_s - lp) < 1e-3 &&
                            fabs((double)c->rs[1].kp - tau3 / (k3 * (tc3 + lp))) < 1e-3 * (double)c->rs[1].kp && fabs((double)c->rs[1].ti_s - fmax(8.0 * lp, 0.3 * tau3)) < 1e-3 * (double)c->rs[1].ti_s,
                        "tangent L 600 s: L' = 0.25 x 600 = 150 (l_s keeps the raw 600, l_use_s 150), kp = tau / (K (tc + L')), Ti = max(8 L', 0.3 tau)");
+            {   /* ATRELAYL2: the STORED model dead time of a no-relay result on a tangent L is 0.25 x the tangent plus the heater window (as the FULL fallback stores it), not the tangent plus the window; a relay-checked (measured L) result stores L plus the window, unscaled */
+                const double ff600 = (double)c->rs[1].ff_l_s, win600 = ff600 - 150.0;
+                s_e3u_tan_ovr = 1000.0;
+                az_result_build(c, true);
+                const double ff1000 = (double)c->rs[1].ff_l_s;
+                TEST_CHECK(win600 >= 0.0 && win600 < 200.0 && fabs((ff1000 - ff600) - 100.0) < 1e-3 && fabs((double)c->rs[1].l_s - 1000.0) < 1e-3,
+                           "ATRELAYL2: no-relay result on a tangent L stores ff_l_s = 0.25 x tangent + window (600 -> 150 + w, 1000 -> 250 + w), not tangent + window; l_s keeps the raw tangent");
+                s_e3u_tan_ovr = 0.0;
+                s_e3p_l_ovr = 150.0;
+                az_result_build(c, true);
+                const double win_m = (double)c->rs[1].ff_l_s - (double)c->rs[1].l_s;
+                TEST_CHECK((c->rs[1].flags & AUTOTUNE_AZ_RF_TANGENT_L) == 0u && fabs(win_m - win600) < 1e-3 && fabs(win_m - ((double)c->rs[1].ff_l_s - 150.0)) < 1e-3,
+                           "ATRELAYL2: a measured L (no tangent) stores L + the same window, unscaled");
+                s_e3p_l_ovr = 0.0;
+                s_e3u_tan_ovr = 600.0;
+                az_result_build(c, true);
+            }
             s_e3u_tan_ovr = 200.0; /* 0.25 x 200 = 50: floored to 90 */
             az_result_build(c, true);
             TEST_CHECK(c->rs[1].kind == AUTOTUNE_AZ_RES_SKIPPED && fabs((double)c->rs[1].l_use_s - 90.0) < 1e-3, "tangent L 200 s: L' = 50 floored to 90 s");
