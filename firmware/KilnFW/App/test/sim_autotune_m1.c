@@ -1269,7 +1269,9 @@ static void case_window_sweep(void)
                 if (capped && p < 2) { /* cap 2 binds on the 3-zone presets: its own pinned outcomes */
                     if (p == 1) TEST_CHECK(kind == (unsigned)AUTOTUNE_AZ_RES_SKIPPED && o.relay_ticks == 0 && (o.flags & AUTOTUNE_AZ_FLAG_RELAY_WINDOW) == 0u,
                                            "cap 2 on big_dead_time_x2: d_max under 0.1, the relay is skipped (RELAY_SKIPPED, not RELAY_WINDOW), every window");
-                    else if (k_w[wi] <= 300.0f) TEST_CHECK(kind == (unsigned)AUTOTUNE_AZ_RES_FULL && o.relay_seen, "cap 2 on big_uncoupled up to 300 s: the capped relay runs and is FULL");
+                    else if (k_w[wi] == 300.0f) TEST_CHECK(kind == (unsigned)AUTOTUNE_AZ_RES_QUICK && o.relay_seen && o.relay_ticks > 0 && o.relay_ticks < 3600 && (o.flags & AUTOTUNE_AZ_FLAG_RELAY_WINDOW) == 0u,
+                                                           "cap 2 on big_uncoupled at 300 s: the capped relay runs and ends QUICK inside the hour (ATCANDLE1 ruling 2026-12-24: warm-up hold ends on settle (H1a); before: FULL. The dwell end moved with the earlier hold end, the same chaotic seam as the e3q table; no other window changes)");
+                    else if (k_w[wi] < 300.0f) TEST_CHECK(kind == (unsigned)AUTOTUNE_AZ_RES_FULL && o.relay_seen, "cap 2 on big_uncoupled up to 240 s: the capped relay runs and is FULL");
                     else TEST_CHECK(kind == (unsigned)AUTOTUNE_AZ_RES_SKIPPED && o.relay_ticks == 0 && (o.flags & AUTOTUNE_AZ_FLAG_RELAY_WINDOW) != 0u,
                                     "cap 2 on big_uncoupled at 450 / 600 s: skipped up front by the 400 s capped window limit (RELAY_WINDOW), no relay time");
                     continue;

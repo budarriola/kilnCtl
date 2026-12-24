@@ -629,7 +629,7 @@ static AZ_NOINLINE bool az_claim(az_ws_t *w, uint8_t mask, float est_s, uint32_t
 
 /* After the executor accepted the start (never before: a refused start must leave an earlier result and a guard latch
  * untouched): clear the stale trips of the tuned zones and the previous run's result. */
-static AZ_NOINLINE void az_commit_start(uint8_t mask, float stated_c, bool defaulted, bool long_warmup)
+static AZ_NOINLINE void az_commit_start(uint8_t mask, float stated_c, bool defaulted)
 {
     xSemaphoreTake(s_at.lock, portMAX_DELAY);
     az_clear_stale_trips_locked(mask);
@@ -642,7 +642,7 @@ static AZ_NOINLINE void az_commit_start(uint8_t mask, float stated_c, bool defau
     s_at.az_t_test_c = NAN;
     s_at.az_t_stated_c = stated_c;
     s_at.az_t_defaulted = defaulted;
-    s_at.az_long_warmup = long_warmup;
+    s_at.az_long_warmup = s_az_long_warmup;
     s_at.az_t_amb_c = s_at.az_t_cp_c = NAN;
     for (int i = 0; i < 3; i++) s_at.az_k_i[i] = s_at.az_w_i[i] = s_at.az_kprime_dwell[i] = s_at.az_l_meas_s[i] = NAN;
     s_at.az_dwell_s = 0u;
@@ -731,7 +731,7 @@ static AZ_NOINLINE bool az_launch(uint8_t mask, float start_c, float amb_c, floa
         free(w);
         return false;
     }
-    az_commit_start(mask, t_test_c, t_test_defaulted, s_az_long_warmup);
+    az_commit_start(mask, t_test_c, t_test_defaulted);
     return true;
 }
 
