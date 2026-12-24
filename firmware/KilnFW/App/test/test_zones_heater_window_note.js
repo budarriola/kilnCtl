@@ -37,5 +37,11 @@ assert(v.note !== '' && v.w === 60000, 'note one millisecond above the limit');
 assert(/class="window"[^>]*max="60000"|max="60000"[^>]*class="window"/.test(SRC), 'window input has max 60000');
 assert(SRC.indexOf('Heater window must be between 30 and 60 seconds') !== -1, 'help text says 30 to 60 seconds');
 assert(SRC.indexOf('windowClampNote') !== -1 && /hwv\.note/.test(SRC), 'the note element is rendered from the view');
+const WIZ = fs.readFileSync(resolveDriverFile(resolveDriversDir(__dirname), 'setup_wizard_page.html'), 'utf8');
+const SAF = fs.readFileSync(resolveDriverFile(resolveDriversDir(__dirname), 'safety_config_page.html'), 'utf8');
+assert(/add\('window', hwClamp \? 60000 :/.test(WIZ) && /add\('minon', hwClamp \? Math\.min\(/.test(WIZ),
+  'wizard re-posts a stored window above 60 s clamped (window and min on)');
+assert(/p\[0\] === 'window'\) v = 60000/.test(SAF) && /v > 20000\) v = 20000/.test(SAF),
+  'safety page re-posts a stored window above 60 s clamped (window and min on/off)');
 console.log(passed + ' passed, ' + failed + ' failed');
 process.exit(failed ? 1 : 0);
