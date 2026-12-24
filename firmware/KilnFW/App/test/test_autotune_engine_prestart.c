@@ -13422,6 +13422,18 @@ static void test_atplan(void)
             }
         }
         TEST_CHECK(hits > 0 && all_zero, "atplan: a level that fits only closer than 50 C to the checkpoint is not usable (the plan returns none; the run stops as before)");
+        {   /* the 50 C is pinned exactly: the run time is linear in cp_s, so cp_s is scaled until a chosen level just fits the cap (origin estimate just over it, anchor 1) */
+            const double o = 16.0 * 3600.0 + 60.0;
+            ap_ws(&w, 975.0f, 1290.0f, 39900u, 0.40f);
+            w.cp_s = (uint32_t)(39900.0 * fit / ap_total_s(&w, 1020.0)); /* 1020 C (45 C above the checkpoint) is the highest level that fits; 1025 C does not */
+            TEST_CHECK(ap_total_s(&w, 1016.0) <= fit && ap_total_s(&w, 1025.0) > fit && o < ap_total_s(&w, 1290.0), "atplan: (setup) a level 41 C above the checkpoint fits, 50 C above does not");
+            TEST_CHECK(az_ws_plan_level_c(&w, o) == 0.0f, "atplan: a plan between checkpoint + 40 C and checkpoint + 50 C is refused (AZ_PLAN_ABOVE_CP_C is 50)");
+            ap_ws(&w, 975.0f, 1290.0f, 39900u, 0.40f);
+            w.cp_s = (uint32_t)(39900.0 * fit / ap_total_s(&w, 1030.0)); /* 1030 C (55 C above the checkpoint) is the highest level that fits */
+            TEST_CHECK(ap_total_s(&w, 1025.0) <= fit && ap_total_s(&w, 1040.0) > fit && o < ap_total_s(&w, 1290.0), "atplan: (setup) a level 50 C above the checkpoint fits, 65 C above does not");
+            const float lv = az_ws_plan_level_c(&w, o);
+            TEST_CHECK(lv >= 1025.0f && lv <= 1030.0f, "atplan: a plan of checkpoint + 50 C or more is still returned");
+        }
         ap_ws(&w, 835.0f, 1105.0f, 30000u, 0.40f);
         TEST_CHECK(ap_total_s(&w, 1105.0) <= fit && az_ws_plan_level_c(&w, 14.0 * 3600.0) == 0.0f, "atplan: when the stated level already fits there is nothing to plan: no level (a plan is never the stated level)");
     }

@@ -75,13 +75,13 @@ const J = JSON.stringify;
   m = run('rcModel(' + J(Object.assign({}, AZ_OK, { az_result: [{ zone: 0, kind: 'refused', kp: 0, ti_s: 0 }] })) + ',null,false,false)');
   assert(!m.accept && /no refused result/.test(m.text), 'a refused zone result blocks Accept');
   { // atplan: a planned result says what level it was taken at, in the user's unit; no sentence for other causes or equal levels
-    wdw.kcUnit = { toDisplay: (c) => c, label: () => 'Â°C' };
+    wdw.kcUnit = { toDisplay: (c) => c, label: () => '\u00b0C' };
     const pl = (extra) => J(Object.assign({}, AZ_OK, { t_test_c: 1000, t_test_stated_c: 1105, az_flag_names: ['dwell_done', 't_test_planned'] }, extra || {}));
     m = run('rcModel(' + pl() + ',null,false,false)');
-    assert(m.accept && /You asked for 1105 Â°C\. The run was predicted not to finish at that level inside the 16 hour limit, so it tested at 1000 Â°C\./.test(m.text), 'atplan: the dashboard result says the planned level, in the selected unit');
-    wdw.kcUnit = { toDisplay: (c) => c * 9 / 5 + 32, label: () => 'Â°F' };
+    assert(m.accept && /You asked for 1105 \u00b0C\. The run was predicted not to finish at that level inside the 16 hour limit, so it tested at 1000 \u00b0C\./.test(m.text), 'atplan: the dashboard result says the planned level, in the selected unit');
+    wdw.kcUnit = { toDisplay: (c) => c * 9 / 5 + 32, label: () => '\u00b0F' };
     m = run('rcModel(' + pl() + ',null,false,false)');
-    assert(/You asked for 2021 Â°F\..* tested at 1832 Â°F\./.test(m.text), 'atplan: the same sentence in Fahrenheit');
+    assert(/You asked for 2021 \u00b0F\..* tested at 1832 \u00b0F\./.test(m.text), 'atplan: the same sentence in Fahrenheit');
     m = run('rcModel(' + pl({ t_test_c: 1105 }) + ',null,false,false)');
     assert(!/predicted not to finish/.test(m.text), 'atplan: no sentence when the levels agree');
     m = run('rcModel(' + pl({ az_flag_names: ['dwell_done', 't_test_planned', 'hr_fired'] }) + ',null,false,false)');

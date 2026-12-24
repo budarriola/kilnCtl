@@ -1,0 +1,31 @@
+atplan4 e3q control for size_6h_3z (2026-12-24, made by the second reviewer)
+How it was made: a scratch build of the atplan tree (base commit 268a953a9 plus the atplan commits) with the checkpoint estimate stop switched off, so no run is planned and no run stops
+  at the checkpoint. Command: KILN_E3Q_ONLY=size_6h_3z, preset stated level 981 C, sim_at_e3q. Source files: C:\wt\atplanrv2_out\b2.txt (control) and bbase.log (base 268a953a9, stated 1105 C).
+Reading: the fit-failed pass fails on 4 of 5 seeds (1, 2, 3, 5) with no plan involved. Seed 4 settles normally (4959 s). The planned run of atplan3 (stated 1105 C planned to 981 C) fails on seed 4 only.
+
+== A. control, stated 981 C, no plan, lines from b2.txt ==
+  E3Q fire@norelay size_6h_3z seed 1 T_test 981: M1 over 3.59 under 0.00 spread 0.56 reach 1 settle 10445 s trips 0 (other) | ORACLE over 2.81 under 0.00 spread 0.02 reach 1 settle 5175 s trips 0 (other)
+  E3Q fire@norelay size_6h_3z seed 2 T_test 981: M1 over 6.48 under 0.00 spread 0.45 reach 1 settle 9625 s trips 0 (other) | ORACLE over 3.20 under 0.00 spread 0.05 reach 1 settle 4996 s trips 0 (other)
+  E3Q fire@norelay size_6h_3z seed 3 T_test 981: M1 over 2.38 under 0.00 spread 1.22 reach 1 settle 10465 s trips 0 (other) | ORACLE over 3.24 under 0.00 spread 0.01 reach 1 settle 5476 s trips 0 (other)
+  E3Q fire@norelay size_6h_3z seed 4 T_test 981: M1 over 0.86 under 0.38 spread 0.14 reach 1 settle 4959 s trips 0 (other) | ORACLE over 3.17 under 0.00 spread 0.02 reach 1 settle 5363 s trips 0 (other)
+  E3Q fire@norelay size_6h_3z seed 5 T_test 981: M1 over 5.37 under 0.00 spread 0.42 reach 1 settle 9845 s trips 0 (other) | ORACLE over 2.96 under 0.00 spread 0.04 reach 1 settle 5212 s trips 0 (other)
+  E3Q E3y size_6h_3z            @norelay M1 | ORACLE (means; worst seed excess): over 3.74|3.08 worst-seed excess 3.27 (worst M1 6.48); raw entry 1.36|3.02 (excess -0.80, worst abs 2.70); under 0.08|0.00 (excess 0.38); settle 9068|5244 s (excess 5270); signed mean hi +2.72|+1.09 lo +2.16|+1.06; RMS 3.26|1.59; p2p 5.60|3.23; cone hi +0.62|+0.50 (excess +0.18) lo +0.59|+0.50 (shortfall -0.04) over 5 cone firings; loss model carried 5 of 5; aborted 0 of 5 runs
+  E3Q STRESS REPORT size_6h_3z@norelay e3y_settle_excess: 5270.0000 beyond 1200.0000 (relay-off stress pass, not gated)
+  E3Q STRESS REPORT size_6h_3z@norelay e3y_mean_hi: 4.6039 beyond 0.5000 (relay-off stress pass, not gated)
+  E3Q STRESS REPORT size_6h_3z@norelay e3y_rms_excess: 4.1742 beyond 0.7500 (relay-off stress pass, not gated)
+  E3Q fire@fitfail size_6h_3z seed 1 T_test 981: M1 over 3.59 under 0.00 spread 0.56 reach 1 settle 10445 s trips 0 (other) | ORACLE over 2.81 under 0.00 spread 0.02 reach 1 settle 5175 s trips 0 (other)
+  E3Q fire@fitfail size_6h_3z seed 2 T_test 981: M1 over 6.48 under 0.00 spread 0.45 reach 1 settle 9625 s trips 0 (other) | ORACLE over 3.20 under 0.00 spread 0.05 reach 1 settle 4996 s trips 0 (other)
+  E3Q fire@fitfail size_6h_3z seed 3 T_test 981: M1 over 2.38 under 0.00 spread 1.22 reach 1 settle 10465 s trips 0 (other) | ORACLE over 3.24 under 0.00 spread 0.01 reach 1 settle 5476 s trips 0 (other)
+  E3Q fire@fitfail size_6h_3z seed 4 T_test 981: M1 over 0.86 under 0.38 spread 0.14 reach 1 settle 4959 s trips 0 (other) | ORACLE over 3.17 under 0.00 spread 0.02 reach 1 settle 5363 s trips 0 (other)
+  E3Q fire@fitfail size_6h_3z seed 5 T_test 981: M1 over 5.37 under 0.00 spread 0.42 reach 1 settle 9845 s trips 0 (other) | ORACLE over 2.96 under 0.00 spread 0.04 reach 1 settle 5212 s trips 0 (other)
+  E3Q SHIFT size_6h_3z@fitfail e3y_settle_excess: 5270.0000 beyond its limit 1200.0000 (known shift, bound 6320.4000)
+  E3Q SHIFT size_6h_3z@fitfail e3y_mean_hi: 4.6039 beyond its limit 0.5000 (known shift, bound 1.3428)
+  E3Q SHIFT size_6h_3z@fitfail e3y_mean_lo: 1.4581 beyond its limit 0.5000 (known shift, bound 1.3899)
+  E3Q SHIFT size_6h_3z@fitfail e3y_rms_excess: 4.1742 beyond its limit 0.7500 (known shift, bound 0.9587)
+
+Summary of the control: fitfail settle 10445, 9625, 10465, 4959, 9845 s against the oracle's 4996 to 5476 s; worst overshoot 6.48 C (seed 2) against the oracle's 3.20 C; e3y_settle_excess 5270, e3y_mean_hi 4.6039, e3y_rms_excess 4.1742; cone excess +0.18 (inside 0.35).
+
+== B. base 268a953a9 (dev), stated 1105 C, from bbase.log ==
+  E3Q fire size_6h_3z seed 2 T_test 1105: M1 over 3.27 under 0.00 spread 0.03 reach 1 settle 5422 s trips 0 (other) | ORACLE over 2.65 under 0.00 spread 0.02 reach 1 settle 5167 s trips 0 (other)
+  E3Q fire@fitfail size_6h_3z seed 2 T_test 1105: M1 over 1.31 under 0.16 spread 0.06 reach 1 settle 4799 s trips 0 (other) | ORACLE over 2.65 under 0.00 spread 0.02 reach 1 settle 5167 s trips 0 (other)
+size_6h_3z was already gated on dev: seed 2 finishes at 1105 C (15.8 h) and its fit-failed settle is 4799 s.

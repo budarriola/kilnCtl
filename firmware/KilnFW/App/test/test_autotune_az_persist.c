@@ -82,7 +82,7 @@ static void test_record_header(void)
     b.crc = kiln_crc32_le(0u, (const uint8_t *)&b + AZ_PERSIST_HDR_LEN, sizeof(b) - AZ_PERSIST_HDR_LEN);
     TEST_CHECK(!az_persist_valid(&b, sizeof(b)), "B-M3: another layout fingerprint is invalid even with a correct CRC");
     /* atplan: the layout fingerprint is pinned. The value was computed by hand (sizeof(az_result_t) 92, blocking flags 0x01FB6881, refused-RF mask 0x00112FE0) and is the same on the commit before atplan:
-     * the new run flags (T_TEST_PLANNED, CP_CLEARED) are in neither list, so a record written before restores after. */
+     * the new run flag (T_TEST_PLANNED) is in neither list, so a record written before restores after. */
     TEST_CHECK(AZ_PERSIST_LAYOUT_FP == 0x47C3E517u && AUTOTUNE_AZ_ACCEPT_BLOCK_FLAGS == 0x01FB6881u, "atplan: the persisted layout fingerprint and the blocking-flag set are unchanged");
     b = r;
     b.version = 99u;

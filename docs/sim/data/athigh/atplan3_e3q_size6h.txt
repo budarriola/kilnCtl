@@ -37,3 +37,5 @@ Seeds 1, 3, 4, 5 stop at the checkpoint (CP_STOP) at stated 981 C.
   E3Q run size_6h_3z seed 5: state 5 flags 0x00027 ticks 43163 (12.0 h) T_test nan (T* 941.0) dwell 0 s K_i nan w_i nan kinds 0/0/0 reason "checkpoint stop: no headroom measured (or the run estimate i
 
 CORRECTION to the coordinator ruling text: the "direct 941 C seed 2" run in B is a planned run (stated 981, planned 941). The sim cannot make a non-planned run of this preset at a low level (C). B shows the same fitfail settle gate failing at a second planned level (3455 s against 1200 s); it is not a control without a plan.
+
+CORRECTION 2 (atplan4, 2026-12-24): section C is right that a stated 941 C has no run, but the claim that no non-planned run of this preset exists is disproved. The second reviewer's control (stated 981 C, estimate stop switched off, nothing planned) fails the fit-failed settle gates on 4 of 5 seeds: see docs/sim/data/athigh/atplan4_e3q_size6h_control.txt. The cause is the fit-failed gains on this plant at this test level, not the planned path.
