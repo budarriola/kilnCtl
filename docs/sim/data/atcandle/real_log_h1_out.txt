@@ -1,0 +1,8 @@
+rule (band C, slope C/min, window min, min hold min) -> hold would end at minute (saved vs 157.3)
+(3.5, 0.15, 5, 10) 119.7 min  saves 38 min
+(4, 0.2, 5, 10) 111.2 min  saves 46 min
+(5, 0.3, 5, 10) 101.7 min  saves 56 min
+(3, 0.2, 5, 10) 129.0 min  saves 28 min
+(2, 0.2, 5, 10) 146.8 min  saves 11 min
+(4, 0.2, 5, 20) 111.2 min  saves 46 min
+(4, 0.2, 5, 30) 115.2 min  saves 42 min

@@ -1,0 +1,8 @@
+setpoint reaches 120 C at 85.1 min; segment 0 -> 1 (candle hold ends) at 157.3 min; hold span 72.2 min (the dwell is 60 min: 12.2 min is the arrival wait)
+zone 0: first within 2 C at 117.2, within 3 C at 86.9; last outside 2 C at 141.4, outside 3 C at 122.8; mean reading after +15 min 117.79 C (sd 0.83); mean duty 0.165; mean amps 0.66
+zone 1: first within 2 C at 86.2, within 3 C at 85.5; last outside 2 C at 156.8, outside 3 C at 123.5; mean reading after +15 min 117.19 C (sd 0.89); mean duty 0.161; mean amps 1.12
+zone 2: first within 2 C at 90.9, within 3 C at 89.6; last outside 2 C at 110.9, outside 3 C at 105.9; mean reading after +15 min 118.70 C (sd 0.85); mean duty 0.177; mean amps 2.52
+ramp tracking (setpoint - reading) at the end of the ramp, minute 84.6: [5.2, 5.2, 3.4]
+minute 30: setpoint 46.6 readings ['39.81', '39.07', '34.02'] duty ['0.168', '0.182', '0.305']
+minute 60: setpoint 86.5 readings ['80.52', '81.78', '78.47'] duty ['0.212', '0.182', '0.304']
+minute 80: setpoint 113.1 readings ['107.92', '109.47', '105.21'] duty ['0.232', '0.186', '0.352']
