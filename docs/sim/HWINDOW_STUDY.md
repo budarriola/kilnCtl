@@ -297,3 +297,5 @@ Candidate B is built; candidate A is not. The largest accepted and used heater w
 - Section 5's advice of 90 to 120 s for mechanical relays is WITHDRAWN until a control fix exists (section 7.7). At 60 s a mechanical relay makes about 60 pulses per hour per zone (the wear trade stays).
 - `docs/sim/data/hwindow/hwg3_run.py` rows for a stored 180 s window now end identical to the 60 s row (`docs/sim/data/hwindow/hwmax_rows.csv`).
 
+
+Evidence (`docs/sim/data/hwindow/hwmax_rows.csv`, `hwg3_run.py --plants nom --windows 30000,60000,180000`, the sim stub of `zones_config_get_heater_cfg` calls the same `zone_heater_cfg_clamp_for_use`): the stored 180 s rows end `done` on all 18 nominal rows (the study's dev rows faulted 4 of 18) and every column equals the 60 s row; the 30 s and 60 s rows equal the study's `base_nom.csv` rows column for column (18 of 18 each). `HW_NO_CLAMP=1` in the sim reproduces the unclamped behaviour.
