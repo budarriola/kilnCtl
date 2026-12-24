@@ -1145,6 +1145,24 @@ static void test_power_energy_cached_and_gated_on_link_and_freshness(void)
     power_energy_apply(&link, 50.0, 100.0f);
     (void)safety_link_get_power_energy(&link, &valid, &e, &p);
     TEST_CHECK(valid && e == 50.0, "valid again after a good frame");
+    {
+        /* review H2: the extended getter carries the Frame E flags the energy accounting needs, and reports them false when the counter is not valid */
+        safety_link_power_energy_t pe;
+        link.cached.power_calibrated = true;
+        link.cached.power_mains_voltage_configured = true;
+        link.cached.power_any_channel_clipped = false;
+        TEST_CHECK(safety_link_get_power_energy_ex(&link, &pe) == ESP_OK && pe.valid && pe.energy_wh == 50.0 && pe.calibrated && pe.mains_configured && !pe.clipped,
+                   "extended getter: counter plus calibrated / mains-configured bits");
+        link.cached.power_calibrated = false;
+        link.cached.power_any_channel_clipped = true;
+        (void)safety_link_get_power_energy_ex(&link, &pe);
+        TEST_CHECK(pe.valid && !pe.calibrated && pe.mains_configured && pe.clipped, "extended getter follows each bit separately");
+        link.ever_received = false;
+        (void)safety_link_get_power_energy_ex(&link, &pe);
+        TEST_CHECK(!pe.valid && !pe.calibrated && !pe.mains_configured && !pe.clipped, "link down: every flag false");
+        link.ever_received = true;
+        TEST_CHECK(safety_link_get_power_energy_ex(NULL, &pe) == ESP_ERR_INVALID_ARG, "extended getter: null link refused");
+    }
 
     /* stale frame, link still up: the link's own status frame keeps arriving, the POWER frame does not */
     const uint32_t t0 = uart_proto_rx_stamp_ms(s_fake_tick_count);

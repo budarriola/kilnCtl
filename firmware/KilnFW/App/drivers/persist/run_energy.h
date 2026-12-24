@@ -1,22 +1,41 @@
 #ifndef RUN_ENERGY_H
 #define RUN_ENERGY_H
 
-/* cost-e1 (ROADMAP row COST): the energy one run (a profile firing or an executor autotune run) used, in 15 minute buckets relative to
+/* cost-e1 (ROADMAP row COST): the energy one run (a profile firing or an autotune session) used, in 15 minute buckets relative to
  * the run start, so a later package can serve it and the browser can price it against a time-of-use rate schedule.
  *
  * Source rule, once per second per run_energy_tick():
- *   MEASURED  the Pico's Frame E energy counter is valid (link up, frame fresh, finite, >= 0) AND its 120 s average power is finite:
- *             add the counter's increase since the previous tick. A decrease (the Pico rebooted: the counter restarts at 0), or an
- *             increase larger than a physical bound (RUN_ENERGY_JUMP_FACTOR x whole-kiln nameplate x real dt + RUN_ENERGY_JUMP_CONST_WH,
- *             or RUN_ENERGY_JUMP_UNKNOWN_W when no nameplate is known) is not trusted: the counter is re-baselined to its new value and the
- *             ESTIMATE is added for that tick instead (flag RUN_ENERGY_FLAG_REBASED).
- *   ESTIMATED otherwise (counter invalid, power NaN, no baseline yet): sum over zones of nameplate W x duty x dt. dt is the real time since
- *             the previous tick, bounded at RUN_ENERGY_EST_MAX_DT_S, so a stalled task never invents energy.
+ *   MEASURED  only when in.measured_trusted (the caller proved the Pico's current measurement is calibrated, mains voltage is configured and
+ *             every zone with a heater relay has a current sensor), the Pico's Frame E energy counter is valid (link up, frame fresh, finite,
+ *             >= 0) AND its 120 s average power is finite: add the counter's increase since the previous tick. A decrease (the Pico rebooted:
+ *             the counter restarts at 0), or an increase larger than a physical bound (RUN_ENERGY_JUMP_FACTOR x whole-kiln nameplate x dt +
+ *             RUN_ENERGY_JUMP_CONST_WH, or RUN_ENERGY_JUMP_UNKNOWN_W when no nameplate is known) is not trusted: the counter is re-baselined to
+ *             its new value and the ESTIMATE is added for that tick instead (flag RUN_ENERGY_FLAG_REBASED). The bound's dt is the real time
+ *             since the counter value last CHANGED on a tick (the Pico sends Frame E every 2 s against a 1 s tick, so a legitimate step is
+ *             about 2 s of energy; one or two dropped frames make it 4 to 6 s), never below RUN_ENERGY_JUMP_MIN_DT_MS = SAFETY_LINK_POWER_FRESH_MS.
+ *   PLAUSIBILITY NET  over the last RUN_ENERGY_NET_WINDOW_S seconds of measured ticks the accepted counter increase is compared with the estimate
+ *             of the same ticks. When the estimate over the window is >= RUN_ENERGY_NET_MIN_EST_WH and measured is below
+ *             RUN_ENERGY_NET_LOW_FRAC of it, the run switches to the estimate (flag RUN_ENERGY_FLAG_MEASURED_LOW) until measured has stayed above
+ *             RUN_ENERGY_NET_RECOVER_FRAC of the estimate for RUN_ENERGY_NET_WINDOW_S seconds. The energy measured before the switch stays in the
+ *             total, so a collapse costs at most the window's deficit (<= RUN_ENERGY_NET_WINDOW_S x estimated power). Measured above
+ *             RUN_ENERGY_NET_HIGH_FRAC of the estimate only sets RUN_ENERGY_FLAG_MEASURED_HIGH (information; a wrong nameplate never discards a
+ *             measurement).
+ *   ESTIMATED otherwise (counter invalid, power NaN, not trusted, no baseline yet, net switched): sum over zones of nameplate W x the fraction of
+ *             the tick that zone's heater relay(s) were commanded on (the caller samples the relay state it actually wrote, zero while heat
+ *             is blocked) x dt. dt is the real time since the previous tick, bounded at RUN_ENERGY_EST_MAX_DT_S, so a stalled task never
+ *             invents energy.
  *   A missed tick in measured mode loses nothing: the counter delta covers the gap and is spread over the buckets the gap spans.
+ *
+ * Run identity (M2): run_active / run_key come from the executor run OR an autotune session, so the all-zones relay phase (executor IDLE after
+ * the hand-over, same run key) is part of the run that began with the session. A new key, or a restart after an inactive tick, is a new run.
  *
  * Nothing here is persisted: a firing is not resumed across a reboot (run_state.h). State is in PSRAM. The accounting is frozen at run
  * end and kept readable until the next run starts. A pause keeps integrating. Energy after 48 h (past the last bucket) is added to the
- * total and to overflow_wh and flagged; it is NOT put into any bucket. A bucket saturates at 65535 Wh (flag), never wraps.
+ * total and flagged; it is NOT put into any bucket. A bucket saturates at 65535 Wh (flag), never wraps. In every snapshot
+ * sum(buckets) + overflow_wh == total_wh exactly (the buckets are rounded from the running total, so the rounding remainder rides on to the
+ * next bucket); overflow_wh therefore also holds any energy a saturated bucket could not take.
+ * L3: run_start_epoch is the UTC at the first tick and is not corrected if the wall clock steps afterwards (a later NTP sync); elapsed_s is
+ * the monotonic run time and is never affected.
  *
  * Host-testable: no ESP headers beyond the critical-section macros; every input is a plain argument of run_energy_tick(). */
 
@@ -30,22 +49,32 @@
 #define RUN_ENERGY_JUMP_FACTOR 1.5
 #define RUN_ENERGY_JUMP_CONST_WH 1.0
 #define RUN_ENERGY_JUMP_UNKNOWN_W 100000.0 /* bound power when the whole-kiln nameplate is unknown */
+#define RUN_ENERGY_JUMP_MIN_DT_MS 6500u    /* floor of the bound's dt: SAFETY_LINK_POWER_FRESH_MS (the feed asserts they match) */
+#define RUN_ENERGY_NET_WINDOW_S 120u       /* plausibility net: comparison window and recovery time */
+#define RUN_ENERGY_NET_MIN_EST_WH 20.0     /* the net needs at least this much estimated energy in the window */
+#define RUN_ENERGY_NET_LOW_FRAC 0.30       /* measured below this fraction of the estimate: switch to the estimate */
+#define RUN_ENERGY_NET_RECOVER_FRAC 0.60   /* measured above this fraction for NET_WINDOW_S: back to measured */
+#define RUN_ENERGY_NET_HIGH_FRAC 1.50      /* measured above this fraction of the estimate: information flag only */
 
 #define RUN_ENERGY_FLAG_NAMEPLATE_MISSING 0x0001u /* an estimated tick had a zone with duty > 0 and no nameplate watts: it counted 0 */
 #define RUN_ENERGY_FLAG_OVERFLOW_48H      0x0002u /* energy after the last bucket: in total_wh and overflow_wh only */
 #define RUN_ENERGY_FLAG_BUCKET_SATURATED  0x0004u /* some bucket reached 65535 Wh and stopped counting in that bucket (total still counts) */
 #define RUN_ENERGY_FLAG_REBASED           0x0008u /* the Pico counter went backwards or jumped past the bound at least once this run */
+#define RUN_ENERGY_FLAG_MEASURED_LOW      0x0010u /* measured was implausibly low against the estimate: the estimate was used (until measured recovered) */
+#define RUN_ENERGY_FLAG_MEASURED_HIGH     0x0020u /* measured exceeded 150 percent of the nameplate estimate at least once (information only) */
+#define RUN_ENERGY_FLAG_MEASURED_UNTRUSTED 0x0040u /* the Pico counter was valid but not trusted (current sensing not calibrated on every heating zone): estimate used */
 
 typedef struct {
-    bool     run_active;               /* the executor is RUNNING or PAUSED (a profile firing or an autotune run) */
+    bool     run_active;               /* the executor is RUNNING or PAUSED, or an autotune session is active (including its relay phase) */
     uint64_t run_key;                  /* changes at every run start: profile_executor_run_key() */
     uint32_t now_ms;                   /* monotonic milliseconds (wraps; only differences are used) */
     uint32_t now_utc;                  /* UTC epoch seconds, 0 when unknown */
     bool     pico_valid;               /* safety_link_get_power_energy() *out_valid */
     double   pico_wh;                  /* that counter, Wh since the Pico booted */
     float    pico_power_w;             /* Pico 120 s average total power, NaN when not valid */
+    bool     measured_trusted;         /* calibrated + mains voltage configured + every heater-relay zone has a current sensor (run_energy_feed.c) */
     uint8_t  zone_count;               /* entries in the two arrays below, <= RUN_ENERGY_MAX_ZONES */
-    const float *zone_duty;            /* per zone duty 0..1; 0 for a zone not in this run */
+    const float *zone_on;              /* per zone fraction 0..1 of the heater relay(s) sampled ON this tick, 0 while heat is blocked or the zone is not in this run */
     const float *zone_nameplate_w;     /* per zone nameplate watts, 0 = unknown (the caller applies the equal-share rule) */
     float    nameplate_total_w;        /* whole-kiln nameplate, 0 = unknown; only the jump bound uses it */
 } run_energy_in_t;
@@ -57,11 +86,29 @@ typedef struct {
     uint32_t run_start_epoch;          /* UTC of the run start, 0 = unknown */
     uint32_t elapsed_s;                /* accounted wall seconds since the run start (pauses included) */
     uint32_t total_wh;                 /* all energy of the run, rounded to Wh */
-    uint32_t overflow_wh;              /* the part of total_wh that fell after 48 h and is in no bucket */
+    uint32_t overflow_wh;              /* total_wh minus the buckets: energy after 48 h or beyond a saturated bucket */
     uint32_t measured_s;               /* seconds integrated from the Pico counter */
-    uint32_t estimated_s;              /* seconds integrated from nameplate x duty */
+    uint32_t estimated_s;              /* seconds integrated from nameplate x relay state */
     uint16_t buckets[RUN_ENERGY_BUCKETS]; /* Wh per 15 min, relative to the run start */
 } run_energy_snapshot_t;                /* 416 bytes: keep it off small stacks, pass a PSRAM scratch */
+
+/* ---- pure rules the feed uses (host-tested here; the feed only gathers their inputs) ---- */
+
+/* One run = an executor run (RUNNING/PAUSED) OR an autotune session. The all-zones relay phase runs with the executor IDLE after the hand-over and the
+ * engine active, so it must stay part of the run. */
+bool run_energy_run_active(bool executor_running_or_paused, bool autotune_active);
+
+/* H2a, configuration half: true only when current sensing is installed, the CT topology is not summed (a summed single supply sensor is not trusted:
+ * the Pico's per-channel power is not defined for it, and where the configuration cannot tell, measured mode is not used), at least one zone has a
+ * heater relay, and EVERY zone with a heater relay (relay_mask != 0) maps at least one CT channel (ct_mask & 7) whose k_ct (k_ct[3], V per A) is
+ * commissioned (> 0) on every mapped channel. */
+bool run_energy_sensing_covers_heaters(uint8_t zone_count, const uint8_t *relay_mask, const uint8_t *ct_mask, const float k_ct[3],
+                                       bool installed, bool summed);
+
+/* M1: per zone, the fraction (0..1) of its heater relay(s) (relay_mask bit N-1 = relay N, bits 0..3) that the relay shadow shows ON. All zero when
+ * heat_ok is false (the safety side blocks relays: E-stop, trip, link loss; or K4 / heat enable not granted); zero for a zone with heat_blocked[z]. */
+void run_energy_zone_on_fractions(uint8_t zone_count, const uint8_t *relay_mask, uint8_t relay_shadow, bool heat_ok, const bool *heat_blocked,
+                                  float *out);
 
 /* Forget everything (boot, tests). */
 void run_energy_init(void);

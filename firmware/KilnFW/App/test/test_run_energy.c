@@ -24,6 +24,7 @@ typedef struct {
     double pico_wh;
     float pico_power_w;
     float total_w;
+    bool trusted;
 } sim_t;
 
 static void sim_reset(sim_t *s)
@@ -32,6 +33,7 @@ static void sim_reset(sim_t *s)
     s->now_ms = 1000000u;
     s->pico_power_w = 0.0f;
     s->total_w = 10800.0f;
+    s->trusted = true;
     for (int i = 0; i < NZ; i++) { s_duty[i] = 0.0f; s_plate[i] = 3600.0f; }
     run_energy_init();
 }
@@ -49,7 +51,8 @@ static void sim_tick(sim_t *s, uint32_t dt_ms)
     in.pico_wh = s->pico_wh;
     in.pico_power_w = s->pico_power_w;
     in.zone_count = NZ;
-    in.zone_duty = s_duty;
+    in.measured_trusted = s->trusted;
+    in.zone_on = s_duty;
     in.zone_nameplate_w = s_plate;
     in.nameplate_total_w = s->total_w;
     run_energy_tick(&in);
@@ -265,7 +268,7 @@ static void test_epoch_backfill(void)
     TEST_CHECK(s_snap.run_start_epoch == 0, "unknown at start");
     memset(&in, 0, sizeof(in));
     in.run_active = true; in.run_key = 1; in.now_ms = s.now_ms + 1000u; in.now_utc = 1800000100u;
-    in.zone_count = NZ; in.zone_duty = s_duty; in.zone_nameplate_w = s_plate;
+    in.zone_count = NZ; in.zone_on = s_duty; in.zone_nameplate_w = s_plate;
     run_energy_tick(&in);
     run_energy_get_snapshot(&s_snap);
     TEST_CHECK(s_snap.elapsed_s == 100 && s_snap.run_start_epoch == 1800000000u, "back-filled: now minus 100 s elapsed");
@@ -326,6 +329,278 @@ static void test_no_drift(void)
     TEST_CHECK(s_snap.total_wh == 3330, "10 h at 333 W is 3330 Wh");
 }
 
+
+/* ---- review fixes ---- */
+
+/* Frames like the Pico's: the counter is published every `frame_s` seconds (every `drop_every`-th frame lost; 0 = none), the tick is 1 Hz. */
+typedef struct { double hidden_wh; unsigned frame; } frames_t;
+static void frames_run(sim_t *s, frames_t *f, uint32_t sec, double pwr_w, unsigned frame_s, unsigned drop_every)
+{
+    for (uint32_t i = 0; i < sec; i++) {
+        f->hidden_wh += pwr_w / 3600.0;
+        if (frame_s != 0u && (i + 1u) % frame_s == 0u) {
+            f->frame++;
+            if (drop_every == 0u || (f->frame % drop_every) != 0u) {
+                s->pico_wh = f->hidden_wh;
+            }
+        }
+        sim_tick(s, 1000u);
+    }
+}
+
+static void full_power(void)
+{
+    for (int i = 0; i < NZ; i++) { s_duty[i] = 1.0f; s_plate[i] = 3600.0f; }
+}
+
+static void test_h1_two_second_frames(void)
+{
+    TEST_SECTION("run_energy H1: 2 s counter steps at full nameplate power for 1 h are all counted");
+    sim_t s; sim_reset(&s);
+    full_power();
+    s.pico_valid = true; s.pico_wh = 0.0; s.pico_power_w = 10800.0f;
+    frames_t f = { 0.0, 0 };
+    sim_tick(&s, 1000u);
+    start_run(&s, 1);
+    frames_run(&s, &f, 3600, 10800.0, 2u, 0u);
+    run_energy_get_snapshot(&s_snap);
+    TEST_CHECK(s_snap.total_wh >= 10692 && s_snap.total_wh <= 10908, "total within 1 percent of 10800 Wh");
+    TEST_CHECK(s_snap.estimated_s == 0, "no second estimated");
+    TEST_CHECK((s_snap.flags & RUN_ENERGY_FLAG_REBASED) == 0, "no rebase");
+    /* the same with every third frame dropped (4 s steps) */
+    sim_reset(&s); full_power();
+    s.pico_valid = true; s.pico_wh = 0.0; s.pico_power_w = 10800.0f;
+    frames_t g = { 0.0, 0 };
+    sim_tick(&s, 1000u);
+    start_run(&s, 1);
+    frames_run(&s, &g, 3600, 10800.0, 2u, 3u);
+    run_energy_get_snapshot(&s_snap);
+    TEST_CHECK(s_snap.total_wh >= 10500 && s_snap.total_wh <= 10908, "every third frame dropped: total within 3 percent of 10800 Wh");
+    TEST_CHECK(s_snap.estimated_s == 0 && (s_snap.flags & RUN_ENERGY_FLAG_REBASED) == 0, "no estimate, no rebase with dropped frames");
+}
+
+static void test_h1_jitter_and_bogus_jump(void)
+{
+    TEST_SECTION("run_energy H1: late/early frames (1 s and 3 s between changes) are accepted; a bogus jump is not");
+    sim_t s; sim_reset(&s);
+    full_power();
+    s.pico_valid = true; s.pico_wh = 0.0; s.pico_power_w = 10800.0f;
+    sim_tick(&s, 1000u);
+    start_run(&s, 1);
+    /* counter publishes 2 s of energy (6 Wh) at tick offsets 1, 3(+2), 5... alternating gaps of 1 and 3 ticks */
+    uint32_t t = 0;
+    unsigned k = 0;
+    while (t < 600) {
+        const uint32_t gap = (k & 1u) ? 1u : 3u;
+        for (uint32_t i = 0; i + 1u < gap; i++) { sim_tick(&s, 1000u); t++; }
+        s.pico_wh += 6.0; sim_tick(&s, 1000u); t++;
+        k++;
+    }
+    run_energy_get_snapshot(&s_snap);
+    TEST_CHECK(s_snap.estimated_s == 0 && (s_snap.flags & RUN_ENERGY_FLAG_REBASED) == 0, "jittered 6 Wh steps are never rejected (floor on the bound's dt)");
+    /* a genuine bogus jump: 10 x nameplate x dt (dt = 2 s) */
+    const uint32_t before = s_snap.total_wh;
+    s.pico_wh += 10.0 * 10800.0 * 2.0 / 3600.0;
+    sim_tick(&s, 1000u);
+    run_energy_get_snapshot(&s_snap);
+    TEST_CHECK((s_snap.flags & RUN_ENERGY_FLAG_REBASED) != 0, "the bogus jump is rejected and flagged");
+    TEST_CHECK(s_snap.total_wh >= before && s_snap.total_wh <= before + 4, "only one estimated second is added for it");
+}
+
+static void test_h2_untrusted_and_nan(void)
+{
+    TEST_SECTION("run_energy H2a: an untrusted (no sensors) board uses the estimate and says so; NaN power with a valid link is an estimate");
+    sim_t s; sim_reset(&s);
+    full_power();
+    s.trusted = false;
+    s.pico_valid = true; s.pico_wh = 100.0; s.pico_power_w = 0.0f; /* what a board without current sensors reports: finite 0, counter frozen */
+    sim_tick(&s, 1000u);
+    start_run(&s, 1);
+    sim_run(&s, 3600, 0.0);
+    run_energy_get_snapshot(&s_snap);
+    TEST_CHECK(s_snap.total_wh == 10800, "total equals the estimate (3 x 3600 W x 1 h)");
+    TEST_CHECK((s_snap.flags & RUN_ENERGY_FLAG_MEASURED_UNTRUSTED) != 0, "untrusted flag set");
+    TEST_CHECK(s_snap.measured_s == 0 && s_snap.estimated_s == 3600, "no second measured");
+    /* NaN power while the link and the counter are valid */
+    sim_reset(&s); full_power();
+    s.pico_valid = true; s.pico_wh = 100.0; s.pico_power_w = NAN;
+    sim_tick(&s, 1000u);
+    start_run(&s, 1);
+    sim_run(&s, 600, 3600.0);
+    run_energy_get_snapshot(&s_snap);
+    TEST_CHECK(s_snap.measured_s == 0 && s_snap.estimated_s == 600 && s_snap.total_wh == 1800, "NaN power: every second estimated (10800 W x 600 s = 1800 Wh)");
+    TEST_CHECK((s_snap.flags & RUN_ENERGY_FLAG_MEASURED_UNTRUSTED) == 0, "NaN power is not an untrusted-sensor case");
+}
+
+static void test_sensing_rule(void)
+{
+    TEST_SECTION("run_energy H2a: sensing must cover every zone with a heater relay");
+    const uint8_t relay[3] = { 1, 2, 4 };
+    const uint8_t ct_all[3] = { 1, 2, 4 };
+    const uint8_t ct_two[3] = { 1, 2, 0 };
+    const float k_ok[3] = { 0.1f, 0.1f, 0.1f };
+    const float k_two[3] = { 0.1f, 0.1f, 0.0f };
+    TEST_CHECK(run_energy_sensing_covers_heaters(3, relay, ct_all, k_ok, true, false), "all zones sensed and commissioned: trusted");
+    TEST_CHECK(!run_energy_sensing_covers_heaters(3, relay, ct_two, k_ok, true, false), "sensors on 2 of 3 zones: not trusted");
+    TEST_CHECK(!run_energy_sensing_covers_heaters(3, relay, ct_all, k_two, true, false), "a mapped channel without k_ct: not trusted");
+    TEST_CHECK(!run_energy_sensing_covers_heaters(3, relay, ct_all, k_ok, false, false), "ct not installed: not trusted");
+    TEST_CHECK(!run_energy_sensing_covers_heaters(3, relay, ct_all, k_ok, true, true), "summed topology: not trusted");
+    const uint8_t relay_none[3] = { 0, 0, 0 };
+    TEST_CHECK(!run_energy_sensing_covers_heaters(3, relay_none, ct_all, k_ok, true, false), "no heater relay at all: not trusted");
+    const uint8_t relay_two[3] = { 1, 2, 0 };
+    TEST_CHECK(run_energy_sensing_covers_heaters(3, relay_two, ct_two, k_ok, true, false), "a zone without a heater relay needs no sensor");
+}
+
+static void test_h2_net_collapse_and_recover(void)
+{
+    TEST_SECTION("run_energy H2b: measured collapses to 0 with relays on: estimate takes over within ~84 s, loss bounded by the window, recovers");
+    sim_t s; sim_reset(&s);
+    full_power();
+    s.pico_valid = true; s.pico_wh = 0.0; s.pico_power_w = 10800.0f;
+    frames_t f = { 0.0, 0 };
+    sim_tick(&s, 1000u);
+    start_run(&s, 1);
+    frames_run(&s, &f, 600, 10800.0, 2u, 0u);       /* A: good */
+    run_energy_get_snapshot(&s_snap);
+    TEST_CHECK((s_snap.flags & RUN_ENERGY_FLAG_MEASURED_LOW) == 0 && s_snap.estimated_s == 0, "no false alarm while measured matches");
+    uint32_t est_before = s_snap.estimated_s;
+    frames_run(&s, &f, 300, 0.0, 2u, 0u);           /* B: the counter stops (sensor gone) with the relays on */
+    run_energy_get_snapshot(&s_snap);
+    TEST_CHECK((s_snap.flags & RUN_ENERGY_FLAG_MEASURED_LOW) != 0, "implausibly-low flag set");
+    TEST_CHECK(s_snap.estimated_s - est_before >= 200 && s_snap.estimated_s - est_before <= 300 - 60, "switched to the estimate within about 120 s");
+    const double true_b = 10800.0 * 900.0 / 3600.0; /* 2700 Wh over A + B */
+    TEST_CHECK(s_snap.total_wh + 360u >= (uint32_t)true_b && s_snap.total_wh <= (uint32_t)true_b + 4u,
+               "total loses at most 120 s of the estimated power (360 Wh) against the true energy");
+    frames_run(&s, &f, 400, 10800.0, 2u, 0u);       /* C: the sensor is back */
+    run_energy_get_snapshot(&s_snap);
+    const uint32_t meas_c = s_snap.measured_s;
+    frames_run(&s, &f, 100, 10800.0, 2u, 0u);
+    run_energy_get_snapshot(&s_snap);
+    TEST_CHECK(s_snap.measured_s - meas_c >= 95, "measured is used again after the recovery time");
+    const double true_all = 10800.0 * 1300.0 / 3600.0;
+    TEST_CHECK(s_snap.total_wh + 360u >= (uint32_t)(true_all + 10800.0 * 100.0 / 3600.0) && s_snap.total_wh <= (uint32_t)(true_all + 3000.0 + 8.0), "total after recovery stays within the same bound");
+}
+
+static void test_h2_high_flag_info_only(void)
+{
+    TEST_SECTION("run_energy H2b: measured above 150 percent of the estimate is flagged, never discarded");
+    sim_t s; sim_reset(&s);
+    full_power();
+    for (int i = 0; i < NZ; i++) s_plate[i] = 1000.0f; /* a nameplate far too low: estimate 3000 W */
+    s.pico_valid = true; s.pico_wh = 0.0; s.pico_power_w = 10800.0f;
+    frames_t f = { 0.0, 0 };
+    sim_tick(&s, 1000u);
+    start_run(&s, 1);
+    frames_run(&s, &f, 600, 10800.0, 2u, 0u);
+    run_energy_get_snapshot(&s_snap);
+    TEST_CHECK((s_snap.flags & RUN_ENERGY_FLAG_MEASURED_HIGH) != 0, "high flag set");
+    TEST_CHECK(s_snap.estimated_s == 0 && s_snap.total_wh >= 1780 && s_snap.total_wh <= 1820, "the measurement is kept (10800 W x 600 s = 1800 Wh)");
+}
+
+static void test_m1_zone_on_fractions(void)
+{
+    TEST_SECTION("run_energy M1: the estimate follows the relay state; blocked heat and a dead safety side count nothing");
+    const uint8_t rm[3] = { 1, 2, 12 };
+    const bool none[3] = { false, false, false };
+    const bool blk1[3] = { false, true, false };
+    float on[3];
+    run_energy_zone_on_fractions(3, rm, 0x05u, true, none, on);
+    TEST_CHECK(on[0] == 1.0f && on[1] == 0.0f && on[2] == 0.5f, "relay 1 on = zone 0 full; relay 3 of {3,4} = zone 2 half");
+    run_energy_zone_on_fractions(3, rm, 0x07u, true, blk1, on);
+    TEST_CHECK(on[0] == 1.0f && on[1] == 0.0f, "a heat_blocked zone counts nothing even with its relay shown on");
+    run_energy_zone_on_fractions(3, rm, 0x0Fu, false, none, on);
+    TEST_CHECK(on[0] == 0.0f && on[1] == 0.0f && on[2] == 0.0f, "heat not ok (E-stop, trip, K4 off): nothing counts");
+    run_energy_zone_on_fractions(3, rm, 0x00u, true, none, on);
+    TEST_CHECK(on[0] == 0.0f && on[2] == 0.0f, "all relays off: nothing");
+}
+
+static void test_m2_handover(void)
+{
+    TEST_SECTION("run_energy M2: the autotune hand-over does not end or restart the run; a profile after it is a new run");
+    TEST_CHECK(run_energy_run_active(false, true), "executor IDLE with the engine active is an active run");
+    TEST_CHECK(run_energy_run_active(true, false) && !run_energy_run_active(false, false), "executor alone, and neither");
+    sim_t s; sim_reset(&s);
+    s.pico_power_w = NAN;
+    s_duty[0] = 1.0f; s_duty[1] = 0.0f; s_duty[2] = 0.0f; s_plate[0] = 3600.0f;
+    sim_tick(&s, 1000u);
+    s.key = 41; s.active = run_energy_run_active(true, true);
+    sim_tick(&s, 1000u);
+    sim_run(&s, 100, 0.0); /* executor bring-up phase: 100 Wh */
+    s.active = run_energy_run_active(false, true); /* hand-over: executor IDLE, engine active, same key */
+    sim_run(&s, 100, 0.0); /* relay phase: relay shadow drives zone 1 now */
+    s_duty[0] = 0.0f; s_duty[1] = 0.5f; s_plate[1] = 3600.0f;
+    sim_run(&s, 100, 0.0);
+    run_energy_get_snapshot(&s_snap);
+    TEST_CHECK(s_snap.active && s_snap.elapsed_s == 300, "one run: elapsed carries on through the hand-over");
+    TEST_CHECK(s_snap.total_wh == 100 + 100 + 50, "energy continues (100 + 100 + 50 Wh), no reset");
+    TEST_CHECK(s_snap.buckets[0] == 250, "same bucket");
+    s.active = run_energy_run_active(false, false);
+    sim_run(&s, 30, 0.0);
+    run_energy_get_snapshot(&s_snap);
+    TEST_CHECK(!s_snap.active && s_snap.total_wh == 250, "frozen at the end of the session");
+    s.key = 42; s.active = run_energy_run_active(true, false); s_duty[1] = 0.0f; s_duty[0] = 1.0f;
+    sim_tick(&s, 1000u);
+    sim_run(&s, 10, 0.0);
+    run_energy_get_snapshot(&s_snap);
+    TEST_CHECK(s_snap.active && s_snap.elapsed_s == 10 && s_snap.total_wh == 10, "a profile firing started after an autotune is a new run from zero");
+}
+
+static void test_m3_gap_across_bucket_edge(void)
+{
+    TEST_SECTION("run_energy M3: a 40 s gap spanning the 900 s edge puts each bucket's share in it");
+    sim_t s; sim_reset(&s);
+    s.pico_valid = true; s.pico_wh = 0.0; s.pico_power_w = 3600.0f;
+    sim_tick(&s, 1000u);
+    start_run(&s, 1);
+    sim_run(&s, 880, 3600.0);          /* 880 Wh in bucket 0 */
+    s.pico_wh += 40.0;                 /* 40 s gap at 3600 W */
+    sim_tick(&s, 40000u);              /* elapsed 880 -> 920: 20 s each side of the edge */
+    run_energy_get_snapshot(&s_snap);
+    TEST_CHECK(s_snap.elapsed_s == 920 && s_snap.total_wh == 920, "920 s, 920 Wh");
+    TEST_CHECK(s_snap.buckets[0] == 900 && s_snap.buckets[1] == 20, "880 + 20 Wh in bucket 0, 20 Wh in bucket 1");
+    /* the same in estimated mode */
+    sim_t e; sim_reset(&e);
+    e.pico_power_w = NAN;
+    s_duty[0] = 1.0f; s_plate[0] = 3600.0f;
+    sim_tick(&e, 1000u);
+    start_run(&e, 1);
+    sim_run(&e, 895, 0.0);
+    sim_tick(&e, 10000u);              /* bounded at 10 s: 5 s before the edge, 5 s after */
+    run_energy_get_snapshot(&s_snap);
+    TEST_CHECK(s_snap.buckets[0] == 900 && s_snap.buckets[1] == 5, "estimated gap split 5 s / 5 s");
+}
+
+static void test_l1_buckets_add_up(void)
+{
+    TEST_SECTION("run_energy L1: buckets + overflow_wh == total_wh at every tick of a pseudo-random 6 h run");
+    sim_t s; sim_reset(&s);
+    uint32_t rnd = 12345u;
+    s.pico_valid = true; s.pico_wh = 0.0; s.pico_power_w = 5000.0f;
+    sim_tick(&s, 1000u);
+    start_run(&s, 1);
+    unsigned bad = 0;
+    uint32_t elapsed = 0;
+    while (elapsed < 6u * 3600u) {
+        rnd = rnd * 1664525u + 1013904223u;
+        const uint32_t dt = 1000u + ((rnd >> 8) % 4u == 0u ? ((rnd >> 12) % 40u) * 1000u : 0u);
+        for (int i = 0; i < NZ; i++) {
+            rnd = rnd * 1664525u + 1013904223u;
+            s_duty[i] = (float)((rnd >> 10) % 101u) / 100.0f;
+            s_plate[i] = 500.0f + (float)((rnd >> 4) % 4000u);
+        }
+        rnd = rnd * 1664525u + 1013904223u;
+        s.pico_valid = ((rnd >> 9) % 10u) != 0u; /* now and then the counter is invalid: estimated ticks */
+        if (s.pico_valid) { s.pico_wh += (double)((rnd >> 3) % 3000u) * (double)dt / 3.6e6; }
+        s.pico_power_w = s.pico_valid ? 5000.0f : NAN;
+        sim_tick(&s, dt);
+        elapsed += dt / 1000u;
+        run_energy_get_snapshot(&s_snap);
+        if (bucket_sum(&s_snap) + s_snap.overflow_wh != s_snap.total_wh) { bad++; }
+    }
+    TEST_CHECK(bad == 0, "the sum of the buckets plus overflow equals the total at every tick");
+    TEST_CHECK(s_snap.total_wh > 1000, "the sequence did accumulate energy");
+}
+
 int main(void)
 {
     test_measured_across_bucket_edge();
@@ -341,6 +616,16 @@ int main(void)
     test_bucket_saturation();
     test_edge_bucket_index();
     test_no_drift();
+    test_h1_two_second_frames();
+    test_h1_jitter_and_bogus_jump();
+    test_h2_untrusted_and_nan();
+    test_sensing_rule();
+    test_h2_net_collapse_and_recover();
+    test_h2_high_flag_info_only();
+    test_m1_zone_on_fractions();
+    test_m2_handover();
+    test_m3_gap_across_bucket_edge();
+    test_l1_buckets_add_up();
     printf("\n%d/%d checks passed\n", g_test_count - g_test_failures, g_test_count);
     return g_test_failures ? 1 : 0;
 }

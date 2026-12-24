@@ -748,11 +748,13 @@ esp_err_t safety_link_get_diag_trip_reason(SafetyLinkClass *link, bool *out_fres
     return ESP_OK;
 }
 
-esp_err_t safety_link_get_power_energy(SafetyLinkClass *link, bool *out_valid, double *out_energy_wh, float *out_power_total_w)
+esp_err_t safety_link_get_power_energy_ex(SafetyLinkClass *link, safety_link_power_energy_t *out)
 {
-    if (!link || !out_valid || !out_energy_wh || !out_power_total_w) {
+    if (!link || !out) {
         return ESP_ERR_INVALID_ARG;
     }
+    memset(out, 0, sizeof(*out));
+    out->power_total_w = NAN;
     if (!link->initialized) {
         return ESP_ERR_INVALID_STATE;
     }
@@ -763,10 +765,29 @@ esp_err_t safety_link_get_power_energy(SafetyLinkClass *link, bool *out_valid, d
     const double e = link->power_energy_wh;
     const bool valid = link->power_energy_known && safety_link_up_locked(link) && age_ms <= SAFETY_LINK_POWER_FRESH_MS &&
                        isfinite(e) && e >= 0.0;
-    *out_valid = valid;
-    *out_energy_wh = valid ? e : 0.0;
-    *out_power_total_w = link->cached.power_total_w;
+    out->valid = valid;
+    out->energy_wh = valid ? e : 0.0;
+    out->power_total_w = link->cached.power_total_w;
+    out->calibrated = valid && link->cached.power_calibrated;
+    out->mains_configured = valid && link->cached.power_mains_voltage_configured;
+    out->clipped = valid && link->cached.power_any_channel_clipped;
     safety_unlock(link);
+    return ESP_OK;
+}
+
+esp_err_t safety_link_get_power_energy(SafetyLinkClass *link, bool *out_valid, double *out_energy_wh, float *out_power_total_w)
+{
+    if (!link || !out_valid || !out_energy_wh || !out_power_total_w) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    safety_link_power_energy_t pe;
+    const esp_err_t err = safety_link_get_power_energy_ex(link, &pe);
+    if (err != ESP_OK) {
+        return err;
+    }
+    *out_valid = pe.valid;
+    *out_energy_wh = pe.energy_wh;
+    *out_power_total_w = pe.power_total_w;
     return ESP_OK;
 }
 

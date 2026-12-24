@@ -207,6 +207,7 @@ void main_bridges_bringup(main_boot_ctx_t *ctx)
         // telemetry_log.h's file banner for why THAT default is OFF; the
         // flash persistence path has no such gate.
         run_energy_feed_set_link(ctx->safety_err == ESP_OK ? ctx->safety : NULL); // cost-e1: Frame E energy counter for the run energy accounting
+        run_energy_feed_set_io(ctx->io_ready ? &ctx->kio : NULL); // cost-e1: relay shadow for the estimate
         if (telemetry_log_start() != ESP_OK) {
             ESP_LOGE(MAIN_TAG, "Failed to start telemetry_log task -- no firing/autotune UART telemetry this boot");
             startup_fault_note(STARTUP_FAULT_TELEMETRY_LOG);

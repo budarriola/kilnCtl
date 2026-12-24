@@ -1919,6 +1919,20 @@ esp_err_t safety_link_get_diag_trip_reason(SafetyLinkClass *link, bool *out_fres
  * no status-struct copy. */
 esp_err_t safety_link_get_power_energy(SafetyLinkClass *link, bool *out_valid, double *out_energy_wh, float *out_power_total_w);
 
+/* cost-e1 (review H2): the same read plus the Frame E flags the energy accounting must see before it trusts the counter. calibrated /
+ * mains_configured / clipped are the Pico's own bits (flags bit2 / bit0 / bit1): calibrated is ONE bit for the whole current measurement
+ * (the Pico reports it when its CT calibration is usable), mains_configured says power uses a configured nominal voltage. Both are false
+ * when no frame arrived. *out is zeroed first; valid has the meaning above. */
+typedef struct {
+    bool   valid;
+    double energy_wh;
+    float  power_total_w;
+    bool   calibrated;
+    bool   mains_configured;
+    bool   clipped;
+} safety_link_power_energy_t;
+esp_err_t safety_link_get_power_energy_ex(SafetyLinkClass *link, safety_link_power_energy_t *out);
+
 
 /* A2 (ZONE_SENSOR_RELAY_FLEX_PLAN): the Pico J7 sample for the virtual thermocouple channel
  * (control/thermo_channel_read.c provider), copied under the link lock without the large status
