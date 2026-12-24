@@ -66,8 +66,8 @@ are ignored. All fields except the `e<i>` beyond `n` are required (`note` may be
 
 Results: `200 {"ok":true}`; `400` with a plain-text message naming the first bad field and entry index
 (`entries[3].end_min must be 1 to 1440 and greater than start_min`), nothing saved; `400` for a missing, oversized or
-truncated body; `503` when the cfg partition is unmounted; `409` while a backup restore is running, or when the write
-failed (nothing changed). Validation is all-or-nothing and the write is one atomic cfg file write; the live schedule is
+truncated body; `503` when the cfg partition is unmounted; `409` while a backup restore is running or when the stored file is
+unreadable or was rejected at boot (see Storage); `500` when the flash write itself failed (nothing changed). Validation is all-or-nothing and the write is one atomic cfg file write; the live schedule is
 replaced only after the file is written.
 
 During a firing or autotune: allowed (no 409). Editing rates does not affect control, and `POST /api/settings/tz`,
@@ -77,10 +77,15 @@ relays.)
 ## Storage
 
 One cfg-LittleFS file, `energy_rates.dat`: `<4-byte rev><379-byte record>`; the record is version 1, little-endian, with
-a CRC-32 over the first 375 bytes. cfg only (no NVS copy). A missing, wrong-size, wrong-version, CRC-failing or
-otherwise invalid file loads as the empty schedule and is kept as `energy_rates.dat.bad`; no other store is touched.
-If the file cannot be read at all at boot (an I/O error), saves are refused until the next boot instead of overwriting a
-file that may hold a newer value. The in-RAM copy is in PSRAM (the DRAM budgets are full).
+a CRC-32 over the first 375 bytes. cfg only (no NVS copy). A missing file is the empty schedule (price 0) and the first
+save creates it. A present but rejected file (wrong size, wrong version, CRC failure, otherwise invalid) or one that
+cannot be read (an I/O error, or no memory for the boot-time read) is handled exactly like the other cfg-only stores
+(`pref_cfg_fs_resolve_nvs_retired`): the empty schedule stands for the boot (so `price_at()` answers the default
+price 0 and neither boot nor a firing is blocked), a rejected file is copied to `energy_rates.dat.bad`, the file is not
+overwritten, the store is listed degraded in `GET /api/cfgfs`, and `POST /api/rates` answers 409 (store unreadable).
+Recovery is the neighbours' way: `POST /api/cfgfs/discard_rejected?store=energy_rates.dat` (admin) removes the
+rejected file (the `.bad` copy stays), after which saves work again once the store reads cleanly (restart). No other
+store is touched. The in-RAM copy is in PSRAM (the DRAM budgets are full).
 
 Factory reset: the file is in `kiln_scope_cfg_files.c`'s list, so scope kiln and scope all delete it, exactly like
 `tz.dat` (the reset reboots, so the RAM copy needs no separate clearing). `POST /api/cfgfs/file` validates it with the

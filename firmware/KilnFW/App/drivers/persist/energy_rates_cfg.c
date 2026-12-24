@@ -20,7 +20,6 @@ _Static_assert(ENERGY_RATES_BLOB_BYTES <= PREF_CFG_FS_MAX_LARGE_ITEM, "energy ra
 
 static EXT_RAM_BSS_ATTR energy_rates_t s_rates; /* PSRAM: DRAM bss budget */
 static bool s_started;
-static bool s_unreadable; /* the file's state could not be determined at start: saves refused (it may hold a newer value) */
 static uint32_t s_rev;
 static portMUX_TYPE s_mux = portMUX_INITIALIZER_UNLOCKED;
 static cfg_save_lock_t s_save = CFG_SAVE_LOCK_INIT;
@@ -39,34 +38,42 @@ bool energy_rates_cfg_file_validate(const void *bytes, size_t len)
 esp_err_t energy_rates_cfg_start(void)
 {
     uint8_t *blob = (uint8_t *)persist_scratch_alloc(ENERGY_RATES_BLOB_BYTES);
-    energy_rates_t *t = (energy_rates_t *)persist_scratch_alloc(sizeof(*t));
-    if (blob == NULL || t == NULL) {
-        free(blob);
-        free(t);
-        ESP_LOGW(TAG, "no memory to read the rate schedule -- the empty schedule stands this boot");
+    if (blob == NULL) {
+        /* The file's state is unknown: refuse saves (as an unreadable file would), the empty schedule stands. */
+        pref_cfg_fs_mark_rev_unknown(ENERGY_RATES_FILE_PATH);
+        ESP_LOGE(TAG, "no memory to read the rate schedule -- the empty schedule stands this boot, saves refused");
+        portENTER_CRITICAL(&s_mux);
+        energy_rates_init_empty(&s_rates);
+        s_rev = 0;
+        s_started = true;
+        portEXIT_CRITICAL(&s_mux);
         return ESP_ERR_NO_MEM;
     }
+    /* Cfg-only store, like the neighbours whose NVS writer never existed or was retired: no NVS candidate
+     * (nvs_valid=false). A present but rejected file is copied to .bad, saves are refused and the store is listed
+     * degraded in /api/cfgfs; an absent file is simply the empty schedule. */
     uint32_t rev = 0;
-    bool valid = false;
-    esp_err_t err = pref_cfg_fs_load_raw_checked(ENERGY_RATES_FILE_PATH, ENERGY_RATES_BLOB_BYTES,
-                                                 energy_rates_cfg_file_validate, blob, &rev, &valid);
-    energy_rates_init_empty(t);
-    if (err == ESP_OK && valid && energy_rates_decode(blob, ENERGY_RATES_BLOB_BYTES, t)) {
-        ESP_LOGI(TAG, "rate schedule loaded: %u entries, default price %u (rev=%lu)", (unsigned)t->count,
-                 (unsigned)t->default_price, (unsigned long)rev);
+    bool used_file = false;
+    bool have = pref_cfg_fs_resolve_nvs_retired(ENERGY_RATES_FILE_PATH, blob, ENERGY_RATES_BLOB_BYTES, false, 0,
+                                                energy_rates_cfg_file_validate, blob, &rev, &used_file);
+    /* Decode straight into the PSRAM record (no second scratch copy); a failed decode leaves it zeroed. */
+    portENTER_CRITICAL(&s_mux);
+    s_started = false; /* readers see the empty schedule while the record is rewritten */
+    portEXIT_CRITICAL(&s_mux);
+    bool ok = have && energy_rates_decode(blob, ENERGY_RATES_BLOB_BYTES, &s_rates);
+    if (ok) {
+        ESP_LOGI(TAG, "rate schedule loaded: %u entries, default price %u (rev=%lu)", (unsigned)s_rates.count,
+                 (unsigned)s_rates.default_price, (unsigned long)rev);
     } else {
-        energy_rates_init_empty(t);
-        rev = valid ? rev : 0;
+        energy_rates_init_empty(&s_rates);
+        rev = 0;
     }
     portENTER_CRITICAL(&s_mux);
-    s_rates = *t;
     s_rev = rev;
     s_started = true;
-    s_unreadable = (err != ESP_OK);
     portEXIT_CRITICAL(&s_mux);
     free(blob);
-    free(t);
-    return err;
+    return pref_cfg_fs_rev_unknown(ENERGY_RATES_FILE_PATH) ? ESP_ERR_INVALID_RESPONSE : ESP_OK;
 }
 
 void energy_rates_cfg_get(energy_rates_t *out)
@@ -92,7 +99,7 @@ esp_err_t energy_rates_cfg_set(const energy_rates_t *in)
     energy_rates_encode(in, blob);
     cfg_save_lock_take(&s_save);
     esp_err_t err;
-    if (cfg_save_lock_reset_refused() || s_unreadable) {
+    if (cfg_save_lock_reset_refused()) {
         err = ESP_ERR_INVALID_STATE;
     } else {
         uint32_t new_rev = s_rev + 1;
@@ -119,7 +126,6 @@ void energy_rates_cfg_reset_for_test(void)
     portENTER_CRITICAL(&s_mux);
     memset(&s_rates, 0, sizeof(s_rates));
     s_started = false;
-    s_unreadable = false;
     s_rev = 0;
     portEXIT_CRITICAL(&s_mux);
 }

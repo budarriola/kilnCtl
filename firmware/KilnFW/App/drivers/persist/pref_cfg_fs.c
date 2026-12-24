@@ -386,6 +386,13 @@ static void unknown_set(const char *rel_path, bool unknown)
     }
 }
 
+void pref_cfg_fs_mark_rev_unknown(const char *rel_path)
+{
+    if (rel_path) {
+        unknown_set(rel_path, true);
+    }
+}
+
 bool pref_cfg_fs_rev_unknown(const char *rel_path)
 {
     bool found = false;

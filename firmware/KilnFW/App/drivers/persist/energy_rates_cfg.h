@@ -4,9 +4,12 @@
 // cfg only (no NVS copy, there never was one), written with pref_cfg_fs_commit() (atomic: a power loss leaves
 // the old file or the new one). The in-RAM copy lives in PSRAM (EXT_RAM_BSS_ATTR): the DRAM budgets are full.
 //
-// Loading: an absent, wrong-size, wrong-version, CRC-failing or otherwise invalid file is the empty schedule
-// (energy_rates_init_empty()); the rejected file is kept as energy_rates.dat.bad by pref_cfg_fs, and no other
-// store is touched. Saving: all-or-nothing, RAM changes only after the file is written, so live == stored.
+// Loading (pref_cfg_fs_resolve_nvs_retired with no NVS candidate, as the neighbouring cfg-only stores): an absent
+// file is the empty schedule. A present but rejected or unreadable file is also the empty schedule for this boot, but
+// it is copied to energy_rates.dat.bad, never overwritten, listed degraded in /api/cfgfs, and saves are refused
+// (HTTP 409 store-unreadable) until the operator discards it (POST /api/cfgfs/discard_rejected) and restarts. The same
+// refusal applies when the boot-time scratch allocation fails (the file's state is unknown). Boot and
+// energy_rates_price_at() are never blocked (empty schedule, default price 0). No other store is touched. Saving: all-or-nothing, RAM changes only after the file is written, so live == stored.
 // Factory reset: the file is in kiln_scope_cfg_files.c's list (deleted with the kiln scope, like tz.dat); the
 // reset reboots, so the RAM copy needs no separate clearing.
 #ifndef ENERGY_RATES_CFG_H
@@ -25,16 +28,16 @@ extern "C" {
 
 #define ENERGY_RATES_FILE_PATH "energy_rates.dat"
 
-/* Reads the file once after cfg_fs mounts. Non-fatal and idempotent: ESP_OK even when the file is absent or
- * invalid (the empty schedule stands); an error code only when the file's state could not be determined (an I/O
- * error), in which case saves are refused by pref_cfg_fs until a clean read. */
+/* Reads the file once after cfg_fs mounts. Non-fatal and idempotent: ESP_OK when the file is absent or loaded;
+ * ESP_ERR_INVALID_RESPONSE when it is rejected or unreadable (the empty schedule stands and saves are refused, see
+ * above; the caller does not need to act, boot continues); ESP_ERR_NO_MEM only when the scratch buffer could not be allocated (saves refused as for an unreadable file). */
 esp_err_t energy_rates_cfg_start(void);
 
 /* Copies the live schedule (the empty schedule before start). O(1), RAM only. */
 void energy_rates_cfg_get(energy_rates_t *out);
 
 /* Validates and persists a new schedule, then publishes it. ESP_ERR_INVALID_ARG for an invalid record (nothing
- * changes), ESP_ERR_INVALID_STATE while a factory reset is in flight or cfg is not mounted, any other code from the
+ * changes), ESP_ERR_INVALID_STATE while a factory reset is in flight, cfg is not mounted or the store is unreadable/rejected, any other code from the
  * write; on every error the live and stored schedules are unchanged. */
 esp_err_t energy_rates_cfg_set(const energy_rates_t *in);
 

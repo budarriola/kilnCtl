@@ -4372,9 +4372,14 @@ static BACKUP_IMPORT_NOINLINE bool backup_import_rates_parse(const char *obj, en
         r->entries[n].price = (uint16_t)pr;
     }
     r->count = (uint8_t)n;
-    char verr[ENERGY_RATES_ERR_MAX];
-    if (!energy_rates_validate(r, verr, sizeof(verr))) {
-        snprintf(err_msg, err_cap, "energy_rates: %s", verr);
+    /* The validator writes its message straight after the prefix (no 96-byte local on the httpd stack). */
+    static const char k_prefix[] = "energy_rates: ";
+    if (err_cap > sizeof(k_prefix)) {
+        memcpy(err_msg, k_prefix, sizeof(k_prefix));
+        if (!energy_rates_validate(r, err_msg + sizeof(k_prefix) - 1u, err_cap - (sizeof(k_prefix) - 1u))) {
+            return false;
+        }
+    } else if (!energy_rates_validate(r, NULL, 0)) {
         return false;
     }
     return true;

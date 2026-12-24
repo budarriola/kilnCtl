@@ -277,6 +277,9 @@ esp_err_t pref_cfg_fs_commit(const char *rel_path, const void *bytes, size_t ite
 // the same path that reads cleanly clears the mark. With no valid NVS candidate resolve still returns false
 // (defaults), and saves are refused the same way.
 bool pref_cfg_fs_rev_unknown(const char *rel_path);
+// For a store that could not even attempt the read (scratch allocation failed at start): marks the path rev-unknown
+// (saves refused, listed degraded) exactly as an unreadable file would be.
+void pref_cfg_fs_mark_rev_unknown(const char *rel_path);
 void pref_cfg_fs_clear_rev_unknown_for_test(void);
 
 #ifdef __cplusplus

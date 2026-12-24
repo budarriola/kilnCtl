@@ -268,7 +268,13 @@ void energy_rates_encode(const energy_rates_t *r, uint8_t *out)
 
 bool energy_rates_decode(const uint8_t *bytes, size_t len, energy_rates_t *r)
 {
-    if (bytes == NULL || r == NULL || len != ENERGY_RATES_BLOB_BYTES || bytes[0] != ENERGY_RATES_VERSION) {
+    if (r == NULL) {
+        return false;
+    }
+    /* Decodes in place (no large local: this runs on the httpd stack via the cfgfs validator). The caller's record
+     * is zeroed on failure and fully rewritten on success; callers pass scratch, never a live record. */
+    memset(r, 0, sizeof(*r));
+    if (bytes == NULL || len != ENERGY_RATES_BLOB_BYTES || bytes[0] != ENERGY_RATES_VERSION) {
         return false;
     }
     uint32_t want = (uint32_t)bytes[OFF_CRC] | ((uint32_t)bytes[OFF_CRC + 1] << 8) |
@@ -276,27 +282,25 @@ bool energy_rates_decode(const uint8_t *bytes, size_t len, energy_rates_t *r)
     if (crc32_of(bytes, OFF_CRC) != want) {
         return false;
     }
-    energy_rates_t t;
-    memset(&t, 0, sizeof(t));
-    t.count = bytes[1];
-    t.default_price = (uint16_t)get16(bytes + 2);
-    memcpy(t.currency, bytes + OFF_CURRENCY, ENERGY_RATES_CURRENCY_BYTES);
-    memcpy(t.note, bytes + OFF_NOTE, ENERGY_RATES_NOTE_BYTES);
-    if (t.count > ENERGY_RATES_MAX_ENTRIES) {
+    if (bytes[1] > ENERGY_RATES_MAX_ENTRIES) {
         return false;
     }
-    for (unsigned i = 0; i < t.count; i++) {
+    r->count = bytes[1];
+    r->default_price = (uint16_t)get16(bytes + 2);
+    memcpy(r->currency, bytes + OFF_CURRENCY, ENERGY_RATES_CURRENCY_BYTES);
+    memcpy(r->note, bytes + OFF_NOTE, ENERGY_RATES_NOTE_BYTES);
+    for (unsigned i = 0; i < r->count; i++) {
         const uint8_t *p = bytes + OFF_ENTRIES + i * ENTRY_BYTES;
-        t.entries[i].months = (uint16_t)get16(p);
-        t.entries[i].days = p[2];
-        t.entries[i].start_min = (uint16_t)get16(p + 4);
-        t.entries[i].end_min = (uint16_t)get16(p + 6);
-        t.entries[i].price = (uint16_t)get16(p + 8);
+        r->entries[i].months = (uint16_t)get16(p);
+        r->entries[i].days = p[2];
+        r->entries[i].start_min = (uint16_t)get16(p + 4);
+        r->entries[i].end_min = (uint16_t)get16(p + 6);
+        r->entries[i].price = (uint16_t)get16(p + 8);
     }
-    if (!energy_rates_validate(&t, NULL, 0)) {
+    if (!energy_rates_validate(r, NULL, 0)) {
+        memset(r, 0, sizeof(*r));
         return false;
     }
-    *r = t;
     return true;
 }
 

@@ -1046,6 +1046,8 @@ try {
             "`"$(Join-Path $driversDir 'persist/zones_config_migrate.c')`" " +
             "`"$(Join-Path $driversDir 'persist/cfg_fs.c')`" `"$(Join-Path $driversDir 'persist/zones_config_cfg_fs.c')`" " +
             "`"$(Join-Path $driversDir 'persist/cfgfs_file_validate.c')`" " +
+            # the REAL energy_rates.dat validator (test_cfgfs_pref_validate.c checks one valid and one invalid file).
+            "`"$(Join-Path $driversDir 'persist/energy_rates.c')`" `"$(Join-Path $driversDir 'persist/energy_rates_cfg.c')`" " +
             "`"$(Join-Path $driversDir 'persist/pref_cfg_fs.c')`" `"$(Join-Path $driversDir 'persist/kiln_scope_cfg_files.c')`" `"$(Join-Path $driversDir 'persist/profiles_scope_cfg_files.c')`" " +
             # 2026-10-04: zones_config_store.c's zone_normals_get_dualwrite_status()
             # calls cfg_fs_status_item_diverged() for the /api/cfgfs zone_normals row.

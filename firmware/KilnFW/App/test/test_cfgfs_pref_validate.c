@@ -15,6 +15,7 @@
 
 #include "cfgfs_file_validate.h"
 #include "cfgfs_file_validators.h"
+#include "energy_rates.h"
 #include "iter_tune_store.h"
 
 #define STUB_ITEM 6u
@@ -38,7 +39,6 @@ bool relay_cycles_file_validate(const void *b, size_t l) { return stub(b, l, 7);
 bool setup_wizard_progress_file_validate(const void *b, size_t l) { return stub(b, l, 8); }
 bool update_settings_file_validate(const void *b, size_t l) { return stub(b, l, 9); }
 bool iter_tune_store_blob_validate(const void *b, size_t l) { return stub(b, l, 10); }
-bool energy_rates_cfg_file_validate(const void *b, size_t l) { return stub(b, l, 12); }
 
 void run_test_cfgfs_pref_validate(void)
 {
@@ -49,7 +49,7 @@ void run_test_cfgfs_pref_validate(void)
     } rows[] = {
         { "ki_base.dat", 2 }, { "ramp_assist.dat", 3 }, { "tz.dat", 4 }, { "aux_out.dat", 1 },
         { "display_power.dat", 5 }, { "prof_fav.bin", 6 }, { "relay_cycles.dat", 7 },
-        { "setup_wiz.bin", 8 }, { "update_repo.dat", 9 }, { "iter_tune.bin", 10 }, { "energy_rates.dat", 12 },
+        { "setup_wiz.bin", 8 }, { "update_repo.dat", 9 }, { "iter_tune.bin", 10 },
     };
     const char *why = "";
     for (size_t i = 0; i < sizeof(rows) / sizeof(rows[0]); i++) {
@@ -87,6 +87,31 @@ void run_test_cfgfs_pref_validate(void)
                    "aux_out.dat newer version refused");
         TEST_CHECK(cfgfs_file_check_write("aux_out.dat", false, newer, sizeof(newer), &why) == CFGFS_FILE_CHECK_INVALID,
                    "aux_out.dat newer version refused (raw=0)");
+    }
+    /* energy_rates.dat: the REAL validator (energy_rates_cfg.c is linked here), one valid and one invalid file. */
+    {
+        energy_rates_t er;
+        energy_rates_init_empty(&er);
+        er.default_price = 4372;
+        er.count = 1;
+        er.entries[0].months = 4095;
+        er.entries[0].days = 127;
+        er.entries[0].start_min = 960;
+        er.entries[0].end_min = 1260;
+        er.entries[0].price = 6150;
+        uint8_t file[4 + ENERGY_RATES_BLOB_BYTES] = { 1, 0, 0, 0 };
+        energy_rates_encode(&er, file + 4);
+        TEST_CHECK(cfgfs_file_check_write("energy_rates.dat", false, file, sizeof(file), &why) == CFGFS_FILE_CHECK_OK,
+                   "energy_rates.dat: a valid record passes the real validator");
+        TEST_CHECK(cfgfs_file_check_write("energy_rates.dat", true, file, sizeof(file), &why) == CFGFS_FILE_CHECK_OK,
+                   "energy_rates.dat: a valid record passes with raw=1");
+        file[4 + 2] ^= 0x01; /* CRC no longer matches */
+        TEST_CHECK(cfgfs_file_check_write("energy_rates.dat", false, file, sizeof(file), &why) == CFGFS_FILE_CHECK_INVALID,
+                   "energy_rates.dat: a damaged record is refused by the real validator");
+        TEST_CHECK(cfgfs_file_check_write("energy_rates.dat", true, file, sizeof(file), &why) == CFGFS_FILE_CHECK_INVALID,
+                   "energy_rates.dat: raw=1 does not waive the real validator");
+        TEST_CHECK(cfgfs_file_check_write("energy_rates.dat", false, file, sizeof(file) - 1, &why) == CFGFS_FILE_CHECK_INVALID,
+                   "energy_rates.dat: a wrong-size record is refused");
     }
     /* Subdirectory files are out of scope (cfgfs_file_name_get refuses '/'): no row. */
     {

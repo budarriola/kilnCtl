@@ -73,8 +73,8 @@ typedef struct {
  *   [135..374] 24 x {months u16, days u8, 0, start u16, end u16, price u16}  [375..378] CRC-32 of [0..374]. */
 #define ENERGY_RATES_BLOB_BYTES 379u
 
-/* Worst-case GET /api/rates body (24 entries at maximum digits, currency and note all \uXXXX escapes) is about
- * 2150 bytes; the buffers below leave headroom. energy_rates_to_json() returns 0 rather than truncate. */
+/* Worst-case GET /api/rates body (24 entries at maximum digits, currency and note all \uXXXX escapes) is
+ * 2112 bytes; the buffers below leave headroom. energy_rates_to_json() returns 0 rather than truncate. */
 #define ENERGY_RATES_JSON_MAX 2560u
 /* Largest accepted POST /api/rates form body: 24 entries of "eNN=" + five numbers (percent-encoded commas) is
  * about 37 bytes each (~890), plus currency (up to 9 bytes, 27 encoded), note (up to 120 bytes, 360 encoded) and
@@ -100,7 +100,8 @@ uint16_t energy_rates_price_at(const energy_rates_t *r, unsigned month, unsigned
 /* Serialises a (validated) record into the on-disk layout; out must hold ENERGY_RATES_BLOB_BYTES. */
 void energy_rates_encode(const energy_rates_t *r, uint8_t *out);
 /* Decodes and validates an on-disk record: wrong length, wrong version, CRC mismatch, unterminated text or any
- * validation failure returns false and leaves *r untouched. */
+ * validation failure returns false and leaves *r ZEROED. Decodes in place into the caller's record (no large local: this runs on
+ * the httpd task via the cfgfs validator); pass scratch, never a live record. */
 bool energy_rates_decode(const uint8_t *bytes, size_t len, energy_rates_t *r);
 
 /* GET /api/rates JSON (shape in http/energy_rates_http.c). currency and note are escaped: " \ < > & ' and every
@@ -114,7 +115,7 @@ bool energy_rates_json_escape(const char *s, char *out, size_t cap);
 /* POST /api/rates body: urlencoded form
  *   currency=<text>&note=<text>&default_price=<0..60000>&n=<0..24>&e0=<months,days,start_min,end_min,price>&e1=...
  * Every field except the e<i> beyond n is required. All-or-nothing: on any problem returns false with a plain
- * message naming the first bad field and entry index; *out is written only on success. */
+ * message naming the first bad field and entry index; *out is zeroed on failure (nothing half-parsed). */
 bool energy_rates_parse_form(const char *body, energy_rates_t *out, char *err, size_t err_cap);
 
 #ifdef __cplusplus

@@ -63,6 +63,7 @@ static void er_mount_fresh(void)
     pref_cfg_fs_reset_write_fn_for_test();
     TEST_CHECK(cfg_fs_init(ER_SCRATCH_BASE, NULL) == ESP_OK, "setup: the scratch cfg mounts");
     energy_rates_cfg_reset_for_test();
+    pref_cfg_fs_clear_rev_unknown_for_test();
     s_er_writes = 0;
     s_er_fail_write = false;
     pref_cfg_fs_set_write_fn(er_write);
@@ -74,6 +75,7 @@ static void er_unmount(void)
     cfg_fs_deinit();
     er_scratch_clean();
     energy_rates_cfg_reset_for_test();
+    pref_cfg_fs_clear_rev_unknown_for_test();
 }
 
 static bool s_er_reset;
@@ -377,6 +379,15 @@ static void test_er_blob(void)
     badr.entries[3].price = 0;
     energy_rates_encode(&badr, bad);
     TEST_CHECK(!energy_rates_decode(bad, sizeof(bad), &d), "a CRC-correct record that fails validation is refused");
+    {
+        energy_rates_t z;
+        memset(&z, 0, sizeof(z));
+        TEST_CHECK(memcmp(&d, &z, sizeof(z)) == 0, "a failed decode leaves *r zeroed (decodes in place)");
+        memcpy(&d, &r, sizeof(d));
+        uint8_t shorter[10] = { 0 };
+        TEST_CHECK(!energy_rates_decode(shorter, sizeof(shorter), &d) && memcmp(&d, &z, sizeof(z)) == 0,
+                   "a wrong-length refusal also zeroes *r");
+    }
     energy_rates_t e0;
     energy_rates_init_empty(&e0);
     energy_rates_encode(&e0, bad);
@@ -449,8 +460,30 @@ static void test_er_store(void)
     TEST_CHECK(cfg_fs_read("other_store.dat", chk, sizeof(chk), &chk_len) == ESP_OK && chk_len == sizeof(other) &&
                    memcmp(chk, other, sizeof(other)) == 0,
                "the unrelated record is untouched");
-    /* a good save replaces the bad file */
-    TEST_CHECK(energy_rates_cfg_set(&r2) == ESP_OK, "saving over a rejected file works");
+    /* a present but rejected file is NOT overwritten: .bad copy, saves refused (409 store-unreadable), listed
+     * degraded, exactly as the neighbouring cfg-only stores; boot and price_at keep working (empty schedule) */
+    uint8_t bad_copy[4 + ENERGY_RATES_BLOB_BYTES];
+    size_t bad_len = 0;
+    TEST_CHECK(cfg_fs_read(ENERGY_RATES_FILE_PATH ".bad", bad_copy, sizeof(bad_copy), &bad_len) == ESP_OK &&
+                   bad_len == sizeof(file) && memcmp(bad_copy, file, sizeof(file)) == 0,
+               "the rejected file is kept as a .bad copy");
+    TEST_CHECK(pref_cfg_fs_rev_unknown(ENERGY_RATES_FILE_PATH) && cfg_fs_degraded_is(ENERGY_RATES_FILE_PATH),
+               "the store is rev-unknown and listed degraded");
+    TEST_CHECK(energy_rates_price_at(&g, 6, 2, 700) == 0, "price_at answers from the empty schedule (price 0)");
+    w = s_er_writes;
+    TEST_CHECK(energy_rates_cfg_set(&r2) == ESP_ERR_INVALID_STATE && s_er_writes == w,
+               "saving over a rejected file is refused, no write");
+    uint8_t still[4 + ENERGY_RATES_BLOB_BYTES];
+    size_t still_len = 0;
+    TEST_CHECK(cfg_fs_read(ENERGY_RATES_FILE_PATH, still, sizeof(still), &still_len) == ESP_OK &&
+                   still_len == sizeof(file) && memcmp(still, file, sizeof(file)) == 0,
+               "and the rejected file itself is untouched");
+    /* the operator's recovery, the same as for the neighbours: POST /api/cfgfs/discard_rejected, then a save works */
+    TEST_CHECK(pref_cfg_fs_discard_rejected(ENERGY_RATES_FILE_PATH) == ESP_OK, "discard_rejected removes the file");
+    er_reboot();
+    TEST_CHECK(!pref_cfg_fs_rev_unknown(ENERGY_RATES_FILE_PATH) && !cfg_fs_degraded_is(ENERGY_RATES_FILE_PATH),
+               "after the discard and a restart the store is healthy");
+    TEST_CHECK(energy_rates_cfg_set(&r2) == ESP_OK, "a good save now works");
     er_reboot();
     energy_rates_cfg_get(&g);
     TEST_CHECK(er_same(&g, &r2), "and it loads");
@@ -479,6 +512,7 @@ static void test_er_store(void)
     energy_rates_init_empty(&r);
     TEST_CHECK(er_same(&g, &r), "and the empty schedule stands");
     TEST_CHECK(energy_rates_cfg_set(&r3) == ESP_ERR_INVALID_STATE, "a save is refused while the file's state is unknown");
+    TEST_CHECK(cfg_fs_degraded_is(ENERGY_RATES_FILE_PATH), "an unreadable file is listed degraded");
     ER_RMDIR(dpath);
     er_unmount();
 }
@@ -517,7 +551,7 @@ static void test_er_json(void)
     r.default_price = 60000;
     n = energy_rates_to_json(&r, js, sizeof(js));
     printf("   worst-case GET body: %u bytes, buffer %u bytes\n", (unsigned)n, (unsigned)sizeof(js));
-    TEST_CHECK(n > 2000 && n < 2400 && n + 1 <= sizeof(js), "worst case fits ENERGY_RATES_JSON_MAX with headroom");
+    TEST_CHECK(n == 2112 && n + 1 <= sizeof(js), "worst case fits ENERGY_RATES_JSON_MAX with headroom");
     TEST_CHECK(backup_json_validate_document(js, jerr, sizeof(jerr)), "the worst-case JSON is valid");
     char small[100];
     TEST_CHECK(energy_rates_to_json(&r, small, sizeof(small)) == 0, "a too-small buffer yields 0, never a truncated body");

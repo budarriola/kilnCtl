@@ -33,6 +33,7 @@ int g_test_count = 0;
 #include "fake_kv.h"
 #include "cfg_fs.h"
 #include "backup_json.h"
+#include "system_mode_gate.h"
 
 #define TAG TAG_er_cfg
 #include "../drivers/persist/energy_rates.c"
@@ -61,6 +62,21 @@ esp_err_t kiln_http_register(httpd_handle_t server, const httpd_uri_t *u)
     s_reg[s_reg_n].handler = u->handler;
     s_reg_n++;
     return ESP_OK;
+}
+
+/* A firing is running: the real mode gate would refuse every write. Pricing is not a control write (owner: edits are
+ * ADMIN-tier only), so the handler must never ask the gate. A mode gate added to POST /api/rates fails the test. */
+static bool s_firing_running;
+static int s_gate_calls;
+bool system_mode_gate_check(sys_action_t action, const sys_mode_snapshot_t *snap, char *reason, size_t reason_cap)
+{
+    (void)action;
+    (void)snap;
+    s_gate_calls++;
+    if (reason && reason_cap) {
+        snprintf(reason, reason_cap, "a firing is running");
+    }
+    return s_firing_running;
 }
 
 static bool s_restore_in_flight;
@@ -336,6 +352,28 @@ static void test_body_limits_and_transport(void)
     TEST_CHECK(post("currency=%24&note=&default_price=5&n=0", -1) == 200, "the next valid POST works");
 }
 
+static void test_post_accepted_while_firing(void)
+{
+    TEST_SECTION("POST /api/rates is accepted while a firing is running (no mode gate); duplicate key and e<i> past n");
+    fresh();
+    s_firing_running = true;
+    s_gate_calls = 0;
+    TEST_CHECK(post(kGood, -1) == 200 && strstr(s_reply, "\"ok\":true") != NULL, "a valid POST saves during a firing");
+    TEST_CHECK(s_gate_calls == 0, "and never consults the mode gate");
+    TEST_CHECK(get() == 200 && strstr(s_reply, "\"default_price\":4372") != NULL, "the schedule is live");
+    s_firing_running = false;
+    /* duplicate form keys: the first wins */
+    TEST_CHECK(post("currency=%24&currency=%E2%82%AC&note=&default_price=7&default_price=9&n=0", -1) == 200 &&
+                   get() == 200 && strstr(s_reply, "\"default_price\":7") != NULL &&
+                   strstr(s_reply, "\"currency\":\"$\"") != NULL,
+               "duplicate keys: the first value wins");
+    /* e<i> fields beyond n are ignored, even when invalid */
+    TEST_CHECK(post("currency=%24&note=&default_price=3&n=1&e0=1,1,0,10,5&e1=garbage&e5=nonsense", -1) == 200 &&
+                   get() == 200 && strstr(s_reply, "\"default_price\":3") != NULL &&
+                   strstr(s_reply, "garbage") == NULL,
+               "e<i> beyond n are ignored");
+}
+
 static void test_escapes_and_full_table(void)
 {
     TEST_SECTION("escaping through the whole path, and a 24-entry GET");
@@ -372,6 +410,7 @@ int main(void)
     test_registration_and_tiers();
     test_get_default_and_saved();
     test_post_invalid_refused_nothing_saved();
+    test_post_accepted_while_firing();
     test_body_limits_and_transport();
     test_escapes_and_full_table();
     printf("\n%d/%d checks passed\n", g_test_count - g_test_failures, g_test_count);
