@@ -216,3 +216,24 @@ size_t telemetry_format_drift_end_note(char *out, size_t cap, const char *existi
     if (n < 0) { out[0] = '\0'; return 0; }
     return ((size_t)n < cap) ? (size_t)n : cap - 1u;
 }
+
+/* onezone1a: the guard 1 J7 end's note. An existing note (dwc=) is kept: the full "g1 short zN" when both fit, else the compact "g1s zN" appended, else the g1 note alone. */
+size_t telemetry_format_j7_end_note(char *out, size_t cap, const char *existing, int zone1)
+{
+    if (out == NULL || cap == 0) return 0;
+    char ex[EVENT_LOG_NOTE_LEN]; /* a copy: `existing` may be `out` itself */
+    ex[0] = '\0';
+    if (existing != NULL) { strncpy(ex, existing, sizeof(ex) - 1u); ex[sizeof(ex) - 1u] = '\0'; }
+    const size_t el = strlen(ex);
+    char full[24], cmp[24];
+    int fn = snprintf(full, sizeof(full), "g1 short z%d", zone1);
+    int cn = snprintf(cmp, sizeof(cmp), "g1s z%d", zone1);
+    if (fn < 0 || (size_t)fn >= sizeof(full)) fn = (int)(sizeof(full) - 1u);
+    if (cn < 0 || (size_t)cn >= sizeof(cmp)) cn = (int)(sizeof(cmp) - 1u);
+    int n;
+    if (el > 0u && el + 1u + (size_t)fn < cap) n = snprintf(out, cap, "%s %s", ex, full);
+    else if (el > 0u && el + 1u + (size_t)cn < cap) n = snprintf(out, cap, "%s %s", ex, cmp);
+    else n = snprintf(out, cap, "%s", full);
+    if (n < 0) { out[0] = '\0'; return 0; }
+    return ((size_t)n < cap) ? (size_t)n : cap - 1u;
+}

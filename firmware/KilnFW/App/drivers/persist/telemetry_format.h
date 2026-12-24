@@ -106,6 +106,7 @@ int telemetry_ramp_lag_event_for_transition(bool prev_sustained, bool cur_sustai
  * (the dwell credit "dwc=<n>s") or NULL/empty. When both fit in `cap` bytes the result is "<existing> g4 short z<n>"; otherwise the g4 note wins (it is the only record that a guard
  * ended the firing). Returns the length written (always NUL-terminated; 0 when cap is 0). */
 size_t telemetry_format_drift_end_note(char *out, size_t cap, const char *existing, int zone1);
+size_t telemetry_format_j7_end_note(char *out, size_t cap, const char *existing, int zone1); /* onezone1a: "g1 short zN", an existing dwc= note kept (compact form when both do not fit) */
 
 /* g4follow: the event note of guard 4's hand-off, "g4 stall z<zone1>>z<follow1>" (1-based zones; follow1 <= 0 = not known yet: "g4 stall z<zone1>"). Returns the length written
  * (always NUL-terminated; 0 when cap is 0). A zone outside 1..99 is written as 0. */

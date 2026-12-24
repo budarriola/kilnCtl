@@ -12,6 +12,7 @@
 #include "../persist/zones_thermo_mask.h" /* THERMO_MASK_SAFETY_TC */
 
 static EXT_RAM_BSS_ATTR thermo_j7_provider_fn s_j7_provider;
+/* One global written by every thermo_channels_read_live() caller; each read clears it first. Fail-safe: a concurrent reader can only reset it to false (the executor's j7w window then restarts), never leave a stale true. */
 static EXT_RAM_BSS_ATTR bool s_j7_witness;
 
 void thermo_channels_set_j7_provider(thermo_j7_provider_fn fn)

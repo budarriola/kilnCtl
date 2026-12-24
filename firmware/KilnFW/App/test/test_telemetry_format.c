@@ -431,6 +431,23 @@ static void test_drift_end_note(void)
     TEST_CHECK(telemetry_format_drift_end_note(tiny, 0, NULL, 2) == 0, "cap 0 writes nothing");
 }
 
+// onezone1a: the event note of the guard 1 J7 end ("g1 short z<n>"), an existing dwc= note kept.
+static void test_j7_end_note(void)
+{
+    char n[EVENT_LOG_NOTE_LEN];
+    TEST_SECTION("onezone1a: J7 end note");
+    (void)telemetry_format_j7_end_note(n, sizeof(n), NULL, 1);
+    TEST_CHECK(strcmp(n, "g1 short z1") == 0, "no existing note: g1 short z1");
+    (void)telemetry_format_j7_end_note(n, sizeof(n), "dwc=9s", 2);
+    TEST_CHECK(strcmp(n, "dwc=9s g1s z2") == 0, "an existing dwc= note is kept, compact form when the full one does not fit");
+    char big[64];
+    (void)telemetry_format_j7_end_note(big, sizeof(big), "dwc=9s", 2);
+    TEST_CHECK(strcmp(big, "dwc=9s g1 short z2") == 0, "with room: dwc= first, full note");
+    strcpy(n, "dwc=120s");
+    (void)telemetry_format_j7_end_note(n, sizeof(n), n, 3);
+    TEST_CHECK(strcmp(n, "dwc=120s g1s z3") == 0, "aliased in/out is safe and the result is terminated");
+}
+
 // g4follow: the event note of guard 4's hand-off.
 static void test_g4_follow_note(void)
 {
@@ -480,6 +497,7 @@ int main(void)
     test_lag_event_cleared_uses_remembered_prev_fields();
     test_firing_event_allowed_for_autotune_run();
     test_drift_end_note();
+    test_j7_end_note();
     test_g4_follow_note();
 
     printf("\n%d/%d checks passed\n", g_test_count - g_test_failures, g_test_count);

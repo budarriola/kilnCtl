@@ -878,6 +878,8 @@ typedef struct {
 #define EXEC_J7W_RISE_MAX_C_PER_MIN 0.3f /* twice THERMAL_GUARD_SLOW_CLIMB_RATE_C_PER_MIN: the study's measured stall bar (a 0.15 floor is a coin flip, ONEZONE_STUDY 9.5) */
 #define EXEC_J7W_MIN_ZONE_C 600.0f       /* the zone reading must be at least this (guard 1's own g1ct floor) */
 #define EXEC_J7W_MIN_SLOPE_C_PER_MIN (-0.5f) /* the guard 1 window slope must be at least this (not falling fast) */
+#define EXEC_J7W_MIN_WINDOW_DELTA_C (-1.0f)  /* the guard 1 window's own end-to-end change must be at least this */
+#define EXEC_J7W_MIN_LAST90_C (-0.75f)       /* J7 newest bucket minus the bucket three back */
 typedef struct {
     float c;       /* the latest J7 reading while usable */
     bool usable;   /* fresh, valid, not borrowed, placement CHAMBER_AGREED, not held: this tick */

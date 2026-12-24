@@ -1857,9 +1857,18 @@ J7W_NOINLINE static bool j7w_end_ok(uint8_t zi, const thermal_guard_state_t *gs,
     if (!(z->actual_c >= EXEC_J7W_MIN_ZONE_C)) return false;        /* at least 600 C */
     const float band_c = (z->guard_cfg.progress_band_c > 0.0f) ? z->guard_cfg.progress_band_c : 3.0f;
     if (!(z->actual_c < exec_zone_arrival_ref_c(z, s_exec.target_c) - band_c)) return false; /* really short of the target */
+    if (!(j->c < exec_zone_arrival_ref_c(z, s_exec.target_c) - band_c)) return false; /* M2: J7 itself is also really short of the target (a false-low zone thermocouple is not a stall) */
     if (!thermal_guard_g1_window_not_falling(gs)) return false;     /* slope at least -0.5 C/min */
+    if (!(z->actual_c - gs->progress_window_start_c >= EXEC_J7W_MIN_WINDOW_DELTA_C)) return false; /* H1: the window's own end-to-end change (the trip detail's number) not falling: a climb then a fall still fits the slope test */
     if (fabsf(j->c - z->actual_cal_c) > EXEC_FINISH_SHORT_PEER_C) return false; /* the two thermocouples agree within 35 C */
-    if (!(j->rate < EXEC_J7W_RISE_MAX_C_PER_MIN)) return false;     /* J7 is not climbing either */
+    if (!(j->rate < EXEC_J7W_RISE_MAX_C_PER_MIN) || !(j->rate >= EXEC_J7W_MIN_SLOPE_C_PER_MIN)) return false; /* H1: J7 neither climbing nor falling over its 300 s window */
+    if (!(j->ring[EXEC_J7W_BUCKETS - 1] - j->ring[EXEC_J7W_BUCKETS - 4] >= EXEC_J7W_MIN_LAST90_C)) return false; /* H1: J7 not falling over the last 90 s (a dead element that died late in the window) */
+    /* M1/H1: a usable current sensor seen this run must be fresh on this tick, proven live, and show current in the latest relay-on stretch (the sensor then judges the element); only a kiln
+     * with no usable sensor all run takes the no-sensor branch */
+    const uint8_t zbit = (uint8_t)(1u << zi);
+    const bool sensor_seen = (s_exec.g4_seen_mask & zbit) != 0u; /* run-level proof: on-current seen with the relay on this run (the G12 notice state is never a decision input) */
+    if (sensor_seen && !ct_ev) return false;
+    if (ct_ev && !(s_exec.g4_stretch_mask & zbit)) return false;
     /* where the zone has a usable current sensor the element carried current for at least half of the window's rail seconds (absolute floor, no stored normal) */
     if (ct_ev && !(gs->progress_window_duty_s > 0.0f && gs->progress_window_ct_s >= 0.5f * gs->progress_window_duty_s)) return false;
     return true;

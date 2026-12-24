@@ -1585,7 +1585,7 @@ void safety_cfg_store_get_tc_placement(bool *out_known, bool *out_chamber)
 {
     bool known = false, chamber = false;
     const int idx = index_for_id(0x0103);
-    if (idx >= 0 && s_store.entries[idx].set != 0) {
+    if (idx >= 0 && s_store.entries[idx].set != 0 && !safety_cfg_store_cache_is_stale()) { /* a stale cache is not known (onezone1a M3) */
         known = true;
         chamber = s_store.entries[idx].value.u8_val == 0u; /* CONFIG_STORE_TC_PLACEMENT_CHAMBER_AGREED */
     }

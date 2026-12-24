@@ -242,7 +242,7 @@ static void telemetry_log_task(void *arg)
                 profile_exec_weak_release_t fwr; /* state and release read in one lock section */
                 profile_executor_get_weak_release(&fwr);
                 if (fwr.exec_state == (uint8_t)PROFILE_EXEC_DONE && fwr.reason == (uint8_t)WZR_J7_END && fwr.zone >= 0) { /* onezone1a: guard 1 stall ended a one-zone firing, the safety thermocouple agreed; a warning, no trip */
-                    snprintf(firing_note, sizeof(firing_note), "g1 short z%d", (int)fwr.zone + 1);
+                    (void)telemetry_format_j7_end_note(firing_note, sizeof(firing_note), note_ptr, (int)fwr.zone + 1);
                     note_ptr = firing_note;
                     firing_zone = (uint8_t)fwr.zone;
                     sev = EVENT_LOG_SEV_WARN;

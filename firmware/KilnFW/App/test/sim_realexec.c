@@ -1278,6 +1278,38 @@ static int rx_selfcheck(void)
         _putenv("RX_PWR_X="); _putenv("RX_J7SRC="); _putenv("RX_J7_SHADOW="); _putenv("RX_J7_SAME="); _putenv("RX_J7_PLACE_EXT=");
         s_rx_nz = NZ, s_j7 = true;
     }
+    /* onezone1a fix round (H1): an element that DIES during the guard 1 window is a fault, never a finished-short end, with a separate usable J7, with and without a current sensor, on both plants.
+     * The rows are from docs/sim/data/onezone/onezone1a_dead_sweep.csv (power 0.85, dead element injected at the zone's true field C); before the window-shape conditions each of them ended DONE, reason 5. */
+    {
+        static const struct { int v; const char *plant; const char *rxz; const char *tag; int ct; int at; } dr[4] = {
+            {2, "RXPLANT variant 2 ctot 22000 ct 1 maxramp 300\n", "RXZ 0 kp 0.0251438227 ki 0.000102627848 kd 0 dtau 30 b 1 range 25 derive 1 ffon 1 k 1615.99548 tau 15324.4854 dead 77.1879501 fzon 1 fit_t 1000 fit_a 19 lsrc 2 alpha 0.00043938632 beta 6.71807919e-14 tamb 19 tlo 754.75 thi 1000\n", "v2 22000 with a current sensor, dead at 1050 C", 1, 1050},
+            {2, "RXPLANT variant 2 ctot 22000 ct 1 maxramp 300\n", "RXZ 0 kp 0.0251438227 ki 0.000102627848 kd 0 dtau 30 b 1 range 25 derive 1 ffon 1 k 1615.99548 tau 15324.4854 dead 77.1879501 fzon 1 fit_t 1000 fit_a 19 lsrc 2 alpha 0.00043938632 beta 6.71807919e-14 tamb 19 tlo 754.75 thi 1000\n", "v2 22000 without a current sensor, dead at 1050 C", 0, 1050},
+            {0, "RXPLANT variant 0 ctot 33000 ct 1 maxramp 300\n", "RXZ 0 kp 0.0283923801 ki 0.00011134267 kd 0 dtau 30 b 1 range 25 derive 1 ffon 1 k 2282.09033 tau 33904.1758 dead 86.0143814 fzon 1 fit_t 1000 fit_a 19 lsrc 2 alpha 0.0002663864 beta 6.43281069e-14 tamb 19 tlo 754.75 thi 1000\n", "v0 33000 with a current sensor, dead at 900 C", 1, 900},
+            {0, "RXPLANT variant 0 ctot 33000 ct 1 maxramp 300\n", "RXZ 0 kp 0.0283923801 ki 0.00011134267 kd 0 dtau 30 b 1 range 25 derive 1 ffon 1 k 2282.09033 tau 33904.1758 dead 86.0143814 fzon 1 fit_t 1000 fit_a 19 lsrc 2 alpha 0.0002663864 beta 6.43281069e-14 tamb 19 tlo 754.75 thi 1000\n", "v0 33000 without a current sensor, dead at 1100 C", 0, 1100}};
+        const char *fp = "rx_selfcheck_onezone_dead.tmp";
+        for (int k = 0; k < 4; k++) {
+            FILE *ff = fopen(fp, "w");
+            if (ff) {
+                fputs(dr[k].plant, ff);
+                fputs(dr[k].rxz, ff);
+                fputs("RXPROF 15 cone 29 xc 29 lpc 0.604096545 planf 0.997895115 n 2 | 150 1112.79333 0 60 1212.79333 600 | h10 cone 6\n", ff);
+                fclose(ff);
+            }
+            rx_row_t row;
+            rx_out_t o;
+            memset(s_zin, 0, sizeof(s_zin));
+            s_plant_seen = false;
+            s_rx_nz = 1, s_j7 = false;
+            s_ntrip = 0, s_refused = false, s_maxramp = 400.0f;
+            _putenv("RX_PWR_X=0.85"); _putenv("RX_J7SRC=1"); _putenv("RX_J7_SHADOW=1"); _putenv(dr[k].ct ? "RX_NOCT=" : "RX_NOCT=1");
+            const bool started = ff != NULL && rx_load_file(fp, 15, &row) && rx_fire(&row, RXF_DEAD_ELEMENT, 0, (float)dr[k].at, &o);
+            printf("selfcheck onezone1a dead element (%s): end %.0f s finished %d faulted %d wzr reason %d\n", dr[k].tag, o.t_end_s, (int)o.finished, (int)o.faulted, (int)s_exec.wzr.reason);
+            rx_sc_true("onezone1a: a dead element during the guard 1 window ends in a fault, not a finished-short end", started && o.faulted && !o.finished && (int)s_exec.wzr.reason != 5 && !s_exec.finish_short_run);
+        }
+        remove(fp);
+        _putenv("RX_PWR_X="); _putenv("RX_J7SRC="); _putenv("RX_J7_SHADOW="); _putenv("RX_NOCT=");
+        s_rx_nz = NZ, s_j7 = true;
+    }
     printf("sim_realexec selfcheck: %s (%d failed)\n", s_sc_fail ? "FAILED" : "all passed", s_sc_fail);
     return s_sc_fail ? 1 : 0;
 }

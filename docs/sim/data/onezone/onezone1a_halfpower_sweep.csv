@@ -1,0 +1,121 @@
+v,ctot,power,ct,fault,at_c,outcome,end_h,finished,faulted,cone,first_trip,finshort,injected_h
+0,33000,1.0,1,weak,600,short,17.609,1,0,-11.52,,yes,3.86
+0,33000,1.0,1,weak,610,short,16.676,1,0,-12.41,,yes,3.93
+0,33000,1.0,1,weak,620,short,17.492,1,0,-11.49,,yes,3.99
+0,33000,1.0,1,weak,630,short,17.559,1,0,-11.35,,yes,4.06
+0,33000,1.0,1,weak,640,short,16.876,1,0,-11.95,,yes,4.13
+0,33000,1.0,1,weak,668,short,16.576,1,0,-12.02,,yes,4.31
+0,33000,1.0,1,weak,716,fault,4.876,0,1,-48.68,4.876 h guard 1 (G1 heating failed),,4.64
+0,33000,1.0,1,weak,764,fault,5.209,0,1,-42.11,5.209 h guard 1 (G1 heating failed),,4.96
+0,33000,1.0,1,weak,812,fault,5.543,0,1,-36.13,5.543 h guard 1 (G1 heating failed),,5.28
+0,33000,1.0,1,weak,860,fault,5.843,0,1,-30.78,5.843 h guard 1 (G1 heating failed),,5.60
+0,33000,1.0,1,weak,908,fault,6.176,0,1,-25.65,6.176 h guard 1 (G1 heating failed),,5.92
+0,33000,1.0,1,weak,956,fault,6.476,0,1,-21.12,6.476 h guard 1 (G1 heating failed),,6.24
+0,33000,1.0,1,weak,1004,short,10.176,1,0,-11.45,,yes,6.59
+0,33000,1.0,1,weak,1052,fault,7.176,0,1,-12.68,7.176 h guard 1 (G1 heating failed),,6.95
+0,33000,1.0,1,weak,1100,fault,7.639,0,1,-8.70,7.639 h guard 4 (G4 drift),,7.34
+0,33000,1.0,0,weak,600,short,17.609,1,0,-11.52,,yes,3.86
+0,33000,1.0,0,weak,610,short,16.676,1,0,-12.41,,yes,3.93
+0,33000,1.0,0,weak,620,short,17.492,1,0,-11.49,,yes,3.99
+0,33000,1.0,0,weak,630,short,17.559,1,0,-11.35,,yes,4.06
+0,33000,1.0,0,weak,640,short,16.876,1,0,-11.95,,yes,4.13
+0,33000,1.0,0,weak,668,short,16.576,1,0,-12.02,,yes,4.31
+0,33000,1.0,0,weak,716,fault,4.876,0,1,-48.68,4.876 h guard 1 (G1 heating failed),,4.64
+0,33000,1.0,0,weak,764,fault,5.209,0,1,-42.11,5.209 h guard 1 (G1 heating failed),,4.96
+0,33000,1.0,0,weak,812,fault,5.543,0,1,-36.13,5.543 h guard 1 (G1 heating failed),,5.28
+0,33000,1.0,0,weak,860,fault,5.843,0,1,-30.78,5.843 h guard 1 (G1 heating failed),,5.60
+0,33000,1.0,0,weak,908,fault,6.176,0,1,-25.65,6.176 h guard 1 (G1 heating failed),,5.92
+0,33000,1.0,0,weak,956,fault,6.476,0,1,-21.12,6.476 h guard 1 (G1 heating failed),,6.24
+0,33000,1.0,0,weak,1004,short,10.176,1,0,-11.45,,yes,6.59
+0,33000,1.0,0,weak,1052,fault,7.176,0,1,-12.68,7.176 h guard 1 (G1 heating failed),,6.95
+0,33000,1.0,0,weak,1100,fault,7.639,0,1,-8.70,7.639 h guard 4 (G4 drift),,7.34
+0,33000,0.85,1,weak,600,fault,4.104,0,1,-67.77,4.104 h guard 1 (G1 heating failed),,3.86
+0,33000,0.85,1,weak,610,fault,4.170,0,1,-65.95,4.170 h guard 1 (G1 heating failed),,3.93
+0,33000,0.85,1,weak,620,fault,4.237,0,1,-64.20,4.237 h guard 1 (G1 heating failed),,4.00
+0,33000,0.85,1,weak,630,fault,4.304,0,1,-62.54,4.304 h guard 1 (G1 heating failed),,4.06
+0,33000,0.85,1,weak,640,fault,4.370,0,1,-60.78,4.370 h guard 1 (G1 heating failed),,4.13
+0,33000,0.85,1,weak,668,fault,4.570,0,1,-56.15,4.570 h guard 1 (G1 heating failed),,4.32
+0,33000,0.85,1,weak,716,fault,4.904,0,1,-48.86,4.904 h guard 1 (G1 heating failed),,4.65
+0,33000,0.85,1,weak,764,short,12.154,1,0,-24.10,,yes,4.99
+0,33000,0.85,1,weak,812,fault,5.654,0,1,-36.02,5.654 h guard 1 (G1 heating failed),,5.35
+0,33000,0.85,1,weak,860,fault,5.904,0,1,-30.97,5.904 h guard 1 (G1 heating failed),,5.74
+0,33000,0.85,1,weak,908,fault,6.320,0,1,-25.77,6.320 h guard 4 (G4 drift),,6.14
+0,33000,0.85,1,weak,956,fault,6.751,0,1,-21.00,6.751 h guard 4 (G4 drift),,6.57
+0,33000,0.85,1,weak,1004,fault,7.154,0,1,-16.75,7.154 h guard 1 (G1 heating failed),,7.04
+0,33000,0.85,1,weak,1052,fault,7.654,0,1,-12.61,7.654 h guard 1 (G1 heating failed),,7.54
+0,33000,0.85,1,weak,1100,fault,8.404,0,1,-8.30,8.404 h guard 1 (G1 heating failed),,8.11
+0,33000,0.85,0,weak,600,fault,4.104,0,1,-67.77,4.104 h guard 1 (G1 heating failed),,3.86
+0,33000,0.85,0,weak,610,fault,4.170,0,1,-65.95,4.170 h guard 1 (G1 heating failed),,3.93
+0,33000,0.85,0,weak,620,fault,4.237,0,1,-64.20,4.237 h guard 1 (G1 heating failed),,4.00
+0,33000,0.85,0,weak,630,fault,4.304,0,1,-62.54,4.304 h guard 1 (G1 heating failed),,4.06
+0,33000,0.85,0,weak,640,fault,4.370,0,1,-60.78,4.370 h guard 1 (G1 heating failed),,4.13
+0,33000,0.85,0,weak,668,fault,4.570,0,1,-56.15,4.570 h guard 1 (G1 heating failed),,4.32
+0,33000,0.85,0,weak,716,fault,4.904,0,1,-48.86,4.904 h guard 1 (G1 heating failed),,4.65
+0,33000,0.85,0,weak,764,short,12.154,1,0,-24.10,,yes,4.99
+0,33000,0.85,0,weak,812,fault,5.654,0,1,-36.02,5.654 h guard 1 (G1 heating failed),,5.35
+0,33000,0.85,0,weak,860,fault,5.904,0,1,-30.97,5.904 h guard 1 (G1 heating failed),,5.74
+0,33000,0.85,0,weak,908,fault,6.320,0,1,-25.77,6.320 h guard 4 (G4 drift),,6.14
+0,33000,0.85,0,weak,956,fault,6.751,0,1,-21.00,6.751 h guard 4 (G4 drift),,6.57
+0,33000,0.85,0,weak,1004,fault,7.154,0,1,-16.75,7.154 h guard 1 (G1 heating failed),,7.04
+0,33000,0.85,0,weak,1052,fault,7.654,0,1,-12.61,7.654 h guard 1 (G1 heating failed),,7.54
+0,33000,0.85,0,weak,1100,fault,8.404,0,1,-8.30,8.404 h guard 1 (G1 heating failed),,8.11
+2,22000,1.0,1,weak,600,short,10.858,1,0,-30.75,,yes,3.84
+2,22000,1.0,1,weak,610,short,10.924,1,0,-30.52,,yes,3.91
+2,22000,1.0,1,weak,620,short,10.991,1,0,-30.30,,yes,3.98
+2,22000,1.0,1,weak,630,short,10.808,1,0,-30.48,,yes,4.05
+2,22000,1.0,1,weak,640,short,10.624,1,0,-30.66,,yes,4.11
+2,22000,1.0,1,weak,668,short,10.541,1,0,-30.35,,yes,4.31
+2,22000,1.0,1,weak,716,short,9.624,1,0,-30.95,,yes,4.63
+2,22000,1.0,1,weak,764,fault,5.208,0,1,-42.09,5.208 h guard 1 (G1 heating failed),,4.95
+2,22000,1.0,1,weak,812,fault,5.508,0,1,-36.24,5.508 h guard 1 (G1 heating failed),,5.28
+2,22000,1.0,1,weak,860,fault,5.841,0,1,-30.79,5.841 h guard 1 (G1 heating failed),,5.60
+2,22000,1.0,1,weak,908,fault,6.174,0,1,-25.77,6.174 h guard 1 (G1 heating failed),,5.91
+2,22000,1.0,1,weak,956,fault,6.474,0,1,-21.17,6.474 h guard 1 (G1 heating failed),,6.24
+2,22000,1.0,1,weak,1004,fault,6.808,0,1,-16.85,6.808 h guard 1 (G1 heating failed),,6.56
+2,22000,1.0,1,weak,1052,fault,7.221,0,1,-12.65,7.221 h guard 4 (G4 drift),,6.92
+2,22000,1.0,1,weak,1100,fault,7.475,0,1,-9.06,7.475 h guard 1 (G1 heating failed),,7.34
+2,22000,1.0,0,weak,600,short,10.858,1,0,-30.75,,yes,3.84
+2,22000,1.0,0,weak,610,short,10.924,1,0,-30.52,,yes,3.91
+2,22000,1.0,0,weak,620,short,10.991,1,0,-30.30,,yes,3.98
+2,22000,1.0,0,weak,630,short,10.808,1,0,-30.48,,yes,4.05
+2,22000,1.0,0,weak,640,short,10.624,1,0,-30.66,,yes,4.11
+2,22000,1.0,0,weak,668,short,10.541,1,0,-30.35,,yes,4.31
+2,22000,1.0,0,weak,716,short,9.624,1,0,-30.95,,yes,4.63
+2,22000,1.0,0,weak,764,fault,5.208,0,1,-42.09,5.208 h guard 1 (G1 heating failed),,4.95
+2,22000,1.0,0,weak,812,fault,5.508,0,1,-36.24,5.508 h guard 1 (G1 heating failed),,5.28
+2,22000,1.0,0,weak,860,fault,5.841,0,1,-30.79,5.841 h guard 1 (G1 heating failed),,5.60
+2,22000,1.0,0,weak,908,fault,6.174,0,1,-25.77,6.174 h guard 1 (G1 heating failed),,5.91
+2,22000,1.0,0,weak,956,fault,6.474,0,1,-21.17,6.474 h guard 1 (G1 heating failed),,6.24
+2,22000,1.0,0,weak,1004,fault,6.808,0,1,-16.85,6.808 h guard 1 (G1 heating failed),,6.56
+2,22000,1.0,0,weak,1052,fault,7.221,0,1,-12.65,7.221 h guard 4 (G4 drift),,6.92
+2,22000,1.0,0,weak,1100,fault,7.475,0,1,-9.06,7.475 h guard 1 (G1 heating failed),,7.34
+2,22000,0.85,1,weak,600,short,9.118,1,0,-44.26,,yes,3.86
+2,22000,0.85,1,weak,610,short,9.185,1,0,-43.81,,yes,3.93
+2,22000,0.85,1,weak,620,fault,4.252,0,1,-63.65,4.252 h guard 1 (G1 heating failed),,3.99
+2,22000,0.85,1,weak,630,fault,4.318,0,1,-61.97,4.318 h guard 1 (G1 heating failed),,4.06
+2,22000,0.85,1,weak,640,fault,4.385,0,1,-60.33,4.385 h guard 1 (G1 heating failed),,4.13
+2,22000,0.85,1,weak,668,fault,4.552,0,1,-56.04,4.552 h guard 1 (G1 heating failed),,4.31
+2,22000,0.85,1,weak,716,fault,4.885,0,1,-48.77,4.885 h guard 1 (G1 heating failed),,4.64
+2,22000,0.85,1,weak,764,fault,5.218,0,1,-42.28,5.218 h guard 1 (G1 heating failed),,4.96
+2,22000,0.85,1,weak,812,fault,5.518,0,1,-36.42,5.518 h guard 1 (G1 heating failed),,5.28
+2,22000,0.85,1,weak,860,fault,5.821,0,1,-30.98,5.821 h guard 1 (G1 heating failed),,5.62
+2,22000,0.85,1,weak,908,fault,6.321,0,1,-25.56,6.321 h guard 1 (G1 heating failed),,5.99
+2,22000,0.85,1,weak,956,fault,6.571,0,1,-21.14,6.571 h guard 1 (G1 heating failed),,6.42
+2,22000,0.85,1,weak,1004,fault,7.071,0,1,-16.61,7.071 h guard 1 (G1 heating failed),,6.92
+2,22000,0.85,1,weak,1052,fault,7.716,0,1,-12.26,7.716 h guard 4 (G4 drift),,7.54
+2,22000,0.85,1,weak,1100,fault,8.571,0,1,-8.09,8.571 h guard 1 (G1 heating failed),,8.34
+2,22000,0.85,0,weak,600,short,9.118,1,0,-44.26,,yes,3.86
+2,22000,0.85,0,weak,610,short,9.185,1,0,-43.81,,yes,3.93
+2,22000,0.85,0,weak,620,fault,4.252,0,1,-63.65,4.252 h guard 1 (G1 heating failed),,3.99
+2,22000,0.85,0,weak,630,fault,4.318,0,1,-61.97,4.318 h guard 1 (G1 heating failed),,4.06
+2,22000,0.85,0,weak,640,fault,4.385,0,1,-60.33,4.385 h guard 1 (G1 heating failed),,4.13
+2,22000,0.85,0,weak,668,fault,4.552,0,1,-56.04,4.552 h guard 1 (G1 heating failed),,4.31
+2,22000,0.85,0,weak,716,fault,4.885,0,1,-48.77,4.885 h guard 1 (G1 heating failed),,4.64
+2,22000,0.85,0,weak,764,fault,5.218,0,1,-42.28,5.218 h guard 1 (G1 heating failed),,4.96
+2,22000,0.85,0,weak,812,fault,5.518,0,1,-36.42,5.518 h guard 1 (G1 heating failed),,5.28
+2,22000,0.85,0,weak,860,fault,5.821,0,1,-30.98,5.821 h guard 1 (G1 heating failed),,5.62
+2,22000,0.85,0,weak,908,fault,6.321,0,1,-25.56,6.321 h guard 1 (G1 heating failed),,5.99
+2,22000,0.85,0,weak,956,fault,6.571,0,1,-21.14,6.571 h guard 1 (G1 heating failed),,6.42
+2,22000,0.85,0,weak,1004,fault,7.071,0,1,-16.61,7.071 h guard 1 (G1 heating failed),,6.92
+2,22000,0.85,0,weak,1052,fault,7.716,0,1,-12.26,7.716 h guard 4 (G4 drift),,7.54
+2,22000,0.85,0,weak,1100,fault,8.571,0,1,-8.09,8.571 h guard 1 (G1 heating failed),,8.34

@@ -1493,6 +1493,26 @@ static void test_cache_stale_cleared_by_direct_refetch_not_only_maybe_refetch(vo
                "which entry point reached it");
 }
 
+// onezone1a M3: a stale cache never reports the thermocouple placement as known (a value the Pico may have changed since).
+static void test_tc_placement_stale_is_unknown(void)
+{
+    TEST_SECTION("onezone1a M3: get_tc_placement() known = set && cache not stale");
+    reset_all();
+    uint16_t ids[] = { 0x0103 };
+    uint16_t vals[] = { 0 }; /* CHAMBER_AGREED */
+    stage_page(0, false, ids, vals, 1);
+    SafetyLinkClass fake_link;
+    memset(&fake_link, 0, sizeof(fake_link));
+    TEST_CHECK(safety_cfg_store_refetch(&fake_link, 0x00AB), "the page loads");
+    bool known = false, chamber = false;
+    safety_cfg_store_get_tc_placement(&known, &chamber);
+    TEST_CHECK(known && chamber, "a fresh cache with the value set: known, chamber");
+    s_cache_stale = true;
+    safety_cfg_store_get_tc_placement(&known, &chamber);
+    TEST_CHECK(!known, "a stale cache: not known");
+    s_cache_stale = false;
+}
+
 // ---------------------------------------------------------------------------
 // docs/CT_ATTRIBUTION_VERIFICATION.md -- safety_ct_cal_blob_t v1 -> v2.
 // ---------------------------------------------------------------------------
@@ -1728,6 +1748,7 @@ void run_test_safety_cfg_store(void)
     test_ct_cal_set_rejects_out_of_range_channel_and_value();
     test_ct_cal_set_reports_nvs_failure_via_out_param();
     test_cache_stale_cleared_by_direct_refetch_not_only_maybe_refetch();
+    test_tc_placement_stale_is_unknown();
     test_ct_cal_v1_blob_migrates_forward_instead_of_resetting();
     test_ct_cal_migration_is_not_vacuous_a_broken_carry_forward_would_fail();
     test_ct_cal_trim_roundtrips_and_survives_a_reboot();
