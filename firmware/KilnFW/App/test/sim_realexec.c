@@ -394,6 +394,12 @@ static void rx_one_tick(void)
 }
 
 typedef enum { RXF_NONE = 0, RXF_DEAD_ELEMENT, RXF_TC_STEP, RXF_TC_OPEN, RXF_FROZEN, RXF_WELD, RXF_DETACHED, RXF_K4, RXF_WEAK, RXF_NSTUCK, RXF_SLIDE, RXF_PULLED } rx_fault_t; /* G1SLOW study: frozen, weld, detached, k4 (all three elements dead, CT 0), weak (RX_FAULT_FRAC delivered power, default 0.5), nstuck (reading sticks at setpoint - RX_STUCK_BELOW_C (10) with +-0.3 C noise), slide (reading falls against truth at RX_SLIDE_CPM C/min, default 0.3), pulled (reading stays at ambient + noise from the injection) */
+/* HWINDOW study (docs/sim/HWINDOW_STUDY.md), sim only, default off in effect (printing only, no behaviour): per zone relay on-edges, on-seconds, pulse-length stats, commanded vs delivered duty, and the
+ * high-passed (EMA 300 s removed) sensor-node and element-node temperatures above 300 C (ripple rms / max |dev|). */
+static struct { double n_on, on_s, pulse_s, pulse_max, pulse_cnt, cmd_s, del_s, ema_s, ema_e, v_s, v_e, n_v, dmax_s, dmax_e, runs_s; bool prev; float rs[601], re[601]; double ss, se_, vh_s, vh_e, nh, dmh_s; } s_hw[3];
+#ifdef HW_FLOOR_PROTO /* docs/sim/data/hwindow/hw_floor_proto.patch.txt makes HEATER_MIN_ON_MS_FLOOR a variable: the solid-state-relay study (no contact wear, so the 10 s floor can scale). Never committed applied. */
+unsigned hw_floor_ms = 10000u;
+#endif
 static int s_weld_zone = -1; /* reset per rx_fire */
 static const char *rx_fault_label(rx_fault_t f)
 {
@@ -605,6 +611,27 @@ static bool rx_fire(const rx_row_t *row, rx_fault_t fault, int fault_zone, float
             duty[z] = sim_relay_lag_step(&s_lag[z], cmd, 0.5f, 1.0f) ? 1.0f : 0.0f;
         }
         sim_kiln_step(&s_ps, &s_pc, duty, 1.0f);
+        if (s_exec.state == PROFILE_EXEC_RUNNING) for (int z = 0; z < nz; z++) { /* HWINDOW instrumentation */
+            const bool c = s_exec.zones[z].relay_commanded_on;
+            if (c && !s_hw[z].prev) { s_hw[z].n_on += 1.0; s_hw[z].pulse_s = 0.0; }
+            if (c) { s_hw[z].on_s += 1.0; s_hw[z].pulse_s += 1.0; if (s_hw[z].pulse_s > s_hw[z].pulse_max) s_hw[z].pulse_max = s_hw[z].pulse_s; }
+            if (!c && s_hw[z].prev) s_hw[z].pulse_cnt += 1.0;
+            s_hw[z].prev = c; s_hw[z].runs_s += 1.0;
+            s_hw[z].cmd_s += (double)s_exec.zones[z].duty; s_hw[z].del_s += c ? 1.0 : 0.0;
+            const double se = (double)s_ps.zone[z].sensor_node_c, ee = (double)s_ps.zone[z].element_c;
+            { /* centered 601 s moving average removes a linear ramp exactly: ripple = S(t-300) - mean(S over t-600..t) */
+                const int k = (int)((long)s_hw[z].runs_s % 601);
+                s_hw[z].ss += se - (double)s_hw[z].rs[k]; s_hw[z].se_ += ee - (double)s_hw[z].re[k]; s_hw[z].rs[k] = (float)se; s_hw[z].re[k] = (float)ee;
+                if (s_hw[z].runs_s > 1800.0 && se > 300.0) {
+                    const int kc = (int)(((long)s_hw[z].runs_s + 601 - 300) % 601);
+                    const double ds = (double)s_hw[z].rs[kc] - s_hw[z].ss / 601.0, de = (double)s_hw[z].re[kc] - s_hw[z].se_ / 601.0;
+                    s_hw[z].v_s += ds * ds; s_hw[z].v_e += de * de; s_hw[z].n_v += 1.0;
+                    if (s_exec.dwelling && s_exec.target_c > 600.0f) { s_hw[z].vh_s += ds * ds; s_hw[z].vh_e += de * de; s_hw[z].nh += 1.0; if (fabs(ds) > s_hw[z].dmh_s) s_hw[z].dmh_s = fabs(ds); }
+                    if (fabs(ds) > s_hw[z].dmax_s) s_hw[z].dmax_s = fabs(ds);
+                    if (fabs(de) > s_hw[z].dmax_e) s_hw[z].dmax_e = fabs(de);
+                }
+            }
+        }
         if (rx_use_ct()) for (int z = 0; z < nz; z++) g_stub_ct_a[z] = ((cmd_override && z == fault_zone) ? s_exec.zones[z].relay_commanded_on : duty[z] > 0.5f) ? RX_CT_ON_A * s_elem_frac[z] : 0.0f; /* RX_EST 3|4: the CT follows the executor's own command so guard 3 is not exercised on the overridden zone (study artefact) */
         if (rx_use_ct() && s_weld_zone >= 0) g_stub_ct_a[s_weld_zone] = RX_CT_ON_A; /* a welded contact carries current whatever the command */
         cur_duty[0] = duty[0], cur_duty[1] = duty[1], cur_duty[2] = duty[2];
@@ -824,6 +851,7 @@ static void rx_report(const rx_row_t *row, const rx_out_t *o)
 {
     printf("\nROW %s | variant %d ctot %.0f | end of run %.0f s = %.3f h (end of hold %.3f h) | finished %d faulted %d | wall %.2f s for %ld ticks\n", row->name, (int)s_variant, (double)(s_ctot > 0 ? s_ctot : 22000.0), o->t_end_s, o->t_end_s / 3600.0, o->t_hold_end_s / 3600.0,
            (int)o->finished, (int)o->faulted, o->wall_s, o->ticks);
+    for (int z = 0; z < 3; z++) printf("HWSTAT zone %d ons %.0f on_s %.0f mean_pulse_s %.1f max_pulse_s %.0f cmd_duty_s %.0f delivered_s %.0f ripple_rms_S %.3f max_S %.2f ripple_rms_E %.3f max_E %.2f run_s %.0f hold_rms_S %.3f hold_max_S %.2f hold_rms_E %.3f hold_n %.0f\n", z, s_hw[z].n_on, s_hw[z].on_s, s_hw[z].n_on > 0 ? s_hw[z].on_s / s_hw[z].n_on : 0.0, s_hw[z].pulse_max, s_hw[z].cmd_s, s_hw[z].del_s, s_hw[z].n_v > 0 ? sqrt(s_hw[z].v_s / s_hw[z].n_v) : 0.0, s_hw[z].dmax_s, s_hw[z].n_v > 0 ? sqrt(s_hw[z].v_e / s_hw[z].n_v) : 0.0, s_hw[z].dmax_e, s_hw[z].runs_s, s_hw[z].nh > 0 ? sqrt(s_hw[z].vh_s / s_hw[z].nh) : 0.0, s_hw[z].dmh_s, s_hw[z].nh > 0 ? sqrt(s_hw[z].vh_e / s_hw[z].nh) : 0.0, s_hw[z].nh);
     printf("RESULT %s hours %.3f cone_bot_mid_top %+.2f %+.2f %+.2f peakS %.0f %.0f %.0f trips %d\n", row->name, o->t_hold_end_s / 3600.0, o->off_end[0], o->off_end[1], o->off_end[2], (double)o->peak_s[0], (double)o->peak_s[1], (double)o->peak_s[2], s_ntrip);
     printf("WZR reason %d (1 equal miss, 2 lead cap, 3 hold-back cap) E %.3f S %.3f held %.0f s n_rel %d mask %x\n", (int)s_exec.wzr.reason, (double)s_exec.wzr.rel_e, (double)s_exec.wzr.rel_s, (double)s_exec.wzr.rel_held_s, (int)s_exec.wzr.n_rel, (unsigned)s_exec.wzr.rel_mask);
     if ((int)s_exec.wzr.reason == 4) printf("FINSHORT guard 4 drift end (finished short, no trip) zone %d at %.0f s\n", (s_exec.wzr.last_mask & 1u) ? 0 : ((s_exec.wzr.last_mask & 2u) ? 1 : 2), o->t_end_s); /* finshort: never printed by dev; tells the new end from a fault */
@@ -1027,6 +1055,9 @@ int main(void)
 {
     const char *file = getenv("RX_FILE"), *id = getenv("RX_ROW");
     if ((!file || !getenv("RX_PROF")) && (!id || !*id)) { if (getenv("RX_USAGE")) { usage(); return 0; } return rx_selfcheck(); }
+#ifdef HW_FLOOR_PROTO
+    if (getenv("HW_FLOOR_MS")) hw_floor_ms = (unsigned)atoi(getenv("HW_FLOOR_MS"));
+#endif
     if (getenv("RX_KP")) s_kp = (float)atof(getenv("RX_KP"));
     if (getenv("RX_TI_S")) s_ti = (float)atof(getenv("RX_TI_S"));
     if (getenv("RX_J7")) s_j7 = atoi(getenv("RX_J7")) != 0;

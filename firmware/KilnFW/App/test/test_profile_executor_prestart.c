@@ -32,6 +32,7 @@
 // tests already define their OWN fakes of several of the same names --
 // linking both into one binary would multiply-define those symbols.
 #include <math.h>
+#include <stdlib.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <string.h>
@@ -1170,6 +1171,13 @@ bool zones_config_get_heater_cfg(uint8_t zone_index, float *out_window_ms, float
     if (out_window_ms) *out_window_ms = 0.0f;
     if (out_min_on_ms) *out_min_on_ms = 0.0f;
     if (out_min_off_ms) *out_min_off_ms = 0.0f;
+    /* HWINDOW study (docs/sim/HWINDOW_STUDY.md), sim only, default off: HW_WIN_MS / HW_MINON_MS / HW_MINOFF_MS hand every zone that heater timing. */
+    if (getenv("HW_WIN_MS")) {
+        if (out_window_ms) *out_window_ms = (float)atof(getenv("HW_WIN_MS"));
+        if (out_min_on_ms && getenv("HW_MINON_MS")) *out_min_on_ms = (float)atof(getenv("HW_MINON_MS"));
+        if (out_min_off_ms && getenv("HW_MINOFF_MS")) *out_min_off_ms = (float)atof(getenv("HW_MINOFF_MS"));
+        return true;
+    }
     return false;
 }
 

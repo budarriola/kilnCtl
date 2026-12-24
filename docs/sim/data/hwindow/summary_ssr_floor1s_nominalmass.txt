@@ -1,0 +1,5 @@
+W      5 s: failed  0/18  cone6 pulses/zone med  5948  |cone| (hold10) med 0.06 max 0.64  hold ripple rms med 1.30 max 1.75  max-dev med 4.4  delivered/cmd 1.14-1.23
+W     10 s: failed  0/18  cone6 pulses/zone med  3149  |cone| (hold10) med 0.05 max 0.64  hold ripple rms med 1.21 max 1.39  max-dev med 4.1  delivered/cmd 1.07-1.13
+W     20 s: failed  0/18  cone6 pulses/zone med  1593  |cone| (hold10) med 0.09 max 0.63  hold ripple rms med 1.28 max 1.49  max-dev med 4.0  delivered/cmd 1.03-1.06
+W     30 s: failed  0/18  cone6 pulses/zone med  1065  |cone| (hold10) med 0.10 max 0.63  hold ripple rms med 1.49 max 1.94  max-dev med 4.7  delivered/cmd 1.02-1.05
+W     60 s: failed  0/18  cone6 pulses/zone med   532  |cone| (hold10) med 0.11 max 0.62  hold ripple rms med 2.68 max 3.44  max-dev med 9.4  delivered/cmd 0.95-1.01

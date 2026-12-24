@@ -1,0 +1,15 @@
+diff --git a/firmware/KilnFW/App/drivers/control/heater_output.h b/firmware/KilnFW/App/drivers/control/heater_output.h
+index 5a9f71d88..38280b863 100644
+--- a/firmware/KilnFW/App/drivers/control/heater_output.h
++++ b/firmware/KilnFW/App/drivers/control/heater_output.h
+@@ -46,7 +46,9 @@ extern "C" {
+  * contacts would trade a safety property for a wear property. Nor does it
+  * apply to heater_output_bangbang(), whose own min_on_ms/min_off_ms
+  * debounce is the caller's to choose -- this is the PID relay's floor. */
+-#define HEATER_MIN_ON_MS_FLOOR 10000u
++#define HW_FLOOR_PROTO 1
++extern unsigned hw_floor_ms;
++#define HEATER_MIN_ON_MS_FLOOR hw_floor_ms
+ 
+ /* How many times the effective min-on-time the time-proportioning window has
+  * to be before a real fractional duty can be rendered in it (2026-08-29).
