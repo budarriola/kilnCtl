@@ -268,6 +268,9 @@ CSV_HEADER = (
        "zone_blocked_mask", "link_age_ms", "link_frames_bad",
        "heap_free", "heap_min_free", "heap_spiram_free", "uptime_s", "reset_reason", "fw_version",
        "latency_s", "cycle_errors"]
+    # Raw thermocouple channel readings from /api/status, always present (also while idle, when the
+    # executor reports no zones). Appended last so older readers of the table keep their columns.
+    + [f"ch{i}_temp_c" for i in range(ZONES)]
 )
 
 
@@ -304,6 +307,11 @@ def build_csv_row(rec: dict, elapsed_s: float, latency_s: float, cycle_errors: i
             row[f"z{i}_setpoint_c"] = sp
         if i < len(amps):
             row[f"z{i}_amps"] = _num(amps[i])
+    chans = st.get("channels") if isinstance(st.get("channels"), list) else []
+    for c in chans:
+        if (isinstance(c, dict) and isinstance(c.get("channel"), int) and 0 <= c["channel"] < ZONES
+                and c.get("valid") is True):
+            row[f"ch{c['channel']}_temp_c"] = _num(c.get("temp_c"))
     row["safety_tc_c"] = _num(st.get("safety_temp_c"))
     row["enclosure_c"] = _num(st.get("enclosure_temp_c"))
     row["power_w"] = _num(st.get("power_w"))
@@ -586,7 +594,10 @@ class RunLogger:
         row = build_csv_row(rec, rec["t"] - (self.t0 or rec["t"]), 0.0, 0)
         temps = "/".join("-" if row[f"z{i}_temp_c"] is None else f"{row[f'z{i}_temp_c']:.0f}" for i in range(ZONES))
         duty = "/".join("-" if row[f"z{i}_duty"] is None else f"{row[f'z{i}_duty']:.2f}" for i in range(ZONES))
-        s = (f"{row['time_iso'][11:19]} cyc {self.cycle} run={row['run_state'] or '-'} T={temps} duty={duty} "
+        raw = "/".join("-" if row[f"ch{i}_temp_c"] is None else f"{row[f'ch{i}_temp_c']:.0f}" for i in range(ZONES))
+        stc = "-" if row["safety_tc_c"] is None else f"{row['safety_tc_c']:.0f}"
+        s = (f"{row['time_iso'][11:19]} cyc {self.cycle} run={row['run_state'] or '-'} T={temps} "
+             f"raw={raw} safety={stc} duty={duty} "
              f"at={row['at_phase'] or '-'} errs={self.error_count} session={self.client.session_state()}")
         if err:
             s += f" LAST ERROR {err.endpoint}: {err.msg[:60]}"

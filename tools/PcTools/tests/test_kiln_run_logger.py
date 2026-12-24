@@ -573,3 +573,20 @@ def test_never_calls_logout(fake, tmp_path, monkeypatch):
     fake.require_auth = True
     make_logger(fake, tmp_path).run(once=True)
     assert all(p != http_auth.LOGOUT_PATH for m, p in fake.requests)
+
+
+def test_raw_channel_temps_logged_while_idle():
+    """Idle kiln: the executor reports no zones, so the zone columns are empty; the raw channel
+    readings from /api/status must still be in the table (invalid channels stay empty)."""
+    rec = {"t": 1000.0, "status": {"channels": [
+        {"channel": 0, "temp_c": 0.0, "valid": False},
+        {"channel": 1, "temp_c": 8.33, "valid": True},
+        {"channel": 2, "temp_c": 5.75, "valid": True},
+        {"channel": 7, "temp_c": 99.0, "valid": True}], "safety_temp_c": 8.34},
+        "exec": {"state": "idle", "zones": []}}
+    row = krl.build_csv_row(rec, 0.0, 0.0, 0)
+    assert row["z0_temp_c"] is None and row["z1_temp_c"] is None
+    assert row["ch0_temp_c"] is None
+    assert row["ch1_temp_c"] == 8.33 and row["ch2_temp_c"] == 5.75
+    assert row["safety_tc_c"] == 8.34
+    assert krl.CSV_HEADER[-3:] == ["ch0_temp_c", "ch1_temp_c", "ch2_temp_c"]
