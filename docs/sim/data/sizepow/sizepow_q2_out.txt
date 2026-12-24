@@ -1,0 +1,19 @@
+nameplate 10500 W, 3 zones -> equal share 3500 W = 14.58 A at 240 V
+Bottom  measured 15.5 A (3.72 kW)  ratio to equal share 1.06   stored 7.6 A / equal share 0.52   stored 7.6 / measured 0.49
+Middle  measured 15.2 A (3.65 kW)  ratio to equal share 1.04   stored 7.6 A / equal share 0.52   stored 7.6 / measured 0.50
+Top     measured 13.0 A (3.12 kW)  ratio to equal share 0.89   stored 7.6 A / equal share 0.52   stored 7.6 / measured 0.58
+per-zone power entered as measured (Top 3120 W): expected 13.0 A; stale 7.6 A ratio 0.58
+whole kiln: expected 43.8 A, stale-sum 38.3 A, ratio 0.88 (the sum hides the stale zone)
+
+realistic spread of a healthy zone (current / nameplate-implied current), multiplicative:
+  element resistance +5..+10 % (aging)             0.91 .. 0.95
+  supply 5..8 % low (sag)                          0.92 .. 0.95
+  208 V supply, 240 V entered                      0.87 .. 0.87
+  unequal zone split (owner's own: -11 %..+6 %)    0.89 .. 1.06
+  clamp CT / sensor error                          0.90 .. 1.10
+worst combined low (aging x sag x split x sensor) 0.67; with 208/240 slip 0.58
+owner's Top, voltage slip alone: 0.89 x 0.867 = 0.77
+band 0.2..5.0: healthy owner zones flagged []; stale 7.6 A (ratio 0.52) flagged False
+band 0.5..1.5: healthy owner zones flagged []; stale 7.6 A (ratio 0.52) flagged False
+band 0.6..1.4: healthy owner zones flagged []; stale 7.6 A (ratio 0.52) flagged True
+band 0.7..1.3: healthy owner zones flagged []; stale 7.6 A (ratio 0.52) flagged True
