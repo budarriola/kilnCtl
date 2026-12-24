@@ -56,6 +56,7 @@ bool az_ws_feed(az_ws_t *w, const profile_exec_at_snapshot_t *sn)
             w->last_good_c[k] = sn->zone[z].reading_c;
             w->invalid_ticks[k] = 0u;
         } else {
+            w->cd_inv = (uint8_t)(w->cd_inv | (1u << k)); /* ATCANDLE1: an invalid tick restarts that zone's settle run */
             w->smp_inv = (uint8_t)(w->smp_inv | (1u << k)); /* E6b: the trace marks this sample window invalid */
             if (w->invalid_ticks[k] < 255u) w->invalid_ticks[k]++;
         }
@@ -538,6 +539,32 @@ float az_ws_est_remaining_s(const az_ws_t *w, float mean_c, bool in_candle_hold,
         }
     }
     return t + settle_s + AUTOTUNE_AZ_DWELL_EXPECTED_S + AUTOTUNE_AZ_RELAY_EXPECTED_S;
+}
+
+/* ATCANDLE1: the warm-up hold settle rule (docs/sim/ATCANDLE_STUDY.md, H1a), called once per 10 s sample while the candle segment dwells. A zone counts only on valid, unheld
+ * readings: an invalid tick or a held (ride-through) sample inside the sample window restarts its run. True when every tuned zone has had the settle window of in-band samples
+ * (within AUTOTUNE_AZ_CANDLE_SETTLE_BAND_C of the candle target), its change over the window is at most the slope, and the hold has lasted the floor. The 60 min segment timer is the cap. */
+bool az_ws_candle_settle(az_ws_t *w)
+{
+    const uint16_t need = (uint16_t)(AUTOTUNE_AZ_CANDLE_SETTLE_WINDOW_S / AAZ_GB_SAMPLE_S);
+    bool all = true;
+    for (uint8_t k = 0; k < w->nz; k++) {
+        const bool valid = (w->cd_inv & (1u << k)) == 0u && (w->s_held & (1u << k)) == 0u && isfinite(w->s_t[k]);
+        if (valid && fabsf(w->s_t[k] - AUTOTUNE_AZ_CANDLE_TARGET_C) <= AUTOTUNE_AZ_CANDLE_SETTLE_BAND_C) {
+            if (w->cd_run[k] < 0xFFFFu) w->cd_run[k]++;
+        } else {
+            w->cd_run[k] = 0u;
+        }
+        if (w->cd_run[k] < need) all = false;
+    }
+    if (!all || w->dwell_ticks < AUTOTUNE_AZ_CANDLE_SETTLE_MIN_HOLD_S) return false;
+    const float win_min = (float)AUTOTUNE_AZ_CANDLE_SETTLE_WINDOW_S / 60.0f;
+    for (uint8_t k = 0; k < w->nz; k++) {
+        const float y1 = w->win_t[k][(w->win_pos + AZ_WIN_N - 1u) % AZ_WIN_N];
+        const float y0 = w->win_t[k][(w->win_pos + AZ_WIN_N - need) % AZ_WIN_N];
+        if (fabsf(y1 - y0) / win_min > AUTOTUNE_AZ_CANDLE_SETTLE_SLOPE_C_PER_MIN) return false;
+    }
+    return true;
 }
 
 /* The bring-up schedule (plan 2.1): candle (ramp to 120 C at min(80, rate), hold 1 h) when the coldest zone starts below

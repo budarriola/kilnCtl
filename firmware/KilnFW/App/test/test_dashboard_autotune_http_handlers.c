@@ -86,13 +86,15 @@ static int f_mode_refusals;
 static bool f_profile_running, f_autotune_running;
 void relay_authority_heat_run_active(bool *p, bool *a) { *p = f_profile_running; *a = f_autotune_running; }
 static int f_all_calls;
+static bool f_all_long = false; /* ATCANDLE1: the long_warmup choice the start handler passed */
 static float f_all_t_test = -1.0f;
 static bool f_all_result = true;
 static const char *f_all_err = "";
 static const char *f_all_warn = ""; /* AT-FIT: the warning text a successful start leaves in the caller's slot */
-bool autotune_engine_run_all(float t, char *err, size_t cap)
+bool autotune_engine_run_all_opt(float t, bool long_warmup, char *err, size_t cap)
 {
     f_all_calls++;
+    f_all_long = long_warmup;
     f_all_t_test = t;
     if (!f_all_result) { snprintf(err, cap, "%s", f_all_err); if (f_item_on_refusal) f_run_item = f_item_on_refusal; }
     else snprintf(err, cap, "%s", f_all_warn);
@@ -197,7 +199,7 @@ static void reset(void)
     TEST_CHECK(readiness_gate_evaluate(&f_facts, msg, sizeof(msg)) == READINESS_GATE_OK, "setup: readiness gate passes");
     f_run_calls = f_relay_calls = f_abort_calls = f_accept_calls = f_mode_refusals = 0;
     f_profile_running = f_autotune_running = false;
-    f_all_calls = 0; f_all_t_test = -1.0f; f_all_result = true; f_all_err = "";
+    f_all_calls = 0; f_all_long = false; f_all_t_test = -1.0f; f_all_result = true; f_all_err = "";
     memset(&f_status, 0, sizeof(f_status));
     f_run_result = true; f_run_err = ""; f_run_item = NULL; f_item_on_refusal = NULL;
     f_danger = false;
@@ -449,6 +451,11 @@ static void test_all_zones(void)
         TEST_CHECK(post_ok(autotune_start_post_handler, "scope=all&t_test_c=537.8") == 200 && f_all_t_test > 537.79f && f_all_t_test < 537.81f, "the page's one-decimal form is read");
         TEST_CHECK(post_ok(autotune_start_post_handler, "scope=all&t_test_c=1234567890123456789012345") == 400, "a value longer than the buffer (25 characters) is still refused");
     }
+    TEST_CHECK(post_ok(autotune_start_post_handler, "scope=all") == 200 && !f_all_long, "ATCANDLE1: no long_warmup field -> the settle-ended warm-up (default)");
+    TEST_CHECK(post_ok(autotune_start_post_handler, "scope=all&long_warmup=1") == 200 && f_all_long, "ATCANDLE1: long_warmup=1 -> the fixed 60 min warm-up");
+    TEST_CHECK(post_ok(autotune_start_post_handler, "scope=all&t_test_c=900.0&long_warmup=1") == 200 && f_all_long && f_all_t_test > 899.9f && f_all_t_test < 900.1f, "ATCANDLE1: long_warmup beside t_test_c");
+    TEST_CHECK(post_ok(autotune_start_post_handler, "scope=all&long_warmup=0") == 200 && !f_all_long, "ATCANDLE1: long_warmup=0 -> default");
+    f_all_calls -= 4; /* the four ATCANDLE1 starts are not part of the call count the next check pins */
     TEST_CHECK(post_ok(autotune_start_post_handler, "scope=all&t_test_c=abc") == 400 && f_all_calls == 3, "bad t_test_c -> 400, engine not called again");
     f_all_t_test = -1.0f;
     TEST_CHECK(post_ok(autotune_start_post_handler, "scope=all&t_test_c=") == 200 && f_all_t_test == 0.0f, "empty t_test_c is the same as absent: default (0)");

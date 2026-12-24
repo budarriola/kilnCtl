@@ -809,6 +809,7 @@ typedef struct {
     bool     az_erase_pending; /* a single-zone start replaced the stored result under s_at.lock; the engine tick erases the file outside the lock */
     float    az_t_amb_c, az_t_cp_c; /* E5: the run's ambient and checkpoint temperature (the loss model's range), NaN = none */
     bool     az_t_defaulted;  /* atpage: az_t_stated_c is the default (the field was blank); not persisted */
+    bool     az_long_warmup;  /* ATCANDLE1: the run was started with the fixed 60 min warm-up hold (not persisted) */
     float    az_t_stated_c;   /* atpage: the T_test the owner stated (or the default that was used) at the start; az_t_test_c is where the test was really taken (NaN = no run) */
     float    az_t_test_c;     /* E3l: the T_test the climb ended on, and the dwell result (NaN = none); copied out by the exit funnel */
     float    az_k_i[3], az_w_i[3], az_kprime_dwell[3], az_l_meas_s[3];
@@ -1128,6 +1129,12 @@ bool autotune_prestart_zone_checks(uint8_t zone_index, char *err_msg, size_t err
 #define AUTOTUNE_AZ_CANDLE_RATE_C_PER_HR 80.0f
 #define AUTOTUNE_AZ_CANDLE_TARGET_C 120.0f
 #define AUTOTUNE_AZ_CANDLE_HOLD_S 3600.0f
+/* ATCANDLE1 (docs/sim/ATCANDLE_STUDY.md, rule H1a): the warm-up hold ends early (never past AUTOTUNE_AZ_CANDLE_HOLD_S) once EVERY tuned zone has been within the band of
+ * AUTOTUNE_AZ_CANDLE_TARGET_C with a 5 min change of at most the slope, on valid unheld readings, for the settle window, and the hold has lasted the floor. */
+#define AUTOTUNE_AZ_CANDLE_SETTLE_BAND_C 3.5f
+#define AUTOTUNE_AZ_CANDLE_SETTLE_SLOPE_C_PER_MIN 0.15f
+#define AUTOTUNE_AZ_CANDLE_SETTLE_WINDOW_S 300u
+#define AUTOTUNE_AZ_CANDLE_SETTLE_MIN_HOLD_S 600u
 #define AUTOTUNE_AZ_RAMP_RATE_C_PER_HR 150.0f   /* FALLBACK ramp rate: used when no tuned zone has a plausible wizard max_ramp (the rate is otherwise the smallest tuned zone max_ramp, up to AUTOTUNE_AZ_RAMP_RATE_MAX_C_PER_HR) */
 #define AUTOTUNE_AZ_RAMP_RATE_MAX_C_PER_HR 600.0f /* the autotune never ramps faster than this: a wizard max_ramp above it is clamped to it (up to the implausible limit below) */
 #define AUTOTUNE_AZ_RAMP_RATE_IMPLAUSIBLE_C_PER_HR 1000.0f /* a wizard max_ramp above this is implausible (a unit slip): the fallback applies; between MAX and this it is clamped to MAX */
@@ -1361,6 +1368,10 @@ typedef struct az_ws {
     uint32_t gd_anc_s[AAZ_MAX_ZONES];
     char msg[128]; /* the one text buffer of the run exit (abort and stop reasons): engine task only, off the task stack */
     uint32_t dwell_ticks;                  /* candle hold ticks seen (est_remaining) */
+    bool     long_warmup;                  /* ATCANDLE1: the operator chose the fixed 60 min warm-up hold (no settle end) */
+    bool     cd_ended;                     /* ATCANDLE1: the settle rule ended the warm-up hold early (once) */
+    uint8_t  cd_inv;                       /* ATCANDLE1: slot bits with an invalid-reading tick in the sample being built (set by az_ws_feed, consumed by the settle rule) */
+    uint16_t cd_run[AAZ_MAX_ZONES];        /* ATCANDLE1: per slot, consecutive hold samples valid, unheld and inside the band (an invalid reading restarts it) */
     bool     abort_op;                     /* the run ended on an operator Stop (az_finish false): E3p builds the Quick result from a valid dwell */
     bool     finishing, finish_ok;         /* the exit funnel has started (a refused stop is retried next tick) */
     bool     late_fault;                   /* the stop was refused (a fault source asserted) while the run was ending: the result is REFUSED even if the run was ok */
@@ -1502,6 +1513,7 @@ float az_ws_est_decision_s(const az_ws_t *w, float mean_c); /* the checkpoint st
  * 0 when no usable level fits (the run stops at the checkpoint as before). */
 float az_ws_plan_level_c(const az_ws_t *w, double origin_total_s);
 /* Builds the bring-up profile and the executor config into the workspace. False (and a reason) when a zone has no max. */
+bool  az_ws_candle_settle(az_ws_t *w); /* ATCANDLE1: one hold sample; true when the settle rule says the warm-up hold may end */
 bool  az_ws_build(az_ws_t *w, uint8_t tuned_mask, char *err, size_t err_cap);
 
 /* E3l (autotune_engine_allzones_fit.c) */

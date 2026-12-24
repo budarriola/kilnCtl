@@ -118,6 +118,7 @@ typedef struct {
      * the tuned zones; every other slot is NaN = unmeasured). az_t_test_c is the T_test the climb ended on (the fired zone's last finite reading, or the nominal). */
     float    az_t_test_c;
     bool     az_t_defaulted;     /* atpage: az_t_stated_c is the default that was used (the field was blank) */
+    bool     az_long_warmup;     /* ATCANDLE1: the run was started with the fixed 60 min warm-up hold (long_warmup=1); false = the hold ends when the zones settle */
     float    az_t_stated_c;      /* atpage: the T_test stated at the start (or the default that was used), C; NaN = none (idle, or a result restored from flash). Compare with az_t_test_c: the climb detector or the 16 h budget can lower the test */
     float    az_k_i[3];          /* K_i = (T_test - T_amb) / u_inf,i, C per delivered duty */
     float    az_w_i[3];          /* w_i = u_inf,i / mean(u_inf) */
@@ -683,6 +684,9 @@ const char *autotune_az_excl_str(uint8_t reason);
  * engine (state ALLZONES), builds the bring-up schedule and starts it through the executor
  * (profile_executor_run_autotune), outside the engine lock. The run is then driven from the engine task (1 Hz). */
 bool autotune_engine_run_all(float t_test_c, char *err_msg, size_t err_cap);
+/* ATCANDLE1: the same with the warm-up choice. long_warmup false (what autotune_engine_run_all does): the 120 C hold ends when every tuned zone is settled (at most 60 min);
+ * true: the fixed 60 min hold. */
+bool autotune_engine_run_all_opt(float t_test_c, bool long_warmup, char *err_msg, size_t err_cap);
 /* atpage: for the start form. *default_c = the value a blank T_test field uses on this kiln, *limit_c = the highest T_test a stated value may have
  * (lowest tuned max_temp_c - AUTOTUNE_AZ_T_TEST_KILN_MARGIN_C), both C. False (outputs untouched) when no zone can be tuned. Reads the zones config only. */
 bool autotune_az_t_test_bounds(float *default_c, float *limit_c);

@@ -2131,6 +2131,7 @@ void autotune_engine_get_status(autotune_engine_status_t *out)
     out->az_t_test_c = s_at.az_t_test_c;
     out->az_t_stated_c = s_at.az_t_stated_c;
     out->az_t_defaulted = s_at.az_t_defaulted;
+    out->az_long_warmup = s_at.az_long_warmup;
     for (int i = 0; i < 3; i++) {
         out->az_k_i[i] = s_at.az_k_i[i];
         out->az_w_i[i] = s_at.az_w_i[i];

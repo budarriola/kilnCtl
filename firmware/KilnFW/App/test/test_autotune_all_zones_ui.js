@@ -86,6 +86,14 @@ assert(az.body('537.8') === 'scope=all&t_test_c=537.8' && az.body('1093.3') === 
 assert(az.body('1285.0').split('t_test_c=')[1].length < 16 && az.body('1234.5678') === 'scope=all&t_test_c=1234.6', 'WEBAT: every value is at most 6 characters of t_test_c');
 assert(az.body('0') === null && az.body('-5') === null && az.body('0.04') === null && az.body('0.1') === 'scope=all&t_test_c=0.1', 'WEBAT: 0 (and anything that rounds to 0.0) is refused, the server reads 0 as the default; only an empty value means default');
 assert(az.body('abc') === null, 'non-numeric T_test refused');
+{ // ATCANDLE1: the long warm-up choice
+  assert(az.body('100', true) === 'scope=all&long_warmup=1&t_test_c=100.0' && az.body('', true) === 'scope=all&long_warmup=1', 'ATCANDLE1: the checkbox adds long_warmup=1 to the start body');
+  assert(az.body('100', false) === 'scope=all&t_test_c=100.0' && az.body('100') === 'scope=all&t_test_c=100.0' && az.body('abc', true) === null, 'ATCANDLE1: unchecked (or absent) sends no field; a bad T_test is still refused');
+  assert(/id="azLongWarmup" type="checkbox"|<input type="checkbox" id="azLongWarmup">/.test(Z) && /azStartBody\(document\.getElementById\('azTTest'\)\.value, document\.getElementById\('azLongWarmup'\)\.checked\)/.test(Z), 'ATCANDLE1: the start button reads the checkbox');
+  assert(/damp kiln or fresh kiln wash/.test(Z) && /at least 10 minutes, at most 1 hour/.test(Z), 'ATCANDLE1: the hint says when to use the long warm-up and what the default does');
+  assert(az.parse(Object.assign({}, st, { long_warmup: true })).longWarmup === true && az.parse(st).longWarmup === false, 'ATCANDLE1: the status key long_warmup is parsed');
+  assert(/Long warm-up chosen\./.test(az.line(az.parse(Object.assign({}, st, { state: 'running', long_warmup: true })))) && !/Long warm-up/.test(az.line(az.parse(Object.assign({}, st, { state: 'running' })))) && !/Long warm-up/.test(az.line(az.parse(Object.assign({}, st, { state: 'done', long_warmup: true })))), 'ATCANDLE1: a running long warm-up is named in the status line');
+}
 assert(/already running/.test(az.err(409, '{"ok":false,"readiness_item":"run_active"}', 'Start')), '409 run_active message');
 assert(!/not available yet/.test(az.err(501, 'x', 'Accept')) && !/not available yet/.test(Z), 'E5: the "not available yet" 501 message is gone');
 assert(/Cannot accept: a profile or autotune run is active.*Nothing was written/.test(az.err(409, 'a profile or autotune run is active -- zone writes refused', 'Accept')), 'E5: mode gate 409 on Accept shows the server text and says nothing was written');
@@ -216,7 +224,7 @@ assert(/Recommended: <a href="\/settings\/zones#azAutotuneCard">/.test(W), 'wiza
 assert(/id="azDiscardBtn"/.test(Z) && /getElementById\('azDiscardBtn'\)\.addEventListener\('click'[\s\S]{0,200}fetch\('\/api\/autotune\/abort', \{ method: 'POST', headers: [^}]*\}, body: 'dismiss=1' \}\)/.test(Z), 'L6: the Discard result button posts the existing abort route with dismiss=1 (no new URI)');
 assert(/azDiscardBtn'\)\.disabled = !\(fin && !azBusy\)/.test(Z), 'L6: Discard is enabled only for a finished (done / aborted) result');
 { // ATEST: the firmware's start warning reaches the status line whole, through what the page renders from a status payload
-  const w = 'Predicted run time is about 14.3 h of the 16 h limit. If this kiln heats slower than expected the run may not finish, and a run that does not finish stores nothing. A lower test temperature leaves more margin.';
+  const w = 'Predicted run time is up to 14.3 h of the 16 h limit. If this kiln heats slower than expected the run may not finish, and a run that does not finish stores nothing. A lower test temperature leaves more margin.';
   assert(az.startWarn(JSON.stringify({ ok: true, scope: 'all', warning: w })) === w, 'ATEST: the warning text is passed to the page unchanged');
   az.setWarn(az.startWarn(JSON.stringify({ ok: true, scope: 'all', warning: w })));
   const running = az.line(az.parse(Object.assign({}, st, { state: 'running', est_remaining_s: 3600 })));

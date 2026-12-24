@@ -8337,6 +8337,7 @@ static void test_e3k_checkpoint(void);
 static void test_tcdrop_checkpoint_hold_with_dropouts(void);
 static void test_e3k_fit_unit(void);
 static void test_atplan(void);
+static void test_atcandle1(void);
 static void test_e3k_ownership_and_exit(void);
 static void test_e3k_backstops_and_claim(void);
 static void test_e3l_climb_and_dwell(void);
@@ -8609,6 +8610,7 @@ void run_test_autotune_engine_prestart(void)
     test_tcdrop_checkpoint_hold_with_dropouts();
     test_e3k_fit_unit();
     test_atplan();
+    test_atcandle1();
     test_e3k_ownership_and_exit();
     test_e3k_backstops_and_claim();
     test_e3l_climb_and_dwell();
@@ -9483,6 +9485,7 @@ static bool k_run_all(float t_test_c, char *err, size_t cap)
 
 /* One 10 s executor sample (10 ticks) for the three zones with their own reading, commanded duty and delivered duty (dithered on-ticks). */
 static uint8_t s_k_held_mask; /* tcdrop M4: zones whose snapshot sample reports a held reading */
+static uint8_t s_k_invalid_mask; /* ATCANDLE1: zones whose snapshot sample reports an invalid reading (thermocouple fault or momentary drop) */
 static void k_feed3(uint8_t seg, bool dwelling, const float *t, const float *u_cmd, const float *u_del)
 {
     profile_exec_at_snapshot_t *s = &s_stub_at_snap;
@@ -9494,7 +9497,7 @@ static void k_feed3(uint8_t seg, bool dwelling, const float *t, const float *u_c
     s->ticks = 10;
     for (int z = 0; z < 3; z++) {
         s->zone[z].active = true;
-        s->zone[z].reading_valid = true;
+        s->zone[z].reading_valid = ((s_k_invalid_mask >> z) & 1u) == 0u;
         s->zone[z].reading_c = t[z];
         s->zone[z].reading_held = ((s_k_held_mask >> z) & 1u) != 0u;
         s->zone[z].duty = u_cmd[z];
@@ -9669,7 +9672,7 @@ static void test_e3k_start_and_schedule(void)
         TEST_CHECK(autotune_az_start_warning(cap + 1800.0f, wtxt, sizeof(wtxt)) && strstr(wtxt, "over the 16 h limit") != NULL && strstr(wtxt, "will probably not finish on this kiln") != NULL &&
                        strstr(wtxt, "stores nothing") != NULL && strstr(wtxt, "is more likely to give a result") != NULL && strstr(wtxt, "checkpoint") == NULL,
                    "ATTIME: an estimate over the cap warns in words (probably not finish, stores nothing) and does not promise a checkpoint stop");
-        TEST_CHECK(autotune_az_start_warning(0.9f * cap, wtxt, sizeof(wtxt)) && strstr(wtxt, "Predicted run time is about ") != NULL && strstr(wtxt, " h of the 16 h limit.") != NULL && strstr(wtxt, "If this kiln heats slower than expected the run may not finish") != NULL &&
+        TEST_CHECK(autotune_az_start_warning(0.9f * cap, wtxt, sizeof(wtxt)) && strstr(wtxt, "Predicted run time is up to ") != NULL && strstr(wtxt, " h of the 16 h limit.") != NULL && strstr(wtxt, "If this kiln heats slower than expected the run may not finish") != NULL &&
                        strstr(wtxt, "leaves more margin.") != NULL && strstr(wtxt, "over the") == NULL && strstr(wtxt, "probably") == NULL, "ATTIME: just under the cap the near-limit text is used (conditional, no prediction of failure)");
         TEST_CHECK(!autotune_az_start_warning(0.5f * cap, wtxt, sizeof(wtxt)) && wtxt[0] == '\0', "ATTIME: well under the cap there is no warning");
     }
@@ -12193,7 +12196,7 @@ static void test_atfit(void)
             az_finish_start_warning(0x07u, 19.0f, 1280.0f, 300.0f, 160.0f * 3600.0f, worst, sizeof(worst));
             const size_t wl = strlen(worst);
             if (getenv("ATEST_TABLE")) printf("ATEST worst start text length %u of %u\n", (unsigned)wl, (unsigned)sizeof(worst));
-            TEST_CHECK(strstr(worst, "The stored model says") != NULL && strstr(worst, "Predicted run time 160.0 h is over the 16 h limit") != NULL && strstr(worst, "The first step takes a few minutes longer.") != NULL &&
+            TEST_CHECK(strstr(worst, "The stored model says") != NULL && strstr(worst, "Predicted run time up to 160.0 h is over the 16 h limit") != NULL && strstr(worst, "The first step takes a few minutes longer.") != NULL &&
                            wl + 1u < sizeof(worst) && wl > 42u && strcmp(worst + wl - 42u, "The first step takes a few minutes longer.") == 0,
                        "ATEST: the longest start text (model warning, over-cap sentence, first-heat note) fits the slot whole and ends with the last full sentence");
             s_az_first_heat_rate_cpm = 0.0f;
@@ -13565,6 +13568,103 @@ static void ap_run_to_checkpoint(uint32_t late_s)
     for (int j = 0; j < 400 && k_running() && s_at.az_ws->ph != AZ_P_CLIMB; j++) k_feed(1, true, t_cp, 0.45f + 0.20f * expf(-(float)j * 10.0f / 600.0f), 0.45f + 0.20f * expf(-(float)j * 10.0f / 600.0f));
 }
 #define AP_FLAGS (AUTOTUNE_AZ_FLAG_CP_STOP | AUTOTUNE_AZ_FLAG_CP_ESTIMATE | AUTOTUNE_AZ_FLAG_T_TEST_PLANNED)
+/* ATCANDLE1 (docs/sim/ATCANDLE_STUDY.md, H1a): the warm-up hold ends early when every tuned zone is settled. One 10 s hold sample per call (candle segment, dwelling). */
+static unsigned ac_feed_hold(unsigned n, const float *t0, const float *drift_per_sample, unsigned first_sample, unsigned *ended_at)
+{
+    unsigned calls = 0;
+    for (unsigned i = 0; i < n; i++) {
+        const float t[3] = {t0[0] + drift_per_sample[0] * (float)(first_sample + i), t0[1] + drift_per_sample[1] * (float)(first_sample + i), t0[2] + drift_per_sample[2] * (float)(first_sample + i)};
+        const unsigned before = s_stub_at_end_hold_calls;
+        k_feed3(0, true, t, (const float[3]){0.17f, 0.17f, 0.17f}, (const float[3]){0.17f, 0.17f, 0.17f});
+        if (s_stub_at_end_hold_calls != before && calls == 0u && ended_at) *ended_at = first_sample + i + 1u;
+        calls += s_stub_at_end_hold_calls - before;
+    }
+    return calls;
+}
+static void test_atcandle1(void)
+{
+    TEST_SECTION("ATCANDLE1: the 120 C warm-up hold ends when every tuned zone is settled (3.5 C band, 0.15 C/min over 5 min, 5 min in band, 10 min floor); never for an invalid reading; the long option keeps the fixed hold");
+    char err[200] = {0};
+    const float flat[3] = {119.0f, 118.5f, 119.5f}, zero[3] = {0.0f, 0.0f, 0.0f};
+    unsigned at = 0;
+    /* ends at the earliest allowed time: the 10 min floor (60 samples) with every zone in band from the first hold sample */
+    k_start();
+    TEST_CHECK(autotune_engine_run_all_opt(K_TT_NOMINAL_C, false, err, sizeof(err)) && s_stub_at_prof.segments[0].dwell_min == 60u && !s_at.az_long_warmup, "ATCANDLE1: the default start keeps the 60 min segment as the cap and reports the settle-ended hold");
+    const float total0 = s_at.az_ws->honest_total_s;
+    TEST_CHECK(ac_feed_hold(59, flat, zero, 0, &at) == 0u && s_stub_at_end_hold_calls == 0u, "ATCANDLE1: nothing ends the hold before the 10 min floor (59 samples)");
+    TEST_CHECK(ac_feed_hold(1, flat, zero, 59, &at) == 1u && at == 60u && s_at.az_ws->cd_ended, "ATCANDLE1: settled zones end the hold at exactly 10 min (the floor)");
+    TEST_CHECK(fabsf((total0 - s_at.az_ws->honest_total_s) - 3000.0f) < 0.5f, "ATCANDLE1: the displayed total drops by the 50 min not spent (no stale 50 minutes)");
+    TEST_CHECK(ac_feed_hold(5, flat, zero, 60, &at) == 0u, "ATCANDLE1: the end is requested once");
+    /* one zone out of band keeps the hold going, then ends 5 min after it comes in */
+    k_start();
+    TEST_CHECK(autotune_engine_run_all_opt(K_TT_NOMINAL_C, false, err, sizeof(err)), "ATCANDLE1: start (late zone)");
+    const float late[3] = {119.0f, 118.5f, 110.0f};
+    TEST_CHECK(ac_feed_hold(100, late, zero, 0, &at) == 0u, "ATCANDLE1: one zone out of band keeps the hold going");
+    const float in2[3] = {119.0f, 118.5f, 118.0f};
+    TEST_CHECK(ac_feed_hold(29, in2, zero, 100, &at) == 0u, "ATCANDLE1: 29 in-band samples of the late zone are not yet 5 min");
+    at = 0;
+    TEST_CHECK(ac_feed_hold(1, in2, zero, 129, &at) == 1u && at == 130u, "ATCANDLE1: the 30th in-band sample (5 min) ends it");
+    /* edge of the band: 3.5 C in, 3.6 C out */
+    k_start();
+    TEST_CHECK(autotune_engine_run_all_opt(K_TT_NOMINAL_C, false, err, sizeof(err)), "ATCANDLE1: start (band edge)");
+    const float edge_in[3] = {116.5f, 123.5f, 120.0f};
+    TEST_CHECK(ac_feed_hold(60, edge_in, zero, 0, &at) == 1u, "ATCANDLE1: exactly 3.5 C from 120 C (both sides) counts as in band");
+    k_start();
+    TEST_CHECK(autotune_engine_run_all_opt(K_TT_NOMINAL_C, false, err, sizeof(err)), "ATCANDLE1: start (band edge out)");
+    const float edge_out[3] = {116.4f, 120.0f, 120.0f};
+    TEST_CHECK(ac_feed_hold(120, edge_out, zero, 0, &at) == 0u, "ATCANDLE1: 3.6 C from 120 C is out of band");
+    /* rate: 0.2 C/min (over the limit) keeps it going; 0.12 C/min ends it */
+    k_start();
+    TEST_CHECK(autotune_engine_run_all_opt(K_TT_NOMINAL_C, false, err, sizeof(err)), "ATCANDLE1: start (fast drift)");
+    const float d_fast[3] = {0.04f, 0.0f, 0.0f}, base_f[3] = {116.6f, 119.0f, 119.0f};
+    TEST_CHECK(ac_feed_hold(90, base_f, d_fast, 0, &at) == 0u, "ATCANDLE1: 0.24 C/min keeps the hold going");
+    k_start();
+    TEST_CHECK(autotune_engine_run_all_opt(K_TT_NOMINAL_C, false, err, sizeof(err)), "ATCANDLE1: start (slow drift)");
+    const float d_slow[3] = {0.02f, 0.0f, 0.0f};
+    at = 0;
+    TEST_CHECK(ac_feed_hold(60, base_f, d_slow, 0, &at) == 1u && at == 60u, "ATCANDLE1: 0.12 C/min ends it at the floor");
+    /* an invalid reading (thermocouple drop) restarts that zone's 5 min and never ends the hold by itself */
+    k_start();
+    TEST_CHECK(autotune_engine_run_all_opt(K_TT_NOMINAL_C, false, err, sizeof(err)), "ATCANDLE1: start (invalid)");
+    TEST_CHECK(ac_feed_hold(55, flat, zero, 0, &at) == 0u, "ATCANDLE1: (setup) 55 settled samples");
+    s_k_invalid_mask = 0x02u;
+    TEST_CHECK(ac_feed_hold(1, flat, zero, 55, &at) == 0u, "ATCANDLE1: an invalid sample does not end the hold");
+    s_k_invalid_mask = 0u;
+    TEST_CHECK(ac_feed_hold(29, flat, zero, 56, &at) == 0u && k_running(), "ATCANDLE1: 29 valid samples after the drop are not yet 5 min (and the run is not faulted)");
+    at = 0;
+    TEST_CHECK(ac_feed_hold(1, flat, zero, 85, &at) == 1u && at == 86u, "ATCANDLE1: the invalid reading restarted the 5 min: the hold ends 30 samples after it");
+    /* a held (ride-through) reading restarts it the same way */
+    k_start();
+    TEST_CHECK(autotune_engine_run_all_opt(K_TT_NOMINAL_C, false, err, sizeof(err)), "ATCANDLE1: start (held)");
+    TEST_CHECK(ac_feed_hold(55, flat, zero, 0, &at) == 0u, "ATCANDLE1: (setup) 55 settled samples");
+    s_k_held_mask = 0x04u;
+    TEST_CHECK(ac_feed_hold(1, flat, zero, 55, &at) == 0u, "ATCANDLE1: a held sample does not end the hold");
+    s_k_held_mask = 0u;
+    TEST_CHECK(ac_feed_hold(29, flat, zero, 56, &at) == 0u, "ATCANDLE1: 29 unheld samples after a held one are not yet 5 min");
+    TEST_CHECK(ac_feed_hold(1, flat, zero, 85, &at) == 1u, "ATCANDLE1: a held reading restarted the 5 min");
+    /* never settles: the hold is left to the 60 min segment timer (the cap) */
+    k_start();
+    TEST_CHECK(autotune_engine_run_all_opt(K_TT_NOMINAL_C, false, err, sizeof(err)), "ATCANDLE1: start (never settles)");
+    const float cold[3] = {110.0f, 110.0f, 110.0f};
+    TEST_CHECK(ac_feed_hold(300, cold, zero, 0, &at) == 0u && s_stub_at_prof.segments[0].dwell_min == 60u, "ATCANDLE1: a zone that never settles never ends the hold early: the 60 min segment is the cap");
+    /* the long option keeps the fixed hold */
+    k_start();
+    TEST_CHECK(autotune_engine_run_all_opt(K_TT_NOMINAL_C, true, err, sizeof(err)) && s_at.az_long_warmup && s_stub_at_prof.segments[0].dwell_min == 60u, "ATCANDLE1: the long option is recorded and keeps the 60 min segment");
+    TEST_CHECK(ac_feed_hold(120, flat, zero, 0, &at) == 0u, "ATCANDLE1: the long option never ends the hold on settle");
+    autotune_engine_status_t st;
+    autotune_engine_get_status(&st);
+    TEST_CHECK(st.az_long_warmup, "ATCANDLE1: the status reports the long warm-up");
+    /* a one-zone kiln: the on/off zones do not take part (their readings are far from 120 C) */
+    k_start();
+    s_stub_zone_on_off_z[1] = true; s_stub_zone_on_off_z[2] = true;
+    TEST_CHECK(autotune_engine_run_all_opt(K_TT_NOMINAL_C, false, err, sizeof(err)) && s_at.az_tuned_mask == 0x01u, "ATCANDLE1: one tuned zone");
+    const float one[3] = {119.0f, 25.0f, 25.0f};
+    at = 0;
+    TEST_CHECK(ac_feed_hold(60, one, zero, 0, &at) == 1u && at == 60u, "ATCANDLE1: a one-zone kiln ends at the floor (zones that do not take part are ignored)");
+    s_stub_zone_on_off_z[1] = s_stub_zone_on_off_z[2] = false;
+    k_start();
+}
+
 static void test_atplan(void)
 {
     TEST_SECTION("atplan: the run estimate over 16 h at the checkpoint lowers the target (margin 0.5 h, never below the default or near the checkpoint); no usable level still stops");

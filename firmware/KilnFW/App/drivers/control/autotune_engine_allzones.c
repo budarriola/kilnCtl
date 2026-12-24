@@ -211,7 +211,7 @@ bool autotune_az_start_warning(float total_s, char *out, size_t cap)
     const unsigned tenths = (unsigned)(total_s / 360.0f + 0.5f);
     /* Conditional wording (ATEST): the estimate cannot see kiln mass, and on current dev a fit-plant kiln completes at 1200 and 1220 C while a kiln 1.5 times heavier mostly does not. */
     if (total_s > AUTOTUNE_AZ_RUN_CAP_S) { /* over the cap (the start allows up to AUTOTUNE_AZ_ESTIMATE_SLACK_S of it) */
-        size_t n = az_w_str(out, cap, 0u, "Predicted run time ");
+        size_t n = az_w_str(out, cap, 0u, "Predicted run time up to ");
         n = az_w_uint(out, cap, n, tenths / 10u);
         n = az_w_str(out, cap, n, ".");
         n = az_w_uint(out, cap, n, tenths % 10u);
@@ -220,7 +220,7 @@ bool autotune_az_start_warning(float total_s, char *out, size_t cap)
         (void)az_w_str(out, cap, n, " h limit: this level will probably not finish on this kiln, and a run that does not finish stores nothing. A lower test temperature is more likely to give a result.");
         return true;
     }
-    size_t n = az_w_str(out, cap, 0u, "Predicted run time is about ");
+    size_t n = az_w_str(out, cap, 0u, "Predicted run time is up to ");
     n = az_w_uint(out, cap, n, tenths / 10u);
     n = az_w_str(out, cap, n, ".");
     n = az_w_uint(out, cap, n, tenths % 10u);
@@ -291,6 +291,7 @@ static AZ_NOINLINE bool az_check_t_test(float t_test_c, float kiln_max_c, uint8_
 
 /* Reads every tuned zone once: returns the coldest reading in *start_c; refuses a zone with no valid reading or one at
  * or above T_test - 100 C (Q19). */
+static bool s_az_long_warmup; /* ATCANDLE1: the warm-up choice of the start in progress (set by autotune_engine_run_all_opt, read by az_launch) */
 static float s_az_start_hot_c; /* the hottest tuned zone's start reading, set by az_check_readings, read by az_launch (the same start call) */
 static AZ_NOINLINE bool az_check_readings(uint8_t mask, float t_test_c, float *start_c, float *amb_c, char *err_msg, size_t err_cap)
 {
@@ -628,7 +629,7 @@ static AZ_NOINLINE bool az_claim(az_ws_t *w, uint8_t mask, float est_s, uint32_t
 
 /* After the executor accepted the start (never before: a refused start must leave an earlier result and a guard latch
  * untouched): clear the stale trips of the tuned zones and the previous run's result. */
-static AZ_NOINLINE void az_commit_start(uint8_t mask, float stated_c, bool defaulted)
+static AZ_NOINLINE void az_commit_start(uint8_t mask, float stated_c, bool defaulted, bool long_warmup)
 {
     xSemaphoreTake(s_at.lock, portMAX_DELAY);
     az_clear_stale_trips_locked(mask);
@@ -641,6 +642,7 @@ static AZ_NOINLINE void az_commit_start(uint8_t mask, float stated_c, bool defau
     s_at.az_t_test_c = NAN;
     s_at.az_t_stated_c = stated_c;
     s_at.az_t_defaulted = defaulted;
+    s_at.az_long_warmup = long_warmup;
     s_at.az_t_amb_c = s_at.az_t_cp_c = NAN;
     for (int i = 0; i < 3; i++) s_at.az_k_i[i] = s_at.az_w_i[i] = s_at.az_kprime_dwell[i] = s_at.az_l_meas_s[i] = NAN;
     s_at.az_dwell_s = 0u;
@@ -716,6 +718,7 @@ static AZ_NOINLINE bool az_launch(uint8_t mask, float start_c, float amb_c, floa
     w->t_test_defaulted = t_test_defaulted;
     w->start_tick = xTaskGetTickCount();
     const float est_s = autotune_az_estimate_s(start_c, t_test_c, max_ramp, kiln_max_c, s_az_first_heat_rate_cpm); /* ATEST: the displayed time */
+    w->long_warmup = s_az_long_warmup;
     w->honest_total_s = est_s; /* display only (az_status_update); a run built any other way keeps 0 and shows the in-run estimate as before */
     if (!az_claim(w, mask, est_s, zones_gen, err_msg, err_cap)) {
         free(w);
@@ -728,7 +731,7 @@ static AZ_NOINLINE bool az_launch(uint8_t mask, float start_c, float amb_c, floa
         free(w);
         return false;
     }
-    az_commit_start(mask, t_test_c, t_test_defaulted);
+    az_commit_start(mask, t_test_c, t_test_defaulted, s_az_long_warmup);
     return true;
 }
 
@@ -898,6 +901,7 @@ AZ_NOINLINE void az_persist_restore_tick(void)
                 s_at.az_t_test_c = r->t_test_c;
                 s_at.az_t_stated_c = NAN; /* atpage: the persisted layout carries no stated value */
                 s_at.az_t_defaulted = false;
+                s_at.az_long_warmup = false;
                 s_at.az_t_amb_c = r->t_amb_c;
                 s_at.az_t_cp_c = r->t_cp_c;
                 memcpy(s_at.az_k_i, r->k_i, sizeof(r->k_i));
@@ -1224,6 +1228,13 @@ static AZ_NOINLINE bool az_on_sample(az_ws_t *w, const profile_exec_at_snapshot_
     }
     if (w->seg_cand != AZ_SEG_NONE && sn->segment_index == w->seg_cand && sn->dwelling) w->dwell_ticks += AZ_SAMPLE_TICKS;
     az_ws_sample(w, w->ph == AZ_P_RAMP && in_cp_seg && !sn->dwelling);
+    if (!w->long_warmup && !w->cd_ended && w->seg_cand != AZ_SEG_NONE && sn->segment_index == w->seg_cand && sn->dwelling && az_ws_candle_settle(w)) {
+        if (profile_executor_at_end_hold()) { /* ATCANDLE1: settled: the hold ends now; a refusal is retried next sample */
+            w->cd_ended = true;
+            if (w->honest_total_s > 0.0f && (float)w->dwell_ticks < AUTOTUNE_AZ_CANDLE_HOLD_S) w->honest_total_s -= AUTOTUNE_AZ_CANDLE_HOLD_S - (float)w->dwell_ticks; /* the displayed total drops by the hold time not spent */
+        }
+    }
+    w->cd_inv = 0u;
     az_trace_sample(w, sn->segment_index);
     if (w->ph == AZ_P_SETTLE) return az_settle_sample(w);
     if (w->ph == AZ_P_DWELL) return az_dwell_sample(w);
@@ -1478,6 +1489,12 @@ bool autotune_az_task_tick(void)
 
 bool autotune_engine_run_all(float t_test_c, char *err_msg, size_t err_cap)
 {
+    return autotune_engine_run_all_opt(t_test_c, false, err_msg, err_cap);
+}
+
+bool autotune_engine_run_all_opt(float t_test_c, bool long_warmup, char *err_msg, size_t err_cap)
+{
+    s_az_long_warmup = long_warmup;
     const uint32_t zones_gen = zones_config_generation(); /* E6b: the claim refuses if the zones moved since the checks below */
     autotune_az_set_t set;
     autotune_az_tuned_set(&set);

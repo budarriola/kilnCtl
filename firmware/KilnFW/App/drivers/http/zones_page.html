@@ -542,6 +542,8 @@ firing or autotune runs).</p>
 <select id="azTTest"><option value="" selected>Default for this kiln</option></select></label>
 <span id="azTTestHint" class="hint"></span>
 <div id="azConeNote" class="hint"></div>
+<label for="azLongWarmup"><input type="checkbox" id="azLongWarmup"> Long warm-up (1 hour at 120 &deg;C)</label>
+<span class="hint">Use it for a damp kiln or fresh kiln wash. Unchecked, the 120 &deg;C warm-up hold ends as soon as every zone has settled (at least 10 minutes, at most 1 hour).</span>
 <button id="azStartBtn" type="button">Start all-zones autotune</button>
 <button id="azAbortBtn" type="button">Abort</button>
 <button id="azAcceptBtn" type="button" disabled>Accept all</button>
@@ -3947,7 +3949,7 @@ function azParseStatus(s) {
     tracePeriodS: azNum(s.trace_period_s), dwellS: azNum(s.az_dwell_s),
     abortReason: s.abort_reason ? String(s.abort_reason) : '', saveOnRequest: s.az_save_on_request === true,
     restored: s.az_restored === true, savedAtS: azNum(s.az_saved_at_s) || 0,
-    unit: s.temp_unit === 'F' || s.temp_unit === 'f' ? 'f' : 'c', tTestC: azNum(s.t_test_c), tStatedC: azNum(s.t_test_stated_c), tDefaulted: s.t_test_defaulted === true, rows: rows
+    unit: s.temp_unit === 'F' || s.temp_unit === 'f' ? 'f' : 'c', tTestC: azNum(s.t_test_c), tStatedC: azNum(s.t_test_stated_c), tDefaulted: s.t_test_defaulted === true, longWarmup: s.long_warmup === true, rows: rows
   };
 }
 function azFlaggedNames(p) { return p.flagNames.filter(function (n) { return AZ_FLAGGED.indexOf(n) >= 0; }); }
@@ -4043,6 +4045,7 @@ function azStatusLine(p) {
   if (p.tTestC !== null) t += ', test ' + azTempText(p.tTestC, p.unit);
   t += azLeftText(p.estRemainingS, p.elapsedS);
   t += '.';
+  if (p.longWarmup && p.state !== 'done' && p.state !== 'aborted') t += ' Long warm-up chosen.';
   var sl = azStatedLine(p);
   if (sl) t += ' ' + sl;
   if (p.state === 'aborted' && p.abortReason) t += ' Aborted: ' + p.abortReason; /* shown through textContent (never innerHTML) */
@@ -4052,9 +4055,9 @@ function azStatusLine(p) {
 }
 /* Returns the POST body for the chosen cone's value (degrees C, as the drop-down option carries it), or null when it is not a number above 0 and at most 1400 C (0 means
  * "default" to the server, so only an empty value, before the cone list has loaded, asks for that). Storage and API stay in C whatever unit is shown. */
-function azStartBody(valueC) {
+function azStartBody(valueC, longWarmup) {
   var v = String(valueC === undefined || valueC === null ? '' : valueC).trim();
-  var body = 'scope=all';
+  var body = 'scope=all' + (longWarmup === true ? '&long_warmup=1' : '');
   if (v === '') return body;
   var c = Number(v);
   if (!isFinite(c) || !(c > 0) || c > 1400 || !(Number(c.toFixed(1)) > 0)) return null;
@@ -4209,7 +4212,7 @@ function azClearSingleZone() {
 window.addEventListener('kcunitchange', function () { if (azLastS) azRender(); });
 document.getElementById('azStartBtn').addEventListener('click', function () {
   var unit = window.kcUnit.get();
-  var body = azStartBody(document.getElementById('azTTest').value);
+  var body = azStartBody(document.getElementById('azTTest').value, document.getElementById('azLongWarmup').checked);
   var st = document.getElementById('azStatus');
   if (body === null) { st.textContent = 'Choose a test level from the list.'; return; }
   var azBtn = document.getElementById('azStartBtn');
