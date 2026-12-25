@@ -102,7 +102,7 @@ var RT_MONTHS_ALL = 4095, RT_MONTHS_SUMMER = 992, RT_MONTHS_WINTER = 3103; // Ju
 var RT_DAYS_ALL = 127, RT_DAYS_WEEKDAYS = 31, RT_DAYS_WEEKEND = 96;
 var RT_PRICE_MAX = 60000, RT_MAX_ENTRIES = 24, RT_BODY_MAX = 2048;
 var RT_UNIT_DECIMALS = 4;
-var RT_CTRL = /[\u0000-\u001f\u007f-\u009f￾￿]/;
+var RT_CTRL = /[\u0000-\u001f\u007f-\u009f\ufffe\uffff]/;
 var RT_FIELDS = [['months', 'months'], ['days', 'days'], ['start_min', 'start time'], ['end_min', 'end time'], ['price', 'price']];
 function rtCount(s) { return Array.from(String(s)).length; }
 // Typed decimal currency per kWh -> integer units. {ok, units, err}; more than 4 decimals is refused, never rounded. One comma may stand for the point.
