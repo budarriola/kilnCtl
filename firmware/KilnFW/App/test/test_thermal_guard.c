@@ -3027,20 +3027,20 @@ void run_test_thermal_guard(void)
         TEST_CHECK(tt[2] >= 56 && tt[2] <= 62, "g3lag (e) response 200 s: settle 2 x 200 = 400 s (factor 2, not 3)");
         TEST_CHECK(tt[3] >= 106 && tt[3] <= 112, "g3lag (e) a huge response is capped at 900 s");
 
-        /* (e2) decay factor 0.8 pinned from both sides: a window at 0.85 x the one before is NOT decaying (trips),
-         * at 0.75 x it IS (no trip). G3NOISE: the verdict needs three windows, so windows 2.0, 2.0 C/min then 1.7 / 1.5 C/min
-         * (before: 2.0 then 1.7 / 1.5; every span slope is above the 1.0 C/min threshold). */
-        for (int v = 0; v < 2; v++) {
-            const float second_c_per_min = v ? 1.5f : 1.7f;
+        /* (e2) decay factor 0.8 pinned from both sides. G3NOISE: the first verdict needs three windows and calls a coast only two successive falls (each window under 0.8 x the one before; a
+         * single comparison is decided by reading noise). Windows (C/min): v0 3.0, 2.25, 1.91 (0.75 then 0.85: not a coast, trips); v1 3.0, 2.25, 1.69 (0.75 then 0.75: coast, no trip);
+         * v2 3.0, 2.55, 1.91 (0.85 then 0.75: not a coast, trips). Before (one comparison, two windows): 2.0 then 1.7 trips / 1.5 no trip. Every span slope is above 1.0 C/min. */
+        for (int v = 0; v < 3; v++) {
+            const float rates[3][3] = {{3.0f, 2.25f, 1.9125f}, {3.0f, 2.25f, 1.6875f}, {3.0f, 2.55f, 1.9125f}};
             thermal_guard_reset(&s);
             in = base_input();
             in.measurement_c = 100.0f;
             tripped = false;
             for (tick = 1; tick <= 31; tick++) (void)thermal_guard_tick(&s, &cfg_e, &in);
-            for (int k = 0; k < 12; k++) { in.measurement_c += 2.0f / 6.0f; (void)thermal_guard_tick(&s, &cfg_e, &in); }
-            for (int k = 0; k < 6 && !tripped; k++) { in.measurement_c += second_c_per_min / 6.0f; tripped = thermal_guard_tick(&s, &cfg_e, &in); }
-            if (v) TEST_CHECK(!tripped, "g3lag (e2) 0.75 x the previous window is a decaying coast: no trip");
-            else TEST_CHECK(tripped, "g3lag (e2) 0.85 x the previous window is not decaying: trips");
+            for (int w = 0; w < 3; w++)
+                for (int k = 0; k < 6 && !tripped; k++) { in.measurement_c += rates[v][w] / 6.0f; tripped = thermal_guard_tick(&s, &cfg_e, &in); }
+            if (v == 1) TEST_CHECK(!tripped, "g3lag (e2) two successive falls of 0.75 x the previous window are a decaying coast: no trip");
+            else TEST_CHECK(tripped, v ? "g3lag (e2) a first fall of 0.85 x is not decaying: trips" : "g3lag (e2) a last window of 0.85 x the previous one is not decaying: trips");
         }
 
         /* (f) sheath lead no longer used: flat measured reading with a large lead term never trips. */

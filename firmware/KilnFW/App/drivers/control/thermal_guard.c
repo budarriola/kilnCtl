@@ -1042,9 +1042,14 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t 
                     }
                     /* G3NOISE: the verdict is the slope over the last three windows (180 s), judged at each window close; reading noise of N C peak to peak
                      * moves one 60 s difference by up to N C/min but a 180 s span by N/3 C/min. First verdict at the third close. */
-                    /* g3lag coast guard for the FIRST span verdict only (no earlier span slope to compare yet): this window under 0.8 x the one before is a coast. From the second verdict on the
-                     * span slopes are compared (span_decaying); a noisy single-window comparison would only delay a real weld. */
-                    const bool decaying = !state->runaway_span_prev_valid && state->runaway_prev_rate_valid && rate < GUARD3_DECAY_KEEP * state->runaway_prev_rate_c_per_min;
+                    /* g3lag coast guard for the FIRST span verdict only (no earlier span slope to compare yet): the three windows each under 0.8 x the one before (two successive falls) are a
+                     * coast. From the second verdict on the span slopes are compared (span_decaying). Two successive falls, not one: a single-window comparison is decided by reading noise and
+                     * would only delay a real weld by whole windows (G3NOISE measurement). */
+                    bool decaying = false;
+                    if (!state->runaway_span_prev_valid && state->runaway_span_n >= 2 && state->runaway_span_dur_s[1] > 0.0f && state->runaway_prev_rate_valid) {
+                        const float rate_first = (state->runaway_span_base_c[0] - state->runaway_span_base_c[1]) / (state->runaway_span_dur_s[1] / 60.0f);
+                        decaying = rate < GUARD3_DECAY_KEEP * state->runaway_prev_rate_c_per_min && state->runaway_prev_rate_c_per_min < GUARD3_DECAY_KEEP * rate_first;
+                    }
                     const bool span_have = state->runaway_span_n >= 2;
                     float span_rate = rate;
                     if (span_have) {
