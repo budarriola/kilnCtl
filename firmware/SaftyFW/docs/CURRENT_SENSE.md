@@ -345,7 +345,11 @@ under about 2 s. That has never been measured on hardware; the checklist line
 "Decay verified" stays unchecked, and a 20 Hz counts capture across a relay-off
 edge on a kiln would settle it. Only amps above `i_present_a` (half the smallest
 stored normal current) count toward energy; this use of the stored normal is a
-reporting gate, not a decision.
+reporting gate, not a decision. Small-signal limit: the host tests cover loads that read
+188 counts or more. A load far below the sensor's range (for example 2 A on a 15 A
+scale, about 87 counts against about 5 counts of noise) was measured to read about
+20 percent low with an earlier form of the rule and was not re-measured with the
+final one; treat energy from such a channel as approximate.
 
 ### `mains_voltage_v` is a nominal, and that is a real limit
 
