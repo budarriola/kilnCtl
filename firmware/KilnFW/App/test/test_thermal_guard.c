@@ -3171,6 +3171,26 @@ void run_test_thermal_guard(void)
         }
         TEST_CHECK(tripped && strstr(s.detail, "rate") != NULL, "g3lag (k2) the coast exception is not applied after the first span verdict (a rising span trips though the last windows fall)");
 
+        /* (k3) G3NOISE-FIX: the span is 180 s, so it counts as coupled when the neighbours drove ANY of its three windows. A healthy zone off
+         * but heated by its neighbours at 1.5 C/min (below half its own full-power rate 8 C/min, so the coupled rule blocks the rate path) whose neighbours fall below
+         * 0.3 duty (ramp to hold corner) at tick 21 of the window clock must not be judged uncoupled at the next window closes: closes at ticks 7 13 19 25 31 37, the
+         * last of the three windows driven by the neighbours is the one closing at 25, so the first unblocked close is 37 (before the fix: 25). */
+        thermal_guard_reset(&s);
+        in = base_input();
+        in.measurement_c = 100.0f;
+        in.full_power_rate_c_per_min = 8.0f;
+        in.other_zones_duty = 0.6f;
+        tripped = false;
+        for (tick = 1; tick <= 30; tick++) (void)thermal_guard_tick(&s, &cfg, &in);
+        int k3_trip = 0;
+        for (int k = 1; k <= 60 && !tripped; k++) {
+            in.other_zones_duty = (k <= 21) ? 0.6f : 0.05f;
+            in.measurement_c += 1.5f / 6.0f;
+            tripped = thermal_guard_tick(&s, &cfg, &in);
+            if (tripped) k3_trip = k;
+        }
+        TEST_CHECK(tripped && k3_trip >= 36 && k3_trip <= 38, "g3lag (k3) neighbours cut their duty: the rise they drove stays coupled for the 180 s span (trips at the third uncoupled close, not the first)");
+
         /* (l) the same rates NOT decaying (constant 2 C/min) must trip, and only on the THIRD complete window. */
         thermal_guard_reset(&s);
         in = base_input();
