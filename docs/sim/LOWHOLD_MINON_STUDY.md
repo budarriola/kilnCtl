@@ -193,7 +193,7 @@ Small kiln = `small20`, medium = `size90min3z`, the owner kiln = `ownerkiln` (bo
 
 ## Q4. Does any verdict depend on the minimum on-time
 
-Report only; nothing fixed. The pins of `sim_realexec` (the real `profile_executor_run()` and `executor_task_entry()`, production guards, `docs/sim/REALEXEC_HARNESS.md`) are stated at the production 10 s; the harness was run with `KILN_LHM_MINON_MS` unset, 2000 and 1000, and every deviation printed. Files: `data/lowhold_minon/q4/rx_unset.txt`, `rx_2000.txt`, `rx_1000.txt`. The 10 s run passes all pins; 2 s fails 10 checks, 1 s fails 14. Only these rows change; every other row (all `onezone1a` rows, `dead600`, `brtf6nom`, `c6h10`) has the same end state, the same trips and the same finish at 2 s and 1 s (end seconds within 7 s).
+Report only; nothing fixed. The pins of `sim_realexec` (the real `profile_executor_run()` and `executor_task_entry()`, production guards, `docs/sim/REALEXEC_HARNESS.md`) are stated at the production 10 s; the harness was run with `KILN_LHM_MINON_MS` unset, 2000 and 1000, and every deviation printed. Files: `data/lowhold_minon/q4/rx_unset.txt`, `rx_2000.txt`, `rx_1000.txt`. The 10 s run passes all pins; 2 s fails 10 checks, 1 s fails 14. Only these rows change; every other row (all `onezone1a` rows, `dead-element-at-600-C`, `brtf6nom`, `c6h10`) has the same end state, the same trips and the same finish at 2 s and 1 s (end seconds within 7 s).
 
 | row (pinned at 10 s) | 10 s | 2 s | 1 s |
 |---|---|---|---|
