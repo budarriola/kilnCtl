@@ -1493,7 +1493,7 @@ static void test_g1_subrail_probe(void)
  * sanity rate 1 C/min, model hold 0.3: a duty of 0.6 is over 1.25 x hold and under the at-rail fraction; the scaled climb is (0.6 - 0.3) / 0.7 x 10 C = 4.3 C. */
 typedef struct {
     float duty_pre, hold, sp, climb_pre, climb_probe, lead_pre_slope, lead_probe_slope, zero_duty_at_reading, probe_duty; /* probe_duty 0 = the full rail the executor commands */
-    int hold_from, defer_from, fshort_from, ok_until, ticks;
+    int hold_from, defer_from, fshort_from, ok_until, ticks, rail_tick; /* rail_tick > 0: the command is 1.0 on that one tick */
 } r5_case_t;
 typedef struct { int probe_tick, end_tick, trip_tick, win_elapsed_at_probe, win_active_at_probe; float proof_after_end, win_start_at_probe, win_start_before; thermal_guard_trip_t reason; } r5_res_t;
 static r5_res_t r5_play(r5_case_t c)
@@ -1512,6 +1512,7 @@ static r5_res_t r5_play(r5_case_t c)
         in.commanded_duty = probing ? (c.probe_duty > 0.0f ? c.probe_duty : 1.0f) : c.duty_pre;
         reading += probing ? c.climb_probe : c.climb_pre;
         lead += probing ? c.lead_probe_slope : c.lead_pre_slope;
+        if (c.rail_tick > 0 && i == c.rail_tick) in.commanded_duty = 1.0f;
         if (c.zero_duty_at_reading > 0.0f && reading >= c.zero_duty_at_reading) in.commanded_duty = 0.0f;
         in.g1_defer = c.defer_from > 0 && i >= c.defer_from;
         in.finish_short = c.fshort_from > 0 && i >= c.fshort_from;
@@ -1592,6 +1593,14 @@ static void test_g1_probe_round5(void)
         c.ok_until = 0; c.duty_pre = 1.0f;
         r = r5_play(c);
         TEST_CHECK(r.probe_tick < 0, "no probe is requested for a zone already commanded at its rail");
+        { /* the command is at the rail on the tick the tracker window closes (its average is far under the rail): the probe adds nothing and is not requested; one tick later it is */
+            r5_case_t b = {.duty_pre = 0.6f, .hold = 0.3f, .sp = 125.0f, .hold_from = 1, .rail_tick = 61, .ticks = 70};
+            r = r5_play(b);
+            TEST_CHECK(r.probe_tick < 0, "no probe is requested on the tick the zone's command is at its rail");
+            b.rail_tick = 62;
+            r = r5_play(b);
+            TEST_CHECK(r.probe_tick == 61, "the same zone commanded under the rail on that tick is probed");
+        }
         { /* a blind reading, the probe held under the rail by a cap (bootstrap): the probe's own window is not an at-rail window and is not judged */
             r5_case_t b = {.duty_pre = 0.6f, .hold = 0.3f, .sp = 125.0f, .probe_duty = 0.6f, .hold_from = 1, .ticks = 175};
             r = r5_play(b);
