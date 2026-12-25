@@ -642,9 +642,12 @@ function checkRamp(input) {
   var tgts = document.getElementById('segments').querySelectorAll('.s-target');
   var seg = input.closest('.seg');
   var tgtIn = seg ? seg.querySelector('.s-target') : null;
-  var cooling = false;
+  var cooling = false, heating = true; // equal targets: neither (a second hold at the same level)
   for (var ti = 1; tgtIn && ti < tgts.length; ti++) {
-    if (tgts[ti] === tgtIn && (window.kcUnit.readInput(tgtIn, 'abs') || 0) < (window.kcUnit.readInput(tgts[ti - 1], 'abs') || 0)) cooling = true;
+    if (tgts[ti] !== tgtIn) continue;
+    var rise = (window.kcUnit.readInput(tgtIn, 'abs') || 0) - (window.kcUnit.readInput(tgts[ti - 1], 'abs') || 0);
+    if (rise < 0) cooling = true;
+    heating = rise > 0;
   }
   if (!cooling && ceiling > 0 && rate > 0) {
     if (rate > ceiling) {
@@ -657,7 +660,7 @@ function checkRamp(input) {
   }
   // Ceiling messages come first; the overshoot hint follows (title + visible note).
   var dwellIn = seg ? seg.querySelector('.s-dwell') : null;
-  var hint = (tgtIn && dwellIn) ? lowHoldHint(rate, window.kcUnit.readInput(tgtIn, 'abs') || 0, Number(dwellIn.value) || 0, !cooling) : '';
+  var hint = (tgtIn && dwellIn) ? lowHoldHint(rate, window.kcUnit.readInput(tgtIn, 'abs') || 0, Number(dwellIn.value) || 0, heating) : '';
   if (hint) input.title = input.title ? input.title + ' ' + hint : hint;
   if (seg) {
     var note = seg.querySelector('.s-lowhint');

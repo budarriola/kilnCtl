@@ -69,6 +69,7 @@ const HINT_F = 'May overshoot this hold by several degrees. 108 \u00b0F/h or slo
   ok(run(C, 20, 121, 150, 60).note === '', 'C: target 121 C does not trigger');
   ok(run(C, 20, 90, 150, 0).note === '', 'C: zero hold does not trigger');
   ok(run(C, 200, 90, 150, 60).note === '', 'C: cooling segment does not trigger');
+  ok(run(C, 90, 90, 0, 60).note === '', 'C: a second hold at the same target does not trigger');
   ok(run(C, null, 90, 150, 60).note === HINT_C + CRACK, 'C: first segment (no previous) counts as heating');
   ok(run(F, 20, 90, 150, 60).note === HINT_F + CRACK, 'F: text reads 108 F/h');
   ok(run(F, 20, 90, 60, 60, 108).note === '', 'F: typing 108 F/h (= 60 C/h) does not trigger');
