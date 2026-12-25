@@ -446,17 +446,17 @@ static void m1_run(const char *preset, const m1_inject_t *inj, int max_ticks, m1
             o->kill_tick = i;
             TEST_CHECK(killed, "the element kill reached the open session");
         }
-        { /* AT-BUDGETDEAD (test code, default off): KILN_TUBE_BDKILL=zone,delay_s kills the element of zone (0..2; 9 = all) delay_s seconds after the budget hold lowered the level */
-            static int s_bk_zone = -2, s_bk_delay = 0, s_bk_first = -1;
+        { /* AT-BUDGETDEAD (test code, default off): KILN_TUBE_BDKILL=zone,delay_s[,pct] kills the element of zone (0..2; 9 = all) delay_s seconds after the budget hold lowered the level; pct (default 0) is the power LEFT in percent */
+            static int s_bk_zone = -2, s_bk_delay = 0, s_bk_first = -1, s_bk_pct = 0;
             static bool s_bk_done = false;
-            if (s_bk_zone == -2) { const char *e = getenv("KILN_TUBE_BDKILL"); s_bk_zone = (e && sscanf(e, "%d,%d", &s_bk_zone, &s_bk_delay) == 2) ? s_bk_zone : -1; }
+            if (s_bk_zone == -2) { const char *e = getenv("KILN_TUBE_BDKILL"); s_bk_zone = (e && sscanf(e, "%d,%d,%d", &s_bk_zone, &s_bk_delay, &s_bk_pct) >= 2) ? s_bk_zone : -1; }
             if (i == 0) s_bk_first = -1, s_bk_done = false;
             if (s_bk_zone >= 0 && !s_bk_done && s_at.az_ws && (s_at.az_ws->flags & AUTOTUNE_AZ_FLAG_T_TEST_BUDGET)) {
                 if (s_bk_first < 0) s_bk_first = (int)i;
                 if ((int)i >= s_bk_first + s_bk_delay) {
                     s_bk_done = true;
-                    for (int q = 0; q < 3; q++) if (s_bk_zone == 9 || s_bk_zone == q) (void)fx_inject_element_weak(q, 0.0f);
-                    printf("BDKILL zone %d injected at t=%d s (budget lowering seen at %d s), level %.1f\n", s_bk_zone, (int)i, s_bk_first, (double)s_at.az_ws->t_test_c);
+                    for (int q = 0; q < 3; q++) if (s_bk_zone == 9 || s_bk_zone == q) (void)fx_inject_element_weak(q, (float)s_bk_pct / 100.0f);
+                    printf("BDKILL zone %d (power left %d %%) injected at t=%d s (budget lowering seen at %d s), level %.1f\n", s_bk_zone, s_bk_pct, (int)i, s_bk_first, (double)s_at.az_ws->t_test_c);
                 }
             }
         }

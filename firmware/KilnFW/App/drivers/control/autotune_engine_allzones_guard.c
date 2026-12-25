@@ -15,7 +15,7 @@
  *    phase). Checkpoint hold: only flat BELOW T_cp (the reachable max; in band the E3k checkpoint plan decides, CP_STOP at u_cp >= 0.85). Settle:
  *    no verdict (out of band is E3l's test_stop; in band the settle goes on and the dwell exempts a zone pinned at its entry). Dwell: an abort, but only for a zone that was not already pinned at dwell entry.
  *  - Falling while pinned (every phase): commanded >= 0.95, 5 C or more under the setpoint and the 10 min slope <= -0.05 C/min, sustained the
- *    same way, over a window inside the phase: an element that died after the cold part of ramp 1. Abort.
+ *    same way, over a window inside the phase: an element that died after the cold part of ramp 1. Abort. AT-BUDGETDEAD: after an in-place lowering of the level in SETTLE (gd_inplace, set by az_enter_settle, cleared on a phase change) the zone must also fall 0.05 C/min faster than the mean of the neighbours whose 10 min mean command is under 0.95 (azg_peer_slope); no such neighbour: the rule above unchanged.
  *  - Ramp-1 projection (per zone; an early stop on projected time) and the budget (the dwell minimum no longer fits before the 16 h cap): flagged stops.
  *  - CT confirm: only where a zone owns a CT channel; the engine has none yet (owner rule: skipped silently). */
 

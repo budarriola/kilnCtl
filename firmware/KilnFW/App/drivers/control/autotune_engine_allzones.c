@@ -1155,7 +1155,7 @@ static AZ_NOINLINE void az_climb_detect(az_ws_t *w)
 
 static AZ_NOINLINE void az_enter_settle(az_ws_t *w, float t_c, bool fired)
 {
-    if (w->ph == AZ_P_SETTLE) { /* AT-BUDGETDEAD: an in-place lowering of the level (budget hold during SETTLE, no phase change): the detector history restarts and the fall rule goes neighbour-relative until the phase changes */
+    if (w->ph == AZ_P_SETTLE) { /* AT-BUDGETDEAD: an in-place lowering of the level (budget hold during SETTLE, no phase change): the counters gd_fall, gd_pin and gd_pre restart (gd_inph is NOT reset, so the 10 min window still holds samples from before the lowering) and the fall rule goes neighbour-relative until the phase changes */
         memset(w->gd_fall, 0, sizeof(w->gd_fall));
         memset(w->gd_pin, 0, sizeof(w->gd_pin));
         w->gd_pre = 0u;
@@ -1184,7 +1184,7 @@ static AZ_NOINLINE bool az_settle_sample(az_ws_t *w)
     uint8_t pz = 0u;
     if (w->settle_n >= AZ_PIN_SAMPLES && az_ws_pinned_out_of_band(w, w->t_test_c, &pz)) {
         w->flags |= AUTOTUNE_AZ_FLAG_TEST_STOP;
-        snprintf(w->msg, sizeof(w->msg), "zone %u: element weak or dead, or at its reachable maximum, out of band at T_test, no dwell", (unsigned)pz + 1u);
+        snprintf(w->msg, sizeof(w->msg), "zone %u or a neighbour: element weak or dead, or at its reachable maximum, out of band, no dwell", (unsigned)pz + 1u);
         az_finish(w, true, w->msg);
         return false;
     }

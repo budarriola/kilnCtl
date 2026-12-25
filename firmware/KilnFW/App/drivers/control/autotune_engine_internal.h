@@ -1364,7 +1364,7 @@ typedef struct az_ws {
     float    t_plan_c;                     /* atplan: the level the checkpoint aimed the test at (0 = none); w->t_test_c holds it from then on, the stated level is in s_at.az_t_stated_c */
     /* E3m (autotune_engine_allzones_guard.c): consecutive ramp samples, weak-judgment and pinned-judgment runs per zone, the reachable max */
     uint16_t gd_app, gd_inph, gd_proj[AAZ_MAX_ZONES], gd_weak[AAZ_MAX_ZONES], gd_pin[AAZ_MAX_ZONES], gd_fall[AAZ_MAX_ZONES];
-    uint8_t  gd_ph, gd_pre, gd_inplace;               /* the phase the in-phase counter belongs to; bit k: zone k was already pinned at dwell entry */
+    uint8_t  gd_ph, gd_pre, gd_inplace;  /* the phase the in-phase counter belongs to; bit k: zone k was already pinned at dwell entry; gd_inplace: 1 after an in-place lowering of the level in SETTLE (az_enter_settle), cleared on a phase change, makes the falling rule neighbour-relative */
     float    reach_c, gd_anc_c[AAZ_MAX_ZONES];
     uint32_t gd_anc_s[AAZ_MAX_ZONES];
     char msg[128]; /* the one text buffer of the run exit (abort and stop reasons): engine task only, off the task stack */

@@ -10448,6 +10448,21 @@ static az_guard_t bd_run(float s1, float un, float sn, bool inplace, uint8_t *zo
     return r;
 }
 
+/* the same with separate neighbours: zone 0 at duty u0 moving s0 C/min, zone 2 at duty u2 moving s2 C/min, zone 1 at full command moving s1 */
+static az_guard_t bd_run2(float s1, float u0, float s0, float u2, float s2, uint8_t *zone)
+{
+    az_ws_t *w = m_ws_new(AZ_P_SETTLE);
+    bd_fillz(w, 0, 1215.0f, s0, u0);
+    bd_fillz(w, 1, 1205.0f, s1, 1.0f);
+    bd_fillz(w, 2, 1215.0f, s2, u2);
+    az_enter_settle(w, 1210.4f, false);
+    az_guard_t r = AZG_NONE;
+    for (int n = 0; n < 100 && (r = m_judge(w, zone)) == AZG_NONE; n++) {
+    }
+    free(w);
+    return r;
+}
+
 static void test_atbd_inplace_fall(void)
 {
     TEST_SECTION("AT-BUDGETDEAD: after an in-place lowering in SETTLE the falling-at-full-command rule is neighbour-relative; counters restart; the flag ends with the phase");
@@ -10458,6 +10473,14 @@ static void test_atbd_inplace_fall(void)
     TEST_CHECK(bd_run(-0.60f, 0.5f, -0.27f, true, &z) == AZG_ABORT && z == 1, "in place: the zone falls faster than the neighbours (a dead element): aborts and names it");
     TEST_CHECK(bd_run(-0.27f, 1.0f, -0.27f, true, &z) == AZG_ABORT, "in place: no neighbour under 0.95 (all at full command, a lost supply phase): the old rule");
     TEST_CHECK(bd_run(-0.27f, 0.94f, -0.27f, true, &z) == AZG_NONE, "in place: a neighbour at 0.94 counts as one that cut its duty (the filter is uc < 0.95)");
+    /* unequal neighbours: the threshold is the MEAN of the neighbours' slopes plus the 0.05 C/min margin, over the neighbours under 0.95 only */
+    TEST_CHECK(bd_run2(-0.40f, 0.5f, -0.10f, 0.5f, -0.50f, &z) == AZG_ABORT && z == 1, "unequal neighbours -0.10 / -0.50 (mean -0.30): a zone at -0.40 is 0.10 faster than the mean and aborts (not the last neighbour's -0.50)");
+    TEST_CHECK(bd_run2(-0.20f, 0.5f, -0.50f, 0.5f, -0.10f, &z) == AZG_NONE, "unequal neighbours -0.50 / -0.10 (mean -0.30): a zone at -0.20 is slower than the mean: no abort (not the last neighbour's -0.10)");
+    TEST_CHECK(bd_run2(-0.34f, 0.5f, -0.20f, 0.5f, -0.40f, &z) == AZG_NONE, "mean -0.30, zone at -0.34 (0.04 faster): inside the 0.05 margin, no abort");
+    TEST_CHECK(bd_run2(-0.37f, 0.5f, -0.20f, 0.5f, -0.40f, &z) == AZG_ABORT && z == 1, "mean -0.30, zone at -0.37 (0.07 faster): over the 0.05 margin, aborts");
+    TEST_CHECK(bd_run2(-0.27f, 1.0f, -0.30f, 0.5f, -0.27f, &z) == AZG_NONE, "one neighbour at full command (1.0) and one cutting (0.5): the 1.0 neighbour is not in the mean, a zone as fast as the 0.5 neighbour does not abort");
+    TEST_CHECK(bd_run2(-0.27f, 1.0f, -0.02f, 0.5f, -0.27f, &z) == AZG_NONE, "a full-command neighbour that hardly falls does not enter the mean either: no abort");
+    TEST_CHECK(bd_run2(-0.50f, 1.0f, -0.30f, 0.5f, -0.27f, &z) == AZG_ABORT && z == 1, "... and a zone falling 0.23 C/min faster than the one cutting neighbour does abort");
     { /* one zone: no neighbour at all */
         az_ws_t *w = m_ws_new(AZ_P_SETTLE);
         w->nz = 1u;
