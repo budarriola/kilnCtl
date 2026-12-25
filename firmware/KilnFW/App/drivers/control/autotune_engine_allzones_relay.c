@@ -1616,6 +1616,30 @@ static AZ_NOINLINE double az_res_kp_pick(double kp_tl, double kp_s, double kp_d,
     return kp_g;
 }
 
+/* G1QUICK-adjacent rule C (ATSWING2 study section 9): a zone whose dead time is the cold-start tangent (src 1) while at least one other zone's relay-measured dead time (src 0) is under a third of it
+ * takes the median of the OTHER zones' relay dead times (mean of the two middle ones for an even count). Returns 0 when the rule does not apply (a one-zone run, a relay or default L, no other zone
+ * under a third). The tangent carries the tube lag at ambient (581-590 s against 27-30 s true on the runs that showed it); the other zones' relay L is the dead time at the test temperature. */
+static double az_res_borrow_l(const double *l_s, const uint8_t *src, uint8_t nz, uint8_t k)
+{
+    if (nz < 2u || src[k] != 1u || !(l_s[k] > 0.0)) return 0.0;
+    double v[AAZ_MAX_ZONES];
+    unsigned n = 0;
+    bool third = false;
+    for (uint8_t j = 0; j < nz; j++) {
+        if (j == k || src[j] != 0u || !(l_s[j] > 0.0)) continue;
+        v[n++] = l_s[j];
+        if (l_s[j] < l_s[k] / 3.0) third = true;
+    }
+    if (!third || n == 0u) return 0.0;
+    for (unsigned i = 1; i < n; i++) {
+        const double x = v[i];
+        unsigned j = i;
+        while (j > 0 && v[j - 1] > x) { v[j] = v[j - 1]; j--; }
+        v[j] = x;
+    }
+    return (n & 1u) ? v[n / 2u] : 0.5 * (v[n / 2u - 1u] + v[n / 2u]);
+}
+
 /* The relay result: TL gains per zone from the matched common ultimate point, L per zone from its own phase point. */
 static AZ_NOINLINE void az_res_full(az_ws_t *w, bool secant)
 {
@@ -1623,6 +1647,24 @@ static AZ_NOINLINE void az_res_full(az_ws_t *w, bool secant)
     for (uint8_t k = 0; k < w->nz; k++) {
         if (w->dw_w[k] < wmin) wmin = w->dw_w[k];
         if (w->dw_w[k] > wmax) wmax = w->dw_w[k];
+    }
+    double l_pre[AAZ_MAX_ZONES] = {0}, tan_pre[AAZ_MAX_ZONES] = {0};
+    uint8_t src_pre[AAZ_MAX_ZONES] = {0};
+    for (uint8_t k = 0; k < w->nz; k++) { /* pass 1 (no flags): each zone's relay L, else the tangent, else the default, for the borrow rule */
+        double kinc = w->dw_k[k];
+        if (!secant && (w->dw_two_pt & (1u << k))) {
+            const double du = aaz_loss_du_dt(&w->loss[k], (double)w->t_test_c);
+            if (isfinite(du) && du > 0.0) kinc = 1.0 / du;
+        }
+        aaz_fopdt_t f0;
+        double l0 = 0.0;
+        if (w->rs_rf.ku_i[k] > 0.0 && aaz_fopdt_at_w(kinc, 1.0 / w->rs_rf.ku_i[k], w->rs_rf.phase_i_rad[k], w->rs_rf.w_rad_s, &f0)) l0 = f0.l_s;
+        if (l0 > 0.0) { l_pre[k] = l0; src_pre[k] = 0u; }
+        else {
+            tan_pre[k] = az_res_tangent_l(w, k);
+            if (tan_pre[k] > 0.0) { l_pre[k] = tan_pre[k]; src_pre[k] = 1u; }
+            else { l_pre[k] = AZ_RES_L_DEFAULT_S; src_pre[k] = 2u; }
+        }
     }
     for (uint8_t k = 0; k < w->nz; k++) {
         az_result_t *r = &w->rs[k];
@@ -1640,9 +1682,13 @@ static AZ_NOINLINE void az_res_full(az_ws_t *w, bool secant)
         double l = 0.0;
         if (w->rs_rf.ku_i[k] > 0.0 && aaz_fopdt_at_w(kinc, 1.0 / w->rs_rf.ku_i[k], w->rs_rf.phase_i_rad[k], w->rs_rf.w_rad_s, &f)) l = f.l_s;
         if (!(l > 0.0)) {
-            l = az_res_tangent_l(w, k);
-            if (l > 0.0) r->flags |= AUTOTUNE_AZ_RF_TANGENT_L;
-            else l = AZ_RES_L_DEFAULT_S, r->flags |= AUTOTUNE_AZ_RF_L_DEFAULT;
+            const double lb = az_res_borrow_l(l_pre, src_pre, w->nz, k);
+            if (lb > 0.0) l = lb, r->flags |= AUTOTUNE_AZ_RF_L_BORROWED; /* rule C: the other zones' relay L, not the cold tangent (no TANGENT_L: no 0.25 scaling, the Ti >= L bound applies) */
+            else {
+                l = tan_pre[k];
+                if (l > 0.0) r->flags |= AUTOTUNE_AZ_RF_TANGENT_L;
+                else l = AZ_RES_L_DEFAULT_S, r->flags |= AUTOTUNE_AZ_RF_L_DEFAULT;
+            }
         }
         az_res_model(w, k, l, true);
         r->ku = (float)w->rs_ku;

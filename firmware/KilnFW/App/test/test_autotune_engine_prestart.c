@@ -13175,10 +13175,26 @@ static void test_e3p_result(void)
             TEST_CHECK(az_res_kp_pick(0.10, 0.20, 0.09, &mn, &mx) == 0.09, "pick, three with the middle above the relay point: capped at the relay point");
             TEST_CHECK(az_res_kp_pick(0.10, NAN, -1.0, &mn, &mx) == 0.10, "pick: non-finite or non-positive candidates are ignored");
         }
+        {   /* rule C (ATSWING2 round 3): a tangent-L zone borrows the median of the other zones' relay L when one of them is under a third of the tangent */
+            const double l3[3] = {589.0, 30.0, 60.0};
+            const uint8_t s3[3] = {1u, 0u, 0u};
+            TEST_CHECK(az_res_borrow_l(l3, s3, 3u, 0u) == 45.0, "borrow: two relay zones (30, 60), tangent 589: the median of two is their mean (45)");
+            const double l4[3] = {589.0, 30.0, 100.0}; /* one under a third (30 < 196), one not: the median of the two others */
+            TEST_CHECK(az_res_borrow_l(l4, s3, 3u, 0u) == 65.0, "borrow: one other under a third of the tangent is enough; the median is of all the other zones' relay L (65)");
+            const double l5[3] = {589.0, 250.0, 300.0};
+            TEST_CHECK(az_res_borrow_l(l5, s3, 3u, 0u) == 0.0, "no borrow: no other zone is under a third of the tangent (196)");
+            const double l6[2] = {589.0, 30.0};
+            const uint8_t s2[2] = {1u, 0u};
+            TEST_CHECK(az_res_borrow_l(l6, s2, 2u, 0u) == 30.0, "borrow: two zones, the other's relay L (the median of one)");
+            TEST_CHECK(az_res_borrow_l(l6, s2, 1u, 0u) == 0.0, "no borrow with one zone (a one-zone result is untouched)");
+            const uint8_t s_rel[3] = {0u, 0u, 0u}, s_def[3] = {2u, 0u, 0u}, s_tan_other[3] = {1u, 1u, 0u};
+            TEST_CHECK(az_res_borrow_l(l3, s_rel, 3u, 0u) == 0.0 && az_res_borrow_l(l3, s_def, 3u, 0u) == 0.0, "no borrow for a zone with its own relay L or the 60 s default");
+            TEST_CHECK(az_res_borrow_l(l3, s_tan_other, 3u, 0u) == 60.0, "a zone that is itself a tangent zone is not a source: only the relay zone (60) counts");
+        }
         {   /* MED-4: every AUTOTUNE_AZ_RF_* bit is its own single bit, pairwise disjoint */
             static const uint32_t k_rf[] = {AUTOTUNE_AZ_RF_SECANT_K, AUTOTUNE_AZ_RF_TANGENT_L, AUTOTUNE_AZ_RF_L_DEFAULT, AUTOTUNE_AZ_RF_NO_KPRIME, AUTOTUNE_AZ_RF_NO_RELAY_FIT, AUTOTUNE_AZ_RF_BOUNDS, AUTOTUNE_AZ_RF_NO_DWELL,
                 AUTOTUNE_AZ_RF_REF_UNSOAKED, AUTOTUNE_AZ_RF_REF_REACH, AUTOTUNE_AZ_RF_REF_TEST, AUTOTUNE_AZ_RF_REF_DWELLNONE, AUTOTUNE_AZ_RF_REF_HOLD, AUTOTUNE_AZ_RF_RELAY_LIMIT, AUTOTUNE_AZ_RF_REF_ABORTED,
-                AUTOTUNE_AZ_RF_OP_STOP, AUTOTUNE_AZ_RF_CONSERVATIVE, AUTOTUNE_AZ_RF_NO_L, AUTOTUNE_AZ_RF_LOW_CONF, AUTOTUNE_AZ_RF_RELAY_WINDOW, AUTOTUNE_AZ_RF_TWO_POINT, AUTOTUNE_AZ_RF_REF_LOOP_WEAK, AUTOTUNE_AZ_RF_KP_CLAMPED, AUTOTUNE_AZ_RF_TC_DROPOUT};
+                AUTOTUNE_AZ_RF_OP_STOP, AUTOTUNE_AZ_RF_CONSERVATIVE, AUTOTUNE_AZ_RF_NO_L, AUTOTUNE_AZ_RF_LOW_CONF, AUTOTUNE_AZ_RF_RELAY_WINDOW, AUTOTUNE_AZ_RF_TWO_POINT, AUTOTUNE_AZ_RF_REF_LOOP_WEAK, AUTOTUNE_AZ_RF_KP_CLAMPED, AUTOTUNE_AZ_RF_TC_DROPOUT, AUTOTUNE_AZ_RF_L_BORROWED};
             bool ok_rf = true;
             uint32_t seen = 0u;
             for (unsigned i = 0; i < sizeof(k_rf) / sizeof(k_rf[0]); i++) {
@@ -13402,7 +13418,19 @@ static void test_e3p_result(void)
             all_ok = all_ok && r->kind == AUTOTUNE_AZ_RES_FULL && (r->flags & AUTOTUNE_AZ_RF_TANGENT_L) != 0u && (r->flags & AUTOTUNE_AZ_RF_BOUNDS) == 0u && isfinite(r->kp) && r->kp > 0.0f &&
                      isfinite(r->ti_s) && r->ti_s > 0.0f && (double)r->ti_s < (double)r->l_s;
         }
-        TEST_CHECK(all_ok, "ATTIME: FULL with a tangent L above Ti: kept (not BOUNDS), gains stored, TANGENT_L flagged, Ti under the tangent L");
+        {   /* rule C (ATSWING2 round 3): the other two zones' relay L (about 120 s) is under a third of the 5000 s tangent, so zone 1 borrows it: L_BORROWED, no TANGENT_L, the L near the relay L, not the tangent */
+            const az_result_t *r = &c->rs[1];
+            TEST_CHECK(r->kind == AUTOTUNE_AZ_RES_FULL && (r->flags & AUTOTUNE_AZ_RF_L_BORROWED) != 0u && (r->flags & (AUTOTUNE_AZ_RF_TANGENT_L | AUTOTUNE_AZ_RF_BOUNDS)) == 0u &&
+                           (double)r->l_s > 60.0 && (double)r->l_s < 240.0 && (double)r->l_s == 0.5 * ((double)c->rs[0].l_s + (double)c->rs[2].l_s) && isfinite(r->kp) && r->kp > 0.0f,
+                       "rule C: a zone with only the cold tangent (5000 s) borrows the median of the other zones' relay L (the mean of two): L_BORROWED, not TANGENT_L, L about 120 s");
+        }
+        s_e3u_tan_ovr = 300.0; /* the other zones' L (120) is not under a third of 300: no borrow, the old tangent path */
+        az_result_build(c, true);
+        {
+            const az_result_t *r = &c->rs[1];
+            all_ok = r->kind == AUTOTUNE_AZ_RES_FULL && (r->flags & AUTOTUNE_AZ_RF_TANGENT_L) != 0u && (r->flags & (AUTOTUNE_AZ_RF_BOUNDS | AUTOTUNE_AZ_RF_L_BORROWED)) == 0u && isfinite(r->kp) && r->kp > 0.0f && fabs((double)r->l_s - 300.0) < 1e-3;
+        }
+        TEST_CHECK(all_ok, "ATTIME: FULL on a tangent L with no other zone under a third of it: no borrow, gains stored, TANGENT_L flagged (the raw tangent kept)");
         TEST_CHECK(isfinite(c->rs[1].ff_l_s) && (double)c->rs[1].ff_l_s >= 0.25 * (double)c->rs[1].l_s - 1.0 && (double)c->rs[1].ff_l_s <= 0.25 * (double)c->rs[1].l_s + 200.0, "ATTIME: FULL + TANGENT_L stores 0.25 x tangent (plus the heater window, under 200 s) as ff_l_s, not the raw tangent and not half of it");
         s_e3u_tan_ovr = 0.0;
     }
@@ -13631,6 +13659,17 @@ static void test_atcandle1(void)
     const float d_slow[3] = {0.02f, 0.0f, 0.0f};
     at = 0;
     TEST_CHECK(ac_feed_hold(60, base_f, d_slow, 0, &at) == 1u && at == 60u, "ATCANDLE1: 0.12 C/min ends it at the floor");
+    /* R5 slope-span pin: the settle slope divides by the true 290 s span of 30 samples (29 intervals), not 300 s. 0.0255 C per 10 s sample = 0.7395 C over the window = 0.153 C/min over 290 s (keeps going), 0.148 over 300 s (would end); 0.0245 = 0.147 C/min over 290 s (ends) */
+    k_start();
+    TEST_CHECK(autotune_engine_run_all_opt(K_TT_NOMINAL_C, false, err, sizeof(err)), "ATCANDLE1: start (slope span)");
+    const float d_span_hi[3] = {0.0255f, 0.0f, 0.0f};
+    at = 0;
+    TEST_CHECK(ac_feed_hold(90, base_f, d_span_hi, 0, &at) == 0u, "ATCANDLE1: 0.153 C/min over the true 290 s span keeps the hold going (a 300 s divisor would read 0.148 and end it)");
+    k_start();
+    TEST_CHECK(autotune_engine_run_all_opt(K_TT_NOMINAL_C, false, err, sizeof(err)), "ATCANDLE1: start (slope span, ends)");
+    const float d_span_lo[3] = {0.0245f, 0.0f, 0.0f};
+    at = 0;
+    TEST_CHECK(ac_feed_hold(60, base_f, d_span_lo, 0, &at) == 1u && at == 60u, "ATCANDLE1: 0.147 C/min over 290 s ends it at the floor");
     /* an invalid reading (thermocouple drop) restarts that zone's 5 min and never ends the hold by itself */
     k_start();
     TEST_CHECK(autotune_engine_run_all_opt(K_TT_NOMINAL_C, false, err, sizeof(err)), "ATCANDLE1: start (invalid)");
