@@ -1,0 +1,14 @@
+  FAIL sim_autotune_e3q.c:1090: size_20min_1z e3y_under_worst: 0.7940 within its gate 0.5000 (not a listed shift)
+  FAIL sim_autotune_e3q.c:1086: known shift size_20min_1z e3y_settle_excess 5955.0000 stays inside its bound 3877.2000
+  FAIL sim_autotune_e3q.c:1090: size_20min_1z e3y_mean_lo: 0.7940 within its gate 0.5000 (not a listed shift)
+  FAIL sim_autotune_e3q.c:1086: known shift size_20min_1z e3y_mean_lo_abs 1.6229 stays inside its bound 1.4081
+  FAIL sim_autotune_e3q.c:1090: size_20min_1z e3y_p2p_excess: 2.2326 within its gate 1.5000 (not a listed shift)
+  FAIL sim_autotune_e3q.c:1086: known shift small_tau30_pwr0p7 e3y_over_worst 5.6483 stays inside its bound 5.5129
+  FAIL sim_autotune_e3q.c:1090: small_tau60_pwr0p7 e3y_over_worst: 0.5679 within its gate 0.5000 (not a listed shift)
+  FAIL sim_autotune_e3q.c:1086: known shift size_90min_3z e3y_over_worst 0.8118 stays inside its bound 0.8090
+  FAIL sim_autotune_e3q.c:1634: k_shift small_tau30_pwr0p7 e3y_under_worst has a hit (not resolved-but-listed: remove the entry)
+  FAIL sim_autotune_e3q.c:1634: k_shift small_tau30_pwr0p7 e3y_rms_excess has a hit (not resolved-but-listed: remove the entry)
+  FAIL sim_autotune_e3q.c:1634: k_shift small_tau60_pwr0p7@fitfail e3y_mean_lo_abs has a hit (not resolved-but-listed: remove the entry)
+  FAIL sim_autotune_e3q.c:1634: k_shift small_tau60_pwr1p5 e3y_settle_excess has a hit (not resolved-but-listed: remove the entry)
+  FAIL sim_autotune_e3q.c:1634: k_shift small_tau60_pwr1p5@fitfail e3y_settle_excess has a hit (not resolved-but-listed: remove the entry)
+E3Q verdict: FAIL (4427/4440 checks passed)

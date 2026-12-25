@@ -1,0 +1,1451 @@
+# Not adopted (LOWDUTY-REC, 2026-12-25). Base commit 703cedead.
+# Holds the heater carry-over accumulator, the carry_enabled switch, the rendered-off helper,
+# the harness switches and the two extra sim harnesses. Text record only.
+diff --git a/firmware/KilnFW/App/drivers/control/heater_output.c b/firmware/KilnFW/App/drivers/control/heater_output.c
+index d39c62716..c9a7d5203 100644
+--- a/firmware/KilnFW/App/drivers/control/heater_output.c
++++ b/firmware/KilnFW/App/drivers/control/heater_output.c
+@@ -6,8 +6,16 @@
+ void heater_output_reset(heater_output_state_t *state)
+ {
+     uint32_t cycles = state->cycle_count; /* lifetime counter survives a reset */
++    const bool carry = state->carry_enabled; /* so does the owner's carry setting */
+     memset(state, 0, sizeof(*state));
+     state->cycle_count = cycles;
++    state->carry_enabled = carry;
++}
++
++void heater_output_set_carry(heater_output_state_t *state, bool enabled)
++{
++    state->carry_enabled = enabled;
++    state->carry_ms = 0;
+ }
+ 
+ static void note_transition(heater_output_state_t *state, bool new_on)
+@@ -69,6 +77,7 @@ static bool heater_output_duty_ex(heater_output_state_t *state, const heater_out
+      * 2026-10-09 item 5). */
+     if (!isfinite(duty) || !(duty > 0.0f)) {
+         duty = 0.0f;
++        state->carry_ms = 0; /* HOUT-ACC: no heat wanted, no deferred pulse (every call, not only at a window start) */
+     } else if (duty > 1.0f) {
+         duty = 1.0f;
+     }
+@@ -104,10 +113,40 @@ static bool heater_output_duty_ex(heater_output_state_t *state, const heater_out
+         state->window_started = true;
+         state->window_elapsed_ms = 0;
+         uint32_t on_ms = (uint32_t)(duty * (float)cfg->window_ms);
+-        if (on_ms < min_on_ms) {
+-            on_ms = 0; /* unachievably short -- render as off, not rounded up */
+-        } else if (cfg->window_ms - on_ms < cfg->min_off_ms) {
+-            on_ms = cfg->window_ms; /* symmetric case: duty near 1 */
++        /* HOUT-ACC carry-over: a duty whose on-time is below the minimum on-time is
++         * deferred, not dropped. See the state table in heater_output.h. */
++        if (!state->carry_enabled) {
++            /* dev rendering: a sub-minimum on-time is dropped, the near-1 rule applies */
++            if (on_ms < min_on_ms) {
++                on_ms = 0;
++            } else if (cfg->window_ms - on_ms < cfg->min_off_ms) {
++                on_ms = cfg->window_ms;
++            }
++        } else {
++        if (state->carry_window_ms != cfg->window_ms || state->carry_min_on_ms != min_on_ms || force_new_window ||
++            !(duty > 0.0f)) {
++            state->carry_ms = 0; /* cfg change, window reseed, or the controller wants no heat */
++        }
++        state->carry_window_ms = cfg->window_ms;
++        state->carry_min_on_ms = min_on_ms;
++        if (duty > 0.0f) {
++            uint32_t want_ms = on_ms + state->carry_ms;
++            if (want_ms >= min_on_ms) {
++                on_ms = want_ms > cfg->window_ms ? cfg->window_ms : want_ms;
++                if (cfg->window_ms - on_ms < cfg->min_off_ms) {
++                    on_ms = cfg->window_ms; /* symmetric case: duty near 1 */
++                }
++                state->carry_ms = want_ms > on_ms ? want_ms - on_ms : 0u;
++            } else {
++                on_ms = 0; /* unachievably short -- off now, the on-time is carried to the next window */
++                state->carry_ms = want_ms;
++            }
++            if (state->carry_ms > min_on_ms) {
++                state->carry_ms = min_on_ms; /* at most one deferred pulse */
++            }
++        } else {
++            on_ms = 0;
++        }
+         }
+         state->on_ms_this_window = on_ms;
+     }
+@@ -144,6 +183,7 @@ void heater_output_seed_phase(heater_output_state_t *state, uint32_t window_ms,
+     state->window_started = true;
+     state->window_elapsed_ms = phase_offset_ms;
+     state->on_ms_this_window = 0;
++    state->carry_ms = 0;
+ }
+ 
+ void heater_output_force_off(heater_output_state_t *state)
+@@ -155,6 +195,7 @@ void heater_output_force_off(heater_output_state_t *state)
+     state->last_commanded_on = false;
+     state->since_last_change_ms = 0;
+     state->on_elapsed_ms = 0;
++    state->carry_ms = 0;
+ }
+ 
+ void heater_output_note_denied(heater_output_state_t *state, bool relay_on_before_tick,
+diff --git a/firmware/KilnFW/App/drivers/control/heater_output.h b/firmware/KilnFW/App/drivers/control/heater_output.h
+index 5a9f71d88..78a7caa7d 100644
+--- a/firmware/KilnFW/App/drivers/control/heater_output.h
++++ b/firmware/KilnFW/App/drivers/control/heater_output.h
+@@ -16,6 +16,33 @@
+ //     quantized by min_on_ms/min_off_ms per TODO.md 6A.1's explicit rule
+ //     that an unachievably short on-time renders as OFF for that window,
+ //     not as a rounded-up minimum pulse.
++//
++// HOUT-ACC carry-over (2026-12-24) SUPERSEDES the "renders as OFF, not rounded up" rule
++// above: a duty whose on-time duty*window_ms is below the effective minimum on-time is
++// no longer dropped. At each window start
++//   want_ms = duty*window_ms + carry_ms;
++//   want_ms >= min_on : the window fires on_ms = min(want_ms, window_ms) (the top-end
++//                       rule is unchanged), carry_ms = want_ms - on_ms;
++//   otherwise         : the window is OFF and carry_ms = want_ms.
++// carry_ms is bounded to min_on (at most one deferred pulse). The long-run relay-on
++// fraction equals the commanded duty; every pulse still honours min on/off; at most
++// one ON and one OFF per window. Displays keep showing the commanded duty.
++//
++// State paired with carry_ms and where each is reset (reset-one-side table):
++//   field / state              reset by
++//   carry_enabled              set by the state's owner (heater_output_set_carry); kept by reset(); default off = dev rendering
++//   carry_ms                   heater_output_reset() (memset: run start, run stop,
++//                              autotune start/stop); heater_output_force_off() (trip,
++//                              latch, halt, pause, stop); heater_output_seed_phase();
++//                              any call with duty <= 0 / NaN (controller wants no heat);
++//                              a window reseed (heater_output_duty_relay_step with
++//                              level_changed); a change of effective window_ms or
++//                              min_on_ms (carry_window_ms / carry_min_on_ms mismatch)
++//   carry_window_ms/min_on_ms  written at every window start; zeroed by reset()
++//   on_ms_this_window          rendered on-time of THIS window (guards see "rendered
++//                              off" as on_ms_this_window == 0); zeroed by force_off()
++//   heater_output_note_denied() leaves carry_ms alone: the denied on-time is repaid
++//                              through the executor's deferred_on_ms credit.
+ #ifndef HEATER_OUTPUT_H
+ #define HEATER_OUTPUT_H
+ 
+@@ -116,16 +143,29 @@ typedef struct {
+ typedef struct {
+     bool     relay_on;
+     bool     window_started;    /* time-proportioned mode: false until the first window's on-time is computed */
++    bool     carry_enabled;     /* HOUT-ACC: carry-over of sub-minimum on-times; OFF by default (dev rendering, bit-identical); the owner of the state turns it on with heater_output_set_carry(): the profile executor's zone outputs and its ride-through shadow. Autotune outputs leave it off. Survives heater_output_reset(). Fits in the padding after the bools. */
+     uint32_t window_elapsed_ms; /* time-proportioned mode: position within the current window */
+     uint32_t on_ms_this_window; /* time-proportioned mode: on-time computed for the current window */
+     bool     last_commanded_on; /* bang-bang mode: for min-on/min-off debounce */
+     uint32_t since_last_change_ms;
+     uint32_t on_elapsed_ms; /* time-proportioned mode: continuous on-time, for the HEATER_MIN_ON_MS_FLOOR hold */
++    uint32_t carry_ms;           /* HOUT-ACC: on-time owed from windows that rendered OFF (< min on-time); <= effective min_on_ms */
++    uint32_t carry_window_ms;    /* HOUT-ACC: window_ms the carry was accumulated under (cfg-change detector) */
++    uint32_t carry_min_on_ms;    /* HOUT-ACC: effective min_on_ms the carry was accumulated under (cfg-change detector) */
+     uint32_t cycle_count; /* relay ON->OFF or OFF->ON transitions, for contact-life accounting (6A.1) */
+ } heater_output_state_t;
+ 
+ void heater_output_reset(heater_output_state_t *state);
+ 
++/* HOUT-ACC: turn the carry-over on or off for this state (default off). Clears the carry. Call after heater_output_reset(), which keeps the setting. */
++void heater_output_set_carry(heater_output_state_t *state, bool enabled);
++
++/* The rendered state guard 3 must see (profile_executor.c, and every sim that mirrors it): this window is rendered OFF whole and the relay is off. The caller adds `commanded duty > 0`. One definition so a mirror cannot drift from production. */
++static inline bool heater_output_window_rendered_off(const heater_output_state_t *state)
++{
++    return state->window_started && state->on_ms_this_window == 0 && !state->relay_on;
++}
++
+ /* Bang-bang: want_on is the raw comparator decision (actual < setpoint -
+  * hysteresis, etc). Debounces against min_on_ms/min_off_ms -- a want_on
+  * flip inside either window is held at the previous state rather than
+@@ -137,8 +177,8 @@ bool heater_output_bangbang(heater_output_state_t *state, const heater_output_cf
+ 
+ /* Time-proportioned: duty in [0,1] from pid_update(). Renders onto
+  * window_ms: on for duty*window_ms at the start of each window, off for the
+- * rest, EXCEPT a computed on-time below min_on_ms renders as off for the
+- * whole window (TODO.md 6A.1 -- not rounded up to min_on_ms, since that is
++ * rest, EXCEPT a computed on-time (plus the carry) below min_on_ms renders as off for the
++ * whole window and is carried to the next one (HOUT-ACC; never rounded up to min_on_ms, since that is
+  * how a relay ends up chattering at low demand) and a computed off-time
+  * below min_off_ms (i.e. duty very close to 1) renders as on for the whole
+  * window instead. The effective min-on is max(cfg->min_on_ms,
+diff --git a/firmware/KilnFW/App/drivers/control/profile_executor.c b/firmware/KilnFW/App/drivers/control/profile_executor.c
+index d09b39871..c31ec105f 100644
+--- a/firmware/KilnFW/App/drivers/control/profile_executor.c
++++ b/firmware/KilnFW/App/drivers/control/profile_executor.c
+@@ -2568,8 +2568,7 @@ void executor_task_entry(void *arg)
+                  * window (below the minimum on-time) still arms guard 3. */
+                 .reading_held = z->tc_held, /* tcdrop L5 */
+                 .relay_held_off = heater_zone_applies_relay && !heat_blocked_for_guards && z->duty > 0.0f &&
+-                                  z->heater_state.window_started && z->heater_state.on_ms_this_window == 0 &&
+-                                  !z->heater_state.relay_on,
++                                  heater_output_window_rendered_off(&z->heater_state),
+                 /* Guard 8 (TODO.md 6A.3/6A.5): this tick's whole-bus snapshot,
+                  * raw and un-averaged, so a zone can be compared against its
+                  * neighbours in the same chamber. Costs nothing extra -- the
+diff --git a/firmware/KilnFW/App/drivers/control/profile_executor_run.c b/firmware/KilnFW/App/drivers/control/profile_executor_run.c
+index dbc7bdaed..9d83d7878 100644
+--- a/firmware/KilnFW/App/drivers/control/profile_executor_run.c
++++ b/firmware/KilnFW/App/drivers/control/profile_executor_run.c
+@@ -1441,6 +1441,7 @@ bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap)
+             .min_off_ms = (min_off_ms > 0.0f) ? (uint32_t)min_off_ms : HEATER_MIN_OFF_MS,
+         };
+         heater_output_reset(&z->heater_state);
++        heater_output_set_carry(&z->heater_state, !s_exec.at_run); /* HOUT-ACC: firings carry sub-minimum on-times; an autotune run (E3h: no firing) keeps the dev rendering */
+         if ((z->control_mode == ZONE_CONTROL_MODE_PID || z->control_mode == ZONE_CONTROL_MODE_PID_FUZZY) &&
+             n_active_zones > 1) {
+             uint32_t phase_offset_ms = ((uint32_t)active_rank * z->heater_cfg.window_ms) / n_active_zones;
+diff --git a/firmware/KilnFW/App/test/build_sim_hout_acc_gains.ps1 b/firmware/KilnFW/App/test/build_sim_hout_acc_gains.ps1
+new file mode 100644
+index 000000000..ab881d54f
+--- /dev/null
++++ b/firmware/KilnFW/App/test/build_sim_hout_acc_gains.ps1
+@@ -0,0 +1,22 @@
++# Builds and runs sim_hout_acc_gains.c (HOUT-ACC round 2 measurement harness; not in the check suite). -Before: link the pre-change heater_output.c (git show <Base>).
++param([string]$OutDir = "", [switch]$Before, [string]$Base = "origin/dev")
++$ErrorActionPreference = "Stop"
++$vcvars = "C:\Program Files (x86)\Microsoft Visual Studio\18\BuildTools\VC\Auxiliary\Build\vcvarsall.bat"
++$t = $PSScriptRoot
++$d = Join-Path $t "..\drivers"
++$c = "$d\control"
++if (-not $OutDir) { $OutDir = Join-Path $t "build" }
++New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
++$inc = @("stubs","..\..\..\CommonFW\include","..\drivers","..\drivers\bridge","..\drivers\common","..\drivers\control","..\drivers\http","..\drivers\hw","..\drivers\net","..\drivers\owners","..\drivers\persist","..\drivers\safety","..\drivers\sim","..\drivers\ui","..\drivers\update","..\..\..\hwAbstraction\esp\spi","..\..\..\hwAbstraction\esp\i2c","..\..\..\hwAbstraction\esp\uart","..\..\..\hwAbstraction\interface","..\..\..\hwAbstraction\host","..\..\..\hwAbstraction\esp\common") | ForEach-Object { "/I`"$(Join-Path $t $_)`"" }
++$ho = "$c\heater_output.c"; $exe = "sim_hout_acc_gains_after.exe"
++if ($Before) {
++    $ho = Join-Path $OutDir "heater_output_before.c"
++    git -C $t show "${Base}:firmware/KilnFW/App/drivers/control/heater_output.c" | Set-Content -Encoding ascii $ho
++    $exe = "sim_hout_acc_gains_before.exe"
++}
++New-Item -ItemType Directory -Force -Path "$OutDir\$exe.obj" | Out-Null
++$srcs = @("$t\sim_hout_acc_gains.c","$t\..\..\..\CommonFW\src\kiln_crc32.c","$t\sim_autotune_fake_exec.c","$t\sim_firing_eval.c","$t\unit_pref_fake.c","$t\sim_plant.c","$t\sim_kiln_presets.c","$c\pid.c",$ho,"$c\zone_coupling_solve.c","$c\profile_executor_feedforward.c","$c\firing_score.c","$c\profile_executor_ramp_assist.c","$c\cone_table.c","$c\autotune_boot_pi.c","$c\autotune_boot_pi_wire.c","$c\profile_executor_weak_release.c","$c\witness_cone.c","$c\heatwork_estimator.c","$c\thermal_guard.c","$c\tc_lag_comp.c","$c\thermo_combine.c","$c\pid_autotune.c","$c\thermo_channel_read.c","$c\tc_reading_hold.c","$c\autotune_allzones_ident.c","$c\heat_enable.c","$d\common\stack_margin.c","$d\safety\system_mode_gate.c") | ForEach-Object { "`"$_`"" }
++$cmd = "`"$vcvars`" x64 >nul && cl /nologo /MP4 /W3 /we4013 /EHsc /DKILNCTL_HEAT_ENABLE_TEST_HOOK /std:c11 /O2 $($inc -join ' ') /Fo:`"$OutDir\$exe.obj\\`" /Fe:`"$OutDir\$exe`" $($srcs -join ' ')"
++cmd /c $cmd
++if ($LASTEXITCODE -ne 0) { throw "build failed" }
++& "$OutDir\$exe"
+diff --git a/firmware/KilnFW/App/test/build_sim_hout_acc_hold.ps1 b/firmware/KilnFW/App/test/build_sim_hout_acc_hold.ps1
+new file mode 100644
+index 000000000..bfec73f5f
+--- /dev/null
++++ b/firmware/KilnFW/App/test/build_sim_hout_acc_hold.ps1
+@@ -0,0 +1,23 @@
++# Builds and runs sim_hout_acc_hold.c (HOUT-ACC measurement harness; not in the check suite).
++# -Before: link the pre-change heater_output.c (git show origin/dev:...) instead of the working copy, for the before/after table.
++param([string]$OutDir = "", [switch]$Before)
++$ErrorActionPreference = "Stop"
++$vcvars = "C:\Program Files (x86)\Microsoft Visual Studio\18\BuildTools\VC\Auxiliary\Build\vcvarsall.bat"
++$t = $PSScriptRoot
++$d = Join-Path $t "..\drivers"
++if (-not $OutDir) { $OutDir = Join-Path $t "build" }
++New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
++$inc = @("stubs","..\..\..\CommonFW\include","..\drivers","..\drivers\bridge","..\drivers\common","..\drivers\control","..\drivers\http","..\drivers\hw","..\drivers\net","..\drivers\owners","..\drivers\persist","..\drivers\safety","..\drivers\sim","..\drivers\ui","..\drivers\update","..\..\..\hwAbstraction\esp\spi","..\..\..\hwAbstraction\esp\i2c","..\..\..\hwAbstraction\esp\uart","..\..\..\hwAbstraction\interface","..\..\..\hwAbstraction\host","..\..\..\hwAbstraction\esp\common") | ForEach-Object { "/I`"$(Join-Path $t $_)`"" }
++$ho = "$d\control\heater_output.c"
++$exe = "sim_hout_acc_hold_after.exe"
++if ($Before) {
++    $ho = Join-Path $OutDir "heater_output_before.c"
++    git -C $t show "origin/dev:firmware/KilnFW/App/drivers/control/heater_output.c" | Set-Content -Encoding ascii $ho
++    $exe = "sim_hout_acc_hold_before.exe"
++}
++$c = "$d\control"
++$cmd = "`"$vcvars`" x64 >nul && cl /nologo /W3 /EHsc /std:c11 /O2 $($inc -join ' ') /Fo:`"$OutDir\\$exe.obj\\`" /Fe:`"$OutDir\$exe`" `"$t\sim_hout_acc_hold.c`" `"$t\sim_firing_eval.c`" `"$c\tc_lag_comp.c`" `"$t\sim_plant.c`" `"$t\sim_kiln_presets.c`" `"$c\pid.c`" `"$ho`" `"$c\zone_coupling_solve.c`" `"$c\profile_executor_feedforward.c`" `"$c\firing_score.c`" `"$c\profile_executor_ramp_assist.c`" `"$c\thermal_guard.c`" `"$c\cone_table.c`" `"$c\autotune_boot_pi.c`" `"$c\autotune_boot_pi_wire.c`" `"$c\profile_executor_weak_release.c`" `"$c\witness_cone.c`" `"$c\heatwork_estimator.c`""
++New-Item -ItemType Directory -Force -Path "$OutDir\$exe.obj" | Out-Null
++cmd /c $cmd
++if ($LASTEXITCODE -ne 0) { throw "build failed" }
++& "$OutDir\$exe"
+diff --git a/firmware/KilnFW/App/test/build_sim_hout_acc_pulse.ps1 b/firmware/KilnFW/App/test/build_sim_hout_acc_pulse.ps1
+new file mode 100644
+index 000000000..19f06b76a
+--- /dev/null
++++ b/firmware/KilnFW/App/test/build_sim_hout_acc_pulse.ps1
+@@ -0,0 +1,22 @@
++# Builds and runs sim_hout_acc_pulse.c (HOUT-ACC round 4b pulse-rise harness; not in the check suite). -Before: link the pre-change heater_output.c (git show <Base>).
++param([string]$OutDir = "", [switch]$Before, [string]$Base = "origin/dev")
++$ErrorActionPreference = "Stop"
++$vcvars = "C:\Program Files (x86)\Microsoft Visual Studio\18\BuildTools\VC\Auxiliary\Build\vcvarsall.bat"
++$t = $PSScriptRoot
++$d = Join-Path $t "..\drivers"
++$c = "$d\control"
++if (-not $OutDir) { $OutDir = Join-Path $t "build" }
++New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
++$inc = @("stubs","..\..\..\CommonFW\include","..\drivers","..\drivers\bridge","..\drivers\common","..\drivers\control","..\drivers\http","..\drivers\hw","..\drivers\net","..\drivers\owners","..\drivers\persist","..\drivers\safety","..\drivers\sim","..\drivers\ui","..\drivers\update","..\..\..\hwAbstraction\esp\spi","..\..\..\hwAbstraction\esp\i2c","..\..\..\hwAbstraction\esp\uart","..\..\..\hwAbstraction\interface","..\..\..\hwAbstraction\host","..\..\..\hwAbstraction\esp\common") | ForEach-Object { "/I`"$(Join-Path $t $_)`"" }
++$ho = "$c\heater_output.c"; $exe = "sim_hout_acc_pulse_after.exe"
++if ($Before) {
++    $ho = Join-Path $OutDir "heater_output_before.c"
++    git -C $t show "${Base}:firmware/KilnFW/App/drivers/control/heater_output.c" | Set-Content -Encoding ascii $ho
++    $exe = "sim_hout_acc_pulse_before.exe"
++}
++New-Item -ItemType Directory -Force -Path "$OutDir\$exe.obj" | Out-Null
++$srcs = @("$t\sim_hout_acc_pulse.c","$t\..\..\..\CommonFW\src\kiln_crc32.c","$t\sim_autotune_fake_exec.c","$t\sim_firing_eval.c","$t\unit_pref_fake.c","$t\sim_plant.c","$t\sim_kiln_presets.c","$c\pid.c",$ho,"$c\zone_coupling_solve.c","$c\profile_executor_feedforward.c","$c\firing_score.c","$c\profile_executor_ramp_assist.c","$c\cone_table.c","$c\autotune_boot_pi.c","$c\autotune_boot_pi_wire.c","$c\profile_executor_weak_release.c","$c\witness_cone.c","$c\heatwork_estimator.c","$c\thermal_guard.c","$c\tc_lag_comp.c","$c\thermo_combine.c","$c\pid_autotune.c","$c\thermo_channel_read.c","$c\tc_reading_hold.c","$c\autotune_allzones_ident.c","$c\heat_enable.c","$d\common\stack_margin.c","$d\safety\system_mode_gate.c") | ForEach-Object { "`"$_`"" }
++$cmd = "`"$vcvars`" x64 >nul && cl /nologo /MP4 /W3 /we4013 /EHsc /DKILNCTL_HEAT_ENABLE_TEST_HOOK /std:c11 /O2 $($inc -join ' ') /Fo:`"$OutDir\$exe.obj\\`" /Fe:`"$OutDir\$exe`" $($srcs -join ' ')"
++cmd /c $cmd
++if ($LASTEXITCODE -ne 0) { throw "build failed" }
++& "$OutDir\$exe"
+diff --git a/firmware/KilnFW/App/test/heater_output_pwm_drift_check.py b/firmware/KilnFW/App/test/heater_output_pwm_drift_check.py
+index 575e01561..71270b48d 100644
+--- a/firmware/KilnFW/App/test/heater_output_pwm_drift_check.py
++++ b/firmware/KilnFW/App/test/heater_output_pwm_drift_check.py
+@@ -293,11 +293,11 @@ def build_all_vectors():
+     return vecs
+ 
+ 
+-def run_harness(vectors):
++def run_harness(vectors, carry=False):
+     stdin_text = "\n".join(
+         f"{w!r} {mn!r} {mf!r} {d!r} {dt!r} {n}" for (w, mn, mf, d, dt, n) in vectors
+     ) + "\n"
+-    result = subprocess.run([str(HARNESS_EXE)], input=stdin_text, capture_output=True, text=True)
++    result = subprocess.run([str(HARNESS_EXE)] + (["carry"] if carry else []), input=stdin_text, capture_output=True, text=True)
+     if result.returncode != 0:
+         raise RuntimeError(f"harness exited {result.returncode}: {result.stderr}")
+     lines = [ln for ln in result.stdout.splitlines() if ln.strip()]
+@@ -336,7 +336,7 @@ def main(argv=None):
+ 
+     vectors = build_all_vectors()
+     try:
+-        c_results = run_harness(vectors)
++        c_results = {False: run_harness(vectors, False), True: run_harness(vectors, True)}
+     except RuntimeError as exc:
+         sys.stderr.write(f"HEATER_OUTPUT PWM DRIFT CHECK: {exc}\n")
+         return 1
+@@ -346,23 +346,24 @@ def main(argv=None):
+         shutil.rmtree(BUILD_DIR, ignore_errors=True)
+ 
+     n_ticks_checked = 0
+-    for vi, ((window_ms, min_on_ms, min_off_ms, duty, dt_ms, n_ticks), c_ticks) in enumerate(
+-        zip(vectors, c_results)
+-    ):
+-        state = _PwmZoneState()
+-        for ti, (c_on, c_cyc) in enumerate(c_ticks):
+-            py_on = _pwm_render(state, duty, window_ms, min_on_ms, min_off_ms, dt_ms)
+-            py_cyc = state.cycle_count
+-            n_ticks_checked += 1
+-            if py_on != c_on or py_cyc != c_cyc:
+-                sys.stderr.write(
+-                    f"HEATER_OUTPUT PWM DRIFT CHECK: FAILED at vector #{vi} tick #{ti}\n"
+-                    f"  inputs: window_ms={window_ms} min_on_ms={min_on_ms} "
+-                    f"min_off_ms={min_off_ms} duty={duty} dt_ms={dt_ms}\n"
+-                    f"  C: relay_on={c_on} cycle_count={c_cyc}\n"
+-                    f"  Python (_pwm_render): relay_on={py_on} cycle_count={py_cyc}\n"
+-                )
+-                return 1
++    for carry in (False, True):
++       for vi, ((window_ms, min_on_ms, min_off_ms, duty, dt_ms, n_ticks), c_ticks) in enumerate(
++          zip(vectors, c_results[carry])
++      ):
++          state = _PwmZoneState(carry_enabled=carry)
++          for ti, (c_on, c_cyc) in enumerate(c_ticks):
++              py_on = _pwm_render(state, duty, window_ms, min_on_ms, min_off_ms, dt_ms)
++              py_cyc = state.cycle_count
++              n_ticks_checked += 1
++              if py_on != c_on or py_cyc != c_cyc:
++                  sys.stderr.write(
++                      f"HEATER_OUTPUT PWM DRIFT CHECK: FAILED (carry={carry}) at vector #{vi} tick #{ti}\n"
++                      f"  inputs: window_ms={window_ms} min_on_ms={min_on_ms} "
++                      f"min_off_ms={min_off_ms} duty={duty} dt_ms={dt_ms}\n"
++                      f"  C: relay_on={c_on} cycle_count={c_cyc}\n"
++                      f"  Python (_pwm_render): relay_on={py_on} cycle_count={py_cyc}\n"
++                  )
++                  return 1
+ 
+     print(f"HEATER_OUTPUT PWM DRIFT CHECK: {len(vectors)} sampled vectors / {n_ticks_checked} "
+           "ticks agreed exactly (relay_on and cycle_count, every tick) -- including a seeded "
+diff --git a/firmware/KilnFW/App/test/heater_output_pwm_drift_harness.c b/firmware/KilnFW/App/test/heater_output_pwm_drift_harness.c
+index f3f9b4b70..44661bf0e 100644
+--- a/firmware/KilnFW/App/test/heater_output_pwm_drift_harness.c
++++ b/firmware/KilnFW/App/test/heater_output_pwm_drift_harness.c
+@@ -23,8 +23,9 @@
+ 
+ #include "../drivers/control/heater_output.h"
+ 
+-int main(void)
++int main(int argc, char **argv)
+ {
++    const int carry = argc > 1 && strcmp(argv[1], "carry") == 0; /* HOUT-ACC: render with the carry-over on */
+     char line[256];
+     while (fgets(line, sizeof(line), stdin) != NULL) {
+         if (line[0] == '\n' || line[0] == '\0') {
+@@ -47,6 +48,7 @@ int main(void)
+ 
+         heater_output_state_t state;
+         memset(&state, 0, sizeof(state));
++        state.carry_enabled = carry != 0;
+ 
+         for (int i = 0; i < n_ticks; i++) {
+             bool on = heater_output_duty(&state, &cfg, (float)duty, (uint32_t)dt_ms);
+diff --git a/firmware/KilnFW/App/test/sim_autotune_ab.c b/firmware/KilnFW/App/test/sim_autotune_ab.c
+index c89ff0891..84dcba6d4 100644
+--- a/firmware/KilnFW/App/test/sim_autotune_ab.c
++++ b/firmware/KilnFW/App/test/sim_autotune_ab.c
+@@ -518,7 +518,7 @@ static void score(const sfe_result_t *r, const tctx_t *c, int nz, fm_t *m)
+ static bool fire(const sim_kiln_cfg_t *plant, const sfe_zone_t z[SFE_MAX_ZONES], double peak, unsigned seed, bool boot, fm_t *m)
+ {
+     sfe_cfg_t cfg;
+-    sfe_cfg_default(&cfg);
++    sfe_cfg_default(&cfg); cfg.heater_carry = true; // HOUT-ACC
+     if (g_window_ms != 60000) cfg.heater = (heater_output_cfg_t){.window_ms = (uint32_t)g_window_ms, .min_on_ms = (uint32_t)(g_window_ms / 6), .min_off_ms = 2000};
+     cfg.plant = *plant;
+     cfg.ramp_assist = g_ra;
+@@ -611,7 +611,7 @@ static void cp_cb_ffonly(void *ctx, const sfe_cp_info_t *info, sfe_zone_t zones[
+ static bool fire_bringup(const sim_kiln_cfg_t *plant, int mode, const struct est_s *est, const orc_t *orc_cp, double t_amb, double t_cp, unsigned seed, fm_t *m, int *ok_zones)
+ {
+     sfe_cfg_t cfg;
+-    sfe_cfg_default(&cfg);
++    sfe_cfg_default(&cfg); cfg.heater_carry = true; // HOUT-ACC
+     if (g_window_ms != 60000) cfg.heater = (heater_output_cfg_t){.window_ms = (uint32_t)g_window_ms, .min_on_ms = (uint32_t)(g_window_ms / 6), .min_off_ms = 2000};
+     cfg.plant = *plant;
+     cfg.ramp_assist = g_ra;
+diff --git a/firmware/KilnFW/App/test/sim_autotune_e3q.c b/firmware/KilnFW/App/test/sim_autotune_e3q.c
+index 61c946c0b..6b7ff741f 100644
+--- a/firmware/KilnFW/App/test/sim_autotune_e3q.c
++++ b/firmware/KilnFW/App/test/sim_autotune_e3q.c
+@@ -544,7 +544,7 @@ static bool e3q_fire_ex(const sim_kiln_cfg_t *plant, const sfe_zone_t z[SFE_MAX_
+ {
+     static e3q_ctx_t c;
+     sfe_cfg_t cfg;
+-    sfe_cfg_default(&cfg);
++    sfe_cfg_default(&cfg); cfg.heater_carry = true; // HOUT-ACC: a firing runs the executor, whose zone outputs carry
+     cfg.plant = *plant;
+     cfg.ramp_assist = true;
+     cfg.dwell_lock = true;
+@@ -609,6 +609,7 @@ static bool e3q_fire_ex(const sim_kiln_cfg_t *plant, const sfe_zone_t z[SFE_MAX_
+     m->trips = c.trips, m->first_reason = c.first_reason;
+     memcpy(m->by_reason, c.by_reason, sizeof(m->by_reason));
+     for (int r = 1; r < E3Q_REASONS; r++) if (c.by_reason[r] > 0) m->gmask |= 1u << r;
++    if (getenv("KILN_HACC_RUNS") != NULL) printf("HACC_FIRE tag %s who %s seed %u hold_s %.0f cone %d over %.4f under %.4f mean_lo %.4f mean_hi %.4f settle %.1f p2p %.4f over_raw %.4f cone_hi %.4f cone_lo %.4f\n", s_g1_tag, s_g1_who, seed, (double)hold_s, cone ? 1 : 0, m->over, m->under, m->mean_lo, m->mean_hi, m->settle_s, m->p2p_w, m->over_raw, m->cone_ok ? m->cone_hi : 0.0, m->cone_ok ? m->cone_lo : 0.0);
+     return true;
+ }
+ 
+@@ -1682,7 +1683,7 @@ static void case_f3_decel_arrival_pin(void)
+         sfe_zone_t z[SFE_MAX_ZONES];
+         e3q_zones_from_oracle(&orc, z);
+         sfe_cfg_t cfg;
+-        sfe_cfg_default(&cfg);
++        sfe_cfg_default(&cfg); cfg.heater_carry = true; // HOUT-ACC
+         cfg.plant = plant, cfg.ramp_assist = true, cfg.dwell_lock = true;
+         for (int i = 0; i < plant.zone_count; i++) cfg.zone[i] = z[i];
+         sfe_profile_standard(&cfg, 600.0f);
+@@ -2129,7 +2130,7 @@ static bool e3zg2b_setup(const char *preset, double peak, sfe_cfg_t *cfg, e3q_or
+     if (!e3q_plant(preset, &plant) || !e3q_oracle(&plant, peak, orc)) return false;
+     sfe_zone_t z[SFE_MAX_ZONES];
+     e3q_zones_from_oracle(orc, z);
+-    sfe_cfg_default(cfg);
++    sfe_cfg_default(cfg); cfg->heater_carry = true; // HOUT-ACC
+     cfg->plant = plant, cfg->ramp_assist = true, cfg->dwell_lock = true;
+     cfg->plant.supply_walk_amp = 0.02f;
+     cfg->plant.sensor_noise_c = 0.3f;
+@@ -2279,6 +2280,7 @@ static void case_defaults_pass(void)
+ }
+ 
+ 
++#ifndef E3Q_AS_LIBRARY /* sim_hout_acc_gains.c includes this file for its plants and gains and has its own main */
+ int main(void)
+ {
+     {
+@@ -2314,3 +2316,4 @@ int main(void)
+     printf("\nE3Q verdict: %s (%d/%d checks passed)\n", g_test_failures == 0 ? "PASS" : "FAIL", g_test_count - g_test_failures, g_test_count);
+     return g_test_failures == 0 ? 0 : 1;
+ }
++#endif
+diff --git a/firmware/KilnFW/App/test/sim_firing_eval.c b/firmware/KilnFW/App/test/sim_firing_eval.c
+index be5c7bf2c..a5fd6005c 100644
+--- a/firmware/KilnFW/App/test/sim_firing_eval.c
++++ b/firmware/KilnFW/App/test/sim_firing_eval.c
+@@ -29,6 +29,8 @@ const char *PE_TAG = "sim_firing_eval";
+ 
+ static float s_sfe_first_heat_rate_cpm = 0.0f; // WIZSIZE: see sfe_set_first_heat_rate_cpm()
+ void sfe_set_first_heat_rate_cpm(float rate_cpm) { s_sfe_first_heat_rate_cpm = rate_cpm; }
++static const heater_output_state_t *g_cur_hs = NULL; // HOUT-ACC: the open session's heater states (sfe_heater_state)
++const heater_output_state_t *sfe_heater_state(int zone) { return (g_cur_hs != NULL && zone >= 0 && zone < SFE_MAX_ZONES) ? &g_cur_hs[zone] : NULL; }
+ static const sfe_cfg_t *g_cur = NULL; // run in progress (the fakes below read it)
+ 
+ // ---- symbols profile_executor_ramp_assist.c needs (linked for real: the ramp_assist model) ---------------------
+@@ -541,6 +543,7 @@ static void sfe_note_fin_coast(int nz)
+     }
+ }
+ struct sfe_session {
++    int hacc_n; void *hacc_f; /* HACC-R4 test trace: run number and trace file (env KILN_HACC_TRACE / KILN_HACC_TRACE_RUN) */
+     sfe_cfg_t cfg;                 // live copy: the checkpoint hook edits the zones, never the caller's cfg
+     sfe_result_t *out;
+     int NZ;
+@@ -590,6 +593,7 @@ struct sfe_session {
+     float ctl_reading[SFE_MAX_ZONES]; /* what the controller reads: last_reading through tc_lag_comp (== last_reading at tau 0) */
+     tc_lag_comp_state_t tcl[SFE_MAX_ZONES];
+     bool prev_cmd[SFE_MAX_ZONES];
++    pid_terms_t tm[SFE_MAX_ZONES]; uint32_t id_el[SFE_MAX_ZONES], id_on[SFE_MAX_ZONES]; float id_carry[SFE_MAX_ZONES]; bool id_init; /* HACC-R4b test trace: PID terms; KILN_HACC_IDEAL=1 renders every window's commanded on-time exactly (1 s resolution, remainder carried) */
+     bool relay_state[SFE_MAX_ZONES];
+     float duty_out[SFE_MAX_ZONES];
+     float sp_arr[SFE_MAX_ZONES];
+@@ -650,6 +654,8 @@ static bool sfe_mirror_fix(char which)
+     return !e || (strcmp(e, "1") != 0 && !strchr(e, which));
+ }
+ 
++static bool sfe_hacc_ideal(void) { static int v = -1; if (v < 0) v = getenv("KILN_HACC_IDEAL") != NULL; return v != 0; } /* HOUT-ACC round 4b test switch, read once */
++static int g_hacc_n; /* HACC-R4 test trace: running count of sfe_open() calls */
+ sfe_session_t *sfe_open(const sfe_cfg_t *cfg_in, sfe_result_t *out)
+ {
+     if (g_cur != NULL) return NULL; // not re-entrant
+@@ -724,7 +730,8 @@ sfe_session_t *sfe_open(const sfe_cfg_t *cfg_in, sfe_result_t *out)
+     S->pcfg = cfgp->plant;
+     sim_kiln_reset(&S->sim, &S->pcfg);
+     if (start_c > ambient_c) sim_kiln_set_uniform(&S->sim, &S->pcfg, start_c);
+-    for (int i = 0; i < SFE_MAX_ZONES; i++) heater_output_reset(&S->hs[i]);
++    for (int i = 0; i < SFE_MAX_ZONES; i++) { heater_output_reset(&S->hs[i]); heater_output_set_carry(&S->hs[i], cfgp->heater_carry && getenv("KILN_HACC_NOCARRY") == NULL); } /* KILN_HACC_NOCARRY=1: the dev rendering inside this build (before/after studies) */
++    g_cur_hs = S->hs;
+     if (cfgp->ramp_assist && cfgp->stagger_windows && NZ > 1 && sfe_mirror_fix('s')) for (int i = 0; i < NZ; i++) heater_output_seed_phase(&S->hs[i], S->hcfg.window_ms, ((uint32_t)i * S->hcfg.window_ms) / (uint32_t)NZ); /* c6slow: profile_executor_run.c:1413 staggers the PID zones' windows by rank / n (the mirror had all zones in phase); ramp_assist runs only, the other studies keep their old pins */
+ 
+     g_cur = &S->cfg;   // from here the zones_config fakes read this run's cfg
+@@ -779,7 +786,12 @@ sfe_session_t *sfe_open(const sfe_cfg_t *cfg_in, sfe_result_t *out)
+     S->fcfg = (firing_score_cfg_t){ .band_c = 10.0f };
+     S->cur_phase = -1;
+     S->cp_hold_begin = -1;
+-    if (!session_trace_grow(S, (size_t)S->max_ticks + 2)) { session_free_trace(S); g_cur = NULL; free(S); return NULL; }
++    if (!session_trace_grow(S, (size_t)S->max_ticks + 2)) { session_free_trace(S); g_cur = NULL; g_cur_hs = NULL; free(S); return NULL; }
++    S->hacc_n = ++g_hacc_n; S->hacc_f = NULL;
++    { const char *tp = getenv("KILN_HACC_TRACE"), *tr = getenv("KILN_HACC_TRACE_RUN"); /* KILN_HACC_TRACE=<prefix>, KILN_HACC_TRACE_RUN=<comma list of run numbers>: file <prefix>_<run>.csv */
++      char key[24]; snprintf(key, sizeof key, ",%d,", S->hacc_n);
++      char lst[256]; if (tr != NULL) snprintf(lst, sizeof lst, ",%s,", tr);
++      if (tp != NULL && tr != NULL && strstr(lst, key) != NULL) { char fn[400]; snprintf(fn, sizeof fn, "%s_%d.csv", tp, S->hacc_n); S->hacc_f = fopen(fn, "w"); if (S->hacc_f) { fprintf((FILE *)S->hacc_f, "t,seg,ramp"); for (int i = 0; i < S->NZ; i++) fprintf((FILE *)S->hacc_f, ",sp%d,meas%d,true%d,duty%d,relay%d,onms%d,carry%d,winstart%d,baseon%d,p%d,i%d,ff%d", i, i, i, i, i, i, i, i, i, i, i, i); fputc('\n', (FILE *)S->hacc_f); } } }
+     return S;
+ }
+ 
+@@ -1010,7 +1022,7 @@ bool sfe_step(sfe_session_t *S)
+                 }
+             }
+             if (adapt_on) S->ad[i].reseeded = false;
+-            float duty = pid_update_terms_ex(&z->pid_state, &z->pid_cfg, spz, z->actual_c, dt_s, u_ff, ff_hold, NULL, s_exec.schedule_held, exec_hold_freeze_min_rate_c_per_min(z));
++            float duty = pid_update_terms_ex(&z->pid_state, &z->pid_cfg, spz, z->actual_c, dt_s, u_ff, ff_hold, &S->tm[i], s_exec.schedule_held, exec_hold_freeze_min_rate_c_per_min(z));
+ 
+             if (adapt_on && (S->cfg.adapt.flags & SFE_AD_RATE)) duty = fminf(duty, S->ad[i].clamp);
+             if (adapt_on && (S->cfg.adapt.flags & SFE_AD_COLD_CAP) && S->ad[i].k_est <= 0.0f) {
+@@ -1026,6 +1038,22 @@ bool sfe_step(sfe_session_t *S)
+             z->duty = duty;
+             S->duty_out[i] = duty;
+             relay_cmd[i] = heater_output_duty(&S->hs[i], &S->hcfg, duty, dt_ms);
++            if (sfe_hacc_ideal()) { /* HACC-R4b: ideal rendering, window-aligned block of exactly duty*window (rounded down to a tick, remainder carried) */
++                const uint32_t W = S->hcfg.window_ms;
++                if (!S->id_init) { for (int k = 0; k < NZ; k++) { S->id_el[k] = (NZ > 1 && S->cfg.stagger_windows) ? ((uint32_t)k * W) / (uint32_t)NZ : 0u; S->id_on[k] = 0u; S->id_carry[k] = 0.0f; } S->id_init = true; }
++                float dd = (isfinite(duty) && duty > 0.0f) ? (duty > 1.0f ? 1.0f : duty) : 0.0f;
++                if (!(dd > 0.0f)) S->id_carry[i] = 0.0f;
++                if (S->id_el[i] >= W) {
++                    S->id_el[i] = 0u;
++                    float want = dd * (float)W + S->id_carry[i];
++                    uint32_t on = (uint32_t)(want / (float)dt_ms) * dt_ms;
++                    if (on > W) on = W;
++                    S->id_carry[i] = want - (float)on; if (S->id_carry[i] > (float)dt_ms) S->id_carry[i] = (float)dt_ms;
++                    S->id_on[i] = on;
++                }
++                relay_cmd[i] = S->id_el[i] < S->id_on[i];
++                S->id_el[i] += dt_ms;
++            }
+             if (relay_cmd[i] && !S->prev_cmd[i]) { out->relay_cycles++; out->relay_cycles_zone[i]++; }
+             S->prev_cmd[i] = relay_cmd[i];
+         }
+@@ -1292,6 +1320,16 @@ bool sfe_step(sfe_session_t *S)
+             }
+         }
+ 
++        if (S->hacc_f != NULL) { /* HACC-R4 test trace, one row per tick: t seg ramp, then per zone sp meas true duty relay on_ms carry winstart base_on_ms */
++            FILE *hf = (FILE *)S->hacc_f;
++            fprintf(hf, "%.0f,%d,%d", (double)wall_s, (int)P->seg, P->ramp ? 1 : 0);
++            for (int i = 0; i < NZ; i++) {
++                const heater_output_state_t *h = &S->hs[i];
++                fprintf(hf, ",%.2f,%.2f,%.2f,%.4f,%d,%u,%u,%d,%u,%.4f,%.4f,%.4f", (double)S->sp_arr[i], (double)S->last_reading[i], (double)sim_kiln_element_c(&S->sim, i), (double)S->duty_out[i],
++                        S->relay_state[i] ? 1 : 0, (unsigned)(sfe_hacc_ideal() ? S->id_on[i] : h->on_ms_this_window), (unsigned)h->carry_ms, h->window_elapsed_ms == 0 ? 1 : 0, (unsigned)(S->duty_out[i] > 0.0f ? (uint32_t)(S->duty_out[i] * (float)S->hcfg.window_ms) : 0u), (double)S->tm[i].p, (double)S->tm[i].i, (double)S->tm[i].ff);
++            }
++            fputc('\n', hf);
++        }
+         g_tick_info.meas_valid = true;
+         for (int i = 0; i < SFE_MAX_ZONES; i++) {
+             g_tick_info.meas_invalid[i] = (i < NZ) && S->invalid[i];
+@@ -1525,6 +1563,8 @@ bool sfe_close(sfe_session_t *S)
+     const int cur_phase = S->cur_phase;
+     sfe_trace_flush(S); // the last tick's trace (its duty is the one the last PID computed)
+     session_free_trace(S);
++    if (S->hacc_f) fclose((FILE *)S->hacc_f);
++    if (getenv("KILN_HACC_RUNS") != NULL) { printf("HACC_RUN %d carry %d nz %d peak_target %.1f ticks %ld maxread", S->hacc_n, S->cfg.heater_carry ? 1 : 0, NZ, (double)out->peak_target_c, (long)S->t); for (int i = 0; i < NZ; i++) printf(" %.2f", (double)out->max_reading_c[i]); printf(" max_over_sp %.2f power_w", (double)out->max_over_setpoint_c); for (int i = 0; i < NZ; i++) printf(" %.0f", (double)S->cfg.plant.zone[i].plant.heater_power_w); printf(" energy_kwh %.3f\n", out->energy_kwh); }
+     out->ticks = S->t;
+     out->total_s = (float)S->t * dt_s;
+     out->timed_out = S->timed_out;
+@@ -1549,7 +1589,7 @@ bool sfe_close(sfe_session_t *S)
+         if (S->lag_pow_s[i] / 60.0f > out->power_lag_min) out->power_lag_min = S->lag_pow_s[i] / 60.0f;
+     }
+     out->plant_substep_capped = S->sim.substep_capped;
+-    g_cur = NULL;
++    g_cur = NULL; g_cur_hs = NULL;
+     free(S);
+     return true;
+ }
+diff --git a/firmware/KilnFW/App/test/sim_firing_eval.h b/firmware/KilnFW/App/test/sim_firing_eval.h
+index 55c03f1da..c2b57cb8c 100644
+--- a/firmware/KilnFW/App/test/sim_firing_eval.h
++++ b/firmware/KilnFW/App/test/sim_firing_eval.h
+@@ -235,6 +235,8 @@ typedef struct {
+      * ramp_assist_cfg_enabled()). With ramp_assist off this switches the same dwell freeze on (freeze-only + dwell lock). Ignored (always on) when
+      * ramp_assist is on. false in sfe_cfg_default so the S3 pins stay bit-identical; the S4 harness sets it. */
+     bool           dwell_lock;
++    /* HOUT-ACC: the zone heater outputs run with the carry-over on (production profile executor does; autotune does not). false (default) = dev rendering, bit-identical. Firing callers set it true. */
++    bool           heater_carry;
+     /* cool_hold_wait (needs ramp_assist): the production CL-03 wait on a descending dwell: the schedule holds while a zone entered the dwell above target + band, ended by the
+      * no-progress bound (ramp_assist_dwell_too_hot_tick). Default off: every existing result is bit-identical. */
+     bool           cool_hold_wait;
+@@ -392,6 +394,8 @@ void sfe_probe(sfe_probe_t *p);
+ /* Firmware defaults: 3x{no model, bootstrap-free zero gains}, firmware fidelity switches on, 60 s window,
+  * 0.5 s relay lag, 1 s tick. The caller sets plant, zone[] and the profile. */
+ void sfe_cfg_default(sfe_cfg_t *cfg);
++/* The heater state of zone i of the run last opened/running (NULL when none): for guard 3's rendered relay_held_off (heater_output_window_rendered_off). */
++const heater_output_state_t *sfe_heater_state(int zone);
+ /* The estimated first-heat rate (C/min) the evaluator hands the bootstrap PI of every later run (0 = unknown: no limit). Sim only. */
+ void sfe_set_first_heat_rate_cpm(float rate_cpm);
+ 
+diff --git a/firmware/KilnFW/App/test/sim_hout_acc_gains.c b/firmware/KilnFW/App/test/sim_hout_acc_gains.c
+new file mode 100644
+index 000000000..6a8adb81d
+--- /dev/null
++++ b/firmware/KilnFW/App/test/sim_hout_acc_gains.c
+@@ -0,0 +1,137 @@
++// sim_hout_acc_gains -- HOUT-ACC hold study with the gains a firing really uses (docs/sim/LOWDUTY_STUDY.md "As built", round 2).
++// MEASUREMENT ONLY, not in the check suite. #includes sim_autotune_e3q.c (its main renamed) for the e3q plants, the ORACLE gains (the
++// "nominal" gains: Tyreus-Luyben on the exact ultimate point + the exact feedforward, served with the exact loss model) and the engine's
++// QUICK (no relay) result gains, then fires a 60 C/h approach and a 60 min hold at 90 C and at 120 C through sim_firing_eval with the real
++// pid.c / heater_output.c. Same supply walk (seed 1) and 0.3 C sensor noise as the e3q firings. Build: build_sim_hout_acc_gains.ps1 [-Before].
++#define E3Q_AS_LIBRARY
++#include "sim_autotune_e3q.c"
++
++#define HG_HOLD_S 3600.0f
++typedef struct {
++    int nz;
++    double t_hold0;
++    double level;
++    double peak, peak_hold, sum_err[3], sum_duty[3], sum_relay[3], over_entry[3];
++    float rmin[3], rmax[3];
++    long n[3];
++} hg_t;
++static hg_t HG;
++
++static void hg_trace(void *ctx, float t_s, const float sp[SFE_MAX_ZONES], const float rd[SFE_MAX_ZONES], const float duty[SFE_MAX_ZONES], const bool relay[SFE_MAX_ZONES])
++{
++    (void)ctx;
++    for (int z = 0; z < HG.nz; z++) {
++        if (rd[z] > HG.peak) HG.peak = rd[z];
++        if (sp[z] < HG.level - 0.01f) continue;
++        if (HG.t_hold0 < 0.0) HG.t_hold0 = t_s;
++        const double h = t_s - HG.t_hold0;
++        if (h > HG_HOLD_S) continue;
++        if (rd[z] > HG.peak_hold) HG.peak_hold = rd[z];
++        if (h < 1200.0 && rd[z] - HG.level > HG.over_entry[z]) HG.over_entry[z] = rd[z] - HG.level;
++        HG.sum_err[z] += rd[z] - HG.level;
++        HG.sum_duty[z] += duty[z];
++        HG.sum_relay[z] += relay[z] ? 1.0 : 0.0;
++        if (h >= 1200.0) { if (rd[z] < HG.rmin[z]) HG.rmin[z] = rd[z]; if (rd[z] > HG.rmax[z]) HG.rmax[z] = rd[z]; }
++        HG.n[z]++;
++    }
++}
++
++static void hg_row(const char *label, const char *gains, const sim_kiln_cfg_t *plant, const sfe_zone_t z[SFE_MAX_ZONES], const zone_cfg_t *fz, double level)
++{
++    static sfe_cfg_t cfg;
++    sfe_cfg_default(&cfg); cfg.heater_carry = true;
++    cfg.plant = *plant;
++    cfg.ramp_assist = true;
++    cfg.dwell_lock = true;
++    cfg.stagger_windows = getenv("KILN_HG_STAGGER") != NULL; /* HACC-R4b: the real executor staggers the PID zones windows by rank / n; this study left them in phase */
++    cfg.plant.supply_walk_amp = 0.02f;
++    cfg.plant.supply_walk_seed = 77u;
++    cfg.plant.sensor_noise_c = 0.3f;
++    const int nz = cfg.plant.zone_count;
++    for (int i = 0; i < nz; i++) cfg.zone[i] = z[i];
++    cfg.n_seg = 1;
++    cfg.seg[0].rate_c_per_hr = 60.0f;
++    cfg.seg[0].target_c = (float)level;
++    cfg.seg[0].hold_s = HG_HOLD_S;
++    memset(&HG, 0, sizeof(HG));
++    HG.nz = nz; HG.level = level; HG.t_hold0 = -1.0; HG.peak = -1e9; HG.peak_hold = -1e9;
++    for (int i = 0; i < 3; i++) { HG.rmin[i] = 1e9f; HG.rmax[i] = -1e9f; HG.over_entry[i] = -1e9; }
++    cfg.trace = hg_trace;
++    sfe_fake_zone_cfg_clear();
++    if (fz) for (int i = 0; i < nz; i++) sfe_fake_zone_cfg_set(i, &fz[i]);
++    static sfe_result_t r;
++    memset(&r, 0, sizeof(r));
++    const bool ok = sfe_run(&cfg, &r);
++    sfe_fake_zone_cfg_clear();
++    if (!ok) { printf("HG plant=%s gains=%s level=%.0f: sfe_run failed\n", label, gains, level); return; }
++    double ppmax = 0.0, eo = -1e9, me = 0.0, md = 0.0, dl = 0.0;
++    for (int i = 0; i < nz; i++) {
++        const double n = (double)(HG.n[i] ? HG.n[i] : 1);
++        if (HG.rmax[i] - HG.rmin[i] > ppmax) ppmax = HG.rmax[i] - HG.rmin[i];
++        if (HG.over_entry[i] > eo) eo = HG.over_entry[i];
++        if (fabs(HG.sum_err[i] / n) > fabs(me)) me = HG.sum_err[i] / n;
++        md += HG.sum_duty[i] / n / nz;
++        dl += HG.sum_relay[i] / n / nz;
++    }
++    printf("HG plant=\"%s\" gains=%s level=%.0f entry_overshoot_c=%+.2f peak_c=%.1f peak_hold_c=%.1f crosses_100=%s mean_err_c=%+.2f settled_p2p_c=%.2f mean_duty=%.3f delivered=%.3f timed_out=%d\n",
++           label, gains, level, eo, HG.peak, HG.peak_hold, HG.peak > 100.0 ? "YES" : "no", me, ppmax, md, dl, (int)r.timed_out);
++    fflush(stdout);
++}
++
++static void hg_plant(const char *label, const sim_kiln_cfg_t *plant, bool quick_too, const char *preset)
++{
++    e3q_orc_t orc;
++    for (int li = 0; li < 2; li++) {
++        const double level = li == 0 ? 90.0 : 120.0;
++        if (getenv("KILN_HG_LEVEL") && atof(getenv("KILN_HG_LEVEL")) != level) continue; /* HACC-R4b: one level only */
++        if (e3q_oracle(plant, 1000.0, &orc)) { /* gains fitted at a 1000 C hold, like a kiln that is autotuned hot */
++            sfe_zone_t zo[SFE_MAX_ZONES];
++            e3q_zones_from_oracle(&orc, zo);
++            hg_row(label, "ORACLE", plant, zo, orc.fz_on ? orc.fz : NULL, level);
++        } else printf("HG plant=\"%s\": oracle unavailable\n", label);
++        if (quick_too && preset) {
++            m1_out_t o;
++            s_m1_relay = false;
++            s_e3q_seed = 1u;
++            m1_run(preset, NULL, 16 * 3600 + 600, &o);
++            s_e3q_seed = 0;
++            s_m1_relay = true;
++            if ((o.res[0].kind == AUTOTUNE_AZ_RES_QUICK || o.res[0].kind == AUTOTUNE_AZ_RES_SKIPPED) && isfinite(o.res[0].kp)) {
++                sfe_zone_t zm[SFE_MAX_ZONES];
++                e3q_zones_from_result(&o, s_nz, zm);
++                hg_row(label, "QUICK", plant, zm, NULL, level);
++            } else printf("HG plant=\"%s\": no QUICK result\n", label);
++        }
++    }
++}
++
++int main(void)
++{
++    SIM_PLANT_ASSERT_ABI_FRESH();
++    static const struct { const char *name; bool quick; } k_e3q[] = {
++        {"big_uncoupled", true}, {"big_uneven_power70", true}, {"big_dead_time_x2", true}, {"size_6h_3z", false}, {"size_3h_3z_pwr0p7", false}, {"size_20min_1z", true}};
++    const char *only = getenv("KILN_HG_ONLY");
++    for (size_t i = 0; i < sizeof(k_e3q) / sizeof(k_e3q[0]); i++) {
++        sim_kiln_cfg_t p;
++        if (only && !strstr(k_e3q[i].name, only)) continue;
++        if (!e3q_plant(k_e3q[i].name, &p)) continue;
++        hg_plant(k_e3q[i].name, &p, k_e3q[i].quick, k_e3q[i].name);
++    }
++    for (int w = 0; w < 5; w++) {
++        sim_kiln_cfg_t p;
++        const char *name = "";
++        sim_kiln_owner_params_t op;
++        sim_kiln_owner_params_default(&op);
++        sim_kiln_owner_params_real(&op, SIM_OWNER_REAL_NOMINAL);
++        bool ok = false;
++        if (w == 0) { op.tc = SIM_OWNER_TC_TUBE; name = "owner tube 3z"; ok = sim_kiln_preset_owner(&op, &p); }
++        if (w == 1) { op.tc = SIM_OWNER_TC_BARE; name = "owner bare 3z"; ok = sim_kiln_preset_owner(&op, &p); }
++        if (w == 2) { op.tc = SIM_OWNER_TC_TUBE; op.zones = 1; name = "owner tube 1z"; ok = sim_kiln_preset_owner(&op, &p); }
++        if (w == 4) { op.tc = SIM_OWNER_TC_BARE; op.zones = 1; name = "owner bare 1z"; ok = sim_kiln_preset_owner(&op, &p); } /* HACC-R4c */
++        if (w == 3) { sim_kiln_size_params_t s; sim_kiln_size_params_default(&s); s.size = 2.0f; s.zones = 1; name = "large 1z (size 2)"; ok = sim_kiln_preset_sized(&s, &p); }
++        if (!ok) continue;
++        if (only && !strstr(name, only)) continue;
++        hg_plant(name, &p, false, NULL);
++    }
++    return 0;
++}
+diff --git a/firmware/KilnFW/App/test/sim_hout_acc_hold.c b/firmware/KilnFW/App/test/sim_hout_acc_hold.c
+new file mode 100644
+index 000000000..cecafc985
+--- /dev/null
++++ b/firmware/KilnFW/App/test/sim_hout_acc_hold.c
+@@ -0,0 +1,127 @@
++// sim_hout_acc_hold -- HOUT-ACC closed-loop hold study (docs/sim/LOWDUTY_STUDY.md "as built"). MEASUREMENT ONLY, not in the check suite.
++// A 60 C/h ramp from ambient to 120 C then a 60 min hold, through the REAL pid.c / heater_output.c / feedforward (sim_firing_eval.c) on
++// the bootstrap PI gains. Per zone, over the hold: mean commanded duty, delivered relay-on fraction, reading peak-to-peak (whole hold and
++// last 30 min) and mean error (reading - 120), plus the relay edges per hour. Build with build_sim_hout_acc_hold.ps1 (-Before = the
++// pre-change heater_output.c from git, for the before/after table).
++#include <math.h>
++#include <stdbool.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++
++#include "test_common.h"
++#include "sim_plant.h"
++#include "sim_kiln_presets.h"
++#include "sim_firing_eval.h"
++
++bool zones_config_get_tc_sheath_tau(uint8_t zone_index, float *out_tau_s) { (void)zone_index; (void)out_tau_s; return false; } /* link stub: no sheath compensation */
++
++#define HOLD_S 3600.0f
++#define TGT 120.0f
++typedef struct {
++    int nz;
++    double t_ramp_end;
++    double sum_duty[3], sum_relay[3], mean_err[3];
++    float rmin[3], rmax[3], rmin2[3], rmax2[3], rmin3[3], rmax3[3], entry_over[3];
++    long n[3], n2[3];
++    int edges[3];
++    bool prev[3];
++    double t_end;
++} acc_t;
++static acc_t A;
++
++static void trace(void *ctx, float t_s, const float sp[SFE_MAX_ZONES], const float rd[SFE_MAX_ZONES], const float duty[SFE_MAX_ZONES],
++                  const bool relay[SFE_MAX_ZONES])
++{
++    (void)ctx;
++    for (int z = 0; z < A.nz; z++) {
++        if (sp[z] < TGT - 0.01f) { A.prev[z] = relay[z]; continue; }
++        if (A.t_ramp_end <= 0.0) A.t_ramp_end = t_s;
++        double h = t_s - A.t_ramp_end;
++        if (h > HOLD_S) continue;
++        A.sum_duty[z] += duty[z];
++        A.sum_relay[z] += relay[z] ? 1.0 : 0.0;
++        A.mean_err[z] += rd[z] - TGT;
++        if (rd[z] < A.rmin[z]) A.rmin[z] = rd[z];
++        if (rd[z] > A.rmax[z]) A.rmax[z] = rd[z];
++        if (h < 1200.0 && rd[z] - TGT > A.entry_over[z]) A.entry_over[z] = rd[z] - TGT;
++        if (h >= 1200.0) { if (rd[z] < A.rmin3[z]) A.rmin3[z] = rd[z]; if (rd[z] > A.rmax3[z]) A.rmax3[z] = rd[z]; }
++        if (h >= HOLD_S * 0.5) { if (rd[z] < A.rmin2[z]) A.rmin2[z] = rd[z]; if (rd[z] > A.rmax2[z]) A.rmax2[z] = rd[z]; A.n2[z]++; }
++        if (relay[z] != A.prev[z]) A.edges[z]++;
++        A.prev[z] = relay[z];
++        A.n[z]++;
++    }
++}
++
++static bool plant(int which, sim_kiln_cfg_t *c, const char **name)
++{
++    sim_kiln_owner_params_t p;
++    sim_kiln_owner_params_default(&p);
++    sim_kiln_owner_params_real(&p, SIM_OWNER_REAL_NOMINAL);
++    if (which == 0) { p.tc = SIM_OWNER_TC_TUBE; *name = "owner tube 3z"; return sim_kiln_preset_owner(&p, c); }
++    if (which == 1) { p.tc = SIM_OWNER_TC_BARE; *name = "owner bare 3z"; return sim_kiln_preset_owner(&p, c); }
++    if (which == 2) { p.tc = SIM_OWNER_TC_TUBE; p.zones = 1; *name = "owner tube 1z (whole kiln, one TC)"; return sim_kiln_preset_owner(&p, c); }
++    if (which == 3) { sim_kiln_size_params_t s; sim_kiln_size_params_default(&s); s.size = 2.0f; s.zones = 1; *name = "large 1z (size 2, 6 h tau)"; return sim_kiln_preset_sized(&s, c); }
++    if (which == 4) { sim_kiln_size_params_t s; sim_kiln_size_params_default(&s); s.size = 2.0f; s.zones = 3; *name = "large 3z (size 2, 6 h tau)"; return sim_kiln_preset_sized(&s, c); }
++    return false;
++}
++
++/* KILN_HACC_CONE6=1: a full cone 6 firing (150 C/h to 600, 300 C/h to 1100, 120 C/h to 1222, 10 min hold) on the plants; reports relay pulses (off->on) per hour per zone. */
++static int cone6_main(void)
++{
++    for (int which = 0; which < 5; which++) {
++        sfe_cfg_t cfg;
++        sfe_cfg_default(&cfg); cfg.heater_carry = true;
++        const char *name = "";
++        if (!plant(which, &cfg.plant, &name)) continue;
++        sfe_bootstrap_apply(&cfg, 1300.0f, SFE_BOOT_DEFAULT);
++        cfg.n_seg = 3;
++        cfg.seg[0].rate_c_per_hr = 150.0f; cfg.seg[0].target_c = 600.0f; cfg.seg[0].hold_s = 0.0f;
++        cfg.seg[1].rate_c_per_hr = 300.0f; cfg.seg[1].target_c = 1100.0f; cfg.seg[1].hold_s = 0.0f;
++        cfg.seg[2].rate_c_per_hr = 120.0f; cfg.seg[2].target_c = 1222.0f; cfg.seg[2].hold_s = 600.0f;
++        cfg.ramp_assist = true;
++        cfg.stagger_windows = true;
++        static sfe_result_t r;
++        memset(&r, 0, sizeof(r));
++        if (!sfe_run(&cfg, &r)) { printf("%s: sfe_run failed\n", name); continue; }
++        double h = r.total_s / 3600.0;
++        printf("CONE6 plant=\"%s\" total_h=%.2f timed_out=%d peak_c=%.0f", name, h, (int)r.timed_out, r.max_reading_c[0]);
++        for (int z = 0; z < cfg.plant.zone_count; z++) printf(" z%d_pulses=%u (%.1f/h, %.1f switches/h)", z, (unsigned)r.relay_cycles_zone[z], r.relay_cycles_zone[z] / h, 2.0 * r.relay_cycles_zone[z] / h);
++        printf("\n");
++    }
++    return 0;
++}
++
++int main(void)
++{
++    SIM_PLANT_ASSERT_ABI_FRESH();
++    if (getenv("KILN_HACC_CONE6")) return cone6_main();
++    for (int which = 0; which < 5; which++) {
++        sfe_cfg_t cfg;
++        sfe_cfg_default(&cfg); cfg.heater_carry = true;
++        const char *name = "";
++        if (!plant(which, &cfg.plant, &name)) { printf("plant %d unavailable\n", which); continue; }
++        int nz = cfg.plant.zone_count;
++        sfe_bootstrap_apply(&cfg, 1300.0f, SFE_BOOT_DEFAULT);
++        cfg.n_seg = 1;
++        cfg.seg[0].rate_c_per_hr = 60.0f;
++        cfg.seg[0].target_c = TGT;
++        cfg.seg[0].hold_s = HOLD_S;
++        cfg.ramp_assist = true;
++        cfg.stagger_windows = true;
++        cfg.trace = trace;
++        memset(&A, 0, sizeof(A));
++        A.nz = nz;
++        for (int z = 0; z < 3; z++) { A.rmin[z] = A.rmin2[z] = A.rmin3[z] = 1e9f; A.rmax[z] = A.rmax2[z] = A.rmax3[z] = -1e9f; A.entry_over[z] = -1e9f; }
++        static sfe_result_t r;
++        memset(&r, 0, sizeof(r));
++        if (!sfe_run(&cfg, &r)) { printf("%s: sfe_run failed\n", name); continue; }
++        printf("PLANT %s zones=%d total_s=%.0f timed_out=%d\n", name, nz, r.total_s, (int)r.timed_out);
++        for (int z = 0; z < nz; z++) {
++            double n = (double)(A.n[z] ? A.n[z] : 1);
++            printf("HOLD plant=\"%s\" zone=%d mean_duty=%.4f delivered=%.4f ripple_pp_c=%.3f ripple_pp_last30_c=%.3f ripple_pp_after20_c=%.3f entry_over_c=%+.2f mean_err_c=%+.3f edges_per_h=%d n=%ld\n", name, z,
++                   A.sum_duty[z] / n, A.sum_relay[z] / n, A.rmax[z] - A.rmin[z], A.rmax2[z] - A.rmin2[z], A.rmax3[z] - A.rmin3[z], A.entry_over[z], A.mean_err[z] / n, A.edges[z], A.n[z]);
++        }
++    }
++    return 0;
++}
+diff --git a/firmware/KilnFW/App/test/sim_hout_acc_pulse.c b/firmware/KilnFW/App/test/sim_hout_acc_pulse.c
+new file mode 100644
+index 000000000..ce7226f87
+--- /dev/null
++++ b/firmware/KilnFW/App/test/sim_hout_acc_pulse.c
+@@ -0,0 +1,87 @@
++// sim_hout_acc_pulse -- HOUT-ACC round 4b task 2: the rise of the MEASURED temperature caused by one minimum on-time pulse (10 s at full power) from a
++// steady 90 C and 600 C, per e3q preset and owner plant. MEASUREMENT ONLY, not in the check suite. A PI loop on the sensors settles the plant at the level
++// (settle_err = largest reading error left, C; a row with settle_err above 1 C did not reach the level and is not a steady state), then the state is copied:
++// branch A keeps the settled duties, branch B adds a full-power pulse (all zones together, or one zone alone). Rise of zone z = max over 1500 s of
++// (reading B - reading A). Reported: all = the largest rise over the zones when all zones pulse; one = the largest over zones z of the rise of z when z alone pulses;
++// z0 = the same for zone 0 only (the bottom zone of the owner kiln). KILN_PULSE_S = pulse length (default 10).
++#define E3Q_AS_LIBRARY
++#include "sim_autotune_e3q.c"
++
++static int pulse_len = 10;
++typedef struct { double all_max, one_max, all_z0, one_z0, settle_err; } pr_t;
++
++static bool pulse_rise(const sim_kiln_cfg_t *c0, double level, pr_t *o)
++{
++    sim_kiln_cfg_t c = *c0;
++    c.sensor_noise_c = 0.0f; c.supply_walk_amp = 0.0f;
++    static sim_kiln_state_t S;
++    sim_kiln_reset(&S, &c);
++    const int nz = c.zone_count;
++    float duty[SIM_KILN_MAX_ZONES] = {0}, integ[SIM_KILN_MAX_ZONES] = {0};
++    double u[3] = {0};
++    if (!m1_hold_u(&c, level, u)) return false;
++    for (int i = 0; i < nz; i++) integ[i] = (float)u[i];
++    const float kp = 0.02f, ki = kp / 1500.0f;
++    for (long t = 0; t < 6 * 3600; t++) {
++        for (int i = 0; i < nz; i++) {
++            const float e = (float)level - sim_kiln_reading_c(&S, &c, i);
++            integ[i] += ki * e; if (integ[i] < 0) integ[i] = 0; if (integ[i] > 1) integ[i] = 1;
++            float d = integ[i] + kp * e; if (e > 40.0f) d = 1.0f; if (d < 0) d = 0; if (d > 1) d = 1;
++            duty[i] = d;
++        }
++        sim_kiln_step(&S, &c, duty, 1.0f);
++    }
++    double e0 = 0.0; for (int i = 0; i < nz; i++) { double e = fabs(sim_kiln_reading_c(&S, &c, i) - level); if (e > e0) e0 = e; }
++    o->settle_err = e0;
++    static sim_kiln_state_t A, B;
++    static float ra[1500][SIM_KILN_MAX_ZONES];
++    A = S;
++    for (int t = 0; t < 1500; t++) { sim_kiln_step(&A, &c, duty, 1.0f); for (int i = 0; i < nz; i++) ra[t][i] = sim_kiln_reading_c(&A, &c, i); }
++    o->all_max = o->one_max = -1e9; o->all_z0 = o->one_z0 = 0.0;
++    for (int mode = 0; mode <= nz; mode++) { /* mode 0: all zones pulse; mode k: zone k-1 alone */
++        B = S;
++        double best[SIM_KILN_MAX_ZONES]; for (int i = 0; i < nz; i++) best[i] = -1e9;
++        for (int t = 0; t < 1500; t++) {
++            float db[SIM_KILN_MAX_ZONES];
++            for (int i = 0; i < nz; i++) db[i] = (t < pulse_len && (mode == 0 || i == mode - 1)) ? 1.0f : duty[i];
++            sim_kiln_step(&B, &c, db, 1.0f);
++            for (int i = 0; i < nz; i++) { const double r = (double)sim_kiln_reading_c(&B, &c, i) - (double)ra[t][i]; if (r > best[i]) best[i] = r; }
++        }
++        if (mode == 0) { for (int i = 0; i < nz; i++) if (best[i] > o->all_max) o->all_max = best[i]; o->all_z0 = best[0]; }
++        else { if (best[mode - 1] > o->one_max) o->one_max = best[mode - 1]; if (mode == 1) o->one_z0 = best[0]; }
++    }
++    return true;
++}
++
++static void row(const char *name, const sim_kiln_cfg_t *p)
++{
++    pr_t a, b;
++    if (!pulse_rise(p, 90.0, &a) || !pulse_rise(p, 600.0, &b)) { printf("PR plant=%s: no hold duty\n", name); return; }
++    printf("PR plant=%s zones=%d pulse_s=%d all90=%.2f one90=%.2f z0all90=%.2f z0one90=%.2f all600=%.2f one600=%.2f z0all600=%.2f z0one600=%.2f settle_err90=%.2f settle_err600=%.2f power_w0=%.0f\n",
++           name, p->zone_count, pulse_len, a.all_max, a.one_max, a.all_z0, a.one_z0, b.all_max, b.one_max, b.all_z0, b.one_z0, a.settle_err, b.settle_err, (double)p->zone[0].plant.heater_power_w);
++    fflush(stdout);
++}
++
++int main(void)
++{
++    SIM_PLANT_ASSERT_ABI_FRESH();
++    if (getenv("KILN_PULSE_S")) pulse_len = atoi(getenv("KILN_PULSE_S"));
++    for (size_t k = 0; k_set_full[k].name; k++) {
++        sim_kiln_cfg_t p;
++        if (e3q_plant(k_set_full[k].name, &p)) row(k_set_full[k].name, &p);
++    }
++    for (int w = 0; w < 4; w++) {
++        sim_kiln_cfg_t p;
++        const char *name = "";
++        sim_kiln_owner_params_t op;
++        sim_kiln_owner_params_default(&op);
++        sim_kiln_owner_params_real(&op, SIM_OWNER_REAL_NOMINAL);
++        bool ok = false;
++        if (w == 0) { op.tc = SIM_OWNER_TC_TUBE; name = "owner_tube_3z"; ok = sim_kiln_preset_owner(&op, &p); }
++        if (w == 1) { op.tc = SIM_OWNER_TC_BARE; name = "owner_bare_3z"; ok = sim_kiln_preset_owner(&op, &p); }
++        if (w == 2) { op.tc = SIM_OWNER_TC_TUBE; op.zones = 1; name = "owner_tube_1z"; ok = sim_kiln_preset_owner(&op, &p); }
++        if (w == 3) { op.tc = SIM_OWNER_TC_BARE; op.zones = 1; name = "owner_bare_1z"; ok = sim_kiln_preset_owner(&op, &p); }
++        if (ok) row(name, &p);
++    }
++    return 0;
++}
+diff --git a/firmware/KilnFW/App/test/sim_realexec.c b/firmware/KilnFW/App/test/sim_realexec.c
+index 8f932d0b4..8fb4e28fd 100644
+--- a/firmware/KilnFW/App/test/sim_realexec.c
++++ b/firmware/KilnFW/App/test/sim_realexec.c
+@@ -419,6 +419,7 @@ static void rx_one_tick(void)
+         s_mg_wd = dc < dl ? dc : dl;
+     }
+     g_task_delay_budget = 1;
++    if (getenv("KILN_HACC_NOCARRY") != NULL) for (int z = 0; z < 3; z++) heater_output_set_carry(&s_exec.zones[z].heater_state, false); /* HOUT-ACC round 4b: the dev rendering inside this build (the executor sets carry at run start) */
+     if (setjmp(g_task_delay_jmp) == 0) {
+         executor_task_entry(NULL);
+     }
+@@ -589,7 +590,7 @@ static bool rx_fire(const rx_row_t *row, rx_fault_t fault, int fault_zone, float
+     const float slide_cpm = getenv("RX_SLIDE_CPM") ? (float)atof(getenv("RX_SLIDE_CPM")) : 0.3f;
+     for (int z = 0; z < NZ; z++) s_ts_first_s[z] = -1.0;
+     const float step_c = getenv("RX_STEP_C") ? (float)atof(getenv("RX_STEP_C")) : -200.0f;
+-    FILE *trace = getenv("RX_TRACE") ? fopen(getenv("RX_TRACE"), "wb") : NULL; /* RX_TRACE=<file>: one CSV row per 10 s for offline detector studies (STEPFAULT_STUDY.md); off by default */
++    FILE *trace = getenv("RX_TRACE") ? fopen(getenv("RX_TRACE"), "wb") : (getenv("KILN_HACC_RXTRACE") ? fopen(getenv("KILN_HACC_RXTRACE"), "wb") : NULL); /* KILN_HACC_RXTRACE: the same trace without refusing the self-check (HOUT-ACC round 4b) */ /* RX_TRACE=<file>: one CSV row per 10 s for offline detector studies (STEPFAULT_STUDY.md); off by default */
+     double tr_on[NZ] = {0, 0, 0}, tr_ct[NZ] = {0, 0, 0}, tr_n = 0.0;
+     if (trace) fprintf(trace, "t,sp,seg,dwell,lock,gate,state,stretch,arrwait,rt0,rt1,rt2,m0,m1,m2,s0,s1,s2,d0,d1,d2,ct0,ct1,ct2,bo0,bo1,bo2,inj\n");
+     /* stuckhold study switches (docs/sim/STUCKHOLD_STUDY.md), default off. RX_TRACE2=<csv>: one row per 10 s with the per-zone numbers a stuck-reading detector would use
+@@ -816,6 +817,9 @@ static bool rx_fire(const rx_row_t *row, rx_fault_t fault, int fault_zone, float
+                 tr_on[0] = tr_on[1] = tr_on[2] = tr_ct[0] = tr_ct[1] = tr_ct[2] = 0.0, tr_n = 0.0;
+             }
+         }
++        { static FILE *wt = NULL; static int wt_init = 0; /* HACC-R4c: KILN_HACC_WTRACE=<csv>[,t0]: one row per zone per window start */
++          if (!wt_init) { wt_init = 1; if (getenv("KILN_HACC_WTRACE")) { wt = fopen(getenv("KILN_HACC_WTRACE"), "wb"); if (wt) fprintf(wt, "t,z,sp,meas,sensor,duty,onms,carry,lock,backoff,lag,rt,seg,dwell\n"); } }
++          if (wt && t >= (getenv("KILN_HACC_WTRACE_T0") ? atof(getenv("KILN_HACC_WTRACE_T0")) : 0.0)) for (int z = 0; z < nz; z++) if (s_exec.zones[z].heater_state.window_elapsed_ms == 0u) fprintf(wt, "%.0f,%d,%.1f,%.1f,%.1f,%.4f,%u,%u,%d,%.1f,%.1f,%d,%d,%d\n", t, z, (double)s_exec.target_c, (double)meas[z], (double)s_ps.zone[z].sensor_node_c, (double)s_exec.zones[z].duty, (unsigned)s_exec.zones[z].heater_state.on_ms_this_window, (unsigned)s_exec.zones[z].heater_state.carry_ms, (int)s_exec.ramp_lock_held, (double)s_exec.zones[z].lead_backoff_c, (double)(s_exec.target_c - meas[z]), (int)s_exec.zones[z].rt_active, (int)s_exec.segment_index, (int)s_exec.dwelling); }
+         { static int hits_seen = 0; if (g4follow_hits != hits_seen) { hits_seen = g4follow_hits; printf("G4FOLLOW_ENTER at %.0f s zone %d (true S bot/mid/top %.0f %.0f %.0f C, reading z %.0f C)\n", t, g4follow_zone, (double)s_ps.zone[0].sensor_node_c, (double)s_ps.zone[1].sensor_node_c, (double)s_ps.zone[2].sensor_node_c, (double)s_exec.zones[g4follow_zone].actual_c); } }
+         if (rt_at_s >= 0.0 && !rt_forced && t >= rt_at_s && rt_zone >= 0 && rt_zone < nz) {
+             rt_forced = true;
+@@ -1113,6 +1117,7 @@ static int rx_selfcheck(void)
+     for (unsigned k = 0; k < sizeof(rows) / sizeof(rows[0]); k++) {
+         rx_row_t row;
+         rx_out_t o;
++        if (getenv("KILN_HACC_FS_ONLY") && rows[k].guard != 9) continue; /* HOUT-ACC round 4b: only the finshort row */
+         s_ntrip = 0, s_refused = false, s_maxramp = rows[k].ramp_ceiling;
+         s_variant = (sim_owner_real_t)0;
+         s_ctot_x_sc = rows[k].guard == 9 ? 1.1f : 1.0f;
+@@ -1141,6 +1146,7 @@ static int rx_selfcheck(void)
+             rx_sc_check("first run-fault time (s)", t, rows[k].trip_s, 20.0);
+         }
+     }
++    if (getenv("KILN_HACC_FS_ONLY")) return 0;
+     /* g4follow: pins the production call site (g4follow_try in the guard-trip branch of the executor tick) and the model requirement end to end. brtf6slow, zone 0 reading sliding down 0.3 C/min from
+      * 1000 C: guard 4 trips at the rail. The built-in rows carry no stored model, so ride-through could give the zone no heat: g4follow_try is called (a call site that is removed or short-circuited
+      * leaves the counter at 0), refuses, and the run ends in the guard 4 fault at the second dev ends it (33861 s). The hand-off itself is pinned by test_g4follow_try (unit) with models. */
+diff --git a/firmware/KilnFW/App/test/sim_rtct_study.c b/firmware/KilnFW/App/test/sim_rtct_study.c
+index 179b4f56d..1d3012a5f 100644
+--- a/firmware/KilnFW/App/test/sim_rtct_study.c
++++ b/firmware/KilnFW/App/test/sim_rtct_study.c
+@@ -90,7 +90,7 @@ static float g_zr[100000];  /* true reading of the ride-through zone per second
+ static void schedule(float d, int *longest_off, int *shortest_on)
+ {
+     heater_output_cfg_t hc = {.window_ms = HEATER_DEFAULT_WINDOW_MS, .min_on_ms = HEATER_DEFAULT_MIN_ON_MS, .min_off_ms = HEATER_DEFAULT_MIN_OFF_MS};
+-    heater_output_state_t hs;
++    heater_output_state_t hs = {0};
+     heater_output_reset(&hs);
+     int off = 0, on = 0, lo = 0, so = 1 << 30;
+     for (int t = 0; t < 7200; t++) {
+@@ -115,8 +115,9 @@ static float run(const sim_kiln_cfg_t *base, float T, float d, bool weld, float
+     g_first_win_end = -1;
+     bool prev_open = false;
+     heater_output_cfg_t hc = {.window_ms = HEATER_DEFAULT_WINDOW_MS, .min_on_ms = HEATER_DEFAULT_MIN_ON_MS, .min_off_ms = HEATER_DEFAULT_MIN_OFF_MS};
+-    heater_output_state_t hs;
++    heater_output_state_t hs = {0};
+     heater_output_reset(&hs);
++    heater_output_set_carry(&hs, true); /* HOUT-ACC: a firing, as the executor's zone outputs */
+     thermal_guard_state_t gs;
+     thermal_guard_reset(&gs);
+     ridethru_win_t win;
+@@ -157,7 +158,7 @@ static float run(const sim_kiln_cfg_t *base, float T, float d, bool weld, float
+         memset(&in, 0, sizeof(in));
+         in.measurement_c = NAN; in.dt_s = 1.0f;
+         in.commanded_duty = d;
+-        in.relay_held_off = (d > 0.0f && d * 60.0f < 10.0f) || hold;
++        in.relay_held_off = (d > 0.0f && heater_output_window_rendered_off(&hs)) || hold; /* HOUT-ACC: the rendered state (was: d*60 < 10) */
+         in.ct_evidence = true; in.ct_current_a = ct; in.ct_weld_threshold_a = CT_THR_A;
+         if (thermal_guard_ct_tick(&gs, &in)) {
+             if (w && !g_p2 && w->today < 0) w->today = t;
+diff --git a/firmware/KilnFW/App/test/sim_tc_ridethrough.c b/firmware/KilnFW/App/test/sim_tc_ridethrough.c
+index c5f0950f1..6576f137a 100644
+--- a/firmware/KilnFW/App/test/sim_tc_ridethrough.c
++++ b/firmware/KilnFW/App/test/sim_tc_ridethrough.c
+@@ -262,8 +262,9 @@ static bool run_one(const run_t *R, res_t *out)
+         thermal_cfg_for(&gcfg[z]);
+     }
+     heater_output_cfg_t hcfg = {.window_ms = 60000u, .min_on_ms = 10000u, .min_off_ms = 2000u};
+-    heater_output_state_t hst;
++    heater_output_state_t hst = {0};
+     heater_output_reset(&hst);
++    heater_output_set_carry(&hst, true); /* HOUT-ACC: a firing, as the executor's zone outputs */
+     ridethru_win_t rwin;
+     ridethru_win_reset(&rwin);
+     thermal_guard_state_t cgs;
+@@ -449,7 +450,7 @@ static bool run_one(const run_t *R, res_t *out)
+                 thermal_guard_input_t ci;
+                 memset(&ci, 0, sizeof ci);
+                 ci.measurement_c = NAN; ci.dt_s = DT_S; ci.commanded_duty = dd;
+-                ci.relay_held_off = (dd > 0.0f && dd * 60.0f < 10.0f) || hold;
++                ci.relay_held_off = (dd > 0.0f && heater_output_window_rendered_off(&hst)) || hold; /* HOUT-ACC: the rendered state (was: dd*60 < 10) */
+                 ci.ct_evidence = true; ci.ct_current_a = ct_a; ci.ct_weld_threshold_a = 1.5f;
+                 if (thermal_guard_ct_tick(&cgs, &ci)) {
+                     if (out->det_t < 0.0) { out->det_t = t; out->det_d = dd; }
+diff --git a/firmware/KilnFW/App/test/sim_tube_study.c b/firmware/KilnFW/App/test/sim_tube_study.c
+index 6be81aa93..98f55d8b4 100644
+--- a/firmware/KilnFW/App/test/sim_tube_study.c
++++ b/firmware/KilnFW/App/test/sim_tube_study.c
+@@ -594,7 +594,7 @@ static void guard_trace(void *vctx, float t_s, const float sp[SFE_MAX_ZONES], co
+                 in.ct_weld_threshold_a = 3.0f;
+             }
+         }
+-        in.relay_held_off = duty[i] > 0.0f && duty[i] * 60.0f < 10.0f; /* under the 10 s minimum on-time of a 60 s window */
++        in.relay_held_off = duty[i] > 0.0f && sfe_heater_state((int)i) != NULL && heater_output_window_rendered_off(sfe_heater_state((int)i)); /* HOUT-ACC: the rendered state, as the executor's guard 3 input (was: duty*60 < 10, stale once sub-minimum duties are carried) */
+         in.peer_c = raw, in.peer_ok = pok, in.peer_count = (uint8_t)g->nz, in.peer_index_self = (uint8_t)i;
+         { /* ATHIGH (docs/sim/ATHIGH_STUDY.md), default off: KILN_ATHIGH_RELIEF=1 (with KILN_TUBE_CT=1) gives this mirror the executor's guard 1 current-relief inputs: the 1.5 A absolute CT floor (the executor's max(i_present, 1.5 A)) and every channel's own setpoint for the peer-over-setpoint gate. Without it the relief is inert here (G1SLOW_STUDY.md section 13). */
+             static int athigh_relief = -1;
+@@ -1141,7 +1141,7 @@ static void firing(const study_cfg_t *sc, const sfe_zone_t z[SFE_MAX_ZONES], boo
+     int nzr = NZ; /* zones of this run: 3, or 1 for the tcdrop one-zone kiln (s_tcd_one_zone) */
+     own_defaults(sc->tc);
+     sfe_cfg_t cfg;
+-    sfe_cfg_default(&cfg);
++    sfe_cfg_default(&cfg); cfg.heater_carry = true; // HOUT-ACC
+     if (s_preset_name) sim_kiln_preset_by_name(s_preset_name, &cfg.plant);
+     else {
+         sim_kiln_preset_owner(&s_own, &cfg.plant);
+diff --git a/firmware/KilnFW/App/test/test_heater_output.c b/firmware/KilnFW/App/test/test_heater_output.c
+index 0d37002d7..e7254ad58 100644
+--- a/firmware/KilnFW/App/test/test_heater_output.c
++++ b/firmware/KilnFW/App/test/test_heater_output.c
+@@ -1,7 +1,168 @@
+ #include "test_common.h"
+ #include <math.h>
++#include <stdio.h>
+ #include "../drivers/control/heater_output.h"
+ 
++
++/* ---- HOUT-ACC: carry-over of sub-minimum on-times ------------------------- */
++typedef struct { double frac; unsigned pulses; unsigned min_pulse_ms; unsigned max_carry; } hacc_result_t;
++
++/* 100 ms ticks so the rendered on-time is not quantized to whole seconds. pulses = relay OFF->ON edges (each has one ON->OFF edge: switches = 2 x pulses). */
++static hacc_result_t hacc_run(const heater_output_cfg_t *cfg, float duty, unsigned total_s)
++{
++    heater_output_state_t s = {0};
++    heater_output_reset(&s);
++    heater_output_set_carry(&s, true);
++    hacc_result_t r = {0, 0, 0xFFFFFFFFu, 0};
++    unsigned on = 0, pulse = 0;
++    bool prev = false;
++    for (unsigned t = 0; t < total_s * 10u; ++t) {
++        bool o = heater_output_duty(&s, cfg, duty, 100);
++        if (o) on++;
++        if (s.carry_ms > r.max_carry) r.max_carry = s.carry_ms;
++        if (o && !prev) { r.pulses++; pulse = 0; }
++        if (!o && prev && pulse * 100u < r.min_pulse_ms) r.min_pulse_ms = pulse * 100u;
++        if (o) pulse++;
++        prev = o;
++    }
++    r.frac = (double)on / (double)(total_s * 10u);
++    return r;
++}
++
++static void heater_output_hout_acc_tests(void)
++{
++    TEST_SECTION("heater_output HOUT-ACC carry");
++    heater_output_cfg_t cfg = {.window_ms = 60000, .min_on_ms = 10000, .min_off_ms = 100};
++    static const float duties[] = {0.01f, 0.03f, 0.05f, 0.10f, 0.16f, 0.1667f, 0.25f, 0.5f, 0.9f, 1.0f};
++    for (unsigned i = 0; i < sizeof(duties) / sizeof(duties[0]); ++i) {
++        hacc_result_t r = hacc_run(&cfg, duties[i], 3600u);
++        printf("HOUTACC_TABLE duty=%.4f frac=%.4f pulses_per_h=%u switches_per_h=%u min_pulse_ms=%u max_carry=%u\n", duties[i], r.frac,
++               r.pulses, 2u * r.pulses, r.min_pulse_ms == 0xFFFFFFFFu ? 0u : r.min_pulse_ms, r.max_carry);
++        /* within one pulse (10 s of 3600 = 0.0028) for the smallest duties, 2 % of full scale otherwise */
++        double tol = duties[i] < 0.1f ? 10.0 / 3600.0 + 0.001 : 0.02;
++        TEST_CHECK(fabs(r.frac - duties[i]) <= tol, "HOUT-ACC: 60 min relay-on fraction equals the commanded duty");
++        TEST_CHECK(r.min_pulse_ms == 0xFFFFFFFFu || r.min_pulse_ms >= 10000u, "HOUT-ACC: no pulse shorter than the minimum on-time");
++        TEST_CHECK(r.pulses <= 60u, "HOUT-ACC: at most one pulse (one ON and one OFF) per window: 60 pulses = 120 switches per hour");
++        TEST_CHECK(r.max_carry <= 10000u, "HOUT-ACC: carry never exceeds the minimum on-time");
++    }
++    {
++        hacc_result_t r = hacc_run(&cfg, 0.05f, 3600u);
++        TEST_CHECK(r.pulses >= 14u && r.pulses <= 19u, "HOUT-ACC: about 15 pulses/h at duty 0.05 (a pulse every 4 windows: 12 s of carried on-time)");
++        r = hacc_run(&cfg, 0.1667f, 3600u);
++        TEST_CHECK(r.pulses >= 59u, "HOUT-ACC: a pulse every window at duty 0.1667");
++    }
++    /* alternating 0.3 / 0.0 per window: no leak of carry across the zero window */
++    {
++        heater_output_state_t s = {0};
++        heater_output_reset(&s);
++        heater_output_set_carry(&s, true);
++        unsigned on = 0;
++        for (unsigned w = 0; w < 60; ++w) {
++            float d = (w & 1u) ? 0.0f : 0.3f;
++            for (unsigned t = 0; t < 60; ++t) if (heater_output_duty(&s, &cfg, d, 1000)) on++;
++        }
++        /* 30 windows of 0.3 = 18000 ms each; none of the 0.0 windows may be on (the hold may finish a pulse only) */
++        TEST_CHECK(on == 30u * 18u, "HOUT-ACC: alternating 0.3/0.0 delivers exactly the 0.3 windows");
++        TEST_CHECK(s.carry_ms == 0, "HOUT-ACC: no carry after a duty-0 window");
++    }
++    /* carry cleared at duty 0 (mid-window zero is enough) */
++    {
++        heater_output_state_t s = {0};
++        heater_output_reset(&s);
++        heater_output_set_carry(&s, true);
++        heater_output_duty(&s, &cfg, 0.05f, 0);
++        TEST_CHECK(s.carry_ms == 3000u, "HOUT-ACC: 0.05 of 60 s = 3 s carried");
++        heater_output_duty(&s, &cfg, 0.0f, 1000);
++        TEST_CHECK(s.carry_ms == 0, "HOUT-ACC: duty exactly 0 clears the carry");
++        heater_output_duty(&s, &cfg, 0.05f, 60000);
++        heater_output_duty(&s, &cfg, NAN, 1000);
++        TEST_CHECK(s.carry_ms == 0, "HOUT-ACC: NaN duty (treated as 0) clears the carry");
++    }
++    /* force_off, reset, seed_phase, relay-step reseed, cfg change */
++    {
++        heater_output_state_t s = {0};
++        heater_output_reset(&s);
++        heater_output_set_carry(&s, true);
++        heater_output_duty(&s, &cfg, 0.05f, 0);
++        heater_output_force_off(&s);
++        TEST_CHECK(s.carry_ms == 0, "HOUT-ACC: force_off (trip, latch, pause, stop) clears the carry");
++        heater_output_duty(&s, &cfg, 0.05f, 0);
++        heater_output_reset(&s);
++        TEST_CHECK(s.carry_ms == 0, "HOUT-ACC: reset (run start / run stop) clears the carry");
++        heater_output_duty(&s, &cfg, 0.05f, 0);
++        heater_output_seed_phase(&s, 60000, 20000);
++        TEST_CHECK(s.carry_ms == 0, "HOUT-ACC: window reseed (seed_phase) clears the carry");
++        heater_output_reset(&s);
++        heater_output_duty_relay_step(&s, &cfg, 0.05f, 0, false);
++        TEST_CHECK(s.carry_ms == 3000u, "HOUT-ACC: relay step without a level change carries");
++        heater_output_duty_relay_step(&s, &cfg, 0.05f, 1000, true);
++        TEST_CHECK(s.carry_ms == 3000u, "HOUT-ACC: relay step reseed restarts the carry from this window only");
++        heater_output_reset(&s);
++        heater_output_duty(&s, &cfg, 0.05f, 0);
++        heater_output_cfg_t c2 = cfg; c2.window_ms = 30000;
++        heater_output_duty(&s, &c2, 0.05f, 60000);
++        TEST_CHECK(s.carry_ms == 1500u, "HOUT-ACC: a window change drops the old carry (only the new 0.05*30 s remains)");
++        heater_output_reset(&s);
++        heater_output_duty(&s, &cfg, 0.05f, 0);
++        heater_output_cfg_t c3 = cfg; c3.min_on_ms = 15000; c3.window_ms = 60000;
++        heater_output_duty(&s, &c3, 0.05f, 60000);
++        TEST_CHECK(s.carry_ms == 3000u, "HOUT-ACC: a minimum on-time change drops the old carry");
++    }
++    /* the >= at the minimum on-time: want exactly min_on fires */
++    {
++        heater_output_state_t s = {0};
++        heater_output_reset(&s);
++        heater_output_set_carry(&s, true);
++        heater_output_cfg_t c = {.window_ms = 60000, .min_on_ms = 12000, .min_off_ms = 100};
++        bool r = heater_output_duty(&s, &c, 0.2f, 0); /* exactly 12000 ms */
++        TEST_CHECK(r && s.on_ms_this_window == 12000u, "HOUT-ACC: an on-time exactly equal to the minimum fires");
++    }
++    /* windows of 20 s and 600 s stored */
++    {
++        heater_output_cfg_t c20 = {.window_ms = 20000, .min_on_ms = 10000, .min_off_ms = 100};
++        heater_output_cfg_t c600 = {.window_ms = 600000, .min_on_ms = 10000, .min_off_ms = 100};
++        hacc_result_t a = hacc_run(&c20, 0.2f, 3600u);
++        hacc_result_t b = hacc_run(&c600, 0.02f, 3600u * 4u);
++        TEST_CHECK(fabs(a.frac - 0.2) <= 0.02 && a.pulses <= 180u, "HOUT-ACC: 20 s window delivers the duty");
++        TEST_CHECK(fabs(b.frac - 0.02) <= 0.02 && b.pulses <= 24u, "HOUT-ACC: 600 s window delivers the duty");
++    }
++    /* the per-state switch: off (default) is the dev rendering, on is the carry */
++    {
++        heater_output_state_t off = {0};
++        heater_output_reset(&off);
++        TEST_CHECK(!off.carry_enabled, "HOUT-ACC switch: a fresh state has the carry off");
++        unsigned on = 0;
++        for (unsigned t = 0; t < 3600u * 10u; ++t) if (heater_output_duty(&off, &cfg, 0.1f, 100)) on++;
++        TEST_CHECK(on == 0u && off.carry_ms == 0u, "HOUT-ACC switch: carry off drops duty 0.1 (6 s < 10 s minimum) exactly as dev");
++        on = 0;
++        for (unsigned t = 0; t < 3600u * 10u; ++t) if (heater_output_duty(&off, &cfg, 0.5f, 100)) on++;
++        TEST_CHECK(on == 18000u, "HOUT-ACC switch: carry off renders an above-minimum duty as dev (half of 3600 s)");
++        heater_output_state_t onst = {0};
++        heater_output_reset(&onst);
++        heater_output_set_carry(&onst, true);
++        on = 0;
++        for (unsigned t = 0; t < 3600u * 10u; ++t) if (heater_output_duty(&onst, &cfg, 0.1f, 100)) on++;
++        TEST_CHECK(on > 3000u, "HOUT-ACC switch: carry on delivers duty 0.1");
++        heater_output_reset(&onst);
++        TEST_CHECK(onst.carry_enabled, "HOUT-ACC switch: reset keeps the setting");
++        heater_output_duty(&onst, &cfg, 0.05f, 0);
++        heater_output_set_carry(&onst, false);
++        TEST_CHECK(!onst.carry_enabled && onst.carry_ms == 0u, "HOUT-ACC switch: turning it off clears the carry");
++        heater_output_set_carry(&onst, true);
++        TEST_CHECK(onst.carry_enabled && onst.carry_ms == 0u, "HOUT-ACC switch: set_carry(true) starts from no carry");
++        /* rendered-off helper */
++        heater_output_state_t h = {0};
++        heater_output_reset(&h);
++        TEST_CHECK(!heater_output_window_rendered_off(&h), "HOUT-ACC helper: no window started is not rendered off");
++        heater_output_duty(&h, &cfg, 0.1f, 1000);
++        TEST_CHECK(heater_output_window_rendered_off(&h), "HOUT-ACC helper: a dropped window reads rendered off");
++        heater_output_state_t g = {0};
++        heater_output_reset(&g);
++        heater_output_duty(&g, &cfg, 0.5f, 1000);
++        TEST_CHECK(!heater_output_window_rendered_off(&g), "HOUT-ACC helper: a firing window is not rendered off");
++    }
++}
++
+ void run_test_heater_output(void)
+ {
+     TEST_SECTION("heater_output");
+@@ -261,19 +422,27 @@ void run_test_heater_output(void)
+                    "45 s against a 20 s min-on fails -- the bound is 3x THIS cfg's min-on");
+     }
+ 
+-    /* The behaviour the rule protects: the bench's broken pairing renders a
+-     * real commanded duty as nothing at all. This is the bug, pinned. */
++    /* The behaviour the rule protects, as it is since HOUT-ACC: the bench's broken
++     * pairing (2000 ms window, 10 s floor clamped to the window) used to render a
++     * real commanded duty as nothing at all. The carry now defers the short on-time
++     * until it reaches the minimum, so the relay does close (the config layer still
++     * refuses such a window; this is the defence-in-depth path). */
+     {
+         heater_output_state_t s = {0};
+         heater_output_cfg_t cfg = {.window_ms = 2000, .min_on_ms = 0, .min_off_ms = 100};
+         heater_output_reset(&s);
++        heater_output_set_carry(&s, true);
+         bool ever_on = false;
+         for (int i = 0; i < 100; ++i) { /* 20 s of ticks, ten whole windows */
+             ever_on |= heater_output_duty(&s, &cfg, 0.4f, 200);
+         }
+-        TEST_CHECK(!ever_on,
+-                   "duty 0.4 in a 2000 ms window never closes the relay -- the zone-0 defect, reproduced");
+-        TEST_CHECK(s.cycle_count == 0, "not one relay transition in ten windows of commanded heat");
++        TEST_CHECK(ever_on, "HOUT-ACC: duty 0.4 in a 2000 ms window now closes the relay once the carry reaches the minimum");
++        TEST_CHECK(s.cycle_count > 0, "and the relay switches");
++        heater_output_state_t d = {0};
++        heater_output_reset(&d); /* carry off = dev: that duty never closes */
++        bool d_on = false;
++        for (int i = 0; i < 100; ++i) d_on |= heater_output_duty(&d, &cfg, 0.4f, 200);
++        TEST_CHECK(!d_on, "with the carry off the same duty never closes the relay (dev behaviour)");
+     }
+ 
+     /* And a correctly sized window renders that same duty as a real
+@@ -502,4 +671,6 @@ void run_test_heater_output(void)
+             }
+         }
+     }
++
++    heater_output_hout_acc_tests();
+ }
+diff --git a/firmware/KilnFW/App/test/test_profile_executor_prestart.c b/firmware/KilnFW/App/test/test_profile_executor_prestart.c
+index d520d878d..f15efa4d1 100644
+--- a/firmware/KilnFW/App/test/test_profile_executor_prestart.c
++++ b/firmware/KilnFW/App/test/test_profile_executor_prestart.c
+@@ -4788,6 +4788,7 @@ static void test_run_refuses_at_atomic_heat_claim_gate(void)
+     TEST_CHECK(g_heat_zone_claim_begin_calls == 2, "the gate is attempted exactly once per profile_executor_run() call");
+     TEST_CHECK(g_last_heat_zone_claimant == RELAY_HEAT_ZONE_CLAIM_PROFILE,
+               "profile_executor_run() must claim as PROFILE, not AUTOTUNE");
++    TEST_CHECK(s_exec.zones[0].heater_state.carry_enabled, "HOUT-ACC: a firing's zone heater output carries sub-minimum on-times");
+ 
+     profile_executor_halt();
+     TEST_CHECK(g_heat_zone_claim_end_calls >= 1, "halt() must release the heat claim it just took");
+@@ -6140,7 +6141,7 @@ static rtw_res_t *rtw_run_fn(rtw_dfn_t fn, float pa, float pb, bool weld, float
+         thermal_guard_input_t gin;
+         memset(&gin, 0, sizeof(gin));
+         gin.dt_s = 1.0f; gin.measurement_c = NAN; gin.commanded_duty = d;
+-        gin.relay_held_off = d > 0.0f && z->heater_state.window_started && z->heater_state.on_ms_this_window == 0 && !z->heater_state.relay_on;
++        gin.relay_held_off = d > 0.0f && heater_output_window_rendered_off(&z->heater_state);
+         const bool stale = (g_rtw_stale_every > 0 && t % g_rtw_stale_every == 0) ||
+                            (g_rtw_stale_at >= 0 && r.windows > 0 && t >= r.open_t[0] + g_rtw_stale_at && t < r.open_t[0] + g_rtw_stale_at + g_rtw_stale_len);
+         const bool blocked = g_rtw_block_from >= 0 && t >= g_rtw_block_from && t < g_rtw_block_from + g_rtw_block_len;
+@@ -6246,6 +6247,15 @@ static void test_rtct_window_interval_and_refusals(void)
+         TEST_CHECK(ridethru_win_step(&w, &in), "running, evidence, natural off, due: the first window opens at once");
+         in.tripped = true;
+         TEST_CHECK(!ridethru_win_step(&w, &in) && w.left_s == 0.0f && w.owed_s == 0.0f && w.pay_duty == 0.0f, "a trip closes the window and zeroes the debt");
++        { /* HOUT-ACC: the shadow renders like the executor's heater (carry setting copied with the state), so the debt compares like with like */
++            for (int on = 0; on < 2; on++) {
++                heater_output_state_t hz; memset(&hz, 0, sizeof hz); heater_output_reset(&hz); heater_output_set_carry(&hz, on != 0);
++                ridethru_win_t sw; ridethru_win_reset(&sw);
++                ridethru_win_in_t si = {.running = true, .ct_ok = true, .nat_on = false, .d = 0.5f, .dt_s = 1.0f, .d_min = 1.0f / 6.0f, .d_max = 0.95f, .heater = &hz};
++                (void)ridethru_win_step(&sw, &si);
++                TEST_CHECK(sw.shadow.carry_enabled == (on != 0), on ? "HOUT-ACC: the ride-through shadow carries when the executor's heater does" : "HOUT-ACC: the ride-through shadow does not carry when the executor's heater does not");
++            }
++        }
+         rt_setup_three_zones();
+         zone_runtime_t *z = &s_exec.zones[1];
+         z->rt_active = false;
+@@ -25705,6 +25715,7 @@ static void test_e3i_unwind_only_on_a_real_hold(void)
+     bool ok = false;
+     e3i_start_ex(true, ATP_MAX_TEMP_C, -1.0f, -1.0f, 2, err, sizeof(err), &ok);
+     TEST_CHECK(ok, err[0] ? err : "two-segment bootstrap run starts");
++    TEST_CHECK(!s_exec.zones[0].heater_state.carry_enabled, "HOUT-ACC: an autotune run's zone heater output keeps the dev rendering (no carry)");
+     float t = ATP_T0_C, prev_i = 0.0f, worst_drop_first = 0.0f, worst_drop_hold = 0.0f;
+     bool saw_zero_dwell = false;
+     float hold_expect = 0.0f;
+diff --git a/firmware/KilnFW/docs/PID_CONTROL.md b/firmware/KilnFW/docs/PID_CONTROL.md
+index a1c92a37e..3a162a76c 100644
+--- a/firmware/KilnFW/docs/PID_CONTROL.md
++++ b/firmware/KilnFW/docs/PID_CONTROL.md
+@@ -73,9 +73,9 @@ behind `App/drivers/sim/sim_backend.c` (see below).
+   any smaller configured `min_on_ms` to it, so no per-zone edit, HTTP write or
+   backup import can schedule a shorter on-pulse. It is enforced in two places,
+   because window quantization alone does not cover every case — (1) a window's
+-  computed on-time below the floor renders as OFF for that whole window (never
+-  rounded up to a minimum pulse, which is how a relay ends up chattering at low
+-  demand), and (2) a running hold: once the relay is on, an off decision is
++  computed on-time (plus the carry, HOUT-ACC) below the floor renders as OFF for that whole window and
++  is carried to the next window (never rounded up to a minimum pulse, which is how a relay
++  ends up chattering at low demand; never dropped either: the long-run on fraction equals the commanded duty), and (2) a running hold: once the relay is on, an off decision is
+   deferred until 10 s of *continuous* on-time has accumulated, across window
+   boundaries if the window is shorter than 10 s.
+ 
+@@ -1131,3 +1131,7 @@ whole matrix and RGA describe the plant near ambient. It does not settle
+ needs a real firing to real cone temperature to answer — an RGA is a
+ steady-state measure at a single operating point, and this is one operating
+ point (near-ambient, all zones driven individually at the same duty step).
++
++## Low duty: carry-over of sub-minimum on-times (HOUT-ACC, firings only)
++
++The time-proportioned heater output (`heater_output.c`) used to render a duty whose on-time is under the 10 s minimum on-time (under 1/6 of a 60 s window) as relay OFF with no carry. A firing zone now carries the short on-time to the next window (at most one minimum pulse, cleared at duty 0, force-off, reset, reseed, window or minimum change), so the delivered fraction equals the commanded duty. The switch is per state (`heater_output_state_t.carry_enabled`): ON for the profile executor's firing zones and its ride-through shadow, OFF for every autotune output (the bootstrap controller and its guards are tuned for the dropped duty). Guard 3 `relay_held_off` is the rendered state (`heater_output_window_rendered_off()`). Detail: `docs/sim/LOWDUTY_STUDY.md`.
+diff --git a/firmware/KilnFW/docs/PID_EXPANSION_PLAN.md b/firmware/KilnFW/docs/PID_EXPANSION_PLAN.md
+index a1954927b..7dbb1278d 100644
+--- a/firmware/KilnFW/docs/PID_EXPANSION_PLAN.md
++++ b/firmware/KilnFW/docs/PID_EXPANSION_PLAN.md
+@@ -2196,7 +2196,7 @@ PID-driven zone calls): a fixed window (`HEATER_DEFAULT_WINDOW_MS` =
+ 60000 ms); at each window boundary, that window's on-time is
+ `duty * window_ms`, quantized — below `max(min_on_ms,
+ HEATER_MIN_ON_MS_FLOOR)` (10000 ms) renders OFF for the whole window (not
+-rounded up), within `min_off_ms` (default 2000 ms) of the full window
++rounded up; since HOUT-ACC 2026-12-24 the on-time is carried to the next window, not dropped), within `min_off_ms` (default 2000 ms) of the full window
+ renders ON for the whole window; and a RUNNING min-on hold independent of
+ the window boundary — once actually on, an off decision is deferred until
+ 10 s of continuous on-time has accumulated, even across a window edge.
+diff --git a/tools/PcTools/src/kilnctrl/plant_sim.py b/tools/PcTools/src/kilnctrl/plant_sim.py
+index b286af63b..4fb78b024 100644
+--- a/tools/PcTools/src/kilnctrl/plant_sim.py
++++ b/tools/PcTools/src/kilnctrl/plant_sim.py
+@@ -1261,6 +1261,10 @@ class _PwmZoneState:
+     relay_on: bool = False
+     on_elapsed_ms: float = 0.0
+     cycle_count: int = 0  # transitions, matching heater_output.c's note_transition()
++    carry_enabled: bool = False  # HOUT-ACC: heater_output_state_t.carry_enabled (the owner's switch; off = dev rendering)
++    carry_ms: float = 0.0  # HOUT-ACC carry-over (heater_output.c carry_ms)
++    carry_window_ms: float = 0.0
++    carry_min_on_ms: float = 0.0
+ 
+ 
+ def _pwm_render(state: _PwmZoneState, duty: float, window_ms: float, min_on_ms: float,
+@@ -1276,6 +1280,8 @@ def _pwm_render(state: _PwmZoneState, duty: float, window_ms: float, min_on_ms:
+     # the on_ms product below start from the same bits the firmware does.
+     duty = float(np.float32(duty))
+     duty = min(max(duty, 0.0), 1.0)
++    if not duty > 0.0:
++        state.carry_ms = 0.0  # HOUT-ACC: no heat wanted, no deferred pulse (every call)
+ 
+     eff_min_on_ms = max(min_on_ms, HEATER_MIN_ON_MS_FLOOR)
+     if eff_min_on_ms > window_ms:
+@@ -1300,10 +1306,31 @@ def _pwm_render(state: _PwmZoneState, duty: float, window_ms: float, min_on_ms:
+         # on/off decision, confirmed against the harness). So narrow
+         # window_ms to float32 too and do the multiply in float32.
+         on_ms = float(int(np.float32(duty) * np.float32(window_ms)))
+-        if on_ms < eff_min_on_ms:
+-            on_ms = 0.0
+-        elif window_ms - on_ms < min_off_ms:
+-            on_ms = window_ms
++        # HOUT-ACC carry-over (heater_output.c): a sub-minimum on-time is deferred, not dropped (only with carry_enabled).
++        if not state.carry_enabled:
++            if on_ms < eff_min_on_ms:
++                on_ms = 0.0
++            elif window_ms - on_ms < min_off_ms:
++                on_ms = window_ms
++        else:
++            if state.carry_window_ms != window_ms or state.carry_min_on_ms != eff_min_on_ms or not duty > 0.0:
++                state.carry_ms = 0.0
++            state.carry_window_ms = window_ms
++            state.carry_min_on_ms = eff_min_on_ms
++            if duty > 0.0:
++                want_ms = on_ms + state.carry_ms
++                if want_ms >= eff_min_on_ms:
++                    on_ms = window_ms if want_ms > window_ms else want_ms
++                    if window_ms - on_ms < min_off_ms:
++                        on_ms = window_ms
++                    state.carry_ms = want_ms - on_ms if want_ms > on_ms else 0.0
++                else:
++                    on_ms = 0.0
++                    state.carry_ms = want_ms
++                if state.carry_ms > eff_min_on_ms:
++                    state.carry_ms = eff_min_on_ms
++            else:
++                on_ms = 0.0
+         state.on_ms_this_window = on_ms
+ 
+     want_on = state.window_elapsed_ms < state.on_ms_this_window

@@ -1,0 +1,15 @@
+## tube floor pins (placeholder PID, real rate, tube tau(T) plant, 600 s climbing-window floor)
+tube floor pin: placeholder PID plain 1200 hold 1 h: 0 false trip events
+tube floor pin: dead element 600 C: tripped 1, pico 0, delay 596 s (want 573), false trips 0
+tube floor pin: K4 open 600 C: tripped 1, pico 0, delay 455 s (want 557), false trips 0
+  FAIL sim_tube_study.c:3619: K4 open 600 C
+tube floor pin: noisy frozen 1150 C: tripped 1, pico 0, delay 733 s (want 701), false trips 0
+  FAIL sim_tube_study.c:3619: noisy frozen 1150 C
+tube floor pin: dead element 1200 C hold: tripped 1, pico 0, delay 545 s (want 631), false trips 0
+  FAIL sim_tube_study.c:3619: dead element 1200 C hold
+tube floor pin: half power 1200 C hold: tripped 1, pico 0, delay 185 s (want 631), false trips 0
+  FAIL sim_tube_study.c:3619: half power 1200 C hold
+tube floor pin: bare placeholder PID: dead element 600 C (300 s window, no tube floor): delay 311 s (want 310)
+tube floor pin: bare placeholder PID: dead element 1200 C hold (300 s window, no tube floor): delay 315 s (want 314)
+done (305 harness checks, 4 failed)
+RUN FAILURES (1):

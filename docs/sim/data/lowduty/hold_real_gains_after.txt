@@ -1,0 +1,124 @@
+'vswhere.exe' is not recognized as an internal or external command,
+operable program or batch file.
+sim_hout_acc_gains.c
+kiln_crc32.c
+sim_autotune_fake_exec.c
+sim_firing_eval.c
+unit_pref_fake.c
+sim_plant.c
+C:\wt\houtacc_ydfe9v\firmware\KilnFW\App\test\sim_autotune_e3q.c(235): warning C4996: 'getenv': This function or variable may be unsafe. Consider using _dupenv_s instead. To disable deprecation, use _CRT_SECURE_NO_WARNINGS. See online help for details. (compiling source file C:\wt\houtacc_ydfe9v\firmware\KilnFW\App\test\sim_hout_acc_gains.c)
+C:\wt\houtacc_ydfe9v\firmware\KilnFW\App\test\sim_autotune_e3q.c(245): warning C4996: 'getenv': This function or variable may be unsafe. Consider using _dupenv_s instead. To disable deprecation, use _CRT_SECURE_NO_WARNINGS. See online help for details. (compiling source file C:\wt\houtacc_ydfe9v\firmware\KilnFW\App\test\sim_hout_acc_gains.c)
+C:\wt\houtacc_ydfe9v\firmware\KilnFW\App\test\sim_autotune_e3q.c(248): warning C4996: 'getenv': This function or variable may be unsafe. Consider using _dupenv_s instead. To disable deprecation, use _CRT_SECURE_NO_WARNINGS. See online help for details. (compiling source file C:\wt\houtacc_ydfe9v\firmware\KilnFW\App\test\sim_hout_acc_gains.c)
+C:\wt\houtacc_ydfe9v\firmware\KilnFW\App\test\sim_autotune_e3q.c(347): warning C4996: 'getenv': This function or variable may be unsafe. Consider using _dupenv_s instead. To disable deprecation, use _CRT_SECURE_NO_WARNINGS. See online help for details. (compiling source file C:\wt\houtacc_ydfe9v\firmware\KilnFW\App\test\sim_hout_acc_gains.c)
+C:\wt\houtacc_ydfe9v\firmware\KilnFW\App\test\../drivers/control/autotune_engine.c(2151): warning C4996: 'strncpy': This function or variable may be unsafe. Consider using strncpy_s instead. To disable deprecation, use _CRT_SECURE_NO_WARNINGS. See online help for details. (compiling source file C:\wt\houtacc_ydfe9v\firmware\KilnFW\App\test\sim_hout_acc_gains.c)
+C:\wt\houtacc_ydfe9v\firmware\KilnFW\App\test\sim_firing_eval.c(535): warning C4996: 'getenv': This function or variable may be unsafe. Consider using _dupenv_s instead. To disable deprecation, use _CRT_SECURE_NO_WARNINGS. See online help for details.
+C:\wt\houtacc_ydfe9v\firmware\KilnFW\App\test\sim_firing_eval.c(676): warning C4996: 'getenv': This function or variable may be unsafe. Consider using _dupenv_s instead. To disable deprecation, use _CRT_SECURE_NO_WARNINGS. See online help for details.
+C:\wt\houtacc_ydfe9v\firmware\KilnFW\App\test\sim_firing_eval.c(733): warning C4996: 'getenv': This function or variable may be unsafe. Consider using _dupenv_s instead. To disable deprecation, use _CRT_SECURE_NO_WARNINGS. See online help for details.
+C:\wt\houtacc_ydfe9v\firmware\KilnFW\App\test\sim_firing_eval.c(795): warning C4996: 'getenv': This function or variable may be unsafe. Consider using _dupenv_s instead. To disable deprecation, use _CRT_SECURE_NO_WARNINGS. See online help for details.
+C:\wt\houtacc_ydfe9v\firmware\KilnFW\App\test\sim_firing_eval.c(796): warning C4996: 'getenv': This function or variable may be unsafe. Consider using _dupenv_s instead. To disable deprecation, use _CRT_SECURE_NO_WARNINGS. See online help for details.
+sim_kiln_presets.c
+C:\wt\houtacc_ydfe9v\firmware\KilnFW\App\test\sim_firing_eval.c(831): warning C4996: 'getenv': This function or variable may be unsafe. Consider using _dupenv_s instead. To disable deprecation, use _CRT_SECURE_NO_WARNINGS. See online help for details.
+C:\wt\houtacc_ydfe9v\firmware\KilnFW\App\test\sim_firing_eval.c(1167): warning C4996: 'getenv': This function or variable may be unsafe. Consider using _dupenv_s instead. To disable deprecation, use _CRT_SECURE_NO_WARNINGS. See online help for details.
+C:\wt\houtacc_ydfe9v\firmware\KilnFW\App\test\sim_firing_eval.c(1174): warning C4996: 'getenv': This function or variable may be unsafe. Consider using _dupenv_s instead. To disable deprecation, use _CRT_SECURE_NO_WARNINGS. See online help for details.
+C:\wt\houtacc_ydfe9v\firmware\KilnFW\App\test\sim_firing_eval.c(1175): warning C4996: 'getenv': This function or variable may be unsafe. Consider using _dupenv_s instead. To disable deprecation, use _CRT_SECURE_NO_WARNINGS. See online help for details.
+C:\wt\houtacc_ydfe9v\firmware\KilnFW\App\test\sim_firing_eval.c(1181): warning C4996: 'getenv': This function or variable may be unsafe. Consider using _dupenv_s instead. To disable deprecation, use _CRT_SECURE_NO_WARNINGS. See online help for details.
+C:\wt\houtacc_ydfe9v\firmware\KilnFW\App\test\sim_firing_eval.c(1186): warning C4996: 'getenv': This function or variable may be unsafe. Consider using _dupenv_s instead. To disable deprecation, use _CRT_SECURE_NO_WARNINGS. See online help for details.
+C:\wt\houtacc_ydfe9v\firmware\KilnFW\App\test\sim_firing_eval.c(1227): warning C4996: 'getenv': This function or variable may be unsafe. Consider using _dupenv_s instead. To disable deprecation, use _CRT_SECURE_NO_WARNINGS. See online help for details.
+C:\wt\houtacc_ydfe9v\firmware\KilnFW\App\test\sim_firing_eval.c(1609): warning C4244: '=': conversion from 'double' to 'float', possible loss of data
+C:\wt\houtacc_ydfe9v\firmware\KilnFW\App\test\sim_autotune_m1.c(84): warning C4996: 'sscanf': This function or variable may be unsafe. Consider using sscanf_s instead. To disable deprecation, use _CRT_SECURE_NO_WARNINGS. See online help for details. (compiling source file C:\wt\houtacc_ydfe9v\firmware\KilnFW\App\test\sim_hout_acc_gains.c)
+C:\wt\houtacc_ydfe9v\firmware\KilnFW\App\test\sim_autotune_m1.c(87): warning C4996: 'getenv': This function or variable may be unsafe. Consider using _dupenv_s instead. To disable deprecation, use _CRT_SECURE_NO_WARNINGS. See online help for details. (compiling source file C:\wt\houtacc_ydfe9v\firmware\KilnFW\App\test\sim_hout_acc_gains.c)
+C:\wt\houtacc_ydfe9v\firmware\KilnFW\App\test\sim_autotune_m1.c(118): warning C4996: 'getenv': This function or variable may be unsafe. Consider using _dupenv_s instead. To disable deprecation, use _CRT_SECURE_NO_WARNINGS. See online help for details. (compiling source file C:\wt\houtacc_ydfe9v\firmware\KilnFW\App\test\sim_hout_acc_gains.c)
+C:\wt\houtacc_ydfe9v\firmware\KilnFW\App\test\sim_autotune_m1.c(206): warning C4996: 'getenv': This function or variable may be unsafe. Consider using _dupenv_s instead. To disable deprecation, use _CRT_SECURE_NO_WARNINGS. See online help for details. (compiling source file C:\wt\houtacc_ydfe9v\firmware\KilnFW\App\test\sim_hout_acc_gains.c)
+C:\wt\houtacc_ydfe9v\firmware\KilnFW\App\test\sim_autotune_m1.c(488): warning C4018: '>': signed/unsigned mismatch (compiling source file C:\wt\houtacc_ydfe9v\firmware\KilnFW\App\test\sim_hout_acc_gains.c)
+C:\wt\houtacc_ydfe9v\firmware\KilnFW\App\test\sim_autotune_m1.c(453): warning C4996: 'getenv': This function or variable may be unsafe. Consider using _dupenv_s instead. To disable deprecation, use _CRT_SECURE_NO_WARNINGS. See online help for details. (compiling source file C:\wt\houtacc_ydfe9v\firmware\KilnFW\App\test\sim_hout_acc_gains.c)
+C:\wt\houtacc_ydfe9v\firmware\KilnFW\App\test\sim_autotune_m1.c(505): warning C4996: 'getenv': This function or variable may be unsafe. Consider using _dupenv_s instead. To disable deprecation, use _CRT_SECURE_NO_WARNINGS. See online help for details. (compiling source file C:\wt\houtacc_ydfe9v\firmware\KilnFW\App\test\sim_hout_acc_gains.c)
+C:\wt\houtacc_ydfe9v\firmware\KilnFW\App\test\sim_autotune_m1.c(537): warning C4996: 'getenv': This function or variable may be unsafe. Consider using _dupenv_s instead. To disable deprecation, use _CRT_SECURE_NO_WARNINGS. See online help for details. (compiling source file C:\wt\houtacc_ydfe9v\firmware\KilnFW\App\test\sim_hout_acc_gains.c)
+C:\wt\houtacc_ydfe9v\firmware\KilnFW\App\test\sim_autotune_m1.c(1494): warning C4996: 'getenv': This function or variable may be unsafe. Consider using _dupenv_s instead. To disable deprecation, use _CRT_SECURE_NO_WARNINGS. See online help for details. (compiling source file C:\wt\houtacc_ydfe9v\firmware\KilnFW\App\test\sim_hout_acc_gains.c)
+C:\wt\houtacc_ydfe9v\firmware\KilnFW\App\test\sim_autotune_m1.c(1507): warning C4996: 'getenv': This function or variable may be unsafe. Consider using _dupenv_s instead. To disable deprecation, use _CRT_SECURE_NO_WARNINGS. See online help for details. (compiling source file C:\wt\houtacc_ydfe9v\firmware\KilnFW\App\test\sim_hout_acc_gains.c)
+C:\wt\houtacc_ydfe9v\firmware\KilnFW\App\test\sim_autotune_m1.c(1511): warning C4996: 'getenv': This function or variable may be unsafe. Consider using _dupenv_s instead. To disable deprecation, use _CRT_SECURE_NO_WARNINGS. See online help for details. (compiling source file C:\wt\houtacc_ydfe9v\firmware\KilnFW\App\test\sim_hout_acc_gains.c)
+C:\wt\houtacc_ydfe9v\firmware\KilnFW\App\test\sim_autotune_e3q.c(435): warning C4996: 'getenv': This function or variable may be unsafe. Consider using _dupenv_s instead. To disable deprecation, use _CRT_SECURE_NO_WARNINGS. See online help for details. (compiling source file C:\wt\houtacc_ydfe9v\firmware\KilnFW\App\test\sim_hout_acc_gains.c)
+C:\wt\houtacc_ydfe9v\firmware\KilnFW\App\test\sim_autotune_e3q.c(532): warning C4996: 'getenv': This function or variable may be unsafe. Consider using _dupenv_s instead. To disable deprecation, use _CRT_SECURE_NO_WARNINGS. See online help for details. (compiling source file C:\wt\houtacc_ydfe9v\firmware\KilnFW\App\test\sim_hout_acc_gains.c)
+C:\wt\houtacc_ydfe9v\firmware\KilnFW\App\test\sim_autotune_e3q.c(634): warning C4996: 'getenv': This function or variable may be unsafe. Consider using _dupenv_s instead. To disable deprecation, use _CRT_SECURE_NO_WARNINGS. See online help for details. (compiling source file C:\wt\houtacc_ydfe9v\firmware\KilnFW\App\test\sim_hout_acc_gains.c)
+C:\wt\houtacc_ydfe9v\firmware\KilnFW\App\test\sim_autotune_e3q.c(1250): warning C4996: 'getenv': This function or variable may be unsafe. Consider using _dupenv_s instead. To disable deprecation, use _CRT_SECURE_NO_WARNINGS. See online help for details. (compiling source file C:\wt\houtacc_ydfe9v\firmware\KilnFW\App\test\sim_hout_acc_gains.c)
+C:\wt\houtacc_ydfe9v\firmware\KilnFW\App\test\sim_autotune_e3q.c(1273): warning C4996: 'getenv': This function or variable may be unsafe. Consider using _dupenv_s instead. To disable deprecation, use _CRT_SECURE_NO_WARNINGS. See online help for details. (compiling source file C:\wt\houtacc_ydfe9v\firmware\KilnFW\App\test\sim_hout_acc_gains.c)
+C:\wt\houtacc_ydfe9v\firmware\KilnFW\App\test\sim_autotune_e3q.c(1531): warning C4996: 'strcat': This function or variable may be unsafe. Consider using strcat_s instead. To disable deprecation, use _CRT_SECURE_NO_WARNINGS. See online help for details. (compiling source file C:\wt\houtacc_ydfe9v\firmware\KilnFW\App\test\sim_hout_acc_gains.c)
+C:\wt\houtacc_ydfe9v\firmware\KilnFW\App\test\sim_autotune_e3q.c(1531): warning C4996: 'strcat': This function or variable may be unsafe. Consider using strcat_s instead. To disable deprecation, use _CRT_SECURE_NO_WARNINGS. See online help for details. (compiling source file C:\wt\houtacc_ydfe9v\firmware\KilnFW\App\test\sim_hout_acc_gains.c)
+C:\wt\houtacc_ydfe9v\firmware\KilnFW\App\test\sim_autotune_e3q.c(1504): warning C4996: 'getenv': This function or variable may be unsafe. Consider using _dupenv_s instead. To disable deprecation, use _CRT_SECURE_NO_WARNINGS. See online help for details. (compiling source file C:\wt\houtacc_ydfe9v\firmware\KilnFW\App\test\sim_hout_acc_gains.c)
+C:\wt\houtacc_ydfe9v\firmware\KilnFW\App\test\sim_autotune_e3q.c(1505): warning C4996: 'getenv': This function or variable may be unsafe. Consider using _dupenv_s instead. To disable deprecation, use _CRT_SECURE_NO_WARNINGS. See online help for details. (compiling source file C:\wt\houtacc_ydfe9v\firmware\KilnFW\App\test\sim_hout_acc_gains.c)
+C:\wt\houtacc_ydfe9v\firmware\KilnFW\App\test\sim_autotune_e3q.c(1506): warning C4996: 'getenv': This function or variable may be unsafe. Consider using _dupenv_s instead. To disable deprecation, use _CRT_SECURE_NO_WARNINGS. See online help for details. (compiling source file C:\wt\houtacc_ydfe9v\firmware\KilnFW\App\test\sim_hout_acc_gains.c)
+C:\wt\houtacc_ydfe9v\firmware\KilnFW\App\test\sim_autotune_e3q.c(1511): warning C4996: 'getenv': This function or variable may be unsafe. Consider using _dupenv_s instead. To disable deprecation, use _CRT_SECURE_NO_WARNINGS. See online help for details. (compiling source file C:\wt\houtacc_ydfe9v\firmware\KilnFW\App\test\sim_hout_acc_gains.c)
+pid.c
+heater_output.c
+zone_coupling_solve.c
+profile_executor_feedforward.c
+firing_score.c
+profile_executor_ramp_assist.c
+cone_table.c
+autotune_boot_pi.c
+autotune_boot_pi_wire.c
+profile_executor_weak_release.c
+witness_cone.c
+heatwork_estimator.c
+thermal_guard.c
+tc_lag_comp.c
+thermo_combine.c
+pid_autotune.c
+thermo_channel_read.c
+tc_reading_hold.c
+autotune_allzones_ident.c
+heat_enable.c
+stack_margin.c
+system_mode_gate.c
+C:\wt\houtacc_ydfe9v\firmware\KilnFW\App\test\..\drivers\common\stack_margin.c(79): warning C4996: 'strncpy': This function or variable may be unsafe. Consider using strncpy_s instead. To disable deprecation, use _CRT_SECURE_NO_WARNINGS. See online help for details.
+HG plant="big_uncoupled" gains=ORACLE level=90 entry_overshoot_c=+2.45 peak_c=93.5 peak_hold_c=93.5 crosses_100=no mean_err_c=-0.27 settled_p2p_c=5.24 mean_duty=0.046 delivered=0.041 timed_out=0
+  u_cp = 0.377 0.377 0.377 at 28292 s
+  T_test 1105.0 (T* 1105.0, true hold max 0.573) dwell 8400 s K_i err 0.012 w_i err 0.001 k' 0.0952 0.0952 0.0955
+  big_uncoupled: ticks=52112 (14.5 h) state=5 flags=0x508 cp_tick=28291 peak=1111 tau_climb=20158 s est_cp=20206 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/25479/28292/36836/44009/0/52112 reason="dwell measured at T_test (stationary, u_inf converged): K_i and w_i"
+HG plant="big_uncoupled" gains=QUICK level=90 entry_overshoot_c=+1.42 peak_c=92.7 peak_hold_c=92.7 crosses_100=no mean_err_c=-0.56 settled_p2p_c=4.79 mean_duty=0.038 delivered=0.036 timed_out=0
+HG plant="big_uncoupled" gains=ORACLE level=120 entry_overshoot_c=+3.13 peak_c=123.1 peak_hold_c=123.1 crosses_100=YES mean_err_c=-0.16 settled_p2p_c=5.09 mean_duty=0.050 delivered=0.051 timed_out=0
+  u_cp = 0.377 0.377 0.377 at 28292 s
+  T_test 1105.0 (T* 1105.0, true hold max 0.573) dwell 8400 s K_i err 0.012 w_i err 0.001 k' 0.0952 0.0952 0.0955
+  big_uncoupled: ticks=52112 (14.5 h) state=5 flags=0x508 cp_tick=28291 peak=1111 tau_climb=20158 s est_cp=20206 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/25479/28292/36836/44009/0/52112 reason="dwell measured at T_test (stationary, u_inf converged): K_i and w_i"
+HG plant="big_uncoupled" gains=QUICK level=120 entry_overshoot_c=+1.80 peak_c=122.7 peak_hold_c=122.7 crosses_100=YES mean_err_c=-0.26 settled_p2p_c=4.79 mean_duty=0.044 delivered=0.050 timed_out=0
+HG plant="big_uneven_power70" gains=ORACLE level=90 entry_overshoot_c=+2.08 peak_c=92.9 peak_hold_c=92.9 crosses_100=no mean_err_c=-0.22 settled_p2p_c=4.36 mean_duty=0.047 delivered=0.045 timed_out=0
+  u_cp = 0.544 0.376 0.379 at 28412 s
+  T_test 1105.0 (T* 1105.0, true hold max 0.819) dwell 5400 s K_i err 0.019 w_i err 0.000 k' 0.0865 0.1160 0.1164
+  big_uneven_power70: ticks=54362 (15.1 h) state=5 flags=0x508 cp_tick=28411 peak=1107 tau_climb=18426 s est_cp=31933 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/25599/28412/48806/49259/0/54362 reason="dwell measured at T_test (stationary, u_inf converged): K_i and w_i"
+HG plant="big_uneven_power70" gains=QUICK level=90 entry_overshoot_c=+2.08 peak_c=93.1 peak_hold_c=92.9 crosses_100=no mean_err_c=-0.49 settled_p2p_c=4.80 mean_duty=0.042 delivered=0.043 timed_out=0
+HG plant="big_uneven_power70" gains=ORACLE level=120 entry_overshoot_c=+2.49 peak_c=122.8 peak_hold_c=122.8 crosses_100=YES mean_err_c=-0.16 settled_p2p_c=5.04 mean_duty=0.054 delivered=0.054 timed_out=0
+  u_cp = 0.544 0.376 0.379 at 28412 s
+  T_test 1105.0 (T* 1105.0, true hold max 0.819) dwell 5400 s K_i err 0.019 w_i err 0.000 k' 0.0865 0.1160 0.1164
+  big_uneven_power70: ticks=54362 (15.1 h) state=5 flags=0x508 cp_tick=28411 peak=1107 tau_climb=18426 s est_cp=31933 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/25599/28412/48806/49259/0/54362 reason="dwell measured at T_test (stationary, u_inf converged): K_i and w_i"
+HG plant="big_uneven_power70" gains=QUICK level=120 entry_overshoot_c=+1.91 peak_c=122.7 peak_hold_c=122.7 crosses_100=YES mean_err_c=-0.14 settled_p2p_c=4.87 mean_duty=0.049 delivered=0.053 timed_out=0
+HG plant="big_dead_time_x2" gains=ORACLE level=90 entry_overshoot_c=+2.74 peak_c=93.9 peak_hold_c=93.9 crosses_100=no mean_err_c=-0.24 settled_p2p_c=5.47 mean_duty=0.046 delivered=0.041 timed_out=0
+  u_cp = 0.375 0.385 0.377 at 28762 s
+  T_test 1105.0 (T* 1105.0, true hold max 0.573) dwell 8400 s K_i err 0.013 w_i err 0.001 k' 0.0942 0.0941 0.0967
+  big_dead_time_x2: ticks=52272 (14.5 h) state=5 flags=0x508 cp_tick=28761 peak=1111 tau_climb=19831 s est_cp=19842 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/25469/28762/37449/44169/0/52272 reason="dwell measured at T_test (stationary, u_inf converged): K_i and w_i"
+HG plant="big_dead_time_x2" gains=QUICK level=90 entry_overshoot_c=+1.86 peak_c=93.8 peak_hold_c=93.8 crosses_100=no mean_err_c=-0.55 settled_p2p_c=5.66 mean_duty=0.038 delivered=0.037 timed_out=0
+HG plant="big_dead_time_x2" gains=ORACLE level=120 entry_overshoot_c=+2.70 peak_c=124.0 peak_hold_c=124.0 crosses_100=YES mean_err_c=-0.22 settled_p2p_c=6.15 mean_duty=0.051 delivered=0.051 timed_out=0
+  u_cp = 0.375 0.385 0.377 at 28762 s
+  T_test 1105.0 (T* 1105.0, true hold max 0.573) dwell 8400 s K_i err 0.013 w_i err 0.001 k' 0.0942 0.0941 0.0967
+  big_dead_time_x2: ticks=52272 (14.5 h) state=5 flags=0x508 cp_tick=28761 peak=1111 tau_climb=19831 s est_cp=19842 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/25469/28762/37449/44169/0/52272 reason="dwell measured at T_test (stationary, u_inf converged): K_i and w_i"
+HG plant="big_dead_time_x2" gains=QUICK level=120 entry_overshoot_c=+2.50 peak_c=123.4 peak_hold_c=123.4 crosses_100=YES mean_err_c=+0.38 settled_p2p_c=4.95 mean_duty=0.044 delivered=0.049 timed_out=0
+HG plant="size_6h_3z" gains=ORACLE level=90 entry_overshoot_c=-0.09 peak_c=92.6 peak_hold_c=92.5 crosses_100=no mean_err_c=-0.69 settled_p2p_c=3.95 mean_duty=0.080 delivered=0.085 timed_out=0
+HG plant="size_6h_3z" gains=ORACLE level=120 entry_overshoot_c=-0.38 peak_c=122.6 peak_hold_c=122.6 crosses_100=YES mean_err_c=-0.70 settled_p2p_c=4.63 mean_duty=0.092 delivered=0.099 timed_out=0
+HG plant="size_3h_3z_pwr0p7" gains=ORACLE level=90 entry_overshoot_c=+1.95 peak_c=92.5 peak_hold_c=92.5 crosses_100=no mean_err_c=-0.16 settled_p2p_c=3.75 mean_duty=0.058 delivered=0.061 timed_out=0
+HG plant="size_3h_3z_pwr0p7" gains=ORACLE level=120 entry_overshoot_c=+1.10 peak_c=122.6 peak_hold_c=122.6 crosses_100=YES mean_err_c=-0.05 settled_p2p_c=4.02 mean_duty=0.068 delivered=0.072 timed_out=0
+HG plant="size_20min_1z" gains=ORACLE level=90 entry_overshoot_c=+9.84 peak_c=99.8 peak_hold_c=99.8 crosses_100=no mean_err_c=+1.59 settled_p2p_c=15.02 mean_duty=0.028 delivered=0.027 timed_out=0
+  u_cp = 0.366 nan nan at 27060 s
+  T_test 1105.0 (T* 1105.0, true hold max 0.573) dwell 5400 s K_i err 0.027 w_i err 0.000 k' 0.8514 nan nan
+  size_20min_1z: ticks=39250 (10.9 h) state=5 flags=0x108 cp_tick=27059 peak=1110 tau_climb=2885 s est_cp=20601 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/25629/27060/33540/34149/0/39250 reason="dwell measured at T_test (stationary, u_inf converged): K_i and w_i"
+HG plant="size_20min_1z" gains=QUICK level=90 entry_overshoot_c=+4.13 peak_c=99.0 peak_hold_c=99.0 crosses_100=no mean_err_c=+0.93 settled_p2p_c=17.41 mean_duty=0.026 delivered=0.027 timed_out=0
+HG plant="size_20min_1z" gains=ORACLE level=120 entry_overshoot_c=+4.71 peak_c=124.7 peak_hold_c=124.7 crosses_100=YES mean_err_c=+0.17 settled_p2p_c=10.30 mean_duty=0.032 delivered=0.037 timed_out=0
+  u_cp = 0.366 nan nan at 27060 s
+  T_test 1105.0 (T* 1105.0, true hold max 0.573) dwell 5400 s K_i err 0.027 w_i err 0.000 k' 0.8514 nan nan
+  size_20min_1z: ticks=39250 (10.9 h) state=5 flags=0x108 cp_tick=27059 peak=1110 tau_climb=2885 s est_cp=20601 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/25629/27060/33540/34149/0/39250 reason="dwell measured at T_test (stationary, u_inf converged): K_i and w_i"
+HG plant="size_20min_1z" gains=QUICK level=120 entry_overshoot_c=+3.32 peak_c=127.4 peak_hold_c=125.6 crosses_100=YES mean_err_c=-0.21 settled_p2p_c=14.43 mean_duty=0.033 delivered=0.038 timed_out=0
+HG plant="owner tube 3z" gains=ORACLE level=90 entry_overshoot_c=+1.58 peak_c=91.6 peak_hold_c=91.6 crosses_100=no mean_err_c=+0.25 settled_p2p_c=2.18 mean_duty=0.024 delivered=0.021 timed_out=0
+HG plant="owner tube 3z" gains=ORACLE level=120 entry_overshoot_c=+1.02 peak_c=121.1 peak_hold_c=121.1 crosses_100=YES mean_err_c=+0.10 settled_p2p_c=2.12 mean_duty=0.032 delivered=0.030 timed_out=0
+HG plant="owner bare 3z" gains=ORACLE level=90 entry_overshoot_c=+20.39 peak_c=110.4 peak_hold_c=110.4 crosses_100=YES mean_err_c=+1.69 settled_p2p_c=13.12 mean_duty=0.029 delivered=0.033 timed_out=0
+HG plant="owner bare 3z" gains=ORACLE level=120 entry_overshoot_c=+20.51 peak_c=140.5 peak_hold_c=140.5 crosses_100=YES mean_err_c=+2.15 settled_p2p_c=14.20 mean_duty=0.036 delivered=0.042 timed_out=0
+HG plant="owner tube 1z" gains=ORACLE level=90 entry_overshoot_c=+0.49 peak_c=91.1 peak_hold_c=91.1 crosses_100=no mean_err_c=+0.02 settled_p2p_c=2.01 mean_duty=0.026 delivered=0.024 timed_out=0
+HG plant="owner tube 1z" gains=ORACLE level=120 entry_overshoot_c=+0.58 peak_c=120.6 peak_hold_c=120.6 crosses_100=YES mean_err_c=-0.04 settled_p2p_c=1.30 mean_duty=0.034 delivered=0.036 timed_out=0
+HG plant="large 1z (size 2)" gains=ORACLE level=90 entry_overshoot_c=-0.23 peak_c=92.5 peak_hold_c=92.5 crosses_100=no mean_err_c=-0.63 settled_p2p_c=4.05 mean_duty=0.077 delivered=0.081 timed_out=0
+HG plant="large 1z (size 2)" gains=ORACLE level=120 entry_overshoot_c=-0.09 peak_c=122.5 peak_hold_c=122.5 crosses_100=YES mean_err_c=-0.69 settled_p2p_c=4.14 mean_duty=0.088 delivered=0.096 timed_out=0

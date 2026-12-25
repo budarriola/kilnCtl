@@ -1,0 +1,25 @@
+ob3 dev HG plant="owner bare 3z" gains=ORACLE level=90 entry_overshoot_c=+12.77 peak_c=102.8 peak_hold_c=102.8 crosses_100=YES mean_err_c=+1.28 settled_p2p_c=11.24 mean_duty=0.094 delivered=0.033 timed_out=0
+ob3 carry HG plant="owner bare 3z" gains=ORACLE level=90 entry_overshoot_c=+17.68 peak_c=107.7 peak_hold_c=107.7 crosses_100=YES mean_err_c=+1.68 settled_p2p_c=13.31 mean_duty=0.029 delivered=0.033 timed_out=0
+ob3 r2 HG plant="owner bare 3z" gains=ORACLE level=90 entry_overshoot_c=+12.77 peak_c=102.8 peak_hold_c=102.8 crosses_100=YES mean_err_c=+1.54 settled_p2p_c=9.30 mean_duty=0.038 delivered=0.033 timed_out=0
+ob3 r2k HG plant="owner bare 3z" gains=ORACLE level=90 entry_overshoot_c=+12.80 peak_c=102.8 peak_hold_c=102.8 crosses_100=YES mean_err_c=+1.53 settled_p2p_c=9.27 mean_duty=0.038 delivered=0.033 timed_out=0
+ob3 ideal HG plant="owner bare 3z" gains=ORACLE level=90 entry_overshoot_c=+10.88 peak_c=101.3 peak_hold_c=100.9 crosses_100=YES mean_err_c=+0.96 settled_p2p_c=4.50 mean_duty=0.028 delivered=0.032 timed_out=0
+ot3 dev HG plant="owner tube 3z" gains=ORACLE level=90 entry_overshoot_c=+1.65 peak_c=91.9 peak_hold_c=91.9 crosses_100=no mean_err_c=-0.17 settled_p2p_c=3.64 mean_duty=0.088 delivered=0.025 timed_out=0
+ot3 carry HG plant="owner tube 3z" gains=ORACLE level=90 entry_overshoot_c=+1.43 peak_c=91.4 peak_hold_c=91.4 crosses_100=no mean_err_c=+0.23 settled_p2p_c=2.15 mean_duty=0.024 delivered=0.022 timed_out=0
+ot3 r2 HG plant="owner tube 3z" gains=ORACLE level=90 entry_overshoot_c=+1.34 peak_c=91.3 peak_hold_c=91.3 crosses_100=no mean_err_c=+0.19 settled_p2p_c=2.21 mean_duty=0.025 delivered=0.022 timed_out=0
+ot3 r2k HG plant="owner tube 3z" gains=ORACLE level=90 entry_overshoot_c=+1.73 peak_c=91.7 peak_hold_c=91.7 crosses_100=no mean_err_c=+0.26 settled_p2p_c=2.17 mean_duty=0.023 delivered=0.020 timed_out=0
+ot3 ideal HG plant="owner tube 3z" gains=ORACLE level=90 entry_overshoot_c=+1.87 peak_c=91.9 peak_hold_c=91.9 crosses_100=no mean_err_c=+0.34 settled_p2p_c=0.91 mean_duty=0.021 delivered=0.021 timed_out=0
+s20 dev HG plant="size_20min_1z" gains=ORACLE level=90 entry_overshoot_c=+13.44 peak_c=104.7 peak_hold_c=104.7 crosses_100=YES mean_err_c=-0.64 settled_p2p_c=29.68 mean_duty=0.099 delivered=0.029 timed_out=0
+s20 dev HG plant="size_20min_1z" gains=QUICK level=90 entry_overshoot_c=+11.62 peak_c=103.7 peak_hold_c=103.7 crosses_100=YES mean_err_c=-0.94 settled_p2p_c=28.83 mean_duty=0.115 delivered=0.029 timed_out=0
+s20 carry HG plant="size_20min_1z" gains=ORACLE level=90 entry_overshoot_c=+9.84 peak_c=99.8 peak_hold_c=99.8 crosses_100=no mean_err_c=+1.59 settled_p2p_c=15.02 mean_duty=0.028 delivered=0.027 timed_out=0
+s20 carry HG plant="size_20min_1z" gains=QUICK level=90 entry_overshoot_c=+4.49 peak_c=94.5 peak_hold_c=94.5 crosses_100=no mean_err_c=+0.01 settled_p2p_c=9.76 mean_duty=0.023 delivered=0.026 timed_out=0
+s20 r2 HG plant="size_20min_1z" gains=ORACLE level=90 entry_overshoot_c=+4.82 peak_c=96.7 peak_hold_c=96.7 crosses_100=no mean_err_c=+0.31 settled_p2p_c=14.60 mean_duty=0.029 delivered=0.025 timed_out=0
+s20 r2 HG plant="size_20min_1z" gains=QUICK level=90 entry_overshoot_c=+4.30 peak_c=94.3 peak_hold_c=94.3 crosses_100=no mean_err_c=-0.03 settled_p2p_c=9.78 mean_duty=0.025 delivered=0.025 timed_out=0
+s20 r2k HG plant="size_20min_1z" gains=ORACLE level=90 entry_overshoot_c=+4.82 peak_c=96.7 peak_hold_c=96.7 crosses_100=no mean_err_c=+0.31 settled_p2p_c=14.60 mean_duty=0.029 delivered=0.025 timed_out=0
+s20 r2k HG plant="size_20min_1z" gains=QUICK level=90 entry_overshoot_c=+4.30 peak_c=94.3 peak_hold_c=94.3 crosses_100=no mean_err_c=-0.03 settled_p2p_c=9.78 mean_duty=0.025 delivered=0.025 timed_out=0
+s20 ideal HG plant="size_20min_1z" gains=ORACLE level=90 entry_overshoot_c=+1.32 peak_c=91.3 peak_hold_c=91.3 crosses_100=no mean_err_c=+0.10 settled_p2p_c=2.20 mean_duty=0.023 delivered=0.026 timed_out=0
+s20 ideal HG plant="size_20min_1z" gains=QUICK level=90 entry_overshoot_c=+1.14 peak_c=91.6 peak_hold_c=91.6 crosses_100=no mean_err_c=-0.03 settled_p2p_c=3.04 mean_duty=0.023 delivered=0.026 timed_out=0
+ob1 dev HG plant="owner bare 1z" gains=ORACLE level=90 entry_overshoot_c=+8.76 peak_c=98.8 peak_hold_c=98.8 crosses_100=no mean_err_c=+0.92 settled_p2p_c=7.91 mean_duty=0.086 delivered=0.035 timed_out=0
+ob1 carry HG plant="owner bare 1z" gains=ORACLE level=90 entry_overshoot_c=+13.61 peak_c=103.6 peak_hold_c=103.6 crosses_100=YES mean_err_c=+1.24 settled_p2p_c=9.22 mean_duty=0.033 delivered=0.033 timed_out=0
+ob1 r2 HG plant="owner bare 1z" gains=ORACLE level=90 entry_overshoot_c=+8.76 peak_c=98.8 peak_hold_c=98.8 crosses_100=no mean_err_c=+1.14 settled_p2p_c=6.84 mean_duty=0.040 delivered=0.036 timed_out=0
+ob1 r2k HG plant="owner bare 1z" gains=ORACLE level=90 entry_overshoot_c=+8.76 peak_c=98.8 peak_hold_c=98.8 crosses_100=no mean_err_c=+1.14 settled_p2p_c=6.84 mean_duty=0.040 delivered=0.036 timed_out=0
+ob1 ideal HG plant="owner bare 1z" gains=ORACLE level=90 entry_overshoot_c=+6.22 peak_c=96.2 peak_hold_c=96.2 crosses_100=no mean_err_c=+0.59 settled_p2p_c=2.91 mean_duty=0.030 delivered=0.034 timed_out=0

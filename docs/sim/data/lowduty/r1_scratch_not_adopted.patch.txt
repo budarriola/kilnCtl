@@ -1,0 +1,101 @@
+diff --git a/firmware/KilnFW/App/drivers/control/heater_output.c b/firmware/KilnFW/App/drivers/control/heater_output.c
+index c9a7d5203..f0ef83aba 100644
+--- a/firmware/KilnFW/App/drivers/control/heater_output.c
++++ b/firmware/KilnFW/App/drivers/control/heater_output.c
+@@ -2,6 +2,8 @@
+ 
+ #include <math.h>
+ #include <string.h>
++#include <stdlib.h>
++#include <stdio.h>
+ 
+ void heater_output_reset(heater_output_state_t *state)
+ {
+@@ -12,8 +14,21 @@ void heater_output_reset(heater_output_state_t *state)
+     state->carry_enabled = carry;
+ }
+ 
++static unsigned long r1_calls, r1_closed; /* SCRATCH R1 wiring check */
++static void r1_report(void) { fprintf(stderr, "R1 gate calls %lu closed %lu\n", r1_calls, r1_closed); }
++void heater_output_set_carry_gate(heater_output_state_t *state, bool gate_off)
++{
++    static int r1 = -1;
++    static unsigned long calls, closed;
++    if (r1 < 0) { r1 = getenv("KILN_HACC_R1") != NULL ? 1 : 0; if (r1) atexit(r1_report); }
++    state->carry_gate_off = r1 ? gate_off : false;
++    calls++; if (r1 && gate_off) closed++;
++    r1_calls = calls; r1_closed = closed;
++}
++
+ void heater_output_set_carry(heater_output_state_t *state, bool enabled)
+ {
++    if (getenv("KILN_HACC_NOCARRY") != NULL) enabled = false; /* SCRATCH: one binary renders the dev behaviour */
+     state->carry_enabled = enabled;
+     state->carry_ms = 0;
+ }
+@@ -115,7 +130,8 @@ static bool heater_output_duty_ex(heater_output_state_t *state, const heater_out
+         uint32_t on_ms = (uint32_t)(duty * (float)cfg->window_ms);
+         /* HOUT-ACC carry-over: a duty whose on-time is below the minimum on-time is
+          * deferred, not dropped. See the state table in heater_output.h. */
+-        if (!state->carry_enabled) {
++        if (!state->carry_enabled || state->carry_gate_off) {
++            if (state->carry_enabled) state->carry_ms = 0; /* SCRATCH R1: at or above the setpoint the carry is cleared and a sub-minimum command renders nothing */
+             /* dev rendering: a sub-minimum on-time is dropped, the near-1 rule applies */
+             if (on_ms < min_on_ms) {
+                 on_ms = 0;
+diff --git a/firmware/KilnFW/App/drivers/control/heater_output.h b/firmware/KilnFW/App/drivers/control/heater_output.h
+index 78a7caa7d..6e14faa3f 100644
+--- a/firmware/KilnFW/App/drivers/control/heater_output.h
++++ b/firmware/KilnFW/App/drivers/control/heater_output.h
+@@ -143,6 +143,7 @@ typedef struct {
+ typedef struct {
+     bool     relay_on;
+     bool     window_started;    /* time-proportioned mode: false until the first window's on-time is computed */
++    bool     carry_gate_off;    /* SCRATCH R1: true = no carry pulse this window (the zone is at or above its setpoint); default false (gate open) */
+     bool     carry_enabled;     /* HOUT-ACC: carry-over of sub-minimum on-times; OFF by default (dev rendering, bit-identical); the owner of the state turns it on with heater_output_set_carry(): the profile executor's zone outputs and its ride-through shadow. Autotune outputs leave it off. Survives heater_output_reset(). Fits in the padding after the bools. */
+     uint32_t window_elapsed_ms; /* time-proportioned mode: position within the current window */
+     uint32_t on_ms_this_window; /* time-proportioned mode: on-time computed for the current window */
+@@ -159,6 +160,7 @@ void heater_output_reset(heater_output_state_t *state);
+ 
+ /* HOUT-ACC: turn the carry-over on or off for this state (default off). Clears the carry. Call after heater_output_reset(), which keeps the setting. */
+ void heater_output_set_carry(heater_output_state_t *state, bool enabled);
++void heater_output_set_carry_gate(heater_output_state_t *state, bool gate_off); /* SCRATCH R1 */
+ 
+ /* The rendered state guard 3 must see (profile_executor.c, and every sim that mirrors it): this window is rendered OFF whole and the relay is off. The caller adds `commanded duty > 0`. One definition so a mirror cannot drift from production. */
+ static inline bool heater_output_window_rendered_off(const heater_output_state_t *state)
+diff --git a/firmware/KilnFW/App/drivers/control/profile_executor_pid_tick.c b/firmware/KilnFW/App/drivers/control/profile_executor_pid_tick.c
+index c97077ca6..37cb37c78 100644
+--- a/firmware/KilnFW/App/drivers/control/profile_executor_pid_tick.c
++++ b/firmware/KilnFW/App/drivers/control/profile_executor_pid_tick.c
+@@ -374,6 +374,7 @@ float pid_family_zone_tick(zone_runtime_t *z, uint8_t zi, const pid_cfg_t *cfg,
+     z->duty_breakdown.final_commanded = boosted_duty;
+     uint32_t elapsed_before = z->heater_state.window_elapsed_ms;
+     bool was_started = z->heater_state.window_started;
++    heater_output_set_carry_gate(&z->heater_state, !(zone_commanded_setpoint_c(z, zi) - z->actual_c > 0.0f)); /* SCRATCH R1 */
+     *out_want_relay_on = heater_output_duty(&z->heater_state, &z->heater_cfg, boosted_duty, dt_ms);
+     /* A fresh window opened this tick iff window_elapsed_ms got reset to 0
+      * -- the only place heater_output_duty() sets it to exactly 0 is the
+diff --git a/firmware/KilnFW/App/drivers/control/ridethru_window.c b/firmware/KilnFW/App/drivers/control/ridethru_window.c
+index 521a53847..6ad978dbe 100644
+--- a/firmware/KilnFW/App/drivers/control/ridethru_window.c
++++ b/firmware/KilnFW/App/drivers/control/ridethru_window.c
+@@ -48,6 +48,7 @@ static bool win_shadow_on(ridethru_win_t *w, const ridethru_win_in_t *in, float
+         if (in->heater) { w->shadow = *in->heater; return w->shadow.relay_on; }
+         heater_output_reset(&w->shadow);
+     }
++    if (in->heater) w->shadow.carry_gate_off = in->heater->carry_gate_off; /* SCRATCH R1: the shadow follows its zone's gate */
+     return heater_output_duty(&w->shadow, &cfg, in->d, (uint32_t)(dt * 1000.0f + 0.5f));
+ }
+ 
+diff --git a/firmware/KilnFW/App/test/sim_firing_eval.c b/firmware/KilnFW/App/test/sim_firing_eval.c
+index 8c1cdf5f3..15024b728 100644
+--- a/firmware/KilnFW/App/test/sim_firing_eval.c
++++ b/firmware/KilnFW/App/test/sim_firing_eval.c
+@@ -1035,6 +1035,7 @@ bool sfe_step(sfe_session_t *S)
+             if (adapt_on && S->ad[i].kick_on) duty = S->cfg.adapt.kick_duty;
+             z->duty = duty;
+             S->duty_out[i] = duty;
++            heater_output_set_carry_gate(&S->hs[i], !(spz - z->actual_c > 0.0f)); /* SCRATCH R1 */
+             relay_cmd[i] = heater_output_duty(&S->hs[i], &S->hcfg, duty, dt_ms);
+             if (relay_cmd[i] && !S->prev_cmd[i]) { out->relay_cycles++; out->relay_cycles_zone[i]++; }
+             S->prev_cmd[i] = relay_cmd[i];

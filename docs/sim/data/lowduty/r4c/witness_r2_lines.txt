@@ -1,0 +1,1 @@
+sim_witness: 304 checks, 0 failed, 1 known MISS(es) reported, 0 resolved-but-listed, 538.7 s

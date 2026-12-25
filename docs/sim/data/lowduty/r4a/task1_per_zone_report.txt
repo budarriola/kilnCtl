@@ -1,0 +1,327 @@
+===== size_90min_3z seed 2
+-- M1 run 68 zones [0, 1, 2] power W [2159.0, 2159.0, 2159.0]
+  z0 carry    peak meas 1110.13 C at t=23024 s (phase final hold); peak true 1125.63 C at t=22895 s; overshoot meas +5.13 C true +20.63 C over final sp 1105.0
+  z0 nocarry  peak meas 1110.14 C at t=22966 s (phase final hold); peak true 1125.69 C at t=22835 s; overshoot meas +5.14 C true +20.69 C over final sp 1105.0
+  z0 first different rendered on-time at t=421 s (phase ramp1); carry 19361 ms vs 0 ms
+  z0 first true-temperature difference >0.5 C at t=422 s (phase ramp1), diff +2.16 C
+  z0 max |true diff| over common time 30.69 C at t=441
+    phase ramp1: carry t 1-13920 (13920 s), nocarry t 1-13920 (13920 s); true at own phase end carry 589.39 nocarry 589.45 diff -0.06 C; meas at own end diff -0.24 C
+    phase hold600: carry t 13921-15833 (1913 s), nocarry t 13921-15814 (1894 s); true at own phase end carry 594.65 nocarry 601.37 diff -6.72 C; meas at own end diff -1.41 C
+    phase ramp2: carry t 15834-21893 (6060 s), nocarry t 15815-21874 (6060 s); true at own phase end carry 1097.89 nocarry 1115.98 diff -18.09 C; meas at own end diff +1.34 C
+    phase final hold: carry t 21894-29250 (7357 s), nocarry t 21875-29216 (7342 s); true at own phase end carry 1120.02 nocarry 1095.44 diff +24.58 C; meas at own end diff -0.36 C
+    phase ramp1: windows 232 (nocarry 232); duty in (0,1/6) windows carry 2 (0.9%) nocarry 2 (0.9%); pure carry pulses 1 = 41.8 kJ; carry-added energy (all windows) 20.8 kJ = 0.2% of phase energy 8936.1 kJ (nocarry phase energy 8936.1 kJ); pulses with measured>=setpoint: 1 = 41.8 kJ
+    phase hold600: windows 32 (nocarry 32); duty in (0,1/6) windows carry 0 (0.0%) nocarry 0 (0.0%); pure carry pulses 0 = 0.0 kJ; carry-added energy (all windows) 0.0 kJ = 0.0% of phase energy 1021.2 kJ (nocarry phase energy 1021.2 kJ); pulses with measured>=setpoint: 0 = 0.0 kJ
+    phase ramp2: windows 101 (nocarry 101); duty in (0,1/6) windows carry 0 (0.0%) nocarry 0 (0.0%); pure carry pulses 0 = 0.0 kJ; carry-added energy (all windows) 0.0 kJ = 0.0% of phase energy 9836.4 kJ (nocarry phase energy 9840.7 kJ); pulses with measured>=setpoint: 0 = 0.0 kJ
+    phase final hold: windows 123 (nocarry 122); duty in (0,1/6) windows carry 0 (0.0%) nocarry 0 (0.0%); pure carry pulses 0 = 0.0 kJ; carry-added energy (all windows) 0.0 kJ = 0.0% of phase energy 8905.9 kJ (nocarry phase energy 8851.9 kJ); pulses with measured>=setpoint: 0 = 0.0 kJ
+  z1 carry    peak meas 1110.14 C at t=23085 s (phase final hold); peak true 1125.51 C at t=22895 s; overshoot meas +5.14 C true +20.51 C over final sp 1105.0
+  z1 nocarry  peak meas 1109.97 C at t=23021 s (phase final hold); peak true 1125.53 C at t=22835 s; overshoot meas +4.97 C true +20.53 C over final sp 1105.0
+  z1 first different rendered on-time at t=481 s (phase ramp1); carry 20335 ms vs 10365 ms
+  z1 first true-temperature difference >0.5 C at t=442 s (phase ramp1), diff +0.52 C
+  z1 max |true diff| over common time 18.74 C at t=502
+    phase ramp1: carry t 1-13920 (13920 s), nocarry t 1-13920 (13920 s); true at own phase end carry 588.67 nocarry 589.48 diff -0.81 C; meas at own end diff -0.01 C
+    phase hold600: carry t 13921-15833 (1913 s), nocarry t 13921-15814 (1894 s); true at own phase end carry 594.69 nocarry 601.39 diff -6.70 C; meas at own end diff -1.15 C
+    phase ramp2: carry t 15834-21893 (6060 s), nocarry t 15815-21874 (6060 s); true at own phase end carry 1099.45 nocarry 1116.41 diff -16.96 C; meas at own end diff +1.40 C
+    phase final hold: carry t 21894-29250 (7357 s), nocarry t 21875-29216 (7342 s); true at own phase end carry 1120.03 nocarry 1096.25 diff +23.78 C; meas at own end diff +0.42 C
+    phase ramp1: windows 232 (nocarry 232); duty in (0,1/6) windows carry 1 (0.4%) nocarry 1 (0.4%); pure carry pulses 0 = 0.0 kJ; carry-added energy (all windows) 21.5 kJ = 0.2% of phase energy 8931.8 kJ (nocarry phase energy 8936.1 kJ); pulses with measured>=setpoint: 0 = 0.0 kJ
+    phase hold600: windows 32 (nocarry 32); duty in (0,1/6) windows carry 0 (0.0%) nocarry 0 (0.0%); pure carry pulses 0 = 0.0 kJ; carry-added energy (all windows) 0.0 kJ = 0.0% of phase energy 1025.5 kJ (nocarry phase energy 1021.2 kJ); pulses with measured>=setpoint: 0 = 0.0 kJ
+    phase ramp2: windows 101 (nocarry 101); duty in (0,1/6) windows carry 0 (0.0%) nocarry 0 (0.0%); pure carry pulses 0 = 0.0 kJ; carry-added energy (all windows) 0.0 kJ = 0.0% of phase energy 9838.6 kJ (nocarry phase energy 9842.9 kJ); pulses with measured>=setpoint: 0 = 0.0 kJ
+    phase final hold: windows 123 (nocarry 122); duty in (0,1/6) windows carry 0 (0.0%) nocarry 0 (0.0%); pure carry pulses 0 = 0.0 kJ; carry-added energy (all windows) 0.0 kJ = 0.0% of phase energy 8903.7 kJ (nocarry phase energy 8849.7 kJ); pulses with measured>=setpoint: 0 = 0.0 kJ
+  z2 carry    peak meas 1110.16 C at t=23021 s (phase final hold); peak true 1125.65 C at t=22895 s; overshoot meas +5.16 C true +20.65 C over final sp 1105.0
+  z2 nocarry  peak meas 1110.00 C at t=22963 s (phase final hold); peak true 1125.44 C at t=22775 s; overshoot meas +5.00 C true +20.44 C over final sp 1105.0
+  z2 first different rendered on-time at t=421 s (phase ramp1); carry 19418 ms vs 0 ms
+  z2 first true-temperature difference >0.5 C at t=422 s (phase ramp1), diff +2.16 C
+  z2 max |true diff| over common time 30.69 C at t=441
+    phase ramp1: carry t 1-13920 (13920 s), nocarry t 1-13920 (13920 s); true at own phase end carry 588.84 nocarry 588.90 diff -0.06 C; meas at own end diff -0.03 C
+    phase hold600: carry t 13921-15833 (1913 s), nocarry t 13921-15814 (1894 s); true at own phase end carry 594.66 nocarry 601.38 diff -6.72 C; meas at own end diff -1.33 C
+    phase ramp2: carry t 15834-21893 (6060 s), nocarry t 15815-21874 (6060 s); true at own phase end carry 1097.91 nocarry 1115.99 diff -18.08 C; meas at own end diff +1.57 C
+    phase final hold: carry t 21894-29250 (7357 s), nocarry t 21875-29216 (7342 s); true at own phase end carry 1120.21 nocarry 1096.28 diff +23.93 C; meas at own end diff -0.18 C
+    phase ramp1: windows 232 (nocarry 232); duty in (0,1/6) windows carry 2 (0.9%) nocarry 2 (0.9%); pure carry pulses 1 = 41.9 kJ; carry-added energy (all windows) 20.8 kJ = 0.2% of phase energy 8933.9 kJ (nocarry phase energy 8933.9 kJ); pulses with measured>=setpoint: 1 = 41.9 kJ
+    phase hold600: windows 32 (nocarry 32); duty in (0,1/6) windows carry 0 (0.0%) nocarry 0 (0.0%); pure carry pulses 0 = 0.0 kJ; carry-added energy (all windows) 0.0 kJ = 0.0% of phase energy 1023.4 kJ (nocarry phase energy 1023.4 kJ); pulses with measured>=setpoint: 0 = 0.0 kJ
+    phase ramp2: windows 101 (nocarry 101); duty in (0,1/6) windows carry 0 (0.0%) nocarry 0 (0.0%); pure carry pulses 0 = 0.0 kJ; carry-added energy (all windows) 0.0 kJ = 0.0% of phase energy 9836.4 kJ (nocarry phase energy 9840.7 kJ); pulses with measured>=setpoint: 0 = 0.0 kJ
+    phase final hold: windows 123 (nocarry 122); duty in (0,1/6) windows carry 0 (0.0%) nocarry 0 (0.0%); pure carry pulses 0 = 0.0 kJ; carry-added energy (all windows) 0.0 kJ = 0.0% of phase energy 8905.9 kJ (nocarry phase energy 8851.9 kJ); pulses with measured>=setpoint: 0 = 0.0 kJ
+-- ORACLE run 69 zones [0, 1, 2] power W [2159.0, 2159.0, 2159.0]
+  z0 carry    peak meas 1109.53 C at t=22901 s (phase final hold); peak true 1124.94 C at t=22835 s; overshoot meas +4.53 C true +19.94 C over final sp 1105.0
+  z0 nocarry  peak meas 1109.48 C at t=23024 s (phase final hold); peak true 1124.93 C at t=22895 s; overshoot meas +4.48 C true +19.93 C over final sp 1105.0
+  z0 first different rendered on-time at t=361 s (phase ramp1); carry 18321 ms vs 0 ms
+  z0 first true-temperature difference >0.5 C at t=362 s (phase ramp1), diff +2.16 C
+  z0 max |true diff| over common time 29.94 C at t=380
+    phase ramp1: carry t 1-13920 (13920 s), nocarry t 1-13920 (13920 s); true at own phase end carry 588.21 nocarry 588.42 diff -0.21 C; meas at own end diff -0.90 C
+    phase hold600: carry t 13921-15886 (1966 s), nocarry t 13921-15887 (1967 s); true at own phase end carry 596.42 nocarry 596.13 diff +0.29 C; meas at own end diff -0.16 C
+    phase ramp2: carry t 15887-21946 (6060 s), nocarry t 15888-21947 (6060 s); true at own phase end carry 1112.43 nocarry 1110.60 diff +1.83 C; meas at own end diff -0.06 C
+    phase final hold: carry t 21947-29371 (7425 s), nocarry t 21948-29374 (7427 s); true at own phase end carry 1120.40 nocarry 1121.70 diff -1.30 C; meas at own end diff -0.15 C
+    phase ramp1: windows 232 (nocarry 232); duty in (0,1/6) windows carry 7 (3.0%) nocarry 3 (1.3%); pure carry pulses 1 = 39.6 kJ; carry-added energy (all windows) 122.4 kJ = 1.4% of phase energy 8916.7 kJ (nocarry phase energy 8918.8 kJ); pulses with measured>=setpoint: 1 = 39.6 kJ
+    phase hold600: windows 33 (nocarry 33); duty in (0,1/6) windows carry 0 (0.0%) nocarry 0 (0.0%); pure carry pulses 0 = 0.0 kJ; carry-added energy (all windows) 0.0 kJ = 0.0% of phase energy 1068.7 kJ (nocarry phase energy 1066.5 kJ); pulses with measured>=setpoint: 0 = 0.0 kJ
+    phase ramp2: windows 101 (nocarry 101); duty in (0,1/6) windows carry 0 (0.0%) nocarry 0 (0.0%); pure carry pulses 0 = 0.0 kJ; carry-added energy (all windows) 0.0 kJ = 0.0% of phase energy 9804.0 kJ (nocarry phase energy 9804.0 kJ); pulses with measured>=setpoint: 0 = 0.0 kJ
+    phase final hold: windows 124 (nocarry 124); duty in (0,1/6) windows carry 0 (0.0%) nocarry 0 (0.0%); pure carry pulses 0 = 0.0 kJ; carry-added energy (all windows) 0.0 kJ = 0.0% of phase energy 9018.1 kJ (nocarry phase energy 9022.5 kJ); pulses with measured>=setpoint: 0 = 0.0 kJ
+  z1 carry    peak meas 1109.51 C at t=22906 s (phase final hold); peak true 1124.91 C at t=22835 s; overshoot meas +4.51 C true +19.91 C over final sp 1105.0
+  z1 nocarry  peak meas 1109.34 C at t=23085 s (phase final hold); peak true 1124.70 C at t=22895 s; overshoot meas +4.34 C true +19.70 C over final sp 1105.0
+  z1 first different rendered on-time at t=361 s (phase ramp1); carry 18580 ms vs 0 ms
+  z1 first true-temperature difference >0.5 C at t=362 s (phase ramp1), diff +2.16 C
+  z1 max |true diff| over common time 29.94 C at t=380
+    phase ramp1: carry t 1-13920 (13920 s), nocarry t 1-13920 (13920 s); true at own phase end carry 588.00 nocarry 588.01 diff -0.01 C; meas at own end diff -0.04 C
+    phase hold600: carry t 13921-15886 (1966 s), nocarry t 13921-15887 (1967 s); true at own phase end carry 596.29 nocarry 595.99 diff +0.30 C; meas at own end diff +0.27 C
+    phase ramp2: carry t 15887-21946 (6060 s), nocarry t 15888-21947 (6060 s); true at own phase end carry 1112.57 nocarry 1110.75 diff +1.82 C; meas at own end diff -0.28 C
+    phase final hold: carry t 21947-29371 (7425 s), nocarry t 21948-29374 (7427 s); true at own phase end carry 1120.37 nocarry 1121.47 diff -1.10 C; meas at own end diff -0.29 C
+    phase ramp1: windows 232 (nocarry 232); duty in (0,1/6) windows carry 6 (2.6%) nocarry 4 (1.7%); pure carry pulses 1 = 40.1 kJ; carry-added energy (all windows) 101.4 kJ = 1.1% of phase energy 8914.5 kJ (nocarry phase energy 8914.5 kJ); pulses with measured>=setpoint: 1 = 40.1 kJ
+    phase hold600: windows 33 (nocarry 33); duty in (0,1/6) windows carry 0 (0.0%) nocarry 0 (0.0%); pure carry pulses 0 = 0.0 kJ; carry-added energy (all windows) 0.0 kJ = 0.0% of phase energy 1068.7 kJ (nocarry phase energy 1068.7 kJ); pulses with measured>=setpoint: 0 = 0.0 kJ
+    phase ramp2: windows 101 (nocarry 101); duty in (0,1/6) windows carry 0 (0.0%) nocarry 0 (0.0%); pure carry pulses 0 = 0.0 kJ; carry-added energy (all windows) 0.0 kJ = 0.0% of phase energy 9808.3 kJ (nocarry phase energy 9808.3 kJ); pulses with measured>=setpoint: 0 = 0.0 kJ
+    phase final hold: windows 124 (nocarry 124); duty in (0,1/6) windows carry 0 (0.0%) nocarry 0 (0.0%); pure carry pulses 0 = 0.0 kJ; carry-added energy (all windows) 0.0 kJ = 0.0% of phase energy 9016.0 kJ (nocarry phase energy 9018.1 kJ); pulses with measured>=setpoint: 0 = 0.0 kJ
+  z2 carry    peak meas 1109.95 C at t=22846 s (phase final hold); peak true 1125.26 C at t=22716 s; overshoot meas +4.95 C true +20.26 C over final sp 1105.0
+  z2 nocarry  peak meas 1109.54 C at t=23083 s (phase final hold); peak true 1124.92 C at t=22895 s; overshoot meas +4.54 C true +19.92 C over final sp 1105.0
+  z2 first different rendered on-time at t=361 s (phase ramp1); carry 18318 ms vs 0 ms
+  z2 first true-temperature difference >0.5 C at t=362 s (phase ramp1), diff +2.16 C
+  z2 max |true diff| over common time 29.94 C at t=380
+    phase ramp1: carry t 1-13920 (13920 s), nocarry t 1-13920 (13920 s); true at own phase end carry 588.22 nocarry 587.97 diff +0.25 C; meas at own end diff +0.01 C
+    phase hold600: carry t 13921-15886 (1966 s), nocarry t 13921-15887 (1967 s); true at own phase end carry 596.26 nocarry 595.96 diff +0.30 C; meas at own end diff -0.20 C
+    phase ramp2: carry t 15887-21946 (6060 s), nocarry t 15888-21947 (6060 s); true at own phase end carry 1112.42 nocarry 1110.57 diff +1.85 C; meas at own end diff -0.21 C
+    phase final hold: carry t 21947-29371 (7425 s), nocarry t 21948-29374 (7427 s); true at own phase end carry 1120.39 nocarry 1121.69 diff -1.30 C; meas at own end diff -0.27 C
+    phase ramp1: windows 232 (nocarry 232); duty in (0,1/6) windows carry 6 (2.6%) nocarry 4 (1.7%); pure carry pulses 1 = 39.5 kJ; carry-added energy (all windows) 101.0 kJ = 1.1% of phase energy 8916.7 kJ (nocarry phase energy 8914.5 kJ); pulses with measured>=setpoint: 1 = 39.5 kJ
+    phase hold600: windows 33 (nocarry 33); duty in (0,1/6) windows carry 0 (0.0%) nocarry 0 (0.0%); pure carry pulses 0 = 0.0 kJ; carry-added energy (all windows) 0.0 kJ = 0.0% of phase energy 1066.5 kJ (nocarry phase energy 1068.7 kJ); pulses with measured>=setpoint: 0 = 0.0 kJ
+    phase ramp2: windows 101 (nocarry 101); duty in (0,1/6) windows carry 0 (0.0%) nocarry 0 (0.0%); pure carry pulses 0 = 0.0 kJ; carry-added energy (all windows) 0.0 kJ = 0.0% of phase energy 9806.2 kJ (nocarry phase energy 9806.2 kJ); pulses with measured>=setpoint: 0 = 0.0 kJ
+    phase final hold: windows 124 (nocarry 124); duty in (0,1/6) windows carry 0 (0.0%) nocarry 0 (0.0%); pure carry pulses 0 = 0.0 kJ; carry-added energy (all windows) 0.0 kJ = 0.0% of phase energy 9018.1 kJ (nocarry phase energy 9022.5 kJ); pulses with measured>=setpoint: 0 = 0.0 kJ
+===== small_tau60_pwr1p5@fitfail seed 3
+-- M1 run 123 zones [0, 1, 2] power W [326.0, 326.0, 326.0]
+  z0 carry    peak meas 1113.82 C at t=22412 s (phase final hold); peak true 1157.92 C at t=22225 s; overshoot meas +8.82 C true +52.92 C over final sp 1105.0
+  z0 nocarry  peak meas 1112.97 C at t=22473 s (phase final hold); peak true 1156.78 C at t=31464 s; overshoot meas +7.97 C true +51.78 C over final sp 1105.0
+  z0 first different rendered on-time at t=121 s (phase ramp1); carry 10323 ms vs 0 ms
+  z0 first true-temperature difference >0.5 C at t=122 s (phase ramp1), diff +10.24 C
+  z0 max |true diff| over common time 99.30 C at t=13404
+    phase ramp1: carry t 1-13920 (13920 s), nocarry t 1-14021 (14021 s); true at own phase end carry 590.69 nocarry 582.05 diff +8.64 C; meas at own end diff -12.97 C
+    phase hold600: carry t 13921-15970 (2050 s), nocarry t 14022-16121 (2100 s); true at own phase end carry 590.55 nocarry 596.33 diff -5.78 C; meas at own end diff +9.97 C
+    phase ramp2: carry t 15971-22030 (6060 s), nocarry t 16122-22181 (6060 s); true at own phase end carry 1128.60 nocarry 1089.69 diff +38.91 C; meas at own end diff -8.51 C
+    phase final hold: carry t 22031-31381 (9351 s), nocarry t 22182-31707 (9526 s); true at own phase end carry 1076.79 nocarry 1131.78 diff -54.99 C; meas at own end diff -9.25 C
+    phase ramp1: windows 232 (nocarry 234); duty in (0,1/6) windows carry 200 (86.2%) nocarry 115 (49.1%); pure carry pulses 71 = 297.4 kJ; carry-added energy (all windows) 245.3 kJ = 46.6% of phase energy 526.8 kJ (nocarry phase energy 523.9 kJ); pulses with measured>=setpoint: 20 = 75.7 kJ
+    phase hold600: windows 35 (nocarry 35); duty in (0,1/6) windows carry 18 (51.4%) nocarry 10 (28.6%); pure carry pulses 0 = 0.0 kJ; carry-added energy (all windows) 44.8 kJ = 42.6% of phase energy 105.0 kJ (nocarry phase energy 111.2 kJ); pulses with measured>=setpoint: 0 = 0.0 kJ
+    phase ramp2: windows 101 (nocarry 101); duty in (0,1/6) windows carry 0 (0.0%) nocarry 0 (0.0%); pure carry pulses 0 = 0.0 kJ; carry-added energy (all windows) 2.6 kJ = 0.4% of phase energy 692.1 kJ (nocarry phase energy 693.7 kJ); pulses with measured>=setpoint: 0 = 0.0 kJ
+    phase final hold: windows 156 (nocarry 159); duty in (0,1/6) windows carry 0 (0.0%) nocarry 0 (0.0%); pure carry pulses 0 = 0.0 kJ; carry-added energy (all windows) 0.0 kJ = 0.0% of phase energy 1186.0 kJ (nocarry phase energy 1210.8 kJ); pulses with measured>=setpoint: 0 = 0.0 kJ
+  z1 carry    peak meas 1114.30 C at t=22411 s (phase final hold); peak true 1158.43 C at t=22225 s; overshoot meas +9.30 C true +53.43 C over final sp 1105.0
+  z1 nocarry  peak meas 1113.73 C at t=22472 s (phase final hold); peak true 1157.22 C at t=22345 s; overshoot meas +8.73 C true +52.22 C over final sp 1105.0
+  z1 first different rendered on-time at t=181 s (phase ramp1); carry 14315 ms vs 0 ms
+  z1 first true-temperature difference >0.5 C at t=127 s (phase ramp1), diff +0.65 C
+  z1 max |true diff| over common time 95.48 C at t=12623
+    phase ramp1: carry t 1-13920 (13920 s), nocarry t 1-14021 (14021 s); true at own phase end carry 580.72 nocarry 573.74 diff +6.98 C; meas at own end diff -16.33 C
+    phase hold600: carry t 13921-15970 (2050 s), nocarry t 14022-16121 (2100 s); true at own phase end carry 640.87 nocarry 601.09 diff +39.78 C; meas at own end diff -2.88 C
+    phase ramp2: carry t 15971-22030 (6060 s), nocarry t 16122-22181 (6060 s); true at own phase end carry 1129.35 nocarry 1090.51 diff +38.84 C; meas at own end diff -8.55 C
+    phase final hold: carry t 22031-31381 (9351 s), nocarry t 22182-31707 (9526 s); true at own phase end carry 1076.85 nocarry 1130.18 diff -53.33 C; meas at own end diff -7.22 C
+    phase ramp1: windows 232 (nocarry 234); duty in (0,1/6) windows carry 199 (85.8%) nocarry 116 (49.6%); pure carry pulses 70 = 300.6 kJ; carry-added energy (all windows) 240.3 kJ = 45.9% of phase energy 522.9 kJ (nocarry phase energy 520.6 kJ); pulses with measured>=setpoint: 21 = 82.2 kJ
+    phase hold600: windows 35 (nocarry 35); duty in (0,1/6) windows carry 19 (54.3%) nocarry 9 (25.7%); pure carry pulses 2 = 11.4 kJ; carry-added energy (all windows) 47.4 kJ = 43.7% of phase energy 108.6 kJ (nocarry phase energy 116.1 kJ); pulses with measured>=setpoint: 0 = 0.0 kJ
+    phase ramp2: windows 101 (nocarry 101); duty in (0,1/6) windows carry 0 (0.0%) nocarry 0 (0.0%); pure carry pulses 0 = 0.0 kJ; carry-added energy (all windows) 0.0 kJ = 0.0% of phase energy 691.8 kJ (nocarry phase energy 691.4 kJ); pulses with measured>=setpoint: 0 = 0.0 kJ
+    phase final hold: windows 156 (nocarry 159); duty in (0,1/6) windows carry 0 (0.0%) nocarry 0 (0.0%); pure carry pulses 0 = 0.0 kJ; carry-added energy (all windows) 0.0 kJ = 0.0% of phase energy 1186.6 kJ (nocarry phase energy 1210.8 kJ); pulses with measured>=setpoint: 0 = 0.0 kJ
+  z2 carry    peak meas 1112.46 C at t=31111 s (phase final hold); peak true 1157.03 C at t=31104 s; overshoot meas +7.46 C true +52.03 C over final sp 1105.0
+  z2 nocarry  peak meas 1112.15 C at t=31531 s (phase final hold); peak true 1156.89 C at t=31404 s; overshoot meas +7.15 C true +51.89 C over final sp 1105.0
+  z2 first different rendered on-time at t=121 s (phase ramp1); carry 10734 ms vs 0 ms
+  z2 first true-temperature difference >0.5 C at t=122 s (phase ramp1), diff +10.24 C
+  z2 max |true diff| over common time 92.79 C at t=11902
+    phase ramp1: carry t 1-13920 (13920 s), nocarry t 1-14021 (14021 s); true at own phase end carry 580.42 nocarry 574.53 diff +5.89 C; meas at own end diff -1.81 C
+    phase hold600: carry t 13921-15970 (2050 s), nocarry t 14022-16121 (2100 s); true at own phase end carry 640.52 nocarry 603.71 diff +36.81 C; meas at own end diff -10.17 C
+    phase ramp2: carry t 15971-22030 (6060 s), nocarry t 16122-22181 (6060 s); true at own phase end carry 1128.33 nocarry 1089.71 diff +38.62 C; meas at own end diff -8.86 C
+    phase final hold: carry t 22031-31381 (9351 s), nocarry t 22182-31707 (9526 s); true at own phase end carry 1074.91 nocarry 1129.58 diff -54.67 C; meas at own end diff -7.40 C
+    phase ramp1: windows 232 (nocarry 234); duty in (0,1/6) windows carry 201 (86.6%) nocarry 116 (49.6%); pure carry pulses 71 = 301.8 kJ; carry-added energy (all windows) 244.0 kJ = 46.6% of phase energy 523.6 kJ (nocarry phase energy 520.9 kJ); pulses with measured>=setpoint: 21 = 81.2 kJ
+    phase hold600: windows 35 (nocarry 35); duty in (0,1/6) windows carry 17 (48.6%) nocarry 9 (25.7%); pure carry pulses 0 = 0.0 kJ; carry-added energy (all windows) 46.4 kJ = 43.0% of phase energy 107.9 kJ (nocarry phase energy 117.0 kJ); pulses with measured>=setpoint: 0 = 0.0 kJ
+    phase ramp2: windows 101 (nocarry 101); duty in (0,1/6) windows carry 0 (0.0%) nocarry 0 (0.0%); pure carry pulses 0 = 0.0 kJ; carry-added energy (all windows) 0.0 kJ = 0.0% of phase energy 692.4 kJ (nocarry phase energy 690.8 kJ); pulses with measured>=setpoint: 0 = 0.0 kJ
+    phase final hold: windows 156 (nocarry 159); duty in (0,1/6) windows carry 0 (0.0%) nocarry 0 (0.0%); pure carry pulses 0 = 0.0 kJ; carry-added energy (all windows) 0.0 kJ = 0.0% of phase energy 1185.3 kJ (nocarry phase energy 1209.8 kJ); pulses with measured>=setpoint: 0 = 0.0 kJ
+-- ORACLE run 124 zones [0, 1, 2] power W [326.0, 326.0, 326.0]
+  z0 carry    peak meas 1117.36 C at t=22352 s (phase final hold); peak true 1161.37 C at t=22166 s; overshoot meas +12.36 C true +56.37 C over final sp 1105.0
+  z0 nocarry  peak meas 1116.62 C at t=22352 s (phase final hold); peak true 1160.69 C at t=22225 s; overshoot meas +11.62 C true +55.69 C over final sp 1105.0
+  z0 first different rendered on-time at t=121 s (phase ramp1); carry 10157 ms vs 0 ms
+  z0 first true-temperature difference >0.5 C at t=122 s (phase ramp1), diff +10.24 C
+  z0 max |true diff| over common time 96.91 C at t=12323
+    phase ramp1: carry t 1-13920 (13920 s), nocarry t 1-13947 (13947 s); true at own phase end carry 590.98 nocarry 616.41 diff -25.43 C; meas at own end diff -14.33 C
+    phase hold600: carry t 13921-15959 (2039 s), nocarry t 13948-15947 (2000 s); true at own phase end carry 592.42 nocarry 578.59 diff +13.83 C; meas at own end diff -5.93 C
+    phase ramp2: carry t 15960-22019 (6060 s), nocarry t 15948-22061 (6114 s); true at own phase end carry 1075.41 nocarry 1091.82 diff -16.41 C; meas at own end diff -6.16 C
+    phase final hold: carry t 22020-30999 (8980 s), nocarry t 22062-31487 (9426 s); true at own phase end carry 1090.31 nocarry 1083.36 diff +6.95 C; meas at own end diff +1.23 C
+    phase ramp1: windows 232 (nocarry 233); duty in (0,1/6) windows carry 197 (84.9%) nocarry 122 (52.4%); pure carry pulses 67 = 280.1 kJ; carry-added energy (all windows) 232.0 kJ = 44.1% of phase energy 526.5 kJ (nocarry phase energy 533.3 kJ); pulses with measured>=setpoint: 18 = 69.4 kJ
+    phase hold600: windows 34 (nocarry 33); duty in (0,1/6) windows carry 17 (50.0%) nocarry 15 (45.5%); pure carry pulses 0 = 0.0 kJ; carry-added energy (all windows) 41.6 kJ = 39.5% of phase energy 105.3 kJ (nocarry phase energy 92.9 kJ); pulses with measured>=setpoint: 0 = 0.0 kJ
+    phase ramp2: windows 101 (nocarry 102); duty in (0,1/6) windows carry 0 (0.0%) nocarry 0 (0.0%); pure carry pulses 0 = 0.0 kJ; carry-added energy (all windows) 0.0 kJ = 0.0% of phase energy 689.2 kJ (nocarry phase energy 699.3 kJ); pulses with measured>=setpoint: 0 = 0.0 kJ
+    phase final hold: windows 150 (nocarry 157); duty in (0,1/6) windows carry 0 (0.0%) nocarry 0 (0.0%); pure carry pulses 0 = 0.0 kJ; carry-added energy (all windows) 0.0 kJ = 0.0% of phase energy 1143.6 kJ (nocarry phase energy 1196.1 kJ); pulses with measured>=setpoint: 0 = 0.0 kJ
+  z1 carry    peak meas 1117.27 C at t=22350 s (phase final hold); peak true 1161.19 C at t=22166 s; overshoot meas +12.27 C true +56.19 C over final sp 1105.0
+  z1 nocarry  peak meas 1116.52 C at t=22411 s (phase final hold); peak true 1160.62 C at t=22225 s; overshoot meas +11.52 C true +55.62 C over final sp 1105.0
+  z1 first different rendered on-time at t=121 s (phase ramp1); carry 10162 ms vs 0 ms
+  z1 first true-temperature difference >0.5 C at t=122 s (phase ramp1), diff +10.24 C
+  z1 max |true diff| over common time 96.41 C at t=14122
+    phase ramp1: carry t 1-13920 (13920 s), nocarry t 1-13947 (13947 s); true at own phase end carry 590.57 nocarry 599.03 diff -8.46 C; meas at own end diff -17.38 C
+    phase hold600: carry t 13921-15959 (2039 s), nocarry t 13948-15947 (2000 s); true at own phase end carry 591.94 nocarry 569.67 diff +22.27 C; meas at own end diff +5.19 C
+    phase ramp2: carry t 15960-22019 (6060 s), nocarry t 15948-22061 (6114 s); true at own phase end carry 1075.23 nocarry 1092.68 diff -17.45 C; meas at own end diff -6.76 C
+    phase final hold: carry t 22020-30999 (8980 s), nocarry t 22062-31487 (9426 s); true at own phase end carry 1091.79 nocarry 1082.19 diff +9.60 C; meas at own end diff +4.71 C
+    phase ramp1: windows 232 (nocarry 233); duty in (0,1/6) windows carry 196 (84.5%) nocarry 122 (52.4%); pure carry pulses 66 = 274.7 kJ; carry-added energy (all windows) 233.6 kJ = 44.4% of phase energy 526.5 kJ (nocarry phase energy 529.8 kJ); pulses with measured>=setpoint: 18 = 70.2 kJ
+    phase hold600: windows 34 (nocarry 33); duty in (0,1/6) windows carry 19 (55.9%) nocarry 15 (45.5%); pure carry pulses 2 = 10.6 kJ; carry-added energy (all windows) 41.9 kJ = 39.8% of phase energy 105.3 kJ (nocarry phase energy 92.9 kJ); pulses with measured>=setpoint: 0 = 0.0 kJ
+    phase ramp2: windows 101 (nocarry 102); duty in (0,1/6) windows carry 0 (0.0%) nocarry 0 (0.0%); pure carry pulses 0 = 0.0 kJ; carry-added energy (all windows) 0.0 kJ = 0.0% of phase energy 689.2 kJ (nocarry phase energy 703.2 kJ); pulses with measured>=setpoint: 0 = 0.0 kJ
+    phase final hold: windows 150 (nocarry 157); duty in (0,1/6) windows carry 0 (0.0%) nocarry 0 (0.0%); pure carry pulses 0 = 0.0 kJ; carry-added energy (all windows) 0.0 kJ = 0.0% of phase energy 1144.3 kJ (nocarry phase energy 1195.4 kJ); pulses with measured>=setpoint: 0 = 0.0 kJ
+  z2 carry    peak meas 1116.76 C at t=22351 s (phase final hold); peak true 1160.74 C at t=22166 s; overshoot meas +11.76 C true +55.74 C over final sp 1105.0
+  z2 nocarry  peak meas 1117.27 C at t=22352 s (phase final hold); peak true 1161.28 C at t=22225 s; overshoot meas +12.27 C true +56.28 C over final sp 1105.0
+  z2 first different rendered on-time at t=121 s (phase ramp1); carry 10167 ms vs 0 ms
+  z2 first true-temperature difference >0.5 C at t=122 s (phase ramp1), diff +10.24 C
+  z2 max |true diff| over common time 90.98 C at t=11541
+    phase ramp1: carry t 1-13920 (13920 s), nocarry t 1-13947 (13947 s); true at own phase end carry 580.31 nocarry 586.93 diff -6.62 C; meas at own end diff -29.07 C
+    phase hold600: carry t 13921-15959 (2039 s), nocarry t 13948-15947 (2000 s); true at own phase end carry 581.74 nocarry 580.17 diff +1.57 C; meas at own end diff +13.54 C
+    phase ramp2: carry t 15960-22019 (6060 s), nocarry t 15948-22061 (6114 s); true at own phase end carry 1074.70 nocarry 1092.49 diff -17.79 C; meas at own end diff -8.01 C
+    phase final hold: carry t 22020-30999 (8980 s), nocarry t 22062-31487 (9426 s); true at own phase end carry 1091.87 nocarry 1082.97 diff +8.90 C; meas at own end diff +3.62 C
+    phase ramp1: windows 232 (nocarry 233); duty in (0,1/6) windows carry 197 (84.9%) nocarry 122 (52.4%); pure carry pulses 66 = 278.5 kJ; carry-added energy (all windows) 234.8 kJ = 44.9% of phase energy 522.9 kJ (nocarry phase energy 525.8 kJ); pulses with measured>=setpoint: 19 = 74.9 kJ
+    phase hold600: windows 34 (nocarry 33); duty in (0,1/6) windows carry 18 (52.9%) nocarry 13 (39.4%); pure carry pulses 1 = 5.3 kJ; carry-added energy (all windows) 42.0 kJ = 39.9% of phase energy 105.3 kJ (nocarry phase energy 100.1 kJ); pulses with measured>=setpoint: 0 = 0.0 kJ
+    phase ramp2: windows 101 (nocarry 102); duty in (0,1/6) windows carry 0 (0.0%) nocarry 0 (0.0%); pure carry pulses 0 = 0.0 kJ; carry-added energy (all windows) 2.5 kJ = 0.4% of phase energy 692.4 kJ (nocarry phase energy 699.9 kJ); pulses with measured>=setpoint: 0 = 0.0 kJ
+    phase final hold: windows 150 (nocarry 157); duty in (0,1/6) windows carry 0 (0.0%) nocarry 0 (0.0%); pure carry pulses 0 = 0.0 kJ; carry-added energy (all windows) 0.0 kJ = 0.0% of phase energy 1144.6 kJ (nocarry phase energy 1195.8 kJ); pulses with measured>=setpoint: 0 = 0.0 kJ
+===== small_tau30_pwr0p7 seed 1
+-- M1 run 62 zones [0, 1] power W [57.0, 57.0]
+  z0 carry    peak meas 1112.75 C at t=23211 s (phase final hold); peak true 1124.42 C at t=23089 s; overshoot meas +7.75 C true +19.42 C over final sp 1105.0
+  z0 nocarry  peak meas 1112.96 C at t=23149 s (phase final hold); peak true 1124.57 C at t=22969 s; overshoot meas +7.96 C true +19.57 C over final sp 1105.0
+  z0 first different rendered on-time at t=121 s (phase ramp1); carry 11858 ms vs 0 ms
+  z0 first true-temperature difference >0.5 C at t=122 s (phase ramp1), diff +9.53 C
+  z0 max |true diff| over common time 62.35 C at t=372
+    phase ramp1: carry t 1-13920 (13920 s), nocarry t 1-13980 (13980 s); true at own phase end carry 583.11 nocarry 582.51 diff +0.60 C; meas at own end diff +0.31 C
+    phase hold600: carry t 13921-15800 (1880 s), nocarry t 13981-15913 (1933 s); true at own phase end carry 629.46 nocarry 624.25 diff +5.21 C; meas at own end diff +2.57 C
+    phase ramp2: carry t 15801-21860 (6060 s), nocarry t 15914-21973 (6060 s); true at own phase end carry 1114.95 nocarry 1112.86 diff +2.09 C; meas at own end diff +0.39 C
+    phase final hold: carry t 21861-29864 (8004 s), nocarry t 21974-29638 (7665 s); true at own phase end carry 1114.20 nocarry 1084.02 diff +30.18 C; meas at own end diff +0.57 C
+    phase ramp1: windows 232 (nocarry 233); duty in (0,1/6) windows carry 97 (41.8%) nocarry 54 (23.2%); pure carry pulses 37 = 29.3 kJ; carry-added energy (all windows) 21.9 kJ = 13.3% of phase energy 164.5 kJ (nocarry phase energy 164.6 kJ); pulses with measured>=setpoint: 9 = 6.8 kJ
+    phase hold600: windows 32 (nocarry 33); duty in (0,1/6) windows carry 0 (0.0%) nocarry 0 (0.0%); pure carry pulses 0 = 0.0 kJ; carry-added energy (all windows) 0.0 kJ = 0.0% of phase energy 37.0 kJ (nocarry phase energy 37.8 kJ); pulses with measured>=setpoint: 0 = 0.0 kJ
+    phase ramp2: windows 101 (nocarry 101); duty in (0,1/6) windows carry 0 (0.0%) nocarry 0 (0.0%); pure carry pulses 0 = 0.0 kJ; carry-added energy (all windows) 0.0 kJ = 0.0% of phase energy 222.8 kJ (nocarry phase energy 223.0 kJ); pulses with measured>=setpoint: 0 = 0.0 kJ
+    phase final hold: windows 133 (nocarry 127); duty in (0,1/6) windows carry 0 (0.0%) nocarry 0 (0.0%); pure carry pulses 0 = 0.0 kJ; carry-added energy (all windows) 0.0 kJ = 0.0% of phase energy 373.6 kJ (nocarry phase energy 357.4 kJ); pulses with measured>=setpoint: 0 = 0.0 kJ
+  z1 carry    peak meas 1112.68 C at t=23210 s (phase final hold); peak true 1124.36 C at t=23029 s; overshoot meas +7.68 C true +19.36 C over final sp 1105.0
+  z1 nocarry  peak meas 1113.00 C at t=23149 s (phase final hold); peak true 1124.62 C at t=22969 s; overshoot meas +8.00 C true +19.62 C over final sp 1105.0
+  z1 first different rendered on-time at t=121 s (phase ramp1); carry 11791 ms vs 0 ms
+  z1 first true-temperature difference >0.5 C at t=122 s (phase ramp1), diff +9.53 C
+  z1 max |true diff| over common time 62.35 C at t=372
+    phase ramp1: carry t 1-13920 (13920 s), nocarry t 1-13980 (13980 s); true at own phase end carry 583.12 nocarry 582.59 diff +0.53 C; meas at own end diff +0.47 C
+    phase hold600: carry t 13921-15800 (1880 s), nocarry t 13981-15913 (1933 s); true at own phase end carry 628.93 nocarry 624.26 diff +4.67 C; meas at own end diff +1.96 C
+    phase ramp2: carry t 15801-21860 (6060 s), nocarry t 15914-21973 (6060 s); true at own phase end carry 1115.19 nocarry 1113.29 diff +1.90 C; meas at own end diff +0.19 C
+    phase final hold: carry t 21861-29864 (8004 s), nocarry t 21974-29638 (7665 s); true at own phase end carry 1114.20 nocarry 1083.99 diff +30.21 C; meas at own end diff +0.66 C
+    phase ramp1: windows 232 (nocarry 233); duty in (0,1/6) windows carry 97 (41.8%) nocarry 54 (23.2%); pure carry pulses 37 = 29.2 kJ; carry-added energy (all windows) 21.9 kJ = 13.3% of phase energy 164.5 kJ (nocarry phase energy 164.6 kJ); pulses with measured>=setpoint: 9 = 6.8 kJ
+    phase hold600: windows 32 (nocarry 33); duty in (0,1/6) windows carry 0 (0.0%) nocarry 0 (0.0%); pure carry pulses 0 = 0.0 kJ; carry-added energy (all windows) 0.0 kJ = 0.0% of phase energy 37.0 kJ (nocarry phase energy 37.8 kJ); pulses with measured>=setpoint: 0 = 0.0 kJ
+    phase ramp2: windows 101 (nocarry 101); duty in (0,1/6) windows carry 0 (0.0%) nocarry 0 (0.0%); pure carry pulses 0 = 0.0 kJ; carry-added energy (all windows) 0.0 kJ = 0.0% of phase energy 222.8 kJ (nocarry phase energy 223.0 kJ); pulses with measured>=setpoint: 0 = 0.0 kJ
+    phase final hold: windows 133 (nocarry 127); duty in (0,1/6) windows carry 0 (0.0%) nocarry 0 (0.0%); pure carry pulses 0 = 0.0 kJ; carry-added energy (all windows) 0.0 kJ = 0.0% of phase energy 373.6 kJ (nocarry phase energy 357.4 kJ); pulses with measured>=setpoint: 0 = 0.0 kJ
+-- ORACLE run 63 zones [0, 1] power W [57.0, 57.0]
+  z0 carry    peak meas 1114.96 C at t=22192 s (phase final hold); peak true 1125.97 C at t=22070 s; overshoot meas +9.96 C true +20.97 C over final sp 1105.0
+  z0 nocarry  peak meas 1115.21 C at t=22192 s (phase final hold); peak true 1126.26 C at t=22069 s; overshoot meas +10.21 C true +21.26 C over final sp 1105.0
+  z0 first different rendered on-time at t=121 s (phase ramp1); carry 11083 ms vs 0 ms
+  z0 first true-temperature difference >0.5 C at t=122 s (phase ramp1), diff +9.53 C
+  z0 max |true diff| over common time 64.13 C at t=372
+    phase ramp1: carry t 1-13920 (13920 s), nocarry t 1-13927 (13927 s); true at own phase end carry 583.26 nocarry 616.28 diff -33.02 C; meas at own end diff -2.10 C
+    phase hold600: carry t 13921-15793 (1873 s), nocarry t 13928-15780 (1853 s); true at own phase end carry 625.32 nocarry 584.31 diff +41.01 C; meas at own end diff +2.86 C
+    phase ramp2: carry t 15794-21853 (6060 s), nocarry t 15781-21840 (6060 s); true at own phase end carry 1112.71 nocarry 1082.57 diff +30.14 C; meas at own end diff -1.40 C
+    phase final hold: carry t 21854-29200 (7347 s), nocarry t 21841-30151 (8311 s); true at own phase end carry 1112.34 nocarry 1113.19 diff -0.85 C; meas at own end diff -1.78 C
+    phase ramp1: windows 232 (nocarry 233); duty in (0,1/6) windows carry 97 (41.8%) nocarry 68 (29.2%); pure carry pulses 33 = 25.1 kJ; carry-added energy (all windows) 23.0 kJ = 14.0% of phase energy 164.6 kJ (nocarry phase energy 165.0 kJ); pulses with measured>=setpoint: 5 = 3.4 kJ
+    phase hold600: windows 32 (nocarry 30); duty in (0,1/6) windows carry 0 (0.0%) nocarry 0 (0.0%); pure carry pulses 0 = 0.0 kJ; carry-added energy (all windows) 0.0 kJ = 0.0% of phase energy 36.8 kJ (nocarry phase energy 35.6 kJ); pulses with measured>=setpoint: 0 = 0.0 kJ
+    phase ramp2: windows 101 (nocarry 101); duty in (0,1/6) windows carry 0 (0.0%) nocarry 0 (0.0%); pure carry pulses 0 = 0.0 kJ; carry-added energy (all windows) 0.0 kJ = 0.0% of phase energy 222.2 kJ (nocarry phase energy 222.6 kJ); pulses with measured>=setpoint: 0 = 0.0 kJ
+    phase final hold: windows 122 (nocarry 139); duty in (0,1/6) windows carry 0 (0.0%) nocarry 0 (0.0%); pure carry pulses 0 = 0.0 kJ; carry-added energy (all windows) 0.0 kJ = 0.0% of phase energy 342.0 kJ (nocarry phase energy 388.7 kJ); pulses with measured>=setpoint: 0 = 0.0 kJ
+  z1 carry    peak meas 1115.03 C at t=22251 s (phase final hold); peak true 1125.97 C at t=22070 s; overshoot meas +10.03 C true +20.97 C over final sp 1105.0
+  z1 nocarry  peak meas 1115.33 C at t=22191 s (phase final hold); peak true 1126.27 C at t=22069 s; overshoot meas +10.33 C true +21.27 C over final sp 1105.0
+  z1 first different rendered on-time at t=121 s (phase ramp1); carry 11088 ms vs 0 ms
+  z1 first true-temperature difference >0.5 C at t=122 s (phase ramp1), diff +9.53 C
+  z1 max |true diff| over common time 64.13 C at t=372
+    phase ramp1: carry t 1-13920 (13920 s), nocarry t 1-13927 (13927 s); true at own phase end carry 583.38 nocarry 616.27 diff -32.89 C; meas at own end diff -1.39 C
+    phase hold600: carry t 13921-15793 (1873 s), nocarry t 13928-15780 (1853 s); true at own phase end carry 624.54 nocarry 583.48 diff +41.06 C; meas at own end diff +2.85 C
+    phase ramp2: carry t 15794-21853 (6060 s), nocarry t 15781-21840 (6060 s); true at own phase end carry 1112.71 nocarry 1082.59 diff +30.12 C; meas at own end diff -1.58 C
+    phase final hold: carry t 21854-29200 (7347 s), nocarry t 21841-30151 (8311 s); true at own phase end carry 1112.34 nocarry 1113.19 diff -0.85 C; meas at own end diff -1.90 C
+    phase ramp1: windows 232 (nocarry 233); duty in (0,1/6) windows carry 96 (41.4%) nocarry 68 (29.2%); pure carry pulses 32 = 24.1 kJ; carry-added energy (all windows) 23.0 kJ = 14.0% of phase energy 164.6 kJ (nocarry phase energy 165.0 kJ); pulses with measured>=setpoint: 6 = 4.2 kJ
+    phase hold600: windows 32 (nocarry 30); duty in (0,1/6) windows carry 0 (0.0%) nocarry 0 (0.0%); pure carry pulses 0 = 0.0 kJ; carry-added energy (all windows) 0.0 kJ = 0.0% of phase energy 36.7 kJ (nocarry phase energy 35.5 kJ); pulses with measured>=setpoint: 0 = 0.0 kJ
+    phase ramp2: windows 101 (nocarry 101); duty in (0,1/6) windows carry 0 (0.0%) nocarry 0 (0.0%); pure carry pulses 0 = 0.0 kJ; carry-added energy (all windows) 0.0 kJ = 0.0% of phase energy 222.2 kJ (nocarry phase energy 222.7 kJ); pulses with measured>=setpoint: 0 = 0.0 kJ
+    phase final hold: windows 122 (nocarry 139); duty in (0,1/6) windows carry 0 (0.0%) nocarry 0 (0.0%); pure carry pulses 0 = 0.0 kJ; carry-added energy (all windows) 0.0 kJ = 0.0% of phase energy 342.0 kJ (nocarry phase energy 388.7 kJ); pulses with measured>=setpoint: 0 = 0.0 kJ
+===== size_20min_1z seed 5
+-- M1 run 86 zones [0] power W [320.0]
+  z0 carry    peak meas 1111.68 C at t=27459 s (phase final hold); peak true 1137.66 C at t=23074 s; overshoot meas +6.68 C true +32.66 C over final sp 1105.0
+  z0 nocarry  peak meas 1111.45 C at t=27339 s (phase final hold); peak true 1137.52 C at t=23194 s; overshoot meas +6.45 C true +32.52 C over final sp 1105.0
+  z0 first different rendered on-time at t=121 s (phase ramp1); carry 11813 ms vs 0 ms
+  z0 first true-temperature difference >0.5 C at t=122 s (phase ramp1), diff +9.72 C
+  z0 max |true diff| over common time 76.72 C at t=434
+    phase ramp1: carry t 1-13920 (13920 s), nocarry t 1-13978 (13978 s); true at own phase end carry 583.29 nocarry 584.53 diff -1.24 C; meas at own end diff -1.32 C
+    phase hold600: carry t 13921-15846 (1926 s), nocarry t 13979-15890 (1912 s); true at own phase end carry 620.57 nocarry 588.51 diff +32.06 C; meas at own end diff -3.94 C
+    phase ramp2: carry t 15847-21906 (6060 s), nocarry t 15891-21950 (6060 s); true at own phase end carry 1103.46 nocarry 1079.63 diff +23.83 C; meas at own end diff -5.44 C
+    phase final hold: carry t 21907-29635 (7729 s), nocarry t 21951-31533 (9583 s); true at own phase end carry 1079.58 nocarry 1134.62 diff -55.04 C; meas at own end diff -3.54 C
+    phase ramp1: windows 232 (nocarry 233); duty in (0,1/6) windows carry 133 (57.3%) nocarry 69 (29.6%); pure carry pulses 50 = 214.4 kJ; carry-added energy (all windows) 164.1 kJ = 23.0% of phase energy 712.6 kJ (nocarry phase energy 713.6 kJ); pulses with measured>=setpoint: 13 = 51.8 kJ
+    phase hold600: windows 33 (nocarry 32); duty in (0,1/6) windows carry 0 (0.0%) nocarry 0 (0.0%); pure carry pulses 0 = 0.0 kJ; carry-added energy (all windows) 0.0 kJ = 0.0% of phase energy 148.8 kJ (nocarry phase energy 146.9 kJ); pulses with measured>=setpoint: 0 = 0.0 kJ
+    phase ramp2: windows 101 (nocarry 101); duty in (0,1/6) windows carry 0 (0.0%) nocarry 0 (0.0%); pure carry pulses 0 = 0.0 kJ; carry-added energy (all windows) 0.0 kJ = 0.0% of phase energy 925.4 kJ (nocarry phase energy 927.4 kJ); pulses with measured>=setpoint: 0 = 0.0 kJ
+    phase final hold: windows 128 (nocarry 160); duty in (0,1/6) windows carry 0 (0.0%) nocarry 0 (0.0%); pure carry pulses 0 = 0.0 kJ; carry-added energy (all windows) 0.0 kJ = 0.0% of phase energy 1395.5 kJ (nocarry phase energy 1734.4 kJ); pulses with measured>=setpoint: 0 = 0.0 kJ
+-- ORACLE run 87 zones [0] power W [320.0]
+  z0 carry    peak meas 1115.40 C at t=22179 s (phase final hold); peak true 1140.81 C at t=22055 s; overshoot meas +10.40 C true +35.81 C over final sp 1105.0
+  z0 nocarry  peak meas 1115.92 C at t=22179 s (phase final hold); peak true 1141.30 C at t=22055 s; overshoot meas +10.92 C true +36.30 C over final sp 1105.0
+  z0 first different rendered on-time at t=121 s (phase ramp1); carry 10795 ms vs 0 ms
+  z0 first true-temperature difference >0.5 C at t=122 s (phase ramp1), diff +9.72 C
+  z0 max |true diff| over common time 74.08 C at t=8543
+    phase ramp1: carry t 1-13920 (13920 s), nocarry t 1-13929 (13929 s); true at own phase end carry 586.64 nocarry 630.01 diff -43.37 C; meas at own end diff -1.25 C
+    phase hold600: carry t 13921-15741 (1821 s), nocarry t 13930-15754 (1825 s); true at own phase end carry 608.13 nocarry 591.63 diff +16.50 C; meas at own end diff +1.45 C
+    phase ramp2: carry t 15742-21801 (6060 s), nocarry t 15755-21814 (6060 s); true at own phase end carry 1126.60 nocarry 1132.99 diff -6.39 C; meas at own end diff -3.89 C
+    phase final hold: carry t 21802-30583 (8782 s), nocarry t 21815-29618 (7804 s); true at own phase end carry 1092.36 nocarry 1110.55 diff -18.19 C; meas at own end diff -0.48 C
+    phase ramp1: windows 232 (nocarry 233); duty in (0,1/6) windows carry 135 (58.2%) nocarry 92 (39.5%); pure carry pulses 46 = 198.5 kJ; carry-added energy (all windows) 173.4 kJ = 24.3% of phase energy 713.3 kJ (nocarry phase energy 715.8 kJ); pulses with measured>=setpoint: 13 = 53.4 kJ
+    phase hold600: windows 31 (nocarry 30); duty in (0,1/6) windows carry 0 (0.0%) nocarry 0 (0.0%); pure carry pulses 0 = 0.0 kJ; carry-added energy (all windows) 0.0 kJ = 0.0% of phase energy 142.1 kJ (nocarry phase energy 139.2 kJ); pulses with measured>=setpoint: 0 = 0.0 kJ
+    phase ramp2: windows 101 (nocarry 101); duty in (0,1/6) windows carry 0 (0.0%) nocarry 0 (0.0%); pure carry pulses 0 = 0.0 kJ; carry-added energy (all windows) 0.0 kJ = 0.0% of phase energy 925.4 kJ (nocarry phase energy 929.0 kJ); pulses with measured>=setpoint: 0 = 0.0 kJ
+    phase final hold: windows 146 (nocarry 130); duty in (0,1/6) windows carry 0 (0.0%) nocarry 0 (0.0%); pure carry pulses 0 = 0.0 kJ; carry-added energy (all windows) 0.0 kJ = 0.0% of phase energy 1588.2 kJ (nocarry phase energy 1409.0 kJ); pulses with measured>=setpoint: 0 = 0.0 kJ
+===== small_tau60_pwr0p7 seed 1
+-- M1 run 62 zones [0, 1, 2] power W [152.0, 152.0, 152.0]
+  z0 carry    peak meas 1109.46 C at t=22972 s (phase final hold); peak true 1119.51 C at t=22848 s; overshoot meas +4.46 C true +14.51 C over final sp 1105.0
+  z0 nocarry  peak meas 1109.55 C at t=23029 s (phase final hold); peak true 1119.50 C at t=22908 s; overshoot meas +4.55 C true +14.50 C over final sp 1105.0
+  z0 first different rendered on-time at t=61 s (phase ramp1); carry 13374 ms vs 0 ms
+  z0 first true-temperature difference >0.5 C at t=62 s (phase ramp1), diff +4.76 C
+  z0 max |true diff| over common time 42.05 C at t=735
+    phase ramp1: carry t 1-13920 (13920 s), nocarry t 1-13920 (13920 s); true at own phase end carry 585.88 nocarry 585.70 diff +0.18 C; meas at own end diff -0.27 C
+    phase hold600: carry t 13921-15837 (1917 s), nocarry t 13921-15830 (1910 s); true at own phase end carry 587.93 nocarry 589.31 diff -1.38 C; meas at own end diff -0.90 C
+    phase ramp2: carry t 15838-21897 (6060 s), nocarry t 15831-21890 (6060 s); true at own phase end carry 1097.39 nocarry 1116.42 diff -19.03 C; meas at own end diff -0.14 C
+    phase final hold: carry t 21898-29607 (7710 s), nocarry t 21891-29142 (7252 s); true at own phase end carry 1111.66 nocarry 1112.04 diff -0.38 C; meas at own end diff -0.25 C
+    phase ramp1: windows 232 (nocarry 232); duty in (0,1/6) windows carry 61 (26.3%) nocarry 29 (12.5%); pure carry pulses 21 = 46.4 kJ; carry-added energy (all windows) 45.1 kJ = 8.6% of phase energy 527.4 kJ (nocarry phase energy 527.4 kJ); pulses with measured>=setpoint: 2 = 3.7 kJ
+    phase hold600: windows 32 (nocarry 32); duty in (0,1/6) windows carry 0 (0.0%) nocarry 0 (0.0%); pure carry pulses 0 = 0.0 kJ; carry-added energy (all windows) 0.0 kJ = 0.0% of phase energy 99.3 kJ (nocarry phase energy 99.3 kJ); pulses with measured>=setpoint: 0 = 0.0 kJ
+    phase ramp2: windows 101 (nocarry 101); duty in (0,1/6) windows carry 0 (0.0%) nocarry 0 (0.0%); pure carry pulses 0 = 0.0 kJ; carry-added energy (all windows) 0.0 kJ = 0.0% of phase energy 672.0 kJ (nocarry phase energy 672.4 kJ); pulses with measured>=setpoint: 0 = 0.0 kJ
+    phase final hold: windows 129 (nocarry 121); duty in (0,1/6) windows carry 0 (0.0%) nocarry 0 (0.0%); pure carry pulses 0 = 0.0 kJ; carry-added energy (all windows) 0.0 kJ = 0.0% of phase energy 958.8 kJ (nocarry phase energy 898.9 kJ); pulses with measured>=setpoint: 0 = 0.0 kJ
+  z1 carry    peak meas 1109.23 C at t=22970 s (phase final hold); peak true 1119.29 C at t=22848 s; overshoot meas +4.23 C true +14.29 C over final sp 1105.0
+  z1 nocarry  peak meas 1109.12 C at t=22970 s (phase final hold); peak true 1119.19 C at t=22848 s; overshoot meas +4.12 C true +14.19 C over final sp 1105.0
+  z1 first different rendered on-time at t=61 s (phase ramp1); carry 13844 ms vs 0 ms
+  z1 first true-temperature difference >0.5 C at t=62 s (phase ramp1), diff +4.76 C
+  z1 max |true diff| over common time 42.11 C at t=735
+    phase ramp1: carry t 1-13920 (13920 s), nocarry t 1-13920 (13920 s); true at own phase end carry 585.43 nocarry 585.59 diff -0.16 C; meas at own end diff -0.20 C
+    phase hold600: carry t 13921-15837 (1917 s), nocarry t 13921-15830 (1910 s); true at own phase end carry 587.42 nocarry 588.84 diff -1.42 C; meas at own end diff -1.12 C
+    phase ramp2: carry t 15838-21897 (6060 s), nocarry t 15831-21890 (6060 s); true at own phase end carry 1094.91 nocarry 1116.34 diff -21.43 C; meas at own end diff -0.07 C
+    phase final hold: carry t 21898-29607 (7710 s), nocarry t 21891-29142 (7252 s); true at own phase end carry 1111.17 nocarry 1112.08 diff -0.91 C; meas at own end diff -1.03 C
+    phase ramp1: windows 232 (nocarry 232); duty in (0,1/6) windows carry 60 (25.9%) nocarry 27 (11.6%); pure carry pulses 20 = 43.9 kJ; carry-added energy (all windows) 45.3 kJ = 8.6% of phase energy 527.3 kJ (nocarry phase energy 527.4 kJ); pulses with measured>=setpoint: 3 = 5.7 kJ
+    phase hold600: windows 32 (nocarry 32); duty in (0,1/6) windows carry 0 (0.0%) nocarry 0 (0.0%); pure carry pulses 0 = 0.0 kJ; carry-added energy (all windows) 0.0 kJ = 0.0% of phase energy 99.0 kJ (nocarry phase energy 99.0 kJ); pulses with measured>=setpoint: 0 = 0.0 kJ
+    phase ramp2: windows 101 (nocarry 101); duty in (0,1/6) windows carry 0 (0.0%) nocarry 0 (0.0%); pure carry pulses 0 = 0.0 kJ; carry-added energy (all windows) 0.0 kJ = 0.0% of phase energy 672.6 kJ (nocarry phase energy 673.1 kJ); pulses with measured>=setpoint: 0 = 0.0 kJ
+    phase final hold: windows 129 (nocarry 121); duty in (0,1/6) windows carry 0 (0.0%) nocarry 0 (0.0%); pure carry pulses 0 = 0.0 kJ; carry-added energy (all windows) 0.0 kJ = 0.0% of phase energy 958.4 kJ (nocarry phase energy 898.6 kJ); pulses with measured>=setpoint: 0 = 0.0 kJ
+  z2 carry    peak meas 1109.55 C at t=22971 s (phase final hold); peak true 1119.61 C at t=22848 s; overshoot meas +4.55 C true +14.61 C over final sp 1105.0
+  z2 nocarry  peak meas 1109.57 C at t=22971 s (phase final hold); peak true 1119.68 C at t=22908 s; overshoot meas +4.57 C true +14.68 C over final sp 1105.0
+  z2 first different rendered on-time at t=61 s (phase ramp1); carry 13234 ms vs 0 ms
+  z2 first true-temperature difference >0.5 C at t=62 s (phase ramp1), diff +4.76 C
+  z2 max |true diff| over common time 42.01 C at t=735
+    phase ramp1: carry t 1-13920 (13920 s), nocarry t 1-13920 (13920 s); true at own phase end carry 585.47 nocarry 585.78 diff -0.31 C; meas at own end diff +0.19 C
+    phase hold600: carry t 13921-15837 (1917 s), nocarry t 13921-15830 (1910 s); true at own phase end carry 587.92 nocarry 588.86 diff -0.94 C; meas at own end diff -0.39 C
+    phase ramp2: carry t 15838-21897 (6060 s), nocarry t 15831-21890 (6060 s); true at own phase end carry 1097.14 nocarry 1115.92 diff -18.78 C; meas at own end diff +0.23 C
+    phase final hold: carry t 21898-29607 (7710 s), nocarry t 21891-29142 (7252 s); true at own phase end carry 1111.70 nocarry 1112.09 diff -0.39 C; meas at own end diff -0.72 C
+    phase ramp1: windows 232 (nocarry 232); duty in (0,1/6) windows carry 61 (26.3%) nocarry 29 (12.5%); pure carry pulses 21 = 46.3 kJ; carry-added energy (all windows) 44.9 kJ = 8.5% of phase energy 527.3 kJ (nocarry phase energy 527.4 kJ); pulses with measured>=setpoint: 2 = 3.6 kJ
+    phase hold600: windows 32 (nocarry 32); duty in (0,1/6) windows carry 0 (0.0%) nocarry 0 (0.0%); pure carry pulses 0 = 0.0 kJ; carry-added energy (all windows) 0.0 kJ = 0.0% of phase energy 99.4 kJ (nocarry phase energy 99.1 kJ); pulses with measured>=setpoint: 0 = 0.0 kJ
+    phase ramp2: windows 101 (nocarry 101); duty in (0,1/6) windows carry 0 (0.0%) nocarry 0 (0.0%); pure carry pulses 0 = 0.0 kJ; carry-added energy (all windows) 0.0 kJ = 0.0% of phase energy 671.8 kJ (nocarry phase energy 672.3 kJ); pulses with measured>=setpoint: 0 = 0.0 kJ
+    phase final hold: windows 129 (nocarry 121); duty in (0,1/6) windows carry 0 (0.0%) nocarry 0 (0.0%); pure carry pulses 0 = 0.0 kJ; carry-added energy (all windows) 0.0 kJ = 0.0% of phase energy 959.0 kJ (nocarry phase energy 899.2 kJ); pulses with measured>=setpoint: 0 = 0.0 kJ
+-- ORACLE run 63 zones [0, 1, 2] power W [152.0, 152.0, 152.0]
+  z0 carry    peak meas 1112.75 C at t=22192 s (phase final hold); peak true 1121.73 C at t=22070 s; overshoot meas +7.75 C true +16.73 C over final sp 1105.0
+  z0 nocarry  peak meas 1112.92 C at t=22251 s (phase final hold); peak true 1122.05 C at t=22129 s; overshoot meas +7.92 C true +17.05 C over final sp 1105.0
+  z0 first different rendered on-time at t=61 s (phase ramp1); carry 12519 ms vs 0 ms
+  z0 first true-temperature difference >0.5 C at t=62 s (phase ramp1), diff +4.76 C
+  z0 max |true diff| over common time 44.21 C at t=5125
+    phase ramp1: carry t 1-13920 (13920 s), nocarry t 1-13920 (13920 s); true at own phase end carry 586.03 nocarry 586.30 diff -0.27 C; meas at own end diff +0.23 C
+    phase hold600: carry t 13921-15784 (1864 s), nocarry t 13921-15798 (1878 s); true at own phase end carry 600.19 nocarry 623.47 diff -23.28 C; meas at own end diff -3.17 C
+    phase ramp2: carry t 15785-21844 (6060 s), nocarry t 15799-21858 (6060 s); true at own phase end carry 1099.41 nocarry 1110.32 diff -10.91 C; meas at own end diff +0.66 C
+    phase final hold: carry t 21845-29193 (7349 s), nocarry t 21859-29159 (7301 s); true at own phase end carry 1111.63 nocarry 1091.57 diff +20.06 C; meas at own end diff -1.48 C
+    phase ramp1: windows 232 (nocarry 232); duty in (0,1/6) windows carry 63 (27.2%) nocarry 46 (19.8%); pure carry pulses 16 = 34.2 kJ; carry-added energy (all windows) 52.0 kJ = 9.9% of phase energy 527.4 kJ (nocarry phase energy 527.6 kJ); pulses with measured>=setpoint: 1 = 1.8 kJ
+    phase hold600: windows 32 (nocarry 32); duty in (0,1/6) windows carry 0 (0.0%) nocarry 0 (0.0%); pure carry pulses 0 = 0.0 kJ; carry-added energy (all windows) 0.0 kJ = 0.0% of phase energy 96.8 kJ (nocarry phase energy 99.0 kJ); pulses with measured>=setpoint: 0 = 0.0 kJ
+    phase ramp2: windows 101 (nocarry 101); duty in (0,1/6) windows carry 0 (0.0%) nocarry 0 (0.0%); pure carry pulses 0 = 0.0 kJ; carry-added energy (all windows) 0.0 kJ = 0.0% of phase energy 670.0 kJ (nocarry phase energy 668.6 kJ); pulses with measured>=setpoint: 0 = 0.0 kJ
+    phase final hold: windows 122 (nocarry 121); duty in (0,1/6) windows carry 0 (0.0%) nocarry 0 (0.0%); pure carry pulses 0 = 0.0 kJ; carry-added energy (all windows) 0.0 kJ = 0.0% of phase energy 913.1 kJ (nocarry phase energy 906.7 kJ); pulses with measured>=setpoint: 0 = 0.0 kJ
+  z1 carry    peak meas 1112.47 C at t=22191 s (phase final hold); peak true 1121.49 C at t=22070 s; overshoot meas +7.47 C true +16.49 C over final sp 1105.0
+  z1 nocarry  peak meas 1112.84 C at t=22251 s (phase final hold); peak true 1121.86 C at t=22129 s; overshoot meas +7.84 C true +16.86 C over final sp 1105.0
+  z1 first different rendered on-time at t=61 s (phase ramp1); carry 12455 ms vs 0 ms
+  z1 first true-temperature difference >0.5 C at t=62 s (phase ramp1), diff +4.76 C
+  z1 max |true diff| over common time 45.17 C at t=5125
+    phase ramp1: carry t 1-13920 (13920 s), nocarry t 1-13920 (13920 s); true at own phase end carry 586.22 nocarry 586.17 diff +0.05 C; meas at own end diff -0.47 C
+    phase hold600: carry t 13921-15784 (1864 s), nocarry t 13921-15798 (1878 s); true at own phase end carry 600.06 nocarry 623.37 diff -23.31 C; meas at own end diff -2.98 C
+    phase ramp2: carry t 15785-21844 (6060 s), nocarry t 15799-21858 (6060 s); true at own phase end carry 1098.44 nocarry 1110.43 diff -11.99 C; meas at own end diff +1.09 C
+    phase final hold: carry t 21845-29193 (7349 s), nocarry t 21859-29159 (7301 s); true at own phase end carry 1111.73 nocarry 1090.92 diff +20.81 C; meas at own end diff -0.63 C
+    phase ramp1: windows 232 (nocarry 232); duty in (0,1/6) windows carry 62 (26.7%) nocarry 49 (21.1%); pure carry pulses 16 = 33.8 kJ; carry-added energy (all windows) 50.2 kJ = 9.5% of phase energy 527.4 kJ (nocarry phase energy 527.6 kJ); pulses with measured>=setpoint: 1 = 1.9 kJ
+    phase hold600: windows 32 (nocarry 32); duty in (0,1/6) windows carry 0 (0.0%) nocarry 0 (0.0%); pure carry pulses 0 = 0.0 kJ; carry-added energy (all windows) 0.0 kJ = 0.0% of phase energy 96.8 kJ (nocarry phase energy 99.0 kJ); pulses with measured>=setpoint: 0 = 0.0 kJ
+    phase ramp2: windows 101 (nocarry 101); duty in (0,1/6) windows carry 0 (0.0%) nocarry 0 (0.0%); pure carry pulses 0 = 0.0 kJ; carry-added energy (all windows) 0.0 kJ = 0.0% of phase energy 670.2 kJ (nocarry phase energy 668.8 kJ); pulses with measured>=setpoint: 0 = 0.0 kJ
+    phase final hold: windows 122 (nocarry 121); duty in (0,1/6) windows carry 0 (0.0%) nocarry 0 (0.0%); pure carry pulses 0 = 0.0 kJ; carry-added energy (all windows) 0.0 kJ = 0.0% of phase energy 913.1 kJ (nocarry phase energy 906.2 kJ); pulses with measured>=setpoint: 0 = 0.0 kJ
+  z2 carry    peak meas 1112.02 C at t=22191 s (phase final hold); peak true 1121.14 C at t=22070 s; overshoot meas +7.02 C true +16.14 C over final sp 1105.0
+  z2 nocarry  peak meas 1112.13 C at t=22249 s (phase final hold); peak true 1121.31 C at t=22129 s; overshoot meas +7.13 C true +16.31 C over final sp 1105.0
+  z2 first different rendered on-time at t=61 s (phase ramp1); carry 12467 ms vs 0 ms
+  z2 first true-temperature difference >0.5 C at t=62 s (phase ramp1), diff +4.76 C
+  z2 max |true diff| over common time 43.57 C at t=3802
+    phase ramp1: carry t 1-13920 (13920 s), nocarry t 1-13920 (13920 s); true at own phase end carry 586.09 nocarry 585.70 diff +0.39 C; meas at own end diff +0.98 C
+    phase hold600: carry t 13921-15784 (1864 s), nocarry t 13921-15798 (1878 s); true at own phase end carry 600.09 nocarry 623.68 diff -23.59 C; meas at own end diff -2.80 C
+    phase ramp2: carry t 15785-21844 (6060 s), nocarry t 15799-21858 (6060 s); true at own phase end carry 1098.47 nocarry 1110.68 diff -12.21 C; meas at own end diff +0.85 C
+    phase final hold: carry t 21845-29193 (7349 s), nocarry t 21859-29159 (7301 s); true at own phase end carry 1111.52 nocarry 1092.70 diff +18.82 C; meas at own end diff -0.37 C
+    phase ramp1: windows 232 (nocarry 232); duty in (0,1/6) windows carry 60 (25.9%) nocarry 47 (20.3%); pure carry pulses 16 = 34.1 kJ; carry-added energy (all windows) 47.3 kJ = 9.0% of phase energy 527.4 kJ (nocarry phase energy 527.4 kJ); pulses with measured>=setpoint: 1 = 1.9 kJ
+    phase hold600: windows 32 (nocarry 32); duty in (0,1/6) windows carry 0 (0.0%) nocarry 0 (0.0%); pure carry pulses 0 = 0.0 kJ; carry-added energy (all windows) 0.0 kJ = 0.0% of phase energy 96.8 kJ (nocarry phase energy 99.3 kJ); pulses with measured>=setpoint: 0 = 0.0 kJ
+    phase ramp2: windows 101 (nocarry 101); duty in (0,1/6) windows carry 0 (0.0%) nocarry 0 (0.0%); pure carry pulses 0 = 0.0 kJ; carry-added energy (all windows) 0.0 kJ = 0.0% of phase energy 670.2 kJ (nocarry phase energy 668.8 kJ); pulses with measured>=setpoint: 0 = 0.0 kJ
+    phase final hold: windows 122 (nocarry 121); duty in (0,1/6) windows carry 0 (0.0%) nocarry 0 (0.0%); pure carry pulses 0 = 0.0 kJ; carry-added energy (all windows) 0.0 kJ = 0.0% of phase energy 912.9 kJ (nocarry phase energy 906.2 kJ); pulses with measured>=setpoint: 0 = 0.0 kJ

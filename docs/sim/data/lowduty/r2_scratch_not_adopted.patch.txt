@@ -1,0 +1,34 @@
+diff --git a/firmware/KilnFW/App/drivers/control/heater_output.c b/firmware/KilnFW/App/drivers/control/heater_output.c
+index c9a7d5203..f44ec388f 100644
+--- a/firmware/KilnFW/App/drivers/control/heater_output.c
++++ b/firmware/KilnFW/App/drivers/control/heater_output.c
+@@ -1,3 +1,4 @@
++#include <stdlib.h>
+ #include "heater_output.h"
+ 
+ #include <math.h>
+@@ -129,6 +130,24 @@ static bool heater_output_duty_ex(heater_output_state_t *state, const heater_out
+         }
+         state->carry_window_ms = cfg->window_ms;
+         state->carry_min_on_ms = min_on_ms;
++        if (duty > 0.0f && getenv("KILN_HACC_R2") != NULL) { /* R2 scratch */
++            uint32_t own = on_ms;
++            bool keep = getenv("KILN_HACC_R2K") != NULL;
++            if (own >= min_on_ms) {
++                if (cfg->window_ms - on_ms < cfg->min_off_ms) on_ms = cfg->window_ms;
++                if (!keep) state->carry_ms = 0;
++            } else {
++                uint32_t want_ms = own + state->carry_ms;
++                if (want_ms >= min_on_ms) {
++                    on_ms = min_on_ms;
++                    state->carry_ms = want_ms - min_on_ms;
++                } else {
++                    on_ms = 0;
++                    state->carry_ms = want_ms;
++                }
++            }
++            if (state->carry_ms > min_on_ms) state->carry_ms = min_on_ms;
++        } else
+         if (duty > 0.0f) {
+             uint32_t want_ms = on_ms + state->carry_ms;
+             if (want_ms >= min_on_ms) {
