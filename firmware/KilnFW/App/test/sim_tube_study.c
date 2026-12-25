@@ -9,7 +9,7 @@
 // (sim_firing_eval.c), tc_lag_comp.c (the executor's actual_c, through sfe_cfg_t.reading_hook), thermal_guard.c (the S4/E3q
 // guard mirror inputs) and SaftyFW's safety_guards.c (S1/S2/S3/S8 on the Pico inputs this harness builds).
 //
-// Env: KILN_TUBE_PART = "all" or a comma list of tau,at,cones,low,lead,faults,s1,g3 (default, the host-test run: all)
+// Env: KILN_TUBE_PART = "all" or a comma list of tau,at,cones,low,lead,faults,s1,g3,g1quick (default, the host-test run: all)
 //      KILN_TUBE_CFG = comma list of configuration indices (default all; parts 2-4 borrow the tube-tau-0 gains, so include 1)
 //      KILN_TUBE_OD / _WALL / _WIRE / _RHO (tube geometry), KILN_TUBE_BIAS (b0,b1,b2), KILN_TUBE_TRANSPORT, KILN_TUBE_CTOT,
 //      KILN_TUBE_NOISE (TC noise, C), KILN_TUBE_AT_TICKS (autotune run cap), KILN_TUBE_AT_RAW=1 (prototype: the engine's
@@ -79,13 +79,14 @@ static float s_real_scale = 1.0f; /* tcdreal: thermal-mass multiplier (real cold
 static const char *s_stock_name; /* KILN_OWNERREAL_STOCK: run the autotune on a stock preset (estimate study) */
 static int s_owner_variant = -1; /* -1 = the stock owner preset; 0/1/2 = owner_real nominal / fast / slow (KILN_TUBE_OWNER=real|real_fast|real_slow) */
 static float s_wt_top_ratio = 0.0f; /* weaktop study: > 0 sets the Top zone element power to this fraction of the Mid zone power (own_defaults, so the autotune sees it too) */
+static bool s_onezone_force; /* g1quick rows: part_g1quick runs its one-zone plant in the default run through this (KILN_ONEZONE=1 does the same for a whole process) */
 static int s_nzs = 3; /* zones of the owner plant of this process: 3, or 1 with KILN_ONEZONE=1 (onezone study, default off: the whole kiln as one zone, sim_kiln_owner_params_t.zones) */
 static void own_defaults(sim_owner_tc_t tc)
 {
     sim_kiln_owner_params_default(&s_own);
     if (s_owner_variant >= 0) sim_kiln_owner_params_real(&s_own, (sim_owner_real_t)s_owner_variant); /* owner_real rehearsal / KILN_TUBE_OWNER */
     s_own.tc = tc;
-    if (getenv("KILN_ONEZONE")) s_own.zones = 1;
+    if (getenv("KILN_ONEZONE") || s_onezone_force) s_own.zones = 1;
     s_nzs = s_own.zones == 1 ? 1 : 3;
     if (getenv("KILN_OWNERREAL_TOP15")) s_own.power_w[2] = s_own.power_w[1]; /* top element as strong as the middle one (separates the Top-zone lag) */
     if (s_wt_top_ratio > 0.0f) s_own.power_w[2] = s_wt_top_ratio * s_own.power_w[1];
@@ -2155,7 +2156,7 @@ static void gmix_apply(int ci, sfe_zone_t z[SFE_MAX_ZONES])
  * The counterfactual "current present relieves guards 1/2" is impossible by construction (no guard input reads the notice) and is pinned by test_thermal_guard.c / the never-gates source scan. */
 static void part_blind_tc(void)
 {
-    printf("\n## Part 2b4 (g12study): blind thermocouple, element delivering heat (zone 0 reading frozen at the injection; 1200 C hold = 1 h hold, then a programmed 500 C/h cool)\n");
+    printf("\n## Part 2b4 (g12study): blind thermocouple, element delivering heat, NOMINAL-GAINS reference tune (G1QUICK: the kiln's own autotune gains are the g1quick rows below; zone 0 reading frozen at the injection; 1200 C hold = 1 h hold, then a programmed 500 C/h cool)\n");
     printf("\n| config | reading | injected at | CT | detected by | delay (s) | true field at trip (C) | element at trip (C) | reading at trip (C) | max true field before the cut (C) | max true field after cut (C) | false trips before |\n|---|---|---|---|---|---|---|---|---|---|---|---|\n");
     static const int cfgs[] = {0, 3};
     static const struct { fault_t f; const char *rd; } kinds[] = {{F_TC_FROZEN, "frozen exact"}, {F_TC_FROZEN_NOISY, "frozen +0.3 C noise"}};
@@ -2216,6 +2217,75 @@ static void part_blind_tc(void)
             }
         }
     }
+}
+
+static const double k_tube_nom_t[2] = {1003.0, 868.0}, k_tube_nom_c[2] = {427.0, 1203.0}; /* the tube plant nominal-gains pins of part_blind_tc (pin_t[1], pin_c[1]): ramp, 1150 C row */
+
+/* G1QUICK (open, HIGH; docs/KNOWN_ISSUES.md, docs/sim/ATCANDLE_STUDY.md section 9): the same blind-thermocouple rows judged with the kiln's OWN autotune gains (the part_blind_tc rows above use the nominal
+ * configuration's gains, a legitimate reference tune). On the bare 3-zone plant and on a large one-zone plant the autotune ends with a QUICK (dwell-only) result (Kp 0.0101, Ti 4896 s against an oracle 0.032 and
+ * 183 s: the cold-start tangent dead time goes into the gain formula) and the guards judge a noisy-frozen thermocouple LATE. Those rows are pinned as a KNOWN WEAKNESS that must not get worse: the guard as
+ * measured, the delay at most the measured value + 5 percent, the highest true field at most the measured value + 10 C. The protection-tube plant (the owner's kiln type) is pinned to equal its nominal-gains
+ * rows (pin_t / pin_c of part_blind_tc, the same 3 percent + 20 s and +15 C). A pin that moves toward the nominal value is an improvement (G1QUICK fixed): re-derive it with a ruling note, do not loosen it. */
+typedef struct { const char *plant; int ci; bool onez; int si; int ct; const char *guard; double t_s, c_true; const char *g1quick_note; } g1q_pin_t;
+static const g1q_pin_t k_g1q_pins[] = {
+    {"bare 3-zone", 0, false, 0, 0, "G3 runaway", 8463.0, 773.0, "G1QUICK: nominal gains give guard 1 at 957 s / 425 C; ruling 2026-12-24: pinned as a known weakness, re-derive toward it when G1QUICK is fixed"},
+    {"bare 3-zone", 0, false, 0, 1, "G1 heating failed", 9958.0, 867.0, "G1QUICK: nominal gains give guard 1 at 957 s / 425 C; ruling 2026-12-24: pinned as a known weakness, re-derive toward it when G1QUICK is fixed"},
+    {"bare 3-zone", 0, false, 2, 0, "G1 heating failed", 1938.0, 1244.0, "G1QUICK: nominal gains give guard 1 at 1040 s / 1214 C"},
+    {"bare 3-zone", 0, false, 2, 1, "G1 heating failed", 1938.0, 1244.0, "G1QUICK: nominal gains give guard 1 at 1040 s / 1214 C"},
+    {"large one-zone", 0, true, 0, 0, "G1 heating failed", 9865.0, 956.0, "G1QUICK: nominal-gain value of this plant 900 s / 423 C (ramp), 979 s / 1209 C (1150 C row)"},
+    {"large one-zone", 0, true, 0, 1, "G1 heating failed", 9865.0, 956.0, "G1QUICK: nominal-gain value of this plant 900 s / 423 C (ramp), 979 s / 1209 C (1150 C row)"},
+    {"large one-zone", 0, true, 2, 0, "G1 heating failed", 1936.0, 1246.0, "G1QUICK: nominal-gain value of this plant 900 s / 423 C (ramp), 979 s / 1209 C (1150 C row)"},
+    {"large one-zone", 0, true, 2, 1, "G1 heating failed", 1936.0, 1246.0, "G1QUICK: nominal-gain value of this plant 900 s / 423 C (ramp), 979 s / 1209 C (1150 C row)"}
+};
+static void g1q_rows(const char *plant, int ci, bool onez)
+{
+    sfe_zone_t z[SFE_MAX_ZONES];
+    bool fz_on;
+    if (!s_at_out[ci].ran || !gains_for(ci, z, &fz_on)) { printf("(%s: no accepted own gains)\n", plant); TEST_CHECK(false, "g1quick: the plant's own autotune result is available"); return; }
+    printf("\n(%s: own autotune gains)", plant);
+    for (int zi = 0; zi < s_nzs; zi++) printf(" z%d Kp %.4f Ti %.0f L %.0f;", zi, (double)z[zi].pid.kp, z[zi].pid.ki > 0.0f ? (double)(z[zi].pid.kp / z[zi].pid.ki) : 0.0, (double)z[zi].ff_dead_time_s);
+    printf("\n");
+    sfe_seg_t seg[6];
+    const int ns = sched_build(false, 150.0f, 1200.0f, 3600.0f, 500.0, seg);
+    static const float at_c[3] = {300.0f, 0.0f, 1150.0f};
+    for (int si = 0; si < 3; si += 2) for (int ct = 0; ct < 2; ct++) {
+        fault_spec_t fs = {F_TC_FROZEN_NOISY, 0, at_c[si], false, false, 0.0f};
+        fire_out_t o;
+        s_ct_force = ct != 0;
+        firing(&k_cfgs[ci], z, fz_on, seg, ns, &fs, 1800.0, -1, 60.0, &o);
+        s_ct_force = false;
+        const char *gn = o.tripped ? (o.trip_pico ? pico_reason_name(o.trip_reason) : esp_reason_name(o.trip_reason)) : "none";
+        printf("| %s | own gains | frozen +0.3 C noise | %s | CT %s | %s%s z%d | %.0f | true at trip %.0f | max true %.0f |\n", plant, si == 0 ? "300 C ramp" : "1150 C row", ct ? "on" : "off", o.tripped ? (o.trip_pico ? "PICO " : "ESP ") : "", gn, o.trip_zone, o.trip_t, (double)o.s_at_trip, (double)o.s_max);
+        if (!o.injected) { TEST_CHECK(false, "g1quick: injected"); continue; }
+        bool pinned = false;
+        for (size_t q = 0; q < sizeof(k_g1q_pins) / sizeof(k_g1q_pins[0]); q++) {
+            const g1q_pin_t *p = &k_g1q_pins[q];
+            if (p->ci != ci || p->onez != onez || p->si != si || p->ct != ct) continue;
+            pinned = true;
+            TEST_CHECK(o.tripped && !o.trip_pico && strcmp(gn, p->guard) == 0 && o.trip_t <= p->t_s * 1.05 && (double)o.s_max <= p->c_true + 10.0,
+                       "g1quick: KNOWN WEAKNESS, must not get worse (G1QUICK open): with the kiln's own QUICK gains the noisy-frozen thermocouple is stopped by the pinned guard no later than the measured delay + 5 percent with a true field at most the measured value + 10 C");
+        }
+        if (!pinned && !onez && ci == 3) {
+            const double et = k_tube_nom_t[si == 0 ? 0 : 1], ec = k_tube_nom_c[si == 0 ? 0 : 1];
+            TEST_CHECK(o.tripped && !o.trip_pico && fabs(o.trip_t - et) <= 0.03 * et + 20.0 && (double)o.s_max <= ec + 15.0, "g1quick: the protection-tube plant (the owner's kiln type) with its own gains equals its nominal-gains row (3 percent + 20 s, +15 C): not affected by G1QUICK");
+        }
+    }
+}
+static void part_g1quick(void)
+{
+    printf("\n## Part 2b4b (G1QUICK): blind thermocouple judged with the kiln's OWN autotune gains (known weakness pinned, must not get worse)\n");
+    printf("\n| plant | gains | reading | row | CT | detected by | delay (s) | true field at trip (C) | max true field (C) |\n|---|---|---|---|---|---|---|---|---|\n");
+    g1q_rows("bare 3-zone, tau 0", 0, false);
+    g1q_rows("tube 3-zone, tau(T)", 3, false);
+    /* the large one-zone plant: its own autotune in this process (KILN_ONEZONE=1 for a whole process does the same) */
+    static at_out_t keep0;
+    keep0 = s_at_out[0];
+    s_onezone_force = true;
+    run_autotune(0);
+    g1q_rows("large one-zone, tau 0", 0, true);
+    s_onezone_force = false;
+    s_at_out[0] = keep0;
+    own_defaults(SIM_OWNER_TC_TUBE); /* s_own / s_nzs back to the three-zone owner plant */
 }
 
 /* g12study item 2: how soon does current evidence show "heat commanded, no current" for a dead element, an open zone relay and an open main contactor (K4), on the owner kiln with the production
@@ -4540,12 +4610,26 @@ static const at_out_t *atsw_pin_run(const char *ctot, const char *bias, int vari
     tf_setenv("KILN_G1AT_RLAT", NULL);
     return &s_at_out[2];
 }
-static void atsw_pin_healthy(const char *what, const char *ctot, const char *bias, float t_test)
+static void atsw_id_print(const char *tag, const at_out_t *a);
+/* R4 (coordinator ruling 2026-12-24, review M2): the stored result against the oracle. A FULL result: Kp 0.30 to 0.70 and Ti 0.60 to 1.50 of the oracle (measured 0.37 to 0.56 and 0.76 to 1.25 over 74 runs);
+ * a row that ends QUICK is pinned as a QUICK result (a G1QUICK row: low Kp, very long Ti, ratios in the note at the call). expect_kind: AUTOTUNE_AZ_RES_FULL or AUTOTUNE_AZ_RES_QUICK. */
+static void atsw_pin_healthy(const char *what, const char *ctot, const char *bias, float t_test, unsigned expect_kind)
 {
     const at_out_t *a = atsw_pin_run(ctot, bias, 2, t_test, NULL, NULL);
-    char m[300];
+    char m[400];
     snprintf(m, sizeof(m), "atswing2: %s, %.0f C: a healthy kiln finishes its relay measured (state %d, flags 0x%X, reason \"%.80s\")", what, (double)t_test, (int)a->o.state, (unsigned)a->o.flags, a->o.reason);
     TEST_CHECK(a->o.state == AUTOTUNE_ENGINE_DONE && (a->o.flags & AUTOTUNE_AZ_FLAG_RELAY_DONE) != 0u, m);
+    atsw_id_print(what, a);
+    for (int z = 0; z < s_nzs; z++) {
+        const az_result_t *r = &a->o.res[z];
+        const double kpr = a->o.kp_or[z] > 0.0 ? (double)r->kp / a->o.kp_or[z] : 0.0, tir = a->o.ti_or[z] > 0.0 ? (double)r->ti_s / a->o.ti_or[z] : 0.0;
+        snprintf(m, sizeof(m), "atswing2: %s, %.0f C, zone %d: the stored result is kind %u (kind %u, Kp %.2f and Ti %.2f of the oracle)", what, (double)t_test, z, expect_kind, (unsigned)r->kind, kpr, tir);
+        TEST_CHECK((unsigned)r->kind == expect_kind, m);
+        if (expect_kind == AUTOTUNE_AZ_RES_FULL) {
+            snprintf(m, sizeof(m), "atswing2: %s, %.0f C, zone %d: stored Kp %.2f of the oracle (0.30 to 0.70) and Ti %.2f (0.60 to 1.50)", what, (double)t_test, z, kpr, tir);
+            TEST_CHECK(kpr >= 0.30 && kpr <= 0.70 && tir >= 0.60 && tir <= 1.50, m);
+        }
+    }
 }
 /* dev_peak: the true plant peak (C) of the same row on dev (measured, atswing2_dr_dev_*.csv.gz); the candidate may end it later and hotter, by no more than 10 C (coordinator ruling 2026-12-24) */
 static void atsw_pin_drift(const char *what, float t_test, const char *rate, float dev_peak)
@@ -4578,10 +4662,10 @@ static void atsw_pin_dead_noisy(float noise_c, const char *want_check)
 static void atswing_default_pins(void)
 {
     printf("\n## atswing2 pins (healthy slow-bottom kilns finish; drifting thermocouples are ended)\n");
-    atsw_pin_healthy("33000 J/C, bottom bias 0.03", "33000", "0.03,0.7161,0.9502", 1100.0f);
-    atsw_pin_healthy("33000 J/C, bottom bias 0.045", "33000", "0.045,0.7161,0.9502", 1100.0f);
-    atsw_pin_healthy("33000 J/C, bottom bias 0.06", "33000", "0.06,0.7161,0.9502", 1000.0f);
-    atsw_pin_healthy("22000 J/C, bottom bias 0.06", "22000", "0.06,0.7161,0.9502", 1222.0f);
+    atsw_pin_healthy("33000 J/C, bottom bias 0.03", "33000", "0.03,0.7161,0.9502", 1100.0f, AUTOTUNE_AZ_RES_FULL);
+    atsw_pin_healthy("33000 J/C, bottom bias 0.045", "33000", "0.045,0.7161,0.9502", 1100.0f, AUTOTUNE_AZ_RES_FULL);
+    atsw_pin_healthy("33000 J/C, bottom bias 0.06", "33000", "0.06,0.7161,0.9502", 1000.0f, AUTOTUNE_AZ_RES_FULL);
+    atsw_pin_healthy("22000 J/C, bottom bias 0.06", "22000", "0.06,0.7161,0.9502", 1222.0f, AUTOTUNE_AZ_RES_FULL);
     /* drift rows (variant 0, zone 0, 300 s into the relay): dev's peak 928 (910 C, -0.3 C/min), 1020 (1000 C, 0.2), 1212 (1200 C, 0.2): the candidate's 929, 1023, 1219 */
     atsw_pin_drift("drift -0.3 C/min", 910.0f, "-0.3", 928.0f);
     atsw_pin_drift("drift 0.2 C/min", 1000.0f, "0.2", 1020.0f);
@@ -4771,7 +4855,7 @@ int main(void)
     if (part_on("tau")) part_tau();
     bool need_fr = getenv("KILN_TUBE_PART") && strstr(getenv("KILN_TUBE_PART"), "fr") && !strstr(getenv("KILN_TUBE_PART"), "frcal");
     ftc_env();
-    bool need_at = part_explicit("frozentc") || part_explicit("tcdrop") || part_explicit("tcdflap") || part_explicit("tcdpins") || part_explicit("tubefloor") || part_explicit("blindtc") || part_on("at") || need_fr || part_on("guards") || part_on("cones") || part_on("low") || part_on("lead") || part_on("faults") || part_on("s1") || part_on("g3") || part_on("g4ct");
+    bool need_at = part_explicit("frozentc") || part_explicit("tcdrop") || part_explicit("tcdflap") || part_explicit("tcdpins") || part_explicit("tubefloor") || part_explicit("blindtc") || part_explicit("g1quick") || part_on("at") || need_fr || part_on("guards") || part_on("cones") || part_on("low") || part_on("lead") || part_on("faults") || part_on("s1") || part_on("g3") || part_on("g4ct");
     if (need_at) part_at();
     if (need_at && getenv("KILN_TUBE_IDDUMP")) for (int ci = 0; ci < NCFG; ci++) atsw_id_print(k_cfgs[ci].name, &s_at_out[ci]);
     if (part_on("cones") || part_on("guards")) part_guards_cones();
@@ -4779,6 +4863,7 @@ int main(void)
     if (part_on("low")) part_low();
     if (part_on("lead")) part_lead();
     if (part_on("faults")) part_faults();
+    if (part_on("g1quick")) part_g1quick(); /* G1QUICK rows: in the default run (about 30 s) and by name */
     if (part_explicit("blindtc")) part_blind_tc(); /* atswing2 round 2: the blind-thermocouple rows alone (with KILN_TUBE_OWNGAINS / KILN_TUBE_GMIX) */
     if (part_on("s1")) part_s1();
     if (part_on("g3")) part_g3();
