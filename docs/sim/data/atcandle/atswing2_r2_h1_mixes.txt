@@ -1,0 +1,375 @@
+=== mix nom
+| bare, tau 0 | frozen +0.3 C noise | 300 C ramp | off | ESP G1 heating failed z0 | 957 | 425 | 447 | 290 | 425 | 425 | 0 |
+| bare, tau 0 | frozen +0.3 C noise | 300 C ramp | on | ESP G1 heating failed z0 | 957 | 425 | 447 | 290 | 425 | 425 | 0 |
+| bare, tau 0 | frozen +0.3 C noise | 1150 C on the last ramp, then the 1200 C hold (reading 50 C low, duty high) | off | ESP G1 heating failed z0 | 1040 | 1214 | 1231 | 1144 | 1214 | 1214 | 0 |
+| bare, tau 0 | frozen +0.3 C noise | 1150 C on the last ramp, then the 1200 C hold (reading 50 C low, duty high) | on | ESP G1 heating failed z0 | 1040 | 1214 | 1231 | 1144 | 1214 | 1214 | 0 |
+| tube, tau(T) | frozen +0.3 C noise | 300 C ramp | off | ESP G1 heating failed z0 | 992 | 429 | 452 | 288 | 429 | 429 | 0 |
+| tube, tau(T) | frozen +0.3 C noise | 300 C ramp | on | ESP G1 heating failed z0 | 992 | 429 | 452 | 288 | 429 | 429 | 0 |
+| tube, tau(T) | frozen +0.3 C noise | 1150 C on the last ramp, then the 1200 C hold (reading 50 C low, duty high) | off | ESP G1 heating failed z0 | 868 | 1204 | 1221 | 1142 | 1204 | 1204 | 0 |
+| tube, tau(T) | frozen +0.3 C noise | 1150 C on the last ramp, then the 1200 C hold (reading 50 C low, duty high) | on | ESP G1 heating failed z0 | 868 | 1204 | 1221 | 1142 | 1204 | 1204 | 0 |
+done (64 harness checks, 0 failed)
+=== mix own
+(bare, tau 0: gains used, own autotune first) z0 Kp 0.0101 Ti 4896 K 2451 tau 16318 L 167; z1 Kp 0.0089 Ti 4987 K 2419 tau 16623 L 268; z2 Kp 0.0119 Ti 4918 K 2073 tau 16392 L 167;
+| bare, tau 0 | frozen +0.3 C noise | 300 C ramp | off | ESP G3 runaway z1 | 8463 | 771 | 786 | 291 | 773 | 771 | 0 |
+  FAIL C:\wt\atcandle_60kseu\firmware\KilnFW\App\test\sim_tube_study.c:2205: g12study: pinned row: a noisy-frozen thermocouple trips guard 1 at the pinned delay with the pinned true field (3 percent + 20 s, +15 C)
+  FAIL C:\wt\atcandle_60kseu\firmware\KilnFW\App\test\sim_tube_study.c:2211: g12study: a blind (frozen) thermocouple is stopped by an ESP guard (exact: 1100 s, noisy: 3300 s; ramp 300 C, last ramp to a 1200 C hold; CT off and on)
+  FAIL C:\wt\atcandle_60kseu\firmware\KilnFW\App\test\sim_tube_study.c:2212: g12study: the blind-thermocouple runaway stays within 150 C of the injection temperature
+| bare, tau 0 | frozen +0.3 C noise | 300 C ramp | on | ESP G1 heating failed z0 | 9958 | 865 | 880 | 291 | 867 | 866 | 0 |
+  FAIL C:\wt\atcandle_60kseu\firmware\KilnFW\App\test\sim_tube_study.c:2205: g12study: pinned row: a noisy-frozen thermocouple trips guard 1 at the pinned delay with the pinned true field (3 percent + 20 s, +15 C)
+  FAIL C:\wt\atcandle_60kseu\firmware\KilnFW\App\test\sim_tube_study.c:2211: g12study: a blind (frozen) thermocouple is stopped by an ESP guard (exact: 1100 s, noisy: 3300 s; ramp 300 C, last ramp to a 1200 C hold; CT off and on)
+  FAIL C:\wt\atcandle_60kseu\firmware\KilnFW\App\test\sim_tube_study.c:2212: g12study: the blind-thermocouple runaway stays within 150 C of the injection temperature
+| bare, tau 0 | frozen +0.3 C noise | 1150 C on the last ramp, then the 1200 C hold (reading 50 C low, duty high) | off | ESP G1 heating failed z0 | 1938 | 1244 | 1260 | 1144 | 1244 | 1244 | 0 |
+  FAIL C:\wt\atcandle_60kseu\firmware\KilnFW\App\test\sim_tube_study.c:2205: g12study: pinned row: a noisy-frozen thermocouple trips guard 1 at the pinned delay with the pinned true field (3 percent + 20 s, +15 C)
+| bare, tau 0 | frozen +0.3 C noise | 1150 C on the last ramp, then the 1200 C hold (reading 50 C low, duty high) | on | ESP G1 heating failed z0 | 1938 | 1244 | 1260 | 1144 | 1244 | 1244 | 0 |
+  FAIL C:\wt\atcandle_60kseu\firmware\KilnFW\App\test\sim_tube_study.c:2205: g12study: pinned row: a noisy-frozen thermocouple trips guard 1 at the pinned delay with the pinned true field (3 percent + 20 s, +15 C)
+(tube, tau(T): gains used, own autotune first) z0 Kp 0.0147 Ti 282 K 2446 tau 14996 L 82; z1 Kp 0.0148 Ti 282 K 2431 tau 14897 L 81; z2 Kp 0.0174 Ti 283 K 2071 tau 14640 L 80;
+| tube, tau(T) | frozen +0.3 C noise | 300 C ramp | off | ESP G1 heating failed z0 | 1003 | 429 | 451 | 288 | 429 | 429 | 0 |
+| tube, tau(T) | frozen +0.3 C noise | 300 C ramp | on | ESP G1 heating failed z0 | 1003 | 429 | 451 | 288 | 429 | 429 | 0 |
+| tube, tau(T) | frozen +0.3 C noise | 1150 C on the last ramp, then the 1200 C hold (reading 50 C low, duty high) | off | ESP G1 heating failed z0 | 868 | 1202 | 1219 | 1142 | 1202 | 1202 | 0 |
+| tube, tau(T) | frozen +0.3 C noise | 1150 C on the last ramp, then the 1200 C hold (reading 50 C low, duty high) | on | ESP G1 heating failed z0 | 868 | 1202 | 1219 | 1142 | 1202 | 1202 | 0 |
+done (64 harness checks, 8 failed)
+=== mix own_Lnom
+(bare, tau 0: gains used, own autotune first, mixed per KILN_TUBE_GMIX) z0 Kp 0.0101 Ti 4896 K 2451 tau 16318 L 88; z1 Kp 0.0089 Ti 4987 K 2419 tau 16623 L 87; z2 Kp 0.0119 Ti 4918 K 2073 tau 16392 L 86;
+| bare, tau 0 | frozen +0.3 C noise | 300 C ramp | off | ESP G1 heating failed z0 | 1127 | 429 | 452 | 291 | 429 | 430 | 0 |
+  FAIL C:\wt\atcandle_60kseu\firmware\KilnFW\App\test\sim_tube_study.c:2205: g12study: pinned row: a noisy-frozen thermocouple trips guard 1 at the pinned delay with the pinned true field (3 percent + 20 s, +15 C)
+| bare, tau 0 | frozen +0.3 C noise | 300 C ramp | on | ESP G1 heating failed z0 | 1127 | 429 | 452 | 291 | 429 | 430 | 0 |
+  FAIL C:\wt\atcandle_60kseu\firmware\KilnFW\App\test\sim_tube_study.c:2205: g12study: pinned row: a noisy-frozen thermocouple trips guard 1 at the pinned delay with the pinned true field (3 percent + 20 s, +15 C)
+| bare, tau 0 | frozen +0.3 C noise | 1150 C on the last ramp, then the 1200 C hold (reading 50 C low, duty high) | off | ESP G1 heating failed z0 | 1940 | 1243 | 1259 | 1144 | 1243 | 1243 | 0 |
+  FAIL C:\wt\atcandle_60kseu\firmware\KilnFW\App\test\sim_tube_study.c:2205: g12study: pinned row: a noisy-frozen thermocouple trips guard 1 at the pinned delay with the pinned true field (3 percent + 20 s, +15 C)
+| bare, tau 0 | frozen +0.3 C noise | 1150 C on the last ramp, then the 1200 C hold (reading 50 C low, duty high) | on | ESP G1 heating failed z0 | 1940 | 1243 | 1259 | 1144 | 1243 | 1243 | 0 |
+  FAIL C:\wt\atcandle_60kseu\firmware\KilnFW\App\test\sim_tube_study.c:2205: g12study: pinned row: a noisy-frozen thermocouple trips guard 1 at the pinned delay with the pinned true field (3 percent + 20 s, +15 C)
+(tube, tau(T): gains used, own autotune first, mixed per KILN_TUBE_GMIX) z0 Kp 0.0147 Ti 282 K 2446 tau 14996 L 88; z1 Kp 0.0148 Ti 282 K 2431 tau 14897 L 87; z2 Kp 0.0174 Ti 283 K 2071 tau 14640 L 86;
+| tube, tau(T) | frozen +0.3 C noise | 300 C ramp | off | ESP G1 heating failed z0 | 1003 | 429 | 451 | 288 | 429 | 429 | 0 |
+| tube, tau(T) | frozen +0.3 C noise | 300 C ramp | on | ESP G1 heating failed z0 | 1003 | 429 | 451 | 288 | 429 | 429 | 0 |
+| tube, tau(T) | frozen +0.3 C noise | 1150 C on the last ramp, then the 1200 C hold (reading 50 C low, duty high) | off | ESP G1 heating failed z0 | 868 | 1202 | 1219 | 1142 | 1202 | 1202 | 0 |
+| tube, tau(T) | frozen +0.3 C noise | 1150 C on the last ramp, then the 1200 C hold (reading 50 C low, duty high) | on | ESP G1 heating failed z0 | 868 | 1202 | 1219 | 1142 | 1202 | 1202 | 0 |
+done (64 harness checks, 4 failed)
+=== mix own_L30
+(bare, tau 0: gains used, own autotune first, mixed per KILN_TUBE_GMIX) z0 Kp 0.0101 Ti 4896 K 2451 tau 16318 L 30; z1 Kp 0.0089 Ti 4987 K 2419 tau 16623 L 30; z2 Kp 0.0119 Ti 4918 K 2073 tau 16392 L 30;
+| bare, tau 0 | frozen +0.3 C noise | 300 C ramp | off | ESP G1 heating failed z0 | 1127 | 429 | 452 | 291 | 429 | 430 | 0 |
+  FAIL C:\wt\atcandle_60kseu\firmware\KilnFW\App\test\sim_tube_study.c:2205: g12study: pinned row: a noisy-frozen thermocouple trips guard 1 at the pinned delay with the pinned true field (3 percent + 20 s, +15 C)
+| bare, tau 0 | frozen +0.3 C noise | 300 C ramp | on | ESP G1 heating failed z0 | 1127 | 429 | 452 | 291 | 429 | 430 | 0 |
+  FAIL C:\wt\atcandle_60kseu\firmware\KilnFW\App\test\sim_tube_study.c:2205: g12study: pinned row: a noisy-frozen thermocouple trips guard 1 at the pinned delay with the pinned true field (3 percent + 20 s, +15 C)
+| bare, tau 0 | frozen +0.3 C noise | 1150 C on the last ramp, then the 1200 C hold (reading 50 C low, duty high) | off | ESP G1 heating failed z0 | 1936 | 1241 | 1258 | 1144 | 1241 | 1241 | 0 |
+  FAIL C:\wt\atcandle_60kseu\firmware\KilnFW\App\test\sim_tube_study.c:2205: g12study: pinned row: a noisy-frozen thermocouple trips guard 1 at the pinned delay with the pinned true field (3 percent + 20 s, +15 C)
+| bare, tau 0 | frozen +0.3 C noise | 1150 C on the last ramp, then the 1200 C hold (reading 50 C low, duty high) | on | ESP G1 heating failed z0 | 1936 | 1241 | 1258 | 1144 | 1241 | 1241 | 0 |
+  FAIL C:\wt\atcandle_60kseu\firmware\KilnFW\App\test\sim_tube_study.c:2205: g12study: pinned row: a noisy-frozen thermocouple trips guard 1 at the pinned delay with the pinned true field (3 percent + 20 s, +15 C)
+(tube, tau(T): gains used, own autotune first, mixed per KILN_TUBE_GMIX) z0 Kp 0.0147 Ti 282 K 2446 tau 14996 L 30; z1 Kp 0.0148 Ti 282 K 2431 tau 14897 L 30; z2 Kp 0.0174 Ti 283 K 2071 tau 14640 L 30;
+| tube, tau(T) | frozen +0.3 C noise | 300 C ramp | off | ESP G1 heating failed z0 | 1003 | 429 | 451 | 288 | 429 | 429 | 0 |
+| tube, tau(T) | frozen +0.3 C noise | 300 C ramp | on | ESP G1 heating failed z0 | 1003 | 429 | 451 | 288 | 429 | 429 | 0 |
+| tube, tau(T) | frozen +0.3 C noise | 1150 C on the last ramp, then the 1200 C hold (reading 50 C low, duty high) | off | ESP G1 heating failed z0 | 881 | 1203 | 1221 | 1143 | 1203 | 1203 | 0 |
+| tube, tau(T) | frozen +0.3 C noise | 1150 C on the last ramp, then the 1200 C hold (reading 50 C low, duty high) | on | ESP G1 heating failed z0 | 881 | 1203 | 1221 | 1143 | 1203 | 1203 | 0 |
+done (64 harness checks, 4 failed)
+=== mix own_Pnom
+(bare, tau 0: gains used, own autotune first, mixed per KILN_TUBE_GMIX) z0 Kp 0.0167 Ti 243 K 2451 tau 16318 L 167; z1 Kp 0.0168 Ti 243 K 2419 tau 16623 L 268; z2 Kp 0.0198 Ti 243 K 2073 tau 16392 L 167;
+| bare, tau 0 | frozen +0.3 C noise | 300 C ramp | off | ESP G1 heating failed z0 | 957 | 424 | 446 | 290 | 424 | 424 | 0 |
+| bare, tau 0 | frozen +0.3 C noise | 300 C ramp | on | ESP G1 heating failed z0 | 957 | 424 | 446 | 290 | 424 | 424 | 0 |
+| bare, tau 0 | frozen +0.3 C noise | 1150 C on the last ramp, then the 1200 C hold (reading 50 C low, duty high) | off | ESP G1 heating failed z0 | 1040 | 1214 | 1231 | 1144 | 1214 | 1214 | 0 |
+| bare, tau 0 | frozen +0.3 C noise | 1150 C on the last ramp, then the 1200 C hold (reading 50 C low, duty high) | on | ESP G1 heating failed z0 | 1040 | 1214 | 1231 | 1144 | 1214 | 1214 | 0 |
+(tube, tau(T): gains used, own autotune first, mixed per KILN_TUBE_GMIX) z0 Kp 0.0167 Ti 243 K 2446 tau 14996 L 82; z1 Kp 0.0168 Ti 243 K 2431 tau 14897 L 81; z2 Kp 0.0198 Ti 243 K 2071 tau 14640 L 80;
+| tube, tau(T) | frozen +0.3 C noise | 300 C ramp | off | ESP G1 heating failed z0 | 992 | 429 | 452 | 288 | 429 | 429 | 0 |
+| tube, tau(T) | frozen +0.3 C noise | 300 C ramp | on | ESP G1 heating failed z0 | 992 | 429 | 452 | 288 | 429 | 429 | 0 |
+| tube, tau(T) | frozen +0.3 C noise | 1150 C on the last ramp, then the 1200 C hold (reading 50 C low, duty high) | off | ESP G1 heating failed z0 | 866 | 1204 | 1222 | 1142 | 1204 | 1205 | 0 |
+| tube, tau(T) | frozen +0.3 C noise | 1150 C on the last ramp, then the 1200 C hold (reading 50 C low, duty high) | on | ESP G1 heating failed z0 | 866 | 1204 | 1222 | 1142 | 1204 | 1205 | 0 |
+done (64 harness checks, 0 failed)
+=== mix own_KTnom
+(bare, tau 0: gains used, own autotune first, mixed per KILN_TUBE_GMIX) z0 Kp 0.0101 Ti 4896 K 2452 tau 14996 L 167; z1 Kp 0.0089 Ti 4987 K 2438 tau 14984 L 268; z2 Kp 0.0119 Ti 4918 K 2075 tau 14980 L 167;
+| bare, tau 0 | frozen +0.3 C noise | 300 C ramp | off | ESP G3 runaway z1 | 8219 | 777 | 792 | 291 | 779 | 777 | 0 |
+  FAIL C:\wt\atcandle_60kseu\firmware\KilnFW\App\test\sim_tube_study.c:2205: g12study: pinned row: a noisy-frozen thermocouple trips guard 1 at the pinned delay with the pinned true field (3 percent + 20 s, +15 C)
+  FAIL C:\wt\atcandle_60kseu\firmware\KilnFW\App\test\sim_tube_study.c:2211: g12study: a blind (frozen) thermocouple is stopped by an ESP guard (exact: 1100 s, noisy: 3300 s; ramp 300 C, last ramp to a 1200 C hold; CT off and on)
+  FAIL C:\wt\atcandle_60kseu\firmware\KilnFW\App\test\sim_tube_study.c:2212: g12study: the blind-thermocouple runaway stays within 150 C of the injection temperature
+| bare, tau 0 | frozen +0.3 C noise | 300 C ramp | on | ESP G1 heating failed z0 | 9511 | 862 | 878 | 291 | 862 | 863 | 0 |
+  FAIL C:\wt\atcandle_60kseu\firmware\KilnFW\App\test\sim_tube_study.c:2205: g12study: pinned row: a noisy-frozen thermocouple trips guard 1 at the pinned delay with the pinned true field (3 percent + 20 s, +15 C)
+  FAIL C:\wt\atcandle_60kseu\firmware\KilnFW\App\test\sim_tube_study.c:2211: g12study: a blind (frozen) thermocouple is stopped by an ESP guard (exact: 1100 s, noisy: 3300 s; ramp 300 C, last ramp to a 1200 C hold; CT off and on)
+  FAIL C:\wt\atcandle_60kseu\firmware\KilnFW\App\test\sim_tube_study.c:2212: g12study: the blind-thermocouple runaway stays within 150 C of the injection temperature
+| bare, tau 0 | frozen +0.3 C noise | 1150 C on the last ramp, then the 1200 C hold (reading 50 C low, duty high) | off | ESP G1 heating failed z0 | 1943 | 1245 | 1261 | 1144 | 1245 | 1245 | 0 |
+  FAIL C:\wt\atcandle_60kseu\firmware\KilnFW\App\test\sim_tube_study.c:2205: g12study: pinned row: a noisy-frozen thermocouple trips guard 1 at the pinned delay with the pinned true field (3 percent + 20 s, +15 C)
+| bare, tau 0 | frozen +0.3 C noise | 1150 C on the last ramp, then the 1200 C hold (reading 50 C low, duty high) | on | ESP G1 heating failed z0 | 1943 | 1245 | 1261 | 1144 | 1245 | 1245 | 0 |
+  FAIL C:\wt\atcandle_60kseu\firmware\KilnFW\App\test\sim_tube_study.c:2205: g12study: pinned row: a noisy-frozen thermocouple trips guard 1 at the pinned delay with the pinned true field (3 percent + 20 s, +15 C)
+(tube, tau(T): gains used, own autotune first, mixed per KILN_TUBE_GMIX) z0 Kp 0.0147 Ti 282 K 2452 tau 14996 L 82; z1 Kp 0.0148 Ti 282 K 2438 tau 14984 L 81; z2 Kp 0.0174 Ti 283 K 2075 tau 14980 L 80;
+| tube, tau(T) | frozen +0.3 C noise | 300 C ramp | off | ESP G1 heating failed z0 | 1003 | 429 | 451 | 288 | 429 | 429 | 0 |
+| tube, tau(T) | frozen +0.3 C noise | 300 C ramp | on | ESP G1 heating failed z0 | 1003 | 429 | 451 | 288 | 429 | 429 | 0 |
+| tube, tau(T) | frozen +0.3 C noise | 1150 C on the last ramp, then the 1200 C hold (reading 50 C low, duty high) | off | ESP G1 heating failed z0 | 868 | 1202 | 1219 | 1142 | 1202 | 1202 | 0 |
+| tube, tau(T) | frozen +0.3 C noise | 1150 C on the last ramp, then the 1200 C hold (reading 50 C low, duty high) | on | ESP G1 heating failed z0 | 868 | 1202 | 1219 | 1142 | 1202 | 1202 | 0 |
+done (64 harness checks, 8 failed)
+=== mix own_KPnom
+(bare, tau 0: gains used, own autotune first, mixed per KILN_TUBE_GMIX) z0 Kp 0.0167 Ti 4896 K 2451 tau 16318 L 167; z1 Kp 0.0168 Ti 4987 K 2419 tau 16623 L 268; z2 Kp 0.0198 Ti 4918 K 2073 tau 16392 L 167;
+| bare, tau 0 | frozen +0.3 C noise | 300 C ramp | off | ESP G1 heating failed z0 | 3689 | 622 | 641 | 291 | 622 | 622 | 0 |
+  FAIL C:\wt\atcandle_60kseu\firmware\KilnFW\App\test\sim_tube_study.c:2205: g12study: pinned row: a noisy-frozen thermocouple trips guard 1 at the pinned delay with the pinned true field (3 percent + 20 s, +15 C)
+  FAIL C:\wt\atcandle_60kseu\firmware\KilnFW\App\test\sim_tube_study.c:2211: g12study: a blind (frozen) thermocouple is stopped by an ESP guard (exact: 1100 s, noisy: 3300 s; ramp 300 C, last ramp to a 1200 C hold; CT off and on)
+  FAIL C:\wt\atcandle_60kseu\firmware\KilnFW\App\test\sim_tube_study.c:2212: g12study: the blind-thermocouple runaway stays within 150 C of the injection temperature
+| bare, tau 0 | frozen +0.3 C noise | 300 C ramp | on | ESP G1 heating failed z0 | 3689 | 622 | 641 | 291 | 622 | 622 | 0 |
+  FAIL C:\wt\atcandle_60kseu\firmware\KilnFW\App\test\sim_tube_study.c:2205: g12study: pinned row: a noisy-frozen thermocouple trips guard 1 at the pinned delay with the pinned true field (3 percent + 20 s, +15 C)
+  FAIL C:\wt\atcandle_60kseu\firmware\KilnFW\App\test\sim_tube_study.c:2211: g12study: a blind (frozen) thermocouple is stopped by an ESP guard (exact: 1100 s, noisy: 3300 s; ramp 300 C, last ramp to a 1200 C hold; CT off and on)
+  FAIL C:\wt\atcandle_60kseu\firmware\KilnFW\App\test\sim_tube_study.c:2212: g12study: the blind-thermocouple runaway stays within 150 C of the injection temperature
+| bare, tau 0 | frozen +0.3 C noise | 1150 C on the last ramp, then the 1200 C hold (reading 50 C low, duty high) | off | ESP G1 heating failed z0 | 979 | 1203 | 1220 | 1143 | 1203 | 1203 | 0 |
+  FAIL C:\wt\atcandle_60kseu\firmware\KilnFW\App\test\sim_tube_study.c:2205: g12study: pinned row: a noisy-frozen thermocouple trips guard 1 at the pinned delay with the pinned true field (3 percent + 20 s, +15 C)
+| bare, tau 0 | frozen +0.3 C noise | 1150 C on the last ramp, then the 1200 C hold (reading 50 C low, duty high) | on | ESP G1 heating failed z0 | 979 | 1203 | 1220 | 1143 | 1203 | 1203 | 0 |
+  FAIL C:\wt\atcandle_60kseu\firmware\KilnFW\App\test\sim_tube_study.c:2205: g12study: pinned row: a noisy-frozen thermocouple trips guard 1 at the pinned delay with the pinned true field (3 percent + 20 s, +15 C)
+(tube, tau(T): gains used, own autotune first, mixed per KILN_TUBE_GMIX) z0 Kp 0.0167 Ti 282 K 2446 tau 14996 L 82; z1 Kp 0.0168 Ti 282 K 2431 tau 14897 L 81; z2 Kp 0.0198 Ti 283 K 2071 tau 14640 L 80;
+| tube, tau(T) | frozen +0.3 C noise | 300 C ramp | off | ESP G1 heating failed z0 | 1003 | 428 | 451 | 288 | 428 | 429 | 0 |
+| tube, tau(T) | frozen +0.3 C noise | 300 C ramp | on | ESP G1 heating failed z0 | 1003 | 428 | 451 | 288 | 428 | 429 | 0 |
+| tube, tau(T) | frozen +0.3 C noise | 1150 C on the last ramp, then the 1200 C hold (reading 50 C low, duty high) | off | ESP G1 heating failed z0 | 865 | 1205 | 1222 | 1142 | 1205 | 1205 | 0 |
+| tube, tau(T) | frozen +0.3 C noise | 1150 C on the last ramp, then the 1200 C hold (reading 50 C low, duty high) | on | ESP G1 heating failed z0 | 865 | 1205 | 1222 | 1142 | 1205 | 1205 | 0 |
+done (64 harness checks, 8 failed)
+=== mix own_TInom
+(bare, tau 0: gains used, own autotune first, mixed per KILN_TUBE_GMIX) z0 Kp 0.0101 Ti 243 K 2451 tau 16318 L 167; z1 Kp 0.0089 Ti 243 K 2419 tau 16623 L 268; z2 Kp 0.0119 Ti 243 K 2073 tau 16392 L 167;
+| bare, tau 0 | frozen +0.3 C noise | 300 C ramp | off | ESP G1 heating failed z0 | 1931 | 529 | 551 | 289 | 529 | 530 | 0 |
+  FAIL C:\wt\atcandle_60kseu\firmware\KilnFW\App\test\sim_tube_study.c:2205: g12study: pinned row: a noisy-frozen thermocouple trips guard 1 at the pinned delay with the pinned true field (3 percent + 20 s, +15 C)
+  FAIL C:\wt\atcandle_60kseu\firmware\KilnFW\App\test\sim_tube_study.c:2212: g12study: the blind-thermocouple runaway stays within 150 C of the injection temperature
+| bare, tau 0 | frozen +0.3 C noise | 300 C ramp | on | ESP G1 heating failed z0 | 1931 | 529 | 551 | 289 | 529 | 530 | 0 |
+  FAIL C:\wt\atcandle_60kseu\firmware\KilnFW\App\test\sim_tube_study.c:2205: g12study: pinned row: a noisy-frozen thermocouple trips guard 1 at the pinned delay with the pinned true field (3 percent + 20 s, +15 C)
+  FAIL C:\wt\atcandle_60kseu\firmware\KilnFW\App\test\sim_tube_study.c:2212: g12study: the blind-thermocouple runaway stays within 150 C of the injection temperature
+| bare, tau 0 | frozen +0.3 C noise | 1150 C on the last ramp, then the 1200 C hold (reading 50 C low, duty high) | off | ESP G1 heating failed z0 | 1043 | 1206 | 1223 | 1144 | 1206 | 1206 | 0 |
+| bare, tau 0 | frozen +0.3 C noise | 1150 C on the last ramp, then the 1200 C hold (reading 50 C low, duty high) | on | ESP G1 heating failed z0 | 1043 | 1206 | 1223 | 1144 | 1206 | 1206 | 0 |
+(tube, tau(T): gains used, own autotune first, mixed per KILN_TUBE_GMIX) z0 Kp 0.0147 Ti 243 K 2446 tau 14996 L 82; z1 Kp 0.0148 Ti 243 K 2431 tau 14897 L 81; z2 Kp 0.0174 Ti 243 K 2071 tau 14640 L 80;
+| tube, tau(T) | frozen +0.3 C noise | 300 C ramp | off | ESP G1 heating failed z0 | 1008 | 427 | 450 | 289 | 427 | 427 | 0 |
+| tube, tau(T) | frozen +0.3 C noise | 300 C ramp | on | ESP G1 heating failed z0 | 1008 | 427 | 450 | 289 | 427 | 427 | 0 |
+| tube, tau(T) | frozen +0.3 C noise | 1150 C on the last ramp, then the 1200 C hold (reading 50 C low, duty high) | off | ESP G1 heating failed z0 | 867 | 1203 | 1221 | 1142 | 1203 | 1203 | 0 |
+| tube, tau(T) | frozen +0.3 C noise | 1150 C on the last ramp, then the 1200 C hold (reading 50 C low, duty high) | on | ESP G1 heating failed z0 | 867 | 1203 | 1221 | 1142 | 1203 | 1203 | 0 |
+done (64 harness checks, 4 failed)
+=== mix own_PLnom
+(bare, tau 0: gains used, own autotune first, mixed per KILN_TUBE_GMIX) z0 Kp 0.0167 Ti 243 K 2451 tau 16318 L 88; z1 Kp 0.0168 Ti 243 K 2419 tau 16623 L 87; z2 Kp 0.0198 Ti 243 K 2073 tau 16392 L 86;
+| bare, tau 0 | frozen +0.3 C noise | 300 C ramp | off | ESP G1 heating failed z0 | 957 | 425 | 447 | 290 | 425 | 425 | 0 |
+| bare, tau 0 | frozen +0.3 C noise | 300 C ramp | on | ESP G1 heating failed z0 | 957 | 425 | 447 | 290 | 425 | 425 | 0 |
+| bare, tau 0 | frozen +0.3 C noise | 1150 C on the last ramp, then the 1200 C hold (reading 50 C low, duty high) | off | ESP G1 heating failed z0 | 1040 | 1214 | 1231 | 1144 | 1214 | 1214 | 0 |
+| bare, tau 0 | frozen +0.3 C noise | 1150 C on the last ramp, then the 1200 C hold (reading 50 C low, duty high) | on | ESP G1 heating failed z0 | 1040 | 1214 | 1231 | 1144 | 1214 | 1214 | 0 |
+(tube, tau(T): gains used, own autotune first, mixed per KILN_TUBE_GMIX) z0 Kp 0.0167 Ti 243 K 2446 tau 14996 L 88; z1 Kp 0.0168 Ti 243 K 2431 tau 14897 L 87; z2 Kp 0.0198 Ti 243 K 2071 tau 14640 L 86;
+| tube, tau(T) | frozen +0.3 C noise | 300 C ramp | off | ESP G1 heating failed z0 | 992 | 429 | 452 | 288 | 429 | 429 | 0 |
+| tube, tau(T) | frozen +0.3 C noise | 300 C ramp | on | ESP G1 heating failed z0 | 992 | 429 | 452 | 288 | 429 | 429 | 0 |
+| tube, tau(T) | frozen +0.3 C noise | 1150 C on the last ramp, then the 1200 C hold (reading 50 C low, duty high) | off | ESP G1 heating failed z0 | 868 | 1204 | 1221 | 1142 | 1204 | 1204 | 0 |
+| tube, tau(T) | frozen +0.3 C noise | 1150 C on the last ramp, then the 1200 C hold (reading 50 C low, duty high) | on | ESP G1 heating failed z0 | 868 | 1204 | 1221 | 1142 | 1204 | 1204 | 0 |
+done (64 harness checks, 0 failed)
+=== mix nom_Lown
+(bare, tau 0: gains used, nominal (tube tau 0), mixed per KILN_TUBE_GMIX) z0 Kp 0.0167 Ti 243 K 2452 tau 14996 L 167; z1 Kp 0.0168 Ti 243 K 2438 tau 14984 L 268; z2 Kp 0.0198 Ti 243 K 2075 tau 14980 L 167;
+| bare, tau 0 | frozen +0.3 C noise | 300 C ramp | off | ESP G1 heating failed z0 | 957 | 424 | 446 | 290 | 424 | 424 | 0 |
+| bare, tau 0 | frozen +0.3 C noise | 300 C ramp | on | ESP G1 heating failed z0 | 957 | 424 | 446 | 290 | 424 | 424 | 0 |
+| bare, tau 0 | frozen +0.3 C noise | 1150 C on the last ramp, then the 1200 C hold (reading 50 C low, duty high) | off | ESP G1 heating failed z0 | 1040 | 1214 | 1231 | 1144 | 1214 | 1214 | 0 |
+| bare, tau 0 | frozen +0.3 C noise | 1150 C on the last ramp, then the 1200 C hold (reading 50 C low, duty high) | on | ESP G1 heating failed z0 | 1040 | 1214 | 1231 | 1144 | 1214 | 1214 | 0 |
+(tube, tau(T): gains used, nominal (tube tau 0), mixed per KILN_TUBE_GMIX) z0 Kp 0.0167 Ti 243 K 2452 tau 14996 L 82; z1 Kp 0.0168 Ti 243 K 2438 tau 14984 L 81; z2 Kp 0.0198 Ti 243 K 2075 tau 14980 L 80;
+| tube, tau(T) | frozen +0.3 C noise | 300 C ramp | off | ESP G1 heating failed z0 | 992 | 429 | 452 | 288 | 429 | 429 | 0 |
+| tube, tau(T) | frozen +0.3 C noise | 300 C ramp | on | ESP G1 heating failed z0 | 992 | 429 | 452 | 288 | 429 | 429 | 0 |
+| tube, tau(T) | frozen +0.3 C noise | 1150 C on the last ramp, then the 1200 C hold (reading 50 C low, duty high) | off | ESP G1 heating failed z0 | 866 | 1204 | 1222 | 1142 | 1204 | 1205 | 0 |
+| tube, tau(T) | frozen +0.3 C noise | 1150 C on the last ramp, then the 1200 C hold (reading 50 C low, duty high) | on | ESP G1 heating failed z0 | 866 | 1204 | 1222 | 1142 | 1204 | 1205 | 0 |
+done (64 harness checks, 0 failed)
+=== mix nom_Pown
+(bare, tau 0: gains used, nominal (tube tau 0), mixed per KILN_TUBE_GMIX) z0 Kp 0.0101 Ti 4896 K 2452 tau 14996 L 88; z1 Kp 0.0089 Ti 4987 K 2438 tau 14984 L 87; z2 Kp 0.0119 Ti 4918 K 2075 tau 14980 L 86;
+| bare, tau 0 | frozen +0.3 C noise | 300 C ramp | off | ESP G1 heating failed z0 | 1127 | 429 | 452 | 291 | 429 | 430 | 0 |
+  FAIL C:\wt\atcandle_60kseu\firmware\KilnFW\App\test\sim_tube_study.c:2205: g12study: pinned row: a noisy-frozen thermocouple trips guard 1 at the pinned delay with the pinned true field (3 percent + 20 s, +15 C)
+| bare, tau 0 | frozen +0.3 C noise | 300 C ramp | on | ESP G1 heating failed z0 | 1127 | 429 | 452 | 291 | 429 | 430 | 0 |
+  FAIL C:\wt\atcandle_60kseu\firmware\KilnFW\App\test\sim_tube_study.c:2205: g12study: pinned row: a noisy-frozen thermocouple trips guard 1 at the pinned delay with the pinned true field (3 percent + 20 s, +15 C)
+| bare, tau 0 | frozen +0.3 C noise | 1150 C on the last ramp, then the 1200 C hold (reading 50 C low, duty high) | off | ESP G1 heating failed z0 | 1940 | 1243 | 1259 | 1144 | 1243 | 1243 | 0 |
+  FAIL C:\wt\atcandle_60kseu\firmware\KilnFW\App\test\sim_tube_study.c:2205: g12study: pinned row: a noisy-frozen thermocouple trips guard 1 at the pinned delay with the pinned true field (3 percent + 20 s, +15 C)
+| bare, tau 0 | frozen +0.3 C noise | 1150 C on the last ramp, then the 1200 C hold (reading 50 C low, duty high) | on | ESP G1 heating failed z0 | 1940 | 1243 | 1259 | 1144 | 1243 | 1243 | 0 |
+  FAIL C:\wt\atcandle_60kseu\firmware\KilnFW\App\test\sim_tube_study.c:2205: g12study: pinned row: a noisy-frozen thermocouple trips guard 1 at the pinned delay with the pinned true field (3 percent + 20 s, +15 C)
+(tube, tau(T): gains used, nominal (tube tau 0), mixed per KILN_TUBE_GMIX) z0 Kp 0.0147 Ti 282 K 2452 tau 14996 L 88; z1 Kp 0.0148 Ti 282 K 2438 tau 14984 L 87; z2 Kp 0.0174 Ti 283 K 2075 tau 14980 L 86;
+| tube, tau(T) | frozen +0.3 C noise | 300 C ramp | off | ESP G1 heating failed z0 | 1003 | 429 | 451 | 288 | 429 | 429 | 0 |
+| tube, tau(T) | frozen +0.3 C noise | 300 C ramp | on | ESP G1 heating failed z0 | 1003 | 429 | 451 | 288 | 429 | 429 | 0 |
+| tube, tau(T) | frozen +0.3 C noise | 1150 C on the last ramp, then the 1200 C hold (reading 50 C low, duty high) | off | ESP G1 heating failed z0 | 868 | 1202 | 1219 | 1142 | 1202 | 1202 | 0 |
+| tube, tau(T) | frozen +0.3 C noise | 1150 C on the last ramp, then the 1200 C hold (reading 50 C low, duty high) | on | ESP G1 heating failed z0 | 868 | 1202 | 1219 | 1142 | 1202 | 1202 | 0 |
+done (64 harness checks, 4 failed)
+=== mix nom_KTown
+(bare, tau 0: gains used, nominal (tube tau 0), mixed per KILN_TUBE_GMIX) z0 Kp 0.0167 Ti 243 K 2451 tau 16318 L 88; z1 Kp 0.0168 Ti 243 K 2419 tau 16623 L 87; z2 Kp 0.0198 Ti 243 K 2073 tau 16392 L 86;
+| bare, tau 0 | frozen +0.3 C noise | 300 C ramp | off | ESP G1 heating failed z0 | 957 | 425 | 447 | 290 | 425 | 425 | 0 |
+| bare, tau 0 | frozen +0.3 C noise | 300 C ramp | on | ESP G1 heating failed z0 | 957 | 425 | 447 | 290 | 425 | 425 | 0 |
+| bare, tau 0 | frozen +0.3 C noise | 1150 C on the last ramp, then the 1200 C hold (reading 50 C low, duty high) | off | ESP G1 heating failed z0 | 1040 | 1214 | 1231 | 1144 | 1214 | 1214 | 0 |
+| bare, tau 0 | frozen +0.3 C noise | 1150 C on the last ramp, then the 1200 C hold (reading 50 C low, duty high) | on | ESP G1 heating failed z0 | 1040 | 1214 | 1231 | 1144 | 1214 | 1214 | 0 |
+(tube, tau(T): gains used, nominal (tube tau 0), mixed per KILN_TUBE_GMIX) z0 Kp 0.0167 Ti 243 K 2446 tau 14996 L 88; z1 Kp 0.0168 Ti 243 K 2431 tau 14897 L 87; z2 Kp 0.0198 Ti 243 K 2071 tau 14640 L 86;
+| tube, tau(T) | frozen +0.3 C noise | 300 C ramp | off | ESP G1 heating failed z0 | 992 | 429 | 452 | 288 | 429 | 429 | 0 |
+| tube, tau(T) | frozen +0.3 C noise | 300 C ramp | on | ESP G1 heating failed z0 | 992 | 429 | 452 | 288 | 429 | 429 | 0 |
+| tube, tau(T) | frozen +0.3 C noise | 1150 C on the last ramp, then the 1200 C hold (reading 50 C low, duty high) | off | ESP G1 heating failed z0 | 868 | 1204 | 1221 | 1142 | 1204 | 1204 | 0 |
+| tube, tau(T) | frozen +0.3 C noise | 1150 C on the last ramp, then the 1200 C hold (reading 50 C low, duty high) | on | ESP G1 heating failed z0 | 868 | 1204 | 1221 | 1142 | 1204 | 1204 | 0 |
+done (64 harness checks, 0 failed)
+=== mix own_clipL
+(bare, tau 0: gains used, own autotune first, mixed per KILN_TUBE_GMIX) z0 Kp 0.0400 Ti 1221 K 2451 tau 16318 L 107; z1 Kp 0.0400 Ti 1221 K 2419 tau 16623 L 107; z2 Kp 0.0400 Ti 1221 K 2073 tau 16392 L 107;
+| bare, tau 0 | frozen +0.3 C noise | 300 C ramp | off | ESP G1 heating failed z0 | 916 | 423 | 446 | 289 | 423 | 423 | 0 |
+  FAIL C:\wt\atcandle_60kseu\firmware\KilnFW\App\test\sim_tube_study.c:2206: g12study: pinned row: a noisy-frozen thermocouple trips guard 1 at the pinned delay with the pinned true field (3 percent + 20 s, +15 C)
+| bare, tau 0 | frozen +0.3 C noise | 300 C ramp | on | ESP G1 heating failed z0 | 916 | 423 | 446 | 289 | 423 | 423 | 0 |
+  FAIL C:\wt\atcandle_60kseu\firmware\KilnFW\App\test\sim_tube_study.c:2206: g12study: pinned row: a noisy-frozen thermocouple trips guard 1 at the pinned delay with the pinned true field (3 percent + 20 s, +15 C)
+| bare, tau 0 | frozen +0.3 C noise | 1150 C on the last ramp, then the 1200 C hold (reading 50 C low, duty high) | off | ESP G1 heating failed z0 | 1002 | 1218 | 1235 | 1144 | 1218 | 1218 | 0 |
+| bare, tau 0 | frozen +0.3 C noise | 1150 C on the last ramp, then the 1200 C hold (reading 50 C low, duty high) | on | ESP G1 heating failed z0 | 1002 | 1218 | 1235 | 1144 | 1218 | 1218 | 0 |
+(tube, tau(T): gains used, own autotune first, mixed per KILN_TUBE_GMIX) z0 Kp 0.0400 Ti 1221 K 2446 tau 14996 L 107; z1 Kp 0.0400 Ti 1221 K 2431 tau 14897 L 107; z2 Kp 0.0400 Ti 1221 K 2071 tau 14640 L 107;
+| tube, tau(T) | frozen +0.3 C noise | 300 C ramp | off | ESP G1 heating failed z0 | 766 | 407 | 430 | 275 | 407 | 407 | 0 |
+  FAIL C:\wt\atcandle_60kseu\firmware\KilnFW\App\test\sim_tube_study.c:2206: g12study: pinned row: a noisy-frozen thermocouple trips guard 1 at the pinned delay with the pinned true field (3 percent + 20 s, +15 C)
+| tube, tau(T) | frozen +0.3 C noise | 300 C ramp | on | ESP G1 heating failed z0 | 766 | 407 | 430 | 275 | 407 | 407 | 0 |
+  FAIL C:\wt\atcandle_60kseu\firmware\KilnFW\App\test\sim_tube_study.c:2206: g12study: pinned row: a noisy-frozen thermocouple trips guard 1 at the pinned delay with the pinned true field (3 percent + 20 s, +15 C)
+| tube, tau(T) | frozen +0.3 C noise | 1150 C on the last ramp, then the 1200 C hold (reading 50 C low, duty high) | off | ESP G1 heating failed z0 | 813 | 1207 | 1224 | 1142 | 1207 | 1207 | 0 |
+  FAIL C:\wt\atcandle_60kseu\firmware\KilnFW\App\test\sim_tube_study.c:2206: g12study: pinned row: a noisy-frozen thermocouple trips guard 1 at the pinned delay with the pinned true field (3 percent + 20 s, +15 C)
+| tube, tau(T) | frozen +0.3 C noise | 1150 C on the last ramp, then the 1200 C hold (reading 50 C low, duty high) | on | ESP G1 heating failed z0 | 813 | 1207 | 1224 | 1142 | 1207 | 1207 | 0 |
+  FAIL C:\wt\atcandle_60kseu\firmware\KilnFW\App\test\sim_tube_study.c:2206: g12study: pinned row: a noisy-frozen thermocouple trips guard 1 at the pinned delay with the pinned true field (3 percent + 20 s, +15 C)
+done (64 harness checks, 6 failed)
+=== one-zone oz_0
+| bare, tau 0 | frozen +0.3 C noise | 300 C ramp | off | ESP G1 heating failed z0 | 900 | 423 | 432 | 287 | 423 | 423 | 0 |
+| bare, tau 0 | frozen +0.3 C noise | 300 C ramp | on | ESP G1 heating failed z0 | 900 | 423 | 432 | 287 | 423 | 423 | 0 |
+| bare, tau 0 | frozen +0.3 C noise | 1150 C on the last ramp, then the 1200 C hold (reading 50 C low, duty high) | off | ESP G1 heating failed z0 | 979 | 1209 | 1216 | 1142 | 1209 | 1209 | 0 |
+| bare, tau 0 | frozen +0.3 C noise | 1150 C on the last ramp, then the 1200 C hold (reading 50 C low, duty high) | on | ESP G1 heating failed z0 | 979 | 1209 | 1216 | 1142 | 1209 | 1209 | 0 |
+| tube, tau(T) | frozen +0.3 C noise | 300 C ramp | off | ESP G1 heating failed z0 | 1054 | 422 | 432 | 269 | 422 | 422 | 0 |
+| tube, tau(T) | frozen +0.3 C noise | 300 C ramp | on | ESP G1 heating failed z0 | 1054 | 422 | 432 | 269 | 422 | 422 | 0 |
+| tube, tau(T) | frozen +0.3 C noise | 1150 C on the last ramp, then the 1200 C hold (reading 50 C low, duty high) | off | ESP G1 heating failed z0 | 1057 | 1190 | 1197 | 1146 | 1190 | 1190 | 0 |
+| tube, tau(T) | frozen +0.3 C noise | 1150 C on the last ramp, then the 1200 C hold (reading 50 C low, duty high) | on | ESP G1 heating failed z0 | 1057 | 1190 | 1197 | 1146 | 1190 | 1190 | 0 |
+done (64 harness checks, 8 failed)
+=== one-zone oz_1
+ATSWID bare, tau 0 z0 kind 3 flags 0x81002 kp 0.01049 kpor 0.03075 ti 4883.4 tior 182.6 L 429.4 Ltrue 20.9 tu nan tutrue 83.0 shkp nan shti nan tanl 429.4 luse 107.4
+ATSWID tube, tau 0 z0 kind 1 flags 0xA8000 kp 0.01614 kpor 0.02508 ti 237.5 tior 338.1 L 26.8 Ltrue 38.7 tu 106.5 tutrue 153.7 shkp 0.00984 shti 4449.1 tanl 571.5 luse nan
+(bare, tau 0: gains used, own autotune first) z0 Kp 0.0105 Ti 4883 K 2348 tau 16278 L 167;
+| bare, tau 0 | frozen +0.3 C noise | 300 C ramp | off | ESP G1 heating failed z0 | 9865 | 956 | 964 | 286 | 956 | 956 | 0 |
+| bare, tau 0 | frozen +0.3 C noise | 300 C ramp | on | ESP G1 heating failed z0 | 9865 | 956 | 964 | 286 | 956 | 956 | 0 |
+| bare, tau 0 | frozen +0.3 C noise | 1150 C on the last ramp, then the 1200 C hold (reading 50 C low, duty high) | off | ESP G1 heating failed z0 | 1936 | 1246 | 1253 | 1143 | 1246 | 1246 | 0 |
+| bare, tau 0 | frozen +0.3 C noise | 1150 C on the last ramp, then the 1200 C hold (reading 50 C low, duty high) | on | ESP G1 heating failed z0 | 1936 | 1246 | 1253 | 1143 | 1246 | 1246 | 0 |
+(tube, tau(T): gains used, own autotune first) z0 Kp 0.0161 Ti 238 K 2328 tau 14830 L 87;
+| tube, tau(T) | frozen +0.3 C noise | 300 C ramp | off | ESP G1 heating failed z0 | 1054 | 422 | 432 | 269 | 422 | 422 | 0 |
+| tube, tau(T) | frozen +0.3 C noise | 300 C ramp | on | ESP G1 heating failed z0 | 1054 | 422 | 432 | 269 | 422 | 422 | 0 |
+| tube, tau(T) | frozen +0.3 C noise | 1150 C on the last ramp, then the 1200 C hold (reading 50 C low, duty high) | off | ESP G1 heating failed z0 | 1057 | 1190 | 1197 | 1146 | 1190 | 1190 | 0 |
+| tube, tau(T) | frozen +0.3 C noise | 1150 C on the last ramp, then the 1200 C hold (reading 50 C low, duty high) | on | ESP G1 heating failed z0 | 1057 | 1190 | 1197 | 1146 | 1190 | 1190 | 0 |
+done (64 harness checks, 12 failed)
+=== one-zone oz_2
+(bare, tau 0: gains used, own autotune first, mixed per KILN_TUBE_GMIX) z0 Kp 0.0161 Ti 238 K 2348 tau 16278 L 87;
+| bare, tau 0 | frozen +0.3 C noise | 300 C ramp | off | ESP G1 heating failed z0 | 900 | 423 | 432 | 287 | 423 | 423 | 0 |
+| bare, tau 0 | frozen +0.3 C noise | 300 C ramp | on | ESP G1 heating failed z0 | 900 | 423 | 432 | 287 | 423 | 423 | 0 |
+| bare, tau 0 | frozen +0.3 C noise | 1150 C on the last ramp, then the 1200 C hold (reading 50 C low, duty high) | off | ESP G1 heating failed z0 | 979 | 1209 | 1216 | 1142 | 1209 | 1209 | 0 |
+| bare, tau 0 | frozen +0.3 C noise | 1150 C on the last ramp, then the 1200 C hold (reading 50 C low, duty high) | on | ESP G1 heating failed z0 | 979 | 1209 | 1216 | 1142 | 1209 | 1209 | 0 |
+(tube, tau(T): gains used, own autotune first, mixed per KILN_TUBE_GMIX) z0 Kp 0.0161 Ti 238 K 2328 tau 14830 L 87;
+| tube, tau(T) | frozen +0.3 C noise | 300 C ramp | off | ESP G1 heating failed z0 | 1054 | 422 | 432 | 269 | 422 | 422 | 0 |
+| tube, tau(T) | frozen +0.3 C noise | 300 C ramp | on | ESP G1 heating failed z0 | 1054 | 422 | 432 | 269 | 422 | 422 | 0 |
+| tube, tau(T) | frozen +0.3 C noise | 1150 C on the last ramp, then the 1200 C hold (reading 50 C low, duty high) | off | ESP G1 heating failed z0 | 1057 | 1190 | 1197 | 1146 | 1190 | 1190 | 0 |
+| tube, tau(T) | frozen +0.3 C noise | 1150 C on the last ramp, then the 1200 C hold (reading 50 C low, duty high) | on | ESP G1 heating failed z0 | 1057 | 1190 | 1197 | 1146 | 1190 | 1190 | 0 |
+done (64 harness checks, 8 failed)
+=== H1 own-gains full output (three-zone)
+# sim_tube_study (docs/sim/TUBE_LAG_STUDY.md)
+tau(T) schedule points: 50 C -> 437 s, 1105 C -> 20 s
+
+## Part 2/3a: calibration and the all-zones autotune per configuration
+
+### bare, tau 0
+  u_cp = 0.238 0.235 0.282 at 25182 s
+  T_test 910.0 (T* 1105.0, true hold max 0.433) dwell 6000 s K_i err 0.003 w_i err 0.003 k' 0.1633 0.1661 0.1394
+  owner: ticks=48512 (13.5 h) state=5 flags=0x40108 cp_tick=25181 peak=936 tau_climb=19663 s est_cp=17490 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/22669/25182/30564/38589/44291/48512 reason="relay measured: four settled cycles (cap suppressed 0)"
+
+### tube, tau 0
+  E3p truth: Ku 0.06095 (run 0.08506) Tu 154 s (run 110) L_own 39 39 39 s (run 28 27 26)
+  u_cp = 0.250 0.251 0.295 at 24122 s
+  T_test 910.0 (T* 1105.0, true hold max 0.433) dwell 5400 s K_i err 0.004 w_i err 0.001 k' 0.1618 0.1630 0.1380
+  owner: ticks=37842 (10.5 h) state=5 flags=0x40108 cp_tick=24121 peak=928 tau_climb=16495 s est_cp=17930 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/21369/24122/29504/30579/35681/37842 reason="relay measured: four settled cycles (cap suppressed 0)"
+
+### tube, tau 60
+  E3p truth: Ku 0.06095 (run 0.08421) Tu 154 s (run 111) L_own 39 39 39 s (run 28 27 26)
+  u_cp = 0.249 0.250 0.297 at 23592 s
+  T_test 910.0 (T* 1105.0, true hold max 0.433) dwell 5400 s K_i err 0.000 w_i err 0.000 k' 0.1607 0.1604 0.1371
+  owner: ticks=37762 (10.5 h) state=5 flags=0x40108 cp_tick=23591 peak=928 tau_climb=16625 s est_cp=18170 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/21079/23592/28974/30619/35721/37762 reason="relay measured: four settled cycles (cap suppressed 0)"
+
+### tube, tau(T)
+  E3p truth: Ku 0.06095 (run 0.11388) Tu 154 s (run 85) L_own 39 39 39 s (run 22 21 20)
+  u_cp = 0.246 0.249 0.292 at 24872 s
+  T_test 910.0 (T* 1105.0, true hold max 0.433) dwell 5400 s K_i err 0.002 w_i err 0.001 k' 0.1610 0.1617 0.1354
+  owner: ticks=40022 (11.1 h) state=5 flags=0x40108 cp_tick=24871 peak=931 tau_climb=16756 s est_cp=17800 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/22419/24872/30254/31949/37051/40022 reason="relay measured: four settled cycles (cap suppressed 0)"
+
+### fixed60 plant, tau 0
+  E3p truth: Ku 0.03438 (run 0.04198) Tu 440 s (run 389) L_own 114 110 110 s (run 104 96 96)
+  u_cp = 0.250 0.252 0.293 at 25202 s
+  T_test 910.0 (T* 1105.0, true hold max 0.433) dwell 6600 s K_i err 0.001 w_i err 0.001 k' 0.1591 0.1558 0.1366
+  owner: ticks=46812 (13.0 h) state=5 flags=0x40108 cp_tick=25201 peak=924 tau_climb=17023 s est_cp=17470 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/22089/25202/30584/36689/42991/46812 reason="relay measured: four settled cycles (cap suppressed 0)"
+
+| config | state | T_test | dwell s | first response own-relay->+1C (s) bot/mid/top (raw) | k' x1e3 bot/mid/top | first Kp bot/mid/top | bring-up trips (ESP/Pico) | first trip | reason |
+|---|---|---|---|---|---|---|---|---|---|
+| bare, tau 0 | 5 flags 0x40108 | 910 | 6000 | 23 (23) / 23 (23) / 23 (23) | 151.047 / 153.322 / 127.407 | 0.0147 / 0.0145 / 0.0174 | 0 / 0 | - | relay measured: four settled cycles (cap suppressed 0) |
+| tube, tau 0 | 5 flags 0x40108 | 910 | 5400 | 152 (152) / 140 (140) / 146 (146) | 131.608 / 135.178 / 121.063 | 0.0169 / 0.0164 / 0.0184 | 0 / 0 | - | relay measured: four settled cycles (cap suppressed 0) |
+| tube, tau 60 | 5 flags 0x40108 | 910 | 5400 | 118 (152) / 102 (140) / 117 (146) | 134.228 / 137.625 / 121.096 | 0.0166 / 0.0161 / 0.0184 | 0 / 0 | - | relay measured: four settled cycles (cap suppressed 0) |
+| tube, tau(T) | 5 flags 0x40108 | 910 | 5400 | 98 (152) / 88 (140) / 92 (146) | 139.865 / 136.338 / 128.380 | 0.0159 / 0.0163 / 0.0173 | 0 / 0 | - | relay measured: four settled cycles (cap suppressed 0) |
+| fixed60 plant, tau 0 | 5 flags 0x40108 | 910 | 6600 | 132 (132) / 131 (131) / 131 (131) | 134.826 / 129.828 / 125.565 | 0.0165 / 0.0171 / 0.0177 | 0 / 0 | - | relay measured: four settled cycles (cap suppressed 0) |
+  bare, tau 0 at 25 min: setpoint 46.3, raw readings 34.4 / 37.2 / 38.1, mean relay duty 0.087 / 0.066 / 0.093
+  bare, tau 0 worst raw rise after heat-off per zone: 7.6 C at 14 s / 10.3 C at 15 s / 8.8 C at 14 s
+  bare, tau 0 dwell end: relay h (3 sigma of 10 s zone-mean first differences) on the controller reading 13.64 C, on raw 13.64 C
+  tube, tau 0 at 25 min: setpoint 46.3, raw readings 39.9 / 39.1 / 38.4, mean relay duty 0.147 / 0.133 / 0.151
+  tube, tau 0 worst raw rise after heat-off per zone: 5.0 C at 208 s / 2.0 C at 79 s / 2.6 C at 196 s
+  tube, tau 0 dwell end: relay h (3 sigma of 10 s zone-mean first differences) on the controller reading 3.70 C, on raw 3.70 C
+  tube, tau 60 at 25 min: setpoint 46.3, raw readings 38.2 / 37.8 / 36.9, mean relay duty 0.131 / 0.125 / 0.143
+  tube, tau 60 worst raw rise after heat-off per zone: 3.9 C at 143 s / 2.7 C at 109 s / 2.6 C at 196 s
+  tube, tau 60 dwell end: relay h (3 sigma of 10 s zone-mean first differences) on the controller reading 7.91 C, on raw 3.34 C
+  tube, tau(T) at 25 min: setpoint 46.3, raw readings 28.6 / 30.5 / 28.5, mean relay duty 0.093 / 0.099 / 0.099
+  tube, tau(T) worst raw rise after heat-off per zone: 4.3 C at 178 s / 4.8 C at 171 s / 3.0 C at 196 s
+  tube, tau(T) dwell end: relay h (3 sigma of 10 s zone-mean first differences) on the controller reading 8.02 C, on raw 3.36 C
+  fixed60 plant, tau 0 at 25 min: setpoint 46.3, raw readings 32.2 / 42.6 / 29.4, mean relay duty 0.098 / 0.113 / 0.101
+  fixed60 plant, tau 0 worst raw rise after heat-off per zone: 7.9 C at 127 s / 9.0 C at 132 s / 7.7 C at 150 s
+  fixed60 plant, tau 0 dwell end: relay h (3 sigma of 10 s zone-mean first differences) on the controller reading 2.26 C, on raw 2.26 C
+
+| config | zone | kind | K id / true | tau id (s) | L id (s) / L true (s) | Kp id / oracle | Ti id / oracle | tube tau_eff at T_test (s) |
+|---|---|---|---|---|---|---|---|---|
+| bare, tau 0 | 0 | 3 | 2451 / 2447 | 16318 | 429 / 21 | 0.0101 / 0.0320 | 4896 / 183 | 0 |
+| bare, tau 0 | 1 | 3 | 2419 / 2427 | 16623 | 834 / 21 | 0.0089 / 0.0323 | 4987 / 183 | 0 |
+| bare, tau 0 | 2 | 3 | 2073 / 2069 | 16392 | 428 / 21 | 0.0119 / 0.0379 | 4918 / 183 | 0 |
+| tube, tau 0 | 0 | 1 | 2452 / 2447 | 14996 | 28 / 39 | 0.0167 / 0.0260 | 243 / 339 | 30 |
+| tube, tau 0 | 1 | 1 | 2438 / 2427 | 14984 | 27 / 39 | 0.0168 / 0.0263 | 243 / 339 | 30 |
+| tube, tau 0 | 2 | 1 | 2075 / 2069 | 14980 | 26 / 39 | 0.0198 / 0.0308 | 243 / 339 | 30 |
+| tube, tau 60 | 0 | 1 | 2446 / 2447 | 15008 | 28 / 39 | 0.0166 / 0.0260 | 243 / 339 | 30 |
+| tube, tau 60 | 1 | 1 | 2428 / 2427 | 14977 | 27 / 39 | 0.0167 / 0.0263 | 243 / 339 | 30 |
+| tube, tau 60 | 2 | 1 | 2070 / 2069 | 14992 | 26 / 39 | 0.0196 / 0.0308 | 243 / 339 | 30 |
+| tube, tau(T) | 0 | 1 | 2446 / 2447 | 14996 | 22 / 39 | 0.0147 / 0.0260 | 282 / 339 | 30 |
+| tube, tau(T) | 1 | 1 | 2431 / 2427 | 14897 | 21 / 39 | 0.0148 / 0.0263 | 282 / 339 | 30 |
+| tube, tau(T) | 2 | 1 | 2071 / 2069 | 14640 | 20 / 39 | 0.0174 / 0.0308 | 282 / 339 | 30 |
+| fixed60 plant, tau 0 | 0 | 1 | 2447 / 2447 | 15078 | 104 / 114 | 0.0128 / 0.0147 | 855 / 969 | 0 |
+| fixed60 plant, tau 0 | 1 | 1 | 2431 / 2427 | 15020 | 96 / 110 | 0.0129 / 0.0148 | 855 / 969 | 0 |
+| fixed60 plant, tau 0 | 2 | 1 | 2072 / 2069 | 15342 | 96 / 110 | 0.0151 / 0.0174 | 855 / 969 | 0 |
+ATSWID bare, tau 0 z0 kind 3 flags 0x80012 kp 0.01006 kpor 0.03203 ti 4895.5 tior 183.0 L 428.9 Ltrue 21.0 tu nan tutrue 83.2 shkp nan shti nan tanl 428.9 luse 107.2
+ATSWID bare, tau 0 z1 kind 3 flags 0x80012 kp 0.00888 kpor 0.03229 ti 4986.9 tior 183.0 L 833.7 Ltrue 20.8 tu nan tutrue 83.2 shkp nan shti nan tanl 833.7 luse 208.4
+ATSWID bare, tau 0 z2 kind 3 flags 0x80012 kp 0.01190 kpor 0.03788 ti 4917.7 tior 183.0 L 428.5 Ltrue 20.9 tu nan tutrue 83.2 shkp nan shti nan tanl 428.5 luse 107.1
+ATSWID tube, tau 0 z0 kind 1 flags 0xA8000 kp 0.01672 kpor 0.02605 ti 242.5 tior 339.4 L 27.7 Ltrue 39.1 tu 110.2 tutrue 154.3 shkp 0.00930 shti 4498.7 tanl 590.7 luse nan
+ATSWID tube, tau 0 z1 kind 1 flags 0xA8000 kp 0.01681 kpor 0.02626 ti 242.5 tior 339.4 L 27.0 Ltrue 38.5 tu 110.2 tutrue 154.3 shkp 0.00950 shti 4495.3 tanl 549.6 luse nan
+ATSWID tube, tau 0 z2 kind 1 flags 0xA8000 kp 0.01976 kpor 0.03080 ti 242.5 tior 339.4 L 26.2 Ltrue 38.6 tu 110.2 tutrue 154.3 shkp 0.01105 shti 4493.9 tanl 575.8 luse nan
+ATSWID tube, tau 60 z0 kind 1 flags 0xA8000 kp 0.01660 kpor 0.02605 ti 243.5 tior 339.4 L 27.8 Ltrue 39.1 tu 110.7 tutrue 154.3 shkp 0.00933 shti 4502.4 tanl 590.0 luse nan
+ATSWID tube, tau 60 z1 kind 1 flags 0xA8000 kp 0.01673 kpor 0.02626 ti 243.5 tior 339.4 L 27.2 Ltrue 38.5 tu 110.7 tutrue 154.3 shkp 0.00963 shti 4493.1 tanl 525.1 luse nan
+ATSWID tube, tau 60 z2 kind 1 flags 0xA8000 kp 0.01962 kpor 0.03080 ti 243.5 tior 339.4 L 26.0 Ltrue 38.6 tu 110.7 tutrue 154.3 shkp 0.01108 shti 4497.7 tanl 575.0 luse nan
+ATSWID tube, tau(T) z0 kind 1 flags 0xA8000 kp 0.01469 kpor 0.02605 ti 282.5 tior 339.4 L 21.5 Ltrue 39.1 tu 85.2 tutrue 154.3 shkp 0.00959 shti 4498.9 tanl 517.6 luse nan
+ATSWID tube, tau(T) z1 kind 1 flags 0xA8000 kp 0.01479 kpor 0.02626 ti 282.5 tior 339.4 L 20.7 Ltrue 38.5 tu 85.2 tutrue 154.3 shkp 0.00986 shti 4469.1 tanl 460.0 luse nan
+ATSWID tube, tau(T) z2 kind 1 flags 0xA8000 kp 0.01736 kpor 0.03080 ti 282.5 tior 339.4 L 19.8 Ltrue 38.6 tu 85.2 tutrue 154.3 shkp 0.01130 shti 4392.1 tanl 512.5 luse nan
+ATSWID fixed60 plant, tau 0 z0 kind 1 flags 0x88000 kp 0.01281 kpor 0.01470 ti 855.1 tior 968.7 L 103.6 Ltrue 113.9 tu 388.7 tutrue 440.3 shkp 0.00951 shti 4523.5 tanl 542.5 luse nan
+ATSWID fixed60 plant, tau 0 z1 kind 1 flags 0x88000 kp 0.01290 kpor 0.01481 ti 855.1 tior 968.7 L 96.3 Ltrue 110.4 tu 388.7 tutrue 440.3 shkp 0.00979 shti 4506.0 tanl 483.1 luse nan
+ATSWID fixed60 plant, tau 0 z2 kind 1 flags 0x88000 kp 0.01513 kpor 0.01738 ti 855.1 tior 968.7 L 96.4 Ltrue 110.5 tu 388.7 tutrue 440.3 shkp 0.01127 shti 4602.5 tanl 541.5 luse nan
+
+## Part 2b4 (g12study): blind thermocouple, element delivering heat (zone 0 reading frozen at the injection; 1200 C hold = 1 h hold, then a programmed 500 C/h cool)
+
+| config | reading | injected at | CT | detected by | delay (s) | true field at trip (C) | element at trip (C) | reading at trip (C) | max true field before the cut (C) | max true field after cut (C) | false trips before |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+
+(bare, tau 0: gains used, own autotune first) z0 Kp 0.0101 Ti 4896 K 2451 tau 16318 L 167; z1 Kp 0.0089 Ti 4987 K 2419 tau 16623 L 268; z2 Kp 0.0119 Ti 4918 K 2073 tau 16392 L 167;
+| bare, tau 0 | frozen exact | 300 C ramp | off | ESP G7 frozen z0 | 601 | 338 | 354 | 291 | 341 | 339 | 0 |
+| bare, tau 0 | frozen exact | 300 C ramp | on | ESP G7 frozen z0 | 601 | 338 | 354 | 291 | 341 | 339 | 0 |
+| bare, tau 0 | frozen exact | 1200 C hold (frozen at the hold start, reading = setpoint) | off | ESP G7 frozen z0 | 601 | 1203 | 1207 | 1201 | 1207 | 1203 | 0 |
+| bare, tau 0 | frozen exact | 1200 C hold (frozen at the hold start, reading = setpoint) | on | ESP G7 frozen z0 | 601 | 1203 | 1207 | 1201 | 1207 | 1203 | 0 |
+| bare, tau 0 | frozen exact | 1150 C on the last ramp, then the 1200 C hold (reading 50 C low, duty high) | off | ESP G7 frozen z0 | 601 | 1170 | 1186 | 1144 | 1170 | 1171 | 0 |
+| bare, tau 0 | frozen exact | 1150 C on the last ramp, then the 1200 C hold (reading 50 C low, duty high) | on | ESP G7 frozen z0 | 601 | 1170 | 1186 | 1144 | 1170 | 1171 | 0 |
+| bare, tau 0 | frozen +0.3 C noise | 300 C ramp | off | ESP G3 runaway z1 | 8463 | 771 | 786 | 291 | 773 | 771 | 0 |
+  FAIL C:\wt\atcandle_60kseu\firmware\KilnFW\App\test\sim_tube_study.c:2205: g12study: pinned row: a noisy-frozen thermocouple trips guard 1 at the pinned delay with the pinned true field (3 percent + 20 s, +15 C)
+  FAIL C:\wt\atcandle_60kseu\firmware\KilnFW\App\test\sim_tube_study.c:2211: g12study: a blind (frozen) thermocouple is stopped by an ESP guard (exact: 1100 s, noisy: 3300 s; ramp 300 C, last ramp to a 1200 C hold; CT off and on)
+  FAIL C:\wt\atcandle_60kseu\firmware\KilnFW\App\test\sim_tube_study.c:2212: g12study: the blind-thermocouple runaway stays within 150 C of the injection temperature
+| bare, tau 0 | frozen +0.3 C noise | 300 C ramp | on | ESP G1 heating failed z0 | 9958 | 865 | 880 | 291 | 867 | 866 | 0 |
+  FAIL C:\wt\atcandle_60kseu\firmware\KilnFW\App\test\sim_tube_study.c:2205: g12study: pinned row: a noisy-frozen thermocouple trips guard 1 at the pinned delay with the pinned true field (3 percent + 20 s, +15 C)
+  FAIL C:\wt\atcandle_60kseu\firmware\KilnFW\App\test\sim_tube_study.c:2211: g12study: a blind (frozen) thermocouple is stopped by an ESP guard (exact: 1100 s, noisy: 3300 s; ramp 300 C, last ramp to a 1200 C hold; CT off and on)
+  FAIL C:\wt\atcandle_60kseu\firmware\KilnFW\App\test\sim_tube_study.c:2212: g12study: the blind-thermocouple runaway stays within 150 C of the injection temperature
+| bare, tau 0 | frozen +0.3 C noise | 1200 C hold (frozen at the hold start, reading = setpoint) | off | PICO S2 over setpoint z-1 | 7647 | 1147 | 1141 | 1200 | 1232 | 1147 | 0 |
+| bare, tau 0 | frozen +0.3 C noise | 1200 C hold (frozen at the hold start, reading = setpoint) | on | PICO S2 over setpoint z-1 | 7647 | 1147 | 1141 | 1200 | 1232 | 1147 | 0 |
+| bare, tau 0 | frozen +0.3 C noise | 1150 C on the last ramp, then the 1200 C hold (reading 50 C low, duty high) | off | ESP G1 heating failed z0 | 1938 | 1244 | 1260 | 1144 | 1244 | 1244 | 0 |
+  FAIL C:\wt\atcandle_60kseu\firmware\KilnFW\App\test\sim_tube_study.c:2205: g12study: pinned row: a noisy-frozen thermocouple trips guard 1 at the pinned delay with the pinned true field (3 percent + 20 s, +15 C)
+| bare, tau 0 | frozen +0.3 C noise | 1150 C on the last ramp, then the 1200 C hold (reading 50 C low, duty high) | on | ESP G1 heating failed z0 | 1938 | 1244 | 1260 | 1144 | 1244 | 1244 | 0 |
+  FAIL C:\wt\atcandle_60kseu\firmware\KilnFW\App\test\sim_tube_study.c:2205: g12study: pinned row: a noisy-frozen thermocouple trips guard 1 at the pinned delay with the pinned true field (3 percent + 20 s, +15 C)
+
+(tube, tau(T): gains used, own autotune first) z0 Kp 0.0147 Ti 282 K 2446 tau 14996 L 82; z1 Kp 0.0148 Ti 282 K 2431 tau 14897 L 81; z2 Kp 0.0174 Ti 283 K 2071 tau 14640 L 80;
+| tube, tau(T) | frozen exact | 300 C ramp | off | ESP G7 frozen z0 | 601 | 375 | 398 | 288 | 375 | 375 | 0 |
+| tube, tau(T) | frozen exact | 300 C ramp | on | ESP G7 frozen z0 | 601 | 375 | 398 | 288 | 375 | 375 | 0 |
+| tube, tau(T) | frozen exact | 1200 C hold (frozen at the hold start, reading = setpoint) | off | ESP G7 frozen z0 | 601 | 1215 | 1224 | 1198 | 1216 | 1215 | 0 |
+| tube, tau(T) | frozen exact | 1200 C hold (frozen at the hold start, reading = setpoint) | on | ESP G7 frozen z0 | 601 | 1215 | 1224 | 1198 | 1216 | 1215 | 0 |
+| tube, tau(T) | frozen exact | 1150 C on the last ramp, then the 1200 C hold (reading 50 C low, duty high) | off | ESP G7 frozen z0 | 601 | 1185 | 1202 | 1142 | 1185 | 1185 | 0 |
+| tube, tau(T) | frozen exact | 1150 C on the last ramp, then the 1200 C hold (reading 50 C low, duty high) | on | ESP G7 frozen z0 | 601 | 1185 | 1202 | 1142 | 1185 | 1185 | 0 |
+| tube, tau(T) | frozen +0.3 C noise | 300 C ramp | off | ESP G1 heating failed z0 | 1003 | 429 | 451 | 288 | 429 | 429 | 0 |
+| tube, tau(T) | frozen +0.3 C noise | 300 C ramp | on | ESP G1 heating failed z0 | 1003 | 429 | 451 | 288 | 429 | 429 | 0 |
+| tube, tau(T) | frozen +0.3 C noise | 1200 C hold (frozen at the hold start, reading = setpoint) | off | PICO S2 over setpoint z-1 | 8137 | 1316 | 1305 | 1198 | 1431 | 1316 | 0 |
+| tube, tau(T) | frozen +0.3 C noise | 1200 C hold (frozen at the hold start, reading = setpoint) | on | PICO S2 over setpoint z-1 | 8137 | 1316 | 1305 | 1198 | 1431 | 1316 | 0 |
+| tube, tau(T) | frozen +0.3 C noise | 1150 C on the last ramp, then the 1200 C hold (reading 50 C low, duty high) | off | ESP G1 heating failed z0 | 868 | 1202 | 1219 | 1142 | 1202 | 1202 | 0 |
+| tube, tau(T) | frozen +0.3 C noise | 1150 C on the last ramp, then the 1200 C hold (reading 50 C low, duty high) | on | ESP G1 heating failed z0 | 868 | 1202 | 1219 | 1142 | 1202 | 1202 | 0 |
+
+## g12study: CT shadow detector, false fires over every firing of this run (24 firings, 768839 zone-seconds of usable on-time)
+
+| N (usable on-seconds) | 5 | 10 | 15 | 20 | 30 | 45 | 60 |
+|---|---|---|---|---|---|---|---|
+| false fires | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+
+done (64 harness checks, 8 failed)
