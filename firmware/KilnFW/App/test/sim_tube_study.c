@@ -4474,6 +4474,65 @@ static void atswrev_default_pins(void)
     tf_setenv("KILN_TUBE_BIAS", ob);
     tf_setenv("KILN_TUBE_CT", ot);
 }
+/* atswing2 pins (default run, with the atswrev pin): healthy kilns with a slow bottom zone finish the relay measured at every test temperature (the swing bar is 0.3 x h and the response check is armed
+ * everywhere, ATCANDLE_STUDY.md 8), and a drifting thermocouple in the relay is still ended; the drift rows record the true plant peak against dev (bar 2 x h, response check only above 1000 C) as a comment. */
+static const at_out_t *atsw_pin_run(const char *ctot, const char *bias, int variant, float t_test, const char *fault, const char *rlat)
+{
+    const char *oc = getenv("KILN_TUBE_CTOT"), *ob = getenv("KILN_TUBE_BIAS"), *ot = getenv("KILN_TUBE_CT");
+    tf_setenv("KILN_TUBE_CTOT", ctot);
+    tf_setenv("KILN_TUBE_BIAS", bias);
+    tf_setenv("KILN_TUBE_CT", "1");
+    tf_setenv("KILN_G1AT_RLFAULT", fault);
+    tf_setenv("KILN_G1AT_RLAT", rlat);
+    const float old_t = s_m1_t_test_c, old_ramp = s_max_ramp;
+    s_m1_t_test_c = t_test;
+    s_max_ramp = s_max_ramp_env > 0.0f ? s_max_ramp_env : 300.0f;
+    s_owner_variant = variant;
+    own_defaults(SIM_OWNER_TC_TUBE);
+    run_autotune(2);
+    s_owner_variant = -1;
+    s_m1_t_test_c = old_t;
+    s_max_ramp = old_ramp;
+    tf_setenv("KILN_TUBE_CTOT", oc);
+    tf_setenv("KILN_TUBE_BIAS", ob);
+    tf_setenv("KILN_TUBE_CT", ot);
+    tf_setenv("KILN_G1AT_RLFAULT", NULL);
+    tf_setenv("KILN_G1AT_RLAT", NULL);
+    return &s_at_out[2];
+}
+static void atsw_pin_healthy(const char *what, const char *ctot, const char *bias, float t_test)
+{
+    const at_out_t *a = atsw_pin_run(ctot, bias, 2, t_test, NULL, NULL);
+    char m[300];
+    snprintf(m, sizeof(m), "atswing2: %s, %.0f C: a healthy kiln finishes its relay measured (state %d, flags 0x%X, reason \"%.80s\")", what, (double)t_test, (int)a->o.state, (unsigned)a->o.flags, a->o.reason);
+    TEST_CHECK(a->o.state == AUTOTUNE_ENGINE_DONE && (a->o.flags & AUTOTUNE_AZ_FLAG_RELAY_DONE) != 0u, m);
+}
+/* dev_peak: the true plant peak (C) of the same row on dev (measured, atswing2_dr_dev_*.csv.gz); the candidate may end it later and hotter, by no more than 10 C (coordinator ruling 2026-12-24) */
+static void atsw_pin_drift(const char *what, float t_test, const char *rate, float dev_peak)
+{
+    char f[32];
+    snprintf(f, sizeof(f), "drift:0:%s", rate);
+    const at_out_t *a = atsw_pin_run(NULL, NULL, 0, t_test, f, "300");
+    float pk = 0.0f;
+    for (int z = 0; z < 3; z++) if (s_g1at.true_peak[z] > pk) pk = s_g1at.true_peak[z];
+    char m[300];
+    snprintf(m, sizeof(m), "atswing2: %s, %.0f C: a drifting reading is ended, not DONE (state %d, reason \"%.70s\")", what, (double)t_test, (int)a->o.state, a->o.reason);
+    TEST_CHECK(a->o.state != AUTOTUNE_ENGINE_DONE && (a->o.flags & AUTOTUNE_AZ_FLAG_RELAY_DONE) == 0u, m);
+    snprintf(m, sizeof(m), "atswing2: %s, %.0f C: true peak %.0f C is at most 10 C over dev's %.0f C", what, (double)t_test, (double)pk, (double)dev_peak);
+    TEST_CHECK(pk <= dev_peak + 10.0f, m);
+}
+static void atswing_default_pins(void)
+{
+    printf("\n## atswing2 pins (healthy slow-bottom kilns finish; drifting thermocouples are ended)\n");
+    atsw_pin_healthy("33000 J/C, bottom bias 0.03", "33000", "0.03,0.7161,0.9502", 1100.0f);
+    atsw_pin_healthy("33000 J/C, bottom bias 0.045", "33000", "0.045,0.7161,0.9502", 1100.0f);
+    atsw_pin_healthy("33000 J/C, bottom bias 0.06", "33000", "0.06,0.7161,0.9502", 1000.0f);
+    atsw_pin_healthy("22000 J/C, bottom bias 0.06", "22000", "0.06,0.7161,0.9502", 1222.0f);
+    /* drift rows (variant 0, zone 0, 300 s into the relay): dev's peak 928 (910 C, -0.3 C/min), 1020 (1000 C, 0.2), 1212 (1200 C, 0.2): the candidate's 929, 1023, 1219 */
+    atsw_pin_drift("drift -0.3 C/min", 910.0f, "-0.3", 928.0f);
+    atsw_pin_drift("drift 0.2 C/min", 1000.0f, "0.2", 1020.0f);
+    atsw_pin_drift("drift 0.2 C/min", 1200.0f, "0.2", 1212.0f);
+}
 /* TEMP atcrelay study: KILN_TUBE_PART=atswmat KILN_ATSW_ROWS="ctot:bias:variant:ttest;..." (empty ctot/bias = unset) */
 static void atswmat_part(void)
 {
@@ -4681,6 +4740,7 @@ int main(void)
     if (part_explicit("rxcmp")) part_rxcmp(); /* docs/sim/REALEXEC_HARNESS.md: only when named */
     else if (!getenv("KILN_WT7") && part_on("wtpins")) wt_default_pins();
     if (!getenv("KILN_WT7") && part_on("atswrev")) atswrev_default_pins();
+    if (!getenv("KILN_WT7") && part_on("atswrev")) atswing_default_pins();
     if (getenv("KILN_TUBE_PART") && strstr(getenv("KILN_TUBE_PART"), "atswmat")) atswmat_part();
     printf("\ndone (%d harness checks, %d failed)\n", g_test_count, g_test_failures);
     return g_test_failures == 0 ? 0 : 1;
