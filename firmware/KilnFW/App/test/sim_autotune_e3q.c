@@ -853,7 +853,7 @@ static const e3q_shift_t k_shift[] = {
     {"small_tau15_b20", "bringup_g3", 5.0000, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
     {"small_tau30_b50", "bringup_g3", 5.0000, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
     {"small_tau30_pwr1p5", "bringup_g3", 5.0000, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
-    {"small_tau60_pwr1p5", "unsoaked_runs", 1.0000},
+    /* E3Q_REMOVED small_tau60_pwr1p5|unsoaked_runs: AT-HEADROOM P2 (coordinator ruling 2026-12-25): the one seed that ended not soaked (a stationary zone whose hold duty did not converge) is now soaked and flagged unconverged; the bound was 1.0000, stricter table now (0). */
     {"small_tau60_pwr1p5", "e3y_over_worst", 0.8874, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
     {"small_tau60_pwr1p5", "e3y_over_raw_abs", 11.3813, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
     {"small_tau60_pwr1p5", "e3y_settle_excess", 11230.8000, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
