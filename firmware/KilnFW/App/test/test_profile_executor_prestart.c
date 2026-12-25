@@ -8879,6 +8879,16 @@ static void test_wp6b_arrival_consumers_use_min_shared_own(void)
     TEST_CHECK(!g->zones[0].finish_short, "-25 C trim, gate opened by the peer's stall: 980 C is above its own 975 C setpoint: no finish-short");
     wp6b_run_stalled_gate(g, 960.0f, 0.0f);
     TEST_CHECK(!arrival_gate_tick(g, true, 100, 1.0f) && g->zones[0].finish_short, "control: no trim: 960 C stalled latches");
+    /* round 6: a below-rail probe forces the commanded duty to 1.0; the latch's duty test reads the zone's own PID duty then */
+    wp6b_run_stalled_gate(g, 960.0f, 0.0f);
+    g->zones[0].guard_state.g1_probe = true;
+    g->zones[0].pid_duty = 0.45f;
+    TEST_CHECK(!arrival_gate_tick(g, true, 100, 1.0f) && !g->zones[0].finish_short, "round 6: a stalled zone whose PID duty is 0.45 under a probe's forced 1.0 does not latch finish-short");
+    wp6b_run_stalled_gate(g, 960.0f, 0.0f);
+    g->zones[0].guard_state.g1_probe = true;
+    g->zones[0].pid_duty = 0.8f;
+    TEST_CHECK(!arrival_gate_tick(g, true, 100, 1.0f) && g->zones[0].finish_short, "round 6: the same zone with a PID duty of 0.8 under a probe latches as before");
+    g->zones[0].guard_state.g1_probe = false;
     wp6b_run_stalled_gate(g, 998.0f, 10.0f);
     (void)arrival_gate_tick(g, true, 100, 1.0f);
     TEST_CHECK(!g->zones[0].finish_short, "+10 C trim: 998 C is inside the shared band: never a finish-short");

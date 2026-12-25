@@ -915,7 +915,7 @@ bool arrival_gate_tick(s_exec_state_t *ex, bool stretch_on, uint16_t stretch_max
             float band_c = (z->guard_cfg.progress_band_c > 0.0f) ? z->guard_cfg.progress_band_c : 3.0f;
             const float target_c = exec_zone_arrival_ref_c(z, seg_target_c);
             if (z->settle_stalled && !isnan(z->actual_c) && z->actual_c < target_c - band_c &&
-                z->duty >= EXEC_FINISH_SHORT_DUTY_MIN && arrival_finish_short_corroborated(ex, zi, seg_target_c)) {
+                (z->guard_state.g1_probe ? z->pid_duty : z->duty) >= EXEC_FINISH_SHORT_DUTY_MIN /* round 6: a probe's forced 1.0 is not the zone's own duty */ && arrival_finish_short_corroborated(ex, zi, seg_target_c)) {
                 z->finish_short = true;
                 z->finish_short_seg = ex->segment_index;
                 z->finish_short_c = z->actual_c;
@@ -932,7 +932,7 @@ bool arrival_gate_tick(s_exec_state_t *ex, bool stretch_on, uint16_t stretch_max
         if (!z->active || z->faulted || z->rt_active || !profile_executor_zone_drives_run(zi)) continue;
         const float band_c = (z->guard_cfg.progress_band_c > 0.0f) ? z->guard_cfg.progress_band_c : 3.0f;
         const float target_c = exec_zone_arrival_ref_c(z, seg_target_c);
-        if (z->settle_stalled && !isnan(z->actual_c) && z->actual_c < target_c - band_c && z->duty >= EXEC_FINISH_SHORT_DUTY_MIN &&
+        if (z->settle_stalled && !isnan(z->actual_c) && z->actual_c < target_c - band_c && (z->guard_state.g1_probe ? z->pid_duty : z->duty) >= EXEC_FINISH_SHORT_DUTY_MIN /* round 6: a probe's forced 1.0 is not the zone's own duty */ &&
             arrival_finish_short_corroborated(ex, zi, seg_target_c)) {
             z->finish_short = true;
             z->finish_short_used = true;

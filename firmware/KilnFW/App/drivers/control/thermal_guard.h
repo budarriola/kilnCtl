@@ -281,6 +281,7 @@ typedef struct {
     /* G1QUICK-M4: the duty the stored zone model says holds this zone at its setpoint (the executor ff_hold). 0, NaN or above 1 = no model = the below-rail probe is off. Every autotune path leaves it 0. */
     float model_hold_duty;
     bool  g1_probe_ok;   /* G1QUICK-M4 round 3: the executor may command this zone at its rail (a running profile, not ride-through, heat not blocked). Autotune producers leave it false. Round 4: a sub-rail guard 1 failure becomes a probe only with the zone's ALIVE proof (g1_proof_s), never otherwise */
+    float g1_pid_duty;   /* G1QUICK-M4 round 6: > 0 only in a tick where the executor forces this zone to its rail for a probe: the duty the PID asked (floored at 0.001). Guard 1's own window counts it instead of the forced commanded_duty; 0 = no override (every other producer) */
     /* SR-10: true when commanded_duty is positive but heater_output rendered
      * the relay OFF for the whole current window (on-time under the minimum
      * on-time floor, on_ms_this_window == 0). The relay is physically commanded
@@ -540,6 +541,7 @@ typedef struct {
     float g1_proof_s;       /* round 4: seconds the zone's ALIVE proof still holds (a probe ended alive, error under E_MIN, rose the at-rail requirement and at least ALIVE_MIN_C); 0 = no proof. Cleared by reset, restart_windows, a trip, run end, cooling; NOT by a probe end */
     float bq_start_c, bq_start_sp_c, bq_start_lead_c, bq_elapsed_s, bq_duty_s, bq_hold_s;
     float progress_window_duty_s;   /* g12 gate: sum over the window ticks of (commanded duty / rail) x dt; the window-average duty fraction is this over progress_window_elapsed_s */
+    float progress_window_cmd_duty_s; /* round 6: the same sum on the commanded (probe-forced) duty; guard 2 judges this one */
     float progress_window_ct_s;     /* g1ct: seconds of this window with a fresh, usable CT reading at or above the absolute threshold (ct_g4_threshold_a); the zone element carried current. Reset with the window */
     float g1s_n, g1s_t, g1s_y, g1s_tt, g1s_ty; /* g1ct gate G-F: least-squares slope of the reading over the guard 1 window as running sums (samples, sum t, sum y, sum t^2, sum t*y; t in minutes from the window start, y relative to the window's first reading). Reset with the window */
     float progress_window_start_sp_c; /* cool: setpoint when this window started; a fall since then is the zone's own programmed fall (guards 1 and 2 judge the reading against it) */

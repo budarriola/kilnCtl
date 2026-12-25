@@ -1337,6 +1337,7 @@ static sr_res_t sr_play(sr_case_t c, int ticks)
     g1_probe_starts = 0;
     for (int i = 1; i <= ticks; i++) {
         const bool at_rail = s.g1_probe && c.probed_at_rail;
+        in.g1_pid_duty = at_rail ? (((i % 20) == c.dip_phase ? c.dip_duty : 1.0f) > 0.001f ? ((i % 20) == c.dip_phase ? c.dip_duty : 1.0f) : 0.001f) : 0.0f; /* round 6: the executor hands guard 1's window the PID duty while it forces the rail */
         in.commanded_duty = (!at_rail && (i % 20) == c.dip_phase) ? c.dip_duty : 1.0f; /* mostly at the rail, one dip tick in twenty (dip_phase 1: the window-closing tick 61 is one; 5: the closing tick is at the rail): window average above 0.85, minimum under 0.95 */
         if (s.g1_probe) climbed += c.probe_climb; /* a zone that answers the full-power probe climbs */
         in.measurement_c = 100.0f + climbed + ((i & 1) ? 0.3f : -0.3f); /* flat unless a probe climbs it */
@@ -1401,7 +1402,7 @@ static void test_g1_subrail_probe(void)
     /* the probe's end (error falls under 15 C) restarts guard 1's window and, after a rise of at least the requirement and 5 C, renews the proof */
     c.no_model = false; c.probed_at_rail = false; c.after_gap = 10.0f; c.probe_climb = 0.25f;
     r = sr_play(c, 400);
-    TEST_CHECK(r.probe_tick > 0 && !r.win_active_after_end, "the probe's end (error under 15 C) restarts guard 1's window");
+    TEST_CHECK(r.probe_tick > 0 && r.win_active_after_end, "round 6: the probe's end (error under 15 C) keeps guard 1's own window (it counted the PID duty all along)");
     TEST_CHECK(r.proof_after_end > 3000.0f, "a converted probe that ended alive renews the proof (full hold less the ticks since)");
     /* earning the proof: a model-based probe that ends alive; a probe with a 2 C rise earns none; a probe whose rise is under the at-rail requirement earns none */
     thermal_guard_state_t s;
@@ -1473,12 +1474,14 @@ static void test_g1_subrail_probe(void)
         in.g1_probe_ok = true;
         for (int i = 1; i <= 400 && !tripped; i++) {
             const bool probe = s.g1_probe;
-            in.commanded_duty = probe ? 1.0f : ((i % 20) == 1 ? 0.6f : 1.0f);
+            in.commanded_duty = probe ? 1.0f : 0.6f; /* the sag: the PID sits at 0.6, under the rail (round 6: a PID at the rail with a flat reading is guard 1's own failure, as on dev) */
+            in.g1_pid_duty = probe ? 0.6f : 0.0f; /* the PID duty the executor hands over while it forces the rail */
             reading += (probe || ((i / 100) % 2 == 1)) ? 0.25f : 0.0f; /* the probe and the near-setpoint phase both climb (a healthy zone) */
             in.measurement_c = reading + ((i & 1) ? 0.1f : -0.1f);
             in.setpoint_c = ((i / 100) % 2 == 1) ? reading + 8.0f : reading + 20.0f; /* every other 100 ticks the zone is within 8 C of its setpoint */
             if (thermal_guard_tick(&s, &cfg, &in)) tripped = true;
         }
+        in.g1_pid_duty = 0.0f;
         TEST_CHECK(!tripped && g1_probe_starts >= 2, "a repeated sag and probe cycle with a proof: at least two probes, guard 1 never trips");
     }
     /* probe_ok false: dev behaviour, no probe at all */
@@ -1634,6 +1637,114 @@ static void test_g1_probe_round5(void)
         c.lead_pre_slope = 0.0f;
         r = r5_play(c);
         TEST_CHECK(r.probe_tick < 0, "the same raw rise without a falling lead asks for none");
+    }
+}
+
+/* G1QUICK-M4 round 6: the probe window's verdict and sums pinned one mutation at a time, the own window fed the PID duty, the seed of the minimum duty, a probe's end keeping guard 1's window and clearing guard 2's check.
+ * dt 10 s, window 600 s (60 ticks), sanity rate 1 C/min, model hold 0.3. A PID duty of 0.5 flat 60 ticks under a 60 C error requests a probe at tick 61; from then the command is forced to 1.0 and g1_pid_duty carries the PID duty.
+ * At full power the verdict at tick 121 trips unless the relief (minimum duty 0.6 and 0.2 C/min = 2 C per window), the CT relief, the slow-climb floor or the relaxed flag excuses it. */
+typedef struct {
+    float base_c, climb_probe, lead_probe_slope, climb_until_tick, cmd2, pid_late, pid_dip;
+    bool ct, slow_ok;
+    int relaxed_from, cmd2_from, hold_off_from, g2_arm_tick, ticks;
+    float proof_s;
+} r6_case_t;
+typedef struct { int probe_tick, trip_tick, end_tick; thermal_guard_trip_t reason; bool g2_armed_at_end, win_active_at_end; float win_duty_s, win_cmd_duty_s, win_min_duty; } r6_res_t;
+static r6_res_t r6_play(r6_case_t c)
+{
+    r6_res_t r = {-1, -1, -1, THERMAL_GUARD_TRIP_NONE, true, false, 0.0f, 0.0f, 1.0f};
+    thermal_guard_state_t s;
+    thermal_guard_cfg_t cfg = {.max_temp_c = 1300.0f, .min_temp_c = -20.0f, .sanity_rate_c_per_min = 1.0f, .progress_window_s = 600.0f, .progress_duty_min = 0.5f};
+    thermal_guard_reset(&s);
+    s.g1_proof_s = c.proof_s;
+    thermal_guard_input_t in = base_input();
+    float peers[3] = {c.base_c, c.base_c + 5.0f, c.base_c - 5.0f};
+    bool peer_ok[3] = {true, true, true};
+    in.dt_s = 10.0f; in.g1_probe_ok = true;
+    in.slow_climb_ok = c.slow_ok;
+    if (c.ct) { in.ct_evidence = true; in.ct_current_a = 10.0f; in.ct_g4_threshold_a = 5.0f; in.peer_c = peers; in.peer_ok = peer_ok; in.peer_count = 3; in.peer_index_self = 0; }
+    float reading = c.base_c, lead = 0.0f;
+    bool was = false;
+    for (int i = 1; i <= c.ticks; i++) {
+        const bool probing = s.g1_probe;
+        float pid = 0.5f;
+        if (i > 60 && c.pid_late > 0.0f) pid = (c.pid_dip > 0.0f && (i % 20) == 5) ? c.pid_dip : c.pid_late;
+        in.model_hold_duty = (c.hold_off_from > 0 && i >= c.hold_off_from) ? 0.0f : 0.3f;
+        in.commanded_duty = probing ? ((c.cmd2_from > 0 && i >= c.cmd2_from) ? c.cmd2 : 1.0f) : pid;
+        in.g1_pid_duty = probing ? pid : 0.0f;
+        if (probing && (c.climb_until_tick <= 0.0f || (float)i <= c.climb_until_tick)) reading += c.climb_probe;
+        if (probing) lead += c.lead_probe_slope;
+        in.lead_c = lead;
+        in.progress_rise_check_relaxed = c.relaxed_from > 0 && i >= c.relaxed_from;
+        in.measurement_c = reading + ((i & 1) ? 0.3f : -0.3f);
+        in.setpoint_c = c.base_c + 60.0f;
+        if (c.g2_arm_tick > 0 && i == c.g2_arm_tick) { s.g2_armed = true; s.g2_elapsed_s = 0.0f; s.g2_duty_s = 0.0f; s.g2_start_c = in.measurement_c; s.g2_start_lead_c = lead; s.g2_start_sp_c = in.setpoint_c; }
+        if (thermal_guard_tick(&s, &cfg, &in)) { r.trip_tick = i; r.reason = s.reason; break; }
+        if (s.g1_probe && !was && r.probe_tick < 0) r.probe_tick = i;
+        if (probing && r.probe_tick > 0 && i == r.probe_tick + 5) { r.win_duty_s = s.progress_window_duty_s; r.win_cmd_duty_s = s.progress_window_cmd_duty_s; r.win_min_duty = s.progress_window_min_duty; }
+        if (!s.g1_probe && was && r.end_tick < 0) { r.end_tick = i; r.g2_armed_at_end = s.g2_armed; r.win_active_at_end = s.progress_window_active; }
+        was = s.g1_probe;
+    }
+    return r;
+}
+static void test_g1_probe_round6(void)
+{
+    TEST_SECTION("G1QUICK-M4 round 6: the probe window's verdict and sums one mutation at a time, guard 1's own window fed the PID duty, the minimum duty seed, a probe's end");
+    {
+        r6_case_t c = {.base_c = 100.0f, .ticks = 130};
+        r6_res_t r = r6_play(c);
+        TEST_CHECK(r.probe_tick == 61 && r.trip_tick == 121 && r.reason == THERMAL_GUARD_TRIP_HEATING_FAILED, "baseline: a blind reading at full power: probe at tick 61, the probe's own window trips at tick 121");
+        c.climb_probe = 0.05f; /* 3 C in the window = 0.3 C/min */
+        r = r6_play(c);
+        TEST_CHECK(r.probe_tick == 61 && r.trip_tick < 0, "0.3 C/min at full power from a PID duty of 0.5 earns the relief: the probe's window minimum duty starts at the rail (seed 1.0), not at the PID duty");
+        c.lead_probe_slope = -2.0f / 60.0f; /* the sheath lead falls 2 C over the window: the compensated rise is 1 C */
+        r = r6_play(c);
+        TEST_CHECK(r.trip_tick == 121, "lead compensation counts in the probe window's verdict (raw 3 C, compensated 1 C, under the 2 C relief)");
+    }
+    {
+        r6_case_t c = {.base_c = 700.0f, .ct = true, .ticks = 130};
+        r6_res_t r = r6_play(c);
+        TEST_CHECK(r.probe_tick == 61 && r.trip_tick < 0, "CT relief on the probe window: a blind reading with current at least half the duty seconds and a corroborating peer is not tripped (needs the relief AND the CT seconds counted)");
+        c.ct = false;
+        r = r6_play(c);
+        TEST_CHECK(r.trip_tick == 121, "the same window without current evidence trips");
+    }
+    {
+        r6_case_t c = {.base_c = 950.0f, .slow_ok = true, .climb_probe = 1.7f / 60.0f, .ticks = 130};
+        r6_res_t r = r6_play(c);
+        TEST_CHECK(r.probe_tick == 61 && r.trip_tick < 0, "the slow-climb floor (0.15 C/min above 900 C at the rail) on the probe window: 1.7 C in 10 min passes");
+        c.slow_ok = false;
+        r = r6_play(c);
+        TEST_CHECK(r.trip_tick == 121, "the same rise without the slow-climb permission trips");
+    }
+    {
+        r6_case_t c = {.base_c = 100.0f, .relaxed_from = 100, .ticks = 130};
+        r6_res_t r = r6_play(c);
+        TEST_CHECK(r.probe_tick == 61 && r.trip_tick < 0, "progress_rise_check_relaxed excuses the probe window's verdict");
+        c.relaxed_from = 0;
+        r = r6_play(c);
+        TEST_CHECK(r.trip_tick == 121, "the same window without the flag trips");
+    }
+    { /* window 1 climbs and passes; window 2 is commanded 0.5 (a cap): not an at-rail window, its duty sum must not carry window 1's seconds */
+        r6_case_t c = {.base_c = 100.0f, .climb_probe = 0.05f, .climb_until_tick = 121.0f, .cmd2 = 0.5f, .cmd2_from = 100, .ticks = 185};
+        r6_res_t r = r6_play(c);
+        TEST_CHECK(r.probe_tick == 61 && r.trip_tick < 0, "the probe's duty sum restarts with its second window (window 1 at the rail, window 2 held at 0.5: not judged)");
+    }
+    { /* conversion is for guard 1's window of a proven zone with NO probe running: with one running, guard 1's own failed window trips */
+        r6_case_t c = {.base_c = 100.0f, .pid_late = 0.9f, .pid_dip = 0.5f, .proof_s = 3600.0f, .ticks = 130};
+        r6_res_t r = r6_play(c);
+        TEST_CHECK(r.probe_tick == 61 && r.trip_tick == 121 && r.reason == THERMAL_GUARD_TRIP_HEATING_FAILED, "a proven zone whose own window (the PID duty, 0.88 average, minimum 0.5) fails while a probe runs trips at once; it does not restart the probe window");
+    }
+    { /* a probe's end keeps guard 1's window, clears guard 2's armed check */
+        r6_case_t c = {.base_c = 100.0f, .hold_off_from = 80, .g2_arm_tick = 80, .ticks = 90};
+        r6_res_t r = r6_play(c);
+        TEST_CHECK(r.probe_tick == 61 && r.end_tick == 80 && !r.g2_armed_at_end, "a probe's end drops guard 2's armed second check");
+        TEST_CHECK(r.win_active_at_end, "a probe's end keeps guard 1's own window");
+    }
+    { /* guard 1's own window counts the PID duty, not the forced rail */
+        r6_case_t c = {.base_c = 100.0f, .ticks = 70};
+        r6_res_t r = r6_play(c);
+        TEST_CHECK(r.probe_tick == 61 && r.win_cmd_duty_s - r.win_duty_s > 20.0f && r.win_min_duty <= 0.5f, "while a probe forces the rail, guard 1's window sums the PID duty (0.5) and guard 2's sum the forced 1.0");
     }
 }
 
@@ -2547,6 +2658,7 @@ void run_test_thermal_guard(void)
     test_g1_below_rail_rule();
     test_g1_subrail_probe();
     test_g1_probe_round5();
+    test_g1_probe_round6();
     test_g1ct();
     test_g4below();
     test_g4_finshort_guard();

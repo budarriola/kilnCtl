@@ -292,7 +292,7 @@ void thermal_guard_restart_windows(thermal_guard_state_t *state)
     state->progress_window_min_c = 0.0f;
     state->progress_window_max_c = 0.0f;
     state->progress_window_min_duty = 0.0f;
-    state->progress_window_duty_s = 0.0f;
+    state->progress_window_duty_s = state->progress_window_cmd_duty_s = 0.0f;
     state->progress_window_ct_s = 0.0f;
     g1ct_slope_reset(state);
     state->g2_duty_s = 0.0f;
@@ -412,6 +412,21 @@ static float g12_duty_frac(const thermal_guard_input_t *in)
     float rail = (isfinite(in->duty_rail) && in->duty_rail > 0.0f && in->duty_rail <= 1.0f) ? in->duty_rail : 1.0f;
     return isfinite(in->commanded_duty) ? fminf(in->commanded_duty / rail, 1.0f) : 0.0f;
 }
+
+/* G1QUICK-M4 round 6: guard 1's own window (and its minimum duty) counts what the PID asked while a probe forces the zone to its rail (g1_pid_duty > 0 only then); every other guard keeps the commanded duty. */
+static float g1_win_duty(const thermal_guard_input_t *in)
+{
+    const float c = isfinite(in->commanded_duty) ? in->commanded_duty : 0.0f;
+    if (in->g1_pid_duty > 0.0f) return in->g1_pid_duty < c ? in->g1_pid_duty : c;
+    return c;
+}
+static float g1_win_duty_frac(const thermal_guard_input_t *in)
+{
+    if (!(in->g1_pid_duty > 0.0f)) return g12_duty_frac(in);
+    const float rail = (isfinite(in->duty_rail) && in->duty_rail > 0.0f && in->duty_rail <= 1.0f) ? in->duty_rail : 1.0f;
+    const float d = g1_win_duty(in) / rail;
+    return d < 1.0f ? d : 1.0f;
+}
 /* Guards 1/2 judge a window only when its AVERAGE duty fraction (duty / rail, time-weighted over every tick of that guard's window) is at least
  * THERMAL_GUARD_G12_AT_RAIL_FRAC. duty_s is the sum of (duty / rail) x dt kept by the window, elapsed_s the window's length; a window with no length is not judged. */
 static bool g12_window_at_rail(float duty_s, float elapsed_s)
@@ -482,7 +497,7 @@ static void g1_probe_begin(thermal_guard_state_t *state, const thermal_guard_inp
     state->g1_pr_start_lead_c = state->g1_pr_w_lead_c = lead_c;
     state->g1_pr_elapsed_s = state->g1_pr_w_elapsed_s = 0.0f;
     state->g1_pr_duty_s = state->g1_pr_ct_s = 0.0f;
-    state->g1_pr_min_duty = isfinite(in->commanded_duty) ? in->commanded_duty : 0.0f;
+    state->g1_pr_min_duty = 1.0f; /* round 6: the probe window is judged at the rail it forces; the PID duty from before the override must not deny the 0.2 C/min relief */
     state->g1_pr_sn = state->g1_pr_st = state->g1_pr_sy = state->g1_pr_stt = state->g1_pr_sty = 0.0f;
 #ifndef ESP_PLATFORM
     g1_probe_starts++;
@@ -563,7 +578,7 @@ static bool g1_probe_tick(thermal_guard_state_t *state, const thermal_guard_cfg_
                 if (delta >= need) state->g1_proof_s = THERMAL_GUARD_G1_PROBE_ALIVE_HOLD_S;
             }
             thermal_guard_probe_clear(state);
-            state->progress_window_active = false; /* G1QUICK-M4 round 3: a probe's end restarts guard 1's window: a window that is part full-power probe, part the PID's own duty is judged by neither rule */
+            /* round 6: guard 1's own window is fed the PID duty during a probe, so it is kept when the probe ends */
             state->g2_armed = false;
         }
         return false;
@@ -818,14 +833,15 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t 
             state->sp_prev_c = in->setpoint_c;
             state->sp_mark_s = 0.0f;
             state->sp_fall_c_per_min = 0.0f;
-            state->progress_window_min_duty = isfinite(in->commanded_duty) ? in->commanded_duty : 0.0f;
-            state->progress_window_duty_s = 0.0f;
+            state->progress_window_min_duty = g1_win_duty(in);
+            state->progress_window_duty_s = state->progress_window_cmd_duty_s = 0.0f;
             state->progress_window_ct_s = 0.0f;
             g1ct_slope_reset(state);
             state->g2_armed = false;
         } else {
             state->progress_window_elapsed_s += in->dt_s;
-            state->progress_window_duty_s += g12_duty_frac(in) * in->dt_s;
+            state->progress_window_duty_s += g1_win_duty_frac(in) * in->dt_s;
+            state->progress_window_cmd_duty_s += g12_duty_frac(in) * in->dt_s;
             g1ct_tick(state, in);
             /* the setpoint's fall as a 60 s BLOCK rate (not per tick: a laggard-following setpoint jitters by a few hundredths of a C per tick) */
             state->sp_mark_s += in->dt_s;
@@ -835,7 +851,7 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t 
                 state->sp_mark_s = 0.0f;
             }
             {
-                float d_now = isfinite(in->commanded_duty) ? in->commanded_duty : 0.0f;
+                float d_now = g1_win_duty(in);
                 if (d_now < state->progress_window_min_duty) {
                     state->progress_window_min_duty = d_now;
                 }
@@ -891,7 +907,7 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t 
                     state->progress_window_start_sp_c = in->setpoint_c;
                     state->progress_window_start_lead_c = lead_c;
                     state->progress_window_elapsed_s = 0.0f;
-                    state->progress_window_duty_s = 0.0f;
+                    state->progress_window_duty_s = state->progress_window_cmd_duty_s = 0.0f;
                     state->progress_window_ct_s = 0.0f;
                     g1ct_slope_reset(state);
                     state->progress_window_min_c = in->measurement_c;
@@ -1095,7 +1111,7 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t 
                         if (in->sp_cooling && !in->no_setpoint && state->progress_window_start_sp_c - in->setpoint_c > 0.0f) {
                             falling_c_per_min -= (state->progress_window_start_sp_c - in->setpoint_c) / elapsed_min; /* the setpoint's own fall is not wrong-direction */
                         }
-                        if (falling_c_per_min > effective_f(cfg->wrong_dir_rate_c_per_min, WRONG_DIR_RATE_C_PER_MIN) && g12_window_at_rail(state->progress_window_duty_s, state->progress_window_elapsed_s)) {
+                        if (falling_c_per_min > effective_f(cfg->wrong_dir_rate_c_per_min, WRONG_DIR_RATE_C_PER_MIN) && g12_window_at_rail(state->progress_window_cmd_duty_s, state->progress_window_elapsed_s)) { /* guard 2 keeps the commanded (forced) duty */
                             /* Owner 2026-12-14: (a) above setpoint (calibrated frame) is overshoot
                              * recovery, never a trip; (b) the first failing window only arms a
                              * second 120 s check (above), it never trips by itself. */
@@ -1117,8 +1133,8 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t 
                     state->progress_window_start_sp_c = in->setpoint_c;
                     state->progress_window_start_lead_c = lead_c;
                     state->progress_window_elapsed_s = 0.0f;
-                    state->progress_window_min_duty = isfinite(in->commanded_duty) ? in->commanded_duty : 0.0f;
-                    state->progress_window_duty_s = 0.0f;
+                    state->progress_window_min_duty = g1_win_duty(in);
+                    state->progress_window_duty_s = state->progress_window_cmd_duty_s = 0.0f;
                     state->progress_window_ct_s = 0.0f;
                     g1ct_slope_reset(state);
                 }
