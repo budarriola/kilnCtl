@@ -1185,8 +1185,12 @@ static void test_g1_below_rail_rule(void)
     TEST_CHECK(m3_run(0.24f, 0.10f, 200.0f, 100.0f, 0.0f, 0.0f, 3.0f, 0.0f) == -1 && m3_run(0.26f, 0.10f, 200.0f, 100.0f, 0.0f, 0.0f, 3.0f, 0.0f) == 61, "threshold floor 0.25: duty 0.24 not judged, 0.26 judged");
     /* the minimum required climb 2.0 C: duty 0.45 hold 0.20 scales 10 x rate by 0.3125; rate 0.6 gives 1.875 C (not judged), rate 0.7 gives 2.19 C (judged) */
     TEST_CHECK(m3_run(0.45f, 0.20f, 200.0f, 100.0f, 0.0f, 0.0f, 0.6f, 0.0f) == -1 && m3_run(0.45f, 0.20f, 200.0f, 100.0f, 0.0f, 0.0f, 0.7f, 0.0f) == 61, "minimum required climb 2.0 C: a scaled requirement of 1.9 C is not judged, 2.2 C is");
-    /* the climb cap: the zone is asked to climb no further than the setpoint less the 3 C band; error 15 C leaves 12 C so it never binds here, a 16 C error with rate 3 caps nothing, a window cannot demand more than the gap */
+    /* the climb cap: the zone is asked to climb no further than the setpoint less the 3 C band; a flat setpoint with error 15 C leaves 12 C and never binds with these rates; it binds only when the setpoint ramps with the reading (next check) */
     TEST_CHECK(m3_run(0.45f, 0.20f, 118.0f, 100.0f, 0.0f, 0.0f, 3.0f, 0.0f) == 61, "error 18 C, scaled requirement 9.4 C (bounded by the setpoint gap less the band): a blind reading still trips");
+    /* the cap binds: the setpoint ramps with the reading (error stays 20 C, every tick at least 15 C), the reading climbs 21 C in the window. Duty 0.55 over hold 0.2 scales the 100 C requirement (rate 10) to 43.8 C,
+     * the cap is the start gap 20 C less the 3 C band = 17 C: the reading cleared the capped bar, so no trip. Without the cap the same window would trip (21 C < 43.8 C). */
+    TEST_CHECK(m3_run(0.55f, 0.20f, 120.0f, 100.0f, 0.35f, -0.35f, 10.0f, 0.0f) == -1 && m3_run(0.55f, 0.20f, 120.0f, 100.0f, 0.10f, -0.10f, 10.0f, 0.0f) == 61,
+               "the climb cap: a window that climbs 21 C with the setpoint (needs 43.8 C scaled, capped at 17 C) is not a failure, the same ramp climbing only 6 C trips");
 }
 
 static void test_g12_window_average(void)

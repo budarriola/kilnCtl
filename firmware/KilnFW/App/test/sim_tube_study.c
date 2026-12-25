@@ -2335,21 +2335,21 @@ static void part_blind_tc(void)
 }
 
 
-/* G1QUICK (open, HIGH; docs/KNOWN_ISSUES.md, docs/sim/ATCANDLE_STUDY.md section 9): the same blind-thermocouple rows judged with the kiln's OWN autotune gains (the part_blind_tc rows above use the nominal
+/* G1QUICK (300 C rows fixed by G1QUICK-M3 2026-12-25, 1150 C rows still open; docs/KNOWN_ISSUES.md, docs/sim/ATCANDLE_STUDY.md section 9): the same blind-thermocouple rows judged with the kiln's OWN autotune gains (the part_blind_tc rows above use the nominal
  * configuration's gains, a legitimate reference tune). On the bare 3-zone plant and on a large one-zone plant the autotune ends with a QUICK (dwell-only) result (Kp 0.0101, Ti 4896 s against an oracle 0.032 and
- * 183 s: the cold-start tangent dead time goes into the gain formula) and the guards judge a noisy-frozen thermocouple LATE. Those rows are pinned as a KNOWN WEAKNESS that must not get worse: the guard as
+ * 183 s: the cold-start tangent dead time goes into the gain formula) and the guards judge a noisy-frozen thermocouple LATE. Those rows are pinned so they must not get worse: the 300 C rows at the G1QUICK-M3 below-rail rule values (before it: guard 3 at 8463 s / 773 C, guard 1 at 9958 s / 867 C and 9865 s / 956 C), the 1150 C rows as the open weakness: the guard as
  * measured, the delay at most the measured value + 5 percent, the highest true field at most the measured value + 10 C. Tube plants are not affected when the autotune stores a FULL result, as the tube plant of
  * this harness does: it is pinned to equal its nominal-gains rows (pin_t / pin_c of part_blind_tc, 3 percent + 20 s, +15 C). They are affected like the others when it stores a QUICK result: tube0 with its own
  * QUICK gains gives guard 3 at 8734 s / 785 C and guard 1 at 10077 s / 868 C. This weakness exists on dev today for every kiln that stores a QUICK result. The rows use ONLY the plant's own result (no fallback
  * to another plant's gains, which would make a row measure the wrong plant) and check its stored kind. A pin that moves toward the nominal value is an improvement (G1QUICK fixed): re-derive it with a ruling note, do not loosen it. */
 typedef struct { const char *plant; int ci; bool onez; int si; int ct; const char *guard; double t_s, c_true; const char *g1quick_note; } g1q_pin_t;
 static const g1q_pin_t k_g1q_pins[] = {
-    {"bare 3-zone", 0, false, 0, 0, "G3 runaway", 8463.0, 773.0, "G1QUICK: nominal gains give guard 1 at 957 s / 425 C; ruling 2026-12-24: pinned as a known weakness, re-derive toward it when G1QUICK is fixed"},
-    {"bare 3-zone", 0, false, 0, 1, "G1 heating failed", 9958.0, 867.0, "G1QUICK: nominal gains give guard 1 at 957 s / 425 C; ruling 2026-12-24: pinned as a known weakness, re-derive toward it when G1QUICK is fixed"},
+    {"bare 3-zone", 0, false, 0, 0, "G1 heating failed", 2032.0, 406.0, "G1QUICK-M3 ruling 2026-12-25: was guard 3 runaway at 8463 s, true field 773 C (dev); now guard 1 heating failed at 2032 s / 406 C (the below-rail progress rule); nominal gains give guard 1 at 957 s / 425 C"},
+    {"bare 3-zone", 0, false, 0, 1, "G1 heating failed", 2032.0, 406.0, "G1QUICK-M3 ruling 2026-12-25: was guard 1 heating failed at 9958 s, true field 867 C (dev); now guard 1 at 2032 s / 406 C; nominal gains give guard 1 at 957 s / 425 C"},
     {"bare 3-zone", 0, false, 2, 0, "G1 heating failed", 1938.0, 1244.0, "G1QUICK: nominal gains give guard 1 at 1040 s / 1214 C"},
     {"bare 3-zone", 0, false, 2, 1, "G1 heating failed", 1938.0, 1244.0, "G1QUICK: nominal gains give guard 1 at 1040 s / 1214 C"},
-    {"large one-zone", 0, true, 0, 0, "G1 heating failed", 9865.0, 956.0, "G1QUICK: nominal-gain value of this plant 900 s / 423 C (ramp), 979 s / 1209 C (1150 C row)"},
-    {"large one-zone", 0, true, 0, 1, "G1 heating failed", 9865.0, 956.0, "G1QUICK: nominal-gain value of this plant 900 s / 423 C (ramp), 979 s / 1209 C (1150 C row)"},
+    {"large one-zone", 0, true, 0, 0, "G1 heating failed", 1922.0, 402.0, "G1QUICK-M3 ruling 2026-12-25: was guard 1 at 9865 s, true field 956 C (dev); now 1922 s / 402 C; nominal-gain value of this plant 900 s / 423 C (ramp), 979 s / 1209 C (1150 C row)"},
+    {"large one-zone", 0, true, 0, 1, "G1 heating failed", 1922.0, 402.0, "G1QUICK-M3 ruling 2026-12-25: was guard 1 at 9865 s, true field 956 C (dev); now 1922 s / 402 C; nominal-gain value of this plant 900 s / 423 C (ramp), 979 s / 1209 C (1150 C row)"},
     {"large one-zone", 0, true, 2, 0, "G1 heating failed", 1936.0, 1246.0, "G1QUICK: nominal-gain value of this plant 900 s / 423 C (ramp), 979 s / 1209 C (1150 C row)"},
     {"large one-zone", 0, true, 2, 1, "G1 heating failed", 1936.0, 1246.0, "G1QUICK: nominal-gain value of this plant 900 s / 423 C (ramp), 979 s / 1209 C (1150 C row)"}
 };
@@ -2387,7 +2387,7 @@ static void g1q_rows(const char *plant, int ci, bool onez, unsigned want_kind)
             if (p->ci != ci || p->onez != onez || p->si != si || p->ct != ct) continue;
             pinned = true;
             TEST_CHECK(o.tripped && !o.trip_pico && strcmp(gn, p->guard) == 0 && o.trip_t <= p->t_s * 1.05 && (double)o.s_max <= p->c_true + 10.0,
-                       "g1quick: KNOWN WEAKNESS, must not get worse (G1QUICK open): with the kiln's own QUICK gains the noisy-frozen thermocouple is stopped by the pinned guard no later than the measured delay + 5 percent with a true field at most the measured value + 10 C");
+                       "g1quick: with the kiln's own QUICK gains the noisy-frozen thermocouple is stopped by the pinned guard no later than the measured delay + 5 percent with a true field at most the measured value + 10 C (300 C rows: pinned at the G1QUICK-M3 below-rail rule values; 1150 C rows: the open weakness, unchanged)");
         }
         if (!pinned && !onez && ci == 3) {
             const double et = k_blind_pin_t[1][si], ec = k_blind_pin_c[1][si];
@@ -2397,7 +2397,7 @@ static void g1q_rows(const char *plant, int ci, bool onez, unsigned want_kind)
 }
 static void part_g1quick(void)
 {
-    printf("\n## Part 2b4b (G1QUICK): blind thermocouple judged with the kiln's OWN autotune gains (known weakness pinned, must not get worse)\n");
+    printf("\n## Part 2b4b (G1QUICK): blind thermocouple judged with the kiln's OWN autotune gains (300 C rows fixed by M3, 1150 C rows the open weakness; pinned so they must not get worse)\n");
     printf("\n| plant | gains | reading | row | CT | detected by | delay (s) | true field at trip (C) | max true field (C) |\n|---|---|---|---|---|---|---|---|---|\n");
     g1q_rows("bare 3-zone, tau 0", 0, false, AUTOTUNE_AZ_RES_QUICK);
     g1q_rows("tube 3-zone, tau(T)", 3, false, AUTOTUNE_AZ_RES_FULL);

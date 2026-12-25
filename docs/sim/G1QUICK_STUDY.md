@@ -293,3 +293,41 @@ M3 (k 1.25, E_min 15, no restart) against the revised rule:
 - (d) injection-phase sweep, sim_witness, sim_realexec, sim_at_m1, the separate large one-zone cone 6 firing and the weak-zone finish-short firing: NOT completed. The runs were started but did not finish on the loaded machine before the agent stopped; no result exists.
 
 M3b (restart the window on the first tick the error reaches E_min): REJECTED as measured. k 1.25, E_min 15: 300 C row 1086 to 1278 s (fields 362 to 460 C) and 1150 C row 1623 to 1910 s (1216 to 1256 C), but the tube study fails 8 checks (dead-element and K4 rows now trip later and on guard 4: tube tau 0 dead element 976 s -> 1025 s G4, tube tau(T) K4 open 985 s -> 888 s but via G4, and others) and sim_at_e3q fails `g2b dead element size_6h_3z at 0 s` (not detected within 18.5 min). E_min 20 is the same except the 300 C row is 1173 to 1416 s. The restart discards a window that dev would have judged. M3 without the restart is the candidate; build it from the M3 section of the scratch patch (guard: `g1_below_rail_*`, `progress_window_hold_s`, `progress_window_min_err_c`, climb cap) and run the step 4 sims and the sweep first.
+
+## 13. G1QUICK-M3 as built (2026-12-25)
+
+**The rule in plain words.** Guard 1 judged a window only if its average duty reached 0.85 of the rail. On gentle QUICK gains under a ramp lock the duty stays below that, so a blind thermocouple (reading stuck, element heating) was judged hours late. Rule M3 also judges a window below the rail when the zone is clearly asking for more heat than holding needs and is far behind its setpoint, then applies the normal rise check to a requirement scaled by the share of demand above hold. A window is judged when ALL hold: (1) the stored model gives a hold duty (no model: rule off); (2) the error (setpoint less reading) was at least `E_MIN` 15 C on every tick of the window; (3) the window average duty fraction is at least `K` 1.25 times the average hold fraction (never under the `FLOOR` 0.25) and above the hold; (4) the required climb `sanity_rate x minutes x (a_d - a_h) / (1 - a_h)`, limited to the setpoint gap at the window start less the 3 C arrival band, is at least `MIN_CLIMB` 2 C. Then guard 1 trips if the reading rose less than that. The existing relief rules (duty >= 0.6 and climbing, `g1ct`) still apply first.
+
+**Constants and where.** `THERMAL_GUARD_G1_BELOW_RAIL_K` 1.25, `_FLOOR` 0.25, `_E_MIN_C` 15, `_MIN_CLIMB_C` 2.0 in `thermal_guard.h`; input `model_hold_duty` (executor: `z->ff_enabled ? z->duty_breakdown.ff_hold : 0`); state `progress_window_hold_s`, `progress_window_min_err_c` (+8 bytes per guard state, estimated +48 bytes `.dram0.bss`, target build not run here). Off: no stored model (hold 0, NaN, below 0 or above 1) and every autotune path (they feed 0). Harness switches (tube study and e3q, test only): `KILN_G1Q_OFF=1` (dev behaviour), `KILN_G1Q_PHASE`, `KILN_G1Q_HEALTHY=1`.
+
+**Phase sweep** (300 C ramp, own QUICK gains, CT off, noisy-frozen injection delayed 0, 100, 200, 300, 450, 600 s; data `data/g1quick/m3_build/sw_{dev,m3}_*.csv`). Detection second and true field at trip, range over the six phases; every M3 row is guard 1 heating failed, every dev row is guard 1 or guard 3 at 8463 to 9950 s:
+
+| plant | dev (s) | M3 (s) | M3 true field (C) |
+|---|---|---|---|
+| 3z bare | 8463..9401 | 2005..2217 | 406..432 |
+| 3z tube0 | 8721..9538 | 1278..1295 | 367..389 |
+| 3z tube tau(T) | 8676..9199 | 1052..1077 | 354..382 |
+| 3z fixed60 | 8619..9229 | 1252..2170 | 369..434 |
+| 1z bare | 8638..9865 | 1903..2217 | 402..435 |
+| 1z tube0 | 8652..9950 | 2136..2152 | 417..436 |
+
+Worst M3 over dev time ratio 0.248; all rows under 37 min and under 436 C. The phase effect (a window that opens before the error reaches 15 C is dropped, the next window decides) accounts for the spread, as in sections 10 and 11.
+
+**False-trip table** (healthy firings, same plants, no fault injected, `KILN_G1Q_HEALTHY=1`, logs `data/g1quick/m3_build/hl_*_{dev,m3}.log`): 3z bare, 1z bare and 1z tube0, with and without the current sensor: 0 trips on dev and 0 trips on M3. `sim_realexec` healthy large one-zone cone 6 row (gentle QUICK-style gains Kp 0.0101 / Ti 4896 s, dead time 429 s, stored model, 0.9 power, ramp lock 1.5 h): no trip, finished, end 10.814 h, cone error +0.71, peak 1214 C, with and without a current sensor; with the rule mutated off (scratch build with K unreachable) the firing is identical (see "Healthy row" below).
+
+**Gates re-pinned** (all "no later than" pins with the existing margins; before values are on dev `ae9160085`):
+
+| gate | before | now |
+|---|---|---|
+| `sim_tube_study` g1quick, bare 3-zone, 300 C ramp, CT off | guard 3 runaway, 8463 s, true 773 C | guard 1 heating failed, 2032 s, 406 C |
+| same, CT on | guard 1, 9958 s, 867 C | guard 1, 2032 s, 406 C |
+| large one-zone, 300 C ramp, CT off and on | guard 1, 9865 s, 956 C | guard 1, 1922 s, 402 C |
+| 1150 C rows (bare and one-zone, CT off and on) | unchanged | unchanged (open weakness) |
+| `sim_realexec` onezone1a, weak row with +20 C calibration offset | finishes short at 45618 s | finishes short at 45001 s (617 s, 1.4 percent earlier, same outcome, ruling: accepted) |
+| same, element dead 30 s before the guard 1 trip | death at 45588 s, guard 1 fault at 45618 s | death retimed to 44971 s, guard 1 fault at 45001 s (still a fault by guard 1, not a finished-short end) |
+
+**Climb cap.** The first build left the mutant "climb cap removed" uncaught. It is constructible: the cap is the gap at the window start less the band, and a setpoint that ramps with the reading keeps the error above 15 C while the reading climbs more than the cap. Unit test case in `test_g1_below_rail_rule`: duty 0.55, hold 0.2, rate 10 C/min, setpoint ramping with the reading (error 20 C throughout), reading climbing 21 C in the window: the scaled requirement is 43.8 C, the cap 17 C, so with the cap there is no trip and without it there is one; the same ramp climbing only 6 C trips. Negtest: removing the cap line is CAUGHT by this check (the other eight mutants of part 1 stay caught); the mutant is no longer recorded as equivalent. The cap has no proof of equivalence to give: a flat setpoint with error 15 C leaves a cap of 12 C that no rate of the unit tests exceeds, so the cap binds only when the setpoint ramps with the reading.
+
+**Healthy row.** `sim_realexec` selfcheck "onezone healthy" (two rows: with and without a current sensor), pinned loosely: finished, no fault, no trip, no finish-short, end 10.814 h within 0.05 h, cone error +0.71 within 0.15, peak 1214 C within 3 C. Rule on against rule off (negtest mutation K 1000): identical, end 38929 s, cone +0.71, peak 1214 C, 0 trips in both rows. Honest limit: loosening the rule to the extreme (K 0.01, floor 0.01, E_min 0, the requirement the whole setpoint gap) and also removing the g1 relief did not make this row trip, because the executor's own rise-check relaxation keeps a healthy zone out of the rule; the weak onezone1a rows do trip under that mutation. So this row guards the on-versus-off equality, not a loosened rule.
+
+**What stays open.** (1) The 1150 C rows (last ramp to 1200 C, reading frozen 50 C below the hold setpoint) are unchanged (1771 to 1984 s, 1229 to 1246 C). (2) Small fast kilns with their own FULL result still detect late (section 10a). (3) The tube-study `cones` part does not honour `KILN_ONEZONE`, so its one-zone rows are produced only by the g1quick part. (4) The scratch patch `data/g1quick/g1q_m3b_scratch_not_adopted.patch.txt` is kept: section 12 cites it as the record of the rejected M3b variant.
