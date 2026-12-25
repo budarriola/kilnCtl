@@ -118,6 +118,7 @@ def test_storable_class_cases():
     # all or nothing: one REFUSED zone refuses the whole set (the nom default level: REFUSED / FULL / REFUSED stores nothing)
     assert sc(True, DD, [REF, GOOD, REF]) == "no"
     assert sc(True, DD, [GOOD, GOOD, REF]) == "no"
+    assert sc(True, DD, [GOOD, GOOD, (4, 0, 0.03, 300.0)]) == "no"  # a REFUSED kind alone (finite gains, no result flag) refuses the set
     assert sc(True, DD | F["AUTOTUNE_AZ_FLAG_RELAY_SKIPPED"], [SK, SK, REF]) == "no"
     # other blocking flags, not soaked, no dwell, an aborted run
     assert sc(True, DD | F["AUTOTUNE_AZ_FLAG_RELAY_SKIPPED"] | F["AUTOTUNE_AZ_FLAG_REACH_STOP"], [SK, SK, SK]) == "no"
