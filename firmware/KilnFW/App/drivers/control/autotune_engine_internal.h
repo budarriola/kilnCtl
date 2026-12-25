@@ -1565,7 +1565,7 @@ void az_trace_gap_tick(az_ws_t *w, uint8_t segment_index); /* E6b: one engine ti
 /* E3m (autotune_engine_allzones_guard.c). az_guard_sample: once per completed sample, after az_ws_win_push. AZG_ABORT names *zone_out; AZG_REACH
  * ends the run flagged at w->reach_c (the zone cannot hold the checkpoint setpoint at full command). az_guard_budget_out: the 90 min dwell
  * minimum no longer fits before the 16 h cap while the climb or the settle still runs. */
-typedef enum { AZG_NONE = 0, AZG_ABORT, AZG_REACH, AZG_REACH_PROJ } az_guard_t; /* REACH_PROJ: the ramp-1 projection stop (early, on projected time) */
+typedef enum { AZG_NONE = 0, AZG_ABORT, AZG_REACH, AZG_REACH_PROJ, AZG_TEST_STOP } az_guard_t; /* REACH_PROJ: the ramp-1 projection stop (early, on projected time); TEST_STOP: the dwell pinned verdict after a lowering (AT-HEADROOM P4 B6), a flagged test stop */
 az_guard_t az_guard_sample(az_ws_t *w, const profile_exec_at_snapshot_t *sn, uint32_t elapsed_s, uint8_t *zone_out);
 bool az_guard_budget_out(const az_ws_t *w, uint32_t elapsed_s);
 /* E3v: the budget hold. During the climb (or the single no-checkpoint ramp, or a settle that has not got into band, once), at cap - (30 min settle + 90 min dwell) a lowered T_test at lo_c (the lagging zone's

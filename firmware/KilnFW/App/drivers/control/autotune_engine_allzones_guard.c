@@ -13,7 +13,7 @@
  *  - Pinned duty: the window-mean commanded duty is at least 0.95 and the zone is NOT rising (under 0.05 C/min), sustained for
  *    max(10 min, 0.1 tau_est), and only over a window that lies INSIDE the phase (counters restart at phase entry, judged after 10 min in the
  *    phase). Checkpoint hold: only flat BELOW T_cp (the reachable max; in band the E3k checkpoint plan decides, CP_STOP at u_cp >= 0.85). Settle:
- *    no verdict (out of band is E3l's test_stop; in band the settle goes on and the dwell exempts a zone pinned at its entry). Dwell: an abort, but only for a zone that was not already pinned at dwell entry.
+ *    no verdict (out of band is E3l's test_stop; in band the settle goes on and the dwell exempts a zone pinned at its entry). Dwell: an abort, but only for a zone that was not already pinned at dwell entry (AT-HEADROOM P4 B6 option 1: after a lowering below the stated level, with two or more zones, the verdict is a flagged test stop in the engine instead of an abort).
  *  - Falling while pinned (every phase): commanded >= 0.95, 5 C or more under the setpoint and the 10 min slope <= -0.05 C/min, sustained the
  *    same way, over a window inside the phase: an element that died after the cold part of ramp 1. Abort. AT-BUDGETDEAD: after an in-place lowering of the level in SETTLE (gd_inplace, set by az_enter_settle, cleared on a phase change) the zone must also fall 0.05 C/min faster than the mean of the neighbours whose 10 min mean command is under 0.95 (azg_peer_slope); no such neighbour: the rule above unchanged.
  *  - Ramp-1 projection (per zone; an early stop on projected time) and the budget (the dwell minimum no longer fits before the 16 h cap): flagged stops.
@@ -109,6 +109,12 @@ static AZG_NOINLINE bool azg_rate_weak(const az_ws_t *w, const profile_exec_at_s
     const double expect = kp * ((double)ud - uh - margin);
     if (!(expect > 0.0)) return false; /* at or below the hold duty: no rise is expected */
     return (double)slope < (double)AZG_RATE_FRAC * expect;
+}
+
+/* True when this run's level was lowered below the stated one (headroom rule, climb detector, budget, plan): the same test az_enter_settle makes for the neighbour-relative fall rule. A NaN stated level (no run, restored result) is never a lowering. */
+static AZG_NOINLINE bool azg_level_lowered(const az_ws_t *w)
+{
+    return isfinite(s_at.az_t_stated_c) && w->t_test_c < s_at.az_t_stated_c - 0.5f;
 }
 
 /* The pinned-duty rule, per phase, for a window that lies entirely inside the phase (the caller waits AZ_WIN_N in-phase samples). True when this
@@ -211,7 +217,7 @@ az_guard_t az_guard_sample(az_ws_t *w, const profile_exec_at_snapshot_t *sn, uin
         }
         /* an element that dies after the cold part of ramp 1: full command, below the setpoint, and the reading FALLING (every phase) */
         bool fall = inphase_window && uc >= AZG_PIN_DUTY && lag >= AZG_LAG_C && slope <= -AZG_PIN_RISE_C_S;
-        if (fall && w->gd_inplace && w->ph == AZ_P_SETTLE) { /* AT-BUDGETDEAD: after any lowering of the level (in place, from CLIMB or from the ramp) of the level a kiln-wide cool-down drains a zone at its reachable maximum (its neighbours cut their duty); a dead element makes its zone fall FASTER than the neighbours that still hold. Without such a neighbour (one zone, or every zone at full command: lost supply phase, all elements dead) the old rule applies unchanged. */
+        if (fall && w->gd_inplace && w->ph == AZ_P_SETTLE) { /* AT-BUDGETDEAD: after any lowering of the level (in place, from CLIMB or from the ramp) a kiln-wide cool-down drains a zone at its reachable maximum (its neighbours cut their duty); a dead element makes its zone fall FASTER than the neighbours that still hold. Without such a neighbour (one zone, or every zone at full command: lost supply phase, all elements dead) the old rule applies unchanged. */
             float sn_mean;
             if (azg_peer_slope(w, k, &sn_mean)) fall = slope <= sn_mean - AZG_PIN_RISE_C_S;
         }
@@ -230,6 +236,8 @@ az_guard_t az_guard_sample(az_ws_t *w, const profile_exec_at_snapshot_t *sn, uin
                 w->reach_c = tm;
                 return AZG_REACH;
             }
+            /* AT-HEADROOM P4 B6 option 1: after a lowering below the stated level (headroom rule, detector, budget, plan) the zones near the level can need the top element at its cap (its command creeps over 0.95 inside the band) and a healthy kiln then ended in an abort. A pinned zone in the dwell after a lowering, two or more zones, is a flagged test stop like the settle's: nothing is stored, nothing is saveable. One zone, or no lowering: the abort as before. */
+            if (w->nz >= 2u && azg_level_lowered(w)) return AZG_TEST_STOP;
             return AZG_ABORT;
         }
     }

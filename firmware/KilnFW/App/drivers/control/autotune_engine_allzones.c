@@ -1436,6 +1436,12 @@ static AZ_NOINLINE void az_tick_body(az_ws_t *w)
             az_abort_weak(w, gz);
             return;
         }
+        if (g == AZG_TEST_STOP) { /* AT-HEADROOM P4 B6 option 1: a zone pinned in the dwell after a lowering ends the run flagged, like the settle's out-of-band stop */
+            w->flags |= AUTOTUNE_AZ_FLAG_TEST_STOP;
+            snprintf(w->msg, sizeof(w->msg), "zone %u or a neighbour: element weak or dead, or at its reachable maximum, pinned in the dwell", (unsigned)gz + 1u);
+            az_finish(w, true, w->msg);
+            return;
+        }
         if (g == AZG_REACH) {
             az_reach_stop(w, w->reach_c, gz, "zone %u: element weak or dead, or at its reachable maximum (full command, flat below the checkpoint): run ends here");
             return;

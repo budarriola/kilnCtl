@@ -8347,6 +8347,7 @@ static void test_athrc_climb(void);
 static void test_e3m_guards(void);
 static void test_atbd_inplace_fall(void);
 static void test_atfc_climb_lowering_fall(void);
+static void test_athrd_dwell_pinned_in_band(void);
 static void test_e3o_loadcap_checkpoint(void);
 static void test_e3o_handover_case3(void);
 static void o_cleanup(void);
@@ -8625,6 +8626,7 @@ void run_test_autotune_engine_prestart(void)
     test_e3m_guards();
     test_atbd_inplace_fall();
     test_atfc_climb_lowering_fall();
+    test_athrd_dwell_pinned_in_band();
     test_athrc_climb();
     test_e3o_loadcap_checkpoint();
     test_e3o_handover_case3();
@@ -10677,6 +10679,50 @@ static void test_atfc_climb_lowering_fall(void)
         w->gd_inplace = 1u;
         az_ws_init(w, 3, zi, 25.0f, 25.0f, 835.0f, 1105.0f, 150.0f, 80.0f, 600.0f);
         TEST_CHECK(w->gd_inplace == 0u, "a new run starts with the flag clear");
+        free(w);
+        s_at.az_t_stated_c = saved;
+    }
+}
+
+/* AT-HEADROOM P4 B6 option 1: the dwell pinned rule after a lowering below the stated level. A zone that is pinned in the dwell (window command >= 0.95, not rising) after a
+ * lowering, with two or more zones, ends the run as AZG_TEST_STOP (the engine finishes it as a flagged test stop, nothing stored); no lowering, one zone, or the falling-at-full-command rule: AZG_ABORT. */
+static az_guard_t b6d_run(float stated, float level, float read_c, float rise_c_min, uint8_t nz, float sp_over, uint8_t *z)
+{
+    const float saved = s_at.az_t_stated_c;
+    s_at.az_t_stated_c = stated;
+    az_ws_t *w = m_ws_new(AZ_P_DWELL);
+    w->nz = nz;
+    w->t_test_c = level;
+    m_fill(w, read_c, rise_c_min, 0.5f, 0.5f, nz == 1u ? 0 : 1, 1.0f); /* zone 1 (the only zone: 0) at full command */
+    const az_guard_t r = m_judge_sp(w, z, sp_over);
+    free(w);
+    s_at.az_t_stated_c = saved;
+    return r;
+}
+
+static void test_athrd_dwell_pinned_in_band(void)
+{
+    TEST_SECTION("AT-HEADROOM P4 B6: after a lowering a zone pinned in the dwell ends as a flagged test stop (two or more zones); no lowering, one zone, or falling 5 C under at full command: the abort");
+    uint8_t z = 99;
+    /* sp_over 1.0: the reading is 1 C under the setpoint, so the falling-at-full-command rule (5 C) is not the judge */
+    TEST_CHECK(b6d_run(1222.2f, 1000.0f, 999.0f, 0.0f, 3, 1.0f, &z) == AZG_TEST_STOP && z == 1, "lowered, pinned in band (1 C under the level), flat: test stop naming zone 1");
+    TEST_CHECK(b6d_run(1222.2f, 1000.0f, 999.0f, 0.005f, 3, 1.0f, &z) == AZG_TEST_STOP, "lowered, in band, creeping up a little: test stop");
+    TEST_CHECK(b6d_run(1222.2f, 1000.0f, 990.0f, 0.0f, 3, 1.0f, &z) == AZG_TEST_STOP && z == 1, "lowered, pinned OUT of band (10 C under): test stop");
+    TEST_CHECK(b6d_run(1222.2f, 1000.0f, 1000.0f, -0.1f, 3, 1.0f, &z) == AZG_TEST_STOP && z == 1, "lowered, in band, falling at -0.1 C/min (reading under 5 C below the setpoint): test stop");
+    TEST_CHECK(b6d_run(1222.2f, 1000.0f, 999.0f, 0.5f, 3, 1.0f, &z) == AZG_NONE, "lowered, still rising 0.5 C/min: no verdict (underpowered, not pinned)");
+    TEST_CHECK(b6d_run(1222.2f, 1000.0f, 1000.0f, -0.1f, 3, 50.0f, &z) == AZG_ABORT && z == 1, "lowered, falling at full command 50 C under the setpoint: the falling rule still aborts");
+    TEST_CHECK(b6d_run(1000.0f, 1000.0f, 999.0f, 0.0f, 3, 1.0f, &z) == AZG_ABORT && z == 1, "no lowering (level equals the stated one): today's abort");
+    TEST_CHECK(b6d_run(1000.4f, 1000.0f, 999.0f, 0.0f, 3, 1.0f, &z) == AZG_ABORT && z == 1, "a level 0.4 C under the stated one is not a lowering: the abort");
+    TEST_CHECK(b6d_run(NAN, 1000.0f, 999.0f, 0.0f, 3, 1.0f, &z) == AZG_ABORT && z == 1, "no stated level (restored result): the abort");
+    TEST_CHECK(b6d_run(1222.2f, 1000.0f, 999.0f, 0.0f, 1, 1.0f, &z) == AZG_ABORT, "one zone: today's abort even after a lowering");
+    { /* a zone already pinned when the dwell began stays exempt, lowered or not */
+        const float saved = s_at.az_t_stated_c;
+        s_at.az_t_stated_c = 1222.2f;
+        az_ws_t *w = m_ws_new(AZ_P_DWELL);
+        w->t_test_c = 1000.0f;
+        m_fill(w, 999.0f, 0.0f, 0.5f, 0.5f, 1, 1.0f);
+        w->gd_pre = 1u << 1;
+        TEST_CHECK(m_judge_sp(w, &z, 1.0f) == AZG_NONE, "pinned at dwell entry: no verdict");
         free(w);
         s_at.az_t_stated_c = saved;
     }
