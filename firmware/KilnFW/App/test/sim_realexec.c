@@ -481,6 +481,43 @@ static double rx_plan_tail_f(const rx_row_t *row, bool *coast)
     return witness_forecast_f(row->xc >= 0 ? row->xc : row->cone, 0.0, 0.0, 0.0, &in);
 }
 
+/* G1QUICK-M4 round 2 diagnostic (RX_PROBELOG, default off, no output change when off): per probe the start state, per guard 1 at-rail window the duties the guard saw and the relay applied on its first ten ticks, the least duty, the rise, the relief state and the verdict, and the end reason. */
+typedef struct { bool on; int ticks, wn; float last_el, st_c, mind, dsum, prev_pid; double t0; int ntrip0; } rx_plog_t;
+static void rx_probelog(double t, int nz)
+{
+    static rx_plog_t pl[NZ];
+    for (int z = 0; z < nz && z < NZ; z++) {
+        zone_runtime_t *zr = &s_exec.zones[z];
+        const thermal_guard_state_t *g = &zr->guard_state;
+        rx_plog_t *p = &pl[z];
+        const float sp = zone_commanded_setpoint_c(zr, (uint8_t)z);
+        if (g->g1_probe && !p->on) {
+            p->on = true; p->wn = 0; p->ticks = 0; p->last_el = 1e9f; p->t0 = t; p->ntrip0 = s_ntrip;
+            printf("G1PROBELOG t=%.0f s zone %d PROBE START: reading %.1f setpoint %.1f error %.1f pid_duty_before %.3f (applied %.3f) model_hold %.3f\n", t, z, (double)zr->actual_cal_c, (double)sp, (double)(sp - zr->actual_cal_c), (double)p->prev_pid, (double)zr->duty, (double)zr->duty_breakdown.ff_hold);
+        }
+        p->prev_pid = zr->pid_duty;
+        if (!p->on) continue;
+        const bool slid = !g->progress_window_active || g->progress_window_elapsed_s < p->last_el;
+        if (slid && p->last_el < 1e8f && p->ticks > 0) {
+            const float rise = zr->actual_c - p->st_c, mins = p->last_el / 60.0f;
+            const float rate = mins > 0 ? rise / mins : 0;
+            const bool relief = p->mind >= THERMAL_GUARD_G1_RELIEF_DUTY_MIN && rate >= THERMAL_GUARD_G1_RELIEF_RATE_C_PER_MIN;
+            printf("G1PROBELOG t=%.0f s zone %d WINDOW %d ended after %.0f s: start_reading %.1f end_reading %.1f rise %.2f rate %.3f C/min min_duty_seen %.3f mean_duty %.3f relief %d slowclimb_ok_floor_state n/a verdict %s%s%s\n", t, z, p->wn, (double)p->last_el, (double)p->st_c, (double)zr->actual_c, (double)rise, (double)rate, (double)p->mind, (double)(p->ticks ? p->dsum / p->ticks : 0), relief, s_ntrip > p->ntrip0 ? "TRIP" : "pass", s_ntrip > p->ntrip0 ? " " : "", s_ntrip > p->ntrip0 ? g->detail : "");
+            p->wn++; p->ticks = 0;
+        }
+        if (g->progress_window_active && (p->ticks == 0 || slid)) { p->st_c = g->progress_window_start_c; p->mind = 1e9f; p->dsum = 0; p->ticks = 0; }
+        if (g->progress_window_active) {
+            if (p->ticks < 10) printf("G1PROBELOG t=%.0f s zone %d window %d tick %d: guard_duty %.3f applied_relay_on %d pid_duty %.3f\n", t, z, p->wn, p->ticks, (double)zr->duty, (int)zr->relay_commanded_on, (double)zr->pid_duty);
+            if (zr->duty < p->mind) p->mind = zr->duty;
+            p->dsum += zr->duty; p->ticks++; p->last_el = g->progress_window_elapsed_s;
+        }
+        if (!g->g1_probe) {
+            printf("G1PROBELOG t=%.0f s zone %d PROBE END after %.0f s: reading %.1f setpoint %.1f error %.1f reason %s\n", t, z, t - p->t0, (double)zr->actual_cal_c, (double)sp, (double)(sp - zr->actual_cal_c), s_ntrip > p->ntrip0 ? "trip" : ((sp - zr->actual_cal_c) < 15.0f ? "error under 15 C" : (zr->duty <= 0.0f ? "heat not commanded" : "other (run end, cooling, state cleared)")));
+            p->on = false;
+        }
+    }
+}
+
 static bool rx_fire(const rx_row_t *row, rx_fault_t fault, int fault_zone, float fault_at_c, rx_out_t *o)
 {
     memset(o, 0, sizeof(*o));
@@ -679,7 +716,10 @@ static bool rx_fire(const rx_row_t *row, rx_fault_t fault, int fault_zone, float
         }
         if (s_exec.state == PROFILE_EXEC_RUNNING) for (int z = 0; z < nz; z += 2) if (s_exec.zones[z].actual_valid && fabsf(s_exec.zones[z].actual_cal_c - meas[z]) > 0.01f) o->read_mismatch++;
         for (int z = 0; z < nz; z++) if (o->first_on_s[z] < 0.0 && s_exec.zones[z].relay_commanded_on) o->first_on_s[z] = t;
-        if (getenv("RX_PROBELOG")) { static bool pp[NZ]; for (int z = 0; z < nz; z++) { const bool pn = s_exec.zones[z].guard_state.g1_probe; if (pn != pp[z]) printf("G1PROBELOG t=%.0f s zone %d probe %s: reading %.1f setpoint %.1f duty %.2f hold %.2f\n", t, z, pn ? "ON" : "OFF", (double)s_exec.zones[z].actual_c, (double)zone_commanded_setpoint_c(&s_exec.zones[z], (uint8_t)z), (double)s_exec.zones[z].duty, (double)s_exec.zones[z].duty_breakdown.ff_hold); pp[z] = pn; } } /* G1QUICK-M4 diagnostic, default off */
+        if (getenv("RX_TRACE") && ((long)t % 60) == 0) { /* RX_TRACE=zone,from_s,to_s (diagnostic, default off): reading, duty and PID duty once a minute */
+            int tz = 0; double t0 = 0, t1 = 0; if (sscanf(getenv("RX_TRACE"), "%d,%lf,%lf", &tz, &t0, &t1) == 3 && tz < nz && t >= t0 && t <= t1) printf("G1TRACE t=%.0f s zone %d reading %.2f duty %.3f pid_duty %.3f\n", t, tz, (double)s_exec.zones[tz].actual_c, (double)s_exec.zones[tz].duty, (double)s_exec.zones[tz].pid_duty);
+        }
+        if (getenv("RX_PROBELOG")) rx_probelog(t, nz); /* G1QUICK-M4 diagnostic, default off */
         float duty[NZ] = {0, 0, 0};
         for (int z = 0; z < nz; z++) {
             const bool cmd = (cmd_override && z == fault_zone) ? cmd_ov_on : s_exec.zones[z].relay_commanded_on;
