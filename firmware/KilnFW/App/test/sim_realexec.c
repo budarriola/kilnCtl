@@ -10,7 +10,7 @@
 #define RX_PIN_BRS_C0 (-0.40)
 #define RX_PIN_BRS_C1 (-0.47)
 #define RX_PIN_BRS_C2 (-0.37)
-#define RX_PIN_DEAD_T 14434.0
+#define RX_PIN_DEAD_T 14647.0 /* G1QUICK-M4 round 3: guard 4 at 14647 s, true 553.4 C; before: guard 1 at 14434 s, true 557.4 C (the sub-rail probe replaces the guard 1 trip, guard 4 ends the firing 213 s later) */
 // sim_realexec -- fires a profile on the simulated kiln plant by running the REAL profile executor, tick by tick.
 // docs/sim/REALEXEC_HARNESS.md.
 //
@@ -1172,7 +1172,7 @@ static int rx_selfcheck(void)
         {"c6h10",    false, 300.0f, RX_PIN_C6H10_H,  {RX_PIN_C6H10_C0,  RX_PIN_C6H10_C1,  RX_PIN_C6H10_C2},  0, 0.0},
         {"brtf6nom", false, 400.0f, RX_PIN_BRN_H,    {RX_PIN_BRN_C0,    RX_PIN_BRN_C1,    RX_PIN_BRN_C2},    0, 0.0},
         {"brtf6slow",false, 400.0f, RX_PIN_BRS_H,    {RX_PIN_BRS_C0,    RX_PIN_BRS_C1,    RX_PIN_BRS_C2},    0, 0.0},
-        {"dead600",  true,  300.0f, 0.0,             {0, 0, 0},                                              1, RX_PIN_DEAD_T},
+        {"dead600",  true,  300.0f, 0.0,             {0, 0, 0},                                              4, RX_PIN_DEAD_T}, /* G1QUICK-M4 round 3: guard 4 (before: guard 1) */
         {"brtf6slow",false, 400.0f, 0.0,             {0, 0, 0},                                              9, 34525.0}, /* finshort: thermal mass x1.1, guard 4 drift end after a release: finished short at the same second dev faults (docs/sim/CAPG4_STUDY.md) */
     };
     for (unsigned k = 0; k < sizeof(rows) / sizeof(rows[0]); k++) {
