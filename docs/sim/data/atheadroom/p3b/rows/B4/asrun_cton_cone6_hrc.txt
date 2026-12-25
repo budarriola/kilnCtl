@@ -1,0 +1,2 @@
+autotune: state 5 (DONE) flags 0x04000, ended at 35930 s (9.98 h), T_test 887 C, dwell 0 s, peak 917 C, reason "zone 3: element weak or dead, or too slow for the 16 h limit: early stop on the projected run t"
+  phases: RAMP@1s; checkpoint tick 0, relay ticks 0; the engine's own estimate at the start 14.5 h (cap 16 h), at the end of the run 30143 s remaining

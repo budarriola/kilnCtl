@@ -1,0 +1,14 @@
+  detail zone HRC B4 el 30120 est 25570 sum 55690 cap 57600
+  detail zone HRC B4 el 30720 est 24996 sum 55716 cap 57600
+  detail zone HRC B4 el 31320 est 24437 sum 55757 cap 57600
+  detail zone HRC B4 el 31920 est 23890 sum 55810 cap 57600
+  detail zone HRC B4 el 32520 est 24269 sum 56789 cap 57600
+  detail zone HRC B4 el 33120 est 23684 sum 56804 cap 57600
+  detail zone HRC B4 el 33720 est 23110 sum 56830 cap 57600
+  detail zone HRC B4 el 34320 est 22536 sum 56856 cap 57600
+  detail zone HRC B4 el 34920 est 21969 sum 56889 cap 57600
+  detail zone HRC B4 el 35520 est 21397 sum 56917 cap 57600
+  detail zone HRC B4 el 36120 est 20828 sum 56948 cap 57600
+  detail zone HRC FIRE n=3637 zone 2 level 1059.8 P 0.861 thr 0.85 multi
+autotune: state 5 (DONE) flags 0x00844, ended at 50770 s (14.10 h), T_test 1060 C, dwell 0 s, peak 1073 C, reason "the zones did not settle within 4 h of the hold at T_test: no dwell result"
+  phases: RAMP@1s HOLD@25451s CLIMB@28924s SETTLE@36371s; checkpoint tick 28921, relay ticks 0; the engine's own estimate at the start 14.5 h (cap 16 h), at the end of the run 9000 s remaining

@@ -1,0 +1,20 @@
+  detail zone HRC B4 el 22790 est 21210 sum 44000 cap 57600
+  detail zone HRC B4 el 23390 est 20629 sum 44019 cap 57600
+  detail zone HRC B4 el 23990 est 20017 sum 44007 cap 57600
+  detail zone HRC B4 el 24590 est 19395 sum 43985 cap 57600
+  detail zone HRC B4 el 25190 est 18782 sum 43972 cap 57600
+  detail zone HRC B4 el 25790 est 18173 sum 43963 cap 57600
+  detail zone HRC B4 el 26390 est 17588 sum 43978 cap 57600
+  detail zone HRC B4 el 26990 est 17016 sum 44006 cap 57600
+  detail zone HRC B4 el 27590 est 17022 sum 44612 cap 57600
+  detail zone HRC B4 el 28190 est 16665 sum 44855 cap 57600
+  detail zone HRC B4 el 28790 est 16008 sum 44798 cap 57600
+  detail zone HRC B4 el 29390 est 15385 sum 44775 cap 57600
+  detail zone HRC B4 el 29990 est 14772 sum 44762 cap 57600
+  detail zone HRC B4 el 30590 est 14182 sum 44772 cap 57600
+  detail zone HRC DWELL_FINISH soaked 1 dwell_n 660 t_test 948.5 why dwell measured at T_test (stationary, u_inf converged): K_i and w_i
+  detail zone HRC   zone 0 dz_ok 1 dz_soaked 1 dz_conv 1 u_inf 0.7744 wmean 0.7713
+  detail zone HRC   zone 1 dz_ok 1 dz_soaked 1 dz_conv 1 u_inf 0.2314 wmean 0.2333
+  detail zone HRC   zone 2 dz_ok 1 dz_soaked 1 dz_conv 1 u_inf 0.8428 wmean 0.8405
+autotune: state 5 (DONE) flags 0x5010E, ended at 52332 s (14.54 h), T_test 948 C, dwell 6600 s, peak 955 C, reason "relay measured: four settled cycles (cap suppressed 0)"
+  phases: RAMP@1s HOLD@18001s CLIMB@21594s SETTLE@31160s DWELL@44331s RELAY@50633s; checkpoint tick 21591, relay ticks 1699; the engine's own estimate at the start 12.3 h (cap 16 h), at the end of the run 5501 s remaining

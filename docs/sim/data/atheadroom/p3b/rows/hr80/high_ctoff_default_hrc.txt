@@ -1,0 +1,7 @@
+  detail zone HRC FIRE n=2802 zone 0 level 873.4 P 0.813 thr 0.80 multi
+  detail zone HRC DWELL_FINISH soaked 1 dwell_n 1440 t_test 873.4 why dwell measured at T_test (stationary, u_inf converged): K_i and w_i
+  detail zone HRC   zone 0 dz_ok 1 dz_soaked 1 dz_conv 1 u_inf 0.7596 wmean 0.7589
+  detail zone HRC   zone 1 dz_ok 1 dz_soaked 1 dz_conv 1 u_inf 0.1970 wmean 0.1987
+  detail zone HRC   zone 2 dz_ok 1 dz_soaked 1 dz_conv 1 u_inf 0.8336 wmean 0.8238
+autotune: state 5 (DONE) flags 0x50146, ended at 54262 s (15.07 h), T_test 873 C, dwell 14400 s, peak 880 C, reason "relay measured: four settled cycles (cap suppressed 0)"
+  phases: RAMP@1s HOLD@17821s CLIMB@21414s SETTLE@28021s DWELL@38651s RELAY@52753s; checkpoint tick 21411, relay ticks 1509; the engine's own estimate at the start 12.3 h (cap 16 h), at the end of the run 5691 s remaining

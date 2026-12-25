@@ -1,0 +1,3 @@
+  detail zone HRC FIRE n=2624 zone 2 level 793.0 P 0.875 thr 0.85 multi
+autotune: state 6 (NOT DONE) flags 0x00046, ended at 48700 s (13.53 h), T_test 793 C, dwell 0 s, peak 813 C, reason "zone 3 or a neighbour: element weak or dead, or TC out of place"
+  phases: RAMP@1s HOLD@18231s CLIMB@21824s SETTLE@26241s DWELL@39421s; checkpoint tick 21821, relay ticks 0; the engine's own estimate at the start 12.3 h (cap 16 h), at the end of the run 3600 s remaining

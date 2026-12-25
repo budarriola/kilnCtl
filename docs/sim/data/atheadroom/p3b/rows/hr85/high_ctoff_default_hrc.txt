@@ -1,0 +1,7 @@
+  detail zone HRC FIRE n=3043 zone 0 level 920.3 P 0.863 thr 0.85 multi
+  detail zone HRC DWELL_FINISH soaked 1 dwell_n 1440 t_test 920.3 why dwell ended at the 4 h maximum, stationary but u_inf not converged: midpoint of window mean and fit as hold duty, flagged unconverged
+  detail zone HRC   zone 0 dz_ok 1 dz_soaked 1 dz_conv 0 u_inf 0.7962 wmean 0.7904
+  detail zone HRC   zone 1 dz_ok 1 dz_soaked 1 dz_conv 1 u_inf 0.2089 wmean 0.2163
+  detail zone HRC   zone 2 dz_ok 1 dz_soaked 1 dz_conv 1 u_inf 0.9010 wmean 0.8994
+autotune: state 5 (DONE) flags 0x10146, ended at 56902 s (15.81 h), T_test 920 C, dwell 14400 s, peak 927 C, reason "dwell ended at the 4 h maximum, stationary but u_inf not converged: midpoint of window mean and"
+  phases: RAMP@1s HOLD@17821s CLIMB@21414s SETTLE@30431s DWELL@42801s; checkpoint tick 21411, relay ticks 0; the engine's own estimate at the start 12.3 h (cap 16 h), at the end of the run 3600 s remaining

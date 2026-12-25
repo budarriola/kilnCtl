@@ -1,0 +1,3 @@
+done (385 harness checks, 1 failed)
+EXITED 1 after 388 s
+  FAIL sim_tube_study.c:4853: atswing2: dead element, reading noise 2.0 C, 910 C: ended by the "drifted >25C from setpoint" check (reason "zone 1: relay guard tripped: no response to heater switching in 3 relay cycles")

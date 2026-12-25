@@ -1,0 +1,144 @@
+297,298c297,298
+<   T_test 1105.0 (T* 1105.0, true hold max 0.819) dwell 6600 s K_i err 0.025 w_i err 0.002 k' 0.0883 0.1209 0.1178
+<   asym_unc_power70: ticks=50737 (14.1 h) state=5 flags=0x100108 cp_tick=28131 peak=1107 tau_climb=14972 s est_cp=26878 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/25679/28132/43541/43979/50281/50737 reason="zone 2: 1068.0C is over the relay limit: Quick result"
+---
+>   T_test 1105.0 (T* 1105.0, true hold max 0.819) dwell 5400 s K_i err 0.033 w_i err 0.001 k' 0.0972 0.1288 0.1301
+>   asym_unc_power70: ticks=49754 (13.8 h) state=5 flags=0x100108 cp_tick=28131 peak=1109 tau_climb=14972 s est_cp=26878 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/25679/28132/43541/43979/49081/49754 reason="zone 1: 1069.9C is over the relay limit: Quick result"
+300,301c300,301
+<   T_test 1105.0 (T* 1105.0, true hold max 0.819) dwell 6000 s K_i err 0.034 w_i err 0.000 k' 0.0978 0.1346 0.1248
+<   asym_unc_power70: ticks=54728 (15.2 h) state=5 flags=0x100108 cp_tick=28311 peak=1110 tau_climb=16504 s est_cp=30951 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/25619/28312/47906/48349/54051/54728 reason="zone 2: 1068.9C is over the relay limit: Quick result"
+---
+>   T_test 1105.0 (T* 1105.0, true hold max 0.819) dwell 5400 s K_i err 0.037 w_i err 0.000 k' 0.0960 0.1317 0.1222
+>   asym_unc_power70: ticks=54126 (15.0 h) state=5 flags=0x100108 cp_tick=28311 peak=1110 tau_climb=16504 s est_cp=30951 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/25619/28312/47906/48349/53451/54126 reason="zone 2: 1069.0C is over the relay limit: Quick result"
+580c580
+<   E3R forced window (at the high-to-low flip): 130 runs, 98 windows, slope min -68.928 mean -19.033 max -3.548 C/min (worst size_6h_3z), 0 latched; gate max <= 0.10 (0.5 x threshold)
+---
+>   E3R forced window (at the high-to-low flip): 130 runs, 98 windows, slope min -68.928 mean -19.040 max -3.548 C/min (worst size_6h_3z), 0 latched; gate max <= 0.10 (0.5 x threshold)
+698,699c698,699
+<   T_test 1105.0 (T* 1105.0, true hold max 0.819) dwell 6600 s K_i err 0.025 w_i err 0.002 k' 0.0883 0.1209 0.1178
+<   asym_unc_power70: ticks=50759 (14.1 h) state=5 flags=0x100108 cp_tick=28131 peak=1107 tau_climb=14972 s est_cp=26878 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/25679/28132/43541/43979/50281/50759 reason="zone 1: 1067.5C is over the relay limit: Quick result"
+---
+>   T_test 1105.0 (T* 1105.0, true hold max 0.819) dwell 5400 s K_i err 0.033 w_i err 0.001 k' 0.0972 0.1288 0.1301
+>   asym_unc_power70: ticks=49801 (13.8 h) state=5 flags=0x100108 cp_tick=28131 peak=1111 tau_climb=14972 s est_cp=26878 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/25679/28132/43541/43979/49081/49801 reason="zone 1: 1070.6C is over the relay limit: Quick result"
+701,702c701,702
+<   T_test 1105.0 (T* 1105.0, true hold max 0.819) dwell 6000 s K_i err 0.034 w_i err 0.000 k' 0.0978 0.1346 0.1248
+<   asym_unc_power70: ticks=54769 (15.2 h) state=5 flags=0x100108 cp_tick=28311 peak=1111 tau_climb=16504 s est_cp=30951 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/25619/28312/47906/48349/54051/54769 reason="zone 1: 1069.5C is over the relay limit: Quick result"
+---
+>   T_test 1105.0 (T* 1105.0, true hold max 0.819) dwell 5400 s K_i err 0.037 w_i err 0.000 k' 0.0960 0.1317 0.1222
+>   asym_unc_power70: ticks=54169 (15.0 h) state=5 flags=0x100108 cp_tick=28311 peak=1111 tau_climb=16504 s est_cp=30951 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/25619/28312/47906/48349/53451/54169 reason="zone 1: 1069.4C is over the relay limit: Quick result"
+981c981
+<   E3R forced window (at the zone peak): 130 runs, 98 windows, slope min -66.297 mean -18.763 max -3.038 C/min (worst size_6h_3z), 0 latched; gate max <= 0.10 (0.5 x threshold)
+---
+>   E3R forced window (at the zone peak): 130 runs, 98 windows, slope min -66.297 mean -18.766 max -3.038 C/min (worst size_6h_3z), 0 latched; gate max <= 0.10 (0.5 x threshold)
+1178c1178
+<   E3p truth: Ku 0.03954 (run 0.05790) Tu 435 s (run 345) L_own 110 110 110 s (run 87 89 86)
+---
+>   E3p truth: Ku 0.03954 (run 0.06371) Tu 435 s (run 326) L_own 110 110 110 s (run 85 83 78)
+1180,1181c1180,1182
+<   T_test 1105.0 (T* 1105.0, true hold max 0.819) dwell 6600 s K_i err 0.025 w_i err 0.002 k' 0.0883 0.1209 0.1178
+<   asym_unc_power70: ticks=53602 (14.9 h) state=5 flags=0x40108 cp_tick=28131 peak=1117 tau_climb=14972 s est_cp=26878 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/25679/28132/43541/43979/50281/53602 reason="relay measured: four settled cycles (cap suppressed 0)"
+---
+>   T_test 1105.0 (T* 1105.0, true hold max 0.819) dwell 5400 s K_i err 0.033 w_i err 0.001 k' 0.0972 0.1288 0.1301
+>   asym_unc_power70: ticks=52462 (14.6 h) state=5 flags=0x40108 cp_tick=28131 peak=1115 tau_climb=14972 s est_cp=26878 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/25679/28132/43541/43979/49081/52462 reason="relay measured: four settled cycles (cap suppressed 0)"
+>   E3p truth: Ku 0.03954 (run 0.05351) Tu 435 s (run 357) L_own 110 110 110 s (run 90 90 90)
+1183,1188c1184,1188
+<   T_test 1105.0 (T* 1105.0, true hold max 0.819) dwell 6000 s K_i err 0.034 w_i err 0.000 k' 0.0978 0.1346 0.1248
+<   asym_unc_power70: ticks=57600 (16.0 h) state=5 flags=0x80108 cp_tick=28311 peak=1116 tau_climb=16504 s est_cp=30951 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/25619/28312/47906/48349/54051/57600 reason="whole-run limit of 16 h reached in the relay: Quick result"
+<   E3Q run asym_unc_power70 seed 5: state 5 flags 0x80108 ticks 57600 (16.0 h) T_test 1105.0 (T* 1105.0) dwell 6000 s K_i 0.034 w_i 0.000 kinds 3/3/3 reason "whole-run limit of 16 h reached in the relay: Quick result"
+<   E3Q preset asym_unc_power70       5 runs: 5 done (5 dwell, 0 checkpoint stop, 0 reach stop), 0 aborted, 1 at the 16 h cap, 0 flagged not soaked, 0 without sim truth, 3 fired
+<   E3Q preset asym_unc_power70       report-only closed loop (budget dwells or results Accept would refuse): 0 budget, 2 unacceptable fired
+<   E3Q preset asym_unc_power70       E3v: 0 flagged budget dwells (lowered T_test), report only: closed loop 2 fired, M1 over 0.82 under 0.00 | ORACLE over 0.92 under 0.00 (worst), trips M1 0 ORACLE 0, bring-up trips 0
+---
+>   T_test 1105.0 (T* 1105.0, true hold max 0.819) dwell 5400 s K_i err 0.037 w_i err 0.000 k' 0.0960 0.1317 0.1222
+>   asym_unc_power70: ticks=56982 (15.8 h) state=5 flags=0x40108 cp_tick=28311 peak=1114 tau_climb=16504 s est_cp=30951 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/25619/28312/47906/48349/53451/56982 reason="relay measured: four settled cycles (cap suppressed 0)"
+>   E3Q preset asym_unc_power70       5 runs: 5 done (5 dwell, 0 checkpoint stop, 0 reach stop), 0 aborted, 0 at the 16 h cap, 0 flagged not soaked, 0 without sim truth, 4 fired
+>   E3Q preset asym_unc_power70       report-only closed loop (budget dwells or results Accept would refuse): 0 budget, 1 unacceptable fired
+>   E3Q preset asym_unc_power70       E3v: 0 flagged budget dwells (lowered T_test), report only: closed loop 1 fired, M1 over 0.67 under 0.00 | ORACLE over 0.69 under 0.00 (worst), trips M1 0 ORACLE 0, bring-up trips 0
+1190,1193c1190,1193
+<   E3Q gates  asym_unc_power70       K_i worst 0.034 (gate 0.050), w_i worst 0.002 (gate 0.030); detector: outside -60..+40 C 0, hold over 0.91 0, false triggers 0
+<   E3Q SHIFT asym_unc_power70 cap_runs: 1.0000 beyond its limit 0.0000 (known shift, bound 1.0000)
+<   E3Q closed loop asym_unc_power70       overshoot M1 1.42 / ORACLE 1.57 C (allow +0.50), undershoot M1 0.08 / ORACLE 0.08 C (allow +0.50), misses of the 2 C reach M1 0 / ORACLE 0 of 3
+<   E3Q E3y asym_unc_power70       M1 | ORACLE (means; worst seed excess): over 1.42|1.57 worst-seed excess -0.04 (worst M1 1.63); raw entry 2.92|3.07 (excess -0.05, worst abs 3.09); under 0.08|0.08 (excess 0.04); settle 2003|2011 s (excess 76); signed mean hi -0.01|+0.02 lo -0.08|-0.08; RMS 0.83|0.83; p2p 1.30|0.97; cone hi +1.35|+1.32 (excess +0.06) lo +0.62|+0.56 (shortfall -0.04) over 3 cone firings; loss model carried 3 of 3; aborted 0 of 5 runs
+---
+>   E3Q gates  asym_unc_power70       K_i worst 0.037 (gate 0.050), w_i worst 0.002 (gate 0.030); detector: outside -60..+40 C 0, hold over 0.91 0, false triggers 0
+>   FAIL C:\wt\atp3bscr_mhogmm\firmware\KilnFW\App\test\sim_autotune_e3q.c:1394: asym_unc_power70: exactly 2 fired runs Accept would refuse (got 1)
+>   E3Q closed loop asym_unc_power70       overshoot M1 1.28 / ORACLE 1.41 C (allow +0.50), undershoot M1 0.06 / ORACLE 0.06 C (allow +0.50), misses of the 2 C reach M1 0 / ORACLE 0 of 4
+>   E3Q E3y asym_unc_power70       M1 | ORACLE (means; worst seed excess): over 1.28|1.41 worst-seed excess -0.04 (worst M1 1.63); raw entry 2.74|2.93 (excess -0.05, worst abs 3.09); under 0.06|0.06 (excess 0.02); settle 1991|1974 s (excess 122); signed mean hi +0.04|+0.06 lo -0.02|-0.04; RMS 0.84|0.83; p2p 1.22|0.91; cone hi +1.32|+1.29 (excess +0.10) lo +0.60|+0.53 (shortfall +0.03) over 4 cone firings; loss model carried 4 of 4; aborted 0 of 5 runs
+1645,1648c1645,1648
+<   E3Q loss model carried into 74 of the gated M1 firings (the TWO_POINT dwell refit Accept stores)
+<   E3Q pooled mean M1 - ORACLE smoothed overshoot: +0.140 C over 63 firings (limit 0.30)
+<   E3Q pooled mean M1 - ORACLE undershoot: +0.027 C over 63 firings (limit 0.30)
+<   E3Q loss feed-forward finding: pooled over-excess M1 with the stored loss model +0.140 C, without -0.015 C (63 firings carried a model; ORACLE carries the true curve in both)
+---
+>   E3Q loss model carried into 75 of the gated M1 firings (the TWO_POINT dwell refit Accept stores)
+>   E3Q pooled mean M1 - ORACLE smoothed overshoot: +0.137 C over 64 firings (limit 0.30)
+>   E3Q pooled mean M1 - ORACLE undershoot: +0.026 C over 64 firings (limit 0.30)
+>   E3Q loss feed-forward finding: pooled over-excess M1 with the stored loss model +0.137 C, without -0.016 C (64 firings carried a model; ORACLE carries the true curve in both)
+1846,1847c1846,1847
+<   T_test 1105.0 (T* 1105.0, true hold max 0.819) dwell 6600 s K_i err 0.025 w_i err 0.002 k' 0.0883 0.1209 0.1178
+<   asym_unc_power70: ticks=50282 (14.0 h) state=5 flags=0x108 cp_tick=28131 peak=1107 tau_climb=14972 s est_cp=26878 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/25679/28132/43541/43979/0/50282 reason="dwell measured at T_test (stationary, u_inf converged): K_i and w_i"
+---
+>   T_test 1105.0 (T* 1105.0, true hold max 0.819) dwell 5400 s K_i err 0.033 w_i err 0.001 k' 0.0972 0.1288 0.1301
+>   asym_unc_power70: ticks=49082 (13.6 h) state=5 flags=0x108 cp_tick=28131 peak=1107 tau_climb=14972 s est_cp=26878 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/25679/28132/43541/43979/0/49082 reason="dwell measured at T_test (stationary, u_inf converged): K_i and w_i"
+1849,1850c1849,1850
+<   T_test 1105.0 (T* 1105.0, true hold max 0.819) dwell 6000 s K_i err 0.034 w_i err 0.000 k' 0.0978 0.1346 0.1248
+<   asym_unc_power70: ticks=54052 (15.0 h) state=5 flags=0x108 cp_tick=28311 peak=1107 tau_climb=16504 s est_cp=30951 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/25619/28312/47906/48349/0/54052 reason="dwell measured at T_test (stationary, u_inf converged): K_i and w_i"
+---
+>   T_test 1105.0 (T* 1105.0, true hold max 0.819) dwell 5400 s K_i err 0.037 w_i err 0.000 k' 0.0960 0.1317 0.1222
+>   asym_unc_power70: ticks=53452 (14.8 h) state=5 flags=0x108 cp_tick=28311 peak=1107 tau_climb=16504 s est_cp=30951 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/25619/28312/47906/48349/0/53452 reason="dwell measured at T_test (stationary, u_inf converged): K_i and w_i"
+1855,1857c1855,1857
+<   E3Q gates  asym_unc_power70       K_i worst 0.034 (gate 0.050), w_i worst 0.002 (gate 0.030); detector: outside -60..+40 C 0, hold over 0.91 0, false triggers 0
+<   E3Q closed loop asym_unc_power70       overshoot M1 1.23 / ORACLE 1.26 C (allow +0.51), undershoot M1 0.00 / ORACLE 0.05 C (allow +0.50), misses of the 2 C reach M1 0 / ORACLE 0 of 5
+<   E3Q E3y asym_unc_power70      @norelay M1 | ORACLE (means; worst seed excess): over 1.23|1.26 worst-seed excess 0.18 (worst M1 1.82); raw entry 2.20|2.75 (excess 0.23, worst abs 3.11); under 0.00|0.05 (excess 0.00); settle 2193|2031 s (excess 425); signed mean hi +0.58|+0.08 lo +0.35|-0.02; RMS 1.04|0.82; p2p 1.26|0.84; cone hi +1.37|+1.31 (excess +0.12) lo +0.68|+0.58 (shortfall -0.01) over 5 cone firings; loss model carried 5 of 5; aborted 0 of 5 runs
+---
+>   E3Q gates  asym_unc_power70       K_i worst 0.037 (gate 0.050), w_i worst 0.002 (gate 0.030); detector: outside -60..+40 C 0, hold over 0.91 0, false triggers 0
+>   E3Q closed loop asym_unc_power70       overshoot M1 1.27 / ORACLE 1.26 C (allow +0.51), undershoot M1 0.00 / ORACLE 0.05 C (allow +0.50), misses of the 2 C reach M1 0 / ORACLE 0 of 5
+>   E3Q E3y asym_unc_power70      @norelay M1 | ORACLE (means; worst seed excess): over 1.27|1.26 worst-seed excess 0.18 (worst M1 1.82); raw entry 2.26|2.75 (excess 0.23, worst abs 3.11); under 0.00|0.05 (excess 0.00); settle 2194|2031 s (excess 472); signed mean hi +0.61|+0.08 lo +0.37|-0.02; RMS 1.05|0.82; p2p 1.29|0.84; cone hi +1.37|+1.31 (excess +0.13) lo +0.69|+0.58 (shortfall -0.01) over 5 cone firings; loss model carried 5 of 5; aborted 0 of 5 runs
+1859c1859
+<   E3Q relay-off saveable on request, preset asym_unc_power70       5 runs: excess hold overshoot M1 - ORACLE mean -0.03 C, worst +0.18 C, undershoot excess mean -0.05 C (report only)
+---
+>   E3Q relay-off saveable on request, preset asym_unc_power70       5 runs: excess hold overshoot M1 - ORACLE mean +0.00 C, worst +0.18 C, undershoot excess mean -0.05 C (report only)
+2498,2499c2498,2499
+<   T_test 1105.0 (T* 1105.0, true hold max 0.819) dwell 6600 s K_i err 0.025 w_i err 0.002 k' 0.0883 0.1209 0.1178
+<   asym_unc_power70: ticks=53602 (14.9 h) state=5 flags=0x40108 cp_tick=28131 peak=1117 tau_climb=14972 s est_cp=26878 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/25679/28132/43541/43979/50281/53602 reason="relay measured: four settled cycles (cap suppressed 0)"
+---
+>   T_test 1105.0 (T* 1105.0, true hold max 0.819) dwell 5400 s K_i err 0.033 w_i err 0.001 k' 0.0972 0.1288 0.1301
+>   asym_unc_power70: ticks=52462 (14.6 h) state=5 flags=0x40108 cp_tick=28131 peak=1115 tau_climb=14972 s est_cp=26878 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/25679/28132/43541/43979/49081/52462 reason="relay measured: four settled cycles (cap suppressed 0)"
+2501,2507c2501,2506
+<   T_test 1105.0 (T* 1105.0, true hold max 0.819) dwell 6000 s K_i err 0.034 w_i err 0.000 k' 0.0978 0.1346 0.1248
+<   asym_unc_power70: ticks=57600 (16.0 h) state=5 flags=0x80108 cp_tick=28311 peak=1116 tau_climb=16504 s est_cp=30951 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/25619/28312/47906/48349/54051/57600 reason="whole-run limit of 16 h reached in the relay: Quick result"
+<   E3Q run asym_unc_power70 seed 5: state 5 flags 0x80108 ticks 57600 (16.0 h) T_test 1105.0 (T* 1105.0) dwell 6000 s K_i 0.034 w_i 0.000 kinds 3/3/3 reason "whole-run limit of 16 h reached in the relay: Quick result"
+<   E3Q relay-off preset asym_unc_power70       5 runs, 0 zone results refused as loop-weak (no gains, no firing), 3 fired
+<   E3Q preset asym_unc_power70       5 runs: 5 done (5 dwell, 0 checkpoint stop, 0 reach stop), 0 aborted, 1 at the 16 h cap, 0 flagged not soaked, 0 without sim truth, 3 fired
+<   E3Q preset asym_unc_power70       report-only closed loop (budget dwells or results Accept would refuse): 0 budget, 2 unacceptable fired
+<   E3Q preset asym_unc_power70       E3v: 0 flagged budget dwells (lowered T_test), report only: closed loop 2 fired, M1 over 0.82 under 0.00 | ORACLE over 0.92 under 0.00 (worst), trips M1 0 ORACLE 0, bring-up trips 0
+---
+>   T_test 1105.0 (T* 1105.0, true hold max 0.819) dwell 5400 s K_i err 0.037 w_i err 0.000 k' 0.0960 0.1317 0.1222
+>   asym_unc_power70: ticks=56982 (15.8 h) state=5 flags=0x40108 cp_tick=28311 peak=1114 tau_climb=16504 s est_cp=30951 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/25619/28312/47906/48349/53451/56982 reason="relay measured: four settled cycles (cap suppressed 0)"
+>   E3Q relay-off preset asym_unc_power70       5 runs, 0 zone results refused as loop-weak (no gains, no firing), 4 fired
+>   E3Q preset asym_unc_power70       5 runs: 5 done (5 dwell, 0 checkpoint stop, 0 reach stop), 0 aborted, 0 at the 16 h cap, 0 flagged not soaked, 0 without sim truth, 4 fired
+>   E3Q preset asym_unc_power70       report-only closed loop (budget dwells or results Accept would refuse): 0 budget, 1 unacceptable fired
+>   E3Q preset asym_unc_power70       E3v: 0 flagged budget dwells (lowered T_test), report only: closed loop 1 fired, M1 over 0.67 under 0.00 | ORACLE over 0.69 under 0.00 (worst), trips M1 0 ORACLE 0, bring-up trips 0
+2509,2511c2508,2511
+<   E3Q gates  asym_unc_power70       K_i worst 0.034 (gate 0.050), w_i worst 0.002 (gate 0.030); detector: outside -60..+40 C 0, hold over 0.91 0, false triggers 0
+<   E3Q closed loop asym_unc_power70       overshoot M1 1.56 / ORACLE 1.57 C (allow +0.50), undershoot M1 0.00 / ORACLE 0.08 C (allow +0.50), misses of the 2 C reach M1 0 / ORACLE 0 of 3
+<   E3Q E3y asym_unc_power70      @fitfail M1 | ORACLE (means; worst seed excess): over 1.56|1.57 worst-seed excess 0.18 (worst M1 1.82); raw entry 2.86|3.07 (excess 0.23, worst abs 3.11); under 0.00|0.08 (excess -0.01); settle 2078|2011 s (excess 143); signed mean hi +0.70|+0.02 lo +0.49|-0.08; RMS 1.15|0.83; p2p 1.46|0.97; cone hi +1.37|+1.32 (excess +0.11) lo +0.65|+0.56 (shortfall -0.02) over 3 cone firings; loss model carried 3 of 3; aborted 0 of 5 runs
+---
+>   E3Q gates  asym_unc_power70       K_i worst 0.037 (gate 0.050), w_i worst 0.002 (gate 0.030); detector: outside -60..+40 C 0, hold over 0.91 0, false triggers 0
+>   FAIL C:\wt\atp3bscr_mhogmm\firmware\KilnFW\App\test\sim_autotune_e3q.c:1371: asym_unc_power70@fitfail: exactly 2 fired runs Accept would refuse (got 1)
+>   E3Q closed loop asym_unc_power70       overshoot M1 1.41 / ORACLE 1.41 C (allow +0.50), undershoot M1 0.00 / ORACLE 0.06 C (allow +0.50), misses of the 2 C reach M1 0 / ORACLE 0 of 4
+>   E3Q E3y asym_unc_power70      @fitfail M1 | ORACLE (means; worst seed excess): over 1.41|1.41 worst-seed excess 0.18 (worst M1 1.82); raw entry 2.56|2.93 (excess 0.23, worst abs 3.11); under 0.00|0.06 (excess 0.00); settle 2131|1974 s (excess 472); signed mean hi +0.66|+0.06 lo +0.46|-0.04; RMS 1.12|0.83; p2p 1.43|0.91; cone hi +1.36|+1.29 (excess +0.13) lo +0.67|+0.53 (shortfall -0.02) over 4 cone firings; loss model carried 4 of 4; aborted 0 of 5 runs
+2950c2950
+<   E3Q fit-failed pass: 73 gated firings, 204 NO_RELAY_FIT zone results Accept can store, 10 unacceptable fired
+---
+>   E3Q fit-failed pass: 74 gated firings, 207 NO_RELAY_FIT zone results Accept can store, 9 unacceptable fired
+2953c2953
+<   E3Q known shifts hit: 112
+---
+>   E3Q known shifts hit: 111
+3037a3038
+>   FAIL C:\wt\atp3bscr_mhogmm\firmware\KilnFW\App\test\sim_autotune_e3q.c:1648: k_shift asym_unc_power70 cap_runs has a hit (not resolved-but-listed: remove the entry)
+3341c3342
+< E3Q verdict: PASS (4450/4450 checks passed)
+---
+> E3Q verdict: FAIL (4446/4449 checks passed)

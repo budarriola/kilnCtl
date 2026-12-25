@@ -1,0 +1,228 @@
+401,402c401,402
+<   T_test 1105.0 (T* 1105.0, true hold max 0.382) dwell 6000 s K_i err 0.037 w_i err 0.000 k' 0.0000 0.0000 nan
+<   small_tau30_pwr1p5: ticks=47670 (13.2 h) state=5 flags=0x10010C cp_tick=32140 peak=1127 tau_climb=1251 s est_cp=18780 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/30949/32141/38621/41279/46980/47670 reason="zone 1: 970.9C is over the relay limit: Quick result"
+---
+>   T_test 1105.0 (T* 1105.0, true hold max 0.382) dwell 5400 s K_i err 0.037 w_i err 0.001 k' 0.0000 0.0000 nan
+>   small_tau30_pwr1p5: ticks=47118 (13.1 h) state=5 flags=0x10010C cp_tick=32140 peak=1131 tau_climb=1251 s est_cp=18780 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/30949/32141/38621/41279/46380/47118 reason="zone 1: 964.8C is over the relay limit: Quick result"
+407,408c407,408
+<   T_test 1105.0 (T* 1105.0, true hold max 0.382) dwell 7800 s K_i err 0.026 w_i err 0.000 k' 2.0832 2.1463 nan
+<   small_tau30_pwr1p5: ticks=47709 (13.3 h) state=5 flags=0x10010C cp_tick=32390 peak=1136 tau_climb=1778 s est_cp=18780 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/31199/32391/38871/39479/46980/47709 reason="zone 1: 965.0C is over the relay limit: Quick result"
+---
+>   T_test 1105.0 (T* 1105.0, true hold max 0.382) dwell 6600 s K_i err 0.024 w_i err 0.000 k' 2.1709 2.2020 nan
+>   small_tau30_pwr1p5: ticks=46467 (12.9 h) state=5 flags=0x10010C cp_tick=32390 peak=1128 tau_climb=1778 s est_cp=18780 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/31199/32391/38871/39479/45780/46467 reason="zone 1: 973.0C is over the relay limit: Quick result"
+425,426c425,426
+<   T_test 1105.0 (T* 1105.0, true hold max 0.382) dwell 6600 s K_i err 0.030 w_i err 0.001 k' 0.9556 0.9459 0.9651
+<   small_tau60_pwr1p5: ticks=41825 (11.6 h) state=5 flags=0x100108 cp_tick=27061 peak=1126 tau_climb=3894 s est_cp=20599 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/25629/27062/33542/34789/41091/41825 reason="zone 1: 1024.1C is over the relay limit: Quick result"
+---
+>   T_test 1105.0 (T* 1105.0, true hold max 0.382) dwell 6000 s K_i err 0.031 w_i err 0.000 k' 0.9706 0.9604 0.9680
+>   small_tau60_pwr1p5: ticks=41220 (11.4 h) state=5 flags=0x100108 cp_tick=27061 peak=1127 tau_climb=3894 s est_cp=20599 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/25629/27062/33542/34789/40491/41220 reason="zone 1: 1023.7C is over the relay limit: Quick result"
+428,429c428,429
+<   T_test 1105.0 (T* 1105.0, true hold max 0.382) dwell 6000 s K_i err 0.021 w_i err 0.000 k' 0.9265 0.9214 0.9330
+<   small_tau60_pwr1p5: ticks=40810 (11.3 h) state=5 flags=0x100108 cp_tick=27351 peak=1127 tau_climb=3623 s est_cp=20309 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/25979/27352/33832/34379/40081/40810 reason="zone 1: 1023.5C is over the relay limit: Quick result"
+---
+>   T_test 1105.0 (T* 1105.0, true hold max 0.382) dwell 5400 s K_i err 0.022 w_i err 0.000 k' 0.9253 0.9199 0.9286
+>   small_tau60_pwr1p5: ticks=40212 (11.2 h) state=5 flags=0x100108 cp_tick=27351 peak=1127 tau_climb=3623 s est_cp=20309 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/25979/27352/33832/34379/39481/40212 reason="zone 1: 1024.9C is over the relay limit: Quick result"
+437,438c437,438
+<   T_test 1105.0 (T* 1105.0, true hold max 0.382) dwell 10200 s K_i err 0.025 w_i err 0.000 k' 0.9134 0.9145 0.9151
+<   small_tau60_pwr1p5: ticks=44595 (12.4 h) state=5 flags=0x10010C cp_tick=26921 peak=1125 tau_climb=3732 s est_cp=20739 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/25609/26922/33402/33959/43861/44595 reason="zone 1: 1025.3C is over the relay limit: Quick result"
+---
+>   T_test 1105.0 (T* 1105.0, true hold max 0.382) dwell 9000 s K_i err 0.024 w_i err 0.000 k' 0.9187 0.9152 0.9198
+>   small_tau60_pwr1p5: ticks=43390 (12.1 h) state=5 flags=0x10010C cp_tick=26921 peak=1127 tau_climb=3732 s est_cp=20739 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/25609/26922/33402/33959/42661/43390 reason="zone 1: 1024.8C is over the relay limit: Quick result"
+580c580
+<   E3R forced window (at the high-to-low flip): 130 runs, 98 windows, slope min -68.928 mean -19.033 max -3.548 C/min (worst size_6h_3z), 0 latched; gate max <= 0.10 (0.5 x threshold)
+---
+>   E3R forced window (at the high-to-low flip): 130 runs, 98 windows, slope min -68.928 mean -19.032 max -3.548 C/min (worst size_6h_3z), 0 latched; gate max <= 0.10 (0.5 x threshold)
+802,803c802,803
+<   T_test 1105.0 (T* 1105.0, true hold max 0.382) dwell 6000 s K_i err 0.037 w_i err 0.000 k' 0.0000 0.0000 nan
+<   small_tau30_pwr1p5: ticks=47681 (13.2 h) state=5 flags=0x10010C cp_tick=32140 peak=1137 tau_climb=1251 s est_cp=18780 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/30949/32141/38621/41279/46980/47681 reason="zone 1: 965.2C is over the relay limit: Quick result"
+---
+>   T_test 1105.0 (T* 1105.0, true hold max 0.382) dwell 5400 s K_i err 0.037 w_i err 0.001 k' 0.0000 0.0000 nan
+>   small_tau30_pwr1p5: ticks=47141 (13.1 h) state=5 flags=0x10010C cp_tick=32140 peak=1140 tau_climb=1251 s est_cp=18780 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/30949/32141/38621/41279/46380/47141 reason="zone 1: 966.6C is over the relay limit: Quick result"
+808,809c808,809
+<   T_test 1105.0 (T* 1105.0, true hold max 0.382) dwell 7800 s K_i err 0.026 w_i err 0.000 k' 2.0832 2.1463 nan
+<   small_tau30_pwr1p5: ticks=47740 (13.3 h) state=5 flags=0x10010C cp_tick=32390 peak=1142 tau_climb=1778 s est_cp=18780 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/31199/32391/38871/39479/46980/47740 reason="zone 1: 974.3C is over the relay limit: Quick result"
+---
+>   T_test 1105.0 (T* 1105.0, true hold max 0.382) dwell 6600 s K_i err 0.024 w_i err 0.000 k' 2.1709 2.2020 nan
+>   small_tau30_pwr1p5: ticks=46480 (12.9 h) state=5 flags=0x10010C cp_tick=32390 peak=1134 tau_climb=1778 s est_cp=18780 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/31199/32391/38871/39479/45780/46480 reason="zone 1: 968.6C is over the relay limit: Quick result"
+826,827c826,827
+<   T_test 1105.0 (T* 1105.0, true hold max 0.382) dwell 6600 s K_i err 0.030 w_i err 0.001 k' 0.9556 0.9459 0.9651
+<   small_tau60_pwr1p5: ticks=41854 (11.6 h) state=5 flags=0x100108 cp_tick=27061 peak=1130 tau_climb=3894 s est_cp=20599 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/25629/27062/33542/34789/41091/41854 reason="zone 1: 1027.0C is over the relay limit: Quick result"
+---
+>   T_test 1105.0 (T* 1105.0, true hold max 0.382) dwell 6000 s K_i err 0.031 w_i err 0.000 k' 0.9706 0.9604 0.9680
+>   small_tau60_pwr1p5: ticks=41254 (11.5 h) state=5 flags=0x100108 cp_tick=27061 peak=1133 tau_climb=3894 s est_cp=20599 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/25629/27062/33542/34789/40491/41254 reason="zone 1: 1029.1C is over the relay limit: Quick result"
+829,830c829,830
+<   T_test 1105.0 (T* 1105.0, true hold max 0.382) dwell 6000 s K_i err 0.021 w_i err 0.000 k' 0.9265 0.9214 0.9330
+<   small_tau60_pwr1p5: ticks=40843 (11.3 h) state=5 flags=0x100108 cp_tick=27351 peak=1132 tau_climb=3623 s est_cp=20309 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/25979/27352/33832/34379/40081/40843 reason="zone 1: 1029.1C is over the relay limit: Quick result"
+---
+>   T_test 1105.0 (T* 1105.0, true hold max 0.382) dwell 5400 s K_i err 0.022 w_i err 0.000 k' 0.9253 0.9199 0.9286
+>   small_tau60_pwr1p5: ticks=40243 (11.2 h) state=5 flags=0x100108 cp_tick=27351 peak=1132 tau_climb=3623 s est_cp=20309 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/25979/27352/33832/34379/39481/40243 reason="zone 1: 1029.4C is over the relay limit: Quick result"
+838,839c838,839
+<   T_test 1105.0 (T* 1105.0, true hold max 0.382) dwell 10200 s K_i err 0.025 w_i err 0.000 k' 0.9134 0.9145 0.9151
+<   small_tau60_pwr1p5: ticks=44623 (12.4 h) state=5 flags=0x10010C cp_tick=26921 peak=1131 tau_climb=3732 s est_cp=20739 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/25609/26922/33402/33959/43861/44623 reason="zone 1: 1028.3C is over the relay limit: Quick result"
+---
+>   T_test 1105.0 (T* 1105.0, true hold max 0.382) dwell 9000 s K_i err 0.024 w_i err 0.000 k' 0.9187 0.9152 0.9198
+>   small_tau60_pwr1p5: ticks=43424 (12.1 h) state=5 flags=0x10010C cp_tick=26921 peak=1133 tau_climb=3732 s est_cp=20739 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/25609/26922/33402/33959/42661/43424 reason="zone 1: 1030.1C is over the relay limit: Quick result"
+981c981
+<   E3R forced window (at the zone peak): 130 runs, 98 windows, slope min -66.297 mean -18.763 max -3.038 C/min (worst size_6h_3z), 0 latched; gate max <= 0.10 (0.5 x threshold)
+---
+>   E3R forced window (at the zone peak): 130 runs, 98 windows, slope min -66.297 mean -18.762 max -3.038 C/min (worst size_6h_3z), 0 latched; gate max <= 0.10 (0.5 x threshold)
+1419c1419
+<   E3p truth: Ku 0.01265 (run 0.01290) Tu 489 s (run 493) L_own 125 125 125 s (run 127 128 127)
+---
+>   E3p truth: Ku 0.01265 (run 0.01297) Tu 489 s (run 492) L_own 125 125 125 s (run 127 127 128)
+1421,1423c1421,1423
+<   T_test 1105.0 (T* 1105.0, true hold max 0.382) dwell 6600 s K_i err 0.030 w_i err 0.001 k' 0.9556 0.9459 0.9651
+<   small_tau60_pwr1p5: ticks=45482 (12.6 h) state=5 flags=0x40108 cp_tick=27061 peak=1148 tau_climb=3894 s est_cp=20599 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/25629/27062/33542/34789/41091/45482 reason="relay measured: four settled cycles (cap suppressed 0)"
+<   E3p truth: Ku 0.01265 (run 0.01235) Tu 489 s (run 490) L_own 125 125 125 s (run 127 126 125)
+---
+>   T_test 1105.0 (T* 1105.0, true hold max 0.382) dwell 6000 s K_i err 0.031 w_i err 0.000 k' 0.9706 0.9604 0.9680
+>   small_tau60_pwr1p5: ticks=45862 (12.7 h) state=5 flags=0x40108 cp_tick=27061 peak=1153 tau_climb=3894 s est_cp=20599 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/25629/27062/33542/34789/40491/45862 reason="relay measured: four settled cycles (cap suppressed 0)"
+>   E3p truth: Ku 0.01265 (run 0.01234) Tu 489 s (run 491) L_own 125 125 125 s (run 127 126 127)
+1425,1426c1425,1426
+<   T_test 1105.0 (T* 1105.0, true hold max 0.382) dwell 6000 s K_i err 0.021 w_i err 0.000 k' 0.9265 0.9214 0.9330
+<   small_tau60_pwr1p5: ticks=44642 (12.4 h) state=5 flags=0x40108 cp_tick=27351 peak=1151 tau_climb=3623 s est_cp=20309 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/25979/27352/33832/34379/40081/44642 reason="relay measured: four settled cycles (cap suppressed 0)"
+---
+>   T_test 1105.0 (T* 1105.0, true hold max 0.382) dwell 5400 s K_i err 0.022 w_i err 0.000 k' 0.9253 0.9199 0.9286
+>   small_tau60_pwr1p5: ticks=44522 (12.4 h) state=5 flags=0x40108 cp_tick=27351 peak=1172 tau_climb=3623 s est_cp=20309 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/25979/27352/33832/34379/39481/44522 reason="relay measured: four settled cycles (cap suppressed 0)"
+1435c1435
+<   E3p truth: Ku 0.01265 (run 0.01227) Tu 489 s (run 490) L_own 125 125 125 s (run 126 126 126)
+---
+>   E3p truth: Ku 0.01265 (run 0.01226) Tu 489 s (run 490) L_own 125 125 125 s (run 127 126 126)
+1437,1438c1437,1438
+<   T_test 1105.0 (T* 1105.0, true hold max 0.382) dwell 10200 s K_i err 0.025 w_i err 0.000 k' 0.9134 0.9145 0.9151
+<   small_tau60_pwr1p5: ticks=48782 (13.6 h) state=5 flags=0x4010C cp_tick=26921 peak=1167 tau_climb=3732 s est_cp=20739 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/25609/26922/33402/33959/43861/48782 reason="relay measured: four settled cycles (cap suppressed 0)"
+---
+>   T_test 1105.0 (T* 1105.0, true hold max 0.382) dwell 9000 s K_i err 0.024 w_i err 0.000 k' 0.9187 0.9152 0.9198
+>   small_tau60_pwr1p5: ticks=47722 (13.3 h) state=5 flags=0x4010C cp_tick=26921 peak=1184 tau_climb=3732 s est_cp=20739 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/25609/26922/33402/33959/42661/47722 reason="relay measured: four settled cycles (cap suppressed 0)"
+1442,1443c1442,1443
+<   E3Q closed loop small_tau60_pwr1p5     overshoot M1 1.78 / ORACLE 1.93 C (allow +0.50), undershoot M1 0.18 / ORACLE 0.15 C (allow +0.50), misses of the 2 C reach M1 0 / ORACLE 0 of 5
+<   E3Q E3y small_tau60_pwr1p5     M1 | ORACLE (means; worst seed excess): over 1.78|1.93 worst-seed excess 0.74 (worst M1 2.53); raw entry 8.52|11.46 (excess -1.27, worst abs 9.48); under 0.18|0.15 (excess 0.14); settle 3724|1978 s (excess 9359); signed mean hi +0.02|-0.07 lo -0.08|-0.12; RMS 3.58|3.56; p2p 2.79|2.44; cone hi +0.34|+0.25 (excess +0.18) lo +0.28|+0.24 (shortfall +0.03) over 5 cone firings; loss model carried 5 of 5; aborted 0 of 5 runs
+---
+>   E3Q closed loop small_tau60_pwr1p5     overshoot M1 1.74 / ORACLE 1.93 C (allow +0.50), undershoot M1 0.18 / ORACLE 0.15 C (allow +0.50), misses of the 2 C reach M1 0 / ORACLE 0 of 5
+>   E3Q E3y small_tau60_pwr1p5     M1 | ORACLE (means; worst seed excess): over 1.74|1.93 worst-seed excess 0.74 (worst M1 2.53); raw entry 8.69|11.46 (excess -1.27, worst abs 9.49); under 0.18|0.15 (excess 0.11); settle 3786|1978 s (excess 9359); signed mean hi -0.04|-0.07 lo -0.10|-0.12; RMS 3.58|3.56; p2p 2.67|2.44; cone hi +0.37|+0.25 (excess +0.23) lo +0.31|+0.24 (shortfall +0.03) over 5 cone firings; loss model carried 5 of 5; aborted 0 of 5 runs
+1445c1445
+<   E3Q KNOWN FAIL small_tau60_pwr1p5 e3y_over_raw_abs: 9.4844 beyond its limit 5.0000 (bound 11.3813; KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept))
+---
+>   E3Q KNOWN FAIL small_tau60_pwr1p5 e3y_over_raw_abs: 9.4922 beyond its limit 5.0000 (bound 11.3813; KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept))
+1646,1648c1646,1648
+<   E3Q pooled mean M1 - ORACLE smoothed overshoot: +0.140 C over 63 firings (limit 0.30)
+<   E3Q pooled mean M1 - ORACLE undershoot: +0.027 C over 63 firings (limit 0.30)
+<   E3Q loss feed-forward finding: pooled over-excess M1 with the stored loss model +0.140 C, without -0.015 C (63 firings carried a model; ORACLE carries the true curve in both)
+---
+>   E3Q pooled mean M1 - ORACLE smoothed overshoot: +0.137 C over 63 firings (limit 0.30)
+>   E3Q pooled mean M1 - ORACLE undershoot: +0.026 C over 63 firings (limit 0.30)
+>   E3Q loss feed-forward finding: pooled over-excess M1 with the stored loss model +0.137 C, without -0.012 C (63 firings carried a model; ORACLE carries the true curve in both)
+2089,2090c2089,2090
+<   T_test 1105.0 (T* 1105.0, true hold max 0.382) dwell 6600 s K_i err 0.030 w_i err 0.001 k' 0.9556 0.9459 0.9651
+<   small_tau60_pwr1p5: ticks=41092 (11.4 h) state=5 flags=0x108 cp_tick=27061 peak=1114 tau_climb=3894 s est_cp=20599 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/25629/27062/33542/34789/0/41092 reason="dwell measured at T_test (stationary, u_inf converged): K_i and w_i"
+---
+>   T_test 1105.0 (T* 1105.0, true hold max 0.382) dwell 6000 s K_i err 0.031 w_i err 0.000 k' 0.9706 0.9604 0.9680
+>   small_tau60_pwr1p5: ticks=40492 (11.2 h) state=5 flags=0x108 cp_tick=27061 peak=1114 tau_climb=3894 s est_cp=20599 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/25629/27062/33542/34789/0/40492 reason="dwell measured at T_test (stationary, u_inf converged): K_i and w_i"
+2092,2093c2092,2093
+<   T_test 1105.0 (T* 1105.0, true hold max 0.382) dwell 6000 s K_i err 0.021 w_i err 0.000 k' 0.9265 0.9214 0.9330
+<   small_tau60_pwr1p5: ticks=40082 (11.1 h) state=5 flags=0x108 cp_tick=27351 peak=1111 tau_climb=3623 s est_cp=20309 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/25979/27352/33832/34379/0/40082 reason="dwell measured at T_test (stationary, u_inf converged): K_i and w_i"
+---
+>   T_test 1105.0 (T* 1105.0, true hold max 0.382) dwell 5400 s K_i err 0.022 w_i err 0.000 k' 0.9253 0.9199 0.9286
+>   small_tau60_pwr1p5: ticks=39482 (11.0 h) state=5 flags=0x108 cp_tick=27351 peak=1111 tau_climb=3623 s est_cp=20309 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/25979/27352/33832/34379/0/39482 reason="dwell measured at T_test (stationary, u_inf converged): K_i and w_i"
+2101,2102c2101,2102
+<   T_test 1105.0 (T* 1105.0, true hold max 0.382) dwell 10200 s K_i err 0.025 w_i err 0.000 k' 0.9134 0.9145 0.9151
+<   small_tau60_pwr1p5: ticks=43862 (12.2 h) state=5 flags=0x10C cp_tick=26921 peak=1111 tau_climb=3732 s est_cp=20739 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/25609/26922/33402/33959/0/43862 reason="dwell measured at T_test (stationary, u_inf converged): K_i and w_i"
+---
+>   T_test 1105.0 (T* 1105.0, true hold max 0.382) dwell 9000 s K_i err 0.024 w_i err 0.000 k' 0.9187 0.9152 0.9198
+>   small_tau60_pwr1p5: ticks=42662 (11.9 h) state=5 flags=0x10C cp_tick=26921 peak=1111 tau_climb=3732 s est_cp=20739 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/25609/26922/33402/33959/0/42662 reason="dwell measured at T_test (stationary, u_inf converged): K_i and w_i"
+2108,2109c2108,2109
+<   E3Q closed loop small_tau60_pwr1p5     overshoot M1 1.68 / ORACLE 1.93 C (allow +0.50), undershoot M1 0.16 / ORACLE 0.15 C (allow +0.50), misses of the 2 C reach M1 0 / ORACLE 0 of 5
+<   E3Q E3y small_tau60_pwr1p5    @norelay M1 | ORACLE (means; worst seed excess): over 1.68|1.93 worst-seed excess 0.41 (worst M1 2.20); raw entry 8.77|11.46 (excess -1.12, worst abs 9.64); under 0.16|0.15 (excess 0.11); settle 3595|1978 s (excess 8848); signed mean hi -0.02|-0.07 lo -0.09|-0.12; RMS 3.57|3.56; p2p 2.63|2.44; cone hi +0.39|+0.25 (excess +0.23) lo +0.33|+0.24 (shortfall -0.05) over 5 cone firings; loss model carried 5 of 5; aborted 0 of 5 runs
+---
+>   E3Q closed loop small_tau60_pwr1p5     overshoot M1 1.80 / ORACLE 1.93 C (allow +0.50), undershoot M1 0.14 / ORACLE 0.15 C (allow +0.50), misses of the 2 C reach M1 0 / ORACLE 0 of 5
+>   E3Q E3y small_tau60_pwr1p5    @norelay M1 | ORACLE (means; worst seed excess): over 1.80|1.93 worst-seed excess 0.41 (worst M1 2.20); raw entry 8.85|11.46 (excess -1.12, worst abs 9.64); under 0.14|0.15 (excess 0.05); settle 3702|1978 s (excess 8848); signed mean hi -0.00|-0.07 lo -0.07|-0.12; RMS 3.57|3.56; p2p 2.84|2.44; cone hi +0.38|+0.25 (excess +0.23) lo +0.32|+0.24 (shortfall -0.05) over 5 cone firings; loss model carried 5 of 5; aborted 0 of 5 runs
+2112c2112
+<   E3Q relay-off saveable on request, preset small_tau60_pwr1p5     5 runs: excess hold overshoot M1 - ORACLE mean -0.26 C, worst +0.41 C, undershoot excess mean +0.01 C (report only)
+---
+>   E3Q relay-off saveable on request, preset small_tau60_pwr1p5     5 runs: excess hold overshoot M1 - ORACLE mean -0.13 C, worst +0.41 C, undershoot excess mean -0.01 C (report only)
+2733,2734c2733,2734
+<   T_test 1105.0 (T* 1105.0, true hold max 0.382) dwell 6600 s K_i err 0.030 w_i err 0.001 k' 0.9556 0.9459 0.9651
+<   small_tau60_pwr1p5: ticks=45482 (12.6 h) state=5 flags=0x40108 cp_tick=27061 peak=1148 tau_climb=3894 s est_cp=20599 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/25629/27062/33542/34789/41091/45482 reason="relay measured: four settled cycles (cap suppressed 0)"
+---
+>   T_test 1105.0 (T* 1105.0, true hold max 0.382) dwell 6000 s K_i err 0.031 w_i err 0.000 k' 0.9706 0.9604 0.9680
+>   small_tau60_pwr1p5: ticks=45862 (12.7 h) state=5 flags=0x40108 cp_tick=27061 peak=1153 tau_climb=3894 s est_cp=20599 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/25629/27062/33542/34789/40491/45862 reason="relay measured: four settled cycles (cap suppressed 0)"
+2736,2737c2736,2737
+<   T_test 1105.0 (T* 1105.0, true hold max 0.382) dwell 6000 s K_i err 0.021 w_i err 0.000 k' 0.9265 0.9214 0.9330
+<   small_tau60_pwr1p5: ticks=44642 (12.4 h) state=5 flags=0x40108 cp_tick=27351 peak=1151 tau_climb=3623 s est_cp=20309 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/25979/27352/33832/34379/40081/44642 reason="relay measured: four settled cycles (cap suppressed 0)"
+---
+>   T_test 1105.0 (T* 1105.0, true hold max 0.382) dwell 5400 s K_i err 0.022 w_i err 0.000 k' 0.9253 0.9199 0.9286
+>   small_tau60_pwr1p5: ticks=44522 (12.4 h) state=5 flags=0x40108 cp_tick=27351 peak=1172 tau_climb=3623 s est_cp=20309 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/25979/27352/33832/34379/39481/44522 reason="relay measured: four settled cycles (cap suppressed 0)"
+2745,2746c2745,2746
+<   T_test 1105.0 (T* 1105.0, true hold max 0.382) dwell 10200 s K_i err 0.025 w_i err 0.000 k' 0.9134 0.9145 0.9151
+<   small_tau60_pwr1p5: ticks=48782 (13.6 h) state=5 flags=0x4010C cp_tick=26921 peak=1167 tau_climb=3732 s est_cp=20739 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/25609/26922/33402/33959/43861/48782 reason="relay measured: four settled cycles (cap suppressed 0)"
+---
+>   T_test 1105.0 (T* 1105.0, true hold max 0.382) dwell 9000 s K_i err 0.024 w_i err 0.000 k' 0.9187 0.9152 0.9198
+>   small_tau60_pwr1p5: ticks=47722 (13.3 h) state=5 flags=0x4010C cp_tick=26921 peak=1184 tau_climb=3732 s est_cp=20739 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/25609/26922/33402/33959/42661/47722 reason="relay measured: four settled cycles (cap suppressed 0)"
+2751,2752c2751,2752
+<   E3Q closed loop small_tau60_pwr1p5     overshoot M1 1.72 / ORACLE 1.93 C (allow +0.50), undershoot M1 0.20 / ORACLE 0.19 C (allow +0.50), misses of the 2 C reach M1 0 / ORACLE 0 of 4
+<   E3Q E3y small_tau60_pwr1p5    @fitfail M1 | ORACLE (means; worst seed excess): over 1.72|1.93 worst-seed excess 0.41 (worst M1 2.20); raw entry 8.66|11.45 (excess -1.12, worst abs 9.64); under 0.20|0.19 (excess 0.11); settle 4344|2348 s (excess 8848); signed mean hi -0.04|-0.10 lo -0.12|-0.15; RMS 3.58|3.57; p2p 2.73|2.56; cone hi +0.40|+0.25 (excess +0.23) lo +0.33|+0.24 (shortfall -0.07) over 4 cone firings; loss model carried 4 of 4; aborted 0 of 5 runs
+---
+>   E3Q closed loop small_tau60_pwr1p5     overshoot M1 1.87 / ORACLE 1.93 C (allow +0.50), undershoot M1 0.18 / ORACLE 0.19 C (allow +0.50), misses of the 2 C reach M1 0 / ORACLE 0 of 4
+>   E3Q E3y small_tau60_pwr1p5    @fitfail M1 | ORACLE (means; worst seed excess): over 1.87|1.93 worst-seed excess 0.41 (worst M1 2.20); raw entry 8.75|11.45 (excess -1.12, worst abs 9.64); under 0.18|0.19 (excess 0.05); settle 4477|2348 s (excess 8848); signed mean hi -0.02|-0.10 lo -0.10|-0.15; RMS 3.59|3.57; p2p 2.99|2.56; cone hi +0.40|+0.25 (excess +0.23) lo +0.33|+0.24 (shortfall -0.07) over 4 cone firings; loss model carried 4 of 4; aborted 0 of 5 runs
+2983c2983
+<   E3Q KNOWN FAIL #29 small_tau60_pwr1p5 e3y_over_raw_abs: 9.4844 beyond 5.0000 (bound 11.3813)
+---
+>   E3Q KNOWN FAIL #29 small_tau60_pwr1p5 e3y_over_raw_abs: 9.4922 beyond 5.0000 (bound 11.3813)
+3250c3250
+<   E3p truth: Ku 0.01232 (run 0.01250) Tu 495 s (run 497) L_own 125 124 125 s (run 127 127 126)
+---
+>   E3p truth: Ku 0.01232 (run 0.01272) Tu 495 s (run 495) L_own 125 124 125 s (run 125 125 128)
+3252,3255c3252,3255
+<   T_test 680.0 (T* 1105.0, true hold max 0.189) dwell 14400 s K_i err 0.028 w_i err 0.000 k' 1.3190 1.2485 1.1904
+<   small_tau60_pwr1p5: ticks=49442 (13.7 h) state=5 flags=0x4030C cp_tick=16921 peak=719 tau_climb=9396 s est_cp=16556 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/13689/16922/20211/31579/45681/49442 reason="relay measured: four settled cycles (cap suppressed 0)"
+<   E3Q LOWMAX small_tau60_pwr1p5   max  800 C NEW (default, 300): state 5 13.7 h T_test 680 kinds 1/1/1 result flags 0xA8000/0xA8000/0xA8000
+<   E3p truth: Ku 0.01232 (run 0.01246) Tu 495 s (run 497) L_own 125 124 125 s (run 127 126 127)
+---
+>   T_test 680.0 (T* 1105.0, true hold max 0.189) dwell 5400 s K_i err 0.024 w_i err 0.001 k' 1.2955 1.2302 1.1645
+>   small_tau60_pwr1p5: ticks=40392 (11.2 h) state=5 flags=0x4010C cp_tick=16921 peak=719 tau_climb=9396 s est_cp=16556 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/13689/16922/20211/31579/36681/40392 reason="relay measured: four settled cycles (cap suppressed 0)"
+>   E3Q LOWMAX small_tau60_pwr1p5   max  800 C NEW (default, 300): state 5 11.2 h T_test 680 kinds 1/1/1 result flags 0x88000/0x88000/0x88000
+>   E3p truth: Ku 0.01232 (run 0.01262) Tu 495 s (run 497) L_own 125 124 125 s (run 126 127 127)
+3257,3259c3257,3259
+<   T_test 680.0 (T* 1105.0, true hold max 0.189) dwell 14400 s K_i err 0.027 w_i err 0.001 k' 0.9353 1.0329 0.9947
+<   small_tau60_pwr1p5: ticks=50322 (14.0 h) state=5 flags=0x4030C cp_tick=20831 peak=723 tau_climb=5293 s est_cp=15483 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/18199/20832/24935/32489/46591/50322 reason="relay measured: four settled cycles (cap suppressed 0)"
+<   E3Q LOWMAX small_tau60_pwr1p5   max  800 C OLD (0.85, 150): state 5 14.0 h T_test 680 kinds 1/1/1 result flags 0xA8000/0xA8000/0xA8000
+---
+>   T_test 680.0 (T* 1105.0, true hold max 0.189) dwell 8400 s K_i err 0.028 w_i err 0.001 k' 0.9429 1.0368 0.9950
+>   small_tau60_pwr1p5: ticks=44522 (12.4 h) state=5 flags=0x4010C cp_tick=20831 peak=720 tau_climb=5293 s est_cp=15483 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/18199/20832/24935/32489/40591/44522 reason="relay measured: four settled cycles (cap suppressed 0)"
+>   E3Q LOWMAX small_tau60_pwr1p5   max  800 C OLD (0.85, 150): state 5 12.4 h T_test 680 kinds 1/1/1 result flags 0x88000/0x88000/0x88000
+3265c3265
+<   E3p truth: Ku 0.01236 (run 0.01260) Tu 494 s (run 499) L_own 125 124 125 s (run 127 130 128)
+---
+>   E3p truth: Ku 0.01236 (run 0.01268) Tu 494 s (run 499) L_own 125 124 125 s (run 127 130 128)
+3267,3269c3267,3269
+<   T_test 765.0 (T* 1105.0, true hold max 0.220) dwell 14400 s K_i err 0.031 w_i err 0.000 k' 1.2083 1.2098 1.1460
+<   small_tau60_pwr1p5: ticks=46042 (12.8 h) state=5 flags=0x4030C cp_tick=22011 peak=807 tau_climb=6079 s est_cp=16343 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/19619/22012/26583/27899/42001/46042 reason="relay measured: four settled cycles (cap suppressed 0)"
+<   E3Q LOWMAX small_tau60_pwr1p5   max  900 C OLD (0.85, 150): state 5 12.8 h T_test 765 kinds 1/1/1 result flags 0xA8000/0xA8000/0xA8000
+---
+>   T_test 765.0 (T* 1105.0, true hold max 0.220) dwell 8400 s K_i err 0.031 w_i err 0.000 k' 1.2136 1.2136 1.1452
+>   small_tau60_pwr1p5: ticks=40042 (11.1 h) state=5 flags=0x4010C cp_tick=22011 peak=807 tau_climb=6079 s est_cp=16343 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/19619/22012/26583/27899/36001/40042 reason="relay measured: four settled cycles (cap suppressed 0)"
+>   E3Q LOWMAX small_tau60_pwr1p5   max  900 C OLD (0.85, 150): state 5 11.1 h T_test 765 kinds 1/1/1 result flags 0x88000/0x88000/0x88000
+3295c3295
+<   E3p truth: Ku 0.03144 (run 0.03921) Tu 428 s (run 384) L_own 108 108 108 s (run 96 98 96)
+---
+>   E3p truth: Ku 0.03144 (run 0.03882) Tu 428 s (run 386) L_own 108 108 108 s (run 97 98 98)
+3297,3299c3297,3299
+<   T_test 765.0 (T* 1105.0, true hold max 0.331) dwell 6000 s K_i err 0.028 w_i err 0.000 k' 0.2229 0.2277 0.2269
+<   size_90min_3z: ticks=36132 (10.0 h) state=5 flags=0x40108 cp_tick=21321 peak=781 tau_climb=10403 s est_cp=17033 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/19349/21322/25762/26609/32311/36132 reason="relay measured: four settled cycles (cap suppressed 0)"
+<   E3Q LOWMAX size_90min_3z        max  900 C OLD (0.85, 150): state 5 10.0 h T_test 765 kinds 1/1/1 result flags 0x88000/0x88000/0x88000
+---
+>   T_test 765.0 (T* 1105.0, true hold max 0.331) dwell 5400 s K_i err 0.028 w_i err 0.000 k' 0.2229 0.2275 0.2266
+>   size_90min_3z: ticks=35512 (9.9 h) state=5 flags=0x40108 cp_tick=21321 peak=780 tau_climb=10403 s est_cp=17033 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/19349/21322/25762/26609/31711/35512 reason="relay measured: four settled cycles (cap suppressed 0)"
+>   E3Q LOWMAX size_90min_3z        max  900 C OLD (0.85, 150): state 5 9.9 h T_test 765 kinds 1/1/1 result flags 0x88000/0x88000/0x88000
+3330c3330
+<   E3p truth: Ku 0.03643 (run 0.04742) Tu 448 s (run 385) L_own 113 113 113 s (run 97 98 97)
+---
+>   E3p truth: Ku 0.03643 (run 0.04674) Tu 448 s (run 387) L_own 113 113 113 s (run 98 97 98)
+3332,3334c3332,3334
+<   T_test 800.0 (T* 1105.0, true hold max 0.351) dwell 7200 s K_i err 0.027 w_i err 0.000 k' 0.1162 0.1151 0.1180
+<   size_3h_3z: ticks=38852 (10.8 h) state=5 flags=0x4010C cp_tick=18971 peak=809 tau_climb=22517 s est_cp=18695 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/15379/18972/22809/28549/35451/38852 reason="relay measured: four settled cycles (cap suppressed 0)"
+<   E3Q LOWMAX size_3h_3z           max 1000 C NEW (default, 300): state 5 10.8 h T_test 800 kinds 1/1/1 result flags 0x88000/0x88000/0x88000
+---
+>   T_test 800.0 (T* 1105.0, true hold max 0.351) dwell 5400 s K_i err 0.030 w_i err 0.000 k' 0.1165 0.1153 0.1182
+>   size_3h_3z: ticks=37012 (10.3 h) state=5 flags=0x4010C cp_tick=18971 peak=808 tau_climb=22517 s est_cp=18695 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/15379/18972/22809/28549/33651/37012 reason="relay measured: four settled cycles (cap suppressed 0)"
+>   E3Q LOWMAX size_3h_3z           max 1000 C NEW (default, 300): state 5 10.3 h T_test 800 kinds 1/1/1 result flags 0x88000/0x88000/0x88000

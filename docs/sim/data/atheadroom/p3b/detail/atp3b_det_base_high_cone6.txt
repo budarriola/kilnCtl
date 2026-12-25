@@ -1,0 +1,20 @@
+    HOLD true at 600 C: ok 0.592 0.110 0.503
+    HOLD true at 700 C: ok 0.651 0.139 0.602
+    HOLD true at 800 C: ok 0.713 0.169 0.723
+    HOLD true at 900 C: ok 0.780 0.201 0.870
+    HOLD true at 1000 C: NOCONV 0.830 0.261 1.016
+    HOLD true at 1100 C: NOCONV 0.830 0.382 1.091
+    HOLD true at 1200 C: NOCONV 0.875 0.457 1.249
+    HOLD true at 1300 C: NOCONV 0.920 0.542 1.422
+  detail zone HRC DWELL_FINISH soaked 0 dwell_n 1440 t_test 931.1 why dwell ended at the 4 h maximum without settling: flagged not soaked
+  detail zone HRC   zone 0 dz_ok 1 dz_soaked 1 dz_conv 1 u_inf 0.8048 wmean 0.7982
+  detail zone HRC   zone 1 dz_ok 1 dz_soaked 0 dz_conv 1 u_inf 0.2052 wmean 0.0000
+  detail zone HRC   zone 2 dz_ok 1 dz_soaked 1 dz_conv 1 u_inf 0.9260 wmean 0.9164
+autotune: state 5 (DONE) flags 0x10346, ended at 52542 s (14.60 h), T_test 931 C, dwell 14400 s, peak 939 C, reason "dwell ended at the 4 h maximum without settling: flagged not soaked"
+  phases: RAMP@1s HOLD@26261s CLIMB@29854s SETTLE@31051s DWELL@38441s; checkpoint tick 29851, relay ticks 0; the engine's own estimate at the start 14.5 h (cap 16 h), at the end of the run 3600 s remaining
+  result zone 0 (bottom): kind 4 flags 0x00080 K nan C tau nan s L nan s (ff_l nan, l_meas 203) Kp nan Ti nan s alpha nan beta nan
+  result zone 1 (middle): kind 4 flags 0x00080 K nan C tau nan s L nan s (ff_l nan, l_meas 156) Kp nan Ti nan s alpha nan beta nan
+  result zone 2 (top): kind 4 flags 0x00080 K nan C tau nan s L nan s (ff_l nan, l_meas 186) Kp nan Ti nan s alpha nan beta nan
+  hold duty zone 0: 1200 C model nan / true 0.914; 1285 C model nan / true 1.500;
+  hold duty zone 1: 1200 C model nan / true 0.906; 1285 C model nan / true 1.500;
+  hold duty zone 2: 1200 C model nan / true 0.948; 1285 C model nan / true 1.500;

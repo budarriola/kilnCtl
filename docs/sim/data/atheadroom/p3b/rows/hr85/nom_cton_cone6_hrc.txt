@@ -1,0 +1,7 @@
+  detail zone HRC FIRE n=3451 zone 2 level 1000.1 P 0.862 thr 0.85 multi
+  detail zone HRC DWELL_FINISH soaked 0 dwell_n 1163 t_test 1000.1 why whole-run limit of 16 h reached in the dwell: flagged dwell result
+  detail zone HRC   zone 0 dz_ok 1 dz_soaked 0 dz_conv 0 u_inf 0.8422 wmean 0.0000
+  detail zone HRC   zone 1 dz_ok 1 dz_soaked 1 dz_conv 0 u_inf 0.2324 wmean 0.2494
+  detail zone HRC   zone 2 dz_ok 1 dz_soaked 1 dz_conv 1 u_inf 0.9248 wmean 0.9135
+autotune: state 5 (DONE) flags 0x10344, ended at 57602 s (16.00 h), T_test 1000 C, dwell 11630 s, peak 1014 C, reason "whole-run limit of 16 h reached in the dwell: flagged dwell result"
+  phases: RAMP@1s HOLD@26141s CLIMB@29554s SETTLE@34511s DWELL@46261s; checkpoint tick 29551, relay ticks 0; the engine's own estimate at the start 14.5 h (cap 16 h), at the end of the run 3600 s remaining
