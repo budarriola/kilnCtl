@@ -152,7 +152,7 @@ function rtClock(min) { // 12-hour label (shared kcClock12); 0 and 1440 read as 
 function rtValidate(model) {
   var c = String(model.currency === undefined ? '' : model.currency);
   if (rtCount(c) < 1 || rtCount(c) > 3) return 'Currency symbol must be 1 to 3 characters.';
-  if (/[  ]/.test(c) || RT_CTRL.test(c)) return 'Currency symbol must be visible characters, no spaces.';
+  if (/[ \u00a0]/.test(c) || RT_CTRL.test(c)) return 'Currency symbol must be visible characters, no spaces.';
   var n = String(model.note === undefined ? '' : model.note);
   if (/[\ud800-\udfff]/.test(c) || /[\ud800-\udfff]/.test(n)) return 'Currency and note use plain characters only (no emoji).';
   if (rtCount(n) > 40) return 'Note is at most 40 characters.';
