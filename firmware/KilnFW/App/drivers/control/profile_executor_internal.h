@@ -497,6 +497,7 @@ typedef struct {
 
     bool  relay_commanded_on;
     float duty;
+    float pid_duty; /* G1QUICK-M4: the PID-family duty before the probe override (== duty without a probe); reseeds of the integral use it, never the overridden duty */
     pid_terms_t last_pid_terms;
     /* ROADMAP.md M15 B4: the rest of the duty pipeline -- see
      * zone_duty_breakdown_t's doc comment (profile_executor.h) for the

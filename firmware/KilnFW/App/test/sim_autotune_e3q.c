@@ -2327,6 +2327,7 @@ int main(void)
     TEST_CHECK(s_ct12_false[3] == 0 && s_ct12_false[4] == 0, "g12study: the CT shadow detector (N = 20 and 30 usable on-seconds) never fires while every element is healthy, in any e3q trace");
     case_stop_rule_pin();
     case_defaults_pass();
+    printf("\nE3Q G1QUICK-M4 below-rail probe requests over the whole run (the guard trace never acts on one; it is the autotune path, rule fed the executor hold duty to be stricter than production): %d\n", g1_probe_starts);
     printf("\nE3Q verdict: %s (%d/%d checks passed)\n", g_test_failures == 0 ? "PASS" : "FAIL", g_test_count - g_test_failures, g_test_count);
     return g_test_failures == 0 ? 0 : 1;
 }

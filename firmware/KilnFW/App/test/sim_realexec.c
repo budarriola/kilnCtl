@@ -484,6 +484,7 @@ static double rx_plan_tail_f(const rx_row_t *row, bool *coast)
 static bool rx_fire(const rx_row_t *row, rx_fault_t fault, int fault_zone, float fault_at_c, rx_out_t *o)
 {
     memset(o, 0, sizeof(*o));
+    g1_probe_starts = 0; /* G1QUICK-M4: probes started in this firing (printed as G1PROBE by rx_report) */
     for (int z = 0; z < NZ; z++) s_g4pk_s[z] = s_g4pu_s[z] = 0.0;
     o->t_fin_req_s = -1.0, o->t_rt_first_s = -1.0; o->t_rel_s = -1.0, o->t_low_s = -1.0;
     for (int z = 0; z < NZ; z++) o->first_on_s[z] = -1.0;
@@ -938,6 +939,7 @@ static void rx_report(const rx_row_t *row, const rx_out_t *o)
     printf("\nROW %s | variant %d ctot %.0f | end of run %.0f s = %.3f h (end of hold %.3f h) | finished %d faulted %d | wall %.2f s for %ld ticks\n", row->name, (int)s_variant, (double)(s_ctot > 0 ? s_ctot : 22000.0), o->t_end_s, o->t_end_s / 3600.0, o->t_hold_end_s / 3600.0,
            (int)o->finished, (int)o->faulted, o->wall_s, o->ticks);
     for (int z = 0; z < 3; z++) printf("HWSTAT zone %d ons %.0f on_s %.0f mean_pulse_s %.1f max_pulse_s %.0f cmd_duty_s %.0f delivered_s %.0f ripple_rms_S %.3f max_S %.2f ripple_rms_E %.3f max_E %.2f run_s %.0f hold_rms_S %.3f hold_max_S %.2f hold_rms_E %.3f hold_n %.0f\n", z, s_hw[z].n_on, s_hw[z].on_s, s_hw[z].n_on > 0 ? s_hw[z].on_s / s_hw[z].n_on : 0.0, s_hw[z].pulse_max, s_hw[z].cmd_s, s_hw[z].del_s, s_hw[z].n_v > 0 ? sqrt(s_hw[z].v_s / s_hw[z].n_v) : 0.0, s_hw[z].dmax_s, s_hw[z].n_v > 0 ? sqrt(s_hw[z].v_e / s_hw[z].n_v) : 0.0, s_hw[z].dmax_e, s_hw[z].runs_s, s_hw[z].nh > 0 ? sqrt(s_hw[z].vh_s / s_hw[z].nh) : 0.0, s_hw[z].dmh_s, s_hw[z].nh > 0 ? sqrt(s_hw[z].vh_e / s_hw[z].nh) : 0.0, s_hw[z].nh);
+    printf("G1PROBE %s starts %d\n", row->name, g1_probe_starts);
     printf("RESULT %s hours %.3f cone_bot_mid_top %+.2f %+.2f %+.2f peakS %.0f %.0f %.0f trips %d\n", row->name, o->t_hold_end_s / 3600.0, o->off_end[0], o->off_end[1], o->off_end[2], (double)o->peak_s[0], (double)o->peak_s[1], (double)o->peak_s[2], s_ntrip);
     if (s_pc.ok4.one_zone) printf("ONEZ_SECTIONS true face node bot/mid/top: cone_end %+.2f %+.2f %+.2f peakS %.0f %.0f %.0f C; the one thermocouple is section %d (0 bottom 1 mid 2 top); executor zones %d, plant zone_count %d\n", o->sec_end[0], o->sec_end[1], o->sec_end[2], (double)o->sec_peak[0], (double)o->sec_peak[1], (double)o->sec_peak[2], s_pc.ok4.tc_node, (int)g_stub_thermo_count, s_pc.zone_count); /* the executor's own zone count (zones_config_get_thermo_count) */
     if (s_pc.ok4.on) printf("PEAK_NODES ownerkiln: peak true and the cone heat work in this run use the SENSOR node = the hot FACE node (elements plus air), peak %.0f %.0f %.0f C; the internal mass (the ware) peaked at %.0f %.0f %.0f C\n", (double)o->peak_s[0], (double)o->peak_s[1], (double)o->peak_s[2], (double)o->peak_m[0], (double)o->peak_m[1], (double)o->peak_m[2]);

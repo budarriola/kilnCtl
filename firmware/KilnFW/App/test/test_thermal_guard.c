@@ -1142,55 +1142,159 @@ static int g12_avg_g2_run(int n1, int n2, int *armed_tick)
     return -1;
 }
 
-/* G1QUICK-M3: the below-rail progress rule. Guard 1 window 600 s (dt 10 s, the window closes on tick 62), sanity rate `rate` C/min (the full required climb is rate x 10 min).
- * duty / hold are rail-normalised (rail 1.0); sp / meas0 the setpoint and the first reading; `slope` the reading's rise per tick (0 = a blind thermocouple); `sp_fall` the setpoint's fall per tick, `step_c` a step of the reading from tick 30 on.
- * Returns the tick guard 1 (heating failed) tripped, -1 none within 130 ticks, -2 another trip. */
-static int m3_run(float duty, float hold, float sp, float meas0, float slope, float sp_fall, float rate, float step_c)
+/* G1QUICK-M4: the below-rail PROBE. The guard never trips from this rule; it requests a probe (state.g1_probe) and the executor then commands the zone at its rail (here: duty_probe from the tick after the request).
+ * Guard 1 window 600 s (dt 10 s, the tracker's window completes on tick 61), sanity rate `rate` C/min (the full required climb is rate x 10 min). duty / hold rail-normalised (rail 1.0); sp / meas0 the setpoint and the first
+ * RAW reading; `slope` the reading's rise per tick before a probe (0 = a blind thermocouple), `slope_probe` after; `sp_fall` the setpoint's fall per tick; `step_c` a step of the reading from tick 30 on; `cal_off` the calibration offset
+ * (calibrated minus raw) the guard is told. */
+typedef struct {
+    float duty, hold, sp, meas0, slope, sp_fall, rate, step_c, cal_off, duty_probe, slope_probe;
+    int ticks, probe_hold_ticks; /* probe_hold_ticks > 0: set hold to 0 (model gone) that many ticks after the request */
+} m4_case_t;
+typedef struct { int probe_tick, probe_end_tick, trip_tick; thermal_guard_trip_t trip_reason; bool probe_on_end; } m4_res_t;
+
+static m4_res_t m4_play(m4_case_t c)
 {
+    m4_res_t r = {-1, -1, -1, THERMAL_GUARD_TRIP_NONE, false};
     thermal_guard_state_t s;
-    thermal_guard_cfg_t cfg = {.max_temp_c = 1300.0f, .min_temp_c = -20.0f, .sanity_rate_c_per_min = rate, .progress_window_s = 600.0f, .progress_duty_min = 0.5f};
+    thermal_guard_cfg_t cfg = {.max_temp_c = 1300.0f, .min_temp_c = -20.0f, .sanity_rate_c_per_min = c.rate, .progress_window_s = 600.0f, .progress_duty_min = 0.5f};
     thermal_guard_reset(&s);
     thermal_guard_input_t in = base_input();
     in.dt_s = 10.0f;
-    in.commanded_duty = duty;
-    in.model_hold_duty = hold;
-    for (int i = 1; i <= 100; i++) {
-        in.setpoint_c = sp - sp_fall * (float)i;
-        in.measurement_c = meas0 + slope * (float)i + (i >= 30 ? step_c : 0.0f) + ((i & 1) ? 0.3f : -0.3f); /* a +-0.3 C wiggle: an exactly flat reading is a different guard (frozen reading) */
-        if (thermal_guard_tick(&s, &cfg, &in)) return s.reason == THERMAL_GUARD_TRIP_HEATING_FAILED ? i : -2;
+    in.model_hold_duty = c.hold;
+    in.cal_offset_c = c.cal_off;
+    float m = c.meas0;
+    bool was = false;
+    const int n = c.ticks > 0 ? c.ticks : 100;
+    for (int i = 1; i <= n; i++) {
+        const bool probing = s.g1_probe;
+        in.commanded_duty = (probing && c.duty_probe > 0.0f) ? c.duty_probe : c.duty;
+        m += (probing && c.slope_probe > 0.0f) ? c.slope_probe : c.slope;
+        in.setpoint_c = c.sp - c.sp_fall * (float)i;
+        in.measurement_c = m + (i >= 30 ? c.step_c : 0.0f) + ((i & 1) ? 0.3f : -0.3f); /* a +-0.3 C wiggle: an exactly flat reading is a different guard (frozen reading) */
+        if (r.probe_tick > 0 && c.probe_hold_ticks > 0 && i >= r.probe_tick + c.probe_hold_ticks) in.model_hold_duty = 0.0f;
+        if (thermal_guard_tick(&s, &cfg, &in)) { r.trip_tick = i; r.trip_reason = s.reason; break; }
+        if (s.g1_probe && !was) r.probe_tick = r.probe_tick < 0 ? i : r.probe_tick;
+        if (!s.g1_probe && was && r.probe_end_tick < 0) r.probe_end_tick = i;
+        was = s.g1_probe;
     }
-    return -1;
+    r.probe_on_end = s.g1_probe;
+    return r;
+}
+/* the plain case: the duty is unchanged by the probe (no executor), so guard 1's own window never opens below 0.5. Returns the probe tick, -1 none, -2 a trip. */
+static int m4_run(float duty, float hold, float sp, float meas0, float slope, float sp_fall, float rate, float step_c)
+{
+    m4_case_t c = {.duty = duty, .hold = hold, .sp = sp, .meas0 = meas0, .slope = slope, .sp_fall = sp_fall, .rate = rate, .step_c = step_c};
+    const m4_res_t r = m4_play(c);
+    return r.trip_tick >= 0 ? -2 : r.probe_tick;
 }
 
 static void test_g1_below_rail_rule(void)
 {
-    TEST_SECTION("G1QUICK-M3: guard 1 below-rail progress rule (model hold duty, error >= 15 C, scaled climb, floor 0.25, minimum climb 2 C)");
+    TEST_SECTION("G1QUICK-M4: guard 1 below-rail probe (model hold duty, control error >= 15 C, scaled climb, floor 0.25, minimum climb 2 C): requests a probe, never trips");
     /* a blind thermocouple at duty 0.45 (under both the 0.5 opening duty and the 0.85 rail) with model hold 0.2: scaled climb (0.45-0.2)/(1-0.2) = 0.3125 of 10 C = 3.1 C */
-    TEST_CHECK(m3_run(0.45f, 0.20f, 200.0f, 100.0f, 0.0f, 0.0f, 1.0f, 0.0f) == 61, "blind reading, duty 0.45 over hold 0.2: guard 1 trips on the first window (tick 61)");
-    TEST_CHECK(m3_run(0.45f, 0.0f, 200.0f, 100.0f, 0.0f, 0.0f, 1.0f, 0.0f) == -1, "no model (hold 0): the rule is off, a blind reading at duty 0.45 does not trip");
-    TEST_CHECK(m3_run(0.45f, NAN, 200.0f, 100.0f, 0.0f, 0.0f, 1.0f, 0.0f) == -1 && m3_run(0.45f, 1.5f, 200.0f, 100.0f, 0.0f, 0.0f, 1.0f, 0.0f) == -1 && m3_run(0.45f, -0.2f, 200.0f, 100.0f, 0.0f, 0.0f, 1.0f, 0.0f) == -1,
-               "a NaN, above-1 or negative model hold duty is no model: rule off");
-    TEST_CHECK(m3_run(0.45f, 0.40f, 200.0f, 100.0f, 0.0f, 0.0f, 5.0f, 0.0f) == -1, "duty 0.45 under 1.25 x hold 0.40 = 0.5: not judged even with a large required climb (a zone near its hold is not a failure)");
-    TEST_CHECK(m3_run(0.51f, 0.40f, 200.0f, 100.0f, 0.0f, 0.0f, 2.0f, 0.0f) == 61, "duty 0.51 over 1.25 x hold 0.40 (scaled climb 3.7 C of 20 C): judged and trips");
-    /* error condition E_min = 15 C over the whole window */
-    TEST_CHECK(m3_run(0.45f, 0.20f, 115.4f, 100.0f, 0.0f, 0.0f, 1.0f, 0.0f) == 61, "error 15.1 C or more for the whole window (reading wiggles 0.3 C): judged");
-    TEST_CHECK(m3_run(0.45f, 0.20f, 115.0f, 100.0f, 0.0f, 0.0f, 1.0f, 0.0f) == -1, "error down to 14.7 C inside the window: not judged (below E_min)");
-    TEST_CHECK(m3_run(0.45f, 0.20f, 150.0f, 100.0f, 0.0f, 1.0f, 1.0f, 0.0f) == -1, "the setpoint falls so the error drops under 15 C inside the window: that window is not judged");
-    /* the reading steps up 0.8 C at tick 30 (duty 0.70 keeps the window open on its own; error 14.3 C from then on; a setpoint step would restart the window instead): the whole window must stay at least 15 C, so it is not judged (a flat blind reading with the same setpoint is) */
-    TEST_CHECK(m3_run(0.70f, 0.30f, 115.4f, 100.0f, 0.0f, 0.0f, 10.0f, 0.8f) == -1 && m3_run(0.70f, 0.30f, 117.0f, 100.0f, 0.0f, 0.0f, 10.0f, 0.8f) == 61, "error under E_min from mid-window: not judged; the same step with room to spare (error stays above 15 C): judged");
+    TEST_CHECK(m4_run(0.45f, 0.20f, 200.0f, 100.0f, 0.0f, 0.0f, 1.0f, 0.0f) == 61, "blind reading, duty 0.45 over hold 0.2: a probe is requested on the first window (tick 61), no trip");
+    TEST_CHECK(m4_run(0.45f, 0.0f, 200.0f, 100.0f, 0.0f, 0.0f, 1.0f, 0.0f) == -1, "no model (hold 0): the rule is off, a blind reading at duty 0.45 asks for no probe");
+    TEST_CHECK(m4_run(0.45f, NAN, 200.0f, 100.0f, 0.0f, 0.0f, 1.0f, 0.0f) == -1 && m4_run(0.45f, 1.5f, 200.0f, 100.0f, 0.0f, 0.0f, 1.0f, 0.0f) == -1 && m4_run(0.45f, -0.2f, 200.0f, 100.0f, 0.0f, 0.0f, 1.0f, 0.0f) == -1,
+               "a NaN, above-1 or negative model hold duty is no model: rule off (every autotune path feeds 0)");
+    TEST_CHECK(m4_run(0.45f, 0.40f, 200.0f, 100.0f, 0.0f, 0.0f, 5.0f, 0.0f) == -1, "duty 0.45 under 1.25 x hold 0.40 = 0.5: no probe even with a large required climb (a zone near its hold is not failing)");
+    TEST_CHECK(m4_run(0.51f, 0.40f, 200.0f, 100.0f, 0.0f, 0.0f, 2.0f, 0.0f) == 61, "duty 0.51 over 1.25 x hold 0.40 (scaled climb 3.7 C of 20 C): probe requested");
+    /* error condition E_min = 15 C over the whole window, on the CONTROL error */
+    TEST_CHECK(m4_run(0.45f, 0.20f, 115.4f, 100.0f, 0.0f, 0.0f, 1.0f, 0.0f) == 61, "error 15.1 C or more for the whole window (reading wiggles 0.3 C): probe requested");
+    TEST_CHECK(m4_run(0.45f, 0.20f, 115.0f, 100.0f, 0.0f, 0.0f, 1.0f, 0.0f) == -1, "error down to 14.7 C inside the window: no probe (below E_min)");
+    TEST_CHECK(m4_run(0.45f, 0.20f, 150.0f, 100.0f, 0.0f, 1.0f, 1.0f, 0.0f) == -1, "the setpoint falls so the error drops under 15 C inside the window: no probe");
+    /* the reading steps up 0.8 C at tick 30 (error 14.3 C from then on): the whole window must stay at least 15 C (a flat blind reading with the same setpoint and room to spare is probed) */
+    TEST_CHECK(m4_run(0.70f, 0.30f, 115.4f, 100.0f, 0.0f, 0.0f, 10.0f, 0.8f) == -1 && m4_run(0.70f, 0.30f, 117.0f, 100.0f, 0.0f, 0.0f, 10.0f, 0.8f) == 61, "error under E_min from mid-window: no probe; the same step with room to spare: probe");
     /* required climb scaled by the share of demand above hold: 3.1 C here */
-    TEST_CHECK(m3_run(0.45f, 0.20f, 200.0f, 100.0f, 0.040f, 0.0f, 1.0f, 0.0f) == 61 && m3_run(0.45f, 0.20f, 200.0f, 100.0f, 0.060f, 0.0f, 1.0f, 0.0f) == -1,
-               "a climb under the scaled requirement (2.4 C of 3.1 C) trips, one that meets it (3.6 C) does not");
+    TEST_CHECK(m4_run(0.45f, 0.20f, 200.0f, 100.0f, 0.040f, 0.0f, 1.0f, 0.0f) == 61 && m4_run(0.45f, 0.20f, 200.0f, 100.0f, 0.060f, 0.0f, 1.0f, 0.0f) == -1,
+               "a climb under the scaled requirement (2.4 C of 3.1 C) asks for a probe, one that meets it (3.6 C) does not");
     /* the floor: hold 0.10 gives 1.25 x hold = 0.125, the threshold is the floor 0.25 */
-    TEST_CHECK(m3_run(0.24f, 0.10f, 200.0f, 100.0f, 0.0f, 0.0f, 3.0f, 0.0f) == -1 && m3_run(0.26f, 0.10f, 200.0f, 100.0f, 0.0f, 0.0f, 3.0f, 0.0f) == 61, "threshold floor 0.25: duty 0.24 not judged, 0.26 judged");
-    /* the minimum required climb 2.0 C: duty 0.45 hold 0.20 scales 10 x rate by 0.3125; rate 0.6 gives 1.875 C (not judged), rate 0.7 gives 2.19 C (judged) */
-    TEST_CHECK(m3_run(0.45f, 0.20f, 200.0f, 100.0f, 0.0f, 0.0f, 0.6f, 0.0f) == -1 && m3_run(0.45f, 0.20f, 200.0f, 100.0f, 0.0f, 0.0f, 0.7f, 0.0f) == 61, "minimum required climb 2.0 C: a scaled requirement of 1.9 C is not judged, 2.2 C is");
-    /* the climb cap: the zone is asked to climb no further than the setpoint less the 3 C band; a flat setpoint with error 15 C leaves 12 C and never binds with these rates; it binds only when the setpoint ramps with the reading (next check) */
-    TEST_CHECK(m3_run(0.45f, 0.20f, 118.0f, 100.0f, 0.0f, 0.0f, 3.0f, 0.0f) == 61, "error 18 C, scaled requirement 9.4 C (bounded by the setpoint gap less the band): a blind reading still trips");
+    TEST_CHECK(m4_run(0.24f, 0.10f, 200.0f, 100.0f, 0.0f, 0.0f, 3.0f, 0.0f) == -1 && m4_run(0.26f, 0.10f, 200.0f, 100.0f, 0.0f, 0.0f, 3.0f, 0.0f) == 61, "threshold floor 0.25: duty 0.24 no probe, 0.26 probe");
+    /* the minimum required climb 2.0 C: duty 0.45 hold 0.20 scales 10 x rate by 0.3125; rate 0.6 gives 1.875 C (no probe), rate 0.7 gives 2.19 C (probe) */
+    TEST_CHECK(m4_run(0.45f, 0.20f, 200.0f, 100.0f, 0.0f, 0.0f, 0.6f, 0.0f) == -1 && m4_run(0.45f, 0.20f, 200.0f, 100.0f, 0.0f, 0.0f, 0.7f, 0.0f) == 61, "minimum required climb 2.0 C: a scaled requirement of 1.9 C no probe, 2.2 C probe");
+    TEST_CHECK(m4_run(0.45f, 0.20f, 118.0f, 100.0f, 0.0f, 0.0f, 3.0f, 0.0f) == 61, "error 18 C, scaled requirement 9.4 C (bounded by the setpoint gap less the band): a blind reading still asks for a probe");
     /* the cap binds: the setpoint ramps with the reading (error stays 20 C, every tick at least 15 C), the reading climbs 21 C in the window. Duty 0.55 over hold 0.2 scales the 100 C requirement (rate 10) to 43.8 C,
-     * the cap is the start gap 20 C less the 3 C band = 17 C: the reading cleared the capped bar, so no trip. Without the cap the same window would trip (21 C < 43.8 C). */
-    TEST_CHECK(m3_run(0.55f, 0.20f, 120.0f, 100.0f, 0.35f, -0.35f, 10.0f, 0.0f) == -1 && m3_run(0.55f, 0.20f, 120.0f, 100.0f, 0.10f, -0.10f, 10.0f, 0.0f) == 61,
-               "the climb cap: a window that climbs 21 C with the setpoint (needs 43.8 C scaled, capped at 17 C) is not a failure, the same ramp climbing only 6 C trips");
+     * the cap is the start gap 20 C less the 3 C band = 17 C: the reading cleared the capped bar, so no probe. Without the cap the same window would ask for one (21 C < 43.8 C). */
+    TEST_CHECK(m4_run(0.55f, 0.20f, 120.0f, 100.0f, 0.35f, -0.35f, 10.0f, 0.0f) == -1 && m4_run(0.55f, 0.20f, 120.0f, 100.0f, 0.10f, -0.10f, 10.0f, 0.0f) == 61,
+               "the climb cap: a window that climbs 21 C with the setpoint (needs 43.8 C scaled, capped at 17 C) asks for no probe, the same ramp climbing only 6 C does");
+    /* review H1 (case E1): the model hold 0.45 is too low, the true hold is higher: duty 0.60, error 20 C, no climb. A probe, never a trip; at full power the zone climbs, so nothing trips and the probe ends once the error is under 15 C */
+    {
+        m4_case_t c = {.duty = 0.60f, .hold = 0.45f, .sp = 120.0f, .meas0 = 100.0f, .slope = 0.0f, .rate = 1.0f, .duty_probe = 1.0f, .slope_probe = 0.05f, .ticks = 260};
+        m4_res_t r = m4_play(c);
+        TEST_CHECK(r.probe_tick == 61 && r.trip_tick == -1 && r.probe_end_tick > 61, "H1 (model hold too low, duty 0.60 over 0.45, error 20 C, no climb): a probe at tick 61, no trip, the probe ends when the zone climbs inside 15 C");
+        c.sp = 200.0f; c.slope_probe = 0.0417f; c.ticks = 400; /* 0.25 C/min at full power: the at-rail rule's relief (duty >= 0.6, >= 0.2 C/min) keeps it healthy */
+        r = m4_play(c);
+        TEST_CHECK(r.probe_tick == 61 && r.trip_tick == -1 && r.probe_on_end, "a probe on a zone that climbs 0.25 C/min at full power: no trip, the probe stays on while the error stays >= 15 C (no cycling)");
+        c.slope_probe = 0.0f; /* the thermocouple is blind: the at-rail rule judges at full power and trips */
+        r = m4_play(c);
+        TEST_CHECK(r.probe_tick == 61 && r.trip_tick > 61 && r.trip_reason == THERMAL_GUARD_TRIP_HEATING_FAILED && !r.probe_on_end, "a blind reading under the probe: the unchanged at-rail rule trips guard 1 (heating failed) a window later, the trip clears the probe");
+    }
+    /* review H2 (case A): near the peak a slow kiln at duty 0.8 climbing 0.175 C/min (1.75 C in the window, hold 0.4: scaled need 3.3 C): a probe, not a trip */
+    TEST_CHECK(m4_run(0.80f, 0.40f, 900.0f, 870.0f, 0.0292f, 0.0f, 0.5f, 0.0f) == 61, "H2 (slow kiln near the peak, duty 0.8, 0.175 C/min): a probe is requested, guard 1 does not trip");
+    /* review M1: a +20 C calibration offset: the raw reading is 20 C under the setpoint while the calibrated reading the PID uses sits on it. The control error is 0: no probe. Without the offset the same raw numbers do */
+    {
+        m4_case_t c = {.duty = 0.45f, .hold = 0.20f, .sp = 100.0f, .meas0 = 80.0f, .rate = 1.0f, .cal_off = 20.0f};
+        TEST_CHECK(m4_play(c).probe_tick == -1, "M1: +20 C calibration offset, zone at its setpoint (raw error 20 C, control error 0): no probe");
+        c.cal_off = 0.0f;
+        TEST_CHECK(m4_play(c).probe_tick == 61, "the same raw numbers with no offset (a 20 C control error): probe requested");
+        c.cal_off = 5.0f; c.sp = 98.0f; /* calibrated reading 85 C, control error 13 C: under E_min (the raw error is 18 C) */
+        TEST_CHECK(m4_play(c).probe_tick == -1, "a +5 C offset leaving a 13 C control error: no probe (the test is on the calibrated reading)");
+    }
+    /* review M2: duty 1.0 with one 10 s dip to 0.45 and a healthy 0.25 C/min climb: guard 1 behaves exactly as without the rule (no trip, no probe) */
+    {
+        thermal_guard_state_t s;
+        thermal_guard_cfg_t cfg = {.max_temp_c = 1300.0f, .min_temp_c = -20.0f, .sanity_rate_c_per_min = 0.5f, .progress_window_s = 600.0f, .progress_duty_min = 0.5f};
+        thermal_guard_reset(&s);
+        thermal_guard_input_t in = base_input();
+        in.dt_s = 10.0f; in.setpoint_c = 400.0f; in.model_hold_duty = 0.2f;
+        bool trip = false, probe = false;
+        for (int i = 1; i <= 400; i++) {
+            in.commanded_duty = (i == 100) ? 0.45f : 1.0f;
+            in.measurement_c = 100.0f + 0.0417f * (float)i + ((i & 1) ? 0.3f : -0.3f);
+            if (thermal_guard_tick(&s, &cfg, &in)) { trip = true; break; }
+            if (s.g1_probe) probe = true;
+        }
+        TEST_CHECK(!trip && !probe, "M2: duty 1.0 with a single 10 s dip to 0.45, a healthy 0.25 C/min climb: no trip and no probe (the guard 1 window is the dev window)");
+    }
+    /* the probe ends: model gone, heat not commanded, schedule cooling, error under E_min, run state cleared */
+    {
+        m4_case_t c = {.duty = 0.45f, .hold = 0.20f, .sp = 200.0f, .meas0 = 100.0f, .rate = 1.0f, .duty_probe = 0.45f, .ticks = 100, .probe_hold_ticks = 5};
+        m4_res_t r = m4_play(c);
+        TEST_CHECK(r.probe_tick == 61 && r.probe_end_tick == 66 && !r.probe_on_end, "the probe ends when the model input goes away (tick 66)");
+    }
+    {
+        thermal_guard_state_t s;
+        thermal_guard_cfg_t cfg = {.max_temp_c = 1300.0f, .min_temp_c = -20.0f, .sanity_rate_c_per_min = 1.0f, .progress_window_s = 600.0f, .progress_duty_min = 0.5f};
+        thermal_guard_input_t in = base_input();
+        in.dt_s = 10.0f; in.setpoint_c = 200.0f; in.model_hold_duty = 0.2f;
+        int ends = 0;
+        for (int variant = 0; variant < 5; variant++) {
+            thermal_guard_reset(&s);
+            for (int i = 1; i <= 61; i++) {
+                in.commanded_duty = 0.45f;
+                in.measurement_c = 100.0f + ((i & 1) ? 0.3f : -0.3f);
+                (void)thermal_guard_tick(&s, &cfg, &in);
+            }
+            if (!s.g1_probe) continue;
+            if (variant == 0) { in.commanded_duty = 0.0f; (void)thermal_guard_tick(&s, &cfg, &in); }                                 /* heat blocked / segment not heating */
+            else if (variant == 1) { in.commanded_duty = 1.0f; in.sp_cooling = true; (void)thermal_guard_tick(&s, &cfg, &in); in.sp_cooling = false; } /* the schedule cools */
+            else if (variant == 2) { in.commanded_duty = 1.0f; in.measurement_c = 190.0f; (void)thermal_guard_tick(&s, &cfg, &in); }  /* the error falls under 15 C */
+            else if (variant == 3) { thermal_guard_restart_windows(&s); }                                                          /* resume after a pause */
+            else { thermal_guard_clear(&s); }                                                                                        /* a clear / stop */
+            if (!s.g1_probe && !s.g1_probe_new && !s.bq_active) ends++;
+            in.measurement_c = 100.0f;
+        }
+        TEST_CHECK(ends == 5, "the probe and its tracker end together on: heat not commanded, a cooling schedule, the error under 15 C, thermal_guard_restart_windows (resume), thermal_guard_clear");
+        thermal_guard_reset(&s);
+        for (int i = 1; i <= 61; i++) { in.commanded_duty = 0.45f; in.measurement_c = 100.0f + ((i & 1) ? 0.3f : -0.3f); (void)thermal_guard_tick(&s, &cfg, &in); }
+        const bool was_on = s.g1_probe;
+        thermal_guard_probe_clear(&s);
+        TEST_CHECK(was_on && !s.g1_probe && !s.g1_probe_new && !s.bq_active && s.bq_elapsed_s == 0.0f, "thermal_guard_probe_clear (the run-end and ride-through hook) drops the probe, its start flag and the tracker");
+        thermal_guard_reset(&s);
+        in.on_off_zone = true;
+        for (int i = 1; i <= 80; i++) { in.commanded_duty = 0.45f; in.measurement_c = 100.0f + ((i & 1) ? 0.3f : -0.3f); (void)thermal_guard_tick(&s, &cfg, &in); }
+        in.on_off_zone = false;
+        TEST_CHECK(!s.g1_probe, "an on/off zone never requests a probe");
+    }
 }
 
 static void test_g12_window_average(void)

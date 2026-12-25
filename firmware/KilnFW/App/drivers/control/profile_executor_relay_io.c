@@ -1616,7 +1616,7 @@ void exec_enter_terminal_state(profile_exec_state_t st)
     s_exec.wzr_nocand_s = 1.0e9f;
     s_exec.wzr_finish_req = false; /* weaktop: a pending heating end never outlives the run */
     s_exec.wzr_lowered = false;
-    for (uint8_t wzi = 0; wzi < MAX31856_CHANNEL_COUNT; wzi++) { s_exec.zones[wzi].lead_backoff_c = 0.0f; s_exec.zones[wzi].wzr_defer_s = 0.0f; s_exec.zones[wzi].wzr_defer_dropped = false; } /* weaktop: no lead offset or rule deferral outlives the run */
+    for (uint8_t wzi = 0; wzi < MAX31856_CHANNEL_COUNT; wzi++) { thermal_guard_probe_clear(&s_exec.zones[wzi].guard_state); /* G1QUICK-M4: no below-rail probe outlives the run */ s_exec.zones[wzi].lead_backoff_c = 0.0f; s_exec.zones[wzi].wzr_defer_s = 0.0f; s_exec.zones[wzi].wzr_defer_dropped = false; } /* weaktop: no lead offset or rule deferral outlives the run */
     witness_rec_look_clear(&s_exec.witness); /* WP11: no look prompt outlives the run (stop, abort, fault, done) */
     /* Spare-relay WP-3, owner decision: a run end (complete, stop, abort,
      * fault) turns every aux OFF. This helper is the one funnel every such

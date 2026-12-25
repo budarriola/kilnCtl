@@ -2555,7 +2555,7 @@ void executor_task_entry(void *arg)
                 .setpoint_c = zone_commanded_setpoint_c(z, zi), /* WP6a: guards 1, 2 (overshoot exemption), 4 on the own (trimmed) setpoint */
                 .commanded_duty = commanded_duty_for_guards,
                 .duty_rail = profile_executor_guard_duty_rail(zi), /* G12: guards 1/2 judge only at this zone's own rail */
-                .model_hold_duty = z->ff_enabled ? z->duty_breakdown.ff_hold : 0.0f, /* G1QUICK-M3: the stored model's hold duty (0 = no model = guard 1 below-rail rule off) */
+                .model_hold_duty = z->ff_enabled ? z->duty_breakdown.ff_hold : 0.0f, /* G1QUICK-M4: the stored model's hold duty (0 = no model = the guard 1 below-rail probe off) */
                 /* EA C7: slow-climb floor only with stretch on and the lock held
                  * or a stretch active (thermal_guard.c adds duty/temperature gates). */
                 .finish_short = wire.finish_short,
@@ -2618,6 +2618,10 @@ void executor_task_entry(void *arg)
                 }
             }
 
+            if (z->guard_state.g1_probe_new) { /* G1QUICK-M4: once per probe start */
+                z->guard_state.g1_probe_new = false;
+                ESP_LOGW(PE_TAG, "zone %u slow below full power, checking at full power", (unsigned)zi + 1u);
+            }
             if (heater_zone_applies_relay && !z->faulted && !run_faulted_this_tick) {
                 apply_relay(zi, want_relay_on[zi]);
                 if (z->heat_blocked) {

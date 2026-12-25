@@ -59,11 +59,14 @@
  * flat reading is ripple or supply walk (the closing tick alone judged windows that were mostly below the rail and tripped a healthy autotune hold, docs/sim/GUARD12_STUDY.md).
  * The average restarts wherever the window does. Additive to the window-minimum duty condition, the 0.6 relief, the sanity rate and the band. */
 #define THERMAL_GUARD_G12_AT_RAIL_FRAC          0.85f
-/* G1QUICK-M3, the below-rail progress rule. A zone whose stored model says how much duty holds it (model_hold_duty) and whose thermocouple stopped reading shows up as a zone that is well
- * behind its setpoint, commanded clearly above its hold duty, and not climbing. Gentle (QUICK autotune) gains keep that duty far under the 0.85 at-rail fraction, so guard 1 alone waited hours.
- * This rule lets guard 1 open and judge a window below the rail under ALL of: a model is stored; the commanded duty (rail-normalised) is at least K x the model hold duty with a floor of FLOOR;
- * the control error (setpoint minus reading) stayed at least E_MIN the whole window. Its required climb is the normal one scaled by (duty - hold) / (1 - hold) (the share of the demand above the hold),
- * never more than the distance to the setpoint less the arrival band, and a window whose scaled requirement is under MIN_CLIMB_C is not judged. Off with no model, and off on every autotune path (they feed no model hold duty). */
+/* G1QUICK-M4, the below-rail PROBE. A zone whose stored model says how much duty holds it (model_hold_duty) and whose thermocouple stopped reading shows up as a zone well behind its setpoint,
+ * commanded clearly above its hold duty, and not climbing. The model alone cannot tell that from a zone whose true hold duty is above the model's (an aged element, a model that is too low): so this
+ * rule NEVER trips. Its verdict is a request (state->g1_probe): the executor commands that zone at its rail, guard 1's own window restarts fresh, and the unchanged at-rail rule (with its relief and
+ * slow-climb floor) judges the zone at full power. Conditions, per tick over a whole guard 1 climbing window (a separate tracker, the guard 1 window itself is untouched): a model is stored; the
+ * duty (rail-normalised) at least K x the hold duty, never under FLOOR; the CONTROL error (setpoint minus the calibrated reading, measurement_c + cal_offset_c) at least E_MIN on every tick; the
+ * window's average duty under the at-rail fraction (a window at the rail is guard 1's own); the reading climbed less than the normal requirement scaled by (duty - hold) / (1 - hold), never more
+ * than the distance to the setpoint less the arrival band, and a requirement under MIN_CLIMB_C is not judged. The probe ends when the control error falls under E_MIN, heat is not commanded, the
+ * schedule is cooling or has no setpoint, the model input goes away, or the zone's state is cleared (run end, ride-through, follow, trip). Off with no model and on every autotune path (they feed no model hold duty). */
 #define THERMAL_GUARD_G1_BELOW_RAIL_K           1.25f
 #define THERMAL_GUARD_G1_BELOW_RAIL_FLOOR       0.25f
 #define THERMAL_GUARD_G1_BELOW_RAIL_E_MIN_C     15.0f
@@ -271,8 +274,7 @@ typedef struct {
      * only while the window's average (commanded_duty / rail per tick, capped at 1, time-weighted) is >= THERMAL_GUARD_G12_AT_RAIL_FRAC. A producer that commands a fixed duty (autotune engine)
      * passes that duty, so it is always at its rail. */
     float duty_rail;
-    /* G1QUICK-M3: the duty the stored zone model says holds this zone at its setpoint (the executor's ff_hold). 0, NaN or above 1 = no model = the below-rail rule is off. Producers that do not run a firing
-     * (every autotune path) leave it 0. */
+    /* G1QUICK-M4: the duty the stored zone model says holds this zone at its setpoint (the executor ff_hold). 0, NaN or above 1 = no model = the below-rail probe is off. Every autotune path leaves it 0. */
     float model_hold_duty;
     /* SR-10: true when commanded_duty is positive but heater_output rendered
      * the relay OFF for the whole current window (on-time under the minimum
@@ -523,8 +525,11 @@ typedef struct {
      * a populated window instead of one sample wide. */
     float progress_window_min_c;
     float progress_window_max_c;
-    float progress_window_min_err_c; /* G1QUICK-M3: smallest (setpoint - reading) seen in this window; a below-rail window is judged only if it stayed at least E_MIN. Reset with the window */
-    float progress_window_hold_s;    /* G1QUICK-M3: sum over the window ticks of the model hold duty fraction (hold / rail, capped at 1) x dt; 0 for a zone without a model. Reset with progress_window_duty_s */
+    /* G1QUICK-M4: the below-rail probe tracker (its own window, separate from the progress window) and its output. All zero = idle; reset, restart_windows and probe_clear zero them together. */
+    bool  g1_probe;          /* output: the executor commands this zone at its rail while set */
+    bool  g1_probe_new;      /* set at the probe start; the executor reads and clears it to log once per probe */
+    bool  bq_active;
+    float bq_start_c, bq_start_sp_c, bq_start_lead_c, bq_elapsed_s, bq_duty_s, bq_hold_s;
     float progress_window_duty_s;   /* g12 gate: sum over the window ticks of (commanded duty / rail) x dt; the window-average duty fraction is this over progress_window_elapsed_s */
     float progress_window_ct_s;     /* g1ct: seconds of this window with a fresh, usable CT reading at or above the absolute threshold (ct_g4_threshold_a); the zone element carried current. Reset with the window */
     float g1s_n, g1s_t, g1s_y, g1s_tt, g1s_ty; /* g1ct gate G-F: least-squares slope of the reading over the guard 1 window as running sums (samples, sum t, sum y, sum t^2, sum t*y; t in minutes from the window start, y relative to the window's first reading). Reset with the window */
@@ -680,6 +685,11 @@ void thermal_guard_restart_windows(thermal_guard_state_t *state);
  * (TODO.md 6A.3: "no auto-recovery when the condition clears"). Resets
  * every window too, so the zone starts the next run clean. */
 void thermal_guard_clear(thermal_guard_state_t *state);
+/* G1QUICK-M4: drop the below-rail probe and its tracker (every place that resets the guard 1 window state does this too). */
+void thermal_guard_probe_clear(thermal_guard_state_t *state);
+#ifndef ESP_PLATFORM
+extern int g1_probe_starts; /* host sims only: probes started since the counter was last zeroed (never read by firmware) */
+#endif
 
 /* onezone1a: the guard 1 window's least-squares slope is at least -0.5 C/min (the same G-F gate guard 1's own current relief uses); false when the window is too short to define one. */
 bool thermal_guard_g1_window_not_falling(const thermal_guard_state_t *state);

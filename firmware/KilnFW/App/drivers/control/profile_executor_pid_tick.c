@@ -279,7 +279,7 @@ float pid_family_zone_tick(zone_runtime_t *z, uint8_t zi, const pid_cfg_t *cfg,
          * z->last_pid_terms.ff, is deliberately used as u_desired: it is
          * the actual physical thing that must not step. */
         if (z->ff_membership_changed) {
-            seed_bumpless_with_ff(z, zi, z->duty);
+            seed_bumpless_with_ff(z, zi, z->guard_state.g1_probe ? z->pid_duty : z->duty);
             /* Same bump-transfer bookkeeping as the other reseed paths
              * (reload_zone_config()'s gain/model reloads, resume()) --
              * without this, pid_fuzzy_prepare_gains()'s next tick rescales
@@ -301,6 +301,10 @@ float pid_family_zone_tick(zone_runtime_t *z, uint8_t zi, const pid_cfg_t *cfg,
         duty = pid_update_terms_ex(&z->pid_state, cfg, zone_commanded_setpoint_c(z, zi), z->actual_c, dt_s,
                                    u_ff, ff_hold, &z->last_pid_terms, s_exec.schedule_held,
                                    exec_hold_freeze_min_rate_c_per_min(z));
+        z->pid_duty = duty;
+        /* G1QUICK-M4: below-rail probe: the zone is commanded at its rail while the guard asks for it. The PID above keeps computing from its own state (its anti-windup sees its own output, so the
+         * release hands back its undisturbed duty); the bootstrap cap, load-cap boost, first-heat limit, minimum on-time and heat-block rules below still apply after the override. */
+        if (z->guard_state.g1_probe && s_exec.state == PROFILE_EXEC_RUNNING && !z->rt_active) duty = 1.0f;
         duty = at_bp_cap_duty(zi, duty); /* E3i: bootstrap cold cap, identity elsewhere */
     } else {
         z->pid_sensor_outage = true;

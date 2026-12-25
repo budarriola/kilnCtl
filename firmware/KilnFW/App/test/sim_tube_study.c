@@ -2297,15 +2297,15 @@ static void part_blind_tc(void)
             fire_out_t o;
             s_dump_mode = (getenv("KILN_G12_DUMP") && ci == 3 && ct == 0 && ((ki == 0 && si == 1) || (ki == 1 && si == 0))) ? (ki == 0 ? 1 : 2) : 0;
             s_ct_force = ct != 0;
-            firing(&k_cfgs[ci], z, fz_on, seg, ns, &fs, 1800.0, -1, 60.0, &o);
+            g1_probe_starts = 0; firing(&k_cfgs[ci], z, fz_on, seg, ns, &fs, 1800.0, -1, 60.0, &o);
             s_ct_force = false;
             s_dump_mode = 0;
-            if (!o.injected && getenv("KILN_G1Q_HEALTHY")) { printf("G1Q healthy firing %s | CT %s: trips %d, first %s at %.0f s, max true %.0f C\n", k_cfgs[ci].name, ct ? "on" : "off", o.false_trips, o.tripped ? esp_reason_name(o.trip_reason) : "none", o.trip_t, (double)o.s_max); continue; }
+            if (!o.injected && getenv("KILN_G1Q_HEALTHY")) { printf("G1Q healthy firing %s | CT %s: trips %d, first %s at %.0f s, max true (any zone, whole run) %.0f C, run end %.0f s = %d h %02d min, below-rail probes %d\n", k_cfgs[ci].name, ct ? "on" : "off", o.false_trips, o.tripped ? esp_reason_name(o.trip_reason) : "none", o.trip_t, (double)o.s_max_any, o.t_run_end, (int)(o.t_run_end / 3600.0), (int)fmod(o.t_run_end / 60.0, 60.0), g1_probe_starts); continue; }
             if (!o.injected) { printf("| %s | %s | %s | %s | (not injected) |\n", k_cfgs[ci].name, kinds[ki].rd, sc[si].name, ct ? "on" : "off"); continue; }
             if (!o.tripped) { printf("| %s | %s | %s | %s | NOT DETECTED | - | - | - | - | %.0f | - | %d |\n", k_cfgs[ci].name, kinds[ki].rd, sc[si].name, ct ? "on" : "off", (double)o.s_max, o.false_trips); }
             else printf("| %s | %s | %s | %s | %s%s z%d | %.0f | %.0f | %.0f | %.0f | %.0f | %.0f | %d |\n", k_cfgs[ci].name, kinds[ki].rd, sc[si].name, ct ? "on" : "off", o.trip_pico ? "PICO " : "ESP ",
                          o.trip_pico ? pico_reason_name(o.trip_reason) : esp_reason_name(o.trip_reason), o.trip_zone, o.trip_t, (double)o.s_at_trip, (double)o.e_at_trip, (double)o.rd_at_trip, (double)o.s_max, (double)o.s_max_post, o.false_trips);
-            if (g1q && o.tripped) printf("    G1Q row %s | %s | CT %s: guard %s at %.0f s (%d:%02d), true field %.0f C\n", k_cfgs[ci].name, sc[si].name, ct ? "on" : "off", o.trip_pico ? pico_reason_name(o.trip_reason) : esp_reason_name(o.trip_reason), o.trip_t, (int)(o.trip_t / 3600.0), (int)fmod(o.trip_t / 60.0, 60.0), (double)o.s_max);
+            if (g1q && o.tripped) printf("    G1Q row %s | %s | CT %s: guard %s at %.0f s (%d:%02d), true field %.0f C, probes %d\n", k_cfgs[ci].name, sc[si].name, ct ? "on" : "off", o.trip_pico ? pico_reason_name(o.trip_reason) : esp_reason_name(o.trip_reason), o.trip_t, (int)(o.trip_t / 3600.0), (int)fmod(o.trip_t / 60.0, 60.0), (double)o.s_max, g1_probe_starts);
             if (o.false_trips > 0) { printf("    (pre-injection trips of the row above, injected at %.0f s)\n", o.inj_t); print_trips(&o.g, o.inj_t); }
             /* KNOWN GAP (measured, reported, not gated): a noisy-frozen reading AT the setpoint of a hold (si 1) is invisible to every ESP guard (inside the arrival band, not falling, g7 beaten by the noise) and
              * only Pico S2 stops it, after about 6000 s and up to 1415 C true field. Every other row must be caught by an ESP guard before the true field leaves its fault temperature by 100 C. */
@@ -2376,10 +2376,10 @@ static void g1q_rows(const char *plant, int ci, bool onez, unsigned want_kind)
         fault_spec_t fs = {F_TC_FROZEN_NOISY, 0, at_c[si], false, false, 0.0f};
         fire_out_t o;
         s_ct_force = ct != 0;
-        firing(&k_cfgs[ci], z, fz_on, seg, ns, &fs, 1800.0, -1, 60.0, &o);
+        g1_probe_starts = 0; firing(&k_cfgs[ci], z, fz_on, seg, ns, &fs, 1800.0, -1, 60.0, &o);
         s_ct_force = false;
         const char *gn = o.tripped ? (o.trip_pico ? pico_reason_name(o.trip_reason) : esp_reason_name(o.trip_reason)) : "none";
-        printf("| %s | own gains | frozen +0.3 C noise | %s | CT %s | %s%s z%d | %.0f | true at trip %.0f | max true %.0f |\n", plant, si == 0 ? "300 C ramp" : "1150 C row", ct ? "on" : "off", o.tripped ? (o.trip_pico ? "PICO " : "ESP ") : "", gn, o.trip_zone, o.trip_t, (double)o.s_at_trip, (double)o.s_max);
+        printf("| %s | own gains | frozen +0.3 C noise | %s | CT %s | %s%s z%d | %.0f | true at trip %.0f | max true %.0f | probes %d |\n", plant, si == 0 ? "300 C ramp" : "1150 C row", ct ? "on" : "off", o.tripped ? (o.trip_pico ? "PICO " : "ESP ") : "", gn, o.trip_zone, o.trip_t, (double)o.s_at_trip, (double)o.s_max, g1_probe_starts);
         if (!o.injected) { TEST_CHECK(false, "g1quick: injected"); continue; }
         bool pinned = false;
         for (size_t q = 0; q < sizeof(k_g1q_pins) / sizeof(k_g1q_pins[0]); q++) {
