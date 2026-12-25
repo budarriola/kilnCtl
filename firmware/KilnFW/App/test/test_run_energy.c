@@ -1134,6 +1134,9 @@ static void below_run(sim_t *s, uint32_t sec, double pwr_w, uint64_t key)
     for (int i = 0; i < NZ; i++) { s_duty[i] = 1.0f; }
     s->pico_valid = true;
     s->pico_power_w = (float)pwr_w;
+    /* PICOPWR: the estimate's mirror of the Pico's 120 s window fills from zero (full window as divisor). Warm it before the run so the
+     * thresholds below are tested on a full window, as on a kiln that has been powered for two minutes or more. */
+    for (int i = 0; i < 130; i++) { s->pico_wh += pwr_w / 3600.0; sim_tick(s, 1000u); }
     sim_tick(s, 1000u);
     s->pico_wh += pwr_w / 3600.0; /* the counter also covers the second before the run's first tick */
     start_run(s, key);
