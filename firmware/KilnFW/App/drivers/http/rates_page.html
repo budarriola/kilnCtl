@@ -354,8 +354,8 @@ function rtNowText(model, rate, decimals) {
         if (r.ok) return null;
         return r.text().then(function (t) {
           var msg = (t || ('HTTP ' + r.status)).trim();
-          if (r.status === 409) msg += ' -- the stored schedule file is unreadable or was rejected at boot. An admin can discard the rejected file ' +
-            '(POST /api/cfgfs/discard_rejected?store=energy_rates.dat, see docs/ENERGY_RATES.md); if the board only ran out of memory at boot, restart it.';
+          if (r.status === 409) msg += ' -- the saved rate file on the board is unreadable or was rejected at startup, so saving is blocked. ' +
+            'Restart the controller; if it stays blocked, an admin must discard the damaged rate file (the steps are in the rates document, ENERGY_RATES).';
           throw new Error(msg);
         });
       })
