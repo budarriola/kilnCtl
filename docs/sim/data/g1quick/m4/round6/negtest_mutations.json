@@ -1,0 +1,86 @@
+[
+{
+"name": "r6_win_no_lead",
+"file": "firmware/KilnFW/App/drivers/control/thermal_guard.c",
+"find": "const float delta_comp = delta + (lead_c - state->g1_pr_w_lead_c);\n    if (delta_comp < delta) delta = delta_comp;",
+"replace": "(void)lead_c;",
+"expect": "  FAIL .*test_thermal_guard.c"
+},
+{
+"name": "r6_win_no_ct_relief",
+"file": "firmware/KilnFW/App/drivers/control/thermal_guard.c",
+"find": "!g1ct_relief_core(state->g1_pr_duty_s, state->g1_pr_ct_s, state->g1_pr_sn, state->g1_pr_st, state->g1_pr_sy, state->g1_pr_stt, state->g1_pr_sty, in);",
+"replace": "true;",
+"expect": "  FAIL .*test_thermal_guard.c"
+},
+{
+"name": "r6_win_no_slow_climb",
+"file": "firmware/KilnFW/App/drivers/control/thermal_guard.c",
+"find": "rate = THERMAL_GUARD_SLOW_CLIMB_RATE_C_PER_MIN;\n    const float expected = rate * elapsed_min;\n    *delta_o",
+"replace": "(void)0;\n    const float expected = rate * elapsed_min;\n    *delta_o",
+"expect": "  FAIL .*test_thermal_guard.c"
+},
+{
+"name": "r6_win_relaxed_ignored",
+"file": "firmware/KilnFW/App/drivers/control/thermal_guard.c",
+"find": "!in->progress_rise_check_relaxed && !in->finish_short && !in->g1_defer &&\n           !g1ct_relief_core(state->g1_pr_duty_s",
+"replace": "!in->finish_short && !in->g1_defer &&\n           !g1ct_relief_core(state->g1_pr_duty_s",
+"expect": "  FAIL .*test_thermal_guard.c"
+},
+{
+"name": "r6_win_ct_never_counted",
+"file": "firmware/KilnFW/App/drivers/control/thermal_guard.c",
+"find": "state->g1_pr_ct_s += in->dt_s;",
+"replace": "(void)0;",
+"expect": "  FAIL .*test_thermal_guard.c"
+},
+{
+"name": "r6_win_duty_sum_not_reset",
+"file": "firmware/KilnFW/App/drivers/control/thermal_guard.c",
+"find": "state->g1_pr_duty_s = state->g1_pr_ct_s = 0.0f;\n            state->g1_pr_min_duty = isfinite(",
+"replace": "state->g1_pr_ct_s = 0.0f;\n            state->g1_pr_min_duty = isfinite(",
+"expect": "  FAIL .*test_thermal_guard.c"
+},
+{
+"name": "r6_conversion_during_probe",
+"file": "firmware/KilnFW/App/drivers/control/thermal_guard.c",
+"find": "in->g1_probe_ok && !state->g1_probe && !in->sp_cooling",
+"replace": "in->g1_probe_ok && !in->sp_cooling",
+"expect": "  FAIL .*test_thermal_guard.c"
+},
+{
+"name": "r6_g2_kept_at_probe_end",
+"file": "firmware/KilnFW/App/drivers/control/thermal_guard.c",
+"find": "kept when the probe ends */\n            state->g2_armed = false;",
+"replace": "kept when the probe ends */",
+"expect": "  FAIL .*test_thermal_guard.c"
+},
+{
+"name": "r6_min_duty_seed_pid",
+"file": "firmware/KilnFW/App/drivers/control/thermal_guard.c",
+"find": "state->g1_pr_min_duty = 1.0f;",
+"replace": "state->g1_pr_min_duty = isfinite(in->commanded_duty) ? in->commanded_duty : 0.0f;",
+"expect": "  FAIL .*test_thermal_guard.c"
+},
+{
+"name": "r6_own_window_forced",
+"file": "firmware/KilnFW/App/drivers/control/thermal_guard.c",
+"find": "if (in->g1_pid_duty > 0.0f) return in->g1_pid_duty < c ? in->g1_pid_duty : c;\n    return c;",
+"replace": "return c;",
+"expect": "  FAIL .*test_thermal_guard.c"
+},
+{
+"name": "r6_probe_end_restarts_window",
+"file": "firmware/KilnFW/App/drivers/control/thermal_guard.c",
+"find": "/* round 6: guard 1's own window is fed the PID duty during a probe, so it is kept when the probe ends */",
+"replace": "state->progress_window_active = false;",
+"expect": "  FAIL .*test_thermal_guard.c"
+},
+{
+"name": "r6_latch_forced_duty",
+"file": "firmware/KilnFW/App/drivers/control/profile_executor_ramp_assist.c",
+"find": "(z->guard_state.g1_probe ? z->pid_duty : z->duty) >= EXEC_FINISH_SHORT_DUTY_MIN /* round 6: a probe's forced 1.0 is not the zone's own duty */ && arrival_finish_short_corroborated(",
+"replace": "z->duty >= EXEC_FINISH_SHORT_DUTY_MIN && arrival_finish_short_corroborated(",
+"expect": "  FAIL .*test_profile_executor_prestart.c"
+}
+]
