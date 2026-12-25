@@ -34,6 +34,13 @@ static void test_lookup_tier_real_routes(void) {
     TEST_CHECK(http_auth_lookup_tier("/api/zones", HTTP_GET, &tier) && tier == ROUTE_TIER_ADMIN,
                "GET /api/zones is ADMIN in route_tier_table.h (a config dump, not telemetry)");
 
+    TEST_CHECK(http_auth_lookup_tier("/settings/rates", HTTP_GET, &tier) && tier == ROUTE_TIER_ADMIN,
+               "GET /settings/rates (the rate editor page shell) is ADMIN like every settings page");
+    TEST_CHECK(http_auth_lookup_tier("/api/rates", HTTP_GET, &tier) && tier == ROUTE_TIER_OPEN,
+               "GET /api/rates is OPEN (the schedule is monitoring information)");
+    TEST_CHECK(http_auth_lookup_tier("/api/rates", HTTP_POST, &tier) && tier == ROUTE_TIER_ADMIN,
+               "POST /api/rates is ADMIN");
+
     TEST_CHECK(!http_auth_lookup_tier("/api/does_not_exist", HTTP_GET, &tier),
                "a uri with no row returns false, not a guessed tier");
 
@@ -493,7 +500,7 @@ static void test_decision_counts_as_activity(void) {
 // exactly the sixteen static shells, GET only, never an /api/ route, never an
 // unlisted non-/api GET (a future download/export route stays fail-closed).
 static void test_page_shell_allowlist(void) {
-    TEST_CHECK(PAGE_SHELL_URI_COUNT == 16, "kPageShellUris lists exactly the 16 static page shells");
+    TEST_CHECK(PAGE_SHELL_URI_COUNT == 17, "kPageShellUris lists exactly the 17 static page shells");
     for (size_t i = 0; i < PAGE_SHELL_URI_COUNT; i++) {
         const char *uri = kPageShellUris[i];
         route_tier_t tier = ROUTE_TIER_OPEN;
@@ -518,7 +525,7 @@ static void test_page_shell_allowlist(void) {
             shells++;
         }
     }
-    TEST_CHECK(shells == 16, "exactly 16 table rows resolve as page shells");
+    TEST_CHECK(shells == 17, "exactly 17 table rows resolve as page shells");
     TEST_CHECK(!http_auth_is_page_shell_get("/api/zones", HTTP_GET), "GET /api/zones is not a page shell");
     TEST_CHECK(!http_auth_is_page_shell_get("/api/autotune", HTTP_GET), "GET /api/autotune is not a page shell");
     TEST_CHECK(!http_auth_is_page_shell_get("/settings/export", HTTP_GET),

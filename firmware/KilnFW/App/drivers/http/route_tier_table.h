@@ -462,6 +462,7 @@ static const route_tier_entry_t kRouteTierTable[] = {
     ROUTE_TIER("/settings", HTTP_GET, ROUTE_TIER_ADMIN),
     ROUTE_TIER("/settings/backup", HTTP_GET, ROUTE_TIER_ADMIN),
     ROUTE_TIER("/settings/display", HTTP_GET, ROUTE_TIER_ADMIN),
+    ROUTE_TIER("/settings/rates", HTTP_GET, ROUTE_TIER_ADMIN), /* rates_page.html (docs/ENERGY_RATES.md r2); the schedule itself is open at GET /api/rates */
     ROUTE_TIER("/settings/zones", HTTP_GET, ROUTE_TIER_ADMIN),
     /* Kiln-config selector + management page, split out of main_page.html
      * 2026-09-18 (kiln_cfg_http.c). Same tier as every other settings page
@@ -522,6 +523,7 @@ static const char *const kPageShellUris[] = {
     PAGE_SHELL_URI("/settings"),
     PAGE_SHELL_URI("/settings/backup"),
     PAGE_SHELL_URI("/settings/display"),
+    PAGE_SHELL_URI("/settings/rates"),
     PAGE_SHELL_URI("/settings/zones"),
     PAGE_SHELL_URI("/settings/kiln_configs"),
     PAGE_SHELL_URI("/settings/safety"),

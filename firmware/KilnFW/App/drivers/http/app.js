@@ -346,6 +346,23 @@
     return t + ' left, done around ' + window.kcDoneAround(remainingS, nowMs);
   };
   // KCDUR_END
+  // KCRATE_BEGIN
+  // The electricity-rate matching rule of docs/ENERGY_RATES.md, in the browser's LOCAL time. schedule is the GET /api/rates shape ({default_price, entries:[{months,
+  // days, start_min, end_min, price}]}); date is a Date (default now). The FIRST entry in list order whose month bit, day bit and [start_min, end_min) window all
+  // match wins, else default_price. Month bit 0 = January; day bit 0 = Monday (getDay() is 0 = Sunday, hence (getDay() + 6) % 7). Returns {price, index}: price in
+  // the schedule's integer unit, index the matching entry or -1 for the default (0 price = "not set").
+  window.kcRatePriceAt = function (schedule, date) {
+    var d = date || new Date();
+    var def = schedule && Number(schedule.default_price) > 0 ? Number(schedule.default_price) : 0;
+    var entries = schedule && Array.isArray(schedule.entries) ? schedule.entries : [];
+    var month = d.getMonth(), wd = (d.getDay() + 6) % 7, minute = d.getHours() * 60 + d.getMinutes();
+    for (var i = 0; i < entries.length; i++) {
+      var e = entries[i];
+      if (((e.months >> month) & 1) && ((e.days >> wd) & 1) && minute >= e.start_min && minute < e.end_min) return { price: e.price, index: i };
+    }
+    return { price: def, index: -1 };
+  };
+  // KCRATE_END
 
   window.kcIsAuthCancelled = function (err) {
     return !!(err && err.name === 'AuthCancelled');

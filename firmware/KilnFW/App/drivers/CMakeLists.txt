@@ -99,6 +99,7 @@ if(NOT CMAKE_BUILD_EARLY_EXPANSION)
         "http/diagnostics_page.html" "http/safety_page.html"
         "http/settings_page.html" "http/backup_page.html"
         "http/settings_display_page.html"
+        "http/rates_page.html"
         "http/safety_commissioning_page.html"
         "http/safety_config_page.html"
         "http/zones_page.html"

@@ -1,0 +1,416 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>kilnCtl - Electricity rates</title>
+<link rel="stylesheet" href="/theme.css">
+<script>(function(){var t=localStorage.getItem('kilnctl-theme');if(t)document.documentElement.setAttribute('data-theme',t);})();</script>
+<!-- docs/ENERGY_RATES.md (package r2): the editor for GET/POST /api/rates. The device validates and stores the schedule; the firing cost is
+     computed in the browser from it (kcRatePriceAt in app.js). Same shared chrome as every other settings page. -->
+<script defer src="/nav.js"></script>
+<script defer src="/app.js"></script>
+<style>
+  :root {
+    --bg: #fff; --fg: #111; --muted: #444; --border: #888; --button-bg: #f2f2f2;
+    --card-bg: #f7f7f7; --input-bg: #fff; --input-border: #999;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: var(--ui-bg); --fg: var(--ui-text-primary); --muted: var(--ui-text-secondary);
+      --border: var(--ui-text-secondary); --button-bg: var(--ui-card); --card-bg: var(--ui-card);
+      --input-bg: var(--ui-card); --input-border: var(--ui-text-secondary);
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: var(--ui-bg); --fg: var(--ui-text-primary); --muted: var(--ui-text-secondary);
+    --border: var(--ui-text-secondary); --button-bg: var(--ui-card); --card-bg: var(--ui-card);
+    --input-bg: var(--ui-card); --input-border: var(--ui-text-secondary);
+  }
+  *, *::before, *::after { box-sizing: border-box; }
+  body { font-family: sans-serif; width: min(100% - 2rem, var(--kc-shell-max)); margin: 2em auto; background: var(--bg); color: var(--fg); }
+  h1 { font-size: 1.2em; }
+  h2 { font-size: 1em; margin-top: 1.6em; }
+  p { color: var(--muted); }
+  label { display: block; margin-top: 0.7em; font-weight: bold; font-size: 0.9em; }
+  input[type="text"], input[type="time"], textarea {
+    width: 100%; padding: 0.5em; font-size: 1em; min-height: 2.4em;
+    background: var(--input-bg); color: var(--fg); border: 1px solid var(--input-border); border-radius: var(--ui-radius);
+  }
+  textarea { font-family: monospace; min-height: 10em; }
+  .hint { font-size: 0.8em; font-weight: normal; color: var(--muted); margin: 0.2em 0 0; }
+  .rt-chk { display: inline-flex; align-items: center; min-height: 32px; gap: 0.3em; font-weight: normal; margin: 0.2em 0.6em 0 0; }
+  .rt-chk input { width: auto; margin: 0; }
+  .rt-row { margin-top: 0.8em; }
+  .rt-head { display: flex; flex-wrap: wrap; gap: 0.4em; align-items: center; justify-content: space-between; }
+  .rt-times { display: flex; gap: 0.6em; flex-wrap: wrap; }
+  .rt-times > div { flex: 1 1 8em; }
+  .rt-err { color: var(--ui-bad, #b00020); font-size: 0.9em; margin-top: 0.6em; }
+  .rt-now { font-size: 1em; color: var(--fg); }
+  .rt-status { font-size: 0.85em; margin-left: 0.6em; }
+  .rt-btns button { margin: 0.3em 0.3em 0 0; }
+</style>
+</head>
+<body>
+<button id="themeBtn" class="theme-btn" title="Toggle dark/light theme"></button>
+
+<h1>Electricity rates</h1>
+<p>Your price per kWh by month, day and time of day. The kiln uses it only to show what a firing costs; it never changes how the kiln fires.</p>
+<p class="hint" id="rtLoggedOut" hidden>Log in as admin to change the schedule. You can still look at it.</p>
+
+<div class="card">
+  <div class="rt-times">
+    <div><label for="rtCur">Currency symbol (1 to 3 characters)</label><input type="text" id="rtCur" maxlength="3" autocomplete="off"></div>
+    <div><label for="rtDef">Default price per kWh</label><input type="text" id="rtDef" inputmode="decimal" autocomplete="off"></div>
+  </div>
+  <label for="rtNote">Note, for example the plan name (up to 40 characters)</label>
+  <input type="text" id="rtNote" maxlength="40" autocomplete="off">
+  <p class="hint">The default price applies when no period below matches. A default of 0 means not set: no cost is shown at those times.</p>
+</div>
+
+<h2>Rate periods</h2>
+<p>The first matching period, from the top, sets the price. Use move up and move down to change the order. A period cannot run past midnight: enter an
+evening-to-morning period as two rows, one ending at midnight and one starting at midnight.</p>
+<div id="rtRows"></div>
+<div class="rt-btns"><button type="button" id="rtAdd">Add period</button></div>
+<p class="rt-err" id="rtErr" hidden></p>
+
+<h2>What applies now</h2>
+<div class="card"><div class="rt-now" id="rtNow">Loading...</div></div>
+
+<div class="rt-btns">
+  <button type="button" id="rtSave">Save</button><span id="rtStatus" class="rt-status"></span>
+</div>
+
+<h2>Import or export</h2>
+<p>Paste a schedule as JSON (the same shape the board serves at /api/rates) and load it into the form, or copy the form as JSON. Nothing is saved until you press Save.</p>
+<textarea id="rtJson" spellcheck="false" autocomplete="off"></textarea>
+<div class="rt-btns"><button type="button" id="rtLoad">Load into form</button><button type="button" id="rtCopy">Copy</button><span id="rtJsonStatus" class="rt-status"></span></div>
+
+<script>
+/* RATES_FORM_BEGIN */
+var RT_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+var RT_DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+var RT_MONTHS_ALL = 4095, RT_MONTHS_SUMMER = 992, RT_MONTHS_WINTER = 3103; // Jun to Oct, Nov to May
+var RT_DAYS_ALL = 127, RT_DAYS_WEEKDAYS = 31, RT_DAYS_WEEKEND = 96;
+var RT_PRICE_MAX = 60000, RT_MAX_ENTRIES = 24, RT_BODY_MAX = 2048;
+var RT_UNIT_DECIMALS = 4;
+var RT_CTRL = /[\u0000-\u001f\u007f-\u009f]/;
+function rtCount(s) { return Array.from(String(s)).length; }
+// Typed decimal currency per kWh -> integer units. {ok, units, err}; more than 4 decimals is refused, never rounded.
+function rtParsePrice(text, decimals) {
+  var dec = decimals === undefined ? RT_UNIT_DECIMALS : decimals;
+  var t = String(text === undefined || text === null ? '' : text).trim();
+  if (t === '') return { ok: false, err: 'enter a price' };
+  var m = /^(\d*)(?:\.(\d*))?$/.exec(t);
+  if (!m || (m[1] === '' && (m[2] === undefined || m[2] === ''))) return { ok: false, err: 'a price is a number such as 0.4372' };
+  var frac = m[2] || '';
+  if (frac.length > dec) return { ok: false, err: 'a price has at most ' + dec + ' decimals' };
+  while (frac.length < dec) frac += '0';
+  var units = parseInt((m[1] || '0') + frac, 10);
+  if (!isFinite(units) || units > RT_PRICE_MAX) return { ok: false, err: 'price is above the largest allowed (' + rtFmtPrice(RT_PRICE_MAX, dec) + ')' };
+  return { ok: true, units: units };
+}
+// Integer units -> decimal text, at least 2 and at most 4 decimals ("0.4372", "0.30").
+function rtFmtPrice(units, decimals) {
+  var dec = decimals === undefined ? RT_UNIT_DECIMALS : decimals;
+  var s = String(Math.max(0, Math.round(Number(units) || 0)));
+  while (s.length <= dec) s = '0' + s;
+  var f = s.slice(s.length - dec);
+  while (f.length > 2 && f.charAt(f.length - 1) === '0') f = f.slice(0, -1);
+  return s.slice(0, s.length - dec) + '.' + f;
+}
+// "HH:MM" -> minutes. For an END time, 00:00 and 24:00 mean the end of the day (1440). null when not a time.
+function rtParseTime(text, isEnd) {
+  var m = /^(\d{1,2}):(\d{2})$/.exec(String(text || '').trim());
+  if (!m) return null;
+  var h = parseInt(m[1], 10), mi = parseInt(m[2], 10), v = h * 60 + mi;
+  if (mi > 59 || h > 24 || v > 1440) return null;
+  if (isEnd && v === 0) return 1440;
+  if (!isEnd && v === 1440) return null;
+  return v;
+}
+function rtTimeText(min) { // minutes -> "HH:MM" for a time input; 1440 shows as 00:00
+  var v = Number(min) % 1440;
+  return (v < 600 ? '0' : '') + Math.floor(v / 60) + ':' + (v % 60 < 10 ? '0' : '') + (v % 60);
+}
+function rtClock(min) { // 12-hour label; 0 and 1440 read as midnight
+  if (min === 1440) return 'midnight (end of day)';
+  if (min === 0) return 'midnight';
+  var h = Math.floor(min / 60), mi = min % 60;
+  return (h % 12 === 0 ? 12 : h % 12) + ':' + (mi < 10 ? '0' : '') + mi + ' ' + (h < 12 ? 'AM' : 'PM');
+}
+function rtMaskText(mask, names, all) {
+  if (mask === all) return 'every ' + (names.length === 12 ? 'month' : 'day');
+  var out = [];
+  for (var i = 0; i < names.length; i++) if ((mask >> i) & 1) out.push(names[i]);
+  return out.join(' ');
+}
+// First error in the device's own rules (docs/ENERGY_RATES.md), or ''. model: {currency, note, default_price, entries[]}, prices in integer units.
+function rtValidate(model) {
+  var c = String(model.currency === undefined ? '' : model.currency);
+  if (rtCount(c) < 1 || rtCount(c) > 3) return 'Currency symbol must be 1 to 3 characters.';
+  if (c.trim() === '' || RT_CTRL.test(c)) return 'Currency symbol must be visible characters.';
+  if (/[\ud800-\udfff]/.test(c) || /[\ud800-\udfff]/.test(String(model.note || ''))) return 'Currency and note use plain characters only (no emoji).';
+  var n = String(model.note === undefined ? '' : model.note);
+  if (rtCount(n) > 40) return 'Note is at most 40 characters.';
+  if (RT_CTRL.test(n)) return 'Note cannot contain control characters.';
+  var d = model.default_price;
+  if (!(typeof d === 'number' && d >= 0 && d <= RT_PRICE_MAX && Math.floor(d) === d)) return 'Default price must be 0 to ' + rtFmtPrice(RT_PRICE_MAX) + '.';
+  var es = model.entries || [];
+  if (es.length > RT_MAX_ENTRIES) return 'At most ' + RT_MAX_ENTRIES + ' rate periods.';
+  for (var i = 0; i < es.length; i++) {
+    var e = es[i], w = 'Period ' + (i + 1) + ': ';
+    if (!(e.months >= 1 && e.months <= 4095)) return w + 'choose at least one month.';
+    if (!(e.days >= 1 && e.days <= 127)) return w + 'choose at least one day.';
+    if (!(e.start_min >= 0 && e.start_min <= 1439)) return w + 'enter a start time.';
+    if (!(e.end_min >= 1 && e.end_min <= 1440)) return w + 'enter an end time (midnight means the end of the day).';
+    if (e.end_min <= e.start_min) return w + 'the end must be after the start. A period cannot run past midnight: enter it as two periods.';
+    if (!(e.price >= 1 && e.price <= RT_PRICE_MAX && Math.floor(e.price) === e.price)) return w + 'price must be above 0 and at most ' + rtFmtPrice(RT_PRICE_MAX) + '.';
+  }
+  return '';
+}
+// The urlencoded POST /api/rates body.
+function rtFormBody(model) {
+  var es = model.entries || [];
+  var b = 'currency=' + encodeURIComponent(model.currency) + '&note=' + encodeURIComponent(model.note) +
+          '&default_price=' + model.default_price + '&n=' + es.length;
+  for (var i = 0; i < es.length; i++) {
+    var e = es[i];
+    b += '&e' + i + '=' + [e.months, e.days, e.start_min, e.end_min, e.price].join('%2C');
+  }
+  return b;
+}
+// The GET shape back into a model (for the form and for pasted JSON). {ok, model, err}.
+function rtFromJson(obj) {
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return { ok: false, err: 'Not a schedule object.' };
+  if (obj.v !== undefined && obj.v !== 1) return { ok: false, err: 'Unknown schedule version.' };
+  if (!Array.isArray(obj.entries)) return { ok: false, err: 'The schedule has no "entries" list.' };
+  var m = { currency: String(obj.currency === undefined ? '$' : obj.currency), note: String(obj.note === undefined ? '' : obj.note),
+            default_price: Number(obj.default_price === undefined ? 0 : obj.default_price), entries: [] };
+  for (var i = 0; i < obj.entries.length; i++) {
+    var e = obj.entries[i] || {};
+    m.entries.push({ months: Number(e.months), days: Number(e.days), start_min: Number(e.start_min), end_min: Number(e.end_min), price: Number(e.price) });
+  }
+  var err = rtValidate(m);
+  return err ? { ok: false, err: err, model: m } : { ok: true, model: m };
+}
+function rtToJson(model) {
+  return { v: 1, currency: model.currency, note: model.note, default_price: model.default_price, entries: model.entries };
+}
+// What applies at `date`: text for the "what applies now" line. price units; rate = kcRatePriceAt's {price, index}.
+function rtNowText(model, rate, decimals) {
+  if (rate.price === 0) return 'No price is set for this time, so no cost is shown.';
+  var t = model.currency + rtFmtPrice(rate.price, decimals) + ' per kWh, ';
+  if (rate.index < 0) return t + 'the default price (no period matches).';
+  var e = model.entries[rate.index];
+  return t + 'from period ' + (rate.index + 1) + ' (' + rtClock(e.start_min) + ' to ' + rtClock(e.end_min) + ').';
+}
+/* RATES_FORM_END */
+
+(function () {
+  var rowsEl = document.getElementById('rtRows'), errEl = document.getElementById('rtErr'), nowEl = document.getElementById('rtNow');
+  var statusEl = document.getElementById('rtStatus'), jsonEl = document.getElementById('rtJson'), jsonStatus = document.getElementById('rtJsonStatus');
+  var cur = document.getElementById('rtCur'), note = document.getElementById('rtNote'), def = document.getElementById('rtDef');
+  var saveBtn = document.getElementById('rtSave'), addBtn = document.getElementById('rtAdd');
+  var maxEntries = RT_MAX_ENTRIES, decimals = RT_UNIT_DECIMALS, loadedOk = false, rows = [];
+  var kcDirty = false, kcEditSeq = 0;
+  window.addEventListener('beforeunload', function (e) {
+    if (!kcDirty) return undefined;
+    e.preventDefault(); e.returnValue = ''; return '';
+  });
+  function touch() { kcDirty = true; kcEditSeq++; refresh(); }
+
+  function maskFromBoxes(boxes) { var m = 0; boxes.forEach(function (b, i) { if (b.checked) m |= (1 << i); }); return m; }
+  function setBoxes(boxes, mask) { boxes.forEach(function (b, i) { b.checked = ((mask >> i) & 1) === 1; }); }
+  function isAdmin() { return window.kcSessionRole === 'admin'; }
+
+  function mkChecks(names, cls) {
+    var box = document.createElement('div'), boxes = [];
+    names.forEach(function (n) {
+      var l = document.createElement('label'); l.className = 'rt-chk';
+      var c = document.createElement('input'); c.type = 'checkbox'; c.addEventListener('change', touch);
+      l.appendChild(c); l.appendChild(document.createTextNode(n)); box.appendChild(l); boxes.push(c);
+    });
+    return { box: box, boxes: boxes };
+  }
+  function btn(text, fn) { var b = document.createElement('button'); b.type = 'button'; b.textContent = text; b.addEventListener('click', fn); return b; }
+
+  function addRow(e) {
+    var r = { el: document.createElement('div') };
+    r.el.className = 'card rt-row';
+    var head = document.createElement('div'); head.className = 'rt-head';
+    r.title = document.createElement('strong'); head.appendChild(r.title);
+    var hb = document.createElement('span'); hb.className = 'rt-btns';
+    hb.appendChild(btn('Move up', function () { move(r, -1); }));
+    hb.appendChild(btn('Move down', function () { move(r, 1); }));
+    hb.appendChild(btn('Remove', function () { rows.splice(rows.indexOf(r), 1); r.el.remove(); renumber(); touch(); }));
+    head.appendChild(hb); r.el.appendChild(head);
+    var ml = document.createElement('label'); ml.textContent = 'Months'; r.el.appendChild(ml);
+    var mc = mkChecks(RT_MONTHS); r.months = mc.boxes; r.el.appendChild(mc.box);
+    var mb = document.createElement('div'); mb.className = 'rt-btns';
+    [['All', RT_MONTHS_ALL], ['Summer Jun to Oct', RT_MONTHS_SUMMER], ['Winter Nov to May', RT_MONTHS_WINTER]].forEach(function (q) {
+      mb.appendChild(btn(q[0], function () { setBoxes(r.months, q[1]); touch(); }));
+    });
+    r.el.appendChild(mb);
+    var dl = document.createElement('label'); dl.textContent = 'Days'; r.el.appendChild(dl);
+    var dc = mkChecks(RT_DAYS); r.days = dc.boxes; r.el.appendChild(dc.box);
+    var db = document.createElement('div'); db.className = 'rt-btns';
+    [['All', RT_DAYS_ALL], ['Weekdays', RT_DAYS_WEEKDAYS], ['Weekend', RT_DAYS_WEEKEND]].forEach(function (q) {
+      db.appendChild(btn(q[0], function () { setBoxes(r.days, q[1]); touch(); }));
+    });
+    r.el.appendChild(db);
+    var tm = document.createElement('div'); tm.className = 'rt-times';
+    function field(label, el, hint) {
+      var d = document.createElement('div'), l = document.createElement('label'); l.textContent = label; d.appendChild(l); d.appendChild(el);
+      if (hint) { var h = document.createElement('p'); h.className = 'hint'; h.textContent = hint; d.appendChild(h); }
+      tm.appendChild(d);
+    }
+    r.start = document.createElement('input'); r.start.type = 'time';
+    r.end = document.createElement('input'); r.end.type = 'time';
+    r.price = document.createElement('input'); r.price.type = 'text'; r.price.inputMode = 'decimal'; r.price.autocomplete = 'off';
+    field('Start', r.start); field('End', r.end, '00:00 as the end means midnight, the end of the day.'); field('Price per kWh', r.price);
+    [r.start, r.end, r.price].forEach(function (i) { i.addEventListener('input', touch); i.addEventListener('change', touch); });
+    r.el.appendChild(tm);
+    setBoxes(r.months, e ? e.months : RT_MONTHS_ALL); setBoxes(r.days, e ? e.days : RT_DAYS_ALL);
+    r.start.value = e ? rtTimeText(e.start_min) : '00:00'; r.end.value = e ? rtTimeText(e.end_min) : '';
+    r.price.value = e ? rtFmtPrice(e.price, decimals) : '';
+    rows.push(r); rowsEl.appendChild(r.el); renumber();
+  }
+  function renumber() {
+    rows.forEach(function (r, i) { r.title.textContent = 'Period ' + (i + 1); });
+    addBtn.disabled = !isAdmin() || rows.length >= maxEntries;
+  }
+  function move(r, d) {
+    var i = rows.indexOf(r), j = i + d;
+    if (j < 0 || j >= rows.length) return;
+    rows.splice(i, 1); rows.splice(j, 0, r);
+    rows.forEach(function (x) { rowsEl.appendChild(x.el); });
+    renumber(); touch();
+  }
+  // Read the form into a model; {model, err} where err is the first problem (typed text first, then the device's rules).
+  function readForm() {
+    var m = { currency: cur.value, note: note.value, default_price: 0, entries: [] };
+    var dp = def.value.trim() === '' ? { ok: true, units: 0 } : rtParsePrice(def.value, decimals);
+    if (!dp.ok) return { model: m, err: 'Default price: ' + dp.err + '.' };
+    m.default_price = dp.units;
+    for (var i = 0; i < rows.length; i++) {
+      var r = rows[i], w = 'Period ' + (i + 1) + ': ';
+      var p = rtParsePrice(r.price.value, decimals);
+      if (!p.ok) return { model: m, err: w + p.err + '.' };
+      var s = rtParseTime(r.start.value, false), en = rtParseTime(r.end.value, true);
+      if (s === null) return { model: m, err: w + 'enter a start time.' };
+      if (en === null) return { model: m, err: w + 'enter an end time (midnight means the end of the day).' };
+      m.entries.push({ months: maskFromBoxes(r.months), days: maskFromBoxes(r.days), start_min: s, end_min: en, price: p.units });
+    }
+    return { model: m, err: rtValidate(m) };
+  }
+  function fillForm(m) {
+    cur.value = m.currency; note.value = m.note; def.value = m.default_price ? rtFmtPrice(m.default_price, decimals) : '';
+    rows.splice(0).forEach(function (r) { r.el.remove(); });
+    m.entries.forEach(addRow); renumber();
+  }
+  function setEditable() {
+    var ok = isAdmin();
+    document.getElementById('rtLoggedOut').hidden = ok;
+    [cur, note, def, saveBtn, document.getElementById('rtLoad')].forEach(function (e) { e.disabled = !ok; });
+    rowsEl.querySelectorAll('input, button').forEach(function (e) { e.disabled = !ok; });
+    renumber();
+  }
+  function refresh() {
+    var f = readForm();
+    errEl.hidden = !f.err; errEl.textContent = f.err || '';
+    if (f.err) { nowEl.textContent = 'Fix the problem above to see the price that applies now.'; }
+    else if (loadedOk) { nowEl.textContent = rtNowText(f.model, window.kcRatePriceAt ? window.kcRatePriceAt(f.model, new Date()) : { price: 0, index: -1 }, decimals); }
+    setEditable();
+  }
+
+  function load() {
+    fetch('/api/rates').then(function (r) {
+      if (!r.ok) throw new Error('load failed: HTTP ' + r.status);
+      return r.json();
+    }).then(function (d) {
+      if (typeof d.max_entries === 'number') maxEntries = d.max_entries;
+      if (typeof d.price_unit === 'number' && d.price_unit > 0) decimals = Math.max(0, Math.round(-Math.log10(d.price_unit)));
+      var r = rtFromJson(d);
+      if (!r.model) throw new Error('bad schedule');
+      loadedOk = true; fillForm(r.model); kcDirty = false; refresh();
+    }).catch(function (err) {
+      if (window.kcIsAuthCancelled && window.kcIsAuthCancelled(err)) return;
+      nowEl.textContent = '(could not load the schedule)';
+    });
+  }
+
+  saveBtn.addEventListener('click', function () {
+    if (!loadedOk) { statusEl.textContent = 'Schedule not loaded yet -- reload the page before saving.'; return; }
+    var f = readForm();
+    if (f.err) { statusEl.textContent = 'Not saved: ' + f.err; return; }
+    var body = rtFormBody(f.model);
+    if (body.length > RT_BODY_MAX) { statusEl.textContent = 'Not saved: the schedule is too large.'; return; }
+    statusEl.textContent = 'Saving...';
+    var seq = kcEditSeq;
+    fetch('/api/rates', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: body })
+      .then(function (r) {
+        if (r.ok) return null;
+        return r.text().then(function (t) {
+          var msg = (t || ('HTTP ' + r.status)).trim();
+          if (r.status === 409) msg += ' -- the stored schedule file is unreadable or was rejected at boot. An admin can discard the rejected file ' +
+            '(POST /api/cfgfs/discard_rejected?store=energy_rates.dat, see docs/ENERGY_RATES.md); if the board only ran out of memory at boot, restart it.';
+          throw new Error(msg);
+        });
+      })
+      .then(function () {
+        if (kcEditSeq === seq) { kcDirty = false; statusEl.textContent = 'Saved.'; }
+        else statusEl.textContent = 'Saved. You made further edits while saving -- they are not saved yet.';
+      })
+      .catch(function (err) {
+        if (window.kcIsAuthCancelled && window.kcIsAuthCancelled(err)) { statusEl.textContent = 'Sign-in cancelled -- not saved.'; return; }
+        statusEl.textContent = 'Not saved: ' + (err && err.message ? err.message : 'try again.');
+      });
+  });
+  addBtn.addEventListener('click', function () { if (rows.length < maxEntries) { addRow(null); touch(); } });
+  [cur, note, def].forEach(function (i) { i.addEventListener('input', touch); });
+  document.getElementById('rtCopy').addEventListener('click', function () {
+    var f = readForm();
+    if (f.err) { jsonStatus.textContent = f.err; return; }
+    jsonEl.value = JSON.stringify(rtToJson(f.model), null, 1);
+    jsonEl.select();
+    var done = function () { jsonStatus.textContent = 'Copied.'; };
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(jsonEl.value).then(done, function () { jsonStatus.textContent = 'Select the text and copy it.'; });
+    else { try { document.execCommand('copy'); done(); } catch (e) { jsonStatus.textContent = 'Select the text and copy it.'; } }
+  });
+  document.getElementById('rtLoad').addEventListener('click', function () {
+    var obj;
+    try { obj = JSON.parse(jsonEl.value); } catch (e) { jsonStatus.textContent = 'That is not valid JSON.'; return; }
+    var r = rtFromJson(obj);
+    if (!r.ok) { jsonStatus.textContent = r.err; return; }
+    if (r.model.entries.length > maxEntries) { jsonStatus.textContent = 'At most ' + maxEntries + ' rate periods.'; return; }
+    fillForm(r.model); jsonStatus.textContent = 'Loaded into the form. Press Save to keep it.'; touch();
+  });
+  window.addEventListener('kc-admin-role', setEditable);
+  window.addEventListener('kc-logout', setEditable);
+  setInterval(function () { setEditable(); if (loadedOk) refresh(); }, 30000); // role arrives from the session poll; the line follows the clock
+  setEditable();
+  load();
+})();
+</script>
+
+<script>
+(function () {
+  var btn = document.getElementById('themeBtn');
+  function isDark(t) { return t === 'dark' || (!t && matchMedia('(prefers-color-scheme: dark)').matches); }
+  function apply(t) {
+    if (t) document.documentElement.setAttribute('data-theme', t);
+    else document.documentElement.removeAttribute('data-theme');
+    btn.textContent = isDark(t) ? '☀ Theme: Dark (switch to light)' : '🌙 Theme: Light (switch to dark)';
+  }
+  apply(localStorage.getItem('kilnctl-theme'));
+  btn.addEventListener('click', function () {
+    var next = isDark(document.documentElement.getAttribute('data-theme')) ? 'light' : 'dark';
+    localStorage.setItem('kilnctl-theme', next);
+    apply(next);
+  });
+})();
+</script>
+</body>
+</html>

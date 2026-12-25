@@ -24,6 +24,8 @@ extern const uint8_t settings_page_html_gz_start[] asm("_binary_settings_page_ht
 extern const uint8_t settings_page_html_gz_end[] asm("_binary_settings_page_html_gz_end");
 extern const uint8_t settings_display_page_html_gz_start[] asm("_binary_settings_display_page_html_gz_start");
 extern const uint8_t settings_display_page_html_gz_end[] asm("_binary_settings_display_page_html_gz_end");
+extern const uint8_t rates_page_html_gz_start[] asm("_binary_rates_page_html_gz_start");
+extern const uint8_t rates_page_html_gz_end[] asm("_binary_rates_page_html_gz_end");
 
 /* Same content-negotiation shape as diagnostics_http.c's send_gz_page():
  * web_client_accepts_gzip() covers the "no Accept-Encoding header" (legal,
@@ -59,6 +61,12 @@ static esp_err_t settings_display_page_get_handler(httpd_req_t *req)
 {
     return send_gz_page(req, "settings_display_page.html", settings_display_page_html_gz_start,
                         settings_display_page_html_gz_end);
+}
+
+/* GET /settings/rates -- the electricity-rate editor (docs/ENERGY_RATES.md, package r2). Static page; the data is GET/POST /api/rates. */
+static esp_err_t settings_rates_page_get_handler(httpd_req_t *req)
+{
+    return send_gz_page(req, "rates_page.html", rates_page_html_gz_start, rates_page_html_gz_end);
 }
 
 /* POST /api/settings/tz -- 2026-08-30, PROFILES.md "Scheduled start +
@@ -279,6 +287,9 @@ esp_err_t settings_http_start(void)
     static const httpd_uri_t display_uri = {
         .uri = "/settings/display", .method = HTTP_GET, .handler = settings_display_page_get_handler,
     };
+    static const httpd_uri_t rates_uri = {
+        .uri = "/settings/rates", .method = HTTP_GET, .handler = settings_rates_page_get_handler,
+    };
     static const httpd_uri_t tz_uri = {
         .uri = "/api/settings/tz", .method = HTTP_POST, .handler = settings_tz_post_handler,
     };
@@ -297,6 +308,11 @@ esp_err_t settings_http_start(void)
     err = kiln_http_register(server, &display_uri);
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "httpd_register_uri_handler(/settings/display) failed: %s", esp_err_to_name(err));
+        return err;
+    }
+    err = kiln_http_register(server, &rates_uri);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "httpd_register_uri_handler(/settings/rates) failed: %s", esp_err_to_name(err));
         return err;
     }
     err = kiln_http_register(server, &tz_uri);

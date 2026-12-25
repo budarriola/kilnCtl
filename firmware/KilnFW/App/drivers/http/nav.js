@@ -146,6 +146,7 @@
         // either menu item visibly landed on the same document. They now
         // point at genuinely different routes.
         { href: '/settings/display', label: 'Display (theme & units)' },
+        { href: '/settings/rates', label: 'Electricity rates' },
         // WEB_AUTH_PLAN.md section 6: the admin password/settings page.
         { href: '/settings/security', label: 'Security (passwords & PINs)' },
         // Relabelled from "Reset" 2026-09-18. /settings carries a Reboot
