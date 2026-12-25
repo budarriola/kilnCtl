@@ -267,8 +267,8 @@ Current 8 values, no refit. Error = plant minus log (negative: plant too cold). 
 | 12.0 | top | 4.67 / 6.21 | -4.1 | -1.5 | -4.5 | -5.9 | -6.1 | -5.1 | -4.0 |
 | 6.5 | bottom / mid / top | 5.88 / 9.69 / 9.26 RMS, worst 7.46 / 11.37 / 11.22 | | | | | | | |
 
-Reading: the plant cools too fast in the mid and top zones (readings 65 to 160 C), by 8 to 9 C worst at 8.5 C ambient. Ambient plus or minus 2 C moves that by about 1.8 C RMS; even at 12 C (the upper bound of the evidence) mid and top stay at 4.9 / 4.7 C RMS, above the RMS limit 3 (the worst-case limit 8 is met only at 10.5 C and above). So ambient does not explain the miss for the mid and top zones. The bottom zone is within the limits only if the room was 10.5 C or warmer. At 8.5 C the error in the old window (first 6 h 07 min) is 1.3 / 1.6 / 2.2 C RMS as before; the old limits were met only because the window ended before the plant error grew.
-The error peaks at 12 to 14 h and then shrinks: the shape error is in the 100 to 200 C range, not in the final approach to ambient.
+Reading: the plant cools too fast in the mid and top zones, by 8 to 9 C worst at 8.5 C ambient. Ambient plus or minus 2 C moves that by about 1.8 C RMS; even at 12 C (the upper bound of the evidence) mid and top stay at 4.9 / 4.7 C RMS, above the RMS limit 3 (the worst-case limit 8 is met only at 10.5 C and above). So ambient does not explain the miss for the mid and top zones. The bottom zone is within the limits only if the room was 10.5 C or warmer. At 8.5 C the error in the old window (first 6 h 07 min) is 1.3 / 1.6 / 2.2 C RMS as before; the old limits were met only because the window ended before the plant error grew.
+The error grows from 8 h to 14 h after the stop, while the mid and top readings fall from about 320 C to about 120 C, peaks at 14 h (117 / 120 C) and then shrinks: the shape error lies in the 320 to 120 C range, not in the final approach to ambient.
 
 ### What the late cool-down can and cannot determine
 RMS change of the plant prediction for a +10 % change of one value (C, bottom / mid / top; `sensitivity_cool18.py`). A value is fixed by a window only if its effect there is large and not copied by another value.
@@ -298,11 +298,20 @@ Brick loss at low temperature: the late data constrain it (see above) but togeth
 | Cool-down (whole 17 h 54 min), bottom | 3 / 8 | **3.5** / 5.9 | 2.8 / 5.0 |
 | Cool-down, mid | 3 / 8 | **6.5** / **9.5** | **4.0** / 8.1 |
 | Cool-down, top | 3 / 8 | **6.3** / **9.4** | **4.8** / **14.6** |
-| Hold-energy ratio (total) | pin 0.50 to 0.70 | 0.56 | 0.56 |
-| Heating-only hold-out, cool-down RMS / worst | 6 / 13 | 11.6 / 14.4 / 16.0 and 15.6 / 28.4 / 29.4 | same (the check refits from heating data only) |
-| Without-late-climb hold-out, late climb | 10 / 16 | 32.6 / 2.0 / 8.8 and 38.0 / 4.6 / 18.1 | same |
+| Hold-energy ratio (total, Python `validate.py` hold loop) | pin 0.50 to 0.70 | 0.56 | 0.56 |
 
-Candidate values (M, msb, hx, Fx, beta0, mdot, ar2, tube_rho): 82989, 0.344, 22.97, 0.157, 0.475, 2.28, 0.0311, 9020 (current 81427, 0.365, 23.00, 0.226, 0.317, 2.45, 0.0269, 9694). The extended window pulls the plume share up and the radiative exchange down and trades heating accuracy (top worst 12.1 C) for cool-down accuracy, and still misses. **Conclusion: the miss is structural, not a parameter or ambient problem.** The structure cools the mid and top zones too fast between about 200 and 100 C (they hold heat longer in the log), and no setting of the 8 values removes that without breaking the heating. A fix needs a structure change (for example a slower store coupling to the mid and top zones or a temperature dependent loss), which was not tried (outside this task). The committed values, the C plant and every row above are unchanged. The two older numbers "cool-down 1.30 / 1.60 / 2.24 C RMS" in the validation table remain true for the first 6 h 07 min only.
+Hold ratio: 0.56 is the Python hold loop (`fit/validate.py`, 0.557 on the old and on the extended copy alike); the documented 0.57 is the C closed-loop plant and the Python figure quoted above was 0.59, so the three differ by loop implementation, not by data (I did not trace the 0.59).
+
+Hold-outs of the check itself (`fit/check_holdouts.py`; each is a refit by the check from the current values, so it belongs to the window, not to either value set; RMS / worst C, bottom / mid / top):
+
+| Hold-out | Limit | Old window (6 h 07 min), reproduced today | Extended window (17 h 54 min) |
+|---|---|---|---|
+| Heating-only fit, predicts cool-down | 6 / 13 | 13.7 / 23.0 / 22.5 and 15.6 / 28.4 / 29.4 | 11.6 / 14.4 / 16.0 and 15.6 / 28.4 / 29.4 |
+| Fit without the late climb, predicts the climb | 10 / 16 | 4.5 / 5.8 / 9.3 and 6.3 / 9.1 / 12.8 (ok) | 32.6 / 2.0 / 8.8 and 38.0 / 4.6 / 18.1 |
+
+Meaning: with 12 h of cool-down in the fit, the best 8-value fit without the late climb gives up the bottom zone climb to fit the cool-down (msb 0.215, beta0 0.81, Fx 0.49 against 0.38, 0.28, 0.22 on the old window), the same sign of conflict as the refit above. It is not a poor minimum: the fit from the current values, from the old-window values and from a random start all end at rms 3.554 with the same values (none on a bound); the old window reproduces the documented 4.5 / 5.8 / 9.3, so the cut of the extended copy is right (`noclimb_starts_cool18.py`).
+
+Candidate values (M, msb, hx, Fx, beta0, mdot, ar2, tube_rho): 82989, 0.344, 22.97, 0.157, 0.475, 2.28, 0.0311, 9020 (current 81427, 0.365, 23.00, 0.226, 0.317, 2.45, 0.0269, 9694). The extended window pulls the plume share up and the radiative exchange down and trades heating accuracy (top worst 12.1 C) for cool-down accuracy, and still misses. **Conclusion: the miss is structural, not a parameter or ambient problem.** The structure cools the mid and top zones too fast between about 320 and 120 C (they hold heat longer in the log), and no setting of the 8 values removes that without breaking the heating. A fix needs a structure change (for example a slower store coupling to the mid and top zones or a temperature dependent loss), which was not tried (outside this task). The committed values, the C plant and every row above are unchanged. The two older numbers "cool-down 1.30 / 1.60 / 2.24 C RMS" in the validation table remain true for the first 6 h 07 min only.
 Gates not run: `check_holdouts.py` limits were evaluated on the 17 h 54 min data instead of 6 h 07 min; `gen_replay.py` fails with a relative `--work` path (use an absolute one). No new check or gate was added, so no negative test was needed.
 
 ## Round 7 changes (Opus review 3)
