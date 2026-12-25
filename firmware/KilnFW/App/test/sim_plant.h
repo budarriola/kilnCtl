@@ -114,31 +114,7 @@ typedef struct {
     float tube_h_conv_w_m2k;   /* natural convection on the outside (default 6) */
     float tube_wire_d_mm;      /* TC wire / junction lump diameter, mm (default 3.26, 8 AWG) */
     float tube_wire_eps;       /* wire emissivity (default 0.6, oxidised alloy) */
-    /* WALL SLAB (ownerkiln only, docs/sim/OWNERKILN_MODEL.md; SIM_NODE_THREE zones inside sim_kiln_step only). slab_dx_m == 0 (the default, every existing plant) bypasses
-     * everything below exactly: the load node loses g_la_w_per_c to ambient as before. slab_dx_m > 0: the load node is the HOT FACE of a 1-D slab of SIM_SLAB_N nodes of
-     * insulating firebrick (cell thickness slab_dx_m, mass area slab_area_m2 = actual, conduction area slab_area_eff_m2 = actual with the floor / lid loss multipliers applied),
-     * conductivity sim_slab_k at each segment's own mean temperature, skin loss slab_skin_h to ambient from the outer face. The load node loses only through the slab (and
-     * lid_rad_w_per_k4), g_la_w_per_c is unused. slab_water_frac x brick mass = water, latent heat absorbed as a node passes 95 to 115 C (once, refilled only by reset). */
-    float slab_dx_m;
-    float slab_area_m2;
-    float slab_area_eff_m2;
-    float slab_rho_kg_m3;
-    float slab_cp_j_per_kgk;
-    float slab_skin_h_w_m2k;
-    float slab_water_frac;
-    float slab_hi_scale;      /* conductivity bracket: growth above 598 C scaled by this (0 = 1: nominal) */
-    float lid_rad_w_per_k4;   /* lid and peephole loss from the hot face, W per K^4 (T^4 - Tamb^4) */
 } sim_plant_cfg_t;
-#define SIM_SLAB_N 4
-#define SIM_SLAB_T_WET_LO 95.0
-#define SIM_SLAB_T_WET_HI 115.0
-#define SIM_SLAB_LATENT_J_PER_KG 2.26e6
-/* K-23 class insulating firebrick conductivity, W/mK, at the mean temperature of a wall segment (C); growth above 598 C scaled by hi_scale (0 or 1 = nominal). ASSUMED values. */
-double sim_slab_k(double t_mean_c, double hi_scale);
-/* Steady heat flow (W) from the hot face at l_c through the slab to ambient (the lid term excluded), and the slab node temperatures if t_out != NULL. */
-/* Outer skin temperature (C) when the outermost slab node is at t3_c. */
-double sim_slab_skin_c(const sim_plant_cfg_t *p, double t3_c);
-double sim_slab_q_for_hot_face(const sim_plant_cfg_t *p, double l_c, double *t_out);
 #define SIM_TUBE_NONE 0
 #define SIM_TUBE_TWO_STAGE 1
 #define SIM_PLANT_DIST_MAX 8
@@ -166,8 +142,6 @@ typedef struct {
      * SIM_NODE_LEGACY, which never reads them). */
     float load_c;          /* soak-mass node L (refractory + ware) -- ground truth no real installation can see */
     float sensor_node_c;   /* sensor tip node S, BEFORE the transport delay/lag pipeline below is applied */
-    double slab_c[SIM_SLAB_N];   /* wall slab node temperatures (only when cfg->slab_dx_m > 0), node 0 next to the hot face */
-    double slab_hwm_c[SIM_SLAB_N]; /* highest temperature the node has been taken to inside the wet window: below it the node's water is gone */
 } sim_plant_state_t;
 
 /* Starts both element_c and sensor_c at ambient_c, clears the delay ring. */
@@ -334,6 +308,33 @@ typedef struct {
     float extra_loss_w_per_c;          /* S1: additional linear lid/top loss on the element, W per C above ambient; 0 disables */
 } sim_kiln_zone_cfg_t;
 
+/* ownerkiln round 4 plant (docs/sim/OWNERKILN_MODEL.md, design: the Python model docs/sim/data/ownerkiln/fit/model.py). ok4.on == false (the default, every other plant) bypasses
+ * everything: sim_kiln_step / sim_kiln_reading_c / sim_kiln_set_uniform / sim_kiln_reset behave exactly as before. ok4.on: the three zones are ONE coupled implicit system of
+ * SIM_OK4_N nodes (per zone a hot-face node H that gets the heater power and drives the thermocouple, an internal-mass node M, an 8-node cylindrical side wall; a floor slab on
+ * the bottom zone and a lid slab on the top), advanced by one backward-Euler step per sim_kiln_step with conductances frozen at the start of the step (the same scheme as the Python
+ * replay). Node order: H0 H1 H2, M0 M1 M2, side wall z=0..2, floor, lid. The zone plant configs only carry the tube sensor, the heater power and the ambient. */
+#define SIM_OK4_NW 8
+#define SIM_OK4_N (6 + 5 * SIM_OK4_NW)
+typedef struct {
+    bool on;
+    double mass_j_per_k;       /* internal mass M at 600 C (shelves, posts, ware) */
+    double mass_share[3];      /* bottom / mid / top share of M */
+    double hx_w_m2k;           /* convective exchange between neighbouring hot faces, W/m2K on the 0.268 m2 cross section */
+    double fx;                 /* radiative exchange factor (x 4 sigma Tm^3) */
+    double beta0;              /* upward plume share of the heater power at the 8 / (8 + 4 eps sigma T^3) reference */
+    double g_inf_w_per_k;      /* bottom infiltration (air in at the bottom, out at the top) */
+    double a_rad_m2;           /* top radiating opening */
+    double xgrow;              /* growth of both extra losses above 600 C relative to their law (1 = as run) */
+    double hiloss;             /* brick conductivity growth above 600 C scaled by this */
+    double wall_m;             /* brick thickness (side, floor, lid) */
+    double floor_k_mult, lid_k_mult;
+    double c_face_j_per_k;     /* hot face node capacity (elements + air) */
+    double am_m2_per_kjk;      /* radiating area of the internal mass per kJ/K */
+    double eps_skin;           /* jacket emissivity */
+    double power_slope_per_c[3]; /* heater power falls linearly with the hot face temperature (I(T)/I0), per C, hot face capped at 1400 C */
+    double offset_c[3];        /* reading offset: reading = bead - offset */
+} sim_ok4_cfg_t;
+
 typedef struct {
     int   zone_count;
     sim_kiln_zone_cfg_t zone[SIM_KILN_MAX_ZONES];
@@ -375,6 +376,7 @@ typedef struct {
      * is a plant artefact, not physics. Default false keeps the pre-S1 path
      * bit-identical; every big-kiln preset sets it. */
     bool compensated_accumulation;
+    sim_ok4_cfg_t ok4;                 /* ownerkiln round 4 plant; ok4.on == false (zero) = every other plant */
 } sim_kiln_cfg_t;
 
 typedef struct {
@@ -394,7 +396,11 @@ typedef struct {
     float             supply_mult;     /* current supply-walk multiplier (1.0 when disabled) */
     uint32_t          supply_rng;
     float             comp[SIM_KILN_MAX_ZONES][3]; /* Kahan carries for E, L, S (compensated_accumulation) */
+    double            ok4_t[SIM_OK4_N]; /* ok4 plant node temperatures (cfg->ok4.on only) */
 } sim_kiln_state_t;
+
+/* ok4 only: the jacket (skin) temperature of each of the five slabs (side bottom / mid / top, floor, lid), C. */
+void sim_ok4_skin_c(const sim_kiln_cfg_t *cfg, const sim_kiln_state_t *state, double out[5]);
 
 void sim_kiln_reset(sim_kiln_state_t *state, sim_kiln_cfg_t *cfg);
 

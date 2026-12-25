@@ -164,7 +164,8 @@ def test_normal_cycle_writes_everything(fake, tmp_path):
     assert r["z0_temp_c"] == "43.77" and r["z1_duty"] == "0.325" and r["at_phase"] == "bringup"
     assert r["at_flag_names"] == "flag_a|flag_b" and r["t_test_taken_c"] == "700.0" and r["t_test_stated_c"] == "800.0"
     assert r["safety_tc_c"] == "40.77" and r["uptime_s"] == "16487" and r["heap_free"] == "37947"
-    assert r["z0_amps"] == "0.0"  # a measured zero stays zero
+    assert r["ct0_amps"] == "0.0"  # a measured zero stays zero
+    assert r["z0_zone_amps"] == ""  # no ct_channel_map on this fake: the zone current is unknown, not guessed
     snap = json.load(open(d / "snapshot_start.json", encoding="utf-8"))
     assert "zones" in snap["bodies"] and "watchdog_cfg" in snap["errors"]  # 404 on the fake is recorded, not fatal
     assert {m for m, _ in fake.requests} == {"GET"}
@@ -176,7 +177,30 @@ def test_missing_values_are_empty_not_zero(fake, tmp_path):
     lg = make_logger(fake, tmp_path)
     lg.run(once=True)
     r = list(csv.DictReader(open(tmp_path / "run" / "readings.csv", encoding="utf-8")))[0]
-    assert r["z0_amps"] == "" and r["safety_tc_c"] == "" and r["t_test_taken_c"] == "" and r["est_remaining_s"] == ""
+    assert r["ct0_amps"] == "" and r["z0_zone_amps"] == "" and r["safety_tc_c"] == "" and r["t_test_taken_c"] == "" and r["est_remaining_s"] == ""
+
+
+def test_zone_amps_follow_the_ct_channel_map(fake, tmp_path):
+    """The z{i}_amps column used to hold CT channel i (logger bug, 2026-12-24 run): the owner's device maps CT0 to zone 2 (Mid), CT1 to zone 1 (Top), CT2 to zone 3 (Bottom)."""
+    fake.bodies["/api/status"] = dict(STATUS, ct_current_a=[14.34, 13.38, 14.68])
+    fake.bodies["/api/zones/ct_channel_map"] = {"mask": 7, "zone": [2, 1, 3], "relay": [2, 1, 3]}
+    lg = make_logger(fake, tmp_path)
+    lg.run(once=True)
+    r = list(csv.DictReader(open(tmp_path / "run" / "readings.csv", encoding="utf-8")))[0]
+    assert (r["ct0_amps"], r["ct1_amps"], r["ct2_amps"]) == ("14.34", "13.38", "14.68")
+    assert r["z0_zone_amps"] == "13.38"  # log zone 0 = device zone 1 = Top, measured by CT1
+    assert r["z1_zone_amps"] == "14.34"  # Mid, CT0
+    assert r["z2_zone_amps"] == "14.68"  # Bottom, CT2
+    assert lines(tmp_path / "run" / "poll.jsonl")[0]["ct_zone"] == [2, 1, 3]
+
+
+def test_unusable_ct_channel_map_leaves_zone_amps_empty(fake, tmp_path):
+    fake.bodies["/api/status"] = dict(STATUS, ct_current_a=[14.34, 13.38, 14.68])
+    fake.bodies["/api/zones/ct_channel_map"] = {"mask": 0, "zone": "none"}
+    lg = make_logger(fake, tmp_path)
+    lg.run(once=True)
+    r = list(csv.DictReader(open(tmp_path / "run" / "readings.csv", encoding="utf-8")))[0]
+    assert r["ct1_amps"] == "13.38" and r["z0_zone_amps"] == "" and r["z1_zone_amps"] == "" and r["z2_zone_amps"] == ""
 
 
 @pytest.mark.parametrize("method", ["POST", "PUT", "DELETE", "PATCH", "HEAD", "post"])

@@ -258,7 +258,7 @@ def _zone_map(body: Any) -> "dict[int, dict]":
 CSV_HEADER = (
     ["time_iso", "elapsed_s"]
     + [f"z{i}_{f}" for i in range(ZONES) for f in
-       ("temp_c", "setpoint_c", "duty", "relay_on", "amps", "mode", "faulted", "heat_blocked")]
+       ("temp_c", "setpoint_c", "duty", "relay_on", "zone_amps", "mode", "faulted", "heat_blocked")]
     + ["safety_tc_c", "enclosure_c", "power_w", "run_state", "segment", "segment_count", "target_c",
        "exec_elapsed_s", "ramp_lock_held", "ramp_lock_lagging_mask", "weak_release_mask",
        "exec_fault_reason", "exec_fault_guard",
@@ -268,10 +268,22 @@ CSV_HEADER = (
        "zone_blocked_mask", "link_age_ms", "link_frames_bad",
        "heap_free", "heap_min_free", "heap_spiram_free", "uptime_s", "reset_reason", "fw_version",
        "latency_s", "cycle_errors"]
+    # Raw CT channel currents, indexed by CT channel (NOT by zone). z{i}_zone_amps above is the zone's own current, mapped through
+    # the device's ct_channel_map; before 2026-12-24 the column z{i}_amps held ct_current_a[i], i.e. CT channel i, which the device maps to
+    # a different zone (CT0 = Mid, CT1 = Top on the owner's kiln): a run log older than that needs the map in its snapshot_start.json.
+    + [f"ct{i}_amps" for i in range(ZONES)]
     # Raw thermocouple channel readings from /api/status, always present (also while idle, when the
     # executor reports no zones). Appended last so older readers of the table keep their columns.
     + [f"ch{i}_temp_c" for i in range(ZONES)]
 )
+
+
+def ct_zone_from_map(body: Any) -> "Optional[list[int]]":
+    """The zone (1-based, as the device reports it) each CT channel measures, from /api/zones/ct_channel_map; None when unusable."""
+    z = body.get("zone") if isinstance(body, dict) else None
+    if isinstance(z, list) and len(z) >= ZONES and all(isinstance(v, int) and not isinstance(v, bool) for v in z[:ZONES]):
+        return [int(v) for v in z[:ZONES]]
+    return None
 
 
 def build_csv_row(rec: dict, elapsed_s: float, latency_s: float, cycle_errors: int) -> "dict[str, Any]":
@@ -305,8 +317,11 @@ def build_csv_row(rec: dict, elapsed_s: float, latency_s: float, cycle_errors: i
             if sp is None:
                 sp = _num(ex.get("target_c"))
             row[f"z{i}_setpoint_c"] = sp
-        if i < len(amps):
-            row[f"z{i}_amps"] = _num(amps[i])
+    ctz = rec.get("ct_zone")
+    for ch in range(min(ZONES, len(amps))):
+        row[f"ct{ch}_amps"] = _num(amps[ch])
+        if isinstance(ctz, list) and ch < len(ctz) and isinstance(ctz[ch], int) and 1 <= ctz[ch] <= ZONES:
+            row[f"z{ctz[ch] - 1}_zone_amps"] = _num(amps[ch])  # the device numbers zones from 1; the log's z0 is device zone 1
     chans = st.get("channels") if isinstance(st.get("channels"), list) else []
     for c in chans:
         if (isinstance(c, dict) and isinstance(c.get("channel"), int) and 0 <= c["channel"] < ZONES
@@ -471,6 +486,7 @@ class RunLogger:
         self.tracker = EventTracker()
         self.t0: Optional[float] = None
         self._last_relogins = 0
+        self.ct_zone: "Optional[list[int]]" = None  # CT channel -> zone, from the ct_channel_map of the snapshots
         self._denied_until: "dict[str, int]" = {}
         self._end_written = False
         os.makedirs(out_dir, exist_ok=True)
@@ -570,6 +586,8 @@ class RunLogger:
             if err is not None:
                 rec["errors"][err.endpoint] = err.msg
         rec["lat"] = lats
+        if self.ct_zone:
+            rec["ct_zone"] = self.ct_zone
         if "exec" in rec or "status" in rec:
             self._write_poll(rec)
             try:
@@ -626,6 +644,9 @@ class RunLogger:
                     snap["errors"]["autotune_trace_csv"] = f"HTTP {status}, {len(raw)} bytes, not saved"
             except Exception as exc:  # noqa: BLE001
                 snap["errors"]["autotune_trace_csv"] = str(exc)[:300]
+        ctz = ct_zone_from_map(snap["bodies"].get("ct_channel_map"))
+        if ctz:
+            self.ct_zone = ctz
         target = self.paths["snapshot_end.json" if end else "snapshot_start.json"]
         if os.path.exists(target):
             # never overwrite captured data: restart keeps the first snapshot, later ones get a suffix
@@ -727,7 +748,7 @@ def status_from_folder(folder: str) -> str:
              f"run={row['run_state']} segment={row['segment']}/{row['segment_count']} target={row['target_c']}"]
     for i in range(ZONES):
         parts.append(f"zone {i}: temp={row[f'z{i}_temp_c']} set={row[f'z{i}_setpoint_c']} "
-                     f"duty={row[f'z{i}_duty']} amps={row[f'z{i}_amps']}")
+                     f"duty={row[f'z{i}_duty']} amps={row[f'z{i}_zone_amps']}")
     parts.append(f"session: {_session_from_events(folder)}")
     parts.append(f"safety tc={row['safety_tc_c']} trip={row['trip_reason_words']} uptime={row['uptime_s']}")
     parts.append(f"autotune state={row['at_state']} phase={row['at_phase']} flags={row['at_flag_names']} "

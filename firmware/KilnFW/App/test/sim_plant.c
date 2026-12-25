@@ -45,7 +45,6 @@ void sim_plant_reset(sim_plant_state_t *state, const sim_plant_cfg_t *cfg)
     /* WI-1: harmless under SIM_NODE_LEGACY, which never reads these. */
     state->load_c = cfg->ambient_c;
     state->sensor_node_c = cfg->ambient_c;
-    for (int n = 0; n < SIM_SLAB_N; n++) state->slab_c[n] = cfg->ambient_c, state->slab_hwm_c[n] = SIM_SLAB_T_WET_LO;
 }
 
 /* ---- Protection tube (SIM_TUBE_TWO_STAGE, docs/sim/TUBE_LAG_STUDY.md) ----
@@ -213,142 +212,6 @@ void sim_plant_step(sim_plant_state_t *state, const sim_plant_cfg_t *cfg, float 
  * Three-node model (SCENARIO_SIMULATION.md sec 2.1). Opt-in via
  * cfg->node_model == SIM_NODE_THREE; sim_plant_step() above is completely
  * untouched and remains the SIM_NODE_LEGACY path. */
-/* ---- Wall slab (ownerkiln only, docs/sim/OWNERKILN_MODEL.md "Wall") ----
- * Insulating firebrick (K-23 class) conductivity against mean temperature, W/mK. ASSUMED typical values (the repo holds no data sheet):
- * 260 C 0.12, 540 C 0.14, 815 C 0.17, 1100 C 0.20, linear between and extended on the end segments' slopes; never below 0.09. Above 598 C the growth over k(598) is
- * multiplied by hi_scale (0.7 / 1.3 = the low / high bracket); below 598 C nothing changes. */
-double sim_slab_k(double t, double hi_scale)
-{
-    static const double tt[4] = {260.0, 540.0, 815.0, 1100.0}, kk[4] = {0.12, 0.14, 0.17, 0.20};
-    int i = 0;
-    while (i < 2 && t > tt[i + 1]) i++;
-    double k = kk[i] + (kk[i + 1] - kk[i]) / (tt[i + 1] - tt[i]) * (t - tt[i]);
-    if (k < 0.09) k = 0.09;
-    if (t > 598.0 && hi_scale > 0.0 && hi_scale != 1.0) {
-        const double k598 = 0.14 + 0.03 * (598.0 - 540.0) / 275.0;
-        k = k598 + hi_scale * (k - k598);
-    }
-    return k;
-}
-/* Conductance (W/K) of one slab segment of length len (m) between two temperatures. */
-static double slab_seg_g(const sim_plant_cfg_t *p, double ta, double tb, double len)
-{
-    return sim_slab_k(0.5 * (ta + tb), (double)p->slab_hi_scale) * (double)p->slab_area_eff_m2 / len;
-}
-/* Outer half cell in series with the skin; returns the heat flow from node 3 at t3 to ambient and the skin temperature. */
-static double slab_skin_flow(const sim_plant_cfg_t *p, double t3, double *ts_out)
-{
-    const double amb = (double)p->ambient_c, ha = (double)p->slab_skin_h_w_m2k * (double)p->slab_area_eff_m2, dx = (double)p->slab_dx_m;
-    double ts = 0.5 * (t3 + amb);
-    for (int it = 0; it < 3; it++) {
-        const double gh = slab_seg_g(p, t3, ts, 0.5 * dx);
-        ts = (gh * t3 + ha * amb) / (gh + ha);
-    }
-    const double gh = slab_seg_g(p, t3, ts, 0.5 * dx);
-    if (ts_out) *ts_out = ts;
-    return gh * (t3 - ts);
-}
-double sim_slab_skin_c(const sim_plant_cfg_t *p, double t3_c) { double ts; (void)slab_skin_flow(p, t3_c, &ts); return ts; }
-/* Slab node temperatures for a steady flow q (W) leaving to ambient: built from the outside in. Returns the hot-face temperature. */
-static double slab_chain_from_q(const sim_plant_cfg_t *p, double q, double *t)
-{
-    const double amb = (double)p->ambient_c, ha = (double)p->slab_skin_h_w_m2k * (double)p->slab_area_eff_m2, dx = (double)p->slab_dx_m;
-    double ts = amb + q / ha, tprev = ts, tn = ts;
-    for (int n = SIM_SLAB_N - 1; n >= 0; n--) {
-        const double len = (n == SIM_SLAB_N - 1) ? 0.5 * dx : dx;
-        tn = tprev + q / slab_seg_g(p, tprev, tprev + 1.0, len);
-        for (int it = 0; it < 3; it++) tn = tprev + q / slab_seg_g(p, tprev, tn, len);
-        t[n] = tn, tprev = tn;
-    }
-    double l = t[0] + q / slab_seg_g(p, t[0], t[0] + 1.0, 0.5 * dx);
-    for (int it = 0; it < 3; it++) l = t[0] + q / slab_seg_g(p, t[0], l, 0.5 * dx);
-    return l;
-}
-double sim_slab_q_for_hot_face(const sim_plant_cfg_t *p, double l_c, double *t_out)
-{
-    const double amb = (double)p->ambient_c;
-    double t[SIM_SLAB_N], lo = 0.0, hi = (l_c - amb) * (double)p->slab_skin_h_w_m2k * (double)p->slab_area_eff_m2;
-    if (hi <= 0.0) { if (t_out) for (int n = 0; n < SIM_SLAB_N; n++) t_out[n] = l_c; return 0.0; }
-    for (int it = 0; it < 60; it++) {
-        const double q = 0.5 * (lo + hi);
-        if (slab_chain_from_q(p, q, t) > l_c) hi = q; else lo = q;
-    }
-    const double q = 0.5 * (lo + hi);
-    const double l = slab_chain_from_q(p, q, t);
-    (void)l;
-    if (t_out) for (int n = 0; n < SIM_SLAB_N; n++) t_out[n] = t[n];
-    return q;
-}
-static double slab_lid_w(const sim_plant_cfg_t *p, double l)
-{
-    if (!(p->lid_rad_w_per_k4 > 0.0f)) return 0.0;
-    const double tk = l + 273.15, ak = (double)p->ambient_c + 273.15;
-    return (double)p->lid_rad_w_per_k4 * (tk * tk * tk * tk - ak * ak * ak * ak);
-}
-/* Steady hot-face temperature and slab nodes behind an element held at e (the element-load conductance feeds the slab flow plus the lid loss); returns the total loss from the hot face. */
-static double gt_wall_steady(const sim_plant_cfg_t *p, double e, double *l_out, double *t_out)
-{
-    const double amb = (double)p->ambient_c, gel = (double)p->g_el_w_per_c;
-    double l = e, lo = amb, hi = e, q = 0.0;
-    if (hi <= lo) { *l_out = e; for (int n = 0; n < SIM_SLAB_N; n++) t_out[n] = e; return 0.0; }
-    for (int it = 0; it < 50; it++) { /* bisection on the hot face: flow in through g_el = flow out through slab and lid */
-        l = 0.5 * (lo + hi);
-        q = sim_slab_q_for_hot_face(p, l, NULL) + slab_lid_w(p, l);
-        if (gel * (e - l) > q) lo = l; else hi = l;
-    }
-    l = 0.5 * (lo + hi);
-    q = sim_slab_q_for_hot_face(p, l, t_out) + slab_lid_w(p, l);
-    *l_out = l;
-    return q;
-}
-/* Brick specific heat against temperature, relative to its value at 600 C (the fitted slab_cp_j_per_kgk is the 600 C value). ASSUMED typical shape for alumina-silicate firebrick:
- * 0.78 at 0 C rising linearly to 1.0 at 600 C and to 1.18 at 1100 C, flat above. */
-static double slab_cp_factor(double t)
-{
-    const double f = t <= 600.0 ? 0.78 + 0.22 * (t < 0.0 ? 0.0 : t) / 600.0 : 1.0 + 0.18 * (t > 1100.0 ? 500.0 : t - 600.0) / 500.0;
-    return f;
-}
-/* One node taking E joules (negative = losing): its water (latent heat spread over SIM_SLAB_T_WET_LO..HI) is taken once, on the way up, never given back. */
-static void slab_node_apply(double *t, double *hwm, double c, double lk, double e)
-{
-    double tc = *t;
-    if (e <= 0.0 || lk <= 0.0) { *t = tc + e / c; return; }
-    for (int it = 0; it < 4 && e > 0.0; it++) {
-        double cap, lim;
-        if (tc < SIM_SLAB_T_WET_LO) { cap = c; lim = SIM_SLAB_T_WET_LO; }
-        else if (tc < SIM_SLAB_T_WET_HI) {
-            if (tc < *hwm) { cap = c; lim = *hwm < SIM_SLAB_T_WET_HI ? *hwm : SIM_SLAB_T_WET_HI; }
-            else { cap = c + lk; lim = SIM_SLAB_T_WET_HI; }
-        } else { tc += e / c; e = 0.0; break; }
-        const double need = cap * (lim - tc);
-        if (e >= need) { e -= need; tc = lim; if (cap > c) *hwm = lim; }
-        else { tc += e / cap; if (cap > c && tc > *hwm) *hwm = tc; e = 0.0; }
-    }
-    if (e > 0.0) tc += e / c;
-    *t = tc;
-}
-/* Heat flow from the hot face (l) into slab node 0 at the present slab state. */
-static double slab_q_in(const sim_plant_cfg_t *p, const sim_plant_state_t *st, double l)
-{
-    return slab_seg_g(p, l, st->slab_c[0], 0.5 * (double)p->slab_dx_m) * (l - st->slab_c[0]);
-}
-/* Advance the slab by dt_s with the hot face held at l (explicit, sub-stepped to at most 30 s: the fastest node pole is about 100 s at the hottest conductivity). */
-static void slab_step(const sim_plant_cfg_t *p, sim_plant_state_t *st, double l, double dt_s)
-{
-    const double dx = (double)p->slab_dx_m, rho = (double)p->slab_rho_kg_m3, cp = (double)p->slab_cp_j_per_kgk;
-    const double c = rho * cp * (double)p->slab_area_m2 * dx;
-    const double lk = (double)p->slab_water_frac * rho * (double)p->slab_area_m2 * dx * SIM_SLAB_LATENT_J_PER_KG / (SIM_SLAB_T_WET_HI - SIM_SLAB_T_WET_LO);
-    const int nsub = dt_s > 30.0 ? (int)ceil(dt_s / 30.0) : 1;
-    const double h = dt_s / (double)nsub;
-    for (int k = 0; k < nsub; k++) {
-        double q[SIM_SLAB_N + 1], ts;
-        q[0] = slab_q_in(p, st, l);
-        for (int n = 1; n < SIM_SLAB_N; n++) q[n] = slab_seg_g(p, st->slab_c[n - 1], st->slab_c[n], dx) * (st->slab_c[n - 1] - st->slab_c[n]);
-        q[SIM_SLAB_N] = slab_skin_flow(p, st->slab_c[SIM_SLAB_N - 1], &ts);
-        for (int n = 0; n < SIM_SLAB_N; n++) slab_node_apply(&st->slab_c[n], &st->slab_hwm_c[n], c * slab_cp_factor(st->slab_c[n]), lk, (q[n] - q[n + 1]) * h);
-    }
-}
-
 /* Shared by sim_plant_three_node_step() and sim_kiln_step() (credibility-gate
  * dwell-peak work, docs/audits/credibility_gate_dwell_peak_2026-10-07.md):
  * computes the E/L/S deltas from one common snapshot, WITHOUT applying them,
@@ -358,7 +221,7 @@ static void slab_step(const sim_plant_cfg_t *p, sim_plant_state_t *st, double l,
  * sim_kiln_step(); 0 for the single-zone step, which keeps that path
  * bit-identical to before this helper existed (adding +0.0f is exact). */
 static void three_node_deltas(const sim_plant_state_t *state, const sim_plant_cfg_t *cfg, float duty,
-                              float extra_in_w, float dt_s, float *dE, float *dL, float *dS, bool slab_on)
+                              float extra_in_w, float dt_s, float *dE, float *dL, float *dS)
 {
     if (duty < 0.0f) duty = 0.0f;
     if (duty > 1.0f) duty = 1.0f;
@@ -378,9 +241,6 @@ static void three_node_deltas(const sim_plant_state_t *state, const sim_plant_cf
     float p_in_w = duty * cfg->heater_power_w + extra_in_w;
 
     *dE = (p_in_w - cfg->g_el_w_per_c * (E - L) - cfg->g_ea_w_per_c * (E - Tamb)) / cfg->c_e_j_per_c * dt_s;
-    if (slab_on && cfg->slab_dx_m > 0.0f) { /* ownerkiln: the hot face loses through the wall slab and the lid term */
-        *dL = (float)(((double)cfg->g_el_w_per_c * (double)(E - L) - slab_q_in(cfg, state, (double)L) - slab_lid_w(cfg, (double)L)) / (double)c_l * (double)dt_s);
-    } else
     *dL = (cfg->g_el_w_per_c * (E - L) - cfg->g_la_w_per_c * (L - Tamb)) / c_l * dt_s;
     *dS = (g_se * (E - S) + g_sl * (L - S)) / cfg->c_s_j_per_c * dt_s;
 }
@@ -391,7 +251,7 @@ void sim_plant_three_node_step(sim_plant_state_t *state, const sim_plant_cfg_t *
      * balance equations cannot matter because none reads a field already
      * mutated by another. */
     float dE, dL, dS;
-    three_node_deltas(state, cfg, duty, 0.0f, dt_s, &dE, &dL, &dS, false); /* the single-zone step ignores the wall slab (docs/sim/OWNERKILN_MODEL.md) */
+    three_node_deltas(state, cfg, duty, 0.0f, dt_s, &dE, &dL, &dS);
 
     state->element_c += dE;
     state->load_c += dL;
@@ -495,6 +355,7 @@ void sim_kiln_reset(sim_kiln_state_t *state, sim_kiln_cfg_t *cfg)
     for (int i = 0; i < cfg->zone_count; i++) {
         sim_plant_reset(&state->zone[i], &cfg->zone[i].plant);
     }
+    if (cfg->ok4.on) for (int i = 0; i < SIM_OK4_N; i++) state->ok4_t[i] = (double)cfg->zone[0].plant.ambient_c;
     state->supply_mult = 1.0f;
     state->supply_rng = cfg->supply_walk_seed ? cfg->supply_walk_seed : 0x5eed1234u;
     for (int i = 0; i < SIM_KILN_MAX_ZONES; i++) state->weak_fraction[i] = 1.0f;
@@ -568,6 +429,224 @@ static double mm_pow_mult(double t)
     x = x < 0.0 ? 0.0 : (x > 1.0 ? 1.0 : x);
     return 1.0 + ((double)g_mm_pow_hi - 1.0) * x;
 }
+/* ---- ownerkiln round 4 plant (docs/sim/OWNERKILN_MODEL.md; port of docs/sim/data/ownerkiln/fit/model.py, which is the specification and the source of the fitted values) ----
+ * One coupled implicit system per sim_kiln_step. Everything here runs only when cfg->ok4.on. */
+#define OK4_SIG 5.670e-8                 /* Stefan-Boltzmann as props.py: 5.670e-8 (the tube keeps TUBE_SIGMA) */
+#define OK4_D_IN 0.584                   /* chamber diameter, m (owner's dimensions) */
+#define OK4_H_IN 0.737                   /* chamber height, m */
+static const double k_ok4_k_t[8] = {0.0, 200.0, 400.0, 600.0, 800.0, 1000.0, 1200.0, 1400.0};
+static const double k_ok4_k_v[8] = {0.110, 0.120, 0.135, 0.150, 0.165, 0.185, 0.205, 0.225};   /* K-23 class brick conductivity, W/mK (published 0.12 to 0.20 over 260 to 1100 C; +-25 % prior) */
+static const double k_ok4_cp_t[7] = {0.0, 200.0, 400.0, 600.0, 800.0, 1000.0, 1400.0};
+static const double k_ok4_cp_v[7] = {820.0, 930.0, 1000.0, 1050.0, 1090.0, 1120.0, 1160.0};    /* aluminosilicate brick cp, J/kgK */
+static const double k_ok4_fcp_v[7] = {750.0, 900.0, 1000.0, 1060.0, 1100.0, 1130.0, 1170.0};   /* cordierite furniture cp, J/kgK */
+#define OK4_RHO 500.0                    /* brick density kg/m3 (K-23 class 480 to 530) */
+
+static double ok4_interp(const double *x, const double *y, int n, double v)
+{
+    if (v <= x[0]) return y[0];
+    if (v >= x[n - 1]) return y[n - 1];
+    int i = 0;
+    while (v > x[i + 1]) i++;
+    return y[i] + (y[i + 1] - y[i]) * (v - x[i]) / (x[i + 1] - x[i]);
+}
+static double ok4_k_brick(double t, double scale, double hi)
+{
+    double k = ok4_interp(k_ok4_k_t, k_ok4_k_v, 8, t);
+    if (hi != 1.0 && t > 600.0) { const double k6 = ok4_interp(k_ok4_k_t, k_ok4_k_v, 8, 600.0); k = k6 + hi * (k - k6); }
+    return scale * k;
+}
+static double ok4_h_out(const sim_ok4_cfg_t *o, double ta, double ts, double hmul)
+{
+    double dt = ts - ta;
+    if (dt < 0.1) dt = 0.1;
+    const double hc = 1.42 * pow(dt / 0.74, 0.25) * hmul;
+    const double tk = ts + 273.15, ak = ta + 273.15;
+    return hc + o->eps_skin * OK4_SIG * (tk * tk * tk * tk - ak * ak * ak * ak) / dt;
+}
+static double ok4_skin_est(const sim_ok4_cfg_t *o, double ta, double t3, double gl, double a, double hmul)
+{
+    double ts = ta + 0.3 * (t3 - ta);
+    for (int i = 0; i < 3; i++) { const double ha = ok4_h_out(o, ta, ts, hmul) * a; ts = (gl * t3 + ha * ta) / (gl + ha); }
+    return ts;
+}
+/* (T^4 - Ta^4) / (T - Ta) with the extrapolation knob: above 600 C the growth over the 600 C value is scaled by xgrow */
+static double ok4_rad_g(const sim_ok4_cfg_t *o, double ta, double t)
+{
+    const double ak = ta + 273.15;
+    double q;
+    const double f6 = pow(600.0 + 273.15, 4.0) - ak * ak * ak * ak, f = pow(t + 273.15, 4.0) - ak * ak * ak * ak;
+    if (t > 600.0 && o->xgrow != 1.0) q = f6 + o->xgrow * (f - f6); else q = f;
+    return q / fmax(t - ta, 1e-6);
+}
+
+typedef struct { int z, base; double kmul, hmul; bool planar_rad; } ok4_slab_t;
+static void ok4_slabs(const sim_ok4_cfg_t *o, ok4_slab_t s[5])
+{
+    for (int z = 0; z < 3; z++) s[z] = (ok4_slab_t){z, 6 + SIM_OK4_NW * z, 1.0, 1.0, false};
+    s[3] = (ok4_slab_t){0, 6 + 3 * SIM_OK4_NW, o->floor_k_mult, 0.6, true};
+    s[4] = (ok4_slab_t){2, 6 + 4 * SIM_OK4_NW, o->lid_k_mult, 1.3, true};
+}
+typedef struct { double w[SIM_OK4_NW], ae[5][SIM_OK4_NW + 1], vol[5][SIM_OK4_NW]; } ok4_geom_t;
+static void ok4_geom(const sim_ok4_cfg_t *o, ok4_geom_t *g)
+{
+    double sum = 0.0;
+    for (int k = 0; k < SIM_OK4_NW; k++) { g->w[k] = pow(5.0, (double)k / (SIM_OK4_NW - 1)); sum += g->w[k]; } /* geomspace(1, 5, 8) */
+    for (int k = 0; k < SIM_OK4_NW; k++) g->w[k] = g->w[k] / sum * o->wall_m;
+    const double r1 = OK4_D_IN / 2.0, hs = OK4_H_IN / 3.0, acap = 3.141592653589793 * OK4_D_IN * OK4_D_IN / 4.0, pi = 3.141592653589793;
+    double x[SIM_OK4_NW + 1];
+    x[0] = 0.0;
+    for (int k = 0; k < SIM_OK4_NW; k++) x[k + 1] = x[k] + g->w[k];
+    for (int s = 0; s < 3; s++)
+        for (int k = 0; k <= SIM_OK4_NW; k++) {
+            const double r = r1 + x[k];
+            g->ae[s][k] = 2.0 * pi * r * hs;
+            if (k < SIM_OK4_NW) { const double r2 = r1 + x[k + 1]; g->vol[s][k] = pi * (r2 * r2 - r * r) * hs; }
+        }
+    for (int s = 3; s < 5; s++)
+        for (int k = 0; k <= SIM_OK4_NW; k++) { g->ae[s][k] = acap; if (k < SIM_OK4_NW) g->vol[s][k] = acap * g->w[k]; }
+}
+
+/* One backward-Euler step of the whole ok4 plant, dt seconds, the zones' heater power p_w[3] (W) held over the step. */
+static void ok4_step(sim_kiln_state_t *st, const sim_kiln_cfg_t *cfg, const double p_w[3], double dt)
+{
+    const sim_ok4_cfg_t *o = &cfg->ok4;
+    enum { N = SIM_OK4_N };
+    static double A[N][N];
+    double b[N], g_amb[N], C[N], T[N];
+    const double ta = (double)cfg->zone[0].plant.ambient_c;
+    ok4_geom_t g;
+    ok4_slab_t sl[5];
+    ok4_geom(o, &g);
+    ok4_slabs(o, sl);
+    memcpy(T, st->ok4_t, sizeof(T));
+    memset(A, 0, sizeof(A));
+    memset(g_amb, 0, sizeof(g_amb));
+#define OK4_LINK(i, j, gg) do { const double gv = (gg); A[i][i] += gv; A[j][j] += gv; A[i][j] -= gv; A[j][i] -= gv; } while (0)
+    for (int z = 0; z < 3; z++) {
+        C[z] = o->c_face_j_per_k;
+        const double mz = o->mass_j_per_k * o->mass_share[z];
+        C[3 + z] = fmax(mz, 1.0) * ok4_interp(k_ok4_cp_t, k_ok4_fcp_v, 7, T[3 + z]) / ok4_interp(k_ok4_cp_t, k_ok4_fcp_v, 7, 600.0);
+    }
+    for (int s = 0; s < 5; s++) {
+        const int h = sl[s].z, i0 = sl[s].base;
+        const double km = sl[s].kmul;
+        const double *Ts = &T[i0];
+        double gh = ok4_k_brick(0.5 * (T[h] + Ts[0]), km, o->hiloss) * g.ae[s][0] / (0.5 * g.w[0]);
+        if (sl[s].planar_rad) {
+            const double tm = 0.5 * (T[h] + Ts[0]) + 273.15;
+            const double gr = g.ae[s][0] * (5.0 + 4.0 * 0.8 * OK4_SIG * tm * tm * tm);
+            gh = 1.0 / (1.0 / gh + 1.0 / gr);
+        }
+        OK4_LINK(h, i0, gh);
+        for (int k = 0; k < SIM_OK4_NW - 1; k++) {
+            const double gm = ok4_k_brick(0.5 * (Ts[k + 1] + Ts[k]), km, o->hiloss) * g.ae[s][k + 1] / (0.5 * (g.w[k + 1] + g.w[k]));
+            OK4_LINK(i0 + k, i0 + k + 1, gm);
+        }
+        const double gl = ok4_k_brick(Ts[SIM_OK4_NW - 1], km, o->hiloss) * g.ae[s][SIM_OK4_NW] / (0.5 * g.w[SIM_OK4_NW - 1]);
+        const double ts = ok4_skin_est(o, ta, Ts[SIM_OK4_NW - 1], gl, g.ae[s][SIM_OK4_NW], sl[s].hmul);
+        const double hs = ok4_h_out(o, ta, ts, sl[s].hmul);
+        g_amb[i0 + SIM_OK4_NW - 1] += 1.0 / (1.0 / gl + 1.0 / (hs * g.ae[s][SIM_OK4_NW]));
+        for (int k = 0; k < SIM_OK4_NW; k++) C[i0 + k] = OK4_RHO * ok4_interp(k_ok4_cp_t, k_ok4_cp_v, 7, Ts[k]) * g.vol[s][k];
+    }
+    for (int z = 0; z < 3; z++) {
+        const double mz = o->mass_j_per_k * o->mass_share[z];
+        const double tm = 0.5 * (T[z] + T[3 + z]) + 273.15, am = o->am_m2_per_kjk * mz / 1e3;
+        OK4_LINK(z, 3 + z, fmax(am, 1e-3) * (5.0 + 4.0 * 0.85 * OK4_SIG * tm * tm * tm));
+    }
+    if (o->a_rad_m2 > 0.0) g_amb[2] += o->a_rad_m2 * OK4_SIG * ok4_rad_g(o, ta, T[2]);
+    {
+        const double acap = 3.141592653589793 * OK4_D_IN * OK4_D_IN / 4.0;
+        for (int z = 0; z < 2; z++) {
+            const double tm = 0.5 * (T[z] + T[z + 1]) + 273.15;
+            OK4_LINK(z, z + 1, acap * (o->hx_w_m2k + o->fx * 4.0 * OK4_SIG * tm * tm * tm));
+        }
+    }
+    for (int i = 0; i < N; i++) A[i][i] += g_amb[i];
+    double G = o->g_inf_w_per_k;
+    if (G > 0.0 && T[0] > 600.0 && o->xgrow != 1.0) G = G * (600.0 - ta + o->xgrow * (T[0] - 600.0)) / (T[0] - ta); /* extrapolation bracket: growth above 600 C scaled by xgrow */
+    if (G > 0.0) { /* infiltration: ambient air enters the bottom zone, rises through mid and top, leaves at the top zone temperature */
+        A[0][0] += G; g_amb[0] += G;
+        A[1][1] += G; A[1][0] -= G;
+        A[2][2] += G; A[2][1] -= G;
+    }
+    for (int i = 0; i < N; i++) { A[i][i] += C[i] / dt; b[i] = C[i] / dt * T[i] + g_amb[i] * ta; }
+    for (int z = 0; z < 3; z++) { /* convective plume: a share of the zone's heater power is delivered to the zone above; the top zone keeps its own */
+        const double tk = T[z] + 273.15, pl = o->beta0 * 8.0 / (8.0 + 4.0 * 0.8 * OK4_SIG * tk * tk * tk);
+        b[z] += p_w[z] * (1.0 - pl);
+        if (z < 2) b[z + 1] += pl * p_w[z]; else b[2] += pl * p_w[2];
+    }
+    /* Gaussian elimination without pivoting: the matrix is a diagonally dominant M-matrix (capacity over dt on the diagonal) */
+    for (int c = 0; c < N; c++) {
+        const double d = A[c][c];
+        for (int r = c + 1; r < N; r++) {
+            const double f = A[r][c] / d;
+            if (f == 0.0) continue;
+            for (int j = c; j < N; j++) A[r][j] -= f * A[c][j];
+            b[r] -= f * b[c];
+        }
+    }
+    for (int c = N - 1; c >= 0; c--) {
+        double s = b[c];
+        for (int j = c + 1; j < N; j++) s -= A[c][j] * b[j];
+        b[c] = s / A[c][c];
+    }
+    memcpy(st->ok4_t, b, sizeof(b));
+#undef OK4_LINK
+    for (int z = 0; z < 3; z++) { /* the three-node views the harnesses and the sensor pipeline read */
+        st->zone[z].element_c = (float)st->ok4_t[z];
+        st->zone[z].sensor_node_c = (float)st->ok4_t[z];
+        st->zone[z].load_c = (float)st->ok4_t[3 + z];
+    }
+}
+
+void sim_ok4_skin_c(const sim_kiln_cfg_t *cfg, const sim_kiln_state_t *state, double out[5])
+{
+    const sim_ok4_cfg_t *o = &cfg->ok4;
+    ok4_geom_t g;
+    ok4_slab_t sl[5];
+    ok4_geom(o, &g);
+    ok4_slabs(o, sl);
+    const double ta = (double)cfg->zone[0].plant.ambient_c;
+    for (int s = 0; s < 5; s++) {
+        const double t3 = state->ok4_t[sl[s].base + SIM_OK4_NW - 1];
+        const double gl = ok4_k_brick(t3, sl[s].kmul, o->hiloss) * g.ae[s][SIM_OK4_NW] / (0.5 * g.w[SIM_OK4_NW - 1]);
+        out[s] = ok4_skin_est(o, ta, t3, gl, g.ae[s][SIM_OK4_NW], sl[s].hmul);
+    }
+}
+
+/* Heater power of every zone for this step (W): relay state u x rated power x the temperature factor of the hot-face current, faults and weak elements applied as in the other plants. */
+static void ok4_power(const sim_kiln_state_t *state, const sim_kiln_cfg_t *cfg, const float *duty, double p_w[3])
+{
+    for (int z = 0; z < 3; z++) {
+        float u = duty ? duty[z] : 0.0f;
+        if (u < 0.0f) u = 0.0f;
+        if (u > 1.0f) u = 1.0f;
+        if (state->fault[z] == SIM_ZONE_FAULT_ELEMENT_DEAD) u = 0.0f;
+        if (state->fault[z] == SIM_ZONE_FAULT_RELAY_WELDED) u = 1.0f;
+        double th = state->ok4_t[z];
+        if (th > 1400.0) th = 1400.0;
+        double f = 1.0 - cfg->ok4.power_slope_per_c[z] * th;
+        if (f < 0.0) f = 0.0;
+        double p = (double)u * (double)cfg->zone[z].plant.heater_power_w * f;
+        if (state->weak_fraction[z] != 1.0f) p *= (double)state->weak_fraction[z];
+        if (cfg->supply_walk_amp > 0.0f) p *= (double)state->supply_mult;
+        p_w[z] = p;
+    }
+}
+/* Steady state at a held duty by relaxation (long implicit steps), used by set_steady / steady_state: the ok4 plant has no closed-form steady state. */
+static void ok4_relax(sim_kiln_state_t *st, const sim_kiln_cfg_t *cfg, const float *duty)
+{
+    double p[3], prev[SIM_OK4_N];
+    for (int it = 0; it < 4000; it++) {
+        memcpy(prev, st->ok4_t, sizeof(prev));
+        ok4_power(st, cfg, duty, p);
+        ok4_step(st, cfg, p, 900.0);
+        double d = 0.0;
+        for (int i = 0; i < SIM_OK4_N; i++) d = fmax(d, fabs(st->ok4_t[i] - prev[i]));
+        if (d < 1e-4) break;
+    }
+}
+
 static void sim_kiln_thermal_step(sim_kiln_state_t *state, const sim_kiln_cfg_t *cfg, const float *duty, float dt_s);
 static void sim_kiln_sensor_step(sim_kiln_state_t *state, const sim_kiln_cfg_t *cfg, float dt_s);
 
@@ -584,6 +663,13 @@ void sim_kiln_step(sim_kiln_state_t *state, const sim_kiln_cfg_t *cfg, const flo
         for (int i = 0; i < SIM_KILN_MAX_ZONES; i++) duty_f[i] = duty[0];
         duty = duty_f;
     }
+    if (cfg->ok4.on) { /* ownerkiln round 4: one implicit system, no sub-stepping (unconditionally stable); the sensor pipeline (tube) as for every plant */
+        double p[3];
+        ok4_power(state, cfg, duty, p);
+        ok4_step(state, cfg, p, (double)dt_s);
+        sim_kiln_sensor_step(state, cfg, dt_s);
+        return;
+    }
     double tau_min = 1e30;
     for (int i = 0; i < cfg->zone_count; i++) {
         const sim_plant_cfg_t *p = &cfg->zone[i].plant;
@@ -593,11 +679,6 @@ void sim_kiln_step(sim_kiln_state_t *state, const sim_kiln_cfg_t *cfg, const flo
         if (cfg->coupling_mode == SIM_COUPLING_EXCHANGE)
             for (int j = 0; j < cfg->zone_count; j++) if (j != i) g += (double)cfg->exchange_w_per_c[i][j]; /* element-node exchange terms */
         if (g > 0.0 && (double)p->c_e_j_per_c / g < tau_min) tau_min = (double)p->c_e_j_per_c / g;
-        if (p->slab_dx_m > 0.0f) { /* the hot-face (load) node with the slab link at its hottest conductivity (the slab nodes sub-step themselves) */
-            const double cl = (double)p->c_l_j_per_c * ((p->load_mass_mult > 0.0f) ? p->load_mass_mult : 1.0) + (double)p->c_l_fixed_j_per_c;
-            const double gl = (double)p->g_el_w_per_c + 2.0 * sim_slab_k(1300.0, (double)p->slab_hi_scale) * (double)p->slab_area_eff_m2 / (double)p->slab_dx_m;
-            if (cl / gl < tau_min) tau_min = cl / gl;
-        }
     }
     int n = (dt_s > 0.5 * tau_min) ? (int)ceil((double)dt_s / (0.5 * tau_min)) : 1;
     if (n > 64) { n = 64; state->substep_capped = true; }
@@ -710,8 +791,7 @@ static void sim_kiln_thermal_step(sim_kiln_state_t *state, const sim_kiln_cfg_t 
                 own_adj_w += (float)((mm_pow_mult((double)t_i) - 1.0) * (double)u * (double)p->heater_power_w);
             }
             three_node_deltas(&state->zone[i], p, u, power_couple_w - rad_w - extra_loss_w + own_adj_w, dt_s,
-                              &d_temp_c[i], &d_load_c[i], &d_sens_c[i], true);
-            if (p->slab_dx_m > 0.0f) slab_step(p, &state->zone[i], (double)state->zone[i].load_c, (double)dt_s); /* ownerkiln: the wall slab, the hot face held at its old value (d_load used the old slab) */
+                              &d_temp_c[i], &d_load_c[i], &d_sens_c[i]);
         } else {
             d_temp_c[i] = (power_in_w - power_loss_w + power_couple_w) / p->thermal_mass_j_per_c * dt_s;
         }
@@ -770,6 +850,8 @@ float sim_kiln_reading_c(const sim_kiln_state_t *state, const sim_kiln_cfg_t *cf
     float value_c = (state->fault[physical] == SIM_ZONE_FAULT_TC_FROZEN)
                         ? state->frozen_c[physical]
                         : state->zone[physical].sensor_c;
+
+    if (cfg->ok4.on) value_c -= (float)cfg->ok4.offset_c[physical]; /* ownerkiln round 4: the top thermocouple reads low (reading = bead - offset) */
 
     /* A frozen sensor must read bit-identical for guard 7 to see it, so
      * noise is deliberately not applied to that case. */
@@ -845,13 +927,7 @@ static double gt_net_w(const sim_kiln_cfg_t *cfg, const sim_kiln_state_t *state,
         }
     }
     if (g_mm_pow_hi != 1.0f) net += (mm_pow_mult(t[i]) - 1.0) * (double)gt_eff_duty(state, duty, i) * (double)p->heater_power_w * m;
-    double loss;
-    if (p->node_model == SIM_NODE_THREE && p->slab_dx_m > 0.0f) { /* wall slab: the chain element -> hot face -> slab / lid -> ambient solved at steady flow */
-        double l, tn[SIM_SLAB_N];
-        gt_wall_steady(p, t[i], &l, tn);
-        loss = ((double)p->g_ea_w_per_c + (double)cfg->zone[i].extra_loss_w_per_c) * (t[i] - (double)p->ambient_c) + (double)p->g_el_w_per_c * (t[i] - l) + gt_rad(cfg, i, t[i]);
-    } else
-    loss = gt_lin_loss(cfg, i) * (t[i] - (double)p->ambient_c) + gt_rad(cfg, i, t[i]);
+    double loss = gt_lin_loss(cfg, i) * (t[i] - (double)p->ambient_c) + gt_rad(cfg, i, t[i]);
     if (g_mm_loss_hi != 1.0f) loss *= mm_loss_mult(t[i]);
     net -= loss;
     return net;
@@ -928,7 +1004,6 @@ static double gt_reading(const sim_kiln_cfg_t *cfg, const sim_kiln_state_t *stat
     if (p->node_model != SIM_NODE_THREE) return e;
     double gel = p->g_el_w_per_c, gla = p->g_la_w_per_c;
     double l = (gel + gla) > 0.0 ? (gel * e + gla * (double)p->ambient_c) / (gel + gla) : e;
-    if (p->slab_dx_m > 0.0f) { double tn[SIM_SLAB_N]; gt_wall_steady(p, e, &l, tn); }
     double pb = p->sensor_bias_p;
     return pb * e + (1.0 - pb) * l;
 }
@@ -936,6 +1011,19 @@ static double gt_reading(const sim_kiln_cfg_t *cfg, const sim_kiln_state_t *stat
 bool sim_kiln_steady_state(const sim_kiln_cfg_t *cfg, const sim_kiln_state_t *state, const float *duty,
                            float *element_c_out, float *reading_c_out)
 {
+    if (cfg->ok4.on) {
+        sim_kiln_state_t t;
+        memset(&t, 0, sizeof(t));
+        for (int i = 0; i < cfg->zone_count; i++) t.weak_fraction[i] = state ? state->weak_fraction[i] : 1.0f;
+        t.supply_mult = 1.0f;
+        for (int n = 0; n < SIM_OK4_N; n++) t.ok4_t[n] = (double)cfg->zone[0].plant.ambient_c;
+        ok4_relax(&t, cfg, duty);
+        for (int i = 0; i < cfg->zone_count; i++) {
+            if (element_c_out) element_c_out[i] = (float)t.ok4_t[i];
+            if (reading_c_out) reading_c_out[i] = (float)(t.ok4_t[i] - cfg->ok4.offset_c[i]);
+        }
+        return true;
+    }
     double t[SIM_KILN_MAX_ZONES];
     if (!gt_newton(cfg, state, duty, t)) return false;
     for (int i = 0; i < cfg->zone_count; i++) {
@@ -983,7 +1071,7 @@ static int gt_jacobian(const sim_kiln_cfg_t *cfg, const double *t, double a[2 * 
             a[i][i] = -(p->g_el_w_per_c + p->g_ea_w_per_c + (double)cfg->zone[i].extra_loss_w_per_c + rad_d + ex_self) / ce;
             a[i][li] = p->g_el_w_per_c / ce;
             a[li][i] = p->g_el_w_per_c / cl;
-            a[li][li] = -(p->g_el_w_per_c + (p->slab_dx_m > 0.0f ? 0.0 : p->g_la_w_per_c)) / cl; /* wall slab on: its loss is ignored (the linearisation helpers are NOT valid for the ownerkiln plant) */
+            a[li][li] = -(p->g_el_w_per_c + p->g_la_w_per_c) / cl;
         } else {
             a[i][i] = -(p->loss_coeff_w_per_c + (double)cfg->zone[i].extra_loss_w_per_c + rad_d + ex_self) / p->thermal_mass_j_per_c;
         }
@@ -1043,6 +1131,7 @@ static float gt_slowest_tau(int dim, double a[2 * SIM_KILN_MAX_ZONES][2 * SIM_KI
 
 bool sim_kiln_slowest_tau(const sim_kiln_cfg_t *cfg, const sim_kiln_state_t *state, const float *duty, float *tau_out)
 {
+    if (cfg->ok4.on) return false; /* the linearisation helpers are not valid for the ok4 plant */
     double t[SIM_KILN_MAX_ZONES];
     if (!gt_newton(cfg, state, duty, t)) return false;
     double a[2 * SIM_KILN_MAX_ZONES][2 * SIM_KILN_MAX_ZONES];
@@ -1055,10 +1144,10 @@ bool sim_kiln_slowest_tau(const sim_kiln_cfg_t *cfg, const sim_kiln_state_t *sta
 
 void sim_kiln_set_uniform(sim_kiln_state_t *state, const sim_kiln_cfg_t *cfg, float temp_c)
 {
+    if (cfg->ok4.on) for (int n = 0; n < SIM_OK4_N; n++) state->ok4_t[n] = (double)temp_c;
     for (int i = 0; i < cfg->zone_count; i++) {
         sim_plant_state_t *z = &state->zone[i];
         z->element_c = z->load_c = z->sensor_node_c = z->sensor_c = temp_c;
-        for (int n = 0; n < SIM_SLAB_N; n++) z->slab_c[n] = temp_c, z->slab_hwm_c[n] = temp_c < SIM_SLAB_T_WET_LO ? SIM_SLAB_T_WET_LO : (temp_c > SIM_SLAB_T_WET_HI ? SIM_SLAB_T_WET_HI : temp_c); /* a uniformly warm start: the wall too */
         z->tube_wall_c = z->tube_bead_c = z->dist_src_prev = temp_c;
         for (int k = 0; k < SIM_PLANT_DELAY_MAX_STEPS; k++) z->delay_ring[k] = temp_c;
         for (int k = 0; k < SIM_PLANT_DIST_MAX; k++) z->dist_c[k] = temp_c;
@@ -1069,6 +1158,22 @@ void sim_kiln_set_uniform(sim_kiln_state_t *state, const sim_kiln_cfg_t *cfg, fl
 
 bool sim_kiln_set_steady(sim_kiln_state_t *state, const sim_kiln_cfg_t *cfg, const float *duty)
 {
+    if (cfg->ok4.on) { /* relaxation at the held duty; every node and the sensor pipeline start from the result */
+        sim_kiln_state_t t = *state;
+        sim_kiln_set_uniform(&t, cfg, cfg->zone[0].plant.ambient_c);
+        ok4_relax(&t, cfg, duty);
+        for (int n = 0; n < SIM_OK4_N; n++) state->ok4_t[n] = t.ok4_t[n];
+        for (int i = 0; i < cfg->zone_count; i++) {
+            sim_plant_state_t *z = &state->zone[i];
+            z->element_c = z->sensor_node_c = (float)state->ok4_t[i], z->load_c = (float)state->ok4_t[3 + i];
+            const float src = (float)state->ok4_t[i];
+            for (int k = 0; k < SIM_PLANT_DELAY_MAX_STEPS; k++) z->delay_ring[k] = src;
+            for (int k = 0; k < SIM_PLANT_DIST_MAX; k++) z->dist_c[k] = src;
+            z->dist_src_prev = z->tube_wall_c = z->tube_bead_c = z->sensor_c = src;
+            z->delay_len = SIM_PLANT_DELAY_MAX_STEPS, z->delay_head = 0;
+        }
+        return true;
+    }
     double t[SIM_KILN_MAX_ZONES];
     if (!gt_newton(cfg, state, duty, t)) return false;
     memset(state->comp, 0, sizeof(state->comp));
@@ -1077,7 +1182,6 @@ bool sim_kiln_set_steady(sim_kiln_state_t *state, const sim_kiln_cfg_t *cfg, con
         sim_plant_state_t *z = &state->zone[i];
         double gel = p->g_el_w_per_c, gla = p->g_la_w_per_c;
         double l = (gel + gla) > 0.0 ? (gel * t[i] + gla * (double)p->ambient_c) / (gel + gla) : t[i];
-        if (p->slab_dx_m > 0.0f) { double tn[SIM_SLAB_N]; gt_wall_steady(p, t[i], &l, tn); for (int n = 0; n < SIM_SLAB_N; n++) z->slab_c[n] = tn[n], z->slab_hwm_c[n] = tn[n] > SIM_SLAB_T_WET_HI ? SIM_SLAB_T_WET_HI : (tn[n] < SIM_SLAB_T_WET_LO ? SIM_SLAB_T_WET_LO : tn[n]); }
         z->element_c = (float)t[i];
         if (p->node_model == SIM_NODE_THREE) {
             z->load_c = (float)l;
@@ -1429,6 +1533,7 @@ bool sim_kiln_linearise_truth(const sim_kiln_cfg_t *cfg, const sim_kiln_state_t 
 static bool linearise_impl(const sim_kiln_cfg_t *cfg, const sim_kiln_state_t *state, const float *duty,
                            const float *weights, sim_kiln_linearisation_t *out, bool full)
 {
+    if (cfg->ok4.on) return false; /* not valid for the ok4 plant */
     int n = cfg->zone_count;
     if (n < 1 || n > SIM_KILN_MAX_ZONES || !out) return false;
     if (weights) for (int i = 0; i < n; i++) if (!isfinite(weights[i])) return false;

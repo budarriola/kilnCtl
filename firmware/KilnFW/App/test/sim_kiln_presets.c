@@ -204,101 +204,75 @@ void sim_kiln_owner_params_default(sim_kiln_owner_params_t *p)
     p->tube.tube_wire_d_mm = 2.0f; /* 12 AWG-ish type K pair: matches the measured first response */
 }
 
-/* ---- ownerkiln: the owner's real kiln fitted to the 2026-12-24 logged autotune run (see sim_kiln_presets.h, docs/sim/OWNERKILN_MODEL.md) ---- */
+/* ---- ownerkiln round 4: the owner's real kiln (docs/sim/OWNERKILN_MODEL.md). The values come from docs/sim/data/ownerkiln/fit/export_inc.py (final_params.json) ---- */
 static const sim_ownerkiln_params_t k_ownerkiln_default =
 #include "sim_ownerkiln_values.inc"
 ;
 const sim_ownerkiln_params_t *sim_ownerkiln_params_default(void) { return &k_ownerkiln_default; }
 
-#define OWNERKILN_LOAD_WARE_SHARE 0.278 /* the big presets' split of the load node: 25 / (25 + 65) is the scaled ware, the rest fixed structure */
-/* Chamber geometry (PRIORS, not fitted; docs/sim/OWNERKILN_MODEL.md): about 23 in diameter x 29 in tall = 0.584 m x 0.737 m, side wall split in three equal zones; lid and floor 0.268 m2 each. */
-#define OWNERKILN_SIDE_M2 (3.14159265f * 0.584f * 0.737f / 3.0f)
-#define OWNERKILN_CAP_M2 0.268f
-#define OWNERKILN_LID_RAD_T600_SHARE 0.05 /* the lid / peephole radiation term equals this share of the wall loss at a 600 C hot face (nominal; it cannot be identified from the measured range) */
-static const double k_ownerkiln_lid_share[3] = {0.15, 0.15, 0.70}; /* bottom, mid, top */
+/* The four extrapolation presets above 600 C (DESIGN: the run never exceeded 598 C, so the growth of the two extra-loss terms and of the brick conductivity is a bracket, not a fit). */
+bool sim_ownerkiln_bracket(const char *name, double *xgrow, double *hiloss)
+{
+    static const struct { const char *n; double xg, hi; } k[] = {{"low", 0.10, 0.85}, {"nom", 0.18, 1.0}, {"nominal", 0.18, 1.0}, {"high", 0.30, 1.2}, {"asrun", 1.0, 1.0}, {"as_run", 1.0, 1.0}};
+    for (size_t i = 0; i < sizeof(k) / sizeof(k[0]); i++) if (name && strcmp(name, k[i].n) == 0) { *xgrow = k[i].xg, *hiloss = k[i].hi; return true; }
+    return false;
+}
+
 bool sim_kiln_preset_ownerkiln_from(const sim_ownerkiln_params_t *q, sim_kiln_cfg_t *out)
 {
     if (!q || !out) return false;
     memset(out, 0, sizeof(*out));
     out->zone_count = 3;
-    out->coupling_mode = SIM_COUPLING_EXCHANGE;
+    out->coupling_mode = SIM_COUPLING_EXCHANGE; /* unused by the ok4 plant; kept so harnesses that read the mode see exchange */
     out->compensated_accumulation = true;
     sim_plant_cfg_t tube;
     memset(&tube, 0, sizeof(tube));
     sim_tube_defaults(&tube);
-    double wall_600 = 0.0;
     for (int i = 0; i < 3; i++) {
         sim_plant_cfg_t *z = &out->zone[i].plant;
-        const double c = (double)q->c_tot_j_per_c[i], ce = (double)q->elem_share * c, cl = c - ce;
-        z->ambient_c = q->ambient_c;
-        z->node_model = SIM_NODE_THREE;
-        z->heater_power_w = q->p_hot_w[i] * SIM_OWNERKILN_CT_1105;
-        z->c_e_j_per_c = (float)ce;
-        z->c_l_j_per_c = (float)(cl * OWNERKILN_LOAD_WARE_SHARE);
-        z->c_l_fixed_j_per_c = (float)(cl * (1.0 - OWNERKILN_LOAD_WARE_SHARE));
-        z->load_mass_mult = 1.0f;
-        z->g_el_w_per_c = q->g_el_w_per_c[i];
-        z->g_la_w_per_c = 0.0f; /* the hot face loses only through the wall slab and the lid term */
-        z->g_ea_w_per_c = 0.0f;
-        const float extra = i == 0 ? OWNERKILN_CAP_M2 * q->floor_mult : (i == 2 ? OWNERKILN_CAP_M2 * q->lid_mult : 0.0f);
-        z->slab_dx_m = q->thick_m / (float)SIM_SLAB_N;
-        z->slab_area_m2 = OWNERKILN_SIDE_M2 * q->area_mult + (i == 1 ? 0.0f : OWNERKILN_CAP_M2);
-        z->slab_area_eff_m2 = OWNERKILN_SIDE_M2 * q->area_mult + extra;
-        z->slab_rho_kg_m3 = q->rho_kg_m3, z->slab_cp_j_per_kgk = q->cp_j_per_kgk, z->slab_skin_h_w_m2k = q->skin_h_w_m2k;
-        z->slab_water_frac = getenv("KILN_OWNERKILN_DRY") ? 0.0f : q->water_frac; /* study knob (standard rows): a dried-out kiln, no water in the brick */
-        z->slab_hi_scale = getenv("KILN_OWNERKILN_HILOSS") ? (float)atof(getenv("KILN_OWNERKILN_HILOSS")) : 0.0f; /* conductivity bracket above 598 C (0.7 low, 1.3 high) */
-        wall_600 += sim_slab_q_for_hot_face(z, 600.0, NULL);
+        z->ambient_c = (float)q->ambient_c;
+        z->node_model = SIM_NODE_THREE; /* the thermocouple sees sensor_node_c, which the ok4 step sets to the hot face */
+        z->heater_power_w = (float)(q->i0_a[i] * q->volts * SIM_OWNERKILN_CT_1105); /* the harnesses divide by the CT rise at 1105 C */
+        z->c_e_j_per_c = (float)q->c_face_j_per_k;
+        z->c_l_j_per_c = (float)q->mass_j_per_k * (float)(i == 0 ? q->msb : 0.5 * (1.0 - q->msb));
         z->c_s_j_per_c = BIG_SENSOR_C_J_PER_C;
         z->sensor_tau_s = 5.0f;
-        z->sensor_bias_p = q->bias[i];
-        z->sensor_delay_s = q->transport_s;
-        z->sensor_lag_tau_s = 0.0f;
+        z->sensor_bias_p = 1.0f;
         z->tube_model = SIM_TUBE_TWO_STAGE;
-        z->tube_od_mm = tube.tube_od_mm, z->tube_wall_mm = tube.tube_wall_mm, z->tube_rho_kg_m3 = tube.tube_rho_kg_m3;
+        z->tube_od_mm = tube.tube_od_mm, z->tube_wall_mm = tube.tube_wall_mm, z->tube_rho_kg_m3 = (float)q->tube_rho;
         z->tube_eps = tube.tube_eps, z->tube_h_conv_w_m2k = tube.tube_h_conv_w_m2k;
-        z->tube_wire_d_mm = q->wire_d_mm[i], z->tube_wire_eps = tube.tube_wire_eps;
+        z->tube_wire_d_mm = (float)q->wire_d_mm, z->tube_wire_eps = tube.tube_wire_eps;
     }
-    /* lid and peephole loss: radiation-like, from the hot face, 5 % of the (three-zone) wall loss at 600 C, shared 0.15 / 0.15 / 0.70; bracket scale KILN_OWNERKILN_LIDLOSS (0.5 low, 2 high) */
-    const double tk6 = 600.0 + 273.15, ak = (double)q->ambient_c + 273.15, sc = getenv("KILN_OWNERKILN_LIDLOSS") ? atof(getenv("KILN_OWNERKILN_LIDLOSS")) : 1.0;
-    for (int i = 0; i < 3; i++) out->zone[i].plant.lid_rad_w_per_k4 = (float)(sc * OWNERKILN_LID_RAD_T600_SHARE * wall_600 * k_ownerkiln_lid_share[i] / (tk6 * tk6 * tk6 * tk6 - ak * ak * ak * ak));
-    out->exchange_w_per_c[0][1] = out->exchange_w_per_c[1][0] = q->exch_w_per_c[0];
-    out->exchange_w_per_c[1][2] = out->exchange_w_per_c[2][1] = q->exch_w_per_c[1];
+    sim_ok4_cfg_t *o = &out->ok4;
+    o->on = true;
+    o->mass_j_per_k = q->mass_j_per_k;
+    o->mass_share[0] = q->msb, o->mass_share[1] = o->mass_share[2] = 0.5 * (1.0 - q->msb);
+    o->hx_w_m2k = q->hx_w_m2k, o->fx = q->fx, o->beta0 = q->beta0, o->g_inf_w_per_k = q->g_inf_w_per_k, o->a_rad_m2 = q->a_rad_m2;
+    o->xgrow = q->xgrow, o->hiloss = q->hiloss;
+    o->wall_m = q->wall_m, o->floor_k_mult = q->floor_k, o->lid_k_mult = q->lid_k;
+    o->c_face_j_per_k = q->c_face_j_per_k, o->am_m2_per_kjk = q->am_m2_per_kjk, o->eps_skin = q->eps_skin;
+    for (int i = 0; i < 3; i++) o->power_slope_per_c[i] = q->i_slope_a_per_c[i] / q->i0_a[i], o->offset_c[i] = q->offset_c[i];
     return true;
 }
 
-/* The ownerkiln plant for sim_kiln_owner_params_t: capacity scaled by c_tot / 22000 (hot-face capacity and the slab MASS area; conduction unchanged), cold power from power_w[]. */
+/* The ownerkiln plant for sim_kiln_owner_params_t: the bracket from KILN_OWNERKILN_BRACKET (low | nom | high | asrun, default nom; KILN_OWNERKILN_XGROW / KILN_OWNERKILN_HILOSS override
+ * a single value), capacity scale c_tot / 22000 applied to the internal mass and the hot face capacity (the wall and the losses are unchanged), cold power from power_w[]. */
 static bool ownerkiln_build(const sim_kiln_owner_params_t *p, sim_kiln_cfg_t *out)
 {
     sim_ownerkiln_params_t q = *sim_ownerkiln_params_default();
-    const float cs = p->c_tot_j_per_c / 22000.0f;
-    q.ambient_c = p->ambient_c;
-    for (int i = 0; i < 3; i++) q.c_tot_j_per_c[i] *= cs, q.p_hot_w[i] = p->power_w[i] / SIM_OWNERKILN_CT_1105;
+    const double cs = (double)p->c_tot_j_per_c / 22000.0;
+    q.ambient_c = (double)p->ambient_c;
+    const char *br = getenv("KILN_OWNERKILN_BRACKET");
+    if (br && !sim_ownerkiln_bracket(br, &q.xgrow, &q.hiloss)) return false;
+    if (getenv("KILN_OWNERKILN_XGROW")) q.xgrow = atof(getenv("KILN_OWNERKILN_XGROW"));
+    if (getenv("KILN_OWNERKILN_HILOSS")) q.hiloss = atof(getenv("KILN_OWNERKILN_HILOSS"));
+    q.mass_j_per_k *= cs, q.c_face_j_per_k *= cs;
     if (!sim_kiln_preset_ownerkiln_from(&q, out)) return false;
-    if (cs != 1.0f) for (int i = 0; i < 3; i++) out->zone[i].plant.slab_area_m2 *= cs;
+    for (int i = 0; i < 3; i++) out->zone[i].plant.heater_power_w = p->power_w[i];
     if (p->zones != 1) return true;
-    if (p->ownerkiln_3p_one || getenv("KILN_ONEZONE_3P")) { /* the SAME three-zone plant, one control zone */
-        out->duty_follow_zone0 = true;
-        out->sensor_map[0] = 1, out->sensor_map[1] = 1, out->sensor_map[2] = 2;
-        return true;
-    }
-    /* onezone (LUMPED): the whole kiln as one zone, sums over the three; one tube thermocouple like the middle zone's. The slab zone is NOT summable (the conductivity law is nonlinear in
-     * temperature), so the lump uses one slab of the summed areas with the mid zone's brick; the three-zone plant driven by one duty (RX_ONEZONE_3P) is the better one-zone test. */
-    sim_kiln_cfg_t one;
-    memset(&one, 0, sizeof(one));
-    one.zone_count = 1;
-    one.coupling_mode = SIM_COUPLING_EXCHANGE;
-    one.compensated_accumulation = true;
-    one.zone[0] = out->zone[1];
-    sim_plant_cfg_t *z = &one.zone[0].plant;
-    z->heater_power_w = z->c_e_j_per_c = z->c_l_j_per_c = z->c_l_fixed_j_per_c = z->g_el_w_per_c = z->lid_rad_w_per_k4 = 0.0f;
-    z->slab_area_m2 = z->slab_area_eff_m2 = 0.0f;
-    for (int i = 0; i < 3; i++) {
-        const sim_plant_cfg_t *s = &out->zone[i].plant;
-        z->heater_power_w += s->heater_power_w, z->c_e_j_per_c += s->c_e_j_per_c, z->c_l_j_per_c += s->c_l_j_per_c, z->c_l_fixed_j_per_c += s->c_l_fixed_j_per_c;
-        z->g_el_w_per_c += s->g_el_w_per_c, z->lid_rad_w_per_k4 += s->lid_rad_w_per_k4;
-        z->slab_area_m2 += s->slab_area_m2, z->slab_area_eff_m2 += s->slab_area_eff_m2;
-    }
-    *out = one;
+    /* one control zone on the SAME three-zone plant (one duty drives all three elements, the control zone reads the middle thermocouple); the ok4 plant has no lumped one-zone copy */
+    out->duty_follow_zone0 = true;
+    out->sensor_map[0] = 1, out->sensor_map[1] = 1, out->sensor_map[2] = 2;
     return true;
 }
 
@@ -376,8 +350,8 @@ void sim_kiln_owner_params_real(sim_kiln_owner_params_t *p, sim_owner_real_t var
     sim_kiln_owner_params_default(p);
     if (variant == SIM_OWNER_REAL_OWNERKILN) { /* the fitted plant: only the fields ownerkiln_build reads matter */
         const sim_ownerkiln_params_t *q = sim_ownerkiln_params_default();
-        p->ownerkiln = true, p->ambient_c = q->ambient_c, p->c_tot_j_per_c = 22000.0f;
-        for (int i = 0; i < 3; i++) p->power_w[i] = q->p_hot_w[i] * SIM_OWNERKILN_CT_1105;
+        p->ownerkiln = true, p->ambient_c = (float)q->ambient_c, p->c_tot_j_per_c = 22000.0f;
+        for (int i = 0; i < 3; i++) p->power_w[i] = (float)(q->i0_a[i] * q->volts * SIM_OWNERKILN_CT_1105);
         return;
     }
     p->ambient_c = 19.0f;
@@ -564,7 +538,12 @@ bool sim_kiln_preset_by_name(const char *name, sim_kiln_cfg_t *out)
 {
     if (!name || !out) return false;
     if (strcmp(name, "bench_source") == 0) return sim_kiln_preset_bench_source(out);
-    if (strcmp(name, "ownerkiln") == 0) return sim_kiln_preset_ownerkiln_from(sim_ownerkiln_params_default(), out);
+    if (strncmp(name, "ownerkiln", 9) == 0) { /* ownerkiln (= nominal), ownerkiln_low, ownerkiln_nom, ownerkiln_high, ownerkiln_asrun */
+        sim_ownerkiln_params_t q = *sim_ownerkiln_params_default();
+        if (name[9] == '_' && !sim_ownerkiln_bracket(name + 10, &q.xgrow, &q.hiloss)) return false;
+        else if (name[9] != '_' && name[9] != '\0') return false;
+        return sim_kiln_preset_ownerkiln_from(&q, out);
+    }
     if (strncmp(name, "owner_real", 10) == 0) {
         sim_owner_real_t v = SIM_OWNER_REAL_NOMINAL;
         if (strcmp(name, "owner_real") == 0) v = SIM_OWNER_REAL_NOMINAL;

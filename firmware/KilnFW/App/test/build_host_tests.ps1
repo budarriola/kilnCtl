@@ -2506,7 +2506,7 @@ try {
     Invoke-HostTestExe -Name "sim_cooldown_g4" -ExePath $exeCd -BuildCmd $cmdCd
 
     # ---- sim_ownerkiln.c: the owner's real kiln as a sim plant ("ownerkiln"): replay of the 2026-12-24 logged run through the fitted plant, tolerance gate (docs/sim/OWNERKILN_MODEL.md).
-    # Reads docs/sim/data/ownerkiln/ownerkiln_replay.csv (found from __FILE__); OK_FIT=1 runs the fitter instead (driven by docs/sim/data/ownerkiln/fit_ownerkiln.py).
+    # Round 4: the C ok4 plant replays docs/sim/data/ownerkiln/ownerkiln_replay.csv (found from __FILE__) and must match the committed Python replay (docs/sim/data/ownerkiln/fit/) within 1 C plus the fixed absolute limits of sim_ownerkiln_abs.inc.
     $exeOk = Join-Path $outDir "kilnctl_host_tests_sim_ownerkiln.exe"
     $okObjDir = Join-Path $outDir "ownerkiln"
     New-Item -ItemType Directory -Force -Path $okObjDir | Out-Null
@@ -4467,7 +4467,7 @@ try {
     # 128 -> 129: energy_rates_http (COST r1 rate schedule routes)
     # 129 -> 130: run_energy (cost-e1 run energy accounting)
     # 130 -> 131: run_energy_http (cost-e2 GET /api/run_energy)
-    # 130 -> 131: sim_ownerkiln (the owner's real kiln as a sim plant, replay tolerance gate)
+    # 131 -> 132: sim_ownerkiln (the owner's real kiln as a sim plant, replay gate against the Python replay and the log)
     $totalExpected = 132 - $script:tierSkipped.Count
     if ($Only) {
         if ($script:onlySelected.Count -eq 0) {
