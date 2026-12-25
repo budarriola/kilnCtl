@@ -2119,6 +2119,36 @@ static void part_partial_weld(void)
     TEST_CHECK(first_exact > 0.0 && first_exact < 1.0, "g4cool: a half-power weld during a programmed cool trips guard 4 within an hour with the exact model");
 }
 
+/* KILN_TUBE_GMIX (atswing2 round 2 H1 study, default off): "GROUP=SOURCE,..." replaces one group of the gains a blind-thermocouple row uses by the same group from another stored result.
+ * Groups: P (Kp and Ti), KP, TI, KT (feed-forward K and tau), L (feed-forward dead time). Sources: own (the configuration's own autotune), nom (the nominal tube tau 0 autotune), shadow (P only: the same run's
+ * no-relay SIMC gains, shadow_kp / shadow_ti_s), for L a number of seconds, for P "kp/ti_s". Everything not named stays what the base selection gave. */
+static void gmix_apply(int ci, sfe_zone_t z[SFE_MAX_ZONES])
+{
+    const char *e = getenv("KILN_TUBE_GMIX");
+    if (!e || !*e) return;
+    sfe_zone_t zo[SFE_MAX_ZONES], zn[SFE_MAX_ZONES];
+    bool fo, fn;
+    const bool ok_o = zones_from_at(&s_at_out[ci], zo, &fo), ok_n = s_at_out[1].ran && zones_from_at(&s_at_out[1], zn, &fn);
+    (void)ok_o; (void)ok_n;
+    char b[128];
+    snprintf(b, sizeof(b), "%s", e);
+    for (char *sv = NULL, *t = strtok_s(b, ",", &sv); t; t = strtok_s(NULL, ",", &sv)) {
+        char g[8] = {0}, src[16] = {0};
+        if (sscanf(t, "%7[A-Z]=%15s", g, src) != 2) continue;
+        for (int i = 0; i < s_nzs; i++) {
+            const sfe_zone_t *sz = !strcmp(src, "own") ? &zo[i] : &zn[i];
+            const az_result_t *r = &s_at_out[ci].o.res[i];
+            if (!strcmp(g, "P") && !strcmp(src, "shadow")) {
+                if (isfinite(r->shadow_kp) && r->shadow_kp > 0.0f && isfinite(r->shadow_ti_s) && r->shadow_ti_s > 0.0f) { z[i].pid.kp = r->shadow_kp; z[i].pid.ki = r->shadow_kp / r->shadow_ti_s; }
+            } else if (!strcmp(g, "P") && src[0] >= '0' && src[0] <= '9') { float kp = 0.0f, ti = 0.0f; if (sscanf(src, "%f/%f", &kp, &ti) == 2 && kp > 0.0f && ti > 0.0f) { z[i].pid.kp = kp; z[i].pid.ki = kp / ti; } }
+            else if (!strcmp(g, "P")) { z[i].pid.kp = sz->pid.kp; z[i].pid.ki = sz->pid.ki; }
+            else if (!strcmp(g, "KP")) { const float ti = z[i].pid.ki > 0.0f ? z[i].pid.kp / z[i].pid.ki : 1.0f; z[i].pid.kp = sz->pid.kp; z[i].pid.ki = sz->pid.kp / ti; }
+            else if (!strcmp(g, "TI")) { z[i].pid.ki = sz->pid.ki > 0.0f ? z[i].pid.kp / (sz->pid.kp / sz->pid.ki) : z[i].pid.ki; }
+            else if (!strcmp(g, "KT")) { z[i].ff_enabled = sz->ff_enabled; z[i].ff_k_dc = sz->ff_k_dc; z[i].ff_tau_s = sz->ff_tau_s; }
+            else if (!strcmp(g, "L")) z[i].ff_dead_time_s = (src[0] >= '0' && src[0] <= '9') ? (float)atof(src) : sz->ff_dead_time_s;
+        }
+    }
+}
 /* g12study: a BLIND thermocouple while the heat is delivered: the zone's reading is frozen at its value at the injection (exact = bit-identical; +0.3 C noise = a reading that
  * wiggles, which defeats guard 7) while its element keeps its duty and the true field runs away. Injected at 300 C on the 150 C/h ramp and at 1200 C in a 1 h hold; each with the
  * production CT path off and on (CT on: the zone's CT reads on-current, the guard 3 inputs are filled; guards 1/2 must not change). One firing per row, the first trip opens K4.
@@ -2138,7 +2168,15 @@ static void part_blind_tc(void)
         bool fz_on;
         /* ATSWING ruling 2026-12-24: the guards are judged with the nominal configuration's gains for every plant. Before the relay swing bar change the bare and tube autotunes ended in the swing guard and these
          * plants fell back to those gains (gains_for); now the relay finishes and their own relay gains (about twice the true Ku on the bare plant) would move the firing, which is not what this table measures. */
-        if (!(ci != 1 && s_at_out[1].ran && zones_from_at(&s_at_out[1], z, &fz_on)) && !gains_for(ci, z, &fz_on)) continue;
+        /* KILN_TUBE_OWNGAINS=1 (atswing2 round 2 study, default off): the old fallback, the configuration's OWN autotuned gains first (gains_for). KILN_TUBE_GMIX swaps single stored quantities, see gmix_apply. */
+        const bool own_gains = getenv("KILN_TUBE_OWNGAINS") != NULL;
+        if (own_gains ? !gains_for(ci, z, &fz_on) : (!(ci != 1 && s_at_out[1].ran && zones_from_at(&s_at_out[1], z, &fz_on)) && !gains_for(ci, z, &fz_on))) continue;
+        gmix_apply(ci, z);
+        if (own_gains || getenv("KILN_TUBE_GMIX")) {
+            printf("\n(%s: gains used%s%s)", k_cfgs[ci].name, own_gains ? ", own autotune first" : ", nominal (tube tau 0)", getenv("KILN_TUBE_GMIX") ? ", mixed per KILN_TUBE_GMIX" : "");
+            for (int zi = 0; zi < s_nzs; zi++) printf(" z%d Kp %.4f Ti %.0f K %.0f tau %.0f L %.0f;", zi, (double)z[zi].pid.kp, z[zi].pid.ki > 0.0f ? (double)(z[zi].pid.kp / z[zi].pid.ki) : 0.0, (double)z[zi].ff_k_dc, (double)z[zi].ff_tau_s, (double)z[zi].ff_dead_time_s);
+            printf("\n");
+        }
         sfe_seg_t seg[6];
         const int ns = sched_build(false, 150.0f, 1200.0f, 3600.0f, 500.0, seg);
         for (size_t ki = 0; ki < 2; ki++) for (size_t si = 0; si < 3; si++) for (int ct = 0; ct < 2; ct++) {
@@ -4551,6 +4589,17 @@ static void atswing_default_pins(void)
     atsw_pin_dead_noisy(1.0f, "no response to heater switching"); /* the relay response check (measured 2026-12-24) */
     atsw_pin_dead_noisy(2.0f, "drifted >25C from setpoint"); /* the drift check: the noisier reading wanders further and is caught there */
 }
+/* atswing2 round 2 (default off, KILN_TUBE_IDDUMP=1 for the five study plants, always in the atswmat rows): one ATSWID line per zone with the stored result next to the truth the harness already computes
+ * (m1_truth_gains: oracle Kp / Ti, true own dead time; the true Tu is ti_or / 2.2): kind (1 FULL, 2 QUICK), Kp, Ti, L, the relay Tu (FULL only), the same run's no-relay (dwell tangent) SIMC gains and tangent L. */
+static void atsw_id_print(const char *tag, const at_out_t *a)
+{
+    if (a->o.state != AUTOTUNE_ENGINE_DONE) { printf("ATSWID %s not-done state %d\n", tag, (int)a->o.state); return; }
+    for (int z = 0; z < s_nzs; z++) {
+        const az_result_t *r = &a->o.res[z];
+        printf("ATSWID %s z%d kind %d flags 0x%X kp %.5f kpor %.5f ti %.1f tior %.1f L %.1f Ltrue %.1f tu %.1f tutrue %.1f shkp %.5f shti %.1f tanl %.1f luse %.1f\n", tag, z, (int)r->kind, (unsigned)r->flags,
+               (double)r->kp, a->o.kp_or[z], (double)r->ti_s, a->o.ti_or[z], (double)r->l_s, a->o.l_true[z], (double)r->tu_s, a->o.ti_or[z] / 2.2, (double)r->shadow_kp, (double)r->shadow_ti_s, (double)r->tan_l_s, (double)r->l_use_s);
+    }
+}
 /* TEMP atcrelay study: KILN_TUBE_PART=atswmat KILN_ATSW_ROWS="ctot:bias:variant:ttest;..." (empty ctot/bias = unset) */
 static void atswmat_part(void)
 {
@@ -4582,6 +4631,7 @@ static void atswmat_part(void)
         run_autotune(2);
         const at_out_t *a = &s_at_out[2];
         printf("ATSWMAT %s: first %.0f/%.0f/%.0f state %d flags 0x%X reason \"%.90s\"\n", row, (double)a->l_meas[0], (double)a->l_meas[1], (double)a->l_meas[2], (int)a->o.state, (unsigned)a->o.flags, a->o.reason);
+        atsw_id_print(row, a);
         s_owner_variant = -1;
         s_m1_t_test_c = old_t;
         s_max_ramp = old_ramp;
@@ -4721,13 +4771,15 @@ int main(void)
     if (part_on("tau")) part_tau();
     bool need_fr = getenv("KILN_TUBE_PART") && strstr(getenv("KILN_TUBE_PART"), "fr") && !strstr(getenv("KILN_TUBE_PART"), "frcal");
     ftc_env();
-    bool need_at = part_explicit("frozentc") || part_explicit("tcdrop") || part_explicit("tcdflap") || part_explicit("tcdpins") || part_explicit("tubefloor") || part_on("at") || need_fr || part_on("guards") || part_on("cones") || part_on("low") || part_on("lead") || part_on("faults") || part_on("s1") || part_on("g3") || part_on("g4ct");
+    bool need_at = part_explicit("frozentc") || part_explicit("tcdrop") || part_explicit("tcdflap") || part_explicit("tcdpins") || part_explicit("tubefloor") || part_explicit("blindtc") || part_on("at") || need_fr || part_on("guards") || part_on("cones") || part_on("low") || part_on("lead") || part_on("faults") || part_on("s1") || part_on("g3") || part_on("g4ct");
     if (need_at) part_at();
+    if (need_at && getenv("KILN_TUBE_IDDUMP")) for (int ci = 0; ci < NCFG; ci++) atsw_id_print(k_cfgs[ci].name, &s_at_out[ci]);
     if (part_on("cones") || part_on("guards")) part_guards_cones();
     { const char *pe = getenv("KILN_TUBE_PART"); if (pe && strstr(pe, "weak")) part_weak(false); else if (part_on("weak_reduced")) part_weak(true); }
     if (part_on("low")) part_low();
     if (part_on("lead")) part_lead();
     if (part_on("faults")) part_faults();
+    if (part_explicit("blindtc")) part_blind_tc(); /* atswing2 round 2: the blind-thermocouple rows alone (with KILN_TUBE_OWNGAINS / KILN_TUBE_GMIX) */
     if (part_on("s1")) part_s1();
     if (part_on("g3")) part_g3();
     { const char *pe = getenv("KILN_TUBE_PART"); if (pe && strstr(pe, "fr") && strcmp(pe, "all")) part_fr(); }
