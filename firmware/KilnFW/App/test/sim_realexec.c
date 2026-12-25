@@ -281,6 +281,7 @@ static float rx_ct_noise(void)
     for (int i = 0; i < 2; i++) { s ^= s << 13; s ^= s >> 17; s ^= s << 5; u[i] = ((double)s + 1.0) / 4294967297.0; }
     return (float)(s_ct_noise_a * sqrt(-2.0 * log(u[0])) * cos(6.283185307179586 * u[1]));
 }
+static void rx_apply_onezone_env(void) { if (getenv("RX_ONEZONE")) s_rx_nz = 1, s_j7 = false; } /* the ONE place RX_ONEZONE becomes the harness zone count: main() and the onezplant pin both call it */
 static bool rx_use_pico(void) { return getenv("RX_NOPICO") == NULL; }
 static void rx_configure_ct(int nz, float kiln_max_c)
 {
@@ -1332,15 +1333,16 @@ static int rx_selfcheck(void)
         rx_out_t o;
         memset(s_zin, 0, sizeof(s_zin));
         s_plant_seen = false;
-        s_rx_nz = 1, s_j7 = false;
+        s_rx_nz = NZ, s_j7 = true;
         s_ntrip = 0, s_refused = false, s_maxramp = 400.0f;
-        _putenv("RX_MAX_H=0.1");
+        _putenv("RX_MAX_H=0.1"); _putenv("RX_ONEZONE=1");
+        rx_apply_onezone_env(); /* the same path the rows use (main), so a regression there fails the pin */
         const bool started = ff != NULL && rx_load_file(fp, 1, &row) && rx_fire(&row, RXF_NONE, 0, 0.0f, &o);
         rx_sc_true("onezplant: the one-zone ownerkiln row started", started);
         rx_sc_true("onezplant: the executor runs ONE zone (zones_config_get_thermo_count 1) on a plant with zone_count 1", started && g_stub_thermo_count == 1 && s_pc.zone_count == 1 && s_pc.ok4.on && s_pc.ok4.one_zone);
         rx_sc_true("onezplant: one calibrated current channel committed, the zone power stored (10800 W)", g_stub_g3_ct_mask[0] == 1u && g_stub_g3_nrows == 3 && g_stub_coil_power_w[0] == 10800.0f);
         remove(fp);
-        _putenv("RX_MAX_H=");
+        _putenv("RX_MAX_H="); _putenv("RX_ONEZONE=");
         g_stub_coil_power_w[0] = 0.0f;
         s_rx_nz = NZ, s_j7 = true;
     }
@@ -1445,7 +1447,7 @@ int main(void)
     if (getenv("RX_KP")) s_kp = (float)atof(getenv("RX_KP"));
     if (getenv("RX_TI_S")) s_ti = (float)atof(getenv("RX_TI_S"));
     if (getenv("RX_J7")) s_j7 = atoi(getenv("RX_J7")) != 0;
-    if (getenv("RX_ONEZONE")) s_rx_nz = 1, s_j7 = false;
+    rx_apply_onezone_env();
     rx_row_t row;
     if (file && getenv("RX_PROF")) {
         if (!rx_load_file(file, atoi(getenv("RX_PROF")), &row)) { printf("profile %s not found in %s\n", getenv("RX_PROF"), file); return 2; }

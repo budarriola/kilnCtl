@@ -2355,6 +2355,7 @@ static void part_onez_pin(void)
 {
     static at_out_t keep0;
     keep0 = s_at_out[0];
+    const int keep_variant = s_owner_variant;
     fflush(stdout);
     const int sv = _dup(1);
     FILE *nul = freopen("NUL", "w", stdout);
@@ -2370,7 +2371,7 @@ static void part_onez_pin(void)
     (void)zones_config_get_coil_power_w(0, &wiz_w);
     s_at_ticks_force = 0;
     s_onezone_force = false;
-    s_owner_variant = -1;
+    s_owner_variant = keep_variant;
     (void)zones_config_set_kiln_volume_dl_no_save(0u);
     for (uint8_t z = 0; z < MAX31856_CHANNEL_COUNT; z++) (void)zones_config_set_coil_power_w_no_save(z, 0.0f);
     s_az_nameplate_w = 0.0f;
