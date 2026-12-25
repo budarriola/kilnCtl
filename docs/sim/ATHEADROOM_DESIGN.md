@@ -319,6 +319,34 @@ change, counters restart" is enough.
 (b) Once one neighbour has reached the new level and stopped falling, the mean of the neighbour slopes moves toward zero and a healthy pinned zone can trip the rule again (unit probe: neighbours 0.00 and
 -0.40 C/min, zone -0.27, threshold -0.25). A neighbour whose thermocouple reading is held flat acts the same way.
 
+## 9. AT-HEADROOM P4 variant B6 (as built 2026-12-25, host-simulated, not kiln-verified)
+
+**What is built.** While the run climbs, with two or more zones and a checkpoint done: the hungriest zone's hold power P (rule HR-C, `aaz_headroom_common`) is at least 0.80 (`AAZ_HRC_DUTY`) for 10 min with a zone at the rail (mean command at `AAZ_SAT_DUTY`), AND P extrapolated to the stated level with the cautious slope (`aaz_reach_power`: least squares over the P values of the last 100 C, at least 4 values, slope minus its standard error, used only when positive) is above 1.00 (`AAZ_HRC_REACH_LIMIT`). Then `az_ws_climb_common` (called from `az_climb_detect` after the per-zone `az_ws_climb_gone` test) fires the level early exactly as the climb detector does: `fire_pending`, `t_fire_c` the fired zone's last good reading, flag `HR_FIRED`. One-zone kilns and runs without a checkpoint do not get the rule. A held reading in the 10 min window, a zone without k' or checkpoint duty, or no zone at the rail gives no judgement (the count stays).
+
+**User text.** `HR_FIRED` now has two causes (a zone stopped climbing; or a zone was still climbing but holding the asked level would need more than full power). The zones page says for both: "The heaters could not bring every zone to it and hold it there, so the test was taken at Y." and the Notes label is "heaters could not hold the level". Temperatures follow the selected unit.
+
+**The 13 rows that move against base `40786b9a7`** (harness rows of `sim_autotune_m1` and `sim_autotune_e3q`; the m1 file lists some runs in two sections, so 7 m1 rows are 5 distinct runs). Per row: level, run flags, hours, result kinds of the three zones (1 FULL, 2 SKIPPED, 3 QUICK, 4 REFUSED), the largest K_i and w_i error over the zones against the plant truth at the chosen level, and the engine's own decision (`autotune_az_flags_accept_ok`, `autotune_az_flags_save_on_request` and `autotune_az_result_storable_inl`, not flag masks). Per-zone numbers: `data/atheadroom/p4b6/zone_accuracy_13_rows.tsv`; the tables of the earlier comparison: `data/atheadroom/p4b6/cmp_m1.tsv`, `cmp_e3q.tsv`.
+
+| harness row | plant | base (40786b9a7) | new (B6) |
+|---|---|---|---|
+| m1 hold-limited (x0.78, x0.74) | big_underpowered_top | 968.2 C, 0x10146, 15.3 h, kinds 2/2/2, K 0.000, w 0.000, on request | 940.2 C, 0x40146, 14.9 h, kinds 1/1/1, K 0.002, w 0.001, auto saveable |
+| m1 hold-limited (x0.78, x0.74) | big_underpowered_top | 936.4 C, 0x10146, 15.5 h, kinds 2/2/2, K 0.002, w 0.001, on request | 890.8 C, 0x410146, 15.3 h, kinds 3/3/3, K 0.002, w 0.001, on request |
+| m1 forced no-fit | big_underpowered_top | 925.6 C, 0x10146, 15.3 h, kinds 2/2/2, K 0.001, w 0.001, on request | 890.8 C, 0x410146, 15.3 h, kinds 3/3/3, K 0.002, w 0.001, on request |
+| m1 weak top presets | big_underpowered_top | 968.2 C, 0x10146, 15.3 h, kinds 2/2/2, K 0.000, w 0.000, on request | 940.2 C, 0x40146, 14.9 h, kinds 1/1/1, K 0.002, w 0.001, auto saveable |
+| m1 weak top presets | big_underpowered_top | 936.4 C, 0x10146, 15.5 h, kinds 2/2/2, K 0.002, w 0.001, on request | 890.8 C, 0x410146, 15.3 h, kinds 3/3/3, K 0.002, w 0.001, on request |
+| m1 weak top presets | big_underpowered_top | 904.6 C, 0x81014C, 15.8 h, kinds 2/2/2, K 0.002, w 0.002, on request | 872.7 C, 0x410144, 15.5 h, kinds 3/3/3, K 0.001, w 0.001, on request |
+| m1 dead zone 1 (weak middle) | big_uncoupled | 913.1 C, 0x81014E, 15.7 h, kinds 2/2/2, K 0.004, w 0.001, on request | 873.5 C, 0x40146, 15.8 h, kinds 1/1/1, K 0.005, w 0.003, auto saveable |
+| e3q E3r | big_uncoupled | 889.8 C, 0x410146, 15.4 h, kinds 3/3/3, K 0.023, w 0.002, on request | 869.5 C, 0x410146, 15.6 h, kinds 3/3/3, K 0.018, w 0.001, on request |
+| e3q E3r | big_uncoupled | 926.5 C, 0x410144, 15.7 h, kinds 3/3/3, K 0.032, w 0.000, on request | 877.8 C, 0x10344, 16.0 h, kinds 4/4/4, K 0.102, w 0.027, refused |
+| e3q E3r | big_uncoupled | 895.5 C, 0x81014C, 15.6 h, kinds 2/2/2, K 0.032, w 0.002, on request | 876.2 C, 0x80144, 16.0 h, kinds 3/3/3, K 0.034, w 0.003, refused |
+| e3q E3r | big_uncoupled | 889.7 C, 0x410146, 15.4 h, kinds 3/3/3, K 0.023, w 0.002, on request | 869.2 C, 0x40146, 15.8 h, kinds 1/1/1, K 0.017, w 0.002, auto saveable |
+| e3q E3r | big_uncoupled | 922.5 C, 0xC1014C, 16.0 h, kinds 3/3/3, K 0.031, w 0.002, on request | 878.0 C, 0x10344, 16.0 h, kinds 4/4/4, K 0.066, w 0.010, refused |
+| e3q E3r | big_uncoupled | 896.1 C, 0x10344, 16.0 h, kinds 4/4/4, K 0.030, w 0.008, refused | 875.5 C, 0x80144, 16.0 h, kinds 3/3/3, K 0.044, w 0.011, refused |
+
+**Verdict.** Every row that is saveable without a request after the change and was not before (m1 968.2 to 940.2 C twice, m1 weak middle 913.1 to 873.5 C, e3q E3R 889.7 to 869.2 C) has K_i and w_i error at most 0.017 in every zone, inside the 5 % rule. The base engine decision for m1 913.1 C (0x81014E) is "saveable on request": `T_TEST_BUDGET` has been a request flag since atbudget2, so it was not blocked. **Got worse:** e3q E3R 926.5 to 877.8 C (K_i error 0.032 to 0.102, w_i 0.000 to 0.027, from on request to refused: REFUSED kind, not soaked), 922.5 to 878.0 C (K_i 0.031 to 0.066, on request to refused), 895.5 to 876.2 C (K_i 0.032 to 0.034, on request to refused with `RELAY_SHORT`), and 896.1 to 875.5 C (refused before and after, K_i 0.030 to 0.044). Four of the six e3q rows end refused after the change (two of them with the dwell not soaked, kind REFUSED, flags 0x10344); the runs end at about 16 h, the cap.
+
+**Not covered here.** Everything above about 600 C is extrapolation of the owner's kiln model; the numbers are host-simulated, not kiln-verified. The low bracket still ends unsoaked at the 16 h cap, the asrun bracket never reaches the checkpoint (the rule needs it), and a one-zone kiln does not get the rule (`KNOWN_ISSUES.md`). Firings, brackets, noise and the false-abort question are measured by a separate study.
+
 ## Data
 `data/atheadroom/low_995_summary.txt`, `low_995_tl300s.txt`: low bracket, stated 995 C, sensor and relief on, from a build of this worktree (no source change),
 `KILN_OWNERKILN_BRACKET=low KILN_TUBE_PART=ownerreal KILN_OWNERREAL_VARIANTS=3 KILN_TUBE_REAL_STOP=1 KILN_TUBE_TTEST=995 KILN_G1AT_ATONLY=1 KILN_TUBE_CT=1
