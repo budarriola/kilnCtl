@@ -1,0 +1,7 @@
+ROW h10 cone 6 | variant 3 ctot 22000 | end of run 53504 s = 14.862 h (end of hold 14.862 h) | finished 0 faulted 1 | wall 5.60 s for 53504 ticks
+RESULT h10 cone 6 hours 14.862 cone_bot_mid_top -5.16 -5.23 -6.49 peakS 1117 1120 1098 trips 4
+PEAK_NODES ownerkiln: peak true and the cone heat work in this run use the SENSOR node = the hot FACE node (elements plus air), peak 1117 1120 1098 C; the internal mass (the ware) peaked at 1116 1119 1098 C
+TRIP h10 cone 6 t=53504 s (14.862 h) zone 0 guard 4 (G4 drift) zone latch (abort copy): drifted >45C from setpoint for 600s after settling [true sensor node 1117 1119 1098 C]
+TRIP h10 cone 6 t=53504 s (14.862 h) zone 1 guard 4 (G4 drift) zone latch (abort copy): drifted >45C from setpoint for 600s after settling [true sensor node 1117 1119 1098 C]
+TRIP h10 cone 6 t=53504 s (14.862 h) zone 2 guard 4 (G4 drift) zone latch: drifted >45C from setpoint for 600s after settling [true sensor node 1117 1119 1098 C]
+TRIP h10 cone 6 t=53504 s (14.862 h) zone 2 guard 4 (G4 drift) RUN-FAULT: zone 3 thermal guard tripped, whole firing aborted per policy: drifted >45C from setpoint for 6 [true sensor node 1117 1119 1098 C]

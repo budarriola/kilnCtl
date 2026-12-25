@@ -1,0 +1,251 @@
+diff --git a/firmware/KilnFW/App/drivers/control/autotune_allzones_ident.c b/firmware/KilnFW/App/drivers/control/autotune_allzones_ident.c
+index 1999752cb..ee0442b3d 100644
+--- a/firmware/KilnFW/App/drivers/control/autotune_allzones_ident.c
++++ b/firmware/KilnFW/App/drivers/control/autotune_allzones_ident.c
+@@ -1,4 +1,6 @@
+ // autotune_allzones_ident.c -- see the header. Pure functions, doubles, caller buffers, no globals.
++#include <stdio.h>
++#include <stdlib.h>
+ #include "autotune_allzones_ident.h"
+ 
+ #include <math.h>
+@@ -145,6 +147,7 @@ bool aaz_exp_fit_converged(const double *y, int n, int lag, double dt_s, double
+     return aaz_exp_fit_converged_with(y, n, lag, dt_s, tol, &b);
+ }
+ 
++double g_stat_ref = 0.0; /* SCRATCH P3b A3 */
+ bool aaz_stationary(const double *y, int n, double dt_s, double tau_z_s, double tau_floor_s)
+ {
+     if (!y || !(tau_z_s > 0.0) || !(dt_s > 0.0)) return false;
+@@ -155,7 +158,18 @@ bool aaz_stationary(const double *y, int n, double dt_s, double tau_z_s, double
+     for (int k = n - 2 * w; k < n - w; k++) m1 += y[k];
+     for (int k = n - w; k < n; k++) m2 += y[k];
+     m1 /= w, m2 /= w;
+-    return fabs(m2 - m1) < AAZ_STATIONARY_TOL * fabs(m2);
++    /* SCRATCH P3b Part A: KILN_STAT = 1 (A1: max(2 %, 0.005 duty)), 2 (A2: max(2 %, 0.010 duty)), 3 (A3: max(2 %, 2 % of g_stat_ref, the mean of all zones' last window means)). Prints each judgement when KILN_STAT_LOG. */
++    {
++        static int s_c = -1, s_log = 0;
++        if (s_c < 0) { s_c = getenv("KILN_STAT") ? atoi(getenv("KILN_STAT")) : 0; s_log = getenv("KILN_STAT_LOG") != NULL; }
++        double tol = AAZ_STATIONARY_TOL * fabs(m2);
++        if (s_c == 1 && tol < 0.005) tol = 0.005;
++        if (s_c == 2 && tol < 0.010) tol = 0.010;
++        if (s_c == 3 && tol < AAZ_STATIONARY_TOL * g_stat_ref) tol = AAZ_STATIONARY_TOL * g_stat_ref;
++        const bool ok = fabs(m2 - m1) < tol;
++        if (s_log) printf("STAT win %d n %d m1 %.5f m2 %.5f diff %.5f tol2pct %.5f tol %.5f ref %.4f cand %d -> %d\n", w, n, m1, m2, fabs(m2 - m1), AAZ_STATIONARY_TOL * fabs(m2), tol, g_stat_ref, s_c, (int)ok);
++        return ok;
++    }
+ }
+ 
+ bool aaz_dwell_balance(const double *const *u, int nz, int n, double dt_s, double t_hold_c, double t_amb_c,
+diff --git a/firmware/KilnFW/App/drivers/control/autotune_engine_allzones.c b/firmware/KilnFW/App/drivers/control/autotune_engine_allzones.c
+index f2dfb36f0..7ffaca04c 100644
+--- a/firmware/KilnFW/App/drivers/control/autotune_engine_allzones.c
++++ b/firmware/KilnFW/App/drivers/control/autotune_engine_allzones.c
+@@ -1140,6 +1140,142 @@ static AZ_NOINLINE void az_checkpoint_decide(az_ws_t *w, bool converged)
+     az_ws_checkpoint(w, converged, (double)el + (double)est);
+ }
+ 
++/* SCRATCH (AT-HEADROOM P4-PRE, not adopted): rule HR-C of docs/sim/ATHEADROOM_DESIGN.md section 1. KILN_HRC=1 enables; KILN_HRC_THR (default 0.80) the threshold of the
++ * two-or-more-zone form; KILN_HRC_THR1 (default 0.85) the per-zone form. Prints one line per 10 min window. */
++#include <stdlib.h>
++static AZ_NOINLINE bool az_hrc_judge(az_ws_t *w)
++{
++    static int s_init = 0, s_on = 0;
++    static double s_thr = 0.80, s_thr1 = 0.85;
++    if (!s_init) {
++        s_init = 1;
++        const char *e = getenv("KILN_HRC");
++        s_on = (e && *e && atoi(e) != 0);
++        if (getenv("KILN_HRC_THR")) s_thr = atof(getenv("KILN_HRC_THR"));
++        if (getenv("KILN_HRC_THR1")) s_thr1 = atof(getenv("KILN_HRC_THR1"));
++    }
++    if (!s_on || w->cw_n < AZ_WIN_N) return false;
++    const bool prn = (w->hrc_log_n++ % AZ_WIN_N) == 0u;
++    for (uint16_t j = 0; j < AZ_WIN_N; j++) if (w->cw_h[j]) { if (prn) printf("HRC n=%u climb_n=%u HELD no judgement\n", (unsigned)w->n_samples, (unsigned)w->climb_n); return false; }
++    double u[3], r[3], c[3], h[3], kpz[3];
++    bool rail = false;
++    for (uint8_t k = 0; k < w->nz; k++) {
++        double *wt = w->dwd;
++        double mu = 0.0, mc = 0.0;
++        for (uint16_t j = 0; j < AZ_WIN_N; j++) {
++            const uint16_t src = (uint16_t)((w->cw_pos + j) % AZ_WIN_N);
++            wt[j] = (double)w->cw_t[k][src];
++            mu += (double)w->cw_d[k][src];
++            mc += (double)w->cw_c[k][src];
++        }
++        u[k] = mu / (double)AZ_WIN_N; c[k] = mc / (double)AZ_WIN_N;
++        r[k] = aaz_ls_slope(wt, (int)AZ_WIN_N, (double)AAZ_GB_SAMPLE_S);
++        kpz[k] = (w->cp_done && w->kp_use[k] > 0.0) ? w->kp_use[k] : w->gb[k].kprime_cold;
++        if (!(kpz[k] > 0.0) || !isfinite(r[k])) { if (prn) printf("HRC n=%u no k' zone %u\n", (unsigned)w->n_samples, (unsigned)k); return false; }
++        h[k] = u[k] - r[k] / kpz[k];
++        if (c[k] >= AAZ_SAT_DUTY) rail = true;
++    }
++    bool multi = w->nz >= 2u && w->cp_done;
++    double mcp = 0.0;
++    for (uint8_t k = 0; k < w->nz && multi; k++) { if (!(w->kp_use[k] > 0.0) || !isfinite(w->u_cp[k]) || !(w->u_cp[k] > 0.0)) multi = false; else mcp += w->u_cp[k]; }
++    double P = -1.0, U = 0.0;
++    uint8_t zf = 0u;
++    if (multi) {
++        mcp /= (double)w->nz;
++        for (uint8_t k = 0; k < w->nz; k++) U += h[k];
++        U /= (double)w->nz;
++        for (uint8_t k = 0; k < w->nz; k++) { const double pk = w->u_cp[k] / mcp * U; if (pk > P) { P = pk; zf = k; } }
++    } else {
++        for (uint8_t k = 0; k < w->nz; k++) if (h[k] > P) { P = h[k]; zf = k; }
++    }
++    double Ukc = 0.0, Ukg = 0.0;
++    for (uint8_t k = 0; k < w->nz; k++) {
++        const double kc = w->gb[k].kprime_cold, kg = w->gb[k].fit.ok && w->gb[k].fit.a[2] > 0.0 ? 1.0 / w->gb[k].fit.a[2] : kpz[k];
++        Ukc += u[k] - r[k] / (kc > 0.0 ? kc : kpz[k]);
++        Ukg += u[k] - r[k] / kg;
++    }
++    Ukc /= (double)w->nz; Ukg /= (double)w->nz;
++    double thr = multi ? s_thr : s_thr1;
++    if (multi) { /* SCRATCH P3b/P4 Part B: KILN_HRC_RULE = 1 (B1: KILN_HRC_THR as set), 2 (B2), 3 (B3), 4 (B4); elapsed = n_samples x 10 s */
++        static int s_rule = -1;
++        if (s_rule < 0) s_rule = getenv("KILN_HRC_RULE") ? atoi(getenv("KILN_HRC_RULE")) : 0;
++        const double el_h = (double)w->n_samples * 10.0 / 3600.0;
++        if (s_rule == 1) thr = 0.85;
++        else if (s_rule == 2) thr = (el_h >= 8.0) ? 0.80 : 0.85;
++        else if (s_rule == 3) thr = (el_h <= 6.0) ? 0.85 : ((el_h >= 9.0) ? 0.80 : 0.85 - 0.05 * (el_h - 6.0) / 3.0);
++        else if (s_rule == 4) {
++            float mc = 0.0f;
++            for (uint8_t k = 0; k < w->nz; k++) mc += w->last_good_c[k];
++            mc /= (float)w->nz;
++            const double est = (double)az_ws_est_remaining_s(w, mc, false, false);
++            thr = (el_h * 3600.0 + est > (double)AUTOTUNE_AZ_RUN_CAP_S) ? 0.80 : 0.85;
++            if (prn) printf("  detail zone HRC B4 el %.0f est %.0f sum %.0f cap %.0f\n", el_h * 3600.0, est, el_h * 3600.0 + est, (double)AUTOTUNE_AZ_RUN_CAP_S);
++        }
++    }
++    { /* SCRATCH P4 reach (B5/B6): KILN_RE=1 logs, KILN_RE_RULE 5 (B5) / 6 (B6); L = KILN_RE_L, span KILN_RE_SPAN, KILN_RE_LCB (1 = slope minus one stderr),
++       * KILN_RE_THR_HI (0.80), KILN_RE_THR_LO (0.85; 9 = no stop), KILN_RE_L2 / KILN_RE_THR_HI2 (second level, off by default), KILN_RE_NOFIRE (log only). */
++        static int s_i = 0, s_rule = 0, s_lcb = 1, s_nofire = 0;
++        static double s_L = 0.95, s_span = 100.0, s_hi = 0.80, s_lo = 0.85, s_L2 = 1e9, s_hi2 = 0.75;
++        if (!s_i) {
++            s_i = 1;
++            if (getenv("KILN_RE_RULE")) s_rule = atoi(getenv("KILN_RE_RULE"));
++            if (getenv("KILN_RE_L")) s_L = atof(getenv("KILN_RE_L"));
++            if (getenv("KILN_RE_SPAN")) s_span = atof(getenv("KILN_RE_SPAN"));
++            if (getenv("KILN_RE_LCB")) s_lcb = atoi(getenv("KILN_RE_LCB"));
++            if (getenv("KILN_RE_THR_HI")) s_hi = atof(getenv("KILN_RE_THR_HI"));
++            if (getenv("KILN_RE_THR_LO")) s_lo = atof(getenv("KILN_RE_THR_LO"));
++            if (getenv("KILN_RE_L2")) s_L2 = atof(getenv("KILN_RE_L2"));
++            if (getenv("KILN_RE_THR_HI2")) s_hi2 = atof(getenv("KILN_RE_THR_HI2"));
++            if (getenv("KILN_RE_NOFIRE")) s_nofire = atoi(getenv("KILN_RE_NOFIRE"));
++        }
++        if (multi && (s_rule || s_nofire || getenv("KILN_RE"))) {
++            const double Tn = (double)w->last_good_c[zf];
++            double Preach = P, slope = 0.0, se = 0.0;
++            int nn = 0;
++            if (prn) {
++                if (w->rp_n < 64u) { w->rp_t[w->rp_n] = (float)Tn; w->rp_p[w->rp_n] = (float)P; w->rp_n++; }
++                else { for (int j = 1; j < 64; j++) { w->rp_t[j-1] = w->rp_t[j]; w->rp_p[j-1] = w->rp_p[j]; } w->rp_t[63] = (float)Tn; w->rp_p[63] = (float)P; }
++            }
++            { /* least squares over the entries within span C of Tn */
++                double sx = 0, sy = 0; int i0[64];
++                for (int j = 0; j < (int)w->rp_n; j++) if ((double)w->rp_t[j] >= Tn - s_span) { i0[nn++] = j; sx += w->rp_t[j]; sy += w->rp_p[j]; }
++                if (nn >= 4) {
++                    const double mx = sx / nn, my = sy / nn; double sxx = 0, sxy = 0;
++                    for (int q = 0; q < nn; q++) { const double dx = w->rp_t[i0[q]] - mx; sxx += dx * dx; sxy += dx * (w->rp_p[i0[q]] - my); }
++                    if (sxx > 1e-9) {
++                        slope = sxy / sxx;
++                        double rss = 0; for (int q = 0; q < nn; q++) { const double e = w->rp_p[i0[q]] - my - slope * (w->rp_t[i0[q]] - mx); rss += e * e; }
++                        se = (nn > 2) ? sqrt(rss / (nn - 2) / sxx) : 0.0;
++                        const double sl = s_lcb ? slope - se : slope;
++                        if (sl > 0.0 && (double)w->t_test_c > Tn) Preach = P + sl * ((double)w->t_test_c - Tn);
++                    }
++                }
++            }
++            w->rp_c80 = (rail && P >= 0.80) ? (uint16_t)(w->rp_c80 + 1u) : 0u;
++            if (w->rp_c80 == 60u) printf("HRCX n=%u T %.1f Tst %.1f zone %u P %.4f nn %d slope %.6f se %.6f Preach %.4f\n", (unsigned)w->n_samples, Tn, (double)w->t_test_c, (unsigned)zf, P, nn, slope, se, Preach);
++            if (s_rule == 5) thr = (Preach > s_L) ? s_hi : s_lo;
++            else if (s_rule == 6) thr = (Preach > s_L) ? s_hi : 9.0;
++            if (s_rule && Preach > s_L2) thr = s_hi2;
++            if (prn) printf("HRCR n=%u T %.1f Tst %.1f zone %u P %.4f nn %d slope %.6f se %.6f Preach %.4f thr %.2f c80 %u rail %d\n", (unsigned)w->n_samples, Tn, (double)w->t_test_c, (unsigned)zf, P, nn, slope, se, Preach, thr, (unsigned)w->rp_c80, (int)rail);
++            if (s_nofire) { if (rail) w->hrc_n = 0u; return false; }
++        }
++    }
++    if (rail) w->hrc_n = (P >= thr) ? (uint16_t)(w->hrc_n + 1u) : 0u;
++    if (prn) {
++        printf("HRC n=%u climb_n=%u %s rail %d rd %.1f %.1f %.1f | u %.3f %.3f %.3f | c %.3f %.3f %.3f | r(C/min) %.3f %.3f %.3f | kp %.4f %.4f %.4f | h %.3f %.3f %.3f | U %.3f P %.3f zone %u thr %.2f cnt %u | U_kcold %.3f U_kgb %.3f\n",
++               (unsigned)w->n_samples, (unsigned)w->climb_n, multi ? "multi" : "perzone", (int)rail, (double)w->last_good_c[0], (double)w->last_good_c[1], (double)w->last_good_c[w->nz > 2 ? 2 : 1],
++               u[0], u[1], u[w->nz > 2 ? 2 : 1], c[0], c[1], c[w->nz > 2 ? 2 : 1], r[0] * 60.0, r[1] * 60.0, r[w->nz > 2 ? 2 : 1] * 60.0, kpz[0], kpz[1], kpz[w->nz > 2 ? 2 : 1],
++               h[0], h[1], h[w->nz > 2 ? 2 : 1], U, P, (unsigned)zf, thr, (unsigned)w->hrc_n, Ukc, Ukg);
++    }
++    if (w->hrc_n >= 60u) {
++        w->fire_pending = true;
++        w->t_fire_c = fminf(w->last_good_c[zf], w->t_test_c);
++        printf("  detail zone HRC FIRE n=%u zone %u level %.1f P %.3f thr %.2f %s\n", (unsigned)w->n_samples, (unsigned)zf, (double)w->t_fire_c, P, thr, multi ? "multi" : "perzone");
++        return true;
++    }
++    return false;
++}
++
+ /* The detector ended the climb (or the ramp reached the nominal T_test): hold every zone at t_c, then wait for the zones to settle. */
+ static AZ_NOINLINE void az_climb_detect(az_ws_t *w)
+ {
+@@ -1151,6 +1287,7 @@ static AZ_NOINLINE void az_climb_detect(az_ws_t *w)
+             return;
+         }
+     }
++    (void)az_hrc_judge(w);
+ }
+ 
+ static AZ_NOINLINE void az_enter_settle(az_ws_t *w, float t_c, bool fired)
+@@ -1203,6 +1340,10 @@ static AZ_NOINLINE bool az_settle_sample(az_ws_t *w)
+ /* The dwell ends: K_i, w_i, the T_test check and k' at dwell entry; the flags say how far the result can be trusted. */
+ static AZ_NOINLINE void az_dwell_finish(az_ws_t *w, bool soaked, const char *why)
+ {
++    if (getenv("KILN_HRC")) { /* SCRATCH P4-PRE: per-zone dwell verdicts */
++        printf("  detail zone HRC DWELL_FINISH soaked %d dwell_n %u t_test %.1f why %s\n", (int)soaked, (unsigned)w->dwell_n, (double)w->t_test_c, why);
++        for (uint8_t k = 0; k < w->nz; k++) printf("  detail zone HRC   zone %u dz_ok %d dz_soaked %d dz_conv %d u_inf %.4f wmean %.4f\n", (unsigned)k, (int)w->dz_ok[k], (int)w->dz_soaked[k], (int)w->dz_conv[k], (double)w->dz_uinf[k], (double)w->dz_wmean[k]);
++    }
+     if (!soaked) w->flags |= AUTOTUNE_AZ_FLAG_NOT_SOAKED;
+     else az_ws_dwell_take_unconverged(w); /* ATHEADROOM P2: a stationary zone whose hold duty did not converge takes the midpoint of its last-window mean and its fit */
+     if (az_ws_dwell_result(w)) w->flags |= AUTOTUNE_AZ_FLAG_DWELL_DONE;
+diff --git a/firmware/KilnFW/App/drivers/control/autotune_engine_allzones_fit.c b/firmware/KilnFW/App/drivers/control/autotune_engine_allzones_fit.c
+index 7957be550..b13ad774a 100644
+--- a/firmware/KilnFW/App/drivers/control/autotune_engine_allzones_fit.c
++++ b/firmware/KilnFW/App/drivers/control/autotune_engine_allzones_fit.c
+@@ -802,6 +802,14 @@ AZF_NOINLINE void az_ws_dwell_fit_one(az_ws_t *w, uint8_t k)
+          * and a short-tau kiln would otherwise get fewer than the 6 samples the test needs. */
+         const double span_floor = (double)AZ_BAND_SAMPLES * (double)AAZ_GB_SAMPLE_S / AAZ_STATIONARY_WIN_OF_TAU; /* the window is 0.3 of this: AZ_BAND_SAMPLES samples */
+         const double floor_s = (double)w->hold_tau_s > span_floor ? (double)w->hold_tau_s : span_floor;
++        { /* SCRATCH P3b A3: the mean of all zones' last window means (same window length as this zone's) */
++            extern double g_stat_ref;
++            const double tau_r = floor_s > (double)w->dz.fit[0].tau_s ? floor_s : (double)w->dz.fit[0].tau_s;
++            const int win_r = (int)ceil(AAZ_STATIONARY_WIN_OF_TAU * tau_r / (double)AAZ_GB_SAMPLE_S);
++            double sm = 0.0; int cnt = 0;
++            if (win_r >= 1 && win_r <= n) for (uint8_t z = 0; z < w->nz; z++) { double m = 0.0; for (int j = n - win_r; j < n; j++) m += (double)w->dwell_u[z][j]; sm += m / win_r; cnt++; }
++            g_stat_ref = cnt ? sm / cnt : 0.0;
++        }
+         w->dz_soaked[k] = aaz_stationary(w->dwd, n, (double)AAZ_GB_SAMPLE_S, w->dz.fit[0].tau_s, floor_s);
+         /* ATHEADROOM P2: the mean of the last stationarity window (the same window aaz_stationary compares: 0.3 of max(tau, floor), at least 6 samples). */
+         w->dz_wmean[k] = 0.0;
+diff --git a/firmware/KilnFW/App/drivers/control/autotune_engine_internal.h b/firmware/KilnFW/App/drivers/control/autotune_engine_internal.h
+index 7734813bf..7ae37a0d6 100644
+--- a/firmware/KilnFW/App/drivers/control/autotune_engine_internal.h
++++ b/firmware/KilnFW/App/drivers/control/autotune_engine_internal.h
+@@ -1387,6 +1387,9 @@ typedef struct az_ws {
+     float    kw_t[AAZ_MAX_ZONES][AZ_WIN_N], kw_d[AAZ_MAX_ZONES][AZ_WIN_N];
+     bool     kw_ok;
+     uint32_t climb_n;                      /* samples since the climb began (end_hold accepted) */
++    uint16_t hrc_n;                       /* SCRATCH HR-C: consecutive judged samples at or over the threshold */
++    float    rp_t[64], rp_p[64]; uint8_t rp_n; uint16_t rp_c80;     /* SCRATCH P4 reach: 10 min (T, P) ring */
++    uint32_t hrc_log_n;                   /* SCRATCH HR-C: print counter */
+     bool     fire_pending;                 /* the detector fired: hold_now(t_fire_c) is retried each tick until the executor takes it */
+     float    t_fire_c;
+     uint16_t settle_n, band_run;
+diff --git a/firmware/KilnFW/App/test/sim_plant.c b/firmware/KilnFW/App/test/sim_plant.c
+index 93e3f8fee..d6486aa28 100644
+--- a/firmware/KilnFW/App/test/sim_plant.c
++++ b/firmware/KilnFW/App/test/sim_plant.c
+@@ -336,7 +336,7 @@ bool sim_plant_decompose_three_node(const sim_plant_decompose_req_t *req, sim_pl
+ void sim_kiln_reset(sim_kiln_state_t *state, sim_kiln_cfg_t *cfg)
+ {
+     memset(state, 0, sizeof(*state));
+-    state->rng = 0x1234567u;
++    state->rng = getenv("KILN_SIM_RNGSEED") ? (0x1234567u + 7919u * (uint32_t)atoi(getenv("KILN_SIM_RNGSEED"))) : 0x1234567u; /* SCRATCH P4 reach: noise seed */
+ 
+     if (cfg->zone_count < 0) cfg->zone_count = 0;
+     if (cfg->zone_count > SIM_KILN_MAX_ZONES) cfg->zone_count = SIM_KILN_MAX_ZONES;

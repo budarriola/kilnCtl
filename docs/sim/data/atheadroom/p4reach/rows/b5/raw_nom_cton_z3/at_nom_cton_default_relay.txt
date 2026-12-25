@@ -1,0 +1,40 @@
+## owner_real rehearsal (wizard settings only: tube tau 60, no stored model)
+### variant ownerkiln: q_w 1750 W
+HRCR n=2279 T 733.7 Tst 948.5 zone 0 P 0.6198 nn 1 slope 0.000000 se 0.000000 Preach 0.6198 thr 0.85 c80 0 rail 0
+HRCR n=2339 T 749.5 Tst 948.5 zone 0 P 0.6287 nn 2 slope 0.000000 se 0.000000 Preach 0.6287 thr 0.85 c80 0 rail 0
+HRCR n=2399 T 766.5 Tst 948.5 zone 0 P 0.6454 nn 3 slope 0.000000 se 0.000000 Preach 0.6454 thr 0.85 c80 0 rail 1
+HRCR n=2459 T 783.4 Tst 948.5 zone 0 P 0.6676 nn 4 slope 0.000968 se 0.000117 Preach 0.8080 thr 0.85 c80 0 rail 1
+HRCR n=2519 T 799.4 Tst 948.5 zone 0 P 0.6883 nn 5 slope 0.001066 se 0.000089 Preach 0.8340 thr 0.85 c80 0 rail 1
+HRCR n=2579 T 815.2 Tst 948.5 zone 0 P 0.7066 nn 6 slope 0.001107 se 0.000063 Preach 0.8457 thr 0.85 c80 0 rail 1
+HRCR n=2639 T 830.5 Tst 948.5 zone 0 P 0.7260 nn 7 slope 0.001138 se 0.000049 Preach 0.8546 thr 0.85 c80 0 rail 1
+HRCR n=2699 T 845.7 Tst 948.5 zone 0 P 0.7436 nn 7 slope 0.001215 se 0.000016 Preach 0.8668 thr 0.85 c80 0 rail 1
+HRCR n=2759 T 860.5 Tst 948.5 zone 0 P 0.7594 nn 7 slope 0.001215 se 0.000017 Preach 0.8649 thr 0.85 c80 0 rail 1
+HRCR n=2819 T 875.0 Tst 948.5 zone 0 P 0.7769 nn 7 slope 0.001186 se 0.000013 Preach 0.8630 thr 0.85 c80 0 rail 1
+HRCR n=2879 T 889.2 Tst 948.5 zone 0 P 0.7938 nn 7 slope 0.001170 se 0.000009 Preach 0.8627 thr 0.85 c80 0 rail 1
+HRCR n=2939 T 902.6 Tst 948.5 zone 0 P 0.8072 nn 7 slope 0.001152 se 0.000012 Preach 0.8596 thr 0.85 c80 35 rail 1
+HRCX n=2964 T 908.2 Tst 948.5 zone 0 P 0.8126 nn 7 slope 0.001152 se 0.000012 Preach 0.8584
+HRCR n=2999 T 915.8 Tst 948.5 zone 0 P 0.8199 nn 7 slope 0.001114 se 0.000016 Preach 0.8559 thr 0.85 c80 95 rail 1
+HRCR n=3059 T 928.2 Tst 948.5 zone 0 P 0.8319 nn 8 slope 0.001094 se 0.000017 Preach 0.8537 thr 0.85 c80 155 rail 1
+  detail zone HRC DWELL_FINISH soaked 1 dwell_n 660 t_test 948.5 why dwell measured at T_test (stationary, u_inf converged): K_i and w_i
+  detail zone HRC   zone 0 dz_ok 1 dz_soaked 1 dz_conv 1 u_inf 0.7744 wmean 0.7713
+  detail zone HRC   zone 1 dz_ok 1 dz_soaked 1 dz_conv 1 u_inf 0.2314 wmean 0.2333
+  detail zone HRC   zone 2 dz_ok 1 dz_soaked 1 dz_conv 1 u_inf 0.8428 wmean 0.8405
+autotune: state 5 (DONE) flags 0x5010E, ended at 52332 s (14.54 h), T_test 948 C, dwell 6600 s, peak 955 C, reason "relay measured: four settled cycles (cap suppressed 0)"
+  start estimate autotune_az_estimate_s(19, T_test, wizard max ramp) = 10.39 h; actual 14.54 h; est - actual -4.14 h
+  phases: RAMP@1s HOLD@18001s CLIMB@21594s SETTLE@31160s DWELL@44331s RELAY@50633s; checkpoint tick 21591, relay ticks 1699; the engine's own estimate at the start 12.3 h (cap 16 h), at the end of the run 5501 s remaining
+  first responses own-relay->+1C bottom/mid/top 160 / 123 / 143 s (raw 203 / 156 / 186); k' x1e3 74.298 / 126.331 / 109.968; max duty-pinned stretch 9580 s
+  result zone 0 (bottom): kind 2 flags 0x1000002 K 1214 C tau 13347 s L 607 s (ff_l 212, l_meas 203) Kp 0.0182 Ti 4004 s alpha nan beta nan
+  result zone 1 (middle): kind 2 flags 0x1000002 K 4062 C tau 49011 s L 615 s (ff_l 214, l_meas 156) Kp 0.0066 Ti 14703 s alpha nan beta nan
+  result zone 2 (top): kind 2 flags 0x1080002 K 1115 C tau 12909 s L 578 s (ff_l 204, l_meas 186) Kp 0.0198 Ti 3873 s alpha 0.000777 beta 5.06e-14
+  detail zone 0: kprime 0.0909 ku 0.63 tu 117 tan_l 607 l_use 152 shadow kp nan ti nan kp*span 17.1
+  detail zone 1: kprime 0.0829 ku 0.63 tu 117 tan_l 615 l_use 154 shadow kp nan ti nan kp*span 6.2
+  detail zone 2: kprime 0.0864 ku 0.63 tu 117 tan_l 578 l_use 144 shadow kp nan ti nan kp*span 18.7
+  hold duty zone 0: 1200 C model nan / true 0.822; 1285 C model nan / true 0.908;
+  hold duty zone 1: 1200 C model nan / true 0.814; 1285 C model nan / true 0.902;
+  hold duty zone 2: 1200 C model 1.164 / true 0.838; 1285 C model 1.290 / true 0.930;
+  guard trips during the autotune (count mode; ESP+Pico): 0
+RXGAINS ok kinds 2/2/2
+RXPLANT variant 3 ctot 22000 ct 1 maxramp 300
+RXZ 0 kp 0.0181579292 ki 4.53491157e-06 kd 0 dtau 30 b 1 range 25 derive 1 ffon 1 k 1213.8125 tau 13346.7715 dead 211.771378 fzon 1 fit_t 948.5 fit_a 8.5 lsrc 0 alpha 0 beta 0 tamb 0 tlo 0 thi 0
+RXZ 1 kp 0.00662953267 ki 4.50888507e-07 kd 0 dtau 30 b 1 range 25 derive 1 ffon 1 k 4061.56372 tau 49010.8789 dead 213.818451 fzon 1 fit_t 948.5 fit_a 8.5 lsrc 0 alpha 0 beta 0 tamb 0 tlo 0 thi 0
+RXZ 2 kp 0.0198435802 ki 5.12384349e-06 kd 0 dtau 30 b 1 range 25 derive 1 ffon 1 k 1115.29761 tau 12909.3066 dead 204.383743 fzon 1 fit_t 948.5 fit_a 8.5 lsrc 2 alpha 0.00077709282 beta 5.05873724e-14 tamb 8.5 tlo 713.5 thi 948.5

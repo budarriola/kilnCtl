@@ -1,0 +1,30 @@
+  T_test 910.0 (T* 1105.0, true hold max 0.433) dwell 6600 s K_i err 0.002 w_i err 0.002 k' 0.1643 0.1663 0.1363
+  owner: ticks=48162 (13.4 h) state=5 flags=0x40108 cp_tick=24921 peak=934 tau_climb=18163 s est_cp=17750 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/22469/24922/30304/38159/44461/48162 reason="relay measured: four settled 
+  T_test 910.0 (T* 1105.0, true hold max 0.433) dwell 5400 s K_i err 0.005 w_i err 0.001 k' 0.1610 0.1611 0.1364
+  owner: ticks=38502 (10.7 h) state=5 flags=0x40108 cp_tick=24911 peak=927 tau_climb=16461 s est_cp=17760 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/22279/24912/30294/31349/36451/38502 reason="relay measured: four settled 
+  T_test 910.0 (T* 1105.0, true hold max 0.433) dwell 5400 s K_i err 0.001 w_i err 0.000 k' 0.1621 0.1616 0.1383
+  owner: ticks=37492 (10.4 h) state=5 flags=0x40108 cp_tick=23291 peak=927 tau_climb=17433 s est_cp=18170 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/20779/23292/28674/30289/35391/37492 reason="relay measured: four settled 
+  T_test 910.0 (T* 1105.0, true hold max 0.433) dwell 5400 s K_i err 0.003 w_i err 0.001 k' 0.1630 0.1631 0.1400
+  owner: ticks=39502 (11.0 h) state=5 flags=0x40108 cp_tick=24221 peak=935 tau_climb=17242 s est_cp=18450 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/22249/24222/29604/31209/36311/39502 reason="relay measured: four settled 
+  T_test 910.0 (T* 1105.0, true hold max 0.433) dwell 10200 s K_i err 0.003 w_i err 0.003 k' 0.1594 0.1595 0.1360
+  owner: ticks=50242 (14.0 h) state=5 flags=0x40108 cp_tick=24911 peak=925 tau_climb=17010 s est_cp=17760 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/22099/24912/30294/36459/46361/50242 reason="relay measured: four settled 
+  T_test 1100.0 (T* 1105.0, true hold max 0.789) dwell 5400 s K_i err 0.015 w_i err 0.007 k' 0.0000 0.0954 0.0000
+  owner: ticks=50942 (14.2 h) state=5 flags=0x4010E cp_tick=28821 peak=1106 tau_climb=33313 s est_cp=25303 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/25229/28822/41794/43639/48741/50942 reason="relay measured: four settled
+  T_test 1100.0 (T* 1105.0, true hold max 0.789) dwell 5400 s K_i err 0.011 w_i err 0.004 k' 0.0000 0.0960 0.0000
+  owner: ticks=51062 (14.2 h) state=5 flags=0x4010E cp_tick=29281 peak=1106 tau_climb=31870 s est_cp=24088 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/25689/29282/41977/43889/48991/51062 reason="relay measured: four settled
+  T_test 1100.0 (T* 1105.0, true hold max 0.789) dwell 5400 s K_i err 0.012 w_i err 0.005 k' 0.0000 0.0927 0.0000
+  owner: ticks=51352 (14.3 h) state=5 flags=0x4010E cp_tick=29061 peak=1107 tau_climb=33686 s est_cp=25341 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/25469/29062/42034/43879/48981/51352 reason="relay measured: four settled
+  T_test 1000.0 (T* 1105.0, true hold max 0.677) dwell 5400 s K_i err 0.019 w_i err 0.009 k' 0.0000 0.1000 0.0733
+  owner: ticks=44892 (12.5 h) state=5 flags=0x4010C cp_tick=26191 peak=1009 tau_climb=25628 s est_cp=17238 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/22599/26192/35986/37389/42491/44892 reason="relay measured: four settled
+  T_test 1141.2 (T* 1105.0, true hold max 0.840) dwell 9600 s K_i err 0.002 w_i err 0.001 k' 0.0000 0.1596 0.0000
+  owner: ticks=52072 (14.5 h) state=5 flags=0x40144 cp_tick=25281 peak=1148 tau_climb=21941 s est_cp=25458 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/22709/25282/35229/40579/49881/52072 reason="relay measured: four settled
+  T_test 910.0 (T* 1105.0, true hold max 0.427) dwell 6000 s K_i err 0.025 w_i err 0.012 k' 0.0000 0.1523 0.1099
+  owner: ticks=31421 (8.7 h) state=6 flags=0x10E cp_tick=18611 peak=925 tau_climb=31469 s est_cp=22080 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/15019/18612/22836/24209/29911/31421 reason="zone 1: relay guard tripped: no 
+  T_test 1000.0 (T* 1105.0, true hold max 0.493) dwell 5400 s K_i err 0.016 w_i err 0.008 k' 0.0000 0.1491 0.1093
+  owner: ticks=32956 (9.2 h) state=6 flags=0x10E cp_tick=19791 peak=1020 tau_climb=31622 s est_cp=23338 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/16199/19792/24738/26159/31261/32956 reason="zone 1: relay guard tripped: no
+  T_test 1200.0 (T* 1105.0, true hold max 0.669) dwell 5400 s K_i err 0.004 w_i err 0.002 k' 0.0716 0.1595 0.1086
+  owner: ticks=46768 (13.0 h) state=6 flags=0x10E cp_tick=22631 peak=1217 tau_climb=29728 s est_cp=26655 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/19039/22632/32227/39639/44741/46768 reason="zone 1: relay guard tripped: n
+  T_test 910.0 (T* 1105.0, true hold max 0.427) dwell 6000 s K_i err 0.025 w_i err 0.012 k' 0.0000 0.1523 0.1099
+  owner: ticks=31327 (8.7 h) state=6 flags=0x10E cp_tick=18611 peak=937 tau_climb=31469 s est_cp=22080 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/15019/18612/22836/24209/29911/31327 reason="zone 1: relay guard tripped: no 
+  T_test 910.0 (T* 1105.0, true hold max 0.427) dwell 6000 s K_i err 0.024 w_i err 0.010 k' 0.0000 0.1515 0.1118
+  owner: ticks=31272 (8.7 h) state=6 flags=0x10E cp_tick=18211 peak=940 tau_climb=32163 s est_cp=22070 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/14619/18212/22464/23769/29471/31272 reason="zone 1: relay guard tripped: dri

@@ -1,0 +1,3 @@
+  T_test 1210.4 (T* 947.7, true hold max 0.000) dwell 0 s K_i err nan w_i err nan k' nan nan nan
+  owner: ticks=51450 (14.3 h) state=6 flags=0x80000C cp_tick=29551 peak=1228 tau_climb=42699 s est_cp=27834 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/26139/29552/46812/0/0/51450 reason="zone 3 or a neighbour: element weak
+autotune: state 6 (NOT DONE) flags 0x80000C, ended at 51450 s (14.29 h), T_test 1210 C, dwell 0 s, peak 1228 C, reason "zone 3 or a neighbour: element weak or dead, or TC out of place"

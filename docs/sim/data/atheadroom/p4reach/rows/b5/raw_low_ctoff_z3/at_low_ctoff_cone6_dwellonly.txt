@@ -1,0 +1,30 @@
+## owner_real rehearsal (wizard settings only: tube tau 60, no stored model)
+### variant ownerkiln: q_w 1750 W
+HRCR n=3012 T 938.0 Tst 1222.2 zone 2 P 0.7248 nn 1 slope 0.000000 se 0.000000 Preach 0.7248 thr 0.85 c80 0 rail 1
+HRCR n=3072 T 950.6 Tst 1222.2 zone 2 P 0.7368 nn 2 slope 0.000000 se 0.000000 Preach 0.7368 thr 0.85 c80 0 rail 1
+HRCR n=3132 T 962.6 Tst 1222.2 zone 2 P 0.7550 nn 3 slope 0.000000 se 0.000000 Preach 0.7550 thr 0.85 c80 0 rail 1
+HRCR n=3192 T 974.3 Tst 1222.2 zone 2 P 0.7700 nn 4 slope 0.001270 se 0.000080 Preach 1.0650 thr 0.80 c80 0 rail 1
+HRCR n=3252 T 986.2 Tst 1222.2 zone 2 P 0.7836 nn 5 slope 0.001254 se 0.000048 Preach 1.0683 thr 0.80 c80 0 rail 1
+HRCR n=3312 T 997.8 Tst 1222.2 zone 2 P 0.7981 nn 6 slope 0.001249 se 0.000031 Preach 1.0712 thr 0.80 c80 0 rail 1
+HRCR n=3372 T 1009.4 Tst 1222.2 zone 2 P 0.8107 nn 7 slope 0.001230 se 0.000025 Preach 1.0673 thr 0.80 c80 48 rail 1
+HRCX n=3384 T 1011.8 Tst 1222.2 zone 2 P 0.8129 nn 7 slope 0.001230 se 0.000025 Preach 1.0665
+  detail zone HRC FIRE n=3384 zone 2 level 1011.8 P 0.813 thr 0.80 multi
+  detail zone HRC DWELL_FINISH soaked 0 dwell_n 1300 t_test 1011.8 why whole-run limit of 16 h reached in the dwell: flagged dwell result
+  detail zone HRC   zone 0 dz_ok 1 dz_soaked 1 dz_conv 0 u_inf 0.7981 wmean 0.7874
+  detail zone HRC   zone 1 dz_ok 1 dz_soaked 1 dz_conv 1 u_inf 0.2432 wmean 0.2490
+  detail zone HRC   zone 2 dz_ok 1 dz_soaked 0 dz_conv 0 u_inf 0.8630 wmean 0.0000
+autotune: state 5 (DONE) flags 0x00344, ended at 57602 s (16.00 h), T_test 1012 C, dwell 13000 s, peak 1020 C, reason "whole-run limit of 16 h reached in the dwell: flagged dwell result"
+  start estimate autotune_az_estimate_s(19, T_test, wizard max ramp) = 10.67 h; actual 16.00 h; est - actual -5.33 h
+  phases: RAMP@1s HOLD@25451s CLIMB@28924s SETTLE@33841s DWELL@44891s; checkpoint tick 28921, relay ticks 0; the engine's own estimate at the start 14.5 h (cap 16 h), at the end of the run 3600 s remaining
+  first responses own-relay->+1C bottom/mid/top 160 / 123 / 143 s (raw 203 / 156 / 186); k' x1e3 74.298 / 126.331 / 109.968; max duty-pinned stretch 17050 s
+  result zone 0 (bottom): kind 4 flags 0x00080 K nan C tau nan s L nan s (ff_l nan, l_meas 203) Kp nan Ti nan s alpha nan beta nan
+  result zone 1 (middle): kind 4 flags 0x00080 K nan C tau nan s L nan s (ff_l nan, l_meas 156) Kp nan Ti nan s alpha nan beta nan
+  result zone 2 (top): kind 4 flags 0x00080 K nan C tau nan s L nan s (ff_l nan, l_meas 186) Kp nan Ti nan s alpha nan beta nan
+  detail zone 0: kprime nan ku nan tu nan tan_l nan l_use nan shadow kp nan ti nan kp*span nan
+  detail zone 1: kprime nan ku nan tu nan tan_l nan l_use nan shadow kp nan ti nan kp*span nan
+  detail zone 2: kprime nan ku nan tu nan tan_l nan l_use nan shadow kp nan ti nan kp*span nan
+  hold duty zone 0: 1200 C model nan / true 0.757; 1285 C model nan / true 0.826;
+  hold duty zone 1: 1200 C model nan / true 0.749; 1285 C model nan / true 0.819;
+  hold duty zone 2: 1200 C model nan / true 0.764; 1285 C model nan / true 0.836;
+  guard trips during the autotune (count mode; ESP+Pico): 0
+RXGAINS none (a result was withheld or has no gains) kinds 4/4/4

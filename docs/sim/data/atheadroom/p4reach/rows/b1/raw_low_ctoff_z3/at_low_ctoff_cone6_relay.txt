@@ -1,0 +1,18 @@
+## owner_real rehearsal (wizard settings only: tube tau 60, no stored model)
+### variant ownerkiln: q_w 1750 W
+  detail zone HRC FIRE n=3637 zone 2 level 1059.8 P 0.861 thr 0.85 multi
+autotune: state 5 (DONE) flags 0x00844, ended at 50770 s (14.10 h), T_test 1060 C, dwell 0 s, peak 1073 C, reason "the zones did not settle within 4 h of the hold at T_test: no dwell result"
+  start estimate autotune_az_estimate_s(19, T_test, wizard max ramp) = 10.88 h; actual 14.10 h; est - actual -3.22 h
+  phases: RAMP@1s HOLD@25451s CLIMB@28924s SETTLE@36371s; checkpoint tick 28921, relay ticks 0; the engine's own estimate at the start 14.5 h (cap 16 h), at the end of the run 9000 s remaining
+  first responses own-relay->+1C bottom/mid/top 160 / 123 / 143 s (raw 203 / 156 / 186); k' x1e3 74.298 / 126.331 / 109.968; max duty-pinned stretch 17050 s
+  result zone 0 (bottom): kind 4 flags 0x00400 K nan C tau nan s L nan s (ff_l nan, l_meas 203) Kp nan Ti nan s alpha nan beta nan
+  result zone 1 (middle): kind 4 flags 0x00400 K nan C tau nan s L nan s (ff_l nan, l_meas 156) Kp nan Ti nan s alpha nan beta nan
+  result zone 2 (top): kind 4 flags 0x00400 K nan C tau nan s L nan s (ff_l nan, l_meas 186) Kp nan Ti nan s alpha nan beta nan
+  detail zone 0: kprime nan ku nan tu nan tan_l nan l_use nan shadow kp nan ti nan kp*span nan
+  detail zone 1: kprime nan ku nan tu nan tan_l nan l_use nan shadow kp nan ti nan kp*span nan
+  detail zone 2: kprime nan ku nan tu nan tan_l nan l_use nan shadow kp nan ti nan kp*span nan
+  hold duty zone 0: 1200 C model nan / true 0.757; 1285 C model nan / true 0.826;
+  hold duty zone 1: 1200 C model nan / true 0.749; 1285 C model nan / true 0.819;
+  hold duty zone 2: 1200 C model nan / true 0.764; 1285 C model nan / true 0.836;
+  guard trips during the autotune (count mode; ESP+Pico): 0
+RXGAINS none (a result was withheld or has no gains) kinds 4/4/4

@@ -1,0 +1,35 @@
+src	row	base_state	T_C	Tstated_C	P	nn	dPdT	se	P_reach_lcb	P_reach_plain	fire_at	cross_nn	base_ttest	Tstar	base_end	stored	at_stated
+own	asrun ctoff cone6	NOT DONE/no	-	1222.2	-	-	-	-	-	-	-	-	nan	-	8 h 59 min	n	n
+own	asrun ctoff default	NOT DONE/no	779.3	948.5	0.8404	5	0.002321	0.000041	1.2262	1.2331	7 h 04 min	5	805.0	nan	7 h 46 min	n	n
+own	asrun cton cone6	DONE/no	-	1222.2	-	-	-	-	-	-	-	-	887.0	-	9 h 59 min	n	n
+own	asrun cton default	DONE/on request	779.3	948.5	0.8404	5	0.002321	0.000041	1.2262	1.2331	7 h 04 min	5	805.0	nan	14 h 56 min	Y	n
+own	high ctoff cone6	DONE/no	-	1222.2	-	-	-	-	-	-	-	-	931.0	-	14 h 36 min	n	n
+own	high ctoff default	DONE/on request	885.1	948.5	0.8248	8	0.001188	0.000048	0.8971	0.9001	7 h 57 min	8	948.0	nan	15 h 12 min	Y	Y
+own	high cton cone6	DONE/no	-	1222.2	-	-	-	-	-	-	-	-	931.0	-	14 h 36 min	n	n
+own	high cton default	DONE/on request	885.1	948.5	0.8248	8	0.001188	0.000048	0.8971	0.9001	7 h 57 min	8	948.0	nan	15 h 12 min	Y	Y
+own	low ctoff cone6	DONE/no	1021.0	1222.2	0.8228	8	0.001207	0.000023	1.0610	1.0656	9 h 32 min	8	1220.0	nan	14 h 30 min	n	n
+own	low ctoff default	DONE/no	939.4	948.5	0.8155	8	0.000825	0.000006	0.8230	0.8230	8 h 26 min	8	948.0	nan	15 h 16 min	n	Y
+own	low cton cone6	DONE/no	1021.0	1222.2	0.8228	8	0.001207	0.000023	1.0610	1.0656	9 h 32 min	8	1220.0	nan	14 h 30 min	n	n
+own	low cton default	DONE/no	939.4	948.5	0.8155	8	0.000825	0.000006	0.8230	0.8230	8 h 26 min	8	948.0	nan	15 h 16 min	n	Y
+own	nom ctoff cone6	NOT DONE/no	965.9	1222.2	0.8200	4	0.001519	0.000033	1.2009	1.2093	9 h 02 min	4	1222.0	nan	13 h 22 min	n	Y
+own	nom ctoff default	DONE/on request	915.8	948.5	0.8199	7	0.001114	0.000016	0.8558	0.8563	8 h 20 min	7	948.0	nan	14 h 32 min	Y	Y
+own	nom cton cone6	NOT DONE/no	965.9	1222.2	0.8200	4	0.001519	0.000033	1.2009	1.2093	9 h 02 min	4	1210.0	nan	14 h 17 min	n	n
+own	nom cton default	DONE/on request	915.8	948.5	0.8199	7	0.001114	0.000016	0.8558	0.8563	8 h 20 min	7	948.0	nan	14 h 32 min	Y	Y
+e3q	-- E3r: dead / dying / weak element and  | big_uncoupled #16	st5 0x410146	863.5	1105.0	0.8276	4	0.001691	0.000581	1.0957	1.2360	10 h 41 min	3	889.8	913.7	15 h 24 min	Y	n
+e3q	-- E3r: dead / dying / weak element and  | big_uncoupled #17	st5 0x410144	869.9	1105.0	0.8319	4	0.002223	0.000863	1.1516	1.3545	10 h 05 min	3	926.5	913.7	15 h 42 min	Y	n
+e3q	-- E3r: dead / dying / weak element and  | big_uncoupled #18	st5 0x81014C	876.3	1105.0	0.8374	5	0.002247	0.000663	1.1997	1.3513	10 h 52 min	3	895.5	913.7	15 h 36 min	Y	n
+e3q	-- E3r: dead / dying / weak element and  | big_uncoupled #34	st5 0x410146	863.3	1105.0	0.8384	4	0.002591	0.000970	1.2302	1.4646	10 h 41 min	3	889.7	913.7	15 h 24 min	Y	n
+e3q	-- E3r: dead / dying / weak element and  | big_uncoupled #35	st5 0xC1014C	870.6	1105.0	0.8121	4	0.001906	0.000870	1.0549	1.2589	10 h 11 min	3	922.5	913.7	16 h 00 min	Y	n
+e3q	-- E3r: dead / dying / weak element and  | big_uncoupled #36	st5 0x10344	868.4	1105.0	0.8178	4	0.001930	0.001102	1.0137	1.2744	10 h 37 min	3	896.1	913.7	16 h 00 min	n	n
+e3q	-- E3r: the verification window forced o | big_underpowered_top #3	st5 0x100140	1091.8	1105.0	0.8425	11	0.001370	0.000109	0.8591	0.8606	11 h 21 min	11	1097.9	1105.0	13 h 18 min	n	n
+e3q	-- E3r: the verification window forced o | big_underpowered_top #4	st5 0x100140	1077.8	1105.0	0.8368	10	0.001525	0.000059	0.8767	0.8783	11 h 02 min	10	1101.3	1105.0	13 h 12 min	n	n
+e3q	-- E3r: the verification window forced o | size_3h_3z_pwr0p7 #4	st5 0x41010C	1086.3	1105.0	0.8199	17	0.001279	0.000058	0.8427	0.8438	13 h 20 min	17	1105.0	1105.0	15 h 18 min	Y	Y
+e3q	-- E3r: the verification window forced o | hold_0p86 #1	st5 0xC1010C	1067.9	1105.0	0.8208	17	0.001035	0.000046	0.8575	0.8592	13 h 30 min	17	1086.5	1097.3	15 h 30 min	Y	n
+e3q	-- E3r: the verification window forced o | hold_0p86 #2	st5 0xC1010C	1086.1	1105.0	0.8326	17	0.001380	0.000078	0.8572	0.8587	13 h 36 min	17	1101.2	1097.3	15 h 30 min	Y	n
+m1	-- M1 hold-limited kiln (top element x0. | big_underpowered_top #1	st5 0x10146	944.1	1105.0	0.8157	11	0.001518	0.000201	1.0276	1.0599	9 h 54 min	11	968.2	952.1	15 h 18 min	Y	n
+m1	-- M1 hold-limited kiln (top element x0. | big_underpowered_top #2	st5 0x10146	892.7	1105.0	0.8185	6	0.002680	0.000725	1.2335	1.3875	10 h 17 min	6	936.4	919.3	15 h 30 min	Y	n
+m1	-- M1 forced no-fit: every zone without  | big_underpowered_top #1	st5 0x10146	892.7	1105.0	0.8185	6	0.002680	0.000725	1.2335	1.3875	10 h 17 min	6	925.6	919.3	15 h 18 min	Y	n
+m1	-- M1 weak top element presets x0.78 / x | big_underpowered_top #3	st5 0x81014C	866.2	1105.0	0.8543	4	0.001894	0.000584	1.1671	1.3066	10 h 22 min	2	904.6	885.3	15 h 48 min	Y	n
+m1	-- M1 dead zone 1 aborts naming zone 1 w | big_coupling_strong #1	st5 0x81010E	1063.0	1105.0	0.8210	11	0.001241	0.000038	0.8715	0.8731	11 h 22 min	11	1103.0	1050.0	15 h 42 min	Y	n
+m1	-- M1 dead zone 1 aborts naming zone 1 w | big_uncoupled #5	st5 0x81014E	866.9	1105.0	0.8359	4	0.002470	0.000485	1.3085	1.4240	10 h 42 min	3	913.1	913.7	15 h 42 min	Y	n
+tube	## atswing2 pins (healthy slow-bottom ki | owner #4	st5 0x40144	1123.2	1222.0	0.8213	8	0.001152	0.000020	0.9331	0.9351	9 h 32 min	8	1138.6	1105.0	14 h 18 min	Y	n

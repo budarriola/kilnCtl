@@ -1,0 +1,26 @@
+## owner_real rehearsal (wizard settings only: tube tau 60, no stored model)
+### variant ownerkiln: q_w 1750 W
+  detail zone HRC FIRE n=3174 zone 2 level 970.7 P 0.766 thr 0.75 multi
+  detail zone HRC DWELL_FINISH soaked 1 dwell_n 1020 t_test 970.7 why dwell measured at T_test (stationary, u_inf converged): K_i and w_i
+  detail zone HRC   zone 0 dz_ok 1 dz_soaked 1 dz_conv 1 u_inf 0.7723 wmean 0.7667
+  detail zone HRC   zone 1 dz_ok 1 dz_soaked 1 dz_conv 1 u_inf 0.2280 wmean 0.2333
+  detail zone HRC   zone 2 dz_ok 1 dz_soaked 1 dz_conv 1 u_inf 0.8058 wmean 0.7996
+autotune: state 5 (DONE) flags 0x50144, ended at 51802 s (14.39 h), T_test 971 C, dwell 10200 s, peak 976 C, reason "relay measured: four settled cycles (cap suppressed 0)"
+  start estimate autotune_az_estimate_s(19, T_test, wizard max ramp) = 10.49 h; actual 14.39 h; est - actual -3.90 h
+  phases: RAMP@1s HOLD@25451s CLIMB@28924s SETTLE@31741s DWELL@40191s RELAY@50093s; checkpoint tick 28921, relay ticks 1709; the engine's own estimate at the start 14.5 h (cap 16 h), at the end of the run 5491 s remaining
+  first responses own-relay->+1C bottom/mid/top 160 / 123 / 143 s (raw 203 / 156 / 186); k' x1e3 74.298 / 126.331 / 109.968; max duty-pinned stretch 17050 s
+  result zone 0 (bottom): kind 2 flags 0x1000002 K 1246 C tau 14653 s L 607 s (ff_l 212, l_meas 203) Kp 0.0181 Ti 4396 s alpha nan beta nan
+  result zone 1 (middle): kind 2 flags 0x1000002 K 4220 C tau 50558 s L 615 s (ff_l 214, l_meas 156) Kp 0.0064 Ti 15167 s alpha nan beta nan
+  result zone 2 (top): kind 2 flags 0x1080002 K 1194 C tau 14040 s L 578 s (ff_l 204, l_meas 186) Kp 0.0189 Ti 4212 s alpha 0.000677 beta 6.46e-14
+  detail zone 0: kprime 0.085 ku 0.657 tu 111 tan_l 607 l_use 152 shadow kp nan ti nan kp*span 17.4
+  detail zone 1: kprime 0.0835 ku 0.657 tu 111 tan_l 615 l_use 154 shadow kp nan ti nan kp*span 6.2
+  detail zone 2: kprime 0.085 ku 0.657 tu 111 tan_l 578 l_use 144 shadow kp nan ti nan kp*span 18.2
+  hold duty zone 0: 1200 C model nan / true 0.757; 1285 C model nan / true 0.826;
+  hold duty zone 1: 1200 C model nan / true 0.749; 1285 C model nan / true 0.819;
+  hold duty zone 2: 1200 C model 1.111 / true 0.764; 1285 C model 1.245 / true 0.836;
+  guard trips during the autotune (count mode; ESP+Pico): 0
+RXGAINS ok kinds 2/2/2
+RXPLANT variant 3 ctot 22000 ct 1 maxramp 300
+RXZ 0 kp 0.0180945583 ki 4.11629662e-06 kd 0 dtau 30 b 1 range 25 derive 1 ffon 1 k 1245.89514 tau 14652.7812 dead 211.771378 fzon 1 fit_t 970.695312 fit_a 8.5 lsrc 0 alpha 0 beta 0 tamb 0 tlo 0 thi 0
+RXZ 1 kp 0.00639700517 ki 4.21759069e-07 kd 0 dtau 30 b 1 range 25 derive 1 ffon 1 k 4220.11279 tau 50558.1328 dead 213.818451 fzon 1 fit_t 970.695312 fit_a 8.5 lsrc 0 alpha 0 beta 0 tamb 0 tlo 0 thi 0
+RXZ 2 kp 0.0189115237 ki 4.48979245e-06 kd 0 dtau 30 b 1 range 25 derive 1 ffon 1 k 1194.07593 tau 14040.3848 dead 204.383743 fzon 1 fit_t 970.695312 fit_a 8.5 lsrc 2 alpha 0.000677226752 beta 6.45824404e-14 tamb 8.5 tlo 918.774963 thi 970.695312

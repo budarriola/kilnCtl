@@ -1,0 +1,26 @@
+## owner_real rehearsal (wizard settings only: tube tau 60, no stored model)
+### variant ownerkiln: q_w 1750 W
+HRCR n=3012 T 938.0 Tst 1222.2 zone 2 P 0.7248 nn 1 slope 0.000000 se 0.000000 Preach 0.7248 thr 0.85 c80 0 rail 1
+HRCR n=3072 T 950.6 Tst 1222.2 zone 2 P 0.7368 nn 2 slope 0.000000 se 0.000000 Preach 0.7368 thr 0.85 c80 0 rail 1
+HRCR n=3132 T 962.6 Tst 1222.2 zone 2 P 0.7550 nn 3 slope 0.000000 se 0.000000 Preach 0.7550 thr 0.85 c80 0 rail 1
+HRCR n=3192 T 974.3 Tst 1222.2 zone 2 P 0.7700 nn 4 slope 0.001270 se 0.000080 Preach 1.0650 thr 0.75 c80 0 rail 1
+  detail zone HRC FIRE n=3251 zone 2 level 986.0 P 0.784 thr 0.75 multi
+  detail zone HRC DWELL_FINISH soaked 0 dwell_n 1440 t_test 986.0 why dwell ended at the 4 h maximum without settling: flagged not soaked
+  detail zone HRC   zone 0 dz_ok 1 dz_soaked 0 dz_conv 0 u_inf 0.7990 wmean 0.0000
+  detail zone HRC   zone 1 dz_ok 1 dz_soaked 1 dz_conv 0 u_inf 0.2181 wmean 0.2341
+  detail zone HRC   zone 2 dz_ok 1 dz_soaked 1 dz_conv 1 u_inf 0.8189 wmean 0.8167
+autotune: state 5 (DONE) flags 0x410344, ended at 56162 s (15.60 h), T_test 986 C, dwell 14400 s, peak 993 C, reason "dwell ended at the 4 h maximum without settling: flagged not soaked"
+  start estimate autotune_az_estimate_s(19, T_test, wizard max ramp) = 10.56 h; actual 15.60 h; est - actual -5.04 h
+  phases: RAMP@1s HOLD@25451s CLIMB@28924s SETTLE@32511s DWELL@42061s; checkpoint tick 28921, relay ticks 0; the engine's own estimate at the start 14.5 h (cap 16 h), at the end of the run 3600 s remaining
+  first responses own-relay->+1C bottom/mid/top 160 / 123 / 143 s (raw 203 / 156 / 186); k' x1e3 74.298 / 126.331 / 109.968; max duty-pinned stretch 17050 s
+  result zone 0 (bottom): kind 4 flags 0x00080 K nan C tau nan s L nan s (ff_l nan, l_meas 203) Kp nan Ti nan s alpha nan beta nan
+  result zone 1 (middle): kind 4 flags 0x00080 K nan C tau nan s L nan s (ff_l nan, l_meas 156) Kp nan Ti nan s alpha nan beta nan
+  result zone 2 (top): kind 4 flags 0x00080 K nan C tau nan s L nan s (ff_l nan, l_meas 186) Kp nan Ti nan s alpha nan beta nan
+  detail zone 0: kprime nan ku nan tu nan tan_l nan l_use nan shadow kp nan ti nan kp*span nan
+  detail zone 1: kprime nan ku nan tu nan tan_l nan l_use nan shadow kp nan ti nan kp*span nan
+  detail zone 2: kprime nan ku nan tu nan tan_l nan l_use nan shadow kp nan ti nan kp*span nan
+  hold duty zone 0: 1200 C model nan / true 0.757; 1285 C model nan / true 0.826;
+  hold duty zone 1: 1200 C model nan / true 0.749; 1285 C model nan / true 0.819;
+  hold duty zone 2: 1200 C model nan / true 0.764; 1285 C model nan / true 0.836;
+  guard trips during the autotune (count mode; ESP+Pico): 0
+RXGAINS none (a result was withheld or has no gains) kinds 4/4/4

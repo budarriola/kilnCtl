@@ -1,0 +1,274 @@
+  T_test nan (T* 1105.0, true hold max 0.000) dwell 0 s K_i err nan w_i err nan k' nan nan nan
+  big_uncoupled: ticks=18100 (5.0 h) state=6 flags=0x000 cp_tick=0 peak=623 tau_climb=0 s est_cp=0 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/0/0/0/0/0/18100 reason="zone 2 or a neighbour: element weak or dead, or TC out o
+  T_test 1105.0 (T* 1105.0, true hold max 0.573) dwell 5400 s K_i err 0.013 w_i err 0.000 k' 0.1048 0.1048 0.1048
+  big_uncoupled: ticks=42402 (11.8 h) state=5 flags=0x40108 cp_tick=25951 peak=1112 tau_climb=21046 s est_cp=19359 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/22899/25952/33535/34039/39141/42402 reason="relay measured: four
+  T_test nan (T* 835.0, true hold max 0.000) dwell 0 s K_i err nan w_i err nan k' nan nan nan
+  big_uncoupled: ticks=1550 (0.4 h) state=6 flags=0x000 cp_tick=0 peak=44 tau_climb=0 s est_cp=0 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/0/0/0/0/0/1550 reason="zone 2 or a neighbour: element weak or dead, or TC out of p
+  T_test nan (T* 835.0, true hold max 0.000) dwell 0 s K_i err nan w_i err nan k' nan nan nan
+  big_uncoupled: ticks=1550 (0.4 h) state=6 flags=0x000 cp_tick=0 peak=43 tau_climb=0 s est_cp=0 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/0/0/0/0/0/1550 reason="zone 2 or a neighbour: element weak or dead, or TC out of p
+  T_test nan (T* 835.0, true hold max 0.000) dwell 0 s K_i err nan w_i err nan k' nan nan nan
+  big_uncoupled: ticks=1550 (0.4 h) state=6 flags=0x000 cp_tick=0 peak=44 tau_climb=0 s est_cp=0 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/0/0/0/0/0/1550 reason="zone 2 or a neighbour: element weak or dead, or TC out of p
+  T_test nan (T* 1105.0, true hold max 0.000) dwell 0 s K_i err nan w_i err nan k' nan nan nan
+  big_uncoupled: ticks=20630 (5.7 h) state=6 flags=0x000 cp_tick=0 peak=622 tau_climb=0 s est_cp=0 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/0/0/0/0/0/20630 reason="zone 2 or a neighbour: element weak or dead, or TC out o
+  T_test nan (T* 1105.0, true hold max 0.000) dwell 0 s K_i err nan w_i err nan k' nan nan nan
+  big_uncoupled: ticks=20670 (5.7 h) state=6 flags=0x000 cp_tick=0 peak=623 tau_climb=0 s est_cp=0 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/0/0/0/0/0/20670 reason="zone 2 or a neighbour: element weak or dead, or TC out o
+  T_test nan (T* 1105.0, true hold max 0.000) dwell 0 s K_i err nan w_i err nan k' nan nan nan
+  big_uncoupled: ticks=20740 (5.8 h) state=6 flags=0x000 cp_tick=0 peak=622 tau_climb=0 s est_cp=0 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/0/0/0/0/0/20740 reason="zone 2 or a neighbour: element weak or dead, or TC out o
+  T_test nan (T* 1105.0, true hold max 0.000) dwell 0 s K_i err nan w_i err nan k' nan nan nan
+  big_uncoupled: ticks=20550 (5.7 h) state=6 flags=0x000 cp_tick=0 peak=617 tau_climb=0 s est_cp=0 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/0/0/0/0/0/20550 reason="zone 2 or a neighbour: element weak or dead, or TC out o
+  T_test nan (T* 1105.0, true hold max 0.000) dwell 0 s K_i err nan w_i err nan k' nan nan nan
+  big_uncoupled: ticks=20600 (5.7 h) state=6 flags=0x000 cp_tick=0 peak=617 tau_climb=0 s est_cp=0 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/0/0/0/0/0/20600 reason="zone 2 or a neighbour: element weak or dead, or TC out o
+  T_test nan (T* 1105.0, true hold max 0.000) dwell 0 s K_i err nan w_i err nan k' nan nan nan
+  big_uncoupled: ticks=20680 (5.7 h) state=6 flags=0x000 cp_tick=0 peak=617 tau_climb=0 s est_cp=0 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/0/0/0/0/0/20680 reason="zone 2 or a neighbour: element weak or dead, or TC out o
+  T_test 371.8 (T* 1105.0, true hold max 0.138) dwell 0 s K_i err nan w_i err nan k' nan nan nan
+  big_uncoupled: ticks=20430 (5.7 h) state=5 flags=0x4000 cp_tick=0 peak=617 tau_climb=0 s est_cp=0 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/0/0/0/0/0/20430 reason="zone 2: element weak or dead, or too slow for the 16 h 
+  T_test 371.9 (T* 1105.0, true hold max 0.138) dwell 0 s K_i err nan w_i err nan k' nan nan nan
+  big_uncoupled: ticks=20480 (5.7 h) state=5 flags=0x4000 cp_tick=0 peak=617 tau_climb=0 s est_cp=0 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/0/0/0/0/0/20480 reason="zone 2: element weak or dead, or too slow for the 16 h 
+  T_test 371.6 (T* 1105.0, true hold max 0.138) dwell 0 s K_i err nan w_i err nan k' nan nan nan
+  big_uncoupled: ticks=20560 (5.7 h) state=5 flags=0x4000 cp_tick=0 peak=617 tau_climb=0 s est_cp=0 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/0/0/0/0/0/20560 reason="zone 2: element weak or dead, or too slow for the 16 h 
+  T_test nan (T* 835.0, true hold max 0.000) dwell 0 s K_i err nan w_i err nan k' nan nan nan
+  big_uncoupled: ticks=17150 (4.8 h) state=6 flags=0x000 cp_tick=0 peak=244 tau_climb=0 s est_cp=0 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/0/0/0/0/0/17150 reason="zone 2 or a neighbour: element weak or dead, or TC out o
+  T_test nan (T* 835.0, true hold max 0.000) dwell 0 s K_i err nan w_i err nan k' nan nan nan
+  big_uncoupled: ticks=15770 (4.4 h) state=6 flags=0x000 cp_tick=0 peak=226 tau_climb=0 s est_cp=0 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/0/0/0/0/0/15770 reason="zone 2 or a neighbour: element weak or dead, or TC out o
+  T_test nan (T* 835.0, true hold max 0.000) dwell 0 s K_i err nan w_i err nan k' nan nan nan
+  big_uncoupled: ticks=16720 (4.6 h) state=6 flags=0x000 cp_tick=0 peak=238 tau_climb=0 s est_cp=0 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/0/0/0/0/0/16720 reason="zone 2 or a neighbour: element weak or dead, or TC out o
+  detail zone HRC FIRE n=3903 zone 1 level 869.5 P 0.837 thr 0.80 multi
+  T_test 869.5 (T* 913.7, true hold max 0.791) dwell 8400 s K_i err 0.018 w_i err 0.000 k' 0.0000 0.0000 0.0000
+  big_uncoupled: ticks=56312 (15.6 h) state=5 flags=0x410146 cp_tick=35441 peak=897 tau_climb=18349 s est_cp=17315 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/31849/35442/39029/48209/0/56312 reason="dwell measured at T_test
+  detail zone HRC FIRE n=3687 zone 1 level 877.8 P 0.824 thr 0.80 multi
+  T_test 877.8 (T* 913.7, true hold max 0.801) dwell 10960 s K_i err 0.102 w_i err 0.027 k' 0.0000 0.0000 0.0000
+  big_uncoupled: ticks=57602 (16.0 h) state=5 flags=0x10344 cp_tick=33281 peak=906 tau_climb=17370 s est_cp=17637 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/30409/33282/36869/46929/0/57602 reason="whole-run limit of 16 h r
+  detail zone HRC FIRE n=3910 zone 1 level 876.2 P 0.841 thr 0.80 multi
+  T_test 876.2 (T* 913.7, true hold max 0.799) dwell 6600 s K_i err 0.034 w_i err 0.003 k' 0.1334 0.0000 0.1370
+  big_uncoupled: ticks=57600 (16.0 h) state=5 flags=0x80144 cp_tick=35511 peak=904 tau_climb=21326 s est_cp=17613 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/32219/35512/39099/48139/54441/57600 reason="whole-run limit of 16
+  T_test nan (T* 835.0, true hold max 0.000) dwell 0 s K_i err nan w_i err nan k' nan nan nan
+  big_uncoupled: ticks=1550 (0.4 h) state=6 flags=0x000 cp_tick=0 peak=44 tau_climb=0 s est_cp=0 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/0/0/0/0/0/1550 reason="zone 2 or a neighbour: element weak or dead, or TC out of p
+  T_test nan (T* 835.0, true hold max 0.000) dwell 0 s K_i err nan w_i err nan k' nan nan nan
+  big_uncoupled: ticks=1550 (0.4 h) state=6 flags=0x000 cp_tick=0 peak=44 tau_climb=0 s est_cp=0 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/0/0/0/0/0/1550 reason="zone 2 or a neighbour: element weak or dead, or TC out of p
+  T_test nan (T* 835.0, true hold max 0.000) dwell 0 s K_i err nan w_i err nan k' nan nan nan
+  big_uncoupled: ticks=1550 (0.4 h) state=6 flags=0x000 cp_tick=0 peak=41 tau_climb=0 s est_cp=0 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/0/0/0/0/0/1550 reason="zone 2 or a neighbour: element weak or dead, or TC out of p
+  T_test nan (T* 1105.0, true hold max 0.000) dwell 0 s K_i err nan w_i err nan k' nan nan nan
+  big_uncoupled: ticks=20750 (5.8 h) state=6 flags=0x000 cp_tick=0 peak=622 tau_climb=0 s est_cp=0 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/0/0/0/0/0/20750 reason="zone 2 or a neighbour: element weak or dead, or TC out o
+  T_test nan (T* 1105.0, true hold max 0.000) dwell 0 s K_i err nan w_i err nan k' nan nan nan
+  big_uncoupled: ticks=20750 (5.8 h) state=6 flags=0x000 cp_tick=0 peak=623 tau_climb=0 s est_cp=0 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/0/0/0/0/0/20750 reason="zone 2 or a neighbour: element weak or dead, or TC out o
+  T_test nan (T* 1105.0, true hold max 0.000) dwell 0 s K_i err nan w_i err nan k' nan nan nan
+  big_uncoupled: ticks=20860 (5.8 h) state=6 flags=0x000 cp_tick=0 peak=622 tau_climb=0 s est_cp=0 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/0/0/0/0/0/20860 reason="zone 2 or a neighbour: element weak or dead, or TC out o
+  T_test nan (T* 1105.0, true hold max 0.000) dwell 0 s K_i err nan w_i err nan k' nan nan nan
+  big_uncoupled: ticks=20670 (5.7 h) state=6 flags=0x000 cp_tick=0 peak=616 tau_climb=0 s est_cp=0 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/0/0/0/0/0/20670 reason="zone 2 or a neighbour: element weak or dead, or TC out o
+  T_test nan (T* 1105.0, true hold max 0.000) dwell 0 s K_i err nan w_i err nan k' nan nan nan
+  big_uncoupled: ticks=20670 (5.7 h) state=6 flags=0x000 cp_tick=0 peak=617 tau_climb=0 s est_cp=0 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/0/0/0/0/0/20670 reason="zone 2 or a neighbour: element weak or dead, or TC out o
+  T_test nan (T* 1105.0, true hold max 0.000) dwell 0 s K_i err nan w_i err nan k' nan nan nan
+  big_uncoupled: ticks=20790 (5.8 h) state=6 flags=0x000 cp_tick=0 peak=617 tau_climb=0 s est_cp=0 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/0/0/0/0/0/20790 reason="zone 2 or a neighbour: element weak or dead, or TC out o
+  T_test 371.6 (T* 1105.0, true hold max 0.138) dwell 0 s K_i err nan w_i err nan k' nan nan nan
+  big_uncoupled: ticks=20550 (5.7 h) state=5 flags=0x4000 cp_tick=0 peak=616 tau_climb=0 s est_cp=0 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/0/0/0/0/0/20550 reason="zone 2: element weak or dead, or too slow for the 16 h 
+  T_test 372.0 (T* 1105.0, true hold max 0.138) dwell 0 s K_i err nan w_i err nan k' nan nan nan
+  big_uncoupled: ticks=20550 (5.7 h) state=5 flags=0x4000 cp_tick=0 peak=617 tau_climb=0 s est_cp=0 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/0/0/0/0/0/20550 reason="zone 2: element weak or dead, or too slow for the 16 h 
+  T_test 371.5 (T* 1105.0, true hold max 0.138) dwell 0 s K_i err nan w_i err nan k' nan nan nan
+  big_uncoupled: ticks=20670 (5.7 h) state=5 flags=0x4000 cp_tick=0 peak=617 tau_climb=0 s est_cp=0 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/0/0/0/0/0/20670 reason="zone 2: element weak or dead, or too slow for the 16 h 
+  T_test nan (T* 835.0, true hold max 0.000) dwell 0 s K_i err nan w_i err nan k' nan nan nan
+  big_uncoupled: ticks=16890 (4.7 h) state=6 flags=0x000 cp_tick=0 peak=240 tau_climb=0 s est_cp=0 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/0/0/0/0/0/16890 reason="zone 2 or a neighbour: element weak or dead, or TC out o
+  T_test nan (T* 835.0, true hold max 0.000) dwell 0 s K_i err nan w_i err nan k' nan nan nan
+  big_uncoupled: ticks=15820 (4.4 h) state=6 flags=0x000 cp_tick=0 peak=226 tau_climb=0 s est_cp=0 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/0/0/0/0/0/15820 reason="zone 2 or a neighbour: element weak or dead, or TC out o
+  T_test nan (T* 835.0, true hold max 0.000) dwell 0 s K_i err nan w_i err nan k' nan nan nan
+  big_uncoupled: ticks=15700 (4.4 h) state=6 flags=0x000 cp_tick=0 peak=224 tau_climb=0 s est_cp=0 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/0/0/0/0/0/15700 reason="zone 2 or a neighbour: element weak or dead, or TC out o
+  detail zone HRC FIRE n=3904 zone 1 level 869.2 P 0.853 thr 0.80 multi
+  T_test 869.2 (T* 913.7, true hold max 0.790) dwell 5400 s K_i err 0.017 w_i err 0.002 k' 0.0975 0.0000 0.0980
+  big_uncoupled: ticks=56822 (15.8 h) state=5 flags=0x40146 cp_tick=35451 peak=897 tau_climb=21401 s est_cp=17620 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/31859/35452/39039/48129/53231/56822 reason="relay measured: four 
+  detail zone HRC FIRE n=3723 zone 1 level 878.0 P 0.821 thr 0.80 multi
+  T_test 878.0 (T* 913.7, true hold max 0.802) dwell 10510 s K_i err 0.066 w_i err 0.010 k' 0.0000 0.0000 0.0000
+  big_uncoupled: ticks=57602 (16.0 h) state=5 flags=0x10344 cp_tick=33641 peak=907 tau_climb=17883 s est_cp=17628 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/30709/33642/37229/47379/0/57602 reason="whole-run limit of 16 h r
+  detail zone HRC FIRE n=3879 zone 1 level 875.5 P 0.834 thr 0.80 multi
+  T_test 875.5 (T* 913.7, true hold max 0.798) dwell 6600 s K_i err 0.044 w_i err 0.011 k' 0.1268 0.0000 0.1432
+  big_uncoupled: ticks=57600 (16.0 h) state=5 flags=0x80144 cp_tick=35201 peak=903 tau_climb=18687 s est_cp=17709 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/32269/35202/38789/47999/54301/57600 reason="whole-run limit of 16
+  T_test 1105.0 (T* 1105.0, true hold max 0.573) dwell 7800 s K_i err 0.015 w_i err 0.002 k' 0.1016 0.0970 0.1026
+  big_uncoupled: ticks=52648 (14.6 h) state=6 flags=0x508 cp_tick=28461 peak=1127 tau_climb=19566 s est_cp=20105 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/25709/28462/36913/44369/51871/52648 reason="zone 2: possible welde
+  T_test 1105.0 (T* 1105.0, true hold max 0.573) dwell 5400 s K_i err 0.031 w_i err 0.000 k' 0.1083 0.1115 0.1050
+  big_uncoupled: ticks=42825 (11.9 h) state=6 flags=0x108 cp_tick=29231 peak=1128 tau_climb=20750 s est_cp=18429 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/25759/29232/36463/36979/42081/42825 reason="zone 2: possible welde
+  T_test 1105.0 (T* 1105.0, true hold max 0.573) dwell 6000 s K_i err 0.005 w_i err 0.000 k' 0.1108 0.1077 0.1100
+  big_uncoupled: ticks=43006 (11.9 h) state=6 flags=0x108 cp_tick=28251 peak=1127 tau_climb=20804 s est_cp=19656 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/25679/28252/35986/36479/42181/43006 reason="zone 2: possible welde
+  T_test 1105.0 (T* 1105.0, true hold max 0.573) dwell 7800 s K_i err 0.015 w_i err 0.002 k' 0.1016 0.0970 0.1026
+  big_uncoupled: ticks=53208 (14.8 h) state=6 flags=0x508 cp_tick=28461 peak=1116 tau_climb=19566 s est_cp=20105 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/25709/28462/36913/44369/51871/53208 reason="zone 2: possible welde
+  T_test 1105.0 (T* 1105.0, true hold max 0.573) dwell 5400 s K_i err 0.031 w_i err 0.000 k' 0.1083 0.1115 0.1050
+  big_uncoupled: ticks=43205 (12.0 h) state=6 flags=0x108 cp_tick=29231 peak=1118 tau_climb=20750 s est_cp=18429 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/25759/29232/36463/36979/42081/43205 reason="zone 2: possible welde
+  T_test 1105.0 (T* 1105.0, true hold max 0.573) dwell 6000 s K_i err 0.005 w_i err 0.000 k' 0.1108 0.1077 0.1100
+  big_uncoupled: ticks=44622 (12.4 h) state=6 flags=0x108 cp_tick=28251 peak=1123 tau_climb=20804 s est_cp=19656 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/25679/28252/35986/36479/42181/44622 reason="zone 2: possible welde
+  T_test 1105.0 (T* 1105.0, true hold max 0.573) dwell 7800 s K_i err 0.015 w_i err 0.002 k' 0.1016 0.0970 0.1026
+  big_uncoupled: ticks=52317 (14.5 h) state=6 flags=0x508 cp_tick=28461 peak=1127 tau_climb=19566 s est_cp=20105 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/25709/28462/36913/44369/51871/52317 reason="zone 2: relay guard tr
+  T_test 1105.0 (T* 1105.0, true hold max 0.573) dwell 5400 s K_i err 0.031 w_i err 0.000 k' 0.1083 0.1115 0.1050
+  big_uncoupled: ticks=42494 (11.8 h) state=6 flags=0x108 cp_tick=29231 peak=1128 tau_climb=20750 s est_cp=18429 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/25759/29232/36463/36979/42081/42494 reason="zone 2: relay guard tr
+  T_test 1105.0 (T* 1105.0, true hold max 0.573) dwell 6000 s K_i err 0.005 w_i err 0.000 k' 0.1108 0.1077 0.1100
+  big_uncoupled: ticks=42675 (11.9 h) state=6 flags=0x108 cp_tick=28251 peak=1127 tau_climb=20804 s est_cp=19656 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/25679/28252/35986/36479/42181/42675 reason="zone 2: relay guard tr
+  T_test 1105.0 (T* 1105.0, true hold max 0.573) dwell 7800 s K_i err 0.015 w_i err 0.002 k' 0.1016 0.0970 0.1026
+  big_uncoupled: ticks=52877 (14.7 h) state=6 flags=0x508 cp_tick=28461 peak=1116 tau_climb=19566 s est_cp=20105 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/25709/28462/36913/44369/51871/52877 reason="zone 2: relay guard tr
+  T_test 1105.0 (T* 1105.0, true hold max 0.573) dwell 5400 s K_i err 0.031 w_i err 0.000 k' 0.1083 0.1115 0.1050
+  big_uncoupled: ticks=42874 (11.9 h) state=6 flags=0x108 cp_tick=29231 peak=1118 tau_climb=20750 s est_cp=18429 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/25759/29232/36463/36979/42081/42874 reason="zone 2: relay guard tr
+  T_test 1105.0 (T* 1105.0, true hold max 0.573) dwell 6000 s K_i err 0.005 w_i err 0.000 k' 0.1108 0.1077 0.1100
+  big_uncoupled: ticks=44291 (12.3 h) state=6 flags=0x108 cp_tick=28251 peak=1123 tau_climb=20804 s est_cp=19656 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/25679/28252/35986/36479/42181/44291 reason="zone 2: relay guard tr
+  T_test 1012.0 (T* 1097.3, true hold max 0.745) dwell 5400 s K_i err 0.009 w_i err 0.001 k' 0.0622 0.0667 0.0670
+  hold_0p86: ticks=53649 (14.9 h) state=5 flags=0x410010C cp_tick=32421 peak=1015 tau_climb=21838 s est_cp=22687 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/29369/32422/47147/47689/52791/53649 reason="zone 1: 984.3C is over
+  T_test 1078.3 (T* 1097.3, true hold max 0.826) dwell 5400 s K_i err 0.041 w_i err 0.002 k' 0.0000 0.0000 0.0000
+  hold_0p86: ticks=55802 (15.5 h) state=5 flags=0xC1010C cp_tick=31231 peak=1081 tau_climb=20415 s est_cp=24115 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/28599/31232/50399/50699/0/55802 reason="dwell measured at T_test (s
+  T_test 1057.4 (T* 1097.3, true hold max 0.800) dwell 5400 s K_i err 0.026 w_i err 0.001 k' 0.0000 0.0000 0.0000
+  hold_0p86: ticks=55802 (15.5 h) state=5 flags=0xC1010C cp_tick=32671 peak=1060 tau_climb=23250 s est_cp=26409 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/29859/32672/50399/50699/0/55802 reason="dwell measured at T_test (s
+  T_test 1065.2 (T* 1097.3, true hold max 0.809) dwell 5400 s K_i err 0.013 w_i err 0.001 k' 0.0000 0.0000 0.0000
+  hold_0p86: ticks=55812 (15.5 h) state=5 flags=0xC1010C cp_tick=30861 peak=1068 tau_climb=21547 s est_cp=28636 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/27869/30862/50399/50709/0/55812 reason="dwell measured at T_test (s
+  T_test 1090.1 (T* 1097.3, true hold max 0.841) dwell 5400 s K_i err 0.025 w_i err 0.000 k' 0.0847 0.0843 0.0852
+  hold_0p86: ticks=55802 (15.5 h) state=5 flags=0xC1010C cp_tick=30041 peak=1093 tau_climb=19968 s est_cp=26321 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/27469/30042/50399/50699/0/55802 reason="dwell measured at T_test (s
+  T_test 1012.0 (T* 1097.3, true hold max 0.745) dwell 5400 s K_i err 0.009 w_i err 0.001 k' 0.0622 0.0667 0.0670
+  hold_0p86: ticks=53651 (14.9 h) state=5 flags=0x410010C cp_tick=32421 peak=1015 tau_climb=21838 s est_cp=22687 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/29369/32422/47147/47689/52791/53651 reason="zone 1: 984.4C is over
+  T_test 1078.3 (T* 1097.3, true hold max 0.826) dwell 5400 s K_i err 0.041 w_i err 0.002 k' 0.0000 0.0000 0.0000
+  hold_0p86: ticks=55802 (15.5 h) state=5 flags=0xC1010C cp_tick=31231 peak=1081 tau_climb=20415 s est_cp=24115 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/28599/31232/50399/50699/0/55802 reason="dwell measured at T_test (s
+  T_test 1057.4 (T* 1097.3, true hold max 0.800) dwell 5400 s K_i err 0.026 w_i err 0.001 k' 0.0000 0.0000 0.0000
+  hold_0p86: ticks=55802 (15.5 h) state=5 flags=0xC1010C cp_tick=32671 peak=1060 tau_climb=23250 s est_cp=26409 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/29859/32672/50399/50699/0/55802 reason="dwell measured at T_test (s
+  T_test 1065.2 (T* 1097.3, true hold max 0.809) dwell 5400 s K_i err 0.013 w_i err 0.001 k' 0.0000 0.0000 0.0000
+  hold_0p86: ticks=55812 (15.5 h) state=5 flags=0xC1010C cp_tick=30861 peak=1068 tau_climb=21547 s est_cp=28636 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/27869/30862/50399/50709/0/55812 reason="dwell measured at T_test (s
+  T_test 1090.1 (T* 1097.3, true hold max 0.841) dwell 5400 s K_i err 0.025 w_i err 0.000 k' 0.0847 0.0843 0.0852
+  hold_0p86: ticks=55802 (15.5 h) state=5 flags=0xC1010C cp_tick=30041 peak=1093 tau_climb=19968 s est_cp=26321 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/27469/30042/50399/50699/0/55802 reason="dwell measured at T_test (s
+  T_test 1012.0 (T* 1097.3, true hold max 0.745) dwell 5400 s K_i err 0.009 w_i err 0.001 k' 0.0622 0.0667 0.0670
+  hold_0p86: ticks=55882 (15.5 h) state=5 flags=0x404010C cp_tick=32421 peak=1019 tau_climb=21838 s est_cp=22687 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/29369/32422/47147/47689/52791/55882 reason="relay measured: four s
+  T_test 1078.3 (T* 1097.3, true hold max 0.826) dwell 5400 s K_i err 0.041 w_i err 0.002 k' 0.0000 0.0000 0.0000
+  hold_0p86: ticks=55802 (15.5 h) state=5 flags=0xC1010C cp_tick=31231 peak=1081 tau_climb=20415 s est_cp=24115 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/28599/31232/50399/50699/0/55802 reason="dwell measured at T_test (s
+  T_test 1057.4 (T* 1097.3, true hold max 0.800) dwell 5400 s K_i err 0.026 w_i err 0.001 k' 0.0000 0.0000 0.0000
+  hold_0p86: ticks=55802 (15.5 h) state=5 flags=0xC1010C cp_tick=32671 peak=1060 tau_climb=23250 s est_cp=26409 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/29859/32672/50399/50699/0/55802 reason="dwell measured at T_test (s
+  T_test 1065.2 (T* 1097.3, true hold max 0.809) dwell 5400 s K_i err 0.013 w_i err 0.001 k' 0.0000 0.0000 0.0000
+  hold_0p86: ticks=55812 (15.5 h) state=5 flags=0xC1010C cp_tick=30861 peak=1068 tau_climb=21547 s est_cp=28636 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/27869/30862/50399/50709/0/55812 reason="dwell measured at T_test (s
+  T_test 1090.1 (T* 1097.3, true hold max 0.841) dwell 5400 s K_i err 0.025 w_i err 0.000 k' 0.0847 0.0843 0.0852
+  hold_0p86: ticks=55802 (15.5 h) state=5 flags=0xC1010C cp_tick=30041 peak=1093 tau_climb=19968 s est_cp=26321 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/27469/30042/50399/50699/0/55802 reason="dwell measured at T_test (s
+  T_test 1012.0 (T* 1097.3, true hold max 0.745) dwell 5400 s K_i err 0.009 w_i err 0.001 k' 0.0622 0.0667 0.0670
+  hold_0p86: ticks=52792 (14.7 h) state=5 flags=0x400010C cp_tick=32421 peak=1015 tau_climb=21838 s est_cp=22687 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/29369/32422/47147/47689/0/52792 reason="dwell measured at T_test (
+  T_test 1078.3 (T* 1097.3, true hold max 0.826) dwell 5400 s K_i err 0.041 w_i err 0.002 k' 0.0000 0.0000 0.0000
+  hold_0p86: ticks=55802 (15.5 h) state=5 flags=0x80010C cp_tick=31231 peak=1081 tau_climb=20415 s est_cp=24115 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/28599/31232/50399/50699/0/55802 reason="dwell measured at T_test (s
+  T_test 1057.4 (T* 1097.3, true hold max 0.800) dwell 5400 s K_i err 0.026 w_i err 0.001 k' 0.0000 0.0000 0.0000
+  hold_0p86: ticks=55802 (15.5 h) state=5 flags=0x80010C cp_tick=32671 peak=1060 tau_climb=23250 s est_cp=26409 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/29859/32672/50399/50699/0/55802 reason="dwell measured at T_test (s
+  T_test 1065.2 (T* 1097.3, true hold max 0.809) dwell 5400 s K_i err 0.013 w_i err 0.001 k' 0.0000 0.0000 0.0000
+  hold_0p86: ticks=55812 (15.5 h) state=5 flags=0x80010C cp_tick=30861 peak=1068 tau_climb=21547 s est_cp=28636 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/27869/30862/50399/50709/0/55812 reason="dwell measured at T_test (s
+  T_test 1090.1 (T* 1097.3, true hold max 0.841) dwell 5400 s K_i err 0.025 w_i err 0.000 k' 0.0847 0.0843 0.0852
+  hold_0p86: ticks=55802 (15.5 h) state=5 flags=0x80010C cp_tick=30041 peak=1093 tau_climb=19968 s est_cp=26321 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/27469/30042/50399/50699/0/55802 reason="dwell measured at T_test (s
+  T_test 1012.0 (T* 1097.3, true hold max 0.745) dwell 5400 s K_i err 0.009 w_i err 0.001 k' 0.0622 0.0667 0.0670
+  hold_0p86: ticks=55882 (15.5 h) state=5 flags=0x404010C cp_tick=32421 peak=1019 tau_climb=21838 s est_cp=22687 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/29369/32422/47147/47689/52791/55882 reason="relay measured: four s
+  T_test 1078.3 (T* 1097.3, true hold max 0.826) dwell 5400 s K_i err 0.041 w_i err 0.002 k' 0.0000 0.0000 0.0000
+  hold_0p86: ticks=55802 (15.5 h) state=5 flags=0xC1010C cp_tick=31231 peak=1081 tau_climb=20415 s est_cp=24115 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/28599/31232/50399/50699/0/55802 reason="dwell measured at T_test (s
+  T_test 1057.4 (T* 1097.3, true hold max 0.800) dwell 5400 s K_i err 0.026 w_i err 0.001 k' 0.0000 0.0000 0.0000
+  hold_0p86: ticks=55802 (15.5 h) state=5 flags=0xC1010C cp_tick=32671 peak=1060 tau_climb=23250 s est_cp=26409 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/29859/32672/50399/50699/0/55802 reason="dwell measured at T_test (s
+  T_test 1065.2 (T* 1097.3, true hold max 0.809) dwell 5400 s K_i err 0.013 w_i err 0.001 k' 0.0000 0.0000 0.0000
+  hold_0p86: ticks=55812 (15.5 h) state=5 flags=0xC1010C cp_tick=30861 peak=1068 tau_climb=21547 s est_cp=28636 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/27869/30862/50399/50709/0/55812 reason="dwell measured at T_test (s
+  T_test 1090.1 (T* 1097.3, true hold max 0.841) dwell 5400 s K_i err 0.025 w_i err 0.000 k' 0.0847 0.0843 0.0852
+  hold_0p86: ticks=55802 (15.5 h) state=5 flags=0xC1010C cp_tick=30041 peak=1093 tau_climb=19968 s est_cp=26321 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/27469/30042/50399/50699/0/55802 reason="dwell measured at T_test (s
+  T_test 1105.0 (T* 1105.0, true hold max 0.819) dwell 5400 s K_i err 0.017 w_i err 0.001 k' 0.0804 0.1174 0.1158
+  big_uneven_power70: ticks=57592 (16.0 h) state=5 flags=0x40508 cp_tick=28681 peak=1115 tau_climb=17480 s est_cp=31232 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/25689/28682/48504/48949/54051/57592 reason="relay measured:
+  T_test 1105.0 (T* 1105.0, true hold max 0.819) dwell 5400 s K_i err 0.020 w_i err 0.000 k' 0.0891 0.1328 0.1253
+  big_uneven_power70: ticks=51562 (14.3 h) state=5 flags=0x40108 cp_tick=29171 peak=1114 tau_climb=18786 s est_cp=24600 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/25699/29172/42735/43029/48131/51562 reason="relay measured:
+  T_test 1100.1 (T* 1105.0, true hold max 0.813) dwell 6000 s K_i err 0.021 w_i err 0.004 k' 0.0600 0.0849 0.0816
+  big_uneven_power70: ticks=52962 (14.7 h) state=5 flags=0x40140 cp_tick=28441 peak=1108 tau_climb=17728 s est_cp=26840 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/25689/28442/43339/44049/49751/52962 reason="relay measured:
+  T_test 1105.0 (T* 1105.0, true hold max 0.573) dwell 7800 s K_i err 0.015 w_i err 0.002 k' 0.1016 0.0970 0.1026
+  big_uncoupled: ticks=51872 (14.4 h) state=5 flags=0x508 cp_tick=28461 peak=1111 tau_climb=19566 s est_cp=20105 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/25709/28462/36913/44369/0/51872 reason="dwell measured at T_test (
+  T_test 1105.0 (T* 1105.0, true hold max 0.819) dwell 5400 s K_i err 0.017 w_i err 0.001 k' 0.0804 0.1174 0.1158
+  big_uneven_power70: ticks=54052 (15.0 h) state=5 flags=0x508 cp_tick=28681 peak=1107 tau_climb=17480 s est_cp=31232 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/25689/28682/48504/48949/0/54052 reason="dwell measured at T_t
+  T_test 1105.0 (T* 1105.0, true hold max 0.573) dwell 8400 s K_i err 0.014 w_i err 0.001 k' 0.0987 0.0928 0.0996
+  big_dead_time_x2: ticks=52362 (14.5 h) state=5 flags=0x508 cp_tick=28401 peak=1111 tau_climb=19974 s est_cp=20642 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/25589/28402/37394/44259/0/52362 reason="dwell measured at T_tes
+  T_test 1105.0 (T* 1105.0, true hold max 0.573) dwell 6600 s K_i err 0.031 w_i err 0.000 k' 1.3424 1.2570 nan
+  small_tau30_b50: ticks=42741 (11.9 h) state=5 flags=0x108 cp_tick=28550 peak=1110 tau_climb=1528 s est_cp=19110 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/27359/28551/35031/36439/0/42741 reason="dwell measured at T_test 
+  T_test 1105.0 (T* 1105.0, true hold max 0.573) dwell 5400 s K_i err 0.030 w_i err 0.000 k' 0.8466 nan nan
+  size_20min_1z: ticks=41130 (11.4 h) state=5 flags=0x108 cp_tick=26909 peak=1110 tau_climb=2868 s est_cp=20751 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/25599/26910/33391/36029/0/41130 reason="dwell measured at T_test (s
+  T_test nan (T* 1105.0, true hold max 0.000) dwell 0 s K_i err nan w_i err nan k' nan nan nan
+  big_uncoupled: ticks=4001 (1.1 h) state=6 flags=0x000 cp_tick=0 peak=105 tau_climb=0 s est_cp=0 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/0/0/0/0/0/4001 reason="zone 1: guard 3: zone over-temperature"
+  T_test nan (T* 1105.0, true hold max 0.000) dwell 0 s K_i err nan w_i err nan k' nan nan nan
+  big_uncoupled: ticks=3001 (0.8 h) state=6 flags=0x000 cp_tick=0 peak=80 tau_climb=0 s est_cp=0 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/0/0/0/0/0/3001 reason="run paused (operator or safety pause): an autotune run cann
+  T_test nan (T* 1105.0, true hold max 0.000) dwell 0 s K_i err nan w_i err nan k' nan nan nan
+  big_uncoupled: ticks=2501 (0.7 h) state=6 flags=0x000 cp_tick=0 peak=69 tau_climb=0 s est_cp=0 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/0/0/0/0/0/2501 reason="m1 user abort"
+  T_test nan (T* 835.0, true hold max 0.000) dwell 0 s K_i err nan w_i err nan k' nan nan nan
+  big_uncoupled: ticks=1550 (0.4 h) state=6 flags=0x000 cp_tick=0 peak=42 tau_climb=0 s est_cp=0 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/0/0/0/0/0/1550 reason="zone 2 or a neighbour: element weak or dead, or TC out of p
+  T_test nan (T* 1105.0, true hold max 0.000) dwell 0 s K_i err nan w_i err nan k' nan nan nan
+  big_uncoupled: ticks=18100 (5.0 h) state=6 flags=0x000 cp_tick=0 peak=623 tau_climb=0 s est_cp=0 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/0/0/0/0/0/18100 reason="zone 2 or a neighbour: element weak or dead, or TC out o
+  T_test 1105.0 (T* 1105.0, true hold max 0.573) dwell 5400 s K_i err 0.001 w_i err 0.000 k' 0.8155 nan nan
+  size_20min_1z: ticks=46330 (12.9 h) state=5 flags=0x4010C cp_tick=26909 peak=1143 tau_climb=2144 s est_cp=20751 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/25659/26910/33390/36239/41339/46330 reason="relay measured: four 
+  T_test 1105.0 (T* 1105.0, true hold max 0.573) dwell 5400 s K_i err 0.001 w_i err 0.000 k' 0.8155 nan nan
+  size_20min_1z: ticks=46330 (12.9 h) state=5 flags=0x4010C cp_tick=26909 peak=1143 tau_climb=2144 s est_cp=20751 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/25659/26910/33390/36239/41339/46330 reason="relay measured: four 
+  T_test 1105.0 (T* 1105.0, true hold max 0.573) dwell 6600 s K_i err 0.001 w_i err 0.000 k' 0.8133 nan nan
+  size_20min_1z: ticks=48320 (13.4 h) state=5 flags=0x4110C cp_tick=26909 peak=1143 tau_climb=2144 s est_cp=20751 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/25659/26910/33390/36239/43159/48320 reason="relay measured: four 
+  T_test 1105.0 (T* 1105.0, true hold max 0.573) dwell 0 s K_i err nan w_i err nan k' nan nan nan
+  size_6h_3z: ticks=52200 (14.5 h) state=5 flags=0x400E cp_tick=31081 peak=1111 tau_climb=49805 s est_cp=26394 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/27489/31082/46897/0/0/52200 reason="the 90 min dwell no longer fits 
+  T_test 1105.0 (T* 1105.0, true hold max 0.573) dwell 0 s K_i err nan w_i err nan k' nan nan nan
+  size_6h_3z: ticks=52200 (14.5 h) state=5 flags=0x400E cp_tick=30541 peak=1111 tau_climb=49830 s est_cp=24535 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/26949/30542/44478/0/0/52200 reason="the 90 min dwell no longer fits 
+  T_test 1105.0 (T* 1105.0, true hold max 0.573) dwell 0 s K_i err nan w_i err nan k' nan nan nan
+  size_6h_3z: ticks=52200 (14.5 h) state=5 flags=0x400C cp_tick=35241 peak=1111 tau_climb=52110 s est_cp=24763 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/31829/35242/49990/0/0/52200 reason="the 90 min dwell no longer fits 
+  T_test 1079.0 (T* 1105.0, true hold max 0.551) dwell 5400 s K_i err 0.057 w_i err 0.002 k' 0.0501 0.0466 0.0454
+  size_6h_3z: ticks=55842 (15.5 h) state=5 flags=0xC1050A cp_tick=35721 peak=1085 tau_climb=51550 s est_cp=31765 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/32129/35722/50399/50739/0/55842 reason="dwell measured at T_test (
+  T_test 1105.0 (T* 1105.0, true hold max 0.573) dwell 5400 s K_i err 0.070 w_i err 0.004 k' 0.0551 0.0567 0.0546
+  size_6h_3z: ticks=54792 (15.2 h) state=5 flags=0x41010E cp_tick=35581 peak=1111 tau_climb=51692 s est_cp=26583 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/31989/35582/49319/49689/0/54792 reason="dwell measured at T_test (
+  T_test 910.0 (T* 1105.0, true hold max 0.422) dwell 6000 s K_i err 0.024 w_i err 0.001 k' 0.1104 0.1057 0.1045
+  big_uncoupled: ticks=40762 (11.3 h) state=5 flags=0x4010C cp_tick=20431 peak=919 tau_climb=22301 s est_cp=21700 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/17079/20432/24797/31749/37451/40762 reason="relay measured: four 
+  T_test 910.0 (T* 1096.2, true hold max 0.658) dwell 6000 s K_i err 0.024 w_i err 0.001 k' 0.1097 0.1058 0.0000
+  big_top_loss_x1p5: ticks=40922 (11.4 h) state=5 flags=0x4010C cp_tick=20091 peak=919 tau_climb=22077 s est_cp=22040 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/16979/20092/24869/31809/37511/40922 reason="relay measured: f
+  T_test 910.0 (T* 1105.0, true hold max 0.422) dwell 7200 s K_i err 0.025 w_i err 0.001 k' 0.1106 0.1149 0.1141
+  size_3h_3z: ticks=40972 (11.4 h) state=5 flags=0x4010C cp_tick=20111 peak=923 tau_climb=22044 s est_cp=22020 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/16579/20112/24439/30819/37721/40972 reason="relay measured: four set
+  T_test 910.0 (T* 1105.0, true hold max 0.422) dwell 5400 s K_i err 0.073 w_i err 0.003 k' 0.0465 0.0478 0.0493
+  size_6h_3z: ticks=48232 (13.4 h) state=5 flags=0x4010E cp_tick=30091 peak=918 tau_climb=47613 s est_cp=23505 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/26499/30092/39957/40499/45601/48232 reason="relay measured: four set
+  T_test 910.0 (T* 1105.0, true hold max 0.422) dwell 5400 s K_i err 0.017 w_i err 0.000 k' 0.2163 0.2140 0.2163
+  size_90min_3z: ticks=31392 (8.7 h) state=5 flags=0x4010C cp_tick=17971 peak=935 tau_climb=10079 s est_cp=24160 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/15159/17972/21549/22139/27241/31392 reason="relay measured: four s
+  T_test 910.0 (T* 1105.0, true hold max 0.422) dwell 9600 s K_i err 0.054 w_i err 0.001 k' 2.7417 2.9136 nan
+  small_tau30_b50: ticks=37551 (10.4 h) state=5 flags=0x40508 cp_tick=17860 peak=945 tau_climb=2480 s est_cp=24271 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/16489/17861/21601/23679/32980/37551 reason="relay measured: four
+  T_test 910.0 (T* 1105.0, true hold max 0.282) dwell 9600 s K_i err 0.060 w_i err 0.008 k' 1.7267 1.5424 1.5061
+  small_tau60_pwr1p5: ticks=36962 (10.3 h) state=5 flags=0x4010C cp_tick=18581 peak=954 tau_climb=4186 s est_cp=23550 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/15469/18582/22454/23539/32841/36962 reason="relay measured: f
+  T_test 765.0 (T* 1105.0, true hold max 0.331) dwell 9600 s K_i err 0.028 w_i err 0.001 k' 0.1097 0.1104 0.1094
+  size_3h_3z: ticks=40362 (11.2 h) state=5 flags=0x4010C cp_tick=17611 peak=773 tau_climb=23679 s est_cp=18701 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/14379/17612/21306/27719/37021/40362 reason="relay measured: four set
+  T_test 680.0 (T* 1105.0, true hold max 0.283) dwell 6000 s K_i err 0.024 w_i err 0.000 k' 0.2277 0.2208 0.2218
+  size_90min_3z: ticks=28542 (7.9 h) state=5 flags=0x4010C cp_tick=16061 peak=694 tau_climb=10905 s est_cp=17416 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/12889/16062/18947/19569/25271/28542 reason="relay measured: four s
+  T_test 765.0 (T* 1105.0, true hold max 0.220) dwell 14400 s K_i err 0.077 w_i err 0.006 k' 2.1970 2.2593 1.9290
+  small_tau60_pwr1p5: ticks=38722 (10.8 h) state=5 flags=0x4070C cp_tick=16561 peak=810 tau_climb=3897 s est_cp=19751 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/14289/16562/19958/20759/34861/38722 reason="relay measured: f
+  T_test 910.0 (T* 1105.0, true hold max 0.422) dwell 6000 s K_i err 0.024 w_i err 0.001 k' 0.1104 0.1057 0.1045
+  big_uncoupled: ticks=40762 (11.3 h) state=5 flags=0x4010C cp_tick=20431 peak=919 tau_climb=22301 s est_cp=21700 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/17079/20432/24797/31749/37451/40762 reason="relay measured: four 
+  T_test 910.0 (T* 1096.2, true hold max 0.658) dwell 6000 s K_i err 0.024 w_i err 0.001 k' 0.1097 0.1058 0.0000
+  big_top_loss_x1p5: ticks=40922 (11.4 h) state=5 flags=0x4010C cp_tick=20091 peak=919 tau_climb=22077 s est_cp=22040 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/16979/20092/24869/31809/37511/40922 reason="relay measured: f
+  T_test 910.0 (T* 1105.0, true hold max 0.422) dwell 7200 s K_i err 0.025 w_i err 0.001 k' 0.1106 0.1149 0.1141
+  size_3h_3z: ticks=40972 (11.4 h) state=5 flags=0x4010C cp_tick=20111 peak=923 tau_climb=22044 s est_cp=22020 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/16579/20112/24439/30819/37721/40972 reason="relay measured: four set
+  T_test 910.0 (T* 1105.0, true hold max 0.422) dwell 5400 s K_i err 0.073 w_i err 0.003 k' 0.0465 0.0478 0.0493
+  size_6h_3z: ticks=48232 (13.4 h) state=5 flags=0x4010E cp_tick=30091 peak=918 tau_climb=47613 s est_cp=23505 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/26499/30092/39957/40499/45601/48232 reason="relay measured: four set
+  T_test 910.0 (T* 1105.0, true hold max 0.422) dwell 5400 s K_i err 0.017 w_i err 0.000 k' 0.2163 0.2140 0.2163
+  size_90min_3z: ticks=31392 (8.7 h) state=5 flags=0x4010C cp_tick=17971 peak=935 tau_climb=10079 s est_cp=24160 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/15159/17972/21549/22139/27241/31392 reason="relay measured: four s
+  T_test 910.0 (T* 1105.0, true hold max 0.422) dwell 9600 s K_i err 0.054 w_i err 0.001 k' 2.7417 2.9136 nan
+  small_tau30_b50: ticks=37551 (10.4 h) state=5 flags=0x40508 cp_tick=17860 peak=945 tau_climb=2480 s est_cp=24271 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/16489/17861/21601/23679/32980/37551 reason="relay measured: four
+  T_test 910.0 (T* 1105.0, true hold max 0.282) dwell 9600 s K_i err 0.060 w_i err 0.008 k' 1.7267 1.5424 1.5061
+  small_tau60_pwr1p5: ticks=36962 (10.3 h) state=5 flags=0x4010C cp_tick=18581 peak=954 tau_climb=4186 s est_cp=23550 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/15469/18582/22454/23539/32841/36962 reason="relay measured: f
+  T_test 765.0 (T* 1105.0, true hold max 0.331) dwell 9600 s K_i err 0.028 w_i err 0.001 k' 0.1097 0.1104 0.1094
+  size_3h_3z: ticks=40362 (11.2 h) state=5 flags=0x4010C cp_tick=17611 peak=773 tau_climb=23679 s est_cp=18701 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/14379/17612/21306/27719/37021/40362 reason="relay measured: four set
+  T_test 680.0 (T* 1105.0, true hold max 0.283) dwell 6000 s K_i err 0.024 w_i err 0.000 k' 0.2277 0.2208 0.2218
+  size_90min_3z: ticks=28542 (7.9 h) state=5 flags=0x4010C cp_tick=16061 peak=694 tau_climb=10905 s est_cp=17416 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/12889/16062/18947/19569/25271/28542 reason="relay measured: four s
+  T_test 765.0 (T* 1105.0, true hold max 0.220) dwell 14400 s K_i err 0.077 w_i err 0.006 k' 2.1970 2.2593 1.9290
+  small_tau60_pwr1p5: ticks=38722 (10.8 h) state=5 flags=0x4070C cp_tick=16561 peak=810 tau_climb=3897 s est_cp=19751 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/14289/16562/19958/20759/34861/38722 reason="relay measured: f
+  T_test 680.0 (T* 1105.0, true hold max 0.189) dwell 14400 s K_i err 0.028 w_i err 0.000 k' 1.3946 1.3718 1.3684
+  small_tau60_pwr1p5: ticks=49542 (13.8 h) state=5 flags=0x4070C cp_tick=15701 peak=715 tau_climb=4645 s est_cp=17776 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/13609/15702/18869/31669/45771/49542 reason="relay measured: f
+  T_test 680.0 (T* 1105.0, true hold max 0.189) dwell 14400 s K_i err 0.026 w_i err 0.000 k' 1.2442 1.2473 1.2161
+  small_tau60_pwr1p5: ticks=50902 (14.1 h) state=5 flags=0x4030C cp_tick=20271 peak=714 tau_climb=3169 s est_cp=16043 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/18239/20272/24371/33059/47161/50902 reason="relay measured: f
+  T_test 765.0 (T* 1105.0, true hold max 0.220) dwell 14400 s K_i err 0.077 w_i err 0.006 k' 2.1970 2.2593 1.9290
+  small_tau60_pwr1p5: ticks=38722 (10.8 h) state=5 flags=0x4070C cp_tick=16561 peak=810 tau_climb=3897 s est_cp=19751 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/14289/16562/19958/20759/34861/38722 reason="relay measured: f
+  T_test 765.0 (T* 1105.0, true hold max 0.220) dwell 7200 s K_i err 0.033 w_i err 0.000 k' 1.0809 1.0657 1.0480
+  small_tau60_pwr1p5: ticks=38362 (10.7 h) state=5 flags=0x40108 cp_tick=21521 peak=805 tau_climb=8036 s est_cp=16833 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/19669/21522/26014/27409/34311/38362 reason="relay measured: f
+  T_test 800.0 (T* 1105.0, true hold max 0.234) dwell 13200 s K_i err 0.047 w_i err 0.001 k' 1.5605 1.5597 1.5461
+  small_tau60_pwr1p5: ticks=38742 (10.8 h) state=5 flags=0x40508 cp_tick=16751 peak=846 tau_climb=4713 s est_cp=20915 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/14599/16752/20254/21899/34801/38742 reason="relay measured: f
+  T_test 850.0 (T* 1105.0, true hold max 0.255) dwell 7200 s K_i err 0.026 w_i err 0.004 k' 0.9061 0.8551 0.8849
+  small_tau60_pwr1p5: ticks=40962 (11.4 h) state=5 flags=0x4010C cp_tick=23431 peak=894 tau_climb=14125 s est_cp=16963 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/21279/23432/28401/30059/36961/40962 reason="relay measured: 
+  T_test 680.0 (T* 1105.0, true hold max 0.283) dwell 6000 s K_i err 0.024 w_i err 0.000 k' 0.2277 0.2208 0.2218
+  size_90min_3z: ticks=28542 (7.9 h) state=5 flags=0x4010C cp_tick=16061 peak=694 tau_climb=10905 s est_cp=17416 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/12889/16062/18947/19569/25271/28542 reason="relay measured: four s
+  T_test 680.0 (T* 1105.0, true hold max 0.283) dwell 10200 s K_i err 0.039 w_i err 0.001 k' 0.2412 0.2395 0.2349
+  size_90min_3z: ticks=38092 (10.6 h) state=5 flags=0x4010C cp_tick=20101 peak=696 tau_climb=10316 s est_cp=16213 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/17649/20102/24032/24999/34901/38092 reason="relay measured: four 
+  T_test 765.0 (T* 1105.0, true hold max 0.331) dwell 5400 s K_i err 0.022 w_i err 0.000 k' 0.2211 0.2217 0.2185
+  size_90min_3z: ticks=28972 (8.0 h) state=5 flags=0x4010C cp_tick=16881 peak=775 tau_climb=10362 s est_cp=19431 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/13829/16882/20035/20639/25741/28972 reason="relay measured: four s
+  T_test 765.0 (T* 1105.0, true hold max 0.331) dwell 7200 s K_i err 0.038 w_i err 0.002 k' 0.2315 0.2317 0.2291
+  size_90min_3z: ticks=36962 (10.3 h) state=5 flags=0x40108 cp_tick=21381 peak=778 tau_climb=10433 s est_cp=16973 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/19349/21382/25822/26719/33621/36962 reason="relay measured: four 
+  T_test 800.0 (T* 1105.0, true hold max 0.351) dwell 5400 s K_i err 0.024 w_i err 0.001 k' 0.2222 0.2177 0.2184
+  size_90min_3z: ticks=29072 (8.1 h) state=5 flags=0x4010C cp_tick=16791 peak=813 tau_climb=10438 s est_cp=20875 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/14159/16792/20035/20629/25731/29072 reason="relay measured: four s
+  T_test 850.0 (T* 1105.0, true hold max 0.383) dwell 6000 s K_i err 0.026 w_i err 0.002 k' 0.2047 0.2033 0.2028
+  size_90min_3z: ticks=39362 (10.9 h) state=5 flags=0x40108 cp_tick=23651 peak=876 tau_climb=10821 s est_cp=16743 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/20899/23652/28602/29629/35331/39362 reason="relay measured: four 
+  T_test 680.0 (T* 1105.0, true hold max 0.283) dwell 8400 s K_i err 0.030 w_i err 0.001 k' 0.1109 0.1135 0.1090
+  size_3h_3z: ticks=38342 (10.7 h) state=5 flags=0x4010E cp_tick=16991 peak=687 tau_climb=29274 s est_cp=16486 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/13399/16992/20106/27069/35171/38342 reason="relay measured: four set
+  T_test 680.0 (T* 1105.0, true hold max 0.283) dwell 5400 s K_i err 0.010 w_i err 0.001 k' 0.1098 0.1158 0.1125
+  size_3h_3z: ticks=33382 (9.3 h) state=5 flags=0x4010C cp_tick=20551 peak=692 tau_climb=22596 s est_cp=15763 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/17739/20552/24482/25499/30601/33382 reason="relay measured: four sett
+  T_test 765.0 (T* 1105.0, true hold max 0.331) dwell 9600 s K_i err 0.028 w_i err 0.001 k' 0.1097 0.1104 0.1094
+  size_3h_3z: ticks=40362 (11.2 h) state=5 flags=0x4010C cp_tick=17611 peak=773 tau_climb=23679 s est_cp=18701 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/14379/17612/21306/27719/37021/40362 reason="relay measured: four set
+  T_test 765.0 (T* 1105.0, true hold max 0.331) dwell 10800 s K_i err 0.035 w_i err 0.003 k' 0.1119 0.1121 0.1108
+  size_3h_3z: ticks=47112 (13.1 h) state=5 flags=0x4010C cp_tick=22511 peak=773 tau_climb=22436 s est_cp=15843 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/19279/22512/26952/33379/43881/47112 reason="relay measured: four set
+  T_test 800.0 (T* 1105.0, true hold max 0.351) dwell 5400 s K_i err 0.021 w_i err 0.001 k' 0.1080 0.1082 0.1067
+  size_3h_3z: ticks=30842 (8.6 h) state=5 flags=0x4010C cp_tick=18381 peak=809 tau_climb=23769 s est_cp=19285 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/14849/18382/22219/22819/27921/30842 reason="relay measured: four sett
+  T_test 850.0 (T* 1105.0, true hold max 0.383) dwell 5400 s K_i err 0.028 w_i err 0.001 k' 0.1031 0.1023 0.1025
+  size_3h_3z: ticks=44362 (12.3 h) state=5 flags=0x40108 cp_tick=24001 peak=861 tau_climb=22184 s est_cp=16393 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/20829/24002/28952/35919/41021/44362 reason="relay measured: four set

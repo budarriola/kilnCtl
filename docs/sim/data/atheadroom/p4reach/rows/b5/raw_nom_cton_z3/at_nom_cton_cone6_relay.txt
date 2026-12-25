@@ -1,0 +1,31 @@
+## owner_real rehearsal (wizard settings only: tube tau 60, no stored model)
+### variant ownerkiln: q_w 1750 W
+HRCR n=3075 T 935.3 Tst 1222.2 zone 2 P 0.7739 nn 1 slope 0.000000 se 0.000000 Preach 0.7739 thr 0.85 c80 0 rail 1
+HRCR n=3135 T 945.5 Tst 1222.2 zone 2 P 0.7881 nn 2 slope 0.000000 se 0.000000 Preach 0.7881 thr 0.85 c80 0 rail 1
+HRCR n=3195 T 955.7 Tst 1222.2 zone 2 P 0.8048 nn 3 slope 0.000000 se 0.000000 Preach 0.8048 thr 0.85 c80 20 rail 1
+HRCX n=3235 T 962.5 Tst 1222.2 zone 2 P 0.8148 nn 3 slope 0.000000 se 0.000000 Preach 0.8148
+HRCR n=3255 T 965.9 Tst 1222.2 zone 2 P 0.8200 nn 4 slope 0.001519 se 0.000033 Preach 1.2006 thr 0.80 c80 80 rail 1
+  detail zone HRC FIRE n=3314 zone 2 level 976.1 P 0.834 thr 0.80 multi
+  detail zone HRC DWELL_FINISH soaked 1 dwell_n 600 t_test 976.1 why dwell measured at T_test (stationary, u_inf converged): K_i and w_i
+  detail zone HRC   zone 0 dz_ok 1 dz_soaked 1 dz_conv 1 u_inf 0.7917 wmean 0.7884
+  detail zone HRC   zone 1 dz_ok 1 dz_soaked 1 dz_conv 1 u_inf 0.2484 wmean 0.2476
+  detail zone HRC   zone 2 dz_ok 1 dz_soaked 1 dz_conv 1 u_inf 0.8854 wmean 0.8769
+autotune: state 5 (DONE) flags 0x10144, ended at 49112 s (13.64 h), T_test 976 C, dwell 6000 s, peak 987 C, reason "dwell measured at T_test (stationary, u_inf converged): K_i and w_i"
+  start estimate autotune_az_estimate_s(19, T_test, wizard max ramp) = 10.51 h; actual 13.64 h; est - actual -3.13 h
+  phases: RAMP@1s HOLD@26141s CLIMB@29554s SETTLE@33141s DWELL@43411s; checkpoint tick 29551, relay ticks 0; the engine's own estimate at the start 14.5 h (cap 16 h), at the end of the run 3600 s remaining
+  first responses own-relay->+1C bottom/mid/top 160 / 123 / 143 s (raw 203 / 156 / 186); k' x1e3 74.298 / 126.331 / 109.968; max duty-pinned stretch 17930 s
+  result zone 0 (bottom): kind 2 flags 0x00002 K 1222 C tau 14044 s L 607 s (ff_l 212, l_meas 203) Kp 0.0183 Ti 4213 s alpha nan beta nan
+  result zone 1 (middle): kind 2 flags 0x00002 K 3895 C tau 51497 s L 615 s (ff_l 214, l_meas 156) Kp 0.0069 Ti 15449 s alpha nan beta nan
+  result zone 2 (top): kind 2 flags 0x80002 K 1093 C tau 11315 s L 578 s (ff_l 204, l_meas 186) Kp 0.0196 Ti 3395 s alpha 0.000498 beta 1.66e-13
+  detail zone 0: kprime 0.087 ku nan tu nan tan_l 607 l_use 152 shadow kp nan ti nan kp*span 17.7
+  detail zone 1: kprime 0.0756 ku nan tu nan tan_l 615 l_use 154 shadow kp nan ti nan kp*span 6.7
+  detail zone 2: kprime 0.0966 ku nan tu nan tan_l 578 l_use 144 shadow kp nan ti nan kp*span 18.9
+  hold duty zone 0: 1200 C model nan / true 0.822; 1285 C model nan / true 0.908;
+  hold duty zone 1: 1200 C model nan / true 0.814; 1285 C model nan / true 0.902;
+  hold duty zone 2: 1200 C model 1.375 / true 0.838; 1285 C model 1.614 / true 0.930;
+  guard trips during the autotune (count mode; ESP+Pico): 0
+RXGAINS ok kinds 2/2/2
+RXPLANT variant 3 ctot 22000 ct 1 maxramp 300
+RXZ 0 kp 0.0182598606 ki 4.33404148e-06 kd 0 dtau 30 b 1 range 25 derive 1 ffon 1 k 1222.23938 tau 14043.751 dead 211.771378 fzon 1 fit_t 976.117188 fit_a 8.5 lsrc 0 alpha 0 beta 0 tamb 0 tlo 0 thi 0
+RXZ 1 kp 0.0069419127 ki 4.49340973e-07 kd 0 dtau 30 b 1 range 25 derive 1 ffon 1 k 3894.68579 tau 51496.9922 dead 213.818451 fzon 1 fit_t 976.117188 fit_a 8.5 lsrc 0 alpha 0 beta 0 tamb 0 tlo 0 thi 0
+RXZ 2 kp 0.019569084 ki 5.76482716e-06 kd 0 dtau 30 b 1 range 25 derive 1 ffon 1 k 1092.83276 tau 11315.2188 dead 204.383743 fzon 1 fit_t 976.117188 fit_a 8.5 lsrc 2 alpha 0.000498027948 beta 1.6609938e-13 tamb 8.5 tlo 918.774963 thi 976.117188
