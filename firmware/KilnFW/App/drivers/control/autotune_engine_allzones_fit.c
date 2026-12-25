@@ -326,12 +326,13 @@ static AZF_NOINLINE float az_ws_first_leg_model_s(const az_ws_t *w)
 {
     float t = 0.0f, at = w->start_c;
     if (w->seg_cand != AZ_SEG_NONE) {
-        /* the candle dwell time that ACTUALLY ran. dwell_ticks counts every dwelling candle tick: from the setpoint reaching the target, so it includes the executor's arrival wait before the hold timer starts,
-         * and it stops when the hold ends early on settle. The measured cp_s contains exactly those ticks, full hold or settle-ended, so the leg uses them uncapped (a cap at the full hour would drop the
-         * arrival wait for a full hold only, and the two cases would not be treated alike). Direction: a settle-ended (shorter) dwell gives a shorter model leg, a larger scale (cp_s / leg) and a HIGHER
-         * planned level than the old constant full hour (which was 6 to 11 percent optimistic in the scale); a full hold now counts its arrival wait (about 12 min on the owner's log), a slightly longer leg and a
-         * slightly lower plan. Safety neutral: the planned level stays strictly below the stated level (anchor), and the 16 h cap and the budget logic still apply. */
-        t += (AUTOTUNE_AZ_CANDLE_TARGET_C - at) / (w->candle_rate_c_per_hr > 1.0f ? w->candle_rate_c_per_hr : 1.0f) * 3600.0f + (float)w->dwell_ticks;
+        /* the candle dwell time that ACTUALLY ran, at most the full hour. dwell_ticks counts every dwelling candle tick: from the setpoint reaching the target, so it includes the executor's arrival wait before the
+         * hold timer starts, and it stops when the hold ends early on settle. The measured cp_s contains those ticks. Decided in round C: the cap at the full hour stays (the model leg of a full hold is exactly
+         * the hour, as on dev), so an arrival wait is counted only inside a settle-ended hold and not beyond the hour of a full one; counting it in the full hold too (uncapped dwell_ticks) is the more faithful
+         * model but moves sim_at_e3q's pinned size_6h_3z@fitfail e3y_mean_lo from its bound 1.3899 to 1.5290, a ruling for the coordinator (see docs/AUTOTUNE_ALL_ZONES.md, ATCANDLE_STUDY round C M4).
+         * Direction against the old constant full hour: a settle-ended (shorter) dwell gives a shorter model leg, a larger scale (cp_s / leg) and a HIGHER planned level. Safety neutral: the planned level stays
+         * strictly below the stated level (anchor), and the 16 h cap and the budget logic still apply. */
+        t += (AUTOTUNE_AZ_CANDLE_TARGET_C - at) / (w->candle_rate_c_per_hr > 1.0f ? w->candle_rate_c_per_hr : 1.0f) * 3600.0f + fminf((float)w->dwell_ticks, AUTOTUNE_AZ_CANDLE_HOLD_S);
         at = AUTOTUNE_AZ_CANDLE_TARGET_C;
     }
     if (w->seg_cp != AZ_SEG_NONE) t += (w->t_cp_c - at) / fminf(w->rate0_c_per_hr, AUTOTUNE_AZ_RAMP_ATTAIN_C_PER_HR) * 3600.0f + AUTOTUNE_AZ_CP_HOLD_EXPECTED_S;

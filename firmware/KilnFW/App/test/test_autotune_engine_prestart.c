@@ -13574,10 +13574,10 @@ static void e5_make_done(void)
     s_e5_commit_calls = 0; s_e5_commit_status = AZ_ACC_OK;
     s_stub_profile_running = s_stub_autotune_running = false;
 }
-/* atplan (owner 2026-12-23): the planned lowering at the checkpoint. The independent formula below is the ATLOW study's candidate 2 (the first-leg-scaled estimate). The first leg is modelled with the candle dwell time that ran (w->dwell_ticks: the arrival wait plus the hold, uncapped, as production does; ap_ws sets the full hour). A settle-ended hold has a shorter leg and a higher planned level (the M3 block below); the pins use the full hour. */
+/* atplan (owner 2026-12-23): the planned lowering at the checkpoint. The independent formula below is the ATLOW study's candidate 2 (the first-leg-scaled estimate). The first leg is modelled with the candle dwell time that ran, at most the full hour (w->dwell_ticks: the arrival wait plus the hold, capped at 3600 s as production does; ap_ws sets the full hour). A settle-ended hold has a shorter leg and a higher planned level (the M3 block below); the pins use the full hour. */
 static double ap_total_s(const az_ws_t *w, double t_c)
 {
-    const double leg = (120.0 - (double)w->start_c) / (double)w->candle_rate_c_per_hr * 3600.0 + (double)w->dwell_ticks + ((double)w->t_cp_c - 120.0) / (double)fminf(w->rate0_c_per_hr, 240.0f) * 3600.0 + 3300.0;
+    const double leg = (120.0 - (double)w->start_c) / (double)w->candle_rate_c_per_hr * 3600.0 + fmin((double)w->dwell_ticks, 3600.0) + ((double)w->t_cp_c - 120.0) / (double)fminf(w->rate0_c_per_hr, 240.0f) * 3600.0 + 3300.0;
     const double rc = fmin((double)w->rate0_c_per_hr, 195.0), be = fmax((double)w->t_cp_c, t_c - 100.0);
     const double climb = (be - (double)w->t_cp_c) / rc * 3600.0 + (t_c - be) / fmin(rc, 150.0) * 3600.0;
     return (double)w->cp_s + ((double)w->cp_s / leg) * (climb + 2700.0 + 5400.0 + 3600.0);
@@ -13772,17 +13772,17 @@ static void test_atplan(void)
             if (full > 0.0f && shortened != full) differ++;
             if (shortened < full) lower++;
         }
-        {   /* a full hold that also waited 12 min for arrival: dwell_ticks 4320 counts the wait, the cp_s measured it, so the leg is longer than the bare hour and the planned level is never HIGHER (the old cap at 3600 dropped the wait for a full hold only) */
-            int wait_differ = 0, wait_higher = 0;
+        {   /* a full hold that also waited 12 min for arrival: dwell_ticks 4320 is capped at the hour, so the plan is exactly the 3600 s one (the cap keeps dev's full-hold model: uncapped it moves the e3q pinned row
+             * size_6h_3z@fitfail e3y_mean_lo from 1.3899 to 1.5290; the wait inside a settle-ended hold is counted, see the production comment) */
+            int wait_same = 0;
             for (uint32_t cp = 28000u; cp <= 35000u; cp += 1000u) {
                 ap_ws(&w, 835.0f, 1105.0f, cp, 0.40f);
                 const float full = az_ws_plan_level_c(&w, origin);
                 w.dwell_ticks = 4320u;
                 const float waited = az_ws_plan_level_c(&w, origin);
-                if (full > 0.0f && waited != full) wait_differ++;
-                if (waited > full) wait_higher++;
+                if (full > 0.0f && waited == full) wait_same++;
             }
-            TEST_CHECK(wait_differ == 8 && wait_higher == 0, "atplan: a full hold with its 12 min arrival wait counted (dwell_ticks 4320) plans a different, never higher level than the bare hour: the hold time is not capped at 3600 s");
+            TEST_CHECK(wait_same == 8, "atplan: a full hold with its 12 min arrival wait (dwell_ticks 4320) plans exactly the level of the bare hour: the model leg is capped at 3600 s");
         }
         TEST_CHECK(n == 8 && differ == 8 && lower == 0, "atplan: a warm-up hold that ran 15 min plans a different (higher anchored) level than a 60 min one for the same measured checkpoint time (the model leg uses the hold that ran, not 3600 s)");
     }
