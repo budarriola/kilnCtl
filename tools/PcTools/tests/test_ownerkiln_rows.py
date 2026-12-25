@@ -104,6 +104,39 @@ def test_one_zone_firing_row_reports_sections_trips_and_an_infinite_cone():
     assert "FAULTED and aborted" in r and "guard 3 (G3 runaway/weld)" in r and "-inf" in r
 
 
+def test_one_zone_firing_row_names_the_finish_short_end_of_a_stalled_kiln_with_a_safety_thermocouple():
+    t = ("ROW h10 cone 6 | variant 3 ctot 22000 | end of run 39244 s = 10.901 h (end of hold 10.901 h) | finished 1 faulted 0 | wall 1 s for 1 ticks\n"
+         "RESULT h10 cone 6 hours 10.901 cone_bot_mid_top -11.89 +0.00 +0.00 peakS 1029 0 0 trips 0\n"
+         "ONEZ_SECTIONS true face node bot/mid/top: cone_end -12.92 -11.89 -16.40 peakS 1018 1029 976 C; the one thermocouple is section 1 (0 bottom 1 mid 2 top); executor zones 1, plant zone_count 1\n"
+         "FINSHORT guard 1 safety thermocouple end (finished short, no trip) at 39244 s\n")
+    r = rows.onez_firing_row(t)
+    assert r.startswith("finished,") and "FINSHORT guard 1 safety thermocouple end" in r and "trips 0: none" in r
+
+
+def test_the_one_zone_driver_runs_the_firings_with_and_without_a_safety_thermocouple_and_no_oracle(tmp_path, monkeypatch):
+    calls = []
+
+    def fake_run(exe, env, log, keep):
+        calls.append((os.path.basename(exe), dict(env)))
+        if "tube_study" in exe:
+            return ('autotune: state 5 (DONE) flags 0x5010C, ended at 52290 s (14.53 h), T_test 1222 C, dwell 5400 s, peak 1224 C, reason "x"\n'
+                    "RXPLANT variant 3 ctot 22000 ct 1 maxramp 300\nRXZ 0 kp 0.0160 ki 0.000003 kd 0 dtau 30 b 1 range 25\n")
+        return "no result\n"
+
+    monkeypatch.setattr(rows, "run", fake_run)
+    import types
+    a = types.SimpleNamespace(exe_dir="x", out=str(tmp_path), bracket="nom", ct="on", tc="mid", rows="at,fire", zones="1")
+    rows.onezone_rows(a)
+    tube = [c for c in calls if "tube_study" in c[0]]
+    rx = [c for c in calls if "realexec" in c[0]]
+    assert len(tube) == 2 and len(rx) == 4                       # two autotune levels, cone 6 and cone 04 with and without J7
+    assert sum(1 for c in rx if c[1].get("RX_J7SRC") == "1" and c[1].get("RX_J7_SHADOW") == "1") == 2
+    assert sum(1 for c in rx if "RX_J7SRC" not in c[1]) == 2
+    assert all(c[1]["RX_ONEZONE"] == "1" for c in rx) and all(c[1]["KILN_ONEZONE"] == "1" for c in tube)
+    assert not any("KILN_ORACLE_RXZ" in c[1] for c in calls)      # the continuous-duty oracle rows are gone
+    assert not [f for f in os.listdir(str(tmp_path)) if "oracle" in f]
+
+
 def test_loader_fails_loudly_on_a_mask_without_a_name(tmp_path):
     import shutil
     import pytest
