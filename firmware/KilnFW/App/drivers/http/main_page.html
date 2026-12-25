@@ -465,6 +465,12 @@
   <div class="progress-track"><div id="progressFill" class="progress-fill"></div></div>
   <div class="progress-label"><span id="progressElapsed"></span><span id="progressRemaining"></span></div>
 </div>
+<div id="costCard" class="card" hidden>
+  <b>Firing cost</b>
+  <div id="costLines"></div>
+  <div id="costNote" class="hint" hidden></div>
+  <a id="costRatesLink" href="/settings/rates" hidden>Set electricity rates</a>
+</div>
 <div id="runPicker">
   <label for="profileSelect">Firing profile</label>
   <select id="profileSelect"></select>
@@ -5785,8 +5791,50 @@ function noteExecPlanChange(planId, idleNow) {
 // 2s -- only an actual change (new run started, or exec state going idle)
 // re-triggers setActivePlanFor.
 var lastExecPlanId = undefined;
+// -- Firing cost card (COST d1) -------------------------------------------
+// Reads GET /api/run_energy (at most once per 30 s) and GET /api/rates (once per page load, again after an error); the arithmetic is app.js's kcRunCost.
+// Open to a logged-out viewer. A failed fetch shows "Cost not available." and nothing else on the page depends on it.
+var costRun = null, costRunAtMs = 0, costRunFetching = false, costRunFailed = false;
+var costRates = null, costRatesOk = false, costRatesFetching = false, costRatesTryMs = 0, costTz = '';
+function costRemainingS() {
+  var ex = lastExecForCost;
+  if (ex && (ex.state === 'running' || ex.state === 'paused') && ex.remaining_s !== null && ex.remaining_s !== undefined && Number(ex.remaining_s) > 0) return Number(ex.remaining_s);
+  var at = lastAutotuneStatus;
+  if (at && Number(at.est_remaining_s) > 0) return Number(at.est_remaining_s);
+  return null;
+}
+function renderCostCard() {
+  var card = document.getElementById('costCard');
+  var res = { lines: ['Cost not available.'], link: false, note: '' };
+  if (costRun && !costRunFailed) {
+    var r = window.kcRunCost(costRun, costRatesOk ? costRates : null, costRunAtMs, costRemainingS(), costTz);
+    res = window.kcRunCostText(r);
+  }
+  card.hidden = false;
+  document.getElementById('costLines').innerHTML = res.lines.map(function (l) { return '<div>' + window.kcEscapeHtml(l) + '</div>'; }).join('');
+  var note = document.getElementById('costNote'); note.textContent = res.note; note.hidden = !res.note;
+  document.getElementById('costRatesLink').hidden = !res.link;
+}
+function pollCost() {
+  if (!costRatesOk && !costRatesFetching && Date.now() - costRatesTryMs >= 30000) {
+    costRatesFetching = true; costRatesTryMs = Date.now();
+    fetch('/api/rates').then(function (r) { if (!r.ok) throw new Error('rates'); return r.json(); }).then(function (j) {
+      costRates = j; costRatesOk = true; costRatesFetching = false; renderCostCard();
+    }).catch(function () { costRatesOk = false; costRatesFetching = false; costRates = null; });
+  }
+  if (!costRunFetching && Date.now() - costRunAtMs >= 30000) {
+    costRunFetching = true;
+    fetch('/api/run_energy').then(function (r) { if (!r.ok) throw new Error('run_energy'); return r.json(); }).then(function (j) {
+      costRun = j; costRunAtMs = Date.now(); costRunFailed = false; costRunFetching = false; renderCostCard();
+    }).catch(function () { costRunFailed = true; costRunAtMs = Date.now(); costRunFetching = false; renderCostCard(); });
+  }
+  if (costRun) renderCostCard();
+}
+
+var lastExecForCost = null;
 function pollExec() {
   fetch('/api/profile_exec').then(function (r) { return r.json(); }).then(function (st) {
+    lastExecForCost = st;
     renderExec(st);
     renderLastRun(st);
     renderProgress(st);
@@ -6092,6 +6140,8 @@ function poll() {
       lastWatchdogPanicDisabled = !!data.watchdog_panic_disabled;
       renderChannels(data, st);
       renderWallClockFooter(data);
+      costTz = typeof data.time_tz === 'string' ? data.time_tz : '';
+      try { pollCost(); } catch (e) { /* the card never breaks the page */ }
       renderAuxCard();
       renderLoggedOutLines();
       renderRelayLife(data);

@@ -120,6 +120,19 @@ Import behaviour (same handling as the other operator preferences):
 
 `GET /settings/rates` (ADMIN page shell like the other settings pages; the schedule itself stays open at `GET /api/rates`). Form fields mirror the record above; prices are typed as decimal currency per kWh (at most 4 decimals, more is refused, never rounded) and converted with `price_unit`. An end time of 00:00 or 24:00 means the end of the day (1440). The "what applies now" line uses `kcRatePriceAt` with the browser's local time. The page has an import/export text box (the GET shape); no real tariff is built into the firmware.
 
+## Dashboard cost card (COST d1)
+
+A "Firing cost" card on the dashboard (`main_page.html`, shown logged out like the rest of the monitoring information). Arithmetic: `kcRunCost` and `kcRunCostText` in `app.js` (block `KCCOST`), tests `test_run_cost_ui.js` and `test_run_cost_dom_ui.js`. No firmware change.
+
+- Running: "So far: 12.3 kWh, $5.67 (running 2 h 10 min)". Cost is each 15 minute bucket's energy priced by the schedule, a bucket that straddles a rate change split by time. When the dashboard has a remaining-time estimate (the profile executor's `remaining_s`, or the autotune estimate) a second line "Total at the end: about $9.80 (rough estimate, assumes recent power continues)" follows.
+- Ended: "Last run: 15.2 kWh, $7.01, ended 2 h ago (ran 6 h 5 min)". None: "No firing recorded since the controller started."
+- Source line: measured "Energy is from the current sensors."; estimated "Energy is estimated from heater on-time and rated power."; mixed says both.
+- `measured_below_nameplate` adds one note ("The current sensors read well below the rated power of the elements."), hidden while the run is under 15 minutes.
+- No schedule readable, or a price of 0 ("not set") where the run's hours fall: energy only plus a link "Set electricity rates" (`/settings/rates`); never $0.00. A failed `/api/run_energy` shows "Cost not available." The schedule's `currency` is the symbol; per-kWh prices and seasons come from the matching rule; no fixed daily charge and no baseline credit are applied (the schema has neither).
+- Polling: `/api/run_energy` at most every 30 s (the card piggybacks on the dashboard status poll), `/api/rates` once per page load and again, at most every 30 s, after a failure.
+- Time zone: the device's `time_tz` (POSIX TZ, `Mm.w.d` DST rules or a fixed offset) when it is set and parses; otherwise the browser's zone through `kcRateSegments`. The device-zone path steps whole minutes (`kcCostSegments`, `kcTzWall`).
+- The estimate: remaining time times the average power of the last two complete buckets (the run average with fewer than two), priced at the future clock times. Limits: it assumes recent power continues, so it reads low early in a firing (ramps still to come) and high in a hold or the cool-down tail. Sensors reading low or a rate schedule that is not the bill's make every figure wrong by the same factor; the bill is the authority.
+
 ## Example: SDG&E TOU-DR1
 
 Source: SDG&E "Schedule TOU-DR1 Total Rates Table", effective 2026-08-01
