@@ -136,5 +136,23 @@ assert(r.zoneNote === false, 'device zone equal to the browser zone: no note');
 r = win.kcRunCost(run({}), peak, now1, null, 'UTC0');
 near(r.cost, 0.42 * 0.3 + 0.48 * 0.6, 'UTC0 uses the browser zone, not UTC');
 
+// M-a: no money for a missing nameplate, zero energy, or zero recent power
+const z = { state: 'running', source: 'estimated', elapsed_s: 3600, total_wh: 0, buckets: [0, 0, 0, 0] };
+t = win.kcRunCostText(win.kcRunCost(run(z), flat, now1, 36000, LA));
+assert(t.lines[0] === 'So far: 0.0 kWh (1 h)' && t.lines.length === 2 && t.link === false && !/\$/.test(t.lines.join('')), 'zero energy: no cost, no estimate, no link: ' + t.lines[0]);
+t = win.kcRunCostText(win.kcRunCost(run(Object.assign({ nameplate_missing: true }, z, { total_wh: 500, buckets: [500, 0, 0, 0] })), flat, now1, 36000, LA));
+assert(t.lines[0] === 'So far: 0.5 kWh (1 h)' && /not set, so energy cannot be estimated/.test(t.note) && t.link === false, 'nameplate_missing: energy only plus note: ' + t.lines[0]);
+r = win.kcRunCost(run({ state: 'running', elapsed_s: 3600, total_wh: 1000, buckets: [500, 500, 0, 0] }), flat, now1, 3600, LA);
+assert(r.cost !== null && r.estTotal === null, 'zero recent power: no estimated total');
+// L2: rule times with minutes and seconds, trailing white space
+for (const tz of ['PST8PDT,M3.2.0/2:00,M11.1.0/2:00', 'PST8PDT,M3.2.0/2:00:00,M11.1.0/2:00:00', ' PST8PDT,M3.2.0,M11.1.0 \n']) {
+  const ww = win.kcTzWall(tz, D('2026-07-01T19:30:00Z'));
+  assert(ww && ww.minute === 12 * 60 + 30, 'TZ form accepted: ' + JSON.stringify(tz));
+}
+assert(win.kcTzWall('PST8PDT,M3.2.0/2:30,M11.1.0', D('2026-03-08T10:20:00Z')).off === 480 && win.kcTzWall('PST8PDT,M3.2.0/2:30,M11.1.0', D('2026-03-08T10:40:00Z')).off === 420, 'non-zero rule minutes are honoured (2:30 AM change)');
+// L4: malformed entries are no schedule
+r = win.kcRunCost(run({}), { default_price: 3000, entries: [null] }, now1, null, LA);
+assert(r.hasRates === false && r.cost === null, 'null entry: treated as no schedule');
+
 console.log('\n' + passed + ' passed, ' + failed + ' failed');
 process.exit(failed ? 1 : 0);

@@ -62,8 +62,30 @@ const runBody = (o) => Object.assign({ v: 1, state: 'running', source: 'measured
   assert(/Estimated total: about \$1\.83/.test(p.text()), 'estimate appears from the poll answer alone');
   p.sb.costFromPoll({ time_tz: '', time_synced: false }, { state: 'running', remaining_s: 3600 });
   assert(/Estimated total: about \$2\.73/.test(p.text()), 'a new remaining_s changes the estimate: ' + p.text());
+  p.sb.costFromPoll({ time_tz: '', time_synced: false }, { state: 'idle', remaining_s: null });
+  assert(!/Estimated total/.test(p.text()), 'an idle exec answer removes the estimate at once');
+  // L1: failed exec polls keep the last good answer for 3 polls, the 4th clears it
+  p = await boot({ routes: { '/api/rates': () => resp(200, FLAT), '/api/run_energy': () => resp(200, runBody({})) }, exec: { state: 'running', remaining_s: 1800 } });
+  await p.tick(0);
+  for (let i = 0; i < 3; i++) p.sb.costFromPoll({ time_tz: '', time_synced: false }, null);
+  assert(/Estimated total/.test(p.text()), 'three failed exec polls keep the estimate');
   p.sb.costFromPoll({ time_tz: '', time_synced: false }, null);
-  assert(!/Estimated total/.test(p.text()), 'a null or finished exec answer removes a stale estimate');
+  assert(!/Estimated total/.test(p.text()), 'the 4th failed exec poll clears it');
+  // L3: a second run_energy answer with different figures but the same remaining time changes the text
+  let k = 0;
+  p = await boot({ routes: { '/api/rates': () => resp(200, FLAT), '/api/run_energy': () => resp(200, runBody({ state: 'ended', ended_ago_s: ++k === 1 ? 3600 : 3630, elapsed_s: 3600, total_wh: 4000, buckets: [1000, 1000, 1000, 1000] })) } });
+  await p.tick(0);
+  const t1 = p.text();
+  await p.tick(31000);
+  assert(p.text() !== t1 && /ended 1 h 1 min ago/.test(p.text()), 'a new run_energy answer redraws the card: ' + p.text());
+  // L4: a null entry in /api/rates must not throw or stick the card; energy only, link shown
+  p = await boot({ routes: { '/api/rates': () => resp(200, { v: 1, currency: '$', default_price: 3000, entries: [null] }), '/api/run_energy': () => resp(200, runBody({})) } });
+  await p.tick(0);
+  assert(/3\.1 kWh/.test(p.text()) && !/\$/.test(p.text()) && p.els.costRatesLink.hidden === false, 'malformed schedule: energy only, link: ' + p.text());
+  // M-a: nameplate_missing and zero energy show no money
+  p = await boot({ routes: { '/api/rates': () => resp(200, FLAT), '/api/run_energy': () => resp(200, runBody({ source: 'estimated', nameplate_missing: true, elapsed_s: 3600, total_wh: 0, buckets: [0, 0, 0, 0] })) }, exec: { state: 'running', remaining_s: 36000 } });
+  await p.tick(0);
+  assert(p.text() === 'So far: 0.0 kWh (1 h) Estimated from heater on-time and rated power.' && p.els.costNote.textContent === 'Element power is not set, so energy cannot be estimated.' && p.els.costRatesLink.hidden === true, 'nameplate_missing: no money, note, no link: ' + p.text());
   // L5: nothing before the first answer
   p = await boot({ routes: { '/api/rates': () => resp(200, FLAT), '/api/run_energy': () => new Promise(() => {}) } });
   await p.tick(0);

@@ -410,15 +410,15 @@
   // KCCOST_BEGIN
   // COST d1 (docs/ENERGY_RATES.md "Dashboard cost card"): pure arithmetic, no DOM.
   var kcTzMemo = { s: null, v: null };
-  var kcTzRe = /^(?:<[^>]+>|[A-Za-z]{3,})([+-]?)(\d{1,2})(?::(\d{2}))?(?:(<[^>]+>|[A-Za-z]{3,})(?:([+-]?)(\d{1,2})(?::(\d{2}))?)?(?:,M(\d{1,2})\.([1-5])\.([0-6])(?:\/(\d{1,2}))?,M(\d{1,2})\.([1-5])\.([0-6])(?:\/(\d{1,2}))?)?)?$/;
+  var kcTzRe = /^(?:<[^>]+>|[A-Za-z]{3,})([+-]?)(\d{1,2})(?::(\d{2}))?(?:(<[^>]+>|[A-Za-z]{3,})(?:([+-]?)(\d{1,2})(?::(\d{2}))?)?(?:,M(\d{1,2})\.([1-5])\.([0-6])(?:\/(\d{1,2})(?::(\d{2}))?(?::\d{2})?)?,M(\d{1,2})\.([1-5])\.([0-6])(?:\/(\d{1,2})(?::(\d{2}))?(?::\d{2})?)?)?)?$/;
   // POSIX TZ (fixed offset, or DST with Mm.w.d[/h] rules) -> spec, parsed once per string. null: unusable, or exactly "UTC0" (the device default = not set).
   function kcTzParse(tz) {
     if (kcTzMemo.s === tz) return kcTzMemo.v;
-    var m = typeof tz === 'string' && tz !== 'UTC0' ? kcTzRe.exec(tz) : null, v = null;
-    if (m && !(m[8] && (m[8] < 1 || m[8] > 12 || m[12] < 1 || m[12] > 12))) {
-      var west = (m[1] === '-' ? -1 : 1) * (m[2] * 60 + Number(m[3] || 0)), r = function (k, h) { return { m: m[k] - 1, w: +m[k + 1], d: +m[k + 2], t: (m[k + 3] === undefined ? h : +m[k + 3]) * 60 }; };
+    var m = typeof tz === 'string' && tz.trim() !== 'UTC0' ? kcTzRe.exec(tz.trim()) : null, v = null;
+    if (m && !(m[8] && (m[8] < 1 || m[8] > 12 || m[13] < 1 || m[13] > 12))) {
+      var west = (m[1] === '-' ? -1 : 1) * (m[2] * 60 + Number(m[3] || 0)), r = function (k, h) { return { m: m[k] - 1, w: +m[k + 1], d: +m[k + 2], t: (m[k + 3] === undefined ? h : +m[k + 3]) * 60 + Number(m[k + 4] || 0) }; };
       v = { west: west, dst: null };
-      if (m[4]) v.dst = { west: m[6] === undefined ? west - 60 : (m[5] === '-' ? -1 : 1) * (m[6] * 60 + Number(m[7] || 0)), a: m[8] ? r(8, 2) : { m: 2, w: 2, d: 0, t: 120 }, b: m[8] ? r(12, 2) : { m: 10, w: 1, d: 0, t: 120 } };
+      if (m[4]) v.dst = { west: m[6] === undefined ? west - 60 : (m[5] === '-' ? -1 : 1) * (m[6] * 60 + Number(m[7] || 0)), a: m[8] ? r(8, 2) : { m: 2, w: 2, d: 0, t: 120 }, b: m[8] ? r(13, 2) : { m: 10, w: 1, d: 0, t: 120 } };
     }
     kcTzMemo.s = tz; kcTzMemo.v = v;
     return v;
@@ -473,12 +473,12 @@
   // run: /api/run_energy body; schedule: /api/rates body or null; nowMs: clock at the fetch; remainingS: dashboard remaining-time estimate or null.
   // Result cost/estTotal are in currency units or null; zoneNote is true when the device zone's offset differs from the browser's.
   window.kcRunCost = function (run, schedule, nowMs, remainingS, tz) {
-    var out = { state: 'none', kwh: 0, cost: null, estTotal: null, source: 'none', belowNameplate: false, endedAgoS: 0, elapsedS: 0, currency: '$', hasRates: false, zoneNote: false };
+    var out = { state: 'none', kwh: 0, cost: null, estTotal: null, source: 'none', belowNameplate: false, endedAgoS: 0, elapsedS: 0, currency: '$', hasRates: false, zoneNote: false, nameplateMissing: false, zeroEnergy: false };
     if (!run || typeof run !== 'object' || (run.state !== 'none' && run.state !== 'running' && run.state !== 'ended')) return null;
     out.state = run.state;
     if (run.state === 'none') return out;
     var unit = schedule && Number(schedule.price_unit) > 0 ? Number(schedule.price_unit) : 0.0001;
-    out.hasRates = !!(schedule && typeof schedule === 'object' && Array.isArray(schedule.entries));
+    out.hasRates = !!(schedule && typeof schedule === 'object' && Array.isArray(schedule.entries) && schedule.entries.every(function (e) { return e && typeof e === 'object'; }));
     if (out.hasRates && typeof schedule.currency === 'string' && schedule.currency) out.currency = schedule.currency;
     out.source = run.source; out.belowNameplate = !!run.measured_below_nameplate;
     var elapsed = Math.max(0, Number(run.elapsed_s) || 0), ago = Math.max(0, Number(run.ended_ago_s) || 0);
@@ -486,7 +486,8 @@
     out.kwh = (Number(run.total_wh) || 0) / 1000;
     var zw = window.kcTzWall(tz, nowMs);
     out.zoneNote = !!zw && zw.off !== new Date(nowMs).getTimezoneOffset();
-    if (!out.hasRates) return out;
+    out.nameplateMissing = !!run.nameplate_missing; out.zeroEnergy = !(Number(run.total_wh) > 0);
+    if (!out.hasRates || out.nameplateMissing || out.zeroEnergy) return out;
     var endMs = nowMs - ago * 1000, startMs = endMs - elapsed * 1000;
     var bs = Number(run.bucket_s) > 0 ? Number(run.bucket_s) : 900;
     var buckets = Array.isArray(run.buckets) ? run.buckets : [], total = 0, c;
@@ -506,7 +507,7 @@
       var done = Math.floor(elapsed / bs), watts, rem = Number(remainingS);
       if (done >= 2 && buckets.length >= done) watts = (Number(buckets[done - 1]) + Number(buckets[done - 2])) * 3600 / (2 * bs);
       else watts = (Number(run.total_wh) || 0) * 3600 / elapsed;
-      c = kcCostOf(schedule, watts * rem / 3600, nowMs, nowMs + rem * 1000, tz);
+      c = watts > 0 ? kcCostOf(schedule, watts * rem / 3600, nowMs, nowMs + rem * 1000, tz) : null;
       if (c !== null) out.estTotal = (total + c) * unit;
     }
     return out;
@@ -526,7 +527,7 @@
     var src = r.source === 'measured' ? 'From the current sensors.' : r.source === 'estimated' ? 'Estimated from heater on-time and rated power.' : r.source === 'mixed' ? 'Partly from the current sensors, partly estimated.' : '';
     if (src) lines.push(src);
     if (r.zoneNote && r.cost !== null) lines.push("Prices use the kiln's time zone.");
-    return { lines: lines, link: !r.hasRates || r.cost === null, note: r.belowNameplate && !(r.elapsedS < 900) ? 'The current sensors read well below the rated power of the elements.' : '' };
+    return { lines: lines, link: !r.nameplateMissing && !r.zeroEnergy && (!r.hasRates || r.cost === null), note: r.nameplateMissing ? 'Element power is not set, so energy cannot be estimated.' : r.belowNameplate && !(r.elapsedS < 900) ? 'The current sensors read well below the rated power of the elements.' : '' };
   };
   // KCCOST_END
 

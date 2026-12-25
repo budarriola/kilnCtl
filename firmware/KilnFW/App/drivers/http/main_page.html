@@ -5796,7 +5796,7 @@ var lastExecPlanId = undefined;
 // /api/run_energy at most every 30 s, /api/rates once (again 30 s after a failure); arithmetic is app.js's kcRunCost. Open to a logged-out viewer.
 var costRun = null, costRunFailed = false, costRunTryMs = 0, costRunFetching = false, costRunNowMs = 0, costRunSeq = 0;
 var costRates = null, costRatesOk = false, costRatesFetching = false, costRatesTryMs = 0, costRatesSeq = 0;
-var costTz = '', costClock = null, lastExecForCost = null, costShown = '';
+var costTz = '', costClock = null, lastExecForCost = null, costShown = '', costExecFails = 0;
 // The kiln's clock when /api/status says it is synced (epoch at the answer + local time since), else this browser's.
 function costNow() {
   return costClock ? costClock.epochMs + (Date.now() - costClock.at) : Date.now();
@@ -5813,13 +5813,13 @@ function renderCostCard() {
   if (!costRun && !costRunFailed) return; // nothing yet: no "not available" flash on page load
   var rem = costRemainingS(), key = [costRunSeq, costRatesSeq, costRatesOk, costTz, rem === null ? -1 : Math.round(rem / 60), costRunFailed].join('|');
   if (key === costShown) return; // same inputs: skip the pricing
-  costShown = key;
   var res = { lines: ['Cost not available.'], link: false, note: '' };
-  if (costRun && !costRunFailed) res = window.kcRunCostText(window.kcRunCost(costRun, costRatesOk ? costRates : null, costRunNowMs, rem, costTz));
+  if (costRun && !costRunFailed) { try { res = window.kcRunCostText(window.kcRunCost(costRun, costRatesOk ? costRates : null, costRunNowMs, rem, costTz)); } catch (e) { /* malformed answer: not available */ } }
   card.hidden = false;
   document.getElementById('costLines').innerHTML = res.lines.map(function (l) { return '<div>' + window.kcEscapeHtml(l) + '</div>'; }).join('');
   var note = document.getElementById('costNote'); note.textContent = res.note; note.hidden = !res.note;
   document.getElementById('costRatesLink').hidden = !res.link;
+  costShown = key;
 }
 function pollCost() {
   if (!costRatesOk && !costRatesFetching && Date.now() - costRatesTryMs >= 30000) {
@@ -5838,7 +5838,8 @@ function pollCost() {
 }
 // The one hook poll() calls with each /api/status (data) and /api/profile_exec (st) answer, either may be null.
 function costFromPoll(data, st) {
-  lastExecForCost = st;
+  // A failed exec poll keeps the last good answer for 3 polls; any real answer replaces it at once.
+  if (st) { lastExecForCost = st; costExecFails = 0; } else if (++costExecFails > 3) lastExecForCost = null;
   if (data) {
     costTz = typeof data.time_tz === 'string' ? data.time_tz : '';
     costClock = data.time_synced === true && Number(data.time_now_epoch) > 0 ? { epochMs: Number(data.time_now_epoch) * 1000, at: Date.now() } : null;
