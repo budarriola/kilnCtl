@@ -4256,7 +4256,8 @@ document.getElementById('azAcceptBtn').addEventListener('click', function () {
 });
 
 function azCandleRender() {
-  var h = azCandleHints(window.kcUnit.get());
+  /* The shared script (window.kcUnit) may load after this block: render in C now; a stored F preference re-renders through kcunitchange. */
+  var h = azCandleHints(window.kcUnit ? window.kcUnit.get() : 'c');
   [['azCandleNoHint', h.no], ['azCandleYesHint', h.yes], ['azCandleClimbHint', h.climb]].forEach(function (p) { var e = document.getElementById(p[0]); if (e) e.textContent = p[1]; });
 }
 window.addEventListener('kcunitchange', azCandleRender);
