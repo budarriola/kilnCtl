@@ -3144,9 +3144,10 @@ void run_test_thermal_guard(void)
         in = base_input();
         in.measurement_c = 100.0f;
         tripped = false;
-        const float win_rise_c[4] = {3.0f, 2.1f, 1.47f, 1.03f};
+        /* G3NOISE-FIX: six windows (was four, which ended before the fourth close): the span verdicts at windows 4 and 5 (1.53, 1.17 C/min) are each below 0.8 x the verdict before, so only the span decay test holds them (negtest: span_decaying forced false trips here). */
+        const float win_rise_c[6] = {3.0f, 2.1f, 1.47f, 1.03f, 1.0f, 0.9f};
         for (tick = 1; tick <= 30 && !tripped; tick++) tripped = thermal_guard_tick(&s, &cfg, &in); /* 300 s settle, flat */
-        for (int w = 0; w < 4 && !tripped; w++) {
+        for (int w = 0; w < 6 && !tripped; w++) {
             for (int k = 0; k < 6 && !tripped; k++) {
                 in.measurement_c += win_rise_c[w] / 6.0f;
                 tripped = thermal_guard_tick(&s, &cfg, &in);
@@ -3154,7 +3155,23 @@ void run_test_thermal_guard(void)
         }
         TEST_CHECK(!tripped, "g3lag (k) rise above the threshold but decaying window to window does not trip");
 
-        /* (l) the same rates NOT decaying (constant 2 C/min) must trip, and only on the SECOND complete window. */
+        /* (k2) the coast exception is for the FIRST span verdict only: windows 0.2 0.4 0.1 1.7 1.0 0.6 C/min give span verdicts 0.57, 0.73, 0.93(held), then 1.10
+         * C/min at the sixth close, where the last two windows fall twice (0.6 < 0.8 x 1.0 < 0.8 x 1.7): a real weld rise that the exception, if applied at every verdict, would hide. */
+        thermal_guard_reset(&s);
+        in = base_input();
+        in.measurement_c = 100.0f;
+        tripped = false;
+        for (tick = 1; tick <= 31; tick++) (void)thermal_guard_tick(&s, &cfg, &in); /* 31st tick sets the first window baseline */
+        const float k2_rise_c[6] = {0.2f, 0.4f, 0.1f, 1.7f, 1.0f, 0.6f};
+        for (int w = 0; w < 6 && !tripped; w++) {
+            for (int k = 0; k < 6 && !tripped; k++) {
+                in.measurement_c += k2_rise_c[w] / 6.0f;
+                tripped = thermal_guard_tick(&s, &cfg, &in);
+            }
+        }
+        TEST_CHECK(tripped && strstr(s.detail, "rate") != NULL, "g3lag (k2) the coast exception is not applied after the first span verdict (a rising span trips though the last windows fall)");
+
+        /* (l) the same rates NOT decaying (constant 2 C/min) must trip, and only on the THIRD complete window. */
         thermal_guard_reset(&s);
         in = base_input();
         in.measurement_c = 100.0f;
@@ -3234,7 +3251,7 @@ void run_test_thermal_guard(void)
             tripped = thermal_guard_tick(&s, &cfg_m, &in);
         }
         TEST_CHECK(tripped && strstr(s.detail, "rate") != NULL && tick - 1 >= 26 && tick - 1 <= 34, /* G3NOISE +60 s; before 20..28 */
-                   "g3lag (p) 1250 C, neighbours driven, model rate at temperature 4 C/min: a 3 C/min rise trips by rate (settle 120 s: about tick 24)");
+                   "g3lag (p) 1250 C, neighbours driven, model rate at temperature 4 C/min: a 3 C/min rise trips by rate (settle 120 s: about tick 29)");
 
         /* (s) the rate-path settle falls with the temperature at the start of the window: full (max(120, 300, 2 x response), cap 900)
          * at or below 600 C, the configured 120 s at or above 900 C, linear between. Trip tick = settle / 10 + 18 (G3NOISE: was + 12, the rate verdict needs three windows). */
@@ -3281,7 +3298,7 @@ void run_test_thermal_guard(void)
                 in.measurement_c += 2.0f / 6.0f;
                 tripped = thermal_guard_tick(&s, &cfg_s, &in);
             }
-            if (known) TEST_CHECK(tripped && strstr(s.detail, "rate") != NULL && tick - 1 >= 28 && tick - 1 <= 33 /* G3NOISE +60 s; before 22..27 */, "g3lag (s2) 1250 C weld, 2 C/min, model known: trips by rate at about tick 24");
+            if (known) TEST_CHECK(tripped && strstr(s.detail, "rate") != NULL && tick - 1 >= 28 && tick - 1 <= 33 /* G3NOISE +60 s; before 22..27 */, "g3lag (s2) 1250 C weld, 2 C/min, model known: trips by rate at about tick 30");
             else TEST_CHECK(!tripped, "g3lag (s2) 1250 C weld, 2 C/min, no model, neighbours driven: no rate trip (documented no-model rule)");
         }
 

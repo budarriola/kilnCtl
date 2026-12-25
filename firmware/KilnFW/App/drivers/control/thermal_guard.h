@@ -556,6 +556,7 @@ typedef struct {
     float runaway_span_dur_s[2];       /* real durations of those two windows */
     float runaway_span_prev_c_per_min; /* previous span slope (decay check) */
     uint8_t runaway_span_n;            /* complete earlier windows held, 0..2 */
+    bool  runaway_span_coupled[2];     /* per stored window: neighbours drove it (the span is coupled if any of its three windows was) */
     bool  runaway_span_prev_valid;
 
     /* Guard 4: at_setpoint_window_active latches true once the zone has ever

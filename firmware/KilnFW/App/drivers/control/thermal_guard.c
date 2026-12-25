@@ -199,6 +199,7 @@ static void guard3_span_reset(thermal_guard_state_t *state)
     state->runaway_span_prev_c_per_min = 0.0f;
     state->runaway_span_base_c[0] = state->runaway_span_base_c[1] = 0.0f;
     state->runaway_span_dur_s[0] = state->runaway_span_dur_s[1] = 0.0f;
+    state->runaway_span_coupled[0] = state->runaway_span_coupled[1] = false;
 }
 
 void thermal_guard_reset(thermal_guard_state_t *state)
@@ -933,7 +934,9 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t 
          *    (never below the configured value). It is latched when the heat-off window starts, so a
          *    response time that changes mid-window (the bootstrap's first response landing) cannot skip
          *    ticks or shorten the counted time;
-         * 3) rate trips only if the rise is NOT decaying (this 60 s window >= 0.8 x the previous one) and two
+         * 3) rate trips only if the rise is NOT decaying (G3NOISE: judged over a sliding 180 s span; the first
+         *    span verdict is held back when the last three 60 s windows each fall under 0.8 x the one before,
+         *    later ones when the span slope falls under 0.8 x the previous span slope) and three
          *    complete windows exist;
          * 4) coupled heat: with the other zones driven (mean duty >= 0.3) the rate must also exceed half this
          *    zone's own full-power rate at its current temperature (unknown model = no rate trip);
@@ -1034,7 +1037,11 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t 
                     {
                     float rate = (in->measurement_c - state->runaway_rate_baseline_c) /
                                  (state->runaway_rate_elapsed_s / 60.0f);
-                    bool coupled = in->other_zones_duty >= GUARD3_NEIGHBOUR_DUTY;
+                    /* The span covers 180 s: it counts as coupled when the neighbours drove any of its three windows (a ramp-to-hold corner must not turn
+                     * 3 min of neighbour-driven rise into an uncoupled verdict). */
+                    const bool coupled_now = in->other_zones_duty >= GUARD3_NEIGHBOUR_DUTY;
+                    bool coupled = coupled_now || (state->runaway_span_n >= 1 && state->runaway_span_coupled[0]) ||
+                                   (state->runaway_span_n >= 2 && state->runaway_span_coupled[1]);
                     bool rate_blocked = in->ct_evidence && in->ct_veto;
                     if (coupled) {
                         rate_blocked = rate_blocked || !(in->full_power_rate_c_per_min > 0.0f &&
@@ -1066,6 +1073,8 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t 
                     state->runaway_span_dur_s[1] = state->runaway_span_dur_s[0];
                     state->runaway_span_base_c[0] = state->runaway_rate_baseline_c;
                     state->runaway_span_dur_s[0] = state->runaway_rate_elapsed_s;
+                    state->runaway_span_coupled[1] = state->runaway_span_coupled[0];
+                    state->runaway_span_coupled[0] = coupled_now;
                     if (state->runaway_span_n < 2) state->runaway_span_n++;
                     float tripped_s = state->off_window_elapsed_s;
                     state->runaway_prev_rate_c_per_min = rate;
