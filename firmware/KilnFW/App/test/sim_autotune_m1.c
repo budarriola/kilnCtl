@@ -495,6 +495,19 @@ static void m1_run(const char *preset, const m1_inject_t *inj, int max_ticks, m1
         if (inj && inj->kill_at_c > 0.0f && killed) { const float te = fx_true_element_c(inj->kill_zone); if (te > o->kill_true_peak_c) o->kill_true_peak_c = te; }
         if (s_m1_notan && s_at.az_ws) s_at.az_ws->tan_n = 0;
         (void)autotune_az_task_tick();
+        if (s_at.az_ws && getenv("KILN_FC_TL") && (i % 60) == 0) { /* AT-FALLCLIMB (test code, default off): one line a minute from the first lowering on: phase, level, per zone reading, 10 min slope (C/min), command */
+            static float s_tl_h[3][11];
+            static bool s_tl_on = false;
+            const az_ws_t *tw = s_at.az_ws;
+            if (i == 0) s_tl_on = false;
+            for (int q = 0; q < 3; q++) { for (int j = 0; j < 10; j++) s_tl_h[q][j] = s_tl_h[q][j + 1]; s_tl_h[q][10] = tw->s_t[q]; }
+            if (tw->ph >= AZ_P_SETTLE && isfinite(s_at.az_t_stated_c) && tw->t_test_c < s_at.az_t_stated_c - 0.5f) s_tl_on = true;
+            if (s_tl_on) {
+                printf("TL t=%d ph=%d level %.1f", i, (int)tw->ph, (double)tw->t_test_c);
+                for (int q = 0; q < 3; q++) printf(" | z%d %.1f slope %+.3f cmd %.2f", q, (double)tw->s_t[q], (double)((s_tl_h[q][10] - s_tl_h[q][0]) / 10.0f), (double)tw->s_c[q]);
+                printf("\n");
+            }
+        }
         if (plant.ok4.one_zone) { /* ONEZ-PLANT: the true spread the single loop cannot see */
             sim_kiln_state_t *ts = NULL;
             sim_kiln_cfg_t *tc = NULL;
