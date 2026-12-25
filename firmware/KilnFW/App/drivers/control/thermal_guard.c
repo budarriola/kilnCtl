@@ -728,7 +728,7 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t 
      * demanding heat, so a run that spends its opening ticks with a bad
      * reading (commanded_duty would ordinarily be 0 then anyway) still ages
      * toward arming once readings resume. */
-    if (in->commanded_duty < effective_f(cfg->progress_duty_min, PROGRESS_DUTY_MIN)) {
+    if (g1_win_duty(in) < effective_f(cfg->progress_duty_min, PROGRESS_DUTY_MIN)) { /* round 6: the PID duty under a probe's forced rail, so a probe does not pause the arming clock */
         state->idle_elapsed_s += in->dt_s;
     }
 
@@ -820,7 +820,7 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t 
     if (in->on_off_zone) {
         state->progress_window_active = false;
         state->g2_armed = false;
-    } else if (in->commanded_duty >= effective_f(cfg->progress_duty_min, PROGRESS_DUTY_MIN)) {
+    } else if (g1_win_duty(in) >= effective_f(cfg->progress_duty_min, PROGRESS_DUTY_MIN)) { /* round 6: the window is open while the duty it counts (the PID duty under a probe) is at least the minimum, exactly as without a probe */
         float error = in->setpoint_c - in->measurement_c;
         if (!state->progress_window_active) {
             state->progress_window_active = true;

@@ -82,5 +82,19 @@
 "find": "(z->guard_state.g1_probe ? z->pid_duty : z->duty) >= EXEC_FINISH_SHORT_DUTY_MIN /* round 6: a probe's forced 1.0 is not the zone's own duty */ && arrival_finish_short_corroborated(",
 "replace": "z->duty >= EXEC_FINISH_SHORT_DUTY_MIN && arrival_finish_short_corroborated(",
 "expect": "  FAIL .*test_profile_executor_prestart.c"
+},
+{
+"name": "r6_window_gate_forced",
+"file": "firmware/KilnFW/App/drivers/control/thermal_guard.c",
+"find": "} else if (g1_win_duty(in) >= effective_f(cfg->progress_duty_min, PROGRESS_DUTY_MIN)) {",
+"replace": "} else if (in->commanded_duty >= effective_f(cfg->progress_duty_min, PROGRESS_DUTY_MIN)) {",
+"expect": "  FAIL .*test_thermal_guard.c"
+},
+{
+"name": "r6_idle_clock_forced",
+"file": "firmware/KilnFW/App/drivers/control/thermal_guard.c",
+"find": "if (g1_win_duty(in) < effective_f(cfg->progress_duty_min, PROGRESS_DUTY_MIN)) {",
+"replace": "if (in->commanded_duty < effective_f(cfg->progress_duty_min, PROGRESS_DUTY_MIN)) {",
+"expect": "  FAIL .*test_thermal_guard.c"
 }
 ]

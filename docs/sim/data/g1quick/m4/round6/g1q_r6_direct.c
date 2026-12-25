@@ -53,7 +53,7 @@ static void fire(int id)
     const double kp = rr(0.01, 0.03), ki = rr(0.0, 0.00002), lag = rr(0, 300);
     const bool slow_ok = rnd() < 0.5;
     const float win = (float)rr(300, 900), sanity = (float)rr(0.3, 1.0);
-    const float dt = 5.0f;
+    const float dt = 10.0f;
     thermal_guard_cfg_t c; cfg_init(&c, win, sanity);
     thermal_guard_state_t s; memset(&s, 0, sizeof s); thermal_guard_reset(&s);
     thermal_guard_input_t in; in_init(&in, dt);
@@ -61,7 +61,7 @@ static void fire(int id)
 #ifndef DEVBUILD
     g1_probe_starts = 0;
 #endif
-    for (long i = 1; i < 120000 && trip < 0; i++) {
+    for (long i = 1; i < 60000 && trip < 0; i++) {
         t = i * dt;
         double sp = (20 + x0 * (top - 20)) + rp * (t > 1800 ? t - 1800 : 0) / 60.0; /* 30 minutes settled first */ if (sp > top) { sp = top; if (Tm > top - 8 || hold_t > 0) hold_t += dt; }
         if (hold_t > 7200) break;
@@ -104,6 +104,7 @@ static void stuck_case(const char *tag, int id, float gap, float d0, float slope
         feed(&in, d, pr, hold, pok);
         if (thermal_guard_tick(&s, &c, &in)) { trip = (int)t; break; }
     }
+    if (getenv("G1Q_DBG") && trip >= 0) fprintf(stderr, "%s %d reason %d %s\n", tag, id, (int)s.reason, s.detail);
     printf("%s %d %d %d\n", tag, id, trip, (int)PROBE_STARTS);
 }
 
@@ -118,6 +119,7 @@ int main(int argc, char **argv)
             float gap = (float)rr(15, 40), d0 = (float)rr(0.25, 0.9), slope = (float)(rnd() < 0.3 ? 0 : rr(0, 0.0012)), hold = (float)(rnd() < 0.15 ? 0 : rr(0.1, 0.6));
             float win = (float)rr(300, 900), rail = rnd() < 0.7 ? 1.0f : (float)rr(0.6, 0.95), sanity = (float)rr(0.3, 1.0); bool slow = rnd() < 0.5; float dt = rnd() < 0.5 ? 1.0f : 5.0f;
             int ca = cut ? 1 + (int)(rnd() * 400) : 0;
+            if (getenv("G1Q_PARAMS") && i == atoi(getenv("G1Q_PARAMS"))) fprintf(stderr, "case %d gap %.2f d0 %.3f slope %.6f hold %.3f win %.0f rail %.3f sanity %.3f slow %d dt %.0f cut %d\n", i, gap, d0, slope, hold, win, rail, sanity, (int)slow, dt, ca);
             stuck_case(cut ? "C" : "S", i, gap, d0, slope, hold, win, rail, sanity, slow, ca, dt);
         }
     } else if (!strcmp(m, "grid")) {
