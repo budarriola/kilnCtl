@@ -1042,7 +1042,9 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t 
                     }
                     /* G3NOISE: the verdict is the slope over the last three windows (180 s), judged at each window close; reading noise of N C peak to peak
                      * moves one 60 s difference by up to N C/min but a 180 s span by N/3 C/min. First verdict at the third close. */
-                    bool decaying = state->runaway_prev_rate_valid && rate < GUARD3_DECAY_KEEP * state->runaway_prev_rate_c_per_min; /* a coast: this window under 0.8 x the one before (g3lag) */
+                    /* g3lag coast guard for the FIRST span verdict only (no earlier span slope to compare yet): this window under 0.8 x the one before is a coast. From the second verdict on the
+                     * span slopes are compared (span_decaying); a noisy single-window comparison would only delay a real weld. */
+                    const bool decaying = !state->runaway_span_prev_valid && state->runaway_prev_rate_valid && rate < GUARD3_DECAY_KEEP * state->runaway_prev_rate_c_per_min;
                     const bool span_have = state->runaway_span_n >= 2;
                     float span_rate = rate;
                     if (span_have) {
