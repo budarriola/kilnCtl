@@ -1390,7 +1390,7 @@ typedef struct az_ws {
     bool     kw_ok;
     uint32_t climb_n;                      /* samples since the climb began (end_hold accepted) */
     uint32_t hrc_win_n;                    /* ATHEADROOM P4: judged samples of rule HR-C (every AZ_WIN_N-th one stores a (T, P) point) */
-    uint16_t hrc_n;                        /* ATHEADROOM P4: consecutive judged samples at or over AAZ_HRC_DUTY with the reach test passed */
+    uint16_t hrc_n;                        /* ATHEADROOM P4: consecutive judged samples at or over AAZ_HRC_DUTY with the reach test passed (reset by a failed judgement or a sample with no zone at the rail; kept over a held reading) */
     uint8_t  hrc_pn;                       /* ATHEADROOM P4: used entries of hrc_t / hrc_p */
     float    hrc_t[AZ_HRC_RING], hrc_p[AZ_HRC_RING]; /* ATHEADROOM P4: the hungriest zone's reading and hold power every 10 min (oldest dropped) */
     bool     fire_pending;                 /* the detector fired: hold_now(t_fire_c) is retried each tick until the executor takes it */

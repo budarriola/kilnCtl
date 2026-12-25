@@ -476,6 +476,12 @@ static void test_autotune_event_edge_restored_done_is_silent(void)
     TEST_CHECK(autotune_event_code_for_transition(AUTOTUNE_ENGINE_IDLE, AUTOTUNE_ENGINE_DONE, true) == -1, "IDLE -> DONE restored from flash: no event");
     TEST_CHECK(autotune_event_code_for_transition(AUTOTUNE_ENGINE_DONE, AUTOTUNE_ENGINE_DONE, true) == -1, "DONE -> DONE: no event");
     TEST_CHECK(autotune_event_code_for_transition(AUTOTUNE_ENGINE_IDLE, AUTOTUNE_ENGINE_SETTLING, false) == EVENT_CODE_TUNE_STARTED, "a start logs STARTED");
+    TEST_CHECK(autotune_event_severity(EVENT_CODE_TUNE_DONE, 0u) == EVENT_LOG_SEV_INFO && autotune_event_note(EVENT_CODE_TUNE_DONE, 0u) == NULL, "M1: a plain DONE is an INFO event with no note");
+    TEST_CHECK(autotune_event_severity(EVENT_CODE_TUNE_DONE, AUTOTUNE_AZ_FLAG_TEST_STOP | AUTOTUNE_AZ_FLAG_HR_FIRED) == EVENT_LOG_SEV_WARN &&
+                   strcmp(autotune_event_note(EVENT_CODE_TUNE_DONE, AUTOTUNE_AZ_FLAG_TEST_STOP), "test stop") == 0,
+               "M1: a DONE with the test-stop flag is a WARN event noted test stop");
+    TEST_CHECK(autotune_event_severity(EVENT_CODE_TUNE_ABORTED, 0u) == EVENT_LOG_SEV_WARN && autotune_event_severity(EVENT_CODE_TUNE_STARTED, AUTOTUNE_AZ_FLAG_TEST_STOP) == EVENT_LOG_SEV_INFO,
+               "M1: an abort stays WARN, the flag only matters on DONE");
     TEST_CHECK(autotune_event_code_for_transition(AUTOTUNE_ENGINE_ALLZONES, AUTOTUNE_ENGINE_DONE, false) == EVENT_CODE_TUNE_DONE, "a live DONE logs DONE");
     TEST_CHECK(autotune_event_code_for_transition(AUTOTUNE_ENGINE_ALLZONES, AUTOTUNE_ENGINE_ABORTED, false) == EVENT_CODE_TUNE_ABORTED, "an abort logs ABORTED");
     TEST_CHECK(autotune_event_code_for_transition(AUTOTUNE_ENGINE_IDLE, AUTOTUNE_ENGINE_DONE, false) == EVENT_CODE_TUNE_STARTED, "a non-restored IDLE -> DONE keeps the old STARTED edge (only the restored one is silenced)");

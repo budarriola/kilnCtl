@@ -316,10 +316,8 @@ static void telemetry_log_task(void *arg)
         }
         int autotune_code = autotune_event_code_for_transition(autotune_prev_state, ast.state, ast.az_restored);
         if (autotune_code >= 0) {
-            event_log_severity_t sev = (autotune_code == EVENT_CODE_TUNE_ABORTED) ? EVENT_LOG_SEV_WARN
-                                                                                   : EVENT_LOG_SEV_INFO;
-            event_log_emit(LOG_STORE_KIND_AUTOTUNE, sev, EVENT_LOG_SRC_AUTOTUNE, (event_log_code_t)autotune_code,
-                            ast.zone_index, (int32_t)ast.elapsed_s, NULL);
+            event_log_emit(LOG_STORE_KIND_AUTOTUNE, autotune_event_severity(autotune_code, ast.az_flags), EVENT_LOG_SRC_AUTOTUNE, (event_log_code_t)autotune_code,
+                            ast.zone_index, (int32_t)ast.elapsed_s, autotune_event_note(autotune_code, ast.az_flags));
         }
         autotune_prev_state = ast.state;
     }

@@ -73,6 +73,10 @@ const J = JSON.stringify;
   assert(m.accept && m.discard && /not saved/.test(m.text), 'finished acceptable all-zones result offers Accept and Discard');
   m = run('rcModel(' + J(Object.assign({}, AZ_OK, { az_flag_names: ['reach_stop'] })) + ',null,false,false)');
   assert(!m.accept && m.discard && m.link && /Accept is unavailable: the result is flagged/.test(m.text), 'flagged all-zones result: no Accept, reason and Zones link shown');
+  m = run('rcModel(' + J(Object.assign({}, AZ_OK, { az_flag_names: ['test_stop'], abort_reason: 'zone 3 or a neighbour: element weak or dead, or at its reachable maximum, pinned in the dwell' })) + ',null,false,false)');
+  assert(!m.accept && /pinned in the dwell\)/.test(m.text) && /weak or dead element/.test(m.text) && !/no dwell/.test(m.text), 'M1: a DONE test stop shows the board reason and wording true for the dwell');
+  m = run('rcModel(' + J(Object.assign({}, AZ_OK, { az_flag_names: ['test_stop'] })) + ',null,false,false)');
+  assert(!m.accept && /Accept is unavailable: the result is flagged/.test(m.text) && !/\(\)/.test(m.text), 'M1: a DONE test stop without a reason adds no empty parentheses');
   m = run('rcModel(' + J(Object.assign({}, AZ_OK, { az_result: [{ zone: 0, kind: 'refused', kp: 0, ti_s: 0 }] })) + ',null,false,false)');
   assert(!m.accept && /no refused result/.test(m.text), 'a refused zone result blocks Accept');
   { // atplan: a planned result says what level it was taken at, in the user's unit; no sentence for other causes or equal levels

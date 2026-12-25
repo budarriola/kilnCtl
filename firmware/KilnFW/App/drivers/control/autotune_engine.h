@@ -702,8 +702,8 @@ bool autotune_az_t_test_bounds(float *default_c, float *limit_c);
 #define AUTOTUNE_AZ_FLAG_CP_HEADROOM    0x10u /* with CP_STOP: a zone's converged hold duty was at or over the headroom limit (or no hold duty could be measured) */
 #define AUTOTUNE_AZ_FLAG_CP_ESTIMATE    0x20u /* with CP_STOP: the run estimate was over the 16 h cap (or not finite) */
 /* E3l: CLIMB_DONE now means the climb reached the NOMINAL T_test with no zone firing the headroom detector. */
-#define AUTOTUNE_AZ_FLAG_HR_FIRED       0x40u   /* the climb detector (b' or the (i) fallback) ended the climb: T_test is the fired zone's last finite reading */
-#define AUTOTUNE_AZ_FLAG_TEST_STOP      0x80u   /* a zone pinned at full command (mean command >= 0.99 for 10 min) could not reach T_test: the run ends there, no dwell */
+#define AUTOTUNE_AZ_FLAG_HR_FIRED       0x40u   /* the climb detector (b' or the (i) fallback) or the headroom rule HR-C with the reach test (B6: the stated level needs more than full power) ended the climb: T_test is the fired zone's last finite reading */
+#define AUTOTUNE_AZ_FLAG_TEST_STOP      0x80u   /* the run ended DONE and flagged, nothing stored: a zone pinned at full command (mean command >= 0.99 for 10 min) could not reach T_test (settle, no dwell), or, after a lowering below the stated level with two or more zones, a zone was pinned or falling in the settle or the dwell (AZG_TEST_STOP); the reason is in the status abort_reason */
 #define AUTOTUNE_AZ_FLAG_DWELL_DONE     0x100u  /* the dwell was measured: K_i, w_i, k' at dwell entry are valid */
 #define AUTOTUNE_AZ_FLAG_NOT_SOAKED     0x200u  /* the dwell ended (4 h or the 16 h cap) with a zone not stationary / not converged */
 #define AUTOTUNE_AZ_FLAG_MISMATCH       0x400u  /* a zone's measured hold duty at T_test differs from the checkpoint model's prediction by more than 15 % */

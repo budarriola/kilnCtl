@@ -673,12 +673,14 @@ AZF_NOINLINE bool az_ws_climb_gone(az_ws_t *w, uint8_t k, double *m_out)
 }
 
 /* ATHEADROOM P4, rule HR-C with the reach test (variant B6). The per-zone window sums sit in the dwell scratch (no stack arrays). One call per climb
- * sample. A held reading in the window, a zone without k' or checkpoint duty, or no zone at the rail (10 min mean command at AAZ_SAT_DUTY): no
- * judgement, the count stays. A judged sample not at or over the duty with the reach test passed resets it. */
+ * sample. A held reading in the window, or a zone without k' or checkpoint duty: no judgement, the count stays (a gap in the data is not a failed judgement).
+ * No zone at the rail (10 min mean command at AAZ_SAT_DUTY) resets the count, like a judged sample not at or over the duty with the reach test passed: the stop needs
+ * 10 min in a row. A planned lower level (t_plan_c, atplan) switches the rule off. Here w->t_test_c is always the STATED level: it only changes when the checkpoint plans a
+ * lower one (the first return) or az_enter_settle runs (the phase is then no longer CLIMB or RAMP), and this function runs only in CLIMB or on the single ramp. */
 AZF_NOINLINE bool az_ws_climb_common(az_ws_t *w, uint8_t *zone_out)
 {
     AZ_OUTSIDE_LOCK("climb common judgement");
-    if (w->nz < 2u || !w->cp_done || w->cw_n < AZ_WIN_N) return false;
+    if (w->nz < 2u || !w->cp_done || w->t_plan_c > 0.0f || w->cw_n < AZ_WIN_N) return false; /* a planned lower level (atplan) already carries the reach: no second lowering */
     const bool store = (w->hrc_win_n++ % AZ_WIN_N) == 0u;
     for (uint16_t j = 0; j < AZ_WIN_N; j++) if (w->cw_h[j]) return false;
     double *wt = w->dwd, *u = w->dwd + AZ_WIN_N, *r = u + AAZ_MAX_ZONES;
@@ -709,7 +711,7 @@ AZF_NOINLINE bool az_ws_climb_common(az_ws_t *w, uint8_t *zone_out)
         w->hrc_p[w->hrc_pn] = (float)p;
         w->hrc_pn++;
     }
-    if (!rail) return false;
+    if (!rail) { w->hrc_n = 0u; return false; } /* L1: a stretch without a zone at the rail is not 10 min in a row */
     const double p_reach = aaz_reach_power(w->hrc_t, w->hrc_p, (int)w->hrc_pn, t_now, AAZ_HRC_SPAN_C, p, (double)w->t_test_c);
     w->hrc_n = (p >= AAZ_HRC_DUTY && p_reach > AAZ_HRC_REACH_LIMIT) ? (uint16_t)(w->hrc_n + 1u) : 0u;
     if (w->hrc_n < AZ_HRC_SUSTAIN_SAMPLES) return false;

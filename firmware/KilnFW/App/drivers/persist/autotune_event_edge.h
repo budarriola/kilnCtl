@@ -26,3 +26,16 @@ static inline int autotune_event_code_for_transition(autotune_engine_state_t pre
     }
     return -1;
 }
+
+/* M1 (ATHEADROOM P4 B6): an all-zones run that ends DONE with the test-stop flag stored nothing and carries its reason in the status; its event is a WARN like an abort
+ * (a plain DONE stays INFO). The note is the 16-byte event field: only a marker, the reason text itself is in the status. */
+static inline event_log_severity_t autotune_event_severity(int code, uint32_t az_flags)
+{
+    if (code == EVENT_CODE_TUNE_ABORTED) return EVENT_LOG_SEV_WARN;
+    if (code == EVENT_CODE_TUNE_DONE && (az_flags & AUTOTUNE_AZ_FLAG_TEST_STOP) != 0u) return EVENT_LOG_SEV_WARN;
+    return EVENT_LOG_SEV_INFO;
+}
+static inline const char *autotune_event_note(int code, uint32_t az_flags)
+{
+    return (code == EVENT_CODE_TUNE_DONE && (az_flags & AUTOTUNE_AZ_FLAG_TEST_STOP) != 0u) ? "test stop" : NULL;
+}

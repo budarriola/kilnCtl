@@ -149,6 +149,16 @@ for (const f of ['reach_stop', 'test_stop', 'dwell_none', 'cp_stop', 'hold_refus
   const q = az.parse(Object.assign({}, st, { az_flags: 1, az_flag_names: [f] }));
   assert(az.flagged(q).length === 1 && /flagged, not a normal success/.test(az.flagLine(q)) && !az.accEn(q, false, false), f + ' shown as flagged and blocks Accept');
 }
+{ // M1: a DONE run with the test-stop flag shows the board's reason in the status line; no reason for other DONE runs, abort unchanged
+  const R = 'zone 3 or a neighbour: element weak or dead, or at its reachable maximum, pinned in the dwell';
+  const ts = az.parse(Object.assign({}, st, { state: 'done', az_flag_names: ['test_stop'], abort_reason: R }));
+  assert(az.line(ts).indexOf('Test stopped: ' + R) > 0, 'M1: DONE + test_stop status line carries the reason');
+  assert(az.line(az.parse(Object.assign({}, st, { state: 'done', az_flag_names: ['reach_stop'], abort_reason: R }))).indexOf('Test stopped') < 0, 'M1: the reason is shown for the test stop flag only');
+  assert(az.line(az.parse(Object.assign({}, st, { state: 'done', az_flag_names: ['test_stop'] }))).indexOf('Test stopped') < 0, 'M1: no reason, no empty phrase');
+  assert(az.line(az.parse(Object.assign({}, st, { state: 'aborted', abort_reason: R }))).indexOf('Aborted: ' + R) > 0, 'M1: an abort still shows Aborted:');
+  assert(!/no dwell/.test(az.FLAGTEXT.test_stop) && /dwell/.test(az.FLAGTEXT.test_stop) && /weak or dead/.test(az.FLAGTEXT.test_stop), 'M1: the test-stop text is true for the dwell cause and the reach cause');
+  assert(az.line(az.parse(Object.assign({}, st, { state: 'done', az_flag_names: ['test_stop'], abort_reason: '<b>x</b>' }))).indexOf('<b>x</b>') > 0, 'M1: the reason is plain text for textContent (never innerHTML)');
+}
 const okRes = [{ zone: 0, kind: 'full', flag_names: [], k: 100, kprime: 0.01, tau_s: 1000, l_s: 90, kp: 0.01, ti_s: 800 }, { zone: 2, kind: 'quick', flag_names: [], k: 90, kprime: 0.01, tau_s: 900, l_s: 90, kp: 0.02, ti_s: 700 }];
 const ben = az.parse(Object.assign({}, st, { az_flag_names: ['climb_done', 'hr_fired', 'dwell_done', 'cp_estimate'], az_result: okRes }));
 assert(az.flagLine(ben) === '' && !az.isFlagged(ben) && /^Notes: climb done, heaters could not hold the level, dwell measured/.test(az.note(ben)) && az.accEn(ben, false, false), 'benign flags are neutral notes, Accept stays enabled');

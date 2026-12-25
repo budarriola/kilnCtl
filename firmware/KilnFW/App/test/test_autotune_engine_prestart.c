@@ -8348,6 +8348,7 @@ static void test_e3m_guards(void);
 static void test_atbd_inplace_fall(void);
 static void test_atfc_climb_lowering_fall(void);
 static void test_athrd_dwell_pinned_in_band(void);
+static void test_athrd_dwell_tick(void);
 static void test_e3o_loadcap_checkpoint(void);
 static void test_e3o_handover_case3(void);
 static void o_cleanup(void);
@@ -8627,6 +8628,7 @@ void run_test_autotune_engine_prestart(void)
     test_atbd_inplace_fall();
     test_atfc_climb_lowering_fall();
     test_athrd_dwell_pinned_in_band();
+    test_athrd_dwell_tick();
     test_athrc_climb();
     test_e3o_loadcap_checkpoint();
     test_e3o_handover_case3();
@@ -10115,27 +10117,40 @@ static void l_force_no_fit(void)
  * every zone reading and drawing the same: the per-zone detector (i) judges h, rule HR-C judges P = 1.3 h. The climb is fed from 800 C towards the stated 1105 C at the rate the
  * hold power h(T) = h0 + g (T - 800) allows (dT per 10 s sample = 10 k' (1 - h)), commanded and delivered duty 1.0. Returns the sample at which the hold was taken (-1 = never) and
  * the reading there; stops at t_stop. */
-static int p4_climb(float h0, float g, float t_stop, int max_samples, float *t_at, bool held)
+static int s_p4_first_n_i, s_p4_fire_i; /* sample index at which the count first left 0, and at which the hold was taken (-1 = none) */
+static float s_p4_last_t2;              /* the reading fed for zone 2 on the last sample */
+static int p4_climb_ex(float h0, float g, float t_stop, int max_samples, float *t_at, bool held, float cmd, int stop_n, const float *offs)
 {
     char err[200] = {0};
     l_climb_run(err, sizeof(err));
     l_force_no_fit();
     az_ws_t *w = s_at.az_ws;
     for (int k = 0; k < 3; k++) w->kp_use[k] = 0.087;
-    w->u_cp[0] = 0.78, w->u_cp[1] = 0.24, w->u_cp[2] = 0.78;
+    w->u_cp[0] = 0.78, w->u_cp[1] = 0.24, w->u_cp[2] = offs ? 0.80 : 0.78; /* with offsets zone 2 is the one strictly hungriest zone */
     w->cp_done = true;
     float t = 800.0f;
     int fired = -1;
+    s_p4_first_n_i = s_p4_fire_i = -1;
     for (int i = 0; i < max_samples && k_running() && s_stub_at_hold_now_calls == 0 && t < t_stop; i++) {
         s_k_held_mask = (held && (i % 50) == 0) ? 7u : 0u; /* one held sample in every 50: every 10 min window (60 samples) holds one */
-        k_feed(2, false, t, 1.0f, 1.0f);
+        const float tt[3] = {t + (offs ? offs[0] : 0.0f), t + (offs ? offs[1] : 0.0f), t + (offs ? offs[2] : 0.0f)}, uc[3] = {cmd, cmd, cmd}, ud[3] = {1.0f, 1.0f, 1.0f};
+        s_p4_last_t2 = tt[2];
+        k_feed3(2, false, tt, uc, ud);
+        if (s_at.az_ws && s_p4_first_n_i < 0 && s_at.az_ws->hrc_n > 0u) s_p4_first_n_i = i;
+        if (stop_n > 0 && s_at.az_ws && s_at.az_ws->hrc_n >= (uint16_t)stop_n) break;
         float h = h0 + g * (t - 800.0f);
         if (h > 0.95f) h = 0.95f;
         t += 10.0f * 0.087f * (1.0f - h);
+        if (s_stub_at_hold_now_calls > 0 && s_p4_fire_i < 0) s_p4_fire_i = i;
     }
     s_k_held_mask = 0u;
     if (s_stub_at_hold_now_calls > 0) { fired = 1; *t_at = s_stub_at_hold_now_t; }
     return fired;
+}
+
+static int p4_climb(float h0, float g, float t_stop, int max_samples, float *t_at, bool held)
+{
+    return p4_climb_ex(h0, g, t_stop, max_samples, t_at, held, 1.0f, 0, NULL);
 }
 
 static void test_athrc_climb(void)
@@ -10168,6 +10183,43 @@ static void test_athrc_climb(void)
         TEST_CHECK(s_at.az_ws && s_at.az_ws->hrc_pn == 0u && s_at.az_ws->hrc_n == 0u && (f == -1 || t_at > 1080.0f),
                    "held readings: rule HR-C does not judge (no point stored, no count); only the old per-zone detector ends this climb, at h 0.85 (about 1090 C)");
     }
+    /* M2 (c): no zone at the rail (command 0.90, under AAZ_SAT_DUTY 0.95): the same climb that fires above gives no judgement */
+    TEST_CHECK(p4_climb_ex(0.62f, 0.0008f, 1000.0f, 3000, &t_at, false, 0.90f, 0, NULL) == -1 && s_at.az_ws && s_at.az_ws->hrc_n == 0u && s_at.az_ws->ph == AZ_P_CLIMB,
+               "no zone at the rail: the reach test is not judged, the climb goes on (the rail gate)");
+    /* M2 (d): the sustain is 60 judged samples (10 min) in a row, not fewer: from the first count to the stop there are at least 59 more samples */
+    TEST_CHECK(p4_climb_ex(0.62f, 0.0008f, 1100.0f, 3000, &t_at, false, 1.0f, 0, NULL) == 1 && s_p4_first_n_i > 0 && s_p4_fire_i - s_p4_first_n_i >= 58,
+               "the stop needs 60 judged samples in a row (10 min): the count first moves, the hold is taken at least 58 samples later");
+    /* M2 (e): the level is the hungriest zone's own reading (zone 2 here, +7 / -5 / 0 C against the others), not another zone's */
+    {
+        const float offs[3] = {7.0f, -5.0f, 0.0f};
+        const int f = p4_climb_ex(0.62f, 0.0008f, 1100.0f, 3000, &t_at, false, 1.0f, 0, offs);
+        TEST_CHECK(f == 1 && fabsf(t_at - s_p4_last_t2) < 0.01f && fabsf(t_at - (s_p4_last_t2 + 7.0f)) > 1.0f && fabsf(t_at - (s_p4_last_t2 - 5.0f)) > 1.0f,
+                   "the level is the fired (hungriest) zone's last reading, not the reading of another zone");
+    }
+    /* M2 (f): one failed judgement resets the count: after 30 judged samples with the test passed, a window of low duty (P under 0.80) clears it; without the reset the count would stay */
+    {
+        TEST_CHECK(p4_climb_ex(0.62f, 0.0008f, 1100.0f, 3000, &t_at, false, 1.0f, 30, NULL) == -1 && s_at.az_ws && s_at.az_ws->hrc_n >= 30u, "the count reaches 30 before the stop");
+        az_ws_t *w = s_at.az_ws;
+        for (int k = 0; k < 3; k++) for (uint16_t j = 0; j < AZ_WIN_N; j++) w->cw_d[k][j] = 0.30f;
+        uint8_t zf = 9u;
+        const bool r = az_ws_climb_common(w, &zf);
+        TEST_CHECK(!r && w->hrc_n == 0u, "a failed judgement (P under 0.80) resets the count to 0");
+    }
+    /* L1: 10 min IN A ROW. A held reading in the window gives no judgement and the count stays; a stretch with no zone at the rail resets it; a planned lower level (atplan) ends the rule (item 1) */
+    {
+        TEST_CHECK(p4_climb_ex(0.62f, 0.0008f, 1100.0f, 3000, &t_at, false, 1.0f, 30, NULL) == -1 && s_at.az_ws && s_at.az_ws->hrc_n >= 30u, "the count reaches 30 before the stop");
+        az_ws_t *w = s_at.az_ws;
+        const uint16_t n30 = w->hrc_n;
+        uint8_t zf = 9u;
+        w->cw_h[3] = true;
+        TEST_CHECK(!az_ws_climb_common(w, &zf) && w->hrc_n == n30, "a held reading in the window: no judgement, the count stays");
+        w->cw_h[3] = false;
+        w->t_plan_c = 1000.0f;
+        TEST_CHECK(!az_ws_climb_common(w, &zf) && w->hrc_n == n30, "a planned lower level: the rule is off (the checkpoint already lowered the test), nothing changes");
+        w->t_plan_c = 0.0f;
+        for (int k = 0; k < 3; k++) for (uint16_t j = 0; j < AZ_WIN_N; j++) w->cw_c[k][j] = 0.50f;
+        TEST_CHECK(!az_ws_climb_common(w, &zf) && w->hrc_n == 0u, "no zone at the rail: the count is reset, 10 min in a row starts again");
+    }
     /* a one-zone run is not judged by this rule at all */
     {
         char err[200] = {0};
@@ -10185,6 +10237,35 @@ static void test_athrc_climb(void)
         w->cp_done = false;
         for (int i = 0; i < 400; i++) { w->cw_n = AZ_WIN_N; if (az_ws_climb_common(w, &zf)) break; }
         TEST_CHECK(zf == 9u && w->hrc_n == 0u && w->hrc_pn == 0u, "no checkpoint: rule HR-C does not judge and stores nothing");
+    }
+}
+
+/* M2 (a)(b): the dwell stop driven through the engine tick (defined here, after the k_* feed helpers). */
+static void test_athrd_dwell_tick(void)
+{
+    TEST_SECTION("AT-HEADROOM P4 B6: the engine tick ends a lowered run with a zone pinned in the dwell as a flagged test stop, and an unlowered one as the abort");
+    /* M2 (a)(b): driven through the engine tick. A lowered run (stated 1222 C, tested at 1105 C), the top zone pinned in the dwell after it began (it was not pinned at entry): the run
+     * ends DONE with the test-stop flag, nothing stored, the executor stopped and the board released. The same feed without a lowering ends as the abort. */
+    for (int lowered = 1; lowered >= 0; lowered--) {
+        char err[200] = {0};
+        l_climb_run(err, sizeof(err));
+        s_at.az_t_stated_c = lowered ? 1222.2f : K_TT_NOMINAL_C;
+        k_feed(2, true, 1105.0f, 0.55f, 0.55f);
+        int n = 0;
+        for (; n < 400 && k_running() && s_at.az_ws->ph != AZ_P_DWELL; n++) k_feed(2, true, 1105.0f, 0.55f, 0.55f);
+        TEST_CHECK(k_running() && s_at.az_ws->ph == AZ_P_DWELL, "tick: the dwell began");
+        const float t3[3] = {1105.0f, 1105.0f, 1105.0f}, c3[3] = {0.55f, 1.0f, 0.55f};
+        const int rel0 = s_rel_n, stop0 = s_stub_at_stop_calls;
+        for (n = 0; n < 400 && k_running(); n++) k_feed3(2, true, t3, c3, c3);
+        if (lowered) {
+            k_expect_ended("tick, lowered, zone pinned in the dwell", AUTOTUNE_ENGINE_DONE, "pinned in the dwell");
+            TEST_CHECK((s_at.az_flags & AUTOTUNE_AZ_FLAG_TEST_STOP) != 0 && (s_at.az_flags & AUTOTUNE_AZ_FLAG_DWELL_DONE) == 0 && s_stub_at_stop_calls > stop0 && s_rel_n == rel0 + 1,
+                       "tick: DONE with the test-stop flag, no dwell result, the executor stopped and the workspace released once");
+            TEST_CHECK(strstr(s_at.abort_reason, "zone 2 or a neighbour") != NULL, "tick: the reason names the pinned zone (zone 2)");
+        } else {
+            k_expect_ended("tick, not lowered, zone pinned in the dwell", AUTOTUNE_ENGINE_ABORTED, "element weak or dead");
+            TEST_CHECK((s_at.az_flags & AUTOTUNE_AZ_FLAG_TEST_STOP) == 0, "tick: no lowering: the abort, no test-stop flag");
+        }
     }
 }
 

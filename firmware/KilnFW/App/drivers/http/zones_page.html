@@ -3909,7 +3909,7 @@ var AZ_SAVE_ON_REQUEST_FLAGS = ['relay_skipped', 'relay_time', 't_test_budget'];
 var AZ_SAVE_ON_REQUEST_NOTE = 'The relay step did not run (most often because the run ran out of time), so these values come from the hold at the test temperature alone. They were not cross-checked by the relay step and can be less accurate, more so on a small, fast kiln. You can save them, or discard them and run again at a lower test temperature.';
 var AZ_FLAG_TEXT = {
   reach_stop: 'a zone stopped short of the test temperature (reach stop), so its result is partial',
-  test_stop: 'a zone pinned at full power could not reach the test temperature (test stop), so there is no dwell',
+  test_stop: 'a zone could not reach or hold the test temperature: it stayed pinned at full power or kept falling during the settle or the dwell, possibly a weak or dead element (test stop), so nothing was stored',
   dwell_none: 'no dwell was measured (dwell none), so the hold model is missing',
   cp_stop: 'the checkpoint stopped the run (checkpoint stop)',
   hold_refused: 'the executor refused the hold repeatedly and the run was aborted (hold refused)',
@@ -4062,6 +4062,7 @@ function azStatusLine(p) {
   var sl = azStatedLine(p);
   if (sl) t += ' ' + sl;
   if (p.state === 'aborted' && p.abortReason) t += ' Aborted: ' + p.abortReason; /* shown through textContent (never innerHTML) */
+  if (p.state === 'done' && p.abortReason && p.flagNames.indexOf('test_stop') >= 0) t += ' Test stopped: ' + p.abortReason; /* M1: a DONE run with the test-stop flag carries its reason in the status, shown like the abort reason (textContent) */
   if (azStartWarn && p.state !== 'done' && p.state !== 'aborted') t += ' Warning: ' + azStartWarn;
   if (p.restored) t += ' This result is from before the restart' + (p.savedAtS > 0 ? ' (finished ' + new Date(p.savedAtS * 1000).toLocaleString() + ')' : '') + '.';
   return t;
