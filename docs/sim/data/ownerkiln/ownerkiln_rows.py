@@ -45,7 +45,7 @@ def run(exe, env, log):
 
 
 def autotune_row(out):
-    m = re.search(r"autotune: state (\d+) \((\w[\w ]*)\) flags (0x\w+), ended at (\d+) s \(([\d.]+) h\), T_test ([\d.]+) C, dwell (\d+) s, peak ([\d.]+) C, reason \"([^\"]*)\"", out)
+    m = re.search(r"autotune: state (\d+) \((\w[\w ]*)\) flags (0x\w+), ended at (\d+) s \(([\d.]+) h\), T_test ([\d.]+|nan) C, dwell (\d+) s, peak ([\d.]+) C, reason \"([^\"]*)\"", out)
     k = re.findall(r"result zone (\d) \((\w+)\): kind (\d+) flags (0x\w+)", out)
     first = re.search(r"false trip t=(\d+) s \(([\d.]+) h\) (ESP|PICO) zone (\d): ([^\n]*)", out)
     gains = re.findall(r"Kp ([-\d.nae]+) Ti ([-\d.nae]+) s", out)
