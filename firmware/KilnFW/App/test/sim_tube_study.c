@@ -580,7 +580,7 @@ static void guard_trace(void *vctx, float t_s, const float sp[SFE_MAX_ZONES], co
         in.sensor_ok = isfinite(raw[i]), in.measurement_c = raw[i], in.setpoint_c = sp[i], in.commanded_duty = duty[i], in.dt_s = 1.0f;
         in.duty_rail = (s_g12_nogate || s_g12_env_nogate()) ? duty[i] : 0.0f; /* g12study: s_g12_nogate reproduces the guards as they were before the duty-at-rail gate (every tick at its own rail) */
         in.lead_c = g->cmp ? g->cmp->lead[i] : 0.0f;
-        if (g->st && i < NZ && g->ff_on[i] && !getenv("KILN_G1Q_OFF")) { sfe_probe_t pq; sfe_probe(&pq); in.model_hold_duty = pq.ff_hold[i]; } /* G1QUICK-M3: the executor feeds its model hold duty (only with a stored model); KILN_G1Q_OFF=1 (default off) feeds none = the dev behaviour */
+        if (g->st && i < NZ && g->ff_on[i] && !getenv("KILN_G1Q_OFF")) { sfe_probe_t pq; sfe_probe(&pq); in.model_hold_duty = pq.ff_hold[i]; } /* G1QUICK-M4: the executor feeds its model hold duty (only with a stored model); KILN_G1Q_OFF=1 (default off) feeds none = the dev behaviour */
         in.response_time_s = resp_s;
         in.full_power_rate_c_per_min = full_rate;
         /* mirror: ambient fixed at 20 C and the run-start tau (the executor uses s_exec.ambient_c and the zone's refreshed tau at the setpoint); no model = the slowest assumed tau */
@@ -2295,7 +2295,7 @@ static void part_blind_tc(void)
         for (size_t ki = 0; ki < 2; ki++) for (size_t si = 0; si < 3; si++) for (int ct = 0; ct < 2; ct++) {
             if (rows && (ki == 0 || !strchr(rows, (char)('0' + si)))) continue;
             fault_spec_t fs = {kinds[ki].f, 0, sc[si].at_c, sc[si].at_peak, false, 0.0f};
-            if (getenv("KILN_G1Q_HEALTHY")) fs.at_c = 5000.0f, fs.at_peak = false; /* G1QUICK-M3 (default off): a healthy firing, the fault is never injected */
+            if (getenv("KILN_G1Q_HEALTHY")) fs.at_c = 5000.0f, fs.at_peak = false; /* G1QUICK-M4 (default off): a healthy firing, the fault is never injected */
             fire_out_t o;
             s_dump_mode = (getenv("KILN_G12_DUMP") && ci == 3 && ct == 0 && ((ki == 0 && si == 1) || (ki == 1 && si == 0))) ? (ki == 0 ? 1 : 2) : 0;
             s_ct_force = ct != 0;
@@ -2337,21 +2337,21 @@ static void part_blind_tc(void)
 }
 
 
-/* G1QUICK (300 C rows fixed by G1QUICK-M3 2026-12-25, 1150 C rows still open; docs/KNOWN_ISSUES.md, docs/sim/ATCANDLE_STUDY.md section 9): the same blind-thermocouple rows judged with the kiln's OWN autotune gains (the part_blind_tc rows above use the nominal
+/* G1QUICK (300 C rows fixed by G1QUICK-M4 2026-12-25, 1150 C rows still open; docs/KNOWN_ISSUES.md, docs/sim/ATCANDLE_STUDY.md section 9): the same blind-thermocouple rows judged with the kiln's OWN autotune gains (the part_blind_tc rows above use the nominal
  * configuration's gains, a legitimate reference tune). On the bare 3-zone plant and on a large one-zone plant the autotune ends with a QUICK (dwell-only) result (Kp 0.0101, Ti 4896 s against an oracle 0.032 and
- * 183 s: the cold-start tangent dead time goes into the gain formula) and the guards judge a noisy-frozen thermocouple LATE. Those rows are pinned so they must not get worse: the 300 C rows at the G1QUICK-M3 below-rail rule values (before it: guard 3 at 8463 s / 773 C, guard 1 at 9958 s / 867 C and 9865 s / 956 C), the 1150 C rows as the open weakness: the guard as
+ * 183 s: the cold-start tangent dead time goes into the gain formula) and the guards judge a noisy-frozen thermocouple LATE. Those rows are pinned so they must not get worse: the 300 C rows at the G1QUICK-M4 below-rail probe values (before it: guard 3 at 8463 s / 773 C, guard 1 at 9958 s / 867 C and 9865 s / 956 C), the 1150 C rows as the open weakness: the guard as
  * measured, the delay at most the measured value + 5 percent, the highest true field at most the measured value + 10 C. Tube plants are not affected when the autotune stores a FULL result, as the tube plant of
  * this harness does: it is pinned to equal its nominal-gains rows (pin_t / pin_c of part_blind_tc, 3 percent + 20 s, +15 C). They are affected like the others when it stores a QUICK result: tube0 with its own
  * QUICK gains gives guard 3 at 8734 s / 785 C and guard 1 at 10077 s / 868 C. This weakness exists on dev today for every kiln that stores a QUICK result. The rows use ONLY the plant's own result (no fallback
  * to another plant's gains, which would make a row measure the wrong plant) and check its stored kind. A pin that moves toward the nominal value is an improvement (G1QUICK fixed): re-derive it with a ruling note, do not loosen it. */
 typedef struct { const char *plant; int ci; bool onez; int si; int ct; const char *guard; double t_s, c_true; const char *g1quick_note; } g1q_pin_t;
 static const g1q_pin_t k_g1q_pins[] = {
-    {"bare 3-zone", 0, false, 0, 0, "G1 heating failed", 2032.0, 406.0, "G1QUICK-M3 ruling 2026-12-25: was guard 3 runaway at 8463 s, true field 773 C (dev); now guard 1 heating failed at 2032 s / 406 C (the below-rail progress rule); nominal gains give guard 1 at 957 s / 425 C"},
-    {"bare 3-zone", 0, false, 0, 1, "G1 heating failed", 2032.0, 406.0, "G1QUICK-M3 ruling 2026-12-25: was guard 1 heating failed at 9958 s, true field 867 C (dev); now guard 1 at 2032 s / 406 C; nominal gains give guard 1 at 957 s / 425 C"},
+    {"bare 3-zone", 0, false, 0, 0, "G1 heating failed", 2048.0, 489.0, "G1QUICK-M4 2026-12-25: was guard 3 runaway at 8463 s, true field 773 C (dev); M3 (withdrawn) 2032 s / 406 C; now guard 1 heating failed at 2048 s / 489 C (the below-rail probe, then the at-rail rule at full power); nominal gains give guard 1 at 957 s / 425 C"},
+    {"bare 3-zone", 0, false, 0, 1, "G1 heating failed", 2048.0, 489.0, "G1QUICK-M4 2026-12-25: was guard 1 heating failed at 9958 s, true field 867 C (dev); M3 (withdrawn) 2032 s / 406 C; now guard 1 at 2048 s / 489 C; nominal gains give guard 1 at 957 s / 425 C"},
     {"bare 3-zone", 0, false, 2, 0, "G1 heating failed", 1938.0, 1244.0, "G1QUICK: nominal gains give guard 1 at 1040 s / 1214 C"},
     {"bare 3-zone", 0, false, 2, 1, "G1 heating failed", 1938.0, 1244.0, "G1QUICK: nominal gains give guard 1 at 1040 s / 1214 C"},
-    {"large one-zone", 0, true, 0, 0, "G1 heating failed", 1922.0, 402.0, "G1QUICK-M3 ruling 2026-12-25: was guard 1 at 9865 s, true field 956 C (dev); now 1922 s / 402 C; nominal-gain value of this plant 900 s / 423 C (ramp), 979 s / 1209 C (1150 C row)"},
-    {"large one-zone", 0, true, 0, 1, "G1 heating failed", 1922.0, 402.0, "G1QUICK-M3 ruling 2026-12-25: was guard 1 at 9865 s, true field 956 C (dev); now 1922 s / 402 C; nominal-gain value of this plant 900 s / 423 C (ramp), 979 s / 1209 C (1150 C row)"},
+    {"large one-zone", 0, true, 0, 0, "G1 heating failed", 1987.0, 492.0, "G1QUICK-M4 2026-12-25: was guard 1 at 9865 s, true field 956 C (dev); M3 (withdrawn) 1922 s / 402 C; now 1987 s / 492 C; nominal-gain value of this plant 900 s / 423 C (ramp), 979 s / 1209 C (1150 C row)"},
+    {"large one-zone", 0, true, 0, 1, "G1 heating failed", 1987.0, 492.0, "G1QUICK-M4 2026-12-25: was guard 1 at 9865 s, true field 956 C (dev); M3 (withdrawn) 1922 s / 402 C; now 1987 s / 492 C; nominal-gain value of this plant 900 s / 423 C (ramp), 979 s / 1209 C (1150 C row)"},
     {"large one-zone", 0, true, 2, 0, "G1 heating failed", 1936.0, 1246.0, "G1QUICK: nominal-gain value of this plant 900 s / 423 C (ramp), 979 s / 1209 C (1150 C row)"},
     {"large one-zone", 0, true, 2, 1, "G1 heating failed", 1936.0, 1246.0, "G1QUICK: nominal-gain value of this plant 900 s / 423 C (ramp), 979 s / 1209 C (1150 C row)"}
 };
@@ -2389,7 +2389,7 @@ static void g1q_rows(const char *plant, int ci, bool onez, unsigned want_kind)
             if (p->ci != ci || p->onez != onez || p->si != si || p->ct != ct) continue;
             pinned = true;
             TEST_CHECK(o.tripped && !o.trip_pico && strcmp(gn, p->guard) == 0 && o.trip_t <= p->t_s * 1.05 && (double)o.s_max <= p->c_true + 10.0,
-                       "g1quick: with the kiln's own QUICK gains the noisy-frozen thermocouple is stopped by the pinned guard no later than the measured delay + 5 percent with a true field at most the measured value + 10 C (300 C rows: pinned at the G1QUICK-M3 below-rail rule values; 1150 C rows: the open weakness, unchanged)");
+                       "g1quick: with the kiln's own QUICK gains the noisy-frozen thermocouple is stopped by the pinned guard no later than the measured delay + 5 percent with a true field at most the measured value + 10 C (300 C rows: pinned at the G1QUICK-M4 below-rail probe values; 1150 C rows: the open weakness, unchanged)");
         }
         if (!pinned && !onez && ci == 3) {
             const double et = k_blind_pin_t[1][si], ec = k_blind_pin_c[1][si];
