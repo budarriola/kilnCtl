@@ -821,7 +821,7 @@ LCD-25 written and PASS (Discard edit path; Save as/Overwrite not exercised).
 >   d23cefe4 (not backtick-quoted, superseded) was itself superseded by
 >   `93a8716f`'s shared AP-subnet helper/HTTP-layer message/confirm-side
 >   guard change, unrelated to this check's subject; refreshed to
->   blob:firmware/KilnFW/App/drivers/http/wifi_provision_http.c`3a49e7d38` (citation hash only re-pointed 2026-12-16 to the current blob (text below is as of its date, max_uri_handlers 184 then); citation refreshed 2026-10-09, max_uri_handlers still 184; refreshed 2026-10-05 after WP8 cap bump 184, earlier `622f0539`, earlier ` `ff1851ca`/`a3c7d454` changed the file).
+>   blob:firmware/KilnFW/App/drivers/http/wifi_provision_http.c`8ae6bef06` (citation hash only re-pointed 2026-12-24 to the current blob after the cost-e2 cap bump to 200, and before that 2026-12-16 (text below is as of its date, max_uri_handlers 184 then); citation refreshed 2026-10-09, max_uri_handlers still 184; refreshed 2026-10-05 after WP8 cap bump 184, earlier `622f0539`, earlier ` `ff1851ca`/`a3c7d454` changed the file).
 > - **Pending:** `cfg_fs_list`'s scratch heap move is still in review.
 > - **Bench commission flash still blocked, and now on a second, independent
 >   gap**: `check_00_kilnfw_target_build.ps1` publishes only
