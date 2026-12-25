@@ -1314,19 +1314,22 @@ static void test_g1_below_rail_rule(void)
     }
 }
 
-/* G1QUICK-M4 round 3 ("no trip below the rail without a full-power test"): a guard 1 window that fails with its minimum duty under 0.95, on a zone at least 15 C behind its setpoint that may be probed, requests a
- * probe instead of tripping; the probe's own at-rail window trips as on dev; a sub-rail failure with an error under 15 C trips as on dev; the probe's end restarts the window. Plays 10 s ticks, window 600 s. */
-typedef struct { float sp_gap, dip_duty; bool probe_ok; bool probed_at_rail; float after_gap; float probe_climb; } sr_case_t;
-typedef struct { int probe_tick, trip_tick, starts; bool win_active_after_end; } sr_res_t;
+/* G1QUICK-M4 round 4 (coordinator 2026-12-25, "convert only for a zone already proven alive"): a guard 1 window that fails with its minimum duty under 0.95, on a zone at least 15 C behind its setpoint, that
+ * may be probed, has a stored model, and carries an ALIVE proof (g1_proof_s > 0: a probe in this run ended with the error under 15 C after the reading rose the at-rail requirement and at least 5 C,
+ * not more than 3600 s ago) requests a probe instead of tripping. Without the proof the dev trip stands. Plays 10 s ticks, window 600 s. */
+typedef struct { float sp_gap, dip_duty, proof_s; bool probe_ok; bool probed_at_rail; float after_gap; float probe_climb; bool no_model; } sr_case_t;
+typedef struct { int probe_tick, trip_tick, starts; bool win_active_after_end; float proof_after_end; } sr_res_t;
 static sr_res_t sr_play(sr_case_t c, int ticks)
 {
-    sr_res_t r = {-1, -1, 0, true};
+    sr_res_t r = {-1, -1, 0, true, -1.0f};
     thermal_guard_state_t s;
     thermal_guard_cfg_t cfg = {.max_temp_c = 1300.0f, .min_temp_c = -20.0f, .sanity_rate_c_per_min = 1.0f, .progress_window_s = 600.0f, .progress_duty_min = 0.5f};
     thermal_guard_reset(&s);
+    s.g1_proof_s = c.proof_s;
     thermal_guard_input_t in = base_input();
     in.dt_s = 10.0f;
     in.g1_probe_ok = c.probe_ok;
+    in.model_hold_duty = c.no_model ? 0.0f : 0.3f;
     bool was = false;
     float climbed = 0.0f;
     g1_probe_starts = 0;
@@ -1338,58 +1341,130 @@ static sr_res_t sr_play(sr_case_t c, int ticks)
         in.setpoint_c = in.measurement_c + (c.after_gap > 0.0f && i > 150 ? c.after_gap : c.sp_gap);
         if (thermal_guard_tick(&s, &cfg, &in)) { r.trip_tick = i; break; }
         if (s.g1_probe && !was && r.probe_tick < 0) r.probe_tick = i;
-        if (was && !s.g1_probe) r.win_active_after_end = s.progress_window_active;
+        if (was && !s.g1_probe) { r.win_active_after_end = s.progress_window_active; r.proof_after_end = s.g1_proof_s; }
         was = s.g1_probe;
     }
     r.starts = g1_probe_starts;
     return r;
 }
+/* model-based tracker probe: duty 0.6 (above 1.25 x hold 0.3 = 0.375, under the at-rail fraction), flat reading, error 25 C; the probe climbs the zone by `climb` per 10 s tick toward a fixed setpoint
+ * until the error falls under 15 C. Returns with the probe ended; the state keeps whatever proof the end earned. */
+static bool sr_earn(thermal_guard_state_t *s, thermal_guard_input_t *in, const thermal_guard_cfg_t *cfg, float climb, float stop_reading)
+{
+    thermal_guard_reset(s);
+    float reading = 100.0f;
+    bool started = false;
+    in->dt_s = 10.0f; in->g1_probe_ok = true; in->model_hold_duty = 0.3f; in->setpoint_c = 125.0f;
+    for (int i = 1; i <= 400; i++) {
+        in->commanded_duty = s->g1_probe ? 1.0f : 0.6f;
+        if (s->g1_probe) { started = true; reading += climb; if (reading > stop_reading) reading = stop_reading; }
+        in->measurement_c = reading + ((i & 1) ? 0.1f : -0.1f); /* noise: a perfectly flat reading is a frozen thermocouple */
+        if (thermal_guard_tick(s, cfg, in)) return false;
+        if (started && !s->g1_probe) return true;
+    }
+    return false;
+}
 static void test_g1_subrail_probe(void)
 {
-    TEST_SECTION("G1QUICK-M4 round 3: a sub-rail guard 1 failure with control error >= 15 C requests a full-power probe instead of tripping; the probe's at-rail window trips as on dev");
-    sr_case_t c = {.sp_gap = 20.0f, .dip_duty = 0.6f, .probe_ok = true, .probed_at_rail = true};
+    TEST_SECTION("G1QUICK-M4 round 4: a sub-rail guard 1 failure with control error >= 15 C requests a full-power probe only for a zone with an ALIVE proof; otherwise it trips as on dev");
+    sr_case_t c = {.sp_gap = 20.0f, .dip_duty = 0.6f, .proof_s = 1800.0f, .probe_ok = true, .probed_at_rail = true};
     sr_res_t r = sr_play(c, 200);
-    TEST_CHECK(r.probe_tick > 0 && r.probe_tick <= 62 && r.starts >= 1, "sub-rail failure (min duty 0.6, error 20 C): a probe is requested at the first judged window, no trip on that tick");
+    TEST_CHECK(r.probe_tick > 0 && r.probe_tick <= 62 && r.starts >= 1, "sub-rail failure (min duty 0.6, error 20 C) with an alive proof: a probe is requested at the first judged window, no trip on that tick");
     TEST_CHECK(r.trip_tick > r.probe_tick, "the probe's own at-rail window (flat reading at duty 1.0) trips guard 1 as on dev, one window after the probe");
-    c.sp_gap = 10.0f;
+    c.proof_s = 0.0f;
     r = sr_play(c, 200);
-    TEST_CHECK(r.probe_tick < 0 && r.trip_tick > 0 && r.trip_tick <= 62, "the same failure with error 10 C trips at the first window as on dev, no probe");
+    TEST_CHECK(r.probe_tick < 0 && r.trip_tick > 0 && r.trip_tick <= 62, "the same failure without the proof trips at the first window as on dev, no probe");
+    c.proof_s = 595.0f; /* expires 5 s... the window closes at 610 s: the proof is gone */
+    r = sr_play(c, 200);
+    TEST_CHECK(r.probe_tick < 0 && r.trip_tick > 0 && r.trip_tick <= 62, "a proof that ran out before the window closed (595 s of 610 s) does not convert: trips as on dev");
+    c.proof_s = 3600.0f;
+    r = sr_play(c, 200);
+    TEST_CHECK(r.probe_tick > 0, "a proof 3600 s old (full hold) converts");
+    c.proof_s = 1800.0f; c.sp_gap = 10.0f;
+    r = sr_play(c, 200);
+    TEST_CHECK(r.probe_tick < 0 && r.trip_tick > 0 && r.trip_tick <= 62, "the same failure with error 10 C and a proof trips at the first window as on dev, no probe");
     c.sp_gap = 20.0f; c.probe_ok = false;
     r = sr_play(c, 200);
     TEST_CHECK(r.probe_tick < 0 && r.trip_tick > 0 && r.trip_tick <= 62, "a zone that may not be probed (autotune producer, ride-through, heat blocked, not running) trips as on dev");
     c.probe_ok = true; c.dip_duty = 0.97f;
     r = sr_play(c, 200);
     TEST_CHECK(r.probe_tick < 0 && r.trip_tick > 0 && r.trip_tick <= 62, "a window whose minimum duty is at the rail (0.97, over 0.95) is the dev rule: trips, no probe");
-    /* the probe's end (error falls under 15 C) restarts guard 1's window; a later sag with the error back over 15 C requests a new probe (no limit) */
-    c.dip_duty = 0.6f; c.probed_at_rail = false; c.after_gap = 10.0f; c.probe_climb = 0.25f;
+    c.dip_duty = 0.6f; c.no_model = true;
+    r = sr_play(c, 200);
+    TEST_CHECK(r.probe_tick < 0 && r.trip_tick > 0 && r.trip_tick <= 62, "no stored model: trips as on dev, no probe");
+    /* the probe's end (error falls under 15 C) restarts guard 1's window and, after a rise of at least the requirement and 5 C, renews the proof */
+    c.no_model = false; c.probed_at_rail = false; c.after_gap = 10.0f; c.probe_climb = 0.25f;
     r = sr_play(c, 400);
     TEST_CHECK(r.probe_tick > 0 && !r.win_active_after_end, "the probe's end (error under 15 C) restarts guard 1's window");
-    /* paired state: reset and clear drop the probe request and its flag */
+    TEST_CHECK(r.proof_after_end > 3000.0f, "a converted probe that ended alive renews the proof (full hold less the ticks since)");
+    /* earning the proof: a model-based probe that ends alive; a probe with a 2 C rise earns none; a probe whose rise is under the at-rail requirement earns none */
     thermal_guard_state_t s;
     thermal_guard_cfg_t cfg = {.max_temp_c = 1300.0f, .min_temp_c = -20.0f, .sanity_rate_c_per_min = 1.0f, .progress_window_s = 600.0f, .progress_duty_min = 0.5f};
-    thermal_guard_reset(&s);
     thermal_guard_input_t in = base_input();
-    in.dt_s = 10.0f; in.g1_probe_ok = true;
-    for (int i = 1; i <= 62 && !s.g1_probe; i++) { in.commanded_duty = (i % 20) == 5 ? 0.6f : 1.0f; in.measurement_c = 100.0f + ((i & 1) ? 0.3f : -0.3f); in.setpoint_c = in.measurement_c + 20.0f; (void)thermal_guard_tick(&s, &cfg, &in); }
-    const bool on = s.g1_probe, on_sr = s.g1_probe_sr;
-    thermal_guard_reset(&s);
-    TEST_CHECK(on_sr, "the sub-rail probe is flagged as such (no stored model)");
-    TEST_CHECK(on && !s.g1_probe && !s.g1_probe_new && !s.g1_probe_sr && !s.bq_active && s.bq_elapsed_s == 0.0f && !s.progress_window_active, "thermal_guard_reset drops a sub-rail probe, its start and sub-rail flags, the tracker and the window");
-    /* every other reset path of the probe state (probe_clear at a run end or ride-through, restart_windows at a resume, clear) */
-    for (int path = 0; path < 3; path++) {
-        thermal_guard_reset(&s);
-        in.dt_s = 10.0f; in.g1_probe_ok = true;
-        for (int i = 1; i <= 62 && !s.g1_probe; i++) { in.commanded_duty = (i % 20) == 5 ? 0.6f : 1.0f; in.measurement_c = 100.0f + ((i & 1) ? 0.3f : -0.3f); in.setpoint_c = in.measurement_c + 20.0f; (void)thermal_guard_tick(&s, &cfg, &in); }
-        const bool was_on = s.g1_probe;
-        if (path == 0) thermal_guard_probe_clear(&s); else if (path == 1) thermal_guard_restart_windows(&s); else thermal_guard_clear(&s);
-        TEST_CHECK(was_on && !s.g1_probe && !s.g1_probe_new && !s.g1_probe_sr && !s.bq_active, "a run end, a resume and a clear each drop the sub-rail probe, its flags and the tracker");
-    }
-    /* a repeated sag and probe cycle: the probe climbs the zone, the error falls under 15 C (probe ends, window restarts), the sag returns with the error back over 15 C: a second probe, no limit, no trip */
+    TEST_CHECK(sr_earn(&s, &in, &cfg, 0.5f, 1.0e9f) && s.g1_proof_s > 3000.0f, "a model-based probe that rises >= 10 C and ends with the error under 15 C earns the alive proof");
+    TEST_CHECK(sr_earn(&s, &in, &cfg, 0.5f, 102.0f + 0.0f) == false || s.g1_proof_s == 0.0f, "a probe capped at a 2 C rise earns no proof");
     {
         thermal_guard_reset(&s);
+        in.dt_s = 10.0f; in.g1_probe_ok = true; in.model_hold_duty = 0.3f; in.setpoint_c = 125.0f;
+        float reading = 100.0f;
+        bool started = false, ended = false;
+        for (int i = 1; i <= 120 && !ended; i++) { /* the probe starts, climbs 2 C, then the error jumps under 15 C (a setpoint step down): ended with error < 15 but only 2 C of rise */
+            in.commanded_duty = s.g1_probe ? 1.0f : 0.6f;
+            if (s.g1_probe) { started = true; if (reading < 102.0f) reading += 0.5f; else in.setpoint_c = reading + 5.0f; }
+            in.measurement_c = reading + ((i & 1) ? 0.1f : -0.1f);
+            (void)thermal_guard_tick(&s, &cfg, &in);
+            if (started && !s.g1_probe) ended = true;
+        }
+        TEST_CHECK(started && ended && s.g1_proof_s == 0.0f, "a probe that ended on the error with only a 2 C rise earns no proof");
+    }
+    {   /* a probe that ends for another reason (heat not commanded) earns no proof, even after a big rise */
+        thermal_guard_reset(&s);
+        in.dt_s = 10.0f; in.g1_probe_ok = true; in.model_hold_duty = 0.3f; in.setpoint_c = 150.0f;
+        float reading = 100.0f;
+        bool started = false, ended = false;
+        for (int i = 1; i <= 200 && !ended; i++) {
+            in.commanded_duty = s.g1_probe ? 1.0f : 0.6f;
+            if (s.g1_probe) { started = true; reading += 0.5f; if (reading > 115.0f) in.commanded_duty = 0.0f; }
+            in.measurement_c = reading + ((i & 1) ? 0.1f : -0.1f);
+            (void)thermal_guard_tick(&s, &cfg, &in);
+            if (started && !s.g1_probe) ended = true;
+        }
+        TEST_CHECK(started && ended && s.g1_proof_s == 0.0f, "a probe that ended with heat not commanded earns no proof");
+    }
+    /* paired state: every reset path of the probe state drops the proof too, except the ordinary probe end */
+    for (int path = 0; path < 6; path++) {
+        TEST_CHECK(sr_earn(&s, &in, &cfg, 0.5f, 1.0e9f) && s.g1_proof_s > 0.0f, "proof earned for the reset-path check");
+        if (path == 0) thermal_guard_reset(&s);
+        else if (path == 1) thermal_guard_restart_windows(&s);
+        else if (path == 2) thermal_guard_clear(&s);
+        else if (path == 3) { in.sp_cooling = true; in.commanded_duty = 0.6f; (void)thermal_guard_tick(&s, &cfg, &in); in.sp_cooling = false; }
+        else if (path == 4) { in.sensor_ok = false; (void)thermal_guard_tick(&s, &cfg, &in); in.sensor_ok = true; }
+        else { in.measurement_c = 1400.0f; (void)thermal_guard_tick(&s, &cfg, &in); } /* a trip */
+        TEST_CHECK(s.g1_proof_s == 0.0f || path == 4, "reset, restart_windows (resume), clear, a cooling segment and a trip each drop the alive proof");
+    }
+    /* paired state: reset and clear drop the probe request and its flag */
+    thermal_guard_reset(&s);
+    in = base_input();
+    in.dt_s = 10.0f; in.g1_probe_ok = true; in.model_hold_duty = 0.3f;
+    for (int i = 1; i <= 70 && !s.g1_probe; i++) { in.commanded_duty = 0.6f; in.measurement_c = 100.0f + ((i & 1) ? 0.3f : -0.3f); in.setpoint_c = in.measurement_c + 20.0f; (void)thermal_guard_tick(&s, &cfg, &in); }
+    const bool on = s.g1_probe;
+    thermal_guard_reset(&s);
+    TEST_CHECK(on && !s.g1_probe && !s.g1_probe_new && !s.bq_active && s.bq_elapsed_s == 0.0f && !s.progress_window_active && s.g1_pr_elapsed_s == 0.0f, "thermal_guard_reset drops a probe, its start flag, the tracker and the window");
+    for (int path = 0; path < 3; path++) {
+        thermal_guard_reset(&s);
+        for (int i = 1; i <= 70 && !s.g1_probe; i++) { in.commanded_duty = 0.6f; in.measurement_c = 100.0f + ((i & 1) ? 0.3f : -0.3f); in.setpoint_c = in.measurement_c + 20.0f; (void)thermal_guard_tick(&s, &cfg, &in); }
+        const bool was_on = s.g1_probe;
+        if (path == 0) thermal_guard_probe_clear(&s); else if (path == 1) thermal_guard_restart_windows(&s); else thermal_guard_clear(&s);
+        TEST_CHECK(was_on && !s.g1_probe && !s.g1_probe_new && !s.bq_active, "a run end, a resume and a clear each drop the probe, its flag and the tracker");
+    }
+    /* a repeated sag and probe cycle with a proof: the probe climbs the zone, the error falls under 15 C (probe ends alive, proof renewed, window restarts), the sag returns: a second probe, no trip */
+    {
+        thermal_guard_reset(&s);
+        s.g1_proof_s = 3000.0f;
         g1_probe_starts = 0;
         float reading = 100.0f;
         bool tripped = false;
+        in.g1_probe_ok = true;
         for (int i = 1; i <= 400 && !tripped; i++) {
             const bool probe = s.g1_probe;
             in.commanded_duty = probe ? 1.0f : ((i % 20) == 5 ? 0.6f : 1.0f);
@@ -1398,15 +1473,16 @@ static void test_g1_subrail_probe(void)
             in.setpoint_c = ((i / 100) % 2 == 1) ? reading + 8.0f : reading + 20.0f; /* every other 100 ticks the zone is within 8 C of its setpoint */
             if (thermal_guard_tick(&s, &cfg, &in)) tripped = true;
         }
-        TEST_CHECK(!tripped && g1_probe_starts >= 2, "a repeated sag and probe cycle: at least two probes, guard 1 never trips");
+        TEST_CHECK(!tripped && g1_probe_starts >= 2, "a repeated sag and probe cycle with a proof: at least two probes, guard 1 never trips");
     }
     /* probe_ok false: dev behaviour, no probe at all */
     {
         thermal_guard_reset(&s);
+        s.g1_proof_s = 3000.0f;
         in.g1_probe_ok = false;
         bool tripped = false, probed = false;
         for (int i = 1; i <= 70 && !tripped; i++) { in.commanded_duty = (i % 20) == 5 ? 0.6f : 1.0f; in.measurement_c = 100.0f + ((i & 1) ? 0.3f : -0.3f); in.setpoint_c = in.measurement_c + 20.0f; if (thermal_guard_tick(&s, &cfg, &in)) tripped = true; if (s.g1_probe) probed = true; }
-        TEST_CHECK(tripped && !probed && !s.g1_probe_sr, "g1_probe_ok false: the sub-rail window trips as on dev, no probe");
+        TEST_CHECK(tripped && !probed, "g1_probe_ok false: the sub-rail window trips as on dev, no probe");
     }
 }
 

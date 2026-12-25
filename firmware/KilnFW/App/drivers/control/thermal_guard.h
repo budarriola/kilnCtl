@@ -71,6 +71,10 @@
 #define THERMAL_GUARD_G1_BELOW_RAIL_FLOOR       0.25f
 #define THERMAL_GUARD_G1_BELOW_RAIL_E_MIN_C     15.0f
 #define THERMAL_GUARD_G1_BELOW_RAIL_MIN_CLIMB_C 2.0f
+/* Round 4 (coordinator 2026-12-25): a sub-rail guard 1 failure with error >= E_MIN becomes a probe request only for a zone PROVEN ALIVE in this run: a probe that ended with the error under E_MIN,
+ * the reading up by the at-rail requirement for the probe's length and at least ALIVE_MIN_C, no more than ALIVE_HOLD_S ago. Otherwise the trip stands as on dev. */
+#define THERMAL_GUARD_G1_PROBE_ALIVE_MIN_C      5.0f
+#define THERMAL_GUARD_G1_PROBE_ALIVE_HOLD_S     3600.0f
 
 #ifdef __cplusplus
 extern "C" {
@@ -529,8 +533,9 @@ typedef struct {
     /* G1QUICK-M4: the below-rail probe tracker (its own window, separate from the progress window) and its output. All zero = idle; reset, restart_windows and probe_clear zero them together. */
     bool  g1_probe;          /* output: the executor commands this zone at its rail while set */
     bool  g1_probe_new;      /* set at the probe start; the executor reads and clears it to log once per probe */
-    bool  g1_probe_sr;       /* the probe was requested by guard 1's own sub-rail failure (round 3, no stored model needed): the model-gone end condition does not apply to it */
     bool  bq_active;
+    float g1_pr_start_c, g1_pr_start_lead_c, g1_pr_elapsed_s; /* the running probe's own rise tracker (round 4) */
+    float g1_proof_s;        /* round 4: seconds the zone's ALIVE proof still holds (a probe ended alive, error under E_MIN, rose the at-rail requirement and at least ALIVE_MIN_C); 0 = no proof. Cleared by reset, restart_windows, a trip, run end, cooling; NOT by a probe end */
     float bq_start_c, bq_start_sp_c, bq_start_lead_c, bq_elapsed_s, bq_duty_s, bq_hold_s;
     float progress_window_duty_s;   /* g12 gate: sum over the window ticks of (commanded duty / rail) x dt; the window-average duty fraction is this over progress_window_elapsed_s */
     float progress_window_ct_s;     /* g1ct: seconds of this window with a fresh, usable CT reading at or above the absolute threshold (ct_g4_threshold_a); the zone element carried current. Reset with the window */
