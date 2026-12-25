@@ -16,7 +16,7 @@ function assert(c, l) { if (c) console.log('PASS: ' + l); else { failed++; conso
 }
 const m = Z.match(/\/\/ AZ_PURE_BEGIN\r?\n([\s\S]*?)\/\/ AZ_PURE_END/);
 assert(!!m, 'found AZ_PURE block');
-const az = new Function(m[1] + '; return {sor:azSaveOnRequest,SORNOTE:AZ_SAVE_ON_REQUEST_NOTE,parse:azParseStatus,text:azTempText,flagLine:azFlagLine,note:azNoteLine,isFlagged:azIsFlagged,accEn:azAcceptEnabled,FLAGGED:AZ_FLAGGED,FLAGTEXT:AZ_FLAG_TEXT,NOTE:AZ_NOTE_TEXT,flagged:azFlaggedNames,body:azStartBody,err:azErrorText,html:azResultsHtml,line:azStatusLine,acc:azAcceptedText,nextMsg:azNextAcceptedMsg,shown:azShownStatus,relayWarn:azRelayStopWarn,startWarn:azStartWarning,nar:azNotAcceptableReason,stated:azStatedLine,setWarn:function (v) { azStartWarn = v; },endReason:azEndReason,hint:azDefaultHint,limit:azLimitShown,cones:azConeOptions};')();
+const az = new Function(m[1] + '; return {sor:azSaveOnRequest,SORNOTE:AZ_SAVE_ON_REQUEST_NOTE,parse:azParseStatus,text:azTempText,flagLine:azFlagLine,note:azNoteLine,isFlagged:azIsFlagged,accEn:azAcceptEnabled,FLAGGED:AZ_FLAGGED,FLAGTEXT:AZ_FLAG_TEXT,NOTE:AZ_NOTE_TEXT,flagged:azFlaggedNames,body:azStartBody,err:azErrorText,html:azResultsHtml,line:azStatusLine,acc:azAcceptedText,nextMsg:azNextAcceptedMsg,shown:azShownStatus,relayWarn:azRelayStopWarn,startWarn:azStartWarning,nar:azNotAcceptableReason,stated:azStatedLine,setWarn:function (v) { azStartWarn = v; },endReason:azEndReason,hint:azDefaultHint,candle:azCandleHints,limit:azLimitShown,cones:azConeOptions};')();
 const esc = function (s) { return s; };
 const st = { state: 'done', method: 'allzones', az_phase: 7, az_phase_name: 'DWELL', az_flags: 0, az_flag_names: [], est_remaining_s: 600,
   trace_period_s: 40, az_dwell_s: 900, temp_unit: 'F', t_test_c: 100, az_tuned_zones: [0, 2], az_k_i: [1.5, null], az_w_i: [0.5, 0.25], az_kprime_dwell: [null, 2] };
@@ -89,8 +89,12 @@ assert(az.body('abc') === null, 'non-numeric T_test refused');
 { // ATCANDLE1: the long warm-up choice
   assert(az.body('100', true) === 'scope=all&long_warmup=1&t_test_c=100.0' && az.body('', true) === 'scope=all&long_warmup=1', 'ATCANDLE1: the checkbox adds long_warmup=1 to the start body');
   assert(az.body('100', false) === 'scope=all&t_test_c=100.0' && az.body('100') === 'scope=all&t_test_c=100.0' && az.body('abc', true) === null, 'ATCANDLE1: unchecked (or absent) sends no field; a bad T_test is still refused');
-  assert(/id="azLongWarmup" type="checkbox"|<input type="checkbox" id="azLongWarmup">/.test(Z) && /azStartBody\(document\.getElementById\('azTTest'\)\.value, document\.getElementById\('azLongWarmup'\)\.checked\)/.test(Z), 'ATCANDLE1: the start button reads the checkbox');
-  assert(/damp kiln or fresh kiln wash/.test(Z) && /at least 10 minutes, at most 1 hour/.test(Z), 'ATCANDLE1: the hint says when to use the long warm-up and what the default does');
+  assert(/id="azCandleNo"[^>]*checked/.test(Z) && /id="azCandleYes"/.test(Z) && !/id="azCandleYes"[^>]*checked/.test(Z) && !/azLongWarmup/.test(Z), 'ATCANDLE1: the candling question has two radio choices, No is the default, the old checkbox is gone');
+  assert(/Does the kiln need a drying hold \(candling\)\?/.test(Z) && /No, kiln and shelves are dry/.test(Z) && /Yes, damp kiln or fresh kiln wash/.test(Z), 'ATCANDLE1: the question and both choices are worded as ruled');
+  assert(/azStartBody\(document\.getElementById\('azTTest'\)\.value, document\.getElementById\('azCandleYes'\)\.checked\)/.test(Z), 'ATCANDLE1: the start button posts long_warmup only when Yes is chosen');
+  { const hc = az.candle('c'), hf = az.candle('f');
+    assert(hc.no === 'The 120 \u00b0C hold ends as soon as the zones have evened out, usually 10 to 20 minutes.' && hc.yes === 'Holds 1 hour at 120 \u00b0C before the test continues.' && hc.climb === 'The slow climb to 120 \u00b0C always runs: the autotune measures the kiln during it.', 'ATCANDLE1: the three hints in Celsius');
+    assert(/248 \u00b0F/.test(hf.no) && /248 \u00b0F/.test(hf.yes) && /248 \u00b0F/.test(hf.climb) && !/120/.test(hf.no + hf.yes + hf.climb), 'ATCANDLE1: the hints follow the unit setting (120 C is 248 F)'); }
   assert(az.parse(Object.assign({}, st, { long_warmup: true })).longWarmup === true && az.parse(st).longWarmup === false, 'ATCANDLE1: the status key long_warmup is parsed');
   assert(/Long warm-up chosen\./.test(az.line(az.parse(Object.assign({}, st, { state: 'running', long_warmup: true })))) && !/Long warm-up/.test(az.line(az.parse(Object.assign({}, st, { state: 'running' })))) && !/Long warm-up/.test(az.line(az.parse(Object.assign({}, st, { state: 'done', long_warmup: true })))), 'ATCANDLE1: a running long warm-up is named in the status line');
 }

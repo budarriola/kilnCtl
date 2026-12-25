@@ -542,8 +542,13 @@ firing or autotune runs).</p>
 <select id="azTTest"><option value="" selected>Default for this kiln</option></select></label>
 <span id="azTTestHint" class="hint"></span>
 <div id="azConeNote" class="hint"></div>
-<label for="azLongWarmup"><input type="checkbox" id="azLongWarmup"> Long warm-up (1 hour at 120 &deg;C)</label>
-<span class="hint">Use it for a damp kiln or fresh kiln wash. Unchecked, the 120 &deg;C warm-up hold ends as soon as every zone has settled (at least 10 minutes, at most 1 hour).</span>
+<fieldset id="azCandle" class="azcandle"><legend>Does the kiln need a drying hold (candling)?</legend>
+<label for="azCandleNo"><input type="radio" name="azCandle" id="azCandleNo" value="no" checked> No, kiln and shelves are dry</label>
+<span id="azCandleNoHint" class="hint"></span>
+<label for="azCandleYes"><input type="radio" name="azCandle" id="azCandleYes" value="yes"> Yes, damp kiln or fresh kiln wash</label>
+<span id="azCandleYesHint" class="hint"></span>
+<span id="azCandleClimbHint" class="hint"></span>
+</fieldset>
 <button id="azStartBtn" type="button">Start all-zones autotune</button>
 <button id="azAbortBtn" type="button">Abort</button>
 <button id="azAcceptBtn" type="button" disabled>Accept all</button>
@@ -4160,6 +4165,14 @@ function azResultsHtml(p, esc) {
   }
   return h;
 }
+function azCandleHints(unit) {
+  var t = azTempText(120, unit);
+  return {
+    no: 'The ' + t + ' hold ends as soon as the zones have evened out, usually 10 to 20 minutes.',
+    yes: 'Holds 1 hour at ' + t + ' before the test continues.',
+    climb: 'The slow climb to ' + t + ' always runs: the autotune measures the kiln during it.'
+  };
+}
 // AZ_PURE_END
 var azLastS = null, azBusy = false, azAccepted = false, azShown = false, azAcceptMsg = '';
 function azReset() {
@@ -4212,7 +4225,7 @@ function azClearSingleZone() {
 window.addEventListener('kcunitchange', function () { if (azLastS) azRender(); });
 document.getElementById('azStartBtn').addEventListener('click', function () {
   var unit = window.kcUnit.get();
-  var body = azStartBody(document.getElementById('azTTest').value, document.getElementById('azLongWarmup').checked);
+  var body = azStartBody(document.getElementById('azTTest').value, document.getElementById('azCandleYes').checked);
   var st = document.getElementById('azStatus');
   if (body === null) { st.textContent = 'Choose a test level from the list.'; return; }
   var azBtn = document.getElementById('azStartBtn');
@@ -4242,6 +4255,12 @@ document.getElementById('azAcceptBtn').addEventListener('click', function () {
     .catch(function () { azBusy = false; azRender(); st.textContent = 'Accept failed: could not reach the board.'; });
 });
 
+function azCandleRender() {
+  var h = azCandleHints(window.kcUnit.get());
+  [['azCandleNoHint', h.no], ['azCandleYesHint', h.yes], ['azCandleClimbHint', h.climb]].forEach(function (p) { var e = document.getElementById(p[0]); if (e) e.textContent = p[1]; });
+}
+window.addEventListener('kcunitchange', azCandleRender);
+azCandleRender();
 var azHintS = null;
 var azConePicked = null; /* the value the owner chose; kept across the polls and unit changes while that cone is still offered */
 var azConeSig = null; /* what the drop-down currently shows (values, texts, default flag): the options are rebuilt only when this changes, so a 10 s poll never closes an open picker */
