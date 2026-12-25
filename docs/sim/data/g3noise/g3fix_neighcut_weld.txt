@@ -1,0 +1,36 @@
+== old
+neighcut weld 1.1 C/min noise 0.3: trips 258/258 mean s after cut 50 max 180 rise at trip max 18.7
+neighcut weld 1.5 C/min noise 0.3: trips 258/258 mean s after cut 24 max 120 rise at trip max 20.1
+neighcut weld 2.0 C/min noise 0.3: trips 258/258 mean s after cut -53 max 120 rise at trip max 20.2
+neighcut weld 3.0 C/min noise 0.3: trips 258/258 mean s after cut -198 max 100 rise at trip max 20.2
+neighcut weld 1.1 C/min noise 2.0: trips 258/258 mean s after cut 77 max 297 rise at trip max 19.4
+neighcut weld 1.5 C/min noise 2.0: trips 258/258 mean s after cut 38 max 219 rise at trip max 19.9
+neighcut weld 2.0 C/min noise 2.0: trips 258/258 mean s after cut -55 max 180 rise at trip max 20.0
+neighcut weld 3.0 C/min noise 2.0: trips 258/258 mean s after cut -210 max 83 rise at trip max 20.2
+== new
+neighcut weld 1.1 C/min noise 0.3: trips 258/258 mean s after cut 49 max 180 rise at trip max 16.5
+neighcut weld 1.5 C/min noise 0.3: trips 258/258 mean s after cut 35 max 180 rise at trip max 20.1
+neighcut weld 2.0 C/min noise 0.3: trips 258/258 mean s after cut -40 max 180 rise at trip max 20.2
+neighcut weld 3.0 C/min noise 0.3: trips 258/258 mean s after cut -198 max 100 rise at trip max 20.2
+neighcut weld 1.1 C/min noise 2.0: trips 258/258 mean s after cut 78 max 353 rise at trip max 19.7
+neighcut weld 1.5 C/min noise 2.0: trips 258/258 mean s after cut 37 max 279 rise at trip max 19.9
+neighcut weld 2.0 C/min noise 2.0: trips 258/258 mean s after cut -49 max 180 rise at trip max 20.0
+neighcut weld 3.0 C/min noise 2.0: trips 258/258 mean s after cut -210 max 83 rise at trip max 20.2
+== fixed
+neighcut weld 1.1 C/min noise 0.3: trips 258/258 mean s after cut 150 max 180 rise at trip max 18.7
+neighcut weld 1.5 C/min noise 0.3: trips 258/258 mean s after cut 99 max 180 rise at trip max 20.1
+neighcut weld 2.0 C/min noise 0.3: trips 258/258 mean s after cut -17 max 180 rise at trip max 20.2
+neighcut weld 3.0 C/min noise 0.3: trips 258/258 mean s after cut -198 max 100 rise at trip max 20.2
+neighcut weld 1.1 C/min noise 2.0: trips 258/258 mean s after cut 186 max 377 rise at trip max 19.9
+neighcut weld 1.5 C/min noise 2.0: trips 258/258 mean s after cut 94 max 279 rise at trip max 19.9
+neighcut weld 2.0 C/min noise 2.0: trips 258/258 mean s after cut -30 max 195 rise at trip max 20.0
+neighcut weld 3.0 C/min noise 2.0: trips 258/258 mean s after cut -210 max 83 rise at trip max 20.2
+== f6
+neighcut weld 1.1 C/min noise 0.3: trips 258/258 mean s after cut 150 max 180 rise at trip max 18.7
+neighcut weld 1.5 C/min noise 0.3: trips 258/258 mean s after cut 99 max 180 rise at trip max 20.1
+neighcut weld 2.0 C/min noise 0.3: trips 258/258 mean s after cut -17 max 180 rise at trip max 20.2
+neighcut weld 3.0 C/min noise 0.3: trips 258/258 mean s after cut -198 max 100 rise at trip max 20.2
+neighcut weld 1.1 C/min noise 2.0: trips 258/258 mean s after cut 186 max 377 rise at trip max 19.9
+neighcut weld 1.5 C/min noise 2.0: trips 258/258 mean s after cut 94 max 279 rise at trip max 19.9
+neighcut weld 2.0 C/min noise 2.0: trips 258/258 mean s after cut -30 max 195 rise at trip max 20.0
+neighcut weld 3.0 C/min noise 2.0: trips 258/258 mean s after cut -210 max 83 rise at trip max 20.2

@@ -1,0 +1,36 @@
+== old
+coupled weld 4.2 C/min noise 0.3 (margin off): trips 300/300 mean 423 max 480
+coupled weld 4.5 C/min noise 0.3 (margin off): trips 300/300 mean 420 max 420
+coupled weld 5.0 C/min noise 0.3 (margin off): trips 300/300 mean 420 max 420
+coupled weld 6.0 C/min noise 0.3 (margin off): trips 300/300 mean 420 max 420
+coupled weld 4.2 C/min noise 2.0 (margin off): trips 300/300 mean 453 max 600
+coupled weld 4.5 C/min noise 2.0 (margin off): trips 300/300 mean 443 max 540
+coupled weld 5.0 C/min noise 2.0 (margin off): trips 300/300 mean 435 max 540
+coupled weld 6.0 C/min noise 2.0 (margin off): trips 300/300 mean 432 max 480
+== new
+coupled weld 4.2 C/min noise 0.3 (margin off): trips 300/300 mean 484 max 540
+coupled weld 4.5 C/min noise 0.3 (margin off): trips 300/300 mean 480 max 480
+coupled weld 5.0 C/min noise 0.3 (margin off): trips 300/300 mean 480 max 480
+coupled weld 6.0 C/min noise 0.3 (margin off): trips 300/300 mean 480 max 480
+coupled weld 4.2 C/min noise 2.0 (margin off): trips 300/300 mean 510 max 660
+coupled weld 4.5 C/min noise 2.0 (margin off): trips 300/300 mean 498 max 600
+coupled weld 5.0 C/min noise 2.0 (margin off): trips 300/300 mean 488 max 540
+coupled weld 6.0 C/min noise 2.0 (margin off): trips 300/300 mean 480 max 480
+== fixed
+coupled weld 4.2 C/min noise 0.3 (margin off): trips 300/300 mean 484 max 540
+coupled weld 4.5 C/min noise 0.3 (margin off): trips 300/300 mean 480 max 480
+coupled weld 5.0 C/min noise 0.3 (margin off): trips 300/300 mean 480 max 480
+coupled weld 6.0 C/min noise 0.3 (margin off): trips 300/300 mean 480 max 480
+coupled weld 4.2 C/min noise 2.0 (margin off): trips 300/300 mean 510 max 660
+coupled weld 4.5 C/min noise 2.0 (margin off): trips 300/300 mean 498 max 600
+coupled weld 5.0 C/min noise 2.0 (margin off): trips 300/300 mean 488 max 540
+coupled weld 6.0 C/min noise 2.0 (margin off): trips 300/300 mean 480 max 480
+== f6
+coupled weld 4.2 C/min noise 0.3 (margin off): trips 300/300 mean 480 max 480
+coupled weld 4.5 C/min noise 0.3 (margin off): trips 300/300 mean 480 max 480
+coupled weld 5.0 C/min noise 0.3 (margin off): trips 300/300 mean 480 max 480
+coupled weld 6.0 C/min noise 0.3 (margin off): trips 300/300 mean 480 max 480
+coupled weld 4.2 C/min noise 2.0 (margin off): trips 300/300 mean 496 max 660
+coupled weld 4.5 C/min noise 2.0 (margin off): trips 300/300 mean 485 max 540
+coupled weld 5.0 C/min noise 2.0 (margin off): trips 300/300 mean 481 max 540
+coupled weld 6.0 C/min noise 2.0 (margin off): trips 300/300 mean 480 max 480

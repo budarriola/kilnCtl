@@ -240,3 +240,35 @@ The real idle noise is about 0.03 C rms and 0.2 to 0.25 C peak to peak in 180 s,
 | threshold 1.0 loosened to 1.6 C/min | CAUGHT: the 1.5 C/min noise weld tests and the latest-trip pins (and `L5/M1`) |
 
 The first five-mutation run reported ERROR only because this session committed its rebase while the run was going (negtest's real-tree guard); its per-mutation verdicts were all CAUGHT (the 1.4 case as above), and the two threshold mutations were re-run on the final tree: ALL CAUGHT, real tree unchanged.
+
+### Fix round after the first review (2026-12-25)
+
+An Opus review of the build above found, and this round fixed or measured, the following. Data and drivers: `docs/sim/data/g3noise/` files `g3fix_*` and `asbuilt_*_fix.csv`.
+
+1. **Coupled flag for each window of the span (fixed).** `coupled` was read only at the instant a window closed, but the verdict covers 180 s: when the neighbours' mean duty fell below 0.3 (ramp to hold corner), up to 3 min of neighbour-driven rise was judged as uncoupled. The guard state now keeps a coupled flag per stored window (`runaway_span_coupled[2]`, cleared in `guard3_span_reset`) and the span counts as coupled if any of its three windows was. Healthy zone off, neighbour duty falling 0.6 to 0.05, 0.3 C noise, 258 runs per row, false guard 3 faults (origin/dev / HEAD before this round / this round; `g3fix_neigh_table.txt`, driver `g3fix_drv2.c`):
+
+| row (neighbour fall time, neighbour heating, heat lag) | origin/dev | HEAD before this round | this round |
+|---|---|---|---|
+| 950 C, 120 s, 1.5 C/min, 30 s | 45 | 219 | 0 |
+| 950 C, 300 s, 1.5 C/min, 60 s | 62 | 223 | 0 |
+| 950 C, 300 s, 2.0 C/min, 120 s | 235 | 258 | 87 |
+| 300 C, 120 s, 1.1 C/min, 60 s | 32 | 106 | 0 |
+
+   The full 72-row table is `g3fix_neigh_table.txt` (16 of the 72 rows keep faults and none is above origin/dev; the rows left with faults are lag 120 s with 1.5 to 2.0 C/min and the 600 s fall with 2.0 C/min, up to 153 of 258: heat that keeps arriving long after the neighbours cut is judged by a zone that no longer has coupling in its last three windows, and the rate alone cannot tell it from a weld; the 20 C margin is the limit there). The flags cost +4 bytes of `thermal_guard_state_t` (384 to 388, MSVC x64).
+2. **Tests.** `g3lag (k)` now runs six windows, so the span decay test holds the verdicts of windows 4 and 5 (negtest: `span_decaying` forced false is caught); `(k2)` pins that the coast exception applies at the first verdict only (negtest: exception at every verdict is caught); `(k3)` pins the coupled span after the neighbours cut (negtest: flags ignored, second flag ignored, flags not shifted are all caught). The mutation "flags not cleared in `guard3_span_reset`" is an equivalent mutant: the flags are read only for windows that exist (`runaway_span_n`), and every flag read was written after the last reset, so the clear is hygiene that no test can see.
+3. **Weld just above the threshold is slower than the sentence "at most 60 s / 2 C" says.** That sentence holds for the weld rows measured (section 5 rows, unchanged by this round: 260 rows, 0 lost, 0 trip seconds different from HEAD, extra 0.3 C noise +60 s / +2 C, 2.0 C +180 s / +4 C). A weld at 1.05 C/min with tau 3600 s and 0.3 C noise: mean trip 300 s before, 641 s now, worst 540 / 1380 s; with tau 1800 s mean 783 / 1798 s; the 20 C margin path stays the limit.
+4. **Invalid samples (accepted).** An invalid sample every 45 to 181 s keeps the rate path from judging: a 1.5 C/min weld then trips at 795 s (248 s before) through the 20 C margin, 3 C/min at 398 s (245 s before). It needs roughly 20 percent dead time, because `tc_reading_hold` hides shorter dropouts. Accepted under the owner rule that a momentary thermocouple drop must never fault the kiln.
+5. **Heat-off stretches that can no longer be judged.** Stretches of about 250 to 300 s (900 C and above) or 430 to 480 s (600 C and below) are too short for three windows after the settle; shorter ones never were judged.
+6. **Weld on a zone whose neighbours have just cut their duty (new rows, `g3fix_neighcut_weld.txt`, driver `g3fix_drv3.c`).** Steady rise from 300 C in the zone, neighbour duty 0.6 until the cut then 0.05, full-power rate 8 C/min, 20 C margin, 258 runs per row (cut time 300 to 893 s, 3 seeds), all trip. Seconds after the cut, origin/dev mean (max) / HEAD / this round:
+
+| weld rate, noise | origin/dev | HEAD | this round |
+|---|---|---|---|
+| 1.1 C/min, 0.3 C | 50 (180) | 49 (180) | 150 (180) |
+| 1.5 C/min, 0.3 C | 24 (120) | 35 (180) | 99 (180) |
+| 1.1 C/min, 2.0 C | 77 (297) | 78 (353) | 186 (377) |
+| 1.5 C/min, 2.0 C | 38 (219) | 37 (279) | 94 (279) |
+| 2.0 and 3.0 C/min, either noise | trips before the cut or at most 195 s after | same | same, worst 195 s (2.0 C/min, 2.0 C noise) |
+
+   The rise at the trip never exceeds 20.2 C (the margin). Worst against origin/dev: +100 s mean, +80 s on the worst run (1.1 C/min, 2.0 C noise); inside the 300 s / 6 C stop limit.
+7. **Coupled threshold from the span slope (item 6, tried).** the coupled threshold (`rate > 0.5 x full-power rate`) still uses the single-window `rate`, so one 2 C noise dip can veto a valid span verdict. Built as a scratch variant with `span_rate` there and run on the same 5220-run grid (`g3fix_item6_sweep_spanrate.csv`: every run has the same trip second and guard as the build above, so 0 added false faults) and on all 72 neighbour rows (identical counts). Coupled weld rows (`g3fix_coupled_weld.txt`, `g3fix_drv4.c`: neighbour duty 0.8, full-power rate 8 C/min, welds of 4.2 to 6.0 C/min, 300 seeds, margin off): trip mean/max in s, origin/dev, this round, with `span_rate`: 4.2 C/min 0.3 C noise 423/480, 484/540, 480/480; 4.2 C/min 2.0 C noise 453/600, 510/660, 496/660; 4.5 C/min 2.0 C noise 443/540, 498/600, 485/540; 6.0 C/min 480 both. **Not adopted**: it is clean but gains at most 14 s of mean delay and nothing at the worst run, and adopting it would need the noise-free `sim_at_e3q`, `sim_at_m1`, `sim_witness` and `sim_firing_eval` outputs re-compared; the numbers are recorded for a later round.
+8. **Data.** The noise grid of the table above (5220 runs, real build, `g3noise_sweep.py ... --modes 2`) is committed as `asbuilt_sweep_fix.csv`; it equals the table of the build above cell for cell (0 false guard 3 faults to 3.0 C; 2 / 360, 8 / 360, 4 / 120, 19 / 120 at 3.5 and 4.0 C). The older `sweep_main.csv` mode 2 rows are the scratch build of remedy A without the first-verdict coast exception and without this round's flags; they are not the as-built data. The weld rows of this round are `asbuilt_weld_fix.csv` (same rows and seeds as `asbuilt_weld_dev.csv`).
