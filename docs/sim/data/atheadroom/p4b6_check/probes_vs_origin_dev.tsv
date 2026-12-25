@@ -14,7 +14,7 @@ high_def_t80	DONE	948	0x0008E	42180	no	DONE	766	0x10346	51252	no	dwell ended at 
 high_def_t90	DONE	948	0x0008E	38230	no	DONE	805	0x10146	51612	on request	dwell ended at the 4 h maximum, stationary but u_inf not converged: midpoint of window mea
 high_pwr085	DONE	nan	0x00027	35613	no	DONE	nan	0x00027	35613	no	checkpoint stop: no headroom measured (or the run estimate is over 16 h); flagged checkpoi
 high_pwr120_t80	DONE	926	0x10146	45872	on request	DONE	926	0x10146	45872	on request	dwell measured at T_test (stationary, u_inf converged): K_i and w_i
-high_ramp150	DONE	990	0x4010146	55662	on request	DONE	958	0x40000C6	49670	no	zone 3 or a neighbour: element weak or dead, or at its reachable maximum, pinned in the dw
+high_ramp150	DONE	990	0x4010146	55662	on request	DONE	990	0x4010146	55662	on request	dwell measured at T_test (stationary, u_inf converged): K_i and w_i (identical to origin/dev since the plan skip)
 high_ramp600	DONE	1007	0x000C6	43540	no	DONE	983	0x00846	44530	no	the zones did not settle within 4 h of the hold at T_test: no dwell result
 high_ramp900	DONE	1007	0x000C6	43540	no	DONE	983	0x00846	44530	no	the zones did not settle within 4 h of the hold at T_test: no dwell result
 high_t100	DONE	931	0x10346	52542	no	DONE	931	0x10346	52542	no	dwell ended at the 4 h maximum without settling: flagged not soaked

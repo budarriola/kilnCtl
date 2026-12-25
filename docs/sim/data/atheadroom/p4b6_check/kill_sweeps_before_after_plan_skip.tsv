@@ -1,0 +1,193 @@
+mode	bracket	sensors	zone	power_left	delay_s	before_state	before_flags	before_end_s	before_level_C	before_peak_over_level_C	before_saveable	before_trip	after_state	after_flags	after_end_s	after_level_C	after_peak_over_level_C	after_saveable	after_trip	after_reason
+settle	high	on	0	0	120	NOT DONE	0x4000046	37251	958.2	12.5	no	false trip t=37251 s (10.35 h) ESP zone 	NOT DONE	0x4000046	39896	990.3	15.5	no	false trip t=39896 s (11.08 h) ESP zone 	
+settle	high	on	0	0	600	NOT DONE	0x4000046	37611	958.2	8.6	no	false trip t=37611 s (10.45 h) ESP zone 	NOT DONE	0x4000046	40256	990.3	10.1	no	false trip t=40256 s (11.18 h) ESP zone 	
+settle	high	on	0	0	1800	NOT DONE	0x4000046	38811	958.2	6.3	no	false trip t=38811 s (10.78 h) ESP zone 	NOT DONE	0x4000046	41336	990.3	6.8	no	false trip t=41336 s (11.48 h) ESP zone 	
+settle	high	on	0	0	3600	NOT DONE	0x4000046	40611	958.2	5.6	no	false trip t=40611 s (11.28 h) ESP zone 	NOT DONE	0x4000046	43136	990.3	6.2	no	false trip t=43136 s (11.98 h) ESP zone 	
+settle	high	on	0	0.3	120	NOT DONE	0x4000046	37371	958.2	12.6	no	false trip t=37371 s (10.38 h) ESP zone 	NOT DONE	0x4000046	39837	990.3	15.6	no	false trip t=39837 s (11.07 h) ESP zone 	
+settle	high	on	0	0.3	600	NOT DONE	0x4000046	37731	958.2	8.7	no	false trip t=37731 s (10.48 h) ESP zone 	NOT DONE	0x4000046	40256	990.3	10.3	no	false trip t=40256 s (11.18 h) ESP zone 	
+settle	high	on	0	0.3	1800	NOT DONE	0x4000046	38811	958.2	6.5	no	false trip t=38811 s (10.78 h) ESP zone 	NOT DONE	0x4000046	41456	990.3	7.0	no	false trip t=41456 s (11.52 h) ESP zone 	
+settle	high	on	0	0.3	3600	NOT DONE	0x4000046	40611	958.2	5.7	no	false trip t=40611 s (11.28 h) ESP zone 	NOT DONE	0x4000046	43256	990.3	6.3	no	false trip t=43256 s (12.02 h) ESP zone 	
+settle	high	on	0	0.6	120	NOT DONE	0x4000046	37491	958.2	12.7	no	false trip t=37491 s (10.41 h) ESP zone 	NOT DONE	0x4000046	39956	990.3	15.7	no	false trip t=39956 s (11.10 h) ESP zone 	
+settle	high	on	0	0.6	600	NOT DONE	0x4000046	37851	958.2	8.8	no	false trip t=37851 s (10.51 h) ESP zone 	NOT DONE	0x4000046	40376	990.3	10.4	no	false trip t=40376 s (11.22 h) ESP zone 	
+settle	high	on	0	0.6	1800	NOT DONE	0x4000046	38931	958.2	6.6	no	false trip t=38931 s (10.81 h) ESP zone 	NOT DONE	0x4000046	41456	990.3	7.1	no	false trip t=41456 s (11.52 h) ESP zone 	
+settle	high	on	0	0.6	3600	NOT DONE	0x4000046	40731	958.2	5.8	no	false trip t=40731 s (11.31 h) ESP zone 	NOT DONE	0x4000046	43256	990.3	6.5	no	false trip t=43256 s (12.02 h) ESP zone 	
+settle	high	on	0	0.8	120	DONE	0x40000C6	50570	958.2	12.8	no		DONE	0x40000C6	47060	990.3	15.8	no		zone 1 or a neighbour: element weak or dead, or at its reachable maxim
+settle	high	on	0	0.8	600	DONE	0x40000C6	50480	958.2	8.9	no		DONE	0x40000C6	47190	990.3	10.5	no		zone 1 or a neighbour: element weak or dead, or at its reachable maxim
+settle	high	on	0	0.8	1800	DONE	0x40000C6	50590	958.2	6.6	no		DONE	0x40000C6	48020	990.3	7.2	no		zone 1 or a neighbour: element weak or dead, or at its reachable maxim
+settle	high	on	0	0.8	3600	DONE	0x40000C6	50580	958.2	5.9	no		DONE	0x40000C6	49110	990.3	6.6	no		zone 1 or a neighbour: element weak or dead, or at its reachable maxim
+settle	high	on	1	0	120	DONE	0x40000C6	38350	958.2	8.9	no		DONE	0x40000C6	40590	990.3	12.0	no		zone 3 or a neighbour: element weak or dead, or at its reachable maxim
+settle	high	on	1	0	600	DONE	0x40000C6	38670	958.2	4.0	no		DONE	0x40000C6	40860	990.3	6.3	no		zone 3 or a neighbour: element weak or dead, or at its reachable maxim
+settle	high	on	1	0	1800	DONE	0x40000C6	39710	958.2	1.5	no		DONE	0x40000C6	41880	990.3	2.7	no		zone 3 or a neighbour: element weak or dead, or at its reachable maxim
+settle	high	on	1	0	3600	DONE	0x40000C6	41470	958.2	1.1	no		DONE	0x40000C6	43570	990.3	2.0	no		zone 3 or a neighbour: element weak or dead, or at its reachable maxim
+settle	high	on	1	0.3	120	DONE	0x40000C6	41060	958.2	9.1	no		DONE	0x40000C6	40890	990.3	12.2	no		zone 3 or a neighbour: element weak or dead, or at its reachable maxim
+settle	high	on	1	0.3	600	DONE	0x40000C6	40980	958.2	4.9	no		DONE	0x40000C6	41100	990.3	6.6	no		zone 3 or a neighbour: element weak or dead, or at its reachable maxim
+settle	high	on	1	0.3	1800	DONE	0x40000C6	41570	958.2	2.5	no		DONE	0x40000C6	42000	990.3	3.2	no		zone 3 or a neighbour: element weak or dead, or at its reachable maxim
+settle	high	on	1	0.3	3600	DONE	0x40000C6	42830	958.2	1.9	no		DONE	0x40000C6	43680	990.3	2.6	no		zone 3 or a neighbour: element weak or dead, or at its reachable maxim
+settle	high	on	1	0.6	120	DONE	0x4010146	47692	958.2	10.7	on request		DONE	0x40000C6	42890	990.3	13.7	no		zone 3 or a neighbour: element weak or dead, or at its reachable maxim
+settle	high	on	1	0.6	600	DONE	0x4010146	47852	958.2	6.7	on request		DONE	0x40000C6	42930	990.3	8.3	no		zone 3 or a neighbour: element weak or dead, or at its reachable maxim
+settle	high	on	1	0.6	1800	DONE	0x4010146	48912	958.2	4.3	on request		DONE	0x40000C6	43070	990.3	4.9	no		zone 3 or a neighbour: element weak or dead, or at its reachable maxim
+settle	high	on	1	0.6	3600	DONE	0x4010146	50002	958.2	3.6	on request		DONE	0x40000C6	44240	990.3	4.3	no		zone 3 or a neighbour: element weak or dead, or at its reachable maxim
+settle	high	on	1	0.8	120	DONE	0x40000C6	46420	958.2	11.8	no		DONE	0x4010146	53602	990.3	14.8	on request		dwell measured at T_test (stationary, u_inf converged): K_i and w_i
+settle	high	on	1	0.8	600	DONE	0x40000C6	46380	958.2	7.8	no		DONE	0x4010146	53572	990.3	9.4	on request		dwell measured at T_test (stationary, u_inf converged): K_i and w_i
+settle	high	on	1	0.8	1800	DONE	0x40000C6	46050	958.2	5.5	no		DONE	0x4010146	51852	990.3	6.1	on request		dwell measured at T_test (stationary, u_inf converged): K_i and w_i
+settle	high	on	1	0.8	3600	DONE	0x40000C6	44890	958.2	4.8	no		DONE	0x40000C6	47710	990.3	5.5	no		zone 3 or a neighbour: element weak or dead, or at its reachable maxim
+settle	high	on	2	0	120	NOT DONE	0x4000046	37014	958.2	12.6	no	false trip t=37014 s (10.28 h) ESP zone 	NOT DONE	0x4000046	39701	990.3	15.4	no	false trip t=39701 s (11.03 h) ESP zone 	
+settle	high	on	2	0	600	NOT DONE	0x4000046	37554	958.2	8.7	no	false trip t=37554 s (10.43 h) ESP zone 	NOT DONE	0x4000046	40181	990.3	10.1	no	false trip t=40181 s (11.16 h) ESP zone 	
+settle	high	on	2	0	1800	NOT DONE	0x4000046	38754	958.2	6.3	no	false trip t=38754 s (10.77 h) ESP zone 	NOT DONE	0x4000046	41280	990.3	6.8	no		zone 3 or a neighbour: element weak or dead, or TC out of place
+settle	high	on	2	0	3600	NOT DONE	0x4000046	40554	958.2	5.6	no	false trip t=40554 s (11.27 h) ESP zone 	NOT DONE	0x4000046	43100	990.3	6.2	no		zone 3 or a neighbour: element weak or dead, or TC out of place
+settle	high	on	2	0.3	120	NOT DONE	0x4000046	37014	958.2	12.7	no	false trip t=37014 s (10.28 h) ESP zone 	NOT DONE	0x4000046	39701	990.3	15.5	no	false trip t=39701 s (11.03 h) ESP zone 	
+settle	high	on	2	0.3	600	NOT DONE	0x4000046	37554	958.2	8.8	no	false trip t=37554 s (10.43 h) ESP zone 	NOT DONE	0x4000046	40181	990.3	10.2	no	false trip t=40181 s (11.16 h) ESP zone 	
+settle	high	on	2	0.3	1800	NOT DONE	0x4000046	38754	958.2	6.5	no	false trip t=38754 s (10.77 h) ESP zone 	NOT DONE	0x4000046	41320	990.3	7.0	no		zone 3 or a neighbour: element weak or dead, or TC out of place
+settle	high	on	2	0.3	3600	NOT DONE	0x4000046	40554	958.2	5.7	no	false trip t=40554 s (11.27 h) ESP zone 	NOT DONE	0x4000046	43140	990.3	6.3	no		zone 3 or a neighbour: element weak or dead, or TC out of place
+settle	high	on	2	0.6	120	NOT DONE	0x4000046	37014	958.2	12.8	no	false trip t=37014 s (10.28 h) ESP zone 	NOT DONE	0x4000046	39641	990.3	15.7	no	false trip t=39641 s (11.01 h) ESP zone 	
+settle	high	on	2	0.6	600	NOT DONE	0x4000046	37494	958.2	8.9	no	false trip t=37494 s (10.41 h) ESP zone 	NOT DONE	0x4000046	40181	990.3	10.4	no	false trip t=40181 s (11.16 h) ESP zone 	
+settle	high	on	2	0.6	1800	NOT DONE	0x4000046	38754	958.2	6.6	no	false trip t=38754 s (10.77 h) ESP zone 	NOT DONE	0x4000046	41384	990.3	7.1	no	false trip t=41384 s (11.50 h) ESP zone 	
+settle	high	on	2	0.6	3600	NOT DONE	0x4000046	40554	958.2	5.8	no	false trip t=40554 s (11.27 h) ESP zone 	NOT DONE	0x4000046	43190	990.3	6.5	no	false trip t=43190 s (12.00 h) ESP zone 	
+settle	high	on	2	0.8	120	NOT DONE	0x4000046	37314	958.2	12.8	no	false trip t=37314 s (10.37 h) ESP zone 	NOT DONE	0x4000046	39821	990.3	15.7	no	false trip t=39821 s (11.06 h) ESP zone 	
+settle	high	on	2	0.8	600	NOT DONE	0x4000046	37674	958.2	8.9	no	false trip t=37674 s (10.46 h) ESP zone 	NOT DONE	0x4000046	40181	990.3	10.5	no	false trip t=40181 s (11.16 h) ESP zone 	
+settle	high	on	2	0.8	1800	NOT DONE	0x4000046	38874	958.2	6.6	no	false trip t=38874 s (10.80 h) ESP zone 	NOT DONE	0x4000046	41384	990.3	7.2	no	false trip t=41384 s (11.50 h) ESP zone 	
+settle	high	on	2	0.8	3600	NOT DONE	0x4000046	40674	958.2	5.9	no	false trip t=40674 s (11.30 h) ESP zone 	NOT DONE	0x4000046	43190	990.3	6.6	no	false trip t=43190 s (12.00 h) ESP zone 	
+settle	high	off	0	0	120	NOT DONE	0x4000046	37251	958.2	12.5	no	false trip t=37251 s (10.35 h) ESP zone 	NOT DONE	0x4000046	39896	990.3	15.5	no	false trip t=39896 s (11.08 h) ESP zone 	
+settle	high	off	0	0	600	NOT DONE	0x4000046	37611	958.2	8.6	no	false trip t=37611 s (10.45 h) ESP zone 	NOT DONE	0x4000046	40256	990.3	10.1	no	false trip t=40256 s (11.18 h) ESP zone 	
+settle	high	off	0	0	1800	NOT DONE	0x4000046	38811	958.2	6.3	no	false trip t=38811 s (10.78 h) ESP zone 	NOT DONE	0x4000046	41336	990.3	6.8	no	false trip t=41336 s (11.48 h) ESP zone 	
+settle	high	off	0	0	3600	NOT DONE	0x4000046	40611	958.2	5.6	no	false trip t=40611 s (11.28 h) ESP zone 	NOT DONE	0x4000046	43136	990.3	6.2	no	false trip t=43136 s (11.98 h) ESP zone 	
+settle	high	off	0	0.3	120	NOT DONE	0x4000046	37371	958.2	12.6	no	false trip t=37371 s (10.38 h) ESP zone 	NOT DONE	0x4000046	39837	990.3	15.6	no	false trip t=39837 s (11.07 h) ESP zone 	
+settle	high	off	0	0.3	600	NOT DONE	0x4000046	37731	958.2	8.7	no	false trip t=37731 s (10.48 h) ESP zone 	NOT DONE	0x4000046	40256	990.3	10.3	no	false trip t=40256 s (11.18 h) ESP zone 	
+settle	high	off	0	0.3	1800	NOT DONE	0x4000046	38811	958.2	6.5	no	false trip t=38811 s (10.78 h) ESP zone 	NOT DONE	0x4000046	41456	990.3	7.0	no	false trip t=41456 s (11.52 h) ESP zone 	
+settle	high	off	0	0.3	3600	NOT DONE	0x4000046	40611	958.2	5.7	no	false trip t=40611 s (11.28 h) ESP zone 	NOT DONE	0x4000046	43256	990.3	6.3	no	false trip t=43256 s (12.02 h) ESP zone 	
+settle	high	off	0	0.6	120	NOT DONE	0x4000046	37491	958.2	12.7	no	false trip t=37491 s (10.41 h) ESP zone 	NOT DONE	0x4000046	39956	990.3	15.7	no	false trip t=39956 s (11.10 h) ESP zone 	
+settle	high	off	0	0.6	600	NOT DONE	0x4000046	37851	958.2	8.8	no	false trip t=37851 s (10.51 h) ESP zone 	NOT DONE	0x4000046	40376	990.3	10.4	no	false trip t=40376 s (11.22 h) ESP zone 	
+settle	high	off	0	0.6	1800	NOT DONE	0x4000046	38931	958.2	6.6	no	false trip t=38931 s (10.81 h) ESP zone 	NOT DONE	0x4000046	41456	990.3	7.1	no	false trip t=41456 s (11.52 h) ESP zone 	
+settle	high	off	0	0.6	3600	NOT DONE	0x4000046	40731	958.2	5.8	no	false trip t=40731 s (11.31 h) ESP zone 	NOT DONE	0x4000046	43256	990.3	6.5	no	false trip t=43256 s (12.02 h) ESP zone 	
+settle	high	off	0	0.8	120	NOT DONE	0x4000046	37851	958.2	12.8	no	false trip t=37851 s (10.51 h) ESP zone 	NOT DONE	0x4000046	40616	990.3	15.8	no	false trip t=40616 s (11.28 h) ESP zone 	
+settle	high	off	0	0.8	600	NOT DONE	0x4000046	38091	958.2	8.9	no	false trip t=38091 s (10.58 h) ESP zone 	NOT DONE	0x4000046	40736	990.3	10.5	no	false trip t=40736 s (11.32 h) ESP zone 	
+settle	high	off	0	0.8	1800	NOT DONE	0x4000046	39051	958.2	6.6	no	false trip t=39051 s (10.85 h) ESP zone 	NOT DONE	0x4000046	41696	990.3	7.2	no	false trip t=41696 s (11.58 h) ESP zone 	
+settle	high	off	0	0.8	3600	NOT DONE	0x4000046	40851	958.2	5.9	no	false trip t=40851 s (11.35 h) ESP zone 	NOT DONE	0x4000046	43376	990.3	6.6	no	false trip t=43376 s (12.05 h) ESP zone 	
+settle	high	off	1	0	120	NOT DONE	0x4000046	37554	958.2	8.9	no	false trip t=37554 s (10.43 h) ESP zone 	NOT DONE	0x4000046	40061	990.3	12.0	no	false trip t=40061 s (11.13 h) ESP zone 	
+settle	high	off	1	0	600	NOT DONE	0x4000046	37914	958.2	4.0	no	false trip t=37914 s (10.53 h) ESP zone 	NOT DONE	0x4000046	40301	990.3	6.3	no	false trip t=40301 s (11.19 h) ESP zone 	
+settle	high	off	1	0	1800	NOT DONE	0x4000046	38994	958.2	1.5	no	false trip t=38994 s (10.83 h) ESP zone 	NOT DONE	0x4000046	41384	990.3	2.7	no	false trip t=41384 s (11.50 h) ESP zone 	
+settle	high	off	1	0	3600	NOT DONE	0x4000046	40914	958.2	1.1	no	false trip t=40914 s (11.37 h) ESP zone 	NOT DONE	0x4000046	43310	990.3	2.0	no	false trip t=43310 s (12.03 h) ESP zone 	
+settle	high	off	1	0.3	120	NOT DONE	0x4000046	37674	958.2	9.1	no	false trip t=37674 s (10.46 h) ESP zone 	NOT DONE	0x4000046	40181	990.3	12.2	no	false trip t=40181 s (11.16 h) ESP zone 	
+settle	high	off	1	0.3	600	NOT DONE	0x4000046	38034	958.2	4.9	no	false trip t=38034 s (10.56 h) ESP zone 	NOT DONE	0x4000046	40422	990.3	6.6	no	false trip t=40422 s (11.23 h) ESP zone 	
+settle	high	off	1	0.3	1800	NOT DONE	0x4000046	39114	958.2	2.5	no	false trip t=39114 s (10.87 h) ESP zone 	NOT DONE	0x4000046	41384	990.3	3.2	no	false trip t=41384 s (11.50 h) ESP zone 	
+settle	high	off	1	0.3	3600	NOT DONE	0x4000046	41155	958.2	1.9	no	false trip t=41155 s (11.43 h) ESP zone 	NOT DONE	0x4000046	43430	990.3	2.6	no	false trip t=43430 s (12.06 h) ESP zone 	
+settle	high	off	1	0.6	120	NOT DONE	0x4000046	38155	958.2	10.7	no	false trip t=38155 s (10.60 h) ESP zone 	NOT DONE	0x4000046	40433	990.3	13.7	no	false trip t=40433 s (11.23 h) ESP zone 	
+settle	high	off	1	0.6	600	NOT DONE	0x4000046	38394	958.2	6.7	no	false trip t=38394 s (10.66 h) ESP zone 	NOT DONE	0x4000046	40541	990.3	8.3	no	false trip t=40541 s (11.26 h) ESP zone 	
+settle	high	off	1	0.6	1800	NOT DONE	0x4000046	39768	958.2	4.3	no	false trip t=39768 s (11.05 h) ESP zone 	NOT DONE	0x4000046	41384	990.3	4.9	no	false trip t=41384 s (11.50 h) ESP zone 	
+settle	high	off	1	0.6	3600	DONE	0x4010146	50002	958.2	3.6	on request		DONE	0x40000C6	44240	990.3	4.3	no		zone 3 or a neighbour: element weak or dead, or at its reachable maxim
+settle	high	off	1	0.8	120	DONE	0x40000C6	46420	958.2	11.8	no		NOT DONE	0x4000046	40544	990.3	14.8	no	false trip t=40544 s (11.26 h) ESP zone 	
+settle	high	off	1	0.8	600	DONE	0x40000C6	46380	958.2	7.8	no		NOT DONE	0x4000046	40661	990.3	9.4	no	false trip t=40661 s (11.29 h) ESP zone 	
+settle	high	off	1	0.8	1800	DONE	0x40000C6	46050	958.2	5.5	no		NOT DONE	0x4000046	41512	990.3	6.1	no	false trip t=41512 s (11.53 h) ESP zone 	
+settle	high	off	1	0.8	3600	DONE	0x40000C6	44890	958.2	4.8	no		DONE	0x40000C6	47710	990.3	5.5	no		zone 3 or a neighbour: element weak or dead, or at its reachable maxim
+settle	high	off	2	0	120	NOT DONE	0x4000046	37014	958.2	12.6	no	false trip t=37014 s (10.28 h) ESP zone 	NOT DONE	0x4000046	39701	990.3	15.4	no	false trip t=39701 s (11.03 h) ESP zone 	
+settle	high	off	2	0	600	NOT DONE	0x4000046	37554	958.2	8.7	no	false trip t=37554 s (10.43 h) ESP zone 	NOT DONE	0x4000046	40181	990.3	10.1	no	false trip t=40181 s (11.16 h) ESP zone 	
+settle	high	off	2	0	1800	NOT DONE	0x4000046	38754	958.2	6.3	no	false trip t=38754 s (10.77 h) ESP zone 	NOT DONE	0x4000046	41280	990.3	6.8	no		zone 3 or a neighbour: element weak or dead, or TC out of place
+settle	high	off	2	0	3600	NOT DONE	0x4000046	40554	958.2	5.6	no	false trip t=40554 s (11.27 h) ESP zone 	NOT DONE	0x4000046	43100	990.3	6.2	no		zone 3 or a neighbour: element weak or dead, or TC out of place
+settle	high	off	2	0.3	120	NOT DONE	0x4000046	37014	958.2	12.7	no	false trip t=37014 s (10.28 h) ESP zone 	NOT DONE	0x4000046	39701	990.3	15.5	no	false trip t=39701 s (11.03 h) ESP zone 	
+settle	high	off	2	0.3	600	NOT DONE	0x4000046	37554	958.2	8.8	no	false trip t=37554 s (10.43 h) ESP zone 	NOT DONE	0x4000046	40181	990.3	10.2	no	false trip t=40181 s (11.16 h) ESP zone 	
+settle	high	off	2	0.3	1800	NOT DONE	0x4000046	38754	958.2	6.5	no	false trip t=38754 s (10.77 h) ESP zone 	NOT DONE	0x4000046	41320	990.3	7.0	no		zone 3 or a neighbour: element weak or dead, or TC out of place
+settle	high	off	2	0.3	3600	NOT DONE	0x4000046	40554	958.2	5.7	no	false trip t=40554 s (11.27 h) ESP zone 	NOT DONE	0x4000046	43140	990.3	6.3	no		zone 3 or a neighbour: element weak or dead, or TC out of place
+settle	high	off	2	0.6	120	NOT DONE	0x4000046	37014	958.2	12.8	no	false trip t=37014 s (10.28 h) ESP zone 	NOT DONE	0x4000046	39641	990.3	15.7	no	false trip t=39641 s (11.01 h) ESP zone 	
+settle	high	off	2	0.6	600	NOT DONE	0x4000046	37494	958.2	8.9	no	false trip t=37494 s (10.41 h) ESP zone 	NOT DONE	0x4000046	40181	990.3	10.4	no	false trip t=40181 s (11.16 h) ESP zone 	
+settle	high	off	2	0.6	1800	NOT DONE	0x4000046	38754	958.2	6.6	no	false trip t=38754 s (10.77 h) ESP zone 	NOT DONE	0x4000046	41384	990.3	7.1	no	false trip t=41384 s (11.50 h) ESP zone 	
+settle	high	off	2	0.6	3600	NOT DONE	0x4000046	40554	958.2	5.8	no	false trip t=40554 s (11.27 h) ESP zone 	NOT DONE	0x4000046	43190	990.3	6.5	no	false trip t=43190 s (12.00 h) ESP zone 	
+settle	high	off	2	0.8	120	NOT DONE	0x4000046	37314	958.2	12.8	no	false trip t=37314 s (10.37 h) ESP zone 	NOT DONE	0x4000046	39821	990.3	15.7	no	false trip t=39821 s (11.06 h) ESP zone 	
+settle	high	off	2	0.8	600	NOT DONE	0x4000046	37674	958.2	8.9	no	false trip t=37674 s (10.46 h) ESP zone 	NOT DONE	0x4000046	40181	990.3	10.5	no	false trip t=40181 s (11.16 h) ESP zone 	
+settle	high	off	2	0.8	1800	NOT DONE	0x4000046	38874	958.2	6.6	no	false trip t=38874 s (10.80 h) ESP zone 	NOT DONE	0x4000046	41384	990.3	7.2	no	false trip t=41384 s (11.50 h) ESP zone 	
+settle	high	off	2	0.8	3600	NOT DONE	0x4000046	40674	958.2	5.9	no	false trip t=40674 s (11.30 h) ESP zone 	NOT DONE	0x4000046	43190	990.3	6.6	no	false trip t=43190 s (12.00 h) ESP zone 	
+dwell	high	on	0	0	120	NOT DONE	0x4000046	46011	958.2	4.7	no	false trip t=46011 s (12.78 h) ESP zone 	NOT DONE	0x4000046	50936	990.3	4.4	no	false trip t=50936 s (14.15 h) ESP zone 	
+dwell	high	on	0	0	600	NOT DONE	0x4000046	46491	958.2	4.6	no	false trip t=46491 s (12.91 h) ESP zone 	NOT DONE	0x4000046	51416	990.3	4.3	no	false trip t=51416 s (14.28 h) ESP zone 	
+dwell	high	on	0	0	1800	NOT DONE	0x4000046	47691	958.2	4.6	no	false trip t=47691 s (13.25 h) ESP zone 	NOT DONE	0x4000046	52616	990.3	4.0	no	false trip t=52616 s (14.62 h) ESP zone 	
+dwell	high	on	0	0	3600	DONE	0x40000C6	49400	958.2	4.4	no		NOT DONE	0x4000046	54416	990.3	3.8	no	false trip t=54416 s (15.12 h) ESP zone 	
+dwell	high	on	0	0.3	120	NOT DONE	0x4000046	46011	958.2	4.8	no	false trip t=46011 s (12.78 h) ESP zone 	NOT DONE	0x4000046	51056	990.3	4.5	no	false trip t=51056 s (14.18 h) ESP zone 	
+dwell	high	on	0	0.3	600	NOT DONE	0x4000046	46491	958.2	4.7	no	false trip t=46491 s (12.91 h) ESP zone 	NOT DONE	0x4000046	51536	990.3	4.4	no	false trip t=51536 s (14.32 h) ESP zone 	
+dwell	high	on	0	0.3	1800	NOT DONE	0x4000046	47691	958.2	4.7	no	false trip t=47691 s (13.25 h) ESP zone 	NOT DONE	0x4000046	52736	990.3	4.2	no	false trip t=52736 s (14.65 h) ESP zone 	
+dwell	high	on	0	0.3	3600	DONE	0x40000C6	49450	958.2	4.5	no		NOT DONE	0x4000046	54536	990.3	4.0	no	false trip t=54536 s (15.15 h) ESP zone 	
+dwell	high	on	0	0.6	120	NOT DONE	0x4000046	46011	958.2	4.9	no	false trip t=46011 s (12.78 h) ESP zone 	NOT DONE	0x4000046	51056	990.3	4.7	no	false trip t=51056 s (14.18 h) ESP zone 	
+dwell	high	on	0	0.6	600	NOT DONE	0x4000046	46491	958.2	4.8	no	false trip t=46491 s (12.91 h) ESP zone 	NOT DONE	0x4000046	51536	990.3	4.6	no	false trip t=51536 s (14.32 h) ESP zone 	
+dwell	high	on	0	0.6	1800	NOT DONE	0x4000046	47691	958.2	4.8	no	false trip t=47691 s (13.25 h) ESP zone 	NOT DONE	0x4000046	52736	990.3	4.3	no	false trip t=52736 s (14.65 h) ESP zone 	
+dwell	high	on	0	0.6	3600	DONE	0x40000C6	49480	958.2	4.6	no		NOT DONE	0x4000046	54536	990.3	4.1	no	false trip t=54536 s (15.15 h) ESP zone 	
+dwell	high	on	0	0.8	120	DONE	0x40000C6	46770	958.2	5.0	no		NOT DONE	0x4000046	51920	990.3	4.8	no		zone 1 or a neighbour: element weak or dead, or TC out of place
+dwell	high	on	0	0.8	600	DONE	0x40000C6	47180	958.2	4.9	no		NOT DONE	0x4000046	52400	990.3	4.6	no		zone 1 or a neighbour: element weak or dead, or TC out of place
+dwell	high	on	0	0.8	1800	DONE	0x40000C6	48130	958.2	4.9	no		NOT DONE	0x4000046	53550	990.3	4.4	no		zone 1 or a neighbour: element weak or dead, or TC out of place
+dwell	high	on	0	0.8	3600	DONE	0x40000C6	49600	958.2	4.7	no		NOT DONE	0x4000046	55290	990.3	4.2	no		zone 1 or a neighbour: element weak or dead, or TC out of place
+dwell	high	on	1	0	120	DONE	0x40000C6	46120	958.2	1.9	no		NOT DONE	0x4000046	51740	990.3	1.4	no		zone 3 or a neighbour: element weak or dead, or TC out of place
+dwell	high	on	1	0	600	DONE	0x40000C6	46530	958.2	1.9	no		NOT DONE	0x4000046	52210	990.3	1.3	no		zone 3 or a neighbour: element weak or dead, or TC out of place
+dwell	high	on	1	0	1800	DONE	0x40000C6	47660	958.2	2.0	no		NOT DONE	0x4000046	53380	990.3	1.1	no		zone 3 or a neighbour: element weak or dead, or TC out of place
+dwell	high	on	1	0	3600	DONE	0x40000C6	49280	958.2	2.1	no		NOT DONE	0x4000046	55160	990.3	0.9	no		zone 3 or a neighbour: element weak or dead, or TC out of place
+dwell	high	on	1	0.3	120	DONE	0x40000C6	46140	958.2	1.9	no		NOT DONE	0x4000046	52120	990.3	1.4	no		zone 3 or a neighbour: element weak or dead, or TC out of place
+dwell	high	on	1	0.3	600	DONE	0x40000C6	46600	958.2	1.9	no		NOT DONE	0x4000046	52580	990.3	1.3	no		zone 3 or a neighbour: element weak or dead, or TC out of place
+dwell	high	on	1	0.3	1800	DONE	0x40000C6	47710	958.2	2.0	no		NOT DONE	0x4000046	53740	990.3	1.1	no		zone 3 or a neighbour: element weak or dead, or TC out of place
+dwell	high	on	1	0.3	3600	DONE	0x40000C6	49320	958.2	2.1	no		NOT DONE	0x4000046	55490	990.3	0.9	no		zone 3 or a neighbour: element weak or dead, or TC out of place
+dwell	high	on	1	0.6	120	DONE	0x40000C6	46290	958.2	2.7	no		DONE	0x4010146	55662	990.3	2.7	on request		dwell measured at T_test (stationary, u_inf converged): K_i and w_i
+dwell	high	on	1	0.6	600	DONE	0x40000C6	46740	958.2	2.6	no		DONE	0x4010146	55662	990.3	2.5	on request		dwell measured at T_test (stationary, u_inf converged): K_i and w_i
+dwell	high	on	1	0.6	1800	DONE	0x40000C6	47820	958.2	2.7	no		DONE	0x4010346	57602	990.3	2.3	no		whole-run limit of 16 h reached in the dwell: flagged dwell result
+dwell	high	on	1	0.6	3600	DONE	0x40000C6	49360	958.2	2.5	no		DONE	0x4010346	57602	990.3	2.1	no		whole-run limit of 16 h reached in the dwell: flagged dwell result
+dwell	high	on	1	0.8	120	DONE	0x40000C6	46550	958.2	3.9	no		DONE	0x4010146	55662	990.3	3.8	on request		dwell measured at T_test (stationary, u_inf converged): K_i and w_i
+dwell	high	on	1	0.8	600	DONE	0x40000C6	46960	958.2	3.8	no		DONE	0x4010146	55662	990.3	3.6	on request		dwell measured at T_test (stationary, u_inf converged): K_i and w_i
+dwell	high	on	1	0.8	1800	DONE	0x40000C6	47970	958.2	3.8	no		DONE	0x4010346	57602	990.3	3.4	no		whole-run limit of 16 h reached in the dwell: flagged dwell result
+dwell	high	on	1	0.8	3600	DONE	0x40000C6	49490	958.2	3.6	no		DONE	0x4010346	57602	990.3	3.2	no		whole-run limit of 16 h reached in the dwell: flagged dwell result
+dwell	high	on	2	0	120	NOT DONE	0x4000046	45954	958.2	4.7	no	false trip t=45954 s (12.77 h) ESP zone 	NOT DONE	0x4000046	50990	990.3	4.4	no	false trip t=50990 s (14.16 h) ESP zone 	
+dwell	high	on	2	0	600	DONE	0x40000C6	46250	958.2	4.6	no		NOT DONE	0x4000046	51430	990.3	4.3	no		zone 3 or a neighbour: element weak or dead, or TC out of place
+dwell	high	on	2	0	1800	DONE	0x40000C6	47420	958.2	4.6	no		NOT DONE	0x4000046	52620	990.3	4.0	no		zone 3 or a neighbour: element weak or dead, or TC out of place
+dwell	high	on	2	0	3600	DONE	0x40000C6	49170	958.2	4.4	no		NOT DONE	0x4000046	54410	990.3	3.8	no		zone 3 or a neighbour: element weak or dead, or TC out of place
+dwell	high	on	2	0.3	120	NOT DONE	0x4000046	45954	958.2	4.8	no	false trip t=45954 s (12.77 h) ESP zone 	NOT DONE	0x4000046	50990	990.3	4.5	no	false trip t=50990 s (14.16 h) ESP zone 	
+dwell	high	on	2	0.3	600	DONE	0x40000C6	46260	958.2	4.7	no		NOT DONE	0x4000046	51470	990.3	4.4	no	false trip t=51470 s (14.30 h) ESP zone 	
+dwell	high	on	2	0.3	1800	DONE	0x40000C6	47430	958.2	4.7	no		NOT DONE	0x4000046	52670	990.3	4.1	no	false trip t=52670 s (14.63 h) ESP zone 	zone 3 or a neighbour: element weak or dead, or TC out of place
+dwell	high	on	2	0.3	3600	DONE	0x40000C6	49170	958.2	4.5	no		NOT DONE	0x4000046	54460	990.3	4.0	no		zone 3 or a neighbour: element weak or dead, or TC out of place
+dwell	high	on	2	0.6	120	NOT DONE	0x4000046	45954	958.2	4.9	no	false trip t=45954 s (12.77 h) ESP zone 	NOT DONE	0x4000046	50990	990.3	4.7	no	false trip t=50990 s (14.16 h) ESP zone 	
+dwell	high	on	2	0.6	600	DONE	0x40000C6	46270	958.2	4.8	no		NOT DONE	0x4000046	51470	990.3	4.5	no	false trip t=51470 s (14.30 h) ESP zone 	
+dwell	high	on	2	0.6	1800	DONE	0x40000C6	47450	958.2	4.8	no		NOT DONE	0x4000046	52670	990.3	4.3	no	false trip t=52670 s (14.63 h) ESP zone 	
+dwell	high	on	2	0.6	3600	DONE	0x40000C6	49180	958.2	4.6	no		NOT DONE	0x4000046	54470	990.3	4.1	no	false trip t=54470 s (15.13 h) ESP zone 	
+dwell	high	on	2	0.8	120	NOT DONE	0x4000046	46074	958.2	5.0	no	false trip t=46074 s (12.80 h) ESP zone 	NOT DONE	0x4000046	51110	990.3	4.8	no	false trip t=51110 s (14.20 h) ESP zone 	
+dwell	high	on	2	0.8	600	DONE	0x40000C6	46320	958.2	4.9	no		NOT DONE	0x4000046	51590	990.3	4.6	no	false trip t=51590 s (14.33 h) ESP zone 	
+dwell	high	on	2	0.8	1800	DONE	0x40000C6	47490	958.2	4.9	no		NOT DONE	0x4000046	52792	990.3	4.4	no	false trip t=52792 s (14.66 h) ESP zone 	
+dwell	high	on	2	0.8	3600	DONE	0x40000C6	49190	958.2	4.7	no		NOT DONE	0x4000046	54470	990.3	4.2	no	false trip t=54470 s (15.13 h) ESP zone 	
+dwell	high	off	0	0	120	NOT DONE	0x4000046	46011	958.2	4.7	no	false trip t=46011 s (12.78 h) ESP zone 	NOT DONE	0x4000046	50936	990.3	4.4	no	false trip t=50936 s (14.15 h) ESP zone 	
+dwell	high	off	0	0	600	NOT DONE	0x4000046	46491	958.2	4.6	no	false trip t=46491 s (12.91 h) ESP zone 	NOT DONE	0x4000046	51416	990.3	4.3	no	false trip t=51416 s (14.28 h) ESP zone 	
+dwell	high	off	0	0	1800	NOT DONE	0x4000046	47691	958.2	4.6	no	false trip t=47691 s (13.25 h) ESP zone 	NOT DONE	0x4000046	52616	990.3	4.0	no	false trip t=52616 s (14.62 h) ESP zone 	
+dwell	high	off	0	0	3600	DONE	0x40000C6	49400	958.2	4.4	no		NOT DONE	0x4000046	54416	990.3	3.8	no	false trip t=54416 s (15.12 h) ESP zone 	
+dwell	high	off	0	0.3	120	NOT DONE	0x4000046	46011	958.2	4.8	no	false trip t=46011 s (12.78 h) ESP zone 	NOT DONE	0x4000046	51056	990.3	4.5	no	false trip t=51056 s (14.18 h) ESP zone 	
+dwell	high	off	0	0.3	600	NOT DONE	0x4000046	46491	958.2	4.7	no	false trip t=46491 s (12.91 h) ESP zone 	NOT DONE	0x4000046	51536	990.3	4.4	no	false trip t=51536 s (14.32 h) ESP zone 	
+dwell	high	off	0	0.3	1800	NOT DONE	0x4000046	47691	958.2	4.7	no	false trip t=47691 s (13.25 h) ESP zone 	NOT DONE	0x4000046	52736	990.3	4.2	no	false trip t=52736 s (14.65 h) ESP zone 	
+dwell	high	off	0	0.3	3600	DONE	0x40000C6	49450	958.2	4.5	no		NOT DONE	0x4000046	54536	990.3	4.0	no	false trip t=54536 s (15.15 h) ESP zone 	
+dwell	high	off	0	0.6	120	NOT DONE	0x4000046	46011	958.2	4.9	no	false trip t=46011 s (12.78 h) ESP zone 	NOT DONE	0x4000046	51056	990.3	4.7	no	false trip t=51056 s (14.18 h) ESP zone 	
+dwell	high	off	0	0.6	600	NOT DONE	0x4000046	46491	958.2	4.8	no	false trip t=46491 s (12.91 h) ESP zone 	NOT DONE	0x4000046	51536	990.3	4.6	no	false trip t=51536 s (14.32 h) ESP zone 	
+dwell	high	off	0	0.6	1800	NOT DONE	0x4000046	47691	958.2	4.8	no	false trip t=47691 s (13.25 h) ESP zone 	NOT DONE	0x4000046	52736	990.3	4.3	no	false trip t=52736 s (14.65 h) ESP zone 	
+dwell	high	off	0	0.6	3600	DONE	0x40000C6	49480	958.2	4.6	no		NOT DONE	0x4000046	54536	990.3	4.1	no	false trip t=54536 s (15.15 h) ESP zone 	
+dwell	high	off	0	0.8	120	NOT DONE	0x4000046	46131	958.2	5.0	no	false trip t=46131 s (12.81 h) ESP zone 	NOT DONE	0x4000046	51176	990.3	4.8	no	false trip t=51176 s (14.22 h) ESP zone 	
+dwell	high	off	0	0.8	600	NOT DONE	0x4000046	46611	958.2	4.9	no	false trip t=46611 s (12.95 h) ESP zone 	NOT DONE	0x4000046	51656	990.3	4.6	no	false trip t=51656 s (14.35 h) ESP zone 	
+dwell	high	off	0	0.8	1800	NOT DONE	0x4000046	47934	958.2	4.9	no	false trip t=47934 s (13.31 h) ESP zone 	NOT DONE	0x4000046	52856	990.3	4.4	no	false trip t=52856 s (14.68 h) ESP zone 	
+dwell	high	off	0	0.8	3600	DONE	0x40000C6	49600	958.2	4.7	no		NOT DONE	0x4000046	54656	990.3	4.2	no	false trip t=54656 s (15.18 h) ESP zone 	
+dwell	high	off	1	0	120	DONE	0x40000C6	46120	958.2	1.9	no		NOT DONE	0x4000046	51350	990.3	1.4	no	false trip t=51350 s (14.26 h) ESP zone 	
+dwell	high	off	1	0	600	DONE	0x40000C6	46530	958.2	1.9	no		NOT DONE	0x4000046	51830	990.3	1.3	no	false trip t=51830 s (14.40 h) ESP zone 	
+dwell	high	off	1	0	1800	DONE	0x40000C6	47660	958.2	2.0	no		NOT DONE	0x4000046	53030	990.3	1.1	no	false trip t=53030 s (14.73 h) ESP zone 	
+dwell	high	off	1	0	3600	DONE	0x40000C6	49280	958.2	2.1	no		NOT DONE	0x4000046	54834	990.3	0.9	no	false trip t=54834 s (15.23 h) ESP zone 	
+dwell	high	off	1	0.3	120	DONE	0x40000C6	46140	958.2	1.9	no		NOT DONE	0x4000046	51590	990.3	1.4	no	false trip t=51590 s (14.33 h) ESP zone 	
+dwell	high	off	1	0.3	600	DONE	0x40000C6	46600	958.2	1.9	no		NOT DONE	0x4000046	52070	990.3	1.3	no	false trip t=52070 s (14.46 h) ESP zone 	
+dwell	high	off	1	0.3	1800	DONE	0x40000C6	47710	958.2	2.0	no		NOT DONE	0x4000046	53150	990.3	1.1	no	false trip t=53150 s (14.76 h) ESP zone 	
+dwell	high	off	1	0.3	3600	DONE	0x40000C6	49320	958.2	2.1	no		NOT DONE	0x4000046	54951	990.3	0.9	no	false trip t=54951 s (15.26 h) ESP zone 	
+dwell	high	off	1	0.6	120	DONE	0x40000C6	46290	958.2	2.7	no		NOT DONE	0x4000046	52070	990.3	2.7	no	false trip t=52070 s (14.46 h) ESP zone 	
+dwell	high	off	1	0.6	600	DONE	0x40000C6	46740	958.2	2.6	no		NOT DONE	0x4000046	52550	990.3	2.5	no	false trip t=52550 s (14.60 h) ESP zone 	
+dwell	high	off	1	0.6	1800	DONE	0x40000C6	47820	958.2	2.7	no		NOT DONE	0x4000046	53631	990.3	2.3	no	false trip t=53631 s (14.90 h) ESP zone 	
+dwell	high	off	1	0.6	3600	DONE	0x40000C6	49360	958.2	2.5	no		NOT DONE	0x4000046	55311	990.3	2.1	no	false trip t=55311 s (15.36 h) ESP zone 	
+dwell	high	off	1	0.8	120	DONE	0x40000C6	46550	958.2	3.9	no		DONE	0x4010146	55662	990.3	3.8	on request		dwell measured at T_test (stationary, u_inf converged): K_i and w_i
+dwell	high	off	1	0.8	600	DONE	0x40000C6	46960	958.2	3.8	no		DONE	0x4010146	55662	990.3	3.6	on request		dwell measured at T_test (stationary, u_inf converged): K_i and w_i
+dwell	high	off	1	0.8	1800	DONE	0x40000C6	47970	958.2	3.8	no		DONE	0x4010346	57602	990.3	3.4	no		whole-run limit of 16 h reached in the dwell: flagged dwell result
+dwell	high	off	1	0.8	3600	DONE	0x40000C6	49490	958.2	3.6	no		DONE	0x4010346	57602	990.3	3.2	no		whole-run limit of 16 h reached in the dwell: flagged dwell result
+dwell	high	off	2	0	120	NOT DONE	0x4000046	45954	958.2	4.7	no	false trip t=45954 s (12.77 h) ESP zone 	NOT DONE	0x4000046	50990	990.3	4.4	no	false trip t=50990 s (14.16 h) ESP zone 	
+dwell	high	off	2	0	600	DONE	0x40000C6	46250	958.2	4.6	no		NOT DONE	0x4000046	51430	990.3	4.3	no		zone 3 or a neighbour: element weak or dead, or TC out of place
+dwell	high	off	2	0	1800	DONE	0x40000C6	47420	958.2	4.6	no		NOT DONE	0x4000046	52620	990.3	4.0	no		zone 3 or a neighbour: element weak or dead, or TC out of place
+dwell	high	off	2	0	3600	DONE	0x40000C6	49170	958.2	4.4	no		NOT DONE	0x4000046	54410	990.3	3.8	no		zone 3 or a neighbour: element weak or dead, or TC out of place
+dwell	high	off	2	0.3	120	NOT DONE	0x4000046	45954	958.2	4.8	no	false trip t=45954 s (12.77 h) ESP zone 	NOT DONE	0x4000046	50990	990.3	4.5	no	false trip t=50990 s (14.16 h) ESP zone 	
+dwell	high	off	2	0.3	600	DONE	0x40000C6	46260	958.2	4.7	no		NOT DONE	0x4000046	51470	990.3	4.4	no	false trip t=51470 s (14.30 h) ESP zone 	
+dwell	high	off	2	0.3	1800	DONE	0x40000C6	47430	958.2	4.7	no		NOT DONE	0x4000046	52670	990.3	4.1	no	false trip t=52670 s (14.63 h) ESP zone 	zone 3 or a neighbour: element weak or dead, or TC out of place
+dwell	high	off	2	0.3	3600	DONE	0x40000C6	49170	958.2	4.5	no		NOT DONE	0x4000046	54460	990.3	4.0	no		zone 3 or a neighbour: element weak or dead, or TC out of place
+dwell	high	off	2	0.6	120	NOT DONE	0x4000046	45954	958.2	4.9	no	false trip t=45954 s (12.77 h) ESP zone 	NOT DONE	0x4000046	50990	990.3	4.7	no	false trip t=50990 s (14.16 h) ESP zone 	
+dwell	high	off	2	0.6	600	DONE	0x40000C6	46270	958.2	4.8	no		NOT DONE	0x4000046	51470	990.3	4.5	no	false trip t=51470 s (14.30 h) ESP zone 	
+dwell	high	off	2	0.6	1800	DONE	0x40000C6	47450	958.2	4.8	no		NOT DONE	0x4000046	52670	990.3	4.3	no	false trip t=52670 s (14.63 h) ESP zone 	
+dwell	high	off	2	0.6	3600	DONE	0x40000C6	49180	958.2	4.6	no		NOT DONE	0x4000046	54470	990.3	4.1	no	false trip t=54470 s (15.13 h) ESP zone 	
+dwell	high	off	2	0.8	120	NOT DONE	0x4000046	46074	958.2	5.0	no	false trip t=46074 s (12.80 h) ESP zone 	NOT DONE	0x4000046	51110	990.3	4.8	no	false trip t=51110 s (14.20 h) ESP zone 	
+dwell	high	off	2	0.8	600	DONE	0x40000C6	46320	958.2	4.9	no		NOT DONE	0x4000046	51590	990.3	4.6	no	false trip t=51590 s (14.33 h) ESP zone 	
+dwell	high	off	2	0.8	1800	DONE	0x40000C6	47490	958.2	4.9	no		NOT DONE	0x4000046	52792	990.3	4.4	no	false trip t=52792 s (14.66 h) ESP zone 	
+dwell	high	off	2	0.8	3600	DONE	0x40000C6	49190	958.2	4.7	no		NOT DONE	0x4000046	54470	990.3	4.2	no	false trip t=54470 s (15.13 h) ESP zone 	

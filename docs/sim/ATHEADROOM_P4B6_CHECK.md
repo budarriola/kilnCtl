@@ -15,6 +15,8 @@ Re-run of item 3 (58 probes), the 16 cells and the one-zone rows against origin/
 - Kill sweeps (before and after each change, 384 runs each, `kill_settle_sweep.tsv`, `kill_dwell_sweep.tsv`, raw rows `*_raw.jsonl`): SETTLE, seven dead-middle-element rows end as a flagged test stop 130 to 1600 s later; DWELL, every changed row is an abort that becomes a flagged test stop at the same second; no dead element ends saveable, peak true element at most 8.9 C (SETTLE changed rows) and 5.0 C (DWELL) over the level. Host-simulated, everything above about 600 C extrapolated.
 - Three weak-element e3q rows go from saveable on request to refused under B6 (section 9 table).
 
+Update 2026-12-25 (review fix round, `ATHEADROOM_DESIGN.md` section 9.2): B6 is skipped once the checkpoint planned a lower level, so `high_ramp150` equals origin/dev again (990 C, saveable on request) and the 58-probe list has no probe saveable on origin/dev and not now; the other 57 probes, the 16 cells, m1 and e3q are identical to the numbers above, and the nom kill sweeps too. The high ramp-150 kill sweeps behave as origin/dev (no lowering; `kill_sweeps_before_after_plan_skip.tsv`).
+
 Data of the update (`data/atheadroom/p4b6_check/`): `kill_settle_sweep.tsv`, `kill_dwell_sweep.tsv` (192 pairs each, before and after) and their raw rows `*_raw.jsonl`; `probes_vs_origin_dev.tsv`; `cells_origin_dev_vs_new.tsv`; scripts `scripts/ks_settle_mode1_and_dwell_mode2.py` (`KILN_TUBE_BDKILL` mode 1 = SETTLE, 2 = DWELL; paths are those of the scratch worktrees), `ks3.py`, `summ.py`, `probes.py`, `cells_run.py`, `kr.py`.
 
 ## 1. Nom cone 6 firing (`firings_cone6_cone04.txt`, `stored_sets.txt`)
