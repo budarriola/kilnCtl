@@ -1,0 +1,33 @@
+-EXIT 0
++EXIT 1
++  FAIL C:\wt\g3noise_jd1esd\firmware\KilnFW\App\test\test_thermal_guard.c:2613: g3lag (b) ...after the 300 s rate settle and two 60 s windows, long before the 20 C margin (tick 81)
++  FAIL C:\wt\g3noise_jd1esd\firmware\KilnFW\App\test\test_thermal_guard.c:2930: g3lag (e) no model, no autotune: the 300 s floor (rate path trips at about tick 42)
++  FAIL C:\wt\g3noise_jd1esd\firmware\KilnFW\App\test\test_thermal_guard.c:2932: g3lag (e) response 200 s: settle 2 x 200 = 400 s (factor 2, not 3)
++  FAIL C:\wt\g3noise_jd1esd\firmware\KilnFW\App\test\test_thermal_guard.c:2933: g3lag (e) a huge response is capped at 900 s
++  FAIL C:\wt\g3noise_jd1esd\firmware\KilnFW\App\test\test_thermal_guard.c:2947: g3lag (e2) 0.85 x the previous window is not decaying: trips
++  FAIL C:\wt\g3noise_jd1esd\firmware\KilnFW\App\test\test_thermal_guard.c:3072: g3lag (l) ...only after TWO complete 60 s windows (never on the first)
++  FAIL C:\wt\g3noise_jd1esd\firmware\KilnFW\App\test\test_thermal_guard.c:3138: g3lag (p) 1250 C, neighbours driven, model rate at temperature 4 C/min: a 3 C/min rise trips by rate (settle 120 s: about tick 24)
++  FAIL C:\wt\g3noise_jd1esd\firmware\KilnFW\App\test\test_thermal_guard.c:3164: g3lag (s) rate-path settle = 120 + (long - 120) x clamp((900 - T) / 300) at 500/600/750/900/1250 C for response unknown/200/450 s
++  FAIL C:\wt\g3noise_jd1esd\firmware\KilnFW\App\test\test_thermal_guard.c:3164: g3lag (s) rate-path settle = 120 + (long - 120) x clamp((900 - T) / 300) at 500/600/750/900/1250 C for response unknown/200/450 s
++  FAIL C:\wt\g3noise_jd1esd\firmware\KilnFW\App\test\test_thermal_guard.c:3164: g3lag (s) rate-path settle = 120 + (long - 120) x clamp((900 - T) / 300) at 500/600/750/900/1250 C for response unknown/200/450 s
++  FAIL C:\wt\g3noise_jd1esd\firmware\KilnFW\App\test\test_thermal_guard.c:3164: g3lag (s) rate-path settle = 120 + (long - 120) x clamp((900 - T) / 300) at 500/600/750/900/1250 C for response unknown/200/450 s
++  FAIL C:\wt\g3noise_jd1esd\firmware\KilnFW\App\test\test_thermal_guard.c:3164: g3lag (s) rate-path settle = 120 + (long - 120) x clamp((900 - T) / 300) at 500/600/750/900/1250 C for response unknown/200/450 s
++  FAIL C:\wt\g3noise_jd1esd\firmware\KilnFW\App\test\test_thermal_guard.c:3164: g3lag (s) rate-path settle = 120 + (long - 120) x clamp((900 - T) / 300) at 500/600/750/900/1250 C for response unknown/200/450 s
++  FAIL C:\wt\g3noise_jd1esd\firmware\KilnFW\App\test\test_thermal_guard.c:3164: g3lag (s) rate-path settle = 120 + (long - 120) x clamp((900 - T) / 300) at 500/600/750/900/1250 C for response unknown/200/450 s
++  FAIL C:\wt\g3noise_jd1esd\firmware\KilnFW\App\test\test_thermal_guard.c:3164: g3lag (s) rate-path settle = 120 + (long - 120) x clamp((900 - T) / 300) at 500/600/750/900/1250 C for response unknown/200/450 s
++  FAIL C:\wt\g3noise_jd1esd\firmware\KilnFW\App\test\test_thermal_guard.c:3164: g3lag (s) rate-path settle = 120 + (long - 120) x clamp((900 - T) / 300) at 500/600/750/900/1250 C for response unknown/200/450 s
++  FAIL C:\wt\g3noise_jd1esd\firmware\KilnFW\App\test\test_thermal_guard.c:3164: g3lag (s) rate-path settle = 120 + (long - 120) x clamp((900 - T) / 300) at 500/600/750/900/1250 C for response unknown/200/450 s
++  FAIL C:\wt\g3noise_jd1esd\firmware\KilnFW\App\test\test_thermal_guard.c:3164: g3lag (s) rate-path settle = 120 + (long - 120) x clamp((900 - T) / 300) at 500/600/750/900/1250 C for response unknown/200/450 s
++  FAIL C:\wt\g3noise_jd1esd\firmware\KilnFW\App\test\test_thermal_guard.c:3164: g3lag (s) rate-path settle = 120 + (long - 120) x clamp((900 - T) / 300) at 500/600/750/900/1250 C for response unknown/200/450 s
++  FAIL C:\wt\g3noise_jd1esd\firmware\KilnFW\App\test\test_thermal_guard.c:3164: g3lag (s) rate-path settle = 120 + (long - 120) x clamp((900 - T) / 300) at 500/600/750/900/1250 C for response unknown/200/450 s
++  FAIL C:\wt\g3noise_jd1esd\firmware\KilnFW\App\test\test_thermal_guard.c:3164: g3lag (s) rate-path settle = 120 + (long - 120) x clamp((900 - T) / 300) at 500/600/750/900/1250 C for response unknown/200/450 s
++  FAIL C:\wt\g3noise_jd1esd\firmware\KilnFW\App\test\test_thermal_guard.c:3164: g3lag (s) rate-path settle = 120 + (long - 120) x clamp((900 - T) / 300) at 500/600/750/900/1250 C for response unknown/200/450 s
++  FAIL C:\wt\g3noise_jd1esd\firmware\KilnFW\App\test\test_thermal_guard.c:3185: g3lag (s2) 1250 C weld, 2 C/min, model known: trips by rate at about tick 24
+-   builtin catalogue: 28 entries, 28 eligible sets, 14/18 rated cones equal the computed firing cone; 0.39 ms per cone-set selection
++   builtin catalogue: 28 entries, 28 eligible sets, 14/18 rated cones equal the computed firing cone; 0.57 ms per cone-set selection
+-   COOLCOST wzr_forecast, 3 zones, worst case: 0.45 us without the cool forecast, 1.60 us with it (ratio 3.6) [110945]
++   COOLCOST wzr_forecast, 3 zones, worst case: 0.35 us without the cool forecast, 1.30 us with it (ratio 3.7) [110945]
+-27684/27684 checks passed
+-all passed
++27661/27684 checks passed
++23 FAILURE(S)

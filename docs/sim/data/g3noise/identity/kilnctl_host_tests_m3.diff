@@ -1,0 +1,4 @@
+-   builtin catalogue: 28 entries, 28 eligible sets, 14/18 rated cones equal the computed firing cone; 0.39 ms per cone-set selection
++   builtin catalogue: 28 entries, 28 eligible sets, 14/18 rated cones equal the computed firing cone; 0.57 ms per cone-set selection
+-   COOLCOST wzr_forecast, 3 zones, worst case: 0.45 us without the cool forecast, 1.60 us with it (ratio 3.6) [110945]
++   COOLCOST wzr_forecast, 3 zones, worst case: 0.40 us without the cool forecast, 1.50 us with it (ratio 3.8) [110945]

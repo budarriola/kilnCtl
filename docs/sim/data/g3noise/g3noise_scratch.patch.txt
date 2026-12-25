@@ -1,0 +1,117 @@
+# G3NOISE scratch patch (measurement build, never shipped): env G3N_MODE 0 production, 1 confirm two windows (dropped probe), 2 A sliding 180 s span, 3 B noise-aware threshold, 4 C span plus noise-aware threshold; G3N_DBG=1/2 debug prints.
+# Apply on origin/dev 3dea77fcb thermal_guard.c/.h (git apply --ignore-whitespace). Mode 0 output is byte-identical to production (checked).
+diff --git a/firmware/KilnFW/App/drivers/control/thermal_guard.c b/firmware/KilnFW/App/drivers/control/thermal_guard.c
+index d89d57cf0..5b7890341 100644
+--- a/firmware/KilnFW/App/drivers/control/thermal_guard.c
++++ b/firmware/KilnFW/App/drivers/control/thermal_guard.c
+@@ -4,6 +4,7 @@
+ 
+ #include <math.h>
+ #include <stdarg.h>
++#include <stdlib.h>
+ #include <stdio.h>
+ #include <string.h>
+ 
+@@ -191,6 +192,18 @@ float thermal_guard_climb_window_floor_s(float tau_s, float dead_time_s, bool mo
+     return derived;
+ }
+ 
++/* G3NOISE scratch: G3N_MODE 0 production, 1 confirm two consecutive windows, 2 sliding 180 s span, 3 noise-aware threshold, 4 span plus noise-aware threshold; G3N_DBG=1 prints the guard 3 window lines, 2 every tick */
++static int g3n_mode_v = -1, g3n_dbg_v = 0;
++static double g3n_t = 0.0;
++static void g3n_init(void)
++{
++    if (g3n_mode_v < 0) {
++        const char *m = getenv("G3N_MODE");
++        g3n_mode_v = m ? atoi(m) : 0;
++        g3n_dbg_v = getenv("G3N_DBG") ? atoi(getenv("G3N_DBG")) : 0;
++    }
++}
++
+ void thermal_guard_reset(thermal_guard_state_t *state)
+ {
+     memset(state, 0, sizeof(*state));
+@@ -481,6 +494,8 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t
+     if (state->is_tripped) {
+         return false; /* already latched -- caller should have stopped driving anyway */
+     }
++    g3n_init();
++    g3n_t += in->dt_s; /* scratch clock: the guard's own call count in seconds (one-zone rows: the run second) */
+     /* TC sheath lead (zone tc_sheath_tau_s > 0): compensated minus raw
+      * reading. Non-finite reads as 0 so a bad estimate can never mask a raw
+      * trip. 0 (every zone without a tube) leaves every guard byte-identical. */
+@@ -960,9 +975,20 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t
+             state->ct_stale_s = 0.0f;
+             state->runaway_rate_baseline_valid = false;
+             state->runaway_prev_rate_valid = false;
++            state->g3n_n = 0; state->g3n_s2 = 0.0; state->g3n_confirm = 0; state->g3n_hn = 0; state->g3n_prev_sl_valid = false;
+             }
+         } else {
+             state->off_window_elapsed_s += in->dt_s;
++            if (!in->reading_held) {
++                if (state->g3n_n >= 2) {
++                    const double d2 = (double)in->measurement_c - 2.0 * (double)state->g3n_x1 + (double)state->g3n_x2;
++                    state->g3n_s2 += d2 * d2;
++                }
++                state->g3n_x2 = state->g3n_x1;
++                state->g3n_x1 = in->measurement_c;
++                state->g3n_n++;
++            }
++            if (g3n_dbg_v >= 2) printf("G3N tick t=%.0f el=%.0f m=%.2f duty=%.2f held=%d base=%.2f\n", g3n_t, (double)state->off_window_elapsed_s, (double)in->measurement_c, (double)in->commanded_duty, (int)in->reading_held, (double)state->runaway_baseline_c);
+             if (guard3_ct_step(state, in)) return true;
+             float delta = in->measurement_c - state->runaway_baseline_c;
+             float runaway_rate_cfg = effective_f(cfg->runaway_rate_c_per_min, RUNAWAY_RATE_C_PER_MIN);
+@@ -1022,6 +1048,33 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t
+                     }
+                     bool trip_rate = state->runaway_prev_rate_valid && !decaying && rate > runaway_rate_cfg &&
+                                      !rate_blocked;
++                    float g3n_thr = runaway_rate_cfg, g3n_sl = rate, g3n_sig = 0.0f;
++                    if (state->g3n_n - 2 >= 60) g3n_sig = (float)sqrt(state->g3n_s2 / (6.0 * (double)(state->g3n_n - 2)));
++                    if (g3n_mode_v == 2 || g3n_mode_v == 4) {
++                        /* sliding 180 s span evaluated at every window close; needs two earlier windows */
++                        const bool have = state->g3n_hn >= 2;
++                        if (have) {
++                            const float span = state->runaway_rate_elapsed_s + state->g3n_hd[0] + state->g3n_hd[1];
++                            g3n_sl = (in->measurement_c - state->g3n_hb[1]) / (span / 60.0f);
++                        }
++                        const bool dec2 = state->g3n_prev_sl_valid && g3n_sl < GUARD3_DECAY_KEEP * state->g3n_prev_sl;
++                        if (g3n_mode_v == 4 && have) {
++                            const float span_min = (state->runaway_rate_elapsed_s + state->g3n_hd[0] + state->g3n_hd[1]) / 60.0f;
++                            const float need = 3.0f * 1.4142f * g3n_sig / span_min; /* 3 sigma of the span slope */
++                            if (g3n_sig > 0.0f && need > g3n_thr) g3n_thr = need;
++                        }
++                        trip_rate = have && !dec2 && g3n_sl > g3n_thr && !rate_blocked;
++                        if (have) { state->g3n_prev_sl = g3n_sl; state->g3n_prev_sl_valid = true; }
++                        state->g3n_hb[1] = state->g3n_hb[0]; state->g3n_hd[1] = state->g3n_hd[0];
++                        state->g3n_hb[0] = state->runaway_rate_baseline_c; state->g3n_hd[0] = state->runaway_rate_elapsed_s;
++                        state->g3n_hn++;
++                    }
++                    if (g3n_mode_v == 3) {
++                        if (g3n_sig > 0.0f && 3.0f * 1.4142f * g3n_sig > g3n_thr) g3n_thr = 3.0f * 1.4142f * g3n_sig;
++                        trip_rate = state->runaway_prev_rate_valid && !decaying && rate > g3n_thr && !rate_blocked;
++                    }
++                    if (g3n_dbg_v >= 1) printf("G3N WIN t=%.0f el=%.0f m=%.2f delta=%.2f rate=%.3f sl=%.3f prev=%.3f pv=%d decaying=%d coupled=%d blocked=%d thr=%.2f sig=%.3f settle=%.0f trip=%d margin_cfg=%.1f\n", g3n_t, (double)state->off_window_elapsed_s, (double)in->measurement_c, (double)delta, (double)rate, (double)g3n_sl, (double)state->runaway_prev_rate_c_per_min, (int)state->runaway_prev_rate_valid, (int)decaying, (int)coupled, (int)rate_blocked, (double)g3n_thr, (double)g3n_sig, (double)state->runaway_rate_settle_s, (int)trip_rate, (double)runaway_margin_cfg);
++                    if (g3n_mode_v == 1) { if (trip_rate) { state->g3n_confirm++; trip_rate = state->g3n_confirm >= 2; } else state->g3n_confirm = 0; }
+                     float tripped_s = state->off_window_elapsed_s;
+                     state->runaway_prev_rate_c_per_min = rate;
+                     state->runaway_prev_rate_valid = true;
+diff --git a/firmware/KilnFW/App/drivers/control/thermal_guard.h b/firmware/KilnFW/App/drivers/control/thermal_guard.h
+index 4963aa72f..ca863529a 100644
+--- a/firmware/KilnFW/App/drivers/control/thermal_guard.h
++++ b/firmware/KilnFW/App/drivers/control/thermal_guard.h
+@@ -551,6 +551,15 @@ typedef struct {
+     float ct_stale_s;                  /* g3lag L8: consecutive seconds the CT link data was stale */
+     bool  g3_margin_widened;           /* G3MARGIN: the margin carried the CT extra on the last fresh tick of this window */
+     float runaway_rate_settle_s;       /* g3lag M3: rate-path settle, latched at the start of each heat-off window */
++    /* G3NOISE scratch (never shipped): */
++    float g3n_x1, g3n_x2;              /* last two readings (second differences) */
++    int   g3n_n;                       /* readings seen in this heat-off window */
++    double g3n_s2;                     /* sum of squared second differences */
++    int   g3n_confirm;                 /* consecutive qualifying rate windows */
++    int   g3n_hn;                      /* sliding-span history: windows closed */
++    float g3n_hb[2], g3n_hd[2];        /* baselines and durations of the last two windows */
++    float g3n_prev_sl;                 /* previous sliding rate */
++    bool  g3n_prev_sl_valid;
+ 
+     /* Guard 4: at_setpoint_window_active latches true once the zone has ever
+      * settled within DRIFT_HYSTERESIS_C of setpoint; at_setpoint_elapsed_s

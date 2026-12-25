@@ -1,0 +1,169 @@
+# G3NOISE: guard 3 welded-relay false fault under reading noise, no current sensor
+
+Host simulation only; no kiln or board was touched. Package G3NOISE, 2026-12-25, base origin/dev 3dea77fcb. Measurement and remedy proposal: **no shipped code changed**
+(`thermal_guard.c/.h` are untouched; the remedies exist as patch text only, `docs/sim/data/g3noise/*.patch.txt`). Every number is a sim number; the real kiln was not measured.
+
+## 1. Summary
+
+- Cause: guard 3's RATE path (`thermal_guard.c` lines 1014 to 1031 at 3dea77fcb) trips when one 60 s window of the reading rises by more than 1.0 C/min, in two consecutive windows that are not decaying, while the relay has been rendered off for the settle time.
+  With uniform reading noise of p-p `N` C the difference of two readings one window apart reaches `N` C, so noise alone can exceed 1.0 C/min once `N` is above 1.0 C (it cannot at 1.0 C or less: the difference never exceeds `N`). The rate path has no noise allowance and no confirm count.
+- The exposure is **not specific to weak kilns**. The onezone1a sweep only re-ran the 62 weak rows that finish short, so it saw 4. Over a wider grid (section 4) production guard 3 faults a healthy kiln with no current sensor in 130 of 360 one-zone runs and 76 of 120 three-zone runs at 2 C p-p (20 seeds each); at 1.0 C and below it never does. The ownerkiln nom plant never false-trips guard 3 on its h10 cone 6 row, but it ends on guard 1 under noise (section 4).
+- Recommendation (section 7): remedy C (180 s sliding span plus a noise-aware threshold). 0 false faults in all 5220 runs of the grid (production 1548 of 5220, mode 1 31, A 33, B 0), +60 s on a real welded-relay detection at the default 0.3 C noise and at most +180 s / +4 C at 2 C noise; noise-free sim outputs unchanged except the pinned tick counts of 8 g3lag unit-test groups and the welded-SSR rows of the tube study.
+
+## 2. Reproduction and timeline (task 1)
+
+Harness: `sim_realexec` built from 3dea77fcb with the scratch patch (`g3noise_scratch.patch.txt`, mode 0 = production; mode 0 output is byte-identical to the unpatched build, checked on a row); the onezone1a noise sweep's environment (`RX_ONEZONE=1`, the `reh_v2_c*.txt` one-zone gains, `RX_PWR_X`, J7 shadow bias 0.4, `RX_NOCT=1`, `RX_NOISE_C=2`, default seed 0x1234567 = seed 0 here).
+All four rows reproduce: v2 22000 power 0.8 and v2 44000 power 0.9, each with cone 10 hold 0 and hold 10 min (profiles 2 and 16): **guard 3 fault at 6481 s = 1 h 48 min, true sensor node 118 C**, message "heat commanded off 420s but temperature rose -0.5C (rate 1.02C/min) -- possible welded relay". Timelines (every rate window close, the last 130 seconds of readings, duty, margin baseline): `docs/sim/data/g3noise/timeline_*.txt` (regenerate with `g3noise_timeline.py`).
+
+Row v2 22000 / 0.8 (the c10h0 and c10h10 rows are the same until the hold), the last heat-off stretch (armed at 6061 s, so `off_window_elapsed_s` counts from there):
+
+| run second | `off_window_elapsed_s` | reading C | window rate C/min | previous window rate | trip? |
+|---|---|---|---|---|---|
+| 6361 | 300 (rate settle ends, baseline taken) | about 121 | | | |
+| 6421 | 360 | 119.93 | -0.539 | invalid (first window) | no |
+| 6481 | 420 | 120.95 | **+1.016** (limit 1.0) | -0.539, not decaying | **trip** |
+
+The readings during those 120 s are 119.8 to 121.8 C (about +-1 C of noise around a true 118 to 120 C), commanded duty 0.06 to 0.17, `relay_held_off` true; the margin path is nowhere near (window delta -0.52 C against 20 C). In the v2 44000 / 0.9 rows the two windows are 6421 s (rate -0.562) and 6481 s (+1.016).
+Earlier windows of the same firing close at 4861, 5521, 5581, 5641 s with rates 0.22, 0.39, -0.28, -0.18 (seed 0): the guard is exposed to a fresh draw each minute of every heat-off stretch.
+
+## 3. The path and why these kilns, at this point of the firing (task 2)
+
+Path (3dea77fcb numbering): arming `thermal_guard.c:907` (`commanded_duty <= 0 || relay_held_off`), rate settle `:996`, window close `:1012`, rate `:1014`, `decaying` `:1016`, `rate_blocked` (only with a current sensor that showed current, `ct_veto`) `:1018`, trip condition `:1023-1024`
+(`runaway_prev_rate_valid && !decaying && rate > runaway_rate_cfg && !rate_blocked`), trip `:1031`; threshold `RUNAWAY_RATE_C_PER_MIN = 1.0` (`:29`), window `GUARD3_RATE_WINDOW_S = 60` (`:35`), settle `GUARD3_UNKNOWN_SETTLE_S = 300` (`:31`).
+The noise satisfies `rate > 1.0`: a 60 s window rate is the difference of two readings, and a decaying test only compares window to window (`rate < 0.8 * previous`), which is false when the previous window was negative or small.
+
+Why the early firing is exposed: the kiln sits at the 120 C target of the first segment of the cone 04 and cone 10 profiles (profiles 0, 2, 16; the cone 6 hold 10 min profile 15 has no such stretch and never trips). There the heat loss is tiny, the controller's duty is about 0.06 to 0.17, and the relay renderer turns whole 60 s windows OFF below the minimum on-time (`relay_held_off`, `profile_executor.c:2570`), so guard 3 sees a long stretch of "heat off" in which the true temperature is flat and only noise moves the reading.
+The settle is the full 300 s there (`GUARD3_SETTLE_FULL_BELOW_C = 600`), then every minute is a draw. A uniform p-p `N` noise gives a window difference with a triangular density of half-width `N`; at 2 C the chance of one window above 1.0 C is 12.5 % (5.6 % at 1.5 C, 0 at 1.0 C), and the heat-off stretches last 20 to 80 minutes. Weak kilns hold at the lowest duty, which is why they were the first to show it; the healthy plants in section 4 show the same.
+With a working current sensor `rate_blocked` removes the path; without one nothing does.
+
+## 4. Margin (task 3)
+
+Grid: noise 0 to 4 C p-p in 0.5 C steps, 20 seeds (seed k: `0x1234567 + 1000003 k`, k = 0 the harness default), no current sensor, whole firing through the real executor and the Pico guards (`sim_realexec`). Cells: (a) the four failing rows; (b) the one-zone healthy plants of the onezone study (v0 and v2, 22000 / 33000 / 44000, power 1.0) on cone 04 hold 0, cone 6 hold 10 min, cone 10 hold 10 min; (c) the 3-zone `reh3_v0_c33000` and `reh3_v2_c33000` plants (nominal x1.5 and slow x1.5) on the same three profiles; (d) ownerkiln nom (3 zones, `rxfile_fire_nom_ctoff.txt`, h10 cone 6, kiln max 1355 C; trusted to 600 C only, and a guard 3 trip in this row happens below 600 C only if it is a false one, none did).
+Cell value = runs whose first trip is guard 3 / runs (a false fault: nothing is faulted in these firings). Production, mode 0:
+
+| group | cells | 0.0 | 0.5 | 1.0 | 1.5 | 2.0 | 2.5 | 3.0 | 3.5 | 4.0 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| (a) four failing plants (v2, no CT) | 4 | 0/80 | 0/80 | 0/80 | 4/80 | 22/80 | 30/80 | 38/80 | 34/80 | 44/80 |
+| (b) healthy one-zone plants (6 plants x 3 profiles) | 18 | 0/360 | 0/360 | 0/360 | 35/360 | 130/360 | 157/360 | 191/360 | 207/360 | 209/360 |
+| (c) standard 3-zone (reh3 v0, v2 x1.5; 3 profiles) | 6 | 0/120 | 0/120 | 0/120 | 52/120 | 76/120 | 79/120 | 80/120 | 80/120 | 80/120 |
+| (d) ownerkiln nom 3-zone (h10 cone 6) | 1 | 0/20 | 0/20 | 0/20 | 0/20 | 0/20 | 0/20 | 0/20 | 0/20 | 0/20 |
+
+Noise 1.0 C and below: 0 false faults everywhere. 1.5 C: 4 / 80, 35 / 360, 52 / 120. The 2 C noise sweep of onezone1a (4 of 62) is the lower end because it only re-ran weak rows that finish short with the J7 rule.
+Other guards that ended firings in the same grid (production; not guard 3; a separate noise exposure, not examined here): guard 1 in the weak rows from 1.5 C (8 of 80 at 2 C) and in the ownerkiln row from 2.0 C (2 of 20 at 2 C, 8 of 20 at 2.5 C, 12 to 19 of 20 from 3 C); guard 2 in a few three-zone and ownerkiln runs from 2.5 C. These runs would have continued past the guard 3 trip had it not fired, so group (a)'s guard 3 counts are slightly lower at 3 to 4 C than the unconstrained rate.
+
+## 5. Remedies (task 4)
+
+Built in the scratch copy only (`g3noise_scratch.patch.txt`: `G3N_MODE` selects; mode 0 is production). Each remedy also exists as its own compile-time-fixed patch text (same logic, mode constant, debug removed, other modes left as dead code): `g3noise_r1_confirm2.patch.txt` (mode 1), `g3noise_r2_span180.patch.txt` (A), `g3noise_r3_noiseaware.patch.txt` (B), `g3noise_r4_span_noiseaware.patch.txt` (C). All five were checked with `git apply --check` on 3dea77fcb; the standalone ones were not separately compiled (the measured builds are the combined scratch patch).
+All keep the margin path, the CT path and the settle untouched; only the rate trip decision changes.
+
+- Mode 1 (first probe, dropped): the rate trip must hold in two consecutive 60 s windows (confirm count 2).
+- **A, 180 s sliding span** (`g3noise_r2_span180`): the rate is measured over the last three 60 s windows (180 s span, evaluated at every window close); needs three windows of history, so the first possible trip is the third close (one window later than today); the decay test uses the previous span rate. Noise in the rate falls by a factor of 3.
+- **B, noise-aware threshold** (`g3noise_r3_noiseaware`): the threshold is `max(1.0, 3 sqrt(2) sigma_hat)` C/min, where `sigma_hat` is the reading noise from second differences of the 1 Hz readings over the heat-off window (`sum((x - 2 x1 + x2)^2) / (6 n)`; independent of any real slope; needs 60 samples, else production). At the default sim noise 0.3 C p-p `sigma_hat` is 0.087 C and the threshold stays 1.0, so every noise-free sim is unchanged by construction; at 2 C p-p it is 2.45 C/min.
+- **C, A plus B**: span rate against `max(1.0, 3 sqrt(2) sigma_hat / span_min)`: for 3 min span the noise term is 3 times smaller than B's, so it only lifts the threshold above 1.0 for noise above about 2.45 C p-p.
+
+False guard 3 faults over the task 3 grid (cells as in section 4; same seeds):
+
+Production (repeated): see section 4.
+
+| group | cells | 0.0 | 0.5 | 1.0 | 1.5 | 2.0 | 2.5 | 3.0 | 3.5 | 4.0 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| (a) four failing plants (v2, no CT) | 4 | 0/80 | 0/80 | 0/80 | 0/80 | 0/80 | 0/80 | 0/80 | 0/80 | 0/80 |
+| (b) healthy one-zone plants (6 plants x 3 profiles) | 18 | 0/360 | 0/360 | 0/360 | 0/360 | 0/360 | 0/360 | 3/360 | 2/360 | 8/360 |
+| (c) standard 3-zone (reh3 v0, v2 x1.5; 3 profiles) | 6 | 0/120 | 0/120 | 0/120 | 0/120 | 0/120 | 1/120 | 2/120 | 5/120 | 10/120 |
+| (d) ownerkiln nom 3-zone (h10 cone 6) | 1 | 0/20 | 0/20 | 0/20 | 0/20 | 0/20 | 0/20 | 0/20 | 0/20 | 0/20 |
+
+Mode 1 above; A (mode 2):
+
+| group | cells | 0.0 | 0.5 | 1.0 | 1.5 | 2.0 | 2.5 | 3.0 | 3.5 | 4.0 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| (a) four failing plants (v2, no CT) | 4 | 0/80 | 0/80 | 0/80 | 0/80 | 0/80 | 0/80 | 0/80 | 0/80 | 0/80 |
+| (b) healthy one-zone plants (6 plants x 3 profiles) | 18 | 0/360 | 0/360 | 0/360 | 0/360 | 0/360 | 0/360 | 0/360 | 2/360 | 8/360 |
+| (c) standard 3-zone (reh3 v0, v2 x1.5; 3 profiles) | 6 | 0/120 | 0/120 | 0/120 | 0/120 | 0/120 | 0/120 | 0/120 | 4/120 | 19/120 |
+| (d) ownerkiln nom 3-zone (h10 cone 6) | 1 | 0/20 | 0/20 | 0/20 | 0/20 | 0/20 | 0/20 | 0/20 | 0/20 | 0/20 |
+
+B (mode 3):
+
+| group | cells | 0.0 | 0.5 | 1.0 | 1.5 | 2.0 | 2.5 | 3.0 | 3.5 | 4.0 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| (a) four failing plants (v2, no CT) | 4 | 0/80 | 0/80 | 0/80 | 0/80 | 0/80 | 0/80 | 0/80 | 0/80 | 0/80 |
+| (b) healthy one-zone plants (6 plants x 3 profiles) | 18 | 0/360 | 0/360 | 0/360 | 0/360 | 0/360 | 0/360 | 0/360 | 0/360 | 0/360 |
+| (c) standard 3-zone (reh3 v0, v2 x1.5; 3 profiles) | 6 | 0/120 | 0/120 | 0/120 | 0/120 | 0/120 | 0/120 | 0/120 | 0/120 | 0/120 |
+| (d) ownerkiln nom 3-zone (h10 cone 6) | 1 | 0/20 | 0/20 | 0/20 | 0/20 | 0/20 | 0/20 | 0/20 | 0/20 | 0/20 |
+
+C (mode 4):
+
+| group | cells | 0.0 | 0.5 | 1.0 | 1.5 | 2.0 | 2.5 | 3.0 | 3.5 | 4.0 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| (a) four failing plants (v2, no CT) | 4 | 0/80 | 0/80 | 0/80 | 0/80 | 0/80 | 0/80 | 0/80 | 0/80 | 0/80 |
+| (b) healthy one-zone plants (6 plants x 3 profiles) | 18 | 0/360 | 0/360 | 0/360 | 0/360 | 0/360 | 0/360 | 0/360 | 0/360 | 0/360 |
+| (c) standard 3-zone (reh3 v0, v2 x1.5; 3 profiles) | 6 | 0/120 | 0/120 | 0/120 | 0/120 | 0/120 | 0/120 | 0/120 | 0/120 | 0/120 |
+| (d) ownerkiln nom 3-zone (h10 cone 6) | 1 | 0/20 | 0/20 | 0/20 | 0/20 | 0/20 | 0/20 | 0/20 | 0/20 | 0/20 |
+
+### Detection of a real welded relay (zone 0 contact stuck on, no current sensor)
+
+Rows: `RX_FAULT=weld` on zone 0 at the moment its TRUE sensor node reaches 300 / 600 / 1000 C on the ramp, or in the peak hold, h10 cone 6 (profile 15): one-zone v0 and v2 x1.5 plants, 3-zone v0 and v2 x1.5 plants, ownerkiln nom (the ownerkiln rows are trusted to 600 C; its detected rows are the 300 C injection). 3 seeds at the default 0.3 C noise and 10 seeds at 2.0 C.
+**Without a current sensor guard 3 detects a welded relay in only part of the rows, in production and in every remedy**: in the rest the welded kiln finishes the firing or ends by another guard (list under the table). Where it does detect, it often does so only when heat is commanded off after the peak (3-zone rows: true 1150 C at the trip, 6000 to 25000 s after the injection), so the delays below are measured against already late detections. Detection counts are equal in production and all remedies in every row.
+
+| plant | injection (true C) | noise | detected prod / n | prod delay s (min..max) | prod T at trip C | mode 1 extra delay s / C (max) | A extra delay s / C (max) | B extra delay s / C (max) | C extra delay s / C (max) | detected m1/A/B/C |
+|---|---|---|---|---|---|---|---|---|---|---|
+| one-zone v0 x1.5 | 300 | 0.3 | 3/3 | 670..673 | 352..352 | +0 / +0 | +0 / +0 | +0 / +0 | +0 / +0 | 3/3/3/3 |
+| one-zone v0 x1.5 | 300 | 2.0 | 10/10 | 656..718 | 349..355 | +0 / +0 | +0 / +0 | +0 / +0 | +0 / +0 | 10/10/10/10 |
+| one-zone v0 x1.5 | 600 | 0.3 | 3/3 | 1186..1244 | 668..671 | +0 / +0 | +0 / +0 | +0 / +0 | +0 / +0 | 3/3/3/3 |
+| one-zone v0 x1.5 | 600 | 2.0 | 10/10 | 1169..1305 | 667..675 | +0 / +0 | +0 / +0 | +0 / +0 | +0 / +0 | 10/10/10/10 |
+| one-zone v0 x1.5 | 1000 | 0.3 | 3/3 | 4294..4297 | 1146..1146 | +60 / +2 | +60 / +2 | +0 / +0 | +60 / +2 | 3/3/3/3 |
+| one-zone v0 x1.5 | 1000 | 2.0 | 10/10 | 4394..4521 | 1149..1153 | +419 / +13 | +60 / +2 | +300 / +9 | +60 / +2 | 10/10/10/10 |
+| one-zone v2 x1.5 | 300 | 0.3 | 3/3 | 827..832 | 355..356 | +0 / +0 | +0 / +0 | +0 / +0 | +0 / +0 | 3/3/3/3 |
+| one-zone v2 x1.5 | 300 | 2.0 | 10/10 | 771..893 | 352..359 | +0 / +0 | +0 / +0 | +0 / +0 | +0 / +0 | 10/10/10/10 |
+| ownerkiln nom 3-zone | 300 | 0.3 | 3/3 | 1568..1577 | 387..387 | +0 / +0 | +0 / +0 | +0 / +0 | +0 / +0 | 3/3/3/3 |
+| ownerkiln nom 3-zone | 300 | 2.0 | 10/10 | 1560..1685 | 386..393 | +0 / +0 | +0 / +0 | +0 / +0 | +0 / +0 | 10/10/10/10 |
+| 3-zone v0 x1.5 | 300 | 0.3 | 3/3 | 24550..24613 | 1152..1154 | +60 / +2 | +60 / +2 | +0 / +0 | +60 / +2 | 3/3/3/3 |
+| 3-zone v0 x1.5 | 300 | 2.0 | 10/10 | 24744..25030 | 1157..1162 | +600 / +13 | +120 / +2 | +680 / +15 | +120 / +2 | 10/10/10/10 |
+| 3-zone v0 x1.5 | 600 | 0.3 | 3/3 | 17414..17481 | 1153..1154 | +60 / +1 | +60 / +1 | +0 / +0 | +60 / +1 | 3/3/3/3 |
+| 3-zone v0 x1.5 | 600 | 2.0 | 10/10 | 17681..17846 | 1158..1162 | +360 / +8 | +180 / +4 | +632 / +14 | +180 / +4 | 10/10/10/10 |
+| 3-zone v0 x1.5 | 1000 | 0.3 | 3/3 | 5903..5972 | 1153..1154 | +60 / +1 | +60 / +1 | +0 / +0 | +60 / +1 | 3/3/3/3 |
+| 3-zone v0 x1.5 | 1000 | 2.0 | 10/10 | 6165..6322 | 1158..1162 | +360 / +8 | +180 / +4 | +632 / +14 | +180 / +4 | 10/10/10/10 |
+
+Rows never detected by guard 3 in production nor in any remedy (the welded kiln finished the firing or ended by another guard): 
+3-zone v0 x1.5 @ hold, 3-zone v2 x1.5 @ 1000, 3-zone v2 x1.5 @ 300, 3-zone v2 x1.5 @ 600, 3-zone v2 x1.5 @ hold, one-zone v0 x1.5 @ hold, one-zone v2 x1.5 @ 1000, one-zone v2 x1.5 @ 600, one-zone v2 x1.5 @ hold, ownerkiln nom 3-zone @ 1000, ownerkiln nom 3-zone @ 600, ownerkiln nom 3-zone @ hold
+
+
+Flags (a remedy that delays real detection by more than 60 s or 5 C of true temperature at any row): at the default 0.3 C noise A and C add exactly +60 s / +1 to +2 C (one window; within the limit, not above it) and B adds nothing. **At 2.0 C noise every remedy exceeds the limit in some rows**: mode 1 +600 s / +13 C, A and C +180 s / +4 C (3-zone v0 600 and 1000 C; +120 s / +2 C at 300 C; A and C stay under 5 C but over 60 s), B +680 s / +15 C. The 3-zone weld rows rise slowly (the neighbours share the heat) and the production guard already catches them late; B waits for a rate above 2.45 C/min, which these rows barely reach.
+
+## 6. Existing outputs moved by each remedy (task 5)
+
+Method: every sim exe built with the scratch patch, run with `G3N_MODE` 0 to 4 and default settings, text diffed against mode 0 after removing timing (`g3noise_identity.py`; summary and diffs in `docs/sim/data/g3noise/identity/`). Mode 0 equals production: the unpatched `sim_realexec` and the mode 0 scratch exe give identical text on a row, the host-test `main` passes 27684 / 27684 in mode 0.
+
+| output | A (span 180) | B (noise-aware) | C (A plus B) | mode 1 |
+|---|---|---|---|---|
+| e3q (all gates, 4442 checks, KNOWN_FAIL lines) | no line moves | no line moves | no line moves | no line moves |
+| m1 (sim_at_m1) | no line moves | no line moves | no line moves | no line moves |
+| witness (sim_witness) | no line moves | no line moves | no line moves | no line moves |
+| sim_firing_eval | no line moves | no line moves | no line moves | no line moves |
+| realexec self-check (4 pinned rows, 290 lines) | no line moves | no line moves | no line moves | no line moves |
+| tube study pins (sim_tube_study, 726 lines) | 20 lines move: the welded-SSR rows' ESP G3 detection second +60 s (e.g. bare tau 0 1250 C: 620 to 680 s; tube tau 60: 670 to 730 s) and the "G3 runaway, rate" cells of the guard table | none | same 20 lines as A | same 20 lines |
+| host-test `main` (test_thermal_guard) | 24 failing pins (27660 / 27684): the tick-count pins of g3lag (b), (e) x3, (e2), (k), (l), (p), (s) x14, (s2) at `test_thermal_guard.c` lines 2613, 2930 to 2947, 3056 to 3185: each expects a trip one 60 s window earlier than the span rule gives | none (27684 / 27684; only two timing lines of a benchmark differ) | same 24 as A | 23 failing (27661 / 27684), same groups without (k) |
+
+B moves no existing pin. A and C need the g3lag unit-test pins re-derived (trip tick +60) if shipped. Not re-run: the full `run_all_checks` suite (not allowed), the other realexec study tables (onezone, g1slow, capg4 and similar CSVs) whose welded-relay rows would also move +60 s under A and C; their numbers in other studies are unchanged because nothing was shipped. The e3q weld cases (autotune relay stage) did not move: that stage has its own weld check.
+
+## 7. Ranked recommendation
+
+1. **C: 180 s sliding span plus the noise-aware threshold.** Zero false faults in the whole grid (0 of 5220 runs against 1548 in production; 0 / 80, 0 / 360, 0 / 120, 0 / 20 in each group at every noise to 4 C). Real-weld detection +60 s / +2 C at the default noise and +180 s / +4 C at 2 C (A's cost; above the 60 s guideline at 2 C, below 5 C). Two existing outputs move (tube study welded-SSR second +60 s; g3lag unit pins one window later). Its noise term needs no tuning (3 sigma of the slope, built from the reading's own second differences).
+2. **A alone.** Same detection cost, zero false faults up to 3.0 C, 2 of 360 and 8 of 360 (healthy one-zone) and 4 and 19 of 120 (3-zone) at 3.5 and 4.0 C. Choose it if the extra noise estimator is not wanted; 2 C is realistic and 3 C is not, so A already covers the stated noise. 
+3. **B alone.** Zero false faults everywhere and no noise-free output moves at all (best for the byte-identity rule), but real welds in slow-rising rows are detected up to +680 s / +15 C later at 2 C noise because the threshold goes to 2.45 C/min. Choose it only if byte-identical sim outputs outweigh detection time. A plain confirm count (mode 1) is dominated by A in false faults and delay.
+
+Whatever is built, keep the current-sensor path (it is the reliable weld detector: a kiln with a sensor is clean today) and tell the owner a no-sensor kiln detects a stuck-on relay late or not at all in many rows (section 5): that is an existing gap, not a regression of any remedy.
+
+## 8. Limits of the evidence
+
+- Reading noise is uniform white noise of the stated p-p added at the sensor read; real noise may be coloured or have outliers (spikes, a momentary TC drop). A momentary open reading is a held tick in the guard and does not enter the second-difference estimator or the span; this was not measured with spikes.
+- Group (d) is one ownerkiln row (nom bracket, no sensor), trusted to 600 C only; it never false-tripped guard 3 and its welded rows are only detected at the 300 C injection. No other bracket was run.
+- 3 seeds (0.3 C) and 10 seeds (2.0 C) per weld row; delays quoted are the maximum extra over the paired seeds. Weld rows beyond these plants and injections, and weld faults with half-power or partial-weld, were not run.
+- The mode 0 to 3 sweeps ran on the first scratch build, mode 4 and the identity runs on a second build that adds only mode 4; a 1800-run spot check (fail and three groups, 5 seeds, modes 0 to 3) on the second build matched the first in all 1800 end seconds, trip seconds and guards.
+- The remedies were built without the settle, margin or CT paths touched; interaction with a future change of those paths (another package edits `thermal_guard.c`) was not examined. The patches are against 3dea77fcb.
+- No real kiln data. The 120 C hold duty and the relay-off rendering are plant-gain dependent; a kiln whose hold duty is above the minimum on-time never arms the window there.
+
+## 9. Files and how to regenerate
+
+Scripts (all under `docs/sim/data/g3noise/`): `g3noise_lib.py` (harness), `g3noise_timeline.py` (section 2), `g3noise_sweep.py` (section 4 and 5 false-fault grid, resumable), `g3noise_weld.py` (weld rows), `g3noise_identity.py` (section 6), `g3noise_tables.py` (tables). Data: `sweep_main.csv` (5220 runs x 5 modes = 26100 rows), `weld_main.csv` (260 rows x 5 modes), `tables_all.md`, `timeline_*.txt`, `identity/`.
+Build: apply `g3noise_scratch.patch.txt` to `thermal_guard.c/.h` in a scratch worktree, `build_host_tests.ps1 -OutDir <dir> -Only "sim_realexec|sim_at_e3q|sim_at_m1|sim_witness|sim_tube_study|sim_firing_eval|test_thermal_guard"`, then
+`python g3noise_sweep.py <dir>/kilnctl_host_tests_sim_realexec.exe sweep_main.csv --modes 0,1,2,3,4` (repeat until exit 0), `g3noise_weld.py ... --modes 0,1,2,3,4`, `g3noise_identity.py <dir> <out>`, `g3noise_tables.py .`. Revert the scratch patch by hand (`git apply -R`), never commit it applied.
