@@ -3924,7 +3924,7 @@ var AZ_FLAG_TEXT = {
 };
 var AZ_NOTE_TEXT = {
   cp_unconverged: 'checkpoint not converged', cp_no_curve: 'no checkpoint curve', climb_done: 'climb done',
-  cp_headroom: 'checkpoint headroom', cp_estimate: 'checkpoint estimate', hr_fired: 'climb detector fired', t_test_planned: 'test planned at a lower temperature',
+  cp_headroom: 'checkpoint headroom', cp_estimate: 'checkpoint estimate', hr_fired: 'heaters could not hold the level', t_test_planned: 'test planned at a lower temperature',
   dwell_done: 'dwell measured', not_soaked: 'not fully soaked', mismatch: 'hold differs from the checkpoint model',
   aux_restart: 'dwell restarted by an aux change', trace_full: 'trace full', relay_done: 'relay measured', tc_discard: 'thermocouple dropout: affected windows measured again'
 };
@@ -4003,7 +4003,7 @@ function azStatedCause(p, f, y) {
   if (f.indexOf('dwell_done') < 0) return planned && !fin ? 'The run was predicted not to finish at that level inside the 16 hour limit, so it is testing at ' + y + '.' : ''; /* atplan: the level the run now aims at, shown during the climb */
   if (f.indexOf('t_test_budget') >= 0 && p.tStatedC !== null && p.tTestC !== null && azSaveOnRequest(p) && azResultsAcceptable(p)) return ''; /* atbudget2: the save note names both levels, so the lowering is stated once */
   if (f.indexOf('t_test_budget') >= 0) return 'The kiln climbed too slowly to reach it in the time allowed, so the test was taken at ' + y + '.';
-  if (f.indexOf('hr_fired') >= 0) return 'A zone stopped climbing before the kiln reached it, so the test was taken at ' + y + '.';
+  if (f.indexOf('hr_fired') >= 0) return 'The heaters could not bring every zone to it and hold it there, so the test was taken at ' + y + '.';
   if (planned) return 'The run was predicted not to finish at that level inside the 16 hour limit, so it tested at ' + y + '.'; /* atplan: planned alone, after the reach stop, the budget and the climb detector */
   return '';
 }

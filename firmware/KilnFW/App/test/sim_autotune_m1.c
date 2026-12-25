@@ -57,6 +57,7 @@ static bool s_az_relay_test_on = false;
 #include "../drivers/control/autotune_engine_allzones_trace.c"
 #include "../drivers/control/autotune_engine_allzones_guard.c"
 #include "../drivers/control/autotune_engine_allzones_relay.c"
+#include "../drivers/control/autotune_az_result_ok.h" /* atp4b6: the Accept predicate for the KILN_AT_ZONES print (guarded, e3q includes it too) */
 
 static float s_amb_c = 25.0f;
 static uint8_t s_nz = 3;
@@ -372,6 +373,30 @@ static void m1_truth(const sim_kiln_cfg_t *c, m1_out_t *o)
     }
 }
 
+/* atp4b6 study print (KILN_AT_ZONES, default off): per zone the result kind, K_i and w_i errors and the dead-time error against the plant truth at the chosen T_test,
+ * and the engine's own decision (autotune_az_flags_accept_ok / save_on_request of the run flags, the per-zone storable predicate Accept uses). */
+static void m1_zone_print(const char *preset, const sim_kiln_cfg_t *c, const m1_out_t *o)
+{
+    const bool ok = autotune_az_flags_accept_ok(o->flags), onreq = autotune_az_flags_save_on_request(o->flags);
+    double u[3] = {0}, sum = 0.0;
+    const bool have = isfinite(o->t_test_c) && m1_hold_u(c, (double)o->t_test_c, u);
+    for (int i = 0; have && i < c->zone_count; i++) sum += u[i];
+    bool stor = true;
+    for (int i = 0; i < c->zone_count; i++) stor = stor && autotune_az_result_storable_inl(&o->res[i]);
+    printf("  ZONES %s: T %.1f flags 0x%X state %d ticks %d accept_ok %d on_request %d all_storable %d => %s\n", preset, (double)o->t_test_c, (unsigned)o->flags, (int)o->state, o->ticks, ok ? 1 : 0, onreq ? 1 : 0, stor ? 1 : 0,
+           (o->state == AUTOTUNE_ENGINE_DONE && ok && stor) ? (onreq ? "ON_REQUEST" : "AUTO_SAVEABLE") : "REFUSED");
+    for (int i = 0; i < c->zone_count; i++) {
+        double kerr = NAN, werr = NAN, lerr = NAN;
+        if (have && (o->flags & AUTOTUNE_AZ_FLAG_DWELL_DONE)) {
+            const double ktrue = ((double)o->t_test_c - (double)s_amb_c) / u[i], wtrue = u[i] / (sum / c->zone_count);
+            kerr = fabs((double)o->k_i[i] / ktrue - 1.0);
+            werr = fabs((double)o->w_i[i] / wtrue - 1.0);
+            if (isfinite(o->l_true[i]) && o->l_true[i] > 0.0) lerr = fabs((double)o->res[i].l_s - o->l_true[i]) / o->l_true[i];
+        }
+        printf("  ZONE %s z%d: kind %u rflags 0x%X Kerr %.4f werr %.4f Lerr %.4f (L %.0f true %.0f) storable %d\n", preset, i, (unsigned)o->res[i].kind, (unsigned)o->res[i].flags, kerr, werr, lerr, (double)o->res[i].l_s, o->l_true[i], autotune_az_result_storable_inl(&o->res[i]) ? 1 : 0);
+    }
+}
+
 static unsigned s_m1_cap = 0u;      /* E3o: max simultaneous relays (0 = unlimited) */
 static float s_m1_window_ms = 0.0f; /* E3o: heater window (0 = engine default) */
 static bool s_m1_relay = true;      /* E3o: run the relay phase */
@@ -562,6 +587,7 @@ static void m1_run(const char *preset, const m1_inject_t *inj, int max_ticks, m1
     }
     o->relays_off = fx_relays_off();
     o->board_free = !profile_executor_at_board_lock();
+    if (getenv("KILN_AT_ZONES") != NULL) m1_zone_print(preset, &plant, o); /* atp4b6 study print, default off: per zone result kind, K_i / w_i / dead-time errors against the plant truth and the engine's own save decision */
     if (getenv("KILN_CPEST") != NULL) printf("CPEST %s state %d ticks %d cp_s %d est_cp %.0f flags 0x%X\n", preset, (int)o->state, o->ticks, o->cp_s, (double)o->est_cp_s, (unsigned)o->flags); /* harness only: the live estimate made at the checkpoint against the actual end */
     if (plant.ok4.one_zone) printf("  ONEZ_SECTIONS autotune: true face peak bottom/mid/top %.0f %.0f %.0f C (the one thermocouple is section %d); engine zones %d\n", (double)o->sec_peak_c[0], (double)o->sec_peak_c[1], (double)o->sec_peak_c[2], plant.ok4.tc_node, plant.zone_count);
     printf("  u_cp = %.3f %.3f %.3f at %d s\n", (double)o->u_cp[0], (double)o->u_cp[1], (double)o->u_cp[2], o->cp_s);

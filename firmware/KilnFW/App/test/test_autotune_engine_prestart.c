@@ -10147,7 +10147,7 @@ static void test_athrc_climb(void)
                        (AUTOTUNE_AZ_ACCEPT_BLOCK_FLAGS & AUTOTUNE_AZ_FLAG_HR_FIRED) == 0u,
                    "the lowering is flagged HR_FIRED (a detector lowering, not blocking), not CLIMB_DONE");
         TEST_CHECK(fabsf(st.az_t_stated_c - K_TT_NOMINAL_C) < 0.01f && fabsf(st.az_t_test_c - t_at) < 0.01f && st.az_t_test_c < K_TT_NOMINAL_C - 100.0f,
-                   "the status carries the stated level and the lower level the test was taken at (the page sentence 'a zone stopped climbing before the kiln reached it')");
+                   "the status carries the stated level and the lower level the test was taken at (the page sentence 'the heaters could not bring every zone to it and hold it there')");
     }
     /* the same P at 0.80 with a reach of 0.99 at most (an exact line gives 0.806 + 0.000603 x 305 = 0.99 at best, the cautious slope less): no stop */
     TEST_CHECK(p4_climb(0.62f, 0.000464f, 1100.0f, 3000, &t_at, false) == -1 && s_at.az_ws && s_at.az_ws->ph == AZ_P_CLIMB && (s_at.az_flags & AUTOTUNE_AZ_FLAG_HR_FIRED) == 0,

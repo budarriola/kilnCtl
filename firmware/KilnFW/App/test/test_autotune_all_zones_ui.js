@@ -151,7 +151,7 @@ for (const f of ['reach_stop', 'test_stop', 'dwell_none', 'cp_stop', 'hold_refus
 }
 const okRes = [{ zone: 0, kind: 'full', flag_names: [], k: 100, kprime: 0.01, tau_s: 1000, l_s: 90, kp: 0.01, ti_s: 800 }, { zone: 2, kind: 'quick', flag_names: [], k: 90, kprime: 0.01, tau_s: 900, l_s: 90, kp: 0.02, ti_s: 700 }];
 const ben = az.parse(Object.assign({}, st, { az_flag_names: ['climb_done', 'hr_fired', 'dwell_done', 'cp_estimate'], az_result: okRes }));
-assert(az.flagLine(ben) === '' && !az.isFlagged(ben) && /^Notes: climb done, climb detector fired, dwell measured/.test(az.note(ben)) && az.accEn(ben, false, false), 'benign flags are neutral notes, Accept stays enabled');
+assert(az.flagLine(ben) === '' && !az.isFlagged(ben) && /^Notes: climb done, heaters could not hold the level, dwell measured/.test(az.note(ben)) && az.accEn(ben, false, false), 'benign flags are neutral notes, Accept stays enabled');
 assert(!az.accEn(ben, true, false) && !az.accEn(ben, false, true) && !az.accEn(Object.assign({}, ben, { state: 'running' }), false, false), 'Accept off while in flight, after accept, and while running');
 assert(az.body('2600') === null && az.body('-1') === null && az.body('Infinity') === null && az.body('1400') !== null, 'T_test validated to 0..1400 C');
 { // E5: Accept follows the result kinds, not only the run flags (no flagged run flag is set in any of these)
@@ -245,7 +245,7 @@ assert(/azStartWarn = azStartWarning\(t\); window\.kcRunStarted\(azStartWarn/.te
   const lowered = function (extra) { return az.parse(Object.assign({}, st, { temp_unit: 'C', t_test_c: 1136, t_test_stated_c: 1220, az_flag_names: ['dwell_done', 'hr_fired'] }, extra)); };
   const bud = { az_flag_names: ['dwell_done', 't_test_budget'] }, hr = { az_flag_names: ['dwell_done', 'hr_fired'] };
   assert(az.stated(lowered(bud)) === 'You asked for 1220 \u00b0C. The kiln climbed too slowly to reach it in the time allowed, so the test was taken at 1136 \u00b0C.', 'atpage: budget lowering, sentence (C)');
-  assert(az.stated(lowered(hr)) === 'You asked for 1220 \u00b0C. A zone stopped climbing before the kiln reached it, so the test was taken at 1136 \u00b0C.', 'atpage: climb detector lowering, sentence (C)');
+  assert(az.stated(lowered(hr)) === 'You asked for 1220 \u00b0C. The heaters could not bring every zone to it and hold it there, so the test was taken at 1136 \u00b0C.', 'atpage: climb detector lowering, sentence (C)');
   assert(az.stated(lowered(Object.assign({ az_flag_names: ['dwell_done', 'reach_stop'] }))) === 'You asked for 1220 \u00b0C. The run stopped at 1136 \u00b0C before a test was taken.', 'atpage: reach stop, sentence (C)');
   assert(az.stated(lowered({ az_flag_names: ['reach_stop', 'hr_fired'] })) === 'You asked for 1220 \u00b0C. The run stopped at 1136 \u00b0C before a test was taken.', 'atpage: reach stop wins over the other flags');
   assert(az.stated(lowered({ az_flag_names: [], state: 'aborted' })) === 'You asked for 1220 \u00b0C. The run stopped at 1136 \u00b0C before a test was taken.', 'atpage: a finished run with no dwell took no test');
@@ -268,7 +268,7 @@ assert(/azStartWarn = azStartWarning\(t\); window\.kcRunStarted\(azStartWarn/.te
   for (const e of [bud, hr, { az_flag_names: ['reach_stop'] }]) assert(!/so the test was taken at/.test(az.stated(lowered(e))) === (e.az_flag_names.indexOf('reach_stop') >= 0), 'atpage: "test was taken" appears only when a test was taken: ' + e.az_flag_names);
   assert(!/test was taken at/.test(az.line(lowered({ az_flag_names: ['reach_stop'] }))) && /before a test was taken/.test(az.line(lowered({ az_flag_names: ['reach_stop'] }))), 'atpage: the status line after a reach stop never says a test was taken at');
   assert(az.stated(lowered(Object.assign({ temp_unit: 'F' }, bud))) === 'You asked for 2228 \u00b0F. The kiln climbed too slowly to reach it in the time allowed, so the test was taken at 2077 \u00b0F.', 'atpage: budget sentence (F)');
-  assert(az.stated(lowered(Object.assign({ temp_unit: 'F' }, hr))) === 'You asked for 2228 \u00b0F. A zone stopped climbing before the kiln reached it, so the test was taken at 2077 \u00b0F.', 'atpage: climb detector sentence (F)');
+  assert(az.stated(lowered(Object.assign({ temp_unit: 'F' }, hr))) === 'You asked for 2228 \u00b0F. The heaters could not bring every zone to it and hold it there, so the test was taken at 2077 \u00b0F.', 'atpage: climb detector sentence (F)');
   assert(az.stated(lowered({ temp_unit: 'F', az_flag_names: ['reach_stop'] })) === 'You asked for 2228 \u00b0F. The run stopped at 2077 \u00b0F before a test was taken.', 'atpage: reach stop sentence (F)');
   assert(az.stated(lowered({ t_test_defaulted: true, az_flag_names: ['dwell_done', 't_test_budget'] })) === 'The default test temperature 1220 \u00b0C was used. The kiln climbed too slowly to reach it in the time allowed, so the test was taken at 1136 \u00b0C.', 'atpage: default wording with the budget (C)');
   assert(az.stated(lowered({ t_test_defaulted: true, temp_unit: 'F', az_flag_names: ['reach_stop'] })) === 'The default test temperature 2228 \u00b0F was used. The run stopped at 2077 \u00b0F before a test was taken.', 'atpage: default wording after a reach stop (F)');
