@@ -14,6 +14,14 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
 
+def refuse_split_run(run_dir):
+    """The logger writes a new readings_N.csv when a restart finds a different CSV header, so a folder with one is a run split over several files; refit reads readings.csv only."""
+    import glob
+    extra = sorted(glob.glob(os.path.join(run_dir, 'readings_*.csv')))
+    if extra:
+        raise SystemExit('refused: %s holds %s beside readings.csv (the run was split by a logger restart); refit.py reads readings.csv only. Join the files or point it at a folder with one CSV.' % (run_dir, ', '.join(os.path.basename(x) for x in extra)))
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('run_dir')
@@ -23,6 +31,7 @@ def main():
     ap.add_argument('--pool', type=int, default=8)
     ap.add_argument('--write-committed', action='store_true')
     a = ap.parse_args()
+    refuse_split_run(a.run_dir)
     os.makedirs(a.work, exist_ok=True)
     csv_path = os.path.join(a.work, 'readings.csv')
     shutil.copyfile(os.path.join(a.run_dir, 'readings.csv'), csv_path)

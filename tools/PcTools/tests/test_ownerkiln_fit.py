@@ -82,3 +82,22 @@ def test_no_usable_current_column_fails_loudly():
         power.zone_amps(_data(ct0_amps=7.0, ct1_amps=6.0, ct2_amps=14.0))   # new format, no ct_masks
     with pytest.raises(ValueError):
         power.zone_amps(_data(z0_zone_amps=np.nan, z1_amps=1.0, z0_amps=1.0, z2_amps=1.0))   # zone columns present but empty
+
+
+def test_refit_refuses_a_run_folder_split_by_a_logger_restart(tmp_path):
+    import refit
+    (tmp_path / "readings.csv").write_text("t\n1\n")
+    refit.refuse_split_run(str(tmp_path))  # one CSV: fine
+    (tmp_path / "readings_2.csv").write_text("t\n2\n")
+    with pytest.raises(SystemExit) as e:
+        refit.refuse_split_run(str(tmp_path))
+    assert "readings_2.csv" in str(e.value) and "split by a logger restart" in str(e.value)
+    # main() applies it before it copies or reads anything
+    old = sys.argv
+    sys.argv = ["refit.py", str(tmp_path), "--work", str(tmp_path / "w")]
+    try:
+        with pytest.raises(SystemExit):
+            refit.main()
+    finally:
+        sys.argv = old
+    assert not (tmp_path / "w").exists()

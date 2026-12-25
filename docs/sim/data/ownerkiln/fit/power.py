@@ -34,7 +34,7 @@ def zone_amps(d, ct_masks=None):
         out = {z: d[LEGACY_AMPCOL[z]] for z in range(3)}
         if all(usable(a) for a in out.values()):
             return out, 'legacy z{i}_amps (2026-12-24 run, channel-corrected)'
-    raise ValueError('no usable on-current column: need z{i}_zone_amps, or ct{i}_amps with a ct_channel_map, or the 2026-12-24 legacy z{i}_amps')
+    raise ValueError('no usable on-current column: need z{i}_zone_amps, or ct{i}_amps with the ct_mask of each zone (snapshot_start.json bodies.zones), or the 2026-12-24 legacy z{i}_amps')
 
 
 def ct_masks_from_snapshot(path):

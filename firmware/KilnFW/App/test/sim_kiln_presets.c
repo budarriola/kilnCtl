@@ -269,7 +269,7 @@ static bool ownerkiln_build(const sim_kiln_owner_params_t *p, sim_kiln_cfg_t *ou
     q.mass_j_per_k *= cs, q.c_face_j_per_k *= cs;
     if (!sim_kiln_preset_ownerkiln_from(&q, out)) return false;
     for (int i = 0; i < 3; i++) out->zone[i].plant.heater_power_w = p->power_w[i];
-    if (p->zones == 1) return false; /* no valid one-zone ownerkiln (kilnmodel round 6a): the old builder kept three engine zones with only duty_follow_zone0 set, a harness artefact (ONEZ-PLANT, docs/sim/OWNERKILN_MODEL.md) */
+    if (p->zones == 1) return false; /* no valid one-zone ownerkiln (kilnmodel round 6a): the old builder kept three engine zones with a duty-follow flag set (since removed), a harness artefact (ONEZ-PLANT, docs/sim/OWNERKILN_MODEL.md) */
     return true;
 }
 

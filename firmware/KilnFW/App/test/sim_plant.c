@@ -658,11 +658,6 @@ static void sim_kiln_sensor_step(sim_kiln_state_t *state, const sim_kiln_cfg_t *
  * bit-identical to before. A stiffness needing more than 64 sub-steps sets state->substep_capped. */
 void sim_kiln_step(sim_kiln_state_t *state, const sim_kiln_cfg_t *cfg, const float *duty, float dt_s)
 {
-    float duty_f[SIM_KILN_MAX_ZONES];
-    if (cfg->duty_follow_zone0 && duty) { /* one control zone driving all three elements */
-        for (int i = 0; i < SIM_KILN_MAX_ZONES; i++) duty_f[i] = duty[0];
-        duty = duty_f;
-    }
     if (cfg->ok4.on) { /* ownerkiln round 4: one implicit system, no sub-stepping (unconditionally stable); the sensor pipeline (tube) as for every plant */
         double p[3];
         ok4_power(state, cfg, duty, p);

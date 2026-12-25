@@ -1,4 +1,4 @@
-// sim_ownerkiln -- the owner's real kiln as a named sim plant ("ownerkiln", round 4): the replay gate. docs/sim/OWNERKILN_MODEL.md, design docs/sim/data/ownerkiln/fit/.
+// sim_ownerkiln -- the owner's real kiln as a named sim plant ("ownerkiln"): the replay gate. docs/sim/OWNERKILN_MODEL.md, design docs/sim/data/ownerkiln/fit/.
 //
 // The C plant (sim_plant.c ok4 model, values in sim_ownerkiln_values.inc, generated from fit/final_params.json) replays the recorded heater power of the 2026-12-24 logged
 // all-zones autotune run (docs/sim/data/ownerkiln/ownerkiln_replay.csv: 30 s bins of delivered power per zone = relay state x corrected CT current x 240 V, the logged RAW thermocouple

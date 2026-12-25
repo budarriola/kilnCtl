@@ -8,9 +8,10 @@ Plant variant 3 = ownerkiln, the bracket by KILN_OWNERKILN_BRACKET, THREE contro
 see "Limits for test authors"). The real firmware mode (REAL guard mode: the first guard event of the autotune ends the run). Kiln maximum 1355 C (the owner device's
 max_temp_c; KILN_TUBE_KILNMAX / RX_KILN_MAX), so the default test level is 0.7 x 1355 = 948.5 C.
   at      all-zones autotune from cold on the wizard settings at the cone 6 level (t_test_c=1222.2, KILN_TUBE_TTEST) and at the default level (no t_test_c),
-          KILN_TUBE_REAL_STOP=1. The stored result is printed as RXPLANT/RXZ lines (docs/sim/OWNERKILN_MODEL.md "Rows").
-  fire    h10 cone 6 through the real profile executor (sim_realexec): (a) "storable": the gains of the autotune of the SAME bracket and sensor setting that today's
-          firmware would store (an RXZ line exists), cone 6 level first, then the default level; (b) "what-if, ATBOUND": the shadow dwell-only set (the same autotune with
+          KILN_TUBE_REAL_STOP=1. The computed result is printed as RXPLANT/RXZ lines (docs/sim/OWNERKILN_MODEL.md "Rows").
+  fire    h10 cone 6 through the real profile executor (sim_realexec): (a) "gains computed" (relay autotune that gave every zone a finite Kp / Ti): the gains of the autotune of the SAME bracket and sensor setting that have a finite
+          Kp / Ti for every zone (an RXZ line exists; the row line says whether today's firmware could save them: "storable" no / on request / automatic),
+          cone 6 level first, then the default level; (b) "what-if, ATBOUND": the shadow dwell-only set (the same autotune with
           the relay step skipped, KILN_TUBE_NORELAY=1), which today's firmware computes but never uses and has no option to ask for. No foreign gains.
 --ct on: the current-sensor path on every zone (autotune KILN_TUBE_CT=1 with KILN_ATHIGH_RELIEF=1, the guard 1 current relief the real executor always passes on
   the autotune heat-up; firing the executor default); off: a kiln without current sensors (autotune unset, firing RX_NOCT=1).
@@ -22,8 +23,6 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.abspath(os.path.join(HERE, "..", "..", "..", ".."))
 CTL = os.path.join(REPO, "firmware", "KilnFW", "App", "drivers")
 G3 = os.path.join(REPO, "docs", "sim", "data", "g1slow_plants", "R_0_22000.txt")  # only its RXPROF lines (the h10 cone 6 profile) are used
-C3 = os.path.join(HERE, "candle_3z.txt")
-C1 = os.path.join(HERE, "candle_1z.txt")
 KILN_MAX = "1355"  # the owner device max_temp_c (default test level 0.7 x 1355 = 948.5 C); the harness default is 1300
 T_TEST_CONE6 = "1222.2"  # the stated level of the real run (zones page start body: t_test_c=1222.2 for cone 6)
 KINDS = {"0": "NONE", "1": "FULL", "2": "SKIPPED", "3": "QUICK", "4": "REFUSED"}  # AUTOTUNE_AZ_RES_* (autotune_engine.h)
@@ -69,6 +68,54 @@ def decode(v, table):
     return "|".join(names) or "none"
 
 
+def _macro_flags(text, name):
+    """The AUTOTUNE_AZ_FLAG_* names OR-ed in a '#define name (...)' of autotune_engine.h (line continuations allowed)."""
+    m = re.search(r"#define\s+%s\s+\(((?:[^()\n]|\\\n)*)\)" % name, text)
+    if not m:
+        raise RuntimeError("%s not found in autotune_engine.h" % name)
+    return re.findall(r"AUTOTUNE_AZ_\w+", m.group(1))
+
+
+def load_save_rule(repo=REPO):
+    """Mirror of the firmware's save rule, parsed from the sources at run time: (block mask, request mask, DWELL_DONE, NOT_SOAKED, the result flags that make a zone
+    unacceptable) from autotune_engine.h; the rule itself is autotune_az_flags_save_on_request / autotune_az_flags_accept_ok (autotune_engine.h) and
+    autotune_az_result_acceptable_inl (autotune_az_result_ok.h), pinned by tests/test_ownerkiln_rows.py. NOT mirrored: the store bounds on K / tau / L / Kp / Ki
+    (autotune_az_bounds_inl) and the all-zones tuned mask; a row says "automatic" or "on request" only for a set whose zones all pass the checks below."""
+    ctl = os.path.join(repo, "firmware", "KilnFW", "App", "drivers", "control")
+    h = open(os.path.join(ctl, "autotune_engine.h"), encoding="utf-8", errors="replace").read()
+    defs = {n: int(v, 16) for n, v in re.findall(r"#define\s+(AUTOTUNE_AZ_\w+)\s+(0x[0-9A-Fa-f]+)u", h)}
+    mask = lambda macro: sum(defs[n] for n in _macro_flags(h, macro))
+    ok = open(os.path.join(ctl, "autotune_az_result_ok.h"), encoding="utf-8", errors="replace").read()
+    bad = re.search(r"r->flags\s*&\s*\(([^)]*)\)", ok)
+    if not bad:
+        raise RuntimeError("autotune_az_result_ok.h: the unacceptable result flags were not found")
+    return {"block": mask("AUTOTUNE_AZ_ACCEPT_BLOCK_FLAGS"), "request": mask("AUTOTUNE_AZ_ACCEPT_REQUEST_FLAGS"), "dwell_done": defs["AUTOTUNE_AZ_FLAG_DWELL_DONE"],
+            "not_soaked": defs["AUTOTUNE_AZ_FLAG_NOT_SOAKED"], "bad_rf": sum(defs[n] for n in re.findall(r"AUTOTUNE_AZ_RF_\w+", bad.group(1)))}
+
+
+SAVE_RULE = load_save_rule()
+
+
+def storable_class(done, run_flags, zones, rule=None):
+    """Whether today's firmware can save an autotune result, by the same rule as the firmware: "no", "on request" or "automatic".
+    done = the engine state is DONE; run_flags = the run flag word; zones = [(kind, result flag word, kp, ti)] of the tuned zones (all three here).
+    Saving is all or nothing: one zone that is not acceptable (kind not FULL / QUICK / SKIPPED, a result flag in bad_rf, no finite Kp and Ti) refuses the whole set
+    (autotune_az_accept_commit pass 1). A run with a blocking run flag is saved on request only when every blocking flag is a request flag, the dwell was
+    measured and the run is soaked (autotune_az_flags_save_on_request); with no blocking flag it is saved automatically."""
+    r = rule or SAVE_RULE
+    if not done or not zones:
+        return "no"
+    for kind, rf, kp, ti in zones:
+        if kind not in (1, 2, 3) or (rf & r["bad_rf"]) or not (kp == kp and kp > 0 and ti == ti and ti > 0):
+            return "no"
+    blk = run_flags & r["block"]
+    if blk == 0:
+        return "automatic"
+    if (blk & ~r["request"]) == 0 and (run_flags & r["dwell_done"]) and not (run_flags & r["not_soaked"]):
+        return "on request"
+    return "no"
+
+
 def hm(h):
     m = int(round(h * 60.0))
     return "%d h %02d min" % (m // 60, m % 60)
@@ -90,7 +137,8 @@ AT_KEEP = r"(autotune:|  result zone|  detail zone|  phases|  guard trips|  firs
 FIRE_KEEP = r"(ROW |RESULT |TRIP |PEAK_NODES|START REFUSED|RXPLANT|sim_realexec)"
 
 
-def autotune_row(out):
+def autotune_row(out, shadow=False):
+    """One text line of an autotune log. shadow = the relay-skipped what-if run (KILN_TUBE_NORELAY): its flags lack the RELAY_SKIPPED the firmware would set, so it is never classed as saveable."""
     m = re.search(r"autotune: state (\d+) \((\w[\w ]*)\) flags (0x\w+), ended at (\d+) s \(([\d.]+) h\), T_test ([\d.]+|nan) C, dwell (\d+) s, peak ([\d.]+) C, reason \"([^\"]*)\"", out)
     if not m:
         return "no autotune line"
@@ -99,9 +147,11 @@ def autotune_row(out):
     first = re.search(r"false trip t=(\d+) s \(([\d.]+) h\) (ESP|PICO) zone (\d): ([^\n]*?) \[true sensor node ([-\d.nae ]+) C\]", out)
     res = "; ".join("%s=%s [%s]" % (x[1], KINDS.get(x[2], x[2]), decode(int(x[3], 16), RF_FLAGS)) for x in k)
     g = ";".join("%s/%s" % q for q in gains if "nan" not in q[0] and float(q[0]) > 0) or "none"
-    return "%s, %s, T_test %s C, peak (hottest sensor) %s C, run flags %s [%s], reason \"%s\"; guard trip: %s; results: %s; stored gains Kp/Ti: %s" % (
+    zl = [(int(x[2]), int(x[3], 16), float(q[0]), float(q[1])) for x, q in zip(k, gains)] if len(k) == len(gains) else []
+    st = "no (shadow what-if, not a firmware result)" if shadow else storable_class(m.group(2).strip() == "DONE", int(m.group(3), 16), zl)
+    return "%s, %s, T_test %s C, peak (hottest sensor) %s C, run flags %s [%s], reason \"%s\"; guard trip: %s; results: %s; gains computed Kp/Ti: %s; storable: %s" % (
         m.group(2), hm(float(m.group(5))), m.group(6), m.group(8), m.group(3), decode(int(m.group(3), 16), AZ_FLAGS), m.group(9),
-        ("%s zone %s at %s (%s), true sensor node then %s C" % (first.group(3), first.group(4), hm(float(first.group(2))), first.group(5)[:90], first.group(6))) if first else "none", res, g)
+        ("%s zone %s at %s (%s), true sensor node then %s C" % (first.group(3), first.group(4), hm(float(first.group(2))), first.group(5)[:90], first.group(6))) if first else "none", res, g, st)
 
 
 def firing_row(out):
@@ -168,22 +218,26 @@ def main():
         lvl = "cone 6 level (1222.2 C)" if level == "cone6" else "default level (0.7 x %s = 948.5 C)" % KILN_MAX
         return o, gf, kinds, lvl
 
-    storable = None   # (text, gains file)
+    storable = None   # (text, gains file): the first relay autotune that computed gains for all three zones
     whatif = None
     if "at" in rows or "fire" in rows:
         for level in ("cone6", "default"):
             o, gf, kinds, lvl = autotune(level, False)
-            lines.append("%s | AUTOTUNE %s, relay as the firmware runs it | result kinds returned %s | %s" % (label, lvl, kinds, autotune_row(o)))
+            row = autotune_row(o)
+            lines.append("%s | AUTOTUNE %s, relay as the firmware runs it | result kinds returned %s | %s" % (label, lvl, kinds, row))
             print(lines[-1], flush=True)
-            if gf and storable is None:
-                storable = ("gains STORABLE: the autotune at the %s, result kinds returned %s" % (lvl, kinds), gf)
+            sc = re.search(r"storable: (no|on request|automatic)", row)
+            if gf and storable is None:  # the firing takes the first set with gains; its label says whether today's firmware can save that set
+                how = {"on request": "SAVEABLE ON REQUEST (the owner saves it, never automatic)", "automatic": "STORED AUTOMATICALLY"}.get(sc.group(1) if sc else "no",
+                      "COMPUTED but NOT SAVEABLE by today's firmware (what-if)")
+                storable = ("gains %s: the autotune at the %s, result kinds returned %s" % (how, lvl, kinds), gf)
         if "fire" in rows and storable is None:
             for level in ("cone6", "default"):
                 o, gf, kinds, lvl = autotune(level, True)
-                lines.append("%s | AUTOTUNE %s, relay step skipped = SHADOW dwell-only set (WHAT-IF ATBOUND: today's firmware computes it, never uses it and has no option to ask for it) | result kinds returned %s | %s" % (label, lvl, kinds, autotune_row(o)))
+                lines.append("%s | AUTOTUNE %s, relay step skipped = SHADOW dwell-only set (WHAT-IF ATBOUND: today's firmware computes it, never uses it and has no option to ask for it) | result kinds returned %s | %s" % (label, lvl, kinds, autotune_row(o, True)))
                 print(lines[-1], flush=True)
                 if gf and whatif is None:
-                    whatif = ("gains WHAT-IF, ATBOUND: the shadow dwell-only set of the autotune at the %s, result kinds returned %s; today's firmware cannot store or use it" % (lvl, kinds), gf)
+                    whatif = ("gains WHAT-IF, ATBOUND: the shadow dwell-only set of the autotune at the %s, result kinds returned %s; today's firmware cannot save or use it" % (lvl, kinds), gf)
     if "fire" in rows:
         src = storable or whatif
         if src is None:

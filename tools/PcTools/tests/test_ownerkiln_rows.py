@@ -73,3 +73,72 @@ def test_trip_line_format_keeps_the_run_fault_pattern_and_the_bracket_at_the_end
     assert "true sensor node then 1098 1093 1079 C" in rows.firing_row(out)
     sample = "TRIP row t=48327 s (13.424 h) zone 0 guard 1 (heating failed) RUN-FAULT: rose 2.25 C [true sensor node 1093 1089 1075 C]"
     assert re.search(r".*?RUN-FAULT: (.*)$", sample).group(1).startswith("rose 2.25 C")
+
+
+# ---- the storable mirror (round 7): saving is all or nothing, a RELAY_SKIPPED-only run is saveable on request, never automatic ----
+RULE_H = os.path.join(REPO, "firmware", "KilnFW", "App", "drivers", "control", "autotune_engine.h")
+RULE_OK = os.path.join(REPO, "firmware", "KilnFW", "App", "drivers", "control", "autotune_az_result_ok.h")
+F = rows._DEFS
+
+
+def _norm(t):
+    return re.sub(r"\s+", " ", t)
+
+
+def test_save_rule_mirror_is_pinned_to_the_firmware_source():
+    h = _norm(open(RULE_H, encoding="utf-8", errors="replace").read())
+    ok = _norm(open(RULE_OK, encoding="utf-8", errors="replace").read())
+    # the three expressions the mirror reproduces, verbatim
+    assert ("return (f & AUTOTUNE_AZ_ACCEPT_BLOCK_FLAGS) != 0u && (f & AUTOTUNE_AZ_ACCEPT_BLOCK_FLAGS & ~AUTOTUNE_AZ_ACCEPT_REQUEST_FLAGS) == 0u && "
+            "(f & AUTOTUNE_AZ_FLAG_DWELL_DONE) != 0u && (f & AUTOTUNE_AZ_FLAG_NOT_SOAKED) == 0u;") in h
+    assert "autotune_az_flags_accept_ok(uint32_t f) { return (f & AUTOTUNE_AZ_ACCEPT_BLOCK_FLAGS) == 0u || autotune_az_flags_save_on_request(f); }" in h
+    assert "if (r->kind != AUTOTUNE_AZ_RES_FULL && r->kind != AUTOTUNE_AZ_RES_QUICK && r->kind != AUTOTUNE_AZ_RES_SKIPPED) return false;" in ok
+    assert "if (r->flags & (AUTOTUNE_AZ_RF_BOUNDS | AUTOTUNE_AZ_RF_NO_L | AUTOTUNE_AZ_RF_REF_LOOP_WEAK)) return false;" in ok
+    # the parsed masks equal the macro lists
+    assert rows.SAVE_RULE["request"] == F["AUTOTUNE_AZ_FLAG_RELAY_SKIPPED"] | F["AUTOTUNE_AZ_FLAG_RELAY_TIME"] | F["AUTOTUNE_AZ_FLAG_T_TEST_BUDGET"]
+    assert rows.SAVE_RULE["block"] & F["AUTOTUNE_AZ_FLAG_RELAY_SKIPPED"] and rows.SAVE_RULE["block"] & F["AUTOTUNE_AZ_FLAG_REACH_STOP"]
+    assert rows.SAVE_RULE["bad_rf"] == F["AUTOTUNE_AZ_RF_BOUNDS"] | F["AUTOTUNE_AZ_RF_NO_L"] | F["AUTOTUNE_AZ_RF_REF_LOOP_WEAK"]
+    # kind numbers the mirror uses (FULL 1, SKIPPED 2, QUICK 3, REFUSED 4)
+    for n, v in (("FULL", 1), ("SKIPPED", 2), ("QUICK", 3), ("REFUSED", 4)):
+        assert re.search(r"#define AUTOTUNE_AZ_RES_%s\s+%du" % (n, v), open(RULE_H, encoding="utf-8", errors="replace").read())
+
+
+GOOD = (1, 0x0, 0.035, 342.0)
+SK = (2, 0x0, 0.02, 3000.0)
+REF = (4, F["AUTOTUNE_AZ_RF_BOUNDS"], float("nan"), float("nan"))
+DD = F["AUTOTUNE_AZ_FLAG_DWELL_DONE"]
+
+
+def test_storable_class_cases():
+    sc = rows.storable_class
+    assert sc(True, DD, [GOOD, GOOD, GOOD]) == "automatic"
+    # a RELAY_SKIPPED run is saveable on request only, never automatic
+    assert sc(True, DD | F["AUTOTUNE_AZ_FLAG_RELAY_SKIPPED"], [SK, SK, SK]) == "on request"
+    assert sc(True, DD | F["AUTOTUNE_AZ_FLAG_RELAY_SKIPPED"] | F["AUTOTUNE_AZ_FLAG_RELAY_TIME"] | F["AUTOTUNE_AZ_FLAG_T_TEST_BUDGET"], [SK, SK, SK]) == "on request"
+    # all or nothing: one REFUSED zone refuses the whole set (the nom default level: REFUSED / FULL / REFUSED stores nothing)
+    assert sc(True, DD, [REF, GOOD, REF]) == "no"
+    assert sc(True, DD, [GOOD, GOOD, REF]) == "no"
+    assert sc(True, DD | F["AUTOTUNE_AZ_FLAG_RELAY_SKIPPED"], [SK, SK, REF]) == "no"
+    # other blocking flags, not soaked, no dwell, an aborted run
+    assert sc(True, DD | F["AUTOTUNE_AZ_FLAG_RELAY_SKIPPED"] | F["AUTOTUNE_AZ_FLAG_REACH_STOP"], [SK, SK, SK]) == "no"
+    assert sc(True, DD | F["AUTOTUNE_AZ_FLAG_RELAY_SKIPPED"] | F["AUTOTUNE_AZ_FLAG_NOT_SOAKED"], [SK, SK, SK]) == "no"
+    assert sc(True, F["AUTOTUNE_AZ_FLAG_RELAY_SKIPPED"], [SK, SK, SK]) == "no"
+    assert sc(False, DD, [GOOD, GOOD, GOOD]) == "no"
+    assert sc(True, DD, [GOOD, GOOD, (1, F["AUTOTUNE_AZ_RF_BOUNDS"], 0.03, 300.0)]) == "no"
+    assert sc(True, DD, [GOOD, GOOD, (1, 0, float("nan"), float("nan"))]) == "no"
+
+
+def test_regenerated_summary_rows_carry_the_storable_field():
+    d = os.path.join(REPO, "docs", "sim", "data", "ownerkiln", "rows_r6")
+    s = "\n".join(l for l in open(os.path.join(d, "rows_summary.txt"), encoding="utf-8").read().splitlines() if not l.startswith("#"))
+    assert "stored gains" not in s and "STORABLE" not in s
+    # nom default level (REFUSED / FULL / REFUSED) stores nothing; high and asrun default level sets are saveable on request
+    nom = [l for l in s.splitlines() if l.startswith("nom | 3 zones | sensor ON") and "default level" in l and "AUTOTUNE" in l and "as the firmware runs it" in l][0]
+    assert "REFUSED/FULL/REFUSED" in nom and nom.endswith("storable: no")
+    for br in ("high | 3 zones | sensor ON", "asrun | 3 zones | sensor ON"):
+        l = [l for l in s.splitlines() if l.startswith(br) and "default level" in l and "as the firmware runs it" in l and "AUTOTUNE" in l][0]
+        assert l.endswith("storable: on request")
+    # the summariser applied to the raw log gives the same line
+    o = open(os.path.join(d, "at_high_cton_default_relay.txt"), encoding="utf-8", errors="replace").read()
+    assert rows.autotune_row(o).endswith("storable: on request")
+    assert rows.autotune_row(o, True).endswith("storable: no (shadow what-if, not a firmware result)")

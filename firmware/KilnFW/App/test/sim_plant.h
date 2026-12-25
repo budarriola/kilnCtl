@@ -354,9 +354,6 @@ typedef struct {
      * sim_kiln_reset() fills the identity map if zone_count is set and the
      * map is all zeroes. */
     int   sensor_map[SIM_KILN_MAX_ZONES];
-    /* ownerkiln one-zone kiln on the THREE-zone plant (docs/sim/OWNERKILN_MODEL.md): true = sim_kiln_step drives zones 1 and 2 with zone 0's duty (one heater window drives all three
-     * elements); sensor_map[0] = 1 makes the single control zone read the middle thermocouple. false (every existing plant) = untouched. */
-    bool  duty_follow_zone0;
     float sensor_noise_c;              /* peak-to-peak deterministic noise added at read time; 0 disables */
     /* ---- S1 additions; all-zero == pre-S1 behaviour ---- */
     sim_coupling_mode_t coupling_mode; /* SIM_COUPLING_SOURCE (default) or SIM_COUPLING_EXCHANGE */

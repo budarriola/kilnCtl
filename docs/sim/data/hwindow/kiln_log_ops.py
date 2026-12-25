@@ -35,7 +35,7 @@ for k, v in b.items():
     last = v[-1]
     if prev is not None: print(k * 10, 'min', [last[z] - prev[z] for z in range(3)])
     prev = last
-# readings.csv on-run lengths
+# readings.csv on-run lengths (NOTE: the logger writes readings_N.csv after a restart with a changed CSV header; this reads readings.csv only)
 rd = list(csv.DictReader(open(d + '/readings.csv')))
 print('readings rows', len(rd))
 for z in range(3):

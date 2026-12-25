@@ -3,7 +3,8 @@
 
 Polls a fixed set of GET endpoints over HTTP and writes a run folder
 (``poll.jsonl``, ``readings.csv``, ``events.log``, ``snapshot_start.json``,
-``snapshot_end.json``). It never changes kiln state.
+``snapshot_end.json``). It never changes kiln state. A restart that finds a different
+CSV header writes ``readings_2.csv`` (then ``_3`` ...) instead of mixing columns: a run may be split over several files.
 
 SAFETY. Every request goes through :meth:`KilnReadClient.request`, which
 refuses any method but GET and any path not in :data:`POLL_PATHS` /

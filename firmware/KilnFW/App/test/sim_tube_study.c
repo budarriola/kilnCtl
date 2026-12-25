@@ -938,7 +938,7 @@ static void sched_points_from_truth(double err_cold, double err_hot)
 {
     sim_kiln_cfg_t c;
     own_defaults(SIM_OWNER_TC_TUBE);
-    sim_kiln_preset_owner(&s_own, &c);
+    if (!sim_kiln_preset_owner(&s_own, &c)) { fprintf(stderr, "sim_tube_study: sim_kiln_preset_owner refused the plant (for ownerkiln: a one-zone request, see docs/sim/OWNERKILN_MODEL.md ONEZ-PLANT)\n"); exit(2); }
     const sim_plant_cfg_t *p = &c.zone[1].plant;
     s_sch_tau1 = err_cold * (sim_tube_tau_wall_s(p, (float)s_sch_t1) + sim_tube_tau_wire_s(p, (float)s_sch_t1));
     s_sch_tau2 = err_hot * (sim_tube_tau_wall_s(p, (float)s_sch_t2) + sim_tube_tau_wire_s(p, (float)s_sch_t2));
@@ -969,7 +969,8 @@ static void run_autotune(int ci)
     at_out_t *a = &s_at_out[ci];
     memset(a, 0, sizeof(*a));
     own_defaults(sc->tc);
-    if (s_stock_name) tube_preset_by_name(s_stock_name, &a->plant); else sim_kiln_preset_owner(&s_own, &a->plant);
+    if (s_stock_name) tube_preset_by_name(s_stock_name, &a->plant);
+    else if (!sim_kiln_preset_owner(&s_own, &a->plant)) { fprintf(stderr, "sim_tube_study: sim_kiln_preset_owner refused the plant (for ownerkiln: a one-zone request, see docs/sim/OWNERKILN_MODEL.md ONEZ-PLANT)\n"); exit(2); }
     s_amb_c = s_own.ambient_c;
     cmp_setup(&s_bu_cmp, sc);
     s_bu_pico_tau = sc->tau;
