@@ -248,6 +248,7 @@ static double slab_skin_flow(const sim_plant_cfg_t *p, double t3, double *ts_out
     if (ts_out) *ts_out = ts;
     return gh * (t3 - ts);
 }
+double sim_slab_skin_c(const sim_plant_cfg_t *p, double t3_c) { double ts; (void)slab_skin_flow(p, t3_c, &ts); return ts; }
 /* Slab node temperatures for a steady flow q (W) leaving to ambient: built from the outside in. Returns the hot-face temperature. */
 static double slab_chain_from_q(const sim_plant_cfg_t *p, double q, double *t)
 {

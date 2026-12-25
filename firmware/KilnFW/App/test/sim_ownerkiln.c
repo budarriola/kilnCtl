@@ -71,6 +71,8 @@ static float ok_duty(const ok_data_t *D, int z, double t)
     return (float)((1.0 - a) * (double)D->d[lo][z] + a * (double)D->d[hi][z]);
 }
 
+static sim_kiln_state_t s_cap_st; /* the plant state at the heat stop of the last ok_replay (sanity output) */
+static bool s_cap_ok;
 /* Replays the recorded input through the plant of q; sim[k][z] = the zone's reading at bin k's centre. */
 static bool ok_replay(const sim_ownerkiln_params_t *q, const ok_data_t *D, float (*sim)[OK_NZ])
 {
@@ -86,7 +88,11 @@ static bool ok_replay(const sim_ownerkiln_params_t *q, const ok_data_t *D, float
     int k = 0;
     const int t_end = (int)lroundf(D->t[D->n - 1]);
     const double dly = (double)q->heater_delay_s;
+    int cap_ts = -1;
+    for (int kk = 0; kk < D->n; kk++) if (D->cool[kk]) { cap_ts = (int)lroundf(D->t[kk] - 15.0f); break; }
+    s_cap_ok = false;
     for (int ts = 0; ts <= t_end; ts++) {
+        if (ts == cap_ts) s_cap_st = st, s_cap_ok = true;
         while (k < D->n && (int)lroundf(D->t[k]) <= ts) {
             for (int z = 0; z < OK_NZ; z++) sim[k][z] = sim_kiln_reading_c(&st, &cfg, z);
             k++;
@@ -501,6 +507,17 @@ int main(void)
     ok_stats(D, sim, 0, &s);
     ok_print_stats("all", &s);
     static const char *const zn[3] = {"bottom", "mid", "top"};
+    if (s_cap_ok) { /* sanity: the wall slab at the heat stop (hot face, four slab nodes) and the slab's diffusion time constants */
+        sim_kiln_cfg_t cfg;
+        sim_kiln_preset_ownerkiln_from(sim_ownerkiln_params_default(), &cfg);
+        for (int z = 0; z < OK_NZ; z++) {
+            const sim_plant_state_t *p = &s_cap_st.zone[z];
+            const sim_plant_cfg_t *pc = &cfg.zone[z].plant;
+            const double th = (double)pc->slab_dx_m * SIM_SLAB_N, cp = (double)pc->slab_cp_j_per_kgk, rho = (double)pc->slab_rho_kg_m3;
+            printf("SLAB at the stop, zone %s: hot face %.0f C, nodes %.0f / %.0f / %.0f / %.0f C (outer skin %.0f C); diffusion time constant th^2 rho cp / (pi^2 k) %.1f h at k(300 C), %.1f h at k(600 C)\n", zn[z], (double)p->load_c,
+                   p->slab_c[0], p->slab_c[1], p->slab_c[2], p->slab_c[3], sim_slab_skin_c(pc, p->slab_c[3]), th * th * rho * cp / (9.8696 * sim_slab_k(300.0, 0.0)) / 3600.0, th * th * rho * cp / (9.8696 * sim_slab_k(600.0, 0.0)) / 3600.0);
+        }
+    }
     /* LAYER 1: fixed absolute limits, never regenerated (docs/sim/OWNERKILN_MODEL.md "Replay gate"): heating RMS / worst, hold drift, cool-down RMS, per zone (C). */
     static const double k_abs_heat_rms[3] = OK_ABS_HEAT_RMS, k_abs_heat_max[3] = OK_ABS_HEAT_MAX, k_abs_cool_rms[3] = OK_ABS_COOL_RMS;
     const double abs_drift = OK_ABS_HOLD_DRIFT;

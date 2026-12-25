@@ -136,6 +136,8 @@ typedef struct {
 /* K-23 class insulating firebrick conductivity, W/mK, at the mean temperature of a wall segment (C); growth above 598 C scaled by hi_scale (0 or 1 = nominal). ASSUMED values. */
 double sim_slab_k(double t_mean_c, double hi_scale);
 /* Steady heat flow (W) from the hot face at l_c through the slab to ambient (the lid term excluded), and the slab node temperatures if t_out != NULL. */
+/* Outer skin temperature (C) when the outermost slab node is at t3_c. */
+double sim_slab_skin_c(const sim_plant_cfg_t *p, double t3_c);
 double sim_slab_q_for_hot_face(const sim_plant_cfg_t *p, double l_c, double *t_out);
 #define SIM_TUBE_NONE 0
 #define SIM_TUBE_TWO_STAGE 1
