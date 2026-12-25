@@ -1074,7 +1074,7 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t 
                     state->runaway_rate_elapsed_s = 0.0f;
                     if (trip_rate) {
                         trip(state, THERMAL_GUARD_TRIP_RUNAWAY,
-                             "heat commanded off %.0fs but temperature rose %.1fC (rate %.2fC/min over 180s) -- possible welded relay",
+                             "heat commanded off %.0fs but temperature rose %.1fC (rate %.2fC/min) -- possible welded relay",
                              (double)tripped_s, (double)delta, (double)span_rate);
                         return true;
                     }
