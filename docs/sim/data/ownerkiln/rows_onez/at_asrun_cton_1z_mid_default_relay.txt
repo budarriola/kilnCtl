@@ -3,14 +3,13 @@
   ONEZ_SECTIONS autotune: true face peak bottom/mid/top 935 951 906 C (the one thermocouple is section 1); engine zones 1
 autotune: state 5 (DONE) flags 0x5010C, ended at 39450 s (10.96 h), T_test 948 C, dwell 5400 s, peak 950 C, reason "relay measured: four settled cycles (cap suppressed 0)"
   start estimate autotune_az_estimate_s(19, T_test, wizard max ramp) = 10.39 h; actual 10.96 h; est - actual -0.57 h
-ONEZ run: bootstrap PI on every zone 1, zones 1, checkpoint tick 20009, est at the checkpoint 6.00 h
-  phases: RAMP@1s HOLD@17681s CLIMB@20012s SETTLE@30653s DWELL@32231s RELAY@37331s; checkpoint tick 20009, relay ticks 2119; the engine's own estimate at the start 12.3 h (cap 16 h), at the end of the run 6581 s remaining
-  first responses own-relay->+1C bottom/mid/top 147 / 0 / 0 s (raw 183 / 0 / 0); k' x1e3 104.612 / 0.000 / 0.000; max duty-pinned stretch 4050 s
-  result zone 0 (bottom): kind 2 flags 0x1080002 K 1133 C tau 11304 s L 608 s (ff_l 212, l_meas 183) Kp 0.0186 Ti 3391 s alpha 0.00065 beta 9.84e-14
+ONEZ run: bootstrap PI on every zone 1, zones 1, checkpoint tick 20009, est at the checkpoint 5.91 h
+  phases: RAMP@1s HOLD@17681s CLIMB@20012s SETTLE@30653s DWELL@32231s RELAY@37331s; checkpoint tick 20009, relay ticks 2119; the engine's own estimate at the start 12.2 h (cap 16 h), at the end of the run 6581 s remaining
+  first response own-relay->+1C of the one zone (the thermocouple, section mid) 147 s (raw 183); k' x1e3 104.612; max duty-pinned stretch 4050 s
+  result zone 0 (onezone): kind 2 flags 0x1080002 K 1133 C tau 11304 s L 608 s (ff_l 212, l_meas 183) Kp 0.0186 Ti 3391 s alpha 0.00065 beta 9.84e-14
   detail zone 0: kprime 0.1 ku 0.737 tu 94 tan_l 608 l_use 152 shadow kp nan ti nan kp*span 17.5
   hold duty zone 0: 1200 C model 1.238 / true 1.500; 1285 C model 1.409 / true 1.500;
   guard trips during the autotune (count mode; ESP+Pico): 0
-RXGAINS ok kinds 2/2/2
+RXGAINS ok kinds 2
 RXPLANT variant 3 ctot 22000 ct 1 maxramp 300
 RXZ 0 kp 0.0186015386 ki 5.48519165e-06 kd 0 dtau 30 b 1 range 25 derive 1 ffon 1 k 1132.83447 tau 11304.0947 dead 212.099884 fzon 1 fit_t 948.5 fit_a 8.5 lsrc 2 alpha 0.000650196453 beta 9.84184251e-14 tamb 8.5 tlo 713.5 thi 948.5
-RXORACLE 0 kp 2.71007385 ti 82.2985915 t_test 948.5 Ku 5.9622 Tu 37 (closed-loop oracle: the ultimate point of the plant at the T_test operating point, Tyreus-Luyben)

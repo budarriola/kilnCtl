@@ -228,6 +228,11 @@ static void m1_setup(const char *preset, sim_kiln_cfg_t *plant)
         if (e && *e) for (int z = 0; z < MAX31856_CHANNEL_COUNT; z++) (void)zones_config_set_tc_sheath_tau((uint8_t)z, (float)atof(e));
     }
     reset_readiness_facts_to_ready();
+    if (plant->ok4.one_zone) { /* ONEZ-PLANT: the wizard values the real kiln has stored (about 197 L, 3 x 3600 W), set the way sim_autotune_e3q.c does (volume, the zone's own power, the Pico whole-kiln power 0x0319), so the first-heat path is live */
+        (void)zones_config_set_kiln_volume_dl_no_save(1970u);
+        for (uint8_t z = 0; z < MAX31856_CHANNEL_COUNT; z++) (void)zones_config_set_coil_power_w_no_save(z, z == 0u ? 10800.0f : 0.0f);
+        s_az_nameplate_w = 10800.0f;
+    }
     g_test_stub_tick = 0;
     fx_reset_lock_violations();
 

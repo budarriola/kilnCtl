@@ -48,7 +48,7 @@ def main():
         if not kind.startswith("FIRING"):
             continue
         cone = "04" if "cone 04" in kind else "6"
-        gk = "oracle" if rest.startswith("oracle") else "autotune"
+        gk = "autotune, with safety TC (J7)" if "with safety thermocouple" in kind else "autotune, no safety TC"
         m = re.search(r"(finished|FAULTED and aborted|ended unfinished), ([\d]+ h \d+ min) \(end of run [^)]*\), cone error at the thermocouple's true node (\S+) \| true sections top / mid / bot (\S+) / (\S+) / (\S+) \(peak true face node top / mid / bot (\S+) / (\S+) / (\S+) C; the thermocouple is the (\w+) section\) \| trips (\d+): (.*?) \| abort reason: (.*?) \| executor zones", rest)
         if not m:
             out.append("| %s | %s | %s | %s | %s |||||| " % (br.split(" ")[0], sensor, cone, gk, rest[:120]))

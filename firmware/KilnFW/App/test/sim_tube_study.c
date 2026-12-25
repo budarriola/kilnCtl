@@ -19,6 +19,7 @@
 //      the schedule ends at the hold and the kiln cools freely, heat off), KILN_TUBE_SCHED_LEGACY=1 (the old cone schedule: peak = the chart
 //      temperature PLUS a 600 s hold, programmed 500 C/h cool unless COOL is set: over-fires by construction, kept only to reproduce old numbers).
 #include <math.h>
+#include <io.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -80,6 +81,7 @@ static const char *s_stock_name; /* KILN_OWNERREAL_STOCK: run the autotune on a 
 static int s_owner_variant = -1; /* -1 = the stock owner preset; 0/1/2 = owner_real nominal / fast / slow (KILN_TUBE_OWNER=real|real_fast|real_slow) */
 static float s_wt_top_ratio = 0.0f; /* weaktop study: > 0 sets the Top zone element power to this fraction of the Mid zone power (own_defaults, so the autotune sees it too) */
 static bool s_onezone_force; /* g1quick rows: part_g1quick runs its one-zone plant in the default run through this (KILN_ONEZONE=1 does the same for a whole process) */
+static int s_at_ticks_force; /* part_onez_pin only: the autotune of that one short run ends after this many ticks (0 = off) */
 static int s_nzs = 3; /* zones of the owner plant of this process: 3, or 1 with KILN_ONEZONE=1 (onezone study, default off: the whole kiln as one zone, sim_kiln_owner_params_t.zones) */
 static void own_defaults(sim_owner_tc_t tc)
 {
@@ -1019,7 +1021,7 @@ static void run_autotune(int ci)
     s_rl_lead_max = 0.0f;
     s_phl_n = 0, s_phl_last = -99;
     const char *mt = getenv("KILN_TUBE_AT_TICKS");
-    m1_run(s_stock_name ? s_stock_name : "owner", NULL, mt ? atoi(mt) : (int)AUTOTUNE_AZ_RUN_CAP_S + 600, &a->o);
+    m1_run(s_stock_name ? s_stock_name : "owner", NULL, s_at_ticks_force > 0 ? s_at_ticks_force : (mt ? atoi(mt) : (int)AUTOTUNE_AZ_RUN_CAP_S + 600), &a->o);
     for (int zq = 0; zq < NZ; zq++) a->res_ok[zq] = autotune_engine_get_az_result((uint8_t)zq, &a->res[zq]);
     m1_finish();
     a->ran = true;
@@ -2347,6 +2349,40 @@ static void part_g1quick(void)
     own_defaults(SIM_OWNER_TC_TUBE); /* s_own / s_nzs back to the three-zone owner plant */
 }
 
+/* ONEZ-PLANT pin (default run, a few simulated minutes, silent): the all-zones engine on the one-zone ownerkiln runs ONE engine zone on a plant with zone_count 1 and one result slot. A return of three
+ * zones (the withdrawn mapping, or a change in sim_kiln_ownerkiln_make_one_zone / own_defaults / m1_run) fails here without regenerating any row. The run's own prints go to the null device. */
+static void part_onez_pin(void)
+{
+    static at_out_t keep0;
+    keep0 = s_at_out[0];
+    fflush(stdout);
+    const int sv = _dup(1);
+    FILE *nul = freopen("NUL", "w", stdout);
+    s_owner_variant = 3;
+    s_onezone_force = true;
+    s_at_ticks_force = 300;
+    run_autotune(0);
+    const at_out_t *a = &s_at_out[0];
+    const int eng_zones = (int)s_stub_thermo_count, plant_zones = (int)a->plant.zone_count, nzs = s_nzs;
+    const bool one = a->plant.ok4.on && a->plant.ok4.one_zone, ran = a->ran;
+    const float wiz_dl = (float)zones_config_get_kiln_volume_dl();
+    float wiz_w = 0.0f;
+    (void)zones_config_get_coil_power_w(0, &wiz_w);
+    s_at_ticks_force = 0;
+    s_onezone_force = false;
+    s_owner_variant = -1;
+    (void)zones_config_set_kiln_volume_dl_no_save(0u);
+    for (uint8_t z = 0; z < MAX31856_CHANNEL_COUNT; z++) (void)zones_config_set_coil_power_w_no_save(z, 0.0f);
+    s_az_nameplate_w = 0.0f;
+    s_at_out[0] = keep0;
+    own_defaults(SIM_OWNER_TC_TUBE);
+    fflush(stdout);
+    if (nul != NULL && sv >= 0) { _dup2(sv, 1); _close(sv); clearerr(stdout); }
+    TEST_CHECK(ran && one && plant_zones == 1 && nzs == 1, "onezplant: the one-zone ownerkiln plant has zone_count 1 (one true one-zone plant, not three zones)");
+    TEST_CHECK(eng_zones == 1, "onezplant: the all-zones engine of the one-zone ownerkiln runs ONE engine zone");
+    TEST_CHECK(wiz_dl == 1970.0f && wiz_w == 10800.0f, "onezplant: the one-zone ownerkiln rows set the wizard volume (197 L) and the zone power (10800 W)");
+}
+
 /* g12study item 2: how soon does current evidence show "heat commanded, no current" for a dead element, an open zone relay and an open main contactor (K4), on the owner kiln with the production
  * schedule; the shadow detector (g12_ct_probe.h) at cumulative usable on-seconds N = 5..60. Delays are seconds after the injection of the first fire (any zone); none = never. */
 static void part_ct_dead(void)
@@ -3593,11 +3629,12 @@ static void part_ownerreal(void)
         for (int k = 0; k < s_phl_n; k++) printf(" %s@%.0fs", of_ph_name(s_phl[k].ph), s_phl[k].t);
         printf("; checkpoint tick %d, relay ticks %d; the engine's own estimate at the start %.1f h (cap 16 h), at the end of the run %.0f s remaining\n", a->o.seg_cp_done, a->o.relay_ticks,
                (double)a->o.est_first / 3600.0, (double)a->o.est_last_run);
-        printf("  first responses own-relay->+1C bottom/mid/top %.0f / %.0f / %.0f s (raw %.0f / %.0f / %.0f); k' x1e3 %.3f / %.3f / %.3f; max duty-pinned stretch %u s\n", (double)a->l_meas[0], (double)a->l_meas[1],
+        if (s_nzs == 1) printf("  first response own-relay->+1C of the one zone (the thermocouple, section %s) %.0f s (raw %.0f); k' x1e3 %.3f; max duty-pinned stretch %u s\n", a->plant.ok4.tc_node == 0 ? "bottom" : (a->plant.ok4.tc_node == 1 ? "mid" : "top"), (double)a->l_meas[0], (double)a->l_raw[0], 1e3 * (double)a->k_est[0], (unsigned)a->o.pin_run_s);
+        else printf("  first responses own-relay->+1C bottom/mid/top %.0f / %.0f / %.0f s (raw %.0f / %.0f / %.0f); k' x1e3 %.3f / %.3f / %.3f; max duty-pinned stretch %u s\n", (double)a->l_meas[0], (double)a->l_meas[1],
                (double)a->l_meas[2], (double)a->l_raw[0], (double)a->l_raw[1], (double)a->l_raw[2], 1e3 * (double)a->k_est[0], 1e3 * (double)a->k_est[1], 1e3 * (double)a->k_est[2], (unsigned)a->o.pin_run_s);
         for (int z = 0; z < s_nzs; z++) {
             const az_result_t *r = &a->o.res[z];
-            printf("  result zone %d (%s): kind %d flags 0x%05X K %.0f C tau %.0f s L %.0f s (ff_l %.0f, l_meas %.0f) Kp %.4f Ti %.0f s alpha %.3g beta %.3g\n", z, z == 0 ? "bottom" : (z == 1 ? "middle" : "top"), (int)r->kind,
+            printf("  result zone %d (%s): kind %d flags 0x%05X K %.0f C tau %.0f s L %.0f s (ff_l %.0f, l_meas %.0f) Kp %.4f Ti %.0f s alpha %.3g beta %.3g\n", z, s_nzs == 1 ? "onezone" : (z == 0 ? "bottom" : (z == 1 ? "middle" : "top")), (int)r->kind,
                    (unsigned)r->flags, (double)r->k, (double)r->tau_s, (double)r->l_s, (double)r->ff_l_s, (double)r->l_meas_s, (double)r->kp, (double)r->ti_s, (double)r->alpha, (double)r->beta);
         }
         for (int z = 0; z < s_nzs; z++) {
@@ -3632,7 +3669,8 @@ static void part_ownerreal(void)
             sfe_zone_t gz[SFE_MAX_ZONES];
             bool gfz = false;
             const bool gok = zones_from_at(a, gz, &gfz);
-            printf("RXGAINS %s kinds %d/%d/%d\n", gok ? "ok" : "none (a result was withheld or has no gains)", (int)a->o.res[0].kind, (int)a->o.res[s_nzs > 1 ? 1 : 0].kind, (int)a->o.res[s_nzs > 2 ? 2 : 0].kind);
+            if (s_nzs == 1) printf("RXGAINS %s kinds %d\n", gok ? "ok" : "none (a result was withheld or has no gains)", (int)a->o.res[0].kind);
+            else printf("RXGAINS %s kinds %d/%d/%d\n", gok ? "ok" : "none (a result was withheld or has no gains)", (int)a->o.res[0].kind, (int)a->o.res[s_nzs > 1 ? 1 : 0].kind, (int)a->o.res[s_nzs > 2 ? 2 : 0].kind);
             if (gok) {
                 printf("RXPLANT variant %d ctot %s ct %d maxramp %.0f\n", v, getenv("KILN_TUBE_CTOT") ? getenv("KILN_TUBE_CTOT") : "22000", getenv("KILN_TUBE_CT") ? 1 : 0, (double)s_max_ramp);
                 for (int zq = 0; zq < s_nzs; zq++) {
@@ -5019,6 +5057,7 @@ int main(void)
     if (part_on("lead")) part_lead();
     if (part_on("faults")) part_faults();
     if (part_on("g1quick")) part_g1quick(); /* G1QUICK rows: in the default run (about 30 s) and by name */
+    if (part_on("onezpin")) part_onez_pin(); /* ONEZ-PLANT pin: silent, a few simulated minutes */
     if (part_explicit("blindtc")) part_blind_tc(); /* atswing2 round 2: the blind-thermocouple rows alone (with KILN_TUBE_OWNGAINS / KILN_TUBE_GMIX) */
     if (part_on("s1")) part_s1();
     if (part_on("g3")) part_g3();

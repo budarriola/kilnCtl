@@ -301,7 +301,7 @@ static void rx_configure_ct(int nz, float kiln_max_c)
     /* committed safety params the executor's CT probe scans: CT installed, presence 3 A, three calibrated channels, one CT per zone */
     g_stub_g3_row[g_stub_g3_nrows].id = 0x0109; g_stub_g3_row[g_stub_g3_nrows].u = 1; g_stub_g3_nrows++;
     g_stub_g3_row[g_stub_g3_nrows].id = 0x0301; g_stub_g3_row[g_stub_g3_nrows].f = 3.0f; g_stub_g3_nrows++;
-    for (uint16_t c = 0; c < 3; c++) { g_stub_g3_row[g_stub_g3_nrows].id = (uint16_t)(0x0308 + c); g_stub_g3_row[g_stub_g3_nrows].f = 0.01f; g_stub_g3_nrows++; }
+    for (uint16_t c = 0; c < (s_pc.ok4.one_zone ? 1u : 3u); c++) { g_stub_g3_row[g_stub_g3_nrows].id = (uint16_t)(0x0308 + c); g_stub_g3_row[g_stub_g3_nrows].f = 0.01f; g_stub_g3_nrows++; }
     for (int z = 0; z < nz; z++) { g_stub_g3_ct_mask[z] = (uint8_t)(1u << z); g_stub_ctn_measured[z] = true; g_stub_ctn_norm[z] = RX_CT_ON_A; }
 }
 /* one Pico tick from this second's plant and executor state; returns true on a Pico trip (reason in s_pico_st.reason) */
@@ -360,6 +360,7 @@ static bool rx_pico_tick(double t, const float *meas, const float *duty, int nz)
 static void rx_configure_zones(int nz, float kiln_max_c)
 {
     rx_configure_ct(nz, kiln_max_c);
+    if (s_pc.ok4.one_zone && !getenv("RX_COIL_W")) g_stub_coil_power_w[0] = 10800.0f; /* ONEZ-PLANT: the zone's own power the real kiln has stored (3 x 3600 W), the way sim_autotune_m1.c sets it for the autotune rows */
     for (int z = 0; z < nz; z++) {
         g_stub_max_temp_c[z] = kiln_max_c;
         g_stub_control_mode[z] = ZONE_CONTROL_MODE_PID;
@@ -933,7 +934,7 @@ static void rx_report(const rx_row_t *row, const rx_out_t *o)
            (int)o->finished, (int)o->faulted, o->wall_s, o->ticks);
     for (int z = 0; z < 3; z++) printf("HWSTAT zone %d ons %.0f on_s %.0f mean_pulse_s %.1f max_pulse_s %.0f cmd_duty_s %.0f delivered_s %.0f ripple_rms_S %.3f max_S %.2f ripple_rms_E %.3f max_E %.2f run_s %.0f hold_rms_S %.3f hold_max_S %.2f hold_rms_E %.3f hold_n %.0f\n", z, s_hw[z].n_on, s_hw[z].on_s, s_hw[z].n_on > 0 ? s_hw[z].on_s / s_hw[z].n_on : 0.0, s_hw[z].pulse_max, s_hw[z].cmd_s, s_hw[z].del_s, s_hw[z].n_v > 0 ? sqrt(s_hw[z].v_s / s_hw[z].n_v) : 0.0, s_hw[z].dmax_s, s_hw[z].n_v > 0 ? sqrt(s_hw[z].v_e / s_hw[z].n_v) : 0.0, s_hw[z].dmax_e, s_hw[z].runs_s, s_hw[z].nh > 0 ? sqrt(s_hw[z].vh_s / s_hw[z].nh) : 0.0, s_hw[z].dmh_s, s_hw[z].nh > 0 ? sqrt(s_hw[z].vh_e / s_hw[z].nh) : 0.0, s_hw[z].nh);
     printf("RESULT %s hours %.3f cone_bot_mid_top %+.2f %+.2f %+.2f peakS %.0f %.0f %.0f trips %d\n", row->name, o->t_hold_end_s / 3600.0, o->off_end[0], o->off_end[1], o->off_end[2], (double)o->peak_s[0], (double)o->peak_s[1], (double)o->peak_s[2], s_ntrip);
-    if (s_pc.ok4.one_zone) printf("ONEZ_SECTIONS true face node bot/mid/top: cone_end %+.2f %+.2f %+.2f peakS %.0f %.0f %.0f C; the one thermocouple is section %d (0 bottom 1 mid 2 top); executor zones %d, plant zone_count %d\n", o->sec_end[0], o->sec_end[1], o->sec_end[2], (double)o->sec_peak[0], (double)o->sec_peak[1], (double)o->sec_peak[2], s_pc.ok4.tc_node, s_rx_nz, s_pc.zone_count);
+    if (s_pc.ok4.one_zone) printf("ONEZ_SECTIONS true face node bot/mid/top: cone_end %+.2f %+.2f %+.2f peakS %.0f %.0f %.0f C; the one thermocouple is section %d (0 bottom 1 mid 2 top); executor zones %d, plant zone_count %d\n", o->sec_end[0], o->sec_end[1], o->sec_end[2], (double)o->sec_peak[0], (double)o->sec_peak[1], (double)o->sec_peak[2], s_pc.ok4.tc_node, (int)g_stub_thermo_count, s_pc.zone_count); /* the executor's own zone count (zones_config_get_thermo_count) */
     if (s_pc.ok4.on) printf("PEAK_NODES ownerkiln: peak true and the cone heat work in this run use the SENSOR node = the hot FACE node (elements plus air), peak %.0f %.0f %.0f C; the internal mass (the ware) peaked at %.0f %.0f %.0f C\n", (double)o->peak_s[0], (double)o->peak_s[1], (double)o->peak_s[2], (double)o->peak_m[0], (double)o->peak_m[1], (double)o->peak_m[2]);
     printf("WZR reason %d (1 equal miss, 2 lead cap, 3 hold-back cap) E %.3f S %.3f held %.0f s n_rel %d mask %x\n", (int)s_exec.wzr.reason, (double)s_exec.wzr.rel_e, (double)s_exec.wzr.rel_s, (double)s_exec.wzr.rel_held_s, (int)s_exec.wzr.n_rel, (unsigned)s_exec.wzr.rel_mask);
     if (getenv("RX_J7MARGIN")) printf("J7MARGIN nb %d d90 %.2f wd %.2f rate %.3f\n", s_mg_nb, (double)s_mg_d90, (double)s_mg_wd, (double)s_mg_rate);
@@ -1314,6 +1315,33 @@ static int rx_selfcheck(void)
         }
         remove(fp);
         _putenv("RX_PWR_X="); _putenv("RX_J7SRC="); _putenv("RX_J7_SHADOW="); _putenv("RX_J7_SAME="); _putenv("RX_J7_PLACE_EXT="); _putenv("RX_CT_ENV=");
+        s_rx_nz = NZ, s_j7 = true;
+    }
+    /* ONEZ-PLANT pin (6 simulated minutes): the one-zone ownerkiln runs ONE executor zone (the executor's zones_config_get_thermo_count) on a plant with zone_count 1, one true one-zone plant, one calibrated current
+     * channel committed, the zone power of the real kiln stored. A return of three zones (a change in sim_kiln_ownerkiln_make_one_zone, rx_fire's zone setup or the harness) fails here without regenerating rows. */
+    {
+        const char *fp = "rx_selfcheck_onez_plant.tmp";
+        FILE *ff = fopen(fp, "w");
+        if (ff) {
+            fputs("RXPLANT variant 3 ctot 22000 ct 1 maxramp 300\n"
+                  "RXZ 0 kp 0.015 ki 0.000003 kd 0 dtau 30 b 1 range 25 derive 1 ffon 0 k 0 tau 0 dead 0 fzon 0 fit_t 0 fit_a 19 lsrc 0 alpha 0 beta 0 tamb 19 tlo 0 thi 0\n"
+                  "RXPROF 1 cone 29 xc 29 lpc 0.604096545 planf 1.03168692 n 2 | 150 1122.19995 0 60 1222.19995 0 | plain cone 6 (150 C/h, hold 0)\n", ff);
+            fclose(ff);
+        }
+        rx_row_t row;
+        rx_out_t o;
+        memset(s_zin, 0, sizeof(s_zin));
+        s_plant_seen = false;
+        s_rx_nz = 1, s_j7 = false;
+        s_ntrip = 0, s_refused = false, s_maxramp = 400.0f;
+        _putenv("RX_MAX_H=0.1");
+        const bool started = ff != NULL && rx_load_file(fp, 1, &row) && rx_fire(&row, RXF_NONE, 0, 0.0f, &o);
+        rx_sc_true("onezplant: the one-zone ownerkiln row started", started);
+        rx_sc_true("onezplant: the executor runs ONE zone (zones_config_get_thermo_count 1) on a plant with zone_count 1", started && g_stub_thermo_count == 1 && s_pc.zone_count == 1 && s_pc.ok4.on && s_pc.ok4.one_zone);
+        rx_sc_true("onezplant: one calibrated current channel committed, the zone power stored (10800 W)", g_stub_g3_ct_mask[0] == 1u && g_stub_g3_nrows == 3 && g_stub_coil_power_w[0] == 10800.0f);
+        remove(fp);
+        _putenv("RX_MAX_H=");
+        g_stub_coil_power_w[0] = 0.0f;
         s_rx_nz = NZ, s_j7 = true;
     }
     /* onezone1a fix round (H1): an element that DIES during the guard 1 window is a fault, never a finished-short end, with a separate usable J7, with and without a current sensor, on both plants.

@@ -5,7 +5,7 @@
         [--ct on|off] [--rows at,fire] [--zones 3|1] [--tc bottom|mid|top]
 
 --zones 1 (ONEZ-PLANT, docs/sim/OWNERKILN_MODEL.md "One-zone variant") runs the TRUE one-zone plant: one engine and executor zone, one relay duty on all three element groups, one thermocouple
-(--tc, default mid), the three sections still simulated and reported. Its rows are --rows at,fire6,fire04 (see onezone_rows). Any other zone count is refused.
+(--tc, default mid), the three sections still simulated and reported. Its rows are --rows at,fire6,fire04,fire6j7,fire04j7 (see onezone_rows). Any other zone count is refused.
 
 Plant variant 3 = ownerkiln, the bracket by KILN_OWNERKILN_BRACKET, THREE control zones (the one-zone variant of rounds 5 and 5b was a harness artefact and stays withdrawn; the true
 one-zone plant of ONEZ-PLANT is --zones 1). The real firmware mode (REAL guard mode: the first guard event of the autotune ends the run). Kiln maximum 1355 C (the owner device's
@@ -136,7 +136,7 @@ def run(exe, env, log, keep):
     return p.stdout
 
 
-AT_KEEP = r"(autotune:|\s+ONEZ_SECTIONS|RXORACLE |  result zone|  detail zone|  phases|  guard trips|  first responses|RXGAINS|RXPLANT|RXZ |  hold duty|\s+false trip|  autotune did not|ONEZ|  start estimate|\s+(ESP|PICO)|## owner_real|### variant|TRIP|guard )"
+AT_KEEP = r"(autotune:|\s+ONEZ_SECTIONS|  result zone|  detail zone|  phases|  guard trips|  first response|RXGAINS|RXPLANT|RXZ |  hold duty|\s+false trip|  autotune did not|ONEZ|  start estimate|\s+(ESP|PICO)|## owner_real|### variant|TRIP|guard )"
 FIRE_KEEP = r"(ROW |RESULT |TRIP |PEAK_NODES|ONEZ_SECTIONS|FINSHORT|START REFUSED|RXPLANT|sim_realexec)"
 
 
@@ -199,16 +199,17 @@ def onez_firing_row(out):
 
 def onezone_rows(a):
     """The ONEZ-PLANT rows for one bracket and one sensor setting: all-zones autotune at the cone 6 level and the default level (relay as the firmware runs it), then cone 6 and cone 04
-    firings (h10 profiles 15 and 14) with the oracle gains and with the gains of the autotune result (the first set with finite gains, cone 6 level first)."""
+    firings (h10 profiles 15 and 14) with the gains of the autotune result (the first set with finite gains, cone 6 level first), once as a single-thermocouple kiln with no safety thermocouple (guard 1 can only fault) and once with a
+    safety thermocouple (RX_J7SRC=1 RX_J7_SHADOW=1; a stalled kiln then finishes short). The wizard volume and power are set by the harness (sim_autotune_m1.c, sim_realexec.c)."""
     tube = os.path.join(a.exe_dir, "kilnctl_host_tests_sim_tube_study.exe")
     rx = os.path.join(a.exe_dir, "kilnctl_host_tests_sim_realexec.exe")
     br, ct = a.bracket, a.ct == "on"
     tag = "%s_ct%s_1z_%s" % (br, "on" if ct else "off", a.tc)
     label = "%s | 1 zone (thermocouple %s) | sensor %s | kiln max %s C" % (br, a.tc, "ON" if ct else "OFF", KILN_MAX)
-    rows = ("at,fire6,fire04" if a.rows == "at,fire" else a.rows).split(",")
+    rows = ("at,fire6,fire04,fire6j7,fire04j7" if a.rows == "at,fire" else a.rows).split(",")
     one = {"KILN_ONEZONE": "1", "KILN_OWNERKILN_ONEZ_TC": a.tc}
     base = dict({"KILN_OWNERKILN_BRACKET": br, "KILN_TUBE_PART": "ownerreal", "KILN_OWNERREAL_VARIANTS": "3", "KILN_TUBE_REAL_STOP": "1", "KILN_TUBE_TTEST": T_TEST_CONE6,
-                 "KILN_G1AT_ATONLY": "1", "KILN_TUBE_KILNMAX": KILN_MAX, "KILN_ORACLE_RXZ": "1"}, **one)
+                 "KILN_G1AT_ATONLY": "1", "KILN_TUBE_KILNMAX": KILN_MAX}, **one)
     if ct:
         base["KILN_TUBE_CT"] = "1"
         base["KILN_ATHIGH_RELIEF"] = "1"
@@ -228,16 +229,14 @@ def onezone_rows(a):
         if plant and zl:
             gf = os.path.join(a.out, "gains_%s_%s_relay.txt" % (tag, level))
             open(gf, "w", newline="\n").write(plant.group(0) + "\n" + "\n".join(zl) + "\n")
-        orc = re.search(r"^RXORACLE 0 kp ([-+\d.eE]+|nan|-nan) ti ([-+\d.eE]+|nan|-nan) t_test ([-+\d.eE]+) Ku ([-+\d.eE]+|nan|-nan) Tu ([-+\d.eE]+|nan|-nan)", o, re.M)
         sec = re.search(r"ONEZ_SECTIONS autotune: true face peak bottom/mid/top ([\d.]+) ([\d.]+) ([\d.]+) C", o)
-        k = re.search(r"RXGAINS \S+.*? kinds (\d+)/", o)
+        k = re.search(r"RXGAINS \S+.*? kinds (\d+)", o)
         lvl = "cone 6 level (1222.2 C)" if level == "cone6" else "default level (0.7 x %s = 948.5 C)" % KILN_MAX
-        ats[level] = (gf, orc, lvl, k.group(1) if k else None)
+        ats[level] = (gf, lvl, k.group(1) if k else None)
         row = autotune_row(o, onez=True)
-        orow = ("oracle Kp %s Ti %s s at T_test %s C (ultimate gain %s, period %s s)" % orc.groups()) if orc else "oracle: none"
         spread = ("true face peak bottom / mid / top %s / %s / %s C" % sec.groups()) if sec else "true section peaks n/a"
         if "at" in rows:
-            lines.append("%s | AUTOTUNE %s, relay as the firmware runs it | %s | %s | %s" % (label, lvl, row, spread, orow))
+            lines.append("%s | AUTOTUNE %s, relay as the firmware runs it, wizard volume and power set | %s | %s" % (label, lvl, row, spread))
             print(lines[-1], flush=True)
     prof = {}
     for nm, idx in (("fire6", 15), ("fire04", 14)):
@@ -245,33 +244,27 @@ def onezone_rows(a):
         if len(pl) != 1:
             raise SystemExit("profile line %d not found in %s" % (idx, G3))
         prof[nm] = (idx, pl[0], "cone 6" if idx == 15 else "cone 04")
-    auto = next(((v[0], v[2]) for v in (ats["cone6"], ats["default"]) if v[0]), None)
-    orc = next(((v[1], v[2]) for v in (ats["cone6"], ats["default"]) if v[1] and "nan" not in v[1].group(1).lower() and float(v[1].group(1)) > 0), None)
-    for nm in ("fire6", "fire04"):
+    auto = next(((v[0], v[1]) for v in (ats["cone6"], ats["default"]) if v[0]), None)
+    for nm in ("fire6", "fire04", "fire6j7", "fire04j7"):
         if nm not in rows:
             continue
-        idx, pline, cone = prof[nm]
-        for kind in ("oracle", "autotune"):
-            if kind == "oracle" and orc is None:
-                lines.append("%s | FIRING %s, oracle gains | NOT RUN: no oracle gains (the autotune of this bracket did not reach a measurable T_test)" % (label, cone))
-            elif kind == "autotune" and auto is None:
-                lines.append("%s | FIRING %s, gains of the autotune result | NOT RUN: no autotune of this bracket and sensor setting returned gains (cone 6 or default level)" % (label, cone))
-            else:
-                gf = os.path.join(a.out, "rxfile_%s_%s_%s.txt" % (nm, kind, tag))
-                if kind == "oracle":
-                    g, lvl = orc
-                    kp, ti = float(g.group(1)), float(g.group(2))
-                    body = ("RXPLANT variant 3 ctot 22000 ct %d maxramp 300\n"
-                            "RXZ 0 kp %.9g ki %.9g kd 0 dtau 30 b 1 range 25 derive 1 ffon 0 k 0 tau 0 dead 0 fzon 0 fit_t 0 fit_a 19 lsrc 0 alpha 0 beta 0 tamb 19 tlo 0 thi 0\n" % (1 if ct else 0, kp, kp / ti))
-                    src = "oracle gains (closed-loop oracle Kp %.4g Ti %.0f s at the T_test of the %s, PID only, no feed-forward model)" % (kp, ti, lvl)
-                else:
-                    g, lvl = auto
-                    body = open(g).read()
-                    src = "gains of the autotune result of the %s (relay result; whether today's firmware would save it is the AUTOTUNE row's storable field)" % lvl
-                open(gf, "w", newline="\n").write(body + pline + "\n")
-                o = run(rx, dict(rxb, RX_FILE=gf, RX_PROF=str(idx)), os.path.join(a.out, "fire_%s_%s_%s.txt" % (nm, kind, tag)), FIRE_KEEP)
-                lines.append("%s | FIRING %s h10 | %s | %s" % (label, cone, src, onez_firing_row(o)))
-            print(lines[-1], flush=True)
+        j7 = nm.endswith("j7")
+        base_nm = nm[:-2] if j7 else nm
+        idx, pline, cone = prof[base_nm]
+        what = "FIRING %s h10, with safety thermocouple (J7, a second thermocouple on the same chamber)" % cone if j7 else "FIRING %s h10, single thermocouple, no safety thermocouple" % cone
+        if auto is None:
+            lines.append("%s | %s | NOT RUN: no autotune of this bracket and sensor setting returned gains (cone 6 or default level)" % (label, what))
+        else:
+            g, lvl = auto
+            gf = os.path.join(a.out, "rxfile_%s_autotune_%s.txt" % (nm, tag))
+            src = "gains of the autotune result of the %s (relay fall-back result; whether today's firmware would save it is the AUTOTUNE row's storable field)" % lvl
+            open(gf, "w", newline="\n").write(open(g).read() + pline + "\n")
+            env = dict(rxb, RX_FILE=gf, RX_PROF=str(idx))
+            if j7:
+                env.update(RX_J7SRC="1", RX_J7_SHADOW="1")
+            o = run(rx, env, os.path.join(a.out, "fire_%s_autotune_%s.txt" % (nm, tag)), FIRE_KEEP)
+            lines.append("%s | %s | %s | %s" % (label, what, src, onez_firing_row(o)))
+        print(lines[-1], flush=True)
     with open(os.path.join(a.out, "rows_summary_1z.txt"), "a", newline="\n") as f:
         f.write("\n".join(lines) + "\n")
 

@@ -1040,7 +1040,14 @@ bool sfe_step(sfe_session_t *S)
         for (int i = 0; i < NZ; i++) {
             S->relay_state[i] = sim_relay_lag_step(&S->lag[i], relay_cmd[i], S->cfg.relay_lag_s, dt_s);
             sim_duty[i] = S->relay_state[i] ? 1.0f : 0.0f;
-            if (S->relay_state[i]) out->energy_kwh += (double)S->cfg.plant.zone[i].plant.heater_power_w * (double)dt_s / 3.6e6;
+            if (S->relay_state[i]) {
+                double w = (double)S->cfg.plant.zone[i].plant.heater_power_w;
+                if (S->cfg.plant.ok4.on && S->cfg.plant.ok4.one_zone) { /* ONEZ-PLANT: the one relay drives all three element groups, the energy is the sum of their shares */
+                    w = 0.0;
+                    for (int q = 0; q < 3; q++) w += (double)S->cfg.plant.zone[i].plant.heater_power_w * S->cfg.plant.ok4.one_zone_share[q];
+                }
+                out->energy_kwh += w * (double)dt_s / 3.6e6;
+            }
         }
         sim_kiln_step(&S->sim, &S->pcfg, sim_duty, dt_s);
 

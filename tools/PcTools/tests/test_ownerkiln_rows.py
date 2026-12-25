@@ -78,7 +78,7 @@ def test_the_committed_one_zone_rows_ran_one_engine_and_one_executor_zone():
     import glob
     ats = sorted(glob.glob(os.path.join(ONEZ, "at_*.txt")))
     fires = sorted(glob.glob(os.path.join(ONEZ, "fire_*.txt")))
-    assert len(ats) == 16 and len(fires) == 32  # 4 brackets x sensor on / off x (2 autotune levels | 2 cones x 2 gain sets)
+    assert len(ats) == 16 and len(fires) == 32  # 4 brackets x sensor on / off x (2 autotune levels | 2 cones x with and without a safety thermocouple)
     for f in ats:
         t = open(f).read()
         assert re.search(r"ONEZ run: .*zones 1,", t), f                     # the engine ran one zone

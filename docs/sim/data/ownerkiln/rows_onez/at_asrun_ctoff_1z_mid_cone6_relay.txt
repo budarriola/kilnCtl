@@ -4,13 +4,12 @@
 autotune: state 5 (DONE) flags 0x50144, ended at 39190 s (10.89 h), T_test 960 C, dwell 5400 s, peak 962 C, reason "relay measured: four settled cycles (cap suppressed 0)"
   start estimate autotune_az_estimate_s(19, T_test, wizard max ramp) = 10.44 h; actual 10.89 h; est - actual -0.44 h
 ONEZ run: bootstrap PI on every zone 1, zones 1, checkpoint tick 28429, est at the checkpoint 7.46 h
-  phases: RAMP@1s HOLD@27241s CLIMB@28432s SETTLE@31391s DWELL@31711s RELAY@36811s; checkpoint tick 28429, relay ticks 2379; the engine's own estimate at the start 14.5 h (cap 16 h), at the end of the run 6311 s remaining
-  first responses own-relay->+1C bottom/mid/top 147 / 0 / 0 s (raw 183 / 0 / 0); k' x1e3 104.612 / 0.000 / 0.000; max duty-pinned stretch 2520 s
-  result zone 0 (bottom): kind 2 flags 0x1000002 K 1116 C tau 10137 s L 608 s (ff_l 212, l_meas 183) Kp 0.0183 Ti 3041 s alpha nan beta nan
+  phases: RAMP@1s HOLD@27241s CLIMB@28432s SETTLE@31391s DWELL@31711s RELAY@36811s; checkpoint tick 28429, relay ticks 2379; the engine's own estimate at the start 14.4 h (cap 16 h), at the end of the run 6311 s remaining
+  first response own-relay->+1C of the one zone (the thermocouple, section mid) 147 s (raw 183); k' x1e3 104.612; max duty-pinned stretch 2520 s
+  result zone 0 (onezone): kind 2 flags 0x1000002 K 1116 C tau 10137 s L 608 s (ff_l 212, l_meas 183) Kp 0.0183 Ti 3041 s alpha nan beta nan
   detail zone 0: kprime 0.11 ku 0.722 tu 94 tan_l 608 l_use 152 shadow kp nan ti nan kp*span 17.4
   hold duty zone 0: 1200 C model nan / true 1.500; 1285 C model nan / true 1.500;
   guard trips during the autotune (count mode; ESP+Pico): 0
-RXGAINS ok kinds 2/2/2
+RXGAINS ok kinds 2
 RXPLANT variant 3 ctot 22000 ct 0 maxramp 300
 RXZ 0 kp 0.0182872936 ki 6.01356533e-06 kd 0 dtau 30 b 1 range 25 derive 1 ffon 1 k 1115.86377 tau 10136.6895 dead 212.099884 fzon 0 fit_t 959.890625 fit_a 8.5 lsrc 0 alpha 0 beta 0 tamb 0 tlo 0 thi 0
-RXORACLE 0 kp 2.78818233 ti 80.2547945 t_test 959.9 Ku 6.134 Tu 36 (closed-loop oracle: the ultimate point of the plant at the T_test operating point, Tyreus-Luyben)
