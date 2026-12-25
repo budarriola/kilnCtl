@@ -163,6 +163,7 @@ winter prices differ, so each band is two rows. Paste the JSON into the page's i
 
 Rows 1 and 2 come first so on-peak wins over the all-day off-peak rows 8 and 9; rows 3 to 7 come before 8 and 9 for the same reason. The default price stays 0
 because rows 8 and 9 cover every minute.
+
 ## Energy buckets (`GET /api/run_energy`, COST e2)
 
 Read only, OPEN tier (monitoring information, no secret, nothing it can change). The energy of the current or last run
