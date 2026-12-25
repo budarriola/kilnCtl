@@ -3,7 +3,7 @@
 
     python docs/sim/data/ownerkiln/ownerkiln_rows.py <dir with the built sim_tube_study.exe and sim_realexec.exe> [--out DIR]
 
-Rows (plant variant 3 = ownerkiln; KILN_OWNERKILN_KRAD sweeps the radiative coefficient the fit cannot identify):
+Rows (plant variant 3 = ownerkiln; KILN_OWNERKILN_HILOSS=0.7 / 1.3 scales the K-23 conductivity growth above 600 C, KILN_OWNERKILN_DRY=1 turns the moisture sink off):
   autotune   all-zones autotune on the wizard settings (cone 6 = T_test of 1222.2 C requested), 3 zones and the whole kiln as one zone
   firing     h10 cone 6 (150 C/h to 1112.8, 60 C/h to 1212.8, 10 min hold) through the REAL profile executor (sim_realexec),
              gains of the nominal owner_real plant's autotune (the ownerkiln autotune may not finish; docs/sim/data/g1slow_plants/R_0_22000.txt, one-zone gains
@@ -53,10 +53,12 @@ def main():
     tube = os.path.join(a.exe_dir, "kilnctl_host_tests_sim_tube_study.exe")
     rx = os.path.join(a.exe_dir, "kilnctl_host_tests_sim_realexec.exe")
     lines = []
-    for krad in (None, "1.5", "3", "4"):
-        tag = "fit" if krad is None else "krad%s" % krad
-        env = {} if krad is None else {"KILN_OWNERKILN_KRAD": krad}
-        name = "fitted plant" if krad is None else "k_rad %se-10" % krad
+    # round 2: the plant is the nominal one (K-23 conductivity law) and the two brackets that scale its growth above 600 C by 0.7 and 1.3; the moisture sink is off (a dried-out kiln)
+    for tag, hi in (("nominal", None), ("low0.7", "0.7"), ("high1.3", "1.3")):
+        env = {"KILN_OWNERKILN_DRY": "1"}
+        if hi:
+            env["KILN_OWNERKILN_HILOSS"] = hi
+        name = "plant %s" % tag
         o = run(tube, dict(env, KILN_TUBE_PART="ownerreal", KILN_OWNERREAL_VARIANTS="3"), os.path.join(a.out, "at3_%s.txt" % tag))
         lines.append("AUTOTUNE 3 zones, " + autotune_row(o, name))
         o = run(tube, dict(env, KILN_TUBE_PART="ownerreal", KILN_OWNERREAL_VARIANTS="3", KILN_ONEZONE="1"), os.path.join(a.out, "at1_%s.txt" % tag))

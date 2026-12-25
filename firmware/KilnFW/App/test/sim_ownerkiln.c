@@ -348,17 +348,32 @@ int main(void)
     if (getenv("OK_PBASE")) { double pb[3]; sscanf(getenv("OK_PBASE"), "%lf,%lf,%lf", &pb[0], &pb[1], &pb[2]); for (int i = 0; i < 3; i++) s_pb[i] = (float)pb[i]; }
     if (getenv("OK_KRAD_FIX")) { const double v = atof(getenv("OK_KRAD_FIX")); k_par[P_KRAD].lo = v, k_par[P_KRAD].hi = v + 1e-9; printf("k_rad pinned at %.2fe-10\n", v); }
     if (getenv("OK_COMPARE")) { ok_compare(D); return 0; }
-    if (getenv("OK_REACH")) { /* full power from the committed plant: what the 10.8 kW reaches (steady reading) for a few radiative coefficients */
-        static const double kr[] = {-1.0, 0.5, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0};
-        for (int i = 0; i < 8; i++) {
-            sim_ownerkiln_params_t q = *sim_ownerkiln_params_default();
-            if (kr[i] >= 0.0) q.k_rad_w_per_k4 = (float)(kr[i] * 1e-10);
-            sim_kiln_cfg_t cfg;
-            sim_kiln_preset_ownerkiln_from(&q, &cfg);
-            float duty[3] = {1.0f, 1.0f, 1.0f}, e[3], r[3];
-            for (int z = 0; z < 3; z++) cfg.zone[z].plant.heater_power_w /= SIM_OWNERKILN_CT_1105;
-            const bool ok = sim_kiln_steady_state(&cfg, NULL, duty, e, r);
-            printf("REACH k_rad %.2fe-10 (%s): full-power steady reading bottom/mid/top %.0f / %.0f / %.0f C (converged %d)\n", (double)q.k_rad_w_per_k4 * 1e10, kr[i] < 0.0 ? "the fit" : "swept", (double)r[0], (double)r[1], (double)r[2], (int)ok);
+    if (getenv("OK_REACH")) { /* full power from the committed plant (KILN_OWNERKILN_HILOSS / KILN_OWNERKILN_DRY apply): steady reading, and the climb rate where the reading crosses 1222 C (cone 6) */
+        sim_kiln_cfg_t cfg;
+        sim_kiln_preset_ownerkiln_from(sim_ownerkiln_params_default(), &cfg);
+        for (int z = 0; z < 3; z++) cfg.zone[z].plant.heater_power_w /= SIM_OWNERKILN_CT_1105;
+        float duty[3] = {1.0f, 1.0f, 1.0f}, e[3], r[3];
+        const bool ok = sim_kiln_steady_state(&cfg, NULL, duty, e, r);
+        printf("REACH steady (solver, converged %d): full-power steady reading bottom/mid/top %.0f / %.0f / %.0f C\n", (int)ok, (double)r[0], (double)r[1], (double)r[2]);
+        sim_kiln_state_t st;
+        memset(&st, 0, sizeof(st));
+        sim_kiln_reset(&st, &cfg);
+        cfg.sensor_noise_c = 0.0f;
+        double t_cross[3] = {-1, -1, -1}, at_cross[3] = {0, 0, 0}, hist[3][2000];
+        const int N = 400000;
+        static float rd[3][400001 / 60 + 2];
+        for (int ts = 0; ts <= N; ts++) {
+            sim_kiln_step(&st, &cfg, duty, 1.0f);
+            if (ts % 60 == 0) for (int z = 0; z < 3; z++) rd[z][ts / 60] = sim_kiln_reading_c(&st, &cfg, z);
+        }
+        (void)hist; (void)at_cross;
+        for (int z = 0; z < 3; z++) {
+            int m = N / 60;
+            int kc = -1;
+            for (int k = 0; k <= m; k++) if (rd[z][k] >= 1222.2f) { kc = k; break; }
+            if (kc >= 0 && kc + 5 <= m) printf("REACH zone %d: crosses 1222 C at %.2f h, climb %.2f C/min over the next 5 min; reading after 111 h %.0f C\n", z, (double)kc / 60.0, (double)(rd[z][kc + 5] - rd[z][kc]) / 5.0, (double)rd[z][m]);
+            else printf("REACH zone %d: never reaches 1222 C, reading after 111 h %.0f C (rate over the last 5 min %.3f C/min)\n", z, (double)rd[z][m], (double)(rd[z][m] - rd[z][m - 5]) / 5.0);
+            (void)t_cross;
         }
         return 0;
     }
