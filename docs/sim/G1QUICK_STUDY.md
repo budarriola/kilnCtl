@@ -280,3 +280,16 @@ Scratch patch `data/g1quick/g1q_m3_scratch_not_adopted.patch.txt` (adds `KILN_G1
 - Cause (not traced in a window print): the error condition must hold over the whole window, and a window that opens before the zone has fallen 15 C behind the setpoint is dropped, so the next window decides, one window length later (the same phase effect as in section 10).
 - sim_at_e3q, the injection-phase sweep, the 1150 C row and the step 4 sims were not run: the 300 C blind-row condition already fails for every variant, and the rule says stop. The 1150 C row is the last ramp to 1200 C with the reading frozen 50 C below the hold setpoint (ramp, error about 50 C), so E_min does not block it; its numbers were not tabulated for these variants.
 - Not tried: opening the below-rail window on the first tick the error passes E_min (instead of dropping the whole window), which is the obvious next variant.
+
+## 12. G1QUICK-M3b measurement (partial; handed over, not built)
+
+Patch with both switches: `data/g1quick/g1q_m3b_scratch_not_adopted.patch.txt` (it contains M2, M3 and M3b; `KILN_G1Q_M2K`, `KILN_G1Q_EMIN`, `KILN_G1Q_M3B`, `KILN_G1Q_PHASE`). Blind-row CSVs with both rows and fixed parsing: `data/g1quick/m2/m4_*.csv`.
+
+M3 (k 1.25, E_min 15, no restart) against the revised rule:
+- (a) tube study default: 305 checks, 0 failed, 0 lines changed; sim_at_e3q PASS 4441 of 4441 (tube run `t4_`, e3q run `e4_`).
+- (b) 300 C blind row, own QUICK gains, true field / time (nominal field): 3z bare 406 C / 2032 s (424), tube0 367 / 1278 (427), tube tau(T) 354 / 1052 (428), fixed60 369 / 1295 (504), 1z bare 402 / 1922 (423), 1z tube0 415 / 2142 (434). All fields at or below nominal; all times under 40 min; worst ratio to nominal time 2.14 (1z bare 1922 / 900), under 2.5.
+- (c) no row later than dev: the nominal-gain rows are unchanged; the own-gain rows are 2 h 21 min to 2 h 47 min on dev.
+- 1150 C row: unchanged from dev for M3 (1771 to 1984 s, 1229 to 1246 C): the open gap stays.
+- (d) injection-phase sweep, sim_witness, sim_realexec, sim_at_m1, the separate large one-zone cone 6 firing and the weak-zone finish-short firing: NOT completed. The runs were started but did not finish on the loaded machine before the agent stopped; no result exists.
+
+M3b (restart the window on the first tick the error reaches E_min): REJECTED as measured. k 1.25, E_min 15: 300 C row 1086 to 1278 s (fields 362 to 460 C) and 1150 C row 1623 to 1910 s (1216 to 1256 C), but the tube study fails 8 checks (dead-element and K4 rows now trip later and on guard 4: tube tau 0 dead element 976 s -> 1025 s G4, tube tau(T) K4 open 985 s -> 888 s but via G4, and others) and sim_at_e3q fails `g2b dead element size_6h_3z at 0 s` (not detected within 18.5 min). E_min 20 is the same except the 300 C row is 1173 to 1416 s. The restart discards a window that dev would have judged. M3 without the restart is the candidate; build it from the M3 section of the scratch patch (guard: `g1_below_rail_*`, `progress_window_hold_s`, `progress_window_min_err_c`, climb cap) and run the step 4 sims and the sweep first.
