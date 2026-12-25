@@ -1867,6 +1867,11 @@ static void test_units(void)
             TEST_CHECK(rn < p_now + 0.2 && rn >= p_now, "reach: a noisy line extrapolates less than the exact line (slope minus its standard error)");
         }
     }
+    /* ATHEADROOM P4 B6 (atp4b6 negative tests): the four numbers of the rule are design values; the engine compares them inline, so a pin here is what catches a changed one.
+     * The exact-line reach values above are computed with the macros, a macro moved together with its test would pass them. */
+    TEST_CHECK(AAZ_HRC_DUTY == 0.80, "HR-C pin: the sustained hold power threshold is 0.80 (variant B6)");
+    TEST_CHECK(AAZ_HRC_REACH_LIMIT == 1.00, "HR-C pin: the stated level cannot be held when the extrapolated power is above 1.00 (full power)");
+    TEST_CHECK(AAZ_HRC_SLOPE_MIN_N == 4 && AAZ_HRC_SPAN_C == 100.0, "HR-C pin: the slope needs at least 4 values within the last 100 C");
     /* relay levels */
     {
         aaz_relay_levels_t lv;
