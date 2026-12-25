@@ -120,7 +120,36 @@ Also in the gate: the 300 to 450 C climb of the replay against the real 3.66 / 4
 Negative test (`tools/negtest.ps1 -Mutations`, 8 mutations on the committed tree, baseline passes, real tree unchanged): density x1.3 CAUGHT, density x0.7 CAUGHT, conductivity x1.3 CAUGHT, skin coefficient x1.5 CAUGHT, water fraction x0 CAUGHT, thickness +20 % CAUGHT, heater power x1.1 CAUGHT, **floor multiplier x1.5 MISSED**. The floor loss only acts on the bottom zone, whose wall is dead (above), so no replay tolerance sees it: a limit of the data and the degenerate bottom fit, not fixed by loosening anything.
 
 ## Standard rows (report only, no gate)
-ROWS_TABLE_HERE
+Full lines (wet = water in the brick, dry = KILN_OWNERKILN_DRY=1; nominal / low / high = conductivity above 598 C x1 / x0.7 / x1.3 with the lid term x1 / x0.5 / x2). All autotune rows requested cone 6 (1222.2 C) in REAL guard mode; the engine lowered T_test to 910 C by measurement in every row that ran to its end. Result kind REFUSED = no usable result (AUTOTUNE_AZ_RES kind 4, no gains stored), so the firings use the nominal owner_real gains from docs/sim/data/g1slow_plants/R_0_22000.txt (3 zones) and docs/sim/data/onezone/reh_v0.txt (1 zone). The 1-zone autotune row runs the same three-zone plant with one control zone (duty fanned to all three elements, middle thermocouple). Source: docs/sim/data/ownerkiln/rows_summary.txt. Everything above the measured 598 C is extrapolated.
+
+```
+AUTOTUNE 3 zones, wet nominal: DONE, 12.28 h (12 h 17 min), first stopping event none, T_test 910 C, peak 916 C, result kinds 0=REFUSED,1=REFUSED,2=REFUSED, stored gains (Kp, Ti) nan/nan;nan/nan;nan/nan
+AUTOTUNE 1 zone , wet nominal: DONE, 9.39 h (9 h 23 min), first stopping event none, T_test 910 C, peak 913 C, result kinds 0=REFUSED, stored gains (Kp, Ti) nan/nan
+FIRING   3 zones, wet nominal: finished 0 faulted 1, 12 h 25 min, cone error (cones) bottom/mid/top -0.65 / +0.16 / -1.18, peak S 1201 / 1215 / 1188 C, trips 4 ; TRIP h10 cone 6 t=44678 s (12.411 h) zone 0 guard 4 (G4 drift) zone latch (abort copy): drifted >30C from setpoint for 6
+FIRING   1 zone , wet nominal: finished 1 faulted 0, 9 h 36 min, cone error (cones) bottom/mid/top -5.30 / +0.00 / +0.00, peak S 1141 / 0 / 0 C, trips 0 
+AUTOTUNE 3 zones, dry nominal: DONE, 15.99 h (15 h 59 min), first stopping event none, T_test 910 C, peak 916 C, result kinds 0=REFUSED,1=REFUSED,2=REFUSED, stored gains (Kp, Ti) nan/nan;nan/nan;nan/nan
+AUTOTUNE 1 zone , dry nominal: DONE, 9.38 h (9 h 23 min), first stopping event none, T_test 910 C, peak 913 C, result kinds 0=REFUSED, stored gains (Kp, Ti) nan/nan
+FIRING   3 zones, dry nominal: finished 0 faulted 1, 12 h 18 min, cone error (cones) bottom/mid/top -0.75 / +0.11 / -1.25, peak S 1200 / 1214 / 1188 C, trips 4 ; TRIP h10 cone 6 t=44275 s (12.299 h) zone 0 guard 4 (G4 drift) zone latch (abort copy): drifted >30C from setpoint for 6
+FIRING   1 zone , dry nominal: finished 1 faulted 0, 9 h 36 min, cone error (cones) bottom/mid/top -5.26 / +0.00 / +0.00, peak S 1141 / 0 / 0 C, trips 0 
+AUTOTUNE 3 zones, wet low: DONE, 15.58 h (15 h 35 min), first stopping event none, T_test 910 C, peak 916 C, result kinds 0=REFUSED,1=REFUSED,2=REFUSED, stored gains (Kp, Ti) nan/nan;nan/nan;nan/nan
+AUTOTUNE 1 zone , wet low: NOT DONE, 9.66 h (9 h 40 min), first stopping event none, T_test 910 C, peak 914 C, result kinds 0=REFUSED, stored gains (Kp, Ti) nan/nan
+FIRING   3 zones, wet low: finished 1 faulted 0, 12 h 15 min, cone error (cones) bottom/mid/top -0.89 / +0.26 / -0.60, peak S 1200 / 1214 / 1197 C, trips 0 
+FIRING   1 zone , wet low: finished 1 faulted 0, 9 h 25 min, cone error (cones) bottom/mid/top -6.46 / +0.00 / +0.00, peak S 1124 / 0 / 0 C, trips 0 
+AUTOTUNE 3 zones, dry low: DONE, 15.51 h (15 h 31 min), first stopping event none, T_test 910 C, peak 915 C, result kinds 0=REFUSED,1=REFUSED,2=REFUSED, stored gains (Kp, Ti) nan/nan;nan/nan;nan/nan
+AUTOTUNE 1 zone , dry low: DONE, 9.70 h (9 h 42 min), first stopping event none, T_test 910 C, peak 914 C, result kinds 0=REFUSED, stored gains (Kp, Ti) nan/nan
+FIRING   3 zones, dry low: finished 1 faulted 0, 12 h 09 min, cone error (cones) bottom/mid/top -1.01 / +0.26 / -0.64, peak S 1200 / 1217 / 1199 C, trips 0 
+FIRING   1 zone , dry low: finished 1 faulted 0, 9 h 25 min, cone error (cones) bottom/mid/top -6.43 / +0.00 / +0.00, peak S 1125 / 0 / 0 C, trips 0 
+AUTOTUNE 3 zones, wet high: NOT DONE, 8.88 h (8 h 53 min), first stopping event ESP guard G1 heating failed -- heating but rose only 0.83C in 5.0min ( zone 2 at 31972 s (8 h 53 min), T_test 910 C, peak 915 C, result kinds 0=NONE,1=NONE,2=NONE, stored gains (Kp, Ti) 0.0000/0;0.0000/0;0.0000/0
+AUTOTUNE 1 zone , wet high: no autotune line
+FIRING   3 zones, wet high: finished 0 faulted 1, 9 h 50 min, cone error (cones) bottom/mid/top -8.73 / -7.00 / -8.78, peak S 1090 / 1114 / 1086 C, trips 4 ; TRIP h10 cone 6 t=35386 s (9.829 h) zone 0 guard 4 (G4 drift) zone latch (abort copy): drifted >30C from setpoint for 60
+FIRING   1 zone , wet high: finished 1 faulted 0, 10 h 22 min, cone error (cones) bottom/mid/top -2.97 / +0.00 / +0.00, peak S 1172 / 0 / 0 C, trips 0 
+AUTOTUNE 3 zones, dry high: NOT DONE, 8.78 h (8 h 47 min), first stopping event ESP guard G1 heating failed -- heating but rose only 0.34C in 5.0min ( zone 2 at 31620 s (8 h 47 min), T_test 910 C, peak 916 C, result kinds 0=NONE,1=NONE,2=NONE, stored gains (Kp, Ti) 0.0000/0;0.0000/0;0.0000/0
+AUTOTUNE 1 zone , dry high: DONE, 9.46 h (9 h 28 min), first stopping event none, T_test 910 C, peak 912 C, result kinds 0=REFUSED, stored gains (Kp, Ti) nan/nan
+FIRING   3 zones, dry high: finished 0 faulted 1, 9 h 49 min, cone error (cones) bottom/mid/top -8.63 / -6.95 / -8.73, peak S 1091 / 1114 / 1086 C, trips 4 ; TRIP h10 cone 6 t=35351 s (9.820 h) zone 0 guard 4 (G4 drift) zone latch (abort copy): drifted >30C from setpoint for 60
+FIRING   1 zone , dry high: finished 1 faulted 0, 10 h 21 min, cone error (cones) bottom/mid/top -2.94 / +0.00 / +0.00, peak S 1173 / 0 / 0 C, trips 0
+```
+
+Reading: the 3-zone autotune ends with no result on the nominal and low plants (zones did not settle within 4 h of the hold at 910 C, 12 to 16 h) and stops on guard G1 (zone 2 heating failed) on the high plant; the 1-zone autotune also stores no gains. Firings with the nominal gains: 3 zones finish on the low plant (cone error -0.9 / +0.3 / -0.6) but trip guard 4 (drift) on nominal and high, 1 zone finishes everywhere with the bottom-side cone error -5 to -6.5 cones low on nominal/low (-3 on high) because the control thermocouple is the middle one. These are model-extrapolation results, not validated against the real kiln.
 
 ## What the data cannot tell, and what would help
 Loss above 598 C (conductivity law and lid term assumed), the outer skin temperature, the line voltage (240 V assumed), the tube lag, ware load, coil ageing; the water is one run's. The next real run would improve the model most with: a complete cool-down to below 100 C (the long tail fixes the skin loss and the wall time constants), a dry repeat with the same 120 C hold (separates water from loss), a firing to cone 6 (the only data above 600 C), a jacket surface temperature (pins the skin coefficient and the outer node), the line voltage (a 4 to 15 % error in delivered power moves every capacity), and the relay state logged at a faster rate with the window phase (removes the reconstruction).
