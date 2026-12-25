@@ -400,6 +400,7 @@ static void m1_zone_print(const char *preset, const sim_kiln_cfg_t *c, const m1_
 static unsigned s_m1_cap = 0u;      /* E3o: max simultaneous relays (0 = unlimited) */
 static float s_m1_window_ms = 0.0f; /* E3o: heater window (0 = engine default) */
 static bool s_m1_relay = true;      /* E3o: run the relay phase */
+static float s_bk_peak[3]; /* AT-FALLCLIMB: peak TRUE element temperature per zone after a KILN_TUBE_BDKILL injection */
 static bool g_m1_stop_now; /* REAL guard mode (KILN_TUBE_REAL_STOP, sim_tube_study.c): the first guard event ends the run at once; false (default) = count mode */
 static void (*g_m1_relay_tick_hook)(void); /* called once per relay-phase tick on the harness plant (NULL = none) */
 static float s_m1_weld_scale = 1.0f; /* E3r: the welded zone's heater power scale (1 = full power; under 1 = a slow rise) */
@@ -471,19 +472,24 @@ static void m1_run(const char *preset, const m1_inject_t *inj, int max_ticks, m1
             o->kill_tick = i;
             TEST_CHECK(killed, "the element kill reached the open session");
         }
-        { /* AT-BUDGETDEAD (test code, default off): KILN_TUBE_BDKILL=zone,delay_s[,pct] kills the element of zone (0..2; 9 = all) delay_s seconds after the budget hold lowered the level; pct (default 0) is the power LEFT in percent */
-            static int s_bk_zone = -2, s_bk_delay = 0, s_bk_first = -1, s_bk_pct = 0;
+        { /* AT-BUDGETDEAD / AT-FALLCLIMB (test code, default off): KILN_TUBE_BDKILL=zone,delay_s[,remaining[,mode]] weakens the element of zone (0..2; 9 = all) delay_s seconds after the level was lowered to remaining (default 0 = dead) of its power. mode 0 (default): the budget hold lowered it; 1: any lowering below the stated level is seen (SETTLE or later); 2: the DWELL that follows a lowering begins. The peak TRUE element temperature of every zone after the injection is printed at the end. */
+            static int s_bk_zone = -2, s_bk_delay = 0, s_bk_mode = 0, s_bk_first = -1;
+            static float s_bk_rem = 0.0f;
             static bool s_bk_done = false;
-            if (s_bk_zone == -2) { const char *e = getenv("KILN_TUBE_BDKILL"); s_bk_zone = (e && sscanf(e, "%d,%d,%d", &s_bk_zone, &s_bk_delay, &s_bk_pct) >= 2) ? s_bk_zone : -1; }
-            if (i == 0) s_bk_first = -1, s_bk_done = false;
-            if (s_bk_zone >= 0 && !s_bk_done && s_at.az_ws && (s_at.az_ws->flags & AUTOTUNE_AZ_FLAG_T_TEST_BUDGET)) {
+            if (s_bk_zone == -2) { const char *e = getenv("KILN_TUBE_BDKILL"); float r = 0.0f; int md = 0, nn = e ? sscanf(e, "%d,%d,%f,%d", &s_bk_zone, &s_bk_delay, &r, &md) : 0; if (nn < 2) s_bk_zone = -1; s_bk_rem = r, s_bk_mode = md; }
+            if (i == 0) s_bk_first = -1, s_bk_done = false, s_bk_peak[0] = s_bk_peak[1] = s_bk_peak[2] = 0.0f;
+            const az_ws_t *bw = s_at.az_ws;
+            const bool lowered = bw && isfinite(s_at.az_t_stated_c) && bw->t_test_c < s_at.az_t_stated_c - 0.5f;
+            const bool seen = bw && (s_bk_mode == 0 ? (bw->flags & AUTOTUNE_AZ_FLAG_T_TEST_BUDGET) != 0u : s_bk_mode == 1 ? (bw->ph >= AZ_P_SETTLE && lowered) : (bw->ph == AZ_P_DWELL && lowered));
+            if (s_bk_zone >= 0 && !s_bk_done && seen) {
                 if (s_bk_first < 0) s_bk_first = (int)i;
                 if ((int)i >= s_bk_first + s_bk_delay) {
                     s_bk_done = true;
-                    for (int q = 0; q < 3; q++) if (s_bk_zone == 9 || s_bk_zone == q) (void)fx_inject_element_weak(q, (float)s_bk_pct / 100.0f);
-                    printf("BDKILL zone %d (power left %d %%) injected at t=%d s (budget lowering seen at %d s), level %.1f\n", s_bk_zone, s_bk_pct, (int)i, s_bk_first, (double)s_at.az_ws->t_test_c);
+                    for (int q = 0; q < 3; q++) if (s_bk_zone == 9 || s_bk_zone == q) (void)fx_inject_element_weak(q, s_bk_rem);
+                    printf("BDKILL zone %d remaining %.2f injected at t=%d s (lowering seen at %d s), level %.1f phase %d\n", s_bk_zone, (double)s_bk_rem, (int)i, s_bk_first, (double)bw->t_test_c, (int)bw->ph);
                 }
             }
+            if (s_bk_zone >= 0 && s_bk_done) for (int q = 0; q < 3; q++) { const float te = fx_true_element_c(q); if (isfinite(te) && te > s_bk_peak[q]) s_bk_peak[q] = te; }
         }
         (void)fx_tick();
         if (inj && inj->kill_at_c > 0.0f && killed) { const float te = fx_true_element_c(inj->kill_zone); if (te > o->kill_true_peak_c) o->kill_true_peak_c = te; }
@@ -566,6 +572,7 @@ static void m1_run(const char *preset, const m1_inject_t *inj, int max_ticks, m1
             if (s_at.az_ws->ph == AZ_P_DWELL && s_at.est_remaining_s > fmaxf(AUTOTUNE_AZ_DWELL_EXPECTED_S + AUTOTUNE_AZ_RELAY_EXPECTED_S + 1.0f, s_at.az_ws->honest_total_s - (float)i + 1.0f)) o->est_dwell_bad = true; /* ATEST: the shown value is max(in-run estimate, honest total - elapsed) */
         }
     }
+    if (s_bk_peak[0] + s_bk_peak[1] + s_bk_peak[2] > 0.0f) printf("BDKILL end t=%d s state %d peak true element after injection bottom %.1f middle %.1f top %.1f level %.1f\n", (int)i, (int)s_at.state, (double)s_bk_peak[0], (double)s_bk_peak[1], (double)s_bk_peak[2], s_at.az_ws ? (double)s_at.az_ws->t_test_c : -1.0);
     o->ticks = i;
     o->ended = s_at.state != AUTOTUNE_ENGINE_ALLZONES;
     o->state = s_at.state;
