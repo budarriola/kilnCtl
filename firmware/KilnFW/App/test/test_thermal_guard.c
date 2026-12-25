@@ -1492,7 +1492,7 @@ static void test_g1_subrail_probe(void)
  * (relay load cap, heat block: g1_probe_ok false) and none for a command already at the rail; the mutation pins for the proof and the request (lead compensation, rate x minutes, commanded duty). dt 10 s, window 600 s (60 ticks),
  * sanity rate 1 C/min, model hold 0.3: a duty of 0.6 is over 1.25 x hold and under the at-rail fraction; the scaled climb is (0.6 - 0.3) / 0.7 x 10 C = 4.3 C. */
 typedef struct {
-    float duty_pre, hold, sp, climb_pre, climb_probe, lead_pre_slope, lead_probe_slope, zero_duty_at_reading;
+    float duty_pre, hold, sp, climb_pre, climb_probe, lead_pre_slope, lead_probe_slope, zero_duty_at_reading, probe_duty; /* probe_duty 0 = the full rail the executor commands */
     int hold_from, defer_from, fshort_from, ok_until, ticks;
 } r5_case_t;
 typedef struct { int probe_tick, end_tick, trip_tick, win_elapsed_at_probe, win_active_at_probe; float proof_after_end, win_start_at_probe, win_start_before; thermal_guard_trip_t reason; } r5_res_t;
@@ -1509,7 +1509,7 @@ static r5_res_t r5_play(r5_case_t c)
     for (int i = 1; i <= c.ticks; i++) {
         const bool probing = s.g1_probe;
         in.model_hold_duty = (i >= c.hold_from) ? c.hold : 0.0f;
-        in.commanded_duty = probing ? 1.0f : c.duty_pre;
+        in.commanded_duty = probing ? (c.probe_duty > 0.0f ? c.probe_duty : 1.0f) : c.duty_pre;
         reading += probing ? c.climb_probe : c.climb_pre;
         lead += probing ? c.lead_probe_slope : c.lead_pre_slope;
         if (c.zero_duty_at_reading > 0.0f && reading >= c.zero_duty_at_reading) in.commanded_duty = 0.0f;
@@ -1592,6 +1592,11 @@ static void test_g1_probe_round5(void)
         c.ok_until = 0; c.duty_pre = 1.0f;
         r = r5_play(c);
         TEST_CHECK(r.probe_tick < 0, "no probe is requested for a zone already commanded at its rail");
+        { /* a blind reading, the probe held under the rail by a cap (bootstrap): the probe's own window is not an at-rail window and is not judged */
+            r5_case_t b = {.duty_pre = 0.6f, .hold = 0.3f, .sp = 125.0f, .probe_duty = 0.6f, .hold_from = 1, .ticks = 175};
+            r = r5_play(b);
+            TEST_CHECK(r.probe_tick == 61 && r.trip_tick == -1, "the probe's own window is judged only at the rail: a blind zone whose probe is held at 0.6 does not trip on it");
+        }
     }
     /* M3: the proof needs the at-rail requirement (rate x minutes), not only ALIVE_MIN_C; and a probe's end with no heat commanded earns none */
     {
