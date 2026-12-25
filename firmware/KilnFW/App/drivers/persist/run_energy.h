@@ -13,8 +13,8 @@
  *             its new value and the ESTIMATE is added for that tick instead (flag RUN_ENERGY_FLAG_REBASED). The bound's dt is the real time
  *             since the counter value last CHANGED on a tick (the Pico sends Frame E every 2 s against a 1 s tick, so a legitimate step is
  *             about 2 s of energy; one or two dropped frames make it 4 to 6 s), never below RUN_ENERGY_JUMP_MIN_DT_MS = SAFETY_LINK_POWER_FRESH_MS.
- *   PLAUSIBILITY NET (HIGH-1)  The Pico's counter integrates a 120 s MOVING AVERAGE of power (current_sense.c: p_avg_w = V x i_conducting x
- *             conduction_fraction over CS_POWER_WINDOW_S = 120 s, then energy_wh += p_total_w x period), so it lags each heater burst by up to
+ *   PLAUSIBILITY NET (HIGH-1)  The Pico's counter integrates a 120 s MOVING AVERAGE of power (current_sense.c: p_avg_w = V x the mean of the amps that really flowed over about
+ *             CS_POWER_WINDOW_S = 120 s (PICOPWR; older Pico images: V x i_conducting x conduction_fraction, which under-reads a cycling heater), then energy_wh += that average x period), so it lags each heater burst by up to
  *             120 s and, at a cold start, ramps up over the first window. The net therefore never compares the counter with an instant estimate:
  *             it keeps a per-second ring of the estimated power (RUN_ENERGY_PICO_AVG_S = 120 entries, the same length and the same "mean over the
  *             samples seen so far until the ring is full" rule as the Pico) and compares the counter increase with the estimate passed through

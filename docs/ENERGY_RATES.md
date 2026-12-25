@@ -10,6 +10,8 @@ Code: `persist/energy_rates.{h,c}` (pure rules), `persist/energy_rates_cfg.{h,c}
 (`backup_import_energy_rates`). Tests: `test_energy_rates.c`, `test_energy_rates_http.c`, `test_backup_import.c`
 (energy_rates section), `test_http_auth_enforce.c` (tiers).
 
+Energy input note (PICOPWR, 2026-12-24): the energy a firing records comes from the Pico's `energy_wh` counter when it is trusted. Before the Pico fix of that date the counter read a cycling heater about 10 to 45 percent low (host ratios 0.27 to 0.98, owner's kiln 0.53 to 0.93 low to high load), so an energy or cost figure recorded by an un-updated Pico under-reads by that much. After a Pico update it is within 2 percent for on-times of 3 s or more. See `docs/KNOWN_ISSUES.md` PICOPWR.
+
 ## The record (version 1)
 
 | field | rule |

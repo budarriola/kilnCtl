@@ -313,7 +313,7 @@ Three quantities per channel, published every telemetry frame:
 |---|---|
 | `i_conducting_a` | RMS amps **while the load is actually conducting** — the peak-hold reading converted per §2, sampled only when above `i_present_a` |
 | `conduction_fraction` | fraction of the last `power_window_s` (default **120 s**) in which the channel read above `i_present_a` |
-| `p_avg_w` | `mains_voltage_v × i_conducting_a × conduction_fraction`, **only if `mains_voltage_v` is configured**; otherwise absent |
+| `p_avg_w` | PICOPWR (2026-12-24): `mains_voltage_v` x the mean of the amps that really flowed over the last ~120 s (119 closed 1 s buckets plus the open one; the ESP mirrors this span), **only if `mains_voltage_v` is configured**; otherwise absent. Each 50 ms sample counts only while the load conducts: the 1 s decay tail (a sample below 0.975 of the previous one) and anything at or below `i_present_a` count as zero. Before PICOPWR it was `mains_voltage_v x i_conducting_a x conduction_fraction`, which read a switched load 10 to 45 percent low (host-measured energy ratio 0.27 to 0.98 across duty 0.05 to 0.9, constant load 1.00); on the owner's kiln the 7 h log showed 0.53, 0.55, 0.82, 0.93 from low to high load. `energy_wh` integrates the same moving average (zero-padded while the window fills, so a boot is not credited extra). A kiln needs a Pico update to get this. |
 
 ### Why `i_conducting_a` and duty are reported separately
 

@@ -772,7 +772,7 @@ zones; with neither it counts 0 and flags `NAMEPLATE_MISSING`.
 Accuracy limits: measured mode needs a calibrated current sensor on every heating zone (otherwise the Pico reports 0 W and the estimate is used,
 flag MEASURED_UNTRUSTED). The Pico computes power from the configured nominal mains voltage times the measured current, so a supply 5 percent
 off nominal gives about 5 percent error (no voltage measurement). The Pico's energy counter integrates the 120 s MOVING AVERAGE of power
-(`current_sense.c`: `p_avg_w` = V x conducting current x conduction fraction over 120 s, then `energy_wh += p_total_w x period`), not the instantaneous
+(`current_sense.c`: `p_avg_w` = V x the mean of the amps that really flowed over about 120 s (PICOPWR, 2026-12-24; before it V x conducting current x conduction fraction, which under-read a cycling heater by roughly 10 to 45 percent, and an un-updated Pico still does), then `energy_wh += the same average x period`), not the instantaneous
 power, so it lags every burst by up to 120 s. The energy still inside that average when a run ends (about 60 s x the end power, at most about 0.3
 percent of a firing) is never counted; up to about 60 s x power (180 Wh at 10.8 kW) of whatever ran just before a run start (still inside the Pico's average) is credited to the new run; the same up to 60 s x power can be counted twice or skipped where the source switches through a link outage
 or an untrusted period (those ticks use the instant estimate and the next valid counter value is a fresh baseline). The estimate is nameplate x relay state: wrong nameplates, aging elements and sag show up
