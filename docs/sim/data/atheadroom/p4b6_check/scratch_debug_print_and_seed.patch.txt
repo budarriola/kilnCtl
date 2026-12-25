@@ -1,0 +1,67 @@
+diff --git a/firmware/KilnFW/App/drivers/control/autotune_engine_allzones.c b/firmware/KilnFW/App/drivers/control/autotune_engine_allzones.c
+index cce3aead5..027d939bd 100644
+--- a/firmware/KilnFW/App/drivers/control/autotune_engine_allzones.c
++++ b/firmware/KilnFW/App/drivers/control/autotune_engine_allzones.c
+@@ -1,3 +1,5 @@
++#include <stdio.h>
++#include <stdlib.h>
+ #include "autotune_engine_internal.h"
+ #include "persist_scratch.h"
+ #include "profile_feasibility.h"
+@@ -1154,6 +1156,7 @@ static AZ_NOINLINE void az_climb_detect(az_ws_t *w)
+     uint8_t zf = 0u;
+     if (az_ws_climb_common(w, &zf)) { /* ATHEADROOM P4: two or more zones, the hungriest one cannot hold the stated level: the test is taken at its reading, accepted like any climb-detector lowering (HR_FIRED) */
+         w->fire_pending = true;
++        if (getenv("KILN_HRDBG")) fprintf(stderr, "HRDBG C RULE FIRE zone %u t %.1f stated %.1f\n", (unsigned)zf, (double)w->last_good_c[zf], (double)w->t_test_c);
+         w->t_fire_c = fminf(w->last_good_c[zf], w->t_test_c);
+     }
+ }
+diff --git a/firmware/KilnFW/App/drivers/control/autotune_engine_allzones_fit.c b/firmware/KilnFW/App/drivers/control/autotune_engine_allzones_fit.c
+index 75d463f1c..62b004994 100644
+--- a/firmware/KilnFW/App/drivers/control/autotune_engine_allzones_fit.c
++++ b/firmware/KilnFW/App/drivers/control/autotune_engine_allzones_fit.c
+@@ -1,3 +1,5 @@
++#include <stdio.h>
++#include <stdlib.h>
+ #include "autotune_engine_internal.h"
+ #include "autotune_boot_pi.h"
+ 
+@@ -711,6 +713,7 @@ AZF_NOINLINE bool az_ws_climb_common(az_ws_t *w, uint8_t *zone_out)
+     }
+     if (!rail) return false;
+     const double p_reach = aaz_reach_power(w->hrc_t, w->hrc_p, (int)w->hrc_pn, t_now, AAZ_HRC_SPAN_C, p, (double)w->t_test_c);
++    if (getenv("KILN_HRDBG")) { static double mxp = -1.0; static unsigned cnt = 0u; if (p >= AAZ_HRC_DUTY && p_reach > mxp) { mxp = p_reach; fprintf(stderr, "HRDBG R max %.4f p %.4f zone %d t_now %.1f n %u\n", p_reach, p, zf, t_now, (unsigned)w->hrc_pn); } if ((cnt++ % 360u) == 0u) fprintf(stderr, "HRDBG S p %.4f reach %.4f zone %d t %.1f n %u\n", p, p_reach, zf, t_now, (unsigned)w->hrc_pn); }
+     w->hrc_n = (p >= AAZ_HRC_DUTY && p_reach > AAZ_HRC_REACH_LIMIT) ? (uint16_t)(w->hrc_n + 1u) : 0u;
+     if (w->hrc_n < AZ_HRC_SUSTAIN_SAMPLES) return false;
+     *zone_out = (uint8_t)zf;
+diff --git a/firmware/KilnFW/App/drivers/control/autotune_engine_allzones_guard.c b/firmware/KilnFW/App/drivers/control/autotune_engine_allzones_guard.c
+index acbb867f2..f90bf1174 100644
+--- a/firmware/KilnFW/App/drivers/control/autotune_engine_allzones_guard.c
++++ b/firmware/KilnFW/App/drivers/control/autotune_engine_allzones_guard.c
+@@ -1,3 +1,5 @@
++#include <stdio.h>
++#include <stdlib.h>
+ #include "autotune_engine_internal.h"
+ 
+ /* All-zones (M1) autotune, E3m: the weak / dead element aborts (docs/AUTOTUNE_ALL_ZONES.md section 2.2, "Weak or dead element").
+@@ -215,6 +217,7 @@ az_guard_t az_guard_sample(az_ws_t *w, const profile_exec_at_snapshot_t *sn, uin
+             float sn_mean;
+             if (azg_peer_slope(w, k, &sn_mean)) fall = slope <= sn_mean - AZG_PIN_RISE_C_S;
+         }
++        if (getenv("KILN_HRDBG") && (w->flags & AUTOTUNE_AZ_FLAG_HR_FIRED)) { static unsigned c2 = 0u; if ((c2++ % 1u) == 0u) fprintf(stderr, "HRDBG F ph %d el %u z %u uc %.3f lag %.2f slope_cpm %.4f fall %d fallcnt %u pin %u weak %u need %.0f tm %.1f sp %.1f inph %u inpl %u\n", (int)w->ph, (unsigned)elapsed_s, (unsigned)k, (double)uc, (double)lag, (double)slope * 60.0, (int)fall, (unsigned)w->gd_fall[k], (unsigned)w->gd_pin[k], (unsigned)w->gd_weak[k], (double)need_s, (double)tm, (double)sn->zone[w->zi[k]].setpoint_c, (unsigned)w->gd_inph, (unsigned)w->gd_inplace); }
+         w->gd_fall[k] = fall ? (uint16_t)(w->gd_fall[k] + 1u) : 0u;
+         if (azg_sustained(w->gd_fall[k], need_s)) {
+             *zone_out = w->zi[k];
+diff --git a/firmware/KilnFW/App/test/sim_plant.c b/firmware/KilnFW/App/test/sim_plant.c
+index 93e3f8fee..393d7c45d 100644
+--- a/firmware/KilnFW/App/test/sim_plant.c
++++ b/firmware/KilnFW/App/test/sim_plant.c
+@@ -336,7 +336,7 @@ bool sim_plant_decompose_three_node(const sim_plant_decompose_req_t *req, sim_pl
+ void sim_kiln_reset(sim_kiln_state_t *state, sim_kiln_cfg_t *cfg)
+ {
+     memset(state, 0, sizeof(*state));
+-    state->rng = 0x1234567u;
++    state->rng = getenv("KILN_SIM_RNGSEED") ? (0x1234567u + 7919u * (uint32_t)atoi(getenv("KILN_SIM_RNGSEED"))) : 0x1234567u; /* SCRATCH noise seed */
+ 
+     if (cfg->zone_count < 0) cfg->zone_count = 0;
+     if (cfg->zone_count > SIM_KILN_MAX_ZONES) cfg->zone_count = SIM_KILN_MAX_ZONES;
