@@ -1,0 +1,18 @@
+HRC FIRE n=4080 zone 1 level 885.3 P 0.854 thr 0.85 multi
+HRC FIRE n=3876 zone 1 level 898.6 P 0.865 thr 0.85 multi
+HRC FIRE n=4020 zone 1 level 887.3 P 0.867 thr 0.85 multi
+HRC FIRE n=3984 zone 1 level 876.7 P 0.864 thr 0.85 multi
+HRC FIRE n=3924 zone 1 level 899.9 P 0.856 thr 0.85 multi
+HRC FIRE n=4008 zone 1 level 888.4 P 0.866 thr 0.85 multi
+HRC FIRE n=4152 zone 2 level 1099.8 P 0.859 thr 0.85 multi
+HRC FIRE n=4152 zone 2 level 1099.8 P 0.859 thr 0.85 multi
+HRC FIRE n=4152 zone 2 level 1099.8 P 0.859 thr 0.85 multi
+  FAIL C:\wt\atp4pre_zhlzx3\firmware\KilnFW\App\test\sim_autotune_e3q.c:1090: big_underpowered_top gated_short: 1.0000 within its gate 0.0000 (not a listed shift)
+  FAIL C:\wt\atp4pre_zhlzx3\firmware\KilnFW\App\test\sim_autotune_e3q.c:1379: big_underpowered_top: at least 5 gated closed-loop firings (got 4)
+  FAIL C:\wt\atp4pre_zhlzx3\firmware\KilnFW\App\test\sim_autotune_e3q.c:1090: big_underpowered_top unsoaked_runs: 1.0000 within its gate 0.0000 (not a listed shift)
+  FAIL C:\wt\atp4pre_zhlzx3\firmware\KilnFW\App\test\sim_autotune_e3q.c:1090: big_underpowered_top cap_runs: 1.0000 within its gate 0.0000 (not a listed shift)
+HRC FIRE n=4152 zone 2 level 1099.8 P 0.859 thr 0.85 multi
+HRC FIRE n=4152 zone 2 level 1099.8 P 0.859 thr 0.85 multi
+  FAIL C:\wt\atp4pre_zhlzx3\firmware\KilnFW\App\test\sim_autotune_e3q.c:1356: big_underpowered_top@fitfail: at least 5 gated closed-loop firings (got 4)
+E3Q verdict: FAIL (4437/4442 checks passed)
+EXITED 1 after 427 s

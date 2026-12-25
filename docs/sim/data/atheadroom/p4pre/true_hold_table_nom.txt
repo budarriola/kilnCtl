@@ -1,0 +1,8 @@
+    HOLD true at 600 C: ok 0.592 0.110 0.503
+    HOLD true at 700 C: ok 0.642 0.139 0.583
+    HOLD true at 800 C: ok 0.695 0.169 0.677
+    HOLD true at 900 C: ok 0.752 0.200 0.789
+    HOLD true at 1000 C: ok 0.813 0.232 0.922
+    HOLD true at 1100 C: NOCONV 0.849 0.302 1.039
+    HOLD true at 1200 C: NOCONV 0.829 0.437 1.073
+    HOLD true at 1300 C: NOCONV 0.865 0.516 1.200

@@ -1,0 +1,105 @@
+    HOLD true at 600 C: ok 0.592 0.110 0.503
+    HOLD true at 700 C: ok 0.642 0.139 0.583
+    HOLD true at 800 C: ok 0.695 0.169 0.677
+    HOLD true at 900 C: ok 0.752 0.200 0.789
+    HOLD true at 1000 C: ok 0.813 0.232 0.922
+    HOLD true at 1100 C: NOCONV 0.849 0.302 1.039
+    HOLD true at 1200 C: NOCONV 0.829 0.437 1.073
+    HOLD true at 1300 C: NOCONV 0.865 0.516 1.200
+    TL t=1800 ph 0 sp 48.5 | rd 36.10 41.95 42.77 | raw 36.10 41.95 42.77 | duty 0.306 0.171 0.168 | S nan nan nan
+    KP t=1800 ph 0 cp_done 0 | z0 rd 35.9 kp_use 0.0000 kcold 0.0000 kgb 0.0000 u_cp 0.000 | z1 rd 42.0 kp_use 0.0000 kcold 0.0000 kgb 0.0000 u_cp 0.000 | z2 rd 43.0 kp_use 0.0000 kcold 0.0000 kgb 0.0000 u_cp 0.000 |
+    TL t=3600 ph 0 sp 88.5 | rd 80.23 84.48 83.89 | raw 80.23 84.48 83.89 | duty 0.321 0.176 0.205 | S nan nan nan
+    KP t=3600 ph 0 cp_done 0 | z0 rd 80.1 kp_use 0.0000 kcold 0.0000 kgb 0.0000 u_cp 0.000 | z1 rd 84.4 kp_use 0.0000 kcold 0.0000 kgb 0.0000 u_cp 0.000 | z2 rd 83.8 kp_use 0.0000 kcold 0.0000 kgb 0.0000 u_cp 0.000 |
+    TL t=5400 ph 0 sp 120.0 | rd 119.09 121.33 119.34 | raw 119.09 121.33 119.34 | duty 0.159 0.045 0.106 | S nan nan nan
+    KP t=5400 ph 0 cp_done 0 | z0 rd 118.8 kp_use 0.0000 kcold 0.0745 kgb 0.0000 u_cp 0.000 | z1 rd 121.3 kp_use 0.0000 kcold 0.1241 kgb 0.0000 u_cp 0.000 | z2 rd 119.1 kp_use 0.0000 kcold 0.1094 kgb 0.0000 u_cp 0.000 |
+    TL t=7200 ph 0 sp 209.1 | rd 184.07 193.12 190.96 | raw 184.07 193.12 190.96 | duty 0.800 0.510 0.587 | S nan nan nan
+    KP t=7200 ph 0 cp_done 0 | z0 rd 183.9 kp_use 0.0000 kcold 0.0745 kgb 0.0000 u_cp 0.000 | z1 rd 192.9 kp_use 0.0000 kcold 0.1241 kgb 0.0000 u_cp 0.000 | z2 rd 190.9 kp_use 0.0000 kcold 0.1094 kgb 0.0000 u_cp 0.000 |
+    TL t=9000 ph 0 sp 327.4 | rd 302.35 311.07 306.92 | raw 302.35 311.07 306.92 | duty 1.000 0.666 0.813 | S nan nan nan
+    KP t=9000 ph 0 cp_done 0 | z0 rd 302.3 kp_use 0.0000 kcold 0.0745 kgb 0.0000 u_cp 0.000 | z1 rd 311.0 kp_use 0.0000 kcold 0.1241 kgb 0.0000 u_cp 0.000 | z2 rd 306.9 kp_use 0.0000 kcold 0.1094 kgb 0.0000 u_cp 0.000 |
+    TL t=10800 ph 0 sp 441.5 | rd 417.00 433.11 428.86 | raw 417.00 433.11 428.86 | duty 0.996 0.645 0.837 | S nan nan nan
+    KP t=10800 ph 0 cp_done 0 | z0 rd 417.0 kp_use 0.0000 kcold 0.0745 kgb 0.0000 u_cp 0.000 | z1 rd 433.1 kp_use 0.0000 kcold 0.1241 kgb 0.0000 u_cp 0.000 | z2 rd 428.8 kp_use 0.0000 kcold 0.1094 kgb 0.0000 u_cp 0.000 | TRUEHOLD at 426.3: 0.412 0.065 0.260
+    TL t=12600 ph 0 sp 532.9 | rd 509.83 526.70 521.45 | raw 509.83 526.70 521.45 | duty 1.000 0.667 0.924 | S nan nan nan
+    KP t=12600 ph 0 cp_done 0 | z0 rd 509.9 kp_use 0.0000 kcold 0.0745 kgb 0.0918 u_cp 0.000 | z1 rd 526.8 kp_use 0.0000 kcold 0.1241 kgb 0.1368 u_cp 0.000 | z2 rd 521.4 kp_use 0.0000 kcold 0.1094 kgb 0.1023 u_cp 0.000 | TRUEHOLD at 519.3: 0.507 0.089 0.376
+    TL t=14400 ph 0 sp 600.8 | rd 586.53 600.20 594.12 | raw 586.53 600.20 594.12 | duty 0.999 0.584 0.909 | S nan nan nan
+    KP t=14400 ph 0 cp_done 0 | z0 rd 586.3 kp_use 0.0000 kcold 0.0745 kgb 0.1005 u_cp 0.000 | z1 rd 600.1 kp_use 0.0000 kcold 0.1241 kgb 0.1560 u_cp 0.000 | z2 rd 593.9 kp_use 0.0000 kcold 0.1094 kgb 0.1337 u_cp 0.000 | TRUEHOLD at 593.4: 0.585 0.109 0.494
+    TL t=16200 ph 0 sp 665.2 | rd 651.87 665.20 660.18 | raw 651.87 665.20 660.18 | duty 0.996 0.577 0.936 | S nan nan nan
+    KP t=16200 ph 0 cp_done 0 | z0 rd 651.9 kp_use 0.0000 kcold 0.0745 kgb 0.1008 u_cp 0.000 | z1 rd 665.3 kp_use 0.0000 kcold 0.1241 kgb 0.1604 u_cp 0.000 | z2 rd 660.2 kp_use 0.0000 kcold 0.1094 kgb 0.1417 u_cp 0.000 | TRUEHOLD at 659.2: 0.621 0.127 0.548
+    TL t=18000 ph 0 sp 721.8 | rd 711.74 722.22 717.59 | raw 711.74 722.22 717.59 | duty 1.000 0.569 0.955 | S nan nan nan
+    KP t=18000 ph 0 cp_done 0 | z0 rd 711.6 kp_use 0.0000 kcold 0.0745 kgb 0.0981 u_cp 0.000 | z1 rd 722.1 kp_use 0.0000 kcold 0.1241 kgb 0.1598 u_cp 0.000 | z2 rd 717.8 kp_use 0.0000 kcold 0.1094 kgb 0.1425 u_cp 0.000 | TRUEHOLD at 717.2: 0.651 0.144 0.598
+    TL t=19800 ph 0 sp 776.5 | rd 766.81 777.28 773.91 | raw 766.81 777.28 773.91 | duty 1.000 0.556 0.966 | S nan nan nan
+    KP t=19800 ph 0 cp_done 0 | z0 rd 766.6 kp_use 0.0000 kcold 0.0745 kgb 0.0953 u_cp 0.000 | z1 rd 777.4 kp_use 0.0000 kcold 0.1241 kgb 0.1603 u_cp 0.000 | z2 rd 773.9 kp_use 0.0000 kcold 0.1094 kgb 0.1378 u_cp 0.000 | TRUEHOLD at 772.6: 0.680 0.161 0.650
+    TL t=21600 ph 0 sp 824.6 | rd 816.72 825.17 821.52 | raw 816.72 825.17 821.52 | duty 1.000 0.550 0.999 | S nan nan nan
+    KP t=21600 ph 0 cp_done 0 | z0 rd 816.9 kp_use 0.0000 kcold 0.0745 kgb 0.0926 u_cp 0.000 | z1 rd 825.4 kp_use 0.0000 kcold 0.1241 kgb 0.1601 u_cp 0.000 | z2 rd 821.5 kp_use 0.0000 kcold 0.1094 kgb 0.1334 u_cp 0.000 | TRUEHOLD at 821.3: 0.707 0.175 0.699
+    TL t=23400 ph 0 sp 867.5 | rd 862.25 868.82 864.45 | raw 862.25 868.82 864.45 | duty 0.996 0.529 1.000 | S nan nan nan
+    KP t=23400 ph 0 cp_done 0 | z0 rd 862.1 kp_use 0.0000 kcold 0.0745 kgb 0.1147 u_cp 0.000 | z1 rd 868.9 kp_use 0.0000 kcold 0.1241 kgb 0.1579 u_cp 0.000 | z2 rd 864.5 kp_use 0.0000 kcold 0.1094 kgb 0.1649 u_cp 0.000 | TRUEHOLD at 865.2: 0.732 0.189 0.748
+    TL t=25200 ph 0 sp 908.4 | rd 902.52 908.49 902.15 | raw 902.52 908.49 902.15 | duty 1.000 0.548 1.000 | S nan nan nan
+    KP t=25200 ph 0 cp_done 0 | z0 rd 902.6 kp_use 0.0000 kcold 0.0745 kgb 0.1139 u_cp 0.000 | z1 rd 908.4 kp_use 0.0000 kcold 0.1241 kgb 0.1580 u_cp 0.000 | z2 rd 902.1 kp_use 0.0000 kcold 0.1094 kgb 0.1644 u_cp 0.000 | TRUEHOLD at 904.4: 0.755 0.201 0.795
+    TL t=27000 ph 1 sp 918.8 | rd 921.29 926.27 922.16 | raw 921.29 926.27 922.16 | duty 0.766 0.315 0.813 | S nan nan nan
+    KP t=27000 ph 1 cp_done 0 | z0 rd 921.4 kp_use 0.0000 kcold 0.0745 kgb 0.1139 u_cp 0.000 | z1 rd 926.2 kp_use 0.0000 kcold 0.1241 kgb 0.1536 u_cp 0.000 | z2 rd 922.3 kp_use 0.0000 kcold 0.1094 kgb 0.1669 u_cp 0.000 | TRUEHOLD at 923.3: 0.766 0.207 0.818
+    TL t=28800 ph 1 sp 918.8 | rd 921.43 925.09 922.16 | raw 921.43 925.09 922.16 | duty 0.744 0.268 0.783 | S nan nan nan
+    KP t=28800 ph 1 cp_done 0 | z0 rd 921.2 kp_use 0.0000 kcold 0.0745 kgb 0.1136 u_cp 0.000 | z1 rd 925.1 kp_use 0.0000 kcold 0.1241 kgb 0.1553 u_cp 0.000 | z2 rd 922.2 kp_use 0.0000 kcold 0.1094 kgb 0.1669 u_cp 0.000 | TRUEHOLD at 922.8: 0.766 0.207 0.818
+HRC n=3003 climb_n=120 multi rail 1 rd 937.0 940.7 936.5 | u 0.967 0.473 0.995 | c 0.965 0.468 0.994 | r(C/min) 1.141 1.113 1.054 | kp 0.0863 0.0781 0.0981 | h 0.747 0.235 0.816 | U 0.599 P 0.781 zone 2 thr 9.00 cnt 0 | U_kcold 0.623 U_kgb 0.674
+    TL t=30600 ph 2 sp 958.9 | rd 948.73 952.63 946.65 | raw 948.73 952.63 946.65 | duty 1.000 0.532 1.000 | S nan nan nan
+    KP t=30600 ph 2 cp_done 1 | z0 rd 948.6 kp_use 0.0863 kcold 0.0745 kgb 0.1069 u_cp 0.752 | z1 rd 952.6 kp_use 0.0781 kcold 0.1241 kgb 0.1506 u_cp 0.283 | z2 rd 946.8 kp_use 0.0981 kcold 0.1094 kgb 0.1561 u_cp 0.795 | TRUEHOLD at 949.3: 0.782 0.215 0.852
+HRC n=3063 climb_n=180 multi rail 1 rd 949.4 953.1 947.1 | u 1.000 0.518 1.000 | c 0.999 0.514 1.000 | r(C/min) 1.233 1.241 1.052 | kp 0.0863 0.0781 0.0981 | h 0.762 0.253 0.821 | U 0.612 P 0.798 zone 2 thr 9.00 cnt 0 | U_kcold 0.639 U_kgb 0.687
+HRC n=3123 climb_n=240 multi rail 1 rd 961.3 965.8 957.9 | u 1.000 0.558 1.000 | c 1.000 0.553 1.000 | r(C/min) 1.199 1.266 1.070 | kp 0.0863 0.0781 0.0981 | h 0.769 0.288 0.818 | U 0.625 P 0.815 zone 2 thr 9.00 cnt 0 | U_kcold 0.652 U_kgb 0.697
+HRC n=3183 climb_n=300 multi rail 1 rd 973.1 978.5 968.8 | u 1.000 0.590 1.000 | c 1.000 0.586 1.000 | r(C/min) 1.185 1.236 1.090 | kp 0.0863 0.0781 0.0981 | h 0.771 0.326 0.815 | U 0.637 P 0.831 zone 2 thr 9.00 cnt 0 | U_kcold 0.664 U_kgb 0.706
+    TL t=32400 ph 2 sp 997.7 | rd 984.26 990.07 979.23 | raw 984.26 990.07 979.23 | duty 1.000 0.622 1.000 | S nan nan nan
+    KP t=32400 ph 2 cp_done 1 | z0 rd 984.4 kp_use 0.0863 kcold 0.0745 kgb 0.1019 u_cp 0.752 | z1 rd 990.1 kp_use 0.0781 kcold 0.1241 kgb 0.1335 u_cp 0.283 | z2 rd 979.1 kp_use 0.0981 kcold 0.1094 kgb 0.1469 u_cp 0.795 | TRUEHOLD at 984.5: 0.804 0.227 0.900
+HRC n=3243 climb_n=360 multi rail 1 rd 984.7 990.7 979.9 | u 1.000 0.618 1.000 | c 1.000 0.612 1.000 | r(C/min) 1.167 1.220 1.092 | kp 0.0863 0.0781 0.0981 | h 0.775 0.358 0.814 | U 0.649 P 0.846 zone 2 thr 9.00 cnt 0 | U_kcold 0.676 U_kgb 0.715
+HRC n=3303 climb_n=420 multi rail 1 rd 996.4 1002.8 990.6 | u 1.000 0.646 1.000 | c 1.000 0.641 1.000 | r(C/min) 1.157 1.213 1.089 | kp 0.0863 0.0781 0.0981 | h 0.777 0.387 0.815 | U 0.660 P 0.860 zone 2 thr 9.00 cnt 0 | U_kcold 0.686 U_kgb 0.723
+HRC n=3363 climb_n=480 multi rail 1 rd 1008.0 1014.9 1001.5 | u 1.000 0.676 1.000 | c 1.000 0.673 1.000 | r(C/min) 1.150 1.206 1.090 | kp 0.0863 0.0781 0.0981 | h 0.778 0.419 0.815 | U 0.671 P 0.874 zone 2 thr 9.00 cnt 0 | U_kcold 0.697 U_kgb 0.735
+    TL t=34200 ph 2 sp 1035.2 | rd 1018.85 1026.46 1011.95 | raw 1018.85 1026.46 1011.95 | duty 1.000 0.717 1.000 | S nan nan nan
+    KP t=34200 ph 2 cp_done 1 | z0 rd 1018.9 kp_use 0.0863 kcold 0.0745 kgb 0.1016 u_cp 0.752 | z1 rd 1026.7 kp_use 0.0781 kcold 0.1241 kgb 0.1280 u_cp 0.283 | z2 rd 1011.9 kp_use 0.0981 kcold 0.1094 kgb 0.1434 u_cp 0.795 |
+HRC n=3423 climb_n=540 multi rail 1 rd 1019.5 1027.1 1012.5 | u 1.000 0.710 1.000 | c 1.000 0.705 1.000 | r(C/min) 1.155 1.219 1.098 | kp 0.0863 0.0781 0.0981 | h 0.777 0.450 0.813 | U 0.680 P 0.886 zone 2 thr 9.00 cnt 0 | U_kcold 0.707 U_kgb 0.744
+HRC n=3483 climb_n=600 multi rail 1 rd 1031.0 1039.3 1023.5 | u 1.000 0.739 1.000 | c 1.000 0.739 1.000 | r(C/min) 1.155 1.206 1.098 | kp 0.0863 0.0781 0.0981 | h 0.777 0.482 0.813 | U 0.691 P 0.900 zone 2 thr 9.00 cnt 0 | U_kcold 0.717 U_kgb 0.756
+HRC n=3543 climb_n=660 multi rail 1 rd 1042.5 1051.3 1034.5 | u 1.000 0.769 1.000 | c 1.000 0.765 1.000 | r(C/min) 1.153 1.192 1.101 | kp 0.0863 0.0781 0.0981 | h 0.777 0.515 0.813 | U 0.702 P 0.915 zone 2 thr 9.00 cnt 0 | U_kcold 0.728 U_kgb 0.767
+    TL t=36000 ph 2 sp 1072.1 | rd 1053.59 1063.05 1045.02 | raw 1053.59 1063.05 1045.02 | duty 1.000 0.810 1.000 | S nan nan nan
+    KP t=36000 ph 2 cp_done 1 | z0 rd 1053.3 kp_use 0.0863 kcold 0.0745 kgb 0.0996 u_cp 0.752 | z1 rd 1063.1 kp_use 0.0781 kcold 0.1241 kgb 0.1313 u_cp 0.283 | z2 rd 1045.1 kp_use 0.0981 kcold 0.1094 kgb 0.1461 u_cp 0.795 |
+HRC n=3603 climb_n=720 multi rail 1 rd 1053.9 1063.4 1045.5 | u 1.000 0.803 1.000 | c 1.000 0.799 1.000 | r(C/min) 1.153 1.222 1.102 | kp 0.0863 0.0781 0.0981 | h 0.777 0.542 0.813 | U 0.711 P 0.926 zone 2 thr 9.00 cnt 0 | U_kcold 0.738 U_kgb 0.781
+HRC n=3663 climb_n=780 multi rail 1 rd 1065.5 1075.6 1056.6 | u 1.000 0.834 1.000 | c 1.000 0.831 1.000 | r(C/min) 1.161 1.204 1.108 | kp 0.0863 0.0781 0.0981 | h 0.776 0.577 0.812 | U 0.721 P 0.940 zone 2 thr 9.00 cnt 0 | U_kcold 0.748 U_kgb 0.791
+HRC n=3723 climb_n=840 multi rail 1 rd 1077.0 1086.9 1067.6 | u 1.000 0.851 1.000 | c 1.000 0.847 1.000 | r(C/min) 1.145 1.144 1.094 | kp 0.0863 0.0781 0.0981 | h 0.779 0.607 0.814 | U 0.733 P 0.956 zone 2 thr 9.00 cnt 0 | U_kcold 0.758 U_kgb 0.801
+    TL t=37800 ph 2 sp 1105.6 | rd 1087.79 1097.89 1077.85 | raw 1087.79 1097.89 1077.85 | duty 1.000 0.864 1.000 | S nan nan nan
+    KP t=37800 ph 2 cp_done 1 | z0 rd 1087.6 kp_use 0.0863 kcold 0.0745 kgb 0.1011 u_cp 0.752 | z1 rd 1098.0 kp_use 0.0781 kcold 0.1241 kgb 0.1376 u_cp 0.283 | z2 rd 1077.6 kp_use 0.0981 kcold 0.1094 kgb 0.1500 u_cp 0.795 |
+HRC n=3783 climb_n=900 multi rail 1 rd 1088.3 1098.2 1078.3 | u 1.000 0.867 1.000 | c 1.000 0.861 1.000 | r(C/min) 1.123 1.119 1.069 | kp 0.0863 0.0781 0.0981 | h 0.783 0.628 0.818 | U 0.743 P 0.969 zone 2 thr 9.00 cnt 0 | U_kcold 0.767 U_kgb 0.809
+HRC n=3843 climb_n=960 multi rail 1 rd 1099.1 1109.4 1088.7 | u 1.000 0.881 1.000 | c 1.000 0.876 1.000 | r(C/min) 1.095 1.100 1.042 | kp 0.0863 0.0781 0.0981 | h 0.789 0.646 0.823 | U 0.753 P 0.981 zone 2 thr 9.00 cnt 0 | U_kcold 0.777 U_kgb 0.818
+HRC n=3903 climb_n=1020 multi rail 1 rd 1109.8 1120.0 1098.7 | u 1.000 0.894 1.000 | c 1.000 0.890 1.000 | r(C/min) 1.067 1.076 1.016 | kp 0.0863 0.0781 0.0981 | h 0.794 0.665 0.827 | U 0.762 P 0.993 zone 2 thr 9.00 cnt 0 | U_kcold 0.786 U_kgb 0.826
+    TL t=39600 ph 2 sp 1136.1 | rd 1119.74 1129.93 1108.16 | raw 1119.74 1129.93 1108.16 | duty 1.000 0.904 1.000 | S nan nan nan
+    KP t=39600 ph 2 cp_done 1 | z0 rd 1119.7 kp_use 0.0863 kcold 0.0745 kgb 0.1024 u_cp 0.752 | z1 rd 1129.9 kp_use 0.0781 kcold 0.1241 kgb 0.1357 u_cp 0.283 | z2 rd 1108.2 kp_use 0.0981 kcold 0.1094 kgb 0.1536 u_cp 0.795 |
+HRC n=3963 climb_n=1080 multi rail 1 rd 1120.3 1130.4 1108.6 | u 1.000 0.908 1.000 | c 1.000 0.902 1.000 | r(C/min) 1.040 1.036 0.988 | kp 0.0863 0.0781 0.0981 | h 0.799 0.687 0.832 | U 0.773 P 1.007 zone 2 thr 9.00 cnt 0 | U_kcold 0.795 U_kgb 0.835
+HRC n=4023 climb_n=1140 multi rail 1 rd 1130.5 1140.3 1118.5 | u 1.000 0.918 1.000 | c 1.000 0.914 1.000 | r(C/min) 1.013 0.996 0.968 | kp 0.0863 0.0781 0.0981 | h 0.804 0.706 0.836 | U 0.782 P 1.019 zone 2 thr 9.00 cnt 0 | U_kcold 0.803 U_kgb 0.849
+HRC n=4083 climb_n=1200 multi rail 1 rd 1140.3 1150.2 1127.9 | u 1.000 0.933 1.000 | c 1.000 0.924 1.000 | r(C/min) 0.989 0.985 0.944 | kp 0.0863 0.0781 0.0981 | h 0.809 0.722 0.840 | U 0.790 P 1.030 zone 2 thr 9.00 cnt 0 | U_kcold 0.812 U_kgb 0.857
+    TL t=41400 ph 2 sp 1164.4 | rd 1149.54 1159.33 1136.62 | raw 1149.54 1159.33 1136.62 | duty 1.000 0.938 1.000 | S nan nan nan
+    KP t=41400 ph 2 cp_done 1 | z0 rd 1149.5 kp_use 0.0863 kcold 0.0745 kgb 0.1034 u_cp 0.752 | z1 rd 1159.3 kp_use 0.0781 kcold 0.1241 kgb 0.1607 u_cp 0.283 | z2 rd 1136.6 kp_use 0.0981 kcold 0.1094 kgb 0.1568 u_cp 0.795 |
+HRC n=4143 climb_n=1260 multi rail 1 rd 1149.9 1159.7 1137.0 | u 1.000 0.941 1.000 | c 1.000 0.936 1.000 | r(C/min) 0.958 0.954 0.915 | kp 0.0863 0.0781 0.0981 | h 0.815 0.737 0.845 | U 0.799 P 1.042 zone 2 thr 9.00 cnt 0 | U_kcold 0.820 U_kgb 0.864
+HRC n=4203 climb_n=1320 multi rail 1 rd 1159.4 1168.9 1145.8 | u 1.000 0.950 1.000 | c 1.000 0.945 1.000 | r(C/min) 0.934 0.913 0.890 | kp 0.0863 0.0781 0.0981 | h 0.820 0.755 0.849 | U 0.808 P 1.053 zone 2 thr 9.00 cnt 0 | U_kcold 0.828 U_kgb 0.871
+HRC n=4263 climb_n=1380 multi rail 1 rd 1168.2 1177.8 1154.7 | u 1.000 0.964 1.000 | c 1.000 0.955 1.000 | r(C/min) 0.911 0.912 0.870 | kp 0.0863 0.0781 0.0981 | h 0.824 0.770 0.852 | U 0.815 P 1.063 zone 2 thr 9.00 cnt 0 | U_kcold 0.835 U_kgb 0.878
+    TL t=43200 ph 2 sp 1190.4 | rd 1176.66 1186.16 1162.46 | raw 1176.66 1186.16 1162.46 | duty 1.000 0.971 1.000 | S nan nan nan
+    KP t=43200 ph 2 cp_done 1 | z0 rd 1176.7 kp_use 0.0863 kcold 0.0745 kgb 0.1041 u_cp 0.752 | z1 rd 1185.9 kp_use 0.0781 kcold 0.1241 kgb 0.1613 u_cp 0.283 | z2 rd 1162.4 kp_use 0.0981 kcold 0.1094 kgb 0.1595 u_cp 0.795 |
+HRC n=4323 climb_n=1440 multi rail 1 rd 1177.2 1186.7 1163.1 | u 1.000 0.969 1.000 | c 1.000 0.964 1.000 | r(C/min) 0.881 0.855 0.838 | kp 0.0863 0.0781 0.0981 | h 0.830 0.786 0.858 | U 0.825 P 1.075 zone 2 thr 9.00 cnt 0 | U_kcold 0.843 U_kgb 0.884
+HRC n=4383 climb_n=1500 multi rail 1 rd 1185.9 1195.6 1171.4 | u 1.000 0.993 1.000 | c 1.000 0.969 1.000 | r(C/min) 0.870 0.882 0.832 | kp 0.0863 0.0781 0.0981 | h 0.832 0.805 0.859 | U 0.832 P 1.084 zone 2 thr 9.00 cnt 0 | U_kcold 0.851 U_kgb 0.890
+HRC n=4443 climb_n=1560 multi rail 1 rd 1194.4 1203.7 1179.4 | u 1.000 1.000 1.000 | c 1.000 0.974 1.000 | r(C/min) 0.854 0.832 0.814 | kp 0.0863 0.0781 0.0981 | h 0.835 0.822 0.862 | U 0.840 P 1.095 zone 2 thr 9.00 cnt 0 | U_kcold 0.858 U_kgb 0.896
+    TL t=45000 ph 2 sp 1214.7 | rd 1202.19 1211.26 1186.80 | raw 1202.19 1211.26 1186.80 | duty 1.000 0.988 1.000 | S nan nan nan
+    KP t=45000 ph 2 cp_done 1 | z0 rd 1202.2 kp_use 0.0863 kcold 0.0745 kgb 0.1018 u_cp 0.752 | z1 rd 1211.2 kp_use 0.0781 kcold 0.1241 kgb 0.1614 u_cp 0.283 | z2 rd 1186.8 kp_use 0.0981 kcold 0.1094 kgb 0.1553 u_cp 0.795 |
+HRC n=4503 climb_n=1620 multi rail 1 rd 1202.4 1211.6 1187.1 | u 1.000 1.000 1.000 | c 1.000 0.983 1.000 | r(C/min) 0.814 0.787 0.777 | kp 0.0863 0.0781 0.0981 | h 0.843 0.832 0.868 | U 0.848 P 1.105 zone 2 thr 9.00 cnt 0 | U_kcold 0.865 U_kgb 0.901
+    TL t=46800 ph 3 sp 1222.2 | rd 1217.23 1225.43 1204.56 | raw 1217.23 1225.43 1204.56 | duty 0.889 0.820 1.000 | S nan nan nan
+    KP t=46800 ph 3 cp_done 1 | z0 rd 1217.2 kp_use 0.0863 kcold 0.0745 kgb 0.1019 u_cp 0.752 | z1 rd 1225.4 kp_use 0.0781 kcold 0.1241 kgb 0.1613 u_cp 0.283 | z2 rd 1204.5 kp_use 0.0981 kcold 0.1094 kgb 0.1557 u_cp 0.795 |
+    TL t=48600 ph 3 sp 1222.2 | rd 1220.22 1227.62 1209.77 | raw 1220.22 1227.62 1209.77 | duty 0.866 0.737 1.000 | S nan nan nan
+    KP t=48600 ph 3 cp_done 1 | z0 rd 1220.0 kp_use 0.0863 kcold 0.0745 kgb 0.1019 u_cp 0.752 | z1 rd 1227.5 kp_use 0.0781 kcold 0.1241 kgb 0.1613 u_cp 0.283 | z2 rd 1209.6 kp_use 0.0981 kcold 0.1094 kgb 0.1557 u_cp 0.795 |
+  u_cp = 0.752 0.283 0.795 at 28832 s
+  T_test 1222.2 (T* 947.7, true hold max 0.000) dwell 0 s K_i err nan w_i err nan k' nan nan nan
+autotune: state 5 (DONE) flags 0x0008C, ended at 49350 s (13.71 h), T_test 1222 C, dwell 0 s, peak 1228 C, reason "zone 3: element weak or dead, or at its reachable maximum, out of band at T_test, no dwell"
+  start estimate autotune_az_estimate_s(19, T_test, wizard max ramp) = 11.60 h; actual 13.71 h; est - actual -2.11 h
+  phases: RAMP@1s HOLD@25661s CLIMB@28834s SETTLE@45603s; checkpoint tick 28831, relay ticks 0; the engine's own estimate at the start 14.5 h (cap 16 h), at the end of the run 9387 s remaining
+  first responses own-relay->+1C bottom/mid/top 203 / 156 / 186 s (raw 203 / 156 / 186); k' x1e3 74.498 / 124.208 / 109.120; max duty-pinned stretch 20000 s
+  result zone 0 (bottom): kind 4 flags 0x00200 K nan C tau nan s L nan s (ff_l nan, l_meas 203) Kp nan Ti nan s alpha nan beta nan
+  result zone 1 (middle): kind 4 flags 0x00200 K nan C tau nan s L nan s (ff_l nan, l_meas 156) Kp nan Ti nan s alpha nan beta nan
+  result zone 2 (top): kind 4 flags 0x00200 K nan C tau nan s L nan s (ff_l nan, l_meas 186) Kp nan Ti nan s alpha nan beta nan
+  detail zone 0: kprime nan ku nan tu nan tan_l nan l_use nan shadow kp nan ti nan kp*span nan
+  detail zone 1: kprime nan ku nan tu nan tan_l nan l_use nan shadow kp nan ti nan kp*span nan
+  detail zone 2: kprime nan ku nan tu nan tan_l nan l_use nan shadow kp nan ti nan kp*span nan
+  hold duty zone 0: 1200 C model nan / true 0.822; 1285 C model nan / true 0.908;
+  hold duty zone 1: 1200 C model nan / true 0.814; 1285 C model nan / true 0.902;
+  hold duty zone 2: 1200 C model nan / true 0.838; 1285 C model nan / true 0.930;
+  guard trips during the autotune (count mode; ESP+Pico): 0
+RXGAINS none (a result was withheld or has no gains) kinds 4/4/4

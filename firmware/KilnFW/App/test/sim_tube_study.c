@@ -299,6 +299,7 @@ static struct { double t; int ph; } s_phl[32];
 static int s_phl_n, s_phl_last = -99;
 static void ph_note(double t, int ph) { if (ph != s_phl_last && s_phl_n < 32) { s_phl[s_phl_n].t = t, s_phl[s_phl_n].ph = ph, s_phl_n++; } s_phl_last = ph; }
 static int (*s_phase_fn)(void); /* the engine's all-zones phase (-1 none); set once the engine is included */
+static void (*s_kp_fn)(double t_s); /* AT-HEADROOM P4-PRE (test code only): KILN_TUBE_KP=1 prints the engine's own per-zone k' values every 5 min; set once the engine is included */
 static float s_rl_lead_max;         /* its maximum over the relay phase of this bring-up */
 static float robust_h(const float *ring, int pos, int n)
 {
@@ -485,6 +486,7 @@ static void guard_trace(void *vctx, float t_s, const float sp[SFE_MAX_ZONES], co
             printf("    TL t=%.0f ph %d sp %.1f | rd %.2f %.2f %.2f | raw %.2f %.2f %.2f | duty %.3f %.3f %.3f | S %.1f %.1f %.1f\n", t_s, s_phase_fn ? s_phase_fn() : -1, sp[1], rd[0], rd[1], rd[2], raw[0], raw[1], raw[2],
                    duty[0], duty[1], duty[2], g->st ? g->st->zone[0].sensor_node_c : NAN, g->st ? g->st->zone[1].sensor_node_c : NAN, g->st ? g->st->zone[2].sensor_node_c : NAN);
     }
+    if (s_kp_fn && ((long)t_s % 300) == 0) s_kp_fn((double)t_s);
     if (s_phase_fn && s_phase_fn() == 4 /* AZ_P_DWELL */) {
         double mr = 0.0, mc = 0.0;
         for (int i = 0; i < g->nz; i++) mr += raw[i], mc += rd[i];
@@ -912,6 +914,34 @@ static void tube_relay_tick(void)
     if (v > s_rl_lead_max) s_rl_lead_max = v;
 }
 static int tube_phase(void) { return (s_at.state == AUTOTUNE_ENGINE_ALLZONES && s_at.az_ws) ? (int)s_at.az_ws->ph : -1; }
+/* AT-HEADROOM P4-PRE (test code only, KILN_TUBE_KP=1): the engine's own per-zone storage gains, C/s per unit duty. kp_use = the checkpoint fit (last window of ramp 1 against the hold duty);
+ * kcold = the bootstrap warm-up value gb.kprime_cold; kgb = 1 / a3 of the grey-box fit the climb detector metric uses (a3 is duty per C/s); u_cp = checkpoint hold duty. */
+static void tube_kp_dump(double t_s)
+{
+    if (!(s_at.state == AUTOTUNE_ENGINE_ALLZONES && s_at.az_ws)) return;
+    const az_ws_t *w = s_at.az_ws;
+    static sim_kiln_cfg_t s_kc;
+    static bool s_kc_ok = false;
+    if (t_s <= 300.5) {
+        s_kc_ok = sim_kiln_preset_owner(&s_own, &s_kc);
+        if (s_kc_ok) for (int z = 0; z < s_kc.zone_count; z++) s_kc.zone[z].plant.heater_power_w /= (float)m1_ct_of_t(M1_T_TEST_C); /* the plant the m1 run and m1_truth use (m1_setup): element power at the 1105 C current-rise factor */
+        if (s_kc_ok) { /* the plant's true hold duty (a uniform reading, every zone): the Newton solve of sim_autotune_m1.c m1_hold_u; it does not converge above about 1000 C on this plant (NOCONV) */
+            for (double tt = 600.0; tt <= 1300.0; tt += 100.0) { double uu[3]; const bool okk = m1_hold_u(&s_kc, tt, uu); printf("    HOLD true at %.0f C: %s %.3f %.3f %.3f\n", tt, okk ? "ok" : "NOCONV", uu[0], uu[1], uu[2]); }
+        }
+    }
+    printf("    KP t=%.0f ph %d cp_done %d |", t_s, (int)w->ph, (int)w->cp_done);
+    double tm = 0.0;
+    for (int k = 0; k < NZ; k++) {
+        const double a3 = w->gb[k].fit.ok ? w->gb[k].fit.a[2] : 0.0;
+        tm += (double)w->last_good_c[k] / NZ;
+        printf(" z%d rd %.1f kp_use %.4f kcold %.4f kgb %.4f u_cp %.3f |", k, (double)w->last_good_c[k], w->kp_use[k], w->gb[k].kprime_cold, a3 > 0.0 ? 1.0 / a3 : 0.0, w->u_cp[k]);
+    }
+    if (s_kc_ok && tm > 400.0 && tm < 1000.0) { /* the true hold duty at the mean reading (below the NOCONV range) */
+        double u[3];
+        if (m1_hold_u(&s_kc, tm, u)) printf(" TRUEHOLD at %.1f: %.3f %.3f %.3f", tm, u[0], u[1], u[2]);
+    }
+    printf("\n");
+}
 
 static void m1_finish(void)
 {
@@ -984,6 +1014,7 @@ static void run_autotune(int ci)
     s_bu_res = NULL;
     s_m1_relay = getenv("KILN_TUBE_NORELAY") == NULL; /* kilnmodel round 5b (default off): the dwell-only set of this plant, the relay step skipped */
     s_phase_fn = tube_phase;
+    s_kp_fn = getenv("KILN_TUBE_KP") ? tube_kp_dump : NULL;
     g_m1_relay_tick_hook = tube_relay_tick; /* the relay phase runs on the harness plant: the trace is not called there */
     s_rl_lead_max = 0.0f;
     s_phl_n = 0, s_phl_last = -99;
@@ -3476,10 +3507,11 @@ static void part_ownerreal(void)
         char key[2] = {(char)('0' + v), 0};
         if (ve && !strstr(ve, key)) continue;
         s_owner_variant = v;
-        own_defaults(SIM_OWNER_TC_TUBE);
+        const int ocfg = getenv("KILN_OWNERREAL_CFG") ? atoi(getenv("KILN_OWNERREAL_CFG")) : 2; /* AT-HEADROOM P4-PRE (default 2 = tube, tau 60 compensation, unchanged): 0 bare tau 0, 1 tube tau 0 (uncompensated lag), 3 tube tau(T) */
+        own_defaults(k_cfgs[ocfg].tc);
         printf("\n### variant %s: q_w %.0f W\n", vn[v], (double)s_own.q_w);
-        run_autotune(2);
-        const at_out_t *a = &s_at_out[2];
+        run_autotune(ocfg);
+        const at_out_t *a = &s_at_out[ocfg];
         printf("autotune: state %d (%s) flags 0x%05X, ended at %d s (%.2f h), T_test %.0f C, dwell %u s, peak %.0f C, reason \"%s\"\n", (int)a->o.state,
                a->o.state == AUTOTUNE_ENGINE_DONE ? "DONE" : "NOT DONE", (unsigned)a->o.flags, a->o.ticks, a->o.ticks / 3600.0, (double)a->o.t_test_c, (unsigned)a->o.dwell_s,
                (double)a->o.t_peak_c, a->o.reason);

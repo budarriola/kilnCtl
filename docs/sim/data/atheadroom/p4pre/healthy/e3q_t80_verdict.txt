@@ -1,0 +1,38 @@
+HRC FIRE n=3727 zone 1 level 850.9 P 0.817 thr 0.80 multi
+HRC FIRE n=3516 zone 1 level 855.5 P 0.820 thr 0.80 multi
+HRC FIRE n=3744 zone 1 level 855.7 P 0.810 thr 0.80 multi
+HRC FIRE n=3728 zone 1 level 850.9 P 0.831 thr 0.80 multi
+HRC FIRE n=3558 zone 1 level 856.7 P 0.814 thr 0.80 multi
+HRC FIRE n=3710 zone 1 level 854.2 P 0.817 thr 0.80 multi
+HRC FIRE n=4044 zone 2 level 1086.4 P 0.813 thr 0.80 multi
+HRC FIRE n=3955 zone 2 level 1075.2 P 0.830 thr 0.80 multi
+HRC FIRE n=4801 zone 0 level 1086.3 P 0.820 thr 0.80 multi
+HRC FIRE n=4805 zone 1 level 1062.1 P 0.808 thr 0.80 multi
+HRC FIRE n=4844 zone 1 level 1080.1 P 0.837 thr 0.80 multi
+HRC FIRE n=4044 zone 2 level 1086.4 P 0.813 thr 0.80 multi
+HRC FIRE n=3955 zone 2 level 1075.2 P 0.830 thr 0.80 multi
+HRC FIRE n=4801 zone 0 level 1086.3 P 0.820 thr 0.80 multi
+HRC FIRE n=4805 zone 1 level 1062.1 P 0.808 thr 0.80 multi
+HRC FIRE n=4844 zone 1 level 1080.1 P 0.837 thr 0.80 multi
+HRC FIRE n=4044 zone 2 level 1086.4 P 0.813 thr 0.80 multi
+HRC FIRE n=3955 zone 2 level 1075.2 P 0.830 thr 0.80 multi
+  FAIL C:\wt\atp4pre_zhlzx3\firmware\KilnFW\App\test\sim_autotune_e3q.c:1090: big_underpowered_top false_trigger: 1.0000 within its gate 0.0000 (not a listed shift)
+HRC FIRE n=4801 zone 0 level 1086.3 P 0.820 thr 0.80 multi
+  FAIL C:\wt\atp4pre_zhlzx3\firmware\KilnFW\App\test\sim_autotune_e3q.c:1381: size_3h_3z_pwr0p7: exactly 2 fired runs Accept would refuse (got 1)
+HRC FIRE n=4805 zone 1 level 1062.1 P 0.808 thr 0.80 multi
+HRC FIRE n=4844 zone 1 level 1080.1 P 0.837 thr 0.80 multi
+  FAIL C:\wt\atp4pre_zhlzx3\firmware\KilnFW\App\test\sim_autotune_e3q.c:1536: the number of presets with gated firings is the pinned coverage (an ungated preset is not coverage)
+HRC FIRE n=4044 zone 2 level 1086.4 P 0.813 thr 0.80 multi
+HRC FIRE n=3955 zone 2 level 1075.2 P 0.830 thr 0.80 multi
+HRC FIRE n=4801 zone 0 level 1086.3 P 0.820 thr 0.80 multi
+HRC FIRE n=4805 zone 1 level 1062.1 P 0.808 thr 0.80 multi
+HRC FIRE n=4844 zone 1 level 1080.1 P 0.837 thr 0.80 multi
+HRC FIRE n=4044 zone 2 level 1086.4 P 0.813 thr 0.80 multi
+HRC FIRE n=3955 zone 2 level 1075.2 P 0.830 thr 0.80 multi
+HRC FIRE n=4801 zone 0 level 1086.3 P 0.820 thr 0.80 multi
+  FAIL C:\wt\atp4pre_zhlzx3\firmware\KilnFW\App\test\sim_autotune_e3q.c:1358: size_3h_3z_pwr0p7@fitfail: exactly 2 fired runs Accept would refuse (got 1)
+HRC FIRE n=4805 zone 1 level 1062.1 P 0.808 thr 0.80 multi
+HRC FIRE n=4844 zone 1 level 1080.1 P 0.837 thr 0.80 multi
+  FAIL C:\wt\atp4pre_zhlzx3\firmware\KilnFW\App\test\sim_autotune_e3q.c:1634: k_shift big_underpowered_top@fitfail e3y_over_worst has a hit (not resolved-but-listed: remove the entry)
+E3Q verdict: FAIL (4428/4433 checks passed)
+EXITED 1 after 470 s

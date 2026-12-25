@@ -1,0 +1,6 @@
+HRC FIRE n=4038 zone 2 level 929.6 P 0.857 thr 0.85 multi
+HRC FIRE n=4038 zone 2 level 929.6 P 0.857 thr 0.85 multi
+HRC FIRE n=3726 zone 2 level 865.6 P 0.854 thr 0.85 multi
+HRC FIRE n=4080 zone 1 level 891.1 P 0.860 thr 0.85 multi
+1479/1479 checks passed
+EXITED 0 after 61 s

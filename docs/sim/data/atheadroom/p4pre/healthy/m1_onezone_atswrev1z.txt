@@ -1,0 +1,12 @@
+  T_test 910.0 (T* 1105.0, true hold max 0.422) dwell 5400 s K_i err 0.001 w_i err 0.000 k' 0.8464 nan nan
+  size_20min_1z: ticks=41240 (11.5 h) state=5 flags=0x4010C cp_tick=23459 peak=940 tau_climb=2330 s est_cp=18672 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/22149/23460/28770/31579/36679/41240 reason="relay measured: four settled cycles (cap suppressed 
+  T_test 910.0 (T* 1105.0, true hold max 0.422) dwell 6000 s K_i err 0.003 w_i err 0.000 k' 0.3105 nan nan
+  size_1h_1z_b20: ticks=36850 (10.2 h) state=5 flags=0x40108 cp_tick=21029 peak=918 tau_climb=8171 s est_cp=18782 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/19419/21030/26340/26939/32639/36850 reason="relay measured: four settled cycles (cap suppressed
+  T_test 910.0 (T* 1105.0, true hold max 0.422) dwell 5400 s K_i err 0.001 w_i err 0.000 k' 0.8464 nan nan
+  size_20min_1z: ticks=41240 (11.5 h) state=5 flags=0x4010C cp_tick=23459 peak=940 tau_climb=2330 s est_cp=18672 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/22149/23460/28770/31579/36679/41240 reason="relay measured: four settled cycles (cap suppressed 
+  T_test 910.0 (T* 1105.0, true hold max 0.422) dwell 6000 s K_i err 0.003 w_i err 0.000 k' 0.3105 nan nan
+  size_1h_1z_b20: ticks=36850 (10.2 h) state=5 flags=0x40108 cp_tick=21029 peak=918 tau_climb=8171 s est_cp=18782 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/19419/21030/26340/26939/32639/36850 reason="relay measured: four settled cycles (cap suppressed
+  T_test 910.0 (T* 1105.0, true hold max 0.422) dwell 5400 s K_i err 0.001 w_i err 0.000 k' 0.8464 nan nan
+  size_20min_1z: ticks=41240 (11.5 h) state=5 flags=0x4010C cp_tick=23459 peak=940 tau_climb=2330 s est_cp=18672 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/22149/23460/28770/31579/36679/41240 reason="relay measured: four settled cycles (cap suppressed 
+  T_test 910.0 (T* 1105.0, true hold max 0.422) dwell 6000 s K_i err 0.003 w_i err 0.000 k' 0.3105 nan nan
+  size_1h_1z_b20: ticks=36850 (10.2 h) state=5 flags=0x40108 cp_tick=21029 peak=918 tau_climb=8171 s est_cp=18782 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/19419/21030/26340/26939/32639/36850 reason="relay measured: four settled cycles (cap suppressed
