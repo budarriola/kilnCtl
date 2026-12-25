@@ -92,6 +92,7 @@ assert(az.body('abc') === null, 'non-numeric T_test refused');
   assert(/id="azCandleNo"[^>]*checked/.test(Z) && /id="azCandleYes"/.test(Z) && !/id="azCandleYes"[^>]*checked/.test(Z) && !/azLongWarmup/.test(Z), 'ATCANDLE1: the candling question has two radio choices, No is the default, the old checkbox is gone');
   assert(/Does the kiln need a drying hold \(candling\)\?/.test(Z) && /No, kiln and shelves are dry/.test(Z) && /Yes, damp kiln or fresh kiln wash/.test(Z), 'ATCANDLE1: the question and both choices are worded as ruled');
   assert(/azStartBody\(document\.getElementById\('azTTest'\)\.value, document\.getElementById\('azCandleYes'\)\.checked\)/.test(Z), 'ATCANDLE1: the start button posts long_warmup only when Yes is chosen');
+  assert(/id="azCandleNo"[^>]*aria-describedby="azCandleNoHint"/.test(Z) && /id="azCandleYes"[^>]*aria-describedby="azCandleYesHint azCandleClimbHint"/.test(Z) && /id="azCandleNoHint"/.test(Z) && /id="azCandleYesHint"/.test(Z) && /id="azCandleClimbHint"/.test(Z), 'ATCANDLE1: each candling radio is described by its hint element(s) (aria-describedby names ids that exist)');
   { const hc = az.candle('c'), hf = az.candle('f');
     assert(hc.no === 'The 120 \u00b0C hold ends as soon as the zones have evened out, usually 10 to 20 minutes.' && hc.yes === 'Holds 1 hour at 120 \u00b0C before the test continues.' && hc.climb === 'The slow climb to 120 \u00b0C always runs: the autotune measures the kiln during it.', 'ATCANDLE1: the three hints in Celsius');
     assert(/248 \u00b0F/.test(hf.no) && /248 \u00b0F/.test(hf.yes) && /248 \u00b0F/.test(hf.climb) && !/120/.test(hf.no + hf.yes + hf.climb), 'ATCANDLE1: the hints follow the unit setting (120 C is 248 F)'); }
@@ -290,7 +291,7 @@ assert(/azStartWarn = azStartWarning\(t\); window\.kcRunStarted\(azStartWarn/.te
   }
   assert(az.hint({ t_test_default_c: 910, t_test_max_c: 1280 }, 'c') === 'Default on this kiln: 910 \u00b0C. Highest allowed: 1280 \u00b0C.', 'atpage: the default hint names both values (C)');
   assert(az.hint({ t_test_default_c: 910, t_test_max_c: 1280 }, 'f') === 'Default on this kiln: 1670 \u00b0F. Highest allowed: 2336 \u00b0F.', 'atpage: the default hint in F');
-  assert(/azStartBody\(document\.getElementById\('azTTest'\)\.value\)/.test(Z) && /azConeOptions\(azHintS, window\.kcUnit\.get\(\)\)/.test(Z) && /keep === null \? o\.selected : o\.value === keep/.test(Z), 'WEBAT: the start posts the selected option, the list is built for the shown unit and keeps the owner choice');
+  assert(/azStartBody\(document\.getElementById\('azTTest'\)\.value, document\.getElementById\('azCandleYes'\)\.checked\)/.test(Z) && /azConeOptions\(azHintS, window\.kcUnit\.get\(\)\)/.test(Z) && /keep === null \? o\.selected : o\.value === keep/.test(Z), 'WEBAT: the start posts the selected option, the list is built for the shown unit and keeps the owner choice');
   { // WEBAT: the cone drop-down (options from the firmware's own table in GET /api/autotune)
     const CONES = [['022', 586.1], ['06', 997.8], ['5', 1186.1], ['5HALF', 1203.0], ['6', 1222.2], ['9', 1260.0], ['10', 1285.0], ['14', 1365.0]];
     const S = { cones: CONES, t_test_default_c: 1170, t_test_max_c: 1280 };
