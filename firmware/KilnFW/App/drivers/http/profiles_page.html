@@ -421,6 +421,8 @@ var MAX_SEGMENTS = 12;
  * Basis: the simulation study "Low-temperature feedforward study". */
 var LOWHOLD_MAX_TARGET_C = 120;
 var LOWHOLD_MAX_RAMP_C_PER_H = 60;
+var LOWHOLD_CRACK_MIN_C = 85;   // largest simulated overshoot at a fast ramp was about 15 C below boiling
+var LOWHOLD_CRACK_MAX_C = 100;  // boiling at sea level; the crack sentence applies below this
 
 // Owner's request (2026-08-27): relay/IO segments. relayNames/relayOwnedMask
 // come from /api/zones ("relay_names" is dense over KILN_IO_RELAY_COUNT,
@@ -620,8 +622,8 @@ function lowHoldHint(rateC, targetC, holdMin, heating) {
   // A ramp of 0 means "none" (as fast as possible) and does trigger.
   if (!heating || !(holdMin > 0) || !(targetC <= LOWHOLD_MAX_TARGET_C)) return '';
   if (rateC > 0 && rateC <= LOWHOLD_MAX_RAMP_C_PER_H + 0.05) return '';
-  return 'May overshoot this hold. ' + window.kcUnit.inputText(LOWHOLD_MAX_RAMP_C_PER_H, 'rate') + ' ' + window.kcUnit.label() +
-    '/h or slower keeps damp ware below boiling.';
+  return 'May overshoot this hold by several degrees. ' + window.kcUnit.inputText(LOWHOLD_MAX_RAMP_C_PER_H, 'rate') + ' ' + window.kcUnit.label() +
+    '/h or slower stays closer.' + (targetC >= LOWHOLD_CRACK_MIN_C && targetC < LOWHOLD_CRACK_MAX_C ? ' Damp ware can crack if it passes boiling.' : '');
 }
 function checkRamp(input) {
   var ceiling = currentCeiling();

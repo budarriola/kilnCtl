@@ -53,27 +53,33 @@ function run(ctx, prevC, tgtC, rateC, hold, typed) {
   p.checkRamp(ramp);
   return { title: ramp.title, note: note.hidden ? '' : note.textContent };
 }
-const HINT_C = 'May overshoot this hold. 60 °C/h or slower keeps damp ware below boiling.';
-const HINT_F = 'May overshoot this hold. 108 °F/h or slower keeps damp ware below boiling.';
+const CRACK = ' Damp ware can crack if it passes boiling.';
+const HINT_C = 'May overshoot this hold by several degrees. 60 \u00b0C/h or slower stays closer.';
+const HINT_F = 'May overshoot this hold by several degrees. 108 \u00b0F/h or slower stays closer.';
 
 (async () => {
   const C = await load('C', 0), F = await load('F', 0);
   for (const [t, r] of [[90, 61], [90, 150], [120, 61], [120, 150], [90, 0]]) {
     const o = run(C, 20, t, r, 60);
-    ok(o.note === HINT_C && o.title === HINT_C, 'C: ' + r + ' C/h into ' + t + ' C with hold shows the hint');
+    const exp = HINT_C + (t === 90 ? CRACK : '');
+    ok(o.note === exp && o.title === exp, 'C: ' + r + ' C/h into ' + t + ' C with hold shows the hint');
   }
   ok(run(C, 20, 90, 60, 60).note === '', 'C: exactly 60 C/h does not trigger');
   ok(run(C, 20, 90, 30, 60).note === '', 'C: 30 C/h does not trigger');
   ok(run(C, 20, 121, 150, 60).note === '', 'C: target 121 C does not trigger');
   ok(run(C, 20, 90, 150, 0).note === '', 'C: zero hold does not trigger');
   ok(run(C, 200, 90, 150, 60).note === '', 'C: cooling segment does not trigger');
-  ok(run(C, null, 90, 150, 60).note === HINT_C, 'C: first segment (no previous) counts as heating');
-  ok(run(F, 20, 90, 150, 60).note === HINT_F, 'F: text reads 108 F/h');
+  ok(run(C, null, 90, 150, 60).note === HINT_C + CRACK, 'C: first segment (no previous) counts as heating');
+  ok(run(F, 20, 90, 150, 60).note === HINT_F + CRACK, 'F: text reads 108 F/h');
   ok(run(F, 20, 90, 60, 60, 108).note === '', 'F: typing 108 F/h (= 60 C/h) does not trigger');
-  ok(run(F, 20, 90, 60, 60, 109).note === HINT_F, 'F: typing 109 F/h triggers');
+  ok(run(F, 20, 90, 60, 60, 109).note === HINT_F + CRACK, 'F: typing 109 F/h triggers');
+  for (const [t, crack] of [[85, 1], [90, 1], [99, 1], [84, 0], [100, 0], [120, 0], [43, 0]]) {
+    ok(run(C, 20, t, 150, 60).note === HINT_C + (crack ? CRACK : ''), 'C: crack sentence ' + (crack ? 'at ' : 'not at ') + t + ' C');
+    ok(run(F, 20, t, 150, 60).note === HINT_F + (crack ? CRACK : ''), 'F: crack sentence ' + (crack ? 'at ' : 'not at ') + t + ' C');
+  }
   const cc = await load('C', 100);
   const both = run(cc, 20, 90, 150, 60);
-  ok(both.title === 'Over the 100 °C/hr ramp ceiling for the selected zone(s). ' + HINT_C, 'ceiling message first, hint follows (got ' + both.title + ')');
+  ok(both.title === 'Over the 100 °C/hr ramp ceiling for the selected zone(s). ' + HINT_C + CRACK, 'ceiling message first, hint follows (got ' + both.title + ')');
   console.log(failed ? failed + ' FAILED' : 'all passed');
   process.exit(failed ? 1 : 0);
 })();
