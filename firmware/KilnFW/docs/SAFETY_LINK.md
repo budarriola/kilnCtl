@@ -780,5 +780,4 @@ as error. `run_start_epoch` is read once at the first tick and not corrected if 
 
 Energy after 48 h is in `total_wh` and `overflow_wh`, flagged, and in no bucket; in every snapshot the buckets plus `overflow_wh` equal `total_wh` exactly. A bucket stops at 65535 Wh (flag), never wraps. Frozen at
 run end and kept until the next run starts; a pause keeps integrating. Not persisted (a firing is not resumed across a reboot). State is in
-PSRAM (about 1 KB); `run_energy_get_snapshot(out, scratch)` copies it into a caller buffer (`run_energy_snapshot_t`, 416 bytes) using a caller-provided scratch of 192 uint32 (768 bytes, PSRAM) so nothing large lives on the caller's stack. Not yet served: a later
-package (e2) adds the JSON field.
+PSRAM (about 1 KB); `run_energy_get_snapshot(out, scratch)` copies it into a caller buffer (`run_energy_snapshot_t`, 420 bytes) using a caller-provided scratch of 192 uint32 (768 bytes, PSRAM) so nothing large lives on the caller's stack. Served by `GET /api/run_energy` (COST e2, OPEN, `http/run_energy_http.c`; see `docs/ENERGY_RATES.md`). The snapshot carries `ended_ago_s` (idle seconds since the run end, summed in 64 bit). `MEASURED_BELOW_NAMEPLATE` is information only (measured under 70 percent of the nameplate estimate over the run so far; clears above 75 percent).

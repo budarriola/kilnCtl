@@ -1109,6 +1109,7 @@ static void below_run(sim_t *s, uint32_t sec, double pwr_w, uint64_t key)
     s->pico_valid = true;
     s->pico_power_w = (float)pwr_w;
     sim_tick(s, 1000u);
+    s->pico_wh += pwr_w / 3600.0; /* the counter also covers the second before the run's first tick */
     start_run(s, key);
     sim_run(s, sec, pwr_w);
 }
@@ -1126,9 +1127,13 @@ static void test_below_nameplate(void)
     TEST_CHECK(below_flag(), "one of three sensors dead (about 67 percent): set");
     SNAP(&s_snap);
     TEST_CHECK(s_snap.measured_s >= 1190 && (s_snap.flags & RUN_ENERGY_FLAG_MEASURED_LOW) == 0, "the measurement is still used (no mode change, no MEASURED_LOW)");
-    TEST_CHECK(s_snap.total_wh >= 2395 && s_snap.total_wh <= 2401, "and the total is the counter's, 7200 W x 1200 s = 2400 Wh");
+    TEST_CHECK(s_snap.total_wh >= 2395 && s_snap.total_wh <= 2404, "and the total is the counter's, 7200 W x 1200 s = 2400 Wh");
     sim_reset(&s); below_run(&s, 1200, 7500.0, 1);
     TEST_CHECK(below_flag(), "69.4 percent: set");
+    sim_reset(&s); below_run(&s, 1200, 7700.0, 1);
+    TEST_CHECK(!below_flag(), "71.3 percent: not set");
+    sim_reset(&s); below_run(&s, 1200, 8200.0, 1);
+    TEST_CHECK(!below_flag(), "75.9 percent: not set");
     /* hysteresis: once set, a ratio over the run between 70 and 75 percent keeps it; above 75 percent clears it */
     sim_reset(&s); below_run(&s, 600, 7200.0, 1);
     TEST_CHECK(below_flag(), "set at 67 percent");
@@ -1136,7 +1141,7 @@ static void test_below_nameplate(void)
     sim_run(&s, 20, 10800.0);
     TEST_CHECK(!below_flag(), "cleared once the run-so-far ratio is above 75 percent");
     sim_reset(&s); below_run(&s, 600, 7200.0, 1);
-    sim_run(&s, 60, 10800.0); /* about 70.7 percent: between the thresholds */
+    sim_run(&s, 150, 10800.0); /* about 73 percent: between the thresholds */
     TEST_CHECK(below_flag(), "between 70 and 75 percent after being set: stays set");
     /* nameplate missing never sets it */
     sim_reset(&s);
@@ -1145,6 +1150,20 @@ static void test_below_nameplate(void)
     below_run(&s, 1200, 3000.0, 1);
     SNAP(&s_snap);
     TEST_CHECK((s_snap.flags & RUN_ENERGY_FLAG_MEASURED_BELOW_NAMEPLATE) == 0, "nameplate unknown: never set");
+    /* a nameplate gap earlier in the run (flag NAMEPLATE_MISSING) keeps the information flag off for the whole run */
+    sim_reset(&s);
+    for (int i = 0; i < NZ; i++) { s_duty[i] = 1.0f; s_plate[i] = 0.0f; }
+    s.total_w = 0.0f;
+    s.key = 1; s.active = true;
+    sim_run(&s, 30, 0.0); /* no counter: estimated ticks with an unknown nameplate */
+    for (int i = 0; i < NZ; i++) { s_plate[i] = 3600.0f; }
+    s.total_w = 10800.0f;
+    s.pico_valid = true; s.pico_power_w = 3000.0f;
+    sim_run(&s, 700, 3000.0);
+    SNAP(&s_snap);
+    TEST_CHECK((s_snap.flags & RUN_ENERGY_FLAG_NAMEPLATE_MISSING) != 0 && s_snap.measured_s > 600 &&
+                   (s_snap.flags & RUN_ENERGY_FLAG_MEASURED_BELOW_NAMEPLATE) == 0,
+               "NAMEPLATE_MISSING earlier in the run: measured seconds at 28 percent still never set it");
     /* too little estimate */
     sim_reset(&s); below_run(&s, 5, 1000.0, 1);
     TEST_CHECK(!below_flag(), "under 20 Wh of estimate: not evaluated");
