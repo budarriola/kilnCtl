@@ -16,7 +16,7 @@ function assert(c, l) { if (c) console.log('PASS: ' + l); else { failed++; conso
 }
 const m = Z.match(/\/\/ AZ_PURE_BEGIN\r?\n([\s\S]*?)\/\/ AZ_PURE_END/);
 assert(!!m, 'found AZ_PURE block');
-const az = new Function(m[1] + '; return {sor:azSaveOnRequest,SORNOTE:AZ_SAVE_ON_REQUEST_NOTE,parse:azParseStatus,text:azTempText,flagLine:azFlagLine,note:azNoteLine,isFlagged:azIsFlagged,accEn:azAcceptEnabled,FLAGGED:AZ_FLAGGED,FLAGTEXT:AZ_FLAG_TEXT,NOTE:AZ_NOTE_TEXT,flagged:azFlaggedNames,body:azStartBody,err:azErrorText,html:azResultsHtml,line:azStatusLine,acc:azAcceptedText,nextMsg:azNextAcceptedMsg,shown:azShownStatus,relayWarn:azRelayStopWarn,startWarn:azStartWarning,nar:azNotAcceptableReason,stated:azStatedLine,setWarn:function (v) { azStartWarn = v; },endReason:azEndReason,hint:azDefaultHint,candle:azCandleHints,limit:azLimitShown,cones:azConeOptions};')();
+const az = new Function(m[1] + '; return {sor:azSaveOnRequest,SORNOTE:AZ_SAVE_ON_REQUEST_NOTE,FBNOTE:AZ_FALLBACK_NOTE,parse:azParseStatus,text:azTempText,flagLine:azFlagLine,note:azNoteLine,isFlagged:azIsFlagged,accEn:azAcceptEnabled,FLAGGED:AZ_FLAGGED,FLAGTEXT:AZ_FLAG_TEXT,NOTE:AZ_NOTE_TEXT,flagged:azFlaggedNames,body:azStartBody,err:azErrorText,html:azResultsHtml,line:azStatusLine,acc:azAcceptedText,nextMsg:azNextAcceptedMsg,shown:azShownStatus,relayWarn:azRelayStopWarn,startWarn:azStartWarning,nar:azNotAcceptableReason,stated:azStatedLine,setWarn:function (v) { azStartWarn = v; },endReason:azEndReason,hint:azDefaultHint,candle:azCandleHints,limit:azLimitShown,cones:azConeOptions};')();
 const esc = function (s) { return s; };
 const st = { state: 'done', method: 'allzones', az_phase: 7, az_phase_name: 'DWELL', az_flags: 0, az_flag_names: [], est_remaining_s: 600,
   trace_period_s: 40, az_dwell_s: 900, temp_unit: 'F', t_test_c: 100, az_tuned_zones: [0, 2], az_k_i: [1.5, null], az_w_i: [0.5, 0.25], az_kprime_dwell: [null, 2] };
@@ -398,5 +398,23 @@ assert(/azStartWarn = azStartWarning\(t\); window\.kcRunStarted\(azStartWarn/.te
     assert(!az.sor(nd) && az.accEn(nd, false, false) === false, 'atbudget2: budget without a dwell stays blocked');
     assert(!az.sor(mb(['dwell_done', 't_test_budget'], { az_save_on_request: false })), 'atbudget2: without the server field no save is offered');
   }
+}
+{ // ATBOUND rule FB: every zone carries relay_fallback, the run carries relay_skipped (saveable on request): one plain note, never the "relay did not run" one
+  const FB = 'The relay test gave gains outside the safe range, so these gains come from the hold measurement only. They are gentler. Save them if you want to use them.';
+  const fbRes = [0, 1, 2].map(function (z) { return { zone: z, kind: 'skipped', kp: 0.01 + z / 1000, ti_s: 3000, flag_names: ['relay_fallback', 'tangent_l'] }; });
+  const mkf = function (over, res) { return az.parse(Object.assign({}, st, { az_flags: 1, az_save_on_request: true, az_flag_names: ['dwell_done', 'relay_done', 'relay_skipped'], az_result: res || fbRes }, over || {})); };
+  const q = mkf();
+  assert(az.FBNOTE === FB, 'FB: the page note is the agreed wording');
+  assert(az.sor(q) && az.flagLine(q) === FB && az.accEn(q, false, false) === true && az.isFlagged(q) === false, 'FB: the fall-back result shows its own note and offers Save');
+  assert(!/relay_fallback|relay_skipped|skipped|flag/i.test(FB) && !/relay step did not run/.test(az.flagLine(q)), 'FB: plain words, no flag names, not the relay-did-not-run note');
+  assert(az.nar(q, q.results[0]) === '', 'FB: no "cannot be accepted" reason beside the gains');
+  assert(az.html(q, function (s) { return s; }).indexOf('relay_fallback') >= 0, 'FB: the zone table lists the flag');
+  const plain = mkf({}, fbRes.map(function (r) { return Object.assign({}, r, { flag_names: ['tangent_l'] }); }));
+  assert(az.flagLine(plain) === az.SORNOTE, 'FB: without the zone flag the generic saveable note shows (older firmware)');
+  const unk = mkf({ az_flag_names: ['dwell_done', 'relay_skipped', 'some_future_flag'] }, fbRes.map(function (r) { return Object.assign({}, r, { flag_names: ['relay_fallback', 'some_future_flag_z'] }); }));
+  let threw = false, out = '';
+  try { out = az.flagLine(unk) + az.note(unk) + az.html(unk, function (s) { return s; }); } catch (e) { threw = true; }
+  assert(!threw && out.indexOf('some_future_flag_z') >= 0 && az.sor(unk) && az.flagLine(unk) === FB, 'FB: an unknown run or zone flag from newer firmware does not break the page and does not hide the note');
+  assert(/AZ_FALLBACK_NOTE = '/.test(Z) && /RC_FALLBACK_NOTE = '/.test(fs.readFileSync(resolveDriverFile(dir, 'main_page.html'), 'utf8')), 'FB: the zones page and the dashboard both carry the note');
 }
 process.exit(failed ? 1 : 0);
