@@ -227,3 +227,15 @@ def test_witness_arg_only_for_firing_witness_codes():
     r = _witness_record(3, 5, b"")  # DONE
     assert eld.decode_witness_arg(r) is None
     assert "new_dwell_min" not in eld.format_record(r)
+
+
+# ---------------------------------------------------------------------------
+# onezone1a: the guard 1 J7 end's firing DONE note ("g1 short z<n>", "g1s z<n>" after a dwc= note)
+# ---------------------------------------------------------------------------
+def test_firing_done_g1_short_note_is_kept_in_the_line():
+    r = _witness_record(3, 0, b"g1 short z1")  # DONE
+    assert r.note == "g1 short z1"
+    assert "g1 short z1" in eld.format_record(r)
+    r = _witness_record(3, 0, b"dwc=9s g1s z2")
+    assert r.note == "dwc=9s g1s z2"
+    assert "dwc=9s g1s z2" in eld.format_record(r)
