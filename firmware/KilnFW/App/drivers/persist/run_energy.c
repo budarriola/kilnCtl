@@ -39,8 +39,9 @@ typedef struct {
     double   ctr_wh;
     bool     have_chg;      /* survives run starts, like the baseline: chg_ms is meaningful */
     uint32_t chg_ms;        /* tick clock at the last tick that saw the Pico counter change (H1: the jump bound's dt starts here) */
-    uint32_t end_ms;        /* tick clock at the run end (the first idle tick after an active run) */
-    uint32_t ended_ago_ms;  /* now_ms - end_ms as of the last idle tick, 0 while active (the snapshot reports it) */
+    uint64_t ended_ago_ms;  /* idle milliseconds since the run end, summed tick by tick (64 bit: never wraps), 0 while active */
+    double   meas_wh_acc;   /* M4b: Wh taken from the counter in this run's measured (accepted, not low mode) ticks */
+    double   est_avg_wh_acc;/* M4b: the Pico-averaged nameplate estimate over those same ticks */
     bool     low_mode;      /* the plausibility net switched this run to the estimate (measured implausibly low) */
     /* The Pico's 120 s moving average, mirrored on the estimate (HIGH-1). Survives run starts (the Pico's window does too). */
     float    pavg_w[RUN_ENERGY_PICO_AVG_S];
@@ -323,10 +324,11 @@ void run_energy_tick(const run_energy_in_t *in)
     if (!in->run_active) {
         /* Idle or finished: the accounting stays frozen; only follow the counter so the first tick of the next run has a baseline. */
         if (s_re.active) {
-            s_re.end_ms = in->now_ms; /* the run ended on this tick */
+            s_re.ended_ago_ms = 0u; /* the run ended on this tick */
+        } else if (s_re.valid) {
+            s_re.ended_ago_ms += real_dt_ms_raw; /* per-tick differences wrap safely; the sum is 64 bit */
         }
         s_re.active = false;
-        s_re.ended_ago_ms = s_re.valid ? (uint32_t)(in->now_ms - s_re.end_ms) : 0u;
         /* L1: the Pico's window keeps averaging while idle (a relay test or a zone sweep draws real current), so the ring gets the same relay-shadow
          * estimate as a run does; no energy is accumulated while idle. (A caller that passes no zone arrays feeds 0 W.) */
         bool idle_missing = false;
@@ -452,6 +454,18 @@ void run_energy_tick(const run_energy_in_t *in)
             if (accepted && !s_re.low_mode) {
                 add_energy(prev_elapsed_ms, s_re.elapsed_ms, take_whole_mwh(delta * 1000.0));
                 s_re.measured_ms += real_dt_ms;
+                /* M4b: information only (changes no number, no mode): measured against the nameplate estimate over the run so far. */
+                if (!est_missing) {
+                    s_re.meas_wh_acc += delta;
+                    s_re.est_avg_wh_acc += est_avg_w * ((double)real_dt_ms_raw / 1000.0) / 3600.0;
+                }
+                if ((s_re.flags & RUN_ENERGY_FLAG_NAMEPLATE_MISSING) == 0u && s_re.est_avg_wh_acc >= RUN_ENERGY_BELOW_MIN_EST_WH) {
+                    if (s_re.meas_wh_acc < RUN_ENERGY_BELOW_SET_FRAC * s_re.est_avg_wh_acc) {
+                        s_re.flags |= RUN_ENERGY_FLAG_MEASURED_BELOW_NAMEPLATE;
+                    } else if (s_re.meas_wh_acc > RUN_ENERGY_BELOW_CLEAR_FRAC * s_re.est_avg_wh_acc) {
+                        s_re.flags &= (uint16_t)~RUN_ENERGY_FLAG_MEASURED_BELOW_NAMEPLATE;
+                    }
+                }
                 use_estimate = false;
             } else if (accepted) {
                 avg_estimate = true;
@@ -498,7 +512,7 @@ bool run_energy_get_snapshot(run_energy_snapshot_t *out, uint32_t *scratch)
     uint32_t *const bucket_copy = scratch;
     uint64_t total_mwh;
     uint64_t measured_ms, estimated_ms, elapsed_ms;
-    uint32_t ended_ago_ms;
+    uint64_t ended_ago_ms;
     portENTER_CRITICAL(&s_re_mux);
     out->valid = s_re.valid ? 1u : 0u;
     out->active = s_re.active ? 1u : 0u;
@@ -512,7 +526,10 @@ bool run_energy_get_snapshot(run_energy_snapshot_t *out, uint32_t *scratch)
     memcpy(bucket_copy, s_re.bucket_mwh, sizeof(s_re.bucket_mwh));
     portEXIT_CRITICAL(&s_re_mux);
     out->elapsed_s = (uint32_t)(elapsed_ms / 1000u);
-    out->ended_ago_s = out->active ? 0u : ended_ago_ms / 1000u;
+    {
+        const uint64_t ago_s = ended_ago_ms / 1000u;
+        out->ended_ago_s = out->active ? 0u : (ago_s > 0xFFFFFFFFu ? 0xFFFFFFFFu : (uint32_t)ago_s);
+    }
     out->total_wh = mwh_to_wh_u32(total_mwh);
     out->measured_s = (uint32_t)(measured_ms / 1000u);
     out->estimated_s = (uint32_t)(estimated_ms / 1000u);

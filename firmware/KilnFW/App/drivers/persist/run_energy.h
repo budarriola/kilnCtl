@@ -76,6 +76,9 @@
 #define RUN_ENERGY_NET_MIN_EST_WH 20.0     /* the net needs at least this much estimated energy in the window */
 #define RUN_ENERGY_NET_LOW_FRAC 0.10       /* measured below this fraction of the estimate (a dead sensor): switch to the estimate */
 #define RUN_ENERGY_NET_RECOVER_FRAC 0.30   /* measured at or above this fraction over a full window: back to measured */
+#define RUN_ENERGY_BELOW_SET_FRAC 0.70     /* MEASURED_BELOW_NAMEPLATE sets below this fraction of the estimate */
+#define RUN_ENERGY_BELOW_CLEAR_FRAC 0.75   /* ... and clears above this one */
+#define RUN_ENERGY_BELOW_MIN_EST_WH 20.0   /* ... evaluated only once the estimate for the measured seconds reaches this */
 #define RUN_ENERGY_NET_HIGH_FRAC 1.50      /* measured above this fraction of the estimate: information flag only */
 
 #define RUN_ENERGY_FLAG_NAMEPLATE_MISSING 0x0001u /* an estimated tick had a zone with duty > 0 and no nameplate watts: it counted 0 */
@@ -84,6 +87,7 @@
 #define RUN_ENERGY_FLAG_REBASED           0x0008u /* the Pico counter went backwards or jumped past the bound at least once this run */
 #define RUN_ENERGY_FLAG_MEASURED_LOW      0x0010u /* measured was implausibly low against the estimate: the estimate was used (until measured recovered) */
 #define RUN_ENERGY_FLAG_MEASURED_HIGH     0x0020u /* measured exceeded 150 percent of the nameplate estimate at least once (information only) */
+#define RUN_ENERGY_FLAG_MEASURED_BELOW_NAMEPLATE 0x0080u /* information only, a state (set and cleared): over the run so far the measured energy is below 70 percent of the nameplate estimate for the same seconds (cleared above 75 percent; needs a known nameplate and 20 Wh of estimate); changes no number and no mode */
 #define RUN_ENERGY_FLAG_MEASURED_UNTRUSTED 0x0040u /* the Pico counter was valid but not trusted (current sensing not calibrated on every heating zone): estimate used */
 
 typedef struct {

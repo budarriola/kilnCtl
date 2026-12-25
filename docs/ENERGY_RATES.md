@@ -171,16 +171,18 @@ reboot: after boot the state is `none`.
 
 ```
 {"v":1,"state":"ended","source":"measured","flags":0,"measured_low":false,"measured_high":false,
- "measured_untrusted":false,"nameplate_missing":false,"rebased":false,"overflow_48h":false,
+ "measured_below_nameplate":false,"measured_untrusted":false,"nameplate_missing":false,"rebased":false,"overflow_48h":false,
  "bucket_saturated":false,"bucket_s":900,"elapsed_s":3600,"ended_ago_s":120,"total_wh":8123,
  "overflow_wh":0,"measured_s":3600,"estimated_s":0,"buckets":[2000,2100,2023,2000]}
 ```
 
 - `state`: `none` (no run since boot, everything 0, `buckets` empty), `running`, or `ended` (the figures are frozen until the next run starts).
-- `source`: `measured` when more of the run's seconds were integrated from the Pico energy counter than from the nameplate estimate (`measured_s` against `estimated_s`), else `estimated`.
+- `source`: `none` (state none); `estimated` (no second of the run was measured); `measured` (the nameplate estimate covered at most 5 percent of the accounted seconds and `measured_low` is clear); otherwise `mixed`. `measured_s` and `estimated_s` (seconds of each kind) are in the response so the page can show the measured share.
 - `bucket_s` 900; `buckets` holds Wh per bucket, oldest first, only the buckets in use (at most 192 = 48 h). Energy after 48 h is in `total_wh` and `overflow_wh` only.
 - `elapsed_s`: run time so far (running) or the whole run (ended). `ended_ago_s`: seconds since the run ended, 0 while running; it is as of the last one-second tick, so it can be about a second old.
-- Wall time of bucket i (the browser's own clock, so the device needs no clock or time zone): `now - (ended_ago_s + elapsed_s - i * bucket_s)`. Price each bucket against the rate schedule at that time.
+- Wall time of bucket i (the browser's own clock, so the device needs no clock or time zone): `now - (ended_ago_s + elapsed_s - i * bucket_s)`. Bucket 0 is always the run start and the index is run time / 900 s; buckets never move or shift, and `rebased` concerns the Pico counter only.
+- Pricing rule for the dashboard card: a bucket covers `[start, start + bucket_s)`, and the last one may be shorter (up to the run end). Power is assumed even inside a bucket. When a rate change falls inside a bucket, split the bucket's energy in proportion to the time on each side and price each part at its own rate. Rate boundaries are minute-grained. Example: a bucket from 3:53 PM to 4:08 PM holds 900 Wh and the rate changes at 4:00 PM. 7 of its 15 minutes are before the change and 8 after, so 420 Wh are priced at the 3:53 PM rate and 480 Wh at the 4:00 PM rate.
+- Time zone: the rates are local-time (clock times of day, months, weekdays). The card should use the device's time zone when one is configured (`time_tz`, a POSIX TZ string, in `GET /api/status`) and the browser's time zone otherwise, so a viewer in another time zone still sees the kiln's prices.
 
 Flags (`flags` is the raw bit set; each named one is also a boolean):
 
@@ -188,6 +190,7 @@ Flags (`flags` is the raw bit set; each named one is also a boolean):
 - `measured_high` (0x20): measured energy was well above the kiln power setting at least once (information only). Check the kiln power setting.
 - `measured_untrusted` (0x40): the Pico counter was valid but current sensing is not calibrated on every heating zone, so the estimate was used.
 - `nameplate_missing` (0x01): an estimated second had a heating zone with no nameplate watts, so that zone counted 0.
-- `overflow_48h` (0x02): the run passed 48 h. `bucket_saturated` (0x04): a bucket reached 65535 Wh. `rebased` (0x08): the Pico counter restarted or jumped during the run and was re-baselined.
+- `measured_below_nameplate` (0x80): information only; changes no number and no mode, the measured value is still used. The measured energy is less than 70 % of what the element ratings predict, compared over the run so far (it clears again above 75 %; it needs a known nameplate and 20 Wh of estimate). A current sensor may be unplugged, or the ratings entered may be too high. Elements also lose power as they age.
+- `overflow_48h` (0x02): the run passed 48 h; `overflow_wh` is the energy after the 48 h the buckets cover and belongs to the time from start + 48 h to the end. `bucket_saturated` (0x04): a bucket reached 65535 Wh (65535 Wh in 15 minutes is 262 kW, so it cannot happen on a real kiln). `rebased` (0x08): the Pico counter restarted or jumped during the run and was re-baselined.
 
-Memory: the handler takes one PSRAM block per request (scratch 768 B + snapshot 420 B + response buffer 2048 B, freed before it returns; no stack arrays). The worst-case body (192 buckets of 65535, every field at its widest) is 1531 bytes; the formatter returns an error (the route answers 500) instead of truncating. run_energy gained two 4-byte fields in its PSRAM state for the end time (no `.dram0.data`, no `.dram0.bss`).
+Memory: the handler takes one PSRAM block per request (scratch 768 B + snapshot 420 B + response buffer 2048 B, freed before it returns; no stack arrays). The worst-case body (192 buckets of 65535, every field at its widest) is 1560 bytes; the formatter returns an error (the route answers 500) instead of truncating. run_energy gained two 4-byte fields in its PSRAM state for the end time (no `.dram0.data`, no `.dram0.bss`).

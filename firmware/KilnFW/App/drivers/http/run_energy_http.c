@@ -33,8 +33,18 @@ size_t run_energy_http_format(const run_energy_snapshot_t *s, char *out, size_t 
     }
     const bool valid = s->valid != 0u;
     const char *state = !valid ? "none" : (s->active ? "running" : "ended");
-    const char *source = (valid && s->measured_s > s->estimated_s) ? "measured" : "estimated";
     const uint32_t f = s->flags;
+    /* source: "none" with no run; "estimated" when no second was measured; "measured" when the estimate covered at most 5 percent of the
+     * accounted seconds and the plausibility net never switched (measured_low clear); otherwise "mixed". */
+    const char *source = "mixed";
+    if (!valid) {
+        source = "none";
+    } else if (s->measured_s == 0u) {
+        source = "estimated";
+    } else if ((uint64_t)s->estimated_s * 20u <= (uint64_t)s->measured_s + (uint64_t)s->estimated_s &&
+               (f & RUN_ENERGY_FLAG_MEASURED_LOW) == 0u) {
+        source = "measured";
+    }
     /* Buckets in use: the ones the elapsed time reaches, and never fewer than the last non-zero one. */
     uint32_t n = 0u;
     if (valid) {
@@ -49,12 +59,13 @@ size_t run_energy_http_format(const run_energy_snapshot_t *s, char *out, size_t 
     }
     int w = snprintf(out, cap,
                      "{\"v\":1,\"state\":\"%s\",\"source\":\"%s\",\"flags\":%u,"
-                     "\"measured_low\":%s,\"measured_high\":%s,\"measured_untrusted\":%s,\"nameplate_missing\":%s,"
+                     "\"measured_low\":%s,\"measured_high\":%s,\"measured_below_nameplate\":%s,\"measured_untrusted\":%s,\"nameplate_missing\":%s,"
                      "\"rebased\":%s,\"overflow_48h\":%s,\"bucket_saturated\":%s,"
                      "\"bucket_s\":%u,\"elapsed_s\":%lu,\"ended_ago_s\":%lu,\"total_wh\":%lu,\"overflow_wh\":%lu,"
                      "\"measured_s\":%lu,\"estimated_s\":%lu,\"buckets\":[",
                      state, source, (unsigned)f, flag_text((f & RUN_ENERGY_FLAG_MEASURED_LOW) != 0u),
-                     flag_text((f & RUN_ENERGY_FLAG_MEASURED_HIGH) != 0u), flag_text((f & RUN_ENERGY_FLAG_MEASURED_UNTRUSTED) != 0u),
+                     flag_text((f & RUN_ENERGY_FLAG_MEASURED_HIGH) != 0u), flag_text((f & RUN_ENERGY_FLAG_MEASURED_BELOW_NAMEPLATE) != 0u),
+                     flag_text((f & RUN_ENERGY_FLAG_MEASURED_UNTRUSTED) != 0u),
                      flag_text((f & RUN_ENERGY_FLAG_NAMEPLATE_MISSING) != 0u), flag_text((f & RUN_ENERGY_FLAG_REBASED) != 0u),
                      flag_text((f & RUN_ENERGY_FLAG_OVERFLOW_48H) != 0u), flag_text((f & RUN_ENERGY_FLAG_BUCKET_SATURATED) != 0u),
                      (unsigned)RUN_ENERGY_BUCKET_S, (unsigned long)s->elapsed_s, (unsigned long)(s->active ? 0u : s->ended_ago_s),

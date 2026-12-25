@@ -1,6 +1,6 @@
 // run_energy_http -- GET /api/run_energy (ROADMAP row COST, package e2). OPEN tier, read only, no secret.
 //
-//   {"v":1,"state":"ended","source":"measured","flags":0,"measured_low":false,"measured_high":false,
+//   {"v":1,"state":"ended","source":"measured","flags":0,"measured_low":false,"measured_high":false,"measured_below_nameplate":false,
 //    "measured_untrusted":false,"nameplate_missing":false,"rebased":false,"overflow_48h":false,
 //    "bucket_saturated":false,"bucket_s":900,"elapsed_s":3600,"ended_ago_s":120,"total_wh":8123,
 //    "overflow_wh":0,"measured_s":3600,"estimated_s":0,"buckets":[2000,2100,2023,2000]}

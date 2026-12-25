@@ -1102,9 +1102,78 @@ static void test_l5_pure_rules(void)
     TEST_CHECK(!run_energy_sensing_covers_heaters(3, relay, ct, t.k_ct, t.installed, run_energy_sensing_summed(&t)), "summed topology parsed: not trusted");
 }
 
+/* M4b: information-only flag, a state, no number and no mode changes. Healthy = 10800 W counter against 10800 W of nameplate at full duty. */
+static void below_run(sim_t *s, uint32_t sec, double pwr_w, uint64_t key)
+{
+    for (int i = 0; i < NZ; i++) { s_duty[i] = 1.0f; }
+    s->pico_valid = true;
+    s->pico_power_w = (float)pwr_w;
+    sim_tick(s, 1000u);
+    start_run(s, key);
+    sim_run(s, sec, pwr_w);
+}
+static bool below_flag(void) { SNAP(&s_snap); return (s_snap.flags & RUN_ENERGY_FLAG_MEASURED_BELOW_NAMEPLATE) != 0; }
+
+static void test_below_nameplate(void)
+{
+    TEST_SECTION("run_energy M4b: MEASURED_BELOW_NAMEPLATE below 70 percent of the estimate; information only");
+    sim_t s;
+    sim_reset(&s); below_run(&s, 1200, 10800.0, 1);
+    TEST_CHECK(!below_flag(), "healthy run (100 percent): not set");
+    sim_reset(&s); below_run(&s, 1200, 9180.0, 1);
+    TEST_CHECK(!below_flag(), "aged kiln at 85 percent: not set");
+    sim_reset(&s); below_run(&s, 1200, 7200.0, 1);
+    TEST_CHECK(below_flag(), "one of three sensors dead (about 67 percent): set");
+    SNAP(&s_snap);
+    TEST_CHECK(s_snap.measured_s >= 1190 && (s_snap.flags & RUN_ENERGY_FLAG_MEASURED_LOW) == 0, "the measurement is still used (no mode change, no MEASURED_LOW)");
+    TEST_CHECK(s_snap.total_wh >= 2395 && s_snap.total_wh <= 2401, "and the total is the counter's, 7200 W x 1200 s = 2400 Wh");
+    sim_reset(&s); below_run(&s, 1200, 7500.0, 1);
+    TEST_CHECK(below_flag(), "69.4 percent: set");
+    /* hysteresis: once set, a ratio over the run between 70 and 75 percent keeps it; above 75 percent clears it */
+    sim_reset(&s); below_run(&s, 600, 7200.0, 1);
+    TEST_CHECK(below_flag(), "set at 67 percent");
+    sim_run(&s, 200, 10800.0); /* the cumulative ratio climbs: (7200*600+10800*200)/3600 / (10800*800/3600) = 0.75 .. just reached */
+    sim_run(&s, 20, 10800.0);
+    TEST_CHECK(!below_flag(), "cleared once the run-so-far ratio is above 75 percent");
+    sim_reset(&s); below_run(&s, 600, 7200.0, 1);
+    sim_run(&s, 60, 10800.0); /* about 70.7 percent: between the thresholds */
+    TEST_CHECK(below_flag(), "between 70 and 75 percent after being set: stays set");
+    /* nameplate missing never sets it */
+    sim_reset(&s);
+    for (int i = 0; i < NZ; i++) { s_plate[i] = 0.0f; }
+    s.total_w = 0.0f;
+    below_run(&s, 1200, 3000.0, 1);
+    SNAP(&s_snap);
+    TEST_CHECK((s_snap.flags & RUN_ENERGY_FLAG_MEASURED_BELOW_NAMEPLATE) == 0, "nameplate unknown: never set");
+    /* too little estimate */
+    sim_reset(&s); below_run(&s, 5, 1000.0, 1);
+    TEST_CHECK(!below_flag(), "under 20 Wh of estimate: not evaluated");
+}
+
+/* M1: the idle age must not wrap with the 32 bit tick clock (49.7 days). */
+static void test_ended_ago_no_wrap(void)
+{
+    TEST_SECTION("run_energy M1: ended_ago_s survives the 32 bit millisecond clock wrapping while idle");
+    sim_t s; sim_reset(&s);
+    s.now_ms = 0xFFFFFF00u;
+    start_run(&s, 1);
+    sim_run(&s, 30, 0.0);
+    s.active = false;
+    sim_tick(&s, 1000u); /* the end tick */
+    uint64_t idle_s = 0;
+    for (int i = 0; i < 1200; i++) { sim_tick(&s, 3600000u); idle_s += 3600u; } /* 1200 h = 50 days, the clock wraps once */
+    SNAP(&s_snap);
+    TEST_CHECK(idle_s == 4320000u && s_snap.ended_ago_s == 4320000u, "50 days idle across the wrap: ended_ago_s is exact");
+    sim_tick(&s, 7000u);
+    SNAP(&s_snap);
+    TEST_CHECK(s_snap.ended_ago_s == 4320007u, "and keeps counting");
+}
+
 int main(void)
 {
     test_measured_across_bucket_edge();
+    test_below_nameplate();
+    test_ended_ago_no_wrap();
     test_fallback_known_answer();
     test_fallback_uses_duty();
     test_nameplate_missing_flag();
