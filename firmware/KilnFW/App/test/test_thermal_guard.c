@@ -711,6 +711,9 @@ static void test_g3noise_span(void)
     printf("  g3noise latest trip tick (0-based): 0.3 C noise %d, 2.0 C noise %d\n", latest[0], latest[1]);
     TEST_CHECK(latest[0] >= 0 && latest[0] <= 54, "1.5 C/min with 0.3 C noise trips by tick 54 (noise-free 47: at most 70 s later)");
     TEST_CHECK(latest[1] >= 0 && latest[1] <= 66, "1.5 C/min with 2.0 C noise trips by tick 66 (at most 190 s later than noise-free)");
+    /* the threshold itself (1.0 C/min) pinned from both sides, noise-free: 1.2 C/min over the span trips, 0.9 C/min never does */
+    TEST_CHECK(g3n_run(1.2f, 0.0f, 1, 400, NULL) >= 0, "a noise-free 1.2 C/min rise while held off trips the rate path (threshold 1.0 C/min)");
+    TEST_CHECK(g3n_run(0.9f, 0.0f, 1, 720, NULL) < 0, "a noise-free 0.9 C/min rise while held off does not trip the rate path");
     /* the reset pairing: every site that drops the rate state drops the span history */
     {
         thermal_guard_cfg_t cfg = {.max_temp_c = 1300.0f, .min_temp_c = -20.0f, .sanity_rate_c_per_min = 0.0f, .runaway_margin_c = 5000.0f};
