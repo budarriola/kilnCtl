@@ -85,6 +85,13 @@ behind `App/drivers/sim/sim_backend.c` (see below).
   protect contact life would trade a safety property for a wear property, and
   `test_heater_output.c` carries an explicit test for it.
 
+  **Low duty renders no heat (2026-12-25).** A commanded duty below the
+  minimum on-time over the window (1/6 at 10 s / 60 s) renders as off, so low
+  holds on small fast kilns cycle and can cross 100 C at a 90 C hold. A
+  carry-over accumulator was measured over four rounds and not adopted (no gain
+  on tube kilns, worse or equal on bare ones); the lever is the minimum on-time
+  itself, see `docs/sim/LOWDUTY_STUDY.md` (follow-ups LOWHOLD-MINON, LOWHOLD-ENTRY).
+
   **Where the floor is enforced (2026-08-28, second pass).** `min_on_ms` is an
   editable per-zone field on the zones web page ("Min on", posted as
   `z%u_minon` to `POST /api/zones`), so the floor cannot live only at the point
