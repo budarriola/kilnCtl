@@ -52,7 +52,7 @@ static const char *AUTH_HTTP_TAG = "http_auth";
 // flash-cache-disabled section, and no pointer into this table is ever
 // handed to a flash write. Same fix shape as s_profiles_fallback in
 // profiles_http.c.
-#define KILN_HTTP_MAX_ROUTES 192
+#define KILN_HTTP_MAX_ROUTES 200
 
 typedef struct {
     bool in_use;

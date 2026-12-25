@@ -1573,6 +1573,15 @@ try {
             "`"$(Join-Path $driversDir 'persist/run_energy.c')`""
     Invoke-HostTestExe -Name "run_energy" -ExePath $exeRe -BuildCmd $cmdRe
 
+    # ---- test_run_energy_http.c (cost-e2): GET /api/run_energy over the real run_energy.c; httpd transport and registrar are fakes ----
+    $exeReh = Join-Path $outDir "kilnctl_host_tests_run_energy_http.exe"
+    $rehObjDir = Join-Path $outDir "run_energy_http_obj"
+    New-Item -ItemType Directory -Force -Path $rehObjDir | Out-Null
+    $cmdReh = "cl @`"$hostTestsRsp`" /std:c11 " +
+            "/Fo:`"$rehObjDir\`" /Fe:`"$exeReh`" `"$(Join-Path $testDir 'test_run_energy_http.c')`" " +
+            "`"$(Join-Path $driversDir 'persist/run_energy.c')`""
+    Invoke-HostTestExe -Name "run_energy_http" -ExePath $exeReh -BuildCmd $cmdReh
+
     # ---- test_profiles_live_http.c: its own separate executable ---------------
     # docs/LIVE_PROFILE_EDIT.md pass 2 (section 10/11 HTTP surface). Same
     # "#includes the .c directly" reason as test_live_profile.c above -- it
@@ -4448,7 +4457,8 @@ try {
     # 127 -> 128: dashboard_public_http (WEBAT, GET /api/dashboard_public)
     # 128 -> 129: energy_rates_http (COST r1 rate schedule routes)
     # 129 -> 130: run_energy (cost-e1 run energy accounting)
-    $totalExpected = 130 - $script:tierSkipped.Count
+    # 130 -> 131: run_energy_http (cost-e2 GET /api/run_energy)
+    $totalExpected = 131 - $script:tierSkipped.Count
     if ($Only) {
         if ($script:onlySelected.Count -eq 0) {
             Write-Host "-Only '$Only' matched no host-test executable"

@@ -87,6 +87,7 @@ $extraFiles = @(
     "firmware/KilnFW/App/drivers/http/dashboard_exec_http.c",
     "firmware/KilnFW/App/drivers/http/dashboard_public_http.c",
     "firmware/KilnFW/App/drivers/http/energy_rates_http.c",
+    "firmware/KilnFW/App/drivers/http/run_energy_http.c",
     "firmware/KilnFW/App/drivers/http/http_auth_http.c",
     "firmware/KilnFW/App/drivers/http/readiness_http.c",
     "firmware/KilnFW/App/drivers/http/setup_progress_http.c",

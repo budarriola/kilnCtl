@@ -39,6 +39,8 @@ typedef struct {
     double   ctr_wh;
     bool     have_chg;      /* survives run starts, like the baseline: chg_ms is meaningful */
     uint32_t chg_ms;        /* tick clock at the last tick that saw the Pico counter change (H1: the jump bound's dt starts here) */
+    uint32_t end_ms;        /* tick clock at the run end (the first idle tick after an active run) */
+    uint32_t ended_ago_ms;  /* now_ms - end_ms as of the last idle tick, 0 while active (the snapshot reports it) */
     bool     low_mode;      /* the plausibility net switched this run to the estimate (measured implausibly low) */
     /* The Pico's 120 s moving average, mirrored on the estimate (HIGH-1). Survives run starts (the Pico's window does too). */
     float    pavg_w[RUN_ENERGY_PICO_AVG_S];
@@ -320,7 +322,11 @@ void run_energy_tick(const run_energy_in_t *in)
 
     if (!in->run_active) {
         /* Idle or finished: the accounting stays frozen; only follow the counter so the first tick of the next run has a baseline. */
+        if (s_re.active) {
+            s_re.end_ms = in->now_ms; /* the run ended on this tick */
+        }
         s_re.active = false;
+        s_re.ended_ago_ms = s_re.valid ? (uint32_t)(in->now_ms - s_re.end_ms) : 0u;
         /* L1: the Pico's window keeps averaging while idle (a relay test or a zone sweep draws real current), so the ring gets the same relay-shadow
          * estimate as a run does; no energy is accumulated while idle. (A caller that passes no zone arrays feeds 0 W.) */
         bool idle_missing = false;
@@ -492,18 +498,21 @@ bool run_energy_get_snapshot(run_energy_snapshot_t *out, uint32_t *scratch)
     uint32_t *const bucket_copy = scratch;
     uint64_t total_mwh;
     uint64_t measured_ms, estimated_ms, elapsed_ms;
+    uint32_t ended_ago_ms;
     portENTER_CRITICAL(&s_re_mux);
     out->valid = s_re.valid ? 1u : 0u;
     out->active = s_re.active ? 1u : 0u;
     out->flags = s_re.flags;
     out->run_start_epoch = s_re.run_start_epoch;
     elapsed_ms = s_re.elapsed_ms;
+    ended_ago_ms = s_re.ended_ago_ms;
     total_mwh = s_re.total_mwh;
     measured_ms = s_re.measured_ms;
     estimated_ms = s_re.estimated_ms;
     memcpy(bucket_copy, s_re.bucket_mwh, sizeof(s_re.bucket_mwh));
     portEXIT_CRITICAL(&s_re_mux);
     out->elapsed_s = (uint32_t)(elapsed_ms / 1000u);
+    out->ended_ago_s = out->active ? 0u : ended_ago_ms / 1000u;
     out->total_wh = mwh_to_wh_u32(total_mwh);
     out->measured_s = (uint32_t)(measured_ms / 1000u);
     out->estimated_s = (uint32_t)(estimated_ms / 1000u);

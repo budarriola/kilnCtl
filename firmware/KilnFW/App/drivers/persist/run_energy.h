@@ -107,12 +107,13 @@ typedef struct {
     uint16_t flags;                    /* RUN_ENERGY_FLAG_* */
     uint32_t run_start_epoch;          /* UTC of the run start, 0 = unknown */
     uint32_t elapsed_s;                /* accounted wall seconds since the run start (pauses included) */
+    uint32_t ended_ago_s;              /* cost-e2: seconds from the run end to the last idle tick (at most about 1 s old), 0 while active */
     uint32_t total_wh;                 /* all energy of the run, rounded to Wh */
     uint32_t overflow_wh;              /* total_wh minus the buckets: energy after 48 h or beyond a saturated bucket */
     uint32_t measured_s;               /* seconds integrated from the Pico counter */
     uint32_t estimated_s;              /* seconds integrated from nameplate x relay state */
     uint16_t buckets[RUN_ENERGY_BUCKETS]; /* Wh per 15 min, relative to the run start */
-} run_energy_snapshot_t;                /* 416 bytes: keep it off small stacks (PSRAM); run_energy_get_snapshot() also needs a 768 byte scratch */
+} run_energy_snapshot_t;                /* 420 bytes: keep it off small stacks (PSRAM); run_energy_get_snapshot() also needs a 768 byte scratch */
 
 /* ---- pure rules the feed uses (host-tested here; the feed only gathers their inputs) ---- */
 

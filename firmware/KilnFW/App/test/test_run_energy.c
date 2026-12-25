@@ -227,10 +227,15 @@ static void test_restart_and_freeze(void)
     sim_run(&s, 50, 3600.0); /* energy keeps flowing on the counter, the run is over */
     SNAP(&s_snap);
     TEST_CHECK(s_snap.total_wh == 100 && !s_snap.active && s_snap.valid && s_snap.elapsed_s == 100, "frozen after the end, still valid");
+    TEST_CHECK(s_snap.ended_ago_s == 49, "cost-e2: ended_ago_s counts from the end tick to the last idle tick (50 idle ticks, the first is the end itself)");
+    sim_run(&s, 11, 3600.0);
+    SNAP(&s_snap);
+    TEST_CHECK(s_snap.ended_ago_s == 60, "cost-e2: ended_ago_s keeps growing while idle");
     start_run(&s, 2);
     sim_run(&s, 20, 3600.0);
     SNAP(&s_snap);
     TEST_CHECK(s_snap.total_wh >= 20 && s_snap.total_wh <= 21 && s_snap.active, "the second run starts from zero (one idle second may be credited)");
+    TEST_CHECK(s_snap.ended_ago_s == 0, "cost-e2: ended_ago_s is 0 again once a run is active");
     TEST_CHECK(bucket_sum(&s_snap) == s_snap.total_wh, "buckets add up to the total");
     TEST_CHECK(s_snap.elapsed_s == 20, "elapsed restarted");
     /* a new key without an idle tick in between also resets */

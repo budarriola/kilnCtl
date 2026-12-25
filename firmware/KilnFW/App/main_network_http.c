@@ -75,6 +75,7 @@
 #include "kiln_cfg_http.h"
 #include "aux_outputs_http.h"
 #include "energy_rates_http.h"
+#include "run_energy_http.h"
 #include "safety_cfg_http.h"
 #include "ct_guided_cal_http.h"
 #include "ct_leak_alarm_service.h"
@@ -885,6 +886,13 @@ void main_network_http_bringup(main_boot_ctx_t *ctx)
     if (energy_rates_err != ESP_OK) {
         ESP_LOGW(MAIN_TAG, "energy_rates_http_start failed: %s -- no /api/rates routes this boot",
                  esp_err_to_name(energy_rates_err));
+        startup_fault_note(STARTUP_FAULT_HTTP_ROUTES);
+    }
+    /* Per-run energy buckets (ROADMAP row COST e2): GET /api/run_energy, read only. */
+    esp_err_t run_energy_http_err = run_energy_http_start();
+    if (run_energy_http_err != ESP_OK) {
+        ESP_LOGW(MAIN_TAG, "run_energy_http_start failed: %s -- no /api/run_energy route this boot",
+                 esp_err_to_name(run_energy_http_err));
         startup_fault_note(STARTUP_FAULT_HTTP_ROUTES);
     }
     /* docs/KILN_PROFILES_PLAN.md item 5 / section 4.4. Boot recovery for an

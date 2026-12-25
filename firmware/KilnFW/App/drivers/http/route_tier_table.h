@@ -171,6 +171,8 @@ static const route_tier_entry_t kRouteTierTable[] = {
     /* The electricity rate schedule (ROADMAP row COST): cost is monitoring information shown to logged-out viewers
      * and the schedule holds no secret, so the read is OPEN; the write is ADMIN (see the settings rows below). */
     ROUTE_TIER("/api/rates", HTTP_GET, ROUTE_TIER_OPEN),
+    /* Per-run energy buckets (COST e2): monitoring information, no secret, read only (owner 2026-12-24). */
+    ROUTE_TIER("/api/run_energy", HTTP_GET, ROUTE_TIER_OPEN),
     /* NOTE: the plan also lists "GET /api/unit_pref" here -- that route
      * does not exist in the tree (see file header comment). No row for it. */
     ROUTE_TIER("/status", HTTP_GET, ROUTE_TIER_OPEN),

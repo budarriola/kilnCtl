@@ -939,8 +939,20 @@ static void test_rates_routes_tiers_and_enforcement(void) {
                "auth ON, an administrator: POST /api/rates is allowed");
 }
 
+/* ROADMAP COST e2: the per-run energy buckets are monitoring information, GET OPEN, no write route. */
+static void test_run_energy_route_tier(void) {
+    TEST_SECTION("route tier -- GET /api/run_energy is OPEN, enforced with no session; no POST row");
+    route_tier_t get_tier = ROUTE_TIER_ADMIN, post_tier = ROUTE_TIER_ADMIN;
+    TEST_CHECK(http_auth_lookup_tier("/api/run_energy", HTTP_GET, &get_tier) && get_tier == ROUTE_TIER_OPEN,
+               "GET /api/run_energy is OPEN in route_tier_table.h");
+    TEST_CHECK(!http_auth_lookup_tier("/api/run_energy", HTTP_POST, &post_tier), "there is no POST /api/run_energy row");
+    TEST_CHECK(http_auth_check(get_tier, HTTP_AUTH_ROLE_NONE, true, false, false) == HTTP_AUTH_DECISION_ALLOW,
+               "auth ON, no session: GET /api/run_energy is allowed");
+}
+
 void run_test_http_auth_enforce(void) {
     test_rates_routes_tiers_and_enforcement();
+    test_run_energy_route_tier();
     test_f5_shared_helpers();
     test_origin_check();
     test_host_allowlist();
