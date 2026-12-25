@@ -223,6 +223,73 @@ in the size report of each package and that the status JSON with every flag set 
 - ATC6_STUDY.md says the top zone's true hold at 1200 C is 0.838 on nom; that cannot be the same quantity as T* = 947.7 C (where the oracle's maximum hold is 0.85
   and the dwell measured the top zone at 0.850). Nothing here relies on the 0.838 figure.
 
+## 8. AT-BUDGETDEAD (as built 2026-12-25, host-simulated, not kiln-verified)
+
+**Defect.** The 16 h budget hold of the all-zones autotune can lower the test level while the run is already in SETTLE (no phase change). Zones above the new level then cut their duty
+and a zone at its reachable maximum, drained by them, falls at full command: the "falling at full command" rule (`az_guard_sample`, `autotune_engine_allzones_guard.c`) read that as a
+dead element and aborted a healthy run.
+
+**Timeline** (ownerkiln nom bracket, cone 6 level 1222.2 C, kiln maximum 1355 C, current sensors on; `data/atheadroom/budgetdead/`). Zone index order of the plant: 0 = bottom,
+1 = middle, 2 = top (`ownerkiln_build`: `mass_share[0]` is the bottom; the harnesses print "bottom / middle / top"); the engine's reason text counts from 1, so "zone 3" is the top zone.
+
+| time | what |
+|---|---|
+| 46 814 s (13 h 00 min) | SETTLE begins at 1222.2 C |
+| 50 400 s (14 h 00 min) | budget hold: T_test 1222.2 -> 1210.4 C (the lagging zone's reading), in place |
+| 50 610 s | bottom reads 1220.3 C (duty 0.80), middle 1227.3 C (0.66), top 1209.9 C (0.94, its reachable maximum): the first two cut their duty, the top zone is drained (slope -0.13 C/min and falling to -0.27) |
+| old: 51 450 s (14 h 17 min) | engine abort "zone 3 or a neighbour: element weak or dead, or TC out of place" (false) |
+| fix: 51 990 s (14 h 26 min) | DONE with the out-of-band test stop, flags 0x80008C, T_test 1210 C, nothing stored; reason "zone 3: element weak or dead, or at its reachable maximum" |
+
+**Fix.** `az_enter_settle`, when it is called while the phase already is SETTLE (an in-place lowering), clears `gd_fall`, `gd_pin`, `gd_pre` and sets workspace byte `gd_inplace`.
+`az_guard_sample` clears `gd_inplace` on every phase change. While it is set in SETTLE the falling condition also needs `slope_k <= S_n - 0.05 C/min`, S_n = mean 10 min slope of the
+other zones whose 10 min mean command is under 0.95 (`azg_peer_slope`). With no such zone (one zone, or every other zone at full command) the old rule applies unchanged.
+`az_ws_init` zeroes the byte for a new run. One byte in `az_ws_t` (PSRAM heap, beside `gd_ph` and `gd_pre`; no flash table, no persisted layout, no stored setting).
+
+**Paths that change the level** (`az_hold_now` is the only caller of `az_enter_settle`):
+
+| path | phase when it fires | enters SETTLE with | counters |
+|---|---|---|---|
+| climb detector fires (HR-C / grey-box) | CLIMB | a phase change | restart in `az_guard_sample` |
+| budget hold in CLIMB, or in the single no-checkpoint ramp | CLIMB / RAMP | a phase change | restart in `az_guard_sample` |
+| checkpoint plan (atplan) reaches the planned level | CLIMB | a phase change | restart in `az_guard_sample` |
+| nominal T_test arrival | CLIMB / RAMP | a phase change | restart in `az_guard_sample` |
+| budget hold in SETTLE | SETTLE | in place: no phase change | reset by `az_enter_settle`; the fall rule is neighbour-relative until the phase changes |
+| reach stop (`az_reach_stop`) | any | ends the run, no SETTLE | not applicable |
+
+**Kill rows** (`KILN_TUBE_BDKILL=zone,delay_s`: the element of that zone, 9 = all, dies `delay_s` seconds after the budget lowering; same bracket; `data/atheadroom/budgetdead/kill_table.txt`,
+`summary_kill_*`). Coordinator ruling: a guard trip counts as caught; the +30 min rows are never reached (the run has ended) and were replaced by +5 min rows. Drop = level 1210.4 C minus
+the named zone's reading at the end.
+
+| element killed | delay | old engine: end s, kind, zone, drop | fix: end s, kind, zone, drop |
+|---|---|---|---|
+| bottom (index 0) | +2 min | 50 991, guard 1 trip, ESP zone 0 bottom, 19.2 C | same |
+| bottom | +5 min | 51 111, guard 1 trip, ESP zone 0 bottom, 18.5 C | same |
+| bottom | +10 min | 51 351, guard 1 trip, ESP zone 0 bottom, 17.7 C | same |
+| middle (index 1) | +2 min | 51 121, guard 1 trip, ESP zone 2 top, 12.5 C | same |
+| middle | +5 min | 51 230, engine abort "zone 3 or a neighbour: element weak or dead, or TC out of place" (top), 7.1 C | 51 241, guard 1 trip, ESP zone 2 top, 12.5 C |
+| middle | +10 min | 51 350, engine abort, zone 3 (top), 6.7 C | 51 462, guard 1 trip, ESP zone 1 middle, 8.4 C |
+| top (index 2) | +2 min | 50 790, engine abort, zone 3 (top), 4.9 C | same |
+| top | +5 min | 50 941, guard 1 trip, ESP zone 2 top, 21.1 C | same |
+| top | +10 min | 51 241, guard 1 trip, ESP zone 2 top, 23.1 C | same |
+| all three | +2 min | 50 770, engine abort, zone 3 (top), 4.3 C | same |
+| all three | +5 min | 50 941, guard 1 trip, ESP zone 2 top, 23.5 C | same |
+| all three | +10 min | 51 241, guard 1 trip, ESP zone 2 top, 25.7 C | same |
+
+("Guard 1 trip" is the ESP thermal guard "G1 heating failed". The drop of a guard trip is read at the trip; the drop of an engine abort is the last 30 s timeline sample.)
+
+Only the middle-zone kills at +5 and +10 min differ between the old engine and the fix: the old engine's false abort (zone 3, top, engine abort) is replaced by a guard trip, 11 s
+(+5 min) and 112 s (+10 min) later. The fix does not delay or remove any other end.
+
+**All 16 ownerkiln autotune rows** (`all_rows_old_vs_fix.txt`): only nom / cone 6 / sensors on moves; the sensors-off row ends at 13 h 22 min, before the budget hold, with or without this change.
+
+**Byte identity** (old = origin/dev plus the default-off harness switches, fix = this change; `sim_at_m1`, `sim_at_e3q`, `sim_witness`, `sim_autotune_ab` and the default
+`sim_tube_study` run, built separately and compared with `cmp`, cwd `firmware/KilnFW/App/test`): output identical for all five except the wall-time figure on the last line of
+`sim_witness` (760.1 s against 743.5 s). No line moved, because none of these runs lowers the level in place during SETTLE; no pin was changed.
+
+**Caveats.** This plant is an extrapolation above about 600 C (the fit data of the owner's kiln stop there; see `OWNERKILN_MODEL.md`). Whether the real top zone drains this way
+depends on the zone coupling, which the log does not determine. The 0.05 C/min margin and the 0.95 neighbour filter are the existing `AZG_PIN_RISE_C_S` and `AZG_PIN_DUTY`; no new
+constant. A dead element in a zone is still caught by the faster fall, by guard 1 or by the other guards; the rows above show the delay at most 112 s.
+
 ## Data
 `data/atheadroom/low_995_summary.txt`, `low_995_tl300s.txt`: low bracket, stated 995 C, sensor and relief on, from a build of this worktree (no source change),
 `KILN_OWNERKILN_BRACKET=low KILN_TUBE_PART=ownerreal KILN_OWNERREAL_VARIANTS=3 KILN_TUBE_REAL_STOP=1 KILN_TUBE_TTEST=995 KILN_G1AT_ATONLY=1 KILN_TUBE_CT=1
