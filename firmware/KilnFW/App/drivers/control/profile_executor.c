@@ -2555,6 +2555,7 @@ void executor_task_entry(void *arg)
                 .setpoint_c = zone_commanded_setpoint_c(z, zi), /* WP6a: guards 1, 2 (overshoot exemption), 4 on the own (trimmed) setpoint */
                 .commanded_duty = commanded_duty_for_guards,
                 .duty_rail = profile_executor_guard_duty_rail(zi), /* G12: guards 1/2 judge only at this zone's own rail */
+                .model_hold_duty = z->ff_enabled ? z->duty_breakdown.ff_hold : 0.0f, /* G1QUICK-M3: the stored model's hold duty (0 = no model = guard 1 below-rail rule off) */
                 /* EA C7: slow-climb floor only with stretch on and the lock held
                  * or a stretch active (thermal_guard.c adds duty/temperature gates). */
                 .finish_short = wire.finish_short,

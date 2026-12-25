@@ -580,6 +580,7 @@ static void guard_trace(void *vctx, float t_s, const float sp[SFE_MAX_ZONES], co
         in.sensor_ok = isfinite(raw[i]), in.measurement_c = raw[i], in.setpoint_c = sp[i], in.commanded_duty = duty[i], in.dt_s = 1.0f;
         in.duty_rail = (s_g12_nogate || s_g12_env_nogate()) ? duty[i] : 0.0f; /* g12study: s_g12_nogate reproduces the guards as they were before the duty-at-rail gate (every tick at its own rail) */
         in.lead_c = g->cmp ? g->cmp->lead[i] : 0.0f;
+        if (g->st && i < NZ && g->ff_on[i] && !getenv("KILN_G1Q_OFF")) { sfe_probe_t pq; sfe_probe(&pq); in.model_hold_duty = pq.ff_hold[i]; } /* G1QUICK-M3: the executor feeds its model hold duty (only with a stored model); KILN_G1Q_OFF=1 (default off) feeds none = the dev behaviour */
         in.response_time_s = resp_s;
         in.full_power_rate_c_per_min = full_rate;
         /* mirror: ambient fixed at 20 C and the run-start tau (the executor uses s_exec.ambient_c and the zone's refreshed tau at the setpoint); no model = the slowest assumed tau */
@@ -1463,8 +1464,10 @@ static void firing(const study_cfg_t *sc, const sfe_zone_t z[SFE_MAX_ZONES], boo
             const int fz = fs->zone;
             const bool at_peak_now = ti->valid && ti->dwelling && fabsf(sp - (float)peak_target) < 0.5f;
             if (at_peak_now) peak_dwell_s += 1.0; else peak_dwell_s = 0.0;
+            static double reach_t = -1.0; if (!o->injected && reach_t < 0.0 && st->zone[fz].sensor_node_c >= fs->at_c) reach_t = t; if (t < 1.0) reach_t = -1.0;
             bool go = fs->at_cool ? (g.cool_t0 < 1e17) : fs->at_peak ? (at_peak_now && peak_dwell_s >= (double)fs->at_peak_delay_s)
                                   : (fs->at_c <= pc->zone[fz].plant.ambient_c + 1.0f || st->zone[fz].sensor_node_c >= fs->at_c);
+            if (go && getenv("KILN_G1Q_PHASE") && !fs->at_peak && !fs->at_cool && reach_t >= 0.0 && t < reach_t + atof(getenv("KILN_G1Q_PHASE"))) go = false; /* G1QUICK (default off): injection-phase sweep, seconds after the zone first reads the row temperature */
             if (go) {
                 o->injected = true, o->inj_t = t;
                 g.arm_t = t;
@@ -5107,7 +5110,7 @@ int main(void)
     if (part_on("tau")) part_tau();
     bool need_fr = getenv("KILN_TUBE_PART") && strstr(getenv("KILN_TUBE_PART"), "fr") && !strstr(getenv("KILN_TUBE_PART"), "frcal");
     ftc_env();
-    bool need_at = part_explicit("frozentc") || part_explicit("tcdrop") || part_explicit("tcdflap") || part_explicit("tcdpins") || part_explicit("tubefloor") || part_explicit("blindtc") || part_explicit("g1quick") || part_on("at") || need_fr || part_on("guards") || part_on("cones") || part_on("low") || part_on("lead") || part_on("faults") || part_on("s1") || part_on("g3") || part_on("g4ct");
+    bool need_at = part_explicit("frozentc") || part_explicit("tcdrop") || part_explicit("tcdflap") || part_explicit("tcdpins") || part_explicit("tubefloor") || part_explicit("blindtc") || part_explicit("g1quick") || part_on("at") || need_fr || part_on("guards") || part_on("cones") || part_on("low") || part_on("lead") || part_on("faults") || part_on("s1") || part_on("g3") || part_on("g4ct") || part_explicit("g1quick");
     if (getenv("KILN_G1Q_TRACE")) s_g1q_trace = atol(getenv("KILN_G1Q_TRACE"));
     if (need_at) part_at();
     if (need_at && getenv("KILN_TUBE_IDDUMP")) for (int ci = 0; ci < NCFG; ci++) atsw_id_print(k_cfgs[ci].name, &s_at_out[ci]);

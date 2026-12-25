@@ -1142,6 +1142,51 @@ static int g12_avg_g2_run(int n1, int n2, int *armed_tick)
     return -1;
 }
 
+/* G1QUICK-M3: the below-rail progress rule. Guard 1 window 600 s (dt 10 s, the window closes on tick 62), sanity rate `rate` C/min (the full required climb is rate x 10 min).
+ * duty / hold are rail-normalised (rail 1.0); sp / meas0 the setpoint and the first reading; `slope` the reading's rise per tick (0 = a blind thermocouple); `sp_fall` the setpoint's fall per tick.
+ * Returns the tick guard 1 (heating failed) tripped, -1 none within 130 ticks, -2 another trip. */
+static int m3_run(float duty, float hold, float sp, float meas0, float slope, float sp_fall, float rate)
+{
+    thermal_guard_state_t s;
+    thermal_guard_cfg_t cfg = {.max_temp_c = 1300.0f, .min_temp_c = -20.0f, .sanity_rate_c_per_min = rate, .progress_window_s = 600.0f, .progress_duty_min = 0.5f};
+    thermal_guard_reset(&s);
+    thermal_guard_input_t in = base_input();
+    in.dt_s = 10.0f;
+    in.commanded_duty = duty;
+    in.model_hold_duty = hold;
+    for (int i = 1; i <= 100; i++) {
+        in.setpoint_c = sp - sp_fall * (float)i;
+        in.measurement_c = meas0 + slope * (float)i + ((i & 1) ? 0.3f : -0.3f); /* a +-0.3 C wiggle: an exactly flat reading is a different guard (frozen reading) */
+        if (thermal_guard_tick(&s, &cfg, &in)) return s.reason == THERMAL_GUARD_TRIP_HEATING_FAILED ? i : -2;
+    }
+    return -1;
+}
+
+static void test_g1_below_rail_rule(void)
+{
+    TEST_SECTION("G1QUICK-M3: guard 1 below-rail progress rule (model hold duty, error >= 15 C, scaled climb, floor 0.25, minimum climb 2 C)");
+    /* a blind thermocouple at duty 0.45 (under both the 0.5 opening duty and the 0.85 rail) with model hold 0.2: scaled climb (0.45-0.2)/(1-0.2) = 0.3125 of 10 C = 3.1 C */
+    TEST_CHECK(m3_run(0.45f, 0.20f, 200.0f, 100.0f, 0.0f, 0.0f, 1.0f) == 61, "blind reading, duty 0.45 over hold 0.2: guard 1 trips on the first window (tick 61)");
+    TEST_CHECK(m3_run(0.45f, 0.0f, 200.0f, 100.0f, 0.0f, 0.0f, 1.0f) == -1, "no model (hold 0): the rule is off, a blind reading at duty 0.45 does not trip");
+    TEST_CHECK(m3_run(0.45f, NAN, 200.0f, 100.0f, 0.0f, 0.0f, 1.0f) == -1 && m3_run(0.45f, 1.5f, 200.0f, 100.0f, 0.0f, 0.0f, 1.0f) == -1 && m3_run(0.45f, -0.2f, 200.0f, 100.0f, 0.0f, 0.0f, 1.0f) == -1,
+               "a NaN, above-1 or negative model hold duty is no model: rule off");
+    TEST_CHECK(m3_run(0.45f, 0.40f, 200.0f, 100.0f, 0.0f, 0.0f, 1.0f) == -1, "duty 0.45 under 1.25 x hold 0.40 = 0.5: not judged (a zone near its hold is not a failure)");
+    TEST_CHECK(m3_run(0.51f, 0.40f, 200.0f, 100.0f, 0.0f, 0.0f, 2.0f) == 61, "duty 0.51 over 1.25 x hold 0.40 (scaled climb 3.7 C of 20 C): judged and trips");
+    /* error condition E_min = 15 C over the whole window */
+    TEST_CHECK(m3_run(0.45f, 0.20f, 115.4f, 100.0f, 0.0f, 0.0f, 1.0f) == 61, "error 15.1 C or more for the whole window (reading wiggles 0.3 C): judged");
+    TEST_CHECK(m3_run(0.45f, 0.20f, 115.0f, 100.0f, 0.0f, 0.0f, 1.0f) == -1, "error down to 14.7 C inside the window: not judged (below E_min)");
+    TEST_CHECK(m3_run(0.45f, 0.20f, 150.0f, 100.0f, 0.0f, 1.0f, 1.0f) == -1, "the setpoint falls so the error drops under 15 C inside the window: that window is not judged");
+    /* required climb scaled by the share of demand above hold: 3.1 C here */
+    TEST_CHECK(m3_run(0.45f, 0.20f, 200.0f, 100.0f, 0.040f, 0.0f, 1.0f) == 61 && m3_run(0.45f, 0.20f, 200.0f, 100.0f, 0.060f, 0.0f, 1.0f) == -1,
+               "a climb under the scaled requirement (2.4 C of 3.1 C) trips, one that meets it (3.6 C) does not");
+    /* the floor: hold 0.10 gives 1.25 x hold = 0.125, the threshold is the floor 0.25 */
+    TEST_CHECK(m3_run(0.24f, 0.10f, 200.0f, 100.0f, 0.0f, 0.0f, 3.0f) == -1 && m3_run(0.26f, 0.10f, 200.0f, 100.0f, 0.0f, 0.0f, 3.0f) == 61, "threshold floor 0.25: duty 0.24 not judged, 0.26 judged");
+    /* the minimum required climb 2.0 C: duty 0.45 hold 0.20 scales 10 x rate by 0.3125; rate 0.6 gives 1.875 C (not judged), rate 0.7 gives 2.19 C (judged) */
+    TEST_CHECK(m3_run(0.45f, 0.20f, 200.0f, 100.0f, 0.0f, 0.0f, 0.6f) == -1 && m3_run(0.45f, 0.20f, 200.0f, 100.0f, 0.0f, 0.0f, 0.7f) == 61, "minimum required climb 2.0 C: a scaled requirement of 1.9 C is not judged, 2.2 C is");
+    /* the climb cap: the zone is asked to climb no further than the setpoint less the 3 C band; error 15 C leaves 12 C so it never binds here, a 16 C error with rate 3 caps nothing, a window cannot demand more than the gap */
+    TEST_CHECK(m3_run(0.45f, 0.20f, 118.0f, 100.0f, 0.0f, 0.0f, 3.0f) == 61, "error 18 C, required 9.4 C capped to 15 C gap: still trips on a blind reading");
+}
+
 static void test_g12_window_average(void)
 {
     TEST_SECTION("g12: guards 1/2 judge a window on its average duty fraction (0.85 of the rail), not on the closing tick");
@@ -2049,6 +2094,7 @@ void run_test_thermal_guard(void)
     test_g12_at_rail();
     test_g12_phase2();
     test_g12_window_average();
+    test_g1_below_rail_rule();
     test_g1ct();
     test_g4below();
     test_g4_finshort_guard();

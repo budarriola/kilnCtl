@@ -59,6 +59,15 @@
  * flat reading is ripple or supply walk (the closing tick alone judged windows that were mostly below the rail and tripped a healthy autotune hold, docs/sim/GUARD12_STUDY.md).
  * The average restarts wherever the window does. Additive to the window-minimum duty condition, the 0.6 relief, the sanity rate and the band. */
 #define THERMAL_GUARD_G12_AT_RAIL_FRAC          0.85f
+/* G1QUICK-M3, the below-rail progress rule. A zone whose stored model says how much duty holds it (model_hold_duty) and whose thermocouple stopped reading shows up as a zone that is well
+ * behind its setpoint, commanded clearly above its hold duty, and not climbing. Gentle (QUICK autotune) gains keep that duty far under the 0.85 at-rail fraction, so guard 1 alone waited hours.
+ * This rule lets guard 1 open and judge a window below the rail under ALL of: a model is stored; the commanded duty (rail-normalised) is at least K x the model hold duty with a floor of FLOOR;
+ * the control error (setpoint minus reading) stayed at least E_MIN the whole window. Its required climb is the normal one scaled by (duty - hold) / (1 - hold) (the share of the demand above the hold),
+ * never more than the distance to the setpoint less the arrival band, and a window whose scaled requirement is under MIN_CLIMB_C is not judged. Off with no model, and off on every autotune path (they feed no model hold duty). */
+#define THERMAL_GUARD_G1_BELOW_RAIL_K           1.25f
+#define THERMAL_GUARD_G1_BELOW_RAIL_FLOOR       0.25f
+#define THERMAL_GUARD_G1_BELOW_RAIL_E_MIN_C     15.0f
+#define THERMAL_GUARD_G1_BELOW_RAIL_MIN_CLIMB_C 2.0f
 
 #ifdef __cplusplus
 extern "C" {
@@ -262,6 +271,9 @@ typedef struct {
      * only while the window's average (commanded_duty / rail per tick, capped at 1, time-weighted) is >= THERMAL_GUARD_G12_AT_RAIL_FRAC. A producer that commands a fixed duty (autotune engine)
      * passes that duty, so it is always at its rail. */
     float duty_rail;
+    /* G1QUICK-M3: the duty the stored zone model says holds this zone at its setpoint (the executor's ff_hold). 0, NaN or above 1 = no model = the below-rail rule is off. Producers that do not run a firing
+     * (every autotune path) leave it 0. */
+    float model_hold_duty;
     /* SR-10: true when commanded_duty is positive but heater_output rendered
      * the relay OFF for the whole current window (on-time under the minimum
      * on-time floor, on_ms_this_window == 0). The relay is physically commanded
@@ -511,6 +523,8 @@ typedef struct {
      * a populated window instead of one sample wide. */
     float progress_window_min_c;
     float progress_window_max_c;
+    float progress_window_min_err_c; /* G1QUICK-M3: smallest (setpoint - reading) seen in this window; a below-rail window is judged only if it stayed at least E_MIN. Reset with the window */
+    float progress_window_hold_s;    /* G1QUICK-M3: sum over the window ticks of the model hold duty fraction (hold / rail, capped at 1) x dt; 0 for a zone without a model. Reset with progress_window_duty_s */
     float progress_window_duty_s;   /* g12 gate: sum over the window ticks of (commanded duty / rail) x dt; the window-average duty fraction is this over progress_window_elapsed_s */
     float progress_window_ct_s;     /* g1ct: seconds of this window with a fresh, usable CT reading at or above the absolute threshold (ct_g4_threshold_a); the zone element carried current. Reset with the window */
     float g1s_n, g1s_t, g1s_y, g1s_tt, g1s_ty; /* g1ct gate G-F: least-squares slope of the reading over the guard 1 window as running sums (samples, sum t, sum y, sum t^2, sum t*y; t in minutes from the window start, y relative to the window's first reading). Reset with the window */
