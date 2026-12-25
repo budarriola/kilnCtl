@@ -1228,6 +1228,23 @@ static void test_g1_below_rail_rule(void)
         r = m4_play(c);
         TEST_CHECK(r.probe_tick == 61 && r.trip_tick > 61 && r.trip_reason == THERMAL_GUARD_TRIP_HEATING_FAILED && !r.probe_on_end, "a blind reading under the probe: the unchanged at-rail rule trips guard 1 (heating failed) a window later, the trip clears the probe");
     }
+    /* the probe start restarts guard 1's own window fresh: duty 0.60 keeps the dev window open (opening duty 0.5) from tick 1; the probe is requested on tick 61 and the window must be closed on that very tick */
+    {
+        thermal_guard_state_t s;
+        thermal_guard_cfg_t cfg = {.max_temp_c = 1300.0f, .min_temp_c = -20.0f, .sanity_rate_c_per_min = 1.0f, .progress_window_s = 600.0f, .progress_duty_min = 0.5f};
+        thermal_guard_reset(&s);
+        thermal_guard_input_t in = base_input();
+        in.dt_s = 10.0f; in.setpoint_c = 120.0f; in.model_hold_duty = 0.45f; in.commanded_duty = 0.60f;
+        int probe_tick = -1;
+        bool window_was_open = false;
+        for (int i = 1; i <= 61 && probe_tick < 0; i++) {
+            in.measurement_c = 100.0f + ((i & 1) ? 0.3f : -0.3f);
+            if (i == 60) window_was_open = s.progress_window_active;
+            if (thermal_guard_tick(&s, &cfg, &in)) break;
+            if (s.g1_probe) probe_tick = i;
+        }
+        TEST_CHECK(window_was_open && probe_tick == 61 && !s.progress_window_active && !s.g2_armed && s.g1_probe_new, "a probe request restarts guard 1's own window fresh (it was open on tick 60, closed on the request tick) and flags its start once");
+    }
     /* review H2 (case A): near the peak a slow kiln at duty 0.8 climbing 0.175 C/min (1.75 C in the window, hold 0.4: scaled need 3.3 C): a probe, not a trip */
     TEST_CHECK(m4_run(0.80f, 0.40f, 900.0f, 870.0f, 0.0292f, 0.0f, 0.5f, 0.0f) == 61, "H2 (slow kiln near the peak, duty 0.8, 0.175 C/min): a probe is requested, guard 1 does not trip");
     /* review M1: a +20 C calibration offset: the raw reading is 20 C under the setpoint while the calibrated reading the PID uses sits on it. The control error is 0: no probe. Without the offset the same raw numbers do */
