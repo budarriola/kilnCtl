@@ -224,6 +224,7 @@ typedef struct {
     int zone, reason;
     bool pico;
     char detail[260];
+    float true_c[NZ]; /* kilnmodel 5b: the plant's sensor node of each zone at the event (NaN when the guard context has no plant) */
 } trip_ev_t;
 typedef struct {
     int nz;
@@ -391,6 +392,12 @@ static void gctx_event(gctx_t *g, double t, int zone, int reason, bool pico, con
     if (g->n_ev < TRIP_EV_MAX) {
         trip_ev_t *e = &g->ev[g->n_ev++];
         e->t = t, e->zone = zone, e->reason = reason, e->pico = pico;
+        {
+            sim_kiln_state_t *gps = NULL;
+            sim_kiln_cfg_t *gpc = NULL;
+            const bool gap = !g->st && fx_gap_plant(&gps, &gpc); /* the autotune's relay phase runs on the harness-owned copy of the plant */
+            for (int q = 0; q < NZ; q++) e->true_c[q] = g->st ? g->st->zone[q].sensor_node_c : (gap ? gps->zone[q].sensor_node_c : fx_true_sensor_c(q));
+        }
         snprintf(e->detail, sizeof(e->detail), "%s", detail);
     }
     if (s_tcd.active && !pico && reason == (int)THERMAL_GUARD_TRIP_SENSOR_INVALID && t >= g->arm_t && tcd_on_sensor_invalid(g, t, zone)) {
@@ -1644,8 +1651,8 @@ static void print_trips(const gctx_t *g, double before_t)
     int n = 0;
     for (int k = 0; k < g->n_ev && n < (getenv("KILN_FTC_ATTR") ? 64 : 6); k++) {
         if (g->ev[k].t >= before_t) continue;
-        printf("    false trip t=%.0f s (%.2f h) %s zone %d: %s -- %s\n", g->ev[k].t, g->ev[k].t / 3600.0, g->ev[k].pico ? "PICO" : "ESP", g->ev[k].zone,
-               g->ev[k].pico ? pico_reason_name(g->ev[k].reason) : esp_reason_name(g->ev[k].reason), g->ev[k].detail);
+        printf("    false trip t=%.0f s (%.2f h) %s zone %d: %s -- %s [true sensor node %.0f %.0f %.0f C]\n", g->ev[k].t, g->ev[k].t / 3600.0, g->ev[k].pico ? "PICO" : "ESP", g->ev[k].zone,
+               g->ev[k].pico ? pico_reason_name(g->ev[k].reason) : esp_reason_name(g->ev[k].reason), g->ev[k].detail, (double)g->ev[k].true_c[0], (double)g->ev[k].true_c[1], (double)g->ev[k].true_c[2]);
         n++;
     }
 }

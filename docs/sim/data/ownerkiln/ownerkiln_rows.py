@@ -81,7 +81,7 @@ def run(exe, env, log, keep):
     return p.stdout
 
 
-AT_KEEP = r"(autotune:|  result zone|  detail zone|  phases|  guard trips|  first responses|RXGAINS|RXPLANT|RXZ |  hold duty|false trip|  autotune did not|ONEZ|  start estimate|\s+(ESP|PICO)|## owner_real|### variant|TRIP|guard )"
+AT_KEEP = r"(autotune:|  result zone|  detail zone|  phases|  guard trips|  first responses|RXGAINS|RXPLANT|RXZ |  hold duty|\s+false trip|  autotune did not|ONEZ|  start estimate|\s+(ESP|PICO)|## owner_real|### variant|TRIP|guard )"
 FIRE_KEEP = r"(ROW |RESULT |TRIP |PEAK_NODES|START REFUSED|RXPLANT|sim_realexec)"
 
 
@@ -91,22 +91,22 @@ def autotune_row(out):
         return "no autotune line"
     k = re.findall(r"result zone (\d) \((\w+)\): kind (\d+) flags (0x\w+)", out)
     gains = re.findall(r"result zone \d \(\w+\): kind \d+ flags 0x\w+ K [^ ]+ C tau [^ ]+ s L [^ ]+ s \([^)]*\) Kp ([-\d.nae]+) Ti ([-\d.nae]+) s", out)
-    first = re.search(r"false trip t=(\d+) s \(([\d.]+) h\) (ESP|PICO) zone (\d): ([^\n]*)", out)
+    first = re.search(r"false trip t=(\d+) s \(([\d.]+) h\) (ESP|PICO) zone (\d): ([^\n]*?) \[true sensor node ([-\d.nae ]+) C\]", out)
     res = "; ".join("%s=%s [%s]" % (x[1], KINDS.get(x[2], x[2]), decode(int(x[3], 16), RF_FLAGS)) for x in k)
     g = ";".join("%s/%s" % q for q in gains if "nan" not in q[0] and float(q[0]) > 0) or "none"
     return "%s, %s, T_test %s C, peak (hottest sensor) %s C, run flags %s [%s], reason \"%s\"; guard trip: %s; results: %s; stored gains Kp/Ti: %s" % (
         m.group(2), hm(float(m.group(5))), m.group(6), m.group(8), m.group(3), decode(int(m.group(3), 16), AZ_FLAGS), m.group(9),
-        ("%s zone %s at %s (%s)" % (first.group(3), first.group(4), hm(float(first.group(2))), first.group(5)[:90])) if first else "none", res, g)
+        ("%s zone %s at %s (%s), true sensor node then %s C" % (first.group(3), first.group(4), hm(float(first.group(2))), first.group(5)[:90], first.group(6))) if first else "none", res, g)
 
 
 def firing_row(out):
     m = re.search(r"ROW (.*?) \| variant (\d+) .*? end of run (\d+) s = ([\d.]+) h .*? finished (\d) faulted (\d)", out)
     r = re.search(r"RESULT .*? hours ([\d.]+) cone_bot_mid_top ([-+\d.]+) ([-+\d.]+) ([-+\d.]+) peakS ([\d.]+) ([\d.]+) ([\d.]+) trips (\d+)", out)
-    t = re.findall(r"TRIP [^\n]*? t=(\d+) s \(([\d.]+) h\) zone (\d) guard (\d+) \(([^)]*)\)[^:]*: ([^\n]*)", out)
+    t = re.findall(r"TRIP [^\n]*? t=(\d+) s \(([\d.]+) h\) zone (\d) guard (\d+) \(([^)]*)\)[^\[:]*\[true sensor node ([-\d.nae ]+) C\]: ([^\n]*)", out)
     pk = re.search(r"internal mass \(the ware\) peaked at ([\d. ]+) C", out)
     if not (m and r):
         return "no result (%s)" % (out.strip().splitlines()[-1][:160] if out.strip() else "no output")
-    trips = "; ".join("zone %s guard %s (%s) at %s s = %s: %s" % (z, g, nm, s, hm(float(h)), tx[:110]) for s, h, z, g, nm, tx in t[:3]) or "none"
+    trips = "; ".join("zone %s guard %s (%s) at %s s = %s, true sensor node then %s C: %s" % (z, g, nm, s, hm(float(h)), tr, tx[:110]) for s, h, z, g, nm, tr, tx in t[:3]) or "none"
     return "%s, %s, cone error bottom/mid/top %s / %s / %s, peak sensor node %s / %s / %s C, peak ware %s C, trips %s: %s" % (
         "finished" if m.group(5) == "1" else ("FAULTED and aborted" if m.group(6) == "1" else "ended unfinished"), hm(float(r.group(1))), r.group(2), r.group(3), r.group(4),
         r.group(5), r.group(6), r.group(7), pk.group(1).strip().replace("  ", " ") if pk else "n/a", r.group(8), trips)
@@ -144,8 +144,11 @@ def main():
         return os.path.join(a.out, "gains_%s_%s.txt" % (tag, src_kind))
 
     def autotune(kind):
+        """kind: relay | dwellonly (relay step skipped), each at the cone 6 level, or relay_default | dwellonly_default at the default level (no t_test_c)."""
         env = dict(base)
-        if kind == "dwellonly":
+        if kind.endswith("_default"):
+            del env["KILN_TUBE_TTEST"]
+        if kind.startswith("dwellonly"):
             env["KILN_TUBE_NORELAY"] = "1"
         o = run(tube, env, os.path.join(a.out, "at_%s_%s.txt" % (tag, kind)), AT_KEEP)
         plant = re.search(r"^RXPLANT .*$", o, re.M)
@@ -158,19 +161,24 @@ def main():
     if "at" in rows or "fire" in rows or "candle" in rows:
         o, ok = autotune("relay")
         if "at" in rows:
-            lines.append("%s | AUTOTUNE | %s" % (label, autotune_row(o)))
+            lines.append("%s | AUTOTUNE cone 6 level | %s" % (label, autotune_row(o)))
             print(lines[-1], flush=True)
-        gsrc = ("relay-checked result of this autotune", gains_file("relay")) if ok else None
-        if not ok and ("fire" in rows or "candle" in rows):
-            o2, ok2 = autotune("dwellonly")
-            lines.append("%s | AUTOTUNE relay skipped (dwell-only set, used because the relay result was withheld) | %s" % (label, autotune_row(o2)))
-            print(lines[-1], flush=True)
-            gsrc = ("dwell-only set (relay result withheld)", gains_file("dwellonly")) if ok2 else None
+        gsrc = ("relay-checked result of the cone 6 level autotune", gains_file("relay")) if ok else None
+        if "fire" in rows or "candle" in rows:
+            for kind, txt in (("dwellonly", "dwell-only set of the cone 6 level autotune (relay result withheld or no relay result)"),
+                              ("relay_default", "relay-checked result of the autotune at the DEFAULT level (910 C), because the cone 6 level autotune ended with no gains"),
+                              ("dwellonly_default", "dwell-only set of the autotune at the DEFAULT level (910 C)")):
+                if gsrc is not None:
+                    break
+                o2, ok2 = autotune(kind)
+                lines.append("%s | AUTOTUNE %s | %s" % (label, kind, autotune_row(o2)))
+                print(lines[-1], flush=True)
+                gsrc = (txt, gains_file(kind)) if ok2 else None
     for key, prof, pf in (("fire", "15", G1 if z1 else G3), ("candle", "0", C1 if z1 else C3)):
         if key not in rows:
             continue
         if gsrc is None:
-            lines.append("%s | %s | NOT RUN: this plant produced no gains (relay result withheld and no dwell-only set)" % (label, key.upper()))
+            lines.append("%s | %s | NOT RUN: this plant produced no gains in any autotune variant (cone 6 or default level, relay or dwell-only)" % (label, key.upper()))
             print(lines[-1], flush=True)
             continue
         prof_lines = [l for l in open(pf).read().splitlines() if l.startswith("RXPROF %s " % prof)]

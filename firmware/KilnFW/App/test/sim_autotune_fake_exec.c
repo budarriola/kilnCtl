@@ -123,6 +123,13 @@ float fx_true_element_c(int zone)
     return (fx.open && fx.s) ? sfe_zone_element_c(fx.s, zone) : NAN;
 }
 
+/* kilnmodel 5b: the plant's sensor node of a zone (the true temperature the guard events are reported against) */
+float fx_true_sensor_c(int zone)
+{
+    const sim_kiln_state_t *st = (fx.open && fx.s) ? sfe_plant_state(fx.s) : NULL;
+    return (st && zone >= 0 && zone < SIM_KILN_MAX_ZONES) ? st->zone[zone].sensor_node_c : NAN;
+}
+
 bool fx_relays_off(void) { return !fx.open || fx.relays_off; }
 int fx_lock_violations(void) { return fx.lock_violations; }
 void fx_reset_lock_violations(void) { fx.lock_violations = 0; }

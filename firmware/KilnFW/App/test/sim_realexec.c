@@ -192,7 +192,7 @@ static const char *rx_guard_name(int g)
 }
 
 typedef struct {
-    double t_s; int zone; int guard; char text[100]; bool run_fault; bool escalation;
+    double t_s; int zone; int guard; char text[100]; bool run_fault; bool escalation; float true_c[NZ]; /* kilnmodel 5b: the plant's sensor node of each zone at the trip */
 } rx_trip_t;
 #define RX_TRIP_MAX 32
 static rx_trip_t s_trips[RX_TRIP_MAX];
@@ -202,6 +202,7 @@ static void rx_note_trip(double t, int zone, int guard, const char *text, bool r
     if (s_ntrip >= RX_TRIP_MAX) return;
     rx_trip_t *r = &s_trips[s_ntrip++];
     r->t_s = t, r->zone = zone, r->guard = guard, r->run_fault = run_fault, r->escalation = false;
+    for (int q = 0; q < NZ; q++) r->true_c[q] = s_ps.zone[q].sensor_node_c;
     snprintf(r->text, sizeof(r->text), "%s", text);
 }
 
@@ -938,7 +939,7 @@ static void rx_report(const rx_row_t *row, const rx_out_t *o)
     for (int i = 0; i < s_ntrip; i++) {
         bool esc = false;
         for (int j = 0; j < s_ntrip; j++) if (s_trips[j].run_fault && s_trips[j].t_s == s_trips[i].t_s && !s_trips[i].run_fault && s_trips[i].zone != s_trips[j].zone) esc = true;
-        printf("TRIP %s t=%.0f s (%.3f h) zone %d guard %d (%s) %s%s: %s\n", row->name, s_trips[i].t_s, s_trips[i].t_s / 3600.0, s_trips[i].zone, s_trips[i].guard, rx_guard_name(s_trips[i].guard), s_trips[i].run_fault ? "RUN-FAULT" : "zone latch", esc ? " (abort copy)" : "", s_trips[i].text);
+        printf("TRIP %s t=%.0f s (%.3f h) zone %d guard %d (%s) %s%s [true sensor node %.0f %.0f %.0f C]: %s\n", row->name, s_trips[i].t_s, s_trips[i].t_s / 3600.0, s_trips[i].zone, s_trips[i].guard, rx_guard_name(s_trips[i].guard), s_trips[i].run_fault ? "RUN-FAULT" : "zone latch", esc ? " (abort copy)" : "", (double)s_trips[i].true_c[0], (double)s_trips[i].true_c[1], (double)s_trips[i].true_c[2], s_trips[i].text);
     }
 }
 

@@ -1,0 +1,13 @@
+## owner_real rehearsal (wizard settings only: tube tau 60, no stored model)
+### variant ownerkiln: q_w 1750 W
+autotune: state 7 (NOT DONE) flags 0x00000, ended at 24392 s (6.78 h), T_test nan C, dwell 0 s, peak 779 C, reason ""
+  start estimate autotune_az_estimate_s(19, T_test, wizard max ramp) = 5.64 h; actual 6.78 h; est - actual -1.13 h
+ONEZ run: bootstrap PI on every zone 1, zones 1, checkpoint tick 0, est at the checkpoint 0.00 h
+  phases: RAMP@1s; checkpoint tick 0, relay ticks 0; the engine's own estimate at the start 14.5 h (cap 16 h), at the end of the run 34986 s remaining
+  first responses own-relay->+1C bottom/mid/top 141 / 141 / 173 s (raw 183 / 183 / 218); k' x1e3 104.318 / 104.318 / 114.314; max duty-pinned stretch 12433 s
+  result zone 0 (bottom): kind 0 flags 0x00000 K 0 C tau 0 s L 0 s (ff_l 0, l_meas 0) Kp 0.0000 Ti 0 s alpha 0 beta 0
+  detail zone 0: kprime 0 ku 0 tu 0 tan_l 0 l_use 0 shadow kp 0 ti 0 kp*span nan
+  hold duty zone 0: 1200 C model 0.000 / true 1.500; 1285 C model 0.000 / true 1.500;
+  guard trips during the autotune (count mode; ESP+Pico): 1
+    false trip t=24392 s (6.78 h) ESP zone 2: G1 heating failed -- heating but rose only 0.94C in 5.0min (need >=2.50C) | rd 747.4 sp 775.8 duty 1.00; window 300 s avg duty 1.00 min duty 1.00 rise 0.99; slow_climb_ok 1 g1_defer 0 finish_short 0 [true sensor node 752 783 754 C]
+RXGAINS none (a result was withheld or has no gains) kinds 0/0/0
