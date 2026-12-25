@@ -1,3 +1,0 @@
-ROW h10 cone 6 | variant 3 ctot 22000 | end of run 53550 s = 14.875 h (end of hold 14.875 h) | finished 1 faulted 0 | wall 3.07 s for 53550 ticks
-RESULT h10 cone 6 hours 14.875 cone_bot_mid_top -5.11 -5.18 -6.45 peakS 1117 1121 1099 trips 0
-PEAK_NODES ownerkiln: peak true and the cone heat work in this run use the SENSOR node = the hot FACE node (elements plus air), peak 1117 1121 1099 C; the internal mass (the ware) peaked at 1117 1120 1099 C
