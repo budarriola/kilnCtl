@@ -1,0 +1,6 @@
+G1Q gains bare, tau 0 (KILN_G1Q_GAINS=skip): z0 own kind 2 Kp 0.0101 Ti 4896 | stored by the firing: Kp 0.0101 Ti 4896 ff L 167 K 2451 tau 16318 | z1 own kind 2 Kp 0.0089 Ti 4987 | stored by the firing: Kp 0.0089 Ti 4987 ff L 268 K 2419 tau 16623 | z2 own kind 2 Kp 0.0119 Ti 4918 | stored by the firing: Kp 0.0119 Ti 4918 ff L 167 K 2073 tau 16392 |
+    G1Q row bare, tau 0 | 300 C ramp | CT off: guard G3 runaway at 9401 s (2:36), true field 826 C, probes 0
+    G1Q row bare, tau 0 | 300 C ramp | CT on: guard G1 heating failed at 10273 s (2:51), true field 881 C, probes 0
+G1Q gains tube, tau(T) (KILN_G1Q_GAINS=skip): z0 own kind 2 Kp 0.0096 Ti 4499 | stored by the firing: Kp 0.0096 Ti 4499 ff L 189 K 2446 tau 14996 | z1 own kind 2 Kp 0.0099 Ti 4469 | stored by the firing: Kp 0.0099 Ti 4469 ff L 175 K 2431 tau 14897 | z2 own kind 2 Kp 0.0113 Ti 4392 | stored by the firing: Kp 0.0113 Ti 4392 ff L 188 K 2071 tau 14640 |
+    G1Q row tube, tau(T) | 300 C ramp | CT off: guard G3 runaway at 9199 s (2:33), true field 821 C, probes 0
+    G1Q row tube, tau(T) | 300 C ramp | CT on: guard G1 heating failed at 10140 s (2:49), true field 880 C, probes 0

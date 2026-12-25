@@ -1,0 +1,27 @@
+59,60c59,60
+< FAULTEND t=14434 s guard 1 fault-zone true S 557.4 C plan sp 599.0 over -41.6 C cone-vs-plan-total -9.00 (zone 2)
+< selfcheck dead600: end 14434 s hold end 4.009 h finished 0 faulted 1 cone -9.00 -9.00 -9.00 trips 4
+---
+> FAULTEND t=14647 s guard 4 fault-zone true S 553.4 C plan sp 599.0 over -45.6 C cone-vs-plan-total -9.00 (zone 2)
+> selfcheck dead600: end 14647 s hold end 4.069 h finished 0 faulted 1 cone -9.00 -9.00 -9.00 trips 4
+67,68c67,68
+<   ok   run fault by the pinned guard
+<   ok   first run-fault time                                  got 14434.000 want 14434.000 +- 20.000
+---
+>   FAIL run fault by the pinned guard
+>   FAIL first run-fault time                                  got -1.000 want 14434.000 +- 20.000
+199,200c199,200
+< FAULTEND t=29354 s guard 1 fault-zone true S 1071.1 C plan sp 1112.8 over -41.7 C cone-vs-plan-total -8.89 (zone 0)
+< selfcheck onezone1a dead element (v0 33000 without a current sensor, dead at 1100 C): end 29354 s finished 0 faulted 1 wzr reason 0
+---
+> FAULTEND t=29903 s guard 4 fault-zone true S 1048.4 C plan sp 1112.8 over -64.4 C cone-vs-plan-total -8.76 (zone 0)
+> selfcheck onezone1a dead element (v0 33000 without a current sensor, dead at 1100 C): end 29903 s finished 0 faulted 1 wzr reason 0
+306c306
+< sim_realexec selfcheck: all passed (0 failed)
+---
+> sim_realexec selfcheck: FAILED (2 failed)
+309,312d308
+< -- M1 trace: a 16 h run fits the 1440-sample trace with a marker at every phase change --
+< -- M1 big_uncoupled: ramp 1, checkpoint hold converges with headroom, the climb runs to the nominal T_test --
+<   E3p truth: Ku 0.03669 (run 0.04679) Tu 447 s (run 376) L_own 113 113 113 s (run 95 95 95)
+<   u_cp = 0.364 0.364 0.364 at 25952 s
