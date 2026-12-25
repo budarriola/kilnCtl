@@ -14045,7 +14045,7 @@ static void test_guard3_executor_wiring(void)
             if (tripped) at = i;
         }
         TEST_CHECK(tripped && gs.reason == THERMAL_GUARD_TRIP_RUNAWAY, "MED-1: after the dead-sensor latch clears, a 3 C/min weld trips guard 3 (the veto no longer suppresses the rate path)");
-        TEST_CHECK(at >= 40 && at <= 46, "MED-1: the rate-path trip lands at the 300 s settle plus two 60 s windows (tick 40-46)");
+        TEST_CHECK(at >= 46 && at <= 52, "MED-1: the rate-path trip lands at the 300 s settle plus three 60 s windows (tick 46-52; G3NOISE, before 40-46 with two windows)");
     }
 
     /* probe refusals */

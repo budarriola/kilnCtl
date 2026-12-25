@@ -563,11 +563,11 @@ static void part_gate(void)
     TEST_CHECK(gate_flat_trips(1.0f, 0.0f, false) == 0, "200 h flat tail, 1.0 C p-p uniform noise, no model: zero trips");
     /* full welds, owner kiln, no stored model: above the switch point (150 C target, weld at 190 C) guard 4 alone is exactly dev's 310 s; below it (60 C target) two rising windows */
     /* g4ct (owner decision 2026-12-21): no current sensor in this harness, so guard 4 alone gets the 10 minute grace: dev 300..320 s plus 600 s. */
-    gate_weld("owner_23x29", 20.0f, 150.0f, 1.0f, 70, 90, 890, 930, "full weld, target 150");
+    gate_weld("owner_23x29", 20.0f, 150.0f, 1.0f, 130, 150, 890, 930, "full weld, target 150"); /* G3NOISE: the rate verdict needs three windows (+60 s); before 70..90 */
     gate_weld("owner_23x29", 20.0f, 60.0f, 1.0f, 120, 140, 950, 970, "full weld, target 60");
     /* partial welds below the switch point (target 25 C): still caught */
     gate_weld("owner_23x29", 20.0f, 25.0f, 0.05f, 1360, 1380, 1360, 1380, "5 percent weld, target 25");
-    gate_weld("owner_23x29", 20.0f, 25.0f, 0.20f, 230, 250, 1360, 1380, "20 percent weld, target 25");
+    gate_weld("owner_23x29", 20.0f, 25.0f, 0.20f, 290, 310, 1360, 1380, "20 percent weld, target 25"); /* G3NOISE +60 s; before 230..250 */
     gate_weld("owner_real_l437", 20.0f, 25.0f, 0.05f, 1810, 1830, 1810, 1830, "5 percent weld, tube lag 437 s, target 25");
     gate_weld("owner_real_l437", 20.0f, 25.0f, 0.20f, 1210, 1230, 1210, 1230, "20 percent weld, tube lag 437 s, target 25");
     gate_weld("owner_23x29", 20.0f, 25.0f, 0.02f, -1, -1, -1, -1, "2 percent weld, target 25 (not caught by the thermal guards: harmless equilibrium)");
