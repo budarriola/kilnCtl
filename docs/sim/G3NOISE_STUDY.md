@@ -176,7 +176,7 @@ Remedy A is built in `thermal_guard.c/.h` (guard 3 rate path only; rows with a c
 - Every place that resets the guard 3 rate state (`thermal_guard_reset`, heat-off window start on both branches, on/off zone, heat on or written-on, invalid sample, rate baseline restart) also calls `guard3_span_reset`; ride-through and follow zones reach these through the same paths (their duty is not a held-off window). The detail text of the trip is unchanged (a longer text was cut by the 96-byte detail buffer).
 - Memory: six new fields per zone guard state (two baselines, two durations, previous span slope, count, valid flag): +20 bytes of `thermal_guard_state_t` (364 to 384, measured with MSVC x64; zero-initialised by the existing `memset`), no `profile_exec_status_t` growth, no initialised static, no `.dram0.data`; a few float locals on the executor stack.
 
-Tests (`test_thermal_guard.c`, section G3NOISE): flat 2.0 and 3.0 C p-p noise over 2 h held-off, 20 seeds each, no trip; 1.5 C/min real rise with 0.3 and 2.0 C noise over 20 seeds all trip, the latest trip tick pinned (0.3 C: tick 54, 2.0 C: tick 66, noise-free 47); span history reset at heat-on, on/off zone, invalid sample and `thermal_guard_reset`; one invalid sample at tick 40 delays a 1.5 C/min weld verdict to a restart plus three windows. Moved pins (each carries its before value in a comment): g3lag (b), (e) x4, (e2) rebuilt as three variants of two successive falls, (l), (p), (s) x15, (s2) in `test_thermal_guard.c`; `test_profile_executor_prestart.c` MED-1 (tick 40-46 to 46-52); `sim_cooldown_g4.c` full weld target 150 (70..90 to 130..150 s) and 20 percent weld target 25 (230..250 to 290..310 s).
+Tests (`test_thermal_guard.c`, section G3NOISE): flat 2.0 and 3.0 C p-p noise over 2 h held-off, 20 seeds each, no trip; 1.5 C/min real rise with 0.3 and 2.0 C noise over 20 seeds all trip, the latest trip tick pinned (0.3 C: tick 54, 2.0 C: tick 66, noise-free 47), and a noise-free 1.2 C/min rise trips while 0.9 C/min never does; span history reset at heat-on, on/off zone, invalid sample and `thermal_guard_reset`; one invalid sample at tick 40 delays a 1.5 C/min weld verdict to a restart plus three windows. Moved pins (each carries its before value in a comment): g3lag (b), (e) x4, (e2) rebuilt as three variants of two successive falls, (l), (p), (s) x15, (s2) in `test_thermal_guard.c`; `test_profile_executor_prestart.c` MED-1 (tick 40-46 to 46-52); `sim_cooldown_g4.c` full weld target 150 (70..90 to 130..150 s) and 20 percent weld target 25 (230..250 to 290..310 s).
 
 ### False faults of guard 3 on the real build (same grid as section 4: noise 0 to 4 C p-p, 20 seeds per cell, no current sensor; false faults / runs)
 
@@ -231,4 +231,12 @@ The real idle noise is about 0.03 C rms and 0.2 to 0.25 C peak to peak in 180 s,
 
 ### Negative tests (`tools/negtest.ps1`, the `test_thermal_guard` exe, pattern `FAIL .*test_thermal_guard.c`, -NoBaseline because the unrelated `test_kiln_cfg_store` checks of the same exe fail under concurrent host-test load; the unmutated build was run beforehand with no `test_thermal_guard.c` failure)
 
-NEGTEST_PLACEHOLDER
+| mutation | caught by |
+|---|---|
+| span back to one window (`span_rate = rate`) | CAUGHT: the 2.0 and 3.0 C flat-noise no-trip tests |
+| span history not reset on heat on | CAUGHT: reset pairing site 0 |
+| invalid sample does not restart the span | CAUGHT: reset pairing site 2 and the invalid-sample weld test (tick 40) |
+| threshold 1.0 loosened to 1.4 C/min | first run caught only incidentally by `L5/M1`, by no test written for this package; after adding the noise-free 1.2 / 0.9 C/min threshold pins it is CAUGHT by them |
+| threshold 1.0 loosened to 1.6 C/min | CAUGHT: the 1.5 C/min noise weld tests and the latest-trip pins (and `L5/M1`) |
+
+The first five-mutation run reported ERROR only because this session committed its rebase while the run was going (negtest's real-tree guard); its per-mutation verdicts were all CAUGHT (the 1.4 case as above), and the two threshold mutations were re-run on the final tree: ALL CAUGHT, real tree unchanged.
