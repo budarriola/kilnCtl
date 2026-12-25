@@ -6,6 +6,7 @@
 #include <string.h>
 
 #include "http_form.h"
+#include "ota_image_crc.h"
 
 /* ---- text ---- */
 
@@ -212,16 +213,12 @@ uint16_t energy_rates_price_at(const energy_rates_t *r, unsigned month, unsigned
 
 /* ---- on-disk record ---- */
 
+/* The shared CRC-32 the neighbouring cfg stores use (ota_image_crc32(): standard reflected CRC-32, known answer
+ * 0xCBF43926), the value the PC-side mirror computes with zlib.crc32. No private CRC implementation lives here
+ * (check_link_impl_isolation). */
 static uint32_t crc32_of(const uint8_t *p, size_t n)
 {
-    uint32_t crc = 0xFFFFFFFFu;
-    for (size_t i = 0; i < n; i++) {
-        crc ^= p[i];
-        for (int b = 0; b < 8; b++) {
-            crc = (crc >> 1) ^ (0xEDB88320u & (0u - (crc & 1u)));
-        }
-    }
-    return ~crc;
+    return ota_image_crc32(p, n);
 }
 
 static void put16(uint8_t *p, unsigned v)
