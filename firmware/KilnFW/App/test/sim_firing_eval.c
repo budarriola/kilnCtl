@@ -69,6 +69,7 @@ bool zones_config_get_coupling_diag_k_dc(uint8_t zone_index, float *out_k_dc)
 static zone_cfg_t g_fake_cfg[SFE_MAX_ZONES];
 
 int g_sfe_wzr_engagements = 0;
+bool g_sfe_probe[SFE_MAX_ZONES]; /* G1QUICK-M4 (harness mirror of the executor): the guard asked this zone for a below-rail probe: sfe_step commands it at its rail (before the other limiters), as profile_executor_pid_tick.c does */
 float g_sfe_io_dwell_min = 0.0f; int g_sfe_io_after_seg = -1;
 int g_sfe_fin_n = 0; double g_sfe_fin_target_c = 0.0, g_sfe_fin_minrd_c = 0.0, g_sfe_fin_sp_c = 0.0; /* the heating end: the executor's setpoint after it, the lowest reading, the schedule's setpoint */ /* the lead back-off engagements of the last run (harness statistic) */
 void sfe_fake_zone_cfg_set(int zone_index, const zone_cfg_t *cfg)
@@ -654,6 +655,7 @@ sfe_session_t *sfe_open(const sfe_cfg_t *cfg_in, sfe_result_t *out)
 {
     if (g_cur != NULL) return NULL; // not re-entrant
     memset(out, 0, sizeof(*out));
+    memset(g_sfe_probe, 0, sizeof(g_sfe_probe)); /* G1QUICK-M4: no probe survives into a new session */
     out->first_infeasible_tick = -1;
     out->time_to_peak_s = -1.0f;
     out->settle_s = -1.0f;
@@ -1011,6 +1013,7 @@ bool sfe_step(sfe_session_t *S)
             }
             if (adapt_on) S->ad[i].reseeded = false;
             float duty = pid_update_terms_ex(&z->pid_state, &z->pid_cfg, spz, z->actual_c, dt_s, u_ff, ff_hold, &z->last_pid_terms, s_exec.schedule_held, exec_hold_freeze_min_rate_c_per_min(z));
+            if (g_sfe_probe[i]) duty = 1.0f; /* G1QUICK-M4: the probe override, after the PID (which keeps its own state), before the limiters below */
 
             if (adapt_on && (S->cfg.adapt.flags & SFE_AD_RATE)) duty = fminf(duty, S->ad[i].clamp);
             if (adapt_on && (S->cfg.adapt.flags & SFE_AD_COLD_CAP) && S->ad[i].k_est <= 0.0f) {

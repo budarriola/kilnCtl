@@ -679,6 +679,7 @@ static bool rx_fire(const rx_row_t *row, rx_fault_t fault, int fault_zone, float
         }
         if (s_exec.state == PROFILE_EXEC_RUNNING) for (int z = 0; z < nz; z += 2) if (s_exec.zones[z].actual_valid && fabsf(s_exec.zones[z].actual_cal_c - meas[z]) > 0.01f) o->read_mismatch++;
         for (int z = 0; z < nz; z++) if (o->first_on_s[z] < 0.0 && s_exec.zones[z].relay_commanded_on) o->first_on_s[z] = t;
+        if (getenv("RX_PROBELOG")) { static bool pp[NZ]; for (int z = 0; z < nz; z++) { const bool pn = s_exec.zones[z].guard_state.g1_probe; if (pn != pp[z]) printf("G1PROBELOG t=%.0f s zone %d probe %s: reading %.1f setpoint %.1f duty %.2f hold %.2f\n", t, z, pn ? "ON" : "OFF", (double)s_exec.zones[z].actual_c, (double)zone_commanded_setpoint_c(&s_exec.zones[z], (uint8_t)z), (double)s_exec.zones[z].duty, (double)s_exec.zones[z].duty_breakdown.ff_hold); pp[z] = pn; } } /* G1QUICK-M4 diagnostic, default off */
         float duty[NZ] = {0, 0, 0};
         for (int z = 0; z < nz; z++) {
             const bool cmd = (cmd_override && z == fault_zone) ? cmd_ov_on : s_exec.zones[z].relay_commanded_on;
@@ -1397,8 +1398,8 @@ static int rx_selfcheck(void)
             {"K4 open 30 s before the trip, with a current sensor", RXF_K4, 1, "46185", "", 0.8, 1, 1, "", 46215.0, 1},
             {"weak row, calibration offset -8 C", RXF_NONE, 1, "", "-8", 0.8, 1, 0, "", 44664.0, 0},
             {"dead element row (v2 22000 dead at 1050 C), calibration offset +20 C: guard 4 faults it at 27657 s, it never reaches this rule", RXF_DEAD_ELEMENT, 1, "", "20", 0.85, 15, 1, "", 27657.0, 4},
-            {"weak row, calibration offset +20 C (baseline of the next row: finishes short at 45001 s; G1QUICK-M3 ruling 2026-12-25: was 45618 s, the below-rail rule brings the guard 1 trip 617 s (1.4 percent) earlier, same outcome, accepted)", RXF_NONE, 1, "", "20", 0.8, 1, 0, "", 45001.0, 0},
-            {"dead 30 s before the +20 C weak row's guard 1 trip (45001 s, was 45618 s with the death at 45588 s before G1QUICK-M3): guard 1 (not guard 4) faults it", RXF_DEAD_ELEMENT, 1, "44971", "20", 0.8, 1, 1, "", 45001.0, 1},
+            {"weak row, calibration offset +20 C (baseline of the next row: finishes short at 45618 s)", RXF_NONE, 1, "", "20", 0.8, 1, 0, "", 45618.0, 0},
+            {"dead 30 s before the +20 C weak row's guard 1 trip (45618 s): guard 1 (not guard 4) faults it", RXF_DEAD_ELEMENT, 1, "45588", "20", 0.8, 1, 1, "", 45618.0, 1},
             {"dead 10 s before the trip, 14 A element, current envelope: the age limit refuses (guard 1 fault)", RXF_DEAD_ELEMENT, 1, "46205", "", 0.8, 1, 1, "", 46215.0, 1},
             {"dead 9 s before the trip, 14 A element, current envelope: the latest death that still finishes short (residual)", RXF_DEAD_ELEMENT, 1, "46206", "", 0.8, 1, 0, "", 46215.0, 0},
             {"dead 11 s before the trip, 48 A element, current envelope: the age limit refuses (guard 1 fault)", RXF_DEAD_ELEMENT, 1, "46204", "", 0.8, 1, 1, "48", 46215.0, 1},
@@ -1439,12 +1440,10 @@ static int rx_selfcheck(void)
         g_stub_cal_offset_c = 0.0f;
         s_rx_nz = NZ, s_j7 = true;
     }
-    /* G1QUICK-M3 (healthy row, docs/sim/G1QUICK_STUDY.md "M3 as built"): a large one-zone cone 6 firing with the kiln's gentle QUICK-style gains (Kp 0.0101, Ti 4896 s, the cold-start dead time 429 s) and a stored model, so the
-     * guard 1 below-rail progress rule is ACTIVE (the executor feeds the model hold duty), at 0.9 of the elements' power (ramp lock 1.5 h, stretch 1.36 h: the kiln is slow, not failed). The firing must finish its program with no
-     * trip, no fault and no finish-short, with and without a current sensor. Measured with the rule on: end 10.814 h, cone error +0.71 (bot), peak 1214 C, 0 trips; the same firing with the rule mutated off (negtest, K 1000, so it
-     * never fires) is identical: end 38929 s, cone +0.71, peak 1214 C, 0.00 C difference. Negtest note: loosening the rule to the extreme (K 0.01, floor 0.01, E_min 0, requirement the whole setpoint gap) AND removing the
-     * g1 relief did NOT make this row trip (the executor's own rise-check relaxation keeps a healthy zone out of the rule), so the row guards the on-versus-off equality, not a loosened rule; the weak onezone1a rows do trip under that
-     * mutation. Pinned loosely: end within 0.05 h, cone error within 0.15, peak within 3 C. */
+    /* G1QUICK-M4 (healthy row, docs/sim/G1QUICK_STUDY.md section 14): a large one-zone cone 6 firing with the kiln's gentle QUICK-style gains (Kp 0.0101, Ti 4896 s, the cold-start dead time 429 s) and a stored model, so the
+     * guard 1 below-rail probe rule is ACTIVE (the executor feeds the model hold duty), at 0.9 of the elements' power (ramp lock 1.5 h, stretch 1.36 h: the kiln is slow, not failed). The firing must finish its program with no
+     * trip, no fault, no finish-short and NO PROBE (g1_probe_starts == 0), with and without a current sensor. Measured: end 10.814 h, cone error +0.71 (bot), peak 1214 C, 0 trips, 0 probes; identical to dev (the rule only ever
+     * requests a probe, and a firing that requests none is bit-for-bit the dev firing). Pinned loosely: end within 0.05 h, cone error within 0.15, peak within 3 C. */
     {
         const char *fp = "rx_selfcheck_onezone_healthy.tmp";
         for (int ct = 1; ct >= 0; ct--) {
@@ -1464,8 +1463,8 @@ static int rx_selfcheck(void)
             _putenv("RX_PWR_X=0.9"); _putenv("RX_J7SRC=1"); _putenv("RX_J7_SHADOW=1"); _putenv(ct ? "RX_NOCT=" : "RX_NOCT=1"); _putenv("RX_CT_ENV=1");
             const bool started = ff != NULL && rx_load_file(fp, 1, &row) && rx_fire(&row, RXF_NONE, 0, 0.0f, &o);
             printf("selfcheck onezone healthy QUICK-gain firing (%s): end %.0f s hold end %.3f h cone %+.2f peak %.0f finished %d faulted %d wzr reason %d trips %d\n", ct ? "with a current sensor" : "no current sensor", o.t_end_s, o.t_hold_end_s / 3600.0, (double)o.off_end[0], (double)o.peak_s[0], (int)o.finished, (int)o.faulted, (int)s_exec.wzr.reason, s_ntrip);
-            rx_sc_true("onezone healthy: the large one-zone cone 6 firing with gentle QUICK-style gains and a stored model finishes its program, no trip, no fault, no finish-short (the below-rail rule never fires on a healthy kiln)",
-                       started && o.finished && !o.faulted && s_ntrip == 0 && (int)s_exec.wzr.reason == 0 && !s_exec.finish_short_run);
+            rx_sc_true("onezone healthy: the large one-zone cone 6 firing with gentle QUICK-style gains and a stored model finishes its program, no trip, no fault, no finish-short, no below-rail probe",
+                       started && o.finished && !o.faulted && s_ntrip == 0 && (int)s_exec.wzr.reason == 0 && !s_exec.finish_short_run && g1_probe_starts == 0);
             rx_sc_check("onezone healthy: the hold end comes at the measured hour (10.814 h)", o.t_hold_end_s / 3600.0, 10.814, 0.05);
             rx_sc_check("onezone healthy: the cone error is the measured one (+0.71)", (double)o.off_end[0], 0.71, 0.15);
             rx_sc_check("onezone healthy: the peak reading is the measured one (1214 C)", (double)o.peak_s[0], 1214.0, 3.0);

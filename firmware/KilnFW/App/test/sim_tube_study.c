@@ -632,7 +632,9 @@ static void guard_trace(void *vctx, float t_s, const float sp[SFE_MAX_ZONES], co
             in.g4_no_relief = ti->g4_no_relief[i] && !s_g4_norelief_off;
             in.slow_climb_ok = ti->ramp_lock_held || ti->stretched || ti->arrival_waiting;
         }
-        if (thermal_guard_tick(&g->gs[i], &c, &in)) {
+        const bool g1q_tripped = thermal_guard_tick(&g->gs[i], &c, &in);
+        if (i < SFE_MAX_ZONES) g_sfe_probe[i] = !g1q_tripped && g->gs[i].g1_probe; /* G1QUICK-M4: the executor commands a probed zone at its rail */
+        if (g1q_tripped) {
             if (s_verbose) printf("    (zone %d at the trip: raw %.1f C, lead %.1f C, setpoint %.1f C, drift raw-setpoint %+.1f C, guard 4 band %.1f C, cool segment began %s%.0f s)\n", i, (double)raw[i], (double)in.lead_c, (double)sp[i], (double)(raw[i] - sp[i]), (double)c.drift_hysteresis_c, g->cool_t0 < 1e17 ? "at " : "not yet: ", g->cool_t0 < 1e17 ? g->cool_t0 : 0.0);
             { /* weaktop: the guard's own state at the trip, appended to the event text (docs/sim/WEAKTOP_STUDY.md 8.7) */
                 char det[260];

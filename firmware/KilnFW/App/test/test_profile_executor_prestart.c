@@ -3110,6 +3110,30 @@ static void test_stale_per_zone_latch_leaks_from_undismissed_done_into_new_run(v
               "harmless no-op for zones that were never blocked");
 }
 
+/* G1QUICK-M4 (reset-one-side): a below-rail probe output never survives the end of a run (done, fault or stop): exec_enter_terminal_state() clears it and its tracker on every zone. */
+static void test_g1_probe_never_survives_a_run_end(void)
+{
+    TEST_SECTION("G1QUICK-M4: exec_enter_terminal_state() clears every zone's below-rail probe and tracker (done, faulted, idle)");
+    const profile_exec_state_t ends[3] = {PROFILE_EXEC_DONE, PROFILE_EXEC_FAULTED, PROFILE_EXEC_IDLE};
+    for (int k = 0; k < 3; k++) {
+        memset(s_exec.zones, 0, sizeof(s_exec.zones));
+        for (int z = 0; z < MAX31856_CHANNEL_COUNT; z++) {
+            s_exec.zones[z].active = true;
+            s_exec.zones[z].guard_state.g1_probe = true;
+            s_exec.zones[z].guard_state.g1_probe_new = true;
+            s_exec.zones[z].guard_state.bq_active = true;
+            s_exec.zones[z].guard_state.bq_elapsed_s = 123.0f;
+        }
+        exec_enter_terminal_state(ends[k]);
+        bool clean = true;
+        for (int z = 0; z < MAX31856_CHANNEL_COUNT; z++) {
+            const thermal_guard_state_t *g = &s_exec.zones[z].guard_state;
+            if (g->g1_probe || g->g1_probe_new || g->bq_active || g->bq_elapsed_s != 0.0f) clean = false;
+        }
+        TEST_CHECK(clean, "a run end leaves no probe output, start flag or tracker window on any zone");
+    }
+}
+
 static void test_escalate_guard_trip_on_off_zone_excluded_from_all_faulted(void)
 {
     TEST_SECTION("escalate_guard_trip() per-zone trip, continue-on-trip policy -- "
@@ -23112,6 +23136,7 @@ void run_test_profile_executor_prestart(void)
     test_ramp_assist_dwell_target_and_credit_skip_monitor_only_zone();
     test_ramp_assist_dwell_too_hot_holds_descending_dwell_timer();
     test_stale_per_zone_latch_leaks_from_undismissed_done_into_new_run();
+    test_g1_probe_never_survives_a_run_end();
     test_pause_keeps_claim_resume_reclaims_it();
     test_cool_slow_status_gates();
     test_cool_slow_falling_evidence();

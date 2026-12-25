@@ -383,6 +383,7 @@ typedef struct {
 } sfe_probe_t;
 void sfe_probe_wzr(sfe_probe_t *p);
 extern int g_sfe_wzr_engagements;
+extern bool g_sfe_probe[SFE_MAX_ZONES]; /* G1QUICK-M4: set by a guard mirror when the guard asks for a below-rail probe of the zone */
 extern int g_sfe_fin_n;
 extern float g_sfe_io_dwell_min; /* endrule2: a blocking RELAY_IO dwell (minutes) after segment g_sfe_io_after_seg in the executor's profile; after a heating end the run holds the lowered target that long before the cool (0: none) */
 extern int g_sfe_io_after_seg;
