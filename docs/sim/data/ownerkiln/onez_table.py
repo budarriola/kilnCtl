@@ -23,6 +23,12 @@ def parse(line):
 def main():
     out = []
     lines = [l for l in open(os.path.join(D, "rows_summary_1z.txt")).read().splitlines() if l.strip()]
+    bo = {"low": 0, "nom": 1, "high": 2, "asrun": 3}
+
+    def key(l):  # bracket, sensor on first, autotune before firings, cone 6 level / cone 6 before the default level / cone 04, without before with the safety thermocouple
+        br, sensor, kind, rest = parse(l)
+        return (bo.get(br.split(" ")[0], 9), sensor != "on", kind.startswith("FIRING"), "default level" in kind or "cone 04" in kind, "with safety" in kind)
+    lines.sort(key=key)
     out.append("### Autotune (one zone, thermocouple mid; time, T_test, true face peak bottom / mid / top, result, gains Kp / Ti, run flags)")
     out.append("")
     out.append("| bracket | sensor | level | end state, time | T_test C | true peak bot / mid / top C | result kind and flags | Kp / Ti s | storable | run flags | guard trip |")
