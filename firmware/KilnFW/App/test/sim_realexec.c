@@ -202,7 +202,7 @@ static void rx_note_trip(double t, int zone, int guard, const char *text, bool r
     if (s_ntrip >= RX_TRIP_MAX) return;
     rx_trip_t *r = &s_trips[s_ntrip++];
     r->t_s = t, r->zone = zone, r->guard = guard, r->run_fault = run_fault, r->escalation = false;
-    for (int q = 0; q < NZ; q++) r->true_c[q] = s_ps.zone[q].sensor_node_c;
+    for (int q = 0; q < NZ; q++) r->true_c[q] = sim_kiln_true_section_c(&s_ps, q);
     snprintf(r->text, sizeof(r->text), "%s", text);
 }
 
@@ -212,6 +212,8 @@ typedef struct {
     long read_mismatch;      /* ticks where the executor's calibration-corrected reading of zone 0 or 2 differed from what the harness published that second (a delayed or stale reading) */
     double t_end_s, t_hold_end_s;
     float peak_s[NZ];
+    float sec_peak[3];       /* ONEZ-PLANT only (s_pc.ok4.one_zone): peak TRUE face temperature of the bottom / mid / top section (the one thermocouple sees only one of them) */
+    double sec_end[3];       /* ONEZ-PLANT only: signed cone offset of each section's true face node at the end of the hold (or of the run when it ended earlier) */
     float peak_m[NZ];        /* ownerkiln only (s_pc.ok4.on): peak of the internal-mass node (the ware); the sensor node peak_s is the FACE node there, 3 to 5 C hotter at peak */
     double off_tail[NZ];     /* endrule3: signed cone offset in the tail frame (heat work to peak - 150 C counted against the plan through the programmed cool); tail_coast: the plan has a free cool (the offset then holds the natural coast) */
     bool tail_coast;
@@ -441,11 +443,18 @@ static const char *rx_fault_label(rx_fault_t f)
 }
 static double s_flt_dur_s = 1.0e12; /* RX_FAULT_DUR=<s>: length of an RX_FAULT=open dropout (default permanent) */
 
+static heatwork_state_t s_hs3[3]; /* ONEZ-PLANT only: heat work of the true face node of each section (bottom, mid, top) */
 static double rx_off(const rx_row_t *row, const heatwork_state_t *h, int z)
 {
     if (row->planf > 0.0 && row->lpc > 0.0 && row->xc >= 0) return log(h[z].f[row->xc] / row->planf) / row->lpc;
     const int ci = row->cone;
     return ci >= 0 ? cone_offset(ci, h[z].f[ci], 60.0) : NAN;
+}
+
+static void rx_sec_note(const rx_row_t *row, rx_out_t *o)
+{
+    if (!s_pc.ok4.one_zone) return;
+    for (int i = 0; i < 3; i++) o->sec_end[i] = rx_off(row, s_hs3, i);
 }
 
 /* endrule3: the plan's heat work through the programmed tail (all segments down to peak - 150 C, the last one clamped to it), the mirror's wt_plan_tail_f with no coast term (keep in step).
@@ -574,6 +583,7 @@ static bool rx_fire(const rx_row_t *row, rx_fault_t fault, int fault_zone, float
 
     heatwork_state_t hw[NZ];
     for (int z = 0; z < nz; z++) heatwork_reset(&hw[z]);
+    for (int z = 0; z < 3; z++) heatwork_reset(&s_hs3[z]);
     double tail_planf = rx_plan_tail_f(row, &o->tail_coast);
     float tail_pk = 0.0f; for (int k = 0; k < row->n; k++) if (row->target[k] > tail_pk) tail_pk = row->target[k];
     bool tail_peaked[NZ] = {false}, tail_done[NZ] = {false};
@@ -702,6 +712,7 @@ static bool rx_fire(const rx_row_t *row, rx_fault_t fault, int fault_zone, float
             heatwork_accumulate(&hw[z], s, true, 1.0f, true);
             if (s > tail_pk - 100.0f) tail_peaked[z] = true;
             if (!tail_done[z] && tail_peaked[z] && s < tail_pk - 150.0f) { tail_done[z] = true; o->off_tail[z] = log(hw[z].f[row->xc >= 0 ? row->xc : row->cone] / tail_planf) / (row->lpc > 0.0 ? row->lpc : 1.0); }
+            if (z == 0 && s_pc.ok4.one_zone) for (int q = 0; q < 3; q++) { const float sq = (float)s_ps.ok4_t[q]; if (sq > o->sec_peak[q]) o->sec_peak[q] = sq; heatwork_accumulate(&s_hs3[q], sq, true, 1.0f, true); }
             const float lag = s_exec.target_c - meas[z];
             if (s_exec.state == PROFILE_EXEC_RUNNING && lag > o->max_lag_c[z]) o->max_lag_c[z] = lag;
             if (s_exec.state == PROFILE_EXEC_RUNNING && lag > 46.0f) o->t_lag46_s[z] += 1.0;
@@ -723,7 +734,7 @@ static bool rx_fire(const rx_row_t *row, rx_fault_t fault, int fault_zone, float
         /* the end of the hold, as the mirror (sim_tube_study.c ~1381, cool_t0) and wt_plan_f: the LAST segment becomes current and its target is below the one before (a final cool); a plan-tail drop in the middle (C10RPL 1280 C hold) is not the end */
         if (!hold_noted && s_exec.segment_index > 0 && s_exec.segment_index == prof.segment_count - 1u && prof.segments[s_exec.segment_index].target_c < prof.segments[s_exec.segment_index - 1].target_c) {
             hold_noted = true, o->t_hold_end_s = t;
-            for (int z = 0; z < nz; z++) o->off_end[z] = rx_off(row, hw, z);
+            for (int z = 0; z < nz; z++) o->off_end[z] = rx_off(row, hw, z); rx_sec_note(row, o);
         }
         if (getenv("RX_PHASE")) { /* study aid (endrule4): heat work against the whole plan at every segment change and at the heating-end request / target lowering */
             static int ph_seg = -1, ph_nrel = 0; static bool ph_fin = false, ph_low = false;
@@ -849,7 +860,7 @@ static bool rx_fire(const rx_row_t *row, rx_fault_t fault, int fault_zone, float
             rx_note_trip(t, -1, 100 + (int)s_pico_st.reason, s_pico_st.detail, true);
             o->faulted = true; o->t_end_s = t;
             if (fault != RXF_NONE) printf("FAULTEND t=%.0f s guard %d fault-zone true S %.1f C plan sp %.1f over %+.1f C cone-vs-plan-total %+.2f (zone %d)\n", t, 100 + (int)s_pico_st.reason, (double)s_ps.zone[fault_zone].sensor_node_c, (double)s_exec.target_c, (double)(s_ps.zone[fault_zone].sensor_node_c - s_exec.target_c), rx_off(row, hw, fault_zone), fault_zone);
-            if (!hold_noted) { hold_noted = true, o->t_hold_end_s = t; for (int z = 0; z < nz; z++) o->off_end[z] = rx_off(row, hw, z); }
+            if (!hold_noted) { hold_noted = true, o->t_hold_end_s = t; for (int z = 0; z < nz; z++) o->off_end[z] = rx_off(row, hw, z); rx_sec_note(row, o); }
             break;
         }
         for (int z = 0; z < nz; z++) if (s_exec.zones[z].ts_step_c != 0 && s_ts_first_s[z] < 0.0) { s_ts_first_s[z] = t; printf("TCSTEP zone %d notice at %.0f s (%.2f h), size %d C, %.0f s after the injection\n", z, t, t / 3600.0, (int)s_exec.zones[z].ts_step_c, injected ? t - inj_t : -1.0); }
@@ -899,7 +910,7 @@ static bool rx_fire(const rx_row_t *row, rx_fault_t fault, int fault_zone, float
         if (s_exec.state == PROFILE_EXEC_DONE || s_exec.state == PROFILE_EXEC_FAULTED || s_exec.state == PROFILE_EXEC_IDLE) {
             o->finished = s_exec.state == PROFILE_EXEC_DONE, o->faulted = s_exec.state == PROFILE_EXEC_FAULTED;
             o->t_end_s = t;
-            if (!hold_noted) { hold_noted = true, o->t_hold_end_s = t; for (int z = 0; z < nz; z++) o->off_end[z] = rx_off(row, hw, z); }
+            if (!hold_noted) { hold_noted = true, o->t_hold_end_s = t; for (int z = 0; z < nz; z++) o->off_end[z] = rx_off(row, hw, z); rx_sec_note(row, o); }
             break;
         }
     }
@@ -908,7 +919,7 @@ static bool rx_fire(const rx_row_t *row, rx_fault_t fault, int fault_zone, float
     for (int z = 0; z < nz; z++) if (!tail_done[z]) o->off_tail[z] = log(hw[z].f[row->xc >= 0 ? row->xc : row->cone] / tail_planf) / (row->lpc > 0.0 ? row->lpc : 1.0);
     s_sc_g3_ok = s_g3.installed && s_g3.link_ok && s_g3.link_fresh && s_exec.g3_on_a[0] >= 3.0f;
     if (getenv("RX_CTDBG")) printf("CTDBG g3 installed %d summed %d link_ok %d fresh %d i_present %.1f k_ct %.3f cur %.1f %.1f %.1f g3_on_a %.1f %.1f %.1f ct_a stub %.1f %.1f %.1f norm_calls %d\n", (int)s_g3.installed, (int)s_g3.summed, (int)s_g3.link_ok, (int)s_g3.link_fresh, (double)s_g3.i_present, (double)s_g3.k_ct[0], (double)s_g3.current_a[0], (double)s_g3.current_a[1], (double)s_g3.current_a[2], (double)s_exec.g3_on_a[0], (double)s_exec.g3_on_a[1], (double)s_exec.g3_on_a[2], (double)g_stub_ct_a[0], (double)g_stub_ct_a[1], (double)g_stub_ct_a[2], g_stub_norm_calls);
-    if (!o->finished && !o->faulted) { o->t_end_s = t; if (!hold_noted) for (int z = 0; z < nz; z++) o->off_end[z] = rx_off(row, hw, z); }
+    if (!o->finished && !o->faulted) { o->t_end_s = t; if (!hold_noted) for (int z = 0; z < nz; z++) o->off_end[z] = rx_off(row, hw, z); rx_sec_note(row, o); }
     if (trace) fclose(trace);
     if (trace2) fclose(trace2);
     o->wall_s = (double)(clock() - c0) / CLOCKS_PER_SEC;
@@ -922,6 +933,7 @@ static void rx_report(const rx_row_t *row, const rx_out_t *o)
            (int)o->finished, (int)o->faulted, o->wall_s, o->ticks);
     for (int z = 0; z < 3; z++) printf("HWSTAT zone %d ons %.0f on_s %.0f mean_pulse_s %.1f max_pulse_s %.0f cmd_duty_s %.0f delivered_s %.0f ripple_rms_S %.3f max_S %.2f ripple_rms_E %.3f max_E %.2f run_s %.0f hold_rms_S %.3f hold_max_S %.2f hold_rms_E %.3f hold_n %.0f\n", z, s_hw[z].n_on, s_hw[z].on_s, s_hw[z].n_on > 0 ? s_hw[z].on_s / s_hw[z].n_on : 0.0, s_hw[z].pulse_max, s_hw[z].cmd_s, s_hw[z].del_s, s_hw[z].n_v > 0 ? sqrt(s_hw[z].v_s / s_hw[z].n_v) : 0.0, s_hw[z].dmax_s, s_hw[z].n_v > 0 ? sqrt(s_hw[z].v_e / s_hw[z].n_v) : 0.0, s_hw[z].dmax_e, s_hw[z].runs_s, s_hw[z].nh > 0 ? sqrt(s_hw[z].vh_s / s_hw[z].nh) : 0.0, s_hw[z].dmh_s, s_hw[z].nh > 0 ? sqrt(s_hw[z].vh_e / s_hw[z].nh) : 0.0, s_hw[z].nh);
     printf("RESULT %s hours %.3f cone_bot_mid_top %+.2f %+.2f %+.2f peakS %.0f %.0f %.0f trips %d\n", row->name, o->t_hold_end_s / 3600.0, o->off_end[0], o->off_end[1], o->off_end[2], (double)o->peak_s[0], (double)o->peak_s[1], (double)o->peak_s[2], s_ntrip);
+    if (s_pc.ok4.one_zone) printf("ONEZ_SECTIONS true face node bot/mid/top: cone_end %+.2f %+.2f %+.2f peakS %.0f %.0f %.0f C; the one thermocouple is section %d (0 bottom 1 mid 2 top); executor zones %d, plant zone_count %d\n", o->sec_end[0], o->sec_end[1], o->sec_end[2], (double)o->sec_peak[0], (double)o->sec_peak[1], (double)o->sec_peak[2], s_pc.ok4.tc_node, s_rx_nz, s_pc.zone_count);
     if (s_pc.ok4.on) printf("PEAK_NODES ownerkiln: peak true and the cone heat work in this run use the SENSOR node = the hot FACE node (elements plus air), peak %.0f %.0f %.0f C; the internal mass (the ware) peaked at %.0f %.0f %.0f C\n", (double)o->peak_s[0], (double)o->peak_s[1], (double)o->peak_s[2], (double)o->peak_m[0], (double)o->peak_m[1], (double)o->peak_m[2]);
     printf("WZR reason %d (1 equal miss, 2 lead cap, 3 hold-back cap) E %.3f S %.3f held %.0f s n_rel %d mask %x\n", (int)s_exec.wzr.reason, (double)s_exec.wzr.rel_e, (double)s_exec.wzr.rel_s, (double)s_exec.wzr.rel_held_s, (int)s_exec.wzr.n_rel, (unsigned)s_exec.wzr.rel_mask);
     if (getenv("RX_J7MARGIN")) printf("J7MARGIN nb %d d90 %.2f wd %.2f rate %.3f\n", s_mg_nb, (double)s_mg_d90, (double)s_mg_wd, (double)s_mg_rate);

@@ -39,17 +39,69 @@ def test_decode_uses_the_right_table_per_kind():
     assert rows.decode(0, rows.AZ_FLAGS) == "none"
 
 
-def test_one_zone_variant_is_refused():
+def _main_with(argv):
     import sys
-    import pytest
     old = sys.argv
-    sys.argv = ["ownerkiln_rows.py", "x", "--out", "x", "--bracket", "nom", "--zones", "1"]
+    sys.argv = ["ownerkiln_rows.py", "x", "--out", "x"] + argv
     try:
-        with pytest.raises(SystemExit) as e:
-            rows.main()
+        rows.main()
     finally:
         sys.argv = old
-    assert "ONEZ-PLANT" in str(e.value) and "no valid one-zone" in str(e.value)
+
+
+def test_a_zone_count_without_a_valid_mapping_is_refused():
+    import pytest
+    for z in ("2", "0", "4"):
+        with pytest.raises(SystemExit) as e:
+            _main_with(["--bracket", "nom", "--zones", z])
+        assert "no valid mapping" in str(e.value) and "ONEZ-PLANT" in str(e.value)
+
+
+def test_the_one_zone_mapping_is_dispatched_not_refused(monkeypatch, tmp_path):
+    seen = {}
+    monkeypatch.setattr(rows, "onezone_rows", lambda a: seen.update(zones=a.zones, tc=a.tc, bracket=a.bracket))
+    _main_with(["--bracket", "high", "--zones", "1", "--tc", "top", "--out", str(tmp_path)])
+    assert seen == {"zones": "1", "tc": "top", "bracket": "high"}
+
+
+def test_the_thermocouple_switch_is_refused_on_the_three_zone_plant():
+    import pytest
+    with pytest.raises(SystemExit) as e:
+        _main_with(["--bracket", "nom", "--zones", "3", "--tc", "top"])
+    assert "--tc only applies to the one-zone plant" in str(e.value)
+
+
+ONEZ = os.path.join(REPO, "docs", "sim", "data", "ownerkiln", "rows_onez")
+
+
+def test_the_committed_one_zone_rows_ran_one_engine_and_one_executor_zone():
+    import glob
+    ats = sorted(glob.glob(os.path.join(ONEZ, "at_*.txt")))
+    fires = sorted(glob.glob(os.path.join(ONEZ, "fire_*.txt")))
+    assert len(ats) == 16 and len(fires) == 32  # 4 brackets x sensor on / off x (2 autotune levels | 2 cones x 2 gain sets)
+    for f in ats:
+        t = open(f).read()
+        assert re.search(r"ONEZ run: .*zones 1,", t), f                     # the engine ran one zone
+        assert re.search(r"ONEZ_SECTIONS autotune: .*engine zones 1\b", t), f
+        assert len(re.findall(r"result zone \d ", t)) == 1, f              # one result
+    for f in fires:
+        t = open(f).read()
+        assert re.search(r"executor zones 1, plant zone_count 1", t), f     # the executor ran one zone on a one-zone plant
+        assert re.search(r"the one thermocouple is section 1 ", t), f       # the mid tube thermocouple
+
+
+def test_one_zone_firing_row_reports_sections_trips_and_an_infinite_cone():
+    ok = ("ROW h10 cone 6 | variant 3 ctot 22000 | end of run 36000 s = 10.000 h (end of hold 10.000 h) | finished 1 faulted 0 | wall 1 s for 1 ticks\n"
+          "RESULT h10 cone 6 hours 10.000 cone_bot_mid_top +0.10 +0.00 +0.00 peakS 1200 0 0 trips 0\n"
+          "ONEZ_SECTIONS true face node bot/mid/top: cone_end -0.50 +0.10 -1.20 peakS 1190 1200 1170 C; the one thermocouple is section 1 (0 bottom 1 mid 2 top); executor zones 1, plant zone_count 1\n")
+    r = rows.onez_firing_row(ok)
+    assert "finished, 10 h 00 min" in r and "top / mid / bot -1.20 / +0.10 / -0.50" in r and "mid section" in r and "executor zones 1, plant zone_count 1" in r
+    bad = ("ROW h10 cone 6 | variant 3 ctot 22000 | end of run 587 s = 0.163 h (end of hold 0.163 h) | finished 0 faulted 1 | wall 1 s for 1 ticks\n"
+           "RESULT h10 cone 6 hours 0.163 cone_bot_mid_top -inf +0.00 +0.00 peakS 152 0 0 trips 2\n"
+           "ONEZ_SECTIONS true face node bot/mid/top: cone_end -inf -inf -inf peakS 125 152 153 C; the one thermocouple is section 1 (0 bottom 1 mid 2 top); executor zones 1, plant zone_count 1\n"
+           "TRIP h10 cone 6 t=587 s (0.163 h) zone 0 guard 3 (G3 runaway/weld) RUN-FAULT: heat commanded off 274s but temperature rose 20.0C [true sensor node 45 55 57 C]\n")
+    r = rows.onez_firing_row(bad)
+    assert "FAULTED and aborted" in r and "guard 3 (G3 runaway/weld)" in r and "-inf" in r
 
 
 def test_loader_fails_loudly_on_a_mask_without_a_name(tmp_path):

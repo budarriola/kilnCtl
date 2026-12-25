@@ -333,6 +333,13 @@ typedef struct {
     double eps_skin;           /* jacket emissivity */
     double power_slope_per_c[3]; /* heater power falls linearly with the hot face temperature (I(T)/I0), per C, hot face capped at 1400 C */
     double offset_c[3];        /* reading offset: reading = bead - offset */
+    /* ONEZ-PLANT: the TRUE one-zone variant (sim_kiln_ownerkiln_make_one_zone). one_zone: the cfg has zone_count 1; its duty[0] drives ALL THREE element groups (group z gets
+     * duty[0] x zone[0].heater_power_w x one_zone_share[z] x the same temperature factor as before), the ONE thermocouple is the section tc_node (0 bottom, 1 mid, 2 top) and is
+     * zone 0 of the state (state->zone[0] = that section's face / mass / sensor node), the other two sections fill state->zone[1..2] in section order. The coupled system keeps
+     * all three sections: state->ok4_t[0..2] (face) and [3..5] (mass) stay the TRUE temperature of every section. Faults and weak factors of zone 0 apply to the one relay (all groups). */
+    bool one_zone;
+    int tc_node;
+    double one_zone_share[3];  /* element group z power as a multiple of zone[0].plant.heater_power_w (share[0] = 1) */
 } sim_ok4_cfg_t;
 
 typedef struct {
@@ -394,7 +401,11 @@ typedef struct {
     uint32_t          supply_rng;
     float             comp[SIM_KILN_MAX_ZONES][3]; /* Kahan carries for E, L, S (compensated_accumulation) */
     double            ok4_t[SIM_OK4_N]; /* ok4 plant node temperatures (cfg->ok4.on only) */
+    bool              ok4_one_zone;    /* copy of cfg->ok4.one_zone set by sim_kiln_reset: the zone[] views are then [thermocouple section, other, other], the true sections are ok4_t[0..2] bottom / mid / top */
 } sim_kiln_state_t;
+
+/* The TRUE face (sensor node) temperature of section q (0 bottom, 1 mid, 2 top) for trip records and peak tracking: state->zone[q].sensor_node_c for every plant but the one-zone ownerkiln. */
+static inline float sim_kiln_true_section_c(const sim_kiln_state_t *s, int q) { return s->ok4_one_zone ? (float)s->ok4_t[q] : s->zone[q].sensor_node_c; }
 
 /* ok4 only: the jacket (skin) temperature of each of the five slabs (side bottom / mid / top, floor, lid), C. */
 void sim_ok4_skin_c(const sim_kiln_cfg_t *cfg, const sim_kiln_state_t *state, double out[5]);

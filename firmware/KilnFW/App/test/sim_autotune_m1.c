@@ -182,6 +182,7 @@ typedef struct {
     az_result_t res[3];       /* E3p: the stored per-zone results */
     double kp_ratio[3], ti_ratio[3]; /* E3p: the gains against the oracle (Tyreus-Luyben on the plant's exact ultimate point, kp_i = w_i Ku / 2.2, Ti = 2.2 Tu); NaN = none */
     double kp_or[3], ti_or[3], l_true[3];     /* E3p: the oracle gains and the plant's own dead time at the T_test the run chose */
+    float sec_peak_c[3];      /* ONEZ-PLANT only (plant.ok4.one_zone): peak TRUE face temperature of the bottom / mid / top section over the run */
     double ku_err, tu_err, l_err; /* E3p: FULL results against the plant's exact ultimate point and dead times (NaN: not measured); l_err in units of max(30 s, 25 %) */
 } m1_out_t;
 
@@ -444,6 +445,12 @@ static void m1_run(const char *preset, const m1_inject_t *inj, int max_ticks, m1
         if (inj && inj->kill_at_c > 0.0f && killed) { const float te = fx_true_element_c(inj->kill_zone); if (te > o->kill_true_peak_c) o->kill_true_peak_c = te; }
         if (s_m1_notan && s_at.az_ws) s_at.az_ws->tan_n = 0;
         (void)autotune_az_task_tick();
+        if (plant.ok4.one_zone) { /* ONEZ-PLANT: the true spread the single loop cannot see */
+            sim_kiln_state_t *ts = NULL;
+            sim_kiln_cfg_t *tc = NULL;
+            const bool gap = fx_gap_plant(&ts, &tc);
+            for (int q = 0; q < 3; q++) { const float v = gap ? sim_kiln_true_section_c(ts, q) : fx_true_sensor_c(q); if (isfinite(v) && v > o->sec_peak_c[q]) o->sec_peak_c[q] = v; }
+        }
         {
             sim_kiln_state_t *gs;
             sim_kiln_cfg_t *gc;
@@ -537,6 +544,7 @@ static void m1_run(const char *preset, const m1_inject_t *inj, int max_ticks, m1
     o->relays_off = fx_relays_off();
     o->board_free = !profile_executor_at_board_lock();
     if (getenv("KILN_CPEST") != NULL) printf("CPEST %s state %d ticks %d cp_s %d est_cp %.0f flags 0x%X\n", preset, (int)o->state, o->ticks, o->cp_s, (double)o->est_cp_s, (unsigned)o->flags); /* harness only: the live estimate made at the checkpoint against the actual end */
+    if (plant.ok4.one_zone) printf("  ONEZ_SECTIONS autotune: true face peak bottom/mid/top %.0f %.0f %.0f C (the one thermocouple is section %d); engine zones %d\n", (double)o->sec_peak_c[0], (double)o->sec_peak_c[1], (double)o->sec_peak_c[2], plant.ok4.tc_node, plant.zone_count);
     printf("  u_cp = %.3f %.3f %.3f at %d s\n", (double)o->u_cp[0], (double)o->u_cp[1], (double)o->u_cp[2], o->cp_s);
     printf("  T_test %.1f (T* %.1f, true hold max %.3f) dwell %u s K_i err %.3f w_i err %.3f k' %.4f %.4f %.4f\n", (double)o->t_test_c, o->t_star, o->u_true_max, (unsigned)o->dwell_s,
            o->k_err, o->w_err, (double)o->kp_dw[0], (double)o->kp_dw[1], (double)o->kp_dw[2]);

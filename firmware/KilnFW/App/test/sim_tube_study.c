@@ -397,7 +397,7 @@ static void gctx_event(gctx_t *g, double t, int zone, int reason, bool pico, con
             sim_kiln_state_t *gps = NULL;
             sim_kiln_cfg_t *gpc = NULL;
             const bool gap = !g->st && fx_gap_plant(&gps, &gpc); /* the autotune's relay phase runs on the harness-owned copy of the plant */
-            for (int q = 0; q < NZ; q++) e->true_c[q] = g->st ? g->st->zone[q].sensor_node_c : (gap ? gps->zone[q].sensor_node_c : fx_true_sensor_c(q));
+            for (int q = 0; q < NZ; q++) e->true_c[q] = g->st ? sim_kiln_true_section_c(g->st, q) : (gap ? sim_kiln_true_section_c(gps, q) : fx_true_sensor_c(q));
         }
         snprintf(e->detail, sizeof(e->detail), "%s", detail);
     }
@@ -3495,6 +3495,70 @@ static const char *of_ph_name(int p)
     return (p >= 0 && p < 6) ? n[p] : "?";
 }
 static float s_max_ramp_env = 0.0f; /* KILN_TUBE_MAXRAMP: the wizard max ramp for the owner_real part (default 300) */
+/* ONEZ-PLANT (KILN_ORACLE_RXZ=1, default off): a closed-loop oracle for a ONE-zone ok4 plant (the m1_truth oracle needs the linearisation helpers, which the ok4 plant does not have, so its gains
+ * are NaN there). The plant is held at the duty u0 whose steady reading is t_test (the one relay duty on all three element groups) and driven by a continuous proportional controller
+ * duty = u0 + Kc (setpoint - reading) on the thermocouple reading (tube chain included, no noise) after a +2 C setpoint step. The ultimate gain Ku is the Kc at which the reading's peak-to-peak
+ * oscillation stops decaying between two 45 minute windows (bisection on log Kc); Tu is the period of that oscillation. Tyreus-Luyben: Kp = Ku / 2.2 (duty per C), Ti = 2.2 Tu. It is the
+ * ultimate point of the actual plant at one operating point (a continuous duty, not the 60 s heater window), the same notion as m1_truth's. */
+static double oracle_loop(const sim_kiln_cfg_t *pc, const float *d0, float u0, double kc, float sp, double *period_s)
+{
+    sim_kiln_state_t st;
+    sim_kiln_reset(&st, pc);
+    if (!sim_kiln_set_steady(&st, pc, d0)) return -1.0;
+    double lo1 = 1e9, hi1 = -1e9, lo2 = 1e9, hi2 = -1e9, mean = 0.0;
+    static double rd[7200];
+    for (int s = 0; s < 7200; s++) {
+        const double r = (double)sim_kiln_reading_c(&st, pc, 0);
+        float d[3] = {(float)((double)u0 + kc * ((double)sp - r)), 0.0f, 0.0f};
+        if (d[0] < 0.0f) d[0] = 0.0f;
+        if (d[0] > 1.0f) d[0] = 1.0f;
+        sim_kiln_step(&st, pc, d, 1.0f);
+        rd[s] = (double)sim_kiln_reading_c(&st, pc, 0);
+        if (s >= 1800 && s < 4500) { if (rd[s] < lo1) lo1 = rd[s]; if (rd[s] > hi1) hi1 = rd[s]; mean += rd[s] / 2700.0; }
+        if (s >= 4500) { if (rd[s] < lo2) lo2 = rd[s]; if (rd[s] > hi2) hi2 = rd[s]; }
+    }
+    if (period_s) { /* mean spacing of the upward crossings of the late window's mean */
+        double m2 = 0.0;
+        for (int s = 4500; s < 7200; s++) m2 += rd[s] / 2700.0;
+        int n = 0, first = -1, last = -1;
+        for (int s = 4501; s < 7200; s++) if (rd[s - 1] < m2 && rd[s] >= m2) { if (first < 0) first = s; last = s; n++; }
+        *period_s = n >= 2 ? (double)(last - first) / (double)(n - 1) : NAN;
+    }
+    (void)mean;
+    const double a1 = hi1 - lo1, a2 = hi2 - lo2;
+    return a1 > 1e-9 ? a2 / a1 : -1.0;
+}
+
+static bool step_oracle(const sim_kiln_cfg_t *plant, float t_test, double *kp, double *ti, double *ku_out, double *tu_out)
+{
+    if (!plant->ok4.on || plant->zone_count != 1) return false;
+    sim_kiln_cfg_t pc = *plant;
+    pc.sensor_noise_c = 0.0f;
+    pc.zone[0].plant.heater_power_w /= (float)m1_ct_of_t(1105.0);
+    float lo = 0.0f, hi = 1.5f, rd[3], d[3] = {0.0f, 0.0f, 0.0f};
+    for (int it = 0; it < 40; it++) {
+        const float m = 0.5f * (lo + hi);
+        d[0] = m;
+        if (!sim_kiln_steady_state(&pc, NULL, d, NULL, rd)) return false;
+        if (rd[0] < t_test) lo = m; else hi = m;
+    }
+    const float u0 = 0.5f * (lo + hi);
+    if (!(u0 > 0.0f) || u0 > 0.98f) return false;
+    d[0] = u0;
+    double klo = 1e-4, khi = 8.0;
+    if (oracle_loop(&pc, d, u0, klo, t_test + 2.0f, NULL) >= 0.98) return false;  /* unstable already at the smallest gain */
+    if (oracle_loop(&pc, d, u0, khi, t_test + 2.0f, NULL) < 0.98) return false;   /* still decaying at the largest gain */
+    for (int it = 0; it < 30; it++) {
+        const double km = sqrt(klo * khi);
+        if (oracle_loop(&pc, d, u0, km, t_test + 2.0f, NULL) >= 0.98) khi = km; else klo = km;
+    }
+    double tu = NAN;
+    (void)oracle_loop(&pc, d, u0, khi, t_test + 2.0f, &tu);
+    if (!isfinite(tu) || !(tu > 0.0)) return false;
+    *ku_out = khi, *tu_out = tu, *kp = khi / 2.2, *ti = 2.2 * tu;
+    return true;
+}
+
 static void part_ownerreal(void)
 {
     const char *ve = getenv("KILN_OWNERREAL_VARIANTS");
@@ -3579,6 +3643,11 @@ static void part_ownerreal(void)
                            (double)f->model_fit_temp_c, (double)f->model_fit_ambient_c, (int)f->loss_source, (double)f->loss_alpha, (double)f->loss_beta, (double)f->loss_t_amb_c, (double)f->loss_t_lo_c, (double)f->loss_t_hi_c);
                 }
             }
+        }
+        if (getenv("KILN_ORACLE_RXZ")) { /* ONEZ-PLANT rows (default off): oracle gains for a firing */
+            double okp = NAN, oti = NAN, oku = NAN, otu = NAN;
+            const bool have = step_oracle(&a->plant, a->o.t_test_c, &okp, &oti, &oku, &otu);
+            printf("RXORACLE 0 kp %.9g ti %.9g t_test %.1f Ku %.5g Tu %.0f (%s)\n", okp, oti, (double)a->o.t_test_c, oku, otu, have ? "closed-loop oracle: the ultimate point of the plant at the T_test operating point, Tyreus-Luyben" : "none: not a one-zone ok4 plant or no ultimate point found");
         }
         if (getenv("KILN_G1AT_ATONLY")) continue; /* G1AT study (default off): the autotune only, no firing rehearsal */
         if (a->o.state != AUTOTUNE_ENGINE_DONE) { printf("  autotune did not complete: no firing rehearsal for this variant\n"); continue; }

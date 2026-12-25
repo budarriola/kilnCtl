@@ -127,7 +127,7 @@ float fx_true_element_c(int zone)
 float fx_true_sensor_c(int zone)
 {
     const sim_kiln_state_t *st = (fx.open && fx.s) ? sfe_plant_state(fx.s) : NULL;
-    return (st && zone >= 0 && zone < SIM_KILN_MAX_ZONES) ? st->zone[zone].sensor_node_c : NAN;
+    return (st && zone >= 0 && zone < SIM_KILN_MAX_ZONES) ? sim_kiln_true_section_c(st, zone) : NAN;
 }
 
 bool fx_relays_off(void) { return !fx.open || fx.relays_off; }

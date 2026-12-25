@@ -356,6 +356,7 @@ void sim_kiln_reset(sim_kiln_state_t *state, sim_kiln_cfg_t *cfg)
         sim_plant_reset(&state->zone[i], &cfg->zone[i].plant);
     }
     if (cfg->ok4.on) for (int i = 0; i < SIM_OK4_N; i++) state->ok4_t[i] = (double)cfg->zone[0].plant.ambient_c;
+    state->ok4_one_zone = cfg->ok4.on && cfg->ok4.one_zone;
     state->supply_mult = 1.0f;
     state->supply_rng = cfg->supply_walk_seed ? cfg->supply_walk_seed : 0x5eed1234u;
     for (int i = 0; i < SIM_KILN_MAX_ZONES; i++) state->weak_fraction[i] = 1.0f;
@@ -506,6 +507,19 @@ static void ok4_geom(const sim_ok4_cfg_t *o, ok4_geom_t *g)
         for (int k = 0; k <= SIM_OK4_NW; k++) { g->ae[s][k] = acap; if (k < SIM_OK4_NW) g->vol[s][k] = acap * g->w[k]; }
 }
 
+/* The section behind view (state->zone[]) index v: the identity for every plant but the one-zone ownerkiln, where view 0 is the thermocouple's section and views 1, 2 the other two in order. */
+static int ok4_view_node(const sim_ok4_cfg_t *o, int v)
+{
+    if (!o->one_zone) return v;
+    if (v == 0) return o->tc_node;
+    int k = 0;
+    for (int n = 0; n < 3; n++) {
+        if (n == o->tc_node) continue;
+        if (++k == v) return n;
+    }
+    return v;
+}
+
 /* One backward-Euler step of the whole ok4 plant, dt seconds, the zones' heater power p_w[3] (W) held over the step. */
 static void ok4_step(sim_kiln_state_t *st, const sim_kiln_cfg_t *cfg, const double p_w[3], double dt)
 {
@@ -592,10 +606,11 @@ static void ok4_step(sim_kiln_state_t *st, const sim_kiln_cfg_t *cfg, const doub
     }
     memcpy(st->ok4_t, b, sizeof(b));
 #undef OK4_LINK
-    for (int z = 0; z < 3; z++) { /* the three-node views the harnesses and the sensor pipeline read */
-        st->zone[z].element_c = (float)st->ok4_t[z];
-        st->zone[z].sensor_node_c = (float)st->ok4_t[z];
-        st->zone[z].load_c = (float)st->ok4_t[3 + z];
+    for (int z = 0; z < 3; z++) { /* the three-node views the harnesses and the sensor pipeline read (one_zone: view 0 = the thermocouple's section) */
+        const int n = ok4_view_node(o, z);
+        st->zone[z].element_c = (float)st->ok4_t[n];
+        st->zone[z].sensor_node_c = (float)st->ok4_t[n];
+        st->zone[z].load_c = (float)st->ok4_t[3 + n];
     }
 }
 
@@ -617,18 +632,20 @@ void sim_ok4_skin_c(const sim_kiln_cfg_t *cfg, const sim_kiln_state_t *state, do
 /* Heater power of every zone for this step (W): relay state u x rated power x the temperature factor of the hot-face current, faults and weak elements applied as in the other plants. */
 static void ok4_power(const sim_kiln_state_t *state, const sim_kiln_cfg_t *cfg, const float *duty, double p_w[3])
 {
+    const bool one = cfg->ok4.one_zone; /* the one relay (duty[0], fault[0], weak_fraction[0]) drives every element group */
     for (int z = 0; z < 3; z++) {
-        float u = duty ? duty[z] : 0.0f;
+        const int q = one ? 0 : z;
+        float u = duty ? duty[q] : 0.0f;
         if (u < 0.0f) u = 0.0f;
         if (u > 1.0f) u = 1.0f;
-        if (state->fault[z] == SIM_ZONE_FAULT_ELEMENT_DEAD) u = 0.0f;
-        if (state->fault[z] == SIM_ZONE_FAULT_RELAY_WELDED) u = 1.0f;
+        if (state->fault[q] == SIM_ZONE_FAULT_ELEMENT_DEAD) u = 0.0f;
+        if (state->fault[q] == SIM_ZONE_FAULT_RELAY_WELDED) u = 1.0f;
         double th = state->ok4_t[z];
         if (th > 1400.0) th = 1400.0;
         double f = 1.0 - cfg->ok4.power_slope_per_c[z] * th;
         if (f < 0.0) f = 0.0;
-        double p = (double)u * (double)cfg->zone[z].plant.heater_power_w * f;
-        if (state->weak_fraction[z] != 1.0f) p *= (double)state->weak_fraction[z];
+        double p = (double)u * (double)cfg->zone[q].plant.heater_power_w * (one ? cfg->ok4.one_zone_share[z] : 1.0) * f;
+        if (state->weak_fraction[q] != 1.0f) p *= (double)state->weak_fraction[q];
         if (cfg->supply_walk_amp > 0.0f) p *= (double)state->supply_mult;
         p_w[z] = p;
     }
@@ -1014,8 +1031,9 @@ bool sim_kiln_steady_state(const sim_kiln_cfg_t *cfg, const sim_kiln_state_t *st
         for (int n = 0; n < SIM_OK4_N; n++) t.ok4_t[n] = (double)cfg->zone[0].plant.ambient_c;
         ok4_relax(&t, cfg, duty);
         for (int i = 0; i < cfg->zone_count; i++) {
-            if (element_c_out) element_c_out[i] = (float)t.ok4_t[i];
-            if (reading_c_out) reading_c_out[i] = (float)(t.ok4_t[i] - cfg->ok4.offset_c[i]);
+            const int vn = ok4_view_node(&cfg->ok4, i);
+            if (element_c_out) element_c_out[i] = (float)t.ok4_t[vn];
+            if (reading_c_out) reading_c_out[i] = (float)(t.ok4_t[vn] - cfg->ok4.offset_c[i]);
         }
         return true;
     }
@@ -1160,8 +1178,9 @@ bool sim_kiln_set_steady(sim_kiln_state_t *state, const sim_kiln_cfg_t *cfg, con
         for (int n = 0; n < SIM_OK4_N; n++) state->ok4_t[n] = t.ok4_t[n];
         for (int i = 0; i < cfg->zone_count; i++) {
             sim_plant_state_t *z = &state->zone[i];
-            z->element_c = z->sensor_node_c = (float)state->ok4_t[i], z->load_c = (float)state->ok4_t[3 + i];
-            const float src = (float)state->ok4_t[i];
+            const int vn = ok4_view_node(&cfg->ok4, i);
+            z->element_c = z->sensor_node_c = (float)state->ok4_t[vn], z->load_c = (float)state->ok4_t[3 + vn];
+            const float src = (float)state->ok4_t[vn];
             for (int k = 0; k < SIM_PLANT_DELAY_MAX_STEPS; k++) z->delay_ring[k] = src;
             for (int k = 0; k < SIM_PLANT_DIST_MAX; k++) z->dist_c[k] = src;
             z->dist_src_prev = z->tube_wall_c = z->tube_bead_c = z->sensor_c = src;

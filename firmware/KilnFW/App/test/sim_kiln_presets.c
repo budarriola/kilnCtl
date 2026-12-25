@@ -269,7 +269,35 @@ static bool ownerkiln_build(const sim_kiln_owner_params_t *p, sim_kiln_cfg_t *ou
     q.mass_j_per_k *= cs, q.c_face_j_per_k *= cs;
     if (!sim_kiln_preset_ownerkiln_from(&q, out)) return false;
     for (int i = 0; i < 3; i++) out->zone[i].plant.heater_power_w = p->power_w[i];
-    if (p->zones == 1) return false; /* no valid one-zone ownerkiln (kilnmodel round 6a): the old builder kept three engine zones with a duty-follow flag set (since removed), a harness artefact (ONEZ-PLANT, docs/sim/OWNERKILN_MODEL.md) */
+    if (p->zones == 1) { /* the TRUE one-zone plant (ONEZ-PLANT): one engine zone, one relay duty on all three element groups, one thermocouple (KILN_OWNERKILN_ONEZ_TC = bottom | mid | top, default mid) */
+        int node = 1;
+        const char *tc = getenv("KILN_OWNERKILN_ONEZ_TC");
+        if (tc && *tc) {
+            if (strcmp(tc, "bottom") == 0) node = 0;
+            else if (strcmp(tc, "mid") == 0) node = 1;
+            else if (strcmp(tc, "top") == 0) node = 2;
+            else return false;
+        }
+        return sim_kiln_ownerkiln_make_one_zone(out, node);
+    }
+    if (p->zones != 0 && p->zones != 3) return false; /* two zones is not a valid ownerkiln mapping (the old mapping that kept three engine zones under a one-zone label stays removed) */
+    return true;
+}
+
+bool sim_kiln_ownerkiln_make_one_zone(sim_kiln_cfg_t *cfg, int tc_node)
+{
+    if (!cfg || !cfg->ok4.on || cfg->zone_count != 3 || cfg->ok4.one_zone || tc_node < 0 || tc_node > 2) return false;
+    const double p0 = (double)cfg->zone[0].plant.heater_power_w;
+    if (!(p0 > 0.0)) return false;
+    sim_ok4_cfg_t *o = &cfg->ok4;
+    for (int z = 0; z < 3; z++) o->one_zone_share[z] = (double)cfg->zone[z].plant.heater_power_w / p0;
+    o->offset_c[0] = o->offset_c[tc_node]; /* the reading offset of the zone-0 thermocouple is that of its section (reading = bead - offset) */
+    sim_plant_cfg_t keep = cfg->zone[tc_node].plant; /* the thermocouple's tube chain is zone 0's (the three are built alike); zone 0 carries the bottom power as the reference of the shares */
+    keep.heater_power_w = (float)p0;
+    cfg->zone[0].plant = keep;
+    o->one_zone = true, o->tc_node = tc_node;
+    cfg->zone_count = 1;
+    memset(cfg->sensor_map, 0, sizeof(cfg->sensor_map));
     return true;
 }
 

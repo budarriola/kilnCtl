@@ -214,6 +214,45 @@ static bool ok_on_bound(double v, double lo, double hi, bool lg)
     return pos < OK_BOUND_MARGIN || pos > 1.0 - OK_BOUND_MARGIN;
 }
 
+/* ONEZ-PLANT replay sanity (docs/sim/OWNERKILN_MODEL.md "One-zone variant"): the logged WHOLE-KILN mean duty u(t) = (sum of the three zones' bin power) / (sum of the three reference powers)
+ * drives (a) the three-zone plant with the same duty on every zone and (b) the true one-zone plant (one duty, all three element groups, one thermocouple at section tc_node). The three true
+ * section face temperatures (ok4_t[0..2]) and the thermocouple reading must agree within OK_ONEZ_MATCH_C at every bin: the one-zone build is the same physics under one relay, not a new fit.
+ * Also reported (not gated): the spread max - min of the three sections under the common duty, and the common-duty three-zone replay against the logged readings (the real run drove unequal duties). */
+#define OK_ONEZ_MATCH_C 0.05
+static bool ok_onez_replay(const ok_data_t *D, int tc_node, double *max_sec_diff, double *max_read_diff, double *max_spread, double (*dev_log)[OK_NZ])
+{
+    sim_kiln_cfg_t c3, c1;
+    ok_replay_cfg(&c3);
+    ok_replay_cfg(&c1);
+    if (c3.zone_count != 3 || !sim_kiln_ownerkiln_make_one_zone(&c1, tc_node) || c1.zone_count != 1) return false;
+    sim_kiln_state_t s3, s1;
+    sim_kiln_reset(&s3, &c3);
+    sim_kiln_reset(&s1, &c1);
+    double ref_sum = 0.0;
+    for (int z = 0; z < OK_NZ; z++) ref_sum += ok_ref_w(z);
+    *max_sec_diff = *max_read_diff = *max_spread = 0.0;
+    for (int k = 0; k < D->n; k++) {
+        double p = 0.0;
+        for (int z = 0; z < OK_NZ; z++) p += D->p[k][z];
+        const float u = (float)(p / ref_sum);
+        const float d3[3] = {u, u, u}, d1[1] = {u};
+        sim_kiln_step(&s3, &c3, d3, (float)OK_BIN_S);
+        sim_kiln_step(&s1, &c1, d1, (float)OK_BIN_S);
+        double lo = 1e9, hi = -1e9;
+        for (int z = 0; z < OK_NZ; z++) {
+            const double df = fabs(s1.ok4_t[z] - s3.ok4_t[z]);
+            if (df > *max_sec_diff) *max_sec_diff = df;
+            if (s3.ok4_t[z] < lo) lo = s3.ok4_t[z];
+            if (s3.ok4_t[z] > hi) hi = s3.ok4_t[z];
+            if (D->tc[k][z] > OK_BAD + 1.0) { const double e = fabs((double)sim_kiln_reading_c(&s3, &c3, z) - D->tc[k][z]); if (e > dev_log[0][z]) dev_log[0][z] = e; }
+        }
+        if (hi - lo > *max_spread) *max_spread = hi - lo;
+        const double rd = fabs((double)sim_kiln_reading_c(&s1, &c1, 0) - (double)sim_kiln_reading_c(&s3, &c3, tc_node));
+        if (rd > *max_read_diff) *max_read_diff = rd;
+    }
+    return !s1.substep_capped && !s3.substep_capped;
+}
+
 int main(void)
 {
     char path[1024];
@@ -332,6 +371,49 @@ int main(void)
         printf("HOLD TOTAL ratio (closed-loop plant / logged, power weighted) %.2f; the brief's range %.1f to %.1f is %s (DESIGN: report only; the mid zone's own need is a small difference of large flows, the bottom plume carries it)\n", ratio, OK_HOLD_RATIO_LO, OK_HOLD_RATIO_HI,
                (ratio >= OK_HOLD_RATIO_LO && ratio <= OK_HOLD_RATIO_HI) ? "MET" : "NOT MET");
         TEST_CHECK(ratio >= OK_HOLD_PIN_LO && ratio <= OK_HOLD_PIN_HI, "ownerkiln: total hold ratio of the committed plant has not moved (regression pin, not acceptance)");
+    }
+    {   /* ONEZ-PLANT: the one-zone build against the three-zone replay under the same common duty, thermocouple at each of the three sections */
+        static const char *const sn[3] = {"bottom", "mid", "top"};
+        for (int node = 0; node < 3; node++) {
+            double sd = 0.0, rd = 0.0, sp = 0.0, dev[1][OK_NZ] = {{0.0, 0.0, 0.0}};
+            TEST_CHECK(ok_onez_replay(D, node, &sd, &rd, &sp, dev), "ownerkiln one-zone: the common-duty replays ran (one-zone and three-zone)");
+            char msg[160];
+            snprintf(msg, sizeof(msg), "ownerkiln one-zone (thermocouple %s): the three true sections stay within %.2f C of the three-zone replay under the same common duty", sn[node], OK_ONEZ_MATCH_C);
+            TEST_CHECK(sd <= OK_ONEZ_MATCH_C, msg);
+            snprintf(msg, sizeof(msg), "ownerkiln one-zone (thermocouple %s): the one thermocouple reading stays within %.2f C of the same section's reading in the three-zone replay", sn[node], OK_ONEZ_MATCH_C);
+            TEST_CHECK(rd <= OK_ONEZ_MATCH_C, msg);
+            printf("ONEZ replay thermocouple %s: max |one-zone - three-zone| true sections %.4f C, thermocouple reading %.4f C (limit %.2f C); max spread between the three true sections under the common duty %.1f C; common-duty three-zone replay vs the LOG, worst reading error bottom/mid/top %.1f / %.1f / %.1f C (context: the run drove unequal duties)\n",
+                   sn[node], sd, rd, OK_ONEZ_MATCH_C, sp, dev[0][0], dev[0][1], dev[0][2]);
+        }
+    }
+    {   /* ONEZ-PLANT: the one-zone preset has exactly ONE engine and executor zone (both take zone_count from the plant), the three sections stay in the plant, and an invalid mapping is refused */
+        sim_kiln_owner_params_t p;
+        sim_kiln_cfg_t c;
+        sim_kiln_owner_params_real(&p, SIM_OWNER_REAL_OWNERKILN);
+        p.zones = 1;
+        TEST_CHECK(sim_kiln_preset_owner(&p, &c), "ownerkiln one-zone preset: built");
+        TEST_CHECK(c.zone_count == 1, "ownerkiln one-zone preset: zone_count is exactly 1 (one engine zone, one executor zone, one relay output)");
+        TEST_CHECK(c.ok4.on && c.ok4.one_zone && c.ok4.tc_node == 1, "ownerkiln one-zone preset: the coupled three-section plant stays on, the one thermocouple is the mid section by default");
+        TEST_CHECK(c.ok4.one_zone_share[0] == 1.0 && c.ok4.one_zone_share[1] > 0.0 && c.ok4.one_zone_share[2] > 0.0, "ownerkiln one-zone preset: all three element groups are driven by the one relay (every share positive)");
+        p.zones = 3;
+        TEST_CHECK(sim_kiln_preset_owner(&p, &c) && c.zone_count == 3 && !c.ok4.one_zone, "ownerkiln three-zone preset: unchanged (zone_count 3, no one-zone mapping)");
+        p.zones = 2;
+        TEST_CHECK(!sim_kiln_preset_owner(&p, &c), "ownerkiln: a two-zone mapping is refused (no valid mapping)");
+        p.zones = 1;
+#ifdef _WIN32
+        _putenv_s("KILN_OWNERKILN_ONEZ_TC", "top");
+#else
+        setenv("KILN_OWNERKILN_ONEZ_TC", "top", 1);
+#endif
+        TEST_CHECK(sim_kiln_preset_owner(&p, &c) && c.zone_count == 1 && c.ok4.tc_node == 2, "ownerkiln one-zone preset: the thermocouple switch picks the top section");
+#ifdef _WIN32
+        _putenv_s("KILN_OWNERKILN_ONEZ_TC", "nowhere");
+#else
+        setenv("KILN_OWNERKILN_ONEZ_TC", "nowhere", 1);
+#endif
+        TEST_CHECK(!sim_kiln_preset_owner(&p, &c), "ownerkiln one-zone preset: an unknown thermocouple position is refused");
+        sim_kiln_cfg_t c3;
+        TEST_CHECK(sim_kiln_preset_ownerkiln_from(sim_ownerkiln_params_default(), &c3) && !sim_kiln_ownerkiln_make_one_zone(&c3, 3) && c3.zone_count == 3, "ownerkiln: make_one_zone refuses a thermocouple section outside 0..2 and leaves the cfg untouched");
     }
     printf("sim_ownerkiln: %d checks, %d failed\n", g_test_count, g_test_failures);
     return g_test_failures ? 1 : 0;

@@ -144,6 +144,10 @@ const sim_ownerkiln_params_t *sim_ownerkiln_params_default(void);
 /* name = low | nom | nominal | high | asrun: sets *xgrow, *hiloss (DESIGN brackets 0.10 / 0.85, 0.18 / 1.0, 0.30 / 1.2, 1.0 / 1.0). */
 bool sim_ownerkiln_bracket(const char *name, double *xgrow, double *hiloss);
 bool sim_kiln_preset_ownerkiln_from(const sim_ownerkiln_params_t *q, sim_kiln_cfg_t *out);
+/* ONEZ-PLANT (docs/sim/OWNERKILN_MODEL.md "One-zone variant"): turn a three-zone ownerkiln cfg (sim_kiln_preset_ownerkiln_from, zone[].plant.heater_power_w set) into the TRUE one-zone plant: the same
+ * coupled physics with all three element groups and the three sections, ONE engine zone (zone_count 1), ONE relay duty driving every group, ONE thermocouple at section tc_node (0 bottom, 1 mid, 2 top).
+ * Refuses (false, cfg untouched) a cfg that is not a three-zone ok4 cfg, a tc_node outside 0..2 or a non-positive bottom power. */
+bool sim_kiln_ownerkiln_make_one_zone(sim_kiln_cfg_t *cfg, int tc_node);
 void sim_kiln_owner_params_real(sim_kiln_owner_params_t *p, sim_owner_real_t variant);
 
 /* The bench's logged FOPDT + cross-gain matrix (sim_measured_zone_constants.h)
