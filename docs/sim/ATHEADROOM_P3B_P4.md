@@ -104,3 +104,21 @@ No time-based rule measured can both move nom and spare the healthy presets: two
 - Sensors-on and -off rows of Part A were run with sensors on only (per the brief) plus the sensors-off `fire` rows for the A candidates.
 - Hand re-apply: the HR-C patch's `az_dwell_finish` hunk was re-applied by hand; the dwell print now also shows `wmean`.
 - No target build, no stack or DRAM measurement, no negative test (nothing shipped).
+
+## 4. P3b was built, reviewed and NOT ADOPTED (2026-12-25)
+Built: stationary when the window means differ by at most max(2 % of the last mean, 0.005 duty). Patch text: `data/atheadroom/p3b_build/p3b_floor_not_adopted.patch.txt`; floor scan 0.0050 to 0.0090: `data/atheadroom/p3b_build/ownerkiln_3zone_scan_summary.txt`. The standard sims were byte-identical at 0.0050 and the high bracket's cone 6 level result (test at 931 C) became saveable on request. An independent review then fired that result, which the measurement above had not done. Host-simulated, extrapolated above 600 C. Cone error bottom / mid / top:
+
+| High bracket, set | Sensors | Cone 6 | Cone 04 |
+|---|---|---|---|
+| cone 6 level, newly saveable | on | -5.66 / -5.81 / -6.98 | +0.12 / 0.00 / -0.22 in 18 h 51 min |
+| default level (saveable today) | on | -5.01 / -5.04 / -6.34 | +0.22 / +0.14 / -0.11 in 17 h 24 min |
+| cone 6 level, newly saveable | off | guard 1 fault at 13 h 03 min | **guard 1 fault at 17 h 36 min** |
+| default level (saveable today) | off | guard 1 fault at 13 h 35 min | finishes in 17 h 24 min, +0.22 / +0.14 / -0.11 |
+
+Reasons for the ruling:
+1. The refusal protects the user. The new set is worse than the default-level set in every column, and without current sensors it faults a cone 04 firing that the default-level set finishes. The accepted middle zone's whole model is poor (tau 65,145 s against 48,341 s), not only its hold duty.
+2. The zone was not settled: it counted as converged with its last window mean (0.2193) and its fit (0.2052) 6.9 % apart and was still falling. The 3 % agreement test is applied only to unconverged zones.
+3. The result depends on noise: refused again at 0.1 C reading noise, accepted at 0 and 0.3 C.
+4. Low test levels get worse. Over 16 presets at 150 to 700 C, 41 of 576 rows change; the worst-zone K error grows by more than 0.5 point in 19 and improves in 3, and these results are stored without a request (`size_6h_2z` at 400 C: dwell 3 h 30 min to 2 h 10 min, K error +4.5 % to +8.3 %). The standard sims test only high levels and did not show it.
+
+If this is taken up again: let a floor act only at the 4 h dwell maximum or the 16 h cap, require the 3 % agreement of any zone that passes through it, and fire the result before proposing it.
