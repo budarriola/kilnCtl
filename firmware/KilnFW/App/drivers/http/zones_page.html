@@ -3964,7 +3964,13 @@ function azSaveOnRequest(p) {
 }
 /* atbudget2: a saveable budget run (the climb ran out of time, the relay step was skipped for it) gets ONE note naming the stated level and the level used. */
 var AZ_FALLBACK_NOTE = 'The relay test gave gains outside the safe range for at least one zone, so all zones use gains from the hold measurement only. They were not cross-checked by the relay test and can be less accurate. Save them if you want to use them.'; /* ATBOUND rule FB: every zone carries the result flag relay_fallback */
+/* ATHEADROOM P2: a zone whose dwell was stationary but whose hold power had not converged carries the result flag unconverged (its hold value is the average of the last part of the hold). */
+var AZ_UNCONV_NOTE = 'One zone\'s hold power was still drifting at the end of the hold, so its value is the average of the last part of the hold. Its gains can be less accurate.';
+var AZ_UNCONV_SAVE_NOTE = 'These gains are not applied automatically. You can save them, or discard them and run again.';
+function azUnconvZones(p) { return Object.keys(p.results || {}).filter(function (z) { return (p.results[z].flagNames || []).indexOf('unconverged') >= 0; }).map(function (z) { return Number(z) + 1; }); }
 function azSaveNote(p) {
+  var uz = azUnconvZones(p);
+  if (uz.length && Object.keys(p.results || {}).every(function (z) { return p.results[z].kind === 'full' || p.results[z].kind === 'none'; })) return AZ_UNCONV_SAVE_NOTE; /* a relay result: the relay did run, only the hold power drifted */
   if (Object.keys(p.results || {}).some(function (z) { return (p.results[z].flagNames || []).indexOf('relay_fallback') >= 0; })) return AZ_FALLBACK_NOTE;
   if (p.flagNames.indexOf('t_test_budget') < 0 || p.tStatedC === null || p.tTestC === null) return AZ_SAVE_ON_REQUEST_NOTE;
   var y = azTempText(p.tTestC, p.unit);
@@ -4162,6 +4168,8 @@ function azResultsHtml(p, esc) {
     if (nl2.length) h += '<p>Note: no loss model for zone ' + nl2.join(', ') + ' (the dwell could not refit it exactly). Accept saves one K for that zone, used at every temperature, so its hold feedforward is less accurate away from the test temperature.</p>';
     var lw = zs.filter(function (z) { return p.results[z].flagNames.indexOf('refused_loop_weak') >= 0; }).map(function (z) { return Number(z) + 1; });
     if (lw.length) h += '<p>Note: zone ' + lw.join(', ') + ' needs the relay test for usable gains (its no-relay gains were refused as too weak); ' + azLoopWeakHint(p) + ' No zone\'s gains are saved; the current gains stay.</p>';
+    var uc = azUnconvZones(p);
+    if (uc.length) h += '<p>Note: zone ' + uc.join(', ') + ': ' + AZ_UNCONV_NOTE + '</p>';
     var kc = zs.filter(function (z) { return p.results[z].flagNames.indexOf('kp_clamped') >= 0; }).map(function (z) { return Number(z) + 1; });
     if (kc.length) h += '<p>Note: gains limited for zone ' + kc.join(', ') + ': the measured gain was above the safe limit, so a lower gain is stored. The zone may respond a little more slowly. No action needed.</p>';
     if (lc.length) h += '<p>Note: low confidence for zone ' + lc.join(', ') + ' (the three gain estimates disagree by more than 2x, or the zones heater weights differ by more than 1.3x). The gains are accepted and are the middle estimate, capped at the relay point; check how the firing tracks.</p>';

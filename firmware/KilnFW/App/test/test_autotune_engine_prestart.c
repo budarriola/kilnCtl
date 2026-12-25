@@ -8429,6 +8429,7 @@ static void ckpt_clamp_cases(void)
 }
 
 static void test_e3p_result(void);
+static void test_athr_p2_unconverged(void);
 static void test_e5_accept_wrapper(void);
 static void test_az_first_heat_note(void);
 static void test_az_persist_engine(void);
@@ -8636,6 +8637,7 @@ void run_test_autotune_engine_prestart(void)
     test_atrelay_ct_single_zone();
     test_e3p_refusals_and_bounds();
     test_e3p_result();
+    test_athr_p2_unconverged();
     test_e5_accept_wrapper();
     test_az_persist_engine();
     test_az_persist_review_fixes();
@@ -13359,6 +13361,43 @@ static void test_e3p_result(void)
             for (int z = 0; z < 3; z++) same = same && g->rs[z].kind == AUTOTUNE_AZ_RES_SKIPPED && fabs((double)f->rs[z].kp - (double)g->rs[z].kp) <= 1e-6 * fabs((double)g->rs[z].kp) && fabs((double)f->rs[z].ti_s - (double)g->rs[z].ti_s) <= 1e-6 * fabs((double)g->rs[z].ti_s);
             TEST_CHECK(same, "FB: the fall-back gains equal the no-relay (hold-only) result of the same data, relative 1e-6");
             free(g);
+            {   /* ATHEADROOM P2: a zone with an unconverged hold duty (w->dz_unconv) carries UNCONVERGED, and the run is saveable on request only */
+                az_ws_t *u = e3p_copy(snap);
+                e3p_synth_relay(u, K, tau, L, 0.54, 0.1, 1.0);
+                u->flags = run0;
+                u->dz_unconv = 0u;
+                az_result_build(u, true);
+                az_result_t b0[3];
+                memcpy(b0, u->rs, sizeof(b0));
+                bool p2_ok = u->flags == run0 && !autotune_az_flags_save_on_request(u->flags) && autotune_az_flags_accept_ok(u->flags);
+                for (int z = 0; z < 3; z++) p2_ok = p2_ok && u->rs[z].kind == AUTOTUNE_AZ_RES_FULL && (u->rs[z].flags & AUTOTUNE_AZ_RF_UNCONVERGED) == 0u;
+                TEST_CHECK(p2_ok, "P2: no unconverged zone: FULL x3, no flag, the run flags untouched, accept-ok on its own (today's result)");
+                u->flags = run0;
+                u->dz_unconv = 0x02u;
+                az_result_build(u, true);
+                p2_ok = (u->flags & AUTOTUNE_AZ_FLAG_RELAY_SKIPPED) != 0u && (u->flags & AUTOTUNE_AZ_FLAG_RELAY_DONE) != 0u && autotune_az_flags_save_on_request(u->flags) && autotune_az_flags_accept_ok(u->flags);
+                for (int z = 0; z < 3; z++) {
+                    p2_ok = p2_ok && u->rs[z].kind == AUTOTUNE_AZ_RES_FULL && u->rs[z].kp == b0[z].kp && u->rs[z].ti_s == b0[z].ti_s &&
+                            ((u->rs[z].flags & AUTOTUNE_AZ_RF_UNCONVERGED) != 0u) == (z == 1) && (u->rs[z].flags & ~AUTOTUNE_AZ_RF_UNCONVERGED) == (b0[z].flags & ~AUTOTUNE_AZ_RF_UNCONVERGED);
+                }
+                TEST_CHECK(p2_ok, "P2: zone 1 unconverged: only zone 1 carries UNCONVERGED, the kinds and gains are as without it, the run is RELAY_SKIPPED (on request only), RELAY_DONE kept");
+                /* an unconverged zone together with a bounds refusal: the fall-back still rebuilds every zone and both flags are carried */
+                u->flags = run0;
+                u->dw_w[2] = w2 * 10.0;
+                u->dz_unconv = 0x02u;
+                az_result_build(u, true);
+                p2_ok = (u->flags & AUTOTUNE_AZ_FLAG_RELAY_SKIPPED) != 0u && autotune_az_flags_save_on_request(u->flags);
+                for (int z = 0; z < 3; z++) p2_ok = p2_ok && u->rs[z].kind == AUTOTUNE_AZ_RES_SKIPPED && (u->rs[z].flags & fbf) != 0u && ((u->rs[z].flags & AUTOTUNE_AZ_RF_UNCONVERGED) != 0u) == (z == 1);
+                TEST_CHECK(p2_ok, "P2: unconverged zone 1 plus a bounds refusal: the fall-back still rebuilds all zones (relay_fallback on each) and zone 1 also carries UNCONVERGED");
+                /* a refused run flags nothing and does not set the run flag */
+                u->flags = run0 | AUTOTUNE_AZ_FLAG_REACH_STOP;
+                u->dw_w[2] = w2;
+                u->dz_unconv = 0x07u;
+                az_result_build(u, true);
+                TEST_CHECK(u->rs[1].kind == AUTOTUNE_AZ_RES_REFUSED && ((u->rs[0].flags | u->rs[1].flags | u->rs[2].flags) & AUTOTUNE_AZ_RF_UNCONVERGED) == 0u && (u->flags & AUTOTUNE_AZ_FLAG_RELAY_SKIPPED) == 0u,
+                           "P2: a refused result is never flagged UNCONVERGED and does not set the run flag");
+                free(u);
+            }
             /* only zone 0 out of bounds also triggers (any zone, not zone 2 only) */
             e3p_synth_relay(f, K, tau, L, 0.54, 0.1, 1.0);
             f->flags = run0;
@@ -14651,6 +14690,26 @@ static void test_e5_accept_wrapper(void)
             }
             e5_make_done(); /* keep the harness state as the following blocks expect it */
         }
+        {   /* ATHEADROOM P2: the Accept of a result with an unconverged zone: never automatic, stored on request */
+            const uint32_t p2run = base | AUTOTUNE_AZ_FLAG_RELAY_DONE | AUTOTUNE_AZ_FLAG_RELAY_SKIPPED; /* what az_result_build gives such a run */
+            e5_make_done();
+            for (int z = 0; z < 3; z += 2) {
+                s_at.az_res[z].kind = AUTOTUNE_AZ_RES_FULL;
+                s_at.az_res[z].flags = AUTOTUNE_AZ_RF_UNCONVERGED;
+                s_at.az_res[z].kp = 0.02f + 0.01f * (float)z;
+                s_at.az_res[z].ti_s = 3000.0f;
+                s_at.az_res[z].k = 20.0f; s_at.az_res[z].tau_s = 3000.0f; s_at.az_res[z].l_s = 150.0f;
+            }
+            s_at.az_flags = p2run;
+            TEST_CHECK(autotune_az_flags_save_on_request(s_at.az_flags) && s_e5_commit_calls == 0 && s_at.state == AUTOTUNE_ENGINE_DONE && (AUTOTUNE_AZ_ACCEPT_BLOCK_FLAGS & AUTOTUNE_AZ_FLAG_RELAY_SKIPPED) != 0u,
+                       "P2 accept: a result with an unconverged zone is saveable on request and not stored until the owner asks");
+            TEST_CHECK(autotune_engine_accept_allzones(&r) && r.status == AZ_ACC_OK && r.zones_written == 2 && s_e5_commit_calls == 1 && s_e5_plan.res[0].kp == 0.02f && (s_e5_plan.res[0].flags & AUTOTUNE_AZ_RF_UNCONVERGED) != 0u && s_at.state == AUTOTUNE_ENGINE_IDLE,
+                       "P2 accept: on request the result with the unconverged zone is stored");
+            e5_make_done(); /* the same result without the run flag the builder sets is not saveable on request (a dwell-only run needs the request flag), blocked flags alone decide */
+            s_at.az_flags = p2run | AUTOTUNE_AZ_FLAG_NOT_SOAKED;
+            TEST_CHECK(!autotune_engine_accept_allzones(&r) && r.status == AZ_ACC_NOT_ACCEPTABLE && s_e5_commit_calls == 0, "P2 accept: a not-soaked run with the flag set is still blocked");
+            e5_make_done();
+        }
         for (size_t i = 0; i < 13u; i++) { /* every other blocker, with relay-skipped (and with relay-time): blocked, nothing committed, named */
             static const uint32_t other[13] = {AUTOTUNE_AZ_FLAG_REACH_STOP, AUTOTUNE_AZ_FLAG_TEST_STOP, AUTOTUNE_AZ_FLAG_DWELL_NONE, AUTOTUNE_AZ_FLAG_CP_STOP, AUTOTUNE_AZ_FLAG_HOLD_REFUSED,
                                                AUTOTUNE_AZ_FLAG_RELAY_BLOCKED, AUTOTUNE_AZ_FLAG_RELAY_SHORT, AUTOTUNE_AZ_FLAG_RELAY_LIMIT, AUTOTUNE_AZ_FLAG_RELAY_WINDOW,
@@ -14859,6 +14918,98 @@ static void test_e5_accept_wrapper(void)
                    "case 19 second half: the single-zone accept writes that zone only, model_source ISOLATED, other zones untouched, no all-zones commit");
         s_c1_model_source[0] = s_c1_model_source[1] = s_c1_model_source[2] = ZONE_MODEL_SOURCE_ISOLATED;
         s_stub_set_pid_result = false; s_stub_set_model_result = false;
+    }
+}
+
+// ---------------------------------------------------------------------------
+// ATHEADROOM P2: per-zone acceptance of a stationary zone whose fitted hold duty did not converge (az_ws_dwell_acceptable, az_ws_dwell_take_unconverged).
+// ---------------------------------------------------------------------------
+/* kinds: 0 = decayed long ago (stationary), 1 = a late step (its last two windows differ by over 2 %: not stationary). The convergence verdict is the
+ * existing aaz_exp_fit_converged_with (unchanged by P2; a hand-made series that is stationary yet fails it is brittle), so the tests set dz_conv by hand. */
+static void athr_make_dwell(az_ws_t *w, const int kinds[3])
+{
+    uint8_t zi[3] = {0, 1, 2};
+    az_ws_init(w, 3, zi, 25.0f, 25.0f, 835.0f, 1105.0f, 150.0f, 80.0f, 0.0f);
+    w->t_test_c = 1105.0f;
+    w->hold_tau_s = 600.0f;
+    w->dwell_n = AZ_DWELL_N;
+    for (int k = 0; k < 3; k++) {
+        for (uint16_t j = 0; j < AZ_DWELL_N; j++) {
+            const float t = (float)j * 10.0f;
+            float u;
+            if (kinds[k] == 0) u = 0.60f + 0.05f * expf(-t / 600.0f) + 0.001f * sinf((float)j * 0.7f);
+            else u = 0.60f + 0.05f * expf(-t / 600.0f) + (j >= 1430u ? 0.15f : 0.0f);                           /* a late step: its last two windows differ by over 10 %: not stationary */
+            w->dwell_u[k][j] = u;
+        }
+    }
+    for (int k = 0; k < 3; k++) az_ws_dwell_fit_one(w, (uint8_t)k);
+}
+
+/* the mean of the last n samples of zone k's dwell */
+static double athr_tail_mean(const az_ws_t *w, int k, int n)
+{
+    double m = 0.0;
+    for (int j = (int)w->dwell_n - n; j < (int)w->dwell_n; j++) m += (double)w->dwell_u[k][j];
+    return m / (double)n;
+}
+
+static void test_athr_p2_unconverged(void)
+{
+    TEST_SECTION("ATHEADROOM P2: a stationary zone whose hold duty did not converge no longer makes the dwell NOT_SOAKED");
+    static az_ws_t w;
+    {   /* one zone (1) stationary and unconverged, the others converged */
+        const int kinds[3] = {0, 0, 0};
+        athr_make_dwell(&w, kinds);
+        w.dz_conv[1] = false;  /* zone 1: stationary, but its fitted hold duty did not converge */
+        w.dz_uinf[1] = 0.62;   /* the extrapolated fit that did not converge (the window mean is 0.600) */
+        printf("  P2 dwell: ok %d%d%d soaked %d%d%d conv %d%d%d uinf %.4f %.4f %.4f wmean %.4f %.4f %.4f\n", w.dz_ok[0], w.dz_ok[1], w.dz_ok[2], w.dz_soaked[0], w.dz_soaked[1], w.dz_soaked[2],
+               w.dz_conv[0], w.dz_conv[1], w.dz_conv[2], w.dz_uinf[0], w.dz_uinf[1], w.dz_uinf[2], w.dz_wmean[0], w.dz_wmean[1], w.dz_wmean[2]);
+        TEST_CHECK(w.dz_ok[0] && w.dz_ok[1] && w.dz_ok[2] && w.dz_soaked[0] && w.dz_soaked[1] && w.dz_soaked[2] && w.dz_conv[0] && !w.dz_conv[1] && w.dz_conv[2] && w.dz_wmean[1] > 0.59 && w.dz_wmean[1] < 0.61,
+                   "P2 setup: zones 0 and 2 stationary and converged, zone 1 stationary and not converged, every stationary zone has a window mean");
+        TEST_CHECK(!az_ws_dwell_soaked(&w) && az_ws_dwell_acceptable(&w), "P2: not every zone converged (the dwell does not stop early), but the dwell is acceptable (soaked at the end)");
+        const double u1 = w.dz_uinf[1];
+        az_ws_dwell_fit_one(&w, 1); /* refit last so dz.fit[0] holds zone 1's tau (and dz_uinf[1] is the fit again: put the unconverged value back) */
+        w.dz_conv[1] = false;
+        w.dz_uinf[1] = u1;
+        const double tau_w = (double)w.hold_tau_s > (double)AZ_BAND_SAMPLES * 10.0 / AAZ_STATIONARY_WIN_OF_TAU ? (double)w.hold_tau_s : (double)AZ_BAND_SAMPLES * 10.0 / AAZ_STATIONARY_WIN_OF_TAU;
+        const double tau_f = (double)w.dz.fit[0].tau_s > tau_w ? (double)w.dz.fit[0].tau_s : tau_w;
+        const int win = (int)ceil(AAZ_STATIONARY_WIN_OF_TAU * tau_f / 10.0);
+        const double want = athr_tail_mean(&w, 1, win);
+        TEST_CHECK(fabs(w.dz_wmean[1] - want) <= 1e-9, "P2: the stored window mean is the mean of the last stationarity window (0.3 x max(tau, floor))");
+        const double u0 = w.dz_uinf[0], u2 = w.dz_uinf[2];
+        az_ws_dwell_take_unconverged(&w);
+        TEST_CHECK(w.dz_unconv == 0x02u && fabs(w.dz_uinf[1] - want) <= 1e-9 && fabs(w.dz_uinf[1] - u1) > 1e-6 && w.dz_uinf[0] == u0 && w.dz_uinf[2] == u2,
+                   "P2: only the unconverged zone is flagged and takes the last-window mean as its hold duty (a converged zone keeps its fitted u_inf)");
+        TEST_CHECK(az_ws_dwell_result(&w) && fabs(w.dw_k[1] - (1105.0 - 25.0) / want) <= 1e-9 * w.dw_k[1] && fabs(w.dw_w[1] - want / ((w.dz_uinf[0] + want + w.dz_uinf[2]) / 3.0)) <= 1e-9,
+                   "P2: K_i = (T_test - T_amb) / window mean and the weight are built from the window mean");
+    }
+    {   /* a zone that is not stationary: not acceptable, as today */
+        const int kinds[3] = {0, 1, 0};
+        athr_make_dwell(&w, kinds);
+        TEST_CHECK(w.dz_ok[1] && !w.dz_soaked[1] && w.dz_wmean[1] == 0.0 && !az_ws_dwell_soaked(&w) && !az_ws_dwell_acceptable(&w), "P2: a zone that is not stationary: the dwell is not acceptable (NOT_SOAKED as today)");
+    }
+    {   /* every zone converged: bit-identical to today, no flag */
+        const int kinds[3] = {0, 0, 0};
+        athr_make_dwell(&w, kinds);
+        double u[3];
+        for (int k = 0; k < 3; k++) u[k] = w.dz_uinf[k];
+        TEST_CHECK(az_ws_dwell_soaked(&w) && az_ws_dwell_acceptable(&w), "P2: all converged: soaked and acceptable");
+        az_ws_dwell_take_unconverged(&w);
+        TEST_CHECK(w.dz_unconv == 0u && w.dz_uinf[0] == u[0] && w.dz_uinf[1] == u[1] && w.dz_uinf[2] == u[2], "P2: all converged: no zone flagged, every hold duty is the fitted u_inf, bit for bit");
+    }
+    {   /* all zones stationary and unconverged: acceptable, every zone flagged */
+        const int kinds[3] = {0, 0, 0};
+        athr_make_dwell(&w, kinds);
+        for (int k = 0; k < 3; k++) { w.dz_conv[k] = false; w.dz_uinf[k] = 0.64; }
+        TEST_CHECK(!az_ws_dwell_soaked(&w) && az_ws_dwell_acceptable(&w), "P2: all zones stationary and unconverged: acceptable");
+        az_ws_dwell_take_unconverged(&w);
+        TEST_CHECK(w.dz_unconv == 0x07u && az_ws_dwell_result(&w), "P2: all zones stationary and unconverged: every zone flagged, the dwell result is built");
+    }
+    {   /* a failed fit stays not acceptable */
+        const int kinds[3] = {0, 0, 0};
+        athr_make_dwell(&w, kinds);
+        w.dz_ok[1] = false;
+        TEST_CHECK(!az_ws_dwell_acceptable(&w), "P2: a zone whose fit failed is not acceptable");
     }
 }
 

@@ -1204,6 +1204,7 @@ static AZ_NOINLINE bool az_settle_sample(az_ws_t *w)
 static AZ_NOINLINE void az_dwell_finish(az_ws_t *w, bool soaked, const char *why)
 {
     if (!soaked) w->flags |= AUTOTUNE_AZ_FLAG_NOT_SOAKED;
+    else az_ws_dwell_take_unconverged(w); /* ATHEADROOM P2: a stationary zone whose hold duty did not converge takes its last-window mean */
     if (az_ws_dwell_result(w)) w->flags |= AUTOTUNE_AZ_FLAG_DWELL_DONE;
     else w->flags |= AUTOTUNE_AZ_FLAG_DWELL_NONE;
     if (az_relay_begin(w)) return; /* E3o: hand over to the relay; the run ends from az_relay_tick */
@@ -1318,14 +1319,16 @@ static AZ_NOINLINE bool az_dwell_fit_step(az_ws_t *w)
     az_ws_dwell_fit_one(w, k);
     ESP_LOGI(AT_TAG, "all-zones dwell fit slot %u: %u samples in %u ms", (unsigned)k, (unsigned)w->dwell_n, (unsigned)at_ticks_to_ms(xTaskGetTickCount() - t0));
     if (w->dwell_pending == 0u) {
-        const bool soaked = az_ws_dwell_soaked(w);
+        const bool soaked = az_ws_dwell_soaked(w);          /* every zone converged: the dwell may stop early */
+        const bool accepted = az_ws_dwell_acceptable(w);    /* ATHEADROOM P2: stationary is enough for the run to count as soaked at the end */
         if (w->cap_fin) {
-            az_dwell_finish(w, soaked, "whole-run limit of 16 h reached in the dwell: flagged dwell result");
+            az_dwell_finish(w, accepted, "whole-run limit of 16 h reached in the dwell: flagged dwell result");
             return true;
         }
         if (soaked || w->dwell_n >= AZ_DWELL_N) {
-            az_dwell_finish(w, soaked, soaked ? "dwell measured at T_test (stationary, u_inf converged): K_i and w_i"
-                                              : "dwell ended at the 4 h maximum without settling: flagged not soaked");
+            az_dwell_finish(w, accepted, soaked ? "dwell measured at T_test (stationary, u_inf converged): K_i and w_i"
+                                                : accepted ? "dwell ended at the 4 h maximum, stationary but u_inf not converged: last-window mean hold duty, flagged unconverged"
+                                                           : "dwell ended at the 4 h maximum without settling: flagged not soaked");
             return true;
         }
     }

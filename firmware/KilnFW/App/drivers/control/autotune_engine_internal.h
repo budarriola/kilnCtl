@@ -1398,6 +1398,8 @@ typedef struct az_ws {
     uint8_t  hold_refused;                 /* consecutive hold_now refusals (30 abort the run) */
     bool     dz_ok[AAZ_MAX_ZONES], dz_soaked[AAZ_MAX_ZONES], dz_conv[AAZ_MAX_ZONES];
     double   dz_uinf[AAZ_MAX_ZONES];
+    double   dz_wmean[AAZ_MAX_ZONES];      /* ATHEADROOM P2: the mean delivered duty of the zone's LAST stationarity window (0 = none), the hold duty of an unconverged zone */
+    uint8_t  dz_unconv;                    /* ATHEADROOM P2: bit k: zone k is stationary but its fitted hold duty did not converge: dz_uinf holds the window mean, the result carries UNCONVERGED */
     double   dw_k[AAZ_MAX_ZONES], dw_w[AAZ_MAX_ZONES], dw_kp[AAZ_MAX_ZONES];
     bool     dwell_valid;                  /* K_i, w_i, k' computed (az_ws_dwell_result) */
     uint8_t  aux_mask;                     /* last aux claim mask seen (aux option) */
@@ -1537,6 +1539,8 @@ void  az_ws_dwell_add(az_ws_t *w);
 void  az_ws_dwell_fit_one(az_ws_t *w, uint8_t slot);
 /* True when the stop rule is met: every zone fitted, stationary and converged. */
 bool  az_ws_dwell_soaked(const az_ws_t *w);
+bool  az_ws_dwell_acceptable(const az_ws_t *w);
+void  az_ws_dwell_take_unconverged(az_ws_t *w);
 /* K_i, w_i, the T_test mismatch flag with the exact two-point loss refit, and k' at dwell entry. False (flag DWELL_NONE) when a fit is missing. */
 bool  az_ws_dwell_result(az_ws_t *w);
 /* The dwell window restarts when the aux claim mask changes (aux option): the stores are cleared and the dwell counts again from now. */

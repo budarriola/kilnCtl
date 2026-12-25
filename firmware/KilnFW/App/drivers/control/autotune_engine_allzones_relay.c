@@ -1772,7 +1772,33 @@ static AZ_NOINLINE void az_res_fallback(az_ws_t *w, uint32_t extra)
     w->flags |= AUTOTUNE_AZ_FLAG_RELAY_SKIPPED; /* no relay result is used for the gains (RELAY_DONE stays set): saveable on request */
 }
 
+static AZ_NOINLINE void az_result_build_inner(az_ws_t *w, bool ok_result);
+
+/* ATHEADROOM P2: a zone whose dwell was stationary but whose fitted hold duty did not converge (w->dz_unconv) took the mean of its last stationarity window
+ * as its hold duty. Its result (any kind that carries gains, including the zones rebuilt by the relay fall-back) carries the informational per-zone flag
+ * UNCONVERGED (not in AZ_PERSIST_REFUSED_RF_MASK). Such a result is saveable ON REQUEST only, never automatic: the run gets RELAY_SKIPPED, the one existing
+ * on-request condition, the same way the relay fall-back does (autotune_az_flags_save_on_request then holds; the per-zone kinds and gains are untouched and
+ * RELAY_DONE stays as it was). A refused or empty zone is never flagged. */
+static AZ_NOINLINE void az_res_unconverged(az_ws_t *w)
+{
+    bool any = false;
+    for (uint8_t k = 0; k < w->nz; k++) {
+        if (!(w->dz_unconv & (1u << k))) continue;
+        const uint8_t kd = w->rs[k].kind;
+        if (kd != AUTOTUNE_AZ_RES_FULL && kd != AUTOTUNE_AZ_RES_QUICK && kd != AUTOTUNE_AZ_RES_SKIPPED) continue;
+        w->rs[k].flags |= AUTOTUNE_AZ_RF_UNCONVERGED;
+        any = true;
+    }
+    if (any) w->flags |= AUTOTUNE_AZ_FLAG_RELAY_SKIPPED;
+}
+
 void az_result_build(az_ws_t *w, bool ok_result)
+{
+    az_result_build_inner(w, ok_result);
+    az_res_unconverged(w);
+}
+
+static AZ_NOINLINE void az_result_build_inner(az_ws_t *w, bool ok_result)
 {
     AZ_OUTSIDE_LOCK("result");
     for (uint8_t k = 0; k < AAZ_MAX_ZONES; k++) {

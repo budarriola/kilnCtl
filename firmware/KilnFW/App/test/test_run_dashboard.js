@@ -109,6 +109,16 @@ const J = JSON.stringify;
       m = run('rcModel(' + J(mkr(['dwell_done', 'relay_skipped'])) + ',null,false,false)');
       assert(m.accept && m.text.indexOf(FBN) < 0, 'FB: a plain relay-skipped result shows no fall-back note');
     }
+    { // ATHEADROOM P2: a zone flagged unconverged shows the plain sentence; a relay (full) result has its own save note, never the relay-did-not-run one
+      const UCN = 'One zone\'s hold power was still drifting at the end of the hold, so its value is the average of the last part of the hold. Its gains can be less accurate.';
+      const ucr = [{ zone: 0, kind: 'full', kp: 5, ti_s: 100, flag_names: ['two_point'] }, { zone: 1, kind: 'full', kp: 5, ti_s: 100, flag_names: ['two_point', 'unconverged', 'some_future_flag_z'] }];
+      m = run('rcModel(' + J(mkr(['dwell_done', 'relay_done', 'relay_skipped', 'some_future_flag'], { az_result: ucr })) + ',null,false,false)');
+      assert(m.accept && m.text.indexOf('Zone 2: ' + UCN) >= 0 && m.text.indexOf('These gains are not applied automatically') >= 0 && m.text.indexOf('The relay step did not run') < 0, 'P2: an unconverged zone in a relay result: the sentence, saved on request only, no relay-did-not-run note, a newer flag is harmless');
+      m = run('rcModel(' + J(mkr(['dwell_done', 'relay_skipped'], { az_result: [{ zone: 0, kind: 'skipped', kp: 5, ti_s: 100, flag_names: ['unconverged'] }] })) + ',null,false,false)');
+      assert(m.accept && m.text.indexOf(UCN) >= 0 && m.text.indexOf(NOTE) >= 0, 'P2: a hold-only result keeps the generic note and adds the sentence');
+      m = run('rcModel(' + J(mkr(['dwell_done', 'relay_skipped'])) + ',null,false,false)');
+      assert(m.text.indexOf('hold power was still drifting') < 0, 'P2: no sentence without the flag');
+    }
     m = run('rcModel(' + J(AZ_OK) + ',null,false,false)');
     assert(m.accept && m.text.indexOf('The relay step did not run') < 0, 'atrelay: an accepted result shows no note');
     m = run('rcModel(' + J(mkr(['dwell_done', 'relay_skipped', 'relay_limit'])) + ',null,false,false)');

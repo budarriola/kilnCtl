@@ -803,6 +803,17 @@ AZF_NOINLINE void az_ws_dwell_fit_one(az_ws_t *w, uint8_t k)
         const double span_floor = (double)AZ_BAND_SAMPLES * (double)AAZ_GB_SAMPLE_S / AAZ_STATIONARY_WIN_OF_TAU; /* the window is 0.3 of this: AZ_BAND_SAMPLES samples */
         const double floor_s = (double)w->hold_tau_s > span_floor ? (double)w->hold_tau_s : span_floor;
         w->dz_soaked[k] = aaz_stationary(w->dwd, n, (double)AAZ_GB_SAMPLE_S, w->dz.fit[0].tau_s, floor_s);
+        /* ATHEADROOM P2: the mean of the last stationarity window (the same window aaz_stationary compares: 0.3 of max(tau, floor), at least 6 samples). */
+        w->dz_wmean[k] = 0.0;
+        const double tau_w = floor_s > (double)w->dz.fit[0].tau_s ? floor_s : (double)w->dz.fit[0].tau_s;
+        const int win = (int)ceil(AAZ_STATIONARY_WIN_OF_TAU * tau_w / (double)AAZ_GB_SAMPLE_S);
+        if (w->dz_soaked[k] && win >= 6 && 2 * win <= n) {
+            double m = 0.0;
+            for (int j = n - win; j < n; j++) m += w->dwd[j];
+            m /= (double)win;
+            if (isfinite(m) && m > 0.0) w->dz_wmean[k] = m;
+            else w->dz_soaked[k] = false; /* no usable window mean: fail closed, not stationary */
+        }
     }
 }
 
@@ -812,6 +823,31 @@ bool az_ws_dwell_soaked(const az_ws_t *w)
         if (!w->dz_ok[k] || !w->dz_soaked[k] || !w->dz_conv[k]) return false;
     }
     return true;
+}
+
+/* ATHEADROOM P2, the per-zone acceptance rule, in plain words. The dwell is "soaked" (az_ws_dwell_soaked) when every zone's fit is ok, the zone is
+ * stationary (its last two windows agree within 2 %) AND its fitted hold duty u_inf converged. The run is only "not soaked" now when a zone's fit
+ * failed or a zone is NOT stationary (az_ws_dwell_acceptable). A zone that is stationary and fitted but whose u_inf did not converge keeps the run
+ * soaked: it takes the mean delivered duty of its last stationarity window as its hold duty (instead of the extrapolated u_inf) and carries the
+ * per-zone result flag UNCONVERGED. The dwell itself still runs on to the 4 h maximum while a zone is unconverged (it stops early only when all converge). */
+bool az_ws_dwell_acceptable(const az_ws_t *w)
+{
+    for (uint8_t k = 0; k < w->nz; k++) {
+        if (!w->dz_ok[k] || !w->dz_soaked[k]) return false;
+    }
+    return true;
+}
+
+/* Called when the dwell ends acceptable: every ok + stationary zone whose u_inf did not converge takes its last-window mean as its hold duty. */
+void az_ws_dwell_take_unconverged(az_ws_t *w)
+{
+    w->dz_unconv = 0u;
+    for (uint8_t k = 0; k < w->nz; k++) {
+        if (w->dz_ok[k] && w->dz_soaked[k] && !w->dz_conv[k] && w->dz_wmean[k] > 0.0) {
+            w->dz_uinf[k] = w->dz_wmean[k];
+            w->dz_unconv = (uint8_t)(w->dz_unconv | (1u << k));
+        }
+    }
 }
 
 AZF_NOINLINE bool az_ws_dwell_result(az_ws_t *w)
