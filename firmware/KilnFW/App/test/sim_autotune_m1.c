@@ -369,6 +369,7 @@ static void m1_truth(const sim_kiln_cfg_t *c, m1_out_t *o)
 static unsigned s_m1_cap = 0u;      /* E3o: max simultaneous relays (0 = unlimited) */
 static float s_m1_window_ms = 0.0f; /* E3o: heater window (0 = engine default) */
 static bool s_m1_relay = true;      /* E3o: run the relay phase */
+static bool g_m1_stop_now; /* REAL guard mode (KILN_TUBE_REAL_STOP, sim_tube_study.c): the first guard event ends the run at once; false (default) = count mode */
 static void (*g_m1_relay_tick_hook)(void); /* called once per relay-phase tick on the harness plant (NULL = none) */
 static float s_m1_weld_scale = 1.0f; /* E3r: the welded zone's heater power scale (1 = full power; under 1 = a slow rise) */
 static int s_m1_force_vf = 0;       /* E3r: force the verification window on a healthy kiln: 1 at the first high-to-low flip, 2 at the hottest zone's peak after it */
@@ -427,7 +428,8 @@ static void m1_run(const char *preset, const m1_inject_t *inj, int max_ticks, m1
     int i = 0, pin_run = 0;
     bool killed = false;
     g1at_parse();
-    for (; i < max_ticks && s_at.state == AUTOTUNE_ENGINE_ALLZONES; i++) {
+    g_m1_stop_now = false;
+    for (; i < max_ticks && s_at.state == AUTOTUNE_ENGINE_ALLZONES && !g_m1_stop_now; i++) {
         g_test_stub_tick += 1000u;
         if (inj && i == inj->inject_fault_at) fx_inject_fault(inj->fault_zone);
         if (inj && i == inj->inject_pause_at) fx_inject_pause();

@@ -396,6 +396,7 @@ static void gctx_event(gctx_t *g, double t, int zone, int reason, bool pico, con
         if (g->n_ev > 0) snprintf(g->ev[g->n_ev - 1].detail, sizeof(g->ev[g->n_ev - 1].detail), "ride-through entered (guard 6)");
         return; /* a ride-through entry is not a firing fault */
     }
+    if (getenv("KILN_TUBE_REAL_STOP") && g == &s_bu_g && t >= g->arm_t) g_m1_stop_now = true; /* REAL guard mode (default off): the bring-up / autotune ends at the first guard event */
     if (t >= g->arm_t && !g->tripped) {
         g->tripped = true, g->first_trip_t = t, g->first_reason = reason, g->first_zone = zone, g->first_pico = pico, snprintf(g->first_detail, sizeof(g->first_detail), "%s", detail);
     }

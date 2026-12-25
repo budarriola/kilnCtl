@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Fit the "ownerkiln" sim plant to a logged run, one command (docs/sim/OWNERKILN_MODEL.md).
 
-    python docs/sim/data/ownerkiln/fit_ownerkiln.py <run folder> [--out-dir DIR] [--no-write]
+    python docs/sim/data/ownerkiln/fit_ownerkiln.py <run folder> --out-dir DIR [--write-committed] [--start-from FIT_OUTPUT.txt]
 
 <run folder> holds readings.csv (kiln_run_logger.ps1 output: per zone temp / commanded duty / amps, run_state).
 Round 2: the plant has an outer wall node (K-23 conductivity law); the fits run in parallel (one process each): training bins only with the late climb
@@ -67,25 +67,98 @@ def current_curves(rows, t, temps, amps):
     return out
 
 
-RAW_OFFSETS = {}
+WINDOW_S = 60.0   # heater_window_ms 60000 (snapshot_start.json)
+MIN_ON_S = 10.0   # max(heater_min_on_ms 10000, HEATER_MIN_ON_MS_FLOOR 10000): firmware/KilnFW/App/drivers/control/heater_output.h:49
+MIN_OFF_S = 0.1   # heater_min_off_ms 100
+RELAY_STATS = {}
+
+
+def window_on_rule(duty):
+    """heater_output.c:98-103 (heater_output_duty_ex): on_ms = (uint32)(duty x window_ms); below min_on it is rendered OFF (not rounded up, not carried over);
+    window - on below min_off is rendered full ON. The running min-on hold (heater_output.c:121-131) cannot trigger once every on-time is at least the floor."""
+    if not (duty > 0.0):
+        return 0.0
+    on = math.floor(min(duty, 1.0) * WINDOW_S * 1000.0) / 1000.0
+    if on < MIN_ON_S:
+        return 0.0
+    if WINDOW_S - on < MIN_OFF_S:
+        return WINDOW_S
+    return on
+
+
+def reconstruct_relay(t, duty, relay, running, t_end):
+    """Delivered heater state per 1 s from the logged duty and the logged relay_on samples (polls about 10.6 s apart).
+    1. Window phase: per 20 min chunk, the phase (1 s steps) whose duty-derived windows reproduce most relay samples.
+    2. Per window: the on-time of the rule above; where it contradicts the samples inside the window, the on-time (0, or MIN_ON_S..WINDOW_S in 0.5 s steps) with the
+       fewest mismatches wins (ties: closest to the rule). Returns (on fraction per 1 s second index, share of samples matched, share matched by the rule alone)."""
+    n = int(t_end) + 2
+    on_sec = np.zeros(n)
+    idx = np.where(running & np.isfinite(duty))[0]
+    if len(idx) == 0:
+        return on_sec, 1.0, 1.0
+    tt, dd, rr = t[idx], duty[idx], relay[idx]
+    matched = matched_rule = total = 0
+    chunk = 1200.0
+    for c0 in np.arange(tt[0], tt[-1] + 1.0, chunk):
+        m = (tt >= c0) & (tt < c0 + chunk)
+        if m.sum() < 5:
+            continue
+        tc, dc, rc = tt[m], dd[m], rr[m]
+        # duty at the window start: the last poll at or before it
+        best = None
+        for ph in range(0, int(WINDOW_S)):
+            k = np.floor((tc - ph) / WINDOW_S)
+            starts = k * WINDOW_S + ph
+            j = np.searchsorted(tc, starts, side="right") - 1
+            d_at = np.where(j >= 0, dc[np.clip(j, 0, None)], 0.0)
+            on_t = np.array([window_on_rule(x) for x in d_at])
+            pred = (tc - starts) < on_t
+            score = int((pred == rc).sum())
+            if best is None or score > best[0]:
+                best = (score, ph)
+        ph = best[1]
+        w0 = math.floor((tc[0] - ph) / WINDOW_S)
+        w1 = math.floor((tc[-1] - ph) / WINDOW_S)
+        for w in range(int(w0), int(w1) + 1):
+            s0 = w * WINDOW_S + ph
+            j = np.searchsorted(tc, s0, side="right") - 1
+            d0 = dc[j] if j >= 0 else 0.0
+            rule = window_on_rule(d0)
+            sm = (tc >= s0) & (tc < s0 + WINDOW_S)
+            tau, st = tc[sm] - s0, rc[sm]
+            def mism(on):
+                return int(((tau < on) != st).sum())
+            on = rule
+            total += len(tau)
+            matched_rule += len(tau) - mism(rule)
+            if len(tau) and mism(rule) > 0:
+                cands = [0.0] + list(np.arange(MIN_ON_S, WINDOW_S + 0.01, 0.5))
+                on = min(cands, key=lambda x: (mism(x), abs(x - rule)))
+            matched += len(tau) - mism(on)
+            a, b = max(s0, 0.0), min(s0 + on, n - 1.0)
+            # paint the on interval [s0, s0+on) on the 1 s grid (fractional edge seconds)
+            x = a
+            while x < b:
+                sec = int(math.floor(x))
+                if sec >= n:
+                    break
+                on_sec[sec] += min(b, sec + 1.0) - x
+                x = sec + 1.0
+    return on_sec, (matched / total if total else 1.0), (matched_rule / total if total else 1.0)
+
+
+RAW = {0: "ch2_temp_c", 1: "safety_tc_c", 2: "ch1_temp_c"}  # log zone -> raw channel: top = ch2, mid = safety_tc_c (J7), bottom = ch1
 
 
 def build_dataset(rows):
     t = col(rows, "elapsed_s")
-    temps = {z: col(rows, f"z{z}_temp_c") for z in range(3)}
-    # idle rows (the cool-down) have EMPTY zone columns: fill them from the raw channels. Mapping (checked on the heating rows): log z0 top = ch2, z1 mid = safety_tc_c (J7), z2 bottom = ch1;
-    # the zone value is the raw value plus a per-channel offset (median over the heating rows above 200 C).
-    RAW = {0: "ch2_temp_c", 1: "safety_tc_c", 2: "ch1_temp_c"}
-    global RAW_OFFSETS
-    RAW_OFFSETS = {}
-    for z in range(3):
-        raw = col(rows, RAW[z])
-        both = np.isfinite(raw) & np.isfinite(temps[z]) & (temps[z] > 200.0)
-        off = float(np.median(temps[z][both] - raw[both])) if both.sum() > 20 else 0.0
-        RAW_OFFSETS[z] = off
-        fill = ~np.isfinite(temps[z]) & np.isfinite(raw)
-        temps[z] = np.where(fill, raw + off, temps[z])
+    # Round 3: the fit target is the RAW thermocouple channel for every row, heating and cooling, with no offset. The log's z*_temp_c columns are the firmware's
+    # lag-compensated readings (zone = raw + 60 s x slope, residual 0.1 C), which the plant does not model (the closed-loop harnesses add the compensation themselves).
+    temps = {z: col(rows, RAW[z]) for z in range(3)}
     duty = {z: np.nan_to_num(col(rows, f"z{z}_duty"), nan=0.0) for z in range(3)}
+    duty_cmd = {z: col(rows, f"z{z}_duty") for z in range(3)}
+    relay_on = {z: np.array([r.get(f"z{z}_relay_on") == "True" for r in rows]) for z in range(3)}
+    running = np.array([r.get("run_state", "") == "running" for r in rows])
     amps = {z: col(rows, f"z{z}_amps") for z in range(3)}
     states = [r.get("run_state", "") for r in rows]
     cur = current_curves(rows, t, temps, amps)
@@ -101,6 +174,11 @@ def build_dataset(rows):
         elif seen and s != "running" and s != "":
             t_stop = t[i]
             break
+    global ON_SEC, RELAY_STATS
+    ON_SEC = {}
+    for lz in range(3):
+        ON_SEC[lz], mt, mr = reconstruct_relay(t, duty_cmd[lz], relay_on[lz], running, t[-1])
+        RELAY_STATS[lz] = (mt, mr)
     nb = int((t[-1] - t0) // BIN_S)
     recs = []
     for b in range(nb):
@@ -108,14 +186,16 @@ def build_dataset(rows):
         m = (t >= lo) & (t < hi)
         if not m.any():
             continue
-        row = {"t": (b + 0.5) * BIN_S, "cool": 1 if (t_stop is not None and lo >= t_stop) else 0, "hold": 0}
+        row = {"t": (b + 0.5) * BIN_S, "cool": 1 if (t_stop is not None and 0.5 * (lo + hi) >= t_stop) else 0, "hold": 0}  # the bin that holds the stop is heating or cooling by its centre
         for sz in range(3):
             lz = LOG_ZONE[sz]
             T = temps[lz][m]
             Tm = float(np.nanmean(T)) if np.isfinite(T).any() else -999.0
             i_hot, xs, ys = cur[lz]
             ratio = np.interp(np.where(np.isfinite(T), T, 0.0), xs, ys)
-            row[f"d{sz}"] = float(np.mean(duty[lz][m] * ratio))
+            row[f"d{sz}"] = float(np.mean(duty[lz][m] * ratio))   # commanded duty x I(T)/I_hot (kept for the comparison table)
+            row[f"c{sz}"] = row[f"d{sz}"]
+            row[f"d{sz}"] = float(np.mean(ON_SEC[lz][int(round(lo)) : int(round(hi))]) * np.mean(ratio)) # DELIVERED fraction from the relay reconstruction x I(T)/I_hot: the heat input of the fit
             row[f"tc{sz}"] = Tm
         row["elapsed"] = lo
         recs.append(row)
@@ -130,9 +210,32 @@ def write_replay(recs, cur, t0, t_stop, path, run_dir):
     with open(path, "w", newline="\n") as f:
         f.write("t_s,duty_bot,duty_mid,duty_top,tc_bot,tc_mid,tc_top,cool,holdout\n")
         f.write("# ownerkiln replay data, %.0f s bins of %s (log elapsed %.0f s = t 0; stop at log elapsed %s s). Generated by fit_ownerkiln.py\n" % (BIN_S, os.path.basename(os.path.normpath(run_dir)), t0, "none" if t_stop is None else "%.0f" % t_stop))
-        f.write("# duty = commanded duty x I(T) / I_hot per zone (I_hot bottom/mid/top %.2f / %.2f / %.2f A); zone order bottom, mid, top\n" % (cur[2][0], cur[1][0], cur[0][0]))
+        f.write("# duty = DELIVERED on-fraction (heater window rebuilt from the relay_on samples and the logged duty with the firmware rendering rule) x I(T) / I_hot per zone (I_hot bottom/mid/top %.2f / %.2f / %.2f A); zone order bottom, mid, top\n" % (cur[2][0], cur[1][0], cur[0][0]))
         for r in recs:
             f.write("%.0f,%.4f,%.4f,%.4f,%.2f,%.2f,%.2f,%d,%d\n" % (r["t"], r["d0"], r["d1"], r["d2"], r["tc0"], r["tc1"], r["tc2"], r["cool"], r["hold"]))
+
+
+def energy_table(rows, recs, cur):
+    """Delivered energy per hour (kWh, three zones together and per zone) by the two methods: duty x I_hot x 240 V and the relay-based reconstruction x I(T) x 240 V."""
+    out = ["ENERGY duty-based (commanded duty x I(T) x 240 V) against relay-based (rebuilt heater windows x I(T) x 240 V), kWh per elapsed hour; hold = data time 5800 to 9400 s"]
+    out.append("ENERGY relay reconstruction: share of relay_on samples reproduced (all rule-derived windows / after the relay-wins correction) bottom %.3f / %.3f, mid %.3f / %.3f, top %.3f / %.3f" % (
+        RELAY_STATS[2][1], RELAY_STATS[2][0], RELAY_STATS[1][1], RELAY_STATS[1][0], RELAY_STATS[0][1], RELAY_STATS[0][0]))
+    pw = [cur[LOG_ZONE[z]][0] * 240.0 for z in range(3)]
+    def tot(lo, hi, key):
+        e = np.zeros(3)
+        for r in recs:
+            if lo <= r["t"] < hi:
+                for z in range(3):
+                    e[z] += r[key + str(z)] * pw[z] * BIN_S / 3.6e6
+        return e
+    spans = [(h * 3600.0, (h + 1) * 3600.0) for h in range(int(recs[-1]["t"] // 3600.0) + 1)] + [(5800.0, 9400.0), (0.0, 1.0e9)]
+    for lo, hi in spans:
+        a, b = tot(lo, hi, "c"), tot(lo, hi, "d")
+        if a.sum() < 0.005 and b.sum() < 0.005:
+            continue
+        name = "all" if hi > 1e8 else ("hold 5800-9400 s" if lo == 5800.0 else "hour %d" % (lo // 3600))
+        out.append("ENERGY %-17s duty-based %6.3f kWh (bot %.3f mid %.3f top %.3f) | relay-based %6.3f kWh (bot %.3f mid %.3f top %.3f) | relay / duty %.3f" % (name, a.sum(), *a, b.sum(), *b, b.sum() / a.sum() if a.sum() > 0 else float("nan")))
+    return out
 
 
 def ps(args, **kw):
@@ -227,9 +330,10 @@ def hold_report(out):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("run_dir")
-    ap.add_argument("--out-dir", default=r"C:\wt\kilnmodel_out\fit")
-    ap.add_argument("--iters", default="60")
-    ap.add_argument("--no-write", action="store_true", help="do not touch the committed .inc / csv files")
+    ap.add_argument("--out-dir", required=True, help="output folder (fits, builds, report); nothing is written to the repo without --write-committed")
+    ap.add_argument("--iters", default="400")
+    ap.add_argument("--write-committed", action="store_true", help="write the committed .inc / csv files (default: only the output folder)")
+    ap.add_argument("--start-from", default=None, help="a values .inc to start from instead of the committed one (the start chain is recorded in the report)")
     a = ap.parse_args()
     os.makedirs(a.out_dir, exist_ok=True)
     rows = read_log(a.run_dir)
@@ -238,15 +342,19 @@ def main():
     write_replay(recs, cur, t0, t_stop, csv_path, a.run_dir)
     n_cool = sum(r["cool"] for r in recs)
     print("bins %d (heating %d, cooling %d, hold-out %d), stop at log elapsed %s" % (len(recs), len(recs) - n_cool, n_cool, sum(r["hold"] for r in recs), t_stop))
-    print("cool-down raw-channel offsets (zone minus raw, C) top/mid/bottom: %.2f / %.2f / %.2f (top = ch2, mid = safety_tc_c, bottom = ch1)" % (RAW_OFFSETS[0], RAW_OFFSETS[1], RAW_OFFSETS[2]))
     print("hot on-currents bottom/mid/top: %.2f / %.2f / %.2f A" % (cur[2][0], cur[1][0], cur[0][0]))
     exe, _ = build(os.path.join(a.out_dir, "build"))
     pbase = ",".join("%.1f" % (cur[LOG_ZONE[z]][0] * 240.0) for z in range(3))
-    report = power_check(rows, cur)
+    report = power_check(rows, cur) + energy_table(rows, recs, cur)
+    import hashlib
+    report.append("START CHAIN: %s" % ("from %s (sha1 %s)" % (a.start_from, hashlib.sha1(open(a.start_from, "rb").read()).hexdigest()[:12]) if a.start_from else "the committed sim_ownerkiln_values.inc (sha1 %s) plus 4 fixed splits (st[] in sim_ownerkiln.c)" % hashlib.sha1(open(os.path.join(TESTDIR, "sim_ownerkiln_values.inc"), "rb").read()).hexdigest()[:12]))
     # three fits in parallel, one process each: (1) the late climb held out, (2) the cool-down held out, (3) every bin (the committed plant)
     jobs = {}
     for tag, ho in (("fit1_climb_holdout", "1"), ("fit2_cooldown_holdout", "2"), ("fit3_all", "0")):
         env = dict(os.environ)
+        if a.start_from:
+            env["OK_START"] = os.path.abspath(a.start_from)
+            env["OK_STARTS"] = "1"
         env.update({"OK_FIT": "1", "OK_HOLDOUT": ho, "OK_DATA": csv_path, "OK_ITERS": a.iters, "OK_DUMP": "1", "OK_PBASE": pbase})
         jobs[tag] = subprocess.Popen([exe], stdout=open(os.path.join(a.out_dir, tag + ".txt"), "w"), stderr=subprocess.STDOUT, env=env)
         print("started", tag, "pid", jobs[tag].pid, flush=True)
@@ -274,8 +382,10 @@ def main():
     tol = "/* GENERATED by fit_ownerkiln.py: RMS x 1.25 + 0.3 C and worst x 1.25 + 1.0 C of the committed fit's residuals over every bin (index 0 heating, 1 cooling; zones bottom, mid, top) */\n"
     tol += "static const double k_ok_tol_rms[2][3] = {%s};\n" % ", ".join("{%s}" % ", ".join("%.1f" % v for v in tol_rms[c]) for c in range(2))
     tol += "static const double k_ok_tol_max[2][3] = {%s};\n" % ", ".join("{%s}" % ", ".join("%.1f" % v for v in tol_max[c]) for c in range(2))
-    if a.no_write:
-        print("--no-write: the committed files are untouched; the fit result is in", a.out_dir)
+    if not a.write_committed:
+        open(os.path.join(a.out_dir, "sim_ownerkiln_values.inc"), "w", newline="\n").write("/* GENERATED by docs/sim/data/ownerkiln/fit_ownerkiln.py. Do not edit by hand. */\n" + inc.group(1))
+        open(os.path.join(a.out_dir, "sim_ownerkiln_tol.inc"), "w", newline="\n").write(tol)
+        print("committed files untouched (no --write-committed); the fit result is in", a.out_dir)
     else:
         shutil.copyfile(csv_path, os.path.join(HERE, "ownerkiln_replay.csv"))
         open(os.path.join(TESTDIR, "sim_ownerkiln_values.inc"), "w", newline="\n").write("/* GENERATED by docs/sim/data/ownerkiln/fit_ownerkiln.py. Do not edit by hand. */\n" + inc.group(1))

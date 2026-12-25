@@ -488,7 +488,7 @@ static bool rx_fire(const rx_row_t *row, rx_fault_t fault, int fault_zone, float
     p.c_tot_j_per_c *= s_ctot_x_sc; /* finshort: the self-check's pinned guard 4 finish-short row (1.0 everywhere else) */
     if (getenv("RX_CTOT_X")) p.c_tot_j_per_c *= (float)atof(getenv("RX_CTOT_X")); /* capg4 study (sim only): thermal mass times this factor, after the variant and RX_FILE value */
     if (!sim_kiln_preset_owner(&p, &s_pc)) { printf("preset failed\n"); return false; }
-    for (int i = 0; i < nz; i++) s_pc.zone[i].plant.heater_power_w /= (float)rx_ct_of_t(1105.0);
+    for (int i = 0; i < s_pc.zone_count; i++) s_pc.zone[i].plant.heater_power_w /= (float)rx_ct_of_t(1105.0);
     s_pc.sensor_noise_c = 0.3f;
     /* stuckhold robustness switches (default off): RX_NOISE_C=<p2p C> replaces the 0.3 C sensor noise; RX_SUPPLY_AMP=<f> [RX_SUPPLY_SEED=<n>] turns on the plant's mains random walk (std f after 1 h, clamped +-2f) */
     if (getenv("RX_NOISE_C")) s_pc.sensor_noise_c = (float)atof(getenv("RX_NOISE_C"));
