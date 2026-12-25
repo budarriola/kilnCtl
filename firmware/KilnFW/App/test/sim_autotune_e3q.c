@@ -729,7 +729,7 @@ static double s_pool_over_x, s_pool_under_x, s_pool_nl_x; /* pooled M1 - ORACLE 
 static int s_pool_nl_n;
 static int s_pool_over_n;
 typedef struct {
-    int n_run, n_done, n_dwell, n_cp_stop, n_reach_stop, n_abort, n_onezone, n_cap, n_notruth, n_unsoaked, n_unsoaked_ref, n_relay_time, n_budget, n_unacc_fired;
+    int n_run, n_done, n_dwell, n_cp_stop, n_reach_stop, n_abort, n_onezone, n_cap, n_notruth, n_unsoaked, n_unconverged, n_unsoaked_ref, n_relay_time, n_budget, n_unacc_fired;
     int n_cls_acc, n_cls_sor, n_cls_ref; /* atrelay: fired runs by the production predicates: plain accepted / saveable on request / refused */
     double sor_over_x, sor_over_max, sor_under_x; /* saveable-on-request runs: sum and worst of M1 - ORACLE excess hold overshoot, sum of the undershoot excess (report only) */
     int bud_fired, bud_trip_m, bud_trip_o, bud_bu_trips; /* E3v: closed-loop and bring-up numbers of the T_TEST_BUDGET runs: report only, kept out of the gated sums */
@@ -853,6 +853,7 @@ static const e3q_shift_t k_shift[] = {
     {"small_tau15_b20", "bringup_g3", 5.0000, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
     {"small_tau30_b50", "bringup_g3", 5.0000, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
     {"small_tau30_pwr1p5", "bringup_g3", 5.0000, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
+    {"small_tau60_pwr1p5", "unconverged_runs", 1.0000}, /* AT-HEADROOM P2: the one seed (4) with a stationary zone whose hold duty did not converge, pinned at its measured count */
     /* E3Q_REMOVED small_tau60_pwr1p5|unsoaked_runs: AT-HEADROOM P2 (coordinator ruling 2026-12-25): the one seed that ended not soaked (a stationary zone whose hold duty did not converge) is now soaked and flagged unconverged; the bound was 1.0000, stricter table now (0). */
     {"small_tau60_pwr1p5", "e3y_over_worst", 0.8874, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
     {"small_tau60_pwr1p5", "e3y_over_raw_abs", 11.3813, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
@@ -1163,6 +1164,16 @@ static void e3q_engine_run_checks(const char *preset, unsigned seed, const m1_ou
         snprintf(m, sizeof(m), "%s seed %u: a budget dwell is at or under the nominal T_test (T_test %.1f T* %.1f), ends before the cap with its relay skipped (ticks %d flags 0x%05X)", preset, seed, (double)o->t_test_c, o->t_star, o->ticks, (unsigned)o->flags);
         TEST_CHECK(o->t_test_c <= M1_T_TEST_C + 0.5f && (o->flags & AUTOTUNE_AZ_FLAG_RELAY_DONE) == 0u, m);
     }
+    for (int z = 0; z < s_nz; z++) if (o->res[z].flags & AUTOTUNE_AZ_RF_UNCONVERGED) { P->n_unconverged++; break; } /* AT-HEADROOM P2: a run with a stationary zone whose hold duty did not converge (counted once per run) */
+    if ((o->flags & AUTOTUNE_AZ_FLAG_RELAY_DONE) && o->res[0].kind == AUTOTUNE_AZ_RES_REFUSED && (o->res[0].flags & AUTOTUNE_AZ_RF_REF_UNSOAKED) != 0u && (o->res[0].flags & AUTOTUNE_AZ_RF_NO_RELAY_FIT) != 0u) {
+        /* AT-HEADROOM P2 (review H1): the relay ran, its fit failed (the fit-failure stress variant) and a zone's hold duty is unconverged: every zone REFUSED, as a not-soaked dwell was before P2 */
+        for (int z = 0; z < s_nz; z++) {
+            snprintf(m, sizeof(m), "%s seed %u zone %d: relay fit failed with an unconverged zone: REFUSED with refused_not_soaked + no_relay_fit (kind %u flags 0x%X)", preset, seed, z, (unsigned)o->res[z].kind, (unsigned)o->res[z].flags);
+            TEST_CHECK(o->res[z].kind == AUTOTUNE_AZ_RES_REFUSED && (o->res[z].flags & AUTOTUNE_AZ_RF_REF_UNSOAKED) != 0u, m);
+        }
+        P->n_unsoaked_ref++;
+        return;
+    }
     if (o->flags & AUTOTUNE_AZ_FLAG_NOT_SOAKED) { P->n_unsoaked++; return; } /* flagged: the S2a gates count soaked dwells only */
     if (!isfinite(o->k_err) || !isfinite(o->w_err) || !(o->u_true_max > 0.0)) { P->n_notruth++; return; } /* the sim's own hold solver did not converge: no truth to gate against */
     if (o->k_err > P->k_worst) P->k_worst = o->k_err;
@@ -1386,6 +1397,7 @@ static void e3q_preset_gates(const e3q_preset_t *ps, const e3q_pre_t *P)
         }
     }
     e3q_metric(ps->name, "unsoaked_runs", (double)P->n_unsoaked, 0.0, true);
+    e3q_metric(ps->name, "unconverged_runs", (double)P->n_unconverged, 0.0, true); /* AT-HEADROOM P2: pinned per preset at its measured count */
     e3q_metric(ps->name, "notruth_runs", (double)P->n_notruth, 0.0, true);
     e3q_metric(ps->name, "cap_runs", (double)P->n_cap, 0.0, true);
     e3q_metric(ps->name, "K_i", P->k_worst, e3q_bound(ps->name, "K_i", E3Q_K_GATE), false);
