@@ -1,0 +1,6 @@
+ROW h10 cone 04 | variant 3 ctot 22000 | end of run 46733 s = 12.981 h (end of hold 12.981 h) | finished 0 faulted 1 | wall 4.88 s for 46733 ticks
+RESULT h10 cone 04 hours 12.981 cone_bot_mid_top -0.62 +0.00 +0.00 peakS 1029 0 0 trips 2
+ONEZ_SECTIONS true face node bot/mid/top: cone_end -1.12 -0.62 -2.92 peakS 1018 1029 976 C; the one thermocouple is section 1 (0 bottom 1 mid 2 top); executor zones 1, plant zone_count 1
+PEAK_NODES ownerkiln: peak true and the cone heat work in this run use the SENSOR node = the hot FACE node (elements plus air), peak 1029 0 0 C; the internal mass (the ware) peaked at 1029 0 0 C
+TRIP h10 cone 04 t=46733 s (12.981 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only 2.24C in 15.0min (need >=2.25C) [true sensor node 1018 1029 976 C]
+TRIP h10 cone 04 t=46733 s (12.981 h) zone 0 guard 1 (G1 heating failed) RUN-FAULT: zone 1 thermal guard tripped, whole firing aborted per policy: heating but rose only 2.24C in 1 [true sensor node 1018 1029 976 C]

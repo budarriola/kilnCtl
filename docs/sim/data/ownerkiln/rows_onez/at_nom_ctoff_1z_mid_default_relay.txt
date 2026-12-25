@@ -1,0 +1,16 @@
+## owner_real rehearsal (wizard settings only: tube tau 60, no stored model)
+### variant ownerkiln: q_w 1750 W
+  ONEZ_SECTIONS autotune: true face peak bottom/mid/top 937 956 938 C (the one thermocouple is section 1); engine zones 1
+autotune: state 5 (DONE) flags 0x5010C, ended at 45770 s (12.71 h), T_test 948 C, dwell 5400 s, peak 954 C, reason "relay measured: four settled cycles (cap suppressed 0)"
+  start estimate autotune_az_estimate_s(19, T_test, wizard max ramp) = 10.39 h; actual 12.71 h; est - actual -2.32 h
+ONEZ run: bootstrap PI on every zone 1, zones 1, checkpoint tick 20869, est at the checkpoint 5.76 h
+  phases: RAMP@1s HOLD@17641s CLIMB@20872s SETTLE@30360s DWELL@38411s RELAY@43511s; checkpoint tick 20869, relay ticks 2259; the engine's own estimate at the start 12.3 h (cap 16 h), at the end of the run 6461 s remaining
+  first responses own-relay->+1C bottom/mid/top 147 / 0 / 0 s (raw 183 / 0 / 0); k' x1e3 104.612 / 0.000 / 0.000; max duty-pinned stretch 190 s
+  result zone 0 (bottom): kind 2 flags 0x1000002 K 1566 C tau 17558 s L 608 s (ff_l 212, l_meas 183) Kp 0.0150 Ti 5267 s alpha nan beta nan
+  detail zone 0: kprime 0.0892 ku 0.847 tu 84 tan_l 608 l_use 152 shadow kp nan ti nan kp*span 14.1
+  hold duty zone 0: 1200 C model nan / true 0.814; 1285 C model nan / true 0.902;
+  guard trips during the autotune (count mode; ESP+Pico): 0
+RXGAINS ok kinds 2/2/2
+RXPLANT variant 3 ctot 22000 ct 0 maxramp 300
+RXZ 0 kp 0.0149656357 ki 2.84114208e-06 kd 0 dtau 30 b 1 range 25 derive 1 ffon 1 k 1566.23743 tau 17558.2383 dead 212.099884 fzon 0 fit_t 948.5 fit_a 8.5 lsrc 0 alpha 0 beta 0 tamb 0 tlo 0 thi 0
+RXORACLE 0 kp 2.70331246 ti 82.3915493 t_test 948.5 Ku 5.9473 Tu 37 (closed-loop oracle: the ultimate point of the plant at the T_test operating point, Tyreus-Luyben)

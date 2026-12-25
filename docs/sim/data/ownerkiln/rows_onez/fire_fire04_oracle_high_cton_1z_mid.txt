@@ -1,0 +1,4 @@
+ROW h10 cone 04 | variant 3 ctot 22000 | end of run 36905 s = 10.251 h (end of hold 10.251 h) | finished 1 faulted 0 | wall 3.92 s for 36905 ticks
+RESULT h10 cone 04 hours 10.251 cone_bot_mid_top -0.05 +0.00 +0.00 peakS 1058 0 0 trips 0
+ONEZ_SECTIONS true face node bot/mid/top: cone_end -0.67 -0.05 -1.12 peakS 1044 1058 1032 C; the one thermocouple is section 1 (0 bottom 1 mid 2 top); executor zones 1, plant zone_count 1
+PEAK_NODES ownerkiln: peak true and the cone heat work in this run use the SENSOR node = the hot FACE node (elements plus air), peak 1058 0 0 C; the internal mass (the ware) peaked at 1057 0 0 C

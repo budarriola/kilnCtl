@@ -1,0 +1,6 @@
+ROW h10 cone 6 | variant 3 ctot 22000 | end of run 587 s = 0.163 h (end of hold 0.163 h) | finished 0 faulted 1 | wall 0.06 s for 587 ticks
+RESULT h10 cone 6 hours 0.163 cone_bot_mid_top -inf +0.00 +0.00 peakS 152 0 0 trips 2
+ONEZ_SECTIONS true face node bot/mid/top: cone_end -inf -inf -inf peakS 125 152 153 C; the one thermocouple is section 1 (0 bottom 1 mid 2 top); executor zones 1, plant zone_count 1
+PEAK_NODES ownerkiln: peak true and the cone heat work in this run use the SENSOR node = the hot FACE node (elements plus air), peak 152 0 0 C; the internal mass (the ware) peaked at 47 0 0 C
+TRIP h10 cone 6 t=587 s (0.163 h) zone 0 guard 3 (G3 runaway/weld) zone latch: heat commanded off 274s but temperature rose 20.0C -- possible welded relay [true sensor node 45 55 57 C]
+TRIP h10 cone 6 t=587 s (0.163 h) zone 0 guard 3 (G3 runaway/weld) RUN-FAULT: heat commanded off 274s but temperature rose 20.0C -- possible welded relay [true sensor node 45 55 57 C]
