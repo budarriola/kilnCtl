@@ -1184,7 +1184,7 @@ static void test_g1_below_rail_rule(void)
     /* the minimum required climb 2.0 C: duty 0.45 hold 0.20 scales 10 x rate by 0.3125; rate 0.6 gives 1.875 C (not judged), rate 0.7 gives 2.19 C (judged) */
     TEST_CHECK(m3_run(0.45f, 0.20f, 200.0f, 100.0f, 0.0f, 0.0f, 0.6f) == -1 && m3_run(0.45f, 0.20f, 200.0f, 100.0f, 0.0f, 0.0f, 0.7f) == 61, "minimum required climb 2.0 C: a scaled requirement of 1.9 C is not judged, 2.2 C is");
     /* the climb cap: the zone is asked to climb no further than the setpoint less the 3 C band; error 15 C leaves 12 C so it never binds here, a 16 C error with rate 3 caps nothing, a window cannot demand more than the gap */
-    TEST_CHECK(m3_run(0.45f, 0.20f, 118.0f, 100.0f, 0.0f, 0.0f, 3.0f) == 61, "error 18 C, required 9.4 C capped to 15 C gap: still trips on a blind reading");
+    TEST_CHECK(m3_run(0.45f, 0.20f, 118.0f, 100.0f, 0.0f, 0.0f, 3.0f) == 61, "error 18 C, scaled requirement 9.4 C (bounded by the setpoint gap less the band): a blind reading still trips");
 }
 
 static void test_g12_window_average(void)
