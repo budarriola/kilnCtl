@@ -2136,7 +2136,9 @@ static void part_blind_tc(void)
         if (!a->ran) continue;
         sfe_zone_t z[SFE_MAX_ZONES];
         bool fz_on;
-        if (!gains_for(ci, z, &fz_on)) continue;
+        /* ATSWING ruling 2026-12-24: the guards are judged with the nominal configuration's gains for every plant. Before the relay swing bar change the bare and tube autotunes ended in the swing guard and these
+         * plants fell back to those gains (gains_for); now the relay finishes and their own relay gains (about twice the true Ku on the bare plant) would move the firing, which is not what this table measures. */
+        if (!(ci != 1 && s_at_out[1].ran && zones_from_at(&s_at_out[1], z, &fz_on)) && !gains_for(ci, z, &fz_on)) continue;
         sfe_seg_t seg[6];
         const int ns = sched_build(false, 150.0f, 1200.0f, 3600.0f, 500.0, seg);
         for (size_t ki = 0; ki < 2; ki++) for (size_t si = 0; si < 3; si++) for (int ct = 0; ct < 2; ct++) {
