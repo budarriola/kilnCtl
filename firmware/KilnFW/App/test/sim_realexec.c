@@ -180,7 +180,8 @@ static void usage(void)
            "  RX_TL=<seconds> prints a timeline every N s; RX_QUIET=1 hides the 10 min trace\n"
            "  study switches (all default off; docs/sim/STEPFAULT_STUDY.md): RX_STEP_C=<C> step size (default -200) [RX_STEP_DUR=<s> spike length, RX_STEP_FALL_S / RX_STEP_REC_S lid-style fall and recovery, RX_STEP_ALL=1 on every zone (a lid left open)], RX_TRACE=<csv> 10 s trace, RX_WEAK_FRAC=<f> [RX_WEAK_ZONE], RX_NOMODEL / RX_NOLOSS = zone mask 1|2|4, RX_NORAMP=1 ramp assist off\n"
            "  stuckhold study (docs/sim/STUCKHOLD_STUDY.md, default off): RX_TRACE2=<csv> 10 s per-zone detector inputs, RX_RT_AT=<s> [RX_RT_ZONE] prototype: force that zone into ride-through (latched) at that second, RX_FAULT_DELAY_S=<s> with RX_FAULT_HOLD injects that long after the peak hold starts, RX_NOISE_C=<p2p C> sensor noise, RX_SUPPLY_AMP=<f> [RX_SUPPLY_SEED] mains random walk\n"
-           "  onezone1a fix round 2 (default off): RX_CAL_OFFSET_C=<C> every zone calibration offset (the executor reads raw + offset), RX_J7MARGIN=1 prints the J7 end margins (J7MARGIN line) at the end of the run\n");
+           "  onezone1a fix round 2 (default off): RX_CAL_OFFSET_C=<C> every zone calibration offset (the executor reads raw + offset), RX_J7MARGIN=1 prints the J7 end margins (J7MARGIN line) at the end of the run\n"
+           "  onezone1a fix round 3: RX_CT_ENV=0 turns the safety processor current envelope (1 s peak decay, default on) off; RX_ELEM_A=<A> element current (default 14)\n");
 }
 
 static const char *rx_guard_name(int g)
@@ -248,7 +249,14 @@ static bool rx_j7_provider(thermo_j7_sample_t *out)
 }
 
 /* ---- CT feed and the Pico guard model (safety_guards.c at the Pico's own 1 Hz tick) ---- */
-#define RX_CT_ON_A 14.0f /* a zone's element current when powered (same constant as sim_tube_study CT_ON_A) */
+static float s_ct_on_a = 14.0f; /* a zone's element current when powered (same constant as sim_tube_study CT_ON_A); RX_ELEM_A=<A> sets it for a firing (onezone1a fix round 3: the 48 A case) */
+#define RX_CT_ON_A s_ct_on_a
+/* onezone1a fix round 3 (default ON, RX_CT_ENV=0 turns it off): the safety processor's current front end is a peak envelope with a 1 s decay (SaftyFW current_sense.c), so after an element dies the reading
+ * the executor sees falls as 14 A * exp(-n) at the n-th tick instead of dropping to 0 A on the tick of the death (about 2.2 s to fall below the 1.5 A presence threshold at 14 A, 3.5 s at 48 A).
+ * RX_ELEM_A=<A> sets the element current (default 14 A). It is the default because turning it on everywhere was measured to move no self-check pin (the full self-check passes with it on, and the
+ * weak and healthy one-zone tables are unchanged); the numbers measured before fix round 3 (instant reading) are labelled so in the study. */
+static float s_ct_env[NZ];
+static bool rx_ct_env(void) { const char *e = getenv("RX_CT_ENV"); return !(e && *e == '0'); }
 static float s_elem_frac[NZ] = {1.0f, 1.0f, 1.0f};
 static safety_guard_state_t s_pico_st;
 static safety_guard_cfg_t s_pico_cfg;
@@ -468,6 +476,7 @@ static bool rx_fire(const rx_row_t *row, rx_fault_t fault, int fault_zone, float
     for (int z = 0; z < NZ; z++) o->first_on_s[z] = -1.0;
     s_pico_ticks = 0, s_sc_g3_ok = false, s_refused = false, s_weld_zone = -1;
     const int nz = s_rx_nz;
+    s_ct_on_a = getenv("RX_ELEM_A") && *getenv("RX_ELEM_A") ? (float)atof(getenv("RX_ELEM_A")) : 14.0f; for (int z = 0; z < NZ; z++) s_ct_env[z] = 0.0f; /* onezone1a fix round 3 */
     g_stub_cal_offset_c = getenv("RX_CAL_OFFSET_C") ? (float)atof(getenv("RX_CAL_OFFSET_C")) : 0.0f; /* onezone1a fix round 2 (default off): every zone's calibration offset, applied by the zones_config_apply_cal stub; the executor then sees raw + offset, the guard raw */
     sim_kiln_owner_params_t p;
     sim_kiln_owner_params_default(&p);
@@ -682,6 +691,7 @@ static bool rx_fire(const rx_row_t *row, rx_fault_t fault, int fault_zone, float
         }
         if (rx_use_ct()) for (int z = 0; z < nz; z++) g_stub_ct_a[z] = ((cmd_override && z == fault_zone) ? s_exec.zones[z].relay_commanded_on : duty[z] > 0.5f) ? fmaxf(0.0f, RX_CT_ON_A * s_elem_frac[z] + rx_ct_noise()) : 0.0f; /* RX_EST 3|4: the CT follows the executor's own command so guard 3 is not exercised on the overridden zone (study artefact) */
         if (rx_use_ct() && s_weld_zone >= 0) g_stub_ct_a[s_weld_zone] = RX_CT_ON_A; /* a welded contact carries current whatever the command */
+        if (rx_use_ct() && rx_ct_env()) for (int z = 0; z < nz; z++) { s_ct_env[z] = fmaxf(g_stub_ct_a[z], s_ct_env[z] * 0.36787944f); g_stub_ct_a[z] = s_ct_env[z]; } /* peak envelope, 1 s decay: the reading is the larger of this second's current and the last reading decayed */
         cur_duty[0] = duty[0], cur_duty[1] = duty[1], cur_duty[2] = duty[2];
         for (int z = 0; z < nz; z++) {
             const float s = s_ps.zone[z].sensor_node_c;
@@ -1273,7 +1283,7 @@ static int rx_selfcheck(void)
             s_plant_seen = false;
             s_rx_nz = 1, s_j7 = false;
             s_ntrip = 0, s_refused = false, s_maxramp = 400.0f;
-            _putenv("RX_PWR_X=0.8"); _putenv("RX_J7SRC=1"); _putenv("RX_J7_SHADOW=1");
+            _putenv("RX_PWR_X=0.8"); _putenv("RX_J7SRC=1"); _putenv("RX_J7_SHADOW=1"); _putenv("RX_CT_ENV=1");
             _putenv(k == 1 ? "RX_J7_SAME=1" : "RX_J7_SAME="); _putenv(k == 2 ? "RX_J7_PLACE_EXT=1" : "RX_J7_PLACE_EXT=");
             const bool started = ff != NULL && rx_load_file(fp, 1, &row) && rx_fire(&row, RXF_NONE, 0, 0.0f, &o);
             printf("selfcheck onezone1a (%s): end %.0f s finished %d faulted %d wzr reason %d\n", names[k], o.t_end_s, (int)o.finished, (int)o.faulted, (int)s_exec.wzr.reason);
@@ -1287,7 +1297,7 @@ static int rx_selfcheck(void)
             }
         }
         remove(fp);
-        _putenv("RX_PWR_X="); _putenv("RX_J7SRC="); _putenv("RX_J7_SHADOW="); _putenv("RX_J7_SAME="); _putenv("RX_J7_PLACE_EXT=");
+        _putenv("RX_PWR_X="); _putenv("RX_J7SRC="); _putenv("RX_J7_SHADOW="); _putenv("RX_J7_SAME="); _putenv("RX_J7_PLACE_EXT="); _putenv("RX_CT_ENV=");
         s_rx_nz = NZ, s_j7 = true;
     }
     /* onezone1a fix round (H1): an element that DIES during the guard 1 window is a fault, never a finished-short end, with a separate usable J7, with and without a current sensor, on both plants.
@@ -1313,7 +1323,7 @@ static int rx_selfcheck(void)
             s_plant_seen = false;
             s_rx_nz = 1, s_j7 = false;
             s_ntrip = 0, s_refused = false, s_maxramp = 400.0f;
-            _putenv("RX_PWR_X=0.85"); _putenv("RX_J7SRC=1"); _putenv("RX_J7_SHADOW=1"); _putenv(dr[k].ct ? "RX_NOCT=" : "RX_NOCT=1");
+            _putenv("RX_PWR_X=0.85"); _putenv("RX_J7SRC=1"); _putenv("RX_J7_SHADOW=1"); _putenv(dr[k].ct ? "RX_NOCT=" : "RX_NOCT=1"); _putenv("RX_CT_ENV=1");
             const bool started = ff != NULL && rx_load_file(fp, 15, &row) && rx_fire(&row, RXF_DEAD_ELEMENT, 0, (float)dr[k].at, &o);
             printf("selfcheck onezone1a dead element (%s): end %.0f s finished %d faulted %d wzr reason %d\n", dr[k].tag, o.t_end_s, (int)o.finished, (int)o.faulted, (int)s_exec.wzr.reason);
             rx_sc_true("onezone1a: a dead element during the guard 1 window ends in a fault, not a finished-short end", started && o.faulted && !o.finished && (int)s_exec.wzr.reason != 5 && !s_exec.finish_short_run);
@@ -1329,14 +1339,21 @@ static int rx_selfcheck(void)
      * dead element row with a +20 C offset still faults. */
     {
         static const char *const rxz = "RXZ 0 kp 0.0251438227 ki 0.000102627848 kd 0 dtau 30 b 1 range 25 derive 1 ffon 1 k 1615.99548 tau 15324.4854 dead 77.1879501 fzon 1 fit_t 1000 fit_a 19 lsrc 2 alpha 0.00043938632 beta 6.71807919e-14 tamb 19 tlo 754.75 thi 1000\n";
-        static const struct { const char *tag; rx_fault_t f; int ct; const char *t; const char *cal; double pwr; int prof; int want_fault; } lr[5] = {
-            {"dead 30 s before the trip, with a current sensor", RXF_DEAD_ELEMENT, 1, "46185", "", 0.8, 1, 1},
-            {"dead 30 s before the trip, NO current sensor (documented residual: finishes short)", RXF_DEAD_ELEMENT, 0, "46185", "", 0.8, 1, 0},
-            {"K4 open 30 s before the trip, with a current sensor", RXF_K4, 1, "46185", "", 0.8, 1, 1},
-            {"weak row, calibration offset -8 C", RXF_NONE, 1, "", "-8", 0.8, 1, 0},
-            {"dead element row (v2 22000 dead at 1050 C), calibration offset +20 C", RXF_DEAD_ELEMENT, 1, "", "20", 0.85, 15, 1}};
+        static const struct { const char *tag; rx_fault_t f; int ct; const char *t; const char *cal; double pwr; int prof; int want_fault; const char *ea; double end_s; int guard; } lr[12] = {
+            {"dead 30 s before the trip, with a current sensor", RXF_DEAD_ELEMENT, 1, "46185", "", 0.8, 1, 1, "", 46215.0, 1},
+            {"dead 30 s before the trip, NO current sensor (documented residual: finishes short)", RXF_DEAD_ELEMENT, 0, "46185", "", 0.8, 1, 0, "", 46215.0, 0},
+            {"K4 open 30 s before the trip, with a current sensor", RXF_K4, 1, "46185", "", 0.8, 1, 1, "", 46215.0, 1},
+            {"weak row, calibration offset -8 C", RXF_NONE, 1, "", "-8", 0.8, 1, 0, "", 44664.0, 0},
+            {"dead element row (v2 22000 dead at 1050 C), calibration offset +20 C: guard 4 faults it at 27657 s, it never reaches this rule", RXF_DEAD_ELEMENT, 1, "", "20", 0.85, 15, 1, "", 27657.0, 4},
+            {"weak row, calibration offset +20 C (baseline of the next row: finishes short at 45618 s)", RXF_NONE, 1, "", "20", 0.8, 1, 0, "", 45618.0, 0},
+            {"dead 30 s before the +20 C weak row's guard 1 trip (45618 s): guard 1 (not guard 4) faults it", RXF_DEAD_ELEMENT, 1, "45588", "20", 0.8, 1, 1, "", 45618.0, 1},
+            {"dead 10 s before the trip, 14 A element, current envelope: the age limit refuses (guard 1 fault)", RXF_DEAD_ELEMENT, 1, "46205", "", 0.8, 1, 1, "", 46215.0, 1},
+            {"dead 9 s before the trip, 14 A element, current envelope: the latest death that still finishes short (residual)", RXF_DEAD_ELEMENT, 1, "46206", "", 0.8, 1, 0, "", 46215.0, 0},
+            {"dead 11 s before the trip, 48 A element, current envelope: the age limit refuses (guard 1 fault)", RXF_DEAD_ELEMENT, 1, "46204", "", 0.8, 1, 1, "48", 46215.0, 1},
+            {"dead 10 s before the trip, 48 A element, current envelope: the latest death that still finishes short (residual)", RXF_DEAD_ELEMENT, 1, "46205", "", 0.8, 1, 0, "48", 46215.0, 0},
+            {"K4 open 5 s before the trip, 14 A, current envelope (residual: finishes short)", RXF_K4, 1, "46210", "", 0.8, 1, 0, "", 46215.0, 0}};
         const char *fp = "rx_selfcheck_onezone_late.tmp";
-        for (int k = 0; k < 5; k++) {
+        for (int k = 0; k < 12; k++) {
             FILE *ff = fopen(fp, "w");
             if (ff) {
                 fputs("RXPLANT variant 2 ctot 22000 ct 1 maxramp 300\n", ff);
@@ -1356,13 +1373,17 @@ static int rx_selfcheck(void)
             _putenv("RX_J7SRC=1"); _putenv("RX_J7_SHADOW=1"); _putenv(lr[k].ct ? "RX_NOCT=" : "RX_NOCT=1");
             snprintf(b, sizeof(b), "RX_FAULT_T=%s", lr[k].t); _putenv(b);
             snprintf(b, sizeof(b), "RX_CAL_OFFSET_C=%s", lr[k].cal); _putenv(b);
+            snprintf(b, sizeof(b), "RX_ELEM_A=%s", lr[k].ea); _putenv(b); _putenv("RX_CT_ENV=1"); /* fix round 3: the 1 s peak-envelope current reading, and the 14 A / 48 A element */
             const bool started = ff != NULL && rx_load_file(fp, lr[k].prof, &row) && rx_fire(&row, lr[k].f, 0, lr[k].f == RXF_NONE ? 0.0f : 1050.0f, &o);
-            printf("selfcheck onezone1a late/offset (%s): end %.0f s finished %d faulted %d wzr reason %d\n", lr[k].tag, o.t_end_s, (int)o.finished, (int)o.faulted, (int)s_exec.wzr.reason);
+            printf("selfcheck onezone1a late/offset (%s): end %.0f s finished %d faulted %d wzr reason %d first run-fault trip g1 %.0f g4 %.0f\n", lr[k].tag, o.t_end_s, (int)o.finished, (int)o.faulted, (int)s_exec.wzr.reason, rx_sc_first_trip_s(true, 1), rx_sc_first_trip_s(true, 4));
             if (lr[k].want_fault) rx_sc_true("onezone1a: a late death or an offset dead row ends in a fault, not a finished-short end", started && o.faulted && !o.finished && (int)s_exec.wzr.reason != 5 && !s_exec.finish_short_run);
+            if (lr[k].end_s > 0.0 && lr[k].guard) rx_sc_check("onezone1a: the late/offset dead row is faulted by the guard named (guard 1: the trip tick of the weak baseline; guard 4 for the 1050 C row) at that second", rx_sc_first_trip_s(true, lr[k].guard), lr[k].end_s, 3.0);
+            else if (lr[k].end_s > 0.0) rx_sc_check("onezone1a: the finished-short late/offset row ends at its baseline guard 1 trip second", o.t_end_s, lr[k].end_s, 3.0);
+            if (lr[k].want_fault) (void)0;
             else rx_sc_true("onezone1a: no current sensor (late death, the documented residual) or a -8 C offset weak row ends finished short (reason 5)", started && o.finished && !o.faulted && (int)s_exec.wzr.reason == 5 && s_exec.finish_short_run);
         }
         remove(fp);
-        _putenv("RX_PWR_X="); _putenv("RX_J7SRC="); _putenv("RX_J7_SHADOW="); _putenv("RX_NOCT="); _putenv("RX_FAULT_T="); _putenv("RX_CAL_OFFSET_C=");
+        _putenv("RX_PWR_X="); _putenv("RX_J7SRC="); _putenv("RX_J7_SHADOW="); _putenv("RX_NOCT="); _putenv("RX_FAULT_T="); _putenv("RX_CAL_OFFSET_C="); _putenv("RX_ELEM_A="); _putenv("RX_CT_ENV=");
         g_stub_cal_offset_c = 0.0f;
         s_rx_nz = NZ, s_j7 = true;
     }

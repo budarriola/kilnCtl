@@ -2,12 +2,17 @@
 """onezone1a fix round 2: late-death sweep. For every weak one-zone row that finishes short on the built rule (fs_weak_fix_s1.csv, one row per plant/power/profile, the ct=1 copy),
 run the baseline (T_trip = the second of the FINSHORT line), then inject a dead element (RX_FAULT=dead) or K4 open (RX_FAULT=k4) at RX_FAULT_T = T_trip - d for d = 15, 30, 35, 40, 60 s,
 with and without the current sensor. Output: one CSV row per run.
-usage: onezone1a_late_death_sweep.py <sim_realexec exe> <out_dir> <csv> [--workers N] [--noise C] [--cal C]"""
+usage: onezone1a_late_death_sweep.py <sim_realexec exe> <out_dir> <csv> [--workers N] [--noise C] [--cal C] [--env K=V ...] [--ds 5,8,10,...] [--cts 1,0]
+Fix round 3: with --env RX_CT_ENV=1 the current reading is the safety processor's 1 s peak envelope (a death shows as a fall only 2 to 4 s later); --env RX_ELEM_A=48 is the 48 A element case.
+Without --env the reading is instant (rounds 1 and 2: those numbers were measured that way and are labelled so)."""
 import os, re, subprocess, sys, csv, tempfile, shutil
 from concurrent.futures import ThreadPoolExecutor
 EXE, OUT, CSV = sys.argv[1:4]
 def arg(k, d=None): return sys.argv[sys.argv.index(k) + 1] if k in sys.argv else d
 WORKERS = int(arg("--workers", "4"))
+XENV = dict(a.split("=", 1) for i, a in enumerate(sys.argv) if i and sys.argv[i - 1] == "--env")
+DS = [int(x) for x in arg("--ds", "15,30,35,40,60").split(",")]
+CTS = [int(x) for x in arg("--cts", "1,0").split(",")]
 D = os.path.dirname(os.path.abspath(__file__))
 PID = {"c04h0": 0, "c04h10": 14, "c6h0": 1, "c6h10": 15, "c10h0": 2, "c10h10": 16}
 os.makedirs(os.path.join(OUT, "raw"), exist_ok=True)
@@ -48,7 +53,7 @@ def basejob(j):
     return dict(j, tt=int(m.group(1)) if m else None)
 with ThreadPoolExecutor(WORKERS) as ex:
     base = [b for b in ex.map(basejob, base) if b["tt"]]
-    jobs = [(j, "dead", d, ct) for j in base for ct in (1, 0) for d in (15, 30, 35, 40, 60)] + [(j, "k4", d, ct) for j in base for ct in (1, 0) for d in (15, 30)]
+    jobs = [(j, "dead", d, ct) for j in base for ct in CTS for d in DS] + [(j, "k4", d, ct) for j in base for ct in CTS for d in DS if d in (5, 15, 30)]
     rows = list(ex.map(one, jobs))
 cols = ["v", "ctot", "power", "prof", "ct", "fault", "d_s", "t_trip", "outcome"]
 with open(CSV, "w", newline="") as f:

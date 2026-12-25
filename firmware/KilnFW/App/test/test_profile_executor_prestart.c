@@ -2617,11 +2617,11 @@ static void test_finish_short_g1_end(void)
     TEST_CHECK(finish_short_g1_end(0, &gs, true, s_exec.zones[0].actual_c, 0.0f), "M1: the sensor seen and fresh with current: ends short");
     j7w_setup(&gs); s_exec.g4_oncur_age_s[0] = EXEC_G4_ONCUR_NONE;
     J7W_REFUSED("H1: a fresh sensor that never showed current: a fault");
-    /* fix round 2 HIGH: current measured within the last 10 relay-on seconds, whatever the stretch bit says */
-    j7w_setup(&gs); s_exec.g4_oncur_age_s[0] = 10.0f;
-    TEST_CHECK(finish_short_g1_end(0, &gs, true, s_exec.zones[0].actual_c, 0.0f), "HIGH: on-current 10 relay-on s ago: ends short");
-    j7w_setup(&gs); s_exec.g4_oncur_age_s[0] = 10.5f;
-    J7W_REFUSED("HIGH: on-current 10.5 relay-on s ago (the element died): a fault although the stretch bit is still set");
+    /* fix round 2 HIGH: current measured within the last 6 relay-on seconds (fix round 3: was 10), whatever the stretch bit says */
+    j7w_setup(&gs); s_exec.g4_oncur_age_s[0] = EXEC_J7W_ONCUR_MAX_AGE_S;
+    TEST_CHECK(finish_short_g1_end(0, &gs, true, s_exec.zones[0].actual_c, 0.0f), "HIGH: on-current 6 relay-on s ago (the limit): ends short");
+    j7w_setup(&gs); s_exec.g4_oncur_age_s[0] = EXEC_J7W_ONCUR_MAX_AGE_S + 0.5f;
+    J7W_REFUSED("HIGH: on-current 6.5 relay-on s ago (the element died): a fault although the stretch bit is still set");
     j7w_setup(&gs); s_exec.g4_stretch_mask = 0; s_exec.g4_oncur_age_s[0] = 2.0f;
     TEST_CHECK(finish_short_g1_end(0, &gs, true, s_exec.zones[0].actual_c, 0.0f), "LOW: first tick of a new stretch (bit cleared, lagging sample), current 2 s ago: ends short");
     /* fix round 2 MEDIUM: the guard's own window delta (raw reading, smaller of raw and lead-compensated) under calibration offsets and a sheath lead */
@@ -12229,6 +12229,48 @@ static void ctn_setup(float stored_a, float live_a)
 static void ctn_run_s(int secs)
 {
     for (int i = 0; i < secs; i++) (void)g3_fill(0, 100.0f);
+}
+/* onezone1a fix round 3 (LOW-2): the on-current age counter g4_oncur_age_s that the finish-short end reads, driven through its update rules in guard3_ct_apply (one second per call) */
+static void test_g4_oncur_age_counter(void)
+{
+    TEST_SECTION("onezone1a: g4_oncur_age_s update rules (relay-off does not age, stale neither ages nor resets, run start and phase begin set NONE, current resets, low current ages)");
+    ctn_setup(7.6f, 14.0f);
+    profile_executor_ncn_run_start();
+    TEST_CHECK(s_exec.g4_oncur_age_s[0] == EXEC_G4_ONCUR_NONE, "run start: the age is NONE (no evidence yet)");
+    s_exec.zones[0].heater_state.relay_on = true;
+    ctn_run_s(1);
+    TEST_CHECK(s_exec.g4_oncur_age_s[0] == 0.0f, "relay on at 14 A: the age is 0");
+    g3_link(true, 500u, 0.5f, 0.0f, 0.0f);
+    ctn_run_s(3);
+    TEST_CHECK_NEAR(s_exec.g4_oncur_age_s[0], 3.0f, 1e-3f, "relay on at 0.5 A (under 1.5 A) for 3 s: the age is 3 s");
+    s_exec.zones[0].heater_state.relay_on = false;
+    ctn_run_s(5);
+    TEST_CHECK_NEAR(s_exec.g4_oncur_age_s[0], 3.0f, 1e-3f, "relay off for 5 s: the age does not move (relay-off time does not age it)");
+    s_exec.zones[0].heater_state.relay_on = true;
+    g3_link(true, 60000u, 14.0f, 0.0f, 0.0f);
+    ctn_run_s(4);
+    TEST_CHECK_NEAR(s_exec.g4_oncur_age_s[0], 3.0f, 1e-3f, "stale samples (link gap) with the relay on, even reading 14 A: the age neither ages nor resets");
+    g3_link(true, 60000u, 0.5f, 0.0f, 0.0f);
+    ctn_run_s(4);
+    TEST_CHECK_NEAR(s_exec.g4_oncur_age_s[0], 3.0f, 1e-3f, "stale samples reading 0.5 A: the age does not age either");
+    s_exec.zones[0].heater_state.relay_on = false;
+    g3_link(true, 500u, 14.0f, 0.0f, 0.0f);
+    ctn_run_s(2);
+    TEST_CHECK_NEAR(s_exec.g4_oncur_age_s[0], 3.0f, 1e-3f, "a new stretch begins with the relay off for 2 s then on: relay-off samples at 14 A do not reset it");
+    s_exec.zones[0].heater_state.relay_on = true;
+    g3_link(true, 500u, 0.5f, 0.0f, 0.0f);
+    ctn_run_s(2);
+    TEST_CHECK_NEAR(s_exec.g4_oncur_age_s[0], 5.0f, 1e-3f, "the stretch start (off to on) does not reset the age: 3 s plus 2 s at 0.5 A is 5 s");
+    g3_link(true, 500u, 14.0f, 0.0f, 0.0f);
+    ctn_run_s(1);
+    TEST_CHECK(s_exec.g4_oncur_age_s[0] == 0.0f, "current seen with the relay on resets the age to 0");
+    g3_link(true, 500u, 0.5f, 0.0f, 0.0f);
+    ctn_run_s(2);
+    profile_executor_at_g3_phase_begin(0x01, true);
+    TEST_CHECK_NEAR(s_exec.g4_oncur_age_s[0], 2.0f, 1e-3f, "a carry hand-over keeps the age");
+    profile_executor_at_g3_phase_begin(0x01, false);
+    TEST_CHECK(s_exec.g4_oncur_age_s[0] == EXEC_G4_ONCUR_NONE, "a fresh at_g3 phase sets the age to NONE");
+    g3_wiring_done();
 }
 static void test_ct_norm_drift_notice(void)
 {
@@ -23227,6 +23269,7 @@ void run_test_profile_executor_prestart(void)
     test_tcdrop_rtct_window_ignores_held_ticks();
     test_g4_no_relief_wiring();
     test_g4ct_executor_evidence();
+    test_g4_oncur_age_counter();
     test_g4ct_mask_clears();
     test_tcdrop_delta_sources();
     test_d71_review_fixes();

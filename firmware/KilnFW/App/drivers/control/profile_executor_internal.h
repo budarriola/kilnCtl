@@ -881,7 +881,7 @@ typedef struct {
 #define EXEC_J7W_MIN_WINDOW_DELTA_C (-1.0f)  /* the guard 1 window's own end-to-end change must be at least this */
 #define EXEC_J7W_MIN_LAST90_C (-0.75f)       /* J7 newest bucket minus the bucket three back */
 #define EXEC_G4_ONCUR_NONE 1.0e6f   /* g4_oncur_age_s: no on-current seen yet this run */
-#define EXEC_J7W_ONCUR_MAX_AGE_S 10.0f /* the element must have carried current within this many relay-on seconds of the trip tick (30 s, the first ruling, cannot refuse a death 15 or 30 s before the trip: measured 31 of 31 rows still finished short; 10 s still spans a stretch boundary, where the lag is a few seconds) */
+#define EXEC_J7W_ONCUR_MAX_AGE_S 6.0f /* the element must have carried current within this many relay-on seconds of the trip tick. 30 s (first ruling) and 10 s (second) were set on an instant sim reading; the board reads a 1 s peak envelope, so a death shows as a fall only 2 to 4 s later (the age counts relay-on seconds of reading under 1.5 A, so a death within about this limit plus 3 to 4 s of the trip still ends finished short: docs/sim/ONEZONE_STUDY.md 9.13) */
 typedef struct {
     float c;       /* the latest J7 reading while usable */
     bool usable;   /* fresh, valid, not borrowed, placement CHAMBER_AGREED, not held: this tick */
