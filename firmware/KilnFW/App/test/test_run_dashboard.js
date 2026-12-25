@@ -112,8 +112,8 @@ const J = JSON.stringify;
     { // ATHEADROOM P2: a zone flagged unconverged shows the plain sentence; a relay (full) result has its own save note, never the relay-did-not-run one
       const UCN = 'One zone\'s hold power was still drifting at the end of the hold, so its value is the average of the last part of the hold. Its gains can be less accurate.';
       const ucr = [{ zone: 0, kind: 'full', kp: 5, ti_s: 100, flag_names: ['two_point'] }, { zone: 1, kind: 'full', kp: 5, ti_s: 100, flag_names: ['two_point', 'unconverged', 'some_future_flag_z'] }];
-      m = run('rcModel(' + J(mkr(['dwell_done', 'relay_done', 'relay_skipped', 'some_future_flag'], { az_result: ucr })) + ',null,false,false)');
-      assert(m.accept && m.text.indexOf('Zone 2: ' + UCN) >= 0 && m.text.indexOf('These gains are not applied automatically') >= 0 && m.text.indexOf('The relay step did not run') < 0, 'P2: an unconverged zone in a relay result: the sentence, saved on request only, no relay-did-not-run note, a newer flag is harmless');
+      m = run('rcModel(' + J(Object.assign({}, AZ_OK, { az_save_on_request: false, az_flag_names: ['dwell_done', 'relay_done', 'some_future_flag'], az_result: ucr })) + ',null,false,false)');
+      assert(m.accept && m.text.indexOf('Zone 2: ' + UCN) >= 0 && m.text.indexOf('not applied automatically') < 0 && m.text.indexOf('The relay step did not run') < 0, 'P2: an unconverged zone in a relay result: the sentence, no save note (it is accepted as usual), a newer flag is harmless');
       m = run('rcModel(' + J(mkr(['dwell_done', 'relay_skipped'], { az_result: [{ zone: 0, kind: 'skipped', kp: 5, ti_s: 100, flag_names: ['unconverged'] }] })) + ',null,false,false)');
       assert(m.accept && m.text.indexOf(UCN) >= 0 && m.text.indexOf(NOTE) >= 0, 'P2: a hold-only result keeps the generic note and adds the sentence');
       m = run('rcModel(' + J(mkr(['dwell_done', 'relay_skipped'])) + ',null,false,false)');

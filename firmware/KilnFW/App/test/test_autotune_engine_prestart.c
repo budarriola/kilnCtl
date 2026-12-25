@@ -13375,12 +13375,13 @@ static void test_e3p_result(void)
                 u->flags = run0;
                 u->dz_unconv = 0x02u;
                 az_result_build(u, true);
-                p2_ok = (u->flags & AUTOTUNE_AZ_FLAG_RELAY_SKIPPED) != 0u && (u->flags & AUTOTUNE_AZ_FLAG_RELAY_DONE) != 0u && autotune_az_flags_save_on_request(u->flags) && autotune_az_flags_accept_ok(u->flags);
+                p2_ok = u->flags == run0 && !autotune_az_flags_save_on_request(u->flags) && autotune_az_flags_accept_ok(u->flags);
                 for (int z = 0; z < 3; z++) {
                     p2_ok = p2_ok && u->rs[z].kind == AUTOTUNE_AZ_RES_FULL && u->rs[z].kp == b0[z].kp && u->rs[z].ti_s == b0[z].ti_s &&
-                            ((u->rs[z].flags & AUTOTUNE_AZ_RF_UNCONVERGED) != 0u) == (z == 1) && (u->rs[z].flags & ~AUTOTUNE_AZ_RF_UNCONVERGED) == (b0[z].flags & ~AUTOTUNE_AZ_RF_UNCONVERGED);
+                            ((u->rs[z].flags & AUTOTUNE_AZ_RF_UNCONVERGED) != 0u) == (z == 1) && (u->rs[z].flags & AUTOTUNE_AZ_RF_LOW_CONF) != 0u &&
+                            (u->rs[z].flags & ~(AUTOTUNE_AZ_RF_UNCONVERGED | AUTOTUNE_AZ_RF_LOW_CONF)) == (b0[z].flags & ~(AUTOTUNE_AZ_RF_UNCONVERGED | AUTOTUNE_AZ_RF_LOW_CONF));
                 }
-                TEST_CHECK(p2_ok, "P2: zone 1 unconverged: only zone 1 carries UNCONVERGED, the kinds and gains are as without it, the run is RELAY_SKIPPED (on request only), RELAY_DONE kept");
+                TEST_CHECK(p2_ok, "P2: zone 1 unconverged, relay result FULL: only zone 1 carries UNCONVERGED, every FULL zone carries LOW_CONF, gains as without it, the run flags untouched (stored automatically, NOT on request)");
                 /* an unconverged zone together with a bounds refusal: the fall-back still rebuilds every zone and both flags are carried */
                 u->flags = run0;
                 u->dw_w[2] = w2 * 10.0;
@@ -14691,7 +14692,7 @@ static void test_e5_accept_wrapper(void)
             e5_make_done(); /* keep the harness state as the following blocks expect it */
         }
         {   /* ATHEADROOM P2: the Accept of a result with an unconverged zone: never automatic, stored on request */
-            const uint32_t p2run = base | AUTOTUNE_AZ_FLAG_RELAY_DONE | AUTOTUNE_AZ_FLAG_RELAY_SKIPPED; /* what az_result_build gives such a run */
+            const uint32_t p2run = base | AUTOTUNE_AZ_FLAG_RELAY_DONE; /* what az_result_build gives a FULL relay result with an unconverged zone: no extra run flag */
             e5_make_done();
             for (int z = 0; z < 3; z += 2) {
                 s_at.az_res[z].kind = AUTOTUNE_AZ_RES_FULL;
@@ -14701,13 +14702,10 @@ static void test_e5_accept_wrapper(void)
                 s_at.az_res[z].k = 20.0f; s_at.az_res[z].tau_s = 3000.0f; s_at.az_res[z].l_s = 150.0f;
             }
             s_at.az_flags = p2run;
-            TEST_CHECK(autotune_az_flags_save_on_request(s_at.az_flags) && s_e5_commit_calls == 0 && s_at.state == AUTOTUNE_ENGINE_DONE && (AUTOTUNE_AZ_ACCEPT_BLOCK_FLAGS & AUTOTUNE_AZ_FLAG_RELAY_SKIPPED) != 0u,
-                       "P2 accept: a result with an unconverged zone is saveable on request and not stored until the owner asks");
+            TEST_CHECK(!autotune_az_flags_save_on_request(s_at.az_flags) && autotune_az_flags_accept_ok(s_at.az_flags) && s_e5_commit_calls == 0 && s_at.state == AUTOTUNE_ENGINE_DONE,
+                       "P2 accept: a FULL relay result with an unconverged zone is not an on-request result (the relay stands behind it); accept-ok, not stored by finishing");
             TEST_CHECK(autotune_engine_accept_allzones(&r) && r.status == AZ_ACC_OK && r.zones_written == 2 && s_e5_commit_calls == 1 && s_e5_plan.res[0].kp == 0.02f && (s_e5_plan.res[0].flags & AUTOTUNE_AZ_RF_UNCONVERGED) != 0u && s_at.state == AUTOTUNE_ENGINE_IDLE,
-                       "P2 accept: on request the result with the unconverged zone is stored");
-            e5_make_done(); /* the same result without the run flag the builder sets is not saveable on request (a dwell-only run needs the request flag), blocked flags alone decide */
-            s_at.az_flags = p2run | AUTOTUNE_AZ_FLAG_NOT_SOAKED;
-            TEST_CHECK(!autotune_engine_accept_allzones(&r) && r.status == AZ_ACC_NOT_ACCEPTABLE && s_e5_commit_calls == 0, "P2 accept: a not-soaked run with the flag set is still blocked");
+                       "P2 accept: the result with the unconverged zone is stored by Accept");
             e5_make_done();
         }
         for (size_t i = 0; i < 13u; i++) { /* every other blocker, with relay-skipped (and with relay-time): blocked, nothing committed, named */

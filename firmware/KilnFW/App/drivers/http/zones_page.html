@@ -3966,11 +3966,8 @@ function azSaveOnRequest(p) {
 var AZ_FALLBACK_NOTE = 'The relay test gave gains outside the safe range for at least one zone, so all zones use gains from the hold measurement only. They were not cross-checked by the relay test and can be less accurate. Save them if you want to use them.'; /* ATBOUND rule FB: every zone carries the result flag relay_fallback */
 /* ATHEADROOM P2: a zone whose dwell was stationary but whose hold power had not converged carries the result flag unconverged (its hold value is the average of the last part of the hold). */
 var AZ_UNCONV_NOTE = 'One zone\'s hold power was still drifting at the end of the hold, so its value is the average of the last part of the hold. Its gains can be less accurate.';
-var AZ_UNCONV_SAVE_NOTE = 'These gains are not applied automatically. You can save them, or discard them and run again.';
 function azUnconvZones(p) { return Object.keys(p.results || {}).filter(function (z) { return (p.results[z].flagNames || []).indexOf('unconverged') >= 0; }).map(function (z) { return Number(z) + 1; }); }
 function azSaveNote(p) {
-  var uz = azUnconvZones(p);
-  if (uz.length && Object.keys(p.results || {}).every(function (z) { return p.results[z].kind === 'full' || p.results[z].kind === 'none'; })) return AZ_UNCONV_SAVE_NOTE; /* a relay result: the relay did run, only the hold power drifted */
   if (Object.keys(p.results || {}).some(function (z) { return (p.results[z].flagNames || []).indexOf('relay_fallback') >= 0; })) return AZ_FALLBACK_NOTE;
   if (p.flagNames.indexOf('t_test_budget') < 0 || p.tStatedC === null || p.tTestC === null) return AZ_SAVE_ON_REQUEST_NOTE;
   var y = azTempText(p.tTestC, p.unit);
