@@ -1369,9 +1369,43 @@ static void test_g1_subrail_probe(void)
     thermal_guard_input_t in = base_input();
     in.dt_s = 10.0f; in.g1_probe_ok = true;
     for (int i = 1; i <= 62 && !s.g1_probe; i++) { in.commanded_duty = (i % 20) == 5 ? 0.6f : 1.0f; in.measurement_c = 100.0f + ((i & 1) ? 0.3f : -0.3f); in.setpoint_c = in.measurement_c + 20.0f; (void)thermal_guard_tick(&s, &cfg, &in); }
-    const bool on = s.g1_probe;
+    const bool on = s.g1_probe, on_sr = s.g1_probe_sr;
     thermal_guard_reset(&s);
-    TEST_CHECK(on && !s.g1_probe && !s.g1_probe_new && !s.progress_window_active, "thermal_guard_reset drops a sub-rail probe, its start flag and the window");
+    TEST_CHECK(on_sr, "the sub-rail probe is flagged as such (no stored model)");
+    TEST_CHECK(on && !s.g1_probe && !s.g1_probe_new && !s.g1_probe_sr && !s.bq_active && s.bq_elapsed_s == 0.0f && !s.progress_window_active, "thermal_guard_reset drops a sub-rail probe, its start and sub-rail flags, the tracker and the window");
+    /* every other reset path of the probe state (probe_clear at a run end or ride-through, restart_windows at a resume, clear) */
+    for (int path = 0; path < 3; path++) {
+        thermal_guard_reset(&s);
+        in.dt_s = 10.0f; in.g1_probe_ok = true;
+        for (int i = 1; i <= 62 && !s.g1_probe; i++) { in.commanded_duty = (i % 20) == 5 ? 0.6f : 1.0f; in.measurement_c = 100.0f + ((i & 1) ? 0.3f : -0.3f); in.setpoint_c = in.measurement_c + 20.0f; (void)thermal_guard_tick(&s, &cfg, &in); }
+        const bool was_on = s.g1_probe;
+        if (path == 0) thermal_guard_probe_clear(&s); else if (path == 1) thermal_guard_restart_windows(&s); else thermal_guard_clear(&s);
+        TEST_CHECK(was_on && !s.g1_probe && !s.g1_probe_new && !s.g1_probe_sr && !s.bq_active, "a run end, a resume and a clear each drop the sub-rail probe, its flags and the tracker");
+    }
+    /* a repeated sag and probe cycle: the probe climbs the zone, the error falls under 15 C (probe ends, window restarts), the sag returns with the error back over 15 C: a second probe, no limit, no trip */
+    {
+        thermal_guard_reset(&s);
+        g1_probe_starts = 0;
+        float reading = 100.0f;
+        bool tripped = false;
+        for (int i = 1; i <= 400 && !tripped; i++) {
+            const bool probe = s.g1_probe;
+            in.commanded_duty = probe ? 1.0f : ((i % 20) == 5 ? 0.6f : 1.0f);
+            reading += probe ? 0.15f : 0.0f;
+            in.measurement_c = reading + ((i & 1) ? 0.1f : -0.1f);
+            in.setpoint_c = ((i / 100) % 2 == 1) ? reading + 8.0f : reading + 20.0f; /* every other 100 ticks the zone is within 8 C of its setpoint */
+            if (thermal_guard_tick(&s, &cfg, &in)) tripped = true;
+        }
+        TEST_CHECK(!tripped && g1_probe_starts >= 2, "a repeated sag and probe cycle: at least two probes, guard 1 never trips");
+    }
+    /* probe_ok false: dev behaviour, no probe at all */
+    {
+        thermal_guard_reset(&s);
+        in.g1_probe_ok = false;
+        bool tripped = false, probed = false;
+        for (int i = 1; i <= 70 && !tripped; i++) { in.commanded_duty = (i % 20) == 5 ? 0.6f : 1.0f; in.measurement_c = 100.0f + ((i & 1) ? 0.3f : -0.3f); in.setpoint_c = in.measurement_c + 20.0f; if (thermal_guard_tick(&s, &cfg, &in)) tripped = true; if (s.g1_probe) probed = true; }
+        TEST_CHECK(tripped && !probed && !s.g1_probe_sr, "g1_probe_ok false: the sub-rail window trips as on dev, no probe");
+    }
 }
 
 static void test_g12_window_average(void)

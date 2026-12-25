@@ -462,6 +462,7 @@ void thermal_guard_probe_clear(thermal_guard_state_t *state)
 {
     state->g1_probe = false;
     state->g1_probe_new = false;
+    state->g1_probe_sr = false;
     g1_probe_tracker_clear(state);
 }
 /* Called once per tick after guard 1/2 did not trip. Never trips: it only sets or clears state->g1_probe. */
@@ -471,7 +472,7 @@ static void g1_probe_tick(thermal_guard_state_t *state, const thermal_guard_cfg_
     const float err = in->setpoint_c - (in->measurement_c + off); /* the control error: the calibrated reading the PID uses */
     const float hf = g1_hold_frac(in);
     const float thr = g1_below_rail_thr(hf);
-    const bool eligible = !in->on_off_zone && !in->sp_cooling && !in->no_setpoint && thr > 0.0f && isfinite(err) && err >= THERMAL_GUARD_G1_BELOW_RAIL_E_MIN_C;
+    const bool eligible = !in->on_off_zone && !in->sp_cooling && !in->no_setpoint && (thr > 0.0f || state->g1_probe_sr) && isfinite(err) && err >= THERMAL_GUARD_G1_BELOW_RAIL_E_MIN_C;
     if (state->g1_probe) { /* running: ends when the control error falls under E_MIN, heat is not commanded, the schedule cools, or the model goes away */
         if (!eligible || !(in->commanded_duty > 0.0f)) {
             thermal_guard_probe_clear(state);
@@ -985,6 +986,7 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t 
                                 g1_probe_tracker_clear(state);
                                 state->g1_probe = true;
                                 state->g1_probe_new = true;
+                                state->g1_probe_sr = true;
 #ifndef ESP_PLATFORM
                                 g1_probe_starts++;
 #endif

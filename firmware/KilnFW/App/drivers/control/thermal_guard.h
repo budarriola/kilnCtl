@@ -529,6 +529,7 @@ typedef struct {
     /* G1QUICK-M4: the below-rail probe tracker (its own window, separate from the progress window) and its output. All zero = idle; reset, restart_windows and probe_clear zero them together. */
     bool  g1_probe;          /* output: the executor commands this zone at its rail while set */
     bool  g1_probe_new;      /* set at the probe start; the executor reads and clears it to log once per probe */
+    bool  g1_probe_sr;       /* the probe was requested by guard 1's own sub-rail failure (round 3, no stored model needed): the model-gone end condition does not apply to it */
     bool  bq_active;
     float bq_start_c, bq_start_sp_c, bq_start_lead_c, bq_elapsed_s, bq_duty_s, bq_hold_s;
     float progress_window_duty_s;   /* g12 gate: sum over the window ticks of (commanded duty / rail) x dt; the window-average duty fraction is this over progress_window_elapsed_s */
