@@ -90,6 +90,12 @@ const runBody = (o) => Object.assign({ v: 1, state: 'running', source: 'measured
   p = await boot({ routes: { '/api/rates': () => resp(200, FLAT), '/api/run_energy': () => resp(503, {}) } });
   await p.tick(0);
   assert(p.text() === 'Cost not available.' && p.els.costCard.hidden === false, 'failed run_energy: "Cost not available."');
+  let n = 0;
+  p = await boot({ routes: { '/api/rates': () => resp(200, FLAT), '/api/run_energy': () => (++n === 1 ? resp(200, runBody({})) : resp(503, {})) } });
+  await p.tick(0);
+  assert(/So far/.test(p.text()), 'first fetch ok');
+  await p.tick(31000);
+  assert(p.text() === 'Cost not available.', 'a later failed fetch replaces the old figures with "Cost not available."');
   p = await boot({ routes: { '/api/rates': () => resp(200, FLAT) } });
   await p.tick(0);
   assert(p.text() === 'Cost not available.', 'network failure: "Cost not available."');
