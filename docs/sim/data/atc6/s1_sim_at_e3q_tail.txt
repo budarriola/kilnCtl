@@ -1,0 +1,40 @@
+  size_90min_3z: ticks=29002 (8.1 h) state=5 flags=0x4010C cp_tick=16851 peak=812 tau_climb=10605 s est_cp=20815 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/14159/16852/20085/20659/25761/29002 reason="relay measured: four settled cycles (cap suppressed 0)"
+  E3Q LOWMAX size_90min_3z        max 1000 C NEW (default, 300): state 5 8.1 h T_test 800 kinds 1/1/1 result flags 0x88000/0x88000/0x88000
+  E3p truth: Ku 0.03153 (run 0.04156) Tu 428 s (run 374) L_own 108 108 108 s (run 94 94 96)
+  u_cp = 0.262 0.261 0.262 at 23412 s
+  T_test 850.0 (T* 1105.0, true hold max 0.383) dwell 5400 s K_i err 0.027 w_i err 0.005 k' 0.2032 0.2064 0.2069
+  size_90min_3z: ticks=38572 (10.7 h) state=5 flags=0x40108 cp_tick=23411 peak=867 tau_climb=10684 s est_cp=16983 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/20899/23412/28362/29379/34481/38572 reason="relay measured: four settled cycles (cap suppressed 0)"
+  E3Q LOWMAX size_90min_3z        max 1000 C OLD (0.85, 150): state 5 10.7 h T_test 850 kinds 1/1/1 result flags 0x88000/0x88000/0x88000
+  E3p truth: Ku 0.03632 (run 0.04489) Tu 448 s (run 396) L_own 113 113 113 s (run 101 101 98)
+  u_cp = 0.161 0.186 0.185 at 17002 s
+  T_test 680.0 (T* 1105.0, true hold max 0.283) dwell 5400 s K_i err 0.044 w_i err 0.004 k' 0.1113 0.1134 0.1128
+  size_3h_3z: ticks=34962 (9.7 h) state=5 flags=0x4010E cp_tick=17001 peak=688 tau_climb=28442 s est_cp=16476 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/13409/17002/20116/26739/31841/34962 reason="relay measured: four settled cycles (cap suppressed 0)"
+  E3Q LOWMAX size_3h_3z           max  800 C NEW (default, 300): state 5 9.7 h T_test 680 kinds 1/1/1 result flags 0x88000/0x88000/0x88000
+  E3p truth: Ku 0.03632 (run 0.04109) Tu 448 s (run 422) L_own 113 113 113 s (run 107 108 105)
+  u_cp = 0.188 0.188 0.188 at 20552 s
+  T_test 680.0 (T* 1105.0, true hold max 0.283) dwell 5400 s K_i err 0.011 w_i err 0.000 k' 0.1137 0.1138 0.1151
+  size_3h_3z: ticks=33312 (9.3 h) state=5 flags=0x4010C cp_tick=20551 peak=692 tau_climb=23256 s est_cp=15763 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/17739/20552/24482/25499/30601/33312 reason="relay measured: four settled cycles (cap suppressed 0)"
+  E3Q LOWMAX size_3h_3z           max  800 C OLD (0.85, 150): state 5 9.3 h T_test 680 kinds 1/1/1 result flags 0x88000/0x88000/0x88000
+  E3p truth: Ku 0.03639 (run 0.04594) Tu 448 s (run 390) L_own 113 113 113 s (run 99 99 98)
+  u_cp = 0.215 0.216 0.214 at 17722 s
+  T_test 765.0 (T* 1105.0, true hold max 0.331) dwell 5400 s K_i err 0.034 w_i err 0.000 k' 0.1144 0.1127 0.1128
+  size_3h_3z: ticks=36412 (10.1 h) state=5 flags=0x4010C cp_tick=17721 peak=774 tau_climb=23462 s est_cp=18591 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/14309/17722/21421/27949/33051/36412 reason="relay measured: four settled cycles (cap suppressed 0)"
+  E3Q LOWMAX size_3h_3z           max  900 C NEW (default, 300): state 5 10.1 h T_test 765 kinds 1/1/1 result flags 0x88000/0x88000/0x88000
+  E3p truth: Ku 0.03639 (run 0.04601) Tu 448 s (run 389) L_own 113 113 113 s (run 98 98 99)
+  u_cp = 0.216 0.216 0.220 at 21652 s
+  T_test 765.0 (T* 1105.0, true hold max 0.331) dwell 13200 s K_i err 0.032 w_i err 0.001 k' 0.1127 0.1144 0.1149
+  size_3h_3z: ticks=48702 (13.5 h) state=5 flags=0x4010C cp_tick=21651 peak=774 tau_climb=23376 s est_cp=16703 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/19199/21652/26092/32489/45391/48702 reason="relay measured: four settled cycles (cap suppressed 0)"
+  E3Q LOWMAX size_3h_3z           max  900 C OLD (0.85, 150): state 5 13.5 h T_test 765 kinds 1/1/1 result flags 0x88000/0x88000/0x88000
+  E3p truth: Ku 0.03643 (run 0.04742) Tu 448 s (run 385) L_own 113 113 113 s (run 97 98 97)
+  u_cp = 0.230 0.229 0.231 at 18972 s
+  T_test 800.0 (T* 1105.0, true hold max 0.351) dwell 7200 s K_i err 0.027 w_i err 0.000 k' 0.1162 0.1151 0.1180
+  size_3h_3z: ticks=38852 (10.8 h) state=5 flags=0x4010C cp_tick=18971 peak=809 tau_climb=22517 s est_cp=18695 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/15379/18972/22809/28549/35451/38852 reason="relay measured: four settled cycles (cap suppressed 0)"
+  E3Q LOWMAX size_3h_3z           max 1000 C NEW (default, 300): state 5 10.8 h T_test 800 kinds 1/1/1 result flags 0x88000/0x88000/0x88000
+  E3p truth: Ku 0.03648 (run 0.04678) Tu 448 s (run 384) L_own 113 113 113 s (run 96 98 97)
+  u_cp = 0.249 0.248 0.247 at 23962 s
+  T_test 850.0 (T* 1105.0, true hold max 0.383) dwell 9000 s K_i err 0.028 w_i err 0.000 k' 0.1015 0.1024 0.1018
+  size_3h_3z: ticks=47882 (13.3 h) state=5 flags=0x40108 cp_tick=23961 peak=860 tau_climb=23149 s est_cp=16445 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/20849/23962/28912/35709/44411/47882 reason="relay measured: four settled cycles (cap suppressed 0)"
+  E3Q LOWMAX size_3h_3z           max 1000 C OLD (0.85, 150): state 5 13.3 h T_test 850 kinds 1/1/1 result flags 0x88000/0x88000/0x88000
+
+E3Q verdict: PASS (4442/4442 checks passed)
+exit 0

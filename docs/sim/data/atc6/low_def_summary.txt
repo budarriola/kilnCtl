@@ -1,0 +1,21 @@
+ATC6 CHECKPOINT converged 0 u_plan 0.629 0.204 0.568 u_cp 0.629 0.204 0.568 run_est 36503 s cap 57600 plan.stop 0 worst_zone 0 t_cp 684.6 t_test_before 910.0
+ATC6 CHECKPOINT_DECIDED cp_stop 0 flags 0x6 t_test 910.0 t_plan 0.0
+ATC6 DWELL_FINISH soaked 0 dwell_n 1440 t_test 910.0 why dwell ended at the 4 h maximum without settling: flagged not soaked
+ATC6   zone 0 dz_ok 1 dz_soaked 0 dz_conv 0 u_inf 0.7603
+ATC6   zone 1 dz_ok 1 dz_soaked 1 dz_conv 1 u_inf 0.1983
+ATC6   zone 2 dz_ok 1 dz_soaked 1 dz_conv 1 u_inf 0.7477
+ATC6 BOUND zone 0 kind 1 kp 0.23812 ti 303.1 l_bound 25.3 span 1096.5 kp*span 261.10 (max 40.0) ku 0.7255 tu 137.8 l 25.3 ok 0
+ATC6 BOUND zone 1 kind 1 kp 0.06212 ti 303.1 l_bound 22.8 span 1096.5 kp*span 68.11 (max 40.0) ku 0.7255 tu 137.8 l 22.8 ok 0
+ATC6 BOUND zone 2 kind 1 kp 0.23420 ti 303.1 l_bound 15.5 span 1096.5 kp*span 256.80 (max 40.0) ku 0.7255 tu 137.8 l 15.5 ok 0
+  u_cp = 0.629 0.204 0.568 at 20332 s
+  owner: ticks=54092 (15.0 h) state=5 flags=0x4030E cp_tick=20331 peak=917 tau_climb=37196 s est_cp=19890 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/16739/20332/28696/38539/52641/54092 reason="relay measured: four settled cycles (cap suppressed 0)"
+autotune: state 5 (DONE) flags 0x4030E, ended at 54092 s (15.03 h), T_test 910 C, dwell 14400 s, peak 917 C, reason "relay measured: four settled cycles (cap suppressed 0)"
+  phases: RAMP@1s HOLD@16741s CLIMB@20334s SETTLE@28698s DWELL@38541s RELAY@52643s; checkpoint tick 20331, relay ticks 1449; the engine's own estimate at the start 11.9 h (cap 16 h), at the end of the run 5751 s remaining
+  result zone 0 (bottom): kind 4 flags 0x28021 K 1186 C tau 12492 s L 25 s (ff_l 85, l_meas 203) Kp nan Ti nan s alpha nan beta nan
+  result zone 1 (middle): kind 4 flags 0x28021 K 4545 C tau 50941 s L 23 s (ff_l 83, l_meas 189) Kp nan Ti nan s alpha nan beta nan
+  result zone 2 (top): kind 4 flags 0x28021 K 1206 C tau 13265 s L 15 s (ff_l 75, l_meas 178) Kp nan Ti nan s alpha nan beta nan
+  detail zone 0: kprime 0.0949 ku 0.725 tu 138 tan_l 605 l_use nan shadow kp 0.01829 ti 3748 kp*span nan
+  detail zone 1: kprime 0.0892 ku 0.725 tu 138 tan_l 607 l_use nan shadow kp 0.005949 ti 15282 kp*span nan
+  detail zone 2: kprime 0.0909 ku 0.725 tu 138 tan_l 577 l_use nan shadow kp 0.01848 ti 3979 kp*span nan
+  guard trips during the autotune (count mode; ESP+Pico): 0
+RXGAINS none (a result was withheld or has no gains) kinds 4/4/4

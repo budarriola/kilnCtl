@@ -1,0 +1,13 @@
+  u_cp = nan nan nan at 0 s
+  owner: ticks=32308 (9.0 h) state=7 flags=0x000 cp_tick=0 peak=909 tau_climb=0 s est_cp=0 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/0/0/0/0/0/32308 reason=""
+autotune: state 7 (NOT DONE) flags 0x00000, ended at 32308 s (8.97 h), T_test nan C, dwell 0 s, peak 909 C, reason ""
+  phases: RAMP@1s; checkpoint tick 0, relay ticks 0; the engine's own estimate at the start 14.5 h (cap 16 h), at the end of the run 30550 s remaining
+  result zone 0 (bottom): kind 0 flags 0x00000 K 0 C tau 0 s L 0 s (ff_l 0, l_meas 0) Kp 0.0000 Ti 0 s alpha 0 beta 0
+  result zone 1 (middle): kind 0 flags 0x00000 K 0 C tau 0 s L 0 s (ff_l 0, l_meas 0) Kp 0.0000 Ti 0 s alpha 0 beta 0
+  result zone 2 (top): kind 0 flags 0x00000 K 0 C tau 0 s L 0 s (ff_l 0, l_meas 0) Kp 0.0000 Ti 0 s alpha 0 beta 0
+  detail zone 0: kprime 0 ku 0 tu 0 tan_l 0 l_use 0 shadow kp 0 ti 0 kp*span nan
+  detail zone 1: kprime 0 ku 0 tu 0 tan_l 0 l_use 0 shadow kp 0 ti 0 kp*span nan
+  detail zone 2: kprime 0 ku 0 tu 0 tan_l 0 l_use 0 shadow kp 0 ti 0 kp*span nan
+  guard trips during the autotune (count mode; ESP+Pico): 1
+    false trip t=32308 s (8.97 h) ESP zone 2: G1 heating failed -- heating but rose only 0.75C in 5.0min (need >=2.50C) | rd 879.2 sp 907.4 duty 1.00; window 300 s avg duty 1.00 min duty 1.00 rise 0.83; slow_climb_ok 1 g1_defer 0 finish_short 0 [true sensor node 907 912 882 C]
+RXGAINS none (a result was withheld or has no gains) kinds 0/0/0

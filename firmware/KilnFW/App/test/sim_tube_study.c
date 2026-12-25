@@ -478,6 +478,13 @@ static void guard_trace(void *vctx, float t_s, const float sp[SFE_MAX_ZONES], co
         printf("    dump t=%.0f sp %.1f | raw %.1f %.1f %.1f | lead %.1f %.1f %.1f | rd %.1f %.1f %.1f | duty %.2f %.2f %.2f | S %.1f %.1f %.1f\n", t_s, sp[1], raw[0], raw[1], raw[2],
                g->cmp ? g->cmp->lead[0] : 0.0f, g->cmp ? g->cmp->lead[1] : 0.0f, g->cmp ? g->cmp->lead[2] : 0.0f, rd[0], rd[1], rd[2], duty[0], duty[1], duty[2],
                g->st ? g->st->zone[0].sensor_node_c : NAN, g->st ? g->st->zone[1].sensor_node_c : NAN, g->st ? g->st->zone[2].sensor_node_c : NAN);
+    { /* ATC6 timeline (test code only): KILN_TUBE_TL=1 prints every 30 s: phase, setpoint, reading, raw, true sensor node and the commanded duty of each zone */
+        static int s_tl = -1;
+        if (s_tl < 0) s_tl = getenv("KILN_TUBE_TL") != NULL;
+        if (s_tl && ((long)t_s % 30) == 0)
+            printf("    TL t=%.0f ph %d sp %.1f | rd %.2f %.2f %.2f | raw %.2f %.2f %.2f | duty %.3f %.3f %.3f | S %.1f %.1f %.1f\n", t_s, s_phase_fn ? s_phase_fn() : -1, sp[1], rd[0], rd[1], rd[2], raw[0], raw[1], raw[2],
+                   duty[0], duty[1], duty[2], g->st ? g->st->zone[0].sensor_node_c : NAN, g->st ? g->st->zone[1].sensor_node_c : NAN, g->st ? g->st->zone[2].sensor_node_c : NAN);
+    }
     if (s_phase_fn && s_phase_fn() == 4 /* AZ_P_DWELL */) {
         double mr = 0.0, mc = 0.0;
         for (int i = 0; i < g->nz; i++) mr += raw[i], mc += rd[i];

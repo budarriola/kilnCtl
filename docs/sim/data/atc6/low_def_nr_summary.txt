@@ -1,0 +1,18 @@
+ATC6 CHECKPOINT converged 0 u_plan 0.629 0.204 0.568 u_cp 0.629 0.204 0.568 run_est 36503 s cap 57600 plan.stop 0 worst_zone 0 t_cp 684.6 t_test_before 910.0
+ATC6 CHECKPOINT_DECIDED cp_stop 0 flags 0x6 t_test 910.0 t_plan 0.0
+ATC6 DWELL_FINISH soaked 0 dwell_n 1440 t_test 910.0 why dwell ended at the 4 h maximum without settling: flagged not soaked
+ATC6   zone 0 dz_ok 1 dz_soaked 0 dz_conv 0 u_inf 0.7603
+ATC6   zone 1 dz_ok 1 dz_soaked 1 dz_conv 1 u_inf 0.1983
+ATC6   zone 2 dz_ok 1 dz_soaked 1 dz_conv 1 u_inf 0.7477
+  u_cp = 0.629 0.204 0.568 at 20332 s
+  owner: ticks=52642 (14.6 h) state=5 flags=0x30E cp_tick=20331 peak=917 tau_climb=37196 s est_cp=19890 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/16739/20332/28696/38539/0/52642 reason="dwell ended at the 4 h maximum without settling: flagged not soaked"
+autotune: state 5 (DONE) flags 0x0030E, ended at 52642 s (14.62 h), T_test 910 C, dwell 14400 s, peak 917 C, reason "dwell ended at the 4 h maximum without settling: flagged not soaked"
+  phases: RAMP@1s HOLD@16741s CLIMB@20334s SETTLE@28698s DWELL@38541s; checkpoint tick 20331, relay ticks 0; the engine's own estimate at the start 11.9 h (cap 16 h), at the end of the run 3600 s remaining
+  result zone 0 (bottom): kind 4 flags 0x00080 K nan C tau nan s L nan s (ff_l nan, l_meas 203) Kp nan Ti nan s alpha nan beta nan
+  result zone 1 (middle): kind 4 flags 0x00080 K nan C tau nan s L nan s (ff_l nan, l_meas 189) Kp nan Ti nan s alpha nan beta nan
+  result zone 2 (top): kind 4 flags 0x00080 K nan C tau nan s L nan s (ff_l nan, l_meas 178) Kp nan Ti nan s alpha nan beta nan
+  detail zone 0: kprime nan ku nan tu nan tan_l nan l_use nan shadow kp nan ti nan kp*span nan
+  detail zone 1: kprime nan ku nan tu nan tan_l nan l_use nan shadow kp nan ti nan kp*span nan
+  detail zone 2: kprime nan ku nan tu nan tan_l nan l_use nan shadow kp nan ti nan kp*span nan
+  guard trips during the autotune (count mode; ESP+Pico): 0
+RXGAINS none (a result was withheld or has no gains) kinds 4/4/4

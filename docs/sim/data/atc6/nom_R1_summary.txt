@@ -1,0 +1,15 @@
+ATC6 CHECKPOINT converged 1 u_plan 0.750 0.281 0.791 u_cp 0.750 0.281 0.791 run_est 51324 s cap 57600 plan.stop 0 worst_zone 2 t_cp 918.8 t_test_before 1222.2
+ATC6 CHECKPOINT_DECIDED cp_stop 0 flags 0x4 t_test 1222.2 t_plan 0.0
+ATC6 R1 lower to 1210.6 (pinned zone 2) t_test was 1222.2
+  u_cp = 0.750 0.281 0.791 at 28962 s
+  owner: ticks=50730 (14.1 h) state=6 flags=0x80000C cp_tick=28961 peak=1228 tau_climb=41462 s est_cp=26509 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/25669/28962/45811/0/0/50730 reason="zone 3 or a neighbour: element weak or dead, or TC out of place"
+autotune: state 6 (NOT DONE) flags 0x80000C, ended at 50730 s (14.09 h), T_test 1211 C, dwell 0 s, peak 1228 C, reason "zone 3 or a neighbour: element weak or dead, or TC out of place"
+  phases: RAMP@1s HOLD@25671s CLIMB@28964s SETTLE@45813s; checkpoint tick 28961, relay ticks 0; the engine's own estimate at the start 14.5 h (cap 16 h), at the end of the run 12146 s remaining
+  result zone 0 (bottom): kind 4 flags 0x02000 K nan C tau nan s L nan s (ff_l nan, l_meas 203) Kp nan Ti nan s alpha nan beta nan
+  result zone 1 (middle): kind 4 flags 0x02000 K nan C tau nan s L nan s (ff_l nan, l_meas 189) Kp nan Ti nan s alpha nan beta nan
+  result zone 2 (top): kind 4 flags 0x02000 K nan C tau nan s L nan s (ff_l nan, l_meas 178) Kp nan Ti nan s alpha nan beta nan
+  detail zone 0: kprime nan ku nan tu nan tan_l nan l_use nan shadow kp nan ti nan kp*span nan
+  detail zone 1: kprime nan ku nan tu nan tan_l nan l_use nan shadow kp nan ti nan kp*span nan
+  detail zone 2: kprime nan ku nan tu nan tan_l nan l_use nan shadow kp nan ti nan kp*span nan
+  guard trips during the autotune (count mode; ESP+Pico): 0
+RXGAINS none (a result was withheld or has no gains) kinds 4/4/4
