@@ -13404,6 +13404,20 @@ static void test_e3p_result(void)
                 p2_ok = (u->flags & AUTOTUNE_AZ_FLAG_RELAY_SKIPPED) != 0u && autotune_az_flags_save_on_request(u->flags);
                 for (int z = 0; z < 3; z++) p2_ok = p2_ok && u->rs[z].kind == AUTOTUNE_AZ_RES_SKIPPED && (u->rs[z].flags & fbf) != 0u && ((u->rs[z].flags & AUTOTUNE_AZ_RF_UNCONVERGED) != 0u) == (z == 1);
                 TEST_CHECK(p2_ok, "P2: unconverged zone 1 plus a bounds refusal: the fall-back still rebuilds all zones (relay_fallback on each) and zone 1 also carries UNCONVERGED");
+                /* review L4: a bounds-refused zone kept after a failed fall-back never gains UNCONVERGED or LOW_CONF (zone 2 unconverged AND bounds-refused; zone 0's SIMC cannot be built) */
+                u->flags = run0;
+                u->dw_w[2] = w2 * 10.0;
+                u->dz_unconv = 0u;
+                const double k0_keep = u->dw_k[0];
+                u->dw_k[0] = NAN;
+                az_result_build(u, true);
+                const uint32_t l4f[3] = {u->rs[0].flags, u->rs[1].flags, u->rs[2].flags};
+                u->dz_unconv = 0x04u;
+                az_result_build(u, true);
+                TEST_CHECK(u->rs[2].kind == AUTOTUNE_AZ_RES_REFUSED && (u->rs[2].flags & AUTOTUNE_AZ_RF_BOUNDS) != 0u && u->rs[2].flags == l4f[2] && u->rs[0].flags == l4f[0] && u->rs[1].flags == l4f[1],
+                           "P2 L4: a bounds-refused zone kept after a failed fall-back gains neither UNCONVERGED nor LOW_CONF (flags equal the same build without the unconverged zone)");
+                u->dw_k[0] = k0_keep;
+                u->dw_w[2] = w2;
                 /* a refused run flags nothing and does not set the run flag */
                 u->flags = run0 | AUTOTUNE_AZ_FLAG_REACH_STOP;
                 u->dw_w[2] = w2;
