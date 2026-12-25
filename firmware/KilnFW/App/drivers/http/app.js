@@ -326,6 +326,11 @@
     if (Number(m) === 0) return '0 min'; // not "0 s" (a hold-0 firing, an empty trace)
     return window.kcDur(Number(m) * 60);
   };
+  // 12-hour clock text for a minute of the day (0 to 1439; 1440 reads as 0): 0 -> "12:00 AM", 960 -> "4:00 PM". One formatter for kcDoneAround and the rates page.
+  window.kcClock12 = function (minuteOfDay) {
+    var v = ((Math.round(Number(minuteOfDay)) % 1440) + 1440) % 1440, h = Math.floor(v / 60), mi = v % 60;
+    return (h % 12 === 0 ? 12 : h % 12) + ':' + (mi < 10 ? '0' : '') + mi + ' ' + (h < 12 ? 'AM' : 'PM');
+  };
   // Estimated completion time as a viewer-local 12-hour clock ("7:35 AM"), with the weekday ("Fri 1:10 AM") when it falls on another local day than
   // `nowMs` (default now). The browser's own time zone, never the kiln's setting. '' for an unknown or negative remaining time.
   window.kcDoneAround = function (remainingS, nowMs) {
@@ -334,8 +339,7 @@
     if (!isFinite(r) || r < 0) return '';
     var now = new Date(nowMs === undefined ? Date.now() : nowMs);
     var d = new Date(now.getTime() + Math.round(r) * 1000);
-    var h = d.getHours(), mi = d.getMinutes();
-    var clock = (h % 12 === 0 ? 12 : h % 12) + ':' + (mi < 10 ? '0' : '') + mi + ' ' + (h < 12 ? 'AM' : 'PM');
+    var clock = window.kcClock12(d.getHours() * 60 + d.getMinutes());
     var sameDay = d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth() && d.getDate() === now.getDate();
     return (sameDay ? '' : ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][d.getDay()] + ' ') + clock;
   };
@@ -350,10 +354,11 @@
   // The electricity-rate matching rule of docs/ENERGY_RATES.md, in the browser's LOCAL time. schedule is the GET /api/rates shape ({default_price, entries:[{months,
   // days, start_min, end_min, price}]}); date is a Date (default now). The FIRST entry in list order whose month bit, day bit and [start_min, end_min) window all
   // match wins, else default_price. Month bit 0 = January; day bit 0 = Monday (getDay() is 0 = Sunday, hence (getDay() + 6) % 7). Returns {price, index}: price in
-  // the schedule's integer unit, index the matching entry or -1 for the default (0 price = "not set").
+  // the schedule's integer unit, index the matching entry or -1 for the default (0 price = "not set"). A number or an invalid Date answers the default price.
   window.kcRatePriceAt = function (schedule, date) {
-    var d = date || new Date();
+    var d = date === undefined ? new Date() : date;
     var def = schedule && Number(schedule.default_price) > 0 ? Number(schedule.default_price) : 0;
+    if (!(d instanceof Date) || isNaN(d.getTime())) return { price: def, index: -1 };
     var entries = schedule && Array.isArray(schedule.entries) ? schedule.entries : [];
     var month = d.getMonth(), wd = (d.getDay() + 6) % 7, minute = d.getHours() * 60 + d.getMinutes();
     for (var i = 0; i < entries.length; i++) {
@@ -361,6 +366,42 @@
       if (((e.months >> month) & 1) && ((e.days >> wd) & 1) && minute >= e.start_min && minute < e.end_min) return { price: e.price, index: i };
     }
     return { price: def, index: -1 };
+  };
+  // The span [t0ms, t1ms) split wherever the price rule can change: [{fromMs, toMs, price, index}] (index -1 = the default price), adjacent equal pieces merged.
+  // Boundaries are each period's start and end on every local day plus local midnights, built with new Date(y, m, d, 0, minute) so daylight saving is right, and
+  // the instant of a UTC-offset change itself. A zero-length, reversed or non-numeric span gives [].
+  window.kcRateSegments = function (schedule, t0ms, t1ms) {
+    var t0 = Number(t0ms), t1 = Number(t1ms);
+    if (!isFinite(t0) || !isFinite(t1) || t1 <= t0) return [];
+    var entries = schedule && Array.isArray(schedule.entries) ? schedule.entries : [];
+    var pts = [t0, t1], d0 = new Date(t0);
+    var y = d0.getFullYear(), m = d0.getMonth(), dd = d0.getDate();
+    for (var guard = 0; guard < 400; guard++, dd++) {
+      var ds = new Date(y, m, dd, 0, 0).getTime();
+      if (ds >= t1) break;
+      var next = new Date(y, m, dd + 1, 0, 0).getTime();
+      pts.push(ds);
+      for (var i = 0; i < entries.length; i++) {
+        pts.push(new Date(y, m, dd, 0, Number(entries[i].start_min)).getTime());
+        pts.push(new Date(y, m, dd, 0, Number(entries[i].end_min)).getTime());
+      }
+      var off = new Date(ds).getTimezoneOffset();
+      if (new Date(next).getTimezoneOffset() !== off) {
+        var lo = ds, hi = next;
+        while (hi - lo > 1) { var mid = Math.floor((lo + hi) / 2); if (new Date(mid).getTimezoneOffset() === off) lo = mid; else hi = mid; }
+        pts.push(hi);
+      }
+    }
+    pts = pts.filter(function (t) { return isFinite(t) && t >= t0 && t <= t1; }).sort(function (a, b) { return a - b; });
+    var out = [];
+    for (var k = 0; k + 1 < pts.length; k++) {
+      if (pts[k + 1] <= pts[k]) continue;
+      var r = window.kcRatePriceAt(schedule, new Date(pts[k]));
+      var last = out[out.length - 1];
+      if (last && last.index === r.index && last.price === r.price) last.toMs = pts[k + 1];
+      else out.push({ fromMs: pts[k], toMs: pts[k + 1], price: r.price, index: r.index });
+    }
+    return out;
   };
   // KCRATE_END
 

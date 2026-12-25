@@ -49,6 +49,8 @@
   .rt-now { font-size: 1em; color: var(--fg); }
   .rt-status { font-size: 0.85em; margin-left: 0.6em; }
   .rt-btns button { margin: 0.3em 0.3em 0 0; }
+  fieldset { border: 0; padding: 0; margin: 0.7em 0 0; }
+  legend { padding: 0; font-weight: bold; font-size: 0.9em; }
 </style>
 </head>
 <body>
@@ -60,12 +62,12 @@
 
 <div class="card">
   <div class="rt-times">
-    <div><label for="rtCur">Currency symbol (1 to 3 characters)</label><input type="text" id="rtCur" maxlength="3" autocomplete="off"></div>
+    <div><label for="rtCur">Currency symbol (1 to 3 characters, no spaces)</label><input type="text" id="rtCur" maxlength="3" autocomplete="off"></div>
     <div><label for="rtDef">Default price per kWh</label><input type="text" id="rtDef" inputmode="decimal" autocomplete="off"></div>
   </div>
   <label for="rtNote">Note, for example the plan name (up to 40 characters)</label>
   <input type="text" id="rtNote" maxlength="40" autocomplete="off">
-  <p class="hint">The default price applies when no period below matches. A default of 0 means not set: no cost is shown at those times.</p>
+  <p class="hint">The default price applies when no period below matches. A default of 0 means not set: no cost is shown at those times. Holidays cannot be entered: the schedule holds weekdays and months, not dates.</p>
 </div>
 
 <h2>Rate periods</h2>
@@ -79,13 +81,18 @@ evening-to-morning period as two rows, one ending at midnight and one starting a
 <div class="card"><div class="rt-now" id="rtNow">Loading...</div></div>
 
 <div class="rt-btns">
-  <button type="button" id="rtSave">Save</button><span id="rtStatus" class="rt-status"></span>
+  <button type="button" id="rtSave">Save</button><span id="rtStatus" class="rt-status" role="status"></span>
+</div>
+<div id="rtRecover" class="card" hidden>
+  <p id="rtRecoverText"></p>
+  <button type="button" id="rtDiscard" hidden>Discard the damaged rate file</button>
 </div>
 
 <h2>Import or export</h2>
-<p>Paste a schedule as JSON (the same shape the board serves at /api/rates) and load it into the form, or copy the form as JSON. Nothing is saved until you press Save.</p>
+<p>Paste a schedule as JSON (the same shape as in a backup file) and load it into the form, or copy the form as JSON. Nothing is saved until you press Save.</p>
+<label for="rtJson">Schedule as JSON</label>
 <textarea id="rtJson" spellcheck="false" autocomplete="off"></textarea>
-<div class="rt-btns"><button type="button" id="rtLoad">Load into form</button><button type="button" id="rtCopy">Copy</button><span id="rtJsonStatus" class="rt-status"></span></div>
+<div class="rt-btns"><button type="button" id="rtLoad">Load into form</button><button type="button" id="rtCopy">Copy</button><span id="rtJsonStatus" class="rt-status" role="status"></span></div>
 
 <script>
 /* RATES_FORM_BEGIN */
@@ -95,13 +102,15 @@ var RT_MONTHS_ALL = 4095, RT_MONTHS_SUMMER = 992, RT_MONTHS_WINTER = 3103; // Ju
 var RT_DAYS_ALL = 127, RT_DAYS_WEEKDAYS = 31, RT_DAYS_WEEKEND = 96;
 var RT_PRICE_MAX = 60000, RT_MAX_ENTRIES = 24, RT_BODY_MAX = 2048;
 var RT_UNIT_DECIMALS = 4;
-var RT_CTRL = /[\u0000-\u001f\u007f-\u009f]/;
+var RT_CTRL = /[\u0000-\u001f\u007f-\u009f￾￿]/;
+var RT_FIELDS = [['months', 'months'], ['days', 'days'], ['start_min', 'start time'], ['end_min', 'end time'], ['price', 'price']];
 function rtCount(s) { return Array.from(String(s)).length; }
-// Typed decimal currency per kWh -> integer units. {ok, units, err}; more than 4 decimals is refused, never rounded.
+// Typed decimal currency per kWh -> integer units. {ok, units, err}; more than 4 decimals is refused, never rounded. One comma may stand for the point.
 function rtParsePrice(text, decimals) {
   var dec = decimals === undefined ? RT_UNIT_DECIMALS : decimals;
   var t = String(text === undefined || text === null ? '' : text).trim();
   if (t === '') return { ok: false, err: 'enter a price' };
+  if (t.indexOf('.') < 0 && t.split(',').length === 2) t = t.replace(',', '.');
   var m = /^(\d*)(?:\.(\d*))?$/.exec(t);
   if (!m || (m[1] === '' && (m[2] === undefined || m[2] === ''))) return { ok: false, err: 'a price is a number such as 0.4372' };
   var frac = m[2] || '';
@@ -134,39 +143,36 @@ function rtTimeText(min) { // minutes -> "HH:MM" for a time input; 1440 shows as
   var v = Number(min) % 1440;
   return (v < 600 ? '0' : '') + Math.floor(v / 60) + ':' + (v % 60 < 10 ? '0' : '') + (v % 60);
 }
-function rtClock(min) { // 12-hour label; 0 and 1440 read as midnight
+function rtClock(min) { // 12-hour label (shared kcClock12); 0 and 1440 read as midnight
   if (min === 1440) return 'midnight (end of day)';
   if (min === 0) return 'midnight';
-  var h = Math.floor(min / 60), mi = min % 60;
-  return (h % 12 === 0 ? 12 : h % 12) + ':' + (mi < 10 ? '0' : '') + mi + ' ' + (h < 12 ? 'AM' : 'PM');
-}
-function rtMaskText(mask, names, all) {
-  if (mask === all) return 'every ' + (names.length === 12 ? 'month' : 'day');
-  var out = [];
-  for (var i = 0; i < names.length; i++) if ((mask >> i) & 1) out.push(names[i]);
-  return out.join(' ');
+  return window.kcClock12(min);
 }
 // First error in the device's own rules (docs/ENERGY_RATES.md), or ''. model: {currency, note, default_price, entries[]}, prices in integer units.
 function rtValidate(model) {
   var c = String(model.currency === undefined ? '' : model.currency);
   if (rtCount(c) < 1 || rtCount(c) > 3) return 'Currency symbol must be 1 to 3 characters.';
-  if (c.trim() === '' || RT_CTRL.test(c)) return 'Currency symbol must be visible characters.';
-  if (/[\ud800-\udfff]/.test(c) || /[\ud800-\udfff]/.test(String(model.note || ''))) return 'Currency and note use plain characters only (no emoji).';
+  if (/[  ]/.test(c) || RT_CTRL.test(c)) return 'Currency symbol must be visible characters, no spaces.';
   var n = String(model.note === undefined ? '' : model.note);
+  if (/[\ud800-\udfff]/.test(c) || /[\ud800-\udfff]/.test(n)) return 'Currency and note use plain characters only (no emoji).';
   if (rtCount(n) > 40) return 'Note is at most 40 characters.';
   if (RT_CTRL.test(n)) return 'Note cannot contain control characters.';
   var d = model.default_price;
-  if (!(typeof d === 'number' && d >= 0 && d <= RT_PRICE_MAX && Math.floor(d) === d)) return 'Default price must be 0 to ' + rtFmtPrice(RT_PRICE_MAX) + '.';
+  if (!(typeof d === 'number' && Number.isInteger(d) && d >= 0 && d <= RT_PRICE_MAX)) return 'Default price must be 0 to ' + rtFmtPrice(RT_PRICE_MAX) + '.';
   var es = model.entries || [];
   if (es.length > RT_MAX_ENTRIES) return 'At most ' + RT_MAX_ENTRIES + ' rate periods.';
   for (var i = 0; i < es.length; i++) {
     var e = es[i], w = 'Period ' + (i + 1) + ': ';
+    for (var k = 0; k < RT_FIELDS.length; k++) {
+      var v = e[RT_FIELDS[k][0]];
+      if (typeof v !== 'number' || !Number.isInteger(v)) return w + RT_FIELDS[k][1] + ' must be a whole number.';
+    }
     if (!(e.months >= 1 && e.months <= 4095)) return w + 'choose at least one month.';
     if (!(e.days >= 1 && e.days <= 127)) return w + 'choose at least one day.';
     if (!(e.start_min >= 0 && e.start_min <= 1439)) return w + 'enter a start time.';
     if (!(e.end_min >= 1 && e.end_min <= 1440)) return w + 'enter an end time (midnight means the end of the day).';
     if (e.end_min <= e.start_min) return w + 'the end must be after the start. A period cannot run past midnight: enter it as two periods.';
-    if (!(e.price >= 1 && e.price <= RT_PRICE_MAX && Math.floor(e.price) === e.price)) return w + 'price must be above 0 and at most ' + rtFmtPrice(RT_PRICE_MAX) + '.';
+    if (!(e.price >= 1 && e.price <= RT_PRICE_MAX)) return w + 'price must be above 0 and at most ' + rtFmtPrice(RT_PRICE_MAX) + '.';
   }
   return '';
 }
@@ -181,22 +187,52 @@ function rtFormBody(model) {
   }
   return b;
 }
+// The device refuses a body above 2048 bytes (all ASCII once urlencoded, so the length is the byte count). '' when it fits.
+function rtBodyError(body) { return body.length > RT_BODY_MAX ? 'The schedule is too large to save (the board takes at most ' + RT_BODY_MAX + ' bytes). Shorten the note or remove a period.' : ''; }
 // The GET shape back into a model (for the form and for pasted JSON). {ok, model, err}.
 function rtFromJson(obj) {
   if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return { ok: false, err: 'Not a schedule object.' };
   if (obj.v !== undefined && obj.v !== 1) return { ok: false, err: 'Unknown schedule version.' };
   if (!Array.isArray(obj.entries)) return { ok: false, err: 'The schedule has no "entries" list.' };
-  var m = { currency: String(obj.currency === undefined ? '$' : obj.currency), note: String(obj.note === undefined ? '' : obj.note),
-            default_price: Number(obj.default_price === undefined ? 0 : obj.default_price), entries: [] };
+  if (obj.currency !== undefined && typeof obj.currency !== 'string') return { ok: false, err: 'The currency symbol must be text.' };
+  if (obj.note !== undefined && typeof obj.note !== 'string') return { ok: false, err: 'The note must be text.' };
+  if (obj.default_price !== undefined && (typeof obj.default_price !== 'number' || !Number.isInteger(obj.default_price)))
+    return { ok: false, err: 'The default price must be a whole number (price per kWh times 10000).' };
+  var m = { currency: obj.currency === undefined ? '$' : obj.currency, note: obj.note === undefined ? '' : obj.note,
+            default_price: obj.default_price === undefined ? 0 : obj.default_price, entries: [] };
   for (var i = 0; i < obj.entries.length; i++) {
-    var e = obj.entries[i] || {};
-    m.entries.push({ months: Number(e.months), days: Number(e.days), start_min: Number(e.start_min), end_min: Number(e.end_min), price: Number(e.price) });
+    var e = obj.entries[i];
+    if (!e || typeof e !== 'object' || Array.isArray(e)) return { ok: false, err: 'Period ' + (i + 1) + ': not a rate period.' };
+    var p = {};
+    for (var k = 0; k < RT_FIELDS.length; k++) {
+      var f = RT_FIELDS[k][0];
+      if (typeof e[f] !== 'number' || !Number.isInteger(e[f])) return { ok: false, err: 'Period ' + (i + 1) + ': ' + RT_FIELDS[k][1] + ' (' + f + ') must be a whole number.' };
+      p[f] = e[f];
+    }
+    m.entries.push(p);
   }
   var err = rtValidate(m);
   return err ? { ok: false, err: err, model: m } : { ok: true, model: m };
 }
 function rtToJson(model) {
   return { v: 1, currency: model.currency, note: model.note, default_price: model.default_price, entries: model.entries };
+}
+// A refused POST in plain words. {text, unreadable}: unreadable is true only for the store_unreadable_at_boot 409, whose own device text is never shown
+// (it recommends a cfg format); the page explains and offers its own recovery. entries[N] in a device message is period N+1 here.
+function rtRefusalText(status, bodyText) {
+  var raw = String(bodyText === undefined || bodyText === null ? '' : bodyText).trim(), j = null;
+  if (raw.charAt(0) === '{') { try { j = JSON.parse(raw); } catch (e) { j = null; } }
+  if (j && j.error === 'store_unreadable_at_boot') return { text: 'Saving is blocked: the saved rate file on the board could not be read at startup.', unreadable: true };
+  var t = j ? String(j.reason || j.error || '') : raw;
+  if (t === '') t = 'The board refused the save (HTTP ' + status + ').';
+  t = t.replace(/entries\[(\d+)\]/g, function (a, n) { return 'Period ' + (Number(n) + 1); });
+  return { text: t, unreadable: false };
+}
+// GET /api/cfgfs says the rate file is rejected: it is listed degraded AND a .bad copy of it exists (otherwise the board only ran out of memory at boot).
+function rtIsRejected(cfgfs) {
+  var deg = cfgfs && Array.isArray(cfgfs.degraded) && cfgfs.degraded.indexOf('energy_rates.dat') >= 0;
+  var bad = cfgfs && Array.isArray(cfgfs.files) && cfgfs.files.some(function (f) { return f && f.name === 'energy_rates.dat.bad'; });
+  return !!(deg && bad);
 }
 // What applies at `date`: text for the "what applies now" line. price units; rate = kcRatePriceAt's {price, index}.
 function rtNowText(model, rate, decimals) {
@@ -212,98 +248,123 @@ function rtNowText(model, rate, decimals) {
   var rowsEl = document.getElementById('rtRows'), errEl = document.getElementById('rtErr'), nowEl = document.getElementById('rtNow');
   var statusEl = document.getElementById('rtStatus'), jsonEl = document.getElementById('rtJson'), jsonStatus = document.getElementById('rtJsonStatus');
   var cur = document.getElementById('rtCur'), note = document.getElementById('rtNote'), def = document.getElementById('rtDef');
-  var saveBtn = document.getElementById('rtSave'), addBtn = document.getElementById('rtAdd');
-  var maxEntries = RT_MAX_ENTRIES, decimals = RT_UNIT_DECIMALS, loadedOk = false, rows = [];
+  var saveBtn = document.getElementById('rtSave'), addBtn = document.getElementById('rtAdd'), loadBtn = document.getElementById('rtLoad');
+  var recoverEl = document.getElementById('rtRecover'), recoverText = document.getElementById('rtRecoverText'), discardBtn = document.getElementById('rtDiscard');
+  var maxEntries = RT_MAX_ENTRIES, decimals = RT_UNIT_DECIMALS, loadedOk = false, rows = [], uid = 0, showAll = false;
   var kcDirty = false, kcEditSeq = 0;
   window.addEventListener('beforeunload', function (e) {
     if (!kcDirty) return undefined;
     e.preventDefault(); e.returnValue = ''; return '';
   });
-  function touch() { kcDirty = true; kcEditSeq++; refresh(); }
+  function touch(r) { if (r) r.touched = true; kcDirty = true; kcEditSeq++; refresh(); }
 
   function maskFromBoxes(boxes) { var m = 0; boxes.forEach(function (b, i) { if (b.checked) m |= (1 << i); }); return m; }
   function setBoxes(boxes, mask) { boxes.forEach(function (b, i) { b.checked = ((mask >> i) & 1) === 1; }); }
-  function isAdmin() { return window.kcSessionRole === 'admin'; }
+  function role() { return window.kcSessionRole; }
+  function isAdmin() { return role() === 'admin'; }
+  function el(tag, props) { var e = document.createElement(tag); if (props) Object.keys(props).forEach(function (k) { e[k] = props[k]; }); return e; }
 
-  function mkChecks(names, cls) {
-    var box = document.createElement('div'), boxes = [];
+  function mkGroup(r, legendText, names) {
+    var fs = el('fieldset'), lg = el('legend', { textContent: legendText }), boxes = [];
+    fs.appendChild(lg);
     names.forEach(function (n) {
-      var l = document.createElement('label'); l.className = 'rt-chk';
-      var c = document.createElement('input'); c.type = 'checkbox'; c.addEventListener('change', touch);
-      l.appendChild(c); l.appendChild(document.createTextNode(n)); box.appendChild(l); boxes.push(c);
+      var l = el('label', { className: 'rt-chk' }), c = el('input', { type: 'checkbox' });
+      c.addEventListener('change', function () { touch(r); });
+      l.appendChild(c); l.appendChild(document.createTextNode(n)); fs.appendChild(l); boxes.push(c);
     });
-    return { box: box, boxes: boxes };
+    r.all = r.all.concat(boxes);
+    return { fs: fs, boxes: boxes };
   }
-  function btn(text, fn) { var b = document.createElement('button'); b.type = 'button'; b.textContent = text; b.addEventListener('click', fn); return b; }
+  function btn(r, text, fn) { var b = el('button', { type: 'button', textContent: text }); b.addEventListener('click', fn); r.all.push(b); return b; }
 
   function addRow(e) {
-    var r = { el: document.createElement('div') };
-    r.el.className = 'card rt-row';
-    var head = document.createElement('div'); head.className = 'rt-head';
-    r.title = document.createElement('strong'); head.appendChild(r.title);
-    var hb = document.createElement('span'); hb.className = 'rt-btns';
-    hb.appendChild(btn('Move up', function () { move(r, -1); }));
-    hb.appendChild(btn('Move down', function () { move(r, 1); }));
-    hb.appendChild(btn('Remove', function () { rows.splice(rows.indexOf(r), 1); r.el.remove(); renumber(); touch(); }));
+    var r = { el: el('div', { className: 'card rt-row' }), all: [], touched: !!e };
+    var head = el('div', { className: 'rt-head' });
+    r.title = el('strong'); head.appendChild(r.title);
+    var hb = el('span', { className: 'rt-btns' });
+    r.up = btn(r, 'Move up', function () { move(r, -1, r.up); });
+    r.down = btn(r, 'Move down', function () { move(r, 1, r.down); });
+    r.rm = btn(r, 'Remove', function () { removeRow(r); });
+    hb.appendChild(r.up); hb.appendChild(r.down); hb.appendChild(r.rm);
     head.appendChild(hb); r.el.appendChild(head);
-    var ml = document.createElement('label'); ml.textContent = 'Months'; r.el.appendChild(ml);
-    var mc = mkChecks(RT_MONTHS); r.months = mc.boxes; r.el.appendChild(mc.box);
-    var mb = document.createElement('div'); mb.className = 'rt-btns';
+    var mg = mkGroup(r, 'Months', RT_MONTHS); r.months = mg.boxes; r.el.appendChild(mg.fs);
+    var mb = el('div', { className: 'rt-btns' });
     [['All', RT_MONTHS_ALL], ['Summer Jun to Oct', RT_MONTHS_SUMMER], ['Winter Nov to May', RT_MONTHS_WINTER]].forEach(function (q) {
-      mb.appendChild(btn(q[0], function () { setBoxes(r.months, q[1]); touch(); }));
+      mb.appendChild(btn(r, q[0], function () { setBoxes(r.months, q[1]); touch(r); }));
     });
     r.el.appendChild(mb);
-    var dl = document.createElement('label'); dl.textContent = 'Days'; r.el.appendChild(dl);
-    var dc = mkChecks(RT_DAYS); r.days = dc.boxes; r.el.appendChild(dc.box);
-    var db = document.createElement('div'); db.className = 'rt-btns';
+    var dg = mkGroup(r, 'Days', RT_DAYS); r.days = dg.boxes; r.el.appendChild(dg.fs);
+    var db = el('div', { className: 'rt-btns' });
     [['All', RT_DAYS_ALL], ['Weekdays', RT_DAYS_WEEKDAYS], ['Weekend', RT_DAYS_WEEKEND]].forEach(function (q) {
-      db.appendChild(btn(q[0], function () { setBoxes(r.days, q[1]); touch(); }));
+      db.appendChild(btn(r, q[0], function () { setBoxes(r.days, q[1]); touch(r); }));
     });
     r.el.appendChild(db);
-    var tm = document.createElement('div'); tm.className = 'rt-times';
-    function field(label, el, hint) {
-      var d = document.createElement('div'), l = document.createElement('label'); l.textContent = label; d.appendChild(l); d.appendChild(el);
-      if (hint) { var h = document.createElement('p'); h.className = 'hint'; h.textContent = hint; d.appendChild(h); }
+    var tm = el('div', { className: 'rt-times' });
+    function field(label, input, hint) {
+      var id = 'rtF' + (++uid), d = el('div'), l = el('label', { htmlFor: id, textContent: label });
+      input.id = id; d.appendChild(l); d.appendChild(input);
+      if (hint) d.appendChild(el('p', { className: 'hint', textContent: hint }));
       tm.appendChild(d);
+      r.all.push(input);
+      input.addEventListener('input', function () { touch(r); });
+      input.addEventListener('change', function () { touch(r); });
     }
-    r.start = document.createElement('input'); r.start.type = 'time';
-    r.end = document.createElement('input'); r.end.type = 'time';
-    r.price = document.createElement('input'); r.price.type = 'text'; r.price.inputMode = 'decimal'; r.price.autocomplete = 'off';
-    field('Start', r.start); field('End', r.end, '00:00 as the end means midnight, the end of the day.'); field('Price per kWh', r.price);
-    [r.start, r.end, r.price].forEach(function (i) { i.addEventListener('input', touch); i.addEventListener('change', touch); });
+    r.start = el('input', { type: 'time' });
+    r.end = el('input', { type: 'time' });
+    r.price = el('input', { type: 'text', inputMode: 'decimal', autocomplete: 'off' });
+    field('Start', r.start); field('End', r.end, '12:00 AM (00:00) means end of day.'); field('Price per kWh', r.price);
     r.el.appendChild(tm);
     setBoxes(r.months, e ? e.months : RT_MONTHS_ALL); setBoxes(r.days, e ? e.days : RT_DAYS_ALL);
     r.start.value = e ? rtTimeText(e.start_min) : '00:00'; r.end.value = e ? rtTimeText(e.end_min) : '';
     r.price.value = e ? rtFmtPrice(e.price, decimals) : '';
     rows.push(r); rowsEl.appendChild(r.el); renumber();
+    return r;
   }
   function renumber() {
-    rows.forEach(function (r, i) { r.title.textContent = 'Period ' + (i + 1); });
+    rows.forEach(function (r, i) {
+      var n = i + 1;
+      r.title.textContent = 'Period ' + n;
+      r.up.setAttribute('aria-label', 'Move period ' + n + ' up');
+      r.down.setAttribute('aria-label', 'Move period ' + n + ' down');
+      r.rm.setAttribute('aria-label', 'Remove period ' + n);
+      r.up.disabled = !isAdmin() || i === 0;
+      r.down.disabled = !isAdmin() || i === rows.length - 1;
+    });
     addBtn.disabled = !isAdmin() || rows.length >= maxEntries;
   }
-  function move(r, d) {
+  function move(r, d, which) {
     var i = rows.indexOf(r), j = i + d;
     if (j < 0 || j >= rows.length) return;
+    var other = rows[j];
     rows.splice(i, 1); rows.splice(j, 0, r);
-    rows.forEach(function (x) { rowsEl.appendChild(x.el); });
-    renumber(); touch();
+    rowsEl.insertBefore(r.el, d < 0 ? other.el : other.el.nextSibling);
+    renumber(); touch(r);
+    var f = which.disabled ? (which === r.up ? r.down : r.up) : which;
+    if (f && f.focus) f.focus();
   }
-  // Read the form into a model; {model, err} where err is the first problem (typed text first, then the device's rules).
+  function removeRow(r) {
+    var i = rows.indexOf(r);
+    rows.splice(i, 1); r.el.remove(); renumber(); touch(null);
+    var nb = rows[i] || rows[i - 1];
+    if (nb) nb.rm.focus(); else addBtn.focus();
+  }
+  // Read the form into a model; {model, err, row}: err is the first problem (typed text first, then the device's rules), row its 0-based period or -1.
   function readForm() {
     var m = { currency: cur.value, note: note.value, default_price: 0, entries: [] };
     var dp = def.value.trim() === '' ? { ok: true, units: 0 } : rtParsePrice(def.value, decimals);
-    if (!dp.ok) return { model: m, err: 'Default price: ' + dp.err + '.' };
+    if (!dp.ok) return { model: m, err: 'Default price: ' + dp.err + '.', row: -1 };
     m.default_price = dp.units;
     for (var i = 0; i < rows.length; i++) {
       var r = rows[i], w = 'Period ' + (i + 1) + ': ';
       var p = rtParsePrice(r.price.value, decimals);
-      if (!p.ok) return { model: m, err: w + p.err + '.' };
+      if (!p.ok) return { model: m, err: w + p.err + '.', row: i };
       var s = rtParseTime(r.start.value, false), en = rtParseTime(r.end.value, true);
-      if (s === null) return { model: m, err: w + 'enter a start time.' };
-      if (en === null) return { model: m, err: w + 'enter an end time (midnight means the end of the day).' };
+      if (s === null) return { model: m, err: w + 'enter a start time.', row: i };
+      if (en === null) return { model: m, err: w + 'enter an end time (midnight means the end of the day).', row: i };
       m.entries.push({ months: maskFromBoxes(r.months), days: maskFromBoxes(r.days), start_min: s, end_min: en, price: p.units });
     }
-    return { model: m, err: rtValidate(m) };
+    var err = rtValidate(m), mm = /^Period (\d+):/.exec(err);
+    return { model: m, err: err, row: mm ? Number(mm[1]) - 1 : -1 };
   }
   function fillForm(m) {
     cur.value = m.currency; note.value = m.note; def.value = m.default_price ? rtFmtPrice(m.default_price, decimals) : '';
@@ -311,22 +372,24 @@ function rtNowText(model, rate, decimals) {
     m.entries.forEach(addRow); renumber();
   }
   function setEditable() {
-    var ok = isAdmin();
-    document.getElementById('rtLoggedOut').hidden = ok;
-    [cur, note, def, saveBtn, document.getElementById('rtLoad')].forEach(function (e) { e.disabled = !ok; });
-    rowsEl.querySelectorAll('input, button').forEach(function (e) { e.disabled = !ok; });
+    var known = role() !== undefined, ok = isAdmin();
+    document.getElementById('rtLoggedOut').hidden = !known || ok;
+    [cur, note, def, saveBtn, loadBtn, discardBtn].forEach(function (e) { e.disabled = !ok; });
+    rows.forEach(function (r) { r.all.forEach(function (e) { e.disabled = !ok; }); });
+    if (!ok) discardBtn.hidden = true;
     renumber();
   }
   function refresh() {
     var f = readForm();
-    errEl.hidden = !f.err; errEl.textContent = f.err || '';
+    var show = f.err && (showAll || f.row < 0 || !rows[f.row] || rows[f.row].touched);
+    errEl.hidden = !show; errEl.textContent = show ? f.err : '';
     if (f.err) { nowEl.textContent = 'Fix the problem above to see the price that applies now.'; }
     else if (loadedOk) { nowEl.textContent = rtNowText(f.model, window.kcRatePriceAt ? window.kcRatePriceAt(f.model, new Date()) : { price: 0, index: -1 }, decimals); }
     setEditable();
   }
 
   function load() {
-    fetch('/api/rates').then(function (r) {
+    return fetch('/api/rates').then(function (r) {
       if (!r.ok) throw new Error('load failed: HTTP ' + r.status);
       return r.json();
     }).then(function (d) {
@@ -334,29 +397,60 @@ function rtNowText(model, rate, decimals) {
       if (typeof d.price_unit === 'number' && d.price_unit > 0) decimals = Math.max(0, Math.round(-Math.log10(d.price_unit)));
       var r = rtFromJson(d);
       if (!r.model) throw new Error('bad schedule');
-      loadedOk = true; fillForm(r.model); kcDirty = false; refresh();
+      loadedOk = true; fillForm(r.model); kcDirty = false; showAll = false; refresh();
     }).catch(function (err) {
       if (window.kcIsAuthCancelled && window.kcIsAuthCancelled(err)) return;
       nowEl.textContent = '(could not load the schedule)';
     });
   }
 
+  function showRecovery() {
+    recoverEl.hidden = false; discardBtn.hidden = true;
+    recoverText.textContent = 'Checking the rate file...';
+    return fetch('/api/cfgfs').then(function (r) { if (!r.ok) throw new Error('cfgfs'); return r.json(); }).then(function (j) {
+      if (rtIsRejected(j)) {
+        recoverText.textContent = 'The saved rate file was damaged and rejected at startup. Discarding it lets you save a new schedule.';
+        discardBtn.hidden = !isAdmin();
+      } else {
+        recoverText.textContent = 'Restart the controller when no firing is running.';
+      }
+    }).catch(function (err) {
+      if (window.kcIsAuthCancelled && window.kcIsAuthCancelled(err)) { recoverEl.hidden = true; return; }
+      recoverText.textContent = 'Restart the controller when no firing is running.';
+    });
+  }
+  discardBtn.addEventListener('click', function () {
+    return window.kcConfirm('Your saved rate schedule will be deleted. A copy of the damaged file is kept.').then(function (ok) {
+      if (!ok) return null;
+      return fetch('/api/cfgfs/discard_rejected?store=energy_rates.dat', { method: 'POST' }).then(function (r) {
+        return r.text().then(function (t) {
+          if (!r.ok) throw new Error(rtRefusalText(r.status, t).text);
+          recoverEl.hidden = true; statusEl.textContent = 'The damaged file was discarded. You can save again.';
+          return load();
+        });
+      });
+    }).catch(function (err) {
+      if (window.kcIsAuthCancelled && window.kcIsAuthCancelled(err)) return;
+      statusEl.textContent = 'Not discarded: ' + (err && err.message ? err.message : 'try again.');
+    });
+  });
+
   saveBtn.addEventListener('click', function () {
     if (!loadedOk) { statusEl.textContent = 'Schedule not loaded yet -- reload the page before saving.'; return; }
+    showAll = true; refresh();
     var f = readForm();
     if (f.err) { statusEl.textContent = 'Not saved: ' + f.err; return; }
-    var body = rtFormBody(f.model);
-    if (body.length > RT_BODY_MAX) { statusEl.textContent = 'Not saved: the schedule is too large.'; return; }
-    statusEl.textContent = 'Saving...';
+    var body = rtFormBody(f.model), big = rtBodyError(body);
+    if (big) { statusEl.textContent = 'Not saved: ' + big; return; }
+    statusEl.textContent = 'Saving...'; recoverEl.hidden = true;
     var seq = kcEditSeq;
-    fetch('/api/rates', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: body })
+    return fetch('/api/rates', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: body })
       .then(function (r) {
         if (r.ok) return null;
         return r.text().then(function (t) {
-          var msg = (t || ('HTTP ' + r.status)).trim();
-          if (r.status === 409) msg += ' -- the saved rate file on the board is unreadable or was rejected at startup, so saving is blocked. ' +
-            'Restart the controller; if it stays blocked, an admin must discard the damaged rate file (the steps are in the rates document, ENERGY_RATES).';
-          throw new Error(msg);
+          var x = rtRefusalText(r.status, t), e = new Error(x.text);
+          e.unreadable = x.unreadable && r.status === 409;
+          throw e;
         });
       })
       .then(function () {
@@ -366,10 +460,14 @@ function rtNowText(model, rate, decimals) {
       .catch(function (err) {
         if (window.kcIsAuthCancelled && window.kcIsAuthCancelled(err)) { statusEl.textContent = 'Sign-in cancelled -- not saved.'; return; }
         statusEl.textContent = 'Not saved: ' + (err && err.message ? err.message : 'try again.');
+        if (err && err.unreadable) return showRecovery();
       });
   });
-  addBtn.addEventListener('click', function () { if (rows.length < maxEntries) { addRow(null); touch(); } });
-  [cur, note, def].forEach(function (i) { i.addEventListener('input', touch); });
+  addBtn.addEventListener('click', function () {
+    if (rows.length >= maxEntries) return;
+    var r = addRow(null); touch(null); r.months[0].focus();
+  });
+  [cur, note, def].forEach(function (i) { i.addEventListener('input', function () { touch(null); }); });
   document.getElementById('rtCopy').addEventListener('click', function () {
     var f = readForm();
     if (f.err) { jsonStatus.textContent = f.err; return; }
@@ -379,13 +477,13 @@ function rtNowText(model, rate, decimals) {
     if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(jsonEl.value).then(done, function () { jsonStatus.textContent = 'Select the text and copy it.'; });
     else { try { document.execCommand('copy'); done(); } catch (e) { jsonStatus.textContent = 'Select the text and copy it.'; } }
   });
-  document.getElementById('rtLoad').addEventListener('click', function () {
+  loadBtn.addEventListener('click', function () {
     var obj;
     try { obj = JSON.parse(jsonEl.value); } catch (e) { jsonStatus.textContent = 'That is not valid JSON.'; return; }
     var r = rtFromJson(obj);
     if (!r.ok) { jsonStatus.textContent = r.err; return; }
     if (r.model.entries.length > maxEntries) { jsonStatus.textContent = 'At most ' + maxEntries + ' rate periods.'; return; }
-    fillForm(r.model); jsonStatus.textContent = 'Loaded into the form. Press Save to keep it.'; touch();
+    fillForm(r.model); jsonStatus.textContent = 'Loaded into the form. Press Save to keep it.'; touch(null);
   });
   window.addEventListener('kc-admin-role', setEditable);
   window.addEventListener('kc-logout', setEditable);

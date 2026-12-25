@@ -55,7 +55,7 @@ static esp_err_t rates_post_handler(httpd_req_t *req)
     /* A restore's commit pass owns the stores; refuse a concurrent write (409), as POST /api/aux_outputs does. */
     if (backup_import_restore_in_flight()) {
         return system_mode_gate_http_send_refusal(
-            req, "a backup restore or configuration change is in progress -- retry when it finishes");
+            req, "A backup restore is in progress. Try again when it has finished.");
     }
     if (req->content_len <= 0 || req->content_len > ENERGY_RATES_BODY_MAX) {
         httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "body missing or too large (maximum 2048 bytes)");
@@ -82,7 +82,7 @@ static esp_err_t rates_post_handler(httpd_req_t *req)
     free(sc);
     if (err != ESP_OK) {
         /* Nothing changed (live and stored schedules are as before): reported, not swallowed. */
-        return cfg_fs_http_persist_failed_for(req, ENERGY_RATES_FILE_PATH, err);
+        return cfg_fs_http_persist_failed_rates(req, ENERGY_RATES_FILE_PATH, err);
     }
     httpd_resp_set_type(req, "application/json");
     return httpd_resp_sendstr(req, "{\"ok\":true}");

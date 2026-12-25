@@ -89,7 +89,7 @@ static int s_sent_n;
 esp_err_t system_mode_gate_http_send_refusal(httpd_req_t *req, const char *reason)
 {
     (void)req;
-    (void)reason;
+    snprintf(s_reply, sizeof(s_reply), "%s", reason ? reason : "");
     s_refusals++;
     s_status = 409;
     return ESP_OK;
@@ -342,6 +342,8 @@ static void test_body_limits_and_transport(void)
     s_restore_in_flight = true;
     TEST_CHECK(post("currency=%24&note=&default_price=5&n=0", -1) == 409 && s_refusals == 1 && s_recv_calls == 0,
                "a restore in flight is a 409");
+    TEST_CHECK(strcmp(s_reply, "A backup restore is in progress. Try again when it has finished.") == 0,
+               "the restore 409 has its own plain text");
     s_restore_in_flight = false;
     s_fail_writes = true;
     st = post("currency=%24&note=&default_price=5&n=0", -1);
@@ -372,6 +374,27 @@ static void test_post_accepted_while_firing(void)
                    get() == 200 && strstr(s_reply, "\"default_price\":3") != NULL &&
                    strstr(s_reply, "garbage") == NULL,
                "e<i> beyond n are ignored");
+}
+
+static void test_rejected_file_409_reason(void)
+{
+    TEST_SECTION("a rejected energy_rates.dat: POST is a 409 store_unreadable_at_boot with the rates-only reason");
+    fresh();
+    TEST_CHECK(post(kGood, -1) == 200, "seed");
+    cfg_fs_deinit();
+    trh_clean();
+    TRH_MKDIR(TRH_BASE);
+    TEST_CHECK(cfg_fs_init(TRH_BASE, NULL) == ESP_OK, "remount");
+    TEST_CHECK(cfg_fs_write_atomic(ENERGY_RATES_FILE_PATH, "garbage-not-a-record", 20) == ESP_OK, "plant a rejected file");
+    energy_rates_cfg_reset_for_test();
+    (void)energy_rates_cfg_start();
+    s_writes = 0;
+    TEST_CHECK(post(kGood, -1) == 409, "the save is refused with 409");
+    TEST_CHECK(strstr(s_reply, "\"error\":\"store_unreadable_at_boot\"") != NULL, "the body names store_unreadable_at_boot");
+    TEST_CHECK(strstr(s_reply, "discard") != NULL && strstr(s_reply, "restart the controller when no firing is running") != NULL,
+               "the reason is the rates text");
+    TEST_CHECK(strstr(s_reply, "format") == NULL && strstr(s_reply, "ERASES") == NULL, "no advice to format cfg");
+    expect_json_valid("409 body");
 }
 
 static void test_escapes_and_full_table(void)
@@ -412,6 +435,7 @@ int main(void)
     test_post_invalid_refused_nothing_saved();
     test_post_accepted_while_firing();
     test_body_limits_and_transport();
+    test_rejected_file_409_reason();
     test_escapes_and_full_table();
     printf("\n%d/%d checks passed\n", g_test_count - g_test_failures, g_test_count);
     if (g_test_failures > 0) {

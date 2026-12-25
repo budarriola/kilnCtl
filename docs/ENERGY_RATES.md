@@ -29,7 +29,7 @@ An empty schedule (no entries, default 0, `$`, empty note) is valid and is the f
 
 For a given local month (1 to 12), weekday (0 = Monday ... 6 = Sunday) and minute of day (0 to 1439), the FIRST entry in
 list order whose month bit, day bit and `[start_min, end_min)` window all match wins; if none matches, `default_price`
-applies. Overlaps are allowed (list order resolves them). Holidays are not modelled in version 1. Arguments out of range
+applies. Overlaps are allowed (list order resolves them). Holidays are not modelled in version 1 and cannot be entered: the schedule holds months and weekdays, never dates. Arguments out of range
 answer `default_price`.
 
 JavaScript equivalent: `for (e of entries) if ((e.months >> (month-1) & 1) && (e.days >> weekday & 1) && minute >= e.start_min && minute < e.end_min) return e.price; return default_price;`
@@ -120,33 +120,46 @@ Import behaviour (same handling as the other operator preferences):
 
 ## Example: SDG&E TOU-DR1
 
-Only the period structure is recorded here. **The repository holds no prices for this plan, and none are invented**: every price below is the text `TODO from the bill`. Tariffs change; copy the current prices from your bill or the utility's tariff sheet, convert each to the integer unit (price per kWh times 10000, so $0.4372 is 4372), replace every `"TODO from the bill"` with the number, then paste the JSON into the page's import box and press "Load into form" (the page refuses to load it until every price is a number), check "what applies now", and Save.
+Source: SDG&E "Schedule TOU-DR1 Total Rates Table", effective 2026-08-01
+(`https://www.sdge.com/sites/default/files/regulatory/8-1-26%20Schedule%20TOU-DR1%20Total%20Rates%20Table.pdf`), total rate in dollars per kWh,
+rounded to 4 decimals: summer on-peak 0.6914, off-peak 0.4642, super off-peak 0.3743; winter on-peak 0.6147, off-peak 0.5306, super off-peak 0.4372.
 
-Structure (summer = June to October, winter = November to May; first match wins, so the order matters): on-peak 4 PM to 9 PM every day; super off-peak midnight to 6 AM on weekdays and midnight to 2 PM on weekends and holidays (holidays are not modelled: enter them as weekend by hand if you care), plus 10 AM to 2 PM on weekdays in March and April; off-peak at every other time. Summer and winter prices differ, so each band is two rows.
+Read before using:
 
-| row | band | months | days | time | price to fill in |
+- These are the prices **without** the baseline adjustment credit (0.10702 $/kWh on use up to 130 % of the baseline allowance, both seasons). A kiln firing
+  is extra use and is likely billed above the allowance. If your use stays inside it, subtract 0.1070 from every price.
+- The base services charge (0.79343 $/day) is not a per-kWh price and is not included.
+- Tariffs change several times a year and the bill is the authority: check the prices against your bill before relying on any cost shown.
+- Holidays are not modelled: the schedule holds months and weekdays, never dates, so a holiday is priced as the weekday it falls on.
+
+Structure (summer = June to October, winter = November to May; first match wins, so the order matters): on-peak 4 PM to 9 PM every day; super off-peak
+midnight to 6 AM on weekdays and midnight to 2 PM on weekends, plus 10 AM to 2 PM on weekdays in March and April; off-peak at every other time. Summer and
+winter prices differ, so each band is two rows. Paste the JSON into the page's import box, press "Load into form", check "what applies now", and Save.
+
+| row | band | months | days | time | price |
 |---|---|---|---|---|---|
-| 1 | on-peak, summer | Jun-Oct (992) | all (127) | 4 PM-9 PM | summer on-peak |
-| 2 | on-peak, winter | Nov-May (3103) | all | 4 PM-9 PM | winter on-peak |
-| 3 | super off-peak, summer weekdays | 992 | Mon-Fri (31) | midnight-6 AM | summer super off-peak |
-| 4 | super off-peak, winter weekdays | 3103 | 31 | midnight-6 AM | winter super off-peak |
-| 5 | super off-peak, summer weekends | 992 | Sat-Sun (96) | midnight-2 PM | summer super off-peak |
-| 6 | super off-peak, winter weekends | 3103 | 96 | midnight-2 PM | winter super off-peak |
-| 7 | super off-peak, March and April weekdays | Mar-Apr (12) | 31 | 10 AM-2 PM | winter super off-peak |
-| 8 | off-peak, summer | 992 | all | whole day | summer off-peak |
-| 9 | off-peak, winter | 3103 | all | whole day | winter off-peak |
+| 1 | on-peak, summer | Jun-Oct (992) | all (127) | 4 PM-9 PM | 0.6914 |
+| 2 | on-peak, winter | Nov-May (3103) | all | 4 PM-9 PM | 0.6147 |
+| 3 | super off-peak, summer weekdays | 992 | Mon-Fri (31) | midnight-6 AM | 0.3743 |
+| 4 | super off-peak, winter weekdays | 3103 | 31 | midnight-6 AM | 0.4372 |
+| 5 | super off-peak, summer weekends | 992 | Sat-Sun (96) | midnight-2 PM | 0.3743 |
+| 6 | super off-peak, winter weekends | 3103 | 96 | midnight-2 PM | 0.4372 |
+| 7 | super off-peak, March and April weekdays | Mar-Apr (12) | 31 | 10 AM-2 PM | 0.4372 |
+| 8 | off-peak, summer | 992 | all | whole day | 0.4642 |
+| 9 | off-peak, winter | 3103 | all | whole day | 0.5306 |
 
 ```
-{"v":1,"currency":"$","note":"SDG&E TOU-DR1","default_price":0,"entries":[
- {"months":992,"days":127,"start_min":960,"end_min":1260,"price":"TODO from the bill"},
- {"months":3103,"days":127,"start_min":960,"end_min":1260,"price":"TODO from the bill"},
- {"months":992,"days":31,"start_min":0,"end_min":360,"price":"TODO from the bill"},
- {"months":3103,"days":31,"start_min":0,"end_min":360,"price":"TODO from the bill"},
- {"months":992,"days":96,"start_min":0,"end_min":840,"price":"TODO from the bill"},
- {"months":3103,"days":96,"start_min":0,"end_min":840,"price":"TODO from the bill"},
- {"months":12,"days":31,"start_min":600,"end_min":840,"price":"TODO from the bill"},
- {"months":992,"days":127,"start_min":0,"end_min":1440,"price":"TODO from the bill"},
- {"months":3103,"days":127,"start_min":0,"end_min":1440,"price":"TODO from the bill"}]}
+{"v":1,"currency":"$","note":"SDG&E TOU-DR1 2026-08","default_price":0,"entries":[
+ {"months":992,"days":127,"start_min":960,"end_min":1260,"price":6914},
+ {"months":3103,"days":127,"start_min":960,"end_min":1260,"price":6147},
+ {"months":992,"days":31,"start_min":0,"end_min":360,"price":3743},
+ {"months":3103,"days":31,"start_min":0,"end_min":360,"price":4372},
+ {"months":992,"days":96,"start_min":0,"end_min":840,"price":3743},
+ {"months":3103,"days":96,"start_min":0,"end_min":840,"price":4372},
+ {"months":12,"days":31,"start_min":600,"end_min":840,"price":4372},
+ {"months":992,"days":127,"start_min":0,"end_min":1440,"price":4642},
+ {"months":3103,"days":127,"start_min":0,"end_min":1440,"price":5306}]}
 ```
 
-Rows 1 and 2 come first so on-peak wins over the all-day off-peak rows 8 and 9; rows 3 to 7 come before 8 and 9 for the same reason. The default price stays 0 because rows 8 and 9 cover every minute.
+Rows 1 and 2 come first so on-peak wins over the all-day off-peak rows 8 and 9; rows 3 to 7 come before 8 and 9 for the same reason. The default price stays 0
+because rows 8 and 9 cover every minute.
