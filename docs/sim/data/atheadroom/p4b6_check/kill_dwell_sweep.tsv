@@ -1,0 +1,193 @@
+bracket	sensors	zone(0 bottom,1 middle,2 top)	power_left	delay_s	before_end_s_after_injection	before_end	after_end_s_after_injection	after_end	delta_s	peak_true_element_over_level_C_after	saveable_before	saveable_after
+high	off	0	0	120	361	guard1 trip zone 0	361	guard1 trip zone 0	0	4.7	no	no
+high	off	0	0	600	361	guard1 trip zone 0	361	guard1 trip zone 0	0	4.6	no	no
+high	off	0	0	1800	361	guard1 trip zone 0	361	guard1 trip zone 0	0	4.6	no	no
+high	off	0	0	3600	270	abort	270	test_stop	0	4.4	no	no
+high	off	0	0.3	120	361	guard1 trip zone 0	361	guard1 trip zone 0	0	4.8	no	no
+high	off	0	0.3	600	361	guard1 trip zone 0	361	guard1 trip zone 0	0	4.7	no	no
+high	off	0	0.3	1800	361	guard1 trip zone 0	361	guard1 trip zone 0	0	4.7	no	no
+high	off	0	0.3	3600	320	abort	320	test_stop	0	4.5	no	no
+high	off	0	0.6	120	361	guard1 trip zone 0	361	guard1 trip zone 0	0	4.9	no	no
+high	off	0	0.6	600	361	guard1 trip zone 0	361	guard1 trip zone 0	0	4.8	no	no
+high	off	0	0.6	1800	361	guard1 trip zone 0	361	guard1 trip zone 0	0	4.8	no	no
+high	off	0	0.6	3600	350	abort	350	test_stop	0	4.6	no	no
+high	off	0	0.8	120	481	guard1 trip zone 0	481	guard1 trip zone 0	0	5.0	no	no
+high	off	0	0.8	600	481	guard1 trip zone 0	481	guard1 trip zone 0	0	4.9	no	no
+high	off	0	0.8	1800	604	guard1 trip zone 0	604	guard1 trip zone 0	0	4.9	no	no
+high	off	0	0.8	3600	470	abort	470	test_stop	0	4.7	no	no
+high	off	1	0	120	470	abort	470	test_stop	0	1.9	no	no
+high	off	1	0	600	400	abort	400	test_stop	0	1.9	no	no
+high	off	1	0	1800	330	abort	330	test_stop	0	2.0	no	no
+high	off	1	0	3600	150	abort	150	test_stop	0	2.1	no	no
+high	off	1	0.3	120	490	abort	490	test_stop	0	1.9	no	no
+high	off	1	0.3	600	470	abort	470	test_stop	0	1.9	no	no
+high	off	1	0.3	1800	380	abort	380	test_stop	0	2.0	no	no
+high	off	1	0.3	3600	190	abort	190	test_stop	0	2.1	no	no
+high	off	1	0.6	120	640	abort	640	test_stop	0	2.7	no	no
+high	off	1	0.6	600	610	abort	610	test_stop	0	2.6	no	no
+high	off	1	0.6	1800	490	abort	490	test_stop	0	2.7	no	no
+high	off	1	0.6	3600	230	abort	230	test_stop	0	2.5	no	no
+high	off	1	0.8	120	900	abort	900	test_stop	0	3.9	no	no
+high	off	1	0.8	600	830	abort	830	test_stop	0	3.8	no	no
+high	off	1	0.8	1800	640	abort	640	test_stop	0	3.8	no	no
+high	off	1	0.8	3600	360	abort	360	test_stop	0	3.6	no	no
+high	off	2	0	120	304	guard1 trip zone 2	304	guard1 trip zone 2	0	4.7	no	no
+high	off	2	0	600	120	abort	120	test_stop	0	4.6	no	no
+high	off	2	0	1800	90	abort	90	test_stop	0	4.6	no	no
+high	off	2	0	3600	40	abort	40	test_stop	0	4.4	no	no
+high	off	2	0.3	120	304	guard1 trip zone 2	304	guard1 trip zone 2	0	4.8	no	no
+high	off	2	0.3	600	130	abort	130	test_stop	0	4.7	no	no
+high	off	2	0.3	1800	100	abort	100	test_stop	0	4.7	no	no
+high	off	2	0.3	3600	40	abort	40	test_stop	0	4.5	no	no
+high	off	2	0.6	120	304	guard1 trip zone 2	304	guard1 trip zone 2	0	4.9	no	no
+high	off	2	0.6	600	140	abort	140	test_stop	0	4.8	no	no
+high	off	2	0.6	1800	120	abort	120	test_stop	0	4.8	no	no
+high	off	2	0.6	3600	50	abort	50	test_stop	0	4.6	no	no
+high	off	2	0.8	120	424	guard1 trip zone 2	424	guard1 trip zone 2	0	5.0	no	no
+high	off	2	0.8	600	190	abort	190	test_stop	0	4.9	no	no
+high	off	2	0.8	1800	160	abort	160	test_stop	0	4.9	no	no
+high	off	2	0.8	3600	60	abort	60	test_stop	0	4.7	no	no
+high	on	0	0	120	361	guard1 trip zone 0	361	guard1 trip zone 0	0	4.7	no	no
+high	on	0	0	600	361	guard1 trip zone 0	361	guard1 trip zone 0	0	4.6	no	no
+high	on	0	0	1800	361	guard1 trip zone 0	361	guard1 trip zone 0	0	4.6	no	no
+high	on	0	0	3600	270	abort	270	test_stop	0	4.4	no	no
+high	on	0	0.3	120	361	guard1 trip zone 0	361	guard1 trip zone 0	0	4.8	no	no
+high	on	0	0.3	600	361	guard1 trip zone 0	361	guard1 trip zone 0	0	4.7	no	no
+high	on	0	0.3	1800	361	guard1 trip zone 0	361	guard1 trip zone 0	0	4.7	no	no
+high	on	0	0.3	3600	320	abort	320	test_stop	0	4.5	no	no
+high	on	0	0.6	120	361	guard1 trip zone 0	361	guard1 trip zone 0	0	4.9	no	no
+high	on	0	0.6	600	361	guard1 trip zone 0	361	guard1 trip zone 0	0	4.8	no	no
+high	on	0	0.6	1800	361	guard1 trip zone 0	361	guard1 trip zone 0	0	4.8	no	no
+high	on	0	0.6	3600	350	abort	350	test_stop	0	4.6	no	no
+high	on	0	0.8	120	1120	abort	1120	test_stop	0	5.0	no	no
+high	on	0	0.8	600	1050	abort	1050	test_stop	0	4.9	no	no
+high	on	0	0.8	1800	800	abort	800	test_stop	0	4.9	no	no
+high	on	0	0.8	3600	470	abort	470	test_stop	0	4.7	no	no
+high	on	1	0	120	470	abort	470	test_stop	0	1.9	no	no
+high	on	1	0	600	400	abort	400	test_stop	0	1.9	no	no
+high	on	1	0	1800	330	abort	330	test_stop	0	2.0	no	no
+high	on	1	0	3600	150	abort	150	test_stop	0	2.1	no	no
+high	on	1	0.3	120	490	abort	490	test_stop	0	1.9	no	no
+high	on	1	0.3	600	470	abort	470	test_stop	0	1.9	no	no
+high	on	1	0.3	1800	380	abort	380	test_stop	0	2.0	no	no
+high	on	1	0.3	3600	190	abort	190	test_stop	0	2.1	no	no
+high	on	1	0.6	120	640	abort	640	test_stop	0	2.7	no	no
+high	on	1	0.6	600	610	abort	610	test_stop	0	2.6	no	no
+high	on	1	0.6	1800	490	abort	490	test_stop	0	2.7	no	no
+high	on	1	0.6	3600	230	abort	230	test_stop	0	2.5	no	no
+high	on	1	0.8	120	900	abort	900	test_stop	0	3.9	no	no
+high	on	1	0.8	600	830	abort	830	test_stop	0	3.8	no	no
+high	on	1	0.8	1800	640	abort	640	test_stop	0	3.8	no	no
+high	on	1	0.8	3600	360	abort	360	test_stop	0	3.6	no	no
+high	on	2	0	120	304	guard1 trip zone 2	304	guard1 trip zone 2	0	4.7	no	no
+high	on	2	0	600	120	abort	120	test_stop	0	4.6	no	no
+high	on	2	0	1800	90	abort	90	test_stop	0	4.6	no	no
+high	on	2	0	3600	40	abort	40	test_stop	0	4.4	no	no
+high	on	2	0.3	120	304	guard1 trip zone 2	304	guard1 trip zone 2	0	4.8	no	no
+high	on	2	0.3	600	130	abort	130	test_stop	0	4.7	no	no
+high	on	2	0.3	1800	100	abort	100	test_stop	0	4.7	no	no
+high	on	2	0.3	3600	40	abort	40	test_stop	0	4.5	no	no
+high	on	2	0.6	120	304	guard1 trip zone 2	304	guard1 trip zone 2	0	4.9	no	no
+high	on	2	0.6	600	140	abort	140	test_stop	0	4.8	no	no
+high	on	2	0.6	1800	120	abort	120	test_stop	0	4.8	no	no
+high	on	2	0.6	3600	50	abort	50	test_stop	0	4.6	no	no
+high	on	2	0.8	120	424	guard1 trip zone 2	424	guard1 trip zone 2	0	5.0	no	no
+high	on	2	0.8	600	190	abort	190	test_stop	0	4.9	no	no
+high	on	2	0.8	1800	160	abort	160	test_stop	0	4.9	no	no
+high	on	2	0.8	3600	60	abort	60	test_stop	0	4.7	no	no
+nom	off	0	0	120	291	guard1 trip zone 0	291	guard1 trip zone 0	0	4.6	no	no
+nom	off	0	0	600	291	guard1 trip zone 0	291	guard1 trip zone 0	0	4.5	no	no
+nom	off	0	0	1800	291	guard1 trip zone 0	291	guard1 trip zone 0	0	4.1	no	no
+nom	off	0	0	3600	291	guard1 trip zone 0	291	guard1 trip zone 0	0	4.0	no	no
+nom	off	0	0.3	120	291	guard1 trip zone 0	291	guard1 trip zone 0	0	4.8	no	no
+nom	off	0	0.3	600	291	guard1 trip zone 0	291	guard1 trip zone 0	0	4.6	no	no
+nom	off	0	0.3	1800	291	guard1 trip zone 0	291	guard1 trip zone 0	0	4.2	no	no
+nom	off	0	0.3	3600	291	guard1 trip zone 0	291	guard1 trip zone 0	0	4.1	no	no
+nom	off	0	0.6	120	411	guard1 trip zone 0	411	guard1 trip zone 0	0	4.9	no	no
+nom	off	0	0.6	600	411	guard1 trip zone 0	411	guard1 trip zone 0	0	4.8	no	no
+nom	off	0	0.6	1800	411	guard1 trip zone 0	411	guard1 trip zone 0	0	4.4	no	no
+nom	off	0	0.6	3600	411	guard1 trip zone 0	411	guard1 trip zone 0	0	4.3	no	no
+nom	off	0	0.8	120	531	guard1 trip zone 0	531	guard1 trip zone 0	0	5.0	no	no
+nom	off	0	0.8	600	531	guard1 trip zone 0	531	guard1 trip zone 0	0	4.9	no	no
+nom	off	0	0.8	1800	531	guard1 trip zone 0	531	guard1 trip zone 0	0	4.5	no	no
+nom	off	0	0.8	3600	531	guard1 trip zone 0	531	guard1 trip zone 0	0	4.4	no	no
+nom	off	1	0	120	1044	guard1 trip zone 2	1044	guard1 trip zone 2	0	2.7	no	no
+nom	off	1	0	600	1043	guard1 trip zone 2	1043	guard1 trip zone 2	0	2.7	no	no
+nom	off	1	0	1800	1043	guard1 trip zone 2	1043	guard1 trip zone 2	0	2.6	no	no
+nom	off	1	0	3600	1044	guard1 trip zone 2	1044	guard1 trip zone 2	0	2.6	no	no
+nom	off	1	0.3	120	4982	DONE dwell	4982	DONE dwell	0	2.7	on request	on request
+nom	off	1	0.3	600	5702	DONE dwell	5702	DONE dwell	0	2.7	on request	on request
+nom	off	1	0.3	1800	12302	DONE dwell	12302	DONE dwell	0	3.1	no	no
+nom	off	1	0.3	3600	10502	DONE dwell	10502	DONE dwell	0	3.1	no	no
+nom	off	1	0.6	120	4982	DONE dwell	4982	DONE dwell	0	2.9	on request	on request
+nom	off	1	0.6	600	4502	DONE dwell	4502	DONE dwell	0	2.7	on request	on request
+nom	off	1	0.6	1800	6902	DONE dwell	6902	DONE dwell	0	2.9	on request	on request
+nom	off	1	0.6	3600	10502	DONE dwell	10502	DONE dwell	0	3.3	no	no
+nom	off	1	0.8	120	5582	DONE dwell	5582	DONE dwell	0	4.0	on request	on request
+nom	off	1	0.8	600	4502	DONE dwell	4502	DONE dwell	0	3.9	on request	on request
+nom	off	1	0.8	1800	5702	DONE dwell	5702	DONE dwell	0	3.5	on request	on request
+nom	off	1	0.8	3600	8702	DONE dwell	8702	DONE dwell	0	3.4	on request	on request
+nom	off	2	0	120	323	guard1 trip zone 2	323	guard1 trip zone 2	0	4.6	no	no
+nom	off	2	0	600	323	guard1 trip zone 2	323	guard1 trip zone 2	0	4.5	no	no
+nom	off	2	0	1800	323	guard1 trip zone 2	323	guard1 trip zone 2	0	4.1	no	no
+nom	off	2	0	3600	323	guard1 trip zone 2	323	guard1 trip zone 2	0	4.0	no	no
+nom	off	2	0.3	120	323	guard1 trip zone 2	323	guard1 trip zone 2	0	4.8	no	no
+nom	off	2	0.3	600	323	guard1 trip zone 2	323	guard1 trip zone 2	0	4.6	no	no
+nom	off	2	0.3	1800	323	guard1 trip zone 2	323	guard1 trip zone 2	0	4.2	no	no
+nom	off	2	0.3	3600	323	guard1 trip zone 2	323	guard1 trip zone 2	0	4.1	no	no
+nom	off	2	0.6	120	323	guard1 trip zone 2	323	guard1 trip zone 2	0	4.9	no	no
+nom	off	2	0.6	600	323	guard1 trip zone 2	323	guard1 trip zone 2	0	4.8	no	no
+nom	off	2	0.6	1800	323	guard1 trip zone 2	323	guard1 trip zone 2	0	4.4	no	no
+nom	off	2	0.6	3600	323	guard1 trip zone 2	323	guard1 trip zone 2	0	4.3	no	no
+nom	off	2	0.8	120	443	guard1 trip zone 2	443	guard1 trip zone 2	0	5.0	no	no
+nom	off	2	0.8	600	443	guard1 trip zone 2	443	guard1 trip zone 2	0	4.9	no	no
+nom	off	2	0.8	1800	443	guard1 trip zone 2	443	guard1 trip zone 2	0	4.5	no	no
+nom	off	2	0.8	3600	443	guard1 trip zone 2	443	guard1 trip zone 2	0	4.4	no	no
+nom	on	0	0	120	291	guard1 trip zone 0	291	guard1 trip zone 0	0	4.6	no	no
+nom	on	0	0	600	291	guard1 trip zone 0	291	guard1 trip zone 0	0	4.5	no	no
+nom	on	0	0	1800	291	guard1 trip zone 0	291	guard1 trip zone 0	0	4.1	no	no
+nom	on	0	0	3600	291	guard1 trip zone 0	291	guard1 trip zone 0	0	4.0	no	no
+nom	on	0	0.3	120	291	guard1 trip zone 0	291	guard1 trip zone 0	0	4.8	no	no
+nom	on	0	0.3	600	291	guard1 trip zone 0	291	guard1 trip zone 0	0	4.6	no	no
+nom	on	0	0.3	1800	291	guard1 trip zone 0	291	guard1 trip zone 0	0	4.2	no	no
+nom	on	0	0.3	3600	291	guard1 trip zone 0	291	guard1 trip zone 0	0	4.1	no	no
+nom	on	0	0.6	120	411	guard1 trip zone 0	411	guard1 trip zone 0	0	4.9	no	no
+nom	on	0	0.6	600	411	guard1 trip zone 0	411	guard1 trip zone 0	0	4.8	no	no
+nom	on	0	0.6	1800	411	guard1 trip zone 0	411	guard1 trip zone 0	0	4.4	no	no
+nom	on	0	0.6	3600	411	guard1 trip zone 0	411	guard1 trip zone 0	0	4.3	no	no
+nom	on	0	0.8	120	4380	abort	4380	test_stop	0	5.0	no	no
+nom	on	0	0.8	600	4350	abort	4350	test_stop	0	4.9	no	no
+nom	on	0	0.8	1800	4370	abort	4370	test_stop	0	4.5	no	no
+nom	on	0	0.8	3600	3730	abort	3730	test_stop	0	4.4	no	no
+nom	on	1	0	120	1540	abort	1540	test_stop	0	2.7	no	no
+nom	on	1	0	600	1560	abort	1560	test_stop	0	2.7	no	no
+nom	on	1	0	1800	1490	abort	1490	test_stop	0	2.6	no	no
+nom	on	1	0	3600	1490	abort	1490	test_stop	0	2.6	no	no
+nom	on	1	0.3	120	4982	DONE dwell	4982	DONE dwell	0	2.7	on request	on request
+nom	on	1	0.3	600	5702	DONE dwell	5702	DONE dwell	0	2.7	on request	on request
+nom	on	1	0.3	1800	12302	DONE dwell	12302	DONE dwell	0	3.1	no	no
+nom	on	1	0.3	3600	10502	DONE dwell	10502	DONE dwell	0	3.1	no	no
+nom	on	1	0.6	120	4982	DONE dwell	4982	DONE dwell	0	2.9	on request	on request
+nom	on	1	0.6	600	4502	DONE dwell	4502	DONE dwell	0	2.7	on request	on request
+nom	on	1	0.6	1800	6902	DONE dwell	6902	DONE dwell	0	2.9	on request	on request
+nom	on	1	0.6	3600	10502	DONE dwell	10502	DONE dwell	0	3.3	no	no
+nom	on	1	0.8	120	5582	DONE dwell	5582	DONE dwell	0	4.0	on request	on request
+nom	on	1	0.8	600	4502	DONE dwell	4502	DONE dwell	0	3.9	on request	on request
+nom	on	1	0.8	1800	5702	DONE dwell	5702	DONE dwell	0	3.5	on request	on request
+nom	on	1	0.8	3600	8702	DONE dwell	8702	DONE dwell	0	3.4	on request	on request
+nom	on	2	0	120	323	guard1 trip zone 2	323	guard1 trip zone 2	0	4.6	no	no
+nom	on	2	0	600	323	guard1 trip zone 2	323	guard1 trip zone 2	0	4.5	no	no
+nom	on	2	0	1800	323	guard1 trip zone 2	323	guard1 trip zone 2	0	4.1	no	no
+nom	on	2	0	3600	323	guard1 trip zone 2	323	guard1 trip zone 2	0	4.0	no	no
+nom	on	2	0.3	120	323	guard1 trip zone 2	323	guard1 trip zone 2	0	4.8	no	no
+nom	on	2	0.3	600	323	guard1 trip zone 2	323	guard1 trip zone 2	0	4.6	no	no
+nom	on	2	0.3	1800	323	guard1 trip zone 2	323	guard1 trip zone 2	0	4.2	no	no
+nom	on	2	0.3	3600	323	guard1 trip zone 2	323	guard1 trip zone 2	0	4.1	no	no
+nom	on	2	0.6	120	323	guard1 trip zone 2	323	guard1 trip zone 2	0	4.9	no	no
+nom	on	2	0.6	600	323	guard1 trip zone 2	323	guard1 trip zone 2	0	4.8	no	no
+nom	on	2	0.6	1800	323	guard1 trip zone 2	323	guard1 trip zone 2	0	4.4	no	no
+nom	on	2	0.6	3600	323	guard1 trip zone 2	323	guard1 trip zone 2	0	4.3	no	no
+nom	on	2	0.8	120	443	guard1 trip zone 2	443	guard1 trip zone 2	0	5.0	no	no
+nom	on	2	0.8	600	443	guard1 trip zone 2	443	guard1 trip zone 2	0	4.9	no	no
+nom	on	2	0.8	1800	730	abort	730	test_stop	0	4.5	no	no
+nom	on	2	0.8	3600	443	guard1 trip zone 2	443	guard1 trip zone 2	0	4.4	no	no

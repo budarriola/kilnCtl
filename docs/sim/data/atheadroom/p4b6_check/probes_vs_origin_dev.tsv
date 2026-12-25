@@ -1,0 +1,59 @@
+case	origin_dev_state	origin_dev_T_test_C	origin_dev_flags	origin_dev_end_s	origin_dev_saveable	new_state	new_T_test_C	new_flags	new_end_s	new_saveable	new_reason
+asrun_def_t80	DONE	716	0x10346	49042	no	DONE	716	0x10346	49042	no	dwell ended at the 4 h maximum without settling: flagged not soaked
+asrun_def_t90	NOT DONE	nan	0x00000	20908	no	NOT DONE	nan	0x00000	20908	no	
+asrun_t100	DONE	887	0x04000	35930	no	DONE	887	0x04000	35930	no	zone 3: element weak or dead, or too slow for the 16 h limit: early stop on the projected 
+asrun_t70	DONE	726	0x04000	26560	no	DONE	726	0x04000	26560	no	zone 3: element weak or dead, or too slow for the 16 h limit: early stop on the projected 
+asrun_t75	DONE	756	0x04000	28210	no	DONE	756	0x04000	28210	no	zone 3: element weak or dead, or too slow for the 16 h limit: early stop on the projected 
+asrun_t78	DONE	766	0x04000	28090	no	DONE	766	0x04000	28090	no	zone 3: element weak or dead, or too slow for the 16 h limit: early stop on the projected 
+asrun_t80	DONE	773	0x04000	28400	no	DONE	773	0x04000	28400	no	zone 3: element weak or dead, or too slow for the 16 h limit: early stop on the projected 
+asrun_t82	DONE	818	0x04000	30310	no	DONE	818	0x04000	30310	no	zone 2: element weak or dead, or too slow for the 16 h limit: early stop on the projected 
+asrun_t85	DONE	800	0x04000	30420	no	DONE	800	0x04000	30420	no	zone 3: element weak or dead, or too slow for the 16 h limit: early stop on the projected 
+asrun_t90	DONE	817	0x04000	30390	no	DONE	817	0x04000	30390	no	zone 3: element weak or dead, or too slow for the 16 h limit: early stop on the projected 
+asrun_t95	DONE	840	0x04000	32800	no	DONE	840	0x04000	32800	no	zone 3: element weak or dead, or too slow for the 16 h limit: early stop on the projected 
+high_def_t80	DONE	948	0x0008E	42180	no	DONE	766	0x10346	51252	no	dwell ended at the 4 h maximum without settling: flagged not soaked
+high_def_t90	DONE	948	0x0008E	38230	no	DONE	805	0x10146	51612	on request	dwell ended at the 4 h maximum, stationary but u_inf not converged: midpoint of window mea
+high_pwr085	DONE	nan	0x00027	35613	no	DONE	nan	0x00027	35613	no	checkpoint stop: no headroom measured (or the run estimate is over 16 h); flagged checkpoi
+high_pwr120_t80	DONE	926	0x10146	45872	on request	DONE	926	0x10146	45872	on request	dwell measured at T_test (stationary, u_inf converged): K_i and w_i
+high_ramp150	DONE	990	0x4010146	55662	on request	DONE	958	0x40000C6	49670	no	zone 3 or a neighbour: element weak or dead, or at its reachable maximum, pinned in the dw
+high_ramp600	DONE	1007	0x000C6	43540	no	DONE	983	0x00846	44530	no	the zones did not settle within 4 h of the hold at T_test: no dwell result
+high_ramp900	DONE	1007	0x000C6	43540	no	DONE	983	0x00846	44530	no	the zones did not settle within 4 h of the hold at T_test: no dwell result
+high_t100	DONE	931	0x10346	52542	no	DONE	931	0x10346	52542	no	dwell ended at the 4 h maximum without settling: flagged not soaked
+high_t70	DONE	890	0x04000	40400	no	DONE	890	0x04000	40400	no	zone 3: element weak or dead, or at its reachable maximum (full command, flat below the ch
+high_t75	DONE	nan	0x00015	35123	no	DONE	nan	0x00015	35123	no	checkpoint stop: no headroom measured (or the run estimate is over 16 h); flagged checkpoi
+high_t78	DONE	nan	0x00015	35193	no	DONE	nan	0x00015	35193	no	checkpoint stop: no headroom measured (or the run estimate is over 16 h); flagged checkpoi
+high_t80	DONE	nan	0x00027	34983	no	DONE	nan	0x00027	34983	no	checkpoint stop: no headroom measured (or the run estimate is over 16 h); flagged checkpoi
+high_t82	DONE	nan	0x00035	34063	no	DONE	nan	0x00035	34063	no	checkpoint stop: no headroom measured (or the run estimate is over 16 h); flagged checkpoi
+high_t85	DONE	nan	0x00015	33213	no	DONE	nan	0x00015	33213	no	checkpoint stop: no headroom measured (or the run estimate is over 16 h); flagged checkpoi
+high_t85_ramp150	DONE	nan	0x00027	36043	no	DONE	nan	0x00027	36043	no	checkpoint stop: no headroom measured (or the run estimate is over 16 h); flagged checkpoi
+high_t85_ramp600	DONE	918	0x000C6	35190	no	DONE	918	0x000C6	35190	no	zone 3 or a neighbour: element weak or dead, or at its reachable maximum, out of band, no 
+high_t85_ramp900	DONE	918	0x000C6	35190	no	DONE	918	0x000C6	35190	no	zone 3 or a neighbour: element weak or dead, or at its reachable maximum, out of band, no 
+high_t90	DONE	920	0x000C6	37240	no	DONE	920	0x000C6	37240	no	zone 3 or a neighbour: element weak or dead, or at its reachable maximum, out of band, no 
+high_t95	DONE	923	0x10146	56312	on request	DONE	923	0x10146	56312	on request	dwell ended at the 4 h maximum, stationary but u_inf not converged: midpoint of window mea
+low_t100	DONE	1220	0x80400C	52200	no	DONE	1012	0x10344	57602	no	whole-run limit of 16 h reached in the dwell: flagged dwell result
+low_t70	DONE	nan	0x00015	33683	no	DONE	nan	0x00015	33683	no	checkpoint stop: no headroom measured (or the run estimate is over 16 h); flagged checkpoi
+low_t75	DONE	nan	0x00015	33013	no	DONE	nan	0x00015	33013	no	checkpoint stop: no headroom measured (or the run estimate is over 16 h); flagged checkpoi
+low_t78	NOT DONE	1123	0x80000E	51262	no	DONE	955	0x000C6	42680	no	zone 3 or a neighbour: element weak or dead, or at its reachable maximum, out of band, no 
+low_t80	NOT DONE	1139	0x80000E	51284	no	DONE	958	0x000C6	44110	no	zone 3 or a neighbour: element weak or dead, or at its reachable maximum, out of band, no 
+low_t82	NOT DONE	1152	0x80000E	51293	no	DONE	960	0x000C6	46600	no	zone 3 or a neighbour: element weak or dead, or at its reachable maximum, out of band, no 
+low_t85	NOT DONE	1171	0x80000E	51242	no	DONE	963	0x10146	55252	on request	dwell measured at T_test (stationary, u_inf converged): K_i and w_i
+low_t90	NOT DONE	1202	0x80000E	50921	no	DONE	968	0x000C6	57570	no	zone 3 or a neighbour: element weak or dead, or at its reachable maximum, pinned in the dw
+low_t95	DONE	933	0x10144	43972	on request	DONE	933	0x10144	43972	on request	dwell measured at T_test (stationary, u_inf converged): K_i and w_i
+nom_def_t80	DONE	948	0x0008E	40160	no	DONE	835	0x000C6	49760	no	zone 3 or a neighbour: element weak or dead, or at its reachable maximum, pinned in the dw
+nom_def_t90	DONE	948	0x0080E	47330	no	DONE	948	0x0080E	47330	no	the zones did not settle within 4 h of the hold at T_test: no dwell result
+nom_pwr085	DONE	nan	0x00027	35223	no	DONE	nan	0x00027	35223	no	checkpoint stop: no headroom measured (or the run estimate is over 16 h); flagged checkpoi
+nom_pwr120_t80	NOT DONE	1164	0x00046	43821	no	DONE	977	0x10146	54862	on request	dwell measured at T_test (stationary, u_inf converged): K_i and w_i
+nom_ramp150	DONE	936	0x40344	55992	no	DONE	936	0x40344	55992	no	relay measured: four settled cycles (cap suppressed 0)
+nom_ramp600	DONE	1222	0x0008E	45300	no	DONE	1003	0x00846	44340	no	the zones did not settle within 4 h of the hold at T_test: no dwell result
+nom_ramp900	DONE	1222	0x0008E	45300	no	DONE	1003	0x00846	44340	no	the zones did not settle within 4 h of the hold at T_test: no dwell result
+nom_t100	DONE	1210	0x80008C	51990	no	DONE	976	0x10144	49112	on request	dwell measured at T_test (stationary, u_inf converged): K_i and w_i
+nom_t70	DONE	908	0x000C6	42870	no	DONE	908	0x000C6	42870	no	zone 3 or a neighbour: element weak or dead, or at its reachable maximum, out of band, no 
+nom_t75	NOT DONE	916	0x00046	36581	no	NOT DONE	916	0x00046	36581	no	
+nom_t78	DONE	918	0x000C6	38070	no	DONE	918	0x000C6	38070	no	zone 3 or a neighbour: element weak or dead, or at its reachable maximum, out of band, no 
+nom_t80	NOT DONE	995	0x00046	42341	no	DONE	947	0x000C6	39880	no	zone 3 or a neighbour: element weak or dead, or at its reachable maximum, out of band, no 
+nom_t82	NOT DONE	1021	0x00046	43971	no	DONE	950	0x000C6	40090	no	zone 3 or a neighbour: element weak or dead, or at its reachable maximum, out of band, no 
+nom_t85	DONE	1093	0x000C6	49350	no	DONE	954	0x000C6	41260	no	zone 3 or a neighbour: element weak or dead, or at its reachable maximum, out of band, no 
+nom_t85_ramp150	DONE	921	0x40000C6	46470	no	DONE	921	0x40000C6	46470	no	zone 3 or a neighbour: element weak or dead, or at its reachable maximum, out of band, no 
+nom_t85_ramp600	DONE	1018	0x000C6	40770	no	DONE	959	0x000C6	39710	no	zone 3 or a neighbour: element weak or dead, or at its reachable maximum, out of band, no 
+nom_t85_ramp900	DONE	1018	0x000C6	40770	no	DONE	959	0x000C6	39710	no	zone 3 or a neighbour: element weak or dead, or at its reachable maximum, out of band, no 
+nom_t90	NOT DONE	1133	0x80000E	50941	no	DONE	960	0x000C6	46270	no	zone 3 or a neighbour: element weak or dead, or at its reachable maximum, out of band, no 
+nom_t95	DONE	929	0x10346	53302	no	DONE	929	0x10346	53302	no	dwell ended at the 4 h maximum without settling: flagged not soaked

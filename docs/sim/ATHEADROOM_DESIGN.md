@@ -249,10 +249,10 @@ other zones whose 10 min mean command is under 0.95 (`azg_peer_slope`). With no 
 
 | path | phase when it fires | enters SETTLE with | counters |
 |---|---|---|---|
-| climb detector fires (HR-C / grey-box) | CLIMB | a phase change | restart in `az_guard_sample` |
-| budget hold in CLIMB, or in the single no-checkpoint ramp | CLIMB / RAMP | a phase change | restart in `az_guard_sample`, but the old rule judges again after 60 in-phase samples (600 s): see open residual (a) below, not covered by this fix |
-| checkpoint plan (atplan) reaches the planned level | CLIMB | a phase change | restart in `az_guard_sample` |
-| nominal T_test arrival | CLIMB / RAMP | a phase change | restart in `az_guard_sample` |
+| climb detector fires (HR-C / grey-box, including rule B6) | CLIMB | a phase change; level below the stated one | restart in `az_guard_sample`; `az_enter_settle` sets `gd_inplace` (AT-FALLCLIMB, section 8.1), kept into SETTLE, cleared when SETTLE ends |
+| budget hold in CLIMB, or in the single no-checkpoint ramp | CLIMB / RAMP | a phase change; level below the stated one | the same (this was open residual (a): the old rule judged again after 600 s; closed by section 8.1) |
+| checkpoint plan (atplan) reaches the planned level | CLIMB | a phase change; level below the stated one | the same |
+| nominal T_test arrival | CLIMB / RAMP | a phase change; level equals the stated one | restart in `az_guard_sample`; `gd_inplace` stays 0 (no lowering, no neighbour cut) |
 | budget hold in SETTLE | SETTLE | in place: no phase change | reset by `az_enter_settle`; the fall rule is neighbour-relative until the phase changes |
 | reach stop (`az_reach_stop`) | any | ends the run, no SETTLE | not applicable |
 
@@ -312,12 +312,38 @@ blocking flag (it erases an older record instead). Nothing is saveable on reques
 depends on the zone coupling, which the log does not determine. The 0.05 C/min margin and the 0.95 neighbour filter are the existing `AZG_PIN_RISE_C_S` and `AZG_PIN_DUTY`; no new
 constant. A dead or weak element is still ended by the faster fall, by guard 1, by the other guards or, for the weak rows above, by the flagged test stop 240 to 430 s later than the old abort; see the six rows. Kilns without current sensors are not covered by this evidence: the sensors-off cone 6 row ends before the budget hold (13 h 22 min), so no kill row exists for it.
 
-**Open residuals (documented, not fixed; also in `docs/KNOWN_ISSUES.md`).**
-(a) A budget lowering from CLIMB or the single no-checkpoint ramp is a phase change, but it gives the old rule only the 60 in-phase samples (600 s) before it judges again; the measured false abort of the
-SETTLE case came 1050 s after the lowering, so the same false abort stays possible there. It was not reproduced in 12 maximum-ramp settings. The path table above therefore does not claim that "a phase
-change, counters restart" is enough.
+**Open residuals (also in `docs/KNOWN_ISSUES.md`).**
+(a) CLOSED by section 8.1 (AT-FALLCLIMB, 2026-12-25): a lowering from CLIMB or the single no-checkpoint ramp now gets the neighbour-relative rule for the whole SETTLE, not only the first 600 s.
 (b) Once one neighbour has reached the new level and stopped falling, the mean of the neighbour slopes moves toward zero and a healthy pinned zone can trip the rule again (unit probe: neighbours 0.00 and
--0.40 C/min, zone -0.27, threshold -0.25). A neighbour whose thermocouple reading is held flat acts the same way.
+-0.40 C/min, zone -0.27, threshold -0.25). A neighbour whose thermocouple reading is held flat acts the same way. Stays open.
+
+### 8.1 AT-FALLCLIMB (fix A, as built 2026-12-25, host-simulated, not kiln-verified)
+
+**Defect.** Rule B6 (section 9) lowers the level from CLIMB, a phase change, so `gd_inplace` stayed 0 and the plain "falling at full command" rule judged the SETTLE that follows. When the engine lowers the level, the neighbours above the new
+level cut their duty and a zone at its maximum is drained (the mechanism of the budget hold in SETTLE). Probe nom, top element -20 % (ratio 0.684), cone 6, sensors on: B6 lowers to 947 C and the engine aborted
+"zone 3 or a neighbour: element weak or dead" in SETTLE, one sample after 1800 s (top command 0.95, 8.2 C under the level, slope -0.079 C/min; the bottom and middle zones fell faster, -0.20 and -0.17 C/min). A healthy kiln.
+
+**Fix.** `az_enter_settle` (`autotune_engine_allzones.c`), when called from CLIMB or RAMP (a phase change), sets `gd_inplace = 1` when the new level is more than 0.5 C under the stated one
+(`s_at.az_t_stated_c`), else 0 (nominal arrival: no lowering). `az_guard_sample` clears the byte on every phase change except the one into SETTLE, so the flag lasts until SETTLE ends. In SETTLE the rule is the
+neighbour-relative one of section 8 (the zone must fall 0.05 C/min faster than the mean of the neighbours whose command is under 0.95; no such neighbour, or one zone: the old rule). No new constant, no new field. Tests: `test_atfc_climb_lowering_fall`.
+
+**Kill sweep, SETTLE** (`KILN_TUBE_BDKILL=zone,delay_s,remaining,1`: the element of the zone drops to `remaining` of its power `delay_s` seconds after the first lowering below the stated level is seen in SETTLE or later;
+nom and high (maximum ramp 150 C/h) brackets, cone 6, sensors on and off, 3 zones, remaining 0, 0.3, 0.6, 0.8, delays 2, 10, 30, 60 min, before and after fix A = 384 runs; table
+`data/atheadroom/p4b6_check/kill_settle_sweep.tsv`, raw rows `kill_settle_sweep_raw.jsonl`). 185 of the 192 pairs are identical. Seven differ, all the dead MIDDLE element (index 1), sensors on: the run ends as a flagged test stop instead of the abort, later:
+
+| bracket, middle element dead | delay after the lowering | before: abort after | after: flagged test stop after | later by | peak true element over the level |
+|---|---|---|---|---|---|
+| high | 2 min | 1200 s | 1520 s | 320 s | +8.9 C |
+| high | 10 min | 1060 s | 1360 s | 300 s | +4.0 C |
+| high | 30 min | 1070 s | 1200 s | 130 s | +1.5 C |
+| nom | 2 min | 1680 s | 2820 s | 1140 s | +8.9 C |
+| nom | 10 min | 1590 s | 2690 s | 1100 s | +7.3 C |
+| nom | 30 min | 1550 s | 2870 s | 1320 s (22 min) | +6.5 C |
+| nom | 60 min | 1610 s | 3210 s | 1600 s (27 min) | +4.9 C |
+
+**Ruling (owner, 2026-12-25): the kill delay is accepted.** A dead middle element, sensors on, nom, 30 and 60 min after the lowering, is caught 22 and 27 min later than before; the new limit is 30 min. Reasons: the
+peak true element temperature of the changed rows stays within 8.9 C of the level (the unchanged guard 1 rows reach 12.6 C and are identical before and after), and no dead-element run (48 of 192) ends with anything saveable, before or after; the seven changed rows differ only in "abort" against "flagged test stop". Thirteen
+weak-element rows (middle element at 60 or 80 %) are saveable on request, before and after, unchanged by this fix. The same dead-element rows with sensors off, and every other weak row, are identical. Extrapolated above 600 C.
 
 ## 9. AT-HEADROOM P4 variant B6 (as built 2026-12-25, host-simulated, not kiln-verified)
 
@@ -346,6 +372,54 @@ change, counters restart" is enough.
 **Verdict.** Every row that is saveable without a request after the change and was not before (m1 968.2 to 940.2 C twice, m1 weak middle 913.1 to 873.5 C, e3q E3R 889.7 to 869.2 C) has K_i and w_i error at most 0.017 in every zone, inside the 5 % rule. The base engine decision for m1 913.1 C (0x81014E) is "saveable on request": `T_TEST_BUDGET` has been a request flag since atbudget2, so it was not blocked. **Got worse:** e3q E3R 926.5 to 877.8 C (K_i error 0.032 to 0.102, w_i 0.000 to 0.027, from on request to refused: REFUSED kind, not soaked), 922.5 to 878.0 C (K_i 0.031 to 0.066, on request to refused), 895.5 to 876.2 C (K_i 0.032 to 0.034, on request to refused with `RELAY_SHORT`), and 896.1 to 875.5 C (refused before and after, K_i 0.030 to 0.044). Four of the six e3q rows end refused after the change (two of them with the dwell not soaked, kind REFUSED, flags 0x10344); the runs end at about 16 h, the cap.
 
 **Not covered here.** Everything above about 600 C is extrapolation of the owner's kiln model; the numbers are host-simulated, not kiln-verified. The low bracket still ends unsoaked at the 16 h cap, the asrun bracket never reaches the checkpoint (the rule needs it), and a one-zone kiln does not get the rule (`KNOWN_ISSUES.md`). Firings, brackets, noise and the false-abort question are measured by a separate study.
+
+### 9.1 The pinned rule in the DWELL after a lowering (as built 2026-12-25, host-simulated, not kiln-verified)
+
+**Second false abort.** Healthy ownerkiln, high bracket, maximum ramp 150 C/h, cone 6, sensors on or off (`KILN_TUBE_MAXRAMP=150`). Without B6 (origin/dev) the run finishes DONE at 990 C (15.46 h, flags 0x4010146, kinds SKIPPED x3, saveable on request).
+With B6 the level is lowered from CLIMB to 958.2 C, and the top zone's command creeps from 0.84 to 0.95 over about 3 h while it reads 0.5 to 0.8 C under the level (in band); the "pinned" rule (command >= 0.95, not rising, 10 min) then aborted in the DWELL at 49 670 s (13.80 h):
+"zone 3 or a neighbour: element weak or dead, or TC out of place". The same signature appears on nom at the default level with the top element -20 % and on low with the top -10 % (probe table below).
+
+**Why the 990 C run survives** (timelines, `KILN_FC_TL=1`, one line a minute; top zone = index 2):
+
+| run | level | DWELL entry | top command at entry | top command later in the DWELL | top reading against the level | gd_pre bit for the top zone |
+|---|---|---|---|---|---|---|
+| origin/dev | 990.3 C | 50 561 s | 0.98 to 0.99 (0.98 at 50 400 s, 0.99 at 51 300 s) | 1.00 from 52 200 s to the end (55 662 s) | 0.9 to 1.7 C under, slope -0.02 to +0.00 C/min | **set**: pinned at entry (window mean >= 0.95), exempt for the whole dwell |
+| B6 | 958.2 C | 45 531 s | 0.94 | 0.94 until 47 700 s, 0.95 from 48 600 s | 0.5 to 0.8 C under, slope -0.01 to +0.02 C/min | **not set**: 0.94 < 0.95 at entry, so the zone is judged; pinned from 48 600 s, sustained 10 min: abort at 49 670 s |
+
+So the 990 C run is exempted by the existing `gd_pre` rule (pinned at dwell entry); the 958 C run misses it by 0.01 in command at entry and is then judged on a command that creeps over 0.95 in band.
+
+**Option 4 (exempt a zone that becomes pinned in band after a lowering): built, measured, rejected.** Zone pinned in the DWELL, in band (within 1.5 C of the level), not falling (slope above -0.05 C/min), after a lowering, two or more zones: treated like one pinned at entry.
+Healthy 958 C run, sensors on and off: no abort, DONE at the 16 h cap with a flagged dwell result (the dwell never became stationary in 3.4 h), kinds REFUSED x3, nothing stored (K_i error 0.015, w_i 0.006 in the header; no firing possible). Dead elements: nothing saveable, delay at most 91 s,
+peak true element at most +5.0 C over the level. **Failed condition:** a middle element weakened to 80 % 2 to 60 min into the dwell (high bracket, sensors on and off, 8 rows) ended DONE and saveable ON REQUEST with K_i error 0.227 to 0.243 and w_i error 0.254 to 0.269
+(over the 10 % limit; the pinned rule is the only thing that stopped these runs before). Built to option 1 instead.
+
+**Option 1 (built): a flagged test stop in place of the abort.** `az_guard_sample` returns the new `AZG_TEST_STOP` instead of `AZG_ABORT` when the pinned rule fires in the DWELL, two or more zones, and the level is more than 0.5 C under the stated one
+(`azg_level_lowered`: the test `az_enter_settle` makes). The engine (`autotune_engine_allzones.c`) sets `AUTOTUNE_AZ_FLAG_TEST_STOP`, the reason text "zone N or a neighbour: element weak or dead, or at its reachable maximum, pinned in the dwell" (93 characters), and finishes DONE: all zones REFUSED
+(`REF_TEST`), nothing stored, nothing saveable, like the SETTLE out-of-band stop. One zone, or no lowering: the abort as before. The falling-at-full-command rule (5 C under, falling) is unchanged and still aborts. No new field or constant; the enum gains one value. Tests: `test_athrd_dwell_pinned_in_band`.
+
+**DWELL kill sweep** (`KILN_TUBE_BDKILL=zone,delay_s,remaining,2`: the element of the zone drops to `remaining` of its power `delay_s` after the DWELL that follows a lowering begins; nom and high (ramp 150), cone 6, sensors on and off, zones 0 (bottom), 1 (middle), 2 (top), remaining 0, 0.3, 0.6, 0.8,
+delays 2, 10, 30, 60 min; before = fix A without this change, after = option 1; 384 runs; `kill_dwell_sweep.tsv`, raw rows `kill_dwell_sweep_raw.jsonl` in `data/atheadroom/p4b6_check/`):
+
+| bracket, element | rows | before: ends | after: ends | later by | peak true element over the level | saveable before / after |
+|---|---|---|---|---|---|---|
+| nom, dead | 24 | guard 1 trip 20, abort 4 | guard 1 trip 20, flagged test stop 4 | 0 s | +4.6 C | none / none |
+| high, dead | 24 | guard 1 trip 8, abort 16 | guard 1 trip 8, flagged test stop 16 | 0 s | +4.7 C | none / none |
+| nom, weak (30, 60, 80 %) | 72 | guard 1 trip 43, dwell result 24, abort 5 | guard 1 trip 43, dwell result 24, flagged test stop 5 | 0 s | +5.0 C | 18 on request / the same 18 |
+| high, weak | 72 | guard 1 trip 21, abort 51 | guard 1 trip 21, flagged test stop 51 | 0 s | +5.0 C | none / none |
+
+Every changed row is an abort that becomes a flagged test stop at the same second. The 18 saveable-on-request rows (nom, middle element, power left 30 to 80 %) are identical before and after; their sets carry K_i error 0.225 to 0.58 against the weakened plant (rerun, sensors on). They are not new:
+without B6 the nom run ends at the budget test stop before any dwell (no set), but origin/dev already ends the high ramp-150 run with a set when the middle element drops to 80 % 2 min into its dwell (`RXGAINS ok`), so a mid-dwell weakening that the dwell measurement does not see is an existing property of the engine, and this change neither adds nor removes any such row.
+It stays open (`KNOWN_ISSUES.md`).
+
+**The 958 C run, with the change.** DONE at 13.80 h as a flagged test stop (flags 0x40000C6), kinds REFUSED x3, nothing stored, sensors on and off identical. It therefore has no gains, no K and w error per zone and no cone 6 or cone 04 firing; the 990 C set of origin/dev (kinds SKIPPED x3, K 1177 / 3686 / 982 C, saveable on request)
+has none to compare with. **This is a loss against origin/dev**: on this healthy kiln, B6 turns a set that is saveable on request into no set. Option 4 would not have kept it (its run ends REFUSED x3 as well).
+
+**Probes** (the 58 cases of the check document, item 3: nom, low, high, asrun; top element -5 to -30 %; ramp 150, 600, 900; all elements x0.85 and x1.2; default level; sensors on; origin/dev against this change; `probes_vs_origin_dev.tsv`): 22 end differently. Saveable on origin/dev and not now: **one**, `high_ramp150` (990 C on request to nothing, above).
+Newly saveable: `high_def_t90` (805 C, on request), `low_t85` (963 C, on request), `nom_pwr120_t80` (977 C, on request), `nom_t100` (976 C, on request). The four false aborts of the check document are gone and end as flagged test stops: nom top -20 % at cone 6 (947 C) by the SETTLE out-of-band stop (fix A, section 8.1), high ramp 150 (958 C, flags 0x40000C6), nom default top -20 % (835 C) and low top -10 % (968 C) by the DWELL stop of this section. **Standard cells** (16 ownerkiln autotune rows: low, nom, high, asrun; sensors on and off; cone 6 and default level; `cells_origin_dev_vs_new.tsv`): the six that move are
+the six of section 9 (nom cone 6 on and off: nothing to on request; low cone 6: 14 h 30 min 1220 C to 16 h 00 min 1012 C, both refused; asrun default on and off: 805 to 779 C, same saveable); no cell that is saveable on origin/dev becomes unsaveable. **One zone** (`--zones 1`, nom and high, sensors on, all rows and firings): output
+identical to origin/dev except the wall-clock field. Everything above about 600 C is extrapolation.
+
+**Three weak-element e3q rows go from saveable on request to refused under B6** (rows of `sim_at_e3q`, big_uncoupled: 926.5 C to 877.8 C, K_i error 0.032 to 0.102; 922.5 C to 878.0 C, 0.031 to 0.066; 895.5 C to 876.2 C, 0.032 to 0.034; the table above). A fourth (896.1 C to 875.5 C) was refused before and after. That is the price of the rule in this section, accepted with it.
 
 ## Data
 `data/atheadroom/low_995_summary.txt`, `low_995_tl300s.txt`: low bracket, stated 995 C, sensor and relief on, from a build of this worktree (no source change),

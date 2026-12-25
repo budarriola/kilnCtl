@@ -6,6 +6,15 @@ Host-simulated, not kiln-verified; everything above 600 C is extrapolation. Meas
 - Stop condition hit: **false "element weak or dead" abort after a B6 lowering** (item 3), in 4 of ~60 probes. None in the standard cells.
 - No base-saveable cell becomes unsaveable; no firing worse by more than 0.02 cone; no healthy row triggers; the new nom set does not fault where the default-level set finishes (it finishes where the default set faults without sensors).
 
+## Update (2026-12-25, integrated into the B6 worktree): the stop condition is resolved, with a cost
+Two changes follow this measurement (`ATHEADROOM_DESIGN.md` sections 8.1 and 9.1): fix A (AT-FALLCLIMB: the neighbour-relative falling rule holds for the whole SETTLE after any lowering below the stated level; kill delay accepted by the owner, new limit 30 min) and the DWELL stop (after a lowering, with two or more zones, the dwell "pinned" verdict ends the run as a flagged test stop, nothing stored, instead of the abort; the "exempt a zone pinned in band" variant was built and rejected because a middle element weakened to 80 % mid-dwell then ended saveable on request with K_i error 0.23 to 0.24).
+Re-run of item 3 (58 probes), the 16 cells and the one-zone rows against origin/dev (`probes_vs_origin_dev.tsv`, `cells_origin_dev_vs_new.tsv`):
+- None of the four false aborts of item 3 is left: nom top -20 % at cone 6 ends as the SETTLE out-of-band test stop (947 C), high ramp 150 (958 C), nom default top -20 % (835 C) and low top -10 % (968 C) as the DWELL test stop.
+- **Probes saveable on origin/dev and not now: one, `high_ramp150`** (990 C, saveable on request, becomes a flagged test stop at 958 C, nothing stored). No standard cell saveable on origin/dev becomes unsaveable. Four probes become saveable (on request): `high_def_t90`, `low_t85`, `nom_pwr120_t80`, `nom_t100`.
+- One-zone kilns (nom and high, sensors on, all rows and firings): identical to origin/dev except the wall-clock field.
+- Kill sweeps (before and after each change, 384 runs each, `kill_settle_sweep.tsv`, `kill_dwell_sweep.tsv`, raw rows `*_raw.jsonl`): SETTLE, seven dead-middle-element rows end as a flagged test stop 130 to 1600 s later; DWELL, every changed row is an abort that becomes a flagged test stop at the same second; no dead element ends saveable, peak true element at most 8.9 C (SETTLE changed rows) and 5.0 C (DWELL) over the level. Host-simulated, everything above about 600 C extrapolated.
+- Three weak-element e3q rows go from saveable on request to refused under B6 (section 9 table).
+
 ## 1. Nom cone 6 firing (`firings_cone6_cone04.txt`, `stored_sets.txt`)
 New: DONE 13 h 38 min, 976 C, flags hr_fired|dwell_done|relay_skipped, kinds SKIPPED x3, saveable on request, sensors on and off identical. Base: REFUSED x3, not saveable.
 Cone error bottom / mid / top, time, trips (same plant; default-level set = base 948.5 C, saveable on request):
