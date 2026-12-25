@@ -1,0 +1,68 @@
+('r8', 0, 640, 1, 'dev') ('18470', '1', '791.7')
+('r8', 0, 640, 1, 'r4') ('18470', '1', '791.7')
+('r8', 0, 640, 1, 'now') ('18470', '1', '791.7')
+('r8', 0, 640, 0, 'dev') ('15770', '1', '684.1')
+('r8', 0, 640, 0, 'r4') ('15770', '1', '684.1')
+('r8', 0, 640, 0, 'now') ('15770', '1', '684.1')
+('r8', 0, 800, 1, 'dev') ('25938', '1', '1005.6')
+('r8', 0, 800, 1, 'r4') ('25938', '1', '1005.6')
+('r8', 0, 800, 1, 'now') ('25938', '1', '1005.6')
+('r8', 0, 800, 0, 'dev') ('19638', '1', '836.7')
+('r8', 0, 800, 0, 'r4') ('19638', '1', '836.7')
+('r8', 0, 800, 0, 'now') ('19638', '1', '836.7')
+('r8', 1, 640, 1, 'dev') ('17456', '1', '806.1')
+('r8', 1, 640, 1, 'r4') ('17456', '1', '806.1')
+('r8', 1, 640, 1, 'now') ('17456', '1', '806.1')
+('r8', 1, 640, 0, 'dev') ('16556', '1', '763.7')
+('r8', 1, 640, 0, 'r4') ('16556', '1', '763.7')
+('r8', 1, 640, 0, 'now') ('16556', '1', '763.7')
+('r8', 1, 800, 1, 'dev') ('21296', '1', '939.3')
+('r8', 1, 800, 1, 'r4') ('21296', '1', '939.3')
+('r8', 1, 800, 1, 'now') ('21296', '1', '939.3')
+('r8', 1, 800, 0, 'dev') ('19496', '1', '856.4')
+('r8', 1, 800, 0, 'r4') ('19496', '1', '856.4')
+('r8', 1, 800, 0, 'now') ('19496', '1', '856.4')
+(26, 0, 0, 1, 'dev') ('45015', '1', '864.7')
+(26, 0, 0, 1, 'r4') ('45015', '1', '864.7')
+(26, 0, 0, 1, 'now') ('45015', '1', '864.7')
+(26, 0, 0, 0, 'dev') ('41415', '1', '739.6')
+(26, 0, 0, 0, 'r4') ('41415', '1', '739.6')
+(26, 0, 0, 0, 'now') ('41415', '1', '739.6')
+(26, 1, 0, 1, 'dev') ('43149', '1', '857.8')
+(26, 1, 0, 1, 'r4') ('42797', '1', '845.9')
+     G1PROBELOG t=40996 s zone 1 PROBE START: reading 672.4 setpoint 698.2 error 25.8 pid_duty_before 1.000 (applied 1.000) model_hold 0.356
+     G1PROBELOG t=42797 s zone 1 PROBE END after 1801 s: reading 671.9 setpoint 699.0 error 27.1 reason heat not commanded
+(26, 1, 0, 1, 'now') ('43149', '1', '857.8')
+(26, 1, 0, 0, 'dev') ('41349', '1', '776.8')
+(26, 1, 0, 0, 'r4') ('41897', '1', '807.3')
+     G1PROBELOG t=40996 s zone 1 PROBE START: reading 672.4 setpoint 698.2 error 25.8 pid_duty_before 1.000 (applied 1.000) model_hold 0.356
+     G1PROBELOG t=41897 s zone 1 PROBE END after 901 s: reading 672.3 setpoint 698.8 error 26.5 reason heat not commanded
+(26, 1, 0, 0, 'now') ('41349', '1', '776.8')
+(27, 0, 0, 1, 'dev') ('84913', '1', '847.6')
+(27, 0, 0, 1, 'r4') ('84224', '1', '829.9')
+     G1PROBELOG t=81523 s zone 0 PROBE START: reading 676.4 setpoint 699.0 error 22.7 pid_duty_before 0.742 (applied 0.743) model_hold 0.371
+     G1PROBELOG t=84224 s zone 0 PROBE END after 2701 s: reading 676.6 setpoint 702.5 error 25.9 reason heat not commanded
+(27, 0, 0, 1, 'now') ('84224', '1', '829.9')
+     G1PROBELOG t=81523 s zone 0 PROBE START: reading 676.4 setpoint 699.0 error 22.7 pid_duty_before 0.742 (applied 0.743) model_hold 0.371
+     G1PROBELOG t=83323 s zone 0 PROBE END after 1800 s: reading 676.5 setpoint 702.4 error 25.9 reason other (run end, cooling, state cleared)
+(27, 0, 0, 0, 'dev') ('82213', '1', '752.5')
+(27, 0, 0, 0, 'r4') ('82424', '1', '765.7')
+     G1PROBELOG t=81523 s zone 0 PROBE START: reading 676.4 setpoint 699.0 error 22.7 pid_duty_before 0.742 (applied 0.743) model_hold 0.371
+     G1PROBELOG t=82424 s zone 0 PROBE END after 901 s: reading 676.4 setpoint 702.2 error 25.7 reason heat not commanded
+(27, 0, 0, 0, 'now') ('82213', '1', '757.2')
+     G1PROBELOG t=81523 s zone 0 PROBE START: reading 676.4 setpoint 699.0 error 22.7 pid_duty_before 0.742 (applied 0.743) model_hold 0.371
+     G1PROBELOG t=82213 s zone 0 PROBE END after 690 s: reading 676.2 setpoint 702.0 error 25.9 reason heat not commanded
+(27, 1, 0, 1, 'dev') ('83136', '1', '843.2')
+(27, 1, 0, 1, 'r4') ('82880', '1', '840.8')
+     G1PROBELOG t=81079 s zone 1 PROBE START: reading 672.6 setpoint 695.3 error 22.6 pid_duty_before 0.692 (applied 0.693) model_hold 0.355
+     G1PROBELOG t=82880 s zone 1 PROBE END after 1801 s: reading 672.4 setpoint 698.7 error 26.2 reason heat not commanded
+(27, 1, 0, 1, 'now') ('82879', '1', '840.8')
+     G1PROBELOG t=81079 s zone 1 PROBE START: reading 672.6 setpoint 695.3 error 22.6 pid_duty_before 0.692 (applied 0.693) model_hold 0.355
+     G1PROBELOG t=82879 s zone 1 PROBE END after 1800 s: reading 672.8 setpoint 698.7 error 25.9 reason heat not commanded
+(27, 1, 0, 0, 'dev') ('82236', '1', '803.8')
+(27, 1, 0, 0, 'r4') ('81980', '1', '800.5')
+     G1PROBELOG t=81079 s zone 1 PROBE START: reading 672.6 setpoint 695.3 error 22.6 pid_duty_before 0.692 (applied 0.693) model_hold 0.355
+     G1PROBELOG t=81980 s zone 1 PROBE END after 901 s: reading 672.7 setpoint 698.4 error 25.7 reason heat not commanded
+(27, 1, 0, 0, 'now') ('81979', '1', '800.5')
+     G1PROBELOG t=81079 s zone 1 PROBE START: reading 672.6 setpoint 695.3 error 22.6 pid_duty_before 0.692 (applied 0.693) model_hold 0.355
+     G1PROBELOG t=81979 s zone 1 PROBE END after 900 s: reading 672.4 setpoint 698.4 error 26.0 reason heat not commanded
