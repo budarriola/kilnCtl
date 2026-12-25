@@ -967,7 +967,7 @@ static void run_autotune(int ci)
     cmp_setup(&s_bu_cmp, sc);
     s_bu_pico_tau = sc->tau;
     s_bu_res = NULL;
-    s_m1_relay = true;
+    s_m1_relay = getenv("KILN_TUBE_NORELAY") == NULL; /* kilnmodel round 5b (default off): the dwell-only set of this plant, the relay step skipped */
     s_phase_fn = tube_phase;
     g_m1_relay_tick_hook = tube_relay_tick; /* the relay phase runs on the harness plant: the trace is not called there */
     s_rl_lead_max = 0.0f;
@@ -3516,6 +3516,22 @@ static void part_ownerreal(void)
         }
         printf("  guard trips during the autotune (count mode; ESP+Pico): %d\n", a->g.n_ev);
         print_trips(&a->g, 1e18);
+        {   /* kilnmodel round 5b: the stored result of THIS plant and bracket as sim_realexec input (RXPLANT / RXZ, same fields as the rehearse part prints), so a firing row uses gains of its own plant */
+            sfe_zone_t gz[SFE_MAX_ZONES];
+            bool gfz = false;
+            const bool gok = zones_from_at(a, gz, &gfz);
+            printf("RXGAINS %s kinds %d/%d/%d\n", gok ? "ok" : "none (a result was withheld or has no gains)", (int)a->o.res[0].kind, (int)a->o.res[s_nzs > 1 ? 1 : 0].kind, (int)a->o.res[s_nzs > 2 ? 2 : 0].kind);
+            if (gok) {
+                printf("RXPLANT variant %d ctot %s ct %d maxramp %.0f\n", v, getenv("KILN_TUBE_CTOT") ? getenv("KILN_TUBE_CTOT") : "22000", getenv("KILN_TUBE_CT") ? 1 : 0, (double)s_max_ramp);
+                for (int zq = 0; zq < s_nzs; zq++) {
+                    const sfe_zone_t *q = &gz[zq];
+                    const zone_cfg_t *f = &s_fz[zq];
+                    printf("RXZ %d kp %.9g ki %.9g kd %.9g dtau %.9g b %.9g range %.9g derive %d ffon %d k %.9g tau %.9g dead %.9g fzon %d fit_t %.9g fit_a %.9g lsrc %d alpha %.9g beta %.9g tamb %.9g tlo %.9g thi %.9g\n", zq, (double)q->pid.kp, (double)q->pid.ki,
+                           (double)q->pid.kd, (double)q->pid.d_filter_tau_s, (double)q->pid.b, (double)q->pid.pid_range_c, (int)q->derive_range, (int)q->ff_enabled, (double)q->ff_k_dc, (double)q->ff_tau_s, (double)q->ff_dead_time_s, (int)gfz,
+                           (double)f->model_fit_temp_c, (double)f->model_fit_ambient_c, (int)f->loss_source, (double)f->loss_alpha, (double)f->loss_beta, (double)f->loss_t_amb_c, (double)f->loss_t_lo_c, (double)f->loss_t_hi_c);
+                }
+            }
+        }
         if (getenv("KILN_G1AT_ATONLY")) continue; /* G1AT study (default off): the autotune only, no firing rehearsal */
         if (a->o.state != AUTOTUNE_ENGINE_DONE) { printf("  autotune did not complete: no firing rehearsal for this variant\n"); continue; }
         sfe_zone_t z[SFE_MAX_ZONES];
