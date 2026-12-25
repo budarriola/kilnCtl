@@ -116,6 +116,33 @@ typedef struct {
 
 static cs_conduction_window_t s_window[3];
 
+// PICOPWR: true-energy accumulation. The front end is a peak envelope with an
+// instant attack and a 1 s exponential decay (docs/CURRENT_SENSE.md section 3), so
+// the amps of a switched load are the plateau while it conducts and a decaying
+// tail after it stops. cs_power_sample_amps() below turns each published sample
+// into the amps that really flowed (the tail contributes nothing, the sensor
+// offset is not integrated); those are summed into 1 s buckets and the reported
+// p_avg_w is V x the mean over the last 119 closed buckets plus the open one
+// (about 120 s, the span the ESP mirrors: RUN_ENERGY_PICO_AVG_S).
+#define CS_POWER_BUCKET_SAMPLES (1000u / SAFTYFW_PERIOD_CURRENT_TASK_MS) // samples per 1 s bucket
+#define CS_POWER_BUCKETS        (CS_POWER_WINDOW_S - 1u)                 // closed buckets kept; plus the open one
+// A sample below this fraction of the previous one is a decay tail (the real
+// decay is exp(-0.05/1.0) = 0.951 per sample; a plateau with noise stays above it).
+#define CS_POWER_DECAY_RATIO    0.975f
+
+typedef struct {
+    float    bucket[CS_POWER_BUCKETS]; // closed buckets: sum of used amps over CS_POWER_BUCKET_SAMPLES samples
+    float    closed_sum;               // sum of bucket[], recomputed from scratch each close (no drift)
+    float    open_sum;                 // used amps summed in the open bucket
+    float    prev_amps;                // previous unfiltered sample, for the decay test
+    uint32_t head;                     // next bucket slot to write
+    uint32_t closed_n;                 // closed buckets held, <= CS_POWER_BUCKETS
+} cs_power_acc_t;
+
+static cs_power_acc_t s_pacc[3];
+static float          s_energy_w[3]; // per-channel power the energy counter integrates this pass
+static uint32_t       s_pacc_open_n; // samples in the open bucket (shared by the three channels)
+
 // Filtered amps per channel, tau=0.5s low-pass of the unfiltered amps
 // (docs/CURRENT_SENSE.md section 4). Feeds i_conducting_a/conduction_fraction
 // -- see current_sense.h's header comment for why this never reaches
@@ -195,11 +222,16 @@ void current_sense_init(void)
         s_filtered_amps[n] = 0.0f;
         s_filter_initialized[n] = false;
 
+        {
+            cs_power_acc_t zero_acc = {0};
+            s_pacc[n] = zero_acc;
+        }
         s_accum[n].sum = 0;
         s_accum[n].count = 0;
         s_accum[n].timeouts = 0;
     }
     s_degraded_window_count = 0;
+    s_pacc_open_n = 0;
 }
 
 // One 16x-oversampled, first-discarded read of the given ADC channel index
@@ -325,6 +357,63 @@ static float cs_window_fraction(int n)
     return (float)w->sum / (float)denom;
 }
 
+// PICOPWR: the amps that really flowed during this sample, from the envelope
+// reading. Zero at or below the presence threshold (offset/noise is not energy), zero
+// on a decay tail (the sample fell below CS_POWER_DECAY_RATIO of the previous one:
+// the load had already stopped), otherwise the reading itself. Non-finite -> 0.
+static float cs_power_sample_amps(cs_power_acc_t *a, float amps, float i_present_a)
+{
+    float used = 0.0f;
+    if (isfinite(amps) && amps > i_present_a) {
+        used = (amps < a->prev_amps * CS_POWER_DECAY_RATIO) ? 0.0f : amps;
+    }
+    a->prev_amps = isfinite(amps) ? amps : 0.0f;
+    return used;
+}
+
+// Adds one sample's used amps; closes the open bucket every CS_POWER_BUCKET_SAMPLES.
+static void cs_power_acc_add(cs_power_acc_t *a, float used, bool close_bucket)
+{
+    a->open_sum += used;
+    if (close_bucket) {
+        a->bucket[a->head] = a->open_sum;
+        a->head = (a->head + 1u) % CS_POWER_BUCKETS;
+        if (a->closed_n < CS_POWER_BUCKETS) {
+            a->closed_n++;
+        }
+        a->open_sum = 0.0f;
+        float sum = 0.0f;
+        for (uint32_t i = 0; i < a->closed_n; i++) {
+            sum += a->bucket[i];
+        }
+        a->closed_sum = sum;
+    }
+}
+
+// Mean used amps over the window held so far (the Pico's "samples seen so far
+// until the window is full" rule, same as the ESP mirror).
+static float cs_power_mean_amps(const cs_power_acc_t *a, uint32_t open_n)
+{
+    uint32_t n = a->closed_n * CS_POWER_BUCKET_SAMPLES + open_n;
+    if (n == 0u) {
+        return 0.0f;
+    }
+    return (a->closed_sum + a->open_sum) / (float)n;
+}
+
+// Same sum, but while the window is still filling the divisor is the full
+// window rather than the samples seen: the energy counter integrates this one, so a
+// boot is not credited the (samples-seen) average of its first two minutes, which
+// integrates to about 60 s x power too much. Once the window is full the two agree.
+static float cs_power_mean_amps_energy(const cs_power_acc_t *a, uint32_t open_n)
+{
+    uint32_t n = a->closed_n * CS_POWER_BUCKET_SAMPLES + open_n;
+    if (n < CS_POWER_BUCKETS * CS_POWER_BUCKET_SAMPLES) {
+        n = CS_POWER_BUCKETS * CS_POWER_BUCKET_SAMPLES;
+    }
+    return (a->closed_sum + a->open_sum) / (float)n;
+}
+
 void current_sense_sample(void)
 {
     // Drive the 100 Hz acquisition ourselves: CURRENT_SENSE_TICKS_PER_SAMPLE
@@ -441,14 +530,22 @@ void current_sense_sample(void)
         cs_update_window(n, conducting);
         s_power.conduction_fraction[n] = cs_window_fraction(n);
 
+        // PICOPWR: p_avg_w is V x the mean of the amps that really flowed over the
+        // window (was V x i_conducting x conduction_fraction, which under-read a
+        // switched load by 10 to 45 percent). The accumulator advances whether or not
+        // mains is configured, so a later configuration is not blind to the window.
+        bool close_bucket = (s_pacc_open_n + 1u >= CS_POWER_BUCKET_SAMPLES);
+        cs_power_acc_add(&s_pacc[n], cs_power_sample_amps(&s_pacc[n], amps, cal.i_present_a), close_bucket);
+        s_energy_w[n] = cal.mains_voltage_v * cs_power_mean_amps_energy(&s_pacc[n], close_bucket ? 0u : s_pacc_open_n + 1u);
         if (cal.mains_voltage_v > 0.0f) {
             s_power.p_avg_w[n] = cal.mains_voltage_v
-                                * s_power.i_conducting_a[n]
-                                * s_power.conduction_fraction[n];
+                                * cs_power_mean_amps(&s_pacc[n], close_bucket ? 0u : s_pacc_open_n + 1u);
         } else {
             s_power.p_avg_w[n] = NAN; // "otherwise absent" (section 3b)
         }
     }
+
+    s_pacc_open_n = (s_pacc_open_n + 1u >= CS_POWER_BUCKET_SAMPLES) ? 0u : s_pacc_open_n + 1u;
 
     s_power.mains_voltage_v = (cal.mains_voltage_v > 0.0f) ? cal.mains_voltage_v : NAN;
     s_power.calibrated = cal.calibrated;
@@ -476,7 +573,10 @@ void current_sense_sample(void)
     // advance) whenever p_total_w is NAN this pass, per current_sense.h's
     // doc comment on this field -- never silently treated as a 0 W interval.
     if (total_valid) {
-        s_power.energy_wh += (double)total * (double)CS_SAMPLE_PERIOD_S / 3600.0;
+        // PICOPWR: integrates the zero-padded moving average (see cs_power_mean_amps_energy), not the
+        // samples-seen figure reported as p_total_w; the two are equal once the window is full.
+        double e_total = (double)s_energy_w[0] + (double)s_energy_w[1] + (double)s_energy_w[2];
+        s_power.energy_wh += e_total * (double)CS_SAMPLE_PERIOD_S / 3600.0;
     }
 
     s_snapshot = snap;

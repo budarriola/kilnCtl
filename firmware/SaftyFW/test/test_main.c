@@ -72,6 +72,7 @@ void run_test_update_task_flash_guard(void);
 void run_test_update_task_metadata_write(void);
 void run_test_relay_owner_gpio_init(void);
 void run_test_current_sense_hal_adc(void);
+void run_test_current_sense_energy(void);
 void run_test_guard_nuisance(void);
 void run_test_debounce_policy(void);
 void run_test_debounce_nuisance(void);
@@ -148,6 +149,7 @@ int main(void)
     run_test_update_task_metadata_write();
     run_test_relay_owner_gpio_init();
     run_test_current_sense_hal_adc();
+    run_test_current_sense_energy();
     run_test_scratch_migration();
 
     printf("\n%d/%d checks passed\n", g_test_count - g_test_failures, g_test_count);

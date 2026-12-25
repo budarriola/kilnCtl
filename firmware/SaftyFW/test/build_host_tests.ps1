@@ -256,6 +256,7 @@ try {
         # relay_owner_task()'s.
         (Join-Path $srcDir "tasks\current_task.c"),
         (Join-Path $testDir "test_current_sense_hal_adc.c"),
+        (Join-Path $testDir "test_current_sense_energy.c"),
         # HAL Phase 1b -- max31856.c host build, now a hal_spi client
         # (interface/hal_spi.h, pico backend hal_spi_pico.c). fake_spi.c is the
         # host backend under test; hal_status.c is already linked in above
