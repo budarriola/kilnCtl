@@ -15,6 +15,8 @@ Re-run of item 3 (58 probes), the 16 cells and the one-zone rows against origin/
 - Kill sweeps (before and after each change, 384 runs each, `kill_settle_sweep.tsv`, `kill_dwell_sweep.tsv`, raw rows `*_raw.jsonl`): SETTLE, seven dead-middle-element rows end as a flagged test stop 130 to 1600 s later; DWELL, every changed row is an abort that becomes a flagged test stop at the same second; no dead element ends saveable, peak true element at most 8.9 C (SETTLE changed rows) and 5.0 C (DWELL) over the level. Host-simulated, everything above about 600 C extrapolated.
 - Three weak-element e3q rows go from saveable on request to refused under B6 (section 9 table).
 
+Data of the update (`data/atheadroom/p4b6_check/`): `kill_settle_sweep.tsv`, `kill_dwell_sweep.tsv` (192 pairs each, before and after) and their raw rows `*_raw.jsonl`; `probes_vs_origin_dev.tsv`; `cells_origin_dev_vs_new.tsv`; scripts `scripts/ks_settle_mode1_and_dwell_mode2.py` (`KILN_TUBE_BDKILL` mode 1 = SETTLE, 2 = DWELL; paths are those of the scratch worktrees), `ks3.py`, `summ.py`, `probes.py`, `cells_run.py`, `kr.py`.
+
 ## 1. Nom cone 6 firing (`firings_cone6_cone04.txt`, `stored_sets.txt`)
 New: DONE 13 h 38 min, 976 C, flags hr_fired|dwell_done|relay_skipped, kinds SKIPPED x3, saveable on request, sensors on and off identical. Base: REFUSED x3, not saveable.
 Cone error bottom / mid / top, time, trips (same plant; default-level set = base 948.5 C, saveable on request):
