@@ -880,6 +880,8 @@ typedef struct {
 #define EXEC_J7W_MIN_SLOPE_C_PER_MIN (-0.5f) /* the guard 1 window slope must be at least this (not falling fast) */
 #define EXEC_J7W_MIN_WINDOW_DELTA_C (-1.0f)  /* the guard 1 window's own end-to-end change must be at least this */
 #define EXEC_J7W_MIN_LAST90_C (-0.75f)       /* J7 newest bucket minus the bucket three back */
+#define EXEC_G4_ONCUR_NONE 1.0e6f   /* g4_oncur_age_s: no on-current seen yet this run */
+#define EXEC_J7W_ONCUR_MAX_AGE_S 10.0f /* the element must have carried current within this many relay-on seconds of the trip tick (30 s, the first ruling, cannot refuse a death 15 or 30 s before the trip: measured 31 of 31 rows still finished short; 10 s still spans a stretch boundary, where the lag is a few seconds) */
 typedef struct {
     float c;       /* the latest J7 reading while usable */
     bool usable;   /* fresh, valid, not borrowed, placement CHAMBER_AGREED, not held: this tick */
@@ -1038,6 +1040,7 @@ typedef struct {
     float ncn_clr_s[MAX31856_CHANNEL_COUNT];
     uint8_t ncn_mask, ncn_seen_mask, ncn_ok_mask;
     uint8_t g4_stretch_mask, g4_prevon_mask, g4_seen_mask; /* g4ct: bit zi = the sensor read on-current in the zone's most recent relay-on stretch (MED-2) / the relay was on the previous tick / the sensor read on-current with the relay on at some time this run (HIGH-1); 3 bytes in all, cleared at run start */
+    float g4_oncur_age_s[MAX31856_CHANNEL_COUNT]; /* onezone1a: relay-on seconds since the sensor last read on-current (0 = this relay-on sample); EXEC_G4_ONCUR_NONE at run start (no evidence yet). Relay-off time does not age it. */
     bool ncn_estop; /* L2: the E-stop flag was set when a notice bit was set */
     /* g4follow rule E (docs/sim/G4FOLLOW_STUDY.md section 11): per zone, the last 120 s of relay-on element current (12 buckets of 10 s: amp-seconds and relay-on seconds). Live data only, never the stored normal. Cleared at run start (profile_executor_ncn_run_start). PSRAM (s_exec). */
     g4f_win_t g4f_win[MAX31856_CHANNEL_COUNT];
@@ -1671,7 +1674,7 @@ bool escalate_guard_trip(uint8_t zi, thermal_guard_trip_t reason, const char *de
 bool finish_short_drift_end(uint8_t zi, thermal_guard_state_t *gs);
 /* onezone1a (docs/sim/ONEZONE_STUDY.md section 9, rule 1): a guard 1 HEATING_FAILED trip on a kiln with no other driving zone ends the firing as DONE (reason WZR_J7_END, finish_short, heat off, no fault)
  * when the safety thermocouple corroborates a stall (see j7w_end_ok for every condition). `ct_ev` = this tick's gin.ct_evidence (the zone has a usable current sensor). Must be called with s_exec.lock held. */
-bool finish_short_g1_end(uint8_t zi, thermal_guard_state_t *gs, bool ct_ev);
+bool finish_short_g1_end(uint8_t zi, thermal_guard_state_t *gs, bool ct_ev, float meas_c, float lead_c);
 /* onezone1a: once per executor tick, before the zones are processed: `usable` = the fresh J7 sample passed thermo_j7_witness_usable() and was not a held value. A usable=false tick clears the rise window (stale = absent). */
 void j7w_tick(float c, bool usable, float dt_s);
 /* g4follow (owner 2026-12-23, docs/sim/G4FOLLOW_STUDY.md): a guard 4 drift trip that is not a finished-short end only because the reading does not climb puts the zone into a latched

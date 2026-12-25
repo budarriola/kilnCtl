@@ -496,6 +496,10 @@ static GUARD3_NOINLINE void guard3_ct_apply(const g3snap_t *g, thermal_guard_inp
         if (relay_on) {
             if (!(s_exec.g4_prevon_mask & gbit)) EXEC_MASK_CLEAR(g4_stretch_mask, gbit);
             if (ok && cur_a >= GUARD3_CT_MIN_ABS_A) { EXEC_MASK_SET(g4_stretch_mask, gbit); EXEC_MASK_SET(g4_seen_mask, gbit); } /* guard 4's evidence: the absolute floor, never i_present (the Pico sets it from half the smallest stored normal) */
+            if (ok) { /* onezone1a: relay-on seconds since the sensor last read on-current (the finish-short end needs current measured recently, not just in a past stretch) */
+                if (cur_a >= GUARD3_CT_MIN_ABS_A) s_exec.g4_oncur_age_s[zi] = 0.0f;
+                else if (isfinite(dt_s) && dt_s > 0.0f && s_exec.g4_oncur_age_s[zi] < EXEC_G4_ONCUR_NONE) s_exec.g4_oncur_age_s[zi] += dt_s;
+            }
             EXEC_MASK_SET(g4_prevon_mask, gbit);
         } else {
             EXEC_MASK_CLEAR(g4_prevon_mask, gbit);
@@ -578,6 +582,7 @@ void profile_executor_ncn_run_start(void)
     EXEC_MASK_CLEAR(g4_stretch_mask, 0xFFu);
     EXEC_MASK_CLEAR(g4_prevon_mask, 0xFFu);
     EXEC_MASK_CLEAR(g4_seen_mask, 0xFFu);
+    for (uint8_t gz = 0; gz < MAX31856_CHANNEL_COUNT; gz++) s_exec.g4_oncur_age_s[gz] = EXEC_G4_ONCUR_NONE;
     s_exec.ncn_estop = false;
     g4f_win_reset(); /* g4follow rule E: the current window is per firing (a resume starts it empty) */
 }
@@ -644,6 +649,7 @@ void profile_executor_at_g3_phase_begin(uint8_t zone_mask, bool carry)
         EXEC_MASK_CLEAR(g4_stretch_mask, zone_mask);
         EXEC_MASK_CLEAR(g4_prevon_mask, zone_mask);
         EXEC_MASK_CLEAR(g4_seen_mask, zone_mask);
+        for (uint8_t gz = 0; gz < MAX31856_CHANNEL_COUNT; gz++) if (zone_mask & (1u << gz)) s_exec.g4_oncur_age_s[gz] = EXEC_G4_ONCUR_NONE;
     }
 }
 void profile_executor_at_g3_refresh(void)
@@ -2599,7 +2605,7 @@ void executor_task_entry(void *arg)
                 if (g4follow_try(zi, &z->guard_state)) {
                     /* g4follow: the zone follows a peer, the guard latch is cleared, the firing carries on */
                 } else
-                if (finish_short_drift_end(zi, &z->guard_state) || finish_short_g1_end(zi, &z->guard_state, gin.ct_evidence)) {
+                if (finish_short_drift_end(zi, &z->guard_state) || finish_short_g1_end(zi, &z->guard_state, gin.ct_evidence, gin.measurement_c, gin.lead_c)) {
                     run_faulted_this_tick = true; /* finshort: ends the loop and the tick like a trip does, but the run ends DONE (see the breadcrumb below) */
                 } else if (escalate_guard_trip(zi, z->guard_state.reason, z->guard_state.detail)) {
                     run_faulted_this_tick = true;

@@ -1846,39 +1846,47 @@ J7W_NOINLINE static bool j7w_has_peer(uint8_t zi)
     return false;
 }
 
-/* onezone1a: every condition of rule 1 (ONEZONE_STUDY 9.8 / candidate A+B), one place. false = guard 1 trips as today. */
-J7W_NOINLINE static bool j7w_end_ok(uint8_t zi, const thermal_guard_state_t *gs, bool ct_ev)
+/* onezone1a: every condition of rule 1 (ONEZONE_STUDY 9.8 / candidate A+B), one place. false = guard 1 trips as today.
+ * Scales (fix round 2): meas_c / lead_c are the guard's own input (RAW zone reading, sheath lead); the window end-to-end delta is the guard's own (smaller of raw and lead-compensated),
+ * so both ends of it are on one scale. z->actual_c is calibrated + lag-corrected (the control scale): it is compared only with the target (also control scale) and J7 is compared with the
+ * target too (J7 has no calibration offset and no lag correction: it is the raw safety thermocouple). The zone-vs-J7 agreement test uses the CALIBRATED zone reading (no lag term) against
+ * raw J7: the offset corrects the zone thermocouple's own error, J7 has none to correct. The 600 C floor uses the guard's raw reading (guard 1's own g1ct floor is on measurement_c). */
+J7W_NOINLINE static bool j7w_end_ok(uint8_t zi, const thermal_guard_state_t *gs, bool ct_ev, float meas_c, float lead_c)
 {
     const j7w_state_t *j = &s_exec.j7w;
     const zone_runtime_t *z = &s_exec.zones[zi];
     if (!j->usable || j->nb < EXEC_J7W_BUCKETS) return false;      /* a usable J7 with a full 300 s window */
     if (j7w_has_peer(zi) || !j7w_kiln_is_one_zone()) return false;  /* no peer for the existing paths; J7 is not a zone */
-    if (isnan(z->actual_cal_c) || isnan(z->actual_c)) return false;
-    if (!(z->actual_c >= EXEC_J7W_MIN_ZONE_C)) return false;        /* at least 600 C */
+    if (isnan(z->actual_cal_c) || isnan(z->actual_c) || !isfinite(meas_c)) return false;
+    if (!(meas_c >= EXEC_J7W_MIN_ZONE_C)) return false;             /* at least 600 C, raw guard scale */
     const float band_c = (z->guard_cfg.progress_band_c > 0.0f) ? z->guard_cfg.progress_band_c : 3.0f;
-    if (!(z->actual_c < exec_zone_arrival_ref_c(z, s_exec.target_c) - band_c)) return false; /* really short of the target */
+    if (!(z->actual_c < exec_zone_arrival_ref_c(z, s_exec.target_c) - band_c)) return false; /* really short of the target (control scale) */
     if (!(j->c < exec_zone_arrival_ref_c(z, s_exec.target_c) - band_c)) return false; /* M2: J7 itself is also really short of the target (a false-low zone thermocouple is not a stall) */
     if (!thermal_guard_g1_window_not_falling(gs)) return false;     /* slope at least -0.5 C/min */
-    if (!(z->actual_c - gs->progress_window_start_c >= EXEC_J7W_MIN_WINDOW_DELTA_C)) return false; /* H1: the window's own end-to-end change (the trip detail's number) not falling: a climb then a fall still fits the slope test */
+    float wd = meas_c - gs->progress_window_start_c;                /* H1 + MED: the guard's own window delta: smaller of raw and lead-compensated, as thermal_guard_tick computes it */
+    const float wd_comp = wd + ((isfinite(lead_c) ? lead_c : 0.0f) - gs->progress_window_start_lead_c);
+    if (wd_comp < wd) wd = wd_comp;
+    if (!(wd >= EXEC_J7W_MIN_WINDOW_DELTA_C)) return false;         /* not falling end to end (a climb then a fall still fits the slope test) */
     if (fabsf(j->c - z->actual_cal_c) > EXEC_FINISH_SHORT_PEER_C) return false; /* the two thermocouples agree within 35 C */
     if (!(j->rate < EXEC_J7W_RISE_MAX_C_PER_MIN) || !(j->rate >= EXEC_J7W_MIN_SLOPE_C_PER_MIN)) return false; /* H1: J7 neither climbing nor falling over its 300 s window */
     if (!(j->ring[EXEC_J7W_BUCKETS - 1] - j->ring[EXEC_J7W_BUCKETS - 4] >= EXEC_J7W_MIN_LAST90_C)) return false; /* H1: J7 not falling over the last 90 s (a dead element that died late in the window) */
-    /* M1/H1: a usable current sensor seen this run must be fresh on this tick, proven live, and show current in the latest relay-on stretch (the sensor then judges the element); only a kiln
-     * with no usable sensor all run takes the no-sensor branch */
+    /* M1/H1: a usable current sensor seen this run must be fresh on this tick, proven live, and have measured on-current within the last 10 relay-on seconds (a stretch bit stays set after the
+     * current falls to 0 A at full demand, and is cleared on the first tick of a new stretch before a lagging sample shows current: the age counter has neither flaw). Only a kiln with no usable
+     * sensor all run takes the no-sensor branch. */
     const uint8_t zbit = (uint8_t)(1u << zi);
     const bool sensor_seen = (s_exec.g4_seen_mask & zbit) != 0u; /* run-level proof: on-current seen with the relay on this run (the G12 notice state is never a decision input) */
     if (sensor_seen && !ct_ev) return false;
-    if (ct_ev && !(s_exec.g4_stretch_mask & zbit)) return false;
+    if (ct_ev && !(s_exec.g4_oncur_age_s[zi] <= EXEC_J7W_ONCUR_MAX_AGE_S)) return false;
     /* where the zone has a usable current sensor the element carried current for at least half of the window's rail seconds (absolute floor, no stored normal) */
     if (ct_ev && !(gs->progress_window_duty_s > 0.0f && gs->progress_window_ct_s >= 0.5f * gs->progress_window_duty_s)) return false;
     return true;
 }
 
-bool finish_short_g1_end(uint8_t zi, thermal_guard_state_t *gs, bool ct_ev)
+bool finish_short_g1_end(uint8_t zi, thermal_guard_state_t *gs, bool ct_ev, float meas_c, float lead_c)
 {
     if (gs == NULL || gs->reason != THERMAL_GUARD_TRIP_HEATING_FAILED || zi >= (uint8_t)(sizeof(s_exec.zones) / sizeof(s_exec.zones[0]))) return false;
     if (s_exec.at_run || s_exec.state != PROFILE_EXEC_RUNNING || zones_config_get_continue_on_zone_trip()) return false;
-    if (!j7w_end_ok(zi, gs, ct_ev)) return false;
+    if (!j7w_end_ok(zi, gs, ct_ev, meas_c, lead_c)) return false;
     s_exec.wzr.reason = WZR_J7_END;
     s_exec.wzr.released = true;
     s_exec.wzr.last_mask = (uint8_t)(1u << zi);
