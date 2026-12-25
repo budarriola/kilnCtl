@@ -1,0 +1,286 @@
+link handle 1, thermo bus DRDY provider 1
+start accepted: state 1; zone 1 on J7: 1
+  zone 0 pid_cfg kp 0.02000 ki 0.0000222 kd 0.000 d_tau 30.0 b 1.00 range 25.0; ff model present 0
+  zone 1 pid_cfg kp 0.02000 ki 0.0000222 kd 0.000 d_tau 30.0 b 1.00 range 25.0; ff model present 0
+  zone 2 pid_cfg kp 0.02000 ki 0.0000222 kd 0.000 d_tau 30.0 b 1.00 range 25.0; ff model present 0
+selfcheck c6h10: end 32885 s hold end 9.135 h finished 1 faulted 0 cone +0.01 -0.00 -0.00 trips 0
+  ok   executor reads exactly the published reading every second (no delay, zones 0 and 2)
+  first relay-on seconds 61 40 20
+  ok   window stagger: zone 1 first on-edge phase vs zone 0 (s mod 60) got 39.000 want 39.000 +- 1.500
+  ok   window stagger: zone 2 first on-edge phase vs zone 0 (s mod 60) got 19.000 want 19.000 +- 1.500
+  ok   CT feed in the loop (guard 3 CT evidence installed, fresh, on-current latched)
+  ok   Pico model ticked once per simulated second
+  ok   finishes with no trip at all
+  ok   hours (end of hold)                                      got 9.135 want 9.134 +- 0.050
+  ok   cone error (bot/mid/top)                                 got 0.012 want 0.010 +- 0.050
+  ok   cone error (bot/mid/top)                                 got -0.000 want 0.000 +- 0.050
+  ok   cone error (bot/mid/top)                                 got -0.001 want 0.000 +- 0.050
+link handle 1, thermo bus DRDY provider 1
+start accepted: state 1; zone 1 on J7: 1
+  zone 0 pid_cfg kp 0.02000 ki 0.0000222 kd 0.000 d_tau 30.0 b 1.00 range 25.0; ff model present 0
+  zone 1 pid_cfg kp 0.02000 ki 0.0000222 kd 0.000 d_tau 30.0 b 1.00 range 25.0; ff model present 0
+  zone 2 pid_cfg kp 0.02000 ki 0.0000222 kd 0.000 d_tau 30.0 b 1.00 range 25.0; ff model present 0
+selfcheck brtf6nom: end 21817 s hold end 6.060 h finished 1 faulted 0 cone -1.22 -0.46 -0.46 trips 0
+  ok   executor reads exactly the published reading every second (no delay, zones 0 and 2)
+  first relay-on seconds 61 40 20
+  ok   window stagger: zone 1 first on-edge phase vs zone 0 (s mod 60) got 39.000 want 39.000 +- 1.500
+  ok   window stagger: zone 2 first on-edge phase vs zone 0 (s mod 60) got 19.000 want 19.000 +- 1.500
+  ok   CT feed in the loop (guard 3 CT evidence installed, fresh, on-current latched)
+  ok   Pico model ticked once per simulated second
+  ok   finishes with no trip at all
+  ok   hours (end of hold)                                      got 6.060 want 6.059 +- 0.050
+  ok   cone error (bot/mid/top)                                 got -1.218 want -1.210 +- 0.050
+  ok   cone error (bot/mid/top)                                 got -0.457 want -0.450 +- 0.050
+  ok   cone error (bot/mid/top)                                 got -0.465 want -0.460 +- 0.050
+link handle 1, thermo bus DRDY provider 1
+start accepted: state 1; zone 1 on J7: 1
+  zone 0 pid_cfg kp 0.02000 ki 0.0000222 kd 0.000 d_tau 30.0 b 1.00 range 25.0; ff model present 0
+  zone 1 pid_cfg kp 0.02000 ki 0.0000222 kd 0.000 d_tau 30.0 b 1.00 range 25.0; ff model present 0
+  zone 2 pid_cfg kp 0.02000 ki 0.0000222 kd 0.000 d_tau 30.0 b 1.00 range 25.0; ff model present 0
+selfcheck brtf6slow: end 37473 s hold end 10.409 h finished 1 faulted 0 cone -0.24 -0.43 -0.27 trips 0
+  ok   executor reads exactly the published reading every second (no delay, zones 0 and 2)
+  first relay-on seconds 61 40 20
+  ok   window stagger: zone 1 first on-edge phase vs zone 0 (s mod 60) got 39.000 want 39.000 +- 1.500
+  ok   window stagger: zone 2 first on-edge phase vs zone 0 (s mod 60) got 19.000 want 19.000 +- 1.500
+  ok   CT feed in the loop (guard 3 CT evidence installed, fresh, on-current latched)
+  ok   Pico model ticked once per simulated second
+  ok   finishes with no trip at all
+  FAIL hours (end of hold)                                      got 10.409 want 10.043 +- 0.050
+  FAIL cone error (bot/mid/top)                                 got -0.240 want -0.400 +- 0.050
+  ok   cone error (bot/mid/top)                                 got -0.426 want -0.470 +- 0.050
+  FAIL cone error (bot/mid/top)                                 got -0.273 want -0.370 +- 0.050
+link handle 1, thermo bus DRDY provider 1
+start accepted: state 1; zone 1 on J7: 1
+  zone 0 pid_cfg kp 0.02000 ki 0.0000222 kd 0.000 d_tau 30.0 b 1.00 range 25.0; ff model present 0
+  zone 1 pid_cfg kp 0.02000 ki 0.0000222 kd 0.000 d_tau 30.0 b 1.00 range 25.0; ff model present 0
+  zone 2 pid_cfg kp 0.02000 ki 0.0000222 kd 0.000 d_tau 30.0 b 1.00 range 25.0; ff model present 0
+FAULT injected at 13799 s (3.83 h): dead element zone 2 at true 600 C
+FAULTEND t=14434 s guard 1 fault-zone true S 557.4 C plan sp 599.0 over -41.6 C cone-vs-plan-total -9.00 (zone 2)
+selfcheck dead600: end 14434 s hold end 4.009 h finished 0 faulted 1 cone -9.00 -9.00 -9.00 trips 4
+  ok   executor reads exactly the published reading every second (no delay, zones 0 and 2)
+  first relay-on seconds 61 40 20
+  ok   window stagger: zone 1 first on-edge phase vs zone 0 (s mod 60) got 39.000 want 39.000 +- 1.500
+  ok   window stagger: zone 2 first on-edge phase vs zone 0 (s mod 60) got 19.000 want 19.000 +- 1.500
+  ok   CT feed in the loop (guard 3 CT evidence installed, fresh, on-current latched)
+  ok   Pico model ticked once per simulated second
+  ok   run fault by the pinned guard
+  ok   first run-fault time (s)                                 got 14434.000 want 14434.000 +- 20.000
+link handle 1, thermo bus DRDY provider 1
+start accepted: state 1; zone 1 on J7: 1
+  zone 0 pid_cfg kp 0.02000 ki 0.0000222 kd 0.000 d_tau 30.0 b 1.00 range 25.0; ff model present 0
+  zone 1 pid_cfg kp 0.02000 ki 0.0000222 kd 0.000 d_tau 30.0 b 1.00 range 25.0; ff model present 0
+  zone 2 pid_cfg kp 0.02000 ki 0.0000222 kd 0.000 d_tau 30.0 b 1.00 range 25.0; ff model present 0
+selfcheck brtf6slow: end 35594 s hold end 9.887 h finished 1 faulted 0 cone -0.44 -0.50 -0.38 trips 0
+  ok   executor reads exactly the published reading every second (no delay, zones 0 and 2)
+  first relay-on seconds 61 40 20
+  ok   window stagger: zone 1 first on-edge phase vs zone 0 (s mod 60) got 39.000 want 39.000 +- 1.500
+  ok   window stagger: zone 2 first on-edge phase vs zone 0 (s mod 60) got 19.000 want 19.000 +- 1.500
+  ok   CT feed in the loop (guard 3 CT evidence installed, fresh, on-current latched)
+  ok   Pico model ticked once per simulated second
+  FAIL finshort: ends DONE (finished, not faulted), reason drift_end, no trip recorded, no run fault, heat off
+  FAIL finshort: end second (the same second dev ends it as a guard 4 fault) got 35594.000 want 34525.000 +- 20.000
+  ok   finshort: the run-state breadcrumb on the end tick says DONE, not FAULTED (done_now read under the lock)
+  FAIL finshort: the tripping zone is the top zone
+link handle 1, thermo bus DRDY provider 1
+start accepted: state 1; zone 1 on J7: 1
+  zone 0 pid_cfg kp 0.02000 ki 0.0000222 kd 0.000 d_tau 30.0 b 1.00 range 25.0; ff model present 0
+  zone 1 pid_cfg kp 0.02000 ki 0.0000222 kd 0.000 d_tau 30.0 b 1.00 range 25.0; ff model present 0
+  zone 2 pid_cfg kp 0.02000 ki 0.0000222 kd 0.000 d_tau 30.0 b 1.00 range 25.0; ff model present 0
+FAULT injected at 17998 s (5.00 h): sliding reading zone 0 at true 1000 C
+selfcheck g4follow: end 31352 s finished 1 faulted 0 calls 1 hand-offs 0
+  ok   g4follow: the slide row started
+  ok   g4follow: the guard 4 drift trip reaches g4follow_try through the executor tick (call site pinned)
+  ok   g4follow: no stored model, no hand-off
+  FAIL g4follow: the run ends in the guard 4 fault dev gives
+  FAIL g4follow: fault second (dev's)                           got -1.000 want 33861.000 +- 20.000
+RTMODEL zone 0 k 1782.1 tau 21063 dead 90.3 lsrc 2
+RTMODEL zone 1 k 1772.3 tau 11283 dead 78.5 lsrc 2
+RTMODEL zone 2 k 1520.8 tau 12812 dead 79.2 lsrc 2
+link handle 1, thermo bus DRDY provider 1
+start accepted: state 1; zone 1 on J7: 1
+  zone 0 pid_cfg kp 0.02000 ki 0.0000222 kd 0.000 d_tau 30.0 b 1.00 range 25.0; ff model present 0
+  zone 1 pid_cfg kp 0.02000 ki 0.0000222 kd 0.000 d_tau 30.0 b 1.00 range 25.0; ff model present 0
+  zone 2 pid_cfg kp 0.02000 ki 0.0000222 kd 0.000 d_tau 30.0 b 1.00 range 25.0; ff model present 0
+FAULT injected at 17195 s (4.78 h): weak element zone 2 at true 1000 C
+FAULTEND t=17735 s guard 1 fault-zone true S 987.0 C plan sp 1013.2 over -26.2 C cone-vs-plan-total -6.79 (zone 2)
+selfcheck g4follow weak element: end 17735 s finished 0 faulted 1 calls 1 hand-offs 0 zone -1
+  ok   g4follow weak element: the row started
+  FAIL g4follow weak element: rule E hands the weak zone to a peer (one hand-off, zone 2)
+  FAIL g4follow weak element: the firing ends DONE, not faulted by guard 4
+  FAIL g4follow weak element: end second (section 10: DONE at 30637 s) got 17735.000 want 30637.000 +- 20.000
+RTMODEL zone 0 k 1782.1 tau 21063 dead 90.3 lsrc 2
+RTMODEL zone 1 k 1772.3 tau 11283 dead 78.5 lsrc 2
+RTMODEL zone 2 k 1520.8 tau 12812 dead 79.2 lsrc 2
+link handle 1, thermo bus DRDY provider 1
+start accepted: state 1; zone 1 on J7: 1
+  zone 0 pid_cfg kp 0.02000 ki 0.0000222 kd 0.000 d_tau 30.0 b 1.00 range 25.0; ff model present 0
+  zone 1 pid_cfg kp 0.02000 ki 0.0000222 kd 0.000 d_tau 30.0 b 1.00 range 25.0; ff model present 0
+  zone 2 pid_cfg kp 0.02000 ki 0.0000222 kd 0.000 d_tau 30.0 b 1.00 range 25.0; ff model present 0
+FAULT injected at 17131 s (4.76 h): sliding reading zone 1 at true 1000 C
+FAULTEND t=26069 s guard 4 fault-zone true S 1195.7 C plan sp 1140.3 over +55.4 C cone-vs-plan-total -0.36 (zone 1)
+selfcheck g4follow veto: end 26069 s finished 0 faulted 1 calls 1 hand-offs 0
+  ok   g4follow veto: the slide row started
+  ok   g4follow veto: the drift trip reaches g4follow_try and rule E refuses (same current as the peers)
+  ok   g4follow veto: the run ends in the guard 4 fault dev gives
+  FAIL g4follow veto: fault second (dev's, section 9 A1 row)    got 26069.000 want 26021.000 +- 20.000
+RTMODEL zone 0 k 1782.1 tau 21063 dead 90.3 lsrc 2
+RTMODEL zone 1 k 1772.3 tau 11283 dead 78.5 lsrc 2
+RTMODEL zone 2 k 1520.8 tau 12812 dead 79.2 lsrc 2
+RX_WEAK_LOSS: zone 2 heat loss x0.70
+RX_WEAK_FRAC: zone 2 element x0.70
+link handle 1, thermo bus DRDY provider 1
+start accepted: state 1; zone 1 on J7: 1
+  zone 0 pid_cfg kp 0.02000 ki 0.0000222 kd 0.000 d_tau 30.0 b 1.00 range 25.0; ff model present 0
+  zone 1 pid_cfg kp 0.02000 ki 0.0000222 kd 0.000 d_tau 30.0 b 1.00 range 25.0; ff model present 0
+  zone 2 pid_cfg kp 0.02000 ki 0.0000222 kd 0.000 d_tau 30.0 b 1.00 range 25.0; ff model present 0
+FAULT injected at 27359 s (7.60 h): sliding reading zone 2 at true 900 C
+selfcheck g4follow small element veto: end 35769 s finished 1 faulted 0 calls 1 hand-offs 0
+  ok   g4follow small element veto: the row started
+  ok   g4follow small element veto: the drift trip reaches g4follow_try and rule E refuses (0.7 of the peers' current, no nameplates, over 0.65)
+  FAIL g4follow small element veto: the run ends in the guard 4 fault dev gives
+  FAIL g4follow small element veto: fault second (dev's, g4f3b_correct_A1.csv) got -1.000 want 42832.000 +- 20.000
+START REFUSED: segment 1: ramp rate 316.0 C/hr exceeds zone 0's current 300.0 C/hr ceiling
+RESULT brtf6nom START_REFUSED max_ramp 300: segment 1: ramp rate 316.0 C/hr exceeds zone 0's current 300.0 C/hr ceiling
+  ok   BRTF6 (316 C/h) refused at the start gate on a 300 C/h kiln
+  Pico direct: trip 1 reason 1 (1350.0C > ceiling 1300.0C for 3 consecutive valid readings)
+  ok   Pico: J7 1350 C over a 1300 C absolute maximum trips S1
+  ok   S2-COOL: C10RPL-like free cool (target 1280 -> 30 at once, falling reading, relay pulsing) does not trip S2
+  ok   S2-COOL: a rise of 80+ C above the trailing minimum under heat evidence still trips S2
+link handle 1, thermo bus DRDY provider 1
+start accepted: state 1; zone 1 on J7: 0
+  zone 0 pid_cfg kp 0.02514 ki 0.0001026 kd 0.000 d_tau 30.0 b 1.00 range 25.0; ff model present 1
+selfcheck onezone1a (separate J7): end 46215 s finished 1 faulted 0 wzr reason 5
+  ok   onezone1a: the one-zone row started
+  ok   onezone1a: a separate usable J7 ends the weak one-zone firing DONE, finished short (reason 5), no fault
+  ok   onezone1a: the end comes at the second today's guard 1 fault would (12.838 h) got 46215.000 want 46215.000 +- 3.000
+link handle 1, thermo bus DRDY provider 1
+start accepted: state 1; zone 1 on J7: 0
+  zone 0 pid_cfg kp 0.02514 ki 0.0001026 kd 0.000 d_tau 30.0 b 1.00 range 25.0; ff model present 1
+selfcheck onezone1a (J7 borrowed): end 46215 s finished 0 faulted 1 wzr reason 0
+  ok   onezone1a: the one-zone row started
+  ok   onezone1a: veto, the guard 1 fault stays when J7 is borrowed or placed outside the chamber
+  ok   onezone1a: veto, the fault comes at today's second (12.838 h) got 46215.000 want 46215.000 +- 3.000
+link handle 1, thermo bus DRDY provider 1
+start accepted: state 1; zone 1 on J7: 0
+  zone 0 pid_cfg kp 0.02514 ki 0.0001026 kd 0.000 d_tau 30.0 b 1.00 range 25.0; ff model present 1
+selfcheck onezone1a (J7 placement outside the chamber): end 46215 s finished 0 faulted 1 wzr reason 0
+  ok   onezone1a: the one-zone row started
+  ok   onezone1a: veto, the guard 1 fault stays when J7 is borrowed or placed outside the chamber
+  ok   onezone1a: veto, the fault comes at today's second (12.838 h) got 46215.000 want 46215.000 +- 3.000
+link handle 1, thermo bus DRDY provider 1
+start accepted: state 1; zone 1 on J7: 0
+  zone 0 pid_cfg kp 0.02514 ki 0.0001026 kd 0.000 d_tau 30.0 b 1.00 range 25.0; ff model present 1
+FAULT injected at 27031 s (7.51 h): dead element zone 0 at true 1050 C
+FAULTEND t=27254 s guard 1 fault-zone true S 1014.7 C plan sp 1078.0 over -63.3 C cone-vs-plan-total -12.75 (zone 0)
+selfcheck onezone1a dead element (v2 22000 with a current sensor, dead at 1050 C): end 27254 s finished 0 faulted 1 wzr reason 0
+  ok   onezone1a: a dead element during the guard 1 window ends in a fault, not a finished-short end
+link handle 1, thermo bus DRDY provider 1
+start accepted: state 1; zone 1 on J7: 0
+  zone 0 pid_cfg kp 0.02514 ki 0.0001026 kd 0.000 d_tau 30.0 b 1.00 range 25.0; ff model present 1
+FAULT injected at 27031 s (7.51 h): dead element zone 0 at true 1050 C
+FAULTEND t=27254 s guard 1 fault-zone true S 1014.7 C plan sp 1078.0 over -63.3 C cone-vs-plan-total -12.75 (zone 0)
+selfcheck onezone1a dead element (v2 22000 without a current sensor, dead at 1050 C): end 27254 s finished 0 faulted 1 wzr reason 0
+  ok   onezone1a: a dead element during the guard 1 window ends in a fault, not a finished-short end
+link handle 1, thermo bus DRDY provider 1
+start accepted: state 1; zone 1 on J7: 0
+  zone 0 pid_cfg kp 0.02839 ki 0.0001113 kd 0.000 d_tau 30.0 b 1.00 range 25.0; ff model present 1
+FAULT injected at 21851 s (6.07 h): dead element zone 0 at true 900 C
+FAULTEND t=22154 s guard 1 fault-zone true S 864.1 C plan sp 928.2 over -64.1 C cone-vs-plan-total -27.20 (zone 0)
+selfcheck onezone1a dead element (v0 33000 with a current sensor, dead at 900 C): end 22154 s finished 0 faulted 1 wzr reason 0
+  ok   onezone1a: a dead element during the guard 1 window ends in a fault, not a finished-short end
+link handle 1, thermo bus DRDY provider 1
+start accepted: state 1; zone 1 on J7: 0
+  zone 0 pid_cfg kp 0.02839 ki 0.0001113 kd 0.000 d_tau 30.0 b 1.00 range 25.0; ff model present 1
+FAULT injected at 29202 s (8.11 h): dead element zone 0 at true 1100 C
+FAULTEND t=29354 s guard 1 fault-zone true S 1071.1 C plan sp 1112.8 over -41.7 C cone-vs-plan-total -8.89 (zone 0)
+selfcheck onezone1a dead element (v0 33000 without a current sensor, dead at 1100 C): end 29354 s finished 0 faulted 1 wzr reason 0
+  ok   onezone1a: a dead element during the guard 1 window ends in a fault, not a finished-short end
+link handle 1, thermo bus DRDY provider 1
+start accepted: state 1; zone 1 on J7: 0
+  zone 0 pid_cfg kp 0.02514 ki 0.0001026 kd 0.000 d_tau 30.0 b 1.00 range 25.0; ff model present 1
+FAULT injected at 46185 s (12.83 h): dead element zone 0 at true 1162 C
+FAULTEND t=46215 s guard 1 fault-zone true S 1150.3 C plan sp 1189.7 over -39.4 C cone-vs-plan-total -1.59 (zone 0)
+selfcheck onezone1a late/offset (dead 30 s before the trip, with a current sensor): end 46215 s finished 0 faulted 1 wzr reason 0 first run-fault trip g1 46215 g4 -1
+  ok   onezone1a: a late death or an offset dead row ends in a fault, not a finished-short end
+  ok   onezone1a: the late/offset dead row is faulted by the guard named (guard 1: the trip tick of the weak baseline; guard 4 for the 1050 C row) at that second got 46215.000 want 46215.000 +- 3.000
+link handle 1, thermo bus DRDY provider 1
+start accepted: state 1; zone 1 on J7: 0
+  zone 0 pid_cfg kp 0.02514 ki 0.0001026 kd 0.000 d_tau 30.0 b 1.00 range 25.0; ff model present 1
+FAULT injected at 46185 s (12.83 h): dead element zone 0 at true 1162 C
+selfcheck onezone1a late/offset (dead 30 s before the trip, NO current sensor (documented residual: finishes short)): end 46215 s finished 1 faulted 0 wzr reason 5 first run-fault trip g1 -1 g4 -1
+  ok   onezone1a: the finished-short late/offset row ends at its baseline guard 1 trip second got 46215.000 want 46215.000 +- 3.000
+  ok   onezone1a: no current sensor (late death, the documented residual) or a -8 C offset weak row ends finished short (reason 5)
+link handle 1, thermo bus DRDY provider 1
+start accepted: state 1; zone 1 on J7: 0
+  zone 0 pid_cfg kp 0.02514 ki 0.0001026 kd 0.000 d_tau 30.0 b 1.00 range 25.0; ff model present 1
+FAULT injected at 46185 s (12.83 h): K4 open (all elements dead) zone 0 at true 1162 C
+FAULTEND t=46215 s guard 1 fault-zone true S 1150.3 C plan sp 1189.7 over -39.4 C cone-vs-plan-total -1.59 (zone 0)
+selfcheck onezone1a late/offset (K4 open 30 s before the trip, with a current sensor): end 46215 s finished 0 faulted 1 wzr reason 0 first run-fault trip g1 46215 g4 -1
+  ok   onezone1a: a late death or an offset dead row ends in a fault, not a finished-short end
+  ok   onezone1a: the late/offset dead row is faulted by the guard named (guard 1: the trip tick of the weak baseline; guard 4 for the 1050 C row) at that second got 46215.000 want 46215.000 +- 3.000
+link handle 1, thermo bus DRDY provider 1
+start accepted: state 1; zone 1 on J7: 0
+  zone 0 pid_cfg kp 0.02514 ki 0.0001026 kd 0.000 d_tau 30.0 b 1.00 range 25.0; ff model present 1
+selfcheck onezone1a late/offset (weak row, calibration offset -8 C): end 44664 s finished 1 faulted 0 wzr reason 5 first run-fault trip g1 -1 g4 -1
+  ok   onezone1a: the finished-short late/offset row ends at its baseline guard 1 trip second got 44664.000 want 44664.000 +- 3.000
+  ok   onezone1a: no current sensor (late death, the documented residual) or a -8 C offset weak row ends finished short (reason 5)
+link handle 1, thermo bus DRDY provider 1
+start accepted: state 1; zone 1 on J7: 0
+  zone 0 pid_cfg kp 0.02514 ki 0.0001026 kd 0.000 d_tau 30.0 b 1.00 range 25.0; ff model present 1
+FAULT injected at 27028 s (7.51 h): dead element zone 0 at true 1050 C
+FAULTEND t=27657 s guard 4 fault-zone true S 989.2 C plan sp 1098.0 over -108.8 C cone-vs-plan-total -12.69 (zone 0)
+selfcheck onezone1a late/offset (dead element row (v2 22000 dead at 1050 C), calibration offset +20 C: guard 4 faults it at 27657 s, it never reaches this rule): end 27657 s finished 0 faulted 1 wzr reason 0 first run-fault trip g1 -1 g4 27657
+  ok   onezone1a: a late death or an offset dead row ends in a fault, not a finished-short end
+  ok   onezone1a: the late/offset dead row is faulted by the guard named (guard 1: the trip tick of the weak baseline; guard 4 for the 1050 C row) at that second got 27657.000 want 27657.000 +- 3.000
+link handle 1, thermo bus DRDY provider 1
+start accepted: state 1; zone 1 on J7: 0
+  zone 0 pid_cfg kp 0.02514 ki 0.0001026 kd 0.000 d_tau 30.0 b 1.00 range 25.0; ff model present 1
+selfcheck onezone1a late/offset (weak row, calibration offset +20 C (baseline of the next row: finishes short at 45618 s)): end 45618 s finished 1 faulted 0 wzr reason 5 first run-fault trip g1 -1 g4 -1
+  ok   onezone1a: the finished-short late/offset row ends at its baseline guard 1 trip second got 45618.000 want 45618.000 +- 3.000
+  ok   onezone1a: no current sensor (late death, the documented residual) or a -8 C offset weak row ends finished short (reason 5)
+link handle 1, thermo bus DRDY provider 1
+start accepted: state 1; zone 1 on J7: 0
+  zone 0 pid_cfg kp 0.02514 ki 0.0001026 kd 0.000 d_tau 30.0 b 1.00 range 25.0; ff model present 1
+FAULT injected at 45588 s (12.66 h): dead element zone 0 at true 1160 C
+FAULTEND t=45618 s guard 1 fault-zone true S 1149.0 C plan sp 1208.4 over -59.4 C cone-vs-plan-total -1.75 (zone 0)
+selfcheck onezone1a late/offset (dead 30 s before the +20 C weak row's guard 1 trip (45618 s): guard 1 (not guard 4) faults it): end 45618 s finished 0 faulted 1 wzr reason 0 first run-fault trip g1 45618 g4 -1
+  ok   onezone1a: a late death or an offset dead row ends in a fault, not a finished-short end
+  ok   onezone1a: the late/offset dead row is faulted by the guard named (guard 1: the trip tick of the weak baseline; guard 4 for the 1050 C row) at that second got 45618.000 want 45618.000 +- 3.000
+link handle 1, thermo bus DRDY provider 1
+start accepted: state 1; zone 1 on J7: 0
+  zone 0 pid_cfg kp 0.02514 ki 0.0001026 kd 0.000 d_tau 30.0 b 1.00 range 25.0; ff model present 1
+FAULT injected at 46205 s (12.83 h): dead element zone 0 at true 1162 C
+FAULTEND t=46215 s guard 1 fault-zone true S 1158.7 C plan sp 1189.7 over -31.0 C cone-vs-plan-total -1.59 (zone 0)
+selfcheck onezone1a late/offset (dead 10 s before the trip, 14 A element, current envelope: the age limit refuses (guard 1 fault)): end 46215 s finished 0 faulted 1 wzr reason 0 first run-fault trip g1 46215 g4 -1
+  ok   onezone1a: a late death or an offset dead row ends in a fault, not a finished-short end
+  ok   onezone1a: the late/offset dead row is faulted by the guard named (guard 1: the trip tick of the weak baseline; guard 4 for the 1050 C row) at that second got 46215.000 want 46215.000 +- 3.000
+link handle 1, thermo bus DRDY provider 1
+start accepted: state 1; zone 1 on J7: 0
+  zone 0 pid_cfg kp 0.02514 ki 0.0001026 kd 0.000 d_tau 30.0 b 1.00 range 25.0; ff model present 1
+FAULT injected at 46206 s (12.84 h): dead element zone 0 at true 1162 C
+selfcheck onezone1a late/offset (dead 9 s before the trip, 14 A element, current envelope: the latest death that still finishes short (residual)): end 46215 s finished 1 faulted 0 wzr reason 5 first run-fault trip g1 -1 g4 -1
+  ok   onezone1a: the finished-short late/offset row ends at its baseline guard 1 trip second got 46215.000 want 46215.000 +- 3.000
+  ok   onezone1a: no current sensor (late death, the documented residual) or a -8 C offset weak row ends finished short (reason 5)
+link handle 1, thermo bus DRDY provider 1
+start accepted: state 1; zone 1 on J7: 0
+  zone 0 pid_cfg kp 0.02514 ki 0.0001026 kd 0.000 d_tau 30.0 b 1.00 range 25.0; ff model present 1
+FAULT injected at 46204 s (12.83 h): dead element zone 0 at true 1162 C
+FAULTEND t=46215 s guard 1 fault-zone true S 1158.2 C plan sp 1189.7 over -31.5 C cone-vs-plan-total -1.59 (zone 0)
+selfcheck onezone1a late/offset (dead 11 s before the trip, 48 A element, current envelope: the age limit refuses (guard 1 fault)): end 46215 s finished 0 faulted 1 wzr reason 0 first run-fault trip g1 46215 g4 -1
+  ok   onezone1a: a late death or an offset dead row ends in a fault, not a finished-short end
+  ok   onezone1a: the late/offset dead row is faulted by the guard named (guard 1: the trip tick of the weak baseline; guard 4 for the 1050 C row) at that second got 46215.000 want 46215.000 +- 3.000
+link handle 1, thermo bus DRDY provider 1
+start accepted: state 1; zone 1 on J7: 0
+  zone 0 pid_cfg kp 0.02514 ki 0.0001026 kd 0.000 d_tau 30.0 b 1.00 range 25.0; ff model present 1
+FAULT injected at 46205 s (12.83 h): dead element zone 0 at true 1162 C
+selfcheck onezone1a late/offset (dead 10 s before the trip, 48 A element, current envelope: the latest death that still finishes short (residual)): end 46215 s finished 1 faulted 0 wzr reason 5 first run-fault trip g1 -1 g4 -1
+  ok   onezone1a: the finished-short late/offset row ends at its baseline guard 1 trip second got 46215.000 want 46215.000 +- 3.000
+  ok   onezone1a: no current sensor (late death, the documented residual) or a -8 C offset weak row ends finished short (reason 5)
+link handle 1, thermo bus DRDY provider 1
+start accepted: state 1; zone 1 on J7: 0
+  zone 0 pid_cfg kp 0.02514 ki 0.0001026 kd 0.000 d_tau 30.0 b 1.00 range 25.0; ff model present 1
+FAULT injected at 46210 s (12.84 h): K4 open (all elements dead) zone 0 at true 1162 C
+selfcheck onezone1a late/offset (K4 open 5 s before the trip, 14 A, current envelope (residual: finishes short)): end 46215 s finished 1 faulted 0 wzr reason 5 first run-fault trip g1 -1 g4 -1
+  ok   onezone1a: the finished-short late/offset row ends at its baseline guard 1 trip second got 46215.000 want 46215.000 +- 3.000
+  ok   onezone1a: no current sensor (late death, the documented residual) or a -8 C offset weak row ends finished short (reason 5)
+sim_realexec selfcheck: FAILED (14 failed)

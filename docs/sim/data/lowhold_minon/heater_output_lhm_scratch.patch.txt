@@ -1,0 +1,84 @@
+diff --git a/firmware/KilnFW/App/drivers/control/heater_output.c b/firmware/KilnFW/App/drivers/control/heater_output.c
+index d39c62716..1e3f629d2 100644
+--- a/firmware/KilnFW/App/drivers/control/heater_output.c
++++ b/firmware/KilnFW/App/drivers/control/heater_output.c
+@@ -1,8 +1,18 @@
+ #include "heater_output.h"
+ 
+ #include <math.h>
++#include <stdlib.h>
+ #include <string.h>
+ 
++/* LOWHOLD-MINON SCRATCH (not shipped): KILN_LHM_MINON_MS=N overrides the effective minimum on-time and the running hold to N ms;
++ * 0 = exact rendering (duty x window rounded down to the tick, remainder carried, no minimum). Unset = production behaviour. */
++static long lhm_minon(void)
++{
++    static long v = -2;
++    if (v == -2) { const char *e = getenv("KILN_LHM_MINON_MS"); v = e ? atol(e) : -1; }
++    return v;
++}
++
+ void heater_output_reset(heater_output_state_t *state)
+ {
+     uint32_t cycles = state->cycle_count; /* lifetime counter survives a reset */
+@@ -77,8 +87,11 @@ static bool heater_output_duty_ex(heater_output_state_t *state, const heater_out
+      * HEATER_MIN_ON_MS_FLOOR is raised to it here rather than at the config
+      * layer, so every caller and every stored config gets it. */
+     uint32_t min_on_ms = cfg->min_on_ms;
+-    if (min_on_ms < HEATER_MIN_ON_MS_FLOOR) {
+-        min_on_ms = HEATER_MIN_ON_MS_FLOOR;
++    uint32_t lhm_floor = HEATER_MIN_ON_MS_FLOOR;
++    const long lhm = lhm_minon();
++    if (lhm >= 0) { lhm_floor = (uint32_t)lhm; min_on_ms = (uint32_t)lhm; }
++    if (min_on_ms < lhm_floor) {
++        min_on_ms = lhm_floor;
+     }
+     /* A window shorter than the floor is a configuration the two constraints
+      * cannot both satisfy inside one window. Since 2026-08-29 the config
+@@ -92,6 +105,7 @@ static bool heater_output_duty_ex(heater_output_state_t *state, const heater_out
+      * it ON across as many consecutive windows as it takes to reach 10 s.
+      * What it CANNOT do is render a low duty -- that is the degradation the
+      * config-layer rule now prevents rather than papers over. */
++    if (lhm == 0) { lhm_floor = 0; min_on_ms = 0; }
+     if (min_on_ms > cfg->window_ms) {
+         min_on_ms = cfg->window_ms;
+     }
+@@ -104,7 +118,16 @@ static bool heater_output_duty_ex(heater_output_state_t *state, const heater_out
+         state->window_started = true;
+         state->window_elapsed_ms = 0;
+         uint32_t on_ms = (uint32_t)(duty * (float)cfg->window_ms);
+-        if (on_ms < min_on_ms) {
++        if (lhm == 0) {
++            if (duty <= 0.0f) { state->lhm_carry_ms = 0; on_ms = 0; }
++            else {
++                double want = (double)duty * (double)cfg->window_ms + (double)state->lhm_carry_ms;
++                uint32_t blocks = dt_ms ? (uint32_t)(want / (double)dt_ms) : 0u;
++                on_ms = blocks * dt_ms;
++                if (on_ms > cfg->window_ms) on_ms = cfg->window_ms;
++                state->lhm_carry_ms = (uint32_t)(want - (double)on_ms);
++            }
++        } else if (on_ms < min_on_ms) {
+             on_ms = 0; /* unachievably short -- render as off, not rounded up */
+         } else if (cfg->window_ms - on_ms < cfg->min_off_ms) {
+             on_ms = cfg->window_ms; /* symmetric case: duty near 1 */
+@@ -125,7 +148,7 @@ static bool heater_output_duty_ex(heater_output_state_t *state, const heater_out
+      * stop calls heater_output_force_off(), which does not consult this. */
+     if (state->relay_on) {
+         state->on_elapsed_ms += dt_ms;
+-        if (!want_on && state->on_elapsed_ms < HEATER_MIN_ON_MS_FLOOR) {
++        if (!want_on && state->on_elapsed_ms < lhm_floor) {
+             want_on = true;
+         }
+     } else if (want_on) {
+diff --git a/firmware/KilnFW/App/drivers/control/heater_output.h b/firmware/KilnFW/App/drivers/control/heater_output.h
+index 5a9f71d88..d70b6a98b 100644
+--- a/firmware/KilnFW/App/drivers/control/heater_output.h
++++ b/firmware/KilnFW/App/drivers/control/heater_output.h
+@@ -122,6 +122,7 @@ typedef struct {
+     uint32_t since_last_change_ms;
+     uint32_t on_elapsed_ms; /* time-proportioned mode: continuous on-time, for the HEATER_MIN_ON_MS_FLOOR hold */
+     uint32_t cycle_count; /* relay ON->OFF or OFF->ON transitions, for contact-life accounting (6A.1) */
++    uint32_t lhm_carry_ms; /* LOWHOLD-MINON scratch: exact rendering carry */
+ } heater_output_state_t;
+ 
+ void heater_output_reset(heater_output_state_t *state);
