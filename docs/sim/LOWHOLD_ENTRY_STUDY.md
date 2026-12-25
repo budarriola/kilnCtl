@@ -81,7 +81,7 @@ This is an inference from one trace and the duty means, not a bisected cause (th
 
 ## Q4. Side effects (R1 and R2 are scoped to targets up to 250 C)
 - `sim_realexec` self-check, run three times (no switch, R1a on, R2 keep 0 on): 107 `ok` lines, 0 FAIL, outputs identical apart from wall time (diff empty).
-- `sim_witness`: the built exe contains none of the switch strings (it does not link the executor or heater code), so it cannot move; its three runs (no switch, R1, R2) were started and are compared below.
+- `sim_witness`: the built exe contains none of the switch strings (it does not link the executor or heater code), so it cannot move. Its three runs (no switch, R1, R2) were compared line by line while running: the first 971 output lines are byte-identical; the runs were stopped before their end (they take over 15 min), so no final verdict line was compared.
 - Cone runs (3 replicates each, `rx/cones.csv`; cone error bot/mid/top, end time):
 | Plant | Profile | base | R1a | R2 |
 |---|---|---|---|---|
