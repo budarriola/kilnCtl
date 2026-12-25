@@ -2637,8 +2637,10 @@ static void test_finish_short_g1_end(void)
     TEST_CHECK(finish_short_g1_end(0, &gs, true, 1000.0f, 0.0f), "offset +20 C, raw flat: ends short");
     j7w_setup(&gs); gs.progress_window_start_c = 1000.0f; gs.progress_window_start_lead_c = 5.0f;
     J7W_REFUSED_AT(1000.0f, 3.0f, "sheath lead fell 2 C over the window (raw flat): the compensated delta is the smaller, a fault");
-    j7w_setup(&gs); s_exec.zones[0].actual_cal_c = s_exec.zones[0].actual_c = 1000.0f; gs.progress_window_start_c = 1000.0f;
-    J7W_REFUSED_AT(500.0f, 0.0f, "raw reading under the 600 C floor while the corrected zone reads 1000: a fault");
+    j7w_setup(&gs); s_exec.zones[0].actual_cal_c = s_exec.zones[0].actual_c = 1000.0f; gs.progress_window_start_c = 599.0f;
+    J7W_REFUSED_AT(599.0f, 0.0f, "raw reading 599 C (flat window) while the corrected zone reads 1000: the floor is on the raw guard scale, a fault");
+    j7w_setup(&gs); s_exec.zones[0].actual_cal_c = s_exec.zones[0].actual_c = 1000.0f; gs.progress_window_start_c = 600.0f;
+    TEST_CHECK(finish_short_g1_end(0, &gs, true, 600.0f, 0.0f), "raw reading 600 C (flat window) while the corrected zone reads 1000: at the floor, ends short");
     /* onezone1a M2: J7 itself must be short of the target by more than the band */
     j7w_setup(&gs); s_exec.zones[0].actual_c = s_exec.zones[0].actual_cal_c = 1190.0f; j7w_feed(1196.0f, 0.0f, 300);
     TEST_CHECK(finish_short_g1_end(0, &gs, true, s_exec.zones[0].actual_c, 0.0f), "M2: zone 1190 and J7 1196 (4 C under the 1200 target, band 3): ends short");
