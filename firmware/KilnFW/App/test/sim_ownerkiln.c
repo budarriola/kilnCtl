@@ -76,8 +76,8 @@ static bool ok_replay(const sim_ownerkiln_params_t *q, const ok_data_t *D, float
     if (!sim_kiln_preset_ownerkiln_from(q, &cfg)) return false;
     for (int z = 0; z < OK_NZ; z++) {
         cfg.zone[z].plant.heater_power_w /= SIM_OWNERKILN_CT_1105; /* every harness divides the cold power by the rise at 1105 C; the log's duty is scaled to the HOT current */
-        if (getenv("OK_SCALE_C")) { const float s = (float)atof(getenv("OK_SCALE_C")); cfg.zone[z].plant.c_e_j_per_c *= s, cfg.zone[z].plant.c_l_j_per_c *= s, cfg.zone[z].plant.c_l_fixed_j_per_c *= s; }
-        if (getenv("OK_SCALE_LOSS")) { const float s = (float)atof(getenv("OK_SCALE_LOSS")); cfg.zone[z].plant.g_la_w_per_c *= s, cfg.zone[z].plant.g_ea_w_per_c *= s; }
+        if (getenv("OK_SCALE_C")) { const float s = (float)atof(getenv("OK_SCALE_C")); cfg.zone[z].plant.c_e_j_per_c *= s, cfg.zone[z].plant.c_l_j_per_c *= s, cfg.zone[z].plant.c_l_fixed_j_per_c *= s, cfg.zone[z].plant.c_w_j_per_c *= s; }
+        if (getenv("OK_SCALE_LOSS")) { const float s = (float)atof(getenv("OK_SCALE_LOSS")); cfg.zone[z].plant.g_la_w_per_c *= s, cfg.zone[z].plant.g_ea_w_per_c *= s; if (cfg.zone[z].plant.c_w_j_per_c > 0.0f) cfg.zone[z].plant.g_lw_w_per_c *= s; }
     }
     cfg.sensor_noise_c = 0.0f;
     sim_kiln_state_t st;
@@ -126,28 +126,35 @@ static void ok_print_stats(const char *label, const ok_stat_t *s)
 }
 
 /* ---- the fit ---- */
-enum { P_C0 = 0, P_FE = 3, P_GLA0 = 4, P_EA = 7, P_KRAD = 8, P_GEL0 = 9, P_EX0 = 12, P_BIAS0 = 14, P_WD0 = 17, P_TR = 20, P_DEL = 21, NP = 22 };
+enum { P_C0 = 0, P_FE = 3, P_GLA0 = 4, P_EA = 7, P_KRAD = 8, P_GEL0 = 9, P_EX0 = 12, P_BIAS0 = 14, P_WD0 = 17, P_TR = 20, P_DEL = 21, P_CW0 = 22, P_GLW0 = 25, P_EV0 = 28, P_EVT = 31, P_EVG = 32, NP = 33 };
 typedef struct { const char *name; double lo, hi; bool lg; } ok_par_t;
 static ok_par_t k_par[NP] = {
     {"c_tot_bottom", 2.0e4, 4.0e6, true}, {"c_tot_mid", 2.0e4, 4.0e6, true}, {"c_tot_top", 2.0e4, 4.0e6, true},
     {"elem_share", 0.02, 0.5, false},
-    {"g_la_bottom", 0.5, 12.0, true}, {"g_la_mid", 0.5, 12.0, true}, {"g_la_top", 0.5, 12.0, true},
+    {"g_wa_bottom", 0.3, 20.0, true}, {"g_wa_mid", 0.3, 20.0, true}, {"g_wa_top", 0.3, 20.0, true}, /* outer wall -> ambient at the reference conductivity */
     {"ea_frac", 0.05, 0.5, false},
-    {"k_rad_1e-10", 1.5, 1.5 + 1e-9, false}, /* PINNED at the existing owner presets' value: below 500 C the radiative term is under 30 W per zone, the log cannot identify it (a free fit parks it on 0 and the plant then reaches 5000 C). OK_KRAD_FIX=<x> sweeps it. */
+    {"k_rad_1e-10", 0.0, 1e-9, false}, /* PINNED at 0 from round 2: the high-temperature loss comes from the K-23 conductivity law of the outer wall (sim_wall_k_ratio), not from a free coefficient. OK_KRAD_FIX=<x> sweeps it. */
     {"g_el_bottom", 2.0, 600.0, true}, {"g_el_mid", 2.0, 600.0, true}, {"g_el_top", 2.0, 600.0, true},
     {"exch_bot_mid", 0.01, 60.0, true}, {"exch_mid_top", 0.01, 60.0, true},
     {"bias_bottom", 0.05, 0.98, false}, {"bias_mid", 0.05, 0.98, false}, {"bias_top", 0.05, 0.98, false},
-    {"wire_d_bottom_mm", 1.0, 5.0, false}, {"wire_d_mid_mm", 1.0, 5.0, false}, {"wire_d_top_mm", 1.0, 5.0, false},
+    {"wire_d_bottom_mm", 1.0, 6.0, false}, {"wire_d_mid_mm", 1.0, 6.0, false}, {"wire_d_top_mm", 1.0, 6.0, false},
     {"transport_s", 2.0, 60.0, false}, {"heater_delay_s", 0.0, 60.0, false},
+    /* outer wall capacity per zone: physical bounds. 197 L chamber, about 115 mm of K-23 brick (500 kg/m3, 1000 J/kgK) is 1.2e5 J/K for the whole kiln; the steel jacket, lid and floor add to it: 3e4 to 4e5 J/K per zone */
+    {"c_w_bottom", 3.0e4, 4.0e5, true}, {"c_w_mid", 3.0e4, 4.0e5, true}, {"c_w_top", 3.0e4, 4.0e5, true},
+    {"g_lw_bottom", 0.5, 300.0, true}, {"g_lw_mid", 0.5, 300.0, true}, {"g_lw_top", 0.5, 300.0, true},
+    {"evap_bottom_j", 1.0e5, 3.0e7, true}, {"evap_mid_j", 1.0e5, 3.0e7, true}, {"evap_top_j", 1.0e5, 3.0e7, true}, /* moisture sink: energy boiling the water out absorbs */
+    {"evap_t_c", 85.0, 125.0, false}, {"evap_g_w_per_c", 3.0, 400.0, true},
 };
 static void ok_to_x(const sim_ownerkiln_params_t *q, double *x)
 {
-    for (int i = 0; i < 3; i++) x[P_C0 + i] = q->c_tot_j_per_c[i], x[P_GLA0 + i] = q->g_la_w_per_c[i], x[P_GEL0 + i] = q->g_el_w_per_c[i], x[P_BIAS0 + i] = q->bias[i], x[P_WD0 + i] = q->wire_d_mm[i];
+    for (int i = 0; i < 3; i++) x[P_C0 + i] = q->c_tot_j_per_c[i], x[P_GLA0 + i] = q->g_la_w_per_c[i], x[P_GEL0 + i] = q->g_el_w_per_c[i], x[P_BIAS0 + i] = q->bias[i], x[P_WD0 + i] = q->wire_d_mm[i], x[P_CW0 + i] = q->c_w_j_per_c[i], x[P_GLW0 + i] = q->g_lw_w_per_c[i], x[P_EV0 + i] = q->evap_j[i];
+    x[P_EVT] = q->evap_t_c, x[P_EVG] = q->evap_g_w_per_c;
     x[P_FE] = q->elem_share, x[P_EA] = q->ea_frac, x[P_KRAD] = q->k_rad_w_per_k4 * 1.0e10, x[P_EX0] = q->exch_w_per_c[0], x[P_EX0 + 1] = q->exch_w_per_c[1], x[P_TR] = q->transport_s, x[P_DEL] = q->heater_delay_s;
 }
 static void ok_from_x(const double *x, sim_ownerkiln_params_t *q)
 {
-    for (int i = 0; i < 3; i++) q->c_tot_j_per_c[i] = (float)x[P_C0 + i], q->g_la_w_per_c[i] = (float)x[P_GLA0 + i], q->g_el_w_per_c[i] = (float)x[P_GEL0 + i], q->bias[i] = (float)x[P_BIAS0 + i], q->wire_d_mm[i] = (float)x[P_WD0 + i];
+    for (int i = 0; i < 3; i++) q->c_tot_j_per_c[i] = (float)x[P_C0 + i], q->g_la_w_per_c[i] = (float)x[P_GLA0 + i], q->g_el_w_per_c[i] = (float)x[P_GEL0 + i], q->bias[i] = (float)x[P_BIAS0 + i], q->wire_d_mm[i] = (float)x[P_WD0 + i], q->c_w_j_per_c[i] = (float)x[P_CW0 + i], q->g_lw_w_per_c[i] = (float)x[P_GLW0 + i], q->evap_j[i] = (float)x[P_EV0 + i];
+    q->evap_t_c = (float)x[P_EVT], q->evap_g_w_per_c = (float)x[P_EVG];
     q->elem_share = (float)x[P_FE], q->ea_frac = (float)x[P_EA], q->k_rad_w_per_k4 = (float)(x[P_KRAD] * 1.0e-10), q->exch_w_per_c[0] = (float)x[P_EX0], q->exch_w_per_c[1] = (float)x[P_EX0 + 1], q->transport_s = (float)x[P_TR], q->heater_delay_s = (float)x[P_DEL];
     for (int i = 0; i < 3; i++) q->p_hot_w[i] = s_pb[i];
 }
@@ -249,6 +256,8 @@ static void ok_print_inc(const sim_ownerkiln_params_t *q)
     printf("INC_BEGIN\n{\n    .ambient_c = %.3ff,\n    .p_hot_w = {%.1ff, %.1ff, %.1ff},\n", (double)q->ambient_c, (double)q->p_hot_w[0], (double)q->p_hot_w[1], (double)q->p_hot_w[2]);
     printf("    .c_tot_j_per_c = {%.1ff, %.1ff, %.1ff},\n    .elem_share = %.4ff,\n", (double)q->c_tot_j_per_c[0], (double)q->c_tot_j_per_c[1], (double)q->c_tot_j_per_c[2], (double)q->elem_share);
     printf("    .g_la_w_per_c = {%.4ff, %.4ff, %.4ff},\n    .ea_frac = %.4ff,\n    .k_rad_w_per_k4 = %.4ge-10f,\n", (double)q->g_la_w_per_c[0], (double)q->g_la_w_per_c[1], (double)q->g_la_w_per_c[2], (double)q->ea_frac, (double)q->k_rad_w_per_k4 * 1.0e10);
+    printf("    .c_w_j_per_c = {%.1ff, %.1ff, %.1ff},\n    .g_lw_w_per_c = {%.4ff, %.4ff, %.4ff},\n", (double)q->c_w_j_per_c[0], (double)q->c_w_j_per_c[1], (double)q->c_w_j_per_c[2], (double)q->g_lw_w_per_c[0], (double)q->g_lw_w_per_c[1], (double)q->g_lw_w_per_c[2]);
+    printf("    .evap_j = {%.1ff, %.1ff, %.1ff},\n    .evap_t_c = %.3ff,\n    .evap_g_w_per_c = %.4ff,\n", (double)q->evap_j[0], (double)q->evap_j[1], (double)q->evap_j[2], (double)q->evap_t_c, (double)q->evap_g_w_per_c);
     printf("    .g_el_w_per_c = {%.3ff, %.3ff, %.3ff},\n    .exch_w_per_c = {%.4ff, %.4ff},\n", (double)q->g_el_w_per_c[0], (double)q->g_el_w_per_c[1], (double)q->g_el_w_per_c[2], (double)q->exch_w_per_c[0], (double)q->exch_w_per_c[1]);
     printf("    .bias = {%.4ff, %.4ff, %.4ff},\n    .wire_d_mm = {%.4ff, %.4ff, %.4ff},\n    .transport_s = %.3ff,\n    .heater_delay_s = %.3ff,\n}\nINC_END\n",
            (double)q->bias[0], (double)q->bias[1], (double)q->bias[2], (double)q->wire_d_mm[0], (double)q->wire_d_mm[1], (double)q->wire_d_mm[2], (double)q->transport_s, (double)q->heater_delay_s);
@@ -354,18 +363,21 @@ int main(void)
         return 0;
     }
     if (getenv("OK_FIT")) {
-        const bool train_only = !getenv("OK_HOLDOUT") || atoi(getenv("OK_HOLDOUT")) != 0;
+        const int ho_mode = getenv("OK_HOLDOUT") ? atoi(getenv("OK_HOLDOUT")) : 1; /* 0 = fit every bin, 1 = hold out the late climb (csv flag), 2 = hold out the whole cool-down */
+        const bool train_only = ho_mode != 0;
+        if (ho_mode == 2) for (int k = 0; k < s_data.n; k++) s_data.hold[k] = s_data.cool[k];
         const char *ie = getenv("OK_ITERS");
         double x[NP], best_x[NP], best_cost = 1e300;
         /* multi-start: the committed values (a re-run refines them), then physically different splits of the same heat between a light element + air node and a heavy wall (load) node */
-        static const double st[5][4] = {{1.5e5, 0.10, 1.5, 15.0}, {3.0e5, 0.05, 1.0, 8.0}, {8.0e4, 0.20, 3.0, 30.0}, {5.0e4, 0.30, 4.0, 10.0}, {2.0e5, 0.08, 2.0, 25.0}};
+        static const double st[5][6] = {{1.5e5, 0.10, 1.5, 15.0, 4.0e5, 8.0}, {3.0e5, 0.05, 1.0, 8.0, 1.5e6, 4.0}, {8.0e4, 0.20, 3.0, 30.0, 2.0e5, 15.0}, {5.0e4, 0.30, 4.0, 10.0, 8.0e5, 25.0}, {2.0e5, 0.08, 2.0, 25.0, 3.0e5, 6.0}};
         const int n_starts = getenv("OK_STARTS") ? atoi(getenv("OK_STARTS")) : 6; /* 1 = refine the committed values only */
         for (int s0 = 0; s0 < n_starts; s0++) {
             sim_ownerkiln_params_t q0 = *sim_ownerkiln_params_default();
+            for (int i = 0; i < 3; i++) if (!(q0.c_w_j_per_c[i] > 0.0f)) q0.c_w_j_per_c[i] = 4.0e5f, q0.g_lw_w_per_c[i] = 8.0f, q0.evap_j[i] = 2.0e6f, q0.evap_t_c = 100.0f, q0.evap_g_w_per_c = 40.0f; /* the committed values predate the outer wall: a neutral start */
             if (s0 > 0) {
                 const double *p = st[s0 - 1];
-                for (int i = 0; i < 3; i++) q0.c_tot_j_per_c[i] = (float)p[0], q0.g_la_w_per_c[i] = (float)p[2], q0.g_el_w_per_c[i] = (float)p[3], q0.wire_d_mm[i] = 2.5f, q0.p_hot_w[i] = s_pb[i];
-                q0.elem_share = (float)p[1], q0.ea_frac = 0.3f, q0.k_rad_w_per_k4 = 1.5e-10f, q0.exch_w_per_c[0] = q0.exch_w_per_c[1] = 5.0f;
+                for (int i = 0; i < 3; i++) q0.c_tot_j_per_c[i] = (float)p[0], q0.g_la_w_per_c[i] = (float)p[2], q0.g_el_w_per_c[i] = (float)p[3], q0.c_w_j_per_c[i] = (float)p[4], q0.g_lw_w_per_c[i] = (float)p[5], q0.evap_j[i] = 2.0e6f, q0.evap_t_c = 100.0f, q0.evap_g_w_per_c = 40.0f, q0.wire_d_mm[i] = 2.5f, q0.p_hot_w[i] = s_pb[i];
+                q0.elem_share = (float)p[1], q0.ea_frac = 0.3f, q0.k_rad_w_per_k4 = 0.0f, q0.exch_w_per_c[0] = q0.exch_w_per_c[1] = 5.0f;
                 q0.bias[0] = 0.5f, q0.bias[1] = 0.8f, q0.bias[2] = 0.9f, q0.transport_s = 12.0f, q0.heater_delay_s = 30.0f;
             }
             ok_to_x(&q0, x);
@@ -381,7 +393,11 @@ int main(void)
         ok_from_x(x, &q);
         static float sim[OK_MAXN][OK_NZ];
         if (!ok_replay(&q, D, sim)) { printf("sim_ownerkiln: replay of the fitted plant failed\n"); return 1; }
-        for (int i = 0; i < NP; i++) printf("PARAM %s %.6g\n", k_par[i].name, x[i]);
+        for (int i = 0; i < NP; i++) {
+            const double span = k_par[i].lg ? log(k_par[i].hi / k_par[i].lo) : (k_par[i].hi - k_par[i].lo);
+            const double pos = k_par[i].lg ? log(x[i] / k_par[i].lo) / span : (x[i] - k_par[i].lo) / span;
+            printf("PARAM %s %.6g lo %.6g hi %.6g%s\n", k_par[i].name, x[i], k_par[i].lo, k_par[i].hi, (k_par[i].hi - k_par[i].lo < 1e-6 * (1.0 + fabs(k_par[i].hi))) ? " PINNED" : (pos < 0.005 ? " ON_LOWER_BOUND" : (pos > 0.995 ? " ON_UPPER_BOUND" : "")));
+        }
         ok_stat_t s;
         ok_stats(D, sim, 1, &s); ok_print_stats("train", &s);
         ok_stats(D, sim, 2, &s); ok_print_stats("holdout", &s);

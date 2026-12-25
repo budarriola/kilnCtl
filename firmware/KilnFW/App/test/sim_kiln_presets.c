@@ -235,6 +235,10 @@ bool sim_kiln_preset_ownerkiln_from(const sim_ownerkiln_params_t *q, sim_kiln_cf
         z->g_el_w_per_c = q->g_el_w_per_c[i];
         z->g_la_w_per_c = q->g_la_w_per_c[i];
         z->g_ea_w_per_c = (float)((double)q->g_la_w_per_c[i] * ef / (1.0 - ef));
+        z->c_w_j_per_c = q->c_w_j_per_c[i], z->g_lw_w_per_c = q->g_lw_w_per_c[i];
+        z->evap_j_total = q->evap_j[i], z->evap_t_c = q->evap_t_c, z->evap_g_w_per_c = q->evap_g_w_per_c;
+        if (getenv("KILN_OWNERKILN_DRY")) z->evap_j_total = 0.0f; /* study knob (standard rows): a dried-out kiln, the moisture sink off */
+        z->wall_hi_scale = getenv("KILN_OWNERKILN_HILOSS") ? (float)atof(getenv("KILN_OWNERKILN_HILOSS")) : 0.0f; /* study bracket, default off: scales the K-23 conductivity growth above 600 C (0.7 low, 1.3 high) */
         z->c_s_j_per_c = BIG_SENSOR_C_J_PER_C;
         z->sensor_tau_s = 5.0f;
         z->sensor_bias_p = q->bias[i];
@@ -258,7 +262,7 @@ static bool ownerkiln_build(const sim_kiln_owner_params_t *p, sim_kiln_cfg_t *ou
     const float cs = p->c_tot_j_per_c / 22000.0f;
     q.ambient_c = p->ambient_c;
     if (getenv("KILN_OWNERKILN_KRAD")) q.k_rad_w_per_k4 = (float)(atof(getenv("KILN_OWNERKILN_KRAD")) * 1.0e-10); /* study knob, default off: the radiative coefficient the fit cannot identify (its data stops at 460 C), in 1e-10 W/K^4 */
-    for (int i = 0; i < 3; i++) q.c_tot_j_per_c[i] *= cs, q.p_hot_w[i] = p->power_w[i] / SIM_OWNERKILN_CT_1105;
+    for (int i = 0; i < 3; i++) q.c_tot_j_per_c[i] *= cs, q.c_w_j_per_c[i] *= cs, q.p_hot_w[i] = p->power_w[i] / SIM_OWNERKILN_CT_1105;
     if (!sim_kiln_preset_ownerkiln_from(&q, out)) return false;
     if (p->zones != 1) return true;
     /* onezone: the whole kiln as one zone, sums over the three; one tube thermocouple like the middle zone's */
@@ -269,12 +273,15 @@ static bool ownerkiln_build(const sim_kiln_owner_params_t *p, sim_kiln_cfg_t *ou
     one.compensated_accumulation = true;
     one.zone[0] = out->zone[1];
     sim_plant_cfg_t *z = &one.zone[0].plant;
+    z->c_w_j_per_c = z->g_lw_w_per_c = z->evap_j_total = z->evap_g_w_per_c = 0.0f;
     z->heater_power_w = z->c_e_j_per_c = z->c_l_j_per_c = z->c_l_fixed_j_per_c = z->g_el_w_per_c = z->g_la_w_per_c = z->g_ea_w_per_c = 0.0f;
     one.zone[0].radiative_coeff_w_per_k4 = 0.0f;
     for (int i = 0; i < 3; i++) {
         const sim_plant_cfg_t *s = &out->zone[i].plant;
         z->heater_power_w += s->heater_power_w, z->c_e_j_per_c += s->c_e_j_per_c, z->c_l_j_per_c += s->c_l_j_per_c, z->c_l_fixed_j_per_c += s->c_l_fixed_j_per_c;
         z->g_el_w_per_c += s->g_el_w_per_c, z->g_la_w_per_c += s->g_la_w_per_c, z->g_ea_w_per_c += s->g_ea_w_per_c;
+        z->c_w_j_per_c += s->c_w_j_per_c, z->g_lw_w_per_c += s->g_lw_w_per_c;
+        z->evap_j_total += s->evap_j_total, z->evap_g_w_per_c += s->evap_g_w_per_c;
         one.zone[0].radiative_coeff_w_per_k4 += out->zone[i].radiative_coeff_w_per_k4;
     }
     *out = one;

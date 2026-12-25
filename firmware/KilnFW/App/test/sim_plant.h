@@ -114,7 +114,21 @@ typedef struct {
     float tube_h_conv_w_m2k;   /* natural convection on the outside (default 6) */
     float tube_wire_d_mm;      /* TC wire / junction lump diameter, mm (default 3.26, 8 AWG) */
     float tube_wire_eps;       /* wire emissivity (default 0.6, oxidised alloy) */
+    /* OUTER WALL NODE (ownerkiln only, docs/sim/OWNERKILN_MODEL.md; SIM_NODE_THREE zones inside sim_kiln_step only). c_w_j_per_c == 0 (the default, every existing plant)
+     * bypasses it exactly: the load node loses g_la_w_per_c to ambient as before. c_w > 0: the load node (the hot face plus what it holds) is coupled to the wall node W
+     * through g_lw, and W loses g_la_w_per_c to ambient; both conductances scale with the insulating firebrick conductivity at the segment's mean temperature
+     * (sim_wall_k_ratio). wall_hi_scale scales the growth of that conductivity above 600 C (0 = 1: nominal; the bracket knob). */
+    float c_w_j_per_c;
+    float g_lw_w_per_c;
+    float wall_hi_scale;
+    /* MOISTURE SINK (ownerkiln only): the load node loses evap_g_w_per_c x (L - evap_t_c) while L is above evap_t_c, until evap_j_total joules have been absorbed
+     * (water in new brick, wash and ware boiling off: the logged 120 C hold is flat on 0.17 duty). evap_j_total == 0 (every existing plant) = exactly off. */
+    float evap_j_total;
+    float evap_t_c;
+    float evap_g_w_per_c;
 } sim_plant_cfg_t;
+/* K-23 class insulating firebrick conductivity relative to its value at 300 C, at the mean temperature of the wall segment (C); growth above 600 C scaled by hi_scale. */
+double sim_wall_k_ratio(double t_mean_c, double hi_scale);
 #define SIM_TUBE_NONE 0
 #define SIM_TUBE_TWO_STAGE 1
 #define SIM_PLANT_DIST_MAX 8
@@ -142,6 +156,8 @@ typedef struct {
      * SIM_NODE_LEGACY, which never reads them). */
     float load_c;          /* soak-mass node L (refractory + ware) -- ground truth no real installation can see */
     float sensor_node_c;   /* sensor tip node S, BEFORE the transport delay/lag pipeline below is applied */
+    float wall_c;          /* outer wall node (only when cfg->c_w_j_per_c > 0) */
+    float evap_left_j;     /* moisture sink: energy it can still absorb (cfg->evap_j_total at reset) */
 } sim_plant_state_t;
 
 /* Starts both element_c and sensor_c at ambient_c, clears the delay ring. */
@@ -365,6 +381,7 @@ typedef struct {
     float             supply_mult;     /* current supply-walk multiplier (1.0 when disabled) */
     uint32_t          supply_rng;
     float             comp[SIM_KILN_MAX_ZONES][3]; /* Kahan carries for E, L, S (compensated_accumulation) */
+    float             wall_comp[SIM_KILN_MAX_ZONES]; /* Kahan carry for the outer wall node */
 } sim_kiln_state_t;
 
 void sim_kiln_reset(sim_kiln_state_t *state, sim_kiln_cfg_t *cfg);

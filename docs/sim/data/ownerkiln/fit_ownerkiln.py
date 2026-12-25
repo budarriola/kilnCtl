@@ -4,6 +4,8 @@
     python docs/sim/data/ownerkiln/fit_ownerkiln.py <run folder> [--out-dir DIR] [--no-write]
 
 <run folder> holds readings.csv (kiln_run_logger.ps1 output: per zone temp / commanded duty / amps, run_state).
+Round 2: the plant has an outer wall node (K-23 conductivity law); the fits run in parallel (one process each): training bins only with the late climb
+(above 255 C) held out, every heating bin with the whole cool-down held out, and every bin (the committed plant). A re-run on the finished cool-down is the same command.
 Steps: bin the log to 30 s, scale each zone's commanded duty by its measured element current relative to the hot current,
 write ownerkiln_replay.csv (the committed replay data), build the host test sim_ownerkiln, fit the plant twice
 (training bins only, with a hold-out stretch reported; then every bin for the committed plant), write
@@ -138,7 +140,7 @@ def ps(args, **kw):
 
 
 def build(out_dir):
-    r = ps(["-File", os.path.join(TESTDIR, "build_host_tests.ps1"), "-Only", "sim_ownerkiln", "-OutDir", out_dir])
+    r = ps(["-File", os.path.join(TESTDIR, "build_host_tests.ps1"), "-Only", r"kilnctl_host_tests_sim_ownerkiln\.exe", "-OutDir", out_dir])
     exe = os.path.join(out_dir, "kilnctl_host_tests_sim_ownerkiln.exe")
     if not os.path.exists(exe):
         sys.stderr.write(r.stdout[-3000:] + r.stderr[-2000:])
@@ -186,11 +188,47 @@ def power_check(rows, cur):
     return out
 
 
+def timeline_report(rows, recs, t0, t_stop):
+    """True first / last timestamps of the data used (readings.csv time_iso), the heating / cool-down boundary and the span in hours and minutes."""
+    t = col(rows, "elapsed_s")
+    def iso_at(sec):
+        i = int(np.nanargmin(np.abs(t - sec)))
+        return rows[i]["time_iso"]
+    def hm(sec):
+        m = int(round(sec / 60.0))
+        return "%d h %02d min" % (m // 60, m % 60)
+    last = t[-1]
+    return "TIMELINE log rows %d: first %s (elapsed 0 s), last %s (elapsed %.0f s = %s); first valid zone reading %s (elapsed %.0f s); heat stopped %s (elapsed %.0f s); binned data t 0 .. %.0f s; cool-down data %s" % (
+        len(rows), rows[0]["time_iso"], rows[-1]["time_iso"], last, hm(last), iso_at(t0), t0, iso_at(t_stop) if t_stop else "none", t_stop or -1, recs[-1]["t"] + t0 - 15.0, hm(last - t_stop) if t_stop else "none")
+
+
+HOLD_T = (5800.0, 9500.0)  # binned-data seconds: the 120 C hold (measured flat at 117 to 119.5 C), from the end of the ramp to the start of the climb
+
+
+def hold_report(out):
+    """Error during the 120 C hold from the DUMP table of a fit: mean error, worst, and the drift (mean of the last 10 bins minus the mean of the first 10) per zone."""
+    rows = []
+    for m in re.finditer(r"DUMP (-?[\d.]+) (\d) (\d) \| ([-\d. ]+) \| ([-\d. ]+)", out):
+        t = float(m.group(1))
+        if HOLD_T[0] <= t <= HOLD_T[1]:
+            rows.append((t, [float(v) for v in m.group(4).split()], [float(v) for v in m.group(5).split()]))
+    res = []
+    for z, zn in enumerate(("bottom", "mid", "top")):
+        e = np.array([r[2][z] - r[1][z] for r in rows])
+        if len(e) < 20:
+            res.append("HOLD %s: too few bins" % zn)
+            continue
+        res.append("HOLD %s n %d mean error %+.2f worst %.2f drift (last 10 bins minus first 10) %+.2f C; measured start %.1f end %.1f, simulated start %.1f end %.1f" % (
+            zn, len(e), e.mean(), np.abs(e).max(), e[-10:].mean() - e[:10].mean(),
+            np.mean([r[1][z] for r in rows[:10]]), np.mean([r[1][z] for r in rows[-10:]]), np.mean([r[2][z] for r in rows[:10]]), np.mean([r[2][z] for r in rows[-10:]])))
+    return res
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("run_dir")
     ap.add_argument("--out-dir", default=r"C:\wt\kilnmodel_out\fit")
-    ap.add_argument("--iters", default="40")
+    ap.add_argument("--iters", default="60")
     ap.add_argument("--no-write", action="store_true", help="do not touch the committed .inc / csv files")
     a = ap.parse_args()
     os.makedirs(a.out_dir, exist_ok=True)
@@ -205,16 +243,22 @@ def main():
     exe, _ = build(os.path.join(a.out_dir, "build"))
     pbase = ",".join("%.1f" % (cur[LOG_ZONE[z]][0] * 240.0) for z in range(3))
     report = power_check(rows, cur)
-    # fit 1: training bins only, hold-out reported
-    rc, o1 = run_exe(exe, {"OK_FIT": "1", "OK_HOLDOUT": "1", "OK_DATA": csv_path, "OK_ITERS": a.iters, "OK_DUMP": "1", "OK_PBASE": pbase})
-    open(os.path.join(a.out_dir, "fit1_train.txt"), "w").write(o1)
-    report.append("FIT 1 (training bins only; hold-out reported)")
-    report += [l for l in o1.splitlines() if l.startswith(("FITSTART", "PARAM", "STAT"))]
-    # fit 2: every bin (the committed plant)
-    rc, o2 = run_exe(exe, {"OK_FIT": "1", "OK_HOLDOUT": "0", "OK_DATA": csv_path, "OK_ITERS": a.iters, "OK_DUMP": "1", "OK_PBASE": pbase})
-    open(os.path.join(a.out_dir, "fit2_all.txt"), "w").write(o2)
-    report.append("FIT 2 (every bin; the committed plant)")
-    report += [l for l in o2.splitlines() if l.startswith(("FITSTART", "PARAM", "STAT"))]
+    # three fits in parallel, one process each: (1) the late climb held out, (2) the cool-down held out, (3) every bin (the committed plant)
+    jobs = {}
+    for tag, ho in (("fit1_climb_holdout", "1"), ("fit2_cooldown_holdout", "2"), ("fit3_all", "0")):
+        env = dict(os.environ)
+        env.update({"OK_FIT": "1", "OK_HOLDOUT": ho, "OK_DATA": csv_path, "OK_ITERS": a.iters, "OK_DUMP": "1", "OK_PBASE": pbase})
+        jobs[tag] = subprocess.Popen([exe], stdout=open(os.path.join(a.out_dir, tag + ".txt"), "w"), stderr=subprocess.STDOUT, env=env)
+        print("started", tag, "pid", jobs[tag].pid, flush=True)
+    for tag, pr in jobs.items():
+        pr.wait()
+    outs = {tag: open(os.path.join(a.out_dir, tag + ".txt")).read() for tag in jobs}
+    report.append(timeline_report(rows, recs, t0, t_stop))
+    for tag, title in (("fit1_climb_holdout", "FIT 1 (late climb above 255 C held out; hold-out = that climb)"), ("fit2_cooldown_holdout", "FIT 2 (cool-down held out; hold-out = the cool-down)"), ("fit3_all", "FIT 3 (every bin; the committed plant)")):
+        report.append(title)
+        report += [l for l in outs[tag].splitlines() if l.startswith(("FITSTART", "PARAM", "STAT"))]
+        report += hold_report(outs[tag])
+    o2 = outs["fit3_all"]
     inc = re.search(r"INC_BEGIN\n(.*?)INC_END", o2, re.S)
     if not inc:
         sys.stderr.write(o2[-2000:])

@@ -45,6 +45,8 @@ void sim_plant_reset(sim_plant_state_t *state, const sim_plant_cfg_t *cfg)
     /* WI-1: harmless under SIM_NODE_LEGACY, which never reads these. */
     state->load_c = cfg->ambient_c;
     state->sensor_node_c = cfg->ambient_c;
+    state->wall_c = cfg->ambient_c;
+    state->evap_left_j = cfg->evap_j_total;
 }
 
 /* ---- Protection tube (SIM_TUBE_TWO_STAGE, docs/sim/TUBE_LAG_STUDY.md) ----
@@ -212,6 +214,55 @@ void sim_plant_step(sim_plant_state_t *state, const sim_plant_cfg_t *cfg, float 
  * Three-node model (SCENARIO_SIMULATION.md sec 2.1). Opt-in via
  * cfg->node_model == SIM_NODE_THREE; sim_plant_step() above is completely
  * untouched and remains the SIM_NODE_LEGACY path. */
+/* Insulating firebrick (K-23 class) conductivity against mean temperature, W/mK. ASSUMED from typical manufacturer data for a 2300 F class brick
+ * (the repo holds no data sheet): 200 C 0.12, 400 C 0.14, 600 C 0.17, 800 C 0.21, 1000 C 0.26, 1200 C 0.32 (linear between; below 200 C the first
+ * segment's slope). Only the ratio to the value at 300 C is used. Above 600 C the growth over k(600) is multiplied by hi_scale (0.7 / 1.3 = the
+ * low / high bracket of docs/sim/OWNERKILN_MODEL.md); below 600 C the ratio is the same for every scale, so the fitted range is not touched. */
+double sim_wall_k_ratio(double t, double hi_scale)
+{
+    static const double tt[6] = {200.0, 400.0, 600.0, 800.0, 1000.0, 1200.0}, kk[6] = {0.12, 0.14, 0.17, 0.21, 0.26, 0.32};
+    double k;
+    if (t <= tt[0]) k = kk[0] + (kk[1] - kk[0]) / (tt[1] - tt[0]) * (t - tt[0]);
+    else if (t >= tt[5]) k = kk[5] + (kk[5] - kk[4]) / (tt[5] - tt[4]) * (t - tt[5]);
+    else {
+        int i = 0;
+        while (i < 4 && t > tt[i + 1]) i++;
+        k = kk[i] + (kk[i + 1] - kk[i]) / (tt[i + 1] - tt[i]) * (t - tt[i]);
+    }
+    if (k < 0.09) k = 0.09;
+    if (t > 600.0 && hi_scale > 0.0 && hi_scale != 1.0) k = 0.17 + hi_scale * (k - 0.17);
+    return k / 0.13; /* k(300 C) = 0.12 + (0.14 - 0.12) / 2 = 0.13 */
+}
+/* Wall conductances (W/K) at the present node temperatures: load -> wall, wall -> ambient. */
+static void wall_g(const sim_plant_cfg_t *p, double l, double w, double *g_lw, double *g_wa)
+{
+    const double hs = p->wall_hi_scale;
+    *g_lw = (double)p->g_lw_w_per_c * sim_wall_k_ratio(0.5 * (l + w), hs);
+    *g_wa = (double)p->g_la_w_per_c * sim_wall_k_ratio(0.5 * (w + (double)p->ambient_c), hs);
+}
+/* Steady load and wall temperature behind an element held at e (bisection on the wall temperature; flow in = flow out). */
+static void gt_wall_steady(const sim_plant_cfg_t *p, double e, double *l_out, double *w_out)
+{
+    const double amb = (double)p->ambient_c;
+    double lo = amb, hi = e, l = e, w = e;
+    if (hi <= lo) { *l_out = *w_out = e; return; }
+    for (int it = 0; it < 70; it++) {
+        w = 0.5 * (lo + hi);
+        double g_lw, g_wa;
+        wall_g(p, w, w, &g_lw, &g_wa);
+        l = w;
+        double qwa = 0.0;
+        for (int k = 0; k < 14; k++) {
+            wall_g(p, l, w, &g_lw, &g_wa);
+            qwa = g_wa * (w - amb);
+            l = w + qwa / g_lw;
+        }
+        const double qel = (double)p->g_el_w_per_c * (e - l);
+        if (qel > qwa) lo = w; else hi = w;
+    }
+    *l_out = l, *w_out = w;
+}
+
 /* Shared by sim_plant_three_node_step() and sim_kiln_step() (credibility-gate
  * dwell-peak work, docs/audits/credibility_gate_dwell_peak_2026-10-07.md):
  * computes the E/L/S deltas from one common snapshot, WITHOUT applying them,
@@ -241,6 +292,11 @@ static void three_node_deltas(const sim_plant_state_t *state, const sim_plant_cf
     float p_in_w = duty * cfg->heater_power_w + extra_in_w;
 
     *dE = (p_in_w - cfg->g_el_w_per_c * (E - L) - cfg->g_ea_w_per_c * (E - Tamb)) / cfg->c_e_j_per_c * dt_s;
+    if (cfg->c_w_j_per_c > 0.0f) {
+        double g_lw, g_wa;
+        wall_g(cfg, (double)L, (double)state->wall_c, &g_lw, &g_wa);
+        *dL = (float)(((double)cfg->g_el_w_per_c * (double)(E - L) - g_lw * (double)(L - state->wall_c)) / (double)c_l * (double)dt_s);
+    } else
     *dL = (cfg->g_el_w_per_c * (E - L) - cfg->g_la_w_per_c * (L - Tamb)) / c_l * dt_s;
     *dS = (g_se * (E - S) + g_sl * (L - S)) / cfg->c_s_j_per_c * dt_s;
 }
@@ -448,6 +504,12 @@ void sim_kiln_step(sim_kiln_state_t *state, const sim_kiln_cfg_t *cfg, const flo
         if (cfg->coupling_mode == SIM_COUPLING_EXCHANGE)
             for (int j = 0; j < cfg->zone_count; j++) if (j != i) g += (double)cfg->exchange_w_per_c[i][j]; /* element-node exchange terms */
         if (g > 0.0 && (double)p->c_e_j_per_c / g < tau_min) tau_min = (double)p->c_e_j_per_c / g;
+        if (p->c_w_j_per_c > 0.0f) { /* the hot-face (load) node with the wall link at twice its reference conductance, and the wall node */
+            const double cl = (double)p->c_l_j_per_c * ((p->load_mass_mult > 0.0f) ? p->load_mass_mult : 1.0) + (double)p->c_l_fixed_j_per_c;
+            const double gl = (double)p->g_el_w_per_c + 2.0 * (double)p->g_lw_w_per_c, gw = 2.0 * ((double)p->g_lw_w_per_c + (double)p->g_la_w_per_c);
+            if (cl / gl < tau_min) tau_min = cl / gl;
+            if ((double)p->c_w_j_per_c / gw < tau_min) tau_min = (double)p->c_w_j_per_c / gw;
+        }
     }
     int n = (dt_s > 0.5 * tau_min) ? (int)ceil((double)dt_s / (0.5 * tau_min)) : 1;
     if (n > 64) { n = 64; state->substep_capped = true; }
@@ -460,6 +522,8 @@ static void sim_kiln_thermal_step(sim_kiln_state_t *state, const sim_kiln_cfg_t 
     float d_temp_c[SIM_KILN_MAX_ZONES] = {0};
     float d_load_c[SIM_KILN_MAX_ZONES] = {0};
     float d_sens_c[SIM_KILN_MAX_ZONES] = {0};
+    float d_wall_c[SIM_KILN_MAX_ZONES] = {0};
+    float d_evap_j[SIM_KILN_MAX_ZONES] = {0};
 
     /* Pass 1: every zone's dT computed from the *same* starting temperatures,
      * so the coupling term is symmetric in effect and not order-dependent. */
@@ -561,6 +625,18 @@ static void sim_kiln_thermal_step(sim_kiln_state_t *state, const sim_kiln_cfg_t 
             }
             three_node_deltas(&state->zone[i], p, u, power_couple_w - rad_w - extra_loss_w + own_adj_w, dt_s,
                               &d_temp_c[i], &d_load_c[i], &d_sens_c[i]);
+            if (p->evap_j_total > 0.0f && state->zone[i].evap_left_j > 0.0f && state->zone[i].load_c > p->evap_t_c) { /* moisture sink on the load node (ownerkiln only) */
+                double pev = (double)p->evap_g_w_per_c * (double)(state->zone[i].load_c - p->evap_t_c);
+                if (pev * (double)dt_s > (double)state->zone[i].evap_left_j) pev = (double)state->zone[i].evap_left_j / (double)dt_s;
+                const double cl_ev = (double)p->c_l_j_per_c * ((p->load_mass_mult > 0.0f) ? p->load_mass_mult : 1.0) + (double)p->c_l_fixed_j_per_c;
+                d_load_c[i] -= (float)(pev * (double)dt_s / cl_ev);
+                d_evap_j[i] = (float)(pev * (double)dt_s);
+            }
+            if (p->c_w_j_per_c > 0.0f) { /* outer wall node: load -> wall in, wall -> ambient out (ownerkiln only) */
+                double g_lw, g_wa;
+                wall_g(p, (double)state->zone[i].load_c, (double)state->zone[i].wall_c, &g_lw, &g_wa);
+                d_wall_c[i] = (float)((g_lw * (double)(state->zone[i].load_c - state->zone[i].wall_c) - g_wa * (double)(state->zone[i].wall_c - p->ambient_c)) / (double)p->c_w_j_per_c * (double)dt_s);
+            }
         } else {
             d_temp_c[i] = (power_in_w - power_loss_w + power_couple_w) / p->thermal_mass_j_per_c * dt_s;
         }
@@ -568,18 +644,21 @@ static void sim_kiln_thermal_step(sim_kiln_state_t *state, const sim_kiln_cfg_t 
 
     /* Pass 2: apply. */
     for (int i = 0; i < cfg->zone_count; i++) {
+        if (d_evap_j[i] != 0.0f) state->zone[i].evap_left_j -= d_evap_j[i];
         bool three = (cfg->zone[i].plant.node_model == SIM_NODE_THREE);
         if (cfg->compensated_accumulation) {
             kahan_add(&state->zone[i].element_c, &state->comp[i][0], d_temp_c[i]);
             if (three) {
                 kahan_add(&state->zone[i].load_c, &state->comp[i][1], d_load_c[i]);
                 kahan_add(&state->zone[i].sensor_node_c, &state->comp[i][2], d_sens_c[i]);
+                if (cfg->zone[i].plant.c_w_j_per_c > 0.0f) kahan_add(&state->zone[i].wall_c, &state->wall_comp[i], d_wall_c[i]);
             }
         } else {
             state->zone[i].element_c += d_temp_c[i];
             if (three) {
                 state->zone[i].load_c += d_load_c[i];
                 state->zone[i].sensor_node_c += d_sens_c[i];
+                if (cfg->zone[i].plant.c_w_j_per_c > 0.0f) state->zone[i].wall_c += d_wall_c[i];
             }
         }
     }
@@ -694,7 +773,13 @@ static double gt_net_w(const sim_kiln_cfg_t *cfg, const sim_kiln_state_t *state,
         }
     }
     if (g_mm_pow_hi != 1.0f) net += (mm_pow_mult(t[i]) - 1.0) * (double)gt_eff_duty(state, duty, i) * (double)p->heater_power_w * m;
-    double loss = gt_lin_loss(cfg, i) * (t[i] - (double)p->ambient_c) + gt_rad(cfg, i, t[i]);
+    double loss;
+    if (p->node_model == SIM_NODE_THREE && p->c_w_j_per_c > 0.0f) { /* outer wall: the chain element -> load -> wall -> ambient solved at steady flow */
+        double l, w;
+        gt_wall_steady(p, t[i], &l, &w);
+        loss = ((double)p->g_ea_w_per_c + (double)cfg->zone[i].extra_loss_w_per_c) * (t[i] - (double)p->ambient_c) + (double)p->g_el_w_per_c * (t[i] - l) + gt_rad(cfg, i, t[i]);
+    } else
+    loss = gt_lin_loss(cfg, i) * (t[i] - (double)p->ambient_c) + gt_rad(cfg, i, t[i]);
     if (g_mm_loss_hi != 1.0f) loss *= mm_loss_mult(t[i]);
     net -= loss;
     return net;
@@ -771,6 +856,7 @@ static double gt_reading(const sim_kiln_cfg_t *cfg, const sim_kiln_state_t *stat
     if (p->node_model != SIM_NODE_THREE) return e;
     double gel = p->g_el_w_per_c, gla = p->g_la_w_per_c;
     double l = (gel + gla) > 0.0 ? (gel * e + gla * (double)p->ambient_c) / (gel + gla) : e;
+    if (p->c_w_j_per_c > 0.0f) { double w; gt_wall_steady(p, e, &l, &w); }
     double pb = p->sensor_bias_p;
     return pb * e + (1.0 - pb) * l;
 }
@@ -825,7 +911,7 @@ static int gt_jacobian(const sim_kiln_cfg_t *cfg, const double *t, double a[2 * 
             a[i][i] = -(p->g_el_w_per_c + p->g_ea_w_per_c + (double)cfg->zone[i].extra_loss_w_per_c + rad_d + ex_self) / ce;
             a[i][li] = p->g_el_w_per_c / ce;
             a[li][i] = p->g_el_w_per_c / cl;
-            a[li][li] = -(p->g_el_w_per_c + p->g_la_w_per_c) / cl;
+            a[li][li] = -(p->g_el_w_per_c + (p->c_w_j_per_c > 0.0f ? p->g_lw_w_per_c * p->g_la_w_per_c / (p->g_lw_w_per_c + p->g_la_w_per_c) : p->g_la_w_per_c)) / cl; /* wall on: the series conductance at reference conductivity (the linearisation ignores the wall node) */
         } else {
             a[i][i] = -(p->loss_coeff_w_per_c + (double)cfg->zone[i].extra_loss_w_per_c + rad_d + ex_self) / p->thermal_mass_j_per_c;
         }
@@ -900,6 +986,7 @@ void sim_kiln_set_uniform(sim_kiln_state_t *state, const sim_kiln_cfg_t *cfg, fl
     for (int i = 0; i < cfg->zone_count; i++) {
         sim_plant_state_t *z = &state->zone[i];
         z->element_c = z->load_c = z->sensor_node_c = z->sensor_c = temp_c;
+        z->wall_c = temp_c; /* a uniformly warm start: the outer wall too */
         z->tube_wall_c = z->tube_bead_c = z->dist_src_prev = temp_c;
         for (int k = 0; k < SIM_PLANT_DELAY_MAX_STEPS; k++) z->delay_ring[k] = temp_c;
         for (int k = 0; k < SIM_PLANT_DIST_MAX; k++) z->dist_c[k] = temp_c;
@@ -918,6 +1005,7 @@ bool sim_kiln_set_steady(sim_kiln_state_t *state, const sim_kiln_cfg_t *cfg, con
         sim_plant_state_t *z = &state->zone[i];
         double gel = p->g_el_w_per_c, gla = p->g_la_w_per_c;
         double l = (gel + gla) > 0.0 ? (gel * t[i] + gla * (double)p->ambient_c) / (gel + gla) : t[i];
+        if (p->c_w_j_per_c > 0.0f) { double w; gt_wall_steady(p, t[i], &l, &w); z->wall_c = (float)w; }
         z->element_c = (float)t[i];
         if (p->node_model == SIM_NODE_THREE) {
             z->load_c = (float)l;

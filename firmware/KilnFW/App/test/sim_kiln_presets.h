@@ -135,13 +135,17 @@ typedef struct {
     float p_hot_w[SIM_KILN_MAX_ZONES];      /* element power at its hot (>= 250 C) on-current x 240 V, W */
     float c_tot_j_per_c[SIM_KILN_MAX_ZONES];/* per-zone total heat capacity (element + load) */
     float elem_share;                       /* element node's share of c_tot */
-    float g_la_w_per_c[SIM_KILN_MAX_ZONES]; /* load -> ambient */
+    float g_la_w_per_c[SIM_KILN_MAX_ZONES]; /* load -> ambient (c_w == 0), else the OUTER WALL -> ambient conductance at the reference conductivity (k of K-23 at 300 C) */
+    float c_w_j_per_c[SIM_KILN_MAX_ZONES];  /* outer wall node capacity (0 = no outer wall: the load node loses g_la to ambient directly) */
+    float g_lw_w_per_c[SIM_KILN_MAX_ZONES]; /* load (hot face) -> outer wall conductance at the reference conductivity */
     float ea_frac;                          /* g_ea = g_la * ea_frac / (1 - ea_frac): element -> ambient */
     float k_rad_w_per_k4;                   /* radiative loss coefficient on the element node (W per K^4) */
     float g_el_w_per_c[SIM_KILN_MAX_ZONES]; /* element <-> load */
     float exch_w_per_c[2];                  /* bottom-mid, mid-top conductance between the element nodes */
     float bias[SIM_KILN_MAX_ZONES];         /* TC weight on the element node */
     float wire_d_mm[SIM_KILN_MAX_ZONES];    /* tube thermocouple junction diameter (sets the tube lag) */
+    float evap_j[SIM_KILN_MAX_ZONES];       /* moisture sink: energy the zone's water absorbs while boiling off (0 = none) */
+    float evap_t_c, evap_g_w_per_c;         /* the sink's onset temperature of the load node and its conductance (one value for the three zones) */
     float transport_s;                      /* pure sensor transport delay */
     float heater_delay_s;                   /* REPLAY ONLY: delay of the logged duty before it heats (relay window phase); the real executor models its own window */
 } sim_ownerkiln_params_t;
