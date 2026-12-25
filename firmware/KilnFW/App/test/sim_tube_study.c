@@ -581,6 +581,7 @@ static void guard_trace(void *vctx, float t_s, const float sp[SFE_MAX_ZONES], co
         in.duty_rail = (s_g12_nogate || s_g12_env_nogate()) ? duty[i] : 0.0f; /* g12study: s_g12_nogate reproduces the guards as they were before the duty-at-rail gate (every tick at its own rail) */
         in.lead_c = g->cmp ? g->cmp->lead[i] : 0.0f;
         if (g->st && i < NZ && g->ff_on[i] && !getenv("KILN_G1Q_OFF")) { sfe_probe_t pq; sfe_probe(&pq); in.model_hold_duty = pq.ff_hold[i]; } /* G1QUICK-M4: the executor feeds its model hold duty (only with a stored model); KILN_G1Q_OFF=1 (default off) feeds none = the dev behaviour */
+        in.g1_probe_ok = g->st && !getenv("KILN_G1Q_OFF"); /* G1QUICK-M4 round 3: the executor allows a probe on a running firing; KILN_G1Q_OFF=1 = dev behaviour */
         in.response_time_s = resp_s;
         in.full_power_rate_c_per_min = full_rate;
         /* mirror: ambient fixed at 20 C and the run-start tau (the executor uses s_exec.ambient_c and the zone's refreshed tau at the setpoint); no model = the slowest assumed tau */

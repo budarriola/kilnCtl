@@ -1314,6 +1314,66 @@ static void test_g1_below_rail_rule(void)
     }
 }
 
+/* G1QUICK-M4 round 3 ("no trip below the rail without a full-power test"): a guard 1 window that fails with its minimum duty under 0.95, on a zone at least 15 C behind its setpoint that may be probed, requests a
+ * probe instead of tripping; the probe's own at-rail window trips as on dev; a sub-rail failure with an error under 15 C trips as on dev; the probe's end restarts the window. Plays 10 s ticks, window 600 s. */
+typedef struct { float sp_gap, dip_duty; bool probe_ok; bool probed_at_rail; float after_gap; } sr_case_t;
+typedef struct { int probe_tick, trip_tick, starts; bool win_active_after_end; } sr_res_t;
+static sr_res_t sr_play(sr_case_t c, int ticks)
+{
+    sr_res_t r = {-1, -1, 0, true};
+    thermal_guard_state_t s;
+    thermal_guard_cfg_t cfg = {.max_temp_c = 1300.0f, .min_temp_c = -20.0f, .sanity_rate_c_per_min = 1.0f, .progress_window_s = 600.0f, .progress_duty_min = 0.5f};
+    thermal_guard_reset(&s);
+    thermal_guard_input_t in = base_input();
+    in.dt_s = 10.0f;
+    in.g1_probe_ok = c.probe_ok;
+    bool was = false;
+    g1_probe_starts = 0;
+    for (int i = 1; i <= ticks; i++) {
+        const bool at_rail = s.g1_probe && c.probed_at_rail;
+        in.commanded_duty = (!at_rail && (i % 20) == 5) ? c.dip_duty : 1.0f; /* mostly at the rail, one dip tick in twenty: window average above 0.85, minimum under 0.95 */
+        in.measurement_c = 100.0f + ((i & 1) ? 0.3f : -0.3f); /* a flat reading: not climbing */
+        in.setpoint_c = in.measurement_c + (c.after_gap > 0.0f && i > 150 ? c.after_gap : c.sp_gap);
+        if (thermal_guard_tick(&s, &cfg, &in)) { r.trip_tick = i; break; }
+        if (s.g1_probe && !was && r.probe_tick < 0) r.probe_tick = i;
+        if (was && !s.g1_probe) r.win_active_after_end = s.progress_window_active;
+        was = s.g1_probe;
+    }
+    r.starts = g1_probe_starts;
+    return r;
+}
+static void test_g1_subrail_probe(void)
+{
+    TEST_SECTION("G1QUICK-M4 round 3: a sub-rail guard 1 failure with control error >= 15 C requests a full-power probe instead of tripping; the probe's at-rail window trips as on dev");
+    sr_case_t c = {.sp_gap = 20.0f, .dip_duty = 0.6f, .probe_ok = true, .probed_at_rail = true};
+    sr_res_t r = sr_play(c, 200);
+    TEST_CHECK(r.probe_tick > 0 && r.probe_tick <= 62 && r.starts >= 1, "sub-rail failure (min duty 0.6, error 20 C): a probe is requested at the first judged window, no trip on that tick");
+    TEST_CHECK(r.trip_tick > r.probe_tick, "the probe's own at-rail window (flat reading at duty 1.0) trips guard 1 as on dev, one window after the probe");
+    c.sp_gap = 10.0f;
+    r = sr_play(c, 200);
+    TEST_CHECK(r.probe_tick < 0 && r.trip_tick > 0 && r.trip_tick <= 62, "the same failure with error 10 C trips at the first window as on dev, no probe");
+    c.sp_gap = 20.0f; c.probe_ok = false;
+    r = sr_play(c, 200);
+    TEST_CHECK(r.probe_tick < 0 && r.trip_tick > 0 && r.trip_tick <= 62, "a zone that may not be probed (autotune producer, ride-through, heat blocked, not running) trips as on dev");
+    c.probe_ok = true; c.dip_duty = 0.97f;
+    r = sr_play(c, 200);
+    TEST_CHECK(r.probe_tick < 0 && r.trip_tick > 0 && r.trip_tick <= 62, "a window whose minimum duty is at the rail (0.97, over 0.95) is the dev rule: trips, no probe");
+    /* the probe's end (error falls under 15 C) restarts guard 1's window; a later sag with the error back over 15 C requests a new probe (no limit) */
+    c.dip_duty = 0.6f; c.probed_at_rail = false; c.after_gap = 10.0f;
+    r = sr_play(c, 400);
+    TEST_CHECK(r.probe_tick > 0 && !r.win_active_after_end, "the probe's end (error under 15 C) restarts guard 1's window");
+    /* paired state: reset and clear drop the probe request and its flag */
+    thermal_guard_state_t s;
+    thermal_guard_cfg_t cfg = {.max_temp_c = 1300.0f, .min_temp_c = -20.0f, .sanity_rate_c_per_min = 1.0f, .progress_window_s = 600.0f, .progress_duty_min = 0.5f};
+    thermal_guard_reset(&s);
+    thermal_guard_input_t in = base_input();
+    in.dt_s = 10.0f; in.g1_probe_ok = true;
+    for (int i = 1; i <= 62 && !s.g1_probe; i++) { in.commanded_duty = (i % 20) == 5 ? 0.6f : 1.0f; in.measurement_c = 100.0f + ((i & 1) ? 0.3f : -0.3f); in.setpoint_c = in.measurement_c + 20.0f; (void)thermal_guard_tick(&s, &cfg, &in); }
+    const bool on = s.g1_probe;
+    thermal_guard_reset(&s);
+    TEST_CHECK(on && !s.g1_probe && !s.g1_probe_new && !s.progress_window_active, "thermal_guard_reset drops a sub-rail probe, its start flag and the window");
+}
+
 static void test_g12_window_average(void)
 {
     TEST_SECTION("g12: guards 1/2 judge a window on its average duty fraction (0.85 of the rail), not on the closing tick");
@@ -2222,6 +2282,7 @@ void run_test_thermal_guard(void)
     test_g12_phase2();
     test_g12_window_average();
     test_g1_below_rail_rule();
+    test_g1_subrail_probe();
     test_g1ct();
     test_g4below();
     test_g4_finshort_guard();

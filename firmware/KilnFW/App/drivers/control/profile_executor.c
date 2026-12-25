@@ -2556,6 +2556,7 @@ void executor_task_entry(void *arg)
                 .commanded_duty = commanded_duty_for_guards,
                 .duty_rail = profile_executor_guard_duty_rail(zi), /* G12: guards 1/2 judge only at this zone's own rail */
                 .model_hold_duty = z->ff_enabled ? z->duty_breakdown.ff_hold : 0.0f, /* G1QUICK-M4: the stored model's hold duty (0 = no model = the guard 1 below-rail probe off) */
+                .g1_probe_ok = s_exec.state == PROFILE_EXEC_RUNNING && !z->rt_active && !heat_blocked_for_guards, /* G1QUICK-M4 round 3 */
                 /* EA C7: slow-climb floor only with stretch on and the lock held
                  * or a stretch active (thermal_guard.c adds duty/temperature gates). */
                 .finish_short = wire.finish_short,

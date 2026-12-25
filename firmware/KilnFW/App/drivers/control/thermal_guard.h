@@ -276,6 +276,7 @@ typedef struct {
     float duty_rail;
     /* G1QUICK-M4: the duty the stored zone model says holds this zone at its setpoint (the executor ff_hold). 0, NaN or above 1 = no model = the below-rail probe is off. Every autotune path leaves it 0. */
     float model_hold_duty;
+    bool  g1_probe_ok;   /* G1QUICK-M4 round 3: the executor may command this zone at its rail (a running profile, not ride-through, heat not blocked). Autotune producers leave it false: no probe from guard 1's window */
     /* SR-10: true when commanded_duty is positive but heater_output rendered
      * the relay OFF for the whole current window (on-time under the minimum
      * on-time floor, on_ms_this_window == 0). The relay is physically commanded
