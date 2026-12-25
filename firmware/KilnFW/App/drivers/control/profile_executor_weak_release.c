@@ -131,10 +131,19 @@ void wzr_commit(wzr_state_t *st, wzr_reason_t reason, uint8_t mask, double e, do
     st->last_mask = mask;
     if (st->n_rel < 255) st->n_rel++;
     st->rel_held_s = st->held_s;
+    for (uint8_t zi = 0; zi < WZR_MAX_ZONES; zi++) {
+        if (mask & (1u << zi)) { const float m = st->held_s / 60.0f + 0.5f; st->held_min_z[zi] = (m >= 65535.0f) ? 65535u : (m > 0.0f ? (uint16_t)m : 0u); } /* WZNOTE */
+    }
     st->held_s = 0.0f; // a later weak zone starts its own hold-back clock
     st->since_eval_s = 0.0f;
     st->rel_e = e_valid ? (float)e : NAN;
     st->rel_s = s_valid ? (float)s : NAN;
+}
+
+void wzr_record_short(wzr_state_t *st, uint8_t zi, float short_c)
+{
+    if (zi >= WZR_MAX_ZONES) return;
+    st->short_c[zi] = (isfinite(short_c) && short_c > 0.0f) ? (int16_t)(short_c > 30000.0f ? 30000 : short_c + 0.5f) : 0;
 }
 
 double wzr_k_per_h(int cone, double temp_c)

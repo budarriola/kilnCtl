@@ -15905,6 +15905,7 @@ static void test_wzr_executor(void)
     static s_exec_state_t ex;
 
     wzr_make_run(&ex, 1200.0f, 1160.0f);
+    s_exec.target_c = ex.target_c; /* WZNOTE: the shortfall is read through zone_commanded_setpoint_c, which reads the live executor's target */
     const int t_em = wzr_run_until_release(&ex, true, 100, 40000);
     TEST_CHECK(t_em > 60, "stretch on: not released before the first 60 s evaluation");
     TEST_CHECK(t_em > 0 && ex.wzr.reason == WZR_BACKSTOP && ex.wzr_finish_req, "the weak zone is 3 cones short: the heating ends at the lead cap (E 0.30), not the equal-miss point");
@@ -15924,6 +15925,14 @@ static void test_wzr_executor(void)
                "run summary names the weak zone and the reason");
     TEST_CHECK_NEAR(st.held_s, (double)t_em, 1.0, "summary carries the held time");
     TEST_CHECK(st.e > 0.0f && !isnan(st.s), "summary carries E and S at the release");
+    TEST_CHECK(st.short_c[1] > 0 && st.short_c[1] < 100 && st.short_c[0] == 0 && st.short_c[2] == 0, "WZNOTE: the released zone's shortfall in C is recorded at the release, the others stay 0");
+    TEST_CHECK(ex.wzr.short_c[1] == st.short_c[1], "WZNOTE: the shortfall survives to the end-of-run summary");
+    TEST_CHECK(st.held_min_z[1] > 0 && st.held_min_z[0] == 0 && st.held_min_z[2] == 0 && fabs((double)st.held_min_z[1] - (double)t_em / 60.0) <= 1.0, "WZNOTE: the released zone's own wait in minutes is recorded and served");
+    {
+        wzr_state_t cp = ex.wzr;
+        wzr_reset(&cp);
+        TEST_CHECK(cp.short_c[0] == 0 && cp.short_c[1] == 0 && cp.short_c[2] == 0, "WZNOTE: wzr_reset (run start) clears the shortfall");
+    }
     // The durable run record carries the zone mask and reason.
     {
         run_snapshot_buf_t sb;

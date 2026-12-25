@@ -1528,6 +1528,7 @@ void profile_executor_get_weak_release(profile_exec_weak_release_t *out)
         out->reason = (uint8_t)s_exec.wzr.reason;
         out->e = s_exec.wzr.rel_e;
         out->s = s_exec.wzr.rel_s;
+        for (uint8_t zi = 0; zi < 3u; zi++) { out->short_c[zi] = s_exec.wzr.short_c[zi]; out->held_min_z[zi] = s_exec.wzr.held_min_z[zi]; }
         for (uint8_t zi = 0; zi < 8u; zi++) {
             if (s_exec.wzr.last_mask & (1u << zi)) {
                 out->zone = (int8_t)zi; /* lowest zone of the LATEST release (reason, E, S, held describe it); the mask names every released zone */

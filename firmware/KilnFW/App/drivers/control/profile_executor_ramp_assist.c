@@ -1399,6 +1399,7 @@ void weak_release_exec_tick(s_exec_state_t *ex, const bool *sensor_ok, bool *loc
     if ((why == WZR_EQUAL_MISS || why == WZR_BACKSTOP) && (ex->at_run || (ridethru_mask() != 0 && wzr_working_count(s_wzr_fc.participates) < 2u))) return;
     wzr_commit(&ex->wzr, why, wmask, din.e, din.s, din.e_valid, din.s_valid);
     for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
+        if (cand & (1u << zi)) wzr_record_short(&ex->wzr, zi, zone_commanded_setpoint_c(&ex->zones[zi], zi) - ex->zones[zi].actual_c); /* WZNOTE */
         if (cand & (1u << zi)) ex->zones[zi].weak_released = true; /* no finish-short latch here: it forms through the stall + duty + corroboration rule */
     }
     if (why == WZR_EQUAL_MISS || why == WZR_BACKSTOP) ex->wzr_finish_req = true; /* the lead heat work met the laggard's shortfall (or the lead cap): the heating ends, see weak_release_lead_tick */

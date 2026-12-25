@@ -2909,6 +2909,20 @@ function holdClockState(st) {
 }
 // Lead-zone heating end (docs/sim/WEAKTOP_STUDY.md): a zone could not keep up, so the firing ended when the other zones had the planned heat work
 // (equal_miss / backstop / cap in weak_release; e, s in cones; s -1 = not known). A "finishes short" notice, not a fault. Web only.
+// WZNOTE: a weak zone released by the time cap. w.short_c[zone] = setpoint minus reading (C) at its release, w.held_min = the wait of the latest release.
+function capReleaseNoticeHtml(st, w) {
+  var parts = [];
+  for (var zi = 0; zi < 8; zi++) {
+    if (!(w.mask & (1 << zi))) continue;
+    var sh = (w.short_c && typeof w.short_c[zi] === 'number') ? w.short_c[zi] : -1;
+    var wm = (w.held_min_z && typeof w.held_min_z[zi] === 'number') ? w.held_min_z[zi] : (typeof w.held_min === 'number' ? w.held_min : 0);
+    var waited = wm > 0 ? ' after waiting ' + window.kcDur(Math.max(60, Math.round(wm * 60))) : '';
+    parts.push(sh > 0 ? zoneName(zi) + ' was ' + window.kcUnit.fmt(sh, 0, 'delta') + ' below target' + waited : zoneName(zi) + waited);
+  }
+  var done = st.state === 'done';
+  return '<div class="row kc-live-value">' + (done ? 'Released zone' + (parts.length > 1 ? 's' : '') + ': ' + parts.join('; ') + '. The firing finished short; ' + (parts.length > 1 ? 'those zones' : 'that zone') + ' may be under-fired.' :
+    'Released: ' + parts.join('; ') + '. The firing continues without waiting for ' + (parts.length > 1 ? 'them' : 'it') + '; ' + (parts.length > 1 ? 'those zones' : 'that zone') + ' may end under-fired.') + ' This is not a fault.</div>';
+}
 function leadEndNoticeHtml(st) {
   var w = st && st.weak_release;
   if (!w || !w.mask || (w.reason !== 'equal_miss' && w.reason !== 'backstop' && w.reason !== 'cap')) return '';
@@ -2916,7 +2930,7 @@ function leadEndNoticeHtml(st) {
   var names = [];
   for (var zi = 0; zi < 8; zi++) if (w.mask & (1 << zi)) names.push(zoneName(zi));
   if (!names.length) return '';
-  if (w.reason === 'cap') return '<div class="row kc-live-value">' + names.join(', ') + ' could not keep up with the schedule. The firing waited for it as long as the stretch limit allows, then went on without it. This is not a fault.</div>';
+  if (w.reason === 'cap') return capReleaseNoticeHtml(st, w);
   var short = (typeof w.s === 'number' && w.s >= 0) ? (w.s >= 5 ? ' far short of it' : ' about ' + w.s.toFixed(1) + ' cone' + (w.s.toFixed(1) === '1.0' ? '' : 's') + ' short') : '';
   return '<div class="row kc-live-value">' + names.join(', ') + ' could not keep up with the schedule. The firing ended when the other zones reached the cone;' +
     (short ? ' ' + names.join(', ') + ' is' + short + '.' : '') + ' This is not a fault.</div>';

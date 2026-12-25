@@ -422,9 +422,13 @@ size_t dashboard_exec_append_weak_release_json(char *json, size_t cap, size_t o,
     const double s = isfinite(wr.s) ? (double)wr.s : -1.0;
     char tail[32] = ""; /* peakfix part H: emitted only when this run's peak hold ended on heat work */
     if (wr.hold_heat_end_s) snprintf(tail, sizeof(tail), ",\"hold_heat_end_s\":%u", (unsigned)wr.hold_heat_end_s);
+    char sc[40] = ""; /* WZNOTE: shortfall in C of each released zone at its release, 0 for a zone not released */
+    if (wr.mask) snprintf(sc, sizeof(sc), ",\"short_c\":[%d,%d,%d]", (wr.mask & 1u) ? (int)wr.short_c[0] : 0, (wr.mask & 2u) ? (int)wr.short_c[1] : 0, (wr.mask & 4u) ? (int)wr.short_c[2] : 0);
+    char hz[40] = ""; /* WZNOTE: each released zone's own wait in minutes */
+    if (wr.mask) snprintf(hz, sizeof(hz), ",\"held_min_z\":[%u,%u,%u]", (wr.mask & 1u) ? (unsigned)wr.held_min_z[0] : 0u, (wr.mask & 2u) ? (unsigned)wr.held_min_z[1] : 0u, (wr.mask & 4u) ? (unsigned)wr.held_min_z[2] : 0u);
     int n = snprintf(json + o, cap - o,
-                     "\"weak_release\":{\"zone\":%d,\"mask\":%u,\"reason\":\"%s\",\"held_min\":%.1f,\"e\":%.3f,\"s\":%.3f%s},",
-                     (int)wr.zone, (unsigned)wr.mask, reason_name[r], (double)wr.held_s / 60.0, e, s, tail);
+                     "\"weak_release\":{\"zone\":%d,\"mask\":%u,\"reason\":\"%s\",\"held_min\":%.1f,\"e\":%.3f,\"s\":%.3f%s%s%s},",
+                     (int)wr.zone, (unsigned)wr.mask, reason_name[r], (double)wr.held_s / 60.0, e, s, tail, sc, hz);
     return (n < 0 || (size_t)n >= cap - o) ? o : o + (size_t)n;
 }
 

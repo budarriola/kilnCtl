@@ -33,6 +33,24 @@ static void test_offset_precedence(void)
     TEST_CHECK(src == WZR_SRC_ASSUMED, "a NaN learned offset falls through to the assumed lag");
 }
 
+static void test_per_zone_short_and_wait(void)
+{
+    wzr_state_t st;
+    wzr_reset(&st);
+    st.held_s = 600.0f;
+    wzr_commit(&st, WZR_CAP, 0x1, 0.0, 0.0, false, false);
+    wzr_record_short(&st, 0, 12.4f);
+    st.held_s = 8100.0f;
+    wzr_commit(&st, WZR_CAP, 0x2, 0.0, 0.0, false, false);
+    wzr_record_short(&st, 1, 37.6f);
+    TEST_CHECK(st.held_min_z[0] == 10 && st.held_min_z[1] == 135 && st.held_min_z[2] == 0, "WZNOTE: each zone keeps its own wait, the later release does not replace the earlier");
+    TEST_CHECK(st.short_c[0] == 12 && st.short_c[1] == 38 && st.short_c[2] == 0, "WZNOTE: each zone keeps its own shortfall, rounded to whole C");
+    wzr_record_short(&st, 2, NAN);
+    TEST_CHECK(st.short_c[2] == 0, "WZNOTE: a NaN shortfall records 0");
+    wzr_reset(&st);
+    TEST_CHECK(st.short_c[0] == 0 && st.short_c[1] == 0 && st.held_min_z[0] == 0 && st.held_min_z[1] == 0, "WZNOTE: wzr_reset clears shortfall and wait");
+}
+
 static void test_cadence(void)
 {
     wzr_state_t st;
@@ -464,6 +482,7 @@ void run_test_weak_release(void)
 {
     TEST_SECTION("weak-zone release (WP-WZ)");
     test_offset_precedence();
+    test_per_zone_short_and_wait();
     test_cadence();
     test_decide();
     test_forecast();
