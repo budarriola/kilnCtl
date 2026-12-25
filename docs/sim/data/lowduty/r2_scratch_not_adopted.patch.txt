@@ -29,6 +29,6 @@ index c9a7d5203..f44ec388f 100644
 +            }
 +            if (state->carry_ms > min_on_ms) state->carry_ms = min_on_ms;
 +        } else
-         if (duty > 0.0f) {
+         if (duty > 0.0f) {
              uint32_t want_ms = on_ms + state->carry_ms;
              if (want_ms >= min_on_ms) {
