@@ -415,21 +415,19 @@ size_t append_exec_witness_zones_json(char *json, size_t cap, size_t o, const pr
 
 size_t dashboard_exec_append_weak_release_json(char *json, size_t cap, size_t o, const profile_exec_weak_release_t *wrp)
 {
-    const profile_exec_weak_release_t wr = *wrp;
     static const char *const reason_name[] = {"none", "equal_miss", "backstop", "cap", "drift_end", "j7_end"};
-    const unsigned r = wr.reason < 6u ? wr.reason : 0u; /* j7_end (onezone1a): e = the zone's reading and s = the safety thermocouple's, both in C, at the end */
-    const double e = isfinite(wr.e) ? (double)wr.e : -1.0;
-    const double s = isfinite(wr.s) ? (double)wr.s : -1.0;
-    char tail[32] = ""; /* peakfix part H: emitted only when this run's peak hold ended on heat work */
-    if (wr.hold_heat_end_s) snprintf(tail, sizeof(tail), ",\"hold_heat_end_s\":%u", (unsigned)wr.hold_heat_end_s);
-    char sc[40] = ""; /* WZNOTE: shortfall in C of each released zone at its release, 0 for a zone not released */
-    if (wr.mask) snprintf(sc, sizeof(sc), ",\"short_c\":[%d,%d,%d]", (wr.mask & 1u) ? (int)wr.short_c[0] : 0, (wr.mask & 2u) ? (int)wr.short_c[1] : 0, (wr.mask & 4u) ? (int)wr.short_c[2] : 0);
-    char hz[40] = ""; /* WZNOTE: each released zone's own wait in minutes */
-    if (wr.mask) snprintf(hz, sizeof(hz), ",\"held_min_z\":[%u,%u,%u]", (wr.mask & 1u) ? (unsigned)wr.held_min_z[0] : 0u, (wr.mask & 2u) ? (unsigned)wr.held_min_z[1] : 0u, (wr.mask & 4u) ? (unsigned)wr.held_min_z[2] : 0u);
-    int n = snprintf(json + o, cap - o,
-                     "\"weak_release\":{\"zone\":%d,\"mask\":%u,\"reason\":\"%s\",\"held_min\":%.1f,\"e\":%.3f,\"s\":%.3f%s%s%s},",
-                     (int)wr.zone, (unsigned)wr.mask, reason_name[r], (double)wr.held_s / 60.0, e, s, tail, sc, hz);
-    return (n < 0 || (size_t)n >= cap - o) ? o : o + (size_t)n;
+    const unsigned r = wrp->reason < 6u ? wrp->reason : 0u; /* j7_end (onezone1a): e = the zone's reading and s = the safety thermocouple's, both in C, at the end */
+    const size_t o0 = o; /* all or nothing: an object that does not fit is left out whole */
+    o = json_append_clamped(json, cap, o, "\"weak_release\":{\"zone\":%d,\"mask\":%u,\"reason\":\"%s\",\"held_min\":%.1f,\"e\":%.3f,\"s\":%.3f",
+                            (int)wrp->zone, (unsigned)wrp->mask, reason_name[r], (double)wrp->held_s / 60.0,
+                            isfinite(wrp->e) ? (double)wrp->e : -1.0, isfinite(wrp->s) ? (double)wrp->s : -1.0);
+    if (wrp->hold_heat_end_s) o = json_append_clamped(json, cap, o, ",\"hold_heat_end_s\":%u", (unsigned)wrp->hold_heat_end_s); /* peakfix part H: emitted only when this run's peak hold ended on heat work */
+    if (wrp->mask) { /* WZNOTE: per released zone, 0 for a zone not released */
+        o = json_append_clamped(json, cap, o, ",\"short_c\":[%d,%d,%d]", (wrp->mask & 1u) ? (int)wrp->short_c[0] : 0, (wrp->mask & 2u) ? (int)wrp->short_c[1] : 0, (wrp->mask & 4u) ? (int)wrp->short_c[2] : 0);
+        o = json_append_clamped(json, cap, o, ",\"held_min_z\":[%u,%u,%u]", (wrp->mask & 1u) ? (unsigned)wrp->held_min_z[0] : 0u, (wrp->mask & 2u) ? (unsigned)wrp->held_min_z[1] : 0u, (wrp->mask & 4u) ? (unsigned)wrp->held_min_z[2] : 0u);
+    }
+    o = json_append_clamped(json, cap, o, "},");
+    return (o >= cap - 1) ? o0 : o;
 }
 
 /* TODO.md 6A.3's "no auto-resume" breadcrumb under its own "last_run" key -- deliberately NOT merged into the live status fields. "present"

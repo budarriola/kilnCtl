@@ -2909,18 +2909,19 @@ function holdClockState(st) {
 }
 // Lead-zone heating end (docs/sim/WEAKTOP_STUDY.md): a zone could not keep up, so the firing ended when the other zones had the planned heat work
 // (equal_miss / backstop / cap in weak_release; e, s in cones; s -1 = not known). A "finishes short" notice, not a fault. Web only.
-// WZNOTE: a weak zone released by the time cap. w.short_c[zone] = setpoint minus reading (C) at its release, w.held_min = the wait of the latest release.
+// WZNOTE: a weak zone released by the time cap. w.short_c[zone] = setpoint minus the displayed reading (C) at its release; w.held_min_z[zone] = how long the firing had been waiting when it released the zone (minutes).
+// A cap release does not end the firing: it runs its whole program and sets no finish-short flag.
 function capReleaseNoticeHtml(st, w) {
   var parts = [];
   for (var zi = 0; zi < 8; zi++) {
     if (!(w.mask & (1 << zi))) continue;
     var sh = (w.short_c && typeof w.short_c[zi] === 'number') ? w.short_c[zi] : -1;
     var wm = (w.held_min_z && typeof w.held_min_z[zi] === 'number') ? w.held_min_z[zi] : (typeof w.held_min === 'number' ? w.held_min : 0);
-    var waited = wm > 0 ? ' after waiting ' + window.kcDur(Math.max(60, Math.round(wm * 60))) : '';
+    var waited = wm > 0 ? ' after the firing waited ' + window.kcDur(Math.max(60, Math.round(wm * 60))) : '';
     parts.push(sh > 0 ? zoneName(zi) + ' was ' + window.kcUnit.fmt(sh, 0, 'delta') + ' below target' + waited : zoneName(zi) + waited);
   }
   var done = st.state === 'done';
-  return '<div class="row kc-live-value">' + (done ? 'Released zone' + (parts.length > 1 ? 's' : '') + ': ' + parts.join('; ') + '. The firing finished short; ' + (parts.length > 1 ? 'those zones' : 'that zone') + ' may be under-fired.' :
+  return '<div class="row kc-live-value">' + (done ? 'Released zone' + (parts.length > 1 ? 's' : '') + ': ' + parts.join('; ') + '. The firing finished its program; ' + (parts.length > 1 ? 'those zones were' : 'that zone was') + ' not waited for and may be under-fired.' :
     'Released: ' + parts.join('; ') + '. The firing continues without waiting for ' + (parts.length > 1 ? 'them' : 'it') + '; ' + (parts.length > 1 ? 'those zones' : 'that zone') + ' may end under-fired.') + ' This is not a fault.</div>';
 }
 function leadEndNoticeHtml(st) {

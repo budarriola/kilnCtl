@@ -1341,11 +1341,14 @@ Code: `profile_executor_weak_release.c/.h` (pure decision, offset pick, forecast
 - **Candidates (sustained lag only).** A driving zone with a valid reading is a candidate when it lags at the ramp lock with `lag_held_s >= EXEC_SUSTAINED_LAG_S`
   (30 s), or, dwelling with stretch on, has been not-arrived for the whole `EXEC_ARRIVAL_SETTLE_WINDOW_S` (300 s) while the arrival gate really waited
   (the clock counts only on ticks after a waiting gate). The 3 to 10 C PID end-of-ramp lag therefore never counts.
-- **What the dashboard says (WZNOTE).** At each release the executor records the released zone's shortfall (its commanded setpoint minus its reading, whole C,
-  `wzr_state_t::short_c`) and its own wait (`held_min_z`, minutes), per zone, cleared by `wzr_reset` at run start. `/api/profile_exec` (open without login) serves them in
-  `weak_release` as `short_c[3]` and `held_min_z[3]`. A release by the time cap shows: "Released: Bottom was 38 C below target after waiting 45 min. The firing continues
-  without waiting for it; that zone may end under-fired." (unit-converted as a difference, `kcDur` for the wait, one entry per released zone; after the run it says
-  "finished short"). Only the shortfall at release is stated, not at the end. The equal-miss and backstop notice (cones short) is unchanged. The LCD shows nothing for it.
+- **What the dashboard says (WZNOTE).** At each release the executor records, per released zone, its shortfall (`wzr_state_t::short_c`: the commanded setpoint minus the reading
+  the dashboard shows, that is `actual_c` less the lag lead `tc_lag_corr_c`, whole C) and how long the firing had been waiting when it released the zone (`held_min_z`, minutes: the
+  shared hold-back clock since the last release, not the zone's own lag time). Display only: no control or guard code reads either. Both are cleared by `wzr_reset` at run start.
+  `/api/profile_exec` (open without login) serves them in `weak_release` as `short_c[3]` and `held_min_z[3]`. A release by the time cap shows: "Released: Bottom was 38 C below
+  target after the firing waited 45 min. The firing continues without waiting for it; that zone may end under-fired." (unit-converted as a difference, `kcDur` for the wait, one
+  entry per released zone). A cap release does not end the firing and sets no finish-short flag, so after the run it says: "Released zone: Bottom was 38 C below target after the
+  firing waited 45 min. The firing finished its program; that zone was not waited for and may be under-fired." Only the shortfall at release is stated. The equal-miss and backstop
+  notice (cones short) is unchanged. The LCD shows nothing for it.
 - **Hold-back needs a healthy zone.** Nothing is released unless another driving, participating, not-released zone is not a candidate (a step segment,
   where every zone lags, releases nothing even at pct 0; the full set of driving zones is never released). `held_s` counts ticks with a candidate.
 - **Release tests**, evaluated when `held_s >= 60 s`, then every 60 s:

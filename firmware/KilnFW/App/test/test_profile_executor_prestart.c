@@ -15925,9 +15925,9 @@ static void test_wzr_executor(void)
                "run summary names the weak zone and the reason");
     TEST_CHECK_NEAR(st.held_s, (double)t_em, 1.0, "summary carries the held time");
     TEST_CHECK(st.e > 0.0f && !isnan(st.s), "summary carries E and S at the release");
-    TEST_CHECK(st.short_c[1] > 0 && st.short_c[1] < 100 && st.short_c[0] == 0 && st.short_c[2] == 0, "WZNOTE: the released zone's shortfall in C is recorded at the release, the others stay 0");
+    TEST_CHECK(st.short_c[1] == 40 && st.short_c[0] == 0 && st.short_c[2] == 0, "WZNOTE: the released zone's shortfall is exactly the setpoint minus the reading (1200 - 1160 = 40 C), the others stay 0");
     TEST_CHECK(ex.wzr.short_c[1] == st.short_c[1], "WZNOTE: the shortfall survives to the end-of-run summary");
-    TEST_CHECK(st.held_min_z[1] > 0 && st.held_min_z[0] == 0 && st.held_min_z[2] == 0 && fabs((double)st.held_min_z[1] - (double)t_em / 60.0) <= 1.0, "WZNOTE: the released zone's own wait in minutes is recorded and served");
+    TEST_CHECK(st.held_min_z[1] > 0 && st.held_min_z[0] == 0 && st.held_min_z[2] == 0 && fabs((double)st.held_min_z[1] - (double)t_em / 60.0) <= 1.0, "WZNOTE: how long the firing had waited, in minutes, is recorded and served");
     {
         wzr_state_t cp = ex.wzr;
         wzr_reset(&cp);
@@ -16000,6 +16000,13 @@ static void test_wzr_executor(void)
     wzr_make_run(&ex, 1200.0f, 1160.0f);
     const int t_cap = wzr_run_until_release(&ex, true, 1, 40000);
     TEST_CHECK(t_cap > 0 && t_cap < t_em && ex.wzr.reason == WZR_CAP, "a small stretch_max_pct releases earlier, by the cap");
+    TEST_CHECK(ex.wzr.short_c[1] == 40 && ex.wzr.short_c[0] == 0 && ex.wzr.short_c[2] == 0, "WZNOTE: a release by the CAP records the shortfall too (1200 - 1160 = 40 C)");
+    TEST_CHECK(fabs((double)ex.wzr.held_min_z[1] - (double)t_cap / 60.0) <= 1.0 && ex.wzr.held_min_z[1] > 0 && ex.wzr.held_min_z[0] == 0, "WZNOTE: a release by the CAP records how long the firing had waited, in minutes");
+    // The shortfall is taken on the reading the dashboard shows: the reading less the lag lead. Stale or wrong setpoint source would break the pinned values.
+    wzr_make_run(&ex, 1200.0f, 1160.0f);
+    s_exec.target_c = 1200.0f;
+    ex.zones[1].tc_lag_corr_c = 6.0f;
+    TEST_CHECK(wzr_run_until_release(&ex, true, 1, 40000) > 0 && ex.wzr.reason == WZR_CAP && ex.wzr.short_c[1] == 46, "WZNOTE: the shortfall is setpoint minus (reading - lag lead): 1200 - (1160 - 6) = 46 C");
 
     // Healthy zone ahead by a lot: the backstop fires with stretch off.
     wzr_make_run(&ex, 1220.0f, 600.0f);
