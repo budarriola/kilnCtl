@@ -1,5 +1,7 @@
 # AT-C6 part 1: why the cone 6 autotune stores nothing on `ownerkiln` (diagnosis by measurement)
 
+Note (2026-12-25): the folder `rows_r5b` this study cites was replaced by `docs/sim/data/ownerkiln/rows_r6/` (kiln maximum 1355 C, current-sensor relief on). This study ran at the harness kiln maximum of 1300 C; at 1355 C the nom cone 6 row ends in the AT-BUDGETDEAD abort instead of the test stop (see `OWNERKILN_MODEL.md`).
+
 Host simulation only. Nothing was changed in production code in the commit (scratch patches are kept as text, see Data). No hardware touched. Every number is a sim prediction on the `ownerkiln` brackets
 (`docs/sim/OWNERKILN_MODEL.md`: everything above about 675 C is extrapolation, brackets disagree on the reach). Written from the Opus correction of 2026-12-25: the sensor-on rows MUST run with
 `KILN_ATHIGH_RELIEF=1` (the executor always sets the guard 1 current relief on the autotune heat-up).
