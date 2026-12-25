@@ -1,0 +1,28 @@
+Full power from cold (OK_REACH=1), three zones at duty 1, nominal / low (conductivity growth x0.7, lid term x0.5) / high (x1.3, x2). Wet plant (the water is long gone by 1200 C).
+== nominal
+REACH steady (solver, converged 1): full-power steady reading bottom/mid/top 1708 / 1589 / 1528 C
+REACH zone 0: crosses 1222 C at 8.37 h, climb 0.81 C/min over the next 5 min; reading after 111 h 1708 C
+REACH zone 1: crosses 1222 C at 6.88 h, climb 0.92 C/min over the next 5 min; reading after 111 h 1589 C
+REACH zone 2: crosses 1222 C at 7.43 h, climb 0.75 C/min over the next 5 min; reading after 111 h 1528 C
+== low
+REACH steady (solver, converged 1): full-power steady reading bottom/mid/top 1839 / 1738 / 1682 C
+REACH zone 0: crosses 1222 C at 7.82 h, climb 1.00 C/min over the next 5 min; reading after 111 h 1839 C
+REACH zone 1: crosses 1222 C at 6.33 h, climb 1.22 C/min over the next 5 min; reading after 111 h 1738 C
+REACH zone 2: crosses 1222 C at 6.63 h, climb 1.10 C/min over the next 5 min; reading after 111 h 1682 C
+== high
+REACH steady (solver, converged 1): full-power steady reading bottom/mid/top 1576 / 1438 / 1372 C
+REACH zone 0: crosses 1222 C at 9.52 h, climb 0.56 C/min over the next 5 min; reading after 111 h 1576 C
+REACH zone 1: crosses 1222 C at 8.42 h, climb 0.48 C/min over the next 5 min; reading after 111 h 1438 C
+REACH zone 2: crosses 1222 C at 10.22 h, climb 0.28 C/min over the next 5 min; reading after 111 h 1372 C
+SLAB at the stop, zone bottom: hot face 74 C, nodes 60 / 40 / 26 / 16 C (outer skin 11 C); diffusion time constant th^2 rho cp / (pi^2 k) 0.7 h at k(300 C), 0.6 h at k(600 C)
+SLAB at the stop, zone mid: hot face 589 C, nodes 479 / 303 / 168 / 71 C (outer skin 32 C); diffusion time constant th^2 rho cp / (pi^2 k) 0.7 h at k(300 C), 0.6 h at k(600 C)
+SLAB at the stop, zone top: hot face 592 C, nodes 495 / 334 / 201 / 90 C (outer skin 39 C); diffusion time constant th^2 rho cp / (pi^2 k) 0.7 h at k(300 C), 0.6 h at k(600 C)
+HOLD bottom drift +1.85 C over 124 bins
+CLIMB bottom 300 to 450 C: plant 3.80, binned log 3.66, real 3.66 C/min
+HOLD mid drift +5.63 C over 124 bins
+CLIMB mid 300 to 450 C: plant 4.17, binned log 4.00, real 4.00 C/min
+HOLD top drift +3.00 C over 124 bins
+CLIMB top 300 to 450 C: plant 4.11, binned log 3.90, real 3.95 C/min
+HOLDLOOP bottom mean delivered fraction 0.1406 (logged relay-based 0.1430, ratio 0.98), mean reading error to 118 C -0.01 C
+HOLDLOOP mid mean delivered fraction 0.0522 (logged relay-based 0.0290, ratio 1.80), mean reading error to 118 C +0.82 C
+HOLDLOOP top mean delivered fraction 0.1278 (logged relay-based 0.0720, ratio 1.77), mean reading error to 118 C +0.40 C

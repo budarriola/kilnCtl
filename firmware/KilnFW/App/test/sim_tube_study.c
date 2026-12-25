@@ -383,6 +383,7 @@ static tcd_pol_t s_tcd;
 static bool s_tcd_one_zone;
 static bool tcd_on_sensor_invalid(gctx_t *g, double t, int zone);
 
+static bool g_m1_stop_now; /* tentative: defined in sim_autotune_m1.c (REAL guard mode) */
 static void gctx_event(gctx_t *g, double t, int zone, int reason, bool pico, const char *detail)
 {
     if (pico) { if (reason >= 0 && reason < NPREASON) g->pico_by[reason]++; }
