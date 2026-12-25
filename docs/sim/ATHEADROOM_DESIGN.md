@@ -1,0 +1,227 @@
+# AT-HEADROOM: a stored, flagged result when the kiln cannot hold the stated level (design, not built)
+
+Design only. No production file is changed by this commit. Host simulation only, no hardware. Inputs: `docs/sim/ATC6_STUDY.md` and its data (`data/atc6/`),
+one new proxy row (`data/atheadroom/low_995_*`), a re-analysis of the AT-C6 timelines (`data/atheadroom/hr.py`, `fire.py`), and the engine code on this
+worktree (detached at 2d442601b). Every number is a sim prediction on `ownerkiln`; above about 600 C that plant is extrapolation (four brackets).
+Owner rules that bind it are listed in the task brief and are not repeated; where a rule decides a choice it is named.
+
+## 0. What the data say (re-analysis, the basis of every rule below)
+
+Per zone and per 10 to 20 min window of the AT-C6 timelines (sensor on, relief on, 1222.2 C stated), with u = mean delivered duty, r = slope of the reading,
+k' = the zone's storage gain (C/s per unit duty; kp_use from the checkpoint is about 0.087 / 0.087 / 0.099 on nom, reconstructed from the last 10 min of ramp 1
+against u_cp; the dwell-entry k' of the 910 C rows is 0.095 / 0.088 / 0.090):
+
+1. **The per-zone "hold now" estimate u_i - r_i / k'_i does not see the problem.** On nom it stays at 0.79 to 0.81 for the bottom and top zones from 940 C to
+   1100 C and only reaches 0.85 near 1200 C (both at the rail, climbing 1.05 to 1.2 C/min). During the common climb every neighbour is near full power and heats
+   the lagging zone (plume share 0.317, radiation, convection); when the neighbours drop to their hold the lagging zone loses that heat. That is why the top zone
+   pins at 1.00 at 1210 C in nom although its own estimate said 0.86. The production climb detector's metric is never above the measured duty for a rising reading,
+   so it cannot fire either (it did not, in nom and low).
+2. **The common-mode estimate U = mean_i (u_i - r_i / k'_i) is accurate.** It cancels the zone-to-zone exchange. nom: U = 0.619 at 947 C against the dwell's
+   mean u_inf 0.616 at 947.7 C (`nom_947`); U = 0.849 at 1207 C against the settle's mean duty 0.87 at 1220 C. low: U = 0.780 at 1188 C against the settle mean
+   0.777 at 1222 C.
+3. **The split between zones comes from the checkpoint hold.** w_i = u_cp,i / mean(u_cp) (nom 1.23 / 0.46 / 1.30). The predicted hold of zone i at the current
+   reading is P_i = w_i x U. It reads LOW against the later dwell by about 0.05: nom at 947.7 C predicts top 0.81, the dwell measured 0.850 (top share 1.38, not
+   1.30); high at 931 C predicts 0.85 to 0.88, the dwell measured 0.923 (share 1.43 against 1.32). The checkpoint hold (55 min) has not finished moving duty to the
+   lagging zone.
+4. **The checkpoint judges at T_cp, so it cannot see this** (u_cp 0.79 at 919 C on nom; the oracle headroom level T* is 947.7 C).
+5. **Settling is slow for a reason the 1.5 C band cannot fix.** On `nom_947` the bottom and top zones are stationary inside the band from about 32 400 s; the
+   middle zone sits 4 to 6 C above it at duty 0.22 to 0.30 and falls by about 1 C/h (heated by its neighbours, slow bootstrap PI): the band is met only at 42 629 s,
+   3 h 22 min after the hold. New proxy row `low_995` (low bracket stated at 995 C, the level rule 1 below picks on low, sensor and relief on): the zones are within
+   2 to 6 C above the level and nearly flat from 9 h 30 min, the band is met at 12 h 18 min (settle 3 h 20 min), the dwell then runs 3 h 46 min to the 16 h cap,
+   not soaked, every zone REFUSED [refused_not_soaked]. The hold duties over that dwell are 0.764 to 0.778 / 0.211 to 0.249 / 0.80 to 0.83: measured, but still
+   drifting by 1 to 10 % over hours.
+
+## 1. Headroom found while climbing (Q1)
+
+### Rule HR-C (climb, two or more zones)
+Inputs, all already in the workspace: the 10 min ring of each zone's reading, delivered and commanded duty (`cw_t`, `cw_d`, `cw_c`, `cw_h`), `kp_use[k]`,
+`u_cp[k]`. Every sample in CLIMB (and on the final ramp of a run without a checkpoint), from `AZ_CLIMB_MIN_SAMPLES` (20 min) after the climb began:
+- r_k = least-squares slope of the zone's 10 min reading (C/s), u_k = 10 min mean delivered duty, h_k = u_k - r_k / kp_use[k];
+- U = mean_k h_k; P_k = (u_cp[k] / mean(u_cp)) x U; P = max_k P_k, zone z = argmax;
+- judged only when: every zone has kp_use > 0 and a finite u_cp > 0 (else no judgement: the existing detectors stay in charge), no held (ride-through) sample in
+  any zone's window (`cw_h`; a held reading is flat, r = 0, and would read as "no headroom"), and at least one zone's 10 min mean COMMANDED duty is at or over
+  `AAZ_SAT_DUTY` 0.95 (a kiln with headroom tracks its ramp below the rail and is never judged);
+- fires when P >= `AZ_HR_COMMON_DUTY` = 0.80 for `AZ_HR_SUSTAIN_SAMPLES` = 60 samples (10 min) in a row; a sample with no judgement leaves the count unchanged.
+  0.80 is `AAZ_HEADROOM_DUTY` 0.85 less the measured under-prediction of the split (finding 3).
+- firing: `fire_pending`, `t_fire_c` = zone z's last good reading (never above the nominal T_test), exactly as `az_climb_detect` does today; flags HR_FIRED plus a
+  new informational run flag `AUTOTUNE_AZ_FLAG_HR_HEADROOM` 0x8000000u ("hr_headroom"), NOT in `AUTOTUNE_AZ_ACCEPT_BLOCK_FLAGS` (the persisted layout
+  fingerprint stays). A test lowered this way is the climb detector's lowering (owner: found by measurement while climbing, accepted like HR_FIRED).
+- where: the pure arithmetic as `aaz_headroom_common()` in `autotune_allzones_ident.c` (host unit-testable), the window unrolling and the sustain count as
+  `az_ws_climb_common()` in `autotune_engine_allzones_fit.c` next to `az_ws_climb_gone`, called from `az_climb_detect` (`autotune_engine_allzones.c:1144`) after the
+  per-zone loop (OR with the existing detectors). State: one `uint16_t` counter in `az_ws_t` (PSRAM workspace): no DRAM.
+
+One zone: U = h of the zone and w = 1, so P = u - r / k'; there is no coupling bias, the threshold is `AAZ_HEADROOM_DUTY` 0.85.
+Without a checkpoint (no u_cp): the per-zone form max_k h_k at 0.85 (no split is known).
+
+### Rule HR-R (ramp 1, before the checkpoint)
+For a kiln that runs out of headroom below T_cp (asrun). Every sample of ramp 1 (not the candle) once every zone reads at least T_amb + 0.6 (T_cp - T_amb):
+per-zone h_k = u_k - r_k / k'_cold,k (`gb[k].kprime_cold`, the only k' before the checkpoint); judged under the same held-sample and rail conditions; fires when a
+zone AT THE RAIL has h_k >= 0.85 (`AAZ_HEADROOM_DUTY`, no margin: in ramp 1 the per-zone estimate matched the checkpoint on nom, 0.77 / 0.29 / 0.77 against u_cp
+0.75 / 0.28 / 0.79) for 10 min. Firing: `profile_executor_at_hold_now(reading of that zone)`, then the checkpoint runs THERE: `t_cp_c` and `t_test_c` become that
+level, ph = HOLD, the ramp-1 window is frozen (as `az_on_sample` does on entering the T_cp dwell). At `az_checkpoint_decide`, a run flagged
+`AUTOTUNE_AZ_FLAG_HR_RAMP` 0x10000000u ("hr_ramp", informational) skips the climb: `az_enter_settle(w, t_test_c, true)` at the same level. The checkpoint hold
+then supplies u_cp, kp_use, the hold tau and the two-point loss anchor exactly as now.
+
+### When they fire on the four brackets (estimated from the AT-C6 timelines at 5 min resolution; `data/atheadroom/fire.py`)
+| Bracket | Rule | Fires | Level (fired zone reading) | Oracle T* | Today |
+|---|---|---|---|---|---|
+| nom | HR-C | 8 h 35 min (k' 0.087 / 0.087 / 0.099) | about 950 C (top 950.3) | 947.7 | test_stop at 1222.2, 13 h 49 min |
+| low | HR-C | 9 h 00 min | about 990 C (top 989.5) | 1011.8 | budget, reach stop at 14 h 30 min |
+| high | none: the existing climb detector fires first, 8 h 42 min (20 min into the climb, when HR-C is first judged) | 931 C | 887.5 | the same, then not soaked |
+| asrun | HR-R | 6 h 45 min to 7 h 00 min | about 820 to 830 C (top) | 830.9 | reach stop at 887 C, 9 h 58 min |
+
+HR-R does not fire in ramp 1 of nom, low or high at 0.85 (it would at 0.80 on high at 879 C with k' 0.099, which is why HR-R has no margin).
+Sensitivity to k' (the one input that matters): k' 20 % low moves the nom level from 950 to about 1000 C and low from 990 to 1043 C; 20 % high moves nom to 947 C
+and low to 961 C. k' is a heat capacity, determined by the plant data up to 600 C; it does not depend on the extrapolated losses.
+
+### Healthy kilns, one zone, tube lag
+- **Healthy (e3q, m1):** a zone that tracks its ramp below 0.95 commanded is never judged; a kiln at the rail with real headroom has U x w well under 0.80
+  (its hold at T_test is under about 0.7). The risk is a kiln whose true hold at the stated level is 0.80 to 0.85, which HR-C lowers by up to about 40 C. That is
+  a measurement item with a hard gate (section 6): no e3q or m1 row whose dev run ends at its stated or nominal T_test may change its T_test by more than 0.5 C
+  unless the true maximum hold at dev's T_test is over 0.85; if any does, the builder sets `AZ_HR_COMMON_DUTY` to 0.85 and re-runs (nom then fires at about
+  985 C, low at about 1040 C, top hold there about 0.89).
+- **One zone:** HR-C at 0.85 is exactly the (i) detector on k'_ramp, which the grey-box detector replaced; on a big one-zone kiln the grey-box metric can stay under
+  the duty while the zone pins (finding 1), so HR-C restores a rail-and-rate test. The ownerkiln one-zone mapping is a harness artefact (OWNERKILN_MODEL.md);
+  the gate uses `size_1h_1z_b20` and `size_20min_1z` and, if it exists by then, a large one-zone preset (section 6).
+- **Tube lag** (15 min at 100 C, 2.5 min at 600 C): a steady climb's slope is not biased by a lag, only its start is (the duty rises before the reading). Both rules
+  start late (HR-C 20 min into the climb, HR-R above 0.6 of the way to T_cp, where the lag is under about 5 min) and need 10 min sustained. A held reading
+  never counts (finding: a flat held window at the rail would read as h = 1.0).
+
+## 2. Zones that cannot share a level (Q2)
+Not a per-zone level (the middle zone is held up by its neighbours; R1 of AT-C6, a lower level after test_stop, ended on pinned_low with the middle heater off) and
+not "lower until all regulate" after the fact (R1 again). Rule 1 prevents the 9 C / 12 C spreads at cone 6; what remains is finding 5, a zone a few degrees
+above the level, flat, with its heater still working. Rule **WS (wide settle)**, in `az_settle_sample` after `az_ws_band_step`:
+- for `AZ_WS_SAMPLES` = 180 samples (30 min) in a row, every zone: |5 min mean reading - T_test| <= max(2 x `AZ_BAND_C`, 0.01 x (T_test - T_amb)) (3.0 C floor;
+  9.4 C at 950 C, 12.1 C at 1222 C); |30 min least-squares slope| <= `AZ_PIN_SLOPE_C_MIN` 0.05 C/min; 10 min mean commanded duty strictly between
+  `AZ_LOW_PIN_DUTY` 0.01 and `AAZ_SAT_DUTY` 0.95 (a zone at either rail is not settled: low then stays a test_stop at 1222 C, top 0.96); no held sample;
+- then the dwell starts as from the band (the stretch counts from its start), flag `AUTOTUNE_AZ_FLAG_WIDE_SETTLE` 0x20000000u ("wide_settle", informational);
+- the dwell uses each zone's OWN mean reading over the dwell, T_i, wherever it now uses `t_test_c` for that zone: K_i = (T_i - T_amb) / u_inf,i in
+  `az_ws_dwell_result`, the two-point refit and the incremental K at T_i. Three doubles of sums and one counter in `az_ws_t` (PSRAM).
+Effect it should have (read off the timelines, not run): the `nom_947` dwell would count from about 32 400 s instead of 42 629 s (about 2 h 50 min earlier);
+`low_995` from about 34 200 s instead of 44 309 s (about 2 h 50 min earlier). A 0.05 C/min drift biases a zone's hold duty by r / k' = 0.009 (4 % of the middle zone's 0.23, 1 % of the others): accepted, the zone that carries it
+has the smallest gains of the three.
+
+## 3. ATBOUND fall-back (Q3)
+**Why the existing skip did not fire at 1.97 and 2.3 windows.** Two different periods. The up-front skip (`az_rl_window_too_long`, relay.c:175) predicts the
+period from tau = K / k' (about 12 600 s) and the default dead time 100 s plus half a window (the tangent, 577 to 607 s x 0.25 = 149 s, is not over
+1.5 x 100 s): predicted ultimate period about 520 s = 8.6 windows, far over 3. The fit gate (`az_res_relay_fit`, relay.c:1390) and the in-relay backstop test the
+RAW relay oscillation period, which passed (at least 180 s, else the result would have been NO_RELAY_FIT). The 118 s and 138 s are the MATCHED ultimate period
+(`aaz_ultimate_point` on the FOPDT matched at the relay point), whose dead time is 15 to 45 s: shorter than one 60 s heater window, so the matched model is
+the window's quantisation, not the loop. An up-front change cannot see this without a measured dead time; the fix is after the fit.
+
+**Rule FB**, in `az_result_build` (relay.c:1739) after `az_res_full`:
+- trigger: any zone's FULL result ended REFUSED with `AUTOTUNE_AZ_RF_BOUNDS`, OR the matched ultimate period `rs_tu` < `AZ_RL_PERIOD_MULT` (3) x the longest zone
+  window. (A Kp up to 1.5 x the bound is still clamped, as now, only when the matched period is at least 3 windows.)
+- action, ALL zones together: rebuild every zone with `az_res_simc(w, k, extra | AUTOTUNE_AZ_RF_RELAY_FALLBACK)`, kind SKIPPED, after clearing the slot
+  (keep `l_meas_s`); new per-zone flag `AUTOTUNE_AZ_RF_RELAY_FALLBACK` 0x1000000u ("relay_fallback"; not in `AZ_PERSIST_REFUSED_RF_MASK`, so the fingerprint stays);
+  set the run flag `AUTOTUNE_AZ_FLAG_RELAY_SKIPPED` (meaning, documented: no relay result is used for the gains; RELAY_DONE stays set) so the result is SAVEABLE
+  ON REQUEST through the existing rule (`autotune_az_flags_save_on_request`): owner presses Save, never automatic (owner: a relay-skipped result is shown and the
+  owner saves it).
+- only on a soaked dwell: with NOT_SOAKED the relay alone stood behind the result (E3s); when the relay is withdrawn, every zone stays REFUSED [refused_not_soaked].
+- why all zones: Accept is all or nothing, the relay is one common-mode measurement (one Tu for all zones), and the only firing evidence is for an all-dwell-only set
+  (nom, `fire_3z_nom_cton`: +0.11 / +0.16 / -0.69 cone, 16 h 47 min, no trip). A mixed set (mid Ti 342 s beside neighbours at 3789 and 3759 s) was never fired.
+- the shadow gains a FULL result already prints are not used: `az_res_simc` also applies the NO_L, LOOP_WEAK and bound checks, which the shadow does not.
+
+## 4. Per-zone acceptance of a soaked kiln with one unconverged zone (Q4)
+In `az_ws_dwell_soaked` / `az_dwell_finish`: a zone that is ok and STATIONARY but whose u_inf did not converge (high: bottom zone, u_inf 0.8084) no longer
+makes the run NOT_SOAKED. That zone takes u = the mean delivered duty of its last stationarity window (the window `aaz_stationary` already compares, 0.3 x
+max(tau, floor)) instead of the extrapolated u_inf, and the per-zone flag `AUTOTUNE_AZ_RF_UNCONVERGED` 0x2000000u ("unconverged"). The run is NOT_SOAKED only if a
+zone is not stationary or its fit failed (unchanged meaning for those). The dwell keeps running to the 4 h maximum while a zone is unconverged (no change to
+when it ends). Effect on the gains: SIMC Kp = 1 / (0.034 K + k' L'), so a K a few percent low raises Kp by less than that; Ti = 0.3 K / k' falls by the same few
+percent. With the relay done the result is FULL with LOW_CONFIDENCE as today (E3s: the relay measured the loop); with the relay skipped it is SKIPPED and saveable
+on request. The new saveable population needs an accuracy measurement before it lands (owner rule, section 6, package P2).
+
+## 5. What the owner sees (Q5; estimates, to be replaced by the builder's measured rows)
+| Bracket | Level tested (stated 1222.2 C) | Result per zone | Flags (run) | Approx. end |
+|---|---|---|---|---|
+| nom | about 950 C | SKIPPED x3 [relay_fallback, tangent_l], Kp about 0.018 / 0.0064 / 0.020, Ti about 3900 / 14 400 / 3700 s | hr_fired, hr_headroom, wide_settle, dwell_done, relay_done, relay_skipped | about 12 h 20 min |
+| low | about 990 C | SKIPPED x3 [relay_fallback, maybe unconverged] if every zone is stationary in the dwell; else REFUSED x3 [refused_not_soaked] (open, section 7) | hr_fired, hr_headroom, wide_settle, dwell_done, ... | about 14 h 00 min |
+| high | 931 C (top zone at 0.92 of its power) | SKIPPED x3 [tangent_l; bottom also unconverged] | hr_fired, dwell_done, relay_skipped | about 13 h 30 min to 14 h 30 min |
+| asrun | about 825 C | SKIPPED x3 [tangent_l] if the relay cannot be sized (top near 0.85), else per rule FB | hr_fired, hr_ramp, ... | about 10 h 00 min to 12 h 30 min |
+
+Page sentences (plain words; no claim about how the gains will fire):
+- nom: "You asked for the test at 1222 C. While the kiln was climbing, the top zone needed more than about 80 % of its power to hold its temperature from 950 C
+  on, so the test was taken at 950 C. Above that this kiln has too little spare power to control a hold. The relay check could not measure the control loop (its
+  period was shorter than three 60 s heater windows), so these gains come from the hold measurement alone. They are not saved automatically. The run took
+  12 h 20 min."
+- low: the same first two sentences with its level; if refused: "The hold at 990 C did not settle within 4 h, so no gains could be measured."
+- high: "The kiln stopped climbing at 931 C: the top zone needed 92 % of its power there. The test was taken at 931 C with almost no spare power on the top
+  zone. The bottom zone's power had not finished settling after 4 h; its value is the average over the last stretch of the hold. The relay check was skipped (no
+  room to swing the power). These gains are not saved automatically."
+- asrun: "The kiln ran short of power at 825 C, below the planned checkpoint (919 C), so the test was taken at 825 C." then the relay sentence that applies.
+Durations in hours and minutes; the level in the selected unit. The page texts live in the zones page (flash), not in DRAM.
+
+## 6. Build plan (Q6): packages in order, each useful alone
+Common to all: sensor-on rows with `KILN_TUBE_CT=1 KILN_ATHIGH_RELIEF=1`, no-sensor rows without both; the `ownerkiln_rows.py` environment otherwise; print per
+zone at dwell end `dz_ok / dz_soaked / dz_conv / u_inf / last-window u` and `kp_use`, `kprime_cold` (test-only prints, as AT-C6 did). Results with the firmware's
+own flag tables. One heavy run at a time.
+
+**P1 ATBOUND fall-back (rule FB).** Result build only, no change to the run path.
+- Unit tests (`test_autotune_engine_allzones*`): a synthetic relay fit with kp x span 3.5 x the bound gives SKIPPED x3, RELAY_FALLBACK on every zone, RELAY_SKIPPED
+  and RELAY_DONE set, `autotune_az_flags_save_on_request` true; matched Tu 2 windows with in-bound gains gives the same; all in bounds and Tu at least 3 windows
+  gives FULL, bit-identical to today; NOT_SOAKED + relay done + out of bounds stays REFUSED [refused_not_soaked]; the fallback gains equal the no-relay result of
+  the same data (relative 1e-6).
+- Negative tests (`tools/negtest.ps1`, preset kilnfw-host): delete the fallback call (the first test must fail); drop the soaked condition (the fourth must fail);
+  replace "any zone" by "zone 0 only" (a test with only zone 2 out of bounds must fail).
+- Rows: ownerkiln nom, low, high at the default level (910 C) with the relay, sensor on and off: nom must give SKIPPED x3 with the gains of `nom_def_nr`
+  (0.01814 / 0.00634 / 0.01940) within 1e-4 relative; low stays REFUSED [refused_not_soaked] (`low_def`, not soaked); `sim_at_e3q`, `sim_at_m1`: every row whose
+  dev result is FULL and in bounds is unchanged (list any row whose kind changes, with its matched Tu in windows).
+- Acceptance: the cone 6 firing with the nom fallback set is the existing row (same gains): +0.11 / +0.16 / -0.69, 16 h 47 min, no trip. No e3q or m1 row worse.
+
+**P2 per-zone acceptance (section 4).** Change in `az_ws_dwell_soaked`, `az_ws_dwell_result`, `az_res_refusal` reads unchanged flags.
+- Unit tests: three zones stationary, one unconverged: not NOT_SOAKED, that zone flagged UNCONVERGED, its K from the last-window mean; one zone not stationary:
+  NOT_SOAKED as today; a held sample in the last window: not stationary (fail closed).
+- Negative tests: make the unconverged zone use u_inf (the K test must fail); drop the stationarity requirement (the not-stationary test must fail).
+- Rows: ownerkiln high at 1222.2 C (sensor on and off): expect SKIPPED x3 at 931 C; e3q and m1 unchanged where dev soaked. **Accuracy (owner rule, before landing):**
+  every e3q / m1 / ownerkiln row that newly becomes saveable fires cone 6 and cone 04 through `sim_realexec` with its own gains; acceptance: within 0.35 cone where
+  the same plant's dev-saveable or oracle-gain firing is within 0.35, and never further out than that reference firing by more than 0.1 cone; list every row.
+
+**P3 wide settle (rule WS).**
+- Unit tests on `az_settle_sample` with synthetic rings: zones at +5 / 0 / -1 C, flat, duties 0.3 / 0.8 / 0.8 for 30 min: dwell starts, flag set; the same with a
+  zone at 0.96 commanded: no start; with a slope of 0.06 C/min: no start; with one zone 10 C off at 950 C (band 9.4 C): no start; per-zone T_i used in K_i.
+- Negative tests: remove the rail condition (the 0.96 test must fail); widen the slope to 1 C/min (the 0.06 test must fail).
+- Rows: nom at 947.7 C stated (the `nom_947` row) and low at 995 C stated (`low_995`): dwell start at least 1 h earlier than today; the result no worse (soaked or
+  not, kinds); e3q and m1: settle times and T_test listed, no row's result kind worse, `sim_witness` unchanged.
+
+**P4 rule HR-C.** Then **P5 rule HR-R** (it changes the checkpoint flow, so it lands last).
+- Unit tests for `aaz_headroom_common`: the nom window at 950 C (u 1.00 / 0.52 / 1.00, r 1.22 / 1.23 / 1.05 C/min, k' 0.087 / 0.087 / 0.099, u_cp 0.750 / 0.281 / 0.791)
+  gives P >= 0.80 on the top zone; the nom window at 924 C (u 0.80 / 0.31 / 0.85) gives no judgement (no zone at the rail); a healthy window (u 0.6, r 2 C/min) gives
+  P < 0.6; NaN or zero k' or u_cp gives no judgement; one zone gives u - r / k'. Engine-level: a held sample inside the window never advances the count; firing sets
+  HR_FIRED and HR_HEADROOM and T_test = the fired zone's reading.
+- Negative tests: threshold 2.0 (the nom 950 C test must fail); ignore `cw_h` (the held-window test must fail); drop the rail condition (the 924 C test must fail).
+- Rows (sensor on, relief on, and sensor off): ownerkiln nom, low, high, asrun at 1222.2 C, three zones; nom and asrun one zone; if the harness gets a kiln-maximum
+  switch (recommended: `KILN_TUBE_KILNMAX`, the owner device has 1355 C), repeat nom at 1355 C. Standard: `sim_at_e3q`, `sim_at_m1`, `sim_tube_study` (default rows),
+  `sim_witness`, `size_1h_1z_b20`, `size_20min_1z`.
+- Acceptance: (a) nom and asrun store a saveable result (kinds SKIPPED or FULL, no REFUSED) in both sensor settings, no guard trip, run under 16 h; the fired level's
+  true maximum hold (the m1 oracle `m1_hold_u` at that level) between 0.75 and 0.90; (b) low and high: no worse than today (today nothing is stored); (c) e3q and
+  m1: no row whose dev run ends at its stated or nominal T_test changes T_test by more than 0.5 C unless its true maximum hold at dev's T_test is over 0.85; the m1
+  T* gate (T* - 60 to T* + 40 C) still passes; no result kind worse on any row; (d) a cone 6 firing (h10, `sim_realexec`) with each newly stored ownerkiln set:
+  within 0.35 cone on every zone where the plant reaches cone 6 with oracle gains, and never further from the target than the firing with the dwell-only set of the
+  910 C autotune (nom: +0.11 / +0.16 / -0.69); duration listed. Rows that cannot reach cone 6 (high, asrun) report the error, not a pass.
+
+Budgets: all new state lives in `az_ws_t` (PSRAM heap); new flag names are const tables in flash; no new route, no stored setting, no change to
+`az_result_t`, `AUTOTUNE_AZ_ACCEPT_BLOCK_FLAGS` or `AZ_PERSIST_REFUSED_RF_MASK` (the persisted fingerprint stays). The builder checks `.dram0.data` and `.dram0.bss`
+in the size report of each package and that the status JSON with every flag set still fits its buffer.
+
+## 7. Risks and what could not be determined (Q7)
+- **Above 600 C everything is extrapolation.** HR-C reads the plant's own loss as it climbs, so where it fires follows whatever the real kiln does; that it fires
+  near the true headroom level rests on two sim checks of the split bias (0.05 on nom at 947.7 C, about 0.07 on high at 931 C). The bias may differ on the real kiln.
+- **k' sets the level** (20 % error moves it by about 50 C). kp_use was reconstructed, not printed; k'_cold (used by HR-R) was not seen at all. First measurement of P4.
+- **Healthy-kiln effect of HR-C at 0.80** is not measured; the fall-back value 0.85 is ruled in advance (section 1).
+- **low**: whether any zone is stationary in a 4 h dwell at about 990 C is not known (the 995 C proxy ran out of time after a 3 h 20 min settle, and its per-zone
+  dwell verdicts were not printed). If not, low still stores nothing.
+- **high** keeps a test at 931 C with the top zone at 0.92: the existing detector fires before HR-C can, and the checkpoint cannot lower below itself. A result
+  at no control headroom on one zone; flagged, saveable on request only, accuracy to be measured.
+- **The relay period rests on the face heat capacity, a fixed prior.** Rule FB does not depend on it (it acts on any out-of-bounds result or a matched period under
+  3 windows, whatever caused it); P2, P3 and HR-R do not use the relay at all; HR-C does not either.
+- The one-zone ownerkiln rows are a harness mapping artefact; one-zone behaviour is only checked on the stock one-zone presets.
+- Not designed: the no-sensor guard 1 band (S1 of AT-C6). With HR-C and HR-R the runs leave the two places where it tripped (SETTLE at 1217 C, RAMP at 879 C);
+  the no-sensor rows of P4 must show that, not assume it.
+- ATC6_STUDY.md says the top zone's true hold at 1200 C is 0.838 on nom; that cannot be the same quantity as T* = 947.7 C (where the oracle's maximum hold is 0.85
+  and the dwell measured the top zone at 0.850). Nothing here relies on the 0.838 figure.
+
+## Data
+`data/atheadroom/low_995_summary.txt`, `low_995_tl300s.txt`: low bracket, stated 995 C, sensor and relief on, from a build of this worktree (no source change),
+`KILN_OWNERKILN_BRACKET=low KILN_TUBE_PART=ownerreal KILN_OWNERREAL_VARIANTS=3 KILN_TUBE_REAL_STOP=1 KILN_TUBE_TTEST=995 KILN_G1AT_ATONLY=1 KILN_TUBE_CT=1
+KILN_ATHIGH_RELIEF=1 KILN_TUBE_TL=1`: DONE at the 16 h cap, settle 8 h 59 min to 12 h 18 min, dwell 3 h 46 min not soaked, all REFUSED [refused_not_soaked].
+`hr.py` (per-window h, U, P over an AT-C6 timeline; `KP` sets k'), `fire.py` (when HR-C and HR-R fire on the four AT-C6 rows, thresholds 0.80 and 0.85).
