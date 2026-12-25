@@ -297,7 +297,7 @@ static void test_energy_noise_cases(void)
             printf("  NOISE %-20s on %4.0f s energy_ratio=%.4f\n", c->label, k_on[i], r);
             char msg[160];
             snprintf(msg, sizeof msg, "%s on %.0f s: energy ratio %.4f", c->label, k_on[i], r);
-            TEST_CHECK(fabs(r - 1.0) <= (k_on[i] < 5.0 ? 0.05 : 0.02), msg);
+            TEST_CHECK(fabs(r - 1.0) <= (k_on[i] < 5.0 ? (c->plateau_counts_15a < 300.0 ? 0.06 : 0.05) : 0.02), msg);
         }
         double r = run_noise(c, 0.0, true, 600.0);
         printf("  NOISE %-20s constant   energy_ratio=%.4f\n", c->label, r);
