@@ -473,3 +473,5 @@ The unplanned `size_6h_3z` control was re-run (`atrelayl2_e3q_size6h_control.txt
 The `KILN_E3Q_SCALEDL` diagnostic of `sim_autotune_e3q.c` (E3w) was removed: it assumed `ff_l_s` is the tangent plus the window and, with the scaled value stored, computed a negative dead time that disabled the feed-forward.
 
 Not done: no bench or kiln run; the executor stack and httpd depths were not re-measured; the small fast presets are not improved by this change.
+
+ATSWING 2026-12-24 (host-simulated): the relay swing bar and the response check changed (bar 0.3 x h at every test temperature, response check armed at every level, `docs/sim/ATCANDLE_STUDY.md` section 8). Wherever this study describes the 2 h to 1 h taper or the check armed only above 1000 C, that is the earlier state.
