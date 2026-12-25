@@ -130,5 +130,23 @@ eq(sb.rtNowText(nowModel, at(sched, D(2026, 12, 21, 17)), 4), '$0.60 per kWh, fr
 eq(sb.rtNowText(nowModel, { price: 4000, index: -1 }, 4), '$0.40 per kWh, the default price (no period matches).', 'now line for the default');
 assert(/no cost is shown/.test(sb.rtNowText(nowModel, { price: 0, index: -1 }, 4)), 'now line for an unset price');
 
+// ---- docs example ----
+const doc = fs.readFileSync(require('path').join(__dirname, '..', '..', '..', '..', 'docs', 'ENERGY_RATES.md'), 'utf8');
+const ex = doc.match(/## Example: SDG&E TOU-DR1[\s\S]*?```\r?\n(\{[\s\S]*?\})\r?\n```/);
+assert(!!ex, 'docs/ENERGY_RATES.md holds the TOU-DR1 example JSON');
+if (ex) {
+  assert(!sb.rtFromJson(JSON.parse(ex[1])).ok, 'the example is refused while its prices are still TODO');
+  const filled = sb.rtFromJson(JSON.parse(ex[1].replace(/"TODO from the bill"/g, '5000')));
+  assert(filled.ok, 'the example loads once every price is a number');
+  if (filled.ok) {
+    const w = { default_price: 0, entries: filled.model.entries };
+    eq(at(w, D(2026, 7, 6, 17)).index, 0, 'summer weekday 5 PM is on-peak');
+    eq(at(w, D(2026, 12, 6, 17)).index, 1, 'winter Sunday 5 PM is on-peak');
+    eq(at(w, D(2026, 3, 9, 11)).index, 6, 'Monday in March 11 AM is super off-peak');
+    eq(at(w, D(2026, 7, 9, 11)).index, 7, 'Thursday in July 11 AM is off-peak');
+    eq(at(w, D(2026, 7, 11, 13)).index, 4, 'summer Saturday 1 PM is super off-peak');
+  }
+}
+
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

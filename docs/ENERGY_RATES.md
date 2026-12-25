@@ -1,7 +1,7 @@
 # Electricity rate schedule (ROADMAP row COST, package r1)
 
 Status: built, host-tested, not kiln-verified (2026-12-24). This package is the record, its store, `GET/POST /api/rates`
-and backup coverage. The editor page (r2), the energy buckets (e1/e2) and the dashboard cost card (d1) are separate
+and backup coverage. The editor page (r2, `/settings/rates`, `rates_page.html`; the matching rule is `kcRatePriceAt(schedule, date)` in `app.js`) is built; the energy buckets (e1/e2) and the dashboard cost card (d1) are separate
 packages. The firing cost itself is computed in the browser, from this schedule and the energy buckets, in the
 browser's local time; the firmware only stores and serves the schedule and never uses it for control.
 
@@ -113,3 +113,40 @@ Import behaviour (same handling as the other operator preferences):
   written.
 
 `tools/PcTools` `cfg_convert.py` carries `energy_rates` verbatim (additive top-level key).
+
+## Editor page (package r2)
+
+`GET /settings/rates` (ADMIN page shell like the other settings pages; the schedule itself stays open at `GET /api/rates`). Form fields mirror the record above; prices are typed as decimal currency per kWh (at most 4 decimals, more is refused, never rounded) and converted with `price_unit`. An end time of 00:00 or 24:00 means the end of the day (1440). The "what applies now" line uses `kcRatePriceAt` with the browser's local time. The page has an import/export text box (the GET shape); no real tariff is built into the firmware.
+
+## Example: SDG&E TOU-DR1
+
+Only the period structure is recorded here. **The repository holds no prices for this plan, and none are invented**: every price below is the text `TODO from the bill`. Tariffs change; copy the current prices from your bill or the utility's tariff sheet, convert each to the integer unit (price per kWh times 10000, so $0.4372 is 4372), replace every `"TODO from the bill"` with the number, then paste the JSON into the page's import box and press "Load into form" (the page refuses to load it until every price is a number), check "what applies now", and Save.
+
+Structure (summer = June to October, winter = November to May; first match wins, so the order matters): on-peak 4 PM to 9 PM every day; super off-peak midnight to 6 AM on weekdays and midnight to 2 PM on weekends and holidays (holidays are not modelled: enter them as weekend by hand if you care), plus 10 AM to 2 PM on weekdays in March and April; off-peak at every other time. Summer and winter prices differ, so each band is two rows.
+
+| row | band | months | days | time | price to fill in |
+|---|---|---|---|---|---|
+| 1 | on-peak, summer | Jun-Oct (992) | all (127) | 4 PM-9 PM | summer on-peak |
+| 2 | on-peak, winter | Nov-May (3103) | all | 4 PM-9 PM | winter on-peak |
+| 3 | super off-peak, summer weekdays | 992 | Mon-Fri (31) | midnight-6 AM | summer super off-peak |
+| 4 | super off-peak, winter weekdays | 3103 | 31 | midnight-6 AM | winter super off-peak |
+| 5 | super off-peak, summer weekends | 992 | Sat-Sun (96) | midnight-2 PM | summer super off-peak |
+| 6 | super off-peak, winter weekends | 3103 | 96 | midnight-2 PM | winter super off-peak |
+| 7 | super off-peak, March and April weekdays | Mar-Apr (12) | 31 | 10 AM-2 PM | winter super off-peak |
+| 8 | off-peak, summer | 992 | all | whole day | summer off-peak |
+| 9 | off-peak, winter | 3103 | all | whole day | winter off-peak |
+
+```
+{"v":1,"currency":"$","note":"SDG&E TOU-DR1","default_price":0,"entries":[
+ {"months":992,"days":127,"start_min":960,"end_min":1260,"price":"TODO from the bill"},
+ {"months":3103,"days":127,"start_min":960,"end_min":1260,"price":"TODO from the bill"},
+ {"months":992,"days":31,"start_min":0,"end_min":360,"price":"TODO from the bill"},
+ {"months":3103,"days":31,"start_min":0,"end_min":360,"price":"TODO from the bill"},
+ {"months":992,"days":96,"start_min":0,"end_min":840,"price":"TODO from the bill"},
+ {"months":3103,"days":96,"start_min":0,"end_min":840,"price":"TODO from the bill"},
+ {"months":12,"days":31,"start_min":600,"end_min":840,"price":"TODO from the bill"},
+ {"months":992,"days":127,"start_min":0,"end_min":1440,"price":"TODO from the bill"},
+ {"months":3103,"days":127,"start_min":0,"end_min":1440,"price":"TODO from the bill"}]}
+```
+
+Rows 1 and 2 come first so on-peak wins over the all-day off-peak rows 8 and 9; rows 3 to 7 come before 8 and 9 for the same reason. The default price stays 0 because rows 8 and 9 cover every minute.
