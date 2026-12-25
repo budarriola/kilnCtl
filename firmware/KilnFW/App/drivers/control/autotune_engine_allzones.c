@@ -1155,6 +1155,12 @@ static AZ_NOINLINE void az_climb_detect(az_ws_t *w)
 
 static AZ_NOINLINE void az_enter_settle(az_ws_t *w, float t_c, bool fired)
 {
+    if (w->ph == AZ_P_SETTLE) { /* AT-BUDGETDEAD: an in-place lowering of the level (budget hold during SETTLE, no phase change): the detector history restarts and the fall rule goes neighbour-relative until the phase changes */
+        memset(w->gd_fall, 0, sizeof(w->gd_fall));
+        memset(w->gd_pin, 0, sizeof(w->gd_pin));
+        w->gd_pre = 0u;
+        w->gd_inplace = 1u;
+    }
     w->t_test_c = t_c;
     w->fire_pending = false;
     w->ph = AZ_P_SETTLE;

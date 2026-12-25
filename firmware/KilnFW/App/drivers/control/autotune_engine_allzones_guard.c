@@ -154,6 +154,22 @@ static AZG_NOINLINE bool azg_projection(az_ws_t *w, uint8_t k, float tm, uint32_
     return w->gd_proj[k] >= AZG_PROJ_SUSTAIN;
 }
 
+/* Mean 10 min slope of the other zones whose mean command is under AZG_PIN_DUTY (they cut their duty). False when there is none. */
+static AZG_NOINLINE bool azg_peer_slope(const az_ws_t *w, uint8_t k, float *mean)
+{
+    float acc = 0.0f;
+    uint8_t n = 0u;
+    for (uint8_t j = 0; j < w->nz; j++) {
+        if (j == k) continue;
+        float tm, ud, uc, slope;
+        azg_stats(w, j, &tm, &ud, &uc, &slope);
+        if (uc < AZG_PIN_DUTY) acc += slope, n++;
+    }
+    if (n == 0u) return false;
+    *mean = acc / (float)n;
+    return true;
+}
+
 az_guard_t az_guard_sample(az_ws_t *w, const profile_exec_at_snapshot_t *sn, uint32_t elapsed_s, uint8_t *zone_out)
 {
     const bool ramp = (w->ph == AZ_P_RAMP || w->ph == AZ_P_CLIMB) && !sn->dwelling;
@@ -169,6 +185,7 @@ az_guard_t az_guard_sample(az_ws_t *w, const profile_exec_at_snapshot_t *sn, uin
         memset(w->gd_pin, 0, sizeof(w->gd_pin));
         memset(w->gd_fall, 0, sizeof(w->gd_fall));
         w->gd_pre = 0u;
+        w->gd_inplace = 0u;
     }
     if (w->gd_inph < 0xFFFFu) w->gd_inph++;
     if (w->cw_n < AZ_WIN_N) return AZG_NONE;
@@ -193,7 +210,11 @@ az_guard_t az_guard_sample(az_ws_t *w, const profile_exec_at_snapshot_t *sn, uin
             return AZG_REACH_PROJ;
         }
         /* an element that dies after the cold part of ramp 1: full command, below the setpoint, and the reading FALLING (every phase) */
-        const bool fall = inphase_window && uc >= AZG_PIN_DUTY && lag >= AZG_LAG_C && slope <= -AZG_PIN_RISE_C_S;
+        bool fall = inphase_window && uc >= AZG_PIN_DUTY && lag >= AZG_LAG_C && slope <= -AZG_PIN_RISE_C_S;
+        if (fall && w->gd_inplace && w->ph == AZ_P_SETTLE) { /* AT-BUDGETDEAD: after an in-place lowering of the level a kiln-wide cool-down drains a zone at its reachable maximum (its neighbours cut their duty); a dead element makes its zone fall FASTER than the neighbours that still hold. Without such a neighbour (one zone, or every zone at full command: lost supply phase, all elements dead) the old rule applies unchanged. */
+            float sn_mean;
+            if (azg_peer_slope(w, k, &sn_mean)) fall = slope <= sn_mean - AZG_PIN_RISE_C_S;
+        }
         w->gd_fall[k] = fall ? (uint16_t)(w->gd_fall[k] + 1u) : 0u;
         if (azg_sustained(w->gd_fall[k], need_s)) {
             *zone_out = w->zi[k];

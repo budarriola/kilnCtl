@@ -1,0 +1,4 @@
+BDKILL zone 2 injected at t=51000 s (budget lowering seen at 50400 s), level 1210.4
+  owner: ticks=51241 (14.2 h) state=7 flags=0x80000C cp_tick=29551 peak=1228 tau_climb=42699 s est_cp=27834 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/26139/29552/46812/0/0/51241 reason=""
+autotune: state 7 (NOT DONE) flags 0x80000C, ended at 51241 s (14.23 h), T_test 1210 C, dwell 0 s, peak 1228 C, reason ""
+  guard trips during the autotune (count mode; ESP+Pico): 1
