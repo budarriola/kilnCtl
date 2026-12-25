@@ -209,6 +209,23 @@ static void test_worst_case_and_flags(void)
     s.active = 1;
     n = run_energy_http_format(&s, buf, sizeof(buf));
     TEST_CHECK(n > 0 && strstr(buf, "\"source\":\"estimated\"") != NULL && strstr(buf, "\"ended_ago_s\":0,") != NULL, "estimated source; running reports ended_ago 0");
+    /* A run past 48 h whose last buckets are all zero still reports exactly 192 buckets (the cap comes from the elapsed time). */
+    memset(s.buckets, 0, sizeof(s.buckets));
+    s.elapsed_s = 4294967295u;
+    n = run_energy_http_format(&s, buf, sizeof(buf));
+    int cm = 0;
+    for (const char *q = strstr(buf, "\"buckets\":["); q && *q && *q != ']'; q++) cm += (*q == ',');
+    TEST_CHECK(n > 0 && cm == 191, "192 zero buckets at 48 h and beyond: 191 separators");
+    s.elapsed_s = 900u * 191u + 1u; /* inside the 192nd bucket */
+    n = run_energy_http_format(&s, buf, sizeof(buf));
+    cm = 0;
+    for (const char *q = strstr(buf, "\"buckets\":["); q && *q && *q != ']'; q++) cm += (*q == ',');
+    TEST_CHECK(n > 0 && cm == 191, "elapsed inside the 192nd bucket: 192 buckets");
+    s.elapsed_s = 900u * 191u;
+    n = run_energy_http_format(&s, buf, sizeof(buf));
+    cm = 0;
+    for (const char *q = strstr(buf, "\"buckets\":["); q && *q && *q != ']'; q++) cm += (*q == ',');
+    TEST_CHECK(n > 0 && cm == 190, "elapsed ends exactly at bucket 191: 191 buckets");
     TEST_CHECK(run_energy_http_format(NULL, buf, sizeof(buf)) == 0u && run_energy_http_format(&s, NULL, 10u) == 0u, "NULL arguments are refused");
 }
 
