@@ -1069,11 +1069,11 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t 
                         if (delta < expected && !g1_relief && !g1ct_relief(state, in) && g12_window_at_rail(state->progress_window_duty_s, state->progress_window_elapsed_s) && !in->progress_rise_check_relaxed && !in->finish_short &&
                             !in->g1_defer) {
                             /* G1QUICK-M4 rounds 3 to 5 (coordinator 2026-12-25, "no trip below the rail without a full-power test"): a window that failed while its minimum duty was under the rail, on a zone still
-                             * at least E_MIN behind its setpoint (calibrated), that may be probed (g1_probe_ok), is not already commanded at its rail, has a stored model (a hold duty) AND a proof (g1_proof_s: a probe
+                             * at least E_MIN behind its setpoint (calibrated), that may be probed (g1_probe_ok), has a stored model (a hold duty) AND a proof (g1_proof_s: a probe
                              * ended alive in this run within the hold) is not "heating failed" yet: this one failed window is replaced by a probe, and the probe's own window (its own anchor, at the rail) judges it
-                             * as guard 1 does. Without the model, the proof, or any other condition the window trips as on dev. */
+                             * as guard 1 does. Without the model, the proof, or any other condition the window trips as on dev. No at-rail test here (unlike the tracker): a proven zone whose PID sits at the rail on the closing tick still converts, the probe restarts guard 1's window clean; refusing it tripped a healthy sag and probe cycle (one-zone model hold 2.0 times too low) in the round 5 rows. */
                             const float e_cal = in->setpoint_c - (in->measurement_c + (isfinite(in->cal_offset_c) ? in->cal_offset_c : 0.0f));
-                            if (state->g1_proof_s > 0.0f && g1_below_rail_thr(g1_hold_frac(in)) > 0.0f && in->g1_probe_ok && g12_duty_frac(in) < G1_PROBE_NOT_AT_RAIL_FRAC && !state->g1_probe && !in->sp_cooling && !in->no_setpoint && state->progress_window_min_duty < THERMAL_GUARD_SLOW_CLIMB_DUTY_MIN &&
+                            if (state->g1_proof_s > 0.0f && g1_below_rail_thr(g1_hold_frac(in)) > 0.0f && in->g1_probe_ok && !state->g1_probe && !in->sp_cooling && !in->no_setpoint && state->progress_window_min_duty < THERMAL_GUARD_SLOW_CLIMB_DUTY_MIN &&
                                 isfinite(e_cal) && e_cal >= THERMAL_GUARD_G1_BELOW_RAIL_E_MIN_C) {
                                 g1_probe_begin(state, in, lead_c); /* the failed window of a zone with a proof is the one thing a probe replaces (round 5) */
                                 state->progress_window_active = false;

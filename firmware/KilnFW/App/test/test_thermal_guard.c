@@ -1319,7 +1319,7 @@ static void test_g1_below_rail_rule(void)
 /* G1QUICK-M4 round 4 (coordinator 2026-12-25, "convert only for a zone already proven alive"): a guard 1 window that fails with its minimum duty under 0.95, on a zone at least 15 C behind its setpoint, that
  * may be probed, has a stored model, and carries an ALIVE proof (g1_proof_s > 0: a probe in this run ended with the error under 15 C after the reading rose the at-rail requirement and at least 5 C,
  * not more than 3600 s ago) requests a probe instead of tripping. Without the proof the dev trip stands. Plays 10 s ticks, window 600 s. */
-typedef struct { float sp_gap, dip_duty, proof_s; bool probe_ok; bool probed_at_rail; float after_gap; float probe_climb; bool no_model; } sr_case_t;
+typedef struct { float sp_gap, dip_duty, proof_s; bool probe_ok; bool probed_at_rail; float after_gap; float probe_climb; bool no_model; int dip_phase; } sr_case_t;
 typedef struct { int probe_tick, trip_tick, starts; bool win_active_after_end; float proof_after_end; } sr_res_t;
 static sr_res_t sr_play(sr_case_t c, int ticks)
 {
@@ -1337,7 +1337,7 @@ static sr_res_t sr_play(sr_case_t c, int ticks)
     g1_probe_starts = 0;
     for (int i = 1; i <= ticks; i++) {
         const bool at_rail = s.g1_probe && c.probed_at_rail;
-        in.commanded_duty = (!at_rail && (i % 20) == 1) ? c.dip_duty : 1.0f; /* mostly at the rail, one dip tick in twenty (the window-closing tick 61 is one: a command already at the rail asks for no probe): window average above 0.85, minimum under 0.95 */
+        in.commanded_duty = (!at_rail && (i % 20) == c.dip_phase) ? c.dip_duty : 1.0f; /* mostly at the rail, one dip tick in twenty (dip_phase 1: the window-closing tick 61 is one; 5: the closing tick is at the rail): window average above 0.85, minimum under 0.95 */
         if (s.g1_probe) climbed += c.probe_climb; /* a zone that answers the full-power probe climbs */
         in.measurement_c = 100.0f + climbed + ((i & 1) ? 0.3f : -0.3f); /* flat unless a probe climbs it */
         in.setpoint_c = in.measurement_c + (c.after_gap > 0.0f && i > 150 ? c.after_gap : c.sp_gap);
@@ -1369,10 +1369,14 @@ static bool sr_earn(thermal_guard_state_t *s, thermal_guard_input_t *in, const t
 static void test_g1_subrail_probe(void)
 {
     TEST_SECTION("G1QUICK-M4 round 4: a sub-rail guard 1 failure with control error >= 15 C requests a full-power probe only for a zone with an ALIVE proof; otherwise it trips as on dev");
-    sr_case_t c = {.sp_gap = 20.0f, .dip_duty = 0.6f, .proof_s = 1800.0f, .probe_ok = true, .probed_at_rail = true};
+    sr_case_t c = {.sp_gap = 20.0f, .dip_duty = 0.6f, .proof_s = 1800.0f, .probe_ok = true, .probed_at_rail = true, .dip_phase = 1};
     sr_res_t r = sr_play(c, 200);
     TEST_CHECK(r.probe_tick > 0 && r.probe_tick <= 62 && r.starts >= 1, "sub-rail failure (min duty 0.6, error 20 C) with an alive proof: a probe is requested at the first judged window, no trip on that tick");
     TEST_CHECK(r.trip_tick > r.probe_tick, "the probe's own at-rail window (flat reading at duty 1.0) trips guard 1 as on dev, one window after the probe");
+    c.dip_phase = 5; /* the proven zone's PID is at the rail on the closing tick: still converted (a refusal tripped a healthy sag and probe cycle) */
+    r = sr_play(c, 200);
+    TEST_CHECK(r.probe_tick > 0 && r.probe_tick <= 62, "a proven zone commanded at its rail on the closing tick is still converted into a probe");
+    c.dip_phase = 1;
     c.proof_s = 0.0f;
     r = sr_play(c, 200);
     TEST_CHECK(r.probe_tick < 0 && r.trip_tick > 0 && r.trip_tick <= 62, "the same failure without the proof trips at the first window as on dev, no probe");
