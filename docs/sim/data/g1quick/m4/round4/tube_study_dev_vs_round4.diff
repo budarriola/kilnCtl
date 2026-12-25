@@ -36,7 +36,3 @@
 < ## g12study: CT shadow detector, false fires over every firing of this run (266 firings, 9022364 zone-seconds of usable on-time)
 ---
 > ## g12study: CT shadow detector, false fires over every firing of this run (266 firings, 9004621 zone-seconds of usable on-time)
-725c725
-< done (385 harness checks, 0 failed)
----
-> done (380 harness checks, 0 failed)

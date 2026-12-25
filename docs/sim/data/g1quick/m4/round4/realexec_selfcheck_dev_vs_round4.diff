@@ -1,11 +1,4 @@
-175,180d174
-<   zone 0 pid_cfg kp 0.01500 ki 0.0000030 kd 0.000 d_tau 30.0 b 1.00 range 25.0; ff model present 1
-<   ok   onezplant: the one-zone ownerkiln row started
-<   ok   onezplant: the executor runs ONE zone (zones_config_get_thermo_count 1) on a plant with zone_count 1
-<   ok   onezplant: one calibrated current channel committed, the zone power stored (10800 W)
-< link handle 1, thermo bus DRDY provider 1
-< start accepted: state 1; zone 1 on J7: 0
-294a289,304
+294a295,310
 > link handle 1, thermo bus DRDY provider 1
 > start accepted: state 1; zone 1 on J7: 0
 >   zone 0 pid_cfg kp 0.01010 ki 0.0000021 kd 0.000 d_tau 30.0 b 1.00 range 25.0; ff model present 1

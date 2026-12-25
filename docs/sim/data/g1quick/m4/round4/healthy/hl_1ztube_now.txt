@@ -34,15 +34,15 @@ G1Q healthy firing tube, tau 0 | CT on: trips 0, first none at 0 s, max true (an
 | plant | gains | reading | row | CT | detected by | delay (s) | true field at trip (C) | max true field (C) |
 |---|---|---|---|---|---|---|---|---|
 (bare 3-zone, tau 0: no accepted own gains)
-  FAIL C:\wt\g1qm2_9w7w7g\firmware\KilnFW\App\test\sim_tube_study.c:2337: g1quick: the plant's own autotune result is available (no fallback to another plant's gains)
+  FAIL C:\wt\g1qm2_9w7w7g\firmware\KilnFW\App\test\sim_tube_study.c:2339: g1quick: the plant's own autotune result is available (no fallback to another plant's gains)
 (tube 3-zone, tau(T): no accepted own gains)
-  FAIL C:\wt\g1qm2_9w7w7g\firmware\KilnFW\App\test\sim_tube_study.c:2337: g1quick: the plant's own autotune result is available (no fallback to another plant's gains)
+  FAIL C:\wt\g1qm2_9w7w7g\firmware\KilnFW\App\test\sim_tube_study.c:2339: g1quick: the plant's own autotune result is available (no fallback to another plant's gains)
   u_cp = 0.251 nan nan at 24330 s
   T_test 910.0 (T* 1105.0, true hold max 0.387) dwell 5400 s K_i err 0.013 w_i err 0.000 k' 0.1553 nan nan
   owner: ticks=35800 (9.9 h) state=5 flags=0x108 cp_tick=24329 peak=922 tau_climb=18585 s est_cp=18342 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/22479/24330/29712/30699/0/35800 reason="dwell measured at T_test (stationary, u_inf converged): K_i and w_i"
 
 (large one-zone, tau 0: stored result kind z0 2, expected 3 = QUICK)
-  FAIL C:\wt\g1qm2_9w7w7g\firmware\KilnFW\App\test\sim_tube_study.c:2343: g1quick: the stored result kind of the plant is the expected one (QUICK for the bare and the one-zone plant, FULL for the tube plant)
+  FAIL C:\wt\g1qm2_9w7w7g\firmware\KilnFW\App\test\sim_tube_study.c:2345: g1quick: the stored result kind of the plant is the expected one (QUICK for the bare and the one-zone plant, FULL for the tube plant)
 
 (large one-zone, tau 0: own autotune gains) z0 Kp 0.0105 Ti 4883 L 167;
 | large one-zone, tau 0 | own gains | frozen +0.3 C noise | 300 C ramp | CT off | ESP G1 heating failed z0 | 1987 | true at trip 492 | max true 492 | probes 2 |
