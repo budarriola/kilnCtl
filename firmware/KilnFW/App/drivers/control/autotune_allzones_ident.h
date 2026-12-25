@@ -168,6 +168,23 @@ typedef struct { aaz_hr_kind_t kind; double hold_duty, sat_duty, rate_frac; } aa
 bool aaz_headroom_gone(const aaz_hr_cfg_t *cfg, const double *temp, const double *u_deliv, const double *u_cmd, int n, double dt_s,
                        double kprime, double rate_cmd_c_s, double *metric_out);
 
+/* ---- ATHEADROOM P4: rule HR-C with the reach test (variant B6 of docs/sim/ATHEADROOM_P4_REACH.md; host-simulated, not kiln-verified) ----
+ * While climbing with two or more zones and a checkpoint, the hold power every zone would need NOW is estimated from the 10 min windows:
+ * h_k = u_k - r_k / k'_k, U = mean h_k, P_k = u_cp,k / mean(u_cp) x U, P = max P_k. P at or over AAZ_HRC_DUTY counts as headroom exhausted only
+ * when the hungriest zone's power, extrapolated linearly to the stated level, would need MORE than full power there (reach test). Values: the
+ * healthy rows measured reach 0.933 at most, the lowest row that needs a stop 1.014; 1.00 has a physical meaning (more than full power) and a
+ * missed case falls back to today's behaviour (no stop). Above 600 C these numbers are extrapolation on the ownerkiln plant. */
+#define AAZ_HRC_DUTY 0.80          /* P at or over this starts the 10 min sustain count */
+#define AAZ_HRC_REACH_LIMIT 1.00   /* P_reach above this = the stated level cannot be held (full power is 1.0) */
+#define AAZ_HRC_SLOPE_MIN_N 4      /* least squares needs at least this many 10 min P values within the span, else no slope and P_reach = P */
+#define AAZ_HRC_SPAN_C 100.0       /* the slope uses the P values of the last 100 C of climb */
+/* P and the zone that needs it. Inputs per zone: u (10 min mean delivered duty), r (10 min LS slope, C/s), kp (k' the climb is judged with),
+ * u_cp (checkpoint hold duty). Fewer than 2 zones, a non-finite or non-positive kp / u_cp, or a non-finite u / r gives false (no judgement). */
+bool aaz_headroom_common(const double *u, const double *r, const double *kp, const double *u_cp, int nz, double *p_out, int *zone_out);
+/* P_reach = p_now + s x (t_stated - t_now), s = least-squares slope of p over the samples with t >= t_now - span_c minus its standard error
+ * (cautious), used only when positive, with at least AAZ_HRC_SLOPE_MIN_N such samples and t_stated above t_now; else p_now. */
+double aaz_reach_power(const float *t, const float *p, int n, double t_now, double span_c, double p_now, double t_stated);
+
 /* ---- online two-node grey-box headroom detector (b'), S2c, owner decision 2026-12-14 ----
  * Replaces the detector (i) above as the climb detector; (i) stays as the per-zone fallback while a zone has no usable fit. Judges only at
  * the CURRENT reading (no forward prediction). Per zone the caller keeps one aaz_gb_zone_t (below) and feeds EVERY control sample of the

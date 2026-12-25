@@ -839,3 +839,45 @@ int aaz_m2_balance_duties(const double *k_i, const double *t0_c, int nz, double 
     }
     return clamped;
 }
+
+bool aaz_headroom_common(const double *u, const double *r, const double *kp, const double *u_cp, int nz, double *p_out, int *zone_out)
+{
+    if (!u || !r || !kp || !u_cp || nz < 2 || nz > AAZ_MAX_ZONES) return false;
+    double mcp = 0.0, big_u = 0.0;
+    for (int k = 0; k < nz; k++) {
+        if (!isfinite(u[k]) || !isfinite(r[k]) || !(kp[k] > 0.0) || !isfinite(kp[k]) || !(u_cp[k] > 0.0) || !isfinite(u_cp[k])) return false;
+        mcp += u_cp[k];
+        big_u += u[k] - r[k] / kp[k];
+    }
+    mcp /= (double)nz;
+    big_u /= (double)nz;
+    double p = -1.0;
+    int zf = 0;
+    for (int k = 0; k < nz; k++) {
+        const double pk = u_cp[k] / mcp * big_u;
+        if (pk > p) { p = pk; zf = k; }
+    }
+    if (p_out) *p_out = p;
+    if (zone_out) *zone_out = zf;
+    return true;
+}
+
+double aaz_reach_power(const float *t, const float *p, int n, double t_now, double span_c, double p_now, double t_stated)
+{
+    if (!t || !p || n < AAZ_HRC_SLOPE_MIN_N || !isfinite(t_now) || !isfinite(p_now) || !(t_stated > t_now)) return p_now;
+    const double t_lo = t_now - span_c;
+    int nn = 0;
+    double sx = 0.0, sy = 0.0;
+    for (int j = 0; j < n; j++) if ((double)t[j] >= t_lo) { nn++; sx += (double)t[j]; sy += (double)p[j]; }
+    if (nn < AAZ_HRC_SLOPE_MIN_N) return p_now;
+    const double mx = sx / nn, my = sy / nn;
+    double sxx = 0.0, sxy = 0.0;
+    for (int j = 0; j < n; j++) if ((double)t[j] >= t_lo) { const double dx = (double)t[j] - mx; sxx += dx * dx; sxy += dx * ((double)p[j] - my); }
+    if (!(sxx > 1e-9)) return p_now;
+    const double slope = sxy / sxx;
+    double rss = 0.0;
+    for (int j = 0; j < n; j++) if ((double)t[j] >= t_lo) { const double e = (double)p[j] - my - slope * ((double)t[j] - mx); rss += e * e; }
+    const double se = sqrt(rss / (nn - 2) / sxx);
+    const double sl = slope - se;
+    return (sl > 0.0 && isfinite(sl)) ? p_now + sl * (t_stated - t_now) : p_now;
+}

@@ -1818,6 +1818,55 @@ static void test_units(void)
         TEST_CHECK(aaz_headroom_gone(&cfg, bad, ud, uc, N, 10.0, k, 0.004, &m), "headroom: a NaN reading fails closed (gone)");
         TEST_CHECK(aaz_headroom_gone(&cfg, T, ud, uc, 2, 10.0, k, 0.004, &m), "headroom: a window too short to judge fails closed (gone)");
     }
+    /* ATHEADROOM P4: rule HR-C arithmetic and the reach test (variant B6) */
+    {
+        const double kp[3] = {0.087, 0.087, 0.099}, ucp[3] = {0.78, 0.24, 0.78};
+        const double u[3] = {1.0, 0.52, 1.0}, r[3] = {0.0203, 0.0205, 0.0175}; /* C/s: 1.22 / 1.23 / 1.05 C/min */
+        double p = 0.0;
+        int z = -1;
+        TEST_CHECK(aaz_headroom_common(u, r, kp, ucp, 3, &p, &z) && z == 0 && p > 0.60 && p < 0.95,
+                   "HR-C: the nom window at 950 C judges P on the zone with the largest checkpoint share (bottom, 1.3 x U)");
+        const double h = ((1.0 - 0.0203 / 0.087) + (0.52 - 0.0205 / 0.087) + (1.0 - 0.0175 / 0.099)) / 3.0;
+        TEST_CHECK(fabs(p - 0.78 / 0.60 * h) < 1e-12, "HR-C: P = u_cp,i / mean(u_cp) x mean(u_k - r_k / k'_k)");
+        const double ucp_nan[3] = {0.78, NAN, 0.78}, kp_zero[3] = {0.087, 0.0, 0.099}, u_nan[3] = {1.0, NAN, 1.0}, ucp_zero[3] = {0.78, 0.0, 0.78};
+        TEST_CHECK(!aaz_headroom_common(u, r, kp, ucp_nan, 3, &p, &z), "HR-C: a NaN checkpoint duty gives no judgement");
+        TEST_CHECK(!aaz_headroom_common(u, r, kp, ucp_zero, 3, &p, &z), "HR-C: a zero checkpoint duty gives no judgement");
+        TEST_CHECK(!aaz_headroom_common(u, r, kp_zero, ucp, 3, &p, &z), "HR-C: a zero k' gives no judgement");
+        TEST_CHECK(!aaz_headroom_common(u_nan, r, kp, ucp, 3, &p, &z), "HR-C: a NaN duty gives no judgement");
+        TEST_CHECK(!aaz_headroom_common(u, r, kp, ucp, 1, &p, &z), "HR-C: one zone gives no judgement (today's detectors stay in charge)");
+        const double u_ok[3] = {0.60, 0.60, 0.60}, r_ok[3] = {0.0333, 0.0333, 0.0333}; /* 2 C/min at k' 0.087 */
+        const double ucp_eq[3] = {0.6, 0.6, 0.6};
+        TEST_CHECK(aaz_headroom_common(u_ok, r_ok, kp, ucp_eq, 3, &p, &z) && p < 0.60, "HR-C: a healthy window (u 0.6, r 2 C/min) gives P under 0.6");
+    }
+    {
+        /* reach test on an exact line P = 0.80 + 0.001 (T - 1000): slope exact, standard error 0 */
+        float t[6], p[6];
+        for (int j = 0; j < 6; j++) { t[j] = 1000.0f + 10.0f * (float)j; p[j] = 0.80f + 0.001f * (t[j] - 1000.0f); }
+        const double p_now = (double)p[5], t_now = (double)t[5];
+        TEST_CHECK(fabs(aaz_reach_power(t, p, 6, t_now, AAZ_HRC_SPAN_C, p_now, t_now + 200.0) - (p_now + 0.2)) < 1e-4, "reach: P + slope x (stated - now) on an exact line");
+        TEST_CHECK(aaz_reach_power(t, p, 6, t_now, AAZ_HRC_SPAN_C, p_now, t_now + 200.0) > AAZ_HRC_REACH_LIMIT, "reach: 0.85 + 0.2 = 1.05 is above the limit 1.00");
+        const double r99 = aaz_reach_power(t, p, 6, t_now, AAZ_HRC_SPAN_C, p_now, t_now + 140.0);
+        TEST_CHECK(fabs(r99 - 0.99) < 1e-4 && !(r99 > AAZ_HRC_REACH_LIMIT), "reach: 0.99 is not above the limit");
+        TEST_CHECK(aaz_reach_power(t, p, 3, t_now, AAZ_HRC_SPAN_C, p_now, t_now + 200.0) == p_now, "reach: only 3 values: no slope, P_reach = P");
+        TEST_CHECK(aaz_reach_power(t, p, 4, t_now, AAZ_HRC_SPAN_C, p_now, t_now + 200.0) > p_now, "reach: 4 values are enough");
+        {
+            const float tw[6] = {900.0f, 910.0f, 920.0f, 1000.0f, 1010.0f, 1020.0f}, pw[6] = {0.7f, 0.72f, 0.74f, 0.80f, 0.81f, 0.82f};
+            TEST_CHECK(aaz_reach_power(tw, pw, 6, 1020.0, AAZ_HRC_SPAN_C, 0.82, 1220.0) > 0.82, "reach: 4 values inside the last 100 C are used");
+            TEST_CHECK(aaz_reach_power(tw, pw, 6, 1020.0, 60.0, 0.82, 1220.0) == 0.82, "reach: a shorter span leaves 3 values inside it: no slope");
+        }
+        float pf[6], pc[6];
+        for (int j = 0; j < 6; j++) { pf[j] = 0.90f - 0.001f * (float)j; pc[j] = 0.85f; }
+        TEST_CHECK(aaz_reach_power(t, pf, 6, t_now, AAZ_HRC_SPAN_C, 0.895, t_now + 500.0) == 0.895, "reach: a falling slope gives P_reach = P");
+        TEST_CHECK(aaz_reach_power(t, pc, 6, t_now, AAZ_HRC_SPAN_C, 0.85, t_now + 500.0) == 0.85, "reach: a flat slope gives P_reach = P");
+        TEST_CHECK(aaz_reach_power(t, p, 6, t_now, AAZ_HRC_SPAN_C, p_now, t_now - 5.0) == p_now, "reach: a stated level under the reading gives P_reach = P");
+        {
+            /* the cautious slope: noise on the same line lowers the slope by its standard error, never raises it */
+            float pn[6];
+            for (int j = 0; j < 6; j++) pn[j] = p[j] + ((j & 1) ? 0.02f : -0.02f);
+            const double rn = aaz_reach_power(t, pn, 6, t_now, AAZ_HRC_SPAN_C, p_now, t_now + 200.0);
+            TEST_CHECK(rn < p_now + 0.2 && rn >= p_now, "reach: a noisy line extrapolates less than the exact line (slope minus its standard error)");
+        }
+    }
     /* relay levels */
     {
         aaz_relay_levels_t lv;

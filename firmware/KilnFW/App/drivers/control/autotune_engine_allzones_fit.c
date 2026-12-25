@@ -672,6 +672,51 @@ AZF_NOINLINE bool az_ws_climb_gone(az_ws_t *w, uint8_t k, double *m_out)
     return gone;
 }
 
+/* ATHEADROOM P4, rule HR-C with the reach test (variant B6). The per-zone window sums sit in the dwell scratch (no stack arrays). One call per climb
+ * sample. A held reading in the window, a zone without k' or checkpoint duty, or no zone at the rail (10 min mean command at AAZ_SAT_DUTY): no
+ * judgement, the count stays. A judged sample not at or over the duty with the reach test passed resets it. */
+AZF_NOINLINE bool az_ws_climb_common(az_ws_t *w, uint8_t *zone_out)
+{
+    AZ_OUTSIDE_LOCK("climb common judgement");
+    if (w->nz < 2u || !w->cp_done || w->cw_n < AZ_WIN_N) return false;
+    const bool store = (w->hrc_win_n++ % AZ_WIN_N) == 0u;
+    for (uint16_t j = 0; j < AZ_WIN_N; j++) if (w->cw_h[j]) return false;
+    double *wt = w->dwd, *u = w->dwd + AZ_WIN_N, *r = u + AAZ_MAX_ZONES;
+    bool rail = false;
+    for (uint8_t k = 0; k < w->nz; k++) {
+        double mu = 0.0, mc = 0.0;
+        for (uint16_t j = 0; j < AZ_WIN_N; j++) {
+            const uint16_t src = (uint16_t)((w->cw_pos + j) % AZ_WIN_N);
+            wt[j] = (double)w->cw_t[k][src];
+            mu += (double)w->cw_d[k][src];
+            mc += (double)w->cw_c[k][src];
+        }
+        u[k] = mu / (double)AZ_WIN_N;
+        r[k] = aaz_ls_slope(wt, (int)AZ_WIN_N, (double)AAZ_GB_SAMPLE_S);
+        if (mc / (double)AZ_WIN_N >= AAZ_SAT_DUTY) rail = true;
+    }
+    double p = 0.0;
+    int zf = 0;
+    if (!aaz_headroom_common(u, r, w->kp_use, w->u_cp, (int)w->nz, &p, &zf)) return false;
+    const double t_now = (double)w->last_good_c[zf];
+    if (store && isfinite(t_now)) {
+        if (w->hrc_pn >= AZ_HRC_RING) {
+            memmove(w->hrc_t, w->hrc_t + 1, (AZ_HRC_RING - 1u) * sizeof(float));
+            memmove(w->hrc_p, w->hrc_p + 1, (AZ_HRC_RING - 1u) * sizeof(float));
+            w->hrc_pn = AZ_HRC_RING - 1u;
+        }
+        w->hrc_t[w->hrc_pn] = (float)t_now;
+        w->hrc_p[w->hrc_pn] = (float)p;
+        w->hrc_pn++;
+    }
+    if (!rail) return false;
+    const double p_reach = aaz_reach_power(w->hrc_t, w->hrc_p, (int)w->hrc_pn, t_now, AAZ_HRC_SPAN_C, p, (double)w->t_test_c);
+    w->hrc_n = (p >= AAZ_HRC_DUTY && p_reach > AAZ_HRC_REACH_LIMIT) ? (uint16_t)(w->hrc_n + 1u) : 0u;
+    if (w->hrc_n < AZ_HRC_SUSTAIN_SAMPLES) return false;
+    *zone_out = (uint8_t)zf;
+    return true;
+}
+
 void az_ws_freeze_kw(az_ws_t *w)
 {
     w->kw_ok = w->cw_n >= AZ_WIN_N;

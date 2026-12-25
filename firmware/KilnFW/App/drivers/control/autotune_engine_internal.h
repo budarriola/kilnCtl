@@ -1218,6 +1218,8 @@ float autotune_az_ramp_rate_c_per_hr(float max_ramp_c_per_hr);
 #define AZ_SEG_NONE 0xFFu
 /* E3l: the climb detector, the settle into band and the dwell (plan section 3 / 2.1 step 3). Samples are 10 s. */
 #define AZ_CLIMB_MIN_SAMPLES (2u * AZ_WIN_N) /* the detector runs once two 10 min windows of the climb exist */
+#define AZ_HRC_RING 64                       /* ATHEADROOM P4: (T, P) points kept, one per 10 min (10 h 40 min of climb) */
+#define AZ_HRC_SUSTAIN_SAMPLES 60u           /* ATHEADROOM P4: P over the limit for 10 min in a row */
 #define AZ_BAND_C 1.5f                       /* the dwell starts when every zone's 5 min mean reading is within this of T_test ... */
 #define AZ_BAND_SAMPLES 30u                  /* ... for 5 min (the dwell then counts from the start of that stretch); also the mean's length */
 #define AZ_SETTLE_MAX_SAMPLES 1440u          /* 4 h to get into band, else no dwell result (flagged) */
@@ -1387,6 +1389,10 @@ typedef struct az_ws {
     float    kw_t[AAZ_MAX_ZONES][AZ_WIN_N], kw_d[AAZ_MAX_ZONES][AZ_WIN_N];
     bool     kw_ok;
     uint32_t climb_n;                      /* samples since the climb began (end_hold accepted) */
+    uint32_t hrc_win_n;                    /* ATHEADROOM P4: judged samples of rule HR-C (every AZ_WIN_N-th one stores a (T, P) point) */
+    uint16_t hrc_n;                        /* ATHEADROOM P4: consecutive judged samples at or over AAZ_HRC_DUTY with the reach test passed */
+    uint8_t  hrc_pn;                       /* ATHEADROOM P4: used entries of hrc_t / hrc_p */
+    float    hrc_t[AZ_HRC_RING], hrc_p[AZ_HRC_RING]; /* ATHEADROOM P4: the hungriest zone's reading and hold power every 10 min (oldest dropped) */
     bool     fire_pending;                 /* the detector fired: hold_now(t_fire_c) is retried each tick until the executor takes it */
     float    t_fire_c;
     uint16_t settle_n, band_run;
@@ -1526,6 +1532,10 @@ void  az_ws_win_push(az_ws_t *w);
 /* One zone's climb judgement: the grey-box metric, or the (i) fallback on the unrolled window with k'_ramp from ramp 1. True = headroom gone
  * (a NaN metric fires, fail closed). *m_out is the metric. */
 bool  az_ws_climb_gone(az_ws_t *w, uint8_t k, double *m_out);
+/* ATHEADROOM P4 (rule HR-C with the reach test): one judgement per climb sample, two or more zones with a checkpoint only. True = fire: the
+ * hungriest zone's hold power has been at or over AAZ_HRC_DUTY for 10 min and its extrapolation to the stated level is over AAZ_HRC_REACH_LIMIT;
+ * *zone_out is that zone. Every other case returns false and changes nothing but the 10 min (T, P) points. */
+bool  az_ws_climb_common(az_ws_t *w, uint8_t *zone_out);
 /* Freezes the last 10 min (reading, delivered duty) for the k' at dwell entry. */
 void  az_ws_freeze_kw(az_ws_t *w);
 /* In-band stretch bookkeeping: true once every zone has been within AZ_BAND_C of t_c for AZ_BAND_SAMPLES; the dwell store is then seeded

@@ -8343,6 +8343,7 @@ static void test_atcandle1(void);
 static void test_e3k_ownership_and_exit(void);
 static void test_e3k_backstops_and_claim(void);
 static void test_e3l_climb_and_dwell(void);
+static void test_athrc_climb(void);
 static void test_e3m_guards(void);
 static void test_atbd_inplace_fall(void);
 static void test_e3o_loadcap_checkpoint(void);
@@ -8622,6 +8623,7 @@ void run_test_autotune_engine_prestart(void)
     test_e3l_review_fixes();
     test_e3m_guards();
     test_atbd_inplace_fall();
+    test_athrc_climb();
     test_e3o_loadcap_checkpoint();
     test_e3o_handover_case3();
     test_tcdrop_az_start_gate_reads_live();
@@ -10103,6 +10105,83 @@ static void l_climb_run(char *err, size_t cap)
 static void l_force_no_fit(void)
 {
     for (int z = 0; z < 3; z++) s_at.az_ws->gb[z].cfg_ok = false;
+}
+
+/* ATHEADROOM P4: rule HR-C with the reach test (variant B6), on the real engine. Three zones with checkpoint shares 1.3 / 0.4 / 1.3 (u_cp 0.78 / 0.24 / 0.78, k' 0.087),
+ * every zone reading and drawing the same: the per-zone detector (i) judges h, rule HR-C judges P = 1.3 h. The climb is fed from 800 C towards the stated 1105 C at the rate the
+ * hold power h(T) = h0 + g (T - 800) allows (dT per 10 s sample = 10 k' (1 - h)), commanded and delivered duty 1.0. Returns the sample at which the hold was taken (-1 = never) and
+ * the reading there; stops at t_stop. */
+static int p4_climb(float h0, float g, float t_stop, int max_samples, float *t_at, bool held)
+{
+    char err[200] = {0};
+    l_climb_run(err, sizeof(err));
+    l_force_no_fit();
+    az_ws_t *w = s_at.az_ws;
+    for (int k = 0; k < 3; k++) w->kp_use[k] = 0.087;
+    w->u_cp[0] = 0.78, w->u_cp[1] = 0.24, w->u_cp[2] = 0.78;
+    w->cp_done = true;
+    float t = 800.0f;
+    int fired = -1;
+    for (int i = 0; i < max_samples && k_running() && s_stub_at_hold_now_calls == 0 && t < t_stop; i++) {
+        s_k_held_mask = (held && (i % 50) == 0) ? 7u : 0u; /* one held sample in every 50: every 10 min window (60 samples) holds one */
+        k_feed(2, false, t, 1.0f, 1.0f);
+        float h = h0 + g * (t - 800.0f);
+        if (h > 0.95f) h = 0.95f;
+        t += 10.0f * 0.087f * (1.0f - h);
+    }
+    s_k_held_mask = 0u;
+    if (s_stub_at_hold_now_calls > 0) { fired = 1; *t_at = s_stub_at_hold_now_t; }
+    return fired;
+}
+
+static void test_athrc_climb(void)
+{
+    TEST_SECTION("ATHEADROOM P4: rule HR-C with the reach test (B6): fires only when the hungriest zone's hold power reaches 0.80 and its extrapolation to the stated level is over 1.00");
+    float t_at = 0.0f;
+    /* P = 1.3 h: h 0.62 + 0.0008 per C is P 0.806 + 0.00104 per C, reach over 1.1: fires, after the 4th 10 min point and 10 min sustained */
+    TEST_CHECK(p4_climb(0.62f, 0.0008f, 1100.0f, 3000, &t_at, false) == 1 && t_at > 800.0f && t_at < 1000.0f, "reach above 1.00 with P at 0.80: the hold is taken at the hungriest zone's reading");
+    {
+        autotune_engine_status_t st;
+        autotune_engine_get_status(&st);
+        TEST_CHECK(s_at.az_ws && s_at.az_ws->ph == AZ_P_SETTLE && (s_at.az_flags & AUTOTUNE_AZ_FLAG_HR_FIRED) != 0 && (s_at.az_flags & AUTOTUNE_AZ_FLAG_CLIMB_DONE) == 0 &&
+                       (AUTOTUNE_AZ_ACCEPT_BLOCK_FLAGS & AUTOTUNE_AZ_FLAG_HR_FIRED) == 0u,
+                   "the lowering is flagged HR_FIRED (a detector lowering, not blocking), not CLIMB_DONE");
+        TEST_CHECK(fabsf(st.az_t_stated_c - K_TT_NOMINAL_C) < 0.01f && fabsf(st.az_t_test_c - t_at) < 0.01f && st.az_t_test_c < K_TT_NOMINAL_C - 100.0f,
+                   "the status carries the stated level and the lower level the test was taken at (the page sentence 'a zone stopped climbing before the kiln reached it')");
+    }
+    /* the same P at 0.80 with a reach of 0.99 at most (an exact line gives 0.806 + 0.000603 x 305 = 0.99 at best, the cautious slope less): no stop */
+    TEST_CHECK(p4_climb(0.62f, 0.000464f, 1100.0f, 3000, &t_at, false) == -1 && s_at.az_ws && s_at.az_ws->ph == AZ_P_CLIMB && (s_at.az_flags & AUTOTUNE_AZ_FLAG_HR_FIRED) == 0,
+               "P over 0.80 for hours with a reach under 1.00: no stop, the climb goes on as today (no 0.85 branch)");
+    /* a flat P at 0.85 and a falling P: the slope is not positive, P_reach = P */
+    TEST_CHECK(p4_climb(0.654f, 0.0f, 1100.0f, 3000, &t_at, false) == -1, "flat P at 0.85: no stop");
+    TEST_CHECK(p4_climb(0.69f, -0.0003f, 1000.0f, 3000, &t_at, false) == -1, "falling P: no stop");
+    /* P under 0.80: a steep rise from 0.50 stopped at P 0.79 has a reach over 1 and still does not fire; the same rise continued to 0.80 does */
+    TEST_CHECK(p4_climb(0.385f, 0.0023f, 880.0f, 3000, &t_at, false) == -1, "P under 0.80 with a reach over 1.00: no stop");
+    TEST_CHECK(p4_climb(0.385f, 0.0023f, 1100.0f, 3000, &t_at, false) == 1, "the same rise once P reaches 0.80: the stop");
+    /* a held reading in every 10 min window: no judgement, the count does not advance (the same feed without the held samples fires above) */
+    {
+        const int f = p4_climb(0.62f, 0.0008f, 1100.0f, 3000, &t_at, true);
+        TEST_CHECK(s_at.az_ws && s_at.az_ws->hrc_pn == 0u && s_at.az_ws->hrc_n == 0u && (f == -1 || t_at > 1080.0f),
+                   "held readings: rule HR-C does not judge (no point stored, no count); only the old per-zone detector ends this climb, at h 0.85 (about 1090 C)");
+    }
+    /* a one-zone run is not judged by this rule at all */
+    {
+        char err[200] = {0};
+        l_climb_run(err, sizeof(err));
+        l_force_no_fit();
+        az_ws_t *w = s_at.az_ws;
+        for (int k = 0; k < 3; k++) w->kp_use[k] = 0.087;
+        w->u_cp[0] = 0.78, w->u_cp[1] = 0.24, w->u_cp[2] = 0.78;
+        w->cp_done = true;
+        w->nz = 1u;
+        uint8_t zf = 9u;
+        for (int i = 0; i < 400; i++) { w->cw_n = AZ_WIN_N; if (az_ws_climb_common(w, &zf)) break; }
+        TEST_CHECK(zf == 9u && w->hrc_n == 0u && w->hrc_pn == 0u, "one zone: rule HR-C does not judge and stores nothing");
+        w->nz = 3u;
+        w->cp_done = false;
+        for (int i = 0; i < 400; i++) { w->cw_n = AZ_WIN_N; if (az_ws_climb_common(w, &zf)) break; }
+        TEST_CHECK(zf == 9u && w->hrc_n == 0u && w->hrc_pn == 0u, "no checkpoint: rule HR-C does not judge and stores nothing");
+    }
 }
 
 static void test_e3l_climb_and_dwell(void)

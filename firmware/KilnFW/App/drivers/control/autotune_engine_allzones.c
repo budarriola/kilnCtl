@@ -1151,6 +1151,11 @@ static AZ_NOINLINE void az_climb_detect(az_ws_t *w)
             return;
         }
     }
+    uint8_t zf = 0u;
+    if (az_ws_climb_common(w, &zf)) { /* ATHEADROOM P4: two or more zones, the hungriest one cannot hold the stated level: the test is taken at its reading, accepted like any climb-detector lowering (HR_FIRED) */
+        w->fire_pending = true;
+        w->t_fire_c = fminf(w->last_good_c[zf], w->t_test_c);
+    }
 }
 
 static AZ_NOINLINE void az_enter_settle(az_ws_t *w, float t_c, bool fired)
