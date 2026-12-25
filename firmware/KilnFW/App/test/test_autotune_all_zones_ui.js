@@ -400,15 +400,18 @@ assert(/azStartWarn = azStartWarning\(t\); window\.kcRunStarted\(azStartWarn/.te
   }
 }
 { // ATBOUND rule FB: every zone carries relay_fallback, the run carries relay_skipped (saveable on request): one plain note, never the "relay did not run" one
-  const FB = 'The relay test gave gains outside the safe range, so these gains come from the hold measurement only. They are gentler. Save them if you want to use them.';
+  const FB = 'The relay test gave gains outside the safe range for at least one zone, so all zones use gains from the hold measurement only. They were not cross-checked by the relay test and can be less accurate. Save them if you want to use them.';
   const fbRes = [0, 1, 2].map(function (z) { return { zone: z, kind: 'skipped', kp: 0.01 + z / 1000, ti_s: 3000, flag_names: ['relay_fallback', 'tangent_l'] }; });
   const mkf = function (over, res) { return az.parse(Object.assign({}, st, { az_flags: 1, az_save_on_request: true, az_flag_names: ['dwell_done', 'relay_done', 'relay_skipped'], az_result: res || fbRes }, over || {})); };
   const q = mkf();
+  const plain0 = function () { return mkf({}, fbRes.map(function (r) { return Object.assign({}, r, { flag_names: ['tangent_l'] }); })); };
   assert(az.FBNOTE === FB, 'FB: the page note is the agreed wording');
   assert(az.sor(q) && az.flagLine(q) === FB && az.accEn(q, false, false) === true && az.isFlagged(q) === false, 'FB: the fall-back result shows its own note and offers Save');
   assert(!/relay_fallback|relay_skipped|skipped|flag/i.test(FB) && !/relay step did not run/.test(az.flagLine(q)), 'FB: plain words, no flag names, not the relay-did-not-run note');
   assert(az.nar(q, q.results[0]) === '', 'FB: no "cannot be accepted" reason beside the gains');
   assert(az.html(q, function (s) { return s; }).indexOf('relay_fallback') >= 0, 'FB: the zone table lists the flag');
+  assert(az.html(q, function (s) { return s; }).indexOf('from the hold only (relay gains out of bounds)') >= 0 && az.html(q, function (s) { return s; }).indexOf('SIMC, no relay') < 0, 'FB: the result table names the fall-back zone as from the hold only, not as a relay-skipped one');
+  assert(az.html(plain0(), function (s) { return s; }).indexOf('SIMC, no relay (flagged)') >= 0, 'FB: a plain skipped zone keeps its own label');
   const plain = mkf({}, fbRes.map(function (r) { return Object.assign({}, r, { flag_names: ['tangent_l'] }); }));
   assert(az.flagLine(plain) === az.SORNOTE, 'FB: without the zone flag the generic saveable note shows (older firmware)');
   const unk = mkf({ az_flag_names: ['dwell_done', 'relay_skipped', 'some_future_flag'] }, fbRes.map(function (r) { return Object.assign({}, r, { flag_names: ['relay_fallback', 'some_future_flag_z'] }); }));

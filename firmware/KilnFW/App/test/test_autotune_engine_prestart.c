@@ -60,7 +60,8 @@ static bool s_az_relay_test_on = true;
 #define AZ_RELAY_ENABLED() (s_az_relay_test_on)
 /* The snapshot tests have no candle-ramp tangent: the SIMC dead time comes from this hook (150 s, a kiln-like value; 0 = no L at all). */
 static double s_e3p_l_ovr = 150.0;
-#define AZ_RES_L_OVERRIDE_S(w, k) (s_e3p_l_ovr)
+static int s_fb_bad_zone = -1; /* ATBOUND rule FB test: one zone's no-relay dead time is 10 s (under the 30 s floor: NO_L), the others keep s_e3p_l_ovr */
+#define AZ_RES_L_OVERRIDE_S(w, k) ((int)(k) == s_fb_bad_zone ? 10.0 : s_e3p_l_ovr)
 static double s_e3u_tan_ovr = 0.0; /* E3u: the cold tangent L the no-relay rule sees when no L is injected */
 #define AZ_RES_TANGENT_OVERRIDE_S(w, k) (s_e3u_tan_ovr)
 /* E3p MED-C: the dead time the up-front relay-period prediction assumes (a huge value turns the prediction off for a test that runs the relay on long windows). */
@@ -83,6 +84,7 @@ static int s_rel_n;
 #include "../drivers/control/autotune_engine_allzones_guard.c"
 #include "../drivers/control/autotune_engine_allzones_relay.c"
 #include "../drivers/control/autotune_engine_allzones_accept.c"
+#include "../drivers/control/autotune_az_result_ok.h"
 /* E5: the atomic commit itself is tested in test_autotune_az_accept.c; here it is a recorder. */
 static int s_e5_commit_calls;
 static az_accept_plan_t s_e5_plan;
@@ -13362,8 +13364,16 @@ static void test_e3p_result(void)
             f->flags = run0;
             f->dw_w[2] = w2;
             f->dw_w[0] = w2 * 10.0;
+            for (int z = 0; z < 3; z++) f->l_meas[z] = 111.0f + (float)z;
             az_result_build(f, true);
             TEST_CHECK(f->rs[0].kind == AUTOTUNE_AZ_RES_SKIPPED && f->rs[1].kind == AUTOTUNE_AZ_RES_SKIPPED && f->rs[2].kind == AUTOTUNE_AZ_RES_SKIPPED && (f->rs[1].flags & fbf) != 0u, "FB: a zone 0 out of bounds triggers the same fall-back for all zones");
+            TEST_CHECK(f->rs[0].l_meas_s == 111.0f && f->rs[1].l_meas_s == 112.0f && f->rs[2].l_meas_s == 113.0f, "FB: the measured dead time l_meas_s is carried into the rebuilt zones");
+            {   /* every rebuilt zone is storable (Accept's pass 1), the run is saveable on request */
+                bool st = true;
+                for (int z = 0; z < 3; z++) st = st && autotune_az_result_storable_inl(&f->rs[z]);
+                TEST_CHECK(st, "FB: every fall-back zone passes autotune_az_result_storable_inl");
+            }
+            for (int z = 0; z < 3; z++) f->l_meas[z] = 0.0f;
             /* the dwell did not soak: the relay alone stood behind the result, the zone stays refused, the other zones keep their relay result, no fall-back */
             e3p_synth_relay(f, K, tau, L, 0.54, 0.1, 1.0);
             f->flags = run0 | AUTOTUNE_AZ_FLAG_NOT_SOAKED;
@@ -13373,12 +13383,47 @@ static void test_e3p_result(void)
             TEST_CHECK(f->rs[2].kind == AUTOTUNE_AZ_RES_REFUSED && (f->rs[2].flags & AUTOTUNE_AZ_RF_BOUNDS) != 0u && f->rs[0].kind == AUTOTUNE_AZ_RES_FULL && f->rs[1].kind == AUTOTUNE_AZ_RES_FULL &&
                            ((f->rs[0].flags | f->rs[1].flags | f->rs[2].flags) & fbf) == 0u && (f->flags & AUTOTUNE_AZ_FLAG_RELAY_SKIPPED) == 0u,
                        "FB: not soaked, zone 2 out of bounds: stays REFUSED (gains_out_of_bounds), no fall-back, no run flag, the relay zones keep their result");
-            /* a zone refused for another reason (a reach stop ends the run before any result) never triggers it */
+            /* a reach stop is refused up front (az_res_refusal returns first): it never reaches the fall-back */
             e3p_synth_relay(f, K, tau, L, 0.54, 0.1, 1.0);
             f->flags = run0 | AUTOTUNE_AZ_FLAG_REACH_STOP;
             az_result_build(f, true);
             TEST_CHECK(f->rs[0].kind == AUTOTUNE_AZ_RES_REFUSED && (f->rs[0].flags & AUTOTUNE_AZ_RF_REF_REACH) != 0u && ((f->rs[0].flags | f->rs[1].flags | f->rs[2].flags) & fbf) == 0u && (f->flags & AUTOTUNE_AZ_FLAG_RELAY_SKIPPED) == 0u,
-                       "FB: a zone refused for another reason (reach stop) never triggers the fall-back");
+                       "FB: a reach stop never reaches the fall-back (refused up front, no flag, no run flag)");
+            {   /* partial failure: zone 2 out of bounds (the trigger) and zone 1's hold-only set refused alone (its dead time 10 s: NO_L): every zone keeps its relay result */
+                az_ws_t *ref = e3p_copy(f);
+                e3p_synth_relay(ref, K, tau, L, 0.54, 0.1, 1.0);
+                ref->flags = run0 | AUTOTUNE_AZ_FLAG_NOT_SOAKED; /* the same relay result without the fall-back (not soaked: refused on bounds, no rebuild) */
+                ref->dw_w[2] = w2 * 10.0;
+                az_result_build(ref, true);
+                e3p_synth_relay(f, K, tau, L, 0.54, 0.1, 1.0);
+                f->flags = run0;
+                f->dw_w[0] = w2;
+                f->dw_w[2] = w2 * 10.0;
+                s_fb_bad_zone = 1;
+                az_result_build(f, true);
+                s_fb_bad_zone = -1;
+                bool keep_ok = ref->rs[2].kind == AUTOTUNE_AZ_RES_REFUSED && (f->flags & AUTOTUNE_AZ_FLAG_RELAY_SKIPPED) == 0u && f->flags == run0;
+                for (int z = 0; z < 3; z++) {
+                    const az_result_t *a = &f->rs[z], *b = &ref->rs[z];
+                    keep_ok = keep_ok && a->kind == b->kind && (a->flags & fbf) == 0u && (a->flags | AUTOTUNE_AZ_RF_LOW_CONF) == (b->flags | AUTOTUNE_AZ_RF_LOW_CONF) &&
+                              ((isnan(a->kp) && isnan(b->kp)) || a->kp == b->kp) && ((isnan(a->ti_s) && isnan(b->ti_s)) || a->ti_s == b->ti_s);
+                }
+                keep_ok = keep_ok && f->rs[0].kind == AUTOTUNE_AZ_RES_FULL && f->rs[1].kind == AUTOTUNE_AZ_RES_FULL && f->rs[2].kind == AUTOTUNE_AZ_RES_REFUSED;
+                TEST_CHECK(keep_ok, "FB: zone 2 out of bounds and zone 1's hold-only set refused alone (NO_L): every zone keeps its relay result as before (kinds, gains, flags), no relay_fallback, no RELAY_SKIPPED");
+                free(ref);
+            }
+            {   /* a one-zone run (nz = 1), its relay result out of bounds, the dwell soaked: falls back the same */
+                az_ws_t *o1 = e3p_copy(f);
+                o1->nz = 1;
+                e3p_synth_relay(o1, K, tau, L, 0.54, 0.1, 1.0);
+                o1->flags = run0;
+                o1->dw_w[0] = w2 * 10.0;
+                az_result_build(o1, true);
+                TEST_CHECK(o1->rs[0].kind == AUTOTUNE_AZ_RES_SKIPPED && (o1->rs[0].flags & fbf) != 0u && (o1->flags & AUTOTUNE_AZ_FLAG_RELAY_SKIPPED) != 0u && (o1->flags & AUTOTUNE_AZ_FLAG_RELAY_DONE) != 0u &&
+                               isfinite(o1->rs[0].kp) && o1->rs[0].kp > 0.0f && autotune_az_result_storable_inl(&o1->rs[0]),
+                           "FB: a one-zone run with its relay result out of bounds and a soaked dwell falls back (SKIPPED, relay_fallback, RELAY_SKIPPED, storable)");
+                free(o1);
+            }
             /* the hold-only set is refused too (every kp over the bound): the relay result stays as it was, never a mix */
             e3p_synth_relay(f, K, tau, L, 0.54, 0.1, 1.0);
             f->flags = run0;
@@ -14582,6 +14627,30 @@ static void test_e5_accept_wrapper(void)
         e5_make_done();
         s_at.az_flags = base | AUTOTUNE_AZ_FLAG_RELAY_SKIPPED | AUTOTUNE_AZ_FLAG_NOT_SOAKED;
         TEST_CHECK(!autotune_engine_accept_allzones(&r) && r.status == AZ_ACC_NOT_ACCEPTABLE && r.blocked_flags == AUTOTUNE_AZ_FLAG_RELAY_SKIPPED && s_e5_commit_calls == 0, "atrelay: relay-skipped with a not-soaked dwell is blocked");
+        {   /* ATBOUND rule FB: the full server Accept of a fall-back result (RELAY_DONE | RELAY_SKIPPED | DWELL_DONE): never without the on-request conditions, stored with them */
+            const uint32_t fbrun = base | AUTOTUNE_AZ_FLAG_RELAY_DONE | AUTOTUNE_AZ_FLAG_RELAY_SKIPPED;
+            for (int v = 0; v < 3; v++) {
+                e5_make_done();
+                for (int z = 0; z < 3; z += 2) {
+                    s_at.az_res[z].kind = AUTOTUNE_AZ_RES_SKIPPED;
+                    s_at.az_res[z].flags = AUTOTUNE_AZ_RF_RELAY_FALLBACK | AUTOTUNE_AZ_RF_TANGENT_L;
+                    s_at.az_res[z].kp = 0.02f + 0.01f * (float)z;
+                    s_at.az_res[z].ti_s = 3000.0f;
+                    s_at.az_res[z].k = 20.0f; s_at.az_res[z].tau_s = 3000.0f; s_at.az_res[z].l_s = 150.0f;
+                }
+                s_at.az_flags = v == 0 ? fbrun & ~AUTOTUNE_AZ_FLAG_DWELL_DONE : (v == 1 ? fbrun | AUTOTUNE_AZ_FLAG_NOT_SOAKED : fbrun);
+                if (v < 2) {
+                    TEST_CHECK(!autotune_az_flags_save_on_request(s_at.az_flags) && !autotune_engine_accept_allzones(&r) && r.status == AZ_ACC_NOT_ACCEPTABLE && s_e5_commit_calls == 0 && s_at.state == AUTOTUNE_ENGINE_DONE,
+                               v == 0 ? "FB accept: a fall-back result without a dwell is refused (not saveable on request), nothing stored" : "FB accept: a fall-back result on a dwell that did not soak is refused, nothing stored");
+                } else {
+                    TEST_CHECK(autotune_az_result_storable_inl(&s_at.az_res[0]) && autotune_az_result_storable_inl(&s_at.az_res[2]) && autotune_az_flags_save_on_request(s_at.az_flags) && s_e5_commit_calls == 0 && s_at.state == AUTOTUNE_ENGINE_DONE,
+                               "FB accept: a fall-back result is storable and saveable on request, and not stored until the owner asks");
+                    TEST_CHECK(autotune_engine_accept_allzones(&r) && r.status == AZ_ACC_OK && r.zones_written == 2 && s_e5_commit_calls == 1 && s_e5_plan.res[0].kp == 0.02f && s_e5_plan.res[2].kp == 0.04f && s_at.state == AUTOTUNE_ENGINE_IDLE,
+                               "FB accept: on request the fall-back result is stored (the tuned zones, the fall-back gains)");
+                }
+            }
+            e5_make_done(); /* keep the harness state as the following blocks expect it */
+        }
         for (size_t i = 0; i < 13u; i++) { /* every other blocker, with relay-skipped (and with relay-time): blocked, nothing committed, named */
             static const uint32_t other[13] = {AUTOTUNE_AZ_FLAG_REACH_STOP, AUTOTUNE_AZ_FLAG_TEST_STOP, AUTOTUNE_AZ_FLAG_DWELL_NONE, AUTOTUNE_AZ_FLAG_CP_STOP, AUTOTUNE_AZ_FLAG_HOLD_REFUSED,
                                                AUTOTUNE_AZ_FLAG_RELAY_BLOCKED, AUTOTUNE_AZ_FLAG_RELAY_SHORT, AUTOTUNE_AZ_FLAG_RELAY_LIMIT, AUTOTUNE_AZ_FLAG_RELAY_WINDOW,

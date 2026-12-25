@@ -1742,7 +1742,9 @@ static AZ_NOINLINE void az_res_full(az_ws_t *w, bool secant)
  * SAVEABLE ON REQUEST (the owner presses Save; never automatic). Zones are never mixed (no relay-tuned zone beside hold-only zones): Accept is all or nothing
  * and the relay is one measurement for the whole kiln. When the hold did not soak, the relay alone stood behind the result and nothing changes (refused).
  * When the hold-only set refuses any zone itself (no dead time, loop too weak, out of bounds), the original relay result is kept untouched. Only called after a
- * valid relay fit (az_res_full). The relay's own Ku and Tu stay in the result (information). */
+ * valid relay fit (az_res_full). The relay's own Ku and Tu stay in the result (information).
+ * An older build or a cached page shows the generic relay-skipped note for a fall-back result. rl_fast may carry NO_RELAY_FIT and RELAY_WINDOW (extra) into
+ * the rebuilt zones, which keeps the run blocked as before. */
 static AZ_NOINLINE void az_res_fallback(az_ws_t *w, uint32_t extra)
 {
     if (w->flags & AUTOTUNE_AZ_FLAG_NOT_SOAKED) return;
@@ -1750,8 +1752,8 @@ static AZ_NOINLINE void az_res_fallback(az_ws_t *w, uint32_t extra)
     for (uint8_t k = 0; k < w->nz; k++)
         if (w->rs[k].kind == AUTOTUNE_AZ_RES_REFUSED && (w->rs[k].flags & AUTOTUNE_AZ_RF_BOUNDS)) any_bounds = true;
     if (!any_bounds) return;
-    az_result_t keep[AAZ_MAX_ZONES];
-    memcpy(keep, w->rs, sizeof(keep));
+    az_result_t *const keep = w->rs_keep; /* PSRAM workspace: no stack cost for the copy */
+    memcpy(keep, w->rs, sizeof(w->rs));
     bool ok = true;
     for (uint8_t k = 0; k < w->nz; k++) {
         const float lm = keep[k].l_meas_s;
@@ -1764,7 +1766,7 @@ static AZ_NOINLINE void az_res_fallback(az_ws_t *w, uint32_t extra)
         w->rs[k].tu_s = (float)w->rs_tu;
     }
     if (!ok) {
-        memcpy(w->rs, keep, sizeof(keep));
+        memcpy(w->rs, keep, sizeof(w->rs));
         return;
     }
     w->flags |= AUTOTUNE_AZ_FLAG_RELAY_SKIPPED; /* no relay result is used for the gains (RELAY_DONE stays set): saveable on request */

@@ -1451,6 +1451,7 @@ typedef struct az_ws {
     aaz_relay_levels_t rl_lv;
     /* E3p: the result under construction (az_result_build, exit funnel only), the relay fit and the matched common FOPDT, the cold-start readings for the tangent L */
     az_result_t rs[AAZ_MAX_ZONES];
+    az_result_t rs_keep[AAZ_MAX_ZONES];     /* ATBOUND rule FB: the relay result kept while the hold-only set is tried (PSRAM, not the task stack) */
     aaz_relay_fit_t rs_rf;
     aaz_fopdt_t rs_fc;
     double   rs_ku, rs_tu;

@@ -102,6 +102,13 @@ const J = JSON.stringify;
     assert(m.accept && m.discard && m.text.indexOf(NOTE) >= 0 && !/Accept is unavailable/.test(m.text) && /not saved/.test(m.text), 'atrelay: saveable on request: note shown, Accept offered');
     m = run('rcModel(' + J(mkr(['dwell_done', 'relay_skipped', 'relay_time'])) + ',null,false,false)');
     assert(m.accept && m.text.indexOf(NOTE) >= 0, 'atrelay: relay_time also');
+    { // ATBOUND rule FB: a fall-back result (zone flag relay_fallback) shows its own note, a plain relay-skipped one does not
+      const FBN = 'The relay test gave gains outside the safe range for at least one zone, so all zones use gains from the hold measurement only. They were not cross-checked by the relay test and can be less accurate. Save them if you want to use them.';
+      m = run('rcModel(' + J(mkr(['dwell_done', 'relay_done', 'relay_skipped'], { az_result: [{ zone: 0, kind: 'skipped', kp: 5, ti_s: 100, flag_names: ['relay_fallback', 'tangent_l'] }] })) + ',null,false,false)');
+      assert(m.accept && m.text.indexOf(FBN) >= 0 && m.text.indexOf('The relay step did not run') < 0, 'FB: a fall-back result shows the fall-back note, not the relay-did-not-run note');
+      m = run('rcModel(' + J(mkr(['dwell_done', 'relay_skipped'])) + ',null,false,false)');
+      assert(m.accept && m.text.indexOf(FBN) < 0, 'FB: a plain relay-skipped result shows no fall-back note');
+    }
     m = run('rcModel(' + J(AZ_OK) + ',null,false,false)');
     assert(m.accept && m.text.indexOf('The relay step did not run') < 0, 'atrelay: an accepted result shows no note');
     m = run('rcModel(' + J(mkr(['dwell_done', 'relay_skipped', 'relay_limit'])) + ',null,false,false)');
