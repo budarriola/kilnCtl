@@ -662,7 +662,7 @@ static void m1_trace_checks(const m1_out_t *o, const char *what)
         if (ph == AZ_P_SETTLE && settle_at == 0) settle_at = (unsigned)i;
         if (ph == AZ_P_DWELL && dwell_at == 0) dwell_at = (unsigned)i;
         if (row[i].duty[0] > 0u) duty_seen = 1;
-        TEST_CHECK(row[i].duty[0] <= 255u, "duty byte");
+        /* no bound check on the duty byte: it is a uint8_t (the mean delivered duty scaled to 0..255), every value is legal, so a "<= 255" check is always true; the real check is duty_seen below */
     }
     snprintf(m, sizeof(m), "%s: a change marker at every phase or segment change, phases never go back", what);
     TEST_CHECK(changes_ok && in_order, m);
@@ -1329,6 +1329,7 @@ static void case_atfit_slow_loops(void)
 }
 
 /* E3o: the relay phase on the real engine against a harness-owned plant (plan cases 3, 6, 8, 15). */
+static void atswrev_setenv(const char *k, const char *v);
 static void case_e3o_relay(void)
 {
     TEST_SECTION("E3o relay phase: hand-over gap, per-zone guards, load cap");
@@ -1365,6 +1366,30 @@ static void case_e3o_relay(void)
     printf("  e3o cap 2: %d relay ticks, max on %d, flags 0x%05X state %d reason \"%.70s\"\n", o.relay_ticks, o.max_on, (unsigned)o.flags, (int)o.state, o.reason);
     s_m1_cap = 0u;
     s_m1_window_ms = 0.0f;
+
+    {   /* the long-warm-up twin of the cap-2 case (KILN_M1_LONGWARM, the 1 h candle hold runs in full): the capped relay at a 300 s heater window must still finish FULL. The default (settle-ended) warm-up of the case above
+         * ends this row in RELAY_WINDOW and QUICK (a relay period over the window limit); the short hold of the settle-ended run changes where the relay starts, so this path lost its coverage when the hold became settle-ended */
+        s_m1_cap = 2u;
+        s_m1_window_ms = 300000.0f;
+        atswrev_setenv("KILN_M1_LONGWARM", "1");
+        m1_run("big_uncoupled", NULL, 16 * 3600 + 600, &o);
+        atswrev_setenv("KILN_M1_LONGWARM", NULL);
+        s_m1_cap = 0u;
+        s_m1_window_ms = 0.0f;
+        m1_common(&o, "e3o relay cap 2 long warm-up");
+        printf("  e3o cap 2 long warm-up: %d relay ticks, max on %d, flags 0x%05X state %d kinds %d/%d/%d Kp %.4f/%.4f/%.4f Ti %.1f/%.1f/%.1f reason \"%.70s\"\n", o.relay_ticks, o.max_on, (unsigned)o.flags, (int)o.state,
+               (int)o.res[0].kind, (int)o.res[1].kind, (int)o.res[2].kind, (double)o.res[0].kp, (double)o.res[1].kp, (double)o.res[2].kp, (double)o.res[0].ti_s, (double)o.res[1].ti_s, (double)o.res[2].ti_s, o.reason);
+        m1_result_checks(&o, "big_uncoupled cap 2, 300 s windows, long warm-up");
+        /* measured 2026-12-24 (round C): DONE, RELAY_DONE (four settled cycles), FULL on all three zones, Kp 0.69 and Ti 0.97 of the oracle (the same numbers dev gives with its fixed hour) */
+        TEST_CHECK(o.state == AUTOTUNE_ENGINE_DONE && (o.flags & AUTOTUNE_AZ_FLAG_RELAY_DONE) != 0u &&
+                       (o.flags & (AUTOTUNE_AZ_FLAG_RELAY_SHORT | AUTOTUNE_AZ_FLAG_RELAY_SKIPPED | AUTOTUNE_AZ_FLAG_RELAY_BLOCKED | AUTOTUNE_AZ_FLAG_RELAY_LIMIT | AUTOTUNE_AZ_FLAG_RELAY_WINDOW)) == 0u &&
+                       o.res[0].kind == AUTOTUNE_AZ_RES_FULL && o.res[1].kind == AUTOTUNE_AZ_RES_FULL && o.res[2].kind == AUTOTUNE_AZ_RES_FULL,
+                   "cap 2, 300 s windows, long warm-up: the capped relay finishes DONE with RELAY_DONE and a FULL result on every zone (the path the settle-ended warm-up no longer covers)");
+        for (int z = 0; z < 3; z++) {
+            const double kpr = o.res[z].kp / o.kp_or[z], tir = o.res[z].ti_s / o.ti_or[z];
+            TEST_CHECK(kpr >= 0.55 && kpr <= 0.85 && tir >= 0.80 && tir <= 1.20, "cap 2, 300 s windows, long warm-up: the FULL result is near the oracle (Kp 0.55 to 0.85, Ti 0.80 to 1.20 of it; measured 0.69 and 0.97)");
+        }
+    }
 
     {   /* E3p (review HIGH-1): heater windows over 60 s: the delivered boxcar follows the window and the cycles are found on the commanded level */
         static const float k_win_s[] = {45.0f, 75.0f, 90.0f, 120.0f, 150.0f};

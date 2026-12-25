@@ -13190,6 +13190,12 @@ static void test_e3p_result(void)
             const uint8_t s_rel[3] = {0u, 0u, 0u}, s_def[3] = {2u, 0u, 0u}, s_tan_other[3] = {1u, 1u, 0u};
             TEST_CHECK(az_res_borrow_l(l3, s_rel, 3u, 0u) == 0.0 && az_res_borrow_l(l3, s_def, 3u, 0u) == 0.0, "no borrow for a zone with its own relay L or the 60 s default");
             TEST_CHECK(az_res_borrow_l(l3, s_tan_other, 3u, 0u) == 60.0, "a zone that is itself a tangent zone is not a source: only the relay zone (60) counts");
+            {   /* L1 floor: the source zones' relay dead time is often far under the true 30 s (0.1 to 16 s); the borrowed value is never stored under the SIMC floor (30 s) */
+                const double lf1[3] = {589.0, 2.0, 16.0}, lf2[2] = {589.0, 0.1}, lf3[3] = {589.0, 20.0, 60.0}; /* median 9 s, one source 0.1 s, median 40 s (above the floor, unchanged) */
+                TEST_CHECK(az_res_borrow_l(lf1, s3, 3u, 0u) == 30.0, "borrow floor: the median of 2 s and 16 s (9 s) is raised to the 30 s floor");
+                TEST_CHECK(az_res_borrow_l(lf2, s2, 2u, 0u) == 30.0, "borrow floor: a single 0.1 s source is raised to the 30 s floor");
+                TEST_CHECK(az_res_borrow_l(lf3, s3, 3u, 0u) == 40.0, "borrow floor: a median above the floor (40 s) is unchanged");
+            }
         }
         {   /* MED-4: every AUTOTUNE_AZ_RF_* bit is its own single bit, pairwise disjoint */
             static const uint32_t k_rf[] = {AUTOTUNE_AZ_RF_SECANT_K, AUTOTUNE_AZ_RF_TANGENT_L, AUTOTUNE_AZ_RF_L_DEFAULT, AUTOTUNE_AZ_RF_NO_KPRIME, AUTOTUNE_AZ_RF_NO_RELAY_FIT, AUTOTUNE_AZ_RF_BOUNDS, AUTOTUNE_AZ_RF_NO_DWELL,
@@ -13568,10 +13574,10 @@ static void e5_make_done(void)
     s_e5_commit_calls = 0; s_e5_commit_status = AZ_ACC_OK;
     s_stub_profile_running = s_stub_autotune_running = false;
 }
-/* atplan (owner 2026-12-23): the planned lowering at the checkpoint. The independent formula below is the ATLOW study's candidate 2 (the first-leg-scaled estimate). ATCANDLE1: the first leg is modelled with the full 3600 s warm-up hold (the production model does too), which is now the upper bound of the real hold, so a settle-ended hold makes the scaled estimate a little optimistic; the pin below is on that model, not on the hold actually taken. */
+/* atplan (owner 2026-12-23): the planned lowering at the checkpoint. The independent formula below is the ATLOW study's candidate 2 (the first-leg-scaled estimate). The first leg is modelled with the candle dwell time that ran (w->dwell_ticks: the arrival wait plus the hold, uncapped, as production does; ap_ws sets the full hour). A settle-ended hold has a shorter leg and a higher planned level (the M3 block below); the pins use the full hour. */
 static double ap_total_s(const az_ws_t *w, double t_c)
 {
-    const double leg = (120.0 - (double)w->start_c) / (double)w->candle_rate_c_per_hr * 3600.0 + 3600.0 + ((double)w->t_cp_c - 120.0) / (double)fminf(w->rate0_c_per_hr, 240.0f) * 3600.0 + 3300.0;
+    const double leg = (120.0 - (double)w->start_c) / (double)w->candle_rate_c_per_hr * 3600.0 + (double)w->dwell_ticks + ((double)w->t_cp_c - 120.0) / (double)fminf(w->rate0_c_per_hr, 240.0f) * 3600.0 + 3300.0;
     const double rc = fmin((double)w->rate0_c_per_hr, 195.0), be = fmax((double)w->t_cp_c, t_c - 100.0);
     const double climb = (be - (double)w->t_cp_c) / rc * 3600.0 + (t_c - be) / fmin(rc, 150.0) * 3600.0;
     return (double)w->cp_s + ((double)w->cp_s / leg) * (climb + 2700.0 + 5400.0 + 3600.0);
@@ -13765,6 +13771,18 @@ static void test_atplan(void)
             n++;
             if (full > 0.0f && shortened != full) differ++;
             if (shortened < full) lower++;
+        }
+        {   /* a full hold that also waited 12 min for arrival: dwell_ticks 4320 counts the wait, the cp_s measured it, so the leg is longer than the bare hour and the planned level is never HIGHER (the old cap at 3600 dropped the wait for a full hold only) */
+            int wait_differ = 0, wait_higher = 0;
+            for (uint32_t cp = 28000u; cp <= 35000u; cp += 1000u) {
+                ap_ws(&w, 835.0f, 1105.0f, cp, 0.40f);
+                const float full = az_ws_plan_level_c(&w, origin);
+                w.dwell_ticks = 4320u;
+                const float waited = az_ws_plan_level_c(&w, origin);
+                if (full > 0.0f && waited != full) wait_differ++;
+                if (waited > full) wait_higher++;
+            }
+            TEST_CHECK(wait_differ == 8 && wait_higher == 0, "atplan: a full hold with its 12 min arrival wait counted (dwell_ticks 4320) plans a different, never higher level than the bare hour: the hold time is not capped at 3600 s");
         }
         TEST_CHECK(n == 8 && differ == 8 && lower == 0, "atplan: a warm-up hold that ran 15 min plans a different (higher anchored) level than a 60 min one for the same measured checkpoint time (the model leg uses the hold that ran, not 3600 s)");
     }

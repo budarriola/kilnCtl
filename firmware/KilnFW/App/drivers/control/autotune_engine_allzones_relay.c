@@ -1617,7 +1617,7 @@ static AZ_NOINLINE double az_res_kp_pick(double kp_tl, double kp_s, double kp_d,
 }
 
 /* G1QUICK-adjacent rule C (ATSWING2 study section 9): a zone whose dead time is the cold-start tangent (src 1) while at least one other zone's relay-measured dead time (src 0) is under a third of it
- * takes the median of the OTHER zones' relay dead times (mean of the two middle ones for an even count). Returns 0 when the rule does not apply (a one-zone run, a relay or default L, no other zone
+ * takes the median of the OTHER zones' relay dead times (mean of the two middle ones for an even count), floored at AZ_RES_L_FLOOR_S. Returns 0 when the rule does not apply (a one-zone run, a relay or default L, no other zone
  * under a third). The tangent carries the tube lag at ambient (581-590 s against 27-30 s true on the runs that showed it); the other zones' relay L is the dead time at the test temperature. */
 static double az_res_borrow_l(const double *l_s, const uint8_t *src, uint8_t nz, uint8_t k)
 {
@@ -1637,7 +1637,8 @@ static double az_res_borrow_l(const double *l_s, const uint8_t *src, uint8_t nz,
         while (j > 0 && v[j - 1] > x) { v[j] = v[j - 1]; j--; }
         v[j] = x;
     }
-    return (n & 1u) ? v[n / 2u] : 0.5 * (v[n / 2u - 1u] + v[n / 2u]);
+    const double med = (n & 1u) ? v[n / 2u] : 0.5 * (v[n / 2u - 1u] + v[n / 2u]);
+    return med < AZ_RES_L_FLOOR_S ? AZ_RES_L_FLOOR_S : med; /* the source zones' relay dead time is often 0.1 to 16 s against about 30 s true: never store a borrowed L under the SIMC floor */
 }
 
 /* The relay result: TL gains per zone from the matched common ultimate point, L per zone from its own phase point. */

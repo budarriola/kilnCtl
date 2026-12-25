@@ -460,7 +460,7 @@ static void test_az_status(void)
             r->alpha = r->beta = r->ku = r->kp = -1.23456e-30f; r->w = -9.9999f;
         }
         get(autotune_status_get_handler);
-        TEST_CHECK(s_reply_len > 3000 && s_reply_len < 5000, "the worst case fits the 5120 B buffer with margin (printed below)");
+        TEST_CHECK(s_reply_len > 3000 && s_reply_len < (size_t)DASHBOARD_AUTOTUNE_STATUS_BUF_SIZE - 512u, "the worst case fits the status buffer with at least 512 B of margin (printed below)");
         printf("  worst-case status JSON: %d of %d B\n", (int)s_reply_len, (int)DASHBOARD_AUTOTUNE_STATUS_BUF_SIZE);
         TEST_CHECK(s_reply[0] == '{' && s_reply[s_reply_len - 1] == '}' && strstr(s_reply, "\"az_result\":[") != NULL, "still one closed JSON object with the result block");
         TEST_CHECK(strstr(s_reply, "{\"zone\":2,") != NULL && strstr(s_reply, "\"ff_l_s\":-99999.9}]") != NULL, "all three zones are complete: the last field of the last zone is there");
