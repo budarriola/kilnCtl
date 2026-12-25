@@ -15998,6 +15998,7 @@ static void test_wzr_executor(void)
 
     // The cap bounds the hold-back: 1 % of planned (about 12 min).
     wzr_make_run(&ex, 1200.0f, 1160.0f);
+    s_exec.target_c = ex.target_c; /* WZNOTE: zone_commanded_setpoint_c reads the live executor's target */
     const int t_cap = wzr_run_until_release(&ex, true, 1, 40000);
     TEST_CHECK(t_cap > 0 && t_cap < t_em && ex.wzr.reason == WZR_CAP, "a small stretch_max_pct releases earlier, by the cap");
     TEST_CHECK(ex.wzr.short_c[1] == 40 && ex.wzr.short_c[0] == 0 && ex.wzr.short_c[2] == 0, "WZNOTE: a release by the CAP records the shortfall too (1200 - 1160 = 40 C)");
