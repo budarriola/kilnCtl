@@ -4624,6 +4624,14 @@ static const at_out_t *atsw_pin_run(const char *ctot, const char *bias, int vari
 static void atsw_id_print(const char *tag, const at_out_t *a);
 /* R4 (coordinator ruling 2026-12-24, review M2): the stored result against the oracle. A FULL result: Kp 0.30 to 0.70 and Ti 0.60 to 1.50 of the oracle (measured 0.37 to 0.56 and 0.76 to 1.25 over 74 runs);
  * a row that ends QUICK is pinned as a QUICK result (a G1QUICK row: low Kp, very long Ti, ratios in the note at the call). expect_kind: AUTOTUNE_AZ_RES_FULL or AUTOTUNE_AZ_RES_QUICK. */
+/* the R4 ruling bounds (Kp 0.30 to 0.70, Ti 0.60 to 1.50 of the oracle): the four healthy default rows measure Kp 0.37 to 0.44 and Ti 0.99 to 1.24, well inside, so the bounds are also pinned on synthetic ratios
+ * (atsw_ratio_bounds_selfcheck) or a mutated bound inside the wide margin could never fail a real row */
+static bool atsw_ratio_ok(double kpr, double tir) { return kpr >= 0.30 && kpr <= 0.70 && tir >= 0.60 && tir <= 1.50; }
+static void atsw_ratio_bounds_selfcheck(void)
+{
+    TEST_CHECK(atsw_ratio_ok(0.30, 0.60) && atsw_ratio_ok(0.70, 1.50) && atsw_ratio_ok(0.50, 1.00) && atsw_ratio_ok(0.65, 1.45) && atsw_ratio_ok(0.35, 0.65), "atswing2: R4 ratio bounds accept the edges and the inside (Kp 0.30 to 0.70, Ti 0.60 to 1.50)");
+    TEST_CHECK(!atsw_ratio_ok(0.29, 1.00) && !atsw_ratio_ok(0.71, 1.00) && !atsw_ratio_ok(0.50, 0.59) && !atsw_ratio_ok(0.50, 1.51), "atswing2: R4 ratio bounds refuse a value just outside each edge");
+}
 static void atsw_pin_healthy(const char *what, const char *ctot, const char *bias, float t_test, unsigned expect_kind)
 {
     const at_out_t *a = atsw_pin_run(ctot, bias, 2, t_test, NULL, NULL);
@@ -4638,7 +4646,7 @@ static void atsw_pin_healthy(const char *what, const char *ctot, const char *bia
         TEST_CHECK((unsigned)r->kind == expect_kind, m);
         if (expect_kind == AUTOTUNE_AZ_RES_FULL) {
             snprintf(m, sizeof(m), "atswing2: %s, %.0f C, zone %d: stored Kp %.2f of the oracle (0.30 to 0.70) and Ti %.2f (0.60 to 1.50)", what, (double)t_test, z, kpr, tir);
-            TEST_CHECK(kpr >= 0.30 && kpr <= 0.70 && tir >= 0.60 && tir <= 1.50, m);
+            TEST_CHECK(atsw_ratio_ok(kpr, tir), m);
         }
     }
 }
@@ -4673,6 +4681,7 @@ static void atsw_pin_dead_noisy(float noise_c, const char *want_check)
 static void atswing_default_pins(void)
 {
     printf("\n## atswing2 pins (healthy slow-bottom kilns finish; drifting thermocouples are ended)\n");
+    atsw_ratio_bounds_selfcheck();
     atsw_pin_healthy("33000 J/C, bottom bias 0.03", "33000", "0.03,0.7161,0.9502", 1100.0f, AUTOTUNE_AZ_RES_FULL);
     atsw_pin_healthy("33000 J/C, bottom bias 0.045", "33000", "0.045,0.7161,0.9502", 1100.0f, AUTOTUNE_AZ_RES_FULL);
     atsw_pin_healthy("33000 J/C, bottom bias 0.06", "33000", "0.06,0.7161,0.9502", 1000.0f, AUTOTUNE_AZ_RES_FULL);
