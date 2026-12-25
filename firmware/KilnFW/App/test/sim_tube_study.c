@@ -301,6 +301,8 @@ static struct { double t; int ph; } s_phl[32];
 static int s_phl_n, s_phl_last = -99;
 static void ph_note(double t, int ph) { if (ph != s_phl_last && s_phl_n < 32) { s_phl[s_phl_n].t = t, s_phl[s_phl_n].ph = ph, s_phl_n++; } s_phl_last = ph; }
 static int (*s_phase_fn)(void); /* the engine's all-zones phase (-1 none); set once the engine is included */
+static void (*s_bd_fn)(double t_s); /* AT-BUDGETDEAD (test code only): KILN_TUBE_BDTL=t0,t1 prints the weak-or-dead detector's inputs every 30 s inside [t0,t1]; set once the engine is included */
+static double s_bd_t0, s_bd_t1;
 static void (*s_kp_fn)(double t_s); /* AT-HEADROOM P4-PRE (test code only): KILN_TUBE_KP=1 prints the engine's own per-zone k' values every 5 min; set once the engine is included */
 static float s_rl_lead_max;         /* its maximum over the relay phase of this bring-up */
 static float robust_h(const float *ring, int pos, int n)
@@ -489,6 +491,7 @@ static void guard_trace(void *vctx, float t_s, const float sp[SFE_MAX_ZONES], co
                    duty[0], duty[1], duty[2], g->st ? g->st->zone[0].sensor_node_c : NAN, g->st ? g->st->zone[1].sensor_node_c : NAN, g->st ? g->st->zone[2].sensor_node_c : NAN);
     }
     if (s_kp_fn && ((long)t_s % 300) == 0) s_kp_fn((double)t_s);
+    if (s_bd_fn && t_s >= s_bd_t0 && t_s <= s_bd_t1 && ((long)t_s % 30) == 0) s_bd_fn((double)t_s);
     if (s_phase_fn && s_phase_fn() == 4 /* AZ_P_DWELL */) {
         double mr = 0.0, mc = 0.0;
         for (int i = 0; i < g->nz; i++) mr += raw[i], mc += rd[i];
@@ -945,6 +948,26 @@ static void tube_kp_dump(double t_s)
     printf("\n");
 }
 
+/* AT-BUDGETDEAD (test code only, KILN_TUBE_BDTL=t0,t1): the level (T_test), the budget flag, fire_pending, the in-phase count and per zone the detector's window inputs
+ * (mean reading, mean commanded and delivered duty, 10 min slope in C/min, the fall and pinned counters). */
+static void tube_bd_dump(double t_s)
+{
+    if (!(s_at.state == AUTOTUNE_ENGINE_ALLZONES && s_at.az_ws)) return;
+    const az_ws_t *w = s_at.az_ws;
+    printf("    BD t=%.0f ph %d t_test %.1f t_fire %.1f budget %d fire_pend %d inph %u cw_n %u |", t_s, (int)w->ph, (double)w->t_test_c, (double)w->t_fire_c,
+           (w->flags & AUTOTUNE_AZ_FLAG_T_TEST_BUDGET) ? 1 : 0, w->fire_pending ? 1 : 0, (unsigned)w->gd_inph, (unsigned)w->cw_n);
+    for (int k = 0; k < NZ; k++) {
+        double st = 0.0, sd = 0.0, sc = 0.0, sx = 0.0;
+        const double n = (double)AZ_WIN_N, xm = 0.5 * (n - 1.0);
+        for (unsigned j = 0; j < AZ_WIN_N; j++) {
+            const unsigned src = (w->cw_pos + j) % AZ_WIN_N;
+            st += w->cw_t[k][src], sd += w->cw_d[k][src], sc += w->cw_c[k][src], sx += ((double)j - xm) * w->cw_t[k][src];
+        }
+        printf(" z%d tm %.1f uc %.3f ud %.3f slope %.3f fall %u pin %u |", k, st / n, sc / n, sd / n, sx / (n * (n * n - 1.0) / 12.0) / (double)AAZ_GB_SAMPLE_S * 60.0, (unsigned)w->gd_fall[k], (unsigned)w->gd_pin[k]);
+    }
+    printf("\n");
+}
+
 static void m1_finish(void)
 {
     for (int k = 0; k < 200 && s_at.state == AUTOTUNE_ENGINE_ALLZONES; k++) {
@@ -1017,6 +1040,8 @@ static void run_autotune(int ci)
     s_m1_relay = getenv("KILN_TUBE_NORELAY") == NULL; /* kilnmodel round 5b (default off): the dwell-only set of this plant, the relay step skipped */
     s_phase_fn = tube_phase;
     s_kp_fn = getenv("KILN_TUBE_KP") ? tube_kp_dump : NULL;
+    s_bd_fn = NULL;
+    if (getenv("KILN_TUBE_BDTL") && sscanf(getenv("KILN_TUBE_BDTL"), "%lf,%lf", &s_bd_t0, &s_bd_t1) == 2) s_bd_fn = tube_bd_dump;
     g_m1_relay_tick_hook = tube_relay_tick; /* the relay phase runs on the harness plant: the trace is not called there */
     s_rl_lead_max = 0.0f;
     s_phl_n = 0, s_phl_last = -99;
