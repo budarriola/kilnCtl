@@ -1,0 +1,103 @@
+POWER CHECK (kWh over the log): commanded duty x I_hot x 240 V 23.43, relay_on snapshots x I_hot x 240 V 22.40, sum of sampled amps x 240 V 23.15, sampled power_w 19.50
+POWER CHECK total duty power     0- 1500 W: n  791  duty-based     89 W  relay_on     18 W  amps-sum     41 W  power_w     48 W  power_w / duty-based 0.53
+POWER CHECK total duty power  1500- 3000 W: n  810  duty-based   2023 W  relay_on   1668 W  amps-sum   1861 W  power_w   1103 W  power_w / duty-based 0.55
+POWER CHECK total duty power  3000- 5000 W: n   14  duty-based   3968 W  relay_on   3639 W  amps-sum   4322 W  power_w   2196 W  power_w / duty-based 0.55
+POWER CHECK total duty power  5000- 7000 W: n  153  duty-based   6044 W  relay_on   6044 W  amps-sum   6231 W  power_w   4941 W  power_w / duty-based 0.82
+POWER CHECK total duty power  7000- 9000 W: n  621  duty-based   8445 W  relay_on   8462 W  amps-sum   8525 W  power_w   7876 W  power_w / duty-based 0.93
+FIT 1 (training bins only; hold-out reported)
+FITSTART cost 8367209.71 rms 65.555 C over 1947 residuals
+FITSTART cost 65749232.48 rms 183.765 C over 1947 residuals
+FITSTART cost 78944093.22 rms 201.362 C over 1947 residuals
+FITSTART cost 47617271.50 rms 156.387 C over 1947 residuals
+FITSTART cost 40393193.09 rms 144.036 C over 1947 residuals
+FITSTART cost 90310295.66 rms 215.370 C over 1947 residuals
+PARAM c_tot_bottom 20000
+PARAM c_tot_mid 66413.1
+PARAM c_tot_top 69195.2
+PARAM elem_share 0.5
+PARAM g_la_bottom 1.89596
+PARAM g_la_mid 0.5
+PARAM g_la_top 3.72866
+PARAM ea_frac 0.0735546
+PARAM k_rad_1e-10 1.5
+PARAM g_el_bottom 16.734
+PARAM g_el_mid 6.62901
+PARAM g_el_top 3.88016
+PARAM exch_bot_mid 30.9627
+PARAM exch_mid_top 60
+PARAM bias_bottom 0.210974
+PARAM bias_mid 0.98
+PARAM bias_top 0.98
+PARAM wire_d_bottom_mm 5
+PARAM wire_d_mid_mm 1
+PARAM wire_d_top_mm 1
+PARAM transport_s 12
+PARAM heater_delay_s 60
+STAT train heating bottom n 400 rms 8.168 max 16.758 bias -0.804
+STAT train heating mid n 400 rms 11.862 max 24.132 bias -0.633
+STAT train heating top n 400 rms 11.889 max 22.291 bias -2.760
+STAT train cooling bottom n 249 rms 3.537 max 8.579 bias -0.721
+STAT train cooling mid n 249 rms 4.563 max 8.722 bias -1.452
+STAT train cooling top n 249 rms 2.410 max 7.792 bias +0.307
+STAT holdout heating bottom n 201 rms 4.593 max 9.557 bias -3.662
+STAT holdout heating mid n 201 rms 8.538 max 11.550 bias -8.059
+STAT holdout heating top n 201 rms 10.054 max 12.975 bias -9.889
+STAT all heating bottom n 601 rms 7.174 max 16.758 bias -1.760
+STAT all heating mid n 601 rms 10.864 max 24.132 bias -3.117
+STAT all heating top n 601 rms 11.308 max 22.291 bias -5.144
+STAT all cooling bottom n 249 rms 3.537 max 8.579 bias -0.721
+STAT all cooling mid n 249 rms 4.563 max 8.722 bias -1.452
+STAT all cooling top n 249 rms 2.410 max 7.792 bias +0.307
+FIT 2 (every bin; the committed plant)
+FITSTART cost 8561116.84 rms 57.942 C over 2550 residuals
+FITSTART cost 96850042.24 rms 194.886 C over 2550 residuals
+FITSTART cost 101263003.57 rms 199.276 C over 2550 residuals
+FITSTART cost 75922413.52 rms 172.550 C over 2550 residuals
+FITSTART cost 50614095.05 rms 140.885 C over 2550 residuals
+FITSTART cost 141264986.75 rms 235.368 C over 2550 residuals
+PARAM c_tot_bottom 20000
+PARAM c_tot_mid 62825.4
+PARAM c_tot_top 62529.3
+PARAM elem_share 0.5
+PARAM g_la_bottom 1.85458
+PARAM g_la_mid 0.5
+PARAM g_la_top 2.98965
+PARAM ea_frac 0.0898507
+PARAM k_rad_1e-10 1.5
+PARAM g_el_bottom 15.2157
+PARAM g_el_mid 6.87864
+PARAM g_el_top 5.66737
+PARAM exch_bot_mid 32.8902
+PARAM exch_mid_top 60
+PARAM bias_bottom 0.253421
+PARAM bias_mid 0.98
+PARAM bias_top 0.98
+PARAM wire_d_bottom_mm 5
+PARAM wire_d_mid_mm 1.28473
+PARAM wire_d_top_mm 1
+PARAM transport_s 12
+PARAM heater_delay_s 60
+STAT train heating bottom n 400 rms 8.281 max 17.495 bias -0.111
+STAT train heating mid n 400 rms 11.868 max 25.437 bias +1.135
+STAT train heating top n 400 rms 11.377 max 23.470 bias -0.908
+STAT train cooling bottom n 249 rms 3.667 max 7.580 bias -0.207
+STAT train cooling mid n 249 rms 5.103 max 8.583 bias -1.283
+STAT train cooling top n 249 rms 3.357 max 8.352 bias +0.725
+STAT holdout heating bottom n 201 rms 2.448 max 6.418 bias -0.703
+STAT holdout heating mid n 201 rms 2.360 max 4.729 bias -0.741
+STAT holdout heating top n 201 rms 3.205 max 5.332 bias -2.892
+STAT all heating bottom n 601 rms 6.902 max 17.495 bias -0.309
+STAT all heating mid n 601 rms 9.777 max 25.437 bias +0.508
+STAT all heating top n 601 rms 9.465 max 23.470 bias -1.572
+STAT all cooling bottom n 249 rms 3.667 max 7.580 bias -0.207
+STAT all cooling mid n 249 rms 5.103 max 8.583 bias -1.283
+STAT all cooling top n 249 rms 3.357 max 8.352 bias +0.725
+REPLAY TEST (committed plant, exit 0)
+sim_ownerkiln: 850 bins from C:\wt\kilnmodel_j0yuqo\firmware\KilnFW\App\test/../../../../docs/sim/data/ownerkiln/ownerkiln_replay.csv (t 15 .. 25485 s)
+STAT all heating bottom n 601 rms 6.902 max 17.493 bias -0.312
+STAT all heating mid n 601 rms 9.777 max 25.435 bias +0.505
+STAT all heating top n 601 rms 9.465 max 23.468 bias -1.574
+STAT all cooling bottom n 249 rms 3.668 max 7.569 bias -0.217
+STAT all cooling mid n 249 rms 5.105 max 8.572 bias -1.292
+STAT all cooling top n 249 rms 3.355 max 8.344 bias +0.714
+sim_ownerkiln: 19 checks, 0 failed

@@ -1,0 +1,16 @@
+AUTOTUNE 3 zones, fitted plant: DONE, 11.46 h (limit 16 h), T_test 782 C, peak 814 C, trips 22, result kinds 0,0,0, reason "zone 2 above the band, heater off for 30 min (neighbours heat it): cannot identify, no dwell"
+AUTOTUNE 1 zone , fitted plant: DONE, 10.67 h (limit 16 h), T_test 910 C, peak 914 C, trips 0, result kinds 1, reason "relay measured: four settled cycles (cap suppressed 0)"
+FIRING   3 zones, fitted plant: finished 0 faulted 1, 7.75 h, cone error bottom/mid/top -31.14 / -27.63 / -28.04, peak S 846 / 879 / 873 C, trips 4 ; TRIP h10 cone 6 t=27897 s (7.749 h) zone 0 guard 3 (G3 runaway/weld) zone latch (abort copy): heat commanded off 5657s b
+FIRING   1 zone , fitted plant: finished 1 faulted 0, 9.87 h, cone error bottom/mid/top -0.06 / +0.00 / +0.00, peak S 1213 / 0 / 0 C, trips 0 
+AUTOTUNE 3 zones, k_rad 1.5e-10: DONE, 11.46 h (limit 16 h), T_test 782 C, peak 814 C, trips 22, result kinds 0,0,0, reason "zone 2 above the band, heater off for 30 min (neighbours heat it): cannot identify, no dwell"
+AUTOTUNE 1 zone , k_rad 1.5e-10: DONE, 10.67 h (limit 16 h), T_test 910 C, peak 914 C, trips 0, result kinds 1, reason "relay measured: four settled cycles (cap suppressed 0)"
+FIRING   3 zones, k_rad 1.5e-10: finished 0 faulted 1, 7.75 h, cone error bottom/mid/top -31.14 / -27.63 / -28.04, peak S 846 / 879 / 873 C, trips 4 ; TRIP h10 cone 6 t=27897 s (7.749 h) zone 0 guard 3 (G3 runaway/weld) zone latch (abort copy): heat commanded off 5657s b
+FIRING   1 zone , k_rad 1.5e-10: finished 1 faulted 0, 9.87 h, cone error bottom/mid/top -0.06 / +0.00 / +0.00, peak S 1213 / 0 / 0 C, trips 0 
+AUTOTUNE 3 zones, k_rad 3e-10: DONE, 11.32 h (limit 16 h), T_test 748 C, peak 779 C, trips 23, result kinds 0,0,0, reason "zone 2 above the band, heater off for 30 min (neighbours heat it): cannot identify, no dwell"
+AUTOTUNE 1 zone , k_rad 3e-10: DONE, 11.26 h (limit 16 h), T_test 910 C, peak 913 C, trips 0, result kinds 1, reason "relay measured: four settled cycles (cap suppressed 0)"
+FIRING   3 zones, k_rad 3e-10: finished 0 faulted 1, 9.63 h, cone error bottom/mid/top -31.45 / -27.73 / -28.26, peak S 831 / 865 / 859 C, trips 4 ; TRIP h10 cone 6 t=34674 s (9.632 h) zone 0 guard 3 (G3 runaway/weld) zone latch (abort copy): heat commanded off 11294s 
+FIRING   1 zone , k_rad 3e-10: finished 0 faulted 1, 12.59 h, cone error bottom/mid/top -1.03 / +0.00 / +0.00, peak S 1172 / 0 / 0 C, trips 2 ; TRIP h10 cone 6 t=45322 s (12.589 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only 2.20C in 15.0m
+AUTOTUNE 3 zones, k_rad 4e-10: DONE, 11.00 h (limit 16 h), T_test 722 C, peak 753 C, trips 23, result kinds 0,0,0, reason "zone 2 above the band, heater off for 30 min (neighbours heat it): cannot identify, no dwell"
+AUTOTUNE 1 zone , k_rad 4e-10: DONE, 11.46 h (limit 16 h), T_test 910 C, peak 913 C, trips 0, result kinds 1, reason "relay measured: four settled cycles (cap suppressed 0)"
+FIRING   3 zones, k_rad 4e-10: finished 1 faulted 0, 15.76 h, cone error bottom/mid/top -18.52 / -11.43 / -12.80, peak S 975 / 1059 / 1042 C, trips 0 
+FIRING   1 zone , k_rad 4e-10: finished 0 faulted 1, 11.57 h, cone error bottom/mid/top -6.36 / +0.00 / +0.00, peak S 1100 / 0 / 0 C, trips 2 ; TRIP h10 cone 6 t=41662 s (11.573 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only 2.46C in 15.0m

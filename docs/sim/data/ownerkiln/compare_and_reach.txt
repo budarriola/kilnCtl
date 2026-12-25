@@ -1,0 +1,35 @@
+REACH k_rad 1.50e-10 (the fit): full-power steady reading bottom/mid/top 1304 / 1426 / 1402 C (converged 1)
+REACH k_rad 0.50e-10 (swept): full-power steady reading bottom/mid/top 1574 / 1722 / 1693 C (converged 1)
+REACH k_rad 1.00e-10 (swept): full-power steady reading bottom/mid/top 1407 / 1538 / 1513 C (converged 1)
+REACH k_rad 1.50e-10 (swept): full-power steady reading bottom/mid/top 1304 / 1426 / 1402 C (converged 1)
+REACH k_rad 2.00e-10 (swept): full-power steady reading bottom/mid/top 1231 / 1346 / 1324 C (converged 1)
+REACH k_rad 3.00e-10 (swept): full-power steady reading bottom/mid/top 1129 / 1233 / 1214 C (converged 1)
+REACH k_rad 4.00e-10 (swept): full-power steady reading bottom/mid/top 1058 / 1155 / 1137 C (converged 1)
+REACH k_rad 6.00e-10 (swept): full-power steady reading bottom/mid/top 960 / 1049 / 1032 C (converged 1)
+CMP ownerkiln bottom same-heat replay: reaches 100 C at 5173 s (log 4725 s, plant/log time 1.09, i.e. 0.91 x faster), rise at the end of the measured range 570 C (log 572 C, ratio 1.00)
+CMP ownerkiln mid same-heat replay: reaches 100 C at 5175 s (log 4545 s, plant/log time 1.14, i.e. 0.88 x faster), rise at the end of the measured range 592 C (log 588 C, ratio 1.01)
+CMP ownerkiln top same-heat replay: reaches 100 C at 5335 s (log 4605 s, plant/log time 1.16, i.e. 0.86 x faster), rise at the end of the measured range 585 C (log 585 C, ratio 1.00)
+CMP ownerkiln bottom full power from cold: 120 C at 1590 s, 300 C at 3409 s, 450 C at 5467 s, climb 300 to 450 C 4.37 C/min
+CMP ownerkiln mid full power from cold: 120 C at 1319 s, 300 C at 3125 s, 450 C at 5080 s, climb 300 to 450 C 4.60 C/min
+CMP ownerkiln top full power from cold: 120 C at 1375 s, 300 C at 3222 s, 450 C at 5220 s, climb 300 to 450 C 4.50 C/min
+CMP owner_real bottom same-heat replay: reaches 100 C at 4512 s (log 4725 s, plant/log time 0.95, i.e. 1.05 x faster), rise at the end of the measured range 669 C (log 572 C, ratio 1.17)
+CMP owner_real mid same-heat replay: reaches 100 C at 4125 s (log 4545 s, plant/log time 0.91, i.e. 1.10 x faster), rise at the end of the measured range 704 C (log 588 C, ratio 1.20)
+CMP owner_real top same-heat replay: reaches 100 C at 3945 s (log 4605 s, plant/log time 0.86, i.e. 1.17 x faster), rise at the end of the measured range 802 C (log 585 C, ratio 1.37)
+CMP owner_real bottom full power from cold: 120 C at 1455 s, 300 C at 3567 s, 450 C at 5442 s, climb 300 to 450 C 4.80 C/min
+CMP owner_real mid full power from cold: 120 C at 850 s, 300 C at 2070 s, 450 C at 3331 s, climb 300 to 450 C 7.14 C/min
+CMP owner_real top full power from cold: 120 C at 926 s, 300 C at 2414 s, 450 C at 3824 s, climb 300 to 450 C 6.38 C/min
+CMP owner_real_fast bottom same-heat replay: reaches 100 C at 4433 s (log 4725 s, plant/log time 0.94, i.e. 1.07 x faster), rise at the end of the measured range 693 C (log 572 C, ratio 1.21)
+CMP owner_real_fast mid same-heat replay: reaches 100 C at 3995 s (log 4545 s, plant/log time 0.88, i.e. 1.14 x faster), rise at the end of the measured range 742 C (log 588 C, ratio 1.26)
+CMP owner_real_fast top same-heat replay: reaches 100 C at 3807 s (log 4605 s, plant/log time 0.83, i.e. 1.21 x faster), rise at the end of the measured range 852 C (log 585 C, ratio 1.46)
+CMP owner_real_fast bottom full power from cold: 120 C at 1400 s, 300 C at 3510 s, 450 C at 5364 s, climb 300 to 450 C 4.85 C/min
+CMP owner_real_fast mid full power from cold: 120 C at 790 s, 300 C at 1960 s, 450 C at 3145 s, climb 300 to 450 C 7.59 C/min
+CMP owner_real_fast top full power from cold: 120 C at 841 s, 300 C at 2298 s, 450 C at 3667 s, climb 300 to 450 C 6.57 C/min
+CMP owner_real_slow bottom same-heat replay: reaches 100 C at 4621 s (log 4725 s, plant/log time 0.98, i.e. 1.02 x faster), rise at the end of the measured range 630 C (log 572 C, ratio 1.10)
+CMP owner_real_slow mid same-heat replay: reaches 100 C at 4323 s (log 4545 s, plant/log time 0.95, i.e. 1.05 x faster), rise at the end of the measured range 645 C (log 588 C, ratio 1.10)
+CMP owner_real_slow top same-heat replay: reaches 100 C at 4137 s (log 4605 s, plant/log time 0.90, i.e. 1.11 x faster), rise at the end of the measured range 726 C (log 585 C, ratio 1.24)
+CMP owner_real_slow bottom full power from cold: 120 C at 1514 s, 300 C at 3638 s, 450 C at 5569 s, climb 300 to 450 C 4.66 C/min
+CMP owner_real_slow mid full power from cold: 120 C at 923 s, 300 C at 2231 s, 450 C at 3640 s, climb 300 to 450 C 6.39 C/min
+CMP owner_real_slow top full power from cold: 120 C at 1026 s, 300 C at 2562 s, 450 C at 4060 s, climb 300 to 450 C 6.01 C/min
+CMP log bottom: climbs 301 to 584 C in 2430 s = 7.00 C/min (zone duties 0.7 to 1.0 in that stretch)
+CMP log mid: climbs 301 to 600 C in 2220 s = 8.07 C/min (zone duties 0.7 to 1.0 in that stretch)
+CMP log top: climbs 302 to 595 C in 2250 s = 7.82 C/min (zone duties 0.7 to 1.0 in that stretch)
