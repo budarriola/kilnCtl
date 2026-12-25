@@ -131,8 +131,8 @@ typedef struct { const char *name; double lo, hi; bool lg; } ok_par_t;
 static ok_par_t k_par[NP] = {
     {"c_tot_bottom", 2.0e4, 4.0e6, true}, {"c_tot_mid", 2.0e4, 4.0e6, true}, {"c_tot_top", 2.0e4, 4.0e6, true},
     {"elem_share", 0.02, 0.5, false},
-    {"g_la_bottom", 0.05, 60.0, true}, {"g_la_mid", 0.05, 60.0, true}, {"g_la_top", 0.05, 60.0, true},
-    {"ea_frac", 0.0, 0.8, false},
+    {"g_la_bottom", 0.5, 12.0, true}, {"g_la_mid", 0.5, 12.0, true}, {"g_la_top", 0.5, 12.0, true},
+    {"ea_frac", 0.05, 0.5, false},
     {"k_rad_1e-10", 1.5, 1.5 + 1e-9, false}, /* PINNED at the existing owner presets' value: below 500 C the radiative term is under 30 W per zone, the log cannot identify it (a free fit parks it on 0 and the plant then reaches 5000 C). OK_KRAD_FIX=<x> sweeps it. */
     {"g_el_bottom", 2.0, 600.0, true}, {"g_el_mid", 2.0, 600.0, true}, {"g_el_top", 2.0, 600.0, true},
     {"exch_bot_mid", 0.01, 60.0, true}, {"exch_mid_top", 0.01, 60.0, true},
@@ -254,6 +254,68 @@ static void ok_print_inc(const sim_ownerkiln_params_t *q)
            (double)q->bias[0], (double)q->bias[1], (double)q->bias[2], (double)q->wire_d_mm[0], (double)q->wire_d_mm[1], (double)q->wire_d_mm[2], (double)q->transport_s, (double)q->heater_delay_s);
 }
 
+
+/* OK_COMPARE=1: the same recorded heat input (watts, not duty: each plant's duty is scaled by the ownerkiln hot power over its own) through the existing owner plants and the
+ * ownerkiln plant. Prints, per plant and zone: the time its reading first reaches 100 C against the log's (a ratio above 1 = the plant heats faster than the kiln), and its rise
+ * above the start at the end of the measured heating range against the log's. Also the full-power (duty 1, the harness's power / CT) climb rate between 300 and 450 C. */
+static void ok_compare(const ok_data_t *D)
+{
+    static const char *const names[] = {"ownerkiln", "owner_real", "owner_real_fast", "owner_real_slow"};
+    static const char *const zn[3] = {"bottom", "mid", "top"};
+    int k_end = D->n - 1;
+    while (k_end > 0 && D->cool[k_end]) k_end--;
+    double t100_log[3], rise_log[3];
+    for (int z = 0; z < OK_NZ; z++) {
+        t100_log[z] = -1.0;
+        for (int k = 0; k < D->n; k++) if (D->tc[k][z] >= 100.0f) { t100_log[z] = (double)D->t[k]; break; }
+        rise_log[z] = (double)D->tc[k_end][z] - (double)D->tc[0][z];
+    }
+    for (int pi = 0; pi < 4; pi++) {
+        sim_kiln_cfg_t cfg;
+        if (!sim_kiln_preset_by_name(names[pi], &cfg)) continue;
+        float scale[OK_NZ];
+        for (int z = 0; z < OK_NZ; z++) {
+            cfg.zone[z].plant.heater_power_w /= SIM_OWNERKILN_CT_1105;
+            scale[z] = sim_ownerkiln_params_default()->p_hot_w[z] / cfg.zone[z].plant.heater_power_w;
+        }
+        cfg.sensor_noise_c = 0.0f;
+        sim_kiln_state_t st;
+        memset(&st, 0, sizeof(st));
+        sim_kiln_reset(&st, &cfg);
+        double t100[3] = {-1, -1, -1}, rd0[3];
+        for (int z = 0; z < OK_NZ; z++) rd0[z] = sim_kiln_reading_c(&st, &cfg, z);
+        double rise_end[3] = {0, 0, 0};
+        const int t_last = (int)lroundf(D->t[k_end]);
+        for (int ts = 0; ts <= t_last; ts++) {
+            float d[OK_NZ];
+            for (int z = 0; z < OK_NZ; z++) {
+                float v = ts < 45 ? 0.0f : ok_duty(D, z, (double)ts - 30.0) * scale[z];
+                d[z] = v > 1.0f ? 1.0f : v;
+            }
+            sim_kiln_step(&st, &cfg, d, 1.0f);
+            for (int z = 0; z < OK_NZ; z++) { const double r = sim_kiln_reading_c(&st, &cfg, z); if (t100[z] < 0.0 && r >= 100.0) t100[z] = ts; if (ts == t_last) rise_end[z] = r - rd0[z]; }
+        }
+        for (int z = 0; z < OK_NZ; z++) printf("CMP %s %s same-heat replay: reaches 100 C at %.0f s (log %.0f s, plant/log time %.2f, i.e. %.2f x faster), rise at the end of the measured range %.0f C (log %.0f C, ratio %.2f)\n", names[pi], zn[z], t100[z], t100_log[z], t100[z] > 0 ? t100[z] / t100_log[z] : -1.0, t100[z] > 0 ? t100_log[z] / t100[z] : -1.0, rise_end[z], rise_log[z], rise_end[z] / rise_log[z]);
+        /* full power from cold, all three zones at duty 1 */
+        memset(&st, 0, sizeof(st));
+        sim_kiln_reset(&st, &cfg);
+        double t300[3] = {-1, -1, -1}, t450[3] = {-1, -1, -1}, t120[3] = {-1, -1, -1};
+        const float full[3] = {1.0f, 1.0f, 1.0f};
+        for (int ts = 0; ts < 40000 && (t450[0] < 0 || t450[1] < 0 || t450[2] < 0); ts++) {
+            sim_kiln_step(&st, &cfg, full, 1.0f);
+            for (int z = 0; z < OK_NZ; z++) { const double r = sim_kiln_reading_c(&st, &cfg, z); if (t120[z] < 0 && r >= 120.0) t120[z] = ts; if (t300[z] < 0 && r >= 300.0) t300[z] = ts; if (t450[z] < 0 && r >= 450.0) t450[z] = ts; }
+        }
+        for (int z = 0; z < OK_NZ; z++) printf("CMP %s %s full power from cold: 120 C at %.0f s, 300 C at %.0f s, 450 C at %.0f s, climb 300 to 450 C %.2f C/min\n", names[pi], zn[z], t120[z], t300[z], t450[z], t450[z] > t300[z] && t300[z] > 0 ? 150.0 / ((t450[z] - t300[z]) / 60.0) : -1.0);
+    }
+    /* the log's own climb: the longest stretch with the zone's duty above 0.85 between 300 and 450 C */
+    for (int z = 0; z < OK_NZ; z++) {
+        double ta = -1, tb = -1;
+        float la = 0;
+        for (int k = 0; k < D->n; k++) if (!D->cool[k] && D->tc[k][z] >= 300.0f && D->tc[k][z] <= 450.0f) { if (ta < 0) ta = D->t[k], la = D->tc[k][z]; tb = D->t[k]; }
+        if (ta >= 0 && tb > ta) printf("CMP log %s: climbs %.0f to %.0f C in %.0f s = %.2f C/min (zone duties 0.7 to 1.0 in that stretch)\n", zn[z], (double)la, (double)D->tc[k_end][z], tb - ta, ((double)D->tc[k_end][z] - (double)la) / ((tb - ta) / 60.0));
+    }
+}
+
 static void ok_data_path(char *out, size_t n)
 {
     const char *e = getenv("OK_DATA");
@@ -276,6 +338,7 @@ int main(void)
     printf("sim_ownerkiln: %d bins from %s (t %.0f .. %.0f s)\n", D->n, path, (double)D->t[0], (double)D->t[D->n - 1]);
     if (getenv("OK_PBASE")) { double pb[3]; sscanf(getenv("OK_PBASE"), "%lf,%lf,%lf", &pb[0], &pb[1], &pb[2]); for (int i = 0; i < 3; i++) s_pb[i] = (float)pb[i]; }
     if (getenv("OK_KRAD_FIX")) { const double v = atof(getenv("OK_KRAD_FIX")); k_par[P_KRAD].lo = v, k_par[P_KRAD].hi = v + 1e-9; printf("k_rad pinned at %.2fe-10\n", v); }
+    if (getenv("OK_COMPARE")) { ok_compare(D); return 0; }
     if (getenv("OK_REACH")) { /* full power from the committed plant: what the 10.8 kW reaches (steady reading) for a few radiative coefficients */
         static const double kr[] = {-1.0, 0.5, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0};
         for (int i = 0; i < 8; i++) {

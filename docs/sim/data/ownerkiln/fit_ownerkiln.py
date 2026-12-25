@@ -65,9 +65,24 @@ def current_curves(rows, t, temps, amps):
     return out
 
 
+RAW_OFFSETS = {}
+
+
 def build_dataset(rows):
     t = col(rows, "elapsed_s")
     temps = {z: col(rows, f"z{z}_temp_c") for z in range(3)}
+    # idle rows (the cool-down) have EMPTY zone columns: fill them from the raw channels. Mapping (checked on the heating rows): log z0 top = ch2, z1 mid = safety_tc_c (J7), z2 bottom = ch1;
+    # the zone value is the raw value plus a per-channel offset (median over the heating rows above 200 C).
+    RAW = {0: "ch2_temp_c", 1: "safety_tc_c", 2: "ch1_temp_c"}
+    global RAW_OFFSETS
+    RAW_OFFSETS = {}
+    for z in range(3):
+        raw = col(rows, RAW[z])
+        both = np.isfinite(raw) & np.isfinite(temps[z]) & (temps[z] > 200.0)
+        off = float(np.median(temps[z][both] - raw[both])) if both.sum() > 20 else 0.0
+        RAW_OFFSETS[z] = off
+        fill = ~np.isfinite(temps[z]) & np.isfinite(raw)
+        temps[z] = np.where(fill, raw + off, temps[z])
     duty = {z: np.nan_to_num(col(rows, f"z{z}_duty"), nan=0.0) for z in range(3)}
     amps = {z: col(rows, f"z{z}_amps") for z in range(3)}
     states = [r.get("run_state", "") for r in rows]
@@ -149,6 +164,28 @@ def up(x, q):
     return math.ceil(x / q - 1e-9) * q
 
 
+
+def power_check(rows, cur):
+    """Which energy figure is right: commanded duty x I x 240 V, or the sampled power_w? Totals, and the ratio by total-duty bin (the meter under-reads short pulses)."""
+    t = col(rows, "elapsed_s")
+    dt = np.diff(t, prepend=t[0])
+    dt[0] = 0.0
+    pw = np.nan_to_num(col(rows, "power_w"))
+    D = np.zeros(len(t)); R = np.zeros(len(t)); A = np.zeros(len(t))
+    for lz in range(3):
+        i_hot = cur[lz][0]
+        D += np.nan_to_num(col(rows, f"z{lz}_duty")) * i_hot * 240.0
+        R += np.array([1.0 if r.get(f"z{lz}_relay_on") == "True" else 0.0 for r in rows]) * i_hot * 240.0
+        A += np.nan_to_num(col(rows, f"z{lz}_amps")) * 240.0
+    out = ["POWER CHECK (kWh over the log): commanded duty x I_hot x 240 V %.2f, relay_on snapshots x I_hot x 240 V %.2f, sum of sampled amps x 240 V %.2f, sampled power_w %.2f" %
+           tuple(float(np.sum(x * dt)) / 3.6e6 for x in (D, R, A, pw))]
+    for lo, hi in ((0, 1500), (1500, 3000), (3000, 5000), (5000, 7000), (7000, 9000), (9000, 13000)):
+        m = (D >= lo) & (D < hi)
+        if m.sum() > 5:
+            out.append("POWER CHECK total duty power %5d-%5d W: n %4d  duty-based %6.0f W  relay_on %6.0f W  amps-sum %6.0f W  power_w %6.0f W  power_w / duty-based %.2f" % (lo, hi, m.sum(), D[m].mean(), R[m].mean(), A[m].mean(), pw[m].mean(), pw[m].mean() / D[m].mean()))
+    return out
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("run_dir")
@@ -163,10 +200,11 @@ def main():
     write_replay(recs, cur, t0, t_stop, csv_path, a.run_dir)
     n_cool = sum(r["cool"] for r in recs)
     print("bins %d (heating %d, cooling %d, hold-out %d), stop at log elapsed %s" % (len(recs), len(recs) - n_cool, n_cool, sum(r["hold"] for r in recs), t_stop))
+    print("cool-down raw-channel offsets (zone minus raw, C) top/mid/bottom: %.2f / %.2f / %.2f (top = ch2, mid = safety_tc_c, bottom = ch1)" % (RAW_OFFSETS[0], RAW_OFFSETS[1], RAW_OFFSETS[2]))
     print("hot on-currents bottom/mid/top: %.2f / %.2f / %.2f A" % (cur[2][0], cur[1][0], cur[0][0]))
     exe, _ = build(os.path.join(a.out_dir, "build"))
     pbase = ",".join("%.1f" % (cur[LOG_ZONE[z]][0] * 240.0) for z in range(3))
-    report = []
+    report = power_check(rows, cur)
     # fit 1: training bins only, hold-out reported
     rc, o1 = run_exe(exe, {"OK_FIT": "1", "OK_HOLDOUT": "1", "OK_DATA": csv_path, "OK_ITERS": a.iters, "OK_DUMP": "1", "OK_PBASE": pbase})
     open(os.path.join(a.out_dir, "fit1_train.txt"), "w").write(o1)
