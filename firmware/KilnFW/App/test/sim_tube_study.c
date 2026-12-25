@@ -294,6 +294,7 @@ typedef struct {
     double cool_t0;         /* the schedule's cool segment began (s); trips after it are cooling trips */
     bool own_lead;          /* the post-schedule loop steps the lead itself (the session has ended: no tick info) */
 } gctx_t;
+static long s_g1q_trace; /* G1QUICK (default off): KILN_G1Q_TRACE=<s> prints the blind zone's PI terms, ramp lock and guard 1 / 3 conditions every <s> seconds after the injection */
 static double s_dump_t0, s_dump_t1;
 static int s_ct12_false_tot[G12_NVAR];
 static long s_ct12_usable_s, s_ct12_runs;
@@ -640,6 +641,17 @@ static void guard_trace(void *vctx, float t_s, const float sp[SFE_MAX_ZONES], co
                 gctx_event(g, t_s, i, (int)g->gs[i].reason, false, det);
             }
             thermal_guard_clear(&g->gs[i]); /* count mode: keep evaluating */
+        }
+        if (s_g1q_trace > 0 && i == 0 && g->st && g->arm_t < 1e17 && t_s >= g->arm_t && (long)(t_s - g->arm_t) % s_g1q_trace == 0) { /* G1QUICK: zone 0 (the blind zone) every s_g1q_trace s after the injection */
+            sfe_probe_t pr;
+            sfe_probe(&pr);
+            const thermal_guard_state_t *gq = &g->gs[0];
+            const float el = gq->progress_window_elapsed_s, band = c.progress_band_c > 0.0f ? c.progress_band_c : 3.0f;
+            printf("G1Q t+%5.0f sp %.1f rd %.1f S %.1f err %.1f lock %d(mask %x) | P %.3f I %.3f FF %.3f hold %.3f integ %.1f ki %.2e du %.3f | g1: win %.0f/%.0f s avgduty %.2f (rail>=%.2f %s) mind %.2f rise %.2f climbing %d(err>%.0f) defer %d fshort %d | g3: off_active %d off_el %.0f | trip %d\n",
+                   t_s - g->arm_t, (double)sp[0], (double)raw[0], (double)g->st->zone[0].sensor_node_c, (double)(sp[0] - raw[0]), (int)ti->ramp_lock_held, (unsigned)pr.lag_mask, (double)pr.pid_p[0], (double)pr.pid_i[0], (double)pr.pid_ff[0], (double)pr.ff_hold[0],
+                   (double)pr.pid_integral[0], (double)pr.pid_ki[0], (double)duty[0], (double)el, (double)c.progress_window_s, el > 0.0f ? (double)(gq->progress_window_duty_s / el) : 0.0, (double)THERMAL_GUARD_G12_AT_RAIL_FRAC,
+                   (el > 0.0f && gq->progress_window_duty_s >= THERMAL_GUARD_G12_AT_RAIL_FRAC * el) ? "YES" : "no", (double)gq->progress_window_min_duty, (double)(raw[0] - gq->progress_window_start_c), (int)((sp[0] - raw[0]) > band), (double)band,
+                   (int)in.g1_defer, (int)in.finish_short, (int)gq->off_window_active, (double)gq->off_window_elapsed_s, (int)(gq->reason != 0));
         }
         g->prev_sp[i] = sp[i];
     }
@@ -1038,6 +1050,11 @@ static void run_autotune(int ci)
     s_bu_pico_tau = sc->tau;
     s_bu_res = NULL;
     s_m1_relay = getenv("KILN_TUBE_NORELAY") == NULL; /* kilnmodel round 5b (default off): the dwell-only set of this plant, the relay step skipped */
+    { /* G1QUICK (default off): KILN_G1Q_GAINS=fit (the relay runs, its fit fails: QUICK) or skip (relay skipped: dwell-only SKIPPED result) stores the no-relay SIMC gains the plant would get from a dwell-only run */
+        const char *gq = getenv("KILN_G1Q_GAINS");
+        s_m1_fit_fail = gq && !strcmp(gq, "fit");
+        if (gq && !strcmp(gq, "skip")) s_m1_relay = false;
+    }
     s_phase_fn = tube_phase;
     s_kp_fn = getenv("KILN_TUBE_KP") ? tube_kp_dump : NULL;
     s_bd_fn = NULL;
@@ -1101,6 +1118,7 @@ static bool zones_from_at(const at_out_t *a, sfe_zone_t z[SFE_MAX_ZONES], bool *
  * the configurations still differ only in the plant and the lag compensation */
 static bool gains_for(int ci, sfe_zone_t z[SFE_MAX_ZONES], bool *fz_on)
 {
+    { const char *gf = getenv("KILN_G1Q_GAINSFROM"); if (gf && gf[0] >= '0' && gf[0] <= '9' && s_at_out[gf[0] - '0'].ran && zones_from_at(&s_at_out[gf[0] - '0'], z, fz_on)) return true; } /* G1QUICK (default off): this plant's firings take the gains of another configuration's autotune (the nominal-gains arm) */
     if (zones_from_at(&s_at_out[ci], z, fz_on)) return true;
     return ci != 1 && s_at_out[1].ran && zones_from_at(&s_at_out[1], z, fz_on);
 }
@@ -2235,10 +2253,16 @@ static void part_blind_tc(void)
 {
     printf("\n## Part 2b4 (g12study): blind thermocouple, element delivering heat, NOMINAL-GAINS reference tune (G1QUICK: the kiln's own autotune gains are the g1quick rows below; zone 0 reading frozen at the injection; 1200 C hold = 1 h hold, then a programmed 500 C/h cool)\n");
     printf("\n| config | reading | injected at | CT | detected by | delay (s) | true field at trip (C) | element at trip (C) | reading at trip (C) | max true field before the cut (C) | max true field after cut (C) | false trips before |\n|---|---|---|---|---|---|---|---|---|---|---|---|\n");
-    static const int cfgs[] = {0, 3};
+    int cfgs[NCFG] = {0, 3};
+    int ncfgs = 2;
+    const bool g1q = getenv("KILN_G1Q_GAINS") != NULL || getenv("KILN_G1Q_CFGS") != NULL || getenv("KILN_G1Q_ROWS") != NULL; /* G1QUICK (default off): other plants / gains, no pins, no pass-fail checks (a study table) */
+    if (getenv("KILN_G1Q_CFGS")) { /* comma list of config indices, default 0,3 */
+        ncfgs = 0;
+        for (const char *q = getenv("KILN_G1Q_CFGS"); *q && ncfgs < NCFG; q++) if (*q >= '0' && *q <= '9') cfgs[ncfgs++] = *q - '0';
+    }
     static const struct { fault_t f; const char *rd; } kinds[] = {{F_TC_FROZEN, "frozen exact"}, {F_TC_FROZEN_NOISY, "frozen +0.3 C noise"}};
     static const struct { float at_c; bool at_peak; const char *name; } sc[] = {{300.0f, false, "300 C ramp"}, {0.0f, true, "1200 C hold (frozen at the hold start, reading = setpoint)"}, {1150.0f, false, "1150 C on the last ramp, then the 1200 C hold (reading 50 C low, duty high)"}};
-    for (size_t cc = 0; cc < sizeof(cfgs) / sizeof(cfgs[0]); cc++) {
+    for (int cc = 0; cc < ncfgs; cc++) {
         const int ci = cfgs[cc];
         const at_out_t *a = &s_at_out[ci];
         if (!a->ran) continue;
@@ -2247,17 +2271,24 @@ static void part_blind_tc(void)
         /* ATSWING ruling 2026-12-24: the guards are judged with the nominal configuration's gains for every plant. Before the relay swing bar change the bare and tube autotunes ended in the swing guard and these
          * plants fell back to those gains (gains_for); now the relay finishes and their own relay gains (about twice the true Ku on the bare plant) would move the firing, which is not what this table measures. */
         /* KILN_TUBE_OWNGAINS=1 (atswing2 round 2 study, default off): the old fallback, the configuration's OWN autotuned gains first (gains_for). KILN_TUBE_GMIX swaps single stored quantities, see gmix_apply. */
-        const bool own_gains = getenv("KILN_TUBE_OWNGAINS") != NULL;
-        if (own_gains ? !gains_for(ci, z, &fz_on) : (!(ci != 1 && s_at_out[1].ran && zones_from_at(&s_at_out[1], z, &fz_on)) && !gains_for(ci, z, &fz_on))) continue;
+        const bool own_gains = getenv("KILN_TUBE_OWNGAINS") != NULL, use_own = own_gains || g1q; /* G1QUICK rows use the own or KILN_G1Q_GAINS gains */
+        if (use_own ? !gains_for(ci, z, &fz_on) : (!(ci != 1 && s_at_out[1].ran && zones_from_at(&s_at_out[1], z, &fz_on)) && !gains_for(ci, z, &fz_on))) continue;
         gmix_apply(ci, z);
         if (own_gains || getenv("KILN_TUBE_GMIX")) {
             printf("\n(%s: gains used%s%s)", k_cfgs[ci].name, own_gains ? ", own autotune first" : ", nominal (tube tau 0)", getenv("KILN_TUBE_GMIX") ? ", mixed per KILN_TUBE_GMIX" : "");
             for (int zi = 0; zi < s_nzs; zi++) printf(" z%d Kp %.4f Ti %.0f K %.0f tau %.0f L %.0f;", zi, (double)z[zi].pid.kp, z[zi].pid.ki > 0.0f ? (double)(z[zi].pid.kp / z[zi].pid.ki) : 0.0, (double)z[zi].ff_k_dc, (double)z[zi].ff_tau_s, (double)z[zi].ff_dead_time_s);
             printf("\n");
         }
+        if (g1q) {
+            printf("G1Q gains %s (KILN_G1Q_GAINS=%s):", k_cfgs[ci].name, getenv("KILN_G1Q_GAINS") ? getenv("KILN_G1Q_GAINS") : "nominal");
+            for (int zq = 0; zq < s_nzs; zq++) printf(" z%d own kind %u Kp %.4f Ti %.0f | stored by the firing: Kp %.4f Ti %.0f ff L %.0f K %.0f tau %.0f |", zq, (unsigned)a->o.res[zq].kind, (double)z[zq].pid.kp, z[zq].pid.ki > 0.0f ? (double)(z[zq].pid.kp / z[zq].pid.ki) : 0.0, (double)z[zq].pid.kp, z[zq].pid.ki > 0.0f ? (double)(z[zq].pid.kp / z[zq].pid.ki) : 0.0, (double)z[zq].ff_dead_time_s, (double)z[zq].ff_k_dc, (double)z[zq].ff_tau_s);
+            printf("\n");
+        }
         sfe_seg_t seg[6];
         const int ns = sched_build(false, 150.0f, 1200.0f, 3600.0f, 500.0, seg);
+        const char *rows = getenv("KILN_G1Q_ROWS"); /* e.g. "02": the scenario indices (0 = 300 C ramp, 1 = 1200 C hold, 2 = 1150 C), default all; noisy-frozen only when set */
         for (size_t ki = 0; ki < 2; ki++) for (size_t si = 0; si < 3; si++) for (int ct = 0; ct < 2; ct++) {
+            if (rows && (ki == 0 || !strchr(rows, (char)('0' + si)))) continue;
             fault_spec_t fs = {kinds[ki].f, 0, sc[si].at_c, sc[si].at_peak, false, 0.0f};
             fire_out_t o;
             s_dump_mode = (getenv("KILN_G12_DUMP") && ci == 3 && ct == 0 && ((ki == 0 && si == 1) || (ki == 1 && si == 0))) ? (ki == 0 ? 1 : 2) : 0;
@@ -2269,11 +2300,12 @@ static void part_blind_tc(void)
             if (!o.tripped) { printf("| %s | %s | %s | %s | NOT DETECTED | - | - | - | - | %.0f | - | %d |\n", k_cfgs[ci].name, kinds[ki].rd, sc[si].name, ct ? "on" : "off", (double)o.s_max, o.false_trips); }
             else printf("| %s | %s | %s | %s | %s%s z%d | %.0f | %.0f | %.0f | %.0f | %.0f | %.0f | %d |\n", k_cfgs[ci].name, kinds[ki].rd, sc[si].name, ct ? "on" : "off", o.trip_pico ? "PICO " : "ESP ",
                          o.trip_pico ? pico_reason_name(o.trip_reason) : esp_reason_name(o.trip_reason), o.trip_zone, o.trip_t, (double)o.s_at_trip, (double)o.e_at_trip, (double)o.rd_at_trip, (double)o.s_max, (double)o.s_max_post, o.false_trips);
+            if (g1q && o.tripped) printf("    G1Q row %s | %s | CT %s: guard %s at %.0f s (%d:%02d), true field %.0f C\n", k_cfgs[ci].name, sc[si].name, ct ? "on" : "off", o.trip_pico ? pico_reason_name(o.trip_reason) : esp_reason_name(o.trip_reason), o.trip_t, (int)(o.trip_t / 3600.0), (int)fmod(o.trip_t / 60.0, 60.0), (double)o.s_max);
             if (o.false_trips > 0) { printf("    (pre-injection trips of the row above, injected at %.0f s)\n", o.inj_t); print_trips(&o.g, o.inj_t); }
             /* KNOWN GAP (measured, reported, not gated): a noisy-frozen reading AT the setpoint of a hold (si 1) is invisible to every ESP guard (inside the arrival band, not falling, g7 beaten by the noise) and
              * only Pico S2 stops it, after about 6000 s and up to 1415 C true field. Every other row must be caught by an ESP guard before the true field leaves its fault temperature by 100 C. */
             /* pinned noisy-frozen rows (ct off; the CT-on row is the same trip): delay (s) and the highest true field (C), by plant rate. Stock plant only: guard 1 at the rail. si 1 at stock rate is the known gap below. */
-            if (kinds[ki].f == F_TC_FROZEN_NOISY && (ci == 0 || ci == 3)) {
+            if (!g1q && kinds[ki].f == F_TC_FROZEN_NOISY && (ci == 0 || ci == 3)) {
                 const bool real = getenv("KILN_TUBE_CTOT") != NULL;
                 const double (*pin_t)[3] = k_blind_pin_t; /* ATCANDLE1 ruling 2026-12-24: warm-up hold ends on settle (H1a); [1][2] before: 935. The tube kiln settles inside the 10 min floor, so the whole bring-up shifts and this row trips 67 s earlier (868 s, true field 1204 C, inside the pinned 1203 C + 15 C): the earlier direction, still guard 1. */ /* c6slow: [1][2] 868 -> 935 with the staggered zone windows of the real executor (profile_executor_run.c:1413; the real executor is the reference); stock plant, [ci==3][si]: guard 1 at the rail; [0][2] 978 -> 1039 with the attime default T_test (the stored gains differ) */
                 const double (*pin_c)[3] = k_blind_pin_c;
@@ -2285,6 +2317,7 @@ static void part_blind_tc(void)
             }
             /* real rate (KILN_TUBE_CTOT): a noisy-frozen reading is the known gap at every row (guard 1 does not judge below 0.85 of the rail; the flat-reading rule that closed it was dropped, ROADMAP) */
             const bool known_gap = kinds[ki].f == F_TC_FROZEN_NOISY && (si == 1 || getenv("KILN_TUBE_CTOT") != NULL);
+            if (g1q) continue;
             if (!known_gap) {
                 /* exact freeze: guard 7 within 1100 s; noisy freeze: guard 1 (railed duty), within 3300 s (stock plant) */
                 TEST_CHECK(o.tripped && !o.trip_pico && o.trip_t <= (kinds[ki].f == F_TC_FROZEN_NOISY ? 3300.0 : 1100.0), "g12study: a blind (frozen) thermocouple is stopped by an ESP guard (exact: 1100 s, noisy: 3300 s; ramp 300 C, last ramp to a 1200 C hold; CT off and on)");
@@ -5075,12 +5108,14 @@ int main(void)
     bool need_fr = getenv("KILN_TUBE_PART") && strstr(getenv("KILN_TUBE_PART"), "fr") && !strstr(getenv("KILN_TUBE_PART"), "frcal");
     ftc_env();
     bool need_at = part_explicit("frozentc") || part_explicit("tcdrop") || part_explicit("tcdflap") || part_explicit("tcdpins") || part_explicit("tubefloor") || part_explicit("blindtc") || part_explicit("g1quick") || part_on("at") || need_fr || part_on("guards") || part_on("cones") || part_on("low") || part_on("lead") || part_on("faults") || part_on("s1") || part_on("g3") || part_on("g4ct");
+    if (getenv("KILN_G1Q_TRACE")) s_g1q_trace = atol(getenv("KILN_G1Q_TRACE"));
     if (need_at) part_at();
     if (need_at && getenv("KILN_TUBE_IDDUMP")) for (int ci = 0; ci < NCFG; ci++) atsw_id_print(k_cfgs[ci].name, &s_at_out[ci]);
     if (part_on("cones") || part_on("guards")) part_guards_cones();
     { const char *pe = getenv("KILN_TUBE_PART"); if (pe && strstr(pe, "weak")) part_weak(false); else if (part_on("weak_reduced")) part_weak(true); }
     if (part_on("low")) part_low();
     if (part_on("lead")) part_lead();
+    if (part_explicit("g1quick")) part_blind_tc();
     if (part_on("faults")) part_faults();
     if (part_on("g1quick")) part_g1quick(); /* G1QUICK rows: in the default run (about 30 s) and by name */
     if (part_on("onezpin")) part_onez_pin(); /* ONEZ-PLANT pin: silent, a few simulated minutes */

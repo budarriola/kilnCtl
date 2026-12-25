@@ -1,0 +1,161 @@
+diff --git a/firmware/KilnFW/App/drivers/control/autotune_engine_allzones_relay.c b/firmware/KilnFW/App/drivers/control/autotune_engine_allzones_relay.c
+index 9adb23cc0..e1bd5ff4d 100644
+--- a/firmware/KilnFW/App/drivers/control/autotune_engine_allzones_relay.c
++++ b/firmware/KilnFW/App/drivers/control/autotune_engine_allzones_relay.c
+@@ -1,3 +1,4 @@
++#include <stdlib.h> /* G1QUICK scratch */
+ #include "autotune_engine_internal.h"
+ #include "backup_restore_state.h" /* backup_import_restore_in_flight() */
+ #include "pid_range_model.h" /* the shared range formula (E3u) */
+@@ -1552,6 +1553,11 @@ static AZ_NOINLINE void az_res_simc(az_ws_t *w, uint8_t k, uint32_t kind_flags)
+     double l = AZ_RES_L_OVERRIDE_S(w, k);
+     if (!(l > 0.0)) {
+         l = az_res_tangent_l(w, k);
++        { /* G1QUICK scratch candidate D (host sim only): KILN_G1Q_D=1 clamps the tangent at max(90 s, 1.5 x the measured first response) */
++            static int d_on = -1;
++            if (d_on < 0) d_on = getenv("KILN_G1Q_D") ? 1 : 0;
++            if (d_on && l > 0.0) { double cap = 1.5 * (double)w->l_meas[k]; if (cap < 90.0) cap = 90.0; if (l > cap) l = cap; }
++        }
+         if (l > 0.0) r->flags |= AUTOTUNE_AZ_RF_TANGENT_L;
+         else l = AZ_RES_L_DEFAULT_S, r->flags |= AUTOTUNE_AZ_RF_L_DEFAULT;
+     }
+diff --git a/firmware/KilnFW/App/drivers/control/pid_range_model.h b/firmware/KilnFW/App/drivers/control/pid_range_model.h
+index 72941d317..76ada7940 100644
+--- a/firmware/KilnFW/App/drivers/control/pid_range_model.h
++++ b/firmware/KilnFW/App/drivers/control/pid_range_model.h
+@@ -4,6 +4,7 @@
+  * range = max(25 C, 2 k' (1 - u) (Lff - window / 2)), k' = K / tau, u = the FF hold duty at the setpoint (0..1), Lff = the FF dead time stored with the
+  * model (the measured L plus one heater window), window = the zone's heater window in seconds. An invalid model keeps the 25 C floor. */
+ #include <math.h>
++#include <stdlib.h> /* G1QUICK scratch */
+ #include <stdbool.h>
+ 
+ #define PID_RANGE_MODEL_FLOOR_C 25.0f
+@@ -29,6 +30,11 @@ static inline float pid_range_from_model(float k_dc, float tau_s, float ff_l_s,
+     const float rng = 2.0f * (k_dc / tau_s) * (1.0f - u) * l_eff;
+     if (!isfinite(rng)) return PID_RANGE_MODEL_FLOOR_C; /* tau 1e-38 and the like: a non-finite range falls back to the floor */
+     if (rng > PID_RANGE_MODEL_MAX_C) return PID_RANGE_MODEL_MAX_C;
++    { /* G1QUICK scratch candidate R (host sim only): KILN_G1Q_R=<cap C> caps the derived range (the ramp lock band is 25 C: a zone lagging past the band is then outside the range and at full duty) */
++        static float cap = -1.0f;
++        if (cap < 0.0f) { const char *e = getenv("KILN_G1Q_R"); cap = e ? (float)atof(e) : 0.0f; }
++        if (cap > 0.0f && rng > cap) return cap > PID_RANGE_MODEL_FLOOR_C ? cap : PID_RANGE_MODEL_FLOOR_C;
++    }
+     return rng > PID_RANGE_MODEL_FLOOR_C ? rng : PID_RANGE_MODEL_FLOOR_C;
+ }
+ #endif
+diff --git a/firmware/KilnFW/App/drivers/control/profile_executor.c b/firmware/KilnFW/App/drivers/control/profile_executor.c
+index f99cabc96..7d198fe47 100644
+--- a/firmware/KilnFW/App/drivers/control/profile_executor.c
++++ b/firmware/KilnFW/App/drivers/control/profile_executor.c
+@@ -2547,6 +2547,7 @@ void executor_task_entry(void *arg)
+                 .setpoint_c = zone_commanded_setpoint_c(z, zi), /* WP6a: guards 1, 2 (overshoot exemption), 4 on the own (trimmed) setpoint */
+                 .commanded_duty = commanded_duty_for_guards,
+                 .duty_rail = profile_executor_guard_duty_rail(zi), /* G12: guards 1/2 judge only at this zone's own rail */
++                .model_hold_duty = z->ff_enabled ? z->duty_breakdown.ff_hold : 0.0f, /* G1QUICK scratch candidate M */
+                 /* EA C7: slow-climb floor only with stretch on and the lock held
+                  * or a stretch active (thermal_guard.c adds duty/temperature gates). */
+                 .finish_short = wire.finish_short,
+diff --git a/firmware/KilnFW/App/drivers/control/profile_executor_internal.h b/firmware/KilnFW/App/drivers/control/profile_executor_internal.h
+index 8ba5c9989..6dc3639de 100644
+--- a/firmware/KilnFW/App/drivers/control/profile_executor_internal.h
++++ b/firmware/KilnFW/App/drivers/control/profile_executor_internal.h
+@@ -374,6 +374,7 @@ typedef struct {
+ 
+     pid_cfg_t pid_cfg;
+     pid_state_t pid_state;
++    float g1q_push; /* G1QUICK scratch candidate P: the lock push added to the zone duty while the ramp lock is held for this zone */
+ 
+     /* ZONE_CONTROL_MODE_PID_FUZZY only (PID_EXPANSION_PLAN.md Phase 3
+      * hazard 3): the effective Ki pid_fuzzy_adjust() produced on the last
+diff --git a/firmware/KilnFW/App/drivers/control/profile_executor_pid_tick.c b/firmware/KilnFW/App/drivers/control/profile_executor_pid_tick.c
+index c97077ca6..d8c00ca57 100644
+--- a/firmware/KilnFW/App/drivers/control/profile_executor_pid_tick.c
++++ b/firmware/KilnFW/App/drivers/control/profile_executor_pid_tick.c
+@@ -11,6 +11,7 @@
+ #include "profile_executor_at_boot_pi.h" /* E3i: bootstrap PI hooks, gated on s_exec.at_bp[zi].enabled */
+ 
+ #include <math.h>
++#include <stdlib.h> /* G1QUICK scratch */
+ 
+ #include "esp_log.h"
+ #include "adaptive_tune.h" /* adaptive_tune_get_fuzzy_confidence_c()/_floor_now() -- sec 3 gate */
+@@ -302,6 +303,19 @@ float pid_family_zone_tick(zone_runtime_t *z, uint8_t zi, const pid_cfg_t *cfg,
+                                    u_ff, ff_hold, &z->last_pid_terms, s_exec.schedule_held,
+                                    exec_hold_freeze_min_rate_c_per_min(z));
+         duty = at_bp_cap_duty(zi, duty); /* E3i: bootstrap cold cap, identity elsewhere */
++        { /* G1QUICK scratch candidate P (lock push), host sim only: KILN_G1Q_P=<seconds to full> (unset = off, bit-identical). While the ramp lock is held for THIS zone (target - reading > lock band) and the duty is under 1.0,
++           * a separate additive push grows by dt / KILN_G1Q_P so the duty reaches 1.0 within that time whatever Ti is. The push is NOT in the PID integral (no windup to unwind); on release (the zone is no longer lagging) it decays
++           * at dt / KILN_G1Q_PDECAY (default 120 s). Not applied to a zone without a valid reading (this branch is the valid-reading one). */
++            static float p_s = -1.0f, d_s = 120.0f;
++            if (p_s < 0.0f) { const char *e = getenv("KILN_G1Q_P"); p_s = e ? (float)atof(e) : 0.0f; e = getenv("KILN_G1Q_PDECAY"); if (e) d_s = (float)atof(e); }
++            if (p_s > 0.0f) {
++                const bool lag = s_exec.ramp_lock_held && (s_exec.ramp_lock_lagging_mask & (1u << zi)) != 0u;
++                if (lag) { if (duty + z->g1q_push < 1.0f) z->g1q_push += dt_s / p_s; }
++                else { z->g1q_push -= dt_s / d_s; if (z->g1q_push < 0.0f) z->g1q_push = 0.0f; }
++                if (z->g1q_push > 1.0f) z->g1q_push = 1.0f;
++                duty = fminf(1.0f, duty + z->g1q_push);
++            }
++        }
+     } else {
+         z->pid_sensor_outage = true;
+     }
+diff --git a/firmware/KilnFW/App/drivers/control/thermal_guard.c b/firmware/KilnFW/App/drivers/control/thermal_guard.c
+index 3bf0b5fdf..4ab7ff68f 100644
+--- a/firmware/KilnFW/App/drivers/control/thermal_guard.c
++++ b/firmware/KilnFW/App/drivers/control/thermal_guard.c
+@@ -397,6 +397,25 @@ static float g12_duty_frac(const thermal_guard_input_t *in)
+ }
+ /* Guards 1/2 judge a window only when its AVERAGE duty fraction (duty / rail, time-weighted over every tick of that guard's window) is at least
+  * THERMAL_GUARD_G12_AT_RAIL_FRAC. duty_s is the sum of (duty / rail) x dt kept by the window, elapsed_s the window's length; a window with no length is not judged. */
++#include <stdlib.h> /* G1QUICK scratch */
++/* G1QUICK scratch candidate M (host sim only): KILN_G1Q_M=<k> (unset = off, bit-identical), KILN_G1Q_MFLOOR=<duty floor, default 0.25>. Guard 1 also judges a window whose average rail-normalised duty is at least
++ * max(floor, k x the model hold duty), when that is under the 0.85 at-rail level and a model exists (model_hold_duty > 0; no model, no extra judging, no stored normal current involved). */
++static float g1q_model_thr(float hold)
++{
++    static float k = -1.0f, fl = 0.25f;
++    if (k < 0.0f) { const char *e = getenv("KILN_G1Q_M"); k = e ? (float)atof(e) : 0.0f; e = getenv("KILN_G1Q_MFLOOR"); if (e) fl = (float)atof(e); }
++    if (!(k > 0.0f) || !(hold > 0.0f)) return 0.0f;
++    float thr = k * hold;
++    if (thr < fl) thr = fl;
++    return thr;
++}
++static bool g1q_model_gate(float duty_s, float elapsed_s, float hold)
++{
++    const float thr = g1q_model_thr(hold);
++    if (!(thr > 0.0f) || !(elapsed_s > 0.0f)) return false;
++    if (thr >= THERMAL_GUARD_G12_AT_RAIL_FRAC) return false; /* the at-rail rule already judges it */
++    return duty_s >= thr * elapsed_s;
++}
+ static bool g12_window_at_rail(float duty_s, float elapsed_s)
+ {
+     return elapsed_s > 0.0f && duty_s >= THERMAL_GUARD_G12_AT_RAIL_FRAC * elapsed_s;
+@@ -573,7 +592,7 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t
+     if (in->on_off_zone) {
+         state->progress_window_active = false;
+         state->g2_armed = false;
+-    } else if (in->commanded_duty >= effective_f(cfg->progress_duty_min, PROGRESS_DUTY_MIN)) {
++    } else if (in->commanded_duty >= ((in->setpoint_c - in->measurement_c) > effective_f(cfg->progress_band_c, PROGRESS_BAND_C) && g1q_model_thr(in->model_hold_duty) > 0.0f && g1q_model_thr(in->model_hold_duty) < effective_f(cfg->progress_duty_min, PROGRESS_DUTY_MIN) ? g1q_model_thr(in->model_hold_duty) : effective_f(cfg->progress_duty_min, PROGRESS_DUTY_MIN))) { /* G1QUICK scratch M: the lowered window-open duty applies only below the arrival band (guard 1's branch), never to guard 2's */
+         float error = in->setpoint_c - in->measurement_c;
+         if (!state->progress_window_active) {
+             state->progress_window_active = true;
+@@ -834,7 +853,7 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t
+                          * duty/rate fails every compare = no relief. */
+                         bool g1_relief = state->progress_window_min_duty >= THERMAL_GUARD_G1_RELIEF_DUTY_MIN &&
+                                          (delta / elapsed_min) >= THERMAL_GUARD_G1_RELIEF_RATE_C_PER_MIN;
+-                        if (delta < expected && !g1_relief && !g1ct_relief(state, in) && g12_window_at_rail(state->progress_window_duty_s, state->progress_window_elapsed_s) && !in->progress_rise_check_relaxed && !in->finish_short &&
++                        if (delta < expected && !g1_relief && !g1ct_relief(state, in) && (g12_window_at_rail(state->progress_window_duty_s, state->progress_window_elapsed_s) || g1q_model_gate(state->progress_window_duty_s, state->progress_window_elapsed_s, in->model_hold_duty)) && !in->progress_rise_check_relaxed && !in->finish_short &&
+                             !in->g1_defer) {
+                             trip(state, THERMAL_GUARD_TRIP_HEATING_FAILED,
+                                  "heating but rose only %.2fC in %.1fmin (need >=%.2fC)", (double)delta,
+diff --git a/firmware/KilnFW/App/drivers/control/thermal_guard.h b/firmware/KilnFW/App/drivers/control/thermal_guard.h
+index 7594b15b6..7d6937e4c 100644
+--- a/firmware/KilnFW/App/drivers/control/thermal_guard.h
++++ b/firmware/KilnFW/App/drivers/control/thermal_guard.h
+@@ -261,6 +261,7 @@ typedef struct {
+      * cold cap, ...). 0, NaN or above 1 = unset = 1.0, so a producer that omits it is judged against the full scale. Guards 1/2 trip
+      * only while the window's average (commanded_duty / rail per tick, capped at 1, time-weighted) is >= THERMAL_GUARD_G12_AT_RAIL_FRAC. A producer that commands a fixed duty (autotune engine)
+      * passes that duty, so it is always at its rail. */
++    float model_hold_duty; /* G1QUICK scratch candidate M: the duty the stored model says holds this zone's temperature (the executor's ff_hold), 0 = no model */
+     float duty_rail;
+     /* SR-10: true when commanded_duty is positive but heater_output rendered
+      * the relay OFF for the whole current window (on-time under the minimum

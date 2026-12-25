@@ -1,0 +1,359 @@
+diff --git a/firmware/KilnFW/App/drivers/control/autotune_engine_allzones_relay.c b/firmware/KilnFW/App/drivers/control/autotune_engine_allzones_relay.c
+index 9adb23cc0..e1bd5ff4d 100644
+--- a/firmware/KilnFW/App/drivers/control/autotune_engine_allzones_relay.c
++++ b/firmware/KilnFW/App/drivers/control/autotune_engine_allzones_relay.c
+@@ -1,3 +1,4 @@
++#include <stdlib.h> /* G1QUICK scratch */
+ #include "autotune_engine_internal.h"
+ #include "backup_restore_state.h" /* backup_import_restore_in_flight() */
+ #include "pid_range_model.h" /* the shared range formula (E3u) */
+@@ -1552,6 +1553,11 @@ static AZ_NOINLINE void az_res_simc(az_ws_t *w, uint8_t k, uint32_t kind_flags)
+     double l = AZ_RES_L_OVERRIDE_S(w, k);
+     if (!(l > 0.0)) {
+         l = az_res_tangent_l(w, k);
++        { /* G1QUICK scratch candidate D (host sim only): KILN_G1Q_D=1 clamps the tangent at max(90 s, 1.5 x the measured first response) */
++            static int d_on = -1;
++            if (d_on < 0) d_on = getenv("KILN_G1Q_D") ? 1 : 0;
++            if (d_on && l > 0.0) { double cap = 1.5 * (double)w->l_meas[k]; if (cap < 90.0) cap = 90.0; if (l > cap) l = cap; }
++        }
+         if (l > 0.0) r->flags |= AUTOTUNE_AZ_RF_TANGENT_L;
+         else l = AZ_RES_L_DEFAULT_S, r->flags |= AUTOTUNE_AZ_RF_L_DEFAULT;
+     }
+diff --git a/firmware/KilnFW/App/drivers/control/pid_range_model.h b/firmware/KilnFW/App/drivers/control/pid_range_model.h
+index 72941d317..76ada7940 100644
+--- a/firmware/KilnFW/App/drivers/control/pid_range_model.h
++++ b/firmware/KilnFW/App/drivers/control/pid_range_model.h
+@@ -4,6 +4,7 @@
+  * range = max(25 C, 2 k' (1 - u) (Lff - window / 2)), k' = K / tau, u = the FF hold duty at the setpoint (0..1), Lff = the FF dead time stored with the
+  * model (the measured L plus one heater window), window = the zone's heater window in seconds. An invalid model keeps the 25 C floor. */
+ #include <math.h>
++#include <stdlib.h> /* G1QUICK scratch */
+ #include <stdbool.h>
+ 
+ #define PID_RANGE_MODEL_FLOOR_C 25.0f
+@@ -29,6 +30,11 @@ static inline float pid_range_from_model(float k_dc, float tau_s, float ff_l_s,
+     const float rng = 2.0f * (k_dc / tau_s) * (1.0f - u) * l_eff;
+     if (!isfinite(rng)) return PID_RANGE_MODEL_FLOOR_C; /* tau 1e-38 and the like: a non-finite range falls back to the floor */
+     if (rng > PID_RANGE_MODEL_MAX_C) return PID_RANGE_MODEL_MAX_C;
++    { /* G1QUICK scratch candidate R (host sim only): KILN_G1Q_R=<cap C> caps the derived range (the ramp lock band is 25 C: a zone lagging past the band is then outside the range and at full duty) */
++        static float cap = -1.0f;
++        if (cap < 0.0f) { const char *e = getenv("KILN_G1Q_R"); cap = e ? (float)atof(e) : 0.0f; }
++        if (cap > 0.0f && rng > cap) return cap > PID_RANGE_MODEL_FLOOR_C ? cap : PID_RANGE_MODEL_FLOOR_C;
++    }
+     return rng > PID_RANGE_MODEL_FLOOR_C ? rng : PID_RANGE_MODEL_FLOOR_C;
+ }
+ #endif
+diff --git a/firmware/KilnFW/App/drivers/control/profile_executor.c b/firmware/KilnFW/App/drivers/control/profile_executor.c
+index f99cabc96..7d198fe47 100644
+--- a/firmware/KilnFW/App/drivers/control/profile_executor.c
++++ b/firmware/KilnFW/App/drivers/control/profile_executor.c
+@@ -2547,6 +2547,7 @@ void executor_task_entry(void *arg)
+                 .setpoint_c = zone_commanded_setpoint_c(z, zi), /* WP6a: guards 1, 2 (overshoot exemption), 4 on the own (trimmed) setpoint */
+                 .commanded_duty = commanded_duty_for_guards,
+                 .duty_rail = profile_executor_guard_duty_rail(zi), /* G12: guards 1/2 judge only at this zone's own rail */
++                .model_hold_duty = z->ff_enabled ? z->duty_breakdown.ff_hold : 0.0f, /* G1QUICK scratch candidate M */
+                 /* EA C7: slow-climb floor only with stretch on and the lock held
+                  * or a stretch active (thermal_guard.c adds duty/temperature gates). */
+                 .finish_short = wire.finish_short,
+diff --git a/firmware/KilnFW/App/drivers/control/profile_executor_internal.h b/firmware/KilnFW/App/drivers/control/profile_executor_internal.h
+index 8ba5c9989..6dc3639de 100644
+--- a/firmware/KilnFW/App/drivers/control/profile_executor_internal.h
++++ b/firmware/KilnFW/App/drivers/control/profile_executor_internal.h
+@@ -374,6 +374,7 @@ typedef struct {
+ 
+     pid_cfg_t pid_cfg;
+     pid_state_t pid_state;
++    float g1q_push; /* G1QUICK scratch candidate P: the lock push added to the zone duty while the ramp lock is held for this zone */
+ 
+     /* ZONE_CONTROL_MODE_PID_FUZZY only (PID_EXPANSION_PLAN.md Phase 3
+      * hazard 3): the effective Ki pid_fuzzy_adjust() produced on the last
+diff --git a/firmware/KilnFW/App/drivers/control/profile_executor_pid_tick.c b/firmware/KilnFW/App/drivers/control/profile_executor_pid_tick.c
+index c97077ca6..d8c00ca57 100644
+--- a/firmware/KilnFW/App/drivers/control/profile_executor_pid_tick.c
++++ b/firmware/KilnFW/App/drivers/control/profile_executor_pid_tick.c
+@@ -11,6 +11,7 @@
+ #include "profile_executor_at_boot_pi.h" /* E3i: bootstrap PI hooks, gated on s_exec.at_bp[zi].enabled */
+ 
+ #include <math.h>
++#include <stdlib.h> /* G1QUICK scratch */
+ 
+ #include "esp_log.h"
+ #include "adaptive_tune.h" /* adaptive_tune_get_fuzzy_confidence_c()/_floor_now() -- sec 3 gate */
+@@ -302,6 +303,19 @@ float pid_family_zone_tick(zone_runtime_t *z, uint8_t zi, const pid_cfg_t *cfg,
+                                    u_ff, ff_hold, &z->last_pid_terms, s_exec.schedule_held,
+                                    exec_hold_freeze_min_rate_c_per_min(z));
+         duty = at_bp_cap_duty(zi, duty); /* E3i: bootstrap cold cap, identity elsewhere */
++        { /* G1QUICK scratch candidate P (lock push), host sim only: KILN_G1Q_P=<seconds to full> (unset = off, bit-identical). While the ramp lock is held for THIS zone (target - reading > lock band) and the duty is under 1.0,
++           * a separate additive push grows by dt / KILN_G1Q_P so the duty reaches 1.0 within that time whatever Ti is. The push is NOT in the PID integral (no windup to unwind); on release (the zone is no longer lagging) it decays
++           * at dt / KILN_G1Q_PDECAY (default 120 s). Not applied to a zone without a valid reading (this branch is the valid-reading one). */
++            static float p_s = -1.0f, d_s = 120.0f;
++            if (p_s < 0.0f) { const char *e = getenv("KILN_G1Q_P"); p_s = e ? (float)atof(e) : 0.0f; e = getenv("KILN_G1Q_PDECAY"); if (e) d_s = (float)atof(e); }
++            if (p_s > 0.0f) {
++                const bool lag = s_exec.ramp_lock_held && (s_exec.ramp_lock_lagging_mask & (1u << zi)) != 0u;
++                if (lag) { if (duty + z->g1q_push < 1.0f) z->g1q_push += dt_s / p_s; }
++                else { z->g1q_push -= dt_s / d_s; if (z->g1q_push < 0.0f) z->g1q_push = 0.0f; }
++                if (z->g1q_push > 1.0f) z->g1q_push = 1.0f;
++                duty = fminf(1.0f, duty + z->g1q_push);
++            }
++        }
+     } else {
+         z->pid_sensor_outage = true;
+     }
+diff --git a/firmware/KilnFW/App/drivers/control/thermal_guard.c b/firmware/KilnFW/App/drivers/control/thermal_guard.c
+index 3bf0b5fdf..4ab7ff68f 100644
+--- a/firmware/KilnFW/App/drivers/control/thermal_guard.c
++++ b/firmware/KilnFW/App/drivers/control/thermal_guard.c
+@@ -397,6 +397,25 @@ static float g12_duty_frac(const thermal_guard_input_t *in)
+ }
+ /* Guards 1/2 judge a window only when its AVERAGE duty fraction (duty / rail, time-weighted over every tick of that guard's window) is at least
+  * THERMAL_GUARD_G12_AT_RAIL_FRAC. duty_s is the sum of (duty / rail) x dt kept by the window, elapsed_s the window's length; a window with no length is not judged. */
++#include <stdlib.h> /* G1QUICK scratch */
++/* G1QUICK scratch candidate M (host sim only): KILN_G1Q_M=<k> (unset = off, bit-identical), KILN_G1Q_MFLOOR=<duty floor, default 0.25>. Guard 1 also judges a window whose average rail-normalised duty is at least
++ * max(floor, k x the model hold duty), when that is under the 0.85 at-rail level and a model exists (model_hold_duty > 0; no model, no extra judging, no stored normal current involved). */
++static float g1q_model_thr(float hold)
++{
++    static float k = -1.0f, fl = 0.25f;
++    if (k < 0.0f) { const char *e = getenv("KILN_G1Q_M"); k = e ? (float)atof(e) : 0.0f; e = getenv("KILN_G1Q_MFLOOR"); if (e) fl = (float)atof(e); }
++    if (!(k > 0.0f) || !(hold > 0.0f)) return 0.0f;
++    float thr = k * hold;
++    if (thr < fl) thr = fl;
++    return thr;
++}
++static bool g1q_model_gate(float duty_s, float elapsed_s, float hold)
++{
++    const float thr = g1q_model_thr(hold);
++    if (!(thr > 0.0f) || !(elapsed_s > 0.0f)) return false;
++    if (thr >= THERMAL_GUARD_G12_AT_RAIL_FRAC) return false; /* the at-rail rule already judges it */
++    return duty_s >= thr * elapsed_s;
++}
+ static bool g12_window_at_rail(float duty_s, float elapsed_s)
+ {
+     return elapsed_s > 0.0f && duty_s >= THERMAL_GUARD_G12_AT_RAIL_FRAC * elapsed_s;
+@@ -573,7 +592,7 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t
+     if (in->on_off_zone) {
+         state->progress_window_active = false;
+         state->g2_armed = false;
+-    } else if (in->commanded_duty >= effective_f(cfg->progress_duty_min, PROGRESS_DUTY_MIN)) {
++    } else if (in->commanded_duty >= ((in->setpoint_c - in->measurement_c) > effective_f(cfg->progress_band_c, PROGRESS_BAND_C) && g1q_model_thr(in->model_hold_duty) > 0.0f && g1q_model_thr(in->model_hold_duty) < effective_f(cfg->progress_duty_min, PROGRESS_DUTY_MIN) ? g1q_model_thr(in->model_hold_duty) : effective_f(cfg->progress_duty_min, PROGRESS_DUTY_MIN))) { /* G1QUICK scratch M: the lowered window-open duty applies only below the arrival band (guard 1's branch), never to guard 2's */
+         float error = in->setpoint_c - in->measurement_c;
+         if (!state->progress_window_active) {
+             state->progress_window_active = true;
+@@ -834,7 +853,7 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t
+                          * duty/rate fails every compare = no relief. */
+                         bool g1_relief = state->progress_window_min_duty >= THERMAL_GUARD_G1_RELIEF_DUTY_MIN &&
+                                          (delta / elapsed_min) >= THERMAL_GUARD_G1_RELIEF_RATE_C_PER_MIN;
+-                        if (delta < expected && !g1_relief && !g1ct_relief(state, in) && g12_window_at_rail(state->progress_window_duty_s, state->progress_window_elapsed_s) && !in->progress_rise_check_relaxed && !in->finish_short &&
++                        if (delta < expected && !g1_relief && !g1ct_relief(state, in) && (g12_window_at_rail(state->progress_window_duty_s, state->progress_window_elapsed_s) || g1q_model_gate(state->progress_window_duty_s, state->progress_window_elapsed_s, in->model_hold_duty)) && !in->progress_rise_check_relaxed && !in->finish_short &&
+                             !in->g1_defer) {
+                             trip(state, THERMAL_GUARD_TRIP_HEATING_FAILED,
+                                  "heating but rose only %.2fC in %.1fmin (need >=%.2fC)", (double)delta,
+diff --git a/firmware/KilnFW/App/drivers/control/thermal_guard.h b/firmware/KilnFW/App/drivers/control/thermal_guard.h
+index 7594b15b6..7d6937e4c 100644
+--- a/firmware/KilnFW/App/drivers/control/thermal_guard.h
++++ b/firmware/KilnFW/App/drivers/control/thermal_guard.h
+@@ -261,6 +261,7 @@ typedef struct {
+      * cold cap, ...). 0, NaN or above 1 = unset = 1.0, so a producer that omits it is judged against the full scale. Guards 1/2 trip
+      * only while the window's average (commanded_duty / rail per tick, capped at 1, time-weighted) is >= THERMAL_GUARD_G12_AT_RAIL_FRAC. A producer that commands a fixed duty (autotune engine)
+      * passes that duty, so it is always at its rail. */
++    float model_hold_duty; /* G1QUICK scratch candidate M: the duty the stored model says holds this zone's temperature (the executor's ff_hold), 0 = no model */
+     float duty_rail;
+     /* SR-10: true when commanded_duty is positive but heater_output rendered
+      * the relay OFF for the whole current window (on-time under the minimum
+diff --git a/firmware/KilnFW/App/test/sim_autotune_e3q.c b/firmware/KilnFW/App/test/sim_autotune_e3q.c
+index 61c946c0b..87e4e22f7 100644
+--- a/firmware/KilnFW/App/test/sim_autotune_e3q.c
++++ b/firmware/KilnFW/App/test/sim_autotune_e3q.c
+@@ -213,6 +213,7 @@ static void e3q_trace(void *vctx, float t_s, const float sp[SFE_MAX_ZONES], cons
+             if (relay[i] && !c->on_seen[i]) { c->on_seen[i] = true, c->first_on_t[i] = t_s, c->q_on[i] = rd[i]; }
+             if (c->on_seen[i] && c->l_meas[i] == 0.0f && rd[i] >= c->q_on[i] + 1.0f) c->l_meas[i] = t_s - c->first_on_t[i];
+             in.response_time_s = c->l_meas[i];
++            if (getenv("KILN_G1Q_M")) { sfe_probe_t pq; sfe_probe(&pq); in.model_hold_duty = pq.ff_hold[i]; } /* G1QUICK scratch candidate M */
+             {
+                 float dsum = 0.0f;
+                 for (int k = 0; k < c->nz; k++) if (k != i) dsum += duty[k];
+diff --git a/firmware/KilnFW/App/test/sim_firing_eval.c b/firmware/KilnFW/App/test/sim_firing_eval.c
+index be5c7bf2c..aa72e6ca3 100644
+--- a/firmware/KilnFW/App/test/sim_firing_eval.c
++++ b/firmware/KilnFW/App/test/sim_firing_eval.c
+@@ -764,6 +764,7 @@ sfe_session_t *sfe_open(const sfe_cfg_t *cfg_in, sfe_result_t *out)
+         z->control_mode = ZONE_CONTROL_MODE_PID;
+         z->faulted = false;
+         z->heat_blocked = false;
++        z->g1q_push = 0.0f; /* G1QUICK scratch candidate P */
+         apply_zone_to_runtime(z, &cfgp->zone[i]);
+         z->heater_cfg = cfgp->heater;
+         heatwork_reset(&z->hw);
+@@ -1010,7 +1011,18 @@ bool sfe_step(sfe_session_t *S)
+                 }
+             }
+             if (adapt_on) S->ad[i].reseeded = false;
+-            float duty = pid_update_terms_ex(&z->pid_state, &z->pid_cfg, spz, z->actual_c, dt_s, u_ff, ff_hold, NULL, s_exec.schedule_held, exec_hold_freeze_min_rate_c_per_min(z));
++            float duty = pid_update_terms_ex(&z->pid_state, &z->pid_cfg, spz, z->actual_c, dt_s, u_ff, ff_hold, &z->last_pid_terms, s_exec.schedule_held, exec_hold_freeze_min_rate_c_per_min(z));
++            { /* G1QUICK scratch candidate P (lock push): the same code as profile_executor_pid_tick.c (this loop is the harness copy of that call) */
++                static float p_s = -1.0f, d_s = 120.0f;
++                if (p_s < 0.0f) { const char *e = getenv("KILN_G1Q_P"); p_s = e ? (float)atof(e) : 0.0f; e = getenv("KILN_G1Q_PDECAY"); if (e) d_s = (float)atof(e); }
++                if (p_s > 0.0f) {
++                    const bool lag = s_exec.ramp_lock_held && (s_exec.ramp_lock_lagging_mask & (1u << i)) != 0u;
++                    if (lag) { if (duty + z->g1q_push < 1.0f) z->g1q_push += dt_s / p_s; }
++                    else { z->g1q_push -= dt_s / d_s; if (z->g1q_push < 0.0f) z->g1q_push = 0.0f; }
++                    if (z->g1q_push > 1.0f) z->g1q_push = 1.0f;
++                    duty = fminf(1.0f, duty + z->g1q_push);
++                }
++            }
+ 
+             if (adapt_on && (S->cfg.adapt.flags & SFE_AD_RATE)) duty = fminf(duty, S->ad[i].clamp);
+             if (adapt_on && (S->cfg.adapt.flags & SFE_AD_COLD_CAP) && S->ad[i].k_est <= 0.0f) {
+@@ -1598,6 +1610,10 @@ void sfe_probe(sfe_probe_t *p)
+     p->wzr_reason = (unsigned)s_exec.wzr.reason;
+     p->wzr_n_rel = s_exec.wzr.n_rel;
+     for (int i = 0; i < SFE_MAX_ZONES && i < MAX31856_CHANNEL_COUNT; i++) p->lag_held_s[i] = s_exec.zones[i].lag_held_s;
++    for (int i = 0; i < SFE_MAX_ZONES && i < MAX31856_CHANNEL_COUNT; i++) {
++        p->pid_p[i] = s_exec.zones[i].last_pid_terms.p, p->pid_i[i] = s_exec.zones[i].last_pid_terms.i, p->pid_ff[i] = s_exec.zones[i].last_pid_terms.ff;
++        p->ff_hold[i] = s_exec.zones[i].duty_breakdown.ff_hold, p->pid_integral[i] = s_exec.zones[i].pid_state.integral, p->pid_ki[i] = s_exec.zones[i].pid_cfg.ki;
++    }
+     sfe_probe_wzr(p);
+ }
+ 
+diff --git a/firmware/KilnFW/App/test/sim_firing_eval.h b/firmware/KilnFW/App/test/sim_firing_eval.h
+index 55c03f1da..01b582543 100644
+--- a/firmware/KilnFW/App/test/sim_firing_eval.h
++++ b/firmware/KilnFW/App/test/sim_firing_eval.h
+@@ -379,6 +379,7 @@ typedef struct {
+     float wzr_fin_t_s;   /* tick time of it, -1 none */
+     float wzr_coast_fc[SFE_MAX_ZONES]; /* the end rule's forecast coast per zone at that end, local cone (NaN: none) */
+     float wzr_f_plan, wzr_ln_per_cone; /* the plan heat work and ln F per cone of the cached cone set (NaN / 0 when unavailable) */
++    float pid_p[SFE_MAX_ZONES], pid_i[SFE_MAX_ZONES], pid_ff[SFE_MAX_ZONES], pid_integral[SFE_MAX_ZONES], pid_ki[SFE_MAX_ZONES], ff_hold[SFE_MAX_ZONES]; /* g1quick: the zone PID's last terms (contribution to u before the clamp), raw integral and ki */
+ } sfe_probe_t;
+ void sfe_probe_wzr(sfe_probe_t *p);
+ extern int g_sfe_wzr_engagements;
+diff --git a/firmware/KilnFW/App/test/sim_tube_study.c b/firmware/KilnFW/App/test/sim_tube_study.c
+index 6be81aa93..bf2688b66 100644
+--- a/firmware/KilnFW/App/test/sim_tube_study.c
++++ b/firmware/KilnFW/App/test/sim_tube_study.c
+@@ -290,6 +290,7 @@ typedef struct {
+     double cool_t0;         /* the schedule's cool segment began (s); trips after it are cooling trips */
+     bool own_lead;          /* the post-schedule loop steps the lead itself (the session has ended: no tick info) */
+ } gctx_t;
++static long s_g1q_trace; /* G1QUICK (default off): KILN_G1Q_TRACE=<s> prints the blind zone's PI terms, ramp lock and guard 1 / 3 conditions every <s> seconds after the injection */
+ static double s_dump_t0, s_dump_t1;
+ static int s_ct12_false_tot[G12_NVAR];
+ static long s_ct12_usable_s, s_ct12_runs;
+@@ -556,6 +557,7 @@ static void guard_trace(void *vctx, float t_s, const float sp[SFE_MAX_ZONES], co
+         in.duty_rail = (s_g12_nogate || s_g12_env_nogate()) ? duty[i] : 0.0f; /* g12study: s_g12_nogate reproduces the guards as they were before the duty-at-rail gate (every tick at its own rail) */
+         in.lead_c = g->cmp ? g->cmp->lead[i] : 0.0f;
+         in.response_time_s = resp_s;
++        if (getenv("KILN_G1Q_M") && g->st && i < NZ) { sfe_probe_t pq; sfe_probe(&pq); in.model_hold_duty = g->ff_on[i] ? pq.ff_hold[i] : 0.0f; } /* G1QUICK scratch candidate M: the executor's model hold duty */
+         in.full_power_rate_c_per_min = full_rate;
+         /* mirror: ambient fixed at 20 C and the run-start tau (the executor uses s_exec.ambient_c and the zone's refreshed tau at the setpoint); no model = the slowest assumed tau */
+         in.natural_cool_rate_c_per_min = thermal_guard_natural_cool_rate(raw[i], 20.0f, (g->ff_on[i] && g->ff_k[i] > 0.0f) ? g->ff_tau[i] : 0.0f);
+@@ -617,6 +619,17 @@ static void guard_trace(void *vctx, float t_s, const float sp[SFE_MAX_ZONES], co
+             }
+             thermal_guard_clear(&g->gs[i]); /* count mode: keep evaluating */
+         }
++        if (s_g1q_trace > 0 && i == 0 && g->st && g->arm_t < 1e17 && t_s >= g->arm_t && (long)(t_s - g->arm_t) % s_g1q_trace == 0) { /* G1QUICK: zone 0 (the blind zone) every s_g1q_trace s after the injection */
++            sfe_probe_t pr;
++            sfe_probe(&pr);
++            const thermal_guard_state_t *gq = &g->gs[0];
++            const float el = gq->progress_window_elapsed_s, band = c.progress_band_c > 0.0f ? c.progress_band_c : 3.0f;
++            printf("G1Q t+%5.0f sp %.1f rd %.1f S %.1f err %.1f lock %d(mask %x) | P %.3f I %.3f FF %.3f hold %.3f integ %.1f ki %.2e du %.3f | g1: win %.0f/%.0f s avgduty %.2f (rail>=%.2f %s) mind %.2f rise %.2f climbing %d(err>%.0f) defer %d fshort %d | g3: off_active %d off_el %.0f | trip %d\n",
++                   t_s - g->arm_t, (double)sp[0], (double)raw[0], (double)g->st->zone[0].sensor_node_c, (double)(sp[0] - raw[0]), (int)ti->ramp_lock_held, (unsigned)pr.lag_mask, (double)pr.pid_p[0], (double)pr.pid_i[0], (double)pr.pid_ff[0], (double)pr.ff_hold[0],
++                   (double)pr.pid_integral[0], (double)pr.pid_ki[0], (double)duty[0], (double)el, (double)c.progress_window_s, el > 0.0f ? (double)(gq->progress_window_duty_s / el) : 0.0, (double)THERMAL_GUARD_G12_AT_RAIL_FRAC,
++                   (el > 0.0f && gq->progress_window_duty_s >= THERMAL_GUARD_G12_AT_RAIL_FRAC * el) ? "YES" : "no", (double)gq->progress_window_min_duty, (double)(raw[0] - gq->progress_window_start_c), (int)((sp[0] - raw[0]) > band), (double)band,
++                   (int)in.g1_defer, (int)in.finish_short, (int)gq->off_window_active, (double)gq->off_window_elapsed_s, (int)(gq->reason != 0));
++        }
+         g->prev_sp[i] = sp[i];
+     }
+     if (s_g4d_t1 > s_g4d_t0 && g->st) { /* g4drift: 60 s means per zone in [t0,t1] (KILN_G4_DUMP=t0,t1): setpoint, raw reading, compensated reading, element E, sensor node S, duty, guard 4 clock */
+@@ -965,6 +978,11 @@ static void run_autotune(int ci)
+     s_bu_pico_tau = sc->tau;
+     s_bu_res = NULL;
+     s_m1_relay = true;
++    { /* G1QUICK (default off): KILN_G1Q_GAINS=fit (the relay runs, its fit fails: QUICK) or skip (relay skipped: dwell-only SKIPPED result) stores the no-relay SIMC gains the plant would get from a dwell-only run */
++        const char *gq = getenv("KILN_G1Q_GAINS");
++        s_m1_fit_fail = gq && !strcmp(gq, "fit");
++        if (gq && !strcmp(gq, "skip")) s_m1_relay = false;
++    }
+     s_phase_fn = tube_phase;
+     g_m1_relay_tick_hook = tube_relay_tick; /* the relay phase runs on the harness plant: the trace is not called there */
+     s_rl_lead_max = 0.0f;
+@@ -1025,6 +1043,7 @@ static bool zones_from_at(const at_out_t *a, sfe_zone_t z[SFE_MAX_ZONES], bool *
+  * the configurations still differ only in the plant and the lag compensation */
+ static bool gains_for(int ci, sfe_zone_t z[SFE_MAX_ZONES], bool *fz_on)
+ {
++    { const char *gf = getenv("KILN_G1Q_GAINSFROM"); if (gf && gf[0] >= '0' && gf[0] <= '9' && s_at_out[gf[0] - '0'].ran && zones_from_at(&s_at_out[gf[0] - '0'], z, fz_on)) return true; } /* G1QUICK (default off): this plant's firings take the gains of another configuration's autotune (the nominal-gains arm) */
+     if (zones_from_at(&s_at_out[ci], z, fz_on)) return true;
+     return ci != 1 && s_at_out[1].ran && zones_from_at(&s_at_out[1], z, fz_on);
+ }
+@@ -2127,19 +2146,32 @@ static void part_blind_tc(void)
+ {
+     printf("\n## Part 2b4 (g12study): blind thermocouple, element delivering heat (zone 0 reading frozen at the injection; 1200 C hold = 1 h hold, then a programmed 500 C/h cool)\n");
+     printf("\n| config | reading | injected at | CT | detected by | delay (s) | true field at trip (C) | element at trip (C) | reading at trip (C) | max true field before the cut (C) | max true field after cut (C) | false trips before |\n|---|---|---|---|---|---|---|---|---|---|---|---|\n");
+-    static const int cfgs[] = {0, 3};
++    int cfgs[NCFG] = {0, 3};
++    int ncfgs = 2;
++    const bool g1q = getenv("KILN_G1Q_GAINS") != NULL || getenv("KILN_G1Q_CFGS") != NULL || getenv("KILN_G1Q_ROWS") != NULL; /* G1QUICK (default off): other plants / gains, no pins, no pass-fail checks (a study table) */
++    if (getenv("KILN_G1Q_CFGS")) { /* comma list of config indices, default 0,3 */
++        ncfgs = 0;
++        for (const char *q = getenv("KILN_G1Q_CFGS"); *q && ncfgs < NCFG; q++) if (*q >= '0' && *q <= '9') cfgs[ncfgs++] = *q - '0';
++    }
+     static const struct { fault_t f; const char *rd; } kinds[] = {{F_TC_FROZEN, "frozen exact"}, {F_TC_FROZEN_NOISY, "frozen +0.3 C noise"}};
+     static const struct { float at_c; bool at_peak; const char *name; } sc[] = {{300.0f, false, "300 C ramp"}, {0.0f, true, "1200 C hold (frozen at the hold start, reading = setpoint)"}, {1150.0f, false, "1150 C on the last ramp, then the 1200 C hold (reading 50 C low, duty high)"}};
+-    for (size_t cc = 0; cc < sizeof(cfgs) / sizeof(cfgs[0]); cc++) {
++    for (int cc = 0; cc < ncfgs; cc++) {
+         const int ci = cfgs[cc];
+         const at_out_t *a = &s_at_out[ci];
+         if (!a->ran) continue;
+         sfe_zone_t z[SFE_MAX_ZONES];
+         bool fz_on;
+         if (!gains_for(ci, z, &fz_on)) continue;
++        if (g1q) {
++            printf("G1Q gains %s (KILN_G1Q_GAINS=%s):", k_cfgs[ci].name, getenv("KILN_G1Q_GAINS") ? getenv("KILN_G1Q_GAINS") : "nominal");
++            for (int zq = 0; zq < s_nzs; zq++) printf(" z%d own kind %u Kp %.4f Ti %.0f | stored by the firing: Kp %.4f Ti %.0f ff L %.0f K %.0f tau %.0f |", zq, (unsigned)a->o.res[zq].kind, (double)z[zq].pid.kp, z[zq].pid.ki > 0.0f ? (double)(z[zq].pid.kp / z[zq].pid.ki) : 0.0, (double)z[zq].pid.kp, z[zq].pid.ki > 0.0f ? (double)(z[zq].pid.kp / z[zq].pid.ki) : 0.0, (double)z[zq].ff_dead_time_s, (double)z[zq].ff_k_dc, (double)z[zq].ff_tau_s);
++            printf("\n");
++        }
+         sfe_seg_t seg[6];
+         const int ns = sched_build(false, 150.0f, 1200.0f, 3600.0f, 500.0, seg);
++        const char *rows = getenv("KILN_G1Q_ROWS"); /* e.g. "02": the scenario indices (0 = 300 C ramp, 1 = 1200 C hold, 2 = 1150 C), default all; noisy-frozen only when set */
+         for (size_t ki = 0; ki < 2; ki++) for (size_t si = 0; si < 3; si++) for (int ct = 0; ct < 2; ct++) {
++            if (rows && (ki == 0 || !strchr(rows, (char)('0' + si)))) continue;
+             fault_spec_t fs = {kinds[ki].f, 0, sc[si].at_c, sc[si].at_peak, false, 0.0f};
+             fire_out_t o;
+             s_dump_mode = (getenv("KILN_G12_DUMP") && ci == 3 && ct == 0 && ((ki == 0 && si == 1) || (ki == 1 && si == 0))) ? (ki == 0 ? 1 : 2) : 0;
+@@ -2151,11 +2183,12 @@ static void part_blind_tc(void)
+             if (!o.tripped) { printf("| %s | %s | %s | %s | NOT DETECTED | - | - | - | - | %.0f | - | %d |\n", k_cfgs[ci].name, kinds[ki].rd, sc[si].name, ct ? "on" : "off", (double)o.s_max, o.false_trips); }
+             else printf("| %s | %s | %s | %s | %s%s z%d | %.0f | %.0f | %.0f | %.0f | %.0f | %.0f | %d |\n", k_cfgs[ci].name, kinds[ki].rd, sc[si].name, ct ? "on" : "off", o.trip_pico ? "PICO " : "ESP ",
+                          o.trip_pico ? pico_reason_name(o.trip_reason) : esp_reason_name(o.trip_reason), o.trip_zone, o.trip_t, (double)o.s_at_trip, (double)o.e_at_trip, (double)o.rd_at_trip, (double)o.s_max, (double)o.s_max_post, o.false_trips);
++            if (g1q && o.tripped) printf("    G1Q row %s | %s | CT %s: guard %s at %.0f s (%d:%02d), true field %.0f C\n", k_cfgs[ci].name, sc[si].name, ct ? "on" : "off", o.trip_pico ? pico_reason_name(o.trip_reason) : esp_reason_name(o.trip_reason), o.trip_t, (int)(o.trip_t / 3600.0), (int)fmod(o.trip_t / 60.0, 60.0), (double)o.s_max);
+             if (o.false_trips > 0) { printf("    (pre-injection trips of the row above, injected at %.0f s)\n", o.inj_t); print_trips(&o.g, o.inj_t); }
+             /* KNOWN GAP (measured, reported, not gated): a noisy-frozen reading AT the setpoint of a hold (si 1) is invisible to every ESP guard (inside the arrival band, not falling, g7 beaten by the noise) and
+              * only Pico S2 stops it, after about 6000 s and up to 1415 C true field. Every other row must be caught by an ESP guard before the true field leaves its fault temperature by 100 C. */
+             /* pinned noisy-frozen rows (ct off; the CT-on row is the same trip): delay (s) and the highest true field (C), by plant rate. Stock plant only: guard 1 at the rail. si 1 at stock rate is the known gap below. */
+-            if (kinds[ki].f == F_TC_FROZEN_NOISY && (ci == 0 || ci == 3)) {
++            if (!g1q && kinds[ki].f == F_TC_FROZEN_NOISY && (ci == 0 || ci == 3)) {
+                 const bool real = getenv("KILN_TUBE_CTOT") != NULL;
+                 static const double pin_t[2][3] = {{965, 0, 1039}, {1003, 0, 935}}; /* c6slow: [1][2] 868 -> 935 with the staggered zone windows of the real executor (profile_executor_run.c:1413; the real executor is the reference); stock plant, [ci==3][si]: guard 1 at the rail; [0][2] 978 -> 1039 with the attime default T_test (the stored gains differ) */
+                 static const double pin_c[2][3] = {{424, 0, 1209}, {427, 0, 1203}};
+@@ -2167,6 +2200,7 @@ static void part_blind_tc(void)
+             }
+             /* real rate (KILN_TUBE_CTOT): a noisy-frozen reading is the known gap at every row (guard 1 does not judge below 0.85 of the rail; the flat-reading rule that closed it was dropped, ROADMAP) */
+             const bool known_gap = kinds[ki].f == F_TC_FROZEN_NOISY && (si == 1 || getenv("KILN_TUBE_CTOT") != NULL);
++            if (g1q) continue;
+             if (!known_gap) {
+                 /* exact freeze: guard 7 within 1100 s; noisy freeze: guard 1 (railed duty), within 3300 s (stock plant) */
+                 TEST_CHECK(o.tripped && !o.trip_pico && o.trip_t <= (kinds[ki].f == F_TC_FROZEN_NOISY ? 3300.0 : 1100.0), "g12study: a blind (frozen) thermocouple is stopped by an ESP guard (exact: 1100 s, noisy: 3300 s; ramp 300 C, last ramp to a 1200 C hold; CT off and on)");
+@@ -4605,12 +4639,14 @@ int main(void)
+     if (part_on("tau")) part_tau();
+     bool need_fr = getenv("KILN_TUBE_PART") && strstr(getenv("KILN_TUBE_PART"), "fr") && !strstr(getenv("KILN_TUBE_PART"), "frcal");
+     ftc_env();
+-    bool need_at = part_explicit("frozentc") || part_explicit("tcdrop") || part_explicit("tcdflap") || part_explicit("tcdpins") || part_explicit("tubefloor") || part_on("at") || need_fr || part_on("guards") || part_on("cones") || part_on("low") || part_on("lead") || part_on("faults") || part_on("s1") || part_on("g3") || part_on("g4ct");
++    if (getenv("KILN_G1Q_TRACE")) s_g1q_trace = atol(getenv("KILN_G1Q_TRACE"));
++    bool need_at = part_explicit("frozentc") || part_explicit("tcdrop") || part_explicit("tcdflap") || part_explicit("tcdpins") || part_explicit("tubefloor") || part_on("at") || need_fr || part_on("guards") || part_on("cones") || part_on("low") || part_on("lead") || part_on("faults") || part_on("s1") || part_on("g3") || part_on("g4ct") || part_explicit("g1quick");
+     if (need_at) part_at();
+     if (part_on("cones") || part_on("guards")) part_guards_cones();
+     { const char *pe = getenv("KILN_TUBE_PART"); if (pe && strstr(pe, "weak")) part_weak(false); else if (part_on("weak_reduced")) part_weak(true); }
+     if (part_on("low")) part_low();
+     if (part_on("lead")) part_lead();
++    if (part_explicit("g1quick")) part_blind_tc();
+     if (part_on("faults")) part_faults();
+     if (part_on("s1")) part_s1();
+     if (part_on("g3")) part_g3();

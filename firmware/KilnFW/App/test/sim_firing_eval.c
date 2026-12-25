@@ -1010,7 +1010,7 @@ bool sfe_step(sfe_session_t *S)
                 }
             }
             if (adapt_on) S->ad[i].reseeded = false;
-            float duty = pid_update_terms_ex(&z->pid_state, &z->pid_cfg, spz, z->actual_c, dt_s, u_ff, ff_hold, NULL, s_exec.schedule_held, exec_hold_freeze_min_rate_c_per_min(z));
+            float duty = pid_update_terms_ex(&z->pid_state, &z->pid_cfg, spz, z->actual_c, dt_s, u_ff, ff_hold, &z->last_pid_terms, s_exec.schedule_held, exec_hold_freeze_min_rate_c_per_min(z));
 
             if (adapt_on && (S->cfg.adapt.flags & SFE_AD_RATE)) duty = fminf(duty, S->ad[i].clamp);
             if (adapt_on && (S->cfg.adapt.flags & SFE_AD_COLD_CAP) && S->ad[i].k_est <= 0.0f) {
@@ -1605,6 +1605,10 @@ void sfe_probe(sfe_probe_t *p)
     p->wzr_reason = (unsigned)s_exec.wzr.reason;
     p->wzr_n_rel = s_exec.wzr.n_rel;
     for (int i = 0; i < SFE_MAX_ZONES && i < MAX31856_CHANNEL_COUNT; i++) p->lag_held_s[i] = s_exec.zones[i].lag_held_s;
+    for (int i = 0; i < SFE_MAX_ZONES && i < MAX31856_CHANNEL_COUNT; i++) {
+        p->pid_p[i] = s_exec.zones[i].last_pid_terms.p, p->pid_i[i] = s_exec.zones[i].last_pid_terms.i, p->pid_ff[i] = s_exec.zones[i].last_pid_terms.ff;
+        p->ff_hold[i] = s_exec.zones[i].duty_breakdown.ff_hold, p->pid_integral[i] = s_exec.zones[i].pid_state.integral, p->pid_ki[i] = s_exec.zones[i].pid_cfg.ki;
+    }
     sfe_probe_wzr(p);
 }
 

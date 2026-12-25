@@ -1,0 +1,259 @@
+  FAIL C:\wt\g1quick_1v69rc\firmware\KilnFW\App\test\sim_autotune_e3q.c:2119: forced window (flip): a window opened on most runs of the presets that run the relay (72 of 100)
+  FAIL C:\wt\g1quick_1v69rc\firmware\KilnFW\App\test\sim_autotune_e3q.c:2119: forced window (peak): a window opened on most runs of the presets that run the relay (72 of 100)
+  E3Q KNOWN FAIL big_uncoupled e3y_over_worst: 0.7119 beyond its limit 0.5000 (bound 0.8543; KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept))
+  E3Q KNOWN FAIL big_uncoupled e3y_settle_excess: 1667.0000 beyond its limit 1200.0000 (bound 2000.4000; KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept))
+  E3Q preset big_uneven_power70     report-only closed loop (budget dwells or results Accept would refuse): 0 budget, 1 unacceptable fired
+  E3Q preset big_uneven_power70     E3v: 0 flagged budget dwells (lowered T_test), report only: closed loop 1 fired, M1 over 0.73 under 0.08 | ORACLE over 1.08 under 0.00 (worst), trips M1 0 ORACLE 0, bring-up trips 0
+  E3Q preset big_top_loss_x1p5      report-only closed loop (budget dwells or results Accept would refuse): 0 budget, 1 unacceptable fired
+  E3Q preset big_top_loss_x1p5      E3v: 0 flagged budget dwells (lowered T_test), report only: closed loop 1 fired, M1 over 1.43 under 0.00 | ORACLE over 2.10 under 0.00 (worst), trips M1 0 ORACLE 0, bring-up trips 0
+  E3Q preset big_dead_time_x2       report-only closed loop (budget dwells or results Accept would refuse): 0 budget, 1 unacceptable fired
+  E3Q preset big_dead_time_x2       E3v: 0 flagged budget dwells (lowered T_test), report only: closed loop 1 fired, M1 over 1.27 under 0.00 | ORACLE over 2.25 under 0.00 (worst), trips M1 0 ORACLE 0, bring-up trips 0
+  E3Q KNOWN FAIL big_dead_time_x2 e3y_over_worst: 0.5452 beyond its limit 0.5000 (bound 0.6463; KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept))
+  E3Q KNOWN FAIL big_coupling_strong e3y_over_worst: 0.5608 beyond its limit 0.5000 (bound 0.6730; KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept))
+  E3Q KNOWN FAIL big_coupling_vstrong e3y_over_worst: 0.7240 beyond its limit 0.5000 (bound 0.8689; KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept))
+  E3Q KNOWN FAIL big_coupling_vstrong e3y_settle_excess: 1692.0000 beyond its limit 1200.0000 (bound 2030.4000; KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept))
+  E3Q preset asym_unc_power70       report-only closed loop (budget dwells or results Accept would refuse): 0 budget, 2 unacceptable fired
+  E3Q preset asym_unc_power70       E3v: 0 flagged budget dwells (lowered T_test), report only: closed loop 2 fired, M1 over 0.82 under 0.00 | ORACLE over 0.92 under 0.00 (worst), trips M1 0 ORACLE 0, bring-up trips 0
+  E3Q preset asym_unc_toploss       report-only closed loop (budget dwells or results Accept would refuse): 0 budget, 2 unacceptable fired
+  E3Q preset asym_unc_toploss       E3v: 0 flagged budget dwells (lowered T_test), report only: closed loop 2 fired, M1 over 1.26 under 0.00 | ORACLE over 2.09 under 0.01 (worst), trips M1 0 ORACLE 0, bring-up trips 0
+  FAIL C:\wt\g1quick_1v69rc\firmware\KilnFW\App\test\sim_autotune_e3q.c:1090: size_20min_1z K_i: 0.0502 within its gate 0.0500 (not a listed shift)
+  E3Q KNOWN FAIL size_20min_1z e3y_over_worst: 0.7819 beyond its limit 0.5000 (bound 3.1297; KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept))
+  E3Q KNOWN FAIL size_20min_1z e3y_over_raw_abs: 10.3672 beyond its limit 5.0000 (bound 15.4125; KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept))
+  E3Q KNOWN FAIL size_20min_1z e3y_settle_excess: 4989.0000 beyond its limit 1200.0000 (bound 3877.2000; KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept))
+  FAIL C:\wt\g1quick_1v69rc\firmware\KilnFW\App\test\sim_autotune_e3q.c:1086: known shift size_20min_1z e3y_settle_excess 4989.0000 stays inside its bound 3877.2000
+  E3Q KNOWN FAIL size_20min_1z e3y_mean_lo_abs: 1.3714 beyond its limit 1.0000 (bound 1.4081; KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept))
+  FAIL C:\wt\g1quick_1v69rc\firmware\KilnFW\App\test\sim_autotune_e3q.c:1090: size_20min_1z e3y_p2p_excess: 1.6311 within its gate 1.5000 (not a listed shift)
+  E3Q KNOWN FAIL small_tau15 bringup_g3: 5.0000 beyond its limit 0.0000 (bound 5.0000; KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept))
+  E3Q KNOWN FAIL small_tau15_b20 bringup_g3: 5.0000 beyond its limit 0.0000 (bound 5.0000; KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept))
+  E3Q KNOWN FAIL small_tau30_b50 bringup_g3: 5.0000 beyond its limit 0.0000 (bound 5.0000; KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept))
+  FAIL C:\wt\g1quick_1v69rc\firmware\KilnFW\App\test\sim_autotune_e3q.c:1090: small_tau30_pwr0p7 dwell_short: 3.0000 within its gate 0.0000 (not a listed shift)
+  FAIL C:\wt\g1quick_1v69rc\firmware\KilnFW\App\test\sim_autotune_e3q.c:1090: small_tau30_pwr0p7 gated_short: 3.0000 within its gate 0.0000 (not a listed shift)
+  FAIL C:\wt\g1quick_1v69rc\firmware\KilnFW\App\test\sim_autotune_e3q.c:1379: small_tau30_pwr0p7: at least 5 gated closed-loop firings (got 2)
+  FAIL C:\wt\g1quick_1v69rc\firmware\KilnFW\App\test\sim_autotune_e3q.c:1384: small_tau30_pwr0p7: exactly 0 of 5 runs end ABORTED (a bring-up mirror-guard trip aborts as production; got 3)
+  FAIL C:\wt\g1quick_1v69rc\firmware\KilnFW\App\test\sim_autotune_e3q.c:1090: small_tau30_pwr0p7 bringup_g1: 3.0000 within its gate 0.0000 (not a listed shift)
+  FAIL C:\wt\g1quick_1v69rc\firmware\KilnFW\App\test\sim_autotune_e3q.c:1086: known shift small_tau30_pwr0p7 over_excess 4.4332 stays inside its bound 1.5969
+  E3Q KNOWN FAIL small_tau30_pwr0p7 e3y_over_worst: 5.7836 beyond its limit 0.8073 (bound 5.5129; KNOWN_FAIL G12 2026-12-20: measured 4.5940; previously hidden by the guard 1/2 false trip, now runs to completion)
+  FAIL C:\wt\g1quick_1v69rc\firmware\KilnFW\App\test\sim_autotune_e3q.c:1086: known shift small_tau30_pwr0p7 e3y_over_worst 5.7836 stays inside its bound 5.5129
+  E3Q KNOWN FAIL small_tau30_pwr0p7 e3y_over_raw_abs: 16.3281 beyond its limit 5.0000 (bound 17.4188; KNOWN_FAIL G12 2026-12-20: measured 14.5156; previously hidden by the guard 1/2 false trip, now runs to completion)
+  E3Q KNOWN FAIL small_tau30_pwr0p7 e3y_over_raw_excess: 6.3047 beyond its limit 1.5000 (bound 4.9781; KNOWN_FAIL G12 2026-12-20: measured 4.1484; previously hidden by the guard 1/2 false trip, now runs to completion)
+  FAIL C:\wt\g1quick_1v69rc\firmware\KilnFW\App\test\sim_autotune_e3q.c:1086: known shift small_tau30_pwr0p7 e3y_over_raw_excess 6.3047 stays inside its bound 4.9781
+  E3Q KNOWN FAIL small_tau30_pwr0p7 e3y_settle_excess: 4887.0000 beyond its limit 1200.0000 (bound 7329.6000; KNOWN_FAIL G12 2026-12-20: measured 6108.0000; previously hidden by the guard 1/2 false trip, now runs to completion)
+  E3Q KNOWN FAIL small_tau30_pwr0p7 e3y_mean_lo_abs: 1.6690 beyond its limit 1.0000 (bound 2.2878; KNOWN_FAIL G12 2026-12-20: measured 1.9065; previously hidden by the guard 1/2 false trip, now runs to completion)
+  E3Q KNOWN FAIL small_tau30_pwr0p7 e3y_p2p_excess: 2.2153 beyond its limit 1.5000 (bound 2.1983; KNOWN_FAIL G12 2026-12-20: measured 1.8319; previously hidden by the guard 1/2 false trip, now runs to completion)
+  FAIL C:\wt\g1quick_1v69rc\firmware\KilnFW\App\test\sim_autotune_e3q.c:1086: known shift small_tau30_pwr0p7 e3y_p2p_excess 2.2153 stays inside its bound 2.1983
+  E3Q KNOWN FAIL small_tau30_pwr1p5 bringup_g3: 5.0000 beyond its limit 0.0000 (bound 5.0000; KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept))
+  E3Q KNOWN FAIL small_tau60_pwr0p7 e3y_over_raw_abs: 5.8125 beyond its limit 5.0000 (bound 6.9750; KNOWN_FAIL G12 2026-12-20: measured 5.8125; previously hidden by the guard 1/2 false trip, now runs to completion)
+  E3Q KNOWN FAIL small_tau60_pwr0p7 e3y_settle_excess: 5518.0000 beyond its limit 1200.0000 (bound 6621.6000; KNOWN_FAIL G12 2026-12-20: measured 5518.0000; previously hidden by the guard 1/2 false trip, now runs to completion)
+  E3Q KNOWN FAIL small_tau60_pwr0p7 e3y_mean_lo_abs: 1.0335 beyond its limit 1.0000 (bound 1.2402; KNOWN_FAIL G12 2026-12-20: measured 1.0335; previously hidden by the guard 1/2 false trip, now runs to completion)
+  E3Q KNOWN FAIL small_tau60_pwr1p5 e3y_over_worst: 1.0170 beyond its limit 0.5000 (bound 0.8874; KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept))
+  FAIL C:\wt\g1quick_1v69rc\firmware\KilnFW\App\test\sim_autotune_e3q.c:1086: known shift small_tau60_pwr1p5 e3y_over_worst 1.0170 stays inside its bound 0.8874
+  E3Q KNOWN FAIL small_tau60_pwr1p5 e3y_over_raw_abs: 11.2031 beyond its limit 5.0000 (bound 11.3813; KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept))
+  E3Q KNOWN FAIL size_90min_3z e3y_over_worst: 0.6741 beyond its limit 0.5000 (bound 0.8090; KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept))
+  E3Q KNOWN FAIL size_90min_3z e3y_over_raw_abs: 5.1406 beyond its limit 5.0000 (bound 6.1688; KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept))
+  E3Q KNOWN FAIL size_3h_3z e3y_settle_excess: 2074.0000 beyond its limit 1200.0000 (bound 2488.8000; KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept))
+  E3Q preset size_3h_3z_b20         report-only closed loop (budget dwells or results Accept would refuse): 0 budget, 1 unacceptable fired
+  E3Q preset size_3h_3z_b20         E3v: 0 flagged budget dwells (lowered T_test), report only: closed loop 1 fired, M1 over 0.72 under 0.00 | ORACLE over 0.18 under 0.01 (worst), trips M1 0 ORACLE 0, bring-up trips 0
+  E3Q preset size_3h_3z_pwr0p7      report-only closed loop (budget dwells or results Accept would refuse): 3 budget, 2 unacceptable fired
+  E3Q preset size_3h_3z_pwr0p7      E3v: 3 flagged budget dwells (lowered T_test), report only: closed loop 5 fired, M1 over 1.75 under 0.22 | ORACLE over 1.19 under 0.00 (worst), trips M1 0 ORACLE 0, bring-up trips 0
+  E3Q preset size_6h_3z             report-only closed loop (budget dwells or results Accept would refuse): 1 budget, 0 unacceptable fired
+  E3Q preset size_6h_3z             E3v: 1 flagged budget dwells (lowered T_test), report only: closed loop 1 fired, M1 over 2.29 under 0.00 | ORACLE over 2.98 under 0.00 (worst), trips M1 0 ORACLE 0, bring-up trips 0
+  E3Q KNOWN FAIL size_6h_3z e3y_over_worst: 0.6119 beyond its limit 0.5000 (bound 0.7343; KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept))
+  E3Q preset hold_0p86              report-only closed loop (budget dwells or results Accept would refuse): 4 budget, 0 unacceptable fired
+  E3Q preset hold_0p86              E3v: 4 flagged budget dwells (lowered T_test), report only: closed loop 4 fired, M1 over 1.69 under 0.00 | ORACLE over 1.13 under 0.00 (worst), trips M1 0 ORACLE 0, bring-up trips 0
+  E3Q preset big_uncoupled          report-only closed loop (budget dwells or results Accept would refuse): 0 budget, 5 unacceptable fired
+  E3Q preset big_uncoupled          E3v: 0 flagged budget dwells (lowered T_test), report only: closed loop 0 fired, M1 over 0.00 under 0.00 | ORACLE over 0.00 under 0.00 (worst), trips M1 0 ORACLE 0, bring-up trips 0
+  E3Q preset big_uneven_power70     report-only closed loop (budget dwells or results Accept would refuse): 0 budget, 5 unacceptable fired
+  E3Q preset big_uneven_power70     E3v: 0 flagged budget dwells (lowered T_test), report only: closed loop 0 fired, M1 over 0.00 under 0.00 | ORACLE over 0.00 under 0.00 (worst), trips M1 0 ORACLE 0, bring-up trips 0
+  E3Q preset big_top_loss_x1p5      report-only closed loop (budget dwells or results Accept would refuse): 0 budget, 5 unacceptable fired
+  E3Q preset big_top_loss_x1p5      E3v: 0 flagged budget dwells (lowered T_test), report only: closed loop 0 fired, M1 over 0.00 under 0.00 | ORACLE over 0.00 under 0.00 (worst), trips M1 0 ORACLE 0, bring-up trips 0
+  E3Q preset big_dead_time_x2       report-only closed loop (budget dwells or results Accept would refuse): 0 budget, 4 unacceptable fired
+  E3Q preset big_dead_time_x2       E3v: 0 flagged budget dwells (lowered T_test), report only: closed loop 0 fired, M1 over 0.00 under 0.00 | ORACLE over 0.00 under 0.00 (worst), trips M1 0 ORACLE 0, bring-up trips 0
+  E3Q preset big_underpowered_top   report-only closed loop (budget dwells or results Accept would refuse): 0 budget, 5 unacceptable fired
+  E3Q preset big_underpowered_top   E3v: 0 flagged budget dwells (lowered T_test), report only: closed loop 0 fired, M1 over 0.00 under 0.00 | ORACLE over 0.00 under 0.00 (worst), trips M1 0 ORACLE 0, bring-up trips 0
+  E3Q preset big_coupling_strong    report-only closed loop (budget dwells or results Accept would refuse): 0 budget, 5 unacceptable fired
+  E3Q preset big_coupling_strong    E3v: 0 flagged budget dwells (lowered T_test), report only: closed loop 0 fired, M1 over 0.00 under 0.00 | ORACLE over 0.00 under 0.00 (worst), trips M1 0 ORACLE 0, bring-up trips 0
+  E3Q preset big_coupling_vstrong   report-only closed loop (budget dwells or results Accept would refuse): 0 budget, 5 unacceptable fired
+  E3Q preset big_coupling_vstrong   E3v: 0 flagged budget dwells (lowered T_test), report only: closed loop 0 fired, M1 over 0.00 under 0.00 | ORACLE over 0.00 under 0.00 (worst), trips M1 0 ORACLE 0, bring-up trips 0
+  E3Q preset asym_unc_power70       report-only closed loop (budget dwells or results Accept would refuse): 0 budget, 5 unacceptable fired
+  E3Q preset asym_unc_power70       E3v: 0 flagged budget dwells (lowered T_test), report only: closed loop 0 fired, M1 over 0.00 under 0.00 | ORACLE over 0.00 under 0.00 (worst), trips M1 0 ORACLE 0, bring-up trips 0
+  E3Q preset asym_unc_toploss       report-only closed loop (budget dwells or results Accept would refuse): 0 budget, 5 unacceptable fired
+  E3Q preset asym_unc_toploss       E3v: 0 flagged budget dwells (lowered T_test), report only: closed loop 0 fired, M1 over 0.00 under 0.00 | ORACLE over 0.00 under 0.00 (worst), trips M1 0 ORACLE 0, bring-up trips 0
+  E3Q preset size_20min_1z          report-only closed loop (budget dwells or results Accept would refuse): 0 budget, 5 unacceptable fired
+  E3Q preset size_20min_1z          E3v: 0 flagged budget dwells (lowered T_test), report only: closed loop 0 fired, M1 over 0.00 under 0.00 | ORACLE over 0.00 under 0.00 (worst), trips M1 0 ORACLE 0, bring-up trips 0
+  E3Q preset small_tau30_pwr0p7     report-only closed loop (budget dwells or results Accept would refuse): 0 budget, 1 unacceptable fired
+  E3Q preset small_tau30_pwr0p7     E3v: 0 flagged budget dwells (lowered T_test), report only: closed loop 0 fired, M1 over 0.00 under 0.00 | ORACLE over 0.00 under 0.00 (worst), trips M1 0 ORACLE 0, bring-up trips 0
+  E3Q preset small_tau60_pwr0p7     report-only closed loop (budget dwells or results Accept would refuse): 0 budget, 5 unacceptable fired
+  E3Q preset small_tau60_pwr0p7     E3v: 0 flagged budget dwells (lowered T_test), report only: closed loop 0 fired, M1 over 0.00 under 0.00 | ORACLE over 0.00 under 0.00 (worst), trips M1 0 ORACLE 0, bring-up trips 0
+  E3Q preset small_tau60_pwr1p5     report-only closed loop (budget dwells or results Accept would refuse): 0 budget, 5 unacceptable fired
+  E3Q preset small_tau60_pwr1p5     E3v: 0 flagged budget dwells (lowered T_test), report only: closed loop 0 fired, M1 over 0.00 under 0.00 | ORACLE over 0.00 under 0.00 (worst), trips M1 0 ORACLE 0, bring-up trips 0
+  E3Q preset size_90min_3z          report-only closed loop (budget dwells or results Accept would refuse): 0 budget, 5 unacceptable fired
+  E3Q preset size_90min_3z          E3v: 0 flagged budget dwells (lowered T_test), report only: closed loop 0 fired, M1 over 0.00 under 0.00 | ORACLE over 0.00 under 0.00 (worst), trips M1 0 ORACLE 0, bring-up trips 0
+  E3Q preset size_3h_3z             report-only closed loop (budget dwells or results Accept would refuse): 0 budget, 5 unacceptable fired
+  E3Q preset size_3h_3z             E3v: 0 flagged budget dwells (lowered T_test), report only: closed loop 0 fired, M1 over 0.00 under 0.00 | ORACLE over 0.00 under 0.00 (worst), trips M1 0 ORACLE 0, bring-up trips 0
+  E3Q preset size_3h_3z_b20         report-only closed loop (budget dwells or results Accept would refuse): 0 budget, 5 unacceptable fired
+  E3Q preset size_3h_3z_b20         E3v: 0 flagged budget dwells (lowered T_test), report only: closed loop 0 fired, M1 over 0.00 under 0.00 | ORACLE over 0.00 under 0.00 (worst), trips M1 0 ORACLE 0, bring-up trips 0
+  E3Q preset size_3h_3z_pwr0p7      report-only closed loop (budget dwells or results Accept would refuse): 3 budget, 2 unacceptable fired
+  E3Q preset size_3h_3z_pwr0p7      E3v: 3 flagged budget dwells (lowered T_test), report only: closed loop 3 fired, M1 over 1.75 under 0.22 | ORACLE over 1.19 under 0.00 (worst), trips M1 0 ORACLE 0, bring-up trips 0
+  E3Q preset size_6h_3z             report-only closed loop (budget dwells or results Accept would refuse): 1 budget, 2 unacceptable fired
+  E3Q preset size_6h_3z             E3v: 1 flagged budget dwells (lowered T_test), report only: closed loop 1 fired, M1 over 2.29 under 0.00 | ORACLE over 2.98 under 0.00 (worst), trips M1 0 ORACLE 0, bring-up trips 0
+  E3Q preset hold_0p86              report-only closed loop (budget dwells or results Accept would refuse): 4 budget, 1 unacceptable fired
+  E3Q preset hold_0p86              E3v: 4 flagged budget dwells (lowered T_test), report only: closed loop 4 fired, M1 over 1.69 under 0.00 | ORACLE over 1.13 under 0.00 (worst), trips M1 0 ORACLE 0, bring-up trips 0
+  E3Q KNOWN FAIL big_uncoupled@fitfail e3y_mean_hi: 1.5186 beyond its limit 0.5000 (bound 3.2293; KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept))
+  E3Q KNOWN FAIL big_uncoupled@fitfail e3y_rms_excess: 1.1912 beyond its limit 0.7500 (bound 2.7888; KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept))
+  E3Q preset big_uneven_power70     report-only closed loop (budget dwells or results Accept would refuse): 0 budget, 1 unacceptable fired
+  E3Q preset big_uneven_power70     E3v: 0 flagged budget dwells (lowered T_test), report only: closed loop 1 fired, M1 over 0.73 under 0.08 | ORACLE over 1.08 under 0.00 (worst), trips M1 0 ORACLE 0, bring-up trips 0
+  E3Q KNOWN FAIL big_uneven_power70@fitfail e3y_mean_hi: 0.7782 beyond its limit 0.5000 (bound 1.4609; KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept))
+  E3Q preset big_top_loss_x1p5      report-only closed loop (budget dwells or results Accept would refuse): 0 budget, 1 unacceptable fired
+  E3Q preset big_top_loss_x1p5      E3v: 0 flagged budget dwells (lowered T_test), report only: closed loop 1 fired, M1 over 1.43 under 0.00 | ORACLE over 2.10 under 0.00 (worst), trips M1 0 ORACLE 0, bring-up trips 0
+  E3Q KNOWN FAIL big_top_loss_x1p5@fitfail e3y_mean_hi: 1.2722 beyond its limit 0.5000 (bound 2.4016; KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept))
+  E3Q KNOWN FAIL big_top_loss_x1p5@fitfail e3y_rms_excess: 0.9536 beyond its limit 0.7500 (bound 2.0044; KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept))
+  E3Q preset big_dead_time_x2       report-only closed loop (budget dwells or results Accept would refuse): 0 budget, 1 unacceptable fired
+  E3Q preset big_dead_time_x2       E3v: 0 flagged budget dwells (lowered T_test), report only: closed loop 1 fired, M1 over 1.27 under 0.00 | ORACLE over 2.25 under 0.00 (worst), trips M1 0 ORACLE 0, bring-up trips 0
+  E3Q KNOWN FAIL big_dead_time_x2@fitfail e3y_mean_hi: 1.6358 beyond its limit 0.5000 (bound 3.5975; KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept))
+  E3Q KNOWN FAIL big_dead_time_x2@fitfail e3y_rms_excess: 1.3070 beyond its limit 0.7500 (bound 3.1551; KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept))
+  E3Q KNOWN FAIL big_underpowered_top@fitfail e3y_over_worst: 0.6569 beyond its limit 0.5000 (bound 1.6033; KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept))
+  E3Q KNOWN FAIL big_underpowered_top@fitfail e3y_settle_excess: 2182.0000 beyond its limit 1200.0000 (bound 4460.4000; KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept))
+  E3Q KNOWN FAIL big_underpowered_top@fitfail e3y_mean_hi: 1.1990 beyond its limit 0.5000 (bound 2.0605; KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept))
+  E3Q KNOWN FAIL big_underpowered_top@fitfail e3y_rms_excess: 0.8729 beyond its limit 0.7500 (bound 1.6179; KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept))
+  E3Q KNOWN FAIL big_coupling_strong@fitfail e3y_mean_hi: 1.1653 beyond its limit 0.5000 (bound 2.7603; KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept))
+  E3Q KNOWN FAIL big_coupling_strong@fitfail e3y_rms_excess: 0.7712 beyond its limit 0.7500 (bound 2.3112; KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept))
+  E3Q KNOWN FAIL big_coupling_vstrong@fitfail e3y_over_worst: 0.5142 beyond its limit 0.5000 (bound 1.8570; KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept))
+  E3Q KNOWN FAIL big_coupling_vstrong@fitfail e3y_mean_hi: 1.5222 beyond its limit 0.5000 (bound 3.1569; KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept))
+  E3Q KNOWN FAIL big_coupling_vstrong@fitfail e3y_rms_excess: 1.1862 beyond its limit 0.7500 (bound 2.6555; KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept))
+  E3Q preset asym_unc_power70       report-only closed loop (budget dwells or results Accept would refuse): 0 budget, 2 unacceptable fired
+  E3Q preset asym_unc_power70       E3v: 0 flagged budget dwells (lowered T_test), report only: closed loop 2 fired, M1 over 0.82 under 0.00 | ORACLE over 0.92 under 0.00 (worst), trips M1 0 ORACLE 0, bring-up trips 0
+  E3Q KNOWN FAIL asym_unc_power70@fitfail e3y_mean_hi: 1.0116 beyond its limit 0.5000 (bound 1.8228; KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept))
+  E3Q preset asym_unc_toploss       report-only closed loop (budget dwells or results Accept would refuse): 0 budget, 2 unacceptable fired
+  E3Q preset asym_unc_toploss       E3v: 0 flagged budget dwells (lowered T_test), report only: closed loop 2 fired, M1 over 1.26 under 0.00 | ORACLE over 2.09 under 0.01 (worst), trips M1 0 ORACLE 0, bring-up trips 0
+  E3Q KNOWN FAIL asym_unc_toploss@fitfail e3y_mean_hi: 1.4893 beyond its limit 0.5000 (bound 2.5433; KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept))
+  E3Q KNOWN FAIL asym_unc_toploss@fitfail e3y_rms_excess: 1.0848 beyond its limit 0.7500 (bound 2.0503; KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept))
+  E3Q KNOWN FAIL size_20min_1z@fitfail e3y_over_raw_abs: 10.6719 beyond its limit 5.0000 (bound 21.9469; KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept))
+  E3Q KNOWN FAIL size_20min_1z@fitfail e3y_mean_lo_abs: 1.0416 beyond its limit 1.0000 (bound 1.5290; KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept))
+  E3Q KNOWN FAIL size_20min_1z@fitfail e3y_p2p_excess: 1.6144 beyond its limit 1.5000 (bound 2.5996; KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept))
+  E3Q KNOWN FAIL small_tau15@fitfail aborted_runs: 5.0000 beyond its limit 0.0000 (bound 5.0000; KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept))
+  E3Q KNOWN FAIL small_tau15@fitfail bringup_g3: 5.0000 beyond its limit 0.0000 (bound 5.0000; KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept))
+  E3Q KNOWN FAIL small_tau15_b20@fitfail aborted_runs: 5.0000 beyond its limit 0.0000 (bound 5.0000; KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept))
+  E3Q KNOWN FAIL small_tau15_b20@fitfail bringup_g3: 5.0000 beyond its limit 0.0000 (bound 5.0000; KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept))
+  E3Q KNOWN FAIL small_tau30_b50@fitfail aborted_runs: 5.0000 beyond its limit 0.0000 (bound 5.0000; KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept))
+  E3Q KNOWN FAIL small_tau30_b50@fitfail bringup_g3: 5.0000 beyond its limit 0.0000 (bound 5.0000; KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept))
+  FAIL C:\wt\g1quick_1v69rc\firmware\KilnFW\App\test\sim_autotune_e3q.c:1356: small_tau30_pwr0p7@fitfail: at least 5 gated closed-loop firings (got 1)
+  FAIL C:\wt\g1quick_1v69rc\firmware\KilnFW\App\test\sim_autotune_e3q.c:1360: small_tau30_pwr0p7@fitfail: exactly 0 aborted runs (got 3)
+  FAIL C:\wt\g1quick_1v69rc\firmware\KilnFW\App\test\sim_autotune_e3q.c:1090: small_tau30_pwr0p7@fitfail aborted_runs: 3.0000 within its gate 0.0000 (not a listed shift)
+  FAIL C:\wt\g1quick_1v69rc\firmware\KilnFW\App\test\sim_autotune_e3q.c:1090: small_tau30_pwr0p7@fitfail bringup_g1: 3.0000 within its gate 0.0000 (not a listed shift)
+  E3Q KNOWN FAIL small_tau30_pwr0p7@fitfail e3y_over_worst: 2.6752 beyond its limit 0.5000 (bound 10.5664; KNOWN_FAIL G12 2026-12-20: measured 8.8053; previously hidden by the guard 1/2 false trip, now runs to completion)
+  E3Q KNOWN FAIL small_tau30_pwr0p7@fitfail e3y_over_raw_abs: 11.7344 beyond its limit 5.0000 (bound 22.7626; KNOWN_FAIL G12 2026-12-20: measured 18.9688; previously hidden by the guard 1/2 false trip, now runs to completion)
+  E3Q KNOWN FAIL small_tau30_pwr0p7@fitfail e3y_settle_excess: 4776.0000 beyond its limit 1200.0000 (bound 7309.2000; KNOWN_FAIL G12 2026-12-20: measured 6091.0000; previously hidden by the guard 1/2 false trip, now runs to completion)
+  E3Q KNOWN FAIL small_tau30_pwr1p5@fitfail aborted_runs: 5.0000 beyond its limit 0.0000 (bound 5.0000; KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept))
+  E3Q KNOWN FAIL small_tau30_pwr1p5@fitfail bringup_g3: 5.0000 beyond its limit 0.0000 (bound 5.0000; KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept))
+  E3Q KNOWN FAIL small_tau60_pwr0p7@fitfail e3y_over_raw_abs: 6.0703 beyond its limit 5.0000 (bound 17.7188; KNOWN_FAIL G12 2026-12-20: measured 14.7656; previously hidden by the guard 1/2 false trip, now runs to completion)
+  E3Q KNOWN FAIL small_tau60_pwr0p7@fitfail e3y_settle_excess: 5909.0000 beyond its limit 1200.0000 (bound 7005.6000; KNOWN_FAIL G12 2026-12-20: measured 5838.0000; previously hidden by the guard 1/2 false trip, now runs to completion)
+  FAIL C:\wt\g1quick_1v69rc\firmware\KilnFW\App\test\sim_autotune_e3q.c:1090: small_tau60_pwr1p5@fitfail e3y_over_worst: 1.6200 within its gate 0.5000 (not a listed shift)
+  E3Q KNOWN FAIL small_tau60_pwr1p5@fitfail e3y_settle_excess: 8493.0000 beyond its limit 1200.0000 (bound 10396.8000; KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept))
+  E3Q KNOWN FAIL size_90min_3z@fitfail e3y_over_worst: 0.9126 beyond its limit 0.5000 (bound 3.7828; KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept))
+  E3Q KNOWN FAIL size_90min_3z@fitfail e3y_settle_excess: 2432.0000 beyond its limit 1200.0000 (bound 4398.0000; KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept))
+  E3Q KNOWN FAIL size_90min_3z@fitfail e3y_mean_hi: 0.7487 beyond its limit 0.5000 (bound 1.4968; KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept))
+  E3Q KNOWN FAIL size_3h_3z@fitfail e3y_mean_hi: 1.2101 beyond its limit 0.5000 (bound 2.4463; KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept))
+  E3Q KNOWN FAIL size_3h_3z@fitfail e3y_rms_excess: 0.8084 beyond its limit 0.7500 (bound 1.9415; KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept))
+  E3Q preset size_3h_3z_b20         report-only closed loop (budget dwells or results Accept would refuse): 0 budget, 1 unacceptable fired
+  E3Q preset size_3h_3z_b20         E3v: 0 flagged budget dwells (lowered T_test), report only: closed loop 1 fired, M1 over 0.72 under 0.00 | ORACLE over 0.18 under 0.01 (worst), trips M1 0 ORACLE 0, bring-up trips 0
+  E3Q KNOWN FAIL size_3h_3z_b20@fitfail e3y_over_worst: 2.0179 beyond its limit 0.5000 (bound 4.9042; KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept))
+  E3Q KNOWN FAIL size_3h_3z_b20@fitfail e3y_settle_excess: 2898.0000 beyond its limit 1200.0000 (bound 8292.0000; KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept))
+  E3Q KNOWN FAIL size_3h_3z_b20@fitfail e3y_mean_hi: 0.9766 beyond its limit 0.5000 (bound 3.0541; KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept))
+  E3Q KNOWN FAIL size_3h_3z_b20@fitfail e3y_rms_excess: 0.8462 beyond its limit 0.7500 (bound 2.7876; KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept))
+  E3Q preset size_3h_3z_pwr0p7      report-only closed loop (budget dwells or results Accept would refuse): 3 budget, 2 unacceptable fired
+  E3Q preset size_3h_3z_pwr0p7      E3v: 3 flagged budget dwells (lowered T_test), report only: closed loop 5 fired, M1 over 1.75 under 0.22 | ORACLE over 1.19 under 0.00 (worst), trips M1 0 ORACLE 0, bring-up trips 0
+  E3Q preset size_6h_3z             report-only closed loop (budget dwells or results Accept would refuse): 1 budget, 0 unacceptable fired
+  E3Q preset size_6h_3z             E3v: 1 flagged budget dwells (lowered T_test), report only: closed loop 1 fired, M1 over 2.29 under 0.00 | ORACLE over 2.98 under 0.00 (worst), trips M1 0 ORACLE 0, bring-up trips 0
+  E3Q KNOWN FAIL size_6h_3z@fitfail e3y_p2p_excess: 2.6910 beyond its limit 1.5000 (bound 3.1883; KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept))
+  E3Q preset hold_0p86              report-only closed loop (budget dwells or results Accept would refuse): 4 budget, 0 unacceptable fired
+  E3Q preset hold_0p86              E3v: 4 flagged budget dwells (lowered T_test), report only: closed loop 4 fired, M1 over 1.69 under 0.00 | ORACLE over 1.13 under 0.00 (worst), trips M1 0 ORACLE 0, bring-up trips 0
+  E3Q KNOWN FAIL list (gates M1 fails today, bound = measured x 1.2, TODO coordinator ruling): 75
+  E3Q KNOWN FAIL #1 big_uncoupled e3y_over_worst: 0.7119 beyond 0.5000 (bound 0.8543)
+  E3Q KNOWN FAIL #2 big_uncoupled e3y_settle_excess: 1667.0000 beyond 1200.0000 (bound 2000.4000)
+  E3Q KNOWN FAIL #3 big_dead_time_x2 e3y_over_worst: 0.5452 beyond 0.5000 (bound 0.6463)
+  E3Q KNOWN FAIL #4 big_coupling_strong e3y_over_worst: 0.5608 beyond 0.5000 (bound 0.6730)
+  E3Q KNOWN FAIL #5 big_coupling_vstrong e3y_over_worst: 0.7240 beyond 0.5000 (bound 0.8689)
+  E3Q KNOWN FAIL #6 big_coupling_vstrong e3y_settle_excess: 1692.0000 beyond 1200.0000 (bound 2030.4000)
+  E3Q KNOWN FAIL #7 size_20min_1z e3y_over_worst: 0.7819 beyond 0.5000 (bound 3.1297)
+  E3Q KNOWN FAIL #8 size_20min_1z e3y_over_raw_abs: 10.3672 beyond 5.0000 (bound 15.4125)
+  E3Q KNOWN FAIL #9 size_20min_1z e3y_settle_excess: 4989.0000 beyond 1200.0000 (bound 3877.2000)
+  E3Q KNOWN FAIL #10 size_20min_1z e3y_mean_lo_abs: 1.3714 beyond 1.0000 (bound 1.4081)
+  E3Q KNOWN FAIL #11 small_tau15 bringup_g3: 5.0000 beyond 0.0000 (bound 5.0000)
+  E3Q KNOWN FAIL #12 small_tau15_b20 bringup_g3: 5.0000 beyond 0.0000 (bound 5.0000)
+  E3Q KNOWN FAIL #13 small_tau30_b50 bringup_g3: 5.0000 beyond 0.0000 (bound 5.0000)
+  E3Q KNOWN FAIL #14 small_tau30_pwr0p7 e3y_over_worst: 5.7836 beyond 0.8073 (bound 5.5129)
+  E3Q KNOWN FAIL #15 small_tau30_pwr0p7 e3y_over_raw_abs: 16.3281 beyond 5.0000 (bound 17.4188)
+  E3Q KNOWN FAIL #16 small_tau30_pwr0p7 e3y_over_raw_excess: 6.3047 beyond 1.5000 (bound 4.9781)
+  E3Q KNOWN FAIL #17 small_tau30_pwr0p7 e3y_settle_excess: 4887.0000 beyond 1200.0000 (bound 7329.6000)
+  E3Q KNOWN FAIL #18 small_tau30_pwr0p7 e3y_mean_lo_abs: 1.6690 beyond 1.0000 (bound 2.2878)
+  E3Q KNOWN FAIL #19 small_tau30_pwr0p7 e3y_p2p_excess: 2.2153 beyond 1.5000 (bound 2.1983)
+  E3Q KNOWN FAIL #20 small_tau30_pwr1p5 bringup_g3: 5.0000 beyond 0.0000 (bound 5.0000)
+  E3Q KNOWN FAIL #21 small_tau60_pwr0p7 e3y_over_raw_abs: 5.8125 beyond 5.0000 (bound 6.9750)
+  E3Q KNOWN FAIL #22 small_tau60_pwr0p7 e3y_settle_excess: 5518.0000 beyond 1200.0000 (bound 6621.6000)
+  E3Q KNOWN FAIL #23 small_tau60_pwr0p7 e3y_mean_lo_abs: 1.0335 beyond 1.0000 (bound 1.2402)
+  E3Q KNOWN FAIL #24 small_tau60_pwr1p5 e3y_over_worst: 1.0170 beyond 0.5000 (bound 0.8874)
+  E3Q KNOWN FAIL #25 small_tau60_pwr1p5 e3y_over_raw_abs: 11.2031 beyond 5.0000 (bound 11.3813)
+  E3Q KNOWN FAIL #26 size_90min_3z e3y_over_worst: 0.6741 beyond 0.5000 (bound 0.8090)
+  E3Q KNOWN FAIL #27 size_90min_3z e3y_over_raw_abs: 5.1406 beyond 5.0000 (bound 6.1688)
+  E3Q KNOWN FAIL #28 size_3h_3z e3y_settle_excess: 2074.0000 beyond 1200.0000 (bound 2488.8000)
+  E3Q KNOWN FAIL #29 size_6h_3z e3y_over_worst: 0.6119 beyond 0.5000 (bound 0.7343)
+  E3Q KNOWN FAIL #30 big_uncoupled@fitfail e3y_mean_hi: 1.5186 beyond 0.5000 (bound 3.2293)
+  E3Q KNOWN FAIL #31 big_uncoupled@fitfail e3y_rms_excess: 1.1912 beyond 0.7500 (bound 2.7888)
+  E3Q KNOWN FAIL #32 big_uneven_power70@fitfail e3y_mean_hi: 0.7782 beyond 0.5000 (bound 1.4609)
+  E3Q KNOWN FAIL #33 big_top_loss_x1p5@fitfail e3y_mean_hi: 1.2722 beyond 0.5000 (bound 2.4016)
+  E3Q KNOWN FAIL #34 big_top_loss_x1p5@fitfail e3y_rms_excess: 0.9536 beyond 0.7500 (bound 2.0044)
+  E3Q KNOWN FAIL #35 big_dead_time_x2@fitfail e3y_mean_hi: 1.6358 beyond 0.5000 (bound 3.5975)
+  E3Q KNOWN FAIL #36 big_dead_time_x2@fitfail e3y_rms_excess: 1.3070 beyond 0.7500 (bound 3.1551)
+  E3Q KNOWN FAIL #37 big_underpowered_top@fitfail e3y_over_worst: 0.6569 beyond 0.5000 (bound 1.6033)
+  E3Q KNOWN FAIL #38 big_underpowered_top@fitfail e3y_settle_excess: 2182.0000 beyond 1200.0000 (bound 4460.4000)
+  E3Q KNOWN FAIL #39 big_underpowered_top@fitfail e3y_mean_hi: 1.1990 beyond 0.5000 (bound 2.0605)
+  E3Q KNOWN FAIL #40 big_underpowered_top@fitfail e3y_rms_excess: 0.8729 beyond 0.7500 (bound 1.6179)
+  E3Q KNOWN FAIL #41 big_coupling_strong@fitfail e3y_mean_hi: 1.1653 beyond 0.5000 (bound 2.7603)
+  E3Q KNOWN FAIL #42 big_coupling_strong@fitfail e3y_rms_excess: 0.7712 beyond 0.7500 (bound 2.3112)
+  E3Q KNOWN FAIL #43 big_coupling_vstrong@fitfail e3y_over_worst: 0.5142 beyond 0.5000 (bound 1.8570)
+  E3Q KNOWN FAIL #44 big_coupling_vstrong@fitfail e3y_mean_hi: 1.5222 beyond 0.5000 (bound 3.1569)
+  E3Q KNOWN FAIL #45 big_coupling_vstrong@fitfail e3y_rms_excess: 1.1862 beyond 0.7500 (bound 2.6555)
+  E3Q KNOWN FAIL #46 asym_unc_power70@fitfail e3y_mean_hi: 1.0116 beyond 0.5000 (bound 1.8228)
+  E3Q KNOWN FAIL #47 asym_unc_toploss@fitfail e3y_mean_hi: 1.4893 beyond 0.5000 (bound 2.5433)
+  E3Q KNOWN FAIL #48 asym_unc_toploss@fitfail e3y_rms_excess: 1.0848 beyond 0.7500 (bound 2.0503)
+  E3Q KNOWN FAIL #49 size_20min_1z@fitfail e3y_over_raw_abs: 10.6719 beyond 5.0000 (bound 21.9469)
+  E3Q KNOWN FAIL #50 size_20min_1z@fitfail e3y_mean_lo_abs: 1.0416 beyond 1.0000 (bound 1.5290)
+  E3Q KNOWN FAIL #51 size_20min_1z@fitfail e3y_p2p_excess: 1.6144 beyond 1.5000 (bound 2.5996)
+  E3Q KNOWN FAIL #52 small_tau15@fitfail aborted_runs: 5.0000 beyond 0.0000 (bound 5.0000)
+  E3Q KNOWN FAIL #53 small_tau15@fitfail bringup_g3: 5.0000 beyond 0.0000 (bound 5.0000)
+  E3Q KNOWN FAIL #54 small_tau15_b20@fitfail aborted_runs: 5.0000 beyond 0.0000 (bound 5.0000)
+  E3Q KNOWN FAIL #55 small_tau15_b20@fitfail bringup_g3: 5.0000 beyond 0.0000 (bound 5.0000)
+  E3Q KNOWN FAIL #56 small_tau30_b50@fitfail aborted_runs: 5.0000 beyond 0.0000 (bound 5.0000)
+  E3Q KNOWN FAIL #57 small_tau30_b50@fitfail bringup_g3: 5.0000 beyond 0.0000 (bound 5.0000)
+  E3Q KNOWN FAIL #58 small_tau30_pwr0p7@fitfail e3y_over_worst: 2.6752 beyond 0.5000 (bound 10.5664)
+  E3Q KNOWN FAIL #59 small_tau30_pwr0p7@fitfail e3y_over_raw_abs: 11.7344 beyond 5.0000 (bound 22.7626)
+  E3Q KNOWN FAIL #60 small_tau30_pwr0p7@fitfail e3y_settle_excess: 4776.0000 beyond 1200.0000 (bound 7309.2000)
+  E3Q KNOWN FAIL #61 small_tau30_pwr1p5@fitfail aborted_runs: 5.0000 beyond 0.0000 (bound 5.0000)
+  E3Q KNOWN FAIL #62 small_tau30_pwr1p5@fitfail bringup_g3: 5.0000 beyond 0.0000 (bound 5.0000)
+  E3Q KNOWN FAIL #63 small_tau60_pwr0p7@fitfail e3y_over_raw_abs: 6.0703 beyond 5.0000 (bound 17.7188)
+  E3Q KNOWN FAIL #64 small_tau60_pwr0p7@fitfail e3y_settle_excess: 5909.0000 beyond 1200.0000 (bound 7005.6000)
+  E3Q KNOWN FAIL #65 small_tau60_pwr1p5@fitfail e3y_settle_excess: 8493.0000 beyond 1200.0000 (bound 10396.8000)
+  E3Q KNOWN FAIL #66 size_90min_3z@fitfail e3y_over_worst: 0.9126 beyond 0.5000 (bound 3.7828)
+  E3Q KNOWN FAIL #67 size_90min_3z@fitfail e3y_settle_excess: 2432.0000 beyond 1200.0000 (bound 4398.0000)
+  E3Q KNOWN FAIL #68 size_90min_3z@fitfail e3y_mean_hi: 0.7487 beyond 0.5000 (bound 1.4968)
+  E3Q KNOWN FAIL #69 size_3h_3z@fitfail e3y_mean_hi: 1.2101 beyond 0.5000 (bound 2.4463)
+  E3Q KNOWN FAIL #70 size_3h_3z@fitfail e3y_rms_excess: 0.8084 beyond 0.7500 (bound 1.9415)
+  E3Q KNOWN FAIL #71 size_3h_3z_b20@fitfail e3y_over_worst: 2.0179 beyond 0.5000 (bound 4.9042)
+  E3Q KNOWN FAIL #72 size_3h_3z_b20@fitfail e3y_settle_excess: 2898.0000 beyond 1200.0000 (bound 8292.0000)
+  E3Q KNOWN FAIL #73 size_3h_3z_b20@fitfail e3y_mean_hi: 0.9766 beyond 0.5000 (bound 3.0541)
+  E3Q KNOWN FAIL #74 size_3h_3z_b20@fitfail e3y_rms_excess: 0.8462 beyond 0.7500 (bound 2.7876)
+  E3Q KNOWN FAIL #75 size_6h_3z@fitfail e3y_p2p_excess: 2.6910 beyond 1.5000 (bound 3.1883)
+  FAIL C:\wt\g1quick_1v69rc\firmware\KilnFW\App\test\sim_autotune_e3q.c:1634: k_shift small_tau30_pwr0p7 K_i has a hit (not resolved-but-listed: remove the entry)
+  FAIL C:\wt\g1quick_1v69rc\firmware\KilnFW\App\test\sim_autotune_e3q.c:1634: k_shift small_tau30_pwr0p7 e3y_under_worst has a hit (not resolved-but-listed: remove the entry)
+  FAIL C:\wt\g1quick_1v69rc\firmware\KilnFW\App\test\sim_autotune_e3q.c:1634: k_shift small_tau30_pwr0p7 e3y_mean_lo has a hit (not resolved-but-listed: remove the entry)
+  FAIL C:\wt\g1quick_1v69rc\firmware\KilnFW\App\test\sim_autotune_e3q.c:1634: k_shift small_tau30_pwr0p7 e3y_rms_excess has a hit (not resolved-but-listed: remove the entry)
+  FAIL C:\wt\g1quick_1v69rc\firmware\KilnFW\App\test\sim_autotune_e3q.c:1634: k_shift small_tau30_pwr0p7@fitfail e3y_over_raw_excess has a hit (not resolved-but-listed: remove the entry)
+  FAIL C:\wt\g1quick_1v69rc\firmware\KilnFW\App\test\sim_autotune_e3q.c:1634: k_shift small_tau30_pwr0p7@fitfail e3y_mean_lo_abs has a hit (not resolved-but-listed: remove the entry)
+  FAIL C:\wt\g1quick_1v69rc\firmware\KilnFW\App\test\sim_autotune_e3q.c:1634: k_shift small_tau30_pwr0p7@fitfail e3y_cone_over has a hit (not resolved-but-listed: remove the entry)
+  FAIL C:\wt\g1quick_1v69rc\firmware\KilnFW\App\test\sim_autotune_e3q.c:1634: k_shift small_tau30_pwr0p7@fitfail e3y_p2p_excess has a hit (not resolved-but-listed: remove the entry)
+  FAIL C:\wt\g1quick_1v69rc\firmware\KilnFW\App\test\sim_autotune_e3q.c:1634: k_shift small_tau60_pwr1p5 unsoaked_runs has a hit (not resolved-but-listed: remove the entry)
+  FAIL C:\wt\g1quick_1v69rc\firmware\KilnFW\App\test\sim_autotune_e3q.c:1634: k_shift small_tau60_pwr1p5 e3y_settle_excess has a hit (not resolved-but-listed: remove the entry)
+  FAIL C:\wt\g1quick_1v69rc\firmware\KilnFW\App\test\sim_autotune_e3q.c:1634: k_shift size_20min_1z@fitfail over_excess has a hit (not resolved-but-listed: remove the entry)
+  FAIL C:\wt\g1quick_1v69rc\firmware\KilnFW\App\test\sim_autotune_e3q.c:1768: no relay small_tau30_b50: ended DONE with a flagged SIMC result
+E3Q verdict: FAIL (4377/4409 checks passed)
+EXIT 1 after 1366 s
