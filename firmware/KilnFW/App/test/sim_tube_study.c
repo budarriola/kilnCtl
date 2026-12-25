@@ -4523,6 +4523,20 @@ static void atsw_pin_drift(const char *what, float t_test, const char *rate, flo
     snprintf(m, sizeof(m), "atswing2: %s, %.0f C: true peak %.0f C is at most 10 C over dev's %.0f C", what, (double)t_test, (double)pk, (double)dev_peak);
     TEST_CHECK(pk <= dev_peak + 10.0f, m);
 }
+/* M4 (Opus review): a dead element on a zone whose live reading is NOISY, at the default 910 C test level, must still end the autotune with no stored result, and the pin names the check that ended it
+ * (the bar is only 0.3 x h now: a noisy reading swings far more than that, so the swing guard cannot be the one; the relay response check or the drift check is). noise: the reading noise (1 sigma, C) of the plant. */
+static void atsw_pin_dead_noisy(float noise_c, const char *want_check)
+{
+    const float old_noise = s_noise_c;
+    s_noise_c = noise_c;
+    const at_out_t *a = atsw_pin_run(NULL, NULL, 0, 910.0f, "dead:0", "300");
+    s_noise_c = old_noise;
+    char m[400];
+    snprintf(m, sizeof(m), "atswing2: dead element, reading noise %.1f C, 910 C: ended with no stored result (state %d, flags 0x%X)", (double)noise_c, (int)a->o.state, (unsigned)a->o.flags);
+    TEST_CHECK(a->o.state != AUTOTUNE_ENGINE_DONE && (a->o.flags & AUTOTUNE_AZ_FLAG_RELAY_DONE) == 0u, m);
+    snprintf(m, sizeof(m), "atswing2: dead element, reading noise %.1f C, 910 C: ended by the \"%s\" check (reason \"%.90s\")", (double)noise_c, want_check, a->o.reason);
+    TEST_CHECK(strstr(a->o.reason, want_check) != NULL, m);
+}
 static void atswing_default_pins(void)
 {
     printf("\n## atswing2 pins (healthy slow-bottom kilns finish; drifting thermocouples are ended)\n");
@@ -4534,6 +4548,8 @@ static void atswing_default_pins(void)
     atsw_pin_drift("drift -0.3 C/min", 910.0f, "-0.3", 928.0f);
     atsw_pin_drift("drift 0.2 C/min", 1000.0f, "0.2", 1020.0f);
     atsw_pin_drift("drift 0.2 C/min", 1200.0f, "0.2", 1212.0f);
+    atsw_pin_dead_noisy(1.0f, "no response to heater switching"); /* the relay response check (measured 2026-12-24) */
+    atsw_pin_dead_noisy(2.0f, "drifted >25C from setpoint"); /* the drift check: the noisier reading wanders further and is caught there */
 }
 /* TEMP atcrelay study: KILN_TUBE_PART=atswmat KILN_ATSW_ROWS="ctot:bias:variant:ttest;..." (empty ctot/bias = unset) */
 static void atswmat_part(void)
