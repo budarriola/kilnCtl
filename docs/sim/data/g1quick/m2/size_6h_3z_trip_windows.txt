@@ -1,0 +1,5 @@
+      2 M2DBG trip below-rail: win 900 s avgduty 0.462 avghold 0.191 expected(scaled) 2.51 delta -1.91 err 8.7 sp 600.0 meas 591.3 cmd 0.459 hold 0.191 rail 0.00 minduty 0.25
+      2 M2DBG trip below-rail: win 900 s avgduty 0.462 avghold 0.192 expected(scaled) 2.51 delta -2.05 err 8.6 sp 600.0 meas 591.4 cmd 0.456 hold 0.192 rail 0.00 minduty 0.25
+      2 M2DBG trip below-rail: win 900 s avgduty 0.463 avghold 0.187 expected(scaled) 2.55 delta -2.30 err 9.1 sp 600.0 meas 590.9 cmd 0.460 hold 0.187 rail 0.00 minduty 0.25
+      4 M2DBG trip below-rail: win 900 s avgduty 0.472 avghold 0.219 expected(scaled) 2.43 delta -1.14 err 17.5 sp 600.0 meas 582.5 cmd 0.401 hold 0.220 rail 0.00 minduty 0.30
+      2 M2DBG trip below-rail: win 900 s avgduty 0.488 avghold 0.211 expected(scaled) 2.63 delta -2.12 err 7.2 sp 600.0 meas 592.8 cmd 0.474 hold 0.211 rail 0.00 minduty 0.28

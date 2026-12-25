@@ -1,0 +1,218 @@
+diff --git a/firmware/KilnFW/App/drivers/control/profile_executor.c b/firmware/KilnFW/App/drivers/control/profile_executor.c
+index f99cabc96..182db1c74 100644
+--- a/firmware/KilnFW/App/drivers/control/profile_executor.c
++++ b/firmware/KilnFW/App/drivers/control/profile_executor.c
+@@ -2547,6 +2547,7 @@ void executor_task_entry(void *arg)
+                 .setpoint_c = zone_commanded_setpoint_c(z, zi), /* WP6a: guards 1, 2 (overshoot exemption), 4 on the own (trimmed) setpoint */
+                 .commanded_duty = commanded_duty_for_guards,
+                 .duty_rail = profile_executor_guard_duty_rail(zi), /* G12: guards 1/2 judge only at this zone's own rail */
++                .model_hold_duty = z->ff_enabled ? z->duty_breakdown.ff_hold : 0.0f, /* G1QUICK-M2: the stored model's hold duty (0 = no model = guard 1 below-rail rule off) */
+                 /* EA C7: slow-climb floor only with stretch on and the lock held
+                  * or a stretch active (thermal_guard.c adds duty/temperature gates). */
+                 .finish_short = wire.finish_short,
+diff --git a/firmware/KilnFW/App/drivers/control/thermal_guard.c b/firmware/KilnFW/App/drivers/control/thermal_guard.c
+index 3bf0b5fdf..3e690bb02 100644
+--- a/firmware/KilnFW/App/drivers/control/thermal_guard.c
++++ b/firmware/KilnFW/App/drivers/control/thermal_guard.c
+@@ -1,3 +1,5 @@
++#define G1Q_M2_ENV 1 /* SCRATCH, removed before the build */
++#include <stdio.h>
+ #include "thermal_guard.h"
+ 
+ #include "ident_floor.h" /* AUTOTUNE_L_FLOOR_MIN_S: the dead-time floor the fits carry (A0b); leaf header, no autotune dependency */
+@@ -281,6 +283,7 @@ void thermal_guard_restart_windows(thermal_guard_state_t *state)
+     state->progress_window_max_c = 0.0f;
+     state->progress_window_min_duty = 0.0f;
+     state->progress_window_duty_s = 0.0f;
++    state->progress_window_hold_s = 0.0f;
+     state->progress_window_ct_s = 0.0f;
+     g1ct_slope_reset(state);
+     state->g2_duty_s = 0.0f;
+@@ -397,6 +400,43 @@ static float g12_duty_frac(const thermal_guard_input_t *in)
+ }
+ /* Guards 1/2 judge a window only when its AVERAGE duty fraction (duty / rail, time-weighted over every tick of that guard's window) is at least
+  * THERMAL_GUARD_G12_AT_RAIL_FRAC. duty_s is the sum of (duty / rail) x dt kept by the window, elapsed_s the window's length; a window with no length is not judged. */
++/* G1QUICK-M2 (host-sim scratch override of K and the noise multiple while measuring; the firmware build compiles the constants). */
++#ifdef G1Q_M2_ENV
++#include <stdlib.h>
++static float g1q_k(void) { static float k = -1.0f; if (k < 0.0f) { const char *e = getenv("KILN_G1Q_M2K"); k = e ? (float)atof(e) : 0.0f; } return k; }
++static float g1q_mult(void) { static float m = -1.0f; if (m < 0.0f) { const char *e = getenv("KILN_G1Q_M2MULT"); m = e ? (float)atof(e) : THERMAL_GUARD_G1_BELOW_RAIL_NOISE_MULT; } return m; }
++static float g1q_scale_on(void) { static float v = -1.0f; if (v < 0.0f) { const char *e = getenv("KILN_G1Q_M2NOSCALE"); v = (e && *e == '1') ? 0.0f : 1.0f; } return v; }
++#else
++static float g1q_k(void) { return THERMAL_GUARD_G1_BELOW_RAIL_K; }
++static float g1q_mult(void) { return THERMAL_GUARD_G1_BELOW_RAIL_NOISE_MULT; }
++static float g1q_scale_on(void) { return 1.0f; }
++#endif
++/* The model hold duty as a fraction of this tick's rail (0 = no model). */
++static float g1_hold_frac(const thermal_guard_input_t *in)
++{
++    if (!(isfinite(in->model_hold_duty) && in->model_hold_duty > 0.0f && in->model_hold_duty <= 1.0f)) return 0.0f;
++    float rail = (isfinite(in->duty_rail) && in->duty_rail > 0.0f && in->duty_rail <= 1.0f) ? in->duty_rail : 1.0f;
++    return fminf(in->model_hold_duty / rail, 1.0f);
++}
++/* Below-rail judging threshold for a given (average) hold fraction: max(floor, K x hold); 0 = rule off (K unset or no model). */
++static float g1_below_rail_thr(float hold_frac)
++{
++    const float k = g1q_k();
++    if (!(k > 0.0f) || !(hold_frac > 0.0f)) return 0.0f;
++    float thr = k * hold_frac;
++    if (thr < THERMAL_GUARD_G1_BELOW_RAIL_FLOOR) thr = THERMAL_GUARD_G1_BELOW_RAIL_FLOOR;
++    return thr;
++}
++/* A below-rail window: average duty fraction a_d under the at-rail fraction, average hold fraction a_h; judged only if a_d >= max(floor, K a_h) and a_d > a_h. *scale gets (a_d - a_h) / (1 - a_h). */
++static bool g1_below_rail_scale(float duty_s, float hold_s, float elapsed_s, float *scale)
++{
++    if (!(elapsed_s > 0.0f)) return false;
++    const float a_d = duty_s / elapsed_s, a_h = hold_s / elapsed_s;
++    const float thr = g1_below_rail_thr(a_h);
++    if (!(thr > 0.0f) || !(a_h < 1.0f) || !(a_d >= thr) || !(a_d > a_h)) return false;
++    *scale = (g1q_scale_on() > 0.0f) ? (a_d - a_h) / (1.0f - a_h) : 1.0f;
++    return true;
++}
+ static bool g12_window_at_rail(float duty_s, float elapsed_s)
+ {
+     return elapsed_s > 0.0f && duty_s >= THERMAL_GUARD_G12_AT_RAIL_FRAC * elapsed_s;
+@@ -573,7 +613,10 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t
+     if (in->on_off_zone) {
+         state->progress_window_active = false;
+         state->g2_armed = false;
+-    } else if (in->commanded_duty >= effective_f(cfg->progress_duty_min, PROGRESS_DUTY_MIN)) {
++    } else if (in->commanded_duty >= effective_f(cfg->progress_duty_min, PROGRESS_DUTY_MIN) ||
++               /* G1QUICK-M2: below the 0.5 opening duty only when a model exists, the duty is at least K x its hold duty (floor 0.25) and the error is above the arrival band (guard 1's side; guard 2 never opens early) */
++               ((in->setpoint_c - in->measurement_c) > effective_f(cfg->progress_band_c, PROGRESS_BAND_C) && g1_below_rail_thr(g1_hold_frac(in)) > 0.0f &&
++                g12_duty_frac(in) >= g1_below_rail_thr(g1_hold_frac(in)))) {
+         float error = in->setpoint_c - in->measurement_c;
+         if (!state->progress_window_active) {
+             state->progress_window_active = true;
+@@ -588,12 +631,14 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t
+             state->sp_fall_c_per_min = 0.0f;
+             state->progress_window_min_duty = isfinite(in->commanded_duty) ? in->commanded_duty : 0.0f;
+             state->progress_window_duty_s = 0.0f;
++            state->progress_window_hold_s = 0.0f;
+             state->progress_window_ct_s = 0.0f;
+             g1ct_slope_reset(state);
+             state->g2_armed = false;
+         } else {
+             state->progress_window_elapsed_s += in->dt_s;
+             state->progress_window_duty_s += g12_duty_frac(in) * in->dt_s;
++            state->progress_window_hold_s += g1_hold_frac(in) * in->dt_s;
+             g1ct_tick(state, in);
+             /* the setpoint's fall as a 60 s BLOCK rate (not per tick: a laggard-following setpoint jitters by a few hundredths of a C per tick) */
+             state->sp_mark_s += in->dt_s;
+@@ -660,6 +705,7 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t
+                     state->progress_window_start_lead_c = lead_c;
+                     state->progress_window_elapsed_s = 0.0f;
+                     state->progress_window_duty_s = 0.0f;
++                    state->progress_window_hold_s = 0.0f;
+                     state->progress_window_ct_s = 0.0f;
+                     g1ct_slope_reset(state);
+                     state->progress_window_min_c = in->measurement_c;
+@@ -834,8 +880,18 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t
+                          * duty/rate fails every compare = no relief. */
+                         bool g1_relief = state->progress_window_min_duty >= THERMAL_GUARD_G1_RELIEF_DUTY_MIN &&
+                                          (delta / elapsed_min) >= THERMAL_GUARD_G1_RELIEF_RATE_C_PER_MIN;
+-                        if (delta < expected && !g1_relief && !g1ct_relief(state, in) && g12_window_at_rail(state->progress_window_duty_s, state->progress_window_elapsed_s) && !in->progress_rise_check_relaxed && !in->finish_short &&
++                        /* G1QUICK-M2: a window below the at-rail fraction is judged only against the climb its excess demand can give, and only when that climb is clearly above the reading noise. */
++                        bool judged = g12_window_at_rail(state->progress_window_duty_s, state->progress_window_elapsed_s);
++                        if (!judged) {
++                            float scale = 1.0f;
++                            if (g1_below_rail_scale(state->progress_window_duty_s, state->progress_window_hold_s, state->progress_window_elapsed_s, &scale)) {
++                                expected *= scale;
++                                judged = expected >= g1q_mult() * THERMAL_GUARD_G1_BELOW_RAIL_NOISE_C;
++                            }
++                        }
++                        if (delta < expected && !g1_relief && !g1ct_relief(state, in) && judged && !in->progress_rise_check_relaxed && !in->finish_short &&
+                             !in->g1_defer) {
++                            if (!g12_window_at_rail(state->progress_window_duty_s, state->progress_window_elapsed_s)) fprintf(stderr, "M2DBG trip below-rail: win %.0f s avgduty %.3f avghold %.3f expected(scaled) %.2f delta %.2f err %.1f sp %.1f meas %.1f cmd %.3f hold %.3f rail %.2f minduty %.2f\n", (double)state->progress_window_elapsed_s, (double)(state->progress_window_duty_s / state->progress_window_elapsed_s), (double)(state->progress_window_hold_s / state->progress_window_elapsed_s), (double)expected, (double)delta, (double)(in->setpoint_c - in->measurement_c), (double)in->setpoint_c, (double)in->measurement_c, (double)in->commanded_duty, (double)in->model_hold_duty, (double)in->duty_rail, (double)state->progress_window_min_duty); /* M2DBG scratch */
+                             trip(state, THERMAL_GUARD_TRIP_HEATING_FAILED,
+                                  "heating but rose only %.2fC in %.1fmin (need >=%.2fC)", (double)delta,
+                                  (double)elapsed_min, (double)expected);
+@@ -875,6 +931,7 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t
+                     state->progress_window_elapsed_s = 0.0f;
+                     state->progress_window_min_duty = isfinite(in->commanded_duty) ? in->commanded_duty : 0.0f;
+                     state->progress_window_duty_s = 0.0f;
++                    state->progress_window_hold_s = 0.0f;
+                     state->progress_window_ct_s = 0.0f;
+                     g1ct_slope_reset(state);
+                 }
+diff --git a/firmware/KilnFW/App/drivers/control/thermal_guard.h b/firmware/KilnFW/App/drivers/control/thermal_guard.h
+index 7594b15b6..e2d595ff7 100644
+--- a/firmware/KilnFW/App/drivers/control/thermal_guard.h
++++ b/firmware/KilnFW/App/drivers/control/thermal_guard.h
+@@ -59,6 +59,11 @@
+  * flat reading is ripple or supply walk (the closing tick alone judged windows that were mostly below the rail and tripped a healthy autotune hold, docs/sim/GUARD12_STUDY.md).
+  * The average restarts wherever the window does. Additive to the window-minimum duty condition, the 0.6 relief, the sanity rate and the band. */
+ #define THERMAL_GUARD_G12_AT_RAIL_FRAC          0.85f
++/* G1QUICK-M2: guard 1 may open and judge a window below the at-rail fraction only while the zone demands at least K times the model hold duty (floor FLOOR) and the error is above the arrival band; its required climb is then scaled by (duty - hold) / (1 - hold) and the scaled rise must be at least MULT times the reading noise floor (0.5 C) or the window is not judged. */
++#define THERMAL_GUARD_G1_BELOW_RAIL_K          1.25f
++#define THERMAL_GUARD_G1_BELOW_RAIL_FLOOR      0.25f
++#define THERMAL_GUARD_G1_BELOW_RAIL_NOISE_C    0.5f
++#define THERMAL_GUARD_G1_BELOW_RAIL_NOISE_MULT 4.0f
+ 
+ #ifdef __cplusplus
+ extern "C" {
+@@ -262,6 +267,8 @@ typedef struct {
+      * only while the window's average (commanded_duty / rail per tick, capped at 1, time-weighted) is >= THERMAL_GUARD_G12_AT_RAIL_FRAC. A producer that commands a fixed duty (autotune engine)
+      * passes that duty, so it is always at its rail. */
+     float duty_rail;
++    /* G1QUICK-M2: the duty the stored zone model says holds this zone at its setpoint (the executor's ff_hold; 0, NaN or above 1 = no model = guard 1 behaves as before M2). Never a stored normal current. */
++    float model_hold_duty;
+     /* SR-10: true when commanded_duty is positive but heater_output rendered
+      * the relay OFF for the whole current window (on-time under the minimum
+      * on-time floor, on_ms_this_window == 0). The relay is physically commanded
+@@ -511,6 +518,7 @@ typedef struct {
+      * a populated window instead of one sample wide. */
+     float progress_window_min_c;
+     float progress_window_max_c;
++    float progress_window_hold_s;   /* G1QUICK-M2: sum over the window ticks of the model hold duty fraction (hold / rail, capped at 1) x dt; 0 for a zone with no model. Reset with progress_window_duty_s */
+     float progress_window_duty_s;   /* g12 gate: sum over the window ticks of (commanded duty / rail) x dt; the window-average duty fraction is this over progress_window_elapsed_s */
+     float progress_window_ct_s;     /* g1ct: seconds of this window with a fresh, usable CT reading at or above the absolute threshold (ct_g4_threshold_a); the zone element carried current. Reset with the window */
+     float g1s_n, g1s_t, g1s_y, g1s_tt, g1s_ty; /* g1ct gate G-F: least-squares slope of the reading over the guard 1 window as running sums (samples, sum t, sum y, sum t^2, sum t*y; t in minutes from the window start, y relative to the window's first reading). Reset with the window */
+diff --git a/firmware/KilnFW/App/test/sim_autotune_e3q.c b/firmware/KilnFW/App/test/sim_autotune_e3q.c
+index 61c946c0b..9af6b2d4d 100644
+--- a/firmware/KilnFW/App/test/sim_autotune_e3q.c
++++ b/firmware/KilnFW/App/test/sim_autotune_e3q.c
+@@ -213,6 +213,7 @@ static void e3q_trace(void *vctx, float t_s, const float sp[SFE_MAX_ZONES], cons
+             if (relay[i] && !c->on_seen[i]) { c->on_seen[i] = true, c->first_on_t[i] = t_s, c->q_on[i] = rd[i]; }
+             if (c->on_seen[i] && c->l_meas[i] == 0.0f && rd[i] >= c->q_on[i] + 1.0f) c->l_meas[i] = t_s - c->first_on_t[i];
+             in.response_time_s = c->l_meas[i];
++            { sfe_probe_t pq; sfe_probe(&pq); in.model_hold_duty = pq.ff_hold[i]; } /* G1QUICK-M2: the executor's model hold duty, as profile_executor.c feeds it */
+             {
+                 float dsum = 0.0f;
+                 for (int k = 0; k < c->nz; k++) if (k != i) dsum += duty[k];
+diff --git a/firmware/KilnFW/App/test/sim_tube_study.c b/firmware/KilnFW/App/test/sim_tube_study.c
+index b0b3cf339..ee72b4f29 100644
+--- a/firmware/KilnFW/App/test/sim_tube_study.c
++++ b/firmware/KilnFW/App/test/sim_tube_study.c
+@@ -76,6 +76,7 @@ static float s_g3k = 1.0f;      /* guard 3 context: 1 (default) = the production
+  * ================================================================================================================ */
+ static sim_kiln_owner_params_t s_own;
+ static float s_real_scale = 1.0f; /* tcdreal: thermal-mass multiplier (real cold rate 6-7 C/min against the stock preset) */
++static const char *s_preset_name; /* defined below with the weak part */
+ static const char *s_stock_name; /* KILN_OWNERREAL_STOCK: run the autotune on a stock preset (estimate study) */
+ static int s_owner_variant = -1; /* -1 = the stock owner preset; 0/1/2 = owner_real nominal / fast / slow (KILN_TUBE_OWNER=real|real_fast|real_slow) */
+ static float s_wt_top_ratio = 0.0f; /* weaktop study: > 0 sets the Top zone element power to this fraction of the Mid zone power (own_defaults, so the autotune sees it too) */
+@@ -87,6 +88,7 @@ static void own_defaults(sim_owner_tc_t tc)
+     s_own.tc = tc;
+     if (getenv("KILN_ONEZONE")) s_own.zones = 1;
+     s_nzs = s_own.zones == 1 ? 1 : 3;
++    if (getenv("KILN_G1Q_PRESET")) { sim_kiln_cfg_t pc; if (sim_kiln_preset_by_name(getenv("KILN_G1Q_PRESET"), &pc)) { s_stock_name = getenv("KILN_G1Q_PRESET"); s_preset_name = s_stock_name; s_nzs = pc.zone_count; } } /* G1QUICK (default off): the stock preset of this name is the plant of the autotune and of the firings (small-kiln blind rows) */
+     if (getenv("KILN_OWNERREAL_TOP15")) s_own.power_w[2] = s_own.power_w[1]; /* top element as strong as the middle one (separates the Top-zone lag) */
+     if (s_wt_top_ratio > 0.0f) s_own.power_w[2] = s_wt_top_ratio * s_own.power_w[1];
+     if (getenv("KILN_G1AT_TOPRATIO")) s_own.power_w[2] = (float)atof(getenv("KILN_G1AT_TOPRATIO")) * s_own.power_w[1]; /* G1AT study (default off): the Top element at this fraction of the Mid element (stock owner_real 0.855) */
+@@ -556,6 +558,7 @@ static void guard_trace(void *vctx, float t_s, const float sp[SFE_MAX_ZONES], co
+         in.sensor_ok = isfinite(raw[i]), in.measurement_c = raw[i], in.setpoint_c = sp[i], in.commanded_duty = duty[i], in.dt_s = 1.0f;
+         in.duty_rail = (s_g12_nogate || s_g12_env_nogate()) ? duty[i] : 0.0f; /* g12study: s_g12_nogate reproduces the guards as they were before the duty-at-rail gate (every tick at its own rail) */
+         in.lead_c = g->cmp ? g->cmp->lead[i] : 0.0f;
++        if (g->st && i < NZ && g->ff_on[i]) { sfe_probe_t pq; sfe_probe(&pq); in.model_hold_duty = pq.ff_hold[i]; } /* G1QUICK-M2: the executor's model hold duty (only with a stored model) */
+         in.response_time_s = resp_s;
+         in.full_power_rate_c_per_min = full_rate;
+         /* mirror: ambient fixed at 20 C and the run-start tau (the executor uses s_exec.ambient_c and the zone's refreshed tau at the setpoint); no model = the slowest assumed tau */
+@@ -1022,6 +1025,7 @@ static bool zones_from_at(const at_out_t *a, sfe_zone_t z[SFE_MAX_ZONES], bool *
+         float l_store = (isfinite(r->ff_l_s) && r->ff_l_s > 0.0f) ? r->ff_l_s : r->l_s;
+         z[i].pid = (pid_cfg_t){.kp = r->kp, .ki = r->kp / r->ti_s, .kd = 0.0f, .d_filter_tau_s = 30.0f, .b = 1.0f, .pid_range_c = 25.0f};
+         z[i].derive_range = true;
++        if (getenv("KILN_G1Q_ORACLE") && isfinite(a->o.kp_or[i]) && a->o.kp_or[i] > 0.0f && isfinite(a->o.ti_or[i]) && a->o.ti_or[i] > 0.0f) z[i].pid.kp = a->o.kp_or[i], z[i].pid.ki = a->o.kp_or[i] / a->o.ti_or[i]; /* G1QUICK (default off): the oracle gain set of the plant */
+         zone_cfg_t *f = &s_fz[i];
+         if (isfinite(r->k) && isfinite(r->tau_s) && isfinite(l_store) && r->k > 0.0f && r->tau_s > 0.0f && l_store > 0.0f) {
+             z[i].ff_enabled = true, z[i].ff_k_dc = r->k, z[i].ff_tau_s = r->tau_s, z[i].ff_dead_time_s = l_store;

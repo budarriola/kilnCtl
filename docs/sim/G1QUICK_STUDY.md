@@ -239,3 +239,34 @@ Identical to the flat cap: the same 12 failing lines (8 loosenings: size_20min_1
 R2 does not meet (b) at 300, 600 or 900 s, so by the ruling it is not adopted and no weaker variant is landed. Reason: the premise does not hold. The FULL result of a small fast kiln is not a short-Ti result. It has a small gain (Kp 0.004), Ti about 1100 s and a very wide range (106 to 259 C), so kp x band is 0.1 and t_sat is 6000 to 8700 s, slower than the QUICK results (kp 0.01, Ti 4500, t_sat 8800 to 14000 s at the zone level, and 4800 s by the simple per-zone figure of the ruling). The wide range is what holds its overshoot down (the proportional gain alone cannot), and t_sat does not tell the two apart: both have an integral too slow to saturate a locked zone, but the FULL kiln needs the wide range because its gain is tiny, the QUICK kiln does not need it. A T_max large enough to spare the small FULL presets (above about 9000 s) would also spare the QUICK zones. Not built or run: the FULL low-edge pin, the negative tests of R2, the other sims and the full tier on R2 (stopped at the decision rule).
 
 Options (none built): (1) a stored kind flag (rejected for now); (2) a separate cap on the proportional edge, range <= band only while kp x range < a threshold: the small FULL presets have kp x range of 0.4 to 1.0 and the QUICK zones 0.3 to 0.4, so this one overlaps and was not measured; (3) accept the 300 C ramp gap at 2 h 21 min to 2 h 47 min and fix it where the stored result is made (D, clamp the tangent dead time at autotune time, so new results only).
+
+## 10. G1QUICK-M2 (guard 1 below-rail window, hold-duty based, scaled requirement): measured, NOT adopted
+
+Host simulation only. Scratch patch (guard, executor feed, three harness feeds, harness switches `KILN_G1Q_PRESET`, `KILN_G1Q_ORACLE`, `KILN_G1Q_M2K`): `data/g1quick/g1q_m2_scratch_not_adopted.patch.txt`. Data: `data/g1quick/m2/`.
+
+### 10a. Small kilns on dev (blind noisy thermocouple, zone 0, CT off; harness schedule is the owner 150 C/h ramp, unsuited to small presets, so each row also shows pre-injection guard 3 trips on the same kiln)
+Time after injection, guard, true field at trip. Own FULL result vs oracle gains.
+
+| Preset | 300 C ramp, FULL | 300 C ramp, oracle | 1150 C row, FULL | 1150 C row, oracle |
+|---|---|---|---|---|
+| size_20min_1z | G1 6875 s (1 h 54 min) 1416 C | G1 5274 s (1 h 27 min) 1404 C | G1 3245 s (54 min) 1386 C | G1 3119 s (52 min) 1444 C |
+| small_tau30_pwr0p7 | G3 4413 s (1 h 13 min) 656 C | G3 1569 s (26 min) 532 C | G1 1191 s (20 min) 1190 C | G1 1077 s (18 min) 1206 C |
+| small_tau60_pwr1p5 | G3 144 s 322 C | G3 209 s 328 C | G1 5870 s (1 h 38 min) 1613 C | G1 3850 s (1 h 4 min) 1554 C |
+
+So healthy small kilns with their own FULL result also detect a frozen thermocouple late, and oracle gains do not fix it much on the 300 C row. Caveat: guard 3 on these rows is not always the frozen zone, and the unsuited schedule gives false guard 3 trips before the injection (size_20min_1z: 7), so these numbers are indicative only.
+
+### 10b. The rule built (scratch)
+Guard 1 opens a window below 0.5 duty when a model hold duty h exists (executor `ff_hold`), error above the arrival band and duty/rail >= max(0.25, k h). A window under 0.85 average duty is judged when avg duty >= max(0.25, k avg hold) and > avg hold; required climb = at-rail climb x (d - h) / (1 - h); judged only if that is >= 2 C (4 x 0.5 C noise). Relief, momentary-drop rule, guard 4 untouched; no model = off. New window sum `progress_window_hold_s`, cleared at every place `progress_window_duty_s` is.
+
+### 10c. Results (k = 1.25 / 1.5 / 2.0)
+- Blind rows, 300 C ramp: all six plants, own QUICK gains, 887 to 1098 s, 351 to 357 C, same for all three k (nominal 957 to 2081 s). 1150 C row: k = 1.25 gives 871 to 1084 s; k = 1.5 and 2.0 leave it at 1771 to 1984 s (no change from dev).
+- Later than dev: tube tau(T) with nominal gains, 300 C row, 1003 s -> 1207 s (+20 %, 428 -> 454 C), all k. Cause: the window now opens earlier (healthy phase, below rail), passes at the end of its 900 s length, and the next window starts after the injection, so the judgement lands one window later than on dev, where the first window happened to open just after it. It is window phase, not a threshold, and no k moves it.
+- Default tube study (305 checks): 6 fail, same 6 for all k. Moved pins: tube tau 60 dead element 600 C 976 -> 968 s; tube tau(T) dead element 600 C 976 -> 960 s; fixed60 dead element 1099 s G4 -> 1069 s G1; bare noisy-frozen 300 C 957 -> 892 s; tube tau(T) noisy-frozen 300 C 1003 -> 1207 s (LATER); tube tau(T) dead element 300 C ramp 1062 -> 1207 s (LATER, +14 %); tube tau(T) K4 open 300 C ramp 985 -> 496 s.
+- sim_at_e3q: k = 1.25 fails 3 checks (size_6h_3z `paired_trip_g1` 1 of 5, also at fitfail, and `g2b healthy pin size_6h_3z`: 8 guard 1/2 trips in 3 firings). k = 2.0: PASS 4441 of 4441 (dev PASS 4441). k = 1.5 e3q not run.
+- sim_witness, sim_realexec, sim_at_m1, the large one-zone cone 6 firing and the weak-zone finish-short firing were NOT run (rule already failed).
+
+### 10d. Why size_6h_3z trips at k = 1.25 (window print, ORACLE-gain firing)
+Windows of 900 s, avg duty 0.46 to 0.52, model hold 0.19 to 0.24 (ratio 2.2 to 2.5), scaled required rise about 2.5 C, actual rise -2.3 to +2.1 C, error 7 to 9 C below a 600 C setpoint, min duty 0.25 to 0.44. The zone hunts around a setpoint it nearly holds: the model hold duty underestimates what the plant needs by a factor of about 2.4, so "duty above k times hold" is not a demand signal there, and the scaled requirement (2.5 C) is within the noise of that hunting. k = 2.0 stays under the ratio of 2.4 that the pin needs, so e3q passes at 2.0, but k = 2.0 does not close the 1150 C row.
+
+### 10e. Verdict
+No k meets the rule: k = 1.25 trips a healthy firing; k = 1.5 and 2.0 move 6 tube pins, two of them later by more than 5 % (tube tau(T) 300 C), and leave the 1150 C row unchanged. Per the rule no weaker variant was built; no code changed on this branch. Not tried: a window-phase fix for the later tube tau(T) rows (an extra judging window started at the first below-rail demand), and a hold model bound by the closed-loop measured hold duty.

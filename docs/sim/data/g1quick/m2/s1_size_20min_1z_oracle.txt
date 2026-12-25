@@ -1,0 +1,66 @@
+# sim_tube_study (docs/sim/TUBE_LAG_STUDY.md)
+tau(T) schedule points: 50 C -> 437 s, 1105 C -> 20 s
+
+## Part 2/3a: calibration and the all-zones autotune per configuration
+
+### bare, tau 0
+  E3p truth: Ku 0.01344 (run 0.01269) Tu 529 s (run 538) L_own 137 0 0 s (run 139 0 0)
+  u_cp = 0.282 nan nan at 23390 s
+  T_test 910.0 (T* 1105.0, true hold max 0.422) dwell 6000 s K_i err 0.001 w_i err 0.000 k' 0.9669 nan nan
+  size_20min_1z: ticks=41240 (11.5 h) state=5 flags=0x4010C cp_tick=23389 peak=939 tau_climb=2308 s est_cp=19282 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/22139/23390/28772/31329/37029/41240 reason="relay measured: four settled cycles (cap suppressed 0)"
+
+| config | state | T_test | dwell s | first response own-relay->+1C (s) bot/mid/top (raw) | k' x1e3 bot/mid/top | first Kp bot/mid/top | bring-up trips (ESP/Pico) | first trip | reason |
+|---|---|---|---|---|---|---|---|---|---|
+| bare, tau 0 | 5 flags 0x4010C | 910 | 6000 | 124 (124) / 0 (0) / 0 (0) | 366.933 / 0.000 / 0.000 | 0.0061 / 0.0195 / 0.0195 | 11 / 0 | 676 s G3 runaway z0 | relay measured: four settled cycles (cap suppressed 0) |
+  bare, tau 0 bring-up trips:
+    false trip t=676 s (0.19 h) ESP zone 0: G3 runaway -- heat commanded off 122s but temperature rose 20.1C -- possible welded relay | rd 46.0 sp 35.0 duty 0.00; window 0 s avg duty 0.00 min duty 0.00 rise 45.98; slow_climb_ok 0 g1_defer 0 finish_short 0
+    false trip t=2299 s (0.64 h) ESP zone 0: G3 runaway -- heat commanded off 123s but temperature rose 20.1C -- possible welded relay | rd 65.0 sp 67.5 duty 0.11; window 0 s avg duty 0.00 min duty 0.00 rise 65.02; slow_climb_ok 0 g1_defer 0 finish_short 0
+    false trip t=3070 s (0.85 h) ESP zone 0: G3 runaway -- heat commanded off 122s but temperature rose 20.1C -- possible welded relay | rd 91.2 sp 84.6 duty 0.08; window 0 s avg duty 0.00 min duty 0.00 rise 91.23; slow_climb_ok 0 g1_defer 0 finish_short 0
+    false trip t=4033 s (1.12 h) ESP zone 0: G3 runaway -- heat commanded off 121s but temperature rose 20.8C -- possible welded relay | rd 114.0 sp 106.0 duty 0.08; window 0 s avg duty 0.00 min duty 0.00 rise 114.02; slow_climb_ok 0 g1_defer 0 finish_short 0
+    false trip t=7490 s (2.08 h) ESP zone 0: G3 runaway -- heat commanded off 153s but temperature rose 20.0C -- possible welded relay | rd 133.5 sp 120.0 duty 0.04; window 0 s avg duty 0.00 min duty 0.00 rise 133.48; slow_climb_ok 0 g1_defer 0 finish_short 0
+    false trip t=9131 s (2.54 h) ESP zone 0: G3 runaway -- heat commanded off 120s but temperature rose 23.1C -- possible welded relay | rd 163.8 sp 150.1 duty 0.05; window 0 s avg duty 0.00 min duty 0.00 rise 163.84; slow_climb_ok 0 g1_defer 0 finish_short 0
+  bare, tau 0 at 25 min: setpoint 53.3, raw readings 43.6 / 0.0 / 0.0, mean relay duty 0.022 / 0.000 / 0.000
+  bare, tau 0 worst raw rise after heat-off per zone: 27.4 C at 151 s / 0.0 C at 0 s / 0.0 C at 0 s
+  bare, tau 0 dwell end: relay h (3 sigma of 10 s zone-mean first differences) on the controller reading 7.55 C, on raw 7.55 C
+
+| config | zone | kind | K id / true | tau id (s) | L id (s) / L true (s) | Kp id / oracle | Ti id / oracle | tube tau_eff at T_test (s) |
+|---|---|---|---|---|---|---|---|---|
+| bare, tau 0 | 0 | 1 | 2122 / 2123 | 2056 | 139 / 137 | 0.0043 / 0.0061 | 1184 / 1165 | 0 |
+| bare, tau 0 | 1 | 0 | 0 / 1794 | 0 | 0 / 0 | 0.0000 / nan | 0 / nan | 0 |
+| bare, tau 0 | 2 | 0 | 0 / 1794 | 0 | 0 / 0 | 0.0000 / nan | 0 / nan | 0 |
+
+## Part 2b4 (g12study): blind thermocouple, element delivering heat (zone 0 reading frozen at the injection; 1200 C hold = 1 h hold, then a programmed 500 C/h cool)
+
+| config | reading | injected at | CT | detected by | delay (s) | true field at trip (C) | element at trip (C) | reading at trip (C) | max true field before the cut (C) | max true field after cut (C) | false trips before |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+G1Q gains bare, tau 0 (KILN_G1Q_GAINS=nominal): z0 own kind 1 Kp 0.0061 Ti 1165 | stored by the firing: Kp 0.0061 Ti 1165 ff L 199 K 2122 tau 2056 |
+| bare, tau 0 | frozen +0.3 C noise | 300 C ramp | off | ESP G1 heating failed z0 | 5274 | 1404 | 1417 | 280 | 1404 | 1404 | 8 |
+    G1Q row bare, tau 0 | 300 C ramp | CT off: guard G1 heating failed at 5274 s (1:27), true field 1404 C
+    (pre-injection trips of the row above, injected at 6246 s)
+    false trip t=729 s (0.20 h) ESP zone 0: G3 runaway -- heat commanded off 120s but temperature rose 24.3C -- possible welded relay | rd 57.0 sp 50.3 duty 0.05; window 0 s avg duty 0.00 min duty 0.00 rise 57.02; slow_climb_ok 0 g1_defer 0 finish_short 0
+    false trip t=1573 s (0.44 h) ESP zone 0: G3 runaway -- heat commanded off 120s but temperature rose 23.6C -- possible welded relay | rd 95.6 sp 85.5 duty 0.05; window 0 s avg duty 0.00 min duty 0.00 rise 95.59; slow_climb_ok 0 g1_defer 0 finish_short 0
+    false trip t=2295 s (0.64 h) ESP zone 0: G3 runaway -- heat commanded off 120s but temperature rose 22.3C -- possible welded relay | rd 127.1 sp 115.6 duty 0.06; window 0 s avg duty 0.00 min duty 0.00 rise 127.08; slow_climb_ok 0 g1_defer 0 finish_short 0
+    false trip t=3008 s (0.84 h) ESP zone 0: G3 runaway -- heat commanded off 120s but temperature rose 23.3C -- possible welded relay | rd 160.3 sp 145.3 duty 0.05; window 0 s avg duty 0.00 min duty 0.00 rise 160.31; slow_climb_ok 0 g1_defer 0 finish_short 0
+    false trip t=3731 s (1.04 h) ESP zone 0: G3 runaway -- heat commanded off 120s but temperature rose 22.0C -- possible welded relay | rd 189.5 sp 175.4 duty 0.06; window 0 s avg duty 0.00 min duty 0.00 rise 189.51; slow_climb_ok 0 g1_defer 0 finish_short 0
+    false trip t=4397 s (1.22 h) ESP zone 0: G3 runaway -- heat commanded off 120s but temperature rose 22.3C -- possible welded relay | rd 219.7 sp 203.2 duty 0.05; window 0 s avg duty 0.00 min duty 0.00 rise 219.72; slow_climb_ok 0 g1_defer 0 finish_short 0
+| bare, tau 0 | frozen +0.3 C noise | 300 C ramp | on | ESP G1 heating failed z0 | 5274 | 1404 | 1417 | 280 | 1404 | 1404 | 0 |
+    G1Q row bare, tau 0 | 300 C ramp | CT on: guard G1 heating failed at 5274 s (1:27), true field 1404 C
+| bare, tau 0 | frozen +0.3 C noise | 1150 C on the last ramp, then the 1200 C hold (reading 50 C low, duty high) | off | ESP G1 heating failed z0 | 3119 | 1444 | 1454 | 1148 | 1444 | 1444 | 12 |
+    G1Q row bare, tau 0 | 1150 C on the last ramp, then the 1200 C hold (reading 50 C low, duty high) | CT off: guard G1 heating failed at 3119 s (0:51), true field 1444 C
+    (pre-injection trips of the row above, injected at 28479 s)
+    false trip t=729 s (0.20 h) ESP zone 0: G3 runaway -- heat commanded off 120s but temperature rose 24.3C -- possible welded relay | rd 57.0 sp 50.3 duty 0.05; window 0 s avg duty 0.00 min duty 0.00 rise 57.02; slow_climb_ok 0 g1_defer 0 finish_short 0
+    false trip t=1573 s (0.44 h) ESP zone 0: G3 runaway -- heat commanded off 120s but temperature rose 23.6C -- possible welded relay | rd 95.6 sp 85.5 duty 0.05; window 0 s avg duty 0.00 min duty 0.00 rise 95.59; slow_climb_ok 0 g1_defer 0 finish_short 0
+    false trip t=2295 s (0.64 h) ESP zone 0: G3 runaway -- heat commanded off 120s but temperature rose 22.3C -- possible welded relay | rd 127.1 sp 115.6 duty 0.06; window 0 s avg duty 0.00 min duty 0.00 rise 127.08; slow_climb_ok 0 g1_defer 0 finish_short 0
+    false trip t=3008 s (0.84 h) ESP zone 0: G3 runaway -- heat commanded off 120s but temperature rose 23.3C -- possible welded relay | rd 160.3 sp 145.3 duty 0.05; window 0 s avg duty 0.00 min duty 0.00 rise 160.31; slow_climb_ok 0 g1_defer 0 finish_short 0
+    false trip t=3731 s (1.04 h) ESP zone 0: G3 runaway -- heat commanded off 120s but temperature rose 22.0C -- possible welded relay | rd 189.5 sp 175.4 duty 0.06; window 0 s avg duty 0.00 min duty 0.00 rise 189.51; slow_climb_ok 0 g1_defer 0 finish_short 0
+    false trip t=4397 s (1.22 h) ESP zone 0: G3 runaway -- heat commanded off 120s but temperature rose 22.3C -- possible welded relay | rd 219.7 sp 203.2 duty 0.05; window 0 s avg duty 0.00 min duty 0.00 rise 219.72; slow_climb_ok 0 g1_defer 0 finish_short 0
+| bare, tau 0 | frozen +0.3 C noise | 1150 C on the last ramp, then the 1200 C hold (reading 50 C low, duty high) | on | ESP G1 heating failed z0 | 3119 | 1444 | 1454 | 1148 | 1444 | 1444 | 0 |
+    G1Q row bare, tau 0 | 1150 C on the last ramp, then the 1200 C hold (reading 50 C low, duty high) | CT on: guard G1 heating failed at 3119 s (0:51), true field 1444 C
+
+## g12study: CT shadow detector, false fires over every firing of this run (4 firings, 25268 zone-seconds of usable on-time)
+
+| N (usable on-seconds) | 5 | 10 | 15 | 20 | 30 | 45 | 60 |
+|---|---|---|---|---|---|---|---|
+| false fires | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+
+done (2 harness checks, 0 failed)
