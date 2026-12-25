@@ -228,7 +228,7 @@ void ridethru_pass1(bool *want_relay_on, uint32_t dt_ms)
             z->rt_ratio_nb = (int8_t)nb;
         }
         float d = 0.0f;
-        if (nb >= 0 && !z->rt_no_model) d = ridethru_duty(s_exec.zones[nb].duty, z->rt_ratio);
+        if (nb >= 0 && !z->rt_no_model) d = ridethru_duty(s_exec.zones[nb].guard_state.g1_probe ? s_exec.zones[nb].pid_duty : s_exec.zones[nb].duty, z->rt_ratio); /* round 5: a probing neighbour's forced full power is not copied: its PID duty is */
         if (changed) rt_log_follow(zi, nb, nb < 0 || z->rt_no_model);
         z->rt_follow = (int8_t)nb;
         z->duty = d;

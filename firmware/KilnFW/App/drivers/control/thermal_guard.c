@@ -419,6 +419,8 @@ static bool g12_window_at_rail(float duty_s, float elapsed_s)
     return elapsed_s > 0.0f && duty_s >= THERMAL_GUARD_G12_AT_RAIL_FRAC * elapsed_s;
 }
 
+static bool g1ct_relief_core(float duty_s, float ct_s, float sn, float st, float sy, float stt, float sty, const thermal_guard_input_t *in);
+#define G1_PROBE_NOT_AT_RAIL_FRAC 0.999f /* a command at or above this fraction of the rail is at the rail */
 /* G1QUICK-M4 (the below-rail probe, see THERMAL_GUARD_G1_BELOW_RAIL_K): the model hold duty as a fraction of this tick's rail; 0 = no model (the probe is off). */
 static float g1_hold_frac(const thermal_guard_input_t *in)
 {
@@ -465,10 +467,61 @@ void thermal_guard_probe_clear(thermal_guard_state_t *state)
     state->g1_probe = false;
     state->g1_probe_new = false;
     state->g1_pr_start_c = state->g1_pr_start_lead_c = state->g1_pr_elapsed_s = 0.0f;
+    state->g1_pr_w_start_c = state->g1_pr_w_lead_c = state->g1_pr_w_elapsed_s = 0.0f;
+    state->g1_pr_duty_s = state->g1_pr_min_duty = state->g1_pr_ct_s = 0.0f;
+    state->g1_pr_sn = state->g1_pr_st = state->g1_pr_sy = state->g1_pr_stt = state->g1_pr_sty = 0.0f;
     g1_probe_tracker_clear(state);
 }
-/* Called once per tick after guard 1/2 did not trip. Never trips: it only sets or clears state->g1_probe. */
-static void g1_probe_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t *cfg, const thermal_guard_input_t *in, float lead_c, float rate_cfg)
+/* A probe starts: its own rise tracker and its OWN guard 1 window (round 5). Guard 1's window and the second check are not touched: the probe never discards guard 1's evidence. */
+static void g1_probe_begin(thermal_guard_state_t *state, const thermal_guard_input_t *in, float lead_c)
+{
+    g1_probe_tracker_clear(state);
+    state->g1_probe = true;
+    state->g1_probe_new = true;
+    state->g1_pr_start_c = state->g1_pr_w_start_c = in->measurement_c;
+    state->g1_pr_start_lead_c = state->g1_pr_w_lead_c = lead_c;
+    state->g1_pr_elapsed_s = state->g1_pr_w_elapsed_s = 0.0f;
+    state->g1_pr_duty_s = state->g1_pr_ct_s = 0.0f;
+    state->g1_pr_min_duty = isfinite(in->commanded_duty) ? in->commanded_duty : 0.0f;
+    state->g1_pr_sn = state->g1_pr_st = state->g1_pr_sy = state->g1_pr_stt = state->g1_pr_sty = 0.0f;
+#ifndef ESP_PLATFORM
+    g1_probe_starts++;
+#endif
+}
+/* The probe's own window, one tick (the same sums guard 1's window keeps: duty seconds, minimum duty, CT seconds, least-squares slope sums). */
+static void g1_probe_win_tick(thermal_guard_state_t *state, const thermal_guard_input_t *in)
+{
+    state->g1_pr_elapsed_s += in->dt_s;
+    state->g1_pr_w_elapsed_s += in->dt_s;
+    state->g1_pr_duty_s += g12_duty_frac(in) * in->dt_s;
+    const float d_now = isfinite(in->commanded_duty) ? in->commanded_duty : 0.0f;
+    if (d_now < state->g1_pr_min_duty) state->g1_pr_min_duty = d_now;
+    const float thr = in->ct_g4_threshold_a;
+    if (in->ct_evidence && isfinite(in->ct_current_a) && isfinite(thr) && thr > 0.0f && in->ct_current_a >= thr) state->g1_pr_ct_s += in->dt_s;
+    if (isfinite(in->measurement_c)) {
+        const float t = state->g1_pr_w_elapsed_s / 60.0f, y = in->measurement_c - state->g1_pr_w_start_c;
+        state->g1_pr_sn += 1.0f, state->g1_pr_st += t, state->g1_pr_sy += y, state->g1_pr_stt += t * t, state->g1_pr_sty += t * y;
+    }
+}
+/* The probe's own window is complete: the same verdict guard 1 gives a climbing window (the rise requirement at the zone's rate, the 0.6 relief, the CT relief, the at-rail average), on the probe's own anchor. true = heating failed. */
+static bool g1_probe_win_fails(const thermal_guard_state_t *state, const thermal_guard_input_t *in, float lead_c, float rate_cfg, float *delta_o, float *expected_o)
+{
+    float delta = in->measurement_c - state->g1_pr_w_start_c;
+    const float delta_comp = delta + (lead_c - state->g1_pr_w_lead_c);
+    if (delta_comp < delta) delta = delta_comp;
+    const float elapsed_min = state->g1_pr_w_elapsed_s / 60.0f;
+    float rate = rate_cfg;
+    if (in->slow_climb_ok && in->commanded_duty >= THERMAL_GUARD_SLOW_CLIMB_DUTY_MIN && in->measurement_c >= THERMAL_GUARD_SLOW_CLIMB_MIN_C && rate > THERMAL_GUARD_SLOW_CLIMB_RATE_C_PER_MIN)
+        rate = THERMAL_GUARD_SLOW_CLIMB_RATE_C_PER_MIN;
+    const float expected = rate * elapsed_min;
+    *delta_o = delta;
+    *expected_o = expected;
+    const bool relief = state->g1_pr_min_duty >= THERMAL_GUARD_G1_RELIEF_DUTY_MIN && (delta / elapsed_min) >= THERMAL_GUARD_G1_RELIEF_RATE_C_PER_MIN;
+    return delta < expected && !relief && g12_window_at_rail(state->g1_pr_duty_s, state->g1_pr_w_elapsed_s) && !in->progress_rise_check_relaxed && !in->finish_short && !in->g1_defer &&
+           !g1ct_relief_core(state->g1_pr_duty_s, state->g1_pr_ct_s, state->g1_pr_sn, state->g1_pr_st, state->g1_pr_sy, state->g1_pr_stt, state->g1_pr_sty, in);
+}
+/* Called once per tick after guard 1/2 did not trip. The tracker never trips; a running probe's own window can (heating failed, the at-rail rule). */
+static bool g1_probe_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t *cfg, const thermal_guard_input_t *in, float lead_c, float rate_cfg)
 {
     const float off = isfinite(in->cal_offset_c) ? in->cal_offset_c : 0.0f;
     const float err = in->setpoint_c - (in->measurement_c + off); /* the control error: the calibrated reading the PID uses */
@@ -479,10 +532,25 @@ static void g1_probe_tick(thermal_guard_state_t *state, const thermal_guard_cfg_
         state->g1_proof_s -= in->dt_s;
         if (!(state->g1_proof_s > 0.0f) || in->sp_cooling) state->g1_proof_s = 0.0f;
     }
-    if (state->g1_probe) { /* running: ends when the control error falls under E_MIN, heat is not commanded, the schedule cools, or the model goes away */
-        state->g1_pr_elapsed_s += in->dt_s;
-        if (!eligible || !(in->commanded_duty > 0.0f)) {
-            if (isfinite(err) && err < THERMAL_GUARD_G1_BELOW_RAIL_E_MIN_C && in->commanded_duty > 0.0f && !in->sp_cooling && !in->no_setpoint && !in->on_off_zone) {
+    if (state->g1_probe) { /* running: ends when the control error falls under E_MIN, heat is not commanded, the schedule cools, the model goes away, guard 1 defers or the run finishes short, the zone may not be probed (relay load cap, heat block), or two guard windows have passed */
+        g1_probe_win_tick(state, in);
+        const float pw = g1_probe_window_s(cfg);
+        const bool ended = !eligible || !(in->commanded_duty > 0.0f) || in->g1_defer || in->finish_short || !in->g1_probe_ok;
+        if (!ended && state->g1_pr_w_elapsed_s >= pw) { /* the probe's own window is complete: judged at the rail like guard 1's own, whichever trips first ends it */
+            float delta = 0.0f, expected = 0.0f;
+            if (g1_probe_win_fails(state, in, lead_c, rate_cfg, &delta, &expected)) {
+                trip(state, THERMAL_GUARD_TRIP_HEATING_FAILED, "heating but rose only %.2fC in %.1fmin (need >=%.2fC)", (double)delta, (double)(state->g1_pr_w_elapsed_s / 60.0f), (double)expected);
+                return true;
+            }
+            state->g1_pr_w_start_c = in->measurement_c;
+            state->g1_pr_w_lead_c = lead_c;
+            state->g1_pr_w_elapsed_s = 0.0f;
+            state->g1_pr_duty_s = state->g1_pr_ct_s = 0.0f;
+            state->g1_pr_min_duty = isfinite(in->commanded_duty) ? in->commanded_duty : 0.0f;
+            state->g1_pr_sn = state->g1_pr_st = state->g1_pr_sy = state->g1_pr_stt = state->g1_pr_sty = 0.0f;
+        }
+        if (ended || state->g1_pr_elapsed_s >= 2.0f * pw) {
+            if (ended && isfinite(err) && err < THERMAL_GUARD_G1_BELOW_RAIL_E_MIN_C && in->commanded_duty > 0.0f && !in->sp_cooling && !in->no_setpoint && !in->on_off_zone && !in->g1_defer && !in->finish_short && in->g1_probe_ok) {
                 /* ended because the control error fell under E_MIN: ALIVE if the reading rose the at-rail requirement for the probe's length and at least ALIVE_MIN_C */
                 float delta = in->measurement_c - state->g1_pr_start_c;
                 const float delta_comp = delta + (lead_c - state->g1_pr_start_lead_c);
@@ -498,11 +566,11 @@ static void g1_probe_tick(thermal_guard_state_t *state, const thermal_guard_cfg_
             state->progress_window_active = false; /* G1QUICK-M4 round 3: a probe's end restarts guard 1's window: a window that is part full-power probe, part the PID's own duty is judged by neither rule */
             state->g2_armed = false;
         }
-        return;
+        return false;
     }
     if (!eligible || !(g12_duty_frac(in) >= thr)) {
         g1_probe_tracker_clear(state);
-        return;
+        return false;
     }
     if (!state->bq_active) {
         state->bq_active = true;
@@ -510,12 +578,12 @@ static void g1_probe_tick(thermal_guard_state_t *state, const thermal_guard_cfg_
         state->bq_start_sp_c = in->setpoint_c;
         state->bq_start_lead_c = lead_c;
         state->bq_elapsed_s = state->bq_duty_s = state->bq_hold_s = 0.0f;
-        return;
+        return false;
     }
     state->bq_elapsed_s += in->dt_s;
     state->bq_duty_s += g12_duty_frac(in) * in->dt_s;
     state->bq_hold_s += hf * in->dt_s;
-    if (state->bq_elapsed_s < g1_probe_window_s(cfg)) return;
+    if (state->bq_elapsed_s < g1_probe_window_s(cfg)) return false;
     /* the window is complete: judge it, then slide to a fresh one */
     float delta = in->measurement_c - state->bq_start_c;
     const float delta_comp = delta + (lead_c - state->bq_start_lead_c);
@@ -525,6 +593,7 @@ static void g1_probe_tick(thermal_guard_state_t *state, const thermal_guard_cfg_
     bool request = false;
     if (!g12_window_at_rail(state->bq_duty_s, state->bq_elapsed_s) && /* a window at the rail is guard 1's own */
         g1_below_rail_scale(state->bq_duty_s, state->bq_hold_s, state->bq_elapsed_s, &scale) &&
+        in->g1_probe_ok && g12_duty_frac(in) < G1_PROBE_NOT_AT_RAIL_FRAC && /* a zone already commanded at its rail gains nothing from a probe; one the load cap or a heat block holds back would judge commanded, not delivered, heat */
         !in->progress_rise_check_relaxed && !in->finish_short && !in->g1_defer) {
         float rate = rate_cfg;
         if (in->slow_climb_ok && in->commanded_duty >= THERMAL_GUARD_SLOW_CLIMB_DUTY_MIN && in->measurement_c >= THERMAL_GUARD_SLOW_CLIMB_MIN_C && rate > THERMAL_GUARD_SLOW_CLIMB_RATE_C_PER_MIN)
@@ -535,23 +604,14 @@ static void g1_probe_tick(thermal_guard_state_t *state, const thermal_guard_cfg_
         request = expected >= THERMAL_GUARD_G1_BELOW_RAIL_MIN_CLIMB_C && delta < expected;
     }
     if (request) {
-        g1_probe_tracker_clear(state);
-        state->g1_probe = true;
-        state->g1_probe_new = true;
-        state->g1_pr_start_c = in->measurement_c;
-        state->g1_pr_start_lead_c = lead_c;
-        state->g1_pr_elapsed_s = 0.0f;
-#ifndef ESP_PLATFORM
-        g1_probe_starts++;
-#endif
-        state->progress_window_active = false; /* guard 1's own window restarts fresh: the at-rail rule judges the zone at full power */
-        state->g2_armed = false;
-        return;
+        g1_probe_begin(state, in, lead_c); /* guard 1's own window keeps running untouched beside the probe's own */
+        return false;
     }
     state->bq_start_c = in->measurement_c;
     state->bq_start_sp_c = in->setpoint_c;
     state->bq_start_lead_c = lead_c;
     state->bq_elapsed_s = state->bq_duty_s = state->bq_hold_s = 0.0f;
+    return false;
 }
 
 /* g1ct (docs/sim/G1SLOW_STUDY.md): guard 1 must not abort a healthy slow kiln. A window whose element carried current and that has a comparable peer zone is a weak kiln (the
@@ -583,11 +643,15 @@ static G1CT_NOINLINE void g1ct_tick(thermal_guard_state_t *state, const thermal_
     }
 }
 /* G-F: least-squares slope of the window's reading in C per minute from the running sums; false (deny) when there are too few samples to define one. */
+static G1CT_NOINLINE bool g1ct_slope_ok(float sn, float st, float sy, float stt, float sty)
+{
+    const float den = sn * stt - st * st;
+    if (!(den > 1.0e-6f)) return false;
+    return (sn * sty - st * sy) / den >= THERMAL_GUARD_G1CT_MIN_SLOPE_C_PER_MIN;
+}
 static G1CT_NOINLINE bool g1ct_not_falling(const thermal_guard_state_t *s)
 {
-    const float den = s->g1s_n * s->g1s_tt - s->g1s_t * s->g1s_t;
-    if (!(den > 1.0e-6f)) return false;
-    return (s->g1s_n * s->g1s_ty - s->g1s_t * s->g1s_y) / den >= THERMAL_GUARD_G1CT_MIN_SLOPE_C_PER_MIN;
+    return g1ct_slope_ok(s->g1s_n, s->g1s_t, s->g1s_y, s->g1s_tt, s->g1s_ty);
 }
 /* G1PEER (docs/sim/G1SLOW_STUDY.md section 12): a zone whose reading lies between the readings of two valid, non-exempt, non-ride-through peers (peer_ok already drops ride-through,
  * peer_is_on_off the exempt) is not a lone outlier; it is corroborated when the nearer of them is within THERMAL_GUARD_G1CT_BETWEEN_PEER_C. Fails closed: with fewer than two such peers lo == hi (or empty) and only an exact match would pass, which the 35 C rule already covers. */
@@ -604,13 +668,14 @@ static G1CT_NOINLINE bool g1ct_between(const thermal_guard_input_t *in)
     }
     return in->measurement_c >= lo && in->measurement_c <= hi && nearest <= THERMAL_GUARD_G1CT_BETWEEN_PEER_C;
 }
-static G1CT_NOINLINE bool g1ct_relief(const thermal_guard_state_t *state, const thermal_guard_input_t *in)
+/* The relief rule on a window's own sums: guard 1's window (g1ct_relief) and the probe's own window (round 5) share it. */
+static G1CT_NOINLINE bool g1ct_relief_core(float duty_s, float ct_s, float sn, float st, float sy, float stt, float sty, const thermal_guard_input_t *in)
 {
     /* L1: progress_window_ct_s counts wall seconds, progress_window_duty_s is rail-normalised: a zone whose duty rail is below 2 x THERMAL_GUARD_G1CT_ON_FRAC never reaches half and gets no relief (fails safe). */
-    if (!(state->progress_window_duty_s > 0.0f) || !(state->progress_window_ct_s >= THERMAL_GUARD_G1CT_ON_FRAC * state->progress_window_duty_s)) return false;
+    if (!(duty_s > 0.0f) || !(ct_s >= THERMAL_GUARD_G1CT_ON_FRAC * duty_s)) return false;
     if (!in->peer_c || !in->peer_ok || !isfinite(in->measurement_c)) return false;
     if (!(in->measurement_c >= THERMAL_GUARD_G1CT_MIN_C)) return false; /* G-T: a thermocouple pulled out at the start never gets relief */
-    if (!g1ct_not_falling(state)) return false; /* G-F: not falling over the window */
+    if (!g1ct_slope_ok(sn, st, sy, stt, sty)) return false; /* G-F: not falling over the window */
     bool corroborated = false;
     for (uint8_t i = 0; i < in->peer_count; i++) {
         if (i == in->peer_index_self || !in->peer_ok[i] || !isfinite(in->peer_c[i])) continue;
@@ -620,6 +685,10 @@ static G1CT_NOINLINE bool g1ct_relief(const thermal_guard_state_t *state, const 
         if (in->peer_setpoint_c && isfinite(in->peer_setpoint_c[i]) && in->peer_setpoint_c[i] > 0.0f && in->peer_c[i] >= in->peer_setpoint_c[i] + THERMAL_GUARD_G1CT_PEER_OVER_C) return false;
     }
     return corroborated || g1ct_between(in);
+}
+static G1CT_NOINLINE bool g1ct_relief(const thermal_guard_state_t *state, const thermal_guard_input_t *in)
+{
+    return g1ct_relief_core(state->progress_window_duty_s, state->progress_window_ct_s, state->g1s_n, state->g1s_t, state->g1s_y, state->g1s_tt, state->g1s_ty, in);
 }
 
 bool thermal_guard_g1_window_not_falling(const thermal_guard_state_t *state)
@@ -1003,17 +1072,9 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t 
                              * at least E_MIN behind its setpoint (calibrated), and that may be probed, is not "heating failed" yet: request a full-power probe instead; the fresh at-rail window judges. A probe's own
                              * window (minimum duty at the rail) trips as on dev. No stored model needed. */
                             const float e_cal = in->setpoint_c - (in->measurement_c + (isfinite(in->cal_offset_c) ? in->cal_offset_c : 0.0f));
-                            if (state->g1_proof_s > 0.0f && g1_below_rail_thr(g1_hold_frac(in)) > 0.0f && in->g1_probe_ok && !state->g1_probe && !in->sp_cooling && !in->no_setpoint && state->progress_window_min_duty < THERMAL_GUARD_SLOW_CLIMB_DUTY_MIN &&
+                            if (state->g1_proof_s > 0.0f && g1_below_rail_thr(g1_hold_frac(in)) > 0.0f && in->g1_probe_ok && g12_duty_frac(in) < G1_PROBE_NOT_AT_RAIL_FRAC && !state->g1_probe && !in->sp_cooling && !in->no_setpoint && state->progress_window_min_duty < THERMAL_GUARD_SLOW_CLIMB_DUTY_MIN &&
                                 isfinite(e_cal) && e_cal >= THERMAL_GUARD_G1_BELOW_RAIL_E_MIN_C) {
-                                g1_probe_tracker_clear(state);
-                                state->g1_probe = true;
-                                state->g1_probe_new = true;
-                                state->g1_pr_start_c = in->measurement_c;
-                                state->g1_pr_start_lead_c = lead_c;
-                                state->g1_pr_elapsed_s = 0.0f;
-#ifndef ESP_PLATFORM
-                                g1_probe_starts++;
-#endif
+                                g1_probe_begin(state, in, lead_c); /* the failed window of a zone with a proof is the one thing a probe replaces (round 5) */
                                 state->progress_window_active = false;
                                 state->g2_armed = false;
                                 goto g1_probe_requested;
@@ -1067,7 +1128,7 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t 
         state->g2_armed = false;
     }
 g1_probe_requested:
-    g1_probe_tick(state, cfg, in, lead_c, rate_cfg); /* G1QUICK-M4: below-rail probe tracker; never trips */
+    if (g1_probe_tick(state, cfg, in, lead_c, rate_cfg)) return true; /* G1QUICK-M4: below-rail probe tracker (never trips) and the running probe's own window (round 5) */
 
     /* --- Guard 3: runaway with heat off (welded contact) -------------------
      * ON_OFF_ZONE.md sec 1: disabled for an on/off zone -- this guard

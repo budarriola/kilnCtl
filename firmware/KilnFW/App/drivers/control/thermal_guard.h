@@ -535,7 +535,9 @@ typedef struct {
     bool  g1_probe_new;      /* set at the probe start; the executor reads and clears it to log once per probe */
     bool  bq_active;
     float g1_pr_start_c, g1_pr_start_lead_c, g1_pr_elapsed_s; /* the running probe's own rise tracker (round 4) */
-    float g1_proof_s;        /* round 4: seconds the zone's ALIVE proof still holds (a probe ended alive, error under E_MIN, rose the at-rail requirement and at least ALIVE_MIN_C); 0 = no proof. Cleared by reset, restart_windows, a trip, run end, cooling; NOT by a probe end */
+    float g1_pr_w_start_c, g1_pr_w_lead_c, g1_pr_w_elapsed_s; /* the probe's own window anchor (restarts every guard 1 window length; the probe ends after two) */
+    float g1_pr_duty_s, g1_pr_min_duty, g1_pr_ct_s, g1_pr_sn, g1_pr_st, g1_pr_sy, g1_pr_stt, g1_pr_sty; /* round 5: the probe's OWN guard 1 window (rail-normalised duty seconds, minimum duty, CT seconds, slope sums); guard 1's own window runs untouched beside it */
+    float g1_proof_s;       /* round 4: seconds the zone's ALIVE proof still holds (a probe ended alive, error under E_MIN, rose the at-rail requirement and at least ALIVE_MIN_C); 0 = no proof. Cleared by reset, restart_windows, a trip, run end, cooling; NOT by a probe end */
     float bq_start_c, bq_start_sp_c, bq_start_lead_c, bq_elapsed_s, bq_duty_s, bq_hold_s;
     float progress_window_duty_s;   /* g12 gate: sum over the window ticks of (commanded duty / rail) x dt; the window-average duty fraction is this over progress_window_elapsed_s */
     float progress_window_ct_s;     /* g1ct: seconds of this window with a fresh, usable CT reading at or above the absolute threshold (ct_g4_threshold_a); the zone element carried current. Reset with the window */
