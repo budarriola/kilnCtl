@@ -1176,8 +1176,8 @@ static void test_g1_below_rail_rule(void)
     TEST_CHECK(m3_run(0.45f, 0.20f, 115.4f, 100.0f, 0.0f, 0.0f, 1.0f, 0.0f) == 61, "error 15.1 C or more for the whole window (reading wiggles 0.3 C): judged");
     TEST_CHECK(m3_run(0.45f, 0.20f, 115.0f, 100.0f, 0.0f, 0.0f, 1.0f, 0.0f) == -1, "error down to 14.7 C inside the window: not judged (below E_min)");
     TEST_CHECK(m3_run(0.45f, 0.20f, 150.0f, 100.0f, 0.0f, 1.0f, 1.0f, 0.0f) == -1, "the setpoint falls so the error drops under 15 C inside the window: that window is not judged");
-    /* the reading steps up 0.8 C at tick 30 (error 14.3 C from then on; a setpoint step would restart the window instead): the whole window must stay at least 15 C, so it is not judged (a flat blind reading with the same setpoint is) */
-    TEST_CHECK(m3_run(0.45f, 0.20f, 115.4f, 100.0f, 0.0f, 0.0f, 10.0f, 0.8f) == -1 && m3_run(0.45f, 0.20f, 117.0f, 100.0f, 0.0f, 0.0f, 10.0f, 0.8f) == 61, "error under E_min from mid-window: not judged; the same step with room to spare (error stays above 15 C): judged");
+    /* the reading steps up 0.8 C at tick 30 (duty 0.70 keeps the window open on its own; error 14.3 C from then on; a setpoint step would restart the window instead): the whole window must stay at least 15 C, so it is not judged (a flat blind reading with the same setpoint is) */
+    TEST_CHECK(m3_run(0.70f, 0.30f, 115.4f, 100.0f, 0.0f, 0.0f, 10.0f, 0.8f) == -1 && m3_run(0.70f, 0.30f, 117.0f, 100.0f, 0.0f, 0.0f, 10.0f, 0.8f) == 61, "error under E_min from mid-window: not judged; the same step with room to spare (error stays above 15 C): judged");
     /* required climb scaled by the share of demand above hold: 3.1 C here */
     TEST_CHECK(m3_run(0.45f, 0.20f, 200.0f, 100.0f, 0.040f, 0.0f, 1.0f, 0.0f) == 61 && m3_run(0.45f, 0.20f, 200.0f, 100.0f, 0.060f, 0.0f, 1.0f, 0.0f) == -1,
                "a climb under the scaled requirement (2.4 C of 3.1 C) trips, one that meets it (3.6 C) does not");
