@@ -1165,6 +1165,8 @@ static AZ_NOINLINE void az_enter_settle(az_ws_t *w, float t_c, bool fired)
         memset(w->gd_pin, 0, sizeof(w->gd_pin));
         w->gd_pre = 0u;
         w->gd_inplace = 1u;
+    } else { /* a lowering from the climb or the single ramp (headroom rule, detector, budget, plan): the phase changes, the guard keeps the flag into SETTLE and clears it when SETTLE ends */
+        w->gd_inplace = (isfinite(s_at.az_t_stated_c) && t_c < s_at.az_t_stated_c - 0.5f) ? 1u : 0u;
     }
     w->t_test_c = t_c;
     w->fire_pending = false;

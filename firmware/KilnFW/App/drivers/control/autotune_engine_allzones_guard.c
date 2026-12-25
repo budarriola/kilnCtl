@@ -185,7 +185,7 @@ az_guard_t az_guard_sample(az_ws_t *w, const profile_exec_at_snapshot_t *sn, uin
         memset(w->gd_pin, 0, sizeof(w->gd_pin));
         memset(w->gd_fall, 0, sizeof(w->gd_fall));
         w->gd_pre = 0u;
-        w->gd_inplace = 0u;
+        if (w->ph != AZ_P_SETTLE) w->gd_inplace = 0u; /* the neighbour-relative rule lasts until SETTLE ends (az_enter_settle sets it for a lowering from CLIMB or RAMP too) */
     }
     if (w->gd_inph < 0xFFFFu) w->gd_inph++;
     if (w->cw_n < AZ_WIN_N) return AZG_NONE;
@@ -211,7 +211,7 @@ az_guard_t az_guard_sample(az_ws_t *w, const profile_exec_at_snapshot_t *sn, uin
         }
         /* an element that dies after the cold part of ramp 1: full command, below the setpoint, and the reading FALLING (every phase) */
         bool fall = inphase_window && uc >= AZG_PIN_DUTY && lag >= AZG_LAG_C && slope <= -AZG_PIN_RISE_C_S;
-        if (fall && w->gd_inplace && w->ph == AZ_P_SETTLE) { /* AT-BUDGETDEAD: after an in-place lowering of the level a kiln-wide cool-down drains a zone at its reachable maximum (its neighbours cut their duty); a dead element makes its zone fall FASTER than the neighbours that still hold. Without such a neighbour (one zone, or every zone at full command: lost supply phase, all elements dead) the old rule applies unchanged. */
+        if (fall && w->gd_inplace && w->ph == AZ_P_SETTLE) { /* AT-BUDGETDEAD: after any lowering of the level (in place, from CLIMB or from the ramp) of the level a kiln-wide cool-down drains a zone at its reachable maximum (its neighbours cut their duty); a dead element makes its zone fall FASTER than the neighbours that still hold. Without such a neighbour (one zone, or every zone at full command: lost supply phase, all elements dead) the old rule applies unchanged. */
             float sn_mean;
             if (azg_peer_slope(w, k, &sn_mean)) fall = slope <= sn_mean - AZG_PIN_RISE_C_S;
         }

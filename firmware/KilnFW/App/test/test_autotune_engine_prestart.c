@@ -8346,6 +8346,7 @@ static void test_e3l_climb_and_dwell(void);
 static void test_athrc_climb(void);
 static void test_e3m_guards(void);
 static void test_atbd_inplace_fall(void);
+static void test_atfc_climb_lowering_fall(void);
 static void test_e3o_loadcap_checkpoint(void);
 static void test_e3o_handover_case3(void);
 static void o_cleanup(void);
@@ -8623,6 +8624,7 @@ void run_test_autotune_engine_prestart(void)
     test_e3l_review_fixes();
     test_e3m_guards();
     test_atbd_inplace_fall();
+    test_atfc_climb_lowering_fall();
     test_athrc_climb();
     test_e3o_loadcap_checkpoint();
     test_e3o_handover_case3();
@@ -10602,6 +10604,81 @@ static void test_atbd_inplace_fall(void)
         az_ws_init(w, 3, zi, 25.0f, 25.0f, 835.0f, 1105.0f, 150.0f, 80.0f, 600.0f);
         TEST_CHECK(w->gd_inplace == 0u, "a new run (az_ws_init) starts with the flag clear");
         free(w);
+    }
+}
+
+/* AT-FALLCLIMB: the neighbour-relative fall rule also applies in SETTLE after a lowering from CLIMB or from the single ramp (az_enter_settle sets gd_inplace
+ * when the level is below the stated one, the guard keeps it across the phase change into SETTLE and clears it when SETTLE ends). Same plant as bd_run:
+ * zone 1 at full command moving s1 C/min, zones 0 and 2 at duty 0.5 moving -0.27 C/min. */
+static az_guard_t fc_run(az_p_t ph0, float stated_c, float t_c, bool fired, uint32_t flags, float s1, float un, uint8_t *zone, uint8_t *flag_after_entry)
+{
+    const float saved = s_at.az_t_stated_c;
+    s_at.az_t_stated_c = stated_c;
+    az_ws_t *w = m_ws_new(ph0);
+    w->flags = flags;
+    bd_fillz(w, 0, 1215.0f, -0.27f, un);
+    bd_fillz(w, 1, 1205.0f, s1, 1.0f);
+    bd_fillz(w, 2, 1215.0f, -0.27f, un);
+    az_enter_settle(w, t_c, fired);
+    if (flag_after_entry) *flag_after_entry = w->gd_inplace;
+    az_guard_t r = AZG_NONE;
+    for (int n = 0; n < 100 && (r = m_judge(w, zone)) == AZG_NONE; n++) {
+    }
+    free(w);
+    s_at.az_t_stated_c = saved;
+    return r;
+}
+
+static void test_atfc_climb_lowering_fall(void)
+{
+    TEST_SECTION("AT-FALLCLIMB: after a lowering from CLIMB or the single ramp the falling-at-full-command rule is neighbour-relative until SETTLE ends");
+    uint8_t z = 99, fl = 9;
+    /* the three causes of a lowering from the climb: the detector or the headroom rule (fired), a budget hold, a plan (neither); and the single ramp */
+    TEST_CHECK(fc_run(AZ_P_CLIMB, 1222.2f, 1210.4f, true, AUTOTUNE_AZ_FLAG_HR_FIRED, -0.27f, 0.5f, &z, &fl) == AZG_NONE && fl == 1u, "CLIMB, detector or headroom rule: the flag is set at SETTLE entry and a zone falling with its neighbours does not abort");
+    TEST_CHECK(fc_run(AZ_P_CLIMB, 1222.2f, 1210.4f, false, AUTOTUNE_AZ_FLAG_T_TEST_BUDGET, -0.27f, 0.5f, &z, &fl) == AZG_NONE && fl == 1u, "CLIMB, budget hold: the same");
+    TEST_CHECK(fc_run(AZ_P_CLIMB, 1222.2f, 1180.0f, false, 0u, -0.27f, 0.5f, &z, &fl) == AZG_NONE && fl == 1u, "CLIMB, planned level: the same");
+    TEST_CHECK(fc_run(AZ_P_RAMP, 1222.2f, 1210.4f, false, AUTOTUNE_AZ_FLAG_T_TEST_BUDGET, -0.27f, 0.5f, &z, &fl) == AZG_NONE && fl == 1u, "single ramp (no checkpoint), budget hold: the same");
+    TEST_CHECK(fc_run(AZ_P_CLIMB, 1222.2f, 1210.4f, true, AUTOTUNE_AZ_FLAG_HR_FIRED, -0.60f, 0.5f, &z, &fl) == AZG_ABORT && z == 1, "a zone falling faster than the neighbours (a dead element) still aborts and names it");
+    TEST_CHECK(fc_run(AZ_P_CLIMB, 1222.2f, 1210.4f, true, AUTOTUNE_AZ_FLAG_HR_FIRED, -0.27f, 1.0f, &z, &fl) == AZG_ABORT, "all neighbours at full command (lost supply phase): the old rule");
+    /* no lowering: the old rule */
+    TEST_CHECK(fc_run(AZ_P_CLIMB, 1222.2f, 1222.2f, false, 0u, -0.27f, 0.5f, &z, &fl) == AZG_ABORT && z == 1 && fl == 0u, "no lowering (level equals the stated one): flag clear, the old rule aborts");
+    TEST_CHECK(fc_run(AZ_P_CLIMB, 1222.2f, 1221.9f, false, 0u, -0.27f, 0.5f, &z, &fl) == AZG_ABORT && fl == 0u, "a level 0.3 C under the stated one is no lowering");
+    TEST_CHECK(fc_run(AZ_P_CLIMB, NAN, 1210.4f, true, AUTOTUNE_AZ_FLAG_HR_FIRED, -0.27f, 0.5f, &z, &fl) == AZG_ABORT && fl == 0u, "no stated level known: the old rule");
+    { /* one zone: no neighbour, the old rule even after a lowering */
+        const float saved = s_at.az_t_stated_c;
+        s_at.az_t_stated_c = 1222.2f;
+        az_ws_t *w = m_ws_new(AZ_P_CLIMB);
+        w->nz = 1u;
+        bd_fillz(w, 0, 1205.0f, -0.27f, 1.0f);
+        az_enter_settle(w, 1210.4f, true);
+        int q = 0;
+        z = 99;
+        while (q < 100 && m_judge(w, &z) == AZG_NONE) q++;
+        TEST_CHECK(q < 100 && z == 0, "one zone after a CLIMB lowering: the old rule applies");
+        free(w);
+        s_at.az_t_stated_c = saved;
+    }
+    { /* the flag survives the CLIMB to SETTLE phase change, ends with SETTLE and with a new run */
+        const float saved = s_at.az_t_stated_c;
+        s_at.az_t_stated_c = 1222.2f;
+        az_ws_t *w = m_ws_new(AZ_P_CLIMB);
+        bd_fillz(w, 0, 1215.0f, -0.27f, 0.5f);
+        bd_fillz(w, 1, 1205.0f, -0.27f, 1.0f);
+        bd_fillz(w, 2, 1215.0f, -0.27f, 0.5f);
+        az_enter_settle(w, 1210.4f, true);
+        (void)m_judge(w, &z);
+        TEST_CHECK(w->ph == AZ_P_SETTLE && w->gd_ph == (uint8_t)AZ_P_SETTLE && w->gd_inplace == 1u, "the first SETTLE sample changes the guard phase and keeps the flag");
+        (void)m_judge(w, &z);
+        TEST_CHECK(w->gd_inplace == 1u, "... and the later SETTLE samples");
+        w->ph = AZ_P_DWELL;
+        (void)m_judge(w, &z);
+        TEST_CHECK(w->gd_inplace == 0u, "the end of SETTLE clears it");
+        const uint8_t zi[3] = {0, 1, 2};
+        w->gd_inplace = 1u;
+        az_ws_init(w, 3, zi, 25.0f, 25.0f, 835.0f, 1105.0f, 150.0f, 80.0f, 600.0f);
+        TEST_CHECK(w->gd_inplace == 0u, "a new run starts with the flag clear");
+        free(w);
+        s_at.az_t_stated_c = saved;
     }
 }
 
