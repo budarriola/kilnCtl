@@ -177,6 +177,7 @@ own flag tables. One heavy run at a time.
   the same plant's dev-saveable or oracle-gain firing is within 0.35, and never further out than that reference firing by more than 0.1 cone; list every row.
 
 **P3 wide settle (rule WS).**
+- **As built (2026-12-25).** `az_ws_dwell_acceptable`, `az_ws_dwell_take_unconverged`, flag `unconverged` 0x2000000, saveable on request through RELAY_SKIPPED; details and the measured rows in `docs/AUTOTUNE_ALL_ZONES.md` "Per-zone acceptance as built". The ownerkiln high row did NOT become saveable: its middle zone is not stationary (the bottom zone is stationary and converged in the built base); one `sim_at_e3q` preset seed changed (`small_tau60_pwr1p5`). The "held sample in the last window" unit test was not built: the dwell series carries no held-reading marker today.
 - Unit tests on `az_settle_sample` with synthetic rings: zones at +5 / 0 / -1 C, flat, duties 0.3 / 0.8 / 0.8 for 30 min: dwell starts, flag set; the same with a
   zone at 0.96 commanded: no start; with a slope of 0.06 C/min: no start; with one zone 10 C off at 950 C (band 9.4 C): no start; per-zone T_i used in K_i.
 - Negative tests: remove the rail condition (the 0.96 test must fail); widen the slope to 1 C/min (the 0.06 test must fail).
