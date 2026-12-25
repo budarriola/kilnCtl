@@ -2293,12 +2293,14 @@ static void part_blind_tc(void)
         for (size_t ki = 0; ki < 2; ki++) for (size_t si = 0; si < 3; si++) for (int ct = 0; ct < 2; ct++) {
             if (rows && (ki == 0 || !strchr(rows, (char)('0' + si)))) continue;
             fault_spec_t fs = {kinds[ki].f, 0, sc[si].at_c, sc[si].at_peak, false, 0.0f};
+            if (getenv("KILN_G1Q_HEALTHY")) fs.at_c = 5000.0f, fs.at_peak = false; /* G1QUICK-M3 (default off): a healthy firing, the fault is never injected */
             fire_out_t o;
             s_dump_mode = (getenv("KILN_G12_DUMP") && ci == 3 && ct == 0 && ((ki == 0 && si == 1) || (ki == 1 && si == 0))) ? (ki == 0 ? 1 : 2) : 0;
             s_ct_force = ct != 0;
             firing(&k_cfgs[ci], z, fz_on, seg, ns, &fs, 1800.0, -1, 60.0, &o);
             s_ct_force = false;
             s_dump_mode = 0;
+            if (!o.injected && getenv("KILN_G1Q_HEALTHY")) { printf("G1Q healthy firing %s | CT %s: trips %d, first %s at %.0f s, max true %.0f C\n", k_cfgs[ci].name, ct ? "on" : "off", o.false_trips, o.tripped ? esp_reason_name(o.trip_reason) : "none", o.trip_t, (double)o.s_max); continue; }
             if (!o.injected) { printf("| %s | %s | %s | %s | (not injected) |\n", k_cfgs[ci].name, kinds[ki].rd, sc[si].name, ct ? "on" : "off"); continue; }
             if (!o.tripped) { printf("| %s | %s | %s | %s | NOT DETECTED | - | - | - | - | %.0f | - | %d |\n", k_cfgs[ci].name, kinds[ki].rd, sc[si].name, ct ? "on" : "off", (double)o.s_max, o.false_trips); }
             else printf("| %s | %s | %s | %s | %s%s z%d | %.0f | %.0f | %.0f | %.0f | %.0f | %.0f | %d |\n", k_cfgs[ci].name, kinds[ki].rd, sc[si].name, ct ? "on" : "off", o.trip_pico ? "PICO " : "ESP ",

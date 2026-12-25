@@ -213,6 +213,7 @@ static void e3q_trace(void *vctx, float t_s, const float sp[SFE_MAX_ZONES], cons
             if (relay[i] && !c->on_seen[i]) { c->on_seen[i] = true, c->first_on_t[i] = t_s, c->q_on[i] = rd[i]; }
             if (c->on_seen[i] && c->l_meas[i] == 0.0f && rd[i] >= c->q_on[i] + 1.0f) c->l_meas[i] = t_s - c->first_on_t[i];
             in.response_time_s = c->l_meas[i];
+            if (!getenv("KILN_G1Q_OFF")) { sfe_probe_t pq; sfe_probe(&pq); in.model_hold_duty = pq.ff_hold[i]; } /* G1QUICK-M3 (harness, stricter than production): this guard trace is the autotune path, where the rule is OFF (the engine feeds no hold duty); feeding the executor's hold duty here shows the rule would not false-trip a healthy autotune either. KILN_G1Q_OFF=1 = none */
             {
                 float dsum = 0.0f;
                 for (int k = 0; k < c->nz; k++) if (k != i) dsum += duty[k];
