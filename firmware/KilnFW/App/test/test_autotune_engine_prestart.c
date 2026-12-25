@@ -13555,6 +13555,7 @@ static void ap_ws(az_ws_t *w, float t_cp, float t_stated, uint32_t cp_s, float u
     w->seg_cand = 0; w->seg_cp = 1; w->seg_final = 2;
     w->kiln_max_c = 1300.0f;
     w->cp_s = cp_s;
+    w->dwell_ticks = 3600u; /* the full warm-up hold ran (the plan pins below were derived with it) */
     for (int k = 0; k < 3; k++) for (int j = 0; j < 300; j++) w->hold_u[k][j] = u_hold + 0.1f * expf(-(float)j * 10.0f / 600.0f);
     w->hold_n = 300;
 }
@@ -13712,6 +13713,21 @@ static void test_atplan(void)
         }
         TEST_CHECK(never_stated, "atplan: the stated level is never the plan: every planned level is at least 1 C under it (cp_s and stated-level sweeps)");
         TEST_CHECK(mono, "atplan: the planned level never rises with a later checkpoint or a larger origin estimate (monotonic, no cliff)");
+    }
+    {   /* M3: the measured cp_s holds the warm-up hold that ACTUALLY ran: a hold that ended on settle after 15 min scales the model leg with 900 s, not 3600 s (the old constant gave a scale 6 to 11 % optimistic).
+         * A larger scale lowers the anchored estimate ratio between a lower level and the stated one, so the planned level moves UP (it is anchored to the origin estimate at the stated level). Pinned: the level differs
+         * from the 60 min one over the whole sweep where a level exists, and is never lower. */
+        int differ = 0, lower = 0, n = 0;
+        for (uint32_t cp = 28000u; cp <= 35000u; cp += 1000u) {
+            ap_ws(&w, 835.0f, 1105.0f, cp, 0.40f);
+            const float full = az_ws_plan_level_c(&w, origin);
+            w.dwell_ticks = 900u;
+            const float shortened = az_ws_plan_level_c(&w, origin);
+            n++;
+            if (full > 0.0f && shortened != full) differ++;
+            if (shortened < full) lower++;
+        }
+        TEST_CHECK(n == 8 && differ == 8 && lower == 0, "atplan: a warm-up hold that ran 15 min plans a different (higher anchored) level than a 60 min one for the same measured checkpoint time (the model leg uses the hold that ran, not 3600 s)");
     }
     ap_ws(&w, 835.0f, 1105.0f, 38000u, 0.40f);
     az_ws_checkpoint(&w, true, 17.0 * 3600.0);

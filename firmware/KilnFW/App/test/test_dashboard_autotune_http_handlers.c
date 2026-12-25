@@ -455,7 +455,8 @@ static void test_all_zones(void)
     TEST_CHECK(post_ok(autotune_start_post_handler, "scope=all&long_warmup=1") == 200 && f_all_long, "ATCANDLE1: long_warmup=1 -> the fixed 60 min warm-up");
     TEST_CHECK(post_ok(autotune_start_post_handler, "scope=all&t_test_c=900.0&long_warmup=1") == 200 && f_all_long && f_all_t_test > 899.9f && f_all_t_test < 900.1f, "ATCANDLE1: long_warmup beside t_test_c");
     TEST_CHECK(post_ok(autotune_start_post_handler, "scope=all&long_warmup=0") == 200 && !f_all_long, "ATCANDLE1: long_warmup=0 -> default");
-    f_all_calls -= 4; /* the four ATCANDLE1 starts are not part of the call count the next check pins */
+    TEST_CHECK(post_ok(autotune_start_post_handler, "scope=all&long_warmup=10") == 200 && !f_all_long, "ATCANDLE1: long_warmup=10 is not '1': the settle-ended warm-up (exactly \"1\" selects the long hold)");
+    f_all_calls -= 5; /* the five ATCANDLE1 starts are not part of the call count the next check pins */
     TEST_CHECK(post_ok(autotune_start_post_handler, "scope=all&t_test_c=abc") == 400 && f_all_calls == 3, "bad t_test_c -> 400, engine not called again");
     f_all_t_test = -1.0f;
     TEST_CHECK(post_ok(autotune_start_post_handler, "scope=all&t_test_c=") == 200 && f_all_t_test == 0.0f, "empty t_test_c is the same as absent: default (0)");

@@ -762,7 +762,7 @@ esp_err_t autotune_start_post_handler(httpd_req_t *req)
         if (tt_len == -2 || (tt_len > 0 && !http_form_parse_float(tt_val, tt_len, &t_test_c))) {
             httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "t_test_c invalid");
             out = ESP_OK;
-        } else if ((err_msg[0] = '\0'), !autotune_engine_run_all_opt(t_test_c, http_form_find_field(body, "long_warmup", scope_val, sizeof(scope_val)) > 0 && scope_val[0] == '1', err_msg, AZ_WARN_CAP)) {
+        } else if ((err_msg[0] = '\0'), !autotune_engine_run_all_opt(t_test_c, http_form_find_field(body, "long_warmup", scope_val, sizeof(scope_val)) == 1 && scope_val[0] == '1', err_msg, AZ_WARN_CAP)) {
             err_msg[READINESS_GATE_MSG_CAP - 1u] = '\0'; /* a refusal is cut to the size the 400/409 reply buffers were built for (valid JSON, never a cut escape) */
             out = autotune_send_run_failure(req, err_msg);
         } else {

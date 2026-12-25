@@ -326,7 +326,8 @@ static AZF_NOINLINE float az_ws_first_leg_model_s(const az_ws_t *w)
 {
     float t = 0.0f, at = w->start_c;
     if (w->seg_cand != AZ_SEG_NONE) {
-        t += (AUTOTUNE_AZ_CANDLE_TARGET_C - at) / (w->candle_rate_c_per_hr > 1.0f ? w->candle_rate_c_per_hr : 1.0f) * 3600.0f + AUTOTUNE_AZ_CANDLE_HOLD_S;
+        /* the hold time that ACTUALLY ran (dwell_ticks counts only the dwelling candle ticks, so it stops when the hold ends early on settle): the measured cp_s contains that, not the full hour */
+        t += (AUTOTUNE_AZ_CANDLE_TARGET_C - at) / (w->candle_rate_c_per_hr > 1.0f ? w->candle_rate_c_per_hr : 1.0f) * 3600.0f + fminf((float)w->dwell_ticks, AUTOTUNE_AZ_CANDLE_HOLD_S);
         at = AUTOTUNE_AZ_CANDLE_TARGET_C;
     }
     if (w->seg_cp != AZ_SEG_NONE) t += (w->t_cp_c - at) / fminf(w->rate0_c_per_hr, AUTOTUNE_AZ_RAMP_ATTAIN_C_PER_HR) * 3600.0f + AUTOTUNE_AZ_CP_HOLD_EXPECTED_S;
@@ -558,7 +559,7 @@ bool az_ws_candle_settle(az_ws_t *w)
         if (w->cd_run[k] < need) all = false;
     }
     if (!all || w->dwell_ticks < AUTOTUNE_AZ_CANDLE_SETTLE_MIN_HOLD_S) return false;
-    const float win_min = (float)AUTOTUNE_AZ_CANDLE_SETTLE_WINDOW_S / 60.0f;
+    const float win_min = (float)(need - 1u) * (float)AAZ_GB_SAMPLE_S / 60.0f; /* the true span of the first-to-last sample: 29 intervals = 290 s, not the 300 s window */
     for (uint8_t k = 0; k < w->nz; k++) {
         const float y1 = w->win_t[k][(w->win_pos + AZ_WIN_N - 1u) % AZ_WIN_N];
         const float y0 = w->win_t[k][(w->win_pos + AZ_WIN_N - need) % AZ_WIN_N];
