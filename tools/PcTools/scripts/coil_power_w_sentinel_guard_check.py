@@ -122,6 +122,14 @@ ALLOWED_FILES = {
     "firmware/KilnFW/App/drivers/control/profile_executor_internal.h",
     "firmware/KilnFW/App/test/sim_realexec.c",
     "firmware/KilnFW/App/test/test_profile_executor_prestart.c",
+    # 2026-12-25 (ONEZ-PLANT, one-zone ownerkiln rows): the two sim harnesses only program the stubbed store. sim_autotune_m1.c
+    # writes the wizard power for the one-zone plant (zone 0 = 10800 W, a real value) and 0.0f on the other channels, where 0.0f
+    # keeps its meaning "not overridden". sim_tube_study.c part_onez_pin reads zone 0 back to pin that value and then writes 0.0f
+    # to every channel to restore "not set" for the parts that follow. Neither does arithmetic with the value or treats 0.0f as a
+    # zero-watt coil; the only consumer reached is az_kiln_power_w() (reviewed above). Reviewed by the coordinator at landing: no
+    # new sentinel hazard.
+    "firmware/KilnFW/App/test/sim_autotune_m1.c",
+    "firmware/KilnFW/App/test/sim_tube_study.c",
     # 2026-12-24 (cost-e1, per-run energy): run_energy_feed.c feed_refresh_nameplates() reads the per-zone power through
     # zones_config_get_coil_power_w() ONLY as the nameplate for the estimated (no trusted current sensor) energy figure. It honours
     # the sentinel: run_energy_zone_nameplate_w() uses the own value only when it is finite and above 0 W; a 0.0f ("not overridden")
