@@ -662,6 +662,98 @@ static void test_tcdrop_m1_rate_window_live_end_points(void)
     }
     TEST_CHECK(trip_tick[13] < 0, "a slow healthy rise (9.8 C/min against a 10 limit) with the same held runs does not trip");
 }
+/* G3NOISE: guard 3's rate path judges the slope over a sliding 180 s span (three 60 s windows), so uniform reading noise of N C peak to peak moves the verdict by N/3 C/min, not N C/min. */
+static float g3n_uniform(uint32_t *rng)
+{
+    *rng = *rng * 1664525u + 1013904223u; /* deterministic LCG */
+    return ((float)(*rng >> 8) / 16777216.0f) - 0.5f; /* uniform in [-0.5, 0.5) */
+}
+
+/* One heat-off run: true temperature flat (rise_c_per_min 0) or rising, reading noise of noise_pp C peak to peak; returns the 0-based tick of the trip, -1 for none. */
+static int g3n_run(float rise_c_per_min, float noise_pp, uint32_t seed, int ticks, thermal_guard_state_t *keep)
+{
+    thermal_guard_state_t s;
+    thermal_guard_cfg_t cfg = {.max_temp_c = 1300.0f, .min_temp_c = -20.0f, .sanity_rate_c_per_min = 0.0f, .runaway_margin_c = 5000.0f};
+    thermal_guard_reset(&s);
+    thermal_guard_input_t in = base_input();
+    in.no_setpoint = true;
+    uint32_t rng = seed * 2654435761u + 12345u;
+    int trip_at = -1;
+    for (int i = 0; i < ticks && trip_at < 0; i++) {
+        in.measurement_c = 120.0f + rise_c_per_min * (float)i / 6.0f + noise_pp * g3n_uniform(&rng);
+        if (thermal_guard_tick(&s, &cfg, &in)) trip_at = i;
+    }
+    if (keep) *keep = s;
+    return trip_at;
+}
+
+static void test_g3noise_span(void)
+{
+    TEST_SECTION("G3NOISE: guard 3 rate path over a 180 s span -- no false welded-relay fault under reading noise; a real weld is still caught; span history is reset with the rate state");
+    for (int lv = 0; lv < 2; lv++) {
+        const float noise = lv ? 3.0f : 2.0f;
+        int false_trips = 0;
+        for (uint32_t seed = 1; seed <= 20; seed++) false_trips += g3n_run(0.0f, noise, seed, 720, NULL) >= 0; /* 2 h of held-off windows */
+        TEST_CHECK(false_trips == 0, lv ? "flat true temperature, 3.0 C peak-to-peak uniform noise, 2 h, 20 seeds: no trip" : "flat true temperature, 2.0 C peak-to-peak uniform noise, 2 h, 20 seeds: no trip");
+    }
+    /* a real rise of 1.5 C/min while held off: the slope over the span is the rise plus at most N/3 of noise; noise-free the third close is tick 48 (0-based 47). */
+    int latest[2] = {0, 0};
+    for (int lv = 0; lv < 2; lv++) {
+        const float noise = lv ? 2.0f : 0.3f;
+        int worst = -1, missed = 0;
+        for (uint32_t seed = 1; seed <= 20; seed++) {
+            const int at = g3n_run(1.5f, noise, seed, 400, NULL);
+            if (at < 0) missed++; else if (at > worst) worst = at;
+        }
+        latest[lv] = worst;
+        TEST_CHECK(missed == 0, lv ? "1.5 C/min real rise with 2.0 C noise: every one of 20 seeds trips" : "1.5 C/min real rise with 0.3 C noise: every one of 20 seeds trips");
+    }
+    printf("  g3noise latest trip tick (0-based): 0.3 C noise %d, 2.0 C noise %d\n", latest[0], latest[1]);
+    TEST_CHECK(latest[0] >= 0 && latest[0] <= 54, "1.5 C/min with 0.3 C noise trips by tick 54 (noise-free 47: at most 70 s later)");
+    TEST_CHECK(latest[1] >= 0 && latest[1] <= 66, "1.5 C/min with 2.0 C noise trips by tick 66 (at most 190 s later than noise-free)");
+    /* the reset pairing: every site that drops the rate state drops the span history */
+    {
+        thermal_guard_cfg_t cfg = {.max_temp_c = 1300.0f, .min_temp_c = -20.0f, .sanity_rate_c_per_min = 0.0f, .runaway_margin_c = 5000.0f};
+        for (int site = 0; site < 4; site++) { /* 0 heat on, 1 on/off zone, 2 invalid sample, 3 thermal_guard_reset */
+            thermal_guard_state_t s;
+            thermal_guard_reset(&s);
+            thermal_guard_input_t in = base_input();
+            in.no_setpoint = true;
+            in.measurement_c = 100.0f;
+            bool tripped = false;
+            for (int i = 0; i < 44 && !tripped; i++) { in.measurement_c += 0.1f; tripped = thermal_guard_tick(&s, &cfg, &in); } /* 0.6 C/min: history builds, no verdict */
+            char msg[160];
+            snprintf(msg, sizeof msg, "reset pairing site %d: two earlier windows held before the event", site);
+            TEST_CHECK(!tripped && s.runaway_span_n == 2, msg);
+            if (site == 0) in.commanded_duty = 1.0f;
+            if (site == 1) in.on_off_zone = true;
+            if (site == 2) in.sensor_ok = false;
+            if (site == 3) thermal_guard_reset(&s); else (void)thermal_guard_tick(&s, &cfg, &in);
+            snprintf(msg, sizeof msg, "reset pairing site %d: the span history and its decay memory are gone", site);
+            TEST_CHECK(s.runaway_span_n == 0 && !s.runaway_span_prev_valid && s.runaway_span_dur_s[0] == 0.0f && s.runaway_span_dur_s[1] == 0.0f, msg);
+        }
+    }
+    /* an invalid sample inside the span restarts it: a real 1.5 C/min weld, one invalid sample inside the span, trips a span-restart later than the undisturbed run */
+    {
+        thermal_guard_cfg_t cfg = {.max_temp_c = 1300.0f, .min_temp_c = -20.0f, .sanity_rate_c_per_min = 0.0f, .runaway_margin_c = 5000.0f};
+        int trip_at[2] = {-1, -1};
+        for (int bad = 0; bad < 2; bad++) {
+            thermal_guard_state_t s;
+            thermal_guard_reset(&s);
+            thermal_guard_input_t in = base_input();
+            in.no_setpoint = true;
+            for (int i = 0; i < 300 && trip_at[bad] < 0; i++) {
+                in.measurement_c = 120.0f + 0.25f * (float)i;
+                in.sensor_ok = !(bad && i == 40);
+                if (thermal_guard_tick(&s, &cfg, &in)) trip_at[bad] = i;
+            }
+        }
+        printf("  g3noise invalid sample: trip tick undisturbed %d, with one invalid sample at 40: %d\n", trip_at[0], trip_at[1]);
+        TEST_CHECK(trip_at[0] >= 0 && trip_at[1] > trip_at[0] + 10, "one invalid sample at tick 40 (inside the span) restarts it: the weld verdict comes at least ten ticks later than undisturbed");
+        TEST_CHECK(trip_at[1] >= 0 && trip_at[1] <= 40 + 1 + 18 + 2, "...and is still reached (no more than the restart plus three windows after the drop)");
+    }
+}
+
 /* tcdrop LOW 4: guard 3's heat-off window takes no baseline on a held tick. A held value can sit above the true reading (the last trusted value): a baseline taken
  * on it would hide a real rise. The kiln heats at 1 C/s from 100 C with the heat off (a weld); the first tick's reading is held at a stale 140 C. */
 static void test_tcdrop_low4_margin_baseline_not_taken_on_held_tick(void)
@@ -1968,6 +2060,7 @@ void run_test_thermal_guard(void)
     g4tail_review_tests();
     test_tcdrop_l5_held_ticks();
     test_tcdrop_m1_rate_window_live_end_points();
+    test_g3noise_span();
     test_tcdrop_low4_margin_baseline_not_taken_on_held_tick();
     g3gate_tests();
     szct_tests();
@@ -2610,7 +2703,8 @@ void run_test_thermal_guard(void)
             tripped = thermal_guard_tick(&s, &cfg, &in);
         }
         TEST_CHECK(tripped && s.reason == THERMAL_GUARD_TRIP_RUNAWAY, "g3lag (b) welded relay with a sustained rise trips guard 3");
-        TEST_CHECK(tripped && tick - 1 >= 36 && tick - 1 <= 46, "g3lag (b) ...after the 300 s rate settle and two 60 s windows, long before the 20 C margin (tick 81)");
+        /* G3NOISE: the rate is the slope over three 60 s windows, first verdict at the third close: +60 s. Before: tick 36..46. */
+        TEST_CHECK(tripped && tick - 1 >= 42 && tick - 1 <= 52, "g3lag (b) ...after the 300 s rate settle and three 60 s windows, long before the 20 C margin (tick 81)");
         TEST_CHECK(tripped && strstr(s.detail, "rate") != NULL, "g3lag (b) ...by the rate path");
 
         /* (c) CT current with the relay off trips after the fully-off wait + 60 s sustained. */
@@ -2927,13 +3021,15 @@ void run_test_thermal_guard(void)
             }
             tt[v] = tripped ? tick - 1 : 9999;
         }
-        TEST_CHECK(tt[0] >= 40 && tt[0] <= 45, "g3lag (e) no model, no autotune: the 300 s floor (rate path trips at about tick 42)");
+        /* G3NOISE +60 s (third window close). Before: 40..45, 50..56, 100..106; the equality pin on tt[1] is unchanged. */
+        TEST_CHECK(tt[0] >= 46 && tt[0] <= 51, "g3lag (e) no model, no autotune: the 300 s floor (rate path trips at about tick 48)");
         TEST_CHECK(tt[1] == tt[0], "g3lag (e) a response of 50 s is under the floor (2 x 50 = 100 s < 300 s): same as unknown");
-        TEST_CHECK(tt[2] >= 50 && tt[2] <= 56, "g3lag (e) response 200 s: settle 2 x 200 = 400 s (factor 2, not 3)");
-        TEST_CHECK(tt[3] >= 100 && tt[3] <= 106, "g3lag (e) a huge response is capped at 900 s");
+        TEST_CHECK(tt[2] >= 56 && tt[2] <= 62, "g3lag (e) response 200 s: settle 2 x 200 = 400 s (factor 2, not 3)");
+        TEST_CHECK(tt[3] >= 106 && tt[3] <= 112, "g3lag (e) a huge response is capped at 900 s");
 
-        /* (e2) decay factor 0.8 pinned from both sides: a second window at 0.85 x the first is NOT decaying (trips),
-         * at 0.75 x it IS (no trip). Windows 2.0 C/min then 1.7 / 1.5 C/min (all above the 1.0 C/min threshold). */
+        /* (e2) decay factor 0.8 pinned from both sides: a window at 0.85 x the one before is NOT decaying (trips),
+         * at 0.75 x it IS (no trip). G3NOISE: the verdict needs three windows, so windows 2.0, 2.0 C/min then 1.7 / 1.5 C/min
+         * (before: 2.0 then 1.7 / 1.5; every span slope is above the 1.0 C/min threshold). */
         for (int v = 0; v < 2; v++) {
             const float second_c_per_min = v ? 1.5f : 1.7f;
             thermal_guard_reset(&s);
@@ -2941,7 +3037,7 @@ void run_test_thermal_guard(void)
             in.measurement_c = 100.0f;
             tripped = false;
             for (tick = 1; tick <= 31; tick++) (void)thermal_guard_tick(&s, &cfg_e, &in);
-            for (int k = 0; k < 6; k++) { in.measurement_c += 2.0f / 6.0f; (void)thermal_guard_tick(&s, &cfg_e, &in); }
+            for (int k = 0; k < 12; k++) { in.measurement_c += 2.0f / 6.0f; (void)thermal_guard_tick(&s, &cfg_e, &in); }
             for (int k = 0; k < 6 && !tripped; k++) { in.measurement_c += second_c_per_min / 6.0f; tripped = thermal_guard_tick(&s, &cfg_e, &in); }
             if (v) TEST_CHECK(!tripped, "g3lag (e2) 0.75 x the previous window is a decaying coast: no trip");
             else TEST_CHECK(tripped, "g3lag (e2) 0.85 x the previous window is not decaying: trips");
@@ -3068,8 +3164,8 @@ void run_test_thermal_guard(void)
             if (tripped) trip_tick = k;
         }
         TEST_CHECK(tripped && strstr(s.detail, "rate") != NULL, "g3lag (l) a constant 2 C/min rise trips by rate");
-        TEST_CHECK(tripped && trip_tick > 12 && trip_tick <= 14,
-                   "g3lag (l) ...only after TWO complete 60 s windows (never on the first)");
+        TEST_CHECK(tripped && trip_tick > 18 && trip_tick <= 20, /* G3NOISE: before 12 < tick <= 14 (two windows) */
+                   "g3lag (l) ...only after THREE complete 60 s windows (never on the first two)");
 
         /* (m) stale CT link: the producer withholds ct_evidence (age over 3 s), so the guard sees no CT and falls back
          * to the temperature path -- a welded rise still trips by rate and the stale current value is ignored. */
@@ -3134,11 +3230,11 @@ void run_test_thermal_guard(void)
             in.measurement_c += 0.5f; /* 3 C/min */
             tripped = thermal_guard_tick(&s, &cfg_m, &in);
         }
-        TEST_CHECK(tripped && strstr(s.detail, "rate") != NULL && tick - 1 >= 20 && tick - 1 <= 28,
+        TEST_CHECK(tripped && strstr(s.detail, "rate") != NULL && tick - 1 >= 26 && tick - 1 <= 34, /* G3NOISE +60 s; before 20..28 */
                    "g3lag (p) 1250 C, neighbours driven, model rate at temperature 4 C/min: a 3 C/min rise trips by rate (settle 120 s: about tick 24)");
 
         /* (s) the rate-path settle falls with the temperature at the start of the window: full (max(120, 300, 2 x response), cap 900)
-         * at or below 600 C, the configured 120 s at or above 900 C, linear between. Trip tick = settle / 10 + 12. */
+         * at or below 600 C, the configured 120 s at or above 900 C, linear between. Trip tick = settle / 10 + 18 (G3NOISE: was + 12, the rate verdict needs three windows). */
         {
             const float temps[5] = {500.0f, 600.0f, 750.0f, 900.0f, 1250.0f};
             const float resps[3] = {0.0f, 200.0f, 450.0f};
@@ -3159,7 +3255,7 @@ void run_test_thermal_guard(void)
                         in.measurement_c += 0.25f;
                         tripped = thermal_guard_tick(&s, &cfg_s, &in);
                     }
-                    const int want = (int)(settle / 10.0f) + 12;
+                    const int want = (int)(settle / 10.0f) + 18; /* before + 12 */
                     TEST_CHECK(tripped && tick - 1 >= want - 2 && tick - 1 <= want + 3,
                                "g3lag (s) rate-path settle = 120 + (long - 120) x clamp((900 - T) / 300) at 500/600/750/900/1250 C for response unknown/200/450 s");
                 }
@@ -3182,7 +3278,7 @@ void run_test_thermal_guard(void)
                 in.measurement_c += 2.0f / 6.0f;
                 tripped = thermal_guard_tick(&s, &cfg_s, &in);
             }
-            if (known) TEST_CHECK(tripped && strstr(s.detail, "rate") != NULL && tick - 1 >= 22 && tick - 1 <= 27, "g3lag (s2) 1250 C weld, 2 C/min, model known: trips by rate at about tick 24");
+            if (known) TEST_CHECK(tripped && strstr(s.detail, "rate") != NULL && tick - 1 >= 28 && tick - 1 <= 33 /* G3NOISE +60 s; before 22..27 */, "g3lag (s2) 1250 C weld, 2 C/min, model known: trips by rate at about tick 24");
             else TEST_CHECK(!tripped, "g3lag (s2) 1250 C weld, 2 C/min, no model, neighbours driven: no rate trip (documented no-model rule)");
         }
 

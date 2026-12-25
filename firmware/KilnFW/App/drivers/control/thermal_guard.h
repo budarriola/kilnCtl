@@ -551,6 +551,12 @@ typedef struct {
     float ct_stale_s;                  /* g3lag L8: consecutive seconds the CT link data was stale */
     bool  g3_margin_widened;           /* G3MARGIN: the margin carried the CT extra on the last fresh tick of this window */
     float runaway_rate_settle_s;       /* g3lag M3: rate-path settle, latched at the start of each heat-off window */
+    /* G3NOISE: the rate path judges the slope over a sliding span of three 60 s windows (two earlier ones kept here), not one window. */
+    float runaway_span_base_c[2];      /* baselines of the two previous windows; [1] is the oldest (the span start once two exist) */
+    float runaway_span_dur_s[2];       /* real durations of those two windows */
+    float runaway_span_prev_c_per_min; /* previous span slope (decay check) */
+    uint8_t runaway_span_n;            /* complete earlier windows held, 0..2 */
+    bool  runaway_span_prev_valid;
 
     /* Guard 4: at_setpoint_window_active latches true once the zone has ever
      * settled within DRIFT_HYSTERESIS_C of setpoint; at_setpoint_elapsed_s

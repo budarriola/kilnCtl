@@ -191,6 +191,16 @@ float thermal_guard_climb_window_floor_s(float tau_s, float dead_time_s, bool mo
     return derived;
 }
 
+/* G3NOISE: every place that drops the guard 3 rate state drops the span history with it (no stale window may survive). */
+static void guard3_span_reset(thermal_guard_state_t *state)
+{
+    state->runaway_span_n = 0;
+    state->runaway_span_prev_valid = false;
+    state->runaway_span_prev_c_per_min = 0.0f;
+    state->runaway_span_base_c[0] = state->runaway_span_base_c[1] = 0.0f;
+    state->runaway_span_dur_s[0] = state->runaway_span_dur_s[1] = 0.0f;
+}
+
 void thermal_guard_reset(thermal_guard_state_t *state)
 {
     memset(state, 0, sizeof(*state));
@@ -300,6 +310,7 @@ void thermal_guard_restart_windows(thermal_guard_state_t *state)
     state->runaway_rate_elapsed_s = 0.0f;
     state->runaway_prev_rate_c_per_min = 0.0f;
     state->runaway_prev_rate_valid = false;
+    guard3_span_reset(state);
     state->ct_weld_s = 0.0f;
     state->g3_margin_widened = false;
     state->ct_stale_s = 0.0f;
@@ -382,6 +393,7 @@ bool thermal_guard_ct_tick(thermal_guard_state_t *state, const thermal_guard_inp
         state->runaway_rate_settle_s = 0.0f;
         state->runaway_rate_baseline_valid = false;
         state->runaway_prev_rate_valid = false;
+        guard3_span_reset(state);
         state->ct_weld_s = 0.0f;
         state->ct_stale_s = 0.0f;
         return false;
@@ -512,6 +524,12 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t 
         /* A bad read also can't feed any window below with a real number --
          * skip the rest of this tick's checks rather than reasoning about a
          * value that isn't trustworthy. */
+        /* G3NOISE: the skipped tick adds no time to the rate window, so a window or span across it would overstate the slope: an invalid sample inside the span restarts it
+         * (history and the current window, which re-baselines on the next live tick), so a momentary drop only delays a rate verdict and never makes one. A held tick does not need
+         * this: it is never a window end point (tcdrop M1) and its time is counted. */
+        guard3_span_reset(state);
+        state->runaway_rate_baseline_valid = false;
+        state->runaway_prev_rate_valid = false;
         return false;
     }
     state->sensor_fault_streak = 0;
@@ -903,6 +921,7 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t 
         state->g3_margin_widened = false;
         state->runaway_rate_baseline_valid = false;
         state->runaway_prev_rate_valid = false;
+        guard3_span_reset(state);
         state->ct_weld_s = 0.0f;
     } else if (in->commanded_duty <= 0.0f || in->relay_held_off) {
         state->ct_stretch_active = false; /* szct: the heat-off window times its own wait */
@@ -960,6 +979,7 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t 
             state->ct_stale_s = 0.0f;
             state->runaway_rate_baseline_valid = false;
             state->runaway_prev_rate_valid = false;
+            guard3_span_reset(state);
             }
         } else {
             state->off_window_elapsed_s += in->dt_s;
@@ -1005,6 +1025,7 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t 
                         /* tcdrop LOW2: the held-tick start check here and the end check at the window-close test are behaviourally redundant (negtest: removing either is not caught: the first window never trips, and phase-locked window ends cancel); kept for intent, not pinned by a test */
                         state->runaway_rate_elapsed_s = 0.0f;
                         state->runaway_prev_rate_valid = false;
+                        guard3_span_reset(state);
                     }
                 } else {
                     state->runaway_rate_elapsed_s += in->dt_s;
@@ -1013,15 +1034,32 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t 
                     {
                     float rate = (in->measurement_c - state->runaway_rate_baseline_c) /
                                  (state->runaway_rate_elapsed_s / 60.0f);
-                    bool decaying = state->runaway_prev_rate_valid && rate < GUARD3_DECAY_KEEP * state->runaway_prev_rate_c_per_min;
                     bool coupled = in->other_zones_duty >= GUARD3_NEIGHBOUR_DUTY;
                     bool rate_blocked = in->ct_evidence && in->ct_veto;
                     if (coupled) {
                         rate_blocked = rate_blocked || !(in->full_power_rate_c_per_min > 0.0f &&
                                                          rate > GUARD3_FULL_RATE_FRAC * in->full_power_rate_c_per_min);
                     }
-                    bool trip_rate = state->runaway_prev_rate_valid && !decaying && rate > runaway_rate_cfg &&
-                                     !rate_blocked;
+                    /* G3NOISE: the verdict is the slope over the last three windows (180 s), judged at each window close; reading noise of N C peak to peak
+                     * moves one 60 s difference by up to N C/min but a 180 s span by N/3 C/min. First verdict at the third close. */
+                    bool decaying = state->runaway_prev_rate_valid && rate < GUARD3_DECAY_KEEP * state->runaway_prev_rate_c_per_min; /* a coast: this window under 0.8 x the one before (g3lag) */
+                    const bool span_have = state->runaway_span_n >= 2;
+                    float span_rate = rate;
+                    if (span_have) {
+                        const float span_s = state->runaway_rate_elapsed_s + state->runaway_span_dur_s[0] + state->runaway_span_dur_s[1];
+                        span_rate = (in->measurement_c - state->runaway_span_base_c[1]) / (span_s / 60.0f);
+                    }
+                    const bool span_decaying = state->runaway_span_prev_valid && span_rate < GUARD3_DECAY_KEEP * state->runaway_span_prev_c_per_min;
+                    bool trip_rate = span_have && !decaying && !span_decaying && span_rate > runaway_rate_cfg && !rate_blocked;
+                    if (span_have) {
+                        state->runaway_span_prev_c_per_min = span_rate;
+                        state->runaway_span_prev_valid = true;
+                    }
+                    state->runaway_span_base_c[1] = state->runaway_span_base_c[0];
+                    state->runaway_span_dur_s[1] = state->runaway_span_dur_s[0];
+                    state->runaway_span_base_c[0] = state->runaway_rate_baseline_c;
+                    state->runaway_span_dur_s[0] = state->runaway_rate_elapsed_s;
+                    if (state->runaway_span_n < 2) state->runaway_span_n++;
                     float tripped_s = state->off_window_elapsed_s;
                     state->runaway_prev_rate_c_per_min = rate;
                     state->runaway_prev_rate_valid = true;
@@ -1029,8 +1067,8 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t 
                     state->runaway_rate_elapsed_s = 0.0f;
                     if (trip_rate) {
                         trip(state, THERMAL_GUARD_TRIP_RUNAWAY,
-                             "heat commanded off %.0fs but temperature rose %.1fC (rate %.2fC/min) -- possible welded relay",
-                             (double)tripped_s, (double)delta, (double)rate);
+                             "heat commanded off %.0fs but temperature rose %.1fC (rate %.2fC/min over 180s) -- possible welded relay",
+                             (double)tripped_s, (double)delta, (double)span_rate);
                         return true;
                     }
                     }
@@ -1042,6 +1080,7 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t 
         state->g3_margin_widened = false;
         state->runaway_rate_baseline_valid = false;
         state->runaway_prev_rate_valid = false;
+        guard3_span_reset(state);
         if (in->relay_written_off) {
             /* szct: CT-only off-stretch (commanded duty positive, relay written off): the same guard3_ct_step as the heat-off window, so the same
              * 30 s wait and 60 s sustain; no baseline, margin or rate is armed. Any written-on tick takes the else below and restarts the wait. */
