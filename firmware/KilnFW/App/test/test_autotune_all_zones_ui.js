@@ -55,7 +55,8 @@ const p = az.parse(st);
   }
   { // ATTIME review: the live remaining time never promises an end past the 16 hour limit
     const a1 = az.parse(Object.assign({}, st, { state: 'running', az_phase_name: 'CLIMB', est_remaining_s: 3600, elapsed_s: 1000 }));
-    assert(/about 1 h left, done around \d{1,2}:\d\d (AM|PM)/.test(az.line(a1)), 'ATTIME: well inside the limit the line says about 1 h left with a completion time (60 min is never shown as minutes)');
+    /* The end time uses the wall clock: within an hour of local midnight it carries the weekday ("Fri 12:20 AM"). */
+    assert(/about 1 h left, done around (?:(?:Sun|Mon|Tue|Wed|Thu|Fri|Sat) )?\d{1,2}:\d\d (AM|PM)/.test(az.line(a1)), 'ATTIME: well inside the limit the line says about 1 h left with a completion time (60 min is never shown as minutes)');
     const a2 = az.parse(Object.assign({}, st, { state: 'running', az_phase_name: 'CLIMB', est_remaining_s: 3600, elapsed_s: 56000 }));
     assert(/16 hour limit/.test(az.line(a2)) && !/min left/.test(az.line(a2)), 'ATTIME: elapsed plus remaining past 16 h says the run may reach the limit, no end time');
     const a3 = az.parse(Object.assign({}, st, { state: 'running', az_phase_name: 'CLIMB', est_remaining_s: 600, elapsed_s: 56990 }));
