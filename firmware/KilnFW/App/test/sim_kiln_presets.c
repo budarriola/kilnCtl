@@ -269,10 +269,7 @@ static bool ownerkiln_build(const sim_kiln_owner_params_t *p, sim_kiln_cfg_t *ou
     q.mass_j_per_k *= cs, q.c_face_j_per_k *= cs;
     if (!sim_kiln_preset_ownerkiln_from(&q, out)) return false;
     for (int i = 0; i < 3; i++) out->zone[i].plant.heater_power_w = p->power_w[i];
-    if (p->zones != 1) return true;
-    /* one control zone on the SAME three-zone plant (one duty drives all three elements, the control zone reads the middle thermocouple); the ok4 plant has no lumped one-zone copy */
-    out->duty_follow_zone0 = true;
-    out->sensor_map[0] = 1, out->sensor_map[1] = 1, out->sensor_map[2] = 2;
+    if (p->zones == 1) return false; /* no valid one-zone ownerkiln (kilnmodel round 6a): the old builder kept three engine zones with only duty_follow_zone0 set, a harness artefact (ONEZ-PLANT, docs/sim/OWNERKILN_MODEL.md) */
     return true;
 }
 

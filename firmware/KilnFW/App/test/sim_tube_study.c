@@ -3461,6 +3461,7 @@ static void part_ownerreal(void)
     const char *ve = getenv("KILN_OWNERREAL_VARIANTS");
     static const char *const vn[4] = {"nominal", "fast", "slow", "ownerkiln"};
     printf("\n## owner_real rehearsal (wizard settings only: tube tau 60, no stored model)\n");
+    if (getenv("KILN_TUBE_KILNMAX")) s_kiln_max_c = s_m1_max_temp_c = (float)atof(getenv("KILN_TUBE_KILNMAX")); /* kilnmodel round 6a (default unset = 1300): the owner device max_temp_c 1355, so the default test level is 0.7 x max = 948.5 C */
     s_max_ramp = s_max_ramp_env > 0.0f ? s_max_ramp_env : 300.0f; /* the wizard's maximum ramp rate: the all-zones autotune ramp follows it */
     if (getenv("KILN_MM")) { float lh = 1.0f, ph = 1.0f; sscanf(getenv("KILN_MM"), "%f,%f", &lh, &ph); sim_kiln_set_mismatch(lh, ph); printf("plant mismatch: loss x%.2f at 1300 C (from 900 C), power x%.2f at 1300 C\n", (double)lh, (double)ph); }
     for (int v = 0; v < (ve && strchr(ve, '3') ? 4 : 3); v++) { /* variant 3 = ownerkiln (docs/sim/OWNERKILN_MODEL.md), only when asked for */

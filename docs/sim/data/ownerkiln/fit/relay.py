@@ -1,4 +1,4 @@
-"""Relay reconstruction from the run log (round 3, unchanged). Delivered heater state per 1 s from the logged duty and the sampled relay state."""
+"""Relay reconstruction from the run log (written in round 3, unchanged since). Delivered heater state per 1 s from the logged duty and the sampled relay state."""
 import math
 import numpy as np
 

@@ -1,19 +1,20 @@
 #!/usr/bin/env python3
-"""Standard rows on the ownerkiln plant (report only, docs/sim/OWNERKILN_MODEL.md), round 5b.
+"""Standard rows on the ownerkiln plant (report only, docs/sim/OWNERKILN_MODEL.md), round 6a.
 
     python docs/sim/data/ownerkiln/ownerkiln_rows.py <dir with the built sim_tube_study.exe and sim_realexec.exe> --out DIR --bracket low|nom|high|asrun
-        [--zones 3|1] [--ct on|off] [--rows at,fire,candle]
+        [--ct on|off] [--rows at,fire]
 
-Plant variant 3 = ownerkiln, the bracket by KILN_OWNERKILN_BRACKET. The real firmware mode (REAL guard mode: the first guard event of the autotune ends the run).
-  at      all-zones autotune from cold on the wizard settings at the cone 6 level the real start posted (t_test_c=1222.2, the zones page body; KILN_TUBE_TTEST),
-          KILN_TUBE_REAL_STOP=1. The stored result of the plant is printed as RXPLANT/RXZ lines (docs/sim/OWNERKILN_MODEL.md "Rows").
-  fire    h10 cone 6 through the real profile executor (sim_realexec) with the gains of the SAME plant, bracket and sensor setting: the relay-checked
-          all-zones result, or, when that result is withheld (kind REFUSED, no gains), the dwell-only set of the same plant (a second autotune with the relay
-          step skipped, KILN_TUBE_NORELAY=1). The gains source is written on the row. No foreign gains: a row with no gains of its own is not run.
-  candle  120 C hold of 1 h, then h10 cone 04 (candle_3z.txt / candle_1z.txt carry the profile line; their gains lines are replaced by the same-plant gains).
---ct on: the current-sensor path on every zone (autotune KILN_TUBE_CT=1, firing the default); off: kiln without sensors (autotune unset, firing RX_NOCT=1).
---zones 1: the kiln as ONE control zone on the three-zone plant (KILN_ONEZONE=1 KILN_ONEZONE_3P=1).
-Result flags are decoded with the firmware's own tables (load_flag_tables parses them from the sources at run time, never a hand copy).
+Plant variant 3 = ownerkiln, the bracket by KILN_OWNERKILN_BRACKET, THREE control zones only (the one-zone variant of rounds 5 and 5b was a harness artefact and is refused,
+see "Limits for test authors"). The real firmware mode (REAL guard mode: the first guard event of the autotune ends the run). Kiln maximum 1355 C (the owner device's
+max_temp_c; KILN_TUBE_KILNMAX / RX_KILN_MAX), so the default test level is 0.7 x 1355 = 948.5 C.
+  at      all-zones autotune from cold on the wizard settings at the cone 6 level (t_test_c=1222.2, KILN_TUBE_TTEST) and at the default level (no t_test_c),
+          KILN_TUBE_REAL_STOP=1. The stored result is printed as RXPLANT/RXZ lines (docs/sim/OWNERKILN_MODEL.md "Rows").
+  fire    h10 cone 6 through the real profile executor (sim_realexec): (a) "storable": the gains of the autotune of the SAME bracket and sensor setting that today's
+          firmware would store (an RXZ line exists), cone 6 level first, then the default level; (b) "what-if, ATBOUND": the shadow dwell-only set (the same autotune with
+          the relay step skipped, KILN_TUBE_NORELAY=1), which today's firmware computes but never uses and has no option to ask for. No foreign gains.
+--ct on: the current-sensor path on every zone (autotune KILN_TUBE_CT=1 with KILN_ATHIGH_RELIEF=1, the guard 1 current relief the real executor always passes on
+  the autotune heat-up; firing the executor default); off: a kiln without current sensors (autotune unset, firing RX_NOCT=1).
+Result flags are decoded with the firmware's own tables (load_flag_tables parses them from the sources at run time, never a hand copy, and fails if a mask has no name).
 The cone error is in CONES (not C). Everything above the measured 598 C is extrapolated."""
 import argparse, os, re, subprocess
 
@@ -21,9 +22,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.abspath(os.path.join(HERE, "..", "..", "..", ".."))
 CTL = os.path.join(REPO, "firmware", "KilnFW", "App", "drivers")
 G3 = os.path.join(REPO, "docs", "sim", "data", "g1slow_plants", "R_0_22000.txt")  # only its RXPROF lines (the h10 cone 6 profile) are used
-G1 = os.path.join(HERE, "..", "onezone", "reh_v0.txt")                             # only its RXPROF lines
 C3 = os.path.join(HERE, "candle_3z.txt")
 C1 = os.path.join(HERE, "candle_1z.txt")
+KILN_MAX = "1355"  # the owner device max_temp_c (default test level 0.7 x 1355 = 948.5 C); the harness default is 1300
 T_TEST_CONE6 = "1222.2"  # the stated level of the real run (zones page start body: t_test_c=1222.2 for cone 6)
 KINDS = {"0": "NONE", "1": "FULL", "2": "SKIPPED", "3": "QUICK", "4": "REFUSED"}  # AUTOTUNE_AZ_RES_* (autotune_engine.h)
 
@@ -50,6 +51,10 @@ def load_flag_tables(repo=REPO):
                 raise RuntimeError("%s names %s which autotune_engine.h does not define" % (tab, macro))
             d[defs[macro]] = nm
         out.append(d)
+    for pre, tab, tn in (("AUTOTUNE_AZ_FLAG_", out[0], "k_az_flag_names"), ("AUTOTUNE_AZ_RF_", out[1], "k_az_res_flag_names")):
+        miss = sorted(n for n, v in defs.items() if n.startswith(pre) and v not in tab)
+        if miss:  # L2: fail loudly at run time, not only in the test
+            raise RuntimeError("%s has no name for %s (autotune_engine.h defines them): the flags of a row would be decoded as unnamed" % (tn, ", ".join(miss)))
     return out[0], out[1], defs
 
 
@@ -102,14 +107,16 @@ def autotune_row(out):
 def firing_row(out):
     m = re.search(r"ROW (.*?) \| variant (\d+) .*? end of run (\d+) s = ([\d.]+) h .*? finished (\d) faulted (\d)", out)
     r = re.search(r"RESULT .*? hours ([\d.]+) cone_bot_mid_top ([-+\d.]+) ([-+\d.]+) ([-+\d.]+) peakS ([\d.]+) ([\d.]+) ([\d.]+) trips (\d+)", out)
-    t = re.findall(r"TRIP [^\n]*? t=(\d+) s \(([\d.]+) h\) zone (\d) guard (\d+) \(([^)]*)\)[^\[:]*\[true sensor node ([-\d.nae ]+) C\]: ([^\n]*)", out)
+    t = re.findall(r"TRIP [^\n]*? t=(\d+) s \(([\d.]+) h\) zone (\d) guard (\d+) \(([^)]*)\)[^:\n]*: ([^\n]*?) \[true sensor node ([-\d.nae ]+) C\]\s*$", out, re.M)
     pk = re.search(r"internal mass \(the ware\) peaked at ([\d. ]+) C", out)
     if not (m and r):
         return "no result (%s)" % (out.strip().splitlines()[-1][:160] if out.strip() else "no output")
-    trips = "; ".join("zone %s guard %s (%s) at %s s = %s, true sensor node then %s C: %s" % (z, g, nm, s, hm(float(h)), tr, tx[:110]) for s, h, z, g, nm, tr, tx in t[:3]) or "none"
+    trips = "; ".join("zone %s guard %s (%s) at %s s = %s, true sensor node then %s C: %s" % (z, g, nm, s, hm(float(h)), tr, tx[:110]) for s, h, z, g, nm, tx, tr in t[:3]) or "none"
     return "%s, %s, cone error bottom/mid/top %s / %s / %s, peak sensor node %s / %s / %s C, peak ware %s C, trips %s: %s" % (
         "finished" if m.group(5) == "1" else ("FAULTED and aborted" if m.group(6) == "1" else "ended unfinished"), hm(float(r.group(1))), r.group(2), r.group(3), r.group(4),
         r.group(5), r.group(6), r.group(7), pk.group(1).strip().replace("  ", " ") if pk else "n/a", r.group(8), trips)
+
+
 
 
 def main():
@@ -117,78 +124,80 @@ def main():
     ap.add_argument("exe_dir")
     ap.add_argument("--out", required=True)
     ap.add_argument("--bracket", required=True, choices=["low", "nom", "high", "asrun"])
-    ap.add_argument("--zones", default="3", choices=["3", "1"])
+    ap.add_argument("--zones", default="3")
     ap.add_argument("--ct", default="on", choices=["on", "off"])
     ap.add_argument("--rows", default="at,fire")
     a = ap.parse_args()
+    if a.zones != "3":
+        raise SystemExit("refused: this package has no valid one-zone variant. The 'one-zone' plant of rounds 5 and 5b kept three engine zones (zone_count 3, "
+                         "only duty_follow_zone0 set), so zone 2 read the top thermocouple and drove nothing and guard 3 / REACH_STOP judged a disconnected zone. "
+                         "A true one-zone plant (one engine and executor zone, one thermocouple, all elements) is the follow-up ONEZ-PLANT (docs/sim/OWNERKILN_MODEL.md).")
     os.makedirs(a.out, exist_ok=True)
     tube = os.path.join(a.exe_dir, "kilnctl_host_tests_sim_tube_study.exe")
     rx = os.path.join(a.exe_dir, "kilnctl_host_tests_sim_realexec.exe")
-    br, z1, ct = a.bracket, a.zones == "1", a.ct == "on"
-    tag = "%sz_%s_ct%s" % (a.zones, br, "on" if ct else "off")
-    label = "%s | %s zone%s | sensor %s" % (br, a.zones, "" if z1 else "s", "ON" if ct else "OFF")
+    br, ct = a.bracket, a.ct == "on"
+    tag = "%s_ct%s" % (br, "on" if ct else "off")
+    label = "%s | 3 zones | sensor %s | kiln max %s C" % (br, "ON" if ct else "OFF", KILN_MAX)
     rows = a.rows.split(",")
-    base = {"KILN_OWNERKILN_BRACKET": br, "KILN_TUBE_PART": "ownerreal", "KILN_OWNERREAL_VARIANTS": "3", "KILN_TUBE_REAL_STOP": "1", "KILN_TUBE_TTEST": T_TEST_CONE6, "KILN_G1AT_ATONLY": "1"}
-    if ct:
+    base = {"KILN_OWNERKILN_BRACKET": br, "KILN_TUBE_PART": "ownerreal", "KILN_OWNERREAL_VARIANTS": "3", "KILN_TUBE_REAL_STOP": "1", "KILN_TUBE_TTEST": T_TEST_CONE6,
+            "KILN_G1AT_ATONLY": "1", "KILN_TUBE_KILNMAX": KILN_MAX}
+    if ct:  # the production autotune heat-up always passes guard 1 the current relief (guard3_ct_apply, profile_executor.c): the mirror needs KILN_ATHIGH_RELIEF=1 with the sensor on
         base["KILN_TUBE_CT"] = "1"
-    if z1:
-        base.update(KILN_ONEZONE="1", KILN_ONEZONE_3P="1")
-    rxb = {"KILN_OWNERKILN_BRACKET": br, "RX_VARIANT": "3", "RX_MAX_H": "48", "RX_QUIET": "1"}
+        base["KILN_ATHIGH_RELIEF"] = "1"
+    rxb = {"KILN_OWNERKILN_BRACKET": br, "RX_VARIANT": "3", "RX_MAX_H": "48", "RX_QUIET": "1", "RX_KILN_MAX": KILN_MAX}
     if not ct:
         rxb["RX_NOCT"] = "1"
-    if z1:
-        rxb.update(RX_CTOT="22000", RX_ONEZONE="1", KILN_ONEZONE_3P="1")
     lines = []
 
-    def gains_file(src_kind):
-        return os.path.join(a.out, "gains_%s_%s.txt" % (tag, src_kind))
-
-    def autotune(kind):
-        """kind: relay | dwellonly (relay step skipped), each at the cone 6 level, or relay_default | dwellonly_default at the default level (no t_test_c)."""
+    def autotune(level, norelay):
         env = dict(base)
-        if kind.endswith("_default"):
+        if level == "default":
             del env["KILN_TUBE_TTEST"]
-        if kind.startswith("dwellonly"):
+        if norelay:
             env["KILN_TUBE_NORELAY"] = "1"
-        o = run(tube, env, os.path.join(a.out, "at_%s_%s.txt" % (tag, kind)), AT_KEEP)
+        name = "%s_%s" % (level, "dwellonly" if norelay else "relay")
+        o = run(tube, env, os.path.join(a.out, "at_%s_%s.txt" % (tag, name)), AT_KEEP)
         plant = re.search(r"^RXPLANT .*$", o, re.M)
         zl = re.findall(r"^RXZ .*$", o, re.M)
+        gf = None
         if plant and zl:
-            open(gains_file(kind), "w").write(plant.group(0) + "\n" + "\n".join(zl) + "\n")
-        return o, bool(plant and zl)
+            gf = os.path.join(a.out, "gains_%s_%s.txt" % (tag, name))
+            open(gf, "w").write(plant.group(0) + "\n" + "\n".join(zl) + "\n")
+        k = re.search(r"RXGAINS \S+.*? kinds (\d+)/(\d+)/(\d+)", o)
+        kinds = "/".join(KINDS.get(x, x) for x in k.groups()) if k else "n/a"
+        lvl = "cone 6 level (1222.2 C)" if level == "cone6" else "default level (0.7 x %s = 948.5 C)" % KILN_MAX
+        return o, gf, kinds, lvl
 
-    gsrc = None
-    if "at" in rows or "fire" in rows or "candle" in rows:
-        o, ok = autotune("relay")
-        if "at" in rows:
-            lines.append("%s | AUTOTUNE cone 6 level | %s" % (label, autotune_row(o)))
+    storable = None   # (text, gains file)
+    whatif = None
+    if "at" in rows or "fire" in rows:
+        for level in ("cone6", "default"):
+            o, gf, kinds, lvl = autotune(level, False)
+            lines.append("%s | AUTOTUNE %s, relay as the firmware runs it | result kinds returned %s | %s" % (label, lvl, kinds, autotune_row(o)))
             print(lines[-1], flush=True)
-        gsrc = ("relay-checked result of the cone 6 level autotune", gains_file("relay")) if ok else None
-        if "fire" in rows or "candle" in rows:
-            for kind, txt in (("dwellonly", "dwell-only set of the cone 6 level autotune (relay result withheld or no relay result)"),
-                              ("relay_default", "relay-checked result of the autotune at the DEFAULT level (910 C), because the cone 6 level autotune ended with no gains"),
-                              ("dwellonly_default", "dwell-only set of the autotune at the DEFAULT level (910 C)")):
-                if gsrc is not None:
-                    break
-                o2, ok2 = autotune(kind)
-                lines.append("%s | AUTOTUNE %s | %s" % (label, kind, autotune_row(o2)))
+            if gf and storable is None:
+                storable = ("gains STORABLE: the autotune at the %s, result kinds returned %s" % (lvl, kinds), gf)
+        if "fire" in rows and storable is None:
+            for level in ("cone6", "default"):
+                o, gf, kinds, lvl = autotune(level, True)
+                lines.append("%s | AUTOTUNE %s, relay step skipped = SHADOW dwell-only set (WHAT-IF ATBOUND: today's firmware computes it, never uses it and has no option to ask for it) | result kinds returned %s | %s" % (label, lvl, kinds, autotune_row(o)))
                 print(lines[-1], flush=True)
-                gsrc = (txt, gains_file(kind)) if ok2 else None
-    for key, prof, pf in (("fire", "15", G1 if z1 else G3), ("candle", "0", C1 if z1 else C3)):
-        if key not in rows:
-            continue
-        if gsrc is None:
-            lines.append("%s | %s | NOT RUN: this plant produced no gains in any autotune variant (cone 6 or default level, relay or dwell-only)" % (label, key.upper()))
+                if gf and whatif is None:
+                    whatif = ("gains WHAT-IF, ATBOUND: the shadow dwell-only set of the autotune at the %s, result kinds returned %s; today's firmware cannot store or use it" % (lvl, kinds), gf)
+    if "fire" in rows:
+        src = storable or whatif
+        if src is None:
+            lines.append("%s | FIRING cone 6 | NOT RUN: no autotune of this bracket and sensor setting returned gains (relay run or shadow dwell-only set, cone 6 or default level)" % label)
             print(lines[-1], flush=True)
-            continue
-        prof_lines = [l for l in open(pf).read().splitlines() if l.startswith("RXPROF %s " % prof)]
-        if len(prof_lines) != 1:
-            raise SystemExit("profile line %s not found in %s" % (prof, pf))
-        gf = os.path.join(a.out, "rxfile_%s_%s.txt" % (key, tag))
-        open(gf, "w").write(open(gsrc[1]).read() + prof_lines[0] + "\n")
-        o = run(rx, dict(rxb, RX_FILE=gf, RX_PROF=prof if key == "fire" else "0"), os.path.join(a.out, "%s_%s.txt" % (key, tag)), FIRE_KEEP)
-        lines.append("%s | %s (gains: %s) | %s" % (label, "FIRING cone 6" if key == "fire" else "CANDLE", gsrc[0], firing_row(o)))
-        print(lines[-1], flush=True)
+        else:
+            prof_lines = [l for l in open(G3).read().splitlines() if l.startswith("RXPROF 15 ")]
+            if len(prof_lines) != 1:
+                raise SystemExit("profile line 15 not found in %s" % G3)
+            gf = os.path.join(a.out, "rxfile_fire_%s.txt" % tag)
+            open(gf, "w").write(open(src[1]).read() + prof_lines[0] + "\n")
+            o = run(rx, dict(rxb, RX_FILE=gf, RX_PROF="15"), os.path.join(a.out, "fire_%s.txt" % tag), FIRE_KEEP)
+            lines.append("%s | FIRING cone 6 (%s) | %s" % (label, src[0], firing_row(o)))
+            print(lines[-1], flush=True)
     with open(os.path.join(a.out, "rows_summary.txt"), "a") as f:
         f.write("\n".join(lines) + "\n")
 

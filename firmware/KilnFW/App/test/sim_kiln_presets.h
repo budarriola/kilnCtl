@@ -115,7 +115,6 @@ typedef struct {
     float tube_wire_d_mm_z[SIM_KILN_MAX_ZONES]; /* per-zone wire diameter override for the tube, mm (0 = use tube.tube_wire_d_mm): a slower or faster zone */
     float tube_od_mm_z[SIM_KILN_MAX_ZONES];     /* per-zone tube outer diameter override, mm (0 = use tube.tube_od_mm) */
     int zones;                           /* 0 or 3 = the three-zone kiln (every existing caller). 1 = the WHOLE kiln as ONE zone (onezone study): loss, capacity and installed power are the sums over the three zones, one tube thermocouple weighted like the middle zone's (mid height). */
-    bool ownerkiln_3p_one;               /* ownerkiln with zones == 1: the three-zone plant, one duty drives all three elements, the control zone reads the middle thermocouple (cfg.duty_follow_zone0) */
     bool ownerkiln;                      /* false (every existing caller) = the generic owner builder above. true (sim_kiln_owner_params_real(SIM_OWNER_REAL_OWNERKILN)) = the plant fitted to the 2026-12-24 logged autotune run (docs/sim/OWNERKILN_MODEL.md): power_w[] (cold), ambient_c, zones, c_tot_j_per_c / 22000 (a capacity multiplier) are honoured, the rest comes from sim_ownerkiln_params_t */
 } sim_kiln_owner_params_t;
 void sim_kiln_owner_params_default(sim_kiln_owner_params_t *p);

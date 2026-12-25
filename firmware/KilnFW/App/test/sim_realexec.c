@@ -545,7 +545,7 @@ static bool rx_fire(const rx_row_t *row, rx_fault_t fault, int fault_zone, float
     s_exec.safety = (SafetyLinkClass *)&g_stub_safety_link_dummy;
     s_exec.thermo_bus = getenv("RX_NODRDY") ? &g_stub_nodrdy_bus : &g_stub_drdy_bus;
     /* the kiln's own limit: as the hand mirror, a plan at or above 1295 C is run with the zone ceiling above its peak */
-    rx_configure_zones(nz, peak >= 1295.0f ? peak + 30.0f : 1300.0f);
+    rx_configure_zones(nz, peak >= 1295.0f ? peak + 30.0f : (getenv("RX_KILN_MAX") ? (float)atof(getenv("RX_KILN_MAX")) : 1300.0f)); /* RX_KILN_MAX (kilnmodel round 6a, default unset = 1300): the owner device max_temp_c 1355 */
     g_test_stub_tick = 0;
     fake_time_reset_all();
     float meas[NZ];
@@ -939,7 +939,7 @@ static void rx_report(const rx_row_t *row, const rx_out_t *o)
     for (int i = 0; i < s_ntrip; i++) {
         bool esc = false;
         for (int j = 0; j < s_ntrip; j++) if (s_trips[j].run_fault && s_trips[j].t_s == s_trips[i].t_s && !s_trips[i].run_fault && s_trips[i].zone != s_trips[j].zone) esc = true;
-        printf("TRIP %s t=%.0f s (%.3f h) zone %d guard %d (%s) %s%s [true sensor node %.0f %.0f %.0f C]: %s\n", row->name, s_trips[i].t_s, s_trips[i].t_s / 3600.0, s_trips[i].zone, s_trips[i].guard, rx_guard_name(s_trips[i].guard), s_trips[i].run_fault ? "RUN-FAULT" : "zone latch", esc ? " (abort copy)" : "", (double)s_trips[i].true_c[0], (double)s_trips[i].true_c[1], (double)s_trips[i].true_c[2], s_trips[i].text);
+        printf("TRIP %s t=%.0f s (%.3f h) zone %d guard %d (%s) %s%s: %s [true sensor node %.0f %.0f %.0f C]\n", row->name, s_trips[i].t_s, s_trips[i].t_s / 3600.0, s_trips[i].zone, s_trips[i].guard, rx_guard_name(s_trips[i].guard), s_trips[i].run_fault ? "RUN-FAULT" : "zone latch", esc ? " (abort copy)" : "", s_trips[i].text, (double)s_trips[i].true_c[0], (double)s_trips[i].true_c[1], (double)s_trips[i].true_c[2]);
     }
 }
 

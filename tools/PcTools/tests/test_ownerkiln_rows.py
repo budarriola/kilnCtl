@@ -37,3 +37,39 @@ def test_decode_uses_the_right_table_per_kind():
     assert rows.decode(0x20, rows.RF_FLAGS) == "gains_out_of_bounds"
     assert rows.decode(0x20, rows.AZ_FLAGS) == "cp_estimate"
     assert rows.decode(0, rows.AZ_FLAGS) == "none"
+
+
+def test_one_zone_variant_is_refused():
+    import sys
+    import pytest
+    old = sys.argv
+    sys.argv = ["ownerkiln_rows.py", "x", "--out", "x", "--bracket", "nom", "--zones", "1"]
+    try:
+        with pytest.raises(SystemExit) as e:
+            rows.main()
+    finally:
+        sys.argv = old
+    assert "ONEZ-PLANT" in str(e.value) and "no valid one-zone" in str(e.value)
+
+
+def test_loader_fails_loudly_on_a_mask_without_a_name(tmp_path):
+    import shutil
+    import pytest
+    for rel in (("control", "autotune_engine.h"), ("http", "dashboard_autotune_http.c")):
+        d = tmp_path / "firmware" / "KilnFW" / "App" / "drivers" / rel[0]
+        d.mkdir(parents=True, exist_ok=True)
+        shutil.copy(os.path.join(REPO, "firmware", "KilnFW", "App", "drivers", *rel), d / rel[1])
+    hdr = tmp_path / "firmware" / "KilnFW" / "App" / "drivers" / "control" / "autotune_engine.h"
+    hdr.write_text(hdr.read_text(encoding="utf-8", errors="replace") + "\n#define AUTOTUNE_AZ_FLAG_NEWTHING 0x8000000u\n", encoding="utf-8")
+    with pytest.raises(RuntimeError, match="NEWTHING"):
+        rows.load_flag_tables(str(tmp_path))
+
+
+def test_trip_line_format_keeps_the_run_fault_pattern_and_the_bracket_at_the_end():
+    src = open(os.path.join(REPO, "firmware", "KilnFW", "App", "test", "sim_realexec.c"), encoding="utf-8", errors="replace").read()
+    line = [l for l in src.splitlines() if l.startswith('        printf("TRIP %s t=')][0]
+    assert '%s%s: %s [true sensor node %.0f %.0f %.0f C]\\n"' in line
+    out = open(os.path.join(REPO, "docs", "sim", "data", "ownerkiln", "rows_r6", "fire_high_ctoff.txt"), encoding="utf-8").read()
+    assert "true sensor node then 1098 1093 1079 C" in rows.firing_row(out)
+    sample = "TRIP row t=48327 s (13.424 h) zone 0 guard 1 (heating failed) RUN-FAULT: rose 2.25 C [true sensor node 1093 1089 1075 C]"
+    assert re.search(r".*?RUN-FAULT: (.*)$", sample).group(1).startswith("rose 2.25 C")
