@@ -1204,7 +1204,7 @@ static AZ_NOINLINE bool az_settle_sample(az_ws_t *w)
 static AZ_NOINLINE void az_dwell_finish(az_ws_t *w, bool soaked, const char *why)
 {
     if (!soaked) w->flags |= AUTOTUNE_AZ_FLAG_NOT_SOAKED;
-    else az_ws_dwell_take_unconverged(w); /* ATHEADROOM P2: a stationary zone whose hold duty did not converge takes its last-window mean */
+    else az_ws_dwell_take_unconverged(w); /* ATHEADROOM P2: a stationary zone whose hold duty did not converge takes the midpoint of its last-window mean and its fit */
     if (az_ws_dwell_result(w)) w->flags |= AUTOTUNE_AZ_FLAG_DWELL_DONE;
     else w->flags |= AUTOTUNE_AZ_FLAG_DWELL_NONE;
     if (az_relay_begin(w)) return; /* E3o: hand over to the relay; the run ends from az_relay_tick */
@@ -1327,7 +1327,7 @@ static AZ_NOINLINE bool az_dwell_fit_step(az_ws_t *w)
         }
         if (soaked || w->dwell_n >= AZ_DWELL_N) {
             az_dwell_finish(w, accepted, soaked ? "dwell measured at T_test (stationary, u_inf converged): K_i and w_i"
-                                                : accepted ? "dwell ended at the 4 h maximum, stationary but u_inf not converged: last-window mean hold duty, flagged unconverged"
+                                                : accepted ? "dwell ended at the 4 h maximum, stationary but u_inf not converged: midpoint of window mean and fit as hold duty, flagged unconverged"
                                                            : "dwell ended at the 4 h maximum without settling: flagged not soaked");
             return true;
         }

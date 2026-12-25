@@ -1400,7 +1400,7 @@ typedef struct az_ws {
     bool     dz_ok[AAZ_MAX_ZONES], dz_soaked[AAZ_MAX_ZONES], dz_conv[AAZ_MAX_ZONES];
     double   dz_uinf[AAZ_MAX_ZONES];
     double   dz_wmean[AAZ_MAX_ZONES];      /* ATHEADROOM P2: the mean delivered duty of the zone's LAST stationarity window (0 = none), the hold duty of an unconverged zone */
-    uint8_t  dz_unconv;                    /* ATHEADROOM P2: bit k: zone k is stationary but its fitted hold duty did not converge: dz_uinf holds the window mean, the result carries UNCONVERGED */
+    uint8_t  dz_unconv;                    /* ATHEADROOM P2: bit k: zone k is stationary but its fitted hold duty did not converge: dz_uinf holds the midpoint of the window mean and the fit, the result carries UNCONVERGED */
     double   dw_k[AAZ_MAX_ZONES], dw_w[AAZ_MAX_ZONES], dw_kp[AAZ_MAX_ZONES];
     bool     dwell_valid;                  /* K_i, w_i, k' computed (az_ws_dwell_result) */
     uint8_t  aux_mask;                     /* last aux claim mask seen (aux option) */

@@ -1813,7 +1813,7 @@ void az_result_build(az_ws_t *w, bool ok_result)
             goto flag_unconverged;
         }
         extra |= AUTOTUNE_AZ_RF_NO_RELAY_FIT;
-        if ((w->flags & AUTOTUNE_AZ_FLAG_NOT_SOAKED) || w->dz_unconv != 0u) { /* P2: an unconverged zone is as unsound as a not-soaked dwell when the relay fit failed: refused as before /* E3s: RELAY_DONE is not a measurement when its fit failed: an unsoaked dwell has nothing to stand on */
+        if ((w->flags & AUTOTUNE_AZ_FLAG_NOT_SOAKED) || w->dz_unconv != 0u) { /* P2: an unconverged zone is as unsound as a not-soaked dwell when the relay fit failed: refused as before; E3s: RELAY_DONE is not a measurement when its fit failed: an unsoaked dwell has nothing to stand on */
             for (uint8_t k = 0; k < w->nz; k++) {
                 w->rs[k].kind = AUTOTUNE_AZ_RES_REFUSED;
                 w->rs[k].flags = AUTOTUNE_AZ_RF_REF_UNSOAKED | extra;

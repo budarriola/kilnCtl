@@ -436,7 +436,7 @@ assert(/azStartWarn = azStartWarning\(t\); window\.kcRunStarted\(azStartWarn/.te
     const h2 = az.html(mku({}, lcRes(['two_point', 'unconverged', 'low_confidence'], ['two_point', 'low_confidence'])), ident);
     assert(h2.indexOf(UC) >= 0 && h2.indexOf('low confidence for zone 3 ') >= 0 && h2.indexOf('zone 2') < 0 || h2.indexOf('low confidence for zone 3 ') >= 0, 'M2: a different zone with low_confidence keeps the generic reason, naming only that zone');
   }
-  assert(az.html(mku({}, ucRes.map(function (r) { return Object.assign({}, r, { flag_names: ['two_point'] }); })), ident).indexOf('hold power was still drifting') < 0, 'P2: no sentence when no zone carries the flag');
+  assert(az.html(mku({}, ucRes.map(function (r) { return Object.assign({}, r, { flag_names: ['two_point'] }); })), ident).indexOf('had not clearly levelled off') < 0, 'P2: no sentence when no zone carries the flag');
   const fr = mku({ az_flags: 0, az_save_on_request: false, az_flag_names: ['dwell_done', 'relay_done'] });
   assert(az.flagLine(fr) === '' && !/not applied automatically/.test(az.html(fr, ident)) && az.accEn(fr, false, false) === true, 'P2: a FULL relay result with an unconverged zone is accepted as usual: no save note, no "not applied automatically"');
   const sk = mku({}, ucRes.map(function (r) { return Object.assign({}, r, { kind: 'skipped' }); }));

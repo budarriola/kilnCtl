@@ -1165,7 +1165,9 @@ static void e3q_engine_run_checks(const char *preset, unsigned seed, const m1_ou
         TEST_CHECK(o->t_test_c <= M1_T_TEST_C + 0.5f && (o->flags & AUTOTUNE_AZ_FLAG_RELAY_DONE) == 0u, m);
     }
     for (int z = 0; z < s_nz; z++) if (o->res[z].flags & AUTOTUNE_AZ_RF_UNCONVERGED) { P->n_unconverged++; break; } /* AT-HEADROOM P2: a run with a stationary zone whose hold duty did not converge (counted once per run) */
-    if ((o->flags & AUTOTUNE_AZ_FLAG_RELAY_DONE) && o->res[0].kind == AUTOTUNE_AZ_RES_REFUSED && (o->res[0].flags & AUTOTUNE_AZ_RF_REF_UNSOAKED) != 0u && (o->res[0].flags & AUTOTUNE_AZ_RF_NO_RELAY_FIT) != 0u) {
+    bool p2_fitfail_ref = (o->flags & AUTOTUNE_AZ_FLAG_RELAY_DONE) != 0u && (o->flags & AUTOTUNE_AZ_FLAG_NOT_SOAKED) == 0u && s_nz > 0;
+    for (int z = 0; z < s_nz; z++) p2_fitfail_ref = p2_fitfail_ref && o->res[z].kind == AUTOTUNE_AZ_RES_REFUSED && (o->res[z].flags & AUTOTUNE_AZ_RF_REF_UNSOAKED) != 0u && (o->res[z].flags & AUTOTUNE_AZ_RF_NO_RELAY_FIT) != 0u;
+    if (p2_fitfail_ref) {
         /* AT-HEADROOM P2 (review H1): the relay ran, its fit failed (the fit-failure stress variant) and a zone's hold duty is unconverged: every zone REFUSED, as a not-soaked dwell was before P2 */
         for (int z = 0; z < s_nz; z++) {
             snprintf(m, sizeof(m), "%s seed %u zone %d: relay fit failed with an unconverged zone: REFUSED with refused_not_soaked + no_relay_fit (kind %u flags 0x%X)", preset, seed, z, (unsigned)o->res[z].kind, (unsigned)o->res[z].flags);

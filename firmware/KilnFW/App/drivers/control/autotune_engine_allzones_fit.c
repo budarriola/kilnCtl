@@ -835,7 +835,7 @@ bool az_ws_dwell_acceptable(const az_ws_t *w)
     for (uint8_t k = 0; k < w->nz; k++) {
         if (!w->dz_ok[k] || !w->dz_soaked[k]) return false;
         /* an unconverged zone must be stationary AND its last-window mean and its full-fit u_inf must agree (AZ_UNCONV_AGREE_FRAC of the window mean): a zone still
-         * creeping along a long tail passes the 2 % window test and could otherwise carry the window mean, which then sits on the wrong side of the true asymptote */
+         * creeping along a long tail passes the 2 % window test and could otherwise carry the window mean (now the midpoint with the fit), which then sits on the wrong side of the true asymptote */
         if (!w->dz_conv[k] && !(fabs(w->dz_wmean[k] - w->dz_uinf[k]) <= AZ_UNCONV_AGREE_FRAC * w->dz_wmean[k])) return false;
     }
     return true;
