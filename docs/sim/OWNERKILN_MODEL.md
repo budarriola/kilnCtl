@@ -1,17 +1,17 @@
-# ownerkiln: the owner's real kiln as a named sim plant (2026-12-24 run, round 4)
+# ownerkiln: the owner's real kiln as a named sim plant (2026-12-24 run, round 6a)
 
 Host simulation only. No board or kiln was touched. Every input is the logged run `logs/kiln_runs/autotune_2026-12-24/` (read-only, copied once per fit).
 Plant name: `ownerkiln` (nominal bracket), `ownerkiln_low`, `ownerkiln_nom`, `ownerkiln_high`, `ownerkiln_asrun` (`sim_kiln_preset_by_name`); in the harnesses it is variant 3
 (`RX_VARIANT=3`, `KILN_OWNERREAL_VARIANTS=3`). Zone order in the sim: 0 bottom, 1 middle (J7), 2 top (log z2 / z1 / z0).
 
-**Read this first.** The run was stopped by order at about 675 C (the fit's own data reaches about 600 C) and then cooled for 6 h 07 min. **Everything above about 675 C is extrapolation**, and the run cannot decide how fast the
+**Read this first.** The run was stopped by order at about 600 C (the hottest reading in the log is 598.0 C) and then cooled for 6 h 07 min. **Everything above about 600 C is extrapolation**, and the run cannot decide how fast the
 real kiln loses heat above that. So the plant comes in four brackets. Rows run on the brackets are predictions with a range, not a measurement.
 Every statement here is a sim prediction, not verified on the kiln.
 
 ## History (rounds 1 to 3, one paragraph)
 Round 1 fitted one lumped node per zone, round 2 added a wall slab and a moisture sink, round 3 fitted the raw thermocouple channels and the heat the elements actually
 delivered (rebuilt from the relay states) and added water and a lid bracket. Round 3 missed its accuracy targets (13 of 25 values on a bound, full-power steady 1530 to
-1710 C). Round 4 replaces it: fewer fitted values, a reviewed structure, a fixed absolute gate. The round 3 water, lid bracket and multipliers are removed.
+1710 C). Round 4 replaced it: fewer fitted values, a reviewed structure, a fixed absolute gate; rounds 5, 5b and 6a refit it and corrected the rows. The round 3 water, lid bracket and multipliers are removed.
 
 ## What the model is
 Per zone: a hot-face node H (the heating elements and the inner brick face), an internal-mass node M (the load: shelves, posts and ware, not the brick; the thermocouple tube sees it), and an
@@ -22,25 +22,31 @@ per-zone offset (top 2.45 C). The whole plant is one implicit (backward Euler) s
 Heat input per zone is the relay state times the element power, less a small drop with element temperature. The currents come from the log through the device's
 `ct_channel_map` (see the logger fix below): bottom 14.68 A, mid 14.34 A, top 13.38 A while on, at 240 V (assumed, the log has no voltage).
 
-Eight fitted values (all inside their bounds, 0 of 8 on a bound): internal mass (the load) 81.4 kJ/K, `msb` = the bottom zone's share of that mass 0.365 (the other two zones split the rest), `hx` = zone-to-zone convective exchange 23.0 W/m2K on 0.268 m2, radiative
-zone exchange factor 0.226, plume share 0.317, infiltration 2.45 W/K, top opening 0.0269 m2, tube density 9694 kg/m3 (round 5 refit; round 4 had 84.6 kJ/K, 0.373, 24.3, 0.215, 0.300, 2.56, 0.0280, 8675).
+Eight fitted values (all inside their bounds; the bounds are wide: internal mass 1 to 300 kJ/K, `msb` 0.05 to 0.9, `hx` 0 to 80 W/m2K, radiative factor 0 to 3, plume share 0 to 1, infiltration 0 to 10 W/K, top opening 0 to 0.05 m2, tube term 500 to 30000 kg/m3, so a fit inside them says little about identifiability): internal mass (the load) 81.4 kJ/K, `msb` = the bottom zone's share of that mass 0.365 (the other two zones split the rest), `hx` = zone-to-zone convective exchange 23.0 W/m2K on 0.268 m2, radiative
+zone exchange factor 0.226, plume share 0.317, infiltration 2.45 W/K, top opening 0.0269 m2, tube density term 9694 kg/m3 (an EFFECTIVE heat-capacity term of the two-stage tube, not a material density: no ceramic is that dense; round 5 refit; round 4 had 84.6 kJ/K, 0.373, 24.3, 0.215, 0.300, 2.56, 0.0280, 8675).
 The round 5 refit follows a fix of the heat reconstruction: its 20 min chunks overlapped, 594 s had an on-fraction near 2 and 0.55 kWh (2.4 %) was counted twice, mostly in the climb.
 Each window is now painted once (an on-fraction above 1 raises), the replay reference heater is the true per-zone maximum (i0 x 240 V) and the gate asserts no bin clips (largest bin 0.990). Fixed priors (wall thickness 76.2 mm K-23 firebrick, floor and
 lid conductivity multipliers, face capacity, skin emissivity, ambient 8.5 C) are named constants with units and source in `sim_ownerkiln_values.inc` and `fit/final_params.json`.
 
 ## What the run can and cannot determine
-Determined: the heat capacity of the hot parts and how heat moves between zones up to about 600 C, and the cool-down of the outer parts (6 h 07 min from the heat stop).
-Not determined: infiltration and the top opening above 600 C (both grow with temperature, the run barely sees them) and the brick conductivity growth above 600 C.
-The brackets scale exactly those growth terms.
+Determined by the log: the heat capacity of the hot parts up to about 600 C, the near-full-power heat-up order of the three zones up to about 600 C, and the cool-down of the outer parts (6 h 07 min from the heat stop).
+**Not determined:**
+- infiltration and the top opening above 600 C (both grow with temperature, the run barely sees them), and the brick conductivity growth above 600 C;
+- **the zone coupling.** The heating-only hold-out moves the zone exchange `hx` from 23 to 6.9 W/m2K and the radiative factor `Fx` from 0.226 to 0.04; the closed-loop 118 C hold gives the mid zone 0 duty (the real mid zone drew 0.028 of its window); the mid zone's autotune model is K 4242 C, tau 48086 s (the mid zone is held by its neighbours in the plant). The log shows only the near-full-power heat-up, where every zone ran at about the same duty. **How the zones act on each other under unequal duty is not validated.** Only the order of the zones in that logged heat-up is supported;
+- the line voltage (240 V assumed; a mains swing of about plus or minus 4 % is about plus or minus 8 % element power), the load, and a sealed lower base.
 
-| Bracket | Growth of infiltration and opening above 600 C | Brick loss | Meaning |
+**The brackets** (`low`, `nom`, `high`, `asrun`) vary exactly two things above 600 C: the growth of the infiltration and opening losses (the growth factor `xgrow`) and the brick loss multiplier. The growth factors are NOT fitted to data: low, nom and high were picked so that the 30 h full-power reach (minimum zone) falls in a believable range (design: about 1430 to 1470 C low, 1310 to 1370 C nom, 1200 to 1260 C high), "anchored to a believable reach, not to data". `asrun` keeps the fitted laws unchanged (the fitted T^4 and linear loss terms extended as they are; growth factor 1, brick loss 1).
+The extra loss of the fit (infiltration 2.45 W/K at the bottom and a 0.0269 m2 opening at the top, 2.4 kW at 600 C) may be a propped lid, plugs out or a running vent; if the real run was in that state, `asrun` may be the real state of that kiln during the run.
+**The brackets do not vary** internal mass, zone coupling, line voltage, or a sealed lower base loss. A result that does not change between brackets is therefore NOT shown to be robust: it is only insensitive to the two things the brackets vary.
+
+| Bracket | Growth of infiltration and opening above 600 C (not fitted) | Brick loss | Meaning |
 |---|---|---|---|
-| low | x0.10 | x0.85 | tight kiln, best case |
-| nom | x0.18 | x1.0 | the fit's own estimate, the default |
-| high | x0.30 | x1.2 | leaky kiln |
-| asrun | x1.0 | x1.0 | the loss terms exactly as seen at 600 C, extended unchanged (worst case, not a prediction) |
+| low | x0.10 | x0.85 | tight kiln, picked to reach about 1450 C |
+| nom | x0.18 | x1.0 | picked to reach about 1340 C; the default |
+| high | x0.30 | x1.2 | leaky kiln, picked to reach about 1230 C |
+| asrun | x1.0 | x1.0 | the fitted loss laws extended unchanged; may be the real state of the kiln during the run |
 
-### Per-bracket prediction (30 h at full power, 60 s step)
+### Per-bracket prediction (30 h at full power, 60 s step; kiln maximum not limiting)
 | Bracket | Reach bottom / mid / top (C) | Climb at 1000 to 1100 C (C/min) | Outer skin side / floor / lid (C) |
 |---|---|---|---|
 | low | 1480 / 1483 / 1464 | 1.61 / 1.61 / 1.54 | 199 / 160 / 197 |
@@ -48,7 +54,7 @@ The brackets scale exactly those growth terms.
 | high | 1267 / 1271 / 1237 | 1.15 / 1.14 / 0.97 | 178 / 143 / 173 |
 | asrun | 1038 / 1047 / 990 | never gets there | 148 / 118 / 140 |
 
-Cone 6 (about 1222 C) is reachable on low, nom and high, only barely on high.
+Cone 6 (about 1222 C) is reachable on low, nom and high: **true by construction (the brackets were picked to reach there), not a prediction.** On asrun it is not reachable.
 
 ## Validation against the log
 | Zone | Heating RMS / worst (C) | Cool-down RMS / worst (C) | Limit |
@@ -69,82 +75,67 @@ The C plant is driven with the logged heat (rebuilt from the relay states, 30 s 
 on all three channels (actual max 0.138 / 0.048 / 0.068 C), and meet the fixed absolute limits above (`sim_ownerkiln_abs.inc`). It also checks the brackets' reach against
 Python (3 C), the parameter bounds and the step size. The 8 fitted values come from `fit/refit.py`; one command refits them (README in `fit/`, numpy only, PcTools venv Python).
 
-## Standard rows (round 5b, real firmware, wizard settings, host sim)
+## Standard rows (round 6a)
 
-All rows below are NEW (round 5b, run on the round 5 refitted plant, `docs/sim/data/ownerkiln/rows_r5b/`, driver `ownerkiln_rows.py`, one invocation per bracket, zone count and sensor setting;
-trimmed raw logs `at_*`, `fire_*`, the same-plant gains `gains_*` and `rxfile_*`, the one-line summaries `rows_summary.txt`). Host simulation only, none of it verified on the kiln.
-The rows of the earlier table (round 4) are gone: they used another plant's gains, no current sensor, the default test level and a hand-written flag table.
+Host simulation only, none of it verified on the kiln. Raw trimmed logs, same-plant gains files and `rows_summary.txt` (one line per row, every field below) are in `docs/sim/data/ownerkiln/rows_r6/`; driver `ownerkiln_rows.py` (one invocation per bracket and sensor setting). The rows of rounds 4, 5b (`rows_r5b`, removed) and the one-zone rows are withdrawn.
 
-What is different from round 4 (the Opus review's findings, all fixed in the driver):
-1. **Flags** are decoded with the firmware's own tables: `k_az_flag_names` (run flags, `drivers/http/dashboard_autotune_http.c:44`) and `k_az_res_flag_names` (per-zone result flags, same file line 64), with the masks of
-   `drivers/control/autotune_engine.h:694-775`. The driver parses both at run time (`load_flag_tables`); `tools/PcTools/tests/test_ownerkiln_rows.py` pins that its tables equal the firmware's and that the run flags and the result
-   flags are decoded with the right table (the same bit means different things: 0x4000 is REACH_STOP in a run and `operator_stop` in a result). Round 4 decoded the result flags with the run table.
-2. **Sensor setting.** Every row is run with the current-sensor path on every zone (autotune `KILN_TUBE_CT=1`, firing the executor default) and with it off (autotune unset, firing `RX_NOCT=1`). The owner's kiln has a sensor on every zone; kilns without are common.
-3. **Gains.** A firing row uses gains produced on the same plant, bracket and sensor setting, in this order: the relay-checked result of the cone 6 level autotune; its dwell-only set (the same autotune with the relay step skipped,
-   `KILN_TUBE_NORELAY=1`); and, when the cone 6 level autotune ended with no gains at all, the relay-checked result, then the dwell-only set, of the same plant's autotune at the DEFAULT level (910 C), which is labelled on the row. A bracket with no gains in any variant has its firing row NOT RUN. No foreign gains anywhere.
-4. **Level.** The autotune is started at the cone 6 level the way the real start was: the zones page posts `t_test_c=1222.2` for cone 6 (`zones_page.html:4069`; the real run's `t_test_stated_c` was 1222.2), the harness passes `KILN_TUBE_TTEST=1222.2`.
-5. **One-zone** rows (the kiln as one control zone on the three-zone plant) are kept for nom and asrun, sensor on and off.
-6. Trips are listed with the plant's true sensor node of every zone at that second. The autotune rows log one peak (hottest sensor); the sensor node and the ware (internal mass) peaks per zone are printed for the firing rows only.
+Setup of every row: **three control zones; kiln maximum 1355 C** (the owner device's `max_temp_c`; the harness default of 1300 C is moved by the test-only switches `KILN_TUBE_KILNMAX` / `RX_KILN_MAX`; no other row moves), so the engine's default test level is 0.7 x 1355 = **948.5 C**; wizard settings; real firmware mode (the first guard event of an autotune ends it); the cone 6 level is `t_test_c=1222.2` as the real start posted. Plant variant 3, brackets low / nom / high / asrun. Everything above about 600 C is extrapolation (the hottest logged reading is 598.0 C).
+- **Sensor on** = a current sensor on every zone (the owner's kiln). The autotune mirror of the guards now gets the production guard 1 current relief on the heat-up (`KILN_ATHIGH_RELIEF=1`, the absolute 1.5 A floor and the peers' setpoints: `guard3_ct_apply`, `profile_executor.c`, always set by the real executor); round 5b omitted it, so its sensor-on autotune rows were not the sensor-on behaviour and are withdrawn. The sentence "sensor on equals sensor off because no autotune guard reads the sensor" was false and is removed.
+- **Sensor off** = a kiln without current sensors (common). These rows are the behaviour of that class of kiln, labelled so; the guard 1 trip at 1217.7 C belongs to it.
+- Flags are decoded with the firmware's own tables (`k_az_flag_names`, `k_az_res_flag_names`, `dashboard_autotune_http.c`); the driver parses them at run time and refuses to run if a mask in `autotune_engine.h` has no name; a run flag and a result flag with the same bit differ (0x4000 is REACH_STOP in a run, `operator_stop` in a result).
+- "Storable" = an autotune of the same bracket and sensor setting returned gains for all three zones that today's firmware stores (the harness `zones_from_at`); level cone 6 first, then the default level. "What-if, ATBOUND" = the shadow dwell-only set: the engine computes it ("shadow only, never used", `autotune_engine_allzones_relay.c` 1697 to 1706) and the device has no option to skip the relay, so a firing on it is **not something today's firmware can do**. Row labels name the result kind actually returned.
+- The cone error is in cones (negative = short). Durations in hours and minutes.
 
-Durations in h and min. Cone error bottom / mid / top (negative = short). The 3-zone autotune rows are identical with the sensor on and off in every bracket (no guard of the autotune reads the sensor in these runs), so one line each; the firing and the one-zone rows differ and are given separately.
+### Autotune (all rows; sensor on has the guard 1 relief)
+Result kinds are those returned (bottom / mid / top); "stored" lists Kp / Ti (s) of the zones that today's firmware would store.
 
-### Autotune at the cone 6 level (3 zones, 1222.2 C stated; sensor on = off)
-| Bracket | End | Run flags | Zone results | Peak | Guard trip (true sensor node bottom / mid / top then) |
-|---|---|---|---|---|---|
-| low | DONE 14 h 30 min, T_test 1220 C, "the 90 min dwell no longer fits the 16 h limit" | cp_no_curve, climb_done, reach_stop, t_test_budget | all three REFUSED [refused_reach_stop] | 1230 C | none |
-| nom | NOT DONE 13 h 06 min | cp_no_curve, climb_done | none stored | 1226 C | guard 1 "heating failed", ESP zone 0, 13 h 06 min: rose 0.91 C in 5 min at 1217.6 C; true 1215 / 1223 / 1208 C |
-| high | DONE 14 h 31 min, T_test 931 C (lowered by the climb detector), dwell ended at the 4 h maximum | cp_unconverged, cp_no_curve, hr_fired, dwell_done, not_soaked, relay_skipped | all three REFUSED [refused_not_soaked] | 939 C | none |
-| asrun | NOT DONE 8 h 58 min | none | none stored | 909 C | guard 1, ESP zone 2, 8 h 58 min: rose 0.75 C in 5 min at 879.2 C; true 907 / 912 / 882 C |
+| Bracket | Sensor | Level | End and reason | T_test used | Run flags | Zone results | Guard trip (second, true sensor node bottom / mid / top) |
+|---|---|---|---|---|---|---|---|
+| low | on and off | cone 6 | DONE 14 h 30 min, "the 90 min dwell no longer fits the 16 h limit" | 1220 C | cp_no_curve, climb_done, reach_stop, t_test_budget (0x80400C) | REFUSED x3 [refused_reach_stop] | none |
+| low | on and off | default | DONE 15 h 16 min, "dwell ended at the 4 h maximum without settling" | 948 C | ... dwell_done, not_soaked, relay_skipped, relay_time (0x41030E) | REFUSED x3 [refused_not_soaked] | none |
+| nom | on | cone 6 | NOT DONE 14 h 17 min, engine abort "zone 3 or a neighbour: element weak or dead, or TC out of place" | 1210 C | cp_no_curve, climb_done, t_test_budget (0x80000C) | REFUSED x3 [refused_aborted] | none (engine abort, no guard trip) |
+| nom | off | cone 6 | NOT DONE 13 h 22 min | 1222 C | cp_no_curve, climb_done (0x00000C) | none | guard 1 "heating failed", ESP zone 0 at 13 h 22 min: rose 0.98 C in 5 min (need 2.50 C) at 1217.7 C; true 1218 / 1226 / 1207 C |
+| nom | on and off | default | DONE 14 h 32 min, "relay measured: four settled cycles" | 948 C | cp_unconverged, cp_no_curve, climb_done, dwell_done, relay_done (0x4010E) | bottom REFUSED and top REFUSED [secant_k, gains_out_of_bounds, conservative, low_confidence (top also two_point)], mid FULL [secant_k, conservative, low_confidence, kp_clamped] | none; stored: mid 0.0350 / 342 only |
+| high | on and off | cone 6 | DONE 14 h 36 min, dwell ended at the 4 h maximum | 931 C (lowered by the climb detector) | cp_unconverged, cp_no_curve, hr_fired, dwell_done, not_soaked, relay_skipped (0x10346) | REFUSED x3 [refused_not_soaked] | none |
+| high | on and off | default | DONE 15 h 12 min, "dwell measured at T_test" | 948 C | cp_unconverged, cp_no_curve, climb_done, dwell_done, relay_skipped (0x1010E) | SKIPPED x3 [tangent_l (top also two_point)] | none; stored 0.0187 / 3735, 0.0063 / 14502, 0.0214 / 3245 |
+| asrun | on | cone 6 | DONE 9 h 59 min, "element weak or dead, or too slow for the 16 h limit: early stop" | 887 C | reach_stop (0x04000) | REFUSED x3 [refused_reach_stop] | none |
+| asrun | off | cone 6 | NOT DONE 8 h 59 min | none | none | none | guard 1, ESP zone 2 at 8 h 59 min: rose 0.69 C in 5 min at 879.1 C; true 907 / 907 / 882 C |
+| asrun | on | default | DONE 14 h 56 min, "dwell measured at T_test" | 805 C (lowered by the climb detector) | cp_unconverged, cp_no_curve, hr_fired, dwell_done, relay_skipped (0x10146) | SKIPPED x3 [tangent_l (bottom and top also two_point)] | none; stored 0.0211 / 3115, 0.0057 / 16915, 0.0242 / 2406 |
+| asrun | off | default | NOT DONE 7 h 46 min | 805 C | cp_unconverged, cp_no_curve, hr_fired (0x00046) | none | guard 1, ESP zone 2 at 7 h 46 min: rose -0.99 C in 5 min at 799.2 C; true 804 / 815 / 802 C |
 
-No bracket stores a result at the cone 6 level. The same four rows with the relay skipped (dwell-only) end the same way.
+Peaks (hottest sensor): low 1230 / 955, nom 1228 (on) 1225 (off) / 955, high 939 / 954, asrun 917 (on) 909 (off) / 828 C. The shadow dwell-only autotune (relay step skipped) ends the same way as the relay autotune at cone 6 in every bracket, and at the default level gives SKIPPED x3 for nom (0.0182 / 4004, 0.0066 / 14703, 0.0198 / 3873) and nothing for low (refused, not soaked) and asrun with no sensor (guard 1). Reviewer cross-check at a kiln maximum of 1300 C (one row, not stored): nom cone 6 sensor on DONE 13 h 49 min, run flags 0x8C (test_stop), REFUSED [refused_test_stop], no trip; at 1355 C the same row is the NOT DONE engine abort above, so the cone 6 outcome of nom is not stable against a 55 C change of the kiln maximum.
 
-### Autotune at the default level (910 C), used for the gains of the firing rows (3 zones, sensor on = off)
-| Bracket | End | Run flags | Zone results (flags) | Stored gains Kp / Ti (s) per zone |
-|---|---|---|---|---|
-| low, relay | DONE 15 h 02 min | cp_unconverged, cp_no_curve, climb_done, dwell_done, not_soaked, relay_done | all three REFUSED [secant_k, gains_out_of_bounds, conservative, low_confidence] | none |
-| low, dwell-only | DONE 14 h 37 min | ... dwell_done, not_soaked | all three REFUSED [refused_not_soaked] | none |
-| nom, relay | DONE 13 h 35 min, "relay measured: four settled cycles" | cp_unconverged, cp_no_curve, climb_done, dwell_done, relay_done | bottom REFUSED and top REFUSED [secant_k, gains_out_of_bounds, conservative, low_confidence (top also two_point)], mid FULL | mid 0.0358 / 342 only |
-| nom, dwell-only | DONE 13 h 03 min | cp_unconverged, cp_no_curve, climb_done, dwell_done | all three SKIPPED [tangent_l (top also two_point)] | 0.0181 / 3789, 0.0063 / 14426, 0.0194 / 3759 (**used for the nom firing**) |
-| high, relay | DONE 14 h 22 min, relay not run | cp_unconverged, cp_no_curve, climb_done, dwell_done, relay_skipped | all three SKIPPED [tangent_l] | 0.0188 / 3661, 0.0063 / 15005, 0.0211 / 3382 (**used for the high firing**, it is the relay-skipped dwell result) |
-| asrun | NOT DONE 7 h 46 min, T_test 806 C | cp_unconverged, cp_no_curve, hr_fired | none | none (guard 1, ESP zone 2, rose -1.01 C in 5 min at 800.3 C; true 805 / 817 / 803 C) |
-
-### Cone 6 firing (3 zones, h10, real executor)
-| Bracket | Sensor | Gains | End | Cone error | Peak sensor node / ware (C) | Trips (true sensor node then) |
+### Cone 6 firing (h10 through the real profile executor)
+| Bracket | Sensor | Gains | End | Cone error bottom / mid / top | Peak sensor node / ware (C) | Trips |
 |---|---|---|---|---|---|---|
-| low | on, off | none in any variant | NOT RUN | | | |
-| nom | on | dwell-only set of the default level autotune | finished 16 h 47 min | +0.11 / +0.16 / -0.69 | 1192 / 1193 / 1178 and ware 1192 / 1192 / 1178 | none |
-| nom | off | same | finished 16 h 47 min | identical | identical | none |
-| high | on | default level relay-skipped dwell result | finished 14 h 52 min (ran out of schedule short) | -5.11 / -5.18 / -6.45 | 1117 / 1121 / 1099 and ware 1117 / 1120 / 1099 | none |
-| high | off | same | FAULTED, aborted 13 h 25 min | -6.68 / -6.86 / -7.97 | 1094 / 1093 / 1076 and ware 1093 / 1091 / 1075 | guard 1 "heating failed" on all three zones at 48327 s (13 h 25 min): rose 2.25 C in 15 min (needed 2.25 C); true 1093 / 1089 / 1075 C |
-| asrun | on, off | none in any variant | NOT RUN | | | |
+| nom | on | **what-if, ATBOUND**: shadow dwell-only set of the default level autotune (result kinds SKIPPED x3) | finished 16 h 13 min | -0.10 / -0.02 / -0.91 | 1192 / 1193 / 1178 and ware 1192 / 1192 / 1178 | none |
+| nom | off | **what-if, ATBOUND** (same set) | FAULTED, aborted 10 h 34 min | -7.23 / -7.18 / -7.81 | 1098 / 1099 / 1091 and ware 1097 / 1097 / 1091 | guard 1 "heating failed" on all three zones at 38066 s (10 h 34 min): rose 2.48 C in 15 min (need 7.50 C); true sensor node 1097 / 1096 / 1091 C |
+| high | on | **storable**: default level autotune (SKIPPED x3, relay skipped by the engine) | finished 14 h 46 min (short) | -5.01 / -5.04 / -6.34 | 1120 / 1124 / 1101 and ware 1119 / 1123 / 1101 | none |
+| high | off | **storable** (same set) | FAULTED, aborted 13 h 35 min | -6.32 / -6.48 / -7.62 | 1098 / 1098 / 1080 and ware 1098 / 1096 / 1079 | guard 1 "heating failed" on all three zones at 48878 s (13 h 35 min): rose 2.09 C in 15 min (need 2.25 C); true 1098 / 1093 / 1079 C |
+| asrun | on | **storable**: default level autotune (SKIPPED x3, T_test 805 C) | finished 14 h 19 min, the schedule ran out (about 910 C) | -22.40 / -22.81 / -25.07 | 910 / 917 / 883 and ware 909 / 914 / 883 | none |
+| low (on, off), asrun (off) | | no autotune of the bracket returned gains in any variant | NOT RUN | | | |
+No candle rows were run in round 6a.
 
-### One-zone kiln (nom and asrun; the 3-zone plant with one duty on all three elements, run on the mid thermocouple)
-| Bracket | Sensor | Level | End | Result | Trip |
-|---|---|---|---|---|---|
-| nom | on | cone 6 | DONE 8 h 16 min, T_test 903 C, peak 924 C, flag reach_stop | REFUSED [refused_reach_stop] | none |
-| nom | on | default | DONE 5 h 20 min, T_test 674 C, peak 692 C, reach_stop | REFUSED [refused_reach_stop] | none |
-| nom | off | cone 6 and default | NOT DONE 1 h 16 min, peak 106 C | none | guard 3 "runaway", ESP zone 2, at 4539 s: heat commanded off 466 s, rose 11.1 C (1.48 C/min), reading 106.6 C; true 102 / 125 / 130 C |
-| asrun | on | cone 6 | NOT DONE 6 h 47 min, peak 779 C | none | guard 1, ESP zone 2: rose 0.94 C in 5 min at 747.4 C; true 752 / 783 / 754 C |
-| asrun | on | default | DONE 5 h 16 min, T_test 668 C, peak 691 C, reach_stop | REFUSED [refused_reach_stop] | none |
-| asrun | off | cone 6 and default | NOT DONE 1 h 16 min, peak 106 C | none | the same guard 3 trip as nom, same second |
+### What the rows say, separated
+**(a) Today's firmware on this plant, with current sensors (sensor on).**
+- No bracket stores a cone 6 level result: low and asrun end DONE with REFUSED (reach stop), nom ends in an engine abort at 14 h 17 min (no trip), and high lowers T_test to 931 C and is refused (not soaked). Nothing ends in a guard trip. *Extrapolation above 600 C.*
+- At the default level (948.5 C) only high and asrun store gains for all three zones (both because the engine itself skips the relay); nom stores the MID zone only (bottom and top are withheld by the over-fire bounds, **ATBOUND**) and low stores nothing. *Extrapolation above 600 C. For ATBOUND: the measured relay period Tu 117 s is about 1.95 heater windows (60 s); that rests on the face capacity (a fixed prior, not fitted), so the width of the period is not established.*
+- A cone 6 firing on the storable gains: high finishes 5.0 to 6.3 cones short in 14 h 46 min; asrun finishes about 23 cones short (it reaches only about 910 C) in 14 h 19 min. Neither trips.
 
-No one-zone autotune stores gains, so no one-zone firing was run (NOT RUN, stated). The candle rows were not repeated in round 5b. The round 4 candle rows are withdrawn.
+**(b) Without current sensors (sensor off).**
+- The cone 6 autotune of nom and asrun ends in a guard 1 "heating failed" trip (nom at 13 h 22 min at a true 1218 / 1226 / 1207 C; asrun at 8 h 59 min at 907 C; at the default level asrun trips at 7 h 46 min at 805 C): a kiln without sensors cannot finish this autotune on these plants. *Extrapolation above 600 C.*
+- A firing on the storable high gains faults on guard 1 at 13 h 35 min, 6.3 to 7.6 cones short (with sensors the same firing finishes without a trip).
 
-### Rows not done
-Candle rows (3 zones and 1 zone, all brackets); firing rows for low, asrun and both one-zone brackets (no gains exist for them, see above). The autotune per-zone peaks (sensor node and ware) are not logged for the autotune rows.
+**(c) What-ifs (not what today's firmware does).**
+- nom with the shadow dwell-only set (ATBOUND): the firing finishes cone 6 within 0.91 cone (top short) in 16 h 13 min with sensors, and faults on guard 1 at 10 h 34 min without. A fix of ATBOUND (fall back to the valid dwell-only set when the relay result is withheld) would let nom fire; today's firmware cannot.
 
-### Firmware weaknesses re-checked on these rows
-- **ATBOUND (relay result over `az_res_bound` withheld, no fall-back to the valid dwell-only set; relay-period skip did not fire): REPRODUCED.** nom, default level, relay run, sensor on and off: relay done (four settled cycles), measured period Tu 118 s = 1.97 heater windows of 60 s, bottom and top REFUSED with `gains_out_of_bounds` (flags secant_k, conservative, low_confidence), only the mid zone FULL (Kp 0.0358, Ti 342 s), no `relay_window` flag. The dwell-only set of the same plant (SKIPPED, 0.0181 / 3789 and 0.0194 / 3759 for the same zones) is valid and fired cone 6 at +0.11 / +0.16 / -0.69 cone with no trip, so a fall-back would have worked. low, default, relay: Tu 138 s = 2.3 windows, all three REFUSED with `gains_out_of_bounds`, and the dwell-only set is also refused (not soaked), so there is nothing to fall back to. The skip threshold is on the PREDICTED period (under 2.4 windows); the measured 1.97 and 2.3 windows show the prediction did not catch these.
-- **G4LEAD (guard 4 faults a cone 6 firing when the ramp lock holds and lead back-off starves the slow top zone): NOT REPRODUCED on nom (both sensor settings, no trip, the top zone -0.69 cone short) and CHANGED on high.** high with a sensor: the firing runs the whole schedule and finishes 5.1 to 6.5 cones short with no trip (no guard 4); high without a sensor: faulted at 13 h 25 min by guard 1 "heating failed" on all zones at a true 1093 / 1089 / 1075 C, not by guard 4. low and asrun have no gains and could not be tried; the ramp lock state was not logged, so this does not say the cause of round 4's guard 4 is gone, only that these gains and this plant do not reach it.
-- **ONEZ-G3 (one zone, no current sensor, guard 3's rate path cannot cover a 15 minute tube lag): REPRODUCED.** nom and asrun, one zone, sensor off, cone 6 and default level: guard 3 at 1 h 16 min (4539 s), reading 106.6 C, heat commanded off 466 s, rose 11.1 C at 1.48 C/min; the true sensor nodes were 102 / 125 / 130 C. With the sensor on, no trip in either bracket (nom runs to 8 h 16 min).
-- **One-zone autotune with a sensor ended with REACH_STOP (nom, cone 6 level: 8 h 16 min, T_test 903 C, peak 924 C; default level: 5 h 20 min at 674 C):** the stop is `azg_pinned` in the checkpoint HOLD phase (`drivers/control/autotune_engine_allzones_guard.c:118-126, 204-211`): window mean duty at least 0.95, 10 min slope under 0.05 C/min, reading more than `AZ_BAND_C` under T_cp, sustained 10 min; the message is "zone 3: element weak or dead, or at its reachable maximum" (`autotune_engine_allzones.c:1424`). At 29730 s the harness's duty columns show the engine's zone at duty 1.00 while the control zones of the plant ran at 0.60, with its reading at 903.1 C flat (about 0 C/min) against a setpoint of 918.8 C while the other two readings were 924.0 C. So the rule fired on a zone that is a full 20 C under its neighbours with the plant's heat set by another zone's duty: in this one-zone mapping on the three-zone plant the tuned zone's commanded duty is not what heats the plant. This looks like a harness mapping artefact of the one-zone variant (the tuned engine zone is not the zone that drives the elements), not a verdict on a real one-zone kiln. It was not isolated further; the firmware was not changed.
+**Firmware findings as they stand (all rest on extrapolation above 600 C):**
+1. *No cone 6 level result on any bracket with the wizard settings.* The engine ends REFUSED or aborts (with sensors) or trips guard 1 (without). The first two are the engine's own refusals, not a defect proven by this plant.
+2. *ATBOUND reproduced on nom (sensor on and off):* relay done, Tu about 1.95 heater windows (rests on the face capacity, a fixed prior that was not fitted), bottom and top REFUSED by `gains_out_of_bounds`, mid FULL; the valid dwell-only set exists but is a shadow value that the firmware never uses; the relay-period skip (under 2.4 heater windows predicted) did not fire.
+3. *The no-sensor guard 1 trip:* a kiln without current sensors trips guard 1 at the top of the cone 6 climb (1217.7 C nom, 879.1 C asrun) and in a firing of the storable high gains (13 h 35 min), where the same row with sensors does not.
 
-### What the rows predict for the real kiln
-These are sim predictions bracketed by low / nom / high / asrun; everything above about 675 C is extrapolation.
-- At the cone 6 level the wizard-settings autotune completes with gains in NO bracket: low and high end with refused results (reach stop with the budget lowered; not soaked), nom and asrun end NOT DONE by guard 1 at the climb. A kiln that behaves like any of these brackets will not store a cone 6 level result.
-- At the default level (910 C) only nom and high give usable gains (nom: dwell-only because the relay result is withheld, ATBOUND; high: the relay is skipped); low gives none; asrun does not finish.
-- A cone 6 firing on those gains: nom finishes cone 6 within 0.7 cone but takes 16 h 47 min; high does not reach cone 6 (5 to 6.5 cones short, with a sensor), or faults by guard 1 (without).
-- One-zone kilns: without a current sensor the autotune ends by a false guard 3 trip at about 107 C; with a sensor it ends by reach stop or guard 1 (and see the harness caveat above).
+## Round 6a changes to the rows (Opus review 2)
+One-zone rows and ONEZ-G3 withdrawn (harness artefact: see "Limits for test authors"); sensor-on autotune rows re-run with the guard 1 relief; kiln maximum 1355 C; gains labels by the result kind returned (round 5b labelled the high firing gains "relay-checked" although the relay was skipped); the TRIP line prints the true sensor node at the end of the line so `RUN-FAULT: (.*)` scripts under `docs/sim/data/` keep matching.
 
 ## Logger fix (2026-12-24)
 `kiln_run_logger.py` wrote `z{i}_amps` from CT channel i. The device maps CT channel to zone through `ct_channel_map` (zone list [2,1,3]: CT0 is mid, CT1 is top, CT2 is bottom),
@@ -152,22 +143,23 @@ so the log's per-zone amps were wrong. It now writes `z{i}_zone_amps` through th
 the fit takes the corrected currents from `final_params.json`.
 
 ## Limits
-- Nothing above about 675 C was observed (the fit's data about 600 C). The brackets span the unknown; the rows do not say which one is right.
+- Nothing above about 600 C was observed (the hottest reading in the log is 598.0 C; the run was stopped by order). The brackets span the unknown; the rows do not say which one is right.
 - Voltage 240 V is assumed; the firebrick data are catalogue values.
 - The hold-energy total is 0.57 against the 0.7 to 1.4 target: NOT MET; the mid zone's zero hold duty is a plant artefact.
 - The heat-only hold-out FAILS its limit (13.7 / 23.0 / 22.5 C RMS against 6 / 13 C).
-- Round 4 does not model moisture, so the first-hour behaviour of a damp kiln is not covered.
-- The 1-zone plant is the three-zone plant with one duty driving all three elements and the control zone reading the middle thermocouple.
+- The plant does not model moisture, so the first-hour behaviour of a damp kiln is not covered.
+- **This package has NO valid one-zone variant.** The old one-zone mapping kept three engine zones (`zone_count` 3, only `duty_follow_zone0` set), so the engine ran three loops, zone 2 read the top thermocouple and drove nothing, and guard 3 and REACH_STOP judged a disconnected zone. All one-zone rows and the ONEZ-G3 finding are withdrawn; the rows driver and the ownerkiln preset refuse a one-zone request. A true one-zone plant (one engine and executor zone, one thermocouple, one duty driving all elements) is the follow-up **ONEZ-PLANT** (not built).
 
 ## Limits for test authors
 What a test or a study MAY conclude from this plant:
-- the ORDER of the zones (which zone lags, which leads, bottom and mid against the top);
-- lag-driven behaviour up to about 675 C (first responses, tube lag, the climb of the zones against each other, guard 1 / 3 timing that depends on lag);
-- how sensitive a guard's timing or a rule is across the four brackets (a result that changes between low, nom, high and asrun is a sensitivity, a result that does not is robust to the unknown above 675 C).
+- the ORDER of the zones in the logged near-full-power heat-up (which zone lags, which leads) and nothing about zone interaction under unequal duty (not validated, see above);
+- lag-driven behaviour up to about 600 C (first responses, tube lag, guard 1 / 3 timing that depends on lag);
+- how sensitive a guard's timing or a rule is to the two things the brackets vary (growth of infiltration and opening loss, brick loss). A result that does not change between brackets is insensitive to those two, not shown to be robust: internal mass, zone coupling, voltage and a sealed lower base are not varied.
 
 What it MAY NOT conclude:
-- the ABSOLUTE reach (which temperature the real kiln gets to, or whether it gets to cone 6): the brackets disagree by hundreds of degrees (reach 1038 to 1480 C), and none is known to be right;
-- a cone accuracy claim (cone error, over- or under-fire in cones) at the level of a firing above about 675 C;
+- the ABSOLUTE reach (which temperature the real kiln gets to, or whether it gets to cone 6): the brackets disagree by hundreds of degrees (reach 1038 to 1480 C); "cone 6 reachable on low, nom and high" is true by construction;
+- a cone accuracy claim (cone error, over- or under-fire in cones) at the level of a firing above about 600 C;
 - the hold duty of the mid zone, or any hold-energy, hold-duty or cost figure (total ratio 0.57 of the wanted 0.7 to 1.4: NOT MET; mid zone zero is an artefact);
 - anything that depends on ONE bracket only: a finding that holds in nom but not in low, high and asrun is a finding about that bracket's extrapolation, not about the kiln;
-- the one-zone rows as a statement about a real one-zone kiln (the one-zone variant is the three-zone plant with one duty on all three elements; its REACH_STOP at 903 C looks like a harness mapping artefact, see the rows section).
+- anything about a one-zone kiln: this package has no valid one-zone variant (ONEZ-PLANT, follow-up);
+- what the firmware does with the shadow dwell-only set: that is a what-if for an ATBOUND fix.
