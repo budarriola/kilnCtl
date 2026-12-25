@@ -1736,6 +1736,40 @@ static AZ_NOINLINE void az_res_full(az_ws_t *w, bool secant)
     }
 }
 
+/* ATBOUND, rule FB (relay fall-back). In plain words: the relay measured the loop, but at least one zone's relay gains are outside the safe range (the
+ * over-fire bounds) and so that zone is REFUSED. When the hold (dwell) soaked, the hold alone still gives a gentler set for every zone (the no-relay SIMC set).
+ * Then ALL zones are rebuilt together from the hold alone: kind SKIPPED, each zone flagged RELAY_FALLBACK, and the run flagged RELAY_SKIPPED so the result is
+ * SAVEABLE ON REQUEST (the owner presses Save; never automatic). Zones are never mixed (no relay-tuned zone beside hold-only zones): Accept is all or nothing
+ * and the relay is one measurement for the whole kiln. When the hold did not soak, the relay alone stood behind the result and nothing changes (refused).
+ * When the hold-only set refuses any zone itself (no dead time, loop too weak, out of bounds), the original relay result is kept untouched. Only called after a
+ * valid relay fit (az_res_full). The relay's own Ku and Tu stay in the result (information). */
+static AZ_NOINLINE void az_res_fallback(az_ws_t *w, uint32_t extra)
+{
+    if (w->flags & AUTOTUNE_AZ_FLAG_NOT_SOAKED) return;
+    bool any_bounds = false;
+    for (uint8_t k = 0; k < w->nz; k++)
+        if (w->rs[k].kind == AUTOTUNE_AZ_RES_REFUSED && (w->rs[k].flags & AUTOTUNE_AZ_RF_BOUNDS)) any_bounds = true;
+    if (!any_bounds) return;
+    az_result_t keep[AAZ_MAX_ZONES];
+    memcpy(keep, w->rs, sizeof(keep));
+    bool ok = true;
+    for (uint8_t k = 0; k < w->nz; k++) {
+        const float lm = keep[k].l_meas_s;
+        az_res_clear(&w->rs[k], w->zi[k]);
+        w->rs[k].l_meas_s = lm;
+        w->rs[k].kind = AUTOTUNE_AZ_RES_SKIPPED;
+        az_res_simc(w, k, extra | AUTOTUNE_AZ_RF_RELAY_FALLBACK);
+        if (w->rs[k].kind != AUTOTUNE_AZ_RES_SKIPPED) ok = false;
+        w->rs[k].ku = (float)w->rs_ku;
+        w->rs[k].tu_s = (float)w->rs_tu;
+    }
+    if (!ok) {
+        memcpy(w->rs, keep, sizeof(keep));
+        return;
+    }
+    w->flags |= AUTOTUNE_AZ_FLAG_RELAY_SKIPPED; /* no relay result is used for the gains (RELAY_DONE stays set): saveable on request */
+}
+
 void az_result_build(az_ws_t *w, bool ok_result)
 {
     AZ_OUTSIDE_LOCK("result");
@@ -1768,6 +1802,7 @@ void az_result_build(az_ws_t *w, bool ok_result)
     if (relay_done) {
         if (az_res_relay_fit(w, &secant)) {
             az_res_full(w, secant);
+            az_res_fallback(w, extra);
             return;
         }
         extra |= AUTOTUNE_AZ_RF_NO_RELAY_FIT;

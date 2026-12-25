@@ -13320,6 +13320,75 @@ static void test_e3p_result(void)
         c->t_amb_c = -1.0e6f; /* a span so wide that every kp over-fires */
         az_result_build(c, true);
         TEST_CHECK(c->rs[0].kind == AUTOTUNE_AZ_RES_REFUSED && (c->rs[0].flags & AUTOTUNE_AZ_RF_BOUNDS) != 0u && e3p_gains_nan(&c->rs[0]) && isfinite(c->rs[0].ku), "TL gains over the bound: withheld and flagged BOUNDS, not clamped");
+        {   /* ATBOUND rule FB: the relay gains of some zone out of bounds (soaked dwell): ALL zones become the hold-only (SIMC) set, SKIPPED, flagged, saveable on request */
+            const uint32_t fbf = AUTOTUNE_AZ_RF_RELAY_FALLBACK;
+            az_ws_t *f = e3p_copy(snap);
+            e3p_synth_relay(f, K, tau, L, 0.54, 0.1, 1.0);
+            f->flags &= ~(AUTOTUNE_AZ_FLAG_NOT_SOAKED | AUTOTUNE_AZ_FLAG_RELAY_SKIPPED);
+            f->flags |= AUTOTUNE_AZ_FLAG_RELAY_DONE | AUTOTUNE_AZ_FLAG_DWELL_DONE;
+            const uint32_t run0 = f->flags;
+            az_result_build(f, true);
+            az_result_t base[3];
+            memcpy(base, f->rs, sizeof(base));
+            bool in_ok = f->flags == run0 && !autotune_az_flags_save_on_request(f->flags);
+            for (int z = 0; z < 3; z++) in_ok = in_ok && f->rs[z].kind == AUTOTUNE_AZ_RES_FULL && (f->rs[z].flags & fbf) == 0u;
+            TEST_CHECK(in_ok, "FB: all zones in bounds: FULL x3, no relay_fallback flag, the run flags untouched (the result is today's)");
+            /* only zone 2 out of bounds: its heater weight is ten times the others', so its Tyreus-Luyben Kp x span is over the bound; the SIMC set does not read the weight */
+            e3p_synth_relay(f, K, tau, L, 0.54, 0.1, 1.0);
+            f->flags = run0;
+            const double w2 = f->dw_w[2];
+            f->dw_w[2] = w2 * 10.0;
+            az_result_build(f, true);
+            printf("  FB zone 2 weight x10: kind %u %u %u flags %x %x %x kp %.5f %.5f %.5f run %x\n", (unsigned)f->rs[0].kind, (unsigned)f->rs[1].kind, (unsigned)f->rs[2].kind, (unsigned)f->rs[0].flags, (unsigned)f->rs[1].flags, (unsigned)f->rs[2].flags,
+                   (double)f->rs[0].kp, (double)f->rs[1].kp, (double)f->rs[2].kp, (unsigned)f->flags);
+            bool fb_ok = (f->flags & AUTOTUNE_AZ_FLAG_RELAY_SKIPPED) != 0u && (f->flags & AUTOTUNE_AZ_FLAG_RELAY_DONE) != 0u && autotune_az_flags_save_on_request(f->flags) && autotune_az_flags_accept_ok(f->flags);
+            for (int z = 0; z < 3; z++) {
+                const az_result_t *r = &f->rs[z];
+                fb_ok = fb_ok && r->kind == AUTOTUNE_AZ_RES_SKIPPED && (r->flags & fbf) != 0u && (r->flags & (AUTOTUNE_AZ_RF_BOUNDS | AUTOTUNE_AZ_RF_KP_CLAMPED)) == 0u && isfinite(r->kp) && r->kp > 0.0f && isfinite(r->ti_s) && r->ti_s > 0.0f &&
+                        isfinite(r->ku) && isfinite(r->tu_s) && r->zone == (uint8_t)z;
+            }
+            TEST_CHECK(fb_ok, "FB: zone 2 out of bounds: every zone SKIPPED with gains and relay_fallback, the run RELAY_SKIPPED + RELAY_DONE, saveable on request and accept-ok (never automatic)");
+            /* the fall-back gains are the no-relay result of the same data */
+            az_ws_t *g = e3p_copy(f);
+            g->flags = (run0 & ~AUTOTUNE_AZ_FLAG_RELAY_DONE) | AUTOTUNE_AZ_FLAG_RELAY_SKIPPED;
+            g->dw_w[2] = w2 * 10.0;
+            az_result_build(g, true);
+            bool same = true;
+            for (int z = 0; z < 3; z++) same = same && g->rs[z].kind == AUTOTUNE_AZ_RES_SKIPPED && fabs((double)f->rs[z].kp - (double)g->rs[z].kp) <= 1e-6 * fabs((double)g->rs[z].kp) && fabs((double)f->rs[z].ti_s - (double)g->rs[z].ti_s) <= 1e-6 * fabs((double)g->rs[z].ti_s);
+            TEST_CHECK(same, "FB: the fall-back gains equal the no-relay (hold-only) result of the same data, relative 1e-6");
+            free(g);
+            /* only zone 0 out of bounds also triggers (any zone, not zone 2 only) */
+            e3p_synth_relay(f, K, tau, L, 0.54, 0.1, 1.0);
+            f->flags = run0;
+            f->dw_w[2] = w2;
+            f->dw_w[0] = w2 * 10.0;
+            az_result_build(f, true);
+            TEST_CHECK(f->rs[0].kind == AUTOTUNE_AZ_RES_SKIPPED && f->rs[1].kind == AUTOTUNE_AZ_RES_SKIPPED && f->rs[2].kind == AUTOTUNE_AZ_RES_SKIPPED && (f->rs[1].flags & fbf) != 0u, "FB: a zone 0 out of bounds triggers the same fall-back for all zones");
+            /* the dwell did not soak: the relay alone stood behind the result, the zone stays refused, the other zones keep their relay result, no fall-back */
+            e3p_synth_relay(f, K, tau, L, 0.54, 0.1, 1.0);
+            f->flags = run0 | AUTOTUNE_AZ_FLAG_NOT_SOAKED;
+            f->dw_w[0] = w2;
+            f->dw_w[2] = w2 * 10.0;
+            az_result_build(f, true);
+            TEST_CHECK(f->rs[2].kind == AUTOTUNE_AZ_RES_REFUSED && (f->rs[2].flags & AUTOTUNE_AZ_RF_BOUNDS) != 0u && f->rs[0].kind == AUTOTUNE_AZ_RES_FULL && f->rs[1].kind == AUTOTUNE_AZ_RES_FULL &&
+                           ((f->rs[0].flags | f->rs[1].flags | f->rs[2].flags) & fbf) == 0u && (f->flags & AUTOTUNE_AZ_FLAG_RELAY_SKIPPED) == 0u,
+                       "FB: not soaked, zone 2 out of bounds: stays REFUSED (gains_out_of_bounds), no fall-back, no run flag, the relay zones keep their result");
+            /* a zone refused for another reason (a reach stop ends the run before any result) never triggers it */
+            e3p_synth_relay(f, K, tau, L, 0.54, 0.1, 1.0);
+            f->flags = run0 | AUTOTUNE_AZ_FLAG_REACH_STOP;
+            az_result_build(f, true);
+            TEST_CHECK(f->rs[0].kind == AUTOTUNE_AZ_RES_REFUSED && (f->rs[0].flags & AUTOTUNE_AZ_RF_REF_REACH) != 0u && ((f->rs[0].flags | f->rs[1].flags | f->rs[2].flags) & fbf) == 0u && (f->flags & AUTOTUNE_AZ_FLAG_RELAY_SKIPPED) == 0u,
+                       "FB: a zone refused for another reason (reach stop) never triggers the fall-back");
+            /* the hold-only set is refused too (every kp over the bound): the relay result stays as it was, never a mix */
+            e3p_synth_relay(f, K, tau, L, 0.54, 0.1, 1.0);
+            f->flags = run0;
+            f->dw_w[2] = w2;
+            f->t_amb_c = -1.0e6f;
+            az_result_build(f, true);
+            TEST_CHECK(f->rs[0].kind == AUTOTUNE_AZ_RES_REFUSED && (f->rs[0].flags & AUTOTUNE_AZ_RF_BOUNDS) != 0u && ((f->rs[0].flags | f->rs[1].flags | f->rs[2].flags) & fbf) == 0u && (f->flags & AUTOTUNE_AZ_FLAG_RELAY_SKIPPED) == 0u,
+                       "FB: when the hold-only set is refused as well, the relay result (refused, gains_out_of_bounds) is kept and the run is not flagged");
+            free(f);
+        }
     }
     free(c);
     c = e3p_copy(snap);
