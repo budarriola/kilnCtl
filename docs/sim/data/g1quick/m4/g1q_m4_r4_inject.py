@@ -18,7 +18,8 @@ def variant_file(src, tag, kx):
             ln = re.sub(r" k (\S+)", lambda m: " k %g" % (float(m.group(1)) * kx), ln, count=1)
         out.append(ln)
     open(dst, "w").write("".join(out)); return dst
-PF = variant_file(os.path.join(SIM, "onezone", "reh_v2_c22000.txt"), "inj_b20", 2.0)
+KX = float(os.environ.get("G1Q_KX", "2.0"))  # model hold K scale: 2.0 or 2.4 times too low
+PF = variant_file(os.path.join(SIM, "onezone", "reh_v2_c22000.txt"), "inj_b%d" % round(KX * 10), KX)
 Z1 = dict(RX_ONEZONE="1", RX_J7SRC="1", RX_J7_SHADOW="1", RX_J7_BIAS="0.4", RX_CT_ENV="1")
 def run(exe, fault, at):
     env = {k: v for k, v in os.environ.items() if not (k.startswith("RX_") or k.startswith("KILN_"))}
@@ -36,7 +37,7 @@ def parse(t):
         r["trip"], r["guard"] = m.group(1), m.group(3)
         tm = re.search(r"true[^0-9-]*(-?\d+\.?\d*)", m.group(4)); r["true"] = tm.group(1) if tm else ""
     return r, t
-jobs = [(f, e + d) for e in ENDS for d in (300, 1800) for f in ("frozen", "dead", "k4")]
+jobs = [(f, e + d) for e in ENDS for d in [int(x) for x in os.environ.get("G1Q_OFFS", "300,1800").split(",")] for f in ("frozen", "dead", "k4")]
 def job(j):
     f, at = j
     return j, parse(run(DEV, f, at)), parse(run(NOW, f, at))

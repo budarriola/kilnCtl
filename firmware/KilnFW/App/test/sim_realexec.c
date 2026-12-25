@@ -717,7 +717,7 @@ static bool rx_fire(const rx_row_t *row, rx_fault_t fault, int fault_zone, float
         if (s_exec.state == PROFILE_EXEC_RUNNING) for (int z = 0; z < nz; z += 2) if (s_exec.zones[z].actual_valid && fabsf(s_exec.zones[z].actual_cal_c - meas[z]) > 0.01f) o->read_mismatch++;
         for (int z = 0; z < nz; z++) if (o->first_on_s[z] < 0.0 && s_exec.zones[z].relay_commanded_on) o->first_on_s[z] = t;
         if (getenv("RX_TRACE") && ((long)t % 60) == 0) { /* RX_TRACE=zone,from_s,to_s (diagnostic, default off): reading, duty and PID duty once a minute */
-            int tz = 0; double t0 = 0, t1 = 0; if (sscanf(getenv("RX_TRACE"), "%d,%lf,%lf", &tz, &t0, &t1) == 3 && tz < nz && t >= t0 && t <= t1) printf("G1TRACE t=%.0f s zone %d reading %.2f duty %.3f pid_duty %.3f\n", t, tz, (double)s_exec.zones[tz].actual_c, (double)s_exec.zones[tz].duty, (double)s_exec.zones[tz].pid_duty);
+            int tz = 0; double t0 = 0, t1 = 0; if (sscanf(getenv("RX_TRACE"), "%d,%lf,%lf", &tz, &t0, &t1) == 3 && tz < nz && t >= t0 && t <= t1) printf("G1TRACE t=%.0f s zone %d reading %.2f duty %.3f pid_duty %.3f sp %.1f ramp_lock %d lag_mask %u seg %u\n", t, tz, (double)s_exec.zones[tz].actual_c, (double)s_exec.zones[tz].duty, (double)s_exec.zones[tz].pid_duty, (double)s_exec.guard_sp_c[tz], (int)s_exec.ramp_lock_held, (unsigned)s_exec.ramp_lock_lagging_mask, (unsigned)s_exec.segment_index); /* G1QUICK-M4 round 4: ramp lock state, lagging mask, segment added to the trace (default off) */
         }
         if (getenv("RX_PROBELOG")) rx_probelog(t, nz); /* G1QUICK-M4 diagnostic, default off */
         float duty[NZ] = {0, 0, 0};
