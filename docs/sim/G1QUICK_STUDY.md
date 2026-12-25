@@ -270,3 +270,13 @@ Windows of 900 s, avg duty 0.46 to 0.52, model hold 0.19 to 0.24 (ratio 2.2 to 2
 
 ### 10e. Verdict
 No k meets the rule: k = 1.25 trips a healthy firing; k = 1.5 and 2.0 move 6 tube pins, two of them later by more than 5 % (tube tau(T) 300 C), and leave the 1150 C row unchanged. Per the rule no weaker variant was built; no code changed on this branch. Not tried: a window-phase fix for the later tube tau(T) rows (an extra judging window started at the first below-rail demand), and a hold model bound by the closed-loop measured hold duty.
+
+## 11. G1QUICK-M3 (M2 plus an error condition E_min and a cap on the required climb): not adopted
+
+Scratch patch `data/g1quick/g1q_m3_scratch_not_adopted.patch.txt` (adds `KILN_G1Q_EMIN`, `KILN_G1Q_PHASE` injection-delay switch, per-window minimum error, cap at start error minus the arrival band). Data `data/g1quick/m2/blind_k*_e*.csv`. Four variants: k = 1.25 or 2.0, E_min = 15 or 20 C.
+
+- Default tube study (305 checks): 0 failed and 0 lines changed for all four variants. The error condition removes every pin move of M2, including both later rows.
+- Blind rows, 300 C ramp, own QUICK gains, CT off (time s / true field C; nominal in brackets): at E_min 15, k 1.25 and 2.0 identical: 3z bare 2032/406 (957), 3z tube0 1278/367 (1085), 3z tube tau(T) 1052/354 (1003), 3z fixed60 1295/369 (2081), 1z bare 1922/402 (900), 1z tube0 2142/415 (1074). Within +25 % and +15 C: 3 of 6 plants (tube0, tube tau(T), fixed60). At E_min 20: 3z bare 2032, tube0 2203, tube tau(T) 2005, fixed60 2208, 1z bare 1922, 1z tube0 2142: 1 of 6. Dev was 8463 to 10077 s, so all are far earlier than dev, but the rule needs 5 of 6.
+- Cause (not traced in a window print): the error condition must hold over the whole window, and a window that opens before the zone has fallen 15 C behind the setpoint is dropped, so the next window decides, one window length later (the same phase effect as in section 10).
+- sim_at_e3q, the injection-phase sweep, the 1150 C row and the step 4 sims were not run: the 300 C blind-row condition already fails for every variant, and the rule says stop. The 1150 C row is the last ramp to 1200 C with the reading frozen 50 C below the hold setpoint (ramp, error about 50 C), so E_min does not block it; its numbers were not tabulated for these variants.
+- Not tried: opening the below-rail window on the first tick the error passes E_min (instead of dropping the whole window), which is the obvious next variant.
