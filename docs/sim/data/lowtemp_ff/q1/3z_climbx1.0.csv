@@ -1,0 +1,7 @@
+level_c,rate_c_h,variant,minon_ms,rep,read_peak_over_level_20min,true_section_peak_over_level_20min,read_ge100_20min,section_ge100_20min,read_ge100_hold,section_ge100_hold,t_arr_s,steady_read_peak_over_level_last_hour,steady_section_peak_over_level_last_hour,ramp_read_over_setpoint_max
+90,60,base,10000,0,1.60,10.20,0,1,0,1,4890,-0.50,20.20,5.30
+90,60,base,10000,1,2.50,10.90,0,1,0,1,4790,-0.30,20.60,5.40
+90,60,base,10000,2,1.70,11.20,0,1,0,1,4690,-0.50,20.50,5.20
+90,150,base,10000,0,12.00,14.10,1,1,1,1,1960,0.10,19.50,14.10
+90,150,base,10000,1,11.40,12.90,1,1,1,1,1920,-0.20,19.80,13.70
+90,150,base,10000,2,10.50,11.50,1,1,1,1,1880,-0.10,19.30,13.00

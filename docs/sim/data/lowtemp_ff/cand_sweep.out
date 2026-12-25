@@ -1,0 +1,26 @@
+== A045
+level rate variant minon : mean/worst read peak, mean/worst true-section peak, n read>=100 (20min,hold), n section>=100 (20min,hold), mean arrival s, of reps ; last-hour mean read/section peak, mean ramp read-over-setpoint
+90 60 base 10000 : -0.37/-0.20  18.77/19.10  0,0 3,3  4790 of 3 ; 0.23/20.60  -0.10
+90 150 base 10000 : 0.20/0.40  31.20/31.40  0,0 3,3  1920 of 3 ; 0.27/21.03  -0.37
+120 60 base 10000 : 1.30/1.40  18.90/19.90  3,3 3,3  6590 of 3 ; 0.73/19.97  0.27
+120 150 base 10000 : 2.30/2.40  28.53/28.60  3,3 3,3  2640 of 3 ; 1.03/19.63  -0.37
+== A030
+row failed: ['90', '60', 'base', '10000', 1, 'NOARR']
+row failed: ['120', '60', 'base', '10000', 1, 'NOARR']
+level rate variant minon : mean/worst read peak, mean/worst true-section peak, n read>=100 (20min,hold), n section>=100 (20min,hold), mean arrival s, of reps ; last-hour mean read/section peak, mean ramp read-over-setpoint
+90 60 base 10000 : 0.70/0.80  21.85/22.60  0,0 2,2  4790 of 2 ; 0.50/20.80  -0.05
+90 150 base 10000 : 1.33/1.50  34.07/35.50  0,0 3,3  1920 of 3 ; 0.47/21.17  -0.37
+120 60 base 10000 : 2.50/2.50  19.90/21.70  2,2 2,2  6590 of 2 ; 1.25/20.55  -0.05
+120 150 base 10000 : 3.80/3.90  31.87/32.20  3,3 3,3  2640 of 3 ; 1.63/19.87  -0.37
+== C5e5
+level rate variant minon : mean/worst read peak, mean/worst true-section peak, n read>=100 (20min,hold), n section>=100 (20min,hold), mean arrival s, of reps ; last-hour mean read/section peak, mean ramp read-over-setpoint
+90 60 base 10000 : -3.07/-2.70  17.03/18.30  0,0 3,3  4790 of 3 ; -0.47/20.83  3.07
+90 150 base 10000 : 3.23/4.20  11.17/12.40  0,0 3,3  1920 of 3 ; -0.43/20.60  9.47
+120 60 base 10000 : -2.67/-2.50  16.07/16.80  3,3 3,3  6590 of 3 ; -0.23/19.57  3.07
+120 150 base 10000 : -2.73/-2.60  21.60/21.90  3,3 3,3  2640 of 3 ; -0.23/19.37  9.47
+== C2e4
+level rate variant minon : mean/worst read peak, mean/worst true-section peak, n read>=100 (20min,hold), n section>=100 (20min,hold), mean arrival s, of reps ; last-hour mean read/section peak, mean ramp read-over-setpoint
+90 60 base 10000 : -2.13/-2.10  17.70/19.10  0,0 3,3  4790 of 3 ; -0.43/20.57  1.83
+90 150 base 10000 : -3.03/-2.80  31.00/32.40  0,0 3,3  1920 of 3 ; -0.27/20.47  5.93
+120 60 base 10000 : -2.47/-2.40  17.00/17.70  3,3 3,3  6590 of 3 ; -0.23/19.30  1.83
+120 150 base 10000 : 1.63/1.90  11.20/13.90  3,3 3,3  2640 of 3 ; -0.33/19.33  5.93
