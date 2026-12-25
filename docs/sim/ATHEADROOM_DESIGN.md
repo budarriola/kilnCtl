@@ -183,6 +183,8 @@ own flag tables. One heavy run at a time.
 - Rows: nom at 947.7 C stated (the `nom_947` row) and low at 995 C stated (`low_995`): dwell start at least 1 h earlier than today; the result no worse (soaked or
   not, kinds); e3q and m1: settle times and T_test listed, no row's result kind worse, `sim_witness` unchanged.
 
+*P3: measured 2026-12-25, not adopted, see ATHEADROOM_P3.md.*
+
 **P4 rule HR-C.** Then **P5 rule HR-R** (it changes the checkpoint flow, so it lands last).
 - Unit tests for `aaz_headroom_common`: the nom window at 950 C (u 1.00 / 0.52 / 1.00, r 1.22 / 1.23 / 1.05 C/min, k' 0.087 / 0.087 / 0.099, u_cp 0.750 / 0.281 / 0.791)
   gives P >= 0.80 on the top zone; the nom window at 924 C (u 0.80 / 0.31 / 0.85) gives no judgement (no zone at the rail); a healthy window (u 0.6, r 2 C/min) gives

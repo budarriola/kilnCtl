@@ -1,0 +1,10 @@
+[
+ {"name":"band widened (x5)","file":"firmware/KilnFW/App/drivers/control/autotune_engine_allzones_fit.c","find":"fabsf(m - t_c) <= band && d > AZ_LOW_PIN_DUTY","replace":"fabsf(m - t_c) <= band * 5.0f && d > AZ_LOW_PIN_DUTY"},
+ {"name":"slope limit removed","file":"firmware/KilnFW/App/drivers/control/autotune_engine_allzones_fit.c","find":"if (!(fabs(slope_c_min) <= (double)AZ_PIN_SLOPE_C_MIN)) { /* NaN fails","replace":"if (0) { /* NaN fails"},
+ {"name":"upper duty rail removed","file":"firmware/KilnFW/App/drivers/control/autotune_engine_allzones_fit.c","find":"d > AZ_LOW_PIN_DUTY && d < (float)AAZ_SAT_DUTY;","replace":"d > AZ_LOW_PIN_DUTY;"},
+ {"name":"lower duty rail removed","file":"firmware/KilnFW/App/drivers/control/autotune_engine_allzones_fit.c","find":"d > AZ_LOW_PIN_DUTY && d < (float)AAZ_SAT_DUTY;","replace":"d < (float)AAZ_SAT_DUTY;"},
+ {"name":"timer never restarts","file":"firmware/KilnFW/App/drivers/control/autotune_engine_allzones_fit.c","find":"    if (!ok) {\n        w->ws_n = 0u;\n","replace":"    if (!ok) {\n"},
+ {"name":"flag always set","file":"firmware/KilnFW/App/drivers/control/autotune_engine_allzones.c","find":"        az_ws_wide_reset(w); /* the strict band path wins","replace":"        w->flags |= AUTOTUNE_AZ_FLAG_WIDE_SETTLE; /* the strict band path wins"},
+ {"name":"state not reset on a level lowering","file":"firmware/KilnFW/App/drivers/control/autotune_engine_allzones.c","find":"    az_ws_wide_reset(w); /* ATHEADROOM P3: paired with band_run (a level lowering enters here again) */\n","replace":""},
+ {"name":"state not reset on aux restart","file":"firmware/KilnFW/App/drivers/control/autotune_engine_allzones_fit.c","find":"    az_ws_wide_reset(w); /* ATHEADROOM P3: paired with band_run and dwell_n */\n","replace":""}
+]
