@@ -151,7 +151,7 @@ for (const tz of ['PST8PDT,M3.2.0/2:00,M11.1.0/2:00', 'PST8PDT,M3.2.0/2:00:00,M1
 }
 assert(win.kcTzWall('PST8PDT,M3.2.0/2:30,M11.1.0', D('2026-03-08T10:20:00Z')).off === 480 && win.kcTzWall('PST8PDT,M3.2.0/2:30,M11.1.0', D('2026-03-08T10:40:00Z')).off === 420, 'non-zero rule minutes are honoured (2:30 AM change)');
 // L4: malformed entries are no schedule
-r = win.kcRunCost(run({}), { default_price: 3000, entries: [null] }, now1, null, LA);
+try { r = win.kcRunCost(run({}), { default_price: 3000, entries: [null] }, now1, null, LA); } catch (e) { r = { hasRates: 'threw' }; }
 assert(r.hasRates === false && r.cost === null, 'null entry: treated as no schedule');
 
 console.log('\n' + passed + ' passed, ' + failed + ' failed');

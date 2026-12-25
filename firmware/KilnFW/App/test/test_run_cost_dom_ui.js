@@ -82,6 +82,13 @@ const runBody = (o) => Object.assign({ v: 1, state: 'running', source: 'measured
   p = await boot({ routes: { '/api/rates': () => resp(200, { v: 1, currency: '$', default_price: 3000, entries: [null] }), '/api/run_energy': () => resp(200, runBody({})) } });
   await p.tick(0);
   assert(/3\.1 kWh/.test(p.text()) && !/\$/.test(p.text()) && p.els.costRatesLink.hidden === false, 'malformed schedule: energy only, link: ' + p.text());
+  // L4: an answer that makes the pricing throw shows "Cost not available." and a later good answer still redraws
+  let q = 0;
+  p = await boot({ routes: { '/api/rates': () => resp(200, FLAT), '/api/run_energy': () => resp(200, ++q === 1 ? { state: 'running', get total_wh() { throw new Error('bad'); } } : runBody({})) } });
+  await p.tick(0);
+  assert(p.text() === 'Cost not available.', 'a throwing answer: not available, no crash');
+  await p.tick(31000);
+  assert(/So far: 3\.1 kWh/.test(p.text()), 'the card recovers on the next good answer');
   // M-a: nameplate_missing and zero energy show no money
   p = await boot({ routes: { '/api/rates': () => resp(200, FLAT), '/api/run_energy': () => resp(200, runBody({ source: 'estimated', nameplate_missing: true, elapsed_s: 3600, total_wh: 0, buckets: [0, 0, 0, 0] })) }, exec: { state: 'running', remaining_s: 36000 } });
   await p.tick(0);
