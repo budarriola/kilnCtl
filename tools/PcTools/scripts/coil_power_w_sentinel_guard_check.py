@@ -122,6 +122,14 @@ ALLOWED_FILES = {
     "firmware/KilnFW/App/drivers/control/profile_executor_internal.h",
     "firmware/KilnFW/App/test/sim_realexec.c",
     "firmware/KilnFW/App/test/test_profile_executor_prestart.c",
+    # 2026-12-24 (cost-e1, per-run energy): run_energy_feed.c feed_refresh_nameplates() reads the per-zone power through
+    # zones_config_get_coil_power_w() ONLY as the nameplate for the estimated (no trusted current sensor) energy figure. It honours
+    # the sentinel: run_energy_zone_nameplate_w() uses the own value only when it is finite and above 0 W; a 0.0f ("not overridden")
+    # falls back to an equal share of the whole-kiln nameplate (the rule zone_sweep_expected_coil_current_a() uses), and when that
+    # is unknown too the zone counts 0 Wh and the run is flagged NAMEPLATE_MISSING, so a 0.0f is never read as a real zero-watt
+    # coil without a flag. The figure is display and cost only: it never feeds a trip, a ratio check or the CT expected-current
+    # path. Reviewed by Opus three times (2026-12-24) and by the coordinator at landing: no new sentinel hazard.
+    "firmware/KilnFW/App/drivers/persist/run_energy_feed.c",
 }
 
 # The one file that actually consumes the value (does arithmetic with it,
