@@ -1,0 +1,17 @@
+AT-BUDGETDEAD kill rows: nom bracket, ownerkiln, cone 6 level 1222.2 (budget lowering to 1210.4 at 50400 s), sensors on.
+Zone index order of the plant (sim_kiln_presets.c ownerkiln_build: mass_share[0] = msb, harness prints 'bottom / middle / top'): index 0 = bottom, 1 = middle, 2 = top.
+The engine reason text numbers zones from 1 ('zone 3' = index 2 = top). Guard trips print the 0-based index.
+delay = seconds after the budget lowering; engine = old (75d9806a0 + harness) vs fix (HEAD). drop = level 1210.4 minus the named zone's reading at the end (C, positive = below the level).
+row | old end s | old kind, zone, drop | fix end s | fix kind, zone, drop
+kill bottom +120s | 50991 | guard trip: ESP zone 0 (bottom): G1 heating failed; 19.2 (reading at trip) || 50991 | guard trip: ESP zone 0 (bottom): G1 heating failed; 19.2 (reading at trip)
+kill middle +120s | 51121 | guard trip: ESP zone 2 (top): G1 heating failed; 12.5 (reading at trip) || 51121 | guard trip: ESP zone 2 (top): G1 heating failed; 12.5 (reading at trip)
+kill top +120s | 50790 | engine abort "zone 3 or a neighbour: element weak or dead, or TC out of place", zone 3 (top) | 4.9 (last 30 s sample) || 50790 | engine abort "zone 3 or a neighbour: element weak or dead, or TC out of place", zone 3 (top) | 4.9 (last 30 s sample)
+kill all +120s | 50770 | engine abort "zone 3 or a neighbour: element weak or dead, or TC out of place", zone 3 (top) | 4.3 (last 30 s sample) || 50770 | engine abort "zone 3 or a neighbour: element weak or dead, or TC out of place", zone 3 (top) | 4.3 (last 30 s sample)
+kill bottom +300s | 51111 | guard trip: ESP zone 0 (bottom): G1 heating failed; 18.5 (reading at trip) || 51111 | guard trip: ESP zone 0 (bottom): G1 heating failed; 18.5 (reading at trip)
+kill middle +300s | 51230 | engine abort "zone 3 or a neighbour: element weak or dead, or TC out of place", zone 3 (top) | 7.1 (last 30 s sample) || 51241 | guard trip: ESP zone 2 (top): G1 heating failed; 12.5 (reading at trip)
+kill top +300s | 50941 | guard trip: ESP zone 2 (top): G1 heating failed; 21.1 (reading at trip) || 50941 | guard trip: ESP zone 2 (top): G1 heating failed; 21.1 (reading at trip)
+kill all +300s | 50941 | guard trip: ESP zone 2 (top): G1 heating failed; 23.5 (reading at trip) || 50941 | guard trip: ESP zone 2 (top): G1 heating failed; 23.5 (reading at trip)
+kill bottom +600s | 51351 | guard trip: ESP zone 0 (bottom): G1 heating failed; 17.7 (reading at trip) || 51351 | guard trip: ESP zone 0 (bottom): G1 heating failed; 17.7 (reading at trip)
+kill middle +600s | 51350 | engine abort "zone 3 or a neighbour: element weak or dead, or TC out of place", zone 3 (top) | 6.7 (last 30 s sample) || 51462 | guard trip: ESP zone 1 (middle): G1 heating failed; 8.4 (reading at trip)
+kill top +600s | 51241 | guard trip: ESP zone 2 (top): G1 heating failed; 23.1 (reading at trip) || 51241 | guard trip: ESP zone 2 (top): G1 heating failed; 23.1 (reading at trip)
+kill all +600s | 51241 | guard trip: ESP zone 2 (top): G1 heating failed; 25.7 (reading at trip) || 51241 | guard trip: ESP zone 2 (top): G1 heating failed; 25.7 (reading at trip)

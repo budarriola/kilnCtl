@@ -1,3 +1,0 @@
-  owner: ticks=51990 (14.4 h) state=5 flags=0x80008C cp_tick=29551 peak=1228 tau_climb=42699 s est_cp=27834 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/26139/29552/46812/0/0/51990 reason="zone 3: element weak or dead, or at its reachable maximum, out of band at T_test, no dwell"
-autotune: state 5 (DONE) flags 0x80008C, ended at 51990 s (14.44 h), T_test 1210 C, dwell 0 s, peak 1228 C, reason "zone 3: element weak or dead, or at its reachable maximum, out of band at T_test, no dwell"
-  guard trips during the autotune (count mode; ESP+Pico): 0

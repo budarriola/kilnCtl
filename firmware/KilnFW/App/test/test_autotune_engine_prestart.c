@@ -8344,6 +8344,7 @@ static void test_e3k_ownership_and_exit(void);
 static void test_e3k_backstops_and_claim(void);
 static void test_e3l_climb_and_dwell(void);
 static void test_e3m_guards(void);
+static void test_atbd_inplace_fall(void);
 static void test_e3o_loadcap_checkpoint(void);
 static void test_e3o_handover_case3(void);
 static void o_cleanup(void);
@@ -8620,6 +8621,7 @@ void run_test_autotune_engine_prestart(void)
     test_e3l_dwell_units();
     test_e3l_review_fixes();
     test_e3m_guards();
+    test_atbd_inplace_fall();
     test_e3o_loadcap_checkpoint();
     test_e3o_handover_case3();
     test_tcdrop_az_start_gate_reads_live();
@@ -10417,6 +10419,88 @@ static az_guard_t m_judge_sp(az_ws_t *w, uint8_t *zone, float sp_over)
     }
     *zone = 99;
     return az_guard_sample(w, &sn, 0u, zone);
+}
+
+// AT-BUDGETDEAD: after an in-place lowering of the level in SETTLE the "falling at full command" rule is neighbour-relative (az_enter_settle sets gd_inplace,
+// az_guard_sample reads it, a phase change clears it). The window of every zone is filled by hand: zone `z` reads from t0 at `rise` C/min, commanded duty u.
+static void bd_fillz(az_ws_t *w, int z, float t0, float rise_c_min, float u)
+{
+    for (int j = 0; j < (int)AZ_WIN_N; j++) {
+        w->cw_t[z][j] = t0 + rise_c_min * (float)j * 10.0f / 60.0f;
+        w->cw_c[z][j] = u;
+        w->cw_d[z][j] = u;
+    }
+    w->cw_pos = 0;
+}
+
+/* three zones in SETTLE: zone 1 at full command reading 1205 C and moving `s1` C/min, zones 0 and 2 at duty `un` moving `sn` C/min; the verdict of the first sample that judges one (up to 100 samples) */
+static az_guard_t bd_run(float s1, float un, float sn, bool inplace, uint8_t *zone)
+{
+    az_ws_t *w = m_ws_new(AZ_P_SETTLE);
+    bd_fillz(w, 0, 1215.0f, sn, un);
+    bd_fillz(w, 1, 1205.0f, s1, 1.0f);
+    bd_fillz(w, 2, 1215.0f, sn, un);
+    if (inplace) az_enter_settle(w, 1210.4f, false);
+    az_guard_t r = AZG_NONE;
+    for (int n = 0; n < 100 && (r = m_judge(w, zone)) == AZG_NONE; n++) {
+    }
+    free(w);
+    return r;
+}
+
+static void test_atbd_inplace_fall(void)
+{
+    TEST_SECTION("AT-BUDGETDEAD: after an in-place lowering in SETTLE the falling-at-full-command rule is neighbour-relative; counters restart; the flag ends with the phase");
+    uint8_t z = 99;
+    TEST_CHECK(bd_run(-0.27f, 0.5f, -0.27f, false, &z) == AZG_ABORT && z == 1, "control: without an in-place lowering a zone at full command falling 0.27 C/min aborts (the old rule)");
+    TEST_CHECK(bd_run(-0.27f, 0.5f, -0.27f, true, &z) == AZG_NONE, "in place: the zone falls as fast as the neighbours that cut their duty: no abort");
+    TEST_CHECK(bd_run(-0.30f, 0.5f, -0.27f, true, &z) == AZG_NONE, "in place: 0.03 C/min faster than the neighbours is inside the 0.05 C/min margin: no abort");
+    TEST_CHECK(bd_run(-0.60f, 0.5f, -0.27f, true, &z) == AZG_ABORT && z == 1, "in place: the zone falls faster than the neighbours (a dead element): aborts and names it");
+    TEST_CHECK(bd_run(-0.27f, 1.0f, -0.27f, true, &z) == AZG_ABORT, "in place: no neighbour under 0.95 (all at full command, a lost supply phase): the old rule");
+    TEST_CHECK(bd_run(-0.27f, 0.94f, -0.27f, true, &z) == AZG_NONE, "in place: a neighbour at 0.94 counts as one that cut its duty (the filter is uc < 0.95)");
+    { /* one zone: no neighbour at all */
+        az_ws_t *w = m_ws_new(AZ_P_SETTLE);
+        w->nz = 1u;
+        bd_fillz(w, 0, 1205.0f, -0.27f, 1.0f);
+        az_enter_settle(w, 1210.4f, false);
+        int q = 0;
+        z = 99;
+        while (q < 100 && m_judge(w, &z) == AZG_NONE) q++;
+        TEST_CHECK(q < 100 && z == 0, "in place, one zone: no neighbour, the old rule applies");
+        free(w);
+    }
+    { /* the counters restart at an in-place lowering; the flag is set only when the phase was already SETTLE */
+        az_ws_t *w = m_ws_new(AZ_P_SETTLE);
+        w->gd_fall[1] = 40u, w->gd_pin[1] = 40u, w->gd_pin[2] = 7u, w->gd_pre = 6u;
+        az_enter_settle(w, 1210.4f, false);
+        TEST_CHECK(w->gd_fall[1] == 0u && w->gd_pin[1] == 0u && w->gd_pin[2] == 0u && w->gd_pre == 0u && w->gd_inplace == 1u, "in-place lowering: gd_fall, gd_pin and gd_pre restart and gd_inplace is set");
+        free(w);
+        w = m_ws_new(AZ_P_CLIMB);
+        w->gd_fall[1] = 40u, w->gd_pin[1] = 40u, w->gd_pre = 6u;
+        az_enter_settle(w, 1210.4f, false);
+        TEST_CHECK(w->ph == AZ_P_SETTLE && w->gd_inplace == 0u && w->gd_fall[1] == 40u && w->gd_pre == 6u, "a CLIMB to SETTLE entry is a phase change: no flag here, the guard restarts the counters itself");
+        free(w);
+    }
+    { /* the flag ends with the phase and with a new run */
+        az_ws_t *w = m_ws_new(AZ_P_SETTLE);
+        bd_fillz(w, 0, 1215.0f, -0.27f, 0.5f);
+        bd_fillz(w, 1, 1205.0f, -0.27f, 1.0f);
+        bd_fillz(w, 2, 1215.0f, -0.27f, 0.5f);
+        az_enter_settle(w, 1210.4f, false);
+        (void)m_judge(w, &z);
+        TEST_CHECK(w->gd_inplace == 1u, "the flag survives samples of the same phase");
+        w->ph = AZ_P_DWELL;
+        (void)m_judge(w, &z);
+        TEST_CHECK(w->gd_inplace == 0u, "a phase change clears gd_inplace");
+        w->ph = AZ_P_SETTLE;
+        (void)m_judge(w, &z);
+        TEST_CHECK(w->gd_inplace == 0u, "... and a later SETTLE without an in-place lowering is judged by the old rule");
+        const uint8_t zi[3] = {0, 1, 2};
+        w->gd_inplace = 1u;
+        az_ws_init(w, 3, zi, 25.0f, 25.0f, 835.0f, 1105.0f, 150.0f, 80.0f, 600.0f);
+        TEST_CHECK(w->gd_inplace == 0u, "a new run (az_ws_init) starts with the flag clear");
+        free(w);
+    }
 }
 
 static void test_e3m_guards(void)
