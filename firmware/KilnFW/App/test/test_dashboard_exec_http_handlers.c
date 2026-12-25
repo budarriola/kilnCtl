@@ -456,10 +456,10 @@ static void test_weak_release_json(void)
 {
     TEST_SECTION("WP-WZ weak_release JSON: names the weak zone, reason, held minutes, E and S");
     char buf[256];
-    profile_exec_weak_release_t wr = {.zone = 1, .mask = 0x2, .reason = 1, .held_s = 840.0f, .e = 0.35f, .s = 0.34f};
+    profile_exec_weak_release_t wr = {.zone = 1, .mask = 0x2, .reason = 1, .held_s = 840.0f, .e = 0.35f, .s = 0.34f, .short_c = {0, 38, 0}, .held_min_z = {0, 14, 0}};
     size_t o = dashboard_exec_append_weak_release_json(buf, sizeof buf, 0, &wr);
     buf[o] = '\0';
-    TEST_CHECK(o > 0 && strstr(buf, "\"weak_release\":{\"zone\":1,\"mask\":2,\"reason\":\"equal_miss\",\"held_min\":14.0,\"e\":0.350,\"s\":0.340},") != NULL,
+    TEST_CHECK(o > 0 && strstr(buf, "\"weak_release\":{\"zone\":1,\"mask\":2,\"reason\":\"equal_miss\",\"held_min\":14.0,\"e\":0.350,\"s\":0.340,\"short_c\":[0,38,0],\"held_min_z\":[0,14,0]},") != NULL,
                "equal-miss release is named with zone, mask, reason, held minutes, E and S");
     wr = (profile_exec_weak_release_t){.zone = 2, .mask = 0x4, .reason = 2, .held_s = 60.0f, .e = 1.2f, .s = NAN};
     o = dashboard_exec_append_weak_release_json(buf, sizeof buf, 0, &wr);
