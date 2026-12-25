@@ -1058,6 +1058,14 @@ static AZ_NOINLINE void az_abort_weak(az_ws_t *w, uint8_t zone)
     az_finish(w, false, w->msg);
 }
 
+/* AT-HEADROOM P4 B6 option 1: a zone pinned in the dwell after a lowering below the stated level (AZG_TEST_STOP) ends the run DONE and flagged, like the settle's out-of-band stop: nothing stored, nothing saveable. */
+static AZ_NOINLINE void az_dwell_pinned_stop(az_ws_t *w, uint8_t zone)
+{
+    w->flags |= AUTOTUNE_AZ_FLAG_TEST_STOP;
+    snprintf(w->msg, sizeof(w->msg), "zone %u or a neighbour: element weak or dead, or at its reachable maximum, pinned in the dwell", (unsigned)zone + 1u);
+    az_finish(w, true, w->msg);
+}
+
 /* E3m: the reachable max. The run ends DONE and flagged at t_c, no dwell result (like test_stop); az_finish copies T_test from SETTLE on. */
 static AZ_NOINLINE void az_reach_stop(az_ws_t *w, float t_c, uint8_t zone, const char *fmt)
 {
@@ -1436,10 +1444,8 @@ static AZ_NOINLINE void az_tick_body(az_ws_t *w)
             az_abort_weak(w, gz);
             return;
         }
-        if (g == AZG_TEST_STOP) { /* AT-HEADROOM P4 B6 option 1: a zone pinned in the dwell after a lowering ends the run flagged, like the settle's out-of-band stop */
-            w->flags |= AUTOTUNE_AZ_FLAG_TEST_STOP;
-            snprintf(w->msg, sizeof(w->msg), "zone %u or a neighbour: element weak or dead, or at its reachable maximum, pinned in the dwell", (unsigned)gz + 1u);
-            az_finish(w, true, w->msg);
+        if (g == AZG_TEST_STOP) {
+            az_dwell_pinned_stop(w, gz);
             return;
         }
         if (g == AZG_REACH) {

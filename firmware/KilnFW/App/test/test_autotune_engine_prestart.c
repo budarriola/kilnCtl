@@ -10877,6 +10877,18 @@ static void test_e3m_guards(void)
         TEST_CHECK(s_rel_n == n0 + 1 && s_rel_ph == ph0 && ph0 != AZ_P_SETTLE && (s_at.az_flags & AUTOTUNE_AZ_FLAG_REACH_STOP) != 0 && s_at.state == AUTOTUNE_ENGINE_DONE,
                    "az_reach_stop ends DONE flagged in the phase it was in, no SETTLE set");
     }
+    /* AT-HEADROOM P4 B6 option 1: the engine ends a dwell-pinned verdict after a lowering as a DONE flagged test stop with the zone named in the reason */
+    {
+        char rerr[200] = {0};
+        l_climb_run(rerr, sizeof(rerr));
+        TEST_CHECK(k_running() && s_at.az_ws != NULL, "dwell pinned stop unit: a run is in progress");
+        const int n0 = s_rel_n;
+        az_dwell_pinned_stop(s_at.az_ws, 1u);
+        TEST_CHECK(s_rel_n == n0 + 1 && (s_at.az_flags & AUTOTUNE_AZ_FLAG_TEST_STOP) != 0 && (s_at.az_flags & AUTOTUNE_AZ_FLAG_REACH_STOP) == 0 && s_at.state == AUTOTUNE_ENGINE_DONE,
+                   "az_dwell_pinned_stop ends DONE with the test-stop flag (not a reach stop, not an abort)");
+        TEST_CHECK(strstr(s_at.abort_reason, "zone 2 or a neighbour") != NULL && strstr(s_at.abort_reason, "pinned in the dwell") != NULL, "... and the reason names zone 2 and the dwell");
+        TEST_CHECK(strlen("zone 3 or a neighbour: element weak or dead, or at its reachable maximum, pinned in the dwell") < 95u, "... and fits the 95 character status reason buffer");
+    }
     reset_at_exec_stub();
     /* sustained for max(10 min, 0.1 tau_est) */
     w = m_ws_new(AZ_P_DWELL);
