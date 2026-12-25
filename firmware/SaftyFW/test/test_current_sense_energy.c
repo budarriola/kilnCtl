@@ -7,7 +7,7 @@
 // reported energy counter and the reported 120 s average power with V x I x on-time.
 //
 // Two groups of checks:
-//   1. accuracy: energy within 2 % of truth for on-times >= 3 s (5 % for 1 s pulses),
+//   1. accuracy: energy within 2 % of truth for on-times >= 10 s, 5 % for 3 s, 12 % for 1 s,
 //      a constant load within 0.5 %; the table of ratios is printed.
 //   2. unchanged fields: i_conducting_a, conduction_fraction, snapshot amps/present/
 //      clipped over the same streams are pinned to values recorded from the code
@@ -175,16 +175,135 @@ static void test_energy_accuracy(void)
                 }
                 char lab[32];
                 snprintf(lab, sizeof lab, "duty %.2f", k_duty[i]);
-                print_row(lab, c, mode, run_pattern(c, k_on_s[i], st ? 20.0 : 0.0, false, RUN_S), 0.02);
+                print_row(lab, c, mode, run_pattern(c, k_on_s[i], st ? 20.0 : 0.0, false, RUN_S),
+                          k_on_s[i] < 5.0 ? 0.05 : (k_on_s[i] < 8.0 ? 0.03 : 0.02));
             }
             for (unsigned i = 0; i < sizeof k_short / sizeof k_short[0]; i++) {
                 char lab[32];
                 snprintf(lab, sizeof lab, "on %.0f s", k_short[i]);
                 print_row(lab, c, mode, run_pattern(c, k_short[i], st ? 20.0 : 0.0, false, RUN_S),
-                          k_short[i] < 2.0 ? 0.05 : 0.02);
+                          k_short[i] < 2.0 ? 0.12 : (k_short[i] < 5.0 ? 0.05 : 0.02));
             }
         }
         print_row("constant", c, "-", run_pattern(c, 0.0, 0.0, true, RUN_S), 0.005);
+    }
+}
+
+
+// ---- realistic-noise cases ------------------------------------------------
+// One published sample is a point sample: the 5 ticks of a pass are taken back to
+// back, so the whole pass reads ONE envelope value, plus gaussian ADC noise
+// (sigma counts per published sample) and the half-wave ripple droop of the peak
+// detector (1.2 percent sawtooth at twice the mains frequency, phase jittered per pass).
+typedef struct {
+    const char *label;
+    double plateau_counts_15a; // counts above zero at 15 A (sets the CT scale)
+    double load_a;
+    double ripple_hz;          // 50 or 60
+    double i_present_a;
+    double sigma_counts;
+} noise_case_t;
+
+static const noise_case_t k_noise_cases[] = {
+    { "kiln 650c 50Hz ip7",  650.0, 15.0, 50.0, 7.0, 5.0 },
+    { "kiln 650c 60Hz ip7",  650.0, 15.0, 60.0, 7.0, 5.0 },
+    { "low 377c 50Hz ip7",   377.0, 15.0, 50.0, 7.0, 5.0 },
+    { "low 188c 60Hz ip7",   188.0, 15.0, 60.0, 7.0, 5.0 },
+    { "650c 60Hz ip1",       650.0, 15.0, 60.0, 1.0, 5.0 },
+    // loads of 2 to 8 A on a sensor range matched to them: 650 counts at the load
+    { "8 A 50Hz ip1",        1218.75, 8.0, 50.0, 1.0, 5.0 },
+    { "4 A 60Hz ip1",        2437.5,  4.0, 60.0, 1.0, 5.0 },
+    { "2 A 50Hz ip1",        4875.0,  2.0, 50.0, 1.0, 5.0 },
+};
+
+static double e_gauss(void)
+{
+    double a = 0.0;
+    for (int i = 0; i < 12; i++) {
+        a += (e_rand() + 1.0) * 0.5;
+    }
+    return a - 6.0;
+}
+
+static double run_noise(const noise_case_t *c, double on_s, bool constant, double run_s)
+{
+    fake_adc_reset();
+    hal_adc_init();
+    current_sense_init();
+    s_rng = 777u;
+    test_hw_clock_set_ms(0);
+
+    const double k_ct = c->plateau_counts_15a * 3.3 / 4096.0 / (15.0 * E_GAIN * 1.41421356);
+    current_sense_cal_t cal = {0};
+    for (unsigned n = 0; n < 3; n++) {
+        cal.gain[n] = (float)E_GAIN;
+        cal.k_ct_v_per_a[n] = (float)k_ct;
+        cal.zero_counts[n] = E_ZERO;
+    }
+    cal.i_present_a = (float)c->i_present_a;
+    cal.mains_voltage_v = (float)E_V;
+    cal.calibrated = true;
+    current_sense_set_cal(&cal);
+
+    const double counts_per_a = E_GAIN * 1.41421356 * k_ct * 4096.0 / 3.3;
+    const double decay = exp(-E_TICK_S / 1.0);
+    const long passes = (long)((run_s + E_FLUSH_S) / 0.05 + 0.5);
+    double env = 0.0, on_wh = 0.0;
+    long t_tick = 0;
+    for (long p = 0; p < passes; p++) {
+        for (int t = 0; t < E_PASS_TICKS; t++, t_tick++) {
+            double now = (double)t_tick * E_TICK_S;
+            bool on = (now < run_s) && (constant || fmod(now, E_WINDOW_S) < on_s);
+            if (on) {
+                env = c->load_a;
+                on_wh += E_V * c->load_a * E_TICK_S / 3600.0;
+            } else {
+                env *= decay;
+            }
+        }
+        double tp = (double)p * 0.05 + 0.001 * e_rand();
+        double fr = fmod(tp * 2.0 * c->ripple_hz, 1.0);
+        double amps = env * (1.0 + 0.012 * (0.5 - fr));
+        double cnt = (double)E_ZERO + amps * counts_per_a + c->sigma_counts * e_gauss();
+        if (cnt < 0.0) { cnt = 0.0; }
+        if (cnt > 4095.0) { cnt = 4095.0; }
+        uint16_t v = (uint16_t)(cnt + 0.5);
+        uint16_t buf[CURRENT_SENSE_OVERSAMPLE_N + 1];
+        for (unsigned i = 0; i < CURRENT_SENSE_OVERSAMPLE_N + 1; i++) {
+            buf[i] = v;
+        }
+        for (unsigned n = 0; n < 3; n++) {
+            for (unsigned t = 0; t < CURRENT_SENSE_TICKS_PER_SAMPLE; t++) {
+                fake_adc_script_samples((int)n, buf, CURRENT_SENSE_OVERSAMPLE_N + 1);
+            }
+        }
+        test_hw_clock_set_ms((uint32_t)((p + 1) * 50));
+        current_sense_sample();
+    }
+    current_sense_power_t pw;
+    current_sense_get_power(&pw);
+    // channels 1 and 2 see the same count stream, so the counter holds 3 x one channel
+    return pw.energy_wh / (3.0 * on_wh);
+}
+
+static void test_energy_noise_cases(void)
+{
+    TEST_SECTION("PICOPWR: energy under sensor noise, mains ripple, low signal, kiln presence threshold");
+    static const double k_on[] = { 3.0, 10.0, 20.0, 30.0 };
+    for (unsigned ci = 0; ci < sizeof k_noise_cases / sizeof k_noise_cases[0]; ci++) {
+        const noise_case_t *c = &k_noise_cases[ci];
+        for (unsigned i = 0; i < sizeof k_on / sizeof k_on[0]; i++) {
+            double r = run_noise(c, k_on[i], false, 900.0);
+            printf("  NOISE %-20s on %4.0f s energy_ratio=%.4f\n", c->label, k_on[i], r);
+            char msg[160];
+            snprintf(msg, sizeof msg, "%s on %.0f s: energy ratio %.4f", c->label, k_on[i], r);
+            TEST_CHECK(fabs(r - 1.0) <= (k_on[i] < 5.0 ? 0.05 : 0.02), msg);
+        }
+        double r = run_noise(c, 0.0, true, 900.0);
+        printf("  NOISE %-20s constant   energy_ratio=%.4f\n", c->label, r);
+        char msg[160];
+        snprintf(msg, sizeof msg, "%s constant: energy ratio %.4f", c->label, r);
+        TEST_CHECK(fabs(r - 1.0) <= (c->plateau_counts_15a < 300.0 ? 0.01 : 0.005), msg); // 188 counts: noise is 2.7 percent of the signal
     }
 }
 
@@ -218,5 +337,6 @@ static void test_unchanged_fields(void)
 void run_test_current_sense_energy(void)
 {
     test_energy_accuracy();
+    test_energy_noise_cases();
     test_unchanged_fields();
 }

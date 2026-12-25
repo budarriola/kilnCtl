@@ -126,15 +126,21 @@ static cs_conduction_window_t s_window[3];
 // (about 120 s, the span the ESP mirrors: RUN_ENERGY_PICO_AVG_S).
 #define CS_POWER_BUCKET_SAMPLES (1000u / SAFTYFW_PERIOD_CURRENT_TASK_MS) // samples per 1 s bucket
 #define CS_POWER_BUCKETS        (CS_POWER_WINDOW_S - 1u)                 // closed buckets kept; plus the open one
-// A sample below this fraction of the previous one is a decay tail (the real
-// decay is exp(-0.05/1.0) = 0.951 per sample; a plateau with noise stays above it).
-#define CS_POWER_DECAY_RATIO    0.975f
+// A sample counts as flowing when it is above i_present_a and at least this
+// fraction of the maximum of the last CS_POWER_HIST samples (itself included). The real
+// decay is exp(-0.05/1.0) = 0.951 per sample, so a stopped load stays counted for its
+// first two samples (0.951, 0.904) and is dropped from the third (0.86); a plateau
+// with sensor noise or mains ripple stays above 0.90 of its own recent maximum.
+// 0.90 chosen over 0.93 by measurement (test_current_sense_energy.c, noise cases).
+#define CS_POWER_FLOW_RATIO     0.90f
+#define CS_POWER_HIST           4u
 
 typedef struct {
     float    bucket[CS_POWER_BUCKETS]; // closed buckets: sum of used amps over CS_POWER_BUCKET_SAMPLES samples
     float    closed_sum;               // sum of bucket[], recomputed from scratch each close (no drift)
     float    open_sum;                 // used amps summed in the open bucket
-    float    prev_amps;                // previous unfiltered sample, for the decay test
+    float    hist[CS_POWER_HIST];      // last unfiltered samples (ring), for the decay test
+    uint32_t hist_head;                // next hist slot to write
     uint32_t head;                     // next bucket slot to write
     uint32_t closed_n;                 // closed buckets held, <= CS_POWER_BUCKETS
 } cs_power_acc_t;
@@ -359,16 +365,23 @@ static float cs_window_fraction(int n)
 
 // PICOPWR: the amps that really flowed during this sample, from the envelope
 // reading. Zero at or below the presence threshold (offset/noise is not energy), zero
-// on a decay tail (the sample fell below CS_POWER_DECAY_RATIO of the previous one:
-// the load had already stopped), otherwise the reading itself. Non-finite -> 0.
+// on a decay tail (below CS_POWER_FLOW_RATIO of the maximum of the last
+// CS_POWER_HIST samples: the load had already stopped), otherwise the reading itself. Non-finite -> 0.
 static float cs_power_sample_amps(cs_power_acc_t *a, float amps, float i_present_a)
 {
-    float used = 0.0f;
-    if (isfinite(amps) && amps > i_present_a) {
-        used = (amps < a->prev_amps * CS_POWER_DECAY_RATIO) ? 0.0f : amps;
+    float cur = isfinite(amps) ? amps : 0.0f;
+    a->hist[a->hist_head] = cur;
+    a->hist_head = (a->hist_head + 1u) % CS_POWER_HIST;
+    float mx = cur;
+    for (uint32_t i = 0; i < CS_POWER_HIST; i++) {
+        if (a->hist[i] > mx) {
+            mx = a->hist[i];
+        }
     }
-    a->prev_amps = isfinite(amps) ? amps : 0.0f;
-    return used;
+    if (cur > i_present_a && cur >= mx * CS_POWER_FLOW_RATIO) {
+        return cur;
+    }
+    return 0.0f;
 }
 
 // Adds one sample's used amps; closes the open bucket every CS_POWER_BUCKET_SAMPLES.
