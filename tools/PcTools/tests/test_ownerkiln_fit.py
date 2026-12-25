@@ -51,12 +51,24 @@ def test_zone_amps_prefers_the_zone_columns():
     assert a[0][0] == 3.0 and a[1][0] == 2.0 and a[2][0] == 1.0 and 'zone_amps' in src  # model zone 0 = log zone 2
 
 
-def test_zone_amps_maps_ct_columns_and_refuses_unmapped_zone():
+def test_zone_amps_maps_ct_columns_through_ct_masks_and_refuses_unmapped_zone():
     d = _data(ct0_amps=7.0, ct1_amps=6.0, ct2_amps=14.0)
-    a, _ = power.zone_amps(d, ct_zone=[2, 1, 3])
+    a, _ = power.zone_amps(d, ct_masks=[2, 1, 4])   # log zone 0 Top = CT1, 1 Mid = CT0, 2 Bottom = CT2
     assert a[0][0] == 14.0 and a[1][0] == 7.0 and a[2][0] == 6.0
-    with pytest.raises(ValueError):   # two channels on Mid leave Top unmapped: fail loudly, never guess
-        power.zone_amps(d, ct_zone=[2, 2, 3])
+    a, _ = power.zone_amps(d, ct_masks=[4, 1, 3])   # zone order differs from channel order; two channels on the bottom zone sum
+    assert a[0][0] == 13.0 and a[1][0] == 7.0 and a[2][0] == 14.0
+    with pytest.raises(ValueError):   # a zone without any channel: fail loudly, never guess
+        power.zone_amps(d, ct_masks=[2, 0, 4])
+
+
+def test_ct_masks_from_snapshot_reads_the_zones_configuration(tmp_path):
+    import json
+    f = tmp_path / "snapshot_start.json"
+    f.write_text(json.dumps({"bodies": {"ct_channel_map": {"zone": [3, 2, 1]}, "zones": {"zones": [
+        {"index": 0, "ct_mask": 2}, {"index": 1, "ct_mask": 1}, {"index": 2, "ct_mask": 4}]}}}))
+    assert power.ct_masks_from_snapshot(str(f)) == [2, 1, 4]   # the relay-index map is ignored
+    f.write_text(json.dumps({"bodies": {"zones": {"zones": [{"index": 0, "ct_mask": 2}]}}}))
+    assert power.ct_masks_from_snapshot(str(f)) is None
 
 
 def test_legacy_columns_only_for_the_old_format():
@@ -67,6 +79,6 @@ def test_legacy_columns_only_for_the_old_format():
 
 def test_no_usable_current_column_fails_loudly():
     with pytest.raises(ValueError):
-        power.zone_amps(_data(ct0_amps=7.0, ct1_amps=6.0, ct2_amps=14.0))   # new format, no map
+        power.zone_amps(_data(ct0_amps=7.0, ct1_amps=6.0, ct2_amps=14.0))   # new format, no ct_masks
     with pytest.raises(ValueError):
         power.zone_amps(_data(z0_zone_amps=np.nan, z1_amps=1.0, z0_amps=1.0, z2_amps=1.0))   # zone columns present but empty

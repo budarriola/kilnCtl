@@ -1,17 +1,17 @@
 """Delivered heater power per zone from the log. Zone order: 0 bottom, 1 mid, 2 top.
 Relay/duty columns are per zone (log z2 bottom, z1 mid, z0 top). The z*_amps columns are CT CHANNEL indices (kiln_run_logger.py:288-306 writes ct_current_a[i]),
-and ct_channel_map maps CT0 -> Mid (zone 1), CT1 -> Top (zone 0), CT2 -> Bot (zone 2). So bottom current = z2_amps, mid = z0_amps, top = z1_amps."""
+and the zones configuration's ct_mask maps CT0 -> Mid (zone 1), CT1 -> Top (zone 0), CT2 -> Bot (zone 2). So bottom current = z2_amps, mid = z0_amps, top = z1_amps."""
 import numpy as np, math, sys, os
 import relay as F
 from load import load
 LOGZ = {0: 2, 1: 1, 2: 0}          # model zone -> log zone (relay, duty)
 LEGACY_AMPCOL = {0: 'z2_amps', 1: 'z0_amps', 2: 'z1_amps'}  # the 2026-12-24 run only: model zone -> CT column of the OLD logger
-CT_ZONE_1224 = [2, 1, 3]            # that run's ct_channel_map (device zones, 1 based): CT0 Mid, CT1 Top, CT2 Bottom
 
 
-def zone_amps(d, ct_zone=None):
+def zone_amps(d, ct_masks=None):
     """On-current per MODEL zone (0 bottom, 1 mid, 2 top): returns ({zone: array}, source label). Order: (1) z{i}_zone_amps (the logger since 2026-12-24 maps through
-    the device's ct_channel_map), (2) ct{i}_amps through ct_zone (device zone per CT channel, 1 based; channels on one zone sum, as the device does),
+    each zone's ct_mask), (2) ct{i}_amps through ct_masks (ct_mask per LOG zone = device zone index, from the zones configuration; bit c = CT channel c = ct{c}_amps;
+    the channels in a zone's mask sum, as the device does: zone_sweep_hw_sample_current), (the ct_channel_map zone[] holds RELAY indices and is not used),
     (3) only for the OLD logger format (no zone_amps or ct columns at all): the 2026-12-24 run's z{i}_amps columns, which hold CT channel i, corrected with that run's map.
     Raises ValueError when none is usable (an all-NaN column must never reach the fit)."""
     def usable(a):
@@ -19,10 +19,10 @@ def zone_amps(d, ct_zone=None):
     out = {z: d[f'z{LOGZ[z]}_zone_amps'] for z in range(3)}
     if all(usable(a) for a in out.values()):
         return out, 'z{i}_zone_amps'
-    if ct_zone is not None:
+    if ct_masks is not None:
         out = {}
         for z in range(3):
-            chs = [c for c in range(3) if ct_zone[c] == LOGZ[z] + 1]
+            chs = [c for c in range(3) if ct_masks[LOGZ[z]] & (1 << c)]
             if not chs:
                 break
             out[z] = np.nansum([d[f'ct{c}_amps'] for c in chs], axis=0)
@@ -37,20 +37,28 @@ def zone_amps(d, ct_zone=None):
     raise ValueError('no usable on-current column: need z{i}_zone_amps, or ct{i}_amps with a ct_channel_map, or the 2026-12-24 legacy z{i}_amps')
 
 
-def ct_zone_from_snapshot(path):
-    """ct_channel_map zone list from a run folder's snapshot_start.json (None when absent)."""
+def ct_masks_from_snapshot(path):
+    """ct_mask per log zone (device zone index) from a run folder's snapshot_start.json bodies.zones (None when absent or incomplete)."""
     import json, os
     if not path or not os.path.exists(path):
         return None
-    z = json.load(open(path)).get('bodies', {}).get('ct_channel_map', {}).get('zone')
-    return z if isinstance(z, list) and len(z) >= 3 else None
+    zl = json.load(open(path)).get('bodies', {}).get('zones', {})
+    zl = zl.get('zones') if isinstance(zl, dict) else None
+    if not isinstance(zl, list):
+        return None
+    out = [None] * 3
+    for pos, z in enumerate(zl):
+        i = z.get('index', pos) if isinstance(z, dict) else None
+        if isinstance(i, int) and 0 <= i < 3 and isinstance(z.get('ct_mask'), int):
+            out[i] = z['ct_mask'] & 7
+    return out if all(m is not None for m in out) else None
 
 
 RAW = {0: 'ch1_temp_c', 1: 'safety_tc_c', 2: 'ch2_temp_c'}
 V = 240.0
-def build(d=None, bin_s=30.0, path='readings.csv', ct_zone=None):
+def build(d=None, bin_s=30.0, path='readings.csv', ct_masks=None):
     if d is None: d = load(path)
-    AMPS, amps_src = zone_amps(d, ct_zone)
+    AMPS, amps_src = zone_amps(d, ct_masks)
     print('on-current source:', amps_src)
     t = d['t']; run = d['state'] == 'running'
     out = {'t': t}
@@ -74,7 +82,7 @@ def build(d=None, bin_s=30.0, path='readings.csv', ct_zone=None):
     return out, stats
 if __name__ == '__main__':
     d = load(sys.argv[1] if len(sys.argv) > 1 else 'readings.csv')
-    o, st = build(d, ct_zone=ct_zone_from_snapshot(os.path.join(os.path.dirname(os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else 'readings.csv')), 'snapshot_start.json')))
+    o, st = build(d, ct_masks=ct_masks_from_snapshot(os.path.join(os.path.dirname(os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else 'readings.csv')), 'snapshot_start.json')))
     for s in st: print('zone %d relay match rule %.3f / corrected %.3f, I(T) = %.3f %+.5f*T, hot median %.2f A' % (s[0], s[2], s[1], s[3][0], s[3][1], s[4]))
     P = o['P_sec']
     t = d['t']

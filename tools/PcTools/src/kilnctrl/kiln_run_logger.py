@@ -268,8 +268,8 @@ CSV_HEADER = (
        "zone_blocked_mask", "link_age_ms", "link_frames_bad",
        "heap_free", "heap_min_free", "heap_spiram_free", "uptime_s", "reset_reason", "fw_version",
        "latency_s", "cycle_errors"]
-    # Raw CT channel currents, indexed by CT channel (NOT by zone). z{i}_zone_amps above is the zone's own current, mapped through
-    # the device's ct_channel_map; before 2026-12-24 the column z{i}_amps held ct_current_a[i], i.e. CT channel i, which the device maps to
+    # Raw CT channel currents, indexed by CT channel (NOT by zone). z{i}_zone_amps above is the zone's own current: the sum of the channels in
+    # that zone's ct_mask (zones configuration; bit c = CT channel c), as the device sums them; before 2026-12-24 the column z{i}_amps held ct_current_a[i], i.e. CT channel i, which the device maps to
     # a different zone (CT0 = Mid, CT1 = Top on the owner's kiln): a run log older than that needs the map in its snapshot_start.json.
     + [f"ct{i}_amps" for i in range(ZONES)]
     # Raw thermocouple channel readings from /api/status, always present (also while idle, when the
@@ -278,35 +278,25 @@ CSV_HEADER = (
 )
 
 
-def ct_zone_from_map(body: Any) -> "Optional[list[int]]":
-    """The zone (1-based, as the device reports it) each CT channel measures, from /api/zones/ct_channel_map; None when unusable.
-    The map's `mask` says which channels the sweep derived (bit ch set = zone[ch] is valid); a channel outside the mask falls back to the
-    safety processor's committed entry (committed_mask / committed_zone) and is 0 (unmapped) when neither has it."""
-    if not isinstance(body, dict):
+def ct_masks_from_zones(body: Any) -> "Optional[list[int]]":
+    """Per log zone i (device zone index i), the CT channels that zone measures, from the zones configuration (/api/zones, `zones[].ct_mask`).
+    Bit c of ct_mask is CT channel c = status ct_current_a[c] (zone_sweep_hw_sample_current, zones_current_sweep_engine.c: `if (ctmask & (1u << c))
+    live_a += st.current_a[c]`; guard3_ct_probe_snap, profile_executor.c, sums the same way). /api/zones/ct_channel_map zone[] is NOT used: it holds
+    RELAY indices (zones_http.c), not zone numbers. A zone absent from the list gets mask 0; None when the body has no usable zone list."""
+    zl = body.get("zones") if isinstance(body, dict) else None
+    if not isinstance(zl, list) or not zl:
         return None
-
-    def _list(key: str) -> "Optional[list]":
-        z = body.get(key)
-        if isinstance(z, list) and len(z) >= ZONES and all(isinstance(v, int) and not isinstance(v, bool) for v in z[:ZONES]):
-            return z
-        return None
-
-    z = _list("zone")
-    if z is None:
-        return None
-    mask = body.get("mask")
-    if not isinstance(mask, int) or isinstance(mask, bool):
-        mask = (1 << ZONES) - 1  # no mask in the body: every entry counts
-    cz, cm = _list("committed_zone"), body.get("committed_mask")
-    out = []
-    for ch in range(ZONES):
-        if mask & (1 << ch) and 1 <= z[ch] <= ZONES:
-            out.append(int(z[ch]))
-        elif cz is not None and isinstance(cm, int) and not isinstance(cm, bool) and cm & (1 << ch) and 1 <= cz[ch] <= ZONES:
-            out.append(int(cz[ch]))
-        else:
-            out.append(0)
-    return out if any(out) else None
+    out = [0] * ZONES
+    seen = False
+    for pos, z in enumerate(zl):
+        if not isinstance(z, dict):
+            continue
+        idx = z.get("index", pos)
+        m = z.get("ct_mask")
+        if isinstance(idx, int) and not isinstance(idx, bool) and 0 <= idx < ZONES and isinstance(m, int) and not isinstance(m, bool):
+            out[idx] = m & ((1 << ZONES) - 1)
+            seen = True
+    return out if seen else None
 
 
 def build_csv_row(rec: dict, elapsed_s: float, latency_s: float, cycle_errors: int) -> "dict[str, Any]":
@@ -340,16 +330,16 @@ def build_csv_row(rec: dict, elapsed_s: float, latency_s: float, cycle_errors: i
             if sp is None:
                 sp = _num(ex.get("target_c"))
             row[f"z{i}_setpoint_c"] = sp
-    ctz = rec.get("ct_zone")
-    zone_amps: "dict[int, float]" = {}
+    cms = rec.get("ct_mask")
     for ch in range(min(ZONES, len(amps))):
         row[f"ct{ch}_amps"] = _num(amps[ch])
-        if isinstance(ctz, list) and ch < len(ctz) and isinstance(ctz[ch], int) and 1 <= ctz[ch] <= ZONES and _num(amps[ch]) is not None:
-            # the device numbers zones from 1; the log's z0 is device zone 1. Two channels on one zone SUM, as the device does
-            # (zones_current_sweep_engine.c zone_sweep_hw_sample_current, profile_executor.c guard3_ct_probe_snap).
-            zone_amps[ctz[ch] - 1] = zone_amps.get(ctz[ch] - 1, 0.0) + _num(amps[ch])
-    for zi, a in zone_amps.items():
-        row[f"z{zi}_zone_amps"] = a
+    if isinstance(cms, list):
+        # per-zone current = sum of the channels in the zone's ct_mask, as the device does; a missing reading in the mask leaves the cell empty
+        for zi in range(min(ZONES, len(cms))):
+            chs = [c for c in range(ZONES) if isinstance(cms[zi], int) and cms[zi] & (1 << c)]
+            vals = [_num(amps[c]) if c < len(amps) else None for c in chs]
+            if chs and all(v is not None for v in vals):
+                row[f"z{zi}_zone_amps"] = sum(vals)
     chans = st.get("channels") if isinstance(st.get("channels"), list) else []
     for c in chans:
         if (isinstance(c, dict) and isinstance(c.get("channel"), int) and 0 <= c["channel"] < ZONES
@@ -514,7 +504,9 @@ class RunLogger:
         self.tracker = EventTracker()
         self.t0: Optional[float] = None
         self._last_relogins = 0
-        self.ct_zone: "Optional[list[int]]" = None  # CT channel -> zone, from the ct_channel_map of the snapshots
+        self.ct_mask: "Optional[list[int]]" = None  # per zone: ct_mask (bit = CT channel), from the zones configuration
+        self._warned_no_ct_mask = False
+        self._pending_start_events: "list[str]" = []
         self._denied_until: "dict[str, int]" = {}
         self._end_written = False
         os.makedirs(out_dir, exist_ok=True)
@@ -522,6 +514,7 @@ class RunLogger:
                       ("poll.jsonl", "readings.csv", "events.log", "snapshot_start.json", "snapshot_end.json",
                        "autotune_trace_end.csv")}
         self._poll = open(self.paths["poll.jsonl"], "a", encoding="utf-8")
+        self.paths["readings.csv"] = self._pick_csv(out_dir)
         new_csv = not os.path.exists(self.paths["readings.csv"]) or os.path.getsize(self.paths["readings.csv"]) == 0
         self._csv_fh = open(self.paths["readings.csv"], "a", encoding="utf-8", newline="")
         self._csv = csv.DictWriter(self._csv_fh, fieldnames=CSV_HEADER)
@@ -529,8 +522,30 @@ class RunLogger:
             self._csv.writeheader()
             self._csv_fh.flush()
         self._events = open(self.paths["events.log"], "a", encoding="utf-8")
+        for line in self._pending_start_events:
+            self.event(line)
 
     # -- files
+    def _pick_csv(self, out_dir: str) -> str:
+        """readings.csv, or the newest readings_N.csv, when its header is the one this version writes; otherwise the next free numbered
+        name (never append rows to a differing header, never touch the old file). The reason is logged once the event log is open."""
+        want = ",".join(CSV_HEADER)
+        names = ["readings.csv"] + [f"readings_{n}.csv" for n in range(2, 1000) if os.path.exists(os.path.join(out_dir, f"readings_{n}.csv"))]
+        cur = os.path.join(out_dir, names[-1])
+        if not os.path.exists(cur) or os.path.getsize(cur) == 0:
+            return cur
+        with open(cur, "r", encoding="utf-8", newline="") as fh:
+            have = fh.readline().rstrip("\r\n")
+        if have == want:
+            return cur
+        n = len(names) + 1
+        while os.path.exists(os.path.join(out_dir, f"readings_{n}.csv")):
+            n += 1
+        new = os.path.join(out_dir, f"readings_{n}.csv")
+        self._pending_start_events.append(f"{names[-1]} has a different header than this logger version ({len(have.split(','))} vs {len(CSV_HEADER)} columns): "
+                                          f"left untouched, rows go to {os.path.basename(new)}")
+        return new
+
     def close(self) -> None:
         for fh in (self._poll, self._csv_fh, self._events):
             try:
@@ -538,13 +553,20 @@ class RunLogger:
             except Exception:  # noqa: BLE001
                 pass
 
-    def _set_ct_zone(self, ctz: "Optional[list[int]]", where: str) -> None:
-        """Adopt a CT channel map; a different one than the one in use is logged (later rows use the new map)."""
-        if not ctz or ctz == self.ct_zone:
+    def _set_ct_mask(self, body: Any, where: str) -> None:
+        """Adopt the zones configuration's ct_masks; a change is logged (later rows use the new masks). Without a usable zones
+        configuration the per-zone current columns stay empty (a guessed mapping would put wrong amps on a zone) and one warning is logged."""
+        cms = ct_masks_from_zones(body)
+        if cms is None:
+            if self.ct_mask is None and not self._warned_no_ct_mask:
+                self._warned_no_ct_mask = True
+                self.event(f"WARNING zones configuration unavailable ({where}): z*_zone_amps stay empty, raw ct*_amps are still logged")
             return
-        if self.ct_zone:
-            self.event(f"ct_channel_map changed ({where}): {self.ct_zone} -> {ctz}")
-        self.ct_zone = ctz
+        if cms == self.ct_mask:
+            return
+        if self.ct_mask:
+            self.event(f"zone ct_mask changed ({where}): {self.ct_mask} -> {cms}")
+        self.ct_mask = cms
 
     def event(self, msg: str) -> None:
         line = f"{datetime.datetime.fromtimestamp(self._wall(), tz=datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')} {msg}"
@@ -624,12 +646,12 @@ class RunLogger:
         rec["lat"] = lats
         if (self.cycle - 1) % self.slow_every == 0 and err is None:
             try:  # the CT map can be re-derived mid-run (a sweep, a commissioning edit): re-read it with the slow paths; a failure here is not a poll error
-                body, _ = self._fetch_json("ct_channel_map", SNAPSHOT_PATHS["ct_channel_map"])
-                self._set_ct_zone(ct_zone_from_map(body), "poll")
+                body, _ = self._fetch_json("zones", SNAPSHOT_PATHS["zones"])
+                self._set_ct_mask(body, "poll")
             except Exception:  # noqa: BLE001
                 pass
-        if self.ct_zone:
-            rec["ct_zone"] = self.ct_zone
+        if self.ct_mask:
+            rec["ct_mask"] = self.ct_mask
         if "exec" in rec or "status" in rec:
             self._write_poll(rec)
             try:
@@ -686,7 +708,7 @@ class RunLogger:
                     snap["errors"]["autotune_trace_csv"] = f"HTTP {status}, {len(raw)} bytes, not saved"
             except Exception as exc:  # noqa: BLE001
                 snap["errors"]["autotune_trace_csv"] = str(exc)[:300]
-        self._set_ct_zone(ct_zone_from_map(snap["bodies"].get("ct_channel_map")), name)
+        self._set_ct_mask(snap["bodies"].get("zones"), name)
         target = self.paths["snapshot_end.json" if end else "snapshot_start.json"]
         if os.path.exists(target):
             # never overwrite captured data: restart keeps the first snapshot, later ones get a suffix

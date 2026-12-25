@@ -165,7 +165,7 @@ def test_normal_cycle_writes_everything(fake, tmp_path):
     assert r["at_flag_names"] == "flag_a|flag_b" and r["t_test_taken_c"] == "700.0" and r["t_test_stated_c"] == "800.0"
     assert r["safety_tc_c"] == "40.77" and r["uptime_s"] == "16487" and r["heap_free"] == "37947"
     assert r["ct0_amps"] == "0.0"  # a measured zero stays zero
-    assert r["z0_zone_amps"] == ""  # no ct_channel_map on this fake: the zone current is unknown, not guessed
+    assert r["z0_zone_amps"] == ""  # no ct_mask in this fake zones configuration: the zone current is unknown, not guessed
     snap = json.load(open(d / "snapshot_start.json", encoding="utf-8"))
     assert "zones" in snap["bodies"] and "watchdog_cfg" in snap["errors"]  # 404 on the fake is recorded, not fatal
     assert {m for m, _ in fake.requests} == {"GET"}
@@ -180,27 +180,121 @@ def test_missing_values_are_empty_not_zero(fake, tmp_path):
     assert r["ct0_amps"] == "" and r["z0_zone_amps"] == "" and r["safety_tc_c"] == "" and r["t_test_taken_c"] == "" and r["est_remaining_s"] == ""
 
 
-def test_zone_amps_follow_the_ct_channel_map(fake, tmp_path):
-    """The z{i}_amps column used to hold CT channel i (logger bug, 2026-12-24 run): the owner's device maps CT0 to zone 2 (Mid), CT1 to zone 1 (Top), CT2 to zone 3 (Bottom)."""
+def zcfg(*masks):
+    """A zones configuration whose zone i has ct_mask masks[i] (bit c = CT channel c)."""
+    return {"zones": [{"index": i, "ct_mask": m, "relay_mask": 1 << i} for i, m in enumerate(masks)]}
+
+
+def one_row(fake, tmp_path, **kw):
+    lg = make_logger(fake, tmp_path, **kw)
+    lg.poll_once()
+    return lg, list(csv.DictReader(open(lg.paths["readings.csv"], encoding="utf-8")))[0]
+
+
+def test_zone_amps_follow_the_zone_ct_mask(fake, tmp_path):
+    """Owner kiln: zone 0 Top ct_mask 2 (CT1), zone 1 Mid ct_mask 1 (CT0), zone 2 Bottom ct_mask 4 (CT2)."""
     fake.bodies["/api/status"] = dict(STATUS, ct_current_a=[14.34, 13.38, 14.68])
-    fake.bodies["/api/zones/ct_channel_map"] = {"mask": 7, "zone": [2, 1, 3], "relay": [2, 1, 3]}
-    lg = make_logger(fake, tmp_path)
-    lg.run(once=True)
-    r = list(csv.DictReader(open(tmp_path / "run" / "readings.csv", encoding="utf-8")))[0]
+    fake.bodies["/api/zones"] = zcfg(2, 1, 4)
+    lg, r = one_row(fake, tmp_path)
     assert (r["ct0_amps"], r["ct1_amps"], r["ct2_amps"]) == ("14.34", "13.38", "14.68")
-    assert r["z0_zone_amps"] == "13.38"  # log zone 0 = device zone 1 = Top, measured by CT1
-    assert r["z1_zone_amps"] == "14.34"  # Mid, CT0
-    assert r["z2_zone_amps"] == "14.68"  # Bottom, CT2
-    assert lines(tmp_path / "run" / "poll.jsonl")[0]["ct_zone"] == [2, 1, 3]
+    assert (r["z0_zone_amps"], r["z1_zone_amps"], r["z2_zone_amps"]) == ("13.38", "14.34", "14.68")
+    assert lines(tmp_path / "run" / "poll.jsonl")[0]["ct_mask"] == [2, 1, 4]
 
 
-def test_unusable_ct_channel_map_leaves_zone_amps_empty(fake, tmp_path):
+def test_ct_mask_not_the_relay_numbers_and_zone_order_differs(fake, tmp_path):
+    """ct_channel_map zone[] holds RELAY indices; the logger must not read it. Zone 0 uses relay 3 and channel 2, zone 1 relay 0 and channel 0 (relay index 0 in use)."""
+    fake.bodies["/api/status"] = dict(STATUS, ct_current_a=[11.0, 12.0, 13.0])
+    fake.bodies["/api/zones/ct_channel_map"] = {"mask": 7, "zone": [3, 2, 1], "relay": [3, 2, 1]}  # would map CT0 to zone 3 if read as zone numbers
+    fake.bodies["/api/zones"] = {"zones": [{"index": 0, "ct_mask": 4, "relay_mask": 8}, {"index": 1, "ct_mask": 1, "relay_mask": 1}, {"index": 2, "ct_mask": 2, "relay_mask": 2}]}
+    lg, r = one_row(fake, tmp_path)
+    assert (r["z0_zone_amps"], r["z1_zone_amps"], r["z2_zone_amps"]) == ("13.0", "11.0", "12.0")
+
+
+def test_two_channels_on_one_zone_sum_like_the_device(fake, tmp_path):
+    fake.bodies["/api/status"] = dict(STATUS, ct_current_a=[7.0, 6.0, 14.68])
+    fake.bodies["/api/zones"] = zcfg(3, 0, 4)  # zone 0 = CT0 + CT1; zone 1 has no channel
+    lg, r = one_row(fake, tmp_path)
+    assert float(r["z0_zone_amps"]) == pytest.approx(13.0) and r["z2_zone_amps"] == "14.68" and r["z1_zone_amps"] == ""
+
+
+def test_channel_in_no_zone_mask_is_raw_only(fake, tmp_path):
+    fake.bodies["/api/status"] = dict(STATUS, ct_current_a=[7.0, 6.0, 14.68])
+    fake.bodies["/api/zones"] = zcfg(1, 4, 0)  # CT1 belongs to no zone
+    lg, r = one_row(fake, tmp_path)
+    assert r["ct1_amps"] == "6.0" and r["z0_zone_amps"] == "7.0" and r["z1_zone_amps"] == "14.68" and r["z2_zone_amps"] == ""
+
+
+def test_missing_zones_configuration_leaves_zone_amps_empty_with_warning(fake, tmp_path):
     fake.bodies["/api/status"] = dict(STATUS, ct_current_a=[14.34, 13.38, 14.68])
-    fake.bodies["/api/zones/ct_channel_map"] = {"mask": 0, "zone": "none"}
-    lg = make_logger(fake, tmp_path)
-    lg.run(once=True)
-    r = list(csv.DictReader(open(tmp_path / "run" / "readings.csv", encoding="utf-8")))[0]
+    fake.bodies["/api/zones"] = {"zones": "none"}
+    fake.bodies["/api/zones/ct_channel_map"] = {"mask": 7, "zone": [2, 1, 3]}  # must not be used as a fallback
+    lg, r = one_row(fake, tmp_path, slow_every=1)
+    lg.poll_once()
     assert r["ct1_amps"] == "13.38" and r["z0_zone_amps"] == "" and r["z1_zone_amps"] == "" and r["z2_zone_amps"] == ""
+    ev = open(tmp_path / "run" / "events.log", encoding="utf-8").read()
+    assert ev.count("WARNING zones configuration unavailable") == 1
+
+
+def test_mask_reading_missing_leaves_zone_cell_empty(fake, tmp_path):
+    fake.bodies["/api/status"] = dict(STATUS, ct_current_a=[7.0, None, 14.68])
+    fake.bodies["/api/zones"] = zcfg(3, 0, 4)
+    lg, r = one_row(fake, tmp_path)
+    assert r["z0_zone_amps"] == "" and r["z2_zone_amps"] == "14.68"
+
+
+def test_ct_mask_change_is_picked_up_and_logged(fake, tmp_path):
+    fake.bodies["/api/status"] = dict(STATUS, ct_current_a=[14.34, 13.38, 14.68])
+    fake.bodies["/api/zones"] = zcfg(2, 1, 4)
+    lg = make_logger(fake, tmp_path, slow_every=1)
+    lg.poll_once()
+    fake.bodies["/api/zones"] = zcfg(1, 2, 4)
+    lg.poll_once()
+    rows = list(csv.DictReader(open(tmp_path / "run" / "readings.csv", encoding="utf-8")))
+    assert rows[0]["z0_zone_amps"] == "13.38" and rows[1]["z0_zone_amps"] == "14.34"
+    assert "zone ct_mask changed" in open(tmp_path / "run" / "events.log", encoding="utf-8").read()
+
+
+def _old_header_file(d):
+    d.mkdir(parents=True, exist_ok=True)
+    f = d / "readings.csv"
+    f.write_bytes(b"time_iso,elapsed_s,z0_amps\r\n2026-12-24T00:00:00Z,0.0,1.0\r\n")
+    return f
+
+
+def test_matching_header_appends(fake, tmp_path):
+    lg = make_logger(fake, tmp_path)
+    lg.poll_once()
+    lg.close()
+    lg = make_logger(fake, tmp_path)
+    lg.poll_once()
+    lg.close()
+    assert not (tmp_path / "run" / "readings_2.csv").exists()
+    assert len(list(csv.DictReader(open(tmp_path / "run" / "readings.csv", encoding="utf-8")))) == 2
+
+
+def test_differing_header_starts_new_file_and_keeps_old_bytes(fake, tmp_path):
+    old = _old_header_file(tmp_path / "run")
+    before = old.read_bytes()
+    lg = make_logger(fake, tmp_path)
+    lg.poll_once()
+    lg.close()
+    assert old.read_bytes() == before
+    new = tmp_path / "run" / "readings_2.csv"
+    rows = list(csv.DictReader(open(new, encoding="utf-8")))
+    assert len(rows) == 1 and list(rows[0].keys()) == krl.CSV_HEADER
+    assert "different header" in open(tmp_path / "run" / "events.log", encoding="utf-8").read()
+
+
+def test_second_restart_appends_to_newest_file(fake, tmp_path):
+    old = _old_header_file(tmp_path / "run")
+    before = old.read_bytes()
+    for _ in range(2):
+        lg = make_logger(fake, tmp_path)
+        lg.poll_once()
+        lg.close()
+    assert old.read_bytes() == before and not (tmp_path / "run" / "readings_3.csv").exists()
+    assert len(list(csv.DictReader(open(tmp_path / "run" / "readings_2.csv", encoding="utf-8")))) == 2
+    assert open(tmp_path / "run" / "events.log", encoding="utf-8").read().count("different header") == 1
 
 
 @pytest.mark.parametrize("method", ["POST", "PUT", "DELETE", "PATCH", "HEAD", "post"])
@@ -614,36 +708,3 @@ def test_raw_channel_temps_logged_while_idle():
     assert row["ch1_temp_c"] == 8.33 and row["ch2_temp_c"] == 5.75
     assert row["safety_tc_c"] == 8.34
     assert krl.CSV_HEADER[-3:] == ["ch0_temp_c", "ch1_temp_c", "ch2_temp_c"]
-
-
-def test_ct_map_mask_is_honoured(fake, tmp_path):
-    """A channel outside the map's mask is not mapped by it (its zone entry is a leftover); the committed entry is the fallback."""
-    fake.bodies["/api/status"] = dict(STATUS, ct_current_a=[14.34, 13.38, 14.68])
-    fake.bodies["/api/zones/ct_channel_map"] = {"mask": 5, "zone": [2, 1, 3], "committed_mask": 0, "committed_zone": [0, 0, 0]}
-    lg = make_logger(fake, tmp_path)
-    lg.run(once=True)
-    r = list(csv.DictReader(open(tmp_path / "run" / "readings.csv", encoding="utf-8")))[0]
-    assert r["z1_zone_amps"] == "14.34" and r["z2_zone_amps"] == "14.68" and r["z0_zone_amps"] == ""  # CT1 is outside the mask
-    assert krl.ct_zone_from_map({"mask": 5, "zone": [2, 1, 3], "committed_mask": 2, "committed_zone": [0, 1, 0]}) == [2, 1, 3]
-    assert krl.ct_zone_from_map({"mask": 5, "zone": [2, 1, 3]}) == [2, 0, 3]
-
-
-def test_two_channels_on_one_zone_sum_like_the_device(fake, tmp_path):
-    fake.bodies["/api/status"] = dict(STATUS, ct_current_a=[7.0, 6.0, 14.68])
-    fake.bodies["/api/zones/ct_channel_map"] = {"mask": 7, "zone": [1, 1, 3]}
-    lg = make_logger(fake, tmp_path)
-    lg.run(once=True)
-    r = list(csv.DictReader(open(tmp_path / "run" / "readings.csv", encoding="utf-8")))[0]
-    assert float(r["z0_zone_amps"]) == pytest.approx(13.0) and r["z2_zone_amps"] == "14.68"
-
-
-def test_ct_map_change_is_picked_up_and_logged(fake, tmp_path):
-    fake.bodies["/api/status"] = dict(STATUS, ct_current_a=[14.34, 13.38, 14.68])
-    fake.bodies["/api/zones/ct_channel_map"] = {"mask": 7, "zone": [2, 1, 3]}
-    lg = make_logger(fake, tmp_path, slow_every=1)
-    lg.poll_once()
-    fake.bodies["/api/zones/ct_channel_map"] = {"mask": 7, "zone": [1, 2, 3]}
-    lg.poll_once()
-    rows = list(csv.DictReader(open(tmp_path / "run" / "readings.csv", encoding="utf-8")))
-    assert rows[0]["z0_zone_amps"] == "13.38" and rows[1]["z0_zone_amps"] == "14.34"
-    assert "ct_channel_map changed" in open(tmp_path / "run" / "events.log", encoding="utf-8").read()
