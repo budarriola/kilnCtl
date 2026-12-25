@@ -1251,9 +1251,9 @@ typedef enum { AZ_P_RAMP = 0, AZ_P_HOLD, AZ_P_CLIMB, AZ_P_SETTLE, AZ_P_DWELL, AZ
 #define AZ_RL_RAW_MAX 60u                  /* the raw on-fraction ring: the longest delivered boxcar, one heater window of up to 600 s in 10 s samples */
 #define AZ_RELAY_CYCLES 4u                 /* settled whole cycles (5 rising edges) before the relay is done */
 #define AZ_RELAY_H_FLOOR_C 0.1f            /* hysteresis floor when the measured noise is tiny */
-/* atswing: the relay swing bar (thermal guard 1/2 relay branch) is 2 x h up to AZ_RL_SWING_TAPER_LO_C and falls linearly to 1 x h at AZ_RL_SWING_TAPER_HI_C: near the top of the range a healthy zone swings only 0.9-1.0 x the 2 h band in its first 15 min window (ATHIGH_STUDY.md atswing) */
-#define AZ_RL_SWING_TAPER_LO_C 1000.0f
-#define AZ_RL_SWING_TAPER_HI_C 1100.0f
+/* atswing2: the relay swing bar (thermal guard 1/2 relay branch) is AZ_RL_SWING_BAR_F x h, at least AZ_RL_SWING_BAR_MIN_C, at every test temperature (ATCANDLE_STUDY.md 8) */
+#define AZ_RL_SWING_BAR_F 0.3f
+#define AZ_RL_SWING_BAR_MIN_C 0.1f
 /* atswrev2: the relay response check. A zone that follows the relay shows a component at the relay period in its reading (10-sample mean), however much it lags; a stalled reading that drifts
  * shows a trend and noise only. Per zone one point every AZ_RL_RESP_STEP valid ticks is kept over the current full relay cycle (flip to high to flip to high, at most AZ_RL_RESP_PTS points);
  * at the cycle's close a constant, a straight line and a sine and cosine at the cycle period are fitted jointly (the line is not removed first: that would take up to 61 percent of a fundamental in phase with the cycle) and the amplitude A of the fundamental is the length of the (sine, cosine) pair (phase does not matter). A judged cycle with A under

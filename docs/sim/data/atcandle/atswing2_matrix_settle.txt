@@ -1,0 +1,135 @@
+# sim_tube_study (docs/sim/TUBE_LAG_STUDY.md)
+tau(T) schedule points: 50 C -> 437 s, 1105 C -> 20 s
+
+## Part 2/3a: calibration and the all-zones autotune per configuration
+
+### bare, tau 0
+  u_cp = 0.238 0.235 0.282 at 25182 s
+  T_test 910.0 (T* 1105.0, true hold max 0.433) dwell 6000 s K_i err 0.003 w_i err 0.003 k' 0.1633 0.1661 0.1394
+  owner: ticks=48512 (13.5 h) state=5 flags=0x40108 cp_tick=25181 peak=936 tau_climb=19663 s est_cp=17490 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/22669/25182/30564/38589/44291/48512 reason="relay measured: four settled cycles (cap suppressed 0)"
+
+### tube, tau 0
+  E3p truth: Ku 0.06095 (run 0.08506) Tu 154 s (run 110) L_own 39 39 39 s (run 28 27 26)
+  u_cp = 0.250 0.251 0.295 at 24122 s
+  T_test 910.0 (T* 1105.0, true hold max 0.433) dwell 5400 s K_i err 0.004 w_i err 0.001 k' 0.1618 0.1630 0.1380
+  owner: ticks=37842 (10.5 h) state=5 flags=0x40108 cp_tick=24121 peak=928 tau_climb=16495 s est_cp=17930 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/21369/24122/29504/30579/35681/37842 reason="relay measured: four settled cycles (cap suppressed 0)"
+
+### tube, tau 60
+  E3p truth: Ku 0.06095 (run 0.08457) Tu 154 s (run 110) L_own 39 39 39 s (run 28 27 26)
+  u_cp = 0.249 0.250 0.294 at 23122 s
+  T_test 910.0 (T* 1105.0, true hold max 0.433) dwell 5400 s K_i err 0.001 w_i err 0.001 k' 0.1606 0.1619 0.1361
+  owner: ticks=37452 (10.4 h) state=5 flags=0x40108 cp_tick=23121 peak=928 tau_climb=16672 s est_cp=18110 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/20549/23122/28504/30189/35291/37452 reason="relay measured: four settled cycles (cap suppressed 0)"
+
+### tube, tau(T)
+  E3p truth: Ku 0.06095 (run 0.11388) Tu 154 s (run 85) L_own 39 39 39 s (run 22 21 20)
+  u_cp = 0.246 0.249 0.292 at 24872 s
+  T_test 910.0 (T* 1105.0, true hold max 0.433) dwell 5400 s K_i err 0.002 w_i err 0.001 k' 0.1610 0.1617 0.1354
+  owner: ticks=40022 (11.1 h) state=5 flags=0x40108 cp_tick=24871 peak=931 tau_climb=16756 s est_cp=17800 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/22419/24872/30254/31949/37051/40022 reason="relay measured: four settled cycles (cap suppressed 0)"
+
+### fixed60 plant, tau 0
+  E3p truth: Ku 0.03438 (run 0.04198) Tu 440 s (run 389) L_own 114 110 110 s (run 104 96 96)
+  u_cp = 0.250 0.252 0.293 at 25202 s
+  T_test 910.0 (T* 1105.0, true hold max 0.433) dwell 6600 s K_i err 0.001 w_i err 0.001 k' 0.1591 0.1558 0.1366
+  owner: ticks=46812 (13.0 h) state=5 flags=0x40108 cp_tick=25201 peak=924 tau_climb=17023 s est_cp=17470 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/22089/25202/30584/36689/42991/46812 reason="relay measured: four settled cycles (cap suppressed 0)"
+
+| config | state | T_test | dwell s | first response own-relay->+1C (s) bot/mid/top (raw) | k' x1e3 bot/mid/top | first Kp bot/mid/top | bring-up trips (ESP/Pico) | first trip | reason |
+|---|---|---|---|---|---|---|---|---|---|
+| bare, tau 0 | 5 flags 0x40108 | 910 | 6000 | 23 (23) / 23 (23) / 23 (23) | 151.047 / 153.322 / 127.407 | 0.0147 / 0.0145 / 0.0174 | 0 / 0 | - | relay measured: four settled cycles (cap suppressed 0) |
+| tube, tau 0 | 5 flags 0x40108 | 910 | 5400 | 152 (152) / 140 (140) / 146 (146) | 131.608 / 135.178 / 121.063 | 0.0169 / 0.0164 / 0.0184 | 0 / 0 | - | relay measured: four settled cycles (cap suppressed 0) |
+| tube, tau 60 | 5 flags 0x40108 | 910 | 5400 | 118 (152) / 102 (140) / 117 (146) | 134.228 / 137.625 / 121.096 | 0.0166 / 0.0161 / 0.0184 | 0 / 0 | - | relay measured: four settled cycles (cap suppressed 0) |
+| tube, tau(T) | 5 flags 0x40108 | 910 | 5400 | 98 (152) / 88 (140) / 92 (146) | 139.865 / 136.338 / 128.380 | 0.0159 / 0.0163 / 0.0173 | 0 / 0 | - | relay measured: four settled cycles (cap suppressed 0) |
+| fixed60 plant, tau 0 | 5 flags 0x40108 | 910 | 6600 | 132 (132) / 131 (131) / 131 (131) | 134.826 / 129.828 / 125.565 | 0.0165 / 0.0171 / 0.0177 | 0 / 0 | - | relay measured: four settled cycles (cap suppressed 0) |
+  bare, tau 0 at 25 min: setpoint 46.3, raw readings 34.4 / 37.2 / 38.1, mean relay duty 0.087 / 0.066 / 0.093
+  bare, tau 0 worst raw rise after heat-off per zone: 7.6 C at 14 s / 10.3 C at 15 s / 8.8 C at 14 s
+  bare, tau 0 dwell end: relay h (3 sigma of 10 s zone-mean first differences) on the controller reading 13.64 C, on raw 13.64 C
+  tube, tau 0 at 25 min: setpoint 46.3, raw readings 39.9 / 39.1 / 38.4, mean relay duty 0.147 / 0.133 / 0.151
+  tube, tau 0 worst raw rise after heat-off per zone: 5.0 C at 208 s / 2.0 C at 79 s / 2.6 C at 196 s
+  tube, tau 0 dwell end: relay h (3 sigma of 10 s zone-mean first differences) on the controller reading 3.70 C, on raw 3.70 C
+  tube, tau 60 at 25 min: setpoint 46.3, raw readings 38.2 / 37.8 / 36.9, mean relay duty 0.131 / 0.125 / 0.143
+  tube, tau 60 worst raw rise after heat-off per zone: 3.9 C at 143 s / 2.7 C at 109 s / 2.6 C at 196 s
+  tube, tau 60 dwell end: relay h (3 sigma of 10 s zone-mean first differences) on the controller reading 8.90 C, on raw 3.73 C
+  tube, tau(T) at 25 min: setpoint 46.3, raw readings 28.6 / 30.5 / 28.5, mean relay duty 0.093 / 0.099 / 0.099
+  tube, tau(T) worst raw rise after heat-off per zone: 4.3 C at 178 s / 4.8 C at 171 s / 3.0 C at 196 s
+  tube, tau(T) dwell end: relay h (3 sigma of 10 s zone-mean first differences) on the controller reading 8.02 C, on raw 3.36 C
+  fixed60 plant, tau 0 at 25 min: setpoint 46.3, raw readings 32.2 / 42.6 / 29.4, mean relay duty 0.098 / 0.113 / 0.101
+  fixed60 plant, tau 0 worst raw rise after heat-off per zone: 7.9 C at 127 s / 9.0 C at 132 s / 7.7 C at 150 s
+  fixed60 plant, tau 0 dwell end: relay h (3 sigma of 10 s zone-mean first differences) on the controller reading 2.26 C, on raw 2.26 C
+
+| config | zone | kind | K id / true | tau id (s) | L id (s) / L true (s) | Kp id / oracle | Ti id / oracle | tube tau_eff at T_test (s) |
+|---|---|---|---|---|---|---|---|---|
+| bare, tau 0 | 0 | 3 | 2451 / 2447 | 16318 | 429 / 21 | 0.0101 / 0.0320 | 4896 / 183 | 0 |
+| bare, tau 0 | 1 | 3 | 2419 / 2427 | 16623 | 834 / 21 | 0.0089 / 0.0323 | 4987 / 183 | 0 |
+| bare, tau 0 | 2 | 3 | 2073 / 2069 | 16392 | 428 / 21 | 0.0119 / 0.0379 | 4918 / 183 | 0 |
+| tube, tau 0 | 0 | 1 | 2452 / 2447 | 14996 | 28 / 39 | 0.0167 / 0.0260 | 243 / 339 | 30 |
+| tube, tau 0 | 1 | 1 | 2438 / 2427 | 14984 | 27 / 39 | 0.0168 / 0.0263 | 243 / 339 | 30 |
+| tube, tau 0 | 2 | 1 | 2075 / 2069 | 14980 | 26 / 39 | 0.0198 / 0.0308 | 243 / 339 | 30 |
+| tube, tau 60 | 0 | 1 | 2448 / 2447 | 14990 | 28 / 39 | 0.0166 / 0.0260 | 243 / 339 | 30 |
+| tube, tau 60 | 1 | 1 | 2426 / 2427 | 14741 | 27 / 39 | 0.0168 / 0.0263 | 243 / 339 | 30 |
+| tube, tau 60 | 2 | 1 | 2067 / 2069 | 15062 | 26 / 39 | 0.0197 / 0.0308 | 243 / 339 | 30 |
+| tube, tau(T) | 0 | 1 | 2446 / 2447 | 14996 | 22 / 39 | 0.0147 / 0.0260 | 282 / 339 | 30 |
+| tube, tau(T) | 1 | 1 | 2431 / 2427 | 14897 | 21 / 39 | 0.0148 / 0.0263 | 282 / 339 | 30 |
+| tube, tau(T) | 2 | 1 | 2071 / 2069 | 14640 | 20 / 39 | 0.0174 / 0.0308 | 282 / 339 | 30 |
+| fixed60 plant, tau 0 | 0 | 1 | 2447 / 2447 | 15078 | 104 / 114 | 0.0128 / 0.0147 | 855 / 969 | 0 |
+| fixed60 plant, tau 0 | 1 | 1 | 2431 / 2427 | 15020 | 96 / 110 | 0.0129 / 0.0148 | 855 / 969 | 0 |
+| fixed60 plant, tau 0 | 2 | 1 | 2072 / 2069 | 15342 | 96 / 110 | 0.0151 / 0.0174 | 855 / 969 | 0 |
+
+## g12study: CT shadow detector, false fires over every firing of this run (0 firings, 0 zone-seconds of usable on-time)
+
+| N (usable on-seconds) | 5 | 10 | 15 | 20 | 30 | 45 | 60 |
+|---|---|---|---|---|---|---|---|
+| false fires | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+  E3p truth: Ku 0.16044 (run 0.44033) Tu 121 s (run 45) L_own 58 30 30 s (run 56 589 2)
+  u_cp = 0.440 0.429 0.498 at 29152 s
+  T_test 1100.0 (T* 1105.0, true hold max 0.789) dwell 5400 s K_i err 0.017 w_i err 0.009 k' 0.0000 0.0947 0.0000
+  owner: ticks=51402 (14.3 h) state=5 flags=0x4010C cp_tick=29151 peak=1108 tau_climb=35288 s est_cp=25501 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/25559/29152/42124/43949/49051/51402 reason="relay measured: four settled cycles (cap suppressed 0)"
+ATSWMAT 33000:0.03,0.7161,0.9502:2:1100: first 422/147/135 state 5 flags 0x4010C reason "relay measured: four settled cycles (cap suppressed 0)"
+  E3p truth: Ku 0.15947 (run 0.40117) Tu 121 s (run 48) L_own 47 30 30 s (run 51 9 12)
+  u_cp = 0.442 0.431 0.498 at 29022 s
+  T_test 1100.0 (T* 1105.0, true hold max 0.789) dwell 5400 s K_i err 0.016 w_i err 0.009 k' 0.0000 0.0954 0.0000
+  owner: ticks=51012 (14.2 h) state=5 flags=0x4010E cp_tick=29021 peak=1107 tau_climb=34999 s est_cp=25472 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/25429/29022/41994/43839/48941/51012 reason="relay measured: four settled cycles (cap suppressed 0)"
+ATSWMAT 33000:0.045,0.7161,0.9502:2:1100: first 404/147/135 state 5 flags 0x4010E reason "relay measured: four settled cycles (cap suppressed 0)"
+  E3p truth: Ku 0.15850 (run 0.43832) Tu 121 s (run 44) L_own 42 30 30 s (run 45 6 10)
+  u_cp = 0.443 0.430 0.499 at 28782 s
+  T_test 1100.0 (T* 1105.0, true hold max 0.789) dwell 5400 s K_i err 0.016 w_i err 0.008 k' 0.0000 0.0960 0.0000
+  owner: ticks=50812 (14.1 h) state=5 flags=0x4010E cp_tick=28781 peak=1107 tau_climb=34768 s est_cp=25449 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/25189/28782/41754/43589/48691/50812 reason="relay measured: four settled cycles (cap suppressed 0)"
+ATSWMAT 33000:0.06,0.7161,0.9502:2:1100: first 391/147/135 state 5 flags 0x4010E reason "relay measured: four settled cycles (cap suppressed 0)"
+  E3p truth: Ku 0.15615 (run 0.25362) Tu 132 s (run 77) L_own 47 32 33 s (run 50 13 12)
+  u_cp = 0.485 0.397 0.453 at 25432 s
+  T_test 1000.0 (T* 1105.0, true hold max 0.677) dwell 6000 s K_i err 0.002 w_i err 0.001 k' 0.0000 0.1014 0.0751
+  owner: ticks=50032 (13.9 h) state=5 flags=0x4010C cp_tick=25431 peak=1011 tau_climb=24224 s est_cp=17948 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/22559/25432/35399/41919/47621/50032 reason="relay measured: four settled cycles (cap suppressed 0)"
+ATSWMAT 33000:0.06,0.7161,0.9502:2:1000: first 391/147/135 state 5 flags 0x4010C reason "relay measured: four settled cycles (cap suppressed 0)"
+  E3p truth: Ku 0.15364 (run 0.27006) Tu 132 s (run 72) L_own 41 32 33 s (run 41 16 14)
+  u_cp = 0.483 0.392 0.453 at 25962 s
+  T_test 1000.0 (T* 1105.0, true hold max 0.677) dwell 5400 s K_i err 0.019 w_i err 0.008 k' 0.0000 0.1020 0.0742
+  owner: ticks=44362 (12.3 h) state=5 flags=0x4010E cp_tick=25961 peak=1009 tau_climb=24303 s est_cp=17308 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/22369/25962/35720/36979/42081/44362 reason="relay measured: four settled cycles (cap suppressed 0)"
+ATSWMAT 33000:0.10,0.7161,0.9502:2:1000: first 377/147/135 state 5 flags 0x4010E reason "relay measured: four settled cycles (cap suppressed 0)"
+  u_cp = 0.507 0.500 0.590 at 32632 s
+  T_test 1156.0 (T* 1105.0, true hold max 0.859) dwell 5400 s K_i err 0.005 w_i err 0.002 k' 0.0738 0.4943 0.1427
+  owner: ticks=56242 (15.6 h) state=5 flags=0xC1014C cp_tick=32631 peak=1177 tau_climb=36462 s est_cp=27322 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/29579/32632/46039/51139/0/56242 reason="dwell measured at T_test (stationary, u_inf converged): K_i and w_i"
+ATSWMAT 33000:0.06,0.7161,0.9502:2:1222: first 391/147/135 state 5 flags 0xC1014C reason "dwell measured at T_test (stationary, u_inf converged): K_i and w_i"
+  E3p truth: Ku 0.12533 (run 1.28395) Tu 110 s (run 13) L_own 42 27 28 s (run 57 590 581)
+  u_cp = 0.523 0.507 0.596 at 25312 s
+  T_test 1138.6 (T* 1105.0, true hold max 0.837) dwell 9000 s K_i err 0.003 w_i err 0.002 k' 0.0000 0.1612 0.0000
+  owner: ticks=51482 (14.3 h) state=5 flags=0x40144 cp_tick=25311 peak=1148 tau_climb=22413 s est_cp=25328 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/22619/25312/35109/40409/49111/51482 reason="relay measured: four settled cycles (cap suppressed 0)"
+ATSWMAT 22000:0.06,0.7161,0.9502:2:1222: first 319/138/123 state 5 flags 0x40144 reason "relay measured: four settled cycles (cap suppressed 0)"
+  u_cp = 0.434 0.348 0.402 at 24102 s
+  T_test 910.0 (T* 1105.0, true hold max 0.586) dwell 13800 s K_i err 0.002 w_i err 0.001 k' 0.0000 0.1008 0.0739
+  owner: ticks=53372 (14.8 h) state=5 flags=0x41010E cp_tick=24101 peak=915 tau_climb=25225 s est_cp=16840 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/20509/24102/32213/39869/0/53372 reason="dwell measured at T_test (stationary, u_inf converged): K_i and w_i"
+ATSWMAT 33000:0.06,0.7161,0.9502:2:910: first 391/147/135 state 5 flags 0x41010E reason "dwell measured at T_test (stationary, u_inf converged): K_i and w_i"
+  E3p truth: Ku 0.15696 (run 0.17591) Tu 144 s (run 112) L_own 74 35 36 s (run 73 16 15)
+  u_cp = 0.424 0.353 0.408 at 24442 s
+  T_test 910.0 (T* 1105.0, true hold max 0.586) dwell 10800 s K_i err 0.005 w_i err 0.003 k' 0.0000 0.1049 0.0757
+  owner: ticks=53012 (14.7 h) state=5 flags=0x4010C cp_tick=24441 peak=920 tau_climb=26293 s est_cp=16760 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/20849/24442/32534/40109/50611/53012 reason="relay measured: four settled cycles (cap suppressed 0)"
+ATSWMAT 33000:0.03,0.7161,0.9502:2:910: first 422/147/135 state 5 flags 0x4010C reason "relay measured: four settled cycles (cap suppressed 0)"
+  E3p truth: Ku 0.12714 (run 0.25314) Tu 134 s (run 65) L_own 55 33 34 s (run 57 18 19)
+  u_cp = 0.378 0.346 0.400 at 20022 s
+  T_test 910.0 (T* 1105.0, true hold max 0.586) dwell 5400 s K_i err 0.007 w_i err 0.003 k' 0.0747 0.1539 0.1084
+  owner: ticks=35202 (9.8 h) state=5 flags=0x4010C cp_tick=20021 peak=920 tau_climb=21123 s est_cp=21270 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/16609/20022/25569/26699/31801/35202 reason="relay measured: four settled cycles (cap suppressed 0)"
+ATSWMAT 22000:0.06,0.7161,0.9502:2:910: first 319/138/123 state 5 flags 0x4010C reason "relay measured: four settled cycles (cap suppressed 0)"
+  E3p truth: Ku 0.11077 (run 0.20684) Tu 135 s (run 70) L_own 38 33 34 s (run 30 18 18)
+  u_cp = 0.361 0.349 0.401 at 19292 s
+  T_test 910.0 (T* 1105.0, true hold max 0.586) dwell 5400 s K_i err 0.011 w_i err 0.005 k' 0.0746 0.1483 0.1112
+  owner: ticks=33122 (9.2 h) state=5 flags=0x4010E cp_tick=19291 peak=919 tau_climb=22029 s est_cp=21500 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/15699/19292/24846/25919/31021/33122 reason="relay measured: four settled cycles (cap suppressed 0)"
+ATSWMAT ::2:910: first 203/138/123 state 5 flags 0x4010E reason "relay measured: four settled cycles (cap suppressed 0)"
+
+done (34 harness checks, 0 failed)

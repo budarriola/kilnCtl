@@ -4474,6 +4474,45 @@ static void atswrev_default_pins(void)
     tf_setenv("KILN_TUBE_BIAS", ob);
     tf_setenv("KILN_TUBE_CT", ot);
 }
+/* TEMP atcrelay study: KILN_TUBE_PART=atswmat KILN_ATSW_ROWS="ctot:bias:variant:ttest;..." (empty ctot/bias = unset) */
+static void atswmat_part(void)
+{
+    const char *rows = getenv("KILN_ATSW_ROWS");
+    if (!rows) return;
+    char buf[2048];
+    snprintf(buf, sizeof(buf), "%s", rows);
+    for (char *sv = NULL, *row = strtok_s(buf, ";", &sv); row; row = strtok_s(NULL, ";", &sv)) {
+        char ctot[32] = "", bias[64] = "", var[8] = "2", tt[16] = "1100";
+        char *f[4] = {ctot, bias, var, tt};
+        const size_t cap[4] = {32, 64, 8, 16};
+        const char *c = row;
+        for (int i = 0; i < 4; i++) {
+            size_t n = 0;
+            while (*c && *c != ':') { if (n + 1 < cap[i]) f[i][n++] = *c; c++; }
+            f[i][n] = 0;
+            if (*c == ':') c++;
+        }
+        fprintf(stderr, "RLDBG row %s\n", row);
+        const char *oc = getenv("KILN_TUBE_CTOT"), *ob = getenv("KILN_TUBE_BIAS"), *ot = getenv("KILN_TUBE_CT");
+        tf_setenv("KILN_TUBE_CTOT", ctot[0] ? ctot : NULL);
+        tf_setenv("KILN_TUBE_BIAS", bias[0] ? bias : NULL);
+        tf_setenv("KILN_TUBE_CT", "1");
+        const float old_t = s_m1_t_test_c, old_ramp = s_max_ramp;
+        s_m1_t_test_c = (float)atof(tt);
+        s_max_ramp = s_max_ramp_env > 0.0f ? s_max_ramp_env : 300.0f;
+        s_owner_variant = atoi(var);
+        own_defaults(SIM_OWNER_TC_TUBE);
+        run_autotune(2);
+        const at_out_t *a = &s_at_out[2];
+        printf("ATSWMAT %s: first %.0f/%.0f/%.0f state %d flags 0x%X reason \"%.90s\"\n", row, (double)a->l_meas[0], (double)a->l_meas[1], (double)a->l_meas[2], (int)a->o.state, (unsigned)a->o.flags, a->o.reason);
+        s_owner_variant = -1;
+        s_m1_t_test_c = old_t;
+        s_max_ramp = old_ramp;
+        tf_setenv("KILN_TUBE_CTOT", oc);
+        tf_setenv("KILN_TUBE_BIAS", ob);
+        tf_setenv("KILN_TUBE_CT", ot);
+    }
+}
 static void part_wtop(void)
 {
     const char *se = getenv("KILN_WT_SECTIONS");
@@ -4642,6 +4681,7 @@ int main(void)
     if (part_explicit("rxcmp")) part_rxcmp(); /* docs/sim/REALEXEC_HARNESS.md: only when named */
     else if (!getenv("KILN_WT7") && part_on("wtpins")) wt_default_pins();
     if (!getenv("KILN_WT7") && part_on("atswrev")) atswrev_default_pins();
+    if (getenv("KILN_TUBE_PART") && strstr(getenv("KILN_TUBE_PART"), "atswmat")) atswmat_part();
     printf("\ndone (%d harness checks, %d failed)\n", g_test_count, g_test_failures);
     return g_test_failures == 0 ? 0 : 1;
 }

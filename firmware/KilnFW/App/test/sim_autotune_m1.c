@@ -410,7 +410,7 @@ static void m1_run(const char *preset, const m1_inject_t *inj, int max_ticks, m1
     memset(s_m1_ct_a, 0, sizeof(s_m1_ct_a));
     s_m1_weld_started = false;
     for (int gz = 0; gz < 3; gz++) g12_elem_frac[gz] = 1.0f;
-    TEST_CHECK(autotune_engine_run_all(s_m1_t_test_c, err, sizeof(err)), "the all-zones start is accepted");
+    TEST_CHECK(autotune_engine_run_all_opt(s_m1_t_test_c, getenv("KILN_M1_LONGWARM") != NULL, err, sizeof(err)), "the all-zones start is accepted");
     if (s_at.state != AUTOTUNE_ENGINE_ALLZONES) { printf("  start refused: %s\n", err); return; }
     {
         const profile_exec_at_cfg_t *c = fx_last_cfg();

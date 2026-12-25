@@ -11300,7 +11300,7 @@ static void atswrev_reset(az_ws_t *rw, float h)
     rw->rs_s = rw->rl_s;
     rw->rl_held_mask = 0u;
     rw->rl_h = h;
-    rw->t_test_c = 1100.0f; /* armed only above AZ_RL_SWING_TAPER_LO_C */
+    rw->t_test_c = 1100.0f; /* the response check is armed at every test temperature */
 }
 
 static void test_atswrev_phase_check(void)
@@ -11439,15 +11439,15 @@ static void test_atswrev_phase_check(void)
         atswrev_cycle(rw, 2u, none, ph0, none, 0.0f, 0u, 0u);
         TEST_CHECK(rw->rs_trip == 0u && rw->rs_miss[0] == 0u, "atswrev2: a cycle that overflows the record (2400 s) is not judged: nothing counts, nothing ends");
     }
-    {   /* at and under AZ_RL_SWING_TAPER_LO_C (the swing bar of 2 h is not tapered) the check is not armed: a stalled reading is left to the swing guard */
-        atswrev_reset(rw, h);
-        rw->t_test_c = AZ_RL_SWING_TAPER_LO_C;
-        for (unsigned c = 0; c < AZ_RL_RESP_ARM + AZ_RL_RESP_N + 3u; c++) atswrev_cycle(rw, P, none, ph0, ramp, 0.3f, 0u, 0u);
-        atswrev_cycle(rw, 2u, none, ph0, none, 0.0f, 0u, 0u);
-        TEST_CHECK(!rw->rs_on && rw->rs_trip == 0u, "atswrev2: at the taper start (1000 C) the response check is not armed: nothing is recorded, nothing ends");
-        rw->t_test_c = NAN;
-        for (unsigned c = 0; c < AZ_RL_RESP_ARM + AZ_RL_RESP_N + 3u; c++) atswrev_cycle(rw, P, none, ph0, ramp, 0.3f, 0u, 0u);
-        TEST_CHECK(!rw->rs_on && rw->rs_trip == 0u, "atswrev2: a test temperature that is not a number never arms it");
+    {   /* atswing2: the check is armed at every test temperature (the swing bar no longer ends a drifting reading below 1100 C): at 900 C, at 1000 C and for a test temperature that is not a number a ramp of 3 judged cycles ends the zone */
+        const float tts[3] = {900.0f, 1000.0f, NAN};
+        for (int q = 0; q < 3; q++) {
+            atswrev_reset(rw, h);
+            rw->t_test_c = tts[q];
+            for (unsigned c = 0; c < AZ_RL_RESP_ARM + AZ_RL_RESP_N + 1u; c++) atswrev_cycle(rw, P, none, ph0, ramp, 0.3f, 0u, 0u);
+            atswrev_cycle(rw, 2u, none, ph0, none, 0.0f, 0u, 0u);
+            TEST_CHECK(rw->rs_on && (rw->rs_trip & 1u) != 0u, "atswing2: the response check is armed at 900 C, 1000 C and for a NaN test temperature: a ramp ends the zone");
+        }
     }
     {   /* the guard pass: the trip fires only outside the verification window, with a short text; a trip left over from the window never fires */
         atswrev_reset(rw, h);
@@ -11515,24 +11515,31 @@ static void test_e3o_relay_guards_case6(void)
         TEST_CHECK(fabsf(rw->rl_g3_used - fmaxf(base > 0.0f ? base : 20.0f, band + 2.0f * rw->rl_h)) < 0.01f, "E3r: with a relay band, guard 3's margin is exactly max(configured, band + 2 h)");
         TEST_CHECK(s_at.zr[rw->zi[1]].guard_cfg.runaway_margin_c == stored, "E3r: the stored guard configuration is never written (a per-tick copy carries the margin)");
     }
-    {   /* atswing: the relay swing bar is 2 h up to 1000 C, falls linearly to 1 h at 1100 C, and is dev's 2 h for a test temperature that is not a number */
+    {   /* atswing2: the relay swing bar is 0.3 h at every test temperature and never under 0.1 C (also for a test temperature or an h that is not a number) */
         TEST_CHECK(o_to_relay(u3), "to the relay");
         o_tick();
         az_ws_t *rw = s_at.az_ws;
-        rw->rl_h = 3.0f;
-        const float tt[8] = {900.0f, 1000.0f, 1050.0f, 1100.0f, 1300.0f, NAN, -50.0f, INFINITY};
-        const float want[8] = {6.0f, 6.0f, 4.5f, 3.0f, 3.0f, 6.0f, 6.0f, 3.0f};
-        for (int q = 0; q < 8; q++) {
+        const float tt[6] = {900.0f, 1000.0f, 1050.0f, 1100.0f, 1300.0f, NAN};
+        for (int q = 0; q < 6; q++) {
+            rw->rl_h = 3.0f;
             rw->t_test_c = tt[q];
             rw->rl_wtick = 0u;
             o_tick();
             char m[96];
-            snprintf(m, sizeof(m), "atswing: bar at test %.0f C is %.2f (h 3.0): got %.3f", (double)tt[q], (double)want[q], (double)rw->rl_gin.relay_min_swing_c);
-            TEST_CHECK(fabsf(rw->rl_gin.relay_min_swing_c - want[q]) < 1e-3f, m);
+            snprintf(m, sizeof(m), "atswing2: bar at test %.0f C is 0.90 (h 3.0): got %.3f", (double)tt[q], (double)rw->rl_gin.relay_min_swing_c);
+            TEST_CHECK(fabsf(rw->rl_gin.relay_min_swing_c - 0.9f) < 1e-3f, m);
+        }
+        const float hh[3] = {0.1f, 0.0f, NAN}; /* the floored h, a zero h, a NaN h: the minimum bar */
+        for (int q = 0; q < 3; q++) {
+            rw->rl_h = hh[q];
+            rw->t_test_c = 1100.0f;
+            rw->rl_wtick = 0u;
+            o_tick();
+            TEST_CHECK(fabsf(rw->rl_gin.relay_min_swing_c - AZ_RL_SWING_BAR_MIN_C) < 1e-3f, "atswing2: a tiny, zero or NaN h gives the minimum bar of 0.1 C");
         }
         o_cleanup();
     }
-    {   /* atswing: at 1220 C a healthy relay whose zone swings 5 C (h 4: between 1 h and 2 h) is not ended by the swing guard; a collapsed swing (flat) still is; at 910 C the same 5 C swing is ended (dev's bar) */
+    {   /* atswing2: at 1220 C a healthy relay whose zone swings 5 C (h 4: bar 1.2 C) is not ended by the swing guard; a collapsed swing (0.6 C, flat) is; at 910 C a swing of 1.0 C under the same bar is ended and 5 C is not */
         for (int sc = 0; sc < 3; sc++) {
             TEST_CHECK(o_to_relay(u3), "to the relay");
             o_tick();
@@ -11543,17 +11550,17 @@ static void test_e3o_relay_guards_case6(void)
             rw->kiln_max_c = 5000.0f;
             bool stalled = false;
             for (int i = 0; i < 4000 && k_running() && !stalled; i++) {
-                const float wave = (sc == 1 ? 0.3f : 2.5f) * sinf((float)i * 0.02f);
+                const float wave = (sc == 1 ? 0.3f : (sc == 2 ? 0.5f : 2.5f)) * sinf((float)i * 0.02f);
                 for (int q = 0; q < 3; q++) s_o_t[q] = rw->t_test_c + wave;
                 o_stub_temps();
                 rw->rl_wtick = 0u;
                 o_tick();
                 if (s_at.state == AUTOTUNE_ENGINE_ABORTED && strstr(s_at.abort_reason, "relay cycling but only") != NULL) stalled = true;
             }
-            if (sc == 0) TEST_CHECK(!stalled, "atswing: 1220 C, swing 5 C (1 h .. 2 h): the swing guard does not end a healthy relay");
+            if (sc == 0) TEST_CHECK(!stalled, "atswing2: 1220 C, swing 5 C (bar 1.2 C): the swing guard does not end a healthy relay");
             if (sc == 0) TEST_CHECK(k_running(), "atswing: 1220 C, swing 5 C: the run is still running (not ended by any guard)");
             if (sc == 1) TEST_CHECK(stalled, "atswing: 1220 C, flat reading (a collapsed swing): the swing guard still ends the run");
-            if (sc == 2) TEST_CHECK(stalled, "atswing: 910 C, swing 5 C under the 2 h bar of 8 C: the swing guard ends the run as before");
+            if (sc == 2) TEST_CHECK(stalled, "atswing2: 910 C, swing 1 C under the bar of 1.2 C: the swing guard ends the run");
             o_cleanup();
         }
     }

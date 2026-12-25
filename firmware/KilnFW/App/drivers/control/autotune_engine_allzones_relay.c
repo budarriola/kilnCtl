@@ -804,14 +804,13 @@ static AZ_NOINLINE bool az_rl_limit(az_ws_t *w)
     return true;
 }
 
-/* atswing: the relay swing bar for the guard: 2 h (the hysteresis band) at and under AZ_RL_SWING_TAPER_LO_C, 1 h from AZ_RL_SWING_TAPER_HI_C, linear between.
- * Fails closed: a test temperature that is not a number gives 2 h (the comparison is false for NaN). */
+/* atswing2: the relay swing bar for the guard: AZ_RL_SWING_BAR_F x h at every test temperature, never under AZ_RL_SWING_BAR_MIN_C. A slow zone (the bottom zone of a tube kiln, first response 400 s) swings only
+ * 0.8 to 1.5 x h in a 15 min window whatever the temperature, so the earlier bar of 2 h (1 h from 1100 C) ended healthy runs; a stalled reading is ended by the response check (atswrev2),
+ * guard 7 and guard 4, so the bar only has to catch a flat reading (ATCANDLE_STUDY.md 8). */
 static AZ_NOINLINE float az_rl_swing_bar(const az_ws_t *w)
 {
-    const float t = w->t_test_c;
-    if (!(t > AZ_RL_SWING_TAPER_LO_C)) return 2.0f * w->rl_h;
-    const float f = t >= AZ_RL_SWING_TAPER_HI_C ? 1.0f : (t - AZ_RL_SWING_TAPER_LO_C) * (1.0f / (AZ_RL_SWING_TAPER_HI_C - AZ_RL_SWING_TAPER_LO_C)); /* the reciprocal folds at compile time: no __divsf3 */
-    return (2.0f - f) * w->rl_h;
+    const float b = AZ_RL_SWING_BAR_F * w->rl_h;
+    return (b > AZ_RL_SWING_BAR_MIN_C) ? b : AZ_RL_SWING_BAR_MIN_C; /* a NaN h gives the minimum */
 }
 
 /* atswrev2: the amplitude of the fundamental at the cycle period (period_s) in zone k's recorded points: a least-squares fit of a constant, a straight line and a sine and cosine of the
@@ -882,7 +881,6 @@ static AZ_NOINLINE void az_rl_resp_close(az_ws_t *w)
 /* atswrev2: one relay tick of the response check (after the readings, the branch and before the guards). flipped: the branch changed this tick. Only the readings and the relay level are used. */
 static AZ_NOINLINE void az_rl_phase(az_ws_t *w, bool flipped)
 {
-    if (!(w->t_test_c > AZ_RL_SWING_TAPER_LO_C)) return; /* only where the swing bar is tapered (ATHIGH_STUDY.md 9.5): below it the bar of 2 h ends a stalled zone and nothing here can end a healthy one; a test temperature that is not a number never arms */
     if (flipped && w->rl_hi) {
         if (w->rs_on) az_rl_resp_close(w);
         w->rs_on = true;
