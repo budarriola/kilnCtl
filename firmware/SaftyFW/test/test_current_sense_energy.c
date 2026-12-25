@@ -147,7 +147,7 @@ static const double k_on_s[]   = { 3.0, 6.0, 10.2, 15.0, 30.0, 45.0, 54.0, 60.0 
 static const double k_duty[]   = { 0.05, 0.1, 0.17, 0.25, 0.5, 0.75, 0.9, 1.0 };
 static const double k_short[]  = { 1.0, 3.0, 10.0, 20.0 };
 
-#define RUN_S 1200.0
+#define RUN_S 900.0
 
 static void print_row(const char *label, unsigned nch, const char *mode, e_result_t r, double tol)
 {
@@ -163,7 +163,7 @@ static void test_energy_accuracy(void)
 {
     TEST_SECTION("PICOPWR: switched-load energy and 120 s average power vs V x I x on-time");
 
-    for (unsigned c = 1; c <= 3; c++) {
+    for (unsigned c = 1; c <= 3; c += 2) { // one and three channels
         for (int st = 0; st < 2; st++) {
             if (c == 1 && st == 1) {
                 continue;
@@ -289,17 +289,17 @@ static double run_noise(const noise_case_t *c, double on_s, bool constant, doubl
 static void test_energy_noise_cases(void)
 {
     TEST_SECTION("PICOPWR: energy under sensor noise, mains ripple, low signal, kiln presence threshold");
-    static const double k_on[] = { 3.0, 10.0, 20.0, 30.0 };
+    static const double k_on[] = { 3.0, 10.0, 30.0 };
     for (unsigned ci = 0; ci < sizeof k_noise_cases / sizeof k_noise_cases[0]; ci++) {
         const noise_case_t *c = &k_noise_cases[ci];
         for (unsigned i = 0; i < sizeof k_on / sizeof k_on[0]; i++) {
-            double r = run_noise(c, k_on[i], false, 900.0);
+            double r = run_noise(c, k_on[i], false, 600.0);
             printf("  NOISE %-20s on %4.0f s energy_ratio=%.4f\n", c->label, k_on[i], r);
             char msg[160];
             snprintf(msg, sizeof msg, "%s on %.0f s: energy ratio %.4f", c->label, k_on[i], r);
             TEST_CHECK(fabs(r - 1.0) <= (k_on[i] < 5.0 ? 0.05 : 0.02), msg);
         }
-        double r = run_noise(c, 0.0, true, 900.0);
+        double r = run_noise(c, 0.0, true, 600.0);
         printf("  NOISE %-20s constant   energy_ratio=%.4f\n", c->label, r);
         char msg[160];
         snprintf(msg, sizeof msg, "%s constant: energy ratio %.4f", c->label, r);

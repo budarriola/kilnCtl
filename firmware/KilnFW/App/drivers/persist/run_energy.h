@@ -16,8 +16,9 @@
  *   PLAUSIBILITY NET (HIGH-1)  The Pico's counter integrates a 120 s MOVING AVERAGE of power (current_sense.c: p_avg_w = V x the mean of the amps that really flowed over about
  *             CS_POWER_WINDOW_S = 120 s (PICOPWR; older Pico images: V x i_conducting x conduction_fraction, which under-reads a cycling heater), then energy_wh += that average x period), so it lags each heater burst by up to
  *             120 s and, at a cold start, ramps up over the first window. The net therefore never compares the counter with an instant estimate:
- *             it keeps a per-second ring of the estimated power (RUN_ENERGY_PICO_AVG_S = 120 entries, the same length and the same "mean over the
- *             samples seen so far until the ring is full" rule as the Pico) and compares the counter increase with the estimate passed through
+ *             it keeps a per-second ring of the estimated power (RUN_ENERGY_PICO_AVG_S = 120 entries, the same length and the same rule as the
+ *             Pico since PICOPWR: the sum over the ring divided by the FULL 120 s while it fills, so a restarted Pico ramps up from zero and so does the ring,
+ *             which is restarted when a counter decrease shows the Pico restarted) and compares the counter increase with the estimate passed through
  *             that same moving average. The ring follows idle seconds too, fed with the same relay-shadow estimate (L1: a manual relay test or a zone
  *             sweep draws real current that the Pico's window keeps averaging; nothing is ACCUMULATED while idle), so a run that starts while
  *             the Pico's window still holds earlier activity stays consistent. What remains: up to about 60 s x power of whatever ran just before a

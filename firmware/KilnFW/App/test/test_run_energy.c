@@ -611,7 +611,7 @@ static void rig_sec(sim_t *s, rig_t *r, bool on, double draw_w, double gain, boo
     r->ring[r->head] = (float)(actual * gain);
     r->sum += (double)r->ring[r->head];
     r->head = (r->head + 1u) % RUN_ENERGY_PICO_AVG_S;
-    r->wh += (r->sum / (double)r->n) / 3600.0;
+    r->wh += (r->sum / (double)RUN_ENERGY_PICO_AVG_S) / 3600.0; /* PICOPWR: full window as divisor while it fills */
     r->true_wh += actual / 3600.0;
     r->sec++;
     if ((r->sec & 1u) == 0u) { s->pico_wh = r->wh; }
@@ -890,6 +890,32 @@ static void test_l2_pico_restart_resets_ring(void)
     SNAP(&s_snap);
     printf("  [case] Pico restart then 10 percent duty: flags 0x%04X estimated_s %u\n", (unsigned)s_snap.flags, (unsigned)s_snap.estimated_s);
     TEST_CHECK((s_snap.flags & RUN_ENERGY_FLAG_MEASURED_LOW) == 0 && s_snap.estimated_s <= 11u, "no false MEASURED_LOW after the restart (only the 10 s outage is estimated)");
+}
+
+
+/* PICOPWR (LOW 4): after a Pico reboot mid-run the Pico's counter fills from zero over 120 s; the ESP ring is restarted by the counter decrease and fills
+ * the same way, so a healthy sensor sets no flag, a sensor at 12 percent does not latch MEASURED_LOW in the fill window, and a dead sensor still does. */
+static uint16_t pico_reboot_case(double gain, uint32_t after_s)
+{
+    sim_t s; rig_t r;
+    rig_start(&s, &r, true, 300u);
+    for (uint32_t t = 0; t < 600u; t++) { rig_sec(&s, &r, true, 10800.0, gain, true); }
+    s.pico_valid = false;
+    rig_reboot(&r);
+    for (uint32_t t = 0; t < 10u; t++) { s.now_ms += 1000u; sim_tick(&s, 0u); }
+    s.pico_valid = true;
+    s.pico_wh = 0.0;
+    for (uint32_t t = 0; t < after_s; t++) { rig_sec(&s, &r, true, 10800.0, gain, true); }
+    SNAP(&s_snap);
+    return s_snap.flags;
+}
+
+static void test_picopwr_pico_reboot_fill_window(void)
+{
+    TEST_SECTION("run_energy PICOPWR: Pico reboot mid-run, the Pico window fills from zero, the ring fills the same way");
+    TEST_CHECK((pico_reboot_case(1.0, 200u) & (RUN_ENERGY_FLAG_MEASURED_LOW | RUN_ENERGY_FLAG_MEASURED_HIGH)) == 0, "healthy sensor: no flag after a Pico reboot");
+    TEST_CHECK((pico_reboot_case(0.12, 200u) & RUN_ENERGY_FLAG_MEASURED_LOW) == 0, "sensor at 12 percent: MEASURED_LOW not latched in the fill window");
+    TEST_CHECK((pico_reboot_case(0.0, 400u) & RUN_ENERGY_FLAG_MEASURED_LOW) != 0, "dead sensor after a reboot: MEASURED_LOW still latches");
 }
 
 static void test_esp_reboot_with_full_pico_window(void)
@@ -1217,6 +1243,7 @@ int main(void)
     test_m1_wrong_nameplate_keeps_measurement();
     test_l1_idle_ring_follows_relays();
     test_l2_pico_restart_resets_ring();
+    test_picopwr_pico_reboot_fill_window();
     test_esp_reboot_with_full_pico_window();
     test_back_to_back_runs_pass_on_a_tail();
     test_late_ticks_multi_second_pushes();

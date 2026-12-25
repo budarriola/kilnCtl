@@ -46,7 +46,7 @@ typedef struct {
     /* The Pico's 120 s moving average, mirrored on the estimate (HIGH-1). Survives run starts (the Pico's window does too). */
     float    pavg_w[RUN_ENERGY_PICO_AVG_S];
     uint16_t pavg_head;     /* next slot */
-    uint16_t pavg_n;        /* samples held, <= RUN_ENERGY_PICO_AVG_S (the Pico divides by the samples seen until its window is full) */
+    uint16_t pavg_n;        /* samples held, <= RUN_ENERGY_PICO_AVG_S (the Pico divides by the FULL window while it fills: PICOPWR) */
     double   pavg_sum;
     uint16_t win_head;      /* next slot of the rolling window */
     uint16_t win_n;         /* valid slots */
@@ -247,7 +247,9 @@ static void pavg_push(double w, uint32_t secs)
 
 static double pavg_mean_w(void)
 {
-    return (s_re.pavg_n == 0u) ? 0.0 : (s_re.pavg_sum / (double)s_re.pavg_n);
+    /* PICOPWR: the Pico's counter integrates the window sum divided by the FULL window while the window fills (a boot ramps up from zero over
+     * 120 s), so the mirror divides by the full length too; an empty slot counts as 0 W. */
+    return s_re.pavg_sum / (double)RUN_ENERGY_PICO_AVG_S;
 }
 
 static void win_clear(void)

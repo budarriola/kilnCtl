@@ -296,9 +296,7 @@ That is exactly why the protocol extension in `LINK_PROTOCOL.md` carries a
 `relay_recent_mask` field alongside `relay_now_mask`. The ESP already knows its
 own window phase; making it compute "did I command this relay on during the
 last N seconds" is one line there and removes the need for the Pico to model
-the ESP's scheduler. **Do not try to reconstruct duty cycle on the Pico by
-integrating the current reading** — with a 1 s peak-hold in front of it, the
-information is not there to recover.
+the ESP's scheduler. For guards, "current stopped" cannot be believed for about 4 s after an edge. For energy, conduction can be recovered to within one 50 ms sample per edge, because the attack is instant and the decay is a known first-order fall. PICOPWR uses this; see 3b.
 
 ---
 
@@ -313,7 +311,7 @@ Three quantities per channel, published every telemetry frame:
 |---|---|
 | `i_conducting_a` | RMS amps **while the load is actually conducting** — the peak-hold reading converted per §2, sampled only when above `i_present_a` |
 | `conduction_fraction` | fraction of the last `power_window_s` (default **120 s**) in which the channel read above `i_present_a` |
-| `p_avg_w` | PICOPWR (2026-12-24): `mains_voltage_v` x the mean of the amps that really flowed over the last ~120 s (119 closed 1 s buckets plus the open one; the ESP mirrors this span), **only if `mains_voltage_v` is configured**; otherwise absent. Each 50 ms sample counts only while the load conducts: the 1 s decay tail (a sample below 0.975 of the previous one) and anything at or below `i_present_a` count as zero. Before PICOPWR it was `mains_voltage_v x i_conducting_a x conduction_fraction`, which read a switched load 10 to 45 percent low (host-measured energy ratio 0.27 to 0.98 across duty 0.05 to 0.9, constant load 1.00); on the owner's kiln the 7 h log showed 0.53, 0.55, 0.82, 0.93 from low to high load. `energy_wh` integrates the same moving average (zero-padded while the window fills, so a boot is not credited extra). A kiln needs a Pico update to get this. |
+| `p_avg_w` | PICOPWR (2026-12-24): `mains_voltage_v` x the mean of the amps that really flowed over the last ~120 s (119 closed 1 s buckets plus the open one; the ESP mirrors this span), **only if `mains_voltage_v` is configured**; otherwise absent. A 50 ms sample counts as flowing when it is above `i_present_a` and at least 0.90 of the maximum of the last 4 samples; otherwise it counts as zero (decay tail, offset, noise). Before PICOPWR it was `mains_voltage_v x i_conducting_a x conduction_fraction`, which read a switched load low: about 6 to 38 percent depending on load, about 13 percent over the owner's 7 h run (host-modelled from the kiln log with relay-on samples as truth; not kiln-verified). `energy_wh` integrates the same moving average, which fills from zero over the first 120 s (full window as divisor while filling), so a boot is not credited extra. A kiln needs a Pico update to get this. |
 
 ### Why `i_conducting_a` and duty are reported separately
 
@@ -327,26 +325,27 @@ gives the operator the more diagnostically useful one: **`i_conducting_a` is the
 element's actual draw**, and a drift in it over months is the earliest sign of
 elements ageing out.
 
-### The ESP should compute the authoritative figure, not the Pico
+### Where the authoritative figure comes from now
 
 `conduction_fraction` is the Pico's *estimate* of duty and it has a known bias:
-the 1 s decay tail keeps the channel above threshold for ~2–3 s after conduction
+the 1 s decay tail keeps the channel above threshold for ~2-3 s after conduction
 stops, so at 20 % duty (12 s on in 60 s) it measures ~15 s and reports ~25 %.
-The overestimate shrinks as duty rises and vanishes at 100 %.
+The overestimate shrinks as duty rises and vanishes at 100 %. It is no longer
+an input to `p_avg_w` (PICOPWR, below).
 
-The ESP does not have this problem — **it knows the true commanded duty
-exactly**, because it generated it. So:
+The ESP's `run_energy` uses the Pico's `energy_wh` counter as the measured source
+and nameplate x relay state as the fallback (and as the plausibility net's
+estimate). It does not compute `mains_voltage_v x i_conducting_a x duty`. The
+Pico's `conduction_fraction` remains a cross-check: a large, sustained
+disagreement between commanded duty and measured conduction is itself
+interesting (S3/S4 territory as a continuous quantity).
 
-- The **ESP's** power figure — `mains_voltage_v × i_conducting_a × true_duty` —
-  is the one to display.
-- The **Pico's** `conduction_fraction` is a cross-check. A large, sustained
-  disagreement between commanded duty and measured conduction is itself
-  interesting: it is S3/S4 territory expressed as a continuous quantity rather
-  than a threshold.
-
-`p_avg_w` from the Pico exists for the case where the ESP has no context to
-apply (idle, or a manually switched relay), and is explicitly labelled an
-estimate.
+PICOPWR notes (2026-12-24): the flowing-sample rule assumes an envelope decay time
+under about 2 s. That has never been measured on hardware; the checklist line
+"Decay verified" stays unchecked, and a 20 Hz counts capture across a relay-off
+edge on a kiln would settle it. Only amps above `i_present_a` (half the smallest
+stored normal current) count toward energy; this use of the stored normal is a
+reporting gate, not a decision.
 
 ### `mains_voltage_v` is a nominal, and that is a real limit
 
