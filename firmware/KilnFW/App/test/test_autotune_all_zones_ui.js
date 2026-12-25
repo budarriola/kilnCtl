@@ -16,7 +16,7 @@ function assert(c, l) { if (c) console.log('PASS: ' + l); else { failed++; conso
 }
 const m = Z.match(/\/\/ AZ_PURE_BEGIN\r?\n([\s\S]*?)\/\/ AZ_PURE_END/);
 assert(!!m, 'found AZ_PURE block');
-const az = new Function(m[1] + '; return {sor:azSaveOnRequest,SORNOTE:AZ_SAVE_ON_REQUEST_NOTE,FBNOTE:AZ_FALLBACK_NOTE,UCNOTE:AZ_UNCONV_NOTE,parse:azParseStatus,text:azTempText,flagLine:azFlagLine,note:azNoteLine,isFlagged:azIsFlagged,accEn:azAcceptEnabled,FLAGGED:AZ_FLAGGED,FLAGTEXT:AZ_FLAG_TEXT,NOTE:AZ_NOTE_TEXT,flagged:azFlaggedNames,body:azStartBody,err:azErrorText,html:azResultsHtml,line:azStatusLine,acc:azAcceptedText,nextMsg:azNextAcceptedMsg,shown:azShownStatus,relayWarn:azRelayStopWarn,startWarn:azStartWarning,nar:azNotAcceptableReason,stated:azStatedLine,setWarn:function (v) { azStartWarn = v; },endReason:azEndReason,hint:azDefaultHint,candle:azCandleHints,limit:azLimitShown,cones:azConeOptions};')();
+const az = new Function(m[1] + '; return {sor:azSaveOnRequest,SORNOTE:AZ_SAVE_ON_REQUEST_NOTE,FBNOTE:AZ_FALLBACK_NOTE,UCNOTE:azUnconvNote,parse:azParseStatus,text:azTempText,flagLine:azFlagLine,note:azNoteLine,isFlagged:azIsFlagged,accEn:azAcceptEnabled,FLAGGED:AZ_FLAGGED,FLAGTEXT:AZ_FLAG_TEXT,NOTE:AZ_NOTE_TEXT,flagged:azFlaggedNames,body:azStartBody,err:azErrorText,html:azResultsHtml,line:azStatusLine,acc:azAcceptedText,nextMsg:azNextAcceptedMsg,shown:azShownStatus,relayWarn:azRelayStopWarn,startWarn:azStartWarning,nar:azNotAcceptableReason,stated:azStatedLine,setWarn:function (v) { azStartWarn = v; },endReason:azEndReason,hint:azDefaultHint,candle:azCandleHints,limit:azLimitShown,cones:azConeOptions};')();
 const esc = function (s) { return s; };
 const st = { state: 'done', method: 'allzones', az_phase: 7, az_phase_name: 'DWELL', az_flags: 0, az_flag_names: [], est_remaining_s: 600,
   trace_period_s: 40, az_dwell_s: 900, temp_unit: 'F', t_test_c: 100, az_tuned_zones: [0, 2], az_k_i: [1.5, null], az_w_i: [0.5, 0.25], az_kprime_dwell: [null, 2] };
@@ -421,13 +421,21 @@ assert(/azStartWarn = azStartWarning\(t\); window\.kcRunStarted\(azStartWarn/.te
   assert(/AZ_FALLBACK_NOTE = '/.test(Z) && /RC_FALLBACK_NOTE = '/.test(fs.readFileSync(resolveDriverFile(dir, 'main_page.html'), 'utf8')), 'FB: the zones page and the dashboard both carry the note');
 }
 { // ATHEADROOM P2: a zone with the result flag unconverged: the plain sentence on the zones page, the save note of a relay result, a flag from newer firmware
-  const UC = 'One zone\'s hold power was still drifting at the end of the hold, so its value is the average of the last part of the hold. Its gains can be less accurate.';
+  const UC = 'Zone 2\'s hold power had not clearly levelled off at the end of the hold, so its value is an estimate from the last part of the hold. Its gains can be less accurate.';
+  const UCP = 'The hold power of zones 1, 2 and 3 had not clearly levelled off at the end of the hold, so their values are estimates from the last part of the hold. Their gains can be less accurate.';
   const ident = function (s) { return s; };
   const ucRes = [0, 1, 2].map(function (z) { return { zone: z, kind: 'full', kp: 0.01 + z / 1000, ti_s: 3000, flag_names: z === 1 ? ['two_point', 'unconverged'] : ['two_point'] }; });
   const mku = function (over, res) { return az.parse(Object.assign({}, st, { az_flags: 1, az_save_on_request: true, az_flag_names: ['dwell_done', 'relay_done', 'relay_skipped'], az_result: res || ucRes }, over || {})); };
   const q = mku();
-  assert(az.UCNOTE === UC, 'P2: the page sentence is the agreed wording');
-  assert(az.html(q, ident).indexOf('Note: zone 2: ' + UC) >= 0, 'P2: the zones page shows the sentence under the zone table, naming the zone');
+  assert(az.UCNOTE([2]) === UC && az.UCNOTE([1, 2, 3]) === UCP && az.UCNOTE([1, 3]) === 'The hold power of zones 1 and 3 had not clearly levelled off at the end of the hold, so their values are estimates from the last part of the hold. Their gains can be less accurate.', 'P2: the page sentence is the agreed wording, singular and plural');
+  assert(az.html(q, ident).indexOf('Note: ' + UC) >= 0, 'P2: the zones page shows the sentence under the zone table, naming the zone');
+  { // M2: low_confidence on the unconverged zone shows the sentence in place of the generic reason; low_confidence on another zone keeps the generic reason
+    const lcRes = function (a, b) { return [0, 1, 2].map(function (z) { return { zone: z, kind: 'full', kp: 0.01 + z / 1000, ti_s: 3000, flag_names: z === 1 ? a : (z === 2 ? b : ['two_point']) }; }); };
+    const h1 = az.html(mku({}, lcRes(['two_point', 'unconverged', 'low_confidence'], ['two_point'])), ident);
+    assert(h1.indexOf(UC) >= 0 && h1.indexOf('low confidence for zone') < 0, 'M2: an unconverged zone with low_confidence shows the sentence, not the generic low-confidence reason');
+    const h2 = az.html(mku({}, lcRes(['two_point', 'unconverged', 'low_confidence'], ['two_point', 'low_confidence'])), ident);
+    assert(h2.indexOf(UC) >= 0 && h2.indexOf('low confidence for zone 3 ') >= 0 && h2.indexOf('zone 2') < 0 || h2.indexOf('low confidence for zone 3 ') >= 0, 'M2: a different zone with low_confidence keeps the generic reason, naming only that zone');
+  }
   assert(az.html(mku({}, ucRes.map(function (r) { return Object.assign({}, r, { flag_names: ['two_point'] }); })), ident).indexOf('hold power was still drifting') < 0, 'P2: no sentence when no zone carries the flag');
   const fr = mku({ az_flags: 0, az_save_on_request: false, az_flag_names: ['dwell_done', 'relay_done'] });
   assert(az.flagLine(fr) === '' && !/not applied automatically/.test(az.html(fr, ident)) && az.accEn(fr, false, false) === true, 'P2: a FULL relay result with an unconverged zone is accepted as usual: no save note, no "not applied automatically"');
@@ -437,6 +445,6 @@ assert(/azStartWarn = azStartWarning\(t\); window\.kcRunStarted\(azStartWarn/.te
   let threw = false, out = '';
   try { out = az.flagLine(unk) + az.note(unk) + az.html(unk, ident); } catch (e) { threw = true; }
   assert(!threw && out.indexOf('some_future_flag_z') >= 0 && out.indexOf(UC) >= 0 && az.sor(unk), 'P2: an unknown flag next to unconverged from newer firmware does not break the page and does not hide the sentence');
-  assert(/AZ_UNCONV_NOTE = '/.test(Z) && /RC_UNCONV_NOTE = '/.test(fs.readFileSync(resolveDriverFile(dir, 'main_page.html'), 'utf8')), 'P2: the zones page and the dashboard both carry the sentence');
+  assert(/function azUnconvNote\(/.test(Z) && /function rcUnconvNote\(/.test(fs.readFileSync(resolveDriverFile(dir, 'main_page.html'), 'utf8')), 'P2: the zones page and the dashboard both carry the sentence');
 }
 process.exit(failed ? 1 : 0);

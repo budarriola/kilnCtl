@@ -1729,7 +1729,7 @@ static AZ_NOINLINE void az_res_full(az_ws_t *w, bool secant)
          * MEAN of unequal zones measures a mode away from each zone's own). */
         if (kp_cmin > 0.0 && kp_cmax > 2.0 * kp_cmin) r->flags |= AUTOTUNE_AZ_RF_LOW_CONF;
         if (wmax > 1.3 * wmin) r->flags |= AUTOTUNE_AZ_RF_LOW_CONF;
-        if ((w->flags & AUTOTUNE_AZ_FLAG_NOT_SOAKED) || w->dz_unconv != 0u) r->flags |= AUTOTUNE_AZ_RF_LOW_CONF; /* P2: an unconverged zone is as cautious as a not-soaked dwell. E3s: a relay measured on a dwell that did not soak: accepted, shown as a note */
+        if (w->flags & AUTOTUNE_AZ_FLAG_NOT_SOAKED) r->flags |= AUTOTUNE_AZ_RF_LOW_CONF; /* E3s: a relay measured on a dwell that did not soak: accepted, shown as a note */
         r->kp = (float)kp_g;
         r->ti_s = (float)ti_g;
         az_res_bound(w, k);
@@ -1772,30 +1772,12 @@ static AZ_NOINLINE void az_res_fallback(az_ws_t *w, uint32_t extra)
     w->flags |= AUTOTUNE_AZ_FLAG_RELAY_SKIPPED; /* no relay result is used for the gains (RELAY_DONE stays set): saveable on request */
 }
 
-static AZ_NOINLINE void az_result_build_inner(az_ws_t *w, bool ok_result);
-
-/* ATHEADROOM P2: a zone whose dwell was stationary but whose fitted hold duty did not converge (w->dz_unconv) took the mean of its last stationarity window
- * as its hold duty. Its result (any kind that carries gains, including the zones rebuilt by the relay fall-back) carries the informational per-zone flag
- * UNCONVERGED (not in AZ_PERSIST_REFUSED_RF_MASK). It does NOT change how the result is stored (coordinator ruling): a FULL relay result stands on the relay, as
- * it did on a not-soaked dwell, and carries LOW_CONF on every FULL zone (az_res_full); a dwell-only result (relay skipped, or the relay fall-back) stays saveable
- * on request through the existing RELAY_SKIPPED condition. A refused or empty zone is never flagged. */
-static AZ_NOINLINE void az_res_unconverged(az_ws_t *w)
-{
-    for (uint8_t k = 0; k < w->nz; k++) {
-        if (!(w->dz_unconv & (1u << k))) continue;
-        const uint8_t kd = w->rs[k].kind;
-        if (kd != AUTOTUNE_AZ_RES_FULL && kd != AUTOTUNE_AZ_RES_QUICK && kd != AUTOTUNE_AZ_RES_SKIPPED) continue;
-        w->rs[k].flags |= AUTOTUNE_AZ_RF_UNCONVERGED;
-    }
-}
-
+/* ATHEADROOM P2: the result per zone. A zone whose dwell was stationary but whose fitted hold duty did not converge (w->dz_unconv) took the midpoint of its
+ * last-window mean and its fit as its hold duty; at the end of this function (inline: no extra call frame on the engine task) its result, when it carries
+ * gains, gets the informational per-zone flag UNCONVERGED (not in AZ_PERSIST_REFUSED_RF_MASK), and a FULL one also LOW_CONF (that zone only). A refused or
+ * empty zone is never flagged. Storage: see docs/AUTOTUNE_ALL_ZONES.md "Per-zone acceptance as built" (a dwell-only or fall-back result is on request through
+ * RELAY_SKIPPED; a relay fit failure with an unconverged zone stays refused). */
 void az_result_build(az_ws_t *w, bool ok_result)
-{
-    az_result_build_inner(w, ok_result);
-    az_res_unconverged(w);
-}
-
-static AZ_NOINLINE void az_result_build_inner(az_ws_t *w, bool ok_result)
 {
     AZ_OUTSIDE_LOCK("result");
     for (uint8_t k = 0; k < AAZ_MAX_ZONES; k++) {
@@ -1828,10 +1810,10 @@ static AZ_NOINLINE void az_result_build_inner(az_ws_t *w, bool ok_result)
         if (az_res_relay_fit(w, &secant)) {
             az_res_full(w, secant);
             az_res_fallback(w, extra);
-            return;
+            goto flag_unconverged;
         }
         extra |= AUTOTUNE_AZ_RF_NO_RELAY_FIT;
-        if (w->flags & AUTOTUNE_AZ_FLAG_NOT_SOAKED) { /* E3s: RELAY_DONE is not a measurement when its fit failed: an unsoaked dwell has nothing to stand on */
+        if ((w->flags & AUTOTUNE_AZ_FLAG_NOT_SOAKED) || w->dz_unconv != 0u) { /* P2: an unconverged zone is as unsound as a not-soaked dwell when the relay fit failed: refused as before /* E3s: RELAY_DONE is not a measurement when its fit failed: an unsoaked dwell has nothing to stand on */
             for (uint8_t k = 0; k < w->nz; k++) {
                 w->rs[k].kind = AUTOTUNE_AZ_RES_REFUSED;
                 w->rs[k].flags = AUTOTUNE_AZ_RF_REF_UNSOAKED | extra;
@@ -1843,5 +1825,13 @@ static AZ_NOINLINE void az_result_build_inner(az_ws_t *w, bool ok_result)
     for (uint8_t k = 0; k < w->nz; k++) {
         w->rs[k].kind = quick ? AUTOTUNE_AZ_RES_QUICK : AUTOTUNE_AZ_RES_SKIPPED;
         az_res_simc(w, k, extra);
+    }
+flag_unconverged:
+    for (uint8_t k = 0; k < w->nz; k++) {
+        if (!(w->dz_unconv & (1u << k))) continue;
+        const uint8_t kd = w->rs[k].kind;
+        if (kd != AUTOTUNE_AZ_RES_FULL && kd != AUTOTUNE_AZ_RES_QUICK && kd != AUTOTUNE_AZ_RES_SKIPPED) continue;
+        w->rs[k].flags |= AUTOTUNE_AZ_RF_UNCONVERGED;
+        if (kd == AUTOTUNE_AZ_RES_FULL) w->rs[k].flags |= AUTOTUNE_AZ_RF_LOW_CONF;
     }
 }

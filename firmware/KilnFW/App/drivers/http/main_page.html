@@ -4940,7 +4940,10 @@ var rcShownKind = '', rcLastAt = null, rcLastSw = null, rcFastTimer = null, rcSw
 function rcNum(v) { return (v === null || v === undefined || v === '' || isNaN(v)) ? null : Number(v); }
 function rcAtActive(at) { return !!at && !!at.state && at.state !== 'idle' && at.state !== 'done' && at.state !== 'aborted'; }
 var RC_FALLBACK_NOTE = 'The relay test gave gains outside the safe range for at least one zone, so all zones use gains from the hold measurement only. They were not cross-checked by the relay test and can be less accurate. Save them if you want to use them.'; // ATBOUND rule FB: every zone carries the result flag relay_fallback
-var RC_UNCONV_NOTE = 'One zone\'s hold power was still drifting at the end of the hold, so its value is the average of the last part of the hold. Its gains can be less accurate.'; // ATHEADROOM P2: result flag unconverged
+function rcUnconvNote(zs) { // ATHEADROOM P2: result flag unconverged: one sentence for one zone, a plural form for several (zs = 1-based zone numbers)
+  if (zs.length === 1) return 'Zone ' + zs[0] + '\'s hold power had not clearly levelled off at the end of the hold, so its value is an estimate from the last part of the hold. Its gains can be less accurate.';
+  return 'The hold power of zones ' + zs.slice(0, -1).join(', ') + ' and ' + zs[zs.length - 1] + ' had not clearly levelled off at the end of the hold, so their values are estimates from the last part of the hold. Their gains can be less accurate.';
+}
 function rcUnconvZones(at) { return (Array.isArray(at.az_result) ? at.az_result : []).filter(function (r) { return r && Array.isArray(r.flag_names) && r.flag_names.indexOf('unconverged') >= 0 && rcNum(r.zone) !== null; }).map(function (r) { return Number(r.zone) + 1; }); }
 function rcSaveNote(at) { // atbudget2: a saveable budget run gets ONE note naming the stated level and the level used
   if ((Array.isArray(at.az_result) ? at.az_result : []).some(function (r) { return r && Array.isArray(r.flag_names) && r.flag_names.indexOf('relay_fallback') >= 0; })) return RC_FALLBACK_NOTE;
@@ -4974,14 +4977,14 @@ function rcAzNotes(at) {
     if (!r || rcNum(r.zone) === null || r.kind === 'none') return;
     var f = Array.isArray(r.flag_names) ? r.flag_names : [];
     if (f.indexOf('kp_clamped') >= 0) kc.push(Number(r.zone) + 1);
-    else if (f.indexOf('low_confidence') >= 0) lc.push(Number(r.zone) + 1);
+    else if (f.indexOf('low_confidence') >= 0 && f.indexOf('unconverged') < 0) lc.push(Number(r.zone) + 1);
     if ((r.kind === 'full' || r.kind === 'skipped' || r.kind === 'quick') && f.indexOf('two_point') < 0) nl.push(Number(r.zone) + 1);
   });
   if (kc.length) t += ' Gains limited for zone ' + kc.join(', ') + ': the measured gain was above the safe limit, so a lower gain is stored. The zone may respond a little more slowly. No action needed.';
   if (lc.length) t += ' Low confidence for zone ' + lc.join(', ') + ': the gains are the middle estimate, capped at the relay point.';
   if (nl.length) t += ' No loss model for zone ' + nl.join(', ') + ': Accept saves one K for it, so its hold feedforward is less accurate away from the test temperature.';
   var ucz = rcUnconvZones(at);
-  if (ucz.length) t += ' Zone ' + ucz.join(', ') + ': ' + RC_UNCONV_NOTE;
+  if (ucz.length) t += ' ' + rcUnconvNote(ucz);
   var nm = Array.isArray(at.az_flag_names) ? at.az_flag_names : [];
   if (nm.indexOf('t_test_planned') >= 0 && nm.indexOf('dwell_done') >= 0 && nm.indexOf('reach_stop') < 0 && nm.indexOf('t_test_budget') < 0 && nm.indexOf('hr_fired') < 0 && rcNum(at.t_test_c) !== null && rcNum(at.t_test_stated_c) !== null && Number(at.t_test_stated_c) - Number(at.t_test_c) > 5 && window.kcUnit) {
     t += ' You asked for ' + Math.round(window.kcUnit.toDisplay(Number(at.t_test_stated_c), 'abs')) + ' ' + window.kcUnit.label() + '. The run was predicted not to finish at that level inside the 16 hour limit, so it tested at ' + Math.round(window.kcUnit.toDisplay(Number(at.t_test_c), 'abs')) + ' ' + window.kcUnit.label() + '.';

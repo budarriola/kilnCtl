@@ -834,17 +834,20 @@ bool az_ws_dwell_acceptable(const az_ws_t *w)
 {
     for (uint8_t k = 0; k < w->nz; k++) {
         if (!w->dz_ok[k] || !w->dz_soaked[k]) return false;
+        /* an unconverged zone must be stationary AND its last-window mean and its full-fit u_inf must agree (AZ_UNCONV_AGREE_FRAC of the window mean): a zone still
+         * creeping along a long tail passes the 2 % window test and could otherwise carry the window mean, which then sits on the wrong side of the true asymptote */
+        if (!w->dz_conv[k] && !(fabs(w->dz_wmean[k] - w->dz_uinf[k]) <= AZ_UNCONV_AGREE_FRAC * w->dz_wmean[k])) return false;
     }
     return true;
 }
 
-/* Called when the dwell ends acceptable: every ok + stationary zone whose u_inf did not converge takes its last-window mean as its hold duty. */
+/* Called when the dwell ends acceptable: every ok + stationary zone whose u_inf did not converge (its mean and fit agree, az_ws_dwell_acceptable) takes the MIDPOINT of its last-window mean and its full-fit u_inf as its hold duty. */
 void az_ws_dwell_take_unconverged(az_ws_t *w)
 {
     w->dz_unconv = 0u;
     for (uint8_t k = 0; k < w->nz; k++) {
         if (w->dz_ok[k] && w->dz_soaked[k] && !w->dz_conv[k] && w->dz_wmean[k] > 0.0) {
-            w->dz_uinf[k] = w->dz_wmean[k];
+            w->dz_uinf[k] = 0.5 * (w->dz_wmean[k] + w->dz_uinf[k]);
             w->dz_unconv = (uint8_t)(w->dz_unconv | (1u << k));
         }
     }

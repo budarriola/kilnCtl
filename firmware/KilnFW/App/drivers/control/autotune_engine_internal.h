@@ -1206,6 +1206,7 @@ float autotune_az_ramp_rate_c_per_hr(float max_ramp_c_per_hr);
 #define AZ_CP_CHECK_SAMPLES 6u             /* convergence checked once a minute */
 #define AZ_CP_LAG_SAMPLES 60               /* u_inf of the first n - lag samples against all n (10 min) */
 #define AZ_CP_TOL 0.02                     /* 2 % */
+#define AZ_UNCONV_AGREE_FRAC 0.03          /* ATHEADROOM P2: a stationary zone whose u_inf did not converge is acceptable only if its last-window mean and its full-fit u_inf agree within this fraction of the window mean (one place); its hold duty is then their midpoint */
 #define AZ_REFIT_SAMPLES 60u               /* gb refit every 10 min (Q12) */
 #define AZ_BACKOFF_SAMPLES 30u             /* Q4: duty backoff judged per 5 min */
 #define AZ_BACKOFF_FACTOR 0.85f

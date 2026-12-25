@@ -3965,7 +3965,10 @@ function azSaveOnRequest(p) {
 /* atbudget2: a saveable budget run (the climb ran out of time, the relay step was skipped for it) gets ONE note naming the stated level and the level used. */
 var AZ_FALLBACK_NOTE = 'The relay test gave gains outside the safe range for at least one zone, so all zones use gains from the hold measurement only. They were not cross-checked by the relay test and can be less accurate. Save them if you want to use them.'; /* ATBOUND rule FB: every zone carries the result flag relay_fallback */
 /* ATHEADROOM P2: a zone whose dwell was stationary but whose hold power had not converged carries the result flag unconverged (its hold value is the average of the last part of the hold). */
-var AZ_UNCONV_NOTE = 'One zone\'s hold power was still drifting at the end of the hold, so its value is the average of the last part of the hold. Its gains can be less accurate.';
+function azUnconvNote(zs) { // ATHEADROOM P2: one sentence for one zone, a plural form for several (zs = 1-based zone numbers)
+  if (zs.length === 1) return 'Zone ' + zs[0] + '\'s hold power had not clearly levelled off at the end of the hold, so its value is an estimate from the last part of the hold. Its gains can be less accurate.';
+  return 'The hold power of zones ' + zs.slice(0, -1).join(', ') + ' and ' + zs[zs.length - 1] + ' had not clearly levelled off at the end of the hold, so their values are estimates from the last part of the hold. Their gains can be less accurate.';
+}
 function azUnconvZones(p) { return Object.keys(p.results || {}).filter(function (z) { return (p.results[z].flagNames || []).indexOf('unconverged') >= 0; }).map(function (z) { return Number(z) + 1; }); }
 function azSaveNote(p) {
   if (Object.keys(p.results || {}).some(function (z) { return (p.results[z].flagNames || []).indexOf('relay_fallback') >= 0; })) return AZ_FALLBACK_NOTE;
@@ -4160,13 +4163,13 @@ function azResultsHtml(p, esc) {
         '</td><td>' + f(azPerD2U(r.kp, p.unit)) + '</td><td>' + f(r.ti) + '</td><td>' + f(azD2U(r.range, p.unit)) + '</td><td>' + esc(r.flagNames.join(', ')) + '</td></tr>';
     });
     h += '</table>';
-    var lc = zs.filter(function (z) { return p.results[z].flagNames.indexOf('low_confidence') >= 0 && p.results[z].flagNames.indexOf('kp_clamped') < 0; }).map(function (z) { return Number(z) + 1; });
+    var lc = zs.filter(function (z) { return p.results[z].flagNames.indexOf('low_confidence') >= 0 && p.results[z].flagNames.indexOf('kp_clamped') < 0 && p.results[z].flagNames.indexOf('unconverged') < 0; }).map(function (z) { return Number(z) + 1; });
     var nl2 = zs.filter(function (z) { var r = p.results[z]; return (r.kind === 'full' || r.kind === 'skipped' || r.kind === 'quick') && r.flagNames.indexOf('two_point') < 0; }).map(function (z) { return Number(z) + 1; });
     if (nl2.length) h += '<p>Note: no loss model for zone ' + nl2.join(', ') + ' (the dwell could not refit it exactly). Accept saves one K for that zone, used at every temperature, so its hold feedforward is less accurate away from the test temperature.</p>';
     var lw = zs.filter(function (z) { return p.results[z].flagNames.indexOf('refused_loop_weak') >= 0; }).map(function (z) { return Number(z) + 1; });
     if (lw.length) h += '<p>Note: zone ' + lw.join(', ') + ' needs the relay test for usable gains (its no-relay gains were refused as too weak); ' + azLoopWeakHint(p) + ' No zone\'s gains are saved; the current gains stay.</p>';
     var uc = azUnconvZones(p);
-    if (uc.length) h += '<p>Note: zone ' + uc.join(', ') + ': ' + AZ_UNCONV_NOTE + '</p>';
+    if (uc.length) h += '<p>Note: ' + azUnconvNote(uc) + '</p>';
     var kc = zs.filter(function (z) { return p.results[z].flagNames.indexOf('kp_clamped') >= 0; }).map(function (z) { return Number(z) + 1; });
     if (kc.length) h += '<p>Note: gains limited for zone ' + kc.join(', ') + ': the measured gain was above the safe limit, so a lower gain is stored. The zone may respond a little more slowly. No action needed.</p>';
     if (lc.length) h += '<p>Note: low confidence for zone ' + lc.join(', ') + ' (the three gain estimates disagree by more than 2x, or the zones heater weights differ by more than 1.3x). The gains are accepted and are the middle estimate, capped at the relay point; check how the firing tracks.</p>';
