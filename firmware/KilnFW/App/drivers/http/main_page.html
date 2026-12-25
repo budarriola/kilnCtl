@@ -219,6 +219,7 @@
   .progress-label { display: flex; justify-content: space-between; font-size: 0.8em;
                       color: var(--muted); margin-top: 0.3em; }
   .progress-label .estimate-tag { font-style: italic; }
+  .cost-note { font-size: 0.85em; opacity: 0.8; }
   /* 2026-08-21 idle-dot swatch: ties a channel's dot colour on the (now
      always-visible) chart back to that same channel's row in the list
      below it, so "which dot is which channel" doesn't require a legend.
@@ -468,7 +469,7 @@
 <div id="costCard" class="card" hidden>
   <b>Firing cost</b>
   <div id="costLines"></div>
-  <div id="costNote" class="hint" hidden></div>
+  <div id="costNote" class="cost-note" hidden></div>
   <a id="costRatesLink" href="/settings/rates" hidden>Set electricity rates</a>
 </div>
 <div id="runPicker">
@@ -5792,24 +5793,29 @@ function noteExecPlanChange(planId, idleNow) {
 // re-triggers setActivePlanFor.
 var lastExecPlanId = undefined;
 // -- Firing cost card (COST d1) -------------------------------------------
-// Reads GET /api/run_energy (at most once per 30 s) and GET /api/rates (once per page load, again after an error); the arithmetic is app.js's kcRunCost.
-// Open to a logged-out viewer. A failed fetch shows "Cost not available." and nothing else on the page depends on it.
-var costRun = null, costRunAtMs = 0, costRunFetching = false, costRunFailed = false;
-var costRates = null, costRatesOk = false, costRatesFetching = false, costRatesTryMs = 0, costTz = '';
+// /api/run_energy at most every 30 s, /api/rates once (again 30 s after a failure); arithmetic is app.js's kcRunCost. Open to a logged-out viewer.
+var costRun = null, costRunFailed = false, costRunTryMs = 0, costRunFetching = false, costRunNowMs = 0, costRunSeq = 0;
+var costRates = null, costRatesOk = false, costRatesFetching = false, costRatesTryMs = 0, costRatesSeq = 0;
+var costTz = '', costClock = null, lastExecForCost = null, costShown = '';
+// The kiln's clock when /api/status says it is synced (epoch at the answer + local time since), else this browser's.
+function costNow() {
+  return costClock ? costClock.epochMs + (Date.now() - costClock.at) : Date.now();
+}
 function costRemainingS() {
   var ex = lastExecForCost;
-  if (ex && (ex.state === 'running' || ex.state === 'paused') && ex.remaining_s !== null && ex.remaining_s !== undefined && Number(ex.remaining_s) > 0) return Number(ex.remaining_s);
+  if (ex && (ex.state === 'running' || ex.state === 'paused') && Number(ex.remaining_s) > 0) return Number(ex.remaining_s);
   var at = lastAutotuneStatus;
   if (at && Number(at.est_remaining_s) > 0) return Number(at.est_remaining_s);
   return null;
 }
 function renderCostCard() {
   var card = document.getElementById('costCard');
+  if (!costRun && !costRunFailed) return; // nothing yet: no "not available" flash on page load
+  var rem = costRemainingS(), key = [costRunSeq, costRatesSeq, costRatesOk, costTz, rem === null ? -1 : Math.round(rem / 60), costRunFailed].join('|');
+  if (key === costShown) return; // same inputs: skip the pricing
+  costShown = key;
   var res = { lines: ['Cost not available.'], link: false, note: '' };
-  if (costRun && !costRunFailed) {
-    var r = window.kcRunCost(costRun, costRatesOk ? costRates : null, costRunAtMs, costRemainingS(), costTz);
-    res = window.kcRunCostText(r);
-  }
+  if (costRun && !costRunFailed) res = window.kcRunCostText(window.kcRunCost(costRun, costRatesOk ? costRates : null, costRunNowMs, rem, costTz));
   card.hidden = false;
   document.getElementById('costLines').innerHTML = res.lines.map(function (l) { return '<div>' + window.kcEscapeHtml(l) + '</div>'; }).join('');
   var note = document.getElementById('costNote'); note.textContent = res.note; note.hidden = !res.note;
@@ -5819,19 +5825,27 @@ function pollCost() {
   if (!costRatesOk && !costRatesFetching && Date.now() - costRatesTryMs >= 30000) {
     costRatesFetching = true; costRatesTryMs = Date.now();
     fetch('/api/rates').then(function (r) { if (!r.ok) throw new Error('rates'); return r.json(); }).then(function (j) {
-      costRates = j; costRatesOk = true; costRatesFetching = false; renderCostCard();
+      costRates = j; costRatesOk = true; costRatesFetching = false; costRatesSeq++; renderCostCard();
     }).catch(function () { costRatesOk = false; costRatesFetching = false; costRates = null; });
   }
-  if (!costRunFetching && Date.now() - costRunAtMs >= 30000) {
-    costRunFetching = true;
+  if (!costRunFetching && Date.now() - costRunTryMs >= 30000) {
+    costRunFetching = true; costRunTryMs = Date.now();
     fetch('/api/run_energy').then(function (r) { if (!r.ok) throw new Error('run_energy'); return r.json(); }).then(function (j) {
-      costRun = j; costRunAtMs = Date.now(); costRunFailed = false; costRunFetching = false; renderCostCard();
-    }).catch(function () { costRunFailed = true; costRunAtMs = Date.now(); costRunFetching = false; renderCostCard(); });
+      costRun = j; costRunNowMs = costNow(); costRunFailed = false; costRunFetching = false; costRunSeq++; renderCostCard();
+    }).catch(function () { costRunFailed = true; costRunFetching = false; costRunSeq++; renderCostCard(); });
   }
-  if (costRun) renderCostCard();
+  renderCostCard();
+}
+// The one hook poll() calls with each /api/status (data) and /api/profile_exec (st) answer, either may be null.
+function costFromPoll(data, st) {
+  lastExecForCost = st;
+  if (data) {
+    costTz = typeof data.time_tz === 'string' ? data.time_tz : '';
+    costClock = data.time_synced === true && Number(data.time_now_epoch) > 0 ? { epochMs: Number(data.time_now_epoch) * 1000, at: Date.now() } : null;
+  }
+  try { pollCost(); } catch (e) { /* the card never breaks the page */ }
 }
 
-var lastExecForCost = null;
 function pollExec() {
   fetch('/api/profile_exec').then(function (r) { return r.json(); }).then(function (st) {
     lastExecForCost = st;
@@ -6127,6 +6141,7 @@ function poll() {
     fetch('/api/profile_exec').then(function (r) { return r.json(); }).catch(function () { return null; }),
   ]).then(function (results) {
     var data = results[0], st = results[1];
+    costFromPoll(data, st);
     if (data) {
       // 2026-08-21: keeps app.js's kcUnit cache current from the same
       // response this page already fetches for its own rendering -- no
@@ -6140,8 +6155,6 @@ function poll() {
       lastWatchdogPanicDisabled = !!data.watchdog_panic_disabled;
       renderChannels(data, st);
       renderWallClockFooter(data);
-      costTz = typeof data.time_tz === 'string' ? data.time_tz : '';
-      try { pollCost(); } catch (e) { /* the card never breaks the page */ }
       renderAuxCard();
       renderLoggedOutLines();
       renderRelayLife(data);

@@ -359,13 +359,16 @@
     var d = date === undefined ? new Date() : date;
     var def = schedule && Number(schedule.default_price) > 0 ? Number(schedule.default_price) : 0;
     if (!(d instanceof Date) || isNaN(d.getTime())) return { price: def, index: -1 };
+    return window.kcRatePriceFields(schedule, d.getMonth(), (d.getDay() + 6) % 7, d.getHours() * 60 + d.getMinutes());
+  };
+  // The same rule on already-split fields: month 0-11, weekday 0 = Monday, minute of day.
+  window.kcRatePriceFields = function (schedule, month, wd, minute) {
     var entries = schedule && Array.isArray(schedule.entries) ? schedule.entries : [];
-    var month = d.getMonth(), wd = (d.getDay() + 6) % 7, minute = d.getHours() * 60 + d.getMinutes();
     for (var i = 0; i < entries.length; i++) {
       var e = entries[i];
       if (((e.months >> month) & 1) && ((e.days >> wd) & 1) && minute >= e.start_min && minute < e.end_min) return { price: e.price, index: i };
     }
-    return { price: def, index: -1 };
+    return { price: schedule && Number(schedule.default_price) > 0 ? Number(schedule.default_price) : 0, index: -1 };
   };
   // The span [t0ms, t1ms) split wherever the price rule can change: [{fromMs, toMs, price, index}] (index -1 = the default price), adjacent equal pieces merged.
   // Boundaries are each period's start and end on every local day plus local midnights, built with new Date(y, m, d, 0, minute) so daylight saving is right, and
@@ -405,100 +408,72 @@
   };
   // KCRATE_END
   // KCCOST_BEGIN
-  // COST d1: the dashboard "Firing cost" card arithmetic (docs/ENERGY_RATES.md, section "Dashboard cost card"). Pure functions, no DOM.
-  // kcTzWall(tz, utcMs): the wall clock of a POSIX TZ string ("PST8PDT,M3.2.0,M11.1.0", "UTC0", "<+03>-3") at a UTC instant, as {month 0-11, wd 0=Mon, minute}.
-  // Supports a fixed offset and the Mm.w.d[/time] DST rules (the form the setup wizard offers); null for any other TZ text so the caller falls back to the
-  // browser's zone.
+  // COST d1 (docs/ENERGY_RATES.md "Dashboard cost card"): pure arithmetic, no DOM.
+  var kcTzMemo = { s: null, v: null };
+  var kcTzRe = /^(?:<[^>]+>|[A-Za-z]{3,})([+-]?)(\d{1,2})(?::(\d{2}))?(?:(<[^>]+>|[A-Za-z]{3,})(?:([+-]?)(\d{1,2})(?::(\d{2}))?)?(?:,M(\d{1,2})\.([1-5])\.([0-6])(?:\/(\d{1,2}))?,M(\d{1,2})\.([1-5])\.([0-6])(?:\/(\d{1,2}))?)?)?$/;
+  // POSIX TZ (fixed offset, or DST with Mm.w.d[/h] rules) -> spec, parsed once per string. null: unusable, or exactly "UTC0" (the device default = not set).
+  function kcTzParse(tz) {
+    if (kcTzMemo.s === tz) return kcTzMemo.v;
+    var m = typeof tz === 'string' && tz !== 'UTC0' ? kcTzRe.exec(tz) : null, v = null;
+    if (m && !(m[8] && (m[8] < 1 || m[8] > 12 || m[12] < 1 || m[12] > 12))) {
+      var west = (m[1] === '-' ? -1 : 1) * (m[2] * 60 + Number(m[3] || 0)), r = function (k, h) { return { m: m[k] - 1, w: +m[k + 1], d: +m[k + 2], t: (m[k + 3] === undefined ? h : +m[k + 3]) * 60 }; };
+      v = { west: west, dst: null };
+      if (m[4]) v.dst = { west: m[6] === undefined ? west - 60 : (m[5] === '-' ? -1 : 1) * (m[6] * 60 + Number(m[7] || 0)), a: m[8] ? r(8, 2) : { m: 2, w: 2, d: 0, t: 120 }, b: m[8] ? r(12, 2) : { m: 10, w: 1, d: 0, t: 120 } };
+    }
+    kcTzMemo.s = tz; kcTzMemo.v = v;
+    return v;
+  }
+  // Wall clock of the device zone at a UTC instant: {month 0-11, wd 0=Mon, minute, off (minutes west)}; null when tz is unusable or not set.
   window.kcTzWall = function (tz, utcMs) {
-    if (typeof tz !== 'string' || !tz) return null;
-    var p = 0, s = tz;
-    function name() {
-      if (s.charAt(p) === '<') { var q = s.indexOf('>', p); if (q < 0) return null; p = q + 1; return true; }
-      var st = p; while (p < s.length && /[A-Za-z]/.test(s.charAt(p))) p++;
-      return p - st >= 3 ? true : null;
-    }
-    function hms() { // [+-]hh[:mm[:ss]] -> minutes
-      var m = /^([+-]?)(\d{1,3})(?::(\d{2}))?(?::(\d{2}))?/.exec(s.slice(p));
-      if (!m) return null;
-      p += m[0].length;
-      return (m[1] === '-' ? -1 : 1) * (Number(m[2]) * 60 + Number(m[3] || 0) + Number(m[4] || 0) / 60);
-    }
-    if (!name()) return null;
-    var west = hms(); // minutes west of UTC
-    if (west === null) return null;
-    var dstWest = null, rs = null, re = null;
-    if (p < s.length) {
-      if (!name()) return null;
-      dstWest = west - 60;
-      if (p < s.length && s.charAt(p) !== ',') { dstWest = hms(); if (dstWest === null) return null; }
-      var rules = p < s.length ? s.slice(p + 1).split(',') : ['M3.2.0', 'M11.1.0'];
-      if (p < s.length && s.charAt(p) !== ',') return null;
-      if (rules.length !== 2) return null;
-      var parse = function (r) {
-        var m = /^M(\d{1,2})\.([1-5])\.([0-6])(?:\/([+-]?\d{1,3}(?::\d{2})?(?::\d{2})?))?$/.exec(r);
-        if (!m || Number(m[1]) < 1 || Number(m[1]) > 12) return null;
-        var t = 120;
-        if (m[4]) { var mm = /^([+-]?)(\d{1,3})(?::(\d{2}))?/.exec(m[4]); t = (mm[1] === '-' ? -1 : 1) * (Number(mm[2]) * 60 + Number(mm[3] || 0)); }
-        return { m: Number(m[1]) - 1, w: Number(m[2]), d: Number(m[3]), t: t };
-      };
-      rs = parse(rules[0]); re = parse(rules[1]);
-      if (!rs || !re) return null;
-    }
-    var off = west;
-    if (rs) {
-      var y = new Date(utcMs - west * 60000).getUTCFullYear();
-      var at = function (r, w) { // UTC ms of the rule's wall time, given the offset in force before it
+    var sp = kcTzParse(tz);
+    if (!sp) return null;
+    var off = sp.west;
+    if (sp.dst) {
+      var y = new Date(utcMs - sp.west * 60000).getUTCFullYear();
+      var at = function (r, w) {
         var first = new Date(Date.UTC(y, r.m, 1)).getUTCDay();
         var dom = 1 + ((r.d - first + 7) % 7) + (r.w - 1) * 7;
-        var dim = new Date(Date.UTC(y, r.m + 1, 0)).getUTCDate();
-        if (dom > dim) dom -= 7;
+        if (dom > new Date(Date.UTC(y, r.m + 1, 0)).getUTCDate()) dom -= 7;
         return Date.UTC(y, r.m, dom) + (r.t + w) * 60000;
       };
-      var a = at(rs, west), b = at(re, dstWest);
-      var inDst = a < b ? (utcMs >= a && utcMs < b) : (utcMs >= a || utcMs < b);
-      if (inDst) off = dstWest;
+      var s0 = at(sp.dst.a, sp.west), s1 = at(sp.dst.b, sp.dst.west);
+      if (s0 < s1 ? (utcMs >= s0 && utcMs < s1) : (utcMs >= s0 || utcMs < s1)) off = sp.dst.west;
     }
     var d = new Date(utcMs - off * 60000);
-    return { month: d.getUTCMonth(), wd: (d.getUTCDay() + 6) % 7, minute: d.getUTCHours() * 60 + d.getUTCMinutes() };
+    return { month: d.getUTCMonth(), wd: (d.getUTCDay() + 6) % 7, minute: d.getUTCHours() * 60 + d.getUTCMinutes(), off: off };
   };
-  // The span [t0ms, t1ms) split into pieces of one price: [{fromMs, toMs, price}]. With a usable device `tz` the rule is matched on the device's wall clock,
-  // stepping whole minutes (rates are minute-grained and every zone offset is a whole number of minutes); otherwise it is kcRateSegments (browser zone).
-  window.kcCostSegments = function (schedule, t0ms, t1ms, tz) {
-    var t0 = Number(t0ms), t1 = Number(t1ms);
+  // [t0, t1) split into pieces of one price [{fromMs, toMs, price}]. Device zone: whole-minute steps on its wall clock; else kcRateSegments (browser zone).
+  // null when the span needs more than 20000 steps (never a silent undercount).
+  window.kcCostSegments = function (schedule, t0, t1, tz) {
+    t0 = Number(t0); t1 = Number(t1);
     if (!isFinite(t0) || !isFinite(t1) || t1 <= t0) return [];
     if (!window.kcTzWall(tz, t0)) return window.kcRateSegments(schedule, t0, t1);
-    var entries = schedule && Array.isArray(schedule.entries) ? schedule.entries : [];
-    var def = schedule && Number(schedule.default_price) > 0 ? Number(schedule.default_price) : 0;
-    var out = [], t = t0, guard = 0;
-    while (t < t1 && guard++ < 20000) {
-      var next = Math.min(t1, (Math.floor(t / 60000) + 1) * 60000);
-      var w = window.kcTzWall(tz, t), price = def;
-      for (var i = 0; i < entries.length; i++) {
-        var e = entries[i];
-        if (((e.months >> w.month) & 1) && ((e.days >> w.wd) & 1) && w.minute >= e.start_min && w.minute < e.end_min) { price = e.price; break; }
-      }
+    var out = [], t = t0, n = 0;
+    while (t < t1) {
+      if (n++ >= 20000) return null;
+      var next = Math.min(t1, (Math.floor(t / 60000) + 1) * 60000), w = window.kcTzWall(tz, t), price = window.kcRatePriceFields(schedule, w.month, w.wd, w.minute).price;
       var last = out[out.length - 1];
       if (last && last.price === price) last.toMs = next; else out.push({ fromMs: t, toMs: next, price: price });
       t = next;
     }
     return out;
   };
-  // Cost of `wh` watt-hours spread evenly over [t0, t1): units of the price integer (price/10000 currency per kWh), or null when any piece has price 0 (not set).
+  // Cost (price-integer x kWh) of wh spread evenly over [t0, t1); an empty or reversed span counts as 1 s from t0. null when any piece has price 0 or on overrun.
   function kcCostOf(schedule, wh, t0, t1, tz) {
     if (!(wh > 0)) return 0;
-    if (!(t1 > t0)) return null;
+    t1 = Math.max(t1, t0 + 1000);
     var segs = window.kcCostSegments(schedule, t0, t1, tz), c = 0;
-    if (!segs.length) return null;
+    if (!segs || !segs.length) return null;
     for (var i = 0; i < segs.length; i++) {
       if (!(segs[i].price > 0)) return null;
       c += wh / 1000 * ((segs[i].toMs - segs[i].fromMs) / (t1 - t0)) * segs[i].price;
     }
     return c;
   }
-  // run: GET /api/run_energy body. schedule: GET /api/rates body or null. nowMs: Date.now() at the fetch. remainingS: the dashboard's remaining-time estimate or
-  // null. Returns {state, kwh, cost, estTotal, source, belowNameplate, endedAgoS, elapsedS, currency, hasRates}; cost and estTotal are in currency units (or null).
+  // run: /api/run_energy body; schedule: /api/rates body or null; nowMs: clock at the fetch; remainingS: dashboard remaining-time estimate or null.
+  // Result cost/estTotal are in currency units or null; zoneNote is true when the device zone's offset differs from the browser's.
   window.kcRunCost = function (run, schedule, nowMs, remainingS, tz) {
-    var out = { state: 'none', kwh: 0, cost: null, estTotal: null, source: 'none', belowNameplate: false, endedAgoS: 0, elapsedS: 0, currency: '$', hasRates: false };
+    var out = { state: 'none', kwh: 0, cost: null, estTotal: null, source: 'none', belowNameplate: false, endedAgoS: 0, elapsedS: 0, currency: '$', hasRates: false, zoneNote: false };
     if (!run || typeof run !== 'object' || (run.state !== 'none' && run.state !== 'running' && run.state !== 'ended')) return null;
     out.state = run.state;
     if (run.state === 'none') return out;
@@ -509,50 +484,49 @@
     var elapsed = Math.max(0, Number(run.elapsed_s) || 0), ago = Math.max(0, Number(run.ended_ago_s) || 0);
     out.elapsedS = elapsed; out.endedAgoS = ago;
     out.kwh = (Number(run.total_wh) || 0) / 1000;
+    var zw = window.kcTzWall(tz, nowMs);
+    out.zoneNote = !!zw && zw.off !== new Date(nowMs).getTimezoneOffset();
     if (!out.hasRates) return out;
     var endMs = nowMs - ago * 1000, startMs = endMs - elapsed * 1000;
     var bs = Number(run.bucket_s) > 0 ? Number(run.bucket_s) : 900;
-    var buckets = Array.isArray(run.buckets) ? run.buckets : [];
-    var total = 0;
+    var buckets = Array.isArray(run.buckets) ? run.buckets : [], total = 0, c;
     for (var i = 0; i < buckets.length; i++) {
-      var b0 = startMs + i * bs * 1000, b1 = Math.min(startMs + (i + 1) * bs * 1000, endMs);
-      var c = kcCostOf(schedule, Number(buckets[i]) || 0, b0, b1, tz);
+      var b0 = startMs + i * bs * 1000;
+      c = kcCostOf(schedule, Number(buckets[i]) || 0, b0, Math.min(b0 + bs * 1000, endMs), tz);
       if (c === null) return out;
       total += c;
     }
     if (Number(run.overflow_wh) > 0) {
-      var o = kcCostOf(schedule, Number(run.overflow_wh), startMs + buckets.length * bs * 1000, endMs, tz);
-      if (o === null) return out;
-      total += o;
+      c = kcCostOf(schedule, Number(run.overflow_wh), startMs + buckets.length * bs * 1000, endMs, tz);
+      if (c === null) return out;
+      total += c;
     }
     out.cost = total * unit;
-    if (run.state === 'running' && remainingS !== null && remainingS !== undefined && remainingS !== '' && typeof remainingS !== 'boolean' && isFinite(Number(remainingS)) && Number(remainingS) > 0 && elapsed > 0) {
-      var complete = Math.floor(elapsed / bs), watts;
-      if (complete >= 2 && buckets.length >= complete) watts = (Number(buckets[complete - 1]) + Number(buckets[complete - 2])) * 3600 / (2 * bs);
+    if (run.state === 'running' && remainingS !== null && remainingS !== undefined && remainingS !== '' && typeof remainingS !== 'boolean' && Number(remainingS) > 0 && isFinite(Number(remainingS)) && elapsed > 0) {
+      var done = Math.floor(elapsed / bs), watts, rem = Number(remainingS);
+      if (done >= 2 && buckets.length >= done) watts = (Number(buckets[done - 1]) + Number(buckets[done - 2])) * 3600 / (2 * bs);
       else watts = (Number(run.total_wh) || 0) * 3600 / elapsed;
-      var rem = Number(remainingS), ec = kcCostOf(schedule, watts * rem / 3600, nowMs, nowMs + rem * 1000, tz);
-      if (ec !== null) out.estTotal = (total + ec) * unit;
+      c = kcCostOf(schedule, watts * rem / 3600, nowMs, nowMs + rem * 1000, tz);
+      if (c !== null) out.estTotal = (total + c) * unit;
     }
     return out;
   };
-  // The card text from kcRunCost's result: {lines: [text], link: bool, note: text}. Durations by kcDur (never minutes-only from an hour), clock times by kcClock12.
+  // Card text from kcRunCost's result: {lines, link, note}. kcDur (never minutes-only from an hour).
   window.kcRunCostText = function (r) {
     if (!r) return { lines: ['Cost not available.'], link: false, note: '' };
     if (r.state === 'none') return { lines: ['No firing recorded since the controller started.'], link: false, note: '' };
     var money = function (v) { return r.currency + v.toFixed(2); };
-    var kwh = r.kwh.toFixed(1) + ' kWh';
-    var lines = [];
+    var kwh = r.kwh.toFixed(1) + ' kWh', lines = [];
     if (r.state === 'running') {
-      lines.push('So far: ' + kwh + (r.cost !== null ? ', ' + money(r.cost) : '') + ' (running ' + window.kcDur(r.elapsedS) + ')');
-      if (r.estTotal !== null) lines.push('Total at the end: about ' + money(r.estTotal) + ' (rough estimate, assumes recent power continues)');
+      lines.push('So far: ' + kwh + (r.cost !== null ? ', ' + money(r.cost) : '') + ' (' + window.kcDur(r.elapsedS) + ')');
+      if (r.estTotal !== null) lines.push('Estimated total: about ' + money(r.estTotal) + ' (rough)');
     } else {
       lines.push('Last run: ' + kwh + (r.cost !== null ? ', ' + money(r.cost) : '') + ', ended ' + (r.endedAgoS < 60 ? 'just now' : window.kcDur(r.endedAgoS) + ' ago') + ' (ran ' + window.kcDur(r.elapsedS) + ')');
     }
-    var src = r.source === 'measured' ? 'Energy is from the current sensors.' : r.source === 'estimated' ? 'Energy is estimated from heater on-time and rated power.' :
-      r.source === 'mixed' ? 'Energy is partly from the current sensors and partly estimated from heater on-time and rated power.' : '';
+    var src = r.source === 'measured' ? 'From the current sensors.' : r.source === 'estimated' ? 'Estimated from heater on-time and rated power.' : r.source === 'mixed' ? 'Partly from the current sensors, partly estimated.' : '';
     if (src) lines.push(src);
-    var note = r.belowNameplate && !(r.elapsedS < 900) ? 'The current sensors read well below the rated power of the elements.' : '';
-    return { lines: lines, link: !r.hasRates || r.cost === null, note: note };
+    if (r.zoneNote && r.cost !== null) lines.push("Prices use the kiln's time zone.");
+    return { lines: lines, link: !r.hasRates || r.cost === null, note: r.belowNameplate && !(r.elapsedS < 900) ? 'The current sensors read well below the rated power of the elements.' : '' };
   };
   // KCCOST_END
 

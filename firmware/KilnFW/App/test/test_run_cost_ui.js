@@ -70,7 +70,7 @@ near(r.estTotal, 3.1 * 0.3 + 3.0 * 0.3, 'two complete buckets: average of the la
 r = win.kcRunCost(run({ state: 'running', elapsed_s: 2000, total_wh: 3100, buckets: [1000, 2000, 100] }), flat, now1, null, LA);
 assert(r.estTotal === null, 'no remaining-time estimate: no estimated total');
 t = win.kcRunCostText(win.kcRunCost(run({ state: 'running', elapsed_s: 2000, total_wh: 3100, buckets: [1000, 2000, 100] }), flat, now1, 1800, LA));
-assert(/^Total at the end: about EUR 1\.83 \(rough estimate/.test(t.lines[1]), 'estimate line: ' + t.lines[1]);
+assert(t.lines[1] === 'Estimated total: about EUR 1.83 (rough)', 'estimate line: ' + t.lines[1]);
 // estimate priced at the future clock times: now 3:00 PM, 2 h left at constant 1 kW -> 1 h at 0.30 then 1 h at 0.60
 r = win.kcRunCost(run({ state: 'running', elapsed_s: 3600, total_wh: 1000, buckets: [250, 250, 250, 250] }), peak, D('2026-12-21T23:00:00Z'), 7200, LA);
 near(r.estTotal, 1.0 * 0.3 + 1 * 0.3 + 1 * 0.6, 'estimate is priced at the future clock times');
@@ -85,16 +85,16 @@ assert(t.note === '', 'no flag, no note');
 
 // durations and clock
 t = win.kcRunCostText(win.kcRunCost(run({ state: 'running', elapsed_s: 54000, total_wh: 1000, buckets: [] }), flat, now1, null, LA));
-assert(/running 15 h\)/.test(t.lines[0]) && !/900 min/.test(t.lines[0]), 'a 15 h run reads "15 h", never minutes only: ' + t.lines[0]);
+assert(/\(15 h\)/.test(t.lines[0]) && !/900 min/.test(t.lines[0]), 'a 15 h run reads "15 h", never minutes only: ' + t.lines[0]);
 t = win.kcRunCostText(win.kcRunCost(run({ state: 'running', elapsed_s: 48240, total_wh: 1000, buckets: [] }), flat, now1, null, LA));
-assert(/running 13 h 24 min\)/.test(t.lines[0]), '13 h 24 min form: ' + t.lines[0]);
+assert(/\(13 h 24 min\)/.test(t.lines[0]), '13 h 24 min form: ' + t.lines[0]);
 assert(win.kcClock12(960) === '4:00 PM' && win.kcClock12(0) === '12:00 AM' && win.kcClock12(725) === '12:05 PM', '12-hour clock');
 
 // source wording
 const src = (s) => win.kcRunCostText(win.kcRunCost(run({ source: s }), flat, now1, null, LA)).lines.join(' | ');
-assert(/from the current sensors/.test(src('measured')) && !/estimated/.test(src('measured')), 'measured wording');
-assert(/estimated from heater on-time and rated power/.test(src('estimated')) && !/current sensors/.test(src('estimated')), 'estimated wording');
-assert(/current sensors/.test(src('mixed')) && /estimated from heater on-time and rated power/.test(src('mixed')), 'mixed wording says both');
+assert(/^From the current sensors\.$/.test(src('measured').split(' | ')[1]), 'measured wording');
+assert(/Estimated from heater on-time and rated power\./.test(src('estimated')) && !/current sensors/.test(src('estimated')), 'estimated wording');
+assert(/Partly from the current sensors, partly estimated\./.test(src('mixed')), 'mixed wording says both');
 
 // none, invalid
 assert(win.kcRunCostText(win.kcRunCost({ state: 'none' }, flat, now1, null, LA)).lines[0] === 'No firing recorded since the controller started.', 'state none line');
@@ -109,10 +109,32 @@ w = win.kcTzWall(LA, D('2026-03-08T09:59:00Z'));
 assert(w && w.minute === 1 * 60 + 59, 'just before the spring change: 1:59 AM PST');
 w = win.kcTzWall(LA, D('2026-03-08T10:00:00Z'));
 assert(w && w.minute === 3 * 60, 'the spring change: 3:00 AM PDT');
-assert(win.kcTzWall('UTC0', D('2026-07-01T19:30:00Z')).minute === 19 * 60 + 30, 'UTC0');
+assert(win.kcTzWall('UTC0', D('2026-07-01T19:30:00Z')) === null, 'UTC0 (the device default) counts as not set');
 assert(win.kcTzWall('<+0530>-5:30', D('2026-07-01T19:30:00Z')).minute === (19 * 60 + 30 + 330) % 1440, 'fixed offset east of UTC');
 assert(win.kcTzWall('AEST-10AEDT,M10.1.0,M4.1.0/3', D('2026-01-15T00:00:00Z')).minute === 11 * 60, 'southern hemisphere DST (Sydney, January)');
 assert(win.kcTzWall('garbage', 0) === null && win.kcTzWall('', 0) === null && win.kcTzWall('EST5EDT,J60,J300', 0) === null, 'unusable TZ text falls back (null)');
+
+// M2: a bucket that already holds energy on the tick that crosses a 15 minute boundary (empty interval) is priced, not dropped
+r = win.kcRunCost(run({ elapsed_s: 900, total_wh: 903, buckets: [900, 3] }), flat, now1, null, LA);
+near(r.cost, 0.9030 * 0.3, 'boundary tick: empty last bucket interval is priced');
+r = win.kcRunCost(run({ elapsed_s: 0, total_wh: 5, buckets: [5] }), flat, now1, null, LA);
+near(r.cost, 0.005 * 0.3, 'elapsed 0 with energy is priced');
+// M3: a partial last bucket is clamped at the run end: 4:00-4:05 PM in a bucket that began 3:53 PM; run ended 4:05 so all 600 Wh land 3:53-4:05 (7 min cheap, 5 min peak)
+r = win.kcRunCost(run({ elapsed_s: 720, total_wh: 600, buckets: [600] }), peak, D('2026-12-22T00:05:00Z'), null, LA);
+near(r.cost, 0.6 * (7 / 12 * 0.3 + 5 / 12 * 0.6), 'partial last bucket ends at the run end, not at the bucket edge');
+// 48 h overflow: energy after the buckets belongs to start+48h .. end (here all peak: 4-9 PM window)
+const o1 = win.kcRunCost(run({ elapsed_s: 172800 + 1800, total_wh: 1000, overflow_wh: 1000, buckets: new Array(192).fill(0) }), peak, D('2026-12-22T01:00:00Z'), null, LA);
+near(o1.cost, 1.0 * 0.6, 'overflow_wh priced over start+48h..end (peak hours)');
+// L4: more than 20000 minute steps: null, never a short count
+assert(win.kcCostSegments(flat, 0, 21000 * 60000, LA) === null, 'over 20000 steps: null');
+assert(win.kcRunCost(run({ elapsed_s: 900, total_wh: 100, buckets: [100], overflow_wh: 100 }), flat, D('2030-01-01T00:00:00Z'), null, LA).cost !== null, 'normal run still prices');
+// M1: zone note
+r = win.kcRunCost(run({}), peak, now1, null, EST);
+assert(r.zoneNote === true && /Prices use the kiln's time zone\./.test(win.kcRunCostText(r).lines.join('|')), 'device zone different from the browser: note line');
+r = win.kcRunCost(run({}), peak, now1, null, LA);
+assert(r.zoneNote === false, 'device zone equal to the browser zone: no note');
+r = win.kcRunCost(run({}), peak, now1, null, 'UTC0');
+near(r.cost, 0.42 * 0.3 + 0.48 * 0.6, 'UTC0 uses the browser zone, not UTC');
 
 console.log('\n' + passed + ' passed, ' + failed + ' failed');
 process.exit(failed ? 1 : 0);
