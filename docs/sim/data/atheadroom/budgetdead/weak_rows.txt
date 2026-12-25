@@ -1,0 +1,9 @@
+AT-BUDGETDEAD fix round: weak and late-dead element rows. nom bracket, cone 6 level 1222.2 (budget lowering to 1210.4 at 50400 s), kiln maximum 1355 C, sensors on.
+old = 76255750d plus the BDKILL harness switch, fix = this change. Element index 0 bottom, 1 middle, 2 top. power left = fraction of the element power that remains; delay = seconds after the lowering.
+row | old end s, kind | fix end s, kind | later by s | fix flags | zone results | guard trips old/fix
+middle 0 % +15 min | 51440 NOT DONE | 51810 DONE | 370 | 0x80008C | kinds 4/4/4 (4 = REFUSED) RXGAINS none | 0/0
+middle 30 % +2 min | 51180 NOT DONE | 51420 DONE | 240 | 0x80008C | kinds 4/4/4 (4 = REFUSED) RXGAINS none | 0/0
+middle 60 % +2 min | 51250 NOT DONE | 51540 DONE | 290 | 0x80008C | kinds 4/4/4 (4 = REFUSED) RXGAINS none | 0/0
+middle 60 % +5 min | 51300 NOT DONE | 51600 DONE | 300 | 0x80008C | kinds 4/4/4 (4 = REFUSED) RXGAINS none | 0/0
+middle 80 % +2 min | 51330 NOT DONE | 51690 DONE | 360 | 0x80008C | kinds 4/4/4 (4 = REFUSED) RXGAINS none | 0/0
+bottom 80 % +2 min | 51400 NOT DONE | 51830 DONE | 430 | 0x80008C | kinds 4/4/4 (4 = REFUSED) RXGAINS none | 0/0

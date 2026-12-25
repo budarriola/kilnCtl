@@ -2,6 +2,7 @@ AT-BUDGETDEAD kill rows: nom bracket, ownerkiln, cone 6 level 1222.2 (budget low
 Zone index order of the plant (sim_kiln_presets.c ownerkiln_build: mass_share[0] = msb, harness prints 'bottom / middle / top'): index 0 = bottom, 1 = middle, 2 = top.
 The engine reason text numbers zones from 1 ('zone 3' = index 2 = top). Guard trips print the 0-based index.
 delay = seconds after the budget lowering; engine = old (75d9806a0 + harness) vs fix (HEAD). drop = level 1210.4 minus the named zone's reading at the end (C, positive = below the level).
+TWO DIFFERENT DROP MEASURES: for an engine abort the figure is the last 30 s timeline sample (the engine judges on the 10 min window mean); for a guard trip it is the instantaneous reading at the trip (the label '(reading at trip)'). The two are not comparable with each other.
 row | old end s | old kind, zone, drop | fix end s | fix kind, zone, drop
 kill bottom +120s | 50991 | guard trip: ESP zone 0 (bottom): G1 heating failed; 19.2 (reading at trip) || 50991 | guard trip: ESP zone 0 (bottom): G1 heating failed; 19.2 (reading at trip)
 kill middle +120s | 51121 | guard trip: ESP zone 2 (top): G1 heating failed; 12.5 (reading at trip) || 51121 | guard trip: ESP zone 2 (top): G1 heating failed; 12.5 (reading at trip)

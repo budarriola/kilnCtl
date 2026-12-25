@@ -227,7 +227,7 @@ in the size report of each package and that the status JSON with every flag set 
 
 **Defect.** The 16 h budget hold of the all-zones autotune can lower the test level while the run is already in SETTLE (no phase change). Zones above the new level then cut their duty
 and a zone at its reachable maximum, drained by them, falls at full command: the "falling at full command" rule (`az_guard_sample`, `autotune_engine_allzones_guard.c`) read that as a
-dead element and aborted a healthy run.
+dead element and aborted a healthy run. The top zone's own command was also cut after the lowering (its 10 min mean command fell from 1.000 to 0.878 at 51 000 s and then came back above 0.95).
 
 **Timeline** (ownerkiln nom bracket, cone 6 level 1222.2 C, kiln maximum 1355 C, current sensors on; `data/atheadroom/budgetdead/`). Zone index order of the plant: 0 = bottom,
 1 = middle, 2 = top (`ownerkiln_build`: `mass_share[0]` is the bottom; the harnesses print "bottom / middle / top"); the engine's reason text counts from 1, so "zone 3" is the top zone.
@@ -238,19 +238,19 @@ dead element and aborted a healthy run.
 | 50 400 s (14 h 00 min) | budget hold: T_test 1222.2 -> 1210.4 C (the lagging zone's reading), in place |
 | 50 610 s | bottom reads 1220.3 C (duty 0.80), middle 1227.3 C (0.66), top 1209.9 C (0.94, its reachable maximum): the first two cut their duty, the top zone is drained (slope -0.13 C/min and falling to -0.27) |
 | old: 51 450 s (14 h 17 min) | engine abort "zone 3 or a neighbour: element weak or dead, or TC out of place" (false) |
-| fix: 51 990 s (14 h 26 min) | DONE with the out-of-band test stop, flags 0x80008C, T_test 1210 C, nothing stored; reason "zone 3: element weak or dead, or at its reachable maximum" |
+| fix: 51 990 s (14 h 26 min) | DONE with the out-of-band test stop, flags 0x80008C, T_test 1210 C, nothing stored; reason "zone 3 or a neighbour: element weak or dead, or at its reachable maximum, out of band, no dwell" (the text now names the neighbour, like the abort it replaces; 95 characters, the status reason buffer holds 95) |
 
 **Fix.** `az_enter_settle`, when it is called while the phase already is SETTLE (an in-place lowering), clears `gd_fall`, `gd_pin`, `gd_pre` and sets workspace byte `gd_inplace`.
-`az_guard_sample` clears `gd_inplace` on every phase change. While it is set in SETTLE the falling condition also needs `slope_k <= S_n - 0.05 C/min`, S_n = mean 10 min slope of the
+`az_guard_sample` clears `gd_inplace` on every phase change. `gd_inph` is not reset by the lowering, so the 10 min window still holds samples from before it (the counters restart, the window does not). While it is set in SETTLE the falling condition also needs `slope_k <= S_n - 0.05 C/min`, S_n = mean 10 min slope of the
 other zones whose 10 min mean command is under 0.95 (`azg_peer_slope`). With no such zone (one zone, or every other zone at full command) the old rule applies unchanged.
 `az_ws_init` zeroes the byte for a new run. One byte in `az_ws_t` (PSRAM heap, beside `gd_ph` and `gd_pre`; no flash table, no persisted layout, no stored setting).
 
-**Paths that change the level** (`az_hold_now` is the only caller of `az_enter_settle`):
+**Paths that change the level** (`az_climb_end_check` is the only caller of `az_enter_settle`):
 
 | path | phase when it fires | enters SETTLE with | counters |
 |---|---|---|---|
 | climb detector fires (HR-C / grey-box) | CLIMB | a phase change | restart in `az_guard_sample` |
-| budget hold in CLIMB, or in the single no-checkpoint ramp | CLIMB / RAMP | a phase change | restart in `az_guard_sample` |
+| budget hold in CLIMB, or in the single no-checkpoint ramp | CLIMB / RAMP | a phase change | restart in `az_guard_sample`, but the old rule judges again after 60 in-phase samples (600 s): see open residual (a) below, not covered by this fix |
 | checkpoint plan (atplan) reaches the planned level | CLIMB | a phase change | restart in `az_guard_sample` |
 | nominal T_test arrival | CLIMB / RAMP | a phase change | restart in `az_guard_sample` |
 | budget hold in SETTLE | SETTLE | in place: no phase change | reset by `az_enter_settle`; the fall rule is neighbour-relative until the phase changes |
@@ -258,7 +258,7 @@ other zones whose 10 min mean command is under 0.95 (`azg_peer_slope`). With no 
 
 **Kill rows** (`KILN_TUBE_BDKILL=zone,delay_s`: the element of that zone, 9 = all, dies `delay_s` seconds after the budget lowering; same bracket; `data/atheadroom/budgetdead/kill_table.txt`,
 `summary_kill_*`). Coordinator ruling: a guard trip counts as caught; the +30 min rows are never reached (the run has ended) and were replaced by +5 min rows. Drop = level 1210.4 C minus
-the named zone's reading at the end.
+the named zone's reading at the end (two different measures, see the note under the table).
 
 | element killed | delay | old engine: end s, kind, zone, drop | fix: end s, kind, zone, drop |
 |---|---|---|---|
@@ -275,10 +275,32 @@ the named zone's reading at the end.
 | all three | +5 min | 50 941, guard 1 trip, ESP zone 2 top, 23.5 C | same |
 | all three | +10 min | 51 241, guard 1 trip, ESP zone 2 top, 25.7 C | same |
 
-("Guard 1 trip" is the ESP thermal guard "G1 heating failed". The drop of a guard trip is read at the trip; the drop of an engine abort is the last 30 s timeline sample.)
+("Guard 1 trip" is the ESP thermal guard "G1 heating failed". The two drop measures differ: for a guard trip it is the instantaneous reading at the trip; for an engine abort it is the last 30 s timeline sample, a 10 min mean-based view of the run, so the two columns are not comparable with each other.)
 
-Only the middle-zone kills at +5 and +10 min differ between the old engine and the fix: the old engine's false abort (zone 3, top, engine abort) is replaced by a guard trip, 11 s
-(+5 min) and 112 s (+10 min) later. The fix does not delay or remove any other end.
+Only the middle-zone kills at +5 and +10 min of the table above differ between the old engine and the fix: the old false abort is replaced by a guard trip 11 s (+5 min) and 112 s (+10 min) later. That
+comparison covers elements that die completely (power left 0 %) and is all the table says.
+
+**Weak (not dead) elements and a late death: six more rows** (`KILN_TUBE_BDKILL=zone,delay_s,power_left_pct`, same bracket, `runrow_weak.sh`, `data/atheadroom/budgetdead/summary_weak_*`; old = 76255750d plus the
+harness switch, fix = this change; delay after the lowering at 50 400 s; end in seconds):
+
+| element, power left, delay | old engine end | fix end | later by | what the fix ends with |
+|---|---|---|---|---|
+| middle (1), 0 %, +15 min | 51 440, engine abort "zone 3 or a neighbour: element weak or dead, or TC out of place" | 51 810 | 370 s | flagged test stop |
+| middle, 30 %, +2 min | 51 180, same abort | 51 420 | 240 s | flagged test stop |
+| middle, 60 %, +2 min | 51 250, same abort | 51 540 | 290 s | flagged test stop |
+| middle, 60 %, +5 min | 51 300, same abort | 51 600 | 300 s | flagged test stop |
+| middle, 80 %, +2 min | 51 330, same abort | 51 690 | 360 s | flagged test stop |
+| bottom (0), 80 %, +2 min | 51 400, same abort | 51 830 | 430 s | flagged test stop |
+
+In all six the old abort becomes the flagged test stop (state DONE, flags 0x80008C = test stop 0x80 and T_TEST_BUDGET 0x800000 plus the usual 0x0C), 240 to 430 s later, and guard 1 did not act (no guard
+trip in any of the twelve runs). So the statement "a dead element is caught at most 112 s later and no other end is delayed or removed" was wrong: a dead or weak element that is NOT already caught by
+guard 1 is now caught as a flagged test stop, up to about 7 min (430 s) later, instead of an abort of the run. **Hard bound.** `az_guard_budget_hold` fires only when `elapsed + 600 + 5400 < 57 600` and
+`elapsed + 1800 + 5400 >= 57 600`, that is from 50 400 s to before 51 600 s; `az_guard_budget_out` ends SETTLE at `elapsed + 5400 >= 57 600`, 52 200 s. The in-place flag can therefore matter for 30 min at
+most (50 400 s to 52 200 s) and the run ends then in any case.
+
+**Is anything stored or saveable after those ends?** No. In all six fix rows the run ends DONE with flags 0x80008C; `TEST_STOP` and `T_TEST_BUDGET` are both in `AUTOTUNE_AZ_ACCEPT_BLOCK_FLAGS`, all three zone
+results are kind REFUSED (4) with reason flag `REF_TEST` (0x0200), the harness prints "RXGAINS none (a result was withheld or has no gains)", and `az_persist_save_done` stores nothing for a run with a
+blocking flag (it erases an older record instead). Nothing is saveable on request. The same holds for the six old rows (they end ABORTED, no result).
 
 **All 16 ownerkiln autotune rows** (`all_rows_old_vs_fix.txt`): only nom / cone 6 / sensors on moves; the sensors-off row ends at 13 h 22 min, before the budget hold, with or without this change.
 
@@ -288,7 +310,14 @@ Only the middle-zone kills at +5 and +10 min differ between the old engine and t
 
 **Caveats.** This plant is an extrapolation above about 600 C (the fit data of the owner's kiln stop there; see `OWNERKILN_MODEL.md`). Whether the real top zone drains this way
 depends on the zone coupling, which the log does not determine. The 0.05 C/min margin and the 0.95 neighbour filter are the existing `AZG_PIN_RISE_C_S` and `AZG_PIN_DUTY`; no new
-constant. A dead element in a zone is still caught by the faster fall, by guard 1 or by the other guards; the rows above show the delay at most 112 s.
+constant. A dead or weak element is still ended by the faster fall, by guard 1, by the other guards or, for the weak rows above, by the flagged test stop 240 to 430 s later than the old abort; see the six rows. Kilns without current sensors are not covered by this evidence: the sensors-off cone 6 row ends before the budget hold (13 h 22 min), so no kill row exists for it.
+
+**Open residuals (documented, not fixed; also in `docs/KNOWN_ISSUES.md`).**
+(a) A budget lowering from CLIMB or the single no-checkpoint ramp is a phase change, but it gives the old rule only the 60 in-phase samples (600 s) before it judges again; the measured false abort of the
+SETTLE case came 1050 s after the lowering, so the same false abort stays possible there. It was not reproduced in 12 maximum-ramp settings. The path table above therefore does not claim that "a phase
+change, counters restart" is enough.
+(b) Once one neighbour has reached the new level and stopped falling, the mean of the neighbour slopes moves toward zero and a healthy pinned zone can trip the rule again (unit probe: neighbours 0.00 and
+-0.40 C/min, zone -0.27, threshold -0.25). A neighbour whose thermocouple reading is held flat acts the same way.
 
 ## Data
 `data/atheadroom/low_995_summary.txt`, `low_995_tl300s.txt`: low bracket, stated 995 C, sensor and relief on, from a build of this worktree (no source change),

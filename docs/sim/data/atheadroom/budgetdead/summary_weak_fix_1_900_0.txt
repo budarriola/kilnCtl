@@ -1,0 +1,8 @@
+BDKILL zone 1 (power left 0 %) injected at t=51300 s (budget lowering seen at 50400 s), level 1210.4
+  owner: ticks=51810 (14.4 h) state=5 flags=0x80008C cp_tick=29551 peak=1228 tau_climb=42699 s est_cp=27834 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/26139/29552/46812/0/0/51810 reason="zone 3 or a neighbour: element weak or dead, or at its reachable maximum, out of band, no dwell"
+autotune: state 5 (DONE) flags 0x80008C, ended at 51810 s (14.39 h), T_test 1210 C, dwell 0 s, peak 1228 C, reason "zone 3 or a neighbour: element weak or dead, or at its reachable maximum, out of band, no dwell"
+  result zone 0 (bottom): kind 4 flags 0x00200 K nan C tau nan s L nan s (ff_l nan, l_meas 203) Kp nan Ti nan s alpha nan beta nan
+  result zone 1 (middle): kind 4 flags 0x00200 K nan C tau nan s L nan s (ff_l nan, l_meas 156) Kp nan Ti nan s alpha nan beta nan
+  result zone 2 (top): kind 4 flags 0x00200 K nan C tau nan s L nan s (ff_l nan, l_meas 186) Kp nan Ti nan s alpha nan beta nan
+  guard trips during the autotune (count mode; ESP+Pico): 0
+RXGAINS none (a result was withheld or has no gains) kinds 4/4/4
