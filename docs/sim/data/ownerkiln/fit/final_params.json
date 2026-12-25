@@ -1,12 +1,112 @@
 {
-  "names": ["M", "msb", "hx", "Fx", "beta0", "mdot", "ar2", "tube_rho"],
-  "values": [84637.4, 0.373483, 24.2781, 0.215141, 0.299581, 2.56494, 0.0279619, 8674.64],
-  "units": {"M": "J/K at 600 C (internal mass)", "msb": "bottom share of M", "hx": "W/m2K convective exchange on 0.268 m2", "Fx": "radiative exchange factor", "beta0": "plume share", "mdot": "W/K bottom infiltration (called G_inf in the design)", "ar2": "m2 top radiating opening (A_r)", "tube_rho": "kg/m3 tube capacity"},
-  "bounds": {"M": [1000.0, 300000.0], "msb": [0.05, 0.9], "hx": [0.0, 80.0], "Fx": [0.0, 3.0], "beta0": [0.0, 1.0], "mdot": [0.0, 10.0], "ar2": [0.0, 0.05], "tube_rho": [500.0, 30000.0]},
-  "fixed": {"wd": 3.26, "kscale": 1.0, "L": 0.0762, "lid_k": 1.0, "floor_k": 0.5},
-  "current": {"i0_a": [15.217, 14.952, 13.850], "i_slope_a_per_c": [0.00126, 0.00144, 0.00106], "volts": 240.0, "note": "I(T) = i0 - slope x T per zone (bottom, mid, top), from the corrected CT channels (power.py); validate.py i_of_T uses the same numbers"},
-  "offsets_c": [0.0, 0.0, 2.45],
-  "ambient_c": 8.5,
-  "brackets": {"low": {"hi": 0.85, "xgrow": 0.10}, "nominal": {"hi": 1.0, "xgrow": 0.18}, "high": {"hi": 1.2, "xgrow": 0.30}, "as_run": {"hi": 1.0, "xgrow": 1.0}},
-  "note": "model.py / fit.py names; see docs/sim/OWNERKILN_MODEL.md for the meaning of each value"
+ "names": [
+  "M",
+  "msb",
+  "hx",
+  "Fx",
+  "beta0",
+  "mdot",
+  "ar2",
+  "tube_rho"
+ ],
+ "values": [
+  81426.5912964138,
+  0.3649460595641466,
+  23.001680242284564,
+  0.22591237404736553,
+  0.31747197456913023,
+  2.4508926787819076,
+  0.0269078753272652,
+  9694.390997483519
+ ],
+ "units": {
+  "M": "J/K at 600 C (internal mass)",
+  "msb": "bottom share of M",
+  "hx": "W/m2K convective exchange on 0.268 m2",
+  "Fx": "radiative exchange factor",
+  "beta0": "plume share",
+  "mdot": "W/K bottom infiltration (called G_inf in the design)",
+  "ar2": "m2 top radiating opening (A_r)",
+  "tube_rho": "kg/m3 tube capacity"
+ },
+ "bounds": {
+  "M": [
+   1000.0,
+   300000.0
+  ],
+  "msb": [
+   0.05,
+   0.9
+  ],
+  "hx": [
+   0.0,
+   80.0
+  ],
+  "Fx": [
+   0.0,
+   3.0
+  ],
+  "beta0": [
+   0.0,
+   1.0
+  ],
+  "mdot": [
+   0.0,
+   10.0
+  ],
+  "ar2": [
+   0.0,
+   0.05
+  ],
+  "tube_rho": [
+   500.0,
+   30000.0
+  ]
+ },
+ "fixed": {
+  "wd": 3.26,
+  "kscale": 1.0,
+  "L": 0.0762,
+  "lid_k": 1.0,
+  "floor_k": 0.5
+ },
+ "current": {
+  "i0_a": [
+   15.217,
+   14.952,
+   13.85
+  ],
+  "i_slope_a_per_c": [
+   0.00126,
+   0.00144,
+   0.00106
+  ],
+  "volts": 240.0,
+  "note": "I(T) = i0 - slope x T per zone (bottom, mid, top), from the corrected CT channels (power.py); validate.py i_of_T uses the same numbers"
+ },
+ "offsets_c": [
+  0.0,
+  0.0,
+  2.45
+ ],
+ "ambient_c": 8.5,
+ "brackets": {
+  "low": {
+   "hi": 0.85,
+   "xgrow": 0.1
+  },
+  "nominal": {
+   "hi": 1.0,
+   "xgrow": 0.18
+  },
+  "high": {
+   "hi": 1.2,
+   "xgrow": 0.3
+  },
+  "as_run": {
+   "hi": 1.0,
+   "xgrow": 1.0
+  }
+ },
+ "note": "model.py / fit.py names; see docs/sim/OWNERKILN_MODEL.md for the meaning of each value"
 }

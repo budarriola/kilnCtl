@@ -1,0 +1,72 @@
+"""Self-checks of the ownerkiln fit data steps (docs/sim/data/ownerkiln/fit): relay reconstruction and the on-current column choice."""
+import os
+import sys
+
+import numpy as np
+import pytest
+
+FIT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "docs", "sim", "data", "ownerkiln", "fit")
+sys.path.insert(0, FIT)
+import relay  # noqa: E402
+import power  # noqa: E402
+
+
+def _synthetic(duty_val=0.5, t_end=6000.0, dt=10.6, phase=17.0):
+    """Polls every dt s of a relay that follows the firmware rule with the given window phase."""
+    t = np.arange(0.0, t_end, dt)
+    duty = np.full_like(t, duty_val)
+    on_t = relay.window_on_rule(duty_val)
+    rel = ((t - phase) % relay.WINDOW_S) < on_t
+    return t, duty, rel, np.ones(len(t), bool)
+
+
+def test_every_second_is_painted_once_and_chunks_do_not_overlap():
+    t, duty, rel, run = _synthetic()
+    on, _, _ = relay.reconstruct_relay(t, duty, rel, run, t[-1])
+    assert on.max() <= 1.0 + 1e-9
+    # the energy equals the duty over the run (30 s of every 60 s window), not more
+    assert on.sum() == pytest.approx(0.5 * (t[-1] - t[0]), rel=0.03)
+
+
+def test_chunk_length_does_not_change_the_result():
+    t, duty, rel, run = _synthetic()
+    a, _, _ = relay.reconstruct_relay(t, duty, rel, run, t[-1], chunk=1200.0)
+    b, _, _ = relay.reconstruct_relay(t, duty, rel, run, t[-1], chunk=6000.0)
+    assert abs(a.sum() - b.sum()) <= 0.02 * b.sum()
+    assert a.max() <= 1.0 + 1e-9 and b.max() <= 1.0 + 1e-9
+
+
+def _data(**cols):
+    d = {'columns': set(cols)}
+    for k in ('z0_zone_amps', 'z1_zone_amps', 'z2_zone_amps', 'ct0_amps', 'ct1_amps', 'ct2_amps', 'z0_amps', 'z1_amps', 'z2_amps'):
+        d[k] = np.full(500, np.nan)
+    for k, v in cols.items():
+        d[k] = np.full(500, v)
+    return d
+
+
+def test_zone_amps_prefers_the_zone_columns():
+    d = _data(z0_zone_amps=1.0, z1_zone_amps=2.0, z2_zone_amps=3.0)
+    a, src = power.zone_amps(d)
+    assert a[0][0] == 3.0 and a[1][0] == 2.0 and a[2][0] == 1.0 and 'zone_amps' in src  # model zone 0 = log zone 2
+
+
+def test_zone_amps_maps_ct_columns_and_refuses_unmapped_zone():
+    d = _data(ct0_amps=7.0, ct1_amps=6.0, ct2_amps=14.0)
+    a, _ = power.zone_amps(d, ct_zone=[2, 1, 3])
+    assert a[0][0] == 14.0 and a[1][0] == 7.0 and a[2][0] == 6.0
+    with pytest.raises(ValueError):   # two channels on Mid leave Top unmapped: fail loudly, never guess
+        power.zone_amps(d, ct_zone=[2, 2, 3])
+
+
+def test_legacy_columns_only_for_the_old_format():
+    d = _data(z0_amps=10.0, z1_amps=11.0, z2_amps=12.0)
+    a, src = power.zone_amps(d)
+    assert a[0][0] == 12.0 and a[1][0] == 10.0 and a[2][0] == 11.0 and 'legacy' in src
+
+
+def test_no_usable_current_column_fails_loudly():
+    with pytest.raises(ValueError):
+        power.zone_amps(_data(ct0_amps=7.0, ct1_amps=6.0, ct2_amps=14.0))   # new format, no map
+    with pytest.raises(ValueError):
+        power.zone_amps(_data(z0_zone_amps=np.nan, z1_amps=1.0, z0_amps=1.0, z2_amps=1.0))   # zone columns present but empty

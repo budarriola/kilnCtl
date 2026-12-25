@@ -58,12 +58,19 @@ static bool ok_load(const char *path, ok_data_t *D)
     return D->n > 10;
 }
 
+/* The reference heater of the replay: the true per-zone maximum power (all relays on at 0 C: i0 x volts). A bin mean (on-fraction <= 1 x I(T) x volts) can never exceed it. */
+static double ok_ref_w(int z)
+{
+    const sim_ownerkiln_params_t *q = sim_ownerkiln_params_default();
+    return q->i0_a[z] * q->volts;
+}
+
 /* The replay plant: the committed values, the heater driven directly in watts (a reference power, no temperature factor: the bin power already carries the logged current). */
 static void ok_replay_cfg(sim_kiln_cfg_t *cfg)
 {
     if (!sim_kiln_preset_ownerkiln_from(sim_ownerkiln_params_default(), cfg)) { memset(cfg, 0, sizeof(*cfg)); return; }
     for (int z = 0; z < OK_NZ; z++) {
-        cfg->zone[z].plant.heater_power_w = 8000.0f; /* above the largest bin (a bin mean can reach two relay-on seconds per second of the reconstruction: 7.2 kW) */
+        cfg->zone[z].plant.heater_power_w = (float)ok_ref_w(z); /* the true per-zone maximum: all relays on at 0 C, i0 x volts; the bins (relay on-fraction <= 1 x I(T) x volts) never exceed it, asserted in main */
         cfg->ok4.power_slope_per_c[z] = 0.0;
     }
     cfg->sensor_noise_c = 0.0f;
@@ -84,7 +91,7 @@ static bool ok_replay(const ok_data_t *D, int nsub, double (*sim)[OK_NZ])
     for (int k = 0; k < D->n; k++) {
         if (D->cool[k] && !s_stop_ok) s_stop_st = st, s_stop_cfg = cfg, s_stop_ok = true;
         float d[OK_NZ];
-        for (int z = 0; z < OK_NZ; z++) d[z] = (float)(D->p[k][z] / 8000.0);
+        for (int z = 0; z < OK_NZ; z++) d[z] = (float)(D->p[k][z] / ok_ref_w(z));
         for (int s = 0; s < nsub; s++) sim_kiln_step(&st, &cfg, d, (float)(OK_BIN_S / nsub));
         for (int z = 0; z < OK_NZ; z++) sim[k][z] = (double)sim_kiln_reading_c(&st, &cfg, z);
     }
@@ -155,7 +162,7 @@ static bool ok_hold_loop(const ok_data_t *D, double *frac, double *err)
     const int k0 = (int)(5800.0 / OK_BIN_S);
     for (int k = 0; k < k0; k++) {
         float d[OK_NZ];
-        for (int z = 0; z < OK_NZ; z++) d[z] = (float)(D->p[k][z] / 8000.0);
+        for (int z = 0; z < OK_NZ; z++) d[z] = (float)(D->p[k][z] / ok_ref_w(z));
         sim_kiln_step(&st, &cfg, d, (float)OK_BIN_S);
     }
     /* from here the heater is the plant's own: rated power with its temperature factor */
@@ -214,6 +221,12 @@ int main(void)
     if (!ok_load(path, &s_data)) { printf("sim_ownerkiln: cannot read the replay data %s\n", path); TEST_CHECK(false, "ownerkiln: replay data readable"); printf("sim_ownerkiln: %d checks, %d failed\n", g_test_count, g_test_failures); return 1; }
     const ok_data_t *D = &s_data;
     printf("sim_ownerkiln: %d bins from %s (t %.0f .. %.0f s)\n", D->n, path, D->t[0], D->t[D->n - 1]);
+    {   /* no bin may clip the reference heater (a reconstruction that double counts a window shows up here) */
+        double worst = 0.0;
+        for (int k = 0; k < D->n; k++) for (int z = 0; z < OK_NZ; z++) { const double r = D->p[k][z] / ok_ref_w(z); if (r > worst) worst = r; }
+        printf("sim_ownerkiln: largest bin power / reference heater power = %.3f\n", worst);
+        TEST_CHECK(worst <= 1.0 + 1e-6, "ownerkiln: no replay bin exceeds the reference heater power (no clipping)");
+    }
     static double sim[OK_MAXN][OK_NZ];
     TEST_CHECK(ok_replay(D, 1, sim), "ownerkiln: the replay ran to the end of the log");
 

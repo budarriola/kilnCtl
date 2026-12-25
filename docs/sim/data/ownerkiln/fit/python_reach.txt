@@ -1,21 +1,21 @@
-replay bot heat rms 3.87 max 8.86 | cool rms 1.41 max 6.47
-replay mid heat rms 3.41 max 6.18 | cool rms 1.58 max 4.65
-replay top heat rms 3.90 max 9.02 | cool rms 2.37 max 6.69
-SKIN at the heat stop (replay): side 62 64 64 floor 34 lid 61 C; hot face 582 597 594; mass 577 592 590
-HOLD logged delivered fraction 0.139 0.028 0.070 | closed-loop 0.109 0.000 0.030 | ratio 0.78 0.00 0.42 | mean err +0.0 +2.7 +1.0
-         full power from cold: 1000 -> 1222 C takes ['2.90', '2.90', '3.10'] h (bottom / mid / top)
-low      reach (30 h full power) 1461 1465 1445 C | t1222 h ['8.08', '7.87', '8.25'] | full-power C/min 1000-1100 ['1.52', '1.52', '1.43'] 1100-1200 ['1.18', '1.16', '1.10'] | skin at 30 h side 197 198 196 floor 158 lid 195
-         cone 6 segment 1000->1222 C at 100 C/h: not reached in 12 h (setpoint needs 2.22 h); 1000 C reached at 7.22 h
-         cone 6 segment 1000->1222 C at 150 C/h: not reached in 12 h (setpoint needs 1.48 h); 1000 C reached at 7.22 h
-         full power from cold: 1000 -> 1222 C takes ['3.67', '3.63', '4.15'] h (bottom / mid / top)
-nominal  reach (30 h full power) 1351 1356 1328 C | t1222 h ['8.98', '8.72', '9.48'] | full-power C/min 1000-1100 ['1.33', '1.32', '1.20'] 1100-1200 ['0.90', '0.92', '0.79'] | skin at 30 h side 187 187 184 floor 149 lid 183
-         cone 6 segment 1000->1222 C at 100 C/h: not reached in 12 h (setpoint needs 2.22 h); 1000 C reached at 7.42 h
-         cone 6 segment 1000->1222 C at 150 C/h: not reached in 12 h (setpoint needs 1.48 h); 1000 C reached at 7.42 h
-         full power from cold: 1000 -> 1222 C takes ['6.52', '6.18', 'nan'] h (bottom / mid / top)
-high     reach (30 h full power) 1252 1257 1222 C | t1222 h ['12.05', '11.45', 'nan'] | full-power C/min 1000-1100 ['1.04', '1.04', '0.88'] 1100-1200 ['0.51', '0.53', '0.32'] | skin at 30 h side 176 177 173 floor 141 lid 171
-         cone 6 segment 1000->1222 C at 100 C/h: not reached in 12 h (setpoint needs 2.22 h); 1000 C reached at n/a h
-         cone 6 segment 1000->1222 C at 150 C/h: not reached in 12 h (setpoint needs 1.48 h); 1000 C reached at n/a h
+replay bot heat rms 3.59 max 7.11 | cool rms 1.30 max 5.89
+replay mid heat rms 3.84 max 6.73 | cool rms 1.60 max 5.41
+replay top heat rms 4.21 max 7.37 | cool rms 2.24 max 6.41
+SKIN at the heat stop (replay): side 63 64 64 floor 34 lid 61 C; hot face 583 597 595; mass 578 592 591
+HOLD logged delivered fraction 0.139 0.028 0.070 | closed-loop 0.102 0.000 0.030 | ratio 0.73 0.00 0.43 | mean err +0.0 +2.3 +1.0
+         full power from cold: 1000 -> 1222 C takes ['2.70', '2.70', '2.85'] h (bottom / mid / top)
+low      reach (30 h full power) 1480 1483 1464 C | t1222 h ['7.63', '7.45', '7.78'] | full-power C/min 1000-1100 ['1.61', '1.61', '1.54'] 1100-1200 ['1.27', '1.27', '1.20'] | skin at 30 h side 199 200 198 floor 160 lid 197
+         cone 6 segment 1000->1222 C at 100 C/h: not reached in 12 h (setpoint needs 2.22 h); 1000 C reached at 7.07 h
+         cone 6 segment 1000->1222 C at 150 C/h: not reached in 12 h (setpoint needs 1.48 h); 1000 C reached at 7.07 h
+         full power from cold: 1000 -> 1222 C takes ['3.33', '3.33', '3.73'] h (bottom / mid / top)
+nominal  reach (30 h full power) 1367 1371 1345 C | t1222 h ['8.38', '8.18', '8.82'] | full-power C/min 1000-1100 ['1.43', '1.41', '1.30'] 1100-1200 ['1.00', '1.01', '0.89'] | skin at 30 h side 189 189 186 floor 151 lid 185
+         cone 6 segment 1000->1222 C at 100 C/h: not reached in 12 h (setpoint needs 2.22 h); 1000 C reached at 7.26 h
+         cone 6 segment 1000->1222 C at 150 C/h: not reached in 12 h (setpoint needs 1.48 h); 1000 C reached at 7.26 h
+         full power from cold: 1000 -> 1222 C takes ['5.35', '5.22', '8.18'] h (bottom / mid / top)
+high     reach (30 h full power) 1267 1271 1237 C | t1222 h ['10.60', '10.23', '13.55'] | full-power C/min 1000-1100 ['1.15', '1.14', '0.97'] 1100-1200 ['0.61', '0.63', '0.43'] | skin at 30 h side 178 179 175 floor 143 lid 173
+         cone 6 segment 1000->1222 C at 100 C/h: not reached in 12 h (setpoint needs 2.22 h); 1000 C reached at 7.90 h
+         cone 6 segment 1000->1222 C at 150 C/h: not reached in 12 h (setpoint needs 1.48 h); 1000 C reached at 7.90 h
          full power from cold: 1000 -> 1222 C takes ['nan', 'nan', 'nan'] h (bottom / mid / top)
-as-run   reach (30 h full power) 1024 1036 977 C | t1222 h ['nan', 'nan', 'nan'] | full-power C/min 1000-1100 ['nan', 'nan', 'nan'] 1100-1200 ['nan', 'nan', 'nan'] | skin at 30 h side 146 147 140 floor 117 lid 138
+as-run   reach (30 h full power) 1038 1047 990 C | t1222 h ['nan', 'nan', 'nan'] | full-power C/min 1000-1100 ['nan', 'nan', 'nan'] 1100-1200 ['nan', 'nan', 'nan'] | skin at 30 h side 148 149 142 floor 118 lid 140
          cone 6 segment 1000->1222 C at 100 C/h: not reached in 12 h (setpoint needs 2.22 h); 1000 C reached at n/a h
          cone 6 segment 1000->1222 C at 150 C/h: not reached in 12 h (setpoint needs 1.48 h); 1000 C reached at n/a h

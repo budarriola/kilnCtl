@@ -614,3 +614,36 @@ def test_raw_channel_temps_logged_while_idle():
     assert row["ch1_temp_c"] == 8.33 and row["ch2_temp_c"] == 5.75
     assert row["safety_tc_c"] == 8.34
     assert krl.CSV_HEADER[-3:] == ["ch0_temp_c", "ch1_temp_c", "ch2_temp_c"]
+
+
+def test_ct_map_mask_is_honoured(fake, tmp_path):
+    """A channel outside the map's mask is not mapped by it (its zone entry is a leftover); the committed entry is the fallback."""
+    fake.bodies["/api/status"] = dict(STATUS, ct_current_a=[14.34, 13.38, 14.68])
+    fake.bodies["/api/zones/ct_channel_map"] = {"mask": 5, "zone": [2, 1, 3], "committed_mask": 0, "committed_zone": [0, 0, 0]}
+    lg = make_logger(fake, tmp_path)
+    lg.run(once=True)
+    r = list(csv.DictReader(open(tmp_path / "run" / "readings.csv", encoding="utf-8")))[0]
+    assert r["z1_zone_amps"] == "14.34" and r["z2_zone_amps"] == "14.68" and r["z0_zone_amps"] == ""  # CT1 is outside the mask
+    assert krl.ct_zone_from_map({"mask": 5, "zone": [2, 1, 3], "committed_mask": 2, "committed_zone": [0, 1, 0]}) == [2, 1, 3]
+    assert krl.ct_zone_from_map({"mask": 5, "zone": [2, 1, 3]}) == [2, 0, 3]
+
+
+def test_two_channels_on_one_zone_sum_like_the_device(fake, tmp_path):
+    fake.bodies["/api/status"] = dict(STATUS, ct_current_a=[7.0, 6.0, 14.68])
+    fake.bodies["/api/zones/ct_channel_map"] = {"mask": 7, "zone": [1, 1, 3]}
+    lg = make_logger(fake, tmp_path)
+    lg.run(once=True)
+    r = list(csv.DictReader(open(tmp_path / "run" / "readings.csv", encoding="utf-8")))[0]
+    assert float(r["z0_zone_amps"]) == pytest.approx(13.0) and r["z2_zone_amps"] == "14.68"
+
+
+def test_ct_map_change_is_picked_up_and_logged(fake, tmp_path):
+    fake.bodies["/api/status"] = dict(STATUS, ct_current_a=[14.34, 13.38, 14.68])
+    fake.bodies["/api/zones/ct_channel_map"] = {"mask": 7, "zone": [2, 1, 3]}
+    lg = make_logger(fake, tmp_path, slow_every=1)
+    lg.poll_once()
+    fake.bodies["/api/zones/ct_channel_map"] = {"mask": 7, "zone": [1, 2, 3]}
+    lg.poll_once()
+    rows = list(csv.DictReader(open(tmp_path / "run" / "readings.csv", encoding="utf-8")))
+    assert rows[0]["z0_zone_amps"] == "13.38" and rows[1]["z0_zone_amps"] == "14.34"
+    assert "ct_channel_map changed" in open(tmp_path / "run" / "events.log", encoding="utf-8").read()

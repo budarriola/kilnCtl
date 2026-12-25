@@ -5,14 +5,14 @@
     .i0_a = {15.217, 14.952, 13.85},                         /* A, on-current at 0 C of the corrected CT channels (bottom, mid, top) */
     .i_slope_a_per_c = {0.00126, 0.00144, 0.00106},   /* A per C of hot face */
     /* the 8 fitted values */
-    .mass_j_per_k = 84637.4,                      /* internal mass at 600 C, J/K */
-    .msb = 0.373483,                             /* bottom share of the mass */
-    .hx_w_m2k = 24.2781,                         /* convective zone exchange, W/m2K on 0.268 m2 */
-    .fx = 0.215141,                               /* radiative zone exchange factor */
-    .beta0 = 0.299581,                         /* plume share of heater power */
-    .g_inf_w_per_k = 2.56494,                  /* bottom infiltration, W/K */
-    .a_rad_m2 = 0.0279619,                        /* top radiating opening, m2 */
-    .tube_rho = 8674.64,                   /* thermocouple tube capacity, kg/m3 equivalent */
+    .mass_j_per_k = 81426.591,                      /* internal mass at 600 C, J/K */
+    .msb = 0.36494606,                             /* bottom share of the mass */
+    .hx_w_m2k = 23.00168,                         /* convective zone exchange, W/m2K on 0.268 m2 */
+    .fx = 0.22591237,                               /* radiative zone exchange factor */
+    .beta0 = 0.31747197,                         /* plume share of heater power */
+    .g_inf_w_per_k = 2.4508927,                  /* bottom infiltration, W/K */
+    .a_rad_m2 = 0.026907875,                        /* top radiating opening, m2 */
+    .tube_rho = 9694.391,                   /* thermocouple tube capacity, kg/m3 equivalent */
     /* fixed priors (DESIGN section 2) */
     .wall_m = 0.0762,                           /* 3 in K-23 brick */
     .floor_k = 0.5, .lid_k = 1,   /* conductivity multipliers of floor (stand + board) and lid */

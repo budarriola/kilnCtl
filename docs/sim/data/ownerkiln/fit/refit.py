@@ -29,7 +29,7 @@ def main():
     import power, data30
     from load import load
     d = load(csv_path)
-    o, st = power.build(d)
+    o, st = power.build(d, ct_zone=power.ct_zone_from_snapshot(os.path.join(a.run_dir, 'snapshot_start.json')))
     np.save(os.path.join(a.work, 'P_sec.npy'), o['P_sec'])
     data30.make(path=csv_path, psec=os.path.join(a.work, 'P_sec.npy'), out=os.path.join(a.work, 'data30.npz'))
     os.environ['KILN_FIT_DATA'] = os.path.join(a.work, 'data30.npz')

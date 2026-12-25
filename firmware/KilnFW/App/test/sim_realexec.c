@@ -211,6 +211,7 @@ typedef struct {
     long read_mismatch;      /* ticks where the executor's calibration-corrected reading of zone 0 or 2 differed from what the harness published that second (a delayed or stale reading) */
     double t_end_s, t_hold_end_s;
     float peak_s[NZ];
+    float peak_m[NZ];        /* ownerkiln only (s_pc.ok4.on): peak of the internal-mass node (the ware); the sensor node peak_s is the FACE node there, 3 to 5 C hotter at peak */
     double off_tail[NZ];     /* endrule3: signed cone offset in the tail frame (heat work to peak - 150 C counted against the plan through the programmed cool); tail_coast: the plan has a free cool (the offset then holds the natural coast) */
     bool tail_coast;
     double t_rel_s, t_low_s; /* endrule3: first release by the weak-zone rule / first time the heating end lowered the shared target (-1: never) */
@@ -696,6 +697,7 @@ static bool rx_fire(const rx_row_t *row, rx_fault_t fault, int fault_zone, float
         for (int z = 0; z < nz; z++) {
             const float s = s_ps.zone[z].sensor_node_c;
             if (s > o->peak_s[z]) o->peak_s[z] = s;
+            if (s_pc.ok4.on && s_ps.zone[z].load_c > o->peak_m[z]) o->peak_m[z] = s_ps.zone[z].load_c;
             heatwork_accumulate(&hw[z], s, true, 1.0f, true);
             if (s > tail_pk - 100.0f) tail_peaked[z] = true;
             if (!tail_done[z] && tail_peaked[z] && s < tail_pk - 150.0f) { tail_done[z] = true; o->off_tail[z] = log(hw[z].f[row->xc >= 0 ? row->xc : row->cone] / tail_planf) / (row->lpc > 0.0 ? row->lpc : 1.0); }
@@ -919,6 +921,7 @@ static void rx_report(const rx_row_t *row, const rx_out_t *o)
            (int)o->finished, (int)o->faulted, o->wall_s, o->ticks);
     for (int z = 0; z < 3; z++) printf("HWSTAT zone %d ons %.0f on_s %.0f mean_pulse_s %.1f max_pulse_s %.0f cmd_duty_s %.0f delivered_s %.0f ripple_rms_S %.3f max_S %.2f ripple_rms_E %.3f max_E %.2f run_s %.0f hold_rms_S %.3f hold_max_S %.2f hold_rms_E %.3f hold_n %.0f\n", z, s_hw[z].n_on, s_hw[z].on_s, s_hw[z].n_on > 0 ? s_hw[z].on_s / s_hw[z].n_on : 0.0, s_hw[z].pulse_max, s_hw[z].cmd_s, s_hw[z].del_s, s_hw[z].n_v > 0 ? sqrt(s_hw[z].v_s / s_hw[z].n_v) : 0.0, s_hw[z].dmax_s, s_hw[z].n_v > 0 ? sqrt(s_hw[z].v_e / s_hw[z].n_v) : 0.0, s_hw[z].dmax_e, s_hw[z].runs_s, s_hw[z].nh > 0 ? sqrt(s_hw[z].vh_s / s_hw[z].nh) : 0.0, s_hw[z].dmh_s, s_hw[z].nh > 0 ? sqrt(s_hw[z].vh_e / s_hw[z].nh) : 0.0, s_hw[z].nh);
     printf("RESULT %s hours %.3f cone_bot_mid_top %+.2f %+.2f %+.2f peakS %.0f %.0f %.0f trips %d\n", row->name, o->t_hold_end_s / 3600.0, o->off_end[0], o->off_end[1], o->off_end[2], (double)o->peak_s[0], (double)o->peak_s[1], (double)o->peak_s[2], s_ntrip);
+    if (s_pc.ok4.on) printf("PEAK_NODES ownerkiln: peak true and the cone heat work in this run use the SENSOR node = the hot FACE node (elements plus air), peak %.0f %.0f %.0f C; the internal mass (the ware) peaked at %.0f %.0f %.0f C\n", (double)o->peak_s[0], (double)o->peak_s[1], (double)o->peak_s[2], (double)o->peak_m[0], (double)o->peak_m[1], (double)o->peak_m[2]);
     printf("WZR reason %d (1 equal miss, 2 lead cap, 3 hold-back cap) E %.3f S %.3f held %.0f s n_rel %d mask %x\n", (int)s_exec.wzr.reason, (double)s_exec.wzr.rel_e, (double)s_exec.wzr.rel_s, (double)s_exec.wzr.rel_held_s, (int)s_exec.wzr.n_rel, (unsigned)s_exec.wzr.rel_mask);
     if (getenv("RX_J7MARGIN")) printf("J7MARGIN nb %d d90 %.2f wd %.2f rate %.3f\n", s_mg_nb, (double)s_mg_d90, (double)s_mg_wd, (double)s_mg_rate);
     if ((int)s_exec.wzr.reason == 5) printf("FINSHORT guard 1 safety thermocouple end (finished short, no trip) at %.0f s\n", o->t_end_s); /* onezone1a */

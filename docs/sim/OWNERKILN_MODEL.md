@@ -4,7 +4,7 @@ Host simulation only. No board or kiln was touched. Every input is the logged ru
 Plant name: `ownerkiln` (nominal bracket), `ownerkiln_low`, `ownerkiln_nom`, `ownerkiln_high`, `ownerkiln_asrun` (`sim_kiln_preset_by_name`); in the harnesses it is variant 3
 (`RX_VARIANT=3`, `KILN_OWNERREAL_VARIANTS=3`). Zone order in the sim: 0 bottom, 1 middle (J7), 2 top (log z2 / z1 / z0).
 
-**Read this first.** The run only reached about 600 C and then cooled for 3 h 33 min. Everything above that is extrapolated, and the run cannot decide how fast the
+**Read this first.** The run only reached about 600 C and then cooled for 6 h 07 min. Everything above that is extrapolated, and the run cannot decide how fast the
 real kiln loses heat above 600 C. So the plant comes in four brackets. Rows run on the brackets are predictions with a range, not a measurement.
 Every statement here is a sim prediction, not verified on the kiln.
 
@@ -14,7 +14,7 @@ delivered (rebuilt from the relay states) and added water and a lid bracket. Rou
 1710 C). Round 4 replaces it: fewer fitted values, a reviewed structure, a fixed absolute gate. The round 3 water, lid bracket and multipliers are removed.
 
 ## What the model is
-Per zone: a hot-face node H (the heating elements and the inner brick face), an internal-mass node M (the brick and shelves the thermocouple tube sees), and an
+Per zone: a hot-face node H (the heating elements and the inner brick face), an internal-mass node M (the load: shelves, posts and ware, not the brick; the thermocouple tube sees it), and an
 8-node cylindrical side wall behind the face. One floor slab under the bottom zone and one lid slab over the top zone. The zones exchange heat by convection and
 radiation, a share of each zone's power rises with the gas to the zone above (plume), cold air comes in at the bottom and leaves at the top (infiltration), and the top
 has a small radiating opening. The thermocouple is the two-stage protection tube (bead inside a ceramic tube, 3.26 mm wire) and the reading is the bead minus a
@@ -22,12 +22,14 @@ per-zone offset (top 2.45 C). The whole plant is one implicit (backward Euler) s
 Heat input per zone is the relay state times the element power, less a small drop with element temperature. The currents come from the log through the device's
 `ct_channel_map` (see the logger fix below): bottom 14.68 A, mid 14.34 A, top 13.38 A while on, at 240 V (assumed, the log has no voltage).
 
-Eight fitted values (all inside their bounds, 0 of 8 on a bound): internal mass 84.6 kJ/K, mass share to the bottom/mid zone 0.373, inner convection 24.3 W/m2K, cross-zone
-exchange 0.215, plume share 0.300, infiltration 2.56 W/K, top opening 0.028 m2, tube density 8675 kg/m3. Fixed priors (wall thickness 76.2 mm K-23 firebrick, floor and
+Eight fitted values (all inside their bounds, 0 of 8 on a bound): internal mass (the load) 81.4 kJ/K, `msb` = the bottom zone's share of that mass 0.365 (the other two zones split the rest), `hx` = zone-to-zone convective exchange 23.0 W/m2K on 0.268 m2, radiative
+zone exchange factor 0.226, plume share 0.317, infiltration 2.45 W/K, top opening 0.0269 m2, tube density 9694 kg/m3 (round 5 refit; round 4 had 84.6 kJ/K, 0.373, 24.3, 0.215, 0.300, 2.56, 0.0280, 8675).
+The round 5 refit follows a fix of the heat reconstruction: its 20 min chunks overlapped, 594 s had an on-fraction near 2 and 0.55 kWh (2.4 %) was counted twice, mostly in the climb.
+Each window is now painted once (an on-fraction above 1 raises), the replay reference heater is the true per-zone maximum (i0 x 240 V) and the gate asserts no bin clips (largest bin 0.990). Fixed priors (wall thickness 76.2 mm K-23 firebrick, floor and
 lid conductivity multipliers, face capacity, skin emissivity, ambient 8.5 C) are named constants with units and source in `sim_ownerkiln_values.inc` and `fit/final_params.json`.
 
 ## What the run can and cannot determine
-Determined: the heat capacity of the hot parts and how heat moves between zones up to about 600 C, and the cool-down of the outer parts (3 h 33 min at 600 C down).
+Determined: the heat capacity of the hot parts and how heat moves between zones up to about 600 C, and the cool-down of the outer parts (6 h 07 min from the heat stop).
 Not determined: infiltration and the top opening above 600 C (both grow with temperature, the run barely sees them) and the brick conductivity growth above 600 C.
 The brackets scale exactly those growth terms.
 
@@ -41,34 +43,35 @@ The brackets scale exactly those growth terms.
 ### Per-bracket prediction (30 h at full power, 60 s step)
 | Bracket | Reach bottom / mid / top (C) | Climb at 1000 to 1100 C (C/min) | Outer skin side / floor / lid (C) |
 |---|---|---|---|
-| low | 1461 / 1465 / 1445 | 1.52 / 1.52 / 1.43 | 197 / 158 / 195 |
-| nom | 1351 / 1356 / 1328 | 1.33 / 1.32 / 1.20 | 187 / 149 / 183 |
-| high | 1252 / 1257 / 1222 | 1.04 / 1.04 / 0.88 | 176 / 141 / 171 |
-| asrun | 1024 / 1036 / 977 | never gets there | 146 / 117 / 138 |
+| low | 1480 / 1483 / 1464 | 1.61 / 1.61 / 1.54 | 199 / 160 / 197 |
+| nom | 1367 / 1371 / 1345 | 1.43 / 1.41 / 1.30 | 189 / 151 / 185 |
+| high | 1267 / 1271 / 1237 | 1.15 / 1.14 / 0.97 | 178 / 143 / 173 |
+| asrun | 1038 / 1047 / 990 | never gets there | 148 / 118 / 140 |
 
 Cone 6 (about 1222 C) is reachable on low, nom and high, only barely on high.
 
 ## Validation against the log
 | Zone | Heating RMS / worst (C) | Cool-down RMS / worst (C) | Limit |
 |---|---|---|---|
-| bottom | 3.88 / 8.86 | 1.41 / 6.47 | heating 4.5 / 10, cool-down 3 / 8 |
-| mid | 3.41 / 6.18 | 1.58 / 4.65 | same |
-| top | 3.90 / 9.02 | 2.37 / 6.69 | same |
+| bottom | 3.59 / 7.11 | 1.30 / 5.89 | heating 4.5 / 10, cool-down 3 / 8 |
+| mid | 3.84 / 6.73 | 1.60 / 5.41 | same |
+| top | 4.21 / 7.37 | 2.24 / 6.41 | same |
 
-Outer skin at the heat stop: side 62 / 64 / 64 C, floor 34 C, lid 61 C (limit 40 to 120 C). Holdout checks (`fit/check_holdouts.py`): a fit on the heating only predicts the
-cool-down within 4.7 / 2.0 / 4.7 C RMS (limit 6), a fit without the last climb predicts it within 5.5 / 7.5 / 9.7 C RMS (limit 10). A 30 s step differs from a 1 s step by at most 1.8 C.
+Outer skin at the heat stop: side 63 / 64 / 64 C, floor 34 C, lid 61 C (limit 40 to 120 C). Holdout checks (`fit/check_holdouts.py`, now computed by refitting from the current values, see its header): a fit without the last climb (t >= 12000 s) predicts that climb within 4.5 / 5.8 / 9.3 C RMS (limit 10), none of its values on a bound. **A fit on the heating only, started from the final values, predicts the cool-down badly: 13.7 / 23.0 / 22.5 C RMS, worst 15.6 / 28.4 / 29.4 C (limit 6 / 13): the hold-out limit is NOT met.** Round 4 reported 4.7 / 2.0 / 4.7 from a stored set with the radiative exchange on its bound (0); that set was not computed from the fit and the check no longer uses it. The honest result means the cool-down is not determined by the heating alone (it moves the zone exchange `hx` to 6.9 and the radiative factor to 0.04); no gate runs this check. A 30 s step differs from a 1 s step by at most 1.8 C.
 
 ### Hold energy (reported, not tuned to pass)
 The 118 C closed-loop hold in the plant is checked against what the elements delivered in the log (total, with the per-zone ratio): delivered fraction in the log 0.139 / 0.028 / 0.070,
-in the closed-loop plant 0.109 / 0.000 / 0.037 (bottom / mid / top; ratios 0.78 / 0.00 / 0.53). **The total ratio is 0.62. The brief's range 0.7 to 1.4 is NOT met**;
+in the closed-loop plant 0.105 / 0.000 / 0.030 (bottom / mid / top; ratios 0.75 / 0.00 / 0.42). **The total ratio is 0.57 (round 4: 0.62; still inside the pin). The brief's range 0.7 to 1.4 is NOT met**;
 the Python prototype gave 0.59. The gate pins 0.50 to 0.70 so a change is caught. The mid zone gets no heat at all in the plant's hold; the cause was not isolated.
 
 ## Replay gate `sim_ownerkiln`
 The C plant is driven with the logged heat (rebuilt from the relay states, 30 s bins) and must match the committed Python replay `ownerkiln_replay.csv` within 1.0 C at every bin
-on all three channels (actual max 0.229 / 0.048 / 0.098 C), and meet the fixed absolute limits above (`sim_ownerkiln_abs.inc`). It also checks the brackets' reach against
+on all three channels (actual max 0.138 / 0.048 / 0.068 C), and meet the fixed absolute limits above (`sim_ownerkiln_abs.inc`). It also checks the brackets' reach against
 Python (3 C), the parameter bounds and the step size. The 8 fitted values come from `fit/refit.py`; one command refits them (README in `fit/`, numpy only, PcTools venv Python).
 
 ## Standard rows (real firmware, wizard settings, host sim)
+rows below predate the round 5 refit; being re-run
+
 Rows: all-zones autotune to cone 6 from cold, a cone 6 firing, the same two on one zone, and a 120 C candle hold (1 h) then cone 04. Full text: `rows_summary.txt`, script `ownerkiln_rows.py`.
 Durations in h and min. "cone err" is the cone error per zone bottom / mid / top (negative = short).
 
@@ -99,6 +102,6 @@ the fit takes the corrected currents from `final_params.json`.
 ## Limits
 - Nothing above about 600 C was observed. The brackets span the unknown; the rows do not say which one is right.
 - Voltage 240 V is assumed; the firebrick data are catalogue values.
-- The hold-energy total is 0.62 against the 0.7 to 1.4 target.
+- The hold-energy total is 0.57 against the 0.7 to 1.4 target.
 - Round 4 does not model moisture, so the first-hour behaviour of a damp kiln is not covered.
 - The 1-zone plant is the three-zone plant with one duty driving all three elements and the control zone reading the middle thermocouple.

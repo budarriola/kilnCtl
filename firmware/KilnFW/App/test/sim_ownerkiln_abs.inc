@@ -28,7 +28,7 @@
 #define OK_HOLD_PIN_LO 0.50
 #define OK_HOLD_PIN_HI 0.70
 /* Python reach of the four brackets (fit/python_reach.txt = validate.py output, 30 h full power at 60 s steps): bottom / mid / top reading, C */
-#define PY_REACH_LOW  {1461.0, 1465.0, 1445.0}
-#define PY_REACH_NOM  {1351.0, 1356.0, 1328.0}
-#define PY_REACH_HIGH {1252.0, 1257.0, 1222.0}
-#define PY_REACH_ASRUN {1024.0, 1036.0, 977.0}
+#define PY_REACH_LOW  {1480.0, 1483.0, 1464.0}
+#define PY_REACH_NOM  {1367.0, 1371.0, 1345.0}
+#define PY_REACH_HIGH {1267.0, 1271.0, 1237.0}
+#define PY_REACH_ASRUN {1038.0, 1047.0, 990.0}
