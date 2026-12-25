@@ -415,6 +415,12 @@ var zones = [];
 var zoneCeilings = []; // max_ramp_c_per_hr per zone, parallel to `zones`; 0 = unset
 var RAMP_WARN_FRACTION = 0.8; // mirrors PROFILE_RAMP_WARN_FRACTION in profiles_http.c
 var MAX_SEGMENTS = 12;
+/* Low-hold overshoot hint (neutral note, never blocks saving). Heating
+ * segments that end at or below LOWHOLD_MAX_TARGET_C with a hold, entered
+ * faster than LOWHOLD_MAX_RAMP_C_PER_H, can overshoot the hold on some kilns.
+ * Basis: the simulation study "Low-temperature feedforward study". */
+var LOWHOLD_MAX_TARGET_C = 120;
+var LOWHOLD_MAX_RAMP_C_PER_H = 60;
 
 // Owner's request (2026-08-27): relay/IO segments. relayNames/relayOwnedMask
 // come from /api/zones ("relay_names" is dense over KILN_IO_RELAY_COUNT,
@@ -609,6 +615,14 @@ function updateZoneCeiling() {
 // authoritative check to stay on-device (profiles_http.c's
 // PROFILE_RAMP_WARN_FRACTION), which still runs on save regardless of what
 // this shows. This just surfaces the same rule earlier, before a round trip.
+function lowHoldHint(rateC, targetC, holdMin, heating) {
+  // Stored units (C). 0.05 tolerance so exactly 60 C/h typed as 108 F/h does not trigger.
+  // A ramp of 0 means "none" (as fast as possible) and does trigger.
+  if (!heating || !(holdMin > 0) || !(targetC <= LOWHOLD_MAX_TARGET_C)) return '';
+  if (rateC > 0 && rateC <= LOWHOLD_MAX_RAMP_C_PER_H + 0.05) return '';
+  return 'May overshoot this hold. ' + window.kcUnit.inputText(LOWHOLD_MAX_RAMP_C_PER_H, 'rate') + ' ' + window.kcUnit.label() +
+    '/h or slower keeps damp ware below boiling.';
+}
 function checkRamp(input) {
   var ceiling = currentCeiling();
   var rate = window.kcUnit.readInput(input, 'rate') || 0; // C/hr
@@ -624,17 +638,33 @@ function checkRamp(input) {
   // The ceiling limits heating only (coolgate): a segment whose target is below the previous segment's target
   // is a cool, which a kiln cannot be forced to do faster than it can, so it is never marked.
   var tgts = document.getElementById('segments').querySelectorAll('.s-target');
-  var tgtIn = input.closest('.seg') ? input.closest('.seg').querySelector('.s-target') : null;
+  var seg = input.closest('.seg');
+  var tgtIn = seg ? seg.querySelector('.s-target') : null;
+  var cooling = false;
   for (var ti = 1; tgtIn && ti < tgts.length; ti++) {
-    if (tgts[ti] === tgtIn && (window.kcUnit.readInput(tgtIn, 'abs') || 0) < (window.kcUnit.readInput(tgts[ti - 1], 'abs') || 0)) return;
+    if (tgts[ti] === tgtIn && (window.kcUnit.readInput(tgtIn, 'abs') || 0) < (window.kcUnit.readInput(tgts[ti - 1], 'abs') || 0)) cooling = true;
   }
-  if (ceiling <= 0 || rate <= 0) return;
-  if (rate > ceiling) {
-    input.classList.add('over-ceiling');
-    input.title = 'Over the ' + rateTxt(ceiling) + ' ramp ceiling for the selected zone(s).';
-  } else if (rate > RAMP_WARN_FRACTION * ceiling) {
-    input.classList.add('near-ceiling');
-    input.title = 'Near the ' + rateTxt(ceiling) + ' ramp ceiling for the selected zone(s).';
+  if (!cooling && ceiling > 0 && rate > 0) {
+    if (rate > ceiling) {
+      input.classList.add('over-ceiling');
+      input.title = 'Over the ' + rateTxt(ceiling) + ' ramp ceiling for the selected zone(s).';
+    } else if (rate > RAMP_WARN_FRACTION * ceiling) {
+      input.classList.add('near-ceiling');
+      input.title = 'Near the ' + rateTxt(ceiling) + ' ramp ceiling for the selected zone(s).';
+    }
+  }
+  // Ceiling messages come first; the overshoot hint follows (title + visible note).
+  var dwellIn = seg ? seg.querySelector('.s-dwell') : null;
+  var hint = (tgtIn && dwellIn) ? lowHoldHint(rate, window.kcUnit.readInput(tgtIn, 'abs') || 0, Number(dwellIn.value) || 0, !cooling) : '';
+  if (hint) input.title = input.title ? input.title + ' ' + hint : hint;
+  if (seg) {
+    var note = seg.querySelector('.s-lowhint');
+    if (hint && !note) {
+      note = document.createElement('p');
+      note.className = 'hint s-lowhint';
+      seg.appendChild(note);
+    }
+    if (note) { note.textContent = hint; note.hidden = !hint; }
   }
 }
 
@@ -764,6 +794,8 @@ function renderSegFields(fields, kind, seg) {
     rampInput.addEventListener('input', function () { checkRamp(rampInput); });
     var tgtInput = fields.querySelector('.s-target');
     if (tgtInput) tgtInput.addEventListener('input', function () { document.getElementById('segments').querySelectorAll('.s-ramp').forEach(checkRamp); });
+    var dwellInput = fields.querySelector('.s-dwell');
+    if (dwellInput) dwellInput.addEventListener('input', function () { checkRamp(rampInput); });
     checkRamp(rampInput);
   }
 }
