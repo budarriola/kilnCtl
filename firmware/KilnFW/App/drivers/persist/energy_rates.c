@@ -215,11 +215,7 @@ uint16_t energy_rates_price_at(const energy_rates_t *r, unsigned month, unsigned
 
 /* The shared CRC-32 the neighbouring cfg stores use (ota_image_crc32(): standard reflected CRC-32, known answer
  * 0xCBF43926), the value the PC-side mirror computes with zlib.crc32. No private CRC implementation lives here
- * (check_link_impl_isolation). */
-static uint32_t crc32_of(const uint8_t *p, size_t n)
-{
-    return ota_image_crc32(p, n);
-}
+ * (check_link_impl_isolation): the record checksum calls it directly. */
 
 static void put16(uint8_t *p, unsigned v)
 {
@@ -256,7 +252,7 @@ void energy_rates_encode(const energy_rates_t *r, uint8_t *out)
         put16(p + 6, r->entries[i].end_min);
         put16(p + 8, r->entries[i].price);
     }
-    uint32_t crc = crc32_of(out, OFF_CRC);
+    uint32_t crc = ota_image_crc32(out, OFF_CRC);
     out[OFF_CRC] = (uint8_t)(crc & 0xFFu);
     out[OFF_CRC + 1] = (uint8_t)((crc >> 8) & 0xFFu);
     out[OFF_CRC + 2] = (uint8_t)((crc >> 16) & 0xFFu);
@@ -276,7 +272,7 @@ bool energy_rates_decode(const uint8_t *bytes, size_t len, energy_rates_t *r)
     }
     uint32_t want = (uint32_t)bytes[OFF_CRC] | ((uint32_t)bytes[OFF_CRC + 1] << 8) |
                     ((uint32_t)bytes[OFF_CRC + 2] << 16) | ((uint32_t)bytes[OFF_CRC + 3] << 24);
-    if (crc32_of(bytes, OFF_CRC) != want) {
+    if (ota_image_crc32(bytes, OFF_CRC) != want) {
         return false;
     }
     if (bytes[1] > ENERGY_RATES_MAX_ENTRIES) {
