@@ -1,0 +1,7 @@
+fault,inject_s,dev state,dev trip s,dev guard,dev true C,now state,now trip s,now guard,now true C
+frozen,35105,FAULT,35705,guard 8 (G8 frozen),1178,FAULT,35706,guard 8 (G8 frozen),1196
+dead,35105,FAULT,35735,guard 4 (G4 drift),1098,FAULT,35736,guard 4 (G4 drift),1113
+k4,35105,FAULT,35735,guard 4 (G4 drift),1098,FAULT,35736,guard 4 (G4 drift),1113
+frozen,36605,FAULT,37206,guard 8 (G8 frozen),1192,finished,,,
+dead,36605,FAULT,36674,guard 1 (G1 heating failed),1154,FAULT,37259,guard 4 (G4 drift),1128
+k4,36605,FAULT,36674,guard 1 (G1 heating failed),1154,FAULT,37259,guard 4 (G4 drift),1128

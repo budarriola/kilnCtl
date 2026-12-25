@@ -1,0 +1,42 @@
+523c523
+< ## Part 2b4b (G1QUICK): blind thermocouple judged with the kiln's OWN autotune gains (known weakness pinned, must not get worse)
+---
+> ## Part 2b4b (G1QUICK): blind thermocouple judged with the kiln's OWN autotune gains (300 C rows fixed by M3, 1150 C rows the open weakness; pinned so they must not get worse)
+531,534c531,534
+< | bare 3-zone, tau 0 | own gains | frozen +0.3 C noise | 300 C ramp | CT off | ESP G3 runaway z1 | 8463 | true at trip 771 | max true 773 |
+< | bare 3-zone, tau 0 | own gains | frozen +0.3 C noise | 300 C ramp | CT on | ESP G1 heating failed z0 | 9958 | true at trip 865 | max true 867 |
+< | bare 3-zone, tau 0 | own gains | frozen +0.3 C noise | 1150 C row | CT off | ESP G1 heating failed z0 | 1938 | true at trip 1244 | max true 1244 |
+< | bare 3-zone, tau 0 | own gains | frozen +0.3 C noise | 1150 C row | CT on | ESP G1 heating failed z0 | 1938 | true at trip 1244 | max true 1244 |
+---
+> | bare 3-zone, tau 0 | own gains | frozen +0.3 C noise | 300 C ramp | CT off | ESP G1 heating failed z0 | 2048 | true at trip 489 | max true 489 | probes 3 |
+> | bare 3-zone, tau 0 | own gains | frozen +0.3 C noise | 300 C ramp | CT on | ESP G1 heating failed z0 | 2048 | true at trip 489 | max true 489 | probes 3 |
+> | bare 3-zone, tau 0 | own gains | frozen +0.3 C noise | 1150 C row | CT off | ESP G1 heating failed z0 | 1938 | true at trip 1244 | max true 1244 | probes 0 |
+> | bare 3-zone, tau 0 | own gains | frozen +0.3 C noise | 1150 C row | CT on | ESP G1 heating failed z0 | 1938 | true at trip 1244 | max true 1244 | probes 0 |
+539,542c539,542
+< | tube 3-zone, tau(T) | own gains | frozen +0.3 C noise | 300 C ramp | CT off | ESP G1 heating failed z0 | 1003 | true at trip 429 | max true 429 |
+< | tube 3-zone, tau(T) | own gains | frozen +0.3 C noise | 300 C ramp | CT on | ESP G1 heating failed z0 | 1003 | true at trip 429 | max true 429 |
+< | tube 3-zone, tau(T) | own gains | frozen +0.3 C noise | 1150 C row | CT off | ESP G1 heating failed z0 | 868 | true at trip 1202 | max true 1202 |
+< | tube 3-zone, tau(T) | own gains | frozen +0.3 C noise | 1150 C row | CT on | ESP G1 heating failed z0 | 868 | true at trip 1202 | max true 1202 |
+---
+> | tube 3-zone, tau(T) | own gains | frozen +0.3 C noise | 300 C ramp | CT off | ESP G1 heating failed z0 | 1003 | true at trip 429 | max true 429 | probes 0 |
+> | tube 3-zone, tau(T) | own gains | frozen +0.3 C noise | 300 C ramp | CT on | ESP G1 heating failed z0 | 1003 | true at trip 429 | max true 429 | probes 0 |
+> | tube 3-zone, tau(T) | own gains | frozen +0.3 C noise | 1150 C row | CT off | ESP G1 heating failed z0 | 868 | true at trip 1202 | max true 1202 | probes 0 |
+> | tube 3-zone, tau(T) | own gains | frozen +0.3 C noise | 1150 C row | CT on | ESP G1 heating failed z0 | 868 | true at trip 1202 | max true 1202 | probes 0 |
+550,553c550,553
+< | large one-zone, tau 0 | own gains | frozen +0.3 C noise | 300 C ramp | CT off | ESP G1 heating failed z0 | 9865 | true at trip 956 | max true 956 |
+< | large one-zone, tau 0 | own gains | frozen +0.3 C noise | 300 C ramp | CT on | ESP G1 heating failed z0 | 9865 | true at trip 956 | max true 956 |
+< | large one-zone, tau 0 | own gains | frozen +0.3 C noise | 1150 C row | CT off | ESP G1 heating failed z0 | 1936 | true at trip 1246 | max true 1246 |
+< | large one-zone, tau 0 | own gains | frozen +0.3 C noise | 1150 C row | CT on | ESP G1 heating failed z0 | 1936 | true at trip 1246 | max true 1246 |
+---
+> | large one-zone, tau 0 | own gains | frozen +0.3 C noise | 300 C ramp | CT off | ESP G1 heating failed z0 | 1987 | true at trip 492 | max true 492 | probes 2 |
+> | large one-zone, tau 0 | own gains | frozen +0.3 C noise | 300 C ramp | CT on | ESP G1 heating failed z0 | 1987 | true at trip 492 | max true 492 | probes 2 |
+> | large one-zone, tau 0 | own gains | frozen +0.3 C noise | 1150 C row | CT off | ESP G1 heating failed z0 | 1936 | true at trip 1246 | max true 1246 | probes 0 |
+> | large one-zone, tau 0 | own gains | frozen +0.3 C noise | 1150 C row | CT on | ESP G1 heating failed z0 | 1936 | true at trip 1246 | max true 1246 | probes 0 |
+631c631
+< ## g12study: CT shadow detector, false fires over every firing of this run (266 firings, 9022364 zone-seconds of usable on-time)
+---
+> ## g12study: CT shadow detector, false fires over every firing of this run (266 firings, 9004621 zone-seconds of usable on-time)
+725c725
+< done (385 harness checks, 0 failed)
+---
+> done (380 harness checks, 0 failed)

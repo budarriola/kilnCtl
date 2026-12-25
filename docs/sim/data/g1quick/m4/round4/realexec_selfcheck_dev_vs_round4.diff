@@ -1,0 +1,24 @@
+175,180d174
+<   zone 0 pid_cfg kp 0.01500 ki 0.0000030 kd 0.000 d_tau 30.0 b 1.00 range 25.0; ff model present 1
+<   ok   onezplant: the one-zone ownerkiln row started
+<   ok   onezplant: the executor runs ONE zone (zones_config_get_thermo_count 1) on a plant with zone_count 1
+<   ok   onezplant: one calibrated current channel committed, the zone power stored (10800 W)
+< link handle 1, thermo bus DRDY provider 1
+< start accepted: state 1; zone 1 on J7: 0
+294a289,304
+> link handle 1, thermo bus DRDY provider 1
+> start accepted: state 1; zone 1 on J7: 0
+>   zone 0 pid_cfg kp 0.01010 ki 0.0000021 kd 0.000 d_tau 30.0 b 1.00 range 25.0; ff model present 1
+> selfcheck onezone healthy QUICK-gain firing (with a current sensor): end 38929 s hold end 10.814 h cone +0.71 peak 1214 finished 1 faulted 0 wzr reason 0 trips 0
+>   ok   onezone healthy: the large one-zone cone 6 firing with gentle QUICK-style gains and a stored model finishes its program, no trip, no fault, no finish-short, no below-rail probe
+>   ok   onezone healthy: the hold end comes at the measured hour (10.814 h) got 10.814 want 10.814 +- 0.050
+>   ok   onezone healthy: the cone error is the measured one (+0.71) got 0.708 want 0.710 +- 0.150
+>   ok   onezone healthy: the peak reading is the measured one (1214 C) got 1214.068 want 1214.000 +- 3.000
+> link handle 1, thermo bus DRDY provider 1
+> start accepted: state 1; zone 1 on J7: 0
+>   zone 0 pid_cfg kp 0.01010 ki 0.0000021 kd 0.000 d_tau 30.0 b 1.00 range 25.0; ff model present 1
+> selfcheck onezone healthy QUICK-gain firing (no current sensor): end 38929 s hold end 10.814 h cone +0.71 peak 1214 finished 1 faulted 0 wzr reason 0 trips 0
+>   ok   onezone healthy: the large one-zone cone 6 firing with gentle QUICK-style gains and a stored model finishes its program, no trip, no fault, no finish-short, no below-rail probe
+>   ok   onezone healthy: the hold end comes at the measured hour (10.814 h) got 10.814 want 10.814 +- 0.050
+>   ok   onezone healthy: the cone error is the measured one (+0.71) got 0.708 want 0.710 +- 0.150
+>   ok   onezone healthy: the peak reading is the measured one (1214 C) got 1214.068 want 1214.000 +- 3.000
