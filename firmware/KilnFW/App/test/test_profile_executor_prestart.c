@@ -3123,14 +3123,15 @@ static void test_g1_probe_never_survives_a_run_end(void)
             s_exec.zones[z].guard_state.g1_probe_new = true;
             s_exec.zones[z].guard_state.bq_active = true;
             s_exec.zones[z].guard_state.bq_elapsed_s = 123.0f;
+            s_exec.zones[z].guard_state.g1_proof_s = 1800.0f; /* round 4: the alive proof belongs to the run too */
         }
         exec_enter_terminal_state(ends[k]);
         bool clean = true;
         for (int z = 0; z < MAX31856_CHANNEL_COUNT; z++) {
             const thermal_guard_state_t *g = &s_exec.zones[z].guard_state;
-            if (g->g1_probe || g->g1_probe_new || g->bq_active || g->bq_elapsed_s != 0.0f) clean = false;
+            if (g->g1_probe || g->g1_probe_new || g->bq_active || g->bq_elapsed_s != 0.0f || g->g1_proof_s != 0.0f) clean = false;
         }
-        TEST_CHECK(clean, "a run end leaves no probe output, start flag or tracker window on any zone");
+        TEST_CHECK(clean, "a run end leaves no probe output, start flag, tracker window or alive proof on any zone");
     }
 }
 
