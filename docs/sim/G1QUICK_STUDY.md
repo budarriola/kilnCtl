@@ -1,6 +1,6 @@
 # G1QUICK study: a QUICK (dwell-only) autotune result detects a noisy-frozen thermocouple late
 
-Status: study done 2026-12-24, fix pending ruling. Host simulation only; nothing was run on the kiln. No firmware behaviour is changed by this commit.
+Status: R built 2026-12-24 (section 8), host simulation only, not kiln-verified. Sections 1 to 7 are the study as written before the ruling.
 Data, scripts and scratch patch text: `docs/sim/data/g1quick/`.
 
 ## 1. Is it on dev today
@@ -112,3 +112,130 @@ D is the second choice (0 tube pins, 22 e3q gates, tube0 misses the target at 16
 ## 7. Harness switches kept (default off)
 
 `KILN_G1Q_TRACE` (trace of setpoint, lock, error, P/I/duty and guard 1/3 state), `KILN_G1Q_GAINS=fit|skip`, `KILN_G1Q_GAINSFROM`, `KILN_G1Q_CFGS`, `KILN_G1Q_ROWS`, `KILN_TUBE_PART=g1quick`, and the `sfe_probe` PID-term fields. Scripts: `g1q_matrix.ps1`, `g1q_run.ps1`, `g1q_summ.py`.
+
+## 8. As built (G1QUICK-R, 2026-12-24)
+
+Ruling: R adopted (BUT see 8d: blocked by e3q guard 3 trips on small kilns); P and M rejected as measured; D not adopted now; the Ti cap measured, then decided by the coordinator's rule (below). Host simulation only, nothing run on the kiln or hardware, not kiln-verified. A kiln needs a firmware update to get it.
+
+### 8a. What changed
+
+- `pid_range_model.h`: `pid_range_from_model()` returns at most `PID_RANGE_MODEL_CAP_C`, defined as `PROFILE_EXECUTOR_RAMP_LOCK_BAND_C` (the lock band's own constant, not a second 25). Order: non-finite model, then the kiln-span bound, then the cap, then the 25 C floor.
+- One definition serves both callers. At run start `zone_refresh_pid_range()` (profile_executor_feedforward.c) derives the range from the stored model, so a QUICK result already stored on a kiln gets the capped range with no new autotune. At autotune time `az_res_model()` (autotune_engine_allzones_relay.c) stores `pid_range_c` from the same function: the result offered to the user and the range the firing uses are the same number, now at most 25 C. The user sees `pid_range_c` of 25 C where a QUICK result showed about 41 C.
+- Floor and cap are both 25 C today, so the derived range is 25 C for every finite model. FULL results are not special-cased: any FULL result whose range was already 25 C is bit-for-bit unchanged (proved by the unit tests and by 0 moved pins in the tube study, witness and realexec). A FULL result with a range above 25 C (a long dead time) is capped as well; the e3q gates that moved are listed in 8d.
+- Unit tests (`test_sim_firing_eval.c`, E3u section; `test_autotune_engine_prestart.c`, known-plant range check): a range above the band is capped at the band, a model inside the band stays at the floor, the boundary, a 1.5 x band range is capped, the cap equals the lock-band constant, the executor and the helper agree.
+- Pins: `sim_tube_study.c` `part_g1quick_pins()` (in the default run, about 10 s of the run, under 15 %). Own QUICK gains (relay skipped), noisy-frozen thermocouple on zone 0, CT off, six plants, 300 C ramp and 1150 C row: guard 1, time at most measured + 10 %, true field at most measured + 10 C.
+
+### 8b. Ti cap measurement (decision rule of the ruling)
+
+Scratch switch `KILN_G1Q_TICAP` (Ti_used = min(Ti_stored, cap) where the stored gains are loaded; removed again). Own QUICK gains, noisy-frozen thermocouple, CT off. Time in s (true field in C). Nominal = the plant's FULL result (3z bare uses the tube0 FULL result).
+
+300 C ramp row:
+
+| Plant | nominal | R alone | R + cap 600 | R + cap 900 | R + cap 1200 | R + cap 1800 |
+|---|---|---|---|---|---|---|
+| 3z bare | 957 (424) | 1132 (430) | 1077 (425) | 1098 (422) | 1115 (424) | 1115 (429) |
+| 3z tube0 | 1085 (427) | 1303 (439) | 1230 (432) | 1253 (435) | 1265 (435) | 1278 (436) |
+| 3z tube tau(T) | 1003 (428) | 1105 (433) | 1077 (427) | 1086 (428) | 1087 (431) | 1095 (432) |
+| 3z fixed60 | 2081 (504) | 1308 (439) | 1242 (429) | 1253 (430) | 1270 (435) | 1282 (436) |
+| 1z bare | 900 (423) | 1022 (424) | 985 (420) | 1003 (421) | 1003 (420) | 1008 (423) |
+| 1z tube0 | 1074 (434) | 1242 (437) | 1181 (433) | 1201 (434) | 1211 (434) | 1218 (435) |
+
+1150 C row:
+
+| Plant | nominal | R alone | R + cap 600 | R + cap 900 | R + cap 1200 | R + cap 1800 |
+|---|---|---|---|---|---|---|
+| 3z bare | 1040 (1213) | 1938 (1244) | 1103 (1203) | 1881 (1249) | 1881 (1247) | 1879 (1245) |
+| 3z tube0 | 933 (1204) | 1902 (1237) | 1834 (1242) | 1951 (1245) | 1827 (1236) | 1962 (1240) |
+| 3z tube tau(T) | 935 (1208) | 1771 (1234) | 1902 (1250) | 1833 (1244) | 1835 (1243) | 1835 (1240) |
+| 3z fixed60 | 2037 (1252) | 1984 (1234) | 1985 (1247) | 2046 (1245) | 2051 (1244) | 2034 (1237) |
+| 1z bare | 1103 (1214) | 1936 (1246) | 1099 (1202) | 1043 (1202) | 980 (1197) | 1878 (1245) |
+| 1z tube0 | 806 (1198) | 1774 (1230) | 1002 (1195) | 1832 (1240) | 1888 (1241) | 1835 (1236) |
+
+Plants within 25 % of the nominal time and 15 C of its field on the 1150 C row (needs 5 of 6):
+
+| Cap | Plants meeting | Which |
+|---|---|---|
+| R alone | 1 of 6 | fixed60 (its nominal is also slow) |
+| 600 s | 4 of 6 | 3z bare, fixed60, 1z bare, 1z tube0 |
+| 900 s | 2 of 6 | fixed60, 1z bare |
+| 1200 s | 2 of 6 | fixed60, 1z bare |
+| 1800 s | 1 of 6 | fixed60 |
+
+**Decision: R alone.** No cap meets the rule (at best 4 of 6, at cap 600 s), so no cap is adopted. The 1150 C row stays the remaining gap: 29 to 33 min and 1230 to 1246 C true field against 13 to 18 min and 1198 to 1214 C with FULL gains (fixed60 excepted, nominal 34 min). The cap-600 gain on four plants is not reproducible across plants (tube tau(T) and tube0 got no closer or slightly worse), so it is not a lever. The healthy-row and cone-error comparisons were measured for R alone only (8c, 8d): a cap that fails the 1150 C criterion cannot be adopted whatever those rows show.
+
+### 8c. Before / after, blind thermocouple, own QUICK gains (CT off; CT on is the same on the 1150 C row and on the 300 C row except the 3z arm)
+
+| Plant | 300 C ramp before | 300 C ramp after R | 1150 C row before | 1150 C row after R |
+|---|---|---|---|---|
+| 3z bare | G3 8463 s (2 h 21 min) 773 C | G1 1132 s (18 min 52 s) 430 C | G1 1938 s 1244 C | G1 1938 s 1244 C |
+| 3z tube0 | G3 8734 s (2 h 25 min) 785 C | G1 1303 s (21 min 43 s) 439 C | G1 1902 s 1237 C | unchanged |
+| 3z tube tau(T) | G3 8676 s (2 h 24 min) 781 C | G1 1105 s (18 min 25 s) 433 C | G1 1771 s 1234 C | unchanged |
+| 3z fixed60 | G3 8619 s (2 h 23 min) 783 C | G1 1308 s (21 min 48 s) 439 C | G1 1984 s 1234 C | unchanged |
+| 1z bare | G1 9865 s (2 h 44 min) 956 C | G1 1022 s (17 min 2 s) 424 C | G1 1936 s 1246 C | unchanged |
+| 1z tube0 | G1 8836 s (2 h 27 min) 884 C | G1 1242 s (20 min 42 s) 437 C | G1 1774 s 1230 C | unchanged |
+
+The tube0 300 C row (1303 s) is +20 % and +12 C against its FULL-gains row (1085 s, 427 C). Accepted by ruling, pinned.
+
+### 8d. e3q: R is not neutral for healthy small kilns (found while building; NOT re-pinned)
+
+`sim_at_e3q` (alone, 12 gate lines fail under R). Eight gates are real loosenings, far over 20 %, so none is re-pinned. Four are listed `k_shift` entries that no longer fire; they are not removed (see below). `check_e3q_shift_bounds.ps1 -Base origin/dev`: PASS (e3q table untouched).
+
+| Preset | Metric | Gate (dev) | Under R |
+|---|---|---|---|
+| size_20min_1z (FULL result) | paired_trip_g3 | 0 | 5 of 5 seeds |
+| size_20min_1z | e3y_p2p_excess | 1.5 | 1.859 |
+| small_tau30_pwr0p7 (FULL) | paired_trip_g3 | 0 | 5 |
+| small_tau60_pwr1p5 (FULL) | paired_trip_g3 | 0 | 5 |
+| size_20min_1z@fitfail | paired_trip_g3 | 0 | 5 |
+| size_20min_1z@fitfail | e3y_mean_hi | 0.5 | 0.666 |
+| small_tau30_pwr0p7@fitfail | paired_trip_g3 | 0 | 2 |
+| small_tau60_pwr1p5@fitfail | paired_trip_g3 | 0 | 4 |
+
+Listed shifts that now have no hit: small_tau30_pwr0p7 e3y_rms_excess, small_tau60_pwr1p5 e3y_over_worst, size_20min_1z@fitfail over_excess, small_tau60_pwr1p5@fitfail e3y_settle_excess. Their metrics vanish because the same closed-loop runs now end in guard 3, so removing the entries would hide a regression; they are left in place.
+
+Meaning: pooled over the three small presets the closed loop with the autotune result trips guard 3 ("heat commanded off 120 s but temperature rose over 20 C, possible welded relay") in 15 of 74 firings (ORACLE gains 0 of 74, Fisher p 2.8e-05). The affected main-pass results are FULL, not QUICK. R caps every derived range above the band, so a FULL result of a small, fast kiln with a long dead time (range above 25 C by design) loses the wide range that kept its overshoot down, overshoots, and guard 3 reads the overshoot as a stuck relay. The ruling's premise that FULL results are untouched holds only for FULL results whose range is already at or below 25 C. The tube study (305 checks, now 335 with the pins), witness and realexec were not affected.
+
+What is not available: the kind of a result (FULL or QUICK) is not stored with the zone model, so the executor cannot cap QUICK results only. Options for the coordinator (not built): (1) store a "range capped" flag or the kind with the zone model and cap only QUICK and SKIPPED; (2) cap only when the stored dead time exceeds a multiple of the first response, which needs the response stored; (3) accept R and re-rule the guard 3 closed-loop gates for the small presets; (4) D at autotune time (shortens the stored dead time, 0.32 cone effect, rejected for now).
+
+## 9. R2 (cap that depends on the integral time): measured, not adopted
+
+Coordinator ruling 2026-12-24 (after 8d): replace the flat cap by one that applies only when the integral is too slow to saturate a locked zone, no stored-field change. Built as scratch (patch text `data/g1quick/g1q_r2_scratch_not_adopted.patch.txt`, reverted from the tree), host simulation only.
+
+### 9a. The control law and the guard threshold
+
+`pid.c` (`pid_update_terms_ex`): output = kp (b sp - T) + ki integral(e) + kd d + ff, b = 1, ki = kp / Ti. An error outside `pid_range_c` skips the PID and commands full duty. The code is not of the form (e + I / Ti) / range: kp is independent of the range, so the range decides only where the output jumps to 1. A locked zone (error about the 25 C band) inside the range has u(t) = kp band (1 + t / Ti) from a zero integral (ff ignored: conservative). Guard 1 judges a window only at an average duty of at least `THERMAL_GUARD_G12_AT_RAIL_FRAC` = 0.85 of the rail (the window opens at `progress_duty_min` 0.5; 0.85 is the stricter and is used). So t_sat = 0 if kp band >= 0.85, else Ti (0.85 / (kp band) - 1). Cap rule: range = band when t_sat > T_max, else the derived range.
+
+### 9b. (a) Blind-thermocouple rows (own QUICK gains, noisy frozen, CT off)
+
+T_max 300, 600 and 900 s give identical rows, equal to the flat cap (8c): every QUICK zone has t_sat of 8800 to 14100 s, far above 900 s, so each is capped at every T_max. 300 C ramp row, against the nominal rows: 3z bare 1132 s / 430 C (957 s / 424 C), tube0 1303 / 439 (1085 / 427), tube tau(T) 1105 / 433 (1003 / 428), fixed60 1308 / 439 (2081 / 504), 1z bare 1022 / 424 (900 / 423), 1z tube0 1242 / 437 (1074 / 434): all six within +25 % and +15 C, at each T_max. 1150 C row: 1771 to 1984 s and 1230 to 1246 C, unchanged (the gap). The decision therefore rests on (b).
+
+### 9c. Printed values (SKIPPED results of the six QUICK plants; kind 2; range shown by the autotune result)
+
+| Plant, zone | Kp | Ti (s) | range uncapped (C) | t_sat (s) | range after R2, any T_max <= 900 |
+|---|---|---|---|---|---|
+| 1z bare | 0.01049 | 4883 | 25.00 | 10941 | 25 (the executor derives its own at the setpoint) |
+| 1z tube0 | 0.00989 | 4563 | 32.55 | 11118 | 25 |
+| 3z bare z0 / z1 / z2 | 0.01006 / 0.00888 / 0.01190 | 4896 / 4987 / 4918 | 26.13 / 43.66 / 25.00 | 11653 / 14101 / 9133 | 25 |
+| 3z fixed60 z0 / z1 / z2 | 0.00951 / 0.00979 / 0.01127 | 4524 / 4506 / 4602 | 34.05 / 30.79 / 25.34 | 11657 / 11149 / 9285 | 25 |
+| 3z tube0 z0 / z1 / z2 | 0.00930 / 0.00949 / 0.01106 | 4479 / 4454 / 4499 | 36.95 / 34.73 / 27.32 | 11896 / 11509 / 9336 | 25 |
+| 3z tube tau(T) z0 / z1 / z2 | 0.00959 / 0.00986 / 0.01130 | 4499 / 4469 / 4392 | 32.94 / 29.87 / 25.35 | 11453 / 10943 / 8827 | 25 |
+
+The three e3q presets that failed under the flat cap (their FULL result, kind 1, as the executor uses it in the closed loop):
+
+| Preset | Kp | Ti (s) | range uncapped (C) | t_sat (s) | range after R2 for T_max 300 / 600 / 900 |
+|---|---|---|---|---|---|
+| size_20min_1z | 0.00408 | 1182 | 106 at the result, 259 at the executor's setpoint | 8676 | 25 / 25 / 25 |
+| small_tau30_pwr0p7 | 0.00456 / 0.00501 | 1135 / 1026 | 41.6 / 38.6 | 7331 / 5945 | 25 / 25 / 25 |
+| small_tau60_pwr1p5 | 0.00393 / 0.00470 / 0.00402 | 1070 / 990 / 1070 | 189 / 160 / 185 | 8186 / 6170 / 7978 | 25 / 25 / 25 |
+
+(Preset rows are the last results printed by a one-seed run of each preset; `KILN_E3Q_ONLY` did not narrow the earlier passes, so only the final FULL / QUICK lines of each are listed.)
+
+### 9d. (b) sim_at_e3q at T_max 600 (alone)
+
+Identical to the flat cap: the same 12 failing lines (8 loosenings: size_20min_1z paired_trip_g3 5 and e3y_p2p_excess 1.859, small_tau30_pwr0p7 paired_trip_g3 5, small_tau60_pwr1p5 paired_trip_g3 5, the three @fitfail rows 5 / 2 / 4 and size_20min_1z@fitfail e3y_mean_hi 0.666; 4 listed shifts without a hit). T_max 300 and 900 were not run: every zone in the table above has t_sat of 5900 s or more, so each capping decision is the same at any T_max up to 5900 s and the closed-loop runs are identical.
+
+### 9e. Verdict
+
+R2 does not meet (b) at 300, 600 or 900 s, so by the ruling it is not adopted and no weaker variant is landed. Reason: the premise does not hold. The FULL result of a small fast kiln is not a short-Ti result. It has a small gain (Kp 0.004), Ti about 1100 s and a very wide range (106 to 259 C), so kp x band is 0.1 and t_sat is 6000 to 8700 s, slower than the QUICK results (kp 0.01, Ti 4500, t_sat 8800 to 14000 s at the zone level, and 4800 s by the simple per-zone figure of the ruling). The wide range is what holds its overshoot down (the proportional gain alone cannot), and t_sat does not tell the two apart: both have an integral too slow to saturate a locked zone, but the FULL kiln needs the wide range because its gain is tiny, the QUICK kiln does not need it. A T_max large enough to spare the small FULL presets (above about 9000 s) would also spare the QUICK zones. Not built or run: the FULL low-edge pin, the negative tests of R2, the other sims and the full tier on R2 (stopped at the decision rule).
+
+Options (none built): (1) a stored kind flag (rejected for now); (2) a separate cap on the proportional edge, range <= band only while kp x range < a threshold: the small FULL presets have kp x range of 0.4 to 1.0 and the QUICK zones 0.3 to 0.4, so this one overlaps and was not measured; (3) accept the 300 C ramp gap at 2 h 21 min to 2 h 47 min and fix it where the stored result is made (D, clamp the tangent dead time at autotune time, so new results only).

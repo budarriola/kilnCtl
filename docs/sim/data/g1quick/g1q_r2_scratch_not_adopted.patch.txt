@@ -1,0 +1,229 @@
+diff --git a/firmware/KilnFW/App/drivers/control/autotune_engine_allzones_relay.c b/firmware/KilnFW/App/drivers/control/autotune_engine_allzones_relay.c
+index 9adb23cc0..d49ddb45b 100644
+--- a/firmware/KilnFW/App/drivers/control/autotune_engine_allzones_relay.c
++++ b/firmware/KilnFW/App/drivers/control/autotune_engine_allzones_relay.c
+@@ -1,3 +1,5 @@
++#include <stdio.h>
++#include <stdlib.h>
+ #include "autotune_engine_internal.h"
+ #include "backup_restore_state.h" /* backup_import_restore_in_flight() */
+ #include "pid_range_model.h" /* the shared range formula (E3u) */
+@@ -1691,6 +1693,16 @@ static AZ_NOINLINE void az_res_full(az_ws_t *w, bool secant)
+     }
+ }
+ 
++/* G1QUICK-R2: the shown range is the one the executor will use with these gains (pid_range_model.h). Gains withheld: the range is left. */
++static AZ_NOINLINE void az_res_cap_ranges(az_ws_t *w)
++{
++    for (uint8_t k = 0; k < w->nz; k++) {
++        az_result_t *r = &w->rs[k];
++        if (getenv("KILN_G1Q_PRINT")) printf("G1Q_RANGE zone %u kind %u kp %.5f ti %.0f range_uncapped %.2f t_sat %.0f\n", (unsigned)k, (unsigned)r->kind, (double)r->kp, (double)r->ti_s, (double)r->pid_range_c, (double)pid_range_t_sat_s(r->kp, r->ti_s)); /* G1QUICK-R2 scratch */
++        if (isfinite(r->kp) && isfinite(r->ti_s) && r->ti_s > 0.0f) r->pid_range_c = pid_range_cap_for_gains(r->pid_range_c, r->kp, r->ti_s);
++    }
++}
++
+ void az_result_build(az_ws_t *w, bool ok_result)
+ {
+     AZ_OUTSIDE_LOCK("result");
+@@ -1723,6 +1735,7 @@ void az_result_build(az_ws_t *w, bool ok_result)
+     if (relay_done) {
+         if (az_res_relay_fit(w, &secant)) {
+             az_res_full(w, secant);
++            az_res_cap_ranges(w);
+             return;
+         }
+         extra |= AUTOTUNE_AZ_RF_NO_RELAY_FIT;
+@@ -1739,4 +1752,5 @@ void az_result_build(az_ws_t *w, bool ok_result)
+         w->rs[k].kind = quick ? AUTOTUNE_AZ_RES_QUICK : AUTOTUNE_AZ_RES_SKIPPED;
+         az_res_simc(w, k, extra);
+     }
++    az_res_cap_ranges(w);
+ }
+diff --git a/firmware/KilnFW/App/drivers/control/pid_range_model.h b/firmware/KilnFW/App/drivers/control/pid_range_model.h
+index d28338221..1f1769ecc 100644
+--- a/firmware/KilnFW/App/drivers/control/pid_range_model.h
++++ b/firmware/KilnFW/App/drivers/control/pid_range_model.h
+@@ -9,12 +9,28 @@
+ #include "profile_executor.h" /* PROFILE_EXECUTOR_RAMP_LOCK_BAND_C */
+ 
+ #define PID_RANGE_MODEL_FLOOR_C 25.0f
+-/* G1QUICK-R: the derived range never exceeds the ramp lock band. A zone that lags and holds the lock sits at an error of about the band; with a range wider than the band (a QUICK
+- * result stores a dead time that is too long, so the formula gives about 41 C) that zone stays in the linear PI region at duty about 0.4 and never saturates, and guard 1 (full duty,
+- * not climbing) takes 2 h 21 min to 2 h 47 min to see a blind thermocouple. Capped at the band, an error equal to the lock band saturates the output. The cap is applied here, where the
+- * range is derived from the stored gains and model at run start (zone_refresh_pid_range), so a QUICK result already stored on a kiln benefits without a new autotune, and the autotune
+- * result's own pid_range_c (autotune_engine_allzones_relay.c) is the same number the user sees. The cap is the lock band's own constant, not a second 25. */
+-#define PID_RANGE_MODEL_CAP_C PROFILE_EXECUTOR_RAMP_LOCK_BAND_C
++/* G1QUICK-R2: the range of a zone whose integral is too slow to saturate at the ramp lock band is capped at the band.
++ * Control law (pid.c pid_update_terms_ex): output = kp (b sp - T) + ki * integral(e) + kd * d + ff, b = PID_SETPOINT_WEIGHT_B = 1, ki = kp / Ti, and an error
++ * outside pid_range_c skips the PID and commands full duty. A zone that lags and holds the ramp lock (error about the band, PROFILE_EXECUTOR_RAMP_LOCK_BAND_C) is
++ * inside a range wider than the band, so its output is (ff ignored, a conservative bound) u(t) = kp band (1 + t / Ti) from a settled integral of zero. Guard 1 judges a
++ * window only when its average duty is at least THERMAL_GUARD_G12_AT_RAIL_FRAC (0.85) of the rail (the window itself opens at progress_duty_min 0.5; 0.85 is the
++ * stricter, so it is the one used; rail taken as 1). The time to that duty is
++ *     t_sat = 0                               if kp band >= 0.85
++ *     t_sat = Ti (0.85 / (kp band) - 1)       otherwise.
++ * Outside the range the output is 1 at once, so capping the range at the band makes t_sat 0 for a locked zone. The cap is applied only when t_sat exceeds
++ * PID_RANGE_CAP_T_MAX_S: a FULL result of a small fast kiln (large kp, short Ti, t_sat about 0) keeps its wide range, which holds its overshoot down; a QUICK result
++ * (kp about 0.01, Ti about 4500 s, t_sat about 4800 s) is capped. Kp and Ti are the zone's own at use, so a QUICK result already stored on a kiln benefits at its next run
++ * start with no stored field. The autotune result's shown range is capped by the same function with the result's own Kp and Ti. */
++#define PID_RANGE_CAP_C PROFILE_EXECUTOR_RAMP_LOCK_BAND_C
++#define PID_RANGE_CAP_DUTY THERMAL_GUARD_G12_AT_RAIL_FRAC
++#include <stdlib.h> /* G1QUICK-R2 scratch: T_max from KILN_G1Q_TMAX, removed once chosen */
++static inline float pid_range_tmax_scratch(void)
++{
++    static float t = -1.0f;
++    if (t < 0.0f) { const char *e = getenv("KILN_G1Q_TMAX"); t = e ? (float)atof(e) : 600.0f; }
++    return t;
++}
++#define PID_RANGE_CAP_T_MAX_S pid_range_tmax_scratch()
+ #define PID_RANGE_MODEL_MAX_C 2500.0f /* = ZONE_MAX_TEMP_C_MAX, the highest kiln temperature a zone can be set to: a range wider than that span is meaningless (boot_pi_range_c is 10 span, too wide to be a sane cap) */
+ 
+ /* The FF hold duty at a setpoint: (setpoint - ambient) / K, clamped to 0..1 (1 when K is unusable). */
+@@ -36,8 +52,23 @@ static inline float pid_range_from_model(float k_dc, float tau_s, float ff_l_s,
+     if (u < 0.0f) u = 0.0f;
+     const float rng = 2.0f * (k_dc / tau_s) * (1.0f - u) * l_eff;
+     if (!isfinite(rng)) return PID_RANGE_MODEL_FLOOR_C; /* tau 1e-38 and the like: a non-finite range falls back to the floor */
+-    if (rng > PID_RANGE_MODEL_MAX_C) return PID_RANGE_MODEL_MAX_C; /* kept so a cap raised above the lock band stays bounded by the kiln span */
+-    if (rng > PID_RANGE_MODEL_CAP_C) return PID_RANGE_MODEL_CAP_C > PID_RANGE_MODEL_FLOOR_C ? PID_RANGE_MODEL_CAP_C : PID_RANGE_MODEL_FLOOR_C;
++    if (rng > PID_RANGE_MODEL_MAX_C) return PID_RANGE_MODEL_MAX_C;
+     return rng > PID_RANGE_MODEL_FLOOR_C ? rng : PID_RANGE_MODEL_FLOOR_C;
+ }
++
++/* Time for the output to reach the guard 1 judging duty from a settled integral of zero at an error equal to the lock band (0 = at once, INFINITY = never). */
++static inline float pid_range_t_sat_s(float kp, float ti_s)
++{
++    if (!(isfinite(kp) && kp > 0.0f && isfinite(ti_s) && ti_s > 0.0f)) return 0.0f;
++    const float p = kp * PID_RANGE_CAP_C;
++    return p >= PID_RANGE_CAP_DUTY ? 0.0f : ti_s * (PID_RANGE_CAP_DUTY / p - 1.0f);
++}
++
++/* The range actually used with these gains: the derived range, or the lock band when the integral is too slow to saturate a locked zone within T_max. Gains that are unusable leave the range. */
++static inline float pid_range_cap_for_gains(float range_c, float kp, float ti_s)
++{
++    if (!(range_c > PID_RANGE_CAP_C)) return range_c;
++    if (!(isfinite(kp) && kp > 0.0f && isfinite(ti_s) && ti_s > 0.0f)) return range_c;
++    return pid_range_t_sat_s(kp, ti_s) > PID_RANGE_CAP_T_MAX_S ? PID_RANGE_CAP_C : range_c;
++}
+ #endif
+diff --git a/firmware/KilnFW/App/drivers/control/profile_executor_feedforward.c b/firmware/KilnFW/App/drivers/control/profile_executor_feedforward.c
+index f69bc0bb2..05d8c10b9 100644
+--- a/firmware/KilnFW/App/drivers/control/profile_executor_feedforward.c
++++ b/firmware/KilnFW/App/drivers/control/profile_executor_feedforward.c
+@@ -7,6 +7,8 @@
+  * factored out for host-testability before this split. */
+ 
+ #include "profile_executor_internal.h"
++#include <stdio.h>
++#include <stdlib.h>
+ #include "pid_range_model.h"
+ 
+ #include <math.h>
+@@ -135,12 +137,14 @@ static void zone_refresh_pid_range(zone_runtime_t *z, float setpoint_c)
+     if (s_exec.at_run || z->range_pinned) return;
+     const float k_e = z->ff_enabled ? z->ff_k_dc : -1.0f, t_e = z->ff_enabled ? z->ff_tau_s : -1.0f, l_e = z->ff_enabled ? z->ff_dead_time_s : -1.0f;
+     const float win_ms = (float)z->heater_cfg.window_ms;
+-    if (z->range_sp_c == setpoint_c && z->range_k_dc == k_e && z->range_tau_s == t_e && z->range_l_s == l_e && z->range_win_ms == win_ms && z->pid_cfg.pid_range_c == z->range_out_c) return; /* unchanged, nothing overwrote it */
++    if (z->range_sp_c == setpoint_c && z->range_k_dc == k_e && z->range_tau_s == t_e && z->range_l_s == l_e && z->range_win_ms == win_ms && z->range_kp == z->pid_cfg.kp && z->range_ki == z->pid_cfg.ki && z->pid_cfg.pid_range_c == z->range_out_c) return; /* unchanged, nothing overwrote it */
+     z->range_sp_c = setpoint_c;
+-    z->range_k_dc = k_e, z->range_tau_s = t_e, z->range_l_s = l_e, z->range_win_ms = win_ms;
++    z->range_k_dc = k_e, z->range_tau_s = t_e, z->range_l_s = l_e, z->range_win_ms = win_ms, z->range_kp = z->pid_cfg.kp, z->range_ki = z->pid_cfg.ki;
+     if (z->ff_enabled) {
+         const float u = pid_range_hold_duty(z->ff_k_dc, setpoint_c, s_exec.ambient_c);
+         z->pid_cfg.pid_range_c = pid_range_from_model(z->ff_k_dc, z->ff_tau_s, z->ff_dead_time_s, (float)z->heater_cfg.window_ms / 1000.0f, u);
++        if (getenv("KILN_G1Q_PRINT") && z->pid_cfg.ki > 0.0f) printf("G1Q_EXEC kp %.5f ti %.0f range_uncapped %.2f t_sat %.0f sp %.0f\n", (double)z->pid_cfg.kp, (double)(z->pid_cfg.kp / z->pid_cfg.ki), (double)z->pid_cfg.pid_range_c, (double)pid_range_t_sat_s(z->pid_cfg.kp, z->pid_cfg.kp / z->pid_cfg.ki), (double)setpoint_c); /* G1QUICK-R2 scratch */
++        if (z->pid_cfg.ki > 0.0f) z->pid_cfg.pid_range_c = pid_range_cap_for_gains(z->pid_cfg.pid_range_c, z->pid_cfg.kp, z->pid_cfg.kp / z->pid_cfg.ki); /* G1QUICK-R2 */
+     } else {
+         z->pid_cfg.pid_range_c = PID_FUNCTIONAL_RANGE_C;
+     }
+diff --git a/firmware/KilnFW/App/drivers/control/profile_executor_internal.h b/firmware/KilnFW/App/drivers/control/profile_executor_internal.h
+index 8ba5c9989..56488ca8a 100644
+--- a/firmware/KilnFW/App/drivers/control/profile_executor_internal.h
++++ b/firmware/KilnFW/App/drivers/control/profile_executor_internal.h
+@@ -416,7 +416,7 @@ typedef struct {
+      * by zone_load_model() is used untouched, exactly as before v29. */
+     bool  ff_loss_active;
+     /* E3u: the setpoint, model (K, tau, L) and heater window the derived pid_range_c was computed for, and the value written (recompute only on change) */
+-    float range_sp_c, range_k_dc, range_tau_s, range_l_s, range_win_ms, range_out_c;
++    float range_sp_c, range_k_dc, range_tau_s, range_l_s, range_win_ms, range_out_c, range_kp, range_ki; /* G1QUICK-R2: the gains are part of the range cache key */
+     bool  range_pinned;            /* host sims only: pid_range_c is fixed, never derived */
+     /* C3: the STORED model parameters (single-K triple, fit temperature, loss model) zone_load_model() last saw,
+      * zero-filled when feedforward is off. zone_load_model() reports a change by comparing these, never the K
+diff --git a/firmware/KilnFW/App/test/test_autotune_engine_prestart.c b/firmware/KilnFW/App/test/test_autotune_engine_prestart.c
+index 83960e46a..0184e2dcb 100644
+--- a/firmware/KilnFW/App/test/test_autotune_engine_prestart.c
++++ b/firmware/KilnFW/App/test/test_autotune_engine_prestart.c
+@@ -41,7 +41,7 @@ int g_test_count = 0;
+ // A0a: records the setpoint the engine hands thermal_guard each tick (then calls the real guard). Function-like
+ // macro: the parenthesised (thermal_guard_tick) call inside the spy is not expanded.
+ #include "thermal_guard.h"
+-#include "pid_range_model.h" /* G1QUICK-R: PID_RANGE_MODEL_CAP_C */
++#include "pid_range_model.h" /* G1QUICK-R2: pid_range_t_sat_s, PID_RANGE_CAP_C */
+ static float s_a0a_guard_setpoint_c = -1.0f;
+ static unsigned s_a0a_guard_calls = 0;
+ static bool a0a_spy_guard_tick(thermal_guard_state_t *st, const thermal_guard_cfg_t *cfg, const thermal_guard_input_t *in)
+@@ -13143,7 +13143,7 @@ static void test_e3p_result(void)
+             }
+             const double win = (double)r->ff_l_s - (double)r->l_s;
+             const double rng = 2.0 * (K / tau) * (1.0 - 0.54) * ((double)r->l_s + 0.5 * win);
+-            ok_m = ok_m && fabs((double)r->k - K) < 1.0 && fabs((double)r->tau_s - tau) < 1.0 && fabs((double)r->pid_range_c - fmin((double)PID_RANGE_MODEL_CAP_C, fmax(25.0, rng))) < 0.5 /* G1QUICK-R: capped at the ramp lock band */ && r->ff_k == r->k &&
++            ok_m = ok_m && fabs((double)r->k - K) < 1.0 && fabs((double)r->tau_s - tau) < 1.0 && fabs((double)r->pid_range_c - (pid_range_t_sat_s(r->kp, r->ti_s) > PID_RANGE_CAP_T_MAX_S ? fmin((double)PID_RANGE_CAP_C, fmax(25.0, rng)) : fmax(25.0, rng))) < 0.5 /* G1QUICK-R2: capped at the band only when the integral is too slow */ && r->ff_k == r->k &&
+                    fabs((double)r->ff_tau_s - tau) < 1.0 && fabs((double)r->alpha - 1.0 / K) < 1e-7;
+         }
+         TEST_CHECK(ok, "relay fit on a known plant: FULL, matched Ku and Tu within 10 % of the exact ultimate point, no fallback flag");
+diff --git a/firmware/KilnFW/App/test/test_sim_firing_eval.c b/firmware/KilnFW/App/test/test_sim_firing_eval.c
+index 370f59f01..b178dfb49 100644
+--- a/firmware/KilnFW/App/test/test_sim_firing_eval.c
++++ b/firmware/KilnFW/App/test/test_sim_firing_eval.c
+@@ -1663,18 +1663,32 @@ static void test_e3u_derived_pid_range(void)
+     const float u = (600.0f - 20.0f) / 800.0f;
+     const float want = 2.0f * (800.0f / 1200.0f) * (1.0f - u) * (200.0f - 30.0f);
+     zone_refresh_ff_model_at(0, 600.0f);
+-    TEST_CHECK(want > PID_RANGE_MODEL_CAP_C && z->pid_cfg.pid_range_c == PID_RANGE_MODEL_CAP_C, "G1QUICK-R: a valid persisted model whose derived range (2 k' (1-u) (L - window/2)) is above the ramp lock band is capped at the band");
+-    TEST_CHECK(pid_range_from_model(800.0f, 1200.0f, 200.0f, 60.0f, u) == z->pid_cfg.pid_range_c, "the shared helper is the same number");
+-    TEST_CHECK(PID_RANGE_MODEL_CAP_C == PROFILE_EXECUTOR_RAMP_LOCK_BAND_C, "G1QUICK-R: the cap is the ramp lock band's own constant");
+-    { /* G1QUICK-R: the cap only bites above the band; a range inside the band is bit-for-bit what the formula gives, the boundary is exact */
+-        const float l_in = 30.0f + 12.0f; /* L - window/2 = 12 s: 2 (800/1200) (0.275) 12 = 4.4 C, under the floor: the floor holds */
+-        TEST_CHECK(pid_range_from_model(800.0f, 1200.0f, l_in, 60.0f, u) == PID_RANGE_MODEL_FLOOR_C, "G1QUICK-R: a range under the band keeps the floor (unchanged)");
+-        const float k_p = 2.0f * (800.0f / 1200.0f) * (1.0f - u); /* range = k_p (L - 30) */
+-        const float l_at = 30.0f + PID_RANGE_MODEL_CAP_C / k_p;
+-        const float r_at = pid_range_from_model(800.0f, 1200.0f, l_at, 60.0f, u);
+-        TEST_CHECK(r_at == PID_RANGE_MODEL_CAP_C, "G1QUICK-R: a derived range at the band (within float rounding) is the band");
+-        TEST_CHECK(pid_range_from_model(800.0f, 1200.0f, l_at * 1.5f, 60.0f, u) == PID_RANGE_MODEL_CAP_C, "G1QUICK-R: a QUICK-style long dead time (derived range 1.5x the band) is capped at the band, not 1.5x");
+-        TEST_CHECK(pid_range_from_model(800.0f, 1200.0f, 30.0f + 1.0f, 60.0f, u) == PID_RANGE_MODEL_FLOOR_C, "G1QUICK-R: an inside-the-band range is the floor, bit for bit");
++    TEST_CHECK(want > 25.0f && fabsf(z->pid_cfg.pid_range_c - want) < 1e-3f * want, "a valid persisted model without gains: the derived range (2 k' (1-u) (L - window/2)), above the 25 C floor");
++    TEST_CHECK(fabsf(pid_range_from_model(800.0f, 1200.0f, 200.0f, 60.0f, u) - want) < 1e-3f * want, "the shared helper is the same number");
++    { /* G1QUICK-R2: the range is capped at the lock band only when the integral is too slow to saturate a locked zone */
++        TEST_CHECK(PID_RANGE_CAP_C == PROFILE_EXECUTOR_RAMP_LOCK_BAND_C, "G1QUICK-R2: the cap is the ramp lock band's own constant");
++        const float big = 41.0f;
++        TEST_CHECK(pid_range_cap_for_gains(big, 0.0101f, 4896.0f) == PID_RANGE_CAP_C, "G1QUICK-R2: a QUICK gain set (Kp 0.0101, Ti 4896; t_sat about 4800 s) with a 41 C range is capped at the band");
++        TEST_CHECK(pid_range_cap_for_gains(big, 0.05f, 300.0f) == big, "G1QUICK-R2: a FULL small-kiln gain set (Kp 0.05: kp x band = 1.25 >= 0.85, t_sat 0) keeps its 41 C range, bit for bit");
++        TEST_CHECK(pid_range_cap_for_gains(big, 0.0162f, 257.0f) == big, "G1QUICK-R2: a FULL tube gain set (Kp 0.0162, Ti 257; t_sat about 220 s) keeps its range");
++        TEST_CHECK(pid_range_cap_for_gains(20.0f, 0.0101f, 4896.0f) == 20.0f && pid_range_cap_for_gains(25.0f, 0.0101f, 4896.0f) == 25.0f, "G1QUICK-R2: a range already inside or at the band is unchanged");
++        TEST_CHECK(pid_range_cap_for_gains(big, NAN, 4896.0f) == big && pid_range_cap_for_gains(big, 0.0101f, 0.0f) == big && pid_range_cap_for_gains(big, 0.0f, 4896.0f) == big, "G1QUICK-R2: unusable gains leave the range");
++        const float kp_b = 0.0101f, ti_b = 1000.0f; /* t_sat = Ti (0.85 / (Kp 25) - 1) */
++        const float ts = pid_range_t_sat_s(kp_b, ti_b);
++        TEST_CHECK(fabsf(ts - ti_b * (0.85f / (kp_b * 25.0f) - 1.0f)) < 1e-2f * ts && ts > 0.0f, "G1QUICK-R2: t_sat follows kp x band (the control law pid.c), Ti and the guard 1 judging duty");
++        TEST_CHECK(pid_range_t_sat_s(0.034f, 1e5f) == 0.0f && pid_range_t_sat_s(0.0f, 1000.0f) == 0.0f, "G1QUICK-R2: kp x band at or above 0.85 saturates at once (t_sat 0)");
++        /* the boundary: a Ti just under / over the one that gives t_sat = T_max */
++        const float ti_edge = PID_RANGE_CAP_T_MAX_S / (0.85f / (kp_b * 25.0f) - 1.0f);
++        TEST_CHECK(pid_range_cap_for_gains(big, kp_b, ti_edge * 0.98f) == big && pid_range_cap_for_gains(big, kp_b, ti_edge * 1.02f) == PID_RANGE_CAP_C, "G1QUICK-R2: the cap switches at t_sat = T_max");
++        /* the executor: gains in the zone, the derived range goes through the same function; a gain edit recomputes it (cache key) */
++        z->pid_cfg.kp = 0.0101f, z->pid_cfg.ki = 0.0101f / 4896.0f;
++        zone_refresh_ff_model_at(0, 600.0f);
++        TEST_CHECK(z->pid_cfg.pid_range_c == PID_RANGE_CAP_C, "G1QUICK-R2: the executor caps a QUICK zone's derived range at the band at run start");
++        z->pid_cfg.kp = 0.05f, z->pid_cfg.ki = 0.05f / 300.0f;
++        zone_refresh_ff_model_at(0, 600.0f);
++        TEST_CHECK(fabsf(z->pid_cfg.pid_range_c - want) < 1e-3f * want, "G1QUICK-R2: a gain change recomputes the range (the gains are in the cache key), a FULL set gets its derived range back");
++        z->pid_cfg.kp = 0.0f, z->pid_cfg.ki = 0.0f;
++        zone_refresh_ff_model_at(0, 600.0f);
+     }
+     TEST_CHECK(isfinite(pid_range_from_model(800.0f, 1e-38f, 200.0f, 60.0f, 0.0f)) && pid_range_from_model(800.0f, 1e-38f, 200.0f, 60.0f, 0.0f) <= PID_RANGE_MODEL_MAX_C, "LOW-1: tau 1e-38 gives a finite range, capped at the kiln maximum");
+     TEST_CHECK(pid_range_from_model(1e38f, 1e-30f, 200.0f, 60.0f, 0.0f) == PID_RANGE_MODEL_MAX_C || pid_range_from_model(1e38f, 1e-30f, 200.0f, 60.0f, 0.0f) == PID_RANGE_MODEL_FLOOR_C, "LOW-1: an overflowing model gives the cap or the floor, never inf/NaN");
+@@ -1691,7 +1705,7 @@ static void test_e3u_derived_pid_range(void)
+         zone_refresh_ff_model_at(0, 600.0f);
+     }
+     zone_refresh_ff_model_at(0, 300.0f);
+-    TEST_CHECK(z->pid_cfg.pid_range_c == PID_RANGE_MODEL_CAP_C, "a lower setpoint: lower hold duty, wider derived range, still capped at the band (recomputed on the setpoint change)");
++    TEST_CHECK(z->pid_cfg.pid_range_c > want, "a lower setpoint: lower hold duty, wider range (recomputed on the setpoint change)");
+     z->ff_enabled = false;
+     zone_refresh_ff_model_at(0, 300.0f);
+     TEST_CHECK(z->pid_cfg.pid_range_c == PID_FUNCTIONAL_RANGE_C, "the model went missing: back to 25 C");
