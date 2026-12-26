@@ -1611,7 +1611,7 @@ void sfe_probe(sfe_probe_t *p)
     for (int i = 0; i < SFE_MAX_ZONES && i < MAX31856_CHANNEL_COUNT; i++) p->lag_held_s[i] = s_exec.zones[i].lag_held_s;
     for (int i = 0; i < SFE_MAX_ZONES && i < MAX31856_CHANNEL_COUNT; i++) {
         p->pid_p[i] = s_exec.zones[i].last_pid_terms.p, p->pid_i[i] = s_exec.zones[i].last_pid_terms.i, p->pid_ff[i] = s_exec.zones[i].last_pid_terms.ff;
-        p->ff_hold[i] = s_exec.zones[i].duty_breakdown.ff_hold, p->pid_integral[i] = s_exec.zones[i].pid_state.integral, p->pid_ki[i] = s_exec.zones[i].pid_cfg.ki;
+        p->pid_duty[i] = s_exec.zones[i].pid_duty, p->ff_hold[i] = s_exec.zones[i].duty_breakdown.ff_hold, p->pid_integral[i] = s_exec.zones[i].pid_state.integral, p->pid_ki[i] = s_exec.zones[i].pid_cfg.ki;
     }
     sfe_probe_wzr(p);
 }

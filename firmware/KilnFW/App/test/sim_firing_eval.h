@@ -379,6 +379,7 @@ typedef struct {
     float wzr_fin_t_s;   /* tick time of it, -1 none */
     float wzr_coast_fc[SFE_MAX_ZONES]; /* the end rule's forecast coast per zone at that end, local cone (NaN: none) */
     float wzr_f_plan, wzr_ln_per_cone; /* the plan heat work and ln F per cone of the cached cone set (NaN / 0 when unavailable) */
+    float pid_duty[SFE_MAX_ZONES]; /* round 7: the PID's own duty beside a probe's forced rail */
     float pid_p[SFE_MAX_ZONES], pid_i[SFE_MAX_ZONES], pid_ff[SFE_MAX_ZONES], pid_integral[SFE_MAX_ZONES], pid_ki[SFE_MAX_ZONES], ff_hold[SFE_MAX_ZONES]; /* g1quick: the zone PID's last terms (contribution to u before the clamp), raw integral and ki */
 } sfe_probe_t;
 void sfe_probe_wzr(sfe_probe_t *p);

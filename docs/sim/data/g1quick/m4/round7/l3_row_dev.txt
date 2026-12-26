@@ -1,0 +1,20 @@
+link handle 1, thermo bus DRDY provider 1
+start accepted: state 1; zone 1 on J7: 0
+  zone 0 pid_cfg kp 0.01010 ki 0.0000021 kd 0.000 d_tau 30.0 b 1.00 range 25.0; ff model present 1
+FAULT injected at 27834 s (7.73 h): noisy stuck reading zone 0 at true 1100 C
+FAULTEND t=28744 s guard 1 fault-zone true S 1112.4 C plan sp 1128.1 over -15.7 C cone-vs-plan-total -7.60 (zone 0)
+
+ROW h10 cone 6 | variant 2 ctot 22000 | end of run 28744 s = 7.984 h (end of hold 7.984 h) | finished 0 faulted 1 | wall 1.46 s for 28744 ticks
+HWSTAT zone 0 ons 406 on_s 20026 mean_pulse_s 49.3 max_pulse_s 2974 cmd_duty_s 19834 delivered_s 20026 ripple_rms_S 2.410 max_S 10.82 ripple_rms_E 3.648 max_E 16.64 run_s 28743 hold_rms_S 3.871 hold_max_S 10.82 hold_rms_E 5.552 hold_n 567
+HWSTAT zone 1 ons 0 on_s 0 mean_pulse_s 0.0 max_pulse_s 0 cmd_duty_s 0 delivered_s 0 ripple_rms_S 0.000 max_S 0.00 ripple_rms_E 0.000 max_E 0.00 run_s 0 hold_rms_S 0.000 hold_max_S 0.00 hold_rms_E 0.000 hold_n 0
+HWSTAT zone 2 ons 0 on_s 0 mean_pulse_s 0.0 max_pulse_s 0 cmd_duty_s 0 delivered_s 0 ripple_rms_S 0.000 max_S 0.00 ripple_rms_E 0.000 max_E 0.00 run_s 0 hold_rms_S 0.000 hold_max_S 0.00 hold_rms_E 0.000 hold_n 0
+RESULT h10 cone 6 hours 7.984 cone_bot_mid_top -7.60 +0.00 +0.00 peakS 1112 0 0 trips 2
+WZR reason 0 (1 equal miss, 2 lead cap, 3 hold-back cap) E nan S nan held 0 s n_rel 0 mask 0
+DIAG max lag behind target bot/mid/top 37 0 0 C; seconds lag>46C 0 0 0; ramp lock 0.42 h; stretch 0.31 h; arrival wait 178 s; weak-zone release mask 0; heating-end request at -0.000 h; ride-through seen 000
+LEADSW flips bot/mid/top 0 0 0 fast(<60s) 0 0 0 held_s 0 0 0 lock_h 0.42
+G1DEFER used_s bot/mid/top 0 0 0 of 21600 dropped 0 0 0
+CONE_RUNEND bot/mid/top -7.60 +0.00 +0.00 (all heat work to the end of the run)
+CONE_TAIL bot/mid/top -7.60 +0.00 +0.00 (heat work to peak - 150 C against the plan through the programmed cool; free cool in the plan 1)
+WZR reason 0 E +nan S +nan held 0 s releases 0 mask 0 first release at -0.000 h, heating end (target lowered) at -0.000 h
+TRIP h10 cone 6 t=28744 s (7.984 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only -5.14C in 15.0min (need >=2.25C) [true sensor node 1112 0 0 C]
+TRIP h10 cone 6 t=28744 s (7.984 h) zone 0 guard 1 (G1 heating failed) RUN-FAULT: zone 1 thermal guard tripped, whole firing aborted per policy: heating but rose only -5.14C in  [true sensor node 1112 0 0 C]
