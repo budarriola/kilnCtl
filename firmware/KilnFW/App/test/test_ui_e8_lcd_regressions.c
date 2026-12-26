@@ -103,7 +103,9 @@ void run_test_ui_e8_lcd_regressions(void)
             TEST_CHECK(strstr(h, "autotune_engine_abort_operator(") == NULL, "no second operator abort of the engine on top of the halt");
             const char *sg = strstr(h, "static void ui_home_show_stop_confirm_gated_cb(void *user_data)");
             const char *sge = sg ? strstr(sg, "ui_home_show_stop_confirm();") : NULL;
-            TEST_CHECK(sg != NULL && sge != NULL && strstr(sg, "The run has ended. Nothing was stopped.") != NULL && strstr(sg, "The run has ended. Nothing was stopped.") < sge,
+            const char *sgc = sg ? strstr(sg, "if (!autotune_engine_allzones_active() && !profile_executor_get_active_id(&id)) {") : NULL;
+            const char *sgm = sgc ? strstr(sgc, "The run has ended. Nothing was stopped.") : NULL;
+            TEST_CHECK(sgc != NULL && sgm != NULL && sge != NULL && sgm < sge,
                        "the PIN-gated Stop re-checks that a run is active and says so when it ended");
             const char *st = strstr(h, "static void ui_home_show_start_confirm_gated_cb(void *user_data)");
             const char *ret = st ? strstr(st, "if (autotune_engine_allzones_active() || profile_executor_get_active_id(&id)) {") : NULL;
