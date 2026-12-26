@@ -1,0 +1,4 @@
+clean on-runs s: mean 47.6 pct [42.07854304 43.76632524 53.39106972]  off-runs mean 13.0 [10.35222988 10.69654751 21.10555201]
+  commanded duty at off->on edge mean 0.738; overall mean 0.747
+late on-runs s: mean 130.6 pct [ 51.54050648 158.95042241 165.41943495]  off-runs mean 20.0 [10.41129847 20.87213492 23.9206162 ]
+  commanded duty at off->on edge mean 0.694; overall mean 0.649

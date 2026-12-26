@@ -1,0 +1,28 @@
+== clean
+0 cmd mean 0.747 | cmd|on 0.731 cmd|off 0.805 | onfrac 0.784 | ct/13.9 0.794
+   edges 108: cmd before edge 0.814 at edge 0.738 ; implied on-fraction of window 0.783
+1 cmd mean 0.320 | cmd|on 0.323 cmd|off 0.318 | onfrac 0.342 | ct/13.9 0.347
+   edges 109: cmd before edge 0.331 at edge 0.331 ; implied on-fraction of window 0.340
+2 cmd mean 0.839 | cmd|on 0.841 cmd|off 0.828 | onfrac 0.832 | ct/13.9 0.839
+   edges 103: cmd before edge 0.828 at edge 0.844 ; implied on-fraction of window 0.860
+== dist1
+0 cmd mean 0.688 | cmd|on 0.658 cmd|off 0.828 | onfrac 0.824 | ct/13.9 0.825
+   edges 13: cmd before edge 0.842 at edge 0.637 ; implied on-fraction of window 1.090
+1 cmd mean 0.317 | cmd|on 0.321 cmd|off 0.316 | onfrac 0.343 | ct/13.9 0.347
+   edges 17: cmd before edge 0.329 at edge 0.328 ; implied on-fraction of window 0.340
+2 cmd mean 0.844 | cmd|on 0.846 cmd|off 0.833 | onfrac 0.824 | ct/13.9 0.848
+   edges 17: cmd before edge 0.833 at edge 0.849 ; implied on-fraction of window 0.824
+== late
+0 cmd mean 0.649 | cmd|on 0.641 cmd|off 0.711 | onfrac 0.878 | ct/13.9 0.875
+   edges 10: cmd before edge 0.661 at edge 0.665 ; implied on-fraction of window 2.152
+1 cmd mean 0.292 | cmd|on 0.296 cmd|off 0.289 | onfrac 0.305 | ct/13.9 0.319
+   edges 28: cmd before edge 0.304 at edge 0.302 ; implied on-fraction of window 0.306
+2 cmd mean 0.834 | cmd|on 0.836 cmd|off 0.823 | onfrac 0.829 | ct/13.9 0.829
+   edges 27: cmd before edge 0.823 at edge 0.839 ; implied on-fraction of window 0.862
+== early_dwell
+0 cmd mean 0.754 | cmd|on 0.739 cmd|off 0.811 | onfrac 0.791 | ct/13.9 0.802
+   edges 58: cmd before edge 0.823 at edge 0.745 ; implied on-fraction of window 0.791
+1 cmd mean 0.345 | cmd|on 0.348 cmd|off 0.343 | onfrac 0.368 | ct/13.9 0.381
+   edges 59: cmd before edge 0.356 at edge 0.357 ; implied on-fraction of window 0.371
+2 cmd mean 0.846 | cmd|on 0.848 cmd|off 0.835 | onfrac 0.835 | ct/13.9 0.835
+   edges 55: cmd before edge 0.835 at edge 0.850 ; implied on-fraction of window 0.900

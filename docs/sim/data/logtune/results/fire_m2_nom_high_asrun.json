@@ -1,0 +1,3002 @@
+{
+ "today|nom|14|clean|None": {
+  "result": "RESULT h10 cone 04 hours 10.766 cone_bot_mid_top +0.06 +0.24 -0.14 peakS 1058 1063 1055 trips 0",
+  "hours": 10.766,
+  "cone": [
+   0.06,
+   0.24,
+   -0.14
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "today|nom|14|clean|1": {
+  "result": "RESULT h10 cone 04 hours 10.772 cone_bot_mid_top +0.06 +0.24 -0.15 peakS 1058 1063 1055 trips 0",
+  "hours": 10.772,
+  "cone": [
+   0.06,
+   0.24,
+   -0.15
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "today|nom|14|tc_fall8|None": {
+  "result": "RESULT h10 cone 04 hours 10.737 cone_bot_mid_top +0.03 +0.21 -0.18 peakS 1058 1063 1055 trips 0",
+  "hours": 10.737,
+  "cone": [
+   0.03,
+   0.21,
+   -0.18
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "today|nom|14|tc_fall8|1": {
+  "result": "RESULT h10 cone 04 hours 10.734 cone_bot_mid_top +0.02 +0.21 -0.19 peakS 1058 1063 1055 trips 0",
+  "hours": 10.734,
+  "cone": [
+   0.02,
+   0.21,
+   -0.19
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "today|nom|14|tc_const5|None": {
+  "result": "RESULT h10 cone 04 hours 10.693 cone_bot_mid_top -0.04 +0.16 -0.26 peakS 1058 1063 1054 trips 0",
+  "hours": 10.693,
+  "cone": [
+   -0.04,
+   0.16,
+   -0.26
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "today|nom|14|tc_const5|1": {
+  "result": "RESULT h10 cone 04 hours 10.694 cone_bot_mid_top -0.04 +0.16 -0.26 peakS 1058 1063 1054 trips 0",
+  "hours": 10.694,
+  "cone": [
+   -0.04,
+   0.16,
+   -0.26
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "today|nom|15|clean|None": {
+  "result": "RESULT h10 cone 6 hours 11.188 cone_bot_mid_top -1.48 -1.06 -2.08 peakS 1180 1189 1168 trips 4",
+  "hours": 11.188,
+  "cone": [
+   -1.48,
+   -1.06,
+   -2.08
+  ],
+  "trips": 4,
+  "trip_list": [
+   [
+    "0",
+    "4",
+    "G4 drift"
+   ],
+   [
+    "1",
+    "4",
+    "G4 drift"
+   ],
+   [
+    "2",
+    "4",
+    "G4 drift"
+   ]
+  ]
+ },
+ "today|nom|15|clean|1": {
+  "result": "RESULT h10 cone 6 hours 11.210 cone_bot_mid_top -1.47 -1.05 -2.07 peakS 1180 1190 1169 trips 4",
+  "hours": 11.21,
+  "cone": [
+   -1.47,
+   -1.05,
+   -2.07
+  ],
+  "trips": 4,
+  "trip_list": [
+   [
+    "0",
+    "4",
+    "G4 drift"
+   ],
+   [
+    "1",
+    "4",
+    "G4 drift"
+   ],
+   [
+    "2",
+    "4",
+    "G4 drift"
+   ]
+  ]
+ },
+ "today|nom|15|tc_fall8|None": {
+  "result": "RESULT h10 cone 6 hours 11.113 cone_bot_mid_top -0.91 -0.49 -1.56 peakS 1187 1197 1176 trips 4",
+  "hours": 11.113,
+  "cone": [
+   -0.91,
+   -0.49,
+   -1.56
+  ],
+  "trips": 4,
+  "trip_list": [
+   [
+    "0",
+    "4",
+    "G4 drift"
+   ],
+   [
+    "1",
+    "4",
+    "G4 drift"
+   ],
+   [
+    "2",
+    "4",
+    "G4 drift"
+   ]
+  ]
+ },
+ "today|nom|15|tc_fall8|1": {
+  "result": "RESULT h10 cone 6 hours 11.176 cone_bot_mid_top -0.73 -0.34 -1.40 peakS 1189 1198 1177 trips 4",
+  "hours": 11.176,
+  "cone": [
+   -0.73,
+   -0.34,
+   -1.4
+  ],
+  "trips": 4,
+  "trip_list": [
+   [
+    "0",
+    "4",
+    "G4 drift"
+   ],
+   [
+    "1",
+    "4",
+    "G4 drift"
+   ],
+   [
+    "2",
+    "4",
+    "G4 drift"
+   ]
+  ]
+ },
+ "today|nom|15|tc_const5|None": {
+  "result": "RESULT h10 cone 6 hours 10.670 cone_bot_mid_top -0.30 +0.20 -1.17 peakS 1207 1212 1193 trips 0",
+  "hours": 10.67,
+  "cone": [
+   -0.3,
+   0.2,
+   -1.17
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "today|nom|15|tc_const5|1": {
+  "result": "RESULT h10 cone 6 hours 10.711 cone_bot_mid_top -0.26 +0.19 -1.19 peakS 1205 1212 1190 trips 0",
+  "hours": 10.711,
+  "cone": [
+   -0.26,
+   0.19,
+   -1.19
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "today|nom|16|clean|None": {
+  "result": "RESULT h10 cone 10 hours 14.445 cone_bot_mid_top -8.43 -7.96 -9.22 peakS 1163 1174 1154 trips 4",
+  "hours": 14.445,
+  "cone": [
+   -8.43,
+   -7.96,
+   -9.22
+  ],
+  "trips": 4,
+  "trip_list": [
+   [
+    "0",
+    "4",
+    "G4 drift"
+   ],
+   [
+    "1",
+    "4",
+    "G4 drift"
+   ],
+   [
+    "2",
+    "4",
+    "G4 drift"
+   ]
+  ]
+ },
+ "today|nom|16|clean|1": {
+  "result": "RESULT h10 cone 10 hours 14.454 cone_bot_mid_top -8.42 -7.95 -9.21 peakS 1163 1174 1154 trips 4",
+  "hours": 14.454,
+  "cone": [
+   -8.42,
+   -7.95,
+   -9.21
+  ],
+  "trips": 4,
+  "trip_list": [
+   [
+    "0",
+    "4",
+    "G4 drift"
+   ],
+   [
+    "1",
+    "4",
+    "G4 drift"
+   ],
+   [
+    "2",
+    "4",
+    "G4 drift"
+   ]
+  ]
+ },
+ "today|nom|16|tc_fall8|None": {
+  "result": "RESULT h10 cone 10 hours 28.983 cone_bot_mid_top -0.27 +0.21 -1.41 peakS 1263 1270 1247 trips 0",
+  "hours": 28.983,
+  "cone": [
+   -0.27,
+   0.21,
+   -1.41
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "today|nom|16|tc_fall8|1": {
+  "result": "RESULT h10 cone 10 hours 28.967 cone_bot_mid_top -0.27 +0.21 -1.42 peakS 1263 1270 1247 trips 0",
+  "hours": 28.967,
+  "cone": [
+   -0.27,
+   0.21,
+   -1.42
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "today|nom|16|tc_const5|None": {
+  "result": "RESULT h10 cone 10 hours 23.994 cone_bot_mid_top +0.28 +0.31 -0.86 peakS 1219 1220 1205 trips 0",
+  "hours": 23.994,
+  "cone": [
+   0.28,
+   0.31,
+   -0.86
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "today|nom|16|tc_const5|1": {
+  "result": "RESULT h10 cone 10 hours 21.735 cone_bot_mid_top +0.25 +0.30 -0.92 peakS 1225 1226 1211 trips 0",
+  "hours": 21.735,
+  "cone": [
+   0.25,
+   0.3,
+   -0.92
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "log|nom|14|clean|None": {
+  "result": "RESULT h10 cone 04 hours 11.490 cone_bot_mid_top +0.13 +0.21 -0.11 peakS 1060 1063 1055 trips 0",
+  "hours": 11.49,
+  "cone": [
+   0.13,
+   0.21,
+   -0.11
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "log|nom|14|clean|1": {
+  "result": "RESULT h10 cone 04 hours 11.437 cone_bot_mid_top +0.13 +0.21 -0.12 peakS 1060 1063 1055 trips 0",
+  "hours": 11.437,
+  "cone": [
+   0.13,
+   0.21,
+   -0.12
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "log|nom|14|tc_fall8|None": {
+  "result": "RESULT h10 cone 04 hours 11.317 cone_bot_mid_top +0.09 +0.19 -0.16 peakS 1060 1063 1054 trips 0",
+  "hours": 11.317,
+  "cone": [
+   0.09,
+   0.19,
+   -0.16
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "log|nom|14|tc_fall8|1": {
+  "result": "RESULT h10 cone 04 hours 11.270 cone_bot_mid_top +0.09 +0.19 -0.16 peakS 1060 1063 1054 trips 0",
+  "hours": 11.27,
+  "cone": [
+   0.09,
+   0.19,
+   -0.16
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "log|nom|14|tc_const5|None": {
+  "result": "RESULT h10 cone 04 hours 11.342 cone_bot_mid_top +0.13 +0.22 -0.12 peakS 1060 1063 1055 trips 0",
+  "hours": 11.342,
+  "cone": [
+   0.13,
+   0.22,
+   -0.12
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "log|nom|14|tc_const5|1": {
+  "result": "RESULT h10 cone 04 hours 11.231 cone_bot_mid_top +0.03 +0.14 -0.22 peakS 1059 1062 1053 trips 0",
+  "hours": 11.231,
+  "cone": [
+   0.03,
+   0.14,
+   -0.22
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "log|nom|15|clean|None": {
+  "result": "RESULT h10 cone 6 hours 13.508 cone_bot_mid_top +0.04 +0.28 -0.54 peakS 1181 1185 1172 trips 0",
+  "hours": 13.508,
+  "cone": [
+   0.04,
+   0.28,
+   -0.54
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "log|nom|15|clean|1": {
+  "result": "RESULT h10 cone 6 hours 13.425 cone_bot_mid_top +0.03 +0.28 -0.55 peakS 1182 1186 1173 trips 0",
+  "hours": 13.425,
+  "cone": [
+   0.03,
+   0.28,
+   -0.55
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "log|nom|15|tc_fall8|None": {
+  "result": "RESULT h10 cone 6 hours 12.630 cone_bot_mid_top +0.02 +0.27 -0.66 peakS 1191 1195 1180 trips 0",
+  "hours": 12.63,
+  "cone": [
+   0.02,
+   0.27,
+   -0.66
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "log|nom|15|tc_fall8|1": {
+  "result": "RESULT h10 cone 6 hours 12.569 cone_bot_mid_top +0.01 +0.27 -0.67 peakS 1191 1195 1181 trips 0",
+  "hours": 12.569,
+  "cone": [
+   0.01,
+   0.27,
+   -0.67
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "log|nom|15|tc_const5|None": {
+  "result": "RESULT h10 cone 6 hours 11.800 cone_bot_mid_top -0.03 +0.25 -0.87 peakS 1203 1207 1189 trips 0",
+  "hours": 11.8,
+  "cone": [
+   -0.03,
+   0.25,
+   -0.87
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "log|nom|15|tc_const5|1": {
+  "result": "RESULT h10 cone 6 hours 11.801 cone_bot_mid_top -0.02 +0.25 -0.86 peakS 1202 1205 1188 trips 0",
+  "hours": 11.801,
+  "cone": [
+   -0.02,
+   0.25,
+   -0.86
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "log|nom|16|clean|None": {
+  "result": "RESULT h10 cone 10 hours 21.110 cone_bot_mid_top -3.07 -2.79 -3.82 peakS 1188 1192 1180 trips 4",
+  "hours": 21.11,
+  "cone": [
+   -3.07,
+   -2.79,
+   -3.82
+  ],
+  "trips": 4,
+  "trip_list": [
+   [
+    "0",
+    "4",
+    "G4 drift"
+   ],
+   [
+    "1",
+    "4",
+    "G4 drift"
+   ],
+   [
+    "2",
+    "4",
+    "G4 drift"
+   ]
+  ]
+ },
+ "log|nom|16|clean|1": {
+  "result": "RESULT h10 cone 10 hours 20.662 cone_bot_mid_top -2.95 -2.65 -3.71 peakS 1192 1196 1183 trips 4",
+  "hours": 20.662,
+  "cone": [
+   -2.95,
+   -2.65,
+   -3.71
+  ],
+  "trips": 4,
+  "trip_list": [
+   [
+    "0",
+    "4",
+    "G4 drift"
+   ],
+   [
+    "1",
+    "4",
+    "G4 drift"
+   ],
+   [
+    "2",
+    "4",
+    "G4 drift"
+   ]
+  ]
+ },
+ "log|nom|16|tc_fall8|None": {
+  "result": "RESULT h10 cone 10 hours 21.526 cone_bot_mid_top -1.34 -1.08 -2.23 peakS 1208 1212 1198 trips 4",
+  "hours": 21.526,
+  "cone": [
+   -1.34,
+   -1.08,
+   -2.23
+  ],
+  "trips": 4,
+  "trip_list": [
+   [
+    "0",
+    "4",
+    "G4 drift"
+   ],
+   [
+    "1",
+    "4",
+    "G4 drift"
+   ],
+   [
+    "2",
+    "4",
+    "G4 drift"
+   ]
+  ]
+ },
+ "log|nom|16|tc_fall8|1": {
+  "result": "RESULT h10 cone 10 hours 21.931 cone_bot_mid_top -1.37 -1.12 -2.25 peakS 1206 1210 1196 trips 4",
+  "hours": 21.931,
+  "cone": [
+   -1.37,
+   -1.12,
+   -2.25
+  ],
+  "trips": 4,
+  "trip_list": [
+   [
+    "0",
+    "4",
+    "G4 drift"
+   ],
+   [
+    "1",
+    "4",
+    "G4 drift"
+   ],
+   [
+    "2",
+    "4",
+    "G4 drift"
+   ]
+  ]
+ },
+ "log|nom|16|tc_const5|None": {
+  "result": "RESULT h10 cone 10 hours 19.553 cone_bot_mid_top +0.08 +0.29 -1.10 peakS 1243 1246 1229 trips 0",
+  "hours": 19.553,
+  "cone": [
+   0.08,
+   0.29,
+   -1.1
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "log|nom|16|tc_const5|1": {
+  "result": "RESULT h10 cone 10 hours 19.562 cone_bot_mid_top +0.08 +0.29 -1.10 peakS 1242 1246 1229 trips 0",
+  "hours": 19.562,
+  "cone": [
+   0.08,
+   0.29,
+   -1.1
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "log_nomodel|nom|14|clean|None": {
+  "result": "RESULT h10 cone 04 hours 18.064 cone_bot_mid_top -0.18 +0.23 -0.11 peakS 1034 1045 1036 trips 0",
+  "hours": 18.064,
+  "cone": [
+   -0.18,
+   0.23,
+   -0.11
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "log_nomodel|nom|14|clean|1": {
+  "result": "RESULT h10 cone 04 hours 17.419 cone_bot_mid_top -0.18 +0.22 -0.11 peakS 1034 1045 1036 trips 0",
+  "hours": 17.419,
+  "cone": [
+   -0.18,
+   0.22,
+   -0.11
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "log_nomodel|nom|14|tc_fall8|None": {
+  "result": "RESULT h10 cone 04 hours 15.204 cone_bot_mid_top -0.20 +0.22 -0.18 peakS 1035 1046 1035 trips 0",
+  "hours": 15.204,
+  "cone": [
+   -0.2,
+   0.22,
+   -0.18
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "log_nomodel|nom|14|tc_fall8|1": {
+  "result": "RESULT h10 cone 04 hours 14.541 cone_bot_mid_top -0.20 +0.20 -0.18 peakS 1035 1045 1035 trips 0",
+  "hours": 14.541,
+  "cone": [
+   -0.2,
+   0.2,
+   -0.18
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "log_nomodel|nom|14|tc_const5|None": {
+  "result": "RESULT h10 cone 04 hours 15.203 cone_bot_mid_top -0.19 +0.21 -0.24 peakS 1034 1044 1032 trips 0",
+  "hours": 15.203,
+  "cone": [
+   -0.19,
+   0.21,
+   -0.24
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "log_nomodel|nom|14|tc_const5|1": {
+  "result": "RESULT h10 cone 04 hours 14.420 cone_bot_mid_top -0.13 +0.20 -0.24 peakS 1035 1043 1032 trips 0",
+  "hours": 14.42,
+  "cone": [
+   -0.13,
+   0.2,
+   -0.24
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "log_nomodel|nom|15|clean|None": {
+  "result": "RESULT h10 cone 6 hours 18.015 cone_bot_mid_top -0.58 +0.21 -0.96 peakS 1191 1205 1190 trips 0",
+  "hours": 18.015,
+  "cone": [
+   -0.58,
+   0.21,
+   -0.96
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "log_nomodel|nom|15|clean|1": {
+  "result": "RESULT h10 cone 6 hours 19.685 cone_bot_mid_top -0.34 +0.29 -0.71 peakS 1190 1201 1186 trips 0",
+  "hours": 19.685,
+  "cone": [
+   -0.34,
+   0.29,
+   -0.71
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "log_nomodel|nom|15|tc_fall8|None": {
+  "result": "RESULT h10 cone 6 hours 16.817 cone_bot_mid_top -0.35 +0.26 -0.75 peakS 1190 1201 1186 trips 0",
+  "hours": 16.817,
+  "cone": [
+   -0.35,
+   0.26,
+   -0.75
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "log_nomodel|nom|15|tc_fall8|1": {
+  "result": "RESULT h10 cone 6 hours 15.766 cone_bot_mid_top -0.50 +0.21 -0.88 peakS 1190 1204 1188 trips 0",
+  "hours": 15.766,
+  "cone": [
+   -0.5,
+   0.21,
+   -0.88
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "log_nomodel|nom|15|tc_const5|None": {
+  "result": "RESULT h10 cone 6 hours 15.006 cone_bot_mid_top -0.44 +0.23 -0.82 peakS 1190 1202 1186 trips 0",
+  "hours": 15.006,
+  "cone": [
+   -0.44,
+   0.23,
+   -0.82
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "log_nomodel|nom|15|tc_const5|1": {
+  "result": "RESULT h10 cone 6 hours 15.221 cone_bot_mid_top -0.44 +0.23 -0.82 peakS 1190 1203 1186 trips 0",
+  "hours": 15.221,
+  "cone": [
+   -0.44,
+   0.23,
+   -0.82
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "log_nomodel|nom|16|clean|None": {
+  "result": "RESULT h10 cone 10 hours 30.896 cone_bot_mid_top -0.50 +0.24 -1.32 peakS 1253 1261 1242 trips 0",
+  "hours": 30.896,
+  "cone": [
+   -0.5,
+   0.24,
+   -1.32
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "log_nomodel|nom|16|clean|1": {
+  "result": "RESULT h10 cone 10 hours 29.013 cone_bot_mid_top -0.43 +0.29 -1.22 peakS 1253 1261 1242 trips 0",
+  "hours": 29.013,
+  "cone": [
+   -0.43,
+   0.29,
+   -1.22
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "log_nomodel|nom|16|tc_fall8|None": {
+  "result": "RESULT h10 cone 10 hours 27.870 cone_bot_mid_top -0.33 +0.39 -1.09 peakS 1253 1262 1243 trips 0",
+  "hours": 27.87,
+  "cone": [
+   -0.33,
+   0.39,
+   -1.09
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "log_nomodel|nom|16|tc_fall8|1": {
+  "result": "RESULT h10 cone 10 hours 28.909 cone_bot_mid_top +0.24 +0.57 -0.81 peakS 1251 1254 1235 trips 0",
+  "hours": 28.909,
+  "cone": [
+   0.24,
+   0.57,
+   -0.81
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "log_nomodel|nom|16|tc_const5|None": {
+  "result": "RESULT h10 cone 10 hours 27.651 cone_bot_mid_top +0.62 +1.03 -0.30 peakS 1251 1254 1235 trips 0",
+  "hours": 27.651,
+  "cone": [
+   0.62,
+   1.03,
+   -0.3
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "log_nomodel|nom|16|tc_const5|1": {
+  "result": "RESULT h10 cone 10 hours 26.624 cone_bot_mid_top -0.40 +0.26 -1.06 peakS 1250 1256 1234 trips 0",
+  "hours": 26.624,
+  "cone": [
+   -0.4,
+   0.26,
+   -1.06
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "complete_at|nom|14|clean|None": {
+  "result": "RESULT h10 cone 04 hours 12.134 cone_bot_mid_top +0.18 +0.11 -0.08 peakS 1056 1056 1051 trips 0",
+  "hours": 12.134,
+  "cone": [
+   0.18,
+   0.11,
+   -0.08
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "complete_at|nom|14|clean|1": {
+  "result": "RESULT h10 cone 04 hours 12.145 cone_bot_mid_top +0.18 +0.11 -0.08 peakS 1056 1056 1051 trips 0",
+  "hours": 12.145,
+  "cone": [
+   0.18,
+   0.11,
+   -0.08
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "complete_at|nom|14|tc_fall8|None": {
+  "result": "RESULT h10 cone 04 hours 12.104 cone_bot_mid_top +0.17 +0.09 -0.11 peakS 1056 1056 1051 trips 0",
+  "hours": 12.104,
+  "cone": [
+   0.17,
+   0.09,
+   -0.11
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "complete_at|nom|14|tc_fall8|1": {
+  "result": "RESULT h10 cone 04 hours 12.130 cone_bot_mid_top +0.16 +0.09 -0.11 peakS 1056 1056 1051 trips 0",
+  "hours": 12.13,
+  "cone": [
+   0.16,
+   0.09,
+   -0.11
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "complete_at|nom|14|tc_const5|None": {
+  "result": "RESULT h10 cone 04 hours 12.031 cone_bot_mid_top +0.11 +0.04 -0.17 peakS 1056 1055 1050 trips 0",
+  "hours": 12.031,
+  "cone": [
+   0.11,
+   0.04,
+   -0.17
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "complete_at|nom|14|tc_const5|1": {
+  "result": "RESULT h10 cone 04 hours 12.076 cone_bot_mid_top +0.11 +0.04 -0.17 peakS 1056 1056 1050 trips 0",
+  "hours": 12.076,
+  "cone": [
+   0.11,
+   0.04,
+   -0.17
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "complete_at|nom|15|clean|None": {
+  "result": "RESULT h10 cone 6 hours 16.223 cone_bot_mid_top -0.10 -0.02 -0.91 peakS 1192 1193 1178 trips 0",
+  "hours": 16.223,
+  "cone": [
+   -0.1,
+   -0.02,
+   -0.91
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "complete_at|nom|15|clean|1": {
+  "result": "RESULT h10 cone 6 hours 16.242 cone_bot_mid_top -0.06 +0.02 -0.87 peakS 1192 1193 1178 trips 0",
+  "hours": 16.242,
+  "cone": [
+   -0.06,
+   0.02,
+   -0.87
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "complete_at|nom|15|tc_fall8|None": {
+  "result": "RESULT h10 cone 6 hours 16.729 cone_bot_mid_top +0.22 +0.26 -0.56 peakS 1192 1193 1178 trips 0",
+  "hours": 16.729,
+  "cone": [
+   0.22,
+   0.26,
+   -0.56
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "complete_at|nom|15|tc_fall8|1": {
+  "result": "RESULT h10 cone 6 hours 16.756 cone_bot_mid_top +0.14 +0.17 -0.65 peakS 1191 1193 1177 trips 0",
+  "hours": 16.756,
+  "cone": [
+   0.14,
+   0.17,
+   -0.65
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "complete_at|nom|15|tc_const5|None": {
+  "result": "RESULT h10 cone 6 hours 15.779 cone_bot_mid_top +0.04 -0.06 -0.80 peakS 1183 1187 1170 trips 0",
+  "hours": 15.779,
+  "cone": [
+   0.04,
+   -0.06,
+   -0.8
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "complete_at|nom|15|tc_const5|1": {
+  "result": "RESULT h10 cone 6 hours 15.394 cone_bot_mid_top +0.02 -0.06 -0.84 peakS 1186 1190 1173 trips 0",
+  "hours": 15.394,
+  "cone": [
+   0.02,
+   -0.06,
+   -0.84
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "complete_at|nom|16|clean|None": {
+  "result": "RESULT h10 cone 10 hours 18.285 cone_bot_mid_top -7.39 -7.43 -8.36 peakS 1164 1164 1151 trips 4",
+  "hours": 18.285,
+  "cone": [
+   -7.39,
+   -7.43,
+   -8.36
+  ],
+  "trips": 4,
+  "trip_list": [
+   [
+    "0",
+    "4",
+    "G4 drift"
+   ],
+   [
+    "1",
+    "4",
+    "G4 drift"
+   ],
+   [
+    "2",
+    "4",
+    "G4 drift"
+   ]
+  ]
+ },
+ "complete_at|nom|16|clean|1": {
+  "result": "RESULT h10 cone 10 hours 18.236 cone_bot_mid_top -7.42 -7.45 -8.39 peakS 1164 1164 1151 trips 4",
+  "hours": 18.236,
+  "cone": [
+   -7.42,
+   -7.45,
+   -8.39
+  ],
+  "trips": 4,
+  "trip_list": [
+   [
+    "0",
+    "4",
+    "G4 drift"
+   ],
+   [
+    "1",
+    "4",
+    "G4 drift"
+   ],
+   [
+    "2",
+    "4",
+    "G4 drift"
+   ]
+  ]
+ },
+ "complete_at|nom|16|tc_fall8|None": {
+  "result": "RESULT h10 cone 10 hours 30.345 cone_bot_mid_top +0.18 +0.35 -1.08 peakS 1252 1254 1236 trips 0",
+  "hours": 30.345,
+  "cone": [
+   0.18,
+   0.35,
+   -1.08
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "complete_at|nom|16|tc_fall8|1": {
+  "result": "RESULT h10 cone 10 hours 29.709 cone_bot_mid_top +0.19 +0.38 -1.06 peakS 1254 1260 1238 trips 0",
+  "hours": 29.709,
+  "cone": [
+   0.19,
+   0.38,
+   -1.06
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "complete_at|nom|16|tc_const5|None": {
+  "result": "RESULT h10 cone 10 hours 28.779 cone_bot_mid_top -0.09 +0.07 -1.33 peakS 1251 1254 1235 trips 0",
+  "hours": 28.779,
+  "cone": [
+   -0.09,
+   0.07,
+   -1.33
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "complete_at|nom|16|tc_const5|1": {
+  "result": "RESULT h10 cone 10 hours 28.826 cone_bot_mid_top -0.08 +0.08 -1.32 peakS 1251 1254 1235 trips 0",
+  "hours": 28.826,
+  "cone": [
+   -0.08,
+   0.08,
+   -1.32
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "today|high|14|clean|None": {
+  "result": "RESULT h10 cone 04 hours 11.182 cone_bot_mid_top -0.02 +0.22 -0.47 peakS 1054 1062 1042 trips 0",
+  "hours": 11.182,
+  "cone": [
+   -0.02,
+   0.22,
+   -0.47
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "today|high|14|clean|1": {
+  "result": "RESULT h10 cone 04 hours 11.184 cone_bot_mid_top -0.01 +0.23 -0.47 peakS 1054 1061 1043 trips 0",
+  "hours": 11.184,
+  "cone": [
+   -0.01,
+   0.23,
+   -0.47
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "today|high|14|tc_fall8|None": {
+  "result": "RESULT h10 cone 04 hours 11.080 cone_bot_mid_top +0.03 +0.26 -0.45 peakS 1055 1062 1043 trips 0",
+  "hours": 11.08,
+  "cone": [
+   0.03,
+   0.26,
+   -0.45
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "today|high|14|tc_fall8|1": {
+  "result": "RESULT h10 cone 04 hours 11.072 cone_bot_mid_top +0.02 +0.26 -0.45 peakS 1055 1062 1043 trips 0",
+  "hours": 11.072,
+  "cone": [
+   0.02,
+   0.26,
+   -0.45
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "today|high|14|tc_const5|None": {
+  "result": "RESULT h10 cone 04 hours 11.062 cone_bot_mid_top -0.06 +0.18 -0.69 peakS 1054 1062 1038 trips 0",
+  "hours": 11.062,
+  "cone": [
+   -0.06,
+   0.18,
+   -0.69
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "today|high|14|tc_const5|1": {
+  "result": "RESULT h10 cone 04 hours 11.101 cone_bot_mid_top +0.10 +0.26 -0.62 peakS 1058 1061 1038 trips 0",
+  "hours": 11.101,
+  "cone": [
+   0.1,
+   0.26,
+   -0.62
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "today|high|15|clean|None": {
+  "result": "RESULT h10 cone 6 hours 9.307 cone_bot_mid_top -7.32 -6.60 -8.19 peakS 1104 1114 1088 trips 4",
+  "hours": 9.307,
+  "cone": [
+   -7.32,
+   -6.6,
+   -8.19
+  ],
+  "trips": 4,
+  "trip_list": [
+   [
+    "0",
+    "4",
+    "G4 drift"
+   ],
+   [
+    "1",
+    "4",
+    "G4 drift"
+   ],
+   [
+    "2",
+    "4",
+    "G4 drift"
+   ]
+  ]
+ },
+ "today|high|15|clean|1": {
+  "result": "RESULT h10 cone 6 hours 9.310 cone_bot_mid_top -7.32 -6.61 -8.19 peakS 1104 1114 1088 trips 4",
+  "hours": 9.31,
+  "cone": [
+   -7.32,
+   -6.61,
+   -8.19
+  ],
+  "trips": 4,
+  "trip_list": [
+   [
+    "0",
+    "4",
+    "G4 drift"
+   ],
+   [
+    "1",
+    "4",
+    "G4 drift"
+   ],
+   [
+    "2",
+    "4",
+    "G4 drift"
+   ]
+  ]
+ },
+ "today|high|15|tc_fall8|None": {
+  "result": "RESULT h10 cone 6 hours 9.257 cone_bot_mid_top -7.43 -6.65 -8.26 peakS 1103 1114 1088 trips 4",
+  "hours": 9.257,
+  "cone": [
+   -7.43,
+   -6.65,
+   -8.26
+  ],
+  "trips": 4,
+  "trip_list": [
+   [
+    "0",
+    "4",
+    "G4 drift"
+   ],
+   [
+    "1",
+    "4",
+    "G4 drift"
+   ],
+   [
+    "2",
+    "4",
+    "G4 drift"
+   ]
+  ]
+ },
+ "today|high|15|tc_fall8|1": {
+  "result": "RESULT h10 cone 6 hours 9.242 cone_bot_mid_top -7.43 -6.67 -8.27 peakS 1102 1114 1087 trips 4",
+  "hours": 9.242,
+  "cone": [
+   -7.43,
+   -6.67,
+   -8.27
+  ],
+  "trips": 4,
+  "trip_list": [
+   [
+    "0",
+    "4",
+    "G4 drift"
+   ],
+   [
+    "1",
+    "4",
+    "G4 drift"
+   ],
+   [
+    "2",
+    "4",
+    "G4 drift"
+   ]
+  ]
+ },
+ "today|high|15|tc_const5|None": {
+  "result": "RESULT h10 cone 6 hours 16.172 cone_bot_mid_top -2.02 -1.55 -3.28 peakS 1173 1181 1152 trips 0",
+  "hours": 16.172,
+  "cone": [
+   -2.02,
+   -1.55,
+   -3.28
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "today|high|15|tc_const5|1": {
+  "result": "RESULT h10 cone 6 hours 9.886 cone_bot_mid_top -6.62 -6.12 -7.51 peakS 1099 1110 1084 trips 4",
+  "hours": 9.886,
+  "cone": [
+   -6.62,
+   -6.12,
+   -7.51
+  ],
+  "trips": 4,
+  "trip_list": [
+   [
+    "0",
+    "4",
+    "G4 drift"
+   ],
+   [
+    "1",
+    "4",
+    "G4 drift"
+   ],
+   [
+    "2",
+    "4",
+    "G4 drift"
+   ]
+  ]
+ },
+ "today|high|16|clean|None": {
+  "result": "RESULT h10 cone 10 hours 15.631 cone_bot_mid_top -7.76 -7.29 -9.57 peakS 1172 1177 1151 trips 4",
+  "hours": 15.631,
+  "cone": [
+   -7.76,
+   -7.29,
+   -9.57
+  ],
+  "trips": 4,
+  "trip_list": [
+   [
+    "0",
+    "4",
+    "G4 drift"
+   ],
+   [
+    "1",
+    "4",
+    "G4 drift"
+   ],
+   [
+    "2",
+    "4",
+    "G4 drift"
+   ]
+  ]
+ },
+ "today|high|16|clean|1": {
+  "result": "RESULT h10 cone 10 hours 15.627 cone_bot_mid_top -7.77 -7.30 -9.58 peakS 1173 1177 1151 trips 4",
+  "hours": 15.627,
+  "cone": [
+   -7.77,
+   -7.3,
+   -9.58
+  ],
+  "trips": 4,
+  "trip_list": [
+   [
+    "0",
+    "4",
+    "G4 drift"
+   ],
+   [
+    "1",
+    "4",
+    "G4 drift"
+   ],
+   [
+    "2",
+    "4",
+    "G4 drift"
+   ]
+  ]
+ },
+ "today|high|16|tc_fall8|None": {
+  "result": "RESULT h10 cone 10 hours 15.129 cone_bot_mid_top -8.24 -7.65 -10.00 peakS 1171 1177 1150 trips 4",
+  "hours": 15.129,
+  "cone": [
+   -8.24,
+   -7.65,
+   -10.0
+  ],
+  "trips": 4,
+  "trip_list": [
+   [
+    "0",
+    "4",
+    "G4 drift"
+   ],
+   [
+    "1",
+    "4",
+    "G4 drift"
+   ],
+   [
+    "2",
+    "4",
+    "G4 drift"
+   ]
+  ]
+ },
+ "today|high|16|tc_fall8|1": {
+  "result": "RESULT h10 cone 10 hours 15.110 cone_bot_mid_top -8.26 -7.66 -10.02 peakS 1171 1177 1150 trips 4",
+  "hours": 15.11,
+  "cone": [
+   -8.26,
+   -7.66,
+   -10.02
+  ],
+  "trips": 4,
+  "trip_list": [
+   [
+    "0",
+    "4",
+    "G4 drift"
+   ],
+   [
+    "1",
+    "4",
+    "G4 drift"
+   ],
+   [
+    "2",
+    "4",
+    "G4 drift"
+   ]
+  ]
+ },
+ "today|high|16|tc_const5|None": {
+  "result": "RESULT h10 cone 10 hours 14.725 cone_bot_mid_top -8.87 -8.13 -10.56 peakS 1167 1176 1147 trips 4",
+  "hours": 14.725,
+  "cone": [
+   -8.87,
+   -8.13,
+   -10.56
+  ],
+  "trips": 4,
+  "trip_list": [
+   [
+    "0",
+    "4",
+    "G4 drift"
+   ],
+   [
+    "1",
+    "4",
+    "G4 drift"
+   ],
+   [
+    "2",
+    "4",
+    "G4 drift"
+   ]
+  ]
+ },
+ "today|high|16|tc_const5|1": {
+  "result": "RESULT h10 cone 10 hours 14.727 cone_bot_mid_top -8.87 -8.13 -10.56 peakS 1167 1176 1147 trips 4",
+  "hours": 14.727,
+  "cone": [
+   -8.87,
+   -8.13,
+   -10.56
+  ],
+  "trips": 4,
+  "trip_list": [
+   [
+    "0",
+    "4",
+    "G4 drift"
+   ],
+   [
+    "1",
+    "4",
+    "G4 drift"
+   ],
+   [
+    "2",
+    "4",
+    "G4 drift"
+   ]
+  ]
+ },
+ "log|high|14|clean|None": {
+  "result": "RESULT h10 cone 04 hours 12.611 cone_bot_mid_top -0.04 +0.06 -0.41 peakS 1046 1050 1036 trips 0",
+  "hours": 12.611,
+  "cone": [
+   -0.04,
+   0.06,
+   -0.41
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "log|high|14|clean|1": {
+  "result": "RESULT h10 cone 04 hours 12.589 cone_bot_mid_top -0.03 +0.07 -0.40 peakS 1047 1051 1037 trips 0",
+  "hours": 12.589,
+  "cone": [
+   -0.03,
+   0.07,
+   -0.4
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "log|high|14|tc_fall8|None": {
+  "result": "RESULT h10 cone 04 hours 12.616 cone_bot_mid_top +0.15 +0.24 -0.23 peakS 1050 1053 1040 trips 0",
+  "hours": 12.616,
+  "cone": [
+   0.15,
+   0.24,
+   -0.23
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "log|high|14|tc_fall8|1": {
+  "result": "RESULT h10 cone 04 hours 12.508 cone_bot_mid_top +0.17 +0.26 -0.22 peakS 1050 1054 1041 trips 0",
+  "hours": 12.508,
+  "cone": [
+   0.17,
+   0.26,
+   -0.22
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "log|high|14|tc_const5|None": {
+  "result": "RESULT h10 cone 04 hours 12.193 cone_bot_mid_top +0.16 +0.25 -0.30 peakS 1053 1056 1042 trips 0",
+  "hours": 12.193,
+  "cone": [
+   0.16,
+   0.25,
+   -0.3
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "log|high|14|tc_const5|1": {
+  "result": "RESULT h10 cone 04 hours 12.062 cone_bot_mid_top +0.17 +0.25 -0.33 peakS 1055 1058 1043 trips 0",
+  "hours": 12.062,
+  "cone": [
+   0.17,
+   0.25,
+   -0.33
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "log|high|15|clean|None": {
+  "result": "RESULT h10 cone 6 hours 12.123 cone_bot_mid_top -5.57 -5.28 -6.51 peakS 1105 1109 1089 trips 4",
+  "hours": 12.123,
+  "cone": [
+   -5.57,
+   -5.28,
+   -6.51
+  ],
+  "trips": 4,
+  "trip_list": [
+   [
+    "0",
+    "4",
+    "G4 drift"
+   ],
+   [
+    "1",
+    "4",
+    "G4 drift"
+   ],
+   [
+    "2",
+    "4",
+    "G4 drift"
+   ]
+  ]
+ },
+ "log|high|15|clean|1": {
+  "result": "RESULT h10 cone 6 hours 11.974 cone_bot_mid_top -5.67 -5.37 -6.62 peakS 1105 1109 1088 trips 4",
+  "hours": 11.974,
+  "cone": [
+   -5.67,
+   -5.37,
+   -6.62
+  ],
+  "trips": 4,
+  "trip_list": [
+   [
+    "0",
+    "4",
+    "G4 drift"
+   ],
+   [
+    "1",
+    "4",
+    "G4 drift"
+   ],
+   [
+    "2",
+    "4",
+    "G4 drift"
+   ]
+  ]
+ },
+ "log|high|15|tc_fall8|None": {
+  "result": "RESULT h10 cone 6 hours 15.623 cone_bot_mid_top -3.19 -2.81 -4.28 peakS 1150 1158 1130 trips 0",
+  "hours": 15.623,
+  "cone": [
+   -3.19,
+   -2.81,
+   -4.28
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "log|high|15|tc_fall8|1": {
+  "result": "RESULT h10 cone 6 hours 13.307 cone_bot_mid_top -4.71 -4.40 -5.58 peakS 1103 1108 1090 trips 4",
+  "hours": 13.307,
+  "cone": [
+   -4.71,
+   -4.4,
+   -5.58
+  ],
+  "trips": 4,
+  "trip_list": [
+   [
+    "0",
+    "4",
+    "G4 drift"
+   ],
+   [
+    "1",
+    "4",
+    "G4 drift"
+   ],
+   [
+    "2",
+    "4",
+    "G4 drift"
+   ]
+  ]
+ },
+ "log|high|15|tc_const5|None": {
+  "result": "RESULT h10 cone 6 hours 15.433 cone_bot_mid_top -1.88 -1.47 -3.12 peakS 1171 1179 1150 trips 0",
+  "hours": 15.433,
+  "cone": [
+   -1.88,
+   -1.47,
+   -3.12
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "log|high|15|tc_const5|1": {
+  "result": "RESULT h10 cone 6 hours 15.470 cone_bot_mid_top -1.72 -1.29 -2.97 peakS 1174 1181 1153 trips 0",
+  "hours": 15.47,
+  "cone": [
+   -1.72,
+   -1.29,
+   -2.97
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "log|high|16|clean|None": {
+  "result": "RESULT h10 cone 10 hours 19.868 cone_bot_mid_top -6.28 -6.14 -8.25 peakS 1173 1175 1151 trips 4",
+  "hours": 19.868,
+  "cone": [
+   -6.28,
+   -6.14,
+   -8.25
+  ],
+  "trips": 4,
+  "trip_list": [
+   [
+    "0",
+    "4",
+    "G4 drift"
+   ],
+   [
+    "1",
+    "4",
+    "G4 drift"
+   ],
+   [
+    "2",
+    "4",
+    "G4 drift"
+   ]
+  ]
+ },
+ "log|high|16|clean|1": {
+  "result": "RESULT h10 cone 10 hours 19.908 cone_bot_mid_top -6.27 -6.13 -8.24 peakS 1173 1175 1151 trips 4",
+  "hours": 19.908,
+  "cone": [
+   -6.27,
+   -6.13,
+   -8.24
+  ],
+  "trips": 4,
+  "trip_list": [
+   [
+    "0",
+    "4",
+    "G4 drift"
+   ],
+   [
+    "1",
+    "4",
+    "G4 drift"
+   ],
+   [
+    "2",
+    "4",
+    "G4 drift"
+   ]
+  ]
+ },
+ "log|high|16|tc_fall8|None": {
+  "result": "RESULT h10 cone 10 hours 18.674 cone_bot_mid_top -6.90 -6.67 -8.81 peakS 1171 1174 1149 trips 4",
+  "hours": 18.674,
+  "cone": [
+   -6.9,
+   -6.67,
+   -8.81
+  ],
+  "trips": 4,
+  "trip_list": [
+   [
+    "0",
+    "4",
+    "G4 drift"
+   ],
+   [
+    "1",
+    "4",
+    "G4 drift"
+   ],
+   [
+    "2",
+    "4",
+    "G4 drift"
+   ]
+  ]
+ },
+ "log|high|16|tc_fall8|1": {
+  "result": "RESULT h10 cone 10 hours 18.589 cone_bot_mid_top -6.90 -6.66 -8.81 peakS 1171 1174 1149 trips 4",
+  "hours": 18.589,
+  "cone": [
+   -6.9,
+   -6.66,
+   -8.81
+  ],
+  "trips": 4,
+  "trip_list": [
+   [
+    "0",
+    "4",
+    "G4 drift"
+   ],
+   [
+    "1",
+    "4",
+    "G4 drift"
+   ],
+   [
+    "2",
+    "4",
+    "G4 drift"
+   ]
+  ]
+ },
+ "log|high|16|tc_const5|None": {
+  "result": "RESULT h10 cone 10 hours 17.640 cone_bot_mid_top -7.50 -7.16 -9.35 peakS 1168 1172 1146 trips 4",
+  "hours": 17.64,
+  "cone": [
+   -7.5,
+   -7.16,
+   -9.35
+  ],
+  "trips": 4,
+  "trip_list": [
+   [
+    "0",
+    "4",
+    "G4 drift"
+   ],
+   [
+    "1",
+    "4",
+    "G4 drift"
+   ],
+   [
+    "2",
+    "4",
+    "G4 drift"
+   ]
+  ]
+ },
+ "log|high|16|tc_const5|1": {
+  "result": "RESULT h10 cone 10 hours 17.389 cone_bot_mid_top -7.71 -7.34 -9.55 peakS 1167 1171 1146 trips 4",
+  "hours": 17.389,
+  "cone": [
+   -7.71,
+   -7.34,
+   -9.55
+  ],
+  "trips": 4,
+  "trip_list": [
+   [
+    "0",
+    "4",
+    "G4 drift"
+   ],
+   [
+    "1",
+    "4",
+    "G4 drift"
+   ],
+   [
+    "2",
+    "4",
+    "G4 drift"
+   ]
+  ]
+ },
+ "log_nomodel|high|14|clean|None": {
+  "result": "RESULT h10 cone 04 hours 20.770 cone_bot_mid_top -0.39 -0.03 -0.44 peakS 1034 1045 1034 trips 0",
+  "hours": 20.77,
+  "cone": [
+   -0.39,
+   -0.03,
+   -0.44
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "log_nomodel|high|14|clean|1": {
+  "result": "RESULT h10 cone 04 hours 21.238 cone_bot_mid_top -0.36 +0.02 -0.39 peakS 1034 1045 1035 trips 0",
+  "hours": 21.238,
+  "cone": [
+   -0.36,
+   0.02,
+   -0.39
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "log_nomodel|high|14|tc_fall8|None": {
+  "result": "RESULT h10 cone 04 hours 17.018 cone_bot_mid_top -0.11 +0.30 -0.10 peakS 1034 1045 1033 trips 0",
+  "hours": 17.018,
+  "cone": [
+   -0.11,
+   0.3,
+   -0.1
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "log_nomodel|high|14|tc_fall8|1": {
+  "result": "RESULT h10 cone 04 hours 18.082 cone_bot_mid_top -0.15 +0.26 -0.16 peakS 1034 1045 1034 trips 0",
+  "hours": 18.082,
+  "cone": [
+   -0.15,
+   0.26,
+   -0.16
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "log_nomodel|high|14|tc_const5|None": {
+  "result": "RESULT h10 cone 04 hours 15.356 cone_bot_mid_top -0.20 +0.20 -0.27 peakS 1034 1044 1031 trips 0",
+  "hours": 15.356,
+  "cone": [
+   -0.2,
+   0.2,
+   -0.27
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "log_nomodel|high|14|tc_const5|1": {
+  "result": "RESULT h10 cone 04 hours 15.968 cone_bot_mid_top -0.19 +0.20 -0.29 peakS 1034 1044 1031 trips 0",
+  "hours": 15.968,
+  "cone": [
+   -0.19,
+   0.2,
+   -0.29
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "log_nomodel|high|15|clean|None": {
+  "result": "RESULT h10 cone 6 hours 17.461 cone_bot_mid_top -5.26 -4.55 -6.08 peakS 1129 1137 1111 trips 0",
+  "hours": 17.461,
+  "cone": [
+   -5.26,
+   -4.55,
+   -6.08
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "log_nomodel|high|15|clean|1": {
+  "result": "RESULT h10 cone 6 hours 18.051 cone_bot_mid_top -5.15 -4.41 -5.92 peakS 1131 1139 1113 trips 0",
+  "hours": 18.051,
+  "cone": [
+   -5.15,
+   -4.41,
+   -5.92
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "log_nomodel|high|15|tc_fall8|None": {
+  "result": "RESULT h10 cone 6 hours 14.924 cone_bot_mid_top -4.07 -3.32 -5.00 peakS 1150 1157 1130 trips 0",
+  "hours": 14.924,
+  "cone": [
+   -4.07,
+   -3.32,
+   -5.0
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "log_nomodel|high|15|tc_fall8|1": {
+  "result": "RESULT h10 cone 6 hours 15.555 cone_bot_mid_top -4.47 -3.64 -5.29 peakS 1145 1154 1126 trips 0",
+  "hours": 15.555,
+  "cone": [
+   -4.47,
+   -3.64,
+   -5.29
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "log_nomodel|high|15|tc_const5|None": {
+  "result": "RESULT h10 cone 6 hours 14.510 cone_bot_mid_top -4.31 -3.56 -5.14 peakS 1144 1151 1125 trips 0",
+  "hours": 14.51,
+  "cone": [
+   -4.31,
+   -3.56,
+   -5.14
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "log_nomodel|high|15|tc_const5|1": {
+  "result": "RESULT h10 cone 6 hours 15.399 cone_bot_mid_top -4.19 -3.49 -5.09 peakS 1145 1152 1126 trips 0",
+  "hours": 15.399,
+  "cone": [
+   -4.19,
+   -3.49,
+   -5.09
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "log_nomodel|high|16|clean|None": {
+  "result": "RESULT h10 cone 10 hours 21.086 cone_bot_mid_top -6.11 -5.98 -8.06 peakS 1173 1175 1151 trips 4",
+  "hours": 21.086,
+  "cone": [
+   -6.11,
+   -5.98,
+   -8.06
+  ],
+  "trips": 4,
+  "trip_list": [
+   [
+    "0",
+    "4",
+    "G4 drift"
+   ],
+   [
+    "1",
+    "4",
+    "G4 drift"
+   ],
+   [
+    "2",
+    "4",
+    "G4 drift"
+   ]
+  ]
+ },
+ "log_nomodel|high|16|clean|1": {
+  "result": "RESULT h10 cone 10 hours 21.139 cone_bot_mid_top -6.10 -5.97 -8.06 peakS 1173 1175 1151 trips 4",
+  "hours": 21.139,
+  "cone": [
+   -6.1,
+   -5.97,
+   -8.06
+  ],
+  "trips": 4,
+  "trip_list": [
+   [
+    "0",
+    "4",
+    "G4 drift"
+   ],
+   [
+    "1",
+    "4",
+    "G4 drift"
+   ],
+   [
+    "2",
+    "4",
+    "G4 drift"
+   ]
+  ]
+ },
+ "log_nomodel|high|16|tc_fall8|None": {
+  "result": "RESULT h10 cone 10 hours 25.897 cone_bot_mid_top -6.82 -5.32 -7.39 peakS 1176 1184 1156 trips 0",
+  "hours": 25.897,
+  "cone": [
+   -6.82,
+   -5.32,
+   -7.39
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "log_nomodel|high|16|tc_fall8|1": {
+  "result": "RESULT h10 cone 10 hours 20.046 cone_bot_mid_top -6.61 -6.41 -8.53 peakS 1172 1174 1150 trips 4",
+  "hours": 20.046,
+  "cone": [
+   -6.61,
+   -6.41,
+   -8.53
+  ],
+  "trips": 4,
+  "trip_list": [
+   [
+    "0",
+    "4",
+    "G4 drift"
+   ],
+   [
+    "1",
+    "4",
+    "G4 drift"
+   ],
+   [
+    "2",
+    "4",
+    "G4 drift"
+   ]
+  ]
+ },
+ "log_nomodel|high|16|tc_const5|None": {
+  "result": "RESULT h10 cone 10 hours 18.311 cone_bot_mid_top -7.57 -7.19 -9.35 peakS 1166 1170 1145 trips 4",
+  "hours": 18.311,
+  "cone": [
+   -7.57,
+   -7.19,
+   -9.35
+  ],
+  "trips": 4,
+  "trip_list": [
+   [
+    "0",
+    "4",
+    "G4 drift"
+   ],
+   [
+    "1",
+    "4",
+    "G4 drift"
+   ],
+   [
+    "2",
+    "4",
+    "G4 drift"
+   ]
+  ]
+ },
+ "log_nomodel|high|16|tc_const5|1": {
+  "result": "RESULT h10 cone 10 hours 18.394 cone_bot_mid_top -7.57 -7.19 -9.35 peakS 1167 1171 1145 trips 4",
+  "hours": 18.394,
+  "cone": [
+   -7.57,
+   -7.19,
+   -9.35
+  ],
+  "trips": 4,
+  "trip_list": [
+   [
+    "0",
+    "4",
+    "G4 drift"
+   ],
+   [
+    "1",
+    "4",
+    "G4 drift"
+   ],
+   [
+    "2",
+    "4",
+    "G4 drift"
+   ]
+  ]
+ },
+ "complete_at|high|14|clean|None": {
+  "result": "RESULT h10 cone 04 hours 17.406 cone_bot_mid_top +0.22 +0.14 -0.11 peakS 1035 1035 1026 trips 0",
+  "hours": 17.406,
+  "cone": [
+   0.22,
+   0.14,
+   -0.11
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "complete_at|high|14|clean|1": {
+  "result": "RESULT h10 cone 04 hours 17.479 cone_bot_mid_top +0.22 +0.14 -0.11 peakS 1034 1035 1026 trips 0",
+  "hours": 17.479,
+  "cone": [
+   0.22,
+   0.14,
+   -0.11
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "complete_at|high|14|tc_fall8|None": {
+  "result": "RESULT h10 cone 04 hours 16.118 cone_bot_mid_top +0.21 +0.12 -0.16 peakS 1039 1040 1030 trips 0",
+  "hours": 16.118,
+  "cone": [
+   0.21,
+   0.12,
+   -0.16
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "complete_at|high|14|tc_fall8|1": {
+  "result": "RESULT h10 cone 04 hours 15.815 cone_bot_mid_top +0.21 +0.11 -0.18 peakS 1040 1040 1030 trips 0",
+  "hours": 15.815,
+  "cone": [
+   0.21,
+   0.11,
+   -0.18
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "complete_at|high|14|tc_const5|None": {
+  "result": "RESULT h10 cone 04 hours 14.132 cone_bot_mid_top +0.20 +0.12 -0.29 peakS 1049 1049 1037 trips 0",
+  "hours": 14.132,
+  "cone": [
+   0.2,
+   0.12,
+   -0.29
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "complete_at|high|14|tc_const5|1": {
+  "result": "RESULT h10 cone 04 hours 13.533 cone_bot_mid_top +0.22 +0.11 -0.34 peakS 1054 1052 1039 trips 0",
+  "hours": 13.533,
+  "cone": [
+   0.22,
+   0.11,
+   -0.34
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "complete_at|high|15|clean|None": {
+  "result": "RESULT h10 cone 6 hours 14.772 cone_bot_mid_top -5.01 -5.04 -6.34 peakS 1120 1124 1101 trips 0",
+  "hours": 14.772,
+  "cone": [
+   -5.01,
+   -5.04,
+   -6.34
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "complete_at|high|15|clean|1": {
+  "result": "RESULT h10 cone 6 hours 14.644 cone_bot_mid_top -5.12 -5.17 -6.45 peakS 1118 1122 1099 trips 0",
+  "hours": 14.644,
+  "cone": [
+   -5.12,
+   -5.17,
+   -6.45
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "complete_at|high|15|tc_fall8|None": {
+  "result": "RESULT h10 cone 6 hours 14.658 cone_bot_mid_top -5.04 -5.04 -6.28 peakS 1115 1120 1097 trips 0",
+  "hours": 14.658,
+  "cone": [
+   -5.04,
+   -5.04,
+   -6.28
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "complete_at|high|15|tc_fall8|1": {
+  "result": "RESULT h10 cone 6 hours 14.661 cone_bot_mid_top -5.00 -5.01 -6.25 peakS 1115 1120 1097 trips 0",
+  "hours": 14.661,
+  "cone": [
+   -5.0,
+   -5.01,
+   -6.25
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "complete_at|high|15|tc_const5|None": {
+  "result": "RESULT h10 cone 6 hours 13.425 cone_bot_mid_top -5.88 -5.94 -7.08 peakS 1101 1101 1083 trips 4",
+  "hours": 13.425,
+  "cone": [
+   -5.88,
+   -5.94,
+   -7.08
+  ],
+  "trips": 4,
+  "trip_list": [
+   [
+    "0",
+    "4",
+    "G4 drift"
+   ],
+   [
+    "1",
+    "4",
+    "G4 drift"
+   ],
+   [
+    "2",
+    "4",
+    "G4 drift"
+   ]
+  ]
+ },
+ "complete_at|high|15|tc_const5|1": {
+  "result": "RESULT h10 cone 6 hours 13.362 cone_bot_mid_top -5.90 -5.96 -7.11 peakS 1101 1101 1083 trips 4",
+  "hours": 13.362,
+  "cone": [
+   -5.9,
+   -5.96,
+   -7.11
+  ],
+  "trips": 4,
+  "trip_list": [
+   [
+    "0",
+    "4",
+    "G4 drift"
+   ],
+   [
+    "1",
+    "4",
+    "G4 drift"
+   ],
+   [
+    "2",
+    "4",
+    "G4 drift"
+   ]
+  ]
+ },
+ "complete_at|high|16|clean|None": {
+  "result": "RESULT h10 cone 10 hours 25.496 cone_bot_mid_top -8.15 -8.30 -10.12 peakS 1149 1153 1128 trips 0",
+  "hours": 25.496,
+  "cone": [
+   -8.15,
+   -8.3,
+   -10.12
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "complete_at|high|16|clean|1": {
+  "result": "RESULT h10 cone 10 hours 25.399 cone_bot_mid_top -8.12 -8.26 -10.09 peakS 1149 1153 1129 trips 0",
+  "hours": 25.399,
+  "cone": [
+   -8.12,
+   -8.26,
+   -10.09
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "complete_at|high|16|tc_fall8|None": {
+  "result": "RESULT h10 cone 10 hours 26.162 cone_bot_mid_top -6.98 -6.99 -8.98 peakS 1167 1174 1145 trips 0",
+  "hours": 26.162,
+  "cone": [
+   -6.98,
+   -6.99,
+   -8.98
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "complete_at|high|16|tc_fall8|1": {
+  "result": "RESULT h10 cone 10 hours 26.060 cone_bot_mid_top -6.98 -6.99 -8.98 peakS 1166 1173 1145 trips 0",
+  "hours": 26.06,
+  "cone": [
+   -6.98,
+   -6.99,
+   -8.98
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "complete_at|high|16|tc_const5|None": {
+  "result": "RESULT h10 cone 10 hours 25.761 cone_bot_mid_top -6.08 -6.07 -8.11 peakS 1173 1177 1151 trips 0",
+  "hours": 25.761,
+  "cone": [
+   -6.08,
+   -6.07,
+   -8.11
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "complete_at|high|16|tc_const5|1": {
+  "result": "RESULT h10 cone 10 hours 25.677 cone_bot_mid_top -6.06 -6.04 -8.08 peakS 1173 1177 1151 trips 0",
+  "hours": 25.677,
+  "cone": [
+   -6.06,
+   -6.04,
+   -8.08
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "today|asrun|14|clean|None": {
+  "result": "RESULT h10 cone 04 hours 16.967 cone_bot_mid_top -4.73 -4.57 -6.07 peakS 935 948 906 trips 0",
+  "hours": 16.967,
+  "cone": [
+   -4.73,
+   -4.57,
+   -6.07
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "today|asrun|14|clean|1": {
+  "result": "RESULT h10 cone 04 hours 16.982 cone_bot_mid_top -4.73 -4.57 -6.07 peakS 935 948 907 trips 0",
+  "hours": 16.982,
+  "cone": [
+   -4.73,
+   -4.57,
+   -6.07
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "today|asrun|14|tc_fall8|None": {
+  "result": "RESULT h10 cone 04 hours 18.131 cone_bot_mid_top -3.85 -3.46 -5.37 peakS 963 977 930 trips 0",
+  "hours": 18.131,
+  "cone": [
+   -3.85,
+   -3.46,
+   -5.37
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "today|asrun|14|tc_fall8|1": {
+  "result": "RESULT h10 cone 04 hours 18.145 cone_bot_mid_top -3.85 -3.46 -5.37 peakS 963 977 930 trips 0",
+  "hours": 18.145,
+  "cone": [
+   -3.85,
+   -3.46,
+   -5.37
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "today|asrun|14|tc_const5|None": {
+  "result": "RESULT h10 cone 04 hours 18.157 cone_bot_mid_top -3.82 -3.41 -5.34 peakS 964 978 931 trips 0",
+  "hours": 18.157,
+  "cone": [
+   -3.82,
+   -3.41,
+   -5.34
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "today|asrun|14|tc_const5|1": {
+  "result": "RESULT h10 cone 04 hours 18.171 cone_bot_mid_top -3.82 -3.42 -5.35 peakS 964 978 931 trips 0",
+  "hours": 18.171,
+  "cone": [
+   -3.82,
+   -3.42,
+   -5.35
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "today|asrun|15|clean|None": {
+  "result": "RESULT h10 cone 6 hours 14.888 cone_bot_mid_top -18.72 -17.88 -21.43 peakS 961 976 929 trips 0",
+  "hours": 14.888,
+  "cone": [
+   -18.72,
+   -17.88,
+   -21.43
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "today|asrun|15|clean|1": {
+  "result": "RESULT h10 cone 6 hours 14.896 cone_bot_mid_top -18.72 -17.89 -21.43 peakS 961 976 929 trips 0",
+  "hours": 14.896,
+  "cone": [
+   -18.72,
+   -17.89,
+   -21.43
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "today|asrun|15|tc_fall8|None": {
+  "result": "RESULT h10 cone 6 hours 14.721 cone_bot_mid_top -19.04 -18.38 -21.71 peakS 954 970 923 trips 0",
+  "hours": 14.721,
+  "cone": [
+   -19.04,
+   -18.38,
+   -21.71
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "today|asrun|15|tc_fall8|1": {
+  "result": "RESULT h10 cone 6 hours 14.729 cone_bot_mid_top -19.04 -18.38 -21.71 peakS 954 970 923 trips 0",
+  "hours": 14.729,
+  "cone": [
+   -19.04,
+   -18.38,
+   -21.71
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "today|asrun|15|tc_const5|None": {
+  "result": "RESULT h10 cone 6 hours 14.888 cone_bot_mid_top -18.72 -17.88 -21.43 peakS 961 976 929 trips 0",
+  "hours": 14.888,
+  "cone": [
+   -18.72,
+   -17.88,
+   -21.43
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "today|asrun|15|tc_const5|1": {
+  "result": "RESULT h10 cone 6 hours 14.896 cone_bot_mid_top -18.72 -17.89 -21.43 peakS 961 976 929 trips 0",
+  "hours": 14.896,
+  "cone": [
+   -18.72,
+   -17.89,
+   -21.43
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "today|asrun|16|clean|None": {
+  "result": "RESULT h10 cone 10 hours 24.952 cone_bot_mid_top -30.90 -30.13 -34.55 peakS 956 972 925 trips 0",
+  "hours": 24.952,
+  "cone": [
+   -30.9,
+   -30.13,
+   -34.55
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "today|asrun|16|clean|1": {
+  "result": "RESULT h10 cone 10 hours 24.950 cone_bot_mid_top -30.90 -30.13 -34.55 peakS 956 972 925 trips 0",
+  "hours": 24.95,
+  "cone": [
+   -30.9,
+   -30.13,
+   -34.55
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "today|asrun|16|tc_fall8|None": {
+  "result": "RESULT h10 cone 10 hours 24.952 cone_bot_mid_top -30.90 -30.13 -34.55 peakS 956 972 925 trips 0",
+  "hours": 24.952,
+  "cone": [
+   -30.9,
+   -30.13,
+   -34.55
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "today|asrun|16|tc_fall8|1": {
+  "result": "RESULT h10 cone 10 hours 24.950 cone_bot_mid_top -30.90 -30.13 -34.55 peakS 956 972 925 trips 0",
+  "hours": 24.95,
+  "cone": [
+   -30.9,
+   -30.13,
+   -34.55
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "today|asrun|16|tc_const5|None": {
+  "result": "RESULT h10 cone 10 hours 24.952 cone_bot_mid_top -30.90 -30.13 -34.55 peakS 956 972 925 trips 0",
+  "hours": 24.952,
+  "cone": [
+   -30.9,
+   -30.13,
+   -34.55
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "today|asrun|16|tc_const5|1": {
+  "result": "RESULT h10 cone 10 hours 24.950 cone_bot_mid_top -30.90 -30.13 -34.55 peakS 956 972 925 trips 0",
+  "hours": 24.95,
+  "cone": [
+   -30.9,
+   -30.13,
+   -34.55
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "log|asrun|14|clean|None": {
+  "result": "RESULT h10 cone 04 hours 17.159 cone_bot_mid_top -5.00 -4.88 -6.35 peakS 931 940 903 trips 0",
+  "hours": 17.159,
+  "cone": [
+   -5.0,
+   -4.88,
+   -6.35
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "log|asrun|14|clean|1": {
+  "result": "RESULT h10 cone 04 hours 17.113 cone_bot_mid_top -5.01 -4.90 -6.36 peakS 931 939 902 trips 0",
+  "hours": 17.113,
+  "cone": [
+   -5.01,
+   -4.9,
+   -6.36
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "log|asrun|14|tc_fall8|None": {
+  "result": "RESULT h10 cone 04 hours 17.159 cone_bot_mid_top -5.00 -4.88 -6.35 peakS 931 940 903 trips 0",
+  "hours": 17.159,
+  "cone": [
+   -5.0,
+   -4.88,
+   -6.35
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "log|asrun|14|tc_fall8|1": {
+  "result": "RESULT h10 cone 04 hours 17.113 cone_bot_mid_top -5.01 -4.90 -6.36 peakS 931 939 902 trips 0",
+  "hours": 17.113,
+  "cone": [
+   -5.01,
+   -4.9,
+   -6.36
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "log|asrun|14|tc_const5|None": {
+  "result": "RESULT h10 cone 04 hours 17.159 cone_bot_mid_top -5.00 -4.88 -6.35 peakS 931 940 903 trips 0",
+  "hours": 17.159,
+  "cone": [
+   -5.0,
+   -4.88,
+   -6.35
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "log|asrun|14|tc_const5|1": {
+  "result": "RESULT h10 cone 04 hours 17.113 cone_bot_mid_top -5.01 -4.90 -6.36 peakS 931 939 902 trips 0",
+  "hours": 17.113,
+  "cone": [
+   -5.01,
+   -4.9,
+   -6.36
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "log|asrun|15|clean|None": {
+  "result": "RESULT h10 cone 6 hours 14.270 cone_bot_mid_top -20.24 -20.06 -22.86 peakS 933 943 904 trips 0",
+  "hours": 14.27,
+  "cone": [
+   -20.24,
+   -20.06,
+   -22.86
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "log|asrun|15|clean|1": {
+  "result": "RESULT h10 cone 6 hours 14.272 cone_bot_mid_top -20.23 -20.07 -22.85 peakS 932 942 903 trips 0",
+  "hours": 14.272,
+  "cone": [
+   -20.23,
+   -20.07,
+   -22.85
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "log|asrun|15|tc_fall8|None": {
+  "result": "RESULT h10 cone 6 hours 14.603 cone_bot_mid_top -19.81 -19.47 -22.50 peakS 942 952 911 trips 0",
+  "hours": 14.603,
+  "cone": [
+   -19.81,
+   -19.47,
+   -22.5
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "log|asrun|15|tc_fall8|1": {
+  "result": "RESULT h10 cone 6 hours 14.605 cone_bot_mid_top -19.82 -19.50 -22.50 peakS 941 950 911 trips 0",
+  "hours": 14.605,
+  "cone": [
+   -19.82,
+   -19.5,
+   -22.5
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "log|asrun|15|tc_const5|None": {
+  "result": "RESULT h10 cone 6 hours 14.436 cone_bot_mid_top -20.04 -19.77 -22.69 peakS 937 947 908 trips 0",
+  "hours": 14.436,
+  "cone": [
+   -20.04,
+   -19.77,
+   -22.69
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "log|asrun|15|tc_const5|1": {
+  "result": "RESULT h10 cone 6 hours 14.272 cone_bot_mid_top -20.23 -20.07 -22.85 peakS 932 942 903 trips 0",
+  "hours": 14.272,
+  "cone": [
+   -20.23,
+   -20.07,
+   -22.85
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "log|asrun|16|clean|None": {
+  "result": "RESULT h10 cone 10 hours 24.467 cone_bot_mid_top -32.13 -32.17 -35.74 peakS 928 940 900 trips 0",
+  "hours": 24.467,
+  "cone": [
+   -32.13,
+   -32.17,
+   -35.74
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "log|asrun|16|clean|1": {
+  "result": "RESULT h10 cone 10 hours 24.471 cone_bot_mid_top -32.16 -32.20 -35.77 peakS 928 940 900 trips 0",
+  "hours": 24.471,
+  "cone": [
+   -32.16,
+   -32.2,
+   -35.77
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "log|asrun|16|tc_fall8|None": {
+  "result": "RESULT h10 cone 10 hours 24.467 cone_bot_mid_top -32.13 -32.17 -35.74 peakS 928 940 900 trips 0",
+  "hours": 24.467,
+  "cone": [
+   -32.13,
+   -32.17,
+   -35.74
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "log|asrun|16|tc_fall8|1": {
+  "result": "RESULT h10 cone 10 hours 24.471 cone_bot_mid_top -32.16 -32.20 -35.77 peakS 928 940 900 trips 0",
+  "hours": 24.471,
+  "cone": [
+   -32.16,
+   -32.2,
+   -35.77
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "log|asrun|16|tc_const5|None": {
+  "result": "RESULT h10 cone 10 hours 24.467 cone_bot_mid_top -32.13 -32.17 -35.74 peakS 928 940 900 trips 0",
+  "hours": 24.467,
+  "cone": [
+   -32.13,
+   -32.17,
+   -35.74
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "log|asrun|16|tc_const5|1": {
+  "result": "RESULT h10 cone 10 hours 24.471 cone_bot_mid_top -32.16 -32.20 -35.77 peakS 928 940 900 trips 0",
+  "hours": 24.471,
+  "cone": [
+   -32.16,
+   -32.2,
+   -35.77
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "log_nomodel|asrun|14|clean|None": {
+  "result": "RESULT h10 cone 04 hours 18.395 cone_bot_mid_top -7.62 -6.77 -8.08 peakS 896 910 877 trips 0",
+  "hours": 18.395,
+  "cone": [
+   -7.62,
+   -6.77,
+   -8.08
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "log_nomodel|asrun|14|clean|1": {
+  "result": "RESULT h10 cone 04 hours 17.316 cone_bot_mid_top -6.79 -5.88 -7.16 peakS 909 922 888 trips 0",
+  "hours": 17.316,
+  "cone": [
+   -6.79,
+   -5.88,
+   -7.16
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "log_nomodel|asrun|14|tc_fall8|None": {
+  "result": "RESULT h10 cone 04 hours 18.395 cone_bot_mid_top -7.62 -6.77 -8.08 peakS 896 910 877 trips 0",
+  "hours": 18.395,
+  "cone": [
+   -7.62,
+   -6.77,
+   -8.08
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "log_nomodel|asrun|14|tc_fall8|1": {
+  "result": "RESULT h10 cone 04 hours 17.316 cone_bot_mid_top -6.79 -5.88 -7.16 peakS 909 922 888 trips 0",
+  "hours": 17.316,
+  "cone": [
+   -6.79,
+   -5.88,
+   -7.16
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "log_nomodel|asrun|14|tc_const5|None": {
+  "result": "RESULT h10 cone 04 hours 18.395 cone_bot_mid_top -7.62 -6.77 -8.08 peakS 896 910 877 trips 0",
+  "hours": 18.395,
+  "cone": [
+   -7.62,
+   -6.77,
+   -8.08
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "log_nomodel|asrun|14|tc_const5|1": {
+  "result": "RESULT h10 cone 04 hours 17.316 cone_bot_mid_top -6.79 -5.88 -7.16 peakS 909 922 888 trips 0",
+  "hours": 17.316,
+  "cone": [
+   -6.79,
+   -5.88,
+   -7.16
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "log_nomodel|asrun|15|clean|None": {
+  "result": "RESULT h10 cone 6 hours 15.009 cone_bot_mid_top -25.46 -23.36 -25.68 peakS 896 915 880 trips 0",
+  "hours": 15.009,
+  "cone": [
+   -25.46,
+   -23.36,
+   -25.68
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "log_nomodel|asrun|15|clean|1": {
+  "result": "RESULT h10 cone 6 hours 14.365 cone_bot_mid_top -24.65 -22.57 -24.88 peakS 899 916 882 trips 0",
+  "hours": 14.365,
+  "cone": [
+   -24.65,
+   -22.57,
+   -24.88
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "log_nomodel|asrun|15|tc_fall8|None": {
+  "result": "RESULT h10 cone 6 hours 15.009 cone_bot_mid_top -25.46 -23.36 -25.68 peakS 896 915 880 trips 0",
+  "hours": 15.009,
+  "cone": [
+   -25.46,
+   -23.36,
+   -25.68
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "log_nomodel|asrun|15|tc_fall8|1": {
+  "result": "RESULT h10 cone 6 hours 14.365 cone_bot_mid_top -24.65 -22.57 -24.88 peakS 899 916 882 trips 0",
+  "hours": 14.365,
+  "cone": [
+   -24.65,
+   -22.57,
+   -24.88
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "log_nomodel|asrun|15|tc_const5|None": {
+  "result": "RESULT h10 cone 6 hours 15.009 cone_bot_mid_top -25.46 -23.36 -25.68 peakS 896 915 880 trips 0",
+  "hours": 15.009,
+  "cone": [
+   -25.46,
+   -23.36,
+   -25.68
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "log_nomodel|asrun|15|tc_const5|1": {
+  "result": "RESULT h10 cone 6 hours 14.365 cone_bot_mid_top -24.65 -22.57 -24.88 peakS 899 916 882 trips 0",
+  "hours": 14.365,
+  "cone": [
+   -24.65,
+   -22.57,
+   -24.88
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "log_nomodel|asrun|16|clean|None": {
+  "result": "RESULT h10 cone 10 hours 24.080 cone_bot_mid_top -31.75 -31.73 -35.34 peakS 923 929 895 trips 0",
+  "hours": 24.08,
+  "cone": [
+   -31.75,
+   -31.73,
+   -35.34
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "log_nomodel|asrun|16|clean|1": {
+  "result": "RESULT h10 cone 10 hours 24.119 cone_bot_mid_top -31.83 -31.84 -35.43 peakS 923 929 895 trips 0",
+  "hours": 24.119,
+  "cone": [
+   -31.83,
+   -31.84,
+   -35.43
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "log_nomodel|asrun|16|tc_fall8|None": {
+  "result": "RESULT h10 cone 10 hours 24.080 cone_bot_mid_top -31.75 -31.73 -35.34 peakS 923 929 895 trips 0",
+  "hours": 24.08,
+  "cone": [
+   -31.75,
+   -31.73,
+   -35.34
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "log_nomodel|asrun|16|tc_fall8|1": {
+  "result": "RESULT h10 cone 10 hours 24.119 cone_bot_mid_top -31.83 -31.84 -35.43 peakS 923 929 895 trips 0",
+  "hours": 24.119,
+  "cone": [
+   -31.83,
+   -31.84,
+   -35.43
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "log_nomodel|asrun|16|tc_const5|None": {
+  "result": "RESULT h10 cone 10 hours 24.080 cone_bot_mid_top -31.75 -31.73 -35.34 peakS 923 929 895 trips 0",
+  "hours": 24.08,
+  "cone": [
+   -31.75,
+   -31.73,
+   -35.34
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "log_nomodel|asrun|16|tc_const5|1": {
+  "result": "RESULT h10 cone 10 hours 24.119 cone_bot_mid_top -31.83 -31.84 -35.43 peakS 923 929 895 trips 0",
+  "hours": 24.119,
+  "cone": [
+   -31.83,
+   -31.84,
+   -35.43
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "complete_at|asrun|14|clean|None": {
+  "result": "RESULT h10 cone 04 hours 17.123 cone_bot_mid_top -6.06 -6.16 -7.43 peakS 911 917 885 trips 0",
+  "hours": 17.123,
+  "cone": [
+   -6.06,
+   -6.16,
+   -7.43
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "complete_at|asrun|14|clean|1": {
+  "result": "RESULT h10 cone 04 hours 17.122 cone_bot_mid_top -6.07 -6.20 -7.44 peakS 910 917 884 trips 0",
+  "hours": 17.122,
+  "cone": [
+   -6.07,
+   -6.2,
+   -7.44
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "complete_at|asrun|14|tc_fall8|None": {
+  "result": "RESULT h10 cone 04 hours 17.123 cone_bot_mid_top -6.06 -6.16 -7.43 peakS 911 917 885 trips 0",
+  "hours": 17.123,
+  "cone": [
+   -6.06,
+   -6.16,
+   -7.43
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "complete_at|asrun|14|tc_fall8|1": {
+  "result": "RESULT h10 cone 04 hours 17.122 cone_bot_mid_top -6.07 -6.20 -7.44 peakS 910 917 884 trips 0",
+  "hours": 17.122,
+  "cone": [
+   -6.07,
+   -6.2,
+   -7.44
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "complete_at|asrun|14|tc_const5|None": {
+  "result": "RESULT h10 cone 04 hours 17.123 cone_bot_mid_top -6.06 -6.16 -7.43 peakS 911 917 885 trips 0",
+  "hours": 17.123,
+  "cone": [
+   -6.06,
+   -6.16,
+   -7.43
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "complete_at|asrun|14|tc_const5|1": {
+  "result": "RESULT h10 cone 04 hours 17.122 cone_bot_mid_top -6.07 -6.20 -7.44 peakS 910 917 884 trips 0",
+  "hours": 17.122,
+  "cone": [
+   -6.07,
+   -6.2,
+   -7.44
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "complete_at|asrun|15|clean|None": {
+  "result": "RESULT h10 cone 6 hours 14.315 cone_bot_mid_top -22.41 -22.82 -25.08 peakS 910 916 883 trips 0",
+  "hours": 14.315,
+  "cone": [
+   -22.41,
+   -22.82,
+   -25.08
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "complete_at|asrun|15|clean|1": {
+  "result": "RESULT h10 cone 6 hours 14.318 cone_bot_mid_top -22.37 -22.78 -25.04 peakS 910 915 883 trips 0",
+  "hours": 14.318,
+  "cone": [
+   -22.37,
+   -22.78,
+   -25.04
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "complete_at|asrun|15|tc_fall8|None": {
+  "result": "RESULT h10 cone 6 hours 14.315 cone_bot_mid_top -22.41 -22.82 -25.08 peakS 910 916 883 trips 0",
+  "hours": 14.315,
+  "cone": [
+   -22.41,
+   -22.82,
+   -25.08
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "complete_at|asrun|15|tc_fall8|1": {
+  "result": "RESULT h10 cone 6 hours 14.318 cone_bot_mid_top -22.37 -22.78 -25.04 peakS 910 915 883 trips 0",
+  "hours": 14.318,
+  "cone": [
+   -22.37,
+   -22.78,
+   -25.04
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "complete_at|asrun|15|tc_const5|None": {
+  "result": "RESULT h10 cone 6 hours 14.315 cone_bot_mid_top -22.41 -22.82 -25.08 peakS 910 916 883 trips 0",
+  "hours": 14.315,
+  "cone": [
+   -22.41,
+   -22.82,
+   -25.08
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "complete_at|asrun|15|tc_const5|1": {
+  "result": "RESULT h10 cone 6 hours 14.318 cone_bot_mid_top -22.37 -22.78 -25.04 peakS 910 915 883 trips 0",
+  "hours": 14.318,
+  "cone": [
+   -22.37,
+   -22.78,
+   -25.04
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "complete_at|asrun|16|clean|None": {
+  "result": "RESULT h10 cone 10 hours 24.399 cone_bot_mid_top -34.70 -35.45 -38.40 peakS 911 920 884 trips 0",
+  "hours": 24.399,
+  "cone": [
+   -34.7,
+   -35.45,
+   -38.4
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "complete_at|asrun|16|clean|1": {
+  "result": "RESULT h10 cone 10 hours 24.433 cone_bot_mid_top -34.70 -35.44 -38.39 peakS 911 920 885 trips 0",
+  "hours": 24.433,
+  "cone": [
+   -34.7,
+   -35.44,
+   -38.39
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "complete_at|asrun|16|tc_fall8|None": {
+  "result": "RESULT h10 cone 10 hours 24.399 cone_bot_mid_top -34.70 -35.45 -38.40 peakS 911 920 884 trips 0",
+  "hours": 24.399,
+  "cone": [
+   -34.7,
+   -35.45,
+   -38.4
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "complete_at|asrun|16|tc_fall8|1": {
+  "result": "RESULT h10 cone 10 hours 24.433 cone_bot_mid_top -34.70 -35.44 -38.39 peakS 911 920 885 trips 0",
+  "hours": 24.433,
+  "cone": [
+   -34.7,
+   -35.44,
+   -38.39
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "complete_at|asrun|16|tc_const5|None": {
+  "result": "RESULT h10 cone 10 hours 24.399 cone_bot_mid_top -34.70 -35.45 -38.40 peakS 911 920 884 trips 0",
+  "hours": 24.399,
+  "cone": [
+   -34.7,
+   -35.45,
+   -38.4
+  ],
+  "trips": 0,
+  "trip_list": []
+ },
+ "complete_at|asrun|16|tc_const5|1": {
+  "result": "RESULT h10 cone 10 hours 24.433 cone_bot_mid_top -34.70 -35.44 -38.39 peakS 911 920 885 trips 0",
+  "hours": 24.433,
+  "cone": [
+   -34.7,
+   -35.44,
+   -38.39
+  ],
+  "trips": 0,
+  "trip_list": []
+ }
+}
