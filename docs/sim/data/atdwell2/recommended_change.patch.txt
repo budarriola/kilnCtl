@@ -1,0 +1,99 @@
+diff --git a/firmware/KilnFW/App/drivers/control/autotune_engine_allzones.c b/firmware/KilnFW/App/drivers/control/autotune_engine_allzones.c
+index e093bcb3a..e99317895 100644
+--- a/firmware/KilnFW/App/drivers/control/autotune_engine_allzones.c
++++ b/firmware/KilnFW/App/drivers/control/autotune_engine_allzones.c
+@@ -1340,6 +1340,7 @@ static AZ_NOINLINE bool az_dwell_fit_step(az_ws_t *w)
+     az_ws_dwell_fit_one(w, k);
+     ESP_LOGI(AT_TAG, "all-zones dwell fit slot %u: %u samples in %u ms", (unsigned)k, (unsigned)w->dwell_n, (unsigned)at_ticks_to_ms(xTaskGetTickCount() - t0));
+     if (w->dwell_pending == 0u) {
++        (void)az_ws_dwell_second_chance(w);                 /* ATDWELL2 A: after 120 min a zone today's rule fails may pass on the last 60 min; all-or-nothing */
+         const bool soaked = az_ws_dwell_soaked(w);          /* every zone converged: the dwell may stop early */
+         const bool accepted = az_ws_dwell_acceptable(w);    /* ATHEADROOM P2: stationary is enough for the run to count as soaked at the end */
+         if (w->cap_fin) {
+diff --git a/firmware/KilnFW/App/drivers/control/autotune_engine_allzones_fit.c b/firmware/KilnFW/App/drivers/control/autotune_engine_allzones_fit.c
+index c54eb2b5b..a0f9f436e 100644
+--- a/firmware/KilnFW/App/drivers/control/autotune_engine_allzones_fit.c
++++ b/firmware/KilnFW/App/drivers/control/autotune_engine_allzones_fit.c
+@@ -833,10 +833,16 @@ int az_dwell_conv_lag(double tau_s, int n)
+ }
+ 
+ AZF_NOINLINE void az_ws_dwell_fit_one(az_ws_t *w, uint8_t k)
++{
++    az_ws_dwell_fit_range(w, k, 0u, w->dwell_n);
++}
++
++/* The stop rule's fit, stationarity and convergence tests on dwell_u[k][from .. from + n). */
++AZF_NOINLINE void az_ws_dwell_fit_range(az_ws_t *w, uint8_t k, uint16_t from, uint16_t nn)
+ {
+     AZ_OUTSIDE_LOCK("dwell fit");
+-    const int n = (int)w->dwell_n;
+-    for (int j = 0; j < n; j++) w->dwd[j] = (double)w->dwell_u[k][j];
++    const int n = (int)nn;
++    for (int j = 0; j < n; j++) w->dwd[j] = (double)w->dwell_u[k][from + j];
+     const double *pu = w->dwd;
+     const bool ok = aaz_dwell_balance(&pu, 1, n, (double)AAZ_GB_SAMPLE_S, (double)w->t_test_c, (double)w->t_amb_c, NULL, (double)w->hold_tau_s, &w->dz);
+     w->dz_ok[k] = ok;
+@@ -864,6 +870,40 @@ AZF_NOINLINE void az_ws_dwell_fit_one(az_ws_t *w, uint8_t k)
+     }
+ }
+ 
++/* ATDWELL2 candidate A, in plain words. Today's rule is tried first and is unchanged. Only when it fails and the dwell is at least 120 min old, every zone it fails for gets the same
++ * fit, stationarity and convergence tests on the LAST 60 min of its duties alone (a disturbance early in the dwell then no longer spoils the whole history). A zone takes the window's
++ * fit only if the trend floor holds: the mean of the last S min against the mean of the S min before it (S = 0.3 x the checkpoint tau, 15 min to 30 min), carried over 2 more hours,
++ * stays under 3 % of the window mean (a kiln still creeping is not called soaked). The second chance is all-or-nothing: unless every zone passes by one of the two routes the zones'
++ * per-zone state is restored exactly, so the run can only stop earlier than today, never later, and an accepted run is never turned into a refused one. */
++AZF_NOINLINE bool az_ws_dwell_second_chance(az_ws_t *w)
++{
++    const unsigned n = w->dwell_n, wn = AZ_DWELL_SECOND_WIN_SAMPLES;
++    if (w->cap_fin || n < AZ_DWELL_SECOND_MIN_SAMPLES || n < 2u * wn || az_ws_dwell_soaked(w)) return false;
++    double s = 0.3 * (double)w->hold_tau_s / (double)AAZ_GB_SAMPLE_S;
++    if (s < 90.0) s = 90.0;
++    if (s > (double)(wn / 2u)) s = (double)(wn / 2u);
++    const unsigned sn = (unsigned)s;
++    struct { bool ok, soaked, conv; double uinf, wmean; } full[AAZ_MAX_ZONES];
++    bool all = true;
++    for (uint8_t k = 0; k < w->nz; k++) full[k].ok = w->dz_ok[k], full[k].soaked = w->dz_soaked[k], full[k].conv = w->dz_conv[k], full[k].uinf = w->dz_uinf[k], full[k].wmean = w->dz_wmean[k];
++    for (uint8_t k = 0; k < w->nz && all; k++) {
++        if (full[k].ok && full[k].soaked && full[k].conv) continue;
++        double m1 = 0.0, m2 = 0.0;
++        for (unsigned j = 0; j < sn; j++) m2 += (double)w->dwell_u[k][n - 1u - j], m1 += (double)w->dwell_u[k][n - 1u - sn - j];
++        m1 /= (double)sn, m2 /= (double)sn;
++        const double extrap = (m2 - m1) / ((double)sn * (double)AAZ_GB_SAMPLE_S) * 7200.0;
++        const bool floor_ok = m2 > 0.0 && fabs(extrap) <= AZ_DWELL_SECOND_TREND_FRAC * m2;
++        az_ws_dwell_fit_range(w, k, (uint16_t)(n - wn), (uint16_t)wn);
++        if (!(floor_ok && w->dz_ok[k] && w->dz_soaked[k] && w->dz_conv[k])) all = false;
++    }
++    if (!all) {
++        for (uint8_t k = 0; k < w->nz; k++) w->dz_ok[k] = full[k].ok, w->dz_soaked[k] = full[k].soaked, w->dz_conv[k] = full[k].conv, w->dz_uinf[k] = full[k].uinf, w->dz_wmean[k] = full[k].wmean;
++        return false;
++    }
++    for (uint8_t k = 0; k < w->nz; k++) if (full[k].ok && full[k].soaked && full[k].conv) w->dz_ok[k] = true, w->dz_soaked[k] = true, w->dz_conv[k] = true, w->dz_uinf[k] = full[k].uinf, w->dz_wmean[k] = full[k].wmean; /* today's route kept for the zones that passed it */
++    return true;
++}
++
+ bool az_ws_dwell_soaked(const az_ws_t *w)
+ {
+     for (uint8_t k = 0; k < w->nz; k++) {
+diff --git a/firmware/KilnFW/App/drivers/control/autotune_engine_internal.h b/firmware/KilnFW/App/drivers/control/autotune_engine_internal.h
+index edf400a14..ca5e69a6f 100644
+--- a/firmware/KilnFW/App/drivers/control/autotune_engine_internal.h
++++ b/firmware/KilnFW/App/drivers/control/autotune_engine_internal.h
+@@ -1234,6 +1234,9 @@ float autotune_az_ramp_rate_c_per_hr(float max_ramp_c_per_hr);
+ #define AZ_PLAN_ABOVE_CP_C 50.0f             /* atplan: the planned level is at least this far above the checkpoint temperature (no cooling down to it) */
+ #define AZ_DWELL_CHECK_SAMPLES 60u           /* stop rule checked every 10 min after the minimum */
+ #define AZ_DWELL_N 1440u                     /* 4 h maximum: the dwell store */
++#define AZ_DWELL_SECOND_MIN_SAMPLES 720u     /* ATDWELL2 candidate A: from 120 min of dwell a failing stop rule gets a second chance on the last window only */
++#define AZ_DWELL_SECOND_WIN_SAMPLES 360u     /* the second chance's window: the last 60 min */
++#define AZ_DWELL_SECOND_TREND_FRAC 0.03      /* the second chance is refused when the window's trend, carried over 2 more hours, exceeds this fraction of the window mean */
+ #define AZ_DWELL_CONV_TAU_FRAC 0.1           /* E3v: the lag grows with the fitted tau: max(AZ_DWELL_CONV_LAG, 0.1 tau), at most half the dwell */
+ int az_dwell_conv_lag(double tau_s, int n);   /* samples; pure, for the host tests */
+ #define AZ_DWELL_CONV_LAG 60                 /* u_inf of the first n - 10 min against all n, 2 % (aaz_exp_fit_converged) */
+@@ -1548,6 +1551,8 @@ bool  az_ws_pinned_low_above_band(const az_ws_t *w, float t_c, uint8_t *zone_out
+ void  az_ws_dwell_add(az_ws_t *w);
+ /* One zone's dwell fit (aaz_dwell_balance on that zone alone, stationarity with the checkpoint tau floor, u_inf convergence). */
+ void  az_ws_dwell_fit_one(az_ws_t *w, uint8_t slot);
++void  az_ws_dwell_fit_range(az_ws_t *w, uint8_t slot, uint16_t from, uint16_t n);
++bool  az_ws_dwell_second_chance(az_ws_t *w);
+ /* True when the stop rule is met: every zone fitted, stationary and converged. */
+ bool  az_ws_dwell_soaked(const az_ws_t *w);
+ bool  az_ws_dwell_acceptable(const az_ws_t *w);

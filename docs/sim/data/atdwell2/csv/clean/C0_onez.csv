@@ -1,0 +1,13 @@
+state,flags,end_h,dwell_min,reason,kind0,K0,tau0,L0,Kp0,Ti0,at_trips,cand,bracket,seed,level,atd2_used,early,c04_h,c04_bot,c04_mid,c04_top,c04_trips,c6_h,c6_bot,c6_mid,c6_top,c6_trips,c10_h,c10_bot,c10_mid,c10_top,c10_trips
+DONE,5010C,12.71,90.0,relay measured: four settled cycles (cap suppressed 0),2,1566,17558,608,0.0150,5267,0,C0,onez,0,default,0,0,10.805,-0.01,+0.00,+0.00,0,10.607,+0.25,+0.00,+0.00,0,16.601,+0.49,+0.00,+0.00,0
+DONE,5010C,14.53,90.0,relay measured: four settled cycles (cap suppressed 0),2,1446,16314,608,0.0160,4894,0,C0,onez,0,cone6,0,0,10.678,-0.01,+0.00,+0.00,0,10.356,+0.06,+0.00,+0.00,0,16.405,+0.61,+0.00,+0.00,0
+DONE,5010C,13.28,90.0,relay measured: four settled cycles (cap suppressed 0),2,1538,17542,695,0.0148,5263,0,C0,onez,1,default,0,0,11.026,+0.01,+0.00,+0.00,0,10.855,+0.37,+0.00,+0.00,0,17.220,+0.56,+0.00,+0.00,0
+DONE,5010C,14.86,90.0,relay measured: four settled cycles (cap suppressed 0),2,1424,16771,695,0.0158,5031,0,C0,onez,1,cone6,0,0,10.809,-0.01,+0.00,+0.00,0,10.674,+0.17,+0.00,+0.00,0,17.016,+0.82,+0.00,+0.00,0
+DONE,50508,11.47,90.0,relay measured: four settled cycles (cap suppressed 0),2,1556,18525,675,0.0149,5558,0,C0,onez,2,default,0,0,10.851,+0.01,+0.00,+0.00,0,10.485,+0.07,+0.00,+0.00,0,16.754,+0.55,+0.00,+0.00,0
+DONE,5010C,14.51,90.0,relay measured: four settled cycles (cap suppressed 0),2,1441,16460,675,0.0157,4938,0,C0,onez,2,cone6,0,0,10.809,-0.01,+0.00,+0.00,0,10.407,+0.10,+0.00,+0.00,0,16.541,+0.65,+0.00,+0.00,0
+DONE,5010C,12.79,90.0,relay measured: four settled cycles (cap suppressed 0),2,1557,17424,682,0.0147,5227,0,C0,onez,3,default,0,0,10.879,+0.01,+0.00,+0.00,0,10.606,+0.31,+0.00,+0.00,0,16.601,+0.48,+0.00,+0.00,0
+DONE,5010C,14.76,90.0,relay measured: four settled cycles (cap suppressed 0),2,1439,17045,682,0.0158,5114,0,C0,onez,3,cone6,0,0,10.862,-0.01,+0.00,+0.00,0,10.456,+0.11,+0.00,+0.00,0,16.601,+0.69,+0.00,+0.00,0
+DONE,50508,12.86,90.0,relay measured: four settled cycles (cap suppressed 0),2,1596,17953,665,0.0145,5386,0,C0,onez,4,default,0,0,10.737,-0.00,+0.00,+0.00,0,10.208,+0.00,+0.00,+0.00,0,16.254,+0.46,+0.00,+0.00,0
+DONE,5010C,14.41,90.0,relay measured: four settled cycles (cap suppressed 0),2,1475,16886,665,0.0155,5066,0,C0,onez,4,cone6,0,0,10.781,-0.01,+0.00,+0.00,0,10.171,+0.00,+0.00,+0.00,0,16.156,+0.43,+0.00,+0.00,0
+DONE,5010C,12.8,100.0,relay measured: four settled cycles (cap suppressed 0),2,1591,17379,676,0.0144,5214,0,C0,onez,5,default,0,0,10.797,-0.00,+0.00,+0.00,0,10.416,+0.02,+0.00,+0.00,0,16.255,+0.57,+0.00,+0.00,0
+DONE,5010C,14.46,90.0,relay measured: four settled cycles (cap suppressed 0),2,1472,16369,676,0.0153,4911,0,C0,onez,5,cone6,0,0,10.846,-0.01,+0.00,+0.00,0,10.182,+0.01,+0.00,+0.00,0,16.037,+0.43,+0.00,+0.00,0

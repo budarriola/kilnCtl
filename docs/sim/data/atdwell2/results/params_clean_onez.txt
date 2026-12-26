@@ -1,0 +1,4 @@
+A120_60 onez default n=6 | z0: K +0.0 tau +0.0 L +0.0 Kp +0.0 Ti +0.0
+A120_60 onez cone6 n=6 | z0: K +0.0 tau +0.0 L +0.0 Kp +0.0 Ti +0.0
+B45 onez default n=6 | z0: K -0.1 tau -0.1 L +0.0 Kp -0.0 Ti -0.1
+B45 onez cone6 n=6 | z0: K -0.4 tau -0.4 L +0.0 Kp +0.2 Ti -0.4
