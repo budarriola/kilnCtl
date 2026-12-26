@@ -126,7 +126,7 @@ The stalled-ramp end replay (`data/nocthot/results/stallend_replay_C6_run_rows.j
 
 ## 6. Not covered
 
-- Everything is simulated, the plant above 954 C is extrapolated and the sim is about 3 x too fast against the kiln (`project_real_kiln_measured_2026_12_19`); the near-ceiling climb rates (0.13 to 0.19 C/min) are those of the extrapolated part. Needs a real slow-kiln check before it ships.
+- Everything is simulated, the plant above 954 C is extrapolated while below that `ownerkiln2` follows the real log within 5 C RMS; the near-ceiling climb rates (0.13 to 0.19 C/min) are those of the extrapolated part. Needs a real slow-kiln check before it ships.
 - The stalled-ramp end of the other package was replayed on the trace, not run; so the end state of the "runs on" rows and the cone at that end are not measured (cone at 60 h is). With no such end the dead-zone rows would run to the 60 h limit.
 - The shared-sensor case is the harness's "executor refuses to attribute" model, not a summed sensor with relay-edge attribution.
 - Guard 3 (finding c) is not changed; whether the other agent's no-model rows share the cause is not measured here.
