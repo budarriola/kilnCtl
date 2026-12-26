@@ -514,6 +514,17 @@ void run_test_ui_page_home_graph(void)
                    "fallback path ignores any_zone_sustained entirely (older board never sets it)");
     }
 
+    TEST_SECTION("ui_page_home_graph: finish_short_text");
+    {
+        char b[96];
+        TEST_CHECK(ui_page_home_finish_short_text(true, true, b, sizeof(b)) > 0 && strstr(b, "Finished short") != NULL && strstr(b, "heat is off") != NULL && strlen(b) <= 60, "DONE and finish_short: the short notice, at most 60 chars");
+        TEST_CHECK(ui_page_home_finish_short_text(true, false, b, sizeof(b)) == 0 && b[0] == '\0', "DONE without finish_short: nothing");
+        TEST_CHECK(ui_page_home_finish_short_text(false, true, b, sizeof(b)) == 0, "a run that is not DONE (finish_short only set when it ended): nothing");
+        TEST_CHECK(ui_page_home_finish_short_text(true, true, NULL, 0) == 0, "no buffer: nothing");
+        (void)ui_page_home_finish_short_text(true, true, b, sizeof(b));
+        TEST_CHECK(strstr(b, "autotune") == NULL, "the text carries no autotune word");
+    }
+
     TEST_SECTION("ui_page_home_graph: pause_reason_text");
     {
         char b[96];

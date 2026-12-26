@@ -2778,7 +2778,7 @@ static void g4c_setup(thermal_guard_state_t *gs, int zones, bool sensor, thermal
         s_exec.zones[zi].rt_active = false;
         s_exec.zones[zi].faulted = false;
         s_exec.zones[zi].actual_valid = true;
-        s_exec.zones[zi].actual_c = zi == 0 ? 1020.0f : 1010.0f;
+        s_exec.zones[zi].actual_c = s_exec.zones[zi].actual_cal_c = zi == 0 ? 1020.0f : 1010.0f;
         g4c_fill(zi, g4c_reading);
     }
     s_exec.claimed_relay_mask = (uint8_t)((1u << zones) - 1u);
@@ -2788,6 +2788,11 @@ static void g4c_setup(thermal_guard_state_t *gs, int zones, bool sensor, thermal
     memset(&s_exec.wzr, 0, sizeof(s_exec.wzr));
     g_continue_on_zone_trip = false;
     s_exec.g4_seen_mask = sensor ? 0x07u : 0u;
+    s_exec.g4_sample_mask = sensor ? 0x07u : 0u;
+    s_exec.target_c = 1200.0f;
+    memset(&s_exec.j7w, 0, sizeof(s_exec.j7w)); /* no safety thermocouple unless a test feeds one */
+    memset(g_stub_zone_is_on_off, 0, sizeof(g_stub_zone_is_on_off));
+    for (uint8_t zi = 0; zi < 3; zi++) s_exec.zones[zi].monitor_only = false;
     for (int gz = 0; gz < MAX31856_CHANNEL_COUNT; gz++) s_exec.g4_oncur_age_s[gz] = sensor ? 0.0f : EXEC_G4_ONCUR_NONE;
     memset(gs, 0, sizeof(*gs));
     gs->is_tripped = true;
@@ -2847,6 +2852,35 @@ static void test_g4climb_executor(void)
     G4C_ENDS(false, "a peer with no valid reading is not far below");
     g4c_setup(&gs, 3, false, THERMAL_GUARD_TRIP_DRIFT); s_exec.zones[2].rt_active = true;
     G4C_FAULT(false, "a peer in thermocouple ride-through: a fault");
+    /* a fitted sensor that delivered samples but never showed current (dead element from the start, or dead before a resume) is not 'no sensor' */
+    g4c_setup(&gs, 1, false, THERMAL_GUARD_TRIP_DRIFT); s_exec.g4_sample_mask = 0x01u;
+    G4C_FAULT(true, "guard 4, a fresh sensor that read 0 A all run (element dead from the start / before a resume): a fault");
+    g4c_setup(&gs, 1, false, THERMAL_GUARD_TRIP_DRIFT); s_exec.g4_sample_mask = 0x01u;
+    G4C_FAULT(false, "guard 4, a sensor that delivered samples but is stale on the trip tick and never showed current: a fault");
+    g4c_setup(&gs, 3, false, THERMAL_GUARD_TRIP_DRIFT); s_exec.g4_sample_mask = 0x02u;
+    G4C_ENDS(false, "guard 4, a sample bit of another zone does not make this zone's missing sensor a fitted one: finished short");
+    /* the safety thermocouple (J7) testifies against a plateau that is not one: it reads at or over plan, or (one zone) far from the zone */
+    g4c_setup(&gs, 1, false, THERMAL_GUARD_TRIP_DRIFT); j7w_feed(1010.0f, 0.0f, 300);
+    G4C_ENDS(false, "a usable J7 that is short of the target like the zone: finished short");
+    g4c_setup(&gs, 1, false, THERMAL_GUARD_TRIP_DRIFT); j7w_feed(1198.0f, 0.0f, 300);
+    G4C_FAULT(false, "one zone, a usable J7 within the band of the target (the zone thermocouple slides low): a fault");
+    g4c_setup(&gs, 3, false, THERMAL_GUARD_TRIP_DRIFT); j7w_feed(1198.0f, 0.0f, 300);
+    G4C_FAULT(false, "three zones, a usable J7 within the band of the target: a fault");
+    g4c_setup(&gs, 1, false, THERMAL_GUARD_TRIP_DRIFT); j7w_feed(940.0f, 0.0f, 300);
+    G4C_FAULT(false, "one zone, a usable J7 70 C under the zone reading (the two do not agree within 35 C): a fault");
+    g4c_setup(&gs, 3, false, THERMAL_GUARD_TRIP_DRIFT); j7w_feed(940.0f, 0.0f, 300);
+    G4C_ENDS(false, "three zones, J7 70 C under a zone: J7 is not a zone and sits elsewhere, so the 35 C test is not asked: finished short");
+    g4c_setup(&gs, 1, false, THERMAL_GUARD_TRIP_DRIFT); j7w_feed(1198.0f, 0.0f, 120);
+    G4C_ENDS(false, "J7 with under a full 300 s window does not testify (nor does a borrowed or stale one)");
+    g4c_setup(&gs, 1, false, THERMAL_GUARD_TRIP_DRIFT); j7w_feed(1198.0f, 0.0f, 300); s_exec.j7w.usable = false;
+    G4C_ENDS(false, "an unusable J7 (borrowed as a zone, outside the chamber, stale) does not testify: finished short");
+    /* peers the guard leaves out */
+    g4c_setup(&gs, 3, false, THERMAL_GUARD_TRIP_DRIFT); s_exec.zones[1].actual_c = 850.0f; g_stub_zone_is_on_off[1] = true;
+    G4C_ENDS(false, "an on/off peer far below (a cool vent zone) is not a peer: finished short");
+    g4c_setup(&gs, 3, false, THERMAL_GUARD_TRIP_DRIFT); s_exec.zones[1].actual_c = 850.0f; s_exec.zones[1].monitor_only = true;
+    G4C_ENDS(false, "a monitor-only peer far below is not a peer: finished short");
+    g4c_setup(&gs, 3, false, THERMAL_GUARD_TRIP_DRIFT); s_exec.zones[1].actual_c = 850.0f; s_exec.zones[2].monitor_only = true;
+    G4C_FAULT(false, "a heating peer far below still keeps the fault when another peer is monitor-only");
     /* the run */
     g4c_setup(&gs, 1, false, THERMAL_GUARD_TRIP_DRIFT); s_exec.at_run = true;
     G4C_FAULT(false, "an autotune run: a fault");
@@ -12561,6 +12595,55 @@ static void test_g4_oncur_age_counter(void)
     TEST_CHECK_NEAR(s_exec.g4_oncur_age_s[0], 2.0f, 1e-3f, "a carry hand-over keeps the age");
     profile_executor_at_g3_phase_begin(0x01, false);
     TEST_CHECK(s_exec.g4_oncur_age_s[0] == EXEC_G4_ONCUR_NONE, "a fresh at_g3 phase sets the age to NONE");
+    g3_wiring_done();
+}
+/* G4CLIMB fix round: the current rule on the executor's own age counter. A duty-cycled kiln (60 s window, 10 s on, the sampled current reading 0 for the first two relay-on ticks of each stretch, ticks of 1.05 s
+ * as the real ones are slightly longer than 1 s) never fails the rule; a dead element does; a fitted sensor that reads 0 A all run is recorded as having delivered samples but never current. */
+static void g4c_tick(float dt_s)
+{
+    bool exempt[MAX31856_CHANNEL_COUNT] = { false };
+    thermal_guard_input_t gin;
+    memset(&gin, 0, sizeof(gin));
+    guard3_ct_refresh();
+    guard3_fill_input(&gin, 0, 100.0f, dt_s, exempt);
+}
+static void test_g4climb_duty_cycle_age(void)
+{
+    TEST_SECTION("G4CLIMB: the current rule on the executor's age counter (duty cycle, dead element, fitted sensor at 0 A)");
+    ctn_setup(7.6f, 14.0f);
+    profile_executor_ncn_run_start();
+    TEST_CHECK(s_exec.g4_sample_mask == 0u, "run start: no sample has arrived");
+    bool every_on_tick_ok = true;
+    for (int window = 0; window < 6; window++) {
+        for (int s = 0; s < 60; s++) {
+            const bool on = s < 10;
+            s_exec.zones[0].heater_state.relay_on = on;
+            s_exec.zones[0].relay_commanded_on = on;
+            g3_link(true, 500u, (on && s >= 2) ? 14.0f : 0.0f, 0.0f, 0.0f); /* the element's current shows from the 3rd relay-on second */
+            g4c_tick(1.05f);
+            if (on && window > 0 && !plateau_current_ok((s_exec.g4_seen_mask & 1u) != 0u, true, s_exec.g4_oncur_age_s[0])) every_on_tick_ok = false;
+        }
+    }
+    TEST_CHECK(every_on_tick_ok, "a duty-cycled kiln (10 s on in 60 s, two empty ticks at each start) never fails the current rule on any relay-on tick");
+    TEST_CHECK((s_exec.g4_sample_mask & 1u) != 0u && (s_exec.g4_seen_mask & 1u) != 0u, "the sample bit and the seen bit are both set");
+    s_exec.zones[0].heater_state.relay_on = true;
+    g3_link(true, 500u, 0.0f, 0.0f, 0.0f);
+    for (int s = 0; s < 8; s++) g4c_tick(1.05f);
+    TEST_CHECK(!plateau_current_ok(true, true, s_exec.g4_oncur_age_s[0]), "an element that died 8 relay-on seconds ago fails the rule");
+    /* fitted, fresh, 0 A for the whole run (dead from the start, or dead before a resume: run start clears the bits and the sensor reads 0 A again) */
+    ctn_setup(7.6f, 0.0f);
+    profile_executor_ncn_run_start();
+    s_exec.zones[0].heater_state.relay_on = true;
+    for (int s = 0; s < 120; s++) g4c_tick(1.05f);
+    TEST_CHECK((s_exec.g4_sample_mask & 1u) != 0u && (s_exec.g4_seen_mask & 1u) == 0u, "a fresh sensor at 0 A all run: sample bit set, seen bit clear");
+    ctn_setup(7.6f, 14.0f);
+    profile_executor_ncn_run_start();
+    s_exec.zones[0].heater_state.relay_on = true;
+    g3_link(true, 60000u, 14.0f, 0.0f, 0.0f); /* the link is stale from the first second: no usable sample ever */
+    for (int s = 0; s < 30; s++) g4c_tick(1.05f);
+    TEST_CHECK((s_exec.g4_sample_mask & 1u) == 0u, "a link that never delivers a usable sample leaves the sample bit clear (counts as no sensor)");
+    profile_executor_at_g3_phase_begin(0x01, false);
+    TEST_CHECK((s_exec.g4_sample_mask & 1u) == 0u, "a fresh at_g3 phase clears the zone's sample bit");
     g3_wiring_done();
 }
 static void test_ct_norm_drift_notice(void)
@@ -23585,6 +23668,7 @@ void run_test_profile_executor_prestart(void)
     test_g4_no_relief_wiring();
     test_g4ct_executor_evidence();
     test_g4_oncur_age_counter();
+    test_g4climb_duty_cycle_age();
     test_g4ct_mask_clears();
     test_tcdrop_delta_sources();
     test_d71_review_fixes();

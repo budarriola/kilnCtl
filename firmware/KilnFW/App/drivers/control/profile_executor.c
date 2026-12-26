@@ -493,6 +493,7 @@ static GUARD3_NOINLINE void guard3_ct_apply(const g3snap_t *g, thermal_guard_inp
      * (ct_live_stretch) for the two-window grace above the band. Not the 30 s ct_veto latch: that one is dropped for a dead element and is not "last stretch" evidence either. */
     {
         const uint8_t gbit = (uint8_t)(1u << zi);
+        if (ok) EXEC_MASK_SET(g4_sample_mask, gbit); /* G4CLIMB: a usable sample arrived at least once this run (a dead element reads 0 A here; a kiln without a sensor never gets here) */
         if (relay_on) {
             if (!(s_exec.g4_prevon_mask & gbit)) EXEC_MASK_CLEAR(g4_stretch_mask, gbit);
             if (ok && cur_a >= GUARD3_CT_MIN_ABS_A) { EXEC_MASK_SET(g4_stretch_mask, gbit); EXEC_MASK_SET(g4_seen_mask, gbit); } /* guard 4's evidence: the absolute floor, never i_present (the Pico sets it from half the smallest stored normal) */
@@ -582,6 +583,7 @@ void profile_executor_ncn_run_start(void)
     EXEC_MASK_CLEAR(g4_stretch_mask, 0xFFu);
     EXEC_MASK_CLEAR(g4_prevon_mask, 0xFFu);
     EXEC_MASK_CLEAR(g4_seen_mask, 0xFFu);
+    EXEC_MASK_CLEAR(g4_sample_mask, 0xFFu);
     for (uint8_t gz = 0; gz < MAX31856_CHANNEL_COUNT; gz++) { s_exec.g4_oncur_age_s[gz] = EXEC_G4_ONCUR_NONE; plateau_hist_reset(&s_exec.plateau[gz]); }
     s_exec.ncn_estop = false;
     g4f_win_reset(); /* g4follow rule E: the current window is per firing (a resume starts it empty) */
@@ -649,6 +651,7 @@ void profile_executor_at_g3_phase_begin(uint8_t zone_mask, bool carry)
         EXEC_MASK_CLEAR(g4_stretch_mask, zone_mask);
         EXEC_MASK_CLEAR(g4_prevon_mask, zone_mask);
         EXEC_MASK_CLEAR(g4_seen_mask, zone_mask);
+        EXEC_MASK_CLEAR(g4_sample_mask, zone_mask);
         for (uint8_t gz = 0; gz < MAX31856_CHANNEL_COUNT; gz++) if (zone_mask & (1u << gz)) { s_exec.g4_oncur_age_s[gz] = EXEC_G4_ONCUR_NONE; plateau_hist_reset(&s_exec.plateau[gz]); }
     }
 }
@@ -1541,7 +1544,7 @@ void executor_task_entry(void *arg)
             peer_ok[zi] = false;
             zone_on_off[zi] = zone_is_on_off(zi);
             s_exec.zones[zi].monitor_only = zone_is_monitor_only(zi);
-            zone_guard_exempt[zi] = zone_on_off[zi] || s_exec.zones[zi].monitor_only;
+            zone_guard_exempt[zi] = exec_zone_exempt(zone_on_off[zi], s_exec.zones[zi].monitor_only); /* one rule, shared with the plateau end's peer test */
             if (!s_exec.zones[zi].active) continue;
             /* Live read every tick, not cached in zone_runtime_t -- same
              * "no hardware-safety handover needed" reasoning

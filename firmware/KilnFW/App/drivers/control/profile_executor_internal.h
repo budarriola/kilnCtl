@@ -1042,7 +1042,7 @@ typedef struct {
     float ncn_acc_s[MAX31856_CHANNEL_COUNT];
     float ncn_clr_s[MAX31856_CHANNEL_COUNT];
     uint8_t ncn_mask, ncn_seen_mask, ncn_ok_mask;
-    uint8_t g4_stretch_mask, g4_prevon_mask, g4_seen_mask; /* g4ct: bit zi = the sensor read on-current in the zone's most recent relay-on stretch (MED-2) / the relay was on the previous tick / the sensor read on-current with the relay on at some time this run (HIGH-1); 3 bytes in all, cleared at run start */
+    uint8_t g4_stretch_mask, g4_prevon_mask, g4_seen_mask, g4_sample_mask; /* g4ct: bit zi = the sensor read on-current in the zone's most recent relay-on stretch (MED-2) / the relay was on the previous tick / the sensor read on-current with the relay on at some time this run (HIGH-1); g4_sample_mask (G4CLIMB): the zone's sensor delivered a usable sample (any relay state, any value) at some time this run, so a fitted sensor that reads 0 A all run is not taken for 'no sensor'; 4 bytes in all, cleared at run start */
     float g4_oncur_age_s[MAX31856_CHANNEL_COUNT]; /* onezone1a: relay-on seconds since the sensor last read on-current (0 = this relay-on sample); EXEC_G4_ONCUR_NONE at run start (no evidence yet). Relay-off time does not age it. */
     bool ncn_estop; /* L2: the E-stop flag was set when a notice bit was set */
     /* g4follow rule E (docs/sim/G4FOLLOW_STUDY.md section 11): per zone, the last 120 s of relay-on element current (12 buckets of 10 s: amp-seconds and relay-on seconds). Live data only, never the stored normal. Cleared at run start (profile_executor_ncn_run_start). PSRAM (s_exec). */
@@ -1678,6 +1678,8 @@ bool escalate_guard_trip(uint8_t zi, thermal_guard_trip_t reason, const char *de
 /* finshort: a guard 4 drift trip that is the slow-kiln case (docs/sim/CAPG4_STUDY.md) ends the firing as DONE (reason WZR_DRIFT_END, no trip, no fault) instead of FAULTED, at the same tick.
  * Returns true when it ended the run; false = not that case, the caller escalates as before. Must be called with s_exec.lock held. */
 bool finish_short_drift_end(uint8_t zi, thermal_guard_state_t *gs);
+/* A zone the cross-zone guards leave out on both sides of a comparison: an on/off zone or a monitor-only zone (no heat commanded, or no setpoint). One rule for the guard input (peer_is_on_off) and for the plateau end's peer test. */
+static inline bool exec_zone_exempt(bool on_off, bool monitor_only) { return on_off || monitor_only; }
 /* onezone1a (docs/sim/ONEZONE_STUDY.md section 9, rule 1): a guard 1 HEATING_FAILED trip on a kiln with no other driving zone ends the firing as DONE (reason WZR_J7_END, finish_short, heat off, no fault)
  * when the safety thermocouple corroborates a stall (see j7w_end_ok for every condition). `ct_ev` = this tick's gin.ct_evidence (the zone has a usable current sensor). Must be called with s_exec.lock held. */
 bool finish_short_g1_end(uint8_t zi, thermal_guard_state_t *gs, bool ct_ev, float meas_c, float lead_c);

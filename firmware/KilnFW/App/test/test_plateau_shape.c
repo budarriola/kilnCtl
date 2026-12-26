@@ -78,17 +78,7 @@ static void test_current_rule(void)
     TEST_CHECK(!plateau_current_ok(true, false, 0.0f), "the sensor is not usable this tick: not ok");
     TEST_CHECK(!plateau_current_ok(false, true, 0.0f), "the sensor never showed current this run: not ok");
     TEST_CHECK(!plateau_current_ok(true, true, NAN), "a NaN age: not ok");
-    /* a normal duty cycle: 60 s window, 10 s minimum on-time, the sampled current reads 0 in the off part. The executor's age counts relay-ON ticks only, so the off part never ages it;
-     * what remains is the lag at the start of each stretch (current shows from the 3rd on-second here, one second worse than the 1 to 2 s the link gives). */
-    float age = 0.0f;
-    bool every_tick_ok = true;
-    for (int window = 0; window < 5; window++) {
-        for (int s = 0; s < 10; s++) {
-            age = s >= 2 ? 0.0f : age + 1.0f;
-            if (!plateau_current_ok(true, true, age)) every_tick_ok = false;
-        }
-    }
-    TEST_CHECK(every_tick_ok, "a duty-cycled kiln (10 s on in 60 s, a 2 s lag at each start) never fails the current rule");
+    /* the duty-cycled kiln (60 s window, 10 s on) runs the executor's own age counter: test_g4climb_duty_cycle_age in test_profile_executor_prestart.c */
     TEST_CHECK(!plateau_current_ok(true, true, 8.0f), "an element that died 8 relay-on seconds before the trip fails it (the 6 s rule let this pass)");
 }
 

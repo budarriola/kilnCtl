@@ -510,6 +510,17 @@ void ui_home_refresh_cb(lv_timer_t *timer)
             }
         }
 
+        /* G4CLIMB fix round: a firing that ended early as finished short (any reason) says so here until the next run starts (the status flag is cleared at run start). Below the pause reason, above the lag notice. */
+        {
+            char fs_buf[64];
+            if (ui_page_home_finish_short_text(st->state == PROFILE_EXEC_DONE, st->finish_short, fs_buf, sizeof(fs_buf)) > 0) {
+                ui_label_set_text_if_changed_dots(s_ui_home_lag_notice, fs_buf);
+                lv_obj_remove_flag(s_ui_home_lag_notice, LV_OBJ_FLAG_HIDDEN);
+                s_ui_home_lag_notice_ticks = ui_page_home_lag_notice_tick(st->ramp_lock_held, s_ui_home_lag_notice_ticks);
+                goto lag_notice_done;
+            }
+        }
+
         s_ui_home_lag_notice_ticks = ui_page_home_lag_notice_tick(st->ramp_lock_held, s_ui_home_lag_notice_ticks);
 
         bool any_sustained = false;

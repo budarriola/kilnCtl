@@ -354,6 +354,11 @@ bool ui_page_home_lag_notice_active(bool have_rich_zone_data, bool any_zone_sust
  * main page (main_page.html pauseReasonText) mirrors the same wording. */
 size_t ui_page_home_pause_reason_text(const char *reason, char *out, size_t out_cap);
 
+/* G4CLIMB fix round: the home page notice strip's line for a firing that ended early as FINISHED SHORT (any reason: weak zone, drift end, one-zone J7 end, plateau end). Shown for state DONE with the
+ * status finish_short flag only, so it stays until the next run starts (the flag is cleared then). Writes into out and returns the length; 0 (out empty) when it does not apply. At most ~58 chars, no scrolling.
+ * Same words as the web notices ("finished short", "Heat is off", "Check the elements"). */
+size_t ui_page_home_finish_short_text(bool state_done, bool finish_short, char *out, size_t out_cap);
+
 /* Extracts the set bits of a ramp_lock_lagging_mask (profile_exec_status_t's
  * uint8_t bitmask, one bit per zone index) into out_indices, lowest zone
  * index first, capped at max_zones bits and out_cap slots (whichever is

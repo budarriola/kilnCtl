@@ -1846,6 +1846,21 @@ J7W_NOINLINE static bool j7w_has_peer(uint8_t zi)
     return false;
 }
 
+/* G4CLIMB fix round: does a usable safety thermocouple with a full 300 s window testify against the zone's low reading? Shared by j7w_end_ok (one-zone kiln, `check_agree` true) and the plateau end (any kiln, so a
+ * sliding zone thermocouple on a kiln with a separate J7 stays a fault). It testifies when J7 itself is not really short of the target (not below target minus the band: the kiln is at or over plan and the
+ * zone reading is false-low; a NaN J7 counts), or, with check_agree, when J7 and the CALIBRATED zone reading are more than 35 C apart (EXEC_FINISH_SHORT_PEER_C). No usable J7 (borrowed as a zone, outside the
+ * chamber, stale, short window) never testifies: those kilns keep the plain rule. */
+J7W_NOINLINE static bool j7w_testifies_against(uint8_t zi, bool check_agree)
+{
+    const j7w_state_t *j = &s_exec.j7w;
+    const zone_runtime_t *z = &s_exec.zones[zi];
+    if (!j->usable || j->nb < EXEC_J7W_BUCKETS) return false;
+    const float band_c = (z->guard_cfg.progress_band_c > 0.0f) ? z->guard_cfg.progress_band_c : 3.0f;
+    if (!(j->c < exec_zone_arrival_ref_c(z, s_exec.target_c) - band_c)) return true;
+    if (check_agree && !isnan(z->actual_cal_c) && fabsf(j->c - z->actual_cal_c) > EXEC_FINISH_SHORT_PEER_C) return true;
+    return false;
+}
+
 /* onezone1a: every condition of rule 1 (ONEZONE_STUDY 9.8 / candidate A+B), one place. false = guard 1 trips as today.
  * Scales (fix round 2): meas_c / lead_c are the guard's own input (RAW zone reading, sheath lead); the window end-to-end delta is the guard's own (smaller of raw and lead-compensated),
  * so both ends of it are on one scale. z->actual_c is calibrated + lag-corrected (the control scale): it is compared only with the target (also control scale) and J7 is compared with the
@@ -1861,13 +1876,12 @@ J7W_NOINLINE static bool j7w_end_ok(uint8_t zi, const thermal_guard_state_t *gs,
     if (!(meas_c >= EXEC_J7W_MIN_ZONE_C)) return false;             /* at least 600 C, raw guard scale */
     const float band_c = (z->guard_cfg.progress_band_c > 0.0f) ? z->guard_cfg.progress_band_c : 3.0f;
     if (!(z->actual_c < exec_zone_arrival_ref_c(z, s_exec.target_c) - band_c)) return false; /* really short of the target (control scale) */
-    if (!(j->c < exec_zone_arrival_ref_c(z, s_exec.target_c) - band_c)) return false; /* M2: J7 itself is also really short of the target (a false-low zone thermocouple is not a stall) */
+    if (j7w_testifies_against(zi, true)) return false;              /* M2: J7 itself is also really short of the target (a false-low zone thermocouple is not a stall), and it agrees with the zone within 35 C */
     if (!thermal_guard_g1_window_not_falling(gs)) return false;     /* slope at least -0.5 C/min */
     float wd = meas_c - gs->progress_window_start_c;                /* H1 + MED: the guard's own window delta: smaller of raw and lead-compensated, as thermal_guard_tick computes it */
     const float wd_comp = wd + ((isfinite(lead_c) ? lead_c : 0.0f) - gs->progress_window_start_lead_c);
     if (wd_comp < wd) wd = wd_comp;
     if (!(wd >= EXEC_J7W_MIN_WINDOW_DELTA_C)) return false;         /* not falling end to end (a climb then a fall still fits the slope test) */
-    if (fabsf(j->c - z->actual_cal_c) > EXEC_FINISH_SHORT_PEER_C) return false; /* the two thermocouples agree within 35 C */
     if (!(j->rate < EXEC_J7W_RISE_MAX_C_PER_MIN) || !(j->rate >= EXEC_J7W_MIN_SLOPE_C_PER_MIN)) return false; /* H1: J7 neither climbing nor falling over its 300 s window */
     if (!(j->ring[EXEC_J7W_BUCKETS - 1] - j->ring[EXEC_J7W_BUCKETS - 4] >= EXEC_J7W_MIN_LAST90_C)) return false; /* H1: J7 not falling over the last 90 s (a dead element that died late in the window) */
     /* M1/H1: a usable current sensor seen this run must be fresh on this tick, proven live, and have measured on-current within the last 10 relay-on seconds (a stretch bit stays set after the
@@ -1908,20 +1922,25 @@ static bool plateau_peers_ok(uint8_t zi)
 {
     for (uint8_t pi = 0; pi < (uint8_t)(sizeof(s_exec.zones) / sizeof(s_exec.zones[0])); pi++) {
         if (pi == zi || !s_exec.zones[pi].active) continue;
+        if (exec_zone_exempt(zone_is_on_off(pi), s_exec.zones[pi].monitor_only)) continue; /* the guard's own rule (g4f_peer_far_below): a cool vent / on-off or monitor-only zone is not a peer */
         if (s_exec.zones[pi].rt_active) return false;
         if (isfinite(s_exec.zones[pi].actual_c) && s_exec.zones[zi].actual_c - s_exec.zones[pi].actual_c > THERMAL_GUARD_G4F_PEER_FAR_BELOW_C) return false;
     }
     return true;
 }
 
-/* G4CLIMB: the trip-specific half. Guard 4 needs the guard's own rail judgement; with a current sensor seen this run the current rule applies, without one nothing is asked of the current
- * (a kiln without sensors has none). Guard 1 needs a live current sensor, the current rule, current on at least half of the window's rail seconds (as the one-zone J7 end asks), and a
+/* G4CLIMB: the trip-specific half. Guard 4 needs the guard's own rail judgement; where a usable current sample ever arrived this run (or is usable now) the current rule applies, only a zone that never delivered one
+ * counts as sensorless and nothing is asked of the current. Guard 1 needs a live current sensor, the current rule, current on at least half of the window's rail seconds (as the one-zone J7 end asks), and a
  * window that did not fall: a dead element at the plateau cannot be told from the plateau without a current reading, so guard 1 without a sensor stays a fault (owner question open). */
 static bool plateau_trip_ok(uint8_t zi, const thermal_guard_state_t *gs, bool ct_ev)
 {
     const bool sensor_seen = (s_exec.g4_seen_mask & (uint8_t)(1u << zi)) != 0u;
+    /* A zone counts as sensorless only when no usable current sample EVER arrived this run (g4_sample_mask, also covers a link that went stale on the trip tick) and none is usable now. A fitted sensor that
+     * delivered samples but never showed current (an element dead from the start, or dead before a resume) is a fault, not a kiln without sensors. A sensor that is configured but whose samples never arrived in
+     * this run is treated as absent (decided against reading the configuration: a link that never delivered cannot show a dead element either way, and guard 12 reports the missing sensor). */
+    const bool sample_known = ct_ev || (s_exec.g4_sample_mask & (uint8_t)(1u << zi)) != 0u;
     const bool current_ok = plateau_current_ok(sensor_seen, ct_ev, s_exec.g4_oncur_age_s[zi]);
-    if (gs->reason == THERMAL_GUARD_TRIP_DRIFT) return gs->g4f_rail_ok && (!sensor_seen || current_ok);
+    if (gs->reason == THERMAL_GUARD_TRIP_DRIFT) return gs->g4f_rail_ok && (!sample_known || current_ok);
     if (gs->reason == THERMAL_GUARD_TRIP_HEATING_FAILED) {
         return current_ok && thermal_guard_g1_window_not_falling(gs) && gs->progress_window_duty_s > 0.0f && gs->progress_window_ct_s >= 0.5f * gs->progress_window_duty_s;
     }
@@ -1933,6 +1952,7 @@ bool finish_short_plateau_end(uint8_t zi, thermal_guard_state_t *gs, bool ct_ev,
     if (gs == NULL || zi >= (uint8_t)(sizeof(s_exec.zones) / sizeof(s_exec.zones[0]))) return false;
     if (s_exec.at_run || s_exec.state != PROFILE_EXEC_RUNNING || zones_config_get_continue_on_zone_trip()) return false;
     if (!plateau_trip_ok(zi, gs, ct_ev) || !plateau_shape_ok(&s_exec.plateau[zi], meas_c) || !plateau_peers_ok(zi)) return false;
+    if (j7w_testifies_against(zi, j7w_kiln_is_one_zone() && !j7w_has_peer(zi))) return false; /* a usable safety thermocouple that reads at or over plan (or, one zone, far from the zone) says the zone reading is false-low: a fault */
     const int guard = gs->reason == THERMAL_GUARD_TRIP_DRIFT ? 4 : 1;
     s_exec.wzr.reason = WZR_PLATEAU_END;
     s_exec.wzr.released = true;

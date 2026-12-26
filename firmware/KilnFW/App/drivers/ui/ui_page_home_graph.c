@@ -322,6 +322,19 @@ size_t ui_page_home_pause_reason_text(const char *reason, char *out, size_t out_
     return strlen(out);
 }
 
+size_t ui_page_home_finish_short_text(bool state_done, bool finish_short, char *out, size_t out_cap)
+{
+    if (out == NULL || out_cap == 0) {
+        return 0;
+    }
+    out[0] = '\0';
+    if (!state_done || !finish_short) {
+        return 0;
+    }
+    snprintf(out, out_cap, "Finished short, heat is off. Check elements, thermocouples");
+    return strlen(out);
+}
+
 uint32_t ui_page_home_chart_signature(const int32_t *actual, const int32_t *planned, size_t n)
 {
     uint32_t h = 2166136261u;

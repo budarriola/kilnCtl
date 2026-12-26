@@ -61,6 +61,8 @@ void run_test_ui_e8_lcd_regressions(void)
                        "RUNNING shows Pause");
             TEST_CHECK(strstr(h, "autotune") == NULL && strstr(h, "AUTOTUNE") == NULL && strstr(h, "Autotune") == NULL,
                        "no autotune token anywhere in the Home refresh: the bring-up state comes from the executor like a firing");
+            TEST_CHECK(strstr(h, "ui_page_home_finish_short_text(st->state == PROFILE_EXEC_DONE, st->finish_short,") != NULL,
+                       "G4CLIMB: the Home notice strip shows the finished-short line for a DONE run with the status finish_short flag (until the next run clears it)");
             free(h);
         }
     }
