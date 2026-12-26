@@ -110,7 +110,7 @@ Two heat-only dead-zone rules were also replayed and **not recommended** (`scrip
 
 ## 7. Not covered
 
-- Everything is simulated; the sim is about 3 x too fast against the kiln (cold rate 6 to 7 C/min in the real kiln, `project_real_kiln_measured_2026_12_19`). The slow tube-lag start (first response 137 to 227 s) is not a separate plant here: the `ownerkiln2` tube lag is the fitted one, and the low / high brackets and 35 % power rows stand in for slower kilns. A rule that depends on the 2 C per 3 h threshold needs a real slow-kiln check before it ships.
+- Everything is simulated; the older plants were about 3 x too fast against the real kiln (cold rate 6 to 7 C/min); `ownerkiln2` is fitted to the real log and follows it within 5 C RMS. The slow tube-lag start (first response 137 to 227 s) is not a separate plant here: the `ownerkiln2` tube lag is the fitted one, and the low / high brackets and 35 % power rows stand in for slower kilns. A rule that depends on the 2 C per 3 h threshold needs a real slow-kiln check before it ships.
 - STALLEND was not built, so the end itself (cone score after the end, status text, the trace after) was not run; only its condition was replayed.
 - The shared sensor was modelled as "the executor refuses to attribute it" (`DC_CTSHARED`); a summed current with relay-edge attribution (a step of the sum at the zone's own relay edge) was thought through, not built or measured. It could name a dead zone without a stored normal and would be size L; not measured.
 - Healthy rows with no sensors and cone 6 abort on guard 1 at baseline (section 2); not investigated.
