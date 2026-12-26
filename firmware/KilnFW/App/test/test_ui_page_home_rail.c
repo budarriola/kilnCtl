@@ -44,6 +44,22 @@ void run_test_ui_page_home_rail(void)
         TEST_CHECK(UI_PAGE_HOME_RAIL_AUX_CAPTION_COUNT == 4u, "caption table covers 4 relays");
     }
 
+    TEST_SECTION("ui_page_home_rail: Stop offered through every autotune phase");
+    {
+        TEST_CHECK(ui_page_home_stop_offered(true, false) == true, "a firing: Stop");
+        TEST_CHECK(ui_page_home_stop_offered(false, true) == true, "all-zones autotune with the executor idle (relay phase): Stop, not Start");
+        TEST_CHECK(ui_page_home_stop_offered(true, true) == true, "all-zones autotune with the executor running (bring-up): Stop");
+        TEST_CHECK(ui_page_home_stop_offered(false, false) == false, "nothing active: Start");
+    }
+
+    TEST_SECTION("ui_page_home_rail: what a confirmed Stop acts on");
+    {
+        TEST_CHECK(ui_page_home_stop_action(true, true) == UI_HOME_STOP_ABORT_AUTOTUNE, "autotune dialog, autotune still active: abort the autotune (any phase)");
+        TEST_CHECK(ui_page_home_stop_action(true, false) == UI_HOME_STOP_NOTHING, "autotune dialog, autotune ended meanwhile: nothing (a firing started since is not stopped)");
+        TEST_CHECK(ui_page_home_stop_action(false, false) == UI_HOME_STOP_HALT_FIRING, "firing dialog, firing: halt it");
+        TEST_CHECK(ui_page_home_stop_action(false, true) == UI_HOME_STOP_NOTHING, "firing dialog, an autotune is active now: nothing (never stops an autotune unasked)");
+    }
+
     TEST_SECTION("ui_page_home_rail: duty_pct");
     {
         TEST_CHECK(ui_page_home_rail_duty_pct(0.0f) == 0, "0.0 -> 0");

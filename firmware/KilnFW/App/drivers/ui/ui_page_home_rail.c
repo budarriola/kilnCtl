@@ -64,3 +64,14 @@ bool ui_page_home_rail_text_changed(const char *current, const char *next)
     }
     return strcmp(current, next) != 0;
 }
+
+bool ui_page_home_stop_offered(bool exec_active, bool allzones_active)
+{
+    return exec_active || allzones_active;
+}
+
+ui_home_stop_action_t ui_page_home_stop_action(bool dialog_autotune, bool allzones_now)
+{
+    if (dialog_autotune) return allzones_now ? UI_HOME_STOP_ABORT_AUTOTUNE : UI_HOME_STOP_NOTHING;
+    return allzones_now ? UI_HOME_STOP_NOTHING : UI_HOME_STOP_HALT_FIRING;
+}

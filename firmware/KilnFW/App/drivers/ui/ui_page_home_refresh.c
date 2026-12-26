@@ -10,6 +10,8 @@
 #include "persist_scratch.h" /* RAM-02: status structs from PSRAM, internal fallback */
 #include "ui_page_home_internal.h"
 #include "profile_plan_remaining.h"
+#include "autotune_engine.h" /* autotune_engine_allzones_active_unlocked(): Stop stays offered through the relay phase */
+#include "ui_page_home_rail.h"
 
 /* Plan still to come from the present setpoint (times relative to now): PSRAM .bss
  * (200 B), so neither the 8192 B LVGL stack nor internal DRAM grows. */
@@ -1061,7 +1063,8 @@ lag_notice_done:;
      * function already polled above. Running/Paused reads "Stop" in the
      * danger accent; everything else (Idle/Done/Faulted) reads "Start" in
      * the start-ish accent. */
-    if (st->state == PROFILE_EXEC_RUNNING || st->state == PROFILE_EXEC_PAUSED) {
+    if (st->state == PROFILE_EXEC_RUNNING || st->state == PROFILE_EXEC_PAUSED ||
+        ui_page_home_stop_offered(false, autotune_engine_allzones_active_unlocked())) { /* relay phase of an all-zones run: executor IDLE, still heating */
         ui_label_set_text_if_changed(s_ui_home_fire_btn_label, "Stop");
         lv_obj_set_style_bg_color(s_ui_home_fire_btn, UI_THEME_ACCENT_5, 0);
     } else {

@@ -832,6 +832,9 @@ void autotune_engine_boot_config_ready(bool ok); /* ok = kiln_cfg_store_init suc
 /* E3k: true while an all-zones run owns the board (state ALLZONES). The executor's board-wide profile-start refusal is
  * keyed on it. Takes s_at.lock briefly (executor callers hold s_exec.lock: the allowed order). */
 bool autotune_engine_allzones_active(void);
+/* Same answer without the lock: two aligned word reads, no call into the RTOS. For the LCD's periodic refresh and tap handler, which must never wait on
+ * s_at.lock; a read that races a state change is at most one refresh stale. Anything that ACTS on the answer uses autotune_engine_allzones_active(). */
+bool autotune_engine_allzones_active_unlocked(void);
 
 /* iter_tune_http.c's restore_commissioned race close (step-7 review,
  * 2026-09-23, advisory A1 follow-up): the handler's own check-then-apply

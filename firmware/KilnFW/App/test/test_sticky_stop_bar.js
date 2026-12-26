@@ -15,7 +15,9 @@ function block(startRe, endRe) {
   const b = lines.findIndex((l, i) => i > a && endRe.test(raw(l))); if (b < 0) throw new Error('end ' + endRe);
   return lines.slice(a, b).join('\n');
 }
-const SRC = block(/^  function buildStopBar\(\) \{/, /^  \/\/ Shown only for running\/paused/);
+const SRC = block(/^  function buildStopBar\(\) \{/, /^  \/\/ Shown only for running\/paused/) + '\n' +
+  block(/^  function setStopOrAckState\(state\) \{/, /^  \/\/ Independent of setStopOrAckState/) + '\n' +
+  block(/^  function azRelayProbe\(execState\) \{/, /^  function pollHeartbeat\(\) \{/);
 const AT_TEXT = 'Stop this autotune now? The heaters turn off, and everything measured so far is lost. It cannot be resumed.';
 const FIRE_TEXT = 'Stop this firing now? This aborts the run in progress and cannot be resumed.';
 
@@ -53,6 +55,46 @@ const posts = (w) => w.run('posts');
     w = world(); w.run('lastExecIsAutotune = ' + id255); w.nextAnswer = false; w.click(); await flush();
     assert(w.confirms.length === 1 && posts(w).length === 0 && w.btn.disabled === false, label + ': Cancel sends nothing and leaves the button usable');
   }
+  // P1: relay phase (executor idle, autotune active): autotune confirm text, the autotune abort
+  {
+    const w = world(); w.run('lastAzRelayActive = true; lastExecIsAutotune = false'); w.nextAnswer = true; w.click(); await flush();
+    assert(w.confirms[0].text === AT_TEXT && posts(w).length === 1 && posts(w)[0].path === '/api/autotune/abort', 'relay phase: same autotune text, the autotune abort is sent (the call behind the dashboard Abort)');
+    const c = world(); c.run('lastAzRelayActive = true'); c.nextAnswer = false; c.click(); await flush();
+    assert(posts(c).length === 0, 'relay phase: Cancel sends nothing');
+  }
+  // handover: the dialog was opened in the executor phase, the run is in the relay phase when OK is pressed: still ends the whole autotune
+  {
+    const w = world(); w.run('lastExecIsAutotune = true'); w.click(); await flush();
+    w.run('lastExecIsAutotune = false; lastAzRelayActive = true'); w.deferred.shift()(true); await flush();
+    assert(posts(w).length === 1 && posts(w)[0].path === '/api/autotune/abort', 'handover while the dialog is open: the confirmed stop becomes the autotune abort');
+  }
+  // the run changed kind while the dialog was open: nothing is sent
+  {
+    const w = world(); w.run('lastExecIsAutotune = true'); w.click(); await flush();
+    w.run('lastExecIsAutotune = false; lastAzRelayActive = false'); w.deferred.shift()(true); await flush();
+    assert(posts(w).length === 0 && w.alerts.length === 1 && /Nothing was stopped/.test(w.alerts[0]), 'autotune dialog, autotune gone when OK is pressed: nothing is stopped (a firing started meanwhile is not touched), the operator is told');
+    const f = world(); f.click(); await flush(); f.run('lastExecIsAutotune = true'); f.deferred.shift()(true); await flush();
+    assert(posts(f).length === 0 && f.alerts.length === 1, 'firing dialog, an autotune is running when OK is pressed: nothing is stopped');
+  }
+  // bar visibility
+  {
+    const w = world();
+    w.run('lastAzRelayActive = false; setStopOrAckState("idle")'); assert(w.btn.attrs.hidden !== undefined, 'idle, no autotune: no Stop');
+    w.run('lastAzRelayActive = true; setStopOrAckState("idle")'); assert(w.btn.attrs.hidden === undefined, 'idle executor with an all-zones autotune active: Stop is shown');
+    w.run('lastAzRelayActive = false; setStopOrAckState("running")'); assert(w.btn.attrs.hidden === undefined, 'running: Stop is shown');
+  }
+  // the probe
+  {
+    const w = world(); w.answers.push({ json: { state: 'allzones' } });
+    assert((await w.run('azRelayProbe("idle")')) === true && w.fetches[0].url === '/api/autotune' && w.fetches[0].init.headers['X-Kiln-Background'] === '1', 'probe: all-zones state with the executor idle is true, asked as a background read');
+    for (const s of ['idle', 'done', 'aborted', 'stepping']) { w.answers.push({ json: { state: s } }); assert((await w.run('azRelayProbe("idle")')) === false, 'probe: autotune state ' + s + ' is not the all-zones relay phase'); }
+    const n = w.fetches.length;
+    assert((await w.run('azRelayProbe("running")')) === false && (await w.run('azRelayProbe("paused")')) === false && w.fetches.length === n, 'probe: not asked while the executor runs the schedule');
+    w.ctx.window.kcSessionRole = 'none'; assert((await w.run('azRelayProbe("idle")')) === false && w.fetches.length === n, 'probe: signed out reads as no, nothing asked');
+    w.ctx.window.kcSessionRole = 'admin'; w.answers.push({ reject: true }); assert((await w.run('azRelayProbe("idle")')) === false, 'probe: a failed read is no');
+    w.answers.push({ ok: false, json: {} }); assert((await w.run('azRelayProbe("idle")')) === false, 'probe: a refused read is no');
+  }
+  assert(/return azRelayProbe\(lastExecState\)\.then\(function \(az\) \{\s*lastAzRelayActive = az;\s*setStopBarVisible\(!!\(lastExecState && \(STOPPABLE_STATES\[lastExecState\] \|\| ACK_STATES\[lastExecState\]\)\) \|\| az\);/.test(APP), 'the heartbeat shows the bar for the relay phase too');
   console.log(passed + ' passed, ' + failed + ' failed');
   process.exit(failed ? 1 : 0);
 })();

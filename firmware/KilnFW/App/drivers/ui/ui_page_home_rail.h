@@ -92,6 +92,20 @@ void ui_page_home_rail_format_kiln_watts(bool power_valid, float power_w, char *
  * NULL). Lets the rail write a label only on change (L30). */
 bool ui_page_home_rail_text_changed(const char *current, const char *next);
 
+/* The merged Start/Stop button reads Stop (and Start is not offered) while a firing is active OR an all-zones autotune is active in any phase: in
+ * the relay phase the executor is IDLE, yet the run still heats. */
+bool ui_page_home_stop_offered(bool exec_active, bool allzones_active);
+
+typedef enum {
+    UI_HOME_STOP_NOTHING = 0,    /* what the dialog named is gone: nothing is stopped */
+    UI_HOME_STOP_HALT_FIRING,    /* profile_executor_halt() */
+    UI_HOME_STOP_ABORT_AUTOTUNE, /* autotune_engine_abort_operator(): ends the all-zones run in every phase, as the web Abort does */
+} ui_home_stop_action_t;
+
+/* What a CONFIRMED Stop does. `dialog_autotune` is what the dialog named when it opened; `allzones_now` is read at the confirm. A stop only ever acts
+ * on what the operator was asked about: an autotune dialog never halts a firing that started meanwhile, and a firing dialog never ends an autotune. */
+ui_home_stop_action_t ui_page_home_stop_action(bool dialog_autotune, bool allzones_now);
+
 #ifdef __cplusplus
 }
 #endif

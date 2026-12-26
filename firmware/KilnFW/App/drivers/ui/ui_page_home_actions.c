@@ -206,8 +206,14 @@ static void ui_home_confirm_start_yes_cb(void *user_data)
 
 static void ui_home_confirm_stop_yes_cb(void *user_data)
 {
-    (void)user_data;
-    ui_home_do_stop();
+    /* user_data is what the dialog named (non-NULL: autotune). The decision is ui_page_home_stop_action() (host-tested): an all-zones autotune is ended
+     * through the engine's operator abort (the call behind the web Abort and the executor's own halt path), which also covers the relay phase where the
+     * executor is IDLE; nothing else is touched if the run the dialog named has ended meanwhile. */
+    switch (ui_page_home_stop_action(user_data != NULL, autotune_engine_allzones_active())) {
+    case UI_HOME_STOP_ABORT_AUTOTUNE: autotune_engine_abort_operator("stopped from the LCD"); break;
+    case UI_HOME_STOP_HALT_FIRING: ui_home_do_stop(); break;
+    default: break;
+    }
 }
 
 static void ui_home_show_start_confirm(void)
@@ -294,7 +300,7 @@ static void ui_home_show_stop_confirm(void)
         .confirm_label = "Stop",
         .confirm_color = UI_THEME_ACCENT_5, /* stop-red, matches the fire button */
         .on_confirm = ui_home_confirm_stop_yes_cb,
-        .user_data = NULL,
+        .user_data = at ? (void *)(uintptr_t)1u : NULL, /* what the dialog names, checked again at the confirm */
     };
     ui_confirm_show(&params);
 }
@@ -309,6 +315,7 @@ static void ui_home_show_stop_confirm(void)
 static void ui_home_show_start_confirm_gated_cb(void *user_data)
 {
     (void)user_data;
+    if (autotune_engine_allzones_active()) return; /* an autotune began while the keypad was open: Start is never offered while it is active */
     ui_home_show_start_confirm();
 }
 
@@ -327,7 +334,7 @@ void ui_home_fire_btn_cb(lv_event_t *e)
      * own 2026-09-04 stack-corruption panic is exactly why this file's
      * budget is tracked by check_all_task_stack_budgets.py). */
     uint8_t active_id = 0;
-    if (profile_executor_get_active_id(&active_id)) {
+    if (ui_page_home_stop_offered(profile_executor_get_active_id(&active_id), autotune_engine_allzones_active_unlocked())) {
         /* Owner decision, 2026-09-28 (reverses the old "Stop is never
          * gated" rule that used to sit here): Stop now requires the same PIN
          * as Start. The owner's own words: "stop needs login. there is an

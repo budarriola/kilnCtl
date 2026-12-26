@@ -567,6 +567,11 @@ bool autotune_engine_allzones_active(void)
     return on;
 }
 
+bool autotune_engine_allzones_active_unlocked(void)
+{
+    return s_at.lock != NULL && s_at.state == AUTOTUNE_ENGINE_ALLZONES && s_at.scope == AUTOTUNE_SCOPE_ALL;
+}
+
 /* begin_run's clears, for the all-zones start: the operator starting a new run acknowledges an earlier autotune guard trip
  * (caller holds s_at.lock, exactly as begin_run does). */
 static AZ_NOINLINE void az_clear_stale_trips_locked(uint8_t mask)

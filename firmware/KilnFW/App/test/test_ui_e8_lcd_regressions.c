@@ -17,6 +17,9 @@ static const char *OWNER_C[] = {"../drivers/owners/kiln_io_owner.c", "App/driver
 static const char *HOME_C[] = {"../drivers/ui/ui_page_home_refresh.c", "App/drivers/ui/ui_page_home_refresh.c",
                                "firmware/KilnFW/App/drivers/ui/ui_page_home_refresh.c"};
 
+static const char *ACT_C[] = {"../drivers/ui/ui_page_home_actions.c", "App/drivers/ui/ui_page_home_actions.c",
+                              "firmware/KilnFW/App/drivers/ui/ui_page_home_actions.c"};
+
 static const char *DASH_C[] = {"../drivers/http/dashboard_http.c", "App/drivers/http/dashboard_http.c",
                                "firmware/KilnFW/App/drivers/http/dashboard_http.c"};
 
@@ -53,16 +56,52 @@ void run_test_ui_e8_lcd_regressions(void)
         if (h) {
             TEST_CHECK(strstr(h, "bool bar_running = (st->state == PROFILE_EXEC_RUNNING || st->state == PROFILE_EXEC_PAUSED ||") != NULL,
                        "the progress bar is keyed on the executor state (RUNNING/PAUSED/...)");
-            const char *f = strstr(h, "if (st->state == PROFILE_EXEC_RUNNING || st->state == PROFILE_EXEC_PAUSED) {\n        ui_label_set_text_if_changed(s_ui_home_fire_btn_label, \"Stop\")");
-            if (!f) f = strstr(h, "if (st->state == PROFILE_EXEC_RUNNING || st->state == PROFILE_EXEC_PAUSED) {\r\n        ui_label_set_text_if_changed(s_ui_home_fire_btn_label, \"Stop\")");
-            TEST_CHECK(f != NULL, "RUNNING/PAUSED shows Stop (a bring-up run can be stopped from the LCD)");
+            /* RUNNING/PAUSED, or an all-zones autotune that is active in any phase (relay phase: executor IDLE), shows Stop */
+            const char *f = strstr(h, "if (st->state == PROFILE_EXEC_RUNNING || st->state == PROFILE_EXEC_PAUSED ||");
+            const char *fz = f ? strstr(f, "ui_page_home_stop_offered(false, autotune_engine_allzones_active_unlocked())) {") : NULL;
+            const char *fs = fz ? strstr(fz, "ui_label_set_text_if_changed(s_ui_home_fire_btn_label, \"Stop\")") : NULL;
+            const char *fe = fs ? strstr(fs, "} else {") : NULL;
+            TEST_CHECK(f != NULL && fz != NULL && fs != NULL && fz < fs && fe != NULL && strstr(fe, "ui_label_set_text_if_changed(s_ui_home_fire_btn_label, \"Start\")") != NULL,
+                       "RUNNING/PAUSED shows Stop (a bring-up run can be stopped from the LCD), and so does an active all-zones autotune in its relay phase");
             TEST_CHECK(strstr(h, "if (st->state == PROFILE_EXEC_RUNNING) {\n        ui_label_set_text_if_changed(s_ui_home_pause_btn_label, \"Pause\")") != NULL ||
                            strstr(h, "if (st->state == PROFILE_EXEC_RUNNING) {\r\n        ui_label_set_text_if_changed(s_ui_home_pause_btn_label, \"Pause\")") != NULL,
                        "RUNNING shows Pause");
-            TEST_CHECK(strstr(h, "autotune") == NULL && strstr(h, "AUTOTUNE") == NULL && strstr(h, "Autotune") == NULL,
-                       "no autotune token anywhere in the Home refresh: the bring-up state comes from the executor like a firing");
             TEST_CHECK(strstr(h, "ui_page_home_notice_pick(") != NULL && strstr(h, "st->state == PROFILE_EXEC_DONE && st->finish_short") != NULL,
                        "G4CLIMB: the Home notice strip shows the finished-short line for a DONE run with the status finish_short flag (until the next run clears it)");
+            /* the only autotune tokens: the include and the lock-free all-zones read behind the Stop offer (relay phase); the bring-up state itself
+             * still comes from the executor like a firing */
+            int stray = 0;
+            for (const char *p = h; *p;) {
+                const char *e = strchr(p, '\n'); size_t n = e ? (size_t)(e - p) : strlen(p);
+                char line[512]; if (n >= sizeof(line)) n = sizeof(line) - 1; memcpy(line, p, n); line[n] = 0;
+                if ((strstr(line, "autotune") || strstr(line, "AUTOTUNE") || strstr(line, "Autotune")) && !strstr(line, "autotune_engine")) stray++;
+                p = e ? e + 1 : p + n;
+            }
+            TEST_CHECK(stray == 0, "no autotune token in the Home refresh beyond the engine's all-zones read behind the Stop offer");
+            TEST_CHECK(strstr(h, "autotune_engine_allzones_active_unlocked()") != NULL && strstr(h, "autotune_engine_allzones_active()") == NULL,
+                       "the Home refresh reads the all-zones flag without taking the engine lock");
+            free(h);
+        }
+    }
+    TEST_SECTION("P1: the LCD offers Stop (never Start) for an all-zones autotune in any phase, and a confirmed Stop ends the whole autotune");
+    {
+        char *h = src(ACT_C);
+        TEST_CHECK(h != NULL, "ui_page_home_actions.c found");
+        if (h) {
+            const char *tap = strstr(h, "void ui_home_fire_btn_cb(lv_event_t *e)");
+            const char *gate = tap ? strstr(tap, "ui_page_home_stop_offered(profile_executor_get_active_id(&active_id), autotune_engine_allzones_active_unlocked())") : NULL;
+            const char *els = gate ? strstr(gate, "} else {") : NULL;
+            TEST_CHECK(gate != NULL && els != NULL, "the tap takes the Stop branch while an all-zones autotune is active, read without waiting for the engine lock");
+            const char *yes = strstr(h, "static void ui_home_confirm_stop_yes_cb(void *user_data)");
+            const char *act = yes ? strstr(yes, "ui_page_home_stop_action(user_data != NULL, autotune_engine_allzones_active())") : NULL;
+            const char *ab = act ? strstr(act, "case UI_HOME_STOP_ABORT_AUTOTUNE: autotune_engine_abort_operator(") : NULL;
+            const char *hl = ab ? strstr(ab, "case UI_HOME_STOP_HALT_FIRING: ui_home_do_stop();") : NULL;
+            TEST_CHECK(act != NULL && ab != NULL && hl != NULL, "the confirmed Stop acts on what the dialog named: the engine's operator abort for an autotune (the web Abort call), the executor halt for a firing");
+            const char *st = strstr(h, "static void ui_home_show_start_confirm_gated_cb(void *user_data)");
+            const char *ret = st ? strstr(st, "if (autotune_engine_allzones_active()) return;") : NULL;
+            const char *shw = ret ? strstr(ret, "ui_home_show_start_confirm();") : NULL;
+            TEST_CHECK(ret != NULL && shw != NULL, "an autotune that began while the PIN keypad was open never gets a Start dialog");
+            TEST_CHECK(strstr(h, ".user_data = at ? (void *)(uintptr_t)1u : NULL,") != NULL, "the Stop dialog carries what it named to the confirm");
             free(h);
         }
     }

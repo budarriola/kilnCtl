@@ -39,7 +39,7 @@ function slice(src, startMarker, endMarker) {
   assert(r.alerts.length === 1 && /network error/.test(r.alerts[0]), 'L-1: network error shown');
   r = await run(() => { const e = new Error('c'); e.name = 'AuthCancelled'; return Promise.reject(e); });
   assert(r.alerts.length === 0 && r.btn.disabled === false, 'L-1: declined sign-in quiet');
-  has(APP, /kcExecPost\('\/api\/profile_exec\/stop', btn, 'Stop'\)/, 'L-1: STOP FIRING uses kcExecPost');
+  has(APP, /kcExecPost\(lastAzRelayActive \? '\/api\/autotune\/abort' : '\/api\/profile_exec\/stop', btn, 'Stop'\)/, 'L-1: STOP FIRING uses kcExecPost');
 
   const MAIN = rd('main_page.html');
   has(MAIN, /id="clearTripMsg"/, 'L-2: refusal row rendered from state');
