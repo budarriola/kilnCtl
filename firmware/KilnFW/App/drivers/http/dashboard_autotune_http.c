@@ -792,7 +792,7 @@ esp_err_t autotune_abort_post_handler(httpd_req_t *req)
 {
     /* A finished all-zones result (12+ hours of work) is erased ONLY by an explicit body "dismiss=1" (the operator's "Discard result"). A plain abort
      * with no run active changes nothing, so a click just after the run ended cannot erase it. The body is at most 15 bytes (16 B on this stack). */
-    bool dismiss = false;
+    bool dismiss = false, nr = false; /* nr=1: the page saw a message with no result; refused (409) if the board now holds one */
     if (req->content_len > 0) {
         char b[16];
         if (req->content_len >= (long long)sizeof(b)) {
@@ -811,13 +811,22 @@ esp_err_t autotune_abort_post_handler(httpd_req_t *req)
         b[got] = '\0';
         char v[4];
         dismiss = http_form_find_field(b, "dismiss", v, sizeof(v)) == 1 && v[0] == '1';
+        nr = http_form_find_field(b, "nr", v, sizeof(v)) == 1 && v[0] == '1';
     }
     if (dismiss) {
         if (autotune_engine_is_active()) { /* never aborts the run: a run in flight is stopped by a plain abort */
             httpd_resp_set_status(req, "409 Conflict");
             return httpd_resp_sendstr(req, "a run is active: stop it first, nothing was discarded");
         }
-        (void)autotune_engine_az_dismiss();
+        const az_dismiss_op_t d = autotune_engine_az_dismiss_op(nr); /* atcard H1/L5: the guards run under the engine lock */
+        if (d == AZ_DISMISS_HAS_RESULT) {
+            httpd_resp_set_status(req, "409 Conflict");
+            return httpd_resp_sendstr(req, "the board now holds an autotune result: nothing was cleared");
+        }
+        if (d == AZ_DISMISS_NOT_READY) {
+            httpd_resp_set_status(req, "503 Service Unavailable");
+            return httpd_resp_sendstr(req, "The board is still starting. Try again in a moment.");
+        }
         return httpd_resp_sendstr(req, "ok");
     }
     if (!autotune_engine_is_active()) return httpd_resp_sendstr(req, "ok: no run active");

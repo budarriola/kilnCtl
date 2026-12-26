@@ -3990,11 +3990,24 @@ function azCpWhy(p) {
   if (p.flagNames.indexOf('cp_headroom') >= 0) return ': a zone has too little spare heater power to hold this test temperature, so try a lower one';
   return '';
 }
+/* atcard: what a finished run did or did not produce (the shared kcAzOutcome of app.js, the same words as the dashboard card): null unless the run is done. The
+ * status shape it reads is rebuilt from the parsed one. */
+function azOutcome(p) {
+  if (!p || p.state !== 'done' || !window.kcAzOutcome) return null;
+  var zs = azTcDistZones(p);
+  return window.kcAzOutcome({
+    az_tuned_zones: p.rows.map(function (r) { return r.zone; }), az_flag_names: p.flagNames, abort_reason: p.abortReason,
+    az_result: Object.keys(p.results || {}).map(function (z) { return { zone: Number(z), kind: p.results[z].kind, flag_names: p.results[z].flagNames }; })
+  }, zs);
+}
 function azFlagLine(p) {
+  var oc = azOutcome(p);
+  if (oc && oc.noResult) return oc.text; /* no zone has a result: the one cause, nothing to save, settings unchanged (never the relay-skipped note) */
+  var lead = oc && oc.missing.length ? oc.text + ' ' : '';
   var f = azFlaggedNames(p);
-  if (!f.length) return '';
+  if (!f.length) return lead.trim();
   if (azSaveOnRequest(p) && azResultsAcceptable(p)) return azSaveNote(p);
-  return 'Result flagged, not a normal success: ' + f.map(function (n) { return AZ_FLAG_TEXT[n] + (n === 'cp_stop' ? azCpWhy(p) : ''); }).join('; ') + '.';
+  return lead + 'Result flagged, not a normal success: ' + f.map(function (n) { return AZ_FLAG_TEXT[n] + (n === 'cp_stop' ? azCpWhy(p) : ''); }).join('; ') + '.';
 }
 /* A run that ended with no result and no flag or reason from the board says so rather than showing nothing. */
 function azEndReason(p) {
@@ -4096,6 +4109,7 @@ function azStartWarning(text) {
   return j && typeof j.warning === 'string' ? j.warning : '';
 }
 function azErrorText(status, text, what) {
+  if (status === 503 && text && String(text).charAt(0) !== '{') return String(text).slice(0, 160); /* the board is still starting (plain text) */
   var j = null; try { j = JSON.parse(text); } catch (e) { j = null; }
   if (status === 409 && j && j.readiness_item === 'run_active') return 'Cannot start: a firing or autotune is already running. Wait for it or abort it first.';
   if (status === 409 && what === 'Accept') return 'Cannot accept: ' + ((j && (j.error || j.message)) || String(text || '').slice(0, 160) || 'a firing or autotune is running, so zone writes are refused') + ' Nothing was written.';
@@ -4129,6 +4143,7 @@ function azNotAcceptableReason(p, r) {
   if (!p || !r || (p.state !== 'done' && p.state !== 'aborted')) return '';
   function has(n) { return (p.flagNames || []).indexOf(n) >= 0 || Object.keys(p.results || {}).some(function (z) { return (p.results[z].flagNames || []).indexOf(n) >= 0; }); }
   if (p.state === 'aborted') return 'the run was stopped or aborted before it finished' + (has('operator_stop') ? ' (an operator Stop in the relay phase discards the result)' : '') + '; only a finished run can be accepted';
+  if (r.kind === 'refused' && window.kcAzReason) return 'this zone ' + window.kcAzReason(r.flagNames, p.flagNames, p.abortReason).frag; /* atcard: the cause of THIS refusal, never a run flag that only followed from it */
   var f = azFlaggedNames(p);
   if (f.length && !azSaveOnRequest(p)) return f.map(function (n) { return AZ_FLAG_TEXT[n]; }).join('; ');
   if (r.kind !== 'full' && r.kind !== 'quick' && r.kind !== 'skipped') return 'this zone has no ' + r.kind + ' result to accept (only full, quick or skipped results can be accepted)';
@@ -4166,12 +4181,14 @@ function azResultsHtml(p, esc) {
   var zs = Object.keys(p.results || {}).filter(function (z) { return p.results[z].kind !== 'none'; });
   if (zs.length) {
     h += '<table><tr><th>Zone</th><th>Gains</th><th>K (' + u + '/duty)</th><th>K\' (' + u + '/s per duty)</th><th>tau (s)</th><th>L stored (s)</th><th>Tangent L (s, raw)</th><th>Kp (duty per ' + u + ')</th><th>Ti (s)</th><th>PID range (' + u + ')</th><th>Flags</th></tr>';
+    var azNoRes = !!(azOutcome(p) || {}).noResult;
     zs.forEach(function (z) {
       var r = p.results[z];
       function f(v) { return v === null ? 'n/a' : esc(String(parseFloat(v.toPrecision(4)))); }
       var kind = { full: 'from the relay', skipped: 'SIMC, no relay (flagged)', quick: 'Quick result (flagged)', refused: 'none (refused)' }[r.kind] || r.kind;
       if (r.kind === 'skipped' && r.flagNames.indexOf('relay_fallback') >= 0) kind = 'from the hold only (relay gains out of bounds)'; /* ATBOUND rule FB: the relay ran, its gains were out of bounds */
       var nar = azNotAcceptableReason(p, r);
+      if (azNoRes && (r.kind === 'refused' || r.kind === 'none')) { kind = 'no result, see above'; nar = ''; } /* L10: the one cause is written once, above */
       if (nar) kind += ' - for information, cannot be accepted: ' + nar;
       h += '<tr><td>' + (Number(z) + 1) + '</td><td>' + esc(kind) + '</td><td>' + f(azD2U(r.k, p.unit)) + '</td><td>' + f(azD2U(r.kprime, p.unit)) + '</td><td>' + f(r.tau) + '</td><td>' + f(r.ffL !== null ? r.ffL : r.l) + '</td><td>' + f(r.tangent) +
         '</td><td>' + f(azPerD2U(r.kp, p.unit)) + '</td><td>' + f(r.ti) + '</td><td>' + f(azD2U(r.range, p.unit)) + '</td><td>' + esc(r.flagNames.join(', ')) + '</td></tr>';
@@ -4201,10 +4218,10 @@ function azCandleHints(unit) {
   };
 }
 // AZ_PURE_END
-var azLastS = null, azBusy = false, azAccepted = false, azShown = false, azAcceptMsg = '';
+var azLastS = null, azBusy = false, azAccepted = false, azShown = false, azAcceptMsg = '', azDiscardAsk = true, azHold = ''; /* azHold: a refusal or failure text of Accept/Discard; shown until the next press or the next run (the 3 s poll must not overwrite it) */
 function azReset() {
   azShown = false; azAccepted = false; azLastS = null;
-  document.getElementById('azStatus').textContent = azAcceptMsg || 'Idle.';
+  document.getElementById('azStatus').textContent = azHold || azAcceptMsg || 'Idle.';
   document.getElementById('azFlags').style.display = 'none';
   document.getElementById('azRelayStopWarn').style.display = 'none';
   document.getElementById('azNotes').style.display = 'none';
@@ -4218,7 +4235,7 @@ function azRender() {
   var p = azParseStatus(s);
   if (!p) return;
   p.unit = window.kcUnit.get();
-  document.getElementById('azStatus').textContent = azShownStatus(p, azAcceptMsg);
+  document.getElementById('azStatus').textContent = azHold || azShownStatus(p, azAcceptMsg);
   var rsw = document.getElementById('azRelayStopWarn'), rsm = azRelayStopWarn(p);
   rsw.textContent = rsm; rsw.style.display = rsm ? '' : 'none';
   var fin = p.state === 'done' || p.state === 'aborted';
@@ -4232,12 +4249,16 @@ function azRender() {
   document.getElementById('azTraceLink').style.display = (p.state !== 'idle' && s.sample_count > 0) ? '' : 'none';
   document.getElementById('azAcceptBtn').disabled = !azAcceptEnabled(p, azBusy, azAccepted);
   document.getElementById('azDiscardBtn').disabled = !(fin && !azBusy);
+  var oc = azOutcome(p);
+  azDiscardAsk = !(oc && oc.noResult); /* nothing to lose when no zone has a result: the button only clears the message, with no confirmation */
+  document.getElementById('azDiscardBtn').textContent = azDiscardAsk ? 'Discard result' : 'Clear message';
 }
 /* Returns true when s is an all-zones status (the single-zone UI then stands down). */
 function azUpdate(s) {
   var p = azParseStatus(s);
   if (!p) { if (azShown) azReset(); return false; }
   if (p.state !== 'done') azAccepted = false;
+  if (p.state !== 'idle' && p.state !== 'done' && p.state !== 'aborted') azHold = ''; /* a new run: the old refusal is history */
   azAcceptMsg = azNextAcceptedMsg(p, azAcceptMsg);
   azShown = true; azLastS = s;
   azRender();
@@ -4295,28 +4316,82 @@ function atConfirmedAbort(onFail, onEnded) {
 }
 var AT_ENDED_TEXT = 'The run had already ended. Nothing was aborted.';
 document.getElementById('azAbortBtn').addEventListener('click', function () {
+  azHold = '';
   var st = document.getElementById('azStatus');
   atConfirmedAbort(function (code, t) { st.textContent = atAbortFailText(code, t, 'Abort'); }, function () { azAcceptMsg = AT_ENDED_TEXT; st.textContent = AT_ENDED_TEXT; });
 });
+/* atcard: say a refusal or failure and keep it (azHold) until the next press or the next run. */
+function azSay(t) { azHold = t; document.getElementById('azStatus').textContent = t; }
+function azCancelled(err) { return !!(window.kcIsAuthCancelled && window.kcIsAuthCancelled(err)); }
+var AZ_GONE_TEXT = 'The board no longer holds this result. It was already saved or discarded.';
+/* Re-reads GET /api/autotune. The 15 s timer is stopped while the sign-in dialog is open and re-armed for the retry after it (__kcOnAuthPrompt / __kcAuthSignal). */
+function azRead() {
+  var ac = null, to = null;
+  function stop() { if (to) clearTimeout(to); to = null; }
+  function arm() {
+    stop();
+    ac = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    if (ac) { var a = ac; to = setTimeout(function () { a.abort(); }, 15000); }
+    return ac ? ac.signal : undefined;
+  }
+  var o = { headers: { 'X-Kiln-Background': '1' }, __kcOnAuthPrompt: stop, __kcAuthSignal: arm };
+  var sig = arm(); if (sig) o.signal = sig;
+  return fetch('/api/autotune', o).then(function (r) { stop(); if (!r.ok) throw new Error('http'); return r.json(); }, function (e) { stop(); throw e; });
+}
 /* L6: with no run active the existing abort POST discards a finished all-zones result (no new route). */
 document.getElementById('azDiscardBtn').addEventListener('click', function () {
   var st = document.getElementById('azStatus');
   if (atAsking) return;
+  azHold = '';
+  if (!azDiscardAsk) { azClearMessage(st); return; }
+  var shown = azResultKey(azLastS); /* atcard M1: the dialog is about the run shown NOW; re-checked after OK */
   atAskConfirm('Discard this autotune result? It cannot be recovered.', { title: 'Discard result', okLabel: 'Discard' }).then(function (ok) {
-    if (ok === true) azDoDiscard(st); /* a discard never goes out unasked: no dialog, nothing happens */
+    if (ok !== true) return; /* a discard never goes out unasked: no dialog, nothing happens */
+    if (azResultKey(azLastS) !== shown) { azSay('The board now has a different autotune result. Nothing was discarded.'); return; } /* the page moved on while the dialog was open */
+    if (azClearing) return;
+    azClearing = true;
+    azRead().then(function (cur) {
+      azClearing = false;
+      if (azResultKey(cur) !== shown) { azUpdate(cur); azSay(cur && cur.state === 'idle' ? AZ_GONE_TEXT : 'The board now has a different autotune result. Nothing was discarded.'); return; }
+      azDoDiscard(st);
+    }, function (err) { azClearing = false; azSay(azCancelled(err) ? 'Sign-in cancelled. Nothing was changed.' : 'Could not reach the board. Nothing was discarded.'); });
   });
 });
-function azDoDiscard(st) {
-  fetch('/api/autotune/abort', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: 'dismiss=1' })
-    .then(function (r) { if (!r.ok) return r.text().then(function (t) { st.textContent = azErrorText(r.status, t, 'Discard'); }); azAcceptMsg = 'Result discarded.'; pollAutotune(); })
-    .catch(function (err) { st.textContent = atAbortFailText(window.kcIsAuthCancelled && window.kcIsAuthCancelled(err) ? -1 : 0, '', 'Discard'); });
+/* atcard H1: "Clear message" re-reads the board first: a page left asleep may show an old message while the board holds another run's result. */
+function azClearMessage(st) {
+  if (azClearing) return;
+  azClearing = true;
+  azRead().then(function (s) {
+      azClearing = false;
+      var seen = azUpdate(s); /* repaints the card and recomputes azDiscardAsk from what the board holds now */
+      if (!seen) { azAcceptMsg = 'Message cleared.'; st.textContent = azAcceptMsg; return; }
+      if (azDiscardAsk) { azSay('The board now has a different autotune result. Nothing was cleared.'); return; }
+      azDoDiscard(st);
+    }, function (err) { azClearing = false; azSay(azCancelled(err) ? 'Sign-in cancelled. Nothing was changed.' : 'Could not reach the board. Nothing was cleared.'); });
 }
+var azClearing = false;
+function azDoDiscard(st) {
+  fetch('/api/autotune/abort', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: azDiscardAsk ? 'dismiss=1' : 'dismiss=1&nr=1' })
+    .then(function (r) {
+      if (!r.ok) return r.text().then(function (t) { azSay((r.status === 409 && !azDiscardAsk) ? 'The board now has a different autotune result. Nothing was cleared.' : azErrorText(r.status, t, 'Discard')); pollAutotune(); });
+      azAcceptMsg = azDiscardAsk ? 'Result discarded.' : 'Message cleared.'; pollAutotune();
+    })
+    .catch(function (err) { azSay(atAbortFailText(azCancelled(err) ? -1 : 0, '', 'Discard')); });
+}
+/* atcard: Accept must save the result the operator is looking at. The page re-reads the board first and refuses (nothing saved) when the run it shows is not the run the board holds. */
+function azResultKey(s) { return s ? [s.method, s.state, s.sample_count, s.elapsed_s, s.az_saved_at_s].join('|') : ''; }
 document.getElementById('azAcceptBtn').addEventListener('click', function () {
   var st = document.getElementById('azStatus');
+  if (azBusy) return;
+  azHold = '';
   azBusy = true; azRender();
-  fetch('/api/autotune/accept', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: '' })
-    .then(function (r) { return r.text().then(function (t) { azBusy = false; if (r.ok) { azAccepted = true; azAcceptMsg = azAcceptedText(t); } azRender(); st.textContent = r.ok ? azAcceptMsg : azErrorText(r.status, t, 'Accept'); }); })
-    .catch(function () { azBusy = false; azRender(); st.textContent = 'Accept failed: could not reach the board.'; });
+  var shown = azResultKey(azLastS);
+  azRead().then(function (cur) {
+    if (azResultKey(cur) !== shown) { azBusy = false; azUpdate(cur); azSay(cur && cur.state === 'idle' ? AZ_GONE_TEXT : 'The result on the board changed since this page last read it. Nothing was saved. Check it, then press Accept again.'); return null; }
+    return fetch('/api/autotune/accept', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: '' })
+      .then(function (r) { return r.text().then(function (t) { azBusy = false; if (r.ok) { azAccepted = true; azAcceptMsg = azAcceptedText(t); } azRender(); if (r.ok) st.textContent = azAcceptMsg; else azSay(azErrorText(r.status, t, 'Accept')); }); },
+        function (err) { azBusy = false; azRender(); azSay(azCancelled(err) ? 'Sign-in cancelled. Nothing was changed.' : 'No answer from the board. Check the result before trying again.'); }); /* the POST may have been saved before its reply was lost */
+  }, function (err) { azBusy = false; azRender(); azSay(azCancelled(err) ? 'Sign-in cancelled. Nothing was changed.' : 'Could not reach the board. Nothing was saved.'); });
 });
 
 function azCandleRender() {

@@ -834,6 +834,10 @@ typedef struct {
 bool autotune_engine_accept_allzones(autotune_az_accept_result_t *out);
 /* Dismiss an all-zones result (DONE or ABORTED, scope ALL): the engine goes IDLE and the persisted copy is erased. False when there is none. */
 bool autotune_engine_az_dismiss(void);
+/* Operator dismiss (POST /api/autotune/abort dismiss=1), decided under the engine lock. nr: the page saw no result, so a held result with a full, quick or
+ * skipped tuned zone is kept (AZ_DISMISS_HAS_RESULT). While idle and the stored result is not restored yet (boot), nothing is erased (AZ_DISMISS_NOT_READY). */
+typedef enum { AZ_DISMISS_OK = 0, AZ_DISMISS_HAS_RESULT, AZ_DISMISS_NOT_READY } az_dismiss_op_t;
+az_dismiss_op_t autotune_engine_az_dismiss_op(bool nr);
 /* main_network_http.c, after kiln_cfg_store_init(): the persisted all-zones result may now be restored (once the zones config is valid). */
 void autotune_engine_boot_config_ready(bool ok); /* ok = kiln_cfg_store_init succeeded; false: skip the restore this boot, erase nothing */
 

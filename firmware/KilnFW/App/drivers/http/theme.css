@@ -62,6 +62,13 @@
      gets to fold in. */
   --kc-shell-max: clamp(480px, 90vw, 1100px);
 }
+/* atcard: plain links took the browser's default blue and purple, hardly readable on the dark cards. One link colour from the page's own palette, the same for
+   visited links: dark theme the teal accent (about 6.9:1 on the card, 8:1 on the page), light theme a deep blue (about 6:1 on the light card). :where() keeps the
+   specificity at zero, so any rule a page or the menu already gives its own links still wins. */
+:root { --kc-link: #0b5cad; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --kc-link: var(--ui-accent-3); } }
+:root[data-theme="dark"] { --kc-link: var(--ui-accent-3); }
+:where(a:link, a:visited) { color: var(--kc-link); }
 /* 2026-08-21: no longer `position: fixed`. It used to pin itself to the
    viewport's top-right corner, which put it (and the unit toggle below,
    which inherits this class) directly on top of nav.js's topbar actions
@@ -233,7 +240,9 @@ button { min-height: var(--ui-touch); background: var(--button-bg, #f2f2f2);
    even 12.5/12.5) on every page. Pinning line-height makes both elements
    produce the same line box, and flex centring then lands them identically
    (12.2/12.8 on both, i.e. within one device pixel). */
-.kc-home-btn, .kc-menu-btn { box-sizing: border-box;
+/* atcard: the Log out button is the third topbar button and had no rule of its own, so it took the generic button's 72px touch height and wrapped its label: it now shares
+   the Home/Menu box (one line, the same 40px). */
+.kc-home-btn, .kc-menu-btn, .kc-logout-btn { box-sizing: border-box; white-space: nowrap;
                margin: 0; font-family: inherit; line-height: 1;
                min-height: 40px; display: inline-flex; align-items: center;
                justify-content: center; padding: 0.35em 0.8em; font-size: 0.85em;

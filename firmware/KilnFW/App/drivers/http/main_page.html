@@ -67,6 +67,15 @@
   /* Heat-work (equivalent cone) bar under a zone card's temperature row. Only a card that has one
      wraps, so every other card keeps its single-row layout. */
   .card.hw { flex-wrap: wrap; }
+  /* atcard: two cards hold a text block beside a second block, and the card's own row layout squeezed the text into a narrow column on a phone (the run card with its
+     buttons, the firing cost card with its title). They stack: text on top, buttons and links under it; on a narrow screen the buttons and the link take the full width. */
+  #runCard, #costCard { flex-direction: column; align-items: stretch; justify-content: flex-start; gap: 0.3em; }
+  #runCardText { min-width: 0; overflow-wrap: anywhere; }
+  .rc-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; align-items: center; }
+  @media (max-width: 480px) {
+    .rc-actions > button, .rc-actions > a { flex: 1 1 100%; box-sizing: border-box; text-align: center; }
+    .rc-actions > a:not([hidden]) { display: block; padding: 0.6em 0; }
+  }
   .hw-bar { flex: 1 0 100%; min-width: 0; margin-top: 0.4em; }
   .pid-btn { min-height: 44px; min-width: 44px; padding: 0 0.6em; margin-left: 0.4em; font-size: 0.8em; vertical-align: middle; }
   .hw-label { font-size: 0.8em; color: var(--muted); }
@@ -416,7 +425,7 @@
   <div id="runCardCtNone" class="hint" hidden></div>
   <div id="runCardText"></div>
   <div id="runCardMsg" class="hint" hidden></div>
-  <div class="row" style="flex-wrap:wrap;gap:8px;margin-top:8px">
+  <div class="rc-actions">
     <button id="runAbortBtn" type="button" hidden>Abort</button>
     <button id="runAcceptBtn" type="button" hidden>Accept and save</button>
     <button id="runDiscardBtn" type="button" hidden>Discard result</button>
@@ -1812,13 +1821,15 @@ function renderChartMeta(mode, opts) {
     // zone's own trace.
     var st = opts.st;
     (opts.zoneItems || []).forEach(function (it) { items.push(chartLegendItem(it.color, it.label)); });
-    items.push(chartLegendItem(SERIES_COLORS.duty, 'commanded duty (right axis, %, stepped)'));
+    items.push(chartLegendItem(SERIES_COLORS.duty, st.method === 'allzones' ? 'average duty (right axis, %)' : 'commanded duty (right axis, %, stepped)'));
     if (opts.planShown) items.push(chartLegendItem(SERIES_COLORS.plan, 'planned profile (preview)', true));
     if (opts.freezingShown) items.push(chartLegendItem(opts.faultColor || '#b00', 'freezing (' + window.kcUnit.fmt(0, 0).replace(' ', '') + ')', true));
     var phase = (st.sub_phase && AUTOTUNE_SUB_PHASE_LABEL[st.sub_phase]) ||
       AUTOTUNE_PHASE_LABEL[st.state] || st.state;
-    note = 'Autotune: ' + phase + ' — ' + zoneName(st.zone) +
-      ' — elapsed ' + fmtElapsed(st.elapsed_s) + ' — duty ' + st.duty.toFixed(2);
+    // atcard: an all-zones run names all zones (st.zone is only the zone the engine last looked at), and a finished run shows no duty (the value is the
+    // last one the engine held, not a live number).
+    note = 'Autotune: ' + phase + ' — ' + (st.method === 'allzones' ? 'all zones' : zoneName(st.zone)) +
+      ' — elapsed ' + fmtElapsed(st.elapsed_s) + (isAutotuneActive(st.state) ? ' — duty ' + st.duty.toFixed(2) : '');
     if (st.state === 'aborted' && st.abort_reason) {
       note += ' — ' + st.abort_reason;
     }
@@ -1832,6 +1843,12 @@ function renderChartMeta(mode, opts) {
     // could otherwise read as a sensor fault instead of what it actually is.
     if (opts.partialZoneSeries) {
       note += ' (some zones\' traces only cover time since this page was opened)';
+    }
+    if (st.state === 'done' || st.state === 'aborted') { // L4: the autotune graph stays until the card above is dealt with
+      if (st.method === 'allzones' && st.state === 'done') { // L2: only a finished all-zones run has the card above; a fresh page may not show one for the other cases
+        var azNoRes = window.kcAzOutcome && window.kcAzOutcome(st).noResult;
+        note += azNoRes ? ' — clear the message above to see the profile preview' : ' — accept or discard the result above to see the profile preview';
+      }
     }
   } else {
     // Idle: the dots are this instant's live readings, not a time series --
@@ -2084,7 +2101,7 @@ function setActivePlanFor(id) {
     // Redraw whichever chart mode is current so a plan that arrives after
     // the frame was already drawn (fetch is async) doesn't sit un-rendered
     // until the next poll tick.
-    if (wasIdle) { drawIdleDots(lastChannelsData); } else { pollHistory(); }
+    redrawChartView();
   });
 }
 
@@ -4401,6 +4418,35 @@ function parseHistoryCsv(text) {
 // kept as its own function rather than generalised because the two CSVs
 // don't share a column layout and forcing one parser to know both would
 // just be an extra branch for no reuse.
+// atcard: the all-zones trace.csv (elapsed_s, temp_z<z>_<C|F> per tuned zone in the selected unit, duty_z<z> per tuned zone, phase, segment, events) as the
+// chart's own series: temperatures per zone in C ({t,c}) and the mean duty of the tuned zones as a stepped series ({t,duty}). A row that is an error marker or
+// has a blank reading is skipped for that zone; the chart keeps working in C whatever unit the file carries.
+function parseAzTraceCsv(text) {
+  var lines = String(text || '').split('\n').filter(function (l) { return l.trim().length > 0; });
+  var out = { zones: {}, duty: [] };
+  if (lines.length < 2) return out;
+  var head = lines[0].replace(/\r$/, '').split(',');
+  var tc = [], dc = [];
+  head.forEach(function (h, i) {
+    var m = /^temp_z(\d+)_([CF])$/.exec(h), d = /^duty_z(\d+)$/.exec(h);
+    if (m) tc.push({ i: i, z: Number(m[1]), f: m[2] === 'F' });
+    if (d) dc.push(i);
+  });
+  for (var li = 1; li < lines.length; li++) {
+    var f = lines[li].replace(/\r$/, '').split(',');
+    var t = parseFloat(f[0]);
+    if (isNaN(t)) continue;
+    tc.forEach(function (c) {
+      var v = f[c.i] === undefined || f[c.i] === '' ? NaN : parseFloat(f[c.i]);
+      if (isNaN(v)) return;
+      (out.zones[c.z] = out.zones[c.z] || []).push({ t: t, c: c.f ? (v - 32) * 5 / 9 : v });
+    });
+    var sum = 0, n = 0;
+    dc.forEach(function (i) { var v = f[i] === undefined || f[i] === '' ? NaN : parseFloat(f[i]); if (!isNaN(v)) { sum += v; n++; } });
+    if (n) out.duty.push({ t: t, duty: sum / n });
+  }
+  return out;
+}
 function parseAutotuneTraceCsv(text) {
   var lines = text.split('\n').filter(function (l) { return l.trim().length > 0; });
   var pts = [];
@@ -5018,7 +5064,7 @@ function rcTrack(at, sw) {
   if (sw && sw.state === 'running') { if (!rcSwSeen) rcMsg = ''; rcSwSeen = true; } else if (sw && sw.state === 'idle') rcSwSeen = false;
 }
 function rcModel(at, sw, atSeen, swSeen) {
-  var m = { show: false, text: '', abort: '', relayWarn: '', accept: false, discard: false, dismiss: false, link: false, active: false, kind: '' };
+  var m = { show: false, text: '', abort: '', relayWarn: '', accept: false, discard: false, dismiss: false, link: false, active: false, kind: '', discardLabel: 'Discard result', discardAsk: true, linkLabel: 'Review on the Zones page' };
   if (sw && sw.state === 'running') {
     m.show = true; m.active = true; m.abort = '/api/zones/current_sweep/abort';
     m.text = 'Measuring zone current: zone ' + ((Number(sw.zone_index) || 0) + 1) + ' (' + (Number(sw.zones_done) || 0) + '/' + (Number(sw.zones_total) || 0) + ' done).';
@@ -5040,8 +5086,17 @@ function rcModel(at, sw, atSeen, swSeen) {
     }
     if (all && at.state === 'done') {
       var v = rcAzVerdict(at);
+      var oc = window.kcAzOutcome(at, rcTcDistZones(at));
       m.show = true; m.link = true; m.discard = true; m.accept = v.ok;
-      m.text = 'All-zones autotune finished. The result is not saved yet.' + (v.onRequest ? ' ' + rcSaveNote(at) : '') + (v.ok ? '' : ' Accept is unavailable: ' + v.reason + '.') + rcAzNotes(at);
+      if (oc.noResult) { // atcard: nothing to save and nothing to accept: say why, in plain words, and offer only to clear the message (nothing is lost)
+        m.discardLabel = 'Clear message'; m.discardAsk = false; m.linkLabel = 'Details on the Zones page';
+        m.text = (at.az_restored === true ? 'This is from before the restart. ' : '') + oc.text + ' Clearing this message also removes the graph of this run.';
+        return m;
+      }
+      if (v.ok) m.text = 'All-zones autotune finished and the result is ready to save. It is not saved yet.' + (v.onRequest ? ' ' + rcSaveNote(at) : '');
+      else if (oc.missing.length) m.text = 'All-zones autotune finished. ' + oc.text + (v.reason.indexOf('the result is flagged') === 0 ? ' Accept is unavailable: ' + v.reason + '.' : '');
+      else m.text = 'All-zones autotune finished, but the result cannot be saved. Accept is unavailable: ' + v.reason + '.';
+      m.text += rcAzNotes(at);
       return m;
     }
     if (atSeen) {
@@ -5166,6 +5221,9 @@ function runCardRender() {
   var ab = document.getElementById('runAbortBtn'); ab.hidden = !m.abort; ab.setAttribute('data-url', m.abort);
   document.getElementById('runAcceptBtn').hidden = !m.accept;
   document.getElementById('runDiscardBtn').hidden = !m.discard;
+  document.getElementById('runDiscardBtn').textContent = m.discardLabel;
+  rcDiscardAsk = m.discardAsk;
+  document.getElementById('runZonesLink').textContent = m.linkLabel;
   rcShownKind = m.kind;
   document.getElementById('runDismissBtn').hidden = !(m.dismiss || rcMsg || rcNotice);
   document.getElementById('runAbortBtn').disabled = rcBusy;
@@ -5238,10 +5296,13 @@ function rcPost(url, body, what, onOk) {
     var j = null; try { j = JSON.parse(t); } catch (e) { j = null; }
     if (r.ok) { rcMsg = onOk(j, t); rcNotice = ''; } else {
       rcMsg = what + ' failed: ' + ((j && (j.error || j.message)) || String(t || ('HTTP ' + r.status)).slice(0, 160)) + (r.status === 409 && what === 'Accept' ? ' Nothing was written.' : '');
+      if (r.status === 503 && t && !j) rcMsg = String(t).slice(0, 160); // atcard L5: the board is still starting (plain text)
+      if (r.status === 409 && what === 'Clear message') rcMsg = 'The board now has a different autotune result. Nothing was cleared.'; // atcard H1: the server guard (nr=1) refused
     }
     done();
   }).catch(function (err) {
     rcMsg = (window.kcIsAuthCancelled && window.kcIsAuthCancelled(err)) ? 'Sign-in cancelled. Nothing was changed.'
+      : what === 'Accept' ? 'No answer from the board. Check the result before trying again.' // atcard L4: the board may have saved before the reply was lost
       : (err && err.message === 'timeout') ? 'No answer from the board. Check the run state.'
       : what + ' failed: could not reach the board.';
     done();
@@ -5253,7 +5314,21 @@ function rcAcceptedText(j) {
   if (n === 1) return 'Accepted: 1 zone was saved (model and gains), and its old coupling data was cleared.' + w;
   return 'Accepted: ' + (n > 1 ? n + ' zones were' : 'all tuned zones were') + ' saved together (model and gains), and their old coupling data was cleared.' + w;
 }
+// atcard: Accept saves the result on the board, so the card re-reads it first and refuses when it is not the run the card shows.
+function rcResultKey(a) { return a ? [a.method, a.state, a.sample_count, a.elapsed_s, a.az_saved_at_s].join('|') : ''; }
+var RC_GONE_TEXT = 'The board no longer holds this result. It was already saved or discarded.';
+function rcCancelled(err) { return !!(window.kcIsAuthCancelled && window.kcIsAuthCancelled(err)); }
 function runCardAccept() {
+  if (rcAsking || rcBusy) return Promise.resolve();
+  var shown = rcResultKey(rcLastAt);
+  rcBusy = true; rcMsg = ''; runCardRender();
+  return rcFetchTimeout('/api/autotune', { headers: { 'X-Kiln-Background': '1' } }, 15000, function (r) { if (!r.ok) throw new Error('http'); return r.json(); }).then(function (at) {
+    rcBusy = false;
+    if (rcResultKey(at) !== shown) { runCardUpdate(at); lastAutotuneStatus = at; rcMsg = at && at.state === 'idle' ? RC_GONE_TEXT : 'The result on the board changed since this page last read it. Nothing was saved. Check it, then press Accept again.'; runCardRender(); return; }
+    return runCardAcceptPost();
+  }, function (err) { rcBusy = false; rcMsg = rcCancelled(err) ? 'Sign-in cancelled. Nothing was changed.' : 'Could not reach the board. Nothing was saved.'; runCardRender(); });
+}
+function runCardAcceptPost() {
   return rcPost('/api/autotune/accept', '', 'Accept', function (j) { loadZones(); return rcAcceptedText(j); });
 }
 // Confirmation texts shared by the Stop and Discard dialogs of an autotune (kcConfirm, never window.confirm).
@@ -5271,11 +5346,30 @@ function rcAskConfirm(text, opts) {
   if (!p || typeof p.then !== 'function') { rcAsking = false; return Promise.resolve('unavailable'); }
   return p.then(function (ok) { rcAsking = false; return !!ok; }, function () { rcAsking = false; return 'unavailable'; });
 }
+var rcDiscardAsk = true; // atcard: false while the card only carries a message about a run that produced no result (nothing to lose, so no confirmation)
 function runCardDiscard() {
   if (rcAsking || rcBusy) return Promise.resolve();
+  if (!rcDiscardAsk) { // atcard H1: a sleeping page may show an old message while the board holds another run's result: read first, then clear only if still empty
+    rcBusy = true; rcMsg = ''; runCardRender();
+    return rcFetchTimeout('/api/autotune', { headers: { 'X-Kiln-Background': '1' } }, 15000, function (r) { if (!r.ok) throw new Error('http'); return r.json(); }).then(function (at) {
+      rcBusy = false;
+      runCardUpdate(at);
+      lastAutotuneStatus = at;
+      if (at && at.state === 'idle') { rcMsg = 'Message cleared.'; runCardRender(); return; }
+      if (!(at && at.method === 'allzones' && at.state === 'done' && window.kcAzOutcome(at).noResult)) { rcMsg = 'The board now has a different autotune result. Nothing was cleared.'; runCardRender(); return; }
+      return rcPost('/api/autotune/abort', 'dismiss=1&nr=1', 'Clear message', function () { return 'Message cleared.'; });
+    }, function (err) { rcBusy = false; rcMsg = rcCancelled(err) ? 'Sign-in cancelled. Nothing was changed.' : 'Could not reach the board. Nothing was cleared.'; runCardRender(); });
+  }
+  var shown = rcResultKey(rcLastAt); // atcard M1: the dialog is about the run shown NOW; it is re-checked after OK (a run that ended meanwhile is another result)
   return rcAskConfirm(RC_AT_DISCARD_TEXT, { title: 'Discard result', okLabel: 'Discard' }).then(function (ok) {
     if (ok !== true) return; // cancelled, or no dialog available: a discard never goes out unasked
-    return rcPost('/api/autotune/abort', 'dismiss=1', 'Discard', function () { return 'Result discarded.'; });
+    if (rcResultKey(rcLastAt) !== shown) { rcMsg = 'The board now has a different autotune result. Nothing was discarded.'; runCardRender(); return; } // the page moved on while the dialog was open
+    rcBusy = true; rcMsg = ''; runCardRender();
+    return rcFetchTimeout('/api/autotune', { headers: { 'X-Kiln-Background': '1' } }, 15000, function (r) { if (!r.ok) throw new Error('http'); return r.json(); }).then(function (at) {
+      rcBusy = false;
+      if (rcResultKey(at) !== shown) { runCardUpdate(at); lastAutotuneStatus = at; rcMsg = at && at.state === 'idle' ? RC_GONE_TEXT : 'The board now has a different autotune result. Nothing was discarded.'; runCardRender(); return; }
+      return rcPost('/api/autotune/abort', 'dismiss=1', 'Discard', function () { return 'Result discarded.'; });
+    }, function (err) { rcBusy = false; rcMsg = rcCancelled(err) ? 'Sign-in cancelled. Nothing was changed.' : 'Could not reach the board. Nothing was discarded.'; runCardRender(); });
   });
 }
 // Abort asks first (autotune only) and then posts the plain abort straight away: with no run active the board answers "ok: no run active" and
@@ -5573,6 +5667,7 @@ function sampleFiringZoneTemps(data, st) {
 // profile still benefits from seeing that profile's own curve for
 // reference -- it was judged not to add clutter, only one more line.
 function drawAutotuneChart(st, trace) {
+  if (st.method === 'allzones') trace = []; // atcard: an all-zones run draws its zones from autotuneZoneSeries; a single-zone trace left from an earlier run is not part of it
   var g = setupChart();
   if (!g) return;
   var ctx = g.ctx;
@@ -5586,7 +5681,9 @@ function drawAutotuneChart(st, trace) {
     tMax = Math.max(tMax, autotuneDutySeries[autotuneDutySeries.length - 1].t);
   }
 
-  var planPts = ((activePlan && activePlan.points) || []).filter(function (p) { return p.t <= tMax; });
+  // atcard: the preview of whatever profile is selected is not part of an autotune: shown only while a single-zone run is live, never for an all-zones
+  // run or a finished one (it was drawn on the autotune's own 14 hour axis and read as the result).
+  var planPts = (st.method === 'allzones' || !isAutotuneActive(st.state)) ? [] : ((activePlan && activePlan.points) || []).filter(function (p) { return p.t <= tMax; });
 
   var tempVals = trace.map(function (p) { return p.c; });
   if (st.actual_valid) tempVals.push(st.actual_c);
@@ -5608,7 +5705,8 @@ function drawAutotuneChart(st, trace) {
   // "if flat, +1" special case.
   var widenedA = widenRangeToMinSpan(minV, maxV); minV = widenedA[0]; maxV = widenedA[1];
   minV -= (maxV - minV) * 0.05; maxV += (maxV - minV) * 0.05;
-  var belowFreezing = trace.some(function (p) { return p.c < CHART_FREEZING_C; });
+  var belowFreezing = trace.some(function (p) { return p.c < CHART_FREEZING_C; }) ||
+    Object.keys(autotuneZoneSeries).some(function (zk) { return autotuneZoneSeries[zk].some(function (p) { return p.c < CHART_FREEZING_C; }); }); // L7: an all-zones trace colder than 0 C is not cut off
   if (!belowFreezing) { minV = Math.max(minV, CHART_FREEZING_C); if (maxV <= minV) maxV = minV + 1; }
   // See drawIdleDots's matching comment: the freezing clamp above only ever
   // raises minV, which can claw the span back under GRAPH_MIN_SPAN_DISP.
@@ -5671,9 +5769,10 @@ function drawAutotuneChart(st, trace) {
   function drawZoneTrace(zi, pts, label) {
     if (!pts.length) return;
     ctx.beginPath();
+    var gapS = st.method === 'allzones' ? 120 : Infinity; // L6: a dropout of over 3 sample periods (40 s) breaks the line instead of bridging it
     pts.forEach(function (p, i) {
       var px = x(p.t), py = yTemp(p.c);
-      if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+      if (i === 0 || p.t - pts[i - 1].t > gapS) ctx.moveTo(px, py); else ctx.lineTo(px, py);
     });
     ctx.strokeStyle = zoneTileColor(zi, zi); ctx.lineWidth = 1.5; ctx.stroke();
     zoneItems.push({ color: zoneTileColor(zi, zi), label: label });
@@ -5681,7 +5780,7 @@ function drawAutotuneChart(st, trace) {
   drawZoneTrace(st.zone, trace, zoneName(st.zone) + ' (under test)');
   Object.keys(autotuneZoneSeries).forEach(function (ziStr) {
     var zi = Number(ziStr);
-    drawZoneTrace(zi, autotuneZoneSeries[zi], zoneName(zi) + ' (coupling)');
+    drawZoneTrace(zi, autotuneZoneSeries[zi], zoneName(zi) + (st.method === 'allzones' ? '' : ' (coupling)'));
   });
 
   drawChartAxis(g, x, yTemp, tMin, tMax);
@@ -5747,10 +5846,19 @@ var lastExecStatus = null;
 function currentChartView(execSt, atSt) {
   var idleNow = !execSt || execSt.state === 'idle';
   var atState = atSt && atSt.state;
-  if (isAutotuneActive(atState) || ((atState === 'done' || atState === 'aborted') && idleNow)) {
+  // M5: a result restored after a restart has no trace (sample_count 0): there is nothing to draw, so the idle view stays
+  if (isAutotuneActive(atState) || ((atState === 'done' || atState === 'aborted') && idleNow && atSt.sample_count > 0)) {
     return 'autotune';
   }
   return idleNow ? 'idle' : 'history';
+}
+// atcard: redraws the view updateChartMode would pick (a plan arriving late, a resize or a rotation): drawing the idle dots on `wasIdle` alone replaced the
+// trace of a finished autotune with the live dots and the profile preview.
+function redrawChartView() {
+  var view = currentChartView(lastExecStatus, lastAutotuneStatus);
+  if (view === 'autotune') drawAutotuneChart(lastAutotuneStatus, autotuneTrace);
+  else if (view === 'idle') drawIdleDots(lastChannelsData);
+  else pollHistory();
 }
 function updateChartMode(st) {
   if (st) { lastExecStatus = st; if (window.kcSessionRole !== 'admin' && typeof runCardRender === 'function') runCardRender(); }
@@ -5986,6 +6094,10 @@ function pollExec() {
 var lastAutotuneStatus = null;
 var autotuneTrace = [];
 var autotuneLastFetchedCount = -1;
+var autotuneLastFetchedElapsed = -1; // L8: two finished runs can share a sample_count: the end time tells them apart
+var azTraceBusy = false; // M6: one all-zones trace download at a time
+var azTraceFails = 0, azTraceNextAt = 0, azTraceKey = ''; // M4: after each failed download wait 10, 20, 40 s ... up to 5 min; reset on success or when the run changes
+function azTraceFailed() { azTraceBusy = false; azTraceNextAt = Date.now() + Math.min(300000, 10000 * Math.pow(2, azTraceFails)); azTraceFails++; }
 function pollAutotune() {
   // AG-01: /api/autotune is ADMIN. Poll it only for a signed-in admin (no 401 spam when signed
   // out) and mark it background so the server does not count it as session activity.
@@ -6029,11 +6141,28 @@ function pollAutotune() {
     wasAutotuneActive = active;
     if (st.sample_count < autotuneLastFetchedCount) {
       autotuneTrace = [];
-      autotuneLastFetchedCount = -1;
+      autotuneLastFetchedCount = -1; autotuneLastFetchedElapsed = -1;
     }
     // An all-zones run has its own CSV layout (per-zone columns, selected unit, 40 s period) that this single-zone chart would
     // mis-parse and convert twice; E7 builds that UI, so the chart is skipped for it.
-    if (st.method !== 'allzones' && st.sample_count > 0 && st.sample_count !== autotuneLastFetchedCount) {
+    if (st.method === 'allzones' && (st.state === 'done' || st.state === 'aborted') && st.sample_count > 0 &&
+        (st.sample_count !== autotuneLastFetchedCount || st.elapsed_s !== autotuneLastFetchedElapsed) &&
+        lastExecStatus && currentChartView(lastExecStatus, st) === 'autotune' && Date.now() >= azTraceNextAt) { // M6/M2: not while a firing runs, nor before the first firing status is known (null is not idle); M4: not inside the back-off not while a firing runs (the trace is not drawn then and the one worker serves Stop)
+      // atcard: a finished all-zones run keeps its trace in the engine until it is cleared: draw it from the existing trace.csv route (its own layout, parsed above).
+      if (azTraceBusy) { updateChartMode(); return; }
+      if (azTraceKey !== rcResultKey(st)) { azTraceKey = rcResultKey(st); azTraceFails = 0; azTraceNextAt = 0; }
+      azTraceBusy = true;
+      var azCount = st.sample_count, azEnd = st.elapsed_s;
+      fetch('/api/autotune/trace.csv').then(function (r) { if (!r.ok) throw new Error('http'); return r.text(); }).then(function (text) {
+        azTraceBusy = false;
+        var az = parseAzTraceCsv(text);
+        if (!Object.keys(az.zones).length) { azTraceFailed(); return; } // M4: an empty or error body is retried after the back-off
+        azTraceFails = 0; azTraceNextAt = 0;
+        autotuneZoneSeries = az.zones; autotuneDutySeries = az.duty; autotuneSeriesZone = st.zone;
+        autotuneLastFetchedCount = azCount; autotuneLastFetchedElapsed = azEnd;
+        updateChartMode();
+      }).catch(function () { azTraceFailed(); });
+    } else if (st.method !== 'allzones' && st.sample_count > 0 && st.sample_count !== autotuneLastFetchedCount) {
       fetch('/api/autotune/trace.csv').then(function (r) { return r.text(); }).then(function (text) {
         autotuneTrace = parseAutotuneTraceCsv(text);
         autotuneLastFetchedCount = st.sample_count;
@@ -6457,7 +6586,7 @@ rcSweepTick();
 }
 if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', bootPage);
 else bootPage();
-window.addEventListener('resize', function () { if (wasIdle) { drawIdleDots(lastChannelsData); } else { pollHistory(); } });
+window.addEventListener('resize', redrawChartView);
 
 // UI_PLAN.md item 7: re-render immediately on a °C/°F toggle instead of
 // waiting out poll()'s own 2s interval -- re-uses the last payload each
@@ -6466,6 +6595,7 @@ window.addEventListener('kcunitchange', function () {
   if (lastChannelsData) renderChannels(lastChannelsData, lastJ7St);
   if (lastExecStData) { renderExec(lastExecStData); renderLastRun(lastExecStData); }
   pollHistory();
+  if (currentChartView(lastExecStatus, lastAutotuneStatus) === 'autotune') redrawChartView(); // L9
 });
 
 (function () {

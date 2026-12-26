@@ -377,6 +377,87 @@
     return { est_remaining_s: Number(ex.remaining_s), az_dwell_max_left_s: mx, az_relay_need_s: Number(ex.at_relay_need_s), elapsed_s: Number(ex.elapsed_s) };
   };
   // KCDUR_END
+  // KCAZREF_BEGIN
+  // atcard: what a FINISHED all-zones autotune did or did not produce, in plain words, shared by the dashboard run card (main_page.html) and the Zones page
+  // (zones_page.html) so the two never disagree. Pure: takes the GET /api/autotune status, returns text; the pages show it through textContent.
+  // A zone has a result when its az_result kind is full, quick or skipped; kind refused, none or no row at all means no result. The REASON is the one that
+  // caused the refusal: the zone's own refused_* flag first, then the run's flags (not_soaked ahead of the relay_* flags), never the relay_skipped that only
+  // follows from it.
+  var KC_AZ_USABLE = ['full', 'quick', 'skipped'];
+  var KC_AZ_TODO_AGAIN = 'Run the autotune again at a lower test temperature.';
+  var KC_AZ_TODO_TC = 'Before you run it again, let the kiln cool, switch its breaker off, and check each thermocouple: the tip and tube in place and not touching an element, and every wire tight. A loose or disturbed thermocouple can keep the readings from settling. Then run the autotune again.';
+  var KC_AZ_REASONS = {
+    not_soaked: { frag: 'did not settle at the test temperature within {limit}, so its heating values could not be worked out', todo: KC_AZ_TODO_TC },
+    loop_weak: { frag: 'responded too weakly for the hold measurement alone to give safe heating values, and the relay step did not run to give better ones', todo: 'Run the autotune again.' },
+    aborted: { frag: 'was stopped by a safety or fault stop before its result was worked out', todo: 'Check the Safety page for the cause, then run the autotune again.' },
+    reach_stop: { frag: 'did not reach the test temperature, so its heating values could not be worked out', todo: 'Check that every element heats (kiln cold and breaker off for any wiring check), then run the autotune again.' },
+    test_stop: { frag: 'could not reach or hold the test temperature (it stayed at full power or kept falling), possibly a weak or dead element', todo: 'With the kiln cold and its breaker off, check the elements and their wiring, then run the autotune again.' },
+    dwell_none: { frag: 'did not get all zones steady at the test temperature, so the hold could not be measured', todo: KC_AZ_TODO_TC },
+    hold_refused: { frag: 'could not be held at the test temperature because the controller refused the hold again and again', todo: 'Run the autotune again; if it repeats, check the Safety page.' },
+    pinned_low: { frag: 'had a zone that stayed hotter than the test temperature with its heater off for 30 minutes, because the other zones kept it hot, so it could not be measured', todo: 'Check that zone\'s thermocouple when the kiln is cold and its breaker is off, then run the autotune again.' },
+    cp_stop: { frag: 'was stopped at the checkpoint, so no result was worked out', todo: KC_AZ_TODO_AGAIN },
+    stopped: { frag: 'was stopped by the operator before its result was worked out', todo: 'Run the autotune again and let it finish.' },
+    relay: { frag: 'could not be tuned: the relay step did not run and the hold measurement alone did not give a usable result', todo: KC_AZ_TODO_AGAIN },
+    no_l: { frag: 'had no usable dead time measured, so its heating values were not worked out', todo: 'Run the autotune again.' },
+    bounds: { frag: 'gave heating values outside the allowed range, so none were stored', todo: 'Run the autotune again.' },
+    no_kprime: { frag: 'heated in a way that did not let its response speed be measured, so its heating values could not be worked out', todo: 'Run the autotune again.' },
+    unknown: { frag: 'did not produce a result and the board gave no reason', todo: 'Run the autotune again.' }
+  };
+  var KC_AZ_ZONE_FLAG_KEY = [['refused_aborted', 'aborted'], ['refused_not_soaked', 'not_soaked'], ['refused_loop_weak', 'loop_weak'], ['refused_reach_stop', 'reach_stop'],
+    ['refused_test_stop', 'test_stop'], ['refused_dwell_none', 'dwell_none'], ['refused_hold_refused', 'hold_refused'], ['no_kprime', 'no_kprime'], ['no_l', 'no_l'], ['gains_out_of_bounds', 'bounds']];
+  var KC_AZ_RUN_FLAG_KEY = [['not_soaked', 'not_soaked'], ['pinned_low', 'pinned_low'], ['test_stop', 'test_stop'], ['reach_stop', 'reach_stop'], ['hold_refused', 'hold_refused'],
+    ['dwell_none', 'dwell_none'], ['cp_stop', 'cp_stop'], ['operator_stop', 'stopped'], ['relay_blocked', 'relay'], ['relay_short', 'relay'], ['relay_limit', 'relay'],
+    ['relay_window', 'relay'], ['relay_time', 'relay'], ['t_test_budget', 'relay'], ['relay_skipped', 'relay']];
+  // The one reason for a zone with no result: zoneFlags (its az_result flag_names) first, then runFlags (the status az_flag_names); abortReason only words the time limit.
+  window.kcAzReason = function (zoneFlags, runFlags, abortReason) {
+    var zf = Array.isArray(zoneFlags) ? zoneFlags : [], rf = Array.isArray(runFlags) ? runFlags : [], key = 'unknown', i;
+    for (i = 0; i < KC_AZ_ZONE_FLAG_KEY.length; i++) { if (zf.indexOf(KC_AZ_ZONE_FLAG_KEY[i][0]) >= 0) { key = KC_AZ_ZONE_FLAG_KEY[i][1]; break; } }
+    if (key === 'unknown') { for (i = 0; i < KC_AZ_RUN_FLAG_KEY.length; i++) { if (rf.indexOf(KC_AZ_RUN_FLAG_KEY[i][0]) >= 0) { key = KC_AZ_RUN_FLAG_KEY[i][1]; break; } } }
+    var ar = abortReason ? String(abortReason) : '';
+    var limit = /16 ?h/.test(ar) ? 'the 16 hour limit' : /4 ?h/.test(ar) ? '4 hours' : 'the time allowed';
+    var r = KC_AZ_REASONS[key];
+    var todo = r.todo;
+    if (key === 'loop_weak') todo = rf.indexOf('relay_time') >= 0 ? 'Run the autotune again at a lower test temperature, so enough time is left for the relay step.' : (rf.indexOf('relay_window') >= 0 || zf.indexOf('relay_window') >= 0) ? 'Run it again with a shorter heater window.' : 'Run the autotune again.';
+    if (key === 'reach_stop' && /16 ?h|no longer fits/.test(ar)) todo = 'Run the autotune again at a lower test temperature.';
+    return { key: key, frag: r.frag.replace('{limit}', limit), todo: todo };
+  };
+  // s: the all-zones status (state done). tcZones: the 1-based zones whose thermocouple was disturbed (or none). Returns
+  // { noResult: no tuned zone has a result, missing: [{zone (1-based, 0 = the run), key, frag, todo}], text: '' unless something is missing }.
+  window.kcAzOutcome = function (s, tcZones) {
+    var tz = Array.isArray(s && s.az_tuned_zones) ? s.az_tuned_zones : [];
+    var haveBlock = Array.isArray(s && s.az_tuned_zones) && Array.isArray(s && s.az_result); /* a status that lost its result block (it did not fit) is not "no result" */
+    var names = Array.isArray(s && s.az_flag_names) ? s.az_flag_names.map(String) : [];
+    var res = {};
+    (Array.isArray(s && s.az_result) ? s.az_result : []).forEach(function (r) { if (r && r.zone !== null && r.zone !== undefined && !isNaN(r.zone)) res[Number(r.zone)] = r; });
+    var missing = [], have = 0;
+    tz.forEach(function (z) {
+      var r = res[Number(z)];
+      if (r && KC_AZ_USABLE.indexOf(r.kind) >= 0) { have++; return; }
+      var why = window.kcAzReason(r && r.flag_names, names, s.abort_reason);
+      missing.push({ zone: Number(z) + 1, key: why.key, frag: why.frag, todo: why.todo });
+    });
+    if (!tz.length) { var w0 = window.kcAzReason(null, names, s && s.abort_reason); missing.push({ zone: 0, key: w0.key, frag: w0.frag, todo: w0.todo }); }
+    var out = { noResult: have === 0 && haveBlock, missing: missing, text: '' };
+    if (!missing.length) return out;
+    var keys = {}, todos = [];
+    missing.forEach(function (m) { keys[m.key] = true; if (todos.indexOf(m.todo) < 0) todos.push(m.todo); });
+    var same = out.noResult && Object.keys(keys).length === 1;
+    var cause = same ? 'The kiln ' + missing[0].frag + '.' : missing.map(function (m) { return (m.zone ? 'Zone ' + m.zone : 'The kiln') + ' ' + m.frag + '.'; }).join(' ');
+    var reported = '';
+    if (s && s.abort_reason && missing.some(function (m) { return m.key === 'test_stop' || m.key === 'reach_stop' || m.key === 'pinned_low' || m.key === 'dwell_none'; }) && !/\d ?(C|F|\u00b0)\b|\u00b0/.test(String(s.abort_reason))) {
+      reported = ' The controller reported: "' + String(s.abort_reason) + '".';
+    }
+    if (out.noResult) {
+      var zl = Array.isArray(tcZones) ? tcZones : [];
+      var tcs = zl.length === 1 ? ' The thermocouple of zone ' + zl[0] + ' was disturbed: its reading jumped when its heater switched. This is the likely cause.'
+        : zl.length > 1 ? ' The thermocouples of zones ' + zl.slice(0, -1).join(', ') + ' and ' + zl[zl.length - 1] + ' were disturbed: their readings jumped when their heaters switched. This is the likely cause.' : '';
+      out.text = 'The autotune finished without a result. ' + cause + reported + tcs + ' There is nothing to save, and your heating settings are unchanged. ' + todos.join(' ');
+    } else {
+      out.text = 'Some zones have no result, so nothing can be saved: Accept needs a result for every tuned zone and saves them together. ' + cause + reported + ' ' + todos.join(' ');
+    }
+    return out;
+  };
+  // KCAZREF_END
   // KCRATE_BEGIN
   // The electricity-rate matching rule of docs/ENERGY_RATES.md, in the browser's LOCAL time. schedule is the GET /api/rates shape ({default_price, entries:[{months,
   // days, start_min, end_min, price}]}); date is a Date (default now). The FIRST entry in list order whose month bit, day bit and [start_min, end_min) window all

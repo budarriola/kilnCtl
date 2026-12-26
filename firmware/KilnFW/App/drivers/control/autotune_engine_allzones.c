@@ -967,6 +967,39 @@ bool autotune_engine_az_dismiss(void)
     return did;
 }
 
+/* atcard H1 / L5: the operator dismiss behind POST /api/autotune/abort dismiss=1. Under one lock hold it checks what a stale page could lose:
+ * nr (a page that saw NO result) is refused while the held all-zones result has a full, quick or skipped tuned zone; and while the engine is idle
+ * with the stored result not restored yet (boot), neither form erases anything, because the stored file may hold a saveable result. */
+az_dismiss_op_t autotune_engine_az_dismiss_op(bool nr)
+{
+    if (s_at.lock == NULL) return AZ_DISMISS_NOT_READY;
+    az_dismiss_op_t out = AZ_DISMISS_OK;
+    bool erase = false;
+    xSemaphoreTake(s_at.lock, portMAX_DELAY);
+    const bool held = (s_at.state == AUTOTUNE_ENGINE_DONE || s_at.state == AUTOTUNE_ENGINE_ABORTED) && s_at.scope == AUTOTUNE_SCOPE_ALL;
+    bool any = false;
+    if (held) {
+        for (uint8_t z = 0; z < 3u; z++) {
+            if ((s_at.az_tuned_mask & (1u << z)) && (s_at.az_res[z].kind == AUTOTUNE_AZ_RES_FULL || s_at.az_res[z].kind == AUTOTUNE_AZ_RES_QUICK ||
+                                                      s_at.az_res[z].kind == AUTOTUNE_AZ_RES_SKIPPED)) any = true;
+        }
+    }
+    if (s_at.state == AUTOTUNE_ENGINE_IDLE && !s_at.az_restore_done) {
+        out = AZ_DISMISS_NOT_READY;
+    } else if (nr && any) {
+        out = AZ_DISMISS_HAS_RESULT;
+    } else if (held && !s_at.external_write_reserved) {
+        s_at.state = AUTOTUNE_ENGINE_IDLE;
+        s_at.az_restored = false;
+        erase = true;
+    } else if (s_at.state == AUTOTUNE_ENGINE_IDLE) {
+        erase = true;
+    }
+    xSemaphoreGive(s_at.lock);
+    if (erase) az_persist_erase();
+    return out;
+}
+
 /* The single exit funnel of an all-zones run (every end of it, normal or abort, goes through here; no other path may leave
  * the executor's board lock set). Stops the executor WITHOUT touching a latched trip: a FAULTED executor stays FAULTED (its
  * guard latch and fault source are the operator's to acknowledge, halt() would clear them), a PAUSED one is halted, a

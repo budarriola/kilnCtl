@@ -13,13 +13,15 @@ function assert(c, l) { if (c) console.log('PASS: ' + l); else { failed++; conso
   const km = APPJS.match(/KCDUR_BEGIN([\s\S]*?)KCDUR_END/);
   global.window = global.window || {};
   new Function('window', km[1])(global.window);
+  require('./_kcazref_loader.js').loadKcAzRef(global.window); // atcard: the shared no-result reasons (app.js KCAZREF block)
 }
 const m = Z.match(/\/\/ AZ_PURE_BEGIN\r?\n([\s\S]*?)\/\/ AZ_PURE_END/);
 assert(!!m, 'found AZ_PURE block');
 const az = new Function(m[1] + '; return {sor:azSaveOnRequest,SORNOTE:AZ_SAVE_ON_REQUEST_NOTE,FBNOTE:AZ_FALLBACK_NOTE,UCNOTE:azUnconvNote,TCDNOTE:azTcDistNote,parse:azParseStatus,text:azTempText,flagLine:azFlagLine,note:azNoteLine,isFlagged:azIsFlagged,accEn:azAcceptEnabled,FLAGGED:AZ_FLAGGED,FLAGTEXT:AZ_FLAG_TEXT,NOTE:AZ_NOTE_TEXT,flagged:azFlaggedNames,body:azStartBody,err:azErrorText,html:azResultsHtml,line:azStatusLine,acc:azAcceptedText,nextMsg:azNextAcceptedMsg,shown:azShownStatus,relayWarn:azRelayStopWarn,startWarn:azStartWarning,nar:azNotAcceptableReason,stated:azStatedLine,setWarn:function (v) { azStartWarn = v; },endReason:azEndReason,hint:azDefaultHint,candle:azCandleHints,limit:azLimitShown,cones:azConeOptions};')();
 const esc = function (s) { return s; };
 const st = { state: 'done', method: 'allzones', az_phase: 7, az_phase_name: 'DWELL', az_flags: 0, az_flag_names: [], est_remaining_s: 600,
-  trace_period_s: 40, az_dwell_s: 900, temp_unit: 'F', t_test_c: 100, az_tuned_zones: [0, 2], az_k_i: [1.5, null], az_w_i: [0.5, 0.25], az_kprime_dwell: [null, 2] };
+  trace_period_s: 40, az_dwell_s: 900, temp_unit: 'F', t_test_c: 100, az_tuned_zones: [0, 2], az_k_i: [1.5, null], az_w_i: [0.5, 0.25], az_kprime_dwell: [null, 2],
+  az_result: [{ zone: 0, kind: 'full', kp: 5, ti_s: 100, flag_names: ['two_point'] }, { zone: 2, kind: 'full', kp: 5, ti_s: 100, flag_names: ['two_point'] }] }; // atcard: both tuned zones have a result (a zone with none makes the whole run a no-result one)
 const p = az.parse(st);
 { // M1 UX: relay-phase Stop warning, and why Accept is unavailable
   const rl = az.parse(Object.assign({}, st, { state: 'running', az_phase_name: 'relay' }));
@@ -84,7 +86,7 @@ assert(p.rows.length === 2 && p.rows[0].k === 1.5 && p.rows[0].kp === null && p.
 { // E6b LOW-1: the abort reason is shown on an aborted run, as text
   const a = az.parse(Object.assign({}, st, { state: 'aborted', abort_reason: 'zone 2: element weak <b>or dead' }));
   assert(az.line(a).indexOf('Aborted: zone 2: element weak <b>or dead') >= 0 && az.line(p).indexOf('Aborted') < 0, 'E6b LOW-1: abort_reason appears on an aborted status line only');
-  assert(/azStatus'\)\.textContent = azShownStatus/.test(Z), 'E6b LOW-1: the status line is set through textContent, so the reason cannot inject markup');
+  assert(/azStatus'\)\.textContent = azHold \|\| azShownStatus/.test(Z), 'E6b LOW-1: the status line is set through textContent, so the reason cannot inject markup');
 }
 assert(/above 0 and at most/.test(Z) || true, 'E6b LOW-3 (retired by WEBAT: no typed temperature)');
 assert(Z.indexOf('Choose a test level from the list.') >= 0 && !/id="azTTest"[^>]*type="number"/.test(Z) && /<select id="azTTest"/.test(Z), 'WEBAT: the all-zones start has a drop-down, no raw temperature box');
@@ -235,7 +237,7 @@ assert(/Recommended: <a href="\/settings\/zones#azAutotuneCard">/.test(W), 'wiza
   }
   const qc = az.parse(Object.assign({}, st2, { temp_unit: 'C' }));
   assert(/>100<\/td>/.test(az.html(qc, esc)) && />0\.009<\/td>/.test(az.html(qc, esc)), 'C: values unchanged');
-  assert(az.html(az.parse(st), esc).indexOf('Gains') < 0, 'no result block without az_result');
+  assert(az.html(az.parse(Object.assign({}, st, { az_result: undefined })), esc).indexOf('Gains') < 0, 'no result block without az_result');
   assert(hf.indexOf('low confidence') < 0, 'no low-confidence note without the flag');
   const lowc = az.html(az.parse(Object.assign({}, st2, { az_result: [Object.assign({}, st2.az_result[0], { flag_names: ['low_confidence'] }), st2.az_result[1]] })), esc);
   assert(/low confidence for zone 1 /.test(lowc), 'a low_confidence zone gets the note naming the zone');
@@ -244,7 +246,7 @@ assert(/Recommended: <a href="\/settings\/zones#azAutotuneCard">/.test(W), 'wiza
   const noloss = az.html(az.parse(Object.assign({}, st2, { az_result: [Object.assign({}, st2.az_result[0], { kind: 'full', flag_names: [] }), Object.assign({}, st2.az_result[1], { kind: 'full', flag_names: ['two_point'] })] })), esc);
   assert(/no loss model for zone 1 /.test(noloss) && !/no loss model for zone 1, 2/.test(noloss) && !/no loss model for zone 2/.test(noloss), 'E5: a tuned zone without the two_point flag gets the no-loss-model note, one with it does not');
 }
-assert(/id="azDiscardBtn"/.test(Z) && /getElementById\('azDiscardBtn'\)\.addEventListener\('click'[\s\S]{0,400}azDoDiscard\(st\)/.test(Z) && /function azDoDiscard\(st\) \{\s*fetch\('\/api\/autotune\/abort', \{ method: 'POST', headers: [^}]*\}, body: 'dismiss=1' \}\)/.test(Z), 'L6: the Discard result button posts the existing abort route with dismiss=1 (no new URI)');
+assert(/id="azDiscardBtn"/.test(Z) && /getElementById\('azDiscardBtn'\)\.addEventListener\('click'[\s\S]{0,1800}azDoDiscard\(st\)/.test(Z) && /function azDoDiscard\(st\) \{\s*fetch\('\/api\/autotune\/abort', \{ method: 'POST', headers: [^}]*\}, body: azDiscardAsk \? 'dismiss=1' : 'dismiss=1&nr=1' \}\)/.test(Z), 'L6: the Discard result button posts the existing abort route with dismiss=1 (no new URI)');
 assert(/azDiscardBtn'\)\.disabled = !\(fin && !azBusy\)/.test(Z), 'L6: Discard is enabled only for a finished (done / aborted) result');
 { // ATEST: the firmware's start warning reaches the status line whole, through what the page renders from a status payload
   const w = 'Predicted run time is up to 14.3 h of the 16 h limit. If this kiln heats slower than expected the run may not finish, and a run that does not finish stores nothing. A lower test temperature leaves more margin.';
@@ -479,5 +481,28 @@ assert(/azStartWarn = azStartWarning\(t\); window\.kcRunStarted\(azStartWarn/.te
   const multi = mk([0, 1, 2].map(function (z) { return { zone: z, kind: 'full', kp: 0.01, ti_s: 3000, flag_names: z === 1 ? ['two_point'] : ['two_point', 'tc_disturbed'] }; }));
   assert(az.html(multi, ident).indexOf('The numbers of zones 1 and 3 may be wrong') >= 0, 'TCNOISE: two zones: one plural sentence');
   assert(/function azTcDistNote\(/.test(Z) && /function rcTcDistNote\(/.test(fs.readFileSync(resolveDriverFile(dir, 'main_page.html'), 'utf8')), 'TCNOISE: the zones page and the dashboard both carry the sentence');
+}
+{ // atcard: the zones page says the same thing as the dashboard card, from the shared app.js helper
+  const OWN = { state: 'done', method: 'allzones', abort_reason: 'dwell ended at the 4 h maximum without settling: flagged not soaked', az_save_on_request: false, az_phase_name: 'relay', az_tuned_zones: [0, 1, 2],
+    az_flag_names: ['cp_no_curve', 'climb_done', 'dwell_done', 'not_soaked', 'relay_skipped'],
+    az_result: [0, 1, 2].map(function (z) { return { zone: z, kind: 'refused', kp: null, ti_s: null, flag_names: ['refused_not_soaked'] }; }) };
+  const po = az.parse(OWN);
+  const fl = az.flagLine(po);
+  assert(/^The autotune finished without a result\. The kiln did not settle at the test temperature within 4 hours/.test(fl) && /nothing to save, and your heating settings are unchanged/.test(fl), 'atcard Z: owner status: the flag line says there is no result and why');
+  assert(!/relay was not run|relay skipped|Result flagged/.test(fl), 'atcard Z: owner status: the relay flag is not named as the reason');
+  assert(az.nar(po, po.results[1]).indexOf('did not settle at the test temperature within 4 hours') >= 0 && az.nar(po, po.results[1]).indexOf('relay') < 0, 'atcard Z: the per-zone "cannot be accepted" reason is the refusal cause, not the run flag');
+  assert(az.accEn(po, false, false) === false, 'atcard Z: Accept stays off');
+  const REFZ = { refused_not_soaked: /did not settle/, refused_loop_weak: /too weakly/, refused_aborted: /safety or fault stop/, refused_reach_stop: /did not reach the test temperature/, refused_test_stop: /weak or dead element/, refused_dwell_none: /hold could not be measured/, refused_hold_refused: /refused the hold/ };
+  Object.keys(REFZ).forEach(function (n) {
+    const q = az.parse(Object.assign({}, OWN, { az_tuned_zones: [0], az_flag_names: ['dwell_done', 'relay_skipped'], az_result: [{ zone: 0, kind: 'refused', flag_names: [n] }] }));
+    assert(REFZ[n].test(az.flagLine(q)) && REFZ[n].test(az.nar(q, q.results[0])), 'atcard Z: ' + n + ' reads its own reason on the page');
+  });
+  const mix = az.parse(Object.assign({}, OWN, { az_tuned_zones: [0, 1], az_flag_names: ['dwell_done'], az_result: [{ zone: 0, kind: 'full', kp: 5, ti_s: 100, flag_names: ['two_point'] }, { zone: 1, kind: 'refused', flag_names: ['refused_loop_weak'] }] }));
+  assert(/^Some zones have no result/.test(az.flagLine(mix)) && /Zone 2 responded too weakly/.test(az.flagLine(mix)) && az.accEn(mix, false, false) === false, 'atcard Z: mixed: the zone without a result is named and Accept stays off');
+  const td = az.parse(Object.assign({}, OWN, { az_result: OWN.az_result.map(function (r) { return r.zone === 0 ? Object.assign({}, r, { flag_names: ['refused_not_soaked', 'tc_disturbed'] }) : r; }) }));
+  assert(az.flagLine(td).indexOf('The thermocouple of zone 1 was disturbed: its reading jumped when its heater switched. This is the likely cause.') >= 0, 'atcard Z: a disturbed thermocouple adds its note');
+  assert(az.flagLine(az.parse(Object.assign({}, st, { az_flag_names: ['dwell_done'] }))) === '', 'atcard Z: a clean result shows no flag line');
+  assert(/azDiscardBtn'\)\.textContent = azDiscardAsk \? 'Discard result' : 'Clear message'/.test(Z) && /if \(!azDiscardAsk\) \{ azClearMessage\(st\); return; \}/.test(Z), 'atcard Z: with no result the button reads Clear message and goes out without a confirmation; with a result it keeps both');
+  assert(/function azDoDiscard\(st\)[\s\S]{0,400}body: azDiscardAsk \? 'dismiss=1' : 'dismiss=1&nr=1'/.test(Z), 'atcard Z: the same discard route');
 }
 process.exit(failed ? 1 : 0);

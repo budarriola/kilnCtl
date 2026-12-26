@@ -14985,6 +14985,23 @@ static void test_az_persist_engine(void)
     /* dismiss erases and goes idle; nothing to dismiss the second time */
     e5_make_done();
     az_persist_save_done();
+    { /* atcard H1/L5: the guard behind dismiss=1&nr=1 sees a held full/quick/skipped zone, not a refused-only one; before the boot restore nothing is erased */
+        uint8_t keep = s_at.az_res[0].kind;
+        s_at.az_restore_done = true;
+        s_azp_erases = 0;
+        TEST_CHECK(autotune_engine_az_dismiss_op(true) == AZ_DISMISS_HAS_RESULT && s_at.state == AUTOTUNE_ENGINE_DONE && s_azp_erases == 0, "AZP: nr dismiss of a finished result with a tuned zone is refused, nothing erased");
+        for (int z = 0; z < 3; z++) s_at.az_res[z].kind = AUTOTUNE_AZ_RES_REFUSED;
+        TEST_CHECK(autotune_engine_az_dismiss_op(true) == AZ_DISMISS_OK && s_at.state == AUTOTUNE_ENGINE_IDLE && s_azp_erases == 1, "AZP: nr dismiss when every tuned zone is refused clears it");
+        e5_make_done();
+        az_persist_save_done();
+        s_at.az_res[0].kind = keep;
+        s_at.state = AUTOTUNE_ENGINE_IDLE; /* not restored yet: the stored file may hold a saveable result */
+        s_at.az_restore_done = false;
+        s_azp_erases = 0;
+        TEST_CHECK(autotune_engine_az_dismiss_op(true) == AZ_DISMISS_NOT_READY && autotune_engine_az_dismiss_op(false) == AZ_DISMISS_NOT_READY && s_azp_erases == 0 && s_azp_have, "AZP: idle before the boot restore: both dismiss forms refuse and the stored file stays");
+        e5_make_done();
+        az_persist_save_done();
+    }
     s_azp_erases = 0;
     TEST_CHECK(autotune_engine_az_dismiss() && s_at.state == AUTOTUNE_ENGINE_IDLE && !s_azp_have && s_azp_erases == 1, "AZP: dismiss goes idle and erases the record");
     TEST_CHECK(!autotune_engine_az_dismiss(), "AZP: a second dismiss finds nothing");

@@ -67,9 +67,16 @@ bool autotune_engine_run_relay(uint8_t zone, float sp, float d, float h, autotun
 }
 void autotune_engine_abort(const char *reason) { (void)reason; f_abort_calls++; }
 void autotune_engine_abort_operator(const char *reason) { (void)reason; f_abort_calls++; }
-static bool f_active; static int f_dismiss_calls;
+static bool f_active; static int f_dismiss_calls; static bool f_not_ready;
 bool autotune_engine_is_active(void) { return f_active; }
-bool autotune_engine_az_dismiss(void) { f_dismiss_calls++; return true; }
+static bool f_has_result;
+az_dismiss_op_t autotune_engine_az_dismiss_op(bool nr)
+{
+    if (f_not_ready) return AZ_DISMISS_NOT_READY;
+    if (nr && f_has_result) return AZ_DISMISS_HAS_RESULT;
+    f_dismiss_calls++;
+    return AZ_DISMISS_OK;
+}
 static bool f_accept_result, f_acc_ack, f_acc_adopt, f_acc_warm;
 static autotune_accept_result_t f_acc_out;
 bool autotune_engine_accept(const autotune_accept_opts_t *o, autotune_accept_result_t *out)
@@ -331,6 +338,16 @@ static void test_abort_accept(void)
     TEST_CHECK(post_ok(autotune_abort_post_handler, "") == 200 && f_dismiss_calls == 0 && f_abort_calls == 0 && strstr(s_reply, "no run active") != NULL,
                "(a) plain abort after DONE (no run) keeps the result and says no run active");
     TEST_CHECK(post_ok(autotune_abort_post_handler, "dismiss=1") == 200 && f_dismiss_calls == 1 && f_abort_calls == 0, "(b) dismiss=1 after DONE discards the result");
+    f_has_result = true;
+    TEST_CHECK(post_ok(autotune_abort_post_handler, "dismiss=1&nr=1") == 409 && f_dismiss_calls == 1 && strstr(s_reply, "nothing was cleared") != NULL, "(b2) dismiss=1&nr=1 while the board holds a result: 409, nothing discarded (stale page)");
+    TEST_CHECK(post_ok(autotune_abort_post_handler, "dismiss=1") == 200 && f_dismiss_calls == 2, "(b3) the plain dismiss=1 (confirmed path) still discards");
+    f_has_result = false;
+    TEST_CHECK(post_ok(autotune_abort_post_handler, "dismiss=1&nr=1") == 200 && f_dismiss_calls == 3, "(b4) dismiss=1&nr=1 with no result on the board clears the message");
+    f_not_ready = true; /* atcard L5: the stored result is not restored yet: neither form erases, 503 with a plain text */
+    TEST_CHECK(post_ok(autotune_abort_post_handler, "dismiss=1&nr=1") == 503 && f_dismiss_calls == 3 && strstr(s_reply, "The board is still starting. Try again in a moment.") != NULL, "(b5) nr=1 before the boot restore: 503, nothing erased");
+    TEST_CHECK(post_ok(autotune_abort_post_handler, "dismiss=1") == 503 && f_dismiss_calls == 3, "(b6) plain dismiss=1 before the boot restore: 503, nothing erased");
+    f_not_ready = false;
+    f_dismiss_calls = 1;
     f_active = true;
     TEST_CHECK(post_ok(autotune_abort_post_handler, "dismiss=1") == 409 && f_dismiss_calls == 1 && f_abort_calls == 0, "(c) dismiss=1 while a run is active: 409, no abort, nothing discarded");
     TEST_CHECK(post_ok(autotune_abort_post_handler, "dismiss=0") == 200 && f_dismiss_calls == 1, "dismiss=0 is not a dismiss");

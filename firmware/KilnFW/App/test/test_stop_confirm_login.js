@@ -87,7 +87,7 @@ const board401ThenOk = (okText) => (url, n, retried) => (retried ? { status: 200
 
 async function loginScenario(label, loginAfterMs, start, okText, expectMsg) {
   const w = makeWorld(board401ThenOk(okText));
-  w.run('rcAtSeen = false; rcBusy = false; rcMsg = ""; rcSeq = 0; rcAsking = false; rcFastTimer = null;');
+  w.run('rcAtSeen = false; rcBusy = false; rcMsg = ""; rcSeq = 0; rcAsking = false; rcFastTimer = null; rcLastAt = {state:"idle"};'); /* atcard: Accept re-reads the board first; the fake board answers {"state":"idle"} */
   w.els.runAbortBtn.attrs['data-url'] = start.url || '/api/autotune/abort';
   w.sweepRunningOnce = /current_sweep/.test(start.url || '');
   const p = start.go(w);
