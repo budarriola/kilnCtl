@@ -1,0 +1,900 @@
+diff --git a/firmware/KilnFW/App/drivers/control/autotune_engine.h b/firmware/KilnFW/App/drivers/control/autotune_engine.h
+index 6ac9c0418..81ba7c61e 100644
+--- a/firmware/KilnFW/App/drivers/control/autotune_engine.h
++++ b/firmware/KilnFW/App/drivers/control/autotune_engine.h
+@@ -118,7 +118,7 @@ typedef struct {
+      * the tuned zones; every other slot is NaN = unmeasured). az_t_test_c is the T_test the climb ended on (the fired zone's last finite reading, or the nominal). */
+     float    az_t_test_c;
+     bool     az_t_defaulted;     /* atpage: az_t_stated_c is the default that was used (the field was blank) */
+-    bool     az_long_warmup;     /* ATCANDLE1: the run was started with the fixed 60 min warm-up hold (long_warmup=1); false = the hold ends when the zones settle */
++    bool     az_long_warmup;     /* the run was started with the fixed 60 min warm-up hold (long_warmup=1); false = no drying hold (NOHOLD) */
+     float    az_t_stated_c;      /* atpage: the T_test stated at the start (or the default that was used), C; NaN = none (idle, or a result restored from flash). Compare with az_t_test_c: the climb detector or the 16 h budget can lower the test */
+     float    az_k_i[3];          /* K_i = (T_test - T_amb) / u_inf,i, C per delivered duty */
+     float    az_w_i[3];          /* w_i = u_inf,i / mean(u_inf) */
+@@ -684,8 +684,8 @@ const char *autotune_az_excl_str(uint8_t reason);
+  * engine (state ALLZONES), builds the bring-up schedule and starts it through the executor
+  * (profile_executor_run_autotune), outside the engine lock. The run is then driven from the engine task (1 Hz). */
+ bool autotune_engine_run_all(float t_test_c, char *err_msg, size_t err_cap);
+-/* ATCANDLE1: the same with the warm-up choice. long_warmup false (what autotune_engine_run_all does): the 120 C hold ends when every tuned zone is settled (at most 60 min);
+- * true: the fixed 60 min hold. */
++/* The same with the warm-up choice. long_warmup false (what autotune_engine_run_all does): NOHOLD, no drying hold: the climb goes on at the end of the 80 C/h ramp to 120 C,
++ * unless a tuned zone still has no k' (then the hold runs, at most 60 min, until it has one); true: the fixed 60 min hold. */
+ bool autotune_engine_run_all_opt(float t_test_c, bool long_warmup, char *err_msg, size_t err_cap);
+ /* atpage: for the start form. *default_c = the value a blank T_test field uses on this kiln, *limit_c = the highest T_test a stated value may have
+  * (lowest tuned max_temp_c - AUTOTUNE_AZ_T_TEST_KILN_MARGIN_C), both C. False (outputs untouched) when no zone can be tuned. Reads the zones config only. */
+diff --git a/firmware/KilnFW/App/drivers/control/autotune_engine_allzones.c b/firmware/KilnFW/App/drivers/control/autotune_engine_allzones.c
+index 2f1791e4a..6c2f10d4b 100644
+--- a/firmware/KilnFW/App/drivers/control/autotune_engine_allzones.c
++++ b/firmware/KilnFW/App/drivers/control/autotune_engine_allzones.c
+@@ -111,14 +111,14 @@ bool autotune_az_start_refused(float est_s)
+     return est_s - AUTOTUNE_AZ_ESTIMATE_SLACK_S > AUTOTUNE_AZ_RUN_CAP_S;
+ }
+ 
+-float autotune_az_estimate_best_case_s(float start_c, float t_test_c, float max_ramp_c_per_hr)
++float autotune_az_estimate_best_case_s(float start_c, float t_test_c, float max_ramp_c_per_hr, float hold_s)
+ {
+     az_sched_t s;
+     az_sched(&s, start_c, t_test_c, max_ramp_c_per_hr);
+     float t = 0.0f;
+     float at = start_c;
+     if (s.candle) {
+-        t += (AUTOTUNE_AZ_CANDLE_TARGET_C - start_c) / s.candle_rate * 3600.0f + AUTOTUNE_AZ_CANDLE_HOLD_S;
++        t += (AUTOTUNE_AZ_CANDLE_TARGET_C - start_c) / s.candle_rate * 3600.0f + hold_s;
+         at = AUTOTUNE_AZ_CANDLE_TARGET_C;
+     }
+     if (s.cp) {
+@@ -139,9 +139,9 @@ float autotune_az_estimate_best_case_s(float start_c, float t_test_c, float max_
+  * still under-estimated. Never more optimistic than the best case and never above AUTOTUNE_AZ_FIT_MAX_S. An unknown first-heat rate (size or power not
+  * entered) uses AUTOTUNE_AZ_FIT_DEFAULT_CPM, the rate of every plant the fit was made on; only an unknown or invalid kiln maximum falls back to the
+  * best case. Pure: no allocation, floats only (httpd stack). */
+-float autotune_az_estimate_s(float start_c, float t_test_c, float max_ramp_c_per_hr, float kiln_max_c, float first_heat_cpm)
++float autotune_az_estimate_s(float start_c, float t_test_c, float max_ramp_c_per_hr, float kiln_max_c, float first_heat_cpm, float hold_s)
+ {
+-    const float bc = autotune_az_estimate_best_case_s(start_c, t_test_c, max_ramp_c_per_hr);
++    const float bc = autotune_az_estimate_best_case_s(start_c, t_test_c, max_ramp_c_per_hr, hold_s);
+     if (!(kiln_max_c > 20.0f) || !isfinite(kiln_max_c) || !isfinite(start_c) || !isfinite(t_test_c)) return bc;
+     if (!(first_heat_cpm > 0.0f) || !isfinite(first_heat_cpm)) first_heat_cpm = AUTOTUNE_AZ_FIT_DEFAULT_CPM;
+     az_sched_t s;
+@@ -150,7 +150,7 @@ float autotune_az_estimate_s(float start_c, float t_test_c, float max_ramp_c_per
+     float t = 0.0f;
+     float at = start_c;
+     if (s.candle) {
+-        t += (AUTOTUNE_AZ_CANDLE_TARGET_C - start_c) / s.candle_rate * 3600.0f + AUTOTUNE_AZ_CANDLE_HOLD_S;
++        t += (AUTOTUNE_AZ_CANDLE_TARGET_C - start_c) / s.candle_rate * 3600.0f + hold_s;
+         at = AUTOTUNE_AZ_CANDLE_TARGET_C;
+     }
+     const float span = kiln_max_c - 20.0f;
+@@ -717,8 +717,9 @@ static AZ_NOINLINE bool az_launch(uint8_t mask, float start_c, float amb_c, floa
+     w->kiln_max_c = kiln_max_c;
+     w->t_test_defaulted = t_test_defaulted;
+     w->start_tick = xTaskGetTickCount();
+-    const float est_s = autotune_az_estimate_s(start_c, t_test_c, max_ramp, kiln_max_c, s_az_first_heat_rate_cpm); /* ATEST: the displayed time */
++    const float est_s = autotune_az_estimate_s(start_c, t_test_c, max_ramp, kiln_max_c, s_az_first_heat_rate_cpm, s_az_long_warmup ? AUTOTUNE_AZ_CANDLE_HOLD_S : AUTOTUNE_AZ_CANDLE_ARRIVE_WAIT_S); /* ATEST: the displayed time; NOHOLD: the hour for Yes, the allowance for the zones to arrive for No */
+     w->long_warmup = s_az_long_warmup;
++    w->hold_s = s_az_long_warmup ? AUTOTUNE_AZ_CANDLE_HOLD_S : AUTOTUNE_AZ_CANDLE_ARRIVE_WAIT_S;
+     w->honest_total_s = est_s; /* display only (az_status_update); a run built any other way keeps 0 and shows the in-run estimate as before */
+     if (!az_claim(w, mask, est_s, zones_gen, err_msg, err_cap)) {
+         free(w);
+@@ -1226,6 +1227,21 @@ static AZ_NOINLINE bool az_dwell_sample(az_ws_t *w)
+     return true;
+ }
+ 
++/* NOHOLD variant A (docs/sim/ATCANDLE_STUDY.md section 10): with no drying hold chosen the 120 C segment ends once every tuned zone (1) reports a k' (the bootstrap's heating rate per duty; it lifts the 0.17 cold duty
++ * cap) and (2) has been within AUTOTUNE_AZ_CANDLE_ARRIVE_BAND_C of 120 C at least once since the setpoint reached it, on a valid unheld reading. The arrival is latched per zone: no slope or settle condition and
++ * no simultaneous arrival (the zones hunt by about 2 C at 120 C). The 60 min segment timer is the cap, as before. Called once per 10 s sample while the candle segment dwells. */
++static bool az_candle_ready(az_ws_t *w, const profile_exec_at_snapshot_t *sn)
++{
++    bool ready = true;
++    for (uint8_t k = 0; k < w->nz; k++) {
++        const uint8_t z = w->zi[k];
++        if (sn->zone[z].reading_valid && !sn->zone[z].reading_held && isfinite(sn->zone[z].reading_c) && sn->zone[z].reading_c >= AUTOTUNE_AZ_CANDLE_TARGET_C - AUTOTUNE_AZ_CANDLE_ARRIVE_BAND_C) w->cd_arr = (uint8_t)(w->cd_arr | (1u << k));
++        const float kp = sn->zone[z].kprime_c_per_s;
++        if (!(kp > 0.0f) || !isfinite(kp) || (w->cd_arr & (1u << k)) == 0u) ready = false;
++    }
++    return ready;
++}
++
+ static AZ_NOINLINE bool az_on_sample(az_ws_t *w, const profile_exec_at_snapshot_t *sn)
+ {
+     const bool in_cp_seg = w->seg_cp != AZ_SEG_NONE && sn->segment_index == w->seg_cp;
+@@ -1235,13 +1251,9 @@ static AZ_NOINLINE bool az_on_sample(az_ws_t *w, const profile_exec_at_snapshot_
+     }
+     if (w->seg_cand != AZ_SEG_NONE && sn->segment_index == w->seg_cand && sn->dwelling) w->dwell_ticks += AZ_SAMPLE_TICKS;
+     az_ws_sample(w, w->ph == AZ_P_RAMP && in_cp_seg && !sn->dwelling);
+-    if (!w->long_warmup && !w->cd_ended && w->seg_cand != AZ_SEG_NONE && sn->segment_index == w->seg_cand && sn->dwelling && az_ws_candle_settle(w)) {
+-        if (profile_executor_at_end_hold()) { /* ATCANDLE1: settled: the hold ends now; a refusal is retried next sample */
+-            w->cd_ended = true;
+-            if (w->honest_total_s > 0.0f && (float)w->dwell_ticks < AUTOTUNE_AZ_CANDLE_HOLD_S) w->honest_total_s -= AUTOTUNE_AZ_CANDLE_HOLD_S - (float)w->dwell_ticks; /* the displayed total drops by the hold time not spent */
+-        }
++    if (!w->long_warmup && w->seg_cand != AZ_SEG_NONE && sn->segment_index == w->seg_cand && sn->dwelling && az_candle_ready(w, sn)) {
++        (void)profile_executor_at_end_hold(); /* NOHOLD: no drying hold was asked for and every tuned zone has its k' and has arrived: the segment ends now (the engine's end bypasses the executor's arrival gate); a refusal is retried next sample */
+     }
+-    w->cd_inv = 0u;
+     az_trace_sample(w, sn->segment_index);
+     if (w->ph == AZ_P_SETTLE) return az_settle_sample(w);
+     if (w->ph == AZ_P_DWELL) return az_dwell_sample(w);
+@@ -1536,7 +1548,7 @@ bool autotune_engine_run_all_opt(float t_test_c, bool long_warmup, char *err_msg
+     if (!az_check_readings(set.tuned_mask, t_test_c, &start_c, &amb_c, err_msg, err_cap)) return false;
+ 
+     max_ramp = az_clamp_ramp_to_s8(max_ramp);
+-    const float est_s = autotune_az_estimate_best_case_s(start_c, t_test_c, max_ramp); /* the refusal stays on the best case (ATEST) */
++    const float est_s = autotune_az_estimate_best_case_s(start_c, t_test_c, max_ramp, s_az_long_warmup ? AUTOTUNE_AZ_CANDLE_HOLD_S : 0.0f); /* the refusal stays on the best case (ATEST) */
+     if (autotune_az_start_refused(est_s)) {
+         if (err_msg) {
+             snprintf(err_msg, err_cap,
+@@ -1546,7 +1558,7 @@ bool autotune_engine_run_all_opt(float t_test_c, bool long_warmup, char *err_msg
+         return false;
+     }
+ 
+-    const float fit_s = autotune_az_estimate_s(start_c, t_test_c, max_ramp, kiln_max, az_first_heat_rate_cpm()); /* ATEST: the warning and the displayed time use the honest estimate */
++    const float fit_s = autotune_az_estimate_s(start_c, t_test_c, max_ramp, kiln_max, az_first_heat_rate_cpm(), s_az_long_warmup ? AUTOTUNE_AZ_CANDLE_HOLD_S : AUTOTUNE_AZ_CANDLE_ARRIVE_WAIT_S); /* ATEST: the warning and the displayed time use the honest estimate (NOHOLD: with the arrival allowance; the refusal above stays on the best case, no wait) */
+     const float total_s = autotune_az_predicted_total_s(fit_s, az_relay_need_start_s(set.tuned_mask));
+     if (!az_launch(set.tuned_mask, start_c, amb_c, t_test_c, max_ramp, kiln_max, t_test_defaulted, zones_gen, err_msg, err_cap)) return false;
+     az_finish_start_warning(set.tuned_mask, start_c, t_test_c, max_ramp, total_s, err_msg, err_cap);
+diff --git a/firmware/KilnFW/App/drivers/control/autotune_engine_allzones_fit.c b/firmware/KilnFW/App/drivers/control/autotune_engine_allzones_fit.c
+index 7957be550..f2198ec47 100644
+--- a/firmware/KilnFW/App/drivers/control/autotune_engine_allzones_fit.c
++++ b/firmware/KilnFW/App/drivers/control/autotune_engine_allzones_fit.c
+@@ -33,6 +33,7 @@ void az_ws_init(az_ws_t *w, uint8_t nz, const uint8_t *zi, float t_amb_c, float
+     w->t_test_c = t_test_c;
+     w->rate0_c_per_hr = w->rate_c_per_hr = rate_c_per_hr;
+     w->candle_rate_c_per_hr = candle_rate_c_per_hr;
++    w->hold_s = AUTOTUNE_AZ_CANDLE_HOLD_S;
+     w->max_ramp_c_per_hr = max_ramp_c_per_hr;
+     w->rate_scale = 1.0f;
+     w->ph = AZ_P_RAMP;
+@@ -56,7 +57,6 @@ bool az_ws_feed(az_ws_t *w, const profile_exec_at_snapshot_t *sn)
+             w->last_good_c[k] = sn->zone[z].reading_c;
+             w->invalid_ticks[k] = 0u;
+         } else {
+-            w->cd_inv = (uint8_t)(w->cd_inv | (1u << k)); /* ATCANDLE1: an invalid tick restarts that zone's settle run */
+             w->smp_inv = (uint8_t)(w->smp_inv | (1u << k)); /* E6b: the trace marks this sample window invalid */
+             if (w->invalid_ticks[k] < 255u) w->invalid_ticks[k]++;
+         }
+@@ -326,12 +326,8 @@ static AZF_NOINLINE float az_ws_first_leg_model_s(const az_ws_t *w)
+ {
+     float t = 0.0f, at = w->start_c;
+     if (w->seg_cand != AZ_SEG_NONE) {
+-        /* the candle dwell time that ACTUALLY ran, at most the full hour. dwell_ticks counts every dwelling candle tick: from the setpoint reaching the target, so it includes the executor's arrival wait before the
+-         * hold timer starts, and it stops when the hold ends early on settle. The measured cp_s contains those ticks. Decided in round C: the cap at the full hour stays (the model leg of a full hold is exactly
+-         * the hour, as on dev), so an arrival wait is counted only inside a settle-ended hold and not beyond the hour of a full one; counting it in the full hold too (uncapped dwell_ticks) is the more faithful
+-         * model but moves sim_at_e3q's pinned size_6h_3z@fitfail e3y_mean_lo from its bound 1.3899 to 1.5290, a ruling for the coordinator (see docs/AUTOTUNE_ALL_ZONES.md, ATCANDLE_STUDY round C M4).
+-         * Direction against the old constant full hour: a settle-ended (shorter) dwell gives a shorter model leg, a larger scale (cp_s / leg) and a HIGHER planned level. Safety neutral: the planned level stays
+-         * strictly below the stated level (anchor), and the 16 h cap and the budget logic still apply. */
++        /* the candle dwell time that ACTUALLY ran, at most the full hour (dwell_ticks counts every dwelling candle tick, from the setpoint reaching the target: with no drying hold (NOHOLD) it is the one or two
++         * samples before the engine ends the segment, or the longer wait for a missing k'; with the long hold it is the hour plus the executor's arrival wait, capped at the hour as on dev). The measured cp_s contains those ticks. */
+         t += (AUTOTUNE_AZ_CANDLE_TARGET_C - at) / (w->candle_rate_c_per_hr > 1.0f ? w->candle_rate_c_per_hr : 1.0f) * 3600.0f + fminf((float)w->dwell_ticks, AUTOTUNE_AZ_CANDLE_HOLD_S);
+         at = AUTOTUNE_AZ_CANDLE_TARGET_C;
+     }
+@@ -514,11 +510,11 @@ float az_ws_est_remaining_s(const az_ws_t *w, float mean_c, bool in_candle_hold,
+     float t = 0.0f, at = mean_c;
+     if (w->ph == AZ_P_RAMP) {
+         if (in_candle_ramp) {
+-            t += (AUTOTUNE_AZ_CANDLE_TARGET_C - at) / (w->candle_rate_c_per_hr > 1.0f ? w->candle_rate_c_per_hr : 1.0f) * 3600.0f + AUTOTUNE_AZ_CANDLE_HOLD_S;
++            t += (AUTOTUNE_AZ_CANDLE_TARGET_C - at) / (w->candle_rate_c_per_hr > 1.0f ? w->candle_rate_c_per_hr : 1.0f) * 3600.0f + w->hold_s;
+             at = AUTOTUNE_AZ_CANDLE_TARGET_C;
+         } else if (in_candle_hold) {
+             const float done = (float)w->dwell_ticks;
+-            t += done < AUTOTUNE_AZ_CANDLE_HOLD_S ? AUTOTUNE_AZ_CANDLE_HOLD_S - done : 0.0f;
++            t += done < w->hold_s ? w->hold_s - done : (w->hold_s < AUTOTUNE_AZ_CANDLE_HOLD_S ? fminf(AUTOTUNE_AZ_CANDLE_HOLD_S - fminf(done, AUTOTUNE_AZ_CANDLE_HOLD_S), 600.0f) : 0.0f); /* NOHOLD: still waiting past the allowance: 10 more minutes (at most up to the 60 min cap), never zero while the segment has not ended */
+             at = AUTOTUNE_AZ_CANDLE_TARGET_C;
+         }
+         if (w->seg_cp != AZ_SEG_NONE) {
+@@ -547,32 +543,6 @@ float az_ws_est_remaining_s(const az_ws_t *w, float mean_c, bool in_candle_hold,
+     return t + settle_s + AUTOTUNE_AZ_DWELL_EXPECTED_S + AUTOTUNE_AZ_RELAY_EXPECTED_S;
+ }
+ 
+-/* ATCANDLE1: the warm-up hold settle rule (docs/sim/ATCANDLE_STUDY.md, H1a), called once per 10 s sample while the candle segment dwells. A zone counts only on valid, unheld
+- * readings: an invalid tick or a held (ride-through) sample inside the sample window restarts its run. True when every tuned zone has had the settle window of in-band samples
+- * (within AUTOTUNE_AZ_CANDLE_SETTLE_BAND_C of the candle target), its change over the window is at most the slope, and the hold has lasted the floor. The 60 min segment timer is the cap. */
+-bool az_ws_candle_settle(az_ws_t *w)
+-{
+-    const uint16_t need = (uint16_t)(AUTOTUNE_AZ_CANDLE_SETTLE_WINDOW_S / AAZ_GB_SAMPLE_S);
+-    bool all = true;
+-    for (uint8_t k = 0; k < w->nz; k++) {
+-        const bool valid = (w->cd_inv & (1u << k)) == 0u && (w->s_held & (1u << k)) == 0u && isfinite(w->s_t[k]);
+-        if (valid && fabsf(w->s_t[k] - AUTOTUNE_AZ_CANDLE_TARGET_C) <= AUTOTUNE_AZ_CANDLE_SETTLE_BAND_C) {
+-            if (w->cd_run[k] < 0xFFFFu) w->cd_run[k]++;
+-        } else {
+-            w->cd_run[k] = 0u;
+-        }
+-        if (w->cd_run[k] < need) all = false;
+-    }
+-    if (!all || w->dwell_ticks < AUTOTUNE_AZ_CANDLE_SETTLE_MIN_HOLD_S) return false;
+-    const float win_min = (float)(need - 1u) * (float)AAZ_GB_SAMPLE_S / 60.0f; /* the true span of the first-to-last sample: 29 intervals = 290 s, not the 300 s window */
+-    for (uint8_t k = 0; k < w->nz; k++) {
+-        const float y1 = w->win_t[k][(w->win_pos + AZ_WIN_N - 1u) % AZ_WIN_N];
+-        const float y0 = w->win_t[k][(w->win_pos + AZ_WIN_N - need) % AZ_WIN_N];
+-        if (fabsf(y1 - y0) / win_min > AUTOTUNE_AZ_CANDLE_SETTLE_SLOPE_C_PER_MIN) return false;
+-    }
+-    return true;
+-}
+-
+ /* The bring-up schedule (plan 2.1): candle (ramp to 120 C at min(80, rate), hold 1 h) when the coldest zone starts below
+  * 120 C, the T_cp ramp with an open-ended checkpoint hold when T_cp is at least 100 C past the candle or the start, then
+  * the ramp to the nominal T_test (an open-ended hold: the climb detector normally ends the ramp with a hold-now, else the engine holds the nominal). Every tuned
+diff --git a/firmware/KilnFW/App/drivers/control/autotune_engine_internal.h b/firmware/KilnFW/App/drivers/control/autotune_engine_internal.h
+index 7c7c1a431..e6e0d6719 100644
+--- a/firmware/KilnFW/App/drivers/control/autotune_engine_internal.h
++++ b/firmware/KilnFW/App/drivers/control/autotune_engine_internal.h
+@@ -1129,12 +1129,8 @@ bool autotune_prestart_zone_checks(uint8_t zone_index, char *err_msg, size_t err
+ #define AUTOTUNE_AZ_CANDLE_RATE_C_PER_HR 80.0f
+ #define AUTOTUNE_AZ_CANDLE_TARGET_C 120.0f
+ #define AUTOTUNE_AZ_CANDLE_HOLD_S 3600.0f
+-/* ATCANDLE1 (docs/sim/ATCANDLE_STUDY.md, rule H1a): the warm-up hold ends early (never past AUTOTUNE_AZ_CANDLE_HOLD_S) once EVERY tuned zone has been within the band of
+- * AUTOTUNE_AZ_CANDLE_TARGET_C with a 5 min change of at most the slope, on valid unheld readings, for the settle window, and the hold has lasted the floor. */
+-#define AUTOTUNE_AZ_CANDLE_SETTLE_BAND_C 3.5f
+-#define AUTOTUNE_AZ_CANDLE_SETTLE_SLOPE_C_PER_MIN 0.15f
+-#define AUTOTUNE_AZ_CANDLE_SETTLE_WINDOW_S 300u
+-#define AUTOTUNE_AZ_CANDLE_SETTLE_MIN_HOLD_S 600u
++#define AUTOTUNE_AZ_CANDLE_ARRIVE_BAND_C 4.0f /* NOHOLD variant A: a zone has arrived at the warm-up target when its valid, unheld reading is at or above target - this (latched) */
++#define AUTOTUNE_AZ_CANDLE_ARRIVE_WAIT_S 1800.0f /* NOHOLD: the wait for the zones to arrive that the honest estimate and the displayed time carry when no drying hold is chosen (30 min: the owner kiln log took 21 min from the setpoint reaching 120 C to all zones within 4 C; the real-rate sim grid (x2 and x3 mass) 13 to 29 min, median 21; the main grid 3 to 9 min); the start refusal uses 0 (best case) */
+ #define AUTOTUNE_AZ_RAMP_RATE_C_PER_HR 150.0f   /* FALLBACK ramp rate: used when no tuned zone has a plausible wizard max_ramp (the rate is otherwise the smallest tuned zone max_ramp, up to AUTOTUNE_AZ_RAMP_RATE_MAX_C_PER_HR) */
+ #define AUTOTUNE_AZ_RAMP_RATE_MAX_C_PER_HR 600.0f /* the autotune never ramps faster than this: a wizard max_ramp above it is clamped to it (up to the implausible limit below) */
+ #define AUTOTUNE_AZ_RAMP_RATE_IMPLAUSIBLE_C_PER_HR 1000.0f /* a wizard max_ramp above this is implausible (a unit slip): the fallback applies; between MAX and this it is clamped to MAX */
+@@ -1162,13 +1158,13 @@ bool autotune_prestart_zone_checks(uint8_t zone_index, char *err_msg, size_t err
+ 
+ /* Expected total run time before heat (Q9): candle, ramp to T_cp, expected checkpoint hold, ramp to T_test, 90 min dwell,
+  * 1 h relay. start_c is the coldest tuned reading; max_ramp_c_per_hr the smallest configured max_ramp (0 = none set). */
+-float autotune_az_estimate_best_case_s(float start_c, float t_test_c, float max_ramp_c_per_hr); /* the BEST CASE: fixed constants, short by 2.65 h on average (SIZEPOW). The start refusal stays on it so no accepted start is ever refused. */
++float autotune_az_estimate_best_case_s(float start_c, float t_test_c, float max_ramp_c_per_hr, float hold_s); /* the BEST CASE: fixed constants, short by 2.65 h on average (SIZEPOW). The start refusal stays on it so no accepted start is ever refused. */
+ bool autotune_az_start_refused(float est_s); /* over the cap by more than the slack; takes the BEST-CASE estimate */
+ /* ATEST (SIZEPOW question 3): the honest estimate for the warning and the displayed time. The best case's schedule part (candle, ramp to T_cp, hold)
+  * plus a climb at the net rate the kiln's own first-heat rate allows, plus settle + dwell + relay as AUTOTUNE_AZ_FIT_TAU_FRAC x the kiln's heat-loss time
+  * constant. first_heat_cpm (C/min, 0 = size or power unknown) falls back to AUTOTUNE_AZ_FIT_DEFAULT_CPM; kiln_max_c (the lowest tuned maximum) must be valid, else the best case
+  * is returned. Never below the best case, never above AUTOTUNE_AZ_FIT_MAX_S (unless the best case is). Never a refusal. */
+-float autotune_az_estimate_s(float start_c, float t_test_c, float max_ramp_c_per_hr, float kiln_max_c, float first_heat_cpm);
++float autotune_az_estimate_s(float start_c, float t_test_c, float max_ramp_c_per_hr, float kiln_max_c, float first_heat_cpm, float hold_s);
+ float autotune_az_displayed_remaining_s(float in_run_s, float honest_total_s, float elapsed_s); /* ATEST, display only: max(in-run estimate, honest total - elapsed), never negative */
+ #define AUTOTUNE_AZ_FIT_DEFAULT_CPM 6.4f     /* ATEST: first-heat rate used when size or power is unknown: the rate of every plant the fit was made on */
+ #define AUTOTUNE_AZ_FIT_MAX_S (10.0f * AUTOTUNE_AZ_RUN_CAP_S) /* ATEST: the largest value the fit may return (the best case may still be larger) */
+@@ -1369,10 +1365,9 @@ typedef struct az_ws {
+     uint32_t gd_anc_s[AAZ_MAX_ZONES];
+     char msg[128]; /* the one text buffer of the run exit (abort and stop reasons): engine task only, off the task stack */
+     uint32_t dwell_ticks;                  /* candle hold ticks seen (est_remaining) */
+-    bool     long_warmup;                  /* ATCANDLE1: the operator chose the fixed 60 min warm-up hold (no settle end) */
+-    bool     cd_ended;                     /* ATCANDLE1: the settle rule ended the warm-up hold early (once) */
+-    uint8_t  cd_inv;                       /* ATCANDLE1: slot bits with an invalid-reading tick in the sample being built (set by az_ws_feed, consumed by the settle rule) */
+-    uint16_t cd_run[AAZ_MAX_ZONES];        /* ATCANDLE1: per slot, consecutive hold samples valid, unheld and inside the band (an invalid reading restarts it) */
++    bool     long_warmup;                  /* the operator chose the fixed 60 min warm-up hold (long_warmup=1); false: no hold, kept only while a tuned zone has no k' (NOHOLD) */
++    uint8_t  cd_arr;                       /* NOHOLD variant A: slot bits of the zones that have been within AUTOTUNE_AZ_CANDLE_ARRIVE_BAND_C of the warm-up target on a valid unheld reading since the setpoint reached it (latched) */
++    float    hold_s;                       /* NOHOLD: the planned hold length the remaining-time estimates use: AUTOTUNE_AZ_CANDLE_HOLD_S for Yes (az_ws_init, az_launch) or AUTOTUNE_AZ_CANDLE_ARRIVE_WAIT_S for No (az_launch) */
+     bool     abort_op;                     /* the run ended on an operator Stop (az_finish false): E3p builds the Quick result from a valid dwell */
+     bool     finishing, finish_ok;         /* the exit funnel has started (a refused stop is retried next tick) */
+     bool     late_fault;                   /* the stop was refused (a fault source asserted) while the run was ending: the result is REFUSED even if the run was ok */
+@@ -1517,7 +1512,6 @@ float az_ws_est_decision_s(const az_ws_t *w, float mean_c); /* the checkpoint st
+  * 0 when no usable level fits (the run stops at the checkpoint as before). */
+ float az_ws_plan_level_c(const az_ws_t *w, double origin_total_s);
+ /* Builds the bring-up profile and the executor config into the workspace. False (and a reason) when a zone has no max. */
+-bool  az_ws_candle_settle(az_ws_t *w); /* ATCANDLE1: one hold sample; true when the settle rule says the warm-up hold may end */
+ bool  az_ws_build(az_ws_t *w, uint8_t tuned_mask, char *err, size_t err_cap);
+ 
+ /* E3l (autotune_engine_allzones_fit.c) */
+diff --git a/firmware/KilnFW/App/drivers/http/zones_page.html b/firmware/KilnFW/App/drivers/http/zones_page.html
+index 13a384b9b..5e601f9b3 100644
+--- a/firmware/KilnFW/App/drivers/http/zones_page.html
++++ b/firmware/KilnFW/App/drivers/http/zones_page.html
+@@ -4179,8 +4179,8 @@ function azResultsHtml(p, esc) {
+ function azCandleHints(unit) {
+   var t = azTempText(120, unit);
+   return {
+-    no: 'The ' + t + ' hold ends as soon as the zones have evened out, usually 10 to 40 minutes.',
+-    yes: 'Holds 1 hour at ' + t + ' before the test continues.',
++    no: 'No drying hold: waits only until every zone reaches about ' + t + ', then continues',
++    yes: 'Holds about 1 hour at ' + t + ' before the test continues.',
+     climb: 'The slow climb to ' + t + ' always runs: the autotune measures the kiln during it.'
+   };
+ }
+diff --git a/firmware/KilnFW/App/test/sim_autotune_fake_exec.c b/firmware/KilnFW/App/test/sim_autotune_fake_exec.c
+index bbb2465a6..185460de5 100644
+--- a/firmware/KilnFW/App/test/sim_autotune_fake_exec.c
++++ b/firmware/KilnFW/App/test/sim_autotune_fake_exec.c
+@@ -157,10 +157,16 @@ static uint8_t s_fx_aux_mask;
+ void fx_set_aux_mask(uint8_t mask) { s_fx_aux_mask = mask; } /* E3q: the aux claim mask the engine polls when the aux option is set */
+ uint8_t profile_executor_aux_claim_mask(void) { return s_fx_aux_mask; } /* E3l: the engine polls it when the aux option is set (0 unless E3q sets it) */
+ 
++/* NOHOLD study switches (test code only, default off; read only here): KILN_NH_HOLD_MIN=m replaces the 60 min dwell of the 120 C warm-up segment by m minutes;
++ * KILN_NH_EXTRA_MIN=m refuses the engine's end-of-hold request for m extra minutes (10 s samples) after the first one. Used to compare the spread of the dwell end (docs/sim/ATCANDLE_STUDY.md 10.7). */
++static unsigned s_nh_end_calls;
++static float nh_env_min(const char *name) { const char *e = getenv(name); return e ? (float)atof(e) : -1.0f; }
++
+ bool profile_executor_at_end_hold(void)
+ {
+     FX_NO_LOCK();
+     if (!run_active() || fx.state != PROFILE_EXEC_RUNNING) return false;
++    { const float xm = nh_env_min("KILN_NH_EXTRA_MIN"); if (xm > 0.0f && s_nh_end_calls++ < (unsigned)(xm * 6.0f)) return false; }
+     if (!sfe_end_hold(fx.s)) return false;
+     return true;
+ }
+@@ -288,6 +294,8 @@ bool profile_executor_run_autotune(const profile_t *prof, const profile_exec_at_
+         c.seg[i].target_c = prof->segments[i].target_c;
+         const uint32_t dm = prof->segments[i].dwell_min;
+         c.seg[i].hold_s = dm >= PROFILE_EXEC_AT_OPEN_DWELL_MIN ? 7200.0f : 60.0f * (float)dm; /* the open dwell lasts until end_hold */
++        { const float hm = nh_env_min("KILN_NH_HOLD_MIN"); if (hm >= 0.0f && dm == 60u && prof->segments[i].target_c == 120.0f) c.seg[i].hold_s = 60.0f * hm; } /* NOHOLD study switch */
++        s_nh_end_calls = 0u;
+     }
+     /* bootstrap per the cfg the engine passed: every bootstrap zone gets the bootstrap PID (kp/ki/range as handed over) */
+     for (int z = 0; z < c.plant.zone_count && z < MAX31856_CHANNEL_COUNT; z++) {
+diff --git a/firmware/KilnFW/App/test/sim_autotune_m1.c b/firmware/KilnFW/App/test/sim_autotune_m1.c
+index 159f7a59f..074b1dbfb 100644
+--- a/firmware/KilnFW/App/test/sim_autotune_m1.c
++++ b/firmware/KilnFW/App/test/sim_autotune_m1.c
+@@ -432,6 +432,7 @@ static void m1_run(const char *preset, const m1_inject_t *inj, int max_ticks, m1
+         if ((s_nofit_mask >> z) & 1u) s_at.az_ws->gb[z].t_start_c = 1e9; /* this zone's store never starts: no bins, no fit */
+     }
+     int i = 0, pin_run = 0;
++    uint32_t nh_dwell_s = 0u; /* NOHOLD: the candle dwell seconds the run spent (engine dwell_ticks), printed with KILN_NH_LOG */
+     bool killed = false;
+     g1at_parse();
+     g_m1_stop_now = false;
+@@ -515,6 +516,7 @@ static void m1_run(const char *preset, const m1_inject_t *inj, int max_ticks, m1
+             for (int z = 0; z < plant.zone_count; z++) hi = hi || s_at.az_ws->s_c[z] >= 0.95f;
+             if (hi) { if (++pin_run > o->pin_run_s) o->pin_run_s = (uint32_t)pin_run; } else pin_run = 0;
+         }
++        if (s_at.az_ws) nh_dwell_s = s_at.az_ws->dwell_ticks;
+         if (s_at.az_ws && (int)s_at.az_ws->ph >= 0 && (int)s_at.az_ws->ph < 6 && o->ph_first[s_at.az_ws->ph] == 0 && i > 0) o->ph_first[s_at.az_ws->ph] = i;
+         if (s_at.az_ws && s_at.az_ws->ph == AZ_P_SETTLE) { if (o->settle_ticks++ == 0) o->est_settle_first = s_at.est_remaining_s; o->est_settle_last = s_at.est_remaining_s; }
+         if (s_at.az_ws && s_at.az_ws->ph == AZ_P_RAMP && s_at.az_ws->seg_cp == AZ_SEG_NONE && s_at.az_ws->s_t[0] > 125.0f) { o->nocp_ticks++; if (s_at.az_ws->rate_c_per_hr > o->nocp_rate_max) o->nocp_rate_max = s_at.az_ws->rate_c_per_hr; if (s_at.az_ws->rate_c_per_hr > 150.01f) { o->nocp_hi_ticks++; o->nocp_hi_last = i; } }
+@@ -564,6 +566,7 @@ static void m1_run(const char *preset, const m1_inject_t *inj, int max_ticks, m1
+     o->board_free = !profile_executor_at_board_lock();
+     if (getenv("KILN_CPEST") != NULL) printf("CPEST %s state %d ticks %d cp_s %d est_cp %.0f flags 0x%X\n", preset, (int)o->state, o->ticks, o->cp_s, (double)o->est_cp_s, (unsigned)o->flags); /* harness only: the live estimate made at the checkpoint against the actual end */
+     if (plant.ok4.one_zone) printf("  ONEZ_SECTIONS autotune: true face peak bottom/mid/top %.0f %.0f %.0f C (the one thermocouple is section %d); engine zones %d\n", (double)o->sec_peak_c[0], (double)o->sec_peak_c[1], (double)o->sec_peak_c[2], plant.ok4.tc_node, plant.zone_count);
++    if (getenv("KILN_NH_LOG") != NULL) printf("  NH_DWELL %s %u s\n", preset, (unsigned)nh_dwell_s);
+     printf("  u_cp = %.3f %.3f %.3f at %d s\n", (double)o->u_cp[0], (double)o->u_cp[1], (double)o->u_cp[2], o->cp_s);
+     printf("  T_test %.1f (T* %.1f, true hold max %.3f) dwell %u s K_i err %.3f w_i err %.3f k' %.4f %.4f %.4f\n", (double)o->t_test_c, o->t_star, o->u_true_max, (unsigned)o->dwell_s,
+            o->k_err, o->w_err, (double)o->kp_dw[0], (double)o->kp_dw[1], (double)o->kp_dw[2]);
+@@ -1173,6 +1176,23 @@ static void case_dead_and_weak(void)
+                o.ticks - o.kill_tick, (double)(o.ticks - o.kill_tick) / 60.0, o.reason);
+         TEST_CHECK(o.kill_tick > 0 && o.ticks - o.kill_tick <= 30 * 60, "the death is detected within 30 min of the element dying (the abort is not left to the 16 h cap)");
+     }
++    /* NOHOLD: an element that dies DURING the warm-up (at 100 C, on the 80 C/h ramp to 120 C) or just after it (130 C, with no hold the climb has already started): the abort is no later than on dev.
++     * The same rows run on origin/dev print the same line; the table is in docs/sim/ATCANDLE_STUDY.md section 10. */
++    {
++        static const char *const k_pre[] = {"big_uncoupled", "size_3h_3z"};
++        static const float k_at_c[] = {100.0f, 130.0f};
++        for (unsigned pi = 0; pi < 2; pi++) {
++            for (unsigned ki = 0; ki < 2; ki++) {
++                m1_inject_t inj = {.inject_fault_at = -1, .inject_pause_at = -1, .abort_at = -1, .kill_zone = 1, .kill_at_c = k_at_c[ki]};
++                m1_run(k_pre[pi], &inj, 16 * 3600, &o);
++                char m[200];
++                snprintf(m, sizeof(m), "NOHOLD: %s, an element that dies at %.0f C aborts naming the zone with relays off, within 30 min of the death", k_pre[pi], (double)k_at_c[ki]);
++                TEST_CHECK(o.ended && o.state == AUTOTUNE_ENGINE_ABORTED && strstr(o.reason, "element weak or dead") != NULL && o.relays_off && o.board_free && o.kill_tick > 0 && o.ticks - o.kill_tick <= 30 * 60, m);
++                printf("  PRESET %s element dies at %.0f C (zone 1) -> state %d at %.2f h, %d s after the death (%.1f min), reason \"%s\"\n", k_pre[pi], (double)k_at_c[ki], (int)o.state, (double)o.ticks / 3600.0,
++                       o.ticks - o.kill_tick, (double)(o.ticks - o.kill_tick) / 60.0, o.reason);
++            }
++        }
++    }
+     /* a 20 % element in slot 1 (cold ramp 1): the judgment must not land on a healthy zone 0 (neighbour k' floor) */
+     {
+         s_pwr_z1 = 0.2f;
+diff --git a/firmware/KilnFW/App/test/sim_tube_study.c b/firmware/KilnFW/App/test/sim_tube_study.c
+index 6e55a4239..8988ade83 100644
+--- a/firmware/KilnFW/App/test/sim_tube_study.c
++++ b/firmware/KilnFW/App/test/sim_tube_study.c
+@@ -3641,10 +3641,10 @@ static void part_ownerreal(void)
+         printf("autotune: state %d (%s) flags 0x%05X, ended at %d s (%.2f h), T_test %.0f C, dwell %u s, peak %.0f C, reason \"%s\"\n", (int)a->o.state,
+                a->o.state == AUTOTUNE_ENGINE_DONE ? "DONE" : "NOT DONE", (unsigned)a->o.flags, a->o.ticks, a->o.ticks / 3600.0, (double)a->o.t_test_c, (unsigned)a->o.dwell_s,
+                (double)a->o.t_peak_c, a->o.reason);
+-        printf("  start estimate autotune_az_estimate_s(19, T_test, wizard max ramp) = %.2f h; actual %.2f h; est - actual %+.2f h\n", (double)autotune_az_estimate_best_case_s(s_own.ambient_c, a->o.t_test_c, s_max_ramp) / 3600.0,
+-               a->o.ticks / 3600.0, (double)autotune_az_estimate_best_case_s(s_own.ambient_c, a->o.t_test_c, s_max_ramp) / 3600.0 - a->o.ticks / 3600.0);
++        printf("  start estimate autotune_az_estimate_s(19, T_test, wizard max ramp) = %.2f h; actual %.2f h; est - actual %+.2f h\n", (double)autotune_az_estimate_best_case_s(s_own.ambient_c, a->o.t_test_c, s_max_ramp, 0.0f) / 3600.0,
++               a->o.ticks / 3600.0, (double)autotune_az_estimate_best_case_s(s_own.ambient_c, a->o.t_test_c, s_max_ramp, 0.0f) / 3600.0 - a->o.ticks / 3600.0);
+         if (!getenv("KILN_MM") && !getenv("KILN_TUBE_BIAS") && !getenv("KILN_OWNERREAL_TOP15") && !getenv("KILN_TUBE_NOISE") && !getenv("KILN_TUBE_TTEST") && !getenv("KILN_TUBE_MAXRAMP")) {   /* ATTIME 2026-12-20: the shipped settings on the fitted kilns (the knobs above move the plant, not these gates) */
+-            const double est_h = (double)autotune_az_estimate_best_case_s(s_own.ambient_c, a->o.t_test_c, s_max_ramp) / 3600.0, act_h = a->o.ticks / 3600.0;
++            const double est_h = (double)autotune_az_estimate_best_case_s(s_own.ambient_c, a->o.t_test_c, s_max_ramp, 0.0f) / 3600.0, act_h = a->o.ticks / 3600.0;
+             bool kept = true;
+             for (int z = 0; z < s_nzs; z++) kept = kept && a->o.res[z].kind != AUTOTUNE_AZ_RES_REFUSED && isfinite(a->o.res[z].kp) && isfinite(a->o.res[z].ti_s);
+             TEST_CHECK(a->o.state == AUTOTUNE_ENGINE_DONE && (a->o.flags & AUTOTUNE_AZ_FLAG_RELAY_DONE) != 0u && kept && act_h < 11.5, "owner_real: the all-zones autotune finishes inside 11.5 h with the relay stage reached and gains kept on every zone");
+@@ -3835,7 +3835,7 @@ static void part_stockest(void)
+         s_stock_name = names[i];
+         run_autotune(0);
+         const at_out_t *a = &s_at_out[0];
+-        const double est = (double)autotune_az_estimate_best_case_s(s_amb_c, a->o.t_test_c, 300.0f) / 3600.0;
++        const double est = (double)autotune_az_estimate_best_case_s(s_amb_c, a->o.t_test_c, 300.0f, 0.0f) / 3600.0;
+         printf("STOCK %s: state %d flags 0x%X T_test %.0f est %.2f h actual %.2f h est-actual %+.2f h %s\n", names[i], (int)a->o.state, (unsigned)a->o.flags, (double)a->o.t_test_c, est,
+                a->o.ticks / 3600.0, est - a->o.ticks / 3600.0, a->o.reason);
+         {   /* ATTIME 2026-12-20: the start estimate against the run; the tau-6 h kiln is judged by the estimate re-made at its checkpoint */
+@@ -4871,6 +4871,7 @@ static void atsw_pin_dead_noisy(float noise_c, const char *want_check)
+     s_noise_c = noise_c;
+     const at_out_t *a = atsw_pin_run(NULL, NULL, 0, 910.0f, "dead:0", "300");
+     s_noise_c = old_noise;
++    printf("ATSW_DEAD noise %.1f end_tick %d state %d flags 0x%X reason \"%.60s\"\n", (double)noise_c, a->o.ticks, (int)a->o.state, (unsigned)a->o.flags, a->o.reason); /* NOHOLD study: when the dead element is found */
+     char m[400];
+     snprintf(m, sizeof(m), "atswing2: dead element, reading noise %.1f C, 910 C: ended with no stored result (state %d, flags 0x%X)", (double)noise_c, (int)a->o.state, (unsigned)a->o.flags);
+     TEST_CHECK(a->o.state != AUTOTUNE_ENGINE_DONE && (a->o.flags & AUTOTUNE_AZ_FLAG_RELAY_DONE) == 0u, m);
+diff --git a/firmware/KilnFW/App/test/test_autotune_all_zones_ui.js b/firmware/KilnFW/App/test/test_autotune_all_zones_ui.js
+index c322738a5..081bce066 100644
+--- a/firmware/KilnFW/App/test/test_autotune_all_zones_ui.js
++++ b/firmware/KilnFW/App/test/test_autotune_all_zones_ui.js
+@@ -95,7 +95,8 @@ assert(az.body('abc') === null, 'non-numeric T_test refused');
+   assert(/azStartBody\(document\.getElementById\('azTTest'\)\.value, document\.getElementById\('azCandleYes'\)\.checked\)/.test(Z), 'ATCANDLE1: the start button posts long_warmup only when Yes is chosen');
+   assert(/id="azCandleNo"[^>]*aria-describedby="azCandleNoHint"/.test(Z) && /id="azCandleYes"[^>]*aria-describedby="azCandleYesHint azCandleClimbHint"/.test(Z) && /id="azCandleNoHint"/.test(Z) && /id="azCandleYesHint"/.test(Z) && /id="azCandleClimbHint"/.test(Z), 'ATCANDLE1: each candling radio is described by its hint element(s) (aria-describedby names ids that exist)');
+   { const hc = az.candle('c'), hf = az.candle('f');
+-    assert(hc.no === 'The 120 \u00b0C hold ends as soon as the zones have evened out, usually 10 to 40 minutes.' && hc.yes === 'Holds 1 hour at 120 \u00b0C before the test continues.' && hc.climb === 'The slow climb to 120 \u00b0C always runs: the autotune measures the kiln during it.', 'ATCANDLE1: the three hints in Celsius');
++    assert(hc.no === 'No drying hold: waits only until every zone reaches about 120 \u00b0C, then continues' && hc.yes === 'Holds about 1 hour at 120 \u00b0C before the test continues.' && hc.climb === 'The slow climb to 120 \u00b0C always runs: the autotune measures the kiln during it.', 'ATCANDLE1: the three hints in Celsius');
++    assert(/no drying hold/i.test(hc.no) && /every zone reaches/.test(hc.no) && !/minutes|evened|settle/i.test(hc.no) && /about 1 hour/.test(hc.yes), 'NOHOLD: the No hint says there is no hold (no minutes or settling), the Yes hint says about 1 hour');
+     assert(/248 \u00b0F/.test(hf.no) && /248 \u00b0F/.test(hf.yes) && /248 \u00b0F/.test(hf.climb) && !/120/.test(hf.no + hf.yes + hf.climb), 'ATCANDLE1: the hints follow the unit setting (120 C is 248 F)'); }
+   assert(az.parse(Object.assign({}, st, { long_warmup: true })).longWarmup === true && az.parse(st).longWarmup === false, 'ATCANDLE1: the status key long_warmup is parsed');
+   assert(/Long warm-up chosen\./.test(az.line(az.parse(Object.assign({}, st, { state: 'running', long_warmup: true })))) && !/Long warm-up/.test(az.line(az.parse(Object.assign({}, st, { state: 'running' })))) && !/Long warm-up/.test(az.line(az.parse(Object.assign({}, st, { state: 'done', long_warmup: true })))), 'ATCANDLE1: a running long warm-up is named in the status line');
+diff --git a/firmware/KilnFW/App/test/test_autotune_engine_prestart.c b/firmware/KilnFW/App/test/test_autotune_engine_prestart.c
+index 35c25fef3..9b24f0ede 100644
+--- a/firmware/KilnFW/App/test/test_autotune_engine_prestart.c
++++ b/firmware/KilnFW/App/test/test_autotune_engine_prestart.c
+@@ -8339,7 +8339,7 @@ static void test_e3k_checkpoint(void);
+ static void test_tcdrop_checkpoint_hold_with_dropouts(void);
+ static void test_e3k_fit_unit(void);
+ static void test_atplan(void);
+-static void test_atcandle1(void);
++static void test_nohold(void);
+ static void test_e3k_ownership_and_exit(void);
+ static void test_e3k_backstops_and_claim(void);
+ static void test_e3l_climb_and_dwell(void);
+@@ -8614,7 +8614,7 @@ void run_test_autotune_engine_prestart(void)
+     test_tcdrop_checkpoint_hold_with_dropouts();
+     test_e3k_fit_unit();
+     test_atplan();
+-    test_atcandle1();
++    test_nohold();
+     test_e3k_ownership_and_exit();
+     test_e3k_backstops_and_claim();
+     test_e3l_climb_and_dwell();
+@@ -9139,7 +9139,7 @@ static void test_az_prestart_refusals(void)
+     az_expect_refused(0.0f, "zone 3 has no valid thermocouple reading", "an unreadable tuned zone refuses");
+ 
+     /* Q9: the estimate counts expected phase times */
+-    float e = autotune_az_estimate_best_case_s(20.0f, 1105.0f, 0.0f);
++    float e = autotune_az_estimate_best_case_s(20.0f, 1105.0f, 0.0f, AUTOTUNE_AZ_CANDLE_HOLD_S);
+     TEST_CHECK(fabsf(e - 46740.0f) <= 2.0f, "Q9: 20 -> 1105 C at the 150 C/h fallback expects exactly 46740 s (candle 8100 + ramp 17130 + checkpoint 3300 + climb 6510 + settle 2700 + dwell 5400 + relay 3600; was 43440 s before the 2026-12-20 estimate refit)");
+     az_reset();
+     s_stub_get_max_ramp_value = 20.0f;
+@@ -9148,33 +9148,37 @@ static void test_az_prestart_refusals(void)
+     s_stub_get_max_ramp_value = 60.0f;
+     TEST_CHECK(!autotune_engine_run_all(500.0f, err, sizeof(err)) && strstr(err, "not available") != NULL,
+                "an expected total under 16 h passes even with a slow max_ramp");
+-    TEST_CHECK(autotune_az_estimate_best_case_s(300.0f, 1000.0f, 0.0f) < autotune_az_estimate_best_case_s(20.0f, 1000.0f, 0.0f),
++    TEST_CHECK(autotune_az_estimate_best_case_s(300.0f, 1000.0f, 0.0f, AUTOTUNE_AZ_CANDLE_HOLD_S) < autotune_az_estimate_best_case_s(20.0f, 1000.0f, 0.0f, AUTOTUNE_AZ_CANDLE_HOLD_S),
+                "a warm start skips the candle and costs less");
+     {   /* ATTIME 2026-12-20: the estimate may over-predict (up to AUTOTUNE_AZ_ESTIMATE_SLACK_S), so the start is refused only when it is over the cap by MORE than the slack */
+         const float ch0 = s_stub_ch0_temp_c;
+         float r_cap = 0.0f, r_slack = 0.0f;
+         for (float r = 100.0f; r > 5.0f && r_slack == 0.0f; r -= 0.25f) {
+-            const float est = autotune_az_estimate_best_case_s(ch0, 500.0f, r);
++            const float est = autotune_az_estimate_best_case_s(ch0, 500.0f, r, AUTOTUNE_AZ_CANDLE_HOLD_S);
+             if (r_cap == 0.0f && est > AUTOTUNE_AZ_RUN_CAP_S) r_cap = r;
+             if (est > AUTOTUNE_AZ_RUN_CAP_S + AUTOTUNE_AZ_ESTIMATE_SLACK_S) r_slack = r;
+         }
+         TEST_CHECK(r_cap > 0.0f && r_slack > 0.0f && r_slack < r_cap, "ATTIME: the estimate scan finds a ramp rate over the cap and a slower one over the cap plus the slack");
+         az_reset();
+         s_stub_get_max_ramp_value = r_cap; /* estimate just over 16 h, within the slack: the start goes through to the launch (the stub refuses it there) */
+-        TEST_CHECK(!autotune_engine_run_all(500.0f, err, sizeof(err)) && strstr(err, "not available") != NULL && strstr(err, "over the 16 h limit") == NULL,
++        TEST_CHECK(!autotune_engine_run_all_opt(500.0f, true, err, sizeof(err)) && strstr(err, "not available") != NULL && strstr(err, "over the 16 h limit") == NULL,
+                    "ATTIME: an estimate over 16 h but within the 1.5 h slack is not refused on the estimate");
+         az_reset();
+         s_stub_get_max_ramp_value = r_slack;
+-        TEST_CHECK(!autotune_engine_run_all(500.0f, err, sizeof(err)) && strstr(err, "over the 16 h limit") != NULL,
+-                   "ATTIME: an estimate over 16 h plus the slack is refused");
++        TEST_CHECK(!autotune_engine_run_all_opt(500.0f, true, err, sizeof(err)) && strstr(err, "over the 16 h limit") != NULL,
++                   "ATTIME: an estimate over 16 h plus the slack is refused (the scan above is the long, 1 h hold)");
++        az_reset();
++        s_stub_get_max_ramp_value = r_slack;
++        TEST_CHECK(!autotune_engine_run_all(500.0f, err, sizeof(err)) && strstr(err, "over the 16 h limit") == NULL,
++                   "NOHOLD: the same ramp with no drying hold is one hour shorter and is not refused on the estimate");
+         az_reset();
+     }
+     {   /* ATTIME 2026-12-20: the refit estimate at the owner's wizard ramp (300 C/h): T_test 910 (0.70 x 1300), start 19 C = candle 7860 + ramp 568.75 C / 240 C/h + checkpoint 3300 + climb 121.25 C / 195 C/h + the last 100 C at 150 C/h + settle 2700 + dwell 5400 + relay 3600 */
+         const float tt = 0.70f * 1300.0f, tcp = 19.0f + 0.75f * (tt - 19.0f);
+         const float want = (120.0f - 19.0f) / 80.0f * 3600.0f + 3600.0f + (tcp - 120.0f) / 240.0f * 3600.0f + 3300.0f + ((tt - tcp) - 100.0f) / 195.0f * 3600.0f + 100.0f / 150.0f * 3600.0f + 2700.0f + 5400.0f + 3600.0f;
+-        const float got = autotune_az_estimate_best_case_s(19.0f, tt, 300.0f);
++        const float got = autotune_az_estimate_best_case_s(19.0f, tt, 300.0f, AUTOTUNE_AZ_CANDLE_HOLD_S);
+         TEST_CHECK(fabsf(got - want) < 2.0f && got > 9.5f * 3600.0f && got < 10.5f * 3600.0f, "ATTIME: start estimate for 19 -> 910 C at 300 C/h is about 9.9 h (owner_real runs 9.7-10.2 h, stock 9.3-9.4 h)");
+-        TEST_CHECK(autotune_az_estimate_best_case_s(19.0f, tt, 300.0f) < 16.0f * 3600.0f && autotune_az_estimate_best_case_s(19.0f, tt, 150.0f) < 14.0f * 3600.0f && autotune_az_estimate_best_case_s(19.0f, tt, 150.0f) > autotune_az_estimate_best_case_s(19.0f, tt, 300.0f),
++        TEST_CHECK(autotune_az_estimate_best_case_s(19.0f, tt, 300.0f, AUTOTUNE_AZ_CANDLE_HOLD_S) < 16.0f * 3600.0f && autotune_az_estimate_best_case_s(19.0f, tt, 150.0f, AUTOTUNE_AZ_CANDLE_HOLD_S) < 14.0f * 3600.0f && autotune_az_estimate_best_case_s(19.0f, tt, 150.0f, AUTOTUNE_AZ_CANDLE_HOLD_S) > autotune_az_estimate_best_case_s(19.0f, tt, 300.0f, AUTOTUNE_AZ_CANDLE_HOLD_S),
+                    "ATTIME: no estimate over the 16 h refusal bound for the owner's 300 C/h or the 150 C/h fallback, and the slower ramp costs more");
+     }
+ 
+@@ -9491,7 +9495,7 @@ static bool k_run_all(float t_test_c, char *err, size_t cap)
+ 
+ /* One 10 s executor sample (10 ticks) for the three zones with their own reading, commanded duty and delivered duty (dithered on-ticks). */
+ static uint8_t s_k_held_mask; /* tcdrop M4: zones whose snapshot sample reports a held reading */
+-static uint8_t s_k_invalid_mask; /* ATCANDLE1: zones whose snapshot sample reports an invalid reading (thermocouple fault or momentary drop) */
++static uint8_t s_k_invalid_mask; /* NOHOLD: zones whose snapshot sample reports an invalid reading (thermocouple fault or momentary drop) */
+ static void k_feed3(uint8_t seg, bool dwelling, const float *t, const float *u_cmd, const float *u_del)
+ {
+     profile_exec_at_snapshot_t *s = &s_stub_at_snap;
+@@ -12112,40 +12116,40 @@ static void test_atfit(void)
+             const float want_h[5] = {11.778f, 12.456f, 13.271f, 14.166f, 14.950f}; /* the firmware fit on the owner kiln: 197 L, 10.5 kW (6.4 C/min), 1300 C, wizard ramp 300 C/h (the study function: 11.78 / 12.46 / 13.26 / 14.12 / 14.85 h; the checkpoint leg now follows the net rate too) */
+             bool table_ok = true, mono = true;
+             for (int i = 0; i < 5; i++) {
+-                const float h = autotune_az_estimate_s(19.0f, Tt[i], 300.0f, 1300.0f, 6.4f) / 3600.0f;
++                const float h = autotune_az_estimate_s(19.0f, Tt[i], 300.0f, 1300.0f, 6.4f, AUTOTUNE_AZ_CANDLE_HOLD_S) / 3600.0f;
+                 if (fabsf(h - want_h[i]) > 0.01f) table_ok = false;
+-                if (i > 0 && !(h > autotune_az_estimate_s(19.0f, Tt[i - 1], 300.0f, 1300.0f, 6.4f) / 3600.0f)) mono = false;
++                if (i > 0 && !(h > autotune_az_estimate_s(19.0f, Tt[i - 1], 300.0f, 1300.0f, 6.4f, AUTOTUNE_AZ_CANDLE_HOLD_S) / 3600.0f)) mono = false;
+             }
+             if (getenv("ATEST_TABLE")) { /* the measurement table (docs/sim/data/sizepow/atest_measure.py reads these lines): firmware values for the owner kiln, wizard ramp 300 C/h */
+-                for (int t = 500; t <= 1290; t += 10) printf("ATESTROW %d %.5f %.5f\n", t, (double)autotune_az_estimate_s(19.0f, (float)t, 300.0f, 1300.0f, 6.4f) / 3600.0, (double)autotune_az_estimate_best_case_s(19.0f, (float)t, 300.0f) / 3600.0);
+-                for (int t = 1210; t <= 1290; t += 10) printf("ATESTROW %d %.5f %.5f\n", t, (double)autotune_az_estimate_s(19.0f, (float)t, 300.0f, 1300.0f, 6.4f) / 3600.0, (double)autotune_az_estimate_best_case_s(19.0f, (float)t, 300.0f) / 3600.0);
++                for (int t = 500; t <= 1290; t += 10) printf("ATESTROW %d %.5f %.5f\n", t, (double)autotune_az_estimate_s(19.0f, (float)t, 300.0f, 1300.0f, 6.4f, AUTOTUNE_AZ_CANDLE_HOLD_S) / 3600.0, (double)autotune_az_estimate_best_case_s(19.0f, (float)t, 300.0f, AUTOTUNE_AZ_CANDLE_HOLD_S) / 3600.0);
++                for (int t = 1210; t <= 1290; t += 10) printf("ATESTROW %d %.5f %.5f\n", t, (double)autotune_az_estimate_s(19.0f, (float)t, 300.0f, 1300.0f, 6.4f, AUTOTUNE_AZ_CANDLE_HOLD_S) / 3600.0, (double)autotune_az_estimate_best_case_s(19.0f, (float)t, 300.0f, AUTOTUNE_AZ_CANDLE_HOLD_S) / 3600.0);
+             }
+-            if (getenv("ATEST_TABLE")) printf("ATESTROW 1145 %.5f %.5f\n", (double)autotune_az_estimate_s(19.0f, 1145.0f, 300.0f, 1300.0f, 6.4f) / 3600.0, (double)autotune_az_estimate_best_case_s(19.0f, 1145.0f, 300.0f) / 3600.0);
++            if (getenv("ATEST_TABLE")) printf("ATESTROW 1145 %.5f %.5f\n", (double)autotune_az_estimate_s(19.0f, 1145.0f, 300.0f, 1300.0f, 6.4f, AUTOTUNE_AZ_CANDLE_HOLD_S) / 3600.0, (double)autotune_az_estimate_best_case_s(19.0f, 1145.0f, 300.0f, AUTOTUNE_AZ_CANDLE_HOLD_S) / 3600.0);
+             if (getenv("ATEST_TABLE")) { /* the level at which the warning starts on a 1300 C kiln with the wizard defaults (no size entered, default rate) */
+                 for (int t = 400; t <= 1280; t++) {
+-                    if (autotune_az_estimate_s(19.0f, (float)t, 300.0f, 1300.0f, 0.0f) >= AUTOTUNE_AZ_WARN_FRAC * AUTOTUNE_AZ_RUN_CAP_S) { printf("ATESTWARN first level %d C\n", t); break; }
++                    if (autotune_az_estimate_s(19.0f, (float)t, 300.0f, 1300.0f, 0.0f, AUTOTUNE_AZ_CANDLE_HOLD_S) >= AUTOTUNE_AZ_WARN_FRAC * AUTOTUNE_AZ_RUN_CAP_S) { printf("ATESTWARN first level %d C\n", t); break; }
+                 }
+             }
+             TEST_CHECK(table_ok, "ATEST: the estimate at 910 / 1000 / 1100 / 1200 / 1280 C on the owner kiln matches the firmware table (11.78 / 12.46 / 13.27 / 14.17 / 14.95 h; the SIZEPOW study function within 0.1 h)");
+             for (float t = 600.0f; t < 1290.0f; t += 10.0f) {
+-                if (!(autotune_az_estimate_s(19.0f, t + 10.0f, 300.0f, 1300.0f, 6.4f) > autotune_az_estimate_s(19.0f, t, 300.0f, 1300.0f, 6.4f))) mono = false;
++                if (!(autotune_az_estimate_s(19.0f, t + 10.0f, 300.0f, 1300.0f, 6.4f, AUTOTUNE_AZ_CANDLE_HOLD_S) > autotune_az_estimate_s(19.0f, t, 300.0f, 1300.0f, 6.4f, AUTOTUNE_AZ_CANDLE_HOLD_S))) mono = false;
+             }
+             TEST_CHECK(mono, "ATEST: the estimate rises with the stated temperature from 600 to 1290 C");
+-            TEST_CHECK(autotune_az_estimate_s(19.0f, 1100.0f, 300.0f, 1300.0f, 3.0f) > autotune_az_estimate_s(19.0f, 1100.0f, 300.0f, 1300.0f, 6.4f), "ATEST: a slower first heat (smaller kiln-power per volume) gives a longer estimate");
+-            TEST_CHECK(autotune_az_estimate_s(19.0f, 1100.0f, 60.0f, 1300.0f, 6.4f) > autotune_az_estimate_s(19.0f, 1100.0f, 300.0f, 1300.0f, 6.4f), "ATEST: a slower configured ramp gives a longer estimate");
+-            const float bc = autotune_az_estimate_best_case_s(19.0f, 1100.0f, 300.0f);
+-            TEST_CHECK(autotune_az_estimate_s(19.0f, 1100.0f, 300.0f, 0.0f, 6.4f) == bc && autotune_az_estimate_s(19.0f, 1100.0f, 300.0f, NAN, 6.4f) == bc &&
+-                           autotune_az_estimate_s(19.0f, 1100.0f, 300.0f, INFINITY, 6.4f) == bc && isnan(autotune_az_estimate_s(NAN, 1100.0f, 300.0f, 1300.0f, 6.4f)) == isnan(autotune_az_estimate_best_case_s(NAN, 1100.0f, 300.0f)),
++            TEST_CHECK(autotune_az_estimate_s(19.0f, 1100.0f, 300.0f, 1300.0f, 3.0f, AUTOTUNE_AZ_CANDLE_HOLD_S) > autotune_az_estimate_s(19.0f, 1100.0f, 300.0f, 1300.0f, 6.4f, AUTOTUNE_AZ_CANDLE_HOLD_S), "ATEST: a slower first heat (smaller kiln-power per volume) gives a longer estimate");
++            TEST_CHECK(autotune_az_estimate_s(19.0f, 1100.0f, 60.0f, 1300.0f, 6.4f, AUTOTUNE_AZ_CANDLE_HOLD_S) > autotune_az_estimate_s(19.0f, 1100.0f, 300.0f, 1300.0f, 6.4f, AUTOTUNE_AZ_CANDLE_HOLD_S), "ATEST: a slower configured ramp gives a longer estimate");
++            const float bc = autotune_az_estimate_best_case_s(19.0f, 1100.0f, 300.0f, AUTOTUNE_AZ_CANDLE_HOLD_S);
++            TEST_CHECK(autotune_az_estimate_s(19.0f, 1100.0f, 300.0f, 0.0f, 6.4f, AUTOTUNE_AZ_CANDLE_HOLD_S) == bc && autotune_az_estimate_s(19.0f, 1100.0f, 300.0f, NAN, 6.4f, AUTOTUNE_AZ_CANDLE_HOLD_S) == bc &&
++                           autotune_az_estimate_s(19.0f, 1100.0f, 300.0f, INFINITY, 6.4f, AUTOTUNE_AZ_CANDLE_HOLD_S) == bc && isnan(autotune_az_estimate_s(NAN, 1100.0f, 300.0f, 1300.0f, 6.4f, AUTOTUNE_AZ_CANDLE_HOLD_S)) == isnan(autotune_az_estimate_best_case_s(NAN, 1100.0f, 300.0f, AUTOTUNE_AZ_CANDLE_HOLD_S)),
+                        "ATEST: an unknown or invalid kiln maximum (0, NaN, inf): the best case");
+             {   /* the fallback threshold kiln_max_c > 20 is pinned: at and under 20 C the best case, just over it the fit */
+-                TEST_CHECK(autotune_az_estimate_s(19.0f, 1100.0f, 300.0f, 20.0f, 6.4f) == bc && autotune_az_estimate_s(19.0f, 1100.0f, 300.0f, 10.0f, 6.4f) == bc &&
+-                               autotune_az_estimate_s(19.0f, 1100.0f, 300.0f, -5.0f, 6.4f) == bc && autotune_az_estimate_s(19.0f, 1100.0f, 300.0f, 20.5f, 6.4f) > bc,
++                TEST_CHECK(autotune_az_estimate_s(19.0f, 1100.0f, 300.0f, 20.0f, 6.4f, AUTOTUNE_AZ_CANDLE_HOLD_S) == bc && autotune_az_estimate_s(19.0f, 1100.0f, 300.0f, 10.0f, 6.4f, AUTOTUNE_AZ_CANDLE_HOLD_S) == bc &&
++                               autotune_az_estimate_s(19.0f, 1100.0f, 300.0f, -5.0f, 6.4f, AUTOTUNE_AZ_CANDLE_HOLD_S) == bc && autotune_az_estimate_s(19.0f, 1100.0f, 300.0f, 20.5f, 6.4f, AUTOTUNE_AZ_CANDLE_HOLD_S) > bc,
+                            "ATEST: the kiln maximum threshold is 20 C: 20, 10 and -5 give the best case, 20.5 gives the fit");
+             }
+             {   /* the default rate: size or power unknown (0, NaN, negative) is the fit rate 6.4 C/min, not the best case */
+-                const float f64 = autotune_az_estimate_s(19.0f, 1100.0f, 300.0f, 1300.0f, 6.4f);
+-                TEST_CHECK(AUTOTUNE_AZ_FIT_DEFAULT_CPM == 6.4f && autotune_az_estimate_s(19.0f, 1100.0f, 300.0f, 1300.0f, 0.0f) == f64 && autotune_az_estimate_s(19.0f, 1100.0f, 300.0f, 1300.0f, NAN) == f64 &&
+-                               autotune_az_estimate_s(19.0f, 1100.0f, 300.0f, 1300.0f, -1.0f) == f64 && f64 > bc,
++                const float f64 = autotune_az_estimate_s(19.0f, 1100.0f, 300.0f, 1300.0f, 6.4f, AUTOTUNE_AZ_CANDLE_HOLD_S);
++                TEST_CHECK(AUTOTUNE_AZ_FIT_DEFAULT_CPM == 6.4f && autotune_az_estimate_s(19.0f, 1100.0f, 300.0f, 1300.0f, 0.0f, AUTOTUNE_AZ_CANDLE_HOLD_S) == f64 && autotune_az_estimate_s(19.0f, 1100.0f, 300.0f, 1300.0f, NAN, AUTOTUNE_AZ_CANDLE_HOLD_S) == f64 &&
++                               autotune_az_estimate_s(19.0f, 1100.0f, 300.0f, 1300.0f, -1.0f, AUTOTUNE_AZ_CANDLE_HOLD_S) == f64 && f64 > bc,
+                            "ATEST: an unknown first-heat rate uses the default 6.4 C/min (the fit plants), not the best case");
+             }
+             {   /* a fast kiln: the fit is never under the best case; up to 900 C (where the fit's settle term is below the best case's flat allowance) the result is exactly the best case */
+@@ -12153,7 +12157,7 @@ static void test_atfit(void)
+                 const float rates[2] = {20.0f, 40.0f};
+                 for (int ri = 0; ri < 2; ri++)
+                     for (float t = 400.0f; t <= 1280.0f; t += 40.0f) {
+-                        const float v = autotune_az_estimate_s(19.0f, t, 300.0f, 1300.0f, rates[ri]), b0 = autotune_az_estimate_best_case_s(19.0f, t, 300.0f);
++                        const float v = autotune_az_estimate_s(19.0f, t, 300.0f, 1300.0f, rates[ri], AUTOTUNE_AZ_CANDLE_HOLD_S), b0 = autotune_az_estimate_best_case_s(19.0f, t, 300.0f, AUTOTUNE_AZ_CANDLE_HOLD_S);
+                         if (v < b0) fast_ge = false;
+                         if (t <= 900.0f && v != b0) fast_eq = false;
+                     }
+@@ -12169,14 +12173,14 @@ static void test_atfit(void)
+                 int n = 0, bad = 0;
+                 for (int a = 0; a < 4; a++) for (int b = 0; b < 6; b++) for (int c = 0; c < 6; c++) for (int d = 0; d < 4; d++) for (int e = 0; e < 7; e++) {
+                     const float st = starts[d], lv = lvls[c];
+-                    const float v = autotune_az_estimate_s(st, lv, ramps[b], maxes[a], rts[e]);
+-                    const float bcv = autotune_az_estimate_best_case_s(st, lv, ramps[b]);
++                    const float v = autotune_az_estimate_s(st, lv, ramps[b], maxes[a], rts[e], AUTOTUNE_AZ_CANDLE_HOLD_S);
++                    const float bcv = autotune_az_estimate_best_case_s(st, lv, ramps[b], AUTOTUNE_AZ_CANDLE_HOLD_S);
+                     n++;
+                     if (!isfinite(v) || v < 0.0f || v < bcv || (v > AUTOTUNE_AZ_FIT_MAX_S && v != bcv)) bad++;
+                 }
+                 TEST_CHECK(n == 4 * 6 * 6 * 4 * 7 && bad == 0, "ATEST: over a sweep of kiln maximum, ramp, start, level and rate the estimate is finite, not negative, not under the best case and not above the clamp");
+                 /* an absurd kiln (rate 0.01 C/min, 1500 C) is clamped, not converted from a huge float */
+-                const float absurd = autotune_az_estimate_s(19.0f, 1250.0f, 300.0f, 1500.0f, 0.01f);
++                const float absurd = autotune_az_estimate_s(19.0f, 1250.0f, 300.0f, 1500.0f, 0.01f, AUTOTUNE_AZ_CANDLE_HOLD_S);
+                 TEST_CHECK(absurd == AUTOTUNE_AZ_FIT_MAX_S, "ATEST: an absurdly slow kiln returns the clamp (10 x the cap)");
+             }
+             {   /* monotonic: non-decreasing in the level, non-increasing in the start temperature, rates 2 to 40 C/min, kiln max 1300 C */
+@@ -12188,7 +12192,7 @@ static void test_atfit(void)
+                     for (float st = 19.0f; st <= 1100.0f; st += 81.0f) {
+                         float prev = -1.0f;
+                         for (float lv = st + 5.0f; lv <= maxes[a] - 20.0f; lv += 15.0f) {
+-                            const float v = autotune_az_estimate_s(st, lv, ramps[b], maxes[a], rts[e]);
++                            const float v = autotune_az_estimate_s(st, lv, ramps[b], maxes[a], rts[e], AUTOTUNE_AZ_CANDLE_HOLD_S);
+                             if (prev >= 0.0f && v < prev - 0.5f) bad_lvl++;
+                             prev = v;
+                         }
+@@ -12196,7 +12200,7 @@ static void test_atfit(void)
+                     for (float lv = 600.0f; lv <= maxes[a] - 20.0f; lv += 100.0f) {
+                         float prev = -1.0f;
+                         for (float st = 19.0f; st <= lv; st += 20.0f) {
+-                            const float v = autotune_az_estimate_s(st, lv, ramps[b], maxes[a], rts[e]);
++                            const float v = autotune_az_estimate_s(st, lv, ramps[b], maxes[a], rts[e], AUTOTUNE_AZ_CANDLE_HOLD_S);
+                             if (prev >= 0.0f && v > prev + 0.5f) bad_start++;
+                             prev = v;
+                         }
+@@ -12205,13 +12209,13 @@ static void test_atfit(void)
+                 TEST_CHECK(bad_lvl == 0, "ATEST: the estimate never falls as the test level rises (rates 2 to 40 C/min, starts up to the level)");
+                 TEST_CHECK(bad_start == 0, "ATEST: the estimate never rises as the start temperature rises (rates 2 to 40 C/min)");
+                 /* the reviewer's worst point: max 1260, fallback ramp, 2 C/min, start 1100 C: the level 1235 C is not below the level 1200 C */
+-                TEST_CHECK(autotune_az_estimate_s(1100.0f, 1235.0f, 0.0f, 1260.0f, 2.0f) >= autotune_az_estimate_s(1100.0f, 1200.0f, 0.0f, 1260.0f, 2.0f), "ATEST: a slow kiln with a warm start: a higher level is not estimated shorter (checkpoint leg net-rate limited)");
++                TEST_CHECK(autotune_az_estimate_s(1100.0f, 1235.0f, 0.0f, 1260.0f, 2.0f, AUTOTUNE_AZ_CANDLE_HOLD_S) >= autotune_az_estimate_s(1100.0f, 1200.0f, 0.0f, 1260.0f, 2.0f, AUTOTUNE_AZ_CANDLE_HOLD_S), "ATEST: a slow kiln with a warm start: a higher level is not estimated shorter (checkpoint leg net-rate limited)");
+             }
+-            TEST_CHECK(autotune_az_estimate_s(19.0f, 1280.0f, 300.0f, 1300.0f, 6.4f) / 3600.0f > 0.85f * 16.0f && autotune_az_estimate_s(19.0f, 1100.0f, 300.0f, 1300.0f, 6.4f) / 3600.0f < 0.85f * 16.0f,
++            TEST_CHECK(autotune_az_estimate_s(19.0f, 1280.0f, 300.0f, 1300.0f, 6.4f, AUTOTUNE_AZ_CANDLE_HOLD_S) / 3600.0f > 0.85f * 16.0f && autotune_az_estimate_s(19.0f, 1100.0f, 300.0f, 1300.0f, 6.4f, AUTOTUNE_AZ_CANDLE_HOLD_S) / 3600.0f < 0.85f * 16.0f,
+                        "ATEST: on the owner kiln the warning threshold (13.6 h) falls between 1100 and 1280 C");
+             /* the refusal boundary is the best case's, unchanged: a start the best case accepts is accepted whatever the honest estimate says */
+             TEST_CHECK(!autotune_az_start_refused(16.0f * 3600.0f + 5400.0f) && autotune_az_start_refused(16.0f * 3600.0f + 5401.0f), "ATEST: the refusal boundary is still cap + 1.5 h");
+-            const float slow_fit = autotune_az_estimate_s(19.0f, 1100.0f, 300.0f, 1300.0f, 0.5f);
++            const float slow_fit = autotune_az_estimate_s(19.0f, 1100.0f, 300.0f, 1300.0f, 0.5f, AUTOTUNE_AZ_CANDLE_HOLD_S);
+             TEST_CHECK(slow_fit > 16.0f * 3600.0f + AUTOTUNE_AZ_ESTIMATE_SLACK_S && !autotune_az_start_refused(bc), "ATEST: a kiln whose honest estimate is over the refusal bound is still not refused (the best case decides)");
+         }
+         {   /* ATEST end to end: size and power known -> the start succeeds and warns where the best case would not; never refused on the honest estimate */
+@@ -12223,7 +12227,7 @@ static void test_atfit(void)
+             char e2[640];
+             s_stub_kiln_volume_dl = 1970u; /* 197 L, 10.5 kW: 6.4 C/min */
+             e2[0] = '\0';
+-            const bool ok_a = k_run_all(1250.0f, e2, sizeof(e2));
++            const bool ok_a = autotune_engine_run_all_opt(1250.0f, true, e2, sizeof(e2)); /* the fit was made with the 1 h hold: the long start */
+             const bool warned_a = strstr(e2, "may not finish") != NULL && strstr(e2, "stores nothing") != NULL && strstr(e2, "lower test temperature") != NULL && strstr(e2, "will probably") == NULL;
+             k_start();
+             s_stub_get_max_ramp_value = 300.0f; /* the owner's wizard ramp */
+@@ -12239,7 +12243,7 @@ static void test_atfit(void)
+             s_stub_kiln_volume_dl = 0u;
+             memset(s_stub_coil_power_w, 0, sizeof(s_stub_coil_power_w));
+             e2[0] = '\0';
+-            const bool ok_c = k_run_all(1250.0f, e2, sizeof(e2));
++            const bool ok_c = autotune_engine_run_all_opt(1250.0f, true, e2, sizeof(e2));
+             TEST_CHECK(ok_c && strstr(e2, "may not finish") != NULL && strstr(e2, "stores nothing") != NULL, "ATEST: with no size entered the default rate 6.4 C/min gives the same honest warning as the fit plants");
+             k_start();
+             s_stub_get_max_ramp_value = 300.0f;
+@@ -13899,112 +13903,120 @@ static void ap_run_to_checkpoint(uint32_t late_s)
+     for (int j = 0; j < 400 && k_running() && s_at.az_ws->ph != AZ_P_CLIMB; j++) k_feed(1, true, t_cp, 0.45f + 0.20f * expf(-(float)j * 10.0f / 600.0f), 0.45f + 0.20f * expf(-(float)j * 10.0f / 600.0f));
+ }
+ #define AP_FLAGS (AUTOTUNE_AZ_FLAG_CP_STOP | AUTOTUNE_AZ_FLAG_CP_ESTIMATE | AUTOTUNE_AZ_FLAG_T_TEST_PLANNED)
+-/* ATCANDLE1 (docs/sim/ATCANDLE_STUDY.md, H1a): the warm-up hold ends early when every tuned zone is settled. One 10 s hold sample per call (candle segment, dwelling). */
+-static unsigned ac_feed_hold(unsigned n, const float *t0, const float *drift_per_sample, unsigned first_sample, unsigned *ended_at)
++/* NOHOLD variant A (docs/sim/ATCANDLE_STUDY.md section 10): with no drying hold chosen the 120 C segment ends once every tuned zone has a k' AND has been within 4 C of 120 C at least once since the setpoint
++ * reached it (latched, valid unheld reading, no slope or settle, no simultaneous arrival). One 10 s hold sample per call (candle segment, dwelling); kp is the k' each zone reports (0 = none yet), t the readings.
++ * Returns the end_hold requests made; *ended_at = the 1-based sample of the first one. */
++static unsigned nh_feed_hold(unsigned n, const float *kp, const float *t, unsigned first_sample, unsigned *ended_at)
+ {
++    const float u[3] = {0.17f, 0.17f, 0.17f};
+     unsigned calls = 0;
+     for (unsigned i = 0; i < n; i++) {
+-        const float t[3] = {t0[0] + drift_per_sample[0] * (float)(first_sample + i), t0[1] + drift_per_sample[1] * (float)(first_sample + i), t0[2] + drift_per_sample[2] * (float)(first_sample + i)};
++        for (int z = 0; z < 3; z++) s_stub_at_snap.zone[z].kprime_c_per_s = kp[z];
+         const unsigned before = s_stub_at_end_hold_calls;
+-        k_feed3(0, true, t, (const float[3]){0.17f, 0.17f, 0.17f}, (const float[3]){0.17f, 0.17f, 0.17f});
++        k_feed3(0, true, t, u, u);
+         if (s_stub_at_end_hold_calls != before && calls == 0u && ended_at) *ended_at = first_sample + i + 1u;
+         calls += s_stub_at_end_hold_calls - before;
+     }
+     return calls;
+ }
+-static void test_atcandle1(void)
++static void test_nohold(void)
+ {
+-    TEST_SECTION("ATCANDLE1: the 120 C warm-up hold ends when every tuned zone is settled (3.5 C band, 0.15 C/min over 5 min, 5 min in band, 10 min floor); never for an invalid reading; the long option keeps the fixed hold");
++    TEST_SECTION("NOHOLD: no drying hold = the 120 C segment ends once every tuned zone has a k' and has arrived within 4 C of 120 C (latched); a zone that never arrives keeps the hold up to the 60 min cap; Yes keeps the fixed hour; estimates use the real hold");
+     char err[200] = {0};
+-    const float flat[3] = {119.0f, 118.5f, 119.5f}, zero[3] = {0.0f, 0.0f, 0.0f};
++    const float all_k[3] = {0.002f, 0.003f, 0.0025f}, at120[3] = {119.0f, 118.5f, 119.5f};
+     unsigned at = 0;
+-    /* ends at the earliest allowed time: the 10 min floor (60 samples) with every zone in band from the first hold sample */
++    /* No: k' and arrival on every zone: the hold ends on the first dwelling sample */
+     k_start();
+-    TEST_CHECK(autotune_engine_run_all_opt(K_TT_NOMINAL_C, false, err, sizeof(err)) && s_stub_at_prof.segments[0].dwell_min == 60u && !s_at.az_long_warmup, "ATCANDLE1: the default start keeps the 60 min segment as the cap and reports the settle-ended hold");
+-    const float total0 = s_at.az_ws->honest_total_s;
+-    TEST_CHECK(ac_feed_hold(59, flat, zero, 0, &at) == 0u && s_stub_at_end_hold_calls == 0u, "ATCANDLE1: nothing ends the hold before the 10 min floor (59 samples)");
+-    TEST_CHECK(ac_feed_hold(1, flat, zero, 59, &at) == 1u && at == 60u && s_at.az_ws->cd_ended, "ATCANDLE1: settled zones end the hold at exactly 10 min (the floor)");
+-    TEST_CHECK(fabsf((total0 - s_at.az_ws->honest_total_s) - 3000.0f) < 0.5f, "ATCANDLE1: the displayed total drops by the 50 min not spent (no stale 50 minutes)");
+-    TEST_CHECK(ac_feed_hold(5, flat, zero, 60, &at) == 0u, "ATCANDLE1: the end is requested once");
+-    /* one zone out of band keeps the hold going, then ends 5 min after it comes in */
++    TEST_CHECK(autotune_engine_run_all_opt(K_TT_NOMINAL_C, false, err, sizeof(err)) && s_stub_at_prof.segments[0].dwell_min == 60u && !s_at.az_long_warmup && s_at.az_ws->hold_s == AUTOTUNE_AZ_CANDLE_ARRIVE_WAIT_S,
++               "NOHOLD: the default start keeps the 60 min segment only as the cap and plans the arrival allowance (not a hold)");
++    const float total_no = s_at.az_ws->honest_total_s;
++    TEST_CHECK(nh_feed_hold(1, all_k, at120, 0, &at) == 1u && at == 1u, "NOHOLD: with k' and arrival on all three zones the hold ends on the first dwelling sample (no dwell, no gate wait)");
++    TEST_CHECK(nh_feed_hold(5, all_k, at120, 1, &at) == 5u, "NOHOLD: an end the executor has not taken is asked again each sample (the stub executor does not leave the segment)");
++    /* latched, not simultaneous: zone 3 arrives 5 samples after zone 1 and zone 2 has already fallen back out of the band */
+     k_start();
+-    TEST_CHECK(autotune_engine_run_all_opt(K_TT_NOMINAL_C, false, err, sizeof(err)), "ATCANDLE1: start (late zone)");
+-    const float late[3] = {119.0f, 118.5f, 110.0f};
+-    TEST_CHECK(ac_feed_hold(100, late, zero, 0, &at) == 0u, "ATCANDLE1: one zone out of band keeps the hold going");
+-    const float in2[3] = {119.0f, 118.5f, 118.0f};
+-    TEST_CHECK(ac_feed_hold(29, in2, zero, 100, &at) == 0u, "ATCANDLE1: 29 in-band samples of the late zone are not yet 5 min");
++    TEST_CHECK(autotune_engine_run_all_opt(K_TT_NOMINAL_C, false, err, sizeof(err)), "NOHOLD: start (latched arrival)");
++    const float a1[3] = {117.0f, 110.0f, 110.0f}, a2[3] = {110.0f, 117.0f, 110.0f}, a3[3] = {110.0f, 110.0f, 116.0f}, lo[3] = {100.0f, 100.0f, 100.0f};
++    TEST_CHECK(nh_feed_hold(1, all_k, a1, 0, &at) == 0u && nh_feed_hold(1, all_k, a2, 1, &at) == 0u && nh_feed_hold(10, all_k, lo, 2, &at) == 0u, "NOHOLD: zones that arrived one after the other are not enough while the third has not");
+     at = 0;
+-    TEST_CHECK(ac_feed_hold(1, in2, zero, 129, &at) == 1u && at == 130u, "ATCANDLE1: the 30th in-band sample (5 min) ends it");
+-    /* edge of the band: 3.5 C in, 3.6 C out */
+-    k_start();
+-    TEST_CHECK(autotune_engine_run_all_opt(K_TT_NOMINAL_C, false, err, sizeof(err)), "ATCANDLE1: start (band edge)");
+-    const float edge_in[3] = {116.5f, 123.5f, 120.0f};
+-    TEST_CHECK(ac_feed_hold(60, edge_in, zero, 0, &at) == 1u, "ATCANDLE1: exactly 3.5 C from 120 C (both sides) counts as in band");
++    TEST_CHECK(nh_feed_hold(1, all_k, a3, 12, &at) == 1u && at == 13u, "NOHOLD: the third zone arriving ends it although the first two have dropped back (the arrival is latched; exactly 116.0 C counts)");
+     k_start();
+-    TEST_CHECK(autotune_engine_run_all_opt(K_TT_NOMINAL_C, false, err, sizeof(err)), "ATCANDLE1: start (band edge out)");
+-    const float edge_out[3] = {116.4f, 120.0f, 120.0f};
+-    TEST_CHECK(ac_feed_hold(120, edge_out, zero, 0, &at) == 0u, "ATCANDLE1: 3.6 C from 120 C is out of band");
+-    /* rate: 0.2 C/min (over the limit) keeps it going; 0.12 C/min ends it */
++    TEST_CHECK(autotune_engine_run_all_opt(K_TT_NOMINAL_C, false, err, sizeof(err)), "NOHOLD: start (band edge)");
++    const float e_out[3] = {119.0f, 119.0f, 115.9f};
++    TEST_CHECK(nh_feed_hold(300, all_k, e_out, 0, &at) == 0u && k_running() && s_stub_at_prof.segments[0].dwell_min == 60u, "NOHOLD: a zone that never arrives (115.9 C, 4.1 C under) keeps the hold running for 300 samples; the 60 min segment is the cap");
++    /* k' missing: arrived is not enough */
+     k_start();
+-    TEST_CHECK(autotune_engine_run_all_opt(K_TT_NOMINAL_C, false, err, sizeof(err)), "ATCANDLE1: start (fast drift)");
+-    const float d_fast[3] = {0.04f, 0.0f, 0.0f}, base_f[3] = {116.6f, 119.0f, 119.0f};
+-    TEST_CHECK(ac_feed_hold(90, base_f, d_fast, 0, &at) == 0u, "ATCANDLE1: 0.24 C/min keeps the hold going");
+-    k_start();
+-    TEST_CHECK(autotune_engine_run_all_opt(K_TT_NOMINAL_C, false, err, sizeof(err)), "ATCANDLE1: start (slow drift)");
+-    const float d_slow[3] = {0.02f, 0.0f, 0.0f};
++    TEST_CHECK(autotune_engine_run_all_opt(K_TT_NOMINAL_C, false, err, sizeof(err)), "NOHOLD: start (k' missing)");
++    const float k_miss[3] = {0.002f, 0.0f, 0.0025f}, k_nan[3] = {0.002f, NAN, 0.0025f}, k_neg[3] = {0.002f, 0.003f, -0.001f};
++    TEST_CHECK(nh_feed_hold(100, k_miss, at120, 0, &at) == 0u && nh_feed_hold(3, k_nan, at120, 100, &at) == 0u && nh_feed_hold(3, k_neg, at120, 103, &at) == 0u, "NOHOLD: arrived zones without a k' (zero, NaN, negative) keep the hold running");
+     at = 0;
+-    TEST_CHECK(ac_feed_hold(60, base_f, d_slow, 0, &at) == 1u && at == 60u, "ATCANDLE1: 0.12 C/min ends it at the floor");
+-    /* R5 slope-span pin: the settle slope divides by the true 290 s span of 30 samples (29 intervals), not 300 s. 0.0255 C per 10 s sample = 0.7395 C over the window = 0.153 C/min over 290 s (keeps going), 0.148 over 300 s (would end); 0.0245 = 0.147 C/min over 290 s (ends) */
++    TEST_CHECK(nh_feed_hold(1, all_k, at120, 106, &at) == 1u && at == 107u, "NOHOLD: the hold ends on the sample the missing k' arrives");
++    /* held and invalid readings do not count as arrival */
+     k_start();
+-    TEST_CHECK(autotune_engine_run_all_opt(K_TT_NOMINAL_C, false, err, sizeof(err)), "ATCANDLE1: start (slope span)");
+-    const float d_span_hi[3] = {0.0255f, 0.0f, 0.0f};
+-    at = 0;
+-    TEST_CHECK(ac_feed_hold(90, base_f, d_span_hi, 0, &at) == 0u, "ATCANDLE1: 0.153 C/min over the true 290 s span keeps the hold going (a 300 s divisor would read 0.148 and end it)");
+-    k_start();
+-    TEST_CHECK(autotune_engine_run_all_opt(K_TT_NOMINAL_C, false, err, sizeof(err)), "ATCANDLE1: start (slope span, ends)");
+-    const float d_span_lo[3] = {0.0245f, 0.0f, 0.0f};
++    TEST_CHECK(autotune_engine_run_all_opt(K_TT_NOMINAL_C, false, err, sizeof(err)), "NOHOLD: start (held reading)");
++    s_k_held_mask = 0x02u;
++    TEST_CHECK(nh_feed_hold(20, all_k, at120, 0, &at) == 0u, "NOHOLD: a held (ride-through) reading in band is no arrival");
++    s_k_held_mask = 0u;
+     at = 0;
+-    TEST_CHECK(ac_feed_hold(60, base_f, d_span_lo, 0, &at) == 1u && at == 60u, "ATCANDLE1: 0.147 C/min over 290 s ends it at the floor");
+-    /* an invalid reading (thermocouple drop) restarts that zone's 5 min and never ends the hold by itself */
++    TEST_CHECK(nh_feed_hold(1, all_k, at120, 20, &at) == 1u, "NOHOLD: the first unheld in-band sample counts");
+     k_start();
+-    TEST_CHECK(autotune_engine_run_all_opt(K_TT_NOMINAL_C, false, err, sizeof(err)), "ATCANDLE1: start (invalid)");
+-    TEST_CHECK(ac_feed_hold(55, flat, zero, 0, &at) == 0u, "ATCANDLE1: (setup) 55 settled samples");
+-    s_k_invalid_mask = 0x02u;
+-    TEST_CHECK(ac_feed_hold(1, flat, zero, 55, &at) == 0u, "ATCANDLE1: an invalid sample does not end the hold");
++    TEST_CHECK(autotune_engine_run_all_opt(K_TT_NOMINAL_C, false, err, sizeof(err)), "NOHOLD: start (invalid reading)");
++    s_k_invalid_mask = 0x04u;
++    TEST_CHECK(nh_feed_hold(2, all_k, at120, 0, &at) == 0u && k_running(), "NOHOLD: an invalid reading (two samples, under the 3-tick sensor abort) is no arrival and does not fault the run");
+     s_k_invalid_mask = 0u;
+-    TEST_CHECK(ac_feed_hold(29, flat, zero, 56, &at) == 0u && k_running(), "ATCANDLE1: 29 valid samples after the drop are not yet 5 min (and the run is not faulted)");
+-    at = 0;
+-    TEST_CHECK(ac_feed_hold(1, flat, zero, 85, &at) == 1u && at == 86u, "ATCANDLE1: the invalid reading restarted the 5 min: the hold ends 30 samples after it");
+-    /* a held (ride-through) reading restarts it the same way */
++    TEST_CHECK(nh_feed_hold(1, all_k, at120, 2, &at) == 1u, "NOHOLD: the first valid in-band sample counts");
++    /* Yes: the fixed hour, k' or not */
+     k_start();
+-    TEST_CHECK(autotune_engine_run_all_opt(K_TT_NOMINAL_C, false, err, sizeof(err)), "ATCANDLE1: start (held)");
+-    TEST_CHECK(ac_feed_hold(55, flat, zero, 0, &at) == 0u, "ATCANDLE1: (setup) 55 settled samples");
+-    s_k_held_mask = 0x04u;
+-    TEST_CHECK(ac_feed_hold(1, flat, zero, 55, &at) == 0u, "ATCANDLE1: a held sample does not end the hold");
+-    s_k_held_mask = 0u;
+-    TEST_CHECK(ac_feed_hold(29, flat, zero, 56, &at) == 0u, "ATCANDLE1: 29 unheld samples after a held one are not yet 5 min");
+-    TEST_CHECK(ac_feed_hold(1, flat, zero, 85, &at) == 1u, "ATCANDLE1: a held reading restarted the 5 min");
+-    /* never settles: the hold is left to the 60 min segment timer (the cap) */
+-    k_start();
+-    TEST_CHECK(autotune_engine_run_all_opt(K_TT_NOMINAL_C, false, err, sizeof(err)), "ATCANDLE1: start (never settles)");
+-    const float cold[3] = {110.0f, 110.0f, 110.0f};
+-    TEST_CHECK(ac_feed_hold(300, cold, zero, 0, &at) == 0u && s_stub_at_prof.segments[0].dwell_min == 60u, "ATCANDLE1: a zone that never settles never ends the hold early: the 60 min segment is the cap");
+-    /* the long option keeps the fixed hold */
+-    k_start();
+-    TEST_CHECK(autotune_engine_run_all_opt(K_TT_NOMINAL_C, true, err, sizeof(err)) && s_at.az_long_warmup && s_stub_at_prof.segments[0].dwell_min == 60u, "ATCANDLE1: the long option is recorded and keeps the 60 min segment");
+-    TEST_CHECK(ac_feed_hold(120, flat, zero, 0, &at) == 0u, "ATCANDLE1: the long option never ends the hold on settle");
++    TEST_CHECK(autotune_engine_run_all_opt(K_TT_NOMINAL_C, true, err, sizeof(err)) && s_at.az_long_warmup && s_stub_at_prof.segments[0].dwell_min == 60u && s_at.az_ws->hold_s == AUTOTUNE_AZ_CANDLE_HOLD_S,
++               "NOHOLD: Yes keeps long_warmup, the 60 min segment and a planned hold of 3600 s");
++    const float total_yes = s_at.az_ws->honest_total_s;
++    TEST_CHECK(nh_feed_hold(120, all_k, at120, 0, &at) == 0u, "NOHOLD: Yes never ends the hold early, whatever k' says");
++    TEST_CHECK(fabsf((total_yes - total_no) - (AUTOTUNE_AZ_CANDLE_HOLD_S - AUTOTUNE_AZ_CANDLE_ARRIVE_WAIT_S)) < 0.5f && total_no > 0.0f, "NOHOLD: the displayed total of a Yes start is the hour minus the arrival allowance longer than a No start (a No start still carries the allowance)");
+     autotune_engine_status_t st;
+     autotune_engine_get_status(&st);
+-    TEST_CHECK(st.az_long_warmup, "ATCANDLE1: the status reports the long warm-up");
+-    /* a one-zone kiln: the on/off zones do not take part (their readings are far from 120 C) */
++    TEST_CHECK(st.az_long_warmup, "NOHOLD: the status reports the long warm-up");
++    /* second run in the same boot: the choice of the first never leaks into the second */
++    k_start();
++    TEST_CHECK(autotune_engine_run_all(K_TT_NOMINAL_C, err, sizeof(err)) && !s_at.az_long_warmup && s_at.az_ws->hold_s == AUTOTUNE_AZ_CANDLE_ARRIVE_WAIT_S, "NOHOLD: a start after a Yes run is a No run again (run_all = no hold)");
++    at = 0;
++    TEST_CHECK(nh_feed_hold(1, all_k, at120, 0, &at) == 1u && at == 1u, "NOHOLD: the second run ends its hold on the first sample too");
++    /* a one-zone kiln: only the tuned zone's k' counts (the on/off zones have none) */
+     k_start();
+     s_stub_zone_on_off_z[1] = true; s_stub_zone_on_off_z[2] = true;
+-    TEST_CHECK(autotune_engine_run_all_opt(K_TT_NOMINAL_C, false, err, sizeof(err)) && s_at.az_tuned_mask == 0x01u, "ATCANDLE1: one tuned zone");
+-    const float one[3] = {119.0f, 25.0f, 25.0f};
++    TEST_CHECK(autotune_engine_run_all_opt(K_TT_NOMINAL_C, false, err, sizeof(err)) && s_at.az_tuned_mask == 0x01u, "NOHOLD: one tuned zone");
++    const float one[3] = {0.002f, 0.0f, 0.0f}, one_t[3] = {118.0f, 25.0f, 25.0f};
+     at = 0;
+-    TEST_CHECK(ac_feed_hold(60, one, zero, 0, &at) == 1u && at == 60u, "ATCANDLE1: a one-zone kiln ends at the floor (zones that do not take part are ignored)");
++    TEST_CHECK(nh_feed_hold(1, one, one_t, 0, &at) == 1u && at == 1u, "NOHOLD: a one-zone kiln ends on its own k' and arrival (zones that do not take part are ignored)");
+     s_stub_zone_on_off_z[1] = s_stub_zone_on_off_z[2] = false;
++    /* start already above 120 C: no candle segment at all, nothing to end */
+     k_start();
++    const float ch0_was = s_stub_ch0_temp_c, ch1_was = s_stub_extra_ch_temp_c[1], ch2_was = s_stub_extra_ch_temp_c[2];
++    s_stub_ch0_temp_c = 150.0f; s_stub_extra_ch_temp_c[1] = 150.0f; s_stub_extra_ch_temp_c[2] = 150.0f;
++    TEST_CHECK(autotune_engine_run_all_opt(K_TT_NOMINAL_C, false, err, sizeof(err)) && s_at.az_ws->seg_cand == AZ_SEG_NONE && s_stub_at_prof.segments[0].target_c != 120.0f, "NOHOLD: a start already above 120 C has no warm-up segment");
++    s_stub_ch0_temp_c = ch0_was; s_stub_extra_ch_temp_c[1] = ch1_was; s_stub_extra_ch_temp_c[2] = ch2_was;
++    k_start();
++    /* estimates: the refusal (best case) carries no wait for No, the honest estimate and the displayed time carry the arrival allowance, never less than a wait that the owner kiln log took (21 min) */
++    {
++        const float best_long = autotune_az_estimate_best_case_s(20.0f, 1105.0f, 300.0f, AUTOTUNE_AZ_CANDLE_HOLD_S), best_no = autotune_az_estimate_best_case_s(20.0f, 1105.0f, 300.0f, 0.0f);
++        TEST_CHECK(fabsf((best_long - best_no) - 3600.0f) < 0.5f, "NOHOLD: the best-case estimate (the start refusal) is one hour shorter without a hold: no accepted start is ever refused");
++        const float fit_long = autotune_az_estimate_s(20.0f, 1105.0f, 300.0f, 1300.0f, 6.4f, AUTOTUNE_AZ_CANDLE_HOLD_S), fit_no = autotune_az_estimate_s(20.0f, 1105.0f, 300.0f, 1300.0f, 6.4f, AUTOTUNE_AZ_CANDLE_ARRIVE_WAIT_S);
++        TEST_CHECK(fabsf((fit_long - fit_no) - (AUTOTUNE_AZ_CANDLE_HOLD_S - AUTOTUNE_AZ_CANDLE_ARRIVE_WAIT_S)) < 0.5f, "NOHOLD: the honest estimate (warning and displayed time) of No is the Yes estimate minus the hour plus the arrival allowance");
++        TEST_CHECK(fit_no >= best_no + AUTOTUNE_AZ_CANDLE_ARRIVE_WAIT_S - 0.5f && AUTOTUNE_AZ_CANDLE_ARRIVE_WAIT_S >= 21.0f * 60.0f, "NOHOLD: the honest estimate of No promises at least the best case plus an arrival wait of at least 21 minutes (the owner log)");
++        TEST_CHECK(autotune_az_estimate_best_case_s(150.0f, 1105.0f, 300.0f, 0.0f) == autotune_az_estimate_best_case_s(150.0f, 1105.0f, 300.0f, AUTOTUNE_AZ_CANDLE_HOLD_S), "NOHOLD: a start above 120 C has no candle, so the hold length changes nothing");
++        static az_ws_t w;
++        memset(&w, 0, sizeof(w));
++        w.ph = AZ_P_RAMP; w.rate_c_per_hr = 300.0f; w.candle_rate_c_per_hr = 80.0f; w.seg_cp = 1u; w.t_cp_c = 835.0f; w.t_test_c = 1105.0f; w.nz = 3;
++        w.hold_s = AUTOTUNE_AZ_CANDLE_HOLD_S;
++        const float r_long = az_ws_est_remaining_s(&w, 30.0f, false, true), h_long = az_ws_est_remaining_s(&w, 120.0f, true, false);
++        w.hold_s = AUTOTUNE_AZ_CANDLE_ARRIVE_WAIT_S;
++        const float r_no = az_ws_est_remaining_s(&w, 30.0f, false, true), h_no = az_ws_est_remaining_s(&w, 120.0f, true, false);
++        const float dh = AUTOTUNE_AZ_CANDLE_HOLD_S - AUTOTUNE_AZ_CANDLE_ARRIVE_WAIT_S;
++        TEST_CHECK(fabsf((r_long - r_no) - dh) < 0.5f && fabsf((h_long - h_no) - dh) < 0.5f, "NOHOLD: the remaining time on the ramp and at the start of the hold counts the real hold length (the hour for Yes, the allowance for No)");
++        w.dwell_ticks = (uint32_t)AUTOTUNE_AZ_CANDLE_ARRIVE_WAIT_S + 100u;
++        const float h_late_no = az_ws_est_remaining_s(&w, 120.0f, true, false);
++        w.hold_s = AUTOTUNE_AZ_CANDLE_HOLD_S; w.dwell_ticks = (uint32_t)AUTOTUNE_AZ_CANDLE_HOLD_S + 100u;
++        const float h_late_yes = az_ws_est_remaining_s(&w, 120.0f, true, false);
++        TEST_CHECK(fabsf((h_late_no - h_late_yes) - 600.0f) < 0.5f, "NOHOLD: still waiting for an arrival past the allowance, the remaining time keeps 10 more minutes (never 0 while the segment runs; Yes at the end of its hour keeps none)");
++    }
+ }
+ 
+ static void test_atplan(void)
+diff --git a/firmware/KilnFW/App/test/test_profile_executor_prestart.c b/firmware/KilnFW/App/test/test_profile_executor_prestart.c
+index 8f2736149..a929eff31 100644
+--- a/firmware/KilnFW/App/test/test_profile_executor_prestart.c
++++ b/firmware/KilnFW/App/test/test_profile_executor_prestart.c
+@@ -24895,6 +24895,49 @@ static void test_a1_identification_reads_measured_temperature(void)
+     profile_executor_halt();
+ }
+ 
++/* NOHOLD (docs/sim/ATCANDLE_STUDY.md section 10): the autotune ends its 120 C warm-up segment with at_end_hold when no drying hold was asked for. A segment with NO dwell time still waits for the executor's
++ * arrival gate (stretch on, a zone more than the progress band below the target): the dwell timer is held, so a zero-length dwell alone would keep the run waiting (12 min on the owner's kiln).
++ * The engine's end bypasses that gate: one tick after the request the run is in the next segment. Real executor_task_entry ticks. */
++static void test_nohold_end_hold_bypasses_the_arrival_gate(void)
++{
++    TEST_SECTION("NOHOLD: at_end_hold ends the warm-up segment at once while the arrival gate would still wait");
++    profile_t p;
++    profile_exec_at_cfg_t cfg;
++    memset(&p, 0, sizeof(p));
++    p.zone_mask = 0x01;
++    p.segment_count = 2;
++    p.segments[0] = zone_ramp_seg(120.0f, 80.0f, 0); /* the warm-up segment with no dwell time at all */
++    p.segments[1] = zone_ramp_seg(300.0f, 300.0f, 0);
++    warm_start_test_setup(&p, 25.0f);
++    aux_test_reset_stubs();
++    memset(g_stub_relay_mask, 0, sizeof(g_stub_relay_mask));
++    memset(g_stub_zone_monitor_only, 0, sizeof(g_stub_zone_monitor_only));
++    g_stub_relay_mask[0] = 0x01;
++    g_stub_max_temp_c[0] = 1300.0f;
++    g_stub_thermo_count = 1;
++    g_stub_ramp_assist_enabled = true; /* stretch on: the arrival gate is armed */
++    g_stub_stretch_max_pct = 100;
++    e3g_cfg(&cfg);
++    char err[160] = {0};
++    TEST_CHECK(profile_executor_run_autotune(&p, &cfg, err, sizeof(err)), err[0] ? err : "NOHOLD: autotune run starts");
++    for (int i = 0; i < 6000 && !(s_exec.segment_index == 0 && s_exec.dwelling); i++) {
++        set_test_thermo_reading(0, fminf(s_exec.target_c, 120.0f) - 4.0f); /* the zone sags 4 C under the setpoint: outside the 3 C arrival band, as on the owner's kiln */
++        aux_test_run_task_ticks(1);
++    }
++    TEST_CHECK(s_exec.segment_index == 0 && s_exec.dwelling, "NOHOLD: precondition: the setpoint reached 120 C and the segment dwells");
++    for (int i = 0; i < 60; i++) { /* well inside the 300 s stall window: the gate cannot open by stall yet */
++        set_test_thermo_reading(0, 116.0f);
++        aux_test_run_task_ticks(1);
++    }
++    TEST_CHECK(s_exec.segment_index == 0 && s_exec.dwelling && s_exec.state == PROFILE_EXEC_RUNNING, "NOHOLD: control: with a dwell of 0 min the arrival gate still holds the segment 60 s after the setpoint arrived (zone 4 C low)");
++    TEST_CHECK(profile_executor_at_end_hold(), "NOHOLD: end_hold accepted while dwelling");
++    set_test_thermo_reading(0, 116.0f);
++    aux_test_run_task_ticks(1);
++    TEST_CHECK(s_exec.segment_index == 1 && !s_exec.dwelling && s_exec.state == PROFILE_EXEC_RUNNING, "NOHOLD: one tick later the run is in the next segment: the gate did not delay the engine's end");
++    g_stub_ramp_assist_enabled = false; /* the stub is global: the next tests expect stretch off */
++    profile_executor_halt();
++}
++
+ static void test_e3h_end_hold_refused_when_not_dwelling_and_set_rate(void)
+ {
+     TEST_SECTION("E3h: end_hold needs a dwell; set_rate applies from the current ramp on and honours the ceiling");
+@@ -25801,6 +25844,7 @@ static void run_test_e3g(void)
+     test_e3h_refused_without_an_autotune_run();
+     test_e3h_hold_now_and_end_hold_ticks();
+     test_e3h_end_hold_refused_when_not_dwelling_and_set_rate();
++    test_nohold_end_hold_bypasses_the_arrival_gate();
+     test_a1_identification_reads_measured_temperature();
+     test_l1_dwell_credit_reads_measured_temperature();
+     test_l3_identification_inputs_use_measured_series();

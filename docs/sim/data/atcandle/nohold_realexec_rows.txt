@@ -1,0 +1,65 @@
+newly saveable sets fired through sim_realexec (h10): row_ctsetting, autotune state, then the cone 6 and cone 04 firings
+slow_c33000_0.7_T910_cton
+   at state DONE flags 0x4010E kinds 1/1/1
+   cone6 hours 11.523 cone b/m/t -0.25 +0.27 -0.61 peakS 1207 1210 1197 trips 0
+   cone04 hours 10.840 cone b/m/t -0.02 -0.00 -0.00 peakS 1058 1060 1060 trips 0
+slow_c33000_0.7_T910_ctoff
+   at state DONE flags 0x4010E kinds 1/1/1
+   cone6 hours 11.523 cone b/m/t -0.25 +0.27 -0.61 peakS 1207 1210 1197 trips 0
+   cone04 hours 10.840 cone b/m/t -0.02 -0.00 -0.00 peakS 1058 1060 1060 trips 0
+slow_c33000_0.7_T1000_cton
+   at state DONE flags 0x4010C kinds 1/1/1
+   cone6 hours 11.557 cone b/m/t -0.18 +0.26 -0.57 peakS 1208 1208 1197 trips 0
+   cone04 hours 10.855 cone b/m/t -0.02 -0.01 +0.00 peakS 1057 1060 1060 trips 0
+slow_c33000_0.7_T1000_ctoff
+   at state DONE flags 0x4010C kinds 1/1/1
+   cone6 hours 11.557 cone b/m/t -0.18 +0.26 -0.57 peakS 1208 1208 1197 trips 0
+   cone04 hours 10.855 cone b/m/t -0.02 -0.01 +0.00 peakS 1057 1060 1060 trips 0
+fast_c33000_stock_T1200_cton
+   at state DONE flags 0x4050E kinds 1/1/1
+   cone6 hours 9.718 cone b/m/t -0.05 -0.02 -0.04 peakS 1214 1217 1217 trips 0
+   cone04 hours 10.155 cone b/m/t -0.02 +0.00 -0.01 peakS 1058 1062 1061 trips 0
+fast_c33000_stock_T1200_ctoff
+   at state DONE flags 0x4050E kinds 1/1/1
+   cone6 hours 9.718 cone b/m/t -0.05 -0.02 -0.04 peakS 1214 1217 1217 trips 0
+   cone04 hours 10.155 cone b/m/t -0.02 +0.00 -0.01 peakS 1058 1062 1061 trips 0
+fast_c33000_stock_T1220_cton
+   at state DONE flags 0x4050E kinds 1/1/1
+   cone6 hours 9.722 cone b/m/t -0.05 -0.02 -0.04 peakS 1213 1217 1216 trips 0
+   cone04 hours 10.156 cone b/m/t -0.03 +0.00 -0.01 peakS 1058 1062 1061 trips 0
+fast_c33000_stock_T1220_ctoff
+   at state DONE flags 0x4050E kinds 1/1/1
+   cone6 hours 9.722 cone b/m/t -0.05 -0.02 -0.04 peakS 1213 1217 1216 trips 0
+   cone04 hours 10.156 cone b/m/t -0.03 +0.00 -0.01 peakS 1058 1062 1061 trips 0
+nominal_c33000_stock_T1250_cton
+   at state DONE flags 0x4050E kinds 1/1/1
+   cone6 hours 10.140 cone b/m/t -0.05 -0.02 -0.04 peakS 1213 1216 1215 trips 0
+   cone04 hours 10.384 cone b/m/t -0.01 +0.01 -0.01 peakS 1057 1061 1060 trips 0
+nominal_c33000_stock_T1250_ctoff
+   at state DONE flags 0x4050E kinds 1/1/1
+   cone6 hours 10.140 cone b/m/t -0.05 -0.02 -0.04 peakS 1213 1216 1215 trips 0
+   cone04 hours 10.384 cone b/m/t -0.01 +0.01 -0.01 peakS 1057 1061 1060 trips 0
+slow_c33000_stock_T1250_cton
+   at state DONE flags 0x40144 kinds 3/3/3
+   cone6 hours 11.625 cone b/m/t -0.41 +0.26 -0.66 peakS 1205 1210 1196 trips 0
+   cone04 hours 12.208 cone b/m/t +0.35 +0.36 +0.33 peakS 1057 1060 1059 trips 0
+slow_c33000_stock_T1250_ctoff
+   at state DONE flags 0x40144 kinds 3/3/3
+   cone6 hours 11.625 cone b/m/t -0.41 +0.26 -0.66 peakS 1205 1210 1196 trips 0
+   cone04 hours 12.208 cone b/m/t +0.35 +0.36 +0.33 peakS 1057 1060 1059 trips 0
+slow_c44000_0.7_T910_cton
+   at state DONE flags 0x4010E kinds 1/1/1
+   cone6 hours 14.250 cone b/m/t -0.80 +0.25 -0.48 peakS 1194 1208 1193 trips 0
+   cone04 hours 12.732 cone b/m/t -0.16 +0.04 +0.04 peakS 1058 1060 1060 trips 0
+slow_c44000_0.7_T910_ctoff
+   at state DONE flags 0x4010E kinds 1/1/1
+   cone6 hours 14.250 cone b/m/t -0.80 +0.25 -0.48 peakS 1194 1208 1193 trips 0
+   cone04 hours 12.732 cone b/m/t -0.16 +0.04 +0.04 peakS 1058 1060 1060 trips 0
+fast_c22000_stock_T1220_cton
+   at state ? flags 0x? kinds ?
+   cone6 hours 9.149 cone b/m/t -0.09 +0.00 +0.00 peakS 1217 0 0 trips 0
+   cone04 hours 9.815 cone b/m/t -0.06 +0.00 +0.00 peakS 1061 0 0 trips 0
+fast_c22000_stock_T1220_ctoff
+   at state ? flags 0x? kinds ?
+   cone6 hours 9.149 cone b/m/t -0.09 +0.00 +0.00 peakS 1217 0 0 trips 0
+   cone04 hours 9.815 cone b/m/t -0.06 +0.00 +0.00 peakS 1061 0 0 trips 0
