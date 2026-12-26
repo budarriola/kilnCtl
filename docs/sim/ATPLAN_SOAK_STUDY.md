@@ -1,6 +1,6 @@
 # ATPLAN-SOAK: does a lowered autotune level start its hold unsoaked, and what helps
 
-Study of 2026-12-26, host simulation only, no shipped firmware change, no kiln access of any kind. Base: origin/dev b3d78eb3d plus the ATDWELL-A branch (937aeca5f, cherry-picked; the commits already on dev were skipped) plus the ATOK2 3.0 C band hook (`data/atok2/atok2_proto_hooks.patch.txt`, hunk 3 left out), exactly the engine of `ATFINISH` / `ATOK2_STUDY.md`. The prototype hooks of this study are patch text only (`data/atplan/atplan_hooks.patch.txt`, which also contains the band hook and the e3q level knob; default off, nothing committed in firmware). Scripts and results: `docs/sim/data/atplan/`.
+Study of 2026-12-26, host simulation only, no shipped firmware change, no kiln access of any kind. Base: origin/dev b3d78eb3d plus the ATDWELL-A branch (its reviewed state of 2026-12-26, cherry-picked; the commits already on dev were skipped) plus the ATOK2 3.0 C band hook (`data/atok2/atok2_proto_hooks.patch.txt`, hunk 3 left out), exactly the engine of `ATFINISH` / `ATOK2_STUDY.md`. The prototype hooks of this study are patch text only (`data/atplan/atplan_hooks.patch.txt`, which also contains the band hook and the e3q level knob; default off, nothing committed in firmware). Scripts and results: `docs/sim/data/atplan/`.
 
 ## Answer in plain words
 

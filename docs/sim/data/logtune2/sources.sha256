@@ -1,8 +1,8 @@
 # sha256 of the bytes this study read or produced; checked by scripts/verify_sources.py (git:<rev>:<path> = the blob at that commit)
-f72258599829965cd9ca358ab84cd22df05a73f775d7cef033842eab202cb1a0  git:d5ee04643:firmware/KilnFW/App/test/sim_plant.c
-4161737cbc82b017f3af96af4243e992302cc761a37f87f244e556a0ed310e7d  git:d5ee04643:firmware/KilnFW/App/test/sim_realexec.c
-b54e0c7d062bb34a643a6b849864f80c4bc8f6aa0c2e924d50e5eacb25c70211  git:d5ee04643:firmware/KilnFW/App/test/test_profile_executor_prestart.c
-c8715f6ba960d0848dacdb44053e911fa53900b0104bb021576fe226d2e339cd  git:d5ee04643:docs/sim/OWNERKILN2_MODEL.md
+f72258599829965cd9ca358ab84cd22df05a73f775d7cef033842eab202cb1a0  git:26822c6f5:firmware/KilnFW/App/test/sim_plant.c
+4161737cbc82b017f3af96af4243e992302cc761a37f87f244e556a0ed310e7d  git:26822c6f5:firmware/KilnFW/App/test/sim_realexec.c
+b54e0c7d062bb34a643a6b849864f80c4bc8f6aa0c2e924d50e5eacb25c70211  git:26822c6f5:firmware/KilnFW/App/test/test_profile_executor_prestart.c
+c8715f6ba960d0848dacdb44053e911fa53900b0104bb021576fe226d2e339cd  git:26822c6f5:docs/sim/OWNERKILN2_MODEL.md
 92481e6227b90f9b84c986800c928515bf20138e63f31e0bc49d5305fab402e8  git:d6fe9005d:firmware/KilnFW/App/test/sim_plant.c
 cffc2ef11e018e728c4662521c3501cb47722f47d69a043b5884be775d88f589  git:11fa073bf:docs/sim/LOGTUNE_STUDY.md
 8509e088f855e6d76919c90340b2c504af3985fbd6b98b77e5826fe34f222fc0  git:11fa073bf:docs/sim/data/logtune/gains/logset.txt

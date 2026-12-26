@@ -16,7 +16,7 @@ Study of 2026-12-26, measurement only, no shipped code change, no kiln access. O
 | item | source |
 | --- | --- |
 | timeline, readings, duties, settle and hold replays, dwell replays of sections 1 to 4 | **measured** (real log, read only), replayed through Python ports of the firmware rules (`dwell.py`, `fitport.py`) |
-| heater series for the dwell and hold | **decoded** from the 40 s device trace into the engine's own 60 s on-tick series (`docs/sim/ATDWELL2_STUDY.md` section 10, decoder in the commit `937aeca5f` of the read-only worktree, files `real_windows_decoded.csv`, `real_sd60_hold.csv` here) |
+| heater series for the dwell and hold | **decoded** from the 40 s device trace into the engine's own 60 s on-tick series (`docs/sim/ATDWELL2_STUDY.md` section 10, decoder in the ATDWELL-A package, not yet on dev when this was written, files `real_windows_decoded.csv`, `real_sd60_hold.csv` here) |
 | statements "already holds in the simulated presets" | **simulated** by earlier studies (cited per row in section 6); not re-run here |
 | the Python port | reproduces `ATDWELL2_STUDY.md` section 10 exactly for the dwell (hold duty 0.8215 / 0.2282 / 0.8431 at 90 min, 0.7988 / 0.3384 / 0.8390 and middle trend -1.1 % at 130 min); it does NOT reproduce the device's checkpoint decision (section 4) |
 

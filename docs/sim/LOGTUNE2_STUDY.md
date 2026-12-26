@@ -1,6 +1,6 @@
 # LOGTUNE2: would the settings worked out from the owner's kiln log fire well on the refitted plant?
 
-Measurement study, 2026-12-26. Host simulation only. No kiln, board or kiln address was touched, nothing was entered, no shipped code changed. Plant `ownerkiln2` (variant 4, `docs/sim/OWNERKILN2_MODEL.md`, commit d5ee04643), the settings of `docs/sim/LOGTUNE_STUDY.md` (cherry-picked from 11fa073bf as d98386d0a). Data and scripts: `docs/sim/data/logtune2/`.
+Measurement study, 2026-12-26. Host simulation only. No kiln, board or kiln address was touched, nothing was entered, no shipped code changed. Plant `ownerkiln2` (variant 4, `docs/sim/OWNERKILN2_MODEL.md`, commit 26822c6f5), the settings of `docs/sim/LOGTUNE_STUDY.md` (cherry-picked from 11fa073bf as d98386d0a). Data and scripts: `docs/sim/data/logtune2/`.
 
 ## Answers in plain words
 
@@ -195,6 +195,6 @@ Holds of 2 h at 1165 C end 0.4 to 0.6 cone short on both (`q4b_reachable_plans.m
 
 ## Citations and byte checks
 
-- Plant and harness: commit d5ee04643 (`docs/sim/OWNERKILN2_MODEL.md`, `sim_realexec.c`, `sim_plant.c`). Settings: commit 11fa073bf of the LOGTUNE worktree, cherry-picked here as d98386d0a (`docs/sim/LOGTUNE_STUDY.md`, `docs/sim/data/logtune/gains/*.txt`). Disturbance model: `sim_plant.c` of commit d6fe9005d (CPHOLD tree), lines 677 to 726 there.
+- Plant and harness: commit 26822c6f5 (`docs/sim/OWNERKILN2_MODEL.md`, `sim_realexec.c`, `sim_plant.c`). Settings: commit 11fa073bf of the LOGTUNE worktree, cherry-picked here as d98386d0a (`docs/sim/LOGTUNE_STUDY.md`, `docs/sim/data/logtune/gains/*.txt`). Disturbance model: `sim_plant.c` of commit d6fe9005d (CPHOLD tree), lines 677 to 726 there.
 - `data/logtune2/sources.sha256` has the SHA-256 of every source this study read (as `git:<rev>:<path>` blobs, line ends normalised) and of the produced gains, patch and result files. `python docs/sim/data/logtune2/scripts/verify_sources.py` (from the repository root) checks those hashes, that the gains files carry the numbers printed in LOGTUNE_STUDY.md and in the task (Kp, K, tau, dead time; B = 0.0371 / 0.0001 / 0.7476 without model), and that the logtune data is byte-identical to 11fa073bf. It was negative-tested with `tools/negtest.ps1` (see `data/logtune2/README.txt`).
 - Guard numbers: THERMAL_GUARD constants in `thermal_guard.c` (guard 3: 1.0 C/min rate, 20 C margin, 120 s settle); guard 4 band 46 C is the harness's own counter (`sim_realexec.c` line 777).
