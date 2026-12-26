@@ -1,5 +1,7 @@
 # TCNOISE: the top thermocouple that follows its own heater
 
+> **Correction pending (2026-12-26):** the step sizes here were measured on the lag-compensated reading (60 s tube constant), which exaggerates them. The raw reading steps by a median of 7 to 8 C at first, about 5 C an hour later and 1.5 C after two hours, and stays flat between switches. The simulated effects below used the exaggerated steps and are being repeated; do not rely on them.
+
 Study of 2026-12-26, prototype only. Shipped firmware behaviour is unchanged by what this commit contains (the only code changes are default-off switches of the host sims, `data/tcnoise/prototype_hooks.patch`). No kiln was contacted: `logs/kiln_runs/autotune_2026-12-25/readings.csv` was only read (copy of the columns used: `data/tcnoise/readings_cols.csv`, no address or credentials). The real run was still in its hold at 956 C when this was written (last row 07:23:24Z); the autotune had NOT reached its relay test, so nothing about the relay test is measured on the real kiln.
 
 ## Summary
