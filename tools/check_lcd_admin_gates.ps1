@@ -364,6 +364,8 @@ foreach ($lf in ($script:logFails | Select-Object -Unique)) { Write-Host "FAIL: 
 # (no stale rows). Each listed function is a gated apply/worker (see the per-function gate rows above); add a caller here ONLY
 # with an ADMIN gate. '<global>' = a mention outside any function (definition/prototype/#define).
 $sinkRows = @(
+    # Stopping is a USER action by design (the Home Stop, like the web /stop, already ends the autotune through the halt); this is the same confirmed, PIN-gated Stop when the executor is FAULTED and only the engine is live. It can only switch heat off.
+    @('ui_page_home_actions.c', 'autotune_engine_abort_operator', 'ui_home_confirm_stop_yes_cb', 1),
     @('live_edit_apply.c', 'live_edit_apply', '<global>', 1),
     @('live_edit_apply.h', 'live_edit_apply', '<global>', 1),
     @('ui_page_config.c', 'unit_pref_set_ex', 'units_toggle_apply', 1),
