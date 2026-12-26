@@ -524,6 +524,8 @@
   <a id="costRatesLink" href="/settings/rates" hidden>Set electricity rates</a>
 </div>
 <!-- FD-04: wall-clock footer from /api/status time_synced/time_now_epoch (SNTP, display only). -->
+<!-- Kiln power now (status power_w, public like the rest of /api/status). One line, hidden without a valid value. -->
+<div id="powerLine" class="card" hidden style="margin-top:0.5em" title="Average over the last 2 minutes, from the current sensors"></div>
 <div id="wallClockFooter" class="empty" style="margin-top:1em;font-size:0.85em"></div>
 
 <!-- PID popup (opened by the PID button on a zone card) -- markup only, built once here
@@ -6177,6 +6179,24 @@ document.getElementById('auxCard').addEventListener('click', function (e) {
 });
 
 // FD-04: UTC footer; falls back to nothing (uptime shown elsewhere) when unsynced / AP mode.
+// Whole-kiln power from status power_w (the LCD rail shows the same value, hidden without a valid one). null / missing / negative / not a number,
+// or a safety link that is not up (safety_ready false), gives no line: never a stale or invented number. Under 1000 W whole watts, from 1000 W
+// kW with one decimal. The safety processor reports V x the mean of the amps that flowed over the last 2 minutes, not the instant relay state.
+function powerLineText(data) {
+  if (!data || !data.safety_ready) return '';
+  var w = data.power_w;
+  if (typeof w !== 'number' || !isFinite(w) || w < 0) return '';
+  var r = Math.round(w);
+  return 'Power: ' + (r < 1000 ? r + ' W' : (w / 1000).toFixed(1) + ' kW');
+}
+function renderPowerLine(data) {
+  var el = document.getElementById('powerLine');
+  if (!el) return;
+  var t = powerLineText(data);
+  if (!t) { el.hidden = true; return; }
+  if (el.textContent !== t) el.textContent = t;
+  el.hidden = false;
+}
 function renderWallClockFooter(data) {
   var el = document.getElementById('wallClockFooter');
   if (!el) return;
@@ -6195,6 +6215,7 @@ function poll() {
   ]).then(function (results) {
     var data = results[0], st = results[1];
     costFromPoll(data, st);
+    renderPowerLine(data); // also on a failed poll (data null): the number is hidden, never left stale
     if (data) {
       // 2026-08-21: keeps app.js's kcUnit cache current from the same
       // response this page already fetches for its own rendering -- no
