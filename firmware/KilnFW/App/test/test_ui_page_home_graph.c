@@ -6,6 +6,7 @@
 #include "../drivers/ui/ui_page_home_graph.h"
 #include "../drivers/control/profile_plan_remaining.h"
 #include "../drivers/control/profile_history_search.h"
+#include "../drivers/control/kiln_temp_log.h"
 
 #include <math.h>
 #include <stdint.h>
@@ -654,8 +655,6 @@ void run_test_ui_page_home_graph(void)
         TEST_CHECK(ui_page_home_build_x_label(ui_page_home_active_horizon_s(7.2e9f, 0.0f), true, lbl, sizeof(lbl)) &&
                        strstr(lbl, "5940:00") != NULL,
                    "clamped horizon labels as 5940:00");
-        TEST_CHECK_NEAR(ui_page_home_history_tolerance_s(300.0f, 31, 30.0f), 30.0f, 0.01f, "small bucket -> one period");
-        TEST_CHECK_NEAR(ui_page_home_history_tolerance_s(30000.0f, 31, 30.0f), 500.0f, 0.01f, "big bucket -> half bucket");
     }
 
     TEST_SECTION("ui_page_home_graph: h:mm axis, hours-and-minutes line, 12-hour clock (2026-12-25)");
@@ -813,5 +812,170 @@ void run_test_ui_page_home_graph(void)
         TEST_CHECK(rn == 1, "hold over: only the present point");
         TEST_CHECK(isnan(ui_page_home_plan_joined(11, 10, 3960.0f, 3590.0f, NAN, NAN, 1000.0f, r, rn)),
                    "nothing is planned after the plan has ended (no invented tail)");
+    }
+    TEST_SECTION("LCDIDLE: the whole-firing kiln temperature log (kiln_temp_log.h)");
+    {
+        static int16_t tb[KTL_SLOTS], sb[KTL_SLOTS];
+        ktl_t k;
+        ktl_init(&k, tb, sb);
+        TEST_CHECK(isnan(ktl_temp_at(&k, 0.0f)), "no epoch: nothing, not zero");
+        TEST_CHECK(!ktl_due(&k, 100u), "no epoch: nothing is due");
+        ktl_start(&k, 1000u, KTL_FIRING);
+        TEST_CHECK(ktl_due(&k, 1000u), "a fresh epoch is due at its own start");
+        ktl_push(&k, 1000u, 20.0f, 25.0f);
+        TEST_CHECK(!ktl_due(&k, 1029u) && ktl_due(&k, 1030u), "the next entry is owed 30 s later");
+        ktl_push(&k, 1030u, 21.0f, NAN);
+        CHECK_FIN_NEAR(ktl_temp_at(&k, 0.0f), 20.0f, 0.051f, "value at its own entry");
+        CHECK_FIN_NEAR(ktl_temp_at(&k, 15.0f), 20.5f, 0.051f, "linear between two entries");
+        CHECK_FIN_NEAR(ktl_set_at(&k, 0.0f), 25.0f, 0.051f, "setpoint stored beside the temperature");
+        TEST_CHECK(isnan(ktl_set_at(&k, 30.0f)), "no run: the setpoint is a gap");
+        CHECK_FIN_NEAR(ktl_temp_at(&k, 45.0f), 21.0f, 0.051f, "the newest value holds for one interval");
+        TEST_CHECK(isnan(ktl_temp_at(&k, 70.0f)), "and no longer");
+        TEST_CHECK(isnan(ktl_temp_at(&k, -1.0f)), "before the start: nothing");
+
+        /* a gap is a break, never bridged; a stalled feeder leaves gaps, not skipped entries */
+        ktl_start(&k, 0u, KTL_FIRING);
+        ktl_push(&k, 0u, 100.0f, NAN);
+        ktl_push(&k, 30u, NAN, NAN);
+        ktl_push(&k, 60u, 120.0f, NAN);
+        TEST_CHECK(isnan(ktl_temp_at(&k, 30.0f)) && isnan(ktl_temp_at(&k, 40.0f)) && isnan(ktl_temp_at(&k, 20.0f)), "the gap and the points nearer it are gaps (the curve breaks)");
+        CHECK_FIN_NEAR(ktl_temp_at(&k, 50.0f), 120.0f, 0.051f, "a point nearer a valid neighbour takes that neighbour");
+        ktl_start(&k, 0u, KTL_FIRING);
+        ktl_push(&k, 0u, 50.0f, NAN);
+        ktl_push(&k, 300u, 60.0f, NAN);           /* entries 1..9 missed */
+        TEST_CHECK(k.count == 11u && isnan(ktl_temp_at(&k, 150.0f)), "missed entries are gaps in their own slots");
+        CHECK_FIN_NEAR(ktl_temp_at(&k, 300.0f), 60.0f, 0.051f, "and the entry after them is intact");
+
+        /* buffer halving: whole firing kept, interval doubled, short peaks survive */
+        ktl_start(&k, 0u, KTL_FIRING);
+        uint32_t t = 0;
+        for (uint32_t m = 0; m < KTL_SLOTS; m++, t += 30u) ktl_push(&k, t, 20.0f + (float)m * 0.1f + ((m == 301u) ? 5.0f : 0.0f), 10.0f);
+        TEST_CHECK(k.count == KTL_SLOTS && k.interval_s == 30u, "full at 720 entries, 30 s apart (6 h)");
+        ktl_push(&k, t, 20.0f + 72.0f, 10.0f);
+        TEST_CHECK(k.interval_s == 60u && k.count == KTL_SLOTS / 2u + 1u, "one more entry halves the buffer and doubles the interval");
+        CHECK_FIN_NEAR(ktl_temp_at(&k, 0.0f), 20.1f, 0.051f, "the start of the firing is still there after halving (max of the first pair)");
+        CHECK_FIN_NEAR(ktl_temp_at(&k, 150.0f * 60.0f), 20.0f + 301.0f * 0.1f + 5.0f, 0.051f, "the spike's pair holds its maximum exactly");
+
+        /* L5: a later short peak survives exactly at every interval (a sample every 30 s, the largest per slot, with its own setpoint) */
+        ktl_start(&k, 0u, KTL_FIRING);
+        for (uint32_t sec = 0; sec < 25u * 3600u; sec += 30u) {
+            const float peak = (sec == 24u * 3600u + 90u) ? 900.0f : 500.0f; /* a 30 s peak at 24 h 1.5 min, long after the interval is 120 s */
+            if (ktl_due(&k, sec)) ktl_push(&k, sec, peak, peak + 1.0f);
+        }
+        TEST_CHECK(k.interval_s >= 120u, "25 h: the interval is 120 s or more");
+        float pk = 0.0f, pks = 0.0f;
+        for (uint32_t i = 0; i < k.count; i++) { const float v = ktl_unpack(k.temp_dc[i]); if (v > pk) { pk = v; pks = ktl_unpack(k.set_dc[i]); } }
+        CHECK_FIN_NEAR(pk, 900.0f, 0.051f, "the 30 s peak at 24 h is stored exactly, whatever the phase of its slot");
+        CHECK_FIN_NEAR(pks, 901.0f, 0.051f, "with the setpoint of that same moment");
+        /* the sample grid does not drift, a missed sample is skipped on it, an early push does not move it */
+        ktl_start(&k, 100u, KTL_FIRING);
+        ktl_push(&k, 100u, 1.0f, NAN);
+        TEST_CHECK(!ktl_due(&k, 129u) && ktl_due(&k, 130u), "next sample on the 30 s grid");
+        ktl_push(&k, 131u, 2.0f, NAN);
+        TEST_CHECK(!ktl_due(&k, 159u) && ktl_due(&k, 160u), "a push a second late: the grid stays at 160, no drift");
+        ktl_push(&k, 400u, 3.0f, NAN);
+        TEST_CHECK(!ktl_due(&k, 405u) && ktl_due(&k, 430u), "after a stall the next sample is on the grid again");
+        /* merge: a gap loses to a reading, the larger reading keeps its own setpoint */
+        {
+            int16_t t = KTL_GAP, s = ktl_pack(5.0f);
+            ktl_merge(&t, &s, ktl_pack(20.0f), ktl_pack(7.0f));
+            TEST_CHECK(t == ktl_pack(20.0f) && s == ktl_pack(7.0f), "a reading replaces a gap, with its setpoint");
+            ktl_merge(&t, &s, ktl_pack(10.0f), ktl_pack(99.0f));
+            TEST_CHECK(t == ktl_pack(20.0f) && s == ktl_pack(7.0f), "a smaller reading changes nothing");
+            ktl_merge(&t, &s, KTL_GAP, ktl_pack(99.0f));
+            TEST_CHECK(t == ktl_pack(20.0f) && s == ktl_pack(7.0f), "a gap changes nothing");
+        }
+
+        /* a 30 h run: never cut, start kept, memory fixed */
+        ktl_start(&k, 7000u, KTL_FIRING);
+        const uint32_t run_start = 7000u;
+        for (uint32_t sec = 0; sec <= 30u * 3600u; sec += 30u) {
+            if (ktl_due(&k, run_start + sec)) ktl_push(&k, run_start + sec, 20.0f + (float)sec / 100.0f, 25.0f + (float)sec / 100.0f);
+        }
+        TEST_CHECK(k.count <= KTL_SLOTS && k.interval_s >= 240u, "30 h in 720 entries: the interval grew to 240 s");
+        TEST_CHECK(ktl_covered_s(&k) >= 30u * 3600u - k.interval_s - 30u, "the log covers the whole 30 h");
+        CHECK_FIN_NEAR(ktl_temp_at(&k, 0.0f), 20.0f + 0.0f, 0.2f + 2.4f, "30 h run: the kiln curve still starts at the start (not the last 5 h 20 min)");
+        CHECK_FIN_NEAR(ktl_set_at(&k, 0.0f), 25.0f, 2.6f, "30 h run: the commanded setpoint still starts at the start");
+        CHECK_FIN_NEAR(ktl_temp_at(&k, 5.0f * 3600.0f), 20.0f + 180.0f, 2.6f, "30 h run: 5 h in");
+        CHECK_FIN_NEAR(ktl_temp_at(&k, 29.0f * 3600.0f), 20.0f + 1044.0f, 2.6f, "30 h run: 29 h in");
+
+        /* cooling is appended after the run ends, closes below 60 C, and only a new start clears it */
+        ktl_start(&k, 0u, KTL_FIRING);
+        ktl_push(&k, 0u, 20.0f, 20.0f);
+        ktl_push(&k, 30u, 500.0f, 500.0f);
+        ktl_note_cooling(&k, true, 500.0f);
+        TEST_CHECK(!k.closed, "a live run never closes the log");
+        ktl_note_cooling(&k, false, 400.0f);
+        TEST_CHECK(!k.closed && ktl_due(&k, 60u), "after the run, above 60 C: the cooling keeps being added");
+        ktl_push(&k, 60u, 400.0f, NAN);
+        CHECK_FIN_NEAR(ktl_temp_at(&k, 60.0f), 400.0f, 0.051f, "cooling entry is appended");
+        TEST_CHECK(isnan(ktl_set_at(&k, 60.0f)), "no setpoint is commanded after the run");
+        ktl_note_cooling(&k, false, 61.0f);
+        TEST_CHECK(!k.closed, "61 C: still open");
+        ktl_note_cooling(&k, false, 59.9f);
+        TEST_CHECK(k.closed && !ktl_due(&k, 100000u), "below 60 C the log closes and nothing more is added");
+        uint32_t cnt = k.count;
+        ktl_push(&k, 90u, 30.0f, NAN);
+        TEST_CHECK(k.count == cnt, "a closed log ignores pushes");
+        CHECK_FIN_NEAR(ktl_temp_at(&k, 0.0f), 20.0f, 0.051f, "the finished firing is still whole");
+        ktl_start(&k, 5000u, KTL_FIRING);
+        TEST_CHECK(!k.closed && k.count == 0u && isnan(ktl_temp_at(&k, 0.0f)), "only a new start clears it");
+        ktl_start(&k, 0u, KTL_LIVE);
+        ktl_push(&k, 0u, 30.0f, NAN);
+        ktl_note_cooling(&k, false, 25.0f);
+        TEST_CHECK(!k.closed, "the live-since-restart log never closes");
+    }
+
+    TEST_SECTION("LCDIDLE: mode and axis");
+    {
+        int32_t lo, hi;
+        /* the graph that was on the panel: a curve of 1734..1752 F must not fill the screen */
+        ui_page_home_idle_y_axis_range(1734.0f, 1752.0f, 32.0f, UI_PAGE_HOME_IDLE_MIN_SPAN_F, &lo, &hi);
+        TEST_CHECK(hi - lo >= 100, "ripple of 18 F: the axis spans at least 100 F");
+        TEST_CHECK(lo <= 1734 && hi >= 1752, "and still holds the data");
+        TEST_CHECK(((hi - lo) % 5) == 0 && (lo % 5) == 0, "five whole equal steps, round bounds");
+        ui_page_home_idle_y_axis_range(620.0f, 620.0f, 32.0f, UI_PAGE_HOME_IDLE_MIN_SPAN_F, &lo, &hi);
+        TEST_CHECK(hi - lo == 100 && lo <= 620 && hi >= 620, "flat 620 F: exactly 100 F");
+        ui_page_home_idle_y_axis_range(20.0f, 21.0f, 0.0f, UI_PAGE_HOME_IDLE_MIN_SPAN_C, &lo, &hi);
+        TEST_CHECK(hi - lo >= 55 && lo >= 0, "room temperature in C: at least 55 C, not below freezing");
+        ui_page_home_idle_y_axis_range(20.0f, 1100.0f, 0.0f, UI_PAGE_HOME_IDLE_MIN_SPAN_C, &lo, &hi);
+        TEST_CHECK(lo <= 20 && hi >= 1100 && ((hi - lo) % 5) == 0, "a full firing's span is covered with round steps");
+        ui_page_home_idle_y_axis_range(-40.0f, -30.0f, 0.0f, UI_PAGE_HOME_IDLE_MIN_SPAN_C, &lo, &hi);
+        TEST_CHECK(lo <= -40 && hi >= -30, "a genuine sub-zero reading is not clamped off the plot");
+        /* L2: round steps in the displayed unit, a freezing floor starts the axis at zero, one rule for the run view and the after view */
+        ui_page_home_idle_y_axis_range(77.0f, 1100.0f, 32.0f, UI_PAGE_HOME_IDLE_MIN_SPAN_F, &lo, &hi);
+        TEST_CHECK(lo == 0 && hi == 1250 && ((hi - lo) % 250) == 0, "a 1100 F span: 0 to 1250 in steps of 250 (not 32 to 2532)");
+        ui_page_home_idle_y_axis_range(70.0f, 2450.0f, 32.0f, UI_PAGE_HOME_IDLE_MIN_SPAN_F, &lo, &hi);
+        TEST_CHECK(lo == 0 && hi == 2500, "a cone 6 span in F: 0 to 2500");
+        ui_page_home_idle_y_axis_range(25.0f, 1222.0f, 0.0f, UI_PAGE_HOME_IDLE_MIN_SPAN_C, &lo, &hi);
+        TEST_CHECK(lo == 0 && hi == 1250, "a cone 6 span in C: 0 to 1250, more than half the height used");
+        ui_page_home_idle_y_axis_range(40.0f, 1000.0f, 0.0f, UI_PAGE_HOME_IDLE_MIN_SPAN_C, &lo, &hi);
+        TEST_CHECK(lo == 0 && hi == 1000, "40 to 1000 C: 0 to 1000");
+        ui_page_home_idle_y_axis_range(20.0f, 1500.0f, 32.0f, UI_PAGE_HOME_IDLE_MIN_SPAN_F, &lo, &hi);
+        TEST_CHECK(lo == 0 && hi == 1500, "a step of 300 exists: 0 to 1500");
+        ui_page_home_idle_y_axis_range(100.0f, 1900.0f, 32.0f, UI_PAGE_HOME_IDLE_MIN_SPAN_F, &lo, &hi);
+        TEST_CHECK(lo == 0 && hi == 2000, "a step of 400 exists: 0 to 2000");
+        for (int d = 20; d <= 2400; d += 7) { /* the data is always inside, in five equal round steps */
+            ui_page_home_idle_y_axis_range((float)d, (float)d + 60.0f, 32.0f, UI_PAGE_HOME_IDLE_MIN_SPAN_F, &lo, &hi);
+            if (lo > d || hi < d + 60 || ((hi - lo) % 5) != 0) { TEST_CHECK(false, "data inside the axis, five equal steps"); break; }
+        }
+        {
+            int32_t a_lo, a_hi, b_lo, b_hi;
+            ui_page_home_whole_y_axis_range(20.0f, 1200.0f, 32.0f, UI_PAGE_HOME_IDLE_MIN_SPAN_F, false, 0, 0, &a_lo, &a_hi);
+            ui_page_home_whole_y_axis_range(30.0f, 150.0f, 32.0f, UI_PAGE_HOME_IDLE_MIN_SPAN_F, true, a_lo, a_hi, &b_lo, &b_hi);
+            TEST_CHECK(b_lo <= a_lo && b_hi >= a_hi, "the held axis never shrinks (the end of a run does not jump the scale)");
+            ui_page_home_whole_y_axis_range(30.0f, 150.0f, 32.0f, UI_PAGE_HOME_IDLE_MIN_SPAN_F, false, 0, 0, &b_lo, &b_hi);
+            TEST_CHECK(b_hi < a_hi, "control: without the hold it would");
+        }
+        TEST_CHECK_NEAR(ui_page_home_horizon_round_s(1.0f), 30.0f, 0.01f, "horizon: a second rounds up to 30 s");
+        TEST_CHECK_NEAR(ui_page_home_horizon_round_s(30.0f), 30.0f, 0.01f, "horizon: exact 30 s stays");
+        TEST_CHECK_NEAR(ui_page_home_horizon_round_s(31.0f), 60.0f, 0.01f, "horizon: 31 s rounds up to 60 s");
+        TEST_CHECK_NEAR(ui_page_home_horizon_round_s(0.0f), 30.0f, 0.01f, "horizon: nothing is one step");
+        TEST_CHECK(UI_PAGE_HOME_IDLE_MIN_SPAN_F >= 100.0f && UI_PAGE_HOME_IDLE_MIN_SPAN_C >= 55.0f, "the minimum span is 100 F / 55 C");
+
+        TEST_CHECK(ui_page_home_graph_mode(true, false) == UI_HOME_GRAPH_RUN, "RUNNING/PAUSED: the run view with the plan");
+        TEST_CHECK(ui_page_home_graph_mode(true, true) == UI_HOME_GRAPH_RUN, "a run is a run even with the autotune flag up");
+        TEST_CHECK(ui_page_home_graph_mode(false, true) == UI_HOME_GRAPH_RELAY, "relay phase (executor idle, autotune heating): its own whole-firing view, never the quiet one");
+        TEST_CHECK(ui_page_home_graph_mode(false, false) == UI_HOME_GRAPH_AFTER, "nothing live: the finished firing stays (log view), not the executor's leftover ring");
     }
 }

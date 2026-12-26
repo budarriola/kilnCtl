@@ -39,6 +39,8 @@
  * there even though it's fine in the normal separate-TU firmware build. */
 
 #include "profile_executor.h"
+#include "kiln_temp_log.h" /* LCDIDLE: s_exec_state_t::klog */
+#include "thermo_channel_read.h" /* LCDIDLE: kiln_log_feed() */
 #include "tc_lag_comp.h" /* zone_runtime_t::tc_lag */
 #include "tc_noise_detect.h" /* zone_runtime_t::tcn (TCNOISE, advice only) */
 
@@ -1316,6 +1318,12 @@ typedef struct {
     uint16_t history_count;
     uint16_t history_head;
     TickType_t history_run_start_tick;
+    /* LCDIDLE: the whole-firing kiln temperature log (kiln_temp_log.h), 2880 B, in PSRAM with the rest of s_exec. Guarded by s_exec.lock. */
+    int16_t klog_temp[KTL_SLOTS];
+    int16_t klog_set[KTL_SLOTS];
+    ktl_t klog;
+    uint8_t klog_mask;  /* KLOG_MASK_SET | zones the log averages (bit z): the run's active, non-faulted zones, kept for the cooling after it; 0 = no run yet, every configured zone */
+    float klog_live_c;  /* the newest kiln average (same mask), NAN = none valid; the LCD's "now" point */
     TickType_t history_last_sample_tick;
     /* WP5a review (Q1 a record): the zones whose saved peak trims profile_executor_run() dropped at THIS run's start
      * (bit z = zone z), why (profile_trim_verdict_t) and the first offending zone. Rewritten on every run start
@@ -2277,5 +2285,11 @@ uint8_t tcnoise_latched_mask(void); /* TCNOISE: zones whose detector latched thi
 int ridethru_pick_neighbor(uint8_t zi, uint8_t working_mask, uint8_t n_zones);
 float ridethru_ratio_clamp(float u_ff_faulted, float u_ff_neighbour);
 float ridethru_duty(float neighbour_duty, float ratio);
+
+#define KLOG_MASK_SET 0x80u /* s_exec.klog_mask: a run set it (its zones are bits 0..2, possibly none); clear = no run yet, every configured zone */
+/* LCDIDLE: called every executor tick, outside s_exec.lock, with the snapshot that tick already read (NULL: it read nothing). Takes the sample
+ * when one is due. kiln_log_feed_due() tells the caller whether a reading is wanted this tick even if the control tick needs none. */
+bool kiln_log_feed_due(void);
+void kiln_log_feed(const ThermoChannelSnapshot *snap_or_null);
 
 #endif /* PROFILE_EXECUTOR_INTERNAL_H */

@@ -116,8 +116,7 @@ extern int32_t s_ui_home_chart_axis_lo, s_ui_home_chart_axis_hi;
 extern bool s_ui_home_chart_y_ticks_visible;
 extern bool s_ui_home_axis_hold_have;
 extern int32_t s_ui_home_axis_hold_lo, s_ui_home_axis_hold_hi;
-extern bool s_ui_home_axis_hold_prev_active;
-extern uint32_t s_ui_home_axis_hold_prev_elapsed_s;
+extern uint32_t s_ui_home_axis_hold_epoch_s; /* the log epoch (its start second) the hold belongs to */
 extern lv_obj_t *s_ui_home_chart_x_tick_labels[UI_PAGE_HOME_X_TICK_COUNT];
 extern lv_obj_t *s_ui_home_chart_legend_row[UI_PAGE_HOME_LEGEND_ROWS];
 extern lv_obj_t *s_ui_home_chart_legend_swatch[UI_PAGE_HOME_LEGEND_ROWS];
@@ -202,7 +201,12 @@ void ui_home_chart_y_tick_draw_event_cb(lv_event_t *e);
 void ui_home_chart_set_y_ticks(int32_t axis_lo, int32_t axis_hi, unit_pref_t unit);
 void ui_home_chart_hide_y_ticks(void);
 void ui_home_chart_set_x_ticks(float horizon_s, bool has_span);
-void ui_home_chart_set_legend(bool has_span, bool has_actual_multi, bool has_planned);
+void ui_home_chart_set_legend_name(bool live);
+void ui_home_chart_draw_live(bool relay_phase);
+void ui_home_whole_axis_apply(float lo, float hi, unit_pref_t unit, bool firing, uint32_t epoch_s);
+ui_home_graph_mode_t ui_home_graph_mode_now(profile_exec_state_t state);
+void ui_home_chart_refresh_if_changed(void);
+void ui_home_chart_set_legend(bool has_span, bool has_actual_multi, bool has_planned, bool top_right);
 
 /* ---- refresh.c: the 1 Hz timer callback, called directly once from
  * ui_page_home_build() to paint real numbers before the first tick ------ */

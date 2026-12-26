@@ -360,21 +360,11 @@ bool s_ui_home_chart_y_ticks_visible; /* false hides labels AND tick marks */
  * ui_page_home_active_y_axis_range()'s header comment in
  * ui_page_home_graph.h) -- the axis this function returned on the previous
  * tick of the CURRENT run, so it can only ever widen from here, never shrink
- * back in. s_ui_home_axis_hold_have is reset to false exactly once per run, at the
- * state_active false->true transition detected in ui_home_refresh_cb() -- see that
- * call site's own comment. */
+ * back in. LCDIDLE: shared by the run view and the after view, and dropped when the
+ * log's epoch changes (ui_home_whole_axis_apply() in ui_page_home_live.c). */
 bool s_ui_home_axis_hold_have;
 int32_t s_ui_home_axis_hold_lo, s_ui_home_axis_hold_hi;
-bool s_ui_home_axis_hold_prev_active;
-/* total_elapsed_s observed on the previous "active" refresh tick -- fed to
- * ui_page_home_axis_ratchet_should_reset() alongside s_ui_home_axis_hold_prev_active
- * so the ratchet reset is keyed to RUN IDENTITY (a total_elapsed_s decrease)
- * rather than just the IDLE->active state edge, which misses a new run
- * started from DONE/FAULTED (no IDLE tick in between) and a stop/restart
- * that happens between two refreshes. See that function's header comment in
- * ui_page_home_graph.h for the full reasoning. Only meaningful/updated while
- * state_active; stale while idle, but never read in that state. */
-uint32_t s_ui_home_axis_hold_prev_elapsed_s;
+uint32_t s_ui_home_axis_hold_epoch_s; /* the log epoch (its start second) the hold belongs to: a new firing or autotune drops it (ui_home_whole_axis_apply) */
 /* 2026-08-31 owner request ("the times for the lcd graph should be at the
  * bottom of the graph"): replaces the old single top-right "0:00-MM:SS" chip
  * with four individually positioned tick labels along the BOTTOM edge of the

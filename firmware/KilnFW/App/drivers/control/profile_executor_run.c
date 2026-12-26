@@ -1958,6 +1958,17 @@ bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap)
     }
     relay_authority_claim_mask(s_exec.claimed_relay_mask, RELAY_OWNER_PROFILE);
 
+    /* LCDIDLE: the whole-firing kiln log starts HERE, under the lock, in the same step that makes the run RUNNING: after the last refusal (a
+     * refused start never erases the last firing's curve) and in one step with the state (the LCD feeder can never see a new run with the old log
+     * or a half-started one). A normal firing and an all-zones autotune both come through here, once. The zones averaged are this run's. */
+    if (s_exec.klog.temp_dc == NULL) ktl_init(&s_exec.klog, s_exec.klog_temp, s_exec.klog_set); /* a harness that built s_exec without profile_executor_start() */
+    ktl_start(&s_exec.klog, profile_executor_mono_s(), KTL_FIRING);
+    s_exec.klog_mask = KLOG_MASK_SET;
+    for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
+        if (s_exec.zones[zi].active) s_exec.klog_mask |= (uint8_t)(1u << zi);
+    }
+    s_exec.klog_live_c = NAN;
+
     /* Ask the safety processor to permit heating -- i.e. close K4. THE fix
      * of 2026-08-29: this call did not exist, so every firing this firmware
      * has ever run closed its own zone relay (K1) and left K4 open, and no

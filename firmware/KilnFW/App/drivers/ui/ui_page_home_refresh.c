@@ -72,7 +72,7 @@ void ui_home_chart_sig_reset(void)
 /* lv_chart_refresh() invalidates the whole chart (~22 ms flush on the
  * ST7796); skip it when no point in either series changed. Axis-range
  * changes invalidate on their own via lv_chart_set_axis_range(). */
-static void ui_home_chart_refresh_if_changed(void)
+void ui_home_chart_refresh_if_changed(void)
 {
     uint32_t sig = ui_page_home_chart_signature(s_ui_home_chart_actual_pts, s_ui_home_chart_planned_pts,
                                                 UI_PAGE_HOME_CHART_POINTS);
@@ -678,121 +678,28 @@ lag_notice_done:;
     static EXT_RAM_BSS_ATTR float s_hist_c[UI_PAGE_HOME_CHART_POINTS];
     static EXT_RAM_BSS_ATTR float s_hist_d[UI_PAGE_HOME_CHART_POINTS];
     size_t plan_n = 0;
-    if (st->state == PROFILE_EXEC_IDLE && profile_executor_get_history_count() == 0) {
-        for (uint32_t i = 1; i < UI_PAGE_HOME_CHART_POINTS; i++) {
-            s_ui_home_chart_actual_pts[i] = LV_CHART_POINT_NONE;
-            s_ui_home_chart_planned_pts[i] = LV_CHART_POINT_NONE;
-        }
-        /* Representative zone -- same "first configured zone" convention
-         * build_zone_row()'s loop and ui_page_history.c's idle-fallback
-         * both use; zone_mask is meaningless before a profile has ever
-         * started this boot, so there is no mask to read yet. */
-        float val = NAN;
-        if (s_ui_home_zone_count > 0) {
-            for (size_t i = 0; i < ds.channel_count; i++) {
-                if (ds.channels[i].channel == 0) {
-                    if (ds.channels[i].valid && !ds.channels[i].stale) {
-                        val = unit_pref_convert(ds.channels[i].temp_c, ds.temp_unit, UNIT_PREF_KIND_ABSOLUTE);
-                    }
-                    break;
-                }
-            }
-        }
-        /* No planned curve without a running profile -- same rule
-         * ui_page_history.c's idle branch documents. */
-        s_ui_home_chart_planned_pts[0] = LV_CHART_POINT_NONE;
-        /* No time axis in the idle single-dot case -- there is nothing to
-         * span yet (the dot never moves, see this file's header comment), so
-         * a "0:00-0:00" label would be a confident lie rather than a scale.
-         * Hidden here unconditionally; the running branch below is the only
-         * place that ever un-hides it. */
-        ui_home_chart_set_x_ticks(0.0f, false);
-        /* No series drawn either (a single dot, not a line) -- see
-         * ui_page_home_legend_visibility()'s own header comment for why
-         * has_span=false forces the legend hidden regardless. */
-        ui_home_chart_set_legend(false, false, false);
-        /* No planned curve, so no "current position along the curve" to mark
-         * either -- same honesty rule as the x-label above. */
-        lv_obj_add_flag(s_ui_home_chart_now_dot, LV_OBJ_FLAG_HIDDEN);
-        if (!isnan(val)) {
-            int32_t v = (int32_t)lroundf(val);
-            s_ui_home_chart_actual_pts[0] = v;
-            /* Freezing floor (see ui_home_freezing_point_disp()'s comment): only
-             * raise the lower bound when the real point (v) is itself at or
-             * above freezing -- i.e. only the fixed +/-10 padding dipped
-             * below the floor, not a genuine sub-zero/fault reading. If v
-             * itself is below freezing, axis_lo is left at v-10 unclamped so
-             * the excursion stays visible instead of being clamped off the
-             * bottom of the plot. */
-            int32_t floor_i = (int32_t)lroundf(ui_home_freezing_point_disp(ds.temp_unit));
-            int32_t axis_lo = v - 10;
-            int32_t axis_hi = v + 10;
-            if (axis_lo < floor_i && v >= floor_i) {
-                axis_lo = floor_i;
-            }
-            lv_chart_set_axis_range(s_ui_home_chart, LV_CHART_AXIS_PRIMARY_Y, axis_lo, axis_hi);
-            ui_home_chart_set_y_ticks(axis_lo, axis_hi, ds.temp_unit);
-        } else {
-            s_ui_home_chart_actual_pts[0] = LV_CHART_POINT_NONE;
-            /* No reading at all -- the axis range above is untouched (stays
-             * whatever it last was), so a Y label here would describe a
-             * range that's no longer being drawn. Hide rather than show a
-             * stale number. */
-            ui_home_chart_hide_y_ticks();
-        }
-        ui_home_chart_refresh_if_changed();
+    /* LCDIDLE (owner 2026-12-26: the graph always shows the whole firing): anything but RUNNING/PAUSED draws the whole-firing kiln log, see
+     * ui_page_home_live.c (DONE, FAULTED, IDLE, and the relay phase). The executor's 5 h 20 min history ring is no longer drawn. The hold of the
+     * run view's axis hold belongs to the log epoch, not to this view (ui_home_whole_axis_apply), so a new firing never inherits the last one's. */
+    const ui_home_graph_mode_t gmode = ui_home_graph_mode_now(st->state);
+    if (gmode != UI_HOME_GRAPH_RUN) {
+        ui_home_chart_draw_live(gmode == UI_HOME_GRAPH_RELAY);
     } else {
-        /* This branch is entered whenever NOT (idle && history_count==0) --
-         * that includes RUNNING/PAUSED/DONE/FAULTED, but ALSO plain IDLE with
-         * leftover history from a run that already ended (nothing currently
-         * active). state_active distinguishes the two: only the former has a
-         * real schedule to show ahead of "now", so only it calls
-         * profile_feasibility_plan_curve() -- calling it while IDLE would read
-         * st->segments/run_start_c left over from whatever last ran and label
-         * them as a live plan, which is exactly the "confident wrong number"
-         * this task's owner warned against (2026-08-21: "the chart's time
-         * scale must say the truth in both idle and running states -- idle
-         * has no planned horizon, it's showing recent history"). */
+        /* RUN view: the executor is RUNNING or PAUSED (DONE and FAULTED draw the after view, ui_page_home_live.c).
+         * LCDIDLE: the kiln curve and the commanded setpoint come from the whole-firing log (kiln_temp_log.h, one sample every 30 s, halved
+         * when full), indexed by MONOTONIC time and drawn on a wall-clock axis from the run's start, so a run of any length keeps its
+         * beginning, a pause shows as the time it really took, and a clock step cannot move the curve. */
         bool state_active = (st->state != PROFILE_EXEC_IDLE);
         /* 2026-12-25: the actual curve is the kiln average (mean of the zones in each history entry's own mask with a valid
          * reading), not one representative zone; the plan curve follows the setpoint that was really commanded. */
-        /* Reset the active-axis hold exactly once per RUN -- a brand new
-         * firing must not inherit the previous firing's widened range.
-         * 2026-09-01 defect fix (review of commit 98c3278, reset-one-side
-         * class): this used to reset only on the IDLE->active state edge,
-         * which is NOT the same as "a new run started". state_active also
-         * covers DONE and FAULTED (it's just `state != IDLE`), and
-         * profile_executor_start() only refuses RUNNING/PAUSED -- so a new
-         * firing started from DONE or FAULTED goes straight to RUNNING with
-         * no IDLE tick in between, and the old edge check never fired. A
-         * stop/restart that both happen inside this ~1 Hz refresh interval
-         * has the same symptom (both the tick before and the tick after see
-         * state_active == true, no edge to observe). Both are exactly the
-         * "mistaken for the same run just because this refresh happened to
-         * run between them" case the old comment here claimed could not
-         * happen -- it can, and did.
-         *
-         * ui_page_home_axis_ratchet_should_reset() (ui_page_home_graph.c) is
-         * keyed to run IDENTITY instead: st->total_elapsed_s is documented
-         * (profile_executor.h) to be set to 0 exactly once, at
-         * profile_executor_run(), and to never decrease again until the next
-         * run. A decrease observed between two active ticks -- regardless of
-         * whether an IDLE tick was ever sampled in between -- is therefore
-         * proof a new run began. See that function's header comment for the
-         * full reasoning on why this is the best signal available without
-         * modifying profile_executor.c (owned by another task). */
-        if (ui_page_home_axis_ratchet_should_reset(state_active, s_ui_home_axis_hold_prev_active,
-                                                    st->total_elapsed_s, s_ui_home_axis_hold_prev_elapsed_s)) {
-            s_ui_home_axis_hold_have = false;
-        }
-        s_ui_home_axis_hold_prev_active = state_active;
-        if (state_active) {
-            s_ui_home_axis_hold_prev_elapsed_s = st->total_elapsed_s;
-        }
-        size_t count = profile_executor_get_history_count();
+        /* The run's 0:00 is the log's: it is cleared when the firing starts. Wall clock (monotonic), so a pause shows as the time it took. */
+        profile_kiln_log_view_t lv;
+        const bool have_log = profile_executor_kiln_log_view(&lv);
+        const uint32_t run_end_s = have_log ? lv.end_off_s : st->total_elapsed_s;
+        const float wall_s = (float)run_end_s;
         float horizon_s;
         size_t rest_n = 0;
-        if (state_active) {
+        {
             /* segments[]/run_start_c/total_elapsed_s are all meaningful once
              * state != IDLE (profile_executor.h's own field comments) --
              * profile_feasibility_plan_curve() is pure math over that copy,
@@ -824,22 +731,8 @@ lag_notice_done:;
                                                        s_rest_pts, sizeof(s_rest_pts) / sizeof(s_rest_pts[0]))
                          : 0;
             float rest_end = (rest_n > 0) ? s_rest_pts[rest_n - 1].t : 0.0f;
-            /* L26/L28: the axis follows a run that outlasts its plan, and is
-             * clamped so a tiny ramp rate cannot overflow the tick math. */
-            horizon_s = ui_page_home_active_horizon_s((float)st->total_elapsed_s + rest_end,
-                                                      (float)st->total_elapsed_s);
-        } else {
-            /* IDLE with leftover history (count>0 is guaranteed here -- the
-             * outer gate that chose this else-branch already ruled out
-             * idle-with-zero-history). plan_n stays 0, so ui_home_plan_lookup() below
-             * returns NaN for every bucket and the planned series is simply
-             * never drawn -- there is nothing planned right now, and drawing
-             * one would be a lie. horizon_s instead spans the RECENT HISTORY
-             * actually retained (oldest retained sample to the newest), so
-             * the x-axis label below can honestly say "recent history", not
-             * a run duration that does not exist. */
-            plan_n = 0;
-            horizon_s = (count > 1) ? (float)(count - 1) * (float)HISTORY_SAMPLE_PERIOD_S : 1.0f;
+            /* L26/L28: the axis follows a run that outlasts its plan, and is clamped so a tiny ramp rate cannot overflow the tick math. */
+            horizon_s = ui_page_home_horizon_round_s(ui_page_home_active_horizon_s(wall_s + rest_end, wall_s)); /* moves once per 30 s at most (L8) */
         }
 
         unit_pref_t unit = unit_pref_get();
@@ -854,32 +747,19 @@ lag_notice_done:;
          * chart -- see that function's header comment in
          * ui_page_home_graph.h). */
         size_t actual_point_count = 0;
-        /* L24/L27: one executor-lock acquisition for every bucket, matched by
-         * each entry's own elapsed_s (not ring index * period). Idle-with-
-         * history buckets are measured from the oldest retained sample. */
+        /* One locked pass over the log: bucket i is t_i seconds after the run's start (wall clock); s_hist_c = kiln average,
+         * s_hist_d = the setpoint that was commanded (a gap where none was). The log covers the whole run from 0:00. */
         for (uint32_t i = 0; i < UI_PAGE_HOME_CHART_POINTS; i++) {
             s_hist_t[i] = (float)i * horizon_s / (float)(UI_PAGE_HOME_CHART_POINTS - 1);
         }
-        if (!state_active && count > 0) {
-            profile_history_entry_t oldest_e;
-            if (profile_executor_get_history(&oldest_e, 0, 1) == 1) {
-                for (uint32_t i = 0; i < UI_PAGE_HOME_CHART_POINTS; i++) {
-                    s_hist_t[i] += (float)oldest_e.elapsed_s;
-                }
-            }
-        }
-        /* One locked pass: kiln average of the zones in each entry's own mask, and the setpoint that was commanded. */
-        (void)profile_executor_history_sample_kiln(
-            s_hist_t, UI_PAGE_HOME_CHART_POINTS,
-            ui_page_home_history_tolerance_s(horizon_s, UI_PAGE_HOME_CHART_POINTS, (float)HISTORY_SAMPLE_PERIOD_S),
-            s_hist_c, s_hist_d);
+        (void)profile_executor_kiln_log_sample(s_hist_t, UI_PAGE_HOME_CHART_POINTS, s_hist_c, s_hist_d);
         const bool have_plan = state_active && rest_n > 0;
-        const float now_s = (float)st->total_elapsed_s;
-        size_t now_idx = UI_PAGE_HOME_CHART_POINTS; /* none: idle with history draws every bucket */
+        const float now_s = wall_s; /* "now" on the wall-clock axis: the end of the run once it is DONE or FAULTED */
+        size_t now_idx = UI_PAGE_HOME_CHART_POINTS;
         float live_avg_c = NAN;
         if (state_active) {
             now_idx = ui_page_home_now_bucket_index(horizon_s, now_s, UI_PAGE_HOME_CHART_POINTS);
-            live_avg_c = ui_home_live_kiln_mean(st);
+            live_avg_c = (st->state == PROFILE_EXEC_RUNNING || st->state == PROFILE_EXEC_PAUSED) ? ui_home_live_kiln_mean(st) : NAN;
         }
         for (uint32_t i = 0; i < UI_PAGE_HOME_CHART_POINTS; i++) {
             float t_i = (UI_PAGE_HOME_CHART_POINTS > 1)
@@ -903,7 +783,7 @@ lag_notice_done:;
 
             /* The average curve: recorded kiln average per bucket, the live average in the bucket nearest now, nothing
              * after it. A bucket with no valid zone is a gap. */
-            float recorded = (count > 0) ? s_hist_c[i] : ((i == 0 && state_active) ? st->run_start_c : NAN);
+            float recorded = (!isnan(s_hist_c[i]) || i != 0) ? s_hist_c[i] : st->run_start_c; /* the start anchor until the log has its first minute */
             float actual_c = state_active ? ui_page_home_actual_bucket(i, now_idx, recorded, live_avg_c) : recorded;
             if (!isnan(actual_c)) {
                 float disp = unit_pref_convert(actual_c, unit, UNIT_PREF_KIND_ABSOLUTE);
@@ -917,56 +797,14 @@ lag_notice_done:;
                 s_ui_home_chart_actual_pts[i] = LV_CHART_POINT_NONE;
             }
         }
-        /* 2026-09-01 defect fix (review of commit a50aa64): this branch used
-         * to hard-pin the axis to 0..plan_peak, discarding the accumulated
-         * lo/hi range entirely -- see ui_page_home_active_y_axis_range()'s
-         * header comment in ui_page_home_graph.h for the full history (it
-         * superseded a 2026-08-23 "look like the web GUI" request, itself
-         * superseded now: newest instruction wins, per this repo's standing
-         * rule). lo/hi here are the same accumulated range the fallback
-         * branch below already used -- built from BOTH series across the
-         * loop above, so the planned curve's peak (anchoring the view to
-         * where the firing is going) and any actual overshoot above it (no
-         * longer clipped) are both already folded in before this call.
-         * have_range must still be true (the same guard the old code lacked
-         * -- an empty plan AND no actual sample yet has nothing to range
-         * over) or there's nothing to show a Y axis for at all. */
-        if (have_plan && have_range) {
-            int32_t axis_lo, axis_hi;
-            ui_page_home_active_y_axis_range(lo, hi, ui_home_freezing_point_disp(unit), s_ui_home_axis_hold_have,
-                                              s_ui_home_axis_hold_lo, s_ui_home_axis_hold_hi, &axis_lo, &axis_hi);
-            s_ui_home_axis_hold_have = true;
-            s_ui_home_axis_hold_lo = axis_lo;
-            s_ui_home_axis_hold_hi = axis_hi;
-            lv_chart_set_axis_range(s_ui_home_chart, LV_CHART_AXIS_PRIMARY_Y, axis_lo, axis_hi);
-            ui_home_chart_set_y_ticks(axis_lo, axis_hi, unit);
-        } else if (have_plan) {
-            /* Live plan, but nothing plotted yet this tick (have_range
-             * false) -- nothing to honestly range an axis over. */
-            ui_home_chart_hide_y_ticks();
-        } else if (have_range) {
-            /* Padded 10%-of-span range with the same freezing-floor guard as
-             * the idle-dot branch above, now factored into
-             * ui_page_home_y_axis_range() (ui_page_home_graph.c) so the
-             * degenerate lo==hi guard is host-tested rather than only
-             * exercised live -- see that function's header comment. */
-            int32_t axis_lo, axis_hi;
-            ui_page_home_y_axis_range(lo, hi, ui_home_freezing_point_disp(unit), &axis_lo, &axis_hi);
-            lv_chart_set_axis_range(s_ui_home_chart, LV_CHART_AXIS_PRIMARY_Y, axis_lo, axis_hi);
-            /* Y ticks written from the SAME axis_lo/axis_hi just handed to
-             * lv_chart_set_axis_range(), not read back from the chart --
-             * that is what keeps them from ever drifting out of sync with a
-             * range that changes every tick (see this file's header comment
-             * on why lv_scale was rejected in favour of this). `unit` here is
-             * the same unit_pref_get() result planned_disp/actual disp were
-             * already converted through above, so the suffix can never
-             * disagree with the plotted numbers. */
-            ui_home_chart_set_y_ticks(axis_lo, axis_hi, unit);
+        /* lo/hi are the range of BOTH series across the loop above (the plan's peak anchors the view to where the firing is going, an actual
+         * overshoot is never clipped). With nothing plotted yet there is nothing to range an axis over. */
+        if (have_range) {
+            /* LCDIDLE: the same round-step axis and hold as the after view (ui_home_whole_axis_apply), so the scale does not jump when the
+             * run ends; the hold belongs to the log's epoch and is dropped when a new firing starts. */
+            ui_home_whole_axis_apply(lo, hi, unit, have_log, have_log ? lv.start_s : 0u);
         } else {
-            /* No actual and no planned point converted this tick -- nothing
-             * to show a range for; leave the previous axis range alone (same
-             * as before this change) but don't label it, same honesty rule
-             * as the idle branch's "no reading" case above. */
+            /* Nothing plotted yet this tick: nothing to honestly range an axis over. */
             ui_home_chart_hide_y_ticks();
         }
         /* X (time) ticks -- a real scale, not just a single span string
@@ -1012,15 +850,16 @@ lag_notice_done:;
          *     profile_executor.h). Inventing a span here would be exactly the
          *     "confident wrong number" this task warns against, so it stays
          *     hidden -- see that branch's own comment. */
-        bool has_span = have_plan || (!state_active && count > 1);
+        bool has_span = have_plan;
         ui_home_chart_set_x_ticks(horizon_s, has_span);
+        ui_home_chart_set_legend_name(false);
         /* Same "state_active && plan_n > 0" condition that gates the dashed
          * planned series and the current-position dot below -- the legend's
          * "Plan" row must never claim a series is drawn that isn't.
          * has_actual_multi (>=2 real actual points plotted this tick) is what
          * keeps the "Actual" row honest at the very start of a run -- see
          * ui_page_home_legend_visibility()'s header comment. */
-        ui_home_chart_set_legend(has_span, actual_point_count >= 2, have_plan);
+        ui_home_chart_set_legend(has_span, actual_point_count >= 2, have_plan, false);
         if (have_plan) {
             /* Current-position dot -- see its own static declaration comment.
              * Only meaningful here (a live plan with a real horizon to place
@@ -1049,13 +888,6 @@ lag_notice_done:;
             } else {
                 lv_obj_add_flag(s_ui_home_chart_now_dot, LV_OBJ_FLAG_HIDDEN);
             }
-        } else if (!state_active && count > 1) {
-            /* Idle with leftover history: the bottom tick labels were
-             * already written by the shared ui_home_chart_set_x_ticks() call above
-             * (0..horizon_s of retained history, same four-tick M:SS shape as
-             * the running case). No live plan in this branch, so there is
-             * nothing to mark a "current position along the curve" on. */
-            lv_obj_add_flag(s_ui_home_chart_now_dot, LV_OBJ_FLAG_HIDDEN);
         } else {
             /* !has_span: idle with no history (a single static dot, not a
              * series -- see the block comment above) or a running state

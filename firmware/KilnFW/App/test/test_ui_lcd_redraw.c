@@ -43,6 +43,8 @@ static void refresh_site(lv_obj_t *l, const char *text)
     l->style_calls++;
 }
 
+static const char *HOME_LIVE_C[] = {"../drivers/ui/ui_page_home_live.c", "App/drivers/ui/ui_page_home_live.c",
+                                    "firmware/KilnFW/App/drivers/ui/ui_page_home_live.c"};
 static const char *HOME_REFRESH_C[] = {"../drivers/ui/ui_page_home_refresh.c", "App/drivers/ui/ui_page_home_refresh.c",
                                        "firmware/KilnFW/App/drivers/ui/ui_page_home_refresh.c"};
 
@@ -124,8 +126,26 @@ void run_test_ui_lcd_redraw(void)
             for (const char *q = h; (q = strstr(q, "lv_chart_refresh(s_ui_home_chart)")) != NULL; q++) raw++;
             for (const char *q = h; (q = strstr(q, "ui_home_chart_refresh_if_changed();")) != NULL; q++) gated++;
             TEST_CHECK(raw == 1, "only the gated helper calls lv_chart_refresh");
-            TEST_CHECK(gated == 2, "both refresh sites go through the signature gate");
+            TEST_CHECK(gated == 1, "the run view's refresh site goes through the signature gate");
+            TEST_CHECK(strstr(h, "ui_home_whole_axis_apply(lo, hi, unit, have_log, have_log ? lv.start_s : 0u)") != NULL &&
+                           strstr(h, "ui_page_home_active_y_axis_range(lo") == NULL,
+                       "the run view uses the same axis and epoch-keyed hold as the after view (the scale does not jump at the end of a run)");
             free(h);
+            char *lv = test_read_source_anchored(__FILE__, HOME_LIVE_C[0], HOME_LIVE_C, 3);
+            TEST_CHECK(lv != NULL, "ui_page_home_live.c found");
+            if (lv) {
+                int lg = 0, lraw = 0;
+                for (const char *q = lv; (q = strstr(q, "ui_home_chart_refresh_if_changed();")) != NULL; q++) lg++;
+                for (const char *q = lv; (q = strstr(q, "lv_chart_refresh(")) != NULL; q++) lraw++;
+                TEST_CHECK(lg == 2 && lraw == 0, "both exits of the whole-firing log view go through the signature gate");
+                /* LCDIDLE fix round: the axis hold belongs to the log epoch (a new firing never inherits the last one's scale), both views share
+                 * it, the newest bucket is the live average (never blank), and a cooled firing's legend goes top right. */
+                TEST_CHECK(strstr(lv, "s_ui_home_axis_hold_epoch_s != epoch_s") != NULL, "the axis hold is dropped when the log epoch changes");
+                TEST_CHECK(strstr(lv, "ui_home_whole_axis_apply(lo, hi, unit, v.firing, v.start_s)") != NULL, "the after view draws its axis through the shared hold, keyed to the epoch");
+                TEST_CHECK(strstr(lv, "s_log_temp_c[now_idx] = live_c") != NULL, "the newest bucket takes the live average");
+                TEST_CHECK(strstr(lv, "v.closed && !relay_phase") != NULL, "the legend of a cooled firing goes top right");
+                free(lv);
+            }
         }
     }
 

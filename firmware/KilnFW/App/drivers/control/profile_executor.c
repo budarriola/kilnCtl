@@ -1319,13 +1319,16 @@ void executor_task_entry(void *arg)
          * snapshot is discarded; a run that started (or resumed) in this
          * window skips its control body for this one tick (see the
          * !peek_running skip below) -- never runs it on a missing reading. */
+        const bool klog_due = kiln_log_feed_due(); /* LCDIDLE: a kiln log sample is owed (every 30 s, in every state) */
         bool peek_running = (s_exec.state == PROFILE_EXEC_RUNNING);
         ThermoChannelSnapshot pre_lock_snap;
         /* Heat-work cooling tail needs the same pre-lock read after the run ended (hw_live, tolerated-race peek). */
         const bool peek_hw_cool = !peek_running && s_exec.hw_live;
-        if (peek_running || peek_hw_cool) {
+        const bool tick_read = (peek_running || peek_hw_cool || klog_due);
+        if (tick_read) {
             thermo_channels_read(s_exec.thermo_bus, &pre_lock_snap);
         }
+        kiln_log_feed(tick_read ? &pre_lock_snap : NULL); /* LCDIDLE: the log feeds from this tick's own reading, never a second bus read */
 
         /* F1/F2: fresh Pico TRIPPED report, read outside s_exec.lock (same
          * rule as the watchdog's safety_link_get_status()). */

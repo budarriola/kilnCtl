@@ -188,18 +188,9 @@ void ui_home_chart_hide_y_ticks(void)
  * trace lines are often passing through near the end of a run. */
 #define UI_PAGE_HOME_X_TICK_LEFT_MARGIN_PX 24
 
-void ui_home_chart_set_x_ticks(float horizon_s, bool has_span)
+/* Lays the four already-formatted tick texts along the bottom row (the h:mm ticks of the run view and the after view). */
+static void ui_home_chart_place_x_labels(const char texts[UI_PAGE_HOME_X_TICK_COUNT][16])
 {
-    if (!has_span) {
-        for (int k = 0; k < UI_PAGE_HOME_X_TICK_COUNT; k++) {
-            lv_obj_add_flag(s_ui_home_chart_x_tick_labels[k], LV_OBJ_FLAG_HIDDEN);
-        }
-        return;
-    }
-
-    float ticks[4];
-    ui_page_home_x_ticks(horizon_s, ticks);
-
     lv_obj_update_layout(s_ui_home_chart);
     lv_area_t content;
     lv_obj_get_content_coords(s_ui_home_chart, &content);
@@ -226,10 +217,8 @@ void ui_home_chart_set_x_ticks(float horizon_s, bool has_span)
     int32_t right_bound = content_left_local + width - 2;
 
     for (int k = 0; k < UI_PAGE_HOME_X_TICK_COUNT; k++) {
-        char buf[16];
-        ui_page_home_format_hmm((uint32_t)lroundf(ticks[k]), buf, sizeof(buf));
         lv_obj_t *label = s_ui_home_chart_x_tick_labels[k];
-        ui_label_set_text_if_changed(label, buf);
+        ui_label_set_text_if_changed(label, texts[k]);
         lv_obj_remove_flag(label, LV_OBJ_FLAG_HIDDEN);
         lv_obj_update_layout(label);
         int32_t label_w = lv_obj_get_width(label);
@@ -249,6 +238,29 @@ void ui_home_chart_set_x_ticks(float horizon_s, bool has_span)
     }
 }
 
+void ui_home_chart_set_x_ticks(float horizon_s, bool has_span)
+{
+    if (!has_span) {
+        for (int k = 0; k < UI_PAGE_HOME_X_TICK_COUNT; k++) {
+            lv_obj_add_flag(s_ui_home_chart_x_tick_labels[k], LV_OBJ_FLAG_HIDDEN);
+        }
+        return;
+    }
+    float ticks[4];
+    ui_page_home_x_ticks(horizon_s, ticks);
+    char texts[UI_PAGE_HOME_X_TICK_COUNT][16];
+    for (int k = 0; k < UI_PAGE_HOME_X_TICK_COUNT; k++) {
+        ui_page_home_format_hmm((uint32_t)lroundf(ticks[k]), texts[k], sizeof(texts[k]));
+    }
+    ui_home_chart_place_x_labels((const char (*)[16])texts);
+}
+
+/* LCDIDLE: legend row 0 reads "Kiln" in the live view (one curve, no plan), "Average" while a run is drawn. */
+void ui_home_chart_set_legend_name(bool live)
+{
+    ui_label_set_text_if_changed(s_ui_home_chart_legend_label[0], live ? "Kiln" : "Average");
+}
+
 /* Shows/hides and repositions the 0-2 legend rows built in
  * ui_page_home_build() -- per-row visibility comes from the host-tested
  * ui_page_home_legend_visibility() (ui_page_home_graph.c), never decided
@@ -261,8 +273,9 @@ void ui_home_chart_set_x_ticks(float horizon_s, bool has_span)
  * overlap right where the actual/planned trace lines are often passing
  * through near the end of a run. Rows stack bottom-up so the LAST visible
  * row (row 1, "Plan", when both are shown) sits closest to the tick row and
- * row 0 ("Actual") sits above it. */
-void ui_home_chart_set_legend(bool has_span, bool has_actual_multi, bool has_planned)
+ * row 0 ("Actual") sits above it. LCDIDLE: top_right puts the rows in the top right corner instead (row 0 on top), for a cooled firing whose
+ * curve ends in the bottom right. */
+void ui_home_chart_set_legend(bool has_span, bool has_actual_multi, bool has_planned, bool top_right)
 {
     bool show_actual, show_plan;
     ui_page_home_legend_visibility(has_span, has_actual_multi, has_planned, &show_actual, &show_plan);
@@ -304,6 +317,18 @@ void ui_home_chart_set_legend(bool has_span, bool has_actual_multi, bool has_pla
     (void)tick_row_h;
     int32_t legend_bottom_local = content_bottom_local - 2;
 
+    if (top_right) {
+        int32_t yt = 2;
+        for (int k = 0; k < UI_PAGE_HOME_LEGEND_ROWS; k++) {
+            if (!row_visible[k]) continue;
+            lv_obj_t *row = s_ui_home_chart_legend_row[k];
+            int32_t x = right_bound - lv_obj_get_width(row);
+            if (x < content_left_local) x = content_left_local;
+            lv_obj_set_pos(row, x, yt);
+            yt += lv_obj_get_height(row);
+        }
+        return;
+    }
     int32_t y = legend_bottom_local;
     for (int k = UI_PAGE_HOME_LEGEND_ROWS - 1; k >= 0; k--) {
         if (!row_visible[k]) {

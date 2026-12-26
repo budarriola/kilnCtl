@@ -398,10 +398,6 @@ size_t ui_page_home_lagging_zone_indices(uint8_t mask, uint8_t max_zones, uint8_
  * clamped to [1, UI_PAGE_HOME_GRAPH_MAX_HORIZON_S]. NaN reads as 1. */
 float ui_page_home_active_horizon_s(float plan_horizon_s, float elapsed_s);
 
-/* Tolerance (s) for matching a chart bucket to a history sample by elapsed_s:
- * half a bucket, never under one sample period. */
-float ui_page_home_history_tolerance_s(float horizon_s, size_t point_count, float sample_period_s);
-
 /* FNV-1a signature over the chart's two point arrays. ui_home_refresh_cb()
  * skips lv_chart_refresh() when it equals the previous one (no series point
  * changed); each refresh invalidates the whole chart. */
@@ -442,6 +438,34 @@ bool ui_page_home_plan_dash_gap(size_t i, size_t now_idx);
  * longer holds it), AT the now bucket the present setpoint, after it the remaining plan at (t_i - now_s). NAN beyond the plan. */
 float ui_page_home_plan_joined(size_t i, size_t now_idx, float t_i, float now_s, float past_c, float fallback_c,
                                float now_setpoint_c, const profile_plan_point_t *rest, size_t rest_n);
+
+/* ---- LCDIDLE (owner 2026-12-26): idle view = the always-on kiln temperature log, and the run view from the log ---- */
+
+/* Which graph the home page draws (owner 2026-12-26: always the WHOLE firing). RUN: the executor is RUNNING or PAUSED: kiln curve, commanded
+ * setpoint so far, plan still to come, dot at now, from 0:00. RELAY: executor IDLE but an all-zones autotune is heating: the same whole-firing log
+ * view without a plan, never the quiet idle view. AFTER: nothing running (DONE, FAULTED, IDLE): the whole last firing from 0:00 stays, the kiln
+ * curve following the cooling, until the next start; with no firing since the restart, the live kiln average since the restart. */
+typedef enum { UI_HOME_GRAPH_AFTER = 0, UI_HOME_GRAPH_RELAY = 1, UI_HOME_GRAPH_RUN = 2 } ui_home_graph_mode_t;
+ui_home_graph_mode_t ui_page_home_graph_mode(bool run_live, bool relay_phase_active);
+
+/* The log view's minimum vertical span in display units: 100 F or 55 C (owner 2026-12-26: 10 F of ripple must not fill the screen). */
+#define UI_PAGE_HOME_IDLE_MIN_SPAN_F 100.0f
+#define UI_PAGE_HOME_IDLE_MIN_SPAN_C 55.0f
+
+/* Axis of the whole-firing graph, run view and after view alike (displayed unit): five equal steps of a round size (1, 2, 5, 10, 15, 20, 25, 40, 50,
+ * 75, 100, 150, 200, 250, 300, 400, 500, 1000), so all six tick numbers are whole and readable, covering [lo, hi] and at least min_span. The data is
+ * centred; when the data itself is above the freezing floor_disp and the axis would reach below it, the axis starts at 0 instead (never 32 F) with
+ * the smallest step that still holds the data. */
+void ui_page_home_idle_y_axis_range(float lo, float hi, float floor_disp, float min_span_disp, int32_t *out_axis_lo, int32_t *out_axis_hi);
+
+/* The same axis, widened by the one already shown for this firing (have_held), so it only grows during a firing and does not jump when the run
+ * ends and the view changes from the run view to the after view. The caller drops the hold when a new log epoch starts. */
+void ui_page_home_whole_y_axis_range(float lo, float hi, float floor_disp, float min_span_disp, bool have_held, int32_t held_lo, int32_t held_hi,
+                                     int32_t *out_axis_lo, int32_t *out_axis_hi);
+
+/* The time axis end of the whole-firing graph: the span rounded UP to a whole 30 s, so it moves once per 30 s and not every second (each change
+ * redraws the whole chart). */
+float ui_page_home_horizon_round_s(float span_s);
 
 #ifdef __cplusplus
 }

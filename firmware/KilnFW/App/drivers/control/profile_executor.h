@@ -493,9 +493,25 @@ size_t profile_executor_get_history(profile_history_entry_t *out, size_t start_i
  * lies within tol_s, the sample is invalid, or the ring is empty. Returns how
  * many out_c values are non-NAN. */
 size_t profile_executor_history_sample_actual(uint8_t zone, const float *t_s, size_t n, float tol_s, float *out_c);
-/* As above for the LCD run graph, one locked pass: out_avg_c[i] = mean of the zones in that entry's own zone_mask with a valid
- * reading (profile_history_mean_valid; NAN when none), out_desired_c[i] = the setpoint that was commanded at that entry. */
-size_t profile_executor_history_sample_kiln(const float *t_s, size_t n, float tol_s, float *out_avg_c, float *out_desired_c);
+
+/* LCDIDLE: the whole-firing kiln temperature log (kiln_temp_log.h): cleared when a firing or autotune starts, then one sample every 30 s
+ * (the largest per slot; halved, interval doubled, whenever its 720 entries are full), following the cooling after the run until the kiln average is below 60 C. With
+ * no firing since the restart it holds the live kiln average since the restart. Monotonic seconds since boot, RAM only. */
+typedef struct {
+    bool valid;            /* an epoch exists and holds at least one entry */
+    bool firing;           /* a firing's or autotune's epoch (false: live since the restart) */
+    bool closed;           /* a finished firing that cooled below 60 C: nothing more is added */
+    uint32_t start_s;      /* monotonic second of the epoch's 0:00 */
+    uint32_t interval_s;   /* seconds between entries now */
+    uint32_t end_off_s;    /* seconds from the start to "now" (to the last entry once closed) */
+} profile_kiln_log_view_t;
+uint32_t profile_executor_mono_s(void);
+bool profile_executor_kiln_log_view(profile_kiln_log_view_t *out);
+/* One locked pass: for n offsets off_s[i] (seconds after the epoch start) the kiln average and the commanded setpoint (NAN = gap / outside the
+ * log / no run). Returns how many out_temp_c values are non-NAN. */
+size_t profile_executor_kiln_log_sample(const float *off_s, size_t n, float *out_temp_c, float *out_set_c);
+/* The newest kiln average the log took (the same zones as the curve), NAN = none valid yet: the "now" point of the idle views. */
+float profile_executor_kiln_log_live_c(void);
 
 /* Brings the module up and starts its control task plus a second,
  * independent watchdog task (guard 9 -- "a control loop cannot be its own

@@ -283,18 +283,6 @@ float ui_page_home_active_horizon_s(float plan_horizon_s, float elapsed_s)
     return h;
 }
 
-float ui_page_home_history_tolerance_s(float horizon_s, size_t point_count, float sample_period_s)
-{
-    float tol = sample_period_s;
-    if (point_count > 1 && horizon_s > 0.0f) {
-        float half_bucket = horizon_s / (float)(point_count - 1) * 0.5f;
-        if (half_bucket > tol) {
-            tol = half_bucket;
-        }
-    }
-    return tol;
-}
-
 size_t ui_page_home_pause_reason_text(const char *reason, char *out, size_t out_cap)
 {
     if (out == NULL || out_cap == 0) {
@@ -516,4 +504,74 @@ float ui_page_home_plan_joined(size_t i, size_t now_idx, float t_i, float now_s,
         }
     }
     return rest[rest_n - 1].c;
+}
+
+/* ---- LCDIDLE ---- */
+
+ui_home_graph_mode_t ui_page_home_graph_mode(bool run_live, bool relay_phase_active)
+{
+    if (run_live) return UI_HOME_GRAPH_RUN;
+    return relay_phase_active ? UI_HOME_GRAPH_RELAY : UI_HOME_GRAPH_AFTER;
+}
+
+/* The round step sizes of the whole-firing axis, in the displayed unit. */
+static const int32_t k_axis_steps[] = { 1, 2, 5, 10, 15, 20, 25, 40, 50, 75, 100, 150, 200, 250, 300, 400, 500, 1000 };
+
+void ui_page_home_idle_y_axis_range(float lo, float hi, float floor_disp, float min_span_disp, int32_t *out_axis_lo, int32_t *out_axis_hi)
+{
+    if (!isfinite(lo) || !isfinite(hi) || hi < lo) {
+        lo = hi = isfinite(lo) ? lo : 0.0f;
+    }
+    const size_t nsteps = sizeof(k_axis_steps) / sizeof(k_axis_steps[0]);
+    const float span = hi - lo;
+    const float need = (span > min_span_disp ? span : min_span_disp);
+    const int32_t floor_i = (int32_t)lroundf(floor_disp);
+    int32_t alo = 0, ahi = 0;
+    size_t si = 0;
+    while (si + 1 < nsteps && (float)k_axis_steps[si] * 5.0f < need) si++;
+    for (; si < nsteps; si++) {
+        const int32_t st = k_axis_steps[si];
+        const float mid = (lo + hi) * 0.5f;
+        alo = (int32_t)floorf((mid - 2.5f * (float)st) / (float)st) * st;
+        if ((float)alo > lo) alo -= st;
+        ahi = alo + 5 * st;
+        if ((float)ahi < hi) {
+            alo += st; /* the data sits in the top step: try one step higher */
+            ahi = alo + 5 * st;
+        }
+        if ((float)alo <= lo && (float)ahi >= hi) break;
+    }
+    if (si >= nsteps) { /* cannot happen for a sane span; keep the last candidate covering the data */
+        alo = (int32_t)floorf(lo);
+        ahi = (int32_t)ceilf(hi) + 1;
+    }
+    /* The freezing floor (32 F, 0 C): data that is itself above it never draws an axis below it, and the axis then starts at ZERO, a round
+     * number in both units (a 32 F start gave the labels 32, 532, 1032 ...). The step is re-chosen for the zero start, so the data still fits. */
+    if (alo < floor_i && lo >= (float)floor_i && floor_i >= 0) {
+        for (size_t k = 0; k < nsteps; k++) {
+            alo = 0;
+            ahi = 5 * k_axis_steps[k];
+            if ((float)ahi >= hi && (float)ahi >= need) break;
+        }
+    }
+    *out_axis_lo = alo;
+    *out_axis_hi = ahi;
+}
+
+float ui_page_home_horizon_round_s(float span_s)
+{
+    if (!(span_s > 0.0f)) return 30.0f;
+    return ceilf(span_s / 30.0f) * 30.0f;
+}
+
+void ui_page_home_whole_y_axis_range(float lo, float hi, float floor_disp, float min_span_disp, bool have_held, int32_t held_lo, int32_t held_hi,
+                                     int32_t *out_axis_lo, int32_t *out_axis_hi)
+{
+    /* The data range is widened by the axis already shown for this firing, so the new axis always contains the old one: it only ever grows
+     * (a real overshoot, more of the plan revealed), never breathes, and does not jump when the run ends and the view changes. */
+    if (have_held) {
+        if (isfinite(lo) && (float)held_lo < lo) lo = (float)held_lo;
+        if (isfinite(hi) && (float)held_hi > hi) hi = (float)held_hi;
+    }
+    ui_page_home_idle_y_axis_range(lo, hi, floor_disp, min_span_disp, out_axis_lo, out_axis_hi);
 }
