@@ -63,6 +63,9 @@ process.on('exit', () => { if (!finished) { console.log('FAIL: the test did not 
   assert(calls.length === 0 && o.asking === false, 'a cancelled dialog sends nothing');
   assert(!/fetch\('\/api\/autotune'\)/.test(fn('atConfirmedAbort')), 'no re-check GET before the abort');
   assert(/atAskConfirm\([^)]*\)\.then\(function \(ok\) \{\s*if \(ok === true\) azDoDiscard/.test(Z.replace(/\r/g, '')), 'zones: Discard goes out only on an explicit OK');
+  { const W = fs.readFileSync(resolveDriverFile(resolveDriversDir(__dirname), 'setup_wizard_page.html'), 'utf8');
+    assert(/No answer from the board\. Check the run state\./.test(W) && !/abort was NOT sent/i.test(W), 'L-2: the wizard sweep Abort says "No answer from the board" when the outcome is unknown');
+    assert(/No answer from the board\. Check the run state\./.test(Z) && !/Abort was NOT sent \(network error\)/.test(Z), 'L-2: the zones sweep Abort says "No answer from the board" when the outcome is unknown'); }
   finished = true;
   console.log(passed + ' passed, ' + failed + ' failed');
   process.exit(failed ? 1 : 0);
