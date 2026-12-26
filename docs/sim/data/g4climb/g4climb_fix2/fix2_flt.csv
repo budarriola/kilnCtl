@@ -8,7 +8,7 @@ new,z3_nom,1.0,1,6,med,"RX_FAULT=frozen,RX_FAULT_AT=850",FAULT,g8 G8 frozen,0,6.
 new,z3_nom,1.0,1,6,med,"RX_FAULT=k4,RX_FAULT_AT=600",FAULT,g1 G1 heating failed,0,4.074,552 573 561,-2.290,3.917,9.4,4.074,-42.40,-41.30,-41.88,595/607/600,heating but rose only -12.65C in 15.0min (need >=7.50C)
 new,z3_nom,1.0,1,6,med,"RX_FAULT=k4,RX_FAULT_AT=850",FAULT,g1 G1 heating failed,0,6.183,807 826 813,-2.300,6.047,8.1,6.183,-19.96,-19.01,-19.45,843/858/850,heating but rose only -18.33C in 15.0min (need >=7.50C)
 new,z3_nom,1.0,1,6,med,"RX_FAULT=nstuck,RX_FAULT_AT=600",FAULT,g1 G1 heating failed,0,4.324,611 607 643,0.070,3.917,24.4,4.324,-39.41,-39.06,-36.86,611/623/643,heating but rose only -0.08C in 15.0min (need >=7.50C)
-new,z3_nom,1.0,1,6,med,"RX_FAULT=nstuck,RX_FAULT_AT=850",FAULT,g4 G4 drift,0,14.309,917 926 927,1.860,6.047,495.7,14.309,-13.28,-13.10,-11.91,917/931/927,drifted >45C from setpoint for 600s after settling
+new,z3_nom,1.0,1,6,med,"RX_FAULT=nstuck,RX_FAULT_AT=850",FINSHORT,"plateau end, guard 4 or 1 (finished shor",2,14.309,,-0.010,6.047,495.7,14.309,-13.28,-13.10,-11.91,917/931/927,
 new,z3_nom,1.0,1,6,med,"RX_FAULT=pulled,RX_FAULT_AT=600",FINISHED,,,,,,3.917,604.2,13.986,-0.01,+0.03,-0.96,1193/1195/1167,
 new,z3_nom,1.0,1,6,med,"RX_FAULT=pulled,RX_FAULT_AT=850",FINISHED,,,,,,6.047,471.3,13.903,+0.10,+0.13,-0.88,1195/1198/1167,
 new,z3_nom,1.0,0,6,med,"RX_FAULT=dead,RX_FAULT_AT=600",FAULT,g1 G1 heating failed,0,4.074,604 594 567,1.430,3.917,9.4,4.074,-40.79,-40.34,-41.83,606/614/600,heating but rose only -8.14C in 15.0min (need >=7.50C)
