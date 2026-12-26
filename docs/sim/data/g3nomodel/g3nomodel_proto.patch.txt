@@ -1,0 +1,119 @@
+diff --git a/firmware/KilnFW/App/drivers/control/thermal_guard.c b/firmware/KilnFW/App/drivers/control/thermal_guard.c
+index 4cd29c1b3..a5b0dd5aa 100644
+--- a/firmware/KilnFW/App/drivers/control/thermal_guard.c
++++ b/firmware/KilnFW/App/drivers/control/thermal_guard.c
+@@ -191,6 +191,11 @@ float thermal_guard_climb_window_floor_s(float tau_s, float dead_time_s, bool mo
+     return derived;
+ }
+ 
++/* G3NOMODEL prototype (scratch only, never committed applied): G3NM = bit mask of candidate rules for a zone WITHOUT a stored model (full_power_rate 0); 0 = production. */
++#include <stdlib.h>
++#include <stdio.h>
++static int g3nm_mask(void) { static int m = -1; if (m < 0) { const char *e = getenv("G3NM"); m = e ? atoi(e) : 0; } return m; }
++static float g3nm_p(const char *n, float d) { const char *e = getenv(n); return e ? (float)atof(e) : d; }
+ /* G3NOISE: every place that drops the guard 3 rate state drops the span history with it (no stale window may survive). */
+ static void guard3_span_reset(thermal_guard_state_t *state)
+ {
+@@ -1155,7 +1160,7 @@ g1_probe_requested:
+      * cooling while on). Welded-contactor detection for this output is a
+      * CT/contactor-feedback problem, out of scope here -- see the plan's
+      * accepted-coverage-gap note. */
+-    if (in->on_off_zone) {
++    if (in->on_off_zone || (g3nm_mask() & 256)) { /* G3NM bit 256: guard 3 switched off entirely (study: what do the other guards catch) */
+         state->off_window_active = false;
+         state->ct_stretch_active = false;
+         state->g3_margin_widened = false;
+@@ -1217,6 +1222,10 @@ g1_probe_requested:
+             state->off_window_elapsed_s = 0.0f;
+             state->runaway_baseline_c = in->measurement_c;
+             state->runaway_baseline_lead_c = lead_c;
++            state->g3nm_sp0_c = in->setpoint_c;
++            state->g3nm_allow_c = 0.0f;
++            state->g3nm_sp_prev_c = in->setpoint_c;
++            state->g3nm_persist = 0;
+             state->ct_weld_s = 0.0f;
+             state->ct_stale_s = 0.0f;
+             state->runaway_rate_baseline_valid = false;
+@@ -1225,6 +1234,13 @@ g1_probe_requested:
+             }
+         } else {
+             state->off_window_elapsed_s += in->dt_s;
++            if (isfinite(in->setpoint_c) && isfinite(state->g3nm_sp_prev_c)) {
++                float dsp = in->setpoint_c - state->g3nm_sp_prev_c;
++                const float cap = g3nm_p("G3NM_CAPCH", 300.0f) / 3600.0f * in->dt_s;
++                if (dsp > cap) dsp = cap;
++                if (dsp > 0.0f) state->g3nm_allow_c += dsp;
++            }
++            state->g3nm_sp_prev_c = in->setpoint_c;
+             if (guard3_ct_step(state, in)) return true;
+             float delta = in->measurement_c - state->runaway_baseline_c;
+             float runaway_rate_cfg = effective_f(cfg->runaway_rate_c_per_min, RUNAWAY_RATE_C_PER_MIN);
+@@ -1249,7 +1265,12 @@ g1_probe_requested:
+             if (widen_now && runaway_margin_cfg < GUARD3_MARGIN_DISABLED_C) {
+                 runaway_margin_cfg += THERMAL_GUARD_MARGIN_CT_EXTRA_C;
+             }
+-            if (state->off_window_elapsed_s >= off_settle_s && delta > runaway_margin_cfg) {
++            const int gmm = g3nm_mask();
++            const bool nmm = gmm != 0 && !(in->full_power_rate_c_per_min > 0.0f);
++            float mext = 0.0f;
++            if (nmm && (gmm & 32)) { const float sr = (gmm & 128) ? state->g3nm_allow_c : in->setpoint_c - state->g3nm_sp0_c; if (sr > 0.0f) mext = g3nm_p("G3NM_MK", 1.0f) * sr; }
++            const bool mblock = nmm && (gmm & 64) && !state->g3nm_seen;
++            if (state->off_window_elapsed_s >= off_settle_s && delta - mext > runaway_margin_cfg && !mblock) {
+                 trip(state, THERMAL_GUARD_TRIP_RUNAWAY,
+                      "heat commanded off %.0fs but temperature rose %.1fC -- possible welded relay",
+                      (double)state->off_window_elapsed_s, (double)delta);
+@@ -1278,7 +1299,15 @@ g1_probe_requested:
+                                  (state->runaway_rate_elapsed_s / 60.0f);
+                     /* The span covers 180 s: it counts as coupled when the neighbours drove any of its three windows (a ramp-to-hold corner must not turn
+                      * 3 min of neighbour-driven rise into an uncoupled verdict). */
+-                    const bool coupled_now = in->other_zones_duty >= GUARD3_NEIGHBOUR_DUTY;
++                    const int gm = g3nm_mask();
++                    const bool nm = gm != 0 && !(in->full_power_rate_c_per_min > 0.0f);
++                    float thr_rate = runaway_rate_cfg;
++                    if (nm && (gm & 2) && in->measurement_c < g3nm_p("G3NM_COLD_C", 600.0f)) thr_rate *= g3nm_p("G3NM_WIDEN", 2.0f);
++                    if (nm && (gm & 16) && state->off_window_elapsed_s > 60.0f) {
++                        const float sp_rate = (gm & 128) ? state->g3nm_allow_c / (state->off_window_elapsed_s / 60.0f) : (in->setpoint_c - state->g3nm_sp0_c) / (state->off_window_elapsed_s / 60.0f);
++                        if (sp_rate > 0.0f) thr_rate += g3nm_p("G3NM_SPK", 1.0f) * sp_rate;
++                    }
++                    const bool coupled_now = in->other_zones_duty >= ((nm && (gm & 4)) ? g3nm_p("G3NM_NDUTY", 0.02f) : GUARD3_NEIGHBOUR_DUTY);
+                     bool coupled = coupled_now || (state->runaway_span_n >= 1 && state->runaway_span_coupled[0]) ||
+                                    (state->runaway_span_n >= 2 && state->runaway_span_coupled[1]);
+                     bool rate_blocked = in->ct_evidence && in->ct_veto;
+@@ -1303,7 +1332,12 @@ g1_probe_requested:
+                         span_rate = (in->measurement_c - state->runaway_span_base_c[1]) / (span_s / 60.0f);
+                     }
+                     const bool span_decaying = state->runaway_span_prev_valid && span_rate < GUARD3_DECAY_KEEP * state->runaway_span_prev_c_per_min;
+-                    bool trip_rate = span_have && !decaying && !span_decaying && span_rate > runaway_rate_cfg && !rate_blocked;
++                    if (nm && (gm & 1) && !state->g3nm_seen) rate_blocked = true;
++                    bool trip_rate = span_have && !decaying && !span_decaying && span_rate > thr_rate && !rate_blocked;
++                    if (nm && (gm & 8)) {
++                        if (trip_rate) { if (state->g3nm_persist < 255) state->g3nm_persist++; } else state->g3nm_persist = 0;
++                        trip_rate = trip_rate && state->g3nm_persist >= (uint8_t)g3nm_p("G3NM_PERSIST", 10.0f);
++                    }
+                     if (span_have) {
+                         state->runaway_span_prev_c_per_min = span_rate;
+                         state->runaway_span_prev_valid = true;
+@@ -1332,6 +1366,7 @@ g1_probe_requested:
+         }
+     } else {
+         state->off_window_active = false;
++        state->g3nm_seen = true;
+         state->g3_margin_widened = false;
+         state->runaway_rate_baseline_valid = false;
+         state->runaway_prev_rate_valid = false;
+diff --git a/firmware/KilnFW/App/drivers/control/thermal_guard.h b/firmware/KilnFW/App/drivers/control/thermal_guard.h
+index 4eabb1db8..153d9dc4a 100644
+--- a/firmware/KilnFW/App/drivers/control/thermal_guard.h
++++ b/firmware/KilnFW/App/drivers/control/thermal_guard.h
+@@ -589,6 +589,11 @@ typedef struct {
+     uint8_t runaway_span_n;            /* complete earlier windows held, 0..2 */
+     bool  runaway_span_coupled[2];     /* per stored window: neighbours drove it (the span is coupled if any of its three windows was) */
+     bool  runaway_span_prev_valid;
++    bool  g3nm_seen;                   /* G3NOMODEL prototype: this zone commanded heat (relay not held off) at some tick this firing */
++    uint8_t g3nm_persist;              /* G3NOMODEL prototype: consecutive rate verdicts that would have tripped */
++    float g3nm_allow_c;                /* G3NOMODEL prototype: plan rise accumulated over the heat-off window, each tick capped at 300 C/h */
++    float g3nm_sp_prev_c;
++    float g3nm_sp0_c;                  /* G3NOMODEL prototype: setpoint at the start of the heat-off window */
+ 
+     /* Guard 4: at_setpoint_window_active latches true once the zone has ever
+      * settled within DRIFT_HYSTERESIS_C of setpoint; at_setpoint_elapsed_s
