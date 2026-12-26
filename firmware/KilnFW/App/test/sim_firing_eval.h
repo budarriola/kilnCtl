@@ -391,6 +391,10 @@ extern int g_sfe_io_after_seg;
 extern double g_sfe_fin_target_c, g_sfe_fin_minrd_c, g_sfe_fin_sp_c;
 void sfe_probe_wzr_es(float *e_est, float *s_est, float *f_guard, float *f_firing_weak);
 void sfe_probe(sfe_probe_t *p);
+float sfe_probe_ff_hold(int zone);  /* one field of sfe_probe(), for per-tick use: the full snapshot recomputes the hold gate and made sim_at_e3q about 45 percent slower */
+float sfe_probe_pid_duty(int zone); /* as sfe_probe_ff_hold() */
+bool sfe_probe_held_by_peer(int zone); /* another zone holds the shared setpoint (the ramp lock) */
+bool sfe_g1q_off(void);             /* KILN_G1Q_OFF set (read once per process) */
 
 /* Firmware defaults: 3x{no model, bootstrap-free zero gains}, firmware fidelity switches on, 60 s window,
  * 0.5 s relay lag, 1 s tick. The caller sets plant, zone[] and the profile. */

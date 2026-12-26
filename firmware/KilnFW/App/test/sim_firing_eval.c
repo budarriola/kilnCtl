@@ -1591,6 +1591,11 @@ float sfe_kprime(const sfe_session_t *S, int zone)
     return S->ad[zone].k_est;
 }
 
+float sfe_probe_ff_hold(int zone) { return s_exec.zones[zone].duty_breakdown.ff_hold; }
+float sfe_probe_pid_duty(int zone) { return s_exec.zones[zone].pid_duty; }
+bool sfe_probe_held_by_peer(int zone) { return s_exec.ramp_lock_held && !(s_exec.ramp_lock_lagging_mask & (1u << zone)); }
+bool sfe_g1q_off(void) { static int v = -1; if (v < 0) v = getenv("KILN_G1Q_OFF") ? 1 : 0; return v != 0; }
+
 void sfe_probe(sfe_probe_t *p)
 {
     memset(p, 0, sizeof(*p));

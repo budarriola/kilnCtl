@@ -580,10 +580,10 @@ static void guard_trace(void *vctx, float t_s, const float sp[SFE_MAX_ZONES], co
         in.sensor_ok = isfinite(raw[i]), in.measurement_c = raw[i], in.setpoint_c = sp[i], in.commanded_duty = duty[i], in.dt_s = 1.0f;
         in.duty_rail = (s_g12_nogate || s_g12_env_nogate()) ? duty[i] : 0.0f; /* g12study: s_g12_nogate reproduces the guards as they were before the duty-at-rail gate (every tick at its own rail) */
         in.lead_c = g->cmp ? g->cmp->lead[i] : 0.0f;
-        if (g->st && i < NZ && g->ff_on[i] && !getenv("KILN_G1Q_OFF")) { sfe_probe_t pq; sfe_probe(&pq); in.model_hold_duty = pq.ff_hold[i]; } /* G1QUICK-M4: the executor feeds its model hold duty (only with a stored model); KILN_G1Q_OFF=1 (default off) feeds none = the dev behaviour */
-        if (g->st && i < NZ) { sfe_probe_t pq2; sfe_probe(&pq2); if (g->gs[i].g1_probe) in.g1_pid_duty = fmaxf(pq2.pid_duty[i], 0.001f); /* round 7 (M3): the PID duty beside the forced rail, as exec_g1_probe_inputs() feeds it */
-        in.g1_held_by_peer = pq2.lock_held && !(pq2.lag_mask & (1u << i)); } /* round 7: another zone holds the schedule */
-        in.g1_probe_ok = g->st && !getenv("KILN_G1Q_OFF"); /* G1QUICK-M4 round 3: the executor allows a probe on a running firing; KILN_G1Q_OFF=1 = dev behaviour */
+        if (g->st && i < NZ && g->ff_on[i] && !sfe_g1q_off()) in.model_hold_duty = sfe_probe_ff_hold(i); /* G1QUICK-M4: the executor feeds its model hold duty (only with a stored model); KILN_G1Q_OFF=1 (default off) feeds none = the dev behaviour */
+        if (g->st && i < NZ) { if (g->gs[i].g1_probe) in.g1_pid_duty = fmaxf(sfe_probe_pid_duty(i), 0.001f); /* round 7 (M3): the PID duty beside the forced rail, as exec_g1_probe_inputs() feeds it */
+        in.g1_held_by_peer = sfe_probe_held_by_peer(i); } /* round 7: another zone holds the schedule */
+        in.g1_probe_ok = g->st && !sfe_g1q_off(); /* G1QUICK-M4 round 3: the executor allows a probe on a running firing; KILN_G1Q_OFF=1 = dev behaviour */
         in.response_time_s = resp_s;
         in.full_power_rate_c_per_min = full_rate;
         /* mirror: ambient fixed at 20 C and the run-start tau (the executor uses s_exec.ambient_c and the zone's refreshed tau at the setpoint); no model = the slowest assumed tau */
