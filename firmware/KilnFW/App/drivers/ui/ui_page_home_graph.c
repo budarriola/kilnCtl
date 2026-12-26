@@ -408,41 +408,6 @@ float ui_page_home_actual_bucket(size_t i, size_t now_idx, float recorded_avg_c,
     return recorded_avg_c;
 }
 
-size_t ui_page_home_plan_remaining(const profile_segment_t *segs, uint8_t count, uint8_t seg_idx, bool dwelling,
-                                   float cur_c, float dwell_remaining_s, profile_plan_point_t *out, size_t cap)
-{
-    size_t n = 0;
-    float t = 0.0f;
-#define PR_ADD(tt, cc)                                    \
-    do {                                                  \
-        if (n < cap) { out[n].t = (tt); out[n].c = (cc); n++; } \
-    } while (0)
-    if (out == NULL || cap == 0 || !isfinite(cur_c)) {
-        return 0;
-    }
-    PR_ADD(0.0f, cur_c);
-    for (uint8_t i = seg_idx; i < count; i++) {
-        const profile_segment_t *seg = &segs[i];
-        if (!(i == seg_idx && dwelling)) {
-            if (seg->ramp_c_per_hr > 0.0f) {
-                t += fabsf(seg->target_c - cur_c) / seg->ramp_c_per_hr * 3600.0f;
-            }
-            cur_c = seg->target_c;
-            PR_ADD(t, cur_c);
-        }
-        if (seg->dwell_min >= PROFILE_EXEC_AT_OPEN_DWELL_MIN) {
-            break;
-        }
-        float dwell_s = (i == seg_idx && dwelling) ? dwell_remaining_s : (float)seg->dwell_min * 60.0f;
-        if (dwell_s > 0.0f) {
-            t += dwell_s;
-            PR_ADD(t, cur_c);
-        }
-    }
-#undef PR_ADD
-    return n;
-}
-
 bool ui_page_home_plan_dash_gap(size_t i, size_t now_idx)
 {
     return (i % 5u) == 2u && i != now_idx;

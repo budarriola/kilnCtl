@@ -604,6 +604,70 @@ static void test_plan_exec_fields_autotune(void)
     TEST_CHECK(rem == -1 && !est, "faulted run never reports the estimate");
 }
 
+static void set_seg(profile_segment_t *g, float target_c, float rate_c_per_hr, uint32_t dwell_min)
+{
+    memset(g, 0, sizeof(*g));
+    g->target_c = target_c;
+    g->ramp_c_per_hr = rate_c_per_hr;
+    g->dwell_min = dwell_min;
+}
+
+static void test_plan_exec_fields_remaining(void)
+{
+    TEST_SECTION("dashboard_plan_exec_fields: remaining time is the plan from the present setpoint (PLAN-LEFT)");
+    static profile_exec_status_t st;
+    int64_t total, rem;
+    uint32_t el;
+    bool est;
+    /* seg0 20 -> 400 C at 600 C/h (2280 s) then 60 min hold; seg1 400 -> 700 C at 300 C/h (3600 s) then 30 min hold.
+     * Full plan from 20 C = 5880 + 5400 = 11280 s. */
+    memset(&st, 0, sizeof(st));
+    set_seg(&st.segments[0], 400.0f, 600.0f, 60);
+    set_seg(&st.segments[1], 700.0f, 300.0f, 30);
+    st.segment_count = 2;
+    st.state = PROFILE_EXEC_RUNNING;
+    st.profile_id = 3;
+    f_plan_total = 11280; f_at_est = -1.0f;
+
+    st.segment_index = 0; st.dwelling = false; st.target_c = 20.0f; st.total_elapsed_s = 0;
+    dashboard_plan_exec_fields(&st, &total, &el, &rem, &est);
+    TEST_CHECK(rem == 11280 && total == 11280 && est, "plain firing just started: remaining is the whole plan");
+
+    /* 30 min ramp-lock wait: the shared setpoint sat at 320 C for 1800 s; elapsed 3600 s. Old figure: 11280 - 3600 = 7680. */
+    st.target_c = 320.0f; st.total_elapsed_s = 3600;
+    dashboard_plan_exec_fields(&st, &total, &el, &rem, &est);
+    TEST_CHECK(rem == 9480 && total == 3600 + 9480 && el == 3600 && est, "after a 30 min ramp-lock wait the remaining time did not shrink while waiting (9480, was 7680)");
+
+    /* mid-hold: 1200 s of the 3600 s hold left, elapsed 4680 s */
+    st.dwelling = true; st.target_c = 400.0f; st.dwell_remaining_s = 1200; st.total_elapsed_s = 4680;
+    dashboard_plan_exec_fields(&st, &total, &el, &rem, &est);
+    TEST_CHECK(rem == 6600, "mid-hold: dwell remainder plus every later segment");
+
+    /* resumed after power loss: elapsed counter restarted at 100 s, setpoint 500 C in segment 1. Old figure: 11180. */
+    st.segment_index = 1; st.dwelling = false; st.target_c = 500.0f; st.total_elapsed_s = 100;
+    dashboard_plan_exec_fields(&st, &total, &el, &rem, &est);
+    TEST_CHECK(rem == 4200, "resumed after power loss: 2400 s of ramp + 1800 s hold (was 11180)");
+
+    /* last segment, in its hold with 600 s left */
+    st.dwelling = true; st.target_c = 700.0f; st.dwell_remaining_s = 600; st.total_elapsed_s = 10680;
+    dashboard_plan_exec_fields(&st, &total, &el, &rem, &est);
+    TEST_CHECK(rem == 600 && total == 11280, "last segment: only the hold left");
+
+    /* one-zone kiln / one-segment plan: 20 -> 400 C at 600 C/h, 60 min hold = 5880 s */
+    st.segment_count = 1; st.segment_index = 0; st.dwelling = false; st.target_c = 20.0f; st.total_elapsed_s = 0;
+    f_plan_total = 5880;
+    dashboard_plan_exec_fields(&st, &total, &el, &rem, &est);
+    TEST_CHECK(rem == 5880, "single-segment plan, just started");
+
+    /* PAUSED uses the same calculation; DONE stays 0 */
+    st.state = PROFILE_EXEC_PAUSED; st.target_c = 210.0f; st.total_elapsed_s = 1140;
+    dashboard_plan_exec_fields(&st, &total, &el, &rem, &est);
+    TEST_CHECK(rem == 5880 - 1140 && est, "paused at the plan's own setpoint: same as plan minus elapsed");
+    st.state = PROFILE_EXEC_DONE;
+    dashboard_plan_exec_fields(&st, &total, &el, &rem, &est);
+    TEST_CHECK(rem == 0 && !est, "done: remaining 0");
+}
+
 static void test_history_csv_shape(void)
 {
     TEST_SECTION("GET /api/history.csv: old columns keep name and position, measured temperature, lead columns appended");
@@ -633,6 +697,7 @@ int main(void)
 {
     test_history_csv_shape();
     test_plan_exec_fields_autotune();
+    test_plan_exec_fields_remaining();
     test_firing_history_tc_runs();
     test_safety_test_trip();
     test_weak_release_json();

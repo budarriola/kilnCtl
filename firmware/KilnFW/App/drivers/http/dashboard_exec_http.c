@@ -26,6 +26,7 @@
 #include "ota_http.h"
 #include "profile_executor.h"
 #include "profile_feasibility.h"
+#include "profile_plan_remaining.h"
 #include "profiles_http.h"
 #include "readiness_gate.h"
 #include "esp_attr.h" /* EXT_RAM_BSS_ATTR */
@@ -133,8 +134,20 @@ void dashboard_plan_exec_fields(const profile_exec_status_t *st, int64_t *out_to
     case PROFILE_EXEC_PAUSED:
     default:
         if (total >= 0) {
-            int64_t rem = total - (int64_t)st->total_elapsed_s;
-            *out_remaining_s = rem > 0 ? rem : 0;
+            /* PLAN-LEFT (2026-12-25): the plan still to come from the PRESENT commanded setpoint (the same shared
+             * calculation the LCD graph draws), not the full plan minus the elapsed time -- after a ramp-lock wait, a
+             * pause, a power-loss resume or a rewritten segment the two differ. A wait on a condition is not predicted
+             * (the figure does not shrink while it waits). Total is elapsed + remaining so the three fields agree. */
+            float left_s = 0.0f;
+            if (st->segment_count > 0 && isfinite(st->target_c)) {
+                (void)profile_plan_remaining_ex(st->segments, st->segment_count, st->segment_index, st->dwelling,
+                                                st->target_c, (float)st->dwell_remaining_s, NULL, 0, &left_s);
+            } else {
+                int64_t r0 = total - (int64_t)st->total_elapsed_s;
+                left_s = r0 > 0 ? (float)r0 : 0.0f;
+            }
+            *out_remaining_s = (int64_t)(left_s + 0.5f);
+            *out_total_planned_s = (int64_t)st->total_elapsed_s + *out_remaining_s;
             *out_remaining_is_estimate = true;
         }
         break;

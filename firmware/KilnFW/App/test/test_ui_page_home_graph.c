@@ -4,6 +4,7 @@
 // current-position bucket index) can be checked without LVGL/esp_log stubs.
 #include "test_common.h"
 #include "../drivers/ui/ui_page_home_graph.h"
+#include "../drivers/control/profile_plan_remaining.h"
 #include "../drivers/control/profile_history_search.h"
 
 #include <math.h>
@@ -709,7 +710,7 @@ void run_test_ui_page_home_graph(void)
         segs[0].target_c = 600.0f; segs[0].ramp_c_per_hr = 300.0f; segs[0].dwell_min = 60;
         segs[1].target_c = 1000.0f; segs[1].ramp_c_per_hr = 200.0f; segs[1].dwell_min = 0;
         profile_plan_point_t r[8];
-        size_t rn = ui_page_home_plan_remaining(segs, 2, 0, false, 450.0f, 0.0f, r, 8);
+        size_t rn = profile_plan_remaining(segs, 2, 0, false, 450.0f, 0.0f, r, 8);
         TEST_CHECK(rn == 4, "start, ramp end, hold end, ramp end");
         CHECK_FIN_NEAR(r[0].t, 0.0f, 0.001f, "starts at now");
         CHECK_FIN_NEAR(r[0].c, 450.0f, 0.001f, "starts at the present setpoint");
@@ -729,26 +730,26 @@ void run_test_ui_page_home_graph(void)
         TEST_CHECK(isnan(ui_page_home_plan_joined(11, 10, 3.0e6f, 3590.0f, NAN, NAN, 450.0f, r, rn)), "beyond the plan: nothing");
         // paused / ramp lock: same setpoint at now, so the same rest -> no jump between ticks.
         profile_plan_point_t r2[8];
-        size_t rn2 = ui_page_home_plan_remaining(segs, 2, 0, false, 450.0f, 0.0f, r2, 8);
+        size_t rn2 = profile_plan_remaining(segs, 2, 0, false, 450.0f, 0.0f, r2, 8);
         TEST_CHECK(rn2 == rn && r2[1].t == r[1].t, "a held setpoint gives the same plan next tick (relative times)");
         // dwelling: only the remaining hold, then the next ramp
-        size_t rd = ui_page_home_plan_remaining(segs, 2, 0, true, 600.0f, 1200.0f, r, 8);
+        size_t rd = profile_plan_remaining(segs, 2, 0, true, 600.0f, 1200.0f, r, 8);
         TEST_CHECK(rd == 3, "dwelling: start, hold end, ramp end");
         CHECK_FIN_NEAR(r[1].t, 1200.0f, 0.01f, "remaining hold only");
         CHECK_FIN_NEAR(r[1].c, 600.0f, 0.001f, "hold level");
         CHECK_FIN_NEAR(r[2].t, 1200.0f + 7200.0f, 0.01f, "then the next ramp from the hold level");
         // changed segment: the rate was rewritten during the run (autotune); the plan from now uses the new rate only.
         segs[0].ramp_c_per_hr = 600.0f;
-        rn = ui_page_home_plan_remaining(segs, 2, 0, false, 450.0f, 0.0f, r, 8);
+        rn = profile_plan_remaining(segs, 2, 0, false, 450.0f, 0.0f, r, 8);
         CHECK_FIN_NEAR(r[1].t, 900.0f, 0.01f, "new rate applies from now; nothing before now is re-walked");
         // open-ended dwell (all-zones autotune): the plan stops at the hold point
         segs[0].dwell_min = PROFILE_EXEC_AT_OPEN_DWELL_MIN;
-        rn = ui_page_home_plan_remaining(segs, 2, 0, false, 450.0f, 0.0f, r, 8);
+        rn = profile_plan_remaining(segs, 2, 0, false, 450.0f, 0.0f, r, 8);
         TEST_CHECK(rn == 2, "open dwell ends the plan after the ramp");
         // one point of room: no overrun
-        TEST_CHECK(ui_page_home_plan_remaining(segs, 2, 0, false, 450.0f, 0.0f, r, 1) == 1, "cap respected");
-        TEST_CHECK(ui_page_home_plan_remaining(segs, 2, 0, false, NAN, 0.0f, r, 8) == 0, "no present setpoint: no plan");
-        TEST_CHECK(ui_page_home_plan_remaining(segs, 2, 2, false, 450.0f, 0.0f, r, 8) == 1, "past the last segment: just the point");
+        TEST_CHECK(profile_plan_remaining(segs, 2, 0, false, 450.0f, 0.0f, r, 1) == 1, "cap respected");
+        TEST_CHECK(profile_plan_remaining(segs, 2, 0, false, NAN, 0.0f, r, 8) == 0, "no present setpoint: no plan");
+        TEST_CHECK(profile_plan_remaining(segs, 2, 2, false, 450.0f, 0.0f, r, 8) == 1, "past the last segment: just the point");
     }
 
     TEST_SECTION("ui_page_home_graph: idle with history, and a run longer than its plan");
@@ -761,7 +762,7 @@ void run_test_ui_page_home_graph(void)
         memset(&seg, 0, sizeof(seg));
         seg.target_c = 1000.0f; seg.ramp_c_per_hr = 100.0f;
         profile_plan_point_t r[4];
-        size_t rn = ui_page_home_plan_remaining(&seg, 1, 0, true, 1000.0f, 0.0f, r, 4);
+        size_t rn = profile_plan_remaining(&seg, 1, 0, true, 1000.0f, 0.0f, r, 4);
         TEST_CHECK(rn == 1, "hold over: only the present point");
         TEST_CHECK(isnan(ui_page_home_plan_joined(11, 10, 3960.0f, 3590.0f, NAN, NAN, 1000.0f, r, rn)),
                    "nothing is planned after the plan has ended (no invented tail)");

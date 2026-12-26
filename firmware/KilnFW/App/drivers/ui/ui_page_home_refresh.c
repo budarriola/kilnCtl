@@ -9,6 +9,7 @@
 #include "zones_thermo_mask.h"
 #include "persist_scratch.h" /* RAM-02: status structs from PSRAM, internal fallback */
 #include "ui_page_home_internal.h"
+#include "profile_plan_remaining.h"
 
 /* Plan still to come from the present setpoint (times relative to now): PSRAM .bss
  * (200 B), so neither the 8192 B LVGL stack nor internal DRAM grows. */
@@ -768,7 +769,7 @@ lag_notice_done:;
              * start over the CURRENT segment table, so it drifts from what was really commanded after a ramp lock, a
              * pause or a rewritten segment). The axis ends where that remaining plan ends. */
             rest_n = (st->segment_count > 0)
-                         ? ui_page_home_plan_remaining(st->segments, st->segment_count, st->segment_index,
+                         ? profile_plan_remaining(st->segments, st->segment_count, st->segment_index,
                                                        st->dwelling, st->target_c, (float)st->dwell_remaining_s,
                                                        s_rest_pts, sizeof(s_rest_pts) / sizeof(s_rest_pts[0]))
                          : 0;

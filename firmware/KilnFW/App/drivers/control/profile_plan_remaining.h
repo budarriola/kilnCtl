@@ -1,0 +1,75 @@
+/* profile_plan_remaining -- the plan still to come from the PRESENT state, shared by the LCD graph, the dashboard exec
+ * status (remaining time, finish time, cost estimate) and the host tests. Pure; header-only so every host test that
+ * pulls in a consumer links it for real. PLAN-LEFT, 2026-12-25.
+ *
+ * Times are relative to now (out[0] = {0, cur_c}): the rest of the current segment (ramp from cur_c, the PRESENT
+ * commanded setpoint, toward its target at its own rate, then its dwell; or only dwell_remaining_s when already
+ * dwelling), then every later segment. Stops after an open-ended dwell. Needs room for 1 + 2 * segment_count points.
+ * Returns the point count; the remaining time is out[n-1].t. A hold that waits on a condition (ramp lock, zones not at
+ * temperature) is not predicted: the figure simply does not shrink while it waits. */
+#ifndef PROFILE_PLAN_REMAINING_H
+#define PROFILE_PLAN_REMAINING_H
+
+#include <math.h>
+#include <stddef.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include "profiles_types.h"
+#include "profile_feasibility.h"
+
+/* Same walk; the points are optional (out NULL / cap 0 just measures). *out_total_s receives the remaining time (the last
+ * point's t; 0 when there is no present setpoint) and may be NULL. The point count is returned. */
+static inline size_t profile_plan_remaining_ex(const profile_segment_t *segs, uint8_t count, uint8_t seg_idx, bool dwelling,
+                                               float cur_c, float dwell_remaining_s, profile_plan_point_t *out, size_t cap,
+                                               float *out_total_s)
+{
+    size_t n = 0;
+    float t = 0.0f;
+    if (out_total_s != NULL) {
+        *out_total_s = 0.0f;
+    }
+    if (!isfinite(cur_c) || (out != NULL && cap == 0)) {
+        return 0;
+    }
+#define PR_ADD(tt, cc)                                          \
+    do {                                                        \
+        if (out != NULL && n < cap) { out[n].t = (tt); out[n].c = (cc); } \
+        n++;                                                    \
+    } while (0)
+    PR_ADD(0.0f, cur_c);
+    for (uint8_t i = seg_idx; i < count; i++) {
+        const profile_segment_t *seg = &segs[i];
+        if (!(i == seg_idx && dwelling)) {
+            if (seg->ramp_c_per_hr > 0.0f) {
+                t += fabsf(seg->target_c - cur_c) / seg->ramp_c_per_hr * 3600.0f;
+            }
+            cur_c = seg->target_c;
+            PR_ADD(t, cur_c);
+        }
+        if (seg->dwell_min >= PROFILE_EXEC_AT_OPEN_DWELL_MIN) {
+            break;
+        }
+        float dwell_s = (i == seg_idx && dwelling) ? dwell_remaining_s : (float)seg->dwell_min * 60.0f;
+        if (dwell_s > 0.0f) {
+            t += dwell_s;
+            PR_ADD(t, cur_c);
+        }
+    }
+#undef PR_ADD
+    if (out_total_s != NULL) {
+        *out_total_s = t;
+    }
+    return (out != NULL && n > cap) ? cap : n;
+}
+
+/* The point list only (LCD graph, tests). */
+static inline size_t profile_plan_remaining(const profile_segment_t *segs, uint8_t count, uint8_t seg_idx, bool dwelling,
+                                            float cur_c, float dwell_remaining_s, profile_plan_point_t *out, size_t cap)
+{
+    if (out == NULL || cap == 0) {
+        return 0;
+    }
+    return profile_plan_remaining_ex(segs, count, seg_idx, dwelling, cur_c, dwell_remaining_s, out, cap, NULL);
+}
+
+#endif // PROFILE_PLAN_REMAINING_H

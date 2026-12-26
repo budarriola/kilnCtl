@@ -409,11 +409,7 @@ float ui_page_home_kiln_mean(const float *vals, uint8_t mask, size_t nz);
  * has one (so the curve reaches now), else the recorded one; earlier buckets the recorded one. */
 float ui_page_home_actual_bucket(size_t i, size_t now_idx, float recorded_avg_c, float live_avg_c);
 
-/* Plan still to come, times relative to now (out[0] = {0, cur_c}): the rest of the current segment (ramp toward its
- * target at its own rate, then its dwell; or only dwell_remaining_s when already dwelling), then every later segment.
- * Stops after an open-ended dwell. Needs room for 1 + 2 * segment_count points. Returns the point count. */
-size_t ui_page_home_plan_remaining(const profile_segment_t *segs, uint8_t count, uint8_t seg_idx, bool dwelling,
-                                   float cur_c, float dwell_remaining_s, profile_plan_point_t *out, size_t cap);
+/* The plan still to come from the present state lives in control/profile_plan_remaining.h (profile_plan_remaining), shared with the dashboard. */
 
 /* The plan is drawn dashed by leaving points out: true for one bucket in five (a missing point also drops the two line pieces next to
  * it, about 8 px drawn and 6 px open at 120 points). LVGL's own dash_width/dash_gap work on level and upright lines only, a climbing

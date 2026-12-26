@@ -2086,6 +2086,21 @@ function fetchPlan(id) {
 // null means "nothing to draw", either because no id is selected/running or
 // because the plan fetch failed/404'd (old firmware, or id not found).
 var activePlan = null;
+// PLAN-LEFT (2026-12-25): the plan still to come from the PRESENT commanded setpoint, built only from data already sent --
+// the plan's own points and total (/api/profile_plan) and the run's elapsed_s, remaining_s (firmware: plan from the present
+// setpoint, so a ramp-lock wait, a pause or a resume is already in it) and target_c. The tail of the plan that ends at the
+// plan's end and is remaining_s long is drawn on the run's time axis from now; it starts at (elapsed_s, target_c) so the
+// dashed line joins the solid commanded-setpoint line. Old firmware / no usable numbers: the plan is returned unchanged.
+function planFromNow(pts, planTotalS, st) {
+  if (!pts || pts.length < 2 || !st || (st.state !== 'running' && st.state !== 'paused')) return pts || [];
+  var el = Number(st.elapsed_s), rem = Number(st.remaining_s), tgt = Number(st.target_c), tot = Number(planTotalS);
+  if (st.remaining_s === null || st.remaining_s === undefined || st.target_c === null || st.target_c === undefined ||
+      !isFinite(el) || !isFinite(rem) || !isFinite(tgt) || !isFinite(tot) || tot <= 0 || rem < 0 || rem > tot) return pts;
+  var cut = tot - rem;
+  var out = [{ t: el, c: tgt }];
+  pts.forEach(function (p) { if (p.t > cut + 0.5) out.push({ t: el + (p.t - cut), c: p.c }); });
+  return out;
+}
 // Latest id asked for: two overlapping requests (e.g. the page-load preview
 // and poll()'s first "a run is live" tick) must not let the SLOWER plan
 // fetch win -- only the most recent request may set activePlan.
@@ -4652,10 +4667,11 @@ function drawHistoryChart(rows) {
   // half comes from the recorded samples. planPts is empty if there's no
   // active plan, or the fetch 404'd/failed (older firmware) -- both collapse
   // to "target line stops at now, no dashed preview" further down.
-  var planPts = (activePlan && activePlan.points) || [];
+  var planRaw = (activePlan && activePlan.points) || [];
+  var planPts = planFromNow(planRaw, activePlan && activePlan.total_planned_s, lastExecStatus);
   if (planPts.length) {
     var planMaxT = planPts[planPts.length - 1].t;
-    if (activePlan.total_planned_s && activePlan.total_planned_s > planMaxT) planMaxT = activePlan.total_planned_s;
+    if (planPts === planRaw && activePlan.total_planned_s && activePlan.total_planned_s > planMaxT) planMaxT = activePlan.total_planned_s;
     if (planMaxT > tMax) tMax = planMaxT;
   }
   if (tMax === tMin) tMax = tMin + 1;
