@@ -204,15 +204,33 @@ static void ui_home_confirm_start_yes_cb(void *user_data)
     ui_home_do_start();
 }
 
+/* A one-button notice (the "Cannot Start" pattern): said instead of silence when a tap did nothing. */
+static void ui_home_notice(const char *title, const char *body)
+{
+    ui_confirm_params_t p = {
+        .title = title,
+        .body = body,
+        .confirm_label = "OK",
+        .confirm_color = UI_THEME_COLOR_CARD,
+        .on_confirm = NULL,
+        .user_data = NULL,
+    };
+    ui_confirm_show(&p);
+}
+
 static void ui_home_confirm_stop_yes_cb(void *user_data)
 {
-    /* user_data is what the dialog named (non-NULL: autotune). The decision is ui_page_home_stop_action() (host-tested): an all-zones autotune is ended
-     * through the engine's operator abort (the call behind the web Abort and the executor's own halt path), which also covers the relay phase where the
-     * executor is IDLE; nothing else is touched if the run the dialog named has ended meanwhile. */
-    switch (ui_page_home_stop_action(user_data != NULL, autotune_engine_allzones_active())) {
-    case UI_HOME_STOP_ABORT_AUTOTUNE: autotune_engine_abort_operator("stopped from the LCD"); break;
-    case UI_HOME_STOP_HALT_FIRING: ui_home_do_stop(); break;
-    default: break;
+    /* user_data is what the dialog named (non-NULL: autotune). The decision is ui_page_home_stop_action() (host-tested): the confirmed Stop is sent
+     * unless a re-read shows a DIFFERENT run is active or none is. Sent means profile_executor_halt(), for the autotune too, in every phase: in the
+     * executor phases it cuts the relays and asks the engine to end; in the relay phase (executor IDLE) it asks the engine to end as an operator Stop
+     * (the engine task ends the run through its exit funnel, relays off, within a tick). No second engine abort is made on top of it.
+     * Lock order: each call takes its own lock alone (executor, then engine inside halt) -- the LVGL task holds neither across them. */
+    uint8_t id = 0;
+    const bool active = profile_executor_get_active_id(&id);
+    switch (ui_page_home_stop_action(user_data != NULL, autotune_engine_allzones_active(), active, id == PROFILE_EXEC_AT_PROFILE_ID)) {
+    case UI_HOME_STOP_HALT: ui_home_do_stop(); break;
+    case UI_HOME_STOP_RUN_CHANGED: ui_home_notice("Run Changed", "The run changed. Nothing was stopped."); break;
+    default: ui_home_notice("Run Ended", "The run has ended. Nothing was stopped."); break;
     }
 }
 
@@ -315,13 +333,24 @@ static void ui_home_show_stop_confirm(void)
 static void ui_home_show_start_confirm_gated_cb(void *user_data)
 {
     (void)user_data;
-    if (autotune_engine_allzones_active()) return; /* an autotune began while the keypad was open: Start is never offered while it is active */
+    uint8_t id = 0;
+    if (autotune_engine_allzones_active() || profile_executor_get_active_id(&id)) {
+        /* a run began while the keypad was open: Start is never offered while one is active */
+        ui_home_notice("Run Active", "A run is active now. Nothing was started.");
+        return;
+    }
     ui_home_show_start_confirm();
 }
 
 static void ui_home_show_stop_confirm_gated_cb(void *user_data)
 {
     (void)user_data;
+    uint8_t id = 0;
+    if (!autotune_engine_allzones_active() && !profile_executor_get_active_id(&id)) {
+        /* the run ended while the keypad was open: no Stop dialog (a halt would dismiss a fault or a finished run that no dialog named) */
+        ui_home_notice("Run Ended", "The run has ended. Nothing was stopped.");
+        return;
+    }
     ui_home_show_stop_confirm();
 }
 

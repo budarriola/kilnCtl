@@ -74,10 +74,11 @@ void run_test_ui_e8_lcd_regressions(void)
             for (const char *p = h; *p;) {
                 const char *e = strchr(p, '\n'); size_t n = e ? (size_t)(e - p) : strlen(p);
                 char line[512]; if (n >= sizeof(line)) n = sizeof(line) - 1; memcpy(line, p, n); line[n] = 0;
-                if ((strstr(line, "autotune") || strstr(line, "AUTOTUNE") || strstr(line, "Autotune")) && !strstr(line, "autotune_engine")) stray++;
+                if ((strstr(line, "autotune") || strstr(line, "AUTOTUNE") || strstr(line, "Autotune")) && !strstr(line, "#include \"autotune_engine.h\"") &&
+                    !strstr(line, "ui_page_home_stop_offered(false, autotune_engine_allzones_active_unlocked())) {")) stray++;
                 p = e ? e + 1 : p + n;
             }
-            TEST_CHECK(stray == 0, "no autotune token in the Home refresh beyond the engine's all-zones read behind the Stop offer");
+            TEST_CHECK(stray == 0, "no autotune token in the Home refresh beyond the include and the one unlocked all-zones read behind the Stop offer");
             TEST_CHECK(strstr(h, "autotune_engine_allzones_active_unlocked()") != NULL && strstr(h, "autotune_engine_allzones_active()") == NULL,
                        "the Home refresh reads the all-zones flag without taking the engine lock");
             free(h);
@@ -93,14 +94,22 @@ void run_test_ui_e8_lcd_regressions(void)
             const char *els = gate ? strstr(gate, "} else {") : NULL;
             TEST_CHECK(gate != NULL && els != NULL, "the tap takes the Stop branch while an all-zones autotune is active, read without waiting for the engine lock");
             const char *yes = strstr(h, "static void ui_home_confirm_stop_yes_cb(void *user_data)");
-            const char *act = yes ? strstr(yes, "ui_page_home_stop_action(user_data != NULL, autotune_engine_allzones_active())") : NULL;
-            const char *ab = act ? strstr(act, "case UI_HOME_STOP_ABORT_AUTOTUNE: autotune_engine_abort_operator(") : NULL;
-            const char *hl = ab ? strstr(ab, "case UI_HOME_STOP_HALT_FIRING: ui_home_do_stop();") : NULL;
-            TEST_CHECK(act != NULL && ab != NULL && hl != NULL, "the confirmed Stop acts on what the dialog named: the engine's operator abort for an autotune (the web Abort call), the executor halt for a firing");
+            const char *act = yes ? strstr(yes, "ui_page_home_stop_action(user_data != NULL, autotune_engine_allzones_active(), active, id == PROFILE_EXEC_AT_PROFILE_ID)") : NULL;
+            const char *hl = act ? strstr(act, "case UI_HOME_STOP_HALT: ui_home_do_stop();") : NULL;
+            const char *chg = hl ? strstr(hl, "The run changed. Nothing was stopped.") : NULL;
+            const char *yes_end = yes ? strstr(yes, "static void ui_home_show_start_confirm(void)") : NULL;
+            TEST_CHECK(act != NULL && hl != NULL && chg != NULL && yes_end != NULL && chg < yes_end,
+                       "the confirmed Stop is the executor halt for an autotune and a firing alike, and a changed run is said, not silent");
+            TEST_CHECK(strstr(h, "autotune_engine_abort_operator(") == NULL, "no second operator abort of the engine on top of the halt");
+            const char *sg = strstr(h, "static void ui_home_show_stop_confirm_gated_cb(void *user_data)");
+            const char *sge = sg ? strstr(sg, "ui_home_show_stop_confirm();") : NULL;
+            TEST_CHECK(sg != NULL && sge != NULL && strstr(sg, "The run has ended. Nothing was stopped.") != NULL && strstr(sg, "The run has ended. Nothing was stopped.") < sge,
+                       "the PIN-gated Stop re-checks that a run is active and says so when it ended");
             const char *st = strstr(h, "static void ui_home_show_start_confirm_gated_cb(void *user_data)");
-            const char *ret = st ? strstr(st, "if (autotune_engine_allzones_active()) return;") : NULL;
+            const char *ret = st ? strstr(st, "if (autotune_engine_allzones_active() || profile_executor_get_active_id(&id)) {") : NULL;
             const char *shw = ret ? strstr(ret, "ui_home_show_start_confirm();") : NULL;
-            TEST_CHECK(ret != NULL && shw != NULL, "an autotune that began while the PIN keypad was open never gets a Start dialog");
+            TEST_CHECK(ret != NULL && shw != NULL && strstr(ret, "Nothing was started.") != NULL && strstr(ret, "Nothing was started.") < shw,
+                       "a run that began while the PIN keypad was open never gets a Start dialog and the operator is told");
             TEST_CHECK(strstr(h, ".user_data = at ? (void *)(uintptr_t)1u : NULL,") != NULL, "the Stop dialog carries what it named to the confirm");
             free(h);
         }

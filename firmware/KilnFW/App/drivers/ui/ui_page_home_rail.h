@@ -97,14 +97,15 @@ bool ui_page_home_rail_text_changed(const char *current, const char *next);
 bool ui_page_home_stop_offered(bool exec_active, bool allzones_active);
 
 typedef enum {
-    UI_HOME_STOP_NOTHING = 0,    /* what the dialog named is gone: nothing is stopped */
-    UI_HOME_STOP_HALT_FIRING,    /* profile_executor_halt() */
-    UI_HOME_STOP_ABORT_AUTOTUNE, /* autotune_engine_abort_operator(): ends the all-zones run in every phase, as the web Abort does */
+    UI_HOME_STOP_RUN_ENDED = 0, /* no run is active any more: nothing to stop (a halt would only dismiss a fault or a finished run the dialog did not name) */
+    UI_HOME_STOP_RUN_CHANGED,   /* positive evidence of a DIFFERENT run (an autotune dialog against a user firing, a firing dialog against an autotune) */
+    UI_HOME_STOP_HALT,          /* profile_executor_halt(): ends a firing and, for an all-zones autotune, asks the engine to end in every phase */
 } ui_home_stop_action_t;
 
-/* What a CONFIRMED Stop does. `dialog_autotune` is what the dialog named when it opened; `allzones_now` is read at the confirm. A stop only ever acts
- * on what the operator was asked about: an autotune dialog never halts a firing that started meanwhile, and a firing dialog never ends an autotune. */
-ui_home_stop_action_t ui_page_home_stop_action(bool dialog_autotune, bool allzones_now);
+/* What a CONFIRMED Stop does. `dialog_autotune` is what the dialog named when it opened; the rest is read at the confirm: `allzones_now` (engine, locked
+ * read), `exec_active_now` (executor RUNNING/PAUSED) and `exec_id_is_autotune` (that run's id is the autotune bring-up id). The stop is sent unless there is
+ * positive evidence that a different run is active or that no run is active at all. */
+ui_home_stop_action_t ui_page_home_stop_action(bool dialog_autotune, bool allzones_now, bool exec_active_now, bool exec_id_is_autotune);
 
 #ifdef __cplusplus
 }
