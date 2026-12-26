@@ -11574,9 +11574,9 @@ static void test_hold_membership_change_resets_fuzzy_prev_effective_ki(void)
 }
 
 /* G1QUICK-M4 round 7: the three integral reseeds read the PID duty (0.5), never the forced rail (1.0), while a probe is on. */
-static void test_g1_probe_reseeds_read_pid_duty(void)
+static void g1_probe_reseed_cases(int mode) /* 0 probe on, 1 the tick after the probe ended (heat block case), 2 no probe at all */
 {
-    TEST_SECTION("G1QUICK-M4: the membership-change reseed and both config-reload reseeds seed from pid_duty, not from the probe's forced duty");
+    const float want_duty = (mode == 2) ? 0.8f : 0.5f;
     bool want_relay_on = false;
     for (int site = 0; site < 3; site++) { /* 0 membership change, 1 gain reload, 2 plant-model reload */
         zone_runtime_t *z0 = NULL;
@@ -11585,9 +11585,10 @@ static void test_g1_probe_reseeds_read_pid_duty(void)
         s_exec.state = PROFILE_EXEC_RUNNING;
         s_exec.zones[1].faulted = true; /* the {0,2} system first */
         (void)pid_family_zone_tick(z0, 0, &z0->pid_cfg, true, 1.0f, 1000u, &want_relay_on);
-        z0->guard_state.g1_probe = true;
+        z0->guard_state.g1_probe = (mode == 0);
+        z0->duty_probe_forced = (mode != 2);
         z0->pid_duty = 0.5f;
-        z0->duty = 1.0f;
+        z0->duty = (mode == 2) ? 0.8f : 1.0f;
         if (site == 0) {
             s_exec.zones[1].faulted = false; /* zone 1 heals: the reseed is forced */
         } else {
@@ -11597,7 +11598,7 @@ static void test_g1_probe_reseeds_read_pid_duty(void)
             g_stub_model_k_dc[0] = 42.731f; g_stub_model_tau_s[0] = 255.6f; g_stub_model_dead_s[0] = 20.0f;
             z0->guard_state.g1_probe = false;
             (void)reload_zone_config(0); /* adopt the stored model first, so the reload under test changes only one thing */
-            z0->guard_state.g1_probe = true; z0->pid_duty = 0.5f; z0->duty = 1.0f;
+            z0->guard_state.g1_probe = (mode == 0); z0->duty_probe_forced = (mode != 2); z0->pid_duty = 0.5f; z0->duty = (mode == 2) ? 0.8f : 1.0f;
             if (site == 1) {
                 g_stub_pid_present = true;
                 g_stub_pid_gains[0] = 0.0f; g_stub_pid_gains[1] = 0.03f; g_stub_pid_gains[2] = 0.0f; /* differs from the zone's 0.02 */
@@ -11610,10 +11611,44 @@ static void test_g1_probe_reseeds_read_pid_duty(void)
             g_stub_model_k_dc[0] = 0.0f; g_stub_model_tau_s[0] = 0.0f; g_stub_model_dead_s[0] = 0.0f;
         }
         (void)pid_family_zone_tick(z0, 0, &z0->pid_cfg, true, 1.0f, 1000u, &want_relay_on);
-        TEST_CHECK_NEAR(z0->pid_duty, 0.5, 0.02, "the reseed reproduces the PID duty 0.5, not the forced 1.0");
+        TEST_CHECK_NEAR(z0->pid_duty, want_duty, 0.02, mode == 2 ? "no probe: the reseed still reproduces the real duty 0.8" : "the reseed reproduces the PID duty 0.5, not the forced 1.0");
         memset(z0, 0, sizeof(*z0));
         s_exec.zones[1].faulted = false;
     }
+}
+
+static void test_g1_probe_reseeds_read_pid_duty(void)
+{
+    TEST_SECTION("G1QUICK-M4: the membership-change reseed and both config-reload reseeds seed from pid_duty, not from the probe's forced duty");
+    g1_probe_reseed_cases(0);
+}
+
+static void test_g1_probe_reseeds_after_probe_end(void)
+{
+    TEST_SECTION("G1QUICK-M4 low 1: on the tick AFTER the probe ended (g1_probe false, duty still the forced 1.0) the three reseeds still read pid_duty");
+    g1_probe_reseed_cases(1);
+}
+
+static void test_probe_tick_marks_forced_duty(void)
+{
+    TEST_SECTION("G1QUICK-M4 low 1: the PID tick marks the tick whose duty a probe forced, and clears the mark on the next probe-free tick");
+    bool want_relay_on = false;
+    zone_runtime_t *z0 = NULL;
+    setup_membership_transition_zone0(&z0, 20.0f, 35.0f);
+    s_exec.state = PROFILE_EXEC_RUNNING;
+    z0->guard_state.g1_probe = true;
+    (void)pid_family_zone_tick(z0, 0, &z0->pid_cfg, true, 1.0f, 1000u, &want_relay_on);
+    TEST_CHECK(z0->duty_probe_forced, "a probe tick marks the forced duty");
+    z0->guard_state.g1_probe = false;
+    (void)pid_family_zone_tick(z0, 0, &z0->pid_cfg, true, 1.0f, 1000u, &want_relay_on);
+    TEST_CHECK(!z0->duty_probe_forced, "the next tick without a probe clears the mark");
+    memset(z0, 0, sizeof(*z0));
+}
+
+static void test_reseeds_without_probe_read_real_duty(void)
+{
+    TEST_SECTION("G1QUICK-M4 low 1: with no probe the three reseeds read the real duty, unchanged");
+    g1_probe_reseed_cases(2);
 }
 
 // ---------------------------------------------------------------------------
@@ -23374,6 +23409,9 @@ void run_test_profile_executor_prestart(void)
     test_pid_no_derivative_kick_after_sensor_outage();
     test_g1_probe_executor_side();
     test_g1_probe_reseeds_read_pid_duty();
+    test_g1_probe_reseeds_after_probe_end();
+    test_reseeds_without_probe_read_real_duty();
+    test_probe_tick_marks_forced_duty();
     test_feedforward_realistic_measured_matrix_zone1_row();
     test_feedforward_out_hold_excludes_climb_includes_coupling_correction();
     test_feedforward_out_hold_is_never_independently_clamped();

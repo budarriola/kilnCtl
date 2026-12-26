@@ -109,7 +109,7 @@ bool reload_zone_config(uint8_t zi)
         if (!mode_changed &&
             (z->control_mode == ZONE_CONTROL_MODE_PID || z->control_mode == ZONE_CONTROL_MODE_PID_FUZZY)) {
             if (z->actual_valid) {
-                seed_bumpless_with_ff(z, zi, z->guard_state.g1_probe ? z->pid_duty : z->duty);
+                seed_bumpless_with_ff(z, zi, exec_reseed_duty(z));
                 /* Reseeded off the BASE gains (u_desired's split assumes
                  * cfg.ki, not whatever cell the fuzzy layer last picked), so
                  * that's the "previous effective Ki" hazard-3's bump-transfer
@@ -149,7 +149,7 @@ bool reload_zone_config(uint8_t zi)
         if (!mode_changed &&
             (z->control_mode == ZONE_CONTROL_MODE_PID || z->control_mode == ZONE_CONTROL_MODE_PID_FUZZY)) {
             if (z->actual_valid) {
-                seed_bumpless_with_ff(z, zi, z->guard_state.g1_probe ? z->pid_duty : z->duty);
+                seed_bumpless_with_ff(z, zi, exec_reseed_duty(z));
                 z->fuzzy_prev_effective_ki = z->pid_cfg.ki; /* see the gain-reload path above */
             } else {
                 pid_reset(&z->pid_state); /* same reasoning as the gain path above */
