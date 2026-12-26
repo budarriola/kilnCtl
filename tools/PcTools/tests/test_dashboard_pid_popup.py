@@ -109,6 +109,7 @@ def test_pid_popup_text_and_dead_code_and_button():
     assert "zst.active" not in h
     # both zone-card builders (MAX31856 channel cards and the J7 rows) carry the button; one delegated listener opens the popup
     assert h.count("+ pidButtonHtml(zi) +") == 2
-    assert re.search(r"getElementById\('channels'\)\.addEventListener\('click'[\s\S]{0,200}openPidPopupOrLogin\(Number\(", h)
+    assert re.search(r"getElementById\('channels'\)\.addEventListener\('click', pidBtnClick\)", h)
+    assert re.search(r"function pidBtnClick\(e\) \{[\s\S]{0,300}openPidPopupOrLogin\(Number\(", h)
     css = re.search(r"\.pid-btn \{([^}]*)\}", h)
     assert css and "min-height: 44px" in css.group(1) and "min-width: 44px" in css.group(1)

@@ -1452,7 +1452,11 @@ function ctVerifyWire(hasCtWidget) {
 
   /* Current sweep: short, an immediate stop is useful, so no dialog (same as the dashboard run card). */
   document.getElementById('s7VerifyAbort').addEventListener('click', function () {
-    fetch('/api/zones/current_sweep/abort', { method: 'POST' }).then(function () {
+    fetch('/api/zones/current_sweep/abort', { method: 'POST' }).then(function (r) {
+      if (!r.ok) { window.kcAlert('The abort was NOT accepted (HTTP ' + r.status + '). Check the run state.'); }
+    }, function (err) {
+      if (!(window.kcIsAuthCancelled && window.kcIsAuthCancelled(err))) window.kcAlert('The abort was NOT sent (no answer from the board). Check the run state.');
+    }).then(function () {
       return fetchJsonOr('/api/zones/current_sweep/status', null).then(renderSweepStatus);
     });
   });

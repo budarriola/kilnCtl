@@ -4253,13 +4253,13 @@ document.getElementById('azStartBtn').addEventListener('click', function () {
    the abort goes out directly (a stop is never blocked by a broken dialog). */
 var AT_STOP_TEXT = 'Stop this autotune now? The heaters turn off, and everything measured so far is lost. It cannot be resumed.';
 var atAsking = false;
-/* Resolves true (OK), false (cancelled) or 'unavailable' (kcConfirm missing or throwing); atAsking is cleared in every case. */
+/* Resolves true (OK), false (cancelled) or 'unavailable' (kcConfirm missing, throwing or rejecting); atAsking is cleared in every case. */
 function atAskConfirm(text, opts) {
   atAsking = true;
   var p = null;
   try { p = typeof window.kcConfirm === 'function' ? window.kcConfirm(text, opts) : null; } catch (e) { p = null; }
   if (!p || typeof p.then !== 'function') { atAsking = false; return Promise.resolve('unavailable'); }
-  return p.then(function (ok) { atAsking = false; return !!ok; }, function () { atAsking = false; return false; });
+  return p.then(function (ok) { atAsking = false; return !!ok; }, function () { atAsking = false; return 'unavailable'; });
 }
 /* Text for a failed abort/discard: code 0 = no answer, -1 = sign-in cancelled (nothing sent, no second prompt). */
 function atAbortFailText(code, t, what) {

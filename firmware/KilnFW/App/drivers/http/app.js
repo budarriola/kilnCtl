@@ -2439,13 +2439,31 @@
 
   // L-1: POST a firing control and tell the operator when it did not go through.
   // AuthCancelled (declined sign-in) stays quiet; every other failure is shown.
+  // 60 s limit so a dropped Wi-Fi cannot leave the button disabled for good. The timer is stopped while the sign-in dialog of a 401 is
+  // open (__kcOnAuthPrompt) and re-armed for the retry after the login (__kcAuthSignal). A timeout is an unknown result: the request may
+  // have reached the board, so the message does not claim it was not sent.
+  var KC_EXEC_POST_MS = 60000;
   function kcExecPost(path, btn, what) {
-    return fetch(path, { method: 'POST' }).then(function (r) {
+    var ac = null, to = null, timedOut = false;
+    function stop() { if (to) clearTimeout(to); to = null; }
+    function arm() {
+      stop();
+      ac = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      to = setTimeout(function () { to = null; timedOut = true; if (ac) ac.abort(); }, KC_EXEC_POST_MS);
+      return ac ? ac.signal : undefined;
+    }
+    var init = { method: 'POST', __kcOnAuthPrompt: stop, __kcAuthSignal: arm };
+    var sig = arm();
+    if (sig) init.signal = sig;
+    return fetch(path, init).then(function (r) {
+      stop();
       btn.disabled = false;
       if (!r.ok) window.kcAlert(what + ' was NOT sent (HTTP ' + r.status + '). Check the board.');
     }).catch(function (err) {
+      stop();
       btn.disabled = false;
       if (window.kcIsAuthCancelled && window.kcIsAuthCancelled(err)) return;
+      if (timedOut) { window.kcAlert('No answer from the board. Check the run state.'); return; }
       window.kcAlert(what + ' was NOT sent (network error). Check the board.');
     });
   }

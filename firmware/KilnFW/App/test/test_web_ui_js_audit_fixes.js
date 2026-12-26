@@ -22,11 +22,11 @@ function slice(src, startMarker, endMarker) {
 
 (async () => {
   // L-1: kcExecPost reports failures
-  const execSrc = slice(APP, 'function kcExecPost(', 'var stopBarEl = null;');
+  const execSrc = slice(APP, 'var KC_EXEC_POST_MS', 'var stopBarEl = null;');
   function run(fetchImpl) {
     const alerts = [];
     const btn = { disabled: true };
-    const ctx = { fetch: fetchImpl, window: { kcAlert: (m) => alerts.push(m), kcIsAuthCancelled: (e) => !!(e && e.name === 'AuthCancelled') } };
+    const ctx = { fetch: fetchImpl, setTimeout, clearTimeout, AbortController, window: { kcAlert: (m) => alerts.push(m), kcIsAuthCancelled: (e) => !!(e && e.name === 'AuthCancelled') } };
     vm.createContext(ctx);
     vm.runInContext(execSrc + '\nthis.kcExecPost = kcExecPost;', ctx);
     return ctx.kcExecPost('/api/profile_exec/stop', btn, 'Stop').then(() => ({ alerts, btn }));

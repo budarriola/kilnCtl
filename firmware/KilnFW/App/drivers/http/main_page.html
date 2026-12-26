@@ -1260,6 +1260,14 @@ function channelsRebuildDeferred() {
   if (Date.now() - chDeferSince >= CH_DEFER_MAX_MS) { chDeferSince = 0; return false; }
   return true;
 }
+// pidBtnSet(true) on a press: the flag clears on release (document pointerup/pointercancel, wherever the pointer ends up) and in any case
+// 4 s after the press (one-shot timer), so a lost release event can never hold the rebuild off for longer than CH_DEFER_MAX_MS.
+var pidBtnTimer = null;
+function pidBtnSet(v) {
+  pidBtnDown = !!v;
+  if (pidBtnTimer) { clearTimeout(pidBtnTimer); pidBtnTimer = null; }
+  if (v) pidBtnTimer = setTimeout(function () { pidBtnTimer = null; pidBtnDown = false; }, CH_DEFER_MAX_MS);
+}
 function renderChannelsGuarded(data, st) {
   if (channelsRebuildDeferred()) { lastChannelsData = data; lastJ7St = st || null; return; }
   renderChannels(data, st);
@@ -5171,13 +5179,27 @@ function rcSweepTick() {
   return rcPollSweep();
 }
 // fetch with a hard time limit: rejects after ms so a request that never answers cannot leave rcBusy (and so Abort) disabled for good.
-function rcFetchTimeout(url, init, ms) {
+// The timer runs until `read` (default: none) has finished with the reply body, so a body that stalls is also bounded. While the sign-in
+// dialog that a 401 opens is up the timer is stopped (__kcOnAuthPrompt) and the retry after the login gets a fresh one (__kcAuthSignal),
+// so a slow login cannot drop an action the operator already confirmed.
+function rcFetchTimeout(url, init, ms, read) {
   return new Promise(function (resolve, reject) {
-    var ac = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    var ac = null, to = null, done = false;
     var o = {}; Object.keys(init || {}).forEach(function (k) { o[k] = init[k]; });
-    if (ac) o.signal = ac.signal;
-    var to = setTimeout(function () { if (ac) ac.abort(); reject(new Error('timeout')); }, ms);
-    fetch(url, o).then(function (r) { clearTimeout(to); resolve(r); }, function (e) { clearTimeout(to); reject(e); });
+    function stop() { if (to) clearTimeout(to); to = null; }
+    function arm() {
+      stop();
+      ac = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      to = setTimeout(function () { to = null; if (done) return; done = true; if (ac) ac.abort(); reject(new Error('timeout')); }, ms);
+      return ac ? ac.signal : undefined;
+    }
+    function fail(e) { stop(); if (done) return; done = true; reject(e); }
+    var sig = arm();
+    if (sig) o.signal = sig;
+    o.__kcOnAuthPrompt = stop; o.__kcAuthSignal = arm;
+    fetch(url, o).then(function (r) {
+      return read ? read(r) : r;
+    }).then(function (v) { stop(); if (done) return; done = true; resolve(v); }, fail);
   });
 }
 function rcPost(url, body, what, onOk) {
@@ -5185,16 +5207,17 @@ function rcPost(url, body, what, onOk) {
   var o = { method: 'POST' };
   if (body !== null) { o.headers = { 'Content-Type': 'application/x-www-form-urlencoded' }; o.body = body; }
   function done() { rcSeq++; rcBusy = false; pollAutotune(); rcPollSweep(); }
-  return rcFetchTimeout(url, o, 60000).then(function (r) {
-    return r.text().then(function (t) {
-      var j = null; try { j = JSON.parse(t); } catch (e) { j = null; }
-      if (r.ok) { rcMsg = onOk(j, t); rcNotice = ''; } else {
-        rcMsg = what + ' failed: ' + ((j && (j.error || j.message)) || String(t || ('HTTP ' + r.status)).slice(0, 160)) + (r.status === 409 && what === 'Accept' ? ' Nothing was written.' : '');
-      }
-      done();
-    });
+  return rcFetchTimeout(url, o, 60000, function (r) { return r.text().then(function (t) { return { r: r, t: t }; }); }).then(function (x) {
+    var r = x.r, t = x.t;
+    var j = null; try { j = JSON.parse(t); } catch (e) { j = null; }
+    if (r.ok) { rcMsg = onOk(j, t); rcNotice = ''; } else {
+      rcMsg = what + ' failed: ' + ((j && (j.error || j.message)) || String(t || ('HTTP ' + r.status)).slice(0, 160)) + (r.status === 409 && what === 'Accept' ? ' Nothing was written.' : '');
+    }
+    done();
   }).catch(function (err) {
-    rcMsg = (window.kcIsAuthCancelled && window.kcIsAuthCancelled(err)) ? 'Sign-in cancelled. Nothing was changed.' : what + ' failed: could not reach the board.';
+    rcMsg = (window.kcIsAuthCancelled && window.kcIsAuthCancelled(err)) ? 'Sign-in cancelled. Nothing was changed.'
+      : (err && err.message === 'timeout') ? 'No answer from the board. Check the run state.'
+      : what + ' failed: could not reach the board.';
     done();
   });
 }
@@ -5213,14 +5236,14 @@ var RC_AT_DISCARD_TEXT = 'Discard this autotune result? It cannot be recovered.'
 // rcAsking: one dialog at a time. A second click while a dialog is open must not queue a second dialog behind it; rcBusy stays free so
 // nothing else on the card is blocked while the operator thinks.
 var rcAsking = false;
-// Asks through kcConfirm. Resolves true (OK), false (cancelled), or 'unavailable' when kcConfirm is missing or throws (rcAsking is cleared
+// Asks through kcConfirm. Resolves true (OK), false (cancelled), or 'unavailable' when kcConfirm is missing, throws or rejects (rcAsking is cleared
 // in every case: a broken dialog must not leave the controls dead).
 function rcAskConfirm(text, opts) {
   rcAsking = true;
   var p = null;
   try { p = typeof window.kcConfirm === 'function' ? window.kcConfirm(text, opts) : null; } catch (e) { p = null; }
   if (!p || typeof p.then !== 'function') { rcAsking = false; return Promise.resolve('unavailable'); }
-  return p.then(function (ok) { rcAsking = false; return !!ok; }, function () { rcAsking = false; return false; });
+  return p.then(function (ok) { rcAsking = false; return !!ok; }, function () { rcAsking = false; return 'unavailable'; });
 }
 function runCardDiscard() {
   if (rcAsking || rcBusy) return Promise.resolve();
@@ -5248,7 +5271,7 @@ function runCardAbort() {
 var RC_SWEEP_ENDED = ['idle', 'done', 'aborted', 'failed'];
 function rcSweepAbort(u) {
   rcBusy = true; runCardRender();
-  return rcFetchTimeout('/api/zones/current_sweep/status', { headers: { 'X-Kiln-Background': '1' } }, 3000).then(function (r) {
+  return rcFetchTimeout('/api/zones/current_sweep/status', { headers: { 'X-Kiln-Background': '1' } }, 3000, function (r) {
     if (!r.ok) return false;
     return r.json().then(function (s) { return !!s && RC_SWEEP_ENDED.indexOf(s.state) >= 0; });
   }).catch(function () { return false; }).then(function (ended) {
@@ -6187,7 +6210,7 @@ function powerLineText(data) {
   var w = data.power_w;
   if (typeof w !== 'number' || !isFinite(w) || w < 0) return '';
   var r = Math.round(w);
-  return 'Power: ' + (r < 1000 ? r + ' W' : (w / 1000).toFixed(1) + ' kW');
+  return 'Power: ' + (r < 1000 ? r + ' W' : (w / 1000).toFixed(1) + ' kW') + ' (2 min average)';
 }
 function renderPowerLine(data) {
   var el = document.getElementById('powerLine');
@@ -6381,13 +6404,17 @@ window.addEventListener('kc-admin-role', function () { pollAutotune(); rcPollSwe
 setInterval(function () { if (!rcFastTimer) pollAutotune(); }, 10000); // matches AUTOTUNE_ENGINE_SAMPLE_PERIOD_S -- the trace can't move faster than that
 // WEBAT: while logged out, refresh the public view (names, aux relays, autotune notice) on the same 10 s beat; a signed-in session reads the admin bodies instead.
 setInterval(function () { if (window.kcSessionRole === 'none') loadPublicView(); }, 10000);
-document.getElementById('channels').addEventListener('click', function (e) {
+function pidBtnClick(e) {
   var b = e.target && e.target.closest ? e.target.closest('.pid-btn') : null;
-  pidBtnDown = false;
+  pidBtnSet(false);
   if (b) openPidPopupOrLogin(Number(b.getAttribute('data-zone')));
-});
-document.getElementById('channels').addEventListener('pointerdown', function (e) { pidBtnDown = !!(e.target && e.target.closest && e.target.closest('.pid-btn')); });
-['pointerup', 'pointercancel', 'pointerleave'].forEach(function (ev) { document.getElementById('channels').addEventListener(ev, function () { pidBtnDown = false; }); });
+}
+function pidBtnPointerDown(e) {
+  pidBtnSet(!!(e.target && e.target.closest && e.target.closest('.pid-btn')));
+}
+document.getElementById('channels').addEventListener('click', pidBtnClick);
+document.getElementById('channels').addEventListener('pointerdown', pidBtnPointerDown);
+['pointerup', 'pointercancel'].forEach(function (ev) { document.addEventListener(ev, function () { pidBtnSet(false); }); });
 document.getElementById('runAbortBtn').addEventListener('click', runCardAbort);
 document.getElementById('runAcceptBtn').addEventListener('click', runCardAccept);
 document.getElementById('runDiscardBtn').addEventListener('click', runCardDiscard);

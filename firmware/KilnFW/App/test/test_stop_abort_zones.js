@@ -23,7 +23,7 @@ const ctx = { window: {}, Promise, console, polls: 0, setTimeout, clearTimeout,
 vm.createContext(ctx);
 vm.runInContext('var atAsking = false; var AT_STOP_TEXT = "x"; var AT_ENDED_TEXT = "The run had already ended. Nothing was aborted.";', ctx);
 ['azErrorText', 'atAskConfirm', 'atAbortFailText', 'atConfirmedAbort'].forEach((n) => vm.runInContext(fn(n), ctx));
-const setConfirm = (m) => { ctx.window.kcConfirm = m === 'missing' ? undefined : m === 'throw' ? () => { throw new Error('x'); } : () => Promise.resolve(m === 'ok'); };
+const setConfirm = (m) => { ctx.window.kcConfirm = m === 'missing' ? undefined : m === 'throw' ? () => { throw new Error('x'); } : m === 'reject' ? () => Promise.reject(new Error('x')) : () => Promise.resolve(m === 'ok'); };
 ctx.window.kcIsAuthCancelled = (e) => !!e && e.name === 'AuthCancelled';
 async function go(ans, mode) {
   calls = []; answer = ans; setConfirm(mode || 'ok'); polls = 0;
@@ -50,6 +50,13 @@ async function go(ans, mode) {
   assert(calls.length === 1 && o.asking === false, 'L4: kcConfirm missing: the abort goes out and the flag clears');
   o = await go({ ok: true, text: 'ok' }, 'throw');
   assert(calls.length === 1 && o.asking === false, 'L4: kcConfirm throwing: the abort goes out and the flag clears');
+  o = await go({ ok: true, text: 'ok' }, 'reject');
+  assert(calls.length === 1 && o.asking === false, 'L6: kcConfirm rejecting counts as a broken dialog: the abort goes out and the flag clears');
+  { // Discard/Accept never go out on a broken dialog
+    const r = vm.runInContext('(function () { var out = []; atAskConfirm("x", {}).then(function (v) { out.push(v); }); return out; })()', ctx);
+    await new Promise((res) => setImmediate(res));
+    assert(r[0] === 'unavailable' && /ok === true/.test(Z.replace(/\r/g, '')), 'L6: a rejected dialog answers unavailable, and Discard needs an explicit true');
+  }
   o = await go({ ok: true, text: 'ok' }, 'cancel');
   assert(calls.length === 0 && o.asking === false, 'a cancelled dialog sends nothing');
   assert(!/fetch\('\/api\/autotune'\)/.test(fn('atConfirmedAbort')), 'no re-check GET before the abort');

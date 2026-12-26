@@ -307,12 +307,16 @@ const J = JSON.stringify;
   run('rcBusy = false');
   // M3: stop outcomes. The plain abort is posted straight after OK and reported from the board's reply; nothing may leave Abort disabled for good.
   {
-    const setConfirm = (mode) => { ctx.window.kcConfirm = mode === 'missing' ? undefined : mode === 'throw' ? () => { throw new Error('x'); } : () => Promise.resolve(mode === 'ok'); };
+    const setConfirm = (mode) => { ctx.window.kcConfirm = mode === 'missing' ? undefined : mode === 'throw' ? () => { throw new Error('x'); } : mode === 'reject' ? () => Promise.reject(new Error('x')) : () => Promise.resolve(mode === 'ok'); };
     const flush = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); };
     const settled = async (p) => { const ok = await Promise.race([p.then(() => true), (async () => { for (let i = 0; i < 60; i++) await Promise.resolve(); return false; })()]); if (!ok) assert(false, 'M3: a request that never answers never settled: Abort would stay disabled'); };
     const fire = () => { const fs2 = timerFns.slice(); timerFns = []; fs2.forEach((f) => f()); };
     const atAbort = async (answer, mode) => { reset(); setConfirm(mode || 'ok'); run('rcAtSeen = true; rcLastAt = {state:"stepping",zone:0}; runCardRender()'); answers = [answer]; const p = run('runCardAbort()'); await flush(); if (answer.hang) { fire(); } await settled(p); await flush(); };
     const idle = () => run('rcBusy') === false && run('rcAsking') === false && els.runAbortBtn.disabled === false;
+    await atAbort({ ok: true, text: 'ok' }, 'reject');
+    assert(calls.filter((c) => c.method === 'POST').length === 1 && calls[0].url === '/api/autotune/abort' && idle(), 'L6: kcConfirm rejecting counts as a broken dialog: the abort is sent and the card is usable');
+    reset(); setConfirm('reject'); run('rcLastAt = {state:"done",az_result:[]}; runCardRender()'); answers = [{ ok: true, text: 'ok' }]; await run('runCardDiscard()'); await flush();
+    assert(calls.length === 0 && run('rcAsking') === false, 'L6: a rejected dialog never discards a result');
     await atAbort({ ok: true, text: 'ok: no run active' });
     assert(/already ended/.test(run('rcMsg')) && calls.filter((c) => c.method === 'POST').length === 1 && idle(), 'M3: 200 "ok: no run active" reports the run ended after one plain POST');
     await atAbort({ ok: false, status: 500, text: '{"error":"boom"}' });
@@ -322,7 +326,7 @@ const J = JSON.stringify;
     await atAbort({ reject: new Error('net') });
     assert(/Abort failed: could not reach the board/.test(run('rcMsg')) && idle(), 'M3: a network reject is reported, Abort stays usable');
     await atAbort({ hang: true });
-    assert(/Abort failed: could not reach the board/.test(run('rcMsg')) && idle(), 'M3: no answer: the POST times out, Abort is enabled again');
+    assert(/^No answer from the board\. Check the run state\.$/.test(run('rcMsg')) && idle(), 'M3: no answer: the POST times out, Abort is enabled again, and the message says the result is unknown (L5)');
     await atAbort({ ok: true, text: 'ok' }, 'missing');
     assert(calls.length >= 1 && calls[0].method === 'POST' && idle(), 'L4: kcConfirm missing: the abort goes out directly and the flag clears');
     await atAbort({ ok: true, text: 'ok' }, 'throw');
