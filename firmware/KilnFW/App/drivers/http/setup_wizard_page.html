@@ -1450,6 +1450,7 @@ function ctVerifyWire(hasCtWidget) {
     });
   });
 
+  /* Current sweep: short, an immediate stop is useful, so no dialog (same as the dashboard run card). */
   document.getElementById('s7VerifyAbort').addEventListener('click', function () {
     fetch('/api/zones/current_sweep/abort', { method: 'POST' }).then(function () {
       return fetchJsonOr('/api/zones/current_sweep/status', null).then(renderSweepStatus);

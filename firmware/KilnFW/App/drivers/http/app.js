@@ -2097,6 +2097,7 @@
   var lastGoodMs = null; // Date.now() of the last successful heartbeat
   var heartbeatTimer = null;
   var bannerTickTimer = null;
+  var lastExecIsAutotune = false; // the polled /api/profile_exec run is the all-zones autotune (profile_name "autotune", a built-in the executor runs)
   var lastExecState = null; // 'idle' | 'running' | 'paused' | 'faulted' | 'done' | null (unknown)
 
   var bannerEl = null;
@@ -2479,7 +2480,11 @@
     btn.textContent = 'STOP FIRING';
     btn.setAttribute('hidden', '');
     btn.addEventListener('click', function () {
-      kcConfirm('Stop this firing now? This aborts the run in progress and cannot be resumed.').then(function (ok) {
+      var isAt = lastExecIsAutotune; // read at click time: the text must match the run being stopped
+      var stopMsg = isAt
+        ? 'Stop this autotune now? The heaters turn off, and everything measured so far is lost. It cannot be resumed.'
+        : 'Stop this firing now? This aborts the run in progress and cannot be resumed.';
+      kcConfirm(stopMsg, isAt ? { title: 'Stop autotune', okLabel: 'Stop autotune' } : undefined).then(function (ok) {
         if (!ok) return;
         btn.disabled = true;
         kcExecPost('/api/profile_exec/stop', btn, 'Stop');
@@ -2690,6 +2695,7 @@
         lastGoodMs = Date.now();
         hideBanner();
         lastExecState = st && st.state;
+        lastExecIsAutotune = !!(st && st.profile_name === 'autotune');
         setStopBarVisible(!!(lastExecState && (STOPPABLE_STATES[lastExecState] || ACK_STATES[lastExecState])));
         setPauseResumeState(lastExecState);
         setStopOrAckState(lastExecState);

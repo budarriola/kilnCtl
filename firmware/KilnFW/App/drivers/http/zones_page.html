@@ -3057,6 +3057,7 @@ document.getElementById('sweepStartBtn').addEventListener('click', function () {
     document.getElementById('sweepStatus').textContent = 'Could not reach the board: ' + String(err);
   });
 });
+/* Deliberately no dialog: the current sweep is short and an immediate stop is useful. */
 document.getElementById('sweepAbortBtn').addEventListener('click', function () {
   var st = document.getElementById('sweepStatus');
   fetch('/api/zones/current_sweep/abort', { method: 'POST' }).then(function (r) {
@@ -4246,19 +4247,45 @@ document.getElementById('azStartBtn').addEventListener('click', function () {
     .then(function (r) { return r.text().then(function (t) { if (r.ok) { azStartWarn = azStartWarning(t); window.kcRunStarted(azStartWarn, window.kcRunNav, 'autotune'); return; } azBtn.disabled = false; azStartWarn = ''; st.textContent = azErrorText(r.status, t, 'Start'); }); })
     .catch(function (err) { azBtn.disabled = false; if (window.kcIsAuthCancelled && window.kcIsAuthCancelled(err)) return; st.textContent = 'Start failed: could not reach the board.'; });
 });
+/* Stopping an autotune asks first (the themed kcConfirm modal). One dialog at a time: a second click while it is open does nothing.
+   After OK the run is re-read and the abort is posted only while it is still active (a plain abort with no run is harmless on the
+   board, but the dialog may have stood open while the run finished, and then there is nothing left to stop). */
+var AT_STOP_TEXT = 'Stop this autotune now? The heaters turn off, and everything measured so far is lost. It cannot be resumed.';
+var atAsking = false;
+function atRunActive(s) { return !!s && !!s.state && s.state !== 'idle' && s.state !== 'done' && s.state !== 'aborted'; }
+function atConfirmedAbort(onFail) {
+  if (atAsking) return Promise.resolve();
+  atAsking = true;
+  return window.kcConfirm(AT_STOP_TEXT, { title: 'Stop autotune', okLabel: 'Stop autotune' }).then(function (ok) {
+    atAsking = false;
+    if (!ok) return;
+    return fetch('/api/autotune').then(function (r) { return r.json(); }).catch(function () { return { state: 'running' }; }).then(function (s) {
+      if (!atRunActive(s)) { pollAutotune(); return; }
+      return fetch('/api/autotune/abort', { method: 'POST' })
+        .then(function (r) { if (!r.ok) return r.text().then(function (t) { onFail(r.status, t); }); pollAutotune(); })
+        .catch(function () { onFail(0, ''); });
+    });
+  }, function () { atAsking = false; });
+}
 document.getElementById('azAbortBtn').addEventListener('click', function () {
   var st = document.getElementById('azStatus');
-  fetch('/api/autotune/abort', { method: 'POST' })
-    .then(function (r) { if (!r.ok) return r.text().then(function (t) { st.textContent = azErrorText(r.status, t, 'Abort'); }); pollAutotune(); })
-    .catch(function () { st.textContent = 'Abort failed: could not reach the board.'; });
+  atConfirmedAbort(function (code, t) { st.textContent = code ? azErrorText(code, t, 'Abort') : 'Abort failed: could not reach the board.'; });
 });
 /* L6: with no run active the existing abort POST discards a finished all-zones result (no new route). */
 document.getElementById('azDiscardBtn').addEventListener('click', function () {
   var st = document.getElementById('azStatus');
+  if (atAsking) return;
+  atAsking = true;
+  window.kcConfirm('Discard this autotune result? It cannot be recovered.', { title: 'Discard result', okLabel: 'Discard' }).then(function (ok) {
+    atAsking = false;
+    if (ok) azDoDiscard(st);
+  }, function () { atAsking = false; });
+});
+function azDoDiscard(st) {
   fetch('/api/autotune/abort', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: 'dismiss=1' })
     .then(function (r) { if (!r.ok) return r.text().then(function (t) { st.textContent = azErrorText(r.status, t, 'Discard'); }); azAcceptMsg = 'Result discarded.'; pollAutotune(); })
     .catch(function () { st.textContent = 'Discard failed: could not reach the board.'; });
-});
+}
 document.getElementById('azAcceptBtn').addEventListener('click', function () {
   var st = document.getElementById('azStatus');
   azBusy = true; azRender();
@@ -5332,7 +5359,8 @@ document.getElementById('atStartBtn').addEventListener('click', function () {
 // host-tests the relay engine directly, and the route is shared with the
 // step test (no separate route existed to remove).
 document.getElementById('atAbortBtn').addEventListener('click', function () {
-  fetch('/api/autotune/abort', { method: 'POST' }).then(pollAutotune).catch(function () {});
+  var st = document.getElementById('atStatus');
+  atConfirmedAbort(function (code, t) { st.textContent = code ? azErrorText(code, t, 'Abort') : 'Abort failed: could not reach the board.'; });
 });
 document.getElementById('atAckUnsettled').addEventListener('change', function () {
   // Re-evaluate the FULL enable condition immediately on a checkbox toggle

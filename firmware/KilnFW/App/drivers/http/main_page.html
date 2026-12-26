@@ -5243,12 +5243,37 @@ function rcAcceptedText(j) {
 function runCardAccept() {
   return rcPost('/api/autotune/accept', '', 'Accept', function (j) { loadZones(); return rcAcceptedText(j); });
 }
-function runCardDiscard() { return rcPost('/api/autotune/abort', 'dismiss=1', 'Discard', function () { return 'Result discarded.'; }); }
-// Abort re-checks that the run is still active and posts only then (a click just after the run ended must not touch its result).
+// Confirmation texts shared by the Stop and Discard dialogs of an autotune (kcConfirm, never window.confirm).
+var RC_AT_STOP_TEXT = 'Stop this autotune now? The heaters turn off, and everything measured so far is lost. It cannot be resumed.';
+var RC_AT_DISCARD_TEXT = 'Discard this autotune result? It cannot be recovered.';
+// rcAsking: one dialog at a time. A second click while a dialog is open must not queue a second dialog behind it; rcBusy stays free so
+// nothing else on the card is blocked while the operator thinks.
+var rcAsking = false;
+function runCardDiscard() {
+  if (rcAsking || rcBusy) return Promise.resolve();
+  rcAsking = true;
+  return window.kcConfirm(RC_AT_DISCARD_TEXT, { title: 'Discard result', okLabel: 'Discard' }).then(function (ok) {
+    rcAsking = false;
+    if (!ok) return;
+    return rcPost('/api/autotune/abort', 'dismiss=1', 'Discard', function () { return 'Result discarded.'; });
+  }, function () { rcAsking = false; });
+}
+// Abort asks first (autotune only), then re-checks AFTER the answer that the run is still active and posts only then (a click just after
+// the run ended, or a dialog left open while it finished, must not touch its result). The current sweep is short and an immediate stop is
+// useful there, so it deliberately has NO dialog: Abort goes straight to the re-check.
 function runCardAbort() {
   var u = document.getElementById('runAbortBtn').getAttribute('data-url');
-  if (!u || rcBusy) return Promise.resolve();
+  if (!u || rcBusy || rcAsking) return Promise.resolve();
   var sweep = u.indexOf('current_sweep') >= 0;
+  if (sweep) return rcAbortRecheck(u, true);
+  rcAsking = true;
+  return window.kcConfirm(RC_AT_STOP_TEXT, { title: 'Stop autotune', okLabel: 'Stop autotune' }).then(function (ok) {
+    rcAsking = false;
+    if (!ok) return;
+    return rcAbortRecheck(u, false);
+  }, function () { rcAsking = false; });
+}
+function rcAbortRecheck(u, sweep) {
   rcBusy = true; runCardRender();
   return fetch(sweep ? '/api/zones/current_sweep/status' : '/api/autotune', { headers: { 'X-Kiln-Background': '1' } }).then(function (r) { return r.json(); }).then(function (s) {
     return sweep ? s && s.state === 'running' : rcAtActive(s);

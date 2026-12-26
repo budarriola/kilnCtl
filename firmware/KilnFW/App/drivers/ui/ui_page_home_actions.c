@@ -7,6 +7,7 @@
  * page's overall design history. */
 #include "persist_scratch.h" /* RAM-02: status structs from PSRAM, internal fallback */
 #include "ui_page_home_internal.h"
+#include "autotune_engine.h" /* autotune_engine_is_active(): the Stop dialog names an autotune run */
 #include "ui_lcd_lock.h"
 #include "readiness_gate.h" /* READINESS_GATE_MSG_CAP */
 #include "ui_page_edit_firing.h" /* owner request 2026-09-28 -- Edit-firing button */
@@ -279,10 +280,16 @@ static void ui_home_show_start_confirm(void)
 
 static void ui_home_show_stop_confirm(void)
 {
+    /* An all-zones autotune runs as an executor run (its bring-up profile), so this same Stop ends it. Name it in the dialog:
+     * autotune_engine_is_active() is the existing accessor (one short read of the engine state, nothing held across the call).
+     * Same two-line length as the firing text, so it fits the 400 px dialog. */
+    const bool at = autotune_engine_is_active();
     ui_confirm_params_t params = {
         .title = "Confirm Stop",
-        .body = "Stop this firing now? This aborts the run in progress -- it cannot "
-                "be resumed, and the load will not finish firing.",
+        .body = at ? "Stop this autotune now? The heaters turn off and everything measured so far "
+                     "is lost. It cannot be resumed."
+                   : "Stop this firing now? This aborts the run in progress -- it cannot "
+                     "be resumed, and the load will not finish firing.",
         .confirm_label = "Stop",
         .confirm_color = UI_THEME_ACCENT_5, /* stop-red, matches the fire button */
         .on_confirm = ui_home_confirm_stop_yes_cb,
