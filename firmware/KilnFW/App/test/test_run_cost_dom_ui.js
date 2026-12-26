@@ -16,6 +16,8 @@ const resp = (status, obj) => ({ ok: status >= 200 && status < 300, status, json
 const html = read('main_page.html');
 const m = html.match(/\/\/ -- Firing cost card \(COST d1\)[\s\S]*?(?=function pollExec)/);
 assert(!!m, 'the cost card script block is in main_page.html');
+// Owner 2026-12-25: the card sits below the zone cards (#channels) and above the clock footer.
+assert(html.indexOf('<div id="channels">') >= 0 && html.indexOf('<div id="channels">') < html.indexOf('<div id="costCard"') && html.indexOf('<div id="costCard"') < html.indexOf('<div id="wallClockFooter"'), 'the cost card is below the zone cards');
 assert(/<div id="costCard" class="card" hidden>/.test(html) && /href="\/settings\/rates"/.test(html), 'the card markup and the rates link are in the page');
 const app = read('app.js');
 const win = {};

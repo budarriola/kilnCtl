@@ -466,12 +466,6 @@
   <div class="progress-track"><div id="progressFill" class="progress-fill"></div></div>
   <div class="progress-label"><span id="progressElapsed"></span><span id="progressRemaining"></span></div>
 </div>
-<div id="costCard" class="card" hidden>
-  <b>Firing cost</b>
-  <div id="costLines"></div>
-  <div id="costNote" class="cost-note" hidden></div>
-  <a id="costRatesLink" href="/settings/rates" hidden>Set electricity rates</a>
-</div>
 <div id="runPicker">
   <label for="profileSelect">Firing profile</label>
   <select id="profileSelect"></select>
@@ -522,6 +516,13 @@
 <p id="loggedOutLine" class="hint" hidden>You are logged out. Log in to change settings or control the firing. <a href="/login">Log in</a></p>
 <p id="publicAutotuneNote" class="hint" hidden>An autotune run is in progress. Log in to see its details.</p>
 <div id="channels"><p class="empty">Loading…</p></div>
+<!-- Owner 2026-12-25: the firing cost card sits below the zone cards. -->
+<div id="costCard" class="card" hidden>
+  <b>Firing cost</b>
+  <div id="costLines"></div>
+  <div id="costNote" class="cost-note" hidden></div>
+  <a id="costRatesLink" href="/settings/rates" hidden>Set electricity rates</a>
+</div>
 <!-- FD-04: wall-clock footer from /api/status time_synced/time_now_epoch (SNTP, display only). -->
 <div id="wallClockFooter" class="empty" style="margin-top:1em;font-size:0.85em"></div>
 
