@@ -314,7 +314,8 @@ typedef struct {
  * the bottom zone and a lid slab on the top), advanced by one backward-Euler step per sim_kiln_step with conductances frozen at the start of the step (the same scheme as the Python
  * replay). Node order: H0 H1 H2, M0 M1 M2, side wall z=0..2, floor, lid. The zone plant configs only carry the tube sensor, the heater power and the ambient. */
 #define SIM_OK4_NW 8
-#define SIM_OK4_N (6 + 5 * SIM_OK4_NW)
+#define SIM_OK4_SLOW (6 + 5 * SIM_OK4_NW) /* first of the three optional slow-store nodes (ownerkiln3): isolated and inert while slow_j_per_k is 0, so every older plant is unchanged */
+#define SIM_OK4_N (SIM_OK4_SLOW + 3)
 typedef struct {
     bool on;
     double mass_j_per_k;       /* internal mass M at 600 C (shelves, posts, ware) */
@@ -327,6 +328,8 @@ typedef struct {
     double xgrow;              /* growth of both extra losses above 600 C relative to their law (1 = as run) */
     double wall_rho_mult;      /* ownerkiln2 only: multiplier on the brick density of the wall slabs (0 or 1 = none, the plant of every other generation) */
     double xg950;              /* ownerkiln2 only: a further factor on that growth above 950 C (0 or 1 = none, the plant of every other generation) */
+    double slow_j_per_k;       /* ownerkiln3 only: a slow heat store per zone (this capacity x the zone's mass share) linked to the internal mass node with the time constant slow_tau_s; 0 = none (every older plant) */
+    double slow_tau_s;
     double hiloss;             /* brick conductivity growth above 600 C scaled by this */
     double wall_m;             /* brick thickness (side, floor, lid) */
     double floor_k_mult, lid_k_mult;

@@ -1,0 +1,17 @@
+C:\wt\refit3_yk6mpx\docs\sim\data\ownerkiln\refit3\eval3.py:53: RuntimeWarning: invalid value encountered in scalar divide
+  m = (tt >= t1 - w) & (tt < t1); c = np.polyfit(tt[m], d[m], 1); return c[0] * 7200.0 / d[m].mean() * 100.0
+ownerkiln2 nominal (the old plant)
+segment                                              bot rms/mean/max | mid rms/mean/max | top rms/mean/max
+climb to hold (fit, 0-32400 s excl. held-out piece)    4.8/ +1.7/ 11.3 |   3.7/ -1.6/  8.6 |   4.0/ +0.8/  8.7
+hold (32400 s to stop)                                 1.5/ -0.6/  3.5 |   3.0/ -0.2/  7.1 |   1.2/ -0.4/  6.9
+cooldown fitted (>=500 C)                             61.6/+54.9/ 96.0 |  44.8/+39.1/ 71.9 |  50.2/+44.7/ 76.1
+HELD-OUT cooldown (<500 C)                           111.3/+111.1/116.5 |  85.3/+85.1/ 90.4 |  85.9/+85.8/ 89.2
+HELD-OUT climb piece 22000-28000 s                     8.8/ +8.1/ 13.5 |   6.5/ +4.8/ 11.2 |   7.3/ +5.9/ 11.7
+all bins                                              48.6/+25.1/116.5 |  36.9/+17.7/ 90.4 |  38.0/+19.5/ 89.2
+plant closed-loop hold at 948.5 C, duty per zone (bottom / mid / top) in 1 h blocks from hold start, and mid last-60-min trend %/2h
+  32400 s duty [0.964 0.144 0.924]  trend mid -465.3
+  36000 s duty [0.998 0.005 0.969]  trend mid -943.9
+  39600 s duty [0.999 0.    0.97 ]  trend mid  +nan
+  43200 s duty [0.999 0.    0.97 ]  trend mid  +nan
+  46800 s duty [0.999 0.    0.97 ]  trend mid  +nan
+  50400 s duty [0.999 0.    0.97 ]  trend mid  +nan

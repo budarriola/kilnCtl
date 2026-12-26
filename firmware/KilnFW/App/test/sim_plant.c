@@ -546,6 +546,12 @@ static void ok4_step(sim_kiln_state_t *st, const sim_kiln_cfg_t *cfg, const doub
         const double mz = o->mass_j_per_k * o->mass_share[z];
         C[3 + z] = fmax(mz, 1.0) * ok4_interp(k_ok4_cp_t, k_ok4_fcp_v, 7, T[3 + z]) / ok4_interp(k_ok4_cp_t, k_ok4_fcp_v, 7, 600.0);
     }
+    for (int z = 0; z < 3; z++) { /* the optional slow store (ownerkiln3); with slow_j_per_k 0 the node is isolated and keeps its temperature */
+        const int iS = SIM_OK4_SLOW + z;
+        const double cz = o->slow_j_per_k * o->mass_share[z];
+        C[iS] = cz > 0.0 ? cz : 1.0;
+        if (cz > 0.0 && o->slow_tau_s > 0.0) OK4_LINK(3 + z, iS, cz / o->slow_tau_s);
+    }
     for (int s = 0; s < 5; s++) {
         const int h = sl[s].z, i0 = sl[s].base;
         const double km = sl[s].kmul;

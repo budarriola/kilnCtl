@@ -1,0 +1,15 @@
+ownerkiln3 fit WITHOUT the held-out parts
+segment                                              bot rms/mean/max | mid rms/mean/max | top rms/mean/max
+climb to hold (fit, 0-32400 s excl. held-out piece)    3.9/ -0.4/  8.2 |   2.3/ -1.8/  4.9 |   3.7/ +1.0/  7.0
+hold (32400 s to stop)                                 1.6/ -0.6/  4.3 |   1.5/ +0.7/  4.2 |   1.0/ -0.3/  5.5
+cooldown fitted (>=500 C)                              3.9/ +0.8/  8.2 |   3.7/ -1.2/  9.2 |   5.1/ +2.0/ 13.5
+HELD-OUT cooldown (<500 C)                             3.8/ +3.8/  4.4 |  15.3/-15.1/ 18.4 |  14.4/-13.7/ 19.9
+HELD-OUT climb piece 22000-28000 s                     2.2/ -2.1/  3.4 |   3.8/ -3.4/  5.8 |   3.2/ -2.6/  5.6
+all bins                                               3.3/ +0.2/  8.2 |   6.3/ -3.1/ 18.4 |   6.3/ -1.7/ 19.9
+plant closed-loop hold at 948.5 C, duty per zone (bottom / mid / top) in 1 h blocks from hold start, and mid last-60-min trend %/2h
+  32400 s duty [0.883 0.232 0.878]  trend mid  -9.9
+  36000 s duty [0.88  0.223 0.884]  trend mid  -1.4
+  39600 s duty [0.88  0.223 0.884]  trend mid  -0.1
+  43200 s duty [0.88  0.222 0.884]  trend mid  -0.0
+  46800 s duty [0.88  0.222 0.884]  trend mid  -0.0
+  50400 s duty [0.88  0.222 0.884]  trend mid  +nan

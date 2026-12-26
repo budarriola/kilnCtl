@@ -1,0 +1,64 @@
+{
+ "names": [
+  "M",
+  "msb",
+  "hx",
+  "Fx",
+  "beta0",
+  "mdot",
+  "ar2",
+  "tube_rho",
+  "xgrow",
+  "hi",
+  "L",
+  "rho_s",
+  "floor_k",
+  "lid_k",
+  "cface",
+  "cs",
+  "taus"
+ ],
+ "values": [
+  43058.426320419516,
+  0.31251829308538936,
+  160.0408018960009,
+  0.0,
+  1.0,
+  2.664278248371673,
+  0.004501646945051131,
+  3618.329662392318,
+  0.2295312699489643,
+  4.51236900335452,
+  0.06745224252707172,
+  0.005000000000000002,
+  0.4265111385643463,
+  3.343452269502676,
+  17616.58725332152,
+  9928.007154755976,
+  793.2998011377061
+ ],
+ "pins": {
+  "off1": -1.073,
+  "off2": 1.757,
+  "kscale": 1.0,
+  "gleak": 0.0
+ },
+ "Ta": 23.2,
+ "current": {
+  "i0": [
+   14.884,
+   14.634,
+   13.546
+  ],
+  "slope": [
+   0.000302,
+   0.000494,
+   0.000238
+  ]
+ },
+ "rms_all": 5.493371300669881,
+ "rms_weighted_objective": 3.2975083371331904,
+ "note": "fit excluding the held-out climb piece 22000-28000 s and the cooldown below 500 C",
+ "power_note": "I(T) = i0 - slope x T per zone from the zone_amps of the run; 240 V assumed",
+ "sources": "refit2 data30 of the run folder (readings.csv, snapshot_start.json), see sources.sha256"
+}
