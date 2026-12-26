@@ -11713,7 +11713,8 @@ static void test_hold_membership_change_resets_fuzzy_prev_effective_ki(void)
 }
 
 /* G1QUICK-M4 round 7: the three integral reseeds read the PID duty (0.5), never the forced rail (1.0), while a probe is on. */
-static void g1_probe_reseed_cases(int mode) /* 0 probe on, 1 the tick after the probe ended (heat block case), 2 no probe at all */
+/* mode: 0 probe on, 1 the tick after the probe ended (heat block case), 2 no probe at all */
+static void g1_probe_reseed_cases(int mode)
 {
     const float want_duty = (mode == 2) ? 0.8f : 0.5f;
     bool want_relay_on = false;
