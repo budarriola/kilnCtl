@@ -2792,6 +2792,7 @@ static void g4c_setup(thermal_guard_state_t *gs, int zones, bool sensor, thermal
     s_exec.target_c = 1200.0f;
     memset(&s_exec.j7w, 0, sizeof(s_exec.j7w)); /* no safety thermocouple unless a test feeds one */
     memset(g_stub_zone_is_on_off, 0, sizeof(g_stub_zone_is_on_off));
+    memset(g_stub_thermo_mask, 0, sizeof(g_stub_thermo_mask));
     for (uint8_t zi = 0; zi < 3; zi++) s_exec.zones[zi].monitor_only = false;
     for (int gz = 0; gz < MAX31856_CHANNEL_COUNT; gz++) s_exec.g4_oncur_age_s[gz] = sensor ? 0.0f : EXEC_G4_ONCUR_NONE;
     memset(gs, 0, sizeof(*gs));
@@ -2865,7 +2866,10 @@ static void test_g4climb_executor(void)
     g4c_setup(&gs, 1, false, THERMAL_GUARD_TRIP_DRIFT); j7w_feed(1198.0f, 0.0f, 300);
     G4C_FAULT(false, "one zone, a usable J7 within the band of the target (the zone thermocouple slides low): a fault");
     g4c_setup(&gs, 3, false, THERMAL_GUARD_TRIP_DRIFT); j7w_feed(1198.0f, 0.0f, 300);
-    G4C_FAULT(false, "three zones, a usable J7 within the band of the target: a fault");
+    G4C_ENDS(false, "three zones, a usable separate J7 within the band of the target: not asked on a multi-zone kiln, finished short (accepted cost: a sliding zone thermocouple there ends finished short)");
+    g4c_setup(&gs, 3, false, THERMAL_GUARD_TRIP_DRIFT); j7w_feed(1198.0f, 0.0f, 300); g_stub_thermo_mask[1] = THERMO_MASK_SAFETY_TC; g_stub_thermo_mask[0] = 0x01u; g_stub_thermo_mask[2] = 0x04u;
+    G4C_ENDS(false, "three zones, J7 is zone 1's own thermocouple and healthy at the target, zone 0 is the weak one: finished short");
+    memset(g_stub_thermo_mask, 0, sizeof(g_stub_thermo_mask));
     g4c_setup(&gs, 1, false, THERMAL_GUARD_TRIP_DRIFT); j7w_feed(940.0f, 0.0f, 300);
     G4C_FAULT(false, "one zone, a usable J7 70 C under the zone reading (the two do not agree within 35 C): a fault");
     g4c_setup(&gs, 3, false, THERMAL_GUARD_TRIP_DRIFT); j7w_feed(940.0f, 0.0f, 300);

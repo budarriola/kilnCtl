@@ -322,7 +322,21 @@ size_t ui_page_home_pause_reason_text(const char *reason, char *out, size_t out_
     return strlen(out);
 }
 
-size_t ui_page_home_finish_short_text(bool state_done, bool finish_short, char *out, size_t out_cap)
+bool ui_page_home_release_reason_is_early_end(uint8_t reason)
+{
+    return reason == 4u || reason == 5u || reason == 6u;
+}
+
+ui_home_notice_t ui_page_home_notice_pick(bool trip_strip_shown, bool standing_diverged, bool pause_text, bool finish_short_text)
+{
+    if (trip_strip_shown) return UI_HOME_NOTICE_HIDDEN_BY_TRIP;
+    if (standing_diverged) return UI_HOME_NOTICE_DIVERGED;
+    if (pause_text) return UI_HOME_NOTICE_PAUSE;
+    if (finish_short_text) return UI_HOME_NOTICE_FINISH_SHORT;
+    return UI_HOME_NOTICE_LAG;
+}
+
+size_t ui_page_home_finish_short_text(bool state_done, bool finish_short, bool early_end, char *out, size_t out_cap)
 {
     if (out == NULL || out_cap == 0) {
         return 0;
@@ -331,7 +345,7 @@ size_t ui_page_home_finish_short_text(bool state_done, bool finish_short, char *
     if (!state_done || !finish_short) {
         return 0;
     }
-    snprintf(out, out_cap, "Finished short, heat is off. Check elements, thermocouples");
+    snprintf(out, out_cap, early_end ? "Finished short, heat is off. Check elements, thermocouples" : "Target not reached, see web page");
     return strlen(out);
 }
 

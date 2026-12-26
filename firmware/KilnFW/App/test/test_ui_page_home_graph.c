@@ -514,15 +514,27 @@ void run_test_ui_page_home_graph(void)
                    "fallback path ignores any_zone_sustained entirely (older board never sets it)");
     }
 
-    TEST_SECTION("ui_page_home_graph: finish_short_text");
+    TEST_SECTION("ui_page_home_graph: finish_short_text and notice choice");
     {
         char b[96];
-        TEST_CHECK(ui_page_home_finish_short_text(true, true, b, sizeof(b)) > 0 && strstr(b, "Finished short") != NULL && strstr(b, "heat is off") != NULL && strlen(b) <= 60, "DONE and finish_short: the short notice, at most 60 chars");
-        TEST_CHECK(ui_page_home_finish_short_text(true, false, b, sizeof(b)) == 0 && b[0] == '\0', "DONE without finish_short: nothing");
-        TEST_CHECK(ui_page_home_finish_short_text(false, true, b, sizeof(b)) == 0, "a run that is not DONE (finish_short only set when it ended): nothing");
-        TEST_CHECK(ui_page_home_finish_short_text(true, true, NULL, 0) == 0, "no buffer: nothing");
-        (void)ui_page_home_finish_short_text(true, true, b, sizeof(b));
+        TEST_CHECK(ui_page_home_finish_short_text(true, true, true, b, sizeof(b)) > 0 && strstr(b, "Finished short") != NULL && strstr(b, "heat is off") != NULL && strlen(b) <= 60, "DONE, finish_short, early end: the finished-short line, at most 60 chars");
+        TEST_CHECK(ui_page_home_finish_short_text(true, true, false, b, sizeof(b)) > 0 && strstr(b, "Target not reached") != NULL && strstr(b, "heat is off") == NULL, "DONE, finish_short, whole program ran (target missed): the target-not-reached line");
+        TEST_CHECK(ui_page_home_finish_short_text(true, false, true, b, sizeof(b)) == 0 && b[0] == '\0', "DONE without finish_short: nothing");
+        TEST_CHECK(ui_page_home_finish_short_text(false, true, true, b, sizeof(b)) == 0, "the next run started (state not DONE; the flag is cleared at run start): nothing");
+        TEST_CHECK(ui_page_home_finish_short_text(true, true, true, NULL, 0) == 0, "no buffer: nothing");
+        (void)ui_page_home_finish_short_text(true, true, true, b, sizeof(b));
         TEST_CHECK(strstr(b, "autotune") == NULL, "the text carries no autotune word");
+        TEST_CHECK(ui_page_home_release_reason_is_early_end(4) && ui_page_home_release_reason_is_early_end(5) && ui_page_home_release_reason_is_early_end(6) &&
+                       !ui_page_home_release_reason_is_early_end(0) && !ui_page_home_release_reason_is_early_end(1) && !ui_page_home_release_reason_is_early_end(2) && !ui_page_home_release_reason_is_early_end(3),
+                   "early ends are the drift, J7 and plateau release reasons only");
+        TEST_CHECK(ui_page_home_notice_pick(true, true, true, true) == UI_HOME_NOTICE_HIDDEN_BY_TRIP, "a live trip strip hides every notice");
+        TEST_CHECK(ui_page_home_notice_pick(false, true, true, true) == UI_HOME_NOTICE_DIVERGED, "config mismatch beats pause and finished short");
+        TEST_CHECK(ui_page_home_notice_pick(false, false, true, true) == UI_HOME_NOTICE_PAUSE, "pause beats finished short");
+        TEST_CHECK(ui_page_home_notice_pick(false, false, false, true) == UI_HOME_NOTICE_FINISH_SHORT, "finished short shows when nothing outranks it");
+        TEST_CHECK(ui_page_home_notice_pick(false, false, false, false) == UI_HOME_NOTICE_LAG, "otherwise the lag notice logic decides");
+        /* next start: the text is empty once the state leaves DONE, so the pick falls back */
+        const bool at_start = ui_page_home_finish_short_text(false, true, true, b, sizeof(b)) > 0;
+        TEST_CHECK(ui_page_home_notice_pick(false, false, false, at_start) == UI_HOME_NOTICE_LAG, "after the next start the finished-short line is gone");
     }
 
     TEST_SECTION("ui_page_home_graph: pause_reason_text");

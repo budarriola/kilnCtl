@@ -354,10 +354,18 @@ bool ui_page_home_lag_notice_active(bool have_rich_zone_data, bool any_zone_sust
  * main page (main_page.html pauseReasonText) mirrors the same wording. */
 size_t ui_page_home_pause_reason_text(const char *reason, char *out, size_t out_cap);
 
-/* G4CLIMB fix round: the home page notice strip's line for a firing that ended early as FINISHED SHORT (any reason: weak zone, drift end, one-zone J7 end, plateau end). Shown for state DONE with the
- * status finish_short flag only, so it stays until the next run starts (the flag is cleared then). Writes into out and returns the length; 0 (out empty) when it does not apply. At most ~58 chars, no scrolling.
- * Same words as the web notices ("finished short", "Heat is off", "Check the elements"). */
-size_t ui_page_home_finish_short_text(bool state_done, bool finish_short, char *out, size_t out_cap);
+/* G4CLIMB fix round: the home page notice strip's line for a DONE run with the status finish_short flag (cleared at the next run start, so the line goes with it). Two meanings:
+ *  - early_end true (the run ended early: the release reason is a drift end, a J7 end or a plateau end): "Finished short, heat is off. Check elements, thermocouples".
+ *  - early_end false (the whole program ran but a zone missed its target by more than its band, arrival gate shortfall): "Target not reached, see web page".
+ * Writes into out and returns the length; 0 (out empty) when state_done or finish_short is false. At most ~58 chars, no scrolling. Same words as the web notices. */
+size_t ui_page_home_finish_short_text(bool state_done, bool finish_short, bool early_end, char *out, size_t out_cap);
+
+/* The release reasons (profile_executor_weak_release.h) that end a run early: WZR_DRIFT_END 4, WZR_J7_END 5, WZR_PLATEAU_END 6. */
+bool ui_page_home_release_reason_is_early_end(uint8_t reason);
+
+/* Which message the home notice strip shows this tick (one message, no scrolling). A live trip strip hides it; then the config mismatch, the pause reason, the finished-short line; else the lag notice logic. */
+typedef enum { UI_HOME_NOTICE_LAG = 0, UI_HOME_NOTICE_HIDDEN_BY_TRIP, UI_HOME_NOTICE_DIVERGED, UI_HOME_NOTICE_PAUSE, UI_HOME_NOTICE_FINISH_SHORT } ui_home_notice_t;
+ui_home_notice_t ui_page_home_notice_pick(bool trip_strip_shown, bool standing_diverged, bool pause_text, bool finish_short_text);
 
 /* Extracts the set bits of a ramp_lock_lagging_mask (profile_exec_status_t's
  * uint8_t bitmask, one bit per zone index) into out_indices, lowest zone

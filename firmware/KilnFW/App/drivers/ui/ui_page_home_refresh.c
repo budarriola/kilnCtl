@@ -486,7 +486,23 @@ void ui_home_refresh_cb(lv_timer_t *timer)
 
         /* No recapture poll here -- see this file's header comment. It runs
          * on safety_poll_task now. */
-        if (standing_diverged) {
+        char pause_buf[96];
+        char fs_buf[64];
+        const bool pause_text = ui_page_home_pause_reason_text(st->pause_reason, pause_buf, sizeof(pause_buf)) > 0;
+        /* A DONE run with the finish_short flag: an early end (drift, J7 or plateau end) or only a missed target (the whole program ran). The release record is read only then (it takes the executor lock). */
+        bool fs_text = false;
+        if (st->state == PROFILE_EXEC_DONE && st->finish_short) {
+            profile_exec_weak_release_t wr;
+            profile_executor_get_weak_release(&wr);
+            fs_text = ui_page_home_finish_short_text(true, true, ui_page_home_release_reason_is_early_end(wr.reason), fs_buf, sizeof(fs_buf)) > 0;
+        }
+        const ui_home_notice_t pick = ui_page_home_notice_pick(s_ui_home_trip_strip != NULL && !lv_obj_has_flag(s_ui_home_trip_strip, LV_OBJ_FLAG_HIDDEN), standing_diverged, pause_text, fs_text);
+        if (pick == UI_HOME_NOTICE_HIDDEN_BY_TRIP) {
+            lv_obj_add_flag(s_ui_home_lag_notice, LV_OBJ_FLAG_HIDDEN);
+            s_ui_home_lag_notice_ticks = ui_page_home_lag_notice_tick(st->ramp_lock_held, s_ui_home_lag_notice_ticks);
+            goto lag_notice_done;
+        }
+        if (pick == UI_HOME_NOTICE_DIVERGED) {
             /* The strip is one fixed-height line (~55-65 chars, LV_LABEL_LONG_DOT ellipsizes the tail,
              * never scrolls). config_divergence_lcd_notice() leads with the short ARMED action when
              * that hint applies (REVIEW_ZPRECFX6 LOW-B); the full text stays on web/readiness. */
@@ -500,25 +516,20 @@ void ui_home_refresh_cb(lv_timer_t *timer)
 
         /* pause_reason (executor-initiated pause, or Pico-reboot heat withhold while RUNNING): shown in this
          * same strip so a cold firing explains itself. Below the config-mismatch message, above the lag notice. */
-        {
-            char pause_buf[96];
-            if (ui_page_home_pause_reason_text(st->pause_reason, pause_buf, sizeof(pause_buf)) > 0) {
-                ui_label_set_text_if_changed_dots(s_ui_home_lag_notice, pause_buf);
-                lv_obj_remove_flag(s_ui_home_lag_notice, LV_OBJ_FLAG_HIDDEN);
-                s_ui_home_lag_notice_ticks = ui_page_home_lag_notice_tick(st->ramp_lock_held, s_ui_home_lag_notice_ticks);
-                goto lag_notice_done;
-            }
+        if (pick == UI_HOME_NOTICE_PAUSE) {
+            ui_label_set_text_if_changed_dots(s_ui_home_lag_notice, pause_buf);
+            lv_obj_remove_flag(s_ui_home_lag_notice, LV_OBJ_FLAG_HIDDEN);
+            s_ui_home_lag_notice_ticks = ui_page_home_lag_notice_tick(st->ramp_lock_held, s_ui_home_lag_notice_ticks);
+            goto lag_notice_done;
         }
 
-        /* G4CLIMB fix round: a firing that ended early as finished short (any reason) says so here until the next run starts (the status flag is cleared at run start). Below the pause reason, above the lag notice. */
-        {
-            char fs_buf[64];
-            if (ui_page_home_finish_short_text(st->state == PROFILE_EXEC_DONE, st->finish_short, fs_buf, sizeof(fs_buf)) > 0) {
-                ui_label_set_text_if_changed_dots(s_ui_home_lag_notice, fs_buf);
-                lv_obj_remove_flag(s_ui_home_lag_notice, LV_OBJ_FLAG_HIDDEN);
-                s_ui_home_lag_notice_ticks = ui_page_home_lag_notice_tick(st->ramp_lock_held, s_ui_home_lag_notice_ticks);
-                goto lag_notice_done;
-            }
+        /* G4CLIMB fix round: a DONE run with the finish_short flag says so here until the next run starts (the flag is cleared at run start): "Finished short, heat is off..." for an early end,
+         * "Target not reached, see web page" when the whole program ran but a zone missed its target by more than its band. Below the pause reason, above the lag notice. */
+        if (pick == UI_HOME_NOTICE_FINISH_SHORT) {
+            ui_label_set_text_if_changed_dots(s_ui_home_lag_notice, fs_buf);
+            lv_obj_remove_flag(s_ui_home_lag_notice, LV_OBJ_FLAG_HIDDEN);
+            s_ui_home_lag_notice_ticks = ui_page_home_lag_notice_tick(st->ramp_lock_held, s_ui_home_lag_notice_ticks);
+            goto lag_notice_done;
         }
 
         s_ui_home_lag_notice_ticks = ui_page_home_lag_notice_tick(st->ramp_lock_held, s_ui_home_lag_notice_ticks);

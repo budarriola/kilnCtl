@@ -1846,10 +1846,11 @@ J7W_NOINLINE static bool j7w_has_peer(uint8_t zi)
     return false;
 }
 
-/* G4CLIMB fix round: does a usable safety thermocouple with a full 300 s window testify against the zone's low reading? Shared by j7w_end_ok (one-zone kiln, `check_agree` true) and the plateau end (any kiln, so a
- * sliding zone thermocouple on a kiln with a separate J7 stays a fault). It testifies when J7 itself is not really short of the target (not below target minus the band: the kiln is at or over plan and the
- * zone reading is false-low; a NaN J7 counts), or, with check_agree, when J7 and the CALIBRATED zone reading are more than 35 C apart (EXEC_FINISH_SHORT_PEER_C). No usable J7 (borrowed as a zone, outside the
- * chamber, stale, short window) never testifies: those kilns keep the plain rule. */
+/* G4CLIMB fix round: does a usable safety thermocouple with a full 300 s window testify against the zone's low reading? Shared by j7w_end_ok and the plateau end; BOTH callers ask only on a one-zone kiln
+ * (j7w_kiln_is_one_zone() and no driving peer): on a kiln with more zones a J7 near the target proves nothing about a weak zone (it may be a zone's own thermocouple, THERMO_MASK_SAFETY_TC, or sit elsewhere);
+ * the peer test judges the neighbours. It testifies when J7 itself is not really short of the target (not below target minus the band: the kiln is at or over plan and the zone reading is false-low; a NaN J7
+ * counts), or, with check_agree, when J7 and the CALIBRATED zone reading are more than 35 C apart (EXEC_FINISH_SHORT_PEER_C). No usable J7 (the Pico borrows a forwarded zone reading, outside the chamber,
+ * stale, short window) never testifies. */
 J7W_NOINLINE static bool j7w_testifies_against(uint8_t zi, bool check_agree)
 {
     const j7w_state_t *j = &s_exec.j7w;
@@ -1937,7 +1938,7 @@ static bool plateau_trip_ok(uint8_t zi, const thermal_guard_state_t *gs, bool ct
     const bool sensor_seen = (s_exec.g4_seen_mask & (uint8_t)(1u << zi)) != 0u;
     /* A zone counts as sensorless only when no usable current sample EVER arrived this run (g4_sample_mask, also covers a link that went stale on the trip tick) and none is usable now. A fitted sensor that
      * delivered samples but never showed current (an element dead from the start, or dead before a resume) is a fault, not a kiln without sensors. A sensor that is configured but whose samples never arrived in
-     * this run is treated as absent (decided against reading the configuration: a link that never delivered cannot show a dead element either way, and guard 12 reports the missing sensor). */
+     * this run is treated as absent (decided against reading the configuration: a link that never delivered cannot show a dead element either way; the G12 notice returns early without a usable sample, so nothing tells the user, see ROADMAP SENSOR-SILENT). */
     const bool sample_known = ct_ev || (s_exec.g4_sample_mask & (uint8_t)(1u << zi)) != 0u;
     const bool current_ok = plateau_current_ok(sensor_seen, ct_ev, s_exec.g4_oncur_age_s[zi]);
     if (gs->reason == THERMAL_GUARD_TRIP_DRIFT) return gs->g4f_rail_ok && (!sample_known || current_ok);
@@ -1952,7 +1953,7 @@ bool finish_short_plateau_end(uint8_t zi, thermal_guard_state_t *gs, bool ct_ev,
     if (gs == NULL || zi >= (uint8_t)(sizeof(s_exec.zones) / sizeof(s_exec.zones[0]))) return false;
     if (s_exec.at_run || s_exec.state != PROFILE_EXEC_RUNNING || zones_config_get_continue_on_zone_trip()) return false;
     if (!plateau_trip_ok(zi, gs, ct_ev) || !plateau_shape_ok(&s_exec.plateau[zi], meas_c) || !plateau_peers_ok(zi)) return false;
-    if (j7w_testifies_against(zi, j7w_kiln_is_one_zone() && !j7w_has_peer(zi))) return false; /* a usable safety thermocouple that reads at or over plan (or, one zone, far from the zone) says the zone reading is false-low: a fault */
+    if (j7w_kiln_is_one_zone() && !j7w_has_peer(zi) && j7w_testifies_against(zi, true)) return false; /* one-zone kiln only: a usable safety thermocouple at or over plan, or far from the zone, says the zone reading is false-low: a fault. Cost: a sliding zone thermocouple on a multi-zone kiln ends finished short */
     const int guard = gs->reason == THERMAL_GUARD_TRIP_DRIFT ? 4 : 1;
     s_exec.wzr.reason = WZR_PLATEAU_END;
     s_exec.wzr.released = true;
