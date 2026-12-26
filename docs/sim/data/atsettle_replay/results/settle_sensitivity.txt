@@ -1,0 +1,12 @@
+slope limit 2 C/h: all3 eng 55 min | all3 raw 69 min | top win 123 min | mid+bot 55 min
+slope limit 3 C/h: all3 eng 44 min | all3 raw 69 min | top win 55 min | mid+bot 43 min
+slope limit 4 C/h: all3 eng 44 min | all3 raw 43 min | top win 47 min | mid+bot 40 min
+slope limit 5 C/h: all3 eng 33 min | all3 raw 38 min | top win 47 min | mid+bot 38 min
+mid 10 min slope: median -3.0, p10 -5.2 p90 1.4 C/h
+bot 10 min slope: median 1.0, p10 -1.8 p90 2.0 C/h
+top 10 min slope: median -3.5, p10 -45.6 p90 31.9 C/h
+eng 44 mean level offset all3 +2.21
+eng_win 55 mean level offset all3 +1.64
+raw 69 mean level offset all3 +1.60
+raw_win 69 mean level offset all3 +1.36
+eng 43 mean level offset all3 +1.91

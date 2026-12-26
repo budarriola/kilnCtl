@@ -1,0 +1,5 @@
+engine all3 store full at 11:03Z acceptable False [(1, 1, np.float64(0.7929), np.float64(0.7989)), (0, 0, np.float64(0.1671), None), (1, 1, np.float64(0.8385), np.float64(0.8333))]
+top window store full at 11:14Z acceptable False [(1, 1, np.float64(0.7921), np.float64(0.7922)), (0, 0, np.float64(0.1771), None), (1, 1, np.float64(0.8375), np.float64(0.8333))]
+raw top store full at 11:28Z acceptable False [(1, 1, np.float64(0.7919), np.float64(0.7933)), (0, 0, np.float64(0.1822), None), (1, 1, np.float64(0.8369), np.float64(0.8333))]
+mid+bot store full at 11:02Z acceptable False [(1, 1, np.float64(0.7932), np.float64(0.7978)), (0, 0, np.float64(0.165), None), (1, 1, np.float64(0.8386), np.float64(0.8333))]
+real store full at 12:18Z acceptable False [(0, 0, np.float64(0.9593), None), (0, 0, np.float64(0.1112), None), (0, 0, np.float64(0.7731), None)]
