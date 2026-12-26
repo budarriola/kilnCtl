@@ -12611,8 +12611,9 @@ static void test_g4climb_duty_cycle_age(void)
 {
     TEST_SECTION("G4CLIMB: the current rule on the executor's age counter (duty cycle, dead element, fitted sensor at 0 A)");
     ctn_setup(7.6f, 14.0f);
+    s_exec.g4_sample_mask = 0x07u;
     profile_executor_ncn_run_start();
-    TEST_CHECK(s_exec.g4_sample_mask == 0u, "run start: no sample has arrived");
+    TEST_CHECK(s_exec.g4_sample_mask == 0u, "run start: no sample has arrived (a resume starts empty)");
     bool every_on_tick_ok = true;
     for (int window = 0; window < 6; window++) {
         for (int s = 0; s < 60; s++) {
@@ -12642,8 +12643,9 @@ static void test_g4climb_duty_cycle_age(void)
     g3_link(true, 60000u, 14.0f, 0.0f, 0.0f); /* the link is stale from the first second: no usable sample ever */
     for (int s = 0; s < 30; s++) g4c_tick(1.05f);
     TEST_CHECK((s_exec.g4_sample_mask & 1u) == 0u, "a link that never delivers a usable sample leaves the sample bit clear (counts as no sensor)");
+    s_exec.g4_sample_mask = 0x03u;
     profile_executor_at_g3_phase_begin(0x01, false);
-    TEST_CHECK((s_exec.g4_sample_mask & 1u) == 0u, "a fresh at_g3 phase clears the zone's sample bit");
+    TEST_CHECK(s_exec.g4_sample_mask == 0x02u, "a fresh at_g3 phase clears the phase zone's sample bit and only that one");
     g3_wiring_done();
 }
 static void test_ct_norm_drift_notice(void)
