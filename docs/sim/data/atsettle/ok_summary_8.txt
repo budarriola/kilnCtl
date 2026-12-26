@@ -1,0 +1,23 @@
+== mode 8 against 0 (rows: bracket ct level: settle h, end min, kinds, storable)
+  asrun off cone6   settle       ->       end 539 -> 539 (+0) T_test nan -> nan kinds NONE/NO -> NONE/NO [no -> no] 
+  asrun off default settle       ->       end 449 -> 449 (+0) T_test 779 -> 779 kinds NONE/NO -> NONE/NO [no -> no] 
+  asrun on  cone6   settle       ->       end 599 -> 599 (+0) T_test 887 -> 887 kinds REFUSED -> REFUSED [no -> no] 
+  asrun on  default settle 3.26  -> 3.26  end 854 -> 854 (+0) T_test 779 -> 779 kinds SKIPPED -> SKIPPED [on request -> on request] 
+  high  off cone6   settle 2.05  -> 2.05  end 876 -> 876 (+0) T_test 931 -> 931 kinds REFUSED -> REFUSED [no -> no] 
+  high  off default settle 3.76  -> 3.76  end 912 -> 912 (+0) T_test 948 -> 948 kinds SKIPPED -> SKIPPED [on request -> on request] 
+  high  on  cone6   settle 2.05  -> 2.05  end 876 -> 876 (+0) T_test 931 -> 931 kinds REFUSED -> REFUSED [no -> no] 
+  high  on  default settle 3.76  -> 3.76  end 912 -> 912 (+0) T_test 948 -> 948 kinds SKIPPED -> SKIPPED [on request -> on request] 
+  low   off cone6   settle 3.07  -> 3.07  end 960 -> 960 (+0) T_test 1012 -> 1012 kinds REFUSED -> REFUSED [no -> no] 
+  low   off default settle 2.9   ->       end 916 -> 747 (-169) T_test 948 -> 948 kinds REFUSED -> REFUSED [no -> no] 
+  low   on  cone6   settle 3.07  -> 3.07  end 960 -> 960 (+0) T_test 1012 -> 1012 kinds REFUSED -> REFUSED [no -> no] 
+  low   on  default settle 2.9   ->       end 916 -> 747 (-169) T_test 948 -> 948 kinds REFUSED -> REFUSED [no -> no] 
+  nom   off cone6   settle 2.85  -> 2.85  end 818 -> 818 (+0) T_test 976 -> 976 kinds SKIPPED -> SKIPPED [on request -> on request] 
+  nom   off default settle 3.66  ->       end 872 -> 759 (-113) T_test 948 -> 948 kinds SKIPPED -> REFUSED [on request -> no] WORSE storable on request -> no
+  nom   on  cone6   settle 2.85  -> 2.85  end 818 -> 818 (+0) T_test 976 -> 976 kinds SKIPPED -> SKIPPED [on request -> on request] 
+  nom   on  default settle 3.66  ->       end 872 -> 759 (-113) T_test 948 -> 948 kinds SKIPPED -> REFUSED [on request -> no] WORSE storable on request -> no
+  mean end change over rows with a result in both: -40 min (14 rows)
+  fire asrun on  cone -22.41 / -22.82 / -25.08 -> -22.41 / -22.82 / -25.08
+  fire high  off cone -6.32 / -6.48 / -7.62 -> -6.32 / -6.48 / -7.62
+  fire high  on  cone -5.01 / -5.04 / -6.34 -> -5.01 / -5.04 / -6.34
+  fire nom   off cone -0.11 / -0.02 / -0.91 -> -0.11 / -0.02 / -0.91
+  fire nom   on  cone -0.11 / -0.02 / -0.91 -> -0.11 / -0.02 / -0.91

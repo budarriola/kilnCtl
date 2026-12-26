@@ -1,0 +1,267 @@
+diff --git a/firmware/KilnFW/App/drivers/control/autotune_engine_allzones.c b/firmware/KilnFW/App/drivers/control/autotune_engine_allzones.c
+index e093bcb3a..4770e76e4 100644
+--- a/firmware/KilnFW/App/drivers/control/autotune_engine_allzones.c
++++ b/firmware/KilnFW/App/drivers/control/autotune_engine_allzones.c
+@@ -1188,12 +1188,102 @@ static AZ_NOINLINE void az_enter_settle(az_ws_t *w, float t_c, bool fired)
+ 
+ /* After the hold-now: wait for every zone to read within the band of T_test (the dwell counts from the start of that stretch). A zone
+  * pinned at full command that cannot get there ends the run at T_test (test_stop), flagged; four hours without settling is flagged too. */
++#if defined(_MSC_VER)
++/* ATSETTLE PROTOTYPE (host study only, never shipped). KILN_ATSET_MODE bits: 1 accept stationarity (C), 2 store the measured level at a stationary entry, 4 dwell starts early (D),
++ * 8 integral correction once per settle at the turn (a), 16 move the shared hold level to where the zones are (b). KILN_ATSET_SLOPE C/h, KILN_ATSET_OFF C, KILN_ATSET_MIN samples,
++ * KILN_ATSET_DBG=1 prints a line per 10 min of the settle and one at every entry. */
++#include <stdlib.h>
++bool (*g_atset_hold_hook)(float t_c, const float *u) = NULL;
++unsigned g_atset_el = 0u;
++int atset_mode_pub(void);
++unsigned az_dwell_cap(void) { static unsigned c = 0; if (!c) { const char *e = getenv("KILN_ATSET_DWN"); c = e ? (unsigned)atoi(e) : 1440u; if (c > 3000u) c = 3000u; } return c; }
++static double atset_env(const char *n, double d) { const char *e = getenv(n); return e ? atof(e) : d; }
++static int atset_mode(void) { static int m = -1; if (m < 0) m = (int)atset_env("KILN_ATSET_MODE", 0); return m; }
++int atset_mode_pub(void) { return atset_mode(); }
++static void atset_stats(const az_ws_t *w, uint8_t k, double *slope_c_h, double *mean5, double *du)
++{
++    double sx = 0, sxy = 0, sy = 0, sd = 0;
++    const double n = (double)AZ_WIN_N;
++    for (uint16_t j = 0; j < AZ_WIN_N; j++) { const uint16_t i = (uint16_t)((w->cw_pos + j) % AZ_WIN_N); const double y = w->cw_t[k][i]; sx += j, sxy += j * y, sy += y; sd += w->cw_d[k][i]; }
++    const double den = n * (n * (n - 1.0) * (2.0 * n - 1.0) / 6.0) - sx * sx;
++    *slope_c_h = (n * sxy - sx * sy) / den * 3600.0 / (double)AAZ_GB_SAMPLE_S;
++    { double m = 0; for (uint16_t j = 1u; j <= AZ_BAND_SAMPLES; j++) m += w->cw_t[k][(w->cw_pos + AZ_WIN_N - j) % AZ_WIN_N]; *mean5 = m / AZ_BAND_SAMPLES; }
++    *du = sd / n;
++}
++static bool atset_dwell_seed(az_ws_t *w)
++{
++    const uint16_t first = (uint16_t)((w->cw_pos + AZ_WIN_N - AZ_BAND_SAMPLES) % AZ_WIN_N);
++    for (uint8_t k = 0; k < w->nz; k++) for (uint16_t j = 0; j < AZ_BAND_SAMPLES; j++) w->dwell_u[k][j] = w->cw_d[k][(first + j) % AZ_WIN_N];
++    w->dwell_n = AZ_BAND_SAMPLES;
++    g_atset_el = AZ_BAND_SAMPLES;
++    w->ph = AZ_P_DWELL;
++    return true;
++}
++static bool atset_settle(az_ws_t *w)
++{
++    static bool turned[8];
++    const int md = atset_mode();
++    const bool dbg = getenv("KILN_ATSET_DBG") != NULL;
++    if (w->settle_n == 1u) memset(turned, 0, sizeof(turned));
++    if (w->cw_n < AZ_WIN_N) return false;
++    const double slim = atset_env("KILN_ATSET_SLOPE", 3.0), olim = atset_env("KILN_ATSET_OFF", 10.0);
++    double sl[AAZ_MAX_ZONES], m5[AAZ_MAX_ZONES], du[AAZ_MAX_ZONES], lvl = 0.0, worst_sl = 0.0, worst_off = 0.0;
++    bool all_turn = true;
++    for (uint8_t k = 0; k < w->nz; k++) {
++        atset_stats(w, k, &sl[k], &m5[k], &du[k]);
++        lvl += m5[k] / w->nz;
++        if (fabs(sl[k]) > worst_sl) worst_sl = fabs(sl[k]);
++        if (fabs(m5[k] - w->t_test_c) > worst_off) worst_off = fabs(m5[k] - w->t_test_c);
++        if (!(sl[k] <= 0.0 && m5[k] > w->t_test_c)) all_turn = false;
++    }
++    if (dbg && w->settle_n % 60u == 0u) {
++        printf("ATSET t %u", (unsigned)w->settle_n);
++        for (uint8_t k = 0; k < w->nz; k++) printf(" | z%u e %.2f sl %.2f d %.3f", (unsigned)k, m5[k] - w->t_test_c, sl[k], du[k]);
++        printf("\n");
++    }
++    /* (a) one correction when every zone has turned (above the level, no longer rising): the duty goes to u - slope / k' once */
++    if ((md & 8) && !(md & 16) && g_atset_hold_hook && !turned[0] && all_turn && w->settle_n >= 60u) {
++        float u[8] = {0};
++        for (uint8_t k = 0; k < w->nz; k++) {
++            const double kp = w->kp_use[k] > 0.0 ? w->kp_use[k] : 0.0;
++            double uh = du[k] - (kp > 0.0 ? (sl[k] / 3600.0) / kp : 0.0);
++            u[w->zi[k]] = (float)fmin(1.0, fmax(0.0, uh));
++        }
++        turned[0] = true;
++        if (dbg) printf("ATSET a: u_hold %.3f %.3f %.3f from duty %.3f %.3f %.3f\n", u[0], u[1], u[2], du[0], du[1], du[2]);
++        if (g_atset_hold_hook(NAN, u) && dbg) printf("ATSET a: reseed at settle %u\n", (unsigned)w->settle_n);
++    }
++    const unsigned minn = (unsigned)atset_env("KILN_ATSET_MIN", (md & 4) ? 60.0 : 120.0);
++    if (w->settle_n < minn || worst_off > olim) return false;
++    const bool stat = worst_sl <= slim;
++    if ((md & 4) || ((md & 1) && stat)) { /* D: no wait for the band; C: stationary */
++        printf("ATSET enter settle %u level %.2f off %.2f slope %.2f mode %d\n", (unsigned)w->settle_n, lvl, lvl - (double)w->t_test_c, worst_sl, md);
++        if ((md & 2) || (md & 4)) { w->t_test_c = (float)lvl; s_at.az_t_test_c = w->t_test_c; }
++        return atset_dwell_seed(w);
++    }
++    if ((md & 16) && stat && g_atset_hold_hook && !turned[1]) { /* (b): the shared level moves to where the zones are, the duty stays */
++        float u[8] = {0};
++        for (uint8_t k = 0; k < w->nz; k++) u[w->zi[k]] = (float)du[k];
++        turned[1] = true;
++        const float nl = (float)lvl;
++        if (g_atset_hold_hook(nl, u)) { printf("ATSET b: level %.2f -> %.2f at settle %u\n", (double)w->t_test_c, lvl, (unsigned)w->settle_n); w->t_test_c = nl; s_at.az_t_test_c = nl; w->band_run = 0u; }
++    }
++    return false;
++}
++#endif
++
+ static AZ_NOINLINE bool az_settle_sample(az_ws_t *w)
+ {
+     w->settle_n++;
+     if (w->fire_pending) return true; /* a hold-now is still to be taken (refused, retried): never start the dwell at the old T_test meanwhile */
++#if defined(_MSC_VER)
++    if (atset_settle(w)) return true;
++#endif
+     if (az_ws_band_step(w, w->t_test_c)) {
+         w->ph = AZ_P_DWELL;
++#if defined(_MSC_VER)
++        g_atset_el = AZ_BAND_SAMPLES;
++#endif
+         return true;
+     }
+     uint8_t pz = 0u;
+@@ -1235,6 +1325,9 @@ static AZ_NOINLINE void az_dwell_finish(az_ws_t *w, bool soaked, const char *why
+ static AZ_NOINLINE bool az_dwell_sample(az_ws_t *w)
+ {
+     az_ws_dwell_add(w);
++#if defined(_MSC_VER)
++    g_atset_el++;
++#endif
+     if (w->dwell_pending == 0u && w->dwell_n >= AZ_DWELL_MIN_SAMPLES && w->dwell_n % AZ_DWELL_CHECK_SAMPLES == 0u) {
+         w->dwell_pending = (uint8_t)((1u << w->nz) - 1u); /* the stop rule's fits run one zone per tick */
+     }
+@@ -1346,7 +1439,18 @@ static AZ_NOINLINE bool az_dwell_fit_step(az_ws_t *w)
+             az_dwell_finish(w, accepted, "whole-run limit of 16 h reached in the dwell: flagged dwell result");
+             return true;
+         }
+-        if (soaked || w->dwell_n >= AZ_DWELL_N) {
++#if defined(_MSC_VER)
++        if ((atset_mode_pub() & 32) && !soaked && g_atset_el < az_dwell_cap() && w->dwell_n >= 600u) { /* ATSETTLE: rolling 90 min window, the oldest 10 min fall off when the test fails; the cap counts the elapsed dwell */
++            for (uint8_t kk = 0; kk < w->nz; kk++) memmove(w->dwell_u[kk], w->dwell_u[kk] + 60, (size_t)(w->dwell_n - 60u) * sizeof(float));
++            w->dwell_n -= 60u;
++            { double m = 0.0; for (uint8_t kk = 0; kk < w->nz; kk++) { double m5 = 0; for (uint16_t j = 1u; j <= AZ_BAND_SAMPLES; j++) m5 += w->cw_t[kk][(w->cw_pos + AZ_WIN_N - j) % AZ_WIN_N]; m += m5 / AZ_BAND_SAMPLES / w->nz; }
++              if ((atset_mode_pub() & 4) || (atset_mode_pub() & 2)) { w->t_test_c = (float)m; s_at.az_t_test_c = w->t_test_c; } }
++            return false;
++        }
++        if (soaked || ((atset_mode_pub() & 32) ? g_atset_el >= az_dwell_cap() : w->dwell_n >= az_dwell_cap())) {
++#else
++        if (soaked || w->dwell_n >= az_dwell_cap()) {
++#endif
+             az_dwell_finish(w, accepted, soaked ? "dwell measured at T_test (stationary, u_inf converged): K_i and w_i"
+                                                 : accepted ? "dwell ended at the 4 h maximum, stationary but u_inf not converged: midpoint of window mean and fit as hold duty, flagged unconverged"
+                                                            : "dwell ended at the 4 h maximum without settling: flagged not soaked");
+diff --git a/firmware/KilnFW/App/drivers/control/autotune_engine_allzones_fit.c b/firmware/KilnFW/App/drivers/control/autotune_engine_allzones_fit.c
+index c54eb2b5b..4588553b2 100644
+--- a/firmware/KilnFW/App/drivers/control/autotune_engine_allzones_fit.c
++++ b/firmware/KilnFW/App/drivers/control/autotune_engine_allzones_fit.c
+@@ -817,7 +817,7 @@ bool az_ws_pinned_low_above_band(const az_ws_t *w, float t_c, uint8_t *zone_out)
+ }
+ void az_ws_dwell_add(az_ws_t *w)
+ {
+-    if (w->dwell_n >= AZ_DWELL_N) return;
++    if (w->dwell_n >= az_dwell_cap()) return;
+     for (uint8_t k = 0; k < w->nz; k++) w->dwell_u[k][w->dwell_n] = w->s_d[k];
+     w->dwell_n++;
+ }
+diff --git a/firmware/KilnFW/App/drivers/control/autotune_engine_internal.h b/firmware/KilnFW/App/drivers/control/autotune_engine_internal.h
+index edf400a14..927b4d507 100644
+--- a/firmware/KilnFW/App/drivers/control/autotune_engine_internal.h
++++ b/firmware/KilnFW/App/drivers/control/autotune_engine_internal.h
+@@ -1233,7 +1233,12 @@ float autotune_az_ramp_rate_c_per_hr(float max_ramp_c_per_hr);
+ #define AZ_PLAN_MARGIN_S 1800.0f             /* atplan: the planned level's estimate (anchored to the origin estimate) must fit the 16 h cap with this much to spare. Measured on the sim (ATLOW_STUDY section 11): margin 0 plans 4 main-grid stops and one of them ends at 15.73 h with RELAY_TIME and RELAY_SKIPPED; 0.5 h plans 2, which end 13.77 h and 13.47 h (about 2 h before the aim), both with the relay done. Margin 0 is therefore not used. The alternative to a plan is the stop (no result), and a planned run that still overruns ends at the E3v budget hold */
+ #define AZ_PLAN_ABOVE_CP_C 50.0f             /* atplan: the planned level is at least this far above the checkpoint temperature (no cooling down to it) */
+ #define AZ_DWELL_CHECK_SAMPLES 60u           /* stop rule checked every 10 min after the minimum */
++#if defined(_MSC_VER)
++#define AZ_DWELL_N 1800u /* ATSETTLE prototype: store sized for 5 h, the live cap is az_dwell_cap() (KILN_ATSET_DWN, default 1440) */
++unsigned az_dwell_cap(void);
++#else
+ #define AZ_DWELL_N 1440u                     /* 4 h maximum: the dwell store */
++#endif
+ #define AZ_DWELL_CONV_TAU_FRAC 0.1           /* E3v: the lag grows with the fitted tau: max(AZ_DWELL_CONV_LAG, 0.1 tau), at most half the dwell */
+ int az_dwell_conv_lag(double tau_s, int n);   /* samples; pure, for the host tests */
+ #define AZ_DWELL_CONV_LAG 60                 /* u_inf of the first n - 10 min against all n, 2 % (aaz_exp_fit_converged) */
+diff --git a/firmware/KilnFW/App/test/sim_autotune_e3q.c b/firmware/KilnFW/App/test/sim_autotune_e3q.c
+index 66f7bd6bc..d22576e0d 100644
+--- a/firmware/KilnFW/App/test/sim_autotune_e3q.c
++++ b/firmware/KilnFW/App/test/sim_autotune_e3q.c
+@@ -1532,7 +1532,7 @@ static void case_sweep(void)
+     char ungated[600] = "";
+     s_pool_over_x = 0.0, s_pool_under_x = 0.0, s_pool_nl_x = 0.0, s_pool_nl_n = 0, s_pool_over_n = 0;
+     for (size_t i = 0; list[i].name; i++) {
+-        if (only && !strstr(list[i].name, only)) continue;
++        if (only && !(getenv("KILN_E3Q_EXACT") ? !strcmp(list[i].name, only) : strstr(list[i].name, only) != NULL)) continue;
+         e3q_pre_t P;
+         e3q_run_preset(&list[i], nseeds, fire, table, &P);
+         e3q_preset_gates(&list[i], &P);
+@@ -1591,7 +1591,7 @@ static void case_sweep(void)
+         double sor_x = 0.0;
+         s_pool_over_x = 0.0, s_pool_under_x = 0.0, s_pool_nl_x = 0.0, s_pool_nl_n = 0, s_pool_over_n = 0;
+         for (size_t i = 0; list[i].name; i++) {
+-            if (only && !strstr(list[i].name, only)) continue;
++            if (only && !(getenv("KILN_E3Q_EXACT") ? !strcmp(list[i].name, only) : strstr(list[i].name, only) != NULL)) continue;
+             e3q_pre_t P;
+             e3q_run_preset(&list[i], nseeds, fire, table, &P);
+             e3q_preset_gates(&list[i], &P);
+@@ -2092,7 +2092,7 @@ static void case_forced_window(void)
+         float worst = -1000.0f, best = 1000.0f, sum = 0.0f;
+         const char *worst_name = "-";
+         for (size_t i = 0; list[i].name; i++) {
+-            if (only && !strstr(list[i].name, only)) continue;
++            if (only && !(getenv("KILN_E3Q_EXACT") ? !strcmp(list[i].name, only) : strstr(list[i].name, only) != NULL)) continue;
+             int pw = 0;
+             for (int sd = 1; sd <= nseeds; sd++) {
+                 m1_out_t o;
+diff --git a/firmware/KilnFW/App/test/sim_autotune_fake_exec.c b/firmware/KilnFW/App/test/sim_autotune_fake_exec.c
+index bbb2465a6..b57616959 100644
+--- a/firmware/KilnFW/App/test/sim_autotune_fake_exec.c
++++ b/firmware/KilnFW/App/test/sim_autotune_fake_exec.c
+@@ -51,6 +51,10 @@ static void trace_cb(void *ctx, float t_s, const float setpoint_c[SFE_MAX_ZONES]
+     if (fx.caller.trace) fx.caller.trace(fx.caller.trace_ctx, t_s, setpoint_c, reading_c, duty, relay);
+ }
+ 
++#if defined(_MSC_VER)
++extern bool (*g_atset_hold_hook)(float t_c, const float *u); /* ATSETTLE prototype */
++static bool fx_atset_hold(float t_c, const float *u);
++#endif
+ bool fx_open(const sfe_cfg_t *cfg, sfe_result_t *out, float max_temp_c, float max_ramp_c_per_hr)
+ {
+     if (fx.open || !cfg || !out || !(max_temp_c > 0.0f) || !(max_ramp_c_per_hr > 0.0f)) return false;
+@@ -63,6 +67,9 @@ bool fx_open(const sfe_cfg_t *cfg, sfe_result_t *out, float max_temp_c, float ma
+     fx.s = sfe_open(&fx.cfg, out);
+     if (!fx.s) return false;
+     fx.open = true;
++#if defined(_MSC_VER)
++    g_atset_hold_hook = fx_atset_hold;
++#endif
+     fx.board_lock = true;
+     fx.max_temp_c = max_temp_c;
+     fx.max_ramp = max_ramp_c_per_hr;
+@@ -143,6 +150,9 @@ void profile_executor_at_board_lock_set(bool on)
+ }
+ 
+ static bool run_active(void) { return fx.open && fx.board_lock; }
++#if defined(_MSC_VER)
++static bool fx_atset_hold(float t_c, const float *u) { if (!(run_active() && fx.state == PROFILE_EXEC_RUNNING)) return false; return isfinite(t_c) ? sfe_hold_now(fx.s, t_c, 0.0f, u) : sfe_reseed(fx.s, u); }
++#endif
+ 
+ bool profile_executor_at_hold_now(float t_c)
+ {
+diff --git a/firmware/KilnFW/App/test/sim_firing_eval.c b/firmware/KilnFW/App/test/sim_firing_eval.c
+index 5e992c973..3bbfa7671 100644
+--- a/firmware/KilnFW/App/test/sim_firing_eval.c
++++ b/firmware/KilnFW/App/test/sim_firing_eval.c
+@@ -1428,6 +1428,17 @@ bool sfe_hold_now(sfe_session_t *S, float t_c, float hold_s, const float *seed_u
+     return true;
+ }
+ 
++/* ATSETTLE prototype: set every zone's duty once to u[i] bumplessly (the PID integral is solved for it), no phase change */
++bool sfe_reseed(sfe_session_t *S, const float *u)
++{
++    if (S == NULL || S->done || session_at_end(S) || u == NULL) return false;
++    for (int i = 0; i < S->NZ; i++) {
++        s_exec.zones[i].actual_c = S->ctl_reading[i]; s_exec.zones[i].actual_cal_c = S->last_reading[i];
++        seed_bumpless_with_ff(&s_exec.zones[i], (uint8_t)i, u[i]);
++    }
++    return true;
++}
++
+ bool sfe_end_hold(sfe_session_t *S)
+ {
+     if (S == NULL || S->done || session_at_end(S)) return false;
+diff --git a/firmware/KilnFW/App/test/sim_firing_eval.h b/firmware/KilnFW/App/test/sim_firing_eval.h
+index 55c03f1da..6cd5f97e5 100644
+--- a/firmware/KilnFW/App/test/sim_firing_eval.h
++++ b/firmware/KilnFW/App/test/sim_firing_eval.h
+@@ -461,6 +461,7 @@ float sfe_l_meas(const sfe_session_t *S, int zone); /* E3z: the bring-up first-r
+ float sfe_kprime(const sfe_session_t *S, int zone); /* E3k: the bootstrap k' estimate (0 = none yet) */
+ bool sfe_step(sfe_session_t *s);
+ bool sfe_hold_now(sfe_session_t *s, float t_c, float hold_s, const float *seed_u);
++bool sfe_reseed(sfe_session_t *s, const float *u); /* ATSETTLE prototype */
+ bool sfe_end_hold(sfe_session_t *s);
+ bool sfe_set_rate(sfe_session_t *s, float rate_c_per_hr);
+ bool sfe_inject_tc_detached(sfe_session_t *s, int zone, float coupling); /* coupling 0 = fully out (stock 0.05), 0.3-0.5 = partly displaced */
