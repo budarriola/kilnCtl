@@ -1,0 +1,58 @@
+WIN 10800 s RISE<2.0 C GAP>15
+   H2|3z|pwr0.7|p14                 (24.25, 1.9, 31.4)  (healthy!) end 80.0 fin 0
+   H2|3z|pwr0.7|p97                 (21.51, 1.9, 31.3)  (healthy!) end 80.0 fin 0
+   H2|3z|pwr0.5|p14                 (27.76, 1.6, 30.1)  (healthy!) end 80.0 fin 0
+   H2|3z|pwr0.5|p97                 (23.48, 1.9, 31.3)  (healthy!) end 80.0 fin 0
+   H2|3z|pwr0.35|p14                (27.62, 1.9, 29.0)  (healthy!) end 80.0 fin 0
+   H2|3z|pwr0.35|p97                (25.52, 1.9, 29.0)  (healthy!) end 80.0 fin 0
+   D2|3z|pwr1.0|p14                 (27.28, 1.9, 31.5)   end 80.0 fin 0
+   D2|3z|pwr0.7|p14                 (28.86, 1.9, 30.8)   end 80.0 fin 0
+   D2|3z|pwr0.5|p14                 (30.7, 1.9, 30.1)   end 80.0 fin 0
+   3z|dead|start|ct                 (27.28, 1.9, 31.5)   end 60.0 fin 0
+   1z|dead|start|ct                 None   end 0.8 fin 0
+   3z|dead|start|shared             None   end 16.0 fin 0
+   3z|dead|start|none               None   end 16.0 fin 0
+   1z|dead|start|none               None   end 0.8 fin 0
+   COLD98|dead|ct                   (25.39, 1.9, 31.6)   end 60.0 fin 0
+   LONG|dead|start|ct|100h          (27.28, 1.9, 31.5)   end 100.0 fin 0
+   LONG|dead|start|ct|150h          (27.28, 1.9, 31.5)   end 150.0 fin 0
+  healthy rows flagged: 6
+WIN 10800 s RISE<3.0 C GAP>15
+   H2|3z|pwr0.7|p14                 (23.06, 2.9, 31.3)  (healthy!) end 80.0 fin 0
+   H2|3z|pwr0.7|p97                 (20.34, 2.9, 31.4)  (healthy!) end 80.0 fin 0
+   H2|3z|pwr0.5|p14                 (27.76, 1.6, 30.1)  (healthy!) end 80.0 fin 0
+   H2|3z|pwr0.5|p97                 (22.06, 2.9, 31.3)  (healthy!) end 80.0 fin 0
+   H2|3z|pwr0.35|p14                (26.19, 2.9, 29.0)  (healthy!) end 80.0 fin 0
+   H2|3z|pwr0.35|p97                (23.98, 2.9, 29.0)  (healthy!) end 80.0 fin 0
+   D2|3z|pwr1.0|p14                 (26.12, 2.9, 31.6)   end 80.0 fin 0
+   D2|3z|pwr0.7|p14                 (27.57, 2.9, 30.7)   end 80.0 fin 0
+   D2|3z|pwr0.5|p14                 (29.17, 2.9, 30.0)   end 80.0 fin 0
+   3z|dead|start|ct                 (26.12, 2.9, 31.6)   end 60.0 fin 0
+   1z|dead|start|ct                 None   end 0.8 fin 0
+   3z|dead|start|shared             None   end 16.0 fin 0
+   3z|dead|start|none               None   end 16.0 fin 0
+   1z|dead|start|none               None   end 0.8 fin 0
+   COLD98|dead|ct                   (24.18, 2.9, 31.6)   end 60.0 fin 0
+   LONG|dead|start|ct|100h          (26.12, 2.9, 31.6)   end 100.0 fin 0
+   LONG|dead|start|ct|150h          (26.12, 2.9, 31.6)   end 150.0 fin 0
+  healthy rows flagged: 6
+WIN 7200 s RISE<2.0 C GAP>15
+   H|3z|high|p15|v3|ct              (15.14, 1.9, 26.3)  (healthy!) end 18.4 fin 1
+   H2|3z|pwr0.7|p14                 (22.39, 1.9, 31.4)  (healthy!) end 80.0 fin 0
+   H2|3z|pwr0.7|p97                 (19.66, 1.9, 31.4)  (healthy!) end 80.0 fin 0
+   H2|3z|pwr0.5|p14                 (24.46, 1.5, 29.4)  (healthy!) end 80.0 fin 0
+   H2|3z|pwr0.5|p97                 (21.53, 1.9, 31.3)  (healthy!) end 80.0 fin 0
+   H2|3z|pwr0.35|p14                (25.66, 1.9, 28.9)  (healthy!) end 80.0 fin 0
+   H2|3z|pwr0.35|p97                (23.46, 1.9, 28.9)  (healthy!) end 80.0 fin 0
+   D2|3z|pwr1.0|p14                 (25.63, 1.9, 31.7)   end 80.0 fin 0
+   D2|3z|pwr0.7|p14                 (26.96, 1.9, 30.8)   end 80.0 fin 0
+   D2|3z|pwr0.5|p14                 (28.5, 1.9, 30.0)   end 80.0 fin 0
+   3z|dead|start|ct                 (25.63, 1.9, 31.7)   end 60.0 fin 0
+   1z|dead|start|ct                 None   end 0.8 fin 0
+   3z|dead|start|shared             None   end 16.0 fin 0
+   3z|dead|start|none               None   end 16.0 fin 0
+   1z|dead|start|none               None   end 0.8 fin 0
+   COLD98|dead|ct                   (23.56, 1.8, 31.7)   end 60.0 fin 0
+   LONG|dead|start|ct|100h          (25.63, 1.9, 31.7)   end 100.0 fin 0
+   LONG|dead|start|ct|150h          (25.63, 1.9, 31.7)   end 150.0 fin 0
+  healthy rows flagged: 7
