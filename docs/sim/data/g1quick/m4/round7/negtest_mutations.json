@@ -58,8 +58,8 @@
  {
   "name": "r7_reseed_reload_gain",
   "file": "firmware/KilnFW/App/drivers/control/profile_executor_config_reload.c",
-  "find": "seed_bumpless_with_ff(z, zi, z->guard_state.g1_probe ? z->pid_duty : z->duty);\n            } else {\n                /* Seeding off",
-  "replace": "seed_bumpless_with_ff(z, zi, z->duty);\n            } else {\n                /* Seeding off",
+  "find": "seed_bumpless_with_ff(z, zi, z->guard_state.g1_probe ? z->pid_duty : z->duty);\n                /* Reseeded off",
+  "replace": "seed_bumpless_with_ff(z, zi, z->duty);\n                /* Reseeded off",
   "expect": "  FAIL .*test_profile_executor_prestart.c"
  },
  {
