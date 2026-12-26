@@ -682,6 +682,24 @@ void run_test_ui_page_home_graph(void)
         TEST_CHECK(fabsf((float)k * bucket - now) <= bucket / 2.0f + 0.01f, "curve end is within half a bucket of now");
     }
 
+    TEST_SECTION("ui_page_home_graph: the plan's dashes are left-out points");
+    {
+        const size_t n = 120;
+        size_t gaps = 0;
+        for (size_t i = 0; i < n; i++) {
+            if (!ui_page_home_plan_dash_gap(i, n)) {
+                continue;
+            }
+            gaps++;
+            TEST_CHECK(i >= 2 && i <= n - 3, "the first two and the last two points are always drawn");
+            TEST_CHECK(!ui_page_home_plan_dash_gap(i - 1, n) && !ui_page_home_plan_dash_gap(i + 1, n) &&
+                           !ui_page_home_plan_dash_gap(i - 2, n) && !ui_page_home_plan_dash_gap(i + 2, n),
+                       "never two gaps with less than a line piece between them");
+            TEST_CHECK(!ui_page_home_plan_dash_gap(i, i), "the now bucket is never left out");
+        }
+        TEST_CHECK(gaps == 24, "one point in five is left out");
+    }
+
     TEST_SECTION("ui_page_home_graph: plan still to come, joined to the past without a jump");
     {
         // Past: 300 C/h ramp already ran for 1 h and a ramp lock stalled the setpoint at 450 C; the table says 600 C

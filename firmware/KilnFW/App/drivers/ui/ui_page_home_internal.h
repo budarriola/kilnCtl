@@ -87,12 +87,10 @@ extern const char *UI_HOME_TAG;
 #define UI_PAGE_HOME_Y_TICK_COUNT 6
 #define UI_PAGE_HOME_X_TICK_COUNT 4
 #define UI_PAGE_HOME_LEGEND_ROWS 2
-#define UI_PAGE_HOME_PLAN_COLOR_HEX 0x3ec6c6 /* theme accent 3 (teal): cool and darker than the orange average line */
+#define UI_PAGE_HOME_PLAN_COLOR_HEX 0x9966cc
 #define UI_PAGE_HOME_AVG_LINE_WIDTH_PX 4
 #define UI_PAGE_HOME_PLAN_LINE_WIDTH_PX 2
 #define UI_PAGE_HOME_X_ROW_PX 16 /* bottom padding of the chart: the time-axis row lives there, below the plot */
-#define UI_PAGE_HOME_PLAN_DASH_WIDTH_PX 6
-#define UI_PAGE_HOME_PLAN_DASH_GAP_PX   4
 
 /* ---- shared widget/state statics, built once in ui_page_home_build() and
  * read/written by refresh.c and (for a few) actions.c / chart.c ---------- */
@@ -168,7 +166,6 @@ void ui_home_profile_picked_cb(uint8_t profile_id);
 
 /* ---- helpers, defined in ui_page_home.c or ui_page_home_actions.c, used
  * from another file in the split -------------------------------------- */
-void ui_home_format_duration(uint32_t seconds, char *out, size_t out_cap);
 float ui_home_freezing_point_disp(unit_pref_t unit);
 
 /* ---- actions.c: Start/Stop/Pause handling, confirm dialogs, topbar menu

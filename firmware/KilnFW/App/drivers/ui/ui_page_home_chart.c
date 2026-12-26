@@ -29,20 +29,10 @@ float ui_home_plan_lookup(const profile_plan_point_t *pts, size_t n, float t)
     return pts[n - 1].c;
 }
 
-/* LV_EVENT_DRAW_TASK_ADDED hook on s_ui_home_chart -- the only way to get a dashed
- * series line out of LVGL 9.5's lv_chart (grepped this tree's own
- * lv_chart.c/.h first: draw_series_line() builds one lv_draw_line_dsc_t per
- * series from LV_PART_ITEMS style properties and calls lv_draw_line() with
- * it -- there is no per-series "dashed" flag or style selector to reach any
- * other way). lv_draw_line_dsc_t itself DOES support dashing natively
- * (dash_width/dash_gap fields, draw/lv_draw_line.h) -- LVGL's line drawing
- * primitive can dash, the chart widget just never exposes it -- so this
- * intercepts each line draw task after the chart builds it and, for the one
- * belonging to the planned-profile series (identified by its already-applied
- * color, set from s_ui_home_chart_planned_series's own color at lv_chart_add_series()
- * time below), turns on the same 6-on/4-off dash main_page.html's
- * `ctx.setLineDash([6, 4])` uses. Every other draw task (the actual-series
- * line, any bullets, the card background/border) passes through untouched. */
+/* LV_EVENT_DRAW_TASK_ADDED hook on s_ui_home_chart: the only way to give the two series different line widths (lv_chart builds
+ * one lv_draw_line_dsc_t from LV_PART_ITEMS for every series). The series is recognised by its colour. The plan's dashes are NOT
+ * made here: LVGL's software renderer honours dash_width/dash_gap on level and upright lines only (lv_draw_sw_line.c,
+ * draw_line_skew ignores them), so a climbing plan came out solid; see ui_page_home_plan_dash_gap(). */
 void ui_home_chart_draw_event_cb(lv_event_t *e)
 {
     lv_draw_task_t *draw_task = lv_event_get_draw_task(e);
@@ -58,9 +48,7 @@ void ui_home_chart_draw_event_cb(lv_event_t *e)
     if (!lv_color_eq(line_dsc->color, plan_color)) {
         return; /* anything else, leave untouched */
     }
-    line_dsc->width = UI_PAGE_HOME_PLAN_LINE_WIDTH_PX; /* the plan: thin and dashed */
-    line_dsc->dash_width = UI_PAGE_HOME_PLAN_DASH_WIDTH_PX;
-    line_dsc->dash_gap = UI_PAGE_HOME_PLAN_DASH_GAP_PX;
+    line_dsc->width = UI_PAGE_HOME_PLAN_LINE_WIDTH_PX; /* the plan: thin; its dashes are left-out points (ui_page_home_plan_dash_gap) */
 }
 
 /* LV_EVENT_DRAW_POST hook on s_ui_home_chart -- draws the UI_PAGE_HOME_Y_TICK_COUNT

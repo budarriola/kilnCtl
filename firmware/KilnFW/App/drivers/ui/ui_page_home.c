@@ -478,18 +478,6 @@ lv_obj_t *s_ui_home_status_label;
  * the pre-split ui_page_home.c; widened here only because
  * ui_page_home_refresh.c now calls both. See ui_page_home_internal.h. */
 
-void ui_home_format_duration(uint32_t seconds, char *out, size_t out_cap)
-{
-    uint32_t h = seconds / 3600;
-    uint32_t m = (seconds % 3600) / 60;
-    uint32_t s = seconds % 60;
-    if (h > 0) {
-        snprintf(out, out_cap, "%lu:%02lu:%02lu", (unsigned long)h, (unsigned long)m, (unsigned long)s);
-    } else {
-        snprintf(out, out_cap, "%lu:%02lu", (unsigned long)m, (unsigned long)s);
-    }
-}
-
 /* 2026-08-21 owner request: "the charts should never show below freezing
  * temp." The clamp belongs on the AXIS, never on the DATA: a thermocouple
  * fault/disconnect/cold-workshop reading below freezing must still be

@@ -415,6 +415,11 @@ float ui_page_home_actual_bucket(size_t i, size_t now_idx, float recorded_avg_c,
 size_t ui_page_home_plan_remaining(const profile_segment_t *segs, uint8_t count, uint8_t seg_idx, bool dwelling,
                                    float cur_c, float dwell_remaining_s, profile_plan_point_t *out, size_t cap);
 
+/* The plan is drawn dashed by leaving points out: true for one bucket in five (a missing point also drops the two line pieces next to
+ * it, about 8 px drawn and 6 px open at 120 points). LVGL's own dash_width/dash_gap work on level and upright lines only, a climbing
+ * plan came out solid. Never the now bucket (the dot may sit on it), nor the first or the last one. */
+bool ui_page_home_plan_dash_gap(size_t i, size_t now_idx);
+
 /* Plan curve value at bucket i: before the now bucket the setpoint that was commanded (past_c; fallback_c when the ring no
  * longer holds it), AT the now bucket the present setpoint, after it the remaining plan at (t_i - now_s). NAN beyond the plan. */
 float ui_page_home_plan_joined(size_t i, size_t now_idx, float t_i, float now_s, float past_c, float fallback_c,

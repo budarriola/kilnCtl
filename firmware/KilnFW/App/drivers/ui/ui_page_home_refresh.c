@@ -10,7 +10,7 @@
 #include "persist_scratch.h" /* RAM-02: status structs from PSRAM, internal fallback */
 #include "ui_page_home_internal.h"
 
-/* Plan still to come from the present setpoint (times relative to now), shared by the chart and the progress line: PSRAM .bss
+/* Plan still to come from the present setpoint (times relative to now): PSRAM .bss
  * (200 B), so neither the 8192 B LVGL stack nor internal DRAM grows. */
 static EXT_RAM_BSS_ATTR profile_plan_point_t s_rest_pts[1 + 2 * PROFILE_MAX_SEGMENTS];
 
@@ -80,26 +80,6 @@ static void ui_home_chart_refresh_if_changed(void)
 }
 
 /* Out of line (noinline) so the refresh callback's own frame -- the LVGL task's deepest known dispatch target -- does not grow. */
-static __attribute__((noinline)) int64_t ui_home_progress_left_s(const profile_exec_status_t *st, int64_t remaining_s)
-{
-    int64_t left_s = remaining_s;
-    if (st->state == PROFILE_EXEC_RUNNING || st->state == PROFILE_EXEC_PAUSED) {
-        bool open_end = false;
-        bool step = false; /* a segment without a rate has an unknown arrival time */
-        for (uint8_t k = st->segment_index; k < st->segment_count; k++) {
-            if (st->segments[k].dwell_min >= PROFILE_EXEC_AT_OPEN_DWELL_MIN) { open_end = true; }
-            if (!(k == st->segment_index && st->dwelling) && st->segments[k].ramp_c_per_hr <= 0.0f) { step = true; }
-        }
-        if (!open_end && !step && st->segment_count > 0) {
-            size_t rn = ui_page_home_plan_remaining(st->segments, st->segment_count, st->segment_index, st->dwelling,
-                                                    st->target_c, (float)st->dwell_remaining_s, s_rest_pts,
-                                                    sizeof(s_rest_pts) / sizeof(s_rest_pts[0]));
-            if (rn > 0) { left_s = (int64_t)(s_rest_pts[rn - 1].t + 0.5f); }
-        }
-    }
-    return left_s;
-}
-
 static __attribute__((noinline)) void ui_home_progress_line(const profile_exec_status_t *st, uint32_t elapsed_s, int64_t left_s,
                                                             char *out, size_t cap)
 {
@@ -257,10 +237,10 @@ void ui_home_refresh_cb(lv_timer_t *timer)
 
             char label_buf[80];
             /* 2026-12-25 owner rule: hours and minutes ("3 h 43 min elapsed, 8 h 08 min left"), plus the 12-hour finish
-             * clock time when the clock is set. The remaining time is the plan still to come from the present setpoint
-             * (ui_page_home_plan_remaining), not the full curve minus the elapsed time, which a ramp lock, a pause or
-             * a rewritten segment pushes off; the dashboard's figure is used when that plan has no known end. */
-            int64_t left_s = ui_home_progress_left_s(st, remaining_s);
+             * clock time when the clock is set. The remaining time is the
+             * dashboard's own figure (dashboard_plan_exec_fields), so the LCD and the web page never disagree and a
+             * bring-up run shows its own estimate, not the end of the segments loaded so far. */
+            int64_t left_s = remaining_s;
             if (total_planned_s < 0) {
                 /* No denominator -- elapsed only, no fill at all (matches
                  * renderProgress()'s total_planned_s==null branch). */
@@ -863,7 +843,8 @@ lag_notice_done:;
                                                      s_rest_pts, rest_n);
             }
             float planned_disp = unit_pref_convert(planned_c, unit, UNIT_PREF_KIND_ABSOLUTE);
-            s_ui_home_chart_planned_pts[i] = isnan(planned_disp) ? LV_CHART_POINT_NONE : (int32_t)lroundf(planned_disp);
+            s_ui_home_chart_planned_pts[i] = (isnan(planned_disp) || ui_page_home_plan_dash_gap(i, now_idx))
+                                                 ? LV_CHART_POINT_NONE : (int32_t)lroundf(planned_disp);
             if (!isnan(planned_disp)) {
                 if (!have_range) { lo = hi = planned_disp; have_range = true; }
                 else { if (planned_disp < lo) lo = planned_disp; if (planned_disp > hi) hi = planned_disp; }

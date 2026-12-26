@@ -443,6 +443,11 @@ size_t ui_page_home_plan_remaining(const profile_segment_t *segs, uint8_t count,
     return n;
 }
 
+bool ui_page_home_plan_dash_gap(size_t i, size_t now_idx)
+{
+    return (i % 5u) == 2u && i != now_idx;
+}
+
 float ui_page_home_plan_joined(size_t i, size_t now_idx, float t_i, float now_s, float past_c, float fallback_c,
                                float now_setpoint_c, const profile_plan_point_t *rest, size_t rest_n)
 {
