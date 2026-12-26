@@ -13394,6 +13394,36 @@ static void test_e3p_refusals_and_bounds(void)
         TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_ABORTED && s_at.az_res[0].kind == AUTOTUNE_AZ_RES_NONE && (s_at.az_res[0].flags & AUTOTUNE_AZ_RF_REF_ABORTED) == 0u &&
                        (s_at.az_res[0].flags & AUTOTUNE_AZ_RF_NO_DWELL) != 0u,
                    "the operator Stop before any dwell: not a refusal, no result to build on (NO_DWELL)");
+        /* a fault abort BETWEEN two operator Stops stays a fault (the second Stop never upgrades it back) */
+        k_start();
+        TEST_CHECK(k_run_all(0.0f, err, sizeof(err)), "start");
+        k_feed(0, false, 30.0f, 0.5f, 0.5f);
+        autotune_engine_abort_operator("first operator Stop");
+        TEST_CHECK(s_at.az_abort_req && s_at.az_abort_op, "operator Stop: pending as an operator Stop");
+        autotune_engine_abort("a guard fault between the two Stops");
+        autotune_engine_abort_operator("second operator Stop");
+        TEST_CHECK(s_at.az_abort_req && !s_at.az_abort_op, "operator, fault, operator: the pending request is a fault");
+        (void)autotune_az_task_tick();
+        TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_ABORTED && s_at.az_res[0].kind == AUTOTUNE_AZ_RES_REFUSED && (s_at.az_res[0].flags & AUTOTUNE_AZ_RF_REF_ABORTED) != 0u,
+                   "the run ends REFUSED (a fault), not as an operator Stop");
+        /* LOW-3: the executor's run ended (snapshot refused) and an operator Stop landed after the tick read the request: named as that Stop, not as an end without the engine */
+        k_start();
+        TEST_CHECK(k_run_all(0.0f, err, sizeof(err)), "start");
+        k_feed(0, false, 30.0f, 0.5f, 0.5f);
+        s_stub_at_snap_ok = false;
+        s_stub_snap_abort = 1;
+        (void)autotune_az_task_tick();
+        TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_ABORTED && strstr(s_at.abort_reason, "operator") != NULL && strstr(s_at.abort_reason, "without the engine") == NULL,
+                   "LOW-3: a Stop that landed after the tick's read is named as the operator Stop");
+        s_stub_at_snap_ok = true;
+        k_start();
+        TEST_CHECK(k_run_all(0.0f, err, sizeof(err)), "start");
+        k_feed(0, false, 30.0f, 0.5f, 0.5f);
+        s_stub_at_snap_ok = false;
+        (void)autotune_az_task_tick();
+        TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_ABORTED && strstr(s_at.abort_reason, "without the engine") != NULL,
+                   "LOW-3 control: no abort requested, the refused snapshot still reads as an end without the engine");
+        s_stub_at_snap_ok = true;
         o_cleanup();
     }
     const double span = 1080.0;

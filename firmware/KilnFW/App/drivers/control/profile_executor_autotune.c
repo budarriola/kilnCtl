@@ -210,10 +210,10 @@ void profile_executor_at_engine_heartbeat(void)
     xSemaphoreGive(s_exec.lock);
 }
 
-/* E3o (M1): called with no lock held. Every relay the autotune owner holds goes off, then its claims and K4 are released. */
-void exec_at_engine_dead_off(void)
+/* Every relay RELAY_OWNER_AUTOTUNE holds goes OFF (3 tries); a failed OFF is left on the pending-OFF list and latches the zones on it blocked. Claims, K4 and
+ * every other owner's relays (manual, aux, profile) are untouched. No lock held. Returns the mask. */
+static uint8_t at_owned_relays_off(void)
 {
-    profile_executor_at_set_relay_zones(0u, 0.0f);
     uint8_t m = 0u;
     for (uint8_t b = 0; b < 8u; b++) {
         if (relay_authority_get_owner((uint8_t)(b + 1u)) == RELAY_OWNER_AUTOTUNE) m = (uint8_t)(m | (1u << b));
@@ -222,9 +222,9 @@ void exec_at_engine_dead_off(void)
         esp_err_t off_err = ESP_FAIL;
         for (uint8_t t = 0; t < 3u && off_err != ESP_OK; t++) off_err = kiln_io_owner_command_set_relay_mask_authorized(m, 0u);
         if (off_err != ESP_OK) {
-            /* Fail-safe (same pattern as the zone force-off paths): the claims and K4 are still released below, and the mask goes on the pending-OFF
-             * list so zone_off_pending_retry() re-drives the OFF every tick in any state. */
-            ESP_LOGE(PE_TAG, "autotune dead-engine relay OFF (mask 0x%02X) failed: %s -- retrying every tick", (unsigned)m, esp_err_to_name(off_err));
+            /* Fail-safe (same pattern as the zone force-off paths): the mask goes on the pending-OFF list so zone_off_pending_retry() re-drives the OFF
+             * every tick in any state. */
+            ESP_LOGE(PE_TAG, "autotune relay OFF (mask 0x%02X) failed: %s -- retrying every tick", (unsigned)m, esp_err_to_name(off_err));
             xSemaphoreTake(s_exec.lock, portMAX_DELAY);
             s_exec.zone_off_pending_mask |= m;
             xSemaphoreGive(s_exec.lock);
@@ -234,8 +234,25 @@ void exec_at_engine_dead_off(void)
                 if (zones_config_get_relay_mask(zi, &zm) && (zm & m) != 0u) relay_authority_set_zone_blocked(zi, true);
             }
         }
-        relay_authority_release_mask(m);
     }
+    return m;
+}
+
+/* HIGH-1: an operator Stop or fault halt in the relay phase: the autotune-owned relays go off now, nothing is released (the engine's exit funnel or the
+ * 120 s heartbeat backstop does that). The off epoch is NOT bumped (it would turn every other owner's queued ON into an OFF); a tick of the engine already
+ * past its checks can close a relay once more, and the abort it consumes at the start of its next tick (at most 1 s) ends the run through az_finish, which
+ * writes OFF again. No lock held. */
+void exec_at_relay_off_now(void)
+{
+    (void)at_owned_relays_off();
+}
+
+/* E3o (M1): called with no lock held. Every relay the autotune owner holds goes off, then its claims and K4 are released. */
+void exec_at_engine_dead_off(void)
+{
+    profile_executor_at_set_relay_zones(0u, 0.0f);
+    const uint8_t m = at_owned_relays_off();
+    if (m != 0u) relay_authority_release_mask(m);
     relay_authority_zone_claim_end(RELAY_HEAT_ZONE_CLAIM_AUTOTUNE, 0xFFu);
     relay_authority_heat_zone_claim_end(RELAY_HEAT_ZONE_CLAIM_AUTOTUNE);
     heat_enable_release(HEAT_ENABLE_CLAIMANT_AUTOTUNE);

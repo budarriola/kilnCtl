@@ -270,9 +270,16 @@ bool profile_executor_run_autotune(const profile_t *prof, const profile_exec_at_
     s_stub_at_board_lock = true;
     return true;
 }
+static int s_stub_snap_abort = 0; /* LOW-3: 1 = an operator Stop, 2 = a fault abort lands DURING the next snapshot read (one shot): the tick's earlier read of the request is stale */
 bool profile_executor_at_snapshot(profile_exec_at_snapshot_t *out)
 {
     TEST_CHECK(g_test_stub_lock_depth == 0, "the executor snapshot is taken with no engine lock held");
+    if (s_stub_snap_abort != 0) {
+        const int which = s_stub_snap_abort;
+        s_stub_snap_abort = 0;
+        if (which == 1) autotune_engine_abort_operator("stopped by the operator");
+        else autotune_engine_abort("a fault abort");
+    }
     if (!out) return false;
     *out = s_stub_at_snap;
     if (!s_stub_at_snap_ok) memset(out, 0, sizeof(*out));

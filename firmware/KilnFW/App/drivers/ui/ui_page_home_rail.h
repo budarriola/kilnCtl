@@ -100,12 +100,13 @@ typedef enum {
     UI_HOME_STOP_RUN_ENDED = 0, /* no run is active any more: nothing to stop (a halt would only dismiss a fault or a finished run the dialog did not name) */
     UI_HOME_STOP_RUN_CHANGED,   /* positive evidence of a DIFFERENT run (an autotune dialog against a user firing, a firing dialog against an autotune) */
     UI_HOME_STOP_HALT,          /* profile_executor_halt(): ends a firing and, for an all-zones autotune, asks the engine to end in every phase */
+    UI_HOME_STOP_ENGINE_ONLY,   /* LOW-2: an autotune dialog while the executor is FAULTED and the engine still active: the engine alone is stopped, the trip stays */
 } ui_home_stop_action_t;
 
 /* What a CONFIRMED Stop does. `dialog_autotune` is what the dialog named when it opened; the rest is read at the confirm: `allzones_now` (engine, locked
  * read), `exec_active_now` (executor RUNNING/PAUSED) and `exec_id_is_autotune` (that run's id is the autotune bring-up id). The stop is sent unless there is
  * positive evidence that a different run is active or that no run is active at all. */
-ui_home_stop_action_t ui_page_home_stop_action(bool dialog_autotune, bool allzones_now, bool exec_active_now, bool exec_id_is_autotune);
+ui_home_stop_action_t ui_page_home_stop_action(bool dialog_autotune, bool allzones_now, bool exec_active_now, bool exec_id_is_autotune, bool exec_faulted_now);
 
 #ifdef __cplusplus
 }

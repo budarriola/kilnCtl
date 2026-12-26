@@ -2502,7 +2502,10 @@
     btn.textContent = 'STOP FIRING';
     btn.setAttribute('hidden', '');
     btn.addEventListener('click', function () {
-      var isAt = lastExecIsAutotune || lastAutotuneActive; // read at click time: the text must match the run being stopped
+      // Read at click time: the text must match the run being stopped. A live executor decides first (its profile id; 255 = the autotune bring-up): the
+      // engine flag can still read active while a user firing that started in the engine's ending window runs, and that firing is named as a firing.
+      var liveNow = lastExecState === 'running' || lastExecState === 'paused';
+      var isAt = (liveNow && lastExecProfileId !== null) ? lastExecProfileId === 255 : lastAutotuneActive;
       var stopMsg = isAt
         ? 'Stop this autotune now? The heaters turn off, and everything measured so far is lost. It cannot be resumed.'
         : 'Stop this firing now? This aborts the run in progress and cannot be resumed.';
@@ -2511,8 +2514,15 @@
         // A confirmed stop is always sent. It is held back only on positive evidence in the last good status that a DIFFERENT run is active: an
         // autotune dialog against a running or paused user firing, a firing dialog against an autotune. Unknown or older state means send.
         var live = lastExecState === 'running' || lastExecState === 'paused';
-        var otherRun = isAt ? (live && lastExecProfileId !== null && lastExecProfileId !== 255)
-                            : (lastAutotuneActive || (live && lastExecProfileId === 255));
+        var liveId = live && lastExecProfileId !== null;
+        var otherRun = isAt ? (liveId && lastExecProfileId !== 255)
+                            : (liveId ? lastExecProfileId === 255 : lastAutotuneActive);
+        // LOW-2: a fault or a finished run in the last good status is acknowledged by its own named button, never by this Stop. Heat could still be on
+        // only while the engine is active (autotune_active: its relays); then the stop goes out (the one route cannot spare the executor's fault).
+        if (!live && !lastAutotuneActive && (lastExecState === 'faulted' || lastExecState === 'done')) {
+          window.kcAlert('The run has ended. Nothing was stopped.');
+          return;
+        }
         if (otherRun) {
           window.kcAlert('The run changed while the question was open. Nothing was stopped. Check the run state.');
           return;

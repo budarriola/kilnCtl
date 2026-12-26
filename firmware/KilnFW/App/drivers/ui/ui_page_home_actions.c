@@ -227,8 +227,9 @@ static void ui_home_confirm_stop_yes_cb(void *user_data)
      * Lock order: each call takes its own lock alone (executor, then engine inside halt) -- the LVGL task holds neither across them. */
     uint8_t id = 0;
     const bool active = profile_executor_get_active_id(&id);
-    switch (ui_page_home_stop_action(user_data != NULL, autotune_engine_allzones_active(), active, id == PROFILE_EXEC_AT_PROFILE_ID)) {
+    switch (ui_page_home_stop_action(user_data != NULL, autotune_engine_allzones_active(), active, id == PROFILE_EXEC_AT_PROFILE_ID, profile_executor_state_is_faulted())) {
     case UI_HOME_STOP_HALT: ui_home_do_stop(); break;
+    case UI_HOME_STOP_ENGINE_ONLY: autotune_engine_abort_operator("stopped by the operator"); break; /* the executor's trip reason stays */
     case UI_HOME_STOP_RUN_CHANGED: ui_home_notice("Run Changed", "The run changed. Nothing was stopped."); break;
     default: ui_home_notice("Run Ended", "The run has ended. Nothing was stopped."); break;
     }
@@ -308,7 +309,11 @@ static void ui_home_show_stop_confirm(void)
      * autotune_engine_allzones_active() is the test the halt path uses (profile_executor_status.c): a single-zone
      * autotune beside a firing on other zones makes autotune_engine_is_active() true too, and this Stop would then end the FIRING, not the autotune.
      * Same two-line length as the firing text, so it fits the 400 px dialog. */
-    const bool at = autotune_engine_allzones_active();
+    /* MEDIUM-1: a live executor decides first (id of the autotune bring-up run => autotune, any other id => a firing): the engine flag can still read
+     * active while a user firing that started in the engine's ending window runs, and that firing is named and stopped as a firing. */
+    uint8_t live_id = 0;
+    const bool live = profile_executor_get_active_id(&live_id);
+    const bool at = live ? (live_id == PROFILE_EXEC_AT_PROFILE_ID) : autotune_engine_allzones_active();
     ui_confirm_params_t params = {
         .title = "Confirm Stop",
         .body = at ? "Stop this autotune now? The heaters turn off and everything measured so far "

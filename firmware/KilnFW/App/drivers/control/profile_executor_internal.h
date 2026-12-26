@@ -1428,6 +1428,7 @@ typedef struct {
 bool exec_halt_impl(bool keep_at_lock);
 void exec_witness_look_due_tick(void); /* WP11: the ramp / late look latch, called each executor tick with s_exec.lock held (profile_executor_status.c) */
 void exec_at_engine_dead_off(void); /* E3o (M1): the engine is dead in the relay phase: its relays off, its claims and K4 released */
+void exec_at_relay_off_now(void); /* HIGH-1: a Stop in the relay phase: the autotune-owned relays OFF now, nothing released */
 
 /* E3g (L5): an autotune run persists nothing, so it leaves no run_state breadcrumb. */
 static inline void exec_run_state_note(run_state_phase_t phase, const run_state_snapshot_t *snap)

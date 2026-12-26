@@ -82,18 +82,24 @@ bool exec_halt_impl(bool keep_at_lock)
     /* 0 = no engine to ask, 1 = a fault abort, 2 = an operator Stop. MED-1: only a Stop of a live run is an operator Stop; a fault halt (fault_halt, the
      * snapshot watchdog) or a Stop that only dismisses FAULTED/DONE reaches here with a fault source asserted or in FAULTED, and ends the all-zones run as a
      * fault (REFUSED). One variable, so the frame (executor stack budget) does not grow. */
-    const uint8_t abort_az = (s_exec.at_run && !keep_at_lock)
+    /* LOW-1: no at_run term: a Stop in the claim window (the engine active, the executor's run not yet started) is kept; exec_halt_ask_engine checks the engine. */
+    const uint8_t abort_az = !keep_at_lock
                                  ? (((s_exec.state == PROFILE_EXEC_RUNNING || s_exec.state == PROFILE_EXEC_PAUSED || s_exec.state == PROFILE_EXEC_IDLE) && s_exec.global_fault_source == 0) ? 2u : 1u)
                                  : 0u;
     /* LOW-2: the engine is asked BEFORE the board lock clears (s_exec.lock -> s_at.lock is the allowed order): a cleared lock with no request is read as a
      * fault, so a tick that ran between the two would turn a real operator Stop into a REFUSED result. */
     if (abort_az) exec_halt_ask_engine(abort_az == 2u);
-    if (s_exec.at_run) {
+    /* HIGH-1: in the relay phase (executor IDLE, the engine active and asked to end) the board lock and the relay mask stay set: only the engine's exit
+     * funnel (az_finish) or the 120 s heartbeat backstop clears them, so a wedged engine cannot hide behind a cleared lock with its relays still closed.
+     * The autotune-owned relays go OFF at once below (outside the lock). */
+    const bool relay_phase = abort_az != 0u && s_exec.at_run && s_exec.at_board_lock && s_exec.state == PROFILE_EXEC_IDLE && autotune_engine_allzones_active();
+    if (s_exec.at_run && !relay_phase) {
         s_exec.at_board_lock = keep_at_lock; /* E3g: a Stop frees the board, also in the hand-over gap (IDLE) */
     }
-    if (!keep_at_lock) s_exec.at_relay_mask = 0u; /* E3o (M4) */
+    if (!keep_at_lock && !relay_phase) s_exec.at_relay_mask = 0u; /* E3o (M4) */
     if (s_exec.state == PROFILE_EXEC_IDLE) {
         xSemaphoreGive(s_exec.lock);
+        if (relay_phase) exec_at_relay_off_now();
         return true;
     }
     force_all_relays_off();
@@ -1366,6 +1372,15 @@ bool profile_executor_get_active_id(uint8_t *out_id)
         *out_id = id;
     }
     return active;
+}
+
+bool profile_executor_state_is_faulted(void)
+{
+    if (s_exec.lock == NULL) return false;
+    xSemaphoreTake(s_exec.lock, portMAX_DELAY);
+    const bool faulted = s_exec.state == PROFILE_EXEC_FAULTED;
+    xSemaphoreGive(s_exec.lock);
+    return faulted;
 }
 
 size_t profile_executor_get_firing_history(uint8_t profile_id, profile_firing_run_record_t *out,

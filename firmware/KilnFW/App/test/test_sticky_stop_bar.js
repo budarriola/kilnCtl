@@ -142,6 +142,31 @@ process.on('exit', () => { if (!finished) { console.log('FAIL: the test did not 
     h.status = ST('idle', 0, false); await h.poll(); await h.ok();
     assert(h.stops().length === 1, 'autotune dialog, the run ended meanwhile: the stop is still sent (nothing positive says another run is active)'); }
 
+  // MEDIUM-1: a live executor decides first. A user firing that started while the engine still reports ALLZONES is named as a firing and stopped.
+  { const w = world(); w.status = ST('running', 3, true); await w.poll(); await w.click();
+    assert(w.confirms.length === 1 && w.confirms[0].text === FIRE_TEXT, 'M1: a live user firing with autotune_active still true: the dialog names a firing');
+    await w.ok(); assert(w.stops().length === 1 && w.posts().length === 1 && w.alerts.length === 0, 'M1: ... and the stop is sent as a firing stop');
+    const x = world(); x.status = ST('running', 3, false); await x.poll(); await x.click();
+    x.status = ST('running', 3, true); await x.poll(); await x.ok();
+    assert(x.stops().length === 1 && x.alerts.length === 0, 'M1: firing dialog, the flag turns on over the same live firing: still that firing, sent');
+    const y = world(); y.status = ST('running', 3, false); await y.poll(); await y.click();
+    y.status = ST('running', 255, false); await y.poll(); await y.ok();
+    assert(y.posts().length === 0 && y.alerts.length === 1 && /Nothing was stopped/.test(y.alerts[0]), 'M1: firing dialog, {running, 255, false} when OK is pressed: an autotune run is live now, nothing sent');
+    const z = world(); z.status = ST('idle', 0, true); await z.poll(); await z.click();
+    z.status = ST('paused', 4, false); await z.poll(); await z.ok();
+    assert(z.posts().length === 0 && z.alerts.length === 1 && /Nothing was stopped/.test(z.alerts[0]), 'M1: autotune dialog (relay phase), a user firing is paused when OK is pressed: nothing sent');
+    const v = world(); v.status = ST('paused', 4, true); await v.poll(); await v.click();
+    assert(v.confirms[0].text === FIRE_TEXT, 'M1: a paused user firing with autotune_active true is named a firing'); }
+  // LOW-2: a fault is never acknowledged unnamed through the Stop
+  { for (const endState of ['faulted', 'done']) {
+      const w = world(); w.status = ST('running', 3, false); await w.poll(); await w.click();
+      w.status = ST(endState, 3, false); await w.poll(); await w.ok();
+      assert(w.posts().length === 0 && w.alerts.length === 1 && /The run has ended/.test(w.alerts[0]), 'L2: the run is ' + endState + ' when OK is pressed: "The run has ended", nothing sent');
+    }
+    const w = world(); w.status = ST('running', 255, true); await w.poll(); await w.click();
+    w.status = ST('faulted', 255, true); await w.poll(); await w.ok();
+    assert(w.stops().length === 1 && w.alerts.length === 0, 'L2: executor faulted but the engine still active (its relays may heat): the stop is sent'); }
+
   // L-2: no claim "not sent" when the outcome is unknown
   { const w = world(); w.status = ST('running', 3, false); await w.poll(); await w.click();
     w.ctx.window.fetch = () => Promise.reject(new Error('net')); await w.ok();

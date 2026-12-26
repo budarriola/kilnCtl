@@ -167,6 +167,6 @@ def test_sticky_stop_bar_names_an_autotune():
 
 def test_lcd_stop_dialog_names_an_autotune():
     c = _LCD.read_text(encoding="utf-8")
-    assert "const bool at = autotune_engine_allzones_active();" in c and "const bool at = autotune_engine_is_active()" not in c and "at ? \"Stop this autotune now?" in c
+    assert "const bool at = live ? (live_id == PROFILE_EXEC_AT_PROFILE_ID) : autotune_engine_allzones_active();" in c and "const bool at = autotune_engine_is_active()" not in c and "at ? \"Stop this autotune now?" in c
     assert "Stop this autotune now? The heaters turn off and everything measured so far" in c
     assert "Stop this firing now?" in c

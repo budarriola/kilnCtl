@@ -25105,7 +25105,12 @@ static void test_e3g_board_wide_refusal(void)
     profile_executor_at_board_lock_set(true);
     /* Stop in the hand-over gap (executor IDLE) frees the board. */
     profile_executor_halt();
-    TEST_CHECK(!profile_executor_at_board_lock(), "halt() clears the lock even from IDLE (hand-over gap)");
+    TEST_CHECK(profile_executor_at_board_lock(), "HIGH-1: halt() in the gap with the engine active leaves the lock set (the engine's exit or the 120 s backstop clears it)");
+    profile_executor_at_board_lock_set(true);
+    g_stub_allzones_active = false;
+    profile_executor_halt();
+    TEST_CHECK(!profile_executor_at_board_lock(), "halt() clears the lock from IDLE (hand-over gap) when no engine run is active");
+    g_stub_allzones_active = true;
     profile_executor_at_board_lock_set(true);
     /* The engine ends the run: normal starts work again and are unchanged. */
     profile_executor_at_board_lock_set(false);
@@ -25408,10 +25413,69 @@ static void test_e3o_halt_and_heartbeat(void)
     g_autotune_abort_op_calls = 0;
     g_last_autotune_abort_reason[0] = '\0';
     g_stub_allzones_active = true;
+    g_stub_relay_owner[1] = RELAY_OWNER_AUTOTUNE; /* relays 1 and 2: the engine's; 3 manual, 4 aux-class (profile) owner: must stay untouched */
+    g_stub_relay_owner[2] = RELAY_OWNER_AUTOTUNE;
+    g_stub_relay_owner[3] = RELAY_OWNER_MANUAL;
+    g_stub_relay_owner[4] = RELAY_OWNER_PROFILE;
+    g_relay_write_calls = 0;
+    g_relay_release_calls = 0;
     profile_executor_halt(); /* the LCD Stop, the web Stop and the PC Stop all end here */
-    TEST_CHECK(g_autotune_abort_op_saw_lock, "the operator Stop is requested BEFORE the board lock clears (a tick in between would read the clear as a fault)");
-    TEST_CHECK(!profile_executor_at_board_lock() && g_autotune_abort_op_calls == 1 && g_autotune_abort_calls == 0 && strstr(g_last_autotune_abort_reason, "stopped by the operator") != NULL,
-               "Stop in the gap: the board lock clears and the engine is asked to abort (it ends within a tick)");
+    TEST_CHECK(g_autotune_abort_op_saw_lock, "the operator Stop is requested while the board lock is still set");
+    TEST_CHECK(profile_executor_at_board_lock() && g_autotune_abort_op_calls == 1 && g_autotune_abort_calls == 0 && strstr(g_last_autotune_abort_reason, "stopped by the operator") != NULL,
+               "HIGH-1 Stop in the relay phase: the engine is asked to abort and the board lock STAYS set (only the engine's exit or the 120 s backstop clears it)");
+    TEST_CHECK(g_relay_write_calls == 1 && g_last_relay_write_mask == 0x03 && g_last_relay_write_value == 0,
+               "HIGH-1: the autotune-owned relays (and only those: not the manual 3 or the profile 4) are written OFF at once");
+    TEST_CHECK(g_relay_release_calls == 0, "HIGH-1: no claim is released by the Stop (the engine's exit funnel does that)");
+    g_stub_relay_owner[3] = g_stub_relay_owner[4] = RELAY_OWNER_NONE;
+    /* a live engine ends within a tick (az_finish clears the lock); a new start is refused until then and accepted afterwards */
+    {
+        char serr[160] = {0};
+        TEST_CHECK(!profile_executor_run(1, serr, sizeof(serr)) && strstr(serr, "autotune run owns the kiln") != NULL, "a new start is refused while the engine has not ended");
+        profile_executor_at_board_lock_set(false); /* what az_finish does */
+        g_stub_allzones_active = false;
+        TEST_CHECK(!profile_executor_at_board_lock(), "the engine's exit cleared the lock");
+        g_stub_allzones_active = true;
+    }
+    /* a Stop with the engine's relay-phase mask kept: the status still reports the engine's zones until the engine clears them */
+    g_stub_relay_owner[1] = g_stub_relay_owner[2] = RELAY_OWNER_NONE;
+    /* HIGH-1 wedged engine: halt in the relay phase, no engine ticks at all: relays are already off, the 120 s backstop still runs and cleans up */
+    g_test_stub_tick = 100000u; /* a heartbeat stamped at tick 0 reads as "not armed" */
+    e3h_tick_start();
+    TEST_CHECK(profile_executor_at_stop_for_handover() && profile_executor_at_board_lock(), "in the gap (wedged engine case)");
+    g_stub_relay_owner[1] = g_stub_relay_owner[2] = RELAY_OWNER_AUTOTUNE;
+    g_stub_relay_owner[3] = RELAY_OWNER_MANUAL;
+    {
+        const TickType_t w0 = g_test_stub_tick;
+        g_relay_write_calls = 0;
+        g_relay_release_calls = 0;
+        profile_executor_halt();
+        TEST_CHECK(g_relay_write_calls == 1 && g_last_relay_write_mask == 0x03 && g_last_relay_write_value == 0 && profile_executor_at_board_lock(),
+                   "HIGH-1 wedged engine: the Stop writes the autotune relays OFF at once and leaves the lock set");
+        g_test_stub_tick = w0 + 119000u;
+        monitor_only_one_tick(0, 25.0f);
+        TEST_CHECK(profile_executor_at_board_lock() && g_relay_release_calls == 0, "wedged engine, 119 s after the Stop: the backstop has not fired yet");
+        g_test_stub_tick = w0 + 121000u;
+        g_relay_write_calls = 0;
+        monitor_only_one_tick(1, 25.0f);
+        TEST_CHECK(!profile_executor_at_board_lock() && g_relay_release_calls >= 1 && g_last_release_mask == 0x03 && g_last_relay_write_mask == 0x03 && g_last_relay_write_value == 0,
+                   "wedged engine: the 120 s backstop still runs after the Stop and releases the claims (the cleared lock of the old Stop would have disabled it)");
+        g_test_stub_tick = 0;
+    }
+    g_stub_relay_owner[1] = g_stub_relay_owner[2] = g_stub_relay_owner[3] = RELAY_OWNER_NONE;
+    /* no engine active: the lock clears at once as before (nothing to wait for) */
+    e3h_tick_start();
+    TEST_CHECK(profile_executor_at_stop_for_handover(), "in the gap (engine already gone)");
+    g_stub_allzones_active = false;
+    g_relay_write_calls = 0;
+    profile_executor_halt();
+    TEST_CHECK(!profile_executor_at_board_lock() && g_relay_write_calls == 0, "HIGH-1: engine not active: the lock clears at once, no relay write");
+    g_stub_allzones_active = true;
+    /* LOW-1: a Stop in the claim window (at_run not yet set, engine active) is passed on to the engine */
+    s_exec.at_run = false;
+    g_autotune_abort_op_calls = 0;
+    g_autotune_abort_calls = 0;
+    profile_executor_halt();
+    TEST_CHECK(g_autotune_abort_op_calls == 1, "LOW-1: a Stop in the claim window (engine active, no executor run yet) is kept and asked of the engine");
     /* and a Stop out of RUNNING (ramp phase) asks it too */
     e3h_tick_start();
     g_autotune_abort_calls = 0;

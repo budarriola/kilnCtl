@@ -94,13 +94,20 @@ void run_test_ui_e8_lcd_regressions(void)
             const char *els = gate ? strstr(gate, "} else {") : NULL;
             TEST_CHECK(gate != NULL && els != NULL, "the tap takes the Stop branch while an all-zones autotune is active, read without waiting for the engine lock");
             const char *yes = strstr(h, "static void ui_home_confirm_stop_yes_cb(void *user_data)");
-            const char *act = yes ? strstr(yes, "ui_page_home_stop_action(user_data != NULL, autotune_engine_allzones_active(), active, id == PROFILE_EXEC_AT_PROFILE_ID)") : NULL;
+            const char *act = yes ? strstr(yes, "ui_page_home_stop_action(user_data != NULL, autotune_engine_allzones_active(), active, id == PROFILE_EXEC_AT_PROFILE_ID, profile_executor_state_is_faulted())") : NULL;
             const char *hl = act ? strstr(act, "case UI_HOME_STOP_HALT: ui_home_do_stop();") : NULL;
             const char *chg = hl ? strstr(hl, "The run changed. Nothing was stopped.") : NULL;
             const char *yes_end = yes ? strstr(yes, "static void ui_home_show_start_confirm(void)") : NULL;
             TEST_CHECK(act != NULL && hl != NULL && chg != NULL && yes_end != NULL && chg < yes_end,
                        "the confirmed Stop is the executor halt for an autotune and a firing alike, and a changed run is said, not silent");
-            TEST_CHECK(strstr(h, "autotune_engine_abort_operator(") == NULL, "no second operator abort of the engine on top of the halt");
+            {
+                const char *ab = strstr(h, "autotune_engine_abort_operator(");
+                const char *eo = strstr(h, "case UI_HOME_STOP_ENGINE_ONLY: autotune_engine_abort_operator(");
+                TEST_CHECK(ab != NULL && ab == eo + strlen("case UI_HOME_STOP_ENGINE_ONLY: ") && strstr(ab + 1, "autotune_engine_abort_operator(") == NULL,
+                           "the only operator abort of the engine is the FAULTED-executor case (engine alone, trip kept); the halt carries every other Stop");
+            }
+            TEST_CHECK(strstr(h, "const bool at = live ? (live_id == PROFILE_EXEC_AT_PROFILE_ID) : autotune_engine_allzones_active();") != NULL,
+                       "MEDIUM-1: the Stop dialog names the run from the live executor first");
             const char *sg = strstr(h, "static void ui_home_show_stop_confirm_gated_cb(void *user_data)");
             const char *sge = sg ? strstr(sg, "ui_home_show_stop_confirm();") : NULL;
             const char *sgc = sg ? strstr(sg, "if (!autotune_engine_allzones_active() && !profile_executor_get_active_id(&id)) {") : NULL;

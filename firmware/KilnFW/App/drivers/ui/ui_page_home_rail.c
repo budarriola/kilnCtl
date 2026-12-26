@@ -70,13 +70,19 @@ bool ui_page_home_stop_offered(bool exec_active, bool allzones_active)
     return exec_active || allzones_active;
 }
 
-ui_home_stop_action_t ui_page_home_stop_action(bool dialog_autotune, bool allzones_now, bool exec_active_now, bool exec_id_is_autotune)
+ui_home_stop_action_t ui_page_home_stop_action(bool dialog_autotune, bool allzones_now, bool exec_active_now, bool exec_id_is_autotune, bool exec_faulted_now)
 {
-    if (dialog_autotune) {
-        if (allzones_now) return UI_HOME_STOP_HALT;
-        if (exec_active_now) return exec_id_is_autotune ? UI_HOME_STOP_HALT : UI_HOME_STOP_RUN_CHANGED;
-        return UI_HOME_STOP_RUN_ENDED;
+    /* MEDIUM-1: a LIVE executor (RUNNING/PAUSED) decides first: the engine flag can still read active while a user firing that started in the engine's
+     * ending window runs, and that firing must be named and stopped as a firing. */
+    if (exec_active_now) {
+        if (dialog_autotune) return exec_id_is_autotune ? UI_HOME_STOP_HALT : UI_HOME_STOP_RUN_CHANGED;
+        return exec_id_is_autotune ? UI_HOME_STOP_RUN_CHANGED : UI_HOME_STOP_HALT;
     }
-    if (allzones_now || (exec_active_now && exec_id_is_autotune)) return UI_HOME_STOP_RUN_CHANGED;
-    return exec_active_now ? UI_HOME_STOP_HALT : UI_HOME_STOP_RUN_ENDED;
+    if (dialog_autotune) {
+        if (!allzones_now) return UI_HOME_STOP_RUN_ENDED;
+        /* LOW-2: a halt would dismiss the executor's FAULTED state and clear its trip reason unnamed. The executor has its relays off in FAULTED; the only
+         * heat that can still be on is the engine's, so the stop goes to the engine alone (it ends within a tick, relays off) and the trip stays shown. */
+        return exec_faulted_now ? UI_HOME_STOP_ENGINE_ONLY : UI_HOME_STOP_HALT;
+    }
+    return allzones_now ? UI_HOME_STOP_RUN_CHANGED : UI_HOME_STOP_RUN_ENDED;
 }

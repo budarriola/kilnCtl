@@ -54,17 +54,25 @@ void run_test_ui_page_home_rail(void)
 
     TEST_SECTION("ui_page_home_rail: what a confirmed Stop acts on");
     {
-        /* args: dialog_autotune, allzones_now, exec_active_now, exec_id_is_autotune */
-        TEST_CHECK(ui_page_home_stop_action(true, true, false, false) == UI_HOME_STOP_HALT, "autotune dialog, relay phase (executor idle): the halt, which asks the engine to end");
-        TEST_CHECK(ui_page_home_stop_action(true, true, true, true) == UI_HOME_STOP_HALT, "autotune dialog, executor phase: the same halt");
-        TEST_CHECK(ui_page_home_stop_action(true, true, true, false) == UI_HOME_STOP_HALT, "autotune dialog, engine active (a read race on the id): still sent");
-        TEST_CHECK(ui_page_home_stop_action(true, false, true, true) == UI_HOME_STOP_HALT, "autotune dialog, engine flag already gone but the bring-up run is still active: sent");
-        TEST_CHECK(ui_page_home_stop_action(true, false, true, false) == UI_HOME_STOP_RUN_CHANGED, "autotune dialog, a user firing is running now: not stopped (different run)");
-        TEST_CHECK(ui_page_home_stop_action(true, false, false, false) == UI_HOME_STOP_RUN_ENDED, "autotune dialog, nothing active: ended, nothing touched (no fault acknowledged)");
-        TEST_CHECK(ui_page_home_stop_action(false, false, true, false) == UI_HOME_STOP_HALT, "firing dialog, firing: halt it");
-        TEST_CHECK(ui_page_home_stop_action(false, true, false, false) == UI_HOME_STOP_RUN_CHANGED, "firing dialog, an autotune in its relay phase is active now: not stopped (different run)");
-        TEST_CHECK(ui_page_home_stop_action(false, false, true, true) == UI_HOME_STOP_RUN_CHANGED, "firing dialog, the autotune bring-up is running now: not stopped");
-        TEST_CHECK(ui_page_home_stop_action(false, false, false, false) == UI_HOME_STOP_RUN_ENDED, "firing dialog, nothing active: ended");
+        /* args: dialog_autotune, allzones_now, exec_active_now, exec_id_is_autotune, exec_faulted_now */
+        TEST_CHECK(ui_page_home_stop_action(true, true, false, false, false) == UI_HOME_STOP_HALT, "autotune dialog, relay phase (executor idle): the halt, which asks the engine to end");
+        TEST_CHECK(ui_page_home_stop_action(true, true, true, true, false) == UI_HOME_STOP_HALT, "autotune dialog, executor phase: the same halt");
+        TEST_CHECK(ui_page_home_stop_action(true, true, true, false, false) == UI_HOME_STOP_RUN_CHANGED,
+                   "MEDIUM-1: autotune dialog, a user firing is live while the engine flag still reads active: the live executor decides, not stopped as an autotune");
+        TEST_CHECK(ui_page_home_stop_action(true, false, true, true, false) == UI_HOME_STOP_HALT, "autotune dialog, engine flag already gone but the bring-up run is still active: sent");
+        TEST_CHECK(ui_page_home_stop_action(true, false, true, false, false) == UI_HOME_STOP_RUN_CHANGED, "autotune dialog, a user firing is running now: not stopped (different run)");
+        TEST_CHECK(ui_page_home_stop_action(true, false, false, false, false) == UI_HOME_STOP_RUN_ENDED, "autotune dialog, nothing active: ended, nothing touched (no fault acknowledged)");
+        TEST_CHECK(ui_page_home_stop_action(true, true, false, false, true) == UI_HOME_STOP_ENGINE_ONLY,
+                   "LOW-2: autotune dialog, executor FAULTED, engine not yet ended: the engine alone is stopped (heat may still be on), the trip reason is not cleared");
+        TEST_CHECK(ui_page_home_stop_action(true, false, false, false, true) == UI_HOME_STOP_RUN_ENDED,
+                   "LOW-2: autotune dialog, executor FAULTED, engine gone: nothing is touched (a halt would acknowledge the fault unnamed)");
+        TEST_CHECK(ui_page_home_stop_action(false, false, true, false, false) == UI_HOME_STOP_HALT, "firing dialog, firing: halt it");
+        TEST_CHECK(ui_page_home_stop_action(false, true, true, false, false) == UI_HOME_STOP_HALT,
+                   "MEDIUM-1: firing dialog, a user firing is live while the engine flag still reads active: stopped as a firing");
+        TEST_CHECK(ui_page_home_stop_action(false, true, false, false, false) == UI_HOME_STOP_RUN_CHANGED, "firing dialog, an autotune in its relay phase is active now: not stopped (different run)");
+        TEST_CHECK(ui_page_home_stop_action(false, false, true, true, false) == UI_HOME_STOP_RUN_CHANGED, "firing dialog, the autotune bring-up is running now: not stopped");
+        TEST_CHECK(ui_page_home_stop_action(false, false, false, false, false) == UI_HOME_STOP_RUN_ENDED, "firing dialog, nothing active: ended");
+        TEST_CHECK(ui_page_home_stop_action(false, false, false, false, true) == UI_HOME_STOP_RUN_ENDED, "firing dialog, executor FAULTED: ended, the fault is left for its own acknowledge");
     }
 
     TEST_SECTION("ui_page_home_rail: duty_pct");

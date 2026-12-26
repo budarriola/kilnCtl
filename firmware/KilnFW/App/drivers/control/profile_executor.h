@@ -736,6 +736,8 @@ bool profile_executor_zone_is_active(uint8_t zone_index);
  * profile_executor_get_status() from any task with a tight stack budget
  * (e.g. uart_bridge_ext_control.c's bx_flash_worker handlers). */
 bool profile_executor_get_active_id(uint8_t *out_id);
+/* LOW-2: the executor is FAULTED right now (a narrow read for the LCD's Stop decision; no struct copy). */
+bool profile_executor_state_is_faulted(void);
 
 /* Spare-relay WP-6: bit (relay-1) set for every aux relay the current run has
  * taken over (s_exec.aux_claim_mask), 0 when idle or before

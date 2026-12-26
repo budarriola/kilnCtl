@@ -98,7 +98,7 @@
  * weak_release, last_run, witness + hook, trim_drop, ct_drift, 3 zones, aux): 7431 B worst case (FAULTED; 7335 B RUNNING), so 4352 + 640 + 3 * 1024 = 8064 B (4416 + 640 + 3 * 1024 = 8128 B since 2026-12-20: hold_clock and hot_stop_zone / hot_stop_c grew the witness object past its 896 B sub-budget, now 960 B; heap, not internal RAM) ; the G12 `"ct_none":135,` key adds 14 B (7445 B worst case, inside the same sub-budgets)
  * leaves 633 B. The old 2816 fixed part (6528 B) dropped the third zone and the aux array. PSRAM heap (dashboard_exec_http.c): no internal
  * .bss and no task stack. */
-#define DASHBOARD_JSON_PROFILE_EXEC_BUF_SIZE (4416 + DASHBOARD_JSON_WITNESS_HOOK_BUDGET + DASHBOARD_JSON_PLAN_AHEAD_BUDGET + MAX31856_CHANNEL_COUNT * 1024) /* WP7b: +896 B for the witness object and trim_drop; WP10b: + the hook */
+#define DASHBOARD_JSON_PROFILE_EXEC_BUF_SIZE (4672 + DASHBOARD_JSON_WITNESS_HOOK_BUDGET + DASHBOARD_JSON_PLAN_AHEAD_BUDGET + MAX31856_CHANNEL_COUNT * 1024) /* WP7b: +896 B for the witness object and trim_drop; WP10b: + the hook; stop package LOW-5: +256 B, two further packages add keys */
 
 /* Aux on_time_s/switch_count (uint32, 10B each) add 49B per object, 4 x = ~200B;
  * the fixed part was raised 1344 -> 1920 to carry them. */

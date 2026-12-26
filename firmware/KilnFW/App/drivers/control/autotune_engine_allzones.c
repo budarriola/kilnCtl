@@ -1380,7 +1380,13 @@ static AZ_NOINLINE void az_tick_body(az_ws_t *w)
     AZ_OUTSIDE_LOCK("executor snapshot");
     profile_exec_at_snapshot_t *sn = &w->snap;
     if (!profile_executor_at_snapshot(sn) || !sn->valid) {
-        az_finish(w, false, "the executor run ended without the engine");
+        /* LOW-3: an abort requested since the tick's own read (an operator Stop that ended the executor's run) is named as that abort, not as an
+         * end without the engine; the request is re-read under the lock, as az_relay_tick does. */
+        xSemaphoreTake(s_at.lock, portMAX_DELAY);
+        const bool req = s_at.az_abort_req;
+        w->abort_op = req && s_at.az_abort_op;
+        xSemaphoreGive(s_at.lock);
+        az_finish(w, false, req ? NULL : "the executor run ended without the engine");
         return;
     }
     if (sn->state == (uint8_t)PROFILE_EXEC_FAULTED) {
