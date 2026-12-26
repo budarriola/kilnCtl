@@ -51,9 +51,14 @@ void ui_home_chart_draw_event_cb(lv_event_t *e)
         return; /* not a line task (rect/label/etc) -- nothing to dash */
     }
     lv_color_t plan_color = lv_color_hex(UI_PAGE_HOME_PLAN_COLOR_HEX);
-    if (!lv_color_eq(line_dsc->color, plan_color)) {
-        return; /* the actual-series line (or anything else), leave solid */
+    if (lv_color_eq(line_dsc->color, UI_THEME_ACCENT_1)) {
+        line_dsc->width = UI_PAGE_HOME_AVG_LINE_WIDTH_PX; /* the average: thick and solid */
+        return;
     }
+    if (!lv_color_eq(line_dsc->color, plan_color)) {
+        return; /* anything else, leave untouched */
+    }
+    line_dsc->width = UI_PAGE_HOME_PLAN_LINE_WIDTH_PX; /* the plan: thin and dashed */
     line_dsc->dash_width = UI_PAGE_HOME_PLAN_DASH_WIDTH_PX;
     line_dsc->dash_gap = UI_PAGE_HOME_PLAN_DASH_GAP_PX;
 }
@@ -156,6 +161,10 @@ void ui_home_chart_set_y_ticks(int32_t axis_lo, int32_t axis_hi, unit_pref_t uni
         if (y_pos < -pad_top) {
             y_pos = -pad_top; /* keep the top label's first pixel row inside the chart */
         }
+        int32_t y_max = (content.y2 - content.y1) + UI_PAGE_HOME_X_ROW_PX - lv_obj_get_height(label);
+        if (y_pos > y_max) {
+            y_pos = y_max; /* the bottom label may hang into the padding row but never past the chart's edge */
+        }
         lv_obj_set_pos(label, 0, y_pos);
     }
 }
@@ -219,11 +228,18 @@ void ui_home_chart_set_x_ticks(float horizon_s, bool has_span)
         return;
     }
     int32_t left_bound = content_left_local + UI_PAGE_HOME_X_TICK_LEFT_MARGIN_PX;
+    if (!lv_obj_has_flag(s_ui_home_chart_y_tick_labels[0], LV_OBJ_FLAG_HIDDEN)) {
+        lv_obj_update_layout(s_ui_home_chart_y_tick_labels[0]);
+        int32_t yw = lv_obj_get_width(s_ui_home_chart_y_tick_labels[0]) + 4;
+        if (yw > left_bound) {
+            left_bound = yw; /* never under the bottom Y label, whatever its width */
+        }
+    }
     int32_t right_bound = content_left_local + width - 2;
 
     for (int k = 0; k < UI_PAGE_HOME_X_TICK_COUNT; k++) {
         char buf[16];
-        ui_page_home_format_mmss((uint32_t)lroundf(ticks[k]), buf, sizeof(buf));
+        ui_page_home_format_hmm((uint32_t)lroundf(ticks[k]), buf, sizeof(buf));
         lv_obj_t *label = s_ui_home_chart_x_tick_labels[k];
         ui_label_set_text_if_changed(label, buf);
         lv_obj_remove_flag(label, LV_OBJ_FLAG_HIDDEN);
@@ -240,7 +256,8 @@ void ui_home_chart_set_x_ticks(float horizon_s, bool has_span)
         if (x_local + label_w > right_bound) {
             x_local = right_bound - label_w;
         }
-        lv_obj_set_pos(label, x_local, content_bottom_local - label_h);
+        /* The row sits in the chart's bottom padding (UI_PAGE_HOME_X_ROW_PX), below the plot. */
+        lv_obj_set_pos(label, x_local, content_bottom_local + UI_PAGE_HOME_X_ROW_PX - label_h);
     }
 }
 
@@ -296,7 +313,8 @@ void ui_home_chart_set_legend(bool has_span, bool has_actual_multi, bool has_pla
      * real text/a resolved layout on s_ui_home_chart_x_tick_labels[0]. A 2px buffer
      * keeps the legend from touching the tick text baseline-to-baseline. */
     int32_t tick_row_h = (int32_t)lv_obj_get_height(s_ui_home_chart_x_tick_labels[0]);
-    int32_t legend_bottom_local = content_bottom_local - tick_row_h - 2;
+    (void)tick_row_h;
+    int32_t legend_bottom_local = content_bottom_local - 2;
 
     int32_t y = legend_bottom_local;
     for (int k = UI_PAGE_HOME_LEGEND_ROWS - 1; k >= 0; k--) {

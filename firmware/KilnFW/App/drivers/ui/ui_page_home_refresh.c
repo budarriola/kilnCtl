@@ -10,10 +10,15 @@
 #include "persist_scratch.h" /* RAM-02: status structs from PSRAM, internal fallback */
 #include "ui_page_home_internal.h"
 
+/* Plan still to come from the present setpoint (times relative to now), shared by the chart and the progress line: PSRAM .bss
+ * (200 B), so neither the 8192 B LVGL stack nor internal DRAM grows. */
+static EXT_RAM_BSS_ATTR profile_plan_point_t s_rest_pts[1 + 2 * PROFILE_MAX_SEGMENTS];
+
 #include <stdlib.h>
 #include <string.h>
 
 #include "esp_heap_caps.h"
+#include "esp_attr.h" /* EXT_RAM_BSS_ATTR */
 #include "relay_cycles.h"
 #include "kiln_cfg_store.h" /* docs/KILN_PROFILES_PLAN.md section 7.4 -- "Kiln: <name>" line */
 #include "safety_ceiling_sync.h" /* 2026-09-15 review (review_divergence_rework_c1d2c526_2026-09-15.md,
@@ -196,23 +201,42 @@ void ui_home_refresh_cb(lv_timer_t *timer)
         } else {
             lv_obj_remove_flag(s_ui_home_progress_wrap, LV_OBJ_FLAG_HIDDEN);
 
-            char elapsed_buf[16];
-            char label_buf[64];
-            ui_home_format_duration(elapsed_s, elapsed_buf, sizeof(elapsed_buf));
-
+            char label_buf[96];
+            /* 2026-12-25 owner rule: hours and minutes ("3 h 43 min elapsed, 8 h 08 min left"), plus the 12-hour finish
+             * clock time when the clock is set. The remaining time is the plan still to come from the present setpoint
+             * (ui_page_home_plan_remaining), not the full curve minus the elapsed time, which a ramp lock, a pause or
+             * a rewritten segment pushes off; the dashboard's figure is used when that plan has no known end. */
+            int64_t left_s = remaining_s;
+            if (st->state == PROFILE_EXEC_RUNNING || st->state == PROFILE_EXEC_PAUSED) {
+                profile_plan_point_t *rp = s_rest_pts; /* file-scope (.bss), not a stack local */
+                bool open_end = false;
+                for (uint8_t k = st->segment_index; k < st->segment_count; k++) {
+                    if (st->segments[k].dwell_min >= PROFILE_EXEC_AT_OPEN_DWELL_MIN) { open_end = true; }
+                }
+                if (!open_end && st->segment_count > 0) {
+                    size_t rn = ui_page_home_plan_remaining(st->segments, st->segment_count, st->segment_index,
+                                                            st->dwelling, st->target_c, (float)st->dwell_remaining_s,
+                                                            rp, sizeof(s_rest_pts) / sizeof(s_rest_pts[0]));
+                    bool step = false; /* a segment without a rate has an unknown arrival time */
+                    for (uint8_t k = st->segment_index; k < st->segment_count; k++) {
+                        if (!(k == st->segment_index && st->dwelling) && st->segments[k].ramp_c_per_hr <= 0.0f) { step = true; }
+                    }
+                    if (rn > 0 && !step) { left_s = (int64_t)(rp[rn - 1].t + 0.5f); }
+                }
+            }
             if (total_planned_s < 0) {
                 /* No denominator -- elapsed only, no fill at all (matches
                  * renderProgress()'s total_planned_s==null branch). */
                 lv_obj_set_width(s_ui_home_progress_fill, 0);
                 lv_obj_set_style_bg_color(s_ui_home_progress_fill, UI_THEME_ACCENT_1, 0);
-                snprintf(label_buf, sizeof(label_buf), "Elapsed %s", elapsed_buf);
+                left_s = -1;
             } else if (remaining_s < 0) {
                 /* Unknown remaining (a zero/negative ramp segment) -- full
                  * track in a muted color stands in for the web's animated
                  * indeterminate stripe (see s_ui_home_progress_fill's own comment). */
                 lv_obj_set_width(s_ui_home_progress_fill, lv_pct(100));
                 lv_obj_set_style_bg_color(s_ui_home_progress_fill, UI_THEME_COLOR_TEXT_SECONDARY, 0);
-                snprintf(label_buf, sizeof(label_buf), "Elapsed %s -- time remaining unknown", elapsed_buf);
+                left_s = -1;
             } else {
                 int32_t pct = total_planned_s > 0
                                   ? (int32_t)((100 * (int64_t)elapsed_s) / total_planned_s)
@@ -221,11 +245,20 @@ void ui_home_refresh_cb(lv_timer_t *timer)
                 if (pct > 100) pct = 100;
                 lv_obj_set_width(s_ui_home_progress_fill, lv_pct(pct));
                 lv_obj_set_style_bg_color(s_ui_home_progress_fill, UI_THEME_ACCENT_1, 0);
-                char remaining_buf[16];
-                ui_home_format_duration((uint32_t)remaining_s, remaining_buf, sizeof(remaining_buf));
-                snprintf(label_buf, sizeof(label_buf), "Elapsed %s -- %s left%s", elapsed_buf, remaining_buf,
-                         remaining_is_estimate ? " (estimate)" : "");
             }
+            bool have_finish = false;
+            int fin_h = 0, fin_m = 0;
+            uint32_t utc = time_sync_utc_or_zero();
+            if (left_s >= 0 && st->state != PROFILE_EXEC_DONE && utc != 0u) {
+                time_t fin = (time_t)utc + (time_t)left_s;
+                struct tm tmv;
+                if (localtime_r(&fin, &tmv) != NULL) {
+                    have_finish = true;
+                    fin_h = tmv.tm_hour;
+                    fin_m = tmv.tm_min;
+                }
+            }
+            (void)ui_page_home_progress_text(elapsed_s, left_s, have_finish, fin_h, fin_m, label_buf, sizeof(label_buf));
             ui_label_set_text_if_changed_dots(s_ui_home_progress_label, label_buf);
         }
     }
@@ -585,8 +618,9 @@ lag_notice_done:;
     static size_t s_plan_cache_n = 0;
     static uint32_t s_plan_cache_key = 0;
     static bool s_plan_cache_valid = false;
-    static float s_hist_t[UI_PAGE_HOME_CHART_POINTS];
-    static float s_hist_c[UI_PAGE_HOME_CHART_POINTS];
+    static EXT_RAM_BSS_ATTR float s_hist_t[UI_PAGE_HOME_CHART_POINTS];
+    static EXT_RAM_BSS_ATTR float s_hist_c[UI_PAGE_HOME_CHART_POINTS];
+    static EXT_RAM_BSS_ATTR float s_hist_d[UI_PAGE_HOME_CHART_POINTS];
     size_t plan_n = 0;
     if (st->state == PROFILE_EXEC_IDLE && profile_executor_get_history_count() == 0) {
         for (uint32_t i = 1; i < UI_PAGE_HOME_CHART_POINTS; i++) {
@@ -664,24 +698,8 @@ lag_notice_done:;
          * scale must say the truth in both idle and running states -- idle
          * has no planned horizon, it's showing recent history"). */
         bool state_active = (st->state != PROFILE_EXEC_IDLE);
-        /* 2026-09-01: profile_history_entry_t.actual_c widened from one
-         * float to one-per-zone (profile_executor.h, TODO.md section 0/6A.9
-         * -- the dashboard's web graph used to lose every non-representative
-         * zone's trace on reload, now every zone survives in the firmware
-         * ring buffer). This LCD summary chart only ever drew ONE trace
-         * (320x480, no room for a 3-line legend without overflow -- see this
-         * file's own "LCD pages must fit without scrolling" constraint), so
-         * it keeps doing exactly that: the lowest-indexed zone actually in
-         * this run's mask, same "representative zone" convention the web
-         * dashboard's history.csv used before this fix and ui_page_history.c
-         * already documents a few lines up ("first configured zone"). Falls
-         * back to zone 0 when the mask is empty (state IDLE-with-leftover-
-         * history, where zone_mask is meaningless per that same comment) so
-         * this never reads an out-of-range index. */
-        uint8_t hist_zone = 0;
-        for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
-            if (st->zone_mask & (1u << zi)) { hist_zone = zi; break; }
-        }
+        /* 2026-12-25: the actual curve is the kiln average (mean of the zones in each history entry's own mask with a valid
+         * reading), not one representative zone; the plan curve follows the setpoint that was really commanded. */
         /* Reset the active-axis hold exactly once per RUN -- a brand new
          * firing must not inherit the previous firing's widened range.
          * 2026-09-01 defect fix (review of commit 98c3278, reset-one-side
@@ -717,6 +735,7 @@ lag_notice_done:;
         }
         size_t count = profile_executor_get_history_count();
         float horizon_s;
+        size_t rest_n = 0;
         if (state_active) {
             /* segments[]/run_start_c/total_elapsed_s are all meaningful once
              * state != IDLE (profile_executor.h's own field comments) --
@@ -740,9 +759,18 @@ lag_notice_done:;
                 s_plan_cache_valid = true;
             }
             plan_n = s_plan_cache_n;
+            /* 2026-12-25: the plan still to come, from the present setpoint (the full curve above is walked from the run
+             * start over the CURRENT segment table, so it drifts from what was really commanded after a ramp lock, a
+             * pause or a rewritten segment). The axis ends where that remaining plan ends. */
+            rest_n = (st->segment_count > 0)
+                         ? ui_page_home_plan_remaining(st->segments, st->segment_count, st->segment_index,
+                                                       st->dwelling, st->target_c, (float)st->dwell_remaining_s,
+                                                       s_rest_pts, sizeof(s_rest_pts) / sizeof(s_rest_pts[0]))
+                         : 0;
+            float rest_end = (rest_n > 0) ? s_rest_pts[rest_n - 1].t : 0.0f;
             /* L26/L28: the axis follows a run that outlasts its plan, and is
              * clamped so a tiny ramp rate cannot overflow the tick math. */
-            horizon_s = ui_page_home_active_horizon_s((plan_n > 0) ? plan_pts[plan_n - 1].t : 1.0f,
+            horizon_s = ui_page_home_active_horizon_s((float)st->total_elapsed_s + rest_end,
                                                       (float)st->total_elapsed_s);
         } else {
             /* IDLE with leftover history (count>0 is guaranteed here -- the
@@ -784,18 +812,39 @@ lag_notice_done:;
                 }
             }
         }
-        (void)profile_executor_history_sample_actual(
-            hist_zone, s_hist_t, UI_PAGE_HOME_CHART_POINTS,
+        /* One locked pass: kiln average of the zones in each entry's own mask, and the setpoint that was commanded. */
+        (void)profile_executor_history_sample_kiln(
+            s_hist_t, UI_PAGE_HOME_CHART_POINTS,
             ui_page_home_history_tolerance_s(horizon_s, UI_PAGE_HOME_CHART_POINTS, (float)HISTORY_SAMPLE_PERIOD_S),
-            s_hist_c);
+            s_hist_c, s_hist_d);
+        const bool have_plan = state_active && rest_n > 0;
+        const float now_s = (float)st->total_elapsed_s;
+        size_t now_idx = UI_PAGE_HOME_CHART_POINTS; /* none: idle with history draws every bucket */
+        float live_avg_c = NAN;
+        if (state_active) {
+            now_idx = ui_page_home_now_bucket_index(horizon_s, now_s, UI_PAGE_HOME_CHART_POINTS);
+            float live[MAX31856_CHANNEL_COUNT];
+            uint8_t live_mask = 0;
+            for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
+                live[zi] = NAN;
+                if (st->zones[zi].active && st->zones[zi].actual_valid && !st->zones[zi].faulted) {
+                    live[zi] = st->zones[zi].actual_c;
+                    live_mask |= (uint8_t)(1u << zi);
+                }
+            }
+            live_avg_c = ui_page_home_kiln_mean(live, live_mask, MAX31856_CHANNEL_COUNT);
+        }
         for (uint32_t i = 0; i < UI_PAGE_HOME_CHART_POINTS; i++) {
             float t_i = (UI_PAGE_HOME_CHART_POINTS > 1)
                             ? (float)i * horizon_s / (float)(UI_PAGE_HOME_CHART_POINTS - 1)
                             : 0.0f;
 
-            float planned_c = ui_home_plan_lookup(plan_pts, plan_n, t_i);
-            if (plan_n > 0 && t_i > plan_pts[plan_n - 1].t) {
-                planned_c = NAN; /* past the plan's end there is nothing planned (L26) */
+            float planned_c = NAN;
+            if (have_plan) {
+                /* Past the ring's reach (a run longer than the ring) the old full curve stands in. */
+                float fb = (plan_n > 0 && t_i <= plan_pts[plan_n - 1].t) ? ui_home_plan_lookup(plan_pts, plan_n, t_i) : NAN;
+                planned_c = ui_page_home_plan_joined(i, now_idx, t_i, now_s, s_hist_d[i], fb, st->target_c,
+                                                     s_rest_pts, rest_n);
             }
             float planned_disp = unit_pref_convert(planned_c, unit, UNIT_PREF_KIND_ABSOLUTE);
             s_ui_home_chart_planned_pts[i] = isnan(planned_disp) ? LV_CHART_POINT_NONE : (int32_t)lroundf(planned_disp);
@@ -804,32 +853,11 @@ lag_notice_done:;
                 else { if (planned_disp < lo) lo = planned_disp; if (planned_disp > hi) hi = planned_disp; }
             }
 
-            /* Actual stops at "now" -- a bucket time in the future (past
-             * st->total_elapsed_s) has no recorded sample yet, and showing
-             * one would fabricate data that hasn't happened. This gate only
-             * makes sense while state_active (t_i is "seconds since run
-             * start" there); the idle-with-history branch's t_i is "seconds
-             * since the oldest RETAINED sample" instead (see horizon_s's
-             * comment above) -- every bucket in that window already
-             * happened, by construction, so there is nothing to gate. */
-            bool have_actual = false;
-            float actual_c = NAN;
-            if (!state_active || t_i <= (float)st->total_elapsed_s + (float)HISTORY_SAMPLE_PERIOD_S / 2.0f) {
-                if (count > 0) {
-                    /* s_hist_c[] came from one locked, elapsed_s-keyed pass above. */
-                    if (!isnan(s_hist_c[i])) {
-                        actual_c = s_hist_c[i];
-                        have_actual = true;
-                    }
-                } else if (i == 0) {
-                    /* No samples recorded yet this tick, but the run's real
-                     * starting temperature is known -- anchor bucket 0 to it
-                     * rather than leaving even the start blank. */
-                    actual_c = st->run_start_c;
-                    have_actual = true;
-                }
-            }
-            if (have_actual) {
+            /* The average curve: recorded kiln average per bucket, the live average in the bucket nearest now, nothing
+             * after it. A bucket with no valid zone is a gap. */
+            float recorded = (count > 0) ? s_hist_c[i] : ((i == 0 && state_active) ? st->run_start_c : NAN);
+            float actual_c = state_active ? ui_page_home_actual_bucket(i, now_idx, recorded, live_avg_c) : recorded;
+            if (!isnan(actual_c)) {
                 float disp = unit_pref_convert(actual_c, unit, UNIT_PREF_KIND_ABSOLUTE);
                 s_ui_home_chart_actual_pts[i] = isnan(disp) ? LV_CHART_POINT_NONE : (int32_t)lroundf(disp);
                 if (!isnan(disp)) {
@@ -855,7 +883,7 @@ lag_notice_done:;
          * have_range must still be true (the same guard the old code lacked
          * -- an empty plan AND no actual sample yet has nothing to range
          * over) or there's nothing to show a Y axis for at all. */
-        if (state_active && plan_n > 0 && have_range) {
+        if (have_plan && have_range) {
             int32_t axis_lo, axis_hi;
             ui_page_home_active_y_axis_range(lo, hi, ui_home_freezing_point_disp(unit), s_ui_home_axis_hold_have,
                                               s_ui_home_axis_hold_lo, s_ui_home_axis_hold_hi, &axis_lo, &axis_hi);
@@ -864,7 +892,7 @@ lag_notice_done:;
             s_ui_home_axis_hold_hi = axis_hi;
             lv_chart_set_axis_range(s_ui_home_chart, LV_CHART_AXIS_PRIMARY_Y, axis_lo, axis_hi);
             ui_home_chart_set_y_ticks(axis_lo, axis_hi, unit);
-        } else if (state_active && plan_n > 0) {
+        } else if (have_plan) {
             /* Live plan, but nothing plotted yet this tick (have_range
              * false) -- nothing to honestly range an axis over. */
             ui_home_chart_hide_y_ticks();
@@ -936,7 +964,7 @@ lag_notice_done:;
          *     profile_executor.h). Inventing a span here would be exactly the
          *     "confident wrong number" this task warns against, so it stays
          *     hidden -- see that branch's own comment. */
-        bool has_span = (state_active && plan_n > 0) || (!state_active && count > 1);
+        bool has_span = have_plan || (!state_active && count > 1);
         ui_home_chart_set_x_ticks(horizon_s, has_span);
         /* Same "state_active && plan_n > 0" condition that gates the dashed
          * planned series and the current-position dot below -- the legend's
@@ -944,8 +972,8 @@ lag_notice_done:;
          * has_actual_multi (>=2 real actual points plotted this tick) is what
          * keeps the "Actual" row honest at the very start of a run -- see
          * ui_page_home_legend_visibility()'s header comment. */
-        ui_home_chart_set_legend(has_span, actual_point_count >= 2, state_active && plan_n > 0);
-        if (state_active && plan_n > 0) {
+        ui_home_chart_set_legend(has_span, actual_point_count >= 2, have_plan);
+        if (have_plan) {
             /* Current-position dot -- see its own static declaration comment.
              * Only meaningful here (a live plan with a real horizon to place
              * a position along); positioned on the ACTUAL series when a real
@@ -953,8 +981,6 @@ lag_notice_done:;
              * series (covers the first tick or two of a run before any
              * actual sample has been recorded yet) so the dot never just
              * vanishes at the very start of a firing. */
-            size_t now_idx =
-                ui_page_home_now_bucket_index(horizon_s, (float)st->total_elapsed_s, UI_PAGE_HOME_CHART_POINTS);
             lv_point_t dot_pos;
             bool have_dot_pos = false;
             if (s_ui_home_chart_actual_pts[now_idx] != LV_CHART_POINT_NONE) {

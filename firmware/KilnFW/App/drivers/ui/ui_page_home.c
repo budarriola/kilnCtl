@@ -285,8 +285,8 @@ lv_obj_t *s_ui_home_rail_watts_label;
  * comment): this is now the PLANNED-ahead curve, not a trailing recorded
  * desired_c -- see ui_home_refresh_cb()'s ui_home_plan_lookup()/plan_pts usage. No size
  * change from part 1 (still one int32 per bucket). */
-int32_t s_ui_home_chart_actual_pts[UI_PAGE_HOME_CHART_POINTS];
-int32_t s_ui_home_chart_planned_pts[UI_PAGE_HOME_CHART_POINTS];
+EXT_RAM_BSS_ATTR int32_t s_ui_home_chart_actual_pts[UI_PAGE_HOME_CHART_POINTS]; /* PSRAM: 2026-12-25 120 points */
+EXT_RAM_BSS_ATTR int32_t s_ui_home_chart_planned_pts[UI_PAGE_HOME_CHART_POINTS];
 
 /* Temp/time scale overlay -- 2026-08-21 owner request ("make it so that i can
  * see a temp and time scale on the graph"). LVGL 9.5 removed
@@ -829,6 +829,7 @@ lv_obj_t *ui_page_home_build(void)
      * still claims exactly the same residual space it did before). */
     ui_theme_apply_card_shadow(s_ui_home_chart, 1);
     lv_obj_set_style_pad_all(s_ui_home_chart, 2, 0);
+    lv_obj_set_style_pad_bottom(s_ui_home_chart, UI_PAGE_HOME_X_ROW_PX, 0); /* time-axis row below the plot */
     lv_chart_set_type(s_ui_home_chart, LV_CHART_TYPE_LINE);
     /* Owner report 2026-08-22: "the LCD has 3 sections in the graph, it
      * should only be one", confirmed against a photo of the screen.
@@ -1018,20 +1019,36 @@ lv_obj_t *ui_page_home_build(void)
         lv_obj_set_flex_align(row, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
         lv_obj_add_flag(row, LV_OBJ_FLAG_HIDDEN);
 
+        /* Line marks, not dots: the average is a thick solid bar, the plan two thin dashes. */
         lv_obj_t *swatch = lv_obj_create(row);
         lv_obj_remove_flag(swatch, LV_OBJ_FLAG_SCROLLABLE);
-        lv_obj_set_size(swatch, 6, 6);
-        lv_obj_set_style_radius(swatch, LV_RADIUS_CIRCLE, 0);
-        lv_obj_set_style_bg_color(swatch, i == 0 ? UI_THEME_ACCENT_1 : lv_color_hex(UI_PAGE_HOME_PLAN_COLOR_HEX), 0);
-        lv_obj_set_style_bg_opa(swatch, LV_OPA_COVER, 0);
+        lv_obj_set_size(swatch, 14, UI_PAGE_HOME_AVG_LINE_WIDTH_PX);
+        lv_obj_set_style_radius(swatch, 0, 0);
         lv_obj_set_style_border_width(swatch, 0, 0);
         lv_obj_set_style_pad_all(swatch, 0, 0);
+        if (i == 0) {
+            lv_obj_set_style_bg_color(swatch, UI_THEME_ACCENT_1, 0);
+            lv_obj_set_style_bg_opa(swatch, LV_OPA_COVER, 0);
+        } else {
+            lv_obj_set_style_bg_opa(swatch, LV_OPA_TRANSP, 0);
+            for (int d = 0; d < 2; d++) {
+                lv_obj_t *dash = lv_obj_create(swatch);
+                lv_obj_remove_flag(dash, LV_OBJ_FLAG_SCROLLABLE);
+                lv_obj_set_size(dash, 6, UI_PAGE_HOME_PLAN_LINE_WIDTH_PX);
+                lv_obj_set_pos(dash, d * 8, 1);
+                lv_obj_set_style_radius(dash, 0, 0);
+                lv_obj_set_style_border_width(dash, 0, 0);
+                lv_obj_set_style_pad_all(dash, 0, 0);
+                lv_obj_set_style_bg_color(dash, lv_color_hex(UI_PAGE_HOME_PLAN_COLOR_HEX), 0);
+                lv_obj_set_style_bg_opa(dash, LV_OPA_COVER, 0);
+            }
+        }
 
         lv_obj_t *label = lv_label_create(row);
         lv_obj_set_style_text_color(label, UI_THEME_COLOR_TEXT_PRIMARY, 0);
         lv_obj_set_style_bg_opa(label, LV_OPA_TRANSP, 0);
         lv_obj_set_style_text_font(label, &lv_font_montserrat_10, 0);
-        lv_label_set_text(label, i == 0 ? "Actual" : "Plan");
+        lv_label_set_text(label, i == 0 ? "Average" : "Plan");
 
         s_ui_home_chart_legend_row[i] = row;
         s_ui_home_chart_legend_swatch[i] = swatch;

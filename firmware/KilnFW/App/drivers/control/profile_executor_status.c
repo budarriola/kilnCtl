@@ -1508,6 +1508,39 @@ size_t profile_executor_history_sample_actual(uint8_t zone, const float *t_s, si
     return found;
 }
 
+size_t profile_executor_history_sample_kiln(const float *t_s, size_t n, float tol_s, float *out_avg_c, float *out_desired_c)
+{
+    if (!out_avg_c || !out_desired_c) {
+        return 0;
+    }
+    for (size_t i = 0; i < n; i++) {
+        out_avg_c[i] = NAN;
+        out_desired_c[i] = NAN;
+    }
+    if (!t_s || s_exec.lock == NULL) {
+        return 0;
+    }
+    size_t found = 0;
+    xSemaphoreTake(s_exec.lock, portMAX_DELAY);
+    if (s_exec.history != NULL && s_exec.history_count > 0) {
+        history_search_ctx_t ctx = { .oldest = (s_exec.history_count < HISTORY_MAX_SAMPLES) ? 0u : s_exec.history_head };
+        for (size_t i = 0; i < n; i++) {
+            size_t idx;
+            if (profile_history_find_nearest(s_exec.history_count, history_elapsed_at, &ctx, t_s[i], tol_s, &idx)) {
+                profile_history_entry_t e;
+                history_unpack(&s_exec.history[(ctx.oldest + idx) % HISTORY_MAX_SAMPLES], &e);
+                out_avg_c[i] = profile_history_mean_valid(e.actual_c, e.zone_mask, MAX31856_CHANNEL_COUNT);
+                out_desired_c[i] = e.desired_c;
+                if (!isnan(out_avg_c[i])) {
+                    found++;
+                }
+            }
+        }
+    }
+    xSemaphoreGive(s_exec.lock);
+    return found;
+}
+
 /* WP-WZ: run-summary of the weak-zone release (profile_executor_weak_release.h). A narrow accessor instead of new fields
  * in profile_exec_status_t (its size is cited by many stack-budget comments and a static assert). Per run. */
 void profile_executor_get_weak_release(profile_exec_weak_release_t *out)

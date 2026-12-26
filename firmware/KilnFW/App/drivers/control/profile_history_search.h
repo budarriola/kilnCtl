@@ -9,6 +9,7 @@
 
 #include <stdbool.h>
 #include <stddef.h>
+#include <math.h>
 #include <stdint.h>
 
 typedef uint32_t (*profile_history_elapsed_at_fn)(const void *ctx, size_t index);
@@ -50,6 +51,21 @@ static inline bool profile_history_find_nearest(size_t n, profile_history_elapse
     }
     *out_index = best;
     return true;
+}
+
+/* Mean of vals[z] over the zones whose bit is set in mask and whose value is finite (a NAN zone is a drop-out for this
+ * sample and does not pull the mean toward zero). NAN when no masked zone has a valid value: the caller draws a gap. */
+static inline float profile_history_mean_valid(const float *vals, uint8_t mask, size_t nz)
+{
+    float sum = 0.0f;
+    size_t n = 0;
+    for (size_t z = 0; z < nz && z < 8u; z++) {
+        if ((mask & (1u << z)) && isfinite(vals[z])) {
+            sum += vals[z];
+            n++;
+        }
+    }
+    return n > 0 ? sum / (float)n : NAN;
 }
 
 #endif

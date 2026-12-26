@@ -385,6 +385,41 @@ float ui_page_home_history_tolerance_s(float horizon_s, size_t point_count, floa
  * changed); each refresh invalidates the whole chart. */
 uint32_t ui_page_home_chart_signature(const int32_t *actual, const int32_t *planned, size_t n);
 
+
+/* ---- 2026-12-25 run graph rework: two curves only, the kiln average and the plan ---- */
+
+/* H:MM axis label, minutes rounded to nearest ("4:01"); hours unbounded. */
+void ui_page_home_format_hmm(uint32_t seconds, char *out, size_t out_cap);
+
+/* "3 h 43 min" / "8 h 08 min" / "5 min": hours and minutes, never minutes-only above an hour. Rounded to nearest minute. */
+void ui_page_home_format_hm_words(uint32_t seconds, char *out, size_t out_cap);
+
+/* "1:36 AM" (12-hour, no leading zero on the hour); hour24 0..23, minute 0..59. */
+void ui_page_home_format_clock12(int hour24, int minute, char *out, size_t out_cap);
+
+/* Progress line: "3 h 43 min elapsed, 8 h 08 min left" plus ", done about 1:36 AM" when have_finish. remaining_s < 0 =
+ * unknown (line ends after "elapsed"). Returns the length written. */
+size_t ui_page_home_progress_text(uint32_t elapsed_s, int64_t remaining_s, bool have_finish, int finish_h24,
+                                  int finish_min, char *out, size_t out_cap);
+
+/* Kiln average of the zones in mask with a finite reading (drop-outs are skipped, never counted as 0); NAN when none. */
+float ui_page_home_kiln_mean(const float *vals, uint8_t mask, size_t nz);
+
+/* Value of the average curve at bucket i: nothing after the now bucket; the now bucket takes the live average when it
+ * has one (so the curve reaches now), else the recorded one; earlier buckets the recorded one. */
+float ui_page_home_actual_bucket(size_t i, size_t now_idx, float recorded_avg_c, float live_avg_c);
+
+/* Plan still to come, times relative to now (out[0] = {0, cur_c}): the rest of the current segment (ramp toward its
+ * target at its own rate, then its dwell; or only dwell_remaining_s when already dwelling), then every later segment.
+ * Stops after an open-ended dwell. Needs room for 1 + 2 * segment_count points. Returns the point count. */
+size_t ui_page_home_plan_remaining(const profile_segment_t *segs, uint8_t count, uint8_t seg_idx, bool dwelling,
+                                   float cur_c, float dwell_remaining_s, profile_plan_point_t *out, size_t cap);
+
+/* Plan curve value at bucket i: before the now bucket the setpoint that was commanded (past_c; fallback_c when the ring no
+ * longer holds it), AT the now bucket the present setpoint, after it the remaining plan at (t_i - now_s). NAN beyond the plan. */
+float ui_page_home_plan_joined(size_t i, size_t now_idx, float t_i, float now_s, float past_c, float fallback_c,
+                               float now_setpoint_c, const profile_plan_point_t *rest, size_t rest_n);
+
 #ifdef __cplusplus
 }
 #endif

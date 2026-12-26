@@ -60,6 +60,9 @@
 #include "heat_enable.h" /* heat_enable_is_granted() -- one of the gesture's three
                             * live preconditions. */
 #include "ui_page_home_graph.h"
+#include "time_sync.h"
+#include "esp_attr.h"
+#include <time.h>
 #include "ui_page_home_rail.h"
 #include "run_state.h"
 #include "ui_theme.h"
@@ -80,11 +83,14 @@ extern const char *UI_HOME_TAG;
 /* ---- chart geometry / point-count constants, shared by build + chart +
  * refresh ------------------------------------------------------------- */
 #define UI_PAGE_HOME_REFRESH_MS 1000
-#define UI_PAGE_HOME_CHART_POINTS 30
+#define UI_PAGE_HOME_CHART_POINTS 120 /* 2026-12-25: was 30; at a 12 h axis one bucket is 6 min, so the curve ends within 3 min of now */
 #define UI_PAGE_HOME_Y_TICK_COUNT 6
 #define UI_PAGE_HOME_X_TICK_COUNT 4
 #define UI_PAGE_HOME_LEGEND_ROWS 2
-#define UI_PAGE_HOME_PLAN_COLOR_HEX 0x9966cc
+#define UI_PAGE_HOME_PLAN_COLOR_HEX 0x3ec6c6 /* theme accent 3 (teal): cool and darker than the orange average line */
+#define UI_PAGE_HOME_AVG_LINE_WIDTH_PX 4
+#define UI_PAGE_HOME_PLAN_LINE_WIDTH_PX 2
+#define UI_PAGE_HOME_X_ROW_PX 16 /* bottom padding of the chart: the time-axis row lives there, below the plot */
 #define UI_PAGE_HOME_PLAN_DASH_WIDTH_PX 6
 #define UI_PAGE_HOME_PLAN_DASH_GAP_PX   4
 

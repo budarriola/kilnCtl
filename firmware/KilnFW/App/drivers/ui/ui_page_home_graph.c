@@ -5,6 +5,8 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "profile_history_search.h"
+
 void ui_page_home_format_mmss(uint32_t seconds, char *out, size_t out_cap)
 {
     uint32_t m = seconds / 60u;
@@ -334,4 +336,140 @@ uint32_t ui_page_home_chart_signature(const int32_t *actual, const int32_t *plan
         }
     }
     return h;
+}
+
+void ui_page_home_format_hmm(uint32_t seconds, char *out, size_t out_cap)
+{
+    uint32_t mins = (seconds + 30u) / 60u;
+    snprintf(out, out_cap, "%lu:%02lu", (unsigned long)(mins / 60u), (unsigned long)(mins % 60u));
+}
+
+void ui_page_home_format_hm_words(uint32_t seconds, char *out, size_t out_cap)
+{
+    uint32_t mins = (seconds + 30u) / 60u;
+    if (mins >= 60u) {
+        snprintf(out, out_cap, "%lu h %02lu min", (unsigned long)(mins / 60u), (unsigned long)(mins % 60u));
+    } else {
+        snprintf(out, out_cap, "%lu min", (unsigned long)mins);
+    }
+}
+
+void ui_page_home_format_clock12(int hour24, int minute, char *out, size_t out_cap)
+{
+    int h = hour24 % 12;
+    if (h == 0) {
+        h = 12;
+    }
+    snprintf(out, out_cap, "%d:%02d %s", h, minute, (hour24 % 24) < 12 ? "AM" : "PM");
+}
+
+size_t ui_page_home_progress_text(uint32_t elapsed_s, int64_t remaining_s, bool have_finish, int finish_h24,
+                                  int finish_min, char *out, size_t out_cap)
+{
+    if (out == NULL || out_cap == 0) {
+        return 0;
+    }
+    char e[24];
+    ui_page_home_format_hm_words(elapsed_s, e, sizeof(e));
+    int n;
+    if (remaining_s < 0) {
+        n = snprintf(out, out_cap, "%s elapsed", e);
+    } else {
+        char r[24];
+        ui_page_home_format_hm_words((uint32_t)remaining_s, r, sizeof(r));
+        if (have_finish) {
+            char c[16];
+            ui_page_home_format_clock12(finish_h24, finish_min, c, sizeof(c));
+            n = snprintf(out, out_cap, "%s elapsed, %s left, done about %s", e, r, c);
+        } else {
+            n = snprintf(out, out_cap, "%s elapsed, %s left", e, r);
+        }
+    }
+    if (n < 0) {
+        out[0] = '\0';
+        return 0;
+    }
+    return (size_t)n < out_cap ? (size_t)n : out_cap - 1u;
+}
+
+float ui_page_home_kiln_mean(const float *vals, uint8_t mask, size_t nz)
+{
+    return profile_history_mean_valid(vals, mask, nz);
+}
+
+float ui_page_home_actual_bucket(size_t i, size_t now_idx, float recorded_avg_c, float live_avg_c)
+{
+    if (i > now_idx) {
+        return NAN;
+    }
+    if (i == now_idx && isfinite(live_avg_c)) {
+        return live_avg_c;
+    }
+    return recorded_avg_c;
+}
+
+size_t ui_page_home_plan_remaining(const profile_segment_t *segs, uint8_t count, uint8_t seg_idx, bool dwelling,
+                                   float cur_c, float dwell_remaining_s, profile_plan_point_t *out, size_t cap)
+{
+    size_t n = 0;
+    float t = 0.0f;
+#define PR_ADD(tt, cc)                                    \
+    do {                                                  \
+        if (n < cap) { out[n].t = (tt); out[n].c = (cc); n++; } \
+    } while (0)
+    if (out == NULL || cap == 0 || !isfinite(cur_c)) {
+        return 0;
+    }
+    PR_ADD(0.0f, cur_c);
+    for (uint8_t i = seg_idx; i < count; i++) {
+        const profile_segment_t *seg = &segs[i];
+        if (!(i == seg_idx && dwelling)) {
+            if (seg->ramp_c_per_hr > 0.0f) {
+                t += fabsf(seg->target_c - cur_c) / seg->ramp_c_per_hr * 3600.0f;
+            }
+            cur_c = seg->target_c;
+            PR_ADD(t, cur_c);
+        }
+        if (seg->dwell_min >= PROFILE_EXEC_AT_OPEN_DWELL_MIN) {
+            break;
+        }
+        float dwell_s = (i == seg_idx && dwelling) ? dwell_remaining_s : (float)seg->dwell_min * 60.0f;
+        if (dwell_s > 0.0f) {
+            t += dwell_s;
+            PR_ADD(t, cur_c);
+        }
+    }
+#undef PR_ADD
+    return n;
+}
+
+float ui_page_home_plan_joined(size_t i, size_t now_idx, float t_i, float now_s, float past_c, float fallback_c,
+                               float now_setpoint_c, const profile_plan_point_t *rest, size_t rest_n)
+{
+    if (i < now_idx) {
+        return isfinite(past_c) ? past_c : fallback_c;
+    }
+    if (i == now_idx) {
+        return now_setpoint_c;
+    }
+    if (rest == NULL || rest_n == 0) {
+        return NAN;
+    }
+    float dt = t_i - now_s;
+    if (dt < 0.0f) {
+        dt = 0.0f;
+    }
+    if (dt > rest[rest_n - 1].t + 0.5f) {
+        return NAN;
+    }
+    for (size_t k = 1; k < rest_n; k++) {
+        if (dt <= rest[k].t) {
+            float t0 = rest[k - 1].t, t1 = rest[k].t;
+            if (t1 <= t0) {
+                return rest[k].c;
+            }
+            return rest[k - 1].c + (dt - t0) / (t1 - t0) * (rest[k].c - rest[k - 1].c);
+        }
+    }
+    return rest[rest_n - 1].c;
 }

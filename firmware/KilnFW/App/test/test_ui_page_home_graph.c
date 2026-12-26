@@ -606,4 +606,143 @@ void run_test_ui_page_home_graph(void)
         TEST_CHECK_NEAR(ui_page_home_history_tolerance_s(300.0f, 31, 30.0f), 30.0f, 0.01f, "small bucket -> one period");
         TEST_CHECK_NEAR(ui_page_home_history_tolerance_s(30000.0f, 31, 30.0f), 500.0f, 0.01f, "big bucket -> half bucket");
     }
+
+    TEST_SECTION("ui_page_home_graph: h:mm axis, hours-and-minutes line, 12-hour clock (2026-12-25)");
+    {
+        char b[48];
+        ui_page_home_format_hmm(0, b, sizeof(b));
+        TEST_CHECK(strcmp(b, "0:00") == 0, "0 s -> 0:00");
+        ui_page_home_format_hmm(7229, b, sizeof(b));
+        TEST_CHECK(strcmp(b, "2:00") == 0, "120:29 -> 2:00");
+        ui_page_home_format_hmm(14457, b, sizeof(b));
+        TEST_CHECK(strcmp(b, "4:01") == 0, "240:57 rounds to 4:01");
+        ui_page_home_format_hmm(21686, b, sizeof(b));
+        TEST_CHECK(strcmp(b, "6:01") == 0, "361:26 -> 6:01");
+        ui_page_home_format_hm_words(3u * 3600u + 43u * 60u, b, sizeof(b));
+        TEST_CHECK(strcmp(b, "3 h 43 min") == 0, "3 h 43 min");
+        ui_page_home_format_hm_words(8u * 3600u + 8u * 60u, b, sizeof(b));
+        TEST_CHECK(strcmp(b, "8 h 08 min") == 0, "minutes zero padded above an hour");
+        ui_page_home_format_hm_words(7200, b, sizeof(b));
+        TEST_CHECK(strcmp(b, "2 h 00 min") == 0, "a whole hour keeps its minutes");
+        ui_page_home_format_hm_words(300, b, sizeof(b));
+        TEST_CHECK(strcmp(b, "5 min") == 0, "under an hour is minutes only");
+        ui_page_home_format_clock12(1, 36, b, sizeof(b));
+        TEST_CHECK(strcmp(b, "1:36 AM") == 0, "1:36 AM");
+        ui_page_home_format_clock12(0, 5, b, sizeof(b));
+        TEST_CHECK(strcmp(b, "12:05 AM") == 0, "midnight is 12 AM");
+        ui_page_home_format_clock12(12, 0, b, sizeof(b));
+        TEST_CHECK(strcmp(b, "12:00 PM") == 0, "noon is 12 PM");
+        ui_page_home_format_clock12(23, 59, b, sizeof(b));
+        TEST_CHECK(strcmp(b, "11:59 PM") == 0, "11:59 PM");
+        char t[96];
+        ui_page_home_progress_text(3u * 3600u + 43u * 60u, 8 * 3600 + 8 * 60, false, 0, 0, t, sizeof(t));
+        TEST_CHECK(strcmp(t, "3 h 43 min elapsed, 8 h 08 min left") == 0, "progress line without a clock");
+        ui_page_home_progress_text(3u * 3600u + 43u * 60u, 8 * 3600 + 8 * 60, true, 1, 36, t, sizeof(t));
+        TEST_CHECK(strcmp(t, "3 h 43 min elapsed, 8 h 08 min left, done about 1:36 AM") == 0, "progress line with the finish time");
+        TEST_CHECK(strlen(t) * 7 < 440, "longest progress line fits 480 px at about 7 px a glyph");
+        ui_page_home_progress_text(600, -1, true, 1, 36, t, sizeof(t));
+        TEST_CHECK(strcmp(t, "10 min elapsed") == 0, "unknown remaining: elapsed only, no finish time");
+        char tiny[8];
+        ui_page_home_progress_text(3600, 3600, true, 1, 1, tiny, sizeof(tiny));
+        TEST_CHECK(strlen(tiny) == 7, "small buffer truncates, stays terminated");
+    }
+
+    TEST_SECTION("ui_page_home_graph: kiln average with drop-outs, one zone, none valid");
+    {
+        float v[3] = {800.0f, 810.0f, 790.0f};
+        TEST_CHECK_NEAR(ui_page_home_kiln_mean(v, 0x7, 3), 800.0f, 0.01f, "three zones: mean");
+        v[1] = NAN;
+        TEST_CHECK_NEAR(ui_page_home_kiln_mean(v, 0x7, 3), 795.0f, 0.01f, "a NAN zone is skipped, not counted as 0");
+        TEST_CHECK_NEAR(ui_page_home_kiln_mean(v, 0x1, 3), 800.0f, 0.01f, "one zone in the run: that zone");
+        TEST_CHECK_NEAR(ui_page_home_kiln_mean(v, 0x5, 3), 795.0f, 0.01f, "mask leaves zone 1 out");
+        TEST_CHECK(isnan(ui_page_home_kiln_mean(v, 0x2, 3)), "only zone in mask invalid -> gap");
+        TEST_CHECK(isnan(ui_page_home_kiln_mean(v, 0x0, 3)), "empty mask -> gap");
+        float w[3] = {NAN, NAN, NAN};
+        TEST_CHECK(isnan(ui_page_home_kiln_mean(w, 0x7, 3)), "no valid zone -> gap");
+        v[1] = 810.0f;
+        v[2] = 1.0e9f;
+        TEST_CHECK(ui_page_home_kiln_mean(v, 0x7, 3) > 1.0e8f, "no clamping of real data");
+    }
+
+    TEST_SECTION("ui_page_home_graph: the average curve reaches now");
+    {
+        // 12 h axis, 120 points: a bucket is ~362 s; now = 3 h 43 min.
+        float horizon = 43200.0f, now = 13380.0f;
+        size_t n = 120, k = ui_page_home_now_bucket_index(horizon, now, n);
+        TEST_CHECK(k == 37, "now bucket is the nearest one");
+        TEST_CHECK_NEAR(ui_page_home_actual_bucket(k, k, 800.0f, 812.5f), 812.5f, 0.001f, "now bucket takes the live average");
+        TEST_CHECK_NEAR(ui_page_home_actual_bucket(k, k, 800.0f, NAN), 800.0f, 0.001f, "no live value: the recorded one");
+        TEST_CHECK(isnan(ui_page_home_actual_bucket(k, k, NAN, NAN)), "no value at all: gap");
+        TEST_CHECK_NEAR(ui_page_home_actual_bucket(k - 1, k, 790.0f, 812.5f), 790.0f, 0.001f, "earlier bucket: recorded");
+        TEST_CHECK(isnan(ui_page_home_actual_bucket(k + 1, k, 790.0f, 812.5f)), "nothing after now");
+        float bucket = horizon / (float)(n - 1);
+        TEST_CHECK(fabsf((float)k * bucket - now) <= bucket / 2.0f + 0.01f, "curve end is within half a bucket of now");
+    }
+
+    TEST_SECTION("ui_page_home_graph: plan still to come, joined to the past without a jump");
+    {
+        // Past: 300 C/h ramp already ran for 1 h and a ramp lock stalled the setpoint at 450 C; the table says 600 C
+        // at 300 C/h, hold 60 min, then ramp to 1000 C at 200 C/h.
+        profile_segment_t segs[3];
+        memset(segs, 0, sizeof(segs));
+        segs[0].target_c = 600.0f; segs[0].ramp_c_per_hr = 300.0f; segs[0].dwell_min = 60;
+        segs[1].target_c = 1000.0f; segs[1].ramp_c_per_hr = 200.0f; segs[1].dwell_min = 0;
+        profile_plan_point_t r[8];
+        size_t rn = ui_page_home_plan_remaining(segs, 2, 0, false, 450.0f, 0.0f, r, 8);
+        TEST_CHECK(rn == 4, "start, ramp end, hold end, ramp end");
+        TEST_CHECK_NEAR(r[0].t, 0.0f, 0.001f, "starts at now");
+        TEST_CHECK_NEAR(r[0].c, 450.0f, 0.001f, "starts at the present setpoint");
+        TEST_CHECK_NEAR(r[1].t, 1800.0f, 0.01f, "150 C left at 300 C/h = 30 min");
+        TEST_CHECK_NEAR(r[2].t, 1800.0f + 3600.0f, 0.01f, "then the 60 min hold");
+        TEST_CHECK_NEAR(r[3].t, 1800.0f + 3600.0f + 7200.0f, 0.01f, "then 400 C at 200 C/h");
+        // join: now bucket 10 at t=3600; value there is the present setpoint, next bucket starts from it.
+        float v_now = ui_page_home_plan_joined(10, 10, 3600.0f, 3590.0f, 440.0f, NAN, 450.0f, r, rn);
+        float v_next = ui_page_home_plan_joined(11, 10, 3960.0f, 3590.0f, NAN, NAN, 450.0f, r, rn);
+        TEST_CHECK_NEAR(v_now, 450.0f, 0.001f, "now bucket = present setpoint");
+        TEST_CHECK_NEAR(v_next, 450.0f + 300.0f * 370.0f / 3600.0f, 0.01f, "exactly the rate times the time after now");
+        TEST_CHECK_NEAR(ui_page_home_plan_joined(5, 10, 1800.0f, 3590.0f, 400.0f, 123.0f, 450.0f, r, rn), 400.0f, 0.001f,
+                        "past bucket: the commanded setpoint");
+        TEST_CHECK_NEAR(ui_page_home_plan_joined(5, 10, 1800.0f, 3590.0f, NAN, 123.0f, 450.0f, r, rn), 123.0f, 0.001f,
+                        "past bucket the ring lost: the fallback");
+        TEST_CHECK(isnan(ui_page_home_plan_joined(5, 10, 1800.0f, 3590.0f, NAN, NAN, 450.0f, r, rn)), "no fallback: gap");
+        TEST_CHECK(isnan(ui_page_home_plan_joined(11, 10, 3.0e6f, 3590.0f, NAN, NAN, 450.0f, r, rn)), "beyond the plan: nothing");
+        // paused / ramp lock: same setpoint at now, so the same rest -> no jump between ticks.
+        profile_plan_point_t r2[8];
+        size_t rn2 = ui_page_home_plan_remaining(segs, 2, 0, false, 450.0f, 0.0f, r2, 8);
+        TEST_CHECK(rn2 == rn && r2[1].t == r[1].t, "a held setpoint gives the same plan next tick (relative times)");
+        // dwelling: only the remaining hold, then the next ramp
+        size_t rd = ui_page_home_plan_remaining(segs, 2, 0, true, 600.0f, 1200.0f, r, 8);
+        TEST_CHECK(rd == 3, "dwelling: start, hold end, ramp end");
+        TEST_CHECK_NEAR(r[1].t, 1200.0f, 0.01f, "remaining hold only");
+        TEST_CHECK_NEAR(r[1].c, 600.0f, 0.001f, "hold level");
+        TEST_CHECK_NEAR(r[2].t, 1200.0f + 7200.0f, 0.01f, "then the next ramp from the hold level");
+        // changed segment: the rate was rewritten during the run (autotune); the plan from now uses the new rate only.
+        segs[0].ramp_c_per_hr = 600.0f;
+        rn = ui_page_home_plan_remaining(segs, 2, 0, false, 450.0f, 0.0f, r, 8);
+        TEST_CHECK_NEAR(r[1].t, 900.0f, 0.01f, "new rate applies from now; nothing before now is re-walked");
+        // open-ended dwell (all-zones autotune): the plan stops at the hold point
+        segs[0].dwell_min = PROFILE_EXEC_AT_OPEN_DWELL_MIN;
+        rn = ui_page_home_plan_remaining(segs, 2, 0, false, 450.0f, 0.0f, r, 8);
+        TEST_CHECK(rn == 2, "open dwell ends the plan after the ramp");
+        // one point of room: no overrun
+        TEST_CHECK(ui_page_home_plan_remaining(segs, 2, 0, false, 450.0f, 0.0f, r, 1) == 1, "cap respected");
+        TEST_CHECK(ui_page_home_plan_remaining(segs, 2, 0, false, NAN, 0.0f, r, 8) == 0, "no present setpoint: no plan");
+        TEST_CHECK(ui_page_home_plan_remaining(segs, 2, 2, false, 450.0f, 0.0f, r, 8) == 1, "past the last segment: just the point");
+    }
+
+    TEST_SECTION("ui_page_home_graph: idle with history, and a run longer than its plan");
+    {
+        // Idle with history: no plan at all, every bucket shows the recorded average.
+        TEST_CHECK_NEAR(ui_page_home_actual_bucket(3, 120, 500.0f, NAN), 500.0f, 0.001f, "idle: now index beyond the buckets keeps all");
+        TEST_CHECK(isnan(ui_page_home_actual_bucket(3, 120, NAN, NAN)), "idle: a gap stays a gap");
+        // A run longer than its plan: the remaining plan has one point (past the end), the axis follows the run.
+        profile_segment_t seg;
+        memset(&seg, 0, sizeof(seg));
+        seg.target_c = 1000.0f; seg.ramp_c_per_hr = 100.0f;
+        profile_plan_point_t r[4];
+        size_t rn = ui_page_home_plan_remaining(&seg, 1, 0, true, 1000.0f, 0.0f, r, 4);
+        TEST_CHECK(rn == 1, "hold over: only the present point");
+        TEST_CHECK(isnan(ui_page_home_plan_joined(11, 10, 3960.0f, 3590.0f, NAN, NAN, 1000.0f, r, rn)),
+                   "nothing is planned after the plan has ended (no invented tail)");
+    }
 }
