@@ -309,8 +309,9 @@ const J = JSON.stringify;
   {
     const setConfirm = (mode) => { ctx.window.kcConfirm = mode === 'missing' ? undefined : mode === 'throw' ? () => { throw new Error('x'); } : () => Promise.resolve(mode === 'ok'); };
     const flush = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); };
+    const settled = async (p) => { const ok = await Promise.race([p.then(() => true), (async () => { for (let i = 0; i < 60; i++) await Promise.resolve(); return false; })()]); if (!ok) assert(false, 'M3: a request that never answers never settled: Abort would stay disabled'); };
     const fire = () => { const fs2 = timerFns.slice(); timerFns = []; fs2.forEach((f) => f()); };
-    const atAbort = async (answer, mode) => { reset(); setConfirm(mode || 'ok'); run('rcAtSeen = true; rcLastAt = {state:"stepping",zone:0}; runCardRender()'); answers = [answer]; const p = run('runCardAbort()'); await flush(); if (answer.hang) { fire(); } await p; await flush(); };
+    const atAbort = async (answer, mode) => { reset(); setConfirm(mode || 'ok'); run('rcAtSeen = true; rcLastAt = {state:"stepping",zone:0}; runCardRender()'); answers = [answer]; const p = run('runCardAbort()'); await flush(); if (answer.hang) { fire(); } await settled(p); await flush(); };
     const idle = () => run('rcBusy') === false && run('rcAsking') === false && els.runAbortBtn.disabled === false;
     await atAbort({ ok: true, text: 'ok: no run active' });
     assert(/already ended/.test(run('rcMsg')) && calls.filter((c) => c.method === 'POST').length === 1 && idle(), 'M3: 200 "ok: no run active" reports the run ended after one plain POST');
@@ -331,7 +332,7 @@ const J = JSON.stringify;
     for (const mode of ['missing', 'throw']) { reset(); setConfirm(mode); run('rcLastAt = ' + J(AZ_OK)); await run('runCardDiscard()'); await flush(); assert(calls.length === 0 && run('rcAsking') === false, 'L4: Discard with kcConfirm ' + mode + ' does nothing and clears the flag'); }
     setConfirm('ok');
     // current sweep: the re-check skips the POST only on a good reply naming an ended state
-    const swAbort = async (answer) => { reset(); run('rcSwSeen = true; rcLastSw = {state:"running",zone_index:0,zones_done:0,zones_total:3}; runCardRender()'); answers = [answer]; const p = run('runCardAbort()'); await flush(); if (answer.hang) { fire(); await flush(); } await p; await flush(); };
+    const swAbort = async (answer) => { reset(); run('rcSwSeen = true; rcLastSw = {state:"running",zone_index:0,zones_done:0,zones_total:3}; runCardRender()'); answers = [answer]; const p = run('runCardAbort()'); await flush(); if (answer.hang) { fire(); await flush(); } await settled(p); await flush(); };
     const swPost = () => calls.some((c) => c.method === 'POST' && c.url === '/api/zones/current_sweep/abort');
     await swAbort({ ok: true, text: '{"state":"done"}' });
     assert(!swPost() && /already ended/.test(run('rcMsg')) && idle(), 'M3: sweep re-check with an ended state posts nothing');
