@@ -1,0 +1,461 @@
+diff --git a/firmware/KilnFW/App/drivers/control/profile_executor.c b/firmware/KilnFW/App/drivers/control/profile_executor.c
+index 8ac477281..c375954a4 100644
+--- a/firmware/KilnFW/App/drivers/control/profile_executor.c
++++ b/firmware/KilnFW/App/drivers/control/profile_executor.c
+@@ -1587,6 +1587,7 @@ void executor_task_entry(void *arg)
+                 zr->actual_cal_c = cal_c;
+                 exec_cool_slow_step(zr, dt_s);
+                 zr->actual_c = valid ? est_c : NAN;
++                tcfilt_zone_tick(zr, zi, tau_s, cal_c, valid, s_exec.zones[zi].tc_held, valid ? est_c : NAN, dt_s); /* TCFILT-BUILD: PID-only low-pass of a latched zone; everything else keeps actual_c */
+                 zr->tc_lag_corr_c = valid ? zr->tc_lag.corr_c : 0.0f;
+             }
+ 
+diff --git a/firmware/KilnFW/App/drivers/control/profile_executor_feedforward.c b/firmware/KilnFW/App/drivers/control/profile_executor_feedforward.c
+index f69bc0bb2..1d4732f64 100644
+--- a/firmware/KilnFW/App/drivers/control/profile_executor_feedforward.c
++++ b/firmware/KilnFW/App/drivers/control/profile_executor_feedforward.c
+@@ -721,5 +721,5 @@ void seed_bumpless_with_ff(zone_runtime_t *z, uint8_t zi, float u_desired)
+     }
+     float ff_hold = 0.0f;
+     float u_ff = zone_feedforward(z, zi, setpoint_c, rate_c_per_s, &ff_hold);
+-    pid_seed_bumpless(&z->pid_state, &z->pid_cfg, setpoint_c, z->actual_c, u_desired, u_ff, ff_hold);
++    pid_seed_bumpless(&z->pid_state, &z->pid_cfg, setpoint_c, zone_pid_pv_c(z), u_desired, u_ff, ff_hold);
+ }
+diff --git a/firmware/KilnFW/App/drivers/control/profile_executor_internal.h b/firmware/KilnFW/App/drivers/control/profile_executor_internal.h
+index 4357c8625..a9be9b778 100644
+--- a/firmware/KilnFW/App/drivers/control/profile_executor_internal.h
++++ b/firmware/KilnFW/App/drivers/control/profile_executor_internal.h
+@@ -41,6 +41,7 @@
+ #include "profile_executor.h"
+ #include "tc_lag_comp.h" /* zone_runtime_t::tc_lag */
+ #include "tc_noise_detect.h" /* zone_runtime_t::tcn (TCNOISE, advice only) */
++#include "tc_ctl_filter.h" /* zone_runtime_t::tc_ctl (TCFILT-BUILD: control-reading low-pass) */
+ 
+ #include <math.h>    /* isfinite() */
+ #include <stdbool.h>
+@@ -662,6 +663,13 @@ typedef struct {
+      * non-zero correction sets pid_sensor_outage so the PID derivative is
+      * re-based against the new (un-led) value -- the reset-one-side pair. */
+     tc_lag_comp_state_t tc_lag;
++    /* TCFILT-BUILD (docs/sim/TCFILT_STUDY.md section 6): control-only low-pass, active while tcn.latched and a time constant exists. tc_ctl is the low-pass, tc_lag_ctl a SECOND tube-lag state
++     * fed by it; the guards, the display and everything else keep actual_c / tc_lag. What the PID reads is zone_pid_pv_c() = actual_c + pid_pv_off_c: the offset is (filtered chain - unfiltered chain)
++     * while pid_pv_on, and decays to 0 (bumpless) after the filter went off. All zero = filter off, the PID reads actual_c bit for bit. PSRAM state (s_exec), zero-initialised. */
++    tc_ctl_filter_t tc_ctl;
++    tc_lag_comp_state_t tc_lag_ctl;
++    float pid_pv_off_c;
++    bool  pid_pv_on;
+     float actual_cal_c;
+     /* cool_slow evidence (profile_executor_state.h): measured-temperature reference refreshed every 120 s of RUNNING ticks;
+      * cs_falling is the verdict of the last completed window. Cleared at run start (memset), pause and resume. */
+@@ -1757,6 +1765,8 @@ float pid_family_zone_tick(zone_runtime_t *z, uint8_t zi, const pid_cfg_t *cfg,
+  * feed, and internally by pid_family_zone_tick()/pid_fuzzy_prepare_gains(). */
+ float zone_taper_segment_target_c(const zone_runtime_t *z, const profile_segment_t *seg);
+ float zone_commanded_setpoint_c(const zone_runtime_t *z, uint8_t zi);
++/* The reading the PID works on (TCFILT-BUILD): the unfiltered actual_c plus the control-filter offset, which is exactly 0 unless a latched zone's filter runs (or just went off). */
++static inline float zone_pid_pv_c(const zone_runtime_t *z) { return z->actual_c + z->pid_pv_off_c; }
+ /* WP6a: today's commanded setpoint WITHOUT the trim (shared target, or the capped effective_target_c). The thermal
+  * guard input is zone_commanded_setpoint_c() (with the trim), not this. */
+ float zone_base_setpoint_c(const zone_runtime_t *z, uint8_t zi);
+@@ -2269,6 +2279,7 @@ bool ridethru_maxtemp_trip(uint8_t zi, float raw_c, bool sensor_ok);
+ bool ridethru_maxtemp_tick(uint8_t zi, float raw_c, bool sensor_ok);
+ void tcstep_clock(float dt_s); /* tcstep: advance the shared sample clock, once per executor tick */
+ void tcstep_tick(uint8_t zi, const float *raw_c, const bool *ok, float dt_s); /* tcstep: persisting reading-step notice (advice only) */
++void tcfilt_zone_tick(zone_runtime_t *zr, uint8_t zi, float tau_s, float cal_c, bool valid, bool held, float guard_est_c, float dt_s); /* TCFILT-BUILD: control-only low-pass of a latched zone; sets zr->pid_pv_off_c */
+ void tcnoise_tick_all(const float *raw_c, const bool *ok, float dt_s); /* TCNOISE: once per executor tick after the relays are applied; advice only */
+ uint8_t tcnoise_latched_mask(void); /* TCNOISE: zones whose detector latched this firing (kept after the run until the next start) */
+ #define RT_J7_DETAIL "safety thermocouple (J7) failed; the safety processor cannot watch that zone"
+diff --git a/firmware/KilnFW/App/drivers/control/profile_executor_pid_tick.c b/firmware/KilnFW/App/drivers/control/profile_executor_pid_tick.c
+index 2268fc5b7..7d50099d6 100644
+--- a/firmware/KilnFW/App/drivers/control/profile_executor_pid_tick.c
++++ b/firmware/KilnFW/App/drivers/control/profile_executor_pid_tick.c
+@@ -305,10 +305,10 @@ float pid_family_zone_tick(zone_runtime_t *z, uint8_t zi, const pid_cfg_t *cfg,
+          * would fight the feedforward's own deliberately tapered rate
+          * above. Uncapped, this is bit-identical to s_exec.target_c. */
+         if (z->pid_sensor_outage) {
+-            pid_reseed_derivative(&z->pid_state, z->actual_c);
++            pid_reseed_derivative(&z->pid_state, zone_pid_pv_c(z));
+             z->pid_sensor_outage = false;
+         }
+-        duty = pid_update_terms_ex(&z->pid_state, cfg, zone_commanded_setpoint_c(z, zi), z->actual_c, dt_s,
++        duty = pid_update_terms_ex(&z->pid_state, cfg, zone_commanded_setpoint_c(z, zi), zone_pid_pv_c(z), dt_s,
+                                    u_ff, ff_hold, &z->last_pid_terms, s_exec.schedule_held,
+                                    exec_hold_freeze_min_rate_c_per_min(z));
+         z->pid_duty = duty;
+@@ -532,7 +532,7 @@ void pid_fuzzy_prepare_gains(zone_runtime_t *z, uint8_t zi, bool harvest_freeze,
+      * via control_get_zones over the kilnctrl MCP 2026-09-11), so this changes
+      * no live behaviour -- it only fires once a zone is given a non-zero
+      * cap, which is the point of fixing it now rather than after. */
+-    float error_c = zone_commanded_setpoint_c(z, zi) - z->actual_c;
++    float error_c = zone_commanded_setpoint_c(z, zi) - zone_pid_pv_c(z);
+     float error_rate_c_per_s = z->pid_state.d_filtered; /* hazard 1, see comment above */
+ 
+     float strength_pct_f = 0.0f;
+diff --git a/firmware/KilnFW/App/drivers/control/profile_executor_ridethru.c b/firmware/KilnFW/App/drivers/control/profile_executor_ridethru.c
+index 2cda2d3e8..b8c2a9370 100644
+--- a/firmware/KilnFW/App/drivers/control/profile_executor_ridethru.c
++++ b/firmware/KilnFW/App/drivers/control/profile_executor_ridethru.c
+@@ -462,6 +462,51 @@ RT_NOINLINE void tcnoise_tick_all(const float *raw_c, const bool *ok, float dt_s
+     }
+ }
+ 
++/* TCFILT-BUILD (docs/sim/TCFILT_STUDY.md section 6): the control-only low-pass of a zone the TCNOISE detector has latched. Called from the reading block right after the zone's unfiltered chain
++ * (tc_lag) has produced guard_est_c = actual_c. It builds a SECOND chain (tc_ctl low-pass, then tc_lag_ctl tube lag) and leaves only pid_pv_off_c = filtered chain - unfiltered chain behind:
++ * the PID reads actual_c + that (zone_pid_pv_c), nothing else does. Off (0.1 x stored dead time under 5 s, no stored dead time, detector not latched): offset 0, the PID reads actual_c bit for bit.
++ * Bumpless: on the tick the filter starts, it is primed at the raw reading and tc_lag_ctl is a copy of tc_lag (offset 0); an invalid reading drops everything (the PID has no reading then, as today); a
++ * held sample freezes it; when it stops while the reading is valid the remaining offset decays with a 10 s time constant. Executor task, lock held. Scalar locals only (checked stack path). */
++#ifdef KILNCTL_HEAT_ENABLE_TEST_HOOK
++bool g_tcfilt_test_off = false; /* host tests only: the study switch that runs the same firing with the filter off */
++#endif
++RT_NOINLINE void tcfilt_zone_tick(zone_runtime_t *zr, uint8_t zi, float tau_s, float cal_c, bool valid, bool held, float guard_est_c, float dt_s)
++{
++    if (!valid) {
++        tc_ctl_filter_reset(&zr->tc_ctl);
++        zr->pid_pv_on = false;
++        zr->pid_pv_off_c = 0.0f;
++        return;
++    }
++    if (held && zr->pid_pv_on) return; /* a held sample is not a reading: the filter and the offset wait */
++    float tf_s = 0.0f;
++    if (zr->tcn.latched && !held) {
++        float k = 0.0f, tau_m = 0.0f, dead_s = 0.0f;
++        if (zones_config_get_model(zi, &k, &tau_m, &dead_s)) tf_s = tc_ctl_filter_t_s(dead_s, (float)zr->heater_cfg.window_ms * 0.001f);
++    }
++#ifdef KILNCTL_HEAT_ENABLE_TEST_HOOK
++    if (g_tcfilt_test_off) tf_s = 0.0f;
++#endif
++    if (!(tf_s > 0.0f)) {
++        if (zr->pid_pv_on) { zr->pid_pv_on = false; tc_ctl_filter_reset(&zr->tc_ctl); }
++        if (zr->pid_pv_off_c != 0.0f) {
++            zr->pid_pv_off_c *= expf(-dt_s / 10.0f);
++            if (fabsf(zr->pid_pv_off_c) < 0.01f) zr->pid_pv_off_c = 0.0f;
++        }
++        return;
++    }
++    if (!zr->pid_pv_on) { /* start: primed at the raw reading, the second tube-lag state is a copy of the first, the offset is 0 */
++        zr->pid_pv_on = true;
++        (void)tc_ctl_filter_step(&zr->tc_ctl, tf_s, cal_c, true, dt_s);
++        zr->tc_lag_ctl = zr->tc_lag;
++        return;
++    }
++    const float y_c = tc_ctl_filter_step(&zr->tc_ctl, tf_s, cal_c, true, dt_s);
++    bool ctl_reset = false;
++    const float est_c = tc_lag_comp_step(&zr->tc_lag_ctl, tau_s, y_c, true, dt_s, &ctl_reset);
++    zr->pid_pv_off_c = est_c - guard_est_c;
++}
++
+ /* The autotune engine's relay phase has its own detector instance (the engine drives the relays then); when it latches it tells the executor so the run card and the LCD show it live too.
+  * Takes the executor lock; the engine calls it outside its own lock. */
+ void profile_executor_tcnoise_mark(uint8_t zi)
+@@ -496,7 +541,7 @@ void ridethru_recovery_tick(const bool *sensor_ok, float dt_s)
+         /* Bumpless return to the zone's own PID at the duty it was running, derivative re-based on the live reading. */
+         if (!z->monitor_only && profile_executor_zone_drives_run(zi) && z->control_mode != ZONE_CONTROL_MODE_OFF) {
+             seed_bumpless_with_ff(z, zi, z->rt_last_duty);
+-            pid_reseed_derivative(&z->pid_state, z->actual_c);
++            pid_reseed_derivative(&z->pid_state, zone_pid_pv_c(z));
+         }
+         z->pid_sensor_outage = false;
+         z->fuzzy_prev_effective_ki = z->pid_cfg.ki;
+diff --git a/firmware/KilnFW/App/drivers/control/profile_executor_status.c b/firmware/KilnFW/App/drivers/control/profile_executor_status.c
+index 98364eac8..a0dd1debd 100644
+--- a/firmware/KilnFW/App/drivers/control/profile_executor_status.c
++++ b/firmware/KilnFW/App/drivers/control/profile_executor_status.c
+@@ -547,6 +547,7 @@ bool profile_executor_resume(void)
+             z->ts_move_c = z->ts_slope_c = z->ts_dmv_c = 0.0f;
+             if (z->ts_state != 3u) z->ts_state = 0u;
+             tcn_off(&z->tcn); /* TCNOISE: the kiln cooled while paused; sampling restarts, a latch is kept */
++            tc_ctl_filter_reset(&z->tc_ctl); z->pid_pv_on = false; z->pid_pv_off_c = 0.0f; /* TCFILT-BUILD: no stale filter value after a pause; it restarts from the raw reading */
+             on_off_trigger_state_reset(&z->on_off_trigger_state);
+             z->on_off_actuated_on = false;
+             profile_executor_on_off_seed_hold(&z->on_off_trigger_state, &z->on_off_actuated_held_s,
+diff --git a/firmware/KilnFW/App/drivers/control/tc_ctl_filter.h b/firmware/KilnFW/App/drivers/control/tc_ctl_filter.h
+new file mode 100644
+index 000000000..e3381bd1f
+--- /dev/null
++++ b/firmware/KilnFW/App/drivers/control/tc_ctl_filter.h
+@@ -0,0 +1,84 @@
++// tc_ctl_filter.h -- first-order low-pass on the CONTROL reading of a zone whose thermocouple jumps with its own heater (TCFILT-BUILD,
++// docs/sim/TCFILT_STUDY.md section 6). PURE and header-only (static inline): no executor types, no locks, no I/O.
++//
++// What it is: y += a (x - y), a = 1 - exp(-dt / T), one call per executor tick per zone. The executor puts it in FRONT of a second tube-lag state
++// (tc_lag_ctl) and hands the result to the PID only (zone_pid_pv_c). Every guard, trip, displayed value, cone / heat-work figure, autotune measurement and the
++// reading sent to the safety processor keep the unfiltered reading (the first tc_lag state): nothing in this file is reachable from them.
++//
++// The time constant (tc_ctl_filter_t_s): 0.1 x the zone's stored dead time, at most 1/3 of the heater window and at most 30 s; below 5 s it is OFF (0); no
++// stored dead time (<= 0 or not finite) also gives 0. 0 means "no filter": the executor does not call the step and the PID gets the unfiltered reading
++// bit for bit.
++//
++// Never a stale value: an invalid input (not valid, not finite) or T <= 0 UNPRIMES the filter and returns the input untouched; the next valid input
++// primes it (y = x), so a dropout, a zone or run start and a ride-through all start from the raw reading with no memory (bumpless). A jump of more than
++// TC_CTL_FILTER_JUMP_C that is still there on the next tick is a real step, not the offset of the heater edge: the filter re-primes on it (no delay).
++#ifndef TC_CTL_FILTER_H
++#define TC_CTL_FILTER_H
++
++#include <math.h>
++#include <stdbool.h>
++
++#define TC_CTL_FILTER_JUMP_C 15.0f   /* above the largest measured two-level step (about 11 C for the owner kiln; the detector sees up to 27 C steps, which are passed through) */
++#define TC_CTL_FILTER_MIN_S 5.0f     /* a time constant below this is not worth its lag: off */
++#define TC_CTL_FILTER_MAX_S 30.0f
++#define TC_CTL_FILTER_DEAD_FRAC 0.10f
++#define TC_CTL_FILTER_WINDOW_FRAC (1.0f / 3.0f)
++
++typedef struct {
++    float y;        /* the filter state */
++    float jump_c;   /* the first reading of a suspected real step  */
++    bool  primed;
++    bool  jump_on;  /* jump_c holds a value */
++} tc_ctl_filter_t;
++
++static inline void tc_ctl_filter_reset(tc_ctl_filter_t *s)
++{
++    s->y = 0.0f;
++    s->jump_c = 0.0f;
++    s->jump_on = false;
++    s->primed = false;
++}
++
++/* The rule. dead_s: the zone's stored dead time (0 / not finite = none), window_s: its heater window. Returns the time constant in seconds, 0 = no filter. */
++static inline float tc_ctl_filter_t_s(float dead_s, float window_s)
++{
++    if (!isfinite(dead_s) || !(dead_s > 0.0f) || !isfinite(window_s) || !(window_s > 0.0f)) return 0.0f;
++    float t = TC_CTL_FILTER_DEAD_FRAC * dead_s;
++    const float cap = window_s * TC_CTL_FILTER_WINDOW_FRAC;
++    if (t > cap) t = cap;
++    if (t > TC_CTL_FILTER_MAX_S) t = TC_CTL_FILTER_MAX_S;
++    return t < TC_CTL_FILTER_MIN_S ? 0.0f : t;
++}
++
++/* One step. Returns the filtered value; an invalid input or t_s <= 0 returns x and unprimes. */
++static inline float tc_ctl_filter_step(tc_ctl_filter_t *s, float t_s, float x, bool valid, float dt_s)
++{
++    if (!(t_s > 0.0f) || !valid || !isfinite(x) || !isfinite(dt_s) || !(dt_s > 0.0f)) {
++        tc_ctl_filter_reset(s);
++        return x;
++    }
++    if (!s->primed) {
++        s->primed = true;
++        s->y = x;
++        s->jump_c = 0.0f;
++        s->jump_on = false;
++        return x;
++    }
++    if (fabsf(x - s->y) > TC_CTL_FILTER_JUMP_C) {
++        if (s->jump_on && fabsf(x - s->jump_c) < 0.5f * TC_CTL_FILTER_JUMP_C) { /* second tick at the new level: a real step */
++            s->y = x;
++            s->jump_c = 0.0f;
++            s->jump_on = false;
++            return x;
++        }
++        s->jump_c = x;
++        s->jump_on = true;
++        return s->y; /* hold one tick: a one-sample spike must not reach the control */
++    }
++    s->jump_c = 0.0f;
++    s->jump_on = false;
++    s->y += (1.0f - expf(-dt_s / t_s)) * (x - s->y);
++    return s->y;
++}
++
++#endif
+diff --git a/firmware/KilnFW/App/test/build_host_tests.ps1 b/firmware/KilnFW/App/test/build_host_tests.ps1
+index d8bf3acfd..8ef87fd81 100644
+--- a/firmware/KilnFW/App/test/build_host_tests.ps1
++++ b/firmware/KilnFW/App/test/build_host_tests.ps1
+@@ -130,6 +130,7 @@ try {
+         (Join-Path $testDir "test_thermo_combine.c"),
+         (Join-Path $testDir "test_tc_reading_hold.c"),
+         (Join-Path $testDir "test_tc_noise_detect.c"),
++        (Join-Path $testDir "test_tc_ctl_filter.c"),
+         (Join-Path $testDir "test_profile_feasibility.c"),
+         (Join-Path $testDir "test_profile_plan_curve.c"),
+         # test_wifi_prov.c moved OUT of "main" 2026-09-28 (owner request: AP
+diff --git a/firmware/KilnFW/App/test/sim_realexec.c b/firmware/KilnFW/App/test/sim_realexec.c
+index 77a35e676..e2e365a6e 100644
+--- a/firmware/KilnFW/App/test/sim_realexec.c
++++ b/firmware/KilnFW/App/test/sim_realexec.c
+@@ -260,6 +260,7 @@ static float s_ct_on_a = 14.0f; /* a zone's element current when powered (same c
+  * RX_ELEM_A=<A> sets the element current (default 14 A). It is the default because turning it on everywhere was measured to move no self-check pin (the full self-check passes with it on, and the
+  * weak and healthy one-zone tables are unchanged); the numbers measured before fix round 3 (instant reading) are labelled so in the study. */
+ static float s_ct_env[NZ];
++static int rx_win_on(const unsigned char *r) { int n = 0; for (int i = 0; i < 60; i++) n += r[i]; return n; }
+ static bool rx_ct_env(void) { const char *e = getenv("RX_CT_ENV"); return !(e && *e == '0'); }
+ static float s_elem_frac[NZ] = {1.0f, 1.0f, 1.0f};
+ static safety_guard_state_t s_pico_st;
+@@ -727,14 +728,15 @@ static bool rx_fire(const rx_row_t *row, rx_fault_t fault, int fault_zone, float
+             duty[z] = sim_relay_lag_step(&s_lag[z], cmd, 0.5f, 1.0f) ? 1.0f : 0.0f;
+         }
+         { /* TCNOISE study (docs/sim/TCNOISE_STUDY.md), default off: RX_TCNTRACE=<csv> one row per 10 s (reading the executor sees, relay as the plant gets it, PID duty, true node) and the relay edge count per zone */
+-            static FILE *tcnf; static int tcn_init_done; static long tcn_edges[NZ]; static int tcn_prev[NZ];
+-            if (!tcn_init_done) { tcn_init_done = 1; if (getenv("RX_TCNTRACE")) { tcnf = fopen(getenv("RX_TCNTRACE"), "wb"); if (tcnf) fprintf(tcnf, "t,dwell,state,sp,r0,r1,r2,on0,on1,on2,pd0,pd1,pd2,s0,s1,s2,edges0,edges1,edges2\n"); } }
++            static FILE *tcnf; static int tcn_init_done; static long tcn_edges[NZ]; static int tcn_prev[NZ]; static unsigned char tcf_ring[NZ][60];
++            if (!tcn_init_done) { tcn_init_done = 1; if (getenv("RX_TCNTRACE")) { tcnf = fopen(getenv("RX_TCNTRACE"), "wb"); if (tcnf) fprintf(tcnf, "t,dwell,state,sp,r0,r1,r2,on0,on1,on2,pd0,pd1,pd2,s0,s1,s2,edges0,edges1,edges2,w0,w1,w2,a0,a1,a2\n"); } }
+             if (tcnf) {
+-                for (int z = 0; z < nz; z++) { const int on = duty[z] > 0.5f; if (on != tcn_prev[z]) tcn_edges[z]++; tcn_prev[z] = on; }
++                for (int z = 0; z < nz; z++) { const int on = duty[z] > 0.5f; if (on != tcn_prev[z]) tcn_edges[z]++; tcn_prev[z] = on; tcf_ring[z][(long)t % 60] = (unsigned char)on; } /* TCFILT-BUILD: trailing 60 s on-seconds = the duty the window latch achieved */
+                 if (((long)t % 10) == 0)
+-                    fprintf(tcnf, "%.0f,%d,%d,%.1f,%.2f,%.2f,%.2f,%d,%d,%d,%.4f,%.4f,%.4f,%.1f,%.1f,%.1f,%ld,%ld,%ld\n", t, (int)s_exec.dwelling, (int)s_exec.state, (double)s_exec.target_c, (double)meas[0], (double)meas[1], (double)meas[2],
++                    fprintf(tcnf, "%.0f,%d,%d,%.1f,%.2f,%.2f,%.2f,%d,%d,%d,%.4f,%.4f,%.4f,%.1f,%.1f,%.1f,%ld,%ld,%ld,%d,%d,%d,%.2f,%.2f,%.2f\n", t, (int)s_exec.dwelling, (int)s_exec.state, (double)s_exec.target_c, (double)meas[0], (double)meas[1], (double)meas[2],
+                             (int)(duty[0] > 0.5f), nz > 1 ? (int)(duty[1] > 0.5f) : 0, nz > 2 ? (int)(duty[2] > 0.5f) : 0, (double)s_exec.zones[0].duty, nz > 1 ? (double)s_exec.zones[1].duty : 0.0, nz > 2 ? (double)s_exec.zones[2].duty : 0.0,
+-                            (double)s_ps.zone[0].sensor_node_c, (double)s_ps.zone[1].sensor_node_c, (double)s_ps.zone[2].sensor_node_c, tcn_edges[0], tcn_edges[1], tcn_edges[2]);
++                            (double)s_ps.zone[0].sensor_node_c, (double)s_ps.zone[1].sensor_node_c, (double)s_ps.zone[2].sensor_node_c, tcn_edges[0], tcn_edges[1], tcn_edges[2],
++                            rx_win_on(tcf_ring[0]), nz > 1 ? rx_win_on(tcf_ring[1]) : 0, nz > 2 ? rx_win_on(tcf_ring[2]) : 0, (double)s_exec.zones[0].actual_c, nz > 1 ? (double)s_exec.zones[1].actual_c : 0.0, nz > 2 ? (double)s_exec.zones[2].actual_c : 0.0);
+             }
+         }
+         sim_kiln_step(&s_ps, &s_pc, duty, 1.0f);
+@@ -1547,6 +1549,7 @@ static int rx_selfcheck(void)
+     return s_sc_fail ? 1 : 0;
+ }
+ 
++extern bool g_tcfilt_test_off; /* TCFILT-BUILD study switch (profile_executor_ridethru.c, host tests only) */
+ int main(void)
+ {
+     const char *file = getenv("RX_FILE"), *id = getenv("RX_ROW");
+@@ -1558,6 +1561,7 @@ int main(void)
+     if (getenv("RX_TI_S")) s_ti = (float)atof(getenv("RX_TI_S"));
+     if (getenv("RX_J7")) s_j7 = atoi(getenv("RX_J7")) != 0;
+     rx_apply_onezone_env();
++    g_tcfilt_test_off = getenv("RX_TCFILT_OFF") != NULL; /* TCFILT-BUILD study (default off): the same firing with the control filter off */
+     rx_row_t row;
+     if (file && getenv("RX_PROF")) {
+         if (!rx_load_file(file, atoi(getenv("RX_PROF")), &row)) { printf("profile %s not found in %s\n", getenv("RX_PROF"), file); return 2; }
+diff --git a/firmware/KilnFW/App/test/test_main.c b/firmware/KilnFW/App/test/test_main.c
+index f950d1c3d..9417d7cb8 100644
+--- a/firmware/KilnFW/App/test/test_main.c
++++ b/firmware/KilnFW/App/test/test_main.c
+@@ -49,6 +49,7 @@ void run_test_safety_cfg_persist_verdict(void);
+ void run_test_thermo_combine(void);
+ void run_test_tc_reading_hold(void);
+ void run_test_tc_noise_detect(void);
++void run_test_tc_ctl_filter(void);
+ void run_test_cone_table(void);
+ void run_test_heatwork_estimator(void);
+ void run_test_witness_cone(void);
+@@ -225,6 +226,7 @@ int main(void)
+     run_test_thermo_combine();
+     run_test_tc_reading_hold();
+     run_test_tc_noise_detect();
++    run_test_tc_ctl_filter();
+     run_test_cone_table();
+     run_test_heatwork_estimator();
+     run_test_witness_cone();
+diff --git a/firmware/KilnFW/App/test/test_profile_executor_prestart.c b/firmware/KilnFW/App/test/test_profile_executor_prestart.c
+index 00aa3eac4..c589ba277 100644
+--- a/firmware/KilnFW/App/test/test_profile_executor_prestart.c
++++ b/firmware/KilnFW/App/test/test_profile_executor_prestart.c
+@@ -1116,9 +1116,18 @@ bool zones_config_get_fuzzy_strength_pct(uint8_t zone_index, float *out_pct)
+     return s_test_fuzzy_strength_present;
+ }
+ 
++extern float g_stub_guard_extra[5]; extern bool g_stub_guard_extra_present; /* defined below */
+ bool zones_config_get_cross_zone_delta(uint8_t zone_index, float *out_max_delta_c)
+ {
+     (void)zone_index;
++    /* LOGTUNE2 study patch (scratch, never committed): RX_XZONE_C=<delta C> [RX_XZONE_PERIOD_S=<s>] turns guard 8 on, as the owner set it (150 C for 1800 s) */
++    const char *xz = getenv("RX_XZONE_C");
++    if (xz && atof(xz) > 0.0) {
++        if (out_max_delta_c) *out_max_delta_c = (float)atof(xz);
++        g_stub_guard_extra[4] = getenv("RX_XZONE_PERIOD_S") ? (float)atof(getenv("RX_XZONE_PERIOD_S")) : 1800.0f;
++        g_stub_guard_extra_present = true;
++        return true;
++    }
+     if (out_max_delta_c) *out_max_delta_c = 0.0f;
+     return false;
+ }
+diff --git a/firmware/KilnFW/App/test/test_tc_ctl_filter.c b/firmware/KilnFW/App/test/test_tc_ctl_filter.c
+new file mode 100644
+index 000000000..8b8e2d350
+--- /dev/null
++++ b/firmware/KilnFW/App/test/test_tc_ctl_filter.c
+@@ -0,0 +1,92 @@
++// Unit tests for the TCFILT-BUILD control filter (control/tc_ctl_filter.h, docs/sim/TCFILT_STUDY.md section 6): pure core.
++#include "test_common.h"
++#include "../drivers/control/tc_ctl_filter.h"
++
++#include <math.h>
++#include <stdio.h>
++#include <string.h>
++
++static void test_rule(void)
++{
++    /* 0.1 x dead time, at most a third of the window, at most 30 s, off below 5 s, off without a dead time */
++    TEST_CHECK_NEAR(tc_ctl_filter_t_s(200.0f, 60.0f), 20.0f, 1e-4f, "owner kiln: dead time 200 s, window 60 s -> 20 s");
++    TEST_CHECK_NEAR(tc_ctl_filter_t_s(125.0f, 60.0f), 12.5f, 1e-4f, "small preset: dead time 125 s -> 12.5 s");
++    TEST_CHECK_NEAR(tc_ctl_filter_t_s(400.0f, 60.0f), 20.0f, 1e-4f, "window cap: 40 s wanted, a third of 60 s is 20 s");
++    TEST_CHECK_NEAR(tc_ctl_filter_t_s(400.0f, 120.0f), 30.0f, 1e-4f, "30 s cap: 40 s wanted, a third of 120 s is 40 s, capped at 30 s");
++    TEST_CHECK_NEAR(tc_ctl_filter_t_s(1000.0f, 600.0f), 30.0f, 1e-4f, "30 s cap with a long window");
++    TEST_CHECK(tc_ctl_filter_t_s(49.0f, 60.0f) == 0.0f, "0.1 x 49 s = 4.9 s is below 5 s: off");
++    TEST_CHECK_NEAR(tc_ctl_filter_t_s(50.0f, 60.0f), 5.0f, 1e-4f, "exactly 5 s is on");
++    TEST_CHECK(tc_ctl_filter_t_s(0.0f, 60.0f) == 0.0f, "no dead time stored: off");
++    TEST_CHECK(tc_ctl_filter_t_s(-5.0f, 60.0f) == 0.0f, "negative dead time: off");
++    TEST_CHECK(tc_ctl_filter_t_s(NAN, 60.0f) == 0.0f, "NaN dead time: off");
++    TEST_CHECK(tc_ctl_filter_t_s(200.0f, 0.0f) == 0.0f, "no window: off");
++    TEST_CHECK(tc_ctl_filter_t_s(200.0f, 12.0f) == 0.0f, "window 12 s: a third is 4 s, below 5 s: off");
++}
++
++static void test_step_response(void)
++{
++    tc_ctl_filter_t f; tc_ctl_filter_reset(&f);
++    float y = tc_ctl_filter_step(&f, 20.0f, 900.0f, true, 1.0f);
++    TEST_CHECK(y == 900.0f && f.primed, "the first reading primes the filter at the reading: bumpless start");
++    for (int i = 0; i < 20; i++) y = tc_ctl_filter_step(&f, 20.0f, 908.0f, true, 1.0f);
++    const float want = 900.0f + 8.0f * (1.0f - expf(-1.0f));
++    TEST_CHECK_NEAR(y, want, 0.01f, "an 8 C step is 63 % through after one time constant (20 s)");
++    for (int i = 0; i < 200; i++) y = tc_ctl_filter_step(&f, 20.0f, 908.0f, true, 1.0f);
++    TEST_CHECK_NEAR(y, 908.0f, 0.01f, "it settles on the reading: no offset on a constant input");
++}
++
++static void test_never_stale(void)
++{
++    tc_ctl_filter_t f; tc_ctl_filter_reset(&f);
++    for (int i = 0; i < 30; i++) (void)tc_ctl_filter_step(&f, 20.0f, 900.0f, true, 1.0f);
++    float y = tc_ctl_filter_step(&f, 20.0f, NAN, false, 1.0f);
++    TEST_CHECK(isnan(y) && !f.primed, "an invalid reading is returned untouched and unprimes the filter");
++    y = tc_ctl_filter_step(&f, 20.0f, 700.0f, true, 1.0f);
++    TEST_CHECK(y == 700.0f, "the first valid reading after a dropout is passed through: no memory of 900 C");
++    y = tc_ctl_filter_step(&f, 0.0f, 650.0f, true, 1.0f);
++    TEST_CHECK(y == 650.0f && !f.primed, "a time constant of 0 is an exact passthrough and unprimes");
++    y = tc_ctl_filter_step(&f, 20.0f, INFINITY, true, 1.0f);
++    TEST_CHECK(isinf(y) && !f.primed, "a non-finite reading flagged valid is not smoothed");
++}
++
++static void test_real_step_not_delayed(void)
++{
++    tc_ctl_filter_t f; tc_ctl_filter_reset(&f);
++    float y = 0.0f;
++    for (int i = 0; i < 30; i++) y = tc_ctl_filter_step(&f, 20.0f, 900.0f, true, 1.0f);
++    y = tc_ctl_filter_step(&f, 20.0f, 960.0f, true, 1.0f);
++    TEST_CHECK_NEAR(y, 900.0f, 0.01f, "a 60 C jump is held one tick (a one-sample spike must not reach the control)");
++    y = tc_ctl_filter_step(&f, 20.0f, 960.0f, true, 1.0f);
++    TEST_CHECK_NEAR(y, 960.0f, 0.01f, "still there on the next tick: a real step, taken over at once");
++    for (int i = 0; i < 30; i++) y = tc_ctl_filter_step(&f, 20.0f, 960.0f, true, 1.0f);
++    y = tc_ctl_filter_step(&f, 20.0f, 1000.0f, true, 1.0f);
++    y = tc_ctl_filter_step(&f, 20.0f, 960.0f, true, 1.0f);
++    TEST_CHECK_NEAR(y, 960.0f, 0.5f, "a one-tick spike of 40 C never reaches the output");
++}
++
++static void test_noise_reduction(void)
++{
++    /* the owner's two-level offset: 8 C while the heater is on, 60 s window, 50 % duty; the filter's output spread is far below the input's */
++    tc_ctl_filter_t f; tc_ctl_filter_reset(&f);
++    double sx = 0, sxx = 0, sy = 0, syy = 0; int n = 0;
++    for (int t = 0; t < 3600; t++) {
++        const float x = 900.0f + (((t % 60) >= 30) ? 8.0f : 0.0f);
++        const float y = tc_ctl_filter_step(&f, 20.0f, x, true, 1.0f);
++        if (t > 600) { sx += x; sxx += (double)x * x; sy += y; syy += (double)y * y; n++; }
++    }
++    const double vx = sxx / n - (sx / n) * (sx / n), vy = syy / n - (sy / n) * (sy / n);
++    printf("  two-level 8 C offset, 50 %% duty, 60 s window: input sd %.2f C, output sd %.2f C\n", sqrt(vx), sqrt(vy));
++    TEST_CHECK(sqrt(vy) < 0.55 * sqrt(vx), "a 20 s low-pass cuts the spread of the two-level offset by at least 45 %");
++    TEST_CHECK_NEAR((float)(sy / n), (float)(sx / n), 0.05f, "the mean is unchanged");
++}
++
++void run_test_tc_ctl_filter(void);
++void run_test_tc_ctl_filter(void)
++{
++    printf("-- TCFILT-BUILD: control-reading low-pass (pure core) --\n");
++    test_rule();
++    test_step_response();
++    test_never_stale();
++    test_real_step_not_delayed();
++    test_noise_reduction();
++}
