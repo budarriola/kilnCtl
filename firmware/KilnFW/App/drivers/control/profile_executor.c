@@ -2555,10 +2555,6 @@ void executor_task_entry(void *arg)
                 .setpoint_c = zone_commanded_setpoint_c(z, zi), /* WP6a: guards 1, 2 (overshoot exemption), 4 on the own (trimmed) setpoint */
                 .commanded_duty = commanded_duty_for_guards,
                 .duty_rail = profile_executor_guard_duty_rail(zi), /* G12: guards 1/2 judge only at this zone's own rail */
-                .model_hold_duty = z->ff_enabled ? z->duty_breakdown.ff_hold : 0.0f, /* G1QUICK-M4: the stored model's hold duty (0 = no model = the guard 1 below-rail probe off) */
-                .g1_pid_duty = (z->guard_state.g1_probe && s_exec.state == PROFILE_EXEC_RUNNING && !z->rt_active) ? fmaxf(z->pid_duty, 0.001f) : 0.0f, /* G1QUICK-M4 round 6: the tick where pid_tick forced this zone to its rail: guard 1's own window counts the PID duty */
-                .g1_probe_ok = s_exec.state == PROFILE_EXEC_RUNNING && !z->rt_active && !heat_blocked_for_guards &&
-                                !(z->relay_denied_reason == PROFILE_EXEC_RELAY_DENIED_LOAD_CAP || z->deferred_on_ms > 0.0f), /* G1QUICK-M4 round 3; round 5: not while the relay load cap clips this zone (a probe would judge commanded, not delivered, heat) */
                 /* EA C7: slow-climb floor only with stretch on and the lock held
                  * or a stretch active (thermal_guard.c adds duty/temperature gates). */
                 .finish_short = wire.finish_short,
@@ -2592,6 +2588,7 @@ void executor_task_entry(void *arg)
                 .peer_is_on_off = zone_guard_exempt,
                 .on_off_zone = zone_guard_exempt[zi],
             };
+            exec_g1_probe_inputs(z, zi, heat_blocked_for_guards, &gin); /* G1QUICK-M4: guard 1's below-rail inputs, host-tested */
             /* g3lag: guard 3 context (response time, coupled-zone duty, CT evidence). */
             guard3_fill_input(&gin, zi, raw_c[zi], dt_s, zone_guard_exempt);
             /* rtct: forced CT window for a ride-through zone (no per-zone CT evidence = no window, nothing changes) */

@@ -587,6 +587,7 @@ static bool g1_probe_tick(thermal_guard_state_t *state, const thermal_guard_cfg_
         g1_probe_tracker_clear(state);
         return false;
     }
+    if (in->g1_held_by_peer) return false; /* another zone holds the schedule: pause, neither count nor judge */
     if (!state->bq_active) {
         state->bq_active = true;
         state->bq_start_c = in->measurement_c;
@@ -1047,7 +1048,7 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t 
                         float expected_rate_cfg = rate_cfg;
                         /* EA C7: see thermal_guard_input_t.slow_climb_ok. Every
                          * gate must hold, otherwise sanity_rate is unchanged. */
-                        if (in->slow_climb_ok && in->commanded_duty >= THERMAL_GUARD_SLOW_CLIMB_DUTY_MIN &&
+                        if (in->slow_climb_ok && g1_win_duty(in) >= THERMAL_GUARD_SLOW_CLIMB_DUTY_MIN && /* L1: the PID duty under a probe's forced rail, as guard 1's window sums count it */
                             in->measurement_c >= THERMAL_GUARD_SLOW_CLIMB_MIN_C &&
                             expected_rate_cfg > THERMAL_GUARD_SLOW_CLIMB_RATE_C_PER_MIN) {
                             expected_rate_cfg = THERMAL_GUARD_SLOW_CLIMB_RATE_C_PER_MIN;
@@ -1438,7 +1439,7 @@ g1_probe_requested:
         if (abs_error <= drift_band_c) {
             state->g4b_relief_ok = false; /* decided again at the next exit */
             state->g4b_since = 255u;
-            state->g4b_prev_rail = g12_duty_frac(in) >= THERMAL_GUARD_G12_AT_RAIL_FRAC && !in->relay_held_off;
+            state->g4b_prev_rail = g12_duty_frac(in) >= THERMAL_GUARD_G12_AT_RAIL_FRAC && !in->relay_held_off; /* guard 4 keeps the forced duty: a probe's rail is real heat */
             state->at_setpoint_window_active = true;
             state->at_setpoint_elapsed_s = 0.0f;
             state->cool_active = false;
@@ -1556,7 +1557,7 @@ g1_probe_requested:
                 state->cool_exempt_now = false;
                 state->g4c_grace = 0u;
             }
-            if (!above && isfinite(in->measurement_c) && g12_duty_frac(in) >= THERMAL_GUARD_G12_AT_RAIL_FRAC && !in->relay_held_off) { /* finshort: an unbroken at-rail stretch below the band, with the current its own sensor showed */
+            if (!above && isfinite(in->measurement_c) && g12_duty_frac(in) >= THERMAL_GUARD_G12_AT_RAIL_FRAC && !in->relay_held_off) { /* finshort: an unbroken at-rail stretch below the band, with the current its own sensor showed */ /* guard 4 keeps the forced duty (real heat) */
                 state->g4f_rail_s += in->dt_s;
                 if (g4c_cur_tick) { state->g4f_cur = true; state->g4f_nocur_s = 0.0f; } else state->g4f_nocur_s += in->dt_s;
             } else {
@@ -1565,7 +1566,7 @@ g1_probe_requested:
                 state->g4f_nocur_s = 0.0f;
             }
             if (!above) { /* g4below: below the band; any tick not at the rail (or relay held off) restarts the period sums, a zone that is not at its rail gets no relief */
-                if (!state->g4b_relief_ok || in->g4_no_relief || g12_duty_frac(in) < THERMAL_GUARD_G12_AT_RAIL_FRAC || in->relay_held_off || !isfinite(in->measurement_c)) {
+                if (!state->g4b_relief_ok || in->g4_no_relief || g12_duty_frac(in) < THERMAL_GUARD_G12_AT_RAIL_FRAC || in->relay_held_off || !isfinite(in->measurement_c)) { /* forced duty kept: real heat */
                     state->cool_elapsed_s = 0.0f;
                     state->cool_s0_n = state->cool_s1_n = 0;
                     state->cool_s0_sum = state->cool_s1_sum = 0.0f;

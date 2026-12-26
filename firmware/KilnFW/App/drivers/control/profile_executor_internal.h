@@ -1723,6 +1723,7 @@ float exec_threshold(uint8_t zone_index, int which);
 #define EXEC_COOLING_MARGIN_C(zi)      exec_threshold((zi), 1)
 #define EXEC_COOLING_HOLD_S(zi)        exec_threshold((zi), 2)
 #define EXEC_RAMP_LOCK_BAND_C(zi)      exec_threshold((zi), 3)
+void exec_g1_probe_inputs(const zone_runtime_t *z, uint8_t zi, bool heat_blocked, thermal_guard_input_t *in); /* profile_executor_pid_tick.c */
 float pid_family_zone_tick(zone_runtime_t *z, uint8_t zi, const pid_cfg_t *cfg,
                            bool sensor_ok_zi, float dt_s, uint32_t dt_ms,
                            bool *out_want_relay_on);

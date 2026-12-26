@@ -1,0 +1,107 @@
+[
+ {
+  "name": "r7_override_removed",
+  "file": "firmware/KilnFW/App/drivers/control/profile_executor_pid_tick.c",
+  "find": "if (z->guard_state.g1_probe && s_exec.state == PROFILE_EXEC_RUNNING && !z->rt_active) duty = 1.0f;",
+  "replace": ";",
+  "expect": "  FAIL .*test_profile_executor_prestart.c"
+ },
+ {
+  "name": "r7_pid_duty_fed_0",
+  "file": "firmware/KilnFW/App/drivers/control/profile_executor_pid_tick.c",
+  "find": "in->g1_pid_duty = (z->guard_state.g1_probe && own) ? fmaxf(z->pid_duty, 0.001f) : 0.0f;",
+  "replace": "in->g1_pid_duty = 0.0f;",
+  "expect": "  FAIL .*test_profile_executor_prestart.c"
+ },
+ {
+  "name": "r7_model_hold_fed_0",
+  "file": "firmware/KilnFW/App/drivers/control/profile_executor_pid_tick.c",
+  "find": "in->model_hold_duty = z->ff_enabled ? z->duty_breakdown.ff_hold : 0.0f;",
+  "replace": "in->model_hold_duty = 0.0f;",
+  "expect": "  FAIL .*test_profile_executor_prestart.c"
+ },
+ {
+  "name": "r7_loadcap_denied_removed",
+  "file": "firmware/KilnFW/App/drivers/control/profile_executor_pid_tick.c",
+  "find": "!(z->relay_denied_reason == PROFILE_EXEC_RELAY_DENIED_LOAD_CAP || z->deferred_on_ms > 0.0f)",
+  "replace": "true",
+  "expect": "  FAIL .*test_profile_executor_prestart.c"
+ },
+ {
+  "name": "r7_loadcap_owed_removed",
+  "file": "firmware/KilnFW/App/drivers/control/profile_executor_pid_tick.c",
+  "find": "|| z->deferred_on_ms > 0.0f)",
+  "replace": "|| false)",
+  "expect": "  FAIL .*test_profile_executor_prestart.c"
+ },
+ {
+  "name": "r7_held_by_peer_always_false",
+  "file": "firmware/KilnFW/App/drivers/control/profile_executor_pid_tick.c",
+  "find": "in->g1_held_by_peer = s_exec.ramp_lock_held && !(s_exec.ramp_lock_lagging_mask & (1u << zi));",
+  "replace": "in->g1_held_by_peer = false;",
+  "expect": "  FAIL .*test_profile_executor_prestart.c"
+ },
+ {
+  "name": "r7_held_ignores_lagging",
+  "file": "firmware/KilnFW/App/drivers/control/profile_executor_pid_tick.c",
+  "find": "in->g1_held_by_peer = s_exec.ramp_lock_held && !(s_exec.ramp_lock_lagging_mask & (1u << zi));",
+  "replace": "in->g1_held_by_peer = s_exec.ramp_lock_held;",
+  "expect": "  FAIL .*test_profile_executor_prestart.c"
+ },
+ {
+  "name": "r7_reseed_pid_tick",
+  "file": "firmware/KilnFW/App/drivers/control/profile_executor_pid_tick.c",
+  "find": "if (z->ff_membership_changed) {\n            seed_bumpless_with_ff(z, zi, z->guard_state.g1_probe ? z->pid_duty : z->duty);",
+  "replace": "if (z->ff_membership_changed) {\n            seed_bumpless_with_ff(z, zi, z->duty);",
+  "expect": "  FAIL .*test_profile_executor_prestart.c"
+ },
+ {
+  "name": "r7_reseed_reload_gain",
+  "file": "firmware/KilnFW/App/drivers/control/profile_executor_config_reload.c",
+  "find": "seed_bumpless_with_ff(z, zi, z->guard_state.g1_probe ? z->pid_duty : z->duty);\n            } else {\n                /* Seeding off",
+  "replace": "seed_bumpless_with_ff(z, zi, z->duty);\n            } else {\n                /* Seeding off",
+  "expect": "  FAIL .*test_profile_executor_prestart.c"
+ },
+ {
+  "name": "r7_reseed_reload_model",
+  "file": "firmware/KilnFW/App/drivers/control/profile_executor_config_reload.c",
+  "find": "seed_bumpless_with_ff(z, zi, z->guard_state.g1_probe ? z->pid_duty : z->duty);\n                z->fuzzy_prev_effective_ki = z->pid_cfg.ki; /* see the gain-reload",
+  "replace": "seed_bumpless_with_ff(z, zi, z->duty);\n                z->fuzzy_prev_effective_ki = z->pid_cfg.ki; /* see the gain-reload",
+  "expect": "  FAIL .*test_profile_executor_prestart.c"
+ },
+ {
+  "name": "r7_ridethrough_copy",
+  "file": "firmware/KilnFW/App/drivers/control/profile_executor_ridethru.c",
+  "find": "s_exec.zones[nb].guard_state.g1_probe ? s_exec.zones[nb].pid_duty : s_exec.zones[nb].duty",
+  "replace": "s_exec.zones[nb].duty",
+  "expect": "  FAIL .*test_profile_executor_prestart.c"
+ },
+ {
+  "name": "r7_guard2_sum_uses_window_duty",
+  "file": "firmware/KilnFW/App/drivers/control/thermal_guard.c",
+  "find": "g12_window_at_rail(state->progress_window_cmd_duty_s, state->progress_window_elapsed_s)) { /* guard 2 keeps",
+  "replace": "g12_window_at_rail(state->progress_window_duty_s, state->progress_window_elapsed_s)) { /* guard 2 keeps",
+  "expect": "  FAIL .*test_thermal_guard.c"
+ },
+ {
+  "name": "r7_pause_removed",
+  "file": "firmware/KilnFW/App/drivers/control/thermal_guard.c",
+  "find": "    if (in->g1_held_by_peer) return false; /* another zone",
+  "replace": "    /* another zone",
+  "expect": "  FAIL .*test_thermal_guard.c"
+ },
+ {
+  "name": "r7_pause_is_clear",
+  "file": "firmware/KilnFW/App/drivers/control/thermal_guard.c",
+  "find": "if (in->g1_held_by_peer) return false;",
+  "replace": "if (in->g1_held_by_peer) { g1_probe_tracker_clear(state); return false; }",
+  "expect": "  FAIL .*test_thermal_guard.c"
+ },
+ {
+  "name": "r7_L1_floor_forced_duty",
+  "file": "firmware/KilnFW/App/drivers/control/thermal_guard.c",
+  "find": "g1_win_duty(in) >= THERMAL_GUARD_SLOW_CLIMB_DUTY_MIN && /* L1",
+  "replace": "in->commanded_duty >= THERMAL_GUARD_SLOW_CLIMB_DUTY_MIN && /* L1",
+  "expect": "  FAIL .*test_thermal_guard.c"
+ }
+]

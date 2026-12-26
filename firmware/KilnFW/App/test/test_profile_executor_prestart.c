@@ -6070,6 +6070,10 @@ static void test_d71_ridethru_enter_follow_and_last_tc_lost(void)
     s_exec.zones[0].duty = 0.90f; /* 0.90 x 1.25 = 1.125 -> capped at 1.0 */
     ridethru_pass1(want, 1000u);
     TEST_CHECK_NEAR(s_exec.zones[1].duty, 1.0, 1e-6, "duty capped at 1.0");
+    s_exec.zones[0].duty = 1.0f; s_exec.zones[0].pid_duty = 0.40f; s_exec.zones[0].guard_state.g1_probe = true;
+    ridethru_pass1(want, 1000u);
+    TEST_CHECK_NEAR(s_exec.zones[1].duty, 0.40 * 1.25, 1e-4, "a probing neighbour's PID duty is copied, not its forced 1.0");
+    s_exec.zones[0].guard_state.g1_probe = false;
     TEST_CHECK_NEAR(ridethru_ratio_clamp(3.0f, 1.0f), 1.5, 1e-6, "ratio clamped to 1.5 (literal, not the macro)");
     TEST_CHECK_NEAR(ridethru_ratio_clamp(0.1f, 1.0f), 0.5, 1e-6, "ratio clamped to 0.5 (literal)");
     TEST_CHECK(ridethru_pick_neighbor(2, 0x01, 3) == 0 && ridethru_pick_neighbor(0, 0x04, 3) == 2 && ridethru_pick_neighbor(1, 0x05, 3) == 0 &&
@@ -9619,6 +9623,63 @@ static void test_feedforward_both_callers_agree_bump_transfer(void)
                                           "computed the identical feedforward");
 }
 
+/* G1QUICK-M4 round 7: the executor half of the probe: the forced rail, the PID duty kept beside it, and the guard's inputs. */
+static void test_g1_probe_executor_side(void)
+{
+    TEST_SECTION("G1QUICK-M4: pid_family_zone_tick() forces the rail for a probe only on a running, own-reading zone; exec_g1_probe_inputs()");
+    reset_coupling_test_state();
+    const uint8_t zi = 1;
+    zone_runtime_t *z = &s_exec.zones[zi];
+    memset(z, 0, sizeof(*z));
+    z->active = true;
+    z->pid_cfg = (pid_cfg_t){.kp = 0.025f, .d_filter_tau_s = 1.0f, .b = 1.0f, .pid_range_c = 1000.0f}; /* 20 C error: duty 0.5 */
+    z->heater_cfg.window_ms = 10000;
+    z->actual_c = 480.0f;
+    s_exec.ambient_c = 20.0f; s_exec.target_c = 500.0f; s_exec.target_rate_c_per_s = 0.0f;
+    const profile_exec_state_t st0 = s_exec.state;
+    bool on = false;
+    for (int k = 0; k < 4; k++) { /* 0 no probe, 1 probe, 2 probe while paused, 3 probe on a ride-through zone */
+        pid_reset(&z->pid_state);
+        z->guard_state.g1_probe = k > 0;
+        s_exec.state = k == 2 ? PROFILE_EXEC_PAUSED : PROFILE_EXEC_RUNNING;
+        z->rt_active = k == 3;
+        z->pid_duty = 0.0f;
+        const float d = pid_family_zone_tick(z, zi, &z->pid_cfg, true, 1.0f, 1000u, &on);
+        TEST_CHECK(z->pid_duty > 0.3f && z->pid_duty < 0.9f, "the PID's own duty is kept in pid_duty");
+        TEST_CHECK(k == 1 ? d == 1.0f : d == z->pid_duty, "only a running own-reading zone with a probe is commanded at its rail");
+        thermal_guard_input_t in = {0};
+        exec_g1_probe_inputs(z, zi, false, &in);
+        TEST_CHECK(in.g1_pid_duty == (k == 1 ? z->pid_duty : 0.0f), "g1_pid_duty is the PID duty exactly on the ticks the rail was forced, else 0");
+        TEST_CHECK(in.g1_probe_ok == (k < 2), "no probe while paused or on a borrowed reading");
+    }
+    z->rt_active = false; z->guard_state.g1_probe = false; s_exec.state = PROFILE_EXEC_RUNNING;
+    thermal_guard_input_t in = {0};
+    exec_g1_probe_inputs(z, zi, true, &in);
+    TEST_CHECK(!in.g1_probe_ok, "a heat block forbids a probe");
+    z->relay_denied_reason = PROFILE_EXEC_RELAY_DENIED_LOAD_CAP;
+    exec_g1_probe_inputs(z, zi, false, &in);
+    TEST_CHECK(!in.g1_probe_ok, "a load-cap denial forbids a probe");
+    z->relay_denied_reason = 0; z->deferred_on_ms = 5.0f;
+    exec_g1_probe_inputs(z, zi, false, &in);
+    TEST_CHECK(!in.g1_probe_ok, "owed load-cap time forbids a probe");
+    z->deferred_on_ms = 0.0f;
+    z->duty_breakdown.ff_hold = 0.4f; z->ff_enabled = false;
+    exec_g1_probe_inputs(z, zi, false, &in);
+    TEST_CHECK(in.g1_probe_ok && in.model_hold_duty == 0.0f, "no stored model: hold duty 0");
+    z->ff_enabled = true;
+    exec_g1_probe_inputs(z, zi, false, &in);
+    TEST_CHECK(in.model_hold_duty == 0.4f, "a stored model: its hold duty");
+    const struct { bool held; uint8_t mask; bool want; } c[4] = {{false, 0x01, false}, {true, 0x01, true}, {true, 0x02, false}, {true, 0x03, false}};
+    for (int k = 0; k < 4; k++) {
+        s_exec.ramp_lock_held = c[k].held; s_exec.ramp_lock_lagging_mask = c[k].mask;
+        exec_g1_probe_inputs(z, zi, false, &in);
+        TEST_CHECK(in.g1_held_by_peer == c[k].want, "held by a peer: the lock is held and this zone is not one of the lagging ones");
+    }
+    s_exec.ramp_lock_held = false; s_exec.ramp_lock_lagging_mask = 0;
+    s_exec.state = st0;
+    memset(z, 0, sizeof(*z));
+}
+
 static void test_pid_no_derivative_kick_after_sensor_outage(void)
 {
     TEST_SECTION("pid_family_zone_tick() -- no derivative kick on the first valid sample after a sensor outage "
@@ -11510,6 +11571,45 @@ static void test_hold_membership_change_resets_fuzzy_prev_effective_ki(void)
      * tests' own approach_rate_cap/model cleanup above. */
     g_stub_model_k_dc[0] = 0.0f;
     g_stub_model_tau_s[0] = 0.0f;
+}
+
+/* G1QUICK-M4 round 7: the three integral reseeds read the PID duty (0.5), never the forced rail (1.0), while a probe is on. */
+static void test_g1_probe_reseeds_read_pid_duty(void)
+{
+    TEST_SECTION("G1QUICK-M4: the membership-change reseed and both config-reload reseeds seed from pid_duty, not from the probe's forced duty");
+    bool want_relay_on = false;
+    for (int site = 0; site < 3; site++) { /* 0 membership change, 1 gain reload, 2 plant-model reload */
+        zone_runtime_t *z0 = NULL;
+        setup_membership_transition_zone0(&z0, 20.0f, 35.0f);
+        z0->pid_cfg.kp = 0.0f; z0->pid_cfg.ki = 0.02f;
+        s_exec.state = PROFILE_EXEC_RUNNING;
+        s_exec.zones[1].faulted = true; /* the {0,2} system first */
+        (void)pid_family_zone_tick(z0, 0, &z0->pid_cfg, true, 1.0f, 1000u, &want_relay_on);
+        z0->guard_state.g1_probe = true;
+        z0->pid_duty = 0.5f;
+        z0->duty = 1.0f;
+        if (site == 0) {
+            s_exec.zones[1].faulted = false; /* zone 1 heals: the reseed is forced */
+        } else {
+            s_exec.at_run = false;
+            g_stub_control_mode[0] = ZONE_CONTROL_MODE_PID;
+            g_stub_control_mode_read_ok = true;
+            if (site == 1) {
+                g_stub_pid_present = true;
+                g_stub_pid_gains[0] = 0.0f; g_stub_pid_gains[1] = 0.03f; g_stub_pid_gains[2] = 0.0f; /* differs from the zone's 0.02 */
+            } else {
+                g_stub_model_k_dc[0] = 42.731f; g_stub_model_tau_s[0] = 255.6f; g_stub_model_dead_s[0] = 20.0f; /* a model appears */
+            }
+            (void)reload_zone_config(0);
+            g_stub_control_mode_read_ok = false;
+            g_stub_pid_present = false;
+            g_stub_model_k_dc[0] = 0.0f; g_stub_model_tau_s[0] = 0.0f; g_stub_model_dead_s[0] = 0.0f;
+        }
+        (void)pid_family_zone_tick(z0, 0, &z0->pid_cfg, true, 1.0f, 1000u, &want_relay_on);
+        TEST_CHECK_NEAR(z0->pid_duty, 0.5, 0.02, "the reseed reproduces the PID duty 0.5, not the forced 1.0");
+        memset(z0, 0, sizeof(*z0));
+        s_exec.zones[1].faulted = false;
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -23268,6 +23368,8 @@ void run_test_profile_executor_prestart(void)
     test_feedforward_invalid_neighbor_contributes_zero_never_nan();
     test_feedforward_both_callers_agree_bump_transfer();
     test_pid_no_derivative_kick_after_sensor_outage();
+    test_g1_probe_executor_side();
+    test_g1_probe_reseeds_read_pid_duty();
     test_feedforward_realistic_measured_matrix_zone1_row();
     test_feedforward_out_hold_excludes_climb_includes_coupling_correction();
     test_feedforward_out_hold_is_never_independently_clamped();

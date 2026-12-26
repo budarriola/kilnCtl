@@ -1013,6 +1013,7 @@ bool sfe_step(sfe_session_t *S)
             }
             if (adapt_on) S->ad[i].reseeded = false;
             float duty = pid_update_terms_ex(&z->pid_state, &z->pid_cfg, spz, z->actual_c, dt_s, u_ff, ff_hold, &z->last_pid_terms, s_exec.schedule_held, exec_hold_freeze_min_rate_c_per_min(z));
+            z->pid_duty = duty; /* round 7: the PID's own duty kept beside the forced one, as the executor does */
             if (g_sfe_probe[i]) duty = 1.0f; /* G1QUICK-M4: the probe override, after the PID (which keeps its own state), before the limiters below */
 
             if (adapt_on && (S->cfg.adapt.flags & SFE_AD_RATE)) duty = fminf(duty, S->ad[i].clamp);

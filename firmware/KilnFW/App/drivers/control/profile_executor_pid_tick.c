@@ -185,6 +185,16 @@ float exec_threshold(uint8_t zone_index, int which)
  * per PID_CONTROL.md's "each zone with its own instance of the three pure
  * modules" -- fuzzy is a variant of the PID module, not a second copy of
  * this several-hundred-line body that could drift from the original. */
+/* G1QUICK-M4: the four guard 1 below-rail inputs of one zone for this tick. */
+void exec_g1_probe_inputs(const zone_runtime_t *z, uint8_t zi, bool heat_blocked, thermal_guard_input_t *in)
+{
+    const bool own = s_exec.state == PROFILE_EXEC_RUNNING && !z->rt_active;
+    in->model_hold_duty = z->ff_enabled ? z->duty_breakdown.ff_hold : 0.0f; /* 0 = no stored model = no probe */
+    in->g1_pid_duty = (z->guard_state.g1_probe && own) ? fmaxf(z->pid_duty, 0.001f) : 0.0f;
+    in->g1_probe_ok = own && !heat_blocked && !(z->relay_denied_reason == PROFILE_EXEC_RELAY_DENIED_LOAD_CAP || z->deferred_on_ms > 0.0f);
+    in->g1_held_by_peer = s_exec.ramp_lock_held && !(s_exec.ramp_lock_lagging_mask & (1u << zi));
+}
+
 float pid_family_zone_tick(zone_runtime_t *z, uint8_t zi, const pid_cfg_t *cfg,
                                   bool sensor_ok_zi, float dt_s, uint32_t dt_ms,
                                   bool *out_want_relay_on)

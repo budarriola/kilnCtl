@@ -281,6 +281,7 @@ typedef struct {
     /* G1QUICK-M4: the duty the stored zone model says holds this zone at its setpoint (the executor ff_hold). 0, NaN or above 1 = no model = the below-rail probe is off. Every autotune path leaves it 0. */
     float model_hold_duty;
     bool  g1_probe_ok;   /* G1QUICK-M4 round 3: the executor may command this zone at its rail (a running profile, not ride-through, heat not blocked). Autotune producers leave it false. Round 4: a sub-rail guard 1 failure becomes a probe only with the zone's ALIVE proof (g1_proof_s), never otherwise */
+    bool  g1_held_by_peer; /* the ramp lock holds the shared setpoint for ANOTHER zone and this zone is not lagging itself: its setpoint stands still, so "not climbing" is no evidence and the below-rail tracker pauses. Default false = unchanged */
     float g1_pid_duty;   /* G1QUICK-M4 round 6: > 0 only in a tick where the executor forces this zone to its rail for a probe: the duty the PID asked (floored at 0.001). Guard 1's own window counts it instead of the forced commanded_duty; 0 = no override (every other producer) */
     /* SR-10: true when commanded_duty is positive but heater_output rendered
      * the relay OFF for the whole current window (on-time under the minimum

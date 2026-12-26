@@ -1755,6 +1755,55 @@ static void test_g1_probe_round6(void)
     }
 }
 
+static void test_g1_probe_round7(void)
+{
+    TEST_SECTION("G1QUICK-M4 round 7: guard 2's window sums the forced duty; the tracker pauses while another zone holds the schedule");
+    { /* raw reading 1 C under the setpoint (guard 2's branch), calibrated error 21 C (the probe keeps running), falling 1 C/min at the forced 1.0, PID duty 0.6 */
+        thermal_guard_state_t s;
+        thermal_guard_cfg_t cfg = {.max_temp_c = 1300.0f, .min_temp_c = -20.0f, .sanity_rate_c_per_min = 1.0f, .wrong_dir_window_s = 120.0f, .wrong_dir_rate_c_per_min = 0.3f};
+        thermal_guard_reset(&s);
+        s.g1_probe = true;
+        thermal_guard_input_t in = base_input();
+        in.dt_s = 10.0f; in.setpoint_c = 500.0f; in.measurement_c = 499.0f; in.cal_offset_c = -20.0f;
+        in.commanded_duty = 1.0f; in.g1_pid_duty = 0.6f; in.model_hold_duty = 0.3f; in.g1_probe_ok = true;
+        bool armed = false;
+        for (int i = 1; i <= 14; i++) {
+            (void)thermal_guard_tick(&s, &cfg, &in);
+            armed = armed || s.g2_armed;
+            in.measurement_c -= 10.0f / 60.0f;
+        }
+        TEST_CHECK(s.g1_probe && armed, "guard 2 arms on the forced 1.0 of a probe (the PID duty's 0.6 average is under the 0.85 it needs)");
+    }
+    for (int pidd = 0; pidd < 2; pidd++) { /* L1: guard 1's slow-climb floor reads the duty its window sums count (the PID duty under a probe's forced rail) */
+        thermal_guard_state_t s;
+        thermal_guard_cfg_t cfg = {.max_temp_c = 1300.0f, .min_temp_c = -20.0f, .sanity_rate_c_per_min = 0.3f, .progress_window_s = 600.0f, .progress_duty_min = 0.5f};
+        thermal_guard_reset(&s);
+        thermal_guard_input_t in = base_input();
+        in.dt_s = 10.0f; in.setpoint_c = 1100.0f; in.slow_climb_ok = true; in.commanded_duty = 1.0f; in.g1_pid_duty = pidd ? 0.9f : 0.0f;
+        bool tripped = false;
+        for (int i = 1; i <= 130 && !tripped; i++) {
+            in.measurement_c = 950.0f + 0.18f * 10.0f / 60.0f * (float)i; /* 0.18 C/min: over the 0.15 floor, under the 0.2 relief */
+            tripped = thermal_guard_tick(&s, &cfg, &in) && s.reason == THERMAL_GUARD_TRIP_HEATING_FAILED;
+        }
+        TEST_CHECK(tripped == (pidd == 1), "the slow-climb floor needs the window's duty (the PID's 0.9 under a forced 1.0 does not get it, a plain 1.0 does)");
+    }
+    for (int mode = 0; mode < 3; mode++) { /* 0 never held, 1 held throughout, 2 held on every second tick */
+        thermal_guard_state_t s;
+        thermal_guard_cfg_t cfg = {.max_temp_c = 1300.0f, .min_temp_c = -20.0f, .sanity_rate_c_per_min = 1.0f, .progress_window_s = 600.0f, .progress_duty_min = 0.5f};
+        thermal_guard_reset(&s);
+        thermal_guard_input_t in = base_input();
+        in.dt_s = 10.0f; in.setpoint_c = 160.0f; in.commanded_duty = 0.5f; in.model_hold_duty = 0.3f; in.g1_probe_ok = true;
+        int probe = -1;
+        for (int i = 1; i <= 130 && probe < 0; i++) {
+            in.measurement_c = 100.0f + ((i & 1) ? 0.3f : -0.3f);
+            in.g1_held_by_peer = mode == 1 || (mode == 2 && (i & 1) == 0);
+            (void)thermal_guard_tick(&s, &cfg, &in);
+            if (s.g1_probe) probe = i;
+        }
+        TEST_CHECK(probe == (mode == 0 ? 61 : mode == 1 ? -1 : 121), "a still reading: probe after 60 counted ticks; none while a peer holds the schedule; a held tick is skipped, it does not restart the window");
+    }
+}
+
 static void test_g12_window_average(void)
 {
     TEST_SECTION("g12: guards 1/2 judge a window on its average duty fraction (0.85 of the rail), not on the closing tick");
@@ -2666,6 +2715,7 @@ void run_test_thermal_guard(void)
     test_g1_subrail_probe();
     test_g1_probe_round5();
     test_g1_probe_round6();
+    test_g1_probe_round7();
     test_g1ct();
     test_g4below();
     test_g4_finshort_guard();
