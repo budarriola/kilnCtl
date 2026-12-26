@@ -7,6 +7,7 @@
 // (see its doc comment in dashboard_json.h) instead of bailing silently.
 #include "../common/json_escape_ctl.h"
 #include "dashboard_json.h"
+#include "profile_plan_remaining.h"
 
 #include <stdarg.h>
 #include <stdio.h>
@@ -455,9 +456,41 @@ static size_t append_last_run_json(char *json, size_t cap, size_t o, const run_s
     return (n < 0 || (size_t)n >= cap - o) ? o : o + (size_t)n;
 }
 
+size_t dashboard_json_render_plan_ahead(const profile_exec_status_t *st, profile_plan_point_t *pts, size_t pts_cap, char *out, size_t out_cap)
+{
+    size_t o = 0;
+    bool known = false;
+    float left_s = 0.0f;
+    size_t n = 0;
+    if (out == NULL || out_cap < 5) {
+        return 0;
+    }
+    if ((st->state == PROFILE_EXEC_RUNNING || st->state == PROFILE_EXEC_PAUSED) && st->segment_count > 0 && isfinite(st->target_c) &&
+        pts != NULL && pts_cap > 0) {
+        n = profile_plan_remaining_ex(st->segments, st->segment_count, st->segment_index, st->dwelling, st->target_c,
+                                      (float)st->dwell_remaining_s, pts, pts_cap, &left_s, &known);
+    }
+    if (!known || n == 0) {
+        memcpy(out, "null", 5);
+        return 4;
+    }
+    out[o++] = '[';
+    for (size_t i = 0; i < n; i++) {
+        int w = snprintf(out + o, out_cap - o, "%s[%lu,%.1f]", i ? "," : "", (unsigned long)(pts[i].t + 0.5f), (double)pts[i].c);
+        if (w < 0 || (size_t)w + 2 > out_cap - o) { /* does not fit: no plan beats a truncated one */
+            memcpy(out, "null", 5);
+            return 4;
+        }
+        o += (size_t)w;
+    }
+    out[o++] = ']';
+    out[o] = '\0';
+    return o;
+}
+
 size_t dashboard_json_format_exec_status(char *json, size_t cap, const profile_exec_status_t *st, const char *state_name,
                                          const char *total_planned, uint32_t elapsed_s, const char *remaining, bool remaining_is_estimate,
-                                         const profile_exec_weak_release_t *wrp, const run_state_record_t *rec, bool rec_interrupted,
+                                         const char *plan_ahead, const profile_exec_weak_release_t *wrp, const run_state_record_t *rec, bool rec_interrupted,
                                          const char *rec_phase, uint8_t trim_mask, uint8_t trim_why, uint8_t trim_zone,
                                          const char *(*cone_label)(int cone_index))
 {
@@ -475,7 +508,7 @@ size_t dashboard_json_format_exec_status(char *json, size_t cap, const profile_e
         "\"ramp_dwell_credit_applied_s\":%.2f,"
         "\"fault_reason\":\"%s\",\"pause_reason\":\"%s\",\"fault_guard\":%u,\"mode_state_fault_latched\":%s,"
         "\"mode_state_violation_count\":%lu,\"zone_blocked_mask\":%u,"
-        "\"total_planned_s\":%s,\"elapsed_s\":%lu,\"remaining_s\":%s,\"remaining_is_estimate\":%s,",
+        "\"total_planned_s\":%s,\"elapsed_s\":%lu,\"remaining_s\":%s,\"remaining_is_estimate\":%s,\"plan_ahead\":%s,",
         state_name, st->profile_id, name_escaped, st->zone_mask, st->segment_index,
         st->segment_count, st->dwelling ? "true" : "false", (double)st->target_c,
         (unsigned long)st->segment_elapsed_s, (unsigned long)st->dwell_remaining_s,
@@ -484,7 +517,8 @@ size_t dashboard_json_format_exec_status(char *json, size_t cap, const profile_e
         (double)st->ramp_dwell_credit_applied_s, reason_escaped, pause_escaped, st->fault_guard,
         st->mode_state_fault_latched ? "true" : "false", (unsigned long)st->mode_state_violation_count,
         (unsigned)st->zone_blocked_mask,
-        total_planned, (unsigned long)elapsed_s, remaining, remaining_is_estimate ? "true" : "false");
+        total_planned, (unsigned long)elapsed_s, remaining, remaining_is_estimate ? "true" : "false",
+        plan_ahead != NULL ? plan_ahead : "null");
     size_t o = (n < 0 || (size_t)n >= cap) ? cap - 1 : (size_t)n;
     /* last_run BEFORE the zones array on purpose: the zones array is the unbounded-ish one, so a verbose fault can never be what drops it. */
     if (o < cap - 1) o = dashboard_exec_append_weak_release_json(json, cap, o, wrp);

@@ -18,15 +18,20 @@
 #include "profile_feasibility.h"
 
 /* Same walk; the points are optional (out NULL / cap 0 just measures). *out_total_s receives the remaining time (the last
- * point's t; 0 when there is no present setpoint) and may be NULL. The point count is returned. */
+ * point's t; 0 when there is no present setpoint) and may be NULL. *out_known (may be NULL) is false when a segment STILL AHEAD
+ * has no determinable time (zero ramp rate, open-ended dwell); one already finished never matters. The point count is returned. */
 static inline size_t profile_plan_remaining_ex(const profile_segment_t *segs, uint8_t count, uint8_t seg_idx, bool dwelling,
                                                float cur_c, float dwell_remaining_s, profile_plan_point_t *out, size_t cap,
-                                               float *out_total_s)
+                                               float *out_total_s, bool *out_known)
 {
     size_t n = 0;
     float t = 0.0f;
+    bool known = true;
     if (out_total_s != NULL) {
         *out_total_s = 0.0f;
+    }
+    if (out_known != NULL) {
+        *out_known = false;
     }
     if (!isfinite(cur_c) || (out != NULL && cap == 0)) {
         return 0;
@@ -42,11 +47,14 @@ static inline size_t profile_plan_remaining_ex(const profile_segment_t *segs, ui
         if (!(i == seg_idx && dwelling)) {
             if (seg->ramp_c_per_hr > 0.0f) {
                 t += fabsf(seg->target_c - cur_c) / seg->ramp_c_per_hr * 3600.0f;
+            } else {
+                known = false; /* a zero-rate segment still ahead: its arrival time is unknowable */
             }
             cur_c = seg->target_c;
             PR_ADD(t, cur_c);
         }
         if (seg->dwell_min >= PROFILE_EXEC_AT_OPEN_DWELL_MIN) {
+            known = false; /* open-ended dwell ahead */
             break;
         }
         float dwell_s = (i == seg_idx && dwelling) ? dwell_remaining_s : (float)seg->dwell_min * 60.0f;
@@ -59,6 +67,9 @@ static inline size_t profile_plan_remaining_ex(const profile_segment_t *segs, ui
     if (out_total_s != NULL) {
         *out_total_s = t;
     }
+    if (out_known != NULL) {
+        *out_known = known;
+    }
     return (out != NULL && n > cap) ? cap : n;
 }
 
@@ -69,7 +80,7 @@ static inline size_t profile_plan_remaining(const profile_segment_t *segs, uint8
     if (out == NULL || cap == 0) {
         return 0;
     }
-    return profile_plan_remaining_ex(segs, count, seg_idx, dwelling, cur_c, dwell_remaining_s, out, cap, NULL);
+    return profile_plan_remaining_ex(segs, count, seg_idx, dwelling, cur_c, dwell_remaining_s, out, cap, NULL, NULL);
 }
 
 #endif // PROFILE_PLAN_REMAINING_H

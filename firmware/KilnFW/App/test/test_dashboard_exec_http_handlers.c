@@ -566,6 +566,14 @@ static void test_firing_history_tc_runs(void)
     TEST_CHECK(strcmp(s_reply, "{\"profile_id\":3,\"runs\":[],\"tc_runs\":[]}") == 0, "a run with no stored summary adds nothing");
 }
 
+static void set_seg(profile_segment_t *g, float target_c, float rate_c_per_hr, uint32_t dwell_min)
+{
+    memset(g, 0, sizeof(*g));
+    g->target_c = target_c;
+    g->ramp_c_per_hr = rate_c_per_hr;
+    g->dwell_min = dwell_min;
+}
+
 static void test_plan_exec_fields_autotune(void)
 {
     TEST_SECTION("dashboard_plan_exec_fields: open-dwell autotune reports the engine estimate; normal profiles unchanged");
@@ -577,24 +585,27 @@ static void test_plan_exec_fields_autotune(void)
     st.state = PROFILE_EXEC_RUNNING;
     st.total_elapsed_s = 1000;
     st.profile_id = PROFILE_EXEC_AT_PROFILE_ID;
+    st.segment_count = 1; st.target_c = 20.0f;
+    set_seg(&st.segments[0], 400.0f, 600.0f, 60); /* 5880 s from 20 C */
 
-    f_plan_total = 5000; f_at_est = 46228.0f; /* known plan wins even if an estimate exists */
+    f_at_est = 46228.0f; /* known plan wins even if an estimate exists */
     dashboard_plan_exec_fields(&st, &total, &el, &rem, &est);
-    TEST_CHECK(total == 5000 && rem == 4000 && est, "normal profile: plan total and remaining unchanged");
+    TEST_CHECK(rem == 5880 && total == 6880 && est, "normal profile: remaining from the plan, total = elapsed + remaining");
 
-    f_plan_total = -1; f_at_est = 46228.0f; /* open dwell: plan unknown, engine estimate used */
+    set_seg(&st.segments[0], 400.0f, 600.0f, PROFILE_EXEC_AT_OPEN_DWELL_MIN); /* open dwell: plan unknown, engine estimate used */
+    f_at_est = 46228.0f;
     dashboard_plan_exec_fields(&st, &total, &el, &rem, &est);
     TEST_CHECK(rem == 46228 && total == 47228 && est && el == 1000, "autotune run: remaining = engine est_remaining_s, total = elapsed + remaining");
 
-    f_plan_total = -1; f_at_est = -1.0f; /* no all-zones run */
+    f_at_est = -1.0f; /* no all-zones run */
     dashboard_plan_exec_fields(&st, &total, &el, &rem, &est);
     TEST_CHECK(total == -1 && rem == -1 && !est, "unknown plan and no engine run stays unknown");
 
-    f_plan_total = -1; f_at_est = 0.0f; /* run in progress, no estimate yet: remaining 0, still an estimate */
+    f_at_est = 0.0f; /* run in progress, no estimate yet: remaining 0, still an estimate */
     dashboard_plan_exec_fields(&st, &total, &el, &rem, &est);
     TEST_CHECK(rem == 0 && total == 1000 && est, "all-zones run with estimate 0 reports remaining 0 (estimate), not unknown");
 
-    st.profile_id = 3; f_plan_total = -1; f_at_est = 46228.0f; /* not the autotune pseudo-profile */
+    st.profile_id = 3; f_at_est = 46228.0f; /* not the autotune pseudo-profile */
     dashboard_plan_exec_fields(&st, &total, &el, &rem, &est);
     TEST_CHECK(rem == -1 && !est, "a stored profile never takes the engine estimate");
     st.profile_id = PROFILE_EXEC_AT_PROFILE_ID;
@@ -602,14 +613,6 @@ static void test_plan_exec_fields_autotune(void)
     st.state = PROFILE_EXEC_FAULTED; f_plan_total = -1; f_at_est = 46228.0f;
     dashboard_plan_exec_fields(&st, &total, &el, &rem, &est);
     TEST_CHECK(rem == -1 && !est, "faulted run never reports the estimate");
-}
-
-static void set_seg(profile_segment_t *g, float target_c, float rate_c_per_hr, uint32_t dwell_min)
-{
-    memset(g, 0, sizeof(*g));
-    g->target_c = target_c;
-    g->ramp_c_per_hr = rate_c_per_hr;
-    g->dwell_min = dwell_min;
 }
 
 static void test_plan_exec_fields_remaining(void)
@@ -659,13 +662,52 @@ static void test_plan_exec_fields_remaining(void)
     dashboard_plan_exec_fields(&st, &total, &el, &rem, &est);
     TEST_CHECK(rem == 5880, "single-segment plan, just started");
 
+    /* PLAN-LEFT review: the last hold was extended 30 min by a cone look; the run is 240 s into ramp 2 at 420 C. The stored plan
+     * would put the end 30 min early; the live segment table (hold 60 min) gives 3360 s of ramp + 3600 s of hold. */
+    st.segment_count = 2; st.state = PROFILE_EXEC_RUNNING;
+    set_seg(&st.segments[0], 400.0f, 600.0f, 60);
+    set_seg(&st.segments[1], 700.0f, 300.0f, 60); /* hold extended from 30 to 60 min */
+    st.segment_index = 1; st.dwelling = false; st.target_c = 420.0f; st.total_elapsed_s = 6120;
+    dashboard_plan_exec_fields(&st, &total, &el, &rem, &est);
+    TEST_CHECK(rem == 3360 + 3600 && total == 6120 + 3360 + 3600, "extended last hold: remaining uses the live segment table (3360 s ramp + 3600 s hold)");
+
+    /* cooling segment: 700 -> 200 C at 250 C/h = 7200 s, no hold */
+    st.segment_count = 1; st.segment_index = 0; st.target_c = 700.0f; st.total_elapsed_s = 0;
+    set_seg(&st.segments[0], 200.0f, 250.0f, 0);
+    dashboard_plan_exec_fields(&st, &total, &el, &rem, &est);
+    TEST_CHECK(rem == 7200, "cooling segment: the ramp down counts");
+
+    /* zero-rate first segment already passed (we are dwelling in segment 1): known; one still ahead: unknown */
+    st.segment_count = 2; st.segment_index = 1; st.dwelling = true; st.target_c = 400.0f; st.dwell_remaining_s = 600; st.total_elapsed_s = 5000;
+    set_seg(&st.segments[0], 100.0f, 0.0f, 0);
+    set_seg(&st.segments[1], 400.0f, 600.0f, 60);
+    dashboard_plan_exec_fields(&st, &total, &el, &rem, &est);
+    TEST_CHECK(rem == 600 && est && total == 5600, "a zero-rate segment already finished does not make the time unknown");
+    st.segment_index = 0; st.dwelling = false; st.target_c = 20.0f;
+    dashboard_plan_exec_fields(&st, &total, &el, &rem, &est);
+    TEST_CHECK(rem == -1 && total == -1 && !est, "a zero-rate segment still ahead keeps the time unknown");
+    set_seg(&st.segments[0], 100.0f, 100.0f, 0);
+    set_seg(&st.segments[1], 400.0f, 600.0f, PROFILE_EXEC_AT_OPEN_DWELL_MIN);
+    st.segment_index = 1; st.dwelling = true; /* an open dwell as the segment being held is still ahead */
+    dashboard_plan_exec_fields(&st, &total, &el, &rem, &est);
+    TEST_CHECK(rem == -1 && !est, "an open-ended dwell ahead keeps the time unknown");
+    st.segment_index = 0; st.dwelling = false; st.target_c = 20.0f;
+    set_seg(&st.segments[1], 400.0f, 600.0f, 0);
+    st.segment_count = 1;
+
+    /* FAULTED: no remaining; the total stays the full plan so the bar keeps its place */
+    st.state = PROFILE_EXEC_FAULTED; f_plan_total = 5880; st.total_elapsed_s = 1140;
+    dashboard_plan_exec_fields(&st, &total, &el, &rem, &est);
+    TEST_CHECK(rem == -1 && total == 5880 && !est, "faulted: remaining unknown, the bar keeps the full-plan total");
+
     /* PAUSED uses the same calculation; DONE stays 0 */
+    st.state = PROFILE_EXEC_RUNNING; set_seg(&st.segments[0], 400.0f, 600.0f, 60); f_plan_total = 5880;
     st.state = PROFILE_EXEC_PAUSED; st.target_c = 210.0f; st.total_elapsed_s = 1140;
     dashboard_plan_exec_fields(&st, &total, &el, &rem, &est);
     TEST_CHECK(rem == 5880 - 1140 && est, "paused at the plan's own setpoint: same as plan minus elapsed");
     st.state = PROFILE_EXEC_DONE;
     dashboard_plan_exec_fields(&st, &total, &el, &rem, &est);
-    TEST_CHECK(rem == 0 && !est, "done: remaining 0");
+    TEST_CHECK(rem == 0 && !est && total == 1140 && el == 1140, "done: remaining 0 and the total is the elapsed time (the bar must not fall back)");
 }
 
 static void test_history_csv_shape(void)

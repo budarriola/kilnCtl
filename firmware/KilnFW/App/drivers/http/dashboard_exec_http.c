@@ -74,23 +74,23 @@ static const char *exec_state_name(profile_exec_state_t s)
  * all of them, not a value one owns and the others borrow. */
 #define PROFILE_PLAN_PREVIEW_AMBIENT_C 20.0f
 
-/* Fills in the four exec-status timing fields from a status snapshot. IDLE
- * reports elapsed 0 and everything else unknown/absent -- there is no run to
- * time. DONE reports remaining 0 exactly (a real, not estimated, answer: the
- * run finished). FAULTED reports remaining unknown -- the run stopped short
- * of the plan with no path back to RUNNING except halt() then a fresh
- * run(), and "time left on a schedule nothing is following anymore" has no
- * honest number. RUNNING/PAUSED report remaining_is_estimate true
- * unconditionally whenever the total is known at all: ramp-lock can always
- * overrun the plan if a zone lags, and this module does not attempt to
- * correct for observed lag (see the report this task asked for) -- it is a
- * plan-only estimate, every time, not just when a lag is currently visible.
+/* Fills in the four exec-status timing fields from a status snapshot. IDLE reports elapsed 0 and everything else
+ * unknown/absent -- there is no run to time.
  *
- * Exported (2026-08-30, TODO.md 10.1a shared-backend rule) so ui_page_home.c's
- * LCD progress bar reads the exact same numbers /api/profile_exec's
- * total_planned_s/elapsed_s/remaining_s/remaining_is_estimate report on the
- * web dashboard, instead of a second copy of this switch drifting apart from
- * it. Declared in dashboard_http.h. */
+ * RUNNING/PAUSED (PLAN-LEFT, 2026-12-25): remaining is the plan still to come from the PRESENT commanded setpoint
+ * (profile_plan_remaining_ex, the same calculation the LCD graph and the web graph's plan_ahead use), never the full plan
+ * minus the elapsed time, which drifts after a ramp-lock wait, a pause, a power-loss resume, a finish-short or a changed
+ * segment. total_planned_s is elapsed + remaining, so bar, "left" text and finish time agree. A wait on a condition (ramp
+ * lock, zones not yet at temperature) is not predicted: the figure simply does not shrink while it waits. remaining is
+ * UNKNOWN (null) when a segment STILL AHEAD has no determinable time (zero ramp rate, open-ended dwell); one already
+ * finished does not matter. It is always flagged an estimate (ramp lock can overrun it).
+ * DONE: remaining 0 exactly, total = elapsed (the run is over; the bar must not fall back to a stale plan total).
+ * FAULTED: remaining unknown (nothing follows the schedule any more); total stays the full plan so the bar keeps the
+ * place where the run stopped.
+ * An all-zones autotune hands the executor open-ended dwells: the engine's own estimate is the only honest remaining time.
+ *
+ * Exported (2026-08-30, TODO.md 10.1a shared-backend rule) so ui_page_home.c's LCD progress bar reads the exact same numbers
+ * /api/profile_exec reports on the web dashboard. Declared in dashboard_http.h. */
 void dashboard_plan_exec_fields(const profile_exec_status_t *st, int64_t *out_total_planned_s,
                                 uint32_t *out_elapsed_s, int64_t *out_remaining_s, bool *out_remaining_is_estimate)
 {
@@ -104,13 +104,14 @@ void dashboard_plan_exec_fields(const profile_exec_status_t *st, int64_t *out_to
     }
 
     *out_elapsed_s = st->total_elapsed_s;
-    int64_t total = profile_feasibility_plan_curve(st->segments, st->segment_count, st->run_start_c,
-                                                   NULL, 0, NULL);
-    if (total < 0 && st->profile_id == PROFILE_EXEC_AT_PROFILE_ID &&
-        (st->state == PROFILE_EXEC_RUNNING || st->state == PROFILE_EXEC_PAUSED)) {
-        /* An all-zones autotune hands the executor open-ended dwells (unknown plan total): the engine's own
-         * estimate (the /api/autotune est_remaining_s) is the only honest remaining time. During the relay phase
-         * the executor is idle (state IDLE), so this bar hides there; the dashboard run card reads /api/autotune. */
+    const bool live = (st->state == PROFILE_EXEC_RUNNING || st->state == PROFILE_EXEC_PAUSED);
+    float left_s = 0.0f;
+    bool known = false;
+    if (live && st->segment_count > 0 && isfinite(st->target_c)) {
+        (void)profile_plan_remaining_ex(st->segments, st->segment_count, st->segment_index, st->dwelling,
+                                        st->target_c, (float)st->dwell_remaining_s, NULL, 0, &left_s, &known);
+    }
+    if (live && !known && st->profile_id == PROFILE_EXEC_AT_PROFILE_ID) {
         float est = autotune_engine_get_est_remaining_s();
         if (est >= 0.0f) {
             *out_remaining_s = (int64_t)(est + 0.5f);
@@ -119,33 +120,20 @@ void dashboard_plan_exec_fields(const profile_exec_status_t *st, int64_t *out_to
             return;
         }
     }
-    *out_total_planned_s = total;
 
     switch (st->state) {
     case PROFILE_EXEC_DONE:
+        *out_total_planned_s = (int64_t)st->total_elapsed_s;
         *out_remaining_s = 0;
-        *out_remaining_is_estimate = false;
         break;
     case PROFILE_EXEC_FAULTED:
-        *out_remaining_s = -1;
-        *out_remaining_is_estimate = false;
+        *out_total_planned_s = profile_feasibility_plan_curve(st->segments, st->segment_count, st->run_start_c,
+                                                              NULL, 0, NULL);
         break;
     case PROFILE_EXEC_RUNNING:
     case PROFILE_EXEC_PAUSED:
     default:
-        if (total >= 0) {
-            /* PLAN-LEFT (2026-12-25): the plan still to come from the PRESENT commanded setpoint (the same shared
-             * calculation the LCD graph draws), not the full plan minus the elapsed time -- after a ramp-lock wait, a
-             * pause, a power-loss resume or a rewritten segment the two differ. A wait on a condition is not predicted
-             * (the figure does not shrink while it waits). Total is elapsed + remaining so the three fields agree. */
-            float left_s = 0.0f;
-            if (st->segment_count > 0 && isfinite(st->target_c)) {
-                (void)profile_plan_remaining_ex(st->segments, st->segment_count, st->segment_index, st->dwelling,
-                                                st->target_c, (float)st->dwell_remaining_s, NULL, 0, &left_s);
-            } else {
-                int64_t r0 = total - (int64_t)st->total_elapsed_s;
-                left_s = r0 > 0 ? (float)r0 : 0.0f;
-            }
+        if (known) {
             *out_remaining_s = (int64_t)(left_s + 0.5f);
             *out_total_planned_s = (int64_t)st->total_elapsed_s + *out_remaining_s;
             *out_remaining_is_estimate = true;
@@ -268,8 +256,16 @@ esp_err_t profile_exec_status_get_handler(httpd_req_t *req)
     const bool lr_present = lr_buf != NULL && run_state_get_boot_record(lr_buf);
     uint8_t tm = 0, tw = 0, tz = 0; /* WP7b (WP5b hand-off): the peak trims the run start dropped (mask, profile_trim_verdict_t why, first zone) */
     (void)profile_executor_get_trim_drop(&tm, &tw, &tz);
+    /* PLAN-LEFT: plan_ahead text and its point scratch, one off-stack block (the httpd stack has no room for the 200 B array). */
+    char *pa_block = persist_scratch_alloc(sizeof(profile_plan_point_t) * (PROFILE_MAX_SEGMENTS * 2 + 1) + DASHBOARD_JSON_PLAN_AHEAD_MAX);
+    char *pa_text = NULL;
+    if (pa_block != NULL) {
+        pa_text = pa_block + sizeof(profile_plan_point_t) * (PROFILE_MAX_SEGMENTS * 2 + 1);
+        (void)dashboard_json_render_plan_ahead(st, (profile_plan_point_t *)pa_block, PROFILE_MAX_SEGMENTS * 2 + 1, pa_text,
+                                               DASHBOARD_JSON_PLAN_AHEAD_MAX);
+    }
     size_t o = dashboard_json_format_exec_status(json, DASHBOARD_JSON_PROFILE_EXEC_BUF_SIZE, st, exec_state_name(st->state),
-                                                 total_planned_buf, elapsed_s, remaining_buf, remaining_is_estimate, &wrs,
+                                                 total_planned_buf, elapsed_s, remaining_buf, remaining_is_estimate, pa_text, &wrs,
                                                  lr_present ? lr_rec : NULL,
                                                  lr_present && run_state_boot_record_interrupted(),
                                                  lr_present ? run_state_phase_name((run_state_phase_t)lr_rec->phase) : NULL,
@@ -278,6 +274,7 @@ esp_err_t profile_exec_status_get_handler(httpd_req_t *req)
     httpd_resp_set_type(req, "application/json");
     esp_err_t ret = httpd_resp_send(req, json, o);
     free(json);
+    free(pa_block);
     free(lr_buf);
     free(st);
     return ret;

@@ -2785,6 +2785,22 @@ static void test_g4follow_try(void)
         TEST_CHECK((stt.zones[1].ridethru & 8u) != 0u, "after the firing ends the status still says it happened (until the next start)");
         s_exec.state = PROFILE_EXEC_RUNNING;
     }
+    { /* PLAN-LEFT: after a finish-short end the status carries the targets the later segments really run at */
+        profile_exec_status_t stt;
+        memset(&stt, 0, sizeof(stt));
+        s_exec.profile.segment_count = 4;
+        const float prog[4] = {900.0f, 700.0f, 500.0f, 800.0f};
+        for (int i = 0; i < 4; i++) { memset(&s_exec.profile.segments[i], 0, sizeof(s_exec.profile.segments[i])); s_exec.profile.segments[i].target_c = prog[i]; s_exec.profile.segments[i].ramp_c_per_hr = 100.0f; }
+        s_exec.segment_index = 0;
+        s_exec.wzr_lowered = true; s_exec.wzr_lowered_c = 600.0f;
+        profile_executor_get_status(&stt);
+        TEST_CHECK(stt.segments[0].target_c == 600.0f && stt.segments[1].target_c == 600.0f && stt.segments[2].target_c == 500.0f && stt.segments[3].target_c == 800.0f,
+                   "finish-short: segments from the present one on show min(programmed, lowered) until the first one at or below the lowered target");
+        s_exec.wzr_lowered = false;
+        memset(&stt, 0, sizeof(stt));
+        profile_executor_get_status(&stt);
+        TEST_CHECK(stt.segments[1].target_c == 700.0f && stt.segments[3].target_c == 800.0f, "no latch: the programmed segments are shown unchanged");
+    }
     { /* latched: valid readings for a long time never return the zone to its own reading */
         bool ok[MAX31856_CHANNEL_COUNT] = {true, true, true};
         for (int i = 0; i < 400; i++) ridethru_recovery_tick(ok, 1.0f);

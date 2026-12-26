@@ -2086,20 +2086,28 @@ function fetchPlan(id) {
 // null means "nothing to draw", either because no id is selected/running or
 // because the plan fetch failed/404'd (old firmware, or id not found).
 var activePlan = null;
-// PLAN-LEFT (2026-12-25): the plan still to come from the PRESENT commanded setpoint, built only from data already sent --
-// the plan's own points and total (/api/profile_plan) and the run's elapsed_s, remaining_s (firmware: plan from the present
-// setpoint, so a ramp-lock wait, a pause or a resume is already in it) and target_c. The tail of the plan that ends at the
-// plan's end and is remaining_s long is drawn on the run's time axis from now; it starts at (elapsed_s, target_c) so the
-// dashed line joins the solid commanded-setpoint line. Old firmware / no usable numbers: the plan is returned unchanged.
-function planFromNow(pts, planTotalS, st) {
-  if (!pts || pts.length < 2 || !st || (st.state !== 'running' && st.state !== 'paused')) return pts || [];
-  var el = Number(st.elapsed_s), rem = Number(st.remaining_s), tgt = Number(st.target_c), tot = Number(planTotalS);
-  if (st.remaining_s === null || st.remaining_s === undefined || st.target_c === null || st.target_c === undefined ||
-      !isFinite(el) || !isFinite(rem) || !isFinite(tgt) || !isFinite(tot) || tot <= 0 || rem < 0 || rem > tot) return pts;
-  var cut = tot - rem;
-  var out = [{ t: el, c: tgt }];
-  pts.forEach(function (p) { if (p.t > cut + 0.5) out.push({ t: el + (p.t - cut), c: p.c }); });
+// PLAN-LEFT (2026-12-25): the future half of the run chart's plan line. The firmware sends the plan still to come from the
+// PRESENT commanded setpoint as st.plan_ahead = [[seconds_from_now, temp_c], ...] (the same calculation as remaining_s and the
+// LCD graph, from the live segment table, so a changed hold, a ramp-lock wait, a pause or a resume are already in it); the
+// line is elapsed_s + each point, starting at the present setpoint so it joins the solid commanded-setpoint line.
+//   done / faulted: no future plan at all.
+//   no usable plan_ahead (old firmware, or null = a segment ahead has no known time): the stored plan, drawn as before.
+function planFutureFor(storedPts, st) {
+  if (st && (st.state === 'done' || st.state === 'faulted')) return [];
+  if (!st || (st.state !== 'running' && st.state !== 'paused') || !Array.isArray(st.plan_ahead) || st.plan_ahead.length < 1) return storedPts || [];
+  var el = Number(st.elapsed_s);
+  if (!isFinite(el)) return storedPts || [];
+  var out = [];
+  for (var i = 0; i < st.plan_ahead.length; i++) {
+    var q = st.plan_ahead[i];
+    if (!Array.isArray(q) || !isFinite(Number(q[0])) || !isFinite(Number(q[1]))) return storedPts || [];
+    out.push({ t: el + Number(q[0]), c: Number(q[1]) });
+  }
   return out;
+}
+// The one place the history chart gets its plan points (a test pins that the chart calls this, not the stored plan).
+function historyPlanPoints() {
+  return planFutureFor((activePlan && activePlan.points) || [], lastExecStatus);
 }
 // Latest id asked for: two overlapping requests (e.g. the page-load preview
 // and poll()'s first "a run is live" tick) must not let the SLOWER plan
@@ -4667,11 +4675,9 @@ function drawHistoryChart(rows) {
   // half comes from the recorded samples. planPts is empty if there's no
   // active plan, or the fetch 404'd/failed (older firmware) -- both collapse
   // to "target line stops at now, no dashed preview" further down.
-  var planRaw = (activePlan && activePlan.points) || [];
-  var planPts = planFromNow(planRaw, activePlan && activePlan.total_planned_s, lastExecStatus);
+  var planPts = historyPlanPoints();
   if (planPts.length) {
     var planMaxT = planPts[planPts.length - 1].t;
-    if (planPts === planRaw && activePlan.total_planned_s && activePlan.total_planned_s > planMaxT) planMaxT = activePlan.total_planned_s;
     if (planMaxT > tMax) tMax = planMaxT;
   }
   if (tMax === tMin) tMax = tMin + 1;
@@ -4880,7 +4886,7 @@ function drawHistoryChart(rows) {
     // trace now comes from `rows` itself, so there is no "lost on reload"
     // case left to flag for the firing chart -- see the doc comment where
     // firingZoneSeries is built.
-    totalPlannedS: (activePlan && activePlan.total_planned_s !== undefined) ? activePlan.total_planned_s : null,
+    totalPlannedS: (lastExecStatus && lastExecStatus.total_planned_s !== undefined) ? lastExecStatus.total_planned_s : ((activePlan && activePlan.total_planned_s !== undefined) ? activePlan.total_planned_s : null), // the bar's own total (PLAN-LEFT)
     planShown: planShown, guardShown: guardShown,
     freezingShown: belowFreezing, faultColor: g.fault,
   });

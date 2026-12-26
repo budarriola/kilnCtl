@@ -30,6 +30,7 @@
 
 #include "autotune_engine.h"
 #include "profile_executor.h"
+#include "profile_feasibility.h"
 #include "run_state.h" /* run_state_record_t (the last_run breadcrumb) */
 
 /* Buffer-size expressions shared with dashboard_http.c's two call sites and
@@ -90,11 +91,14 @@
  * cone_set_pre) adds up to 48 + 448 + 80 = 576 B that the 896 B above does not count; DASHBOARD_JSON_WITNESS_HOOK_BUDGET (640 B, 64 B margin) is added to the
  * buffer, a PSRAM heap allocation, so no .dram0.bss. test_dashboard_json.c renders the worst case with a stub hook that fills 448 B. */
 #define DASHBOARD_JSON_WITNESS_HOOK_BUDGET 640
+/* PLAN-LEFT: the `"plan_ahead":[[s,c],...],` member -- up to 1 + 2 * PROFILE_MAX_SEGMENTS points of at most 24 B ("[4294967295,-1234.5],") plus the key; 640 B (heap). */
+#define DASHBOARD_JSON_PLAN_AHEAD_BUDGET 640
+#define DASHBOARD_JSON_PLAN_AHEAD_MAX 640
 /* dashclarity M2: sized from the measured WHOLE document (test_dashboard_json.c, dashboard_json_format_exec_status: header with fully escaped reasons,
  * weak_release, last_run, witness + hook, trim_drop, ct_drift, 3 zones, aux): 7431 B worst case (FAULTED; 7335 B RUNNING), so 4352 + 640 + 3 * 1024 = 8064 B (4416 + 640 + 3 * 1024 = 8128 B since 2026-12-20: hold_clock and hot_stop_zone / hot_stop_c grew the witness object past its 896 B sub-budget, now 960 B; heap, not internal RAM) ; the G12 `"ct_none":135,` key adds 14 B (7445 B worst case, inside the same sub-budgets)
  * leaves 633 B. The old 2816 fixed part (6528 B) dropped the third zone and the aux array. PSRAM heap (dashboard_exec_http.c): no internal
  * .bss and no task stack. */
-#define DASHBOARD_JSON_PROFILE_EXEC_BUF_SIZE (4416 + DASHBOARD_JSON_WITNESS_HOOK_BUDGET + MAX31856_CHANNEL_COUNT * 1024) /* WP7b: +896 B for the witness object and trim_drop; WP10b: + the hook */
+#define DASHBOARD_JSON_PROFILE_EXEC_BUF_SIZE (4416 + DASHBOARD_JSON_WITNESS_HOOK_BUDGET + DASHBOARD_JSON_PLAN_AHEAD_BUDGET + MAX31856_CHANNEL_COUNT * 1024) /* WP7b: +896 B for the witness object and trim_drop; WP10b: + the hook */
 
 /* Aux on_time_s/switch_count (uint32, 10B each) add 49B per object, 4 x = ~200B;
  * the fixed part was raised 1344 -> 1920 to carry them. */
@@ -291,9 +295,15 @@ size_t dashboard_exec_append_weak_release_json(char *json, size_t cap, size_t o,
  * test_dashboard_json.c renders the worst case and asserts it fits with margin. */
 size_t dashboard_json_format_exec_status(char *json, size_t cap, const profile_exec_status_t *st, const char *state_name,
                                          const char *total_planned, uint32_t elapsed_s, const char *remaining, bool remaining_is_estimate,
-                                         const profile_exec_weak_release_t *wrp, const run_state_record_t *rec, bool rec_interrupted,
+                                         const char *plan_ahead, const profile_exec_weak_release_t *wrp, const run_state_record_t *rec, bool rec_interrupted,
                                          const char *rec_phase, uint8_t trim_mask, uint8_t trim_why, uint8_t trim_zone,
                                          const char *(*cone_label)(int cone_index));
+
+/* PLAN-LEFT: renders the remaining plan from the present state as `[[seconds_from_now,temp_c],...]` into out (the JSON text for
+ * "plan_ahead"), or `null` when the run is not RUNNING/PAUSED or a segment still ahead has no determinable time. pts is caller scratch
+ * (1 + 2 * PROFILE_MAX_SEGMENTS entries) so no array lands on the httpd stack. Same calculation as the remaining time and the LCD graph.
+ * Returns the length written. */
+size_t dashboard_json_render_plan_ahead(const profile_exec_status_t *st, profile_plan_point_t *pts, size_t pts_cap, char *out, size_t out_cap);
 
 /* WP10: the witness object's read-only extension hook. The route module registers a function that appends complete `"key":value,` members
  * (the trailing comma included) at json[o..) -- today `"learned_start":{...},` -- so a status poll learns what the learned-start offer needs

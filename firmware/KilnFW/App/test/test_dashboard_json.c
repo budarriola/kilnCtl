@@ -1845,8 +1845,13 @@ static size_t whole_doc_render(char *json, size_t cap, bool faulted, size_t *out
     memset(rec.profile_name, '"', sizeof(rec.profile_name) - 1);
     memset(rec.fault_reason, '"', sizeof(rec.fault_reason) - 1);
     dashboard_json_set_witness_extra(stub_witness_hook_576);
+    char plan_ahead[DASHBOARD_JSON_PLAN_AHEAD_MAX]; /* PLAN-LEFT: the worst case, 25 points at full width */
+    size_t pa = 0;
+    plan_ahead[pa++] = '[';
+    for (int pi = 0; pi < 25; pi++) pa += (size_t)snprintf(plan_ahead + pa, sizeof plan_ahead - pa, "%s[4294967295,-1234.5]", pi ? "," : "");
+    plan_ahead[pa++] = ']'; plan_ahead[pa] = '\0';
     size_t n = dashboard_json_format_exec_status(json, cap, &st, faulted ? "faulted" : "running", "-9223372036854775808", 0xFFFFFFFFu,
-                                                 "-9223372036854775808", true, &wr, &rec, true, "interrupted", 255, 255, 255, fake_cone_label);
+                                                 "-9223372036854775808", true, plan_ahead, &wr, &rec, true, "interrupted", 255, 255, 255, fake_cone_label);
     dashboard_json_set_witness_extra(NULL);
     size_t zc = 0;
     const char *zs = NULL;
@@ -1855,6 +1860,41 @@ static size_t whole_doc_render(char *json, size_t cap, bool faulted, size_t *out
     *out_zone_count = zc;
     *out_has_aux = strstr(json, "\"aux\":[") != NULL;
     return n;
+}
+
+static void test_plan_ahead_render(void)
+{
+    TEST_SECTION("dashboard_json_render_plan_ahead: points from now, null when unknown or not running");
+    static profile_exec_status_t st;
+    profile_plan_point_t pts[25];
+    char out[DASHBOARD_JSON_PLAN_AHEAD_MAX];
+    memset(&st, 0, sizeof(st));
+    st.state = PROFILE_EXEC_RUNNING;
+    st.segment_count = 2;
+    st.segments[0].target_c = 400.0f; st.segments[0].ramp_c_per_hr = 600.0f; st.segments[0].dwell_min = 60;
+    st.segments[1].target_c = 700.0f; st.segments[1].ramp_c_per_hr = 300.0f; st.segments[1].dwell_min = 60; /* hold extended */
+    st.segment_index = 1; st.dwelling = false; st.target_c = 420.0f;
+    size_t n = dashboard_json_render_plan_ahead(&st, pts, 25, out, sizeof out);
+    TEST_CHECK(strcmp(out, "[[0,420.0],[3360,700.0],[6960,700.0]]") == 0 && n == strlen(out), "extended last hold: the points come from the live table, relative to now");
+    st.segment_index = 0; st.dwelling = true; st.target_c = 400.0f; st.dwell_remaining_s = 120;
+    dashboard_json_render_plan_ahead(&st, pts, 25, out, sizeof out);
+    TEST_CHECK(strcmp(out, "[[0,400.0],[120,400.0],[3720,700.0],[7320,700.0]]") == 0, "mid-hold: dwell remainder, then the later segments");
+    st.segments[1].ramp_c_per_hr = 0.0f;
+    n = dashboard_json_render_plan_ahead(&st, pts, 25, out, sizeof out);
+    TEST_CHECK(strcmp(out, "null") == 0 && n == 4, "a zero-rate segment still ahead: null");
+    st.segments[1].ramp_c_per_hr = 300.0f;
+    st.state = PROFILE_EXEC_DONE;
+    dashboard_json_render_plan_ahead(&st, pts, 25, out, sizeof out);
+    TEST_CHECK(strcmp(out, "null") == 0, "done: no future plan");
+    st.state = PROFILE_EXEC_FAULTED;
+    dashboard_json_render_plan_ahead(&st, pts, 25, out, sizeof out);
+    TEST_CHECK(strcmp(out, "null") == 0, "faulted: no future plan");
+    st.state = PROFILE_EXEC_PAUSED;
+    dashboard_json_render_plan_ahead(&st, pts, 25, out, sizeof out);
+    TEST_CHECK(strncmp(out, "[[0,400.0]", 10) == 0, "paused: the plan is still given");
+    char tiny[12];
+    dashboard_json_render_plan_ahead(&st, pts, 25, tiny, sizeof tiny);
+    TEST_CHECK(strcmp(tiny, "null") == 0, "a buffer too small gives null, never a truncated plan");
 }
 
 static void test_exec_whole_document_worst_case_fits_buffer(void)
@@ -2026,6 +2066,7 @@ static void run_test_dashboard_json(void)
     test_witness_json_worst_case_fits_budget();
     test_trim_drop_json();
     test_exec_tail_order_and_full_document();
+    test_plan_ahead_render();
     test_exec_whole_document_worst_case_fits_buffer();
     test_json_escape_doubles_every_quote_and_backslash();
     test_json_escape_control_bytes();

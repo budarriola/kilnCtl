@@ -736,6 +736,17 @@ void profile_executor_get_status(profile_exec_status_t *out)
         size_t seg_n = s_exec.profile.segment_count;
         if (seg_n > PROFILE_MAX_SEGMENTS) seg_n = PROFILE_MAX_SEGMENTS;
         memcpy(out->segments, s_exec.profile.segments, seg_n * sizeof(out->segments[0]));
+        /* PLAN-LEFT: after a weak-zone rule end (finish short) the later ZONE_RAMP segments really run at
+         * min(programmed, lowered target) (exec_eff_seg() in profile_executor.c) until the first one at or below it;
+         * the status carries those effective targets so every plan reader (dashboard remaining time, LCD graph) agrees
+         * with what the executor does. Readers of out->segments are plan displays only. */
+        if (s_exec.wzr_lowered) {
+            for (size_t si = s_exec.segment_index; si < seg_n; si++) {
+                if (out->segments[si].seg_kind != PROFILE_SEG_KIND_ZONE_RAMP) continue;
+                if (out->segments[si].target_c <= s_exec.wzr_lowered_c) break;
+                out->segments[si].target_c = s_exec.wzr_lowered_c;
+            }
+        }
 
         if (s_exec.dwelling) {
             const profile_segment_t *seg = &s_exec.profile.segments[s_exec.segment_index < s_exec.profile.segment_count
