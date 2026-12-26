@@ -79,6 +79,60 @@ static void ui_home_chart_refresh_if_changed(void)
     lv_chart_refresh(s_ui_home_chart);
 }
 
+/* Out of line (noinline) so the refresh callback's own frame -- the LVGL task's deepest known dispatch target -- does not grow. */
+static __attribute__((noinline)) int64_t ui_home_progress_left_s(const profile_exec_status_t *st, int64_t remaining_s)
+{
+    int64_t left_s = remaining_s;
+    if (st->state == PROFILE_EXEC_RUNNING || st->state == PROFILE_EXEC_PAUSED) {
+        bool open_end = false;
+        bool step = false; /* a segment without a rate has an unknown arrival time */
+        for (uint8_t k = st->segment_index; k < st->segment_count; k++) {
+            if (st->segments[k].dwell_min >= PROFILE_EXEC_AT_OPEN_DWELL_MIN) { open_end = true; }
+            if (!(k == st->segment_index && st->dwelling) && st->segments[k].ramp_c_per_hr <= 0.0f) { step = true; }
+        }
+        if (!open_end && !step && st->segment_count > 0) {
+            size_t rn = ui_page_home_plan_remaining(st->segments, st->segment_count, st->segment_index, st->dwelling,
+                                                    st->target_c, (float)st->dwell_remaining_s, s_rest_pts,
+                                                    sizeof(s_rest_pts) / sizeof(s_rest_pts[0]));
+            if (rn > 0) { left_s = (int64_t)(s_rest_pts[rn - 1].t + 0.5f); }
+        }
+    }
+    return left_s;
+}
+
+static __attribute__((noinline)) void ui_home_progress_line(const profile_exec_status_t *st, uint32_t elapsed_s, int64_t left_s,
+                                                            char *out, size_t cap)
+{
+    bool have_finish = false;
+    int fin_h = 0, fin_m = 0;
+    uint32_t utc = time_sync_utc_or_zero();
+    if (left_s >= 0 && st->state != PROFILE_EXEC_DONE && utc != 0u) {
+        time_t fin = (time_t)utc + (time_t)left_s;
+        struct tm tmv;
+        if (localtime_r(&fin, &tmv) != NULL) {
+            have_finish = true;
+            fin_h = tmv.tm_hour;
+            fin_m = tmv.tm_min;
+        }
+    }
+    (void)ui_page_home_progress_text(elapsed_s, left_s, have_finish, fin_h, fin_m, out, cap);
+}
+
+static __attribute__((noinline)) float ui_home_live_kiln_mean(const profile_exec_status_t *st)
+{
+    float live[MAX31856_CHANNEL_COUNT];
+    uint8_t live_mask = 0;
+    for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
+        live[zi] = NAN;
+        if (st->zones[zi].active && st->zones[zi].actual_valid && !st->zones[zi].faulted) {
+            live[zi] = st->zones[zi].actual_c;
+            live_mask |= (uint8_t)(1u << zi);
+        }
+    }
+    return ui_page_home_kiln_mean(live, live_mask, MAX31856_CHANNEL_COUNT);
+}
+
+
 void ui_home_refresh_cb(lv_timer_t *timer)
 {
     (void)timer;
@@ -201,29 +255,12 @@ void ui_home_refresh_cb(lv_timer_t *timer)
         } else {
             lv_obj_remove_flag(s_ui_home_progress_wrap, LV_OBJ_FLAG_HIDDEN);
 
-            char label_buf[96];
+            char label_buf[80];
             /* 2026-12-25 owner rule: hours and minutes ("3 h 43 min elapsed, 8 h 08 min left"), plus the 12-hour finish
              * clock time when the clock is set. The remaining time is the plan still to come from the present setpoint
              * (ui_page_home_plan_remaining), not the full curve minus the elapsed time, which a ramp lock, a pause or
              * a rewritten segment pushes off; the dashboard's figure is used when that plan has no known end. */
-            int64_t left_s = remaining_s;
-            if (st->state == PROFILE_EXEC_RUNNING || st->state == PROFILE_EXEC_PAUSED) {
-                profile_plan_point_t *rp = s_rest_pts; /* file-scope (.bss), not a stack local */
-                bool open_end = false;
-                for (uint8_t k = st->segment_index; k < st->segment_count; k++) {
-                    if (st->segments[k].dwell_min >= PROFILE_EXEC_AT_OPEN_DWELL_MIN) { open_end = true; }
-                }
-                if (!open_end && st->segment_count > 0) {
-                    size_t rn = ui_page_home_plan_remaining(st->segments, st->segment_count, st->segment_index,
-                                                            st->dwelling, st->target_c, (float)st->dwell_remaining_s,
-                                                            rp, sizeof(s_rest_pts) / sizeof(s_rest_pts[0]));
-                    bool step = false; /* a segment without a rate has an unknown arrival time */
-                    for (uint8_t k = st->segment_index; k < st->segment_count; k++) {
-                        if (!(k == st->segment_index && st->dwelling) && st->segments[k].ramp_c_per_hr <= 0.0f) { step = true; }
-                    }
-                    if (rn > 0 && !step) { left_s = (int64_t)(rp[rn - 1].t + 0.5f); }
-                }
-            }
+            int64_t left_s = ui_home_progress_left_s(st, remaining_s);
             if (total_planned_s < 0) {
                 /* No denominator -- elapsed only, no fill at all (matches
                  * renderProgress()'s total_planned_s==null branch). */
@@ -246,19 +283,7 @@ void ui_home_refresh_cb(lv_timer_t *timer)
                 lv_obj_set_width(s_ui_home_progress_fill, lv_pct(pct));
                 lv_obj_set_style_bg_color(s_ui_home_progress_fill, UI_THEME_ACCENT_1, 0);
             }
-            bool have_finish = false;
-            int fin_h = 0, fin_m = 0;
-            uint32_t utc = time_sync_utc_or_zero();
-            if (left_s >= 0 && st->state != PROFILE_EXEC_DONE && utc != 0u) {
-                time_t fin = (time_t)utc + (time_t)left_s;
-                struct tm tmv;
-                if (localtime_r(&fin, &tmv) != NULL) {
-                    have_finish = true;
-                    fin_h = tmv.tm_hour;
-                    fin_m = tmv.tm_min;
-                }
-            }
-            (void)ui_page_home_progress_text(elapsed_s, left_s, have_finish, fin_h, fin_m, label_buf, sizeof(label_buf));
+            ui_home_progress_line(st, elapsed_s, left_s, label_buf, sizeof(label_buf));
             ui_label_set_text_if_changed_dots(s_ui_home_progress_label, label_buf);
         }
     }
@@ -823,16 +848,7 @@ lag_notice_done:;
         float live_avg_c = NAN;
         if (state_active) {
             now_idx = ui_page_home_now_bucket_index(horizon_s, now_s, UI_PAGE_HOME_CHART_POINTS);
-            float live[MAX31856_CHANNEL_COUNT];
-            uint8_t live_mask = 0;
-            for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
-                live[zi] = NAN;
-                if (st->zones[zi].active && st->zones[zi].actual_valid && !st->zones[zi].faulted) {
-                    live[zi] = st->zones[zi].actual_c;
-                    live_mask |= (uint8_t)(1u << zi);
-                }
-            }
-            live_avg_c = ui_page_home_kiln_mean(live, live_mask, MAX31856_CHANNEL_COUNT);
+            live_avg_c = ui_home_live_kiln_mean(st);
         }
         for (uint32_t i = 0; i < UI_PAGE_HOME_CHART_POINTS; i++) {
             float t_i = (UI_PAGE_HOME_CHART_POINTS > 1)
