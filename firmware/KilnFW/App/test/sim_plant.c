@@ -476,7 +476,12 @@ static double ok4_rad_g(const sim_ok4_cfg_t *o, double ta, double t)
     const double ak = ta + 273.15;
     double q;
     const double f6 = pow(600.0 + 273.15, 4.0) - ak * ak * ak * ak, f = pow(t + 273.15, 4.0) - ak * ak * ak * ak;
-    if (t > 600.0 && o->xgrow != 1.0) q = f6 + o->xgrow * (f - f6); else q = f;
+    if (t > 600.0 && (o->xgrow != 1.0 || (o->xg950 > 0.0 && o->xg950 != 1.0))) {
+        if (o->xg950 > 0.0 && o->xg950 != 1.0) { /* ownerkiln2: the growth above 950 C scaled once more (xgrow x xg950) */
+            const double f95 = pow(950.0 + 273.15, 4.0) - ak * ak * ak * ak;
+            q = f6 + o->xgrow * ((t < 950.0 ? f : f95) - f6) + (t > 950.0 ? o->xgrow * o->xg950 * (f - f95) : 0.0);
+        } else q = f6 + o->xgrow * (f - f6);
+    } else q = f;
     return q / fmax(t - ta, 1e-6);
 }
 
@@ -560,7 +565,7 @@ static void ok4_step(sim_kiln_state_t *st, const sim_kiln_cfg_t *cfg, const doub
         const double ts = ok4_skin_est(o, ta, Ts[SIM_OK4_NW - 1], gl, g.ae[s][SIM_OK4_NW], sl[s].hmul);
         const double hs = ok4_h_out(o, ta, ts, sl[s].hmul);
         g_amb[i0 + SIM_OK4_NW - 1] += 1.0 / (1.0 / gl + 1.0 / (hs * g.ae[s][SIM_OK4_NW]));
-        for (int k = 0; k < SIM_OK4_NW; k++) C[i0 + k] = OK4_RHO * ok4_interp(k_ok4_cp_t, k_ok4_cp_v, 7, Ts[k]) * g.vol[s][k];
+        for (int k = 0; k < SIM_OK4_NW; k++) C[i0 + k] = OK4_RHO * (o->wall_rho_mult > 0.0 ? o->wall_rho_mult : 1.0) * ok4_interp(k_ok4_cp_t, k_ok4_cp_v, 7, Ts[k]) * g.vol[s][k];
     }
     for (int z = 0; z < 3; z++) {
         const double mz = o->mass_j_per_k * o->mass_share[z];
@@ -577,7 +582,9 @@ static void ok4_step(sim_kiln_state_t *st, const sim_kiln_cfg_t *cfg, const doub
     }
     for (int i = 0; i < N; i++) A[i][i] += g_amb[i];
     double G = o->g_inf_w_per_k;
-    if (G > 0.0 && T[0] > 600.0 && o->xgrow != 1.0) G = G * (600.0 - ta + o->xgrow * (T[0] - 600.0)) / (T[0] - ta); /* extrapolation bracket: growth above 600 C scaled by xgrow */
+    if (G > 0.0 && T[0] > 600.0 && o->xg950 > 0.0 && o->xg950 != 1.0) /* ownerkiln2: growth above 600 C scaled by xgrow, above 950 C by xgrow x xg950 */
+        G = G * (600.0 - ta + o->xgrow * (fmin(T[0], 950.0) - 600.0) + o->xgrow * o->xg950 * fmax(T[0] - 950.0, 0.0)) / (T[0] - ta);
+    else if (G > 0.0 && T[0] > 600.0 && o->xgrow != 1.0) G = G * (600.0 - ta + o->xgrow * (T[0] - 600.0)) / (T[0] - ta); /* extrapolation bracket: growth above 600 C scaled by xgrow */
     if (G > 0.0) { /* infiltration: ambient air enters the bottom zone, rises through mid and top, leaves at the top zone temperature */
         A[0][0] += G; g_amb[0] += G;
         A[1][1] += G; A[1][0] -= G;

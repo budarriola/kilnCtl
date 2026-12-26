@@ -325,6 +325,8 @@ typedef struct {
     double g_inf_w_per_k;      /* bottom infiltration (air in at the bottom, out at the top) */
     double a_rad_m2;           /* top radiating opening */
     double xgrow;              /* growth of both extra losses above 600 C relative to their law (1 = as run) */
+    double wall_rho_mult;      /* ownerkiln2 only: multiplier on the brick density of the wall slabs (0 or 1 = none, the plant of every other generation) */
+    double xg950;              /* ownerkiln2 only: a further factor on that growth above 950 C (0 or 1 = none, the plant of every other generation) */
     double hiloss;             /* brick conductivity growth above 600 C scaled by this */
     double wall_m;             /* brick thickness (side, floor, lid) */
     double floor_k_mult, lid_k_mult;

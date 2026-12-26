@@ -2515,6 +2515,14 @@ try {
             "/Fo:`"$okObjDir\\`" /Fe:`"$exeOk`" `"$(Join-Path $testDir 'sim_ownerkiln.c')`" `"$(Join-Path $testDir 'sim_plant.c')`" `"$(Join-Path $testDir 'sim_kiln_presets.c')`""
     Invoke-HostTestExe -Name "sim_ownerkiln" -ExePath $exeOk -BuildCmd $cmdOk
 
+    # ---- sim_ownerkiln2.c: the second generation of the owner's kiln plant ("ownerkiln2", variant 4), refitted to the complete 2026-12-25/26 run: replay gate (docs/sim/OWNERKILN2_MODEL.md).
+    $exeOk2 = Join-Path $outDir "kilnctl_host_tests_sim_ownerkiln2.exe"
+    $ok2ObjDir = Join-Path $outDir "ownerkiln2"
+    New-Item -ItemType Directory -Force -Path $ok2ObjDir | Out-Null
+    $cmdOk2 = "cl @`"$hostTestsRsp`" /std:c11 /O2 " +
+            "/Fo:`"$ok2ObjDir\\`" /Fe:`"$exeOk2`" `"$(Join-Path $testDir 'sim_ownerkiln2.c')`" `"$(Join-Path $testDir 'sim_plant.c')`" `"$(Join-Path $testDir 'sim_kiln_presets.c')`""
+    Invoke-HostTestExe -Name "sim_ownerkiln2" -ExePath $exeOk2 -BuildCmd $cmdOk2
+
     # ---- test_partition_info_http.c: its own TWENTY-FIRST, separate executable
     # FLASH_BUDGET.md sec 8 item 3's replacement for the broken JTAG-based
     # partition-table read: GET /api/partitions (partition_info_http.c). Own
@@ -4469,7 +4477,8 @@ try {
     # 129 -> 130: run_energy (cost-e1 run energy accounting)
     # 130 -> 131: run_energy_http (cost-e2 GET /api/run_energy)
     # 131 -> 132: sim_ownerkiln (the owner's real kiln as a sim plant, replay gate against the Python replay and the log)
-    $totalExpected = 132 - $script:tierSkipped.Count
+    # 132 -> 133: sim_ownerkiln2 (the second generation of that plant, refitted to the complete 2026-12-25/26 run)
+    $totalExpected = 133 - $script:tierSkipped.Count
     if ($Only) {
         if ($script:onlySelected.Count -eq 0) {
             Write-Host "-Only '$Only' matched no host-test executable"

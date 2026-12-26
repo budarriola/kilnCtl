@@ -116,6 +116,7 @@ typedef struct {
     float tube_od_mm_z[SIM_KILN_MAX_ZONES];     /* per-zone tube outer diameter override, mm (0 = use tube.tube_od_mm) */
     int zones;                           /* 0 or 3 = the three-zone kiln (every existing caller). 1 = the WHOLE kiln as ONE zone (onezone study): loss, capacity and installed power are the sums over the three zones, one tube thermocouple weighted like the middle zone's (mid height). */
     bool ownerkiln;                      /* false (every existing caller) = the generic owner builder above. true (sim_kiln_owner_params_real(SIM_OWNER_REAL_OWNERKILN)) = the plant fitted to the 2026-12-24 logged autotune run (docs/sim/OWNERKILN_MODEL.md): power_w[] (cold), ambient_c, zones, c_tot_j_per_c / 22000 (a capacity multiplier) are honoured, the rest comes from sim_ownerkiln_params_t */
+    bool ownerkiln2;                     /* with ownerkiln: the SECOND generation of the plant, refitted to the complete autotune log of 2026-12-25/26 (docs/sim/OWNERKILN2_MODEL.md); variant 4 (SIM_OWNER_REAL_OWNERKILN2). false = the plant of round 6a, unchanged */
 } sim_kiln_owner_params_t;
 void sim_kiln_owner_params_default(sim_kiln_owner_params_t *p);
 bool sim_kiln_preset_owner(const sim_kiln_owner_params_t *p, sim_kiln_cfg_t *out);
@@ -125,7 +126,7 @@ bool sim_kiln_preset_owner(const sim_kiln_owner_params_t *p, sim_kiln_cfg_t *out
  * identify, so three variants bracket it: NOMINAL (the stock owner loss), FAST (low loss: reaches the top temperature sooner),
  * SLOW (high loss). Default-off: nothing but sim_kiln_preset_by_name("owner_real", ...) / ("owner_real_fast") / ("owner_real_slow")
  * and the sim_tube_study KILN_TUBE_OWNER=real knob selects it. Zone 0 = bottom, 1 = middle, 2 = top. */
-typedef enum { SIM_OWNER_REAL_NOMINAL = 0, SIM_OWNER_REAL_FAST = 1, SIM_OWNER_REAL_SLOW = 2, SIM_OWNER_REAL_OWNERKILN = 3 } sim_owner_real_t;
+typedef enum { SIM_OWNER_REAL_NOMINAL = 0, SIM_OWNER_REAL_FAST = 1, SIM_OWNER_REAL_SLOW = 2, SIM_OWNER_REAL_OWNERKILN = 3, SIM_OWNER_REAL_OWNERKILN2 = 4 } sim_owner_real_t;
 
 /* ownerkiln round 4 (docs/sim/OWNERKILN_MODEL.md): the owner's real kiln fitted to the 2026-12-24 logged autotune run by docs/sim/data/ownerkiln/fit/. The plant is sim_plant.h's ok4 model (hot-face,
  * internal-mass and wall nodes per zone). Sim zone order 0 = bottom, 1 = middle, 2 = top (the log's z2 / z1 / z0). The eight fitted values and every fixed prior are in sim_ownerkiln_values.inc
@@ -138,11 +139,16 @@ typedef struct {
     double wall_m, floor_k, lid_k, c_face_j_per_k, am_m2_per_kjk, eps_skin, wire_d_mm;  /* fixed priors */
     double offset_c[3];                     /* thermocouple reading offset (reading = bead - offset): the top reads 2.45 C low */
     double xgrow, hiloss;                   /* the extrapolation bracket above 600 C (nominal here) */
+    double wall_rho_mult;                   /* ownerkiln2 only: multiplier on the brick density of the wall slabs (0 = none: the first generation) */
+    double xg950;                           /* ownerkiln2 only: a further factor on the growth of the two extra losses above 950 C (0 = none: the first generation) */
 } sim_ownerkiln_params_t;
 #define SIM_OWNERKILN_CT_1105 1.04238f /* the harnesses divide heater power by 1 + 0.05 (1105 - 20) / 1280; the preset reports the power x this */
 const sim_ownerkiln_params_t *sim_ownerkiln_params_default(void);
 /* name = low | nom | nominal | high | asrun: sets *xgrow, *hiloss (DESIGN brackets 0.10 / 0.85, 0.18 / 1.0, 0.30 / 1.2, 1.0 / 1.0). */
 bool sim_ownerkiln_bracket(const char *name, double *xgrow, double *hiloss);
+/* ownerkiln2 (docs/sim/OWNERKILN2_MODEL.md): the plant refitted to the complete 2026-12-25/26 run (climb to 948 C, 6 h dwell). bracket = low | nom | nominal | high | asrun (NULL = nominal): every bracket is its own
+ * fitted value set (sim_ownerkiln2_values.inc), not a loss multiplier on one set. Returns NULL for an unknown name. The sim_ownerkiln_params_t layout is the same as the first generation. */
+const sim_ownerkiln_params_t *sim_ownerkiln2_params(const char *bracket);
 bool sim_kiln_preset_ownerkiln_from(const sim_ownerkiln_params_t *q, sim_kiln_cfg_t *out);
 /* ONEZ-PLANT (docs/sim/OWNERKILN_MODEL.md "One-zone variant"): turn a three-zone ownerkiln cfg (sim_kiln_preset_ownerkiln_from, zone[].plant.heater_power_w set) into the TRUE one-zone plant: the same
  * coupled physics with all three element groups and the three sections, ONE engine zone (zone_count 1), ONE relay duty driving every group, ONE thermocouple at section tc_node (0 bottom, 1 mid, 2 top).

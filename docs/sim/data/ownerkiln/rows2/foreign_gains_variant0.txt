@@ -1,0 +1,4 @@
+RXPLANT variant 0 ctot 22000 ct 1 maxramp 300
+RXZ 0 kp 0.0214574412 ki 8.94060067e-05 kd 0 dtau 30 b 1 range 25 derive 1 ffon 1 k 2491.29565 tau 30762.043 dead 93.8032303 fzon 1 fit_t 910 fit_a 19 lsrc 2 alpha 0.000383719831 beta 8.06793546e-15 tamb 19 tlo 687.25 thi 910
+RXZ 1 kp 0.0219214354 ki 9.1339316e-05 kd 0 dtau 30 b 1 range 25 derive 1 ffon 1 k 2438.56421 tau 15585.29 dead 82.0557861 fzon 1 fit_t 910 fit_a 19 lsrc 2 alpha 0.000328669557 beta 3.71536908e-14 tamb 19 tlo 687.25 thi 910
+RXZ 2 kp 0.025499979 ki 0.000106249914 kd 0 dtau 30 b 1 range 25 derive 1 ffon 1 k 2096.3479 tau 18066.4375 dead 84.283989 fzon 1 fit_t 910 fit_a 19 lsrc 2 alpha 0.000370055117 beta 4.88177105e-14 tamb 19 tlo 687.25 thi 910

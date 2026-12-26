@@ -1,5 +1,7 @@
 # ownerkiln: the owner's real kiln as a named sim plant (2026-12-24 run, round 6a)
 
+**Superseded for new studies by `OWNERKILN2_MODEL.md` (variant 4, refitted to the complete 2026-12-25/26 run: 4 to 5 C RMS over 23 to 948 C; this plant is 24 to 37 C RMS on that log and too fast when cold). This plant stays selectable as variant 3 and its rows stay reproducible.**
+
 Host simulation only. No board or kiln was touched. Every input is the logged run `logs/kiln_runs/autotune_2026-12-24/` (read-only, copied once per fit).
 Plant name: `ownerkiln` (nominal bracket), `ownerkiln_low`, `ownerkiln_nom`, `ownerkiln_high`, `ownerkiln_asrun` (`sim_kiln_preset_by_name`); in the harnesses it is variant 3
 (`RX_VARIANT=3`, `KILN_OWNERREAL_VARIANTS=3`). Zone order in the sim: 0 bottom, 1 middle (J7), 2 top (log z2 / z1 / z0).
