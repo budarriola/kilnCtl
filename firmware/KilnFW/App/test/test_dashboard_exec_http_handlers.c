@@ -477,10 +477,14 @@ static void test_weak_release_json(void)
     o = dashboard_exec_append_weak_release_json(buf, sizeof buf, 0, &wr);
     buf[o] = '\0';
     TEST_CHECK(strstr(buf, "\"zone\":0") != NULL && strstr(buf, "\"reason\":\"j7_end\"") != NULL && strstr(buf, "\"e\":1043.400,\"s\":1038.200") != NULL, "onezone1a: reason 5 is named j7_end with the zone and the two temperatures");
-    wr.reason = 6;
+    wr = (profile_exec_weak_release_t){.zone = 1, .mask = 0, .reason = 6, .held_s = 0.0f, .e = 1052.5f, .s = NAN};
     o = dashboard_exec_append_weak_release_json(buf, sizeof buf, 0, &wr);
     buf[o] = '\0';
-    TEST_CHECK(strstr(buf, "\"reason\":\"none\"") != NULL, "onezone1a: the first unknown code after j7_end maps to none");
+    TEST_CHECK(strstr(buf, "\"zone\":1") != NULL && strstr(buf, "\"reason\":\"plateau_end\"") != NULL && strstr(buf, "\"e\":1052.500") != NULL, "G4CLIMB: reason 6 is named plateau_end with the zone and the zone reading");
+    wr.reason = 7;
+    o = dashboard_exec_append_weak_release_json(buf, sizeof buf, 0, &wr);
+    buf[o] = '\0';
+    TEST_CHECK(strstr(buf, "\"reason\":\"none\"") != NULL, "G4CLIMB: the first unknown code after plateau_end maps to none");
     wr.reason = 99;
     o = dashboard_exec_append_weak_release_json(buf, sizeof buf, 0, &wr);
     buf[o] = '\0';

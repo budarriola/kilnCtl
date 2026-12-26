@@ -2760,6 +2760,107 @@ static void g4follow_setup(thermal_guard_state_t *gs)
 
 #define G4F_REFUSED(msg) TEST_CHECK(!g4follow_try(1, &gs) && s_exec.state == PROFILE_EXEC_RUNNING && gs.is_tripped && !s_exec.zones[1].rt_active && !s_exec.zones[1].rt_g4 && !s_exec.zones[1].rt_latched, msg)
 
+/* G4CLIMB (docs/sim/G4FOLLOW_STUDY.md section 12): finish_short_plateau_end() ends the run DONE (finished short, heat off, no fault) for a guard 4 drift trip (with or without a current sensor)
+ * or a guard 1 trip (only with a live current sensor showing current in the latest relay-on seconds) when the zone has the plateau shape; every other case stays a fault. Zone 0 trips. */
+static float g4c_reading(float t) { return t < 3600.0f ? 650.0f + 0.1f * t : 1010.0f + 12.0f * (1.0f - expf(-(t - 3600.0f) / 1500.0f)); } /* heats 6 C/min for an hour, then a smooth decay */
+static float g4c_frozen(float t) { return t < 4800.0f ? 650.0f + 0.1f * t : 1130.0f; }                                                   /* heats, then stops dead */
+static void g4c_fill(uint8_t zi, float (*f)(float))
+{
+    plateau_hist_reset(&s_exec.plateau[zi]);
+    for (float t = 0.0f; t < 7200.0f; t += 1.0f) plateau_hist_tick(&s_exec.plateau[zi], f(t), 1.0f);
+}
+static void g4c_setup(thermal_guard_state_t *gs, int zones, bool sensor, thermal_guard_trip_t reason)
+{
+    reset_relay_claim_test_state();
+    reset_relay_authority_latch_stub();
+    for (uint8_t zi = 0; zi < 3; zi++) {
+        s_exec.zones[zi].active = (int)zi < zones;
+        s_exec.zones[zi].rt_active = false;
+        s_exec.zones[zi].faulted = false;
+        s_exec.zones[zi].actual_valid = true;
+        s_exec.zones[zi].actual_c = zi == 0 ? 1020.0f : 1010.0f;
+        g4c_fill(zi, g4c_reading);
+    }
+    s_exec.claimed_relay_mask = (uint8_t)((1u << zones) - 1u);
+    s_exec.state = PROFILE_EXEC_RUNNING;
+    s_exec.at_run = false;
+    s_exec.finish_short_run = false;
+    memset(&s_exec.wzr, 0, sizeof(s_exec.wzr));
+    g_continue_on_zone_trip = false;
+    s_exec.g4_seen_mask = sensor ? 0x07u : 0u;
+    for (int gz = 0; gz < MAX31856_CHANNEL_COUNT; gz++) s_exec.g4_oncur_age_s[gz] = sensor ? 0.0f : EXEC_G4_ONCUR_NONE;
+    memset(gs, 0, sizeof(*gs));
+    gs->is_tripped = true;
+    gs->reason = reason;
+    gs->g4f_rail_ok = true;
+    gs->progress_window_start_c = 1020.0f;
+    snprintf(gs->detail, sizeof(gs->detail), "plateau");
+    j7w_fill_window(gs, 0.0f, 900.0f, 900.0f); /* guard 1's window: flat, current on every rail second */
+}
+#define G4C_ENDS(ct, msg) TEST_CHECK(finish_short_plateau_end(0, &gs, (ct), 1020.0f) && s_exec.state == PROFILE_EXEC_DONE && !s_exec.zones[0].faulted && s_exec.fault_reason[0] == '\0' && s_exec.fault_guard == THERMAL_GUARD_TRIP_NONE && \
+                                     s_exec.wzr.reason == WZR_PLATEAU_END && s_exec.wzr.last_mask == 0x01u && s_exec.wzr.rel_e == 1020.0f && s_exec.finish_short_run && !gs.is_tripped && g_relay_release_calls == 1, msg)
+#define G4C_FAULT(ct, msg) TEST_CHECK(!finish_short_plateau_end(0, &gs, (ct), 1020.0f) && s_exec.state == PROFILE_EXEC_RUNNING && gs.is_tripped && !s_exec.finish_short_run && s_exec.wzr.reason == WZR_NONE && g_relay_release_calls == 0, msg)
+static void test_g4climb_executor(void)
+{
+    TEST_SECTION("G4CLIMB: finish_short_plateau_end() -- a plateau at full power ends DONE, every other case stays a fault");
+    thermal_guard_state_t gs;
+    /* guard 4 */
+    g4c_setup(&gs, 1, false, THERMAL_GUARD_TRIP_DRIFT);
+    G4C_ENDS(false, "guard 4, one zone, no current sensor: finished short, heat off, reason plateau_end naming the zone and its reading");
+    g4c_setup(&gs, 3, false, THERMAL_GUARD_TRIP_DRIFT);
+    G4C_ENDS(false, "guard 4, three zones, no current sensor: finished short");
+    g4c_setup(&gs, 3, true, THERMAL_GUARD_TRIP_DRIFT);
+    G4C_ENDS(true, "guard 4, three zones, current read in the latest relay-on seconds: finished short");
+    g4c_setup(&gs, 1, true, THERMAL_GUARD_TRIP_DRIFT); s_exec.g4_oncur_age_s[0] = 8.0f;
+    G4C_FAULT(true, "guard 4 with a sensor whose last current is 8 relay-on seconds old: a fault");
+    g4c_setup(&gs, 1, true, THERMAL_GUARD_TRIP_DRIFT);
+    G4C_FAULT(false, "guard 4 with a sensor seen this run but not usable this tick: a fault");
+    g4c_setup(&gs, 1, false, THERMAL_GUARD_TRIP_DRIFT); gs.g4f_rail_ok = false;
+    G4C_FAULT(false, "guard 4 not below the band at the rail the whole period: a fault");
+    /* guard 1 */
+    g4c_setup(&gs, 1, true, THERMAL_GUARD_TRIP_HEATING_FAILED);
+    G4C_ENDS(true, "guard 1, one zone, a current sensor showing current in the latest window: finished short");
+    g4c_setup(&gs, 3, true, THERMAL_GUARD_TRIP_HEATING_FAILED);
+    G4C_ENDS(true, "guard 1, three zones, a current sensor showing current: finished short");
+    g4c_setup(&gs, 1, false, THERMAL_GUARD_TRIP_HEATING_FAILED);
+    G4C_FAULT(false, "guard 1 on a kiln without a current sensor stays a fault (one zone)");
+    g4c_setup(&gs, 3, false, THERMAL_GUARD_TRIP_HEATING_FAILED);
+    G4C_FAULT(false, "guard 1 on a kiln without a current sensor stays a fault (three zones)");
+    g4c_setup(&gs, 1, true, THERMAL_GUARD_TRIP_HEATING_FAILED); s_exec.g4_oncur_age_s[0] = 8.0f;
+    G4C_FAULT(true, "guard 1 with a dead element (current gone 8 relay-on seconds before the trip, one zone): a fault");
+    g4c_setup(&gs, 3, true, THERMAL_GUARD_TRIP_HEATING_FAILED); s_exec.g4_oncur_age_s[0] = 8.0f;
+    G4C_FAULT(true, "guard 1 with an open relay or dead element (three zones): a fault");
+    g4c_setup(&gs, 1, true, THERMAL_GUARD_TRIP_HEATING_FAILED);
+    G4C_FAULT(false, "guard 1 with the sensor not usable this tick: a fault");
+    g4c_setup(&gs, 1, true, THERMAL_GUARD_TRIP_HEATING_FAILED); j7w_fill_window(&gs, 0.0f, 270.0f, 900.0f);
+    G4C_FAULT(true, "guard 1 with current on under half of the window's rail seconds: a fault");
+    g4c_setup(&gs, 1, true, THERMAL_GUARD_TRIP_HEATING_FAILED); j7w_fill_window(&gs, -2.0f, 900.0f, 900.0f);
+    G4C_FAULT(true, "guard 1 with a falling window: a fault");
+    /* the shape and the peers */
+    g4c_setup(&gs, 1, false, THERMAL_GUARD_TRIP_DRIFT); g4c_fill(0, g4c_frozen);
+    G4C_FAULT(false, "a reading that stopped abruptly (a frozen thermocouple): a fault");
+    g4c_setup(&gs, 1, false, THERMAL_GUARD_TRIP_DRIFT); plateau_hist_reset(&s_exec.plateau[0]);
+    G4C_FAULT(false, "no heating history (a zone that never proved heating): a fault");
+    g4c_setup(&gs, 3, false, THERMAL_GUARD_TRIP_DRIFT); s_exec.zones[1].actual_c = 850.0f;
+    G4C_FAULT(false, "a valid peer 170 C below (this zone reads too high): a fault");
+    g4c_setup(&gs, 3, false, THERMAL_GUARD_TRIP_DRIFT); s_exec.zones[1].actual_c = NAN;
+    G4C_ENDS(false, "a peer with no valid reading is not far below");
+    g4c_setup(&gs, 3, false, THERMAL_GUARD_TRIP_DRIFT); s_exec.zones[2].rt_active = true;
+    G4C_FAULT(false, "a peer in thermocouple ride-through: a fault");
+    /* the run */
+    g4c_setup(&gs, 1, false, THERMAL_GUARD_TRIP_DRIFT); s_exec.at_run = true;
+    G4C_FAULT(false, "an autotune run: a fault");
+    g4c_setup(&gs, 1, false, THERMAL_GUARD_TRIP_DRIFT); g_continue_on_zone_trip = true;
+    G4C_FAULT(false, "the continue-on-zone-trip policy keeps today's per-zone handling");
+    g4c_setup(&gs, 1, false, THERMAL_GUARD_TRIP_DRIFT); s_exec.state = PROFILE_EXEC_PAUSED;
+    TEST_CHECK(!finish_short_plateau_end(0, &gs, false, 1020.0f) && s_exec.state == PROFILE_EXEC_PAUSED && gs.is_tripped && g_relay_release_calls == 0, "only a RUNNING run ends this way");
+    g4c_setup(&gs, 1, false, THERMAL_GUARD_TRIP_MAX_TEMP);
+    G4C_FAULT(false, "any other guard is a fault");
+    TEST_CHECK(!finish_short_plateau_end(0, NULL, false, 1020.0f), "a missing guard state fails closed");
+    g4c_setup(&gs, 1, false, THERMAL_GUARD_TRIP_DRIFT);
+    TEST_CHECK(!finish_short_plateau_end(0, &gs, false, 590.0f) && s_exec.state == PROFILE_EXEC_RUNNING, "a reading under 600 C: a fault");
+}
+
 static void test_g4follow_try(void)
 {
     TEST_SECTION("g4follow_try() -- a guard 4 drift trip that fails finished short only for the climb hands the zone to a peer; every other case is today's outcome");
@@ -23279,6 +23380,7 @@ void run_test_profile_executor_prestart(void)
     test_escalate_guard_trip_abort_policy_releases_relay_claim();
     test_finish_short_drift_end();
     test_finish_short_g1_end();
+    test_g4climb_executor();
     test_g4follow_try();
     test_escalate_guard_trip_all_zones_faulted_releases_relay_claim();
     test_escalate_guard_trip_on_off_zone_excluded_from_all_faulted();

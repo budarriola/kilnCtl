@@ -1902,6 +1902,52 @@ bool finish_short_g1_end(uint8_t zi, thermal_guard_state_t *gs, bool ct_ev, floa
     return true;
 }
 
+/* G4CLIMB: a peer that makes the tripping zone the odd one out. A peer in thermocouple ride-through (its reading is gone, the pulled zone may be the other one) or a valid peer reading
+ * THERMAL_GUARD_G4F_PEER_FAR_BELOW_C under this zone (this zone's reading is too high or the peer is dead) keeps the fault. */
+static bool plateau_peers_ok(uint8_t zi)
+{
+    for (uint8_t pi = 0; pi < (uint8_t)(sizeof(s_exec.zones) / sizeof(s_exec.zones[0])); pi++) {
+        if (pi == zi || !s_exec.zones[pi].active) continue;
+        if (s_exec.zones[pi].rt_active) return false;
+        if (isfinite(s_exec.zones[pi].actual_c) && s_exec.zones[zi].actual_c - s_exec.zones[pi].actual_c > THERMAL_GUARD_G4F_PEER_FAR_BELOW_C) return false;
+    }
+    return true;
+}
+
+/* G4CLIMB: the trip-specific half. Guard 4 needs the guard's own rail judgement; with a current sensor seen this run the current rule applies, without one nothing is asked of the current
+ * (a kiln without sensors has none). Guard 1 needs a live current sensor, the current rule, current on at least half of the window's rail seconds (as the one-zone J7 end asks), and a
+ * window that did not fall: a dead element at the plateau cannot be told from the plateau without a current reading, so guard 1 without a sensor stays a fault (owner question open). */
+static bool plateau_trip_ok(uint8_t zi, const thermal_guard_state_t *gs, bool ct_ev)
+{
+    const bool sensor_seen = (s_exec.g4_seen_mask & (uint8_t)(1u << zi)) != 0u;
+    const bool current_ok = plateau_current_ok(sensor_seen, ct_ev, s_exec.g4_oncur_age_s[zi]);
+    if (gs->reason == THERMAL_GUARD_TRIP_DRIFT) return gs->g4f_rail_ok && (!sensor_seen || current_ok);
+    if (gs->reason == THERMAL_GUARD_TRIP_HEATING_FAILED) {
+        return current_ok && thermal_guard_g1_window_not_falling(gs) && gs->progress_window_duty_s > 0.0f && gs->progress_window_ct_s >= 0.5f * gs->progress_window_duty_s;
+    }
+    return false;
+}
+
+bool finish_short_plateau_end(uint8_t zi, thermal_guard_state_t *gs, bool ct_ev, float meas_c)
+{
+    if (gs == NULL || zi >= (uint8_t)(sizeof(s_exec.zones) / sizeof(s_exec.zones[0]))) return false;
+    if (s_exec.at_run || s_exec.state != PROFILE_EXEC_RUNNING || zones_config_get_continue_on_zone_trip()) return false;
+    if (!plateau_trip_ok(zi, gs, ct_ev) || !plateau_shape_ok(&s_exec.plateau[zi], meas_c) || !plateau_peers_ok(zi)) return false;
+    const int guard = gs->reason == THERMAL_GUARD_TRIP_DRIFT ? 4 : 1;
+    s_exec.wzr.reason = WZR_PLATEAU_END;
+    s_exec.wzr.released = true;
+    s_exec.wzr.last_mask = (uint8_t)(1u << zi);
+    s_exec.wzr.rel_e = s_exec.zones[zi].actual_c; /* the dashboard notice's temperature (C) */
+    s_exec.finish_short_run = true; /* status finish_short, excluded from adaptive tuning */
+    exec_enter_terminal_state(PROFILE_EXEC_DONE);
+    force_all_relays_off();
+    io_segs_force_all_off(false); /* an early end: no leave_on_at_end */
+    release_profile_relay_claim();
+    ESP_LOGW(PE_TAG, "zone %u could not climb further at full power: guard %d ended the firing early, finished short, not a fault: %s", (unsigned)zi, guard, gs->detail);
+    thermal_guard_clear(gs);
+    return true;
+}
+
 /* Guard 9's own fault-assertion step, factored out of watchdog_task_entry()'s
  * for(;;) loop body so a host test can call it directly -- the loop itself
  * cannot be, same "no seam without restructuring the module" limit as

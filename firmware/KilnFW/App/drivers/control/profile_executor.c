@@ -582,7 +582,7 @@ void profile_executor_ncn_run_start(void)
     EXEC_MASK_CLEAR(g4_stretch_mask, 0xFFu);
     EXEC_MASK_CLEAR(g4_prevon_mask, 0xFFu);
     EXEC_MASK_CLEAR(g4_seen_mask, 0xFFu);
-    for (uint8_t gz = 0; gz < MAX31856_CHANNEL_COUNT; gz++) s_exec.g4_oncur_age_s[gz] = EXEC_G4_ONCUR_NONE;
+    for (uint8_t gz = 0; gz < MAX31856_CHANNEL_COUNT; gz++) { s_exec.g4_oncur_age_s[gz] = EXEC_G4_ONCUR_NONE; plateau_hist_reset(&s_exec.plateau[gz]); }
     s_exec.ncn_estop = false;
     g4f_win_reset(); /* g4follow rule E: the current window is per firing (a resume starts it empty) */
 }
@@ -649,7 +649,7 @@ void profile_executor_at_g3_phase_begin(uint8_t zone_mask, bool carry)
         EXEC_MASK_CLEAR(g4_stretch_mask, zone_mask);
         EXEC_MASK_CLEAR(g4_prevon_mask, zone_mask);
         EXEC_MASK_CLEAR(g4_seen_mask, zone_mask);
-        for (uint8_t gz = 0; gz < MAX31856_CHANNEL_COUNT; gz++) if (zone_mask & (1u << gz)) s_exec.g4_oncur_age_s[gz] = EXEC_G4_ONCUR_NONE;
+        for (uint8_t gz = 0; gz < MAX31856_CHANNEL_COUNT; gz++) if (zone_mask & (1u << gz)) { s_exec.g4_oncur_age_s[gz] = EXEC_G4_ONCUR_NONE; plateau_hist_reset(&s_exec.plateau[gz]); }
     }
 }
 void profile_executor_at_g3_refresh(void)
@@ -2600,13 +2600,15 @@ void executor_task_entry(void *arg)
             }
             /* A TC-less on/off zone (thermo_mask 0) has no reading to validate: guard 6 would
              * trip SENSOR_INVALID and fault the whole firing. Skip every guard for it. */
+            plateau_hist_tick(&s_exec.plateau[zi], raw_c[zi], dt_s); /* G4CLIMB: the plateau shape's history, the guard's own reading scale */
             if (ridethru_guards_run(z, zones_config_zone_is_tc_less_onoff(zi)) && /* decision 71: a ride-through zone's guards need its dead TC */
                 thermal_guard_tick(&z->guard_state, &guard_cfg_this_tick, &gin)) {
                 nocur_note_trip(zi, &z->guard_state);
                 if (g4follow_try(zi, &z->guard_state)) {
                     /* g4follow: the zone follows a peer, the guard latch is cleared, the firing carries on */
                 } else
-                if (finish_short_drift_end(zi, &z->guard_state) || finish_short_g1_end(zi, &z->guard_state, gin.ct_evidence, gin.measurement_c, gin.lead_c)) {
+                if (finish_short_drift_end(zi, &z->guard_state) || finish_short_g1_end(zi, &z->guard_state, gin.ct_evidence, gin.measurement_c, gin.lead_c) ||
+                    finish_short_plateau_end(zi, &z->guard_state, gin.ct_evidence, gin.measurement_c)) {
                     run_faulted_this_tick = true; /* finshort: ends the loop and the tick like a trip does, but the run ends DONE (see the breadcrumb below) */
                 } else if (escalate_guard_trip(zi, z->guard_state.reason, z->guard_state.detail)) {
                     run_faulted_this_tick = true;

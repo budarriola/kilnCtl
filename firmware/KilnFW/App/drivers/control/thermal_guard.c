@@ -1604,6 +1604,7 @@ g1_probe_requested:
 /* g4follow (docs/sim/G4FOLLOW_STUDY.md): the same conditions without the climb clause; the executor hands the zone to a peer when only the climb failed */
                 state->g4f_follow_ok = !cool_failed && !above && isfinite(in->measurement_c) && in->measurement_c < in->setpoint_c && state->g4f_rail_s >= drift_period_cfg &&
                                        state->g4f_cur && state->g4f_nocur_s <= G4F_CUR_MAX_AGE_S && g4c_have && in->ct_live_run && !g4f_peer_far_below(in);
+                state->g4f_rail_ok = !cool_failed && !above && isfinite(in->measurement_c) && in->measurement_c < in->setpoint_c && state->g4f_rail_s >= drift_period_cfg; /* G4CLIMB: the plateau end's guard half */
                 if (cool_failed) {
                     const float fell = -state->cool_rise_c;
                     if (state->cool_tail) {

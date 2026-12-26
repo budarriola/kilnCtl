@@ -239,3 +239,10 @@ def test_firing_done_g1_short_note_is_kept_in_the_line():
     r = _witness_record(3, 0, b"dwc=9s g1s z2")
     assert r.note == "dwc=9s g1s z2"
     assert "dwc=9s g1s z2" in eld.format_record(r)
+
+
+# G4CLIMB: the plateau end's firing DONE note ("plateau z<n>")
+def test_firing_done_plateau_note_is_kept_in_the_line():
+    r = _witness_record(3, 0, b"plateau z2")  # DONE
+    assert r.note == "plateau z2"
+    assert "plateau z2" in eld.format_record(r)

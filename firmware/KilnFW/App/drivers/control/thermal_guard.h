@@ -631,6 +631,7 @@ typedef struct {
     float g4f_start_c;      /* finshort: the reading on the first tick of the drift clock for this trip (captured where at_setpoint_elapsed_s is 0, reset with it) */
     bool  g4f_start_valid;  /* finshort: g4f_start_c is a finite reading of this clock (overwritten on the first drift tick of each clock; cleared where a whole period is credited) */
     bool  g4f_follow_ok;   /* g4follow (docs/sim/G4FOLLOW_STUDY.md): at the drift trip: g4f_end_ok's conditions without the climb clause (below band, at the rail the whole period, own current proven and recent, no valid peer far below) */
+    bool  g4f_rail_ok;     /* G4CLIMB (docs/sim/G4FOLLOW_STUDY.md section 12): at a below-band drift trip: below the band and at the rail the whole drift period, nothing about current or climb (the executor judges the plateau shape and the current) */
     bool  g4f_end_ok; /* finshort: set at the moment of a below-band drift trip, never otherwise: the zone sat at its rail for the whole drift period, its sensor proven live this run and showed current, and the last tick with current is at most G4F_CUR_MAX_AGE_S old (reset with the state) */
     /* Guard 4's arming backstop -- cumulative time spent NOT actively
      * demanding heat (commanded_duty below progress_duty_min, the same

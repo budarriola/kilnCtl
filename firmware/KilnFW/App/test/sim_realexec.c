@@ -1013,6 +1013,7 @@ static void rx_report(const rx_row_t *row, const rx_out_t *o)
     if (getenv("RX_J7MARGIN")) printf("J7MARGIN nb %d d90 %.2f wd %.2f rate %.3f\n", s_mg_nb, (double)s_mg_d90, (double)s_mg_wd, (double)s_mg_rate);
     if ((int)s_exec.wzr.reason == 5) printf("FINSHORT guard 1 safety thermocouple end (finished short, no trip) at %.0f s\n", o->t_end_s); /* onezone1a */
     if ((int)s_exec.wzr.reason == 4) printf("FINSHORT guard 4 drift end (finished short, no trip) zone %d at %.0f s\n", (s_exec.wzr.last_mask & 1u) ? 0 : ((s_exec.wzr.last_mask & 2u) ? 1 : 2), o->t_end_s); /* finshort: never printed by dev; tells the new end from a fault */
+    if ((int)s_exec.wzr.reason == 6) printf("FINSHORT plateau end, guard 4 or 1 (finished short, no trip) zone %d at %.0f s\n", (s_exec.wzr.last_mask & 1u) ? 0 : ((s_exec.wzr.last_mask & 2u) ? 1 : 2), o->t_end_s); /* G4CLIMB: the plateau end; the study drivers read this line */
     if (getenv("RX_G4PEAK")) printf("G4PEAK bot/mid/top %.0f %.0f %.0f s of 600 (unrelieved %.0f %.0f %.0f)\n", s_g4pk_s[0], s_g4pk_s[1], s_g4pk_s[2], s_g4pu_s[0], s_g4pu_s[1], s_g4pu_s[2]);
     printf("DIAG max lag behind target bot/mid/top %.0f %.0f %.0f C; seconds lag>46C %.0f %.0f %.0f; ramp lock %.2f h; stretch %.2f h; arrival wait %.0f s; weak-zone release mask %x; heating-end request at %.3f h; ride-through seen %d%d%d\n", (double)o->max_lag_c[0], (double)o->max_lag_c[1], (double)o->max_lag_c[2],
            o->t_lag46_s[0], o->t_lag46_s[1], o->t_lag46_s[2], o->lock_s / 3600.0, (double)o->stretch_s / 3600.0, (double)o->arrival_wait_s, o->wzr_mask_last, o->t_fin_req_s / 3600.0, (int)o->rt_seen[0], (int)o->rt_seen[1], (int)o->rt_seen[2]);
@@ -1233,7 +1234,8 @@ static int rx_selfcheck(void)
     }
     /* g4follow: pins the production call site (g4follow_try in the guard-trip branch of the executor tick) and the model requirement end to end. brtf6slow, zone 0 reading sliding down 0.3 C/min from
      * 1000 C: guard 4 trips at the rail. The built-in rows carry no stored model, so ride-through could give the zone no heat: g4follow_try is called (a call site that is removed or short-circuited
-     * leaves the counter at 0), refuses, and the run ends in the guard 4 fault at the second dev ends it (33861 s). The hand-off itself is pinned by test_g4follow_try (unit) with models. */
+     * leaves the counter at 0) and refuses. The run then ends at the second dev ends it (33861 s): before G4CLIMB as the guard 4 fault, now as finished short through the plateau end (reason 6: the slid reading
+     * is flat at the plateau, no current sensor is in this row, the shape test passes; the heat-off second is the same). The hand-off itself is pinned by test_g4follow_try (unit) with models. */
     {
         rx_row_t row;
         rx_out_t o;
@@ -1241,13 +1243,12 @@ static int rx_selfcheck(void)
         s_variant = (sim_owner_real_t)0;
         g4follow_hits = 0, g4follow_zone = -1, g4follow_calls = 0;
         const bool started = rx_make_phase1("brtf6slow", &row) && rx_fire(&row, RXF_SLIDE, 0, 1000.0f, &o);
-        const double t4 = rx_sc_first_trip_s(true, 4);
         printf("selfcheck g4follow: end %.0f s finished %d faulted %d calls %d hand-offs %d\n", o.t_end_s, (int)o.finished, (int)o.faulted, g4follow_calls, g4follow_hits);
         rx_sc_true("g4follow: the slide row started", started);
         rx_sc_true("g4follow: the guard 4 drift trip reaches g4follow_try through the executor tick (call site pinned)", started && g4follow_calls == 1);
         rx_sc_true("g4follow: no stored model, no hand-off", started && g4follow_hits == 0);
-        rx_sc_true("g4follow: the run ends in the guard 4 fault dev gives", started && o.faulted && !o.finished && t4 > 0.0);
-        rx_sc_check("g4follow: fault second (dev's)", t4, 33861.0, 20.0);
+        rx_sc_true("g4follow: the run ends finished short through the plateau end (G4CLIMB), no fault", started && o.finished && !o.faulted && (int)s_exec.wzr.reason == 6 && s_exec.finish_short_run);
+        rx_sc_check("g4follow: end second (dev's guard 4 fault second)", o.t_end_s, 33861.0, 20.0);
     }
     /* g4follow rule E: the weak-element hand-off end to end (the study's weak row, section 10/11). brtf6slow, zone 2's element drops to 0.6 of its power at 1000 C: its own on-current is 0.6 of its peers'
      * (8.4 A against 14 A), so rule E allows the hand-off at the guard 4 drift trip. Ride-through gets the stored models of the brtf6slow plant's autotune (R_2_22000, written to a scratch file and loaded
@@ -1382,8 +1383,9 @@ static int rx_selfcheck(void)
                 rx_sc_true("onezone1a: a separate usable J7 ends the weak one-zone firing DONE, finished short (reason 5), no fault", started && o.finished && !o.faulted && (int)s_exec.wzr.reason == 5 && s_exec.finish_short_run);
                 rx_sc_check("onezone1a: the end comes at the second today's guard 1 fault would (12.838 h)", o.t_end_s, 46215.0, 3.0);
             } else {
-                rx_sc_true("onezone1a: veto, the guard 1 fault stays when J7 is borrowed or placed outside the chamber", started && o.faulted && !o.finished && (int)s_exec.wzr.reason == 0);
-                rx_sc_check("onezone1a: veto, the fault comes at today's second (12.838 h)", o.t_end_s, 46215.0, 3.0);
+                /* G4CLIMB: this row has a current sensor showing current, so the J7 veto leaves the plateau end (reason 6) to end the run finished short at the second dev faulted; the J7 end (reason 5) stays vetoed */
+                rx_sc_true("onezone1a: veto, the J7 end (reason 5) is refused when J7 is borrowed or placed outside the chamber; the plateau end (reason 6) ends the run, no fault", started && o.finished && !o.faulted && (int)s_exec.wzr.reason == 6);
+                rx_sc_check("onezone1a: veto, the end comes at today's second (12.838 h)", o.t_end_s, 46215.0, 3.0);
             }
         }
         remove(fp);

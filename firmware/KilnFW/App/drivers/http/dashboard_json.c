@@ -416,8 +416,8 @@ size_t append_exec_witness_zones_json(char *json, size_t cap, size_t o, const pr
 
 size_t dashboard_exec_append_weak_release_json(char *json, size_t cap, size_t o, const profile_exec_weak_release_t *wrp)
 {
-    static const char *const reason_name[] = {"none", "equal_miss", "backstop", "cap", "drift_end", "j7_end"};
-    const unsigned r = wrp->reason < 6u ? wrp->reason : 0u; /* j7_end (onezone1a): e = the zone's reading and s = the safety thermocouple's, both in C, at the end */
+    static const char *const reason_name[] = {"none", "equal_miss", "backstop", "cap", "drift_end", "j7_end", "plateau_end"};
+    const unsigned r = wrp->reason < 7u ? wrp->reason : 0u; /* j7_end (onezone1a): e = the zone's reading and s = the safety thermocouple's, both in C, at the end; plateau_end (G4CLIMB): e = the zone's reading (C) at the end */
     const size_t o0 = o; /* all or nothing: an object that does not fit is left out whole */
     o = json_append_clamped(json, cap, o, "\"weak_release\":{\"zone\":%d,\"mask\":%u,\"reason\":\"%s\",\"held_min\":%.1f,\"e\":%.3f,\"s\":%.3f",
                             (int)wrp->zone, (unsigned)wrp->mask, reason_name[r], (double)wrp->held_s / 60.0,

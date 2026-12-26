@@ -431,6 +431,26 @@ static void test_drift_end_note(void)
     TEST_CHECK(telemetry_format_drift_end_note(tiny, 0, NULL, 2) == 0, "cap 0 writes nothing");
 }
 
+// G4CLIMB: the event note of a plateau end ("plateau z<n>"), an existing dwc= note kept only when both fit.
+static void test_plateau_end_note(void)
+{
+    char n[EVENT_LOG_NOTE_LEN];
+    TEST_SECTION("G4CLIMB: plateau end note");
+    (void)telemetry_format_plateau_end_note(n, sizeof(n), NULL, 2);
+    TEST_CHECK(strcmp(n, "plateau z2") == 0, "no existing note: plateau z2");
+    (void)telemetry_format_plateau_end_note(n, sizeof(n), "dwc=120s", 3);
+    TEST_CHECK(strcmp(n, "plateau z3") == 0, "an existing dwc= note that does not fit: the plateau note wins (the record that a guard ended the run)");
+    char big[64];
+    (void)telemetry_format_plateau_end_note(big, sizeof(big), "dwc=9s", 1);
+    TEST_CHECK(strcmp(big, "dwc=9s plateau z1") == 0, "with room both are kept, dwc= first");
+    strcpy(n, "dwc=5s");
+    (void)telemetry_format_plateau_end_note(n, sizeof(n), n, 2);
+    TEST_CHECK(n[0] != '\0' && strstr(n, "plateau z2") != NULL, "aliased in/out is safe");
+    char tiny[5];
+    TEST_CHECK(telemetry_format_plateau_end_note(tiny, sizeof(tiny), NULL, 2) == 4 && tiny[4] == '\0', "a tiny buffer is truncated and terminated");
+    TEST_CHECK(telemetry_format_plateau_end_note(tiny, 0, NULL, 2) == 0, "cap 0 writes nothing");
+}
+
 // onezone1a: the event note of the guard 1 J7 end ("g1 short z<n>"), an existing dwc= note kept.
 static void test_j7_end_note(void)
 {
@@ -503,6 +523,7 @@ int main(void)
     test_lag_event_cleared_uses_remembered_prev_fields();
     test_firing_event_allowed_for_autotune_run();
     test_drift_end_note();
+    test_plateau_end_note();
     test_j7_end_note();
     test_g4_follow_note();
 
