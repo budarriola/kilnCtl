@@ -16,7 +16,7 @@
 #include "MAX31856.h"
 #include "persist_scratch.h" /* persist_scratch_alloc() -- zone free/restore copies */
 #include "http_form.h"
-#include "ota_http.h" /* ota_http_check_config_write_interlocks() -- the shared "not while firing" gate */
+#include "ota_http.h" /* ota_http_check_interlocks() -- the shared "not while firing" gate */
 #include "ota_interlock.h"
 #include "relay_authority.h" /* relay_authority_heat_run_active() -- see the system_mode_gate check below */
 #include "safety_cfg_writer_guard.h" /* HTTP_SYNC claim around the ceiling-raise body */
@@ -200,7 +200,7 @@ esp_err_t zones_post_handler(httpd_req_t *req)
      * mid-run moved the firing onto a different physical relay and left the
      * old one wherever it was last commanded, with nobody driving it off --
      * a contact that stays closed because the code that owned it stopped
-     * looking at it. See the ota_http_check_config_write_interlocks() call below for why
+     * looking at it. See the ota_http_check_interlocks() call below for why
      * that shared gate, not a private profile-is-RUNNING check, is used. */
     /* Owner decision Q2 (docs/SYSTEM_MODE_GATE.md, 2026-09-25,
      * gate-slices-2/4/5 spec): refuse ALL zone/relay/guard config writes --
@@ -211,7 +211,7 @@ esp_err_t zones_post_handler(httpd_req_t *req)
      * uses (CLAUDE.md's "cache a snapshot outside the lock" note) -- taken
      * here with nothing else held.
      *
-     * Review fix, 2026-09-25: this must run BEFORE ota_http_check_config_write_interlocks()
+     * Review fix, 2026-09-25: this must run BEFORE ota_http_check_interlocks()
      * below, not after -- the interlock already refuses (409 "a profile is
      * running"/"autotune is running", or 428 on link-down) for the exact same
      * facts this gate checks, so with the gate second its own refusal body
@@ -247,17 +247,14 @@ esp_err_t zones_post_handler(httpd_req_t *req)
             req, KILN_CFG_SWAP_ZONE_EDITS_RISK_TEXT);
     }
 
-    /* ota_http_check_config_write_interlocks() is the config-write gate (ZG-01,
-     * ZR-03): no profile, every relay off, and refuse only on a WORKING
-     * reading at or above the ceiling (faulted zones are skipped, so a zone
-     * can be remapped off a broken thermocouple). With no working reading at
-     * all (including thermo_count == 0 and no J7) it refuses; the owner may
-     * later allow sensorless commissioning, but today it is refused.
+    /* ota_http_check_interlocks() is the config-write gate (owner 2026-12-26: no settings lock while
+     * idle): no profile, autotune, sweep, calibration or update, and every relay off. No temperature rule, so a hot
+     * kiln can still be reconfigured.
      * ota_http_req_ack_no_safety() carries the per-request operator
      * acknowledgement for a down safety link. */
     char interlock_reason[OTA_INTERLOCK_REASON_MAX];
     interlock_reason[0] = '\0';
-    ota_interlock_result_t gate = ota_http_check_config_write_interlocks(ota_http_req_ack_no_safety(req),
+    ota_interlock_result_t gate = ota_http_check_interlocks(ota_http_req_ack_no_safety(req),
                                                             interlock_reason, sizeof(interlock_reason));
     if (gate != OTA_INTERLOCK_OK) {
         ESP_LOGW(ZONES_HTTP_TAG, "POST /api/zones refused by interlock: %s", interlock_reason);
@@ -273,7 +270,7 @@ esp_err_t zones_post_handler(httpd_req_t *req)
      * claims the single-flight guard (HTTP_SYNC) for the whole body, released
      * on every path by this wrapper. A refused claim covers an in-flight async
      * job too (it owns ASYNC_JOB), so the old http_async_job_busy() check is
-     * subsumed. Ordered after the mode gate and ota_http_check_config_write_interlocks():
+     * subsumed. Ordered after the mode gate and ota_http_check_interlocks():
      * both answer a different question and must still run first. Claimed with
      * no module lock held; the body takes its own locks beneath the leaf flag. */
     if (!safety_cfg_writer_try_claim(SAFETY_CFG_WRITER_HTTP_SYNC)) {
@@ -799,11 +796,40 @@ static ZONES_POST_NOINLINE esp_err_t zones_post_apply_body(httpd_req_t *req, cha
         ceiling_scratch_t *cs = persist_scratch_alloc(sizeof(*cs));
         safety_ceiling_sync_result_t ceiling_result;
         bool raise_ok;
+        /* Owner 2026-12-26: a max temperature BELOW what the kiln reads now would lower the Pico ceiling under the
+         * live temperature (S1 trip, not clearable until it cools). Refuse that value only; a raise or an unchanged
+         * ceiling always saves, and a missing/faulted/stale reading never refuses. Nothing is written. */
+        if (cs && !safety_ceiling_sync_check_lowered_vs_live(s_hw_safety, new_max_temp_c, MAX31856_CHANNEL_COUNT,
+                                                              cs->ceiling_reason, sizeof(cs->ceiling_reason))) {
+            ESP_LOGW(ZONES_HTTP_TAG, "POST /api/zones refused: max temperature below the live reading: %s",
+                     cs->ceiling_reason);
+            size_t o = 0;
+            for (const char *c = cs->ceiling_reason; *c && o + 2 < sizeof(cs->escaped); c++) {
+                if (*c == '"' || *c == '\\') {
+                    cs->escaped[o++] = '\\';
+                }
+                cs->escaped[o++] = *c;
+            }
+            cs->escaped[o] = '\0';
+            int len = snprintf(cs->resp, sizeof(cs->resp),
+                               "{\"ok\":false,\"error\":\"max_temp_below_live\",\"reason\":\"%s\"}", cs->escaped);
+            httpd_resp_set_status(req, "409 Conflict");
+            httpd_resp_set_type(req, "application/json");
+            httpd_resp_send(req, cs->resp, len > 0 && (size_t)len < sizeof(cs->resp) ? (size_t)len : strlen(cs->resp));
+            free(cs);
+            free(body);
+            return ESP_OK;
+        }
         if (!cs) {
-            ESP_LOGE(ZONES_HTTP_TAG, "zones_post_handler: malloc(%u) failed -- refusing the ceiling raise",
+            /* Owner 2026-12-26: never skip the max-temperature value check. Without the scratch there is nowhere to
+             * hold its sentence, so the whole save is refused (nothing written), raise or lowering alike. */
+            ESP_LOGE(ZONES_HTTP_TAG, "zones_post_handler: malloc(%u) failed -- refusing the save (500)",
                      (unsigned)sizeof(*cs));
-            raise_ok = safety_ceiling_sync_guard_raise(s_hw_safety, new_max_temp_c, MAX31856_CHANNEL_COUNT,
-                                                       &ceiling_result, NULL, 0, NULL);
+            httpd_resp_set_status(req, "500 Internal Server Error");
+            httpd_resp_set_type(req, "application/json");
+            httpd_resp_sendstr(req, "{\"ok\":false,\"error\":\"out_of_memory\",\"reason\":\"The board is short of memory right now, so nothing was saved. Try again in a moment.\"}");
+            free(body);
+            return ESP_OK;
         } else {
             raise_ok = safety_ceiling_sync_guard_raise(s_hw_safety, new_max_temp_c, MAX31856_CHANNEL_COUNT,
                                                        &ceiling_result, cs->ceiling_reason,

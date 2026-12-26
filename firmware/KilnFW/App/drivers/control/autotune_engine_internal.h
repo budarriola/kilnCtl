@@ -787,6 +787,7 @@ typedef struct {
     autotune_az_phase_t az_phase;
     uint8_t  az_tuned_mask;
     at_az_prev_t az_prev;    /* E6b: what az_claim overwrote (restored by a refused start); here (PSRAM) so it is not internal .bss */
+    uint32_t sz_sig;         /* HOTSAVE: single-zone run: the run zone's wiring + sensor signature at its start (autotune_sz_zone_sig); Accept refuses when it differs now */
     uint32_t az_sig[3];      /* E6b: per-zone wiring signature at the run's start (autotune_az_zone_sig); Accept refuses when a tuned zone's differs now */
     float    tau_climb_s;
     float    est_remaining_s;
@@ -1039,6 +1040,7 @@ bool state_is_running(autotune_engine_state_t s);
 void az_persist_save_done(void);
 void az_persist_restore_tick(void);
 uint32_t autotune_az_zone_hash(uint8_t z);
+uint32_t autotune_sz_zone_sig(uint8_t z);
 bool az_cfg_matches(uint8_t tuned_mask, const uint32_t zhash[3]);
 void az_erase_flush(void);
 void az_persist_erase(void);

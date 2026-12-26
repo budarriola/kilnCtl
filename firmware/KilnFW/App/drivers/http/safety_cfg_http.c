@@ -873,7 +873,24 @@ static esp_err_t commissioning_post_locked(httpd_req_t *req)
 
     char reason[160];
     safety_ceiling_refusal_class_t refusal_class = SAFETY_CEILING_REFUSAL_NONE;
-    bool ok = safety_cfg_write_apply_pairs(s_link, pairs, n, commit, reason, sizeof(reason), &refusal_class);
+    /* Owner 2026-12-26 (HOTSAVE L5): the same value rule as the zones save -- a direct write of abs_max_temp_c below what
+     * the kiln reads now would trip S1 the moment it lands. Refuse that value only, nothing staged. */
+    bool ok = false;
+    bool value_refused = false;
+    reason[0] = '\0';
+    for (int i = 0; i < n && !value_refused; i++) {
+        if (pairs[i].param_id == SAFETY_PARAM_ID_ABS_MAX_TEMP_C) {
+            char *vend = NULL;
+            const float v = strtof(pairs[i].value_text, &vend);
+            if (vend != pairs[i].value_text && isfinite(v) &&
+                !safety_ceiling_sync_check_target_vs_live(s_link, v, reason, sizeof(reason))) {
+                value_refused = true;
+            }
+        }
+    }
+    if (!value_refused) {
+        ok = safety_cfg_write_apply_pairs(s_link, pairs, n, commit, reason, sizeof(reason), &refusal_class);
+    }
     /* 2026-09-15 review (HIGH 2): record an ARMED refusal so the standing-
      * divergence warning (safety_ceiling_sync.c) can name the actual reason
      * a broadened-field mismatch cannot currently be corrected, instead of

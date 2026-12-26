@@ -847,6 +847,23 @@ static bool kiln_cfg_swap_apply_impl(int32_t target_id, bool ack_no_safety_proce
         return false;
     }
 
+    float target_ceiling = 0.0f;
+    bool have_target_ceiling = false;
+    for (uint16_t i = 0; i < target_pico->count; i++) {
+        if (target_pico->entries[i].param_id == SAFETY_PARAM_ID_ABS_MAX_TEMP_C &&
+            (target_pico->entries[i].flags & KILN_PKG_PARAM_FLAG_SET)) {
+            memcpy(&target_ceiling, &target_pico->entries[i].value_bits, sizeof(target_ceiling));
+            have_target_ceiling = true;
+            break;
+        }
+    }
+    /* Owner 2026-12-26 ("don't lock any settings while idle"): a saved configuration whose ceiling is LOWER than the
+     * kiln reads now would lower the Pico ceiling under the live temperature (S1 trip, not clearable until it cools).
+     * Refuse that value, before anything is snapshotted or written. A raise or an equal ceiling always applies. */
+    if (have_target_ceiling && !safety_ceiling_sync_check_target_vs_live(link, target_ceiling, reason_out, reason_cap)) {
+        return false;
+    }
+
     /* step 2: snapshot R and persist it, marker=STAGED. */
     kiln_cfg_swap_pending_t *p = &scratch->p;
     memset(p, 0, sizeof(*p));
@@ -887,16 +904,6 @@ static bool kiln_cfg_swap_apply_impl(int32_t target_id, bool ack_no_safety_proce
      * rule requires to never disarm the Pico, and the flash path is
      * unconditionally refused while ARMED (the Pico's ordinary running
      * state). */
-    float target_ceiling = 0.0f;
-    bool have_target_ceiling = false;
-    for (uint16_t i = 0; i < target_pico->count; i++) {
-        if (target_pico->entries[i].param_id == SAFETY_PARAM_ID_ABS_MAX_TEMP_C &&
-            (target_pico->entries[i].flags & KILN_PKG_PARAM_FLAG_SET)) {
-            memcpy(&target_ceiling, &target_pico->entries[i].value_bits, sizeof(target_ceiling));
-            have_target_ceiling = true;
-            break;
-        }
-    }
     float current_ceiling = 0.0f;
     bool have_current_ceiling = safety_ceiling_sync_get_current_pico_ceiling(&current_ceiling);
     bool raise_first = have_target_ceiling && (!have_current_ceiling || target_ceiling >= current_ceiling);

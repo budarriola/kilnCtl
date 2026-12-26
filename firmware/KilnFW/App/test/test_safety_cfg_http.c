@@ -3529,6 +3529,84 @@ static void test_commissioning_post_gain_zero_is_refused(void)
     TEST_CHECK(s_stub_commit_calls == 0, "no commit was issued");
 }
 
+
+/* HOTSAVE L5: stand-ins for safety_ceiling_sync.c (not linked here): the same value rule over the stubbed Pico cache. */
+static safety_ceiling_live_reading_fn s_l5_source;
+void safety_ceiling_sync_set_live_reading_source(safety_ceiling_live_reading_fn fn) { s_l5_source = fn; }
+bool safety_ceiling_sync_check_target_vs_live(SafetyLinkClass *link, float new_target_c, char *reason_out, size_t reason_cap)
+{
+    if (reason_out && reason_cap > 0) reason_out[0] = '\0';
+    if (!link || !s_l5_source || !(new_target_c > 0.0f) || !s_stub_params[0].set || !(new_target_c < s_stub_params[0].value.f32_val)) return true;
+    float hot = 0.0f;
+    char text[160];
+    text[0] = '\0';
+    if (!s_l5_source(&hot, text, sizeof(text))) return true;
+    if (!(new_target_c < hot + 10.0f)) return true;
+    if (reason_out && reason_cap > 0) snprintf(reason_out, reason_cap, "%s", text);
+    return false;
+}
+/* Owner 2026-12-26 (HOTSAVE L5): the direct abs_max_temp_c write (id 260) follows the same value rule as the zones save. */
+static bool s_l5_valid = true;
+static float s_l5_hot_c = 0.0f;
+static bool l5_live_source(float *hot_c, char *text, size_t cap)
+{
+    *hot_c = s_l5_hot_c;
+    if (!s_l5_valid) return false;
+    snprintf(text, cap, "The kiln is at %.0f C now. Set the maximum temperature to %.0f C or more, or save it after the kiln cools.",
+             (double)s_l5_hot_c, (double)(s_l5_hot_c + 10.0f));
+    return true;
+}
+
+static void l5_post(const char *text, int *set_calls, char *resp, size_t resp_cap)
+{
+    static char body[128];
+    snprintf(body, sizeof(body), "%s", text);
+    s_stub_req_body = body;
+    s_stub_req_body_sent = 0;
+    s_stub_set_param_calls = 0;
+    s_stub_last_httpd_resp[0] = '\0';
+    httpd_req_t req = { .content_len = (int)strlen(body) };
+    (void)commissioning_post_handler(&req);
+    *set_calls = s_stub_set_param_calls;
+    snprintf(resp, resp_cap, "%s", s_stub_last_httpd_resp);
+}
+
+static void test_commissioning_post_ceiling_below_live_reading_is_refused(void)
+{
+    TEST_SECTION("commissioning_post_handler -- a direct abs_max_temp_c below the live reading is refused as a value (HOTSAVE L5)");
+    reset_all();
+    s_stub_lookup_type = KILNLINK_PARAM_TYPE_F32;
+    s_stub_lookup_name = "abs_max_temp_c";
+    s_stub_params[0].param_id = 0x0104;
+    s_stub_params[0].name = "abs_max_temp_c";
+    s_stub_params[0].type = KILNLINK_PARAM_TYPE_F32;
+    s_stub_params[0].set = true;
+    s_stub_params[0].value.f32_val = 1300.0f;
+    SafetyLinkClass fake_link;
+    memset(&fake_link, 0, sizeof(fake_link));
+    s_link = &fake_link;
+    safety_ceiling_sync_set_live_reading_source(l5_live_source);
+    int calls = 0;
+    char resp[512];
+
+    s_l5_valid = true;
+    s_l5_hot_c = 1295.0f;
+    l5_post("id=260&value=1000&commit=1", &calls, resp, sizeof(resp));
+    TEST_CHECK(calls == 0, "L5: nothing was staged to the Pico");
+    TEST_CHECK(strstr(resp, "\"ok\":false") != NULL && strstr(resp, "The kiln is at 1295 C now.") != NULL,
+               "L5: the answer carries the same sentence");
+    l5_post("id=260&value=1400&commit=1", &calls, resp, sizeof(resp));
+    TEST_CHECK(calls > 0, "L5 control: a raise is staged");
+    l5_post("id=260&value=1299&commit=1", &calls, resp, sizeof(resp));
+    TEST_CHECK(calls == 0, "L5: 1299 is a lowering inside the +10 margin of a 1295 reading: refused");
+    s_l5_valid = false;
+    l5_post("id=260&value=1000&commit=1", &calls, resp, sizeof(resp));
+    TEST_CHECK(calls > 0, "L5 control: no valid reading never refuses");
+
+    safety_ceiling_sync_set_live_reading_source(NULL);
+    s_link = NULL;
+}
+
 static void test_commissioning_post_gain_out_of_range_is_refused(void)
 {
     TEST_SECTION("commissioning_post_handler -- a gain above SAFETY_CT_CAL_GAIN_MAX is refused the "
@@ -4068,6 +4146,7 @@ int main(void)
 
     test_commissioning_post_deprecated_tc_params_forced_to_zero();
     test_commissioning_post_gain_zero_is_refused();
+    test_commissioning_post_ceiling_below_live_reading_is_refused();
     test_commissioning_post_gain_out_of_range_is_refused();
     test_commissioning_post_in_range_gain_is_accepted();
 

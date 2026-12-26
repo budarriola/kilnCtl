@@ -749,6 +749,74 @@ bool safety_ceiling_sync_required_ceiling_c(float *out_c)
     return true;
 }
 
+static safety_ceiling_live_reading_fn s_live_reading_fn;
+
+void safety_ceiling_sync_set_live_reading_source(safety_ceiling_live_reading_fn fn)
+{
+    s_live_reading_fn = fn;
+}
+
+/* Shared tail: old/new known, ask the policy, fetch the reading + sentence only when the policy needs one. */
+static bool check_lowered_impl(float old_c, bool old_known, float new_c, char *reason_out, size_t reason_cap)
+{
+    if (reason_out && reason_cap > 0) {
+        reason_out[0] = '\0';
+    }
+    if (!s_live_reading_fn || !old_known || !(new_c > 0.0f) || !(new_c < old_c)) {
+        return true;
+    }
+    float hot = 0.0f;
+    char text[160];
+    text[0] = '\0';
+    const bool hot_valid = s_live_reading_fn(&hot, text, sizeof(text));
+    if (!safety_ceiling_policy_lowered_below_live(old_c, old_known, new_c, hot_valid, hot)) {
+        return true;
+    }
+    if (reason_out && reason_cap > 0) {
+        snprintf(reason_out, reason_cap, "%s", text);
+    }
+    return false;
+}
+
+/* "Old" for the value rule is the HIGHER of the ceiling the ESP's zone config requires and the Pico's cached ceiling:
+ * safety_ceiling_sync_apply_lower() acts on the Pico's value, so a Pico sitting above the ESP (an earlier lowering that
+ * failed, or a ceiling set higher on the safety page) must still be judged as the lowering it will be. */
+static bool old_ceiling_for_value_check(float *old_c)
+{
+    float req = 0.0f;
+    float pico = 0.0f;
+    const bool have_req = safety_ceiling_sync_required_ceiling_c(&req);
+    const bool have_pico = safety_ceiling_sync_get_current_pico_ceiling(&pico);
+    if (!have_req && !have_pico) {
+        return false;
+    }
+    *old_c = (have_req && (!have_pico || req > pico)) ? req : pico;
+    return true;
+}
+
+bool safety_ceiling_sync_check_lowered_vs_live(SafetyLinkClass *link, const float *new_max_temp_c, size_t n,
+                                                char *reason_out, size_t reason_cap)
+{
+    if (!link || !new_max_temp_c) {
+        if (reason_out && reason_cap > 0) {
+            reason_out[0] = '\0';
+        }
+        return true;
+    }
+    const float new_c = safety_ceiling_policy_target_c(new_max_temp_c, n);
+    float old_c = 0.0f;
+    const bool old_known = old_ceiling_for_value_check(&old_c);
+    return check_lowered_impl(old_c, old_known, new_c, reason_out, reason_cap);
+}
+
+bool safety_ceiling_sync_check_target_vs_live(SafetyLinkClass *link, float new_target_c, char *reason_out,
+                                               size_t reason_cap)
+{
+    float old_c = 0.0f;
+    const bool old_known = link && old_ceiling_for_value_check(&old_c);
+    return check_lowered_impl(old_c, old_known, new_target_c, reason_out, reason_cap);
+}
+
 /* 2026-09-22 (opus review, advisory adopted): the poll-side caller
  * (safety_link_poll.c) ticks this every ~500 ms purely to re-assert a
  * level-triggered condition -- if the lock is already held (the swap-worker

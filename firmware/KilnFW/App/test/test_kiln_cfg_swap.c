@@ -485,6 +485,22 @@ bool safety_ceiling_sync_get_current_pico_ceiling(float *out_value)
     *out_value = s_pico_ceiling;
     return true;
 }
+// Owner 2026-12-26: the swap refuses a saved ceiling below the live reading; the real decision is tested in
+// test_safety_ceiling_policy.c / test_zones_http.c, here a flag models it.
+static bool s_target_vs_live_refuse = false;
+static int s_target_vs_live_calls = 0;
+static float s_target_vs_live_seen = 0.0f;
+bool safety_ceiling_sync_check_target_vs_live(SafetyLinkClass *link, float new_target_c, char *reason_out,
+                                               size_t reason_cap)
+{
+    (void)link;
+    s_target_vs_live_calls++;
+    s_target_vs_live_seen = new_target_c;
+    if (reason_out && reason_cap > 0) {
+        snprintf(reason_out, reason_cap, "%s", s_target_vs_live_refuse ? "The kiln is at 883 F now." : "");
+    }
+    return !s_target_vs_live_refuse;
+}
 static int s_reconcile_call_count = 0;
 void safety_ceiling_sync_reconcile_on_link_up(SafetyLinkClass *link)
 {
@@ -975,6 +991,30 @@ static void test_pico_failure_leaves_esp_untouched(void)
     TEST_CHECK(s_active_id == KILN_CFG_NO_ACTIVE_ID, "active_id unchanged");
     TEST_CHECK(kiln_cfg_swap_get_marker(NULL, NULL) == KILN_CFG_SWAP_MARKER_NONE,
                "pending record cleared after a clean rollback");
+}
+
+static void test_swap_refuses_ceiling_below_live_reading(void)
+{
+    TEST_SECTION("swap -- a saved ceiling below the live reading is refused before anything is touched (HOTSAVE)");
+    reset_state();
+    s_target_vs_live_refuse = true;
+    s_target_vs_live_calls = 0;
+    uint8_t live_before[ZONES_CONFIG_BLOB_MAX_SIZE];
+    memcpy(live_before, s_live_blob, sizeof(live_before));
+    const float pico_before = s_pico_ceiling;
+    char reason[KILN_CFG_SWAP_REASON_MAX];
+    bool diverged = false;
+    bool ok = kiln_cfg_swap_apply(7, false, reason, sizeof(reason), &diverged);
+    s_target_vs_live_refuse = false;
+    TEST_CHECK(!ok, "the swap is refused");
+    TEST_CHECK(s_target_vs_live_calls == 1 && s_target_vs_live_seen == 1300.0f,
+               "the check ran once with the target slot's ceiling (1300)");
+    TEST_CHECK(strstr(reason, "883 F") != NULL, "the refusal sentence reaches the caller");
+    TEST_CHECK(s_zones_import_call_count == 0, "ESP config never touched");
+    TEST_CHECK(memcmp(s_live_blob, live_before, sizeof(live_before)) == 0, "ESP live blob unchanged");
+    TEST_CHECK(s_pico_ceiling == pico_before, "the Pico ceiling was not written");
+    TEST_CHECK(kiln_cfg_swap_get_marker(NULL, NULL) == KILN_CFG_SWAP_MARKER_NONE, "no rollback record was left behind");
+    TEST_CHECK(s_active_id == KILN_CFG_NO_ACTIVE_ID, "active_id unchanged");
 }
 
 static void test_half_package_refused(void)
@@ -2391,6 +2431,7 @@ int main(void)
     test_successful_apply_not_diverged_despite_zeroed_cache_crc();
     test_apply_autosave_targets_incoming_slot_not_outgoing();
     test_pico_failure_leaves_esp_untouched();
+    test_swap_refuses_ceiling_below_live_reading();
     test_half_package_refused();
     test_swap_during_firing_refused();
     test_esp_readback_mismatch_rolls_back();

@@ -63,7 +63,7 @@ function makeDocument() {
 function makeFetch(responder) {
   return function fetch(url, opts) {
     const r = responder(url, opts);
-    return Promise.resolve({ ok: r.ok, status: r.status, json: () => Promise.resolve(r.body) });
+    return Promise.resolve({ ok: r.ok, status: r.status, json: () => Promise.resolve(r.body), text: () => Promise.resolve(typeof r.body === 'string' ? r.body : JSON.stringify(r.body === undefined ? {} : r.body)) });
   };
 }
 
@@ -1822,6 +1822,24 @@ const secondSaveTest = (function testSecondSaveAdoptsNewGeneration() {
       assert(data.generation === 9, 'data.generation tracks the board after each Save (got ' + data.generation + ')');
     }, (e) => assert(false, 'second Save on the same page must not be refused: ' + (e && e.message)));
 })();
+// HOTSAVE: a refused zones save carrying a plain-words "reason" (maximum temperature below what the kiln reads now)
+// shows that sentence in the wizard, never the raw JSON body.
+const reasonTest = (function testZonesRefusalShowsPlainReason() {
+  const sentence = 'The kiln is at 883 F now. Set the maximum temperature to 901 F or more, or save it after the kiln cools.';
+  const ctx = loadPageScript(makeFetch((url, opts) => {
+    if (opts && opts.method === 'POST' && url === '/api/zones') {
+      return { ok: false, status: 409, body: { ok: false, error: 'max_temp_below_live', reason: sentence } };
+    }
+    return { ok: true, status: 200, body: {} };
+  }));
+  const data = {
+    thermo_count: 1, relay_count: 1, generation: 7, timing_profiles: [{ name: 'Profile 0' }],
+    zones: [{ name: 'Zone 1', relay_mask: 1, thermo_mask: 1, tc_type: 3, cal_offset_c: 0 }],
+  };
+  return ctx.submitZonesConfig(data, data.zones).then(
+    () => assert(false, 'a refused zones save must reject'),
+    (e) => assert(e && e.message === sentence, 'the wizard shows the plain sentence, not JSON (got ' + (e && e.message) + ')'));
+})();
 (function testCopyPassingStepsAdoptGeneration() {
   const wsrc = fs.readFileSync(PAGE_PATH, 'utf8');
   const n = (wsrc.match(/submitZonesConfig\(dataCopy,[^\n]*\n\s*data\.generation = dataCopy\.generation;/g) || []).length;
@@ -1952,7 +1970,7 @@ const ctLeaveTest = (function testLeavingCtSetupAsks() {
   assert(ctx.computeCompleteness([], r3).complete === false, 'item without class field is treated as setup');
 })();
 
-Promise.all([secondSaveTest, ctLeaveTest]).then(() => {
+Promise.all([secondSaveTest, reasonTest, ctLeaveTest]).then(() => {
   console.log('');
   console.log((passed + failed) + ' assertions, ' + passed + ' passed, ' + failed + ' failed');
   if (failed > 0) {

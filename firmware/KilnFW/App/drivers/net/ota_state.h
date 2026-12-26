@@ -116,11 +116,14 @@ void ota_http_update_end(void);
 ota_interlock_result_t ota_http_check_interlocks(bool ack_no_safety_processor, char *reason_out,
                                                  size_t reason_cap);
 
-// The same check for a FIRMWARE update (owner decision 2026-11-27): passes
-// whenever no profile/autotune is running or interrupted, no other update is
-// in flight, the safety link is up (or acknowledged) and EVERY relay is off.
-// Zone temperatures are not checked, so a faulted or unplugged thermocouple
-// does not block an update. Used only by the update routes (stage, install,
+// Software reset and factory reset: the same gate, except that an UNREADABLE relay state does not refuse while no zones
+// are configured (a never-configured board with a dead I/O expander must still be resettable). A relay that reads on
+// still refuses (owner 2026-12-26).
+ota_interlock_result_t ota_http_check_reset_interlocks(bool ack_no_safety_processor, char *reason_out,
+                                                       size_t reason_cap);
+
+// The same check for a FIRMWARE update. Since 2026-12-26 it is identical to ota_http_check_interlocks(): neither
+// looks at temperature. Used by the update routes (stage, install,
 // ESP/Pico push and rollback, recovery boot, GET /api/ota/interlock) and the
 // Pico auto-update task; every other caller keeps ota_http_check_interlocks().
 ota_interlock_result_t ota_http_check_update_interlocks(bool ack_no_safety_processor, char *reason_out,
@@ -138,12 +141,6 @@ ota_interlock_result_t ota_http_check_update_interlocks(bool ack_no_safety_proce
 ota_interlock_result_t ota_http_check_update_interlocks_claim_held(ota_http_context_t held_ctx,
                                                                    bool ack_no_safety_processor,
                                                                    char *reason_out, size_t reason_cap);
-
-// Zone-config write / backup restore gate (owner decision 2026-11-27): no profile, all relays off,
-// refuse only on a WORKING reading at/above the ceiling (zones and raw Pico J7); faulted zones are
-// skipped; no working reading at all refuses. Used by POST /api/zones and backup import only.
-ota_interlock_result_t ota_http_check_config_write_interlocks(bool ack_no_safety_processor, char *reason_out,
-                                                              size_t reason_cap);
 
 // Phase of the most recent (or currently in-flight) POST /api/ota/esp
 // transfer -- see ota_http_get_esp_progress() below.

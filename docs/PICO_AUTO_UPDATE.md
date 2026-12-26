@@ -25,7 +25,7 @@ Most of this feature is built. The honest gap is small, and this plan does not r
 |---|---|
 | Whole ESP→Pico transfer: `UPDATE_BEGIN`/`DATA`/`END`/`ABORT`/`STATUS`, broadcast + gap-report retransmit, CRC verified by read-back from flash, progress phases | `firmware/KilnFW/App/drivers/net/ota_pico_relay.h:117`, `:171`; `firmware/CommonFW/docs/UPDATE_PROTOCOL.md` §4 |
 | The `pico_img` staging partition, looked up by name so no code tracks its offset | `firmware/KilnFW/partitions.csv:272`; `firmware/KilnFW/App/drivers/net/ota_pico_relay.h:115` |
-| Interlock snapshot check (idle, no autotune, no heater commanded, per-zone temperature under a ceiling, link up) | `firmware/KilnFW/App/drivers/net/ota_interlock.h:240`, ceiling constant at `:65` |
+| Interlock snapshot check (idle, no autotune, no heater commanded, every relay off, link up; no temperature rule since 2026-12-26) | `firmware/KilnFW/App/drivers/net/ota_interlock.h:224` |
 | Single cross-processor update mutex, and the asymmetric ownership rule for the Pico path | `firmware/KilnFW/App/drivers/net/ota_pico_relay.h:13` |
 | The Pico's build identity arriving at the ESP unsolicited at boot: `protocol_version`, `min_compatible`, `dirty`, `commit`, `datetime`, `boot_id`, `config_version`, `config_crc` | `firmware/CommonFW/include/kilnlink/kilnlink_fw_version.h:67` |
 | Pico config store physically outside both application slots | `firmware/SaftyFW/bootloader/flash_layout.h:74`, `:77` |
@@ -85,7 +85,7 @@ Why an exact match and not "newer than": there is no monotonic version number on
 
 **Nothing is bypassed.** The link going quiet during a relay trips `SAFETY_FAULT_SRC_SAFETY_LINK`, and every relay-on path is blocked while it is asserted (`firmware/CommonFW/docs/UPDATE_PROTOCOL.md:105`). The Pico independently trips link-dead and holds K4 open. `safety_link_set_update_in_progress()` changes only which log line is emitted and does not touch the fault bit (`firmware/KilnFW/App/drivers/net/ota_pico_relay.h:68`). **This plan adds no update-mode carve-out to `relay_authority_on_blocked()` or anywhere else, and no relay is ever driven outside `kiln_io_owner`.**
 
-So the heating block during the window is not new work — it is a property already there, and the work is to not break it. One thing is added: the boot-time updater calls the existing interlock check (`firmware/KilnFW/App/drivers/net/ota_interlock.h:240`) before starting, so it refuses rather than relying solely on the link-dead trip. Belt and braces, in that order.
+So the heating block during the window is not new work — it is a property already there, and the work is to not break it. One thing is added: the boot-time updater calls the existing interlock check (`firmware/KilnFW/App/drivers/net/ota_interlock.h:224`) before starting, so it refuses rather than relying solely on the link-dead trip. Belt and braces, in that order.
 
 Residual, inherited from `ota_interlock.h`'s own documented gap: a relay held on by a manual or rule-driven path with no profile running is not visible to the snapshot. At boot that state cannot exist yet, which is precisely why the boot path is the safest place this feature could live.
 

@@ -534,6 +534,7 @@ bool autotune_engine_accept(const autotune_accept_opts_t *opts, autotune_accept_
     s_at.external_write_reserved_zone = s_at.zone_index;
 
     uint8_t zone = s_at.zone_index;
+    const uint32_t run_sz_sig = s_at.sz_sig;
     autotune_method_t method = s_at.method;
     autotune_gains_t g = s_at.proposed_gains;
     fopdt_model_t m = s_at.model;
@@ -579,6 +580,21 @@ bool autotune_engine_accept(const autotune_accept_opts_t *opts, autotune_accept_
             }
             return false;
         }
+    }
+
+    /* Owner 2026-12-26 (settings are no longer locked by temperature, so zone settings can be edited between the run and
+     * this Accept): the result describes the plant the run measured. If that zone was rewired, given another thermocouple,
+     * another type or offset, or disabled since, writing its gains into the zone as it is now would store them against
+     * another plant. Refused, nothing written (the all-zones Accept has the same rule, az_acc_zones_changed()). */
+    if (autotune_sz_zone_sig(zone) != run_sz_sig) { /* a signature of 0 (never recorded; a real one always has bit 31 set) refuses too */
+        autotune_engine_release_zone_for_external_write(zone);
+        ESP_LOGW(AT_TAG, "autotune zone %u: accept refused -- the zone was changed since the run", (unsigned)zone);
+        if (out != NULL) {
+            out->refused_by_mode_gate = true;
+            snprintf(out->mode_reason, sizeof(out->mode_reason), "%s",
+                     "this zone changed since the run (relay, thermocouple, type or offset) -- run it again");
+        }
+        return false;
     }
 
     /* Dev review 9 L1: refuse (busy, the same 409 path as the mode gate) while the adaptive tuner's

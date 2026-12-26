@@ -1699,7 +1699,7 @@
   // The board answers such a request with 428 Precondition Required (see
   // ota_interlock.h's OTA_INTERLOCK_REFUSED_NEEDS_ACK) instead of the plain
   // 409 it uses for refusals that cannot be argued with -- a running firing,
-  // a hot zone, another update already going. So the rule here is narrow and
+  // a relay that is on, another update already going. So the rule here is narrow and
   // mechanical: 428 and only 428 gets a warning and a retry. A 409 is passed
   // straight back to the caller to report, exactly as before.
   //

@@ -18,7 +18,6 @@ static ota_interlock_snapshot_t good_snapshot(void)
     s.safety_link_up = true;
     s.run_state_interrupted = false;
     s.other_update_in_progress = false;
-    s.temp_ceiling_c = OTA_INTERLOCK_TEMP_CEILING_C;
     return s;
 }
 
@@ -27,8 +26,6 @@ static ota_interlock_zone_snapshot_t good_zone(void)
     ota_interlock_zone_snapshot_t z;
     memset(&z, 0, sizeof(z));
     z.active = true;
-    z.actual_valid = true;
-    z.actual_c = 20.0f;
     z.heater_commanded = false;
     return z;
 }
@@ -148,12 +145,6 @@ static void test_no_safety_ack_overrides_only_the_link(void)
         ota_interlock_snapshot_t s2 = good_snapshot();
         s2.safety_link_up = false;
         s2.operator_ack_no_safety_processor = true;
-        ota_interlock_zone_snapshot_t hot[1] = { good_zone() };
-        hot[0].actual_c = 500.0f;
-        TEST_CHECK(ota_interlock_check(&s2, hot, 1, reason, sizeof(reason)) == OTA_INTERLOCK_REFUSED,
-                   "the acknowledgement does NOT let a hot zone through");
-        TEST_CHECK(strstr(reason, "500") != NULL, "and the reason names the temperature");
-
         ota_interlock_zone_snapshot_t on[1] = { good_zone() };
         on[0].heater_commanded = true;
         TEST_CHECK(ota_interlock_check(&s2, on, 1, reason, sizeof(reason)) == OTA_INTERLOCK_REFUSED,
@@ -252,138 +243,65 @@ static void test_heater_commanded(void)
                "an inactive zone's heater_commanded is ignored");
 }
 
-static void test_temperature_ceiling(void)
-{
-    TEST_SECTION("ota_interlock_check -- temperature ceiling, by zone index and value");
-
-    ota_interlock_snapshot_t snap = good_snapshot();
-    ota_interlock_zone_snapshot_t zones[3] = { good_zone(), good_zone(), good_zone() };
-    zones[1].actual_c = 340.0f; // matches TODO.md 9.4's own worked example
-
-    char reason[OTA_INTERLOCK_REASON_MAX] = { 0 };
-    TEST_CHECK(ota_interlock_check(&snap, zones, 3, reason, sizeof(reason)) == OTA_INTERLOCK_REFUSED,
-               "a zone above the ceiling refuses");
-    TEST_CHECK(strstr(reason, "zone 1") != NULL, "reason names zone 1 (0-based index) specifically");
-    TEST_CHECK(strstr(reason, "340") != NULL, "reason states the actual temperature, not a vague message");
-    TEST_CHECK(strstr(reason, "zone 1 is at 340 C") != NULL, "reason pins the Celsius text under the C unit");
-
-
-    // Exactly at the ceiling refuses too (>=, not >) -- "below a configured
-    // ceiling" per UPDATE_PROTOCOL.md section 1 means strictly below.
-    ota_interlock_zone_snapshot_t at_ceiling[1] = { good_zone() };
-    at_ceiling[0].actual_c = OTA_INTERLOCK_TEMP_CEILING_C;
-    TEST_CHECK(ota_interlock_check(&snap, at_ceiling, 1, reason, sizeof(reason)) == OTA_INTERLOCK_REFUSED,
-               "exactly at the ceiling still refuses (inclusive boundary)");
-
-    // Just under the ceiling passes.
-    ota_interlock_zone_snapshot_t under_ceiling[1] = { good_zone() };
-    under_ceiling[0].actual_c = OTA_INTERLOCK_TEMP_CEILING_C - 0.1f;
-    TEST_CHECK(ota_interlock_check(&snap, under_ceiling, 1, reason, sizeof(reason)) == OTA_INTERLOCK_OK,
-               "just under the ceiling is OK");
-}
-
-static void test_invalid_reading_refuses(void)
-{
-    TEST_SECTION("ota_interlock_check -- an active zone with no valid reading refuses (safe default)");
-
-    ota_interlock_snapshot_t snap = good_snapshot();
-    ota_interlock_zone_snapshot_t zones[1] = { good_zone() };
-    zones[0].actual_valid = false;
-
-    char reason[OTA_INTERLOCK_REASON_MAX] = { 0 };
-    TEST_CHECK(ota_interlock_check(&snap, zones, 1, reason, sizeof(reason)) == OTA_INTERLOCK_REFUSED,
-               "an active zone with no trustworthy reading refuses rather than being skipped");
-    TEST_CHECK(strstr(reason, "zone 0") != NULL, "reason names the zone with the missing reading");
-}
-
-static void test_tc_less_zone_does_not_refuse(void)
-{
-    TEST_SECTION("ota_interlock_check -- a TC-less ON/OFF zone (no_tc) never refuses 'temperature not available'");
-
-    ota_interlock_snapshot_t snap = good_snapshot();
-    ota_interlock_zone_snapshot_t zones[2] = { good_zone(), good_zone() };
-    zones[1].actual_valid = false;
-    zones[1].no_tc = true;
-
-    char reason[OTA_INTERLOCK_REASON_MAX] = { 0 };
-    TEST_CHECK(ota_interlock_check(&snap, zones, 2, reason, sizeof(reason)) == OTA_INTERLOCK_OK,
-               "a mask-0 zone with no reading is skipped, the heater zone is still checked");
-    zones[0].actual_valid = false;
-    TEST_CHECK(ota_interlock_check(&snap, zones, 2, reason, sizeof(reason)) == OTA_INTERLOCK_REFUSED,
-               "a heater zone with a lost TC still refuses");
-}
-
 static void test_check_order(void)
 {
     TEST_SECTION("ota_interlock_check -- documented check order (mutex, link, autotune, profile, "
-                 "run_state, heater, temperature)");
+                 "run_state, zone heater, any relay)");
 
-    // Break heater-commanded AND temperature-ceiling together on the same
-    // zone; heater-commanded must win since it's checked first in the loop
-    // order documented in ota_interlock.h.
+    // A zone heater on AND the any-relay flag together: the per-zone heater wins (checked first).
     ota_interlock_snapshot_t snap = good_snapshot();
+    snap.any_relay_energized = true;
     ota_interlock_zone_snapshot_t zones[1] = { good_zone() };
     zones[0].heater_commanded = true;
-    zones[0].actual_c = 500.0f;
 
     char reason[OTA_INTERLOCK_REASON_MAX] = { 0 };
     TEST_CHECK(ota_interlock_check(&snap, zones, 1, reason, sizeof(reason)) == OTA_INTERLOCK_REFUSED,
                "refused (either reason would be valid)");
-    TEST_CHECK(strstr(reason, "commanded") != NULL,
-               "heater-commanded is checked (and reported) before the temperature ceiling for the "
-               "same zone, per the documented per-zone loop order");
+    TEST_CHECK(strstr(reason, "commanded") != NULL, "the zone heater is reported before the any-relay rule");
 }
 
-static void test_firmware_update_ignores_temperature(void)
+static void test_no_temperature_rule(void)
 {
-    TEST_SECTION("ota_interlock_check -- firmware update: no profile + all relays off is enough "
-                 "(owner decision 2026-11-27)");
+    TEST_SECTION("ota_interlock_check -- no temperature rule: an idle kiln is never refused for being hot "
+                 "(owner 2026-12-26). The snapshot has no temperature field at all, so a hot or faulted "
+                 "reading cannot reach this check; the relay rule is the whole gate");
 
     ota_interlock_snapshot_t snap = good_snapshot();
-    snap.firmware_update = true;
     ota_interlock_zone_snapshot_t zones[3] = { good_zone(), good_zone(), good_zone() };
-    zones[0].actual_valid = false; /* unplugged TC */
-    zones[1].actual_c = 500.0f;    /* hot zone */
     char reason[OTA_INTERLOCK_REASON_MAX] = { 0 };
-
     TEST_CHECK(ota_interlock_check(&snap, zones, 3, reason, sizeof(reason)) == OTA_INTERLOCK_OK,
-               "a faulted reading and a hot zone do not block a firmware update");
-
-    snap.firmware_update = false;
-    TEST_CHECK(ota_interlock_check(&snap, zones, 3, reason, sizeof(reason)) == OTA_INTERLOCK_REFUSED,
-               "the same zones still refuse every non-update caller");
+               "idle, every relay off: OK for every caller");
 }
 
-static void test_firmware_update_any_relay_refuses(void)
+static void test_any_relay_refuses(void)
 {
-    TEST_SECTION("ota_interlock_check -- firmware update refuses while any relay is energized");
+    TEST_SECTION("ota_interlock_check -- any energized (or unreadable) relay refuses every caller");
 
     ota_interlock_snapshot_t snap = good_snapshot();
-    snap.firmware_update = true;
     snap.any_relay_energized = true;
     ota_interlock_zone_snapshot_t zones[1] = { good_zone() };
     char reason[OTA_INTERLOCK_REASON_MAX] = { 0 };
 
     TEST_CHECK(ota_interlock_check(&snap, zones, 1, reason, sizeof(reason)) == OTA_INTERLOCK_REFUSED,
-               "an energized (or unreadable) relay outside any zone refuses a firmware update");
+               "an energized (or unreadable) relay outside any zone refuses");
     TEST_CHECK(strstr(reason, "relay") != NULL, "reason names the relay");
 
     snap.any_relay_energized = false;
     zones[0].heater_commanded = true;
     reason[0] = '\0';
     TEST_CHECK(ota_interlock_check(&snap, zones, 1, reason, sizeof(reason)) == OTA_INTERLOCK_REFUSED,
-               "a zone heater commanded on still refuses a firmware update");
+               "a zone heater commanded on still refuses");
 
     zones[0].heater_commanded = false;
     snap.profile_state = OTA_INTERLOCK_PROFILE_RUNNING;
     TEST_CHECK(ota_interlock_check(&snap, zones, 1, reason, sizeof(reason)) == OTA_INTERLOCK_REFUSED,
-               "a running profile still refuses a firmware update");
+               "a running profile still refuses");
 }
 
 void run_test_ota_interlock(void)
 {
-    test_firmware_update_ignores_temperature();
-    test_firmware_update_any_relay_refuses();
+    test_no_temperature_rule();
+    test_any_relay_refuses();
     test_all_clear();
     test_update_mutex_checked_first();
     test_safety_link_down();
@@ -392,8 +310,5 @@ void run_test_ota_interlock(void)
     test_profile_running_and_paused();
     test_run_state_interrupted();
     test_heater_commanded();
-    test_temperature_ceiling();
-    test_invalid_reading_refuses();
-    test_tc_less_zone_does_not_refuse();
     test_check_order();
 }

@@ -33,6 +33,7 @@
 // zones_http_start()'s hardware bring-up) is compiled into this one
 // translation unit and must link, even though these tests call
 // zones_http_parse_zone_fields() directly and never invoke any of the real handlers.
+/* HOTSAVE L3: the build passes -DKILNCTL_PERSIST_SCRATCH_TEST_HOOK for this executable; test_zones_config_cfg_fs.c defines the three counters (persist_scratch_test_fail_size/_nth/_seen), used below to fail the ceiling scratch of POST /api/zones */
 #include <stdbool.h>
 #include <stdint.h>
 #include <string.h>
@@ -393,7 +394,6 @@ const uint8_t tuning_recommendations_json_end[1] = { 0 };
  * Every pre-existing test in this file ignores this counter, so it is
  * inert for them. */
 int g_probe_interlock_called = 0;
-bool g_probe_zone0_faulted = false;
 ota_interlock_result_t ota_http_check_interlocks(bool ack_no_safety_processor, char *reason_out,
                                                  size_t reason_cap)
 {
@@ -402,29 +402,7 @@ ota_interlock_result_t ota_http_check_interlocks(bool ack_no_safety_processor, c
     if (reason_out && reason_cap > 0) {
         reason_out[0] = '\0';
     }
-    if (g_probe_zone0_faulted) {
-        if (reason_out && reason_cap > 0) {
-            snprintf(reason_out, reason_cap, "zone 0 temperature is not available");
-        }
-        return OTA_INTERLOCK_REFUSED;
-    }
     return OTA_INTERLOCK_OK;
-}
-
-/* Owner 2026-11-27: POST /api/zones uses the config-write gate. g_probe_zone0_faulted models an open
- * thermocouple on zone 0: the general gate refuses it ("temperature is not available"), the config-write
- * gate must let the save through. Counts into g_probe_interlock_called like the general gate. */
-int g_probe_config_write_gate_called = 0;
-ota_interlock_result_t ota_http_check_config_write_interlocks(bool ack_no_safety_processor, char *reason_out,
-                                                              size_t reason_cap)
-{
-    (void)ack_no_safety_processor;
-    g_probe_config_write_gate_called++;
-    g_probe_interlock_called++;
-    if (reason_out && reason_cap > 0) {
-        reason_out[0] = '\0';
-    }
-    return OTA_INTERLOCK_OK; /* a faulted zone is skipped by this gate */
 }
 
 bool ota_http_req_ack_no_safety(httpd_req_t *req)
@@ -2235,26 +2213,20 @@ static void test_zones_post_refused_while_async_job_busy(void)
 #define MINIMAL_TIMING_PROFILE_BODY \
     "tp0_name=Default&tp0_progressduty=0&tp0_progresswindow=0&tp0_drifthyst=0&" \
     "tp0_frozeneps=0&tp0_xzoneperiod=0&tp0_bbhyst=0&tp0_coolmargin=0&tp0_coolhold=0&tp0_ramplock=0"
-// Owner decision 2026-11-27: a zone whose thermocouple is open must still be saveable (remap off it).
-static void test_zones_post_faulted_zone0_does_not_block_save(void)
+// Owner 2026-12-26: no temperature rule on a settings save.
+static void test_zones_post_save_consults_the_one_gate_once(void)
 {
-    TEST_SECTION("zones_post_handler -- a faulted zone 0 thermocouple does not block the save (config-write gate)");
+    TEST_SECTION("zones_post_handler -- a save consults the one interlock gate exactly once and completes when it passes (no temperature rule)");
     g_probe_interlock_called = 0;
-    g_probe_config_write_gate_called = 0;
-    g_probe_zone0_faulted = true;
     s_last_resp_body[0] = '\0';
     s_test_profile_status.state = PROFILE_EXEC_IDLE;
     s_test_ok_called = false;
     uint32_t zcfg_rev_before = s_zones_cfg_rev;
     run_zones_post("thermo_count=0&relay_count=0&max_simultaneous_relays=2&" MINIMAL_TIMING_PROFILE_BODY);
-    g_probe_zone0_faulted = false;
     TEST_CHECK(s_test_ok_called && strcmp(s_last_resp_body, "ok") == 0, "ZR-02: the save completed with a success response");
     TEST_CHECK(s_zones_cfg_rev != zcfg_rev_before, "ZR-02: the zones config was actually stored (rev advanced)");
 
-    TEST_CHECK(g_probe_config_write_gate_called == 1,
-              "POST /api/zones consults the config-write interlock, not the general one");
-    TEST_CHECK(strstr(s_last_resp_body, "temperature is not available") == NULL,
-              "no 'temperature is not available' refusal reaches the client");
+    TEST_CHECK(g_probe_interlock_called == 1, "POST /api/zones consults the one interlock gate exactly once");
 }
 
 static void test_zones_post_refused_while_rollback_pending(void)
@@ -2570,6 +2542,146 @@ static void test_zones_post_refuses_lost_update_on_concurrent_generation_bump(vo
     float pico_after = 0.0f;
     TEST_CHECK(safety_ceiling_sync_get_current_pico_ceiling(&pico_after), "Pico ceiling known after the 409");
     TEST_CHECK_NEAR(pico_after, 100.0, 1e-6, "Pico ceiling back in sync with the unchanged zone max after the 409");
+    test_cfg_rows_reset();
+}
+
+// Owner 2026-12-26 (HOTSAVE): a save whose max temperature is BELOW what the kiln reads now is refused as a bad value
+// (S1 would trip on the lowered Pico ceiling); a raise, an unchanged ceiling, or no valid reading always saves.
+static bool s_live_src_valid = true;
+static float s_live_src_hot_c = 0.0f;
+static int s_live_src_calls = 0;
+static bool test_live_reading_source(float *hot_c, char *text, size_t cap)
+{
+    s_live_src_calls++;
+    *hot_c = s_live_src_hot_c; /* set even when invalid: a stale/faulted reading's number must never refuse */
+    if (!s_live_src_valid) {
+        return false;
+    }
+    snprintf(text, cap, "The kiln is at %.0f F now. Set the maximum temperature to %.0f F or more, or save it after the kiln cools.",
+             (double)(s_live_src_hot_c * 1.8f + 32.0f), (double)((s_live_src_hot_c + 10.0f) * 1.8f + 32.0f));
+    return true;
+}
+
+static void run_zones_post_with_max(int max_c)
+{
+    char body[1500];
+    const char *base = TWO_ZONE_MINIMAL_BODY("255", "255");
+    char needle[24];
+    snprintf(needle, sizeof(needle), "maxtemp=1300");
+    size_t o = 0;
+    const char *s = base;
+    while (*s && o + 16 < sizeof(body)) {
+        if (strncmp(s, needle, strlen(needle)) == 0) {
+            o += (size_t)snprintf(body + o, sizeof(body) - o, "maxtemp=%d", max_c);
+            s += strlen(needle);
+        } else {
+            body[o++] = *s++;
+        }
+    }
+    body[o] = '\0';
+    run_zones_post(body);
+}
+
+static void test_zones_post_refuses_max_temp_below_live_reading(void)
+{
+    TEST_SECTION("POST /api/zones -- a max temperature below the live reading is refused; raise/unchanged/no reading save (HOTSAVE)");
+    seed_two_zone_pid_baseline(); /* live max 1300 on both zones */
+    safety_ceiling_sync_set_live_reading_source(test_live_reading_source);
+    s_hw_safety = (SafetyLinkClass *)1;
+    test_cfg_rows_reset();
+    test_cfg_set_f32(SAFETY_PARAM_ID_ABS_MAX_TEMP_C, 1300.0f, true);
+    s_ceiling_writer_on_write = test_ceiling_cache_follows_write;
+
+    /* kiln at 500 C: lowering to 505 (inside the +10 margin) refuses, nothing written */
+    s_live_src_valid = true;
+    s_live_src_hot_c = 500.0f;
+    zones_cfg_t before = s_zones.cfg;
+    uint32_t gen_before = s_config_generation;
+    s_ceiling_writer_calls = 0;
+    s_live_src_calls = 0;
+    run_zones_post_with_max(505);
+    TEST_CHECK(strncmp(s_test_last_status, "409", 3) == 0, "lowered to 505 C at a 500 C kiln answers 409");
+    TEST_CHECK(strstr(s_last_resp_body, "max_temp_below_live") != NULL, "409 names max_temp_below_live");
+    TEST_CHECK(strstr(s_last_resp_body, "The kiln is at 932 F now.") != NULL,
+               "the sentence carries the live reading in the selected unit");
+    TEST_CHECK(strstr(s_last_resp_body, "save it after the kiln cools") != NULL, "the sentence says what to do");
+    TEST_CHECK(memcmp(&before, &s_zones.cfg, sizeof(before)) == 0, "live config untouched");
+    TEST_CHECK(s_config_generation == gen_before, "generation not advanced");
+    TEST_CHECK(s_ceiling_writer_calls == 0, "the Pico ceiling was never written");
+
+    /* lowered but comfortably above the kiln: saves */
+    run_zones_post_with_max(600);
+    TEST_CHECK(s_test_ok_called && !s_test_err_called, "lowered to 600 C at a 500 C kiln saves");
+    TEST_CHECK(s_zones.cfg.zones[0].max_temp_c == 600.0f, "the lowered ceiling is live");
+
+    /* exactly hot + 10 saves (not strictly below) */
+    seed_two_zone_pid_baseline();
+    test_cfg_set_f32(SAFETY_PARAM_ID_ABS_MAX_TEMP_C, 1300.0f, true);
+    run_zones_post_with_max(510);
+    TEST_CHECK(s_test_ok_called && !s_test_err_called, "lowered to exactly hot + 10 saves");
+
+    /* unchanged ceiling at a kiln hotter than it: saves */
+    seed_two_zone_pid_baseline();
+    test_cfg_set_f32(SAFETY_PARAM_ID_ABS_MAX_TEMP_C, 1300.0f, true);
+    s_live_src_hot_c = 1400.0f;
+    run_zones_post_with_max(1300);
+    TEST_CHECK(s_test_ok_called && !s_test_err_called, "an unchanged ceiling saves even above it");
+
+    /* raised ceiling at a hot kiln: saves */
+    run_zones_post_with_max(1350);
+    TEST_CHECK(s_test_ok_called && !s_test_err_called, "a raised ceiling saves at a hot kiln");
+
+    /* L2: the Pico's cached ceiling sits ABOVE the ESP's (an earlier lowering failed): an unrelated save that leaves the
+     * ESP maximum unchanged would still lower the Pico under the live temperature, so it is judged against the Pico's. */
+    seed_two_zone_pid_baseline();
+    test_cfg_rows_reset();
+    run_zones_post_with_max(1300); /* a first save makes the stored config valid, so the required ceiling (1300) is known */
+    TEST_CHECK(s_test_ok_called && !s_test_err_called, "L2 setup: the unchanged save succeeds");
+    test_cfg_rows_reset();
+    test_cfg_set_f32(SAFETY_PARAM_ID_ABS_MAX_TEMP_C, 1350.0f, true);
+    s_live_src_valid = true;
+    s_live_src_hot_c = 1320.0f;
+    run_zones_post_with_max(1300);
+    TEST_CHECK(strncmp(s_test_last_status, "409", 3) == 0 && strstr(s_last_resp_body, "max_temp_below_live") != NULL,
+               "L2: ESP 1300, Pico 1350, kiln 1320, maximum unchanged: refused (the Pico would be lowered under the kiln)");
+    test_cfg_set_f32(SAFETY_PARAM_ID_ABS_MAX_TEMP_C, 1300.0f, true);
+    run_zones_post_with_max(1300);
+    TEST_CHECK(s_test_ok_called && !s_test_err_called, "L2 control: Pico and ESP equal, unchanged: saves");
+
+    /* L3: the scratch allocation fails: the whole save is refused with a 500 and a plain sentence, never unchecked. */
+    seed_two_zone_pid_baseline();
+    test_cfg_set_f32(SAFETY_PARAM_ID_ABS_MAX_TEMP_C, 1300.0f, true);
+    s_live_src_hot_c = 500.0f;
+    {
+        zones_cfg_t before3 = s_zones.cfg;
+        persist_scratch_test_fail_size = 192u + 224u + 300u; /* ceiling_scratch_t */
+        persist_scratch_test_fail_nth = 1;
+        persist_scratch_test_seen = 0;
+        run_zones_post_with_max(505); /* a lowering inside the margin: must never pass unchecked */
+        persist_scratch_test_fail_nth = 0;
+        TEST_CHECK(strncmp(s_test_last_status, "500", 3) == 0, "L3: scratch allocation failed: 500");
+        TEST_CHECK(strstr(s_last_resp_body, "nothing was saved") != NULL, "L3: plain sentence says nothing was saved");
+        TEST_CHECK(memcmp(&before3, &s_zones.cfg, sizeof(before3)) == 0, "L3: live config untouched");
+    }
+
+    /* missing/faulted/stale reading: never refuses */
+    seed_two_zone_pid_baseline();
+    test_cfg_set_f32(SAFETY_PARAM_ID_ABS_MAX_TEMP_C, 1300.0f, true);
+    s_live_src_valid = false;
+    run_zones_post_with_max(200);
+    TEST_CHECK(s_test_ok_called && !s_test_err_called, "no valid reading: the lowering saves");
+
+    /* no safety link: nothing would be lowered, never refuses */
+    seed_two_zone_pid_baseline();
+    s_live_src_valid = true;
+    s_live_src_hot_c = 1000.0f;
+    s_hw_safety = NULL;
+    run_zones_post_with_max(200);
+    TEST_CHECK(s_test_ok_called && !s_test_err_called, "no safety link: the lowering saves");
+
+    s_ceiling_writer_on_write = NULL;
+    s_hw_safety = NULL;
+    safety_ceiling_sync_set_live_reading_source(NULL);
     test_cfg_rows_reset();
 }
 
@@ -18725,7 +18837,8 @@ void run_test_zones_http(void)
     test_narrow_setters_refuse_while_undecided();
     test_zones_post_failed_save_keeps_load_fault();
     test_zones_post_refuses_run_started_during_ceiling_raise();
-    test_zones_post_faulted_zone0_does_not_block_save();
+    test_zones_post_save_consults_the_one_gate_once();
+    test_zones_post_refuses_max_temp_below_live_reading();
     test_zones_post_refused_while_rollback_pending();
     test_zones_post_refused_while_restore_in_flight();
     test_zones_post_refused_while_async_job_busy();

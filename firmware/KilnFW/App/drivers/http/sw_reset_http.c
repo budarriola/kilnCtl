@@ -403,7 +403,7 @@ static esp_err_t sw_reset_post_handler(httpd_req_t *req)
     // reset allows for a board with no safety processor -- a board being
     // commissioned still needs a way to clear a stuck state without JTAG.
     char interlock_reason[OTA_INTERLOCK_REASON_MAX];
-    ota_interlock_result_t gate = ota_http_check_interlocks(ota_http_req_ack_no_safety(req),
+    ota_interlock_result_t gate = ota_http_check_reset_interlocks(ota_http_req_ack_no_safety(req),
                                                              interlock_reason,
                                                              sizeof(interlock_reason));
     if (gate != OTA_INTERLOCK_OK) {

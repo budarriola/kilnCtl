@@ -122,6 +122,9 @@ static void autotune_engine_tick_locked(void)
 // finish the same way here, with no lock held.
 static void finalize_fit_then_flush_coupling(void)
 {
+    if (s_at.sz_sig == 0u) {
+        s_at.sz_sig = autotune_sz_zone_sig(s_at.zone_index); /* what autotune_begin_run_locked() records; Accept refuses a run without one */
+    }
     autotune_finalize_fit();
     coupling_persist_job_t job;
     if (autotune_take_pending_coupling_locked(&job)) {
@@ -130,6 +133,19 @@ static void finalize_fit_then_flush_coupling(void)
 }
 
 #include "autotune_engine_host_stubs.h"
+
+/* HOTSAVE: Accept refuses a single-zone result whose run recorded no zone signature (autotune_begin_run_locked() always
+ * records one). Most tests below hand-build a DONE state without running a start, so their Accept calls go through this
+ * wrapper, which stamps the signature a real run would have recorded. The tests that pin the signature rule itself call
+ * the real function as (autotune_engine_accept)(...) and set s_at.sz_sig themselves. */
+static bool stamped_autotune_engine_accept(const autotune_accept_opts_t *opts, autotune_accept_result_t *out)
+{
+    if (s_at.sz_sig == 0u) {
+        s_at.sz_sig = autotune_sz_zone_sig(s_at.zone_index);
+    }
+    return (autotune_engine_accept)(opts, out);
+}
+#define autotune_engine_accept(...) stamped_autotune_engine_accept(__VA_ARGS__)
 
 static void test_tick_locked_wrapper_reads_outside_any_lock(void);
 static void test_task_entry_reads_before_taking_s_at_lock(void);
@@ -793,6 +809,66 @@ static void test_accept_succeeds_end_to_end_regardless_of_last_sample_quantizati
     run_one_dither_case_end_to_end(+0.1f, "dither +0.1C");
 }
 
+// Owner 2026-12-26 (HOTSAVE): zone settings are no longer locked by temperature, so a zone can be rewired between a
+// single-zone run and its Accept. Accept must then refuse (nothing written), exactly as the all-zones Accept does.
+static void test_single_zone_accept_refused_when_zone_changed_since_run(void)
+{
+    TEST_SECTION("single-zone autotune_engine_accept() -- refused when the zone's relay or thermocouple changed since the run (HOTSAVE)");
+    static MAX31856BusClass bus;
+    static SafetyLinkClass safety;
+    for (int variant = 0; variant < 7; variant++) {
+        memset(&s_at, 0, sizeof(s_at));
+        memset(&bus, 0, sizeof(bus));
+        memset(&safety, 0, sizeof(safety));
+        s_at.lock = xSemaphoreCreateMutex();
+        s_at.zone_index = 0;
+        s_at.step_rule = AUTOTUNE_RULE_SIMC;
+        s_at.step_settled = true;
+        const uint16_t n_samples = (uint16_t)((8.0f * 200.0f) / (float)AUTOTUNE_ENGINE_SAMPLE_PERIOD_S);
+        write_synthetic_fopdt_trace_for_zone(0, 25.0f, 100.0f, 200.0f, 20.0f, 1.0f, n_samples);
+        int16_t flat_value = s_at.zone_trace[0][n_samples - 11];
+        for (uint16_t k = n_samples - 10; k < n_samples; k++) {
+            s_at.zone_trace[0][k] = flat_value;
+        }
+        finalize_fit_then_flush_coupling();
+        TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_DONE, "setup: a clean fit reached DONE");
+        s_stub_thermo_count = 1;
+        s_at.sz_sig = autotune_sz_zone_sig(0); /* what autotune_begin_run_locked() records at the run's start */
+        TEST_CHECK(s_at.sz_sig != 0u, "a recorded signature is never 0");
+
+        const uint8_t saved_mask = s_stub_relay_mask_z[0];
+        const bool changed = (variant != 0 && variant != 5);
+        if (variant == 1) s_stub_relay_mask_z[0] = 0x02;           /* the relay was reassigned */
+        if (variant == 2) s_stub_tc_type_z[0] = (uint8_t)(s_stub_tc_type_z[0] + 1u); /* another thermocouple type */
+        if (variant == 3) s_stub_cal_offset_z[0] = s_stub_cal_offset_z[0] + 3.0f;     /* another calibration offset */
+        if (variant == 4) s_stub_thermo_count = 0;                                    /* the zone was disabled (zone count lowered) */
+        if (variant == 5) { s_stub_pid_z[0][0] += 1.0f; s_stub_max_temp_z[0] = 1200.0f; } /* unrelated edits: gains and maximum temperature stay out of the signature */
+        if (variant == 6) s_at.sz_sig = 0u;                                          /* no signature recorded (never a real one) */
+        s_stub_set_pid_result = true;
+        autotune_accept_result_t res;
+        memset(&res, 0, sizeof(res));
+        const int pid_calls_before = s_zones_write_total;
+        const bool accepted = (autotune_engine_accept)(NULL, &res);
+        char msg[160];
+        snprintf(msg, sizeof(msg), "variant %d (%s): accept %s", variant,
+                 variant == 0 ? "control, zone unchanged" : variant == 1 ? "relay reassigned" : variant == 2 ? "tc type changed" : variant == 3 ? "cal offset changed" : variant == 4 ? "zone disabled" : variant == 5 ? "gains and max temp edited" : "no signature recorded",
+                 changed ? "is refused" : "succeeds");
+        TEST_CHECK(accepted == !changed, msg);
+        if (changed) {
+            TEST_CHECK(res.refused_by_mode_gate && strstr(res.mode_reason, "changed since the run") != NULL,
+                       "the refusal says the zone changed since the run");
+            TEST_CHECK(s_zones_write_total == pid_calls_before, "no gains were written");
+            TEST_CHECK(!s_at.external_write_reserved, "the zone reservation was released");
+        }
+        s_stub_relay_mask_z[0] = saved_mask;
+        if (variant == 2) s_stub_tc_type_z[0] = (uint8_t)(s_stub_tc_type_z[0] - 1u);
+        if (variant == 3) s_stub_cal_offset_z[0] = s_stub_cal_offset_z[0] - 3.0f;
+        if (variant == 5) { s_stub_pid_z[0][0] -= 1.0f; s_stub_max_temp_z[0] = -1.0f; }
+        s_stub_set_pid_result = false;
+        s_stub_thermo_count = 0;
+    }
+}
+
 static void test_begin_run_on_zone_b_after_aborted_zone_a_run_starts_clean(void)
 {
     TEST_SECTION("E1: a run on zone B after an aborted run on zone A starts with zone B's runtime reset");
@@ -812,6 +888,7 @@ static void test_begin_run_on_zone_b_after_aborted_zone_a_run_starts_clean(void)
     bool ok = autotune_engine_run_unfloored(1, 0.5f, AUTOTUNE_RULE_SIMC, err, sizeof(err));
     TEST_CHECK(ok, "a run on zone B is accepted after the zone A abort");
     TEST_CHECK(s_at.zone_index == 1, "zone B is the tested zone");
+    TEST_CHECK(s_at.sz_sig != 0u && s_at.sz_sig == autotune_sz_zone_sig(1), "the run start records the tested zone's signature (HOTSAVE)");
     TEST_CHECK(!s_at.zr[1].step_element_proven && s_at.zr[1].step_rise_running_max_c == 0.0f &&
                    s_at.zr[1].step_below_death_floor_ticks == 0u,
                "zone B's runtime starts clean");
@@ -8507,6 +8584,7 @@ void run_test_autotune_engine_prestart(void)
     test_run_rejects_relay_only_rules_on_step_path();
     test_step_run_accepts_simc_and_cohen_coon_and_stores_the_rule();
     test_accept_succeeds_end_to_end_regardless_of_last_sample_quantization_dither();
+    test_single_zone_accept_refused_when_zone_changed_since_run();
     test_begin_run_on_zone_b_after_aborted_zone_a_run_starts_clean();
     test_per_zone_runtime_is_indexed_by_the_tested_zone();
     test_blocked_during_measure_aborts_instead_of_done();
@@ -15513,6 +15591,7 @@ static void test_e5_accept_wrapper(void)
         s_at.method = AUTOTUNE_METHOD_STEP;
         s_at.scope = AUTOTUNE_SCOPE_ZONE;
         s_at.zone_index = 1;
+        s_at.sz_sig = 0u; /* a fresh hand-built state: the accept wrapper stamps zone 1's signature */
         s_at.model.valid = true; s_at.model.settled = true; s_at.model.extrapolation_converged = true; s_at.model.tau_consistent_with_gain = true;
         s_at.model.k_gain_c_per_duty = 27.32f; s_at.model.tau_s = 100.0f; s_at.model.dead_time_s = 5.0f;
         s_stub_set_pid_result = true; s_stub_set_model_result = true;

@@ -943,11 +943,15 @@ function submitZonesConfig(data, liveZones, extraParams) {
       return r.text().then(function (t) {
         try {
           var j = JSON.parse(t);
+          if (j && typeof j.reason === 'string' && j.reason) {
+            /* a plain-words refusal (e.g. the maximum temperature is below what the kiln reads now): show it, not the JSON */
+            var re = new Error(j.reason); re.plainReason = true; throw re;
+          }
           if (j && j.error === 'zones_config_stale') {
             throw new Error('The zone settings changed elsewhere since this step loaded (autotune, another page or a tool). ' +
               'Nothing was saved. Reload this page and redo the step.');
           }
-        } catch (pe) { if (pe && pe.message && pe.message.indexOf('Nothing was saved') !== -1) throw pe; }
+        } catch (pe) { if (pe && (pe.plainReason || (pe.message && pe.message.indexOf('Nothing was saved') !== -1))) throw pe; }
         throw new Error(t || ('http ' + r.status));
       });
     }

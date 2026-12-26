@@ -656,10 +656,26 @@ bool zones_config_get_thermo_mask(uint8_t zone_index, uint8_t *out_mask) { (void
 static uint8_t s_zone_raw_mask_seen = 0;
 static bool s_zone_raw_valid = false;
 static float s_zone_raw_c = 25.0f;
+/* HOTSAVE: when s_raw_by_mask_mode is set, mask 8 (the Pico's J7) and every other mask answer separately. */
+static bool s_raw_by_mask_mode = false;
+static bool s_raw_j7_valid = false;
+static float s_raw_j7_c = 0.0f;
+static bool s_raw_ch_override = false; /* L4: channels answer separately by mask 1/2/4 */
+static bool s_raw_ch_valid[3];
+static float s_raw_ch_c[3];
 float thermo_zone_raw_with_j7(const MAX31856Reading *r, size_t n, uint8_t m, bool *v)
 {
     (void)r; (void)n;
     s_zone_raw_mask_seen = m;
+    if (s_raw_ch_override && (m == 1u || m == 2u || m == 4u)) {
+        const int ci = (m == 1u) ? 0 : (m == 2u) ? 1 : 2;
+        if (v) *v = s_raw_ch_valid[ci];
+        return s_raw_ch_valid[ci] ? s_raw_ch_c[ci] : NAN;
+    }
+    if (s_raw_by_mask_mode && m == 8u) {
+        if (v) *v = s_raw_j7_valid;
+        return s_raw_j7_valid ? s_raw_j7_c : NAN;
+    }
     if (v) *v = s_zone_raw_valid;
     return s_zone_raw_valid ? s_zone_raw_c : NAN;
 }
@@ -1080,12 +1096,57 @@ static void test_check_interlocks_refuses_during_guided_ct_cal(void)
 // temperature check (an open thermocouple must not block an update) but
 // refuses on ANY energized or unreadable relay. Exercises the real snapshot
 // glue in ota_http.c, not just the pure ota_interlock_check().
-// Owner decision 2026-11-27: zone-config write / backup restore gate. A faulted zone is skipped (the
-// general gate still refuses it), hot working readings (zone or raw J7) refuse, no reading refuses.
+// Owner decision 2026-12-26 ("don't lock any settings while idle"): the settings gates (zone-config write, backup
+// restore, factory reset, kiln config apply) have NO temperature rule. A hot working zone, a hot J7, a faulted zone and
+// a stale J7 all pass while idle; an energized or unreadable relay, a running profile and a down link still refuse.
+// Owner 2026-12-26 (HOTSAVE): the live-reading source for the max-temperature value check. Hottest VALID RAW reading
+// among the active zones' own sensors and the Pico's J7; a faulted/missing one is not counted; none valid -> false.
+static void test_live_hottest_for_ceiling(void)
+{
+    TEST_SECTION("ota_http_live_hottest_for_ceiling -- hottest valid raw reading of ALL working channels plus J7 (L4), sentence names the lowest saving value (L1)");
+    s_raw_by_mask_mode = true;
+    s_fake_thermo_count = 1;
+    s_fake_zone_thermo_mask = 1u;
+    s_zone_raw_valid = true; /* channel 0 */
+    s_zone_raw_c = 700.0f;
+    s_raw_j7_valid = true;
+    s_raw_j7_c = 900.0f;
+    float hot = 0.0f;
+    char text[160];
+    TEST_CHECK(ota_http_live_hottest_for_ceiling(&hot, text, sizeof(text)) && hot == 900.0f,
+               "the J7 (the Pico's own thermocouple) counts and the hottest wins");
+    char want[64];
+    snprintf(want, sizeof(want), "to %.0f %s or more",
+             (double)ceilf(unit_pref_convert(910.0f, unit_pref_get(), UNIT_PREF_KIND_ABSOLUTE)), unit_pref_suffix(unit_pref_get()));
+    TEST_CHECK(strstr(text, "The kiln is at ") != NULL && strstr(text, want) != NULL && strstr(text, "after the kiln cools") != NULL,
+               "the sentence names the lowest saving value: the reading plus 10 C, rounded up in the selected unit");
+    s_raw_j7_valid = false;
+    TEST_CHECK(ota_http_live_hottest_for_ceiling(&hot, text, sizeof(text)) && hot == 700.0f,
+               "a faulted/stale J7 is not counted: the zone reading answers");
+    s_zone_raw_valid = false;
+    text[0] = '\0';
+    TEST_CHECK(!ota_http_live_hottest_for_ceiling(&hot, text, sizeof(text)) && text[0] == '\0',
+               "no valid reading at all: false and no sentence (never refuses)");
+    /* L4: the current wiring is irrelevant -- a factory-reset board (zone count 0) with a hot channel 2 is judged on it */
+    s_fake_thermo_count = 0;
+    s_fake_zone_thermo_mask = 0u;
+    s_raw_ch_override = true;
+    s_raw_ch_valid[2] = true;
+    s_raw_ch_c[2] = 850.0f;
+    TEST_CHECK(ota_http_live_hottest_for_ceiling(&hot, text, sizeof(text)) && hot == 850.0f,
+               "L4: an unassigned channel's reading counts (zone count 0 after a factory reset)");
+    s_raw_ch_valid[2] = false; /* faulted / open / over-range / stale */
+    TEST_CHECK(!ota_http_live_hottest_for_ceiling(&hot, text, sizeof(text)), "L4: a faulted channel is not counted");
+    s_raw_ch_override = false;
+    s_raw_by_mask_mode = false;
+    s_fake_thermo_count = 0;
+    s_zone_raw_valid = false;
+}
+
 static void test_config_write_interlocks(void)
 {
-    TEST_SECTION("ota_http_check_config_write_interlocks(): faulted zone skipped, hot zone/J7 refuse, "
-                 "no reading refuses, energized relay refuses (owner 2026-11-27)");
+    TEST_SECTION("settings gates: hot or faulted kiln is never refused for temperature; relay/run/link still refuse "
+                 "(owner 2026-12-26)");
     static int dummy_io;
     kiln_io_t *saved_io = s_io;
     SafetyLinkClass *saved_safety = ota_http_safety;
@@ -1100,95 +1161,63 @@ static void test_config_write_interlocks(void)
     ota_http_safety = &fake_link;
     s_j7_stub_link_up = true;
     s_j7_stub_flags = SAFETY_FLAG_TEMP_VALID;
-    s_j7_stub_temp = 30.0f;
+    s_j7_stub_temp = 1200.0f; /* hot safety thermocouple */
     s_j7_stub_age = 100;
-    s_zone_raw_valid = false;
-    s_zone_raw_c = 25.0f;
+    s_zone_raw_valid = true;
+    s_zone_raw_c = 1300.0f; /* hot zone */
 
     char reason[OTA_INTERLOCK_REASON_MAX];
     reason[0] = '\0';
     ota_interlock_result_t r = ota_http_check_interlocks(true, reason, sizeof(reason));
-    TEST_CHECK(r == OTA_INTERLOCK_REFUSED && strstr(reason, "temperature is not available") != NULL,
-              "control: the general gate refuses a faulted zone");
+    TEST_CHECK(r == OTA_INTERLOCK_OK, "hot zone (1300 C) and hot J7 (1200 C), idle, relays off -> the settings gate allows it");
+    r = ota_http_check_update_interlocks(true, reason, sizeof(reason));
+    TEST_CHECK(r == OTA_INTERLOCK_OK, "the update gate allows the same hot kiln");
 
-    r = ota_http_check_config_write_interlocks(true, reason, sizeof(reason));
-    TEST_CHECK(r == OTA_INTERLOCK_OK, "faulted zone 0 with a cool valid J7 -> config write allowed");
-
-    s_j7_stub_temp = 1200.0f;
-    reason[0] = '\0';
-    r = ota_http_check_config_write_interlocks(true, reason, sizeof(reason));
-    TEST_CHECK(r == OTA_INTERLOCK_REFUSED && strstr(reason, "safety thermocouple is at") != NULL,
-              "hot raw J7 (protocol 18 Pico) refuses");
-
-    s_j7_stub_temp = 30.0f;
+    s_zone_raw_valid = false;
     s_j7_stub_age = 3001;
-    reason[0] = '\0';
-    r = ota_http_check_config_write_interlocks(true, reason, sizeof(reason));
-    TEST_CHECK(r == OTA_INTERLOCK_REFUSED && strstr(reason, "no thermocouple reading is available") != NULL,
-              "faulted zone and stale J7 -> no reading at all -> refuses");
-
+    r = ota_http_check_interlocks(true, reason, sizeof(reason));
+    TEST_CHECK(r == OTA_INTERLOCK_OK, "faulted zone and stale J7 (no reading at all) -> allowed, no 'no reading' refusal");
     s_j7_stub_age = 100;
-    s_j7_stub_flags = SAFETY_FLAG_TEMP_VALID | SAFETY_FLAG_TC_INJECTED;
-    r = ota_http_check_config_write_interlocks(true, reason, sizeof(reason));
-    TEST_CHECK(r == OTA_INTERLOCK_REFUSED, "an INJECTED J7 sample does not count as a working reading");
-
-    s_j7_stub_flags = SAFETY_FLAG_TEMP_VALID;
-    s_zone_raw_valid = true;
-    s_zone_raw_c = 1300.0f;
-    reason[0] = '\0';
-    r = ota_http_check_config_write_interlocks(true, reason, sizeof(reason));
-    TEST_CHECK(r == OTA_INTERLOCK_REFUSED && strstr(reason, "zone 0 is at") != NULL,
-              "a hot working zone refuses");
-
-    s_zone_raw_c = 25.0f;
-    r = ota_http_check_config_write_interlocks(true, reason, sizeof(reason));
-    TEST_CHECK(r == OTA_INTERLOCK_OK, "cool working zone and cool J7 -> allowed");
 
     s_fake_io_relay_shadow = 0x08;
     reason[0] = '\0';
-    r = ota_http_check_config_write_interlocks(true, reason, sizeof(reason));
+    r = ota_http_check_interlocks(true, reason, sizeof(reason));
     TEST_CHECK(r == OTA_INTERLOCK_REFUSED && strstr(reason, "relay") != NULL, "an energized relay refuses");
     s_fake_io_relay_shadow = 0;
 
+    s_fake_io_read_result = ESP_FAIL;
+    r = ota_http_check_interlocks(true, reason, sizeof(reason));
+    TEST_CHECK(r == OTA_INTERLOCK_REFUSED, "an unreadable relay state refuses");
+    s_fake_io_read_result = ESP_OK;
+
     g_stub_profile_state = PROFILE_EXEC_RUNNING;
-    r = ota_http_check_config_write_interlocks(true, reason, sizeof(reason));
+    r = ota_http_check_interlocks(true, reason, sizeof(reason));
     TEST_CHECK(r == OTA_INTERLOCK_REFUSED, "a running profile refuses");
-
-    /* ZR-02 (a): link down, J7 hot, zones faulted -> refuse. */
     g_stub_profile_state = PROFILE_EXEC_IDLE;
-    s_zone_raw_valid = false;
-    s_j7_stub_link_up = false;
-    s_j7_stub_temp = 30.0f; /* cool and valid: only the link-down guard can refuse (ZR-06) */
-    reason[0] = '\0';
-    r = ota_http_check_config_write_interlocks(true, reason, sizeof(reason));
-    TEST_CHECK(r == OTA_INTERLOCK_REFUSED && strstr(reason, "no thermocouple reading is available") != NULL,
-        "ZR-02a: link down, cool J7, faulted zones -> refuses as no reading");
-    s_j7_stub_link_up = true;
 
-    /* ZR-02 (b): NOT_INSTALLED J7, faulted zones -> no reading. */
-    s_j7_stub_temp = 30.0f;
-    s_j7_stub_flags = SAFETY_FLAG_TEMP_VALID | SAFETY_FLAG_TC_NOT_INSTALLED;
-    reason[0] = '\0';
-    r = ota_http_check_config_write_interlocks(true, reason, sizeof(reason));
-    TEST_CHECK(r == OTA_INTERLOCK_REFUSED && strstr(reason, "no thermocouple reading is available") != NULL,
-              "ZR-02b: NOT_INSTALLED J7 with faulted zones -> no reading available");
-    s_j7_stub_flags = SAFETY_FLAG_TEMP_VALID;
+    s_test_sweep_active = true;
+    r = ota_http_check_interlocks(true, reason, sizeof(reason));
+    TEST_CHECK(r == OTA_INTERLOCK_REFUSED, "a running current sweep refuses");
+    s_test_sweep_active = false;
 
-    /* ZR-02 (c): no zones, no J7. */
+    /* L6: software reset and factory reset: an UNREADABLE relay state does not refuse on a board with no zones, but a
+     * relay that reads ON still does, and a configured zone still refuses on unreadable. */
     s_fake_thermo_count = 0;
-    s_j7_stub_link_up = false;
-    reason[0] = '\0';
-    r = ota_http_check_config_write_interlocks(true, reason, sizeof(reason));
-    TEST_CHECK(r == OTA_INTERLOCK_REFUSED, "ZR-02c: thermo_count 0 and no J7 -> refuses");
+    s_fake_io_read_result = ESP_FAIL;
+    r = ota_http_check_reset_interlocks(true, reason, sizeof(reason));
+    TEST_CHECK(r == OTA_INTERLOCK_OK, "L6: reset gate, no zones, relay state unreadable: allowed");
+    r = ota_http_check_interlocks(true, reason, sizeof(reason));
+    TEST_CHECK(r == OTA_INTERLOCK_REFUSED, "L6: the ordinary gate still refuses an unreadable relay state with no zones");
+    s_fake_io_read_result = ESP_OK;
+    s_fake_io_relay_shadow = 0x01;
+    r = ota_http_check_reset_interlocks(true, reason, sizeof(reason));
+    TEST_CHECK(r == OTA_INTERLOCK_REFUSED, "L6: reset gate, no zones, a relay that is ON: refused");
+    s_fake_io_relay_shadow = 0;
     s_fake_thermo_count = 1;
-    s_j7_stub_link_up = true;
-
-    /* ZR-02 (d)/ZR-01: peer unknown, cool J7, faulted zones -> refuse. */
-    s_j7_stub_peer_known = false;
-    reason[0] = '\0';
-    r = ota_http_check_config_write_interlocks(true, reason, sizeof(reason));
-    TEST_CHECK(r == OTA_INTERLOCK_REFUSED, "ZR-02d/ZR-01: unknown peer's J7 is not a working reading");
-    s_j7_stub_peer_known = true;
+    s_fake_io_read_result = ESP_FAIL;
+    r = ota_http_check_reset_interlocks(true, reason, sizeof(reason));
+    TEST_CHECK(r == OTA_INTERLOCK_REFUSED, "L6: reset gate, a configured zone, relay state unreadable: refused");
+    s_fake_io_read_result = ESP_OK;
 
     s_zone_raw_valid = false;
     s_fake_thermo_count = 0;
@@ -1215,8 +1244,7 @@ static void test_update_interlocks_ignore_temperature_refuse_relays(void)
     char reason[OTA_INTERLOCK_REASON_MAX];
     reason[0] = '\0';
     ota_interlock_result_t r = ota_http_check_interlocks(true, reason, sizeof(reason));
-    TEST_CHECK(r == OTA_INTERLOCK_REFUSED && strstr(reason, "temperature") != NULL,
-              "control: the general gate still refuses a zone with no temperature");
+    TEST_CHECK(r == OTA_INTERLOCK_OK, "the general gate no longer judges a zone with no temperature (2026-12-26)");
 
     reason[0] = '\0';
     r = ota_http_check_update_interlocks(true, reason, sizeof(reason));
@@ -1241,40 +1269,6 @@ static void test_update_interlocks_ignore_temperature_refuse_relays(void)
     g_stub_profile_state = PROFILE_EXEC_IDLE;
     s_fake_thermo_count = 0;
     s_fake_io_read_result = ESP_FAIL;
-    s_io = saved_io;
-}
-
-static void test_interlock_reads_a_j7_zone_through_the_j7_path(void)
-{
-    TEST_SECTION("ota_http_check_interlocks() reads a J7 zone (mask bit 3) through thermo_zone_raw_with_j7: a valid "
-                 "sample passes, an invalid one refuses, so a configured J7 zone does not lock the board out");
-    static int dummy_io;
-    kiln_io_t *saved_io = s_io;
-    s_test_sweep_active = false;
-    s_update_claim = OTA_UPDATE_NONE;
-    g_stub_profile_state = PROFILE_EXEC_IDLE;
-    s_fake_thermo_count = 1;
-    s_fake_zone_thermo_mask = 8u;
-    s_io = (kiln_io_t *)&dummy_io;
-    s_fake_io_read_result = ESP_OK;
-    s_fake_io_relay_shadow = 0;
-    char reason[OTA_INTERLOCK_REASON_MAX];
-
-    s_zone_raw_valid = true;
-    reason[0] = '\0';
-    ota_interlock_result_t r = ota_http_check_interlocks(true, reason, sizeof(reason));
-    TEST_CHECK(s_zone_raw_mask_seen == 8u, "the J7 mask (8) is what the zone read is keyed on");
-    TEST_CHECK(r == OTA_INTERLOCK_OK, "a valid J7 sample lets the interlock pass");
-
-    s_zone_raw_valid = false;
-    reason[0] = '\0';
-    r = ota_http_check_interlocks(true, reason, sizeof(reason));
-    TEST_CHECK(r == OTA_INTERLOCK_REFUSED && strstr(reason, "temperature") != NULL,
-               "an invalid J7 sample still refuses (fails closed)");
-
-    s_fake_zone_thermo_mask = 1u;
-    s_fake_thermo_count = 0;
-    s_zone_raw_valid = false;
     s_io = saved_io;
 }
 
@@ -1753,6 +1747,23 @@ static bool sw_reset_authenticate(void)
 // this pass's original edit exactly) and this test rerun again to confirm
 // GREEN -- see this pass's report for the same red/green pair quoted
 // verbatim. The driver file itself carries no trace of the temporary edit.
+// Owner 2026-12-26: every caller of the interlock now requires every relay readable and off (no temperature rule), so a
+// handler test that wants the gate to PASS must give it a readable kiln_io with all relays off.
+static int s_gate_dummy_io;
+static kiln_io_t *s_gate_saved_io;
+static void test_gate_relays_off(void)
+{
+    s_gate_saved_io = s_io;
+    s_io = (kiln_io_t *)&s_gate_dummy_io;
+    s_fake_io_read_result = ESP_OK;
+    s_fake_io_relay_shadow = 0;
+}
+static void test_gate_relays_restore(void)
+{
+    s_io = s_gate_saved_io;
+    s_fake_io_read_result = ESP_FAIL;
+}
+
 static void test_sw_reset_refuses_during_firing(void)
 {
     TEST_SECTION("sw_reset_post_handler -- refuses while a firing (PROFILE_EXEC_RUNNING) is in progress");
@@ -1791,6 +1802,7 @@ static void test_sw_reset_refuses_while_pico_s9_latched(void)
     TEST_CHECK(!sw_reset_s9_refusal_needed(true, 0u), "no trip is NOT refused");
 
     sw_reset_authenticate();
+    test_gate_relays_off();
     static int dummy_link;
     SafetyLinkClass *saved = s_safety;
     s_safety = (SafetyLinkClass *)&dummy_link;
@@ -1807,6 +1819,7 @@ static void test_sw_reset_refuses_while_pico_s9_latched(void)
     g_stub_diag_fresh = false;
     g_stub_diag_reason = 0;
     s_safety = saved;
+    test_gate_relays_restore();
 }
 
 static void test_a1_pico_reason_mapping(void)
@@ -1896,6 +1909,7 @@ static void test_sw_reset_body_does_not_claim_trip_clearing(void)
 {
     TEST_SECTION("sw_reset_post_handler -- the accepted body denies clearing a trip and names the real clear path");
     sw_reset_authenticate();
+    test_gate_relays_off();
     g_stub_profile_state = PROFILE_EXEC_IDLE;
     s_last_err_code = 0;
     s_last_sendstr_body[0] = '\0';
@@ -1918,6 +1932,7 @@ static void test_sw_reset_body_does_not_claim_trip_clearing(void)
     TEST_CHECK(strstr(s_last_sendstr_body, "REQUIRED FOLLOW-UP") != NULL,
                "clearing the trip must be presented as a required follow-up before heating, not "
                "as optional background information");
+    test_gate_relays_restore();
 }
 
 // 2026-09-09 regression guard for the second confirmed defect in this route:
@@ -1937,6 +1952,7 @@ static void test_sw_reset_reports_task_creation_failure(void)
 {
     TEST_SECTION("sw_reset_post_handler -- a failed reboot-task creation is reported, and nothing is left half-reset");
     sw_reset_authenticate();
+    test_gate_relays_off();
     g_stub_profile_state = PROFILE_EXEC_IDLE;
     s_last_err_code = 0;
     s_last_sendstr_body[0] = '\0';
@@ -1953,6 +1969,7 @@ static void test_sw_reset_reports_task_creation_failure(void)
     TEST_CHECK(strstr(s_last_sendstr_body, "NEITHER processor was rebooted") != NULL,
                "the report must say neither processor rebooted -- the task is created before the "
                "safety processor is commanded precisely so that this is true");
+    test_gate_relays_restore();
 }
 
 // THE "does not touch configuration" property (task requirement 2): runs
@@ -2360,6 +2377,7 @@ static void test_factory_reset_http_reboot_task_failure_reboots_inline(void)
     TEST_SECTION("reset_post_handler -- reboot task failure after the erase answers 500 "
                  "\"storage erased, reboot failed -- power-cycle now\" and reboots inline");
     fake_kv_reset_all();
+    test_gate_relays_off();
     TEST_CHECK(hal_kv_init_partition("profiles_nvs") == HAL_OK, "setup: init profiles_nvs");
     TEST_CHECK(hal_kv_init_partition(NULL) == HAL_OK, "setup: init the default nvs partition");
     g_profiles_scope_cfg_delete_result = ESP_OK;
@@ -2394,6 +2412,7 @@ static void test_factory_reset_http_reboot_task_failure_reboots_inline(void)
     TEST_CHECK(g_hal_wdt_reboot_calls == 1, "the handler reboots inline once the reply is sent");
     TEST_CHECK(g_reset_in_flight_depth == 1, "the mark stays set until the reboot");
     g_reset_in_flight_depth = 0;
+    test_gate_relays_restore();
 }
 
 static void test_credential_survives_factory_reset_wifi_scope(void)
@@ -3775,7 +3794,7 @@ void run_test_ota_http(void)
     test_check_interlocks_ok_when_no_sweep();
     test_update_interlocks_ignore_temperature_refuse_relays();
     test_config_write_interlocks();
-    test_interlock_reads_a_j7_zone_through_the_j7_path();
+    test_live_hottest_for_ceiling();
 
     test_boot_guard_reset_authenticated_reports_success();
     test_boot_guard_reset_omits_persisted_count_when_unavailable();

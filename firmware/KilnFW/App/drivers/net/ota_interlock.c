@@ -1,6 +1,5 @@
 // ota_interlock.c -- see ota_interlock.h.
 #include "ota_interlock.h"
-#include "unit_pref.h"
 
 #include <stdarg.h>
 #include <stdio.h>
@@ -41,7 +40,7 @@ ota_interlock_result_t ota_interlock_check(const ota_interlock_snapshot_t *snap,
     // instead of reporting a dead end. With the acknowledgement it falls
     // through to every remaining check below -- an override of "the safety
     // processor is not answering" is not an override of "a profile is
-    // running" or "zone 2 is at 340 C", which stay hard refusals.
+    // running" or "a relay is energized", which stay hard refusals.
     if (!snap->safety_link_up && !snap->operator_ack_no_safety_processor) {
         set_reason(reason_out, reason_cap, "safety link is down");
         return OTA_INTERLOCK_REFUSED_NEEDS_ACK;
@@ -83,69 +82,14 @@ ota_interlock_result_t ota_interlock_check(const ota_interlock_snapshot_t *snap,
         }
     }
 
-    // 6b. Firmware update (owner decision 2026-11-27): every relay off, not
-    // only the zone-owned ones checked above. Replaces step 7 for this caller.
-    if (snap->firmware_update) {
-        if (snap->any_relay_energized) {
-            set_reason(reason_out, reason_cap, "a relay is energized or its state is unreadable");
-            return OTA_INTERLOCK_REFUSED;
-        }
-        return OTA_INTERLOCK_OK;
-    }
-
-    // 6c. Zone-config write / backup restore (owner decision 2026-11-27): every
-    // relay off, then the ceiling is judged on WORKING readings only. A zone
-    // whose thermocouple is faulted or stale is skipped so it can be remapped;
-    // with no working reading anywhere the write is refused.
-    if (snap->config_write) {
-        if (snap->any_relay_energized) {
-            set_reason(reason_out, reason_cap, "a relay is energized or its state is unreadable");
-            return OTA_INTERLOCK_REFUSED;
-        }
-        bool any_working = false;
-        for (uint8_t i = 0; i < zone_count; i++) {
-            if (!zones[i].active || !zones[i].actual_valid) {
-                continue;
-            }
-            any_working = true;
-            if (zones[i].actual_c >= snap->temp_ceiling_c) {
-                set_reason(reason_out, reason_cap, "zone %u is at %.0f %s", (unsigned)i,
-                            (double)unit_pref_convert(zones[i].actual_c, unit_pref_get(), UNIT_PREF_KIND_ABSOLUTE), unit_pref_suffix(unit_pref_get()));
-                return OTA_INTERLOCK_REFUSED;
-            }
-        }
-        if (snap->j7_valid) {
-            any_working = true;
-            if (snap->j7_c >= snap->temp_ceiling_c) {
-                set_reason(reason_out, reason_cap, "safety thermocouple is at %.0f %s",
-                            (double)unit_pref_convert(snap->j7_c, unit_pref_get(), UNIT_PREF_KIND_ABSOLUTE), unit_pref_suffix(unit_pref_get()));
-                return OTA_INTERLOCK_REFUSED;
-            }
-        }
-        if (!any_working) {
-            set_reason(reason_out, reason_cap, "no thermocouple reading is available");
-            return OTA_INTERLOCK_REFUSED;
-        }
-        return OTA_INTERLOCK_OK;
-    }
-
-    // 7. Per-zone: temperature ceiling. A zone whose reading isn't currently
-    // trustworthy is refused too, not skipped -- "no valid data -> the safe
-    // default", same rule this codebase applies to commanding heat.
-    for (uint8_t i = 0; i < zone_count; i++) {
-        if (!zones[i].active || zones[i].no_tc) {
-            continue;
-        }
-        if (!zones[i].actual_valid) {
-            set_reason(reason_out, reason_cap, "zone %u temperature is not available",
-                        (unsigned)i);
-            return OTA_INTERLOCK_REFUSED;
-        }
-        if (zones[i].actual_c >= snap->temp_ceiling_c) {
-            set_reason(reason_out, reason_cap, "zone %u is at %.0f %s", (unsigned)i,
-                            (double)unit_pref_convert(zones[i].actual_c, unit_pref_get(), UNIT_PREF_KIND_ABSOLUTE), unit_pref_suffix(unit_pref_get()));
-            return OTA_INTERLOCK_REFUSED;
-        }
+    // 6b. Every relay off, not only the zone-owned ones checked above, or the
+    // relay state unreadable (never assumed off). There is deliberately NO
+    // temperature rule (owner decisions 2026-11-27 for updates, 2026-12-26 for
+    // settings: "don't lock any settings while idle"): an idle kiln may be
+    // updated and reconfigured however hot it still is.
+    if (snap->any_relay_energized) {
+        set_reason(reason_out, reason_cap, "a relay is energized or its state is unreadable");
+        return OTA_INTERLOCK_REFUSED;
     }
 
     return OTA_INTERLOCK_OK;

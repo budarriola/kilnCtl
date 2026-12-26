@@ -1452,6 +1452,7 @@ bool autotune_begin_run_locked(uint8_t zone_index, char *err_msg, size_t err_cap
     /* Zones config generation before ANY config read below; re-checked under zones_cfg_lock()
      * after the heat claim is published (see the "zones config changed" late check). */
     const uint32_t gen_at_entry = zones_config_generation();
+    const uint32_t sz_sig_at_entry = autotune_sz_zone_sig(zone_index); /* HOTSAVE: before s_at.lock (the zones getters take their own lock) */
     if (!prestart_global_impl(zone_index, err_msg, err_cap)) {
         return false;
     }
@@ -1616,6 +1617,7 @@ bool autotune_begin_run_locked(uint8_t zone_index, char *err_msg, size_t err_cap
     }
 
     s_at.zone_index = zone_index;
+    s_at.sz_sig = sz_sig_at_entry;
     profile_executor_at_g3_phase_begin((uint8_t)(1u << zone_index), false); /* atrelayct: a fresh single-zone session starts with no CT latch and no drift window of an earlier run */
     s_at.trace_count = 0;
     s_at.az_trace_period_s = (uint16_t)AUTOTUNE_ENGINE_SAMPLE_PERIOD_S;

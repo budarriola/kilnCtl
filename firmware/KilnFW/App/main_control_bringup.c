@@ -33,6 +33,7 @@
 #include "autotune_engine.h"
 #include "relay_cycles.h"
 #include "safety_ceiling_sync.h"
+#include "ota_http.h" /* ota_http_live_hottest_for_ceiling() */
 #include "safety_link.h"
 #include "safety_cfg_store.h" /* onezone1a: safety_cfg_store_get_tc_placement() */
 #include "zones_config_json.h" /* INFO-9: J7 peer provider */
@@ -221,6 +222,8 @@ void main_control_bringup(main_boot_ctx_t *ctx)
      * captured Pico record -- see safety_ceiling_sync.h's doc comment on
      * this seam. */
     safety_ceiling_sync_set_expected_pico_fields_source(kiln_cfg_store_capture_expected_pico_fields);
+    /* Owner 2026-12-26: a max temperature saved below the live reading is refused as a bad value. */
+    safety_ceiling_sync_set_live_reading_source(ota_http_live_hottest_for_ceiling);
 
     /* review_autosave_rework_5bc9afb5_2026-09-15.md MEDIUM: see kiln_cfg_
      * store_set_swap_pending_source()'s doc comment (kiln_cfg_store.h). */

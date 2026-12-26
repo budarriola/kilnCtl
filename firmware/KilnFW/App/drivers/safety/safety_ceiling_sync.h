@@ -69,6 +69,31 @@ void safety_ceiling_sync_apply_lower(SafetyLinkClass *link, const float *new_max
                                       safety_ceiling_sync_result_t *out_result, char *reason_out,
                                       size_t reason_cap);
 
+/* Owner 2026-12-26 ("don't lock any settings while idle"): a max temperature SAVED BELOW what the kiln currently
+ * reads would lower the Pico ceiling under the live temperature (S1 trips after 3 readings and cannot be cleared
+ * until the kiln cools). That is refused as a bad VALUE, not as a locked setting.
+ *
+ * Source of the live reading, registered once at bring-up (main_control_bringup.c; NULL by default, so every host
+ * test that never registers one sees no refusal). fn returns true with *hot_c = the hottest VALID RAW reading among
+ * the thermocouples the Pico compares (the active zones' forwarded readings and its own J7); false when none is
+ * valid (missing, faulted or stale: never refuses). `text` (cap bytes) receives the ready-to-show refusal sentence
+ * in the owner's selected unit, e.g. "The kiln is at 883 F now. Set the maximum temperature above that, or save it
+ * after the kiln cools." */
+typedef bool (*safety_ceiling_live_reading_fn)(float *hot_c, char *text, size_t cap);
+void safety_ceiling_sync_set_live_reading_source(safety_ceiling_live_reading_fn fn);
+
+/* Zones save and backup import (dry run included): `new_max_temp_c[n]` is the proposed per-zone maximum. Compared
+ * with the ceiling the live zone config requires today (safety_ceiling_sync_required_ceiling_c(), else the Pico's
+ * cached ceiling). Returns true when the save may proceed; false = refuse, `reason_out` holds the sentence above.
+ * `link == NULL` (no safety processor: nothing would be lowered) never refuses. Never writes anything. */
+bool safety_ceiling_sync_check_lowered_vs_live(SafetyLinkClass *link, const float *new_max_temp_c, size_t n,
+                                                char *reason_out, size_t reason_cap);
+
+/* Same decision for a caller that already holds the ceiling it would install (kiln config apply: the slot's
+ * captured abs_max_temp_c) against the Pico's cached ceiling. */
+bool safety_ceiling_sync_check_target_vs_live(SafetyLinkClass *link, float new_target_c, char *reason_out,
+                                               size_t reason_cap);
+
 /* Reads the Pico's currently-cached abs_max_temp_c (safety_cfg_store.c's
  * live cache -- populated by GET_CONFIG_PAGE fetches, refreshed by every
  * safety_poll_task tick and by this file's own confirm-by-readback writes).

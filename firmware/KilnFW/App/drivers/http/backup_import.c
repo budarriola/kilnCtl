@@ -2893,6 +2893,29 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
         snprintf(err_msg, err_cap, "kiln_volume_l must be 0 (not entered) or from 1 to 5000 liters");
         return false;
     }
+    /* The per-zone max temperature this import would leave live: the backup's value where the entry touches temp
+     * limits, else the zone's current live value. Built BEFORE the dry-run return so a dry run refuses a ceiling the
+     * real import would refuse (owner 2026-12-26: a max temperature below what the kiln reads now is refused as a
+     * bad value; anything else about a hot kiln is not). */
+    float new_max_temp_c[MAX31856_CHANNEL_COUNT];
+    for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
+        float cur_max = 0.0f, cur_min = 0.0f;
+        zones_config_get_temp_limits(zi, &cur_max, &cur_min);
+        if (topo.apply && zi < topo.thermo) {
+            cur_max = zones_config_peek_slot_max_temp_c(zi); /* slot goes live with the topology */
+        }
+        new_max_temp_c[zi] = cur_max;
+    }
+    for (size_t i = 0; i < zone_candidate_count; i++) {
+        zone_candidate_t *zc = &zone_candidates[i];
+        if (zc->has_temp_limits && zc->index < MAX31856_CHANNEL_COUNT) {
+            new_max_temp_c[zc->index] = zc->max_temp_c;
+        }
+    }
+    if (!safety_ceiling_sync_check_lowered_vs_live(s_hw_safety, new_max_temp_c, MAX31856_CHANNEL_COUNT, err_msg,
+                                                   err_cap)) {
+        return false; /* err_msg holds the sentence; nothing has been written */
+    }
     if (parse_only) {
         return true; /* DEV_REVIEW_13 F8: every parse/validate refusal above happens before any write */
     }
@@ -2918,21 +2941,7 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
      * whole import uncommitted -- same "validate everything, then apply" discipline
      * this function already follows for its two candidate arrays. */
     {
-        float new_max_temp_c[MAX31856_CHANNEL_COUNT];
-        for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
-            float cur_max = 0.0f, cur_min = 0.0f;
-            zones_config_get_temp_limits(zi, &cur_max, &cur_min);
-            if (topo.apply && zi < topo.thermo) {
-                cur_max = zones_config_peek_slot_max_temp_c(zi); /* slot goes live with the topology */
-            }
-            new_max_temp_c[zi] = cur_max;
-        }
-        for (size_t i = 0; i < zone_candidate_count; i++) {
-            zone_candidate_t *zc = &zone_candidates[i];
-            if (zc->has_temp_limits && zc->index < MAX31856_CHANNEL_COUNT) {
-                new_max_temp_c[zc->index] = zc->max_temp_c;
-            }
-        }
+        /* new_max_temp_c: built above, before the dry-run return. */
         safety_ceiling_sync_result_t ceiling_result;
         char ceiling_reason[128];
         /* BX-01: the raise stages abs_max_temp_c and sends COMMIT_CONFIG; hold the shared writer guard (refuse
@@ -5296,7 +5305,7 @@ static BACKUP_IMPORT_NOINLINE bool backup_import_job_recheck_refused(httpd_req_t
         return true;
     }
     char reason[OTA_INTERLOCK_REASON_MAX];
-    ota_interlock_result_t gate = ota_http_check_config_write_interlocks(ack_no_safety, reason, sizeof(reason));
+    ota_interlock_result_t gate = ota_http_check_interlocks(ack_no_safety, reason, sizeof(reason));
     if (gate != OTA_INTERLOCK_OK) {
         ota_http_send_interlock_refusal(async_req, gate, reason);
         return true;
@@ -5599,15 +5608,12 @@ esp_err_t backup_import_post_handler(httpd_req_t *req)
      * opposite question (heat while OTA runs), so this endpoint reuses the ota_interlock predicate instead of a
      * second copy.
      *
-     * ZR-03 (owner 2026-11-27): the gate actually called is
-     * ota_http_check_config_write_interlocks(): no profile, every relay off,
-     * and no WORKING reading at or above the ceiling (zone or raw Pico J7;
-     * faulted zones are skipped). With no working reading at all it refuses
-     * ("no thermocouple reading is available"), so a board with no sensor
-     * cannot restore; that is the owner's rule. The no-safety-processor ack
+     * ota_http_check_interlocks() (owner 2026-12-26: no settings lock while idle): no profile,
+     * autotune, sweep, calibration or update, and every relay off. There is NO temperature rule, so a hot or
+     * sensorless kiln can still restore. The no-safety-processor ack
      * (X-Ota-Ack-No-Safety) is passed through for the link-down case only. */
     char reason[OTA_INTERLOCK_REASON_MAX];
-    ota_interlock_result_t gate = ota_http_check_config_write_interlocks(ota_http_req_ack_no_safety(req), reason,
+    ota_interlock_result_t gate = ota_http_check_interlocks(ota_http_req_ack_no_safety(req), reason,
                                                             sizeof(reason));
     if (gate != OTA_INTERLOCK_OK) {
         return backup_import_refusal_finish(req, ota_http_send_interlock_refusal(req, gate, reason));

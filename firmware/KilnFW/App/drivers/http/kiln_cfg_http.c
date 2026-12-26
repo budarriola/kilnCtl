@@ -403,7 +403,7 @@ static esp_err_t apply_post_handler(httpd_req_t *req)
      * nothing over the safety link. So "the safety link is down" is
      * overridable here with the operator's per-request acknowledgement (see
      * ota_interlock.h's OTA_INTERLOCK_REFUSED_NEEDS_ACK), while a running
-     * firing or a hot zone still refuses outright. kiln_cfg_store_apply()'s
+     * firing or a relay that is on still refuses outright (no temperature rule). kiln_cfg_store_apply()'s
      * own internal backstop is passed the same answer, below. */
     char reason[OTA_INTERLOCK_REASON_MAX];
     reason[0] = '\0';

@@ -582,13 +582,6 @@ ota_interlock_result_t ota_http_check_interlocks(bool ack_no_safety_processor, c
     return g_stub_ota_interlock_result;
 }
 
-// Zone-config write / backup restore gate (owner 2026-11-27): same stub behaviour as the general gate.
-ota_interlock_result_t ota_http_check_config_write_interlocks(bool ack_no_safety_processor, char *reason_out,
-                                                              size_t reason_cap)
-{
-    return ota_http_check_interlocks(ack_no_safety_processor, reason_out, reason_cap);
-}
-
 // The other two ota_http.h symbols backup_http.c's handler now references.
 // ota_http_req_ack_no_safety() is reachable now that Task 1c drives the real
 // handler directly -- controllable via the global below (default false,
@@ -1116,6 +1109,24 @@ bool zones_config_get_temp_limits(uint8_t zone_index, float *out_max_temp_c, flo
  * every pre-existing test in this file's assumption that importing a
  * backup's zone tuning always succeeds once validated. */
 SafetyLinkClass *s_hw_safety = NULL;
+
+/* Owner 2026-12-26: the real check lives in safety_ceiling_sync.c (host-tested in test_zones_http.c and
+ * test_safety_ceiling_policy.c). Here a test sets g_stub_ceiling_lowered_refuse to model "the value would lower the
+ * ceiling below the live reading": the import (dry run included) must then refuse with the stub's sentence. */
+bool g_stub_ceiling_lowered_refuse = false;
+int g_stub_ceiling_check_calls = 0;
+bool safety_ceiling_sync_check_lowered_vs_live(SafetyLinkClass *link, const float *new_max_temp_c, size_t n,
+                                                char *reason_out, size_t reason_cap)
+{
+    (void)link;
+    (void)new_max_temp_c;
+    (void)n;
+    g_stub_ceiling_check_calls++;
+    if (reason_out && reason_cap > 0) {
+        snprintf(reason_out, reason_cap, "%s", g_stub_ceiling_lowered_refuse ? "The kiln is at 883 F now. Set the maximum temperature above that, or save it after the kiln cools." : "");
+    }
+    return !g_stub_ceiling_lowered_refuse;
+}
 
 bool safety_ceiling_sync_guard_raise(SafetyLinkClass *link, const float *new_max_temp_c, size_t n,
                                       safety_ceiling_sync_result_t *out_result, char *reason_out,
@@ -5723,6 +5734,39 @@ static void test_backup_import_success_tracks_pico_ceiling_down_to_new_max(void)
               "apply_lower() was handed the NEW live zone 0 max (1000), not the old 1200");
 }
 
+static void test_backup_import_refuses_max_temp_below_live_reading(void)
+{
+    TEST_SECTION("backup_import_apply -- a ceiling below the live reading is refused, dry run included, nothing written (HOTSAVE)");
+    reset_stub_state();
+    TEST_CHECK(zones_config_set_temp_limits(0, 1200.0f, 0.0f), "seed zone 0 max 1200 C");
+    const char *body =
+        "{\"kind\":\"kilnctl_backup\",\"version\":3,\"profiles\":[],"
+        "\"zones\":[{\"index\":0,\"pid_kp\":1,\"pid_ki\":0,\"pid_kd\":0,\"max_temp_c\":1000,\"min_temp_c\":0}]}";
+    char err[160];
+    float cur_max = 0.0f, cur_min = 0.0f;
+
+    g_stub_ceiling_lowered_refuse = true;
+    g_stub_ceiling_check_calls = 0;
+    bool ok = test_backup_import_apply(body, err, sizeof(err));
+    TEST_CHECK(!ok, "the real import is refused");
+    TEST_CHECK(strstr(err, "The kiln is at 883 F now.") != NULL, "the refusal carries the plain sentence");
+    TEST_CHECK(g_settings_source_save_calls == 0, "nothing was saved");
+    zones_config_get_temp_limits(0, &cur_max, &cur_min);
+    TEST_CHECK(cur_max == 1200.0f, "zone 0 max is unchanged");
+    TEST_CHECK(g_apply_lower_calls == 0, "the Pico ceiling was not lowered");
+
+    memset(&s_test_backup_plan, 0, sizeof(s_test_backup_plan));
+    bool partial = false;
+    err[0] = '\0';
+    ok = backup_import_apply(body, KILN_CFG_RESTORE_MERGE, true, -1, true, &s_test_backup_plan, &partial, err, sizeof(err));
+    TEST_CHECK(!ok && strstr(err, "The kiln is at 883 F now.") != NULL, "the DRY RUN refuses the same value");
+
+    g_stub_ceiling_lowered_refuse = false;
+    ok = test_backup_import_apply(body, err, sizeof(err));
+    TEST_CHECK(ok, "control: with the check passing, the same import saves");
+    g_stub_ceiling_lowered_refuse = false;
+}
+
 static void test_backup_import_rollback_tracks_pico_ceiling_back_to_restored_max(void)
 {
     TEST_SECTION("backup_import_apply -- a mid-batch failure AFTER guard_raise() raised the Pico "
@@ -10212,6 +10256,7 @@ void run_test_backup_import(void)
     test_backup_import_refuses_zone_relay_claimed_by_aux();
     test_backup_import_save_failure_still_applies_tc_types();
     test_backup_import_success_tracks_pico_ceiling_down_to_new_max();
+    test_backup_import_refuses_max_temp_below_live_reading();
     test_backup_import_rollback_tracks_pico_ceiling_back_to_restored_max();
 
     test_export_heater_cfg_is_the_clamped_value();

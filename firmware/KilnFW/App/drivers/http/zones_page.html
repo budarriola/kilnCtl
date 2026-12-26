@@ -346,9 +346,8 @@ of guessing.</p>
 3-zone board can run as 1, 2 or 3 zones, never zone 0 + zone 2 with zone 1
 skipped); this is the SAME setting as "Zones" above, just
 click-to-toggle. Disabling a zone here also drives its relay(s) off. A save
-is refused if a firing is running or if any zone about to be disabled is
-still hot or has a relay commanded on -- turn the heat off and let it cool
-first.</label>
+is refused while a firing, autotune or sweep is running or a relay is on; how
+hot the kiln still is does not matter.</label>
 <div id="zoneEnableToggles"></div>
 <div id="kilnSizeBox"></div>
 <!-- Any of the 4 hardware relays can serve any zone (owner 2026-11-29); the count is no longer a setting. -->
@@ -2674,8 +2673,8 @@ function renderRelayNames() {
  * count-1 as the only valid zone range, already preserve a disabled zone's
  * stored config rather than deleting it, and POST /api/zones is already
  * refused by ota_http_check_interlocks() whenever a firing is running OR
- * any zone -- including one this save would disable -- is still hot or has
- * a relay commanded on, which is what guarantees a disabled zone's relay is
+ * any relay is commanded on (temperature is not judged, owner 2026-12-26),
+ * which is what guarantees a disabled zone's relay is
  * already off before this toggle can take effect). No new persisted field,
  * no version bump: this function only ever reads/writes the existing
  * thermoCount input and calls the existing renderZones(), so it cannot

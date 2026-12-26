@@ -13,6 +13,7 @@
 #include "test_common.h"
 #include "safety_ceiling_policy.h"
 
+#include <math.h>
 #include <string.h>
 
 typedef struct {
@@ -215,6 +216,35 @@ static void test_zero_ceiling_zone_excluded_from_maximum(void)
 //    class directly.
 // ---------------------------------------------------------------------
 
+// Owner 2026-12-26 (HOTSAVE): a max temperature below the live reading is refused as a bad VALUE.
+static void test_lowered_below_live_value_rule(void)
+{
+    TEST_SECTION("lowered_below_live -- refuse only a LOWERED ceiling that is under the live reading + 10 C");
+    // old 1000, new 900, kiln at 895: 900 < 905 -> refuse
+    TEST_CHECK(safety_ceiling_policy_lowered_below_live(1000.0f, true, 900.0f, true, 895.0f),
+               "lowered to 900 while the kiln reads 895 refuses (inside the 10 C margin)");
+    TEST_CHECK(safety_ceiling_policy_lowered_below_live(1000.0f, true, 900.0f, true, 950.0f),
+               "lowered to 900 while the kiln reads 950 refuses (already above)");
+    TEST_CHECK(!safety_ceiling_policy_lowered_below_live(1000.0f, true, 900.0f, true, 889.0f),
+               "lowered to 900 while the kiln reads 889 saves (900 >= 899)");
+    TEST_CHECK(!safety_ceiling_policy_lowered_below_live(1000.0f, true, 900.0f, true, 890.0f),
+               "exactly hot + 10 saves (not strictly below)");
+    // unchanged or raised always saves, however hot
+    TEST_CHECK(!safety_ceiling_policy_lowered_below_live(1000.0f, true, 1000.0f, true, 1200.0f),
+               "an UNCHANGED ceiling always saves");
+    TEST_CHECK(!safety_ceiling_policy_lowered_below_live(1000.0f, true, 1100.0f, true, 1200.0f),
+               "a RAISED ceiling always saves");
+    // a missing/faulted/stale reading never refuses; neither does an unknown old ceiling or a zero target
+    TEST_CHECK(!safety_ceiling_policy_lowered_below_live(1000.0f, true, 900.0f, false, 950.0f),
+               "no valid reading never refuses");
+    TEST_CHECK(!safety_ceiling_policy_lowered_below_live(1000.0f, true, 900.0f, true, (float)NAN),
+               "a NaN reading never refuses");
+    TEST_CHECK(!safety_ceiling_policy_lowered_below_live(1000.0f, false, 900.0f, true, 950.0f),
+               "an unknown old ceiling never refuses");
+    TEST_CHECK(!safety_ceiling_policy_lowered_below_live(1000.0f, true, 0.0f, true, 950.0f),
+               "a zero target (no ceiling opinion) never refuses");
+}
+
 static void test_reconcile_backoff_starts_open(void)
 {
     safety_ceiling_reconcile_backoff_t state = { 0 };
@@ -383,6 +413,7 @@ void run_test_safety_ceiling_policy(void)
     test_lower_is_esp_first_pico_best_effort_after();
     test_failed_pico_raise_blocks_and_leaves_esp_unchanged();
     test_zero_ceiling_zone_excluded_from_maximum();
+    test_lowered_below_live_value_rule();
     test_reconcile_backoff_starts_open();
     test_reconcile_backoff_after_armed_refusal_is_the_long_backoff();
     test_reconcile_backoff_armed_is_fixed_not_jittered();
