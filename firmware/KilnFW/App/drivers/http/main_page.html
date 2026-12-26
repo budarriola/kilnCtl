@@ -68,6 +68,7 @@
      wraps, so every other card keeps its single-row layout. */
   .card.hw { flex-wrap: wrap; }
   .hw-bar { flex: 1 0 100%; min-width: 0; margin-top: 0.4em; }
+  .pid-btn { min-height: 44px; min-width: 44px; padding: 0 0.6em; margin-left: 0.4em; font-size: 0.8em; vertical-align: middle; }
   .hw-label { font-size: 0.8em; color: var(--muted); }
   .hw-track { height: 4px; border-radius: 2px; background: var(--border); overflow: hidden; margin-top: 0.2em; }
   .hw-fill { height: 100%; background: var(--ok); }
@@ -859,63 +860,6 @@ function renderCurrentCard(data, zones) {
 }
 
 // ---------------------------------------------------------------------------
-// Press-and-hold gesture (2026-09-01, owner: "allow the user to hold a zone
-// on the dashboard... create a popup that allows them to adjust the pid
-// parameters"). Pointer Events (not separate touch/mouse handlers) so one
-// implementation covers mouse, touch AND pen -- this board drives a local
-// LCD and the dashboard is used from a phone, both need to work. ~550ms
-// hold (typical long-press duration, short enough not to feel broken, long
-// enough that a scroll/swipe never accidentally triggers it) and a 10px
-// move-cancel threshold -- moving the pointer that far means the gesture is
-// a drag/scroll, not a hold. Suppresses the click event that would
-// otherwise follow a successful long-press (so it can never ALSO fire some
-// future click handler on the same row), while leaving an ordinary short
-// tap/click completely untouched -- fired=false there just clears the
-// timer, exactly what happened before this function existed.
-var LONGPRESS_MS = 550;
-var LONGPRESS_MOVE_THRESHOLD_PX = 10;
-function attachLongPress(el, onLongPress) {
-  var timer = null, startX = 0, startY = 0, fired = false;
-  function clear() { if (timer) { clearTimeout(timer); timer = null; } }
-  function onDown(e) {
-    if (e.button !== 0) return; // primary mouse button / touch / pen only
-    fired = false;
-    startX = e.clientX; startY = e.clientY;
-    clear();
-    timer = setTimeout(function () {
-      timer = null;
-      fired = true;
-      onLongPress(e);
-    }, LONGPRESS_MS);
-  }
-  function onMove(e) {
-    if (!timer) return;
-    var dx = e.clientX - startX, dy = e.clientY - startY;
-    if (Math.sqrt(dx * dx + dy * dy) > LONGPRESS_MOVE_THRESHOLD_PX) clear();
-  }
-  function onUp() {
-    clear();
-    if (fired) {
-      el.addEventListener('click', function suppress(ce) {
-        ce.stopPropagation(); ce.preventDefault();
-      }, { capture: true, once: true });
-    }
-  }
-  el.addEventListener('pointerdown', onDown);
-  el.addEventListener('pointermove', onMove);
-  el.addEventListener('pointerup', onUp);
-  el.addEventListener('pointercancel', clear);
-  el.addEventListener('pointerleave', clear);
-  // Reduces the native double-tap-zoom/scroll interference on touch, and
-  // suppresses text selection / iOS's own long-press callout menu, which
-  // would otherwise fight this gesture for the same hold.
-  el.style.touchAction = 'manipulation';
-  el.style.webkitUserSelect = 'none';
-  el.style.userSelect = 'none';
-  el.style.webkitTouchCallout = 'none';
-}
-
-// ---------------------------------------------------------------------------
 // PID edit popup.
 //
 // 2026-09-01 second follow-up: firmware commit 9d7dbc8 added a dedicated
@@ -951,85 +895,75 @@ function closePidPopup() {
   document.getElementById('pidPopupOverlay').setAttribute('hidden', '');
 }
 
-// Live actual/error/duty refresh while the popup is open -- called from
-// poll()'s existing 2s tick (reusing that cadence rather than a second
-// timer), so "what are you about to affect" stays current for as long as
-// the operator is deciding. actual_c comes from lastChannelsData (already
-// fetched every tick); target/error need a RUNNING or PAUSED firing that
-// includes this zone -- otherwise there is no setpoint to compare against
-// and the popup says so rather than inventing a zero error. Also drives
-// the bumpless-hazard warning (see renderPidPopup) -- both read the same
-// zst.actual_valid, so the warning and the live line can never disagree
-// about whether the reading is currently good.
+// Where a zone's temperature comes from, the same source its dashboard card uses: a zone on a MAX31856 channel reads that channel
+// (the lowest bit of thermo_mask, NOT the zone index); a zone on the Pico's J7 thermocouple (thermo_mask 8) has no channel row and reads
+// its /api/profile_exec per-zone value while a run owns it, else safety_temp_c. Returns a display string, or 'no reading'.
+function pidPopupActualText(zi, st) {
+  var z = zonesCache && zonesCache.zones && zonesCache.zones[zi];
+  var mask = z ? Number(z.thermo_mask) || 0 : 0;
+  if (mask === 8) {
+    var zj = (st && isFiringActive(st.state)) ? (st.zones || []).filter(function (q) { return q.zone === zi; })[0] : null;
+    if (zj && zj.actual_valid !== undefined) return zj.actual_valid ? window.kcUnit.fmt(zj.actual_c - zoneLagC(zj)) : 'no reading';
+    var sc = lastChannelsData && lastChannelsData.safety_temp_c;
+    return (sc === null || sc === undefined) ? 'no reading' : window.kcUnit.fmt(sc);
+  }
+  var chIdx = -1;
+  for (var b = 0; b < 3; b++) { if (mask & (1 << b)) { chIdx = b; break; } }
+  var ch = chIdx >= 0 && lastChannelsData && lastChannelsData.channels &&
+    lastChannelsData.channels.filter(function (c) { return c.channel === chIdx; })[0];
+  return (ch && ch.valid && !ch.spi_failed) ? window.kcUnit.fmt(ch.temp_c) : 'no reading';
+}
+
+// A firing is running or paused, or an autotune is. POST /api/zones/pid refuses (409) in every one of those states, so Apply is
+// disabled then. (/api/profile_exec lists only the zones a run drives and has no per-zone "active" flag: whether this zone is in the
+// run is read from the run's zone_mask.)
+function pidPopupRunActive() {
+  var st = lastExecStatus;
+  var exec = !!(st && isFiringActive(st.state));
+  var at = !!(lastAutotuneStatus && isAutotuneActive(lastAutotuneStatus.state));
+  return exec || at;
+}
+function pidPopupZoneInRun(zi) {
+  var st = lastExecStatus;
+  return !!(st && isFiringActive(st.state) && ((Number(st.zone_mask) || 0) & (1 << zi)));
+}
+
+// Live actual/error/duty refresh while the popup is open -- called from poll()'s existing 2s tick, so "what are you about to affect"
+// stays current while the operator decides. target/error need a RUNNING or PAUSED run whose zone_mask includes this zone.
 function refreshPidPopupLive() {
   if (pidPopupZone === null) return;
   var elLive = document.getElementById('pidPopupLive');
   if (!elLive) return;
-  var ch = lastChannelsData && lastChannelsData.channels &&
-    lastChannelsData.channels.filter(function (c) { return c.channel === pidPopupZone; })[0];
-  var actualTxt = (ch && ch.valid && !ch.spi_failed) ? window.kcUnit.fmt(ch.temp_c) : 'no reading';
   var st = lastExecStatus;
+  var actualTxt = pidPopupActualText(pidPopupZone, st);
   var zst = st && (st.zones || []).filter(function (z) { return z.zone === pidPopupZone; })[0];
-  var errTxt = 'no active firing on this zone -- nothing to compare against';
-  if (zst && zst.active && zst.actual_valid && (st.state === 'running' || st.state === 'paused')) {
+  var errTxt = 'no firing running on this zone -- nothing to compare against';
+  if (pidPopupZoneInRun(pidPopupZone) && zst && zst.actual_valid) {
     errTxt = 'target ' + window.kcUnit.fmt(st.target_c) + ', Controller error ' + fmtDeltaC(zst.actual_c - st.target_c) +
       (zst.duty !== undefined ? ', duty ' + zst.duty.toFixed(3) : '');
   }
   elLive.innerHTML = 'Actual: <b class="kc-live-value">' + actualTxt + '</b><br>' + errTxt;
-  updatePidPopupBumplessWarning();
+  updatePidPopupApplyState();
 }
 
-// window.kcUnit.fmt()'s +32 Fahrenheit offset is wrong for a delta (target
-// error, here) same as everywhere else on this page -- see the earlier
-// firing-stats pass's own comment on this exact hazard. Kept local since
-// that block was removed from this file (moved to zones_page.html) but this
-// popup still needs a delta formatter of its own.
+// window.kcUnit.fmt()'s +32 Fahrenheit offset is wrong for a delta (target error, here) -- same as everywhere else on this page.
 function fmtDeltaC(c) {
   if (c === null || c === undefined || isNaN(c)) return 'n/a';
   var v = window.kcUnit.get() === 'f' ? c * 9 / 5 : c;
   return (v >= 0 ? '+' : '') + v.toFixed(1) + ' ' + window.kcUnit.label();
 }
 
-// Bumpless-transfer hazard (owner report, from the firmware agent):
-// profile_executor.c's reload_config_if_changed() re-seeds the PID
-// integral via seed_bumpless_with_ff() when it notices a gain change mid-
-// firing, so the commanded duty does not step -- but ONLY when the zone's
-// actual_valid is true at that moment; otherwise it takes a COLD
-// pid_reset() branch instead and the duty CAN step. True only while:
-//   - a firing is RUNNING or PAUSED (no firing = no duty to step at all,
-//     reload_config_if_changed() only re-seeds zones the run is actively
-//     driving), AND
-//   - this zone is one of that run's active zones, AND
-//   - its actual_valid currently reads false.
-// Deliberately NOT shown unconditionally -- "a warning that is always
-// present is a warning nobody reads" -- so the vast majority of edits
-// (reading valid, or no firing running at all) show nothing here.
-function pidPopupBumplessHazard() {
-  var st = lastExecStatus;
-  if (!st || (st.state !== 'running' && st.state !== 'paused')) return false;
-  var zst = (st.zones || []).filter(function (z) { return z.zone === pidPopupZone; })[0];
-  return !!(zst && zst.active && !zst.actual_valid);
-}
-
-// Judgment call (owner: "consider whether Apply should be blocked in that
-// state, use your judgment and say what you chose"): NOT a hard block --
-// a momentary sensor fault the operator already knows about and is
-// correcting gains ahead of, say, is a legitimate reason to proceed. But
-// also not silent: while the hazard holds, an explicit acknowledgement
-// checkbox gates Apply, the same "acknowledge, don't silently allow"
-// pattern zones_page.html's own unsettled-autotune-result Accept flow
-// already uses for a different, but similarly-shaped, "the fit/reading
-// isn't fully trustworthy right now" situation.
-function updatePidPopupBumplessWarning() {
-  var warnEl = document.getElementById('pidPopupBumplessWarn');
-  var ackBox = document.getElementById('pidPopupBumplessAck');
+// Apply is disabled while a run is active or paused (the board refuses the write then), with the reason shown. There is no bumpless-
+// transfer hazard warning any more: it described editing gains DURING a firing, which can no longer happen.
+function updatePidPopupApplyState() {
   var applyBtn = document.getElementById('pidPopupApplyBtn');
-  if (!warnEl || !applyBtn) return;
-  var hazard = pidPopupBumplessHazard();
-  warnEl.style.display = hazard ? '' : 'none';
-  if (!hazard && ackBox) ackBox.checked = false;
-  applyBtn.disabled = hazard && (!ackBox || !ackBox.checked);
+  var noteEl = document.getElementById('pidPopupRunNote');
+  if (!applyBtn) return;
+  var run = pidPopupRunActive();
+  if (!pidPopupApplying) applyBtn.disabled = run;
+  if (noteEl) noteEl.style.display = run ? '' : 'none';
 }
+var pidPopupApplying = false;
 
 // L6: a logged-out viewer (only the public body loaded) goes straight to the login prompt the other controls use, never to the PID popup.
 function openPidPopupOrLogin(zoneIndex) {
@@ -1046,10 +980,8 @@ function openPidPopup(zoneIndex) {
   var box = document.getElementById('pidPopupBox');
   box.innerHTML = '<h3>' + zoneName(zoneIndex) + ' -- PID</h3><p>Loading current config&hellip;</p>';
   overlay.removeAttribute('hidden');
-  // __kcUserAction: a long-press fires from a timer, outside any gesture
-  // dispatch, so without it app.js treats this read as a background poll and
-  // refuses it quietly on the dashboard instead of asking the operator to
-  // sign in (2026-09-24 second review).
+  // __kcUserAction: marks this read as user-initiated, so app.js asks the operator to sign in instead of refusing it quietly as a
+  // background poll.
   fetch('/api/zones', { __kcUserAction: true }).then(function (r) { return r.json(); }).then(function (cfg) {
     if (pidPopupZone !== zoneIndex) return; // closed/reopened on a different zone while this was in flight
     renderPidPopup(cfg.zones[zoneIndex]);
@@ -1080,15 +1012,11 @@ function renderPidPopup(z) {
   box.innerHTML =
     '<h3>' + zoneName(pidPopupZone) + ' -- PID parameters</h3>' +
     '<div id="pidPopupLive"></div>' +
-    '<p class="warn">Changes take effect immediately -- including on a running firing -- with no ' +
-    'confirmation beyond clicking Apply below. This is meant for small nudges to gains that are already ' +
+    '<p class="warn">Changes are saved as soon as you click Apply, with no further confirmation. They can only be made while no ' +
+    'firing or autotune is running or paused. This is meant for small nudges to gains that are already ' +
     'close, not for rescuing a badly-behaved kiln -- if the zone is far off, prefer re-running autotune.</p>' +
-    '<p class="warn" id="pidPopupBumplessWarn" style="display:none">This zone’s reading is currently ' +
-    'INVALID while its firing is active -- the controller only re-seeds the control integral bumplessly ' +
-    'when the reading is valid at the moment the new gains are noticed; with an invalid reading right now it ' +
-    'falls back to a cold reset instead, and the commanded duty CAN step. ' +
-    '<label style="display:inline;font-weight:normal"><input type="checkbox" id="pidPopupBumplessAck"> ' +
-    'I understand this may cause a duty step</label></p>' +
+    '<p class="warn" id="pidPopupRunNote" style="display:none">A firing or autotune is running or paused, so these values cannot be ' +
+    'changed now. They can be changed after the run.</p>' +
     proposedHtml +
     '<label>Kp (current ' + window.kcEscapeHtml(String(z.pid_kp)) + ')<input type="number" id="pidPopupKp" value="' + window.kcEscapeHtml(String(z.pid_kp)) +
       '" step="any" min="0"></label>' +
@@ -1107,8 +1035,6 @@ function renderPidPopup(z) {
       document.getElementById('pidPopupKd').value = at.proposed_kd;
     });
   }
-  var ackBox = document.getElementById('pidPopupBumplessAck');
-  if (ackBox) ackBox.addEventListener('change', updatePidPopupBumplessWarning);
   refreshPidPopupLive();
 }
 
@@ -1132,6 +1058,7 @@ function applyPidPopup() {
   var kdR = validatePidValue(document.getElementById('pidPopupKd').value, 'Kd');
   var firstError = kpR.error || kiR.error || kdR.error;
   if (firstError) { msgEl.textContent = firstError; return; }
+  if (pidPopupRunActive()) { msgEl.textContent = 'A firing or autotune is running: the values can be changed after the run.'; return; }
   var zi = pidPopupZone;
   // POST /api/zones/pid (zones_http_pid.c's zones_pid_post_handler()) --
   // application/x-www-form-urlencoded, exactly zone/kp/ki/kd, nothing else
@@ -1140,6 +1067,7 @@ function applyPidPopup() {
   // active -- the carve-out this comment used to describe was revoked.
   var body = 'zone=' + zi + '&kp=' + kpR.value + '&ki=' + kiR.value + '&kd=' + kdR.value;
   var applyBtn = document.getElementById('pidPopupApplyBtn');
+  pidPopupApplying = true;
   applyBtn.disabled = true;
   msgEl.textContent = 'Applying…';
   fetch('/api/zones/pid', {
@@ -1169,8 +1097,8 @@ function applyPidPopup() {
       document.getElementById('pidPopupKp').value = stored.pid_kp;
       document.getElementById('pidPopupKi').value = stored.pid_ki;
       document.getElementById('pidPopupKd').value = stored.pid_kd;
-      applyBtn.disabled = false;
-      updatePidPopupBumplessWarning();
+      pidPopupApplying = false;
+      updatePidPopupApplyState();
     });
   }).catch(function (e) {
     // zones_pid_post_handler() sends 400 (bad zone/kp/ki/kd, plain text),
@@ -1179,7 +1107,8 @@ function applyPidPopup() {
     // comment), or a 500 JSON {"ok":false,"error":...} on an nvs_save()
     // failure -- all three land here and are shown verbatim rather than a
     // generic "failed".
-    applyBtn.disabled = false;
+    pidPopupApplying = false;
+    updatePidPopupApplyState();
     // Quiet note, not an error -- but never leave "Applying..." standing.
     if (window.kcIsAuthCancelled && window.kcIsAuthCancelled(e)) {
       msgEl.textContent = 'Sign-in cancelled -- not applied.';
@@ -1187,6 +1116,13 @@ function applyPidPopup() {
     }
     msgEl.textContent = 'Not applied: ' + e.message;
   });
+}
+
+// Visible "PID" button on a zone card (replaces the hidden long press); only a channel that IS a zone has a PID to edit. The cards are rebuilt
+// every poll tick, so one delegated click listener on #channels (bottom of the script) opens the popup from data-zone.
+function pidButtonHtml(zi) {
+  if (zi === null || zi === undefined) return '';
+  return ' <button type="button" class="pid-btn" data-zone="' + zi + '" aria-label="Edit PID of ' + zoneName(zi) + '">PID</button>';
 }
 
 // Per-zone load tags shared by the channel rows and the J7 zone rows: this tick's duty (st.zones only
@@ -1274,7 +1210,7 @@ function j7ZoneRows(data, st) {
     }
     div.style.borderLeft = '4px solid ' + zoneTileColor(zi, zi);
     div.innerHTML = '<span><span class="ch-swatch" style="background:' + zoneTileColor(zi, zi) + '"></span>' +
-      '<span title="J7 (Pico safety thermocouple)">' + zoneName(zi) + '</span>' + tcHeldTag(st, zi) + '</span><span class="temp">' + t +
+      '<span title="J7 (Pico safety thermocouple)">' + zoneName(zi) + '</span>' + tcHeldTag(st, zi) + pidButtonHtml(zi) + '</span><span class="temp">' + t +
       zoneLoadTagsHtml(data, st, zi) + relayStatusHtml(3, data.relays) + '</span>';
     var hwHtml = zoneHeatworkHtml(st, zi);
     if (hwHtml) { div.className = 'card hw'; div.innerHTML += hwHtml; }
@@ -1377,18 +1313,9 @@ function renderChannels(data, st) {
       : '<span title="Channel ' + ch.channel + '">' + zoneName(zi) + '</span>';
     div.style.borderLeft = '4px solid ' + zoneTileColor(zi, ch.channel);
     div.innerHTML = '<span><span class="ch-swatch" style="background:' + zoneTileColor(zi, ch.channel) + '"></span>' +
-      label + tcHeldTag(st, zi) + '</span><span class="temp">' + detail + '</span>';
+      label + tcHeldTag(st, zi) + pidButtonHtml(zi) + '</span><span class="temp">' + detail + '</span>';
     var hwHtml = zoneHeatworkHtml(st, zi);
     if (hwHtml) { div.className = 'card hw'; div.innerHTML += hwHtml; }
-    // Press-and-hold opens the PID popup -- only for a channel that IS a
-    // zone (an unassigned channel has no PID to edit). Re-attached every
-    // poll tick since renderChannels() rebuilds these <div>s from scratch
-    // each time (el.innerHTML = '' above) -- cheap, and matches every other
-    // per-card listener already re-attached the same way elsewhere on this
-    // page (see e.g. the profile picker's own per-tick rebuild).
-    if (zi !== null) {
-      attachLongPress(div, function () { openPidPopupOrLogin(zi); });
-    }
     chRows.push({ zi: zi, div: div });
   });
   zoneOrderedRows(chRows, j7ZoneRows(data, st)).forEach(function (r) { el.appendChild(r); });
@@ -6030,8 +5957,7 @@ function pollAutotune() {
 // RELAY_LIFE_BUDGET.md: shown PERSISTENTLY (never auto-hides
 // itself back below the operator's attention once a tier is active) as long
 // as relay_life_tier is warn/error. This is deliberate and DOES contradict
-// this file's own pidPopupBumplessHazard() comment a few thousand lines up
-// ("a warning that is always present is a warning nobody reads") -- that
+// the "a warning that is always present is a warning nobody reads" rule -- that
 // rule is right for a momentary, self-clearing condition an operator can
 // act on and dismiss; relay contact wear only ever increases within a
 // firing, so hiding it again before the underlying relay is replaced would
@@ -6389,6 +6315,10 @@ window.addEventListener('kc-admin-role', function () { pollAutotune(); rcPollSwe
 setInterval(function () { if (!rcFastTimer) pollAutotune(); }, 10000); // matches AUTOTUNE_ENGINE_SAMPLE_PERIOD_S -- the trace can't move faster than that
 // WEBAT: while logged out, refresh the public view (names, aux relays, autotune notice) on the same 10 s beat; a signed-in session reads the admin bodies instead.
 setInterval(function () { if (window.kcSessionRole === 'none') loadPublicView(); }, 10000);
+document.getElementById('channels').addEventListener('click', function (e) {
+  var b = e.target && e.target.closest ? e.target.closest('.pid-btn') : null;
+  if (b) openPidPopupOrLogin(Number(b.getAttribute('data-zone')));
+});
 document.getElementById('runAbortBtn').addEventListener('click', runCardAbort);
 document.getElementById('runAcceptBtn').addEventListener('click', runCardAccept);
 document.getElementById('runDiscardBtn').addEventListener('click', runCardDiscard);

@@ -1298,7 +1298,7 @@
   //   - a modal is already open (the request just joins that login); or
   //   - the caller passed `__kcUserAction: true` in init: a read the
   //     operator's own action issues outside the gesture's synchronous
-  //     dispatch (the dashboard's long-press PID popup fires from a
+  //     dispatch (a PID popup opened from a timer would fire from a
   //     setTimeout, so no click/keydown is on the stack when it fetches).
   // Every other refusal rejects quietly with AuthCancelled (prompted:
   // false), so the page's own kcIsAuthCancelled() check keeps it silent.

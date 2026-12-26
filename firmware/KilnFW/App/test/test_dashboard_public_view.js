@@ -221,7 +221,7 @@ const flush = async () => { for (let i = 0; i < 20; i++) await new Promise((r) =
     assert(t.el('kilnConfigActiveName').textContent === EVIL && t.el('kilnConfigActiveName').innerHTML === '', 'WEBAT L4: the config name goes through textContent only, never innerHTML');
     assert(t.sb.relayStatusHtml(0, t.sb.lastChannelsData.relays).indexOf('<img') < 0, 'WEBAT L4: the relay chips carry no raw relay name markup');
   }
-  // ---- L6: long press on a zone card while only the public body is loaded goes to the login prompt, not the PID popup
+  // ---- L6: the PID button on a zone card while only the public body is loaded goes to the login prompt, not the PID popup
   {
     const run = async (pub, role) => {
       const t = mk({ role, answers: { '/api/zones': { body: FULL } } });
@@ -241,8 +241,8 @@ const flush = async () => { for (let i = 0; i < 20; i++) await new Promise((r) =
     t2.sb.openPidPopupOrLogin(1); await flush();
     assert(l2.length === 0, 'WEBAT L6: logged out and the sign-in is cancelled or refused: the PID popup never opens');
     log = await run(false, 'admin');
-    assert(log.length === 1 && log[0] === 'popup:1', 'WEBAT L6: logged in the long press opens the popup directly, as before');
-    assert(/openPidPopupOrLogin\(zi\)/.test(MAIN) && !/attachLongPress\(div, function \(\) \{ openPidPopup\(zi\); \}\)/.test(MAIN), 'WEBAT L6: the zone card long press is wired to the login-aware opener');
+    assert(log.length === 1 && log[0] === 'popup:1', 'WEBAT L6: logged in the PID button opens the popup directly, as before');
+    assert(/closest\('\.pid-btn'\)[\s\S]{0,120}openPidPopupOrLogin\(Number\(/.test(MAIN) && !/attachLongPress/.test(MAIN) && !/openPidPopup\(Number/.test(MAIN), 'WEBAT L6: the zone card PID button is wired to the login-aware opener (no hidden long press)');
   }
   // ---- unchecked item: last_run.profile_id 255 (an autotune breadcrumb) is never selected, planned or persisted
   {
