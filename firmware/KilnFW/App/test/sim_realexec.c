@@ -511,6 +511,10 @@ static bool rx_fire(const rx_row_t *row, rx_fault_t fault, int fault_zone, float
         const float lf = (float)atof(getenv("RX_WEAK_LOSS"));
         if (lz >= 0 && lz < nz && lf > 0.0f) { s_pc.zone[lz].plant.loss_coeff_w_per_c *= lf; s_pc.zone[lz].plant.g_ea_w_per_c *= lf; s_pc.zone[lz].plant.g_la_w_per_c *= lf; printf("RX_WEAK_LOSS: zone %d heat loss x%.2f\n", lz, (double)lf); }
     }
+    if (getenv("RX_LOSS_X")) { /* g4climb study (sim only, default off): every zone's heat loss times f; with RX_CTOT_X and RX_PWR_X at f it is a geometrically smaller kiln */
+        const float lf = (float)atof(getenv("RX_LOSS_X"));
+        if (lf > 0.0f) for (int lz = 0; lz < s_pc.zone_count; lz++) { s_pc.zone[lz].plant.loss_coeff_w_per_c *= lf; s_pc.zone[lz].plant.g_ea_w_per_c *= lf; s_pc.zone[lz].plant.g_la_w_per_c *= lf; }
+    }
     if (getenv("RX_NOISE")) s_pc.sensor_noise_c = (float)atof(getenv("RX_NOISE")); /* RX_NOISE=<C> (backoff5 study): same switch as RX_NOISE_C, kept for its runners */
     sim_kiln_reset(&s_ps, &s_pc);
     s_shadow = nz == 1 && getenv("RX_J7SRC") && getenv("RX_J7_SHADOW");
@@ -1118,7 +1122,7 @@ static bool rx_sc_load_rtmodel(void)
 typedef struct { const char *id; bool dead; float ramp_ceiling; double hours; double cone[3]; int guard; double trip_s; } rx_sc_row_t;
 static int rx_selfcheck(void)
 {
-    if (getenv("RX_NOCT") || getenv("RX_FAULT_T") || getenv("RX_NOPICO") || getenv("RX_NODRDY") || getenv("RX_MAX_RAMP") || getenv("RX_NORAMP") || getenv("RX_NOMODEL") || getenv("RX_NOLOSS") || getenv("RX_WEAK_FRAC") || getenv("RX_WEAK_LOSS") || getenv("RX_CT_NOISE_A") || getenv("RX_COIL_W") || getenv("RX_TRACE2") || getenv("RX_NOISE_C") || getenv("RX_SUPPLY_AMP") || getenv("RX_RT_AT") || getenv("RX_STEP_C") || getenv("RX_STEP_DUR") || getenv("RX_STEP_FALL_S") || getenv("RX_STEP_REC_S") || getenv("RX_TRACE") || getenv("RX_STRETCH_PCT") || getenv("C10W_BO") || getenv("C10W_CAP") || getenv("C10W_EBIAS") || getenv("C10W_TOPHOLD_MIN") || getenv("CAPG4_MODE") || getenv("RX_G4DBG") || getenv("RX_G4FOLLOW_OFF") || getenv("RX_STUBMODEL") || getenv("RX_RTMODEL") || getenv("RX_G4PEAK") || getenv("RX_CTOT_X") || getenv("RX_SEED") || getenv("RX_START_C") || getenv("RX_NOISE") || getenv("RX_CAL_OFFSET_C")) { printf("  FAIL the self-check needs the CT feed, the Pico, the DRDY provider and the default ramp gate\n"); return 1; }
+    if (getenv("RX_NOCT") || getenv("RX_FAULT_T") || getenv("RX_NOPICO") || getenv("RX_NODRDY") || getenv("RX_MAX_RAMP") || getenv("RX_NORAMP") || getenv("RX_NOMODEL") || getenv("RX_NOLOSS") || getenv("RX_WEAK_FRAC") || getenv("RX_WEAK_LOSS") || getenv("RX_LOSS_X") || getenv("RX_CT_NOISE_A") || getenv("RX_COIL_W") || getenv("RX_TRACE2") || getenv("RX_NOISE_C") || getenv("RX_SUPPLY_AMP") || getenv("RX_RT_AT") || getenv("RX_STEP_C") || getenv("RX_STEP_DUR") || getenv("RX_STEP_FALL_S") || getenv("RX_STEP_REC_S") || getenv("RX_TRACE") || getenv("RX_STRETCH_PCT") || getenv("C10W_BO") || getenv("C10W_CAP") || getenv("C10W_EBIAS") || getenv("C10W_TOPHOLD_MIN") || getenv("CAPG4_MODE") || getenv("RX_G4DBG") || getenv("RX_G4FOLLOW_OFF") || getenv("RX_STUBMODEL") || getenv("RX_RTMODEL") || getenv("RX_G4PEAK") || getenv("RX_CTOT_X") || getenv("RX_SEED") || getenv("RX_START_C") || getenv("RX_NOISE") || getenv("RX_CAL_OFFSET_C")) { printf("  FAIL the self-check needs the CT feed, the Pico, the DRDY provider and the default ramp gate\n"); return 1; }
     _putenv("RX_QUIET=1");
     /* ramp_ceiling: the zone max ramp for the row (the BRTF6 plans carry 316 C/h, over the owner kiln's 300) */
     static const rx_sc_row_t rows[] = {
