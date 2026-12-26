@@ -726,6 +726,17 @@ static bool rx_fire(const rx_row_t *row, rx_fault_t fault, int fault_zone, float
             tl_on[z] += cmd ? 1.0 : 0.0;
             duty[z] = sim_relay_lag_step(&s_lag[z], cmd, 0.5f, 1.0f) ? 1.0f : 0.0f;
         }
+        { /* TCNOISE study (docs/sim/TCNOISE_STUDY.md), default off: RX_TCNTRACE=<csv> one row per 10 s (reading the executor sees, relay as the plant gets it, PID duty, true node) and the relay edge count per zone */
+            static FILE *tcnf; static int tcn_init_done; static long tcn_edges[NZ]; static int tcn_prev[NZ];
+            if (!tcn_init_done) { tcn_init_done = 1; if (getenv("RX_TCNTRACE")) { tcnf = fopen(getenv("RX_TCNTRACE"), "wb"); if (tcnf) fprintf(tcnf, "t,dwell,state,sp,r0,r1,r2,on0,on1,on2,pd0,pd1,pd2,s0,s1,s2,edges0,edges1,edges2\n"); } }
+            if (tcnf) {
+                for (int z = 0; z < nz; z++) { const int on = duty[z] > 0.5f; if (on != tcn_prev[z]) tcn_edges[z]++; tcn_prev[z] = on; }
+                if (((long)t % 10) == 0)
+                    fprintf(tcnf, "%.0f,%d,%d,%.1f,%.2f,%.2f,%.2f,%d,%d,%d,%.4f,%.4f,%.4f,%.1f,%.1f,%.1f,%ld,%ld,%ld\n", t, (int)s_exec.dwelling, (int)s_exec.state, (double)s_exec.target_c, (double)meas[0], (double)meas[1], (double)meas[2],
+                            (int)(duty[0] > 0.5f), nz > 1 ? (int)(duty[1] > 0.5f) : 0, nz > 2 ? (int)(duty[2] > 0.5f) : 0, (double)s_exec.zones[0].duty, nz > 1 ? (double)s_exec.zones[1].duty : 0.0, nz > 2 ? (double)s_exec.zones[2].duty : 0.0,
+                            (double)s_ps.zone[0].sensor_node_c, (double)s_ps.zone[1].sensor_node_c, (double)s_ps.zone[2].sensor_node_c, tcn_edges[0], tcn_edges[1], tcn_edges[2]);
+            }
+        }
         sim_kiln_step(&s_ps, &s_pc, duty, 1.0f);
         if (s_shadow) sim_kiln_step(&s_ps2, &s_pc2, duty, 1.0f);
         if (s_exec.state == PROFILE_EXEC_RUNNING) for (int z = 0; z < nz; z++) { /* HWINDOW instrumentation */
@@ -826,6 +837,20 @@ static bool rx_fire(const rx_row_t *row, rx_fault_t fault, int fault_zone, float
             }
         }
         for (int z = 0; z < nz; z++) meas_pico[z] = meas[z];
+        { /* TCNOISE candidate (b), study prototype, default off: RX_TCNFILT=<zone>[,<blank s>[,<slew C/s>]]: the EXECUTOR's reading of that zone (PID and ESP guards; the Pico keeps the raw reading above) holds its value for <blank> s (default 50)
+           * after an own relay edge, then follows the raw reading with at most <slew> C/s (default 0.2) */
+            static int tcf_zone = -2; static double tcf_blank = 50.0, tcf_slew = 0.2; static float tcf_pv; static bool tcf_have, tcf_prev_on; static double tcf_since = 1e9; static float tcf_held;
+            if (tcf_zone == -2) { tcf_zone = -1; if (getenv("RX_TCNFILT")) { int zz = -1; double b = 50.0, sl = 0.2; if (sscanf(getenv("RX_TCNFILT"), "%d,%lf,%lf", &zz, &b, &sl) >= 1) tcf_zone = zz, tcf_blank = b, tcf_slew = sl; } }
+            if (tcf_zone >= 0 && tcf_zone < nz && isfinite(meas[tcf_zone])) {
+                const int z = tcf_zone; const bool on_now = s_exec.zones[z].relay_commanded_on;
+                if (!tcf_have || meas[z] < 900.0f) { tcf_have = true, tcf_pv = meas[z], tcf_prev_on = on_now, tcf_since = 1e9; goto tcf_done; } /* the filter acts only from 900 C (the detector latches long before that in a real kiln; below it the windows are short and a blank would freeze the reading) */
+                if (on_now != tcf_prev_on) tcf_since = 0.0, tcf_held = tcf_pv, tcf_prev_on = on_now; else tcf_since += 1.0;
+                float target = tcf_since < tcf_blank ? tcf_held : meas[z];
+                float d = target - tcf_pv; const float lim = (float)tcf_slew; d = d > lim ? lim : (d < -lim ? -lim : d);
+                tcf_pv += d; meas[z] = tcf_pv;
+            }
+            tcf_done:;
+        }
         if (nz == 1) s_j7_read = getenv("RX_J7_SAME") ? NAN : sim_max31856_quantize_tc(sim_kiln_reading_c(s_shadow ? &s_ps2 : &s_ps, s_shadow ? &s_pc2 : &s_pc, 0)); /* one-zone kiln: the Pico's own thermocouple reads the chamber and is not touched by a fault of the zone's thermocouple (RX_J7_SAME=1: it follows the zone reading) */
         /* RX_EST (rtclosed study, sim only, no production code): the dead zone's reading the EXECUTOR sees is an estimate (live neighbour + learned offset),
          * so its real PID, guards and end rule run closed loop on it; the Pico keeps the real (open) reading. 1 = additive offset, 2 = ratio of the rise above ambient. */

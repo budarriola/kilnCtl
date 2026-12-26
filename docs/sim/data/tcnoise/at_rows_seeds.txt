@@ -1,0 +1,14 @@
+nom_z3_A0.5_s5         cone6   kinds SKIPPED/SKIPPED/SKIPPED    DONE 13 h 34 min  T_test 976  trip none     gains 0.0182/4221;0.0069/15629;0.0195/3413          storable on request
+nom_z3_A0.5_s5         default kinds SKIPPED/SKIPPED/SKIPPED    DONE 13 h 59 min  T_test 948  trip none     gains 0.0182/4006;0.0067/14608;0.0199/3866          storable on request
+nom_z3_A0.5_s9         cone6   kinds SKIPPED/SKIPPED/SKIPPED    DONE 13 h 37 min  T_test 976  trip none     gains 0.0183/4209;0.0068/15793;0.0195/3414          storable on request
+nom_z3_A0.5_s9         default kinds SKIPPED/SKIPPED/SKIPPED    DONE 14 h 08 min  T_test 948  trip none     gains 0.0182/4005;0.0067/14643;0.0199/3859          storable on request
+nom_z3_A1.7_s5         cone6   kinds REFUSED/REFUSED/REFUSED    DONE 15 h 46 min  T_test 976  trip none     gains none                                          storable no
+nom_z3_A1.7_s5         default kinds QUICK/QUICK/QUICK          DONE 13 h 37 min  T_test 948  trip none     gains 0.0182/3997;0.0066/14670;0.0198/3876          storable no
+nom_z3_A1.7_s9         cone6   kinds SKIPPED/SKIPPED/SKIPPED    DONE 15 h 50 min  T_test 976  trip none     gains 0.0184/4184;0.0063/17285;0.0196/3396          storable on request
+nom_z3_A1.7_s9         default kinds QUICK/QUICK/QUICK          DONE 13 h 55 min  T_test 948  trip none     gains 0.0182/4004;0.0066/14791;0.0199/3848          storable no
+nom_z3_A11_s13         cone6   kinds SKIPPED/SKIPPED/SKIPPED    DONE 15 h 35 min  T_test 976  trip none     gains 0.0187/4087;0.0062/17471;0.0197/3362          storable on request
+nom_z3_A11_s13         default kinds SKIPPED/SKIPPED/SKIPPED    DONE 15 h 59 min  T_test 948  trip none     gains 0.0183/3958;0.0058/16967;0.0202/3770          storable on request
+nom_z3_A11_s5          cone6   kinds REFUSED/REFUSED/REFUSED    DONE 16 h 00 min  T_test 976  trip none     gains none                                          storable no
+nom_z3_A11_s5          default kinds REFUSED/REFUSED/REFUSED    DONE 16 h 00 min  T_test 948  trip none     gains none                                          storable no
+nom_z3_A11_s9          cone6   kinds SKIPPED/SKIPPED/SKIPPED    DONE 15 h 40 min  T_test 976  trip none     gains 0.0186/4113;0.0062/17310;0.0197/3354          storable on request
+nom_z3_A11_s9          default kinds REFUSED/REFUSED/REFUSED    DONE 16 h 00 min  T_test 948  trip none     gains none                                          storable no

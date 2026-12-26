@@ -1,0 +1,16 @@
+low_z3_A1.7            cone6   kinds QUICK/QUICK/QUICK          DONE 15 h 14 min  T_test 1012 trip none     gains 0.0178/4482;0.0066/14634;0.0191/4148          storable on request
+low_z3_A1.7            default kinds QUICK/QUICK/QUICK          DONE 14 h 19 min  T_test 948  trip none     gains 0.0179/3956;0.0061/15126;0.0187/4016          storable no
+low_z3_A25             cone6   kinds REFUSED/REFUSED/REFUSED    DONE 16 h 00 min  T_test 1012 trip none     gains none                                          storable no
+low_z3_A25             default kinds REFUSED/REFUSED/REFUSED    DONE 15 h 38 min  T_test 948  trip none     gains none                                          storable no
+nom_z1_A1.7            cone6   kinds the one zone=QUICK [tangen DONE 15 h 08 min  T_test 1222 trip none     gains 0.0167/4898                                   storable no
+nom_z1_A1.7            default kinds the one zone=QUICK [tangen DONE 12 h 40 min  T_test 948  trip none     gains 0.0156/5166                                   storable no
+nom_z1_A25             cone6   kinds the one zone=NONE [none]   NOT DONE 11 h 49 min  T_test nan  trip ESP zone 0 at 11 h 49 min (G1 heating fa gains none                                          storable no
+nom_z1_A25             default kinds the one zone=REFUSED [refu DONE 12 h 31 min  T_test 948  trip none     gains none                                          storable no
+nom_z1_A40             cone6   kinds the one zone=NONE [none]   NOT DONE 12 h 11 min  T_test nan  trip ESP zone 0 at 12 h 11 min (G1 heating fa gains none                                          storable no
+nom_z1_A40             default kinds the one zone=REFUSED [refu DONE 12 h 31 min  T_test 948  trip none     gains none                                          storable no
+nom_z3_A1.7            cone6   kinds REFUSED/REFUSED/REFUSED    DONE 15 h 46 min  T_test 976  trip none     gains none                                          storable no
+nom_z3_A1.7            default kinds QUICK/QUICK/QUICK          DONE 13 h 40 min  T_test 948  trip none     gains 0.0182/4003;0.0067/14652;0.0198/3876          storable no
+nom_z3_A25             cone6   kinds REFUSED/REFUSED/REFUSED    DONE 16 h 00 min  T_test 976  trip none     gains none                                          storable no
+nom_z3_A25             default kinds REFUSED/REFUSED/REFUSED    DONE 12 h 39 min  T_test 948  trip none     gains none                                          storable no
+nom_z3_A40             cone6   kinds REFUSED/REFUSED/REFUSED    DONE 13 h 13 min  T_test 976  trip none     gains none                                          storable no
+nom_z3_A40             default kinds REFUSED/REFUSED/REFUSED    DONE 12 h 39 min  T_test 948  trip none     gains none                                          storable no

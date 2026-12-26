@@ -401,6 +401,8 @@ typedef struct {
     uint32_t          supply_rng;
     float             comp[SIM_KILN_MAX_ZONES][3]; /* Kahan carries for E, L, S (compensated_accumulation) */
     double            ok4_t[SIM_OK4_N]; /* ok4 plant node temperatures (cfg->ok4.on only) */
+    /* TCNOISE study (host only, default off, env KILN_TCNOISE): additive reading disturbance that follows the zone's own relay; see sim_plant.c tcn_step */
+    float             tcn_x[SIM_KILN_MAX_ZONES]; bool tcn_prev_on[SIM_KILN_MAX_ZONES]; bool tcn_have_prev[SIM_KILN_MAX_ZONES]; uint32_t tcn_rng; uint32_t tcn_edges;
     bool              ok4_one_zone;    /* copy of cfg->ok4.one_zone set by sim_kiln_reset: the zone[] views are then [thermocouple section, other, other], the true sections are ok4_t[0..2] bottom / mid / top */
 } sim_kiln_state_t;
 

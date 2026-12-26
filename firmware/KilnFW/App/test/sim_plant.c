@@ -673,8 +673,42 @@ static void sim_kiln_sensor_step(sim_kiln_state_t *state, const sim_kiln_cfg_t *
  * and the supply walk run ONCE per outer tick with the full dt_s, so a change of n during a heat-up
  * cannot re-space the delay ring. A plant whose poles are all >= 2 dt takes exactly one sub-step:
  * bit-identical to before. A stiffness needing more than 64 sub-steps sets state->substep_capped. */
+
+/* TCNOISE study (docs/sim/TCNOISE_STUDY.md), host only, DEFAULT OFF. KILN_TCNOISE="zone,A_off,B_on,tau_s[,T0[,seed]]": the reading of that physical zone carries an additive x that follows the zone's own relay:
+ * relay opens -> x = -A (A_off C, +-25 % per edge) at once; relay closes -> x = +B (B_on C median, 20 % of edges 4 x larger), then decays with tau_s; x is scaled by a ramp of the true sensor temperature from T0 to T0+10 C
+ * (default T0 = 940 C, the real onset lies between 846 and 946 C). Real numbers (measured on the owner's kiln 2026-12-26): A 11, B 2.5 (median first sample after closing), tau 15 s. */
+static struct { int init, zone; float a, b, tau, t0; uint32_t seed; } g_tcn;
+static void tcn_init(void)
+{
+    g_tcn.init = 1, g_tcn.zone = -1;
+    const char *e = getenv("KILN_TCNOISE");
+    if (!e || !*e) return;
+    double a = 11, b = 2.5, tau = 15, t0 = 940, seed = 77; int z = 2;
+    if (sscanf(e, "%d,%lf,%lf,%lf,%lf,%lf", &z, &a, &b, &tau, &t0, &seed) < 1) return;
+    g_tcn.zone = z, g_tcn.a = (float)a, g_tcn.b = (float)b, g_tcn.tau = (float)tau, g_tcn.t0 = (float)t0, g_tcn.seed = (uint32_t)seed;
+}
+static float tcn_unit(sim_kiln_state_t *s) { s->tcn_rng = s->tcn_rng * 1664525u + 1013904223u; return (float)((s->tcn_rng >> 8) & 0xFFFFFF) / 16777216.0f; }
+static void tcn_step(sim_kiln_state_t *s, const sim_kiln_cfg_t *cfg, const float *duty, float dt_s)
+{
+    if (!g_tcn.init) tcn_init();
+    const int z = g_tcn.zone;
+    if (z < 0 || z >= cfg->zone_count || !duty) return;
+    if (s->tcn_rng == 0) s->tcn_rng = g_tcn.seed ? g_tcn.seed : 77u;
+    const bool on = (cfg->ok4.on && cfg->ok4.one_zone ? duty[0] : duty[z]) > 0.5f;
+    float ramp = (s->zone[z].sensor_c - g_tcn.t0) / 10.0f; ramp = ramp < 0.0f ? 0.0f : (ramp > 1.0f ? 1.0f : ramp);
+    if (!s->tcn_have_prev[z]) s->tcn_have_prev[z] = true, s->tcn_prev_on[z] = on;
+    if (on != s->tcn_prev_on[z]) {
+        s->tcn_edges++;
+        const float scale = 0.75f + 0.5f * tcn_unit(s);
+        if (!on) s->tcn_x[z] = -g_tcn.a * scale * ramp;
+        else { const float big = tcn_unit(s) < 0.2f ? 4.0f : 1.0f; s->tcn_x[z] = g_tcn.b * big * (0.5f + tcn_unit(s)) * ramp; }
+        s->tcn_prev_on[z] = on;
+    } else if (on) s->tcn_x[z] *= expf(-dt_s / g_tcn.tau);
+}
+
 void sim_kiln_step(sim_kiln_state_t *state, const sim_kiln_cfg_t *cfg, const float *duty, float dt_s)
 {
+    tcn_step(state, cfg, duty, dt_s);
     if (cfg->ok4.on) { /* ownerkiln round 4: one implicit system, no sub-stepping (unconditionally stable); the sensor pipeline (tube) as for every plant */
         double p[3];
         ok4_power(state, cfg, duty, p);
@@ -863,6 +897,7 @@ float sim_kiln_reading_c(const sim_kiln_state_t *state, const sim_kiln_cfg_t *cf
                         ? state->frozen_c[physical]
                         : state->zone[physical].sensor_c;
 
+    value_c += state->tcn_x[physical]; /* TCNOISE study, 0 unless KILN_TCNOISE is set */
     if (cfg->ok4.on) value_c -= (float)cfg->ok4.offset_c[physical]; /* ownerkiln round 4: the top thermocouple reads low (reading = bead - offset) */
 
     /* A frozen sensor must read bit-identical for guard 7 to see it, so
