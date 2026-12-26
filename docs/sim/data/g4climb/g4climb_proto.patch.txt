@@ -1,0 +1,175 @@
+diff --git a/firmware/KilnFW/App/drivers/control/profile_executor.c b/firmware/KilnFW/App/drivers/control/profile_executor.c
+index d09b39871..cd4ff51db 100644
+--- a/firmware/KilnFW/App/drivers/control/profile_executor.c
++++ b/firmware/KilnFW/App/drivers/control/profile_executor.c
+@@ -2599,13 +2599,20 @@ void executor_task_entry(void *arg)
+             }
+             /* A TC-less on/off zone (thermo_mask 0) has no reading to validate: guard 6 would
+              * trip SENSOR_INVALID and fault the whole firing. Skip every guard for it. */
++#ifndef ESP_PLATFORM
++            g4cl_tick(zi, raw_c[zi], dt_s);
++#endif
+             if (ridethru_guards_run(z, zones_config_zone_is_tc_less_onoff(zi)) && /* decision 71: a ride-through zone's guards need its dead TC */
+                 thermal_guard_tick(&z->guard_state, &guard_cfg_this_tick, &gin)) {
+                 nocur_note_trip(zi, &z->guard_state);
+                 if (g4follow_try(zi, &z->guard_state)) {
+                     /* g4follow: the zone follows a peer, the guard latch is cleared, the firing carries on */
+                 } else
+-                if (finish_short_drift_end(zi, &z->guard_state) || finish_short_g1_end(zi, &z->guard_state, gin.ct_evidence, gin.measurement_c, gin.lead_c)) {
++                if (finish_short_drift_end(zi, &z->guard_state) || finish_short_g1_end(zi, &z->guard_state, gin.ct_evidence, gin.measurement_c, gin.lead_c)
++#ifndef ESP_PLATFORM
++                    || finish_short_plateau_end(zi, &z->guard_state, gin.ct_evidence, gin.measurement_c)
++#endif
++                    ) {
+                     run_faulted_this_tick = true; /* finshort: ends the loop and the tick like a trip does, but the run ends DONE (see the breadcrumb below) */
+                 } else if (escalate_guard_trip(zi, z->guard_state.reason, z->guard_state.detail)) {
+                     run_faulted_this_tick = true;
+diff --git a/firmware/KilnFW/App/drivers/control/profile_executor_internal.h b/firmware/KilnFW/App/drivers/control/profile_executor_internal.h
+index 693efbf67..54dc2e866 100644
+--- a/firmware/KilnFW/App/drivers/control/profile_executor_internal.h
++++ b/firmware/KilnFW/App/drivers/control/profile_executor_internal.h
+@@ -1675,6 +1675,10 @@ bool finish_short_drift_end(uint8_t zi, thermal_guard_state_t *gs);
+ /* onezone1a (docs/sim/ONEZONE_STUDY.md section 9, rule 1): a guard 1 HEATING_FAILED trip on a kiln with no other driving zone ends the firing as DONE (reason WZR_J7_END, finish_short, heat off, no fault)
+  * when the safety thermocouple corroborates a stall (see j7w_end_ok for every condition). `ct_ev` = this tick's gin.ct_evidence (the zone has a usable current sensor). Must be called with s_exec.lock held. */
+ bool finish_short_g1_end(uint8_t zi, thermal_guard_state_t *gs, bool ct_ev, float meas_c, float lead_c);
++#ifndef ESP_PLATFORM
++void g4cl_tick(uint8_t zi, float meas_c, float dt_s);
++bool finish_short_plateau_end(uint8_t zi, thermal_guard_state_t *gs, bool ct_ev, float meas_c);
++#endif
+ /* onezone1a: once per executor tick, before the zones are processed: `usable` = the fresh J7 sample passed thermo_j7_witness_usable() and was not a held value. A usable=false tick clears the rise window (stale = absent). */
+ void j7w_tick(float c, bool usable, float dt_s);
+ /* g4follow (owner 2026-12-23, docs/sim/G4FOLLOW_STUDY.md): a guard 4 drift trip that is not a finished-short end only because the reading does not climb puts the zone into a latched
+diff --git a/firmware/KilnFW/App/drivers/control/profile_executor_relay_io.c b/firmware/KilnFW/App/drivers/control/profile_executor_relay_io.c
+index 9175205d0..3bd7f3cbf 100644
+--- a/firmware/KilnFW/App/drivers/control/profile_executor_relay_io.c
++++ b/firmware/KilnFW/App/drivers/control/profile_executor_relay_io.c
+@@ -1792,6 +1792,70 @@ bool finish_short_drift_end(uint8_t zi, thermal_guard_state_t *gs)
+     return true;
+ }
+ 
++
++/* ---- g4climb scratch (host study only): the plateau end ---------------------------------------------------------------------------------------------------------------------------
++ * A zone that reached its plateau at full duty (a weak or aged kiln) is finished short, not faulted, when (all of): the run is an ordinary firing; the reading is at least 600 C; heating was
++ * proven earlier in this run (a 10 minute climb of at least 10 C was seen); the last two 10 minute climbs are not below -1 C; no 10 minute climb falls to less than a quarter of the one before
++ * it while that one was above 1 C (a smooth decay, not a stop: a frozen reading stops abruptly); no valid peer reads more than 150 C below; and where the zone's own current sensor was seen this
++ * run, current was seen within the last EXEC_J7W_ONCUR_MAX_AGE_S relay-on seconds. Guard 4 (below band drift, at the rail the whole period) in mode 2 and 4, guard 1 (heating failed) in mode 4. */
++#ifndef ESP_PLATFORM
++#define G4CL_NB 9
++typedef struct { float acc, acc_s, b[G4CL_NB]; int n; float best10; } g4cl_t;
++static g4cl_t s_g4cl[8];
++void g4cl_tick(uint8_t zi, float meas_c, float dt_s)
++{
++    if (zi >= 8u) return;
++    g4cl_t *g = &s_g4cl[zi];
++    if (!isfinite(meas_c) || !(dt_s > 0.0f)) return;
++    g->acc += meas_c * dt_s; g->acc_s += dt_s;
++    if (g->acc_s < 300.0f) return;
++    const float m = g->acc / g->acc_s;
++    g->acc = g->acc_s = 0.0f;
++    if (g->n >= G4CL_NB) { for (int i = 1; i < G4CL_NB; i++) g->b[i - 1] = g->b[i]; g->n = G4CL_NB - 1; }
++    g->b[g->n++] = m;
++    if (g->n >= 3) { const float w = g->b[g->n - 1] - g->b[g->n - 3]; if (w > g->best10) g->best10 = w; }
++}
++static bool g4cl_shape_ok(uint8_t zi)
++{
++    const g4cl_t *g = &s_g4cl[zi];
++    if (g->n < G4CL_NB || g->best10 < 10.0f) return false;
++    float w[4];
++    for (int k = 0; k < 4; k++) w[k] = g->b[g->n - 1 - 2 * (3 - k)] - g->b[g->n - 3 - 2 * (3 - k)]; /* w[3] = last 10 min, w[0] = 30 to 40 min ago */
++    if (w[3] < -1.0f || w[2] < -1.0f) return false;
++    for (int k = 0; k < 3; k++) if (w[k] > 1.0f && w[k + 1] < 0.25f * w[k]) return false;
++    return true;
++}
++bool finish_short_plateau_end(uint8_t zi, thermal_guard_state_t *gs, bool ct_ev, float meas_c)
++{
++    const int mode = g4climb_mode;
++    if (!(mode & 6) || gs == NULL || zi >= 8u) return false;
++    const bool d = gs->reason == THERMAL_GUARD_TRIP_DRIFT, g1 = gs->reason == THERMAL_GUARD_TRIP_HEATING_FAILED;
++    if (!((d && gs->g4cl_rail_ok) || (g1 && (mode & 4)))) return false;
++    if (s_exec.at_run || s_exec.state != PROFILE_EXEC_RUNNING || zones_config_get_continue_on_zone_trip()) return false;
++    if (!(isfinite(meas_c) && meas_c >= EXEC_J7W_MIN_ZONE_C)) return false;
++    if (g1 && !thermal_guard_g1_window_not_falling(gs)) return false;
++    if (!g4cl_shape_ok(zi)) return false;
++    for (uint8_t pi = 0; pi < (uint8_t)(sizeof(s_exec.zones) / sizeof(s_exec.zones[0])); pi++) {
++        if (pi == zi || !s_exec.zones[pi].active) continue;
++        if (s_exec.zones[pi].rt_active) return false;
++        if (isfinite(s_exec.zones[pi].actual_c) && s_exec.zones[zi].actual_c - s_exec.zones[pi].actual_c > 150.0f) return false;
++    }
++    const uint8_t zbit = (uint8_t)(1u << zi);
++    if ((s_exec.g4_seen_mask & zbit) != 0u && !(ct_ev && s_exec.g4_oncur_age_s[zi] <= EXEC_J7W_ONCUR_MAX_AGE_S)) return false;
++    s_exec.wzr.reason = WZR_DRIFT_END;
++    s_exec.wzr.released = true;
++    s_exec.wzr.last_mask = zbit;
++    s_exec.finish_short_run = true;
++    exec_enter_terminal_state(PROFILE_EXEC_DONE);
++    force_all_relays_off();
++    io_segs_force_all_off(false);
++    release_profile_relay_claim();
++    ESP_LOGW(PE_TAG, "zone %u reached its plateau at full duty: guard %d ended the firing early, finished short, not a fault (g4climb scratch): %s", (unsigned)zi, d ? 4 : 1, gs->detail);
++    thermal_guard_clear(gs);
++    return true;
++}
++#endif
++
+ /* onezone1a: J7 witness tick (see profile_executor_internal.h). noinline, no large locals: the executor task stack has no headroom. */
+ #if defined(_MSC_VER)
+ #define J7W_NOINLINE
+diff --git a/firmware/KilnFW/App/drivers/control/thermal_guard.c b/firmware/KilnFW/App/drivers/control/thermal_guard.c
+index 8869b6c8f..d5fd12772 100644
+--- a/firmware/KilnFW/App/drivers/control/thermal_guard.c
++++ b/firmware/KilnFW/App/drivers/control/thermal_guard.c
+@@ -2,6 +2,9 @@
+ 
+ #include "ident_floor.h" /* AUTOTUNE_L_FLOOR_MIN_S: the dead-time floor the fits carry (A0b); leaf header, no autotune dependency */
+ 
++#ifndef ESP_PLATFORM
++int g4climb_mode = 0; /* g4climb scratch, see thermal_guard.h */
++#endif
+ #include <math.h>
+ #include <stdarg.h>
+ #include <stdio.h>
+@@ -1360,8 +1363,9 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t
+                 state->g4f_end_ok = !cool_failed && !above && isfinite(in->measurement_c) && in->measurement_c < in->setpoint_c && state->g4f_rail_s >= drift_period_cfg &&
+                                     state->g4f_cur && state->g4f_nocur_s <= G4F_CUR_MAX_AGE_S && g4c_have && in->ct_live_run &&
+                                     /* finshort (MED-1): the reading still climbs (a weak kiln) and no valid peer is far below (not the odd one out); fail closed on a missing or NaN start reading */
+-                                    state->g4f_start_valid && isfinite(state->g4f_start_c) && (in->measurement_c - state->g4f_start_c) >= fmaxf(THERMAL_GUARD_G4F_CLIMB_MIN_C, THERMAL_GUARD_G4F_CLIMB_RATE_C_PER_MIN * (drift_period_cfg / 60.0f)) &&
++                                    state->g4f_start_valid && isfinite(state->g4f_start_c) && (in->measurement_c - state->g4f_start_c) >= ((g4climb_mode & 1) ? -1.0f : fmaxf(THERMAL_GUARD_G4F_CLIMB_MIN_C, THERMAL_GUARD_G4F_CLIMB_RATE_C_PER_MIN * (drift_period_cfg / 60.0f))) &&
+                                     !g4f_peer_far_below(in); /* the current is recent: an element or contactor that died more than G4F_CUR_MAX_AGE_S before the trip is not excused */
++state->g4cl_rail_ok = !cool_failed && !above && isfinite(in->measurement_c) && in->measurement_c < in->setpoint_c && state->g4f_rail_s >= drift_period_cfg && !g4f_peer_far_below(in);
+ /* g4follow (docs/sim/G4FOLLOW_STUDY.md): the same conditions without the climb clause; the executor hands the zone to a peer when only the climb failed */
+                 state->g4f_follow_ok = !cool_failed && !above && isfinite(in->measurement_c) && in->measurement_c < in->setpoint_c && state->g4f_rail_s >= drift_period_cfg &&
+                                        state->g4f_cur && state->g4f_nocur_s <= G4F_CUR_MAX_AGE_S && g4c_have && in->ct_live_run && !g4f_peer_far_below(in);
+diff --git a/firmware/KilnFW/App/drivers/control/thermal_guard.h b/firmware/KilnFW/App/drivers/control/thermal_guard.h
+index 5f07ecf58..37a1c7ecc 100644
+--- a/firmware/KilnFW/App/drivers/control/thermal_guard.h
++++ b/firmware/KilnFW/App/drivers/control/thermal_guard.h
+@@ -47,6 +47,9 @@
+ #define THERMAL_GUARD_G4F_CLIMB_RATE_C_PER_MIN  THERMAL_GUARD_G1_RELIEF_RATE_C_PER_MIN
+ /* finshort: the required rise is the larger of this floor and rate times period, so a short configured period (60 s would need 0.2 C) cannot be passed by sensor noise. */
+ #define THERMAL_GUARD_G4F_CLIMB_MIN_C           2.0f
++#ifndef ESP_PLATFORM
++extern int g4climb_mode; /* g4climb scratch (host study only): 1 = A (climb clause relaxed), 2 = B4 (plateau end, guard 4), 4 = B (plateau end, guards 4 and 1) */
++#endif
+ /* finshort (MED-1): another active zone (valid reading, not on/off) reading more than this far below the tripping zone means the tripping zone is the one that reads wrong
+  * (a pulled thermocouple): the fault stays. An invalid peer reading is not far below. */
+ #define THERMAL_GUARD_G4F_PEER_FAR_BELOW_C      150.0f
+@@ -600,6 +603,7 @@ typedef struct {
+     float g4f_start_c;      /* finshort: the reading on the first tick of the drift clock for this trip (captured where at_setpoint_elapsed_s is 0, reset with it) */
+     bool  g4f_start_valid;  /* finshort: g4f_start_c is a finite reading of this clock (overwritten on the first drift tick of each clock; cleared where a whole period is credited) */
+     bool  g4f_follow_ok;   /* g4follow (docs/sim/G4FOLLOW_STUDY.md): at the drift trip: g4f_end_ok's conditions without the climb clause (below band, at the rail the whole period, own current proven and recent, no valid peer far below) */
++    bool  g4cl_rail_ok; /* g4climb scratch: at a below-band drift trip: below band, at the rail the whole period, no valid peer far below (no current or climb clause) */
+     bool  g4f_end_ok; /* finshort: set at the moment of a below-band drift trip, never otherwise: the zone sat at its rail for the whole drift period, its sensor proven live this run and showed current, and the last tick with current is at most G4F_CUR_MAX_AGE_S old (reset with the state) */
+     /* Guard 4's arming backstop -- cumulative time spent NOT actively
+      * demanding heat (commanded_duty below progress_duty_min, the same
+diff --git a/firmware/KilnFW/App/test/sim_realexec.c b/firmware/KilnFW/App/test/sim_realexec.c
+index 2179a8d28..a814370fd 100644
+--- a/firmware/KilnFW/App/test/sim_realexec.c
++++ b/firmware/KilnFW/App/test/sim_realexec.c
+@@ -1470,6 +1470,7 @@ int main(void)
+         printf("PLANF xc %d planf %.9f (file said %.9f)\n", row.xc, h.f[row.xc >= 0 ? row.xc : row.cone], row.planf);
+         return 0;
+     }
++    if (getenv("RX_G4CLIMB")) { g4climb_mode = atoi(getenv("RX_G4CLIMB")); printf("RX_G4CLIMB: mode %d (g4climb scratch)\n", g4climb_mode); }
+     if (getenv("RX_G4FOLLOW_OFF")) { /* study switch, default off (the hand-off is production behaviour): 1 disables guard 4's hand-off to a peer so dev-equivalent rows can still be produced */
+         g4follow_off = atoi(getenv("RX_G4FOLLOW_OFF"));
+         printf("G4FOLLOW_OFF: %d (guard 4 hand-off %s)\n", g4follow_off, g4follow_off == 1 ? "disabled" : g4follow_off == 2 ? "option B, zone heat off (g4opt study)" : "on");

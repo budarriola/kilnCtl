@@ -57,6 +57,8 @@ def row_env(plant, strength, ct):
         del e["RX_KILN_MAX"]
     s = strength * (0.4 if plant == "small" else 1.0)
     e["RX_PWR_X"] = "%.4f" % s
+    if plant.startswith("z1_"):
+        e["RX_FAULT_ZONE"] = "0"  # the one zone
     if not ct:
         e["RX_NOCT"] = "1"
     return e
@@ -82,11 +84,22 @@ def climb_c_per_min(trace, zone_hint):
     return best
 
 
+def inj_time_h(trace):
+    """first trace row with the injected-fault flag set (hours), or None"""
+    try:
+        for r in csv.DictReader(open(trace)):
+            if r.get("inj") not in (None, "0", ""):
+                return float(r["t"]) / 3600.0
+    except OSError:
+        pass
+    return None
+
+
 def parse(out, trace):
     m = re.search(r"ROW (.*?) \| variant (\d+) .*? end of run (\d+) s = ([\d.]+) h .*? finished (\d) faulted (\d)", out)
     r = re.search(r"RESULT .*? hours ([\d.]+) cone_bot_mid_top ([-+\d.nainf]+) ([-+\d.nainf]+) ([-+\d.nainf]+) peakS ([\d.]+) ([\d.]+) ([\d.]+) trips (\d+)", out)
     ref = re.search(r"START REFUSED: ([^\n]*)", out)
-    res = {"state": "", "end_h": "", "guard": "", "zone": "", "trip_h": "", "node_c": "", "cone0": "", "cone1": "", "cone2": "", "peak": "", "climb_cpm": "", "note": ""}
+    res = {"inj_h": "", "delay_min": "", "state": "", "end_h": "", "guard": "", "zone": "", "trip_h": "", "node_c": "", "cone0": "", "cone1": "", "cone2": "", "peak": "", "climb_cpm": "", "note": ""}
     if ref:
         res["state"] = "REFUSED"; res["note"] = ref.group(1)[:80]; return res
     if not (m and r):
@@ -110,6 +123,11 @@ def parse(out, trace):
         res["state"] = "UNFINISHED"
     if trip and not res["node_c"]:
         res["node_c"] = trip.group(7).strip()
+    ih = inj_time_h(trace)
+    if ih is not None:
+        res["inj_h"] = "%.3f" % ih
+        end = float(res["trip_h"]) if res["trip_h"] else float(res["end_h"])
+        res["delay_min"] = "%.1f" % ((end - ih) * 60.0)
     c = climb_c_per_min(trace, zone) if res["state"] in ("FINSHORT", "FAULT") else None
     res["climb_cpm"] = "" if c is None else "%.3f" % c
     return res
@@ -149,7 +167,7 @@ def main():
     extra = dict(kv.split("=", 1) for kv in a.extra_env)
     faults = a.faults.split(";") if a.faults else [""]
     jobs = [(exe, wd, p, float(s), bool(int(c)), cn, rp, extra, a.tag, f) for p, s, c, cn, rp, f in itertools.product(a.plants.split(","), a.strengths.split(","), a.cts.split(","), a.cones.split(","), a.ramps.split(","), faults)]
-    cols = ["tag", "plant", "strength", "ct", "cone", "ramp", "fault", "state", "guard", "zone", "trip_h", "node_c", "climb_cpm", "end_h", "cone0", "cone1", "cone2", "peak", "note"]
+    cols = ["tag", "plant", "strength", "ct", "cone", "ramp", "fault", "state", "guard", "zone", "trip_h", "node_c", "climb_cpm", "inj_h", "delay_min", "end_h", "cone0", "cone1", "cone2", "peak", "note"]
     with cf.ThreadPoolExecutor(a.jobs) as ex, open(a.out, "w", newline="") as f:
         w = csv.DictWriter(f, cols, extrasaction="ignore"); w.writeheader()
         for r in ex.map(one, jobs):

@@ -1,0 +1,193 @@
+== healthy matrix: outcome counts, dev ==
+z3_nom    {'FAULT': 42, 'FINISHED': 5, 'FINSHORT': 11, 'UNFINISHED': 2}
+z3_low    {'FAULT': 27, 'FINISHED': 19, 'FINSHORT': 12, 'UNFINISHED': 2}
+z3_asrun  {'FAULT': 35, 'FINSHORT': 24, 'UNFINISHED': 1}
+z1_nom    {'FAULT': 42, 'FINISHED': 18}
+small     {'FAULT': 48, 'FINISHED': 11, 'FINSHORT': 1}
+by strength {'1.0': {'FINISHED': 35, 'FAULT': 19, 'FINSHORT': 6}, '0.9': {'FAULT': 35, 'FINISHED': 17, 'FINSHORT': 8}, '0.8': {'FINSHORT': 8, 'FAULT': 51, 'FINISHED': 1}, '0.7': {'FINSHORT': 14, 'UNFINISHED': 3, 'FAULT': 43}, '0.6': {'FAULT': 46, 'FINSHORT': 12, 'UNFINISHED': 2}}
+by guard of the fault {'g4 G4 drift': 64, 'g1 G1 heating failed': 130}
+by ct x state {'1': {'FINISHED': 34, 'FAULT': 63, 'FINSHORT': 48, 'UNFINISHED': 5}, '0': {'FAULT': 131, 'FINISHED': 19}}
+fault rows with climb in [0,0.6) C/min at the end: 183 of 194; mean climb 0.18
+
+== candidate m1 vs dev (healthy matrix, 300 rows): changed rows ==
+  FAULT/g4 -> FINSHORT: 36
+  outcome totals {'FINISHED': 53, 'FAULT/g4': 28, 'FAULT/g1': 130, 'FINSHORT': 84, 'UNFINISHED': 5}
+  finished rows whose cone changed: 0
+  fault->short rows: 36; mean worst cone error dev 9.73 -> cand 9.73 (the same: the run ends at the same moment)
+
+== candidate m2 vs dev (healthy matrix, 300 rows): changed rows ==
+  FAULT/g4 -> FINSHORT: 60
+  outcome totals {'FINISHED': 53, 'FINSHORT': 108, 'FAULT/g1': 130, 'FAULT/g4': 4, 'UNFINISHED': 5}
+  finished rows whose cone changed: 0
+  fault->short rows: 60; mean worst cone error dev 9.04 -> cand 9.04 (the same: the run ends at the same moment)
+
+== candidate m4 vs dev (healthy matrix, 300 rows): changed rows ==
+  FAULT/g1 -> FINSHORT: 130
+  FAULT/g4 -> FINSHORT: 60
+  outcome totals {'FINISHED': 53, 'FINSHORT': 238, 'FAULT/g4': 4, 'UNFINISHED': 5}
+  finished rows whose cone changed: 0
+  fault->short rows: 190; mean worst cone error dev 12.59 -> cand 12.59 (the same: the run ends at the same moment)
+
+== real faults: dev vs candidates (state, minutes from injection to end) ==
+plant strength ct fault: dev | m1 | m2 | m4
+z3_nom 1.0 1 dead@600 | FAULT/g1 9.4 | FAULT/g1 9.4 | FAULT/g1 9.4 | FAULT/g1 9.4
+z3_nom 1.0 1 dead@850 | FAULT/g4 11.9 | FAULT/g4 11.9 | FAULT/g4 11.9 | FAULT/g4 11.9
+z3_nom 1.0 1 k4@600 | FAULT/g1 9.4 | FAULT/g1 9.4 | FAULT/g1 9.4 | FAULT/g1 9.4
+z3_nom 1.0 1 k4@850 | FAULT/g1 8.1 | FAULT/g1 8.1 | FAULT/g1 8.1 | FAULT/g1 8.1
+z3_nom 1.0 1 pulled@600 | FINISHED 608.7 | FINISHED 608.7 | FINISHED 608.7 | FINISHED 608.7
+z3_nom 1.0 1 pulled@850 | FINISHED 471.4 | FINISHED 471.4 | FINISHED 471.4 | FINISHED 471.4
+z3_nom 1.0 1 detached@600 | FAULT/g1 9.4 | FAULT/g1 9.4 | FAULT/g1 9.4 | FAULT/g1 9.4
+z3_nom 1.0 1 detached@850 | FAULT/g1 1.6 | FAULT/g1 1.6 | FAULT/g1 1.6 | FAULT/g1 1.6
+z3_nom 1.0 1 frozen@600 | FAULT/g8 9.9 | FAULT/g8 9.9 | FAULT/g8 9.9 | FAULT/g8 9.9
+z3_nom 1.0 1 frozen@850 | FAULT/g8 10.0 | FAULT/g8 10.0 | FAULT/g8 10.0 | FAULT/g8 10.0
+z3_nom 1.0 1 nstuck@600 | FAULT/g1 24.4 | FAULT/g1 24.4 | FAULT/g1 24.4 | FAULT/g1 24.4
+z3_nom 1.0 1 nstuck@850 | FAULT/g4 495.7 | FINSHORT 495.7 | FINSHORT 495.7 | FINSHORT 495.7
+z3_nom 1.0 0 dead@600 | FAULT/g1 9.4 | FAULT/g1 9.4 | FAULT/g1 9.4 | FAULT/g1 9.4
+z3_nom 1.0 0 dead@850 | FAULT/g4 11.9 | FAULT/g4 11.9 | FAULT/g4 11.9 | FAULT/g4 11.9
+z3_nom 1.0 0 k4@600 | FAULT/g1 9.4 | FAULT/g1 9.4 | FAULT/g1 9.4 | FAULT/g1 9.4
+z3_nom 1.0 0 k4@850 | FAULT/g1 8.1 | FAULT/g1 8.1 | FAULT/g1 8.1 | FAULT/g1 8.1
+z3_nom 1.0 0 pulled@600 | FAULT/g1 391.0 | FAULT/g1 391.0 | FAULT/g1 391.0 | FAULT/g1 391.0
+z3_nom 1.0 0 pulled@850 | FINISHED 466.2 | FINISHED 466.2 | FINISHED 466.2 | FINISHED 466.2
+z3_nom 1.0 0 detached@600 | FAULT/g1 9.4 | FAULT/g1 9.4 | FAULT/g1 9.4 | FAULT/g1 9.4
+z3_nom 1.0 0 detached@850 | FAULT/g1 1.6 | FAULT/g1 1.6 | FAULT/g1 1.6 | FAULT/g1 1.6
+z3_nom 1.0 0 frozen@600 | FAULT/g8 9.9 | FAULT/g8 9.9 | FAULT/g8 9.9 | FAULT/g8 9.9
+z3_nom 1.0 0 frozen@850 | FAULT/g8 10.0 | FAULT/g8 10.0 | FAULT/g8 10.0 | FAULT/g8 10.0
+z3_nom 1.0 0 nstuck@600 | FAULT/g1 24.4 | FAULT/g1 24.4 | FAULT/g1 24.4 | FAULT/g1 24.4
+z3_nom 1.0 0 nstuck@850 | FAULT/g1 16.6 | FAULT/g1 16.6 | FAULT/g1 16.6 | FINSHORT 16.6
+z3_nom 0.8 1 dead@600 | FAULT/g1 4.7 | FAULT/g1 4.7 | FAULT/g1 4.7 | FAULT/g1 4.7
+z3_nom 0.8 1 dead@850 | FAULT/g1 6.2 | FAULT/g1 6.2 | FAULT/g1 6.2 | FAULT/g1 6.2
+z3_nom 0.8 1 k4@600 | FAULT/g1 4.7 | FAULT/g1 4.7 | FAULT/g1 4.7 | FAULT/g1 4.7
+z3_nom 0.8 1 k4@850 | FAULT/g1 6.2 | FAULT/g1 6.2 | FAULT/g1 6.2 | FAULT/g1 6.2
+z3_nom 0.8 1 pulled@600 | FINISHED 1177.9 | FINISHED 1177.9 | FINISHED 1177.9 | FINISHED 1177.9
+z3_nom 0.8 1 pulled@850 | FINISHED 904.7 | FINISHED 904.7 | FINISHED 904.7 | FINISHED 904.7
+z3_nom 0.8 1 detached@600 | FAULT/g1 4.7 | FAULT/g1 4.7 | FAULT/g1 4.7 | FAULT/g1 4.7
+z3_nom 0.8 1 detached@850 | FAULT/g1 6.2 | FAULT/g1 6.2 | FAULT/g1 6.2 | FAULT/g1 6.2
+z3_nom 0.8 1 frozen@600 | FAULT/g8 9.8 | FAULT/g8 9.8 | FAULT/g8 9.8 | FAULT/g8 9.8
+z3_nom 0.8 1 frozen@850 | FAULT/g8 10.0 | FAULT/g8 10.0 | FAULT/g8 10.0 | FAULT/g8 10.0
+z3_nom 0.8 1 nstuck@600 | FAULT/g1 19.7 | FAULT/g1 19.7 | FAULT/g1 19.7 | FAULT/g1 19.7
+z3_nom 0.8 1 nstuck@850 | FAULT/g1 246.2 | FAULT/g1 246.2 | FAULT/g1 246.2 | FINSHORT 246.2
+z3_nom 0.8 0 dead@600 | FAULT/g1 4.7 | FAULT/g1 4.7 | FAULT/g1 4.7 | FAULT/g1 4.7
+z3_nom 0.8 0 dead@850 | FAULT/g1 6.2 | FAULT/g1 6.2 | FAULT/g1 6.2 | FAULT/g1 6.2
+z3_nom 0.8 0 k4@600 | FAULT/g1 4.7 | FAULT/g1 4.7 | FAULT/g1 4.7 | FAULT/g1 4.7
+z3_nom 0.8 0 k4@850 | FAULT/g1 3.4 | FAULT/g1 3.4 | FAULT/g1 3.4 | FINSHORT 3.4
+z3_nom 0.8 0 pulled@600 | FAULT/g1 957.5 | FAULT/g1 957.5 | FAULT/g1 957.5 | FAULT/g1 957.5
+z3_nom 0.8 0 pulled@850 | FAULT/g1 687.5 | FAULT/g1 687.5 | FAULT/g1 687.5 | FAULT/g1 687.5
+z3_nom 0.8 0 detached@600 | FAULT/g1 4.7 | FAULT/g1 4.7 | FAULT/g1 4.7 | FAULT/g1 4.7
+z3_nom 0.8 0 detached@850 | FAULT/g1 6.2 | FAULT/g1 6.2 | FAULT/g1 6.2 | FAULT/g1 6.2
+z3_nom 0.8 0 frozen@600 | FAULT/g8 9.8 | FAULT/g8 9.8 | FAULT/g8 9.8 | FAULT/g8 9.8
+z3_nom 0.8 0 frozen@850 | FAULT/g8 10.0 | FAULT/g8 10.0 | FAULT/g8 10.0 | FAULT/g8 10.0
+z3_nom 0.8 0 nstuck@600 | FAULT/g1 19.7 | FAULT/g1 19.7 | FAULT/g1 19.7 | FAULT/g1 19.7
+z3_nom 0.8 0 nstuck@850 | FAULT/g1 21.2 | FAULT/g1 21.2 | FAULT/g1 21.2 | FAULT/g1 21.2
+z1_nom 1.0 1 dead@600 | FAULT/g1 11.5 | FAULT/g1 11.5 | FAULT/g1 11.5 | FAULT/g1 11.5
+z1_nom 1.0 1 dead@850 | FAULT/g1 12.8 | FAULT/g1 12.8 | FAULT/g1 12.8 | FAULT/g1 12.8
+z1_nom 1.0 1 k4@600 | FAULT/g1 11.5 | FAULT/g1 11.5 | FAULT/g1 11.5 | FAULT/g1 11.5
+z1_nom 1.0 1 k4@850 | FAULT/g1 12.8 | FAULT/g1 12.8 | FAULT/g1 12.8 | FAULT/g1 12.8
+z1_nom 1.0 1 pulled@600 | FAULT/g4 10.0 | FAULT/g4 10.0 | FAULT/g4 10.0 | FAULT/g4 10.0
+z1_nom 1.0 1 pulled@850 | FAULT/g4 9.9 | FAULT/g4 9.9 | FAULT/g4 9.9 | FAULT/g4 9.9
+z1_nom 1.0 1 detached@600 | FAULT/g4 10.7 | FAULT/g4 10.7 | FAULT/g4 10.7 | FAULT/g4 10.7
+z1_nom 1.0 1 detached@850 | FAULT/g4 10.2 | FAULT/g4 10.2 | FAULT/g4 10.2 | FAULT/g4 10.2
+z1_nom 1.0 1 frozen@600 | FAULT/g8 10.0 | FAULT/g8 10.0 | FAULT/g8 10.0 | FAULT/g8 10.0
+z1_nom 1.0 1 frozen@850 | FAULT/g8 9.9 | FAULT/g8 9.9 | FAULT/g8 9.9 | FAULT/g8 9.9
+z1_nom 1.0 1 nstuck@600 | FAULT/g1 11.5 | FAULT/g1 11.5 | FAULT/g1 11.5 | FAULT/g1 11.5
+z1_nom 1.0 1 nstuck@850 | FAULT/g1 12.8 | FAULT/g1 12.8 | FAULT/g1 12.8 | FAULT/g1 12.8
+z1_nom 1.0 0 dead@600 | FAULT/g1 11.5 | FAULT/g1 11.5 | FAULT/g1 11.5 | FAULT/g1 11.5
+z1_nom 1.0 0 dead@850 | FAULT/g1 12.8 | FAULT/g1 12.8 | FAULT/g1 12.8 | FAULT/g1 12.8
+z1_nom 1.0 0 k4@600 | FAULT/g1 11.5 | FAULT/g1 11.5 | FAULT/g1 11.5 | FAULT/g1 11.5
+z1_nom 1.0 0 k4@850 | FAULT/g1 12.8 | FAULT/g1 12.8 | FAULT/g1 12.8 | FAULT/g1 12.8
+z1_nom 1.0 0 pulled@600 | FAULT/g4 10.0 | FAULT/g4 10.0 | FAULT/g4 10.0 | FAULT/g4 10.0
+z1_nom 1.0 0 pulled@850 | FAULT/g4 9.9 | FAULT/g4 9.9 | FAULT/g4 9.9 | FAULT/g4 9.9
+z1_nom 1.0 0 detached@600 | FAULT/g4 10.7 | FAULT/g4 10.7 | FAULT/g4 10.7 | FAULT/g4 10.7
+z1_nom 1.0 0 detached@850 | FAULT/g4 10.2 | FAULT/g4 10.2 | FAULT/g4 10.2 | FAULT/g4 10.2
+z1_nom 1.0 0 frozen@600 | FAULT/g8 10.0 | FAULT/g8 10.0 | FAULT/g8 10.0 | FAULT/g8 10.0
+z1_nom 1.0 0 frozen@850 | FAULT/g8 9.9 | FAULT/g8 9.9 | FAULT/g8 9.9 | FAULT/g8 9.9
+z1_nom 1.0 0 nstuck@600 | FAULT/g1 11.5 | FAULT/g1 11.5 | FAULT/g1 11.5 | FAULT/g1 11.5
+z1_nom 1.0 0 nstuck@850 | FAULT/g1 12.8 | FAULT/g1 12.8 | FAULT/g1 12.8 | FAULT/g1 12.8
+z1_nom 0.8 1 dead@600 | FAULT/g1 6.5 | FAULT/g1 6.5 | FAULT/g1 6.5 | FAULT/g1 6.5
+z1_nom 0.8 1 dead@850 | FAULT/g4 10.8 | FAULT/g4 10.8 | FAULT/g4 10.8 | FAULT/g4 10.8
+z1_nom 0.8 1 k4@600 | FAULT/g1 6.5 | FAULT/g1 6.5 | FAULT/g1 6.5 | FAULT/g1 6.5
+z1_nom 0.8 1 k4@850 | FAULT/g4 10.8 | FAULT/g4 10.8 | FAULT/g4 10.8 | FAULT/g4 10.8
+z1_nom 0.8 1 pulled@600 | FAULT/g1 6.5 | FAULT/g1 6.5 | FAULT/g1 6.5 | FAULT/g1 6.5
+z1_nom 0.8 1 pulled@850 | FAULT/g1 0.2 | FAULT/g1 0.2 | FAULT/g1 0.2 | FAULT/g1 0.2
+z1_nom 0.8 1 detached@600 | FAULT/g1 6.5 | FAULT/g1 6.5 | FAULT/g1 6.5 | FAULT/g1 6.5
+z1_nom 0.8 1 detached@850 | FAULT/g1 0.2 | FAULT/g1 0.2 | FAULT/g1 0.2 | FINSHORT 0.2
+z1_nom 0.8 1 frozen@600 | FAULT/g8 10.0 | FAULT/g8 10.0 | FAULT/g8 10.0 | FAULT/g8 10.0
+z1_nom 0.8 1 frozen@850 | FAULT/? 9.9 | FAULT/? 9.9 | FAULT/? 9.9 | FAULT/? 9.9
+z1_nom 0.8 1 nstuck@600 | FAULT/g1 21.5 | FAULT/g1 21.5 | FAULT/g1 21.5 | FAULT/g1 21.5
+z1_nom 0.8 1 nstuck@850 | FAULT/g1 15.2 | FAULT/g1 15.2 | FAULT/g1 15.2 | FINSHORT 15.2
+z1_nom 0.8 0 dead@600 | FAULT/g1 6.5 | FAULT/g1 6.5 | FAULT/g1 6.5 | FAULT/g1 6.5
+z1_nom 0.8 0 dead@850 | FAULT/g4 10.8 | FAULT/g4 10.8 | FAULT/g4 10.8 | FAULT/g4 10.8
+z1_nom 0.8 0 k4@600 | FAULT/g1 6.5 | FAULT/g1 6.5 | FAULT/g1 6.5 | FAULT/g1 6.5
+z1_nom 0.8 0 k4@850 | FAULT/g4 10.8 | FAULT/g4 10.8 | FAULT/g4 10.8 | FAULT/g4 10.8
+z1_nom 0.8 0 pulled@600 | FAULT/g1 6.5 | FAULT/g1 6.5 | FAULT/g1 6.5 | FAULT/g1 6.5
+z1_nom 0.8 0 pulled@850 | FAULT/g1 0.2 | FAULT/g1 0.2 | FAULT/g1 0.2 | FAULT/g1 0.2
+z1_nom 0.8 0 detached@600 | FAULT/g1 6.5 | FAULT/g1 6.5 | FAULT/g1 6.5 | FAULT/g1 6.5
+z1_nom 0.8 0 detached@850 | FAULT/g1 0.2 | FAULT/g1 0.2 | FAULT/g1 0.2 | FINSHORT 0.2
+z1_nom 0.8 0 frozen@600 | FAULT/g8 10.0 | FAULT/g8 10.0 | FAULT/g8 10.0 | FAULT/g8 10.0
+z1_nom 0.8 0 frozen@850 | FAULT/? 9.9 | FAULT/? 9.9 | FAULT/? 9.9 | FAULT/? 9.9
+z1_nom 0.8 0 nstuck@600 | FAULT/g1 21.5 | FAULT/g1 21.5 | FAULT/g1 21.5 | FAULT/g1 21.5
+z1_nom 0.8 0 nstuck@850 | FAULT/g1 15.2 | FAULT/g1 15.2 | FAULT/g1 15.2 | FINSHORT 15.2
+
+== autotune matrix (dev) ==
+{('DONE', ''): 71, ('NOT DONE', 'G1'): 9}
+  z3_nom 0.8 ct 0 cone 10 NOT DONE ESP z0 10.69 G1 heating failed -- heating but rose only 1.00C in 5.0min (need >=2.5 951 967 955
+  z3_nom 0.7 ct 0 cone 6 NOT DONE ESP z0 12.67 G1 heating failed -- heating but rose only 0.63C in 5.0min (need >=2.5 908 924 912
+  z3_low 0.7 ct 0 cone 6 NOT DONE ESP z0 12.34 G1 heating failed -- heating but rose only 0.75C in 5.0min (need >=2.5 909 926 916
+  z3_low 0.7 ct 0 cone 10 NOT DONE ESP z0 13.25 G1 heating failed -- heating but rose only 0.80C in 5.0min (need >=2.5 947 964 953
+  z3_asrun 1.0 ct 0 cone 6 NOT DONE ESP z2 8.98 G1 heating failed -- heating but rose only 0.69C in 5.0min (need >=2.5 907 907 882
+  z3_asrun 1.0 ct 0 cone 10 NOT DONE ESP z2 8.98 G1 heating failed -- heating but rose only 0.69C in 5.0min (need >=2.5 907 907 882
+  z3_asrun 0.9 ct 0 cone 6 NOT DONE ESP z2 9.53 G1 heating failed -- heating but rose only 0.70C in 5.0min (need >=2.5 869 873 848
+  z1_nom 0.9 ct 1 cone 10 NOT DONE ESP z0 14.22 G1 heating failed -- heating but rose only -0.78C in 5.0min (need >=2. 1173 1182 1160
+  z1_nom 0.9 ct 0 cone 10 NOT DONE ESP z0 14.22 G1 heating failed -- heating but rose only -0.78C in 5.0min (need >=2. 1173 1182 1160
+
+== dev: finished/short/fault g4+g1/unfinished per 6 rows ==
+z3_nom    ct1  3/0/3+0/0   1/1/4+0/0   0/3/3+0/0   0/4/1+0/1   0/3/2+0/1
+z3_nom    ct0  1/0/3+2/0   0/0/2+4/0   0/0/1+5/0   0/0/3+3/0   0/0/1+5/0
+z3_low    ct1  6/0/0+0/0   6/0/0+0/0   1/4/1+0/0   0/5/0+0/1   0/3/2+0/1
+z3_low    ct0  4/0/0+2/0   2/0/0+4/0   0/0/2+4/0   0/0/4+2/0   0/0/1+5/0
+z3_asrun  ct1  0/6/0+0/0   0/6/0+0/0   0/1/5+0/0   0/5/0+0/1   0/6/0+0/0
+z3_asrun  ct0  0/0/0+6/0   0/0/1+5/0   0/0/0+6/0   0/0/0+6/0   0/0/1+5/0
+z1_nom    ct1  6/0/0+0/0   3/0/0+3/0   0/0/0+6/0   0/0/0+6/0   0/0/0+6/0
+z1_nom    ct0  6/0/0+0/0   3/0/0+3/0   0/0/0+6/0   0/0/0+6/0   0/0/0+6/0
+small     ct1  6/0/0+0/0   2/1/3+0/0   0/0/6+0/0   0/0/6+0/0   0/0/6+0/0
+small     ct0  3/0/0+3/0   0/0/1+5/0   0/0/2+4/0   0/0/0+6/0   0/0/0+6/0
+
+== m1: finished/short/fault g4+g1/unfinished per 6 rows ==
+z3_nom    ct1  3/0/3+0/0   1/3/2+0/0   0/6/0+0/0   0/5/0+0/1   0/5/0+0/1
+z3_nom    ct0  1/0/3+2/0   0/0/2+4/0   0/0/1+5/0   0/0/3+3/0   0/0/1+5/0
+z3_low    ct1  6/0/0+0/0   6/0/0+0/0   1/4/1+0/0   0/5/0+0/1   0/5/0+0/1
+z3_low    ct0  4/0/0+2/0   2/0/0+4/0   0/0/2+4/0   0/0/4+2/0   0/0/1+5/0
+z3_asrun  ct1  0/6/0+0/0   0/6/0+0/0   0/6/0+0/0   0/5/0+0/1   0/6/0+0/0
+z3_asrun  ct0  0/0/0+6/0   0/0/1+5/0   0/0/0+6/0   0/0/0+6/0   0/0/1+5/0
+z1_nom    ct1  6/0/0+0/0   3/0/0+3/0   0/0/0+6/0   0/0/0+6/0   0/0/0+6/0
+z1_nom    ct0  6/0/0+0/0   3/0/0+3/0   0/0/0+6/0   0/0/0+6/0   0/0/0+6/0
+small     ct1  6/0/0+0/0   2/4/0+0/0   0/6/0+0/0   0/6/0+0/0   0/6/0+0/0
+small     ct0  3/0/0+3/0   0/0/1+5/0   0/0/2+4/0   0/0/0+6/0   0/0/0+6/0
+
+== m2: finished/short/fault g4+g1/unfinished per 6 rows ==
+z3_nom    ct1  3/3/0+0/0   1/4/1+0/0   0/6/0+0/0   0/5/0+0/1   0/5/0+0/1
+z3_nom    ct0  1/3/0+2/0   0/2/0+4/0   0/1/0+5/0   0/3/0+3/0   0/0/1+5/0
+z3_low    ct1  6/0/0+0/0   6/0/0+0/0   1/5/0+0/0   0/5/0+0/1   0/5/0+0/1
+z3_low    ct0  4/0/0+2/0   2/0/0+4/0   0/2/0+4/0   0/4/0+2/0   0/0/1+5/0
+z3_asrun  ct1  0/6/0+0/0   0/6/0+0/0   0/6/0+0/0   0/5/0+0/1   0/6/0+0/0
+z3_asrun  ct0  0/0/0+6/0   0/1/0+5/0   0/0/0+6/0   0/0/0+6/0   0/0/1+5/0
+z1_nom    ct1  6/0/0+0/0   3/0/0+3/0   0/0/0+6/0   0/0/0+6/0   0/0/0+6/0
+z1_nom    ct0  6/0/0+0/0   3/0/0+3/0   0/0/0+6/0   0/0/0+6/0   0/0/0+6/0
+small     ct1  6/0/0+0/0   2/4/0+0/0   0/6/0+0/0   0/6/0+0/0   0/6/0+0/0
+small     ct0  3/0/0+3/0   0/1/0+5/0   0/2/0+4/0   0/0/0+6/0   0/0/0+6/0
+
+== m4: finished/short/fault g4+g1/unfinished per 6 rows ==
+z3_nom    ct1  3/3/0+0/0   1/4/1+0/0   0/6/0+0/0   0/5/0+0/1   0/5/0+0/1
+z3_nom    ct0  1/5/0+0/0   0/6/0+0/0   0/6/0+0/0   0/6/0+0/0   0/5/1+0/0
+z3_low    ct1  6/0/0+0/0   6/0/0+0/0   1/5/0+0/0   0/5/0+0/1   0/5/0+0/1
+z3_low    ct0  4/2/0+0/0   2/4/0+0/0   0/6/0+0/0   0/6/0+0/0   0/5/1+0/0
+z3_asrun  ct1  0/6/0+0/0   0/6/0+0/0   0/6/0+0/0   0/5/0+0/1   0/6/0+0/0
+z3_asrun  ct0  0/6/0+0/0   0/6/0+0/0   0/6/0+0/0   0/6/0+0/0   0/5/1+0/0
+z1_nom    ct1  6/0/0+0/0   3/3/0+0/0   0/6/0+0/0   0/6/0+0/0   0/6/0+0/0
+z1_nom    ct0  6/0/0+0/0   3/3/0+0/0   0/6/0+0/0   0/6/0+0/0   0/6/0+0/0
+small     ct1  6/0/0+0/0   2/4/0+0/0   0/6/0+0/0   0/6/0+0/0   0/6/0+0/0
+small     ct0  3/3/0+0/0   0/6/0+0/0   0/6/0+0/0   0/6/0+0/0   0/6/0+0/0
+
+== fault rows (healthy-plant faults injected, both tables) whose label changed from FAULT ==
+m1: 3 of 128 injected-fault rows end finished short instead of faulted; largest end-time change vs dev 0.0 min, smallest 0.0 min
+m2: 3 of 128 injected-fault rows end finished short instead of faulted; largest end-time change vs dev 0.0 min, smallest 0.0 min
+m4: 25 of 128 injected-fault rows end finished short instead of faulted; largest end-time change vs dev 0.0 min, smallest 0.0 min
