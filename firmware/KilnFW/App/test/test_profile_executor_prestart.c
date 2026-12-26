@@ -11595,6 +11595,7 @@ static void test_g1_probe_reseeds_read_pid_duty(void)
             g_stub_control_mode[0] = ZONE_CONTROL_MODE_PID;
             g_stub_control_mode_read_ok = true;
             if (site == 1) {
+                z0->ff_enabled = false; /* no model change in the same reload: only the gain reseed runs */
                 g_stub_pid_present = true;
                 g_stub_pid_gains[0] = 0.0f; g_stub_pid_gains[1] = 0.03f; g_stub_pid_gains[2] = 0.0f; /* differs from the zone's 0.02 */
             } else {
