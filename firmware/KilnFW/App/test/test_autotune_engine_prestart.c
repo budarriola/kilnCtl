@@ -8466,6 +8466,9 @@ static void ckpt_clamp_cases(void)
 
 static void test_e3p_result(void);
 static void test_athr_p2_unconverged(void);
+static void test_atdwell_a_second_chance(void);
+static void test_atdwell_a_real_final_numbers(void);
+static void test_atdwell_a_engine_paths(void);
 static void test_e5_accept_wrapper(void);
 static void test_az_first_heat_note(void);
 static void test_az_persist_engine(void);
@@ -8679,6 +8682,9 @@ void run_test_autotune_engine_prestart(void)
     test_e3p_refusals_and_bounds();
     test_e3p_result();
     test_athr_p2_unconverged();
+    test_atdwell_a_second_chance();
+    test_atdwell_a_real_final_numbers();
+    test_atdwell_a_engine_paths();
     test_e5_accept_wrapper();
     test_az_persist_engine();
     test_az_persist_review_fixes();
@@ -12625,6 +12631,44 @@ static void test_atfit(void)
                     }
             TEST_CHECK(no_rise, "ATEST display: the shown value never rises by more than the in-run estimate itself rises, and is never negative");
             TEST_CHECK(cap_ok, "ATEST display: with the in-run estimate fixed, the shown value never rises as time passes");
+            if (s_at.az_ws) {   /* ATDWELL-A: in the dwell the shown time is the predicted testing time plus the wait to the next possible end of the hold, and the status carries the latest end of the hold */
+                az_ws_t *dw = s_at.az_ws;
+                dw->honest_total_s = 0.0f;
+                dw->ph = AZ_P_DWELL;
+                for (uint8_t k = 0; k < dw->nz; k++) { dw->dz_ok[k] = false; dw->dz_uinf[k] = NAN; dw->kp_use[k] = 0.0; dw->dw_kp[k] = 0.0; }
+                dw->dwell_n = 100u;
+                dw->dw_need_at = 0xFFFFu; /* the test edits the zone data between calls: drop the per-check cache by hand (a dwell fit does it in production) */
+                TEST_CHECK(az_relay_need_dwell_s(dw) == (uint32_t)AUTOTUNE_AZ_RELAY_EXPECTED_S, "ATDWELL-A: no fit and no k' yet: the testing time is the flat expectation");
+                TEST_CHECK(az_ws_est_remaining_s(dw, 0.0f, false, false) == (float)((AZ_DWELL_MIN_SAMPLES - 100u) * 10u) + AUTOTUNE_AZ_RELAY_EXPECTED_S, "ATDWELL-A: before the minimum dwell: the rest of it plus the flat testing time (as before)");
+                for (uint8_t k = 0; k < dw->nz; k++) { dw->dz_ok[k] = true; dw->dz_uinf[k] = 0.55; dw->kp_use[k] = 0.5; dw->dw_k[k] = ((double)dw->t_test_c - (double)dw->t_amb_c) / 0.55; }
+                dw->dw_need_at = 0xFFFFu;
+                const uint32_t need = az_relay_need_dwell_s(dw);
+                TEST_CHECK(need == az_relay_need_s(dw) && need != (uint32_t)AUTOTUNE_AZ_RELAY_EXPECTED_S && need >= (uint32_t)AZ_RELAY_MIN_S, "ATDWELL-A: with a fit and a k' the dwell prediction is the one the hand-over would compute (az_relay_need_s) from the same data, not the flat 3600 s");
+                dw->dwell_n = 119u;                                              /* same check bucket, other data and no invalidation: the testing time is the cached one (computed once per check, not per tick) */
+                for (uint8_t k = 0; k < dw->nz; k++) dw->dz_uinf[k] = 0.20;
+                TEST_CHECK(az_relay_need_dwell_s(dw) == need, "ATDWELL-A: the testing time is computed once per check and reused for every tick and caller of that check");
+                for (uint8_t k = 0; k < dw->nz; k++) dw->dz_uinf[k] = 0.55;
+                dw->dw_need_at = 0xFFFFu;
+                dw->dwell_n = 600u;
+                TEST_CHECK(az_ws_est_remaining_s(dw, 0.0f, false, false) == (float)need, "ATDWELL-A: on a check (60 samples): no wait, the shown time is the testing time");
+                dw->dwell_n = 605u;
+                TEST_CHECK(az_ws_est_remaining_s(dw, 0.0f, false, false) == (float)need + 550.0f, "ATDWELL-A: 5 samples past a check: 55 samples (9 min 10 s) to the next one plus the testing time");
+                dw->dwell_n = 1440u;
+                TEST_CHECK(az_ws_est_remaining_s(dw, 0.0f, false, false) == (float)need, "ATDWELL-A: at the 4 h end there is no more wait");
+                dw->dwell_n = 600u;
+                az_status_update(dw, &sn);
+                TEST_CHECK(s_at.az_dwell_max_left_s == (AZ_DWELL_N - 600u) * 10u && s_at.az_relay_need_s == need && s_at.est_remaining_s == (float)need, "ATDWELL-A status: in the dwell the latest end of the hold is the rest of the 4 h and the testing time is the prediction");
+                dw->dwell_n = 1440u;
+                az_status_update(dw, &sn);
+                TEST_CHECK(s_at.az_dwell_max_left_s == 0u && s_at.az_relay_need_s == need, "ATDWELL-A status: at the 4 h end the hold has no time left");
+                dw->dwell_n = 600u;
+                dw->start_tick = xTaskGetTickCount() - (TickType_t)(((uint32_t)AUTOTUNE_AZ_RUN_CAP_S - 3000u) * 1000u);
+                az_status_update(dw, &sn);
+                TEST_CHECK(s_at.az_dwell_max_left_s >= 2990u && s_at.az_dwell_max_left_s <= 3000u, "ATDWELL-A status: the 16 h cap comes first when it is nearer than the 4 h limit");
+                dw->ph = AZ_P_SETTLE;
+                az_status_update(dw, &sn);
+                TEST_CHECK(s_at.az_dwell_max_left_s == 0u && s_at.az_relay_need_s == 0u, "ATDWELL-A status: outside the dwell both are 0");
+            }
             s_stub_kiln_volume_dl = 0u;
             memset(s_stub_coil_power_w, 0, sizeof(s_stub_coil_power_w));
             s_stub_get_max_ramp_value = ramp_keep;
@@ -15559,6 +15603,604 @@ static void test_athr_p2_unconverged(void)
         athr_make_dwell(&w, kinds);
         w.dz_ok[1] = false;
         TEST_CHECK(!az_ws_dwell_acceptable(&w), "P2: a zone whose fit failed is not acceptable");
+    }
+}
+
+#include "atdwell_real_duty.inc"
+
+/* ATDWELL-A: the second chance on the last 60 min. Series: u = 0.60 + 0.05 e^(-t/600) is stationary and converged from the start (kind 0). A DISTURBED zone carries a step of +0.15 for dwell samples 100..340 (17 to 57 min), then the same settled curve:
+ * its full history does not pass today's rule, its last 60 min do. */
+static void atdw_fill(az_ws_t *w, uint16_t n, const int kinds[3])
+{
+    uint8_t zi[3] = {0, 1, 2};
+    az_ws_init(w, 3, zi, 25.0f, 25.0f, 835.0f, 1105.0f, 150.0f, 80.0f, 0.0f);
+    w->t_test_c = 1105.0f;
+    w->hold_tau_s = 600.0f;
+    w->dwell_n = n;
+    for (int k = 0; k < 3; k++) {
+        for (uint16_t j = 0; j < n; j++) {
+            const double t = (double)j * 10.0;
+            double u = 0.60 + 0.05 * exp(-t / 600.0) + 0.001 * sin((double)j * 0.7 + (double)k);
+            if (kinds[k] == 1 && j >= 100u && j < 340u) u += 0.15;                      /* a disturbance early in the dwell (17 to 57 min), over long before the last hour */
+            if (kinds[k] == 2) u += 0.00006 * (double)j;                                /* a kiln still creeping: +2.2 % per hour of the duty, all along */
+            w->dwell_u[k][j] = (float)u;
+        }
+    }
+}
+static void atdw_fit_all(az_ws_t *w)
+{
+    for (uint8_t k = 0; k < 3; k++) az_ws_dwell_fit_one(w, k);
+}
+typedef struct { bool ok[3], soaked[3], conv[3]; double uinf[3], wmean[3]; } atdw_state_t;
+static void atdw_save(const az_ws_t *w, atdw_state_t *s)
+{
+    for (int k = 0; k < 3; k++) {
+        s->ok[k] = w->dz_ok[k], s->soaked[k] = w->dz_soaked[k], s->conv[k] = w->dz_conv[k], s->uinf[k] = w->dz_uinf[k], s->wmean[k] = w->dz_wmean[k];
+    }
+}
+static bool atdw_same(const az_ws_t *w, const atdw_state_t *s)
+{
+    for (int k = 0; k < 3; k++) {
+        if (s->ok[k] != w->dz_ok[k] || s->soaked[k] != w->dz_soaked[k] || s->conv[k] != w->dz_conv[k]) return false;
+        if (memcmp(&s->uinf[k], &w->dz_uinf[k], sizeof(double)) != 0 || memcmp(&s->wmean[k], &w->dz_wmean[k], sizeof(double)) != 0) return false; /* bit for bit, NaN included */
+    }
+    return true;
+}
+
+static void test_atdwell_a_second_chance(void)
+{
+    TEST_SECTION("ATDWELL-A: a second chance on the last 60 min after 120 min of dwell (all or nothing, exact restore)");
+    static az_ws_t w;
+    atdw_state_t before;
+    {   /* the accept path: zone 1 had a disturbance early, zones 0 and 2 are settled */
+        const int kinds[3] = {0, 1, 0};
+        atdw_fill(&w, 780u, kinds);
+        atdw_fit_all(&w);
+        printf("  ATDWELL-A accept: today's rule per zone ok/soaked/conv: z1 %d/%d/%d\n", w.dz_ok[1], w.dz_soaked[1], w.dz_conv[1]);
+        TEST_CHECK(!az_ws_dwell_soaked(&w) && w.dz_ok[0] && w.dz_soaked[0] && w.dz_conv[0] && w.dz_ok[2] && w.dz_soaked[2] && w.dz_conv[2], "ATDWELL-A setup: today's rule fails for the disturbed zone only");
+        atdw_save(&w, &before);
+        TEST_CHECK(az_ws_dwell_second_chance(&w), "ATDWELL-A: the disturbed zone passes on its last 60 min: the dwell is accepted");
+        TEST_CHECK((w.flags & AUTOTUNE_AZ_FLAG_DWELL_LAST_HOUR) != 0u && az_ws_dwell_soaked(&w) && w.dz_ok[1] && w.dz_soaked[1] && w.dz_conv[1] && !w.sc_active && w.sc_pending == 0u, "ATDWELL-A: every zone is ok, stationary and converged after it; no second chance left open");
+        TEST_CHECK(fabs(w.dz_uinf[1] - 0.60) < 0.01 && w.dz_wmean[1] > 0.59 && w.dz_wmean[1] < 0.62, "ATDWELL-A: the disturbed zone's hold duty and window mean are those of the last 60 min (about 0.60), not of the disturbed history");
+        TEST_CHECK(memcmp(&before.uinf[0], &w.dz_uinf[0], sizeof(double)) == 0 && memcmp(&before.uinf[2], &w.dz_uinf[2], sizeof(double)) == 0 && memcmp(&before.wmean[0], &w.dz_wmean[0], sizeof(double)) == 0 && memcmp(&before.wmean[2], &w.dz_wmean[2], sizeof(double)) == 0,
+                   "ATDWELL-A: the zones that passed today's rule keep today's hold duty and window mean, bit for bit");
+        az_ws_dwell_take_unconverged(&w);
+        TEST_CHECK(w.dz_unconv == 0u && az_ws_dwell_result(&w) && fabs(w.dw_k[1] - (1105.0 - 25.0) / w.dz_uinf[1]) <= 1e-9 * w.dw_k[1], "ATDWELL-A: the dwell result (K_i) is built from the accepted window's hold duty");
+    }
+    {   /* the gate (owner ruling 2026-12-26): a one-zone kiln keeps today's rule, two and three tuned zones get the second chance */
+        const int kinds[3] = {1, 1, 0};
+        for (uint8_t nz = 1u; nz <= 3u; nz++) {
+            atdw_fill(&w, 780u, kinds);
+            w.nz = nz;
+            for (uint8_t k = 0; k < nz; k++) az_ws_dwell_fit_one(&w, k);
+            const bool got = az_ws_dwell_second_chance(&w);
+            TEST_CHECK(got == (nz >= 2u), nz == 1u ? "ATDWELL-A gate: one tuned zone never gets the second chance" : nz == 2u ? "ATDWELL-A gate: two tuned zones get the second chance" : "ATDWELL-A gate: three tuned zones get the second chance");
+        }
+    }
+    {   /* one zone per tick: begin queues the one failing zone; a step that passes ends it */
+        const int kinds[3] = {1, 1, 0};
+        atdw_fill(&w, 780u, kinds);
+        atdw_fit_all(&w);
+        TEST_CHECK(az_ws_sc_begin(&w) && w.sc_active && w.sc_pending == 0x03u, "ATDWELL-A: begin queues exactly the failing zones (0 and 1)");
+        TEST_CHECK(az_ws_sc_step(&w) == 0 && w.sc_pending == 0x02u && w.sc_active, "ATDWELL-A: one zone per step, the state stays saved while more are due");
+        const uint16_t grown = (uint16_t)(w.dwell_n + 6u);
+        for (int k = 0; k < 3; k++) for (uint16_t j = w.dwell_n; j < grown; j++) w.dwell_u[k][j] = 0.60f;
+        w.dwell_n = grown;                                                           /* the dwell store grows between ticks: the window stays the one fixed at the start */
+        TEST_CHECK(az_ws_sc_step(&w) == 1 && !w.sc_active && az_ws_dwell_soaked(&w), "ATDWELL-A: the last step accepts, the window being the one fixed at the start");
+    }
+    {   /* the trend floor: a kiln creeping at 2.2 % of the duty per hour passes the window's own tests but is refused by the 3 % floor over 2 h */
+        const int kinds[3] = {0, 2, 0};
+        atdw_fill(&w, 780u, kinds);
+        atdw_fit_all(&w);
+        atdw_save(&w, &before);
+        const bool today_fail = !az_ws_dwell_soaked(&w);
+        TEST_CHECK(today_fail, "ATDWELL-A setup: the creeping zone fails today's rule");
+        TEST_CHECK(!az_ws_dwell_second_chance(&w), "ATDWELL-A: a zone still creeping is refused on the last hour (trend floor)");
+        TEST_CHECK(atdw_same(&w, &before) && !w.sc_active && w.sc_pending == 0u && (w.flags & AUTOTUNE_AZ_FLAG_DWELL_LAST_HOUR) == 0u, "ATDWELL-A: refused: the per-zone state is exactly as before and no run flag");
+    }
+    {   /* all or nothing: zone 0 would pass on the window, zone 2 creeps: nothing is changed, not even zone 0 */
+        const int kinds[3] = {1, 0, 2};
+        atdw_fill(&w, 780u, kinds);
+        atdw_fit_all(&w);
+        atdw_save(&w, &before);
+        TEST_CHECK(!az_ws_dwell_soaked(&w) && !w.dz_soaked[0], "ATDWELL-A setup: zones 0 (disturbed) and 2 (creeping) fail today's rule");
+        TEST_CHECK(!az_ws_dwell_second_chance(&w) && atdw_same(&w, &before) && !w.sc_active, "ATDWELL-A: all or nothing: one zone failing leaves every zone's state exactly as it was, the passing zone too");
+        /* order independence: the failing zone is the first one fitted */
+        const int k2[3] = {2, 1, 0};
+        atdw_fill(&w, 780u, k2);
+        atdw_fit_all(&w);
+        atdw_save(&w, &before);
+        TEST_CHECK(!az_ws_dwell_second_chance(&w) && atdw_same(&w, &before), "ATDWELL-A: all or nothing, the creeping zone first: also restored exactly");
+    }
+    {   /* not before 120 min of dwell, from 120 min */
+        const int kinds[3] = {0, 1, 0};
+        atdw_fill(&w, 710u, kinds);
+        atdw_fit_all(&w);
+        atdw_save(&w, &before);
+        TEST_CHECK(!az_ws_dwell_second_chance(&w) && atdw_same(&w, &before) && !w.sc_active, "ATDWELL-A: 119 min of dwell: no second chance, nothing touched");
+        atdw_fill(&w, 720u, kinds);
+        atdw_fit_all(&w);
+        TEST_CHECK(az_ws_dwell_second_chance(&w), "ATDWELL-A: exactly 120 min of dwell: the second chance runs and accepts");
+    }
+    {   /* not under the 16 h cap */
+        const int kinds[3] = {0, 1, 0};
+        atdw_fill(&w, 780u, kinds);
+        atdw_fit_all(&w);
+        atdw_save(&w, &before);
+        w.cap_fin = true;
+        TEST_CHECK(!az_ws_dwell_second_chance(&w) && atdw_same(&w, &before), "ATDWELL-A: under the cap (cap_fin) there is no second chance");
+        w.cap_fin = false;
+        TEST_CHECK(az_ws_sc_begin(&w), "ATDWELL-A setup: a second chance is open");
+        w.cap_fin = true;                                                            /* the cap fires while it is under way */
+        TEST_CHECK(az_ws_sc_step(&w) == -1 && atdw_same(&w, &before) && !w.sc_active && w.sc_pending == 0u, "ATDWELL-A: the cap firing in a second chance restores today's state exactly");
+    }
+    {   /* never overriding an accepted run */
+        const int kinds[3] = {0, 0, 0};
+        atdw_fill(&w, 780u, kinds);
+        atdw_fit_all(&w);
+        atdw_save(&w, &before);
+        TEST_CHECK(az_ws_dwell_soaked(&w) && !az_ws_dwell_second_chance(&w) && atdw_same(&w, &before), "ATDWELL-A: a dwell today's rule accepts is not touched (no second chance, state bit for bit)");
+    }
+    {   /* one fit per call: the aux restart closes a second chance */
+        const int kinds[3] = {0, 1, 0};
+        atdw_fill(&w, 780u, kinds);
+        atdw_fit_all(&w);
+        TEST_CHECK(az_ws_sc_begin(&w) && w.sc_active, "ATDWELL-A setup: open");
+        w.aux_mask = 0u;
+        w.ph = AZ_P_DWELL;
+        TEST_CHECK(az_ws_note_aux(&w, 1u) && !w.sc_active && w.sc_pending == 0u && w.dwell_n == 0u, "ATDWELL-A: an aux restart of the dwell closes the second chance");
+    }
+    {   /* a 1 h creeping case: the last hour creeps up by 6 % of the duty, the hour before was flat: refused */
+        const int kinds[3] = {0, 0, 0};
+        atdw_fill(&w, 780u, kinds);
+        for (uint16_t j = 420u; j < 780u; j++) w.dwell_u[1][j] = (float)(0.60 + 0.06 * (double)(j - 420u) / 360.0);
+        atdw_fit_all(&w);
+        atdw_save(&w, &before);
+        TEST_CHECK(!az_ws_dwell_second_chance(&w) && atdw_same(&w, &before), "ATDWELL-A: a 1 h creep of 6 % of the duty in the last hour is refused, state exactly as before");
+    }
+    {   /* the real run, replayed on the DECODED engine input (atdwell_real_duty.inc: s_d, the on-ticks of the trailing 60 s at each 10 s tick, rebuilt from the device's 40 s trace rows by
+         * docs/sim/data/atfinish/decode_windows.py). Checked every 10 min from 90 min to the last check before the end of the trace, like the engine. VALIDATION: today's rule must refuse at every
+         * one of those checks, as the device did (it ended the 4 h hold without a result). Priors: the hold tau of the checkpoint, as the engine derives it from the decoded checkpoint hold (az_ws_hold_conv_step at
+         * the engine's own once-a-minute checks, the first check that converges ends the hold); four alignments of the dwell's 30 pre-loaded samples (the transition sample is one of four) and of the hold start. */
+        uint8_t zi[3] = {0, 1, 2};
+        int today_acc_total = 0, today_acc_total_a123 = 0, acc_sc_a0 = -1, hold_bad = 0;
+        for (unsigned al = 0; al < 4u; al++) {
+            float hold_tau = 0.0f;
+            unsigned hold_n_dec = 0u;
+            {
+                az_ws_init(&w, 3, zi, 22.0f, 22.0f, 700.0f, 948.5f, 150.0f, 80.0f, 0.0f);
+                for (unsigned j = 0; j + al < ATDW_REAL_HOLD_N && j < AZ_HOLD_N; j++) for (int k = 0; k < 3; k++) w.hold_u[k][j] = (float)k_atdw_real_hold60[j + al][k] / 60.0f;
+                for (unsigned n = AZ_CP_HOLD_MIN_S / AAZ_GB_SAMPLE_S; n + al <= ATDW_REAL_HOLD_N; n += AZ_CP_CHECK_SAMPLES) {   /* the engine's once-a-minute convergence checks; the first that converges ends the hold */
+                    w.hold_n = (uint16_t)n;
+                    az_ws_hold_conv_begin(&w);
+                    bool hc = false;
+                    int guard = 0;
+                    while (!az_ws_hold_conv_step(&w, &hc) && guard++ < 8) {}
+                    float mx = 0.0f;
+                    for (int k = 0; k < 3; k++) if (isfinite(w.hc_tau[k]) && w.hc_tau[k] > mx) mx = w.hc_tau[k];
+                    hold_tau = mx;
+                    hold_n_dec = n;
+                    if (hc) break;
+                }
+                printf("  ATDWELL real replay (alignment %u): the checkpoint hold fit decides at %u samples, tau %.0f / %.0f / %.0f s, hold_tau_s %.0f\n", al * 10u, hold_n_dec, (double)w.hc_tau[0], (double)w.hc_tau[1], (double)w.hc_tau[2], (double)hold_tau);
+            }
+            if (al > 0u && hold_n_dec != 306u) hold_bad++;
+            const float taus[3] = {hold_tau, 0.0f, 1800.0f};
+            for (unsigned ti = 0; ti < 3u; ti++) {
+                az_ws_init(&w, 3, zi, 22.0f, 22.0f, 700.0f, 948.5f, 150.0f, 80.0f, 0.0f);
+                w.t_test_c = 948.5f;
+                w.hold_tau_s = taus[ti];
+                const unsigned nser = ATDW_REAL_N - al;
+                for (unsigned j = 0; j < nser && j < AZ_DWELL_N; j++) for (int k = 0; k < 3; k++) w.dwell_u[k][j] = (float)k_atdw_real_sd60[j + al][k] / 60.0f;
+                int first_sc = -1, n_today = 0;
+                char tl[160] = "";
+                for (unsigned b = AZ_DWELL_MIN_SAMPLES; b <= nser && b < AZ_DWELL_N; b += AZ_DWELL_CHECK_SAMPLES) {
+                    w.dwell_n = (uint16_t)b;
+                    atdw_fit_all(&w);
+                    const bool today = az_ws_dwell_soaked(&w);
+                    const char *why[3];
+                    double trend[3], uinf[3];
+                    for (int k = 0; k < 3; k++) {
+                        uinf[k] = w.dz_uinf[k];
+                        why[k] = !w.dz_ok[k] ? "fit" : !w.dz_soaked[k] ? "stationary" : !w.dz_conv[k] ? "converged" : "ok";
+                        double sy = 0.0, sty = 0.0;
+                        const unsigned wn = AZ_DWELL_SECOND_WIN_SAMPLES;
+                        const double c = 0.5 * (double)(wn - 1u);
+                        for (unsigned j = 0; j < wn && b >= wn; j++) { const double y = (double)w.dwell_u[k][b - wn + j]; sy += y, sty += ((double)j - c) * y; }
+                        const double var = (double)wn * ((double)wn * (double)wn - 1.0) / 12.0;
+                        trend[k] = b >= wn && sy > 0.0 ? 100.0 * (sty / var / 10.0 * 7200.0) / (sy / (double)wn) : 0.0;
+                    }
+                    const bool sc = !today && az_ws_dwell_second_chance(&w);
+                    if (sc && first_sc < 0) {
+                        first_sc = (int)b;
+                        printf("  ATDWELL real replay alignment %2u s, hold tau %4.0f s: second chance accepts at %u min, stored hold duty %.4f / %.4f / %.4f, K_i %.0f / %.0f / %.0f (T_test 948.5, ambient 25), unconverged-take not applied\n",
+                               al * 10u, (double)taus[ti], b / 6u, w.dz_uinf[0], w.dz_uinf[1], w.dz_uinf[2], 923.5 / w.dz_uinf[0], 923.5 / w.dz_uinf[1], 923.5 / w.dz_uinf[2]);
+                    }
+                    if (sc) { atdw_fit_all(&w); w.flags &= ~AUTOTUNE_AZ_FLAG_DWELL_LAST_HOUR; }
+                    if (today) { n_today++; snprintf(tl + strlen(tl), sizeof(tl) - strlen(tl), " %u", b / 6u); }
+                    if (al == 1u && ti == 0u) {
+                        printf("  ATDWELL real replay check %3u min: today %s, second chance %s | top %s u_inf %.4f trend %+5.1f %% | middle %s u_inf %.4f trend %+5.1f %% | bottom %s u_inf %.4f trend %+5.1f %%\n",
+                               b / 6u, today ? "ACCEPTS" : "refuses", sc ? "ACCEPTS" : "refuses", why[0], uinf[0], trend[0], why[1], uinf[1], trend[1], why[2], uinf[2], trend[2]);
+                    }
+                }
+                today_acc_total += n_today;
+                if (al > 0u) today_acc_total_a123 += n_today;
+                if (al == 1u && ti == 0u) acc_sc_a0 = first_sc;
+                printf("  ATDWELL real replay alignment %2u s, hold tau %4.0f s: today's rule accepts at %d checks (min:%s); second chance (floor %.0f %%) first accepts at %d min\n",
+                       al * 10u, (double)taus[ti], n_today, tl, AZ_DWELL_SECOND_TREND_FRAC * 100.0, first_sc < 0 ? -1 : first_sc / 6);
+            }
+        }
+        /* The device's checkpoint hold ended after 306 to 312 samples: at alignments 10, 20 and 30 s the decoded hold converges at the 306-sample check (as on the device) and today's rule refuses at every check of the
+         * dwell, at all three hold-tau priors. Alignment 0 s (the earliest possible start) does NOT reproduce the device: its hold does not converge at 306 and today's rule accepts once, at 190 min; it is excluded. */
+        TEST_CHECK(today_acc_total_a123 == 0, "ATDWELL-A real log (decoded s_d): today's rule refuses at every check from 90 min to 230 min, as on the device (alignments 10, 20, 30 s, three hold-tau priors)");
+        (void)today_acc_total;
+        TEST_CHECK(hold_bad == 0, "ATDWELL-A real log (decoded hold): the checkpoint hold converges at the 306-sample check at alignments 10, 20 and 30 s, as on the device");
+        TEST_CHECK(acc_sc_a0 >= 0, "ATDWELL-A real log (decoded s_d): the second chance accepts the real run at some check from 120 min");
+    }
+    {   /* the 3 % floor against a creeping zone, with the noise of the real device trace. A zone that creeps as base * (1 + p exp(-t/q)) from the start of the hold is what today's rule refuses; the second chance
+         * must not accept it either, however often it is asked (every 10 min from 120 min to the last check before the 4 h end), while a zone that was disturbed early and has settled since must be accepted.
+         * The noise is the real middle zone's duty of the trace (atdwell_real_duty.inc) around its own 133-sample (22 min) running mean, relative to the mean, at a random start sample per draw. The series is the DECODED engine input (s_d at 10 s ticks): its noise is sd 5.9 / 1.6 / 0.5 % of the mean on top / middle / bottom (the 40 s rows held for 4 ticks, used before the decode, carried a false 120 s ripple of 19 / 68 / 14 %). */
+        static double nz_rel[3][ATDW_REAL_N];
+        for (int k = 0; k < 3; k++) {
+            for (unsigned r = 0; r < ATDW_REAL_N; r++) {
+                if (r < 66u || r + 66u >= ATDW_REAL_N) { nz_rel[k][r] = 0.0; continue; }
+                double m = 0.0;
+                for (unsigned q = r - 66u; q <= r + 66u; q++) m += (double)k_atdw_real_sd60[q][k];
+                m /= 133.0;
+                nz_rel[k][r] = m > 0.0 ? ((double)k_atdw_real_sd60[r][k] - m) / m : 0.0;
+            }
+        }
+        static const struct { double p, q_h; } cr[] = {{0.30, 3.0}, {0.30, 4.5}, {0.30, 6.0}, {0.20, 3.0}, {0.20, 4.0}, {0.30, 9.0}, {0.30, 12.0}, {0.30, 20.0}}; /* the last three: M4, slow creeps the rules cannot tell from a settled zone */
+        static const double ns_levels[2] = {1.0, 0.25};   /* the decoded series' own noise (sd 5.9 / 1.6 / 0.5 % of the mean on top / middle / bottom), and a quarter of it */
+        unsigned seed = 12345u;
+        int ok_q = 0;
+        for (unsigned nl = 0; nl < 2u; nl++) {
+            const double ns = ns_levels[nl];
+            int wrong_q[8] = {0}, today_q[8] = {0};
+            double err_sc[8] = {0}, err_today[8] = {0};   /* M4: the stored middle-zone hold duty against the true asymptote 0.35, summed over the accepting draws (relative) */
+            for (unsigned ci = 0; ci < 8u; ci++) {
+                for (unsigned draw = 0; draw < 40u; draw++) {
+                    uint8_t zi[3] = {0, 1, 2};
+                    az_ws_init(&w, 3, zi, 25.0f, 25.0f, 835.0f, 1105.0f, 150.0f, 80.0f, 0.0f);
+                    w.t_test_c = 1105.0f;
+                    w.hold_tau_s = 600.0f;
+                    for (int k = 0; k < 3; k++) {
+                        seed = seed * 1664525u + 1013904223u;
+                        const unsigned off = 66u + (seed >> 16) % 280u;
+                        for (unsigned j = 0; j < AZ_DWELL_N; j++) {
+                            const double t = (double)j * 10.0;
+                            double u = 0.60 + 0.05 * exp(-t / 600.0);
+                            if (k == 1) u = 0.35 * (1.0 + cr[ci].p * exp(-t / (cr[ci].q_h * 3600.0)));
+                            const unsigned r = 66u + (off - 66u + j) % (ATDW_REAL_N - 132u);
+                            w.dwell_u[k][j] = (float)(u * (1.0 + ns * nz_rel[k][r]));
+                        }
+                    }
+                    bool acc = false, today = false;
+                    for (unsigned b = AZ_DWELL_MIN_SAMPLES; b < AZ_DWELL_N && !acc && !today; b += AZ_DWELL_CHECK_SAMPLES) {
+                        w.dwell_n = (uint16_t)b;
+                        atdw_fit_all(&w);
+                        if (az_ws_dwell_soaked(&w)) today = true;
+                        else if (az_ws_dwell_second_chance(&w)) acc = true;
+                    }
+                    if (today) today_q[ci]++, err_today[ci] += w.dz_uinf[1] / 0.35 - 1.0;
+                    else if (acc) wrong_q[ci]++, err_sc[ci] += w.dz_uinf[1] / 0.35 - 1.0;
+                }
+                printf("  ATDWELL-A creep, noise x%.2f, p=%.2f q=%.1f h: of 40 draws today's rule accepted %d (mean hold duty error %+.1f %%), the second chance wrongly accepted %d (mean error %+.1f %%)\n", ns, cr[ci].p, cr[ci].q_h, today_q[ci],
+                       today_q[ci] ? 100.0 * err_today[ci] / today_q[ci] : 0.0, wrong_q[ci], wrong_q[ci] ? 100.0 * err_sc[ci] / wrong_q[ci] : 0.0);
+            }
+            TEST_CHECK(wrong_q[0] == 0 && wrong_q[1] == 0 && wrong_q[2] == 0, "ATDWELL-A: a middle zone creeping by 30 % (q 3 to 6 h) is never accepted by the second chance in 40 noisy draws, checked every 10 min to the 4 h end (the two 15 min means floor accepted 26 to 40 of 40)");
+            {   /* M4: the limit, pinned as measured (same seeds, so exact). A creep with q of 9 h or more is accepted by BOTH rules (today's rule included), and what they store is 18 to 30 % above the true hold duty */
+                static const int pin_today[2][3] = {{23, 27, 27}, {3, 2, 9}}, pin_sc[2][3] = {{4, 12, 13}, {0, 10, 31}};
+                bool pins = true, err_ok = true;
+                for (unsigned qi = 0; qi < 3u; qi++) {
+                    pins = pins && today_q[5 + qi] == pin_today[nl][qi] && wrong_q[5 + qi] == pin_sc[nl][qi];
+                    if (today_q[5 + qi] > 0) err_ok = err_ok && err_today[5 + qi] / today_q[5 + qi] > 0.18 && err_today[5 + qi] / today_q[5 + qi] < 0.30;
+                    if (wrong_q[5 + qi] > 0) err_ok = err_ok && err_sc[5 + qi] / wrong_q[5 + qi] > 0.18 && err_sc[5 + qi] / wrong_q[5 + qi] < 0.30;
+                }
+                TEST_CHECK(pins, "ATDWELL-A creep limit (M4): a middle zone creeping by 30 % with q of 9, 12 and 20 h is accepted by today's rule (23/27/27 of 40 draws at the decoded noise, 3/2/9 at a quarter of it) and by the second chance in the counts measured (4/12/13 and 0/10/31): the limit of both rules");
+                TEST_CHECK(err_ok, "ATDWELL-A creep limit (M4): the hold duty stored for such a creep is 18 to 30 % above the true one, by either rule");
+            }
+            TEST_CHECK(wrong_q[3] <= 2 && wrong_q[4] <= 2, "ATDWELL-A: a creep of 20 % (q 3 and 4 h) is accepted in at most 2 of 40 draws (residual error 3 % x q / 2 h of the hold duty)");
+            int ok_draws = 0, late_draws = 0;
+            for (unsigned draw = 0; draw < 40u; draw++) {   /* settled after an early disturbance: accepted at some check, and early */
+                uint8_t zi[3] = {0, 1, 2};
+                az_ws_init(&w, 3, zi, 25.0f, 25.0f, 835.0f, 1105.0f, 150.0f, 80.0f, 0.0f);
+                w.t_test_c = 1105.0f;
+                w.hold_tau_s = 600.0f;
+                for (int k = 0; k < 3; k++) {
+                    seed = seed * 1664525u + 1013904223u;
+                    const unsigned off = 66u + (seed >> 16) % 280u;
+                    for (unsigned j = 0; j < AZ_DWELL_N; j++) {
+                        double u = 0.60 + 0.05 * exp(-(double)j * 10.0 / 600.0);
+                        if (k == 1 && j >= 100u && j < 340u) u += 0.15;
+                        const unsigned r = 66u + (off - 66u + j) % (ATDW_REAL_N - 132u);
+                        w.dwell_u[k][j] = (float)(u * (1.0 + ns * nz_rel[k][r]));
+                    }
+                }
+                for (unsigned b = AZ_DWELL_MIN_SAMPLES; b < AZ_DWELL_N; b += AZ_DWELL_CHECK_SAMPLES) {
+                    w.dwell_n = (uint16_t)b;
+                    atdw_fit_all(&w);
+                    if (az_ws_dwell_soaked(&w) || az_ws_dwell_second_chance(&w)) { ok_draws++; if (b > 840u) late_draws++; break; }
+                }
+            }
+            printf("  ATDWELL-A settled-after-disturbance, noise x%.2f, 40 draws: accepted %d, of them after 140 min %d\n", ns, ok_draws, late_draws);
+            if (nl == 0u || ok_draws < ok_q) ok_q = ok_draws;
+        }
+        TEST_CHECK(ok_q >= 36, "ATDWELL-A: at the decoded series' own noise and at a quarter of it, a zone disturbed early and settled since is accepted by the 4 h end in at least 36 of 40 draws (the refusals above are not vacuous)");
+    }
+    {   /* lasting step in the middle zone's duty, started 30 or 45 min before a check at 200 min of dwell and never returning: the second chance's least-squares floor must tell it from a settled zone.
+         * Noise: the decoded series' own (see the creep block). Printed as the count of 40 draws the second chance accepted (today's rule counted separately); pinned below. */
+        static double nzs[3][ATDW_REAL_N];   /* a check at 200 min (1200 samples), where a settled zone at this noise is accepted */
+        for (int k = 0; k < 3; k++) {
+            for (unsigned r = 0; r < ATDW_REAL_N; r++) {
+                if (r < 66u || r + 66u >= ATDW_REAL_N) { nzs[k][r] = 0.0; continue; }
+                double m = 0.0;
+                for (unsigned q = r - 66u; q <= r + 66u; q++) m += (double)k_atdw_real_sd60[q][k];
+                m /= 133.0;
+                nzs[k][r] = m > 0.0 ? ((double)k_atdw_real_sd60[r][k] - m) / m : 0.0;
+            }
+        }
+        static const double step_pct[5] = {0.0, 0.02, 0.03, 0.05, 0.10};
+        static const unsigned start_before_min[2] = {30u, 45u};
+        unsigned seed = 777u;
+        int acc_tab[5][2];
+        for (unsigned si = 0; si < 5u; si++) for (unsigned bi = 0; bi < 2u; bi++) {
+            int acc = 0, today = 0;
+            for (unsigned draw = 0; draw < 40u; draw++) {
+                uint8_t zi[3] = {0, 1, 2};
+                az_ws_init(&w, 3, zi, 25.0f, 25.0f, 835.0f, 1105.0f, 150.0f, 80.0f, 0.0f);
+                w.t_test_c = 1105.0f;
+                w.hold_tau_s = 600.0f;
+                const unsigned n = 1200u, s0 = n - start_before_min[bi] * 6u;
+                for (int k = 0; k < 3; k++) {
+                    seed = seed * 1664525u + 1013904223u;
+                    const unsigned off = 66u + (seed >> 16) % 280u;
+                    for (unsigned j = 0; j < n; j++) {
+                        double u = 0.60 + 0.05 * exp(-(double)j * 10.0 / 600.0);
+                        if (k == 1 && j >= 100u && j < 340u) u += 0.15;          /* the early disturbance that fails today's rule */
+                        if (k == 1 && j >= s0) u *= 1.0 + step_pct[si];            /* the lasting step */
+                        const unsigned r = 66u + (off - 66u + j) % (ATDW_REAL_N - 132u);
+                        w.dwell_u[k][j] = (float)(u * (1.0 + nzs[k][r]));
+                    }
+                }
+                w.dwell_n = (uint16_t)n;
+                atdw_fit_all(&w);
+                if (az_ws_dwell_soaked(&w)) today++;
+                else if (az_ws_dwell_second_chance(&w)) acc++;
+            }
+            acc_tab[si][bi] = acc;
+            printf("  ATDWELL-A lasting step %.0f %% starting %u min before a check at 200 min: second chance accepted %d of 40 (today's rule %d)\n", step_pct[si] * 100.0, start_before_min[bi], acc, today);
+        }
+        int step_acc = 0;
+        for (unsigned si = 1; si < 5u; si++) step_acc += acc_tab[si][0] + acc_tab[si][1];
+        TEST_CHECK(step_acc == 0 && acc_tab[0][0] >= 8 && acc_tab[0][1] >= 8, "ATDWELL-A: a lasting step of 2, 3, 5 or 10 % in the last 30 or 45 min is refused by the second chance in every one of 40 noisy draws, while the same series without the step is accepted in at least 8 of 40 (11 and 18 measured at 3 %: one check, the decoded noise)");
+    }
+    {   /* the engine's own step (az_dwell_fit_step, one fit per 1 Hz tick) through a second chance: start, refusal with restore, aux restart */
+        const int kinds[3] = {0, 1, 0};
+        atdw_state_t before;
+        atdw_fill(&w, 780u, kinds);                  /* a zone disturbed early: today's rule refuses at 130 min, the last hour passes */
+        w.ph = AZ_P_DWELL;
+        w.dwell_pending = 7u;
+        w.cap_fin = false;
+        TEST_CHECK(!az_dwell_fit_step(&w) && !az_dwell_fit_step(&w) && !w.sc_active && w.dwell_pending == 4u, "ATDWELL-A engine step: one zone is fitted per tick, no second chance yet");
+        TEST_CHECK(!az_dwell_fit_step(&w) && w.sc_active && w.sc_pending != 0u && w.dwell_pending == 0u, "ATDWELL-A engine step: after the third fit today's rule has failed and the second chance starts, the dwell goes on");
+        atdw_fill(&w, 780u, kinds);                  /* refusal with restore: the middle zone creeps in the last hour */
+        for (uint16_t j = 420u; j < 780u; j++) w.dwell_u[1][j] = (float)(0.60 + 0.06 * (double)(j - 420u) / 360.0);
+        w.ph = AZ_P_DWELL;
+        w.dwell_pending = 7u;
+        for (int t = 0; t < 3; t++) (void)az_dwell_fit_step(&w);
+        atdw_save(&w, &before);
+        TEST_CHECK(w.sc_active, "ATDWELL-A engine step setup: second chance open on the creeping series");
+        int guard = 0;
+        bool ended = false;
+        while (w.sc_active && guard++ < 10) ended = az_dwell_fit_step(&w);
+        TEST_CHECK(!ended && !w.sc_active && w.sc_pending == 0u && w.dwell_pending == 0u && w.ph == AZ_P_DWELL && atdw_same(&w, &before) && (w.flags & AUTOTUNE_AZ_FLAG_DWELL_LAST_HOUR) == 0u,
+                   "ATDWELL-A engine step: a refused second chance restores today's per-zone state exactly and the dwell goes on (no result, no flag)");
+        atdw_fill(&w, 780u, kinds);                  /* aux restart in the middle of a second chance */
+        w.ph = AZ_P_DWELL;
+        w.dwell_pending = 7u;
+        w.aux_mask = 0u;
+        for (int t = 0; t < 3; t++) (void)az_dwell_fit_step(&w);
+        TEST_CHECK(w.sc_active && az_ws_note_aux(&w, 1u) && !w.sc_active && w.sc_pending == 0u && w.dwell_n == 0u, "ATDWELL-A engine step: an aux restart closes the second chance and clears the dwell store");
+        atdw_fill(&w, 780u, kinds);                  /* the 16 h cap fires in a second chance: today's state is back before the cap's own fits */
+        w.ph = AZ_P_DWELL;
+        w.dwell_pending = 7u;
+        for (int t = 0; t < 3; t++) (void)az_dwell_fit_step(&w);
+        atdw_save(&w, &before);
+        w.cap_fin = true;
+        az_ws_sc_abort(&w);
+        TEST_CHECK(!w.sc_active && w.sc_pending == 0u && atdw_same(&w, &before), "ATDWELL-A engine step: the cap closing a second chance leaves the state as it was when the second chance began");
+        w.cap_fin = false;
+    }
+}
+
+/* ATDWELL-A M2 (review 2026-12-26): the device's own final numbers. The end snapshot of the real run (logs/kiln_runs/autotune_2026-12-25/snapshot_end.json, read only) holds az_w_i = 1.5315 / 0.1899 / 1.2785, the
+ * w_i = u_inf / mean(u_inf) of the fit the device ran over its whole 4 h dwell (1440 samples). The DECODED series (atdwell_real_duty.inc) through the real C fit at the start alignment of 10 s gives exactly these;
+ * alignment 0 s does not (the device's hold converges at 306 samples only from 10 s on, see the real replay above). */
+static float atdw_real_hold_tau(az_ws_t *w, unsigned al)
+{
+    uint8_t zi[3] = {0, 1, 2};
+    float hold_tau = 0.0f;
+    az_ws_init(w, 3, zi, 20.35f, 20.35f, 700.0f, 948.5f, 150.0f, 80.0f, 0.0f);
+    for (unsigned j = 0; j + al < ATDW_REAL_HOLD_N && j < AZ_HOLD_N; j++) for (int k = 0; k < 3; k++) w->hold_u[k][j] = (float)k_atdw_real_hold60[j + al][k] / 60.0f;
+    for (unsigned n = AZ_CP_HOLD_MIN_S / AAZ_GB_SAMPLE_S; n + al <= ATDW_REAL_HOLD_N; n += AZ_CP_CHECK_SAMPLES) {
+        w->hold_n = (uint16_t)n;
+        az_ws_hold_conv_begin(w);
+        bool hc = false;
+        int guard = 0;
+        while (!az_ws_hold_conv_step(w, &hc) && guard++ < 8) {}
+        float mx = 0.0f;
+        for (int k = 0; k < 3; k++) if (isfinite(w->hc_tau[k]) && w->hc_tau[k] > mx) mx = w->hc_tau[k];
+        hold_tau = mx;
+        if (hc) break;
+    }
+    return hold_tau;
+}
+static void atdw_real_load(az_ws_t *w, unsigned al, unsigned n, float hold_tau)
+{
+    uint8_t zi[3] = {0, 1, 2};
+    az_ws_init(w, 3, zi, 20.35f, 20.35f, 700.0f, 948.5f, 150.0f, 80.0f, 0.0f); /* ambient 20.35 C: what the device used (K of the snapshot / the study) */
+    w->t_test_c = 948.5f;
+    w->hold_tau_s = hold_tau;
+    for (unsigned j = 0; j < n && j + al < ATDW_REAL_N; j++) for (int k = 0; k < 3; k++) w->dwell_u[k][j] = (float)k_atdw_real_sd60[j + al][k] / 60.0f;
+    w->dwell_n = (uint16_t)n;
+}
+static bool atdw_near4(double v, double want) { return fabs(v - want) < 0.00005 + 1e-12; } /* equal to the 4 digits printed */
+
+static void test_atdwell_a_real_final_numbers(void)
+{
+    TEST_SECTION("ATDWELL-A M2: the device's own final w_i from the decoded series, the 130 min acceptance, and the result build on it");
+    static az_ws_t w;
+    const double dev_w[3] = {1.5315, 0.1899, 1.2785};          /* snapshot_end.json az_w_i, top / middle / bottom */
+    const float tau_prior[3] = {0.0f, 1800.0f, 0.0f};
+    for (int ti = 0; ti < 3; ti++) {                           /* the match does not depend on the hold-tau prior */
+        float ht = ti == 1 ? 1800.0f : 0.0f;
+        if (ti == 2) ht = atdw_real_hold_tau(&w, 1u);
+        (void)tau_prior;
+        atdw_real_load(&w, 1u, 1440u, ht);
+        atdw_fit_all(&w);
+        const bool ok = az_ws_dwell_result(&w);                 /* the device's end: not soaked, the result of the plain fit (no unconverged take) */
+        printf("  M2 hold tau %.0f s, n = 1440, alignment 10 s: ok %d, soaked %d, dz_uinf %.4f / %.4f / %.4f, w %.4f / %.4f / %.4f (device 1.5315 / 0.1899 / 1.2785)\n", (double)ht, ok, az_ws_dwell_soaked(&w),
+               w.dz_uinf[0], w.dz_uinf[1], w.dz_uinf[2], w.dw_w[0], w.dw_w[1], w.dw_w[2]);
+        TEST_CHECK(ok && !az_ws_dwell_soaked(&w) && atdw_near4(w.dw_w[0], dev_w[0]) && atdw_near4(w.dw_w[1], dev_w[1]) && atdw_near4(w.dw_w[2], dev_w[2]),
+                   "ATDWELL-A M2: the decoded series at alignment 10 s, 1440 samples, through the real fit gives the device's own final w_i (1.5315 / 0.1899 / 1.2785) to 4 digits, and today's rule did not accept it");
+    }
+    const float ht = atdw_real_hold_tau(&w, 1u);
+    atdw_real_load(&w, 1u, 780u, ht);                          /* 130 min of dwell */
+    atdw_fit_all(&w);
+    TEST_CHECK(!az_ws_dwell_soaked(&w), "ATDWELL-A M2 setup: today's rule refuses at 130 min");
+    TEST_CHECK(az_ws_dwell_second_chance(&w) && az_ws_dwell_soaked(&w) && (w.flags & AUTOTUNE_AZ_FLAG_DWELL_LAST_HOUR) != 0u, "ATDWELL-A M2: the second chance accepts the real run at 130 min of dwell");
+    printf("  M2 accepted at 130 min: hold duty %.4f / %.4f / %.4f\n", w.dz_uinf[0], w.dz_uinf[1], w.dz_uinf[2]);
+    TEST_CHECK(atdw_near4(w.dz_uinf[0], 0.7988) && atdw_near4(w.dz_uinf[1], 0.3384) && atdw_near4(w.dz_uinf[2], 0.8390), "ATDWELL-A M2: the stored hold duties at 130 min are 0.7988 / 0.3384 / 0.8390 (top / middle / bottom), to 4 digits");
+    /* the engine's own finish: the dwell result and then the RESULT BUILD on this acceptance. Inputs the device logged nowhere and that the log study reconstructed (docs/sim/LOGTUNE_STUDY.md, the same run, so
+     * not independent of the log-derived set): the checkpoint-ramp k' 0.087 / 0.095 / 0.097 C/s per duty (the dwell's own k' was 0 on the device), the cold tangent dead time 590 / 655 / 630 s (raw; the engine scales by 0.25). */
+    az_ws_dwell_take_unconverged(&w);
+    TEST_CHECK(az_ws_dwell_result(&w), "ATDWELL-A M2: the dwell result is built from the accepted window");
+    w.flags |= AUTOTUNE_AZ_FLAG_DWELL_DONE | AUTOTUNE_AZ_FLAG_RELAY_SKIPPED;
+    w.kp_use[0] = 0.087; w.kp_use[1] = 0.095; w.kp_use[2] = 0.097;
+    const int tan_raw[3] = {590, 655, 630};
+    const double l_keep = s_e3p_l_ovr;
+    s_e3p_l_ovr = 0.0;                                         /* no injected L: the cold tangent below is the only source, as on the device */
+    az_result_t res[3];
+    memset(res, 0, sizeof(res));
+    for (int k = 0; k < 3; k++) {
+        s_e3u_tan_ovr = (double)tan_raw[k];
+        az_result_build(&w, true);
+        res[k] = w.rs[k];
+    }
+    s_e3u_tan_ovr = 0.0;
+    s_e3p_l_ovr = l_keep;
+    const double log_kp[3] = {0.0188, 0.0092, 0.0189}, log_ki[3] = {4.6e-6, 1.07e-6, 5.5e-6}, log_k[3] = {1183.0, 2725.0, 1112.0}; /* the log-derived set (LOGTUNE_STUDY, the same run: not independent) */
+    bool plausible = true;
+    for (int k = 0; k < 3; k++) {
+        const az_result_t *r = &res[k];
+        const double ki = (double)r->kp / (double)r->ti_s;
+        printf("  M2 result zone %d: kind %u flags 0x%X, K %.0f, k' %.3f, tau %.0f s, L raw %.0f s, L\' %.0f s, Kp %.4f, Ti %.0f s, Ki %.2e\n", k, (unsigned)r->kind, (unsigned)r->flags, (double)r->k, (double)r->kprime, (double)r->tau_s, (double)r->tan_l_s, (double)r->l_use_s,
+               (double)r->kp, (double)r->ti_s, ki);
+        plausible = plausible && (r->kind == AUTOTUNE_AZ_RES_SKIPPED || r->kind == AUTOTUNE_AZ_RES_QUICK) && isfinite(r->kp) && r->kp > 0.0f && isfinite(r->ti_s) && r->ti_s > 0.0f
+                    && fabs((double)r->kp / log_kp[k] - 1.0) < 0.06 && fabs(ki / log_ki[k] - 1.0) < 0.06 && fabs((double)r->k / log_k[k] - 1.0) < 0.05;
+    }
+    TEST_CHECK(plausible, "ATDWELL-A M2: the result build on the 130 min acceptance stores gains for all three zones, within 6 % (Kp, Ki) and 5 % (K) of the log-derived set 0.0188 / 0.0092 / 0.0189, 4.6e-6 / 1.07e-6 / 5.5e-6, 1183 / 2725 / 1112");
+    /* the relay phase: the amplitude room at this point */
+    w.t_amb_c = 20.35f;
+    const bool sized = az_rl_size(&w);
+    printf("  M2 relay room at 130 min: az_rl_size %d, u_hold %.4f, d_max %.4f (minimum %.2f)\n", sized, (double)w.rl_uhold, (double)w.rl_dmax, (double)AAZ_RELAY_MIN_D);
+    {   /* the other skip rule that depends on this point: the whole-run cap. Elapsed at the acceptance: the device's 52882 s at its end minus the 110 min of dwell it would have saved */
+        const uint32_t need_s = az_relay_need_s(&w), elapsed_s = 52882u - 14400u + 7800u;
+        printf("  M2 relay time at 130 min: predicted testing time %u s, elapsed about %u s, cap %u s, short %d\n", (unsigned)need_s, (unsigned)elapsed_s, (unsigned)AUTOTUNE_AZ_RUN_CAP_S, az_relay_time_short(elapsed_s, need_s));
+        TEST_CHECK(!az_relay_time_short(elapsed_s, need_s), "ATDWELL-A M2: at the 130 min acceptance the predicted testing time still fits under the 16 h cap (the relay is not skipped for time)");
+    }
+    TEST_CHECK(sized && w.rl_dmax >= (float)AAZ_RELAY_MIN_D, "ATDWELL-A M2: at the 130 min acceptance the relay's amplitude room is enough (d_max >= 0.1): the relay phase would have started");
+}
+
+/* ATDWELL-A M3 (review 2026-12-26): mutations the first test round missed. (1) the cached testing time must be refreshed by every dwell fit (az_ws_dwell_fit_range drops it); (2) the 16 h cap firing in a second chance,
+ * driven through az_dwell_fit_step (the cap's own one-fit-per-tick follows the abort; the dwell does not end in the same call); (3) the accept path az_dwell_fit_step -> az_dwell_finish on a live engine. */
+static void atdw_series_live(az_ws_t *w, uint16_t n, const int kinds[3])
+{
+    for (int k = 0; k < 3; k++) {
+        for (uint16_t j = 0; j < n; j++) {
+            const double t = (double)j * 10.0;
+            double u = 0.60 + 0.05 * exp(-t / 600.0) + 0.001 * sin((double)j * 0.7 + (double)k);
+            if (kinds[k] == 1 && j >= 100u && j < 340u) u += 0.15;
+            w->dwell_u[k][j] = (float)u;
+        }
+    }
+    w->dwell_n = n;
+}
+static void test_atdwell_a_engine_paths(void)
+{
+    TEST_SECTION("ATDWELL-A M3: cached testing time refreshed by a fit; cap in a second chance through az_dwell_fit_step; accept path to az_dwell_finish");
+    static az_ws_t w;
+    const int kinds[3] = {0, 1, 0};
+    {   /* TCNOISE: a zone latched by the noise detector may still use the second chance, and its result keeps the TC_DISTURBED flag (the middle zone, the one that needs the second chance, is the latched one) */
+        atdw_fill(&w, 780u, kinds);
+        w.tcn_mask = 0x02u;
+        for (uint8_t k = 0; k < 3; k++) w.kp_use[k] = 0.09;
+        atdw_fit_all(&w);
+        TEST_CHECK(!az_ws_dwell_soaked(&w) && az_ws_dwell_second_chance(&w) && (w.flags & AUTOTUNE_AZ_FLAG_DWELL_LAST_HOUR) != 0u, "ATDWELL-A M3: a zone latched by the thermocouple-noise detector still gets the second chance and is accepted on its last 60 min");
+        az_ws_dwell_take_unconverged(&w);
+        TEST_CHECK(az_ws_dwell_result(&w), "ATDWELL-A M3 setup: the dwell result of the latched zone's accepted window");
+        w.flags |= AUTOTUNE_AZ_FLAG_DWELL_DONE | AUTOTUNE_AZ_FLAG_RELAY_SKIPPED;
+        az_result_build(&w, true);
+        TEST_CHECK((w.rs[1].flags & AUTOTUNE_AZ_RF_TC_DISTURBED) != 0u && (w.rs[0].flags & AUTOTUNE_AZ_RF_TC_DISTURBED) == 0u && (w.rs[2].flags & AUTOTUNE_AZ_RF_TC_DISTURBED) == 0u,
+                   "ATDWELL-A M3: the result of the latched zone keeps its tc_disturbed flag, the others do not carry it");
+    }
+    {   /* the cached testing time: one value per check bucket, but a fit of the zones drops it (the provisional K changed) */
+        atdw_fill(&w, 780u, kinds);
+        for (uint8_t k = 0; k < 3; k++) w.kp_use[k] = 2.0;                       /* tau = K / k' about 900 s: the predicted period is under the relay time limits, so it follows K */
+        atdw_fit_all(&w);
+        const uint32_t need1 = az_relay_need_dwell_s(&w);
+        TEST_CHECK(w.dw_need_at == (uint16_t)(w.dwell_n / AZ_DWELL_CHECK_SAMPLES), "ATDWELL-A M3 setup: the testing time is cached for this check");
+        for (int k = 0; k < 3; k++) for (uint16_t j = 0; j < 780u; j++) w.dwell_u[k][j] = (float)(0.5 * (double)w.dwell_u[k][j]); /* the same dwell length, other data: a refit gives another u_inf and so another K */
+        atdw_fit_all(&w);
+        TEST_CHECK(w.dw_need_at == 0xFFFFu, "ATDWELL-A M3: a dwell fit drops the cached testing time");
+        const uint32_t need2 = az_relay_need_dwell_s(&w);
+        printf("  M3 testing time before and after a refit with other data: %u s -> %u s\n", (unsigned)need1, (unsigned)need2);
+        TEST_CHECK(need2 != need1, "ATDWELL-A M3: the testing time follows the refit (not the value cached before it)");
+    }
+    {   /* the cap fires while a second chance is open: the abort restores today's state and the cap's own fits follow, one zone per tick, before the dwell ends */
+        k_start();
+        char err[200] = {0};
+        TEST_CHECK(k_run_all(1200.0f, err, sizeof(err)) && s_at.az_ws != NULL, "ATDWELL-A M3 setup: a live all-zones run");
+        az_ws_t *lw = s_at.az_ws;
+        if (lw != NULL && lw->nz == 3u) {
+            atdw_series_live(lw, 780u, kinds);
+            lw->ph = AZ_P_DWELL;
+            lw->cap_fin = false;
+            lw->dwell_pending = 7u;
+            lw->sc_active = false;
+            for (int t = 0; t < 3; t++) (void)az_dwell_fit_step(lw);
+            TEST_CHECK(lw->sc_active, "ATDWELL-A M3 setup: second chance open");
+            lw->cap_fin = true;                                                   /* az_tick_body: the cap fires, the minimum dwell is in */
+            lw->dwell_pending = 7u;
+            TEST_CHECK(!az_dwell_fit_step(lw) && !lw->sc_active && lw->sc_pending == 0u && lw->dwell_pending == 6u && s_at.state == AUTOTUNE_ENGINE_ALLZONES,
+                       "ATDWELL-A M3: the cap in a second chance: the first call closes it and fits ONE zone of the cap's own fits; the run does not end in that call");
+            TEST_CHECK(!az_dwell_fit_step(lw) && lw->dwell_pending == 4u && s_at.state == AUTOTUNE_ENGINE_ALLZONES, "ATDWELL-A M3: the cap's second fit, run still going");
+            TEST_CHECK(az_dwell_fit_step(lw) && s_at.az_ws == NULL && (s_at.state == AUTOTUNE_ENGINE_DONE || s_at.state == AUTOTUNE_ENGINE_ABORTED), "ATDWELL-A M3: after the third fit the run ends with the cap's own result");
+            TEST_CHECK((s_at.az_flags & AUTOTUNE_AZ_FLAG_DWELL_LAST_HOUR) == 0u, "ATDWELL-A M3: a cap end is never marked as accepted on the last hour");
+        }
+    }
+    {   /* the accept path: engine step -> second chance accepts -> az_dwell_finish builds the dwell result and ends the run */
+        k_start();
+        char err[200] = {0};
+        TEST_CHECK(k_run_all(1200.0f, err, sizeof(err)) && s_at.az_ws != NULL, "ATDWELL-A M3 setup: a live all-zones run for the accept path");
+        az_ws_t *lw = s_at.az_ws;
+        if (lw != NULL && lw->nz == 3u) {
+            atdw_series_live(lw, 780u, kinds);
+            lw->ph = AZ_P_DWELL;
+            lw->cap_fin = false;
+            lw->dwell_pending = 7u;
+            lw->sc_active = false;
+            bool ended = false;
+            int steps = 0;
+            for (; steps < 12 && !ended; steps++) ended = az_dwell_fit_step(lw);
+            printf("  M3 accept path: ended after %d steps, state %d, flags 0x%X, reason \"%s\"\n", steps, (int)s_at.state, (unsigned)s_at.az_flags, s_at.abort_reason);
+            TEST_CHECK(ended && s_at.az_ws == NULL && s_at.state == AUTOTUNE_ENGINE_DONE, "ATDWELL-A M3 accept path: the second chance accepts and the run ends DONE through az_dwell_finish");
+            TEST_CHECK((s_at.az_flags & AUTOTUNE_AZ_FLAG_DWELL_LAST_HOUR) != 0u && (s_at.az_flags & AUTOTUNE_AZ_FLAG_DWELL_DONE) != 0u && (s_at.az_flags & AUTOTUNE_AZ_FLAG_NOT_SOAKED) == 0u,
+                       "ATDWELL-A M3 accept path: flags dwell-done and last-hour, not 'not soaked'");
+            TEST_CHECK(strstr(s_at.abort_reason, "last 60 min") != NULL, "ATDWELL-A M3 accept path: the end text names the last 60 min");
+            TEST_CHECK(isfinite(s_at.az_k_i[1]) && s_at.az_k_i[1] > 0.0f && isfinite(s_at.az_w_i[1]) && s_at.az_w_i[1] > 0.0f && s_at.az_dwell_s == 7800u, "ATDWELL-A M3 accept path: the dwell result K_i and w_i are stored, 130 min of dwell");
+        }
     }
 }
 

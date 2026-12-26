@@ -231,7 +231,7 @@ void ui_home_refresh_cb(lv_timer_t *timer)
         int64_t total_planned_s, remaining_s;
         uint32_t elapsed_s;
         bool remaining_is_estimate;
-        dashboard_plan_exec_fields(st, &total_planned_s, &elapsed_s, &remaining_s, &remaining_is_estimate);
+        dashboard_plan_exec_fields_bar(st, &total_planned_s, &elapsed_s, &remaining_s, &remaining_is_estimate);
 
         bool bar_running = (st->state == PROFILE_EXEC_RUNNING || st->state == PROFILE_EXEC_PAUSED ||
                             st->state == PROFILE_EXEC_FAULTED || st->state == PROFILE_EXEC_DONE);

@@ -45,12 +45,37 @@ eq(w.kcDoneAround(null, NOW) + w.kcDoneAround(undefined, NOW) + w.kcDoneAround('
 eq(w.kcLeftText(800 * 60, NOW), '13 h 20 min left, done around Fri 6:25 AM', '800 min left, with the completion time');
 eq(w.kcLeftText(45 * 60, NOW), '45 min left, done around 5:50 PM', '45 min left');
 eq(w.kcLeftText(null, NOW), '', 'unknown remaining time gives no text');
+// ---- kcAtHoldText (ATDWELL-A: the autotune hold sentence; est = testing + wait to the next check, max_left = latest end of the hold, relay_need = testing alone)
+const NOW2 = at(2026, 12, 26, 0, 59); // 12:59 AM
+eq(w.kcAtHoldText({ est_remaining_s: 4500 + 300, az_dwell_max_left_s: 3 * 3600 + 25 * 60, az_relay_need_s: 4500 }, NOW2),
+   'Holding until the heat settles. The hold ends by about 4:24 AM at the latest, then about 1 h 15 min of testing. The run finishes between 2:19 AM and 5:39 AM.', 'hold sentence: 12-hour clock, h and min, finish as a range when the ends differ by over 15 min');
+eq(w.kcAtHoldText({ est_remaining_s: 4500 + 300, az_dwell_max_left_s: 600, az_relay_need_s: 4500 }, NOW2),
+   'Holding until the heat settles. The hold ends by about 1:09 AM at the latest, then about 1 h 15 min of testing. The run finishes around 2:24 AM.', 'hold sentence: one finish time when the two ends differ by 15 min or less');
+eq(w.kcAtHoldText({ est_remaining_s: 4800, az_dwell_max_left_s: 3 * 3600, az_relay_need_s: 0 }, NOW2).indexOf('about 1 h 20 min of testing') > 0, true, 'hold sentence: without the testing time key the estimate stands in for it');
+eq(w.kcAtHoldText({ est_remaining_s: 4800, az_dwell_max_left_s: 0, az_relay_need_s: 4500 }, NOW2) + w.kcAtHoldText({ est_remaining_s: 0, az_dwell_max_left_s: 600 }, NOW2) + w.kcAtHoldText({ est_remaining_s: 4800 }, NOW2) + w.kcAtHoldText(null, NOW2), '', 'hold sentence: no hold figures, no sentence (the old text stays)');
+{   // finding 4: both ends are clamped to the 16 hour cap (57600 s minus elapsed) and the sentence says the testing is skipped when it does not fit
+  const tx = w.kcAtHoldText({ est_remaining_s: 4800, az_dwell_max_left_s: 3 * 3600, az_relay_need_s: 4500, elapsed_s: 14 * 3600 }, NOW2); // cap left 7200 s
+  eq(/testing is skipped when it does not fit before the 16 hour limit/.test(tx), true, 'hold sentence: the testing is skipped when it does not fit under the 16 hour limit');
+  eq(/ends by about 2:59 AM at the latest\./.test(tx) && /finishes between 2:19 AM and 2:59 AM/.test(tx) && !/of testing/.test(tx), true, 'hold sentence: the latest end and the finish are clamped to the cap (12:59 AM + 2 h = 2:59 AM), no clock past it');
+  const ty = w.kcAtHoldText({ est_remaining_s: 9000, az_dwell_max_left_s: 3 * 3600, az_relay_need_s: 4500, elapsed_s: 15 * 3600 + 2400 }, NOW2); // cap left 20 min, earliest end 2 h 30 min
+  eq(/finishes around 1:19 AM/.test(ty), true, 'hold sentence: the earliest end past the cap is clamped too (no clock past the cap)');
+}
+{   // review L1: an earliest end above the latest one is capped at the latest (one clock, never 'between <later> and <earlier>')
+  const tz = w.kcAtHoldText({ est_remaining_s: 4 * 3600, az_dwell_max_left_s: 6000, az_relay_need_s: 600, elapsed_s: 20000 }, NOW2);
+  eq(/finishes around /.test(tz) && !/finishes between/.test(tz), true, 'hold sentence: an earliest end past the latest end is capped at it: one clock');
+}
+eq(/16 hour limit/.test(w.kcAtHoldText({ est_remaining_s: 4800, az_dwell_max_left_s: 3 * 3600, az_relay_need_s: 4500, elapsed_s: 9 * 3600 }, NOW2)), false, 'hold sentence: no limit note when it fits');
+eq(/(6\d|[7-9]\d|\d{3,}) min/.test(w.kcAtHoldText({ est_remaining_s: 9000, az_dwell_max_left_s: 5 * 3600 + 3000, az_relay_need_s: 8000 }, NOW2)), false, 'hold sentence: no minutes-only duration of an hour or more');
+// the same fields from the PUBLIC exec document of profile 255 (a logged-out viewer): identical sentence
+const EX = { profile_id: 255, state: 'running', remaining_s: 4800, at_hold_max_left_s: 3 * 3600 + 25 * 60, at_relay_need_s: 4500, elapsed_s: 20000 };
+eq(w.kcAtHoldText(w.kcAtHoldFields(EX), NOW2), w.kcAtHoldText({ est_remaining_s: 4800, az_dwell_max_left_s: 3 * 3600 + 25 * 60, az_relay_need_s: 4500, elapsed_s: 20000 }, NOW2), 'hold sentence: the public exec fields give the same sentence as the admin document');
+eq(w.kcAtHoldFields(Object.assign({}, EX, { at_hold_max_left_s: 0 })) === null && w.kcAtHoldFields(Object.assign({}, EX, { profile_id: 3 })) === null && w.kcAtHoldFields(Object.assign({}, EX, { state: 'idle' })) === null && w.kcAtHoldFields(null) === null, true, 'hold fields: only a running autotune hold (profile 255, hold figures above 0)');
 // ---- wiring: the pages use the shared helper, no hand-made minutes left
 const D = resolveDriversDir(__dirname);
 const rd = (f) => fs.readFileSync(resolveDriverFile(D, f), 'utf8');
 const MAIN = rd('main_page.html'), ZONES = rd('zones_page.html');
 assert(/function fmtDuration\(s\) \{\s*return window\.kcDur\(s\);/.test(MAIN), 'dashboard fmtDuration (elapsed, dwell, stretch, held) is the shared formatter');
-assert(/window\.kcLeftText\(st\.remaining_s\)/.test(MAIN) && /window\.kcLeftText\(at\.est_remaining_s\)/.test(MAIN), 'dashboard progress line and autotune banner use the shared remaining-time text');
+assert(/window\.kcLeftText\(st\.remaining_s\)/.test(MAIN) && /window\.kcLeftText\(at\.est_remaining_s\)/.test(MAIN) && /window\.kcAtHoldText\(\(typeof lastExecStatus/.test(MAIN), 'dashboard progress line and autotune banner use the shared remaining-time text');
 assert(/window\.kcLeftText\(rem\)/.test(ZONES) && /return window\.kcDur\(s\);/.test(ZONES), 'zones page remaining-time and firing-stats elapsed use the shared formatter');
 assert(!/Math\.round\(at\.est_remaining_s \/ 60\) \+ ' min left'/.test(MAIN) && !/Math\.round\(rem \/ 60\) \+ ' min left'/.test(ZONES), 'no hand-made "N min left" remains');
 console.log(failed ? 'FAILED ' + failed : 'all passed');

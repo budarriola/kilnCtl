@@ -628,6 +628,10 @@ bool dashboard_http_estop_asserted(void);
  * seconds (0 while IDLE). */
 void dashboard_plan_exec_fields(const profile_exec_status_t *st, int64_t *out_total_planned_s,
                                 uint32_t *out_elapsed_s, int64_t *out_remaining_s, bool *out_remaining_is_estimate);
+/* The same fields for the LCD progress bar: in the all-zones autotune's hold the remaining time is the LATEST end (the hold's limit plus the testing, clamped to the 16 h cap), not the engine's
+ * earliest-end estimate that /api/profile_exec reports as remaining_s, so the bar only falls and never grows when the hold goes on. Identical to dashboard_plan_exec_fields() otherwise. */
+void dashboard_plan_exec_fields_bar(const profile_exec_status_t *st, int64_t *out_total_planned_s,
+                                    uint32_t *out_elapsed_s, int64_t *out_remaining_s, bool *out_remaining_is_estimate);
 
 /* Outcome of dashboard_set_relay() below -- one variant per distinct refusal
  * reason its HTTP-facing callers' status codes distinguish (diagnostics_http.c's

@@ -501,7 +501,7 @@ size_t dashboard_json_format_exec_status(char *json, size_t cap, const profile_e
                                          const char *total_planned, uint32_t elapsed_s, const char *remaining, bool remaining_is_estimate,
                                          const char *plan_ahead, const profile_exec_weak_release_t *wrp, const run_state_record_t *rec, bool rec_interrupted,
                                          const char *rec_phase, uint8_t trim_mask, uint8_t trim_why, uint8_t trim_zone,
-                                         const char *(*cone_label)(int cone_index), bool autotune_active)
+                                         const char *(*cone_label)(int cone_index), bool autotune_active, uint32_t at_hold_max_left_s, uint32_t at_relay_need_s)
 {
     char name_escaped[sizeof(st->profile_name) * 2 + 1];
     json_escape(st->profile_name, name_escaped, sizeof(name_escaped));
@@ -516,7 +516,7 @@ size_t dashboard_json_format_exec_status(char *json, size_t cap, const profile_e
         "\"ramp_lock_lagging_mask\":%u,\"ramp_stretch_segment_s\":%.2f,\"ramp_stretch_total_s\":%.2f,"
         "\"ramp_dwell_credit_applied_s\":%.2f,"
         "\"fault_reason\":\"%s\",\"pause_reason\":\"%s\",\"fault_guard\":%u,\"mode_state_fault_latched\":%s,"
-        "\"mode_state_violation_count\":%lu,\"zone_blocked_mask\":%u,\"autotune_active\":%s,"
+        "\"mode_state_violation_count\":%lu,\"zone_blocked_mask\":%u,\"autotune_active\":%s,\"at_hold_max_left_s\":%lu,\"at_relay_need_s\":%lu,"
         "\"total_planned_s\":%s,\"elapsed_s\":%lu,\"remaining_s\":%s,\"remaining_is_estimate\":%s,\"plan_ahead\":%s,",
         state_name, st->profile_id, name_escaped, st->zone_mask, st->segment_index,
         st->segment_count, st->dwelling ? "true" : "false", (double)st->target_c,
@@ -525,7 +525,7 @@ size_t dashboard_json_format_exec_status(char *json, size_t cap, const profile_e
         (double)st->ramp_stretch_segment_s, (double)st->ramp_stretch_total_s,
         (double)st->ramp_dwell_credit_applied_s, reason_escaped, pause_escaped, st->fault_guard,
         st->mode_state_fault_latched ? "true" : "false", (unsigned long)st->mode_state_violation_count,
-        (unsigned)st->zone_blocked_mask, autotune_active ? "true" : "false",
+        (unsigned)st->zone_blocked_mask, autotune_active ? "true" : "false", (unsigned long)at_hold_max_left_s, (unsigned long)at_relay_need_s,
         total_planned, (unsigned long)elapsed_s, remaining, remaining_is_estimate ? "true" : "false",
         plan_ahead != NULL ? plan_ahead : "null");
     size_t o = (n < 0 || (size_t)n >= cap) ? cap - 1 : (size_t)n;

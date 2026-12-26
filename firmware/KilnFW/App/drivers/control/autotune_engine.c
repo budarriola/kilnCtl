@@ -2139,6 +2139,8 @@ void autotune_engine_get_status(autotune_engine_status_t *out)
         out->az_l_meas_s[i] = s_at.az_l_meas_s[i];
     }
     out->az_dwell_s = s_at.az_dwell_s;
+    out->az_dwell_max_left_s = s_at.az_dwell_max_left_s;
+    out->az_relay_need_s = s_at.az_relay_need_s;
     out->az_tuned_mask = s_at.az_tuned_mask;
     out->az_run_gen = s_at.az_run_gen;
     out->az_restored = s_at.az_restored;
@@ -2269,6 +2271,16 @@ bool autotune_engine_is_active(void)
     bool active = state_is_running(s_at.state);
     xSemaphoreGive(s_at.lock);
     return active;
+}
+
+void autotune_engine_get_hold_times_s(uint32_t *max_left_s, uint32_t *relay_need_s)
+{
+    /* Display only, called from public handlers (GET /api/profile_exec, the LCD bar) that must never wait for the engine lock (a long fit or an update holds it): read without the lock, like
+     * autotune_engine_allzones_active_unlocked(). Two aligned 32-bit words, written by the engine task under the lock; a read that lands between the two writes shows one new and one old value for one poll. */
+    uint32_t m = 0u, r = 0u;
+    if (s_at.lock != NULL && s_at.state == AUTOTUNE_ENGINE_ALLZONES) m = s_at.az_dwell_max_left_s, r = s_at.az_relay_need_s;
+    if (max_left_s != NULL) *max_left_s = m;
+    if (relay_need_s != NULL) *relay_need_s = r;
 }
 
 float autotune_engine_get_est_remaining_s(void)

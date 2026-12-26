@@ -3927,7 +3927,7 @@ var AZ_NOTE_TEXT = {
   cp_unconverged: 'checkpoint not converged', cp_no_curve: 'no checkpoint curve', climb_done: 'climb done',
   cp_headroom: 'checkpoint headroom', cp_estimate: 'checkpoint estimate', hr_fired: 'heaters could not hold the level', t_test_planned: 'test planned at a lower temperature',
   dwell_done: 'dwell measured', not_soaked: 'not fully soaked', mismatch: 'hold differs from the checkpoint model',
-  aux_restart: 'dwell restarted by an aux change', trace_full: 'trace full', relay_done: 'relay measured', tc_discard: 'thermocouple dropout: affected windows measured again'
+  aux_restart: 'dwell restarted by an aux change', trace_full: 'trace full', relay_done: 'relay measured', tc_discard: 'thermocouple dropout: affected windows measured again', dwell_last_hour: 'hold accepted on its last 60 minutes'
 };
 function azNum(v) { return (v === null || v === undefined || v === '' || isNaN(v)) ? null : Number(v); }
 function azC2U(c, unit) { c = azNum(c); if (c === null) return null; return unit === 'f' ? c * 9 / 5 + 32 : c; }
@@ -3951,7 +3951,7 @@ function azParseStatus(s) {
   return {
     results: res,
     state: String(s.state || ''), phase: azNum(s.az_phase), phaseName: s.az_phase_name ? String(s.az_phase_name) : null,
-    flags: azNum(s.az_flags) || 0, flagNames: names, estRemainingS: azNum(s.est_remaining_s), elapsedS: azNum(s.elapsed_s),
+    flags: azNum(s.az_flags) || 0, flagNames: names, estRemainingS: azNum(s.est_remaining_s), elapsedS: azNum(s.elapsed_s), holdMaxLeftS: azNum(s.az_dwell_max_left_s) || 0, relayNeedS: azNum(s.az_relay_need_s) || 0,
     tracePeriodS: azNum(s.trace_period_s), dwellS: azNum(s.az_dwell_s),
     abortReason: s.abort_reason ? String(s.abort_reason) : '', saveOnRequest: s.az_save_on_request === true,
     restored: s.az_restored === true, savedAtS: azNum(s.az_saved_at_s) || 0,
@@ -4060,10 +4060,16 @@ function azLeftText(rem, elapsed) {
   if (elapsed !== null && elapsed > 0 && elapsed + rem > 57600) return ', may reach the 16 hour limit before it finishes';
   return ', about ' + window.kcLeftText(rem);
 }
+/* ATDWELL-A: in the all-zones hold est_remaining_s is the EARLIEST end, so the line says "at least" and gives the latest end (clamped to the 16 hour cap) beside it. */
+function azHoldLeftText(p) {
+  var capLeft = p.elapsedS !== null && p.elapsedS > 0 ? Math.max(0, 57600 - p.elapsedS) : 57600;
+  var latest = Math.min(p.holdMaxLeftS + (p.relayNeedS > 0 ? p.relayNeedS : 0), capLeft);
+  return ', at least ' + window.kcDur(Math.min(p.estRemainingS, capLeft, latest)) + ' left, at most about ' + window.kcDur(latest); /* the lower figure is never above the latest end */
+}
 function azStatusLine(p) {
   var t = 'All zones: ' + (p.phaseName || ('phase ' + (p.phase === null ? '?' : p.phase))) + ' (' + p.state + ')';
   if (p.tTestC !== null) t += ', test ' + azTempText(p.tTestC, p.unit);
-  t += azLeftText(p.estRemainingS, p.elapsedS);
+  t += p.holdMaxLeftS > 0 && p.estRemainingS !== null && p.estRemainingS > 0 ? azHoldLeftText(p) : azLeftText(p.estRemainingS, p.elapsedS);
   t += '.';
   if (p.longWarmup && p.state !== 'done' && p.state !== 'aborted') t += ' Long warm-up chosen.';
   var sl = azStatedLine(p);

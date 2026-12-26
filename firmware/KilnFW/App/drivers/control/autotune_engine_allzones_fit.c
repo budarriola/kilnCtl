@@ -2,7 +2,7 @@
 #include "autotune_boot_pi.h"
 
 /* All-zones (M1) autotune, E3k: the fits and stores behind the bring-up and checkpoint (docs/AUTOTUNE_ALL_ZONES.md
- * "E3 split", Q4, Q6, Q10-Q12, Q17). Pure functions on the PSRAM workspace az_ws_t: no s_at, no locks, no executor. The
+ * "E3 split", Q4, Q6, Q10-Q12, Q17). Pure functions on the PSRAM workspace az_ws_t: no s_at, no executor (the engine task calls them with s_at.lock not held). The
  * orchestration (autotune_engine_allzones.c) calls them from the engine task with s_at.lock NOT held (AZ_OUTSIDE_LOCK).
  * Float stores, double scratch per fit (Q11); every fit frame is small, the arrays live in the workspace. */
 
@@ -498,16 +498,19 @@ float az_ws_est_decision_s(const az_ws_t *w, float mean_c)
     return t + AUTOTUNE_AZ_DWELL_EXPECTED_S + AUTOTUNE_AZ_RELAY_EXPECTED_S;
 }
 
-float az_ws_est_remaining_s(const az_ws_t *w, float mean_c, bool in_candle_hold, bool in_candle_ramp)
+float az_ws_est_remaining_s(az_ws_t *w, float mean_c, bool in_candle_hold, bool in_candle_ramp)
 {
     const float settle_s = az_ws_settle_expected_s(w);
     if (w->ph == AZ_P_SETTLE) {
         const float done = (float)w->settle_n * (float)AAZ_GB_SAMPLE_S;
         return (done < settle_s ? settle_s - done : 0.0f) + AUTOTUNE_AZ_DWELL_EXPECTED_S + AUTOTUNE_AZ_RELAY_EXPECTED_S;
     }
-    if (w->ph == AZ_P_DWELL) {
-        const float done = (float)w->dwell_n * (float)AAZ_GB_SAMPLE_S;
-        return (done < AUTOTUNE_AZ_DWELL_EXPECTED_S ? AUTOTUNE_AZ_DWELL_EXPECTED_S - done : 0.0f) + AUTOTUNE_AZ_RELAY_EXPECTED_S;
+    if (w->ph == AZ_P_DWELL) { /* ATDWELL-A: the testing time the engine predicts (the flat figure when it cannot) plus the wait to the next possible end of the hold: the minimum dwell, then the next 10 min check, none at the 4 h end */
+        const unsigned n = w->dwell_n;
+        unsigned wait = 0u;
+        if (n < AZ_DWELL_MIN_SAMPLES) wait = AZ_DWELL_MIN_SAMPLES - n;
+        else if (n < AZ_DWELL_N) wait = (AZ_DWELL_CHECK_SAMPLES - n % AZ_DWELL_CHECK_SAMPLES) % AZ_DWELL_CHECK_SAMPLES;
+        return (float)(wait * (unsigned)AAZ_GB_SAMPLE_S) + (float)az_relay_need_dwell_s(w);
     }
     const float rate = w->rate_c_per_hr > 1.0f ? w->rate_c_per_hr : 1.0f;
     const float rate_ramp = fminf(rate, AUTOTUNE_AZ_RAMP_ATTAIN_C_PER_HR);
@@ -834,9 +837,16 @@ int az_dwell_conv_lag(double tau_s, int n)
 
 AZF_NOINLINE void az_ws_dwell_fit_one(az_ws_t *w, uint8_t k)
 {
+    az_ws_dwell_fit_range(w, k, 0u, w->dwell_n);
+}
+
+/* The stop rule's fit, stationarity and convergence tests on dwell_u[k][from .. from + nn). */
+AZF_NOINLINE void az_ws_dwell_fit_range(az_ws_t *w, uint8_t k, uint16_t from, uint16_t nn)
+{
+    w->dw_need_at = 0xFFFFu;                                  /* the fit changes the provisional K: the cached testing time is stale */
     AZ_OUTSIDE_LOCK("dwell fit");
-    const int n = (int)w->dwell_n;
-    for (int j = 0; j < n; j++) w->dwd[j] = (double)w->dwell_u[k][j];
+    const int n = (int)nn;
+    for (int j = 0; j < n; j++) w->dwd[j] = (double)w->dwell_u[k][from + j];
     const double *pu = w->dwd;
     const bool ok = aaz_dwell_balance(&pu, 1, n, (double)AAZ_GB_SAMPLE_S, (double)w->t_test_c, (double)w->t_amb_c, NULL, (double)w->hold_tau_s, &w->dz);
     w->dz_ok[k] = ok;
@@ -862,6 +872,89 @@ AZF_NOINLINE void az_ws_dwell_fit_one(az_ws_t *w, uint8_t k)
             else w->dz_soaked[k] = false; /* no usable window mean: fail closed, not stationary */
         }
     }
+}
+
+/* ATDWELL-A (candidate A of docs/sim/ATDWELL2_STUDY.md), in plain words. Today's rule runs first and is unchanged. Only when it fails and the dwell is at least 120 min old does each
+ * zone it fails for get the same fit, stationarity and convergence tests on the LAST 60 min of its duties alone (a disturbance early in the dwell then no longer spoils the whole
+ * history). A zone takes the window's fit only if the trend floor holds too: the least-squares slope over the whole 60 min window, carried over 2 more hours, stays under 3 % of the
+ * window mean (a kiln still creeping is not called soaked; two 15 min means had a standard deviation of 3.6 to 4.9 % on a settled zone). A creep that fades as exp(-t/q) can pass with
+ * the hold duty still wrong by about 3 % x q / 2 h of its value, which is the rule's residual error. All or nothing: unless every zone passes by one of the two
+ * routes, the zones' per-zone state (ok, soaked, conv, u_inf, window mean: everything az_ws_dwell_soaked, _take_unconverged and _result read) is restored exactly and the dwell goes on,
+ * so the END OF THE HOLD can only come earlier than today, never later (the run as a whole can end later, because the saved time may now fit a relay test that today's rule skips, and an extra
+ * relay test can also trip a guard), and a run today's rule accepts is not touched. The zones that pass today's route keep it; the others carry the window's
+ * values, so u_inf, the window mean, the two-point gain and the relay's centre all come from the window that was accepted. One zone per tick (the engine task's budget). */
+AZF_NOINLINE void az_ws_sc_abort(az_ws_t *w)
+{
+    if (!w->sc_active) return;
+    for (uint8_t k = 0; k < w->nz; k++) {
+        w->dz_ok[k] = w->sc_s_ok[k], w->dz_soaked[k] = w->sc_s_soaked[k], w->dz_conv[k] = w->sc_s_conv[k];
+        w->dz_uinf[k] = w->sc_s_uinf[k], w->dz_wmean[k] = w->sc_s_wmean[k];
+    }
+    w->sc_active = false;
+    w->sc_pending = 0u;
+}
+
+/* TCNOISE: a zone latched by the thermocouple-noise detector (w->tcn_mask, a result flag only) is NOT excluded from the second chance: its last 60 min are judged by the same tests as any zone's, and its result keeps the
+ * TC_DISTURBED flag (az_result_build sets it from tcn_mask on every path). The noise detector never changes a command, a guard or an acceptance. */
+AZF_NOINLINE bool az_ws_sc_begin(az_ws_t *w)
+{
+    const unsigned n = w->dwell_n;
+    w->sc_active = false;
+    w->sc_pending = 0u;
+    if (w->cap_fin || w->nz < AZ_DWELL_SECOND_MIN_ZONES || n < AZ_DWELL_SECOND_MIN_SAMPLES || n < 2u * AZ_DWELL_SECOND_WIN_SAMPLES || az_ws_dwell_soaked(w)) return false;
+    for (uint8_t k = 0; k < w->nz; k++) {
+        w->sc_s_ok[k] = w->dz_ok[k], w->sc_s_soaked[k] = w->dz_soaked[k], w->sc_s_conv[k] = w->dz_conv[k];
+        w->sc_s_uinf[k] = w->dz_uinf[k], w->sc_s_wmean[k] = w->dz_wmean[k];
+        if (!(w->dz_ok[k] && w->dz_soaked[k] && w->dz_conv[k])) w->sc_pending = (uint8_t)(w->sc_pending | (1u << k));
+    }
+    w->sc_n = (uint16_t)n;
+    w->sc_ok = true;
+    w->sc_active = true;
+    return true;
+}
+
+AZF_NOINLINE int az_ws_sc_step(az_ws_t *w)
+{
+    if (!w->sc_active) return -1;
+    if (w->cap_fin) {
+        az_ws_sc_abort(w);
+        return -1;
+    }
+    if (w->sc_ok && w->sc_pending != 0u) {
+        uint8_t k = 0;
+        while (!(w->sc_pending & (1u << k))) k++;
+        w->sc_pending = (uint8_t)(w->sc_pending & ~(1u << k));
+        const unsigned n = w->sc_n, wn = AZ_DWELL_SECOND_WIN_SAMPLES;
+        /* least-squares slope over the whole window, carried over 2 more hours (two 15 min means were too noisy: sd 3.6-4.9 % against a 3 % limit) */
+        double sy = 0.0, sty = 0.0;
+        const double c = 0.5 * (double)(wn - 1u);
+        for (unsigned j = 0; j < wn; j++) {
+            const double y = (double)w->dwell_u[k][n - wn + j];
+            sy += y, sty += ((double)j - c) * y;
+        }
+        const double m2 = sy / (double)wn;
+        const double var = (double)wn * ((double)wn * (double)wn - 1.0) / 12.0;  /* sum of (j - c)^2 */
+        const double extrap = sty / var / (double)AAZ_GB_SAMPLE_S * 7200.0;
+        const bool floor_ok = m2 > 0.0 && fabs(extrap) <= AZ_DWELL_SECOND_TREND_FRAC * m2;
+        az_ws_dwell_fit_range(w, k, (uint16_t)(n - wn), (uint16_t)wn);
+        if (!(floor_ok && w->dz_ok[k] && w->dz_soaked[k] && w->dz_conv[k])) w->sc_ok = false;
+    }
+    if (w->sc_ok && w->sc_pending != 0u) return 0;
+    if (!w->sc_ok) {
+        az_ws_sc_abort(w);
+        return -1;
+    }
+    w->flags |= AUTOTUNE_AZ_FLAG_DWELL_LAST_HOUR;             /* the result is marked: accepted on the last hour */
+    w->sc_active = false;                                     /* every zone passed: the per-zone state now belongs to the accepted window (zones on today's route are untouched) */
+    return 1;
+}
+
+AZF_NOINLINE bool az_ws_dwell_second_chance(az_ws_t *w)
+{
+    if (!az_ws_sc_begin(w)) return false;
+    int r = 0;
+    while (r == 0) r = az_ws_sc_step(w);
+    return r > 0;
 }
 
 bool az_ws_dwell_soaked(const az_ws_t *w)
@@ -951,8 +1044,11 @@ bool az_ws_note_aux(az_ws_t *w, uint8_t mask)
     w->flags |= AUTOTUNE_AZ_FLAG_AUX_RESTART;
     w->ph = AZ_P_SETTLE; /* the window restarts: back to the in-band wait, the dwell store counts again from there */
     w->dwell_n = 0u;
+    w->dw_need_at = 0xFFFFu;
     w->band_run = 0u;
     w->dwell_pending = 0u;
+    w->sc_active = false;
+    w->sc_pending = 0u;
     memset(w->dz_ok, 0, sizeof(w->dz_ok));
     return true;
 }

@@ -144,7 +144,7 @@ static AZ_NOINLINE void az_rl_set_lpred(az_ws_t *w)
 
 /* AT-FIT: the mean tau of the zones with a k', the longest zone heater window and the predicted ultimate period (L = rl_lpred + half the window: no dead time is
  * measured up front). False when no zone has a usable k' (win is still set). */
-static AZ_NOINLINE bool az_rl_pred_tu(const az_ws_t *w, double *win_out, double *tu_out)
+static AZ_NOINLINE bool az_rl_pred_tu_k(const az_ws_t *w, const double *kv, double *win_out, double *tu_out)
 {
     double tau = 0.0, win = 0.0;
     uint8_t n = 0u;
@@ -154,8 +154,9 @@ static AZ_NOINLINE bool az_rl_pred_tu(const az_ws_t *w, double *win_out, double 
         const double ws = (window_ms > 0.0f ? (double)window_ms : (double)HEATER_WINDOW_MS) / 1000.0;
         if (ws > win) win = ws;
         const double kp = az_res_kprime(w, k);
-        if (kp > 0.0 && isfinite(w->dw_k[k]) && w->dw_k[k] > 0.0) {
-            tau += w->dw_k[k] / kp;
+        const double kk = kv ? kv[k] : w->dw_k[k]; /* ATDWELL-A: kv = the dwell's provisional K per zone while dw_k does not exist yet */
+        if (kp > 0.0 && isfinite(kk) && kk > 0.0) {
+            tau += kk / kp;
             n++;
         }
     }
@@ -164,6 +165,10 @@ static AZ_NOINLINE bool az_rl_pred_tu(const az_ws_t *w, double *win_out, double 
     const double l = w->rl_lpred > 0.0f ? (double)w->rl_lpred : (double)AZ_RL_PRED_L_S;
     *tu_out = az_rl_predict_tu(tau / (double)n, l + 0.5 * win);
     return true;
+}
+static AZ_NOINLINE bool az_rl_pred_tu(const az_ws_t *w, double *win_out, double *tu_out)
+{
+    return az_rl_pred_tu_k(w, NULL, win_out, tu_out);
 }
 
 /* True when the relay would end under AZ_RL_PERIOD_MULT (3) heater windows and its fit would be refused: the predicted period (az_rl_pred_tu) under
@@ -198,6 +203,31 @@ uint32_t az_relay_need_s(const az_ws_t *w)
     return need > (double)AUTOTUNE_AZ_RUN_CAP_S ? (uint32_t)AUTOTUNE_AZ_RUN_CAP_S : (uint32_t)need;
 }
 
+/* ATDWELL-A: the testing time during the dwell, for the time shown. Same prediction as az_relay_need_s, but dw_k does not exist before the dwell result, so K per zone is the
+ * provisional (T_test - T_amb) / u_inf from the latest stop-rule fit of each zone (az_ws_dwell_fit_one), k' from the checkpoint. The flat AUTOTUNE_AZ_RELAY_EXPECTED_S when no zone has
+ * both (before the first check at 90 min, or no usable k'). Display only; no decision reads it. */
+static uint32_t az_relay_need_dwell_calc(const az_ws_t *w);
+uint32_t az_relay_need_dwell_s(az_ws_t *w)
+{
+    const uint16_t bucket = (uint16_t)(w->dwell_n / AZ_DWELL_CHECK_SAMPLES);
+    if (w->dw_need_at == bucket) return w->dw_need_s;     /* once per check (the fit refreshes it), not per 1 Hz tick or per caller */
+    az_rl_set_lpred(w);                                    /* the measured cold dead time when the run has one (rl_lpred is otherwise unset before the hand-over); it also sets tan_held_zones for a zone whose cold climb had a thermocouple dropout (az_res_tangent_l), a side effect the dwell result and the result build read later */
+    w->dw_need_s = az_relay_need_dwell_calc(w);
+    w->dw_need_at = bucket;
+    return w->dw_need_s;
+}
+static uint32_t az_relay_need_dwell_calc(const az_ws_t *w)
+{
+    double kv[AAZ_MAX_ZONES] = {0.0}, win = 0.0, tu = 0.0;
+    for (uint8_t k = 0; k < w->nz && k < AAZ_MAX_ZONES; k++) {
+        if (w->dz_ok[k] && w->dz_uinf[k] > 0.0 && isfinite(w->dz_uinf[k])) kv[k] = ((double)w->t_test_c - (double)w->t_amb_c) / w->dz_uinf[k];
+    }
+    if (!az_rl_pred_tu_k(w, kv, &win, &tu) || !isfinite(tu)) return (uint32_t)AUTOTUNE_AZ_RELAY_EXPECTED_S;
+    double need = tu * (double)(AZ_RELAY_CYCLES + 2u) + (double)AZ_HANDOVER_MAX_S;
+    if (!isfinite(need) || need < (double)AZ_RELAY_MIN_S) need = (double)AZ_RELAY_MIN_S;
+    if (need > (double)AZ_RELAY_MAX_S) need = (double)AZ_RELAY_MAX_S;
+    return (uint32_t)need;
+}
 /* AT-FIT (a): the relay time predicted at the START of a run, before any dwell exists: the same prediction as az_relay_need_s, but from the tuned zones' STORED models
  * (tau = model_tau_s of every zone with a model). L is the 100 s default (no cold tangent exists yet), so on a kiln whose true L is far longer the prediction runs short
  * (it is a warning, never a refusal). With no stored model on any tuned zone it is the flat AUTOTUNE_AZ_RELAY_EXPECTED_S the estimate already carries. */
@@ -1172,6 +1202,7 @@ static AZ_NOINLINE void az_rl_status(az_ws_t *w)
     xSemaphoreTake(s_at.lock, portMAX_DELAY);
     s_at.az_phase = AUTOTUNE_AZ_RELAY;
     s_at.est_remaining_s = left > 0.0f ? left : 0.0f;
+    s_at.az_dwell_max_left_s = s_at.az_relay_need_s = 0u; /* ATDWELL-A: the hold is over */
     s_at.az_flags = w->flags;
     s_at.actual_c = mean_c;
     s_at.actual_valid = true;

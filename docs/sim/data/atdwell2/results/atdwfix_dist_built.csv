@@ -1,0 +1,21 @@
+state,flags,end_h,dwell_min,reason,kind0,K0,tau0,L0,Kp0,Ti0,kind1,K1,tau1,L1,Kp1,Ti1,kind2,K2,tau2,L2,Kp2,Ti2,at_trips,ktrue,cand,bracket,seed,level,atd2_used,early
+DONE,805010E,14.7,150.0,relay measured: four settled cycles (cap suppressed 0),2,1190,12795,709,0.0176,3839,2,4021,46977,686,0.0066,14093,2,1106,12264,635,0.0193,3679,0,,C0,nom,1,default,0,0
+DONE,8010146,14.15,140.0,"dwell measured at T_test on its last 60 min (stationary, u_inf converg",2,1195,14391,709,0.0181,4317,2,3948,53081,686,0.0068,15924,2,1091,11470,635,0.0192,3441,0,,C0,nom,1,cone6,0,0
+DONE,820010E,13.94,120.0,the relay period is too short for the heater window: Quick result,3,1208,12957,681,0.0176,3887,3,4109,47802,669,0.0065,14341,3,1111,12264,639,0.0191,3679,0,,C0,nom,2,default,0,0
+DONE,8200144,12.68,120.0,the relay period is too short for the heater window: Quick result,3,1209,14138,681,0.0180,4241,3,4142,50184,669,0.0065,15055,3,1112,11626,639,0.0188,3488,0,,C0,nom,2,cone6,0,0
+DONE,20010E,13.55,100.0,the relay period is too short for the heater window: Quick result,3,1209,12971,691,0.0175,3891,3,4184,48580,675,0.0064,14574,3,1092,12196,632,0.0195,3659,0,,C0,nom,3,default,0,0
+DONE,8010144,14.16,150.0,"dwell measured at T_test on its last 60 min (stationary, u_inf converg",2,1210,13950,691,0.0178,4185,2,4020,52541,675,0.0067,15762,2,1100,11388,632,0.0190,3416,0,,C0,nom,3,cone6,0,0
+DONE,820010E,14.2,160.0,the relay period is too short for the heater window: Quick result,3,1232,12879,665,0.0173,3864,3,4207,47210,636,0.0064,14163,3,1141,12523,623,0.0189,3757,0,,C0,nom,4,default,0,0
+DONE,8010144,14.11,150.0,"dwell measured at T_test on its last 60 min (stationary, u_inf converg",2,1245,14503,665,0.0177,4351,2,4269,49985,636,0.0063,14996,2,1124,11976,623,0.0189,3593,0,,C0,nom,4,cone6,0,0
+DONE,820010E,13.96,140.0,the relay period is too short for the heater window: Quick result,3,1231,13063,683,0.0173,3919,3,4288,48729,671,0.0062,14619,3,1131,12424,635,0.0189,3727,0,,C0,nom,5,default,0,0
+DONE,8040144,13.25,160.0,relay measured: four settled cycles (cap suppressed 0),3,1226,14094,683,0.0177,4228,3,4389,50570,671,0.0061,15171,3,1135,11861,635,0.0186,3558,0,,C0,nom,5,cone6,0,0
+DONE,20010E,13.7,120.0,the relay period is too short for the heater window: Quick result,3,1227,13217,709,0.0172,3965,3,4127,48363,686,0.0065,14509,3,1194,13486,635,0.0183,4046,0,,C0,low,1,default,0,0
+DONE,8410146,14.74,150.0,"dwell measured at T_test on its last 60 min (stationary, u_inf converg",3,1242,14445,709,0.0174,4333,3,3908,49974,686,0.0068,14992,3,1189,13675,635,0.0184,4102,0,,C0,low,1,cone6,0,0
+DONE,805010E,14.33,150.0,relay measured: four settled cycles (cap suppressed 0),2,1239,13403,681,0.0173,4021,2,4208,48633,669,0.0063,14590,2,1219,13575,639,0.0179,4072,0,,C0,low,2,default,0,0
+DONE,8200144,13.83,120.0,the relay period is too short for the heater window: Quick result,3,1272,14638,681,0.0172,4392,3,4004,48361,669,0.0067,14508,3,1194,13794,639,0.0184,4138,0,,C0,low,2,cone6,0,0
+DONE,820010E,14.11,160.0,the relay period is too short for the heater window: Quick result,3,1233,13386,691,0.0173,4016,3,4202,48628,675,0.0064,14588,3,1207,13552,632,0.0181,4066,0,,C0,low,3,default,0,0
+DONE,200144,13.8,120.0,the relay period is too short for the heater window: Quick result,3,1263,14487,691,0.0172,4346,3,4132,48189,675,0.0065,14457,3,1190,13989,632,0.0185,4197,0,,C0,low,3,cone6,0,0
+DONE,805010E,13.53,120.0,relay measured: four settled cycles (cap suppressed 0),2,1264,13354,665,0.0170,4006,2,4343,48738,636,0.0062,14621,2,1232,13640,623,0.0179,4092,0,,C0,low,4,default,0,0
+DONE,8200144,14.75,140.0,the relay period is too short for the heater window: Quick result,3,1299,14793,665,0.0170,4438,3,4218,50790,636,0.0064,15237,3,1219,13926,623,0.0182,4178,0,,C0,low,4,cone6,0,0
+DONE,805010E,13.68,130.0,relay measured: four settled cycles (cap suppressed 0),2,1267,13329,683,0.0169,3999,2,4371,49246,671,0.0061,14774,2,1225,13556,635,0.0179,4067,0,,C0,low,5,default,0,0
+DONE,8410144,15.28,180.0,"dwell measured at T_test on its last 60 min (stationary, u_inf converg",3,1298,15041,683,0.0170,4512,3,4134,49293,671,0.0065,14788,3,1213,14079,635,0.0182,4224,0,,C0,low,5,cone6,0,0

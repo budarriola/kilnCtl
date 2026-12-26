@@ -71,6 +71,10 @@ process.on('exit', () => { if (!finished) { console.log('FAIL: the test did not 
   assert(m.show && m.abort === '/api/autotune/abort' && /zone 2/.test(m.text) && /40 s/.test(m.text), 'single-zone run: status text and abort route');
   m = run('rcModel({state:"allzones",method:"allzones",az_phase_name:"relay",est_remaining_s:600},null,false,false)');
   assert(/relay phase/.test(m.text) && /10 min/.test(m.text) && !/\(allzones\)/.test(m.text) && /discards this autotune/.test(m.relayWarn), 'all-zones run: readable phase, no raw state, relay stop warning');
+  m = run('rcModel({state:"allzones",method:"allzones",az_phase_name:"dwell",est_remaining_s:4800,az_dwell_max_left_s:10000,az_relay_need_s:4500,elapsed_s:20000},null,false,false)');
+  assert(/^Holding until the heat settles\. The hold ends by about [0-9:]+ [AP]M( at|) .*at the latest, then about 1 h 15 min of testing\. The run finishes /.test(m.text) && !/phase/.test(m.text) && !/16 hour/.test(m.text), 'ATDWELL-A: a run in its hold says when the hold ends at the latest, the testing time and the finish, in plain words');
+  m = run('rcModel({state:"allzones",method:"allzones",az_phase_name:"dwell",est_remaining_s:4800,elapsed_s:20000},null,false,false)');
+  assert(/dwell phase, about 1 h 20 min left/.test(m.text), 'ATDWELL-A: a run without the hold figures (an older board) keeps the earlier text');
   m = run('rcModel({state:"idle"},{state:"running",zone_index:0,zones_done:0,zones_total:3},false,false)');
   assert(m.show && m.abort === '/api/zones/current_sweep/abort' && /zone 1/.test(m.text), 'current sweep: status and its abort route');
   m = run('rcModel(' + J(AZ_OK) + ',{state:"idle"},false,false)');

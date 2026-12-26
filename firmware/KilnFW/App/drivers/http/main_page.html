@@ -5030,7 +5030,8 @@ function rcModel(at, sw, atSeen, swSeen) {
       m.show = true; m.active = true; m.abort = '/api/autotune/abort';
       if (all) {
         var ph = String(at.az_phase_name || '');
-        m.text = 'All-zones autotune' + (ph ? ': ' + ph + ' phase' : '') + (Number(at.est_remaining_s) > 0 ? (Number(at.elapsed_s) > 0 && Number(at.elapsed_s) + Number(at.est_remaining_s) > 57600 ? ', may reach the 16 hour limit before it finishes' : ', about ' + window.kcLeftText(at.est_remaining_s)) : '') + '.';
+        var holdText = ph.toLowerCase() === 'dwell' && typeof window.kcAtHoldText === 'function' ? window.kcAtHoldText((typeof lastExecStatus !== 'undefined' && window.kcAtHoldFields(lastExecStatus)) || at) : '';
+        m.text = holdText ? holdText : 'All-zones autotune' + (ph ? ': ' + ph + ' phase' : '') + (Number(at.est_remaining_s) > 0 ? (Number(at.elapsed_s) > 0 && Number(at.elapsed_s) + Number(at.est_remaining_s) > 57600 ? ', may reach the 16 hour limit before it finishes' : ', about ' + window.kcLeftText(at.est_remaining_s)) : '') + '.';
         if (ph.toLowerCase() === 'relay') m.relayWarn = 'Stopping now discards this autotune\'s result (relay phase).';
       } else {
         m.text = 'Autotune zone ' + ((Number(at.zone) || 0) + 1) + ': ' + String(at.state).replace(/_/g, ' ') + ', ' + (Number(at.elapsed_s) || 0) + ' s elapsed.';
@@ -5139,6 +5140,10 @@ function ctNoneLine(mask, zones) {
 }
 function runCardRender() {
   var m = rcModel(rcLastAt, rcLastSw, rcAtSeen, rcSwSeen);
+  if (!m.show && typeof window.kcAtHoldFields === 'function') { // ATDWELL-A: a logged-out viewer gets the hold sentence from the public exec document
+    var hf = typeof lastExecStatus !== 'undefined' ? window.kcAtHoldFields(lastExecStatus) : null, ht = hf ? window.kcAtHoldText(hf) : '';
+    if (ht) { m.show = true; m.text = ht; }
+  }
   var ctn = ctNoneLine(rcCtNone, typeof zonesCache !== 'undefined' ? zonesCache.zones : null);
   var cnel = document.getElementById('runCardCtNone');
   cnel.innerHTML = ctn; cnel.hidden = !ctn;
@@ -5748,7 +5753,7 @@ function currentChartView(execSt, atSt) {
   return idleNow ? 'idle' : 'history';
 }
 function updateChartMode(st) {
-  if (st) { lastExecStatus = st; }
+  if (st) { lastExecStatus = st; if (window.kcSessionRole !== 'admin' && typeof runCardRender === 'function') runCardRender(); }
   st = lastExecStatus;
   var idleNow = !st || st.state === 'idle';
   var view = currentChartView(st, lastAutotuneStatus);
@@ -5901,9 +5906,15 @@ function costNow() {
   return costClock ? costClock.epochMs + (Date.now() - costClock.at) : Date.now();
 }
 function costRemainingS() {
-  var ex = lastExecForCost;
+  var ex = lastExecForCost, at = lastAutotuneStatus;
+  // ATDWELL-A: in the all-zones hold the cost is at least the one to the hold's LATEST end plus the testing (est_remaining_s is the EARLIEST end), clamped to the 16 hour cap
+  var hf = typeof window.kcAtHoldFields === 'function' ? window.kcAtHoldFields(ex) : null;
+  if (!hf && at && Number(at.az_dwell_max_left_s) > 0) hf = at;
+  if (hf) {
+    var capLeft = Number(hf.elapsed_s) > 0 ? Math.max(0, 57600 - Number(hf.elapsed_s)) : 57600;
+    return Math.min(Number(hf.az_dwell_max_left_s) + Math.max(0, Number(hf.az_relay_need_s) || 0), capLeft);
+  }
   if (ex && (ex.state === 'running' || ex.state === 'paused') && Number(ex.remaining_s) > 0) return Number(ex.remaining_s);
-  var at = lastAutotuneStatus;
   if (at && Number(at.est_remaining_s) > 0) return Number(at.est_remaining_s);
   return null;
 }

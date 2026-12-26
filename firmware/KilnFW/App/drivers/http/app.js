@@ -349,6 +349,33 @@
     if (t === '') return '';
     return t + ' left, done around ' + window.kcDoneAround(remainingS, nowMs);
   };
+  // ATDWELL-A (owner 2026-12-26: "it keeps adding time"): the sentence for an all-zones autotune that is in its hold (the dwell). at = the /api/autotune document: est_remaining_s = the testing
+  // time the engine predicts plus the wait to the next possible acceptance, az_dwell_max_left_s = the latest end of the hold (the 4 h limit, or the 16 h cap if that comes first),
+  // az_relay_need_s = the testing time alone. The finish time is one clock when the earliest and the latest differ by 15 min or less, else a range. '' when the hold figures are not there.
+  window.kcAtHoldText = function (at, nowMs) {
+    if (!at) return '';
+    var est = Number(at.est_remaining_s), mx = Number(at.az_dwell_max_left_s), rl = Number(at.az_relay_need_s);
+    if (!(mx > 0) || !isFinite(mx) || !(est > 0) || !isFinite(est)) return '';
+    if (!(rl > 0) || !isFinite(rl)) rl = est;
+    // Both ends are clamped to the 16 hour run cap (57600 s minus the elapsed time): no clock past it is promised.
+    var capLeft = Number(at.elapsed_s) > 0 ? Math.max(0, 57600 - Number(at.elapsed_s)) : 57600;
+    var fits = mx + rl <= capLeft;
+    var late = Math.min(mx + rl, capLeft), early = Math.min(est, capLeft, late); /* the earliest end is never shown after the latest one */
+    mx = Math.min(mx, capLeft);
+    var text = 'Holding until the heat settles. The hold ends by about ' + window.kcDoneAround(mx, nowMs) + ' at the latest' + (fits ? ', then about ' + window.kcDur(rl) + ' of testing.' : '.');
+    text += late - early > 900 ? ' The run finishes between ' + window.kcDoneAround(early, nowMs) + ' and ' + window.kcDoneAround(late, nowMs) + '.' : ' The run finishes around ' + window.kcDoneAround(late, nowMs) + '.';
+    if (!fits) text += ' The testing is skipped when it does not fit before the 16 hour limit.';
+    return text;
+  };
+  // ATDWELL-A: the same fields from the PUBLIC GET /api/profile_exec document of the autotune pseudo-profile (id 255), so a logged-out viewer reads the same sentence as the
+  // admin (GET /api/autotune is admin only). est_remaining_s = remaining_s (the engine's display estimate), the hold figures are at_hold_max_left_s and at_relay_need_s.
+  // null when the document is not a running autotune hold (the two hold figures are 0 outside the hold).
+  window.kcAtHoldFields = function (ex) {
+    if (!ex || Number(ex.profile_id) !== 255 || ex.state !== 'running') return null;
+    var mx = Number(ex.at_hold_max_left_s);
+    if (!(mx > 0) || !isFinite(mx)) return null;
+    return { est_remaining_s: Number(ex.remaining_s), az_dwell_max_left_s: mx, az_relay_need_s: Number(ex.at_relay_need_s), elapsed_s: Number(ex.elapsed_s) };
+  };
   // KCDUR_END
   // KCRATE_BEGIN
   // The electricity-rate matching rule of docs/ENERGY_RATES.md, in the browser's LOCAL time. schedule is the GET /api/rates shape ({default_price, entries:[{months,

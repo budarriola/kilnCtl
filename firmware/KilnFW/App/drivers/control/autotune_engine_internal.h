@@ -815,6 +815,7 @@ typedef struct {
     float    az_t_test_c;     /* E3l: the T_test the climb ended on, and the dwell result (NaN = none); copied out by the exit funnel */
     float    az_k_i[3], az_w_i[3], az_kprime_dwell[3], az_l_meas_s[3];
     uint32_t az_dwell_s;
+    uint32_t az_dwell_max_left_s, az_relay_need_s; /* ATDWELL-A: display only, set by the status update in the dwell, 0 elsewhere */
     az_result_t az_res[3];   /* E3p: the per-zone result (zone-indexed), written by the exit funnel */
     float    az_u_cp[3];     /* E3k: the checkpoint hold duty per tuned zone (NaN = unmeasured), kept after the workspace is freed */
     uint32_t az_cp_s;         /* E3k: run seconds at the checkpoint decision (0 = none) */
@@ -1235,6 +1236,10 @@ float autotune_az_ramp_rate_c_per_hr(float max_ramp_c_per_hr);
 #define AZ_PLAN_ABOVE_CP_C 50.0f             /* atplan: the planned level is at least this far above the checkpoint temperature (no cooling down to it) */
 #define AZ_DWELL_CHECK_SAMPLES 60u           /* stop rule checked every 10 min after the minimum */
 #define AZ_DWELL_N 1440u                     /* 4 h maximum: the dwell store */
+#define AZ_DWELL_SECOND_MIN_SAMPLES 720u     /* ATDWELL-A: from 120 min of dwell a failing stop rule gets a second chance on the last window only */
+#define AZ_DWELL_SECOND_WIN_SAMPLES 360u     /* the second chance's window: the last 60 min */
+#define AZ_DWELL_SECOND_TREND_FRAC 0.03      /* refused when the window's least-squares slope, carried over 2 more hours, exceeds this fraction of the window mean */
+#define AZ_DWELL_SECOND_MIN_ZONES 2u         /* the second chance needs at least this many tuned zones */
 #define AZ_DWELL_CONV_TAU_FRAC 0.1           /* E3v: the lag grows with the fitted tau: max(AZ_DWELL_CONV_LAG, 0.1 tau), at most half the dwell */
 int az_dwell_conv_lag(double tau_s, int n);   /* samples; pure, for the host tests */
 #define AZ_DWELL_CONV_LAG 60                 /* u_inf of the first n - 10 min against all n, 2 % (aaz_exp_fit_converged) */
@@ -1409,6 +1414,14 @@ typedef struct az_ws {
     bool     dz_ok[AAZ_MAX_ZONES], dz_soaked[AAZ_MAX_ZONES], dz_conv[AAZ_MAX_ZONES];
     double   dz_uinf[AAZ_MAX_ZONES];
     double   dz_wmean[AAZ_MAX_ZONES];      /* ATHEADROOM P2: the mean delivered duty of the zone's LAST stationarity window (0 = none), the hold duty of an unconverged zone */
+    uint8_t  sc_pending;                   /* ATDWELL-A: bit k: zone k is due its last-window fit of the second chance (one per tick) */
+    bool     sc_active;                    /* ATDWELL-A: a second chance is under way: the per-zone state below is the saved one (exact restore) */
+    bool     sc_ok;                        /* ATDWELL-A: no zone has failed the second chance so far */
+    uint16_t dw_need_at;                   /* ATDWELL-A: the dwell check bucket (n / check) the cached testing time was computed for; 0xFFFF = none (invalidated by every dwell fit) */
+    uint32_t dw_need_s;                    /* ATDWELL-A: the cached testing time of the hold (display only) */
+    uint16_t sc_n;                         /* ATDWELL-A: dwell samples at the start of the second chance (its window is fixed, the dwell store grows meanwhile) */
+    bool     sc_s_ok[AAZ_MAX_ZONES], sc_s_soaked[AAZ_MAX_ZONES], sc_s_conv[AAZ_MAX_ZONES];
+    double   sc_s_uinf[AAZ_MAX_ZONES], sc_s_wmean[AAZ_MAX_ZONES];
     uint8_t  dz_unconv;                    /* ATHEADROOM P2: bit k: zone k is stationary but its fitted hold duty did not converge: dz_uinf holds the midpoint of the window mean and the fit, the result carries UNCONVERGED */
     double   dw_k[AAZ_MAX_ZONES], dw_w[AAZ_MAX_ZONES], dw_kp[AAZ_MAX_ZONES];
     bool     dwell_valid;                  /* K_i, w_i, k' computed (az_ws_dwell_result) */
@@ -1517,7 +1530,7 @@ void  az_ws_checkpoint(az_ws_t *w, bool converged, double run_est_s);
 /* The Q4 duty backoff, called once per sample while a ramp runs: true when the commanded rate changed (w->rate_c_per_hr). */
 bool  az_ws_rate_update(az_ws_t *w, bool ramp2);
 /* Remaining expected run time (Q9 phase table at the rates now set), for est_remaining_s. */
-float az_ws_est_remaining_s(const az_ws_t *w, float mean_reading_c, bool in_candle_hold, bool in_candle_ramp);
+float az_ws_est_remaining_s(az_ws_t *w, float mean_reading_c, bool in_candle_hold, bool in_candle_ramp);
 double az_arrival_cap(double t_test_c, double tm, double rate); /* the climb rate at mean temperature tm */
 double az_ws_arrival_rate(const az_ws_t *w, double rate); /* the climb rate over the last 100 C below T_test */
 float autotune_az_default_t_test_c(float kiln_max); /* the default T_test of a kiln maximum */
@@ -1552,6 +1565,12 @@ bool  az_ws_pinned_low_above_band(const az_ws_t *w, float t_c, uint8_t *zone_out
 void  az_ws_dwell_add(az_ws_t *w);
 /* One zone's dwell fit (aaz_dwell_balance on that zone alone, stationarity with the checkpoint tau floor, u_inf convergence). */
 void  az_ws_dwell_fit_one(az_ws_t *w, uint8_t slot);
+void  az_ws_dwell_fit_range(az_ws_t *w, uint8_t slot, uint16_t from, uint16_t n);
+/* ATDWELL-A second chance, one zone per tick: begin saves the per-zone state and queues the failing zones (false: not eligible); step fits one zone on the last window and returns 0 = more to do, 1 = accepted (every zone passes), -1 = refused (state restored exactly); abort restores. second_chance runs all of it in one call (host tests). */
+bool  az_ws_sc_begin(az_ws_t *w);
+int   az_ws_sc_step(az_ws_t *w);
+void  az_ws_sc_abort(az_ws_t *w);
+bool  az_ws_dwell_second_chance(az_ws_t *w);
 /* True when the stop rule is met: every zone fitted, stationary and converged. */
 bool  az_ws_dwell_soaked(const az_ws_t *w);
 bool  az_ws_dwell_acceptable(const az_ws_t *w);
@@ -1585,6 +1604,8 @@ bool az_relay_begin(az_ws_t *w);
 /* E3s: true when a relay started at elapsed_s could not finish under the whole-run cap (pure, for the host tests; need_s from az_relay_need_s). */
 bool az_relay_time_short(uint32_t elapsed_s, uint32_t need_s);
 uint32_t az_relay_need_s(const az_ws_t *w);
+/* ATDWELL-A: the same prediction during the dwell (provisional K per zone from the stop rule's latest fit); the flat AUTOTUNE_AZ_RELAY_EXPECTED_S when none is possible. Display only. */
+uint32_t az_relay_need_dwell_s(az_ws_t *w);
 uint16_t az_relay_ncap_for(uint32_t need_s); /* AT-FIT: the relay store limit for a predicted relay time */
 /* AT-FIT (a): the start-time prediction of the relay time from the zones' STORED models (no dwell yet): mean tau of the tuned zones with a model, L = AZ_RL_PRED_L_S + half the longest heater window; AZ_RELAY_MIN_S .. AZ_RELAY_MAX_S, AUTOTUNE_AZ_RELAY_EXPECTED_S when no zone has a model. */
 uint32_t az_relay_need_start_s(uint8_t tuned_mask);

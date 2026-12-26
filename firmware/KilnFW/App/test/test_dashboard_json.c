@@ -1863,8 +1863,9 @@ static size_t whole_doc_render(char *json, size_t cap, bool faulted, size_t *out
     for (int pi = 0; pi < 25; pi++) pa += (size_t)snprintf(plan_ahead + pa, sizeof plan_ahead - pa, "%s[4294967295,-1234.5]", pi ? "," : "");
     plan_ahead[pa++] = ']'; plan_ahead[pa] = '\0';
     size_t n = dashboard_json_format_exec_status(json, cap, &st, faulted ? "faulted" : "running", "-9223372036854775808", 0xFFFFFFFFu,
-                                                 "-9223372036854775808", true, plan_ahead, &wr, &rec, true, "interrupted", 255, 255, 255, fake_cone_label, true);
+                                                 "-9223372036854775808", true, plan_ahead, &wr, &rec, true, "interrupted", 255, 255, 255, fake_cone_label, true, 4294967295u, 4294967290u);
     dashboard_json_set_witness_extra(NULL);
+    TEST_CHECK(strstr(json, "\"zone_blocked_mask\":") != NULL && strstr(json, ",\"at_hold_max_left_s\":4294967295,\"at_relay_need_s\":4294967290,") != NULL, "ATDWELL-A: the public exec document carries the hold's latest end and testing time (the worst case, 10 digits each, still fits the measured budget)");
     size_t zc = 0;
     const char *zs = NULL;
     for (const char *p = json; (p = strstr(p, "\"zones\":[")) != NULL; p += 9) zs = p; /* the LAST one: witness carries its own zones array */
@@ -1933,7 +1934,7 @@ static void test_exec_whole_document_worst_case_fits_buffer(void)
             TEST_CHECK(pa && pt && pa < pt && strstr(pa + 1, "\"autotune_active\"") == NULL, "autotune_active is a top-level key, once");
             static profile_exec_status_t idle; static char one[DASHBOARD_JSON_PROFILE_EXEC_BUF_SIZE];
             memset(&idle, 0, sizeof idle);
-            (void)dashboard_json_format_exec_status(one, sizeof one, &idle, "idle", "null", 0, "null", false, NULL, &(profile_exec_weak_release_t){0}, NULL, false, NULL, 0, 0, 0, fake_cone_label, false);
+            (void)dashboard_json_format_exec_status(one, sizeof one, &idle, "idle", "null", 0, "null", false, NULL, &(profile_exec_weak_release_t){0}, NULL, false, NULL, 0, 0, 0, fake_cone_label, false, 0u, 0u);
             TEST_CHECK(strstr(one, "\"autotune_active\":false,") != NULL && json_looks_complete(one), "no autotune: autotune_active is false and the document is complete");
         }
         { /* the page reads st.witness.hold_clock: the key must sit INSIDE the witness object of the whole document, once, before its zones[] */

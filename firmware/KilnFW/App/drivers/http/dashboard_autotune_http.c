@@ -59,6 +59,7 @@ static const struct { uint32_t mask; const char *name; } k_az_flag_names[] = {
     {AUTOTUNE_AZ_FLAG_T_TEST_BUDGET, "t_test_budget"},
     {AUTOTUNE_AZ_FLAG_T_TEST_PLANNED, "t_test_planned"},
     {AUTOTUNE_AZ_FLAG_TC_DISCARD, "tc_discard"},
+    {AUTOTUNE_AZ_FLAG_DWELL_LAST_HOUR, "dwell_last_hour"},
 };
 /* E3p: the per-zone result block. Names of AUTOTUNE_AZ_RF_* and the result kinds. */
 static const struct { uint32_t mask; const char *name; } k_az_res_flag_names[] = {
@@ -166,9 +167,9 @@ static __attribute__((noinline)) int az_status_append(char *json, size_t cap, in
     const unsigned phase = (unsigned)st->az_phase;
     int w = snprintf(json + o, cap - o,
                      ",\"scope\":\"all\",\"az_phase\":%u,\"az_phase_name\":\"%s\",\"az_flags\":%lu,\"temp_unit\":\"%s\","
-                     "\"trace_period_s\":%u,\"az_dwell_s\":%lu,\"az_restored\":%s,\"az_saved_at_s\":%lu,\"az_save_on_request\":%s,\"az_flag_names\":[",
+                     "\"trace_period_s\":%u,\"az_dwell_s\":%lu,\"az_dwell_max_left_s\":%lu,\"az_relay_need_s\":%lu,\"az_restored\":%s,\"az_saved_at_s\":%lu,\"az_save_on_request\":%s,\"az_flag_names\":[",
                      phase, phase < 5u ? k_az_phase_names[phase] : "unknown", (unsigned long)st->az_flags,
-                     unit_pref_suffix(unit_pref_get()), (unsigned)st->trace_period_s, (unsigned long)st->az_dwell_s,
+                     unit_pref_suffix(unit_pref_get()), (unsigned)st->trace_period_s, (unsigned long)st->az_dwell_s, (unsigned long)st->az_dwell_max_left_s, (unsigned long)st->az_relay_need_s,
                      st->az_restored ? "true" : "false", (unsigned long)st->az_saved_at_s,
                      autotune_az_flags_save_on_request(st->az_flags) ? "true" : "false");
     if (w < 0 || (size_t)w >= cap - o) goto undo;

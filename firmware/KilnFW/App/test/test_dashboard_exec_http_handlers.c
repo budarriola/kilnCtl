@@ -35,6 +35,14 @@ int64_t profile_feasibility_plan_curve(const profile_segment_t *s, uint8_t n, fl
     return f_plan_total;
 }
 float autotune_engine_get_est_remaining_s(void) { return f_at_est; }
+static uint32_t f_hold_max = 0u, f_hold_need = 0u;
+static int f_hold_reads;
+void autotune_engine_get_hold_times_s(uint32_t *m, uint32_t *r) { f_hold_reads++; *m = f_hold_max; *r = f_hold_need; }
+/* GET /api/profile_exec (ATDWELL-A M3): the live status the handler reads; the other readers it calls are quiet fakes. */
+static profile_exec_status_t f_exec_st;
+void profile_executor_get_status(profile_exec_status_t *out) { *out = f_exec_st; }
+void profile_executor_get_weak_release(profile_exec_weak_release_t *out) { memset(out, 0, sizeof(*out)); }
+bool run_state_get_boot_record(run_state_record_t *out) { (void)out; return false; }
 /* WP7b: json_escape / json_append_clamped / append_trim_drop_json are the REAL ones from dashboard_json.c (included above). */
 static uint8_t f_td_mask, f_td_why, f_td_zone;
 bool profile_executor_get_trim_drop(uint8_t *mask, uint8_t *why, uint8_t *zone)
@@ -69,6 +77,7 @@ static bool f_faulted, f_az_active;
 static int f_op_abort_calls;
 bool profile_executor_state_is_faulted(void) { return f_faulted; }
 bool autotune_engine_allzones_active(void) { return f_az_active; }
+bool autotune_engine_allzones_active_unlocked(void) { return f_az_active; }
 void autotune_engine_abort_operator(const char *reason) { (void)reason; f_op_abort_calls++; }
 bool profile_executor_pause(void) { f_pause_calls++; return f_pause_result; }
 bool profile_executor_resume(void) { f_resume_calls++; return f_resume_result; }
@@ -143,6 +152,7 @@ esp_err_t httpd_resp_send_chunk(httpd_req_t *r, const char *b, ssize_t n)
 /* ---- transport ---- */
 static int s_status;
 static char s_reply[512];
+static char s_reply_big[16384]; /* the whole body of a reply that does not fit s_reply (GET /api/profile_exec) */
 static int s_sends;
 esp_err_t httpd_resp_set_status(httpd_req_t *r, const char *s) { (void)r; s_status = atoi(s); return ESP_OK; }
 esp_err_t httpd_resp_set_type(httpd_req_t *r, const char *t) { (void)r; (void)t; return ESP_OK; }
@@ -151,6 +161,7 @@ esp_err_t httpd_resp_send(httpd_req_t *r, const char *b, ssize_t n)
     (void)r;
     s_sends++;
     snprintf(s_reply, sizeof(s_reply), "%.*s", (int)n, b);
+    snprintf(s_reply_big, sizeof(s_reply_big), "%.*s", (int)n, b);
     return ESP_OK;
 }
 esp_err_t httpd_resp_sendstr(httpd_req_t *r, const char *s) { return httpd_resp_send(r, s, (ssize_t)strlen(s)); }
@@ -772,9 +783,60 @@ static void test_history_csv_shape(void)
     TEST_CHECK(strstr(row0, "\n60,") != NULL, "second row follows");
 }
 
+static void test_profile_exec_hold_fields(void)
+{
+    TEST_SECTION("GET /api/profile_exec: the autotune hold's latest end and testing time are read for the autotune pseudo-profile only, in this order");
+    httpd_req_t req;
+    memset(&req, 0, sizeof(req));
+    memset(&f_exec_st, 0, sizeof(f_exec_st));
+    f_exec_st.state = PROFILE_EXEC_RUNNING;
+    f_exec_st.segment_count = 1;
+    f_hold_max = 7320u;     /* different values: a swap of the two fields in the document is seen */
+    f_hold_need = 3115u;
+    f_az_active = true;
+    f_exec_st.profile_id = PROFILE_EXEC_AT_PROFILE_ID;
+    f_hold_reads = 0;
+    s_reply_big[0] = 0;
+    (void)profile_exec_status_get_handler(&req);
+    TEST_CHECK(f_hold_reads == 1 && strstr(s_reply_big, ",\"autotune_active\":true,\"at_hold_max_left_s\":7320,\"at_relay_need_s\":3115,") != NULL,
+               "autotune profile (255): the handler reads the engine's hold times once and the document carries autotune_active, at_hold_max_left_s 7320 and at_relay_need_s 3115 in that order");
+    f_exec_st.profile_id = 3;
+    f_hold_reads = 0;
+    s_reply_big[0] = 0;
+    (void)profile_exec_status_get_handler(&req);
+    TEST_CHECK(f_hold_reads == 0 && strstr(s_reply_big, "\"at_hold_max_left_s\":0,\"at_relay_need_s\":0,") != NULL, "a normal profile (3): the hold times are not read and the document carries 0 and 0, whatever the engine holds");
+    {   /* the LCD bar (review L1): one figure, the latest end plus the testing, whether the engine's earliest end is below or above it */
+        static profile_exec_status_t bst;
+        int64_t total, rem;
+        uint32_t el;
+        bool est;
+        memset(&bst, 0, sizeof(bst));
+        bst.state = PROFILE_EXEC_RUNNING;
+        bst.total_elapsed_s = 1000;
+        bst.profile_id = PROFILE_EXEC_AT_PROFILE_ID;
+        bst.segment_count = 1;
+        bst.target_c = 20.0f;
+        bst.segments[0].target_c = 400.0f; bst.segments[0].ramp_c_per_hr = 600.0f; bst.segments[0].dwell_min = PROFILE_EXEC_AT_OPEN_DWELL_MIN;
+        f_hold_max = 6000u; f_hold_need = 600u;
+        f_at_est = 4500.0f;
+        dashboard_plan_exec_fields_bar(&bst, &total, &el, &rem, &est);
+        TEST_CHECK(rem == 6600 && total == 7600, "bar: the earliest end under the latest end: the bar shows the latest end plus the testing");
+        f_at_est = 14400.0f;
+        dashboard_plan_exec_fields_bar(&bst, &total, &el, &rem, &est);
+        TEST_CHECK(rem == 6600 && total == 7600, "bar: an earliest end ABOVE the latest end is capped at it (never 4 h left against a latest end of 1 h 50 min)");
+        f_hold_max = 0u;
+        dashboard_plan_exec_fields_bar(&bst, &total, &el, &rem, &est);
+        TEST_CHECK(rem == 14400, "bar: outside the hold (no hold figure) the engine's estimate stands");
+        f_at_est = -1.0f;
+    }
+    f_az_active = false;
+    f_hold_max = f_hold_need = 0u;
+}
+
 int main(void)
 {
     test_history_csv_shape();
+    test_profile_exec_hold_fields();
     test_plan_exec_fields_autotune();
     test_plan_exec_fields_remaining();
     test_firing_history_tc_runs();

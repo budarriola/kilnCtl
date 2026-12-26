@@ -125,6 +125,8 @@ typedef struct {
     float    az_kprime_dwell[3]; /* k' at dwell entry (C/s per delivered duty, 0 = none) */
     float    az_l_meas_s[3];     /* E3z: the bring-up's first-response time (first relay-on to the first 1 C rise; a neighbour zone's heat can answer too; NaN = not seen) */
     uint32_t az_dwell_s;         /* dwell length in seconds (0 = none) */
+    uint32_t az_dwell_max_left_s; /* ATDWELL-A: in the dwell, the latest end of the hold from now (the 4 h limit, or the 16 h cap if that comes first); 0 outside the dwell */
+    uint32_t az_relay_need_s;     /* ATDWELL-A: in the dwell, the testing (relay) time the engine predicts, the flat expectation when no prediction is possible; 0 outside the dwell */
     uint8_t  zone_index;
     uint32_t elapsed_s;         /* time in the current phase */
     uint16_t sample_count;
@@ -647,6 +649,10 @@ bool autotune_engine_is_active(void);
  * -1 when no all-zones run is in progress (idle, done, aborted, single-zone run). */
 float autotune_engine_get_est_remaining_s(void);
 
+/* ATDWELL-A (public monitoring): the two figures of the all-zones hold's sentence besides est_remaining_s, for the public part of GET /api/profile_exec (profile 255):
+ * max_left_s = seconds to the hold's latest end, relay_need_s = the testing time the engine predicts. Both 0 outside the hold and when no all-zones run is in progress. */
+void autotune_engine_get_hold_times_s(uint32_t *max_left_s, uint32_t *relay_need_s);
+
 /* True if an autotune run is currently SETTLING/STEPPING on zone_index
  * specifically -- profile_executor_run() checks this per zone (TODO.md
  * 6A.5 made per-zone the meaningful granularity; before concurrent
@@ -724,6 +730,7 @@ bool autotune_az_t_test_bounds(float *default_c, float *limit_c);
 #define AUTOTUNE_AZ_FLAG_T_TEST_BUDGET 0x800000u /* E3v: the climb was still short of the nominal T_test at cap - (30 min settle + 90 min dwell): the hold was taken at the lagging zone's reading and a dwell measured there (lowered T_test, flagged, relay skipped for time) */
 #define AUTOTUNE_AZ_FLAG_T_TEST_PLANNED 0x4000000u /* atplan (owner 2026-12-23): at the checkpoint the run estimate (scaled by the measured first leg) did not fit the stated T_test in 16 h, so the test was aimed at a lower level on purpose, with the full settle and dwell. A note, not a blocker: a proper test at a lower level, accepted like a climb-detector lowering. Never in AUTOTUNE_AZ_ACCEPT_BLOCK_FLAGS (the persisted layout fingerprint stays) */
 #define AUTOTUNE_AZ_FLAG_TC_DISCARD   0x2000000u /* tcdrop L3: a relay cycle, gain bin or fit window was discarded because a thermocouple reading was held (dropout) */
+#define AUTOTUNE_AZ_FLAG_DWELL_LAST_HOUR 0x8000000u /* ATDWELL-A: the dwell was accepted on the last 60 min alone (the second chance after 120 min); info only, in neither the blocking nor the refusal list, the persisted layout fingerprint stays */
 #define AUTOTUNE_AZ_FLAG_PINNED_LOW   0x1000000u /* AT-FIT (c): in the settle a zone stayed above the band with its duty at 0 for 30 min (heated by its neighbours): it cannot be identified, the run ends there flagged, no dwell (not a trip) */
 #define AUTOTUNE_AZ_FLAG_RELAY_WINDOW  0x200000u /* the relay was skipped up front: its predicted period is under 2.4 heater windows (SKIPPED, no-relay gains) */
 

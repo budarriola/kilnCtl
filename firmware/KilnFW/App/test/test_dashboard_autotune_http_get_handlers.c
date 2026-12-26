@@ -287,6 +287,8 @@ static void test_az_status(void)
     f_status.az_kprime_dwell[0] = 0.01f; f_status.az_kprime_dwell[1] = NAN;
     f_status.az_l_meas_s[0] = 183.5f; f_status.az_l_meas_s[1] = NAN;
     f_status.az_dwell_s = 5400;
+    f_status.az_dwell_max_left_s = 9000;
+    f_status.az_relay_need_s = 4500;
     get(autotune_status_get_handler);
     TEST_CHECK(s_reply[0] == '{' && s_reply[s_reply_len - 1] == '}', "one closed JSON object");
     TEST_CHECK(strstr(s_reply, "\"az_phase\":3,\"az_phase_name\":\"dwell\",\"az_flags\":17664") != NULL, "az_phase and az_flags (0x4500)");
@@ -294,6 +296,7 @@ static void test_az_status(void)
                    strstr(s_reply, "\"az_flag_names\":[\"dwell_done\",\"mismatch\",\"reach_stop\"]") != NULL, "set flags named, unset ones absent");
     TEST_CHECK(strstr(s_reply, "\"trace_period_s\":40") != NULL, "trace_period_s 40");
     TEST_CHECK(strstr(s_reply, "\"est_remaining_s\":3600") != NULL, "est_remaining_s");
+    TEST_CHECK(strstr(s_reply, "\"az_dwell_max_left_s\":9000,\"az_relay_need_s\":4500,") != NULL, "ATDWELL-A: the latest end of the hold and the testing time are separate numbers");
     TEST_CHECK(strstr(s_reply, "\"az_tuned_zones\":[0,1]") != NULL, "tuned zones listed (slot k = k-th tuned zone)");
     TEST_CHECK(f_live_set_calls == 0, "E6b MED-3: the status never reads the live zones config");
     TEST_CHECK(strstr(s_reply, "\"az_k_i\":[100.000,null]") != NULL, "K_i with NaN as null, only the tuned slots");
@@ -301,6 +304,13 @@ static void test_az_status(void)
     TEST_CHECK(strstr(s_reply, "\"az_kprime_dwell\":[0.010000,null]") != NULL, "k' with NaN as null");
     TEST_CHECK(strstr(s_reply, "\"az_l_meas_s\":[183.5,null]") != NULL, "E3z: the bring-up's measured L, NaN as null");
     TEST_CHECK(strstr(s_reply, "\"t_test_c\":1000.0") != NULL && strstr(s_reply, "\"temp_unit\":\"C\"") != NULL, "T_test in C");
+    {   /* ATDWELL-A: the flag of the second chance on the last 60 min is named on the wire */
+        const uint32_t keep = f_status.az_flags;
+        f_status.az_flags = keep | AUTOTUNE_AZ_FLAG_DWELL_LAST_HOUR;
+        get(autotune_status_get_handler);
+        TEST_CHECK(strstr(s_reply, "\"dwell_last_hour\"") != NULL, "ATDWELL-A: the flag 0x8000000 is named dwell_last_hour in az_flag_names");
+        f_status.az_flags = keep;
+    }
     f_status.az_t_stated_c = NAN;
     get(autotune_status_get_handler);
     TEST_CHECK(strstr(s_reply, "\"t_test_stated_c\":null") != NULL, "atpage: no stated value (NaN) reads null");

@@ -53,6 +53,13 @@ const p = az.parse(st);
     ['relay_window', 'relay_skipped'].forEach(function (n) { assert(/relay was not run/.test(az.nar(az.parse(Object.assign({}, st, { state: 'done', az_flag_names: [n] })), { kind: 'skipped', flagNames: ['refused_loop_weak'] })), 'ATTIME: ' + n + ' is a flagged run reason, named first'); });
     assert(/did not give a result for this zone/.test(az.nar(p, { kind: 'skipped', flagNames: ['refused_loop_weak'] })), 'ATTIME: no relay flag gives the neutral sentence');
   }
+  { // ATDWELL-A review L1: the Zones page line never prints a lower figure above the latest end
+    const hold = function (o) { return az.line(az.parse(Object.assign({}, st, { state: 'running', az_phase_name: 'DWELL', elapsed_s: 30000 }, o))); };
+    const x1 = hold({ est_remaining_s: 14400, az_dwell_max_left_s: 6000, az_relay_need_s: 600 });
+    assert(/at least 1 h 50 min left, at most about 1 h 50 min/.test(x1), 'ATDWELL-A: an earliest figure of 4 h with a latest end of 1 h 50 min prints at least 1 h 50 min (capped at the latest end): ' + x1);
+    const x2 = hold({ est_remaining_s: 4500, az_dwell_max_left_s: 6000, az_relay_need_s: 600 });
+    assert(/at least 1 h 15 min left, at most about 1 h 50 min/.test(x2), 'ATDWELL-A: an earliest figure under the latest end is printed as it is: ' + x2);
+  }
   { // ATTIME review: the live remaining time never promises an end past the 16 hour limit
     const a1 = az.parse(Object.assign({}, st, { state: 'running', az_phase_name: 'CLIMB', est_remaining_s: 3600, elapsed_s: 1000 }));
     /* The end time uses the wall clock: within an hour of local midnight it carries the weekday ("Fri 12:20 AM"). */

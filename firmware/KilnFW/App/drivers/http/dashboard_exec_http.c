@@ -142,6 +142,23 @@ void dashboard_plan_exec_fields(const profile_exec_status_t *st, int64_t *out_to
     }
 }
 
+void dashboard_plan_exec_fields_bar(const profile_exec_status_t *st, int64_t *out_total_planned_s,
+                                    uint32_t *out_elapsed_s, int64_t *out_remaining_s, bool *out_remaining_is_estimate)
+{
+    dashboard_plan_exec_fields(st, out_total_planned_s, out_elapsed_s, out_remaining_s, out_remaining_is_estimate);
+    if (st->profile_id != PROFILE_EXEC_AT_PROFILE_ID || *out_remaining_s < 0) return;
+    uint32_t hold_max = 0u, need = 0u;
+    autotune_engine_get_hold_times_s(&hold_max, &need);
+    if (hold_max == 0u) return;
+    const int64_t cap_left = *out_elapsed_s < 57600u ? 57600 - (int64_t)*out_elapsed_s : 0; /* the 16 h run cap */
+    int64_t late = (int64_t)hold_max + (int64_t)need;
+    if (late > cap_left) late = cap_left;
+    /* One figure on the bar: the latest end of the hold plus the testing, clamped to the cap. The engine's own figure is the EARLIEST end; it is never shown above the latest one
+     * (the dashboard sentence and the Zones page line cap their lower figure the same way), so the bar takes the latest end whether the earliest is below or above it. */
+    *out_remaining_s = late;
+    *out_total_planned_s = (int64_t)*out_elapsed_s + late;
+}
+
 /* append_witness_json()'s cone label lookup (cone_table index -> label); NULL for an index out of range. */
 static const char *witness_cone_label(int idx)
 {
@@ -264,13 +281,15 @@ esp_err_t profile_exec_status_get_handler(httpd_req_t *req)
         (void)dashboard_json_render_plan_ahead(st, (profile_plan_point_t *)pa_block, PROFILE_MAX_SEGMENTS * 2 + 1, pa_text,
                                                DASHBOARD_JSON_PLAN_AHEAD_MAX);
     }
+    uint32_t at_hold_max = 0u, at_relay_need = 0u;   /* ATDWELL-A: public, so the logged-out dashboard shows the same hold sentence */
+    if (st->profile_id == PROFILE_EXEC_AT_PROFILE_ID) autotune_engine_get_hold_times_s(&at_hold_max, &at_relay_need);
     size_t o = dashboard_json_format_exec_status(json, DASHBOARD_JSON_PROFILE_EXEC_BUF_SIZE, st, exec_state_name(st->state),
                                                  total_planned_buf, elapsed_s, remaining_buf, remaining_is_estimate, pa_text, &wrs,
                                                  lr_present ? lr_rec : NULL,
                                                  lr_present && run_state_boot_record_interrupted(),
                                                  lr_present ? run_state_phase_name((run_state_phase_t)lr_rec->phase) : NULL,
                                                  tm, tw, tz, witness_cone_label,
-                                                 autotune_engine_allzones_active_unlocked());
+                                                 autotune_engine_allzones_active_unlocked(), at_hold_max, at_relay_need);
 
     httpd_resp_set_type(req, "application/json");
     esp_err_t ret = httpd_resp_send(req, json, o);

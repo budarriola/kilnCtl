@@ -651,6 +651,7 @@ static AZ_NOINLINE void az_commit_start(uint8_t mask, float stated_c, bool defau
     s_at.az_t_amb_c = s_at.az_t_cp_c = NAN;
     for (int i = 0; i < 3; i++) s_at.az_k_i[i] = s_at.az_w_i[i] = s_at.az_kprime_dwell[i] = s_at.az_l_meas_s[i] = NAN;
     s_at.az_dwell_s = 0u;
+    s_at.az_dwell_max_left_s = s_at.az_relay_need_s = 0u;
     for (uint8_t z = 0; z < 3u; z++) memset(&s_at.az_res[z], 0, sizeof(s_at.az_res[z])); /* kind NONE */
     s_at.elapsed_s = 0u;
     s_at.trace_count = 0u;
@@ -1039,6 +1040,7 @@ AZ_NOINLINE void az_finish(az_ws_t *w, bool ok_result, const char *reason)
     for (uint8_t z = 0; z < 3u; z++) s_at.az_res[z].kind = AUTOTUNE_AZ_RES_NONE;
     for (uint8_t k = 0; k < w->nz; k++) s_at.az_res[w->zi[k]] = w->rs[k];
     s_at.est_remaining_s = 0.0f;
+    s_at.az_dwell_max_left_s = s_at.az_relay_need_s = 0u;
     s_at.az_ws = NULL;
     s_at.az_started = false;
     s_at.az_abort_req = false;
@@ -1103,10 +1105,19 @@ static AZ_NOINLINE void az_status_update(az_ws_t *w, const profile_exec_at_snaps
     const uint32_t el = at_ticks_to_s(xTaskGetTickCount() - w->start_tick);
     /* ATEST, display only: the launch showed the honest total, so the first tick must not drop to the in-run estimate. No decision reads this value. */
     const float shown = autotune_az_displayed_remaining_s(est, w->honest_total_s, (float)el);
+    uint32_t max_left_s = 0u, need_s = 0u;                  /* ATDWELL-A: the hold's latest end and the testing time, shown in the dwell only */
+    if (w->ph == AZ_P_DWELL) {
+        const uint32_t dw_left = w->dwell_n < AZ_DWELL_N ? (uint32_t)(AZ_DWELL_N - w->dwell_n) * (uint32_t)AAZ_GB_SAMPLE_S : 0u;
+        const uint32_t cap_left = el < (uint32_t)AUTOTUNE_AZ_RUN_CAP_S ? (uint32_t)AUTOTUNE_AZ_RUN_CAP_S - el : 0u;
+        max_left_s = dw_left < cap_left ? dw_left : cap_left;
+        need_s = az_relay_need_dwell_s(w);
+    }
     xSemaphoreTake(s_at.lock, portMAX_DELAY);
     s_at.az_phase = (w->ph == AZ_P_HOLD) ? AUTOTUNE_AZ_CHECKPOINT : ((w->ph == AZ_P_SETTLE || w->ph == AZ_P_DWELL) ? AUTOTUNE_AZ_DWELL : AUTOTUNE_AZ_BRINGUP);
     if (w->ph >= AZ_P_SETTLE || w->t_plan_c > 0.0f) s_at.az_t_test_c = w->t_test_c; /* atplan: a planned level is shown from the checkpoint on */
     s_at.est_remaining_s = shown;
+    s_at.az_dwell_max_left_s = max_left_s;
+    s_at.az_relay_need_s = need_s;
     s_at.tau_climb_s = w->tau_climb_s;
     s_at.az_flags = w->flags;
     if (w->cp_done) {
@@ -1184,6 +1195,7 @@ static AZ_NOINLINE void az_enter_settle(az_ws_t *w, float t_c, bool fired)
     w->t_test_c = t_c;
     w->fire_pending = false;
     w->ph = AZ_P_SETTLE;
+    w->dw_need_at = 0xFFFFu;
     w->settle_n = 0u;
     w->band_run = 0u;
     w->low_run = 0u;
@@ -1240,7 +1252,7 @@ static AZ_NOINLINE void az_dwell_finish(az_ws_t *w, bool soaked, const char *why
 static AZ_NOINLINE bool az_dwell_sample(az_ws_t *w)
 {
     az_ws_dwell_add(w);
-    if (w->dwell_pending == 0u && w->dwell_n >= AZ_DWELL_MIN_SAMPLES && w->dwell_n % AZ_DWELL_CHECK_SAMPLES == 0u) {
+    if (w->dwell_pending == 0u && !w->sc_active && w->dwell_n >= AZ_DWELL_MIN_SAMPLES && w->dwell_n % AZ_DWELL_CHECK_SAMPLES == 0u) {
         w->dwell_pending = (uint8_t)((1u << w->nz) - 1u); /* the stop rule's fits run one zone per tick */
     }
     return true;
@@ -1338,13 +1350,28 @@ AZ_NOINLINE void az_abort_blocked(az_ws_t *w, uint32_t src)
 /* The dwell stop rule: one zone's fit per tick (Q12), the verdict after the last. True when the run ended. */
 static AZ_NOINLINE bool az_dwell_fit_step(az_ws_t *w)
 {
-    uint8_t k = 0;
-    while (!(w->dwell_pending & (1u << k))) k++;
-    w->dwell_pending = (uint8_t)(w->dwell_pending & ~(1u << k));
-    const TickType_t t0 = xTaskGetTickCount();
-    az_ws_dwell_fit_one(w, k);
-    ESP_LOGI(AT_TAG, "all-zones dwell fit slot %u: %u samples in %u ms", (unsigned)k, (unsigned)w->dwell_n, (unsigned)at_ticks_to_ms(xTaskGetTickCount() - t0));
-    if (w->dwell_pending == 0u) {
+    if (w->sc_active && w->cap_fin) az_ws_sc_abort(w); /* the 16 h cap fires in a second chance: today's per-zone state is back, the cap's own fits follow */
+    bool via_last = false;
+    if (w->sc_active) {
+        const TickType_t t0 = xTaskGetTickCount();
+        const int r = az_ws_sc_step(w);
+        ESP_LOGI(AT_TAG, "all-zones dwell second chance: %u samples, last 60 min fit in %u ms, state %d", (unsigned)w->sc_n, (unsigned)at_ticks_to_ms(xTaskGetTickCount() - t0), r);
+        if (r == 0) return false;
+        via_last = r > 0;
+        if (via_last) {
+            ESP_LOGI(AT_TAG, "all-zones dwell accepted on the last 60 min (%u min of dwell)", (unsigned)((unsigned)w->dwell_n * AAZ_GB_SAMPLE_S / 60u));
+        }
+    } else {
+        uint8_t k = 0;
+        while (!(w->dwell_pending & (1u << k))) k++;
+        w->dwell_pending = (uint8_t)(w->dwell_pending & ~(1u << k));
+        const TickType_t t0 = xTaskGetTickCount();
+        az_ws_dwell_fit_one(w, k);
+        ESP_LOGI(AT_TAG, "all-zones dwell fit slot %u: %u samples in %u ms", (unsigned)k, (unsigned)w->dwell_n, (unsigned)at_ticks_to_ms(xTaskGetTickCount() - t0));
+        if (w->dwell_pending != 0u) return false;
+        if (!az_ws_dwell_soaked(w) && az_ws_sc_begin(w)) return false; /* ATDWELL-A: today's rule failed after 120 min: the zones are tried on the last 60 min, one per tick */
+    }
+    {
         const bool soaked = az_ws_dwell_soaked(w);          /* every zone converged: the dwell may stop early */
         const bool accepted = az_ws_dwell_acceptable(w);    /* ATHEADROOM P2: stationary is enough for the run to count as soaked at the end */
         if (w->cap_fin) {
@@ -1352,7 +1379,8 @@ static AZ_NOINLINE bool az_dwell_fit_step(az_ws_t *w)
             return true;
         }
         if (soaked || w->dwell_n >= AZ_DWELL_N) {
-            az_dwell_finish(w, accepted, soaked ? "dwell measured at T_test (stationary, u_inf converged): K_i and w_i"
+            az_dwell_finish(w, accepted, via_last ? "dwell measured at T_test on its last 60 min (stationary, u_inf converged): K_i and w_i"
+                                                : soaked ? "dwell measured at T_test (stationary, u_inf converged): K_i and w_i"
                                                 : accepted ? "dwell ended at the 4 h maximum, stationary but u_inf not converged: midpoint of window mean and fit as hold duty, flagged unconverged"
                                                            : "dwell ended at the 4 h maximum without settling: flagged not soaked");
             return true;
@@ -1489,7 +1517,7 @@ static AZ_NOINLINE void az_tick_body(az_ws_t *w)
         if (profile_executor_at_end_hold()) w->ph = AZ_P_CLIMB; /* refused (not dwelling this tick): retried next tick */
     }
     if (az_climb_end_check(w, sn)) return;
-    if (w->dwell_pending && az_dwell_fit_step(w)) return;
+    if ((w->dwell_pending || w->sc_active) && az_dwell_fit_step(w)) return;
     if (w->hc_pending != 0u && !w->cp_done) az_hold_conv_tick(w);
     if (w->refit_pending && w->ph < AZ_P_SETTLE) { /* Q12: one zone per tick, after the sample, outside the lock */
         uint8_t k = 0;

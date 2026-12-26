@@ -802,11 +802,13 @@ typedef struct { const char *preset, *metric; double bound; const char *note; } 
  * E3Q_REMOVED asym_unc_power70@fitfail|e3y_over_worst E3Q_REMOVED asym_unc_power70@fitfail|e3y_settle_excess
  * E3Q_REMOVED asym_unc_power70@fitfail|e3y_rms_excess E3Q_REMOVED asym_unc_toploss@fitfail|over_excess
  * E3Q_REMOVED asym_unc_toploss@fitfail|e3y_over_worst E3Q_REMOVED size_20min_1z@fitfail|e3y_over_raw_excess
- * E3Q_REMOVED small_tau60_pwr1p5@fitfail|over_excess E3Q_REMOVED small_tau60_pwr1p5@fitfail|e3y_over_worst
+ * E3Q_REMOVED small_tau60_pwr1p5@fitfail|over_excess
  * E3Q_REMOVED small_tau60_pwr1p5@fitfail|e3y_over_raw_excess E3Q_REMOVED size_90min_3z@fitfail|over_excess
  * E3Q_REMOVED size_90min_3z@fitfail|e3y_over_raw_abs E3Q_REMOVED size_90min_3z@fitfail|e3y_over_raw_excess
  * E3Q_REMOVED size_90min_3z@fitfail|e3y_rms_excess E3Q_REMOVED size_90min_3z@fitfail|e3y_p2p_excess E3Q_REMOVED size_3h_3z@fitfail|e3y_over_worst
  * E3Q_REMOVED size_3h_3z@fitfail|e3y_settle_excess E3Q_REMOVED size_3h_3z_b20@fitfail|e3y_p2p_excess E3Q_REMOVED size_6h_3z@fitfail|e3y_settle_excess
+ * E3Q_REMOVED size_3h_3z_b20@fitfail|e3y_settle_excess
+ * E3Q_REMOVED big_dead_time_x2|unsoaked_runs E3Q_REMOVED big_dead_time_x2|cap_runs E3Q_REMOVED small_tau60_pwr1p5|e3y_over_worst E3Q_REMOVED size_3h_3z_b20|cap_runs
  * E3Q_REMOVED size_6h_3z@fitfail|e3y_mean_hi E3Q_REMOVED size_6h_3z@fitfail|e3y_rms_excess E3Q_REMOVED ALL@fitfail|e3y_pooled_over_excess
  */
 static const e3q_shift_t k_shift[] = {
@@ -838,14 +840,14 @@ static const e3q_shift_t k_shift[] = {
     {"big_uncoupled", "e3y_over_worst", 0.8543, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
     {"big_uncoupled", "e3y_settle_excess", 2000.4000, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
     {"big_uneven_power70", "cap_runs", 1.0000},
-    {"big_dead_time_x2", "unsoaked_runs", 1.0000},
-    {"big_dead_time_x2", "cap_runs", 1.0000},
+/* E3Q_REMOVED big_dead_time_x2|unsoaked_runs: ATDWELL-A fix round (2026-12-26): the second chance on the last 60 min (least-squares floor) accepts the hold that today's rule refused, so the shift is gone; the bound was 1.0000. */
+/* E3Q_REMOVED big_dead_time_x2|cap_runs: ATDWELL-A fix round (2026-12-26): the second chance on the last 60 min (least-squares floor) accepts the hold that today's rule refused, so the shift is gone; the bound was 1.0000. */
     {"big_dead_time_x2", "e3y_over_worst", 0.6463, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
     {"big_coupling_strong", "e3y_over_worst", 0.6730, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
     {"big_coupling_vstrong", "e3y_over_worst", 0.8689, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
     {"big_coupling_vstrong", "e3y_settle_excess", 2030.4000, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
     {"asym_unc_power70", "cap_runs", 1.0000},
-    {"asym_unc_toploss", "K_i", 0.0625},
+    {"asym_unc_toploss", "K_i", 0.0535, "RULING:C-2026-12-26@0.0535 coordinator 2026-12-26 (ATDWELL-A): the second chance on the last 60 min accepts a hold the old rule refused; K_i measured 0.0531 (today's rule already gives 0.0520 against the 0.05 gate, overshoot +0.05 C); this key only, the general gate is unchanged"},
     {"size_20min_1z", "e3y_over_worst", 3.1297, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
     {"size_20min_1z", "e3y_over_raw_abs", 15.4125, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
     {"size_20min_1z", "e3y_settle_excess", 3877.2000, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
@@ -856,13 +858,13 @@ static const e3q_shift_t k_shift[] = {
     {"small_tau30_pwr1p5", "bringup_g3", 5.0000, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
     {"small_tau60_pwr1p5", "unconverged_runs", 1.0000}, /* AT-HEADROOM P2: the one seed (4) with a stationary zone whose hold duty did not converge, pinned at its measured count */
     /* E3Q_REMOVED small_tau60_pwr1p5|unsoaked_runs: AT-HEADROOM P2 (coordinator ruling 2026-12-25): the one seed that ended not soaked (a stationary zone whose hold duty did not converge) is now soaked and flagged unconverged; the bound was 1.0000, stricter table now (0). */
-    {"small_tau60_pwr1p5", "e3y_over_worst", 0.8874, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
+/* E3Q_REMOVED small_tau60_pwr1p5|e3y_over_worst: ATDWELL-A fix round (2026-12-26): the second chance on the last 60 min (least-squares floor) accepts the hold that today's rule refused, so the shift is gone; the bound was 0.8874. */
     {"small_tau60_pwr1p5", "e3y_over_raw_abs", 11.3813, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
     {"small_tau60_pwr1p5", "e3y_settle_excess", 11230.8000, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
     {"size_90min_3z", "e3y_over_worst", 0.8090, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
     {"size_90min_3z", "e3y_over_raw_abs", 6.1688, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
     {"size_3h_3z", "e3y_settle_excess", 2488.8000, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
-    {"size_3h_3z_b20", "cap_runs", 1.0000},
+/* E3Q_REMOVED size_3h_3z_b20|cap_runs: ATDWELL-A fix round (2026-12-26): the second chance on the last 60 min (least-squares floor) accepts the hold that today's rule refused, so the shift is gone; the bound was 1.0000. */
     {"size_6h_3z", "K_i", 0.0987},
     {"size_6h_3z", "over_excess", 0.7343},
     {"size_6h_3z", "e3y_over_worst", 0.7343, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
@@ -907,6 +909,7 @@ static const e3q_shift_t k_shift[] = {
     {"small_tau30_b50@fitfail", "bringup_g3", 5.0000, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
     {"small_tau30_pwr1p5@fitfail", "aborted_runs", 5.0000, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
     {"small_tau30_pwr1p5@fitfail", "bringup_g3", 5.0000, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
+    {"small_tau60_pwr1p5@fitfail", "e3y_over_worst", 0.54, "RULING:C-2026-12-26@0.54 coordinator 2026-12-26 (ATDWELL-A): measured 0.53 C against 0.41 C today (+0.12 C in one seed, below the owner's 0.5 C), K_i better; this key only, the general gate is unchanged"},
     {"small_tau60_pwr1p5@fitfail", "e3y_over_raw_abs", 19.8469, "RULING:C-2026-12-17c@19.8469 coordinator ruling 2026-12-17: arrival-freeze regeneration (margin 1.5/1.25), accepted as measured"},
     {"small_tau60_pwr1p5@fitfail", "e3y_settle_excess", 10396.8000, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
     {"size_90min_3z@fitfail", "e3y_over_worst", 3.7828, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
@@ -916,7 +919,7 @@ static const e3q_shift_t k_shift[] = {
     {"size_3h_3z@fitfail", "e3y_rms_excess", 1.9415, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
     {"size_3h_3z_b20@fitfail", "over_excess", 3.9647, "RULING:C-2026-12-16a@5.5472 fair-ORACLE measurement, driven by the loss-model feed-forward (pooled +0.246 without it); E3z F3/F4 must reduce, re-rule after E3z"},
     {"size_3h_3z_b20@fitfail", "e3y_over_worst", 4.9042, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
-    {"size_3h_3z_b20@fitfail", "e3y_settle_excess", 8292.0000, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
+    /* E3Q_REMOVED size_3h_3z_b20@fitfail|e3y_settle_excess: ATDWELL-A (ruling 2026-12-26): the earlier hold acceptance lets the settle excess fall inside its limit; the bound was 8292.0000. */
     {"size_3h_3z_b20@fitfail", "e3y_mean_hi", 3.0541, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
     {"size_3h_3z_b20@fitfail", "e3y_rms_excess", 2.7876, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
     {"size_3h_3z_b20@fitfail", "e3y_p2p_excess", 2.0770, "ATCANDLE1 ruling 2026-12-24: warm-up hold ends on settle (H1a); measured 1.7308 (5 seeds, gate 1.5000), before: inside the gate (the E3z-F3 entry was removed, E3Q_REMOVED ledger); the bound is 1.2 x measured. The warm-up hold ending early shifts the dwell end of this preset (chaotic seam), no engine rule changed."},
@@ -942,7 +945,7 @@ static const e3q_exp_t k_exp[] = {
     {"big_coupling_strong", 5, 5, 5, 0, 0},
     {"big_coupling_vstrong", 5, 5, 5, 0, 0},
     {"asym_unc_power70", 5, 5, 3, 2, 0},
-    {"asym_unc_toploss", 5, 5, 3, 2, 0},
+    {"asym_unc_toploss", 5, 5, 3, 1, 0}, /* ATDWELL-A (ruling 2026-12-26): 1 fired run Accept would refuse, was 2 (the second chance accepts the other hold) */
     {"size_20min_1z", 5, 5, 5, 0, 0},
     {"small_tau15", 0, 0, 0, 0, 5},
     {"small_tau15_b20", 0, 0, 0, 0, 5},
@@ -953,7 +956,7 @@ static const e3q_exp_t k_exp[] = {
     {"small_tau60_pwr1p5", 5, 4, 5, 0, 0},
     {"size_90min_3z", 5, 5, 5, 0, 0},
     {"size_3h_3z", 5, 5, 5, 0, 0},
-    {"size_3h_3z_b20", 5, 5, 4, 1, 0},
+    {"size_3h_3z_b20", 5, 5, 4, 0, 0}, /* ATDWELL-A fix round: the one fired run Accept refused (a 16 h cap result) is now accepted on its last hour: unacceptable 1 -> 0 (earlier value 1) */
     {"size_3h_3z_pwr0p7", 5, 5, 0, 2, 0},
     {"size_6h_3z", 2, 2, 1, 0, 0},
     {"hold_0p86", 4, 4, 0, 0, 0},
@@ -973,7 +976,7 @@ static const e3q_exp_ff_t k_exp_ff[] = {
     {"big_coupling_strong", 5, 0, 0},
     {"big_coupling_vstrong", 5, 0, 0},
     {"asym_unc_power70", 3, 2, 0},
-    {"asym_unc_toploss", 3, 2, 0},
+    {"asym_unc_toploss", 3, 1, 0}, /* ATDWELL-A (ruling 2026-12-26): 1 fired run Accept would refuse, was 2 */
     {"size_20min_1z", 5, 0, 0},
     {"small_tau15", 0, 0, 5},
     {"small_tau15_b20", 0, 0, 5},
@@ -984,7 +987,7 @@ static const e3q_exp_ff_t k_exp_ff[] = {
     {"small_tau60_pwr1p5", 4, 0, 0},
     {"size_90min_3z", 5, 0, 0},
     {"size_3h_3z", 5, 0, 0},
-    {"size_3h_3z_b20", 4, 1, 0},
+    {"size_3h_3z_b20", 4, 0, 0}, /* ATDWELL-A fix round: unacceptable 1 -> 0 (earlier value 1), same run as above */
     {"size_3h_3z_pwr0p7", 0, 2, 0},
     {"size_6h_3z", 1, 0, 0},
     {"hold_0p86", 0, 0, 0},
@@ -1118,7 +1121,7 @@ static void case_doctored_gate(void)
     const double lim = e3q_bound("size_6h_3z", "K_i", E3Q_K_GATE);
     TEST_CHECK(e3q_judge("size_6h_3z", "K_i", lim + 0.01, lim, false, 5, &b) == E3Q_J_SHIFT_OK && b > lim, "a listed K_i shift passes inside its bound");
     TEST_CHECK(e3q_judge("size_6h_3z", "K_i", b * 1.1, lim, false, 5, &b) == E3Q_J_SHIFT_BAD, "a listed K_i shift fails beyond its bound");
-    TEST_CHECK(e3q_judge("big_dead_time_x2", "cap_runs", 1.0, 0.0, true, 5, &b) == E3Q_J_SHIFT_OK && e3q_judge("big_dead_time_x2", "cap_runs", 4.0, 0.0, true, 5, &b) == E3Q_J_SHIFT_BAD,
+    TEST_CHECK(e3q_judge("big_uneven_power70", "cap_runs", 1.0, 0.0, true, 5, &b) == E3Q_J_SHIFT_OK && e3q_judge("big_uneven_power70", "cap_runs", 4.0, 0.0, true, 5, &b) == E3Q_J_SHIFT_BAD,
                "a count shift passes at its measured count and fails above it");
     TEST_CHECK(e3q_judge("big_uncoupled", "unsoaked_runs", 1.0, 0.0, true, 5, &b) == E3Q_J_UNLISTED, "one run regressing to NOT_SOAKED on an unlisted preset fails");
     TEST_CHECK(fabs(fisher_p(0, 5, 4, 5) - 0.0476) < 0.001 && fisher_p(2, 20, 2, 20) > 0.99 && fabs(fisher_p(0, 20, 5, 20) - 0.0471) < 0.002, "Fisher exact p-values match the S4 hand values");
