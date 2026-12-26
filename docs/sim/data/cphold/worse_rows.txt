@@ -1,0 +1,30 @@
+== mode 1: 1 hard-worse rows; MISMATCH newly set in 1 rows; presets with cone excess worse > 0.05: big_coupling_vstrong
+   size_20min_1z seed 5: closed loop lost reach
+== mode 2: 3 hard-worse rows; MISMATCH newly set in 6 rows; presets with cone excess worse > 0.05: big_coupling_vstrong, small_tau60_pwr1p5
+   big_underpowered_top seed 2: closed loop lost reach
+   size_20min_1z seed 5: closed loop lost reach
+   size_6h_3z seed 2: newly REFUSED, newly REACH_STOP, closed loop lost reach
+== mode 3: 3 hard-worse rows; MISMATCH newly set in 6 rows; presets with cone excess worse > 0.05: big_coupling_vstrong, small_tau60_pwr1p5
+   big_underpowered_top seed 2: closed loop lost reach
+   size_20min_1z seed 5: closed loop lost reach
+   size_6h_3z seed 2: newly REFUSED, newly REACH_STOP, closed loop lost reach
+== mode 4: 3 hard-worse rows; MISMATCH newly set in 6 rows; presets with cone excess worse > 0.05: big_coupling_vstrong, small_tau60_pwr1p5
+   big_underpowered_top seed 2: closed loop lost reach
+   size_20min_1z seed 5: closed loop lost reach
+   size_6h_3z seed 2: newly REFUSED, newly REACH_STOP, closed loop lost reach
+== mode 5: 3 hard-worse rows; MISMATCH newly set in 7 rows; presets with cone excess worse > 0.05: big_coupling_vstrong, small_tau60_pwr1p5
+   big_dead_time_x2 seed 2: closed loop lost reach
+   big_underpowered_top seed 2: closed loop lost reach
+   size_6h_3z seed 2: newly REFUSED, newly REACH_STOP, closed loop lost reach
+== mode 6: 6 hard-worse rows; MISMATCH newly set in 13 rows; presets with cone excess worse > 0.05: big_coupling_vstrong, small_tau60_pwr1p5
+   big_dead_time_x2 seed 2: closed loop lost reach
+   big_underpowered_top seed 1: closed loop lost reach
+   big_underpowered_top seed 2: closed loop lost reach
+   big_underpowered_top seed 4: closed loop lost reach
+   size_6h_3z seed 2: newly REFUSED, newly REACH_STOP, closed loop lost reach
+   size_6h_3z seed 4: newly REFUSED, newly REACH_STOP, closed loop lost reach
+== mode 7: 0 hard-worse rows; MISMATCH newly set in 0 rows; presets with cone excess worse > 0.05: none
+== mode 8: 3 hard-worse rows; MISMATCH newly set in 0 rows; presets with cone excess worse > 0.05: big_coupling_vstrong, big_dead_time_x2, size_90min_3z
+   big_top_loss_x1p5 seed 1: closed loop lost reach
+   big_top_loss_x1p5 seed 2: closed loop lost reach
+   big_underpowered_top seed 4: newly REFUSED, closed loop lost reach

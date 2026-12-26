@@ -1,0 +1,30 @@
+== m0
+   cone6: 13 h 38 min T_test 976 SKIPPED/SKIPPED/SKIPPED  flags 0x10144 | Kp/Ti 0.0183/4213;0.0069/15449;0.0196/3395 | on request
+   default: 14 h 32 min T_test 948 SKIPPED/SKIPPED/SKIPPED  flags 0x5010E | Kp/Ti 0.0182/4004;0.0066/14703;0.0198/3873 | on request
+   cone6: 13 h 38 min T_test 976 SKIPPED/SKIPPED/SKIPPED  flags 0x10144 | Kp/Ti 0.0183/4213;0.0069/15449;0.0196/3395 | on request
+   default: 14 h 32 min T_test 948 SKIPPED/SKIPPED/SKIPPED  flags 0x5010E | Kp/Ti 0.0182/4004;0.0066/14703;0.0198/3873 | on request
+   cone6: 16 h 23 min T_test - SKIPPED/SKIPPED/SKIPPED  flags  | Kp/Ti - | - | cone -0.11 / -0.02 / -0.91
+== mb-0.10
+   cone6: 16 h 00 min T_test 1026 REFUSED/REFUSED/REFUSED  flags 0x10344 | Kp/Ti - | -
+   default: 14 h 32 min T_test 948 SKIPPED/SKIPPED/SKIPPED  flags 0x5010E | Kp/Ti 0.0193/5257;0.0068/19183;0.0211/5111 | on request
+   default: 15 h 42 min T_test - SKIPPED/SKIPPED/SKIPPED  flags  | Kp/Ti - | - | cone -0.08 / +0.06 / -0.72
+== mb-0.05
+   cone6: 14 h 53 min T_test 993 SKIPPED/SKIPPED/SKIPPED  flags 0x10144 | Kp/Ti 0.0190/5055;0.0067/19119;0.0207/4185 | on request
+   default: 14 h 32 min T_test 948 SKIPPED/SKIPPED/SKIPPED  flags 0x5010E | Kp/Ti 0.0188/4631;0.0067/16943;0.0205/4492 | on request
+   cone6: 16 h 53 min T_test - SKIPPED/SKIPPED/SKIPPED  flags  | Kp/Ti - | - | cone +0.02 / +0.08 / -0.80
+== mb-0.02
+   cone6: 13 h 38 min T_test 976 SKIPPED/SKIPPED/SKIPPED  flags 0x10144 | Kp/Ti 0.0186/4550;0.0070/16553;0.0200/3714 | on request
+   default: 14 h 32 min T_test 948 SKIPPED/SKIPPED/SKIPPED  flags 0x5010E | Kp/Ti 0.0184/4255;0.0067/15599;0.0201/4120 | on request
+   cone6: 16 h 28 min T_test - SKIPPED/SKIPPED/SKIPPED  flags  | Kp/Ti - | - | cone -0.09 / -0.02 / -0.90
+== mb0.02
+   cone6: 13 h 38 min T_test 976 SKIPPED/SKIPPED/SKIPPED  flags 0x10144 | Kp/Ti 0.0179/3876;0.0069/14345;0.0190/3075 | on request
+   default: 14 h 32 min T_test 948 SKIPPED/SKIPPED/SKIPPED  flags 0x5010E | Kp/Ti 0.0179/3753;0.0066/13807;0.0195/3625 | on request
+   cone6: 16 h 13 min T_test - SKIPPED/SKIPPED/SKIPPED  flags  | Kp/Ti - | - | cone -0.08 / +0.01 / -0.88
+== mb0.05
+   cone6: 13 h 38 min T_test 976 SKIPPED/SKIPPED/SKIPPED  flags 0x10144 | Kp/Ti 0.0172/3371;0.0068/12688;0.0181/2596 | on request
+   default: 14 h 32 min T_test 948 SKIPPED/SKIPPED/SKIPPED  flags 0x5010E | Kp/Ti 0.0174/3378;0.0065/12463;0.0190/3254 | on request
+   cone6: 16 h 31 min T_test - SKIPPED/SKIPPED/SKIPPED  flags  | Kp/Ti - | - | cone +0.12 / +0.20 / -0.63
+== mb0.10
+   cone6: 8 h 13 min T_test - NONE/NONE/NONE  flags 0x00015 | Kp/Ti - | -
+   default: 14 h 32 min T_test 948 SKIPPED/SKIPPED/SKIPPED  flags 0x5010E | Kp/Ti 0.0163/2751;0.0064/10224;0.0178/2635 | on request
+   default: 15 h 58 min T_test - SKIPPED/SKIPPED/SKIPPED  flags  | Kp/Ti - | - | cone +0.04 / +0.19 / -0.64
