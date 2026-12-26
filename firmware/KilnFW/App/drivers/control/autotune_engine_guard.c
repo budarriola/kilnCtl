@@ -362,8 +362,9 @@ void autotune_engine_abort_operator(const char *reason)
         return;
     }
     const bool was_pending = s_at.state == AUTOTUNE_ENGINE_ALLZONES && s_at.az_abort_req;
+    const bool was_op = was_pending && s_at.az_abort_op; /* a second operator Stop before the engine consumed the first is still an operator Stop (abort_locked clears the flag) */
     abort_locked(reason);
-    if (s_at.state == AUTOTUNE_ENGINE_ALLZONES && s_at.az_abort_req && !was_pending) s_at.az_abort_op = true;
+    if (s_at.state == AUTOTUNE_ENGINE_ALLZONES && s_at.az_abort_req && (!was_pending || was_op)) s_at.az_abort_op = true;
     xSemaphoreGive(s_at.lock);
     ESP_LOGI(AT_TAG, "autotune zone %u aborted by the operator: %s", s_at.zone_index, s_at.abort_reason);
 }

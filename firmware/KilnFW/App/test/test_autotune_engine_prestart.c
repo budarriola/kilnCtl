@@ -13388,6 +13388,8 @@ static void test_e3p_refusals_and_bounds(void)
         TEST_CHECK(k_run_all(0.0f, err, sizeof(err)), "start");
         k_feed(0, false, 30.0f, 0.5f, 0.5f);
         autotune_engine_abort_operator("same text");
+        autotune_engine_abort_operator("a second tap before the engine tick"); /* L-1: two operator Stops before the engine consumed the first */
+        TEST_CHECK(s_at.az_abort_req && s_at.az_abort_op, "a second operator Stop before the engine consumes the first is still an operator Stop (not turned into a fault abort)");
         (void)autotune_az_task_tick();
         TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_ABORTED && s_at.az_res[0].kind == AUTOTUNE_AZ_RES_NONE && (s_at.az_res[0].flags & AUTOTUNE_AZ_RF_REF_ABORTED) == 0u &&
                        (s_at.az_res[0].flags & AUTOTUNE_AZ_RF_NO_DWELL) != 0u,
