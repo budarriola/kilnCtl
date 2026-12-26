@@ -11594,12 +11594,15 @@ static void test_g1_probe_reseeds_read_pid_duty(void)
             s_exec.at_run = false;
             g_stub_control_mode[0] = ZONE_CONTROL_MODE_PID;
             g_stub_control_mode_read_ok = true;
+            g_stub_model_k_dc[0] = 42.731f; g_stub_model_tau_s[0] = 255.6f; g_stub_model_dead_s[0] = 20.0f;
+            z0->guard_state.g1_probe = false;
+            (void)reload_zone_config(0); /* adopt the stored model first, so the reload under test changes only one thing */
+            z0->guard_state.g1_probe = true; z0->pid_duty = 0.5f; z0->duty = 1.0f;
             if (site == 1) {
-                z0->ff_enabled = false; /* no model change in the same reload: only the gain reseed runs */
                 g_stub_pid_present = true;
                 g_stub_pid_gains[0] = 0.0f; g_stub_pid_gains[1] = 0.03f; g_stub_pid_gains[2] = 0.0f; /* differs from the zone's 0.02 */
             } else {
-                g_stub_model_k_dc[0] = 42.731f; g_stub_model_tau_s[0] = 255.6f; g_stub_model_dead_s[0] = 20.0f; /* a model appears */
+                g_stub_model_k_dc[0] = 50.0f; /* the stored model changes */
             }
             (void)reload_zone_config(0);
             g_stub_control_mode_read_ok = false;
