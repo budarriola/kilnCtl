@@ -1,0 +1,25 @@
+# sha256 of the bytes this study read or produced; checked by scripts/verify_sources.py (git:<rev>:<path> = the blob at that commit)
+f72258599829965cd9ca358ab84cd22df05a73f775d7cef033842eab202cb1a0  git:d5ee04643:firmware/KilnFW/App/test/sim_plant.c
+4161737cbc82b017f3af96af4243e992302cc761a37f87f244e556a0ed310e7d  git:d5ee04643:firmware/KilnFW/App/test/sim_realexec.c
+b54e0c7d062bb34a643a6b849864f80c4bc8f6aa0c2e924d50e5eacb25c70211  git:d5ee04643:firmware/KilnFW/App/test/test_profile_executor_prestart.c
+c8715f6ba960d0848dacdb44053e911fa53900b0104bb021576fe226d2e339cd  git:d5ee04643:docs/sim/OWNERKILN2_MODEL.md
+92481e6227b90f9b84c986800c928515bf20138e63f31e0bc49d5305fab402e8  git:d6fe9005d:firmware/KilnFW/App/test/sim_plant.c
+cffc2ef11e018e728c4662521c3501cb47722f47d69a043b5884be775d88f589  git:11fa073bf:docs/sim/LOGTUNE_STUDY.md
+8509e088f855e6d76919c90340b2c504af3985fbd6b98b77e5826fe34f222fc0  git:11fa073bf:docs/sim/data/logtune/gains/logset.txt
+c3b056de0baa2bea626bf19e207b619671cbeac0665eb0c2c49f6f73a85955a7  git:11fa073bf:docs/sim/data/logtune/gains/logset_nomodel.txt
+9dd77d77958afb8d062afc2ddff8286f8a151de4ba1c57bc53588e1b8fcd32c1  git:11fa073bf:docs/sim/data/logtune/gains/today.txt
+d11b701489ae995cb5349eefb3e4f9be01780ffbd8e79f8d8b3b193fec40dd34  git:11fa073bf:docs/sim/data/logtune/log_extract_10s.csv
+c8715f6ba960d0848dacdb44053e911fa53900b0104bb021576fe226d2e339cd  docs/sim/OWNERKILN2_MODEL.md
+cffc2ef11e018e728c4662521c3501cb47722f47d69a043b5884be775d88f589  docs/sim/LOGTUNE_STUDY.md
+363d011171a4762559a60f05b020b34889313472e90e7266a606aeb8dddba6c0  docs/sim/data/logtune2/patch/logtune2_harness.patch
+8509e088f855e6d76919c90340b2c504af3985fbd6b98b77e5826fe34f222fc0  docs/sim/data/logtune2/gains/L.txt
+c3b056de0baa2bea626bf19e207b619671cbeac0665eb0c2c49f6f73a85955a7  docs/sim/data/logtune2/gains/Ln.txt
+668a02a1e1a442908e7a2d1fb05361cc88d750793bf587afee848adab0caaf58  docs/sim/data/logtune2/gains/Lk.txt
+9dd77d77958afb8d062afc2ddff8286f8a151de4ba1c57bc53588e1b8fcd32c1  docs/sim/data/logtune2/gains/B.txt
+0ced0b32f61300b4bb6fd418f1bd1df24473e4dbf970756d74c25478dc3bf2f8  docs/sim/data/logtune2/gains/W.txt
+083914cea84b77497dcd9df2a31404f93afd35599e0b0798c9bd3a06337a1a94  docs/sim/data/logtune2/gains/L_oz.txt
+b64f4166131a3da60e30c667339f38b4c76913954951d2e1530c0cd960d1c18a  docs/sim/data/logtune2/gains/Lz3_oz.txt
+870a0f191b865e46718a530dff0488fbd4bccd6063440bd1452aa1ec864be841  docs/sim/data/logtune2/gains/Lq4.txt
+956e38fcf74b7f10bbb509147bfd0cba38d49601171e6cc1cbc050d31dffaf19  docs/sim/data/logtune2/gains/Lq4b.txt
+114e3021f9b6dc49ce2d356d4bfdcd8c069a9e092f3bd67fa77e77cbd615e88c  docs/sim/data/logtune2/results/runs.csv
+d0a79df46470e5986bc3472894b4716ba3c34ca7ba6c5f13d2ab2e064210d332  docs/sim/data/logtune2/results/q4_schedules.csv
