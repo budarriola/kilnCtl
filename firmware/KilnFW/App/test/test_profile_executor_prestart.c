@@ -12492,6 +12492,36 @@ static int g4ct_exec_below(int sensor, bool dead_after_s, int secs) /* dead_afte
     }
     return -1;
 }
+/* G3PLANRISE M4: guard3_fill_input sets g3_neighbours only for a driven, unfaulted, guarded neighbour, and never inside an autotune run. */
+static bool g3pr_neighbours(int a0, int a1, int a2, bool f1, bool exempt1, bool at_run, float duty1)
+{
+    g3_wiring_reset();
+    const int act[3] = {a0, a1, a2};
+    for (int z = 0; z < 3; z++) { s_exec.zones[z].active = act[z] != 0; s_exec.zones[z].duty = 0.0f; }
+    s_exec.zones[1].duty = duty1;
+    s_exec.zones[1].faulted = f1;
+    s_exec.at_run = at_run;
+    bool exempt[MAX31856_CHANNEL_COUNT] = { false };
+    exempt[1] = exempt1;
+    thermal_guard_input_t gin;
+    memset(&gin, 0, sizeof(gin));
+    guard3_ct_refresh();
+    guard3_fill_input(&gin, 0, 100.0f, 1.0f, exempt);
+    s_exec.at_run = false;
+    return gin.g3_neighbours;
+}
+static void test_g3planrise_neighbours_wiring(void)
+{
+    TEST_SECTION("G3PLANRISE: guard3_fill_input hands guard 3 g3_neighbours only for a driven, unfaulted, guarded neighbour outside an autotune run");
+    TEST_CHECK(g3pr_neighbours(1, 1, 0, false, false, false, 0.5f), "a driven neighbour: g3_neighbours set");
+    TEST_CHECK(g3pr_neighbours(1, 1, 0, false, false, false, 0.0f), "a neighbour at zero duty still counts (it may be driven earlier in the window)");
+    TEST_CHECK(!g3pr_neighbours(1, 1, 0, false, true, false, 0.5f), "the only neighbour is on/off or monitor-only (exempt): not set");
+    TEST_CHECK(!g3pr_neighbours(1, 0, 0, false, false, false, 0.5f), "a one-zone kiln: not set");
+    TEST_CHECK(!g3pr_neighbours(1, 1, 0, true, false, false, 0.5f), "the only neighbour is faulted: not set");
+    TEST_CHECK(!g3pr_neighbours(1, 1, 0, false, false, true, 0.5f), "an autotune run (at_run): not set");
+    TEST_CHECK(g3pr_neighbours(1, 1, 1, true, false, false, 0.5f), "a faulted neighbour next to a healthy one: set");
+    g3_wiring_done();
+}
 static void test_g4ct_executor_evidence(void)
 {
     TEST_SECTION("g4ct: the executor's current-sensor evidence for guard 4 (run-level proof, last-stretch bit) and the guard on it");
@@ -23859,6 +23889,7 @@ void run_test_profile_executor_prestart(void)
     test_tcdrop_rtct_window_ignores_held_ticks();
     test_g4_no_relief_wiring();
     test_g4ct_executor_evidence();
+    test_g3planrise_neighbours_wiring();
     test_g4_oncur_age_counter();
     test_g4climb_duty_cycle_age();
     test_g4ct_mask_clears();

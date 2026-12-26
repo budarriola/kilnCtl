@@ -2705,6 +2705,141 @@ static void test_g1ct(void)
     }
 }
 
+/* G3PLANRISE: a zone without a stored model (full_power_rate 0), a real setpoint and a neighbour that follows the plan may rise as much as the plan asked while its heat is
+ * off (margin: delta - plan rise > margin; rate: span rate > rate + plan rise / elapsed minutes). Each tick adds at most 300 C/h of setpoint rise; a frozen or falling
+ * setpoint adds nothing; a window restart starts at zero. Every variant below is one dimension of the gate, so removing a piece of the rule fails exactly one row. */
+#define G3PR_OTHER_TRIP 100000 /* another guard tripped: neither "no trip" (negative) nor a guard 3 trip in the expected range */
+typedef struct { float sp_step_c; float sp_per_tick_c; float read_per_tick_c; bool nb; bool nosp; float fpr; int restart_at; int ticks; bool margin_path; } g3pr_case_t;
+static int g3pr_run(const g3pr_case_t *c)
+{
+    thermal_guard_state_t s;
+    thermal_guard_cfg_t cfg = {.max_temp_c = 1300.0f, .min_temp_c = -20.0f, .sanity_rate_c_per_min = 0.0f, .off_settle_s = 30.0f,
+                               .runaway_rate_c_per_min = c->margin_path ? 1.0e9f : 1.0f, .runaway_margin_c = c->margin_path ? 20.0f : 5000.0f};
+    thermal_guard_reset(&s);
+    thermal_guard_input_t in = base_input();
+    in.setpoint_c = 400.0f;
+    in.measurement_c = 400.0f; /* on the setpoint: 300 C below it guard 4 latches at tick 118 and every later "no trip" would prove nothing */
+    in.commanded_duty = 0.0f;
+    in.g3_neighbours = c->nb;
+    in.no_setpoint = c->nosp;
+    in.full_power_rate_c_per_min = c->fpr;
+    for (int i = 0; i < c->ticks; i++) {
+        if (i == 5) in.setpoint_c += c->sp_step_c;
+        in.setpoint_c += c->sp_per_tick_c;
+        in.measurement_c += c->read_per_tick_c;
+        in.commanded_duty = (c->restart_at > 0 && i == c->restart_at) ? 0.5f : 0.0f; /* one heat-on tick ends the window */
+        if (c->restart_at > 0 && i == c->restart_at) in.setpoint_c = 400.0f, in.sp_cooling = false;
+        if (c->restart_at > 0 && i == c->restart_at) in.measurement_c -= 0.0f;
+        if (thermal_guard_tick(&s, &cfg, &in)) return s.reason == THERMAL_GUARD_TRIP_RUNAWAY ? i : G3PR_OTHER_TRIP;
+    }
+    return -1;
+}
+
+static void test_g3planrise(void)
+{
+    TEST_SECTION("G3PLANRISE: guard 3 allows a zone without a model the plan's own rise (capped 300 C/h a tick)");
+    /* margin path: plan 150 C/h = 0.4167 C a tick, reading plan + 0.2 C a tick: excess 0.2 C a tick, the 20 C margin is 100 ticks over the plan, 33 ticks without it */
+    g3pr_case_t m = {.sp_per_tick_c = 150.0f / 360.0f, .read_per_tick_c = 150.0f / 360.0f + 0.2f, .nb = true, .ticks = 90, .margin_path = true};
+    TEST_CHECK(g3pr_run(&m) < 0, "G3PLANRISE margin: no model, plan 150 C/h, reading 18 C over the plan rise: no trip");
+    m.ticks = 140;
+    { const int t = g3pr_run(&m); TEST_CHECK(t >= 95 && t <= 110, "G3PLANRISE margin: the same zone trips once it is 20 C over the plan (about tick 100)"); }
+    m.ticks = 90;
+    { g3pr_case_t c = m; c.fpr = 0.5f; const int t = g3pr_run(&c); TEST_CHECK(t >= 0 && t < 45, "G3PLANRISE margin: a zone WITH a model gets no allowance (trips by tick 45)"); }
+    { g3pr_case_t c = m; c.nosp = true; const int t = g3pr_run(&c); TEST_CHECK(t >= 0 && t < 45, "G3PLANRISE margin: no_setpoint gets no allowance"); }
+    { g3pr_case_t c = m; c.nb = false; const int t = g3pr_run(&c); TEST_CHECK(t >= 0 && t < 45, "G3PLANRISE margin: no neighbour (one-zone kiln) gets no allowance"); }
+    { g3pr_case_t c = m; c.sp_per_tick_c = 0.0f; const int t = g3pr_run(&c); TEST_CHECK(t >= 0 && t < 45, "G3PLANRISE margin: a frozen setpoint gives no allowance"); }
+    { g3pr_case_t c = m; c.sp_per_tick_c = -150.0f / 360.0f; const int t = g3pr_run(&c); TEST_CHECK(t >= 0 && t < 45, "G3PLANRISE margin: a falling setpoint gives no allowance"); }
+    { g3pr_case_t c = m; c.sp_per_tick_c = 0.0f; c.sp_step_c = 200.0f; c.ticks = 140; const int t = g3pr_run(&c);
+      TEST_CHECK(t >= 0 && t < 45, "G3PLANRISE margin: a +200 C setpoint step adds at most one tick of 300 C/h (0.83 C), the margin is not opened"); }
+    { g3pr_case_t c = m; c.sp_per_tick_c = 0.0f; c.read_per_tick_c = 0.6167f; c.restart_at = 60; c.ticks = 105; const int t = g3pr_run(&c);
+      TEST_CHECK(t >= 0 && t < G3PR_OTHER_TRIP, "G3PLANRISE margin: control, the restart row trips on its own"); }
+    { /* window restart: 60 ticks with the plan (allowance 25 C), one heat-on tick, then a frozen setpoint at the same excess rate: the new window starts at zero allowance (trip within 40 ticks of the restart) */
+      g3pr_case_t c = m; c.restart_at = 60; c.ticks = 100; c.read_per_tick_c = 0.6167f;
+      c.sp_per_tick_c = 0.4167f;
+      thermal_guard_state_t s;
+      thermal_guard_cfg_t cfg = {.max_temp_c = 1300.0f, .min_temp_c = -20.0f, .sanity_rate_c_per_min = 0.0f, .off_settle_s = 30.0f, .runaway_rate_c_per_min = 1.0e9f, .runaway_margin_c = 20.0f};
+      thermal_guard_reset(&s);
+      thermal_guard_input_t in = base_input();
+      in.setpoint_c = 400.0f; in.measurement_c = 400.0f; in.g3_neighbours = true;
+      int trip_at = -1;
+      for (int i = 0; i < 160 && trip_at < 0; i++) {
+          if (i < 55) { in.setpoint_c += 0.4167f; in.measurement_c += 0.6167f; in.commanded_duty = 0.0f; }
+          else if (i == 55) { in.commanded_duty = 0.5f; }
+          else { in.commanded_duty = 0.0f; in.measurement_c += 0.6167f; }
+          if (thermal_guard_tick(&s, &cfg, &in)) trip_at = i;
+      }
+      TEST_CHECK(trip_at >= 55 && trip_at < 55 + 45, "G3PLANRISE margin: a window restart clears the allowance (frozen setpoint after the restart trips within 45 ticks)");
+    }
+    /* rate path: plan 60 C/h (1 C/min), reading 1.5 C/min: threshold 1 + 1 = 2 with the allowance, 1 without */
+    g3pr_case_t r = {.sp_per_tick_c = 60.0f / 360.0f, .read_per_tick_c = 0.25f, .nb = true, .ticks = 220, .margin_path = false};
+    TEST_CHECK(g3pr_run(&r) < 0, "G3PLANRISE rate: no model, plan 60 C/h, reading 1.5 C/min: no trip in 2200 s");
+    { g3pr_case_t c = r; c.nb = false; const int t = g3pr_run(&c); TEST_CHECK(t >= 0 && t < G3PR_OTHER_TRIP, "G3PLANRISE rate: without the allowance (no neighbour) the same rise trips"); }
+    { g3pr_case_t c = r; c.fpr = 0.5f; const int t = g3pr_run(&c); TEST_CHECK(t >= 0 && t < G3PR_OTHER_TRIP, "G3PLANRISE rate: a zone with a model gets no allowance"); }
+    { g3pr_case_t c = r; c.nosp = true; const int t = g3pr_run(&c); TEST_CHECK(t >= 0 && t < G3PR_OTHER_TRIP, "G3PLANRISE rate: no_setpoint gets no allowance"); }
+    { g3pr_case_t c = r; c.sp_per_tick_c = 0.0f; const int t = g3pr_run(&c); TEST_CHECK(t >= 0 && t < G3PR_OTHER_TRIP, "G3PLANRISE rate: a frozen setpoint gives no allowance"); }
+    { g3pr_case_t c = r; c.read_per_tick_c = 0.4f; const int t = g3pr_run(&c); TEST_CHECK(t >= 0 && t < 120, "G3PLANRISE rate: a 2.4 C/min rise (1.4 over the plan) still trips with the allowance"); }
+}
+
+/* G3PLANRISE H1 (review): only a NEW setpoint maximum inside the window adds to the allowance. mode 0: up-down-up (+0.4 C, -0.4 C each tick, no net rise);
+ * mode 1: a frozen plan with a noisy back-off (400 C and 401 C alternating, each upward tick capped at 0.83 C). The reading rises 0.3 C a tick (margin 20 C).
+ * The old rule (every upward tick added, none taken back) paid 0.2 to 0.4 C a tick of allowance and never tripped in 200 ticks; the new rule has none. */
+static int g3pr_oscillating(int mode, int ticks)
+{
+    thermal_guard_state_t s;
+    thermal_guard_cfg_t cfg = {.max_temp_c = 1300.0f, .min_temp_c = -20.0f, .sanity_rate_c_per_min = 0.0f, .off_settle_s = 30.0f, .runaway_rate_c_per_min = 1.0e9f, .runaway_margin_c = 20.0f};
+    thermal_guard_reset(&s);
+    thermal_guard_input_t in = base_input();
+    in.setpoint_c = 400.0f; in.measurement_c = 400.0f; in.commanded_duty = 0.0f; in.g3_neighbours = true;
+    for (int i = 0; i < ticks; i++) {
+        in.setpoint_c = (mode == 0) ? 400.0f + ((i & 1) ? 0.0f : 0.4f) : 400.0f + ((i & 1) ? 0.0f : 1.0f);
+        in.measurement_c += 0.3f;
+        if (thermal_guard_tick(&s, &cfg, &in)) return s.reason == THERMAL_GUARD_TRIP_RUNAWAY ? i : G3PR_OTHER_TRIP;
+    }
+    return -1;
+}
+
+static void test_g3planrise_new_maxima(void)
+{
+    TEST_SECTION("G3PLANRISE H1: an up-down-up or noisy setpoint does not ratchet the allowance (only new maxima count)");
+    { const int t = g3pr_oscillating(0, 200); TEST_CHECK(t >= 0 && t < 150, "G3PLANRISE H1: an up-down-up setpoint with no net rise gives no allowance (trips on the 20 C margin)"); }
+    { const int t = g3pr_oscillating(1, 200); TEST_CHECK(t >= 0 && t < 150, "G3PLANRISE H1: a frozen plan with a noisy back-off (400/401 C alternating) gives no allowance"); }
+    { /* control: a real ramp of the same 0.3 C a tick keeps the allowance, no trip */
+      g3pr_case_t c = {.sp_per_tick_c = 0.3f, .read_per_tick_c = 0.3f + 0.1f, .nb = true, .ticks = 150, .margin_path = true};
+      TEST_CHECK(g3pr_run(&c) < 0, "G3PLANRISE H1: control, a steadily rising setpoint still gets its allowance"); }
+}
+
+/* Review 2 L2: a gap in the middle of the window (kind 1: the only neighbour drops out for good; kind 2: the setpoint is not finite for one tick; kind 3: a stored
+ * model appears) at tick 200, when the reading has risen 80 C with the plan. Returns the trip tick. after_c: the reading's rise per tick from then on. */
+static int g3pr_gap(int kind, float after_c, int ticks)
+{
+    thermal_guard_state_t s;
+    thermal_guard_cfg_t cfg = {.max_temp_c = 1300.0f, .min_temp_c = -20.0f, .sanity_rate_c_per_min = 0.0f, .off_settle_s = 30.0f, .runaway_rate_c_per_min = 1.0e9f, .runaway_margin_c = 20.0f};
+    thermal_guard_reset(&s);
+    thermal_guard_input_t in = base_input();
+    in.setpoint_c = 400.0f; in.measurement_c = 400.0f; in.commanded_duty = 0.0f; in.g3_neighbours = true;
+    for (int i = 0; i < ticks; i++) {
+        in.setpoint_c += 0.4f;
+        in.measurement_c += (i < 200) ? 0.4f : after_c;
+        const float sp = in.setpoint_c;
+        if (kind == 1 && i >= 200) in.g3_neighbours = false;
+        if (kind == 2 && i == 200) in.setpoint_c = NAN;
+        if (kind == 3 && i >= 200) in.full_power_rate_c_per_min = 0.5f;
+        const bool trip = thermal_guard_tick(&s, &cfg, &in);
+        in.setpoint_c = sp;
+        if (trip) return s.reason == THERMAL_GUARD_TRIP_RUNAWAY ? i : G3PR_OTHER_TRIP;
+    }
+    return -1;
+}
+
+static void test_g3planrise_gap(void)
+{
+    TEST_SECTION("G3PLANRISE L2: a gap in the window stops the allowance from growing, it does not take back what the plan already asked");
+    TEST_CHECK(g3pr_gap(1, 0.0f, 300) < 0, "G3PLANRISE L2: the only neighbour drops out 80 C into the plan: the healthy zone does not trip");
+    { const int t = g3pr_gap(1, 0.4f, 300); TEST_CHECK(t >= 240 && t <= 260, "G3PLANRISE L2: after the neighbour is gone the allowance is frozen: 20 C more trips"); }
+    TEST_CHECK(g3pr_gap(2, 0.4f, 300) < 0, "G3PLANRISE L2: one tick with no finite setpoint does not trip a zone that follows its plan");
+    { const int t = g3pr_gap(3, 0.0f, 300); TEST_CHECK(t == 200, "G3PLANRISE L2: a zone that has a stored model has no allowance at all"); }
+}
+
 void run_test_thermal_guard(void)
 {
     TEST_SECTION("thermal_guard");
@@ -2730,6 +2865,9 @@ void run_test_thermal_guard(void)
     g4tail_review_tests();
     test_tcdrop_l5_held_ticks();
     test_tcdrop_m1_rate_window_live_end_points();
+    test_g3planrise();
+    test_g3planrise_new_maxima();
+    test_g3planrise_gap();
     test_g3noise_span();
     test_tcdrop_low4_margin_baseline_not_taken_on_held_tick();
     g3gate_tests();

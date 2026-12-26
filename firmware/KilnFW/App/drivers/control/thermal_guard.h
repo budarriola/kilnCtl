@@ -352,6 +352,8 @@ typedef struct {
     float response_time_s;
     float other_zones_duty;
     float full_power_rate_c_per_min;
+    /* G3PLANRISE: another guarded, heat-driven zone follows the same plan (the executor sets it; false = no plan allowance, the default for every other caller; a one-zone kiln has nothing else that heats the zone with its heater off). */
+    bool  g3_neighbours;
     /* g4cool 2026-12-20: this zone's natural cooling rate with the heat off AT ITS CURRENT TEMPERATURE,
      * 60 x (T - Tamb) / tau (same K/tau/ambient model as full_power_rate_c_per_min), 0 = no model.
      * Guard 4 derives the fall it requires of an above-band, heat-off zone from it (thermal_guard_natural_cool_rate fills it, with the
@@ -571,6 +573,8 @@ typedef struct {
     bool  ct_stretch_active;           /* szct: a CT-only off-stretch is being timed (off_window_elapsed_s) while commanded_duty > 0 */
     float off_window_elapsed_s;
     float runaway_baseline_c;
+    float g3_allow_c;                  /* G3PLANRISE: the plan's own rise since the heat-off window began (each tick capped at GUARD3_PLAN_RATE_CAP_C_PER_HR), no-model zone only */
+    float g3_sp_max_c;                 /* G3PLANRISE: highest setpoint seen since the window began (only a new maximum adds to g3_allow_c) */
     float runaway_baseline_lead_c; /* lead_c when runaway_baseline_c was taken */
     bool  runaway_rate_baseline_valid;
     float runaway_rate_baseline_c;

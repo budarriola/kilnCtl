@@ -612,13 +612,17 @@ static GUARD3_NOINLINE void guard3_fill_input(thermal_guard_input_t *gin, uint8_
     gin->peer_setpoint_c = s_exec.guard_sp_c;
     float dsum = 0.0f;
     int dn = 0;
+    int dn_plan = 0;
     for (uint8_t zj = 0; zj < MAX31856_CHANNEL_COUNT; zj++) {
         if (zj == zi || !s_exec.zones[zj].active || exempt[zj]) continue; /* L1: on/off and monitor-only zones are not coupled heat */
         float d = s_exec.zones[zj].duty;
         dsum += isfinite(d) ? d : 0.0f;
         dn++;
+        /* G3PLANRISE: a faulted zone gives no heat and is no evidence the plan is being heated; a zone at zero duty still counts (it may be driven earlier in the window) */
+        if (!s_exec.zones[zj].faulted) dn_plan++;
     }
     gin->other_zones_duty = dn > 0 ? dsum / (float)dn : 0.0f;
+    gin->g3_neighbours = dn_plan > 0 && !s_exec.at_run; /* G3PLANRISE: not in an autotune run (its ramp follows the wizard maximum) */
     /* rtct: while the forced CT window holds the relay off the heater decision is not relay-on time (the hold is decided later this tick, after this fill) */
     guard3_ct_apply(&s_g3, gin, zi, z->heater_state.relay_on && !ridethru_window_open(z), z->relay_commanded_on, dt_s);
     nocur_tick(zi, gin, z->relay_commanded_on, dt_s);

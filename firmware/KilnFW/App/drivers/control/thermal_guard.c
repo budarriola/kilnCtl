@@ -29,6 +29,7 @@
 #define RUNAWAY_RATE_C_PER_MIN 1.0f
 #define RUNAWAY_MARGIN_C 20.0f
 #define GUARD3_UNKNOWN_SETTLE_S 300.0f /* settle when no response time is known */
+#define GUARD3_PLAN_RATE_CAP_C_PER_HR 300.0f /* G3PLANRISE: most plan rise one tick may add to the allowance (a setpoint step never opens the margin) */
 #define GUARD3_SETTLE_CAP_S 900.0f
 #define GUARD3_SETTLE_FULL_BELOW_C 600.0f /* at or below: the full rate-path settle */
 #define GUARD3_SETTLE_BASE_ABOVE_C 900.0f /* at or above: only the configured off_settle_s (the pre-g3lag behaviour) */
@@ -191,6 +192,38 @@ float thermal_guard_climb_window_floor_s(float tau_s, float dead_time_s, bool mo
     return derived;
 }
 
+/* G3PLANRISE: a zone WITHOUT a stored heating model (full_power_rate 0) with a real setpoint and a neighbour that follows the same plan may rise as much as the
+ * plan asked while its heat is off (a 60 C/h start with a held-off minimum on-time is 1 C/min, the rate constant itself). Only a rising setpoint counts, each tick
+ * capped at GUARD3_PLAN_RATE_CAP_C_PER_HR; a falling or frozen setpoint gives none. A zone with a model, no_setpoint, or no neighbour: no allowance, byte-identical. */
+static bool guard3_plan_allowed(const thermal_guard_input_t *in)
+{
+    return !in->no_setpoint && in->g3_neighbours && !(in->full_power_rate_c_per_min > 0.0f) && isfinite(in->setpoint_c);
+}
+
+static void guard3_plan_start(thermal_guard_state_t *state, const thermal_guard_input_t *in)
+{
+    state->g3_allow_c = 0.0f;
+    state->g3_sp_max_c = in->setpoint_c;
+}
+
+static void guard3_plan_tick(thermal_guard_state_t *state, const thermal_guard_input_t *in)
+{
+    if (!guard3_plan_allowed(in)) {
+        /* A zone that must not have an allowance loses it. A momentary gap (setpoint not finite for a tick, the last neighbour dropped out) only stops
+         * it from growing: the rise the plan already asked for in this window stays allowed, or a healthy zone far into its plan would trip on that tick. */
+        if (in->no_setpoint || in->full_power_rate_c_per_min > 0.0f) state->g3_allow_c = 0.0f;
+        if (isfinite(in->setpoint_c) && !(in->setpoint_c <= state->g3_sp_max_c)) state->g3_sp_max_c = in->setpoint_c;
+        return;
+    }
+    /* Only a NEW maximum of the setpoint inside this window counts: the lead back-off lowers the commanded setpoint at once and lets it back up at 3 C/min,
+     * and an up-down-up setpoint must not be paid for twice (the allowance would ratchet far above the plan's real rise). */
+    float d = isfinite(state->g3_sp_max_c) ? in->setpoint_c - state->g3_sp_max_c : 0.0f;
+    const float cap = GUARD3_PLAN_RATE_CAP_C_PER_HR / 3600.0f * in->dt_s;
+    if (d > cap) d = cap;
+    if (d > 0.0f) state->g3_allow_c += d;
+    if (!isfinite(state->g3_sp_max_c) || in->setpoint_c > state->g3_sp_max_c) state->g3_sp_max_c = in->setpoint_c;
+}
+
 /* G3NOISE: every place that drops the guard 3 rate state drops the span history with it (no stale window may survive). */
 static void guard3_span_reset(thermal_guard_state_t *state)
 {
@@ -306,6 +339,8 @@ void thermal_guard_restart_windows(thermal_guard_state_t *state)
     state->off_window_elapsed_s = 0.0f;
     state->ct_stretch_active = false;
     state->runaway_baseline_c = 0.0f;
+    state->g3_allow_c = 0.0f;
+    state->g3_sp_max_c = 0.0f;
     state->runaway_baseline_lead_c = 0.0f;
     state->runaway_rate_baseline_valid = false;
     state->runaway_rate_baseline_c = 0.0f;
@@ -1216,6 +1251,7 @@ g1_probe_requested:
             state->g3_margin_widened = false;
             state->off_window_elapsed_s = 0.0f;
             state->runaway_baseline_c = in->measurement_c;
+            guard3_plan_start(state, in);
             state->runaway_baseline_lead_c = lead_c;
             state->ct_weld_s = 0.0f;
             state->ct_stale_s = 0.0f;
@@ -1225,8 +1261,10 @@ g1_probe_requested:
             }
         } else {
             state->off_window_elapsed_s += in->dt_s;
+            guard3_plan_tick(state, in);
             if (guard3_ct_step(state, in)) return true;
             float delta = in->measurement_c - state->runaway_baseline_c;
+            const float plan_allow_c = state->g3_allow_c; /* 0 unless guard3_plan_allowed() */
             float runaway_rate_cfg = effective_f(cfg->runaway_rate_c_per_min, RUNAWAY_RATE_C_PER_MIN);
             float runaway_margin_cfg = effective_f(cfg->runaway_margin_c, RUNAWAY_MARGIN_C);
             /* G3MARGIN: a CT seen working this run (ct_veto, the same latch as the rate path) that reads below the weld threshold with fresh data says the
@@ -1249,7 +1287,7 @@ g1_probe_requested:
             if (widen_now && runaway_margin_cfg < GUARD3_MARGIN_DISABLED_C) {
                 runaway_margin_cfg += THERMAL_GUARD_MARGIN_CT_EXTRA_C;
             }
-            if (state->off_window_elapsed_s >= off_settle_s && delta > runaway_margin_cfg) {
+            if (state->off_window_elapsed_s >= off_settle_s && delta - plan_allow_c > runaway_margin_cfg) {
                 trip(state, THERMAL_GUARD_TRIP_RUNAWAY,
                      "heat commanded off %.0fs but temperature rose %.1fC -- possible welded relay",
                      (double)state->off_window_elapsed_s, (double)delta);
@@ -1303,7 +1341,7 @@ g1_probe_requested:
                         span_rate = (in->measurement_c - state->runaway_span_base_c[1]) / (span_s / 60.0f);
                     }
                     const bool span_decaying = state->runaway_span_prev_valid && span_rate < GUARD3_DECAY_KEEP * state->runaway_span_prev_c_per_min;
-                    bool trip_rate = span_have && !decaying && !span_decaying && span_rate > runaway_rate_cfg && !rate_blocked;
+                    bool trip_rate = span_have && !decaying && !span_decaying && span_rate > runaway_rate_cfg + plan_allow_c / (state->off_window_elapsed_s / 60.0f) && !rate_blocked;
                     if (span_have) {
                         state->runaway_span_prev_c_per_min = span_rate;
                         state->runaway_span_prev_valid = true;
