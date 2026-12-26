@@ -260,12 +260,12 @@ size_t append_zone_status_json(char *json, size_t cap, size_t o, const profile_e
             const profile_exec_firing_stats_t *fs = &z->firing_stats;
             /* Heat-work object (heatwork_estimator.h): omitted entirely until
              * a firing has run since boot. cone/target_cone/pct/eq_c are null when
-             * not known. Worst case ~110 B. */
+             * not known. next_cone/next_pct: the cone after the one reached and the progress towards it (null on the last cone). Worst case ~132 B. */
             char hw_json[192];
             hw_json[0] = '\0';
             if (z->heatwork.valid) {
                 const heatwork_report_t *hw = &z->heatwork;
-                char cone_s[16], tgt_s[16], pct_s[12], eq_s[16];
+                char cone_s[16], tgt_s[16], pct_s[12], eq_s[16], nxt_s[16], npct_s[12];
                 if (hw->cone) snprintf(cone_s, sizeof(cone_s), "\"%.7s\"", hw->cone); else strcpy(cone_s, "null");
                 if (hw->has_target && hw->target_cone) {
                     snprintf(tgt_s, sizeof(tgt_s), "\"%.7s\"", hw->target_cone);
@@ -275,9 +275,16 @@ size_t append_zone_status_json(char *json, size_t cap, size_t o, const profile_e
                     strcpy(pct_s, "null");
                 }
                 if (hw->eq_valid) snprintf(eq_s, sizeof(eq_s), "%.1f", (double)hw->eq_c); else strcpy(eq_s, "null");
+                if (hw->next_cone) {
+                    snprintf(nxt_s, sizeof(nxt_s), "\"%.7s\"", hw->next_cone);
+                    snprintf(npct_s, sizeof(npct_s), "%.1f", (double)hw->next_pct);
+                } else {
+                    strcpy(nxt_s, "null");
+                    strcpy(npct_s, "null");
+                }
                 snprintf(hw_json, sizeof(hw_json),
-                         ",\"heatwork\":{\"active\":%s,\"cone\":%s,\"target_cone\":%s,\"pct\":%s,\"eq_c\":%s}",
-                         hw->active ? "true" : "false", cone_s, tgt_s, pct_s, eq_s);
+                         ",\"heatwork\":{\"active\":%s,\"cone\":%s,\"target_cone\":%s,\"pct\":%s,\"eq_c\":%s,\"next_cone\":%s,\"next_pct\":%s}",
+                         hw->active ? "true" : "false", cone_s, tgt_s, pct_s, eq_s, nxt_s, npct_s);
             }
             if (z->ridethru != 0) { /* decision 71: only while a zone rides through; ~24 B inside hw_json's 192 */
                 size_t hl = strlen(hw_json);

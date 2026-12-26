@@ -59,6 +59,8 @@ static void fill_worst_case_zone(profile_exec_zone_status_t *z, uint8_t zi)
     z->heatwork.has_target = true;
     z->heatwork.target_cone = "05HALF";
     z->heatwork.pct = 100.0f;
+    z->heatwork.next_cone = "05HALF"; /* widest label, same as cone/target_cone */
+    z->heatwork.next_pct = 100.0f;
     z->control_mode = 255;           /* "%u" on a uint8_t */
     z->ridethru = 6u; z->ridethru_follow = -128; /* j7ride: rt 2 + rtj7 (bit 4), widest "%d" */
     z->faulted = true;
@@ -262,9 +264,19 @@ static void test_exec_status_json_is_complete_and_well_formed_at_3_zones(void)
                "exec shape carries the sheath-lag correction in centi-degC at its widest (the page shows measured = actual_c - lag)");
     {
         int hw_objects = 0;
-        for (const char *p = json; (p = strstr(p, "\"heatwork\":{\"active\":true,\"cone\":\"05HALF\",\"target_cone\":\"05HALF\",\"pct\":100.0,\"eq_c\":-1234.5}")) != NULL; p += 20)
+        for (const char *p = json; (p = strstr(p, "\"heatwork\":{\"active\":true,\"cone\":\"05HALF\",\"target_cone\":\"05HALF\",\"pct\":100.0,\"eq_c\":-1234.5,\"next_cone\":\"05HALF\",\"next_pct\":100.0}")) != NULL; p += 20)
             hw_objects++;
         TEST_CHECK(hw_objects == 3, "every zone carries the heatwork object with the documented shape");
+        { /* the last cone in the table has no next cone: both next fields are null (the page then shows its plain text) */
+            profile_exec_status_t st3;
+            fill_worst_case_status(&st3);
+            st3.zones[0].heatwork.next_cone = NULL;
+            st3.zones[0].heatwork.next_pct = 0.0f;
+            char j3[DASHBOARD_JSON_PROFILE_EXEC_BUF_SIZE];
+            size_t o3 = (size_t)snprintf(j3, sizeof(j3), "{");
+            o3 = append_zone_status_json(j3, sizeof(j3), o3, &st3, false);
+            TEST_CHECK(strstr(j3, "\"eq_c\":-1234.5,\"next_cone\":null,\"next_pct\":null}") != NULL, "no next cone: next_cone and next_pct are null");
+        }
     }
     {   /* j7ride L4: ridethru 6 = mode 2 with the J7 bit: "rt":2 and the "rtj7":1 flag in every zone; an ordinary zone has no flag */
         int rtj7 = 0;

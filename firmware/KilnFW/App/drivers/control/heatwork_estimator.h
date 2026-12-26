@@ -53,15 +53,19 @@ typedef struct {
     bool   frozen;                     // integration finished (cooled 150 C below peak)
 } heatwork_state_t;
 
+// The four flags are grouped (and the pointers and floats after them) so the two next-cone fields below add no bytes to the struct
+// (28 B on the 32-bit target, 48 B on a 64-bit host): profile_exec_status_t embeds one per zone and its size is pinned.
 typedef struct {
     bool        valid;        // false: no sample seen since reset (JSON omits the object)
     bool        active;       // firing still running (filled by the caller; false here)
-    const char *cone;         // hottest cone with F >= 1, NULL if none yet
     bool        has_target;
-    const char *target_cone;  // label, NULL when !has_target
-    float       pct;          // 100*F_target clamped 0..100, 1 decimal (only if has_target)
     bool        eq_valid;
+    const char *cone;         // hottest cone with F >= 1, NULL if none yet
+    const char *target_cone;  // label, NULL when !has_target
+    const char *next_cone;    // the cone after `cone` (or the first cone when none reached yet); NULL when `cone` is the last in the table
+    float       pct;          // 100*F_target clamped 0..100, 1 decimal (only if has_target)
     float       eq_c;         // peak temp of a 60 C/hr ramp giving the same heat work for the next cone
+    float       next_pct;     // 100*F_next clamped 0..100, 1 decimal (only if next_cone != NULL): progress from `cone` towards `next_cone`
 } heatwork_report_t;
 
 void heatwork_reset(heatwork_state_t *s);

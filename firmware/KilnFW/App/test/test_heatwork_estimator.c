@@ -105,6 +105,54 @@ void run_test_heatwork_estimator(void)
         TEST_CHECK_NEAR(r.eq_c, t7 - 8.0f, 6.0, "eq_c within 6 C of the 60 C/hr peak that gives the same work");
     }
 
+    /* next_cone/next_pct: the cone after the one reached, and the progress towards it. */
+    {
+        heatwork_state_t s;
+        heatwork_report_t r;
+        float t7 = 0.0f;
+        cone_table_temp_c_for_cone("7", &t7);
+        heatwork_reset(&s);
+        ramp(&s, t7 - 8.0f, 60.0f);
+        heatwork_report(&s, t7, &r);
+        TEST_CHECK(r.cone != NULL && strcmp(r.cone, "6") == 0 && r.next_cone != NULL && strcmp(r.next_cone, "7") == 0,
+                   "8 C under cone 7: reached cone 6, next cone 7");
+        TEST_CHECK(r.next_pct > 50.0f && r.next_pct < 100.0f, "next_pct is the partial progress towards cone 7");
+        TEST_CHECK(r.has_target && strcmp(r.target_cone, "7") == 0 && r.pct == r.next_pct, "when the target is the next cone, pct equals next_pct");
+        TEST_CHECK_NEAR(r.next_pct * 10.0f, floorf(r.next_pct * 10.0f + 0.5f), 1e-3, "next_pct has one decimal");
+        /* A half cone below the next whole cone: the next cone after a half cone is the whole cone above it. */
+        int hi = -1;
+        for (int i = 0; i < cone_table_count(); i++) if (strcmp(cone_table_get(i)->cone_label, "05HALF") == 0) hi = i;
+        TEST_CHECK(hi >= 0 && hi + 1 < cone_table_count(), "table has 05HALF with a cone above it");
+        heatwork_reset(&s);
+        float t5h = 0.0f;
+        cone_table_temp_c_for_cone("05HALF", &t5h);
+        ramp(&s, t5h + 2.0f, 60.0f);
+        heatwork_report(&s, 0.0f, &r);
+        TEST_CHECK(r.cone != NULL && r.next_cone != NULL && strcmp(r.next_cone, cone_table_get(idx_of_label(r.cone) + 1)->cone_label) == 0,
+                   "next_cone is always the table entry right after cone (halves included)");
+        TEST_CHECK(!r.has_target && r.next_pct >= 0.0f && r.next_pct <= 100.0f, "no target: next_pct still reported, within 0..100");
+    }
+
+    /* Before any cone is reached the next cone is the first one; after the last cone there is no next cone. */
+    {
+        heatwork_state_t s;
+        heatwork_report_t r;
+        heatwork_reset(&s);
+        heatwork_accumulate(&s, 450.0f, true, 60.0f, true);
+        heatwork_report(&s, 0.0f, &r);
+        TEST_CHECK(r.valid && r.cone == NULL && r.next_cone != NULL && strcmp(r.next_cone, cone_table_get(0)->cone_label) == 0,
+                   "no cone reached yet: next cone is the first in the table");
+        TEST_CHECK(r.next_pct >= 0.0f && r.next_pct < 100.0f, "no cone reached: next_pct in 0..100");
+        heatwork_reset(&s);
+        for (int i = 0; i < 400; i++) heatwork_accumulate(&s, 1500.0f, true, 3600.0f, true);
+        heatwork_report(&s, 0.0f, &r);
+        TEST_CHECK(r.cone != NULL && strcmp(r.cone, cone_table_get(cone_table_count() - 1)->cone_label) == 0 && r.next_cone == NULL && r.next_pct == 0.0f,
+                   "last cone in the table reached: next_cone NULL, next_pct 0 (JSON null)");
+        heatwork_report_t blank;
+        heatwork_report(NULL, 0.0f, &blank);
+        TEST_CHECK(!blank.valid && blank.next_cone == NULL && blank.next_pct == 0.0f, "no state: next fields cleared");
+    }
+
     /* 2. Hold at cone 6's temperature after a 60 C/hr ramp: reported cone advances monotonically. */
     {
         heatwork_state_t s;

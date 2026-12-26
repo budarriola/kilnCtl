@@ -79,6 +79,8 @@ void heatwork_report(const heatwork_state_t *s, float max_target_c, heatwork_rep
     out->pct = 0.0f;
     out->eq_valid = false;
     out->eq_c = 0.0f;
+    out->next_cone = NULL;
+    out->next_pct = 0.0f;
     if (!s || !s->seen) return;
     out->valid = true;
 
@@ -101,5 +103,11 @@ void heatwork_report(const heatwork_state_t *s, float max_target_c, heatwork_rep
     }
 
     int next = reached + 1 < n ? reached + 1 : n - 1;
+    if (reached + 1 < n) { /* no next cone after the last one in the table: next_cone stays NULL */
+        out->next_cone = cone_table_get(reached + 1)->cone_label;
+        double np = 100.0 * s->f[reached + 1];
+        if (!(np > 0.0)) np = 0.0; /* no upper clamp needed: `reached` is the hottest cone with F >= 1, so F of the cone above it is below 1 */
+        out->next_pct = (float)(floor(np * 10.0 + 0.5) / 10.0);
+    }
     out->eq_valid = solve_eq_c(&HEATWORK_KINETICS[next], s->f[next], &out->eq_c);
 }
