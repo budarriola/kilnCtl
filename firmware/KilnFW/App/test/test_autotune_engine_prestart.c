@@ -5432,6 +5432,37 @@ static void test_model_settled_flag_reflects_step_settled(void)
 //     start_stepping_run_rule() above.
 // ---------------------------------------------------------------------------
 
+// TCNOISE: the relay phase's own detector tells the executor when it latches (so the run card and the LCD show it live), is fed after the relays were commanded, and the result flag is set once at the end of
+// az_result_build on every path. Source pins: the relay phase cannot be driven from this suite.
+static void test_tcnoise_relay_phase_wiring(void)
+{
+    TEST_SECTION("TCNOISE: relay-phase detector wiring (live mark, after the relay write, flag on every result path)");
+    static const char *const cand_r[] = {"../drivers/control/autotune_engine_allzones_relay.c", "App/drivers/control/autotune_engine_allzones_relay.c",
+                                         "firmware/KilnFW/App/drivers/control/autotune_engine_allzones_relay.c"};
+    char *r = test_read_source_anchored(__FILE__, "../drivers/control/autotune_engine_allzones_relay.c", cand_r, sizeof(cand_r) / sizeof(cand_r[0]));
+    TEST_CHECK(r != NULL, "the relay source is readable");
+    if (r) {
+        const char *fn = strstr(r, "static AZ_NOINLINE void az_rl_tcnoise(az_ws_t *w)");
+        const char *mark = fn ? strstr(fn, "profile_executor_tcnoise_mark(w->zi[k]);") : NULL;
+        const char *seed = fn ? strstr(fn, "tcn_seed(&w->rl_tcn[k], w->tcn_rise[k]);") : NULL;
+        const char *write = strstr(r, "az_rl_write(w, off_epoch);");
+        const char *tcn_call = write ? strstr(write, "az_rl_tcnoise(w);") : NULL;
+        const char *wrap = strstr(r, "az_result_build_core(w, ok_result);");
+        TEST_CHECK(mark != NULL && seed != NULL, "a latch in the relay phase is told to the executor, and the detector starts from the rise the executor measured");
+        TEST_CHECK(write != NULL && tcn_call != NULL && (size_t)(tcn_call - write) < 80u, "the detector runs right after the relays were commanded");
+        TEST_CHECK(wrap != NULL && strstr(wrap, "w->rs[k].flags |= AUTOTUNE_AZ_RF_TC_DISTURBED;") != NULL, "the result flag is set after every build path in the wrapper");
+        free(r);
+        static const char *const cand_a[] = {"../drivers/control/autotune_engine_allzones.c", "App/drivers/control/autotune_engine_allzones.c", "firmware/KilnFW/App/drivers/control/autotune_engine_allzones.c"};
+        char *az = test_read_source_anchored(__FILE__, "../drivers/control/autotune_engine_allzones.c", cand_a, sizeof(cand_a) / sizeof(cand_a[0]));
+        TEST_CHECK(az != NULL, "the all-zones source is readable");
+        if (az) {
+            const char *ln = strstr(az, "w->tcn_rise[k] = sn->tc_rise_c_s[w->zi[k]];");
+            TEST_CHECK(ln != NULL && strstr(az, "sn->tc_rise_c_s[w->zi[k]] > w->tcn_rise[k]") == NULL, "the relay phase is seeded with the LATEST bounded rise of the executor, not the largest of the whole run");
+            free(az);
+        }
+    }
+}
+
 // tcdrop LOW 5: both autotune producers of the guard input must carry the held flag (guard 7 pauses, guard 3 rate windows end on live ticks), as the executor does.
 static void test_tcdrop_autotune_guard_inputs_carry_reading_held(void)
 {
@@ -8685,6 +8716,7 @@ void run_test_autotune_engine_prestart(void)
     test_probe_done_computes_identify_duty_and_rewinds_to_settling();
     test_tcdrop_probe_trace_with_sentinel_slots();
     test_tcdrop_autotune_guard_inputs_carry_reading_held();
+    test_tcnoise_relay_phase_wiring();
     test_probe_done_refuses_unreachable_target();
     test_probe_done_refuses_target_not_above_baseline();
     test_probe_done_refuses_identify_duty_below_the_progress_duty_min_floor();
@@ -13638,7 +13670,7 @@ static void test_e3p_result(void)
         {   /* MED-4: every AUTOTUNE_AZ_RF_* bit is its own single bit, pairwise disjoint */
             static const uint32_t k_rf[] = {AUTOTUNE_AZ_RF_SECANT_K, AUTOTUNE_AZ_RF_TANGENT_L, AUTOTUNE_AZ_RF_L_DEFAULT, AUTOTUNE_AZ_RF_NO_KPRIME, AUTOTUNE_AZ_RF_NO_RELAY_FIT, AUTOTUNE_AZ_RF_BOUNDS, AUTOTUNE_AZ_RF_NO_DWELL,
                 AUTOTUNE_AZ_RF_REF_UNSOAKED, AUTOTUNE_AZ_RF_REF_REACH, AUTOTUNE_AZ_RF_REF_TEST, AUTOTUNE_AZ_RF_REF_DWELLNONE, AUTOTUNE_AZ_RF_REF_HOLD, AUTOTUNE_AZ_RF_RELAY_LIMIT, AUTOTUNE_AZ_RF_REF_ABORTED,
-                AUTOTUNE_AZ_RF_OP_STOP, AUTOTUNE_AZ_RF_CONSERVATIVE, AUTOTUNE_AZ_RF_NO_L, AUTOTUNE_AZ_RF_LOW_CONF, AUTOTUNE_AZ_RF_RELAY_WINDOW, AUTOTUNE_AZ_RF_TWO_POINT, AUTOTUNE_AZ_RF_REF_LOOP_WEAK, AUTOTUNE_AZ_RF_KP_CLAMPED, AUTOTUNE_AZ_RF_TC_DROPOUT, AUTOTUNE_AZ_RF_L_BORROWED};
+                AUTOTUNE_AZ_RF_OP_STOP, AUTOTUNE_AZ_RF_CONSERVATIVE, AUTOTUNE_AZ_RF_NO_L, AUTOTUNE_AZ_RF_LOW_CONF, AUTOTUNE_AZ_RF_RELAY_WINDOW, AUTOTUNE_AZ_RF_TWO_POINT, AUTOTUNE_AZ_RF_REF_LOOP_WEAK, AUTOTUNE_AZ_RF_KP_CLAMPED, AUTOTUNE_AZ_RF_TC_DROPOUT, AUTOTUNE_AZ_RF_L_BORROWED, AUTOTUNE_AZ_RF_TC_DISTURBED, AUTOTUNE_AZ_RF_RELAY_FALLBACK, AUTOTUNE_AZ_RF_UNCONVERGED};
             bool ok_rf = true;
             uint32_t seen = 0u;
             for (unsigned i = 0; i < sizeof(k_rf) / sizeof(k_rf[0]); i++) {
@@ -13830,6 +13862,43 @@ static void test_e3p_result(void)
                             (u->rs[z].flags & ~(AUTOTUNE_AZ_RF_UNCONVERGED | AUTOTUNE_AZ_RF_LOW_CONF)) == (b0[z].flags & ~(AUTOTUNE_AZ_RF_UNCONVERGED | AUTOTUNE_AZ_RF_LOW_CONF));
                 }
                 TEST_CHECK(p2_ok, "P2: zone 1 unconverged, relay result FULL: only zone 1 carries UNCONVERGED and LOW_CONF (the other FULL zones carry neither), gains as without it, the run flags untouched (stored automatically, NOT on request)");
+                {   /* TCNOISE (c): a zone whose thermocouple reading was disturbed carries TC_DISTURBED; flag only: kind, gains, the other flags and the run flags are exactly those of the same data without it */
+                    u->flags = run0;
+                    u->dz_unconv = 0u;
+                    u->tcn_mask = 0u;
+                    az_result_build(u, true);
+                    az_result_t q0[3];
+                    memcpy(q0, u->rs, sizeof(q0));
+                    bool tc_ok = true;
+                    for (int z = 0; z < 3; z++) tc_ok = tc_ok && (q0[z].flags & AUTOTUNE_AZ_RF_TC_DISTURBED) == 0u;
+                    u->tcn_mask = (uint8_t)(1u << u->zi[1]);
+                    az_result_build(u, true);
+                    for (int z = 0; z < 3; z++) {
+                        tc_ok = tc_ok && ((u->rs[z].flags & AUTOTUNE_AZ_RF_TC_DISTURBED) != 0u) == (z == 1) && u->rs[z].kind == q0[z].kind && memcmp(&u->rs[z].kp, &q0[z].kp, sizeof(float)) == 0 &&
+                                memcmp(&u->rs[z].ti_s, &q0[z].ti_s, sizeof(float)) == 0 && memcmp(&u->rs[z].k, &q0[z].k, sizeof(float)) == 0 &&
+                                (u->rs[z].flags & ~AUTOTUNE_AZ_RF_TC_DISTURBED) == q0[z].flags;
+                    }
+                    tc_ok = tc_ok && u->flags == run0 && autotune_az_flags_accept_ok(u->flags) && !autotune_az_flags_save_on_request(u->flags);
+                    TEST_CHECK(tc_ok, "TCNOISE (c): only the disturbed zone carries TC_DISTURBED, its kind, gains and every other flag are as without it, the run flags untouched (informational, never refuses)");
+                    u->tcn_mask = 0x07u;
+                    az_result_build(u, true);
+                    bool all3 = true;
+                    for (int z = 0; z < 3; z++) all3 = all3 && (u->rs[z].flags & AUTOTUNE_AZ_RF_TC_DISTURBED) != 0u && u->rs[z].kind == q0[z].kind;
+                    TEST_CHECK(all3, "TCNOISE (c): all three zones can carry it at once");
+                    { /* every exit path carries it: no dwell result, a refused run (the engine finishing not ok) */
+                        u->tcn_mask = (uint8_t)(1u << u->zi[0]);
+                        u->flags = run0 & ~(uint32_t)AUTOTUNE_AZ_FLAG_DWELL_DONE;
+                        az_result_build(u, true);
+                        bool paths = (u->rs[0].flags & AUTOTUNE_AZ_RF_NO_DWELL) != 0u && (u->rs[0].flags & AUTOTUNE_AZ_RF_TC_DISTURBED) != 0u && (u->rs[1].flags & AUTOTUNE_AZ_RF_TC_DISTURBED) == 0u;
+                        u->flags = run0;
+                        az_result_build(u, false);
+                        paths = paths && (u->rs[0].flags & AUTOTUNE_AZ_RF_TC_DISTURBED) != 0u && (u->rs[1].flags & AUTOTUNE_AZ_RF_TC_DISTURBED) == 0u;
+                        TEST_CHECK(paths, "TCNOISE (c): a no-dwell result and a not-ok exit carry the flag on the disturbed zone only");
+                        u->flags = run0;
+                    }
+                    u->tcn_mask = 0u;
+                    TEST_CHECK((AUTOTUNE_AZ_RF_TC_DISTURBED & AZ_PERSIST_REFUSED_RF_MASK) == 0u, "TCNOISE (c): the flag is not one of the refusing flags");
+                }
                 /* an unconverged zone together with a bounds refusal: the fall-back still rebuilds every zone and both flags are carried */
                 u->flags = run0;
                 u->dw_w[2] = w2 * 10.0;

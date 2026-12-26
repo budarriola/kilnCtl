@@ -126,6 +126,16 @@ process.on('exit', () => { if (!finished) { console.log('FAIL: the test did not 
       assert(m.accept && m.text.indexOf(UCN.replace('Zone 2', 'Zone 1')) >= 0 && m.text.indexOf(NOTE) >= 0, 'P2: a hold-only result keeps the generic note and adds the sentence');
       m = run('rcModel(' + J(mkr(['dwell_done', 'relay_skipped'])) + ',null,false,false)');
       assert(m.text.indexOf('had not clearly levelled off') < 0, 'P2: no sentence without the flag');
+      { // TCNOISE (c): a zone flagged tc_disturbed shows the plain sentence before the result is saved; flag only: accept, discard and the save notes are those of the same result without it
+        const TDN = 'The numbers of zone 2 may be wrong because its thermocouple was disturbed: its reading jumped when its heater switched. Check the thermocouple, its tube and wires when the kiln is cold and unplugged.';
+        const mkt = function (flags2) { return Object.assign({}, AZ_OK, { az_save_on_request: false, az_flag_names: ['dwell_done', 'relay_done'], az_result: [{ zone: 0, kind: 'full', kp: 5, ti_s: 100, flag_names: ['two_point'] }, { zone: 1, kind: 'full', kp: 5, ti_s: 100, flag_names: flags2 }] }); };
+        const mf = run('rcModel(' + J(mkt(['two_point', 'tc_disturbed', 'some_future_flag_z'])) + ',null,false,false)');
+        const mc = run('rcModel(' + J(mkt(['two_point'])) + ',null,false,false)');
+        assert(mf.text.indexOf(TDN) >= 0 && mc.text.indexOf('thermocouple was disturbed') < 0, 'TCNOISE: the result text names the disturbed zone; absent without the flag; a newer flag is harmless');
+        assert(mf.accept === mc.accept && mf.discard === mc.discard && mf.text.replace(' ' + TDN, '') === mc.text, 'TCNOISE: flag only: accept, discard and the rest of the text are exactly those of the same result without it');
+        const mh = run('rcModel(' + J(mkr(['dwell_done', 'relay_skipped'], { az_result: [{ zone: 0, kind: 'skipped', kp: 5, ti_s: 100, flag_names: ['tc_disturbed'] }] })) + ',null,false,false)');
+        assert(mh.accept && mh.text.indexOf('The numbers of zone 1 may be wrong') >= 0 && mh.text.indexOf(NOTE) >= 0, 'TCNOISE: a hold-only result keeps the generic note and adds the sentence');
+      }
       m = run('rcModel(' + J(Object.assign({}, AZ_OK, { az_save_on_request: false, az_flag_names: ['dwell_done', 'relay_done'], az_result: [{ zone: 0, kind: 'full', kp: 5, ti_s: 100, flag_names: ['two_point'] }, { zone: 1, kind: 'full', kp: 5, ti_s: 100, flag_names: ['two_point', 'unconverged', 'low_confidence'] }] })) + ',null,false,false)');
       assert(m.text.indexOf(UCN) >= 0 && m.text.indexOf('Low confidence for zone') < 0, 'M2: an unconverged zone with low_confidence shows the sentence, not the generic low-confidence reason');
       m = run('rcModel(' + J(Object.assign({}, AZ_OK, { az_save_on_request: false, az_flag_names: ['dwell_done', 'relay_done'], az_result: [{ zone: 0, kind: 'full', kp: 5, ti_s: 100, flag_names: ['two_point', 'low_confidence'] }, { zone: 1, kind: 'full', kp: 5, ti_s: 100, flag_names: ['two_point', 'unconverged', 'low_confidence'] }] })) + ',null,false,false)');

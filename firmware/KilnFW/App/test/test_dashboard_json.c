@@ -1943,7 +1943,7 @@ static void test_exec_whole_document_worst_case_fits_buffer(void)
             TEST_CHECK(pw && ph && pz && pw < ph && ph < pz && strstr(ph + 1, "\"hold_clock\"") == NULL, "hold_clock is inside the witness object (witness.hold_clock), exactly once");
         }
         TEST_CHECK(strstr(json, "\"tc_drops\":[65535,65535,65535],\"tc_drop_s\":[65535,65535,65535],\"zones\"") != NULL || strstr(json, "\"tc_drops\":[65535,65535,65535],\"tc_drop_s\":[65535,65535,65535],") != NULL, "tcdrop: the dropout arrays are present (widest values) before the zones");
-        TEST_CHECK(strstr(json, "\"tc_fall\":255,") != NULL && strstr(json, "\"tc_held\":255,") != NULL, "tcdrop LOW 6: the worst-case document carries both tc_fall and tc_held (the margin is the real one)");
+        TEST_CHECK(strstr(json, "\"tc_fall\":15,") != NULL && strstr(json, "\"tc_held\":255,\"tc_noise\":7,") != NULL, "tcdrop LOW 6 + TCNOISE: the worst-case document carries tc_fall (the dropout bits only), tc_held and tc_noise (the margin is the real one)");
         TEST_CHECK(strstr(json, "\"tc_step\":[-999,-999,-999],") != NULL, "tcstep: the worst-case document carries the step sizes (the margin below is the real one)");
         TEST_CHECK(n + 256 <= (size_t)DASHBOARD_JSON_PROFILE_EXEC_BUF_SIZE, "worst case fits with at least 256 B of margin");
     }
@@ -2065,6 +2065,19 @@ static void test_exec_tail_order_and_full_document(void)
     json[o++] = '}';
     json[o] = '\0';
     TEST_CHECK(json_looks_complete(json) && strstr(json, "\"tc_drop_s\":[7,0,4],\"tc_step\":[0,-60,0],\"zones\":[") != NULL, "tcstep: the signed sizes follow the dropout arrays, before the zones");
+    TEST_CHECK(strstr(json, "tc_noise") == NULL, "TCNOISE: absent when no zone's reading follows its own heater");
+    st.tc_fall_mask = (uint8_t)(PE_TC_NOISE_BIT0 << 1); /* zone 2 only, no dropout bit */
+    o = (size_t)snprintf(json, sizeof json, "{");
+    o = append_exec_witness_zones_json(json, sizeof json, o, &st, fake_cone_label, 0, 0, 0);
+    json[o++] = '}';
+    json[o] = '\0';
+    TEST_CHECK(json_looks_complete(json) && strstr(json, "\"tc_noise\":2,") != NULL && strstr(json, "tc_fall") == NULL, "TCNOISE: tc_noise carries the zone bits (bit n = zone n+1) and the dropout key tc_fall does not see the noise bits");
+    st.tc_fall_mask = (uint8_t)(PE_TC_NOISE_MASK | 0x01u);
+    o = (size_t)snprintf(json, sizeof json, "{");
+    o = append_exec_witness_zones_json(json, sizeof json, o, &st, fake_cone_label, 0, 0, 0);
+    json[o++] = '}';
+    json[o] = '\0';
+    TEST_CHECK(json_looks_complete(json) && strstr(json, "\"tc_fall\":1,") != NULL && strstr(json, "\"tc_noise\":7,") != NULL, "TCNOISE: all three zones latched next to a dropout episode of zone 1: both keys exact");
 }
 
 static void test_trim_drop_json(void)

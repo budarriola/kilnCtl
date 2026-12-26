@@ -13545,7 +13545,9 @@ static void test_tc_drop_notice_never_gates(void)
         "tc_hold_bank_counters(tcm, &out->tc_drop_n[tzi], &out->tc_drop_s[tzi]);",
         "if ((tc_hold_bank_held_mask() & tcm) && s_exec.state == PROFILE_EXEC_RUNNING) out->tc_held_mask = (uint8_t)(out->tc_held_mask | (1u << tzi));",
         "if (tc_hold_bank_fall_mask() & tcm) out->tc_fall_mask = (uint8_t)(out->tc_fall_mask | (1u << tzi));",
-        "if (st->tc_fall_mask != 0u) o = json_append_clamped(json, cap, o, \"\\\"tc_fall\\\":%u,\", (unsigned)st->tc_fall_mask);",
+        "if ((st->tc_fall_mask & PE_TC_FALL_MASK) != 0u) o = json_append_clamped(json, cap, o, \"\\\"tc_fall\\\":%u,\", (unsigned)(st->tc_fall_mask & PE_TC_FALL_MASK));",
+        "if ((st->tc_fall_mask & PE_TC_NOISE_MASK) != 0u) o = json_append_clamped(json, cap, o, \"\\\"tc_noise\\\":%u,\", (unsigned)((st->tc_fall_mask & PE_TC_NOISE_MASK) / PE_TC_NOISE_BIT0));", /* TCNOISE: bits 4 to 6, advice only */
+        "if (s_exec.zones[tzi].tcn.latched) out->tc_fall_mask = (uint8_t)(out->tc_fall_mask | (PE_TC_NOISE_BIT0 << tzi));", /* TCNOISE: the detector's latch, status copy only */
         "if (st->tc_held_mask != 0u) o = json_append_clamped(json, cap, o, \"\\\"tc_held\\\":%u,\", (unsigned)st->tc_held_mask);",
         "uint8_t tc_hold_bank_held_mask(void)",
         "uint8_t tc_hold_bank_fall_mask(void)",
@@ -13885,6 +13887,184 @@ static void test_tcstep_notice(void)
     ts_prime();
     for (int i = 0; i < 3000; i++) ts_tick(2, 700.0f - 0.4f * (float)i + ((i % 7) - 3) * 0.2f, true);
     TEST_CHECK(s_exec.zones[2].ts_step_c == 0, "a fast but smooth fall (0.4 C/s, 1440 C/h) with noise does not latch");
+}
+
+/* TCNOISE: the reading-follows-own-heater detector (tcnoise_tick_all, profile_executor_ridethru.c; the rule itself is tested in test_tc_noise_detect.c). One executor tick (1 s) of three zones. */
+static void tn_tick(const float raw[MAX31856_CHANNEL_COUNT], const bool on[MAX31856_CHANNEL_COUNT], const bool ok[MAX31856_CHANNEL_COUNT])
+{
+    for (int i = 0; i < MAX31856_CHANNEL_COUNT; i++) s_exec.zones[i].relay_commanded_on = on[i];
+    tcnoise_tick_all(raw, ok, 1.0f);
+}
+
+/* the real fault (the RAW reading is a two-level offset): zone 0's heater window of 120 s at duty 0.9 (relay off for the first 12 s of every 120 s); its reading is 6 C higher while its relay is
+ * closed (a tick later, the reading of a tick is taken before that tick's command), the other zones switch with their own windows and read 800 / 700 C within 1 C of a steady trend */
+static void tn_run(unsigned secs, bool disturb, bool *latched0, bool *latched1, bool *latched2)
+{
+    bool ok[MAX31856_CHANNEL_COUNT] = {true, true, true};
+    for (unsigned t = 0; t < secs; t++) {
+        const unsigned ph = t % 120u;
+        bool on[MAX31856_CHANNEL_COUNT];
+        on[0] = ph >= 12u;
+        on[1] = ph >= 30u;
+        on[2] = ph >= 50u;
+        float raw[MAX31856_CHANNEL_COUNT] = {950.0f, 800.0f + 0.2f * (float)(t % 3u), 700.0f};
+        if (disturb && ((t + 119u) % 120u) >= 12u) raw[0] = 956.0f;
+        tn_tick(raw, on, ok);
+    }
+    *latched0 = s_exec.zones[0].tcn.latched; *latched1 = s_exec.zones[1].tcn.latched; *latched2 = s_exec.zones[2].tcn.latched;
+}
+
+static void tn_prime(void)
+{
+    rt_setup_three_zones();
+    for (uint8_t zi = 0; zi < 3; zi++) { s_exec.zones[zi].actual_valid = true; s_exec.zones[zi].tc_held = false; s_exec.zones[zi].faulted = false; memset(&s_exec.zones[zi].tcn, 0, sizeof(s_exec.zones[zi].tcn)); }
+    s_exec.at_run = false;
+    s_exec.state = PROFILE_EXEC_RUNNING;
+}
+
+static void test_tcnoise_detector_in_the_executor(void)
+{
+    TEST_SECTION("TCNOISE: the executor detector latches the disturbed zone only, advice only, and clears at the next start");
+    bool l0, l1, l2;
+    tn_prime();
+    tn_run(3600, false, &l0, &l1, &l2);
+    TEST_CHECK(!l0 && !l1 && !l2 && s_exec.zones[0].tcn.max_inside == 0u, "a healthy kiln (three zones switching on their own windows, no jumps): nothing in an hour");
+    tn_prime();
+    tn_run(2400, true, &l0, &l1, &l2);
+    TEST_CHECK(l0 && !l1 && !l2, "the disturbed top zone latches within 40 min of its pattern, the other zones never (they switch on their own windows)");
+    TEST_CHECK(s_exec.state == PROFILE_EXEC_RUNNING && !s_exec.zones[0].faulted && !s_exec.zones[0].rt_active && s_exec.zones[0].duty == 0.40f && s_exec.zones[2].duty == 0.80f, "the warning is no fault, no stop, no ride-through and changes no duty");
+    profile_exec_status_t st;
+    memset(&st, 0, sizeof(st));
+    s_exec.lock = xSemaphoreCreateMutex();
+    profile_executor_get_status(&st);
+    TEST_CHECK((st.tc_fall_mask & PE_TC_NOISE_MASK) == PE_TC_NOISE_BIT0 && (st.tc_fall_mask & PE_TC_FALL_MASK) == 0u, "the status carries the zone bit and leaves the dropout bits alone");
+    tn_run(60, false, &l0, &l1, &l2);
+    TEST_CHECK(l0, "latched for the rest of the firing even when the reading returns to normal");
+    /* the run ending, an IDLE executor, a pause: the latch is kept, nothing crashes, nothing new is counted */
+    s_exec.state = PROFILE_EXEC_IDLE;
+    tn_run(600, true, &l0, &l1, &l2);
+    TEST_CHECK(l0 && !l1 && !l2, "IDLE: the latch is kept after the run, nothing else changes");
+    TEST_CHECK(tcnoise_latched_mask() == 1u, "the autotune snapshot's mask names zone 1");
+    ridethru_zone_reset(&s_exec.zones[0]);
+    TEST_CHECK(!s_exec.zones[0].tcn.latched && tcnoise_latched_mask() == 0u, "the next start clears it");
+    /* an autotune run (at_run) is a run of this executor: the detector runs there too */
+    tn_prime();
+    s_exec.at_run = true;
+    tn_run(2400, true, &l0, &l1, &l2);
+    TEST_CHECK(l0 && !l1 && !l2, "an autotune run in the executor's phases is watched as well");
+    s_exec.at_run = false;
+    /* an inactive or faulted zone is not counted; a held reading, an invalid reading and ride-through reset the sampling */
+    tn_prime();
+    s_exec.zones[0].faulted = true;
+    tn_run(2400, true, &l0, &l1, &l2);
+    TEST_CHECK(!l0, "a faulted zone is not counted");
+    tn_prime();
+    s_exec.zones[0].active = false;
+    tn_run(2400, true, &l0, &l1, &l2);
+    TEST_CHECK(!l0, "an inactive zone is not counted");
+    tn_prime();
+    s_exec.zones[0].rt_active = true;
+    tn_run(2400, true, &l0, &l1, &l2);
+    TEST_CHECK(!l0, "a ride-through zone (dead thermocouple) is not counted");
+    s_exec.zones[0].rt_active = false;
+    tn_prime();
+    s_exec.zones[0].tc_held = true;
+    tn_run(2400, true, &l0, &l1, &l2);
+    TEST_CHECK(!l0, "a zone whose reading is held (dropout hold) is not counted");
+    s_exec.zones[0].tc_held = false;
+    tn_prime();
+    for (unsigned t = 0; t < 2400u; t++) { /* the same pattern but every other second invalid: the sampling never gets an edge window */
+        const unsigned ph = t % 120u;
+        bool on[3] = {ph >= 12u, ph >= 30u, ph >= 50u};
+        bool ok[3] = {(t % 2u) == 0u, true, true};
+        float raw[3] = {(((t + 119u) % 120u) >= 12u) ? 956.0f : 950.0f, 800.0f, 700.0f};
+        tn_tick(raw, on, ok);
+    }
+    TEST_CHECK(!s_exec.zones[0].tcn.latched, "invalid samples every other second keep the sampling reset: a flapping connector is the dropout notice's business");
+    /* a reading that moves with ANOTHER zone's heater is not this fault */
+    tn_prime();
+    {
+        bool ok[3] = {true, true, true};
+        for (unsigned t = 0; t < 3000u; t++) {
+            const unsigned ph = t % 120u;
+            bool on[3] = {true, ph >= 12u, true}; /* zone 2's heater switches, zone 1's relay is steady */
+            float raw[3] = {(((t + 119u) % 120u) >= 12u) ? 956.0f : 950.0f, 800.0f, 700.0f}; /* zone 1's reading follows zone 2's heater */
+            tn_tick(raw, on, ok);
+        }
+        TEST_CHECK(!s_exec.zones[0].tcn.latched && s_exec.zones[0].tcn.max_inside == 0u, "zone 1's reading jumping with zone 2's heater only never latches zone 1");
+    }
+    /* nothing but the detector's own state is written: every other byte of the zone runtime is identical after a long disturbed run */
+    tn_prime();
+    {
+        static zone_runtime_t before[MAX31856_CHANNEL_COUNT];
+        memcpy(before, s_exec.zones, sizeof(before));
+        const profile_exec_state_t state0 = s_exec.state;
+        const float target0 = s_exec.target_c;
+        tn_run(2400, true, &l0, &l1, &l2);
+        bool same = state0 == s_exec.state && target0 == s_exec.target_c && l0;
+        for (int z = 0; z < MAX31856_CHANNEL_COUNT && same; z++) {
+            zone_runtime_t a = before[z], b = s_exec.zones[z];
+            memset(&a.tcn, 0, sizeof(a.tcn)); memset(&b.tcn, 0, sizeof(b.tcn));
+            a.relay_commanded_on = b.relay_commanded_on = false; /* the test's own input */
+            same = memcmp(&a, &b, sizeof(a)) == 0;
+        }
+        TEST_CHECK(same, "with the detector latched, every other byte of the zone runtimes and the run state are bit-identical to a run it never saw");
+    }
+}
+
+static void test_tcnoise_wiring(void)
+{
+    TEST_SECTION("TCNOISE: wired after the zone loop (relays already applied); the latch feeds only the log, the status bits and the autotune snapshot");
+    char *src = profile_executor_c_read_source();
+    TEST_CHECK(src != NULL, "profile_executor.c source readable for the wiring pin");
+    if (src) {
+        const char *tick = strstr(src, "tcnoise_tick_all(raw_c, sensor_ok, dt_s);");
+        const char *aux = strstr(src, "profile_executor_aux_tick_pico(dt_s, stretched_this_tick");
+        const char *apply = strstr(src, "apply_relay(zi, want_relay_on[zi]);");
+        TEST_CHECK(tick && aux && apply && apply < tick && tick < aux, "tcnoise_tick_all runs after the relays were applied and before the aux outputs");
+        free(src);
+    }
+    static const char *const files[] = {
+        "control/profile_executor.c", "control/profile_executor_run.c", "control/profile_executor_start.c", "control/profile_executor_status.c",
+        "control/profile_executor_pid_tick.c", "control/profile_executor_relay_io.c", "control/profile_executor_feedforward.c",
+        "control/profile_executor_autotune.c", "control/profile_executor_config_reload.c", "control/profile_executor_ramp_assist.c",
+        "control/profile_executor_ridethru.c", "control/profile_executor_live_pickup.c", "control/profile_executor_weak_release.c",
+        "control/profile_executor_at_boot_pi.c", "control/profile_executor_firing_stats.c", "control/thermal_guard.c",
+        "control/autotune_engine.c", "control/relay_authority.c", "http/dashboard_json.c", "http/dashboard_exec_http.c",
+        "http/dashboard_status_http.c", "http/profiles_http.c",
+    };
+    size_t files_scanned = 0;
+    bool bad = false;
+    for (size_t f = 0; f < sizeof files / sizeof files[0]; f++) {
+        char rel[96], a[128], b[128], c[160];
+        snprintf(rel, sizeof(rel), "../drivers/%s", files[f]);
+        snprintf(a, sizeof(a), "../drivers/%s", files[f]);
+        snprintf(b, sizeof(b), "App/drivers/%s", files[f]);
+        snprintf(c, sizeof(c), "firmware/KilnFW/App/drivers/%s", files[f]);
+        const char *cands[] = {a, b, c};
+        char *text = test_read_source_anchored(__FILE__, rel, cands, 3);
+        if (!text) continue;
+        char *code = pe_strip_c_comments(text);
+        free(text);
+        if (!code) { TEST_CHECK(false, "strip failed"); continue; }
+        files_scanned++;
+        const bool ridethru = strstr(files[f], "profile_executor_ridethru.c") != NULL, status = strstr(files[f], "profile_executor_status.c") != NULL;
+        for (char *line = code; line && *line;) {
+            char *nlp = strchr(line, '\n');
+            size_t len = nlp ? (size_t)(nlp - line) : strlen(line);
+            char buf[512];
+            if (len >= sizeof buf) len = sizeof buf - 1;
+            memcpy(buf, line, len);
+            buf[len] = '\0';
+            if (strstr(buf, "tcn.latched") && !ridethru && !(status && strstr(buf, "out->tc_fall_mask"))) { bad = true; printf("  the TCNOISE latch is read outside its own file and the status copy in %s: %s\n", files[f], buf); }
+            if (strstr(buf, "tcnoise_latched_mask") && !ridethru && !strstr(files[f], "profile_executor_autotune.c")) { bad = true; printf("  tcnoise_latched_mask used outside the snapshot in %s: %s\n", files[f], buf); }
+            if ((strstr(buf, "->tcn.") || strstr(buf, ".tcn.") || strstr(buf, "tcn_tick") || strstr(buf, "tcn_edge")) && !ridethru && !status && !strstr(files[f], "profile_executor_run.c") && !(strstr(files[f], "profile_executor_autotune.c") && strstr(buf, "tcn.slope_max"))) { bad = true; printf("  TCNOISE detector state touched outside the ridethru file and the resume restart in %s: %s\n", files[f], buf); }
+            line = nlp ? nlp + 1 : NULL;
+        }
+        free(code);
+    }
+    TEST_CHECK(files_scanned >= 12, "the scan found the source files (a vacuous scan would pass)");
+    TEST_CHECK(!bad, "no guard, start gate, control path or other file reads or writes the detector (an unlisted use could gate something)");
 }
 
 static void test_tcstep_wiring(void)
@@ -23722,6 +23902,8 @@ void run_test_profile_executor_prestart(void)
     test_tcdrop_status_counters();
     test_tcstep_notice();
     test_tcstep_wiring();
+    test_tcnoise_detector_in_the_executor();
+    test_tcnoise_wiring();
     test_j7ride_tcdrop_hold_interaction();
     test_j7drop_never_faults_a_firing();
     test_j7drop_long_drop_never_faults();

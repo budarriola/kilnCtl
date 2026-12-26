@@ -165,6 +165,12 @@ bool profile_executor_at_snapshot(profile_exec_at_snapshot_t *out)
                                 : (uint8_t)PROFILE_SEG_KIND_ZONE_RAMP;
         out->ticks = s_exec.at_ticks;
         out->fault_zone = -1;
+        out->tc_noise_mask = tcnoise_latched_mask();
+        for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
+            float ceil_hr = 0.0f, cap_s = 0.0f;
+            if (zones_config_get_max_ramp(zi, &ceil_hr) && isfinite(ceil_hr) && ceil_hr > 0.0f) cap_s = ceil_hr / 3600.0f;
+            out->tc_rise_c_s[zi] = tcn_rise_bounded(&s_exec.zones[zi].tcn, cap_s); /* the same bounded value the executor's own limit uses; seeded into the relay phase */
+        }
         if (s_exec.state == PROFILE_EXEC_FAULTED) {
             snprintf(out->fault_reason, sizeof(out->fault_reason), "%s", s_exec.fault_reason);
             out->fault_zone = s_exec.fault_zone;

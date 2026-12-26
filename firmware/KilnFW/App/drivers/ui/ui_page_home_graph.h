@@ -367,6 +367,15 @@ bool ui_page_home_release_reason_is_early_end(uint8_t reason);
 typedef enum { UI_HOME_NOTICE_LAG = 0, UI_HOME_NOTICE_HIDDEN_BY_TRIP, UI_HOME_NOTICE_DIVERGED, UI_HOME_NOTICE_PAUSE, UI_HOME_NOTICE_FINISH_SHORT } ui_home_notice_t;
 ui_home_notice_t ui_page_home_notice_pick(bool trip_strip_shown, bool standing_diverged, bool pause_text, bool finish_short_text);
 
+/* TCNOISE: one short line for the home page notice strip when a zone's thermocouple reading jumps at the switching edges of its own heater (profile_exec_status_t::tc_fall_mask bits 4 to 6,
+ * passed here already shifted down: bit n = zone n). names[n] is the zone's configured name or NULL (then "Zone n+1"); at most 3 zones. Writes at most ~50 characters for one zone, names
+ * only for several, returns the length, 0 (out empty) for an empty mask. Advice only: the web dashboard shows the longer text with the remedy. */
+/* TCNOISE: the notice is latched for the whole firing, so it is SHOWN in turns with the progress block, never instead of it: true for 6 of every 20 refresh ticks. */
+bool ui_page_home_tc_noise_show(uint16_t tick);
+/* The line's visibility: steadily shown while the progress block is hidden (bar_running false), in turns otherwise. */
+bool ui_page_home_tc_noise_visible(bool bar_running, uint16_t tick);
+size_t ui_page_home_tc_noise_text(uint8_t zone_mask, const char *const *names, size_t name_count, char *out, size_t out_cap);
+
 /* Extracts the set bits of a ramp_lock_lagging_mask (profile_exec_status_t's
  * uint8_t bitmask, one bit per zone index) into out_indices, lowest zone
  * index first, capped at max_zones bits and out_cap slots (whichever is

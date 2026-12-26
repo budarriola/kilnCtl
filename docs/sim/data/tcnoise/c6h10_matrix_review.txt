@@ -1,0 +1,31 @@
+# c6h10 executor sim, max ramp 300 C/h, constant and falling raw level noise from 900 C (KILN_TCNOISE_LEVEL=zone,H0,H1,7200,900,1). OLD = rule before the review fixes (whole-firing maximum), NEW = final rule (bounded learned rise, later after-window, local slope term). Zones: 0 bottom 1 middle 2 top.
+## OLD
+== zone 1 level 5,5
+TCNOISE c6h10: largest own-edge step / limit bot/mid/top 0.12 0.64 0.16 (1.00 is an event), latched 0 0 0
+== zone 1 level 8,8
+TCNOISE c6h10: largest own-edge step / limit bot/mid/top 0.11 1.02 0.14 (1.00 is an event), latched 0 1 0
+== zone 1 level 8,1.5
+TCNOISE c6h10: largest own-edge step / limit bot/mid/top 0.12 0.94 0.16 (1.00 is an event), latched 0 0 0
+== zone 2 level 5,5
+TCNOISE c6h10: largest own-edge step / limit bot/mid/top 0.12 0.11 0.92 (1.00 is an event), latched 0 0 0
+== zone 2 level 8,8
+TCNOISE c6h10: largest own-edge step / limit bot/mid/top 0.12 0.09 1.14 (1.00 is an event), latched 0 0 0
+== zone 2 level 8,1.5
+TCNOISE c6h10: largest own-edge step / limit bot/mid/top 0.12 0.11 0.90 (1.00 is an event), latched 0 0 0
+== healthy
+TCNOISE c6h10: largest own-edge step / limit bot/mid/top 0.12 0.11 0.15 (1.00 is an event), latched 0 0 0
+## NEW
+== zone 1 level 5,5
+TCNOISE c6h10: largest own-edge step / limit bot/mid/top 0.26 1.80 0.53 (1.00 is an event), latched 0 1 0
+== zone 1 level 8,8
+TCNOISE c6h10: largest own-edge step / limit bot/mid/top 0.28 3.89 0.89 (1.00 is an event), latched 0 1 0
+== zone 1 level 8,1.5
+TCNOISE c6h10: largest own-edge step / limit bot/mid/top 0.26 2.58 0.53 (1.00 is an event), latched 0 1 0
+== zone 2 level 5,5
+TCNOISE c6h10: largest own-edge step / limit bot/mid/top 0.26 0.78 2.65 (1.00 is an event), latched 0 0 1
+== zone 2 level 8,8
+TCNOISE c6h10: largest own-edge step / limit bot/mid/top 0.26 1.75 4.16 (1.00 is an event), latched 0 0 1
+== zone 2 level 8,1.5
+TCNOISE c6h10: largest own-edge step / limit bot/mid/top 0.26 0.77 2.80 (1.00 is an event), latched 0 0 1
+== healthy
+TCNOISE c6h10: largest own-edge step / limit bot/mid/top 0.26 0.77 0.53 (1.00 is an event), latched 0 0 0

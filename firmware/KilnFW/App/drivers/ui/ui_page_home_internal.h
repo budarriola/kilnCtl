@@ -82,6 +82,10 @@ extern const char *UI_HOME_TAG;
 
 /* ---- chart geometry / point-count constants, shared by build + chart +
  * refresh ------------------------------------------------------------- */
+/* Heights shared by ui_page_home.c (build, layout asserts) and ui_page_home_refresh.c (the TCNOISE line is as high as the progress block it alternates with):
+ * the one-line notice strip (16 px font + 2 x 3 px pad) and the progress block (pad 4 + track 8 + gap 2 + label 16). */
+#define UI_PAGE_HOME_STRIP_HEIGHT_PX (16 + 6)
+#define UI_PAGE_HOME_PROGRESS_WRAP_PX (UI_THEME_PADDING_PX / 2 + 8 + 2 + 16)
 #define UI_PAGE_HOME_REFRESH_MS 1000
 #define UI_PAGE_HOME_CHART_POINTS 120 /* 2026-12-25: was 30; at a 12 h axis one bucket is 6 min, so the curve ends within 3 min of now */
 #define UI_PAGE_HOME_Y_TICK_COUNT 6

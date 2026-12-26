@@ -730,7 +730,7 @@ static double s_pool_over_x, s_pool_under_x, s_pool_nl_x; /* pooled M1 - ORACLE 
 static int s_pool_nl_n;
 static int s_pool_over_n;
 typedef struct {
-    int n_run, n_done, n_dwell, n_cp_stop, n_reach_stop, n_abort, n_onezone, n_cap, n_notruth, n_unsoaked, n_unconverged, n_unsoaked_ref, n_relay_time, n_budget, n_unacc_fired;
+    int n_run, n_done, n_dwell, n_cp_stop, n_reach_stop, n_abort, n_onezone, n_cap, n_notruth, n_unsoaked, n_unconverged, n_tcn_runs, tcn_max, tcn_ratio_milli, n_unsoaked_ref, n_relay_time, n_budget, n_unacc_fired;
     int n_cls_acc, n_cls_sor, n_cls_ref; /* atrelay: fired runs by the production predicates: plain accepted / saveable on request / refused */
     double sor_over_x, sor_over_max, sor_under_x; /* saveable-on-request runs: sum and worst of M1 - ORACLE excess hold overshoot, sum of the undershoot excess (report only) */
     int bud_fired, bud_trip_m, bud_trip_o, bud_bu_trips; /* E3v: closed-loop and bring-up numbers of the T_TEST_BUDGET runs: report only, kept out of the gated sums */
@@ -1165,6 +1165,9 @@ static void e3q_engine_run_checks(const char *preset, unsigned seed, const m1_ou
         snprintf(m, sizeof(m), "%s seed %u: a budget dwell is at or under the nominal T_test (T_test %.1f T* %.1f), ends before the cap with its relay skipped (ticks %d flags 0x%05X)", preset, seed, (double)o->t_test_c, o->t_star, o->ticks, (unsigned)o->flags);
         TEST_CHECK(o->t_test_c <= M1_T_TEST_C + 0.5f && (o->flags & AUTOTUNE_AZ_FLAG_RELAY_DONE) == 0u, m);
     }
+    for (int z = 0; z < s_nz; z++) if (o->res[z].flags & AUTOTUNE_AZ_RF_TC_DISTURBED) { P->n_tcn_runs++; break; } /* TCNOISE (c): a false alarm on a healthy plant: counted once per run, gated at 0 */
+    if (az_rl_tcn_max_inside > P->tcn_max) P->tcn_max = az_rl_tcn_max_inside;
+    if ((int)(az_rl_tcn_max_ratio * 1000.0f) > P->tcn_ratio_milli) P->tcn_ratio_milli = (int)(az_rl_tcn_max_ratio * 1000.0f);
     for (int z = 0; z < s_nz; z++) if (o->res[z].flags & AUTOTUNE_AZ_RF_UNCONVERGED) { P->n_unconverged++; break; } /* AT-HEADROOM P2: a run with a stationary zone whose hold duty did not converge (counted once per run) */
     bool p2_fitfail_ref = (o->flags & AUTOTUNE_AZ_FLAG_RELAY_DONE) != 0u && (o->flags & AUTOTUNE_AZ_FLAG_NOT_SOAKED) == 0u && s_nz > 0;
     for (int z = 0; z < s_nz; z++) p2_fitfail_ref = p2_fitfail_ref && o->res[z].kind == AUTOTUNE_AZ_RES_REFUSED && (o->res[z].flags & AUTOTUNE_AZ_RF_REF_UNSOAKED) != 0u && (o->res[z].flags & AUTOTUNE_AZ_RF_NO_RELAY_FIT) != 0u;
@@ -1400,6 +1403,8 @@ static void e3q_preset_gates(const e3q_preset_t *ps, const e3q_pre_t *P)
         }
     }
     e3q_metric(ps->name, "unsoaked_runs", (double)P->n_unsoaked, 0.0, true);
+    e3q_metric(ps->name, "tc_disturbed_runs", (double)P->n_tcn_runs, 0.0, true); /* TCNOISE: the detector never warns on a healthy preset */
+    if (!s_gen && !s_stress) printf("  E3Q TCNOISE %s: largest own-edge step / limit %.2f (relay phase, all seeds; 1.00 would be an event), largest own-event count %d of %u needed, runs flagged %d\n", ps->name, (double)P->tcn_ratio_milli / 1000.0, (int)P->tcn_max, (unsigned)TCN_N_EV, P->n_tcn_runs);
     e3q_metric(ps->name, "unconverged_runs", (double)P->n_unconverged, 0.0, true); /* AT-HEADROOM P2: pinned per preset at its measured count */
     e3q_metric(ps->name, "notruth_runs", (double)P->n_notruth, 0.0, true);
     e3q_metric(ps->name, "cap_runs", (double)P->n_cap, 0.0, true);
@@ -1535,6 +1540,8 @@ static void case_sweep(void)
     for (size_t i = 0; list[i].name; i++) {
         if (only && !strstr(list[i].name, only)) continue;
         e3q_pre_t P;
+        az_rl_tcn_max_inside = 0u; /* TCNOISE: per preset */
+        az_rl_tcn_max_ratio = 0.0f;
         e3q_run_preset(&list[i], nseeds, fire, table, &P);
         e3q_preset_gates(&list[i], &P);
         onezone_runs += P.n_onezone;
@@ -1594,6 +1601,8 @@ static void case_sweep(void)
         for (size_t i = 0; list[i].name; i++) {
             if (only && !strstr(list[i].name, only)) continue;
             e3q_pre_t P;
+            az_rl_tcn_max_inside = 0u;
+            az_rl_tcn_max_ratio = 0.0f;
             e3q_run_preset(&list[i], nseeds, fire, table, &P);
             e3q_preset_gates(&list[i], &P);
             pass_unacc += P.n_unacc_fired;

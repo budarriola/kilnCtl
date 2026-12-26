@@ -619,6 +619,8 @@ static AZ_NOINLINE bool az_rl_read(az_ws_t *w)
 #ifndef ESP_PLATFORM
 float az_rl_vf_last_slope_c_min;
 int az_rl_vf_last_slot = -1;
+uint8_t az_rl_tcn_max_inside; /* TCNOISE host seam, see autotune_engine_internal.h */
+float az_rl_tcn_max_ratio;
 #endif
 #define AZ_RL_SETTLE_MAX_S 300u  /* E3r: the configured settle (up to 7200 s) is clamped for the window and the kiln-limit rule: the window may not lift guard 3 or the 16 h cap for hours */
 #define AZ_RL_KILN_RISE_C 1.5f /* the kiln-limit rise compares 10-sample means (the engine has no noise estimate; 0.5 C noise moves a 10-sample mean by 0.16 C) */
@@ -1178,6 +1180,32 @@ static AZ_NOINLINE void az_rl_status(az_ws_t *w)
     xSemaphoreGive(s_at.lock);
 }
 
+/* TCNOISE (docs/sim/TCNOISE_STUDY.md, tc_noise_detect.h): the relay phase is driven by the engine, so the executor's detector does not see it; the same pure rule runs here, one call per
+ * 1 Hz tick after az_rl_write(), on the raw combined reading and the zone's relay state as commanded (a cap suppression has already rewound it). A zone with an invalid or held reading
+ * resets its sampling. Only sets w->tcn_mask (the result flag); it never changes a command, a guard or the run. */
+static AZ_NOINLINE void az_rl_tcnoise(az_ws_t *w)
+{
+    int8_t edge[AAZ_MAX_ZONES];
+    for (uint8_t k = 0; k < w->nz; k++) edge[k] = tcn_edge(&w->rl_tcn[k], s_at.zr[w->zi[k]].heater_state.relay_on);
+    for (uint8_t k = 0; k < w->nz; k++) {
+        float cap_c_per_s = 0.0f;
+        {
+            float ceiling_c_per_hr = 0.0f;
+            if (zones_config_get_max_ramp(w->zi[k], &ceiling_c_per_hr) && isfinite(ceiling_c_per_hr) && ceiling_c_per_hr > 0.0f) cap_c_per_s = ceiling_c_per_hr / 3600.0f;
+        }
+        tcn_seed(&w->rl_tcn[k], w->tcn_rise[k]); /* once: the bounded rise the executor measured before the relay phase */
+        const bool ok = w->rl_peer_ok[k] && (w->rl_held_mask & (1u << k)) == 0u && w->rl_inv[k] == 0u;
+        if (tcn_tick(&w->rl_tcn[k], w->rl_raw_c[k], ok, edge[k], tcn_peer_edge(edge, w->nz, k), 1.0f, cap_c_per_s) && (w->tcn_mask & (1u << w->zi[k])) == 0u) {
+            w->tcn_mask = (uint8_t)(w->tcn_mask | (1u << w->zi[k]));
+            profile_executor_tcnoise_mark(w->zi[k]); /* show it live: the executor owns the status bit */
+        }
+#ifndef ESP_PLATFORM
+        if (w->rl_tcn[k].max_inside > az_rl_tcn_max_inside) az_rl_tcn_max_inside = w->rl_tcn[k].max_inside;
+        if (w->rl_tcn[k].max_ratio > az_rl_tcn_max_ratio) az_rl_tcn_max_ratio = w->rl_tcn[k].max_ratio;
+#endif
+    }
+}
+
 static AZ_NOINLINE void az_rl_drive(az_ws_t *w)
 {
     const uint32_t off_epoch = kiln_io_relay_off_epoch(); /* M2: before the guards, so an all-off that lands during them refuses the write */
@@ -1197,6 +1225,7 @@ static AZ_NOINLINE void az_rl_drive(az_ws_t *w)
     if (!w->rl_vf) az_rl_phase(w, changed);
     if (!az_rl_guards(w, w->rl_hi)) return;
     az_rl_write(w, off_epoch);
+    az_rl_tcnoise(w); /* TCNOISE: advice only, after the relays were commanded */
     if (w->rl_vf) { /* E3r: the verification window: no samples, no edges */
         az_rl_status(w);
         return;
@@ -1777,7 +1806,7 @@ static AZ_NOINLINE void az_res_fallback(az_ws_t *w, uint32_t extra)
  * gains, gets the informational per-zone flag UNCONVERGED (not in AZ_PERSIST_REFUSED_RF_MASK), and a FULL one also LOW_CONF (that zone only). A refused or
  * empty zone is never flagged. Storage: see docs/AUTOTUNE_ALL_ZONES.md "Per-zone acceptance as built" (a dwell-only or fall-back result is on request through
  * RELAY_SKIPPED; a relay fit failure with an unconverged zone stays refused). */
-void az_result_build(az_ws_t *w, bool ok_result)
+static AZ_NOINLINE void az_result_build_core(az_ws_t *w, bool ok_result)
 {
     AZ_OUTSIDE_LOCK("result");
     for (uint8_t k = 0; k < AAZ_MAX_ZONES; k++) {
@@ -1833,5 +1862,14 @@ flag_unconverged:
         if (kd != AUTOTUNE_AZ_RES_FULL && kd != AUTOTUNE_AZ_RES_QUICK && kd != AUTOTUNE_AZ_RES_SKIPPED) continue;
         w->rs[k].flags |= AUTOTUNE_AZ_RF_UNCONVERGED;
         if (kd == AUTOTUNE_AZ_RES_FULL) w->rs[k].flags |= AUTOTUNE_AZ_RF_LOW_CONF;
+    }
+}
+
+/* TCNOISE (c): the informational flag goes on every zone result of every path (refused, no dwell, aborted, built), once, here. Flag only: nothing else about the result changes. */
+void az_result_build(az_ws_t *w, bool ok_result)
+{
+    az_result_build_core(w, ok_result);
+    for (uint8_t k = 0; k < w->nz; k++) {
+        if (w->tcn_mask & (1u << w->zi[k])) w->rs[k].flags |= AUTOTUNE_AZ_RF_TC_DISTURBED;
     }
 }

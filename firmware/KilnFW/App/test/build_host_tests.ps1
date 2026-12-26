@@ -129,6 +129,7 @@ try {
         (Join-Path $testDir "test_safety_cfg_persist_verdict.c"),
         (Join-Path $testDir "test_thermo_combine.c"),
         (Join-Path $testDir "test_tc_reading_hold.c"),
+        (Join-Path $testDir "test_tc_noise_detect.c"),
         (Join-Path $testDir "test_profile_feasibility.c"),
         (Join-Path $testDir "test_profile_plan_curve.c"),
         # test_wifi_prov.c moved OUT of "main" 2026-09-28 (owner request: AP

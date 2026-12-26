@@ -1023,6 +1023,8 @@ static void rx_report(const rx_row_t *row, const rx_out_t *o)
     printf("CONE_RUNEND bot/mid/top %+.2f %+.2f %+.2f (all heat work to the end of the run)\n", o->off_run[0], o->off_run[1], o->off_run[2]);
     printf("CONE_TAIL bot/mid/top %+.2f %+.2f %+.2f (heat work to peak - 150 C against the plan through the programmed cool; free cool in the plan %d)\n", o->off_tail[0], o->off_tail[1], o->off_tail[2], (int)o->tail_coast);
     printf("WZR reason %d E %+.3f S %+.3f held %.0f s releases %d mask %x first release at %.3f h, heating end (target lowered) at %.3f h\n", (int)s_exec.wzr.reason, (double)s_exec.wzr.rel_e, (double)s_exec.wzr.rel_s, (double)s_exec.wzr.rel_held_s, (int)s_exec.wzr.n_rel, s_exec.wzr.rel_mask, o->t_rel_s / 3600.0, o->t_low_s / 3600.0);
+    printf("TCNOISE %s: largest own-edge step / limit bot/mid/top %.2f %.2f %.2f (1.00 is an event), latched %d %d %d\n", row->name, (double)s_exec.zones[0].tcn.max_ratio, (double)s_exec.zones[1].tcn.max_ratio, (double)s_exec.zones[2].tcn.max_ratio, (int)s_exec.zones[0].tcn.latched, (int)s_exec.zones[1].tcn.latched, (int)s_exec.zones[2].tcn.latched);
+    if (getenv("KILN_TCNOISE") == NULL && getenv("KILN_TCNOISE_LEVEL") == NULL && (s_exec.zones[0].tcn.latched || s_exec.zones[1].tcn.latched || s_exec.zones[2].tcn.latched)) printf("  FAIL TCNOISE %s: the detector latched on a healthy plant (no KILN_TCNOISE or KILN_TCNOISE_LEVEL injected)\n", row->name);
     for (int i = 0; i < s_ntrip; i++) {
         bool esc = false;
         for (int j = 0; j < s_ntrip; j++) if (s_trips[j].run_fault && s_trips[j].t_s == s_trips[i].t_s && !s_trips[i].run_fault && s_trips[i].zone != s_trips[j].zone) esc = true;
@@ -1217,6 +1219,7 @@ static int rx_selfcheck(void)
         rx_sc_check("window stagger: zone 2 first on-edge phase vs zone 0 (s mod 60)", fmod(o.first_on_s[2] - o.first_on_s[0] + 120.0, 60.0), 19.0, 1.5);
         rx_sc_true("CT feed in the loop (guard 3 CT evidence installed, fresh, on-current latched)", s_sc_g3_ok);
         rx_sc_true("Pico model ticked once per simulated second", s_pico_ticks == (long)o.t_end_s || (o.faulted && s_pico_ticks >= (long)o.t_end_s - 1));
+        rx_sc_true("no TCNOISE latch on a healthy plant (the detector is advice only and must not fire without an injected fault)", getenv("KILN_TCNOISE") != NULL || getenv("KILN_TCNOISE_LEVEL") != NULL || (!s_exec.zones[0].tcn.latched && !s_exec.zones[1].tcn.latched && !s_exec.zones[2].tcn.latched));
         if (rows[k].guard == 0) {
             rx_sc_true("finishes with no trip at all", o.finished && !o.faulted && s_ntrip == 0);
             rx_sc_check("hours (end of hold)", o.t_hold_end_s / 3600.0, rows[k].hours, 0.05);

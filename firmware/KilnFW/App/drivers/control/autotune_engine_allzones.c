@@ -1389,6 +1389,8 @@ static AZ_NOINLINE void az_tick_body(az_ws_t *w)
         az_finish(w, false, req ? NULL : "the executor run ended without the engine");
         return;
     }
+    for (uint8_t k = 0; k < w->nz; k++) if (w->zi[k] < MAX31856_CHANNEL_COUNT) w->tcn_rise[k] = sn->tc_rise_c_s[w->zi[k]];
+    w->tcn_mask = (uint8_t)(w->tcn_mask | sn->tc_noise_mask); /* TCNOISE: the executor's latch of this run (result flag only) */
     if (sn->state == (uint8_t)PROFILE_EXEC_FAULTED) {
         /* The executor names the zone whose guard tripped (a global trip marks every zone faulted, so the zone flags cannot say). User numbering is
          * 1-based; the executor's own text may already name the zone, then no prefix. Cut on a word boundary to fit abort_reason, never mid-word. */

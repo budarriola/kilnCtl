@@ -595,6 +595,8 @@ typedef struct {
     uint16_t ticks;             /* RUNNING ticks since the previous snapshot */
     char fault_reason[96];      /* the executor's fault_reason, copied only while state == FAULTED (else empty) */
     int8_t fault_zone;          /* 0-based zone that caused the fault, -1 when no single zone (copied with fault_reason) */
+    float tc_rise_c_s[MAX31856_CHANNEL_COUNT];       /* TCNOISE: each zone's measured healthy rise (C/s), carried into the relay phase's own detector so its limit scales the same way */
+    uint8_t tc_noise_mask;      /* TCNOISE: zone-index bits whose thermocouple reading jumped at the zone's own heater edges this run (advice only; the engine flags the zone's result) */
     struct {
         bool active;
         bool faulted;           /* this zone's own guard trip */
@@ -624,6 +626,8 @@ bool profile_executor_at_end_hold(void);
 bool profile_executor_at_set_rate(float r_c_per_hr);
 /* Copies the state under the lock and clears the on-tick counters. */
 bool profile_executor_at_snapshot(profile_exec_at_snapshot_t *out);
+/* TCNOISE: the autotune engine's relay-phase detector latched for this 0-based zone: show it live (run card, LCD). Takes the executor lock; call it outside the engine's lock. */
+void profile_executor_tcnoise_mark(uint8_t zi);
 /* Relays off, executor IDLE; the board lock stays set so no other profile can start. The state check and the stop are
  * one lock hold: accepted only for RUNNING or DONE (IDLE, the hand-over gap, is a no-op true) with no run-level fault
  * source asserted; FAULTED, PAUSED or a global fault source refuse and change nothing. It NEVER clears a fault or a

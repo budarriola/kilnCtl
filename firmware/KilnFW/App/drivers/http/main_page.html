@@ -2672,7 +2672,7 @@ function holdStartedHotHtml(st) {
 function renderExec(st) {
   lastExecStData = st;
   renderWitnessIcon(st);
-  rcCtMask = st ? (st.ct_drift | 0) : 0; rcCtMeans = st && st.ct_drift_a ? st.ct_drift_a : null; rcTcdN = st && st.tc_drops ? st.tc_drops : null; rcTcdS = st && st.tc_drop_s ? st.tc_drop_s : null; rcTcdF = st ? (st.tc_fall | 0) : 0; rcCtNone = st ? (st.ct_none | 0) : 0; rcTcStep = st && st.tc_step ? st.tc_step : null; runCardRender();
+  rcCtMask = st ? (st.ct_drift | 0) : 0; rcCtMeans = st && st.ct_drift_a ? st.ct_drift_a : null; rcTcdN = st && st.tc_drops ? st.tc_drops : null; rcTcdS = st && st.tc_drop_s ? st.tc_drop_s : null; rcTcdF = st ? (st.tc_fall | 0) : 0; rcCtNone = st ? (st.ct_none | 0) : 0; rcTcStep = st && st.tc_step ? st.tc_step : null; rcTcNoise = st ? (st.tc_noise | 0) : 0; runCardRender();
   const card = document.getElementById('execCard');
   const picker = document.getElementById('runPicker');
   // #kilnConfigIndicator is read-only (no action to invite refusal of, see
@@ -4939,6 +4939,11 @@ function rcUnconvNote(zs) { // ATHEADROOM P2: result flag unconverged: one sente
   return 'The hold power of zones ' + zs.slice(0, -1).join(', ') + ' and ' + zs[zs.length - 1] + ' had not clearly levelled off at the end of the hold, so their values are estimates from the last part of the hold. Their gains can be less accurate.';
 }
 function rcUnconvZones(at) { return (Array.isArray(at.az_result) ? at.az_result : []).filter(function (r) { return r && Array.isArray(r.flag_names) && r.flag_names.indexOf('unconverged') >= 0 && rcNum(r.zone) !== null; }).map(function (r) { return Number(r.zone) + 1; }); }
+function rcTcDistNote(zs) { // TCNOISE (c): result flag tc_disturbed: flag only, nothing is refused or changed (zs = 1-based zone numbers)
+  if (zs.length === 1) return 'The numbers of zone ' + zs[0] + ' may be wrong because its thermocouple was disturbed: its reading jumped when its heater switched. Check the thermocouple, its tube and wires when the kiln is cold and unplugged.';
+  return 'The numbers of zones ' + zs.slice(0, -1).join(', ') + ' and ' + zs[zs.length - 1] + ' may be wrong because their thermocouples were disturbed: the readings jumped when their heaters switched. Check the thermocouples, their tubes and wires when the kiln is cold and unplugged.';
+}
+function rcTcDistZones(at) { return (Array.isArray(at.az_result) ? at.az_result : []).filter(function (r) { return r && Array.isArray(r.flag_names) && r.flag_names.indexOf('tc_disturbed') >= 0 && rcNum(r.zone) !== null; }).map(function (r) { return Number(r.zone) + 1; }); }
 function rcSaveNote(at) { // atbudget2: a saveable budget run gets ONE note naming the stated level and the level used
   if ((Array.isArray(at.az_result) ? at.az_result : []).some(function (r) { return r && Array.isArray(r.flag_names) && r.flag_names.indexOf('relay_fallback') >= 0; })) return RC_FALLBACK_NOTE;
   var nm = Array.isArray(at.az_flag_names) ? at.az_flag_names : [];
@@ -4979,6 +4984,8 @@ function rcAzNotes(at) {
   if (nl.length) t += ' No loss model for zone ' + nl.join(', ') + ': Accept saves one K for it, so its hold feedforward is less accurate away from the test temperature.';
   var ucz = rcUnconvZones(at);
   if (ucz.length) t += ' ' + rcUnconvNote(ucz);
+  var tdz = rcTcDistZones(at);
+  if (tdz.length) t += ' ' + rcTcDistNote(tdz);
   var nm = Array.isArray(at.az_flag_names) ? at.az_flag_names : [];
   if (nm.indexOf('t_test_planned') >= 0 && nm.indexOf('dwell_done') >= 0 && nm.indexOf('reach_stop') < 0 && nm.indexOf('t_test_budget') < 0 && nm.indexOf('hr_fired') < 0 && rcNum(at.t_test_c) !== null && rcNum(at.t_test_stated_c) !== null && Number(at.t_test_stated_c) - Number(at.t_test_c) > 5 && window.kcUnit) {
     t += ' You asked for ' + Math.round(window.kcUnit.toDisplay(Number(at.t_test_stated_c), 'abs')) + ' ' + window.kcUnit.label() + '. The run was predicted not to finish at that level inside the 16 hour limit, so it tested at ' + Math.round(window.kcUnit.toDisplay(Number(at.t_test_c), 'abs')) + ' ' + window.kcUnit.label() + '.';
@@ -5096,6 +5103,18 @@ var rcCtNone = 0;
 // (one that returns, such as a lid opening, is not reported). Advice only; kept after the run ends until the next start. The size is a DIFFERENCE, so it converts with
 // the delta rule (x 9/5 in F, no +32). Returns escaped HTML (zoneName() escapes).
 var rcTcStep = null;
+// TCNOISE: /api/profile_exec "tc_noise" (present only when non-zero): bit zi = zone zi's thermocouple reading jumped at the switching edges of its OWN heater this firing (3 jumps of 3 C or more in 30 min,
+// larger for a zone that really moves faster). Advice only; it changes nothing; kept after the run ends until the next start. Returns escaped HTML (zoneName() escapes).
+var rcTcNoise = 0;
+function tcNoiseLine(mask, zones) {
+  var parts = [];
+  for (var zi = 0; mask && zi < 8; zi++) {
+    if (!(mask & (1 << zi))) continue;
+    var who = (zones && zones[zi] && zones[zi].name) ? zoneName(zi) : 'Zone ' + String(zi + 1);
+    parts.push(who + ' thermocouple reading jumps when its heater switches. Check the thermocouple, its tube and wires when the kiln is cold and unplugged.');
+  }
+  return parts.join(' ');
+}
 function tcStepLine(steps, zones) {
   var parts = [];
   for (var zi = 0; steps && zi < steps.length; zi++) {
@@ -5128,6 +5147,8 @@ function runCardRender() {
   if (tcd) ctd = ctd ? ctd + ' ' + tcd : tcd;
   var tcs = tcStepLine(rcTcStep, typeof zonesCache !== 'undefined' ? zonesCache.zones : null);
   if (tcs) ctd = ctd ? ctd + ' ' + tcs : tcs;
+  var tcn = tcNoiseLine(rcTcNoise, typeof zonesCache !== 'undefined' ? zonesCache.zones : null);
+  if (tcn) ctd = ctd ? ctd + ' ' + tcn : tcn;
   var ctel = document.getElementById('runCardCtDrift');
   ctel.innerHTML = ctd; ctel.hidden = !ctd;
   if (m.active) rcNoticeShown = true; else if (rcNoticeShown) { rcNotice = ''; rcNoticeShown = false; }

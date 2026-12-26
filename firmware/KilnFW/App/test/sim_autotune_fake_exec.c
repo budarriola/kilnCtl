@@ -176,6 +176,8 @@ bool profile_executor_at_set_rate(float r)
 fx_snap_reading_hook_t g_fx_snap_reading_hook;
 fx_snap_post_hook_t g_fx_snap_post_hook;
 
+uint8_t g_stub_tcn_marked; /* TCNOISE: zones the engine's relay-phase detector told the executor about */
+void profile_executor_tcnoise_mark(uint8_t zi) { if (zi < 8u) g_stub_tcn_marked = (uint8_t)(g_stub_tcn_marked | (1u << zi)); }
 bool profile_executor_at_snapshot(profile_exec_at_snapshot_t *out)
 {
     FX_NO_LOCK();

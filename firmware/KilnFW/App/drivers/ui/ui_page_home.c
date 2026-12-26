@@ -734,7 +734,6 @@ lv_obj_t *ui_page_home_build(void)
      * rather than displacing the button at the bottom. */
     /* One line: 16 px font + 2 * 3 px pad. Fixed height makes LONG_DOT truncate
      * instead of wrapping (audit L20). */
-#define UI_PAGE_HOME_STRIP_HEIGHT_PX (16 + 6)
     s_ui_home_trip_strip = lv_label_create(content);
     lv_obj_set_height(s_ui_home_trip_strip, UI_PAGE_HOME_STRIP_HEIGHT_PX);
     lv_obj_add_flag(s_ui_home_trip_strip, LV_OBJ_FLAG_HIDDEN);
@@ -1185,7 +1184,6 @@ lv_obj_t *ui_page_home_build(void)
 #define UI_PAGE_HOME_RAIL_WORST_CASE_HEIGHT_PX \
     ((2 * UI_THEME_SPACE_1) + 11 + 18 + (3 * (11 + 2 + 16 + 2 + 8)) + 11 + (5 * UI_THEME_SPACE_1))
 #define UI_PAGE_HOME_ACTION_ROW_PX 36
-#define UI_PAGE_HOME_PROGRESS_WRAP_PX (UI_THEME_PADDING_PX / 2 + 8 + 2 + 16)
 #define UI_PAGE_HOME_CONTENT_GAP_PX (UI_THEME_PADDING_PX / 2)
 /* graph_row + action_row + one optional block = 3 children = 2 gaps. */
 _Static_assert(UI_PAGE_HOME_RAIL_WORST_CASE_HEIGHT_PX <=
@@ -1200,9 +1198,7 @@ _Static_assert(UI_PAGE_HOME_RAIL_WORST_CASE_HEIGHT_PX <=
                "split across more pages, don't scroll");
 #undef UI_PAGE_HOME_RAIL_WORST_CASE_HEIGHT_PX
 #undef UI_PAGE_HOME_ACTION_ROW_PX
-#undef UI_PAGE_HOME_PROGRESS_WRAP_PX
 #undef UI_PAGE_HOME_CONTENT_GAP_PX
-#undef UI_PAGE_HOME_STRIP_HEIGHT_PX
 
     /* Progress bar -- see s_ui_home_progress_wrap's own static-declaration comment.
      * Sits directly under the chart, above action_row (the Start/Stop

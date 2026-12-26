@@ -351,6 +351,9 @@ typedef struct {
     bool     duty_mean_valid;
 } profile_exec_zone_status_t;
 
+#define PE_TC_FALL_MASK 0x0Fu    /* tc_fall_mask: the dropout episodes (zone bits 0 to 2) */
+#define PE_TC_NOISE_BIT0 0x10u   /* tc_fall_mask: TCNOISE, bit 4 + zone */
+#define PE_TC_NOISE_MASK 0x70u
 typedef struct {
     profile_exec_state_t state;
     uint8_t  profile_id;
@@ -413,7 +416,7 @@ typedef struct {
     uint16_t tc_drop_s[MAX31856_CHANNEL_COUNT];
     int16_t  tc_step_c[MAX31856_CHANNEL_COUNT]; /* tcstep: per zone, the signed size (C) of a reading step that persisted this firing; 0 = none. Advice only; kept after the run ends until the next start */
     uint8_t  tc_held_mask;   /* tcdrop L6: zones whose thermocouple reading is being held right now (RUNNING only) */
-    uint8_t  tc_fall_mask;   /* tcdrop L6: zones that had a fast-fall episode this run (the notice says "reading dropped", else "dropped out") */
+    uint8_t  tc_fall_mask;   /* tcdrop L6: zones that had a fast-fall episode this run (the notice says "reading dropped", else "dropped out"), bits 0 to 2. TCNOISE shares the byte: bits 4 to 6 (PE_TC_NOISE_BIT0 << zone) = the zone's reading jumped at its own heater's switching edges this firing (advice only, kept after the run until the next start); the byte is full, sizeof(profile_exec_status_t) is pinned at its ceiling, so use PE_TC_FALL_MASK / PE_TC_NOISE_MASK to read it */
     uint8_t  ct_none_mask;         /* G12: zones whose relay is on but whose CT shows no current (advice only; kept after the run ends, until the next start); bit 7 (0x80) = every zone with a usable CT shows it, at least two: name the main contactor */
     uint8_t  witness_observed_mask;
     int16_t  witness_scheduled_dwell_min;

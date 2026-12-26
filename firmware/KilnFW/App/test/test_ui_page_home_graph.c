@@ -537,6 +537,30 @@ void run_test_ui_page_home_graph(void)
         TEST_CHECK(ui_page_home_notice_pick(false, false, false, at_start) == UI_HOME_NOTICE_LAG, "after the next start the finished-short line is gone");
     }
 
+    TEST_SECTION("ui_page_home_graph: tc_noise_text (TCNOISE, one short advice line)");
+    {
+        char b[96];
+        const char *const nm[3] = {"Top", NULL, "A rather long zone name"};
+        TEST_CHECK(ui_page_home_tc_noise_text(0u, nm, 3, b, sizeof(b)) == 0 && b[0] == '\0', "empty mask: no text");
+        TEST_CHECK(ui_page_home_tc_noise_text(1u, nm, 3, b, sizeof(b)) > 0 && strcmp(b, "Top thermocouple jumps when its heater switches") == 0, "one zone: its configured name");
+        TEST_CHECK(ui_page_home_tc_noise_text(2u, nm, 3, b, sizeof(b)) > 0 && strncmp(b, "Zone 2 thermocouple jumps", 25) == 0, "an unnamed zone: Zone n");
+        TEST_CHECK(ui_page_home_tc_noise_text(4u, nm, 3, b, sizeof(b)) > 0 && strstr(b, "A rather long z") != NULL && strstr(b, "A rather long zo") == NULL, "a long name is cut at 15 characters");
+        TEST_CHECK(ui_page_home_tc_noise_text(5u, nm, 3, b, sizeof(b)) > 0 && strncmp(b, "Top, A rather long z: thermocouples jump", 40) == 0, "several zones: names only");
+        TEST_CHECK(ui_page_home_tc_noise_text(1u, NULL, 0, b, sizeof(b)) > 0 && strncmp(b, "Zone 1 thermocouple", 19) == 0, "no names given: Zone n");
+        TEST_CHECK(ui_page_home_tc_noise_text(7u, nm, 3, b, sizeof(b)) > 0 && strlen(b) < 70, "all three zones: short enough for one 480 px strip line");
+        TEST_CHECK(ui_page_home_tc_noise_text(1u, nm, 3, b, sizeof(b)) < 55, "one zone with a short name: under 55 characters");
+        const char *const nm3[3] = {"AAAAAAAAAAAAAAA", "BBBBBBBBBBBBBBB", "CCCCCCCCCCCCCCC"};
+        TEST_CHECK(ui_page_home_tc_noise_text(7u, nm3, 3, b, sizeof(b)) > 0 && strncmp(b, "AAAAAAAAAAAAAAA, BBBBBBBBBBBBBBB, CCCCCCCCCCCCCCC:", 49) == 0, "three 15-character names all fit the list");
+        { unsigned shown = 0; for (uint16_t t = 0; t < 200u; t++) if (ui_page_home_tc_noise_show(t)) shown++;
+          TEST_CHECK(shown > 40u && shown < 80u, "the notice shows in turns with the progress block: under half of the ticks, never always"); }
+        { unsigned on_run = 0, on_idle = 0; for (uint16_t t = 0; t < 200u; t++) { if (ui_page_home_tc_noise_visible(true, t)) on_run++; if (ui_page_home_tc_noise_visible(false, t)) on_idle++; }
+          TEST_CHECK(on_idle == 200u, "with no progress block (IDLE after Stop, the relay phase) the notice stays steadily: alternating with nothing resizes the chart");
+          TEST_CHECK(on_run > 40u && on_run < 80u, "with the progress block shown the notice still alternates"); }
+        char tiny[8];
+        ui_page_home_tc_noise_text(1u, nm, 3, tiny, sizeof(tiny));
+        TEST_CHECK(strlen(tiny) == 7, "truncates safely into a small buffer");
+    }
+
     TEST_SECTION("ui_page_home_graph: pause_reason_text");
     {
         char b[96];

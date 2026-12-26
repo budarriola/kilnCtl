@@ -40,6 +40,7 @@
 
 #include "profile_executor.h"
 #include "tc_lag_comp.h" /* zone_runtime_t::tc_lag */
+#include "tc_noise_detect.h" /* zone_runtime_t::tcn (TCNOISE, advice only) */
 
 #include <math.h>    /* isfinite() */
 #include <stdbool.h>
@@ -824,6 +825,7 @@ typedef struct {
     uint16_t ts_n;            /* serial of the shared sample this zone took last (a held or invalid zone skips samples and falls behind) */
     bool     ts_contig;       /* its last two samples were consecutive shared samples (ts_dmv_c covers exactly one interval) */
     uint8_t  ts_state, ts_k;  /* 0 idle, 4 priming after a gap (the first sample is skipped), 1 candidate, 2 spike returned or lid-style fall (suppress), 3 latched; samples since ts_base_c */
+    tcn_t    tcn;             /* TCNOISE (docs/sim/TCNOISE_STUDY.md): the reading-follows-own-heater detector, tc_noise_detect.h. Advice only: never a fault, never a gate, never a change of a reading; the latch is kept after the run until the next start. An all-zero state is valid (the run start memsets the zones). */
 } zone_runtime_t;
 
 /* TODO relay/IO segments: per-segment runtime tracking, one slot per
@@ -2266,6 +2268,8 @@ bool ridethru_maxtemp_trip(uint8_t zi, float raw_c, bool sensor_ok);
 bool ridethru_maxtemp_tick(uint8_t zi, float raw_c, bool sensor_ok);
 void tcstep_clock(float dt_s); /* tcstep: advance the shared sample clock, once per executor tick */
 void tcstep_tick(uint8_t zi, const float *raw_c, const bool *ok, float dt_s); /* tcstep: persisting reading-step notice (advice only) */
+void tcnoise_tick_all(const float *raw_c, const bool *ok, float dt_s); /* TCNOISE: once per executor tick after the relays are applied; advice only */
+uint8_t tcnoise_latched_mask(void); /* TCNOISE: zones whose detector latched this firing (kept after the run until the next start) */
 #define RT_J7_DETAIL "safety thermocouple (J7) failed; the safety processor cannot watch that zone"
 #define RT_MAXTEMP_DETAIL "ride-through zone reads at or above its max temperature"
 /* Pure pieces (host-testable): nearest working zone by index (ties to the lower), and the clamped feed-forward ratio. */

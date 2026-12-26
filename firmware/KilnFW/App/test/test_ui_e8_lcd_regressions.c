@@ -68,6 +68,12 @@ void run_test_ui_e8_lcd_regressions(void)
                        "RUNNING shows Pause");
             TEST_CHECK(strstr(h, "ui_page_home_notice_pick(") != NULL && strstr(h, "st->state == PROFILE_EXEC_DONE && st->finish_short") != NULL,
                        "G4CLIMB: the Home notice strip shows the finished-short line for a DONE run with the status finish_short flag (until the next run clears it)");
+            TEST_CHECK(strstr(h, "ui_page_home_tc_noise_visible(tcn_bar_running, s_tcn_tick) && ui_page_home_tc_noise_text(") != NULL,
+                       "TCNOISE: the latched notice shows only in turns (it must not hide the progress block for the whole firing)");
+            TEST_CHECK(strstr(h, "lv_obj_set_height(s_ui_home_lag_notice, UI_PAGE_HOME_PROGRESS_WRAP_PX)") != NULL && strstr(h, "lv_obj_set_height(s_ui_home_lag_notice, UI_PAGE_HOME_STRIP_HEIGHT_PX)") != NULL,
+                       "TCNOISE: the notice line is as high as the progress block it alternates with, so the chart keeps its size (no resize every few seconds)");
+            TEST_CHECK(strstr(h, "(unsigned)idx[i] + 1u); /* 1-based like the web page */") != NULL,
+                       "an unnamed lagging zone reads Zone 1, 2, 3 like the web page and the TCNOISE line");
             /* the only autotune tokens: the include and the lock-free all-zones read behind the Stop offer (relay phase); the bring-up state itself
              * still comes from the executor like a firing */
             int stray = 0;

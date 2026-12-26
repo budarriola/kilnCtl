@@ -270,6 +270,8 @@ bool profile_executor_run_autotune(const profile_t *prof, const profile_exec_at_
     s_stub_at_board_lock = true;
     return true;
 }
+uint8_t g_stub_tcn_marked; /* TCNOISE: zones the engine's relay-phase detector told the executor about */
+void profile_executor_tcnoise_mark(uint8_t zi) { if (zi < 8u) g_stub_tcn_marked = (uint8_t)(g_stub_tcn_marked | (1u << zi)); }
 static int s_stub_snap_abort = 0; /* LOW-3: 1 = an operator Stop, 2 = a fault abort lands DURING the next snapshot read (one shot): the tick's earlier read of the request is stale */
 bool profile_executor_at_snapshot(profile_exec_at_snapshot_t *out)
 {

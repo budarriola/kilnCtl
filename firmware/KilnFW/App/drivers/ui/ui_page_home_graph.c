@@ -336,6 +336,53 @@ ui_home_notice_t ui_page_home_notice_pick(bool trip_strip_shown, bool standing_d
     return UI_HOME_NOTICE_LAG;
 }
 
+bool ui_page_home_tc_noise_show(uint16_t tick)
+{
+    return (tick % 20u) < 6u; /* about 6 s in every 20 s at the 1 Hz refresh: a latched notice must not hide the progress block for the whole firing */
+}
+
+bool ui_page_home_tc_noise_visible(bool bar_running, uint16_t tick)
+{
+    return !bar_running || ui_page_home_tc_noise_show(tick); /* with no progress block (IDLE: after Stop, the autotune relay phase) the line stays: alternating with nothing would resize the chart every few seconds */
+}
+
+size_t ui_page_home_tc_noise_text(uint8_t zone_mask, const char *const *names, size_t name_count, char *out, size_t out_cap)
+{
+    if (out == NULL || out_cap == 0) {
+        return 0;
+    }
+    out[0] = '\0';
+    char list[64]; /* three 15-character names and their separators */
+    size_t n = 0, len = 0;
+    list[0] = '\0';
+    for (size_t zi = 0; zi < 8 && zi < sizeof(zone_mask) * 8u; zi++) {
+        if ((zone_mask & (1u << zi)) == 0u) {
+            continue;
+        }
+        char piece[24];
+        if (names != NULL && zi < name_count && names[zi] != NULL && names[zi][0] != '\0') {
+            snprintf(piece, sizeof(piece), "%s%.15s", len ? ", " : "", names[zi]);
+        } else {
+            snprintf(piece, sizeof(piece), "%sZone %u", len ? ", " : "", (unsigned)zi + 1u);
+        }
+        const size_t pl = strlen(piece);
+        if (len + pl < sizeof(list)) {
+            memcpy(list + len, piece, pl + 1u);
+            len += pl;
+        }
+        n++;
+    }
+    if (n == 0) {
+        return 0;
+    }
+    if (n == 1) {
+        snprintf(out, out_cap, "%s thermocouple jumps when its heater switches", list);
+    } else {
+        snprintf(out, out_cap, "%s: thermocouples jump with their heaters", list);
+    }
+    return strlen(out);
+}
+
 size_t ui_page_home_finish_short_text(bool state_done, bool finish_short, bool early_end, char *out, size_t out_cap)
 {
     if (out == NULL || out_cap == 0) {

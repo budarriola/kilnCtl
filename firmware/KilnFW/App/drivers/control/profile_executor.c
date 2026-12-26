@@ -2821,6 +2821,8 @@ void executor_task_entry(void *arg)
             }
         }
 
+        tcnoise_tick_all(raw_c, sensor_ok, dt_s); /* TCNOISE: reading follows the zone's own heater, advice only (also in an autotune run) */
+
         /* Spare-relay WP-3: aux outputs, evaluated after every zone has
          * claimed its load-cap slot (aux is suppressed last, like an on/off
          * zone) and before the sweep so the sweep judges the state this tick

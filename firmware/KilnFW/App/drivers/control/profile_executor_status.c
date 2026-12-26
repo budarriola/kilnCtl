@@ -29,6 +29,10 @@
 #include "zones_config_accessors.h"
 #include "tc_reading_hold.h"
 
+/* TCNOISE: the zone latch bits live in the noise field (PE_TC_NOISE_MASK, three bits): a fourth zone would need a wider field. */
+_Static_assert(MAX31856_CHANNEL_COUNT <= 3, "the noise field holds three zones");
+_Static_assert(((PE_TC_NOISE_MASK / PE_TC_NOISE_BIT0) & (PE_TC_NOISE_MASK / PE_TC_NOISE_BIT0 + 1u)) == 0u, "the noise bits are one contiguous field");
+
 /* Hand-declared rather than #include "uart_bridge.h" -- same reasoning as
  * relay_cycles.c's/safety_cfg_store.c's identical block: that header pulls
  * in ILI9488.h/screen_idle.h/kiln_io.h for hardware-bridge task
@@ -539,6 +543,7 @@ bool profile_executor_resume(void)
             z->ts_prev_c = NAN;
             z->ts_move_c = z->ts_slope_c = z->ts_dmv_c = 0.0f;
             if (z->ts_state != 3u) z->ts_state = 0u;
+            tcn_off(&z->tcn); /* TCNOISE: the kiln cooled while paused; sampling restarts, a latch is kept */
             on_off_trigger_state_reset(&z->on_off_trigger_state);
             z->on_off_actuated_on = false;
             profile_executor_on_off_seed_hold(&z->on_off_trigger_state, &z->on_off_actuated_held_s,
@@ -674,6 +679,7 @@ void profile_executor_get_status(profile_exec_status_t *out)
         if ((tc_hold_bank_held_mask() & tcm) && s_exec.state == PROFILE_EXEC_RUNNING) out->tc_held_mask = (uint8_t)(out->tc_held_mask | (1u << tzi));
         out->tc_step_c[tzi] = s_exec.zones[tzi].ts_step_c; /* tcstep */
         if (tc_hold_bank_fall_mask() & tcm) out->tc_fall_mask = (uint8_t)(out->tc_fall_mask | (1u << tzi));
+        if (s_exec.zones[tzi].tcn.latched) out->tc_fall_mask = (uint8_t)(out->tc_fall_mask | (PE_TC_NOISE_BIT0 << tzi)); /* TCNOISE: bits 4 to 6 of tc_fall_mask (profile_executor_state.h) */
     }
     /* G12 "no current" notice: the zone bits, plus 0x80 when at least two zones show it and every zone that had a usable CT this run shows it (the contactor or the supply). */
     out->ct_none_mask = (uint8_t)(s_exec.ncn_mask & 0x07u);

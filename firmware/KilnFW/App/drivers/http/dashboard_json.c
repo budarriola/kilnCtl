@@ -404,9 +404,11 @@ size_t append_exec_witness_zones_json(char *json, size_t cap, size_t o, const pr
             o = json_append_clamped(json, cap, o, "],\"tc_drop_s\":[");
             for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) o = json_append_clamped(json, cap, o, "%s%u", zi ? "," : "", (unsigned)st->tc_drop_s[zi]);
             o = json_append_clamped(json, cap, o, "],");
-            if (st->tc_fall_mask != 0u) o = json_append_clamped(json, cap, o, "\"tc_fall\":%u,", (unsigned)st->tc_fall_mask);
+            if ((st->tc_fall_mask & PE_TC_FALL_MASK) != 0u) o = json_append_clamped(json, cap, o, "\"tc_fall\":%u,", (unsigned)(st->tc_fall_mask & PE_TC_FALL_MASK));
         }
         if (st->tc_held_mask != 0u) o = json_append_clamped(json, cap, o, "\"tc_held\":%u,", (unsigned)st->tc_held_mask);
+        /* TCNOISE: zone bits of a thermocouple reading that jumps at its own heater's switching edges this firing (advice only, kept until the next start); emitted only when non-zero (<= 14 B) */
+        if ((st->tc_fall_mask & PE_TC_NOISE_MASK) != 0u) o = json_append_clamped(json, cap, o, "\"tc_noise\":%u,", (unsigned)((st->tc_fall_mask & PE_TC_NOISE_MASK) / PE_TC_NOISE_BIT0));
         {
             bool tcs_any = false;
             for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) tcs_any = tcs_any || st->tc_step_c[zi] != 0;

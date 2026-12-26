@@ -3971,6 +3971,12 @@ function azUnconvNote(zs) { // ATHEADROOM P2: one sentence for one zone, a plura
   return 'The hold power of zones ' + zs.slice(0, -1).join(', ') + ' and ' + zs[zs.length - 1] + ' had not clearly levelled off at the end of the hold, so their values are estimates from the last part of the hold. Their gains can be less accurate.';
 }
 function azUnconvZones(p) { return Object.keys(p.results || {}).filter(function (z) { return (p.results[z].flagNames || []).indexOf('unconverged') >= 0; }).map(function (z) { return Number(z) + 1; }); }
+/* TCNOISE (c): a zone whose thermocouple reading jumped at the switching edges of its own heater during the run carries the result flag tc_disturbed. Flag only: it refuses nothing and changes nothing that is stored. */
+function azTcDistNote(zs) { // zs = 1-based zone numbers
+  if (zs.length === 1) return 'The numbers of zone ' + zs[0] + ' may be wrong because its thermocouple was disturbed: its reading jumped when its heater switched. Check the thermocouple, its tube and wires when the kiln is cold and unplugged.';
+  return 'The numbers of zones ' + zs.slice(0, -1).join(', ') + ' and ' + zs[zs.length - 1] + ' may be wrong because their thermocouples were disturbed: the readings jumped when their heaters switched. Check the thermocouples, their tubes and wires when the kiln is cold and unplugged.';
+}
+function azTcDistZones(p) { return Object.keys(p.results || {}).filter(function (z) { return (p.results[z].flagNames || []).indexOf('tc_disturbed') >= 0; }).map(function (z) { return Number(z) + 1; }); }
 function azSaveNote(p) {
   if (Object.keys(p.results || {}).some(function (z) { return (p.results[z].flagNames || []).indexOf('relay_fallback') >= 0; })) return AZ_FALLBACK_NOTE;
   if (p.flagNames.indexOf('t_test_budget') < 0 || p.tStatedC === null || p.tTestC === null) return AZ_SAVE_ON_REQUEST_NOTE;
@@ -4172,6 +4178,8 @@ function azResultsHtml(p, esc) {
     if (lw.length) h += '<p>Note: zone ' + lw.join(', ') + ' needs the relay test for usable gains (its no-relay gains were refused as too weak); ' + azLoopWeakHint(p) + ' No zone\'s gains are saved; the current gains stay.</p>';
     var uc = azUnconvZones(p);
     if (uc.length) h += '<p>Note: ' + azUnconvNote(uc) + '</p>';
+    var tcd = azTcDistZones(p);
+    if (tcd.length) h += '<p>Note: ' + azTcDistNote(tcd) + '</p>';
     var kc = zs.filter(function (z) { return p.results[z].flagNames.indexOf('kp_clamped') >= 0; }).map(function (z) { return Number(z) + 1; });
     if (kc.length) h += '<p>Note: gains limited for zone ' + kc.join(', ') + ': the measured gain was above the safe limit, so a lower gain is stored. The zone may respond a little more slowly. No action needed.</p>';
     if (lc.length) h += '<p>Note: low confidence for zone ' + lc.join(', ') + ' (the three gain estimates disagree by more than 2x, or the zones heater weights differ by more than 1.3x). The gains are accepted and are the middle estimate, capped at the relay point; check how the firing tracks.</p>';

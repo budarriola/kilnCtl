@@ -9,6 +9,8 @@
 #include "zones_thermo_mask.h"
 #include "persist_scratch.h" /* RAM-02: status structs from PSRAM, internal fallback */
 #include "ui_page_home_internal.h"
+
+/* The TCNOISE line takes turns with the progress block, so it is as high as the block (UI_PAGE_HOME_PROGRESS_WRAP_PX, ui_page_home_internal.h): swapping them never resizes the flex-grow chart. */
 #include "profile_plan_remaining.h"
 #include "autotune_engine.h" /* autotune_engine_allzones_active_unlocked(): Stop stays offered through the relay phase */
 #include "ui_page_home_rail.h"
@@ -498,6 +500,9 @@ void ui_home_refresh_cb(lv_timer_t *timer)
             profile_executor_get_weak_release(&wr);
             fs_text = ui_page_home_finish_short_text(true, true, ui_page_home_release_reason_is_early_end(wr.reason), fs_buf, sizeof(fs_buf)) > 0;
         }
+        /* Every notice but the TCNOISE line uses the standard strip height; the TCNOISE line (below) uses the height of the progress block it alternates with, so the flex-grow chart keeps its size
+         * when the line and the progress block take turns every few seconds (LCD: no scrolling, no resizing chart). */
+        lv_obj_set_height(s_ui_home_lag_notice, UI_PAGE_HOME_STRIP_HEIGHT_PX);
         const ui_home_notice_t pick = ui_page_home_notice_pick(s_ui_home_trip_strip != NULL && !lv_obj_has_flag(s_ui_home_trip_strip, LV_OBJ_FLAG_HIDDEN), standing_diverged, pause_text, fs_text);
         if (pick == UI_HOME_NOTICE_HIDDEN_BY_TRIP) {
             lv_obj_add_flag(s_ui_home_lag_notice, LV_OBJ_FLAG_HIDDEN);
@@ -546,7 +551,28 @@ void ui_home_refresh_cb(lv_timer_t *timer)
         }
 
         if (!ui_page_home_lag_notice_active(true, any_sustained, s_ui_home_lag_notice_ticks)) {
-            lv_obj_add_flag(s_ui_home_lag_notice, LV_OBJ_FLAG_HIDDEN);
+            /* TCNOISE: the lowest-priority text of this strip, advice only: a zone whose thermocouple reading jumps at its own heater's edges this firing.
+             * The remedy ("check the thermocouple ... cold and unplugged") is on the web dashboard; this strip is one line. */
+            const uint8_t tcn_zones = (uint8_t)((st->tc_fall_mask & PE_TC_NOISE_MASK) / PE_TC_NOISE_BIT0);
+            char tcn_buf[96];
+            char tcn_name_store[MAX31856_CHANNEL_COUNT][16];
+            const char *tcn_names[MAX31856_CHANNEL_COUNT];
+            for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
+                tcn_name_store[zi][0] = '\0';
+                tcn_names[zi] = ((tcn_zones & (1u << zi)) && zones_config_get_name(zi, tcn_name_store[zi], sizeof(tcn_name_store[zi])) && tcn_name_store[zi][0]) ? tcn_name_store[zi] : NULL;
+            }
+            const bool tcn_bar_running = (st->state == PROFILE_EXEC_RUNNING || st->state == PROFILE_EXEC_PAUSED || st->state == PROFILE_EXEC_FAULTED || st->state == PROFILE_EXEC_DONE); /* the progress block is shown */
+            static uint16_t s_tcn_tick; /* the notice alternates with the progress block (it is latched for the whole firing) */
+            if (tcn_zones != 0u) {
+                s_tcn_tick++;
+                lv_obj_set_height(s_ui_home_lag_notice, UI_PAGE_HOME_PROGRESS_WRAP_PX); /* same height as the block it swaps with: the chart does not resize */
+            }
+            if (ui_page_home_tc_noise_visible(tcn_bar_running, s_tcn_tick) && ui_page_home_tc_noise_text(tcn_zones, tcn_names, MAX31856_CHANNEL_COUNT, tcn_buf, sizeof(tcn_buf)) > 0) {
+                ui_label_set_text_if_changed_dots(s_ui_home_lag_notice, tcn_buf);
+                lv_obj_remove_flag(s_ui_home_lag_notice, LV_OBJ_FLAG_HIDDEN);
+            } else {
+                lv_obj_add_flag(s_ui_home_lag_notice, LV_OBJ_FLAG_HIDDEN);
+            }
         } else {
             /* Zone names, not just indices -- ui_page_home_lagging_zone_indices()
              * (ui_page_home_graph.c) only hands back the pure index list;
@@ -568,7 +594,7 @@ void ui_home_refresh_cb(lv_timer_t *timer)
                 if (zname) {
                     snprintf(piece, sizeof(piece), "%s%s", zlen ? ", " : "", zname);
                 } else {
-                    snprintf(piece, sizeof(piece), "%sZone %u", zlen ? ", " : "", (unsigned)idx[i]);
+                    snprintf(piece, sizeof(piece), "%sZone %u", zlen ? ", " : "", (unsigned)idx[i] + 1u); /* 1-based like the web page */
                 }
                 size_t piece_len = strlen(piece);
                 if (zlen + piece_len < sizeof(zones_buf)) {

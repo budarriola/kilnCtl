@@ -16,7 +16,7 @@ function assert(c, l) { if (c) console.log('PASS: ' + l); else { failed++; conso
 }
 const m = Z.match(/\/\/ AZ_PURE_BEGIN\r?\n([\s\S]*?)\/\/ AZ_PURE_END/);
 assert(!!m, 'found AZ_PURE block');
-const az = new Function(m[1] + '; return {sor:azSaveOnRequest,SORNOTE:AZ_SAVE_ON_REQUEST_NOTE,FBNOTE:AZ_FALLBACK_NOTE,UCNOTE:azUnconvNote,parse:azParseStatus,text:azTempText,flagLine:azFlagLine,note:azNoteLine,isFlagged:azIsFlagged,accEn:azAcceptEnabled,FLAGGED:AZ_FLAGGED,FLAGTEXT:AZ_FLAG_TEXT,NOTE:AZ_NOTE_TEXT,flagged:azFlaggedNames,body:azStartBody,err:azErrorText,html:azResultsHtml,line:azStatusLine,acc:azAcceptedText,nextMsg:azNextAcceptedMsg,shown:azShownStatus,relayWarn:azRelayStopWarn,startWarn:azStartWarning,nar:azNotAcceptableReason,stated:azStatedLine,setWarn:function (v) { azStartWarn = v; },endReason:azEndReason,hint:azDefaultHint,candle:azCandleHints,limit:azLimitShown,cones:azConeOptions};')();
+const az = new Function(m[1] + '; return {sor:azSaveOnRequest,SORNOTE:AZ_SAVE_ON_REQUEST_NOTE,FBNOTE:AZ_FALLBACK_NOTE,UCNOTE:azUnconvNote,TCDNOTE:azTcDistNote,parse:azParseStatus,text:azTempText,flagLine:azFlagLine,note:azNoteLine,isFlagged:azIsFlagged,accEn:azAcceptEnabled,FLAGGED:AZ_FLAGGED,FLAGTEXT:AZ_FLAG_TEXT,NOTE:AZ_NOTE_TEXT,flagged:azFlaggedNames,body:azStartBody,err:azErrorText,html:azResultsHtml,line:azStatusLine,acc:azAcceptedText,nextMsg:azNextAcceptedMsg,shown:azShownStatus,relayWarn:azRelayStopWarn,startWarn:azStartWarning,nar:azNotAcceptableReason,stated:azStatedLine,setWarn:function (v) { azStartWarn = v; },endReason:azEndReason,hint:azDefaultHint,candle:azCandleHints,limit:azLimitShown,cones:azConeOptions};')();
 const esc = function (s) { return s; };
 const st = { state: 'done', method: 'allzones', az_phase: 7, az_phase_name: 'DWELL', az_flags: 0, az_flag_names: [], est_remaining_s: 600,
   trace_period_s: 40, az_dwell_s: 900, temp_unit: 'F', t_test_c: 100, az_tuned_zones: [0, 2], az_k_i: [1.5, null], az_w_i: [0.5, 0.25], az_kprime_dwell: [null, 2] };
@@ -456,5 +456,21 @@ assert(/azStartWarn = azStartWarning\(t\); window\.kcRunStarted\(azStartWarn/.te
   try { out = az.flagLine(unk) + az.note(unk) + az.html(unk, ident); } catch (e) { threw = true; }
   assert(!threw && out.indexOf('some_future_flag_z') >= 0 && out.indexOf(UC) >= 0 && az.sor(unk), 'P2: an unknown flag next to unconverged from newer firmware does not break the page and does not hide the sentence');
   assert(/function azUnconvNote\(/.test(Z) && /function rcUnconvNote\(/.test(fs.readFileSync(resolveDriverFile(dir, 'main_page.html'), 'utf8')), 'P2: the zones page and the dashboard both carry the sentence');
+}
+{ // TCNOISE (c): a zone with the result flag tc_disturbed: the plain sentence under the table; flag only, nothing is refused and the accept state is unchanged
+  const TD = 'The numbers of zone 2 may be wrong because its thermocouple was disturbed: its reading jumped when its heater switched. Check the thermocouple, its tube and wires when the kiln is cold and unplugged.';
+  const ident = function (s) { return s; };
+  const res = function (flags2) { return [0, 1, 2].map(function (z) { return { zone: z, kind: 'full', kp: 0.01 + z / 1000, ti_s: 3000, flag_names: z === 1 ? flags2 : ['two_point'] }; }); };
+  const mk = function (r) { return az.parse(Object.assign({}, st, { az_flags: 0, az_save_on_request: false, az_flag_names: ['dwell_done', 'relay_done'], az_result: r })); };
+  assert(az.TCDNOTE([2]) === TD && az.TCDNOTE([1, 3]) === 'The numbers of zones 1 and 3 may be wrong because their thermocouples were disturbed: the readings jumped when their heaters switched. Check the thermocouples, their tubes and wires when the kiln is cold and unplugged.', 'TCNOISE: the page sentence is the agreed wording, singular and plural');
+  const flagged = mk(res(['two_point', 'tc_disturbed']));
+  const clean = mk(res(['two_point']));
+  assert(az.html(flagged, ident).indexOf('Note: ' + TD) >= 0, 'TCNOISE: the zones page names the disturbed zone under the result table');
+  assert(az.html(clean, ident).indexOf('thermocouple was disturbed') < 0, 'TCNOISE: no sentence when no zone carries the flag');
+  assert(az.accEn(flagged, false, false) === az.accEn(clean, false, false) && az.flagLine(flagged) === az.flagLine(clean) && az.isFlagged(flagged) === az.isFlagged(clean), 'TCNOISE: flag only: the accept button, the run flag line and the flagged state are exactly those of the same result without it');
+  assert(az.html(flagged, ident).indexOf('tc_disturbed') >= 0, 'TCNOISE: the flag name is listed in the zone flag column');
+  const multi = mk([0, 1, 2].map(function (z) { return { zone: z, kind: 'full', kp: 0.01, ti_s: 3000, flag_names: z === 1 ? ['two_point'] : ['two_point', 'tc_disturbed'] }; }));
+  assert(az.html(multi, ident).indexOf('The numbers of zones 1 and 3 may be wrong') >= 0, 'TCNOISE: two zones: one plural sentence');
+  assert(/function azTcDistNote\(/.test(Z) && /function rcTcDistNote\(/.test(fs.readFileSync(resolveDriverFile(dir, 'main_page.html'), 'utf8')), 'TCNOISE: the zones page and the dashboard both carry the sentence');
 }
 process.exit(failed ? 1 : 0);

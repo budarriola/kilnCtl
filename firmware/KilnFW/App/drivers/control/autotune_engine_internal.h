@@ -85,6 +85,7 @@
 #include "kiln_cfg_swap.h"
 #include "heater_output.h"
 #include "tc_lag_comp.h" /* A5: tc_lag_comp_state_t in the relay workspace */
+#include "tc_noise_detect.h" /* TCNOISE: the relay phase's own detector instances (advice only) */
 #include "kiln_io_owner.h"
 #include "ota_state.h" /* ota_http_heat_blocked_by_update() -- heat_interlock.h's own doc comment */
 #include "profile_executor.h"
@@ -1339,6 +1340,8 @@ typedef struct az_ws {
     uint8_t  win_h[AZ_WIN_N], cw_h[AZ_WIN_N], kw_h[AZ_WIN_N]; /* tcdrop H1: per slot, the zones whose sample in that slot is a held value (the slot is kept: the ring spacing stays 10 s) */
     uint8_t  tan_h[AZ_TAN_N];      /* the same for the cold-start tangent store */
     uint8_t  kp_held_zones, tan_held_zones; /* zones whose k' / tangent L was withheld because of held slots (-> result flag TC_DROPOUT) */
+    float    tcn_rise[AAZ_MAX_ZONES]; /* TCNOISE: per slot, the executor's measured healthy rise (C/s), seeded into the relay phase's detector */
+    uint8_t  tcn_mask;             /* TCNOISE: ZONE-index bits whose thermocouple reading jumped at the zone's own heater edges during the run (the executor's latch seen in the snapshots, or the relay phase's own): the per-zone result flag TC_DISTURBED */
     uint16_t win_n, win_pos;
     bool     win_frozen;
     /* checkpoint hold */
@@ -1426,6 +1429,7 @@ typedef struct az_ws {
     bool     rl_k4, rl_fin, rl_fin_ok;     /* the AUTOTUNE K4 claim is held (taken before the stop); a helper asked az_relay_tick to end the run (az_finish once) */
     char     rl_scratch[8];
     tc_lag_comp_state_t rl_tcl[AAZ_MAX_ZONES]; /* A5: per-slot sheath-lag state, so the relay passes the lead to the guards the same way the executor does (the workspace is zeroed at launch) */
+    tcn_t    rl_tcn[AAZ_MAX_ZONES]; /* TCNOISE: per slot, the reading-follows-own-heater detector fed in the relay phase (the executor's instance covers every earlier phase); advice only */
     float    rl_lead_c[AAZ_MAX_ZONES];     /* A5: that state's applied correction (T_est - T_meas), 0 when the zone has no tube */
     float    rl_raw_c[AAZ_MAX_ZONES];      /* the raw (uncalibrated) combined reading per slot: what the guards see */
     bool     rl_peer_ok[AAZ_MAX_ZONES];
@@ -1592,6 +1596,8 @@ void az_relay_release(az_ws_t *w);
 void az_relay_verify_begin(az_ws_t *w, uint8_t k);
 extern float az_rl_vf_last_slope_c_min;
 extern int az_rl_vf_last_slot;
+extern float az_rl_tcn_max_ratio; /* TCNOISE host seam: the largest |edge step| / limit of any evaluated own edge in the relay phase since the harness cleared it (healthy margin: under 1) */
+extern uint8_t az_rl_tcn_max_inside; /* TCNOISE: the largest count of qualifying own-edge reading jumps inside one window the relay phase's detector reached on any zone since the host harness cleared it (the false-alarm runs print it) */
 #endif
 /* E3p (same file): the per-zone result from the dwell and the relay store, into w->rs. Called once by the exit funnel before the workspace is freed.
  * az_res_refusal: the refusal mask for an exit (0 = none); az_res_gains_ok: the over-fire bounds on one zone's gains (bounds on kp x span, Ti and L). */

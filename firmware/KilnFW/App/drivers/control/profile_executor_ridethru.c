@@ -67,6 +67,7 @@ void ridethru_zone_reset(zone_runtime_t *z)
     z->ts_slope_c = z->ts_base_c = z->ts_d1_c = z->ts_move_c = z->ts_dmv_c = 0.0f;
     z->ts_step_c = 0;
     z->ts_state = z->ts_k = 0;
+    tcn_clear(&z->tcn); /* TCNOISE: the warning is per firing; a zone this run does not use is cleared too (the zones are memset at the start) */
 }
 
 /* HEATING zones with a working TC (control mode not OFF, drives the run, not monitor-only, not in ride-through): the possible neighbours,
@@ -423,6 +424,62 @@ RT_NOINLINE void tcstep_tick(uint8_t zi, const float *raw_c, const bool *sensor_
         z->ts_slope_c = 0.0f; /* the sample pair across the return says nothing about the trend */
         z->ts_move_c = fabsf(d) <= TS_KEEP_C ? 0.0f : z->ts_dmv_c; /* L1: a timeout with the reading still offset keeps the real last move, so the smooth-before check is not bypassed */
     }
+}
+
+/* TCNOISE (docs/sim/TCNOISE_STUDY.md, rule in tc_noise_detect.h): advice only. Called once per executor tick after this tick's relays were applied, so
+ * z->relay_commanded_on is the command of THIS tick; the detector finds the zone's own edge from it (and the other zones' edges for the peer veto). It runs in every
+ * RUNNING state of the executor, an autotune run included (its relay phase, driven by the engine, has its own instance in autotune_engine_allzones_relay.c); it counts a
+ * zone only while the zone is active, not faulted and not in ride-through, with a valid, not held reading. Nothing here reads or writes anything the control, the guards or
+ * the run state use: the only output is z->tcn.latched. Executor task, lock held. Scalar locals only (the executor's checked stack path). */
+RT_NOINLINE void tcnoise_tick_all(const float *raw_c, const bool *ok, float dt_s)
+{
+    int8_t edge[MAX31856_CHANNEL_COUNT];
+    bool counted[MAX31856_CHANNEL_COUNT];
+    for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
+        zone_runtime_t *z = &s_exec.zones[zi];
+        counted[zi] = s_exec.state == PROFILE_EXEC_RUNNING && z->active && !z->faulted;
+        if (!counted[zi]) {
+            tcn_off(&z->tcn);
+            edge[zi] = 0;
+            continue;
+        }
+        edge[zi] = tcn_edge(&z->tcn, z->relay_commanded_on);
+    }
+    for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
+        if (!counted[zi]) continue;
+        zone_runtime_t *z = &s_exec.zones[zi];
+        const bool was = z->tcn.latched;
+        float rate_cap_c_per_s = 0.0f;
+        {
+            float ceiling_c_per_hr = 0.0f;
+            if (zones_config_get_max_ramp(zi, &ceiling_c_per_hr) && isfinite(ceiling_c_per_hr) && ceiling_c_per_hr > 0.0f) rate_cap_c_per_s = ceiling_c_per_hr / 3600.0f;
+        }
+        const bool reading_ok = ok[zi] && isfinite(raw_c[zi]) && !z->rt_active && !z->tc_held;
+        (void)tcn_tick(&z->tcn, raw_c[zi], reading_ok, edge[zi], tcn_peer_edge(edge, MAX31856_CHANNEL_COUNT, zi), dt_s, rate_cap_c_per_s);
+        if (z->tcn.latched && !was) {
+            ESP_LOGW(PE_TAG, "zone %u thermocouple reading jumps when the zone's own heater switches; check the thermocouple, its tube and wires when the kiln is cold and unplugged, the firing continues", (unsigned)zi + 1u);
+        }
+    }
+}
+
+/* The autotune engine's relay phase has its own detector instance (the engine drives the relays then); when it latches it tells the executor so the run card and the LCD show it live too.
+ * Takes the executor lock; the engine calls it outside its own lock. */
+void profile_executor_tcnoise_mark(uint8_t zi)
+{
+    if (zi >= MAX31856_CHANNEL_COUNT || s_exec.lock == NULL) return;
+    xSemaphoreTake(s_exec.lock, portMAX_DELAY);
+    if (!s_exec.zones[zi].tcn.latched) {
+        s_exec.zones[zi].tcn.latched = true;
+        ESP_LOGW(PE_TAG, "zone %u thermocouple reading jumps when the zone's own heater switches (autotune relay test); check the thermocouple, its tube and wires when the kiln is cold and unplugged", (unsigned)zi + 1u);
+    }
+    xSemaphoreGive(s_exec.lock);
+}
+
+uint8_t tcnoise_latched_mask(void)
+{
+    uint8_t m = 0u;
+    for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) if (s_exec.zones[zi].tcn.latched) m = (uint8_t)(m | (1u << zi));
+    return m;
 }
 
 void ridethru_recovery_tick(const bool *sensor_ok, float dt_s)
