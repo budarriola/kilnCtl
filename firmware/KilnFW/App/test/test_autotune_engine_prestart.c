@@ -13166,6 +13166,8 @@ static void test_e3o_review_cases(void)
     TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_ABORTED && s_at.az_res[0].kind == AUTOTUNE_AZ_RES_REFUSED && (s_at.az_res[0].flags & AUTOTUNE_AZ_RF_REF_ABORTED) != 0u &&
                    (s_at.az_res[0].flags & AUTOTUNE_AZ_RF_OP_STOP) == 0u,
                "the lock cleared with no operator request (a fault halt): REFUSED, not a Quick operator-Stop result");
+    TEST_CHECK(strstr(s_at.abort_reason, "did not respond for 120 s") != NULL && strstr(s_at.abort_reason, "operator") == NULL,
+               "L1: ... and it is reported as the backstop (the engine did not respond for 120 s), not as an operator Stop");
     o_cleanup();
     TEST_CHECK(o_to_relay(u3), "to the relay");
     o_tick();
@@ -13447,6 +13449,19 @@ static void test_e3p_refusals_and_bounds(void)
         (void)autotune_az_task_tick();
         TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_ABORTED && strstr(s_at.abort_reason, "operator") != NULL && strstr(s_at.abort_reason, "without the engine") == NULL,
                    "LOW-3: a Stop that landed after the tick's read is named as the operator Stop");
+        TEST_CHECK(s_at.az_res[0].kind == AUTOTUNE_AZ_RES_NONE && (s_at.az_res[0].flags & AUTOTUNE_AZ_RF_REF_ABORTED) == 0u,
+                   "LOW-3: ... and it is an operator Stop, not a refusal (no REF_ABORTED)");
+        s_stub_at_snap_ok = true;
+        /* LOW-3 (stub mode 2): a FAULT abort lands during the snapshot read: named as that abort and REFUSED (REF_ABORTED), never taken for an operator Stop */
+        k_start();
+        TEST_CHECK(k_run_all(0.0f, err, sizeof(err)), "start");
+        k_feed(0, false, 30.0f, 0.5f, 0.5f);
+        s_stub_at_snap_ok = false;
+        s_stub_snap_abort = 2;
+        (void)autotune_az_task_tick();
+        TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_ABORTED && strstr(s_at.abort_reason, "without the engine") == NULL && s_at.az_res[0].kind == AUTOTUNE_AZ_RES_REFUSED &&
+                       (s_at.az_res[0].flags & AUTOTUNE_AZ_RF_REF_ABORTED) != 0u,
+                   "LOW-3: a fault abort during the snapshot read is a refusal (REF_ABORTED), not an operator Stop");
         s_stub_at_snap_ok = true;
         k_start();
         TEST_CHECK(k_run_all(0.0f, err, sizeof(err)), "start");

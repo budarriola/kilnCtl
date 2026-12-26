@@ -55,6 +55,7 @@ void profile_executor_at_board_lock_set(bool on)
     if (s_exec.lock == NULL) return;
     xSemaphoreTake(s_exec.lock, portMAX_DELAY);
     s_exec.at_board_lock = on;
+    if (!on) s_exec.at_stop_off = false; /* M1: the Stop's OFF retry ends with the lock (a later run's relays are never touched by it) */
     xSemaphoreGive(s_exec.lock);
 }
 
@@ -218,16 +219,28 @@ void profile_executor_at_engine_heartbeat(void)
 
 /* Every relay RELAY_OWNER_AUTOTUNE holds goes OFF (3 tries); a failed OFF is left on the pending-OFF list and latches the zones on it blocked. Claims, K4 and
  * every other owner's relays (manual, aux, profile) are untouched. No lock held. Returns the mask. */
-static uint8_t at_owned_relays_off(void)
+static uint8_t at_owned_mask(void)
 {
     uint8_t m = 0u;
     for (uint8_t b = 0; b < 8u; b++) {
         if (relay_authority_get_owner((uint8_t)(b + 1u)) == RELAY_OWNER_AUTOTUNE) m = (uint8_t)(m | (1u << b));
     }
+    return m;
+}
+
+static uint8_t at_owned_relays_off(void)
+{
+    uint8_t m = at_owned_mask();
     if (m != 0u) {
         esp_err_t off_err = ESP_FAIL;
-        for (uint8_t t = 0; t < 3u && off_err != ESP_OK; t++) off_err = kiln_io_owner_command_set_relay_mask_authorized(m, 0u);
-        if (off_err != ESP_OK) {
+        /* L2: the mask is rebuilt from the current owners on every try (and again below), so a relay that got a new owner meanwhile is not switched off */
+        for (uint8_t t = 0; t < 3u && off_err != ESP_OK; t++) {
+            m = at_owned_mask();
+            if (m == 0u) { off_err = ESP_OK; break; }
+            off_err = kiln_io_owner_command_set_relay_mask_authorized(m, 0u);
+        }
+        if (off_err != ESP_OK) m = at_owned_mask(); /* L2: only what the engine still owns goes on the pending list and blocks its zones */
+        if (off_err != ESP_OK && m != 0u) {
             /* Fail-safe (same pattern as the zone force-off paths): the mask goes on the pending-OFF list so zone_off_pending_retry() re-drives the OFF
              * every tick in any state. */
             ESP_LOGE(PE_TAG, "autotune relay OFF (mask 0x%02X) failed: %s -- retrying every tick", (unsigned)m, esp_err_to_name(off_err));

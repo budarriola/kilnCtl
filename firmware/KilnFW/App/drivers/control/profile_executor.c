@@ -1369,6 +1369,7 @@ void executor_task_entry(void *arg)
             /* MED-1: a board lock cleared with no operator request is read by the engine as a fault, not an operator Stop (az_relay_tick), so no
              * call into the engine is made here: s_at.lock must never be waited on with s_exec.lock held (a wedged engine is exactly this case). */
             s_exec.at_board_lock = false;
+            s_exec.at_stop_off = false; /* M1 */
             s_exec.at_hb_tick = 0;
             xSemaphoreGive(s_exec.lock);
             ESP_LOGE(PE_TAG, "autotune relay phase: no engine heartbeat for %u ms -- forcing its relays off and releasing its claims",

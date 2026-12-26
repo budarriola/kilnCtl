@@ -327,9 +327,11 @@ static uint8_t g_last_relay_write_value = 0;
 static struct { uint8_t mask; uint8_t value; } g_aux_write_log[64];
 static int g_aux_write_log_n = 0;
 static bool g_relay_write_fail = false;
+static void (*g_relay_write_hook)(int call_no) = NULL; /* L2: runs inside every relay write (after the count), e.g. to move an owner between two tries */
 esp_err_t kiln_io_owner_command_set_relay_mask_authorized(uint8_t mask, uint8_t value)
 {
     g_relay_write_calls++;
+    if (g_relay_write_hook) g_relay_write_hook(g_relay_write_calls);
     g_last_relay_write_mask = mask;
     g_last_relay_write_value = value;
     if (g_aux_write_log_n < (int)(sizeof(g_aux_write_log) / sizeof(g_aux_write_log[0]))) {
@@ -25601,7 +25603,15 @@ static void test_e3o_halt_and_heartbeat(void)
     g_stub_relay_owner[4] = RELAY_OWNER_PROFILE;
     g_relay_write_calls = 0;
     g_relay_release_calls = 0;
+    profile_executor_at_set_relay_zones(0x03, 1105.0f); /* the engine's relay-phase zones, reported to the Pico */
     profile_executor_halt(); /* the LCD Stop, the web Stop and the PC Stop all end here */
+    {
+        profile_exec_status_t *st = (profile_exec_status_t *)calloc(1, sizeof(*st));
+        profile_executor_get_status(st);
+        TEST_CHECK(st->state == PROFILE_EXEC_IDLE && st->zones[0].active && st->zones[1].active && !st->zones[2].active && fabsf(st->zones[0].own_setpoint_c - 1105.0f) < 0.01f,
+                   "HIGH-1: after the Stop the status still reports the engine's zones ACTIVE at T_test (the relay-phase mask is kept until the engine ends)");
+        free(st);
+    }
     TEST_CHECK(g_autotune_abort_op_saw_lock, "the operator Stop is requested while the board lock is still set");
     TEST_CHECK(profile_executor_at_board_lock() && g_autotune_abort_op_calls == 1 && g_autotune_abort_calls == 0 && strstr(g_last_autotune_abort_reason, "stopped by the operator") != NULL,
                "HIGH-1 Stop in the relay phase: the engine is asked to abort and the board lock STAYS set (only the engine's exit or the 120 s backstop clears it)");
@@ -25615,7 +25625,9 @@ static void test_e3o_halt_and_heartbeat(void)
         TEST_CHECK(!profile_executor_run(1, serr, sizeof(serr)) && strstr(serr, "autotune run owns the kiln") != NULL, "a new start is refused while the engine has not ended");
         profile_executor_at_board_lock_set(false); /* what az_finish does */
         g_stub_allzones_active = false;
-        TEST_CHECK(!profile_executor_at_board_lock(), "the engine's exit cleared the lock");
+        e3h_tick_start(); /* asserts that the autotune run starts */
+        TEST_CHECK(s_exec.state == PROFILE_EXEC_RUNNING && profile_executor_at_board_lock(), "a new start is accepted once the engine's exit cleared the lock");
+        profile_executor_halt(); /* no engine run active: the lock clears at once */
         g_stub_allzones_active = true;
     }
     /* a Stop with the engine's relay-phase mask kept: the status still reports the engine's zones until the engine clears them */
@@ -25641,6 +25653,7 @@ static void test_e3o_halt_and_heartbeat(void)
         monitor_only_one_tick(1, 25.0f);
         TEST_CHECK(!profile_executor_at_board_lock() && g_relay_release_calls >= 1 && g_last_release_mask == 0x03 && g_last_relay_write_mask == 0x03 && g_last_relay_write_value == 0,
                    "wedged engine: the 120 s backstop still runs after the Stop and releases the claims (the cleared lock of the old Stop would have disabled it)");
+        TEST_CHECK(!s_exec.at_stop_off, "M1: the backstop clears the Stop's OFF-retry flag with the lock");
         g_test_stub_tick = 0;
     }
     g_stub_relay_owner[1] = g_stub_relay_owner[2] = g_stub_relay_owner[3] = RELAY_OWNER_NONE;
@@ -25741,6 +25754,153 @@ static void test_e3o_halt_and_heartbeat(void)
     s_exec.zone_off_pending_mask = 0;
     g_stub_relay_owner[1] = g_stub_relay_owner[2] = RELAY_OWNER_NONE;
     profile_executor_halt();
+    g_test_stub_tick = 0;
+}
+
+static int g_l2_move_at_call = 1;
+static void l2_move_owner_on_write(int call_no)
+{
+    if (call_no == g_l2_move_at_call) g_stub_relay_owner[2] = RELAY_OWNER_MANUAL; /* relay 2 gets a new owner when this write is made (the write itself still sees it as the engine's) */
+}
+
+/* Stop-package review round 2: M1 (the Stop's failed OFF is retried), L2 (the OFF mask follows the owners), L3 (a dismissed old run does not abort a new all-zones start). */
+static void test_stop_review2_fixes(void)
+{
+    TEST_SECTION("Stop review 2: M1 failed relay-phase OFF retried every tick, L2 mask rebuilt per try, L3 old-run dismiss spares a new engine run");
+    const bool az0 = g_stub_allzones_active;
+    g_stub_relay_mask[0] = 0x01u;
+    g_stub_relay_mask[1] = 0x02u;
+    g_test_stub_tick = 100000u;
+    g_stub_allzones_active = true;
+
+    /* M1: a Stop in the relay phase whose OFF write fails: the bits stay pending and are re-written on every tick until a write lands */
+    e3h_tick_start();
+    TEST_CHECK(profile_executor_at_stop_for_handover() && profile_executor_at_board_lock(), "M1: in the hand-over gap");
+    g_stub_relay_owner[1] = g_stub_relay_owner[2] = RELAY_OWNER_AUTOTUNE;
+    s_exec.zone_off_pending_mask = 0;
+    s_test_zone_latch[0] = s_test_zone_latch[1] = s_test_zone_latch[2] = false;
+    g_relay_write_fail = true;
+    g_relay_write_calls = 0;
+    profile_executor_halt();
+    TEST_CHECK(g_relay_write_calls == 3 && s_exec.zone_off_pending_mask == 0x03 && s_exec.at_stop_off && profile_executor_at_board_lock(),
+               "M1: the Stop's OFF failed 3 times: both bits pending, the retry flag set, the lock kept");
+    TEST_CHECK(s_test_zone_latch[0] && s_test_zone_latch[1], "M1: the zones on the failed mask are latched blocked");
+    g_relay_write_calls = 0;
+    monitor_only_one_tick(0, 25.0f);
+    TEST_CHECK(g_relay_write_calls >= 1 && g_last_relay_write_mask == 0x03 && g_last_relay_write_value == 0 && s_exec.zone_off_pending_mask == 0x03,
+               "M1: the next tick writes OFF again (the owner is still AUTOTUNE) and keeps the bits while the write fails");
+    g_relay_write_calls = 0;
+    monitor_only_one_tick(1, 25.0f);
+    TEST_CHECK(g_relay_write_calls >= 1 && s_exec.zone_off_pending_mask == 0x03, "M1: and again on the tick after");
+    g_relay_write_fail = false;
+    g_relay_write_calls = 0;
+    monitor_only_one_tick(2, 25.0f);
+    TEST_CHECK(g_relay_write_calls >= 1 && g_last_relay_write_mask == 0x03 && s_exec.zone_off_pending_mask == 0, "M1: the write lands: the bits are cleared");
+    g_relay_write_calls = 0;
+    monitor_only_one_tick(3, 25.0f);
+    TEST_CHECK(g_relay_write_calls == 0, "M1: nothing is written once the OFF landed");
+
+    /* M1: the flag ends with the lock: the engine's exit (az_finish) then a pending bit on a relay a LATER run owns is forgotten, never written */
+    profile_executor_at_board_lock_set(false);
+    s_test_zone_latch[0] = s_test_zone_latch[1] = false;
+    s_exec.zone_off_pending_mask = 0x03;
+    TEST_CHECK(!s_exec.at_stop_off, "M1: board_lock_set(false) clears the retry flag");
+    g_relay_write_calls = 0;
+    monitor_only_one_tick(4, 25.0f);
+    TEST_CHECK(g_relay_write_calls == 0 && s_exec.zone_off_pending_mask == 0, "M1: with the flag cleared the old pending bits of an AUTOTUNE-owned relay are forgotten, not written");
+    /* a new run clears a stale flag: its relays are never switched off by the old Stop */
+    s_exec.at_stop_off = true;
+    g_stub_allzones_active = false;
+    profile_executor_at_board_lock_set(false);
+    {
+        /* e3h_tick_start() without its setup: the setup halts (which resets the flag), so the stale flag is set right before the start itself */
+        profile_t p;
+        profile_exec_at_cfg_t cfg;
+        memset(&p, 0, sizeof(p));
+        p.zone_mask = 0x03;
+        p.segment_count = 2;
+        p.segments[0] = zone_ramp_seg(200.0f, 100.0f, 0);
+        p.segments[1] = zone_ramp_seg(600.0f, 100.0f, 10);
+        monitor_only_tick_setup(false);
+        e3g_cfg(&cfg);
+        cfg.zone[1] = cfg.zone[0];
+        char serr[160] = {0};
+        s_exec.at_stop_off = true; /* a stale flag as if nothing had cleared it */
+        TEST_CHECK(profile_executor_run_autotune(&p, &cfg, serr, sizeof(serr)), serr[0] ? serr : "M1: the new autotune run starts");
+    }
+    TEST_CHECK(!s_exec.at_stop_off && s_exec.state == PROFILE_EXEC_RUNNING, "M1: a new run start clears a stale retry flag");
+    g_stub_relay_owner[1] = g_stub_relay_owner[2] = RELAY_OWNER_AUTOTUNE; /* the new run's relays */
+    s_exec.zone_off_pending_mask = 0x03;
+    g_relay_write_calls = 0;
+    zone_off_pending_retry();
+    TEST_CHECK(g_relay_write_calls == 0 && s_exec.zone_off_pending_mask == 0, "M1: a new run after a Stop is not touched by the old pending OFF");
+    profile_executor_halt();
+    g_stub_relay_owner[1] = g_stub_relay_owner[2] = RELAY_OWNER_NONE;
+    s_exec.zone_off_pending_mask = 0;
+    g_stub_allzones_active = true;
+
+    /* L2: relay 2 changes owner after the first try: the next tries (and the pending/block step) use the current owners */
+    e3h_tick_start();
+    TEST_CHECK(profile_executor_at_stop_for_handover(), "L2: in the gap");
+    g_stub_relay_owner[1] = g_stub_relay_owner[2] = RELAY_OWNER_AUTOTUNE;
+    s_exec.zone_off_pending_mask = 0;
+    s_test_zone_latch[0] = s_test_zone_latch[1] = s_test_zone_latch[2] = false;
+    g_aux_write_log_n = 0;
+    g_relay_write_calls = 0;
+    g_relay_write_fail = true;
+    g_l2_move_at_call = 1;
+    g_relay_write_hook = l2_move_owner_on_write;
+    profile_executor_halt();
+    g_relay_write_hook = NULL;
+    g_relay_write_fail = false;
+    TEST_CHECK(g_relay_write_calls == 3 && g_aux_write_log_n == 3 && g_aux_write_log[0].mask == 0x03 && g_aux_write_log[1].mask == 0x01 && g_aux_write_log[2].mask == 0x01,
+               "L2: the first try writes 0x03, the next two only relay 1 (the mask follows the owners)");
+    TEST_CHECK(s_exec.zone_off_pending_mask == 0x01 && s_test_zone_latch[0] && !s_test_zone_latch[1],
+               "L2: only the relay the engine still owns is pending and blocks its zone; the relay that got a new owner is neither");
+    g_stub_relay_owner[1] = g_stub_relay_owner[2] = RELAY_OWNER_NONE;
+    s_exec.zone_off_pending_mask = 0;
+    s_test_zone_latch[0] = s_test_zone_latch[1] = false;
+    profile_executor_at_board_lock_set(false);
+    profile_executor_halt();
+    /* L2: the owner changes only after the LAST try: the pending list and the zone block are built from the owners at that moment, not from the mask of the tries */
+    e3h_tick_start();
+    TEST_CHECK(profile_executor_at_stop_for_handover(), "L2: in the gap (late owner change)");
+    g_stub_relay_owner[1] = g_stub_relay_owner[2] = RELAY_OWNER_AUTOTUNE;
+    s_exec.zone_off_pending_mask = 0;
+    s_test_zone_latch[0] = s_test_zone_latch[1] = s_test_zone_latch[2] = false;
+    g_relay_write_calls = 0;
+    g_relay_write_fail = true;
+    g_l2_move_at_call = 3;
+    g_relay_write_hook = l2_move_owner_on_write;
+    profile_executor_halt();
+    g_relay_write_hook = NULL;
+    g_relay_write_fail = false;
+    TEST_CHECK(g_relay_write_calls == 3 && s_exec.zone_off_pending_mask == 0x01 && s_test_zone_latch[0] && !s_test_zone_latch[1],
+               "L2: an owner change after the last try is honoured before the pending/block step (only relay 1 pending, only its zone blocked)");
+    g_stub_relay_owner[1] = g_stub_relay_owner[2] = RELAY_OWNER_NONE;
+    s_exec.zone_off_pending_mask = 0;
+    s_test_zone_latch[0] = s_test_zone_latch[1] = false;
+    profile_executor_at_board_lock_set(false);
+    profile_executor_halt();
+
+    /* L3: an old DONE run dismissed while an all-zones start sits between az_claim and the executor start does not abort the new engine run */
+    profile_executor_at_board_lock_set(false);
+    s_exec.at_run = false;
+    s_exec.state = PROFILE_EXEC_DONE;
+    g_stub_allzones_active = true;
+    g_autotune_abort_calls = g_autotune_abort_op_calls = 0;
+    profile_executor_halt();
+    TEST_CHECK(g_autotune_abort_calls == 0 && g_autotune_abort_op_calls == 0 && s_exec.state == PROFILE_EXEC_IDLE,
+               "L3: dismissing an old DONE run (no autotune executor run) does not ask the engine to abort the new start");
+    s_exec.state = PROFILE_EXEC_FAULTED;
+    profile_executor_halt();
+    TEST_CHECK(g_autotune_abort_calls == 0 && g_autotune_abort_op_calls == 0, "L3: nor does dismissing an old FAULTED run");
+    s_exec.state = PROFILE_EXEC_IDLE;
+    s_exec.at_run = false;
+    profile_executor_halt();
+    TEST_CHECK(g_autotune_abort_op_calls == 1, "L3: a Stop in the claim window (executor IDLE, engine active) still reaches the engine");
+    g_stub_allzones_active = az0;
+    g_stub_relay_mask[0] = g_stub_relay_mask[1] = 0;
     g_test_stub_tick = 0;
 }
 
@@ -26446,6 +26606,7 @@ static void run_test_e3g(void)
     test_e3h_handover_keeps_per_zone_latches();
     test_e3o_load_cap_commanded_vs_delivered();
     test_e3o_halt_and_heartbeat();
+    test_stop_review2_fixes();
     test_e3g_no_record_no_adaptive();
     test_e3g_fuzzy_frozen();
     test_e3g_no_trace_no_breadcrumb();

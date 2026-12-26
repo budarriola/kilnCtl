@@ -65,6 +65,11 @@ bool profile_executor_run(uint8_t id, char *err, size_t cap)
     return f_run_result;
 }
 void profile_executor_halt(void) { f_halt_calls++; }
+static bool f_faulted, f_az_active;
+static int f_op_abort_calls;
+bool profile_executor_state_is_faulted(void) { return f_faulted; }
+bool autotune_engine_allzones_active(void) { return f_az_active; }
+void autotune_engine_abort_operator(const char *reason) { (void)reason; f_op_abort_calls++; }
 bool profile_executor_pause(void) { f_pause_calls++; return f_pause_result; }
 bool profile_executor_resume(void) { f_resume_calls++; return f_resume_result; }
 static char f_resume_why[256];
@@ -328,6 +333,7 @@ static void test_start_body(void)
     TEST_CHECK(post_ok(profile_exec_start_post_handler, "id=255") == 200 && f_run_id == 255, "id 255 accepted");
 }
 
+static const char *f_query; /* defined with its initializer further down */
 static void test_stop_pause_resume(void)
 {
     TEST_SECTION("stop / pause / resume / ack");
@@ -355,6 +361,33 @@ static void test_stop_pause_resume(void)
     f_facts.recovery_mode = true;
     f_danger = true;
     TEST_CHECK(post_ok(profile_exec_stop_post_handler, "") == 200 && f_halt_calls == 2, "stop is never gated");
+}
+
+/* L4: a FAULTED executor with the all-zones engine active: a bare Stop ends the engine only and keeps the fault; ack=1 is the explicit clear. */
+static void test_stop_keeps_fault_with_live_engine(void)
+{
+    reset();
+    f_op_abort_calls = 0;
+    f_faulted = true;
+    f_az_active = true;
+    f_query = "";
+    TEST_CHECK(post_ok(profile_exec_stop_post_handler, "") == 200 && f_halt_calls == 0 && f_op_abort_calls == 1,
+               "L4: faulted executor + live engine, bare Stop: the engine is asked, the executor is NOT halted (the fault and its reason stay)");
+    f_query = "ack=1";
+    TEST_CHECK(post_ok(profile_exec_stop_post_handler, "") == 200 && f_halt_calls == 1 && f_op_abort_calls == 1,
+               "L4: ... with ack=1 the executor is halted (fault cleared) and the engine is asked by that halt, not by the handler");
+    f_query = "ack=0";
+    TEST_CHECK(post_ok(profile_exec_stop_post_handler, "") == 200 && f_halt_calls == 1 && f_op_abort_calls == 2, "L4: ack=0 is no acknowledge");
+    f_az_active = false;
+    f_query = "";
+    TEST_CHECK(post_ok(profile_exec_stop_post_handler, "") == 200 && f_halt_calls == 2 && f_op_abort_calls == 2,
+               "L4: faulted, no engine: a bare Stop clears the fault as before (every other client keeps working)");
+    f_faulted = false;
+    f_az_active = true;
+    TEST_CHECK(post_ok(profile_exec_stop_post_handler, "") == 200 && f_halt_calls == 3 && f_op_abort_calls == 2,
+               "L4: live engine, executor not faulted: the halt as before");
+    f_az_active = false;
+    f_query = "profile_id=3";
 }
 
 static int tt_post(const char *body, esp_err_t err, safety_link_test_trip_outcome_t outcome, uint8_t seq)
@@ -750,6 +783,7 @@ int main(void)
     test_start_gates();
     test_start_body();
     test_stop_pause_resume();
+    test_stop_keeps_fault_with_live_engine();
     printf("\n%d/%d checks passed\n", g_test_count - g_test_failures, g_test_count);
     if (g_test_failures > 0) {
         printf("%d FAILURE(S)\n", g_test_failures);

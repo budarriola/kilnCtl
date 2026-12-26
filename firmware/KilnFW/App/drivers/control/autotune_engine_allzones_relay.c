@@ -1259,11 +1259,12 @@ static AZ_NOINLINE void az_rl_finish(az_ws_t *w)
 void az_relay_tick(az_ws_t *w)
 {
     profile_executor_at_engine_heartbeat(); /* M1: the executor's idle branch forces the relays off when this stops for 120 s */
-    if (!profile_executor_at_board_lock()) { /* H1: an operator Stop cleared the board lock (halt() also asks the engine to end) */
+    if (!profile_executor_at_board_lock()) { /* H1/L1: a lock found cleared means the 120 s backstop fired (an operator Stop in the relay phase keeps the lock) or a Stop outside it asked first */
         xSemaphoreTake(s_at.lock, portMAX_DELAY);
-        w->abort_op = s_at.az_abort_req && s_at.az_abort_op; /* only a positively requested operator Stop; a cleared lock alone, or a pending fault abort, is a fault */
+        const bool req = s_at.az_abort_req; /* re-read as LOW-3 does */
+        w->abort_op = req && s_at.az_abort_op; /* only a positively requested operator Stop; a cleared lock alone, or a pending fault abort, is a fault */
         xSemaphoreGive(s_at.lock);
-        az_finish(w, false, "stopped by the operator");
+        az_finish(w, false, req ? NULL : "the autotune engine did not respond for 120 s"); /* with a request the reason it left (operator Stop, or a fault abort's own text) stays */
         return;
     }
     const uint32_t rl_s0 = (uint32_t)w->rl_s;

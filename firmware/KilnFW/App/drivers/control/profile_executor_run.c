@@ -1041,6 +1041,7 @@ bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap)
     s_exec.at_ticks = 0;
     s_exec.at_last_snap_tick = xTaskGetTickCount();
     s_exec.at_hb_tick = 0; /* E3o (M1) */
+    s_exec.at_stop_off = false; /* M1: a stale Stop flag never reaches a new run's relays */
     s_exec.at_relay_mask = 0u; /* E3o (M4) */
     s_exec.at_end_hold_req = false;
     s_exec.at_stretching = false;

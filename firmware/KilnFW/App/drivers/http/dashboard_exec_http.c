@@ -858,8 +858,18 @@ esp_err_t profile_exec_start_post_handler(httpd_req_t *req)
     return start_send_ok(req);
 }
 
+/* L4: the stop is decided here, from the live state, not from the page's last poll. A FAULTED executor with an all-zones engine still active (its relays
+ * may be closed): the Stop ends the engine only and the executor's fault and trip reason stay, unless the request carries ack=1 (the page's fault-
+ * acknowledge button), which is the explicit "clear this fault". Every other client (PcTools, LCD) sends no flag. Same route, same USER tier. */
 esp_err_t profile_exec_stop_post_handler(httpd_req_t *req)
 {
+    char q[16];
+    char v[4];
+    const bool ack = httpd_req_get_url_query_str(req, q, sizeof(q)) == ESP_OK && httpd_query_key_value(q, "ack", v, sizeof(v)) == ESP_OK && v[0] == '1';
+    if (!ack && profile_executor_state_is_faulted() && autotune_engine_allzones_active()) {
+        autotune_engine_abort_operator("stopped by the operator");
+        return httpd_resp_sendstr(req, "ok");
+    }
     profile_executor_halt();
     return httpd_resp_sendstr(req, "ok");
 }

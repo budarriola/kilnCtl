@@ -593,6 +593,7 @@ void zone_off_pending_retry(void)
         for (uint8_t b = 0; b < 8; b++) {
             if (!(mask & (1u << b))) continue;
             relay_owner_t o = relay_authority_get_owner((uint8_t)(b + 1u));
+            if (s_exec.at_stop_off && o == RELAY_OWNER_AUTOTUNE) continue; /* M1: a Stop's failed OFF on the engine's relay is retried until it lands */
             if (o != RELAY_OWNER_NONE && o != RELAY_OWNER_PROFILE) {
                 mask &= (uint8_t)~(1u << b);
                 s_exec.zone_off_pending_mask &= (uint8_t)~(1u << b);

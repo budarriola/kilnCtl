@@ -92,11 +92,14 @@ bool exec_halt_impl(bool keep_at_lock)
                                  : 0u;
     /* LOW-2: the engine is asked BEFORE the board lock clears (s_exec.lock -> s_at.lock is the allowed order): a cleared lock with no request is read as a
      * fault, so a tick that ran between the two would turn a real operator Stop into a REFUSED result. */
-    if (abort_az) exec_halt_ask_engine(abort_az == 2u);
+    /* L3: with no autotune executor run (at_run false) the engine is asked only while the executor is IDLE (a Stop in the claim window); dismissing an old DONE/FAULTED run
+     * while an all-zones start sits between az_claim and the executor start must not abort that new run. */
+    if (abort_az && (s_exec.at_run || s_exec.state == PROFILE_EXEC_IDLE)) exec_halt_ask_engine(abort_az == 2u);
     /* HIGH-1: in the relay phase (executor IDLE, the engine active and asked to end) the board lock and the relay mask stay set: only the engine's exit
      * funnel (az_finish) or the 120 s heartbeat backstop clears them, so a wedged engine cannot hide behind a cleared lock with its relays still closed.
      * The autotune-owned relays go OFF at once below (outside the lock). */
     const bool relay_phase = abort_az != 0u && s_exec.at_run && s_exec.at_board_lock && s_exec.state == PROFILE_EXEC_IDLE && autotune_engine_allzones_active();
+    s_exec.at_stop_off = relay_phase; /* M1: the Stop's failed OFF on the engine's relays is retried every tick while the lock stays */
     if (s_exec.at_run && !relay_phase) {
         s_exec.at_board_lock = keep_at_lock; /* E3g: a Stop frees the board, also in the hand-over gap (IDLE) */
     }

@@ -167,6 +167,17 @@ process.on('exit', () => { if (!finished) { console.log('FAIL: the test did not 
     w.status = ST('faulted', 255, true); await w.poll(); await w.ok();
     assert(w.stops().length === 1 && w.alerts.length === 0, 'L2: executor faulted but the engine still active (its relays may heat): the stop is sent'); }
 
+  // L4: the fault-acknowledge button sends the explicit flag; the Stop button never does (the server keeps a fault while the engine is live)
+  { const w = world(); w.status = ST('faulted', 3, false); await w.poll();
+    const ack = w.run('ackBtnEl'); ack.dataset.acking = 'faulted'; ack.handlers.click(); await flush(); await w.ok();
+    const ps = w.posts();
+    assert(ps.length === 1 && ps[0].url === '/api/profile_exec/stop?ack=1', 'L4: the fault-acknowledge button posts /api/profile_exec/stop?ack=1');
+    const x = world(); x.status = ST('running', 255, true); await x.poll(); await x.click(); await x.ok();
+    assert(x.posts().length === 1 && x.posts()[0].url === '/api/profile_exec/stop', 'L4: the Stop button posts the bare route (no acknowledge flag)');
+    const y = world(); y.status = ST('running', 255, true); await y.poll(); await y.click();
+    y.status = ST('faulted', 255, true); await y.poll(); await y.ok();
+    assert(y.posts().length === 1 && y.posts()[0].url === '/api/profile_exec/stop', 'L4: faulted executor with the engine still active: the bare Stop is sent, the server keeps the fault'); }
+
   // L-2: no claim "not sent" when the outcome is unknown
   { const w = world(); w.status = ST('running', 3, false); await w.poll(); await w.click();
     w.ctx.window.fetch = () => Promise.reject(new Error('net')); await w.ok();

@@ -1013,6 +1013,7 @@ typedef struct {
     bool at_board_lock;
     bool at_aux_enabled;
     uint8_t at_relay_mask;                   /* E3o (M4): the zones the engine drives in the relay phase (executor IDLE): reported to the Pico as ACTIVE at at_relay_c (S2 covers them) */
+    bool at_stop_off;                        /* M1: set by an operator Stop in the relay phase (executor IDLE, engine active): zone_off_pending_retry() then keeps and re-writes RELAY_OWNER_AUTOTUNE pending-OFF bits every tick; cleared with the board lock, by the 120 s backstop and at every run start. Private state, not in the status struct */
     float at_relay_c;
     TickType_t at_hb_tick;                   /* E3o (M1): the engine's relay-phase heartbeat (0 = none yet); set at the hand-over stop and by every relay tick; the idle branch forces the autotune relays off 120 s after it goes stale */
     TickType_t at_last_snap_tick;            /* E3k backstop: last profile_executor_at_snapshot() call (or the start); the tick halts a RUNNING autotune run 120 s after it */

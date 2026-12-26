@@ -2518,7 +2518,7 @@
         var otherRun = isAt ? (liveId && lastExecProfileId !== 255)
                             : (liveId ? lastExecProfileId === 255 : lastAutotuneActive);
         // LOW-2: a fault or a finished run in the last good status is acknowledged by its own named button, never by this Stop. Heat could still be on
-        // only while the engine is active (autotune_active: its relays); then the stop goes out (the one route cannot spare the executor's fault).
+        // only while the engine is active (autotune_active: its relays); then the stop goes out, and the server (not this stale poll) keeps a faulted executor's fault when only the engine is live (L4: ack=1 is the explicit clear).
         if (!live && !lastAutotuneActive && (lastExecState === 'faulted' || lastExecState === 'done')) {
           window.kcAlert('The run has ended. Nothing was stopped.');
           return;
@@ -2554,7 +2554,8 @@
       kcConfirm(msg).then(function (ok) {
         if (!ok) return;
         ackBtn.disabled = true;
-        kcExecPost('/api/profile_exec/stop', ackBtn, 'Clear');
+        // L4: the explicit acknowledge flag; a bare /stop never clears a fault while the all-zones engine is still active (the server decides).
+        kcExecPost('/api/profile_exec/stop?ack=1', ackBtn, 'Clear');
       });
     });
     ackBtnEl = ackBtn;
