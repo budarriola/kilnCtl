@@ -64,6 +64,8 @@ const run = (c) => vm.runInContext(c, ctx);
 const AZ_OK = { method: 'allzones', state: 'done', az_phase_name: 'relay', az_tuned_zones: [0], az_flag_names: [], az_result: [{ zone: 0, kind: 'full', kp: 5, ti_s: 100 }] };
 const reset = () => { run('rcAtSeen = false; rcSwSeen = false; rcBusy = false; rcMsg = ""; rcNotice = ""; rcNoticeShown = false; rcLastAt = null; rcLastSw = null; rcSeq = 0; rcFastTimer = null;'); calls = []; answers = []; pollAt = 0; loadZ = 0; timers = []; timerFns = []; run("rcAsking = false;"); };
 const J = JSON.stringify;
+let finished = false;
+process.on('exit', () => { if (!finished) { console.log('FAIL: the test did not finish: a request or dialog never settled'); process.exitCode = 1; } });
 (async () => {
   let m = run('rcModel({state:"stepping",zone:1,elapsed_s:40},{state:"idle"},false,false)');
   assert(m.show && m.abort === '/api/autotune/abort' && /zone 2/.test(m.text) && /40 s/.test(m.text), 'single-zone run: status text and abort route');
@@ -404,6 +406,7 @@ const J = JSON.stringify;
   await run('rcPollSweep()');
   assert(run('rcLastSw') === null, 'a sweep response is ignored when the session is not admin');
   ctx.window.kcSessionRole = 'admin';
+  finished = true;
   console.log(`${passed} passed, ${failed} failed`);
   process.exit(failed ? 1 : 0);
 })();

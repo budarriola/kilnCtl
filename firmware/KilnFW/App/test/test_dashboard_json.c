@@ -1863,7 +1863,7 @@ static size_t whole_doc_render(char *json, size_t cap, bool faulted, size_t *out
     for (int pi = 0; pi < 25; pi++) pa += (size_t)snprintf(plan_ahead + pa, sizeof plan_ahead - pa, "%s[4294967295,-1234.5]", pi ? "," : "");
     plan_ahead[pa++] = ']'; plan_ahead[pa] = '\0';
     size_t n = dashboard_json_format_exec_status(json, cap, &st, faulted ? "faulted" : "running", "-9223372036854775808", 0xFFFFFFFFu,
-                                                 "-9223372036854775808", true, plan_ahead, &wr, &rec, true, "interrupted", 255, 255, 255, fake_cone_label);
+                                                 "-9223372036854775808", true, plan_ahead, &wr, &rec, true, "interrupted", 255, 255, 255, fake_cone_label, true);
     dashboard_json_set_witness_extra(NULL);
     size_t zc = 0;
     const char *zs = NULL;
@@ -1927,6 +1927,15 @@ static void test_exec_whole_document_worst_case_fits_buffer(void)
         TEST_CHECK(aux, "the aux array is present");
         TEST_CHECK(strstr(json, "\"last_run\":{\"present\":true") != NULL, "last_run is present");
         TEST_CHECK(strstr(json, "\"ct_drift\":7,") != NULL, "ct_drift is present");
+        { /* the web Stop bar reads autotune_active at the top level (public, no login), before total_planned_s */
+            const char *pa = strstr(json, "\"autotune_active\":true,");
+            const char *pt = strstr(json, "\"total_planned_s\"");
+            TEST_CHECK(pa && pt && pa < pt && strstr(pa + 1, "\"autotune_active\"") == NULL, "autotune_active is a top-level key, once");
+            static profile_exec_status_t idle; static char one[DASHBOARD_JSON_PROFILE_EXEC_BUF_SIZE];
+            memset(&idle, 0, sizeof idle);
+            (void)dashboard_json_format_exec_status(one, sizeof one, &idle, "idle", "null", 0, "null", false, NULL, &(profile_exec_weak_release_t){0}, NULL, false, NULL, 0, 0, 0, fake_cone_label, false);
+            TEST_CHECK(strstr(one, "\"autotune_active\":false,") != NULL && json_looks_complete(one), "no autotune: autotune_active is false and the document is complete");
+        }
         { /* the page reads st.witness.hold_clock: the key must sit INSIDE the witness object of the whole document, once, before its zones[] */
             const char *pw = strstr(json, "\"witness\":{");
             const char *ph = strstr(json, "\"hold_clock\":2,");

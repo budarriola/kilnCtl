@@ -2099,9 +2099,10 @@
   var bannerTickTimer = null;
   var lastExecIsAutotune = false; // the polled /api/profile_exec run is the all-zones autotune (profile_name "autotune", a built-in the executor runs)
   var lastExecState = null; // 'idle' | 'running' | 'paused' | 'faulted' | 'done' | null (unknown)
-  // An all-zones autotune is active while the executor is idle (its relay phase): the heartbeat reads /api/autotune (admin only, like the
-  // dashboard card) so the bar still offers Stop. False for a signed-out visitor or an unreadable answer.
-  var lastAzRelayActive = false;
+  // An all-zones autotune is active in any phase, also the relay phase where the executor is idle: GET /api/profile_exec carries it as
+  // autotune_active (public, no login). Both values below are the LAST GOOD status; a failed read leaves them as they were.
+  var lastAutotuneActive = false;
+  var lastExecProfileId = null; // the polled run's profile_id, null until a status was read
 
   var bannerEl = null;
   function buildBanner() {
@@ -2467,7 +2468,7 @@
       btn.disabled = false;
       if (window.kcIsAuthCancelled && window.kcIsAuthCancelled(err)) return;
       if (timedOut) { window.kcAlert('No answer from the board. Check the run state.'); return; }
-      window.kcAlert(what + ' was NOT sent (network error). Check the board.');
+      window.kcAlert('No answer from the board. Check the run state.');
     });
   }
 
@@ -2501,20 +2502,24 @@
     btn.textContent = 'STOP FIRING';
     btn.setAttribute('hidden', '');
     btn.addEventListener('click', function () {
-      var isAt = lastExecIsAutotune || lastAzRelayActive; // read at click time: the text must match the run being stopped
+      var isAt = lastExecIsAutotune || lastAutotuneActive; // read at click time: the text must match the run being stopped
       var stopMsg = isAt
         ? 'Stop this autotune now? The heaters turn off, and everything measured so far is lost. It cannot be resumed.'
         : 'Stop this firing now? This aborts the run in progress and cannot be resumed.';
       kcConfirm(stopMsg, isAt ? { title: 'Stop autotune', okLabel: 'Stop autotune' } : undefined).then(function (ok) {
         if (!ok) return;
-        // A stop only acts on what the dialog named: if the run changed kind while it was open, nothing is sent.
-        if ((lastExecIsAutotune || lastAzRelayActive) !== isAt) {
+        // A confirmed stop is always sent. It is held back only on positive evidence in the last good status that a DIFFERENT run is active: an
+        // autotune dialog against a running or paused user firing, a firing dialog against an autotune. Unknown or older state means send.
+        var live = lastExecState === 'running' || lastExecState === 'paused';
+        var otherRun = isAt ? (live && lastExecProfileId !== null && lastExecProfileId !== 255)
+                            : (lastAutotuneActive || (live && lastExecProfileId === 255));
+        if (otherRun) {
           window.kcAlert('The run changed while the question was open. Nothing was stopped. Check the run state.');
           return;
         }
         btn.disabled = true;
-        // Relay phase of an all-zones autotune (executor idle): the autotune abort, the call behind the dashboard Abort, ends the whole run.
-        kcExecPost(lastAzRelayActive ? '/api/autotune/abort' : '/api/profile_exec/stop', btn, 'Stop');
+        // One route for every phase: the executor halt ends a firing, and in an all-zones autotune it also ends the engine run (also with the executor idle).
+        kcExecPost('/api/profile_exec/stop', btn, 'Stop');
       });
     });
 
@@ -2610,7 +2615,7 @@
   function setStopOrAckState(state) {
     var stopBtn = stopBarEl ? stopBarEl.querySelector('.kc-stop-btn') : null;
     if (stopBtn) {
-      if (STOPPABLE_STATES[state] || lastAzRelayActive) stopBtn.removeAttribute('hidden');
+      if (STOPPABLE_STATES[state] || (lastAutotuneActive && !ACK_STATES[state])) stopBtn.removeAttribute('hidden');
       else stopBtn.setAttribute('hidden', '');
     }
     if (!ackBtnEl) return;
@@ -2701,14 +2706,6 @@
     return Math.min(delay, HEARTBEAT_MAX_MS);
   }
 
-  // True while an all-zones autotune is active with the executor not running it (relay phase). Admin only (the route is), only asked while the
-  // executor is not itself running or paused, and any failure reads as "no" (the bar then behaves as before).
-  function azRelayProbe(execState) {
-    if (STOPPABLE_STATES[execState] || window.kcSessionRole !== 'admin') return Promise.resolve(false);
-    return fetch('/api/autotune', { headers: { 'X-Kiln-Background': '1' } }).then(function (r) { return r.ok ? r.json() : null; })
-      .then(function (at) { return !!(at && at.state === 'allzones'); }, function () { return false; });
-  }
-
   function pollHeartbeat() {
     // UI_PLAN.md item 3's "polling pauses on document.visibilityState ===
     // 'hidden'" applies here too, even though this isn't the consolidated
@@ -2731,14 +2728,13 @@
         hideBanner();
         lastExecState = st && st.state;
         lastExecIsAutotune = !!(st && Number(st.profile_id) === 255); /* profile_id 255 = PROFILE_EXEC_AT_PROFILE_ID; a user profile may carry any name */
-        return azRelayProbe(lastExecState).then(function (az) {
-          lastAzRelayActive = az;
-          setStopBarVisible(!!(lastExecState && (STOPPABLE_STATES[lastExecState] || ACK_STATES[lastExecState])) || az);
-          setPauseResumeState(lastExecState);
-          setStopOrAckState(lastExecState);
-          setEditFiringVisible(lastExecState);
-          scheduleNext(HEARTBEAT_MIN_MS);
-        });
+        lastExecProfileId = st && st.profile_id != null ? Number(st.profile_id) : null;
+        lastAutotuneActive = !!(st && st.autotune_active === true);
+        setStopBarVisible(!!(lastExecState && (STOPPABLE_STATES[lastExecState] || ACK_STATES[lastExecState])) || lastAutotuneActive);
+        setPauseResumeState(lastExecState);
+        setStopOrAckState(lastExecState);
+        setEditFiringVisible(lastExecState);
+        scheduleNext(HEARTBEAT_MIN_MS);
       })
       .catch(function () {
         consecutiveFailures++;

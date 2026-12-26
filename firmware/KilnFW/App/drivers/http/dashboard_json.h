@@ -297,7 +297,9 @@ size_t dashboard_json_format_exec_status(char *json, size_t cap, const profile_e
                                          const char *total_planned, uint32_t elapsed_s, const char *remaining, bool remaining_is_estimate,
                                          const char *plan_ahead, const profile_exec_weak_release_t *wrp, const run_state_record_t *rec, bool rec_interrupted,
                                          const char *rec_phase, uint8_t trim_mask, uint8_t trim_why, uint8_t trim_zone,
-                                         const char *(*cone_label)(int cone_index));
+                                         const char *(*cone_label)(int cone_index), bool autotune_active);
+/* autotune_active (public, ~24 B): an all-zones autotune is active in ANY phase (bring-up, relay phase with the executor IDLE, hand-over, firing). The handler passes
+ * the lock-free engine read; false never proves there is no run, only that no autotune was seen. */
 
 /* PLAN-LEFT: renders the remaining plan from the present state as `[[seconds_from_now,temp_c],...]` into out (the JSON text for
  * "plan_ahead"), or `null` when the run is not RUNNING/PAUSED or a segment still ahead has no determinable time. pts is caller scratch

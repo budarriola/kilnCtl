@@ -269,7 +269,8 @@ esp_err_t profile_exec_status_get_handler(httpd_req_t *req)
                                                  lr_present ? lr_rec : NULL,
                                                  lr_present && run_state_boot_record_interrupted(),
                                                  lr_present ? run_state_phase_name((run_state_phase_t)lr_rec->phase) : NULL,
-                                                 tm, tw, tz, witness_cone_label);
+                                                 tm, tw, tz, witness_cone_label,
+                                                 autotune_engine_allzones_active_unlocked());
 
     httpd_resp_set_type(req, "application/json");
     esp_err_t ret = httpd_resp_send(req, json, o);

@@ -163,7 +163,7 @@ process.on('exit', () => { if (!finished) { console.log('FAIL: the test did not 
     const WIZ = fs.readFileSync(resolveDriverFile(DIR, 'setup_wizard_page.html'), 'utf8');
     const a = WIZ.indexOf("document.getElementById('s7VerifyAbort').addEventListener('click', function () {");
     const src = WIZ.slice(a, WIZ.indexOf('\n  });', a) + 5).replace(/\r/g, '');
-    for (const [label, ans, re] of [['HTTP 409', { ok: false, status: 409 }, /NOT accepted \(HTTP 409\)/], ['no answer', { reject: new Error('net') }, /NOT sent \(no answer from the board\)/], ['ok', { ok: true, status: 200 }, null], ['sign-in cancelled', { reject: Object.assign(new Error('c'), { name: 'AuthCancelled' }) }, null]]) {
+    for (const [label, ans, re] of [['HTTP 409', { ok: false, status: 409 }, /NOT accepted \(HTTP 409\)/], ['no answer', { reject: new Error('net') }, /^No answer from the board\. Check the run state\.$/], ['ok', { ok: true, status: 200 }, null], ['sign-in cancelled', { reject: Object.assign(new Error('c'), { name: 'AuthCancelled' }) }, null]]) {
       const alerts = []; let click = null; let statusReads = 0;
       const c = { document: { getElementById: () => ({ addEventListener: (ev, f) => { click = f; } }) }, window: { kcAlert: (m) => alerts.push(m), kcIsAuthCancelled: (e) => !!e && e.name === 'AuthCancelled' },
         fetch: () => (ans.reject ? Promise.reject(ans.reject) : Promise.resolve({ ok: ans.ok, status: ans.status })), fetchJsonOr: () => { statusReads++; return Promise.resolve(null); }, renderSweepStatus() {}, Promise };

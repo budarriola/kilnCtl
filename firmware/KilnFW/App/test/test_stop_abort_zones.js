@@ -33,6 +33,8 @@ async function go(ans, mode) {
   out.asking = vm.runInContext('atAsking', ctx);
   return out;
 }
+let finished = false;
+process.on('exit', () => { if (!finished) { console.log('FAIL: the test did not finish: a request or dialog never settled'); process.exitCode = 1; } });
 (async () => {
   let o = await go({ ok: true, text: 'ok: no run active' });
   assert(calls.length === 1 && calls[0].url === '/api/autotune/abort' && calls[0].method === 'POST' && o.ended && !o.fail, 'zones: 200 "ok: no run active" is reported as ended after one plain POST');
@@ -61,6 +63,7 @@ async function go(ans, mode) {
   assert(calls.length === 0 && o.asking === false, 'a cancelled dialog sends nothing');
   assert(!/fetch\('\/api\/autotune'\)/.test(fn('atConfirmedAbort')), 'no re-check GET before the abort');
   assert(/atAskConfirm\([^)]*\)\.then\(function \(ok\) \{\s*if \(ok === true\) azDoDiscard/.test(Z.replace(/\r/g, '')), 'zones: Discard goes out only on an explicit OK');
+  finished = true;
   console.log(passed + ' passed, ' + failed + ' failed');
   process.exit(failed ? 1 : 0);
 })();

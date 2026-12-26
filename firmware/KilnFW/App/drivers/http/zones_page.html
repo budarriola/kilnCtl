@@ -3065,7 +3065,7 @@ document.getElementById('sweepAbortBtn').addEventListener('click', function () {
     else pollSweepStatus();
   }).catch(function (err) {
     if (window.kcIsAuthCancelled && window.kcIsAuthCancelled(err)) return;
-    st.textContent = 'Abort was NOT sent (network error). Check the board.';
+    st.textContent = 'No answer from the board. Check the run state.';
   });
 });
 pollSweepStatus(); /* pick up a sweep already in progress from a previous page load */
