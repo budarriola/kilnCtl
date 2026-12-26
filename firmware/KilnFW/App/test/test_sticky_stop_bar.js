@@ -92,6 +92,9 @@ process.on('exit', () => { if (!finished) { console.log('FAIL: the test did not 
     w = world(); w.status = status; await w.poll(); await w.click(); w.deferred.shift()(false); await flush();
     assert(w.posts().length === 0 && w.alerts.length === 0, label + ': Cancel sends nothing');
   }
+  { const w = world(); w.status = ST('idle', 0, true); await w.poll(); const v = w.run('visibleLog');
+    assert(v[v.length - 1] === true, 'the heartbeat shows the bar for an idle executor with autotune_active (relay phase)');
+    w.status = ST('idle', 0, false); await w.poll(); const v2 = w.run('visibleLog'); assert(v2[v2.length - 1] === false, 'the heartbeat hides the bar again when nothing runs'); }
   { const w = world(); await w.poll(); assert(w.btn.attrs.hidden !== undefined, 'idle executor, no autotune: no Stop');
     w.status = ST('done', 3, true); await w.poll(); assert(w.btn.attrs.hidden !== undefined, 'a finished run to acknowledge: Stop not shown even if autotune_active'); }
   { const w = world(); w.status = JSON.stringify({ state: 'idle', profile_id: 0 }); await w.poll(); assert(w.btn.attrs.hidden !== undefined && w.run('lastAutotuneActive') === false, 'older firmware without autotune_active reads as no autotune'); }
