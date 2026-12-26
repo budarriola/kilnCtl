@@ -1,0 +1,59 @@
+TCFILT recommended change (PATCH TEXT ONLY, not applied, not compiled, not host-tested; written against 8421784a6).
+Scope: a first-order low-pass on the CONTROL input only, in front of tc_lag_comp_step in the executor tick, switched on per zone by the TCNOISE detector latch
+(tcn.latched, firmware/KilnFW/App/drivers/control/tc_noise_detect.h on the cphold branch) and sized by the rule  T_f = clamp(0.10 x L_measured, 0, W_heater / 3)  seconds, never above 30 s.
+Guards, the Pico and the autotune's guard path keep the RAW reading: guard inputs measurement_c / lead_c come from a SECOND, unfiltered tc_lag state.
+The autotune identification reads the same filtered value (az_rl_read last_good_c and the dwell snapshot reading_c) so firing and autotune see one signal.
+
+--- /dev/null
++++ b/firmware/KilnFW/App/drivers/control/tc_ctl_filter.h
+@@
++/* Control-input low-pass (TCFILT). Pure, header only. state per zone, 1 Hz ticks.
++ * y += a (x - y), a = 1 - exp(-dt / T).  T <= 0: exact passthrough (returns x, no state change).
++ * A non-finite or invalid input resets (primed = false): a dropped reading is never smoothed over.
++ * A jump of more than TC_CTL_FILTER_RESET_C (15 C, above the largest measured two-level step) that persists two ticks re-primes at the new value: a real step is not delayed. */
++typedef struct { bool primed; float y; float jump_c; } tc_ctl_filter_t;
++static inline float tc_ctl_filter_step(tc_ctl_filter_t *s, float t_s, float x, bool valid, float dt_s)
++{
++    if (!(t_s > 0.0f) || !valid || !isfinite(x)) { s->primed = false; return x; }
++    if (!s->primed) { s->primed = true; s->y = x; s->jump_c = 0.0f; return x; }
++    if (fabsf(x - s->y) > 15.0f) { if (s->jump_c != 0.0f && fabsf(x - s->jump_c) < 5.0f) { s->y = x; s->jump_c = 0.0f; return x; } s->jump_c = x; }
++    else s->jump_c = 0.0f;
++    s->y += (1.0f - expf(-dt_s / t_s)) * (x - s->y);
++    return s->y;
++}
++/* The rule. L_s: the zone's stored dead time (autotune result), 0 when unknown (then no filter). W_s: the zone's heater window. */
++static inline float tc_ctl_filter_t_s(float l_s, float w_s)
++{
++    float t = 0.10f * l_s, cap = w_s / 3.0f;
++    if (t > cap) t = cap;
++    if (t > 30.0f) t = 30.0f;
++    return t < 5.0f ? 0.0f : t;   /* below 5 s the filter is not worth its lag: off */
++}
+
+--- a/firmware/KilnFW/App/drivers/control/profile_executor.c
++++ b/firmware/KilnFW/App/drivers/control/profile_executor.c
+@@ in the per-zone reading block, replacing the tc_lag_comp_step call (around line 1575)
+-                float est_c = (valid && s_exec.zones[zi].tc_held && tau_s > 0.0f)
+-                                  ? tc_lag_comp_hold(&zr->tc_lag, cal_c, dt_s)
+-                                  : tc_lag_comp_step(&zr->tc_lag, tau_s, cal_c, valid, dt_s, &lag_reset);
++                /* guards: the unfiltered lag state, exactly as today (lead_c / measurement_c unchanged) */
++                float est_guard_c = (valid && s_exec.zones[zi].tc_held && tau_s > 0.0f)
++                                  ? tc_lag_comp_hold(&zr->tc_lag, cal_c, dt_s)
++                                  : tc_lag_comp_step(&zr->tc_lag, tau_s, cal_c, valid, dt_s, &lag_reset);
++                /* control: filter only while the zone's detector is latched, before a second lag state */
++                const float tf_s = zr->tcn.latched ? tc_ctl_filter_t_s(zr->model_dead_s, zr->heater_window_s) : 0.0f;
++                const float flt_c = (valid && !s_exec.zones[zi].tc_held) ? tc_ctl_filter_step(&zr->tc_ctl, tf_s, cal_c, valid, dt_s) : cal_c;
++                float est_c = (tf_s > 0.0f && tau_s > 0.0f && !s_exec.zones[zi].tc_held)
++                                  ? tc_lag_comp_step(&zr->tc_lag_ctl, tau_s, flt_c, valid, dt_s, &lag_reset)
++                                  : est_guard_c;
+@@ zone_runtime_t (profile_executor_internal.h): add  tc_ctl_filter_t tc_ctl; tc_lag_comp_state_t tc_lag_ctl;  (about 60 B per zone, PSRAM state)
+@@ reset them wherever tc_lag is reset (same reset-one-side rule: tc_lag_comp_reset(&zr->tc_lag_ctl); zr->tc_ctl.primed = false;)
+
+--- a/firmware/KilnFW/App/drivers/control/autotune_engine_allzones_relay.c   (and the dwell snapshot producer)
+@@ az_rl_read, after last_good_c is set
++            /* TCFILT: the control signal, as the executor builds it (same rule, same latch) */
++            w->last_good_c[k] = tc_ctl_filter_step(&w->rl_cf[k], tc_ctl_filter_t_s(w->dead_s[k], w->window_s[k]) * (w->tcn[k].latched ? 1.0f : 0.0f), w->last_good_c[k], true, 1.0f);
+@@ guards in the engine keep reading w->rl_raw_c[k] (already the raw value) and rl_lead_c from the unfiltered rl_tcl[k]: unchanged.
+
+Open points for whoever builds it: (1) before the first autotune there is no stored dead time: use no filter until the detector latches, then the wizard's size-derived prior; (2) the filter must be OFF for the Pico: SaftyFW keeps its own raw reading;
+(3) guard 7 (frozen) must never see the filtered value, shown in the study (false 'reading unchanged' trips with a low-pass in front of it); (4) host tests to add: passthrough at T 0 byte-identical, reset on invalid, jump re-prime, rule table.

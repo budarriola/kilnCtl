@@ -1,0 +1,21 @@
+rows 4244 12-25 21:44 to 12-26 10:13 (UTC; local = UTC-8)
+
+== hold 00:00-01:30 local 508 rows
+ ch1  mean 947.1 C  spread around 15-min median: sd 0.16, p2p 1.1, max|d| 0.8
+ ch2  mean 947.9 C  spread around 15-min median: sd 1.01, p2p 5.6, max|d| 4.8
+ mid  mean 949.6 C  spread around 15-min median: sd 0.21, p2p 0.9, max|d| 0.5
+ cold junction ch1 44.5..44.8  ch2 44.4..44.7
+ top relay edges per hour 120.1
+ ch2 minus its trend: relay ON mean +0.12 (n 399), relay OFF mean -1.97 (n 109)
+ ch2 step at on edge (closes): n 89 median +1.7 mean +1.8 min +0.7 max +4.6
+ ch2 step at off edge (opens): n 89 median -2.2 mean -2.4 min -5.4 max +0.2
+
+== after box opened 01:40-02:13 local 192 rows
+ ch1  mean 948.4 C  spread around 15-min median: sd 0.20, p2p 1.1, max|d| 0.6
+ ch2  mean 949.2 C  spread around 15-min median: sd 1.85, p2p 15.7, max|d| 12.4
+ mid  mean 949.8 C  spread around 15-min median: sd 0.23, p2p 1.1, max|d| 0.6
+ cold junction ch1 36.7..44.8  ch2 36.7..44.7
+ top relay edges per hour 114.3
+ ch2 minus its trend: relay ON mean +0.65 (n 148), relay OFF mean -2.45 (n 44)
+ ch2 step at on edge (closes): n 32 median +1.5 mean +2.6 min +0.9 max +15.4
+ ch2 step at off edge (opens): n 32 median -2.7 mean -3.7 min -15.5 max -1.5
