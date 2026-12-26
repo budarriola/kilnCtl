@@ -102,6 +102,8 @@ async function loginScenario(label, loginAfterMs, start, okText, expectMsg) {
   return w;
 }
 
+let finished = false;
+process.on('exit', () => { if (!finished) { console.log('FAIL: the test did not finish: a request never settled (a limit is missing)'); process.exitCode = 1; } });
 (async () => {
   const starts = [
     ['autotune Abort', { go: (w) => w.run('runCardAbort()') }, 'ok', /^Abort sent\.$/],
@@ -170,6 +172,7 @@ async function loginScenario(label, loginAfterMs, start, okText, expectMsg) {
       assert(statusReads === 1, 'P3: the status is still re-read after ' + label);
     }
   }
+  finished = true;
   console.log(passed + ' passed, ' + failed + ' failed');
   process.exit(failed ? 1 : 0);
 })();
