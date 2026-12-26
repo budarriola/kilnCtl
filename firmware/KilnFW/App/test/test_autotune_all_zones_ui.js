@@ -237,7 +237,7 @@ assert(/Recommended: <a href="\/settings\/zones#azAutotuneCard">/.test(W), 'wiza
   const noloss = az.html(az.parse(Object.assign({}, st2, { az_result: [Object.assign({}, st2.az_result[0], { kind: 'full', flag_names: [] }), Object.assign({}, st2.az_result[1], { kind: 'full', flag_names: ['two_point'] })] })), esc);
   assert(/no loss model for zone 1 /.test(noloss) && !/no loss model for zone 1, 2/.test(noloss) && !/no loss model for zone 2/.test(noloss), 'E5: a tuned zone without the two_point flag gets the no-loss-model note, one with it does not');
 }
-assert(/id="azDiscardBtn"/.test(Z) && /getElementById\('azDiscardBtn'\)\.addEventListener\('click'[\s\S]{0,200}fetch\('\/api\/autotune\/abort', \{ method: 'POST', headers: [^}]*\}, body: 'dismiss=1' \}\)/.test(Z), 'L6: the Discard result button posts the existing abort route with dismiss=1 (no new URI)');
+assert(/id="azDiscardBtn"/.test(Z) && /getElementById\('azDiscardBtn'\)\.addEventListener\('click'[\s\S]{0,400}azDoDiscard\(st\)/.test(Z) && /function azDoDiscard\(st\) \{\s*fetch\('\/api\/autotune\/abort', \{ method: 'POST', headers: [^}]*\}, body: 'dismiss=1' \}\)/.test(Z), 'L6: the Discard result button posts the existing abort route with dismiss=1 (no new URI)');
 assert(/azDiscardBtn'\)\.disabled = !\(fin && !azBusy\)/.test(Z), 'L6: Discard is enabled only for a finished (done / aborted) result');
 { // ATEST: the firmware's start warning reaches the status line whole, through what the page renders from a status payload
   const w = 'Predicted run time is up to 14.3 h of the 16 h limit. If this kiln heats slower than expected the run may not finish, and a run that does not finish stores nothing. A lower test temperature leaves more margin.';

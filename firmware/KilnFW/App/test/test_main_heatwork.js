@@ -55,8 +55,9 @@ const z = (st, zi) => { ctx.st = st; ctx.zi = zi; return vm.runInContext('zoneHe
 const okHw = { cone: '06', target_cone: '04', pct: 10, eq_c: 1000 };
 assert(/cone 06 reached/.test(z({ zones: [{ zone: 0 }, { zone: 1, heatwork: okHw }] }, 1)), 'picks the zone by index');
 const atHw = { cone: '07', target_cone: '08', pct: 100, eq_c: 1000, next_cone: '06', next_pct: 39 };
-assert(/of the way to cone 06/.test(z({ profile_name: 'autotune', zones: [{ zone: 0, heatwork: atHw }] }, 0)), 'status profile_name autotune selects the next-cone line');
-assert(z({ profile_name: 'autotune', zones: [{ zone: 0, heatwork: Object.assign({}, atHw, { pct: 10 }) }] }, 0).indexOf('of the way') > 0 &&
+assert(/of the way to cone 06/.test(z({ profile_id: 255, zones: [{ zone: 0, heatwork: atHw }] }, 0)), 'status profile_id 255 (the autotune pseudo-profile) selects the next-cone line');
+assert(z({ profile_id: 255, zones: [{ zone: 0, heatwork: Object.assign({}, atHw, { pct: 10 }) }] }, 0).indexOf('of the way') > 0 &&
+  z({ profile_id: 3, profile_name: 'autotune', zones: [{ zone: 0, heatwork: Object.assign({}, atHw, { pct: 10 }) }] }, 0).indexOf('of the way') < 0 &&
   z({ profile_name: 'Cone 6', zones: [{ zone: 0, heatwork: Object.assign({}, atHw, { pct: 10 }) }] }, 0).indexOf('of the way') < 0, 'a normal firing below its target is not switched to the next-cone line');
 assert(z({ zones: [{ zone: 0, heatwork: okHw }] }, 1) === '' && z(null, 0) === '' && z({ zones: [{ zone: 0 }] }, 0) === '' && z({ zones: [{ zone: 0, heatwork: okHw }] }, null) === '',
   'no bar for missing zone / null status / absent object / null zone index');

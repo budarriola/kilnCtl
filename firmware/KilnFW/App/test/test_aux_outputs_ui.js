@@ -88,6 +88,7 @@ function mkDash(opts) {
     window: { kcEscapeHtml: (s) => String(s) },
     isFiringActive: (s) => s === 'running' || s === 'paused',
     isAutotuneActive: (s) => s === 'settling' || s === 'stepping' || s === 'relay_approach' || s === 'relay_cycling',
+    rcAtActive: (a) => !!a && !!a.state && a.state !== 'idle' && a.state !== 'done' && a.state !== 'aborted',
     lastExecStData: opts.exec || null,
     lastAutotuneStatus: opts.autotune || null,
     lastChannelsData: { relays: opts.relays || [{ relay: 1, on: false }, { relay: 2, on: true }] },
@@ -124,6 +125,8 @@ d = mkDash({ exec: { state: 'paused' } });
 assert(/disabled/.test(d.card.innerHTML), 'NEGATIVE: a paused firing also disables the toggles');
 d = mkDash({ autotune: { state: 'relay_cycling' } });
 assert(/disabled/.test(d.card.innerHTML), 'NEGATIVE: mid-autotune disables the toggles');
+d = mkDash({ exec: { state: 'idle' }, autotune: { state: 'allzones', method: 'allzones' } });
+assert(/disabled/.test(d.card.innerHTML), 'M1: the relay phase of an all-zones autotune (state allzones, executor idle) disables the toggles too');
 d = mkDash({ exec: { state: 'done' }, autotune: { state: 'idle' } });
 assert(!/disabled/.test(d.card.innerHTML), 'finished/idle states do not disable the toggles');
 d = mkDash({ relays: [] });

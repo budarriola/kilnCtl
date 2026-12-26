@@ -279,9 +279,8 @@
   .relay-tag.relay-on { color: #fff; background: var(--ok); border-color: var(--ok); }
   .relay-tag.relay-off { color: var(--muted); background: transparent; }
   .relay-tag.relay-unknown { color: var(--muted); background: transparent; font-style: italic; }
-  /* Press-and-hold PID popup (2026-09-01, owner: "allow the user to hold a
-     zone on the dashboard and create a popup that allows them to adjust the
-     pid parameters while it is running"). Minimal, self-contained modal --
+  /* PID popup, opened by the visible PID button on a zone card (it began on 2026-09-01 as a press-and-hold gesture; the hold is gone, and
+     the values can no longer be changed while a run is active). Minimal, self-contained modal --
      no modal pattern existed anywhere on this page before this, so this is
      the first one; kept plain (no animation, no focus trap beyond click-
      outside-to-cancel) rather than building a general-purpose dialog
@@ -527,7 +526,7 @@
 <!-- FD-04: wall-clock footer from /api/status time_synced/time_now_epoch (SNTP, display only). -->
 <div id="wallClockFooter" class="empty" style="margin-top:1em;font-size:0.85em"></div>
 
-<!-- Press-and-hold PID popup (2026-09-01) -- markup only, built once here
+<!-- PID popup (opened by the PID button on a zone card) -- markup only, built once here
      rather than injected via JS, so it exists in the DOM before the
      trailing inline script tag below (which runs BEFORE the deferred
      nav.js/app.js) ever looks for it. Content is filled in by
@@ -920,7 +919,7 @@ function pidPopupActualText(zi, st) {
 function pidPopupRunActive() {
   var st = lastExecStatus;
   var exec = !!(st && isFiringActive(st.state));
-  var at = !!(lastAutotuneStatus && isAutotuneActive(lastAutotuneStatus.state));
+  var at = rcAtActive(lastAutotuneStatus); // not isAutotuneActive(): the relay phase of an all-zones run reports state "allzones" with the executor idle
   return exec || at;
 }
 function pidPopupZoneInRun(zi) {
@@ -938,6 +937,7 @@ function refreshPidPopupLive() {
   var actualTxt = pidPopupActualText(pidPopupZone, st);
   var zst = st && (st.zones || []).filter(function (z) { return z.zone === pidPopupZone; })[0];
   var errTxt = 'no firing running on this zone -- nothing to compare against';
+  if (!pidPopupZoneInRun(pidPopupZone) && rcAtActive(lastAutotuneStatus)) errTxt = 'autotune running, no setpoint for this zone right now';
   if (pidPopupZoneInRun(pidPopupZone) && zst && zst.actual_valid) {
     errTxt = 'target ' + window.kcUnit.fmt(st.target_c) + ', Controller error ' + fmtDeltaC(zst.actual_c - st.target_c) +
       (zst.duty !== undefined ? ', duty ' + zst.duty.toFixed(3) : '');
@@ -1086,7 +1086,7 @@ function applyPidPopup() {
     // success body is just {"ok":true}, it does not echo the stored
     // values itself.
     return fetch('/api/zones').then(function (r2) { return r2.json(); }).then(function (cfg2) {
-      if (pidPopupZone !== zi) return; // popup moved to a different zone meanwhile
+      if (pidPopupZone !== zi) { pidPopupApplying = false; return; } // popup closed or moved meanwhile: the flag must not stay set for the next popup
       var stored = cfg2.zones[zi];
       var matched = Math.abs(stored.pid_kp - kpR.value) < 1e-6 && Math.abs(stored.pid_ki - kiR.value) < 1e-9 &&
         Math.abs(stored.pid_kd - kdR.value) < 1e-6;
@@ -1118,7 +1118,7 @@ function applyPidPopup() {
   });
 }
 
-// Visible "PID" button on a zone card (replaces the hidden long press); only a channel that IS a zone has a PID to edit. The cards are rebuilt
+// Visible "PID" button on a zone card (it replaced a hidden press-and-hold gesture, which no longer exists); only a channel that IS a zone has a PID to edit. The cards are rebuilt
 // every poll tick, so one delegated click listener on #channels (bottom of the script) opens the popup from data-zone.
 function pidButtonHtml(zi) {
   if (zi === null || zi === undefined) return '';
@@ -1189,7 +1189,7 @@ function heatworkBarHtml(hw, isAutotune) {
 }
 function zoneHeatworkHtml(st, zi) {
   var zst = zi !== null && st ? (st.zones || []).filter(function (z) { return z.zone === zi; })[0] : null;
-  return zst ? heatworkBarHtml(zst.heatwork, !!(st && st.profile_name === 'autotune')) : '';
+  return zst ? heatworkBarHtml(zst.heatwork, !!(st && Number(st.profile_id) === 255)) : '';
 }
 
 // F5: a zone whose thermo_mask is exactly 8 (J7, the Pico's safety thermocouple) claims no
@@ -1247,6 +1247,21 @@ function zoneOrderedRows(chRows, j7Rows) {
   return out;
 }
 
+// The cards are rebuilt every poll, which would lose a tap (or the keyboard focus) that spans a rebuild. While a PID button is pressed or
+// focused the rebuild is skipped for at most CH_DEFER_MAX_MS, so live temperatures can never freeze for longer than that.
+var CH_DEFER_MAX_MS = 4000, chDeferSince = 0, pidBtnDown = false;
+function channelsRebuildDeferred() {
+  var ae = document.activeElement;
+  var busy = pidBtnDown || !!(ae && ae.classList && ae.classList.contains('pid-btn'));
+  if (!busy) { chDeferSince = 0; return false; }
+  if (!chDeferSince) chDeferSince = Date.now();
+  if (Date.now() - chDeferSince >= CH_DEFER_MAX_MS) { chDeferSince = 0; return false; }
+  return true;
+}
+function renderChannelsGuarded(data, st) {
+  if (channelsRebuildDeferred()) { lastChannelsData = data; lastJ7St = st || null; return; }
+  renderChannels(data, st);
+}
 function renderChannels(data, st) {
   lastChannelsData = data;
   lastJ7St = st || null;
@@ -5153,15 +5168,25 @@ function rcSweepTick() {
   rcSweepTimer = setTimeout(rcSweepTick, fast ? 5000 : 30000); // next tick is scheduled first
   return rcPollSweep();
 }
+// fetch with a hard time limit: rejects after ms so a request that never answers cannot leave rcBusy (and so Abort) disabled for good.
+function rcFetchTimeout(url, init, ms) {
+  return new Promise(function (resolve, reject) {
+    var ac = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    var o = {}; Object.keys(init || {}).forEach(function (k) { o[k] = init[k]; });
+    if (ac) o.signal = ac.signal;
+    var to = setTimeout(function () { if (ac) ac.abort(); reject(new Error('timeout')); }, ms);
+    fetch(url, o).then(function (r) { clearTimeout(to); resolve(r); }, function (e) { clearTimeout(to); reject(e); });
+  });
+}
 function rcPost(url, body, what, onOk) {
   rcSeq++; rcBusy = true; rcMsg = ''; runCardRender();
   var o = { method: 'POST' };
   if (body !== null) { o.headers = { 'Content-Type': 'application/x-www-form-urlencoded' }; o.body = body; }
   function done() { rcSeq++; rcBusy = false; pollAutotune(); rcPollSweep(); }
-  return fetch(url, o).then(function (r) {
+  return rcFetchTimeout(url, o, 60000).then(function (r) {
     return r.text().then(function (t) {
       var j = null; try { j = JSON.parse(t); } catch (e) { j = null; }
-      if (r.ok) { rcMsg = onOk(j); rcNotice = ''; } else {
+      if (r.ok) { rcMsg = onOk(j, t); rcNotice = ''; } else {
         rcMsg = what + ' failed: ' + ((j && (j.error || j.message)) || String(t || ('HTTP ' + r.status)).slice(0, 160)) + (r.status === 409 && what === 'Accept' ? ' Nothing was written.' : '');
       }
       done();
@@ -5186,38 +5211,48 @@ var RC_AT_DISCARD_TEXT = 'Discard this autotune result? It cannot be recovered.'
 // rcAsking: one dialog at a time. A second click while a dialog is open must not queue a second dialog behind it; rcBusy stays free so
 // nothing else on the card is blocked while the operator thinks.
 var rcAsking = false;
+// Asks through kcConfirm. Resolves true (OK), false (cancelled), or 'unavailable' when kcConfirm is missing or throws (rcAsking is cleared
+// in every case: a broken dialog must not leave the controls dead).
+function rcAskConfirm(text, opts) {
+  rcAsking = true;
+  var p = null;
+  try { p = typeof window.kcConfirm === 'function' ? window.kcConfirm(text, opts) : null; } catch (e) { p = null; }
+  if (!p || typeof p.then !== 'function') { rcAsking = false; return Promise.resolve('unavailable'); }
+  return p.then(function (ok) { rcAsking = false; return !!ok; }, function () { rcAsking = false; return false; });
+}
 function runCardDiscard() {
   if (rcAsking || rcBusy) return Promise.resolve();
-  rcAsking = true;
-  return window.kcConfirm(RC_AT_DISCARD_TEXT, { title: 'Discard result', okLabel: 'Discard' }).then(function (ok) {
-    rcAsking = false;
-    if (!ok) return;
+  return rcAskConfirm(RC_AT_DISCARD_TEXT, { title: 'Discard result', okLabel: 'Discard' }).then(function (ok) {
+    if (ok !== true) return; // cancelled, or no dialog available: a discard never goes out unasked
     return rcPost('/api/autotune/abort', 'dismiss=1', 'Discard', function () { return 'Result discarded.'; });
-  }, function () { rcAsking = false; });
+  });
 }
-// Abort asks first (autotune only), then re-checks AFTER the answer that the run is still active and posts only then (a click just after
-// the run ended, or a dialog left open while it finished, must not touch its result). The current sweep is short and an immediate stop is
-// useful there, so it deliberately has NO dialog: Abort goes straight to the re-check.
+// Abort asks first (autotune only) and then posts the plain abort straight away: with no run active the board answers "ok: no run active" and
+// changes nothing (only dismiss=1 erases a result), so no re-check is needed and the report comes from the board's reply. If the dialog is
+// unavailable the abort goes out directly. The current sweep is short and an immediate stop is useful there, so it has NO dialog; its
+// re-check skips the POST only on a good reply that names an ended state.
+function rcAbortPost(u) {
+  return rcPost(u, null, 'Abort', function (j, t) { return /no run active/.test(t || '') ? 'The run had already ended. Nothing was aborted.' : 'Abort sent.'; });
+}
 function runCardAbort() {
   var u = document.getElementById('runAbortBtn').getAttribute('data-url');
   if (!u || rcBusy || rcAsking) return Promise.resolve();
-  var sweep = u.indexOf('current_sweep') >= 0;
-  if (sweep) return rcAbortRecheck(u, true);
-  rcAsking = true;
-  return window.kcConfirm(RC_AT_STOP_TEXT, { title: 'Stop autotune', okLabel: 'Stop autotune' }).then(function (ok) {
-    rcAsking = false;
-    if (!ok) return;
-    return rcAbortRecheck(u, false);
-  }, function () { rcAsking = false; });
+  if (u.indexOf('current_sweep') >= 0) return rcSweepAbort(u);
+  return rcAskConfirm(RC_AT_STOP_TEXT, { title: 'Stop autotune', okLabel: 'Stop autotune' }).then(function (ok) {
+    if (ok === false) return;
+    return rcAbortPost(u);
+  });
 }
-function rcAbortRecheck(u, sweep) {
+var RC_SWEEP_ENDED = ['idle', 'done', 'aborted', 'failed'];
+function rcSweepAbort(u) {
   rcBusy = true; runCardRender();
-  return fetch(sweep ? '/api/zones/current_sweep/status' : '/api/autotune', { headers: { 'X-Kiln-Background': '1' } }).then(function (r) { return r.json(); }).then(function (s) {
-    return sweep ? s && s.state === 'running' : rcAtActive(s);
-  }).catch(function () { return true; }).then(function (still) {
+  return rcFetchTimeout('/api/zones/current_sweep/status', { headers: { 'X-Kiln-Background': '1' } }, 3000).then(function (r) {
+    if (!r.ok) return false;
+    return r.json().then(function (s) { return !!s && RC_SWEEP_ENDED.indexOf(s.state) >= 0; });
+  }).catch(function () { return false; }).then(function (ended) {
     rcBusy = false;
-    if (!still) { rcMsg = 'The run had already ended. Nothing was aborted.'; pollAutotune(); rcPollSweep(); return; }
-    return rcPost(u, null, 'Abort', function () { return 'Abort sent.'; });
+    if (ended) { rcMsg = 'The run had already ended. Nothing was aborted.'; pollAutotune(); rcPollSweep(); return; }
+    return rcAbortPost(u);
   });
 }
 // Dismiss clears only the result being shown (a pending sweep result stays and is shown next), or a message / notice.
@@ -6014,7 +6049,7 @@ var auxDash = { admin: false, relays: [], view: [] }; // view: WEBAT, the enable
 
 function auxBlockedReason() {
   if (lastExecStData && isFiringActive(lastExecStData.state)) return AUX_BLOCKED_TEXT;
-  if (typeof lastAutotuneStatus !== 'undefined' && lastAutotuneStatus && isAutotuneActive(lastAutotuneStatus.state)) {
+  if (typeof lastAutotuneStatus !== 'undefined' && rcAtActive(lastAutotuneStatus)) { // includes state "allzones" (relay phase)
     return AUX_BLOCKED_TEXT;
   }
   return '';
@@ -6171,7 +6206,7 @@ function poll() {
       // extra firing confirmation below reads the same live snapshot every
       // other status-derived control on this page already uses.
       lastWatchdogPanicDisabled = !!data.watchdog_panic_disabled;
-      renderChannels(data, st);
+      renderChannelsGuarded(data, st);
       renderWallClockFooter(data);
       renderAuxCard();
       renderLoggedOutLines();
@@ -6247,7 +6282,7 @@ var POLL_FAST_MS = 2000, POLL_IDLE_MS = 5000;
 function pollDelayMs() {
   var exec = lastExecStatus;
   if (!exec || isFiringActive(exec.state)) return POLL_FAST_MS;
-  if (lastAutotuneStatus && isAutotuneActive(lastAutotuneStatus.state)) return POLL_FAST_MS;
+  if (rcAtActive(lastAutotuneStatus)) return POLL_FAST_MS; // includes state "allzones"
   return POLL_IDLE_MS;
 }
 
@@ -6327,8 +6362,11 @@ setInterval(function () { if (!rcFastTimer) pollAutotune(); }, 10000); // matche
 setInterval(function () { if (window.kcSessionRole === 'none') loadPublicView(); }, 10000);
 document.getElementById('channels').addEventListener('click', function (e) {
   var b = e.target && e.target.closest ? e.target.closest('.pid-btn') : null;
+  pidBtnDown = false;
   if (b) openPidPopupOrLogin(Number(b.getAttribute('data-zone')));
 });
+document.getElementById('channels').addEventListener('pointerdown', function (e) { pidBtnDown = !!(e.target && e.target.closest && e.target.closest('.pid-btn')); });
+['pointerup', 'pointercancel', 'pointerleave'].forEach(function (ev) { document.getElementById('channels').addEventListener(ev, function () { pidBtnDown = false; }); });
 document.getElementById('runAbortBtn').addEventListener('click', runCardAbort);
 document.getElementById('runAcceptBtn').addEventListener('click', runCardAccept);
 document.getElementById('runDiscardBtn').addEventListener('click', runCardDiscard);

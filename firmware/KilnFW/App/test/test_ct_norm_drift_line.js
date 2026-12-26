@@ -82,7 +82,7 @@ assert(tcl([0, 2, 0], [0, 7, 0], null, 2) === 'Zone Bottom thermocouple reading 
 assert(tcl([1, 2, 0], [3, 7, 0], null, 2).indexOf('Zone Top thermocouple reading dropped out 1 time') === 0 && tcl([1, 2, 0], [3, 7, 0], null, 2).indexOf('Zone Bottom thermocouple reading dropped 2 times') > 0, 'tcdrop: a zone without a fall keeps "dropped out" next to one with a fall');
 const heldTag = (st, zi) => { ctx.ht_ = st; ctx.hz_ = zi; return vm.runInContext('tcHeldTag(ht_, hz_)', ctx); };
 assert(heldTag({ tc_held: 2 }, 1).indexOf('(held)') > 0 && heldTag({ tc_held: 2 }, 0) === '' && heldTag({}, 1) === '' && heldTag(null, 1) === '' && heldTag({ tc_held: 3 }, null) === '', 'tcdrop: the (held) tag shows only on a zone whose bit is set');
-assert(/label \+ tcHeldTag\(st, zi\) \+ '<\/span><span class="temp">'/.test(SRC) && /zoneName\(zi\) \+ '<\/span>' \+ tcHeldTag\(st, zi\)/.test(SRC), 'tcdrop: both the channel tile and the J7 tile carry the held tag');
+assert(/label \+ tcHeldTag\(st, zi\) \+ pidButtonHtml\(zi\) \+ '<\/span><span class="temp">'/.test(SRC) && /zoneName\(zi\) \+ '<\/span>' \+ tcHeldTag\(st, zi\) \+ pidButtonHtml\(zi\)/.test(SRC), 'tcdrop: both the channel tile and the J7 tile carry the held tag');
 assert(SRC.indexOf('rcTcdF = st ? (st.tc_fall | 0) : 0;') > 0, 'tcdrop: the poll feeds tc_fall');
 ctx.zonesCache.zones = ZONES;
 vm.runInContext('rcCtMask = 0; rcCtMeans = null; rcTcdN = [2, 0, 0]; rcTcdS = [7, 0, 0]; runCardRender();', ctx);

@@ -51,9 +51,9 @@ const document = { getElementById: () => ({ getAttribute: () => abortUrl }) };
 let abortUrl = '/api/autotune/abort';
 function runCardRender() {} function pollAutotune() {} function rcPollSweep() {}
 function rcPost(u, b, w) { calls.push(['post', u, b, w]); return Promise.resolve(); }
-function fetch(u) { calls.push(['fetch', u]); return Promise.resolve({ json: () => Promise.resolve(u.indexOf('current_sweep') >= 0 ? { state: 'running' } : atStatus) }); }
+function fetch(u) { calls.push(['fetch', u]); return Promise.resolve({ ok: true, json: () => Promise.resolve(u.indexOf('current_sweep') >= 0 ? { state: 'running' } : atStatus) }); }
 eval(stmt('var RC_AT_STOP_TEXT')); eval(stmt('var RC_AT_DISCARD_TEXT')); eval('var rcAsking = false;');
-eval(fn('rcAtActive')); eval(fn('runCardDiscard')); eval(fn('runCardAbort')); eval(fn('rcAbortRecheck'));
+eval(stmt('var RC_SWEEP_ENDED')); eval(fn('rcAtActive')); eval(fn('rcFetchTimeout')); eval(fn('rcAskConfirm')); eval(fn('runCardDiscard')); eval(fn('rcAbortPost')); eval(fn('runCardAbort')); eval(fn('rcSweepAbort'));
 (async () => {
   const out = {};
   // 1: autotune abort asks first; nothing sent while the dialog is open; rcBusy stays free; a second click does not stack
@@ -63,10 +63,10 @@ eval(fn('rcAtActive')); eval(fn('runCardDiscard')); eval(fn('runCardAbort')); ev
   out.callsWhileOpen = calls.length; out.busyWhileOpen = rcBusy;
   answers[0](false); await settle();
   out.callsAfterCancel = calls.length;
-  // 2: OK, but the run finished while the dialog was open
+  // 2: OK posts the plain abort straight away (no re-check GET): a run that already ended is reported from the board's reply
   confirms = []; answers = []; calls = []; atStatus = { state: 'done' };
   runCardAbort(); await settle(); answers[0](true); await settle();
-  out.endedPosts = calls.filter(c => c[0] === 'post').length; out.endedMsg = rcMsg;
+  out.endedPosts = calls.filter(c => c[0] === 'post').length; out.endedFetches = calls.filter(c => c[0] === 'fetch').length;
   // 3: OK and still active
   confirms = []; answers = []; calls = []; atStatus = { state: 'stepping' }; rcMsg = '';
   runCardAbort(); await settle(); answers[0](true); await settle();
@@ -95,7 +95,7 @@ let calls = [], confirms = [], answers = [], atStatus = { state: 'relay_cycling'
 const window = { kcConfirm: (m, o) => { confirms.push({ m, o }); return new Promise(r => answers.push(r)); } };
 function pollAutotune() { pollN++; }
 function fetch(u, o) { calls.push([u, o && o.method]); return Promise.resolve({ ok: true, json: () => Promise.resolve(atStatus), text: () => Promise.resolve('') }); }
-eval(stmt('var AT_STOP_TEXT')); eval('var atAsking = false;'); eval(fn('atRunActive')); eval(fn('atConfirmedAbort'));
+eval(stmt('var AT_STOP_TEXT')); eval('var atAsking = false;'); eval(stmt('var AT_ENDED_TEXT')); eval(fn('azErrorText')); eval(fn('atAskConfirm')); eval(fn('atAbortFailText')); eval(fn('atConfirmedAbort'));
 (async () => {
   const out = {};
   atConfirmedAbort(() => {}); atConfirmedAbort(() => {}); await settle();
@@ -130,7 +130,7 @@ def test_dashboard_run_card_abort_and_discard_confirm(tmp_path):
     assert o["text"] == AT_STOP and o["opts"]["okLabel"] == "Stop autotune"
     assert o["callsWhileOpen"] == 0 and o["busyWhileOpen"] is False, "nothing is sent and rcBusy is free while the dialog is open"
     assert o["callsAfterCancel"] == 0, "Cancel does nothing"
-    assert o["endedPosts"] == 0 and "already ended" in o["endedMsg"], "a run that finished while the dialog was open is not aborted"
+    assert o["endedPosts"] == 1 and o["endedFetches"] == 0, "OK posts the plain abort straight away, with no re-check GET"
     assert o["activePosts"] == ["/api/autotune/abort"], "OK with the run still active posts the abort"
     assert o["reaskAfterCancel"] == 2, "after a Cancel the control works again"
     assert o["sweepDialogs"] == 0 and o["sweepPosts"] == ["/api/zones/current_sweep/abort"], "the current-sweep abort stays immediate"
@@ -144,7 +144,7 @@ def test_zones_page_autotune_abort_confirms_and_rechecks(tmp_path):
     o = _run(_ZONES, _ZONES_CASES, tmp_path)
     assert o["dialogs"] == 1 and o["text"] == AT_STOP and o["opts"]["okLabel"] == "Stop autotune"
     assert o["callsOpen"] == 0 and o["callsCancel"] == 0
-    assert o["endedAborts"] == 0, "a run that ended while the dialog was open: no abort POST"
+    assert o["endedAborts"] == 1, "OK posts the plain abort straight away (no re-check): the board treats it as a no-op when nothing runs"
     assert o["activeAborts"] == ["/api/autotune/abort"]
 
 
@@ -154,19 +154,19 @@ def test_zones_page_buttons_go_through_the_confirm_helpers():
         m = re.search(r"getElementById\('%s'\)\.addEventListener\('click', function \(\) \{(.*?)\n\}\);" % btn, h, re.S)
         assert m and "atConfirmedAbort(" in m.group(1) and "fetch(" not in m.group(1), btn
     m = re.search(r"getElementById\('azDiscardBtn'\)\.addEventListener\('click', function \(\) \{(.*?)\n\}\);", h, re.S)
-    assert m and "kcConfirm(" in m.group(1) and "fetch(" not in m.group(1) and "okLabel: 'Discard'" in m.group(1)
+    assert m and "atAskConfirm(" in m.group(1) and "fetch(" not in m.group(1) and "okLabel: 'Discard'" in m.group(1)
     assert "window.confirm" not in h
 
 
 def test_sticky_stop_bar_names_an_autotune():
     a = _APP.read_text(encoding="utf-8")
-    assert "st.profile_name === 'autotune'" in a
+    assert "Number(st.profile_id) === 255" in a and "profile_name === 'autotune'" not in a
     assert AT_STOP in a and "okLabel: 'Stop autotune'" in a
     assert "Stop this firing now?" in a
 
 
 def test_lcd_stop_dialog_names_an_autotune():
     c = _LCD.read_text(encoding="utf-8")
-    assert "const bool at = autotune_engine_is_active();" in c and "at ? \"Stop this autotune now?" in c
+    assert "const bool at = autotune_engine_allzones_active();" in c and "const bool at = autotune_engine_is_active()" not in c and "at ? \"Stop this autotune now?" in c
     assert "Stop this autotune now? The heaters turn off and everything measured so far" in c
     assert "Stop this firing now?" in c

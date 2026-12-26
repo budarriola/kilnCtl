@@ -45,22 +45,24 @@ const els = {};
 ['runCard', 'runCardNotice', 'runCardCtDrift', 'runCardCtNone', 'runCardText', 'runCardMsg', 'runAbortBtn', 'runAcceptBtn', 'runDiscardBtn', 'runDismissBtn', 'runZonesLink'].forEach((id) => {
   els[id] = { hidden: true, textContent: '', disabled: false, attrs: {}, setAttribute(k, v) { this.attrs[k] = v; }, getAttribute(k) { return this.attrs[k]; } };
 });
-let calls = [], answers = [], pollAt = 0, loadZ = 0, timers = [];
+let calls = [], answers = [], pollAt = 0, loadZ = 0, timers = [], timerFns = [];
 const wdw = { kcSessionRole: 'admin', sessionStorage: win.sessionStorage };
 require('./_kcdur_loader.js').loadKcDur(wdw);
+wdw.kcConfirm = () => Promise.resolve(true);
 const ctx = { window: wdw, JSON, Number, Math, Promise, Date, String, isNaN, Array, Object, console,
-  setTimeout: (f, ms) => { timers.push(ms); return timers.length; }, clearTimeout() {},
+  setTimeout: (f, ms) => { timers.push(ms); timerFns.push(f); return timers.length; }, clearTimeout() {},
   document: { getElementById: (id) => els[id] },
   pollAutotune() { pollAt++; }, loadZones() { loadZ++; },
   fetch: (url, o) => { calls.push({ url, method: o && o.method, body: o && o.body }); const a = answers.length ? answers.shift() : { ok: true, text: '{}' };
     if (a.reject) return Promise.reject(a.reject);
+    if (a.hang) return new Promise(() => {}); // a request that never answers
     return Promise.resolve({ ok: a.ok, status: a.ok ? 200 : (a.status || 409), text: () => Promise.resolve(a.text), json: () => Promise.resolve(JSON.parse(a.text)) }); } };
 vm.createContext(ctx);
 const start = MAIN.indexOf('// Run card: an autotune'); const end = MAIN.indexOf('function isAutotuneActive(state) {');
 vm.runInContext(MAIN.slice(start, end), ctx);
 const run = (c) => vm.runInContext(c, ctx);
 const AZ_OK = { method: 'allzones', state: 'done', az_phase_name: 'relay', az_tuned_zones: [0], az_flag_names: [], az_result: [{ zone: 0, kind: 'full', kp: 5, ti_s: 100 }] };
-const reset = () => { run('rcAtSeen = false; rcSwSeen = false; rcBusy = false; rcMsg = ""; rcNotice = ""; rcNoticeShown = false; rcLastAt = null; rcLastSw = null; rcSeq = 0; rcFastTimer = null;'); calls = []; answers = []; pollAt = 0; loadZ = 0; timers = []; };
+const reset = () => { run('rcAtSeen = false; rcSwSeen = false; rcBusy = false; rcMsg = ""; rcNotice = ""; rcNoticeShown = false; rcLastAt = null; rcLastSw = null; rcSeq = 0; rcFastTimer = null;'); calls = []; answers = []; pollAt = 0; loadZ = 0; timers = []; timerFns = []; run("rcAsking = false;"); };
 const J = JSON.stringify;
 (async () => {
   let m = run('rcModel({state:"stepping",zone:1,elapsed_s:40},{state:"idle"},false,false)');
@@ -261,7 +263,7 @@ const J = JSON.stringify;
       isFiringActive: () => false, chColor: (n) => vm.runInContext('chColor(' + n + ')', c2), zoneTileColor: (a, b) => vm.runInContext('zoneTileColor(' + (a === null ? 'null' : a) + ',' + b + ')', c2),
       zoneName: (zi) => 'Zone ' + (zi + 1), faultText: () => 'x', console, lastChannelsData: null, lastJ7St: null, attachLongPress() {}, renderSafetyCard() { return null; }, renderCurrentCard() { return null; }, setTimeout, clearTimeout };
     vm.createContext(rc);
-    ['relayNumbersForChannel', 'relayStatusHtml', 'singleZoneCtTag', 'zoneLoadTagsHtml', 'hwConeLabel', 'heatworkBarHtml', 'zoneHeatworkHtml', 'zoneIndexForChannel', 'j7ZoneRows', 'zoneOrderedRows', 'tcHeldTag', 'renderChannels']
+    ['relayNumbersForChannel', 'relayStatusHtml', 'singleZoneCtTag', 'zoneLoadTagsHtml', 'hwConeLabel', 'heatworkBarHtml', 'zoneHeatworkHtml', 'zoneIndexForChannel', 'j7ZoneRows', 'zoneOrderedRows', 'tcHeldTag', 'pidButtonHtml', 'renderChannels']
       .forEach((n) => vm.runInContext(extractFunction(MAIN, n), rc));
     rc.data = { thermo_ready: true, relays: [], safety_temp_c: 400, channels: [{ channel: 1, valid: true, temp_c: 250, cj_c: 20, fault_status: 0, spi_failed: false, stale: false, age_ms: 100 }, { channel: 2, valid: true, temp_c: 260, cj_c: 20, fault_status: 0, spi_failed: false, stale: false, age_ms: 100 }] };
     vm.runInContext('renderChannels(data, null)', rc);
@@ -289,20 +291,63 @@ const J = JSON.stringify;
   reset(); run('rcLastAt = ' + J(AZ_OK));
   await run('runCardDiscard()');
   assert(calls[0].url === '/api/autotune/abort' && calls[0].body === 'dismiss=1', 'dashboard Discard posts dismiss=1');
-  assert(/getElementById\('azDiscardBtn'\)\.addEventListener\('click'[\s\S]{0,300}body: 'dismiss=1'/.test(ZONES), 'Zones page Discard posts dismiss=1');
+  assert(/getElementById\('azDiscardBtn'\)\.addEventListener\('click'[\s\S]{0,400}azDoDiscard\(st\)/.test(ZONES) && /function azDoDiscard[\s\S]{0,200}body: 'dismiss=1'/.test(ZONES), 'Zones page Discard posts dismiss=1');
   assert(!/getElementById\('azAbortBtn'\)\.addEventListener\('click'[\s\S]{0,200}dismiss/.test(ZONES), 'Zones page Abort sends no dismiss');
   // dashboard Abort: re-checks, posts only while the run is active; disabled while busy
-  reset(); run('rcLastAt = {state:"stepping",zone:0}; runCardRender()');
-  answers = [{ ok: true, text: '{"state":"done","method":"step"}' }];
+  reset(); run('rcAtSeen = true; rcLastAt = {state:"stepping",zone:0}; runCardRender()');
+  answers = [{ ok: true, text: 'ok: no run active' }];
   await run('runCardAbort()');
-  assert(calls.length >= 1 && calls[0].url === '/api/autotune' && !calls.some((c) => c.method === 'POST') && /already ended/.test(run('rcMsg')), 'Abort after the run ended posts nothing');
-  reset(); run('rcLastAt = {state:"stepping",zone:0}; runCardRender()');
-  answers = [{ ok: true, text: '{"state":"stepping"}' }, { ok: true, text: 'ok' }];
+  assert(calls.filter((c) => c.method === 'POST').length === 1 && calls[0].url === '/api/autotune/abort' && calls[0].method === 'POST' && /already ended\. Nothing was aborted/.test(run('rcMsg')), 'Abort after the run ended: the plain abort is posted and the board reply "ok: no run active" is reported as ended');
+  reset(); run('rcAtSeen = true; rcLastAt = {state:"stepping",zone:0}; runCardRender()');
+  answers = [{ ok: true, text: 'ok' }];
   await run('runCardAbort()');
-  assert(calls[0].url === '/api/autotune' && calls[1].url === '/api/autotune/abort' && calls[1].method === 'POST' && calls[1].body === undefined, 'Abort of a live run posts the abort route with no body');
+  assert(calls.filter((c) => c.method === 'POST').length === 1 && calls[0].url === '/api/autotune/abort' && calls[0].method === 'POST' && calls[0].body === undefined && run('rcMsg') === 'Abort sent.', 'Abort of a live run posts the abort route straight after OK, with no body and no re-check GET');
   run('rcBusy = true; runCardRender()');
   assert(els.runAbortBtn.disabled === true, 'Abort is disabled while busy');
   run('rcBusy = false');
+  // M3: stop outcomes. The plain abort is posted straight after OK and reported from the board's reply; nothing may leave Abort disabled for good.
+  {
+    const setConfirm = (mode) => { ctx.window.kcConfirm = mode === 'missing' ? undefined : mode === 'throw' ? () => { throw new Error('x'); } : () => Promise.resolve(mode === 'ok'); };
+    const flush = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); };
+    const fire = () => { const fs2 = timerFns.slice(); timerFns = []; fs2.forEach((f) => f()); };
+    const atAbort = async (answer, mode) => { reset(); setConfirm(mode || 'ok'); run('rcAtSeen = true; rcLastAt = {state:"stepping",zone:0}; runCardRender()'); answers = [answer]; const p = run('runCardAbort()'); await flush(); if (answer.hang) { fire(); } await p; await flush(); };
+    const idle = () => run('rcBusy') === false && run('rcAsking') === false && els.runAbortBtn.disabled === false;
+    await atAbort({ ok: true, text: 'ok: no run active' });
+    assert(/already ended/.test(run('rcMsg')) && calls.filter((c) => c.method === 'POST').length === 1 && idle(), 'M3: 200 "ok: no run active" reports the run ended after one plain POST');
+    await atAbort({ ok: false, status: 500, text: '{"error":"boom"}' });
+    assert(/Abort failed: boom/.test(run('rcMsg')) && !/already ended/.test(run('rcMsg')) && calls[0].method === 'POST' && idle(), 'M3: a 500 JSON reply is a failure, never "run ended"');
+    await atAbort({ ok: false, status: 409, text: 'mode gate' });
+    assert(/Abort failed: mode gate/.test(run('rcMsg')) && idle(), 'M3: a 409 reply is a failure');
+    await atAbort({ reject: new Error('net') });
+    assert(/Abort failed: could not reach the board/.test(run('rcMsg')) && idle(), 'M3: a network reject is reported, Abort stays usable');
+    await atAbort({ hang: true });
+    assert(/Abort failed: could not reach the board/.test(run('rcMsg')) && idle(), 'M3: no answer: the POST times out, Abort is enabled again');
+    await atAbort({ ok: true, text: 'ok' }, 'missing');
+    assert(calls.length >= 1 && calls[0].method === 'POST' && idle(), 'L4: kcConfirm missing: the abort goes out directly and the flag clears');
+    await atAbort({ ok: true, text: 'ok' }, 'throw');
+    assert(calls.length >= 1 && calls[0].method === 'POST' && idle(), 'L4: kcConfirm throwing: the abort goes out directly and the flag clears');
+    await atAbort({ ok: true, text: 'ok' }, 'cancel');
+    assert(calls.length === 0 && idle(), 'a cancelled dialog sends nothing');
+    for (const mode of ['missing', 'throw']) { reset(); setConfirm(mode); run('rcLastAt = ' + J(AZ_OK)); await run('runCardDiscard()'); await flush(); assert(calls.length === 0 && run('rcAsking') === false, 'L4: Discard with kcConfirm ' + mode + ' does nothing and clears the flag'); }
+    setConfirm('ok');
+    // current sweep: the re-check skips the POST only on a good reply naming an ended state
+    const swAbort = async (answer) => { reset(); run('rcSwSeen = true; rcLastSw = {state:"running",zone_index:0,zones_done:0,zones_total:3}; runCardRender()'); answers = [answer]; const p = run('runCardAbort()'); await flush(); if (answer.hang) { fire(); await flush(); } await p; await flush(); };
+    const swPost = () => calls.some((c) => c.method === 'POST' && c.url === '/api/zones/current_sweep/abort');
+    await swAbort({ ok: true, text: '{"state":"done"}' });
+    assert(!swPost() && /already ended/.test(run('rcMsg')) && idle(), 'M3: sweep re-check with an ended state posts nothing');
+    await swAbort({ ok: true, text: '{"state":"running"}' });
+    assert(swPost() && idle(), 'M3: sweep re-check running: the abort is posted');
+    await swAbort({ ok: false, status: 500, text: '{"error":"x"}' });
+    assert(swPost() && !/already ended/.test(run('rcMsg')), 'M3: sweep re-check 500: the abort is still posted');
+    await swAbort({ ok: true, text: '{"error":"x"}' });
+    assert(swPost(), 'M3: sweep re-check with an unknown state: the abort is still posted');
+    await swAbort({ reject: new Error('net') });
+    assert(swPost() && idle(), 'M3: sweep re-check reject: the abort is still posted');
+    await swAbort({ hang: true });
+    assert(swPost() && idle(), 'M3: sweep re-check with no answer times out (3 s) and the abort is posted');
+    assert(timers.indexOf(3000) >= 0, 'M3: the sweep re-check limit is 3 s');
+    reset();
+  }
   // MED-2: a start less than 60 s old counts as seen
   reset();
   win.sessionStorage.setItem('kcRunKind', 'autotune'); win.sessionStorage.setItem('kcRunAt', String(Date.now()));

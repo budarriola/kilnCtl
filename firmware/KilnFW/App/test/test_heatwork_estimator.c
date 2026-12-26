@@ -119,6 +119,21 @@ void run_test_heatwork_estimator(void)
         TEST_CHECK(r.next_pct > 50.0f && r.next_pct < 100.0f, "next_pct is the partial progress towards cone 7");
         TEST_CHECK(r.has_target && strcmp(r.target_cone, "7") == 0 && r.pct == r.next_pct, "when the target is the next cone, pct equals next_pct");
         TEST_CHECK_NEAR(r.next_pct * 10.0f, floorf(r.next_pct * 10.0f + 0.5f), 1e-3, "next_pct has one decimal");
+        /* L6: just under the next cone must not round up to 100 % (next_pct and the pct of a target that is the next cone). */
+        {
+            heatwork_state_t q;
+            heatwork_report_t rq;
+            heatwork_reset(&q);
+            q.seen = true;
+            int base = 5;
+            for (int i = 0; i <= base; i++) q.f[i] = 1.0;
+            q.f[base + 1] = 0.99996;
+            float tn = 0.0f;
+            cone_table_temp_c_for_cone(cone_table_get(base + 1)->cone_label, &tn);
+            heatwork_report(&q, tn, &rq);
+            TEST_CHECK(rq.next_cone != NULL && rq.next_pct == 99.9f, "next_pct 99.996 % is capped at 99.9, never 100 before the cone is reached");
+            TEST_CHECK(rq.has_target && rq.pct == 99.9f, "pct of a not yet reached target cone is capped at 99.9 too");
+        }
         /* A half cone below the next whole cone: the next cone after a half cone is the whole cone above it. */
         int hi = -1;
         for (int i = 0; i < cone_table_count(); i++) if (strcmp(cone_table_get(i)->cone_label, "05HALF") == 0) hi = i;

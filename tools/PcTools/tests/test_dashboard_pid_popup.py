@@ -44,7 +44,7 @@ let lastExecStatus = null, lastAutotuneStatus = null, pidPopupZone = null, pidPo
 function zoneLagC() { return 0; }
 function zoneName(i) { return 'Zone ' + (i + 1); }
 function fmtDeltaC(c) { return (c >= 0 ? '+' : '') + c.toFixed(1); }
-eval(fn('isFiringActive')); eval(fn('isAutotuneActive'));
+eval(fn('isFiringActive')); eval(fn('isAutotuneActive')); eval(fn('rcAtActive'));
 eval(fn('pidPopupActualText')); eval(fn('pidPopupRunActive')); eval(fn('pidPopupZoneInRun'));
 eval(fn('refreshPidPopupLive')); eval(fn('updatePidPopupApplyState')); eval(fn('pidButtonHtml'));
 const out = {};
@@ -61,6 +61,8 @@ out.pausedApply = els.pidPopupApplyBtn.disabled;
 // autotune with the executor idle (single zone) also blocks Apply
 lastExecStatus = { state: 'idle', zone_mask: 0, zones: [] }; lastAutotuneStatus = { state: 'relay_cycling' }; live(0);
 out.atApply = els.pidPopupApplyBtn.disabled;
+// M1: the relay phase of an all-zones autotune reports state "allzones" with the executor idle: Apply blocked, own live text
+lastAutotuneStatus = { state: 'allzones', method: 'allzones' }; out.azLive = live(0); out.azApply = els.pidPopupApplyBtn.disabled; out.azNote = els.pidPopupRunNote.style.display;
 lastAutotuneStatus = { state: 'done' }; live(0); out.afterAtApply = els.pidPopupApplyBtn.disabled;
 pidPopupApplying = true; lastAutotuneStatus = null; els.pidPopupApplyBtn.disabled = true; live(0); out.applyingStaysDisabled = els.pidPopupApplyBtn.disabled;
 out.btn = pidButtonHtml(2);
@@ -91,6 +93,8 @@ def test_pid_popup_live_line_run_state_and_apply(tmp_path):
     assert o["runApply"] is True and o["runNote"] == "", "Apply is disabled and the reason shown while a firing runs"
     assert o["pausedApply"] is True, "paused counts as active"
     assert o["atApply"] is True, "an autotune with an idle executor also blocks Apply"
+    assert o["azApply"] is True and o["azNote"] == "", "M1: state allzones with an idle executor blocks Apply"
+    assert "100.0C" in o["azLive"] and "autotune running, no setpoint for this zone right now" in o["azLive"] and "no firing running" not in o["azLive"]
     assert o["afterAtApply"] is False, "a finished autotune does not"
     assert o["applyingStaysDisabled"] is True
     assert 'data-zone="2"' in o["btn"] and ">PID<" in o["btn"] and o["btnNull"] == ""

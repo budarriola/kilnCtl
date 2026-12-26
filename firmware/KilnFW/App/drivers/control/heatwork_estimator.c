@@ -100,6 +100,7 @@ void heatwork_report(const heatwork_state_t *s, float max_target_c, heatwork_rep
         if (!(pct > 0.0)) pct = 0.0;
         if (pct > 100.0) pct = 100.0;
         out->pct = (float)(floor(pct * 10.0 + 0.5) / 10.0);
+        if (s->f[tidx] < 1.0 && out->pct > 99.9f) out->pct = 99.9f; /* rounding must not show 100 % before the target cone is reached */
     }
 
     int next = reached + 1 < n ? reached + 1 : n - 1;
@@ -108,6 +109,7 @@ void heatwork_report(const heatwork_state_t *s, float max_target_c, heatwork_rep
         double np = 100.0 * s->f[reached + 1];
         if (!(np > 0.0)) np = 0.0; /* no upper clamp needed: `reached` is the hottest cone with F >= 1, so F of the cone above it is below 1 */
         out->next_pct = (float)(floor(np * 10.0 + 0.5) / 10.0);
+        if (out->next_pct > 99.9f) out->next_pct = 99.9f; /* 99.96 % of the way rounds to 100.0: the next cone is not reached yet, so never show 100 */
     }
     out->eq_valid = solve_eq_c(&HEATWORK_KINETICS[next], s->f[next], &out->eq_c);
 }

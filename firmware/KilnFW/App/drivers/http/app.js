@@ -2695,7 +2695,7 @@
         lastGoodMs = Date.now();
         hideBanner();
         lastExecState = st && st.state;
-        lastExecIsAutotune = !!(st && st.profile_name === 'autotune');
+        lastExecIsAutotune = !!(st && Number(st.profile_id) === 255); /* profile_id 255 = PROFILE_EXEC_AT_PROFILE_ID; a user profile may carry any name */
         setStopBarVisible(!!(lastExecState && (STOPPABLE_STATES[lastExecState] || ACK_STATES[lastExecState])));
         setPauseResumeState(lastExecState);
         setStopOrAckState(lastExecState);
