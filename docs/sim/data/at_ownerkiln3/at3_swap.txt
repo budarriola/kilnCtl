@@ -1,0 +1,8 @@
+Swap experiment (nominal bracket, firing cone 6 through sim_realexec variant 5, nominal supply), autotune result default seed 0 ("auto") and set L ("L"):
+auto             12.324 h  cone error -5.92 -5.82 -6.33  peak 1093 1096 1087  plateau end, finished short
+L                18.058 h  cone error -0.26 +0.18 -0.84  peak 1183 1190 1173
+auto_midloss     20.201 h  -0.24 +0.16 -0.82  peak 1178 1185 1168   (auto + L's middle-zone loss curve)
+auto_Lkp         18.708 h  -0.28 +0.16 -0.87  peak 1183 1190 1173   (auto + L's Kp, Ki)
+auto_Lkmodel     20.235 h  -0.23 +0.16 -0.80  peak 1176 1183 1167   (auto + L's K, tau, dead time)
+L_autokp         19.156 h  -0.24 +0.17 -0.82  peak 1181 1188 1171   (L + auto's Kp, Ki)
+L_autodead       18.048 h  -0.26 +0.18 -0.84  peak 1183 1190 1173   (L + auto's dead time)
