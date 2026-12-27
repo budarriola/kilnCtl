@@ -1,0 +1,101 @@
+diff --git a/firmware/KilnFW/App/drivers/control/profile_executor_plateau.h b/firmware/KilnFW/App/drivers/control/profile_executor_plateau.h
+index 0ad8712b5..171a6b012 100644
+--- a/firmware/KilnFW/App/drivers/control/profile_executor_plateau.h
++++ b/firmware/KilnFW/App/drivers/control/profile_executor_plateau.h
+@@ -36,6 +36,7 @@ extern "C" {
+ #define PLATEAU_FALL_LIMIT_C (-1.0f)      /* the last two 10 minute climbs must be at least this: a falling reading is refused, sensor noise and a lid effect stay inside it */
+ #define PLATEAU_DECAY_FLOOR_C 1.0f        /* a climb only counts as "before the collapse" when above this ... */
+ #define PLATEAU_DECAY_MIN_RATIO 0.25f     /* ... and the next one must keep at least this share of it: a smooth decay loses a fraction per 10 min, an abrupt stop loses all of it */
++extern int c10g4_mode, c10g4_have; extern float c10g4_fall_c, c10g4_adj2, c10g4_adj3, c10g4_pc[4], c10g4_rellim, c10g4_abslim; /* C10G4 scratch */
+ #define PLATEAU_ONCUR_MAX_AGE_S 3.0f      /* the current rule, see plateau_current_ok */
+ 
+ typedef struct {
+@@ -78,11 +79,18 @@ static inline bool plateau_shape_ok(const plateau_hist_t *h, float meas_c)
+     if (h->n < PLATEAU_BUCKETS || h->best_climb_c < PLATEAU_PROVEN_CLIMB_C) return false;
+     float climb[4]; /* climb[3] = the last 10 minutes, climb[0] = 30 to 40 minutes ago */
+     for (unsigned k = 0; k < 4u; k++) climb[k] = h->mean_c[PLATEAU_BUCKETS - 1u - 2u * (3u - k)] - h->mean_c[PLATEAU_BUCKETS - 3u - 2u * (3u - k)];
+-    if (climb[3] < PLATEAU_FALL_LIMIT_C || climb[2] < PLATEAU_FALL_LIMIT_C) return false;
++    { const float lim = (c10g4_mode == 1) ? c10g4_fall_c : PLATEAU_FALL_LIMIT_C; /* C10G4 scratch: mode 1 absolute limit, mode 2 only the part of the fall the peers did not share, mode 3 the zone's climbs relative to its peers' (OR the original) */
++      const float a2 = (c10g4_mode == 2) ? c10g4_adj2 : 0.0f, a3 = (c10g4_mode == 2) ? c10g4_adj3 : 0.0f;
++      bool orig_ok = !(climb[3] - a3 < lim || climb[2] - a2 < lim);
++      if (orig_ok) for (unsigned k = 0; k < 3u; k++) if (climb[k] > PLATEAU_DECAY_FLOOR_C && climb[k + 1u] < PLATEAU_DECAY_MIN_RATIO * climb[k]) orig_ok = false;
++      bool rel_ok = false;
++      if (c10g4_mode == 3 && c10g4_have) {
++          float r[4]; for (unsigned k = 0; k < 4u; k++) r[k] = climb[k] - c10g4_pc[k];
++          rel_ok = !(r[3] < c10g4_rellim || r[2] < c10g4_rellim || climb[3] < c10g4_abslim || climb[2] < c10g4_abslim); /* the zone falls at most c10g4_rellim (C per 10 min) faster than its peers and at most c10g4_abslim in all */
++          if (rel_ok) for (unsigned k = 0; k < 3u; k++) if (climb[k] > PLATEAU_DECAY_FLOOR_C && climb[k + 1u] < PLATEAU_DECAY_MIN_RATIO * climb[k] && !((c10g4_pc[k] - c10g4_pc[k + 1u]) >= 0.5f * (climb[k] - climb[k + 1u]))) rel_ok = false; /* a collapse the peers share (they fell by at least half as much) is the kiln, not a frozen reading */
++      }
++      if (!orig_ok && !rel_ok) return false; }
+     if (climb[3] >= PLATEAU_MAX_CLIMB_C) return false;
+-    for (unsigned k = 0; k < 3u; k++) {
+-        if (climb[k] > PLATEAU_DECAY_FLOOR_C && climb[k + 1u] < PLATEAU_DECAY_MIN_RATIO * climb[k]) return false;
+-    }
+     return true;
+ }
+ 
+diff --git a/firmware/KilnFW/App/drivers/control/profile_executor_relay_io.c b/firmware/KilnFW/App/drivers/control/profile_executor_relay_io.c
+index 2fa42cac6..ef1d189b7 100644
+--- a/firmware/KilnFW/App/drivers/control/profile_executor_relay_io.c
++++ b/firmware/KilnFW/App/drivers/control/profile_executor_relay_io.c
+@@ -13,6 +13,8 @@
+ #include "profile_executor_internal.h"
+ 
+ #include <math.h>
++#include <stdio.h> /* C10G4 scratch */
++#include <stdlib.h>
+ 
+ #include "esp_log.h"
+ 
+@@ -1953,6 +1955,24 @@ bool finish_short_plateau_end(uint8_t zi, thermal_guard_state_t *gs, bool ct_ev,
+ {
+     if (gs == NULL || zi >= (uint8_t)(sizeof(s_exec.zones) / sizeof(s_exec.zones[0]))) return false;
+     if (s_exec.at_run || s_exec.state != PROFILE_EXEC_RUNNING || zones_config_get_continue_on_zone_trip()) return false;
++    { /* C10G4 scratch: peers' own 10 minute climbs (the shared fall), only a fall counts (never raises the bar), no peer = 0 */
++      float sum2 = 0.0f, sum3 = 0.0f; int np = 0;
++      for (uint8_t pi = 0; pi < (uint8_t)(sizeof(s_exec.zones) / sizeof(s_exec.zones[0])); pi++) {
++          if (pi == zi || !s_exec.zones[pi].active || exec_zone_exempt(zone_is_on_off(pi), s_exec.zones[pi].monitor_only) || s_exec.zones[pi].rt_active) continue;
++          const plateau_hist_t *q = &s_exec.plateau[pi]; if (q->n < PLATEAU_BUCKETS) continue;
++          sum2 += q->mean_c[PLATEAU_BUCKETS - 1u - 2u * 1u] - q->mean_c[PLATEAU_BUCKETS - 3u - 2u * 1u]; sum3 += q->mean_c[PLATEAU_BUCKETS - 1u] - q->mean_c[PLATEAU_BUCKETS - 3u]; np++;
++      }
++      { float pc[4] = {0, 0, 0, 0}; int n2 = 0;
++        for (uint8_t pi = 0; pi < (uint8_t)(sizeof(s_exec.zones) / sizeof(s_exec.zones[0])); pi++) {
++            if (pi == zi || !s_exec.zones[pi].active || exec_zone_exempt(zone_is_on_off(pi), s_exec.zones[pi].monitor_only) || s_exec.zones[pi].rt_active) continue;
++            const plateau_hist_t *q = &s_exec.plateau[pi]; if (q->n < PLATEAU_BUCKETS) continue;
++            for (unsigned k = 0; k < 4u; k++) pc[k] += q->mean_c[PLATEAU_BUCKETS - 1u - 2u * (3u - k)] - q->mean_c[PLATEAU_BUCKETS - 3u - 2u * (3u - k)];
++            n2++;
++        }
++        c10g4_have = n2 > 0; for (unsigned k = 0; k < 4u; k++) c10g4_pc[k] = n2 ? pc[k] / (float)n2 : 0.0f; }
++      c10g4_adj2 = np ? fminf(sum2 / (float)np, 0.0f) : 0.0f; c10g4_adj3 = np ? fminf(sum3 / (float)np, 0.0f) : 0.0f;
++      if (getenv("C10G4_DBG")) { const plateau_hist_t *h = &s_exec.plateau[zi]; float cl[4] = {0, 0, 0, 0}; if (h->n >= PLATEAU_BUCKETS) for (unsigned k = 0; k < 4u; k++) cl[k] = h->mean_c[PLATEAU_BUCKETS - 1u - 2u * (3u - k)] - h->mean_c[PLATEAU_BUCKETS - 3u - 2u * (3u - k)];
++        printf("C10G4DBG plateau z%u reason %d trip_ok %d shape_ok %d peers_ok %d meas %.1f n %u best %.1f climbs %.2f %.2f %.2f %.2f peer_adj %.2f %.2f pc %.2f %.2f %.2f %.2f rail_ok %d\n", (unsigned)zi, (int)gs->reason, (int)plateau_trip_ok(zi, gs, ct_ev), (int)plateau_shape_ok(h, meas_c), (int)plateau_peers_ok(zi), meas_c, (unsigned)h->n, h->best_climb_c, cl[0], cl[1], cl[2], cl[3], c10g4_adj2, c10g4_adj3, c10g4_pc[0], c10g4_pc[1], c10g4_pc[2], c10g4_pc[3], (int)gs->g4f_rail_ok); } }
+     if (!plateau_trip_ok(zi, gs, ct_ev) || !plateau_shape_ok(&s_exec.plateau[zi], meas_c) || !plateau_peers_ok(zi)) return false;
+     if (j7w_kiln_is_one_zone() && !j7w_has_peer(zi) && j7w_testifies_against(zi, true)) return false; /* one-zone kiln only: a usable safety thermocouple at or over plan, or far from the zone, says the zone reading is false-low: a fault. Cost: a sliding zone thermocouple on a multi-zone kiln ends finished short */
+     const int guard = gs->reason == THERMAL_GUARD_TRIP_DRIFT ? 4 : 1;
+diff --git a/firmware/KilnFW/App/test/sim_realexec.c b/firmware/KilnFW/App/test/sim_realexec.c
+index 77a35e676..02c1bed4e 100644
+--- a/firmware/KilnFW/App/test/sim_realexec.c
++++ b/firmware/KilnFW/App/test/sim_realexec.c
+@@ -237,6 +237,7 @@ typedef struct {
+ 
+ static float s_kp = 0.02f, s_ti = 900.0f;
+ static bool s_j7 = true;
++int c10g4_mode = 0, c10g4_have = 0; float c10g4_fall_c = -1.0f, c10g4_adj2 = 0.0f, c10g4_adj3 = 0.0f, c10g4_pc[4] = {0, 0, 0, 0}, c10g4_rellim = -0.25f, c10g4_abslim = -3.0f; /* C10G4 scratch: candidate switches C10G4_MODE (1 absolute fall limit C10G4_FALL, 2 shared fall) */
+ static int s_rx_nz = NZ;      /* RX_ONEZONE=1 (onezone study, default off): the whole kiln as ONE zone (sim_kiln_owner_params_t.zones = 1); the Pico's J7 is then its own independent thermocouple (s_j7_read) */
+ static float s_j7_read = NAN; /* nz == 1: the Pico's J7 reading this second (NaN = same as the zone reading) */
+ static float s_j7_c = 20.0f;
+@@ -538,6 +539,7 @@ static bool rx_fire(const rx_row_t *row, rx_fault_t fault, int fault_zone, float
+     if (s_ctot > 0.0f) p.c_tot_j_per_c = s_ctot;
+     p.c_tot_j_per_c *= s_ctot_x_sc; /* finshort: the self-check's pinned guard 4 finish-short row (1.0 everywhere else) */
+     if (getenv("RX_CTOT_X")) p.c_tot_j_per_c *= (float)atof(getenv("RX_CTOT_X")); /* capg4 study (sim only): thermal mass times this factor, after the variant and RX_FILE value */
++    if (getenv("RX_PRESET")) { if (!sim_kiln_preset_by_name(getenv("RX_PRESET"), &s_pc)) { printf("preset %s failed\n", getenv("RX_PRESET")); return false; } } else /* C10G4 scratch */
+     if (!sim_kiln_preset_owner(&p, &s_pc)) { printf("preset failed\n"); return false; }
+     for (int i = 0; i < s_pc.zone_count; i++) s_pc.zone[i].plant.heater_power_w /= (float)rx_ct_of_t(1105.0);
+     s_pc.sensor_noise_c = 0.3f;
+@@ -1554,6 +1556,7 @@ int main(void)
+ #ifdef HW_FLOOR_PROTO
+     if (getenv("HW_FLOOR_MS")) hw_floor_ms = (unsigned)atoi(getenv("HW_FLOOR_MS"));
+ #endif
++    if (getenv("C10G4_MODE")) c10g4_mode = atoi(getenv("C10G4_MODE")); if (getenv("C10G4_FALL")) c10g4_fall_c = (float)atof(getenv("C10G4_FALL")); if (getenv("C10G4_RELLIM")) c10g4_rellim = (float)atof(getenv("C10G4_RELLIM")); if (getenv("C10G4_ABSLIM")) c10g4_abslim = (float)atof(getenv("C10G4_ABSLIM")); /* C10G4 scratch */
+     if (getenv("RX_KP")) s_kp = (float)atof(getenv("RX_KP"));
+     if (getenv("RX_TI_S")) s_ti = (float)atof(getenv("RX_TI_S"));
+     if (getenv("RX_J7")) s_j7 = atoi(getenv("RX_J7")) != 0;
