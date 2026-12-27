@@ -1,0 +1,129 @@
+diff --git a/firmware/KilnFW/App/drivers/control/thermal_guard.c b/firmware/KilnFW/App/drivers/control/thermal_guard.c
+index 1dd3a279c..958bf8222 100644
+--- a/firmware/KilnFW/App/drivers/control/thermal_guard.c
++++ b/firmware/KilnFW/App/drivers/control/thermal_guard.c
+@@ -35,6 +35,9 @@
+ #define GUARD3_SETTLE_BASE_ABOVE_C 900.0f /* at or above: only the configured off_settle_s (the pre-g3lag behaviour) */
+ #define GUARD3_RATE_WINDOW_S 60.0f
+ #define GUARD3_DECAY_KEEP 0.8f
++#define GUARD3_COAST_MARK_S 60.0f /* G3COAST: spacing of the marks at which the rise of the last 60 s is compared with the 60 s before */
++#define GUARD3_COAST_FALL 0.5f /* G3COAST: a rise that has fallen to this share of the one before it has died away (a coast does, a weld holds its rate) */
++#define GUARD3_COAST_CAP_C 8.0f /* G3COAST: most rise the margin forgives for a coast (a weld is found at most this much true temperature later, and the margin's own delay is unchanged) */
+ #define GUARD3_NEIGHBOUR_DUTY 0.3f
+ #define GUARD3_NEIGHBOUR_DUTY_MODEL 0.1f /* G3EARLY: for a zone WITH a model (its own full-power rate is known) the neighbours count as driving from this mean duty (the rate must then exceed half that rate to be a weld) */
+ #define GUARD3_FULL_RATE_FRAC 0.5f
+@@ -350,6 +353,8 @@ void thermal_guard_restart_windows(thermal_guard_state_t *state)
+     state->g3_nbr_duty_s = 0.0f;
+     state->g3_cond_s = 0.0f;
+     state->g3_sp_max_c = 0.0f;
++    state->g3_pl_n = 0;
++    state->g3_pl_shift_c = 0.0f;
+     state->runaway_baseline_lead_c = 0.0f;
+     state->runaway_rate_baseline_valid = false;
+     state->runaway_rate_baseline_c = 0.0f;
+@@ -1262,6 +1267,11 @@ g1_probe_requested:
+             state->off_window_active = true;
+             state->g3_cond_s = 0.0f;
+             state->g3_margin_widened = false;
++            state->g3_pl_n = 0;
++            state->g3_pl_s = 0.0f;
++            state->g3_pl_x_c = in->measurement_c;
++            state->g3_pl_d_c = 0.0f;
++            state->g3_pl_shift_c = 0.0f;
+             state->off_window_elapsed_s = 0.0f;
+             state->runaway_baseline_c = in->measurement_c;
+             guard3_plan_start(state, in);
+@@ -1317,6 +1327,7 @@ g1_probe_requested:
+                 }
+             }
+             const bool cond = state->g3_cond_s >= GUARD3_CT_SUSTAIN_S;
++            const bool cond_pl = cond;
+             /* G3EARLY review: for a zone with a model the neighbour rule is an ALLOWANCE, never an unlimited veto: while the driven neighbours explain the rise or the sensor proves the
+              * relay open (and no conduction), the margin is the configured one plus the plan's own rise (g3_allow_c) as bounded just below (only above the window-start reading; without the sensor proof at most 15 C above the plan). The rate path keeps its own threshold and its own explanation. */
+             /* A zone with a model gets it only as far as the plan rose ABOVE the reading at the window's start: the limit is max(baseline, highest setpoint) + margin with
+@@ -1328,7 +1339,24 @@ g1_probe_requested:
+             if (model_allow_c < 0.0f || !((widen_now || g3_nbr_explains) && !cond)) model_allow_c = 0.0f;
+             const float plan_allow_c = in->full_power_rate_c_per_min > 0.0f ? model_allow_c : state->g3_allow_c;
+             const float plan_allow_rate_c = (!(in->full_power_rate_c_per_min > 0.0f) || widen_now) ? state->g3_allow_c : 0.0f; /* the rate path: the sensor proof only (its neighbour test is rate_blocked) */
+-            if (state->off_window_elapsed_s >= off_settle_s && delta - plan_allow_c > runaway_margin_cfg) {
++            /* G3COAST: a coast dies away, a weld holds its rate. At each 60 s mark of the window (live ticks) the rise of the last 60 s is compared with the 60 s before: once it has fallen to
++             * GUARD3_COAST_FALL of it (the first mark only records), the rise so far, at most GUARD3_COAST_CAP_C, is forgiven for the rest of the window, once. A rise that holds its rate never
++             * gets it; one that does, a coast with noise, a slow weld at the top of the range, is found at most that much true temperature later (the gate), whatever the reading does.
++             * Not while the sensor shows conduction (cond) or has proved the relay open (widen_now: its margin is already wide). */
++            if (!in->reading_held && isfinite(in->measurement_c)) {
++                state->g3_pl_s += in->dt_s;
++                if (state->g3_pl_s >= GUARD3_COAST_MARK_S) {
++                    const float d = in->measurement_c - state->g3_pl_x_c;
++                    if (state->g3_pl_n >= 1 && state->g3_pl_shift_c <= 0.0f && !cond_pl && !widen_now && state->g3_pl_d_c > 0.0f && d < GUARD3_COAST_FALL * state->g3_pl_d_c) {
++                        state->g3_pl_shift_c = delta > GUARD3_COAST_CAP_C ? GUARD3_COAST_CAP_C : (delta > 0.0f ? delta : 0.0f);
++                    }
++                    state->g3_pl_d_c = d;
++                    state->g3_pl_x_c = in->measurement_c;
++                    state->g3_pl_s = 0.0f;
++                    if (state->g3_pl_n < 255) state->g3_pl_n++;
++                }
++            }
++            if (state->off_window_elapsed_s >= off_settle_s && delta - plan_allow_c - state->g3_pl_shift_c > runaway_margin_cfg) {
+                 trip(state, THERMAL_GUARD_TRIP_RUNAWAY,
+                      "heat commanded off %.0fs but temperature rose %.1fC -- possible welded relay",
+                      (double)state->off_window_elapsed_s, (double)delta);
+diff --git a/firmware/KilnFW/App/drivers/control/thermal_guard.h b/firmware/KilnFW/App/drivers/control/thermal_guard.h
+index 3c5883dab..6b34a622c 100644
+--- a/firmware/KilnFW/App/drivers/control/thermal_guard.h
++++ b/firmware/KilnFW/App/drivers/control/thermal_guard.h
+@@ -591,6 +591,8 @@ typedef struct {
+     float ct_weld_s;                   /* g3lag: seconds of CT current with the relay commanded off */
+     float ct_stale_s;                  /* g3lag L8: consecutive seconds the CT link data was stale */
+     bool  g3_margin_widened;           /* G3MARGIN: the margin carried the CT extra on the last fresh tick of this window */
++    float g3_pl_x_c, g3_pl_d_c, g3_pl_s, g3_pl_shift_c; /* G3COAST: the reading at the last 60 s mark of this window, the rise of the 60 s before that, seconds since the mark, and the rise the margin forgives once the rise has died away (a coast ends, a weld does not) */
++    uint8_t g3_pl_n;                   /* G3COAST: 60 s marks passed this window (2 and a falling rise: the shift is set once) */
+     float runaway_rate_settle_s;       /* g3lag M3: rate-path settle, latched at the start of each heat-off window */
+     /* G3NOISE: the rate path judges the slope over a sliding span of three 60 s windows (two earlier ones kept here), not one window. */
+     float runaway_span_base_c[2];      /* baselines of the two previous windows; [1] is the oldest (the span start once two exist) */
+diff --git a/firmware/KilnFW/App/test/test_thermal_guard.c b/firmware/KilnFW/App/test/test_thermal_guard.c
+index 483b70d39..6e280990b 100644
+--- a/firmware/KilnFW/App/test/test_thermal_guard.c
++++ b/firmware/KilnFW/App/test/test_thermal_guard.c
+@@ -2929,6 +2929,34 @@ static int g3e_run(const g3e_case_t *c)
+     return -1;
+ }
+ 
++/* G3COAST: heat-off window, no sensor, no neighbours, margin 20 C, margin settle 120 s, 10 s ticks. The reading rises by step(i) a tick; a coast dies away (the rise of the second 60 s under half the first), a weld holds its rate. */
++static int g3c_run(float first_per_tick, float second_per_tick, float after_per_tick, int ticks, bool held_ct, bool rate_cfg_off)
++{
++    thermal_guard_state_t s;
++    thermal_guard_cfg_t cfg = {.max_temp_c = 1300.0f, .min_temp_c = -20.0f, .sanity_rate_c_per_min = 0.0f, .off_settle_s = 120.0f, .drift_hysteresis_c = 1000.0f,
++                               .runaway_rate_c_per_min = rate_cfg_off ? 1.0e9f : 1.0f, .runaway_margin_c = 20.0f};
++    thermal_guard_reset(&s);
++    thermal_guard_input_t in = base_input();
++    in.setpoint_c = 400.0f; in.measurement_c = 400.0f; in.commanded_duty = 0.0f;
++    in.ct_evidence = held_ct; in.ct_veto = held_ct; in.ct_current_a = 0.0f; in.ct_weld_threshold_a = 3.8f; in.ct_g4_threshold_a = 1.5f;
++    for (int i = 0; i < ticks; i++) {
++        if (i > 0) in.measurement_c += i <= 6 ? first_per_tick : (i <= 12 ? second_per_tick : after_per_tick); /* tick 0 only opens the window (its reading is the baseline) */
++        if (thermal_guard_tick(&s, &cfg, &in)) return s.reason == THERMAL_GUARD_TRIP_RUNAWAY ? i : G3PR_OTHER_TRIP;
++    }
++    return -1;
++}
++
++static void test_g3coast(void)
++{
++    TEST_SECTION("G3COAST: a rise that has died away is forgiven up to 8 C past the margin, once; a rise that holds its rate is not");
++    /* margin only (rate path off): first 60 s +18 C, second 60 s +4 C (under half), then 0.1 C a tick: 22 C at the 120 s settle, 30 C of rise never reached */
++    TEST_CHECK(g3c_run(3.0f, 4.0f / 6.0f, 0.1f, 200, false, true) < 0, "G3COAST: 22 C of coast that died away (18 then 4 C a minute) does not trip the margin of 20 C");
++    { const int t = g3c_run(3.0f, 3.0f, 0.1f, 200, false, true); TEST_CHECK(t >= 11 && t <= 14, "G3COAST: the same 36 C at a held rate trips at the settle (tick 12)"); }
++    { const int t = g3c_run(3.0f, 10.0f / 6.0f, 0.1f, 200, false, true); TEST_CHECK(t >= 11 && t <= 14, "G3COAST: a rise that fell only to 56 percent of the minute before is not a coast (tick 12)"); }
++    { const int t = g3c_run(3.0f, 4.0f / 6.0f, 1.0f, 200, false, true); TEST_CHECK(t >= 13 && t <= 20, "G3COAST: the allowance is capped at 8 C: a coast that goes on rising passes 28 C and trips (tick 13 to 20)"); }
++    { const int t = g3c_run(3.0f, 4.0f / 6.0f, 0.1f, 200, true, true); TEST_CHECK(t < 0, "G3COAST: with the sensor proof the margin is wide and nothing changes (no trip)"); }
++}
++
+ static void test_g3early(void)
+ {
+     TEST_SECTION("G3EARLY: guard 3 does not call a zone warmed by its driven neighbours welded (CT proves the relay open, or neighbours drive and the rise is under half the full-power rate)");
+@@ -3020,6 +3048,7 @@ void run_test_thermal_guard(void)
+     test_g3planrise_new_maxima();
+     test_g3planrise_gap();
+     test_g3early();
++    test_g3coast();
+     test_g3noise_span();
+     test_tcdrop_low4_margin_baseline_not_taken_on_held_tick();
+     g3gate_tests();

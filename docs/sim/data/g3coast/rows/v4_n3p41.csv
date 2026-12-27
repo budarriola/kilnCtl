@@ -1,0 +1,121 @@
+key,plant,gains,start,cone,ct,noise,hours,finished,faulted,refused,trip_h,trip_zone,trip_guard,trip_text
+ownerkiln3|L|5|p41|ct1|n3|s1,ownerkiln3,L,5,022,1,3.0,0.325,0,1,,0.325,0,guard 3,heat commanded off 1168s but temperature rose 13.9C (rate 1.30C/min) -- possible welded relay [true sensor nod
+ownerkiln3|L|5|p41|ct1|n3|s2,ownerkiln3,L,5,022,1,3.0,0.217,0,1,,0.217,0,guard 3,heat commanded off 780s but temperature rose 14.6C (rate 1.18C/min) -- possible welded relay [true sensor node
+ownerkiln3|L|5|p41|ct1|n3|s3,ownerkiln3,L,5,022,1,3.0,0.217,0,1,,0.217,0,guard 3,heat commanded off 780s but temperature rose 15.8C (rate 1.07C/min) -- possible welded relay [true sensor node
+ownerkiln3|L|5|p41|ct1|n3|s4,ownerkiln3,L,5,022,1,3.0,0.167,0,1,,0.167,0,guard 3,heat commanded off 600s but temperature rose 17.0C (rate 2.86C/min) -- possible welded relay [true sensor node
+ownerkiln3|L|5|p41|ct1|n3|s5,ownerkiln3,L,5,022,1,3.0,0.167,0,1,,0.167,0,guard 3,heat commanded off 600s but temperature rose 11.1C (rate 1.93C/min) -- possible welded relay [true sensor node
+ownerkiln3|L|10|p41|ct1|n3|s1,ownerkiln3,L,10,022,1,3.0,0.441,0,1,,0.441,0,guard 3,heat commanded off 1588s but temperature rose 19.8C (rate 1.48C/min) -- possible welded relay [true sensor nod
+ownerkiln3|L|10|p41|ct1|n3|s2,ownerkiln3,L,10,022,1,3.0,0.375,0,1,,0.375,0,guard 3,heat commanded off 1348s but temperature rose 14.3C (rate 1.70C/min) -- possible welded relay [true sensor nod
+ownerkiln3|L|10|p41|ct1|n3|s3,ownerkiln3,L,10,022,1,3.0,0.441,0,1,,0.441,0,guard 3,heat commanded off 1588s but temperature rose 17.9C (rate 1.43C/min) -- possible welded relay [true sensor nod
+ownerkiln3|L|10|p41|ct1|n3|s4,ownerkiln3,L,10,022,1,3.0,0.167,0,1,,0.167,0,guard 3,heat commanded off 600s but temperature rose 10.7C (rate 1.56C/min) -- possible welded relay [true sensor node
+ownerkiln3|L|10|p41|ct1|n3|s5,ownerkiln3,L,10,022,1,3.0,0.167,0,1,,0.167,0,guard 3,heat commanded off 600s but temperature rose 9.2C (rate 1.61C/min) -- possible welded relay [true sensor node 
+ownerkiln3|L|18|p41|ct1|n3|s1,ownerkiln3,L,18,022,1,3.0,0.325,0,1,,0.325,0,guard 3,heat commanded off 1168s but temperature rose 12.6C (rate 1.23C/min) -- possible welded relay [true sensor nod
+ownerkiln3|L|18|p41|ct1|n3|s2,ownerkiln3,L,18,022,1,3.0,0.375,0,1,,0.375,0,guard 3,heat commanded off 1348s but temperature rose 14.1C (rate 1.77C/min) -- possible welded relay [true sensor nod
+ownerkiln3|L|18|p41|ct1|n3|s3,ownerkiln3,L,18,022,1,3.0,0.441,0,1,,0.441,0,guard 3,heat commanded off 1588s but temperature rose 17.8C (rate 1.55C/min) -- possible welded relay [true sensor nod
+ownerkiln3|L|18|p41|ct1|n3|s4,ownerkiln3,L,18,022,1,3.0,0.491,0,1,,0.491,0,guard 3,heat commanded off 1768s but temperature rose 20.4C (rate 1.69C/min) -- possible welded relay [true sensor nod
+ownerkiln3|L|18|p41|ct1|n3|s5,ownerkiln3,L,18,022,1,3.0,0.491,0,1,,0.491,0,guard 3,heat commanded off 1768s but temperature rose 22.2C (rate 1.45C/min) -- possible welded relay [true sensor nod
+ownerkiln3|L|25|p41|ct1|n3|s1,ownerkiln3,L,25,022,1,3.0,0.325,0,1,,0.325,0,guard 3,heat commanded off 1168s but temperature rose 12.7C (rate 1.40C/min) -- possible welded relay [true sensor nod
+ownerkiln3|L|25|p41|ct1|n3|s2,ownerkiln3,L,25,022,1,3.0,0.375,0,1,,0.375,0,guard 3,heat commanded off 1348s but temperature rose 14.2C (rate 1.87C/min) -- possible welded relay [true sensor nod
+ownerkiln3|L|25|p41|ct1|n3|s3,ownerkiln3,L,25,022,1,3.0,0.441,0,1,,0.441,0,guard 3,heat commanded off 1588s but temperature rose 18.4C (rate 1.54C/min) -- possible welded relay [true sensor nod
+ownerkiln3|L|25|p41|ct1|n3|s4,ownerkiln3,L,25,022,1,3.0,0.491,0,1,,0.491,0,guard 3,heat commanded off 1768s but temperature rose 21.0C (rate 1.68C/min) -- possible welded relay [true sensor nod
+ownerkiln3|L|25|p41|ct1|n3|s5,ownerkiln3,L,25,022,1,3.0,0.491,0,1,,0.491,0,guard 3,heat commanded off 1768s but temperature rose 22.8C (rate 1.47C/min) -- possible welded relay [true sensor nod
+ownerkiln3|B|5|p41|ct1|n3|s1,ownerkiln3,B,5,022,1,3.0,19.611,1,0,,,,,
+ownerkiln3|B|5|p41|ct1|n3|s2,ownerkiln3,B,5,022,1,3.0,0.284,0,1,,0.284,0,guard 3,heat commanded off 1020s but temperature rose 11.4C (rate 1.67C/min) -- possible welded relay [true sensor nod
+ownerkiln3|B|5|p41|ct1|n3|s3,ownerkiln3,B,5,022,1,3.0,0.134,0,1,,0.134,0,guard 3,heat commanded off 480s but temperature rose 9.7C (rate 1.92C/min) -- possible welded relay [true sensor node 
+ownerkiln3|B|5|p41|ct1|n3|s4,ownerkiln3,B,5,022,1,3.0,0.167,0,1,,0.167,0,guard 3,heat commanded off 600s but temperature rose 12.6C (rate 1.89C/min) -- possible welded relay [true sensor node
+ownerkiln3|B|5|p41|ct1|n3|s5,ownerkiln3,B,5,022,1,3.0,0.167,0,1,,0.167,0,guard 3,heat commanded off 600s but temperature rose 11.0C (rate 1.92C/min) -- possible welded relay [true sensor node
+ownerkiln3|B|10|p41|ct1|n3|s1,ownerkiln3,B,10,022,1,3.0,19.571,1,0,,,,,
+ownerkiln3|B|10|p41|ct1|n3|s2,ownerkiln3,B,10,022,1,3.0,0.334,0,1,,0.334,0,guard 3,heat commanded off 1200s but temperature rose 15.5C (rate 1.72C/min) -- possible welded relay [true sensor nod
+ownerkiln3|B|10|p41|ct1|n3|s3,ownerkiln3,B,10,022,1,3.0,0.134,0,1,,0.134,0,guard 3,heat commanded off 480s but temperature rose 8.5C (rate 1.67C/min) -- possible welded relay [true sensor node 
+ownerkiln3|B|10|p41|ct1|n3|s4,ownerkiln3,B,10,022,1,3.0,19.601,1,0,,,,,
+ownerkiln3|B|10|p41|ct1|n3|s5,ownerkiln3,B,10,022,1,3.0,0.167,0,1,,0.167,0,guard 3,heat commanded off 600s but temperature rose 9.9C (rate 1.83C/min) -- possible welded relay [true sensor node 
+ownerkiln3|B|18|p41|ct1|n3|s1,ownerkiln3,B,18,022,1,3.0,19.371,1,0,,,,,
+ownerkiln3|B|18|p41|ct1|n3|s2,ownerkiln3,B,18,022,1,3.0,0.967,0,1,,0.967,0,guard 3,heat commanded off 3480s but temperature rose 42.9C (rate 2.28C/min) -- possible welded relay [true sensor nod
+ownerkiln3|B|18|p41|ct1|n3|s3,ownerkiln3,B,18,022,1,3.0,19.318,1,0,,,,,
+ownerkiln3|B|18|p41|ct1|n3|s4,ownerkiln3,B,18,022,1,3.0,19.318,1,0,,,,,
+ownerkiln3|B|18|p41|ct1|n3|s5,ownerkiln3,B,18,022,1,3.0,19.317,1,0,,,,,
+ownerkiln3|B|25|p41|ct1|n3|s1,ownerkiln3,B,25,022,1,3.0,19.144,1,0,,,,,
+ownerkiln3|B|25|p41|ct1|n3|s2,ownerkiln3,B,25,022,1,3.0,19.193,1,0,,,,,
+ownerkiln3|B|25|p41|ct1|n3|s3,ownerkiln3,B,25,022,1,3.0,19.090,1,0,,,,,
+ownerkiln3|B|25|p41|ct1|n3|s4,ownerkiln3,B,25,022,1,3.0,19.107,1,0,,,,,
+ownerkiln3|B|25|p41|ct1|n3|s5,ownerkiln3,B,25,022,1,3.0,19.117,1,0,,,,,
+ownerkiln3|AT|5|p41|ct1|n3|s1,ownerkiln3,AT,5,022,1,3.0,0.479,0,1,,0.479,0,guard 3,heat commanded off 1724s but temperature rose 21.7C (rate 1.34C/min) -- possible welded relay [true sensor nod
+ownerkiln3|AT|5|p41|ct1|n3|s2,ownerkiln3,AT,5,022,1,3.0,0.912,0,1,,0.912,0,guard 3,heat commanded off 3284s but temperature rose 37.1C (rate 1.64C/min) -- possible welded relay [true sensor nod
+ownerkiln3|AT|5|p41|ct1|n3|s3,ownerkiln3,AT,5,022,1,3.0,0.246,0,1,,0.246,0,guard 3,heat commanded off 884s but temperature rose 7.8C (rate 1.08C/min) -- possible welded relay [true sensor node 
+ownerkiln3|AT|5|p41|ct1|n3|s4,ownerkiln3,AT,5,022,1,3.0,0.176,0,1,,0.176,0,guard 3,heat commanded off 634s but temperature rose 18.4C (rate 2.86C/min) -- possible welded relay [true sensor node
+ownerkiln3|AT|5|p41|ct1|n3|s5,ownerkiln3,AT,5,022,1,3.0,0.196,0,1,,0.196,0,guard 3,heat commanded off 704s but temperature rose 6.1C (rate 1.05C/min) -- possible welded relay [true sensor node 
+ownerkiln3|AT|10|p41|ct1|n3|s1,ownerkiln3,AT,10,022,1,3.0,0.479,0,1,,0.479,0,guard 3,heat commanded off 1724s but temperature rose 20.4C (rate 1.40C/min) -- possible welded relay [true sensor nod
+ownerkiln3|AT|10|p41|ct1|n3|s2,ownerkiln3,AT,10,022,1,3.0,0.912,0,1,,0.912,0,guard 3,heat commanded off 3284s but temperature rose 37.9C (rate 1.47C/min) -- possible welded relay [true sensor nod
+ownerkiln3|AT|10|p41|ct1|n3|s3,ownerkiln3,AT,10,022,1,3.0,0.412,0,1,,0.412,0,guard 3,heat commanded off 1484s but temperature rose 16.2C (rate 1.11C/min) -- possible welded relay [true sensor nod
+ownerkiln3|AT|10|p41|ct1|n3|s4,ownerkiln3,AT,10,022,1,3.0,0.312,0,1,,0.312,0,guard 3,heat commanded off 1124s but temperature rose 10.7C (rate 1.11C/min) -- possible welded relay [true sensor nod
+ownerkiln3|AT|10|p41|ct1|n3|s5,ownerkiln3,AT,10,022,1,3.0,0.196,0,1,,0.196,0,guard 3,heat commanded off 704s but temperature rose 6.0C (rate 1.04C/min) -- possible welded relay [true sensor node 
+ownerkiln3|AT|18|p41|ct1|n3|s1,ownerkiln3,AT,18,022,1,3.0,0.479,0,1,,0.479,0,guard 3,heat commanded off 1724s but temperature rose 20.7C (rate 1.46C/min) -- possible welded relay [true sensor nod
+ownerkiln3|AT|18|p41|ct1|n3|s2,ownerkiln3,AT,18,022,1,3.0,0.912,0,1,,0.912,0,guard 3,heat commanded off 3284s but temperature rose 37.7C (rate 1.51C/min) -- possible welded relay [true sensor nod
+ownerkiln3|AT|18|p41|ct1|n3|s3,ownerkiln3,AT,18,022,1,3.0,0.412,0,1,,0.412,0,guard 3,heat commanded off 1484s but temperature rose 16.2C (rate 1.25C/min) -- possible welded relay [true sensor nod
+ownerkiln3|AT|18|p41|ct1|n3|s4,ownerkiln3,AT,18,022,1,3.0,0.429,0,1,,0.429,0,guard 3,heat commanded off 1544s but temperature rose 16.8C (rate 1.27C/min) -- possible welded relay [true sensor nod
+ownerkiln3|AT|18|p41|ct1|n3|s5,ownerkiln3,AT,18,022,1,3.0,0.196,0,1,,0.196,0,guard 3,heat commanded off 704s but temperature rose 5.7C (rate 1.02C/min) -- possible welded relay [true sensor node 
+ownerkiln3|AT|25|p41|ct1|n3|s1,ownerkiln3,AT,25,022,1,3.0,0.296,0,1,,0.296,0,guard 3,heat commanded off 1064s but temperature rose 9.9C (rate 1.19C/min) -- possible welded relay [true sensor node
+ownerkiln3|AT|25|p41|ct1|n3|s2,ownerkiln3,AT,25,022,1,3.0,0.912,0,1,,0.912,0,guard 3,heat commanded off 3284s but temperature rose 37.7C (rate 1.48C/min) -- possible welded relay [true sensor nod
+ownerkiln3|AT|25|p41|ct1|n3|s3,ownerkiln3,AT,25,022,1,3.0,0.412,0,1,,0.412,0,guard 3,heat commanded off 1484s but temperature rose 16.8C (rate 1.27C/min) -- possible welded relay [true sensor nod
+ownerkiln3|AT|25|p41|ct1|n3|s4,ownerkiln3,AT,25,022,1,3.0,0.312,0,1,,0.312,0,guard 3,heat commanded off 1124s but temperature rose 9.5C (rate 1.18C/min) -- possible welded relay [true sensor node
+ownerkiln3|AT|25|p41|ct1|n3|s5,ownerkiln3,AT,25,022,1,3.0,0.229,0,1,,0.229,0,guard 3,heat commanded off 824s but temperature rose 5.8C (rate 1.48C/min) -- possible welded relay [true sensor node 
+ownerkiln2|L|5|p41|ct1|n3|s1,ownerkiln2,L,5,022,1,3.0,0.441,0,1,,0.441,0,guard 3,heat commanded off 1588s but temperature rose 15.8C (rate 1.24C/min) -- possible welded relay [true sensor nod
+ownerkiln2|L|5|p41|ct1|n3|s2,ownerkiln2,L,5,022,1,3.0,20.708,1,0,,,,,
+ownerkiln2|L|5|p41|ct1|n3|s3,ownerkiln2,L,5,022,1,3.0,20.405,1,0,,,,,
+ownerkiln2|L|5|p41|ct1|n3|s4,ownerkiln2,L,5,022,1,3.0,0.167,0,1,,0.167,0,guard 3,heat commanded off 600s but temperature rose 8.7C (rate 1.55C/min) -- possible welded relay [true sensor node 
+ownerkiln2|L|5|p41|ct1|n3|s5,ownerkiln2,L,5,022,1,3.0,0.491,0,1,,0.491,0,guard 3,heat commanded off 1768s but temperature rose 17.6C (rate 1.18C/min) -- possible welded relay [true sensor nod
+ownerkiln2|L|10|p41|ct1|n3|s1,ownerkiln2,L,10,022,1,3.0,0.441,0,1,,0.441,0,guard 3,heat commanded off 1588s but temperature rose 16.2C (rate 1.23C/min) -- possible welded relay [true sensor nod
+ownerkiln2|L|10|p41|ct1|n3|s2,ownerkiln2,L,10,022,1,3.0,0.375,0,1,,0.375,0,guard 3,heat commanded off 1348s but temperature rose 11.0C (rate 1.46C/min) -- possible welded relay [true sensor nod
+ownerkiln2|L|10|p41|ct1|n3|s3,ownerkiln2,L,10,022,1,3.0,20.251,1,0,,,,,
+ownerkiln2|L|10|p41|ct1|n3|s4,ownerkiln2,L,10,022,1,3.0,0.575,0,1,,0.575,0,guard 3,heat commanded off 2068s but temperature rose 18.6C (rate 1.28C/min) -- possible welded relay [true sensor nod
+ownerkiln2|L|10|p41|ct1|n3|s5,ownerkiln2,L,10,022,1,3.0,0.491,0,1,,0.491,0,guard 3,heat commanded off 1768s but temperature rose 17.9C (rate 1.26C/min) -- possible welded relay [true sensor nod
+ownerkiln2|L|18|p41|ct1|n3|s1,ownerkiln2,L,18,022,1,3.0,0.441,0,1,,0.441,0,guard 3,heat commanded off 1588s but temperature rose 16.4C (rate 1.21C/min) -- possible welded relay [true sensor nod
+ownerkiln2|L|18|p41|ct1|n3|s2,ownerkiln2,L,18,022,1,3.0,0.375,0,1,,0.375,0,guard 3,heat commanded off 1348s but temperature rose 11.3C (rate 1.44C/min) -- possible welded relay [true sensor nod
+ownerkiln2|L|18|p41|ct1|n3|s3,ownerkiln2,L,18,022,1,3.0,20.076,1,0,,,,,
+ownerkiln2|L|18|p41|ct1|n3|s4,ownerkiln2,L,18,022,1,3.0,0.575,0,1,,0.575,0,guard 3,heat commanded off 2068s but temperature rose 18.9C (rate 1.30C/min) -- possible welded relay [true sensor nod
+ownerkiln2|L|18|p41|ct1|n3|s5,ownerkiln2,L,18,022,1,3.0,0.491,0,1,,0.491,0,guard 3,heat commanded off 1768s but temperature rose 18.1C (rate 1.16C/min) -- possible welded relay [true sensor nod
+ownerkiln2|L|25|p41|ct1|n3|s1,ownerkiln2,L,25,022,1,3.0,0.441,0,1,,0.441,0,guard 3,heat commanded off 1588s but temperature rose 16.5C (rate 1.20C/min) -- possible welded relay [true sensor nod
+ownerkiln2|L|25|p41|ct1|n3|s2,ownerkiln2,L,25,022,1,3.0,0.375,0,1,,0.375,0,guard 3,heat commanded off 1348s but temperature rose 11.2C (rate 1.48C/min) -- possible welded relay [true sensor nod
+ownerkiln2|L|25|p41|ct1|n3|s3,ownerkiln2,L,25,022,1,3.0,19.891,1,0,,,,,
+ownerkiln2|L|25|p41|ct1|n3|s4,ownerkiln2,L,25,022,1,3.0,0.575,0,1,,0.575,0,guard 3,heat commanded off 2068s but temperature rose 18.6C (rate 1.29C/min) -- possible welded relay [true sensor nod
+ownerkiln2|L|25|p41|ct1|n3|s5,ownerkiln2,L,25,022,1,3.0,0.491,0,1,,0.491,0,guard 3,heat commanded off 1768s but temperature rose 18.3C (rate 1.17C/min) -- possible welded relay [true sensor nod
+ownerkiln2|B|5|p41|ct1|n3|s1,ownerkiln2,B,5,022,1,3.0,19.485,1,0,,,,,
+ownerkiln2|B|5|p41|ct1|n3|s2,ownerkiln2,B,5,022,1,3.0,19.480,1,0,,,,,
+ownerkiln2|B|5|p41|ct1|n3|s3,ownerkiln2,B,5,022,1,3.0,19.481,1,0,,,,,
+ownerkiln2|B|5|p41|ct1|n3|s4,ownerkiln2,B,5,022,1,3.0,19.491,1,0,,,,,
+ownerkiln2|B|5|p41|ct1|n3|s5,ownerkiln2,B,5,022,1,3.0,19.476,1,0,,,,,
+ownerkiln2|B|10|p41|ct1|n3|s1,ownerkiln2,B,10,022,1,3.0,19.383,1,0,,,,,
+ownerkiln2|B|10|p41|ct1|n3|s2,ownerkiln2,B,10,022,1,3.0,19.355,1,0,,,,,
+ownerkiln2|B|10|p41|ct1|n3|s3,ownerkiln2,B,10,022,1,3.0,19.308,1,0,,,,,
+ownerkiln2|B|10|p41|ct1|n3|s4,ownerkiln2,B,10,022,1,3.0,19.380,1,0,,,,,
+ownerkiln2|B|10|p41|ct1|n3|s5,ownerkiln2,B,10,022,1,3.0,19.359,1,0,,,,,
+ownerkiln2|B|18|p41|ct1|n3|s1,ownerkiln2,B,18,022,1,3.0,19.216,1,0,,,,,
+ownerkiln2|B|18|p41|ct1|n3|s2,ownerkiln2,B,18,022,1,3.0,19.194,1,0,,,,,
+ownerkiln2|B|18|p41|ct1|n3|s3,ownerkiln2,B,18,022,1,3.0,19.148,1,0,,,,,
+ownerkiln2|B|18|p41|ct1|n3|s4,ownerkiln2,B,18,022,1,3.0,19.195,1,0,,,,,
+ownerkiln2|B|18|p41|ct1|n3|s5,ownerkiln2,B,18,022,1,3.0,19.154,1,0,,,,,
+ownerkiln2|B|25|p41|ct1|n3|s1,ownerkiln2,B,25,022,1,3.0,18.954,1,0,,,,,
+ownerkiln2|B|25|p41|ct1|n3|s2,ownerkiln2,B,25,022,1,3.0,19.000,1,0,,,,,
+ownerkiln2|B|25|p41|ct1|n3|s3,ownerkiln2,B,25,022,1,3.0,18.949,1,0,,,,,
+ownerkiln2|B|25|p41|ct1|n3|s4,ownerkiln2,B,25,022,1,3.0,18.992,1,0,,,,,
+ownerkiln2|B|25|p41|ct1|n3|s5,ownerkiln2,B,25,022,1,3.0,18.975,1,0,,,,,
+ownerkiln2|AT|5|p41|ct1|n3|s1,ownerkiln2,AT,5,022,1,3.0,0.479,0,1,,0.479,0,guard 3,heat commanded off 1724s but temperature rose 16.5C (rate 1.18C/min) -- possible welded relay [true sensor nod
+ownerkiln2|AT|5|p41|ct1|n3|s2,ownerkiln2,AT,5,022,1,3.0,0.912,0,1,,0.912,0,guard 3,heat commanded off 3284s but temperature rose 33.5C (rate 1.57C/min) -- possible welded relay [true sensor nod
+ownerkiln2|AT|5|p41|ct1|n3|s3,ownerkiln2,AT,5,022,1,3.0,0.546,0,1,,0.546,0,guard 3,heat commanded off 1964s but temperature rose 19.6C (rate 1.03C/min) -- possible welded relay [true sensor nod
+ownerkiln2|AT|5|p41|ct1|n3|s4,ownerkiln2,AT,5,022,1,3.0,21.372,1,0,,,,,
+ownerkiln2|AT|5|p41|ct1|n3|s5,ownerkiln2,AT,5,022,1,3.0,0.229,0,1,,0.229,0,guard 3,heat commanded off 824s but temperature rose 7.1C (rate 1.32C/min) -- possible welded relay [true sensor node 
+ownerkiln2|AT|10|p41|ct1|n3|s1,ownerkiln2,AT,10,022,1,3.0,0.479,0,1,,0.479,0,guard 3,heat commanded off 1724s but temperature rose 16.9C (rate 1.19C/min) -- possible welded relay [true sensor nod
+ownerkiln2|AT|10|p41|ct1|n3|s2,ownerkiln2,AT,10,022,1,3.0,0.912,0,1,,0.912,0,guard 3,heat commanded off 3284s but temperature rose 33.7C (rate 1.55C/min) -- possible welded relay [true sensor nod
+ownerkiln2|AT|10|p41|ct1|n3|s3,ownerkiln2,AT,10,022,1,3.0,0.546,0,1,,0.546,0,guard 3,heat commanded off 1964s but temperature rose 19.9C (rate 1.05C/min) -- possible welded relay [true sensor nod
+ownerkiln2|AT|10|p41|ct1|n3|s4,ownerkiln2,AT,10,022,1,3.0,21.473,1,0,,,,,
+ownerkiln2|AT|10|p41|ct1|n3|s5,ownerkiln2,AT,10,022,1,3.0,0.229,0,1,,0.229,0,guard 3,heat commanded off 824s but temperature rose 6.7C (rate 1.39C/min) -- possible welded relay [true sensor node 
+ownerkiln2|AT|18|p41|ct1|n3|s1,ownerkiln2,AT,18,022,1,3.0,0.479,0,1,,0.479,0,guard 3,heat commanded off 1724s but temperature rose 17.0C (rate 1.17C/min) -- possible welded relay [true sensor nod
+ownerkiln2|AT|18|p41|ct1|n3|s2,ownerkiln2,AT,18,022,1,3.0,0.912,0,1,,0.912,0,guard 3,heat commanded off 3284s but temperature rose 33.5C (rate 1.56C/min) -- possible welded relay [true sensor nod
+ownerkiln2|AT|18|p41|ct1|n3|s3,ownerkiln2,AT,18,022,1,3.0,0.546,0,1,,0.546,0,guard 3,heat commanded off 1964s but temperature rose 20.1C (rate 1.03C/min) -- possible welded relay [true sensor nod
+ownerkiln2|AT|18|p41|ct1|n3|s4,ownerkiln2,AT,18,022,1,3.0,21.206,1,0,,,,,
+ownerkiln2|AT|18|p41|ct1|n3|s5,ownerkiln2,AT,18,022,1,3.0,0.196,0,1,,0.196,0,guard 3,heat commanded off 704s but temperature rose 5.7C (rate 1.00C/min) -- possible welded relay [true sensor node 
+ownerkiln2|AT|25|p41|ct1|n3|s1,ownerkiln2,AT,25,022,1,3.0,0.479,0,1,,0.479,0,guard 3,heat commanded off 1724s but temperature rose 17.1C (rate 1.20C/min) -- possible welded relay [true sensor nod
+ownerkiln2|AT|25|p41|ct1|n3|s2,ownerkiln2,AT,25,022,1,3.0,0.912,0,1,,0.912,0,guard 3,heat commanded off 3284s but temperature rose 33.3C (rate 1.55C/min) -- possible welded relay [true sensor nod
+ownerkiln2|AT|25|p41|ct1|n3|s3,ownerkiln2,AT,25,022,1,3.0,20.755,1,0,,,,,
+ownerkiln2|AT|25|p41|ct1|n3|s4,ownerkiln2,AT,25,022,1,3.0,21.104,1,0,,,,,
+ownerkiln2|AT|25|p41|ct1|n3|s5,ownerkiln2,AT,25,022,1,3.0,0.196,0,1,,0.196,0,guard 3,heat commanded off 704s but temperature rose 5.3C (rate 1.04C/min) -- possible welded relay [true sensor node 
