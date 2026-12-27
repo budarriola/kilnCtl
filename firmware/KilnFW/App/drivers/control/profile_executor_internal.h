@@ -1146,6 +1146,8 @@ typedef struct {
     float hh_wall_s;           /* peakfix part H: seconds of this dwell since that first arrival */
     uint16_t hh_end_s;         /* peakfix part H: this run's peak hold ended on heat work after this many seconds from the first arrival (0 = it did not); per run */
     bool hold_clock_started;   /* witness peak segment: the median zone has arrived, so the hold timer runs although the arrival gate (and the guards) still wait for the laggards */
+    bool resume_step;          /* PAUSEFIX: a resume is pending its first tick: the shared setpoint is stepped back to the coldest driven zone once the readings are fresh */
+    bool resume_climb;         /* PAUSEFIX: the hold's setpoint is climbing back from the stepped-back value to the hold target; the hold timer waits meanwhile */
     bool arrival_gate_waited;  /* last arrival_gate_tick result (the arrival-path release clock counts only while the gate really waits) */
 
     /* PID_EXPANSION_PLAN.md sec 7.3: dwell credit -- last spend actually
@@ -1890,6 +1892,8 @@ bool hold_clock_wait_tick(s_exec_state_t *ex, bool arrival_wait);     /* hold-ti
 void weak_release_exec_tick(s_exec_state_t *ex, const bool *sensor_ok, bool *lock_ok, uint8_t *lagging, bool stretch_on,
                             uint16_t stretch_max_pct, float dt_s);
 bool weak_release_zone_released(const s_exec_state_t *ex, uint8_t zi);
+float exec_resume_climb_rate_c_per_hr(float seg_rate_c_per_hr); /* PAUSEFIX: the climb-back rate of a hold (own ramp, else the lowest stored maximum ramp of the driving zones, else 100 C/h). Lock held. */
+void exec_pausefix_reset(bool at_pause); /* PAUSEFIX: the fell-in-the-pause marks and the climb-back goal; at a pause (with the last valid readings) and at every start. Lock held. */
 float weak_release_fc_hold_target_c(void); /* test seam */
 int weak_release_tail_holds(const s_exec_state_t *ex, float *c, float *m, int max, float *cool_from_c); /* MED-2: the programmed holds after the current segment (tail segments, blocking IO dwells): target, minutes; *cool_from_c: the last tail segment's target after the current one (the programmed cool starts there), 1e9 when none */
 bool weak_release_cool_params(const s_exec_state_t *ex, float *rate_c_hr, float *end_c); /* endrule2: the programmed cool after the plan tail (rate, where its heat work stops counting) */
@@ -2290,6 +2294,7 @@ bool ridethru_j7_pico_ready(void);
 bool ridethru_maxtemp_trip(uint8_t zi, float raw_c, bool sensor_ok);
 bool ridethru_maxtemp_tick(uint8_t zi, float raw_c, bool sensor_ok);
 void tcstep_clock(float dt_s); /* tcstep: advance the shared sample clock, once per executor tick */
+void tcstep_mark_pause_fall(uint8_t zi, float fall_c); /* PAUSEFIX H1: the zone's reading fell in a pause: the reading-step notice (a latch kept for the firing) */
 void tcstep_tick(uint8_t zi, const float *raw_c, const bool *ok, float dt_s); /* tcstep: persisting reading-step notice (advice only) */
 void tcnoise_tick_all(const float *raw_c, const bool *ok, float dt_s); /* TCNOISE: once per executor tick after the relays are applied; advice only */
 uint8_t tcnoise_latched_mask(void); /* TCNOISE: zones whose detector latched this firing (kept after the run until the next start) */

@@ -806,6 +806,25 @@ void run_test_ui_page_home_graph(void)
         TEST_CHECK(profile_plan_remaining(segs, 2, 0, false, 450.0f, 0.0f, r, 1) == 1, "cap respected");
         TEST_CHECK(profile_plan_remaining(segs, 2, 0, false, NAN, 0.0f, r, 8) == 0, "no present setpoint: no plan");
         TEST_CHECK(profile_plan_remaining(segs, 2, 2, false, 450.0f, 0.0f, r, 8) == 1, "past the last segment: just the point");
+        // PAUSEFIX: a hold whose setpoint is still climbing back after a resume: the climb (at the segment's own rate) comes before the rest of the dwell
+        segs[0].dwell_min = 20; segs[0].target_c = 600.0f; segs[0].ramp_c_per_hr = 300.0f;
+        float tot = 0.0f; bool known = false;
+        (void)profile_plan_remaining_ex(segs, 2, 0, true, 600.0f, 1200.0f, NULL, 0, &tot, &known);
+        CHECK_FIN_NEAR(tot, 1200.0f + 7200.0f, 0.5f, "PAUSEFIX: at the hold, the dwell and then the next ramp only (unchanged)");
+        (void)profile_plan_remaining_ex(segs, 2, 0, true, 550.0f, 1200.0f, NULL, 0, &tot, &known);
+        CHECK_FIN_NEAR(tot, 1200.0f + 7200.0f + 600.0f, 0.5f, "PAUSEFIX: 50 C under the hold at 300 C/h adds the 10 min climb");
+        rn = profile_plan_remaining(segs, 2, 0, true, 550.0f, 1200.0f, r, 8);
+        TEST_CHECK(rn == 4 && r[1].c == 600.0f, "PAUSEFIX: the plan line shows the climb to the hold first");
+        // PAUSEFIX round 2 (LOW): a rate-0 hold climbs back at the executor's fallback rate (100 C/h): 50 C under it adds 30 min
+        segs[0].ramp_c_per_hr = 0.0f;
+        (void)profile_plan_remaining_ex(segs, 2, 0, true, 550.0f, 1200.0f, NULL, 0, &tot, &known);
+        CHECK_FIN_NEAR(tot, 1200.0f + 1800.0f + 7200.0f, 0.5f, "PAUSEFIX: a rate-0 hold 50 C under its target adds the 30 min climb at the fallback rate");
+        // PAUSEFIX r3 (LOW): the executor's own climb rate (lowest stored maximum ramp of the driving zones) is used when given: 50 C at 360 C/h is 10 min, not 30
+        (void)profile_plan_remaining_rate(segs, 2, 0, true, 550.0f, 1200.0f, NULL, 0, &tot, &known, 360.0f);
+        CHECK_FIN_NEAR(tot, 1200.0f + 500.0f + 7200.0f, 0.5f, "PAUSEFIX r3: a rate-0 hold climbs back at the executor's rate (360 C/h): 50 C add 500 s");
+        (void)profile_plan_remaining_rate(segs, 2, 0, true, 550.0f, 1200.0f, NULL, 0, &tot, &known, 0.0f);
+        CHECK_FIN_NEAR(tot, 1200.0f + 1800.0f + 7200.0f, 0.5f, "PAUSEFIX r3: no executor rate given: the 100 C/h fallback as before");
+        segs[0].ramp_c_per_hr = 300.0f;
     }
 
     TEST_SECTION("ui_page_home_graph: idle with history, and a run longer than its plan");

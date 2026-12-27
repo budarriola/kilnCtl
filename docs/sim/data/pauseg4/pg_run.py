@@ -12,8 +12,11 @@ PL = {  # name: (env, ct)
  'own3_model_ct': (dict(OWN, RX_FILE=G + '/L.txt'), 1), 'own3_model_noct': (dict(OWN, RX_FILE=G + '/L.txt'), 0), 'own3_nomodel_ct': (dict(OWN, RX_FILE=G + '/Ln.txt'), 1),
  'own1_model_ct': (dict(OWN, RX_FILE=G + '/L_oz.txt', RX_ONEZONE=1), 1), 'own1_model_noct': (dict(OWN, RX_FILE=G + '/L_oz.txt', RX_ONEZONE=1), 0), 'own1_nomodel_ct': (dict(OWN, RX_FILE=G + '/Ln_oz.txt', RX_ONEZONE=1), 1),
  'small_3z': (dict(RX_FILE=G + '/preset_small.txt', RX_PRESET='size_90min_3z', RX_MAX_H=24), 1), 'large_3z': (dict(RX_FILE=G + '/preset_large.txt', RX_PRESET='size_6h_3z', RX_MAX_H=40), 1),
- 'large_1z': (dict(RX_FILE=G + '/preset_large.txt', RX_PRESET='size_6h_3z', RX_ONEZONE=1, RX_MAX_H=40), 1)}
-LEVELS = ['200', '600', '900', '1050', '1150', 'hold'] if PROF != 14 else ['200', '600', '900', '1000', 'hold']; DURS = [60, 120, 300, 900, 3600]
+ 'large_1z': (dict(RX_FILE=G + '/preset_large.txt', RX_PRESET='size_6h_3z', RX_ONEZONE=1, RX_MAX_H=40), 1),
+ 'ok3_3z': (dict(OWN, RX_VARIANT=5, RX_FILE=G + '/L.txt'), 1), 'ok3_1z': (dict(OWN, RX_VARIANT=5, RX_FILE=G + '/L_oz.txt', RX_ONEZONE=1), 1)}
+LEVELS = ['200', '600', '900', '1050', '1150', 'hold'] if PROF == 15 else ['200', '600', '900', '1000', 'hold'] if PROF == 14 else ['600', '900', '1100', '1250', 'hold']; DURS = [60, 120, 300, 900, 3600]
+if opt('--durs', ''): DURS = [int(x) for x in opt('--durs', '').split(',')]
+if opt('--levels', ''): LEVELS = opt('--levels', '').split(',')
 def jobs():
     if SET == 'main':
         for pl in PL:
@@ -28,6 +31,20 @@ def jobs():
             yield ('own3_model_ct', prof, 'none', 0, '')
         for lv in ('600', '1050'):
             for d in (120, 300, 900): yield ('own1_model_ct', 15, lv, d, '')
+    elif SET == 'healthy':  # the PAUSEFIX review matrix: healthy firings, no fault, every plant, both cones, pauses 60 s to 3 h
+        for pl in ('own3_model_ct', 'own1_model_ct', 'ok3_3z', 'ok3_1z', 'large_3z', 'large_1z', 'small_3z'):
+            if ONLY and pl not in ONLY.split(','): continue
+            for prof in (14, 15):
+                if pl == 'small_3z' and prof == 15: continue  # does not finish cone 6 in 24 h even without a pause
+                yield (pl, prof, 'none', 0, '')
+                for lv in ('600', '900', '1050', 'hold'):
+                    for d in (60, 300, 900, 3600, 10800): yield (pl, prof, lv, d, '')
+    elif SET == 'slip':  # a thermocouple that slips by a constant offset at the pause (RX_STEP_C, permanent): 1 zone with its own independent safety thermocouple (sep) and with one that follows the zone (same), 3 zones
+        for pl, kind in (('own1_model_ct', 'sep'), ('own1_model_ct', 'same'), ('own3_model_ct', 'sep')):
+            for prof in (14, 15):
+                for slip in [int(x) for x in opt('--slips', '-15,-20,-30,-40,-60,-100,-150').split(',')]:
+                    yield (pl, prof, '900', 300, 'slip%d%s' % (slip, kind))
+                    yield (pl, prof, 'nopause', 0, 'slip%d%s' % (slip, kind))
     elif SET == 'faults':
         for pl in ('own3_model_ct', 'own3_model_noct', 'own1_model_ct'):
             for fl in ('dead', 'weld', 'detached', 'pulled'):
@@ -39,7 +56,13 @@ def run(j):
     e = dict(os.environ, RX_QUIET='1', RX_PROF=str(prof)); [e.pop(k, None) for k in ('RX_NOCT', 'RX_PAUSE_S', 'RX_PAUSE_AT_C', 'RX_PAUSE_HOLD', 'RX_PAUSE_DELAY_S')]
     e.update({k: str(v) for k, v in env.items()}); e.update(EXTRA)
     if not ct: e['RX_NOCT'] = '1'
-    if fl: e['RX_FAULT'] = fl; e['RX_FAULT_ZONE'] = '0' if 'RX_ONEZONE' in env else '1'; e['RX_FAULT_PAUSE'] = '1'
+    if fl.startswith('slip'):
+        m = re.match(r'slip(-?\d+)(sep|same)', fl); e['RX_FAULT'] = 'tcstep'; e['RX_STEP_C'] = m.group(1); e['RX_FAULT_ZONE'] = '0' if 'RX_ONEZONE' in env else '2'
+        if m.group(2) == 'same': e['RX_J7_SAME'] = '1'
+        if lv == 'nopause': e['RX_FAULT_AT'] = '900'
+        else: e['RX_FAULT_PAUSE'] = '0'
+    elif fl: e['RX_FAULT'] = fl; e['RX_FAULT_ZONE'] = '0' if 'RX_ONEZONE' in env else '1'; e['RX_FAULT_PAUSE'] = '1'
+    if lv == 'nopause': lv = 'none'
     if lv != 'none':
         e['RX_PAUSE_S'] = str(d)
         if lv == 'hold': e['RX_PAUSE_HOLD'] = '1'; e['RX_PAUSE_DELAY_S'] = '120'
@@ -48,7 +71,10 @@ def run(j):
     try: p = subprocess.run([exe], env=e, cwd=cwd, capture_output=True, text=True, errors='replace', timeout=3000); t = p.stdout
     except Exception as ex: t = 'ERR %s' % ex
     finally: shutil.rmtree(cwd, ignore_errors=True)
-    r = dict(plant=pl, prof=prof, level=lv, pause_s=d, fault=fl)
+    r = dict(plant=pl, prof=prof, level=j[2], pause_s=d, fault=fl)
+    m = re.search(r"PAUSEG4 fall30 ([\d.]+) C", t); r['fall30'] = m.group(1) if m else ''
+    m = re.search(r"TCSTEP zone (\d) notice", t); r['notice'] = m.group(1) if m else ''
+    m = re.search(r"^RESULT .*? peakS (\S+) (\S+) (\S+)", t, re.M); r['peakS'] = '/'.join(m.group(1, 2, 3)) if m else ''
     m = re.search(r"^ROW .*? end of run (\d+) s = ([\d.]+) h .*finished (\d) faulted (\d)", t, re.M)
     r['end_s'], r['fin'], r['flt'] = (int(m.group(1)), int(m.group(3)), int(m.group(4))) if m else (-1, -1, -1)
     m = re.search(r"START REFUSED: (.*)", t); r['refused'] = m.group(1)[:80] if m else ''
@@ -64,7 +90,7 @@ def run(j):
     m = re.search(r"^RESULT .*? hours ([\d.]+) cone_bot_mid_top (\S+) (\S+) (\S+)", t, re.M); r['hours'], r['cone'] = (m.group(1), '/'.join(m.group(2, 3, 4))) if m else ('', '')
     return r
 js = list(jobs()); print('rows', len(js), flush=True)
-COLS = ['plant', 'prof', 'level', 'pause_s', 'fault', 'end_s', 'fin', 'flt', 'refused', 'trip_s', 'trip_zone', 'trip_guard', 'min_after_resume', 'pause_t', 'pause_ok', 'sp_at_pause', 'sp_at_resume', 'pause_read', 'fell', 'g4max_s', 'lagmax_c', 'in_band_s', 'regain_s', 'hours', 'cone']
+COLS = ['plant', 'prof', 'level', 'pause_s', 'fault', 'end_s', 'fin', 'flt', 'refused', 'trip_s', 'trip_zone', 'trip_guard', 'min_after_resume', 'pause_t', 'pause_ok', 'sp_at_pause', 'sp_at_resume', 'pause_read', 'fell', 'g4max_s', 'lagmax_c', 'in_band_s', 'regain_s', 'hours', 'cone', 'peakS', 'fall30', 'notice']
 with ThreadPoolExecutor(W) as ex, open(out, 'w', newline='') as f:
     w = csv.DictWriter(f, COLS, extrasaction='ignore'); w.writeheader()
     for r in ex.map(run, js): w.writerow(r); f.flush()

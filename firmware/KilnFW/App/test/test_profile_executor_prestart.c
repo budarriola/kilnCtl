@@ -3923,7 +3923,7 @@ static void test_guard9_fires_while_another_task_holds_exec_lock(void)
     s_guard9_bookkeeping_pending = false;
 
     /* Fresh tick: no cut. */
-    s_exec.last_tick_tick = 0;
+    s_exec.last_tick_tick = xTaskGetTickCount(); /* now (the fake clock is far from 0 after the PAUSEFIX tests' long pauses) */
     g_kiln_io_all_relays_off_calls = 0;
     TEST_CHECK(!guard9_prelock_check(NULL) && g_kiln_io_all_relays_off_calls == 0,
                "a fresh tick must not trip guard 9");
@@ -14295,6 +14295,7 @@ static void test_tcstep_wiring(void)
     static const char *const names[] = {"ts_step_c", "tc_step_c"};
     static const char *const allowed[] = {
         "z->ts_step_c = 0;",
+        "ESP_LOGW(PE_TAG, \"zone %u thermocouple reading fell by %d C during the pause and stayed; check the thermocouple, the firing continues\", (unsigned)zi + 1u, (int)z->ts_step_c);",
         "z->ts_step_c = (int16_t)(r >= 0.0f ? r + 0.5f : r - 0.5f);",
         "ESP_LOGW(PE_TAG, \"zone %u thermocouple reading jumped by %d C and stayed; check the thermocouple, the firing continues\", (unsigned)zi + 1u, (int)z->ts_step_c);",
         "out->tc_step_c[tzi] = s_exec.zones[tzi].ts_step_c; /* tcstep */",
@@ -16308,7 +16309,7 @@ static void test_dwell_too_hot_no_progress_bound(void)
     char *run = pe_read_control_source("profile_executor_run.c");
     if (src && run) {
         char *c1 = pe_strip_c_comments(src), *c2 = pe_strip_c_comments(run);
-        TEST_CHECK(c1 && strstr(c1, "bool dwell_too_hot = ramp_assist_dwell_too_hot_tick(&s_exec, dt_s);") != NULL, "the executor tick uses the bound");
+        TEST_CHECK(c1 && strstr(c1, "bool dwell_too_hot = resume_climbing ? false : ramp_assist_dwell_too_hot_tick(&s_exec, dt_s);") != NULL, "the executor tick uses the bound");
         TEST_CHECK(c2 && strstr(c2, "s_exec.hot_stop_zone = -1;") != NULL, "run start clears the record");
         free(c1); free(c2);
     }
@@ -22651,6 +22652,902 @@ static bool wp11_step_reach_peak(void)
     return s_exec.segment_index == 1 && s_exec.dwelling;
 }
 
+/* ===== PAUSEFIX (docs/sim/PAUSEG4_STUDY.md): a resume after the kiln cooled steps the shared setpoint back ===================================================
+ * Real profile_executor_run() / _pause() / _resume() and the real executor_task_entry() tick, readings fed through the thermo stub. One tick is 1 s (the executor's
+ * default dt when the stub clock does not move). Zones 0 and 1 (zone_mask 0x03) follow the setpoint 3 C below it until a pause cools them. */
+#define PF_LAG_C 3.0f
+static void pf_setup(const profile_t *p, uint8_t zones)
+{
+    warm_start_test_setup(p, 300.0f);
+    aux_test_reset_stubs();
+    memset(g_stub_relay_mask, 0, sizeof(g_stub_relay_mask));
+    memset(g_stub_zone_monitor_only, 0, sizeof(g_stub_zone_monitor_only));
+    for (uint8_t z = 0; z < zones; z++) {
+        g_stub_relay_mask[z] = (uint8_t)(1u << z);
+        g_stub_max_temp_c[z] = 1300.0f;
+        g_stub_control_mode[z] = ZONE_CONTROL_MODE_PID;
+        g_stub_thermo_mask[z] = (uint8_t)(1u << z);
+        g_stub_max_ramp_c_per_hr[z] = 500.0f;
+        set_test_thermo_reading(z, 300.0f);
+    }
+    g_stub_thermo_count = zones;
+    g_stub_ramp_assist_enabled = true;
+    g_stub_stretch_max_pct = 100;
+}
+/* one tick; zone z reads read_c[z] (NAN = the thermocouple is lost: spi_failed) */
+static void pf_tick(const float *read_c, uint8_t zones)
+{
+    for (uint8_t z = 0; z < zones; z++) {
+        set_test_thermo_reading(z, isfinite(read_c[z]) ? read_c[z] : 0.0f);
+        s_test_thermo_readings[z].spi_failed = !isfinite(read_c[z]);
+    }
+    aux_test_run_task_ticks(1);
+}
+/* one second of the fake clock, then one task tick (the vTaskDelay hook does not move the clock: the 1 s sampling needs it moved) */
+static void pf_tick1(const float *read_c, uint8_t zones)
+{
+    g_test_stub_tick += (TickType_t)configTICK_RATE_HZ;
+    pf_tick(read_c, zones);
+}
+/* n ticks with every zone following the setpoint at PF_LAG_C below it (never above its start) */
+static void pf_follow(int n, uint8_t zones)
+{
+    for (int i = 0; i < n && s_exec.state == PROFILE_EXEC_RUNNING; i++) {
+        float r[3];
+        for (uint8_t z = 0; z < zones; z++) r[z] = s_exec.target_c - PF_LAG_C;
+        pf_tick(r, zones);
+    }
+}
+static bool pf_reach(int max_ticks, uint8_t zones, bool dwelling, float at_least_c)
+{
+    for (int i = 0; i < max_ticks && s_exec.state == PROFILE_EXEC_RUNNING; i++) {
+        pf_follow(1, zones);
+        if (s_exec.dwelling == dwelling && s_exec.target_c >= at_least_c) return true;
+    }
+    return false;
+}
+/* pause, let the zones cool to read_c[], resume, and run the first post-resume tick with those readings */
+static bool pf_pause_cool_resume(const float *read_c, uint8_t zones)
+{
+    if (!profile_executor_pause()) return false;
+    aux_test_run_task_ticks(2); /* paused ticks: nothing moves */
+    g_test_stub_tick += (TickType_t)(600u * configTICK_RATE_HZ); /* a long pause with no paused sample in between: PAUSEFIX H1 judges only samples at most EXEC_PF_DT_CAP_S apart */
+    if (!profile_executor_resume()) return false;
+    pf_tick(read_c, zones);
+    return s_exec.state == PROFILE_EXEC_RUNNING;
+}
+static bool pf_run_ok(void) { return s_exec.state == PROFILE_EXEC_RUNNING && !s_exec.zones[0].faulted && !s_exec.zones[1].faulted && !s_exec.zones[0].guard_state.is_tripped && !s_exec.zones[1].guard_state.is_tripped; }
+
+static void test_pausefix_step_back_ramp_and_short_pause(void)
+{
+    TEST_SECTION("PAUSEFIX: a ramp resumes from the coldest zone at its own rate; a pause that cooled nothing past the band changes nothing");
+    profile_t p; memset(&p, 0, sizeof p);
+    p.zone_mask = 0x03; p.segment_count = 1; p.segments[0] = zone_ramp_seg(600.0f, 480.0f, 30);
+    pf_setup(&p, 2);
+    char err[128] = {0};
+    TEST_CHECK(profile_executor_run(0, err, sizeof err), err[0] ? err : "run starts");
+    TEST_CHECK(pf_reach(4000, 2, false, 450.0f), "setup: the ramp is past 450 C, not dwelling");
+    const float sp_pause = s_exec.target_c;
+    /* short pause: zones 10 C under the setpoint (inside the 25 C band) */
+    float r_short[2] = { sp_pause - 10.0f, sp_pause - 10.0f };
+    TEST_CHECK(pf_pause_cool_resume(r_short, 2) && pf_run_ok(), "short pause: run still RUNNING, no guard or end fired");
+    TEST_CHECK(s_exec.target_c >= sp_pause && !s_exec.resume_step, "short pause: the setpoint is not stepped back (still at the pause value or on), resume_step consumed");
+    pf_follow(5, 2);
+    /* long pause: the middle zone cooled 120 C, the other 90 C */
+    const float sp2 = s_exec.target_c;
+    float r_long[2] = { sp2 - 90.0f, sp2 - 120.0f };
+    TEST_CHECK(pf_pause_cool_resume(r_long, 2) && pf_run_ok(), "long pause: run RUNNING, nothing else stopped it");
+    TEST_CHECK(s_exec.target_c <= r_long[1] + 0.2f && s_exec.target_c >= r_long[1] - 0.2f, "long pause: setpoint stepped back to the coldest driven zone");
+    TEST_CHECK(!s_exec.dwelling && s_exec.segment_index == 0 && !s_exec.resume_climb, "long pause: still the same ramp, not dwelling, no hold climb");
+    TEST_CHECK(s_exec.zones[0].duty < 0.05f, "long pause: the zone that cooled less (30 C above the new setpoint) is not heated, it coasts down to it");
+    const float sp3 = s_exec.target_c;
+    pf_follow(60, 2);
+    TEST_CHECK(pf_run_ok() && s_exec.target_c > sp3 + 5.0f && s_exec.target_c < sp2, "the ramp continues from there at its own rate (480 C/h = 8 C/min) and stays under the pause setpoint");
+    /* a resume that was never ticked must not leak into the next run: its first tick would step that run's setpoint back */
+    TEST_CHECK(profile_executor_pause() && profile_executor_resume() && s_exec.resume_step, "resume arms the step back");
+    profile_executor_halt();
+    pf_setup(&p, 2);
+    s_exec.resume_step = true; s_exec.resume_climb = true; /* stale, as if a resume was never ticked and the state survived */
+    TEST_CHECK(profile_executor_run(0, err, sizeof err) && !s_exec.resume_step && !s_exec.resume_climb, "a new run starts with no pending step back");
+    profile_executor_halt();
+}
+
+static void pf_hold_and_timer_body(bool gate_on)
+{
+    TEST_SECTION("PAUSEFIX: a hold climbs back at the ramp rate; its timer counts only once the setpoint is at the hold");
+    profile_t p; memset(&p, 0, sizeof p);
+    p.zone_mask = 0x01; p.segment_count = 1; p.segments[0] = zone_ramp_seg(500.0f, 480.0f, 10);
+    pf_setup(&p, 1);
+    g_stub_ramp_assist_enabled = gate_on;
+    char err[128] = {0};
+    TEST_CHECK(profile_executor_run(0, err, sizeof err), err[0] ? err : "run starts");
+    TEST_CHECK(pf_reach(3000, 1, true, 500.0f), "setup: the hold at 500 C has begun");
+    pf_follow(60, 1);
+    const uint32_t held_s = s_exec.segment_elapsed_s;
+    TEST_CHECK(held_s >= 30, "setup: part of the hold is already done");
+    float r[1] = { 440.0f };
+    TEST_CHECK(pf_pause_cool_resume(r, 1) && pf_run_ok(), "resume: RUNNING, nothing else stopped it");
+    TEST_CHECK(s_exec.dwelling && s_exec.resume_climb && s_exec.target_c < 460.0f && s_exec.target_c > 430.0f, "hold: the setpoint stepped back to the zone and climbs");
+    TEST_CHECK(s_exec.segment_elapsed_s == held_s, "hold: the hold time done so far is kept, not restarted");
+    const float t0 = s_exec.target_c;
+    pf_follow(30, 1);
+    TEST_CHECK(s_exec.target_c > t0 + 3.5f && s_exec.target_c < 500.0f && s_exec.resume_climb, "hold: climbing at the ramp rate (480 C/h = 8 C/min)");
+    TEST_CHECK(s_exec.segment_elapsed_s == held_s, "hold: the timer did not count while the setpoint was below the hold");
+    /* the last degrees of the climb: the zone is inside the ramp-lock band by now, so only the climb itself keeps the timer waiting */
+    for (int i = 0; i < 600 && s_exec.resume_climb && s_exec.target_c < 497.0f && pf_run_ok(); i++) pf_follow(1, 1);
+    TEST_CHECK(s_exec.resume_climb && s_exec.target_c >= 497.0f && s_exec.segment_elapsed_s == held_s, "hold: still climbing 3 C under the hold, the timer still has not counted");
+    for (int i = 0; i < 600 && s_exec.resume_climb && pf_run_ok(); i++) pf_follow(1, 1);
+    TEST_CHECK(!s_exec.resume_climb && s_exec.target_c == 500.0f && pf_run_ok(), "hold: back at the hold target, climb over");
+    pf_follow(20, 1);
+    TEST_CHECK(s_exec.segment_elapsed_s >= held_s + 15, "hold: the timer counts again once back at the hold");
+    profile_executor_halt();
+}
+
+static void test_pausefix_step_back_hold_and_timer(void)
+{
+    /* once with the arrival gate on, once off: the gate alone must not be what holds the timer */
+    pf_hold_and_timer_body(true);
+    pf_hold_and_timer_body(false);
+    g_stub_ramp_assist_enabled = false;
+}
+
+static void test_pausefix_cooling_segment_and_zones_differ(void)
+{
+    TEST_SECTION("PAUSEFIX: a cooling segment never lifts the setpoint; zones that cooled differently restart from the coldest valid one");
+    profile_t p; memset(&p, 0, sizeof p);
+    p.zone_mask = 0x03; p.segment_count = 2;
+    p.segments[0] = zone_ramp_seg(500.0f, 480.0f, 0);
+    p.segments[1] = zone_ramp_seg(300.0f, 240.0f, 0); /* a controlled cool */
+    pf_setup(&p, 2);
+    char err[128] = {0};
+    TEST_CHECK(profile_executor_run(0, err, sizeof err), err[0] ? err : "run starts");
+    for (int i = 0; i < 4000 && !(s_exec.segment_index == 1 && !s_exec.dwelling && s_exec.target_c < 450.0f) && pf_run_ok(); i++) pf_follow(1, 2);
+    TEST_CHECK(pf_run_ok() && s_exec.segment_index == 1 && !s_exec.dwelling, "setup: in the cooling segment");
+    const float sp = s_exec.target_c;
+    /* both zones hotter than the plan (the kiln cools slower than the plan): no change, never lifted, no heat */
+    float hot[2] = { sp + 40.0f, sp + 60.0f };
+    TEST_CHECK(pf_pause_cool_resume(hot, 2) && pf_run_ok(), "cooling, kiln above the plan: RUNNING");
+    TEST_CHECK(s_exec.target_c <= sp, "cooling, kiln above the plan: the setpoint is not lifted");
+    /* zone 0 far below the plan, zone 1 on it: the coldest valid zone sets the restart, still never up */
+    const float sp2 = s_exec.target_c;
+    float cold[2] = { sp2 - 60.0f, sp2 - 20.0f };
+    TEST_CHECK(pf_pause_cool_resume(cold, 2) && pf_run_ok(), "cooling, zones differ: RUNNING");
+    TEST_CHECK(s_exec.target_c <= cold[0] + 0.2f && s_exec.target_c <= sp2, "cooling, zones differ: restarts at the coldest zone, never above the plan");
+    /* a lost thermocouple during the pause: the coldest VALID zone decides; both lost: nothing to go on, unchanged */
+    const float sp3 = s_exec.target_c;
+    float lost0[2] = { NAN, sp3 - 50.0f };
+    TEST_CHECK(pf_pause_cool_resume(lost0, 2) && pf_run_ok(), "thermocouple lost in the pause: RUNNING");
+    TEST_CHECK(s_exec.target_c <= sp3 - 49.0f && s_exec.target_c >= sp3 - 51.0f, "thermocouple lost in the pause: the zone with a valid reading decides");
+    const float sp4 = s_exec.target_c;
+    float lost_all[2] = { NAN, NAN };
+    TEST_CHECK(profile_executor_pause() && profile_executor_resume(), "pause and resume with both thermocouples lost");
+    pf_tick(lost_all, 2);
+    TEST_CHECK(pf_run_ok() && s_exec.target_c <= sp4 + 0.01f, "no fresh reading (the 15 s reading hold may still serve the last one): RUNNING, the setpoint is never lifted");
+    profile_executor_halt();
+}
+
+static void test_pausefix_outlier_zones(void)
+{
+    TEST_SECTION("PAUSEFIX: a zone far under its peers cannot drag the setpoint; the restart is a step back only");
+    profile_t p; memset(&p, 0, sizeof p);
+    p.zone_mask = 0x03; p.segment_count = 1; p.segments[0] = zone_ramp_seg(800.0f, 480.0f, 0);
+    pf_setup(&p, 2);
+    char err[128] = {0};
+    TEST_CHECK(profile_executor_run(0, err, sizeof err), err[0] ? err : "run starts");
+    TEST_CHECK(pf_reach(4000, 2, false, 450.0f), "setup: the ramp is past 450 C");
+    const float spm = s_exec.target_c;
+    /* one zone far below, one far above the plan: the restart is a step BACK only, even with the spread floor above the setpoint */
+    float mixed[2] = { spm - 80.0f, spm + 60.0f };
+    TEST_CHECK(pf_pause_cool_resume(mixed, 2), "mixed zones: the resume works");
+    TEST_CHECK(s_exec.target_c <= spm, "mixed zones (one far below, one far above): the setpoint is never lifted");
+    /* a zone far below its peers (a thermocouple pulled out of the kiln) must not drag the setpoint more than EXEC_RESUME_SPREAD_C under the hottest zone */
+    const float sp2b = s_exec.target_c;
+    float pulled[2] = { 23.0f, sp2b - 10.0f };
+    TEST_CHECK(pf_pause_cool_resume(pulled, 2), "pulled thermocouple: the resume itself works");
+    TEST_CHECK(s_exec.target_c >= pulled[1] - EXEC_RESUME_SPREAD_C - 0.2f && s_exec.target_c <= pulled[1] - EXEC_RESUME_SPREAD_C + 0.2f, "pulled thermocouple: the setpoint stops EXEC_RESUME_SPREAD_C under the hottest zone, it is not dragged to the bad reading");
+    profile_executor_halt();
+}
+
+static void test_pausefix_pause_twice_and_segment_end_after_resume(void)
+{
+    TEST_SECTION("PAUSEFIX: pause twice during the climb; the schedule advancing after a resume leaves no stale climb");
+    profile_t p; memset(&p, 0, sizeof p);
+    p.zone_mask = 0x01; p.segment_count = 2;
+    p.segments[0] = zone_ramp_seg(500.0f, 480.0f, 1);
+    p.segments[1] = zone_ramp_seg(520.0f, 480.0f, 5);
+    pf_setup(&p, 1);
+    char err[128] = {0};
+    TEST_CHECK(profile_executor_run(0, err, sizeof err), err[0] ? err : "run starts");
+    TEST_CHECK(pf_reach(3000, 1, true, 500.0f), "setup: in the first hold");
+    const float hold_c = s_exec.target_c;
+    float r1[1] = { 430.0f };
+    TEST_CHECK(pf_pause_cool_resume(r1, 1) && pf_run_ok() && s_exec.resume_climb, "first resume: climbing");
+    pf_follow(10, 1);
+    const float mid = s_exec.target_c;
+    float r2[1] = { mid - 70.0f };
+    TEST_CHECK(pf_pause_cool_resume(r2, 1) && pf_run_ok() && s_exec.resume_climb, "second pause during the climb: climbing again");
+    TEST_CHECK(s_exec.target_c <= mid - 69.0f && s_exec.target_c <= hold_c, "second resume: stepped back again, never above the first pause setpoint");
+    for (int i = 0; i < 3000 && s_exec.segment_index == 0 && pf_run_ok(); i++) pf_follow(1, 1);
+    TEST_CHECK(pf_run_ok() && s_exec.segment_index == 1, "the hold finishes after the climb and the schedule moves to the next segment");
+    TEST_CHECK(!s_exec.resume_climb, "no climb left after the segment ended");
+    /* a segment advance forced while the climb is armed: the next dwell entry clears it, the next hold holds its target at once */
+    s_exec.resume_climb = true;
+    for (int i = 0; i < 200 && !s_exec.dwelling && pf_run_ok(); i++) pf_follow(1, 1);
+    pf_follow(2, 1);
+    TEST_CHECK(pf_run_ok() && !s_exec.resume_climb && s_exec.target_c == 520.0f, "stale climb flag cleared on the first tick of the next dwell (the hold is at its target)");
+    /* a climb flag that belongs to another segment (a skip while climbing) is not followed in this one */
+    s_exec.resume_climb = true; s_resume_climb_seg = 0; s_exec.target_c = 510.0f;
+    pf_follow(1, 1);
+    TEST_CHECK(pf_run_ok() && !s_exec.resume_climb && s_exec.target_c == 520.0f, "a climb flag of another segment is dropped, the hold holds its target at once");
+    profile_executor_halt();
+}
+
+/* ===== PAUSEFIX review fixes (H1, M1 to M4, L1, L2) ============================================================================================================== */
+/* a paused shared sample: 30 s of the fake clock, then one paused task tick that reads read_c[] (the kiln log's due read) */
+static void pf_paused_sample(const float *read_c, uint8_t zones)
+{
+    g_test_stub_tick += (TickType_t)(30u * configTICK_RATE_HZ);
+    pf_tick(read_c, zones);
+}
+/* run to a hold at hold_c, then follow it for a minute */
+static bool pf_to_hold(const profile_t *p, uint8_t zones, float hold_c)
+{
+    char err[128] = {0};
+    if (!profile_executor_run(0, err, sizeof err)) return false;
+    if (!pf_reach(3000, zones, true, hold_c)) return false;
+    pf_follow(60, zones);
+    return pf_run_ok();
+}
+
+static void test_pausefix_slipped_thermocouple_one_zone(void)
+{
+    const TickType_t pf_tick0 = g_test_stub_tick;
+    TEST_SECTION("PAUSEFIX H1: a thermocouple that slips during the pause gets no step back (guard 4 catches it as before) and the reading-step notice; a normal pause start does not trip it");
+    profile_t p; memset(&p, 0, sizeof p);
+    p.zone_mask = 0x01; p.segment_count = 1; p.segments[0] = zone_ramp_seg(500.0f, 480.0f, 10);
+    pf_setup(&p, 1);
+    TEST_CHECK(pf_to_hold(&p, 1, 500.0f), "setup: in the hold");
+    const float sp = s_exec.target_c;
+    /* a healthy pause: the top thermocouple steps 8 C when its heater switches off, then the kiln cools 5 C per 30 s; a 60 C cooling by the resume steps the setpoint back as before */
+    TEST_CHECK(profile_executor_pause(), "pause");
+    float r[1] = { sp - PF_LAG_C - 8.0f };
+    pf_paused_sample(r, 1);
+    for (int i = 0; i < 10; i++) { r[0] -= 5.0f; pf_paused_sample(r, 1); }
+    TEST_CHECK(profile_executor_resume(), "resume");
+    pf_tick(r, 1);
+    TEST_CHECK(pf_run_ok() && s_exec.zones[0].ts_step_c == 0 && s_exec.target_c < sp - 20.0f && s_exec.resume_climb, "healthy cooling (8 C step, then 10 C per minute): no notice, the setpoint stepped back and climbs");
+    profile_executor_halt();
+    /* a slip: the reading falls 40 C between two paused samples */
+    pf_setup(&p, 1);
+    TEST_CHECK(pf_to_hold(&p, 1, 500.0f), "setup 2: in the hold");
+    const float sp2 = s_exec.target_c;
+    TEST_CHECK(profile_executor_pause(), "pause 2");
+    float a[1] = { sp2 - PF_LAG_C - 3.0f };
+    pf_paused_sample(a, 1);
+    a[0] -= 40.0f;
+    pf_paused_sample(a, 1);
+    a[0] -= 5.0f;
+    TEST_CHECK(profile_executor_resume(), "resume 2");
+    pf_tick(a, 1);
+    for (int i = 0; i < 65; i++) pf_tick1(a, 1); /* MEDIUM-1: the step stays pending for 60 s with a zone marked, the notice comes when that time ends */
+    TEST_CHECK(pf_run_ok() && s_exec.target_c >= sp2 - 0.01f && !s_exec.resume_climb, "slipped thermocouple (one zone): no step back, the setpoint stays");
+    TEST_CHECK(s_exec.zones[0].ts_step_c <= -39 && s_exec.zones[0].ts_step_c >= -52, "slipped thermocouple: the reading-step notice carries the fall");
+    /* PAUSEFIX r3 HIGH-1: a new pause KEEPS the mark (the notice invites the user to pause again): the slipped reading is not taken as the reference, still no step back */
+    TEST_CHECK(profile_executor_pause(), "pause 3");
+    float b[1] = { a[0] - 2.0f };
+    pf_paused_sample(b, 1);
+    TEST_CHECK(profile_executor_resume(), "resume 3");
+    pf_tick(b, 1);
+    TEST_CHECK(pf_run_ok() && s_exec.target_c >= sp2 - 0.01f && !s_exec.resume_climb, "a new pause keeps the mark: the slipped reading is not a cooled kiln, no step back (guard 4 acts as before the package)");
+    profile_executor_halt();
+    /* a momentary drop that comes back by half of the fall clears the mark */
+    pf_setup(&p, 1);
+    TEST_CHECK(pf_to_hold(&p, 1, 500.0f), "setup 4: in the hold");
+    const float sp4 = s_exec.target_c;
+    TEST_CHECK(profile_executor_pause(), "pause 4");
+    float c[1] = { sp4 - PF_LAG_C - 3.0f };
+    pf_paused_sample(c, 1);
+    c[0] -= 60.0f; pf_paused_sample(c, 1);   /* marked */
+    c[0] += 40.0f; pf_paused_sample(c, 1);   /* back up by more than half of the fall: cleared */
+    c[0] -= 5.0f; pf_paused_sample(c, 1);
+    c[0] -= 5.0f; pf_paused_sample(c, 1);
+    TEST_CHECK(profile_executor_resume(), "resume 4");
+    pf_tick(c, 1);
+    TEST_CHECK(pf_run_ok() && s_exec.zones[0].ts_step_c == 0 && s_exec.target_c < sp4 - 20.0f, "a reading that came back by half of its fall is unmarked: no notice, a normal step back");
+    profile_executor_halt();
+    g_test_stub_tick = pf_tick0;
+}
+
+static void test_pausefix_slipped_thermocouple_two_zones(void)
+{
+    const TickType_t pf_tick0 = g_test_stub_tick;
+    TEST_SECTION("PAUSEFIX H1: with another valid driving zone the marked zone is left out and the setpoint steps back to the coldest unmarked zone");
+    profile_t p; memset(&p, 0, sizeof p);
+    p.zone_mask = 0x03; p.segment_count = 1; p.segments[0] = zone_ramp_seg(500.0f, 480.0f, 10);
+    pf_setup(&p, 2);
+    TEST_CHECK(pf_to_hold(&p, 2, 500.0f), "setup: in the hold");
+    const float sp = s_exec.target_c;
+    TEST_CHECK(profile_executor_pause(), "pause");
+    float r[2] = { sp - PF_LAG_C, sp - PF_LAG_C };
+    pf_paused_sample(r, 2);
+    for (int i = 0; i < 8; i++) { r[0] -= 5.0f; r[1] -= 5.0f; pf_paused_sample(r, 2); } /* both cool 10 C a minute */
+    r[0] -= 80.0f; r[1] -= 5.0f; /* zone 0 slips */
+    pf_paused_sample(r, 2);
+    r[1] -= 5.0f;
+    TEST_CHECK(profile_executor_resume(), "resume");
+    pf_tick(r, 2);
+    const float tgt_after = s_exec.target_c;
+    for (int i = 0; i < 65; i++) pf_tick1(r, 2); /* MEDIUM-1: the notice comes when the 60 s wait is over */
+    TEST_CHECK(s_exec.zones[0].ts_step_c != 0 && s_exec.zones[1].ts_step_c == 0, "the slipped zone carries the notice, the other does not");
+    TEST_CHECK(tgt_after <= r[1] + 0.2f && tgt_after >= r[1] - 0.2f, "the setpoint stepped back to the coldest unmarked zone (not to the slipped reading)");
+    profile_executor_halt();
+    g_test_stub_tick = pf_tick0;
+}
+
+static void test_pausefix_weak_released_follow_and_monitor_zones(void)
+{
+    const TickType_t pf_tick0 = g_test_stub_tick;
+    TEST_SECTION("PAUSEFIX M1/L2: a released weak zone, a ride-through or follow zone pulls the setpoint down by nothing; a monitor-only zone counts for the hottest-reading limit only");
+    profile_t p; memset(&p, 0, sizeof p);
+    p.zone_mask = 0x03; p.segment_count = 1; p.segments[0] = zone_ramp_seg(500.0f, 480.0f, 10);
+    for (int variant = 0; variant < 2; variant++) {
+        pf_setup(&p, 2);
+        TEST_CHECK(pf_to_hold(&p, 2, 500.0f), "setup: in the hold");
+        const float sp = s_exec.target_c;
+        if (variant == 0) s_exec.wzr.rel_mask = 0x01;       /* released weak zone */
+        else s_exec.zones[0].rt_active = true;               /* ride-through (a follow zone is a ride-through zone too) */
+        TEST_CHECK(profile_executor_pause(), "pause");
+        g_test_stub_tick += (TickType_t)(600u * configTICK_RATE_HZ); /* no paused sample: the 40 C is a cooled zone, not a slip */
+        TEST_CHECK(profile_executor_resume(), "resume");
+        float r[2] = { sp - 40.0f, sp - PF_LAG_C };
+        pf_tick(r, 2);
+        TEST_CHECK(s_exec.state == PROFILE_EXEC_RUNNING && s_exec.target_c >= sp - 0.01f, variant == 0 ? "a released weak zone 40 C under the setpoint does not pull it down" : "a ride-through zone 40 C under the setpoint does not pull it down");
+        profile_executor_halt();
+    }
+    /* L2: a monitor-only zone far above the driven zones limits the step back */
+    p.zone_mask = 0x07;
+    pf_setup(&p, 3);
+    g_stub_zone_monitor_only[2] = true;
+    char err[128] = {0};
+    TEST_CHECK(profile_executor_run(0, err, sizeof err), err[0] ? err : "run starts");
+    TEST_CHECK(pf_reach(3000, 2, true, 500.0f), "setup 2: in the hold (zones 0 and 1 driven)");
+    const float sp2 = s_exec.target_c;
+    TEST_CHECK(profile_executor_pause(), "pause 2");
+    g_test_stub_tick += (TickType_t)(600u * configTICK_RATE_HZ);
+    TEST_CHECK(profile_executor_resume(), "resume 2");
+    float m[3] = { sp2 - 120.0f, sp2 - 110.0f, sp2 + 5.0f };
+    pf_tick(m, 3);
+    TEST_CHECK(s_exec.state == PROFILE_EXEC_RUNNING && s_exec.target_c >= (sp2 + 5.0f) - EXEC_RESUME_SPREAD_C - 0.2f, "a hot monitor-only zone holds the step back within EXEC_RESUME_SPREAD_C of it");
+    profile_executor_halt();
+    g_stub_zone_monitor_only[2] = false;
+    g_test_stub_tick = pf_tick0;
+}
+
+static void test_pausefix_zero_rate_hold_climbs_at_fallback(void)
+{
+    const TickType_t pf_tick0 = g_test_stub_tick;
+    TEST_SECTION("PAUSEFIX M3: a hold with a zero ramp rate climbs back at the lowest stored maximum ramp of the driving zones, else 100 C/h; a fresh start with rate 0 jumps");
+    profile_t p; memset(&p, 0, sizeof p);
+    p.zone_mask = 0x03; p.segment_count = 1; p.segments[0] = zone_ramp_seg(500.0f, 0.0f, 10);
+    pf_setup(&p, 2);
+    g_stub_max_ramp_c_per_hr[0] = 600.0f; g_stub_max_ramp_c_per_hr[1] = 360.0f;
+    g_stub_max_ramp_read_ok = true;
+    char err[128] = {0};
+    TEST_CHECK(profile_executor_run(0, err, sizeof err), err[0] ? err : "run starts (rate 0)");
+    TEST_CHECK(pf_reach(3000, 2, true, 500.0f), "setup: the hold at 500 C begins with the setpoint at the hold at once (rate 0 jumps)");
+    pf_follow(60, 2);
+    const uint32_t held_s = s_exec.segment_elapsed_s;
+    float r[2] = { 440.0f, 445.0f };
+    TEST_CHECK(pf_pause_cool_resume(r, 2) && pf_run_ok() && s_exec.resume_climb && s_exec.target_c < 460.0f, "stepped back, climbing");
+    const float t0 = s_exec.target_c;
+    pf_follow(60, 2);
+    const float climbed = s_exec.target_c - t0;
+    TEST_CHECK(climbed > 60.0f * 360.0f / 3600.0f - 0.5f && climbed < 60.0f * 360.0f / 3600.0f + 0.5f, "the climb runs at 360 C/h (the lowest stored maximum ramp), 6 C a minute");
+    TEST_CHECK(s_exec.segment_elapsed_s == held_s, "the hold timer waits meanwhile");
+    profile_executor_halt();
+    pf_setup(&p, 2);
+    g_stub_max_ramp_read_ok = true;
+    TEST_CHECK(profile_executor_run(0, err, sizeof err), err[0] ? err : "run starts");
+    TEST_CHECK(pf_reach(3000, 2, true, 500.0f), "setup 2: in the hold");
+    g_stub_max_ramp_c_per_hr[0] = 0.0f; g_stub_max_ramp_c_per_hr[1] = 0.0f; /* the stored ceilings go after the start (a start needs them): the climb has only the named fallback */
+    {
+        pf_follow(60, 2);
+        TEST_CHECK(pf_pause_cool_resume(r, 2) && pf_run_ok() && s_exec.resume_climb, "no stored maximum ramp: climbing");
+        const float u0 = s_exec.target_c;
+        pf_follow(120, 2);
+        const float cl = s_exec.target_c - u0;
+        TEST_CHECK(cl > 120.0f * 100.0f / 3600.0f - 0.5f && cl < 120.0f * 100.0f / 3600.0f + 0.5f, "no stored maximum ramp: the named fallback of 100 C/h");
+    }
+    profile_executor_halt();
+    g_stub_max_ramp_read_ok = false;
+    g_test_stub_tick = pf_tick0;
+}
+
+static void test_pausefix_hold_time_kept_when_arrived_hot(void)
+{
+    const TickType_t pf_tick0 = g_test_stub_tick;
+    TEST_SECTION("PAUSEFIX M4: a hold entered from above keeps its held time through the resume climb");
+    profile_t p; memset(&p, 0, sizeof p);
+    p.zone_mask = 0x03; p.segment_count = 1; p.segments[0] = zone_ramp_seg(500.0f, 480.0f, 20);
+    pf_setup(&p, 2);
+    TEST_CHECK(pf_to_hold(&p, 2, 500.0f), "setup: in the hold");
+    pf_follow(120, 2);
+    s_exec.dwell_arrived_hot = true; /* the latch a hold entered from above leaves behind */
+    const uint32_t held_s = s_exec.segment_elapsed_s;
+    TEST_CHECK(held_s >= 100, "setup: time is held");
+    float r[2] = { 380.0f, 412.0f }; /* the hot zone ends 30 C over the stepped-back setpoint */
+    TEST_CHECK(pf_pause_cool_resume(r, 2) && pf_run_ok() && s_exec.resume_climb, "resume: climbing");
+    pf_follow(20, 2);
+    TEST_CHECK(s_exec.segment_elapsed_s == held_s, "the held time is not zeroed by the too-hot rule while the climb runs");
+    profile_executor_halt();
+    g_test_stub_tick = pf_tick0;
+}
+
+static void test_pausefix_blocking_io_segment_climbs_back(void)
+{
+    const TickType_t pf_tick0 = g_test_stub_tick;
+    TEST_SECTION("PAUSEFIX M2: a pause in a blocking relay/IO segment that holds heat climbs back to its setpoint and holds the segment timer; a cooling one does not");
+    for (int cool = 0; cool < 2; cool++) {
+        profile_t p; memset(&p, 0, sizeof p);
+        p.zone_mask = 0x01; p.segment_count = cool ? 3 : 2;
+        p.segments[0] = zone_ramp_seg(500.0f, 480.0f, 0);
+        if (cool) p.segments[1] = zone_ramp_seg(300.0f, 240.0f, 0);
+        p.segments[cool ? 2 : 1] = relay_io_seg(PROFILE_IO_TARGET_RELAY_BASE + 2, 1, 1, 30);
+        pf_setup(&p, 1);
+        char err[128] = {0};
+        TEST_CHECK(profile_executor_run(0, err, sizeof err), err[0] ? err : "run starts");
+        const int io_idx = cool ? 2 : 1;
+        for (int i = 0; i < 6000 && s_exec.segment_index != io_idx && pf_run_ok(); i++) pf_follow(1, 1);
+        TEST_CHECK(pf_run_ok() && s_exec.segment_index == io_idx, "setup: in the blocking relay/IO segment");
+        pf_follow(30, 1);
+        const float sp = s_exec.target_c;
+        const uint32_t held_s = s_exec.segment_elapsed_s;
+        float r[1] = { sp - 60.0f };
+        TEST_CHECK(pf_pause_cool_resume(r, 1) && pf_run_ok() && s_exec.target_c < sp - 20.0f, "resume: the setpoint stepped back to the zone");
+        const float t0 = s_exec.target_c;
+        pf_follow(30, 1);
+        if (!cool) {
+            TEST_CHECK(s_exec.target_c > t0 + 3.5f && s_exec.target_c <= sp && s_exec.segment_elapsed_s == held_s, "heat-holding segment: the setpoint climbs back at the last ramp rate and the segment timer waits");
+            for (int i = 0; i < 1500 && s_exec.target_c < sp - 0.01f && pf_run_ok(); i++) pf_follow(1, 1);
+            pf_follow(20, 1);
+            TEST_CHECK(s_exec.target_c >= sp - 0.01f && s_exec.segment_elapsed_s > held_s, "back at the setpoint: the timer counts again");
+        } else {
+            TEST_CHECK(s_exec.target_c <= t0 + 0.01f && !s_exec.resume_climb && s_exec.segment_elapsed_s > held_s, "cooling segment: no heat it would not have had, the timer keeps counting");
+        }
+        profile_executor_halt();
+    }
+    g_test_stub_tick = pf_tick0;
+}
+
+static void test_pausefix_step_stays_pending_without_a_reading(void)
+{
+    const TickType_t pf_tick0 = g_test_stub_tick;
+    TEST_SECTION("PAUSEFIX L1: the step back is used up only once a driving zone had a valid reading");
+    profile_t p; memset(&p, 0, sizeof p);
+    p.zone_mask = 0x01; p.segment_count = 1; p.segments[0] = zone_ramp_seg(500.0f, 480.0f, 10);
+    pf_setup(&p, 1);
+    TEST_CHECK(pf_to_hold(&p, 1, 500.0f), "setup: in the hold");
+    const float sp = s_exec.target_c;
+    TEST_CHECK(profile_executor_pause(), "pause");
+    g_test_stub_tick += (TickType_t)(600u * configTICK_RATE_HZ);
+    TEST_CHECK(profile_executor_resume(), "resume");
+    s_exec.zones[0].tc_held = false;
+    float lost[1] = { NAN };
+    pf_tick(lost, 1);
+    TEST_CHECK(s_exec.state == PROFILE_EXEC_RUNNING && s_exec.resume_step, "no valid reading on the resume tick: still running, the step is still pending");
+    float back[1] = { sp - 80.0f };
+    pf_tick(back, 1);
+    TEST_CHECK(s_exec.state == PROFILE_EXEC_RUNNING && !s_exec.resume_step && s_exec.target_c < sp - 20.0f, "the first valid reading takes the step");
+    profile_executor_halt();
+    g_test_stub_tick = pf_tick0;
+}
+
+/* ===== PAUSEFIX round 2: the real 1 s paused sampling =============================================================================================================== */
+typedef struct { uint8_t zones; uint8_t slip_mask; float drop_c; int over_s; float rec_c; int rec_s; int pause_s; float resume_add_c; float cool_c_per_s; float step_c; int stagger_s; } pf_scn_t; /* cool 0 = 0.2 C/s, step 0 = 8 C (the defaults of a healthy pause) */
+/* hold at 500 C, pause, pause_s paused ticks of one second (the executor reads every second: hw_live), resume, the first tick. Healthy: an 8 C heater-switch step then 12 C a minute of cooling.
+ * Zones in slip_mask additionally fall drop_c over over_s seconds from the 5th second (a slip; rec_c back over rec_s seconds after that is a lid). Returns the setpoint before the pause. */
+static float pf_scn_run(const pf_scn_t *c, bool *stepped, int *notice_c)
+{
+    profile_t p; memset(&p, 0, sizeof p);
+    p.zone_mask = (uint8_t)((1u << c->zones) - 1u); p.segment_count = 1; p.segments[0] = zone_ramp_seg(500.0f, 480.0f, 10);
+    pf_setup(&p, c->zones);
+    pf_to_hold(&p, c->zones, 500.0f);
+    const float sp = s_exec.target_c;
+    profile_executor_pause();
+    s_exec.hw_live = true;
+    float r[3] = { 0, 0, 0 };
+    for (int t = 1; t <= c->pause_s + 1; t++) {
+        if (t == c->pause_s + 1) profile_executor_resume();
+        for (uint8_t z = 0; z < c->zones; z++) {
+            r[z] = sp - PF_LAG_C - (c->step_c != 0.0f ? c->step_c : 8.0f) - (c->cool_c_per_s != 0.0f ? c->cool_c_per_s : 0.2f) * (float)t;
+            if ((c->slip_mask >> z) & 1u) {
+                const int t0 = 5 + (int)z * c->stagger_s; /* stagger_s: the next slipping zone starts its fall that many seconds later */
+                float fall = t < t0 ? 0.0f : c->drop_c * (c->over_s > 0 ? fminf(1.0f, (float)(t - t0) / (float)c->over_s) : 1.0f);
+                float rec = (c->rec_s > 0 && t > t0 + c->over_s) ? fminf(c->rec_c, c->rec_c * (float)(t - t0 - c->over_s) / (float)c->rec_s) : 0.0f;
+                r[z] -= fall - rec;
+            }
+            if (t == c->pause_s + 1) r[z] += c->resume_add_c; /* the heater switching on at the resume */
+        }
+        pf_tick1(r, c->zones);
+    }
+    *stepped = s_exec.target_c < sp - 12.0f;
+    for (int i = 0; i < 65; i++) pf_tick1(r, c->zones); /* the notice of a marked zone comes when the 60 s wait after the resume is over */
+    *notice_c = c->zones > 0 ? (int)s_exec.zones[0].ts_step_c : 0;
+    for (uint8_t z = 1; z < c->zones; z++) if (s_exec.zones[z].ts_step_c != 0) *notice_c = (int)s_exec.zones[z].ts_step_c;
+    return sp;
+}
+
+static void test_pausefix_one_second_sampling(void)
+{
+    const TickType_t pf_tick0 = g_test_stub_tick;
+    TEST_SECTION("PAUSEFIX round 2 HIGH-1: the paused sample arrives every second; a slip spread over 10 s or 60 s is marked, healthy cooling, a lid and a three-zone lid are not");
+    bool st; int nt;
+    pf_scn_t h = { 1, 0, 0, 0, 0, 0, 300 };
+    pf_scn_run(&h, &st, &nt);
+    TEST_CHECK(pf_run_ok() && st && nt == 0, "healthy cooling (8 C step, 12 C a minute), 1 s ticks: no mark, stepped back");
+    profile_executor_halt();
+    pf_scn_t s10 = { 1, 1, 40, 10, 0, 0, 300 };
+    pf_scn_run(&s10, &st, &nt);
+    TEST_CHECK(pf_run_ok() && !st && nt <= -35, "a 40 C slip over 10 s (1 s ticks): marked, no step back, notice");
+    profile_executor_halt();
+    pf_scn_t s60 = { 1, 1, 40, 60, 0, 0, 300 };
+    pf_scn_run(&s60, &st, &nt);
+    TEST_CHECK(pf_run_ok() && !st && nt <= -35, "a 40 C slip over 60 s (1 s ticks): marked, no step back, notice");
+    profile_executor_halt();
+    pf_scn_t lid1 = { 1, 1, 50, 10, 50, 120, 300 };
+    pf_scn_run(&lid1, &st, &nt);
+    TEST_CHECK(pf_run_ok() && st && nt == 0, "a lid on one zone (50 C over 10 s, back up over 2 min, pause 5 min): the reading came back up, mark cleared, stepped back");
+    profile_executor_halt();
+    pf_scn_t lid3 = { 3, 7, 50, 10, 0, 0, 300, 0.0f, 0.0f, 0.0f, 5 }; /* the zones start falling 5 s apart: a lid */
+    pf_scn_run(&lid3, &st, &nt);
+    TEST_CHECK(pf_run_ok() && st && nt <= -35, "a lid on three zones (falls 5 s apart, no recovery yet): real cooling, marks ignored, stepped back, the reading-step notice is raised (PAUSEFIX r3 MEDIUM-2)");
+    profile_executor_halt();
+    pf_scn_t common3 = { 3, 7, 50, 10, 0, 0, 300 }; /* all three fall in the same second: a common electrical drop */
+    pf_scn_run(&common3, &st, &nt);
+    TEST_CHECK(pf_run_ok() && !st && nt <= -35, "three zones falling in the same second (a common drop): marks kept, no step back, the notice is raised (PAUSEFIX r3 MEDIUM-2)");
+    profile_executor_halt();
+    pf_scn_t common2 = { 2, 3, 50, 10, 0, 0, 300 };
+    pf_scn_run(&common2, &st, &nt);
+    TEST_CHECK(pf_run_ok() && !st && nt <= -35, "two zones falling in the same second: kept as well");
+    profile_executor_halt();
+    pf_scn_t lid2 = { 2, 3, 50, 10, 0, 0, 300, 0.0f, 0.0f, 0.0f, 10 };
+    pf_scn_run(&lid2, &st, &nt);
+    TEST_CHECK(pf_run_ok() && st && nt <= -35, "two zones falling 10 s apart: a lid, marks ignored with the notice");
+    profile_executor_halt();
+    pf_scn_t lid_slow = { 1, 1, 70, 10, 70, 700, 300, 0.0f, 0.05f, 0.01f };
+    pf_scn_run(&lid_slow, &st, &nt);
+    TEST_CHECK(pf_run_ok() && st && nt == 0, "a lid whose reading came back only 16 C in the 5 min pause (70 C fall back over 700 s against 3 C a minute of cooling): back up by 10 C from the low clears the mark, though that is under half of the fall");
+    profile_executor_halt();
+    pf_scn_t hstep = { 1, 1, 14, 1, 0, 0, 300, 12.0f, 0.1f, 0.01f };
+    pf_scn_run(&hstep, &st, &nt);
+    TEST_CHECK(pf_run_ok() && st && nt == 0, "a heater-off step of 14 C at the pause start (under the 16 C allowance) and the heater-on step of 12 C at the resume: no notice, stepped back");
+    profile_executor_halt();
+    pf_scn_t one_of3 = { 3, 4, 40, 10, 0, 0, 300 };
+    pf_scn_run(&one_of3, &st, &nt);
+    TEST_CHECK(pf_run_ok() && st && nt <= -35, "a slip on one of three zones: the other two step back to the coldest unmarked one, the slipped one is marked with a notice");
+    profile_executor_halt();
+    g_test_stub_tick = pf_tick0;
+}
+
+static void test_pausefix_dip_across_the_resume_tick(void)
+{
+    const TickType_t pf_tick0 = g_test_stub_tick;
+    TEST_SECTION("PAUSEFIX round 2 MEDIUM-1: a dip of a few seconds across the resume tick keeps the step pending, recovers and then steps back; a slip that stays is marked after 60 s");
+    profile_t p; memset(&p, 0, sizeof p);
+    p.zone_mask = 0x01; p.segment_count = 1; p.segments[0] = zone_ramp_seg(500.0f, 480.0f, 10);
+    for (int stay = 0; stay < 2; stay++) {
+        pf_setup(&p, 1);
+        TEST_CHECK(pf_to_hold(&p, 1, 500.0f), "setup: in the hold");
+        const float sp = s_exec.target_c;
+        profile_executor_pause();
+        s_exec.hw_live = true;
+        float r[1];
+        for (int t = 1; t <= 300; t++) { r[0] = sp - PF_LAG_C - 8.0f - 0.2f * (float)t; pf_tick1(r, 1); }
+        TEST_CHECK(profile_executor_resume(), "resume");
+        const float cool = sp - PF_LAG_C - 8.0f - 0.2f * 301.0f;
+        r[0] = cool - 20.0f; pf_tick1(r, 1);
+        TEST_CHECK(pf_run_ok() && s_exec.resume_step && s_exec.zones[0].ts_step_c == 0, "the dip at the resume tick: the step stays pending and no notice yet");
+        for (int i = 0; i < 4; i++) { r[0] = cool - 20.0f; pf_tick1(r, 1); }
+        if (!stay) {
+            for (int i = 0; i < 40 && s_exec.resume_step && pf_run_ok(); i++) { r[0] = cool; pf_tick1(r, 1); } /* r3 MEDIUM-1: the reading must stay up for 30 s */
+            TEST_CHECK(pf_run_ok() && !s_exec.resume_step && s_exec.zones[0].ts_step_c == 0 && s_exec.target_c < sp - 20.0f, "the reading came back and stayed 30 s: no notice, the setpoint stepped back to it");
+        } else {
+            for (int i = 0; i < 70 && s_exec.resume_step && pf_run_ok(); i++) { r[0] = cool - 20.0f; pf_tick1(r, 1); }
+            TEST_CHECK(pf_run_ok() && !s_exec.resume_step && s_exec.zones[0].ts_step_c <= -15 && s_exec.target_c >= sp - 0.01f, "a drop that stays: after 60 s the notice, no step back (guard 4 catches it as before)");
+        }
+        profile_executor_halt();
+    }
+    g_test_stub_tick = pf_tick0;
+}
+
+static void test_pausefix_offset_edit_in_the_pause(void)
+{
+    const TickType_t pf_tick0 = g_test_stub_tick;
+    TEST_SECTION("PAUSEFIX round 2 LOW: a thermocouple offset the user lowers during the pause does not mark the zone");
+    profile_t p; memset(&p, 0, sizeof p);
+    p.zone_mask = 0x01; p.segment_count = 1; p.segments[0] = zone_ramp_seg(500.0f, 480.0f, 10);
+    pf_setup(&p, 1);
+    TEST_CHECK(pf_to_hold(&p, 1, 500.0f), "setup: in the hold");
+    const float sp = s_exec.target_c;
+    profile_executor_pause();
+    s_exec.hw_live = true;
+    float r[1];
+    for (int t = 1; t <= 120; t++) { r[0] = sp - PF_LAG_C - 8.0f - 0.2f * (float)t; if (t == 60) g_stub_cal_offset_c = -30.0f; pf_tick1(r, 1); }
+    TEST_CHECK(profile_executor_resume(), "resume");
+    r[0] = sp - PF_LAG_C - 8.0f - 0.2f * 121.0f; pf_tick1(r, 1);
+    TEST_CHECK(pf_run_ok() && s_exec.zones[0].ts_step_c == 0 && s_exec.target_c < sp - 20.0f, "an offset edit of -30 C in the pause: no mark, no notice, the step back is taken");
+    g_stub_cal_offset_c = 0.0f;
+    profile_executor_halt();
+    g_test_stub_tick = pf_tick0;
+}
+
+static void test_pausefix_second_short_pause_in_the_climb(void)
+{
+    const TickType_t pf_tick0 = g_test_stub_tick;
+    TEST_SECTION("PAUSEFIX round 2 HIGH-2: a short second pause during the climb back (hold, relay/IO) keeps climbing; the setpoint does not jump to the hold and the goal is not lowered");
+    for (int io = 0; io < 2; io++) {
+        profile_t p; memset(&p, 0, sizeof p);
+        p.zone_mask = 0x01;
+        if (!io) { p.segment_count = 1; p.segments[0] = zone_ramp_seg(500.0f, 480.0f, 10); }
+        else { p.segment_count = 2; p.segments[0] = zone_ramp_seg(500.0f, 480.0f, 0); p.segments[1] = relay_io_seg(PROFILE_IO_TARGET_RELAY_BASE + 2, 1, 1, 30); }
+        pf_setup(&p, 1);
+        char err[128] = {0};
+        TEST_CHECK(profile_executor_run(0, err, sizeof err), err[0] ? err : "run starts");
+        for (int i = 0; i < 6000 && !(s_exec.segment_index == (uint8_t)io && (io ? true : s_exec.dwelling)) && pf_run_ok(); i++) pf_follow(1, 1);
+        pf_follow(30, 1);
+        const float sp = s_exec.target_c;
+        float r1[1] = { sp - 60.0f };
+        TEST_CHECK(pf_pause_cool_resume(r1, 1) && pf_run_ok() && s_exec.resume_climb, "first resume: climbing");
+        pf_follow(120, 1);
+        const float mid = s_exec.target_c;
+        TEST_CHECK(mid > sp - 60.0f + 5.0f && mid < sp - 5.0f, "climbing, well under the hold");
+        for (int k = 0; k < 2; k++) { /* two short pauses of 5 s, the kiln still within its band of the half-climbed setpoint */
+            profile_executor_pause();
+            s_exec.hw_live = true;
+            float a[1] = { s_exec.target_c - PF_LAG_C };
+            for (int t = 0; t < 5; t++) pf_tick(a, 1);
+            profile_executor_resume();
+            pf_tick(a, 1);
+            TEST_CHECK(pf_run_ok() && s_exec.resume_climb && s_exec.target_c < mid + 6.0f * (float)(k + 1) + 2.0f, io ? "relay/IO: the setpoint did not jump" : "hold: the setpoint did not jump to the hold target");
+        }
+        if (io) { /* a third pause that cools 40 C more steps the setpoint back again; the goal stays where the first pause left it */
+            float r3[1] = { s_exec.target_c - 40.0f };
+            TEST_CHECK(pf_pause_cool_resume(r3, 1) && pf_run_ok() && s_exec.target_c < mid, "relay/IO: a third pause that cooled 40 C stepped back again");
+        }
+        for (int i = 0; i < 3000 && s_exec.target_c < sp - 0.01f && pf_run_ok(); i++) pf_follow(1, 1);
+        TEST_CHECK(pf_run_ok() && s_exec.target_c >= sp - 0.01f, io ? "relay/IO: the climb reaches the goal the first pause stepped away from" : "hold: the climb reaches the hold target");
+        profile_executor_halt();
+    }
+    g_test_stub_tick = pf_tick0;
+}
+/* ===== PAUSEFIX round 3: the marks survive a pause, a rise must last, a common drop is not a lid ====================================================================== */
+typedef struct { float sp; float slip_c; uint8_t slip_mask; int slip_at; int stagger_s; int spike_from; int spike_len; int cap_t; float base_c; } pf3_sig_t;
+/* the reading of zone z at second t of the scenario: the kiln cools 8 C at once and 0.2 C/s (flat from cap_t on, the kiln after a resume), a slip of slip_c from slip_at (+ z x stagger_s) on zones in slip_mask,
+ * undone between spike_from and spike_from + spike_len (a spike of the contact, or a recovery) */
+static float pf3_read(const pf3_sig_t *g, uint8_t z, int t)
+{
+    const int tt = t < g->cap_t ? t : g->cap_t;
+    float r = (g->base_c != 0.0f ? g->base_c : g->sp - PF_LAG_C) - 8.0f - 0.2f * (float)tt;
+    const int at = g->slip_at + (int)z * g->stagger_s;
+    if (((g->slip_mask >> z) & 1u) && t >= at && !(g->spike_len > 0 && t >= g->spike_from && t < g->spike_from + g->spike_len)) r += g->slip_c;
+    return r;
+}
+static void pf3_hold(uint8_t zones, float *sp)
+{
+    profile_t p; memset(&p, 0, sizeof p);
+    p.zone_mask = (uint8_t)((1u << zones) - 1u); p.segment_count = 1; p.segments[0] = zone_ramp_seg(500.0f, 480.0f, 10);
+    pf_setup(&p, zones);
+    pf_to_hold(&p, zones, 500.0f);
+    *sp = s_exec.target_c;
+}
+/* ticks of 1 s with the scenario readings from t0 to t1 (inclusive) */
+static void pf3_run(const pf3_sig_t *g, uint8_t zones, int t0, int t1)
+{
+    float r[3] = { 0, 0, 0 };
+    for (int t = t0; t <= t1; t++) { for (uint8_t z = 0; z < zones; z++) r[z] = pf3_read(g, z, t); pf_tick1(r, zones); }
+}
+
+static void test_pausefix_r3_marks_survive_a_second_pause(void)
+{
+    const TickType_t pf_tick0 = g_test_stub_tick;
+    TEST_SECTION("PAUSEFIX r3 HIGH-1: a mark survives a later pause (the notice invites one) and a slip that came while running is known at the pause; only a start clears it");
+    float sp;
+    pf3_sig_t g = { 0, -40.0f, 1u, 5, 0, 0, 0, 120, 0.0f };
+    /* (a) slip in the pause, resume, notice, then a 5 s pause and resume */
+    pf3_hold(1, &sp); g.sp = sp;
+    profile_executor_pause(); s_exec.hw_live = true;
+    pf3_run(&g, 1, 1, 120);
+    TEST_CHECK(profile_executor_resume(), "resume");
+    pf3_run(&g, 1, 121, 200);
+    TEST_CHECK(pf_run_ok() && s_exec.zones[0].ts_step_c <= -35 && s_exec.target_c >= sp - 0.01f && (s_pf_fell & 1u), "slip in the pause: marked, notice after 60 s, no step back");
+    TEST_CHECK(profile_executor_pause(), "second pause");
+    pf3_run(&g, 1, 201, 205);
+    TEST_CHECK(profile_executor_resume(), "second resume");
+    pf3_run(&g, 1, 206, 210);
+    TEST_CHECK(pf_run_ok() && s_exec.target_c >= sp - 0.01f && !s_exec.resume_climb && (s_pf_fell & 1u), "second pause: the slipped reading is not the reference, still marked, no step back (guard 4 acts as before the package)");
+    profile_executor_halt();
+    /* a start clears every mark */
+    pf3_hold(1, &sp);
+    TEST_CHECK(s_pf_fell == 0u && s_pf_up == 0u, "a new start clears the marks");
+    profile_executor_halt();
+    /* (b) the slip comes while running (40 C over 1 s in the hold), the user pauses 5 min later */
+    pf3_hold(1, &sp);
+    float r[1];
+    for (int t = 0; t < 90; t++) { r[0] = sp - PF_LAG_C; pf_tick1(r, 1); }
+    TEST_CHECK(pf_run_ok() && s_pf_fell == 0u, "setup: 90 s of a healthy hold, no mark");
+    for (int t = 0; t < 300; t++) { r[0] = sp - PF_LAG_C - 40.0f; pf_tick1(r, 1); }
+    TEST_CHECK(pf_run_ok() && (s_pf_fell & 1u) && s_exec.target_c == sp, "a slip while running is marked and changes nothing: setpoint, no fault");
+    TEST_CHECK(profile_executor_pause(), "pause");
+    for (int t = 1; t <= 5; t++) { r[0] = sp - PF_LAG_C - 40.0f - 8.0f - 0.2f * (float)t; pf_tick1(r, 1); }
+    TEST_CHECK(profile_executor_resume(), "resume");
+    for (int t = 0; t < 5; t++) { r[0] = sp - PF_LAG_C - 40.0f - 9.0f; pf_tick1(r, 1); }
+    TEST_CHECK(pf_run_ok() && s_exec.target_c >= sp - 0.01f && (s_pf_fell & 1u), "a pause shortly after the slip: still marked, no step back");
+    profile_executor_halt();
+    /* (c) a mark made while running clears by the rise rule (a dip that came back for 30 s) and then a healthy pause steps back */
+    pf3_hold(1, &sp);
+    for (int t = 0; t < 90; t++) { r[0] = sp - PF_LAG_C; pf_tick1(r, 1); }
+    for (int t = 0; t < 5; t++) { r[0] = sp - PF_LAG_C - 30.0f; pf_tick1(r, 1); }
+    TEST_CHECK(s_pf_fell & 1u, "a 5 s dip of 30 C while running marks");
+    for (int t = 0; t < 20; t++) { r[0] = sp - PF_LAG_C; pf_tick1(r, 1); }
+    TEST_CHECK(s_pf_fell & 1u, "20 s back up: still marked (the rise must last 30 s)");
+    for (int t = 0; t < 15; t++) { r[0] = sp - PF_LAG_C; pf_tick1(r, 1); }
+    TEST_CHECK(pf_run_ok() && !(s_pf_fell & 1u), "35 s back up: cleared");
+    TEST_CHECK(profile_executor_pause(), "pause");
+    pf3_sig_t h = { sp, 0.0f, 0u, 5, 0, 0, 0, 300, 0.0f };
+    pf3_run(&h, 1, 1, 300);
+    TEST_CHECK(profile_executor_resume(), "resume");
+    pf3_run(&h, 1, 301, 303);
+    TEST_CHECK(pf_run_ok() && s_exec.target_c < sp - 20.0f && s_exec.zones[0].ts_step_c == 0, "the healthy pause after the cleared dip steps back, no notice");
+    profile_executor_halt();
+    g_test_stub_tick = pf_tick0;
+}
+
+static void test_pausefix_r3_allowance_16_and_low_reset_at_pause(void)
+{
+    const TickType_t pf_tick0 = g_test_stub_tick;
+    TEST_SECTION("PAUSEFIX r3 MEDIUM-3 / HIGH-1: the fall allowance is 16 C (a 15 C fall in 5 s is no slip, a 19 C one is); a pause moves a marked zone's low to its reading then");
+    float sp;
+    for (int k = 0; k < 2; k++) {
+        pf3_sig_t g = { 0, k == 0 ? -6.0f : -10.0f, 1u, 5, 0, 0, 0, 120, 0.0f }; /* with the 8 C heater step and 0.2 C/s of cooling in pf3_read: 15 C and 19 C under the reading before the pause at second 5 (allowance 17 C) */
+        pf3_hold(1, &sp); g.sp = sp;
+        profile_executor_pause(); s_exec.hw_live = true;
+        pf3_run(&g, 1, 1, 60);
+        TEST_CHECK(k == 0 ? !(s_pf_fell & 1u) : (s_pf_fell & 1u) != 0u, k == 0 ? "a fall of 15 C in 5 s in the pause (under the 16 C + 12 C a minute allowance): not marked" : "a fall of 19 C in 5 s: marked");
+        profile_executor_halt();
+    }
+    /* a slip while running that comes back by 15 of its 40 C (under half: marked still); a pause then; the pause's reading is the new low, so a rise inside the pause is judged from there */
+    pf3_hold(1, &sp);
+    float r[1];
+    for (int t = 0; t < 90; t++) { r[0] = sp - PF_LAG_C; pf_tick1(r, 1); }
+    for (int t = 0; t < 5; t++) { r[0] = sp - PF_LAG_C - 40.0f; pf_tick1(r, 1); }
+    for (int t = 0; t < 120; t++) { r[0] = sp - PF_LAG_C - 25.0f; pf_tick1(r, 1); }
+    TEST_CHECK(pf_run_ok() && (s_pf_fell & 1u) && s_pf_low_c[0] < sp - PF_LAG_C - 39.0f, "setup: marked, low at the bottom of the slip");
+    TEST_CHECK(profile_executor_pause(), "pause");
+    TEST_CHECK((s_pf_fell & 1u) && s_pf_low_c[0] > sp - PF_LAG_C - 26.0f, "the pause moves the low to the reading at the pause");
+    s_exec.hw_live = true;
+    for (int t = 1; t <= 120; t++) { r[0] = sp - PF_LAG_C - 25.0f - 0.2f * (float)t; pf_tick1(r, 1); }
+    TEST_CHECK(profile_executor_resume(), "resume");
+    for (int t = 0; t < 3; t++) { r[0] = sp - PF_LAG_C - 49.0f; pf_tick1(r, 1); }
+    TEST_CHECK(pf_run_ok() && (s_pf_fell & 1u) && s_exec.target_c >= sp - 0.01f, "no rise since the pause: still marked, no step back");
+    profile_executor_halt();
+    g_test_stub_tick = pf_tick0;
+}
+
+static void test_pausefix_r3_rise_must_last_30s(void)
+{
+    const TickType_t pf_tick0 = g_test_stub_tick;
+    TEST_SECTION("PAUSEFIX r3 MEDIUM-1: one upward spike of the contact does not clear the mark; a reading that stays up for 30 s does");
+    const int lens[4] = { 1, 5, 20, 99999 };
+    for (int k = 0; k < 4; k++) {
+        float sp;
+        pf3_sig_t g = { 0, -40.0f, 1u, 5, 0, 60, lens[k], 120, 0.0f };
+        pf3_hold(1, &sp); g.sp = sp;
+        profile_executor_pause(); s_exec.hw_live = true;
+        pf3_run(&g, 1, 1, 120);
+        profile_executor_resume();
+        pf3_run(&g, 1, 121, 130);
+        if (lens[k] < 30) {
+            TEST_CHECK(pf_run_ok() && (s_pf_fell & 1u), "a spike shorter than 30 s: still marked");
+            pf3_run(&g, 1, 131, 200);
+            TEST_CHECK(pf_run_ok() && s_exec.target_c >= sp - 0.01f && s_exec.zones[0].ts_step_c <= -35, "no step back, the notice is raised");
+        } else {
+            TEST_CHECK(pf_run_ok() && !(s_pf_fell & 1u) && s_exec.target_c < sp - 12.0f && s_exec.zones[0].ts_step_c == 0, "back up for good (60 s in the pause): cleared, stepped back, no notice");
+        }
+        profile_executor_halt();
+    }
+    g_test_stub_tick = pf_tick0;
+}
+
+static void test_pausefix_r3_common_drop_versus_lid(void)
+{
+    const TickType_t pf_tick0 = g_test_stub_tick;
+    TEST_SECTION("PAUSEFIX r3 MEDIUM-2: all driving zones falling within 2 s are a common drop (marks kept, no step back); 2 to 60 s apart a lid (marks ignored); both raise the notice; a zone without a reading does not make a lid");
+    float sp;
+    pf3_sig_t g = { 0, -50.0f, 7u, 5, 0, 0, 0, 120, 0.0f };
+    for (int stagger = 0; stagger <= 3; stagger += 1) {
+        for (int zones = 2; zones <= 3; zones++) {
+            g.slip_mask = (uint8_t)((1u << zones) - 1u); g.stagger_s = stagger;
+            pf3_hold((uint8_t)zones, &sp); g.sp = sp;
+            profile_executor_pause(); s_exec.hw_live = true;
+            pf3_run(&g, (uint8_t)zones, 1, 120);
+            profile_executor_resume();
+            pf3_run(&g, (uint8_t)zones, 121, 190);
+            const bool kept = stagger * (zones - 1) <= 2; /* the spread of the mark times is about stagger x (zones - 1) */
+            bool ok = pf_run_ok();
+            if (kept) ok = ok && s_exec.target_c >= sp - 0.01f; else ok = ok && s_exec.target_c < sp - 12.0f;
+            ok = ok && s_exec.zones[0].ts_step_c <= -35;
+            if (!ok) printf("    r3 common/lid: zones %d stagger %d: target %.1f sp %.1f notice %d\n", zones, stagger, (double)s_exec.target_c, (double)sp, (int)s_exec.zones[0].ts_step_c);
+            TEST_CHECK(ok, kept ? "falls within 2 s: kept marks, no step back, notice" : "falls 3 s or more apart: a lid, marks ignored, stepped back, notice raised");
+            profile_executor_halt();
+        }
+    }
+    /* three zones, two fall together and the third is healthy (the owner's wiring): the two are marked, the setpoint steps back to the healthy zone */
+    g.slip_mask = 3u; g.stagger_s = 0;
+    pf3_hold(3, &sp); g.sp = sp;
+    profile_executor_pause(); s_exec.hw_live = true;
+    pf3_run(&g, 3, 1, 120);
+    profile_executor_resume();
+    pf3_run(&g, 3, 121, 190);
+    TEST_CHECK(pf_run_ok() && s_exec.target_c < sp - 12.0f && s_exec.zones[0].ts_step_c <= -35 && s_exec.zones[1].ts_step_c <= -35 && s_exec.zones[2].ts_step_c == 0, "owner wiring: two zones drop together, the healthy third decides the step back");
+    profile_executor_halt();
+    /* two zones, the second has no valid reading at the resume: the first one's fall is not a lid */
+    g.slip_mask = 1u; g.stagger_s = 0;
+    pf3_hold(2, &sp); g.sp = sp;
+    profile_executor_pause(); s_exec.hw_live = true;
+    pf3_run(&g, 2, 1, 89);
+    { float rr[2]; for (int t = 90; t <= 120; t++) { rr[0] = pf3_read(&g, 0, t); rr[1] = NAN; pf_tick1(rr, 2); } } /* the second zone's thermocouple is lost in the pause (no held value: paused ticks hold nothing) */
+    profile_executor_resume();
+    { float rr[2]; for (int t = 121; t <= 190; t++) { rr[0] = pf3_read(&g, 0, t); rr[1] = NAN; pf_tick1(rr, 2); } }
+    TEST_CHECK(s_exec.state == PROFILE_EXEC_RUNNING && s_exec.target_c >= sp - 0.01f && s_exec.zones[0].ts_step_c <= -35, "the other driving zone has no reading: the single fallen zone is marked, not taken for a lid");
+    profile_executor_halt();
+    g_test_stub_tick = pf_tick0;
+}
+
+static void test_pausefix_r3_running_fall_test_is_gated_by_cooling(void)
+{
+    const TickType_t pf_tick0 = g_test_stub_tick;
+    TEST_SECTION("PAUSEFIX r3: a fall while running is no slip when the reading sits above the setpoint (a cooling segment); the same fall under the setpoint marks");
+    float sp;
+    pf3_hold(1, &sp);
+    bool ok_arr[1] = { true };
+    for (int pass = 0; pass < 2; pass++) {
+        s_pf_fell = pass == 0 ? 1u : 0u; /* pass 0: a mark from before the cooling began is dropped as well */
+        s_exec.zones[0].actual_c = s_exec.zones[0].actual_cal_c = 480.0f;
+        s_exec.target_c = pass == 0 ? 400.0f : 500.0f;
+        for (int t = 0; t < 80; t++) {
+            g_test_stub_tick += (TickType_t)configTICK_RATE_HZ;
+            s_exec.zones[0].actual_c = s_exec.zones[0].actual_cal_c = 480.0f - (t < 60 ? (float)t : 60.0f);
+            exec_pf_running(ok_arr);
+        }
+        if (pass == 0) TEST_CHECK(s_pf_fell == 0u, "a 60 C fall in 60 s above a lower setpoint (cooling): no mark, an earlier mark is dropped");
+        else TEST_CHECK((s_pf_fell & 1u) != 0u, "the same fall under the setpoint: marked");
+    }
+    s_pf_fell = 0u;
+    profile_executor_halt();
+    g_test_stub_tick = pf_tick0;
+}
+
+static void test_pausefix_r3_status_climb_rate(void)
+{
+    TEST_SECTION("PAUSEFIX r3 LOW: the status carries the executor's own climb rate (lowest stored maximum ramp of the driving zones)");
+    float sp;
+    pf3_hold(2, &sp);
+    g_stub_max_ramp_read_ok = true;
+    g_stub_max_ramp_c_per_hr[0] = 360.0f;
+    profile_exec_status_t st;
+    profile_executor_get_status(&st);
+    TEST_CHECK(st.resume_climb_rate_c_per_hr > 359.0f && st.resume_climb_rate_c_per_hr < 361.0f, "two zones, stored maxima 360 and 500: 360 C/h");
+    g_stub_max_ramp_c_per_hr[0] = 500.0f; g_stub_max_ramp_c_per_hr[1] = 0.0f;
+    profile_executor_get_status(&st);
+    TEST_CHECK(st.resume_climb_rate_c_per_hr > 499.0f && st.resume_climb_rate_c_per_hr < 501.0f, "a zone with no stored maximum does not count: 500 C/h");
+    g_stub_max_ramp_c_per_hr[0] = 0.0f;
+    profile_executor_get_status(&st);
+    TEST_CHECK(st.resume_climb_rate_c_per_hr > 99.0f && st.resume_climb_rate_c_per_hr < 101.0f, "none stored: 100 C/h");
+    g_stub_max_ramp_read_ok = false;
+    profile_executor_halt();
+}
+
+
 /* WT-COOL / review LOW-c: a heating end requested while no zone is usable stays pending; the schedule then advances naturally (through the real task tick): the request must not survive to end a later segment */
 static void test_wzr_pending_end_cleared_on_advance(void)
 {
@@ -24035,6 +24932,28 @@ void run_test_profile_executor_prestart(void)
     test_cool_slow_falling_evidence();
     test_resume_restarts_thermal_guard_windows();
     test_resume_resets_on_off_actuation_state();
+    test_pausefix_step_back_ramp_and_short_pause();
+    test_pausefix_step_back_hold_and_timer();
+    test_pausefix_cooling_segment_and_zones_differ();
+    test_pausefix_outlier_zones();
+    test_pausefix_pause_twice_and_segment_end_after_resume();
+    test_pausefix_slipped_thermocouple_one_zone();
+    test_pausefix_slipped_thermocouple_two_zones();
+    test_pausefix_weak_released_follow_and_monitor_zones();
+    test_pausefix_zero_rate_hold_climbs_at_fallback();
+    test_pausefix_hold_time_kept_when_arrived_hot();
+    test_pausefix_blocking_io_segment_climbs_back();
+    test_pausefix_step_stays_pending_without_a_reading();
+    test_pausefix_one_second_sampling();
+    test_pausefix_dip_across_the_resume_tick();
+    test_pausefix_offset_edit_in_the_pause();
+    test_pausefix_second_short_pause_in_the_climb();
+    test_pausefix_r3_marks_survive_a_second_pause();
+    test_pausefix_r3_allowance_16_and_low_reset_at_pause();
+    test_pausefix_r3_rise_must_last_30s();
+    test_pausefix_r3_common_drop_versus_lid();
+    test_pausefix_r3_running_fall_test_is_gated_by_cooling();
+    test_pausefix_r3_status_climb_rate();
     test_guard9_asserts_and_ors_global_fault_source();
     test_guard9_ors_without_clobbering_an_earlier_global_trip();
     test_guard9_fault_source_cleared_on_halt();

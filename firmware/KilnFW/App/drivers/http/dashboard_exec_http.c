@@ -109,8 +109,8 @@ void dashboard_plan_exec_fields(const profile_exec_status_t *st, int64_t *out_to
     float left_s = 0.0f;
     bool known = false;
     if (live && st->segment_count > 0 && isfinite(st->target_c)) {
-        (void)profile_plan_remaining_ex(st->segments, st->segment_count, st->segment_index, st->dwelling,
-                                        st->target_c, (float)st->dwell_remaining_s, NULL, 0, &left_s, &known);
+        (void)profile_plan_remaining_rate(st->segments, st->segment_count, st->segment_index, st->dwelling,
+                                          st->target_c, (float)st->dwell_remaining_s, NULL, 0, &left_s, &known, st->resume_climb_rate_c_per_hr);
     }
     if (live && !known && st->profile_id == PROFILE_EXEC_AT_PROFILE_ID) {
         float est = autotune_engine_get_est_remaining_s();

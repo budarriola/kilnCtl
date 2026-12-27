@@ -415,6 +415,7 @@ static bool pause_with_reason_impl(const char *reason, TickType_t lock_wait)
      * just handed the relay mask itself back to MANUAL ownership. */
     relay_authority_claim_mask(s_exec.claimed_relay_mask, RELAY_OWNER_MANUAL);
     for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) { s_exec.zones[zi].cs_ref_valid = false; s_exec.zones[zi].cs_falling = false; s_exec.zones[zi].cs_falling_n = 0; }
+    exec_pausefix_reset(true); /* PAUSEFIX H1: the last valid readings before the pause */
     s_exec.state = PROFILE_EXEC_PAUSED;
     if (reason != NULL) {
         strncpy(s_exec.pause_reason, reason, sizeof(s_exec.pause_reason) - 1);
@@ -499,6 +500,8 @@ bool profile_executor_resume(void)
      * the paused duration). prev_control_tick is reset so the next tick's
      * measured dt_s doesn't include the whole pause. */
     s_exec.prev_control_tick = xTaskGetTickCount();
+    s_exec.resume_step = true; /* PAUSEFIX: the first tick steps the setpoint back to the coldest driven zone when the pause cooled it past its band */
+    /* PAUSEFIX HIGH-2: resume_climb is NOT cleared here: a pause during the climb back resumes the climb (the hold / relay-IO branch ends it at the goal, a start clears it) */
     s_exec.arrival_gate_seg = -1; /* EA C3: restart the stall windows after a pause */
     s_exec.hot_win_s = 0.0f; /* CL-03 bound: a pause restarts the no-progress window (dwell_arrived_hot stays, so an ended wait is not re-armed) */
     s_exec.hot_ref_c = NAN;
@@ -701,6 +704,7 @@ void profile_executor_get_status(profile_exec_status_t *out)
         out->segment_index = s_exec.segment_index;
         out->segment_count = s_exec.profile.segment_count;
         out->dwelling = s_exec.dwelling;
+        out->resume_climb_rate_c_per_hr = (uint16_t)(fminf(fmaxf(exec_resume_climb_rate_c_per_hr(0.0f), 1.0f), 65000.0f) + 0.5f); /* PAUSEFIX r3: the plan helper climbs a rate-0 hold back at the executor's own rate */
         out->hold_clock = exec_hold_clock_state(&s_exec);
         out->hot_stop_c = s_exec.hot_stop_c;
         out->hot_stop_zone = (s_exec.hot_stop_zone >= 0 && s_exec.hot_stop_seg == s_exec.segment_index) ? s_exec.hot_stop_zone : -1; /* the notice belongs to the segment it happened in */

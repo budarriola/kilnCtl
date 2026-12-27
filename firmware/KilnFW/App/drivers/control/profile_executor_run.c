@@ -1048,6 +1048,9 @@ bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap)
     s_exec.segment_index = 0;
     s_exec.dwelling = false;
     s_exec.hold_clock_started = false;
+    s_exec.resume_step = false; /* PAUSEFIX: a new run never inherits a resume that was not ticked */
+    s_exec.resume_climb = false;
+    exec_pausefix_reset(false);
     s_exec.hh_arrived = false;
     s_exec.hh_wall_s = 0.0f;
     s_exec.hh_end_s = 0;

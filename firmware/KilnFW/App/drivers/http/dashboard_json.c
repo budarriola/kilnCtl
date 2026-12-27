@@ -476,8 +476,8 @@ size_t dashboard_json_render_plan_ahead(const profile_exec_status_t *st, profile
     }
     if ((st->state == PROFILE_EXEC_RUNNING || st->state == PROFILE_EXEC_PAUSED) && st->segment_count > 0 && isfinite(st->target_c) &&
         pts != NULL && pts_cap > 0) {
-        n = profile_plan_remaining_ex(st->segments, st->segment_count, st->segment_index, st->dwelling, st->target_c,
-                                      (float)st->dwell_remaining_s, pts, pts_cap, &left_s, &known);
+        n = profile_plan_remaining_rate(st->segments, st->segment_count, st->segment_index, st->dwelling, st->target_c,
+                                        (float)st->dwell_remaining_s, pts, pts_cap, &left_s, &known, st->resume_climb_rate_c_per_hr);
     }
     if (!known || n == 0) {
         memcpy(out, "null", 5);

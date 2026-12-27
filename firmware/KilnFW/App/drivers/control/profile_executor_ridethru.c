@@ -359,6 +359,16 @@ RT_NOINLINE static bool tcstep_peer_moved(uint8_t zi, float mv, const float *raw
     return false;
 }
 
+RT_NOINLINE void tcstep_mark_pause_fall(uint8_t zi, float fall_c)
+{
+    zone_runtime_t *z = &s_exec.zones[zi];
+    if (z->ts_state == 3u) return;
+    const float r = fall_c > 999.0f ? -999.0f : -fall_c;
+    z->ts_step_c = (int16_t)(r >= 0.0f ? r + 0.5f : r - 0.5f);
+    z->ts_state = 3u;
+    ESP_LOGW(PE_TAG, "zone %u thermocouple reading fell by %d C during the pause and stayed; check the thermocouple, the firing continues", (unsigned)zi + 1u, (int)z->ts_step_c);
+}
+
 RT_NOINLINE void tcstep_tick(uint8_t zi, const float *raw_c, const bool *sensor_ok, float dt_s)
 {
     zone_runtime_t *z = &s_exec.zones[zi];

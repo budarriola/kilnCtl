@@ -764,9 +764,9 @@ lag_notice_done:;
              * start over the CURRENT segment table, so it drifts from what was really commanded after a ramp lock, a
              * pause or a rewritten segment). The axis ends where that remaining plan ends. */
             rest_n = (st->segment_count > 0)
-                         ? profile_plan_remaining(st->segments, st->segment_count, st->segment_index,
+                         ? profile_plan_remaining_rate(st->segments, st->segment_count, st->segment_index,
                                                        st->dwelling, st->target_c, (float)st->dwell_remaining_s,
-                                                       s_rest_pts, sizeof(s_rest_pts) / sizeof(s_rest_pts[0]))
+                                                       s_rest_pts, sizeof(s_rest_pts) / sizeof(s_rest_pts[0]), NULL, NULL, st->resume_climb_rate_c_per_hr)
                          : 0;
             float rest_end = (rest_n > 0) ? s_rest_pts[rest_n - 1].t : 0.0f;
             /* L26/L28: the axis follows a run that outlasts its plan, and is clamped so a tiny ramp rate cannot overflow the tick math. */

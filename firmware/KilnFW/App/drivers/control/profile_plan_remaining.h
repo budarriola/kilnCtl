@@ -20,10 +20,11 @@
 /* Same walk; the points are optional (out NULL / cap 0 just measures). *out_total_s receives the remaining time (the last
  * point's t; 0 when there is no present setpoint) and may be NULL. *out_known (may be NULL) is false when a segment STILL AHEAD
  * has no determinable time (zero ramp rate, open-ended dwell); one already finished never matters. The point count is returned. */
-static inline size_t profile_plan_remaining_ex(const profile_segment_t *segs, uint8_t count, uint8_t seg_idx, bool dwelling,
-                                               float cur_c, float dwell_remaining_s, profile_plan_point_t *out, size_t cap,
-                                               float *out_total_s, bool *out_known)
+static inline size_t profile_plan_remaining_rate(const profile_segment_t *segs, uint8_t count, uint8_t seg_idx, bool dwelling,
+                                                 float cur_c, float dwell_remaining_s, profile_plan_point_t *out, size_t cap,
+                                                 float *out_total_s, bool *out_known, float climb_rate_c_per_hr)
 {
+    /* climb_rate_c_per_hr: the executor's own climb back of a hold that stores no rate (status.resume_climb_rate_c_per_hr); 0 or less: 100 C/h */
     size_t n = 0;
     float t = 0.0f;
     bool known = true;
@@ -44,6 +45,12 @@ static inline size_t profile_plan_remaining_ex(const profile_segment_t *segs, ui
     PR_ADD(0.0f, cur_c);
     for (uint8_t i = seg_idx; i < count; i++) {
         const profile_segment_t *seg = &segs[i];
+        if (i == seg_idx && dwelling && cur_c < seg->target_c - 0.5f) {
+            /* PAUSEFIX: a hold whose setpoint is still climbing back after a resume (the executor steps it back to the kiln's temperature): the climb comes first */
+            t += (seg->target_c - cur_c) / (seg->ramp_c_per_hr > 0.0f ? seg->ramp_c_per_hr : (climb_rate_c_per_hr > 0.0f ? climb_rate_c_per_hr : 100.0f)) * 3600.0f; /* a rate-0 hold climbs back at the executor's own rate: the lowest stored maximum ramp of the driving zones, else 100 C/h (EXEC_RESUME_FALLBACK_RATE_C_PER_HR) */
+            cur_c = seg->target_c;
+            PR_ADD(t, cur_c);
+        }
         if (!(i == seg_idx && dwelling)) {
             if (seg->ramp_c_per_hr > 0.0f) {
                 t += fabsf(seg->target_c - cur_c) / seg->ramp_c_per_hr * 3600.0f;
@@ -71,6 +78,13 @@ static inline size_t profile_plan_remaining_ex(const profile_segment_t *segs, ui
         *out_known = known;
     }
     return (out != NULL && n > cap) ? cap : n;
+}
+
+static inline size_t profile_plan_remaining_ex(const profile_segment_t *segs, uint8_t count, uint8_t seg_idx, bool dwelling,
+                                               float cur_c, float dwell_remaining_s, profile_plan_point_t *out, size_t cap,
+                                               float *out_total_s, bool *out_known)
+{
+    return profile_plan_remaining_rate(segs, count, seg_idx, dwelling, cur_c, dwell_remaining_s, out, cap, out_total_s, out_known, 0.0f);
 }
 
 /* The point list only (LCD graph, tests). */

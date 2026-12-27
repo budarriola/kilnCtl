@@ -416,6 +416,8 @@ static void rx_publish_readings(const float *meas_c, int nz)
 /* onezone1a fix round 2 (RX_J7MARGIN=1, default off): the values the J7 end tests on the tick before the run ends (rounded to the second, a trip tick clears the guard state): the J7 newest-bucket minus bucket-three-back
  * (limit -0.75 C), the guard 1 window's own end-to-end delta (smaller of raw and lead-compensated, limit -1.0 C) and the J7 window rate (limits -0.5 and +0.3 C/min). */
 static float s_mg_d90, s_mg_wd, s_mg_rate; static int s_mg_nb;
+static double g_rx_inj_t = -1.0; /* PAUSEFIX r3: second the injected fault began (-1 none) */
+static double g_pg_tp = -1.0, g_pg_tr = -1.0; /* PAUSEG4: second of the pause / of the resume (-1 none) */
 static void rx_one_tick(void)
 {
     if (getenv("RX_J7MARGIN") && s_exec.state == PROFILE_EXEC_RUNNING) {
@@ -538,8 +540,9 @@ static bool rx_fire(const rx_row_t *row, rx_fault_t fault, int fault_zone, float
     if (s_ctot > 0.0f) p.c_tot_j_per_c = s_ctot;
     p.c_tot_j_per_c *= s_ctot_x_sc; /* finshort: the self-check's pinned guard 4 finish-short row (1.0 everywhere else) */
     if (getenv("RX_CTOT_X")) p.c_tot_j_per_c *= (float)atof(getenv("RX_CTOT_X")); /* capg4 study (sim only): thermal mass times this factor, after the variant and RX_FILE value */
-    if (getenv("RX_PRESET")) { /* C10G4 study (default off): a named generator point (size_6h_3z, size_90min_3z, ...) instead of the ownerkiln plant */
+    if (getenv("RX_PRESET")) { /* PAUSEG4 (as the g3nomodel scratch harness): a named sim_kiln preset instead of the owner plant */
         if (!sim_kiln_preset_by_name(getenv("RX_PRESET"), &s_pc)) { printf("preset %s failed\n", getenv("RX_PRESET")); return false; }
+        if (getenv("RX_SENSOR_TAU")) for (int z = 0; z < s_pc.zone_count; z++) s_pc.zone[z].plant.sensor_tau_s = (float)atof(getenv("RX_SENSOR_TAU"));
     } else
     if (!sim_kiln_preset_owner(&p, &s_pc)) { printf("preset failed\n"); return false; }
     for (int i = 0; i < s_pc.zone_count; i++) s_pc.zone[i].plant.heater_power_w /= (float)rx_ct_of_t(1105.0);
@@ -683,6 +686,63 @@ static bool rx_fire(const rx_row_t *row, rx_fault_t fault, int fault_zone, float
         fake_time_advance_ms(1000);
         rx_one_tick();
         exec_k4_timer_tick(true, (TickType_t)g_test_stub_tick); /* the 3 s contactor timer of watchdog_task_entry (it is not run here); the real firing has K4 closed, so the G12 no-current notice can appear */
+        /* PAUSEG4 study (docs/sim/PAUSEG4_STUDY.md), default off: RX_PAUSE_AT_C=<C> pauses through the REAL profile_executor_pause() the first time the hottest reading on the way up reaches <C>
+         * (RX_PAUSE_HOLD=1: RX_PAUSE_AT_C ignored, the pause starts RX_PAUSE_DELAY_S after the peak hold dwell began); RX_PAUSE_S=<s> later the REAL profile_executor_resume() is called.
+         * What the HTTP handler and the LCD button call is exactly these two functions, nothing else. One pause per firing. */
+        if (getenv("RX_PAUSE_S")) {
+            static bool pg_paused, pg_done, pg_reg; static double pg_fall30, pg_prev[NZ]; static double pg_t0, pg_hold0, pg_g4max, pg_lagmax, pg_regs, pg_band; static float pg_r0[NZ], pg_i0[NZ]; static float pg_ring[NZ][64]; static long pg_n; static double pg_exc;
+            if (t < 1.5) pg_fall30 = 0.0, pg_n = 0, pg_exc = 0.0, memset(pg_prev, 0, sizeof pg_prev), pg_paused = pg_done = pg_reg = false, pg_hold0 = -1.0, pg_g4max = pg_lagmax = 0.0, pg_regs = pg_band = -1.0, g_pg_tp = g_pg_tr = -1.0;
+            float hot = -1e9f; for (int z = 0; z < nz; z++) if (isfinite(meas[z]) && meas[z] > hot) hot = meas[z];
+            bool trig = false;
+            if (!pg_paused && !pg_done && s_exec.state == PROFILE_EXEC_RUNNING) {
+                if (getenv("RX_PAUSE_HOLD")) {
+                    if (s_exec.dwelling && (int)s_exec.segment_index == (int)prof.segment_count - 1 && pg_hold0 < 0.0) pg_hold0 = t;
+                    trig = pg_hold0 >= 0.0 && t - pg_hold0 >= (getenv("RX_PAUSE_DELAY_S") ? atof(getenv("RX_PAUSE_DELAY_S")) : 600.0);
+                } else if (getenv("RX_PAUSE_AFTER_FAULT_S")) trig = g_rx_inj_t >= 0.0 && t - g_rx_inj_t >= atof(getenv("RX_PAUSE_AFTER_FAULT_S")); /* PAUSEFIX r3: the pause starts that many seconds after the injected fault (a slip while running, then a pause) */
+                else trig = hot >= (float)atof(getenv("RX_PAUSE_AT_C"));
+            }
+            if (trig) {
+                const bool ok = profile_executor_pause();
+                pg_paused = true, pg_t0 = t, g_pg_tp = t, pg_n = 0, pg_exc = 0.0; for (int z = 0; z < nz; z++) pg_r0[z] = meas[z], pg_i0[z] = s_exec.zones[z].pid_state.integral;
+                printf("PAUSEG4 pause t %.0f s ok %d sp %.1f seg %d dwell %d read %.1f %.1f %.1f\n", t, (int)ok, (double)s_exec.target_c, (int)s_exec.segment_index, (int)s_exec.dwelling, (double)meas[0], (double)meas[1], (double)meas[2]);
+            } else if (pg_paused && t - pg_t0 >= atof(getenv("RX_PAUSE_S"))) {
+                const bool ok = profile_executor_resume();
+                if (getenv("RX_KEEP_I")) { /* PAUSEFIX round 2 integral study, default off: the PID integral the pause started with is put back after the resume zeroed it (times exp(-pause / RX_KEEP_I_TAU_S) when that is set; RX_KEEP_I_MAX_S: only for pauses up to that long) */ const double ps = t - pg_t0, tau = getenv("RX_KEEP_I_TAU_S") ? atof(getenv("RX_KEEP_I_TAU_S")) : 0.0, mx = getenv("RX_KEEP_I_MAX_S") ? atof(getenv("RX_KEEP_I_MAX_S")) : 1e12; if (ps <= mx) for (int z = 0; z < nz; z++) s_exec.zones[z].pid_state.integral = (float)((double)pg_i0[z] * (tau > 0.0 ? exp(-ps / tau) : 1.0)); }
+                if (getenv("RX_PF_OFF")) s_exec.resume_step = false; /* PAUSEFIX study: the same executable with only the step back disabled ("off") */
+                pg_paused = false, pg_done = true, g_pg_tr = t;
+                printf("PAUSEG4 fall30 %.1f C\n", pg_fall30);
+                printf("PAUSEG4 fallref %.1f C\n", pg_exc);
+                printf("PAUSEG4 resume t %.0f s ok %d sp %.1f read %.1f %.1f %.1f fell %.1f %.1f %.1f\n", t, (int)ok, (double)s_exec.target_c, (double)meas[0], (double)meas[1], (double)meas[2], (double)(pg_r0[0] - meas[0]), (double)(pg_r0[1] - meas[1]), (double)(pg_r0[2] - meas[2]));
+            }
+            if (pg_paused) { /* PAUSEFIX round 2: the executor's own test, every second against a reading 30 to 60 s old: the largest fall beyond 12 C/min x its age (the allowance is 12 C on top of that) */
+                for (int z = 0; z < nz; z++) {
+                    pg_ring[z][pg_n % 64] = meas[z];
+                    for (int a = 30; a <= 60; a += 15) if (pg_n >= a && isfinite(meas[z])) { const double ex = (double)pg_ring[z][(pg_n - a) % 64] - (double)meas[z] - 12.0 * a / 60.0; if (ex > pg_exc) pg_exc = ex; }
+                }
+                pg_n++;
+            }
+            /* PAUSEFIX round 2: a second pause (RX_PAUSE2_AFTER_S seconds after the first resume, RX_PAUSE2_S long), default off */
+            static int pg_p2; static double pg_t2;
+            if (t < 1.5) pg_p2 = 0;
+            if (getenv("RX_PAUSE2_S") && pg_done && pg_p2 == 0 && s_exec.state == PROFILE_EXEC_RUNNING && t - g_pg_tr >= (getenv("RX_PAUSE2_AFTER_S") ? atof(getenv("RX_PAUSE2_AFTER_S")) : 300.0)) { profile_executor_pause(); pg_p2 = 1; pg_t2 = t; printf("PAUSEG4 pause2 t %.0f s sp %.1f\n", t, (double)s_exec.target_c); }
+            else if (pg_p2 == 1 && t - pg_t2 >= atof(getenv("RX_PAUSE2_S"))) { profile_executor_resume(); pg_p2 = 2; printf("PAUSEG4 resume2 t %.0f s sp %.1f\n", t, (double)s_exec.target_c); }
+            if (pg_paused && t > pg_t0 && ((long)(t - pg_t0) % 30) == 0) { /* PAUSEFIX study: the largest fall of a reading between two paused samples 30 s apart (the harness's own 30 s measure, not the executor's test: the executor samples every second and tests each sample against a reading 30 to 60 s old, see fallref below) */
+                for (int z = 0; z < nz; z++) { const double prev = pg_prev[z] != 0.0 ? pg_prev[z] : (double)pg_r0[z]; if (isfinite(meas[z]) && prev - (double)meas[z] > pg_fall30) pg_fall30 = prev - (double)meas[z]; pg_prev[z] = (double)meas[z]; }
+            }
+            if (pg_done && s_exec.state == PROFILE_EXEC_RUNNING) {
+                bool allin = true, allreg = true;
+                for (int z = 0; z < nz; z++) {
+                    const thermal_guard_state_t *gq = &s_exec.zones[z].guard_state; const double lag = (double)s_exec.target_c - (double)meas[z];
+                    if ((double)gq->at_setpoint_elapsed_s > pg_g4max) pg_g4max = (double)gq->at_setpoint_elapsed_s;
+                    if (lag > pg_lagmax) pg_lagmax = lag;
+                    if (lag > 25.0) allin = false;
+                    if ((double)meas[z] < (double)pg_r0[z]) allreg = false;
+                }
+                if (allin && pg_band < 0.0) pg_band = t - g_pg_tr;
+                if (allreg && pg_regs < 0.0) pg_regs = t - g_pg_tr;
+                if (t - g_pg_tr == 900.0 || (pg_regs >= 0.0 && !pg_reg)) { if (pg_regs >= 0.0) pg_reg = true; printf("PAUSEG4 track t+%.0f s g4max %.0f s lagmax %.1f C in_band_after %.0f s regained_after %.0f s\n", t - g_pg_tr, pg_g4max, pg_lagmax, pg_band, pg_regs); }
+            }
+        }
         /* RX_EST=3|4 (rtclosed study, sim only): the dead zone's relay is driven by the harness, open loop, at the neighbour's commanded duty times the duty ratio
          * LEARNED before the loss (trailing mean of the one-minute samples, frozen at the loss). 4 also rescales it by the model ratio u_ff(dead)/u_ff(neighbour) at the
          * setpoint now over the same at the loss (clamped 0.5..1.5). The executor still runs its ride-through (end rule off), its own output for that zone is discarded. */
@@ -823,8 +883,8 @@ static bool rx_fire(const rx_row_t *row, rx_fault_t fault, int fault_zone, float
                 log(hw[0].f[row->xc >= 0 ? row->xc : row->cone] / tail_planf) / (row->lpc > 0.0 ? row->lpc : 1.0), log(hw[1].f[row->xc >= 0 ? row->xc : row->cone] / tail_planf) / (row->lpc > 0.0 ? row->lpc : 1.0), log(hw[2].f[row->xc >= 0 ? row->xc : row->cone] / tail_planf) / (row->lpc > 0.0 ? row->lpc : 1.0)); ph_seg = (int)s_exec.segment_index; ph_fin = s_exec.wzr_finish_req; ph_low = s_exec.wzr_lowered; }
         }
         (void)prev_target;
-        if ((fault != RXF_NONE && !injected) && (getenv("RX_FAULT_T") ? (t >= atof(getenv("RX_FAULT_T"))) : (getenv("RX_FAULT_HOLD") ? (s_exec.state == PROFILE_EXEC_RUNNING && (int)s_exec.segment_index == peak_seg && s_exec.dwelling && (hold_t0 < 0.0 ? (hold_t0 = t, 0.0) : t - hold_t0) >= fault_delay_s) : (s_ps.zone[fault_zone].sensor_node_c >= fault_at_c)))) {
-            injected = true, inj_t = t, stuck_c = s_exec.target_c - (getenv("RX_STUCK_BELOW_C") ? (float)atof(getenv("RX_STUCK_BELOW_C")) : 10.0f);
+        if ((fault != RXF_NONE && !injected) && (getenv("RX_FAULT_PAUSE") ? (g_pg_tp >= 0.0 && t - g_pg_tp >= atof(getenv("RX_FAULT_PAUSE"))) : getenv("RX_FAULT_RESUME") ? (g_pg_tr >= 0.0 && t - g_pg_tr >= atof(getenv("RX_FAULT_RESUME"))) : getenv("RX_FAULT_T") ? (t >= atof(getenv("RX_FAULT_T"))) : (getenv("RX_FAULT_HOLD") ? (s_exec.state == PROFILE_EXEC_RUNNING && (int)s_exec.segment_index == peak_seg && s_exec.dwelling && (hold_t0 < 0.0 ? (hold_t0 = t, 0.0) : t - hold_t0) >= fault_delay_s) : (s_ps.zone[fault_zone].sensor_node_c >= fault_at_c)))) {
+            injected = true, inj_t = t, g_rx_inj_t = t, stuck_c = s_exec.target_c - (getenv("RX_STUCK_BELOW_C") ? (float)atof(getenv("RX_STUCK_BELOW_C")) : 10.0f);
             if (fault == RXF_DEAD_ELEMENT) { if (s_shadow) sim_kiln_inject_element_weak(&s_ps2, &s_pc2, fault_zone, 0.0f); sim_kiln_inject_element_weak(&s_ps, &s_pc, fault_zone, 0.0f); s_elem_frac[fault_zone] = 0.0f; }
             if (fault == RXF_FROZEN) sim_kiln_inject_fault(&s_ps, &s_pc, fault_zone, SIM_ZONE_FAULT_TC_FROZEN);
             if (fault == RXF_DETACHED) sim_kiln_inject_fault(&s_ps, &s_pc, fault_zone, SIM_ZONE_FAULT_TC_DETACHED);
@@ -836,14 +896,22 @@ static bool rx_fire(const rx_row_t *row, rx_fault_t fault, int fault_zone, float
         float meas_pico[NZ];
         for (int z = 0; z < nz; z++) {
             meas[z] = sim_max31856_quantize_tc(sim_kiln_reading_c(&s_ps, &s_pc, z));
-            if (fault == RXF_TC_STEP && injected && (z == fault_zone || s_step_all)) {
+            if (fault == RXF_TC_STEP && injected && (z == fault_zone || s_step_all || (getenv("RX_STEP_ZONES") && ((atoi(getenv("RX_STEP_ZONES")) >> z) & 1)))) {
                 /* RX_STEP_C=<C> (default -200): the size of the reading step, sign included. Permanent by default. Tcstep switches (default off): RX_STEP_DUR=<s> the step ends after that many
                  * seconds (a spike that returns); RX_STEP_FALL_S=<s> the step arrives linearly over that time instead of at once; RX_STEP_REC_S=<s> after the fall it recovers linearly to 0 over that time (a lid opening). */
-                const double ts = t - inj_t;
-                float off = step_c;
-                if (s_step_fall_s > 0.0 && ts < s_step_fall_s) off = (float)(step_c * (ts / s_step_fall_s));
-                else if (s_step_rec_s > 0.0) off = (float)(step_c * (1.0 - (ts - s_step_fall_s) / s_step_rec_s)), off = (ts - s_step_fall_s) >= s_step_rec_s ? 0.0f : off;
-                else if (s_step_dur_s > 0.0 && ts >= s_step_dur_s) off = 0.0f;
+                /* PAUSEFIX r3 (default off): RX_STEP_ZONES=<mask> the zones that step (with RX_STEP_ALL unset), RX_STEP_STAG_S=<s> zone z starts z x s later, RX_STEP_FALLS=<s0,s1,s2> the fall time of each zone (instead of RX_STEP_FALL_S),
+                 * RX_STEP_SIZES=<c0,c1,c2> the size of each zone (instead of RX_STEP_C) */
+                const double stag = getenv("RX_STEP_STAG_S") ? atof(getenv("RX_STEP_STAG_S")) : 0.0;
+                const double ts = t - inj_t - stag * (double)z;
+                double fall_s = s_step_fall_s; float sz = step_c;
+                if (getenv("RX_STEP_FALLS")) { double fz[3] = { 0, 0, 0 }; sscanf(getenv("RX_STEP_FALLS"), "%lf,%lf,%lf", &fz[0], &fz[1], &fz[2]); fall_s = fz[z < 3 ? z : 2]; }
+                if (getenv("RX_STEP_SIZES")) { double sv[3] = { 0, 0, 0 }; sscanf(getenv("RX_STEP_SIZES"), "%lf,%lf,%lf", &sv[0], &sv[1], &sv[2]); sz = (float)sv[z < 3 ? z : 2]; }
+                float off = ts < 0.0 ? 0.0f : sz;
+                if (ts >= 0.0) {
+                    if (fall_s > 0.0 && ts < fall_s) off = (float)(sz * (ts / fall_s));
+                    else if (s_step_rec_s > 0.0) off = (float)(sz * (1.0 - (ts - fall_s) / s_step_rec_s)), off = (ts - fall_s) >= s_step_rec_s ? 0.0f : off;
+                    else if (s_step_dur_s > 0.0 && ts >= s_step_dur_s) off = 0.0f;
+                }
                 meas[z] += off;
             }
             if (fault == RXF_TC_OPEN && injected && z == fault_zone && t - inj_t < s_flt_dur_s) meas[z] = NAN;
@@ -852,6 +920,14 @@ static bool rx_fire(const rx_row_t *row, rx_fault_t fault, int fault_zone, float
                 const float nz3 = ((float)((rng >> 8) & 0xFFFF) / 65535.0f - 0.5f) * 0.6f;
                 meas[z] = fault == RXF_NSTUCK ? sim_max31856_quantize_tc(stuck_c + nz3) : (fault == RXF_PULLED ? sim_max31856_quantize_tc(p.ambient_c + nz3) : meas[z] - slide_cpm * (float)((t - inj_t) / 60.0));
             }
+        }
+        { /* PAUSEFIX r3 (default off): RX_SPIKE_C=<C> RX_SPIKE_AT_S=<s after the fault> RX_SPIKE_LEN_S=<s> [RX_SPIKE_PERIOD_S=<s>: repeats every period] adds a spike to the faulted zone's reading (a loose contact); RX_HSTEP_C=<C>: while paused every reading is that much lower (the heater switching off) */
+            if (getenv("RX_SPIKE_C") && injected && isfinite(meas[fault_zone])) {
+                const double ts = t - inj_t - (getenv("RX_SPIKE_AT_S") ? atof(getenv("RX_SPIKE_AT_S")) : 0.0), len = getenv("RX_SPIKE_LEN_S") ? atof(getenv("RX_SPIKE_LEN_S")) : 1.0, per = getenv("RX_SPIKE_PERIOD_S") ? atof(getenv("RX_SPIKE_PERIOD_S")) : 0.0;
+                if (ts >= 0.0 && (per > 0.0 ? fmod(ts, per) < len : ts < len)) meas[fault_zone] += (float)atof(getenv("RX_SPIKE_C"));
+            }
+            if (getenv("RX_HSTEP_C") && s_exec.state == PROFILE_EXEC_PAUSED) for (int z = 0; z < nz; z++) if (isfinite(meas[z])) meas[z] -= (float)atof(getenv("RX_HSTEP_C"));
+            if (getenv("RX_DIP_C") && g_pg_tr >= 0.0 && t >= g_pg_tr + (getenv("RX_DIP_AT_S") ? atof(getenv("RX_DIP_AT_S")) : 0.0) && t < g_pg_tr + (getenv("RX_DIP_AT_S") ? atof(getenv("RX_DIP_AT_S")) : 0.0) + (getenv("RX_DIP_LEN_S") ? atof(getenv("RX_DIP_LEN_S")) : 3.0)) for (int z = 0; z < nz; z++) if (isfinite(meas[z])) meas[z] += (float)atof(getenv("RX_DIP_C")); /* a dip of every reading around the resume (RX_DIP_AT_S from the resume; negative starts before it, as the dip across the resume tick) */
         }
         for (int z = 0; z < nz; z++) meas_pico[z] = meas[z];
         { /* TCNOISE candidate (b), study prototype, default off: RX_TCNFILT=<zone>[,<blank s>[,<slew C/s>]]: the EXECUTOR's reading of that zone (PID and ESP guards; the Pico keeps the raw reading above) holds its value for <blank> s (default 50)
@@ -1210,7 +1286,7 @@ static bool rx_sc_load_rtmodel(void)
 typedef struct { const char *id; bool dead; float ramp_ceiling; double hours; double cone[3]; int guard; double trip_s; } rx_sc_row_t;
 static int rx_selfcheck(void)
 {
-    if (getenv("RX_NOCT") || getenv("RX_FAULT_T") || getenv("RX_NOPICO") || getenv("RX_NODRDY") || getenv("RX_MAX_RAMP") || getenv("RX_NORAMP") || getenv("RX_NOMODEL") || getenv("RX_NOLOSS") || getenv("RX_WEAK_FRAC") || getenv("RX_WEAK_LOSS") || getenv("RX_LOSS_X") || getenv("RX_CT_NOISE_A") || getenv("RX_COIL_W") || getenv("RX_TRACE2") || getenv("RX_NOISE_C") || getenv("RX_PRESET") || getenv("RX_LID_AT_S") || getenv("RX_SUPPLY_AMP") || getenv("RX_RT_AT") || getenv("RX_STEP_C") || getenv("RX_STEP_DUR") || getenv("RX_STEP_FALL_S") || getenv("RX_STEP_REC_S") || getenv("RX_TRACE") || getenv("RX_STRETCH_PCT") || getenv("C10W_BO") || getenv("C10W_CAP") || getenv("C10W_EBIAS") || getenv("C10W_TOPHOLD_MIN") || getenv("CAPG4_MODE") || getenv("RX_G4DBG") || getenv("RX_G4FOLLOW_OFF") || getenv("RX_STUBMODEL") || getenv("RX_RTMODEL") || getenv("RX_G4PEAK") || getenv("RX_CTOT_X") || getenv("RX_SEED") || getenv("RX_START_C") || getenv("RX_NOISE") || getenv("RX_CAL_OFFSET_C")) { printf("  FAIL the self-check needs the CT feed, the Pico, the DRDY provider and the default ramp gate\n"); return 1; }
+    if (getenv("RX_PAUSE_S") || getenv("RX_PAUSE_AFTER_FAULT_S") || getenv("RX_STEP_ZONES") || getenv("RX_STEP_STAG_S") || getenv("RX_STEP_FALLS") || getenv("RX_STEP_SIZES") || getenv("RX_SPIKE_C") || getenv("RX_HSTEP_C") || getenv("RX_DIP_C") || getenv("RX_NOCT") || getenv("RX_FAULT_T") || getenv("RX_NOPICO") || getenv("RX_NODRDY") || getenv("RX_MAX_RAMP") || getenv("RX_NORAMP") || getenv("RX_NOMODEL") || getenv("RX_NOLOSS") || getenv("RX_WEAK_FRAC") || getenv("RX_WEAK_LOSS") || getenv("RX_LOSS_X") || getenv("RX_CT_NOISE_A") || getenv("RX_COIL_W") || getenv("RX_TRACE2") || getenv("RX_NOISE_C") || getenv("RX_PRESET") || getenv("RX_LID_AT_S") || getenv("RX_SUPPLY_AMP") || getenv("RX_RT_AT") || getenv("RX_STEP_C") || getenv("RX_STEP_DUR") || getenv("RX_STEP_FALL_S") || getenv("RX_STEP_REC_S") || getenv("RX_TRACE") || getenv("RX_STRETCH_PCT") || getenv("C10W_BO") || getenv("C10W_CAP") || getenv("C10W_EBIAS") || getenv("C10W_TOPHOLD_MIN") || getenv("CAPG4_MODE") || getenv("RX_G4DBG") || getenv("RX_G4FOLLOW_OFF") || getenv("RX_STUBMODEL") || getenv("RX_RTMODEL") || getenv("RX_G4PEAK") || getenv("RX_CTOT_X") || getenv("RX_SEED") || getenv("RX_START_C") || getenv("RX_NOISE") || getenv("RX_CAL_OFFSET_C")) { printf("  FAIL the self-check needs the CT feed, the Pico, the DRDY provider and the default ramp gate\n"); return 1; }
     _putenv("RX_QUIET=1");
     /* ramp_ceiling: the zone max ramp for the row (the BRTF6 plans carry 316 C/h, over the owner kiln's 300) */
     static const rx_sc_row_t rows[] = {
@@ -1250,6 +1326,28 @@ static int rx_selfcheck(void)
             const double t = rx_sc_first_trip_s(true, rows[k].guard);
             rx_sc_true("run fault by the pinned guard", o.faulted && t > 0.0);
             rx_sc_check("first run-fault time (s)", t, rows[k].trip_s, 20.0);
+        }
+    }
+    /* PAUSEFIX (docs/sim/PAUSEG4_STUDY.md): the c6h10 firing paused for 1 h at 600 C through the real profile_executor_pause() / _resume(). Before the fix it was a guard 4 fault 10.0 min after the resume (the
+     * setpoint stayed where it was while the kiln cooled 66 to 105 C); now the first tick after the resume steps the setpoint back to the coldest zone, the ramp continues from there, and the firing ends as
+     * the unpaused one does (same cone, 1.72 h later: the 1 h pause and the climb back). */
+    {
+        rx_row_t row;
+        rx_out_t o;
+        _putenv("RX_PAUSE_S=3600");
+        _putenv("RX_PAUSE_AT_C=600");
+        s_ntrip = 0, s_refused = false, s_maxramp = 300.0f;
+        s_variant = (sim_owner_real_t)0;
+        const bool ok = rx_make_phase1("c6h10", &row) && rx_fire(&row, RXF_NONE, 2, 600.0f, &o);
+        _putenv("RX_PAUSE_S=");
+        _putenv("RX_PAUSE_AT_C=");
+        if (!ok) { printf("  FAIL paused c6h10 did not start\n"); s_sc_fail++; }
+        else {
+            printf("selfcheck paused c6h10: end %.0f s hold end %.3f h finished %d faulted %d cone %+.2f %+.2f %+.2f trips %d, paused at %.0f s resumed at %.0f s\n", o.t_end_s, o.t_hold_end_s / 3600.0, (int)o.finished, (int)o.faulted, o.off_end[0], o.off_end[1], o.off_end[2], s_ntrip, g_pg_tp, g_pg_tr);
+            rx_sc_true("paused c6h10: the pause and the resume happened (3600 s apart, through the real functions)", g_pg_tp > 0.0 && g_pg_tr - g_pg_tp == 3600.0);
+            rx_sc_true("paused c6h10: finishes with no trip at all (it was a guard 4 fault 10 min after the resume)", o.finished && !o.faulted && s_ntrip == 0);
+            rx_sc_check("paused c6h10: hours (end of hold)", o.t_hold_end_s / 3600.0, 10.850, 0.05);
+            for (int z = 0; z < NZ; z++) rx_sc_check("paused c6h10: cone error equals the unpaused firing's (bot/mid/top)", o.off_end[z], z == 0 ? RX_PIN_C6H10_C0 : z == 1 ? RX_PIN_C6H10_C1 : RX_PIN_C6H10_C2, 0.05);
         }
     }
     /* g4follow: pins the production call site (g4follow_try in the guard-trip branch of the executor tick) and the model requirement end to end. brtf6slow, zone 0 reading sliding down 0.3 C/min from

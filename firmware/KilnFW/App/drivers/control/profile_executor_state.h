@@ -499,6 +499,8 @@ typedef struct {
      * start), reported unconditionally so it is visible even once the
      * board has moved past the run that latched it. */
     bool     mode_state_fault_latched;
+    /* PAUSEFIX r3: the rate a hold climbs back at after a resume when its own segment stores none (lowest stored maximum ramp of the driving zones, else 100 C/h), whole C/h; the plan helper uses it. 16 bits: it sits in the padding here, the struct does not grow (its size is pinned in test_profiles_http.c). */
+    uint16_t resume_climb_rate_c_per_hr;
     uint32_t mode_state_violation_count;
     uint8_t  fault_guard;        /* thermal_guard_trip_t, only meaningful when state == PROFILE_EXEC_FAULTED */
 

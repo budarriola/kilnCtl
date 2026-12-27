@@ -1331,6 +1331,249 @@ static void heatwork_cooling_tick(TickType_t now, const ThermoChannelSnapshot *s
     if (!any_live) s_exec.hw_live = false;
 }
 
+#define EXEC_RESUME_SPREAD_C 50.0f /* PAUSEFIX: the most the restart setpoint may sit under the hottest driven zone (the Pico flags a zone more than 75 C over the setpoint) */
+#define EXEC_RESUME_FALLBACK_RATE_C_PER_HR 100.0f /* PAUSEFIX M3: the climb back of a hold that stores no ramp rate, when no driving zone stores a maximum ramp either (no such named constant existed) */
+/* PAUSEFIX H1: a thermocouple that slips during the pause. The executor samples every second while paused (the shared read of the tick), so the test keeps an older reading as the reference
+ * until it is about EXEC_PF_REF_S old and tests EVERY sample against it: a driving zone whose valid reading is under the reference by more than a cooling kiln and the thermocouple's own switching
+ * step explain (EXEC_PF_FALL_C + EXEC_PF_FALL_C_PER_MIN x the age of the reference; a reference over EXEC_PF_DT_CAP_S old is not judged) is marked "fell in the pause". Slips slower than about
+ * 24 to 36 C a minute are not seen (they hide behind the allowance). The mark clears when the reading is back up from its low by half of the fall (first fall, grown over EXEC_PF_GROW_S), and in the
+ * pause with the heat off by EXEC_PF_RISE_C at most: a closed kiln's reading comes back from a lid opening, a slipped thermocouple keeps falling. When every driving zone with a valid reading fell within
+ * EXEC_PF_LID_S of the others (two or more zones) it is real cooling and the marks are ignored. A marked zone gets no step back; the other zones step back to the coldest unmarked one. */
+#define EXEC_PF_FALL_C 16.0f
+#define EXEC_PF_FALL_C_PER_MIN 12.0f
+#define EXEC_PF_DT_CAP_S 180.0f
+#define EXEC_PF_REF_MS 30000u
+#define EXEC_PF_GROW_MS 60000u
+#define EXEC_PF_LID_MS 60000u
+#define EXEC_PF_RISE_C 10.0f
+#define EXEC_PF_UP_MS 30000u /* a rise clears a mark only after the reading has stayed up this long without a break (a loose contact's one-second spike does not) */
+#define EXEC_PF_COMMON_MS 2000u /* all driving zones fell within this of each other: a common electrical drop, not a lid (sheathed thermocouples in an opened kiln never fall together that fast) */
+#define EXEC_PF_COOL_GATE_C 5.0f /* while running the fall test only judges a zone whose reading is not above the setpoint by more than this (a cooling segment is a fall by design) */
+#define EXEC_PF_WAIT_MS 60000u /* the step stays pending this long after the resume while a zone is marked (a dip across the resume tick recovers) */
+/* Plain statics (.bss, zero at boot): the executor task, s_exec.lock held. A start clears everything; a pause restarts the references and keeps the marks. */
+static float s_pf_r0_c[MAX31856_CHANNEL_COUNT], s_pf_r1_c[MAX31856_CHANNEL_COUNT], s_pf_pre_c[MAX31856_CHANNEL_COUNT], s_pf_low_c[MAX31856_CHANNEL_COUNT], s_pf_fall_c[MAX31856_CHANNEL_COUNT], s_pf_off_c[MAX31856_CHANNEL_COUNT];
+static uint32_t s_pf_r0_ms[MAX31856_CHANNEL_COUNT], s_pf_r1_ms[MAX31856_CHANNEL_COUNT], s_pf_mark_ms[MAX31856_CHANNEL_COUNT], s_pf_wait_ms;
+static bool s_pf_wait_on;
+static uint8_t s_pf_fell;          /* bit per zone: fell in the pause (or while running: kept over a pause until a start or a sustained rise) */
+static uint8_t s_pf_up;            /* bit per zone: the reading is up from its low by the clearing amount since s_pf_up_ms */
+static uint32_t s_pf_up_ms[MAX31856_CHANNEL_COUNT];
+static float s_resume_goal_c;      /* the setpoint before the resume step (a blocking relay/IO segment climbs back to it) */
+static uint8_t s_resume_climb_seg; /* the segment the climb belongs to */
+
+void exec_pausefix_reset(bool at_pause)
+{
+    const uint32_t now_ms = ticks_to_ms(xTaskGetTickCount());
+    if (!at_pause) { s_pf_fell = 0u; s_pf_up = 0u; } /* only a start clears the marks (besides the rise rules): a second pause remembers the slip of the first */
+    s_pf_wait_on = false;
+    if (!(at_pause && s_exec.resume_climb)) s_resume_goal_c = 0.0f; /* a pause during the climb back keeps the goal the first pause stepped away from */
+    for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
+        const zone_runtime_t *z = &s_exec.zones[zi];
+        const uint8_t bit = (uint8_t)(1u << zi);
+        const bool have = at_pause && z->active && z->actual_valid && isfinite(z->actual_cal_c);
+        s_pf_r0_c[zi] = have ? z->actual_cal_c : NAN; /* the last valid reading before the pause */
+        s_pf_r1_c[zi] = NAN;
+        s_pf_r0_ms[zi] = s_pf_r1_ms[zi] = now_ms;
+        s_pf_off_c[zi] = NAN;
+        if (at_pause && (s_pf_fell & bit) != 0u) { /* a marked zone keeps its mark; its low is the reading now (the rise is judged from there), the first fall is what it is from that low */
+            if (have) {
+                s_pf_low_c[zi] = z->actual_cal_c;
+                s_pf_fall_c[zi] = fmaxf(s_pf_pre_c[zi] - z->actual_cal_c, 2.0f);
+            }
+            s_pf_up = (uint8_t)(s_pf_up & ~bit);
+            continue; /* pre, mark time kept */
+        }
+        s_pf_pre_c[zi] = s_pf_low_c[zi] = s_pf_fall_c[zi] = NAN;
+        s_pf_mark_ms[zi] = now_ms;
+    }
+}
+
+/* One valid reading (calibrated) of a driving zone, now: fall test against the reference, mark / clear. paused: the heat is off (the pause), else the first ticks after the resume. */
+static void exec_pf_check(uint8_t zi, float cal_c, uint32_t now_ms, bool paused)
+{
+    const uint8_t bit = (uint8_t)(1u << zi);
+    if (!isfinite(cal_c)) return;
+    const float off_c = zones_config_apply_cal(zi, 0.0f);
+    if (isfinite(s_pf_off_c[zi]) && fabsf(off_c - s_pf_off_c[zi]) > 0.01f) { /* the user changed the offset: every reading after it is on another scale, start over */
+        s_pf_r0_c[zi] = s_pf_r1_c[zi] = NAN;
+        s_pf_fell = (uint8_t)(s_pf_fell & ~bit);
+        s_pf_up = (uint8_t)(s_pf_up & ~bit);
+    }
+    s_pf_off_c[zi] = off_c;
+    if ((s_pf_fell & bit) != 0u) {
+        if (cal_c < s_pf_low_c[zi]) {
+            s_pf_low_c[zi] = cal_c;
+            s_pf_up = (uint8_t)(s_pf_up & ~bit);
+        } else {
+            const float fall = s_pf_fall_c[zi];
+            const float need = paused ? fminf(EXEC_PF_RISE_C, 0.5f * fall) : 0.5f * fall;
+            if (cal_c >= s_pf_low_c[zi] + need) { /* back up from the low: it clears the mark only when it stays up for EXEC_PF_UP_MS without a break */
+                if ((s_pf_up & bit) == 0u) { s_pf_up = (uint8_t)(s_pf_up | bit); s_pf_up_ms[zi] = now_ms; }
+                else if ((uint32_t)(now_ms - s_pf_up_ms[zi]) >= EXEC_PF_UP_MS) { s_pf_fell = (uint8_t)(s_pf_fell & ~bit); s_pf_up = (uint8_t)(s_pf_up & ~bit); }
+            } else {
+                s_pf_up = (uint8_t)(s_pf_up & ~bit);
+            }
+        }
+        if ((s_pf_fell & bit) != 0u && (uint32_t)(now_ms - s_pf_mark_ms[zi]) <= EXEC_PF_GROW_MS) s_pf_fall_c[zi] = s_pf_pre_c[zi] - s_pf_low_c[zi]; /* the first fall grows while the slip is still falling; after that it is fixed (natural cooling does not raise the bar) */
+    } else {
+        if (isfinite(s_pf_r1_c[zi]) && (float)(now_ms - s_pf_r1_ms[zi]) / 1000.0f > EXEC_PF_DT_CAP_S) s_pf_r0_c[zi] = s_pf_r1_c[zi] = NAN; /* no sample for a long time: nothing to judge against */
+        const bool use0 = isfinite(s_pf_r0_c[zi]) && (float)(now_ms - s_pf_r0_ms[zi]) / 1000.0f <= EXEC_PF_DT_CAP_S;
+        const float ref = use0 ? s_pf_r0_c[zi] : s_pf_r1_c[zi];
+        const uint32_t ref_ms = use0 ? s_pf_r0_ms[zi] : s_pf_r1_ms[zi];
+        if (isfinite(ref)) {
+            const float age_s = (float)(now_ms - ref_ms) / 1000.0f;
+            if (ref - cal_c > EXEC_PF_FALL_C + EXEC_PF_FALL_C_PER_MIN * age_s / 60.0f) {
+                s_pf_fell = (uint8_t)(s_pf_fell | bit);
+                s_pf_pre_c[zi] = ref;
+                s_pf_low_c[zi] = cal_c;
+                s_pf_fall_c[zi] = ref - cal_c;
+                s_pf_mark_ms[zi] = now_ms;
+                s_pf_up = (uint8_t)(s_pf_up & ~bit);
+            }
+        }
+    }
+    if (!isfinite(s_pf_r1_c[zi]) || (uint32_t)(now_ms - s_pf_r1_ms[zi]) >= EXEC_PF_REF_MS) { /* the reference ages: the reading ~30 s ago becomes it, this one the next */
+        if (isfinite(s_pf_r1_c[zi])) { s_pf_r0_c[zi] = s_pf_r1_c[zi]; s_pf_r0_ms[zi] = s_pf_r1_ms[zi]; }
+        s_pf_r1_c[zi] = cal_c;
+        s_pf_r1_ms[zi] = now_ms;
+    }
+}
+
+/* PAUSEFIX r3: the same fall test on every running tick, so a slip that came shortly before a pause is known at the pause. A mark made here changes nothing while running (no notice, no fault, no control
+ * change); it only decides, at a later resume, that the zone gets no step back, and it clears by the same rise rules. A zone whose reading sits above the setpoint (a cooling segment, a
+ * relay/IO off period) is not judged and loses its reference: a fall by design is no slip. Lock held. */
+static void exec_pf_running(const bool *sensor_ok)
+{
+    const uint32_t now_ms = ticks_to_ms(xTaskGetTickCount());
+    for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
+        const zone_runtime_t *z = &s_exec.zones[zi];
+        if (!z->active || z->faulted || !sensor_ok[zi] || z->rt_active || !isfinite(z->actual_c) || !isfinite(z->actual_cal_c) || !profile_executor_zone_drives_run(zi)) continue;
+        if (s_exec.at_run || !(s_exec.target_c >= z->actual_cal_c - EXEC_PF_COOL_GATE_C)) {
+            s_pf_r0_c[zi] = s_pf_r1_c[zi] = NAN;
+            s_pf_fell = (uint8_t)(s_pf_fell & ~(1u << zi));
+            s_pf_up = (uint8_t)(s_pf_up & ~(1u << zi));
+            continue;
+        }
+        exec_pf_check(zi, z->actual_cal_c, now_ms, false);
+    }
+}
+
+/* The paused shared sample (executor task, lock held, state PAUSED, snap = this tick's own read). */
+static void exec_pf_sample(const ThermoChannelSnapshot *snap)
+{
+    const uint32_t now_ms = ticks_to_ms(xTaskGetTickCount());
+    for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
+        const zone_runtime_t *z = &s_exec.zones[zi];
+        if (!z->active || z->faulted || z->rt_active || !profile_executor_zone_drives_run(zi)) continue;
+        uint8_t tmask = 0;
+        zones_config_get_thermo_mask(zi, &tmask);
+        bool valid = false;
+        const float combined = thermo_combine(snap->raw_c, snap->ok, THERMO_SNAPSHOT_CHANNELS, tmask, &valid);
+        if (valid) exec_pf_check(zi, zones_config_apply_cal(zi, combined), now_ms, true);
+    }
+}
+
+/* PAUSEFIX: the segment before the current relay/IO one heated (its target at or above where it started): only then the kiln was holding heat and the setpoint climbs back after a pause. */
+static bool exec_io_holds_heat(float *rate_c_per_hr)
+{
+    int j = (int)s_exec.segment_index - 1;
+    while (j >= 0 && s_exec.profile.segments[j].seg_kind == PROFILE_SEG_KIND_RELAY_IO) j--;
+    if (j < 0) return false;
+    int k = j - 1;
+    while (k >= 0 && s_exec.profile.segments[k].seg_kind == PROFILE_SEG_KIND_RELAY_IO) k--;
+    const float start_c = k >= 0 ? s_exec.profile.segments[k].target_c : 0.0f;
+    *rate_c_per_hr = s_exec.profile.segments[j].ramp_c_per_hr;
+    return s_exec.profile.segments[j].target_c >= start_c;
+}
+
+/* The rate a climb back runs at: the segment's own, else the lowest stored maximum ramp of the driving zones, else the named constant. */
+float exec_resume_climb_rate_c_per_hr(float seg_rate_c_per_hr)
+{
+    if (seg_rate_c_per_hr > 0.0f) return seg_rate_c_per_hr;
+    float low = 0.0f;
+    for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
+        const zone_runtime_t *z = &s_exec.zones[zi];
+        float mr = 0.0f;
+        if (!z->active || !profile_executor_zone_drives_run(zi) || !zones_config_get_max_ramp(zi, &mr) || !isfinite(mr) || !(mr > 0.0f)) continue;
+        if (low <= 0.0f || mr < low) low = mr;
+    }
+    return low > 0.0f ? low : EXEC_RESUME_FALLBACK_RATE_C_PER_HR;
+}
+
+/* PAUSEFIX: the first tick after a resume. The pause cooled the kiln while the shared setpoint stayed where it was; when the ramp lock would hold (some driven zone is colder than the
+ * setpoint by more than its band) the setpoint steps back to the coldest driven zone with a valid reading (its lock-equivalent target, so a trim counts), never up. A ramp then continues
+ * from there at its own rate (the lock keeps it from outrunning a zone); a hold climbs back at the segment's ramp rate (resume_climb; its fallback when it has none) and its timer waits meanwhile,
+ * as does a blocking relay/IO segment that was holding heat (back to the setpoint it had). Zones that are still within their band change nothing. A zone that fell in the pause (H1) is left out of
+ * all of it; a released weak zone, a ride-through or follow zone (rt_active) pulls nothing down. Returns false when no driving zone had a valid reading (the step stays pending).
+ * Caller holds s_exec.lock and has this tick's readings in zones[].actual_c / sensor_ok. */
+static bool exec_resume_step_back(const bool *sensor_ok)
+{
+    float cold_c = NAN, hot_c = NAN;
+    bool lagging = false, any_valid = false;
+    const uint32_t now_ms = ticks_to_ms(xTaskGetTickCount());
+    uint8_t n_drv = 0u, n_fell = 0u;
+    uint32_t mark_min = 0xFFFFFFFFu, mark_max = 0u;
+    for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) { /* pass 1: the fall test of every driving zone with a valid reading, then the lid rule */
+        const zone_runtime_t *z = &s_exec.zones[zi];
+        if (!z->active || z->faulted || !sensor_ok[zi] || z->rt_active || !isfinite(z->actual_c) || !profile_executor_zone_drives_run(zi)) continue;
+        exec_pf_check(zi, z->actual_cal_c, now_ms, false);
+        n_drv++;
+        if ((s_pf_fell & (1u << zi)) != 0u) {
+            n_fell++;
+            if (s_pf_mark_ms[zi] < mark_min) mark_min = s_pf_mark_ms[zi];
+            if (s_pf_mark_ms[zi] > mark_max) mark_max = s_pf_mark_ms[zi];
+        }
+    }
+    if (n_drv >= 2u && n_fell == n_drv) { /* every driving zone with a valid reading fell (a driving zone without one: its fall is unknown, the rest are not a lid by themselves, n_drv counts valid zones only) */
+        const uint32_t spread = (uint32_t)(mark_max - mark_min);
+        if (spread > EXEC_PF_COMMON_MS && spread <= EXEC_PF_LID_MS) { /* within 2 to 60 s of each other: the lid, real cooling, not a slipped thermocouple: the marks are ignored (the notice says so) */
+            for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) if ((s_pf_fell & (1u << zi)) != 0u) tcstep_mark_pause_fall(zi, s_pf_pre_c[zi] - s_pf_low_c[zi]);
+            s_pf_fell = 0u;
+            s_pf_up = 0u;
+        } /* within 2 s: a common electrical drop, the marks are kept (no step back, guard 4 as before the package; the notice comes with the wait) */
+    }
+    if (!s_pf_wait_on) { s_pf_wait_on = true; s_pf_wait_ms = now_ms; }
+    const bool wait_over = (uint32_t)(now_ms - s_pf_wait_ms) >= EXEC_PF_WAIT_MS;
+    bool marked = false;
+    for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
+        const zone_runtime_t *z = &s_exec.zones[zi];
+        if (!z->active || z->faulted || !sensor_ok[zi] || z->rt_active || !isfinite(z->actual_c)) continue;
+        if (!profile_executor_zone_drives_run(zi)) { /* L2: a monitor-only zone's valid reading counts for the hottest-reading limit only (the Pico's S2 counts it) */
+            if (z->monitor_only && (!isfinite(hot_c) || z->actual_c > hot_c)) hot_c = z->actual_c;
+            continue;
+        }
+        any_valid = true;
+        if ((s_pf_fell & (1u << zi)) != 0u) { /* fell in the pause: no step back for it; the existing reading-step notice says so once the wait is over */
+            marked = true;
+            if (wait_over) tcstep_mark_pause_fall(zi, s_pf_pre_c[zi] - s_pf_low_c[zi]);
+            continue;
+        }
+        const float eq_c = z->actual_c - fminf(z->trim_applied_c, 0.0f);
+        if (!isfinite(hot_c) || eq_c > hot_c) hot_c = eq_c;
+        if (weak_release_zone_released(&s_exec, zi)) continue; /* M1: a released weak zone is far below on purpose */
+        if (!isfinite(cold_c) || eq_c < cold_c) cold_c = eq_c;
+        if (s_exec.target_c - eq_c > EXEC_RAMP_LOCK_BAND_C(zi)) lagging = true;
+    }
+    if (!any_valid) return false;
+    const bool done = !marked || wait_over; /* a marked zone keeps the step pending for EXEC_PF_WAIT_MS: a dip across the resume tick recovers and the zone then counts */
+    /* A reading far below its peers (a thermocouple pulled out of the kiln, a dead element that cooled more) must not drag the shared setpoint to it: the others would sit far above it (the Pico's over-setpoint check)
+     * and the fault would only be caught at the old time. The restart is never more than EXEC_RESUME_SPREAD_C under the hottest driven zone; a zone left outside its band then holds the lock and guard 4 as before. */
+    cold_c = fmaxf(cold_c, hot_c - EXEC_RESUME_SPREAD_C);
+    if (!lagging || !isfinite(cold_c) || !(cold_c < s_exec.target_c)) return done;
+    const profile_segment_t *seg = exec_eff_seg();
+    bool climb = s_exec.dwelling;
+    if (!climb && seg != NULL && seg->seg_kind == PROFILE_SEG_KIND_RELAY_IO && seg->io_blocking) {
+        float r = 0.0f;
+        climb = exec_io_holds_heat(&r);
+    }
+    /* a climb already running (a second pause during it) keeps the goal it had: the goal never goes down in the step */
+    s_resume_goal_c = (s_exec.resume_climb && s_resume_goal_c > 0.0f) ? fmaxf(s_resume_goal_c, s_exec.target_c) : s_exec.target_c;
+    s_exec.target_c = cold_c;
+    s_exec.target_rate_c_per_s = 0.0f;
+    s_exec.resume_climb = s_exec.resume_climb || climb;
+    s_resume_climb_seg = (uint8_t)s_exec.segment_index;
+    return done;
+}
+
 /* COOLING: a once-a-second observer, registered at boot (NULL in host tests, which link no cooling code). */
 static profile_executor_tick_due_fn s_exec_tick_due;
 static profile_executor_tick_feed_fn s_exec_tick_feed;
@@ -1459,6 +1702,7 @@ void executor_task_entry(void *arg)
 
         if (s_exec.state != PROFILE_EXEC_RUNNING) {
             tc_hold_bank_clear_thresholds(); /* tcdrop L2: no stale fast-fall detection outside a running firing */
+            if (s_exec.state == PROFILE_EXEC_PAUSED && tick_read) exec_pf_sample(&pre_lock_snap); /* PAUSEFIX H1: the paused shared sample (the kiln log's ~30 s read) */
             if (s_exec.hw_live && (peek_running || peek_hw_cool)) {
                 heatwork_cooling_tick(now, &pre_lock_snap);
             }
@@ -1693,6 +1937,11 @@ void executor_task_entry(void *arg)
         ridethru_recovery_tick(sensor_ok, dt_s); /* decision 71: 30 s valid reading -> back to the zone's own PID, bumpless */
         reload_config_if_changed();
 
+        if (s_exec.resume_step) { /* PAUSEFIX: first tick after a resume, readings fresh */
+            if (exec_resume_step_back(sensor_ok)) s_exec.resume_step = false; /* L1: used up only once a driving zone had a valid reading */
+        } else {
+            exec_pf_running(sensor_ok); /* PAUSEFIX r3: the fall test while running (a slip shortly before a pause) */
+        }
         /* --- Ramp-lock (TODO.md 6A.5(d)): is every active, not-already-
          * faulted zone within band of the CURRENT shared target? Only
          * zones still actually being driven count -- a zone that already
@@ -1849,7 +2098,18 @@ void executor_task_entry(void *arg)
                  * ZONE_RAMP dwell does) rather than the per-segment
                  * remaining_s a non-blocking segment uses, since a blocking
                  * segment's timer IS the schedule's timer. */
-                exec_elapsed_accumulate(&s_exec.segment_elapsed_s, &s_exec.segment_elapsed_rem_ms, dt_s);
+                bool io_climbing = false; /* PAUSEFIX M2: after a resume the setpoint climbs back to what it was; the segment timer waits meanwhile */
+                if (s_exec.resume_climb && s_resume_climb_seg == (uint8_t)s_exec.segment_index && s_exec.target_c < s_resume_goal_c) {
+                    float rr = 0.0f;
+                    (void)exec_io_holds_heat(&rr);
+                    float climb_c = s_exec.target_c + exec_resume_climb_rate_c_per_hr(rr) / 3600.0f * dt_s;
+                    if (climb_c >= s_resume_goal_c) climb_c = s_resume_goal_c;
+                    else { io_climbing = true; s_exec.target_rate_c_per_s = exec_resume_climb_rate_c_per_hr(rr) / 3600.0f; }
+                    s_exec.target_c = climb_c;
+                } else {
+                    s_exec.resume_climb = false;
+                }
+                if (!io_climbing) exec_elapsed_accumulate(&s_exec.segment_elapsed_s, &s_exec.segment_elapsed_rem_ms, dt_s);
                 ready_to_advance = s_exec.segment_elapsed_s >= seg->dwell_min * 60u;
             } else {
                 /* "Runs WITH the next segment": advance on the very same tick
@@ -1983,7 +2243,17 @@ void executor_task_entry(void *arg)
                     if (exec_credit_suppressed(s_exec.segment_index)) s_exec.dwell_credit_applied_s = 0.0f; /* WP7a sec 4.6: the witness segment */
                 }
             } else {
-                if (!s_exec.wzr_finish_req) s_exec.target_c = seg->target_c; /* weaktop: a heating end keeps the lowered shared setpoint, the cool starts from the lowered target (lowest reading, or before a rate-controlled cool the highest lead's commanded setpoint) */
+                bool resume_climbing = false; /* PAUSEFIX: the hold's setpoint is still climbing back after a resume */
+                if (s_exec.resume_climb && s_resume_climb_seg == (uint8_t)s_exec.segment_index && !s_exec.wzr_finish_req && s_exec.target_c < seg->target_c) {
+                    const float climb_c_per_s = exec_resume_climb_rate_c_per_hr(seg->ramp_c_per_hr) / 3600.0f;
+                    float climb_c = s_exec.target_c + climb_c_per_s * dt_s;
+                    if (climb_c >= seg->target_c) climb_c = seg->target_c;
+                    else { resume_climbing = true; s_exec.target_rate_c_per_s = climb_c_per_s; }
+                    s_exec.target_c = climb_c;
+                } else {
+                    s_exec.resume_climb = false;
+                    if (!s_exec.wzr_finish_req) s_exec.target_c = seg->target_c; /* weaktop: a heating end keeps the lowered shared setpoint, the cool starts from the lowered target (lowest reading, or before a rate-controlled cool the highest lead's commanded setpoint) */
+                }
                 /* EA C3 (docs/ELEMENT_AGING_PLAN.md F2), stretch on, heating segment only: the
                  * dwell timer counts only once every driving zone has arrived (one-sided band) or
                  * settled at a steady offset. Waiting spends the stretch budget; when it runs out
@@ -1995,13 +2265,14 @@ void executor_task_entry(void *arg)
                  * (latched until the next dwell); the gate, its stretch budget and the guard deferral (arrival_waiting_this_tick) still wait for the rest. */
                 bool timer_wait = arrival_wait;
                 timer_wait = hold_clock_wait_tick(&s_exec, arrival_wait);
+                timer_wait = timer_wait || resume_climbing; /* PAUSEFIX: the hold time counts only once the setpoint is back at the hold */
                 if (timer_wait) {
                     s_exec.segment_elapsed_s = arrival_elapsed_pre_s;
                     s_exec.segment_elapsed_rem_ms = arrival_rem_pre_ms;
                 }
                 /* CL-03: hold the dwell TIMER (not the setpoint) until every driving zone is within the
                  * band of target; restarts the count so the hold is timed at temperature. */
-                bool dwell_too_hot = ramp_assist_dwell_too_hot_tick(&s_exec, dt_s);
+                bool dwell_too_hot = resume_climbing ? false : ramp_assist_dwell_too_hot_tick(&s_exec, dt_s); /* M4: the step back puts a hotter zone over the band on purpose; held time is never lost to it */
                 if (dwell_too_hot) {
                     s_exec.segment_elapsed_s = 0;
                     s_exec.segment_elapsed_rem_ms = 0;
